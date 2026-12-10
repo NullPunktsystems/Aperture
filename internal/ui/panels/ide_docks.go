@@ -664,15 +664,16 @@ type IDEStructurePanel struct {
 	togSlice widget.Clickable
 	togDark  widget.Clickable
 
-	// Moving sliders
-	slFlap   widget.Float
-	slAil    widget.Float
-	slElev   widget.Float
-	slRud    widget.Float
-	slBay    widget.Float
-	slGear   widget.Float
-	slCanopy widget.Float
-	slTVC    widget.Float
+	// Moving sliders & Linkable Control Mixer state
+	slFlap    widget.Float
+	slAil     widget.Float
+	slElev    widget.Float
+	slRud     widget.Float
+	slBay     widget.Float
+	slGear    widget.Float
+	slCanopy  widget.Float
+	slTVC     widget.Float
+	mixerDeck MixerDeckState
 }
 
 // NewIDEStructurePanel creates the Right-Top structure/layers/moving/history panel.
@@ -703,6 +704,11 @@ func (p *IDEStructurePanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 						animLbl = "Stop"
 					}
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return LayoutFlyTopBarButton(gtx, th, p.ctrl)
+							})
+						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return components.ToolButton(gtx, th, &p.btnAnimate, animLbl, p.ctrl.Animating, func() {
 								p.ctrl.Animating = !p.ctrl.Animating
@@ -929,6 +935,7 @@ func (p *IDEStructurePanel) layoutMoving(gtx layout.Context, th *theme.Theme) la
 			return components.PropRowText(gtx, th, "Delta CD0 / RCS", fmt.Sprintf("%+.4f / +%.1f dB", c.LiveKinDeltas.DeltaCD0, c.LiveKinDeltas.DeltaRCSdB), false)
 		},
 	}
+	rows = append(rows, BuildControlMixerRows(th, c, &p.mixerDeck)...)
 	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		return rows[i](gtx)
 	})
@@ -1086,13 +1093,22 @@ func (p *IDEPropertyGridPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			var extra layout.Widget
-			if p.activeTab == 0 && len(m.Geometry.Fuselages) > 0 {
-				extra = func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &p.btnLoop2D, "Loop 2D", p.ctrl.ShowLoopEditor, func() {
-						p.ctrl.ToggleLoopEditor()
-					})
-				}
+			extra := func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if p.activeTab == 0 && len(m.Geometry.Fuselages) > 0 {
+							return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return components.ToolButton(gtx, th, &p.btnLoop2D, "Loop 2D", p.ctrl.ShowLoopEditor, func() {
+									p.ctrl.ToggleLoopEditor()
+								})
+							})
+						}
+						return layout.Dimensions{}
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return LayoutFlyTopBarButton(gtx, th, p.ctrl)
+					}),
+				)
 			}
 			return components.DockHeader(gtx, th, hdrTitle, extra)
 		}),
