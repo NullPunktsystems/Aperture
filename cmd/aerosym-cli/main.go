@@ -180,6 +180,38 @@ func main() {
 			"apply_ram":  refKey == "5thgen_stealth",
 		})
 
+	case "evo":
+		fs := flag.NewFlagSet("evo", flag.ExitOnError)
+		proj := fs.String("project", "", "Path to .aerosym project directory")
+		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted (c172|b747_100|f16_tp1538|hale_uav|5thgen_stealth)")
+		part := fs.String("part", "airfoil_cst", "Part to evolve (airfoil_cst|wing_planform|stealth_tail|sduct_nozzle)")
+		backend := fs.String("backend", "auto", "Compute backend (auto|cpu|local_gpu|colab_gpu)")
+		colabGPU := fs.String("colab-gpu", "L4", "Colab GPU accelerator (T4|L4|G4|A100|H100)")
+		pop := fs.Int("pop", 12, "NSGA-II population size")
+		gens := fs.Int("gens", 6, "Number of generations")
+		seed := fs.Int("seed", 42, "Deterministic RNG seed")
+		surrogate := fs.Bool("surrogate", true, "Enable 5-MLP neural-ensemble surrogate screening")
+		_ = fs.Parse(args)
+		execAndPrint(ctx, *proj, *ref, "evo_run_part_evolution", map[string]any{
+			"part":          *part,
+			"backend":       *backend,
+			"colab_gpu":     *colabGPU,
+			"population":    float64(*pop),
+			"generations":   float64(*gens),
+			"seed":          float64(*seed),
+			"use_surrogate": *surrogate,
+		})
+
+	case "self-check":
+		fs := flag.NewFlagSet("self-check", flag.ExitOnError)
+		includeTDP := fs.Bool("tdp", true, "Include coupled MIL-DTL-31000B TDP verification")
+		includeRadar := fs.Bool("radar", true, "Include PO+SBR Radar/RCS verification")
+		_ = fs.Parse(args)
+		execAndPrint(ctx, "", "c172", "debug_self_check", map[string]any{
+			"include_tdp":   *includeTDP,
+			"include_radar": *includeRadar,
+		})
+
 	case "vv":
 		fmt.Println("aerosym-cli vv: running deterministic Ref-1 MDAO + DFM + geometry smoke verification...")
 		execAndPrint(ctx, "", "c172", "blueprint_validate_dfm", map[string]any{"strict_release_gate": true})
@@ -268,6 +300,8 @@ Commands:
   optimize   Run pure-Go MDAO optimization (--alg, --evals, --seed)
   export     Export STEP AP242+PMI, STL, OBJ, glTF, VSP3, AVL, JSBSim, CSV, MATLAB .mat
   radar      Run military LO Stealth RCS, IR, AESA & BVR engagement analysis (--ref=5thgen|f16 --band=X)
+  evo        Run GPU/neural-surrogate generative part evolution (--part, --backend, --pop, --gens)
+  self-check Run end-to-end health self-check across all 5 reference aircraft and runtime environment
   vv         Run V&V smoke verification check
 `, cliVersion)
 }

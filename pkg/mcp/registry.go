@@ -118,7 +118,7 @@ func execOptsProp() map[string]any {
 }
 
 // ToolSchemaRegistry returns the complete, deterministically ordered registry of
-// all 63 AeroSym MCP tools with full JSON Schemas and SI x-unit annotations.
+// all 72 AeroSym MCP tools with full JSON Schemas and SI x-unit annotations.
 func ToolSchemaRegistry() []ToolDescriptor {
 	reg := []ToolDescriptor{
 		// --- 1. Workspace & Revision Tools (6) ---
@@ -871,6 +871,112 @@ func ToolSchemaRegistry() []ToolDescriptor {
 				"include_tdp":     boolProp("Include coupled MIL-DTL-31000B TDP export verification (default true)"),
 				"include_radar":   boolProp("Include PO+SBR Radar/RCS sweep verification (default true)"),
 				"aircraft_filter": strArrayProp("Optional subset of reference aircraft IDs (c172, b747, f16, hale, 5thgen)"),
+			}),
+		},
+
+		// --- 12. GPU Generative Part Evolution & SIMP Topology Tools (4) ---
+		{
+			Name: "evo_probe_hardware", Category: "evo", Risk: RiskRead,
+			Description: "Probe local GPU compute hardware (Vulkan/ROCm/CUDA/Metal), google-colab-cli availability, and return deterministic compute routing recommendation.",
+			InputSchema: objSchema(nil, map[string]any{
+				"workload_score": intProp("Optional estimated workload score for routing preview"),
+			}),
+		},
+		{
+			Name: "evo_run_part_evolution", Category: "evo", Risk: RiskCompute,
+			Description: "Run multi-objective NSGA-II + optional 5-MLP neural-ensemble surrogate evolution for aircraft parts (airfoil_cst, wing_planform, stealth_tail, sduct_nozzle) on CPU, local GPU, or Colab GPU.",
+			InputSchema: objSchema([]string{"part"}, map[string]any{
+				"part":          enumProp([]string{"airfoil_cst", "wing_planform", "stealth_tail", "sduct_nozzle"}, "Target aircraft subsystem to evolve"),
+				"backend":       enumProp([]string{"auto", "cpu", "local_gpu", "colab_gpu"}, "Compute backend selection (default auto)"),
+				"colab_gpu":     enumProp([]string{"T4", "L4", "G4", "A100", "H100"}, "Colab GPU accelerator when offloading"),
+				"use_surrogate": boolProp("Enable online 5-MLP neural-ensemble surrogate screening (default true)"),
+				"population":    intProp("NSGA-II population size (default 16)"),
+				"generations":   intProp("Number of evolutionary generations (default 8)"),
+				"seed":          intProp("Deterministic RNG seed (default 42)"),
+				"flight_mach":   numProp("1", "Design point Mach number"),
+				"altitude_m":    numProp("m", "Design point geometric altitude"),
+				"alpha_deg":     numProp("deg", "Design point angle of attack"),
+			}),
+		},
+		{
+			Name: "evo_topology_optimize_rib", Category: "evo", Risk: RiskCompute,
+			Description: "Run 2D Q4 FEM SIMP structural topology optimization with optional TPMS Gyroid lattice infill and extract closed 2D CNC lightening-hole contours.",
+			InputSchema: objSchema(nil, map[string]any{
+				"load_case":     enumProp([]string{"wing_rib", "cantilever", "mbb"}, "Structural load case (default wing_rib)"),
+				"nx":            intProp("Finite element mesh count along X (default 24)"),
+				"ny":            intProp("Finite element mesh count along Y (default 10)"),
+				"volume_frac":   numProp("1", "Target solid volume fraction in (0.15, 0.85) (default 0.45)"),
+				"max_iter":      intProp("Maximum Optimality Criteria iterations (default 30)"),
+				"gyroid_infill": boolProp("Apply TPMS Gyroid lattice infill mask to intermediate density zones"),
+			}),
+		},
+		{
+			Name: "evo_apply_candidate", Category: "evo", Risk: RiskMutate,
+			Description: "Apply an evolved candidate's part genome to the active AircraftModel via an atomic undoable model.Command, returning the new RevisionID and diff summary.",
+			InputSchema: objSchema([]string{"part", "genome"}, map[string]any{
+				"part":         enumProp([]string{"airfoil_cst", "wing_planform", "stealth_tail", "sduct_nozzle"}, "Target part kind"),
+				"candidate_id": strProp("Optional candidate identifier"),
+				"genome":       numArrayProp("1", "Evolved candidate gene vector"),
+				"rationale":    strProp("Engineering rationale for applying evolved candidate"),
+			}),
+		},
+
+		// --- 13. Competitor-Parity Aeroelastic, Thermal, Sizing, ISAR & Airfoil Lab Tools (5) ---
+		{
+			Name: "comp_aeroelastic_fsi", Category: "aerocomp", Risk: RiskCompute,
+			Description: "Run coupled 2-way static aeroelastic FSI (L2 VLM <-> swept wingbox beam), inverse Jig-Twist design, aileron control effectiveness, and divergence q/qD screening.",
+			InputSchema: objSchema(nil, map[string]any{
+				"mach":             numProp("1", "Freestream Mach number (default 0.75)"),
+				"alpha_deg":        numProp("deg", "Angle of attack (default 3.0 deg)"),
+				"altitude_m":       numProp("m", "Geometric altitude (default 6000 m)"),
+				"dynamic_q_pa":     numProp("Pa", "Optional explicit dynamic pressure override"),
+				"aileron_defl_deg": numProp("deg", "Aileron deflection for control effectiveness check (default 5.0 deg)"),
+			}),
+		},
+		{
+			Name: "comp_thermal_soak", Category: "aerocomp", Risk: RiskCompute,
+			Description: "Compute supersonic/hypersonic aerodynamic heating (recovery Tr, convective hc, radiative equilibrium Teq, thermal stress) and screen Al/CFRP/Ti/Inconel/CMC materials across airframe zones.",
+			InputSchema: objSchema([]string{"mach", "altitude_m"}, map[string]any{
+				"mach":       numProp("1", "Flight Mach number"),
+				"altitude_m": numProp("m", "Flight altitude"),
+				"turbulent":  boolProp("Assume turbulent boundary layer (default true)"),
+			}),
+		},
+		{
+			Name: "comp_sizing_constraints", Category: "aerocomp", Risk: RiskCompute,
+			Description: "Generate Raymer/SUAVE T/W vs W/S constraint diagram (stall, takeoff, landing, cruise, combat turn, climb Ps, ceiling, dash), optimal (W/S*, T/W*), and active aircraft design-point margins.",
+			InputSchema: objSchema(nil, map[string]any{
+				"propulsion":      enumProp([]string{"piston_prop", "turboprop", "turbofan_high_bpr", "turbofan_low_bpr", "turbojet"}, "Propulsion thrust-lapse model"),
+				"v_stall_m_s":     numProp("m/s", "Maximum stall speed at sea level"),
+				"takeoff_field_m": numProp("m", "Balanced takeoff field length"),
+				"cruise_mach":     numProp("1", "Design cruise Mach number"),
+				"cruise_alt_m":    numProp("m", "Design cruise altitude"),
+				"turn_nz":         numProp("g", "Optional sustained combat turn load factor"),
+			}),
+		},
+		{
+			Name: "comp_isar_image", Category: "aerocomp", Risk: RiskCompute,
+			Description: "Synthesize coherent 2D Range-Doppler ISAR radar scatterer image directly on the active aircraft mesh BVH and extract top-K 3D CAD scattering centers with ComponentHint.",
+			InputSchema: objSchema(nil, map[string]any{
+				"center_freq_hz": numProp("Hz", "Center radar carrier frequency (default 10 GHz)"),
+				"bandwidth_hz":   numProp("Hz", "Synthetic sweep bandwidth (default 1.5 GHz)"),
+				"center_az_deg":  numProp("deg", "Center look azimuth angle (default 0 deg nose-on)"),
+				"el_deg":         numProp("deg", "Look elevation angle (default 0 deg)"),
+				"aperture_deg":   numProp("deg", "Synthetic angular aperture (default 8 deg)"),
+				"n_freq":         intProp("Frequency samples (default 32)"),
+				"n_aspect":       intProp("Aspect samples (default 32)"),
+				"top_k":          intProp("Number of brightest scattering centers to extract (default 6)"),
+			}),
+		},
+		{
+			Name: "comp_airfoil_lab", Category: "aerocomp", Risk: RiskCompute,
+			Description: "Run concurrent multi-airfoil 2D viscous comparison via L1 solver ((L/D)max, Cl_max, Cd_min, laminar bucket, x_tr/c) with optional Froude-Rankine/Conway actuator-disk propwash.",
+			InputSchema: objSchema([]string{"airfoils"}, map[string]any{
+				"airfoils":         strArrayProp("List of NACA airfoil codes (e.g. [\"0012\", \"2412\", \"4412\"])"),
+				"reynolds":         numProp("1", "Chord Reynolds number (default 3e6)"),
+				"mach":             numProp("1", "Freestream Mach number (default 0.20)"),
+				"alpha_deg":        numArrayProp("deg", "Angles of attack sweep"),
+				"include_propwash": boolProp("Also evaluate Froude-Rankine/Conway actuator-disk propwash sample"),
 			}),
 		},
 	}

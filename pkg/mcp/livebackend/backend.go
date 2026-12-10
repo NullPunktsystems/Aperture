@@ -1,7 +1,7 @@
 // Package livebackend wires all real AeroSym engineering kernels (pkg/geom,
 // pkg/atmo, pkg/aero, pkg/prop, pkg/mass, pkg/structures, pkg/flight, pkg/fcs,
 // pkg/mission, pkg/render, pkg/plot, pkg/blueprint, pkg/mdao, pkg/refdata,
-// pkg/storage) into mcp.EngineBackend so all 63 MCP tools and aerosym-cli
+// pkg/storage) into mcp.EngineBackend so all 72 MCP tools and aerosym-cli
 // execute real aerospace engineering physics and production TDP exports.
 package livebackend
 
@@ -244,6 +244,28 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 		return lb.handleDebugPhysicsTrace(ctx, m, args)
 	case "debug_self_check":
 		return lb.handleDebugSelfCheck(ctx, m, args)
+
+	// GPU Generative Part Evolution & SIMP Topology
+	case "evo_probe_hardware":
+		return lb.handleEvoProbeHardware(ctx, m, args)
+	case "evo_run_part_evolution":
+		return lb.handleEvoRunPartEvolution(ctx, m, args)
+	case "evo_topology_optimize_rib":
+		return lb.handleEvoTopologyOptimizeRib(ctx, m, args)
+	case "evo_apply_candidate":
+		return lb.handleEvoApplyCandidate(ctx, m, args)
+
+	// Competitor-Parity Aeroelastic, Thermal, Sizing, ISAR & Airfoil Lab
+	case "comp_aeroelastic_fsi":
+		return lb.handleCompAeroelasticFSI(ctx, m, args)
+	case "comp_thermal_soak":
+		return lb.handleCompThermalSoak(ctx, m, args)
+	case "comp_sizing_constraints":
+		return lb.handleCompSizingConstraints(ctx, m, args)
+	case "comp_isar_image":
+		return lb.handleCompISARImage(ctx, m, args)
+	case "comp_airfoil_lab":
+		return lb.handleCompAirfoilLab(ctx, m, args)
 	}
 	return nil, nil
 }

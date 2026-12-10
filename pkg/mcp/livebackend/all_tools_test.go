@@ -21,19 +21,20 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/mcp/livebackend"
 )
 
-// TestAll63MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 63 registered
+// TestAll72MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 72 registered
 // AeroSym MCP tools over real JSON-RPC 2.0 requests against LiveBackend,
 // asserting zero errors, zero "backend_wire_pending" stubs, valid physics/CAD
 // outputs, decoded PNG/SVG visuals, coupled MIL-DTL-31000B TDP ZIP contents,
-// SU2/OpenFOAM CFD case exports, all 6 radar/stealth tools, and all 5
-// app-debugging & deep introspection tools (both live IPC and headless).
-func TestAll63MCPToolsLiveBackend(t *testing.T) {
+// SU2/OpenFOAM CFD case exports, all 6 radar/stealth tools, all 5
+// app-debugging tools, all 4 GPU evolution/SIMP tools, and all 5
+// competitor-parity aeroelastic/thermal/sizing/ISAR/airfoil-lab tools.
+func TestAll72MCPToolsLiveBackend(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 	srv := mcp.NewServer(mcp.ServerConfig{Backend: livebackend.New()})
 	defer srv.Shutdown()
 
-	// 0. Verify tools/list returns all 63 tools
+	// 0. Verify tools/list returns all 72 tools
 	listResp := srv.HandleRequest(ctx, &mcp.Request{
 		JSONRPC: "2.0",
 		ID:      json.RawMessage(`1`),
@@ -44,11 +45,11 @@ func TestAll63MCPToolsLiveBackend(t *testing.T) {
 	}
 	listMap := listResp.Result.(map[string]any)
 	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
-	if len(descriptors) != 63 {
-		t.Fatalf("expected 63 registered MCP tools, got %d", len(descriptors))
+	if len(descriptors) != 72 {
+		t.Fatalf("expected 72 registered MCP tools, got %d", len(descriptors))
 	}
 
-	called := make(map[string]bool, 63)
+	called := make(map[string]bool, 72)
 	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
 		t.Helper()
 		ctr := callMCPTool(t, srv, name, args)
@@ -617,7 +618,99 @@ func TestAll63MCPToolsLiveBackend(t *testing.T) {
 	}
 
 	// =========================================================================
-	// Final Completeness Gate: Assert ALL 63 registered tools were exercised!
+	// 12. GPU Generative Part Evolution & SIMP Topology Tools (4)
+	// =========================================================================
+	call("evo_probe_hardware", map[string]any{"workload_score": 2000.0})
+
+	_, evoOut := call("evo_run_part_evolution", map[string]any{
+		"part":          "airfoil_cst",
+		"backend":       "cpu",
+		"use_surrogate": true,
+		"population":    8.0,
+		"generations":   3.0,
+		"seed":          42.0,
+	})
+	if evoOut["pareto_count"].(float64) < 1 {
+		t.Fatalf("evo_run_part_evolution expected pareto_count >= 1, got %+v", evoOut)
+	}
+	bestCand := evoOut["best"].(map[string]any)
+	bestGenome := bestCand["genome"].([]any)
+
+	_, simpOut := call("evo_topology_optimize_rib", map[string]any{
+		"load_case":     "wing_rib",
+		"nx":            16.0,
+		"ny":            8.0,
+		"volume_frac":   0.45,
+		"max_iter":      15.0,
+		"gyroid_infill": true,
+	})
+	if simpOut["stiffness_gain_pct"].(float64) <= 0 {
+		t.Fatalf("evo_topology_optimize_rib expected positive stiffness gain, got %+v", simpOut)
+	}
+
+	call("evo_apply_candidate", map[string]any{
+		"part":         "airfoil_cst",
+		"candidate_id": "best_audit_cst",
+		"genome":       bestGenome,
+		"rationale":    "apply evolved CST airfoil",
+	})
+
+	// =========================================================================
+	// 13. Competitor-Parity Aeroelastic, Thermal, Sizing, ISAR & Airfoil Lab (5)
+	// =========================================================================
+	_, fsiOut := call("comp_aeroelastic_fsi", map[string]any{
+		"mach":       0.50,
+		"alpha_deg":  3.0,
+		"altitude_m": 6000.0,
+	})
+	if fsiOut["converged"] != true {
+		t.Fatalf("comp_aeroelastic_fsi did not converge: %+v", fsiOut)
+	}
+
+	_, thermOut := call("comp_thermal_soak", map[string]any{
+		"mach":       2.2,
+		"altitude_m": 15000.0,
+		"turbulent":  true,
+	})
+	if thermOut["peak_eq_temp_k"].(float64) < 350.0 {
+		t.Fatalf("comp_thermal_soak unexpected peak_eq_temp_k: %+v", thermOut)
+	}
+
+	_, sizingOut := call("comp_sizing_constraints", map[string]any{
+		"propulsion":      "piston_prop",
+		"v_stall_m_s":     26.0,
+		"takeoff_field_m": 600.0,
+		"cruise_mach":     0.22,
+		"cruise_alt_m":    2500.0,
+	})
+	if sizingOut["curve_count"].(float64) < 3 {
+		t.Fatalf("comp_sizing_constraints expected >= 3 curves, got %+v", sizingOut)
+	}
+
+	_, isarOut := call("comp_isar_image", map[string]any{
+		"center_freq_hz": 10e9,
+		"bandwidth_hz":   1.5e9,
+		"n_freq":         16.0,
+		"n_aspect":       16.0,
+		"top_k":          5.0,
+	})
+	if isarOut["grid_nx"].(float64) < 8 {
+		t.Fatalf("comp_isar_image unexpected grid_nx: %+v", isarOut)
+	}
+
+	_, afLabOut := call("comp_airfoil_lab", map[string]any{
+		"airfoils":         []string{"0012", "2412"},
+		"reynolds":         3e6,
+		"mach":             0.20,
+		"alpha_deg":        []float64{0.0, 2.0, 4.0},
+		"include_propwash": true,
+	})
+	if _, hasPropwash := afLabOut["propwash_samples"]; !hasPropwash {
+		t.Fatalf("comp_airfoil_lab missing propwash_samples")
+	}
+
+	// =========================================================================
+	// Final Completeness Gate: Assert ALL 72 registered tools were exercised!
 	// =========================================================================
 	var missing []string
 	for _, td := range descriptors {
@@ -626,10 +719,10 @@ func TestAll63MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("coverage gap: %d/63 registered tools were NOT tested: %v", len(missing), missing)
+		t.Fatalf("coverage gap: %d/72 registered tools were NOT tested: %v", len(missing), missing)
 	}
-	if len(called) != 63 {
-		t.Fatalf("expected exactly 63 unique tools called, got %d", len(called))
+	if len(called) != 72 {
+		t.Fatalf("expected exactly 72 unique tools called, got %d", len(called))
 	}
 }
 
