@@ -19,7 +19,8 @@
         { "id": "shade_solid", "label": "Solid", "command_id": "shade_solid", "kind": "toggle" },
         { "id": "shade_wire", "label": "Wire", "command_id": "shade_wire", "kind": "toggle" },
         { "id": "shade_cp", "label": "Cp", "command_id": "shade_cp", "kind": "toggle" },
-        { "id": "shade_rcs", "label": "RCS", "command_id": "shade_rcs", "kind": "toggle" }
+        { "id": "shade_rcs", "label": "RCS", "command_id": "shade_rcs", "kind": "toggle" },
+        { "id": "shade_xray", "label": "X-Ray", "command_id": "shade_xray", "kind": "toggle" }
       ]
     },
     {

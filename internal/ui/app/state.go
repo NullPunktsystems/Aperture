@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cinderflaer/aerosym/pkg/geom/component"
+	"github.com/cinderflaer/aerosym/pkg/hardware"
 	"github.com/cinderflaer/aerosym/pkg/kinematics"
 	"github.com/cinderflaer/aerosym/pkg/livery"
 	"github.com/cinderflaer/aerosym/pkg/mass"
@@ -299,6 +300,16 @@ type Controller struct {
 	ActiveStation   int     // Selected fuselage station index for 2D/3D cross-section loop
 	ActiveGizmoAxis int     // -1=none, 0=X, 1=Y, 2=Z
 
+	// Live 3D Hardware Packaging, Built-Up Mass/CG & Aero-Propulsive Coupling (pkg/hardware)
+	LiveHardware       *hardware.HardwareLayout
+	LiveHWPack         hardware.PackagingReport
+	LiveHWMass         hardware.BuiltUpMassReport
+	LiveHWDeltas       hardware.CoupledAeroPropDeltas
+	SelectedHardwareID string
+	FuelFraction       float64
+	baseHWCGX          float64
+	baseHWCGValid      bool
+
 	// Non-blocking debounced background physics solver state (async.go)
 	bgMu        sync.Mutex
 	bgTimer     *time.Timer
@@ -338,6 +349,8 @@ func NewController(onInvalidate func()) (*Controller, error) {
 		OnlineUsers:     1,
 		ActiveLivery:    defaultLiveryForRef("ref3_f16", initial),
 		LiveRig:         kinematics.DefaultRigForModel(initial),
+		LiveHardware:    hardware.DefaultLayoutForModel(initial),
+		FuelFraction:    1.0,
 		ActiveGizmoAxis: -1,
 		ShowLeftDock:    true,
 		ShowBottomDock:  true,
@@ -465,6 +478,15 @@ func (c *Controller) RebuildScene() {
 	sel := c.SelectedComp
 	aeroSt := c.LiveAero
 	massSt := c.LiveMass
+	hwMass := c.LiveHWMass
+	var hwLayout *hardware.HardwareLayout
+	if c.LiveHardware != nil {
+		hwLayout = c.LiveHardware.Clone()
+	}
+	clashSet := make(map[string]bool, len(c.LiveHWPack.ClashIDs))
+	for k, v := range c.LiveHWPack.ClashIDs {
+		clashSet[k] = v
+	}
 	radarRep := c.LiveRadar
 	showRCS := c.ShowRCSOverlay
 	showCone := c.ShowMachCone
@@ -500,6 +522,9 @@ func (c *Controller) RebuildScene() {
 
 	// Sync moving-parts kinematics rig and build articulated 3D meshes
 	movingMeshes := c.buildMovingPartSceneMeshes(cur)
+
+	// Build 3D hardware cutaway meshes (internal & external, with clash crimson highlight)
+	hwMeshes := buildHardwareSceneMeshes(hwLayout, clashSet)
 
 	// Build 3D XYZ Translation Gizmo + Active Cross-Section Loop + Wing Control-Point Handles
 	var gizmo *scene.GizmoState
@@ -552,12 +577,13 @@ func (c *Controller) RebuildScene() {
 		Primary:       meshBuf,
 		Ghost:         ghost,
 		MovingParts:   movingMeshes,
+		HardwareParts: hwMeshes,
 		Gizmo:         gizmo,
 		ActiveLoop:    activeLoop,
 		ControlPoints: ctrlPts,
 		Aero:          overlay,
 		MachCones:     cones,
-		Markers:       buildLiveMarkers(cur, massSt, aeroSt),
+		Markers:       buildLiveMarkers(cur, massSt, hwMass, aeroSt),
 		Livery:        liv,
 		CompNames:     scene.BuildComponentNames(cur),
 		SelectedComp:  sel,

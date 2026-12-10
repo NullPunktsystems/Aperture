@@ -26,6 +26,7 @@ import (
 	flightbridge "github.com/cinderflaer/aerosym/pkg/flight/bridge"
 	"github.com/cinderflaer/aerosym/pkg/geom/component"
 	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
+	"github.com/cinderflaer/aerosym/pkg/hardware"
 	"github.com/cinderflaer/aerosym/pkg/kinematics"
 	"github.com/cinderflaer/aerosym/pkg/livery"
 	"github.com/cinderflaer/aerosym/pkg/mass"
@@ -35,6 +36,7 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/prop"
 	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
 	"github.com/cinderflaer/aerosym/pkg/radar/ram"
+	"github.com/cinderflaer/aerosym/pkg/radar/rcs"
 	"github.com/cinderflaer/aerosym/pkg/refdata"
 	"github.com/cinderflaer/aerosym/pkg/render/scene"
 	"github.com/cinderflaer/aerosym/pkg/structures"
@@ -166,6 +168,10 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	c.LiveRig = kinematics.DefaultRigForModel(m)
 	c.LiveKinDeltas = kinematics.ComputePhysicsDeltas(m, c.LiveRig)
 	c.LiveClashes = nil
+	c.LiveHardware = hardware.DefaultLayoutForModel(m)
+	c.FuelFraction = 1.0
+	c.SelectedHardwareID = ""
+	c.baseHWCGValid = false
 	c.GearDeploy01 = 0
 	c.FlapDeg = 0
 	c.AileronDeg = 0
@@ -195,7 +201,20 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	altM := c.PropAltM
 	band := c.RadarBand
 	ramName := c.RadarRAMName
+	var hwSnap *hardware.HardwareLayout
+	if c.LiveHardware != nil {
+		hwSnap = c.LiveHardware.Clone()
+	}
+	matID := ""
+	if c.ActiveLivery != nil {
+		matID = c.ActiveLivery.ComponentMaterials["fuselage"]
+	}
+	baseCGX := c.baseHWCGX
+	baseCGValid := c.baseHWCGValid
 	c.mu.RUnlock()
+	if hwSnap == nil {
+		hwSnap = hardware.DefaultLayoutForModel(m)
+	}
 	if mach <= 0 {
 		mach = 0.65
 	}
@@ -203,8 +222,20 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 		band = ram.BandX
 	}
 
+	hwPack := hardware.AuditPackaging(m, hwSnap)
+	hwMass := hardware.ComputeBuiltUpMass(m, hwSnap, matID)
+	if !baseCGValid && hwMass.TotalMassKg > 1.0 {
+		baseCGX = hwMass.CG.X
+		baseCGValid = true
+	}
+	cgShiftX := 0.0
+	if baseCGValid && hwMass.TotalMassKg > 1.0 {
+		cgShiftX = hwMass.CG.X - baseCGX
+	}
+	hwDeltas := hardware.ComputeCoupledDeltas(m, hwSnap, mach)
+
 	massSt := computeLiveMass(m)
-	aeroRes := computeLiveAero(ctx, m, mach)
+	aeroRes := computeLiveAero(ctx, m, mach, hwDeltas, cgShiftX)
 	propRes := computeLiveProp(m, refID, mach, altM, pla)
 
 	adb, _ := flightbridge.BuildAeroDBForModel(m)
@@ -218,9 +249,19 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 
 	flightRes, initTelem := computeLiveFlight(ctx, m, refID, adb)
 	bpRes, dfmFindings := computeLiveBlueprint(ctx, m)
-	radarRes := computeLiveRadar(ctx, m, refID, band, ramName)
+	radarRes := computeLiveRadar(ctx, m, refID, band, ramName, hwDeltas.DeltaRCSdB)
 
 	c.mu.Lock()
+	if c.LiveHardware == nil {
+		c.LiveHardware = hwSnap
+	}
+	if baseCGValid && !c.baseHWCGValid {
+		c.baseHWCGX = baseCGX
+		c.baseHWCGValid = true
+	}
+	c.LiveHWPack = hwPack
+	c.LiveHWMass = hwMass
+	c.LiveHWDeltas = hwDeltas
 	c.LiveMass = massSt
 	c.LiveAero = aeroRes
 	c.LiveProp = propRes
@@ -245,12 +286,23 @@ func (c *Controller) SetAeroMach(mach float64) {
 	refID := c.ActiveRefID
 	pla := c.PropPLA
 	altM := c.PropAltM
+	var hwSnap *hardware.HardwareLayout
+	if c.LiveHardware != nil {
+		hwSnap = c.LiveHardware.Clone()
+	}
+	hwMass := c.LiveHWMass
+	cgShiftX := 0.0
+	if c.baseHWCGValid && hwMass.TotalMassKg > 1.0 {
+		cgShiftX = hwMass.CG.X - c.baseHWCGX
+	}
 	c.mu.Unlock()
 
-	aeroRes := computeLiveAero(context.Background(), m, mach)
+	hwDeltas := hardware.ComputeCoupledDeltas(m, hwSnap, mach)
+	aeroRes := computeLiveAero(context.Background(), m, mach, hwDeltas, cgShiftX)
 	propRes := computeLiveProp(m, refID, mach, altM, pla)
 
 	c.mu.Lock()
+	c.LiveHWDeltas = hwDeltas
 	c.LiveAero = aeroRes
 	c.LiveProp = propRes
 	c.mu.Unlock()
@@ -283,9 +335,10 @@ func (c *Controller) SetRadarConfig(band ram.Band, ramName string) {
 	c.RadarBand = band
 	c.RadarRAMName = ramName
 	refID := c.ActiveRefID
+	deltaRCS := c.LiveHWDeltas.DeltaRCSdB
 	c.mu.Unlock()
 
-	rep := computeLiveRadar(context.Background(), m, refID, band, ramName)
+	rep := computeLiveRadar(context.Background(), m, refID, band, ramName, deltaRCS)
 	c.mu.Lock()
 	c.LiveRadar = rep
 	c.mu.Unlock()
@@ -491,7 +544,7 @@ func computeLiveMass(m *model.AircraftModel) mass.InertiaState {
 	return st
 }
 
-func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64) LiveAeroState {
+func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64, hwDeltas hardware.CoupledAeroPropDeltas, cgShiftX float64) LiveAeroState {
 	span := m.Ref.BRef
 	if span <= 0.5 {
 		span = 10.0
@@ -518,9 +571,10 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64) 
 		func(eta float64) float64 { return eta * halfSpan * sweepTan },
 	)
 	// Align VLM moment reference center with the aircraft's actual CG relative to
-	// the main wing root LE so Cm_alpha and Static Margin reflect true CG placement.
+	// the main wing root LE so Cm_alpha and Static Margin reflect true CG placement
+	// and live hardware/fuel CG shifts.
 	if len(m.Geometry.Wings) > 0 {
-		dxCG := m.Ref.MRCCAD.X - m.Geometry.Wings[0].OriginCAD.X
+		dxCG := (m.Ref.MRCCAD.X + cgShiftX) - m.Geometry.Wings[0].OriginCAD.X
 		maxExtent := cRoot + halfSpan*math.Abs(sweepTan) + cTip
 		if dxCG > 0 && dxCG < maxExtent {
 			vlm.Ref.MRCCAD.X = dxCG
@@ -572,6 +626,13 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64) 
 	}
 	polh := highspeed.PolhamusVortexLift(12.0*math.Pi/180.0, 2.2, 3.1, math.Max(sweepRad, 0.35))
 
+	cd0Total := l0Res.CD0Total + hwDeltas.DeltaCD0
+	cdWaveTotal := cdWave + hwDeltas.DeltaCDWave
+	ldMax := l0Res.LDMax
+	if hwDeltas.DeltaCD0 > 0 && l0Res.CD0Total > 0 && cd0Total > 0 {
+		ldMax = l0Res.LDMax * math.Sqrt(l0Res.CD0Total/cd0Total)
+	}
+
 	// Prandtl-Glauert VLM Mach is clamped below 0.85 so linear potential panel method stays well-posed
 	vlmMach := math.Min(mach, 0.85)
 	alphas := []float64{-4, 0, 4, 8, 12}
@@ -581,12 +642,12 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64) 
 		CL:              make([]float64, len(alphas)),
 		CDi:             make([]float64, len(alphas)),
 		CDTotal:         make([]float64, len(alphas)),
-		CD0Total:        l0Res.CD0Total,
+		CD0Total:        cd0Total,
 		CD0Comp:         l0Res.CD0Comp,
 		CD0Leak:         l0Res.CD0LeakProt,
-		LDMax:           l0Res.LDMax,
+		LDMax:           ldMax,
 		Mdd:             trRes.Mdd,
-		CDWave:          cdWave,
+		CDWave:          cdWaveTotal,
 		InBuffet:        trRes.InBuffet,
 		PolhamusCLPot:   polh.CLPotential,
 		PolhamusCLVort:  polh.CLVortex,
@@ -623,7 +684,7 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64) 
 		}
 		st.CL[i] = sol.CL
 		st.CDi[i] = cdiAdj
-		st.CDTotal[i] = l0Res.CD0Total + cdWave + cdiAdj
+		st.CDTotal[i] = cd0Total + cdWaveTotal + cdiAdj
 		if i == 2 {
 			st.CruiseCL = sol.CL
 			st.CruiseCDi = cdiAdj
@@ -1214,9 +1275,11 @@ func buildLiveAeroOverlay(meshBuf *scene.MeshBuffer, m *model.AircraftModel, aer
 	}
 }
 
-func buildLiveMarkers(m *model.AircraftModel, massSt mass.InertiaState, aero LiveAeroState) []scene.Marker {
+func buildLiveMarkers(m *model.AircraftModel, massSt mass.InertiaState, hwMass hardware.BuiltUpMassReport, aero LiveAeroState) []scene.Marker {
 	cg := m.Ref.MRCCAD
-	if massSt.MassKg > 1.0 {
+	if hwMass.TotalMassKg > 1.0 && !math.IsNaN(hwMass.CG.X) {
+		cg = hwMass.CG
+	} else if massSt.MassKg > 1.0 {
 		cg = massSt.CGCAD
 	}
 	// Static Margin SM = -Cm_alpha / CL_alpha; x_NP = x_CG + SM * MAC
@@ -1266,7 +1329,7 @@ func ramStackForName(name string, freqHz float64) *ram.Stack {
 	}
 }
 
-func computeLiveRadar(ctx context.Context, m *model.AircraftModel, refID string, band ram.Band, ramName string) *radarbridge.FighterEvalReport {
+func computeLiveRadar(ctx context.Context, m *model.AircraftModel, refID string, band ram.Band, ramName string, deltaRCSdB float64) *radarbridge.FighterEvalReport {
 	cfg := radarbridge.Default4thGenEvalConfig()
 	if refID == "5thgen" || refID == "ref5_5thgen" {
 		cfg = radarbridge.DefaultStealthEvalConfig()
@@ -1284,6 +1347,25 @@ func computeLiveRadar(ctx context.Context, m *model.AircraftModel, refID string,
 	rep, err := radarbridge.EvaluateFighterRadarStealth(ctx, m, cfg)
 	if err != nil {
 		return nil
+	}
+	if rep != nil && rep.RCS != nil && deltaRCSdB > 1e-6 {
+		linScale := math.Pow(10.0, deltaRCSdB/10.0)
+		applySector := func(b *rcs.SectorBudget) {
+			b.MedianM2 *= linScale
+			b.MedianDBSM += deltaRCSdB
+			b.MeanM2 *= linScale
+			b.MeanDBSM += deltaRCSdB
+			b.PeakM2 *= linScale
+			b.PeakDBSM += deltaRCSdB
+		}
+		applySector(&rep.RCS.Frontal)
+		applySector(&rep.RCS.Beam)
+		applySector(&rep.RCS.Rear)
+		applySector(&rep.RCS.AllAspect)
+		for i := range rep.RCS.Samples {
+			rep.RCS.Samples[i].TotalM2 *= linScale
+			rep.RCS.Samples[i].TotalDBSM += deltaRCSdB
+		}
 	}
 	return rep
 }

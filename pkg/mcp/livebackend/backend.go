@@ -2,7 +2,7 @@
 // pkg/atmo, pkg/aero, pkg/prop, pkg/mass, pkg/structures, pkg/flight, pkg/fcs,
 // pkg/mission, pkg/render, pkg/plot, pkg/blueprint, pkg/mdao, pkg/refdata,
 // pkg/storage, pkg/kinematics, pkg/allowables, pkg/plm) into mcp.EngineBackend
-// so all 84 MCP tools and aerosym-cli execute real aerospace engineering physics
+// so all 88 MCP tools and aerosym-cli execute real aerospace engineering physics
 // and production TDP exports.
 package livebackend
 
@@ -27,6 +27,7 @@ import (
 	geomio "github.com/cinderflaer/aerosym/pkg/geom/io"
 	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
 	"github.com/cinderflaer/aerosym/pkg/geom/nurbs"
+	"github.com/cinderflaer/aerosym/pkg/hardware"
 	"github.com/cinderflaer/aerosym/pkg/kinematics"
 	"github.com/cinderflaer/aerosym/pkg/livery"
 	"github.com/cinderflaer/aerosym/pkg/mcp"
@@ -49,6 +50,7 @@ type LiveBackend struct {
 	revModels       map[model.RevisionID]*model.AircraftModel
 	activeLivery    *livery.LiverySpec
 	activeRig       *kinematics.RigState
+	activeHardware  *hardware.HardwareLayout
 	ecnStore        *plm.ECNStore
 	lastVerifiedRev model.RevisionID
 }
@@ -89,6 +91,7 @@ func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, 
 			lb.recordRevisionModel(cur)
 			lb.setActiveLivery(nil)
 			lb.setActiveRig(nil)
+			lb.setActiveHardware(nil)
 		}
 		return cur, err
 	}
@@ -114,6 +117,7 @@ func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, 
 			lb.recordRevisionModel(cur)
 			lb.setActiveLivery(nil)
 			lb.setActiveRig(nil)
+			lb.setActiveHardware(nil)
 		}
 		return cur, err
 	}
@@ -134,6 +138,8 @@ func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, 
 	if err == nil {
 		lb.recordRevisionModel(cur)
 		lb.setActiveLivery(nil)
+		lb.setActiveRig(nil)
+		lb.setActiveHardware(nil)
 	}
 	return cur, err
 }
@@ -308,6 +314,16 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 		return lb.handlePLMRequirementsVerify(ctx, m, args)
 	case "plm_ecn_create":
 		return lb.handlePLMECNCreate(ctx, m, args)
+
+	// 3D Hardware Packaging, Propulsion Integration & X-Ray Cutaway
+	case "hardware_catalog":
+		return lb.handleHardwareCatalog(ctx, m, args)
+	case "hardware_layout":
+		return lb.handleHardwareLayout(ctx, m, args)
+	case "hardware_place_or_move":
+		return lb.handleHardwarePlaceOrMove(ctx, m, args)
+	case "hardware_audit_packaging":
+		return lb.handleHardwareAuditPackaging(ctx, m, args)
 	}
 	return nil, nil
 }

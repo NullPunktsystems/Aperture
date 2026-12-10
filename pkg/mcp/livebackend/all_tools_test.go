@@ -21,21 +21,22 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/mcp/livebackend"
 )
 
-// TestAll84MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 84 registered
+// TestAll88MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 88 registered
 // AeroSym MCP tools over real JSON-RPC 2.0 requests against LiveBackend,
 // asserting zero errors, zero "backend_wire_pending" stubs, valid physics/CAD
 // outputs, decoded PNG/SVG visuals with PBR livery & logos, coupled TDP ZIP,
 // SU2/OpenFOAM CFD case exports, all 6 radar/stealth tools, all 5
 // app-debugging tools, all 4 GPU evolution/SIMP tools, all 5
-// competitor-parity tools, all 4 material & livery tools, and all 8
-// blank-scratch modeling, kinematics, MMPDS allowables & PLM tools.
-func TestAll84MCPToolsLiveBackend(t *testing.T) {
+// competitor-parity tools, all 4 material & livery tools, all 8
+// blank-scratch modeling, kinematics, MMPDS allowables & PLM tools, and all 4
+// 3D hardware packaging & coupling tools.
+func TestAll88MCPToolsLiveBackend(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 	srv := mcp.NewServer(mcp.ServerConfig{Backend: livebackend.New()})
 	defer srv.Shutdown()
 
-	// 0. Verify tools/list returns all 84 tools
+	// 0. Verify tools/list returns all 88 tools
 	listResp := srv.HandleRequest(ctx, &mcp.Request{
 		JSONRPC: "2.0",
 		ID:      json.RawMessage(`1`),
@@ -46,11 +47,11 @@ func TestAll84MCPToolsLiveBackend(t *testing.T) {
 	}
 	listMap := listResp.Result.(map[string]any)
 	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
-	if len(descriptors) != 84 {
-		t.Fatalf("expected 84 registered MCP tools, got %d", len(descriptors))
+	if len(descriptors) != 88 {
+		t.Fatalf("expected 88 registered MCP tools, got %d", len(descriptors))
 	}
 
-	called := make(map[string]bool, 84)
+	called := make(map[string]bool, 88)
 	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
 		t.Helper()
 		ctr := callMCPTool(t, srv, name, args)
@@ -864,7 +865,45 @@ func TestAll84MCPToolsLiveBackend(t *testing.T) {
 	}
 
 	// =========================================================================
-	// Final Completeness Gate: Assert ALL 84 registered tools were exercised!
+	// 3D Hardware Packaging, Propulsion Integration & X-Ray Cutaway (4 tools)
+	// =========================================================================
+	_, hwCatOut := call("hardware_catalog", map[string]any{
+		"category": "engine",
+	})
+	if hwCatOut["count"].(float64) < 5 {
+		t.Fatalf("hardware_catalog expected >=5 engines, got %+v", hwCatOut)
+	}
+
+	_, hwLayOut := call("hardware_layout", map[string]any{
+		"mach": 0.90,
+	})
+	if hwLayOut["item_count"].(float64) < 3 {
+		t.Fatalf("hardware_layout expected >=3 default hardware items, got %+v", hwLayOut)
+	}
+
+	_, hwAddOut := call("hardware_place_or_move", map[string]any{
+		"action":       "add",
+		"id":           "ext_drop_tank_test",
+		"catalog_id":   "drop_tank_370gal",
+		"position_cad": []float64{6.5, 2.4, -0.8},
+		"symmetric":    true,
+		"mach":         0.95,
+	})
+	hwDeltas := hwAddOut["coupled_deltas"].(map[string]any)
+	if hwDeltas["delta_cd0"].(float64) <= 0 || hwDeltas["delta_rcs_db"].(float64) <= 0 {
+		t.Fatalf("hardware_place_or_move expected positive drag & RCS deltas for external drop tank, got %+v", hwDeltas)
+	}
+
+	_, hwAuditOut := call("hardware_audit_packaging", map[string]any{
+		"clearance_m": 0.01,
+		"mach":        0.95,
+	})
+	if _, ok := hwAuditOut["packaging"].(map[string]any); !ok {
+		t.Fatalf("hardware_audit_packaging missing packaging report: %+v", hwAuditOut)
+	}
+
+	// =========================================================================
+	// Final Completeness Gate: Assert ALL 88 registered tools were exercised!
 	// =========================================================================
 	var missing []string
 	for _, td := range descriptors {
@@ -873,10 +912,10 @@ func TestAll84MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("coverage gap: %d/84 registered tools were NOT tested: %v", len(missing), missing)
+		t.Fatalf("coverage gap: %d/88 registered tools were NOT tested: %v", len(missing), missing)
 	}
-	if len(called) != 84 {
-		t.Fatalf("expected exactly 84 unique tools called, got %d", len(called))
+	if len(called) != 88 {
+		t.Fatalf("expected exactly 88 unique tools called, got %d", len(called))
 	}
 }
 

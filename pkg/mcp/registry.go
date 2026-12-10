@@ -118,7 +118,7 @@ func execOptsProp() map[string]any {
 }
 
 // ToolSchemaRegistry returns the complete, deterministically ordered registry of
-// all 84 AeroSym MCP tools with full JSON Schemas and SI x-unit annotations.
+// all 88 AeroSym MCP tools with full JSON Schemas and SI x-unit annotations.
 func ToolSchemaRegistry() []ToolDescriptor {
 	reg := []ToolDescriptor{
 		// --- 1. Workspace & Revision Tools (6) ---
@@ -1111,6 +1111,47 @@ func ToolSchemaRegistry() []ToolDescriptor {
 				"affected_parts": strArrayProp("List of affected BOM part IDs or component names"),
 				"author":         strProp("ECN author identifier (default chief-engineer)"),
 				"transition_to":  enumProp([]string{"Draft", "InReview", "Approved", "Released"}, "Optional target governance workflow state"),
+			}),
+		},
+
+		// ── 3D Hardware Packaging, Propulsion Integration & X-Ray Cutaway ──
+		{
+			Name: "hardware_catalog", Category: "hardware", Risk: RiskRead,
+			Description: "List AeroSym's industrial 3D aerospace hardware catalog (turbofans, turboprops, electric motors, S-ducts, TVC nozzles, conformal/wingbox/drop fuel tanks, AESA radar, EOTS, ACES II cockpit, IWB, pylons, gear) with SI dimensions, dry/fuel mass, thrust, electrical, thermal, drag, and RCS parameters.",
+			InputSchema: objSchema(nil, map[string]any{
+				"category": enumProp([]string{"engine", "inlet_nozzle", "fuel", "avionics", "cockpit", "weapons", "gear"}, "Optional hardware subsystem category filter"),
+			}),
+		},
+		{
+			Name: "hardware_layout", Category: "hardware", Risk: RiskRead,
+			Description: "Inspect the active aircraft's placed internal and external 3D hardware layout, built-up structural/dry/fuel mass, CG travel ('potato') envelope, inertia tensor, and coupled aero-propulsive/RCS deltas.",
+			InputSchema: objSchema(nil, map[string]any{
+				"fuel_fraction": numProp("1", "Optional mission fuel fraction override [0..1]"),
+				"mach":          numProp("1", "Optional Mach number for coupled drag/wave-drag/thrust-line evaluation"),
+				"material_id":   strProp("Optional airframe structural material ID for built-up structural mass"),
+			}),
+		},
+		{
+			Name: "hardware_place_or_move", Category: "hardware", Risk: RiskMutate,
+			Description: "Add a catalog hardware subsystem, move an existing item in CAD meters, remove an item, toggle Y-symmetry, or set global fuel fraction, returning updated built-up mass/CG, packaging audit, and coupled aero/RCS deltas.",
+			InputSchema: objSchema(nil, map[string]any{
+				"action":        enumProp([]string{"add", "move", "remove", "set_fuel", "set_symmetric"}, "Mutation action (defaults to add if catalog_id provided, else move)"),
+				"id":            strProp("Hardware instance ID (optional for add, required for move/remove/set_symmetric)"),
+				"catalog_id":    strProp("Canonical hardware catalog ID (required for action=add)"),
+				"position_cad":  vec3Prop("m", "Absolute CAD placement/center coordinates [X, Y, Z] in meters"),
+				"delta_m":       vec3Prop("m", "Relative CAD translation [dX, dY, dZ] in meters for action=move"),
+				"symmetric":     boolProp("Mirror hardware item across Y=0 symmetry plane"),
+				"fuel_fraction": numProp("1", "Global mission fuel fraction [0..1] for action=set_fuel"),
+				"mach":          numProp("1", "Optional Mach number for coupled deltas (default 0.85)"),
+			}),
+		},
+		{
+			Name: "hardware_audit_packaging", Category: "hardware", Risk: RiskRead,
+			Description: "Run full 3D OML containment (protrusion), pairwise 3D AABB interference (clash), electrical power balance, and thermal ECS cooling audit on the active aircraft's hardware layout.",
+			InputSchema: objSchema(nil, map[string]any{
+				"clearance_m": numProp("m", "Inward OML skin clearance margin in meters (default 0.01)"),
+				"mach":        numProp("1", "Optional Mach number for coupled aero/prop/RCS summary (default 0.85)"),
+				"material_id": strProp("Optional airframe structural material ID"),
 			}),
 		},
 	}

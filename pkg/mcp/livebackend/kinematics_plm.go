@@ -66,6 +66,7 @@ func (lb *LiveBackend) handleAircraftNewBlank(ctx context.Context, _ *model.Airc
 	lb.setActiveLivery(nil)
 	rig := kinematics.DefaultRigForModel(updated)
 	lb.setActiveRig(rig)
+	lb.setActiveHardware(nil)
 
 	return map[string]any{
 		"revision_id":       updated.Revision,

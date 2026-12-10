@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cinderflaer/aerosym/internal/ui/app"
+	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/render"
 	"github.com/cinderflaer/aerosym/pkg/render/swrast"
 )
@@ -172,4 +173,85 @@ func TestTelemetryHistoryStrictlyMonotonicOnManeuver(t *testing.T) {
 
 	ctrl.StepFlightSim(0.4)
 	assertMonotonic("after StepFlightSim")
+}
+
+func TestLiveHardwareCouplingAndXRayScene(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController failed: %v", err)
+	}
+	if err := ctrl.LoadReferenceAircraft("5thgen"); err != nil {
+		t.Fatalf("LoadReferenceAircraft(5thgen) failed: %v", err)
+	}
+	if ctrl.LiveHardware == nil || len(ctrl.LiveHardware.Items) < 5 {
+		t.Fatalf("expected populated default hardware layout on 5thgen, got %+v", ctrl.LiveHardware)
+	}
+	if len(ctrl.Scene().HardwareParts) == 0 {
+		t.Fatalf("expected Scene().HardwareParts populated on 5thgen")
+	}
+
+	baseMass := ctrl.LiveHWMass.TotalMassKg
+	baseCD0 := ctrl.LiveAero.CD0Total
+	baseRCS := ctrl.LiveRadar.RCS.Frontal.MedianDBSM
+	baseCmAlpha := ctrl.LiveAero.CmAlpha
+
+	added, err := ctrl.AddHardwareFromCatalog("drop_tank_370gal")
+	if err != nil || added == nil {
+		t.Fatalf("AddHardwareFromCatalog(drop_tank_370gal) failed: %v", err)
+	}
+	if ctrl.LiveHWMass.TotalMassKg <= baseMass {
+		t.Fatalf("expected total mass to increase after adding drop tank: %.1f -> %.1f", baseMass, ctrl.LiveHWMass.TotalMassKg)
+	}
+	if ctrl.LiveAero.CD0Total <= baseCD0 {
+		t.Fatalf("expected CD0 to increase after adding external drop tank: %.5f -> %.5f", baseCD0, ctrl.LiveAero.CD0Total)
+	}
+	if ctrl.LiveRadar.RCS.Frontal.MedianDBSM <= baseRCS {
+		t.Fatalf("expected frontal RCS to increase after adding external drop tank: %.2f -> %.2f", baseRCS, ctrl.LiveRadar.RCS.Frontal.MedianDBSM)
+	}
+
+	// Move engine forward and verify CG and Static Margin (CmAlpha) update immediately
+	baseCGX := ctrl.LiveHWMass.CG.X
+	if !ctrl.MoveHardware("main_engine", math3d.Vec3{X: -1.5}) {
+		t.Fatalf("MoveHardware(main_engine) returned false")
+	}
+	if ctrl.LiveHWMass.CG.X >= baseCGX {
+		t.Fatalf("expected CG.X to shift forward: %.3f -> %.3f", baseCGX, ctrl.LiveHWMass.CG.X)
+	}
+	if ctrl.LiveAero.CmAlpha == baseCmAlpha {
+		t.Fatalf("expected CmAlpha (Static Margin) to update after CG shift")
+	}
+
+	// Fuel burn shifts mass & CG
+	massFull := ctrl.LiveHWMass.TotalMassKg
+	ctrl.SetHardwareFuelFraction(0.25)
+	if ctrl.LiveHWMass.TotalMassKg >= massFull {
+		t.Fatalf("expected fuel burn to reduce total mass: %.1f -> %.1f", massFull, ctrl.LiveHWMass.TotalMassKg)
+	}
+
+	// Symmetry toggle and removal
+	if !ctrl.SetHardwareSymmetric(added.ID, false) {
+		t.Fatalf("SetHardwareSymmetric returned false")
+	}
+	if !ctrl.RemoveHardware(added.ID) {
+		t.Fatalf("RemoveHardware returned false")
+	}
+
+	// Render X-Ray cutaway headlessly
+	ctrl.Shading = swrast.ShadingXRay
+	res, err := render.RenderViewport(context.Background(), render.RenderRequest{
+		Backend:     render.BackendSoftware,
+		Width:       480,
+		Height:      270,
+		Scene:       ctrl.Scene(),
+		Preset:      render.ViewIso34,
+		Shading:     swrast.ShadingXRay,
+		ShowMarkers: true,
+		Theme:       "dark",
+	})
+	if err != nil {
+		t.Fatalf("RenderViewport XRay failed: %v", err)
+	}
+	if img, err := png.Decode(bytes.NewReader(res.PNG)); err != nil || img.Bounds().Dx() != 480 {
+		t.Fatalf("invalid XRay PNG: err=%v", err)
+	}
 }

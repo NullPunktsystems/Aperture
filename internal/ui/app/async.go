@@ -2,14 +2,17 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"image/color"
 	"math"
 	"time"
 
+	"github.com/cinderflaer/aerosym/pkg/hardware"
 	"github.com/cinderflaer/aerosym/pkg/kinematics"
 	"github.com/cinderflaer/aerosym/pkg/materials"
 	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aerosym/pkg/radar/ram"
 	"github.com/cinderflaer/aerosym/pkg/render/scene"
 )
 
@@ -360,4 +363,251 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 		})
 	}
 	return out
+}
+
+// buildHardwareSceneMeshes converts a HardwareLayout into 3D scene.MovingPartMesh entries
+// for swrast X-Ray cutaway & external store rendering.
+func buildHardwareSceneMeshes(layout *hardware.HardwareLayout, clashSet map[string]bool) []scene.MovingPartMesh {
+	if layout == nil || len(layout.Items) == 0 {
+		return nil
+	}
+	hwMeshes := hardware.BuildHardwareMeshes(layout, clashSet)
+	out := make([]scene.MovingPartMesh, 0, len(hwMeshes))
+	for _, hm := range hwMeshes {
+		if hm.Mesh == nil {
+			continue
+		}
+		rb := hm.Mesh.ToRenderBuffers()
+		if rb == nil || len(rb.Positions) == 0 || len(rb.Indices) == 0 {
+			continue
+		}
+		mb := &scene.MeshBuffer{
+			Positions:   rb.Positions,
+			Normals:     rb.Normals,
+			Indices:     rb.Indices,
+			ComponentID: rb.ComponentID,
+			PanelID:     rb.PanelID,
+			BBox:        math3d.EmptyBBox3(),
+		}
+		mb.ComputeBBox()
+		out = append(out, scene.MovingPartMesh{
+			Mesh:     mb,
+			Role:     hm.Role,
+			External: hm.Mount == hardware.MountExternal,
+		})
+	}
+	return out
+}
+
+// defaultPlacementForCatalog picks a sensible initial CAD position and symmetry flag
+// for adding a hardware catalog entry onto the active aircraft.
+func defaultPlacementForCatalog(m *model.AircraftModel, entry hardware.CatalogEntry) (math3d.Vec3, bool) {
+	xMid := 6.0
+	zMid := 0.0
+	fLen := 12.0
+	x0 := 0.0
+	if m != nil && len(m.Geometry.Fuselages) > 0 && len(m.Geometry.Fuselages[0].Sections) >= 2 {
+		f := m.Geometry.Fuselages[0]
+		sFirst := f.Sections[0]
+		sLast := f.Sections[len(f.Sections)-1]
+		x0 = f.OriginCAD.X + sFirst.StationX
+		fLen = math.Max(sLast.StationX-sFirst.StationX, 2.0)
+		xMid = x0 + 0.50*fLen
+		zMid = f.OriginCAD.Z + 0.5*(sFirst.CenterZ+sLast.CenterZ)
+	}
+
+	if entry.Mount == hardware.MountExternal {
+		yWing := 2.4
+		zWing := zMid - 0.5*entry.HeightM - 0.35
+		if m != nil && m.Ref.BRef > 2.0 {
+			yWing = math.Max(1.4, math.Min(0.28*m.Ref.BRef, 6.0))
+		}
+		if m != nil && len(m.Geometry.Wings) > 0 {
+			w0 := m.Geometry.Wings[0]
+			xMid = w0.OriginCAD.X + 0.45*math.Max(m.Ref.CRef, 1.5)
+			zWing = w0.OriginCAD.Z - 0.5*entry.HeightM - 0.28
+		}
+		return math3d.Vec3{X: xMid, Y: yWing, Z: zWing}, true
+	}
+
+	// Internal subsystem placement along fuselage station
+	fracX := 0.55
+	switch entry.Category {
+	case hardware.CategoryAvionics:
+		fracX = 0.14
+	case hardware.CategoryCockpit:
+		fracX = 0.25
+	case hardware.CategoryInletNozzle:
+		fracX = 0.52
+	case hardware.CategoryFuel:
+		fracX = 0.56
+	case hardware.CategoryWeapons:
+		fracX = 0.62
+	case hardware.CategoryGear:
+		fracX = 0.40
+	case hardware.CategoryEngine:
+		fracX = 0.80
+	}
+	return math3d.Vec3{X: x0 + fracX*fLen, Y: 0, Z: zMid}, false
+}
+
+// AddHardwareFromCatalog instantiates a catalog entry onto the live aircraft layout,
+// selects it, recomputes packaging/mass/aero/RCS coupling, and rebuilds the 3D scene.
+func (c *Controller) AddHardwareFromCatalog(catalogID string) (*hardware.HardwareItem, error) {
+	entry, ok := hardware.Lookup(catalogID)
+	if !ok {
+		return nil, fmt.Errorf("hardware: unknown catalog id %q", catalogID)
+	}
+	cur := c.Store.Snapshot()
+	pos, sym := defaultPlacementForCatalog(cur, entry)
+
+	c.mu.Lock()
+	if c.LiveHardware == nil {
+		c.LiveHardware = hardware.DefaultLayoutForModel(cur)
+	}
+	it, err := c.LiveHardware.AddFromCatalog(catalogID, "", pos, sym)
+	if err != nil {
+		c.mu.Unlock()
+		return nil, err
+	}
+	added := *it
+	c.SelectedHardwareID = added.ID
+	c.SelectedComp = 0
+	c.Activity = append(c.Activity, ActivityEntry{
+		Time:    time.Now(),
+		Source:  "HW",
+		Message: fmt.Sprintf("Added %s (%s)", added.Name, added.ID),
+	})
+	c.mu.Unlock()
+
+	c.refreshHardwareCoupling(cur)
+	return &added, nil
+}
+
+// RemoveHardware removes a hardware item by ID, recomputes coupled physics, and rebuilds the 3D scene.
+func (c *Controller) RemoveHardware(id string) bool {
+	cur := c.Store.Snapshot()
+	c.mu.Lock()
+	if c.LiveHardware == nil || !c.LiveHardware.Remove(id) {
+		c.mu.Unlock()
+		return false
+	}
+	if c.SelectedHardwareID == id {
+		c.SelectedHardwareID = ""
+	}
+	c.Activity = append(c.Activity, ActivityEntry{
+		Time:    time.Now(),
+		Source:  "HW",
+		Message: fmt.Sprintf("Removed hardware %s", id),
+	})
+	c.mu.Unlock()
+
+	c.refreshHardwareCoupling(cur)
+	return true
+}
+
+// MoveHardware translates a hardware item by delta in CAD meters, recomputes coupled physics,
+// and rebuilds the 3D scene.
+func (c *Controller) MoveHardware(id string, delta math3d.Vec3) bool {
+	cur := c.Store.Snapshot()
+	c.mu.Lock()
+	if c.LiveHardware == nil || !c.LiveHardware.Move(id, delta) {
+		c.mu.Unlock()
+		return false
+	}
+	c.mu.Unlock()
+
+	c.refreshHardwareCoupling(cur)
+	return true
+}
+
+// SetHardwareFuelFraction updates the global mission fuel fraction [0..1] across all fuel tanks,
+// recomputes built-up mass/CG/Static Margin, and rebuilds the 3D scene.
+func (c *Controller) SetHardwareFuelFraction(frac float64) {
+	if frac < 0 {
+		frac = 0
+	} else if frac > 1 {
+		frac = 1
+	}
+	cur := c.Store.Snapshot()
+	c.mu.Lock()
+	c.FuelFraction = frac
+	if c.LiveHardware == nil {
+		c.LiveHardware = hardware.DefaultLayoutForModel(cur)
+	}
+	c.LiveHardware.FuelFraction = frac
+	for i := range c.LiveHardware.Items {
+		c.LiveHardware.Items[i].FuelFraction = frac
+	}
+	c.mu.Unlock()
+
+	c.refreshHardwareCoupling(cur)
+}
+
+// SetHardwareSymmetric toggles Y-mirroring for a hardware item, recomputes coupled physics,
+// and rebuilds the 3D scene.
+func (c *Controller) SetHardwareSymmetric(id string, sym bool) bool {
+	cur := c.Store.Snapshot()
+	c.mu.Lock()
+	if c.LiveHardware == nil {
+		c.mu.Unlock()
+		return false
+	}
+	it := c.LiveHardware.Find(id)
+	if it == nil {
+		c.mu.Unlock()
+		return false
+	}
+	it.Symmetric = sym
+	c.mu.Unlock()
+
+	c.refreshHardwareCoupling(cur)
+	return true
+}
+
+// refreshHardwareCoupling recomputes hardware packaging audit, built-up mass/CG/inertia,
+// coupled aero/prop/RCS deltas, live aero & radar coupling, and rebuilds the 3D scene.
+func (c *Controller) refreshHardwareCoupling(cur *model.AircraftModel) {
+	c.mu.RLock()
+	hwSnap := c.LiveHardware.Clone()
+	mach := c.AeroMach
+	refID := c.ActiveRefID
+	band := c.RadarBand
+	ramName := c.RadarRAMName
+	matID := ""
+	if c.ActiveLivery != nil {
+		matID = c.ActiveLivery.ComponentMaterials["fuselage"]
+	}
+	baseCGX := c.baseHWCGX
+	baseCGValid := c.baseHWCGValid
+	c.mu.RUnlock()
+	if mach <= 0 {
+		mach = 0.65
+	}
+	if band == "" {
+		band = ram.BandX
+	}
+
+	packRep := hardware.AuditPackaging(cur, hwSnap)
+	massRep := hardware.ComputeBuiltUpMass(cur, hwSnap, matID)
+	cgShiftX := 0.0
+	if baseCGValid && massRep.TotalMassKg > 1.0 {
+		cgShiftX = massRep.CG.X - baseCGX
+	}
+	deltas := hardware.ComputeCoupledDeltas(cur, hwSnap, mach)
+	aeroRes := computeLiveAero(context.Background(), cur, mach, deltas, cgShiftX)
+	radarRes := computeLiveRadar(context.Background(), cur, refID, band, ramName, deltas.DeltaRCSdB)
+
+	c.mu.Lock()
+	c.LiveHWPack = packRep
+	c.LiveHWMass = massRep
+	c.LiveHWDeltas = deltas
+	c.LiveAero = aeroRes
+	if radarRes != nil {
+		c.LiveRadar = radarRes
+	}
+	c.mu.Unlock()
+
+	c.RebuildScene()
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
 }

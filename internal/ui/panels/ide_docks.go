@@ -18,6 +18,7 @@ import (
 	"github.com/cinderflaer/aerosym/internal/ui/dock"
 	"github.com/cinderflaer/aerosym/internal/ui/schema"
 	"github.com/cinderflaer/aerosym/internal/ui/theme"
+	"github.com/cinderflaer/aerosym/pkg/hardware"
 	"github.com/cinderflaer/aerosym/pkg/livery"
 	"github.com/cinderflaer/aerosym/pkg/materials"
 	"github.com/cinderflaer/aerosym/pkg/math3d"
@@ -217,6 +218,7 @@ func (p *IDEExplorerPanel) layoutProjectTree(gtx layout.Context, th *theme.Theme
 						tag: "FUS", label: shortComponentName(fus.Name),
 						meta: fmt.Sprintf("%d sta", len(fus.Sections)),
 						onClick: func() {
+							p.ctrl.SelectedHardwareID = ""
 							if p.ctrl.SelectedComp == compID {
 								p.expanded[fKey] = !fExp
 							} else {
@@ -236,6 +238,7 @@ func (p *IDEExplorerPanel) layoutProjectTree(gtx layout.Context, th *theme.Theme
 								tag: "STA", label: fmt.Sprintf("Loop %d", sIdx+1),
 								meta: fmt.Sprintf("X=%.2fm", sx),
 								onClick: func() {
+									p.ctrl.SelectedHardwareID = ""
 									p.ctrl.SelectedComp = compID
 									p.ctrl.ActiveStation = sIdx
 									p.ctrl.RebuildScene()
@@ -277,12 +280,51 @@ func (p *IDEExplorerPanel) layoutProjectTree(gtx layout.Context, th *theme.Theme
 						selected: p.ctrl.SelectedComp == compID,
 						tag: tag, label: shortComponentName(wg.Name), meta: meta,
 						onClick: func() {
+							p.ctrl.SelectedHardwareID = ""
 							p.ctrl.SelectedComp = compID
 							p.ctrl.RebuildScene()
 							p.ctrl.MarkDirty(app.DirtyLayout)
 						},
 					})
 				}
+			}
+		}
+
+		// Hardware & Internals (3D Packaging Tree)
+		hwExp := p.isExpanded("hardware", true)
+		var hwItems []hardware.HardwareItem
+		if p.ctrl.LiveHardware != nil {
+			hwItems = p.ctrl.LiveHardware.Items
+		}
+		add(explorerRow{
+			key: "hardware", depth: 1, hasChildren: len(hwItems) > 0, expanded: hwExp,
+			tag: "HW", label: "Hardware & Internals", meta: fmt.Sprintf("%d items", len(hwItems)),
+			onClick: func() {
+				p.expanded["hardware"] = !hwExp
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			},
+		})
+		if hwExp {
+			clashIDs := p.ctrl.LiveHWPack.ClashIDs
+			for _, it := range hwItems {
+				item := it
+				tag := hwCategoryTag(item)
+				meta := fmt.Sprintf("%.0fkg", item.DryMassKg*float64(item.InstanceCount()))
+				if clashIDs != nil && clashIDs[item.ID] {
+					tag = "!"
+					meta = "CLASH"
+				}
+				add(explorerRow{
+					key: "hw_" + item.ID, depth: 2,
+					selected: p.ctrl.SelectedHardwareID == item.ID,
+					tag: tag, label: shortComponentName(item.Name), meta: meta,
+					onClick: func() {
+						p.ctrl.SelectedHardwareID = item.ID
+						p.ctrl.SelectedComp = 0
+						p.ctrl.RebuildScene()
+						p.ctrl.MarkDirty(app.DirtyLayout)
+					},
+				})
 			}
 		}
 
@@ -408,11 +450,14 @@ func (p *IDEExplorerPanel) layoutPrimitives(gtx layout.Context, th *theme.Theme)
 		return layout.Dimensions{Size: gtx.Constraints.Max}
 	}
 	type primRow struct {
-		isCat bool
-		catK  string
-		title string
-		exp   bool
-		item  schema.PrimitiveItem
+		isCat    bool
+		catK     string
+		title    string
+		exp      bool
+		item     schema.PrimitiveItem
+		hwCatID  string
+		hwLabel  string
+		hwMeta   string
 	}
 	var rows []primRow
 	for ci, cat := range p.sc.Primitives {
@@ -426,7 +471,50 @@ func (p *IDEExplorerPanel) layoutPrimitives(gtx layout.Context, th *theme.Theme)
 		}
 	}
 
-	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+	// Dynamic 3D Hardware & Propulsion Catalog grouped into 5 industrial categories
+	hwGroups := []struct {
+		key   string
+		title string
+		cats  []hardware.Category
+	}{
+		{"hw_cat_prop", "Propulsion", []hardware.Category{hardware.CategoryEngine}},
+		{"hw_cat_duct", "Inlets & Nozzles", []hardware.Category{hardware.CategoryInletNozzle}},
+		{"hw_cat_fuel", "Fuel & Energy", []hardware.Category{hardware.CategoryFuel}},
+		{"hw_cat_av", "Avionics & Cockpit", []hardware.Category{hardware.CategoryAvionics, hardware.CategoryCockpit}},
+		{"hw_cat_wpn", "Weapons & Gear", []hardware.Category{hardware.CategoryWeapons, hardware.CategoryGear}},
+	}
+	catalog := hardware.Catalog()
+	for _, grp := range hwGroups {
+		exp := p.isExpanded(grp.key, true)
+		rows = append(rows, primRow{isCat: true, catK: grp.key, title: grp.title, exp: exp})
+		if exp {
+			for _, entry := range catalog {
+				matched := false
+				for _, c := range grp.cats {
+					if entry.Category == c {
+						matched = true
+						break
+					}
+				}
+				if !matched {
+					continue
+				}
+				meta := fmt.Sprintf("%.0fkg", entry.DryMassKg)
+				if entry.ThrustSLkN > 0 {
+					meta = fmt.Sprintf("%.0fkN", entry.ThrustSLkN)
+				} else if entry.FuelCapacityKg > 0 {
+					meta = fmt.Sprintf("%.0fkgF", entry.FuelCapacityKg)
+				}
+				rows = append(rows, primRow{
+					hwCatID: entry.ID,
+					hwLabel: shortComponentName(entry.Name),
+					hwMeta:  meta,
+				})
+			}
+		}
+	}
+
+	dims := p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		r := rows[i]
 		if r.isCat {
 			ck := r.catK
@@ -436,11 +524,23 @@ func (p *IDEExplorerPanel) layoutPrimitives(gtx layout.Context, th *theme.Theme)
 				p.ctrl.MarkDirty(app.DirtyLayout)
 			})
 		}
+		if r.hwCatID != "" {
+			catID := r.hwCatID
+			return components.TreeRow(gtx, th, p.click("hw_prim_"+catID), 1, false, false, false, "+", r.hwLabel, r.hwMeta, func() {
+				if _, err := p.ctrl.AddHardwareFromCatalog(catID); err == nil {
+					p.ctrl.ShowRCSOverlay = false
+					p.ctrl.Shading = swrast.ShadingXRay
+					p.ctrl.RebuildScene()
+				}
+			})
+		}
 		it := r.item
 		return components.TreeRow(gtx, th, p.click("prim_item_"+it.ID), 1, false, false, false, "+", it.Label, it.Meta, func() {
 			executePrimitiveCommand(p.ctrl, it.CommandID)
 		})
 	})
+	drawThinScrollbar(gtx, th, &p.list, len(rows), dims)
+	return dims
 }
 
 // executePrimitiveCommand dispatches aerospace primitive / mechanism commands
@@ -550,6 +650,7 @@ type IDEStructurePanel struct {
 	togWire  widget.Clickable
 	togCp    widget.Clickable
 	togRCS   widget.Clickable
+	togXRay  widget.Clickable
 	togMach  widget.Clickable
 	togSlice widget.Clickable
 	togDark  widget.Clickable
@@ -701,7 +802,19 @@ func (p *IDEStructurePanel) layoutLayers(gtx layout.Context, th *theme.Theme) la
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return components.PropRowToggle(gtx, th, "Mach Cone", c.ShowMachCone, true, &p.togMach, func() {
+			isXRay := c.Shading == swrast.ShadingXRay
+			return components.PropRowToggle(gtx, th, "X-Ray Cutaway", isXRay, true, &p.togXRay, func() {
+				c.ShowRCSOverlay = false
+				if isXRay {
+					c.Shading = swrast.ShadingMatte
+				} else {
+					c.Shading = swrast.ShadingXRay
+				}
+				c.RebuildScene()
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowToggle(gtx, th, "Mach Cone", c.ShowMachCone, false, &p.togMach, func() {
 				c.ShowMachCone = !c.ShowMachCone
 				c.RebuildScene()
 			})
@@ -964,6 +1077,12 @@ func (p *IDEPropertyGridPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 }
 
 func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *theme.Theme, m *model.AircraftModel) layout.Dimensions {
+	if p.ctrl.SelectedHardwareID != "" && p.ctrl.LiveHardware != nil {
+		if it := p.ctrl.LiveHardware.Find(p.ctrl.SelectedHardwareID); it != nil {
+			return p.layoutHardwarePropertyGrid(gtx, th, *it)
+		}
+	}
+
 	sel := int(p.ctrl.SelectedComp)
 	nFus := len(m.Geometry.Fuselages)
 
@@ -994,12 +1113,13 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 	}
 
 	type gridRow struct {
-		isCat bool
-		catK  string
-		title string
-		exp   bool
-		even  bool
-		def   schema.PropRowDef
+		isCat  bool
+		catK   string
+		title  string
+		exp    bool
+		even   bool
+		def    schema.PropRowDef
+		custom func(gtx layout.Context) layout.Dimensions
 	}
 	var rows []gridRow
 	for _, cat := range cats {
@@ -1013,6 +1133,16 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		}
 	}
 
+	// Always show live Built-Up Mass, CG & Packaging section
+	mbKey := "hw_mass_bal"
+	mbExp := p.isCatExpanded(mbKey, true)
+	rows = append(rows, gridRow{isCat: true, catK: mbKey, title: "Built-Up Mass, CG & Packaging", exp: mbExp})
+	if mbExp {
+		for _, fn := range p.builtUpMassRows(th) {
+			rows = append(rows, gridRow{custom: fn})
+		}
+	}
+
 	dims := p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		r := rows[i]
 		if r.isCat {
@@ -1023,10 +1153,172 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 				p.ctrl.MarkDirty(app.DirtyLayout)
 			})
 		}
+		if r.custom != nil {
+			return r.custom(gtx)
+		}
 		return p.layoutPropRow(gtx, th, m, fIdx, wIdx, r.def, r.even)
 	})
 	drawThinScrollbar(gtx, th, &p.list, len(rows), dims)
 	return dims
+}
+
+func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th *theme.Theme, it hardware.HardwareItem) layout.Dimensions {
+	c := p.ctrl
+	itemID := it.ID
+	cnt := float64(it.InstanceCount())
+	mountStr := "Internal"
+	if it.Mount == hardware.MountExternal {
+		mountStr = "External"
+	}
+	packStatus := hwPackagingStatus(it.ID, c.LiveHWPack)
+	pwrStr := fmt.Sprintf("+%.0f / -%.0f kW", it.PowerGenKW*cnt, it.PowerDrawKW*cnt)
+	thmStr := fmt.Sprintf("+%.0f / -%.0f kW", it.CoolingCapKW*cnt, it.HeatRejectKW*cnt)
+
+	var rowFns []func(gtx layout.Context) layout.Dimensions
+	rowFns = append(rowFns,
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Selected Hardware", true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Name", shortComponentName(it.Name), false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Category", string(it.Category), true)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Mount", mountStr, false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowToggle(gtx, th, "Symmetric", it.Symmetric, true, p.click("hw_sym_"+itemID), func() {
+				c.SetHardwareSymmetric(itemID, !it.Symmetric)
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowStepper(gtx, th, "Position X", fmt.Sprintf("%.2f m", it.PositionCAD.X), false,
+				p.click("hw_dec_x_"+itemID), p.click("hw_inc_x_"+itemID),
+				func() { c.MoveHardware(itemID, math3d.Vec3{X: -0.20}) },
+				func() { c.MoveHardware(itemID, math3d.Vec3{X: 0.20}) },
+			)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowStepper(gtx, th, "Position Y", fmt.Sprintf("%.2f m", it.PositionCAD.Y), true,
+				p.click("hw_dec_y_"+itemID), p.click("hw_inc_y_"+itemID),
+				func() { c.MoveHardware(itemID, math3d.Vec3{Y: -0.15}) },
+				func() { c.MoveHardware(itemID, math3d.Vec3{Y: 0.15}) },
+			)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowStepper(gtx, th, "Position Z", fmt.Sprintf("%.2f m", it.PositionCAD.Z), false,
+				p.click("hw_dec_z_"+itemID), p.click("hw_inc_z_"+itemID),
+				func() { c.MoveHardware(itemID, math3d.Vec3{Z: -0.10}) },
+				func() { c.MoveHardware(itemID, math3d.Vec3{Z: 0.10}) },
+			)
+		},
+	)
+	if it.FuelCapacityKg > 0 {
+		rowFns = append(rowFns, func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("sl_hw_fuel_" + itemID)
+			components.SetSliderNorm(fl, c.FuelFraction*100.0, 0, 100)
+			dims, ch := components.PropRowSlider(gtx, th, "Fuel Level", fmt.Sprintf("%.0f%%", c.FuelFraction*100.0), true, fl)
+			if ch {
+				c.SetHardwareFuelFraction(components.SliderValue(fl, 0, 100) / 100.0)
+			}
+			return dims
+		})
+	}
+	rowFns = append(rowFns,
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Dry Mass", fmt.Sprintf("%.0f kg", it.DryMassKg*cnt), false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Thrust SL", fmt.Sprintf("%.1f kN", it.ThrustSLkN*cnt), true)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Power Gen/Draw", pwrStr, false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Cool / Heat", thmStr, true)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Packaging", packStatus, false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, p.click("hw_rm_"+itemID), "Remove Hardware", false, func() {
+							c.RemoveHardware(itemID)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, p.click("hw_back_airframe"), "Airframe", false, func() {
+							c.SelectedHardwareID = ""
+							c.MarkDirty(app.DirtyLayout)
+						})
+					}),
+				)
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Built-Up Mass, CG & Packaging", true, nil)
+		},
+	)
+	rowFns = append(rowFns, p.builtUpMassRows(th)...)
+
+	dims := p.list.Layout(gtx, len(rowFns), func(gtx layout.Context, i int) layout.Dimensions {
+		return rowFns[i](gtx)
+	})
+	drawThinScrollbar(gtx, th, &p.list, len(rowFns), dims)
+	return dims
+}
+
+func (p *IDEPropertyGridPanel) builtUpMassRows(th *theme.Theme) []func(gtx layout.Context) layout.Dimensions {
+	c := p.ctrl
+	hm := c.LiveHWMass
+	hp := c.LiveHWPack
+	hd := c.LiveHWDeltas
+	clashSummary := "OK (0)"
+	if len(hp.Issues) > 0 {
+		clashSummary = fmt.Sprintf("%d issues", len(hp.Issues))
+	}
+	return []func(gtx layout.Context) layout.Dimensions{
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Airframe Struct", fmt.Sprintf("%.0f kg", hm.AirframeStructKg), false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Hardware Dry", fmt.Sprintf("%.0f kg", hm.HardwareDryKg), true)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Fuel Mass", fmt.Sprintf("%.0f kg", hm.FuelMassKg), false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("sl_global_fuel_frac")
+			components.SetSliderNorm(fl, c.FuelFraction*100.0, 0, 100)
+			dims, ch := components.PropRowSlider(gtx, th, "Fuel Fraction", fmt.Sprintf("%.0f%%", c.FuelFraction*100.0), true, fl)
+			if ch {
+				c.SetHardwareFuelFraction(components.SliderValue(fl, 0, 100) / 100.0)
+			}
+			return dims
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Total MTOW", fmt.Sprintf("%.0f kg", hm.TotalMassKg), false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "CG X / Travel", fmt.Sprintf("%.2fm (Δ%.2fm)", hm.CG.X, hm.CGShiftM), true)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Installed T/W", fmt.Sprintf("%.2f", hd.InstalledTWR), false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Power Gen/Draw", fmt.Sprintf("%.0f / %.0f kW", hp.PowerGenKW, hp.PowerDrawKW), true)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Thermal Cool/Heat", fmt.Sprintf("%.0f / %.0f kW", hp.CoolingCapKW, hp.HeatRejectKW), false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Packaging Clashes", clashSummary, true)
+		},
+	}
 }
 
 func (p *IDEPropertyGridPanel) layoutPropRow(gtx layout.Context, th *theme.Theme, m *model.AircraftModel, fIdx, wIdx int, def schema.PropRowDef, even bool) layout.Dimensions {
@@ -1470,6 +1762,16 @@ func (p *IDEPropertyGridPanel) layoutPhysics(gtx layout.Context, th *theme.Theme
 		{cat: true, label: "6-DOF Flight & FBW"},
 		{label: "Phase Margin", val: fmt.Sprintf("%.1f°", c.LiveFlight.Margins.PhaseMarginDeg)},
 		{label: "Gain Margin", val: fmt.Sprintf("%.1f dB", c.LiveFlight.Margins.GainMarginDB)},
+		{cat: true, label: "Built-Up Mass, CG & Packaging"},
+		{label: "Airframe Struct", val: fmt.Sprintf("%.0f kg", c.LiveHWMass.AirframeStructKg)},
+		{label: "Hardware Dry", val: fmt.Sprintf("%.0f kg", c.LiveHWMass.HardwareDryKg)},
+		{label: "Fuel Mass", val: fmt.Sprintf("%.0f kg (%.0f%%)", c.LiveHWMass.FuelMassKg, c.FuelFraction*100.0)},
+		{label: "Total MTOW", val: fmt.Sprintf("%.0f kg", c.LiveHWMass.TotalMassKg)},
+		{label: "CG X / Travel", val: fmt.Sprintf("%.2fm (Δ%.2fm)", c.LiveHWMass.CG.X, c.LiveHWMass.CGShiftM)},
+		{label: "Installed T/W", val: fmt.Sprintf("%.2f", c.LiveHWDeltas.InstalledTWR)},
+		{label: "Power Gen/Draw", val: fmt.Sprintf("%.0f / %.0f kW", c.LiveHWPack.PowerGenKW, c.LiveHWPack.PowerDrawKW)},
+		{label: "Thermal Cool/Heat", val: fmt.Sprintf("%.0f / %.0f kW", c.LiveHWPack.CoolingCapKW, c.LiveHWPack.HeatRejectKW)},
+		{label: "Packaging Clashes", val: fmt.Sprintf("%d issues", len(c.LiveHWPack.Issues))},
 	}
 
 	evenIdx := 0
@@ -1511,7 +1813,8 @@ func (p *IDEUtilityPanel) Title() string    { return "Utility Console" }
 
 func (p *IDEUtilityPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	p.list.Axis = layout.Vertical
-	tabs := []string{fmt.Sprintf("DFM (%d)", len(p.ctrl.DFMFindings)), "Console", "Req", "Telemetry", "MCP"}
+	totalDFM := len(p.ctrl.DFMFindings) + len(p.ctrl.LiveHWPack.Issues)
+	tabs := []string{fmt.Sprintf("DFM (%d)", totalDFM), "Console", "Req", "Telemetry", "MCP"}
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		// Unified 24dp flat IDE tab strip on the left + contextual actions on the right (never clips!)
@@ -1611,6 +1914,21 @@ func (p *IDEUtilityPanel) layoutProblems(gtx layout.Context, th *theme.Theme) la
 			{Text: f.RuleID},
 			{Text: f.PartName},
 			{Text: f.Message},
+		})
+	}
+	for _, iss := range p.ctrl.LiveHWPack.Issues {
+		comp := iss.ItemID
+		if comp == "" {
+			comp = "Aircraft"
+		}
+		if iss.OtherItemID != "" {
+			comp = comp + " / " + iss.OtherItemID
+		}
+		rows = append(rows, []components.TableCell{
+			{Text: "BLOCK", IsBadge: true, Tone: components.ToneCritical},
+			{Text: "HW-" + string(iss.Kind)},
+			{Text: comp},
+			{Text: iss.Message},
 		})
 	}
 	if len(rows) == 0 {
@@ -1744,6 +2062,44 @@ func clampF64(v, lo, hi float64) float64 {
 		}
 	}
 	return v
+}
+
+func hwCategoryTag(it hardware.HardwareItem) string {
+	switch it.Category {
+	case hardware.CategoryEngine:
+		return "ENG"
+	case hardware.CategoryInletNozzle:
+		return "DCT"
+	case hardware.CategoryFuel:
+		return "FUL"
+	case hardware.CategoryAvionics:
+		return "AVR"
+	case hardware.CategoryCockpit:
+		return "CKP"
+	case hardware.CategoryWeapons:
+		if it.Mount == hardware.MountExternal {
+			return "PYL"
+		}
+		return "IWB"
+	case hardware.CategoryGear:
+		return "LND"
+	default:
+		return "HW"
+	}
+}
+
+func hwPackagingStatus(id string, pack hardware.PackagingReport) string {
+	for _, iss := range pack.Protrusions {
+		if iss.ItemID == id {
+			return "PROTRUSION"
+		}
+	}
+	for _, iss := range pack.Clashes {
+		if iss.ItemID == id || iss.OtherItemID == id {
+			return "CLASH"
+		}
+	}
+	return "OK"
 }
 
 // Ensure context import is used when Solve Now is triggered from panels if needed.

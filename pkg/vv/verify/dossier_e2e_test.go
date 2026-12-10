@@ -125,7 +125,7 @@ func TestVV_CertificationDossierEndToEnd(t *testing.T) {
 			},
 			{
 				ID:           "MCP-01",
-				Name:         "MCP Schema Registry (84 Tools) & Ref-1..4 Coverage",
+				Name:         "MCP Schema Registry (88 Tools) & Ref-1..4 Coverage",
 				Subsystem:    "pkg/mcp",
 				Category:     vv.CategoryMCPCompliance,
 				TargetCAS:    vv.CASLevel4,
@@ -137,7 +137,7 @@ func TestVV_CertificationDossierEndToEnd(t *testing.T) {
 					}
 					toolCount := float64(len(mcp.ToolSchemaRegistry()))
 					return []vv.CheckResult{
-						vv.CheckScalar(vv.ToleranceSpec{Name: "MCPToolCount", Unit: "count", AbsTol: 0}, 84, toolCount),
+						vv.CheckScalar(vv.ToleranceSpec{Name: "MCPToolCount", Unit: "count", AbsTol: 0}, 88, toolCount),
 						vv.CheckScalar(vv.ToleranceSpec{Name: "RefAircraftCount", Unit: "count", AbsTol: 0}, 4, float64(len(allRef))),
 					}, &model.SolverDiagnostics{Converged: true, Iterations: 1}, nil
 				},

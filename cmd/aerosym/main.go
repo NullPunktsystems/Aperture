@@ -56,7 +56,7 @@ func main() {
 	flag.StringVar(&opts.sockPath, "ipc-socket", "", "Unix domain socket path for Live MCP Attached Mode")
 	flag.StringVar(&opts.mode, "mode", "model", "Initial document tab: model|3d|aero|prop|struct|stealth|fly|optimize|blueprint|plm")
 	flag.StringVar(&opts.ref, "ref", "f16", "Initial reference aircraft: blank|c172|b747|f16|hale|5thgen")
-	flag.StringVar(&opts.shading, "shading", "matte", "Initial 3D shading: matte|wire|cp|rcs")
+	flag.StringVar(&opts.shading, "shading", "matte", "Initial 3D shading: matte|wire|cp|rcs|xray")
 	flag.StringVar(&opts.serverURL, "server", "", "Remote enterprise aerosym-server URL (empty = Minecraft-style local integrated server)")
 	flag.StringVar(&opts.token, "token", "", "Bearer session token for remote aerosym-server")
 	flag.StringVar(&opts.user, "user", "", "Username (or user:pass) for remote aerosym-server login")
@@ -192,6 +192,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		ctrl.ShowRCSOverlay = true
 		ctrl.Colormap = "turbo"
 		ctrl.Shading = swrast.ShadingColormap
+		ctrl.RebuildScene()
+	case "xray", "x-ray", "cutaway":
+		ctrl.ShowRCSOverlay = false
+		ctrl.Shading = swrast.ShadingXRay
 		ctrl.RebuildScene()
 	default:
 		ctrl.ShowRCSOverlay = false
@@ -368,6 +372,8 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			return ctrl.Shading == swrast.ShadingColormap && !ctrl.ShowRCSOverlay
 		case "shade_rcs":
 			return ctrl.Shading == swrast.ShadingColormap && ctrl.ShowRCSOverlay
+		case "shade_xray":
+			return ctrl.Shading == swrast.ShadingXRay
 		case "toggle_slice":
 			return ctrl.SliceActive
 		case "toggle_mach":
@@ -539,6 +545,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			ctrl.ShowRCSOverlay = true
 			ctrl.Colormap = "turbo"
 			ctrl.Shading = swrast.ShadingColormap
+			ctrl.RebuildScene()
+		case "shade_xray":
+			ctrl.ShowRCSOverlay = false
+			ctrl.Shading = swrast.ShadingXRay
 			ctrl.RebuildScene()
 		case "cam_iso":
 			ctrl.Camera.Snap(camera.PresetIso)
