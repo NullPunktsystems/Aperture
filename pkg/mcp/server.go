@@ -1,0 +1,796 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aerosym/pkg/mdao"
+	"github.com/cinderflaer/aerosym/pkg/model"
+)
+
+// ServerConfig configures an AeroSym MCP Server instance.
+type ServerConfig struct {
+	Name    string
+	Version string
+	Backend EngineBackend
+	Budget  BudgetConfig
+	Clock   func() time.Time
+}
+
+// Server implements the MCP 2025-03-26 JSON-RPC 2.0 protocol engine.
+type Server struct {
+	name    string
+	version string
+	backend EngineBackend
+	jobs    *JobManager
+	cache   *RunCache
+	tools   []ToolDescriptor
+	toolMap map[string]ToolDescriptor
+	clock   func() time.Time
+
+	mu          sync.RWMutex
+	subs        map[string]bool
+	inFlight    map[string]context.CancelFunc
+	notifyFn    func(Notification)
+	runSeq      atomic.Uint64
+	initialized atomic.Bool
+}
+
+// NewServer creates a fully registered AeroSym MCP server with all 52 tools,
+// aerosym:// resources, and 5 industrial prompt templates.
+func NewServer(cfg ServerConfig) *Server {
+	if cfg.Name == "" {
+		cfg.Name = "aerosym-mcp"
+	}
+	if cfg.Version == "" {
+		cfg.Version = "1.0.0"
+	}
+	if cfg.Backend == nil {
+		cfg.Backend = NewHeadlessBackend()
+	}
+	if cfg.Budget.MaxConcurrentJobs <= 0 {
+		cfg.Budget = DefaultBudgetConfig()
+	}
+	if cfg.Clock == nil {
+		cfg.Clock = func() time.Time { return time.Now().UTC() }
+	}
+	tools := ToolSchemaRegistry()
+	tmap := make(map[string]ToolDescriptor, len(tools))
+	for _, td := range tools {
+		tmap[td.Name] = td
+	}
+	return &Server{
+		name:     cfg.Name,
+		version:  cfg.Version,
+		backend:  cfg.Backend,
+		jobs:     NewJobManager(cfg.Budget),
+		cache:    NewRunCache(512),
+		tools:    tools,
+		toolMap:  tmap,
+		clock:    cfg.Clock,
+		subs:     make(map[string]bool),
+		inFlight: make(map[string]context.CancelFunc),
+	}
+}
+
+// SetNotifier binds a transport-level notification callback (for progress & resource updates).
+func (s *Server) SetNotifier(fn func(Notification)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.notifyFn = fn
+}
+
+// Shutdown cancels all in-flight requests and async jobs cleanly.
+func (s *Server) Shutdown() {
+	s.jobs.CancelAll()
+	s.mu.Lock()
+	for _, cancel := range s.inFlight {
+		cancel()
+	}
+	s.inFlight = make(map[string]context.CancelFunc)
+	s.mu.Unlock()
+}
+
+func (s *Server) emit(n Notification) {
+	n.JSONRPC = "2.0"
+	s.mu.RLock()
+	fn := s.notifyFn
+	s.mu.RUnlock()
+	if fn != nil {
+		fn(n)
+	}
+}
+
+func (s *Server) emitProgress(token any, progress, total float64, msg string) {
+	if token == nil {
+		return
+	}
+	s.emit(Notification{
+		Method: "notifications/progress",
+		Params: map[string]any{
+			"progressToken": token,
+			"progress":      progress,
+			"total":         total,
+			"message":       msg,
+		},
+	})
+}
+
+// HandleRaw parses a single JSON-RPC 2.0 request frame and returns the response
+// (or nil for notifications).
+func (s *Server) HandleRaw(ctx context.Context, raw []byte) (*Response, error) {
+	var req Request
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return &Response{
+			JSONRPC: "2.0",
+			Error:   &RPCError{Code: CodeParseError, Message: "parse error: " + err.Error()},
+		}, nil
+	}
+	if req.JSONRPC != "2.0" || req.Method == "" {
+		return &Response{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Error:   &RPCError{Code: CodeInvalidRequest, Message: "invalid JSON-RPC 2.0 request"},
+		}, nil
+	}
+	return s.HandleRequest(ctx, &req), nil
+}
+
+// HandleRequest dispatches a parsed JSON-RPC 2.0 request or notification.
+func (s *Server) HandleRequest(ctx context.Context, req *Request) *Response {
+	if req.IsNotification() {
+		s.handleNotification(req)
+		return nil
+	}
+
+	reqKey := string(req.ID)
+	reqCtx, cancel := context.WithCancel(ctx)
+	s.mu.Lock()
+	s.inFlight[reqKey] = cancel
+	s.mu.Unlock()
+	defer func() {
+		cancel()
+		s.mu.Lock()
+		delete(s.inFlight, reqKey)
+		s.mu.Unlock()
+	}()
+
+	res, rpcErr := s.dispatch(reqCtx, req)
+	if rpcErr != nil {
+		return &Response{JSONRPC: "2.0", ID: req.ID, Error: rpcErr}
+	}
+	return &Response{JSONRPC: "2.0", ID: req.ID, Result: res}
+}
+
+func (s *Server) handleNotification(req *Request) {
+	switch req.Method {
+	case "notifications/initialized":
+		s.initialized.Store(true)
+	case "notifications/cancelled":
+		var p struct {
+			RequestID json.RawMessage `json:"requestId"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err == nil {
+			s.mu.RLock()
+			cancel := s.inFlight[string(p.RequestID)]
+			s.mu.RUnlock()
+			if cancel != nil {
+				cancel()
+			}
+		}
+	}
+}
+
+func (s *Server) dispatch(ctx context.Context, req *Request) (any, *RPCError) {
+	switch req.Method {
+	case "initialize":
+		var p struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		ver := ProtocolVersionLatest
+		if p.ProtocolVersion == ProtocolVersionCompat {
+			ver = ProtocolVersionCompat
+		}
+		return map[string]any{
+			"protocolVersion": ver,
+			"capabilities": map[string]any{
+				"tools":       map[string]any{"listChanged": false},
+				"resources":   map[string]any{"subscribe": true, "listChanged": true},
+				"prompts":     map[string]any{"listChanged": false},
+				"logging":     map[string]any{},
+				"completions": map[string]any{},
+			},
+			"serverInfo": map[string]any{
+				"name":    s.name,
+				"version": s.version,
+				"mode":    s.backend.Mode(),
+			},
+		}, nil
+
+	case "ping":
+		return map[string]any{}, nil
+
+	case "tools/list":
+		return map[string]any{"tools": s.tools}, nil
+
+	case "tools/call":
+		var p struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+			Meta      struct {
+				ProgressToken any `json:"progressToken"`
+			} `json:"_meta"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, &RPCError{Code: CodeInvalidParams, Message: "invalid tools/call params: " + err.Error()}
+		}
+		if p.Arguments == nil {
+			p.Arguments = map[string]any{}
+		}
+		desc, ok := s.toolMap[p.Name]
+		if !ok {
+			return nil, &RPCError{Code: CodeInvalidParams, Message: fmt.Sprintf("unknown tool %q", p.Name)}
+		}
+		if err := ValidateToolArgs(desc, p.Arguments); err != nil {
+			return ErrorResult(&DomainError{Code: ErrInvalidParameter, Message: err.Error()}), nil
+		}
+		return s.callTool(ctx, desc, p.Arguments, p.Meta.ProgressToken), nil
+
+	case "resources/list":
+		return map[string]any{"resources": StaticResources()}, nil
+
+	case "resources/templates/list":
+		return map[string]any{"resourceTemplates": ResourceTemplates()}, nil
+
+	case "resources/read":
+		var p struct {
+			URI string `json:"uri"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil || p.URI == "" {
+			return nil, &RPCError{Code: CodeInvalidParams, Message: "resources/read requires uri"}
+		}
+		contents, err := s.readResource(ctx, p.URI)
+		if err != nil {
+			if re, ok := err.(*RPCError); ok {
+				return nil, re
+			}
+			return nil, &RPCError{Code: CodeInternalError, Message: err.Error()}
+		}
+		return map[string]any{"contents": contents}, nil
+
+	case "resources/subscribe":
+		var p struct {
+			URI string `json:"uri"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil || p.URI == "" {
+			return nil, &RPCError{Code: CodeInvalidParams, Message: "resources/subscribe requires uri"}
+		}
+		s.mu.Lock()
+		s.subs[p.URI] = true
+		s.mu.Unlock()
+		return map[string]any{}, nil
+
+	case "resources/unsubscribe":
+		var p struct {
+			URI string `json:"uri"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		s.mu.Lock()
+		delete(s.subs, p.URI)
+		s.mu.Unlock()
+		return map[string]any{}, nil
+
+	case "prompts/list":
+		return map[string]any{"prompts": BuiltinPrompts()}, nil
+
+	case "prompts/get":
+		var p struct {
+			Name      string            `json:"name"`
+			Arguments map[string]string `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil || p.Name == "" {
+			return nil, &RPCError{Code: CodeInvalidParams, Message: "prompts/get requires name"}
+		}
+		res, err := renderPrompt(p.Name, p.Arguments)
+		if err != nil {
+			if re, ok := err.(*RPCError); ok {
+				return nil, re
+			}
+			return nil, &RPCError{Code: CodeInternalError, Message: err.Error()}
+		}
+		return res, nil
+
+	default:
+		return nil, &RPCError{Code: CodeMethodNotFound, Message: fmt.Sprintf("method %q not found", req.Method)}
+	}
+}
+
+func (s *Server) callTool(ctx context.Context, desc ToolDescriptor, args map[string]any, progressToken any) *CallToolResult {
+	// Handle async execution option if requested explicitly.
+	if execMap, ok := args["execution"].(map[string]any); ok {
+		if mode, _ := execMap["mode"].(string); mode == "async" && desc.Risk == RiskCompute {
+			rec, err := s.jobs.Submit(ctx, desc.Name, 0, progressToken, s.emitProgress, func(jctx context.Context, report func(float64, float64, string)) (*CallToolResult, error) {
+				report(0, 1, "starting "+desc.Name)
+				res := s.executeToolSync(jctx, desc, args, progressToken)
+				report(1, 1, "completed "+desc.Name)
+				return res, nil
+			})
+			if err != nil {
+				if de, ok := err.(*DomainError); ok {
+					return ErrorResult(de)
+				}
+				return ErrorResult(&DomainError{Code: ErrBudgetExceeded, Message: err.Error()})
+			}
+			out, _ := TextResult(map[string]any{
+				"status":       rec.Status,
+				"job_id":       rec.JobID,
+				"run_id":       rec.RunID,
+				"progress_uri": "aerosym://runs/" + rec.RunID + "/summary",
+			})
+			return out
+		}
+	}
+	return s.executeToolSync(ctx, desc, args, progressToken)
+}
+
+func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args map[string]any, progressToken any) *CallToolResult {
+	// Job utilities do not require an open aircraft model.
+	switch desc.Name {
+	case "job_status":
+		id, _ := args["job_id"].(string)
+		rec, ok := s.jobs.Get(id)
+		if !ok {
+			return ErrorResult(&DomainError{Code: ErrJobNotFound, Message: fmt.Sprintf("job %q not found", id)})
+		}
+		res, _ := TextResult(rec)
+		return res
+
+	case "job_cancel":
+		id, _ := args["job_id"].(string)
+		ok := s.jobs.Cancel(id)
+		if !ok {
+			return ErrorResult(&DomainError{Code: ErrJobNotFound, Message: fmt.Sprintf("job %q not found", id)})
+		}
+		res, _ := TextResult(map[string]any{"job_id": id, "cancelled": true})
+		return res
+
+	case "project_create":
+		path, _ := args["path"].(string)
+		name, _ := args["name"].(string)
+		tmpl, _ := args["template"].(string)
+		cls, _ := args["aircraft_class"].(string)
+		description, _ := args["description"].(string)
+		ac, err := s.backend.CreateProject(ctx, path, name, tmpl, cls, description)
+		if err != nil {
+			return ErrorResult(&DomainError{Code: ErrInvalidParameter, Message: err.Error()})
+		}
+		s.notifyResourceUpdated("aerosym://project/model")
+		res, _ := TextResult(map[string]any{
+			"project_path":    path,
+			"revision_id":     ac.Revision,
+			"schema_id":       model.SchemaProject,
+			"component_count": len(ac.Geometry.Wings) + len(ac.Geometry.Fuselages),
+			"reference_dims": map[string]float64{
+				"s_ref_m2": ac.Ref.SRef,
+				"b_ref_m":  ac.Ref.BRef,
+				"c_ref_m":  ac.Ref.CRef,
+			},
+		})
+		return res
+
+	case "project_open":
+		path, _ := args["path"].(string)
+		ac, err := s.backend.OpenProject(ctx, path)
+		if err != nil {
+			return ErrorResult(&DomainError{Code: ErrProjectNotOpen, Message: err.Error()})
+		}
+		s.notifyResourceUpdated("aerosym://project/model")
+		res, _ := TextResult(map[string]any{
+			"project_path": path,
+			"name":         ac.Meta.Name,
+			"revision_id":  ac.Revision,
+			"cached_runs":  s.cache.Count(),
+		})
+		return res
+
+	case "project_snapshot":
+		label, _ := args["label"].(string)
+		notes, _ := args["notes"].(string)
+		tag, err := s.backend.TagSnapshot(ctx, label, notes)
+		if err != nil {
+			return toDomainResult(err)
+		}
+		res, _ := TextResult(tag)
+		return res
+
+	case "project_rollback":
+		target, _ := args["target_rev"].(string)
+		_, prevRev, _ := s.backend.CurrentModel(ctx)
+		ac, err := s.backend.Rollback(ctx, model.RevisionID(target))
+		if err != nil {
+			return toDomainResult(err)
+		}
+		s.notifyResourceUpdated("aerosym://project/model")
+		res, _ := TextResult(map[string]any{
+			"previous_rev":  prevRev,
+			"new_rev":       ac.Revision,
+			"restored_from": target,
+		})
+		return res
+	}
+
+	// All remaining tools operate on the active AircraftModel snapshot.
+	cur, rev, err := s.backend.CurrentModel(ctx)
+	if err != nil {
+		return toDomainResult(err)
+	}
+
+	// Allow Wave 2 physics/render/blueprint extension backend to handle the tool first.
+	if extRes, extErr := s.backend.ExecuteTool(ctx, desc.Name, args, cur); extErr != nil {
+		return toDomainResult(extErr)
+	} else if extRes != nil {
+		res, _ := TextResult(extRes)
+		return res
+	}
+
+	// Built-in Wave 1 handlers for geometry inspection/mutation, MDAO, and cached provenance.
+	switch desc.Name {
+	case "aircraft_inspect":
+		res, _ := TextResult(map[string]any{
+			"revision_id": rev,
+			"name":        cur.Meta.Name,
+			"reference": map[string]any{
+				"s_ref_m2":       cur.Ref.SRef,
+				"b_ref_m":        cur.Ref.BRef,
+				"mac_m":          cur.Ref.CRef,
+				"moment_ref_cad": []float64{cur.Ref.MRCCAD.X, cur.Ref.MRCCAD.Y, cur.Ref.MRCCAD.Z},
+			},
+			"wings":      cur.Geometry.Wings,
+			"fuselages":  cur.Geometry.Fuselages,
+			"controls":   cur.Geometry.Controls,
+			"propulsion": cur.Propulsion,
+		})
+		return res
+
+	case "wing_upsert":
+		return s.handleWingUpsert(ctx, cur, args)
+
+	case "component_remove":
+		id, _ := args["id"].(string)
+		rationale, _ := args["rationale"].(string)
+		cmd := &model.FuncCommand{
+			CmdID: "remove:" + id,
+			Desc:  "Remove component " + id,
+			Paths: []string{"geometry." + id},
+			DoFn: func(m *model.AircraftModel) error {
+				for i, w := range m.Geometry.Wings {
+					if w.ID == id {
+						m.Geometry.Wings = append(m.Geometry.Wings[:i], m.Geometry.Wings[i+1:]...)
+						return nil
+					}
+				}
+				return &DomainError{Code: ErrComponentNotFound, Message: fmt.Sprintf("component %q not found", id)}
+			},
+		}
+		next, _, err := s.backend.CommitCommand(ctx, cmd, rationale)
+		if err != nil {
+			return toDomainResult(err)
+		}
+		s.notifyResourceUpdated("aerosym://project/model")
+		res, _ := TextResult(map[string]any{"revision_id": next.Revision, "removed_ids": []string{id}})
+		return res
+
+	case "optimize_run":
+		return s.handleOptimizeRun(ctx, cur, args, progressToken)
+
+	case "doe_sample":
+		return s.handleDOESample(ctx, cur, args)
+
+	case "sensitivity_analyze":
+		return s.handleSensitivityAnalyze(ctx, cur, args)
+
+	case "pareto_frontier_query":
+		runID, _ := args["mdao_run_id"].(string)
+		run, ok := s.cache.GetByRunID(runID)
+		if !ok {
+			return ErrorResult(&DomainError{Code: ErrJobNotFound, Message: fmt.Sprintf("mdao run %q not found", runID)})
+		}
+		res, _ := TextResult(map[string]any{"mdao_run_id": runID, "data": run.Payload})
+		return res
+
+	default:
+		// Deterministic Wave 1 stub response carrying valid provenance for tools
+		// awaiting Wave 2 cross-package solver wiring (aero/prop/flight/render/blueprint).
+		seed := extractSeed(args)
+		prov, cached := s.checkOrRecordProvenance(rev, "mcp."+desc.Name, args, seed)
+		if cached != nil {
+			res, _ := TextResult(cached.Payload)
+			return res
+		}
+		payload := map[string]any{
+			"provenance": prov,
+			"tool":       desc.Name,
+			"status":     "backend_wire_pending",
+			"revision":   rev,
+		}
+		s.cache.Put(&CachedRun{
+			RunID:      prov.RunID,
+			CacheKey:   prov.CacheKey,
+			SolverID:   prov.SolverID,
+			RevisionID: rev,
+			Seed:       seed,
+			Payload:    payload,
+			CreatedAt:  s.clock(),
+		})
+		res, _ := TextResult(payload)
+		return res
+	}
+}
+
+func (s *Server) handleWingUpsert(ctx context.Context, cur *model.AircraftModel, args map[string]any) *CallToolResult {
+	id, _ := args["id"].(string)
+	role, _ := args["role"].(string)
+	rationale, _ := args["rationale"].(string)
+	sym := true
+	if symStr, ok := args["symmetry"].(string); ok && symStr == "none" {
+		sym = false
+	}
+	incDeg, _ := args["incidence_deg"].(float64)
+	orig := math3d.Vec3{}
+	if arr, ok := args["origin_cad_m"].([]any); ok && len(arr) == 3 {
+		orig.X, _ = arr[0].(float64)
+		orig.Y, _ = arr[1].(float64)
+		orig.Z, _ = arr[2].(float64)
+	}
+	var secs []model.WingSection
+	if rawSecs, ok := args["sections"].([]any); ok {
+		for _, item := range rawSecs {
+			sm, _ := item.(map[string]any)
+			spanM, _ := sm["span_m"].(float64)
+			chordM, _ := sm["chord_m"].(float64)
+			sweepDeg, _ := sm["sweep_le_deg"].(float64)
+			dihDeg, _ := sm["dihedral_deg"].(float64)
+			twistDeg, _ := sm["twist_deg"].(float64)
+			afID, _ := sm["airfoil_id"].(string)
+			secs = append(secs, model.WingSection{
+				SpanY:    spanM,
+				Chord:    chordM,
+				SweepRad: sweepDeg * math.Pi / 180.0,
+				Dihedral: dihDeg * math.Pi / 180.0,
+				TwistRad: twistDeg * math.Pi / 180.0,
+				Airfoil:  model.AirfoilSpec{Type: "naca4", Code: afID},
+			})
+		}
+	}
+	spec := model.WingSpec{
+		ID:        id,
+		Name:      id,
+		Role:      role,
+		Symmetric: sym,
+		OriginCAD: orig,
+		Incidence: incDeg * math.Pi / 180.0,
+		Sections:  secs,
+	}
+	cmd := &model.FuncCommand{
+		CmdID: "wing_upsert:" + id,
+		Desc:  "Upsert wing " + id,
+		Paths: []string{"geometry.wings[" + id + "]"},
+		DoFn: func(m *model.AircraftModel) error {
+			for i := range m.Geometry.Wings {
+				if m.Geometry.Wings[i].ID == id {
+					m.Geometry.Wings[i] = spec
+					return nil
+				}
+			}
+			m.Geometry.Wings = append(m.Geometry.Wings, spec)
+			return nil
+		},
+	}
+	next, _, err := s.backend.CommitCommand(ctx, cmd, rationale)
+	if err != nil {
+		return toDomainResult(err)
+	}
+	s.notifyResourceUpdated("aerosym://project/model")
+	res, _ := TextResult(map[string]any{
+		"revision_id":  next.Revision,
+		"component_id": id,
+		"section_count": len(secs),
+	})
+	return res
+}
+
+func (s *Server) handleOptimizeRun(ctx context.Context, cur *model.AircraftModel, args map[string]any, progressToken any) *CallToolResult {
+	alg, _ := args["algorithm"].(string)
+	seed := extractSeed(args)
+	maxEvals := 25
+	if me, ok := args["max_evaluations"].(float64); ok && me > 0 {
+		maxEvals = int(me)
+	}
+	prov, cached := s.checkOrRecordProvenance(cur.Revision, "mdao."+alg, args, seed)
+	if cached != nil {
+		res, _ := TextResult(cached.Payload)
+		return res
+	}
+
+	// Use built-in Ref-1 Wing Opt Smoke fixture evaluator when running standalone in Wave 1.
+	prob, _, err := mdao.Ref1WingOptSmoke(seed)
+	if err != nil {
+		return ErrorResult(&DomainError{Code: ErrInvalidParameter, Message: err.Error()})
+	}
+	prob.ProgressFn = func(ev model.ProgressEvent) {
+		s.emitProgress(progressToken, float64(ev.Completed), float64(ev.Total), ev.Stage)
+	}
+
+	var optRes mdao.OptResult
+	switch alg {
+	case "nelder_mead":
+		optRes, err = mdao.OptimizeNelderMead(ctx, prob, nil, mdao.NelderMeadConfig{MaxEvals: maxEvals, Seed: seed})
+	case "powell":
+		optRes, err = mdao.OptimizePowell(ctx, prob, nil, mdao.PowellConfig{MaxEvals: maxEvals, Seed: seed})
+	case "de", "jade":
+		optRes, err = mdao.OptimizeDE(ctx, prob, mdao.DEConfig{MaxEvals: maxEvals, JADE: alg == "jade", Seed: seed})
+	case "nsga2":
+		optRes, err = mdao.OptimizeNSGA2(ctx, prob, mdao.NSGA2Config{MaxEvals: maxEvals, Seed: seed})
+	default:
+		optRes, err = mdao.OptimizeEGO(ctx, prob, mdao.EGOConfig{InitSamples: min(10, max(4, maxEvals/2)), MaxEvals: maxEvals, Seed: seed})
+	}
+	if err != nil {
+		return ErrorResult(&DomainError{Code: ErrJobCancelled, Message: err.Error()})
+	}
+
+	payload := map[string]any{
+		"provenance":     prov,
+		"algorithm":      optRes.Algorithm,
+		"converged":      optRes.Converged,
+		"evaluations":    optRes.Evaluations,
+		"feasible_count": optRes.FeasibleCount,
+		"best_design": map[string]any{
+			"x":        optRes.Best.X,
+			"metrics":  optRes.Best.Metrics,
+			"feasible": optRes.Best.Feasible,
+		},
+		"pareto_size":  len(optRes.Pareto),
+		"artifact_uri": "aerosym://runs/" + prov.RunID + "/mdao",
+	}
+	s.cache.Put(&CachedRun{
+		RunID:      prov.RunID,
+		CacheKey:   prov.CacheKey,
+		SolverID:   prov.SolverID,
+		RevisionID: cur.Revision,
+		Seed:       seed,
+		Payload:    payload,
+		CreatedAt:  s.clock(),
+	})
+	res, _ := TextResult(payload)
+	return res
+}
+
+func (s *Server) handleDOESample(ctx context.Context, cur *model.AircraftModel, args map[string]any) *CallToolResult {
+	method, _ := args["method"].(string)
+	n := 16
+	if nf, ok := args["sample_count"].(float64); ok && nf > 0 {
+		n = int(nf)
+	}
+	seed := extractSeed(args)
+	var samples [][]float64
+	if method == "sobol" {
+		samples = mdao.SobolSequence(n, 2)
+	} else {
+		samples = mdao.LatinHypercube(n, 2, seed, 20)
+	}
+	prov, _ := s.checkOrRecordProvenance(cur.Revision, "mdao.doe."+method, args, seed)
+	payload := map[string]any{
+		"provenance":   prov,
+		"method":       method,
+		"sample_count": len(samples),
+		"samples":      samples,
+		"artifact_uri": "aerosym://runs/" + prov.RunID + "/mdao",
+	}
+	s.cache.Put(&CachedRun{
+		RunID:      prov.RunID,
+		CacheKey:   prov.CacheKey,
+		SolverID:   prov.SolverID,
+		RevisionID: cur.Revision,
+		Seed:       seed,
+		Payload:    payload,
+		CreatedAt:  s.clock(),
+	})
+	res, _ := TextResult(payload)
+	return res
+}
+
+func (s *Server) handleSensitivityAnalyze(ctx context.Context, cur *model.AircraftModel, args map[string]any) *CallToolResult {
+	method, _ := args["method"].(string)
+	seed := extractSeed(args)
+	prob, _, err := mdao.Ref1WingOptSmoke(seed)
+	if err != nil {
+		return ErrorResult(&DomainError{Code: ErrInvalidParameter, Message: err.Error()})
+	}
+	var entries []mdao.SensitivityEntry
+	if method == "sobol_global" {
+		entries, err = mdao.SobolSensitivity(ctx, prob, 32, "aero.ld_cruise")
+	} else {
+		entries, err = mdao.LocalSensitivity(ctx, prob, []float64{0.5, 0.5}, "aero.ld_cruise", 1e-3)
+	}
+	if err != nil {
+		return ErrorResult(&DomainError{Code: ErrSolverNonConv, Message: err.Error()})
+	}
+	prov, _ := s.checkOrRecordProvenance(cur.Revision, "mdao.sensitivity."+method, args, seed)
+	payload := map[string]any{
+		"provenance":   prov,
+		"method":       method,
+		"entries":      entries,
+		"artifact_uri": "aerosym://runs/" + prov.RunID + "/mdao",
+	}
+	res, _ := TextResult(payload)
+	return res
+}
+
+func (s *Server) checkOrRecordProvenance(rev model.RevisionID, solverID string, cfg map[string]any, seed uint64) (model.RunProvenance, *CachedRun) {
+	hash, _ := model.ComputeProvenanceHash(model.ProvenanceInput{
+		AircraftRev:   rev,
+		SolverID:      solverID,
+		SolverVersion: s.version,
+		SolverConfig:  cfg,
+		Seed:          seed,
+	})
+	if hit, ok := s.cache.GetByKey(hash); ok {
+		return model.RunProvenance{
+			RunID:         hit.RunID,
+			CacheKey:      hit.CacheKey,
+			AircraftRev:   hit.RevisionID,
+			SolverID:      hit.SolverID,
+			SolverVersion: s.version,
+			Seed:          hit.Seed,
+			ComputedAtUTC: hit.CreatedAt.Format(time.RFC3339),
+		}, hit
+	}
+	runID := fmt.Sprintf("run_%06d", s.runSeq.Add(1))
+	return model.RunProvenance{
+		RunID:         runID,
+		CacheKey:      hash,
+		AircraftRev:   rev,
+		SolverID:      solverID,
+		SolverVersion: s.version,
+		Seed:          seed,
+		ComputedAtUTC: s.clock().Format(time.RFC3339),
+	}, nil
+}
+
+func (s *Server) notifyResourceUpdated(uri string) {
+	s.mu.RLock()
+	subscribed := s.subs[uri]
+	s.mu.RUnlock()
+	if subscribed {
+		s.emit(Notification{
+			Method: "notifications/resources/updated",
+			Params: map[string]any{"uri": uri},
+		})
+	}
+}
+
+func extractSeed(args map[string]any) uint64 {
+	if execMap, ok := args["execution"].(map[string]any); ok {
+		if sf, ok := execMap["seed"].(float64); ok && sf >= 0 {
+			return uint64(sf)
+		}
+	}
+	if sf, ok := args["seed"].(float64); ok && sf >= 0 {
+		return uint64(sf)
+	}
+	return 42
+}
+
+func toDomainResult(err error) *CallToolResult {
+	if de, ok := err.(*DomainError); ok {
+		return ErrorResult(de)
+	}
+	return ErrorResult(&DomainError{Code: ErrInvalidParameter, Message: err.Error()})
+}

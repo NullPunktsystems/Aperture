@@ -1,0 +1,809 @@
+package mcp
+
+import (
+	"fmt"
+	"sort"
+)
+
+// RiskClass classifies a tool's side-effect profile for IDE approval & MCP annotations.
+type RiskClass string
+
+const (
+	RiskRead     RiskClass = "read"
+	RiskMutate   RiskClass = "mutate"
+	RiskCompute  RiskClass = "compute"
+	RiskExternal RiskClass = "external"
+)
+
+// ToolAnnotations follows MCP 2025-03-26 tool annotation hints.
+type ToolAnnotations struct {
+	ReadOnlyHint    bool `json:"readOnlyHint"`
+	DestructiveHint bool `json:"destructiveHint"`
+	IdempotentHint  bool `json:"idempotentHint"`
+	OpenWorldHint   bool `json:"openWorldHint"`
+}
+
+// ToolDescriptor is the canonical machine-readable specification of one MCP tool.
+type ToolDescriptor struct {
+	Name        string          `json:"name"`
+	Category    string          `json:"-"`
+	Risk        RiskClass       `json:"-"`
+	Description string          `json:"description"`
+	InputSchema map[string]any  `json:"inputSchema"`
+	Annotations ToolAnnotations `json:"annotations"`
+}
+
+func makeAnnotations(risk RiskClass) ToolAnnotations {
+	switch risk {
+	case RiskRead:
+		return ToolAnnotations{ReadOnlyHint: true, DestructiveHint: false, IdempotentHint: true, OpenWorldHint: false}
+	case RiskCompute:
+		return ToolAnnotations{ReadOnlyHint: true, DestructiveHint: false, IdempotentHint: true, OpenWorldHint: false}
+	case RiskMutate:
+		return ToolAnnotations{ReadOnlyHint: false, DestructiveHint: false, IdempotentHint: false, OpenWorldHint: false}
+	case RiskExternal:
+		return ToolAnnotations{ReadOnlyHint: false, DestructiveHint: false, IdempotentHint: false, OpenWorldHint: true}
+	default:
+		return ToolAnnotations{}
+	}
+}
+
+func objSchema(required []string, props map[string]any) map[string]any {
+	s := map[string]any{
+		"$schema":    "https://json-schema.org/draft/2020-12/schema",
+		"type":       "object",
+		"properties": props,
+	}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+
+func numProp(unit, desc string) map[string]any {
+	return map[string]any{"type": "number", "x-unit": unit, "description": desc}
+}
+
+func intProp(desc string) map[string]any {
+	return map[string]any{"type": "integer", "x-unit": "1", "description": desc}
+}
+
+func strProp(desc string) map[string]any {
+	return map[string]any{"type": "string", "description": desc}
+}
+
+func enumProp(vals []string, desc string) map[string]any {
+	return map[string]any{"type": "string", "enum": vals, "description": desc}
+}
+
+func boolProp(desc string) map[string]any {
+	return map[string]any{"type": "boolean", "description": desc}
+}
+
+func vec3Prop(unit, desc string) map[string]any {
+	return map[string]any{
+		"type":        "array",
+		"minItems":    3,
+		"maxItems":    3,
+		"items":       map[string]any{"type": "number", "x-unit": unit},
+		"description": desc,
+	}
+}
+
+func numArrayProp(unit, desc string) map[string]any {
+	return map[string]any{
+		"type":        "array",
+		"items":       map[string]any{"type": "number", "x-unit": unit},
+		"description": desc,
+	}
+}
+
+func strArrayProp(desc string) map[string]any {
+	return map[string]any{
+		"type":        "array",
+		"items":       map[string]any{"type": "string"},
+		"description": desc,
+	}
+}
+
+func execOptsProp() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"mode":            enumProp([]string{"auto", "sync", "async"}, "Execution mode"),
+			"sync_timeout_ms": intProp("Synchronous wait timeout before returning JobHandle"),
+			"seed":            intProp("Deterministic RNG seed override"),
+		},
+	}
+}
+
+// ToolSchemaRegistry returns the complete, deterministically ordered registry of
+// all 52 AeroSym MCP tools with full JSON Schemas and SI x-unit annotations.
+func ToolSchemaRegistry() []ToolDescriptor {
+	reg := []ToolDescriptor{
+		// --- 1. Workspace & Revision Tools (6) ---
+		{
+			Name: "project_create", Category: "workspace", Risk: RiskMutate,
+			Description: "Create a new .aerosym project workspace from scratch or a validated reference aircraft template.",
+			InputSchema: objSchema([]string{"path", "name"}, map[string]any{
+				"path":           strProp("Target directory for the new .aerosym workspace"),
+				"name":           strProp("Human-readable aircraft project name"),
+				"template":       enumProp([]string{"blank", "c172", "b747_100", "nasa_crm", "f16_tp1538", "hale_uav"}, "Reference aircraft template"),
+				"aircraft_class": enumProp([]string{"ga", "transport", "fighter", "uav", "supersonic_business", "experimental"}, "Aircraft classification"),
+				"description":    strProp("Optional project description"),
+			}),
+		},
+		{
+			Name: "project_open", Category: "workspace", Risk: RiskRead,
+			Description: "Open an existing .aerosym project directory and load its active or pinned revision.",
+			InputSchema: objSchema([]string{"path"}, map[string]any{
+				"path":        strProp("Path to .aerosym workspace directory"),
+				"revision_id": strProp("Optional historical RevisionID to pin"),
+			}),
+		},
+		{
+			Name: "project_snapshot", Category: "workspace", Risk: RiskMutate,
+			Description: "Tag the current immutable RevisionID with a named snapshot label and engineering notes.",
+			InputSchema: objSchema([]string{"label"}, map[string]any{
+				"label": strProp("Unique snapshot label"),
+				"notes": strProp("Engineering milestone notes"),
+			}),
+		},
+		{
+			Name: "project_diff", Category: "workspace", Risk: RiskRead,
+			Description: "Compute parametric, geometric, and mass/CG deltas between two revisions or snapshots.",
+			InputSchema: objSchema([]string{"from_rev", "to_rev"}, map[string]any{
+				"from_rev":           strProp("Baseline RevisionID or snapshot label"),
+				"to_rev":             strProp("Target RevisionID or snapshot label"),
+				"include_mass_delta": boolProp("Include mass and CG delta calculation"),
+			}),
+		},
+		{
+			Name: "project_rollback", Category: "workspace", Risk: RiskMutate,
+			Description: "Restore workspace HEAD to a previous RevisionID or snapshot via an atomic undoable command.",
+			InputSchema: objSchema([]string{"target_rev"}, map[string]any{
+				"target_rev": strProp("Target RevisionID or snapshot label"),
+				"rationale":  strProp("Engineering rationale for rollback"),
+			}),
+		},
+		{
+			Name: "project_export", Category: "workspace", Risk: RiskExternal,
+			Description: "Export aircraft geometry, aero decks, flight models, or certification reports (STEP/STL/VSP3/AVL/JSBSim/Report).",
+			InputSchema: objSchema([]string{"format", "output_path"}, map[string]any{
+				"format":          enumProp([]string{"step_ap214", "step_ap242", "stl", "obj", "gltf", "vsp3", "avl", "jsbsim", "report_md", "report_pdf", "report_json"}, "Export format"),
+				"output_path":     strProp("Destination file path"),
+				"revision_id":     strProp("Optional RevisionID"),
+				"include_run_ids": strArrayProp("RunIDs to embed in report exports"),
+				"mesh_resolution": enumProp([]string{"coarse", "medium", "fine"}, "Surface tessellation density"),
+			}),
+		},
+
+		// --- 2. Parametric Geometry & CAD Tools (8) ---
+		{
+			Name: "aircraft_inspect", Category: "geometry", Risk: RiskRead,
+			Description: "Inspect the active AircraftModel component tree, reference geometry (S_ref, b_ref, MAC), controls, engines, and mass status.",
+			InputSchema: objSchema(nil, map[string]any{
+				"revision_id":   strProp("Optional RevisionID"),
+				"component_ids": strArrayProp("Optional subset of component IDs"),
+				"detail":        enumProp([]string{"summary", "full"}, "Output verbosity"),
+			}),
+		},
+		{
+			Name: "wing_upsert", Category: "geometry", Risk: RiskMutate,
+			Description: "Create or update a multi-section lifting surface (main wing, H-tail, V-tail, canard, LERX, winglet) in CAD coordinates.",
+			InputSchema: objSchema([]string{"id", "role", "origin_cad_m", "sections"}, map[string]any{
+				"id":            strProp("Unique component identifier"),
+				"role":          enumProp([]string{"main_wing", "hstab", "vstab", "canard", "vtail", "lerx", "winglet"}, "Lifting surface role"),
+				"symmetry":      enumProp([]string{"xz_mirror", "none"}, "Symmetry plane"),
+				"origin_cad_m":  vec3Prop("m", "Root leading-edge origin in CAD frame [X,Y,Z]"),
+				"incidence_deg": numProp("deg", "Root incidence angle"),
+				"sections": map[string]any{
+					"type": "array", "minItems": 2,
+					"items": objSchema([]string{"span_m", "chord_m", "airfoil_id"}, map[string]any{
+						"span_m":          numProp("m", "Spanwise station Y"),
+						"chord_m":         numProp("m", "Local chord length"),
+						"sweep_le_deg":    numProp("deg", "Leading-edge sweep angle"),
+						"dihedral_deg":    numProp("deg", "Dihedral angle"),
+						"twist_deg":       numProp("deg", "Geometric twist/washout"),
+						"airfoil_id":      strProp("Airfoil identifier or NACA code"),
+						"thickness_scale": numProp("1", "Thickness ratio multiplier"),
+					}),
+				},
+				"rationale": strProp("Engineering rationale shown in IDE ghost preview"),
+			}),
+		},
+		{
+			Name: "fuselage_upsert", Category: "geometry", Risk: RiskMutate,
+			Description: "Create or update a lofted fuselage, canopy, nacelle, or boom from axial cross-section stations.",
+			InputSchema: objSchema([]string{"id", "origin_cad_m", "stations"}, map[string]any{
+				"id":           strProp("Unique fuselage identifier"),
+				"role":         enumProp([]string{"fuselage", "canopy", "nacelle", "boom", "fairing"}, "Body role"),
+				"origin_cad_m": vec3Prop("m", "Nose origin in CAD frame [X,Y,Z]"),
+				"stations": map[string]any{
+					"type": "array", "minItems": 3,
+					"items": objSchema([]string{"x_m", "width_m", "height_m"}, map[string]any{
+						"x_m":             numProp("m", "Axial station X"),
+						"z_center_m":      numProp("m", "Vertical spine offset Z"),
+						"width_m":         numProp("m", "Full cross-section width"),
+						"height_m":        numProp("m", "Full cross-section height"),
+						"superellipse_n":  numProp("1", "Superellipse shape exponent"),
+						"chine_angle_deg": numProp("deg", "Optional stealth chine angle"),
+					}),
+				},
+				"rationale": strProp("Engineering rationale"),
+			}),
+		},
+		{
+			Name: "airfoil_generate", Category: "geometry", Risk: RiskMutate,
+			Description: "Generate or import a 2D airfoil (NACA 4/5/6, Kulfan CST, biconvex, diamond, supercritical library, or Selig points).",
+			InputSchema: objSchema([]string{"id", "method"}, map[string]any{
+				"id":              strProp("Airfoil identifier"),
+				"method":          enumProp([]string{"naca4", "naca5", "naca6", "cst", "biconvex", "diamond", "library", "selig_points"}, "Generation method"),
+				"designation":     strProp("Airfoil code e.g. 2412, SC(2)-0714"),
+				"thickness_ratio": numProp("1", "Maximum thickness-to-chord ratio t/c"),
+				"max_t_loc":       numProp("1", "Chordwise location of max thickness"),
+				"cst_upper":       numArrayProp("1", "Upper surface Kulfan CST Bernstein weights"),
+				"cst_lower":       numArrayProp("1", "Lower surface Kulfan CST Bernstein weights"),
+				"te_gap_ratio":    numProp("1", "Trailing-edge gap t_te/c"),
+				"num_points":      intProp("Discrete coordinate count"),
+			}),
+		},
+		{
+			Name: "control_surface_upsert", Category: "geometry", Risk: RiskMutate,
+			Description: "Attach or update an articulated control surface (aileron, elevator, rudder, flap, slat, elevon, spoiler, speedbrake).",
+			InputSchema: objSchema([]string{"id", "parent_wing_id", "type", "eta_inboard", "eta_outboard", "chord_fraction", "min_deflection_deg", "max_deflection_deg"}, map[string]any{
+				"id":                 strProp("Control surface identifier"),
+				"parent_wing_id":     strProp("Parent WingSpec ID"),
+				"type":               enumProp([]string{"aileron", "elevator", "elevon", "flaperon", "rudder", "stabilator", "plain_flap", "slotted_flap", "fowler_flap", "slat", "spoiler", "speedbrake"}, "Surface type"),
+				"eta_inboard":        numProp("1", "Inboard span fraction [0,1]"),
+				"eta_outboard":       numProp("1", "Outboard span fraction [0,1]"),
+				"chord_fraction":     numProp("1", "Control chord fraction (0,1]"),
+				"symmetry_mode":      enumProp([]string{"symmetric", "antisymmetric", "single"}, "Deflection symmetry"),
+				"min_deflection_deg": numProp("deg", "Minimum deflection limit"),
+				"max_deflection_deg": numProp("deg", "Maximum deflection limit"),
+				"max_rate_deg_s":     numProp("deg/s", "Actuator rate limit"),
+				"control_slot":       intProp("Canonical ControlSlot index [0..15]"),
+			}),
+		},
+		{
+			Name: "store_upsert", Category: "geometry", Risk: RiskMutate,
+			Description: "Add or update external pylons, drop tanks, sensor pods, or ordnance stores.",
+			InputSchema: objSchema([]string{"id", "station_cad_m", "mass_kg", "length_m", "diameter_m"}, map[string]any{
+				"id":            strProp("Store identifier"),
+				"type":          enumProp([]string{"drop_tank", "missile", "bomb", "sensor_pod", "pylon"}, "Store classification"),
+				"station_cad_m": vec3Prop("m", "Mount station in CAD frame [X,Y,Z]"),
+				"symmetry":      enumProp([]string{"xz_mirror", "none"}, "Symmetry"),
+				"mass_kg":       numProp("kg", "Store mass"),
+				"fuel_mass_kg":  numProp("kg", "Internal fuel mass if drop tank"),
+				"length_m":      numProp("m", "Store length"),
+				"diameter_m":    numProp("m", "Maximum diameter"),
+				"cd0_ref":       numProp("1", "Reference parasitic drag coefficient"),
+				"jettisonable":  boolProp("Whether store can be jettisoned in flight"),
+			}),
+		},
+		{
+			Name: "component_remove", Category: "geometry", Risk: RiskMutate,
+			Description: "Remove a wing, fuselage, control surface, store, or engine by ID.",
+			InputSchema: objSchema([]string{"id"}, map[string]any{
+				"id":        strProp("Component identifier to remove"),
+				"cascade":   boolProp("Also remove child control surfaces referencing this component"),
+				"rationale": strProp("Engineering rationale"),
+			}),
+		},
+		{
+			Name: "geometry_validate", Category: "geometry", Risk: RiskRead,
+			Description: "Validate watertightness (Euler V-E+F=2), component interference, wetted area, MAC, and Mach-plane area distribution A(x,theta).",
+			InputSchema: objSchema(nil, map[string]any{
+				"revision_id":        strProp("Optional RevisionID"),
+				"check_watertight":   boolProp("Verify Euler characteristic V-E+F=2"),
+				"check_interference": boolProp("Run 3D component clash detection"),
+				"compute_area_dist":  boolProp("Compute Mach-plane area distribution A(x,theta)"),
+				"area_dist_mach":     numProp("1", "Mach number for oblique area-rule cuts"),
+			}),
+		},
+
+		// --- 3. Aerodynamics & Wind-Tunnel Tools (8) ---
+		{
+			Name: "aero_airfoil_polar", Category: "aero", Risk: RiskCompute,
+			Description: "Run Level-1 2D viscous XFoil-class airfoil panel + integral boundary-layer solver across alpha, Re, and Mach.",
+			InputSchema: objSchema([]string{"airfoil_id", "reynolds", "mach", "alpha_deg"}, map[string]any{
+				"airfoil_id":        strProp("Airfoil ID or NACA code"),
+				"reynolds":          numProp("1", "Chord Reynolds number"),
+				"mach":              numProp("1", "Freestream Mach number"),
+				"alpha_deg":         numArrayProp("deg", "Angles of attack sweep"),
+				"ncrit":             numProp("1", "e^N transition amplification factor"),
+				"forced_trip_upper": numProp("1", "Optional upper forced trip x/c"),
+				"forced_trip_lower": numProp("1", "Optional lower forced trip x/c"),
+				"include_cp_cf":     boolProp("Include surface Cp(x) and Cf(x) distributions"),
+			}),
+		},
+		{
+			Name: "aero_vlm_run", Category: "aero", Risk: RiskCompute,
+			Description: "Run Level-2 3D Vortex Lattice Method (horseshoe/vortex-ring) with Trefftz CDi, viscous coupling, ground effect, and stability/control derivatives.",
+			InputSchema: objSchema([]string{"mach", "alpha_deg"}, map[string]any{
+				"mach":                numProp("1", "Freestream Mach number"),
+				"alpha_deg":           numProp("deg", "Angle of attack"),
+				"beta_deg":            numProp("deg", "Sideslip angle"),
+				"altitude_m":          numProp("m", "Geometric altitude"),
+				"controls_deg":        map[string]any{"type": "object", "additionalProperties": numProp("deg", "Control deflection")},
+				"viscous_coupling":    boolProp("Enable Level-1 2D viscous strip-theory decambering"),
+				"compute_derivatives": boolProp("Compute static, rotary, alpha-dot, control, and hinge derivatives"),
+				"ground_height_m":     numProp("m", "Optional height AGL for image-vortex ground effect"),
+				"panel_density":       enumProp([]string{"coarse", "medium", "fine"}, "VLM panel mesh density"),
+			}),
+		},
+		{
+			Name: "aero_panel_run", Category: "aero", Risk: RiskCompute,
+			Description: "Run Level-3 3D thick-body source-doublet panel solver for wing-body-nacelle interference and surface Cp distribution.",
+			InputSchema: objSchema([]string{"mach", "alpha_deg"}, map[string]any{
+				"mach":            numProp("1", "Freestream Mach number"),
+				"alpha_deg":       numProp("deg", "Angle of attack"),
+				"beta_deg":        numProp("deg", "Sideslip angle"),
+				"solver":          enumProp([]string{"lu", "gmres"}, "Linear solver"),
+				"gmres_tol":       numProp("1", "GMRES relative residual tolerance"),
+				"mesh_resolution": enumProp([]string{"coarse", "medium", "fine"}, "3D panel resolution"),
+			}),
+		},
+		{
+			Name: "aero_supersonic_wave_drag", Category: "aero", Risk: RiskCompute,
+			Description: "Compute Eminton-Lord / Sears-Haack Supersonic Area Rule wave drag from Mach-cut A(x,theta) and Korn transonic M_dd.",
+			InputSchema: objSchema([]string{"mach_list"}, map[string]any{
+				"mach_list":  numArrayProp("1", "Mach numbers to evaluate"),
+				"roll_cuts":  intProp("Number of azimuthal Mach-plane roll angles theta"),
+				"x_stations": intProp("Number of axial integration stations"),
+			}),
+		},
+		{
+			Name: "aero_drag_buildup", Category: "aero", Risk: RiskCompute,
+			Description: "Run Level-0 Raymer/DATCOM/Hoerner component parasitic drag buildup with Eckert reference-temperature Cf.",
+			InputSchema: objSchema([]string{"mach", "altitude_m"}, map[string]any{
+				"mach":                 numProp("1", "Freestream Mach number"),
+				"altitude_m":           numProp("m", "Geometric altitude"),
+				"laminar_fraction_wing": numProp("1", "Laminar boundary-layer fraction on lifting surfaces"),
+				"excrescence_factor":   numProp("1", "Leakage and protuberance drag factor"),
+				"gear_deployed":        boolProp("Include landing gear drag increment"),
+				"speedbrake_fraction":  numProp("1", "Speedbrake deployment [0,1]"),
+			}),
+		},
+		{
+			Name: "aero_sweep", Category: "aero", Risk: RiskCompute,
+			Description: "Run parallel multi-dimensional aerodynamic sweep over (Mach, alpha, beta, controls) at selected fidelity.",
+			InputSchema: objSchema([]string{"fidelity", "mach", "alpha_deg"}, map[string]any{
+				"fidelity":       enumProp([]string{"l0", "l2_vlm", "l3_panel", "hybrid_highspeed"}, "Aerodynamic fidelity level"),
+				"mach":           numArrayProp("1", "Mach schedule"),
+				"alpha_deg":      numArrayProp("deg", "Angle of attack schedule"),
+				"beta_deg":       numArrayProp("deg", "Sideslip schedule"),
+				"altitude_m":     numProp("m", "Geometric altitude"),
+				"control_matrix": map[string]any{"type": "object", "description": "Control surface deflection sweeps"},
+				"execution":      execOptsProp(),
+			}),
+		},
+		{
+			Name: "aero_build_database", Category: "aero", Risk: RiskCompute,
+			Description: "Build and cache a full aerosym.aerodb.v1 multi-dimensional lookup tensor and surrogate for 6-DOF simulation.",
+			InputSchema: objSchema([]string{"envelope"}, map[string]any{
+				"envelope":   map[string]any{"type": "object", "description": "Mach/alpha/beta/altitude grid specification"},
+				"fidelity":   enumProp([]string{"l0", "l2_vlm", "l3_panel", "hybrid_highspeed"}, "Solver fidelity"),
+				"set_active": boolProp("Bind generated AeroDB as active 6-DOF database"),
+				"execution":  execOptsProp(),
+			}),
+		},
+		{
+			Name: "aero_cfd_submit", Category: "aero", Risk: RiskExternal,
+			Description: "Submit asynchronous Level-4 external CFD run (SU2 or OpenFOAM) with live residual streaming and surface Cp/Cf ingestion.",
+			InputSchema: objSchema([]string{"backend", "mach", "alpha_deg", "altitude_m"}, map[string]any{
+				"backend":          enumProp([]string{"su2", "openfoam"}, "External CFD solver"),
+				"turbulence_model": enumProp([]string{"euler", "sa", "sst"}, "Turbulence closure"),
+				"mach":             numProp("1", "Freestream Mach number"),
+				"alpha_deg":        numProp("deg", "Angle of attack"),
+				"beta_deg":         numProp("deg", "Sideslip angle"),
+				"altitude_m":       numProp("m", "Geometric altitude"),
+				"max_iterations":   intProp("Maximum CFD iterations"),
+				"residual_target":  numProp("1", "Convergence residual target"),
+				"mpi_ranks":        intProp("MPI parallel ranks"),
+				"execution":        execOptsProp(),
+			}),
+		},
+
+		// --- 4. Propulsion, Mass & Structures Tools (6) ---
+		{
+			Name: "engine_configure_cycle", Category: "propulsion", Risk: RiskMutate,
+			Description: "Configure a propulsion unit's thermodynamic cycle (turbojet, AB fighter turbofan, high-BPR turbofan, turboprop, BEMT prop, electric, rocket).",
+			InputSchema: objSchema([]string{"id", "cycle_type", "station_cad_m"}, map[string]any{
+				"id":            strProp("Engine identifier"),
+				"cycle_type":    enumProp([]string{"turbojet", "turbofan_low_bpr_ab", "turbofan_high_bpr", "turboprop", "piston_bemt", "electric_bemt", "rocket"}, "Propulsion cycle architecture"),
+				"count":         intProp("Number of engines"),
+				"station_cad_m": vec3Prop("m", "Thrust application point in CAD frame"),
+				"design_point":  map[string]any{"type": "object", "description": "Cycle parameters (mass_flow_kg_s, bpr, opr, fpr, tit_k, ab_temp_k, inlet_type, nozzle_type, tvc_max_deg)"},
+			}),
+		},
+		{
+			Name: "engine_generate_deck", Category: "propulsion", Risk: RiskCompute,
+			Description: "Generate installed thrust, TSFC, mass-flow, and station 0..9 thermodynamic EngineDeck over (Mach, altitude, PLA).",
+			InputSchema: objSchema([]string{"engine_id", "mach_grid", "altitude_m_grid"}, map[string]any{
+				"engine_id":       strProp("Configured engine ID"),
+				"mach_grid":       numArrayProp("1", "Mach grid"),
+				"altitude_m_grid": numArrayProp("m", "Altitude grid"),
+				"pla_grid":        numArrayProp("1", "Power Lever Angle grid (1.0=Mil, 1.2=Max AB)"),
+				"set_active":      boolProp("Bind generated EngineDeck as active propulsion deck"),
+			}),
+		},
+		{
+			Name: "mass_compute_cg_inertia", Category: "structures", Risk: RiskCompute,
+			Description: "Compute total mass, 3D CG (CAD frame), full 3x3 inertia tensor (Body FRD), Class I/II breakdown, and fuel-burn CG envelope.",
+			InputSchema: objSchema(nil, map[string]any{
+				"revision_id":         strProp("Optional RevisionID"),
+				"fuel_fraction":       numProp("1", "Fuel load fraction [0,1]"),
+				"payload_kg":          numProp("kg", "Payload mass"),
+				"stores_loaded":       strArrayProp("Loaded external store IDs"),
+				"gear_deployed":       boolProp("Landing gear extended state"),
+				"compute_cg_envelope": boolProp("Compute full fuel-burn CG travel envelope"),
+			}),
+		},
+		{
+			Name: "structures_vn_envelope", Category: "structures", Risk: RiskCompute,
+			Description: "Generate FAR Part 23/25 or MIL-A-8861 V-n maneuver & discrete gust load factor envelope and corner load cases.",
+			InputSchema: objSchema([]string{"standard", "altitude_m"}, map[string]any{
+				"standard":        enumProp([]string{"far23", "far25", "mil_a_8861"}, "Certification structural standard"),
+				"altitude_m":      numProp("m", "Evaluation altitude"),
+				"mass_kg":         numProp("kg", "Evaluation aircraft mass"),
+				"n_pos_limit":     numProp("g", "Positive limit load factor"),
+				"n_neg_limit":     numProp("g", "Negative limit load factor"),
+				"v_cruise_eas_m_s": numProp("m/s", "Design cruise speed V_C (EAS)"),
+				"v_dive_eas_m_s":  numProp("m/s", "Design dive speed V_D (EAS)"),
+			}),
+		},
+		{
+			Name: "structures_wingbox_check", Category: "structures", Risk: RiskCompute,
+			Description: "Integrate spanwise aero+inertial V(y), M(y), T(y) loads and compute wingbox beam stresses, buckling, and Margin of Safety.",
+			InputSchema: objSchema([]string{"wing_id", "load_factor_nz", "mach", "altitude_m"}, map[string]any{
+				"wing_id":        strProp("Target wing ID"),
+				"load_factor_nz": numProp("g", "Limit normal load factor"),
+				"mach":           numProp("1", "Mach number"),
+				"altitude_m":     numProp("m", "Altitude"),
+				"material":       enumProp([]string{"al_7075_t6", "ti_6al_4v", "cfrp_im7"}, "Wingbox material specification"),
+				"safety_factor":  numProp("1", "Ultimate safety factor (default 1.5)"),
+				"fuel_relief":    boolProp("Include wing fuel inertial bending relief"),
+			}),
+		},
+		{
+			Name: "structures_flutter_screen", Category: "structures", Risk: RiskCompute,
+			Description: "Run static torsional divergence, aileron control reversal, and modal p-k flutter screening against 1.15*V_D margin.",
+			InputSchema: objSchema([]string{"wing_id", "altitude_m", "v_dive_eas_m_s"}, map[string]any{
+				"wing_id":        strProp("Target wing ID"),
+				"altitude_m":     numProp("m", "Evaluation altitude"),
+				"v_dive_eas_m_s": numProp("m/s", "Design dive speed V_D (EAS)"),
+				"mach_sweep":     numArrayProp("1", "Optional Mach sweep for transonic dip"),
+			}),
+		},
+
+		// --- 5. 6-DOF Flight Dynamics, Stability, Control & Mission Tools (8) ---
+		{
+			Name: "flight_trim", Category: "flight", Risk: RiskCompute,
+			Description: "Solve nonlinear 6-DOF trim (level, climb, coordinated turn, sideslip, or OEI V_MC) with Levenberg-Marquardt diagnostics.",
+			InputSchema: objSchema([]string{"mode", "altitude_m"}, map[string]any{
+				"mode":             enumProp([]string{"level", "climb", "coordinated_turn", "sideslip", "oei_vmc"}, "Trim flight condition"),
+				"mach":             numProp("1", "Target Mach number"),
+				"eas_m_s":          numProp("m/s", "Target equivalent airspeed"),
+				"altitude_m":       numProp("m", "Geometric altitude"),
+				"gamma_deg":        numProp("deg", "Flight-path climb angle"),
+				"bank_deg":         numProp("deg", "Bank angle"),
+				"beta_deg":         numProp("deg", "Target sideslip angle"),
+				"load_factor_nz":   numProp("g", "Target load factor"),
+				"failed_engine_id": strProp("Inoperative engine ID for OEI V_MC"),
+				"fuel_fraction":    numProp("1", "Fuel fraction [0,1]"),
+			}),
+		},
+		{
+			Name: "flight_linearize_eigenmodes", Category: "flight", Risk: RiskCompute,
+			Description: "Linearize 6-DOF EOM around a trim state into 12-state (A,B,C,D) matrices and classify Short Period, Phugoid, Dutch Roll, Roll, and Spiral modes.",
+			InputSchema: objSchema([]string{"trim_run_id"}, map[string]any{
+				"trim_run_id":            strProp("RunID of a converged flight_trim"),
+				"include_closed_loop_fcs": boolProp("Include active FBW/SAS control laws in linearization"),
+				"perturbation_method":    enumProp([]string{"central_diff", "complex_step"}, "Jacobian differentiation scheme"),
+			}),
+		},
+		{
+			Name: "flight_flying_qualities_audit", Category: "flight", Risk: RiskCompute,
+			Description: "Audit eigenmodes and transient handling qualities against MIL-STD-1797A (Class I-IV, Cat A/B/C) or FAR Part 25.",
+			InputSchema: objSchema([]string{"eigenmodes_run_id", "aircraft_class", "flight_phase"}, map[string]any{
+				"eigenmodes_run_id": strProp("RunID from flight_linearize_eigenmodes"),
+				"standard":          enumProp([]string{"mil_std_1797a", "far25"}, "Handling qualities standard"),
+				"aircraft_class":    enumProp([]string{"I", "II", "III", "IV"}, "MIL-STD-1797A aircraft class"),
+				"flight_phase":      enumProp([]string{"A", "B", "C"}, "Flight phase category"),
+			}),
+		},
+		{
+			Name: "fcs_configure_laws", Category: "flight", Risk: RiskMutate,
+			Description: "Configure Fly-By-Wire / SAS control laws (PID, gain-scheduled CAS, LQR, NDI/INDI) and flight envelope protections.",
+			InputSchema: objSchema([]string{"architecture"}, map[string]any{
+				"architecture":         enumProp([]string{"open_loop", "sas_pid", "cas_gain_scheduled", "lqr", "ndi", "custom_graph"}, "FCS control architecture"),
+				"envelope_protections": map[string]any{"type": "object", "description": "alpha_max_deg, nz_max, nz_min, roll_rate_max_deg_s"},
+				"gain_schedules":       map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+				"graph":                map[string]any{"type": "object", "description": "Typed FCSGraph block diagram"},
+				"rationale":            strProp("Engineering rationale"),
+			}),
+		},
+		{
+			Name: "fcs_stability_margins", Category: "flight", Risk: RiskCompute,
+			Description: "Compute broken-loop Bode/Nyquist gain margin (dB), phase margin (deg), and crossover frequencies per MIL-DTL-9490.",
+			InputSchema: objSchema([]string{"trim_run_id", "loop_break_channel"}, map[string]any{
+				"trim_run_id":        strProp("RunID of trim point"),
+				"loop_break_channel": enumProp([]string{"pitch_elevator", "roll_aileron", "yaw_rudder", "all"}, "Loop break point"),
+				"freq_min_rad_s":     numProp("rad/s", "Minimum sweep frequency"),
+				"freq_max_rad_s":     numProp("rad/s", "Maximum sweep frequency"),
+				"points":             intProp("Log-spaced frequency samples"),
+			}),
+		},
+		{
+			Name: "flight_simulate_maneuver", Category: "flight", Risk: RiskCompute,
+			Description: "Run deterministic nonlinear 6-DOF time-domain maneuver simulation (step, doublet, 3-2-1-1, pull-up, roll, OEI, takeoff, landing) with optional turbulence.",
+			InputSchema: objSchema([]string{"maneuver", "duration_s"}, map[string]any{
+				"trim_run_id": strProp("Initial trim RunID"),
+				"maneuver":    enumProp([]string{"step", "doublet", "3211", "pull_up", "roll", "oei_cut", "takeoff", "landing", "custom_script"}, "Maneuver profile"),
+				"axis":        enumProp([]string{"pitch", "roll", "yaw", "throttle"}, "Excitation axis"),
+				"amplitude":   numProp("1", "Normalized input amplitude"),
+				"duration_s":  numProp("s", "Simulation duration"),
+				"dt_s":        numProp("s", "Integrator time step"),
+				"integrator":  enumProp([]string{"rk4", "dopri54", "symplectic"}, "Numerical integrator"),
+				"turbulence":  map[string]any{"type": "object", "description": "Dryden/von Karman turbulence config"},
+				"fcs_enabled": boolProp("Enable closed-loop FCS"),
+				"execution":   execOptsProp(),
+			}),
+		},
+		{
+			Name: "mission_analyze_profile", Category: "flight", Risk: RiskCompute,
+			Description: "Analyze multi-segment mission profiles (takeoff, climb, cruise, dash, loiter, combat, descent, reserve, landing) and payload-range.",
+			InputSchema: objSchema([]string{"segments"}, map[string]any{
+				"segments":              map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "object"}},
+				"compute_payload_range": boolProp("Also generate full payload-range diagram"),
+			}),
+		},
+		{
+			Name: "combat_em_diagram", Category: "flight", Risk: RiskCompute,
+			Description: "Compute fighter Energy-Maneuverability Specific Excess Power Ps(M,h,Nz) contours, turn-rate doghouse, and corner velocity.",
+			InputSchema: objSchema([]string{"altitude_m_list", "mach_min", "mach_max"}, map[string]any{
+				"altitude_m_list":   numArrayProp("m", "Evaluation altitudes"),
+				"mach_min":          numProp("1", "Minimum Mach"),
+				"mach_max":          numProp("1", "Maximum Mach"),
+				"mach_steps":        intProp("Mach grid resolution"),
+				"pla":               numProp("1", "Power lever angle (1.0=Mil, 1.2=Max AB)"),
+				"nz_max_structural": numProp("g", "Structural load factor ceiling"),
+				"fuel_fraction":     numProp("1", "Combat fuel fraction"),
+			}),
+		},
+
+		// --- 6. Visual Inspection Tools for Multimodal AI (2) ---
+		{
+			Name: "render_viewport", Category: "visual", Risk: RiskCompute,
+			Description: "Render deterministic 3D/orthographic CAD or Aero viewport (3-view, iso, Cp/Cf heatmap, streamlines, Mach cone, slice) as base64 PNG.",
+			InputSchema: objSchema([]string{"view"}, map[string]any{
+				"view":                 enumProp([]string{"3view_ortho", "iso_front_right", "iso_rear_left", "top", "front", "side", "slice_x", "custom_camera"}, "Camera preset"),
+				"width_px":             intProp("Image width in pixels"),
+				"height_px":            intProp("Image height in pixels"),
+				"overlay":              enumProp([]string{"cad_matte", "wireframe", "cp_heatmap", "cf_heatmap", "streamlines", "vortex_wake", "mach_cone", "internal_structure"}, "Visualization overlay"),
+				"colormap":             enumProp([]string{"viridis", "turbo", "coolwarm"}, "Perceptual colormap"),
+				"run_id":               strProp("Aero RunID for Cp/Cf/streamline overlays"),
+				"slice_x_m":            numProp("m", "Axial slice station for view=slice_x"),
+				"show_annotations":     boolProp("Overlay CG/NP/AC/MAC markers and colorbar"),
+				"backend":              enumProp([]string{"auto", "software", "vulkan"}, "Render backend"),
+				"return_inline_base64": boolProp("Embed image/png content block in MCP response"),
+			}),
+		},
+		{
+			Name: "plot_export", Category: "visual", Risk: RiskCompute,
+			Description: "Render high-resolution 2D scientific engineering plots (polars, V-n, root-locus, Bode, Ps doghouse, Pareto front) as PNG or SVG.",
+			InputSchema: objSchema([]string{"plot_type", "run_ids"}, map[string]any{
+				"plot_type":            enumProp([]string{"airfoil_polar", "drag_polar", "spanload", "area_distribution", "vn_envelope", "wingbox_vmt", "root_locus", "bode", "em_doghouse", "payload_range", "pareto_front", "telemetry_strip"}, "Scientific chart type"),
+				"run_ids":              strArrayProp("One or more RunIDs to plot/compare"),
+				"format":               enumProp([]string{"png", "svg"}, "Output image format"),
+				"width_px":             intProp("Plot width in pixels"),
+				"height_px":            intProp("Plot height in pixels"),
+				"theme":                enumProp([]string{"dark", "light_print"}, "Color theme"),
+				"return_inline_base64": boolProp("Return inline image content block"),
+			}),
+		},
+
+		// --- 7. MDAO & Design Exploration Tools (4) ---
+		{
+			Name: "optimize_run", Category: "mdao", Risk: RiskCompute,
+			Description: "Run single- or multi-objective MDAO optimization (Nelder-Mead, Powell, DE/JADE, NSGA-II, Kriging/RBF EGO) under engineering constraints.",
+			InputSchema: objSchema([]string{"algorithm", "variables", "objectives"}, map[string]any{
+				"algorithm":              enumProp([]string{"nelder_mead", "powell", "de", "jade", "nsga2", "ego_kriging", "ego_rbf"}, "Optimization algorithm"),
+				"variables":              map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "object"}},
+				"objectives":             map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "object"}},
+				"constraints":            map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+				"fidelity":               enumProp([]string{"l0", "l2_vlm", "hybrid_highspeed"}, "Aero fidelity"),
+				"max_evaluations":        intProp("Evaluation budget"),
+				"apply_best_as_proposal": boolProp("Propose winning design as an IDE/workspace mutation"),
+				"execution":              execOptsProp(),
+			}),
+		},
+		{
+			Name: "doe_sample", Category: "mdao", Risk: RiskCompute,
+			Description: "Generate and evaluate a Maximin Latin Hypercube or Sobol' Design of Experiments table with optional RBF/Kriging surrogate fit.",
+			InputSchema: objSchema([]string{"method", "sample_count", "variables", "metrics"}, map[string]any{
+				"method":        enumProp([]string{"lhs_maximin", "sobol"}, "Sampling algorithm"),
+				"sample_count":  intProp("Number of design points"),
+				"variables":     map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "object"}},
+				"metrics":       strArrayProp("Output metrics to record"),
+				"fit_surrogate": enumProp([]string{"none", "rbf", "kriging"}, "Optional surrogate model fit"),
+				"execution":     execOptsProp(),
+			}),
+		},
+		{
+			Name: "sensitivity_analyze", Category: "mdao", Risk: RiskCompute,
+			Description: "Compute local finite-difference gradients/elasticities or global Saltelli-Jansen Sobol' S1/ST sensitivity indices.",
+			InputSchema: objSchema([]string{"method", "variables", "metrics"}, map[string]any{
+				"method":       enumProp([]string{"local_fd", "sobol_global"}, "Sensitivity method"),
+				"variables":    map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "object"}},
+				"metrics":      strArrayProp("Target engineering metrics"),
+				"step_rel":     numProp("1", "Relative perturbation step for local_fd"),
+				"sobol_base_n": intProp("Base sample size N for Saltelli N*(D+2) Sobol' matrix"),
+				"execution":    execOptsProp(),
+			}),
+		},
+		{
+			Name: "pareto_frontier_query", Category: "mdao", Risk: RiskRead,
+			Description: "Filter, rank, and extract TOPSIS knee-point designs from a completed multi-objective MDAO RunID.",
+			InputSchema: objSchema([]string{"mdao_run_id"}, map[string]any{
+				"mdao_run_id": strProp("RunID of a completed NSGA-II or multi-objective run"),
+				"filters":     map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+				"weights":     map[string]any{"type": "object", "additionalProperties": numProp("1", "Objective weight")},
+				"limit":       intProp("Maximum returned Pareto designs"),
+			}),
+		},
+
+		// --- 8. Async Job Utilities (2) ---
+		{
+			Name: "job_status", Category: "jobs", Risk: RiskRead,
+			Description: "Query progress, ETA, and final result of an asynchronous compute job_id.",
+			InputSchema: objSchema([]string{"job_id"}, map[string]any{
+				"job_id":         strProp("JobHandle identifier"),
+				"include_result": boolProp("Include full result payload when completed"),
+			}),
+		},
+		{
+			Name: "job_cancel", Category: "jobs", Risk: RiskMutate,
+			Description: "Cooperatively cancel an in-flight async compute job and save any MDAO checkpoint.",
+			InputSchema: objSchema([]string{"job_id"}, map[string]any{
+				"job_id": strProp("JobHandle identifier to cancel"),
+			}),
+		},
+
+		// --- 9. Production Blueprints, TDP & Maximum-Depth Data Export (8) ---
+		{
+			Name: "blueprint_validate_dfm", Category: "blueprint", Risk: RiskCompute,
+			Description: "Run the 24-rule Design-for-Manufacturability (DFM-001..024) release gate prior to shop-floor blueprint generation.",
+			InputSchema: objSchema(nil, map[string]any{
+				"revision_id":           strProp("Optional RevisionID"),
+				"strict_release_gate":   boolProp("Fail on any blocking DFM violation"),
+				"min_te_thickness_m":    numProp("m", "Minimum machinable trailing-edge thickness"),
+				"max_ply_dropoff_slope": numProp("1", "Maximum composite ply drop-off ramp ratio"),
+			}),
+		},
+		{
+			Name: "blueprint_export_tdp", Category: "blueprint", Risk: RiskExternal,
+			Description: "Export a deterministic, SHA-256-signed MIL-DTL-31000B Technical Data Package (.zip) with all 7 sheet sets, STEP AP242+PMI, 1:1 CNC DXFs, ply-book, BOM, and CMM pack.",
+			InputSchema: objSchema([]string{"output_path"}, map[string]any{
+				"output_path":      strProp("Destination .zip path"),
+				"sheet_format":     enumProp([]string{"iso_a0", "iso_a1", "iso_a2", "iso_a3", "ansi_c", "ansi_d", "ansi_e"}, "Drawing sheet size"),
+				"projection":       enumProp([]string{"third_angle", "first_angle"}, "Orthographic projection standard"),
+				"units_drawing":    enumProp([]string{"mm", "in"}, "Primary drawing display units"),
+				"include_run_ids":  strArrayProp("Certification analysis RunIDs to bundle"),
+				"require_dfm_pass": boolProp("Hard-block export if DFM gate fails"),
+				"execution":        execOptsProp(),
+			}),
+		},
+		{
+			Name: "blueprint_export_sheet", Category: "blueprint", Risk: RiskExternal,
+			Description: "Export specific ASME Y14.5-2018 production drawing sheet sets (GA, Lofting OML, Primary Structure, 1:1 Fabrication, Ply-Book, Kinematics/ICDs, Systems).",
+			InputSchema: objSchema([]string{"sheet_set", "format", "output_path"}, map[string]any{
+				"sheet_set":             enumProp([]string{"ga", "lofting_oml", "primary_structure", "fabrication_1to1", "composite_plybook", "kinematics_icd", "systems_routing"}, "Production sheet set"),
+				"part_ids":              strArrayProp("Optional part filter"),
+				"format":                enumProp([]string{"pdf_a1b", "dxf_r2018", "svg", "png_preview"}, "Vector/raster output format"),
+				"sheet_format":          enumProp([]string{"iso_a0", "iso_a1", "iso_a2", "iso_a3", "ansi_c", "ansi_d", "ansi_e"}, "Sheet size"),
+				"output_path":           strProp("Destination path"),
+				"return_preview_base64": boolProp("Return inline PNG preview"),
+			}),
+		},
+		{
+			Name: "blueprint_export_cnc_dxf", Category: "blueprint", Risk: RiskExternal,
+			Description: "Export 1:1 unfolded CNC flat-pattern DXF R2018 files with bend allowances, reliefs, 3-2-1 tooling pins, and nested sheet layouts.",
+			InputSchema: objSchema([]string{"output_dir"}, map[string]any{
+				"output_dir":     strProp("Destination directory for DXF files"),
+				"part_ids":       strArrayProp("Optional subset of parts"),
+				"kerf_mm":        numProp("mm", "Cutting kerf width"),
+				"sheet_stock_mm": numArrayProp("mm", "Stock sheet dimensions [length_mm, width_mm]"),
+				"nest_sheets":    boolProp("Run 2D nesting onto stock sheets"),
+			}),
+		},
+		{
+			Name: "blueprint_export_step_pmi", Category: "blueprint", Risk: RiskExternal,
+			Description: "Export exact trimmed NURBS B-Rep CAD assembly in STEP AP242 Ed.3 (ISO 10303-242) with embedded semantic PMI.",
+			InputSchema: objSchema([]string{"output_path"}, map[string]any{
+				"output_path":                      strProp("Destination .stp/.step file"),
+				"include_internal_structure":       boolProp("Include spars, ribs, and bulkheads"),
+				"include_pmi":                      boolProp("Embed semantic GD&T and datum PMI"),
+				"include_wind_tunnel_sting_cavity": boolProp("Generate wind-tunnel sting-mount cavity"),
+			}),
+		},
+		{
+			Name: "blueprint_export_bom", Category: "blueprint", Risk: RiskExternal,
+			Description: "Export indented multi-level production Bill of Materials and load-driven AN/MS/NAS/Hi-Lok Fastener Schedule.",
+			InputSchema: objSchema([]string{"format", "output_path"}, map[string]any{
+				"format":                    enumProp([]string{"csv", "json", "pdf"}, "Output format"),
+				"include_fastener_schedule": boolProp("Include fastener grip-length and torque schedule"),
+				"output_path":               strProp("Destination file path"),
+			}),
+		},
+		{
+			Name: "blueprint_export_cmm", Category: "blueprint", Risk: RiskExternal,
+			Description: "Export Coordinate Measuring Machine (CMM) & Laser-Tracker QA inspection point clouds with profile tolerance bands (QIF 3.0 / DMIS / CSV).",
+			InputSchema: objSchema([]string{"format", "output_path"}, map[string]any{
+				"format":              enumProp([]string{"qif", "dmis", "csv"}, "QA metrology format"),
+				"point_spacing_m":     numProp("m", "Nominal OML inspection point spacing"),
+				"include_datum_bores": boolProp("Include hinge-line and 3-2-1 datum bore targets"),
+				"output_path":         strProp("Destination file path"),
+			}),
+		},
+		{
+			Name: "data_export_dataset", Category: "blueprint", Risk: RiskExternal,
+			Description: "Export maximum-depth raw engineering datasets (3D Cp/Cf fields, spanloads, AeroDB tensors, A/B/C/D matrices, propulsion stations, wingbox MoS, trajectories) to Parquet/CSV/JSON/MATLAB/VTK/JSBSim/DATCOM.",
+			InputSchema: objSchema([]string{"run_id", "format", "output_path"}, map[string]any{
+				"run_id":      strProp("RunID whose raw dataset will be exported"),
+				"dataset":     enumProp([]string{"surface_field", "spanload", "aerodb_tensor", "state_space_abcd", "propulsion_stations", "wingbox_mos", "flutter_vgw", "trajectory", "pareto_archive", "all_run_data"}, "Dataset slice"),
+				"format":      enumProp([]string{"parquet", "csv", "json", "matlab_mat", "vtk_vtu", "aerodb_bin", "jsbsim_xml", "datcom"}, "Export file format"),
+				"output_path": strProp("Destination file path"),
+			}),
+		},
+	}
+
+	for i := range reg {
+		reg[i].Annotations = makeAnnotations(reg[i].Risk)
+	}
+	sort.Slice(reg, func(i, j int) bool { return reg[i].Name < reg[j].Name })
+	return reg
+}
+
+// ValidateToolArgs checks required fields and basic JSON Schema types against a ToolDescriptor.
+func ValidateToolArgs(desc ToolDescriptor, args map[string]any) error {
+	reqRaw, ok := desc.InputSchema["required"]
+	if ok {
+		if reqs, ok := reqRaw.([]string); ok {
+			for _, field := range reqs {
+				if _, exists := args[field]; !exists {
+					return fmt.Errorf("missing required parameter %q", field)
+				}
+			}
+		}
+	}
+	props, _ := desc.InputSchema["properties"].(map[string]any)
+	for k, v := range args {
+		propRaw, known := props[k]
+		if !known {
+			continue
+		}
+		prop, ok := propRaw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if enumVals, ok := prop["enum"].([]string); ok {
+			s, isStr := v.(string)
+			if !isStr {
+				return fmt.Errorf("parameter %q must be a string enum", k)
+			}
+			found := false
+			for _, ev := range enumVals {
+				if ev == s {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("parameter %q value %q not in enum %v", k, s, enumVals)
+			}
+		}
+	}
+	return nil
+}
