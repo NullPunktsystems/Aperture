@@ -518,33 +518,31 @@ func wingBBox(w model.WingSpec) math3d.BBox3 {
 
 	isVStab := strings.EqualFold(w.Role, "vstab")
 	xLE := w.OriginCAD.X
+	yLE := w.OriginCAD.Y + w.Sections[0].SpanY
 	zLE := w.OriginCAD.Z
 	for i, sec := range w.Sections {
 		if i > 0 {
 			prev := w.Sections[i-1]
 			ds := sec.SpanY - prev.SpanY
 			sf := sec.SweepFrac
-			if sf == 0 {
-				sf = 0.25
-			}
 			xLE += ds*math.Tan(sec.SweepRad) + sf*(prev.Chord-sec.Chord)
 			if isVStab {
 				zLE += ds
 			} else {
-				zLE += ds * math.Tan(sec.Dihedral)
+				yLE += ds * math.Cos(sec.Dihedral)
+				zLE += ds * math.Sin(sec.Dihedral)
 			}
 		}
 		halfT := 0.5 * wingAirfoilThicknessRatio(sec.Airfoil) * sec.Chord
-		yPos := w.OriginCAD.Y + sec.SpanY
 		if isVStab {
 			expand(xLE, w.OriginCAD.Y-halfT, zLE)
 			expand(xLE+sec.Chord, w.OriginCAD.Y+halfT, zLE)
 		} else {
-			expand(xLE, yPos, zLE-halfT)
-			expand(xLE+sec.Chord, yPos, zLE+halfT)
+			expand(xLE, yLE, zLE-halfT)
+			expand(xLE+sec.Chord, yLE, zLE+halfT)
 			if w.Symmetric {
-				expand(xLE, -yPos, zLE-halfT)
-				expand(xLE+sec.Chord, -yPos, zLE+halfT)
+				expand(xLE, -yLE, zLE-halfT)
+				expand(xLE+sec.Chord, -yLE, zLE+halfT)
 			}
 		}
 	}

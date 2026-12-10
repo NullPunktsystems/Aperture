@@ -49,5 +49,11 @@ func (c *Controller) BuildabilitySummary() BuildabilitySummary {
 		return EvaluateBuildabilitySummary(nil, nil)
 	}
 	snap := c.Store.Snapshot()
-	return EvaluateBuildabilitySummary(snap, c.LiveHardware)
+	c.mu.Lock()
+	var hwSnap *hardware.HardwareLayout
+	if c.LiveHardware != nil {
+		hwSnap = c.LiveHardware.Clone()
+	}
+	c.mu.Unlock()
+	return EvaluateBuildabilitySummary(snap, hwSnap)
 }
