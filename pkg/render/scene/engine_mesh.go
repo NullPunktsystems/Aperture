@@ -99,6 +99,7 @@ func BuildEngineMesh(
 		out.PanelID = append(out.PanelID, p.Mesh.PanelID...)
 	}
 	out.ComputeBBox()
+	out.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
 	return out
 }
 
@@ -114,6 +115,7 @@ func sanitizeDim(itemVal, specVal, fallback float64) float64 {
 
 func makePart(mb *MeshBuffer, role string, col color.RGBA, external bool) MovingPartMesh {
 	mb.ComputeBBox()
+	mb.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
 	return MovingPartMesh{
 		Mesh:     mb,
 		Role:     role,

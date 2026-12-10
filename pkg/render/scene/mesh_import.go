@@ -353,5 +353,6 @@ func buildNormalizedMesh(tris []rawTriangle, targetSize, center math3d.Vec3, com
 		appendTri(mb, p0, p1, p2, compID, uint32(i+1))
 	}
 	mb.ComputeBBox()
+	mb.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
 	return mb, nil
 }
