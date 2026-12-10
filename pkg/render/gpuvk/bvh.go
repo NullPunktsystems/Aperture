@@ -530,9 +530,9 @@ func appendPrimaryPTTris(
 				met, rough, coat = 0.15, 0.30, 0.10
 				emR, emG, emB = 0.45, 0.04, 0.04
 			case role == "canopy":
-				// Physical Fresnel Gold-ITO canopy dielectric glass (IOR 1.52)
-				albR, albG, albB = 0.90, 0.64, 0.18
-				met, rough, trans, ior, coat = 0.04, 0.03, 0.88, 1.52, 0.65
+				// Crystal-clear glossy thin-walled Gold-ITO fighter canopy glass (IOR 1.50)
+				albR, albG, albB = 0.94, 0.88, 0.72
+				met, rough, trans, ior, coat = 0.0, 0.015, 0.88, 1.50, 1.0
 			case role == "radome":
 				albR, albG, albB = 0.10, 0.11, 0.13
 				met, rough, coat = 0.05, 0.36, 0.15
@@ -592,8 +592,8 @@ func appendMovingPartPTTris(
 		met, rough = 0.15, 0.30
 		emR, emG, emB = 0.50, 0.05, 0.05
 	case strings.Contains(role, "canopy") || strings.Contains(role, "glass"):
-		albR, albG, albB = 0.90, 0.66, 0.20
-		met, rough, trans, ior, coat = 0.04, 0.025, 0.90, 1.52, 0.68
+		albR, albG, albB = 0.94, 0.88, 0.72
+		met, rough, trans, ior, coat = 0.0, 0.015, 0.88, 1.50, 1.0
 	case strings.Contains(role, "cockpit") || strings.Contains(role, "seat") || strings.Contains(role, "interior"):
 		albR, albG, albB = 0.04, 0.045, 0.055
 		met, rough, coat = 0.15, 0.64, 0.05

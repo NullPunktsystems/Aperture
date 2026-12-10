@@ -38,8 +38,12 @@ const (
 	minInteriorStationDimM  = 0.005 // 5 mm minimum interior fuselage station width/height
 	canopyAxialCoverTolM    = 0.02  // 20 mm axial seam tolerance for canopy X coverage
 	canopyLateralAlignTolM  = 0.10  // 100 mm lateral alignment tolerance for canopy sealing
-	floatingStoreMaxGapM    = 0.14  // 140 mm max unpyloned gap below wing/fuselage OML
-	pylonSupportProximityM  = 0.35  // 350 mm max distance to supporting pylon/rail/rack
+	floatingStoreMaxGapM      = 0.14  // 140 mm max unpyloned gap below wing/fuselage OML
+	pylonSupportProximityM    = 0.35  // 350 mm max distance to supporting pylon/rail/rack
+	openApertureAxialMarginM  = 0.25  // ±0.25 m axial band around OpenNose / OpenAft lip
+	openApertureDiscFrac      = 0.85  // 85% of open intake/exhaust aperture YZ radius
+	openApertureOuterRootFrac = 0.90  // ignore wings whose root starts cleanly outside >= 90% halfW
+	openApertureMinRadiusM    = 0.02  // minimum open aperture half-width/half-height
 )
 
 // BuildabilityReport summarizes the physical buildability & structural feasibility gate.
@@ -283,6 +287,9 @@ func EvaluateBuildability(m *model.AircraftModel, hw *hardware.HardwareLayout) B
 			}
 		}
 	}
+
+	// Rule 2c: Wing/canard/tail slicing through OpenNose intake or OpenAft exhaust apertures (BUILD-GEOM-006).
+	evaluateOpenApertureWingClearance(m, validWings, add)
 
 	// Rule 1 & Rule 2 on nacelles.
 	for i, n := range m.Geometry.Nacelles {
@@ -1806,6 +1813,121 @@ func fuselageSectionRimPoint(sec model.FuselageSection, deg float64) (y, z float
 	}
 	inv := 2.0 / exp
 	return a * signPow(ct, inv), b * signPow(st, inv)
+}
+
+func evaluateOpenApertureWingClearance(
+	m *model.AircraftModel,
+	validWings []bool,
+	add func(ruleID, category string, sev Severity, compID string, meas, lim float64, unit, msg, hint string),
+) {
+	type openMouth struct {
+		label string
+		sec   model.FuselageSection
+	}
+
+	for fi, f := range m.Geometry.Fuselages {
+		if (!f.OpenNose && !f.OpenAft) || !vec3Finite(f.OriginCAD) || len(f.Sections) < 2 {
+			continue
+		}
+		fid := componentLabel(f.ID, fmt.Sprintf("fuselage_%d", fi))
+		var mouths []openMouth
+		if f.OpenNose {
+			mouths = append(mouths, openMouth{label: "open intake mouth (OpenNose)", sec: f.Sections[0]})
+		}
+		if f.OpenAft {
+			mouths = append(mouths, openMouth{label: "open exhaust mouth (OpenAft)", sec: f.Sections[len(f.Sections)-1]})
+		}
+
+		for _, mouth := range mouths {
+			effW, effH := effectiveSectionDims(mouth.sec)
+			halfW := 0.5 * effW
+			halfH := 0.5 * effH
+			if !isFinite(halfW) || !isFinite(halfH) || halfW <= openApertureMinRadiusM || halfH <= openApertureMinRadiusM {
+				continue
+			}
+			xLip := f.OriginCAD.X + mouth.sec.StationX
+			yC := f.OriginCAD.Y
+			zC := f.OriginCAD.Z + mouth.sec.CenterZ
+			if !isFinite(xLip) || !isFinite(yC) || !isFinite(zC) {
+				continue
+			}
+
+			for wi, w := range m.Geometry.Wings {
+				if wi >= len(validWings) || !validWings[wi] {
+					continue
+				}
+				bb := wingBBox(w)
+				if bb.Max.X < xLip-openApertureAxialMarginM || bb.Min.X > xLip+openApertureAxialMarginM ||
+					bb.Max.Y < yC-openApertureDiscFrac*halfW || bb.Min.Y > yC+openApertureDiscFrac*halfW ||
+					bb.Max.Z < zC-openApertureDiscFrac*halfH || bb.Min.Z > zC+openApertureDiscFrac*halfH {
+					continue
+				}
+
+				minRNorm := math.Inf(1)
+				for _, st := range wingStrips(w) {
+					dRootY := math.Abs(st.le0.Y - yC)
+					dTipY := math.Abs(st.le1.Y - yC)
+					if dRootY >= openApertureOuterRootFrac*halfW && dTipY >= dRootY-1e-6 &&
+						(st.le0.Y-yC)*(st.le1.Y-yC) >= 0 {
+						continue
+					}
+
+					const nSamples = 25
+					for s := 0; s < nSamples; s++ {
+						t := float64(s) / float64(nSamples-1)
+						xLE := st.le0.X + t*(st.le1.X-st.le0.X)
+						chord := st.c0 + t*(st.c1-st.c0)
+						if xLE+chord < xLip-openApertureAxialMarginM || xLE > xLip+openApertureAxialMarginM {
+							continue
+						}
+						sy := st.le0.Y + t*(st.le1.Y-st.le0.Y)
+						sz := st.le0.Z + t*(st.le1.Z-st.le0.Z)
+						ht := st.ht0 + t*(st.ht1-st.ht0)
+						pts := [3][2]float64{
+							{sy, sz},
+							{sy + ht*st.ny, sz + ht*st.nz},
+							{sy - ht*st.ny, sz - ht*st.nz},
+						}
+						for _, pt := range pts {
+							rNorm := math.Hypot((pt[0]-yC)/halfW, (pt[1]-zC)/halfH)
+							if rNorm < minRNorm {
+								minRNorm = rNorm
+							}
+						}
+					}
+				}
+
+				if minRNorm <= openApertureDiscFrac {
+					wid := componentLabel(w.ID, fmt.Sprintf("wing_%d", wi))
+					add(
+						"BUILD-GEOM-006",
+						"GEOMETRY",
+						SeverityBlock,
+						wid,
+						minRNorm*100.0,
+						openApertureDiscFrac*100.0,
+						"%radius",
+						fmt.Sprintf(
+							"Lifting surface %s slices through %s of %s at X=%.2f m (penetrates to %.0f%% of aperture radius <= %.0f%%)",
+							wid,
+							mouth.label,
+							fid,
+							xLip,
+							minRNorm*100.0,
+							openApertureDiscFrac*100.0,
+						),
+						fmt.Sprintf(
+							"Shift %s axially clear of X=%.2f m (+/-%.2f m) or start its root outside nacelle radius >= %.2f m",
+							wid,
+							xLip,
+							openApertureAxialMarginM,
+							openApertureOuterRootFrac*halfW,
+						),
+					)
+				}
+			}
+		}
+	}
 }
 
 func signPow(v, exp float64) float64 {

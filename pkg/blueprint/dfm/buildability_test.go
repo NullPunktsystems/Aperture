@@ -915,3 +915,96 @@ func TestEvaluateBuildabilityExhaustPlumeThermalRules(t *testing.T) {
 		}
 	})
 }
+
+func TestEvaluateBuildabilityOpenIntakeApertureGate(t *testing.T) {
+	t.Parallel()
+
+	makeTwinNacelleJet := func(canardX float64) *model.AircraftModel {
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Side-mounted OpenNose engine nacelle centered at Y=+0.95 m, Z=-0.75 m (clear of F-16 LERX/main_wing), intake lip at X=5.5 m.
+		m.Geometry.Fuselages = append(m.Geometry.Fuselages, model.FuselageSpec{
+			ID:        "port_nacelle",
+			Name:      "Port Nacelle",
+			OriginCAD: math3d.Vec3{X: 5.5, Y: 0.95, Z: -0.75},
+			OpenNose:  true,
+			OpenAft:   true,
+			Sections: []model.FuselageSection{
+				{StationX: 0.0, CenterZ: 0.0, Width: 0.90, Height: 0.80, Shape: "ellipse"},
+				{StationX: 4.5, CenterZ: 0.0, Width: 0.90, Height: 0.80, Shape: "ellipse"},
+			},
+		})
+		// Symmetric canard mounted on primary fuselage centerline extending across Y=0..2.2 m at nacelle Z.
+		m.Geometry.Wings = append(m.Geometry.Wings, model.WingSpec{
+			ID:        "fore_canard",
+			Name:      "Fore Canard",
+			Role:      "canard",
+			Symmetric: true,
+			OriginCAD: math3d.Vec3{X: canardX, Y: 0.0, Z: -0.75},
+			Sections: []model.WingSection{
+				{SpanY: 0.0, Chord: 1.1, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0006"}, SweepFrac: 0.25},
+				{SpanY: 2.2, Chord: 0.5, SweepRad: 25.0 * math.Pi / 180.0, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0006"}, SweepFrac: 0.25},
+			},
+		})
+		return m
+	}
+
+	t.Run("canard slicing through OpenNose nacelle triggers BUILD-GEOM-006", func(t *testing.T) {
+		t.Parallel()
+		// Canard X=4.9..6.0 slices straight across OpenNose intake lip at X=5.5, Y=0.95.
+		m := makeTwinNacelleJet(4.9)
+		rep := dfm.EvaluateBuildability(m, nil)
+		if rep.Buildable || !hasRule(rep.Findings, "BUILD-GEOM-006") {
+			t.Fatalf("expected BUILD-GEOM-006 blocker when canard slices OpenNose intake, got %+v", rep)
+		}
+		if !containsStr(rep.FailingComponentIDs, "fore_canard") {
+			t.Fatalf("expected fore_canard in FailingComponentIDs, got %v", rep.FailingComponentIDs)
+		}
+	})
+
+	t.Run("canard cleanly forward of OpenNose intake passes BUILD-GEOM-006", func(t *testing.T) {
+		t.Parallel()
+		// Canard X=3.2..4.3 sits well forward of intake lip X=5.5 (clearance > 0.25m).
+		m := makeTwinNacelleJet(3.2)
+		rep := dfm.EvaluateBuildability(m, nil)
+		if hasRule(rep.Findings, "BUILD-GEOM-006") {
+			t.Fatalf("expected no BUILD-GEOM-006 when canard is cleanly forward of intake, got %+v", rep.Findings)
+		}
+	})
+
+	t.Run("wing starting cleanly outside outer nacelle radius passes BUILD-GEOM-006", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Geometry.Fuselages = append(m.Geometry.Fuselages, model.FuselageSpec{
+			ID:        "side_nacelle",
+			Name:      "Side Nacelle",
+			OriginCAD: math3d.Vec3{X: 5.5, Y: 0.95, Z: -0.75},
+			OpenNose:  true,
+			Sections: []model.FuselageSection{
+				{StationX: 0.0, CenterZ: 0.0, Width: 0.90, Height: 0.80, Shape: "ellipse"},
+				{StationX: 4.5, CenterZ: 0.0, Width: 0.90, Height: 0.80, Shape: "ellipse"},
+			},
+		})
+		// Winglet/outboard stub starting at Y = 0.95 + 0.45 = 1.40 (>= 0.90*halfW outside nacelle).
+		m.Geometry.Wings = append(m.Geometry.Wings, model.WingSpec{
+			ID:        "outboard_stub",
+			Name:      "Outboard Stub",
+			Role:      "canard",
+			Symmetric: false,
+			OriginCAD: math3d.Vec3{X: 5.2, Y: 1.40, Z: -0.75},
+			Sections: []model.WingSection{
+				{SpanY: 0.0, Chord: 1.0, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0006"}, SweepFrac: 0.25},
+				{SpanY: 1.2, Chord: 0.5, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0006"}, SweepFrac: 0.25},
+			},
+		})
+		rep := dfm.EvaluateBuildability(m, nil)
+		if hasRule(rep.Findings, "BUILD-GEOM-006") {
+			t.Fatalf("expected no BUILD-GEOM-006 for wing starting outside outer nacelle radius, got %+v", rep.Findings)
+		}
+	})
+}
