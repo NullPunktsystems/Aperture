@@ -12,6 +12,7 @@ import (
 
 	"github.com/cinderflaer/aperture/internal/ui/app"
 	"github.com/cinderflaer/aperture/internal/ui/ipc"
+	"github.com/cinderflaer/aperture/pkg/kinematics"
 )
 
 func sendIPC(t *testing.T, sock, method string, params any) ipc.RPCResponse {
@@ -310,4 +311,147 @@ func TestHumanInteractAndUsabilityAuditFull(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+func TestBlankStarterPhysicsAndGeometrySanity(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	if err := ctrl.LoadReferenceAircraft("blank"); err != nil {
+		t.Fatalf("LoadReferenceAircraft(blank): %v", err)
+	}
+
+	// No floating TVC nozzle paddles on blank starter airframe.
+	if ctrl.LiveRig != nil {
+		for _, p := range ctrl.LiveRig.Parts {
+			if p.Kind == kinematics.KindTVCNozzle {
+				t.Errorf("blank starter airframe should not have floating %s part %q", p.Kind, p.ID)
+			}
+		}
+	}
+
+	// Realistic starter trainer thrust/mass/T/W (not 99.88 kN / T/W = 5.52).
+	massKg := ctrl.LiveHWMass.TotalMassKg
+	if massKg <= 0 {
+		massKg = ctrl.LiveMass.MassKg
+	}
+	if massKg < 500 || massKg > 4500 {
+		t.Errorf("blank starter mass = %.1f kg, want realistic trainer range [500, 4500]", massKg)
+	}
+	thrustKN := ctrl.LiveProp.NetThrustKN
+	if thrustKN <= 0 || thrustKN > 25.0 {
+		t.Errorf("blank starter thrust = %.2f kN, want realistic starter range (0, 25]", thrustKN)
+	}
+	tw := (thrustKN * 1000.0) / (massKg * 9.80665)
+	if tw <= 0.1 || tw > 1.2 {
+		t.Errorf("blank starter T/W = %.2f (thrust=%.2f kN, mass=%.1f kg), want (0.1, 1.2]", tw, thrustKN, massKg)
+	}
+}
+
+func TestHumanInteractBug8Fixes(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	ctrl.SetAllowHumanMCP(true)
+
+	sock := filepath.Join(t.TempDir(), "ide-bug8.sock")
+	srv, err := ipc.Start(ctrl, sock)
+	if err != nil {
+		t.Fatalf("ipc.Start: %v", err)
+	}
+	defer srv.Close()
+
+	// 1. Set viewport size to 640x360 and verify screen_bboxes are returned.
+	r1 := sendIPC(t, sock, "ide.human_interact", map[string]any{
+		"action": "key",
+		"key":    "F",
+		"width":  640,
+		"height": 360,
+	})
+	if r1.Error != nil {
+		t.Fatalf("step 1 error: %+v", r1.Error)
+	}
+	m1 := r1.Result.(map[string]any)
+	if m1["viewport_width"] != float64(640) || m1["viewport_height"] != float64(360) {
+		t.Fatalf("expected viewport 640x360, got %vx%v", m1["viewport_width"], m1["viewport_height"])
+	}
+	bboxes, ok := m1["screen_bboxes"].([]any)
+	if !ok || len(bboxes) < 2 {
+		t.Fatalf("expected >=2 screen_bboxes, got %+v", m1["screen_bboxes"])
+	}
+
+	// 2. Subsequent call without width/height must persist 640x360 (no drift).
+	r2 := sendIPC(t, sock, "ide.human_interact", map[string]any{
+		"action": "key",
+		"key":    "Esc",
+	})
+	if r2.Error != nil {
+		t.Fatalf("step 2 error: %+v", r2.Error)
+	}
+	m2 := r2.Result.(map[string]any)
+	if m2["viewport_width"] != float64(640) || m2["viewport_height"] != float64(360) {
+		t.Fatalf("expected persisted viewport 640x360, got %vx%v", m2["viewport_width"], m2["viewport_height"])
+	}
+
+	// 3. Overriding width/height to 480x270 must emit a mismatch warning.
+	r3 := sendIPC(t, sock, "ide.human_interact", map[string]any{
+		"action": "key",
+		"key":    "Esc",
+		"width":  480,
+		"height": 270,
+	})
+	if r3.Error != nil {
+		t.Fatalf("step 3 error: %+v", r3.Error)
+	}
+	m3 := r3.Result.(map[string]any)
+	warns3, _ := m3["warnings"].([]any)
+	foundDimWarn := false
+	for _, w := range warns3 {
+		if strings.Contains(strings.ToLower(w.(string)), "viewport") {
+			foundDimWarn = true
+		}
+	}
+	if !foundDimWarn {
+		t.Fatalf("expected viewport mismatch warning, got warnings=%+v", m3["warnings"])
+	}
+
+	// 4. gizmo_drag with empty selection must emit a clear warning.
+	r4 := sendIPC(t, sock, "ide.human_interact", map[string]any{
+		"action": "gizmo_drag",
+		"axis":   "X",
+		"dx_px":  30,
+	})
+	if r4.Error != nil {
+		t.Fatalf("step 4 error: %+v", r4.Error)
+	}
+	m4 := r4.Result.(map[string]any)
+	warns4, _ := m4["warnings"].([]any)
+	foundGizmoWarn := false
+	for _, w := range warns4 {
+		if strings.Contains(strings.ToLower(w.(string)), "selection") {
+			foundGizmoWarn = true
+		}
+	}
+	if !foundGizmoWarn {
+		t.Fatalf("expected empty-selection warning on gizmo_drag, got warnings=%+v", m4["warnings"])
+	}
+
+	// 5. Full-frame marquee_select must return multiple selected components.
+	r5 := sendIPC(t, sock, "ide.human_interact", map[string]any{
+		"action": "marquee_select",
+		"x0":     0.05,
+		"y0":     0.05,
+		"x1":     0.95,
+		"y1":     0.95,
+	})
+	if r5.Error != nil {
+		t.Fatalf("step 5 error: %+v", r5.Error)
+	}
+	m5 := r5.Result.(map[string]any)
+	selIDs, _ := m5["selected_ids"].([]any)
+	if len(selIDs) < 2 {
+		t.Fatalf("expected multi-select (>=2 selected_ids) from full-frame marquee, got %+v", m5["selected_ids"])
+	}
 }

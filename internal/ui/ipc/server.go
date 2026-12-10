@@ -21,6 +21,7 @@ import (
 	"github.com/cinderflaer/aperture/internal/ui/app"
 	"github.com/cinderflaer/aperture/internal/ui/panels"
 	"github.com/cinderflaer/aperture/pkg/evo"
+	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/render"
@@ -52,16 +53,19 @@ type RPCError struct {
 
 // Server listens on a Unix domain socket and dispatches MCP IDE RPCs.
 type Server struct {
-	ctrl        *app.Controller
-	ipcMu       sync.Mutex
-	vpMu        sync.Mutex
-	viewport    *panels.ViewportPanel
-	ownViewport bool
-	socketPath  string
-	ln          net.Listener
-	wg          sync.WaitGroup
-	ctx         context.Context
-	cancel      context.CancelFunc
+	ctrl             *app.Controller
+	ipcMu            sync.Mutex
+	vpMu             sync.Mutex
+	viewport         *panels.ViewportPanel
+	ownViewport      bool
+	humanViewportW   int
+	humanViewportH   int
+	multiSelectedIDs []string
+	socketPath       string
+	ln               net.Listener
+	wg               sync.WaitGroup
+	ctx              context.Context
+	cancel           context.CancelFunc
 }
 
 // DefaultSocketPath returns $XDG_RUNTIME_DIR/aperture/ide-<pid>.sock
@@ -239,6 +243,46 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 			"mode":        s.ctrl.Mode.Key(),
 			"quad_view":   s.ctrl.QuadView,
 		}
+	case "ide.get_model":
+		cur := s.ctrl.Store.Snapshot()
+		var hw *hardware.HardwareLayout
+		if s.ctrl.LiveHardware != nil {
+			hw = s.ctrl.LiveHardware.Clone()
+		}
+		resp.Result = map[string]any{
+			"revision_id": cur.Revision,
+			"model":       cur,
+			"hardware":    hw,
+		}
+	case "ide.sync_model":
+		var p struct {
+			Model     *model.AircraftModel     `json:"model,omitempty"`
+			Hardware  *hardware.HardwareLayout `json:"hardware,omitempty"`
+			Rationale string                   `json:"rationale,omitempty"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			resp.Error = &RPCError{Code: -32602, Message: "invalid ide.sync_model params: " + err.Error()}
+			return resp
+		}
+		if p.Model == nil && p.Hardware == nil {
+			resp.Error = &RPCError{Code: -32602, Message: "ide.sync_model requires model or hardware"}
+			return resp
+		}
+		if p.Model != nil {
+			if err := s.ctrl.SetModel(p.Model); err != nil {
+				resp.Error = &RPCError{Code: -32000, Message: err.Error()}
+				return resp
+			}
+			s.multiSelectedIDs = nil
+		}
+		if p.Hardware != nil {
+			s.ctrl.SetHardwareLayout(p.Hardware)
+		}
+		cur := s.ctrl.Store.Snapshot()
+		resp.Result = map[string]any{
+			"status":      "ok",
+			"revision_id": cur.Revision,
+		}
 	case "ide.propose_diff":
 		var p struct {
 			ProposalID string  `json:"proposal_id"`
@@ -293,14 +337,14 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 			return resp
 		}
 		res, err := render.RenderViewport(s.ctx, render.RenderRequest{
-			Backend:      render.BackendSoftware,
-			Width:        p.Width,
-			Height:       p.Height,
-			Scene:        s.ctrl.Scene(),
-			Preset:       render.ViewPreset(p.Preset),
-			Shading:      swrast.ShadingMatte,
-			ShowMarkers:  true,
-			Theme:        "dark",
+			Backend:     render.BackendSoftware,
+			Width:       p.Width,
+			Height:      p.Height,
+			Scene:       s.ctrl.Scene(),
+			Preset:      render.ViewPreset(p.Preset),
+			Shading:     swrast.ShadingMatte,
+			ShowMarkers: true,
+			Theme:       "dark",
 		})
 		if err != nil {
 			resp.Error = &RPCError{Code: -32001, Message: err.Error()}
@@ -344,10 +388,10 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 			"show_mach_cone":     s.ctrl.ShowMachCone,
 			"slice_active":       s.ctrl.SliceActive,
 			"camera": map[string]any{
-				"target":   s.ctrl.Camera.Target,
-				"yaw_rad":  s.ctrl.Camera.YawRad,
+				"target":    s.ctrl.Camera.Target,
+				"yaw_rad":   s.ctrl.Camera.YawRad,
 				"pitch_rad": s.ctrl.Camera.PitchRad,
-				"distance": s.ctrl.Camera.Distance,
+				"distance":  s.ctrl.Camera.Distance,
 			},
 			"frame_metrics": map[string]any{
 				"frame_id": fm.FrameID,
