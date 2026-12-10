@@ -7,6 +7,7 @@ package bridge
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 
 	"github.com/cinderflaer/aperture/pkg/aero/db"
@@ -89,9 +90,11 @@ func SizeAircraftStructures(
 	}
 	massKg := 1500.0
 	if len(mm.Items) > 0 {
-		if st, err := mm.Compute(); err == nil {
-			massKg = st.MassKg
+		st, err := mm.Compute()
+		if err != nil {
+			return nil, fmt.Errorf("structures/bridge: compute mass model: %w", err)
 		}
+		massKg = st.MassKg
 	}
 
 	// Select regulatory V-n standard & design speeds from aircraft classification.

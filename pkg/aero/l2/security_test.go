@@ -4,6 +4,8 @@ import (
 	"context"
 	"math"
 	"testing"
+
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 func TestVLMRejectsNonFiniteInputsAndDegenerateMesh(t *testing.T) {
@@ -11,6 +13,8 @@ func TestVLMRejectsNonFiniteInputsAndDegenerateMesh(t *testing.T) {
 		func(eta float64) float64 { return 1.0 },
 		func(eta float64) float64 { return 0.0 },
 	)
+	var nanCtrl [model.NumControlSlots]float64
+	nanCtrl[model.SlotElevator] = math.NaN()
 	badCfgs := []Config{
 		{Mach: math.NaN()},
 		{Mach: math.Inf(1)},
@@ -19,6 +23,10 @@ func TestVLMRejectsNonFiniteInputsAndDegenerateMesh(t *testing.T) {
 		{PHat: math.NaN()},
 		{QHat: math.NaN()},
 		{RHat: math.Inf(1)},
+		{HeightAGL: math.NaN()},
+		{CoreRadiusFrac: math.Inf(1)},
+		{Controls: nanCtrl},
+		{Formulation: FormVortexRing},
 	}
 	for i, cfg := range badCfgs {
 		if _, err := Solve(context.Background(), mesh, cfg); err == nil {

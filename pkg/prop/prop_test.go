@@ -119,6 +119,29 @@ func TestBraytonReferenceEngines(t *testing.T) {
 	}
 }
 
+func TestSolveBraytonPointRejectsInvalidDomain(t *testing.T) {
+	cfg := CycleConfig{
+		Name: "test", Arch: ArchMixedTurbofanAB, Fuel: FuelJetA,
+		DesignMassFlowKgS: 100.0, BPR: 5.0, FPR: 1.6, OPR: 25.0, Tt4MaxK: 1600.0,
+	}
+	cases := []struct {
+		name       string
+		m0, t0, p0 float64
+	}{
+		{"negative_temp", 0.5, -10.0, 101325.0},
+		{"zero_pressure", 0.5, 288.15, 0.0},
+		{"negative_mach", -0.1, 288.15, 101325.0},
+		{"nan_mach", math.NaN(), 288.15, 101325.0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := SolveBraytonPoint(cfg, tc.m0, tc.t0, tc.p0, 1.0, 0, 0); err == nil {
+				t.Fatalf("SolveBraytonPoint(%s) unexpectedly succeeded", tc.name)
+			}
+		})
+	}
+}
+
 func TestBEMTPropellerAndAltProp(t *testing.T) {
 	// Generic 2-blade Cessna-172-class propeller (R=0.95m, 12 stations).
 	stations := make([]BladeStation, 12)

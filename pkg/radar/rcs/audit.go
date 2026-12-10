@@ -93,12 +93,8 @@ func AuditStealth(m *model.AircraftModel, pm *mesh.PanelMesh, cfg AuditConfig) S
 			if dy < 1e-4 {
 				continue
 			}
-			sweepFrac := p1.SweepFrac
-			if sweepFrac == 0 {
-				sweepFrac = 0.25
-			}
 			dxRef := dy * math.Tan(p1.SweepRad)
-			dxLE := dxRef + sweepFrac*(p0.Chord-p1.Chord)
+			dxLE := dxRef + p1.SweepFrac*(p0.Chord-p1.Chord)
 			xLE0 := curX
 			xLE1 := curX + dxLE
 			xTE0 := xLE0 + p0.Chord

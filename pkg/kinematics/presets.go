@@ -94,11 +94,12 @@ func NewBlankAircraft(name, classification string) *model.AircraftModel {
 		},
 		MassItems: []model.MassItem{
 			{
-				ID:       "starter_airframe",
-				Name:     "Starter Airframe Mass",
-				Category: "structure",
-				MassKg:   1500.0,
-				CGCAD:    math3d.Vec3{X: 3.60, Y: 0.0, Z: 0.0},
+				ID:          "starter_airframe",
+				Name:        "Starter Airframe Mass",
+				Category:    "structure",
+				MassKg:      1500.0,
+				CGCAD:       math3d.Vec3{X: 3.60, Y: 0.0, Z: 0.0},
+				InertiaKgM2: math3d.Mat3{1800, 0, 0, 0, 2800, 0, 0, 0, 4200},
 			},
 		},
 		Propulsion: []model.PropulsionSpec{

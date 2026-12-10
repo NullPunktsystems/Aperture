@@ -289,11 +289,20 @@ func componentFormFactor(c ComponentSpec, mach float64) float64 {
 			tc = 0.12
 		}
 		ff := 1.0 + (0.6/xc)*tc + 100.0*tc*tc*tc*tc
-		if mach > 0.2 {
-			mFac := 1.34 * math.Pow(mach, 0.18) * math.Pow(math.Max(0.2, math.Cos(c.SweepMaxThick)), 0.28)
+		if mach >= 1.2 {
+			// Raymer Eq. 12.30: supersonic form factor is 1.0 (wave drag computed separately).
+			return 1.0
+		}
+		mEff := math.Min(mach, 0.9)
+		if mEff > 0.2 {
+			mFac := 1.34 * math.Pow(mEff, 0.18) * math.Pow(math.Max(0.2, math.Cos(c.SweepMaxThick)), 0.28)
 			if mFac > 1.0 {
 				ff *= mFac
 			}
+		}
+		if mach > 0.9 {
+			t := (mach - 0.9) / 0.3
+			ff = ff*(1.0-t) + 1.0*t
 		}
 		return ff
 	case CompFuselage:

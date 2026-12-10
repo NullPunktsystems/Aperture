@@ -162,9 +162,17 @@ func Solve(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.Sol
 	if mesh == nil || len(mesh.Panels) == 0 {
 		return nil, errors.New("l2: empty VLM mesh")
 	}
-	for _, v := range []float64{cfg.Mach, cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat} {
+	if cfg.Formulation != FormHorseshoe {
+		return nil, errors.New("l2: FormVortexRing formulation is not implemented; use FormHorseshoe")
+	}
+	for _, v := range []float64{cfg.Mach, cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat, cfg.HeightAGL, cfg.CoreRadiusFrac} {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return nil, errors.New("l2: non-finite aerodynamic input parameter")
+		}
+	}
+	for _, c := range cfg.Controls {
+		if math.IsNaN(c) || math.IsInf(c, 0) {
+			return nil, errors.New("l2: non-finite control surface deflection")
 		}
 	}
 	o := aero.ApplyOptions(opts)

@@ -117,3 +117,17 @@ func TestShockExpansionBiconvexAndPolhamus(t *testing.T) {
 		t.Fatalf("expected positive supersonic aerodynamic heating, got %.2f", qw)
 	}
 }
+
+func TestObliqueShockDetachedTotalPressureRecovery(t *testing.T) {
+	res, err := ObliqueShock(2.0, 35.0*math.Pi/180.0)
+	if err != nil {
+		t.Fatalf("ObliqueShock: %v", err)
+	}
+	if !res.Detached {
+		t.Fatalf("expected detached bow shock at M=2.0, theta=35 deg")
+	}
+	// Exact normal-shock Pt2/Pt1 at M=2.0, gamma=1.4 is 0.720874.
+	if math.Abs(res.Pt2Over1-0.72087386) > 1e-5 {
+		t.Fatalf("detached Pt2Over1 = %.6f, want 0.720874", res.Pt2Over1)
+	}
+}

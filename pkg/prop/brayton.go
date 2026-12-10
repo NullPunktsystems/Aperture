@@ -99,6 +99,14 @@ func defaultIfZero(v, def float64) float64 {
 // SolveBraytonPoint executes the 1D station-by-station variable-gamma(T, f) Brayton solver
 // at flight condition (M0, T0, P0, PLA in [0, 1] dry or (1, 2] with AB) with accessory extraction.
 func SolveBraytonPoint(cfg CycleConfig, m0, t0, p0, pla, bleedKgS, shaftPowerW float64) (*CyclePointResult, error) {
+	for _, v := range []float64{m0, t0, p0, pla, bleedKgS, shaftPowerW, cfg.DesignMassFlowKgS, cfg.OPR, cfg.Tt4MaxK} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, ErrInvalidCycle
+		}
+	}
+	if m0 < 0 || t0 <= 0 || p0 <= 0 || bleedKgS < 0 || shaftPowerW < 0 {
+		return nil, ErrInvalidCycle
+	}
 	if cfg.DesignMassFlowKgS <= 0 || cfg.OPR < 1.0 || cfg.Tt4MaxK <= t0 {
 		return nil, ErrInvalidCycle
 	}

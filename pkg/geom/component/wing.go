@@ -82,10 +82,36 @@ func effectiveWingDihedrals(spec model.WingSpec) []float64 {
 	return dih
 }
 
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
 // EvaluateWing evaluates a model.WingSpec into 3D stations, NURBS surfaces, B-Rep solid, and exact metrics.
 func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) {
 	if len(spec.Sections) < 2 {
 		return nil, fmt.Errorf("component: wing %q requires at least 2 sections", spec.ID)
+	}
+	if !isFinite(spec.OriginCAD.X) || !isFinite(spec.OriginCAD.Y) || !isFinite(spec.OriginCAD.Z) || !isFinite(spec.Incidence) {
+		return nil, fmt.Errorf("component: wing %q has non-finite origin or incidence", spec.ID)
+	}
+	const maxSweepRad = 85.0 * math.Pi / 180.0
+	for i, sec := range spec.Sections {
+		if !isFinite(sec.SpanY) || !isFinite(sec.Chord) || !isFinite(sec.SweepRad) ||
+			!isFinite(sec.Dihedral) || !isFinite(sec.TwistRad) || !isFinite(sec.SweepFrac) {
+			return nil, fmt.Errorf("component: wing %q section %d has non-finite parameter", spec.ID, i)
+		}
+		if sec.Chord <= 0 {
+			return nil, fmt.Errorf("component: wing %q section %d chord must be > 0 (got %g)", spec.ID, i, sec.Chord)
+		}
+		if sec.SweepFrac < 0 || sec.SweepFrac > 1 {
+			return nil, fmt.Errorf("component: wing %q section %d sweep_frac must be in [0, 1] (got %g)", spec.ID, i, sec.SweepFrac)
+		}
+		if math.Abs(sec.SweepRad) >= maxSweepRad {
+			return nil, fmt.Errorf("component: wing %q section %d |sweep| must be < 85 deg (got %.2f deg)", spec.ID, i, sec.SweepRad*180.0/math.Pi)
+		}
+		if i > 0 && sec.SpanY <= spec.Sections[i-1].SpanY {
+			return nil, fmt.Errorf("component: wing %q section %d span_y must strictly increase (%g <= %g)", spec.ID, i, sec.SpanY, spec.Sections[i-1].SpanY)
+		}
 	}
 	if nAirfoilPts < 17 {
 		nAirfoilPts = 33
@@ -104,13 +130,10 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 		if i > 0 {
 			prev := spec.Sections[i-1]
 			ds := sec.SpanY - prev.SpanY
-			sweepFrac := sec.SweepFrac
-			if sweepFrac == 0 {
-				sweepFrac = 0.25
-			}
-			// Sweep referenced at sweepFrac chord: x_ref(i) = x_ref(i-1) + ds * tan(sweep)
+			// Sweep referenced at sec.SweepFrac chord (0.0 = LE, 0.25 = c/4):
+			// x_ref(i) = x_ref(i-1) + ds * tan(sweep)
 			dxRef := ds * math.Tan(sec.SweepRad)
-			dxLE := dxRef + sweepFrac*(prev.Chord-sec.Chord)
+			dxLE := dxRef + sec.SweepFrac*(prev.Chord-sec.Chord)
 			curLE = math3d.Vec3{
 				X: curLE.X + dxLE,
 				Y: curLE.Y + ds*cosD,

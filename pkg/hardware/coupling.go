@@ -258,34 +258,37 @@ func pointInsideAircraftOML(m *model.AircraftModel, pt math3d.Vec3, clearance fl
 
 // pointInsideWing checks whether point pt lies inside a WingSpec's lofted airfoil volume.
 func pointInsideWing(w model.WingSpec, pt math3d.Vec3, clearance float64) bool {
-	if len(w.Sections) < 2 || w.Role == "vstab" {
+	if len(w.Sections) < 2 || w.Role == "vstab" || w.Role == "vtail" {
 		return false
 	}
 	dy := pt.Y - w.OriginCAD.Y
 	if w.Symmetric {
-		dy = math.Abs(dy)
+		dy = math.Abs(pt.Y) - w.OriginCAD.Y
 	}
-	if dy < w.Sections[0].SpanY-1e-6 || dy > w.Sections[len(w.Sections)-1].SpanY+1e-6 {
+	if dy < -1e-6 {
 		return false
 	}
 
-	// Walk spanwise sections to interpolate LE, chord, Z, and thickness
+	// Walk spanwise sections matching component.EvaluateWing's cos/sin dihedral geometry.
+	sinD0, cosD0 := math.Sincos(w.Sections[0].Dihedral)
 	xLE := w.OriginCAD.X
-	zLE := w.OriginCAD.Z
+	yLE := w.Sections[0].SpanY * cosD0
+	zLE := w.OriginCAD.Z + w.Sections[0].SpanY*sinD0
 	for i := 0; i < len(w.Sections)-1; i++ {
 		s0, s1 := w.Sections[i], w.Sections[i+1]
-		ds := s1.SpanY - s0.SpanY
-		sweepFrac := s1.SweepFrac
-		if sweepFrac == 0 {
-			sweepFrac = 0.25
+		sinD, cosD := math.Sincos(s1.Dihedral)
+		if math.Abs(cosD) < 0.2 {
+			return false
 		}
-		dxLE := ds*math.Tan(s1.SweepRad) + sweepFrac*(s0.Chord-s1.Chord)
-		dzLE := ds * math.Tan(s1.Dihedral)
+		ds := s1.SpanY - s0.SpanY
+		dxLE := ds*math.Tan(s1.SweepRad) + s1.SweepFrac*(s0.Chord-s1.Chord)
+		dySeg := ds * cosD
+		dzLE := ds * sinD
 
-		if dy >= s0.SpanY-1e-9 && dy <= s1.SpanY+1e-9 {
+		if dy >= yLE-1e-9 && dy <= yLE+dySeg+1e-9 {
 			t := 0.0
-			if math.Abs(ds) > 1e-9 {
-				t = (dy - s0.SpanY) / ds
+			if math.Abs(dySeg) > 1e-9 {
+				t = (dy - yLE) / dySeg
 			}
 			x0 := xLE + t*dxLE
 			z0 := zLE + t*dzLE
@@ -306,6 +309,7 @@ func pointInsideWing(w model.WingSpec, pt math3d.Vec3, clearance float64) bool {
 			return math.Abs(pt.Z-z0) <= halfT
 		}
 		xLE += dxLE
+		yLE += dySeg
 		zLE += dzLE
 	}
 	return false

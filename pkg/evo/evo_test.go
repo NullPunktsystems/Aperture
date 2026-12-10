@@ -330,4 +330,60 @@ func TestApplyWingPlanformPropagatesAllParameters(t *testing.T) {
 	if math.Abs(s0.Dihedral-(-0.03)) > 1e-6 || math.Abs(sLast.Dihedral-(-0.03)) > 1e-6 {
 		t.Fatalf("dihedral not applied to root & tip: root=%.6f tip=%.6f want -0.03", s0.Dihedral, sLast.Dihedral)
 	}
+	// Verify M6: MRCCAD updated to match 25% MAC of the mutated wing.
+	if math.Abs(got.Ref.MRCCAD.X-f16.Ref.MRCCAD.X) < 0.05 {
+		t.Fatalf("expected MRCCAD.X to update after wing sweep/span mutation, stayed at %.4f", got.Ref.MRCCAD.X)
+	}
+}
+
+func TestStealthChineTailAppendsVTailWithoutCorruptingMainWing(t *testing.T) {
+	f16, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatalf("Ref3F16 failed: %v", err)
+	}
+	// Strip tails to create a wing-only aircraft.
+	f16.Geometry.Wings = f16.Geometry.Wings[:1]
+	origRole := f16.Geometry.Wings[0].Role
+	origID := f16.Geometry.Wings[0].ID
+
+	cand := Candidate{
+		ID:     "test-vtail-01",
+		Part:   PartStealthChineTail,
+		Genome: []float64{25.0, 42.0, -17.0},
+	}
+	if err := mutateModelForCandidate(f16, cand); err != nil {
+		t.Fatalf("mutateModelForCandidate failed: %v", err)
+	}
+	if len(f16.Geometry.Wings) != 2 {
+		t.Fatalf("expected evo_vtail appended (2 wings), got %d", len(f16.Geometry.Wings))
+	}
+	if f16.Geometry.Wings[0].ID != origID || f16.Geometry.Wings[0].Role != origRole {
+		t.Fatalf("main_wing corrupted: got ID=%q Role=%q", f16.Geometry.Wings[0].ID, f16.Geometry.Wings[0].Role)
+	}
+	if f16.Geometry.Wings[1].ID != "evo_vtail" || f16.Geometry.Wings[1].Role != "vtail" {
+		t.Fatalf("unexpected appended tail: %+v", f16.Geometry.Wings[1])
+	}
+}
+
+func TestSDuctNozzlePropagatesAllThreeGenomeVariables(t *testing.T) {
+	m1, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatalf("Ref3F16 failed: %v", err)
+	}
+	m2, err := m1.Clone()
+	if err != nil {
+		t.Fatalf("Clone failed: %v", err)
+	}
+	if err := mutateModelForCandidate(m1, Candidate{Part: PartSDuctNozzle, Genome: []float64{0.4, 4.0, 2.0}}); err != nil {
+		t.Fatalf("mutate m1: %v", err)
+	}
+	if err := mutateModelForCandidate(m2, Candidate{Part: PartSDuctNozzle, Genome: []float64{1.2, 4.0, 5.0}}); err != nil {
+		t.Fatalf("mutate m2: %v", err)
+	}
+	if m1.Geometry.Nacelles[0].MaxDia == m2.Geometry.Nacelles[0].MaxDia {
+		t.Fatalf("sDuctOffsetRatio did not affect MaxDia: both %.4f", m1.Geometry.Nacelles[0].MaxDia)
+	}
+	if m1.Geometry.Nacelles[0].ExitDia == m2.Geometry.Nacelles[0].ExitDia {
+		t.Fatalf("nozzleAspectRatio did not affect ExitDia: both %.4f", m1.Geometry.Nacelles[0].ExitDia)
+	}
 }
