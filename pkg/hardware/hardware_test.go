@@ -70,12 +70,171 @@ func TestCatalogLoadingAndLookup(t *testing.T) {
 	}
 
 	engines := hardware.ByCategory(hardware.CategoryEngine)
-	if len(engines) != 7 {
-		t.Errorf("expected 7 engines, got %d", len(engines))
+	if len(engines) != 22 {
+		t.Errorf("expected 22 engines, got %d", len(engines))
 	}
 	inlets := hardware.ByCategory(hardware.CategoryInletNozzle)
 	if len(inlets) != 5 {
 		t.Errorf("expected 5 inlets/nozzles, got %d", len(inlets))
+	}
+}
+
+func TestOEMEngineCatalogSpecs(t *testing.T) {
+	t.Parallel()
+
+	wantEngines := []string{
+		"f135_pw_100", "f119_pw_100", "f100_pw_229", "pt6a_67",
+		"f110_ge_129", "f414_ge_400", "f404_ge_402", "f118_ge_100", "xa100_adaptive", "ge9x_105b",
+		"ej200", "m88_2", "ae_3007h", "pegasus_11_61",
+		"al_41f1s_117s", "rd_33mk",
+		"tpe331_10", "fj44_4a", "rotax_915_is", "cfm_leap_1b", "cfm56_7b", "emrax_348_hv",
+	}
+
+	seenStyles := make(map[hardware.NozzleStyle]int)
+	for _, id := range wantEngines {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			e, ok := hardware.Lookup(id)
+			if !ok {
+				t.Fatalf("missing OEM engine %q", id)
+			}
+			if e.Category != hardware.CategoryEngine {
+				t.Errorf("engine %q category = %q, want %q", id, e.Category, hardware.CategoryEngine)
+			}
+			for name, val := range map[string]float64{
+				"LengthM":     e.LengthM,
+				"WidthM":      e.WidthM,
+				"HeightM":     e.HeightM,
+				"DryMassKg":   e.DryMassKg,
+				"ThrustSLkN":  e.ThrustSLkN,
+				"DryThrustKN": e.DryThrustKN,
+			} {
+				if math.IsNaN(val) || math.IsInf(val, 0) || val <= 0 {
+					t.Errorf("engine %q %s = %v, want finite > 0", id, name, val)
+				}
+			}
+			if e.ABThrustKN > 0 && e.ABThrustKN <= e.DryThrustKN {
+				t.Errorf("engine %q ABThrustKN (%.1f) <= DryThrustKN (%.1f)", id, e.ABThrustKN, e.DryThrustKN)
+			}
+			if e.ABThrustKN > 0 && (e.ABTempK <= 0 || e.TSFCAB <= e.TSFCDry) {
+				t.Errorf("engine %q afterburner missing valid ABTempK/TSFCAB: T7=%.1f TSFCAB=%.1f TSFCDry=%.1f",
+					id, e.ABTempK, e.TSFCAB, e.TSFCDry)
+			}
+			if !hardware.ValidNozzleStyle(e.NozzleStyle) {
+				t.Errorf("engine %q has invalid nozzle_style %q", id, e.NozzleStyle)
+			}
+			if e.Manufacturer == "" || e.TypicalAircraft == "" {
+				t.Errorf("engine %q missing manufacturer (%q) or typical_aircraft (%q)", id, e.Manufacturer, e.TypicalAircraft)
+			}
+			if e.NozzleStyle == hardware.NozzleTurboprop || e.NozzleStyle == hardware.NozzlePistonProp {
+				if e.PropBlades < 2 || e.PropDiamM <= 0 || e.ShaftPowerKW <= 0 {
+					t.Errorf("prop engine %q missing valid prop/shaft specs: blades=%d diam=%.2f kw=%.1f",
+						id, e.PropBlades, e.PropDiamM, e.ShaftPowerKW)
+				}
+			}
+		})
+		if e, ok := hardware.Lookup(id); ok {
+			seenStyles[e.NozzleStyle]++
+		}
+	}
+
+	allStyles := []hardware.NozzleStyle{
+		hardware.NozzleTurkeyFeather,
+		hardware.NozzleStealth2D,
+		hardware.NozzleStealthSawtooth,
+		hardware.NozzleTVC3D,
+		hardware.NozzleHighBPRCowl,
+		hardware.NozzleVTOL4Nozzle,
+		hardware.NozzleTurboprop,
+		hardware.NozzlePistonProp,
+	}
+	for _, st := range allStyles {
+		if seenStyles[st] == 0 {
+			t.Errorf("no OEM engine in catalog exercises nozzle_style %q", st)
+		}
+	}
+}
+
+func TestEstimateCycleFromTurbineParams(t *testing.T) {
+	t.Parallel()
+
+	base := hardware.TurbineCycleParams{
+		DiameterM:      1.17,
+		BPR:            0.57,
+		LPCStages:      3,
+		HPCStages:      6,
+		CombustorTempK: 1950.0,
+		Afterburner:    true,
+		ABTempK:        2150.0,
+	}
+	est := hardware.EstimateCycleFromTurbineParams(base)
+	if est.DryThrustKN < 80 || est.DryThrustKN > 170 {
+		t.Errorf("F135-class DryThrustKN = %.1f, want [80, 170]", est.DryThrustKN)
+	}
+	if est.ABThrustKN <= est.DryThrustKN*1.2 {
+		t.Errorf("ABThrustKN (%.1f) should significantly exceed DryThrustKN (%.1f)", est.ABThrustKN, est.DryThrustKN)
+	}
+	if est.DryMassKg < 1000 || est.DryMassKg > 2800 {
+		t.Errorf("F135-class DryMassKg = %.1f, want [1000, 2800]", est.DryMassKg)
+	}
+	if est.LengthM < 3.5 || est.LengthM > 7.0 {
+		t.Errorf("F135-class LengthM = %.2f, want [3.5, 7.0]", est.LengthM)
+	}
+	if est.TSFCAB <= est.TSFCDry {
+		t.Errorf("TSFCAB (%.1f) must exceed TSFCDry (%.1f)", est.TSFCAB, est.TSFCDry)
+	}
+
+	// Larger diameter increases mass flow and dry thrust.
+	larger := base
+	larger.DiameterM = 1.60
+	estLarger := hardware.EstimateCycleFromTurbineParams(larger)
+	if estLarger.MassFlowKgS <= est.MassFlowKgS || estLarger.DryThrustKN <= est.DryThrustKN {
+		t.Errorf("larger diameter should increase mass flow & thrust: base=%+v larger=%+v", est, estLarger)
+	}
+
+	// Higher BPR reduces dry TSFC and specific thrust.
+	highBPR := base
+	highBPR.BPR = 6.0
+	highBPR.Afterburner = false
+	estBPR := hardware.EstimateCycleFromTurbineParams(highBPR)
+	if estBPR.TSFCDry >= est.TSFCDry || estBPR.SpecificThrust >= est.SpecificThrust {
+		t.Errorf("higher BPR should reduce TSFCDry & SpecificThrust: base=%+v highBPR=%+v", est, estBPR)
+	}
+	if estBPR.ABThrustKN != estBPR.DryThrustKN || estBPR.TSFCAB != 0 {
+		t.Errorf("non-AB engine should have ABThrustKN==DryThrustKN and TSFCAB==0: %+v", estBPR)
+	}
+
+	// Higher combustor temperature increases dry thrust.
+	hotter := base
+	hotter.CombustorTempK = 2150.0
+	estHot := hardware.EstimateCycleFromTurbineParams(hotter)
+	if estHot.DryThrustKN <= est.DryThrustKN {
+		t.Errorf("higher T4 should increase DryThrustKN: base=%.1f hot=%.1f", est.DryThrustKN, estHot.DryThrustKN)
+	}
+
+	// Non-finite and negative inputs must be sanitized to finite positive values.
+	bad := hardware.EstimateCycleFromTurbineParams(hardware.TurbineCycleParams{
+		DiameterM:      math.NaN(),
+		BPR:            math.Inf(-1),
+		LPCStages:      -2,
+		HPCStages:      0,
+		CombustorTempK: math.Inf(1),
+		Afterburner:    true,
+		ABTempK:        math.NaN(),
+	})
+	for name, val := range map[string]float64{
+		"DryThrustKN": bad.DryThrustKN,
+		"ABThrustKN":  bad.ABThrustKN,
+		"DryMassKg":   bad.DryMassKg,
+		"LengthM":     bad.LengthM,
+		"OPR":         bad.OPR,
+		"MassFlowKgS": bad.MassFlowKgS,
+		"TSFCDry":     bad.TSFCDry,
+		"TSFCAB":      bad.TSFCAB,
+	} {
+		if math.IsNaN(val) || math.IsInf(val, 0) || val <= 0 {
+			t.Errorf("sanitized %s = %v, want finite > 0", name, val)
+		}
 	}
 }
 
@@ -371,9 +530,9 @@ func TestSecurityCVESwarm2026005(t *testing.T) {
 		FuelFraction: math.NaN(),
 		Items: []hardware.HardwareItem{
 			{
-				ID:             "tank1",
-				PositionCAD:    math3d.Vec3{X: 5, Y: 0, Z: 0},
-				LengthM:        1, WidthM: 1, HeightM: 1,
+				ID:          "tank1",
+				PositionCAD: math3d.Vec3{X: 5, Y: 0, Z: 0},
+				LengthM:     1, WidthM: 1, HeightM: 1,
 				DryMassKg:      100,
 				FuelCapacityKg: 500,
 				FuelFraction:   math.NaN(),
@@ -393,13 +552,13 @@ func TestSecurityCVESwarm2026005(t *testing.T) {
 				ID:          "pos_item",
 				PositionCAD: math3d.Vec3{X: 10, Y: 0, Z: 0},
 				LengthM:     1, WidthM: 1, HeightM: 1,
-				DryMassKg:   1000.0,
+				DryMassKg: 1000.0,
 			},
 			{
 				ID:          "neg_item",
 				PositionCAD: math3d.Vec3{X: 0, Y: 0, Z: 0},
 				LengthM:     1, WidthM: 1, HeightM: 1,
-				DryMassKg:   -999.999999,
+				DryMassKg: -999.999999,
 			},
 		},
 	}
