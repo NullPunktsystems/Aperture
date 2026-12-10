@@ -632,8 +632,9 @@ type RadarRCSPolarPanel struct {
 	btnViewRCS    widget.Clickable
 	btnViewISAR   widget.Clickable
 	showISAR      bool
-	cachedISARPtr *isar.Image
-	cachedISAROp  paint.ImageOp
+	cachedISARPtr   *isar.Image
+	cachedISARScale int
+	cachedISAROp    paint.ImageOp
 	chartRCS      charts.State
 }
 
@@ -777,8 +778,8 @@ func (p *RadarRCSPolarPanel) layoutISAR(gtx layout.Context, th *theme.Theme) lay
 				return layout.Dimensions{Size: sz}
 			}
 			paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: sz}.Op())
-			if p.cachedISARPtr != imgData {
-				scale := max(3, min(sz.X/nx, sz.Y/ny))
+			scale := max(3, min(sz.X/nx, sz.Y/ny))
+			if p.cachedISARPtr != imgData || p.cachedISARScale != scale {
 				rgba := image.NewRGBA(image.Rect(0, 0, nx*scale, ny*scale))
 				minDB := imgData.PeakDBSM - 40.0
 				for iy := 0; iy < ny; iy++ {
@@ -796,6 +797,7 @@ func (p *RadarRCSPolarPanel) layoutISAR(gtx layout.Context, th *theme.Theme) lay
 				}
 				p.cachedISAROp = paint.NewImageOp(rgba)
 				p.cachedISARPtr = imgData
+				p.cachedISARScale = scale
 			}
 			area := clip.Rect{Max: sz}.Push(gtx.Ops)
 			p.cachedISAROp.Add(gtx.Ops)

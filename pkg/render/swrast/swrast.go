@@ -136,6 +136,8 @@ type projTri struct {
 	selected            bool
 	smoothScalar        bool
 	smoothPhong         bool
+	hasClip             bool
+	clip0, clip1, clip2 float32
 }
 
 type shadeRenderCtx struct {
@@ -562,14 +564,17 @@ func projectMesh(
 		p2x, p2y, p2z := m.Positions[vi2*3], m.Positions[vi2*3+1], m.Positions[vi2*3+2]
 
 		// Optional cross-section slicing plane clip
+		var hasClip bool
+		var clip0, clip1, clip2 float32
 		if opts.SlicePlane != nil {
 			pl := *opts.SlicePlane
-			d0 := pl[0]*p0x + pl[1]*p0y + pl[2]*p0z + pl[3]
-			d1 := pl[0]*p1x + pl[1]*p1y + pl[2]*p1z + pl[3]
-			d2 := pl[0]*p2x + pl[1]*p2y + pl[2]*p2z + pl[3]
-			if d0 < 0 && d1 < 0 && d2 < 0 {
+			clip0 = pl[0]*p0x + pl[1]*p0y + pl[2]*p0z + pl[3]
+			clip1 = pl[0]*p1x + pl[1]*p1y + pl[2]*p1z + pl[3]
+			clip2 = pl[0]*p2x + pl[1]*p2y + pl[2]*p2z + pl[3]
+			if clip0 < 0 && clip1 < 0 && clip2 < 0 {
 				continue
 			}
+			hasClip = clip0 < 0 || clip1 < 0 || clip2 < 0
 		}
 
 		c0x, c0y, c0z, c0w := vp.TransformPoint(p0x, p0y, p0z)
@@ -709,7 +714,8 @@ func projectMesh(
 			}
 		}
 		isSelected := !isGhost && selectedComp != 0 && compID == selectedComp
-		if !isGhost && !(opts.Shading == ShadingColormap && aero != nil && len(aero.Values) > 0) {
+		isColormap := !isGhost && opts.Shading == ShadingColormap && aero != nil && len(aero.Values) > 0
+		if !isGhost && !isColormap {
 			if opts.Shading == ShadingXRay {
 				// Crisp translucent ghost cutaway: cool neutral steel-gray + subtle silhouette rim
 				rBase, gBase, bBase = 168, 178, 192
@@ -724,6 +730,8 @@ func projectMesh(
 				bBase = bBase*0.82 + 249.0*0.18
 				rimR, rimG, rimB, rimStrength = 89, 173, 255, 0.72
 			}
+		} else if isSelected {
+			rimR, rimG, rimB, rimStrength = 89, 173, 255, 0.72
 		}
 
 		pid := uint32(0)
@@ -766,6 +774,10 @@ func projectMesh(
 			selected:     isSelected,
 			smoothScalar: smoothScalar,
 			smoothPhong:  smoothPhong,
+			hasClip:      hasClip,
+			clip0:        clip0,
+			clip1:        clip1,
+			clip2:        clip2,
 		})
 	}
 	return out
@@ -1079,6 +1091,8 @@ func rasterTriInTile(fb *Framebuffer, tr *projTri, x0, y0, x1, y1 int, sctx shad
 	wire := tr.wireframe
 	pickID := tr.pickID
 	sz0, sz1, sz2 := tr.sz0, tr.sz1, tr.sz2
+	hasClip := tr.hasClip
+	cw0, cw1, cw2 := tr.clip0*tr.invW0, tr.clip1*tr.invW1, tr.clip2*tr.invW2
 
 	for y := minY; y <= maxY; y++ {
 		dStart := y*w + minX
@@ -1092,6 +1106,11 @@ func rasterTriInTile(fb *Framebuffer, tr *projTri, x0, y0, x1, y1 int, sctx shad
 		for i := 0; i <= span; i++ {
 			w2 := 1.0 - w0 - w1
 			if w0 >= 0 && w1 >= 0 && w2 >= 0 {
+				if hasClip && w0*cw0+w1*cw1+w2*cw2 < 0 {
+					w0 += dw0dx
+					w1 += dw1dx
+					continue
+				}
 				z := w0*sz0 + w1*sz1 + w2*sz2
 				if z >= 0 && z < depthRow[i] {
 					col := tr.c0
@@ -1216,10 +1235,6 @@ func shadeSmoothPixel(tr *projTri, w0, w1, w2 float32, sctx shadeRenderCtx) (col
 			math3d.Vec3{X: float64(nx), Y: float64(ny), Z: float64(nz)},
 			sctx.bbox,
 		)
-		kd := 1.0 - 0.50*metallic
-		camFill := 0.18 * ndotv
-		diffTerm := min32(1.15, max32(0, 0.24+0.16*hemi+0.52*diff0+0.22*diff1+0.14*diff2+camFill)) * kd
-
 		rClamped := roughness
 		if rClamped < 0.10 {
 			rClamped = 0.10
@@ -1227,20 +1242,19 @@ func shadeSmoothPixel(tr *projTri, w0, w1, w2 float32, sctx shadeRenderCtx) (col
 		if rClamped > 0.96 {
 			rClamped = 0.96
 		}
-		shininess := float64(2.0/(rClamped*rClamped) - 2.0)
-		if shininess > 128.0 {
-			shininess = 128.0
-		}
+		smooth1 := 1.0 - rClamped
+		metalFactor := smoothstep32(0.18, 0.75, metallic)
+		kd := 1.0 - 0.65*metalFactor
+		diffTerm := clamp01(0.22+0.14*hemi+0.46*diff0+0.14*diff1+0.08*diff2+0.06*ndotv) * kd
+
+		shininess := float64(16.0 + (128.0-16.0)*smooth1*smooth1)
 		var spec float32
 		if ndoth > 1e-4 {
 			spec = float32(math.Pow(float64(ndoth), shininess))
 		}
-		specStrength := (0.28 + 0.72*(1.0-rClamped)) * (0.45 + 0.85*metallic)
-
-		oneMinusV := 1.0 - ndotv
-		fresnelPow := oneMinusV * oneMinusV * oneMinusV * oneMinusV
-		f0 := 0.04 + 0.52*metallic
-		fresnel := (f0 + (1.0-f0)*fresnelPow) * (0.35 + 0.45*(1.0-rClamped))
+		dielecSpec := 0.06 + 0.16*smooth1
+		metalSpec := 0.35 + 0.65*smooth1
+		specStrength := dielecSpec*(1.0-metalFactor) + metalSpec*metalFactor
 
 		ar, ag, ab := float32(albedo.R), float32(albedo.G), float32(albedo.B)
 		if tr.selected {
@@ -1248,17 +1262,29 @@ func shadeSmoothPixel(tr *projTri, w0, w1, w2 float32, sctx shadeRenderCtx) (col
 			ag = ag*0.82 + 156.0*0.18
 			ab = ab*0.82 + 249.0*0.18
 		}
-		specR := 255.0*(1.0-metallic) + ar*metallic
-		specG := 255.0*(1.0-metallic) + ag*metallic
-		specB := 255.0*(1.0-metallic) + ab*metallic
+		specR := 255.0*(1.0-metalFactor) + ar*metalFactor
+		specG := 255.0*(1.0-metalFactor) + ag*metalFactor
+		specB := 255.0*(1.0-metalFactor) + ab*metalFactor
 
-		envMul := 0.22 + 0.42*metallic
-		envR := (0.18*(1.0-hemi) + 0.46*hemi) * envMul
-		envG := (0.21*(1.0-hemi) + 0.52*hemi) * envMul
-		envB := (0.26*(1.0-hemi) + 0.60*hemi) * envMul
-		outR := ar*(diffTerm+envR) + specR*spec*specStrength + (170.0*(1.0-metallic)+ar*metallic)*fresnel*0.38
-		outG := ag*(diffTerm+envG) + specG*spec*specStrength + (185.0*(1.0-metallic)+ag*metallic)*fresnel*0.38
-		outB := ab*(diffTerm+envB) + specB*spec*specStrength + (205.0*(1.0-metallic)+ab*metallic)*fresnel*0.38
+		oneMinusV := 1.0 - ndotv
+		fresnelPow := oneMinusV * oneMinusV * oneMinusV * oneMinusV * oneMinusV
+		dielecFresnel := (0.04*(1.0-fresnelPow) + 0.22*fresnelPow) * smooth1 * (1.0 - metalFactor)
+
+		// View-reflected studio sky/ground for metallic surfaces only
+		rz := 2.0*ndotv*nz - vz
+		reflHemi := clamp01(0.5 + 0.5*rz)
+		envR := 0.16*(1.0-reflHemi) + 0.52*reflHemi
+		envG := 0.18*(1.0-reflHemi) + 0.56*reflHemi
+		envB := 0.21*(1.0-reflHemi) + 0.62*reflHemi
+		metalReflWeight := metalFactor * (0.24 + 0.52*smooth1)
+		metalFresnel := (0.35 + 0.65*fresnelPow) * metalReflWeight
+
+		nbR := 0.04 * hemi * (1.0 - metalFactor)
+		nbG := 0.04 * hemi * (1.0 - metalFactor)
+		nbB := 0.045 * hemi * (1.0 - metalFactor)
+		outR := ar*(diffTerm+nbR) + specR*spec*specStrength + 255.0*dielecFresnel*0.25 + (255.0*envR*0.35+ar*envR*0.65)*metalFresnel
+		outG := ag*(diffTerm+nbG) + specG*spec*specStrength + 255.0*dielecFresnel*0.25 + (255.0*envG*0.35+ag*envG*0.65)*metalFresnel
+		outB := ab*(diffTerm+nbB) + specB*spec*specStrength + 255.0*dielecFresnel*0.25 + (255.0*envB*0.35+ab*envB*0.65)*metalFresnel
 		if tr.selected {
 			selRim := oneMinusV * oneMinusV * float32(math.Sqrt(float64(oneMinusV)))
 			outR += tr.rimR * tr.rimStrength * selRim
@@ -1288,10 +1314,19 @@ func shadeSmoothPixel(tr *projTri, w0, w1, w2 float32, sctx shadeRenderCtx) (col
 		sv := bw0*tr.s0 + bw1*tr.s1 + bw2*tr.s2
 		raw := sctx.lut.Sample(sv)
 		lit := 0.52 + 0.48*shade
+		outR := float32(raw.R)*lit + 48*spec + 18*rim
+		outG := float32(raw.G)*lit + 48*spec + 20*rim
+		outB := float32(raw.B)*lit + 48*spec + 24*rim
+		if tr.selected && tr.rimStrength > 0 {
+			selRim := oneMinusV * oneMinusV * float32(math.Sqrt(float64(oneMinusV))) * 0.65
+			outR += tr.rimR * tr.rimStrength * selRim
+			outG += tr.rimG * tr.rimStrength * selRim
+			outB += tr.rimB * tr.rimStrength * selRim
+		}
 		return color.RGBA{
-			R: clampU8f(float32(raw.R)*lit + 48*spec + 18*rim),
-			G: clampU8f(float32(raw.G)*lit + 48*spec + 20*rim),
-			B: clampU8f(float32(raw.B)*lit + 48*spec + 24*rim),
+			R: clampU8f(outR),
+			G: clampU8f(outG),
+			B: clampU8f(outB),
 			A: 255,
 		}, false
 	}
@@ -1468,13 +1503,17 @@ func projectMovingPart(
 		p1x, p1y, p1z := m.Positions[vi1*3], m.Positions[vi1*3+1], m.Positions[vi1*3+2]
 		p2x, p2y, p2z := m.Positions[vi2*3], m.Positions[vi2*3+1], m.Positions[vi2*3+2]
 
+		var hasClip bool
+		var clip0, clip1, clip2 float32
 		if opts.SlicePlane != nil {
 			pl := *opts.SlicePlane
-			if pl[0]*p0x+pl[1]*p0y+pl[2]*p0z+pl[3] < 0 &&
-				pl[0]*p1x+pl[1]*p1y+pl[2]*p1z+pl[3] < 0 &&
-				pl[0]*p2x+pl[1]*p2y+pl[2]*p2z+pl[3] < 0 {
+			clip0 = pl[0]*p0x + pl[1]*p0y + pl[2]*p0z + pl[3]
+			clip1 = pl[0]*p1x + pl[1]*p1y + pl[2]*p1z + pl[3]
+			clip2 = pl[0]*p2x + pl[1]*p2y + pl[2]*p2z + pl[3]
+			if clip0 < 0 && clip1 < 0 && clip2 < 0 {
 				continue
 			}
+			hasClip = clip0 < 0 || clip1 < 0 || clip2 < 0
 		}
 
 		c0x, c0y, c0z, c0w := vp.TransformPoint(p0x, p0y, p0z)
@@ -1585,6 +1624,10 @@ func projectMovingPart(
 			rimB:        rb,
 			rimStrength: rs,
 			smoothPhong: true,
+			hasClip:     hasClip,
+			clip0:       clip0,
+			clip1:       clip1,
+			clip2:       clip2,
 		})
 	}
 	return dst
@@ -2434,6 +2477,10 @@ func clamp01(v float32) float32 {
 		return 1
 	}
 	return v
+}
+func smoothstep32(edge0, edge1, x float32) float32 {
+	t := clamp01((x - edge0) / (edge1 - edge0))
+	return t * t * (3.0 - 2.0*t)
 }
 func clampU8f(v float32) uint8 {
 	if v <= 0 {

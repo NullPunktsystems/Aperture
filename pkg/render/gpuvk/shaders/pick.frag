@@ -17,5 +17,8 @@ void main() {
     if (pc.flags.x != 0 && vClipDist < 0.0) {
         discard;
     }
+    if (vPickID == 0u) {
+        discard;
+    }
     outPickID = vPickID;
 }

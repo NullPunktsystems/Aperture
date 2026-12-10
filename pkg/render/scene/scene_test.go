@@ -115,3 +115,37 @@ func TestAppendWing89DegDihedralNoBlowupAndMirroredOriginY(t *testing.T) {
 		t.Fatalf("expected 89-deg fin thickness rotated along Y, got dY=%.4f", maxRightY-minRightY)
 	}
 }
+
+func TestAppendFuselageOutwardNormals(t *testing.T) {
+	t.Parallel()
+	fus := model.FuselageSpec{
+		ID:   "fuselage",
+		Name: "fuselage",
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, CenterZ: 0.0, Width: 2.0, Height: 2.0, Shape: "ellipse", ExpTop: 2.0, ExpBot: 2.0},
+			{StationX: 4.0, CenterZ: 0.0, Width: 2.0, Height: 2.0, Shape: "ellipse", ExpTop: 2.0, ExpBot: 2.0},
+		},
+	}
+	mb := BuildAircraftPreviewMesh(&model.AircraftModel{
+		Geometry: model.GeometryTree{Fuselages: []model.FuselageSpec{fus}},
+	})
+	if mb.TriangleCount() == 0 {
+		t.Fatalf("expected non-empty fuselage mesh")
+	}
+	for tri := 0; tri < mb.TriangleCount(); tri++ {
+		i0 := mb.Indices[tri*3]
+		i1 := mb.Indices[tri*3+1]
+		i2 := mb.Indices[tri*3+2]
+		p0 := math3d.Vec3{X: float64(mb.Positions[i0*3]), Y: float64(mb.Positions[i0*3+1]), Z: float64(mb.Positions[i0*3+2])}
+		p1 := math3d.Vec3{X: float64(mb.Positions[i1*3]), Y: float64(mb.Positions[i1*3+1]), Z: float64(mb.Positions[i1*3+2])}
+		p2 := math3d.Vec3{X: float64(mb.Positions[i2*3]), Y: float64(mb.Positions[i2*3+1]), Z: float64(mb.Positions[i2*3+2])}
+
+		n := p1.Sub(p0).Cross(p2.Sub(p0))
+		centroid := p0.Add(p1).Add(p2).Scale(1.0 / 3.0)
+		// Cylinder centered on Y=0, Z=0: radial outward direction is (0, centroid.Y, centroid.Z).
+		radial := math3d.Vec3{X: 0, Y: centroid.Y, Z: centroid.Z}
+		if n.Dot(radial) <= 0 {
+			t.Fatalf("triangle %d has inward normal %+v at centroid %+v (dot=%.4f)", tri, n, centroid, n.Dot(radial))
+		}
+	}
+}

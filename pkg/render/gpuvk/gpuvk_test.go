@@ -267,6 +267,62 @@ func TestVulkanZeroNormalGuardAndSleekSelectedGizmo(t *testing.T) {
 	}
 }
 
+func TestVulkanPickXRayAndOverlayDiscardAndReversedPickRect(t *testing.T) {
+	r, err := gpuvk.New()
+	if errors.Is(err, gpuvk.ErrUnavailable) {
+		t.Skipf("Vulkan unavailable in this environment: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("gpuvk.New failed: %v", err)
+	}
+	defer r.Close()
+
+	sc, cam := testAircraftScene()
+	// Add a Mach cone translucent overlay (pickID == 0) overlapping the aircraft.
+	sc.MachCones = []scene.MachCone{
+		{Apex: [3]float32{0, 0, 0}, Axis: [3]float32{1, 0, 0}, HalfAngle: 0.55, Length: 20.0},
+	}
+
+	// 1. In X-Ray mode, internal hardware (compID == 99) must be pickable directly
+	// without being occluded by the translucent outer fuselage shell or Mach cone.
+	opts := swrast.Options{
+		Width:     640,
+		Height:    360,
+		Camera:    cam,
+		Shading:   swrast.ShadingXRay,
+		DarkTheme: true,
+	}
+	if _, err := r.Render(nil, sc, opts, 901); err != nil {
+		t.Fatalf("X-Ray Render failed: %v", err)
+	}
+	ids, rw, rh := r.PickRect(0, 0, 639, 359)
+	if rw != 640 || rh != 360 || len(ids) != 640*360 {
+		t.Fatalf("unexpected PickRect dims: %dx%d len=%d", rw, rh, len(ids))
+	}
+	foundInternalHW := false
+	for _, id := range ids {
+		if id>>16 == 99 {
+			foundInternalHW = true
+			break
+		}
+	}
+	if !foundInternalHW {
+		t.Fatalf("expected internal hardware compID=99 to be pickable in X-Ray mode")
+	}
+
+	// 2. Reversed coordinates in PickRect must be normalized and return identical dimensions/data.
+	revIDs, revW, revH := r.PickRect(420, 260, 200, 100)
+	fwdIDs, fwdW, fwdH := r.PickRect(200, 100, 420, 260)
+	if revW != fwdW || revH != fwdH || len(revIDs) != len(fwdIDs) {
+		t.Fatalf("reversed PickRect mismatch: rev=%dx%d(%d) fwd=%dx%d(%d)", revW, revH, len(revIDs), fwdW, fwdH, len(fwdIDs))
+	}
+	for i := range fwdIDs {
+		if revIDs[i] != fwdIDs[i] {
+			t.Fatalf("reversed PickRect differs at index %d: got %d want %d", i, revIDs[i], fwdIDs[i])
+		}
+	}
+}
+
 func BenchmarkVulkanRender1280x720(b *testing.B) {
 	r, err := gpuvk.New()
 	if errors.Is(err, gpuvk.ErrUnavailable) {

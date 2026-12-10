@@ -223,8 +223,12 @@ static int create_image_2d(
     ici.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
+    *outImg = VK_NULL_HANDLE;
+    *outMem = VK_NULL_HANDLE;
+    *outView = VK_NULL_HANDLE;
+
     if (vkCreateImage(eng->device, &ici, NULL, outImg) != VK_SUCCESS) {
-        return -1;
+        goto fail;
     }
     VkMemoryRequirements req;
     vkGetImageMemoryRequirements(eng->device, *outImg, &req);
@@ -233,17 +237,17 @@ static int create_image_2d(
         mt = find_mem_type(eng, req.memoryTypeBits, 0);
     }
     if (mt == UINT32_MAX) {
-        return -1;
+        goto fail;
     }
     VkMemoryAllocateInfo mai = {0};
     mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     mai.allocationSize = req.size;
     mai.memoryTypeIndex = mt;
     if (vkAllocateMemory(eng->device, &mai, NULL, outMem) != VK_SUCCESS) {
-        return -1;
+        goto fail;
     }
     if (vkBindImageMemory(eng->device, *outImg, *outMem, 0) != VK_SUCCESS) {
-        return -1;
+        goto fail;
     }
 
     VkImageViewCreateInfo ivci = {0};
@@ -257,9 +261,15 @@ static int create_image_2d(
     ivci.subresourceRange.baseArrayLayer = 0;
     ivci.subresourceRange.layerCount = 1;
     if (vkCreateImageView(eng->device, &ivci, NULL, outView) != VK_SUCCESS) {
-        return -1;
+        goto fail;
     }
     return 0;
+
+fail:
+    if (*outView != VK_NULL_HANDLE) { vkDestroyImageView(eng->device, *outView, NULL); *outView = VK_NULL_HANDLE; }
+    if (*outImg != VK_NULL_HANDLE)  { vkDestroyImage(eng->device, *outImg, NULL);      *outImg = VK_NULL_HANDLE; }
+    if (*outMem != VK_NULL_HANDLE)  { vkFreeMemory(eng->device, *outMem, NULL);        *outMem = VK_NULL_HANDLE; }
+    return -1;
 }
 
 static void destroy_targets(VkEngine *eng) {
@@ -311,7 +321,7 @@ static int ensure_targets(VkEngine *eng, int w, int h) {
             if (create_image_2d(eng, (uint32_t)w, (uint32_t)h, VK_FORMAT_R8G8B8A8_UNORM,
                     eng->msaaSamples, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
                     VK_IMAGE_ASPECT_COLOR_BIT, &eng->msaaColorImg, &eng->msaaColorMem, &eng->msaaColorView) != 0) {
-                return -1;
+                goto fail;
             }
         }
     }
@@ -319,13 +329,13 @@ static int ensure_targets(VkEngine *eng, int w, int h) {
     if (create_image_2d(eng, (uint32_t)w, (uint32_t)h, VK_FORMAT_D32_SFLOAT,
             eng->msaaSamples, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
             VK_IMAGE_ASPECT_DEPTH_BIT, &eng->msaaDepthImg, &eng->msaaDepthMem, &eng->msaaDepthView) != 0) {
-        return -1;
+        goto fail;
     }
 
     if (create_image_2d(eng, (uint32_t)w, (uint32_t)h, VK_FORMAT_R8G8B8A8_UNORM,
             VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
             VK_IMAGE_ASPECT_COLOR_BIT, &eng->resolveImg, &eng->resolveMem, &eng->resolveView) != 0) {
-        return -1;
+        goto fail;
     }
 
     VkImageView mainAtts[3];
@@ -350,24 +360,24 @@ static int ensure_targets(VkEngine *eng, int w, int h) {
     fbci.height = (uint32_t)h;
     fbci.layers = 1;
     if (vkCreateFramebuffer(eng->device, &fbci, NULL, &eng->mainFB) != VK_SUCCESS) {
-        return -1;
+        goto fail;
     }
 
     if (ensure_host_buffer(eng, &eng->readbackBuf, (VkDeviceSize)w * (VkDeviceSize)h * 4,
             VK_BUFFER_USAGE_TRANSFER_DST_BIT) != 0) {
-        return -1;
+        goto fail;
     }
 
     // Pick targets (1x R32_UINT + D32_SFLOAT)
     if (create_image_2d(eng, (uint32_t)w, (uint32_t)h, VK_FORMAT_R32_UINT,
             VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
             VK_IMAGE_ASPECT_COLOR_BIT, &eng->pickImg, &eng->pickMem, &eng->pickView) != 0) {
-        return -1;
+        goto fail;
     }
     if (create_image_2d(eng, (uint32_t)w, (uint32_t)h, VK_FORMAT_D32_SFLOAT,
             VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
             VK_IMAGE_ASPECT_DEPTH_BIT, &eng->pickDepthImg, &eng->pickDepthMem, &eng->pickDepthView) != 0) {
-        return -1;
+        goto fail;
     }
 
     VkImageView pickAtts[2] = { eng->pickView, eng->pickDepthView };
@@ -380,16 +390,20 @@ static int ensure_targets(VkEngine *eng, int w, int h) {
     pfbci.height = (uint32_t)h;
     pfbci.layers = 1;
     if (vkCreateFramebuffer(eng->device, &pfbci, NULL, &eng->pickFB) != VK_SUCCESS) {
-        return -1;
+        goto fail;
     }
 
     if (ensure_host_buffer(eng, &eng->pickReadbackBuf, 64, VK_BUFFER_USAGE_TRANSFER_DST_BIT) != 0) {
-        return -1;
+        goto fail;
     }
 
     eng->width = w;
     eng->height = h;
     return 0;
+
+fail:
+    destroy_targets(eng);
+    return -1;
 }
 
 static VkShaderModule create_shader_module(VkDevice dev, const uint32_t *code, size_t sizeBytes) {
@@ -959,6 +973,11 @@ VkEngine* vk_engine_create(const VkShaderBlobs *shaders, char *errBuf, size_t er
         return NULL;
     }
     VkPhysicalDevice *devs = (VkPhysicalDevice *)calloc(devCount, sizeof(VkPhysicalDevice));
+    if (!devs) {
+        set_err(errBuf, errBufLen, "out of memory enumerating physical devices");
+        vk_engine_destroy(eng);
+        return NULL;
+    }
     vkEnumeratePhysicalDevices(eng->instance, &devCount, devs);
 
     int bestScore = -1;
@@ -972,6 +991,7 @@ VkEngine* vk_engine_create(const VkShaderBlobs *shaders, char *errBuf, size_t er
         vkGetPhysicalDeviceQueueFamilyProperties(devs[i], &qfCount, NULL);
         if (qfCount == 0) continue;
         VkQueueFamilyProperties *qfs = (VkQueueFamilyProperties *)calloc(qfCount, sizeof(VkQueueFamilyProperties));
+        if (!qfs) continue;
         vkGetPhysicalDeviceQueueFamilyProperties(devs[i], &qfCount, qfs);
 
         int gfxIdx = -1;
@@ -1397,7 +1417,7 @@ int vk_engine_pick(VkEngine *eng, const VkFrameParams *p, int x, int y, uint32_t
         vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbOpaque.buf, &zeroOff);
         vkCmdDraw(eng->cmdBuf, eng->vbOpaque.count, 1, 0, 0);
     }
-    if (eng->vbTranslucent.count > 0) {
+    if (!p->skipTranslucentPick && eng->vbTranslucent.count > 0) {
         vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbTranslucent.buf, &zeroOff);
         vkCmdDraw(eng->cmdBuf, eng->vbTranslucent.count, 1, 0, 0);
     }
@@ -1489,7 +1509,7 @@ int vk_engine_pick_rect(VkEngine *eng, const VkFrameParams *p, int x0, int y0, i
         vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbOpaque.buf, &zeroOff);
         vkCmdDraw(eng->cmdBuf, eng->vbOpaque.count, 1, 0, 0);
     }
-    if (eng->vbTranslucent.count > 0) {
+    if (!p->skipTranslucentPick && eng->vbTranslucent.count > 0) {
         vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbTranslucent.buf, &zeroOff);
         vkCmdDraw(eng->cmdBuf, eng->vbTranslucent.count, 1, 0, 0);
     }
