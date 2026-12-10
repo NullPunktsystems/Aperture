@@ -184,3 +184,89 @@ func TestVulkanCrispCustomPNGLogoOnCoarseWing(t *testing.T) {
 			redPx, bluePx, greenPx, whitePx)
 	}
 }
+
+func TestCanopyGlassTranslucentPassZeroRivetsZeroDecals(t *testing.T) {
+	t.Parallel()
+
+	// Build a minimal Primary mesh containing fuselage (compID=1) and canopy (compID=2),
+	// plus cockpit & intake duct hardware parts.
+	mb := &scene.MeshBuffer{
+		Positions: []float32{
+			// Tri 0: fuselage (compID 1)
+			0, 0, 0, 1, 0, 0, 0, 1, 0,
+			// Tri 1: canopy glass (compID 2)
+			2, 0, 1, 3, 0, 1, 2, 1, 1,
+		},
+		Normals: []float32{
+			0, 0, 1, 0, 0, 1, 0, 0, 1,
+			0, 0, 1, 0, 0, 1, 0, 0, 1,
+		},
+		Indices:     []uint32{0, 1, 2, 3, 4, 5},
+		ComponentID: []uint32{1, 2},
+		PanelID:     []uint32{1, 2},
+		BBox: math3d.BBox3{
+			Min: math3d.Vec3{X: 0, Y: 0, Z: 0},
+			Max: math3d.Vec3{X: 3, Y: 1, Z: 1},
+		},
+	}
+	hwTri := func(compID uint32) *scene.MeshBuffer {
+		return &scene.MeshBuffer{
+			Positions:   []float32{2, 0, 0.5, 2.5, 0, 0.5, 2, 0.5, 0.5},
+			Normals:     []float32{0, 0, 1, 0, 0, 1, 0, 0, 1},
+			Indices:     []uint32{0, 1, 2},
+			ComponentID: []uint32{compID},
+			PanelID:     []uint32{1},
+			BBox:        math3d.BBox3{Min: math3d.Vec3{X: 2, Y: 0, Z: 0.5}, Max: math3d.Vec3{X: 2.5, Y: 0.5, Z: 0.5}},
+		}
+	}
+
+	sc := &scene.Scene{
+		Primary:   mb,
+		CompNames: map[uint32]string{1: "chined_fuselage", 2: "canopy_glass"},
+		HardwareParts: []scene.MovingPartMesh{
+			{Mesh: hwTri(1001), Role: "hw_cockpit"},
+			{Mesh: hwTri(1002), Role: "hw_duct"},
+		},
+	}
+	geo := buildSceneGeometry(sc, swrast.Options{
+		Camera:    camera.DefaultIso(),
+		Shading:   swrast.ShadingMatte,
+		DarkTheme: true,
+	})
+
+	// Opaque pass must contain fuselage (3 verts) + hw_cockpit (3 verts) + hw_duct (3 verts) = 9 verts,
+	// and ZERO canopy_glass vertices.
+	if len(geo.opaqueVerts) != 9 {
+		t.Fatalf("expected 9 opaque verts (fuselage + hw_cockpit + hw_duct), got %d", len(geo.opaqueVerts))
+	}
+	for _, v := range geo.opaqueVerts {
+		if v.pickID>>16 == 2 {
+			t.Fatalf("canopy_glass vertex leaked into opaqueVerts")
+		}
+	}
+
+	// Translucent pass must contain the 3 canopy_glass vertices with gold-ITO tint,
+	// center alpha in [0.28, 0.38], met < 0 (zero rivets/seams/decals), and sp > 1.5 (Case 3a Fresnel glass).
+	var canopyVerts int
+	for _, v := range geo.translucentVerts {
+		if v.pickID>>16 != 2 {
+			continue
+		}
+		canopyVerts++
+		if v.met >= 0 {
+			t.Fatalf("canopy glass vertex has met=%.2f >= 0 (would trigger riveted opaque PBR)", v.met)
+		}
+		if v.sp <= 1.5 {
+			t.Fatalf("canopy glass vertex has sp=%.2f <= 1.5 (would miss Fresnel glass shader Case 3a)", v.sp)
+		}
+		if v.a < 0.28 || v.a > 0.38 {
+			t.Fatalf("canopy glass center alpha = %.2f, want in [0.28, 0.38]", v.a)
+		}
+	}
+	if canopyVerts != 3 {
+		t.Fatalf("expected 3 canopy_glass vertices in translucentVerts, got %d", canopyVerts)
+	}
+	if cls := decalRoleClass("canopy_glass"); cls != 4.0 {
+		t.Fatalf("decalRoleClass(canopy_glass) = %.1f, want 4.0 (excluded from exterior decals)", cls)
+	}
+}
