@@ -3,6 +3,7 @@
 package panels
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 
@@ -21,14 +22,16 @@ import (
 	"github.com/cinderflaer/aerosym/internal/ui/components"
 	"github.com/cinderflaer/aerosym/internal/ui/dock"
 	"github.com/cinderflaer/aerosym/internal/ui/theme"
+	"github.com/cinderflaer/aerosym/pkg/model"
 	"github.com/cinderflaer/aerosym/pkg/render/camera"
+	"github.com/cinderflaer/aerosym/pkg/render/pick"
 	"github.com/cinderflaer/aerosym/pkg/render/swrast"
 )
 
 // NewRegistry builds all workbench panels wired to ctrl.
 func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 	return map[dock.PanelID]dock.Panel{
-		"viewport":           &ViewportPanel{ctrl: ctrl},
+		"viewport":           &ViewportPanel{ctrl: ctrl, gizmoAxis: -1},
 		"component_tree":     &ComponentTreePanel{ctrl: ctrl},
 		"property_inspector": &PropertyInspectorPanel{ctrl: ctrl},
 		"aero_deck":          &AeroDeckPanel{ctrl: ctrl},
@@ -76,6 +79,8 @@ type ViewportPanel struct {
 
 	dragging      bool
 	panMode       bool
+	gizmoAxis     int // -1 = none, 0=X, 1=Y, 2=Z
+	gizmoAccumM   float64
 	lastPos       f32.Point
 	viewPresetIdx int // 0=Iso, 1=Top, 2=Front, 3=Side
 
@@ -134,17 +139,34 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 					switch pe.Kind {
 					case pointer.Press:
 						p.dragging = true
+						p.gizmoAxis = -1
+						p.gizmoAccumM = 0
 						p.panMode = pe.Buttons.Contain(pointer.ButtonSecondary) || pe.Buttons.Contain(pointer.ButtonTertiary)
 						p.lastPos = pe.Position
 						if !p.panMode && p.fb != nil {
 							compID, _ := p.fb.PickAt(int(pe.Position.X), int(pe.Position.Y))
-							if compID != 0 {
+							if axis, isGizmo := pick.IsGizmoComp(compID); isGizmo && p.ctrl.SelectedComp > 0 {
+								p.gizmoAxis = axis
+								p.ctrl.ActiveGizmoAxis = axis
+								p.ctrl.RebuildScene()
+							} else if compID != 0 {
 								p.ctrl.SelectedComp = compID
 								p.ctrl.RebuildScene()
 							}
 						}
 					case pointer.Drag:
-						if p.dragging {
+						if p.gizmoAxis >= 0 {
+							dxPx := float64(pe.Position.X - p.lastPos.X)
+							dyPx := float64(pe.Position.Y - p.lastPos.Y)
+							scale := p.ctrl.Camera.Distance * 0.0025
+							deltaM := dxPx * scale
+							if p.gizmoAxis == 2 {
+								deltaM = -dyPx * scale
+							}
+							p.gizmoAccumM += deltaM
+							p.lastPos = pe.Position
+							p.applyGizmoDrag(p.gizmoAxis, deltaM)
+						} else if p.dragging {
 							if p.panMode {
 								dxNorm := float64(pe.Position.X-p.lastPos.X) / float64(max(physW, 1))
 								dyNorm := float64(pe.Position.Y-p.lastPos.Y) / float64(max(physH, 1))
@@ -158,6 +180,11 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 							p.ctrl.MarkDirty(app.DirtyCamera)
 						}
 					case pointer.Release:
+						if p.gizmoAxis >= 0 {
+							p.gizmoAxis = -1
+							p.ctrl.ActiveGizmoAxis = -1
+							p.ctrl.RebuildScene()
+						}
 						p.dragging = false
 						p.panMode = false
 						p.ctrl.MarkDirty(app.DirtyCamera)
@@ -172,7 +199,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				}
 			}
 
-			useHalfRes := p.dragging || p.ctrl.Animating
+			useHalfRes := p.dragging || p.gizmoAxis >= 0 || p.ctrl.Animating
 			key := viewportCacheKey{
 				sceneVersion:   p.ctrl.SceneVersion(),
 				camera:         p.ctrl.Camera,
@@ -208,6 +235,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 					ShowTriad:    true,
 					SlicePlane:   slicePtr,
 					DarkTheme:    th.Dark,
+					HalfRes:      useHalfRes,
 				})
 				p.cachedOp = paint.NewImageOp(p.fb.Image)
 				p.cacheKey = key
@@ -244,6 +272,89 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			})
 		}),
 	)
+}
+
+func (p *ViewportPanel) applyGizmoDrag(axis int, deltaM float64) {
+	if deltaM == 0 {
+		return
+	}
+	cur := p.ctrl.Store.Snapshot()
+	sel := int(p.ctrl.SelectedComp)
+	if sel <= 0 {
+		return
+	}
+	nFus := len(cur.Geometry.Fuselages)
+	axisName := [3]string{"X", "Y", "Z"}[axis]
+	if sel <= nFus {
+		fIdx := sel - 1
+		cmd := &model.FuncCommand{
+			CmdID: fmt.Sprintf("gizmo-fus-%d-%s", fIdx, axisName),
+			Desc:  fmt.Sprintf("Move %s %+.2fm along %s", cur.Geometry.Fuselages[fIdx].Name, deltaM, axisName),
+			Paths: []string{"geometry.fuselages"},
+			DoFn: func(m *model.AircraftModel) error {
+				if fIdx < len(m.Geometry.Fuselages) {
+					for i := range m.Geometry.Fuselages[fIdx].Sections {
+						if axis == 0 {
+							m.Geometry.Fuselages[fIdx].Sections[i].StationX += deltaM
+						} else if axis == 2 {
+							m.Geometry.Fuselages[fIdx].Sections[i].CenterZ += deltaM
+						}
+					}
+				}
+				return nil
+			},
+			UndoFn: func(m *model.AircraftModel) error {
+				if fIdx < len(m.Geometry.Fuselages) {
+					for i := range m.Geometry.Fuselages[fIdx].Sections {
+						if axis == 0 {
+							m.Geometry.Fuselages[fIdx].Sections[i].StationX -= deltaM
+						} else if axis == 2 {
+							m.Geometry.Fuselages[fIdx].Sections[i].CenterZ -= deltaM
+						}
+					}
+				}
+				return nil
+			},
+		}
+		_ = p.ctrl.CommitEditInteractive(cmd)
+		return
+	}
+	wIdx := sel - nFus - 1
+	if wIdx < 0 || wIdx >= len(cur.Geometry.Wings) {
+		return
+	}
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("gizmo-wing-%d-%s", wIdx, axisName),
+		Desc:  fmt.Sprintf("Move %s %+.2fm along %s", cur.Geometry.Wings[wIdx].Name, deltaM, axisName),
+		Paths: []string{"geometry.wings"},
+		DoFn: func(m *model.AircraftModel) error {
+			if wIdx < len(m.Geometry.Wings) {
+				switch axis {
+				case 0:
+					m.Geometry.Wings[wIdx].OriginCAD.X += deltaM
+				case 1:
+					m.Geometry.Wings[wIdx].OriginCAD.Y += deltaM
+				case 2:
+					m.Geometry.Wings[wIdx].OriginCAD.Z += deltaM
+				}
+			}
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if wIdx < len(m.Geometry.Wings) {
+				switch axis {
+				case 0:
+					m.Geometry.Wings[wIdx].OriginCAD.X -= deltaM
+				case 1:
+					m.Geometry.Wings[wIdx].OriginCAD.Y -= deltaM
+				case 2:
+					m.Geometry.Wings[wIdx].OriginCAD.Z -= deltaM
+				}
+			}
+			return nil
+		},
+	}
+	_ = p.ctrl.CommitEditInteractive(cmd)
 }
 
 func (p *ViewportPanel) layoutFloatingDock(gtx layout.Context, th *theme.Theme) layout.Dimensions {

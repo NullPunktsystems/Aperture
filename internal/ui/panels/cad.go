@@ -1014,10 +1014,11 @@ func (p *PropertyInspectorPanel) movingTabRows(gtx layout.Context, th *theme.The
 	components.SetSliderNorm(&p.slCanopy, c.CanopyDeg, 0, 48)
 	components.SetSliderNorm(&p.slTVC, c.TVCPitchDeg, -20, 20)
 
-	// Live aerodynamic & RCS impact deltas from moving parts
-	dCD0 := c.GearDeploy01*0.018 + (c.FlapDeg/40.0)*0.025 + (c.BayDoorDeg/95.0)*0.012
-	dCLMax := (c.FlapDeg / 40.0) * 0.85
-	dRCS := (c.BayDoorDeg/95.0)*18.5 + c.GearDeploy01*12.0 + (c.CanopyDeg/48.0)*6.0
+	// Live aerodynamic & RCS impact deltas computed by pkg/kinematics
+	d := c.LiveKinDeltas
+	dCD0 := d.DeltaCD0
+	dCLMax := d.DeltaCLMax
+	dRCS := d.DeltaRCSdB
 
 	animLbl := "Animate Cycle"
 	if c.Animating {

@@ -34,7 +34,6 @@ func (p *FlightPFDPanel) Title() string    { return "Engineering PFD / HUD" }
 func (p *FlightPFDPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	t := p.ctrl.LatestTelem
 	phi, theta, _ := quatToEuler(t.Quat)
-	phiDeg := phi * 180.0 / math.Pi
 	thetaDeg := theta * 180.0 / math.Pi
 	alphaDeg := t.Alpha * 180.0 / math.Pi
 	betaDeg := t.Beta * 180.0 / math.Pi

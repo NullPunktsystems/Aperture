@@ -1,6 +1,7 @@
 package panels
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -49,12 +50,17 @@ func (p *EvoStudioPanel) ensureBaselinePreview() *topology.SIMPResult {
 	}
 	// Fast lightweight baseline preview (16x8, 6 iters) so the workspace immediately
 	// shows a real structural rib density map on open with zero empty black void.
-	cfg := topology.DefaultWingRibConfig()
-	cfg.Nx = 16
-	cfg.Ny = 8
-	cfg.MaxIters = 6
-	res := topology.OptimizeSIMP2D(cfg)
-	p.baselineSimp = &res
+	cfg := topology.SIMPConfig{
+		Nx:       16,
+		Ny:       8,
+		MaxIter:  6,
+		LoadCase: "wing_rib",
+	}
+	res, err := topology.RunSIMP(context.Background(), cfg)
+	if err != nil {
+		return nil
+	}
+	p.baselineSimp = res
 	return p.baselineSimp
 }
 
@@ -193,7 +199,10 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 				if st.Result != nil {
 					return p.layoutConvergenceChart(gtx, th, st.Result)
 				}
-				return p.layoutSIMPHeatmap(gtx, th, p.ensureBaselinePreview(), "Baseline Wing-Rib SIMP Preview (Click Run to Optimize)")
+				if prev := p.ensureBaselinePreview(); prev != nil {
+					return p.layoutSIMPHeatmap(gtx, th, prev, "Baseline Wing-Rib SIMP Preview (Click Run to Optimize)")
+				}
+				return textLinesPanel(gtx, th, []string{"Click [Run Part Optimization] to run multi-objective optimization."})
 			}),
 		)
 	})

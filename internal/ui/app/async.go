@@ -2,10 +2,13 @@ package app
 
 import (
 	"context"
+	"math"
 	"time"
 
+	"github.com/cinderflaer/aerosym/pkg/kinematics"
 	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aerosym/pkg/render/scene"
 )
 
 // WorkspaceKind represents one of AeroSym's 5 clean, plain-English top-level workspaces.
@@ -242,44 +245,78 @@ func (c *Controller) ActiveAircraftShortName() string {
 }
 
 func buildBlankStarterAircraft() *model.AircraftModel {
-	m := &model.AircraftModel{
-		Meta: model.AircraftMetadata{
-			ID:             "aerosym-custom-blank",
-			Name:           "New Custom Aircraft",
-			Classification: "fighter",
-		},
-		Ref: model.ReferenceGeom{
-			SRef:   18.0,
-			BRef:   9.0,
-			CRef:   2.2,
-			MRCCAD: math3d.Vec3{X: 4.5, Y: 0, Z: 0},
-		},
-		Geometry: model.GeometryTree{
-			Fuselages: []model.FuselageSpec{{
-				ID: "fuse-main", Name: "Main Fuselage",
-				Sections: []model.FuselageSection{
-					{StationX: 0.0, Width: 0.08, Height: 0.08, Shape: "point"},
-					{StationX: 1.8, Width: 0.90, Height: 0.85, Shape: "superellipse", ExpTop: 2.0, ExpBot: 2.0},
-					{StationX: 4.5, Width: 1.20, Height: 1.10, Shape: "superellipse", ExpTop: 2.0, ExpBot: 2.0},
-					{StationX: 8.0, Width: 1.05, Height: 0.95, Shape: "superellipse", ExpTop: 2.0, ExpBot: 2.0},
-					{StationX: 10.5, Width: 0.35, Height: 0.35, Shape: "ellipse"},
-				},
-			}},
-			Wings: []model.WingSpec{{
-				ID: "wing-main", Name: "Main Wing", Role: "main_wing", Symmetric: true,
-				OriginCAD: math3d.Vec3{X: 3.6, Y: 0.55, Z: 0.0},
-				Sections: []model.WingSection{
-					{SpanY: 0.0, Chord: 2.6, SweepRad: 0.30, Dihedral: 0.03, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "2412"}},
-					{SpanY: 4.0, Chord: 1.1, SweepRad: 0.30, Dihedral: 0.03, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0012"}},
-				},
-			}},
-		},
-		Structure: model.StructureSpec{
-			NLimitPos: 6.0, NLimitNeg: -3.0, SafetyFactor: 1.5,
-			FrontSparFrac: 0.15, RearSparFrac: 0.65, MaterialSpec: "AMS-4045 (7075-T6)",
-		},
-		FCS: model.FCSSpec{Architecture: "fbw_ndi"},
+	return kinematics.NewBlankAircraft("New Custom Aircraft", "fighter")
+}
+
+// buildMovingPartSceneMeshes syncs the live kinematics rig from UI sliders (or animation),
+// computes aerodynamic/RCS deltas, and converts articulated PanelMeshes into scene.MovingPartMesh.
+func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scene.MovingPartMesh {
+	c.mu.Lock()
+	if c.LiveRig == nil {
+		c.LiveRig = kinematics.DefaultRigForModel(cur)
 	}
-	_ = m.Finalize()
-	return m
+	rig := c.LiveRig
+	if c.Animating {
+		rig.StepAnimation(0.03, true)
+	} else {
+		for _, p := range rig.Parts {
+			switch p.Kind {
+			case kinematics.KindLandingGear:
+				// GearDeploy01: 1=deployed (0 deg), 0=retracted (90 deg)
+				rig.SetAngleDeg(p.ID, (1.0-c.GearDeploy01)*p.MaxAngleDeg)
+			case kinematics.KindFlap:
+				rig.SetAngleDeg(p.ID, c.FlapDeg)
+			case kinematics.KindAileron, kinematics.KindFlaperon, kinematics.KindElevon:
+				rig.SetAngleDeg(p.ID, c.AileronDeg)
+			case kinematics.KindElevator:
+				rig.SetAngleDeg(p.ID, c.ElevatorDeg)
+			case kinematics.KindRudder:
+				rig.SetAngleDeg(p.ID, c.RudderDeg)
+			case kinematics.KindWeaponsBayDoor:
+				rig.SetAngleDeg(p.ID, c.BayDoorDeg)
+			case kinematics.KindCanopy:
+				rig.SetAngleDeg(p.ID, c.CanopyDeg)
+			case kinematics.KindTVCNozzle:
+				rig.SetAngleDeg(p.ID, c.TVCPitchDeg)
+			}
+		}
+	}
+	rigSnap := rig.Clone()
+	deltas := kinematics.ComputePhysicsDeltas(cur, rigSnap)
+	c.LiveKinDeltas = deltas
+	c.mu.Unlock()
+
+	artMeshes := kinematics.BuildArticulatedMeshes(cur, rigSnap)
+	out := make([]scene.MovingPartMesh, 0, len(artMeshes))
+	for _, am := range artMeshes {
+		if am.Mesh == nil {
+			continue
+		}
+		rb := am.Mesh.ToRenderBuffers()
+		if rb == nil || len(rb.Positions) == 0 || len(rb.Indices) == 0 {
+			continue
+		}
+		mb := &scene.MeshBuffer{
+			Positions:   rb.Positions,
+			Normals:     rb.Normals,
+			Indices:     rb.Indices,
+			ComponentID: rb.ComponentID,
+			PanelID:     rb.PanelID,
+			BBox:        math3d.EmptyBBox3(),
+		}
+		mb.ComputeBBox()
+		deflected := false
+		for _, p := range rigSnap.Parts {
+			if p.ID == am.PartID && math.Abs(rigSnap.EffectiveAngleDeg(p)-p.DefaultDeg) > 0.5 {
+				deflected = true
+				break
+			}
+		}
+		out = append(out, scene.MovingPartMesh{
+			Mesh:      mb,
+			Role:      am.Role,
+			Deflected: deflected,
+		})
+	}
+	return out
 }

@@ -384,7 +384,7 @@ func (p *StructVnPanel) layoutFSIThermal(gtx layout.Context, th *theme.Theme) la
 			{Text: fmt.Sprintf("%.0f K", ma.MaxTempK)},
 			{Text: fmt.Sprintf("%+.0f K", ma.TempMarginK)},
 			{Text: fmt.Sprintf("%+.2f", ma.MoSStress)},
-			{Text: ma.Status, IsBadge: true, Tone: tone},
+			{Text: string(ma.Status), IsBadge: true, Tone: tone},
 		})
 	}
 

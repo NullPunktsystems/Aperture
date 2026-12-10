@@ -26,6 +26,7 @@ import (
 	flightbridge "github.com/cinderflaer/aerosym/pkg/flight/bridge"
 	"github.com/cinderflaer/aerosym/pkg/geom/component"
 	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
+	"github.com/cinderflaer/aerosym/pkg/kinematics"
 	"github.com/cinderflaer/aerosym/pkg/livery"
 	"github.com/cinderflaer/aerosym/pkg/mass"
 	"github.com/cinderflaer/aerosym/pkg/materials"
@@ -162,6 +163,17 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	c.AeroMach = defaultMach
 	c.RadarRAMName = defaultRAM
 	c.ActiveLivery = defaultLiveryForRef(refID, m)
+	c.LiveRig = kinematics.DefaultRigForModel(m)
+	c.LiveKinDeltas = kinematics.ComputePhysicsDeltas(m, c.LiveRig)
+	c.LiveClashes = nil
+	c.GearDeploy01 = 0
+	c.FlapDeg = 0
+	c.AileronDeg = 0
+	c.ElevatorDeg = 0
+	c.RudderDeg = 0
+	c.BayDoorDeg = 0
+	c.CanopyDeg = 0
+	c.TVCPitchDeg = 0
 	c.SelectedComp = 0
 	c.Proposals = nil
 	c.mu.Unlock()

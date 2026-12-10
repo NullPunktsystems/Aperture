@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cinderflaer/aerosym/pkg/geom/component"
+	"github.com/cinderflaer/aerosym/pkg/kinematics"
 	"github.com/cinderflaer/aerosym/pkg/livery"
 	"github.com/cinderflaer/aerosym/pkg/mass"
 	"github.com/cinderflaer/aerosym/pkg/math3d"
@@ -274,16 +276,20 @@ type Controller struct {
 	ExportSubTab  int // 0=Blueprints, 1=DFM & TDP, 2=Requirements & PLM, 3=AI / MCP
 	Animating     bool
 
-	// Live Moving-Part deflection state (wired directly to pkg/kinematics on rebase)
-	GearDeploy01  float64 // 0=retracted, 1=deployed
-	FlapDeg       float64 // 0..40 deg
-	AileronDeg    float64 // -25..+25 deg
-	ElevatorDeg   float64 // -25..+25 deg
-	RudderDeg     float64 // -30..+30 deg
-	BayDoorDeg    float64 // 0..95 deg
-	CanopyDeg     float64 // 0..48 deg
-	TVCPitchDeg   float64 // -20..+20 deg
-	ActiveStation int     // Selected fuselage station index for 2D/3D cross-section loop
+	// Live Moving-Part deflection state (wired directly to pkg/kinematics)
+	LiveRig         *kinematics.RigState
+	LiveKinDeltas   kinematics.PhysicsDeltas
+	LiveClashes     []kinematics.ClashReport
+	GearDeploy01    float64 // 0=retracted, 1=deployed
+	FlapDeg         float64 // 0..40 deg
+	AileronDeg      float64 // -25..+25 deg
+	ElevatorDeg     float64 // -25..+25 deg
+	RudderDeg       float64 // -30..+30 deg
+	BayDoorDeg      float64 // 0..95 deg
+	CanopyDeg       float64 // 0..48 deg
+	TVCPitchDeg     float64 // -20..+20 deg
+	ActiveStation   int     // Selected fuselage station index for 2D/3D cross-section loop
+	ActiveGizmoAxis int     // -1=none, 0=X, 1=Y, 2=Z
 
 	// Non-blocking debounced background physics solver state (async.go)
 	bgMu        sync.Mutex
@@ -320,10 +326,12 @@ func NewController(onInvalidate func()) (*Controller, error) {
 		Colormap:     "coolwarm",
 		SliceX:       6.0,
 		ShowMachCone: false,
-		ServerLabel:  "Local Integrated",
-		OnlineUsers:  1,
-		ActiveLivery: defaultLiveryForRef("ref3_f16", initial),
-		onInvalidate: onInvalidate,
+		ServerLabel:     "Local Integrated",
+		OnlineUsers:     1,
+		ActiveLivery:    defaultLiveryForRef("ref3_f16", initial),
+		LiveRig:         kinematics.DefaultRigForModel(initial),
+		ActiveGizmoAxis: -1,
+		onInvalidate:    onInvalidate,
 	}
 	c.InitEvoDefaults()
 	c.RefreshLivePhysics(context.Background())
@@ -462,15 +470,69 @@ func (c *Controller) RebuildScene() {
 		}}
 	}
 
+	// Sync moving-parts kinematics rig and build articulated 3D meshes
+	movingMeshes := c.buildMovingPartSceneMeshes(cur)
+
+	// Build 3D XYZ Translation Gizmo + Active Cross-Section Loop + Wing Control-Point Handles
+	var gizmo *scene.GizmoState
+	var activeLoop []math3d.Vec3
+	var ctrlPts []math3d.Vec3
+	if sel > 0 && c.ActiveWorkspace() == WorkspaceModel {
+		nFus := len(cur.Geometry.Fuselages)
+		if int(sel) <= nFus {
+			f := cur.Geometry.Fuselages[sel-1]
+			origin := f.OriginCAD
+			if len(f.Sections) > 0 {
+				mid := f.Sections[len(f.Sections)/2]
+				origin = math3d.Vec3{X: mid.StationX, Y: 0, Z: mid.CenterZ}
+			}
+			gizmo = &scene.GizmoState{
+				Visible:    true,
+				Origin:     origin,
+				ActiveAxis: c.ActiveGizmoAxis,
+			}
+			if ef, err := component.EvaluateFuselage(f, 32); err == nil && len(ef.Rings) > 0 {
+				sIdx := c.ActiveStation
+				if sIdx < 0 || sIdx >= len(ef.Rings) {
+					sIdx = len(ef.Rings) / 2
+				}
+				activeLoop = ef.Rings[sIdx].Ring3D
+			}
+		} else if wIdx := int(sel) - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
+			w := cur.Geometry.Wings[wIdx]
+			gizmo = &scene.GizmoState{
+				Visible:    true,
+				Origin:     w.OriginCAD,
+				ActiveAxis: c.ActiveGizmoAxis,
+			}
+			if len(w.Sections) >= 2 {
+				s0 := w.Sections[0]
+				sN := w.Sections[len(w.Sections)-1]
+				dy := sN.SpanY
+				dx := dy * math.Tan(s0.SweepRad)
+				dz := dy * math.Tan(sN.Dihedral)
+				leRoot := w.OriginCAD
+				teRoot := math3d.Vec3{X: leRoot.X + s0.Chord, Y: leRoot.Y, Z: leRoot.Z}
+				leTip := math3d.Vec3{X: leRoot.X + dx, Y: leRoot.Y + dy, Z: leRoot.Z + dz}
+				teTip := math3d.Vec3{X: leTip.X + sN.Chord, Y: leTip.Y, Z: leTip.Z}
+				ctrlPts = []math3d.Vec3{leRoot, teRoot, leTip, teTip}
+			}
+		}
+	}
+
 	sc := &scene.Scene{
-		Primary:      meshBuf,
-		Ghost:        ghost,
-		Aero:         overlay,
-		MachCones:    cones,
-		Markers:      buildLiveMarkers(cur, massSt, aeroSt),
-		Livery:       liv,
-		CompNames:    scene.BuildComponentNames(cur),
-		SelectedComp: sel,
+		Primary:       meshBuf,
+		Ghost:         ghost,
+		MovingParts:   movingMeshes,
+		Gizmo:         gizmo,
+		ActiveLoop:    activeLoop,
+		ControlPoints: ctrlPts,
+		Aero:          overlay,
+		MachCones:     cones,
+		Markers:       buildLiveMarkers(cur, massSt, aeroSt),
+		Livery:        liv,
+		CompNames:     scene.BuildComponentNames(cur),
+		SelectedComp:  sel,
 	}
 	c.sceneSnap.Store(sc)
 	c.sceneVersion.Add(1)
