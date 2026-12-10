@@ -1,0 +1,38 @@
+# Aperture Agent Entrypoint
+
+Aperture (`github.com/cinderflaer/aperture`) is a pure-Go aerospace engineering IDE, parametric CAD kernel, multi-fidelity aero/stealth/6-DOF suite, GPU evolutionary optimizer, and MIL-DTL-31000B blueprint exporter.
+
+## Zero-Context Skills Index
+
+Read the matching skill under `skills/` before changing code:
+
+| Skill | Read When Working On |
+| :--- | :--- |
+| [skills/aperture-overview/SKILL.md](skills/aperture-overview/SKILL.md) | Repo layout, `internal/archcheck` DAG rules, Nix builds/tests, security hardening boundaries, deferred roadmap |
+| [skills/aperture-cad-physics/SKILL.md](skills/aperture-cad-physics/SKILL.md) | `pkg/` CAD geometry, aerodynamics (`l0`..`l3`), propulsion, structures, 6-DOF flight, stealth radar, 25-item hardware packaging |
+| [skills/aperture-vulkan-ui/SKILL.md](skills/aperture-vulkan-ui/SKILL.md) | Hardware Vulkan 4x MSAA viewport (`pkg/render/gpuvk`), GLSL shaders, Gio 4-zone IDE, JSON UI schemas, interactive charts |
+| [skills/aperture-mcp-qa/SKILL.md](skills/aperture-mcp-qa/SKILL.md) | 90-tool MCP server (`cmd/aperture-mcp`, `pkg/mcp`), live IDE Unix IPC, `--human-mode` usability audits, `pkg/vv` benchmarks |
+| [skills/aperture-blueprints-evo-server/SKILL.md](skills/aperture-blueprints-evo-server/SKILL.md) | MIL-DTL-31000B blueprints/STEP/IGES/TDP, GPU/Colab wing evolution & surrogates, `aperture-server`, `.aperture` storage |
+
+## Golden Nix Build and Test Commands
+
+Run all Go and shader commands inside the `flake.nix` devShell (Go 1.27.4, Vulkan, GLSL, Wayland/X11):
+
+```bash
+# Headless binaries (pure Go, CGO_ENABLED=0)
+nix develop --command env CGO_ENABLED=0 go build ./cmd/aperture-cli ./cmd/aperture-mcp ./cmd/aperture-server ./cmd/aperture-datagen
+
+# Native desktop IDE (Linux CGO + Vulkan 4x MSAA)
+nix develop --command go build ./cmd/aperture
+
+# Static analysis + core invariants
+nix develop --command go vet ./...
+nix develop --command go test -race -count=1 ./internal/archcheck/... ./pkg/mcp/...
+
+# Full test suite
+nix develop --command go test -race -count=1 ./...
+```
+
+## Mandatory Skill Maintenance Rule
+
+Whenever you add, rename, or change packages, CLI flags, MCP tools, UI schemas, Vulkan shaders, physics invariants, or security boundaries, update the corresponding `skills/*/SKILL.md` (and this `AGENTS.md` if top-level routing changes) in the same commit or PR. Reviewers (`@professor`) audit for stale skills and block merges when skills drift from code.

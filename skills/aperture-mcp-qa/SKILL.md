@@ -1,0 +1,68 @@
+---
+name: aperture-mcp-qa
+description: Use when working on Aperture's 90-tool MCP server, live IDE Unix socket IPC, --human-mode usability testing, or the pkg/vv aerospace verification suite.
+---
+
+# Aperture MCP Server, Human-Mode QA, and V&V
+
+## 90-Tool MCP Server (`cmd/aperture-mcp`, `pkg/mcp`)
+
+Aperture ships a pure-Go Model Context Protocol (`2025-03-26`) server with **90 registered tools** in `pkg/mcp/registry.go` across 20 categories (`geometry` 8, `flight` 8, `blueprint` 8, `aero` 8, `debug` 7, `workspace` 6, `radar` 6, `aerocomp` 5, `structures` 4, `mdao` 4, `livery` 4, `kinematics` 4, `hardware` 4, `evo` 4, `visual` 2, `propulsion` 2, `plm` 2, `jobs` 2, `modeling` 1, `allowables` 1).
+
+| Mode / Transport | Command / Flag | Notes |
+| :--- | :--- | :--- |
+| Headless stdio (default) | `go run ./cmd/aperture-mcp --stdio [--project dir]` | Logs strictly to `os.Stderr` so NDJSON stdout stays clean |
+| Streamable HTTP/SSE | `go run ./cmd/aperture-mcp --http 127.0.0.1:8765 --auth-token "$APERTURE_MCP_TOKEN"` | Serves `/mcp`; reads `APERTURE_MCP_TOKEN` env var by default |
+| Live IDE Attached Mode | `go run ./cmd/aperture-mcp --stdio --attach-ide [--socket path]` | Auto-discovers `$XDG_RUNTIME_DIR/aperture/ide-*.sock` via `mcp.DiscoverIDESocket()` |
+| Human-Interaction QA | Add `--human-mode` on `aperture-mcp` AND `-allow-human-mcp` on `aperture` | Both flags are required; otherwise IPC returns `-32010` (`rpcErrHumanDisabled`) |
+
+Headless execution runs through `pkg/mcp/livebackend`; Live IDE Attached Mode proxies NDJSON JSON-RPC 2.0 over the Unix socket served by `internal/ui/ipc/server.go` (fallback path when `XDG_RUNTIME_DIR` is unset: `<TempDir>/aperture-<uid>/ide-<pid>.sock`).
+
+## Human-Interaction Usability Mode (`--human-mode` / `-allow-human-mcp`)
+
+Implemented across `pkg/mcp/human_mode.go`, `internal/ui/ipc/human.go`, and `internal/ui/panels/human_driver.go`. Exposes two MCP tools:
+
+### 1. `ide_human_interact`
+Injects real pointer, scroll, keyboard, and tab actions (single action or batch up to 64 steps, max 200 drag interpolation steps) and returns `HumanTelemetryReport`.
+
+- **Supported actions:** `click`, `orbit_drag`, `pan_drag`, `scroll_zoom`, `marquee_select`, `gizmo_drag`, `key` (`delete`/`backspace`, `ctrl+z`, `ctrl+y`, `esc`, `f`, `x`, `w`), `switch_tab`, `set_shading`, `set_ref`.
+- **Telemetry returned (`HumanTelemetryReport`):**
+  - Camera pose `before` and `after` (`distance`, `yaw_deg`, `pitch_deg`, `target`), `selected_ids`, `component_count`, `active_tab`, `shading`, `xray`, `renderer_backend`, `frame_time_ms`, `action_latency_ms`.
+  - `energies` (`HumanEnergiesTelemetry`): `kinetic_energy_mj`, `potential_energy_mj`, `total_mechanical_energy_mj`, `specific_energy_m`, `specific_excess_power_mps`, `battery_energy_kwh`, `fuel_energy_mj`.
+  - `physics` (`HumanPhysicsTelemetry`): `mass_kg`, `cg_x_m`, `static_margin_pct`, `lift_to_drag`, `cl`, `cd`, `frontal_rcs_dbsm`, `thrust_kn`, `tw_ratio`, `power_margin_kw`, `thermal_margin_kw`, `packaging_clashes`, `dfm_blockers`.
+  - Optional `screenshot` (`HumanScreenshotInfo`) with `non_blank`, `pixel_stddev`, and `distinct_colors`.
+
+### 2. `ide_human_usability_audit`
+Runs 7 automated PASS/FAIL usability checks against the live IDE and captures verification screenshots:
+
+1. `zoom_scroll`
+2. `orbit_and_pan_feel`
+3. `pick_and_gizmo_drag`
+4. `marquee_box_select`
+5. `delete_undo_roundtrip`
+6. `shortcuts_and_xray`
+7. `visual_and_energy_sanity`
+
+### Security Guardrails for Human Mode
+- **Dual opt-in:** Disabled by default on both IDE (`-allow-human-mcp`) and MCP (`--human-mode`).
+- **Temp-dir symlink containment:** `verifyTempContainedPath` in `internal/ui/ipc/human.go` resolves existing path ancestors with `filepath.EvalSymlinks` and rejects any screenshot path or `output_dir` escaping `os.TempDir()` (default directory: `<TempDir>/aperture-human-audit`).
+- **Lock hygiene:** GPU picks and renders execute outside `ipcMu`. Screenshot dimensions cap at `2560x1440` (`maxHumanScreenshotDim = 2560`, `maxHumanScreenshotPx = 2560*1440`).
+
+## Verification and Validation Suite (`pkg/vv`)
+
+| Path | Scope |
+| :--- | :--- |
+| `pkg/vv/{gci,golden,tolerance,vv}.go` | Grid Convergence Index (GCI), golden baselines, tolerance checks |
+| `pkg/vv/verify/phase0_truth_test.go` | Deterministic `RevisionID` and provenance hashing under `GOMAXPROCS=1` vs `N` |
+| `pkg/vv/verify/aero_vv_test.go` | Reference aircraft aerodynamic polars and VLM checks |
+| `pkg/vv/verify/flight_prop_vv_test.go` | 6-DOF trim, stability modes, and propulsion cycle benchmarks |
+| `pkg/vv/verify/radar_stealth_vv_test.go` | RCS polar, edge alignment, and BVR detection benchmarks |
+| `pkg/vv/verify/blueprint_mcp_render_vv_test.go` | Blueprint export, MCP tools, and headless rendering checks |
+| `pkg/vv/verify/dossier_e2e_test.go` | End-to-end aircraft engineering dossier verification |
+
+## Verification Commands
+
+```bash
+nix develop --command go test -race -count=1 ./pkg/mcp/... ./internal/ui/ipc/...
+nix develop --command go test -race -count=1 ./pkg/vv/...
+```
