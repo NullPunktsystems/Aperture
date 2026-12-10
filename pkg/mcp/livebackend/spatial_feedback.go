@@ -601,11 +601,27 @@ func sfAircraftBBox(m *model.AircraftModel) math3d.BBox3 {
 }
 
 func sfAirfoilThicknessRatio(af model.AirfoilSpec) float64 {
-	if af.ThickMax > 0 {
+	if af.ThickMax > 0 && isFiniteNum(af.ThickMax) {
 		return af.ThickMax
 	}
-	code := strings.TrimSpace(af.Code)
-	if len(code) >= 2 {
+	afType := strings.ToLower(strings.TrimSpace(af.Type))
+	code := strings.ToLower(strings.TrimSpace(af.Code))
+	recognized := afType == "naca4" || afType == "naca5" || afType == "naca6" ||
+		afType == "sc2" || afType == "biconvex" || afType == "diamond" ||
+		strings.HasPrefix(code, "naca") || strings.HasPrefix(code, "sc(2)") ||
+		strings.HasPrefix(code, "sc2") || strings.HasPrefix(code, "biconvex") ||
+		strings.HasPrefix(code, "diamond")
+	if !recognized && len(code) >= 4 && len(code) <= 5 {
+		allDigits := true
+		for i := 0; i < len(code); i++ {
+			if code[i] < '0' || code[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		recognized = allDigits
+	}
+	if recognized && len(code) >= 2 {
 		tail := code[len(code)-2:]
 		if n, err := strconv.Atoi(tail); err == nil && n > 0 && n <= 40 {
 			return float64(n) / 100.0

@@ -794,13 +794,14 @@ func TestAll91MCPToolsLiveBackend(t *testing.T) {
 		"class":     "fighter",
 		"rationale": "start blank fighter design from scratch",
 	})
-	if blankOut["wing_count"].(float64) < 1 || blankOut["fuselage_count"].(float64) < 1 || blankOut["moving_part_count"].(float64) < 1 {
-		t.Fatalf("aircraft_new_blank unexpected counts: %+v", blankOut)
+	if blankOut["wing_count"].(float64) != 0 || blankOut["fuselage_count"].(float64) != 0 ||
+		blankOut["hardware_count"].(float64) != 0 || blankOut["moving_part_count"].(float64) != 0 {
+		t.Fatalf("aircraft_new_blank expected 0-part blank canvas, got: %+v", blankOut)
 	}
 
 	_, kinListOut := call("kinematics_list", map[string]any{})
-	if kinListOut["part_count"].(float64) < 1 {
-		t.Fatalf("kinematics_list expected >= 1 moving part, got %+v", kinListOut)
+	if kinListOut["part_count"].(float64) != 0 {
+		t.Fatalf("kinematics_list on empty blank expected 0 moving parts, got %+v", kinListOut)
 	}
 
 	_, upsertPartOut := call("kinematics_upsert_part", map[string]any{

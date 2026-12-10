@@ -30,7 +30,64 @@ func (lb *LiveBackend) handleEngineConfigure(ctx context.Context, m *model.Aircr
 		cfg.Name = id
 	}
 
+	var (
+		oemCatalogID    string
+		oemManufacturer string
+		oemNozzleStyle  string
+		turbineDiamM    float64
+		turbineLPC      int
+		turbineHPC      int
+	)
+	if cid, _ := args["catalog_id"].(string); strings.TrimSpace(cid) != "" {
+		oemCatalogID = strings.TrimSpace(cid)
+	}
 	if dp, ok := args["design_point"].(map[string]any); ok {
+		if cid, _ := dp["catalog_id"].(string); oemCatalogID == "" && strings.TrimSpace(cid) != "" {
+			oemCatalogID = strings.TrimSpace(cid)
+		}
+	}
+	if oemCatalogID != "" {
+		if entry, ok := hardware.Lookup(oemCatalogID); ok && entry.Category == hardware.CategoryEngine {
+			oemManufacturer = entry.Manufacturer
+			oemNozzleStyle = string(entry.NozzleStyle)
+			if entry.MassFlowKgS > 0 {
+				cfg.DesignMassFlowKgS = entry.MassFlowKgS
+			}
+			if entry.CombustorTempK > 0 {
+				cfg.Tt4MaxK = entry.CombustorTempK
+			}
+			if entry.OPR > 1.0 {
+				cfg.OPR = entry.OPR
+			}
+			if entry.BPR >= 0 {
+				cfg.BPR = entry.BPR
+			}
+			if entry.FPR > 1.0 {
+				cfg.FPR = entry.FPR
+			}
+			if entry.ABTempK > 0 {
+				cfg.Tt7MaxK = entry.ABTempK
+				cfg.HasAfterburner = true
+			}
+			if entry.TVCMaxDeg > 0 {
+				cfg.Nozzle.TVCPitchMaxRad = entry.TVCMaxDeg * math.Pi / 180.0
+			}
+			turbineDiamM = 0.5 * (entry.WidthM + entry.HeightM)
+			turbineLPC = entry.LPCStages
+			turbineHPC = entry.HPCStages
+		}
+	}
+
+	if dp, ok := args["design_point"].(map[string]any); ok {
+		if v, ok := toFloat(dp["diameter_m"]); ok && v > 0 {
+			turbineDiamM = v
+		}
+		if v, ok := toFloat(dp["lpc_stages"]); ok && v > 0 {
+			turbineLPC = int(math.Round(v))
+		}
+		if v, ok := toFloat(dp["hpc_stages"]); ok && v > 0 {
+			turbineHPC = int(math.Round(v))
+		}
 		if v, ok := toFloat(dp["mass_flow_kg_s"]); ok && v > 0 {
 			cfg.DesignMassFlowKgS = v
 		}
@@ -148,6 +205,25 @@ func (lb *LiveBackend) handleEngineConfigure(ctx context.Context, m *model.Aircr
 	}
 	if maxABThrustN > 0 {
 		out["sls_ab_thrust_n"] = maxABThrustN
+	}
+	if oemManufacturer != "" {
+		out["manufacturer"] = oemManufacturer
+	}
+	if oemNozzleStyle != "" {
+		out["nozzle_style"] = oemNozzleStyle
+	}
+	switch strings.ToLower(strings.TrimSpace(cycleType)) {
+	case "turbojet", "turbofan_low_bpr_ab", "turbofan_high_bpr", "turboprop":
+		est := hardware.EstimateCycleFromTurbineParams(hardware.TurbineCycleParams{
+			DiameterM:      turbineDiamM,
+			BPR:            cfg.BPR,
+			LPCStages:      turbineLPC,
+			HPCStages:      turbineHPC,
+			CombustorTempK: cfg.Tt4MaxK,
+			Afterburner:    cfg.HasAfterburner,
+			ABTempK:        cfg.Tt7MaxK,
+		})
+		out["turbine_cycle_estimate"] = turbineEstimateMap(est)
 	}
 	lb.AttachSpatialFeedback(out, next, id)
 	return out, nil
