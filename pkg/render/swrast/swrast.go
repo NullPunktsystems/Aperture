@@ -48,6 +48,8 @@ type Options struct {
 	SlicePlane    *[4]float32 // Optional (nx, ny, nz, d): clips dot(n,p)+d < 0
 	DarkTheme     bool
 	HalfRes       bool // Fast 1/2x1/2 interactive drag/animation mode with 2x2 upscale
+	SSAA2x        bool // True 2x2 supersampled anti-aliasing (render at 2W x 2H, box-filter to W x H)
+	FXAA          bool // Fast parallel luma-edge FXAA pass for smooth 1:1 interactive frames
 }
 
 // Framebuffer holds the rendered RGBA image, IEEE-754 depth buffer, and R32_UINT picking buffer.
@@ -61,6 +63,8 @@ type Framebuffer struct {
 
 	// Reusable scratch buffers to avoid per-frame allocations in hot interactive loops.
 	halfBuf  *Framebuffer
+	ssaaBuf  *Framebuffer
+	fxaaBuf  []byte
 	halfPick bool // When true, PickAt reads from halfBuf (zero-cost PickIDs upscale during HalfRes)
 	tileBins [][]int
 	triBuf   []projTri
@@ -161,7 +165,9 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 		halfOpts.ShowMarkers = false
 		halfOpts.ShowTriad = false
 		halfOpts.ShowColorbar = false
-		renderCore(fb.halfBuf, s, halfOpts, true)
+		halfOpts.SSAA2x = false
+		halfOpts.FXAA = false
+		renderCore(fb.halfBuf, s, halfOpts, true, 1.0)
 		upscale2x2(fb.halfBuf, fb)
 		fb.halfPick = true
 		fb.DecalHitPixels = fb.halfBuf.DecalHitPixels * 4
@@ -182,8 +188,46 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 		return
 	}
 
+	if opts.SSAA2x && w >= 2 && h >= 2 {
+		sw, sh := w*2, h*2
+		if fb.ssaaBuf == nil || fb.ssaaBuf.Width != sw || fb.ssaaBuf.Height != sh {
+			fb.ssaaBuf = NewFramebuffer(sw, sh)
+		}
+		ssaaOpts := opts
+		ssaaOpts.SSAA2x = false
+		ssaaOpts.FXAA = false
+		ssaaOpts.HalfRes = false
+		ssaaOpts.Width = sw
+		ssaaOpts.Height = sh
+		ssaaOpts.ShowMarkers = false
+		ssaaOpts.ShowTriad = false
+		ssaaOpts.ShowColorbar = false
+		renderCore(fb.ssaaBuf, s, ssaaOpts, true, 2.0)
+		downsample2x2(fb.ssaaBuf, fb)
+		fb.halfPick = false
+		fb.DecalHitPixels = (fb.ssaaBuf.DecalHitPixels + 2) / 4
+
+		if s != nil {
+			aspect := float64(w) / float64(h)
+			vp := opts.Camera.ViewProj(aspect)
+			if opts.ShowMarkers {
+				drawMarkers(fb, s.Markers, vp)
+			}
+			if opts.ShowTriad {
+				drawTriad(fb, opts.Camera)
+			}
+			if opts.ShowColorbar && s.Aero != nil && opts.Shading == ShadingColormap {
+				drawColorbar(fb, colormap.Lookup(opts.ColormapName), s.Aero.MinVal, s.Aero.MaxVal, opts.DarkTheme)
+			}
+		}
+		return
+	}
+
 	fb.halfPick = false
-	renderCore(fb, s, opts, true)
+	renderCore(fb, s, opts, true, 1.0)
+	if opts.FXAA {
+		applyFXAA(fb)
+	}
 	if s == nil {
 		return
 	}
@@ -206,7 +250,7 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 	}
 }
 
-func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool) {
+func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool, hitScale float32) {
 	w, h := fb.Width, fb.Height
 	clearBackground(fb, opts.DarkTheme)
 	if s == nil {
@@ -245,7 +289,7 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool)
 		}
 		// 1b. Render translucent outer OML shell AFTER opaque hardware (depth-test ON, depth-write OFF).
 		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
-			tris = append(tris, projectMesh(s.Primary, s.Aero, s.SelectedComp, s.Livery, s.CompNames, vp, w, h, opts, lut, false)...)
+			tris = projectMesh(tris, s.Primary, s.Aero, s.SelectedComp, s.Livery, s.CompNames, vp, w, h, opts, lut, false)
 		}
 		for _, mp := range s.MovingParts {
 			if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
@@ -256,7 +300,7 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool)
 	} else {
 		// 1a. Standard opaque outer OML skin
 		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
-			tris = append(tris, projectMesh(s.Primary, s.Aero, s.SelectedComp, s.Livery, s.CompNames, vp, w, h, opts, lut, false)...)
+			tris = projectMesh(tris, s.Primary, s.Aero, s.SelectedComp, s.Livery, s.CompNames, vp, w, h, opts, lut, false)
 		}
 
 		// 1b. External-only hardware parts (pylons, drop tanks, underwing engines); skip internal-only parts.
@@ -292,7 +336,7 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool)
 
 	// 2. Project vortex sheet quads (translucent wake)
 	if s.VortexSheet != nil && len(s.VortexSheet.Quads) >= 4 {
-		tris = append(tris, projectVortexSheet(s.VortexSheet, vp, w, h, lut)...)
+		tris = projectVortexSheet(tris, s.VortexSheet, vp, w, h, lut)
 	}
 
 	// 3. Project translucent Mach cone shells (capped to 1.3 * aircraftLength)
@@ -303,17 +347,17 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool)
 		}
 	}
 	for _, mc := range s.MachCones {
-		tris = append(tris, projectMachCone(mc, maxConeLen, vp, w, h)...)
+		tris = projectMachCone(tris, mc, maxConeLen, vp, w, h)
 	}
 
 	// 4. Project AI-proposed Ghost Diff mesh (translucent violet wireframe)
 	if s.Ghost != nil && s.Ghost.TriangleCount() > 0 {
-		tris = append(tris, projectMesh(s.Ghost, nil, 0, nil, nil, vp, w, h, opts, lut, true)...)
+		tris = projectMesh(tris, s.Ghost, nil, 0, nil, nil, vp, w, h, opts, lut, true)
 	}
 
 	fb.triBuf = tris
 
-	// 5. Tile-binned parallel deterministic rasterization (32x32 tiles)
+	// 5. Horizontal scanline-band parallel deterministic rasterization
 	rasterizeTiles(fb, tris, sctx)
 
 	// 5a. Subtle 3D CAD Ground Reference Grid below aircraft (depth-tested against mesh)
@@ -343,7 +387,7 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool)
 
 	// 6b. Always-on-top 3D interactive translation gizmo
 	if renderGizmo && s.Gizmo != nil && s.Gizmo.Visible {
-		drawGizmo(fb, s.Gizmo, vp, opts.Camera, sctx)
+		drawGizmo(fb, s.Gizmo, vp, opts.Camera, sctx, hitScale)
 	}
 }
 
@@ -405,8 +449,6 @@ func clearBackground(fb *Framebuffer, dark bool) {
 	stride := fb.Image.Stride
 	rowBytes := w * 4
 
-	clear(fb.PickIDs)
-
 	if len(fb.depthOne) != w {
 		fb.depthOne = make([]float32, w)
 		for i := range fb.depthOne {
@@ -415,33 +457,46 @@ func clearBackground(fb *Framebuffer, dark bool) {
 	}
 
 	invH := float32(1.0) / float32(max(h-1, 1))
-	for y := 0; y < h; y++ {
-		t := float32(y) * invH
-		var r, g, b uint8
-		if dark {
-			// Calm neutral mid-gray studio horizon gradient (#646A73 upper -> #484E57 lower)
-			r = uint8(100 - t*28)
-			g = uint8(106 - t*28)
-			b = uint8(115 - t*28)
-		} else {
-			// Technical Daylight (#E8ECF1 -> #DCE3EC)
-			r = uint8(232 - t*12)
-			g = uint8(236 - t*9)
-			b = uint8(241 - t*5)
-		}
-		row := pix[y*stride : y*stride+rowBytes]
-		row[0] = r
-		row[1] = g
-		row[2] = b
-		row[3] = 255
-		for filled := 4; filled < rowBytes; filled *= 2 {
-			copy(row[filled:], row[:filled])
-		}
-		copy(fb.Depth[y*w:(y+1)*w], fb.depthOne)
+	workers := parallelBandWorkers(h)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for wi := 0; wi < workers; wi++ {
+		yStart := wi * h / workers
+		yEnd := (wi + 1) * h / workers
+		go func(y0, y1 int) {
+			defer wg.Done()
+			clear(fb.PickIDs[y0*w : y1*w])
+			for y := y0; y < y1; y++ {
+				t := float32(y) * invH
+				var r, g, b uint8
+				if dark {
+					// Calm neutral mid-gray studio horizon gradient (#646A73 upper -> #484E57 lower)
+					r = uint8(100 - t*28)
+					g = uint8(106 - t*28)
+					b = uint8(115 - t*28)
+				} else {
+					// Technical Daylight (#E8ECF1 -> #DCE3EC)
+					r = uint8(232 - t*12)
+					g = uint8(236 - t*9)
+					b = uint8(241 - t*5)
+				}
+				row := pix[y*stride : y*stride+rowBytes]
+				row[0] = r
+				row[1] = g
+				row[2] = b
+				row[3] = 255
+				for filled := 4; filled < rowBytes; filled *= 2 {
+					copy(row[filled:], row[:filled])
+				}
+				copy(fb.Depth[y*w:(y+1)*w], fb.depthOne)
+			}
+		}(yStart, yEnd)
 	}
+	wg.Wait()
 }
 
 func projectMesh(
+	out []projTri,
 	m *scene.MeshBuffer,
 	aero *scene.AeroOverlay,
 	selectedComp uint32,
@@ -454,7 +509,6 @@ func projectMesh(
 	isGhost bool,
 ) []projTri {
 	nTris := m.TriangleCount()
-	out := make([]projTri, 0, nTris)
 
 	eye := opts.Camera.Eye()
 	eyeX, eyeY, eyeZ := float32(eye.X), float32(eye.Y), float32(eye.Z)
@@ -709,9 +763,8 @@ func projectMesh(
 	return out
 }
 
-func projectVortexSheet(vs *scene.VortexSheet, vp camera.Mat4, w, h int, lut *colormap.LUT) []projTri {
+func projectVortexSheet(out []projTri, vs *scene.VortexSheet, vp camera.Mat4, w, h int, lut *colormap.LUT) []projTri {
 	nQuads := len(vs.Quads) / 4
-	out := make([]projTri, 0, nQuads*2)
 	halfW, halfH := float32(w)*0.5, float32(h)*0.5
 	for q := 0; q < nQuads; q++ {
 		idx := [4]uint32{vs.Quads[q*4], vs.Quads[q*4+1], vs.Quads[q*4+2], vs.Quads[q*4+3]}
@@ -792,23 +845,22 @@ func machConeBasis(mc scene.MachCone, maxLen float32) (coneLen, radius float32, 
 	return
 }
 
-func projectMachCone(mc scene.MachCone, maxLen float32, vp camera.Mat4, w, h int) []projTri {
+func projectMachCone(out []projTri, mc scene.MachCone, maxLen float32, vp camera.Mat4, w, h int) []projTri {
 	const segs = 32
 	coneLen, radius, ax, ay, az, ux, uy, uz, vx, vy, vz, ok := machConeBasis(mc, maxLen)
 	if !ok {
-		return nil
+		return out
 	}
 
 	halfW, halfH := float32(w)*0.5, float32(h)*0.5
 	cAx, cAy, cAz, cAw := vp.TransformPoint(mc.Apex[0], mc.Apex[1], mc.Apex[2])
 	if cAw <= 1e-4 {
-		return nil
+		return out
 	}
 	aSX, aSY, aSZ := (cAx/cAw+1)*halfW, (1-cAy/cAw)*halfH, cAz/cAw
 
 	// Clean subtle translucent cyan cone shell (no blobby barycentric triangle edges)
 	col := color.RGBA{R: 34, G: 211, B: 238, A: 255}
-	out := make([]projTri, 0, segs)
 	for k := 0; k < segs; k++ {
 		t0 := 2.0 * math.Pi * float64(k) / float64(segs)
 		t1 := 2.0 * math.Pi * float64(k+1) / float64(segs)
@@ -855,12 +907,12 @@ func drawMachConeWireframe(fb *Framebuffer, mc scene.MachCone, maxLen float32, v
 	halfW, halfH := float32(fb.Width)*0.5, float32(fb.Height)*0.5
 	wireCol := color.RGBA{R: 56, G: 224, B: 248, A: 255}
 
-	projectPt := func(x, y, z float32) (int, int, float32, bool) {
+	projectPt := func(x, y, z float32) (float32, float32, float32, bool) {
 		cx, cy, cz, cw := vp.TransformPoint(x, y, z)
 		if cw <= 1e-4 {
 			return 0, 0, 0, false
 		}
-		return int((cx/cw + 1) * halfW), int((1 - cy/cw) * halfH), cz / cw, true
+		return (cx/cw + 1) * halfW, (1 - cy/cw) * halfH, cz / cw, true
 	}
 
 	// 1. Crisp thin cyan generator lines (8 evenly spaced rays from apex to base)
@@ -874,7 +926,7 @@ func drawMachConeWireframe(fb *Framebuffer, mc scene.MachCone, maxLen float32, v
 			by := mc.Apex[1] + ay*coneLen + radius*(ct*uy+st*vy)
 			bz := mc.Apex[2] + az*coneLen + radius*(ct*uz+st*vz)
 			if bx0, by0, bz0, okB := projectPt(bx, by, bz); okB {
-				drawLineDepthAlpha(fb, ax0, ay0, az0, bx0, by0, bz0, wireCol, 0.45, true)
+				drawLineAA(fb, ax0, ay0, az0, bx0, by0, bz0, wireCol, 0.45, true)
 			}
 		}
 	}
@@ -902,7 +954,7 @@ func drawMachConeWireframe(fb *Framebuffer, mc scene.MachCone, maxLen float32, v
 			x0, y0, z0, ok0 := projectPt(p0x, p0y, p0z)
 			x1, y1, z1, ok1 := projectPt(p1x, p1y, p1z)
 			if ok0 && ok1 {
-				drawLineDepthAlpha(fb, x0, y0, z0, x1, y1, z1, wireCol, alpha, true)
+				drawLineAA(fb, x0, y0, z0, x1, y1, z1, wireCol, alpha, true)
 			}
 		}
 	}
@@ -912,15 +964,17 @@ func rasterizeTiles(fb *Framebuffer, tris []projTri, sctx shadeRenderCtx) {
 	if len(tris) == 0 {
 		return
 	}
-	const tileSize = 32
-	tilesX := (fb.Width + tileSize - 1) / tileSize
-	tilesY := (fb.Height + tileSize - 1) / tileSize
-	numTiles := tilesX * tilesY
+	// Horizontal scanline-strip parallelism: each 16-row strip owns disjoint
+	// pixel/depth/pick rows (100% race-free, zero locks) and processes triangles
+	// in deterministic index order. Dynamic atomic work-stealing balances load
+	// when the aircraft is concentrated in the middle rows of the viewport.
+	const stripH = 16
+	numStrips := (fb.Height + stripH - 1) / stripH
 
-	if cap(fb.tileBins) < numTiles {
-		fb.tileBins = make([][]int, numTiles)
+	if cap(fb.tileBins) < numStrips {
+		fb.tileBins = make([][]int, numStrips)
 	} else {
-		fb.tileBins = fb.tileBins[:numTiles]
+		fb.tileBins = fb.tileBins[:numStrips]
 	}
 	bins := fb.tileBins
 	for i := range bins {
@@ -929,49 +983,45 @@ func rasterizeTiles(fb *Framebuffer, tris []projTri, sctx shadeRenderCtx) {
 
 	for ti := range tris {
 		tr := &tris[ti]
-		tx0 := tr.minX >> 5
-		ty0 := tr.minY >> 5
-		tx1 := tr.maxX >> 5
-		ty1 := tr.maxY >> 5
-		for ty := ty0; ty <= ty1; ty++ {
-			rowBase := ty * tilesX
-			for tx := tx0; tx <= tx1; tx++ {
-				id := rowBase + tx
-				bins[id] = append(bins[id], ti)
-			}
+		s0 := tr.minY >> 4
+		s1 := tr.maxY >> 4
+		if s1 >= numStrips {
+			s1 = numStrips - 1
+		}
+		for s := s0; s <= s1; s++ {
+			bins[s] = append(bins[s], ti)
 		}
 	}
 
-	workers := runtime.GOMAXPROCS(0)
-	if workers > numTiles {
-		workers = numTiles
-	}
+	workers := parallelBandWorkers(numStrips)
+	var nextStrip atomic.Int32
 	var totalDecalHits atomic.Int64
 	var wg sync.WaitGroup
 	wg.Add(workers)
+	xEnd := fb.Width - 1
 	for wi := 0; wi < workers; wi++ {
-		go func(workerID int) {
+		go func() {
 			defer wg.Done()
 			var localHits int64
-			for tileID := workerID; tileID < numTiles; tileID += workers {
-				list := bins[tileID]
+			for {
+				s := int(nextStrip.Add(1) - 1)
+				if s >= numStrips {
+					break
+				}
+				list := bins[s]
 				if len(list) == 0 {
 					continue
 				}
-				tx := tileID % tilesX
-				ty := tileID / tilesX
-				xStart := tx * tileSize
-				yStart := ty * tileSize
-				xEnd := min(fb.Width-1, xStart+tileSize-1)
-				yEnd := min(fb.Height-1, yStart+tileSize-1)
+				yStart := s * stripH
+				yEnd := min(fb.Height-1, yStart+stripH-1)
 				for _, ti := range list {
-					localHits += rasterTriInTile(fb, &tris[ti], xStart, yStart, xEnd, yEnd, sctx)
+					localHits += rasterTriInTile(fb, &tris[ti], 0, yStart, xEnd, yEnd, sctx)
 				}
 			}
 			if localHits > 0 {
 				totalDecalHits.Add(localHits)
 			}
-		}(wi)
+		}()
 	}
 	wg.Wait()
 	fb.DecalHitPixels = int(totalDecalHits.Load())
@@ -1044,8 +1094,18 @@ func rasterTriInTile(fb *Framebuffer, tr *projTri, x0, y0, x1, y1 int, sctx shad
 							decalHits++
 						}
 					}
-					if wire && (w0 < 0.03 || w1 < 0.03 || w2 < 0.03) {
-						col = tr.wireColor
+					if wire {
+						edgeMin := min3(w0, w1, w2)
+						if edgeMin < 0.042 {
+							wt := clamp01((0.042 - edgeMin) * (1.0 / 0.022))
+							invW := 1.0 - wt
+							col = color.RGBA{
+								R: clampU8f(float32(tr.wireColor.R)*wt + float32(col.R)*invW),
+								G: clampU8f(float32(tr.wireColor.G)*wt + float32(col.G)*invW),
+								B: clampU8f(float32(tr.wireColor.B)*wt + float32(col.B)*invW),
+								A: 255,
+							}
+						}
 					}
 					off := i * 4
 					if opaque {
@@ -1503,7 +1563,7 @@ func projectMovingPart(
 // translation gizmo with cylindrical shafts, conical arrowheads, and a white
 // center sphere, stamping CompGizmoX/Y/Z into fb.PickIDs with a generous 10px
 // hit tolerance for effortless interactive dragging.
-func drawGizmo(fb *Framebuffer, g *scene.GizmoState, vp camera.Mat4, cam camera.State, sctx shadeRenderCtx) {
+func drawGizmo(fb *Framebuffer, g *scene.GizmoState, vp camera.Mat4, cam camera.State, sctx shadeRenderCtx, hitScale float32) {
 	if g == nil || !g.Visible || fb.Width < 4 || fb.Height < 4 {
 		return
 	}
@@ -1690,16 +1750,16 @@ func drawGizmo(fb *Framebuffer, g *scene.GizmoState, vp camera.Mat4, cam camera.
 		}
 	}
 
-	// Stamp generous 10px hit tolerance around each projected axis shaft & arrowhead
+	// Stamp generous 10px (scaled by hitScale for SSAA) hit tolerance around each projected axis shaft & arrowhead
 	// into fb.PickIDs (without overriding exact 3D-rasterized gizmo axis pixels).
-	stampGizmoHitTolerance(fb, ox, oy, oz, scale, vp)
+	stampGizmoHitTolerance(fb, ox, oy, oz, scale, vp, hitScale)
 }
 
 func pidOrZero(pid uint32) uint32 {
 	return pid
 }
 
-func stampGizmoHitTolerance(fb *Framebuffer, ox, oy, oz, scale float32, vp camera.Mat4) {
+func stampGizmoHitTolerance(fb *Framebuffer, ox, oy, oz, scale float32, vp camera.Mat4, hitScale float32) {
 	w, h := fb.Width, fb.Height
 	halfW, halfH := float32(w)*0.5, float32(h)*0.5
 	cOx, cOy, cOz, cOw := vp.TransformPoint(ox, oy, oz)
@@ -1719,8 +1779,11 @@ func stampGizmoHitTolerance(fb *Framebuffer, ox, oy, oz, scale float32, vp camer
 	var segs [3]seg2D
 	bMinX, bMinY := w-1, h-1
 	bMaxX, bMaxY := 0, 0
-	const hitTol = float32(10.0)
-	const hitTolSq = hitTol * hitTol
+	if hitScale < 1.0 {
+		hitScale = 1.0
+	}
+	hitTol := float32(10.0) * hitScale
+	hitTolSq := hitTol * hitTol
 
 	for i := 0; i < 3; i++ {
 		tx, ty, tz := ox+dirs[i][0]*scale, oy+dirs[i][1]*scale, oz+dirs[i][2]*scale
@@ -1828,10 +1891,10 @@ func drawStreamlines(fb *Framebuffer, sl *scene.StreamlineSet, vp camera.Mat4, l
 			if i < len(sl.Scalars) {
 				col = lut.Sample(clamp01(sl.Scalars[i]))
 			}
-			drawLineDepth(fb,
-				int((c0x/c0w+1)*halfW), int((1-c0y/c0w)*halfH), c0z/c0w,
-				int((c1x/c1w+1)*halfW), int((1-c1y/c1w)*halfH), c1z/c1w,
-				col, true)
+			drawLineAA(fb,
+				(c0x/c0w+1)*halfW, (1-c0y/c0w)*halfH, c0z/c0w,
+				(c1x/c1w+1)*halfW, (1-c1y/c1w)*halfH, c1z/c1w,
+				col, 1.0, true)
 		}
 	}
 }
@@ -1843,12 +1906,12 @@ func drawActiveLoop(fb *Framebuffer, loop []math3d.Vec3, vp camera.Mat4) {
 	}
 	halfW, halfH := float32(fb.Width)*0.5, float32(fb.Height)*0.5
 	loopCol := color.RGBA{R: 232, G: 121, B: 249, A: 255} // Crisp magenta/accent cross-section highlight
-	projectPt := func(p math3d.Vec3) (int, int, float32, bool) {
+	projectPt := func(p math3d.Vec3) (float32, float32, float32, bool) {
 		cx, cy, cz, cw := vp.TransformPoint(float32(p.X), float32(p.Y), float32(p.Z))
 		if cw <= 1e-4 {
 			return 0, 0, 0, false
 		}
-		return int((cx/cw + 1) * halfW), int((1 - cy/cw) * halfH), cz / cw, true
+		return (cx/cw + 1) * halfW, (1 - cy/cw) * halfH, cz / cw, true
 	}
 	segCount := n - 1
 	if n >= 3 {
@@ -1860,10 +1923,10 @@ func drawActiveLoop(fb *Framebuffer, loop []math3d.Vec3, vp camera.Mat4) {
 		if !ok0 || !ok1 {
 			continue
 		}
-		// 2px crisp polyline
-		drawLineDepth(fb, x0, y0, z0, x1, y1, z1, loopCol, false)
-		drawLineDepth(fb, x0+1, y0, z0, x1+1, y1, z1, loopCol, false)
-		drawLineDepth(fb, x0, y0+1, z0, x1, y1+1, z1, loopCol, false)
+		// 2px crisp anti-aliased polyline
+		drawLineAA(fb, x0, y0, z0, x1, y1, z1, loopCol, 1.0, false)
+		drawLineAA(fb, x0+0.8, y0, z0, x1+0.8, y1, z1, loopCol, 0.75, false)
+		drawLineAA(fb, x0, y0+0.8, z0, x1, y1+0.8, z1, loopCol, 0.75, false)
 	}
 }
 
@@ -1995,7 +2058,7 @@ func drawTriad(fb *Framebuffer, cam camera.State) {
 	for _, ax := range axes {
 		dx := r.X*ax.v[0] + r.Y*ax.v[1] + r.Z*ax.v[2]
 		dy := u.X*ax.v[0] + u.Y*ax.v[1] + u.Z*ax.v[2]
-		drawLineDepth(fb, ox, oy, 0, ox+int(dx*L), oy-int(dy*L), 0, ax.col, false)
+		drawLineAA(fb, float32(ox), float32(oy), 0, float32(ox)+float32(dx*L), float32(oy)-float32(dy*L), 0, ax.col, 1.0, false)
 	}
 }
 
@@ -2056,9 +2119,9 @@ func drawGroundGrid(fb *Framebuffer, bb math3d.BBox3, vp camera.Mat4, dark bool)
 			if c0w <= 1e-4 || c1w <= 1e-4 {
 				continue
 			}
-			drawLineDepthAlpha(fb,
-				int((c0x/c0w+1)*halfW), int((1-c0y/c0w)*halfH), c0z/c0w,
-				int((c1x/c1w+1)*halfW), int((1-c1y/c1w)*halfH), c1z/c1w,
+			drawLineAA(fb,
+				(c0x/c0w+1)*halfW, (1-c0y/c0w)*halfH, c0z/c0w,
+				(c1x/c1w+1)*halfW, (1-c1y/c1w)*halfH, c1z/c1w,
 				col, alpha, true)
 		}
 	}

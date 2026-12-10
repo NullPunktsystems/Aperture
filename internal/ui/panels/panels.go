@@ -88,7 +88,8 @@ type viewportCacheKey struct {
 	physW          int
 	physH          int
 	darkTheme      bool
-	halfRes        bool
+	ssaa2x         bool
+	fxaa           bool
 }
 
 // ViewportPanel renders the physical-pixel 1:1 pure, unobstructed 3D CAD/CAE
@@ -200,7 +201,9 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		}
 	}
 
-	useHalfRes := p.dragging || p.gizmoAxis >= 0 || p.ctrl.Animating
+	interactive := p.dragging || p.gizmoAxis >= 0 || p.ctrl.Animating
+	useSSAA := !interactive
+	useFXAA := interactive
 	key := viewportCacheKey{
 		sceneVersion:   p.ctrl.SceneVersion(),
 		camera:         p.ctrl.Camera,
@@ -213,7 +216,8 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		physW:          physW,
 		physH:          physH,
 		darkTheme:      th.Dark,
-		halfRes:        useHalfRes,
+		ssaa2x:         useSSAA,
+		fxaa:           useFXAA,
 	}
 
 	if !p.cacheValid || p.cacheKey != key || p.fb == nil {
@@ -236,7 +240,9 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			ShowTriad:    true,
 			SlicePlane:   slicePtr,
 			DarkTheme:    th.Dark,
-			HalfRes:      useHalfRes,
+			HalfRes:      false,
+			SSAA2x:       useSSAA,
+			FXAA:         useFXAA,
 		})
 		p.cachedOp = paint.NewImageOp(p.fb.Image)
 		p.cacheKey = key

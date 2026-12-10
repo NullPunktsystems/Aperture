@@ -562,3 +562,317 @@ func TestXRayHardwareCutawayRender(t *testing.T) {
 		t.Fatalf("expected external hw_pylon visible in ShadingMatte, got %d hits", matteExternalHits)
 	}
 }
+
+func makeBenchScene() (*scene.Scene, camera.State) {
+	acModel, primary := makeBenchmarkAircraftModel()
+	liv := livery.DefaultForAircraft(acModel)
+	sc := &scene.Scene{
+		Primary:   primary,
+		Livery:    &liv,
+		CompNames: scene.BuildComponentNames(acModel),
+		MovingParts: []scene.MovingPartMesh{
+			{Mesh: makeBoxMesh(6.2, 0.0, -1.5, 0.6, 0.4, 0.6, 10), Role: "landing_gear_tire"},
+			{Mesh: makeBoxMesh(4.2, 0.0, 1.0, 2.6, 0.9, 0.6, 13), Role: "canopy"},
+		},
+		Gizmo: &scene.GizmoState{
+			Visible:    true,
+			Origin:     math3d.Vec3{X: 6.5, Y: 0, Z: 0},
+			Scale:      2.5,
+			ActiveAxis: 1,
+		},
+	}
+	cam := camera.DefaultIso()
+	cam.FitBBox(primary.BBox)
+	cam.Distance *= 0.62
+	return sc, cam
+}
+
+func TestSSAA2xAndPickAt(t *testing.T) {
+	origin := math3d.Vec3{X: 0, Y: 0, Z: 0}
+	scale := 2.4
+	sc := &scene.Scene{
+		Primary: makeBoxMesh(0, 0, 0, 3.0, 3.0, 3.0, 1),
+		Gizmo: &scene.GizmoState{
+			Visible:    true,
+			Origin:     origin,
+			Scale:      scale,
+			ActiveAxis: 0,
+		},
+	}
+
+	cam := camera.DefaultIso()
+	cam.Target = origin
+	cam.YawRad = 0.75
+	cam.PitchRad = 0.45
+	cam.Distance = 10.0
+
+	const w, h = 400, 300
+	opts := Options{
+		Width:     w,
+		Height:    h,
+		Camera:    cam,
+		Shading:   ShadingMatte,
+		ShowTriad: true,
+		DarkTheme: true,
+		SSAA2x:    true,
+	}
+
+	fb1 := NewFramebuffer(w, h)
+	Render(fb1, sc, opts)
+	if fb1.ssaaBuf == nil || fb1.ssaaBuf.Width != w*2 || fb1.ssaaBuf.Height != h*2 {
+		t.Fatalf("expected reusable 2x SSAA buffer (%dx%d), got %v", w*2, h*2, fb1.ssaaBuf)
+	}
+	ssaaPtr := fb1.ssaaBuf
+
+	// Second render reuses ssaaBuf without reallocating and produces bit-exact output
+	hash1 := sha256.Sum256(fb1.Image.Pix)
+	Render(fb1, sc, opts)
+	if fb1.ssaaBuf != ssaaPtr {
+		t.Fatalf("expected ssaaBuf pointer to be reused across frames")
+	}
+	if sha256.Sum256(fb1.Image.Pix) != hash1 {
+		t.Fatalf("SSAA2x render is not bit-exact deterministic")
+	}
+
+	// Verify 1x PickAt works accurately for both primary mesh and gizmo axes (+ tolerance)
+	vp := cam.ViewProj(float64(w) / float64(h))
+	project := func(p math3d.Vec3) (int, int) {
+		cx, cy, _, cw := vp.TransformPoint(float32(p.X), float32(p.Y), float32(p.Z))
+		return int((cx/cw + 1.0) * float32(w) * 0.5), int((1.0 - cy/cw) * float32(h) * 0.5)
+	}
+	checks := []struct {
+		name     string
+		pt       math3d.Vec3
+		wantComp uint32
+	}{
+		{"+X", math3d.Vec3{X: scale * 0.72, Y: 0, Z: 0}, pick.CompGizmoX},
+		{"+Y", math3d.Vec3{X: 0, Y: scale * 0.72, Z: 0}, pick.CompGizmoY},
+		{"+Z", math3d.Vec3{X: 0, Y: 0, Z: scale * 0.72}, pick.CompGizmoZ},
+	}
+	for _, tc := range checks {
+		px, py := project(tc.pt)
+		comp, _ := fb1.PickAt(px, py)
+		if comp != tc.wantComp {
+			t.Fatalf("SSAA2x axis %s at (%d,%d): PickAt=%d, want %d", tc.name, px, py, comp, tc.wantComp)
+		}
+		compOff, _ := fb1.PickAt(px+4, py+4)
+		if compOff != tc.wantComp {
+			t.Fatalf("SSAA2x axis %s tolerance (+4,+4) at (%d,%d): PickAt=%d, want %d", tc.name, px+4, py+4, compOff, tc.wantComp)
+		}
+	}
+
+	// Also confirm primary mesh pixels are pickable at 1x
+	var primaryHits int
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			if c, _ := fb1.PickAt(x, y); c == 1 {
+				primaryHits++
+			}
+		}
+	}
+	if primaryHits < 500 {
+		t.Fatalf("expected >=500 primary mesh pick hits in SSAA2x, got %d", primaryHits)
+	}
+}
+
+func TestFXAASmoothsDiagonalEdges(t *testing.T) {
+	sc, cam := makeBenchScene()
+	const w, h = 480, 320
+
+	fbRaw := NewFramebuffer(w, h)
+	fbFXAA := NewFramebuffer(w, h)
+	opts := Options{
+		Width:     w,
+		Height:    h,
+		Camera:    cam,
+		Shading:   ShadingMatte,
+		ShowTriad: true,
+		DarkTheme: true,
+	}
+	Render(fbRaw, sc, opts)
+
+	optsFXAA := opts
+	optsFXAA.FXAA = true
+	Render(fbFXAA, sc, optsFXAA)
+	hash1 := sha256.Sum256(fbFXAA.Image.Pix)
+	Render(fbFXAA, sc, optsFXAA)
+	if sha256.Sum256(fbFXAA.Image.Pix) != hash1 {
+		t.Fatalf("FXAA render is not bit-exact deterministic")
+	}
+
+	// FXAA must modify silhouette edge pixels while leaving the vast majority of flat background intact.
+	var diffPixels int
+	for i := 0; i < len(fbRaw.Image.Pix); i += 4 {
+		if fbRaw.Image.Pix[i] != fbFXAA.Image.Pix[i] ||
+			fbRaw.Image.Pix[i+1] != fbFXAA.Image.Pix[i+1] ||
+			fbRaw.Image.Pix[i+2] != fbFXAA.Image.Pix[i+2] {
+			diffPixels++
+		}
+	}
+	total := w * h
+	if diffPixels < 200 {
+		t.Fatalf("expected FXAA to smooth >=200 edge pixels, only modified %d", diffPixels)
+	}
+	if diffPixels > total/2 {
+		t.Fatalf("FXAA over-blurred too many pixels: %d / %d", diffPixels, total)
+	}
+}
+
+func TestDrawLineAA(t *testing.T) {
+	const w, h = 120, 80
+	fb := NewFramebuffer(w, h)
+	clearBackground(fb, true)
+
+	// Place a depth occluder in the right half of the framebuffer
+	for y := 0; y < h; y++ {
+		for x := w / 2; x < w; x++ {
+			fb.Depth[y*w+x] = 0.2
+		}
+	}
+
+	bg := fb.Image.RGBAAt(10, 10)
+	lineCol := color.RGBA{R: 250, G: 250, B: 250, A: 255}
+	// Shallow diagonal line at z=0.5 (visible on left half where depth=1.0, occluded on right where depth=0.2)
+	drawLineAA(fb, 10.2, 20.3, 0.5, 110.7, 45.8, 0.5, lineCol, 1.0, true)
+
+	var partialPixels, rightModified int
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			c := fb.Image.RGBAAt(x, y)
+			if x >= w/2 {
+				// Depth-tested right half must remain untouched
+				bgRight := fb.Image.RGBAAt(w-1, y)
+				if c != bgRight {
+					rightModified++
+				}
+				continue
+			}
+			// Intermediate gray between background and pure white proves sub-pixel Wu coverage
+			if int(c.R) > int(bg.R)+8 && int(c.R) < int(lineCol.R)-8 {
+				partialPixels++
+			}
+		}
+	}
+	if partialPixels < 20 {
+		t.Fatalf("expected >=20 sub-pixel anti-aliased coverage pixels from drawLineAA, got %d", partialPixels)
+	}
+	if rightModified != 0 {
+		t.Fatalf("expected depth test to clip occluded half of drawLineAA, got %d leaked pixels", rightModified)
+	}
+
+	// Ensure off-screen coordinates clip cleanly without panics
+	drawLineAA(fb, -5000, -3000, 0.1, 8000, 6000, 0.1, lineCol, 0.8, false)
+}
+
+func TestParallelBandRasterizationDeterminism(t *testing.T) {
+	sc, cam := makeBenchScene()
+	const w, h = 640, 400
+	modes := []struct {
+		name string
+		fxaa bool
+		ssaa bool
+	}{
+		{"1x_raw", false, false},
+		{"1x_fxaa", true, false},
+		{"2x_ssaa", false, true},
+	}
+	for _, m := range modes {
+		opts := Options{
+			Width:     w,
+			Height:    h,
+			Camera:    cam,
+			Shading:   ShadingMatte,
+			ShowTriad: true,
+			DarkTheme: true,
+			FXAA:      m.fxaa,
+			SSAA2x:    m.ssaa,
+		}
+		fb1 := NewFramebuffer(w, h)
+		fb2 := NewFramebuffer(w, h)
+		Render(fb1, sc, opts)
+		Render(fb2, sc, opts)
+		if sha256.Sum256(fb1.Image.Pix) != sha256.Sum256(fb2.Image.Pix) {
+			t.Fatalf("mode %s is not bit-exact deterministic across parallel band runs", m.name)
+		}
+	}
+}
+
+func BenchmarkFullResFXAA800x600(b *testing.B) {
+	sc, cam := makeBenchScene()
+	const w, h = 800, 600
+	fb := NewFramebuffer(w, h)
+	opts := Options{
+		Width:     w,
+		Height:    h,
+		Camera:    cam,
+		Shading:   ShadingMatte,
+		ShowTriad: true,
+		DarkTheme: true,
+		FXAA:      true,
+	}
+	Render(fb, sc, opts)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		Render(fb, sc, opts)
+	}
+}
+
+func BenchmarkSSAA2x800x600(b *testing.B) {
+	sc, cam := makeBenchScene()
+	const w, h = 800, 600
+	fb := NewFramebuffer(w, h)
+	opts := Options{
+		Width:     w,
+		Height:    h,
+		Camera:    cam,
+		Shading:   ShadingMatte,
+		ShowTriad: true,
+		DarkTheme: true,
+		SSAA2x:    true,
+	}
+	Render(fb, sc, opts)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		Render(fb, sc, opts)
+	}
+}
+
+func BenchmarkFullResFXAA1280x720(b *testing.B) {
+	sc, cam := makeBenchScene()
+	const w, h = 1280, 720
+	fb := NewFramebuffer(w, h)
+	opts := Options{
+		Width:     w,
+		Height:    h,
+		Camera:    cam,
+		Shading:   ShadingMatte,
+		ShowTriad: true,
+		DarkTheme: true,
+		FXAA:      true,
+	}
+	Render(fb, sc, opts)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		Render(fb, sc, opts)
+	}
+}
+
+func BenchmarkSSAA2x1280x720(b *testing.B) {
+	sc, cam := makeBenchScene()
+	const w, h = 1280, 720
+	fb := NewFramebuffer(w, h)
+	opts := Options{
+		Width:     w,
+		Height:    h,
+		Camera:    cam,
+		Shading:   ShadingMatte,
+		ShowTriad: true,
+		DarkTheme: true,
+		SSAA2x:    true,
+	}
+	Render(fb, sc, opts)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		Render(fb, sc, opts)
+	}
+}
