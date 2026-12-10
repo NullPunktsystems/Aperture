@@ -9,9 +9,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/blueprint"
 	"github.com/cinderflaer/aerosym/pkg/blueprint/bom"
+	blueprintbridge "github.com/cinderflaer/aerosym/pkg/blueprint/bridge"
 	"github.com/cinderflaer/aerosym/pkg/blueprint/cad"
 	"github.com/cinderflaer/aerosym/pkg/blueprint/cmm"
 	"github.com/cinderflaer/aerosym/pkg/blueprint/composite"
@@ -168,28 +169,45 @@ func (lb *LiveBackend) handleBlueprintExportTDP(ctx context.Context, m *model.Ai
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return nil, err
 	}
-	pkg, err := blueprint.ExportTDP(ctx, m, blueprint.TDPConfig{
-		SheetFormat:          standards.SheetFormat("ISO_A1"),
-		Units:                standards.UnitsMM,
-		Projection:           standards.ProjectionThirdAngle,
+	sheetFmt := standards.SheetFormat("ISO_A1")
+	if sf, ok := args["sheet_format"].(string); ok && sf != "" {
+		sheetFmt = standards.SheetFormat(strings.ToUpper(sf))
+	}
+	units := standards.UnitsMM
+	if u, ok := args["units_drawing"].(string); ok && u == "in" {
+		units = standards.UnitsIN
+	}
+	proj := standards.ProjectionThirdAngle
+	if p, ok := args["projection"].(string); ok && p == "first_angle" {
+		proj = standards.ProjectionFirstAngle
+	}
+
+	res, err := blueprintbridge.ExportModelTDP(ctx, m, blueprintbridge.ExportOptions{
+		SheetFormat:          sheetFmt,
+		Units:                units,
+		Projection:           proj,
 		AllowPrototypeWaiver: !boolArg(args, "require_dfm_pass", true),
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(outPath, pkg.Bundle.ArchiveBytes, 0o644); err != nil {
+	if err := os.WriteFile(outPath, res.Bundle.ArchiveBytes, 0o644); err != nil {
 		return nil, err
 	}
 	return map[string]any{
-		"revision_id":    m.Revision,
-		"output_path":    outPath,
-		"sha256":         pkg.Bundle.ArchiveSHA,
-		"bytes_written":  len(pkg.Bundle.ArchiveBytes),
-		"sheet_count":    len(pkg.Sheets),
-		"cnc_part_count": len(pkg.Nesting.Placements),
-		"bom_line_items": len(pkg.BOM.Items),
-		"dfm_passed":     pkg.DFMReport.Passed,
-		"manifest_uri":   fmt.Sprintf("aerosym://tdp/%s/manifest", m.Revision),
+		"revision_id":     m.Revision,
+		"output_path":     outPath,
+		"sha256":          res.Bundle.ArchiveSHA,
+		"bytes_written":   len(res.Bundle.ArchiveBytes),
+		"sheet_count":     len(res.Package.Sheets),
+		"cnc_part_count":  len(res.Package.Nesting.Placements),
+		"bom_line_items":  len(res.Package.BOM.Items),
+		"fastener_joints": len(res.Sizing.FastenerJoints),
+		"wingbox_min_mos": res.Sizing.MinOverallMoS,
+		"clash_count":     len(res.Clashes),
+		"mass_kg":         res.Inertia.MassKg,
+		"dfm_passed":      res.Package.DFMReport.Passed,
+		"manifest_uri":    fmt.Sprintf("aerosym://tdp/%s/manifest", m.Revision),
 	}, nil
 }
 

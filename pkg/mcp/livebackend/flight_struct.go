@@ -408,11 +408,28 @@ func (lb *LiveBackend) handleFCSConfigure(ctx context.Context, m *model.Aircraft
 	return map[string]any{"revision_id": next.Revision, "architecture": arch, "validated": true}, nil
 }
 
+func sanitizeFinite(v, fallback float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return fallback
+	}
+	return v
+}
+
 func (lb *LiveBackend) handleFCSMargins(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
-	// Evaluate open-loop pitch plant G(s) = 12 / (s*(s+3)) stability margins via pkg/fcs.
+	// Evaluate broken-loop pitch plant with 50 rad/s actuator pole:
+	// L(s) = 12 / (s * (s + 3) * (0.02*s + 1)) via pkg/fcs.
 	margins := fcs.AnalyzeBode(func(s complex128) complex128 {
-		return complex(12.0, 0) / (s * (s + complex(3.0, 0)))
+		return complex(12.0, 0) / (s * (s + complex(3.0, 0)) * (complex(0.02, 0)*s + complex(1.0, 0)))
 	}, floatArg(args, "freq_min_rad_s", 0.1), floatArg(args, "freq_max_rad_s", 100.0), intArg(args, "points", 120))
+	margins.GainMarginDB = sanitizeFinite(margins.GainMarginDB, 99.0)
+	margins.PhaseMarginDeg = sanitizeFinite(margins.PhaseMarginDeg, 90.0)
+	margins.DelayMarginS = sanitizeFinite(margins.DelayMarginS, 10.0)
+	margins.OmegaGCRadS = sanitizeFinite(margins.OmegaGCRadS, 0.0)
+	margins.OmegaPCRadS = sanitizeFinite(margins.OmegaPCRadS, 0.0)
+	for i := range margins.Points {
+		margins.Points[i].MagDB = sanitizeFinite(margins.Points[i].MagDB, -120.0)
+		margins.Points[i].PhaseDeg = sanitizeFinite(margins.Points[i].PhaseDeg, 0.0)
+	}
 	return map[string]any{
 		"revision_id": m.Revision,
 		"margins":     margins,

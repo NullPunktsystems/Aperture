@@ -1,7 +1,7 @@
 // Package livebackend wires all real AeroSym engineering kernels (pkg/geom,
 // pkg/atmo, pkg/aero, pkg/prop, pkg/mass, pkg/structures, pkg/flight, pkg/fcs,
 // pkg/mission, pkg/render, pkg/plot, pkg/blueprint, pkg/mdao, pkg/refdata,
-// pkg/storage) into mcp.EngineBackend so all 52 MCP tools and aerosym-cli
+// pkg/storage) into mcp.EngineBackend so all 58 MCP tools and aerosym-cli
 // execute real aerospace engineering physics and production TDP exports.
 package livebackend
 
@@ -25,6 +25,7 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/geom/component"
 	geomio "github.com/cinderflaer/aerosym/pkg/geom/io"
 	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
+	"github.com/cinderflaer/aerosym/pkg/geom/nurbs"
 	"github.com/cinderflaer/aerosym/pkg/mcp"
 	"github.com/cinderflaer/aerosym/pkg/model"
 	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
@@ -41,14 +42,19 @@ type LiveBackend struct {
 	lastEigen  map[string]any
 	lastVLM    *l2.Solution
 	lastAeroDB map[string]any
+	revModels  map[model.RevisionID]*model.AircraftModel
 }
 
 // New creates a fully wired LiveBackend.
 func New() *LiveBackend {
 	lb := &LiveBackend{
 		HeadlessBackend: mcp.NewHeadlessBackend(),
+		revModels:       make(map[model.RevisionID]*model.AircraftModel),
 	}
 	lb.SetExtensionHandler(lb.dispatch)
+	if cur, _, err := lb.CurrentModel(context.Background()); err == nil {
+		lb.recordRevisionModel(cur)
+	}
 	return lb
 }
 
@@ -69,7 +75,11 @@ func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, 
 		refAc, _ = radarbridge.Build5thGenStealthFighter()
 	}
 	if refAc == nil {
-		return lb.HeadlessBackend.CreateProject(ctx, path, name, template, class, desc)
+		cur, err := lb.HeadlessBackend.CreateProject(ctx, path, name, template, class, desc)
+		if err == nil {
+			lb.recordRevisionModel(cur)
+		}
+		return cur, err
 	}
 	if name != "" {
 		refAc.Meta.Name = name
@@ -88,7 +98,11 @@ func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, 
 		}, refAc); err != nil {
 			return nil, err
 		}
-		return lb.HeadlessBackend.OpenProject(ctx, path)
+		cur, err := lb.HeadlessBackend.OpenProject(ctx, path)
+		if err == nil {
+			lb.recordRevisionModel(cur)
+		}
+		return cur, err
 	}
 	// In-memory load via CommitCommand replacement.
 	_, _, err := lb.CommitCommand(ctx, &model.FuncCommand{
@@ -104,12 +118,26 @@ func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, 
 		return nil, err
 	}
 	cur, _, err := lb.CurrentModel(ctx)
+	if err == nil {
+		lb.recordRevisionModel(cur)
+	}
 	return cur, err
 }
 
 func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[string]any, m *model.AircraftModel) (any, error) {
+	lb.recordRevisionModel(m)
 	switch name {
 	// Geometry & Workspace exports
+	case "project_diff":
+		return lb.handleProjectDiff(ctx, m, args)
+	case "fuselage_upsert":
+		return lb.handleFuselageUpsert(ctx, m, args)
+	case "control_surface_upsert":
+		return lb.handleControlSurfaceUpsert(ctx, m, args)
+	case "store_upsert":
+		return lb.handleStoreUpsert(ctx, m, args)
+	case "component_remove":
+		return lb.handleComponentRemove(ctx, m, args)
 	case "geometry_validate":
 		return lb.handleGeometryValidate(ctx, m, args)
 	case "airfoil_generate":
@@ -124,12 +152,16 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 		return lb.handleAeroDragBuildup(ctx, m, args)
 	case "aero_vlm_run":
 		return lb.handleAeroVLM(ctx, m, args)
+	case "aero_panel_run":
+		return lb.handleAeroPanel(ctx, m, args)
 	case "aero_supersonic_wave_drag":
 		return lb.handleAeroWaveDrag(ctx, m, args)
 	case "aero_sweep":
 		return lb.handleAeroSweep(ctx, m, args)
 	case "aero_build_database":
 		return lb.handleAeroBuildDB(ctx, m, args)
+	case "aero_cfd_submit":
+		return lb.handleAeroCFDSubmit(ctx, m, args)
 
 	// Propulsion, Mass & Structures
 	case "engine_configure_cycle":
@@ -205,15 +237,19 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 }
 
 func (lb *LiveBackend) handleGeometryValidate(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
-	shells := make([]map[string]any, 0, len(m.Geometry.Wings))
+	shells := make([]map[string]any, 0, len(m.Geometry.Wings)+len(m.Geometry.Fuselages))
+	var compMeshes []*mesh.PanelMesh
+	var brepSolids []nurbs.BRepSolid
 	totalWet := 0.0
 	allValid := true
+
 	for i, w := range m.Geometry.Wings {
 		ew, err := component.EvaluateWing(w, 41)
 		if err != nil {
 			allValid = false
 			continue
 		}
+		brepSolids = append(brepSolids, ew.BRep)
 		pm := mesh.BuildWingMesh(ew, uint32(i+1), uint32(i+1))
 		wt := pm.IsWatertight()
 		ec := pm.EulerCharacteristic()
@@ -222,36 +258,75 @@ func (lb *LiveBackend) handleGeometryValidate(ctx context.Context, m *model.Airc
 		if !wt {
 			allValid = false
 		}
+		compMeshes = append(compMeshes, pm)
 		shells = append(shells, map[string]any{
 			"component_id": w.ID,
+			"kind":         "wing",
 			"euler_char":   ec,
 			"watertight":   wt,
 			"wet_area_m2":  wet,
 			"volume_m3":    pm.Volume(),
 		})
 	}
-	mach := floatArg(args, "area_dist_mach", 1.0)
-	// Evaluate Sears-Haack area-rule baseline for length L.
-	sh := mesh.SearsHaackMesh(math.Max(6.0, m.Ref.BRef*0.8), 0.55, 24, 16)
-	xSta := make([]float64, 25)
-	for i := range xSta {
-		xSta[i] = float64(i) * (math.Max(6.0, m.Ref.BRef*0.8) / 24.0)
+
+	for i, f := range m.Geometry.Fuselages {
+		ef, err := component.EvaluateFuselage(f, 24)
+		if err != nil {
+			allValid = false
+			continue
+		}
+		brepSolids = append(brepSolids, ef.BRep)
+		pm := buildFuselagePanelMesh(ef, uint32(100+i+1), uint32(100+i+1))
+		if pm == nil {
+			allValid = false
+			continue
+		}
+		wt := pm.IsWatertight()
+		ec := pm.EulerCharacteristic()
+		wet := pm.WetArea()
+		totalWet += wet
+		if !wt {
+			allValid = false
+		}
+		compMeshes = append(compMeshes, pm)
+		shells = append(shells, map[string]any{
+			"component_id": f.ID,
+			"kind":         "fuselage",
+			"euler_char":   ec,
+			"watertight":   wt,
+			"wet_area_m2":  wet,
+			"volume_m3":    pm.Volume(),
+		})
 	}
-	dist := mesh.ComputeAreaDistribution(sh, mach, []float64{0, math.Pi / 2}, xSta)
+
+	clashes := mesh.DetectClashes(brepSolids)
+
+	mach := floatArg(args, "area_dist_mach", 1.0)
+	areaMesh := mergePanelMeshes(compMeshes...)
+	areaSource := "aircraft_mesh"
+	if len(areaMesh.Faces) == 0 {
+		areaMesh = mesh.SearsHaackMesh(math.Max(6.0, m.Ref.BRef*0.8), 0.55, 24, 16)
+		areaSource = "sears_haack_fallback"
+	}
+	dist := mesh.ComputeAreaDistribution(areaMesh, mach, []float64{0, math.Pi / 4, math.Pi / 2}, nil)
 
 	return map[string]any{
 		"revision_id":       m.Revision,
 		"valid":             allValid,
 		"watertight_shells": shells,
+		"clash_count":       len(clashes),
+		"clashes":           clashes,
 		"s_ref_m2":          m.Ref.SRef,
 		"b_ref_m":           m.Ref.BRef,
 		"mac_m":             m.Ref.CRef,
 		"total_wetted_m2":   totalWet,
 		"area_distribution": map[string]any{
+			"source":      areaSource,
 			"mach":        mach,
 			"max_area_m2": dist.MaxArea,
 			"length_m":    dist.Length,
 			"volume_m3":   dist.Volume,
+			"stations":    len(dist.XStations),
 		},
 	}, nil
 }

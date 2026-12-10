@@ -1,0 +1,569 @@
+package livebackend_test
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"image/png"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/cinderflaer/aerosym/pkg/mcp"
+	"github.com/cinderflaer/aerosym/pkg/mcp/livebackend"
+)
+
+// TestAll58MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 58 registered
+// AeroSym MCP tools over real JSON-RPC 2.0 requests against LiveBackend,
+// asserting zero errors, zero "backend_wire_pending" stubs, valid physics/CAD
+// outputs, decoded PNG/SVG visuals, coupled MIL-DTL-31000B TDP ZIP contents,
+// SU2/OpenFOAM CFD case exports, and all 6 radar/stealth tools.
+func TestAll58MCPToolsLiveBackend(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	srv := mcp.NewServer(mcp.ServerConfig{Backend: livebackend.New()})
+	defer srv.Shutdown()
+
+	// 0. Verify tools/list returns all 58 tools
+	listResp := srv.HandleRequest(ctx, &mcp.Request{
+		JSONRPC: "2.0",
+		ID:      json.RawMessage(`1`),
+		Method:  "tools/list",
+	})
+	if listResp.Error != nil {
+		t.Fatalf("tools/list RPC error: %+v", listResp.Error)
+	}
+	listMap := listResp.Result.(map[string]any)
+	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
+	if len(descriptors) != 58 {
+		t.Fatalf("expected 58 registered MCP tools, got %d", len(descriptors))
+	}
+
+	called := make(map[string]bool, 58)
+	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
+		t.Helper()
+		ctr := callMCPTool(t, srv, name, args)
+		called[name] = true
+		if len(ctr.Content) == 0 || ctr.Content[0].Text == "" {
+			t.Fatalf("tool %s returned empty content", name)
+		}
+		rawText := ctr.Content[0].Text
+		if strings.Contains(rawText, "backend_wire_pending") {
+			t.Fatalf("tool %s fell back to Wave 1 stub (backend_wire_pending): %s", name, rawText)
+		}
+		var out map[string]any
+		if err := json.Unmarshal([]byte(rawText), &out); err != nil {
+			t.Fatalf("tool %s returned invalid JSON: %v\nraw: %s", name, err, rawText)
+		}
+		return ctr, out
+	}
+
+	// =========================================================================
+	// 1. Workspace & Revision Tools (6)
+	// =========================================================================
+	projDir := filepath.Join(tmp, "c172_audit.aerosym")
+	_, createOut := call("project_create", map[string]any{
+		"path":     projDir,
+		"name":     "C172 Full Audit",
+		"template": "c172",
+	})
+	rev0, _ := createOut["revision_id"].(string)
+	if rev0 == "" {
+		t.Fatalf("project_create returned empty revision_id")
+	}
+
+	call("project_open", map[string]any{"path": projDir})
+	call("project_snapshot", map[string]any{"label": "baseline_v0", "notes": "Initial C172 audit baseline"})
+
+	// =========================================================================
+	// 2. Parametric Geometry & CAD Tools (8)
+	// =========================================================================
+	_, inspOut := call("aircraft_inspect", map[string]any{"detail": "full"})
+	if inspOut["revision_id"] == "" {
+		t.Fatalf("aircraft_inspect missing revision_id")
+	}
+
+	call("airfoil_generate", map[string]any{
+		"id":          "naca2412_custom",
+		"method":      "naca4",
+		"designation": "2412",
+		"num_points":  81.0,
+	})
+
+	call("wing_upsert", map[string]any{
+		"id":           "canard_audit",
+		"role":         "canard",
+		"symmetry":     "xz_mirror",
+		"origin_cad_m": []float64{1.2, 0.0, 0.1},
+		"sections": []map[string]any{
+			{"span_m": 0.0, "chord_m": 0.6, "airfoil_id": "0012"},
+			{"span_m": 1.1, "chord_m": 0.4, "airfoil_id": "0012"},
+		},
+		"rationale": "audit test canard",
+	})
+
+	call("fuselage_upsert", map[string]any{
+		"id":           "pod_audit",
+		"role":         "fairing",
+		"origin_cad_m": []float64{2.0, 0.0, -0.8},
+		"stations": []map[string]any{
+			{"x_m": 0.0, "z_center_m": 0.0, "width_m": 0.05, "height_m": 0.05},
+			{"x_m": 0.8, "z_center_m": 0.0, "width_m": 0.30, "height_m": 0.25},
+			{"x_m": 1.6, "z_center_m": 0.0, "width_m": 0.05, "height_m": 0.05},
+		},
+		"rationale": "audit belly pod",
+	})
+
+	call("control_surface_upsert", map[string]any{
+		"id":                 "canard_elev",
+		"parent_wing_id":     "canard_audit",
+		"type":               "elevator",
+		"eta_inboard":        0.1,
+		"eta_outboard":       0.9,
+		"chord_fraction":     0.30,
+		"symmetry_mode":      "symmetric",
+		"min_deflection_deg": -20.0,
+		"max_deflection_deg": 20.0,
+	})
+
+	call("store_upsert", map[string]any{
+		"id":            "wing_pod_1",
+		"type":          "sensor_pod",
+		"station_cad_m": []float64{2.1, 2.2, -0.3},
+		"symmetry":      "xz_mirror",
+		"mass_kg":       45.0,
+		"length_m":      1.4,
+		"diameter_m":    0.22,
+		"jettisonable":  true,
+	})
+
+	call("project_snapshot", map[string]any{"label": "with_mods", "notes": "After geometry mutations"})
+
+	_, diffOut := call("project_diff", map[string]any{
+		"from_rev":           "baseline_v0",
+		"to_rev":             "with_mods",
+		"include_mass_delta": true,
+	})
+	if diffOut["equal"] == true {
+		t.Fatalf("expected project_diff baseline_v0 vs with_mods to differ, got %+v", diffOut)
+	}
+
+	call("component_remove", map[string]any{
+		"id":        "canard_audit",
+		"cascade":   true,
+		"rationale": "clean up audit canard",
+	})
+
+	call("project_rollback", map[string]any{
+		"target_rev": "baseline_v0",
+		"rationale":  "restore clean C172 baseline",
+	})
+
+	_, valOut := call("geometry_validate", map[string]any{
+		"check_watertight":   true,
+		"check_interference": true,
+		"compute_area_dist":  true,
+		"area_dist_mach":     1.0,
+	})
+	if valOut["valid"] != true {
+		t.Fatalf("geometry_validate failed: %+v", valOut)
+	}
+	areaDist := valOut["area_distribution"].(map[string]any)
+	if areaDist["source"] != "aircraft_mesh" {
+		t.Fatalf("expected geometry_validate area_distribution on real aircraft_mesh, got %+v", areaDist)
+	}
+	if areaDist["max_area_m2"].(float64) <= 0 {
+		t.Fatalf("expected positive max_area_m2 on aircraft mesh, got %+v", areaDist)
+	}
+	if _, hasClashCount := valOut["clash_count"]; !hasClashCount {
+		t.Fatalf("expected clash_count from mesh.DetectClashes")
+	}
+
+	stlPath := filepath.Join(tmp, "c172.stl")
+	call("project_export", map[string]any{
+		"format":      "stl",
+		"output_path": stlPath,
+	})
+	if st, err := os.Stat(stlPath); err != nil || st.Size() < 84 {
+		t.Fatalf("project_export stl failed: err=%v", err)
+	}
+
+	// =========================================================================
+	// 3. Aerodynamics & Wind-Tunnel Tools (8)
+	// =========================================================================
+	call("aero_airfoil_polar", map[string]any{
+		"airfoil_id": "2412",
+		"reynolds":   3e6,
+		"mach":       0.20,
+		"alpha_deg":  []float64{0.0, 2.0, 4.0},
+	})
+
+	call("aero_drag_buildup", map[string]any{
+		"mach":       0.20,
+		"altitude_m": 1500.0,
+	})
+
+	call("aero_vlm_run", map[string]any{
+		"mach":                0.20,
+		"alpha_deg":           4.0,
+		"compute_derivatives": true,
+	})
+
+	_, panelOut := call("aero_panel_run", map[string]any{
+		"mach":            0.20,
+		"alpha_deg":       4.0,
+		"beta_deg":        0.0,
+		"solver":          "lu",
+		"mesh_resolution": "coarse",
+	})
+	if panelOut["watertight"] != true || panelOut["face_count"].(float64) < 10 {
+		t.Fatalf("aero_panel_run expected watertight mesh with faces, got %+v", panelOut)
+	}
+	panelCoeffs := panelOut["coeffs"].(map[string]any)
+	if _, hasCL := panelCoeffs["CL"]; !hasCL {
+		t.Fatalf("aero_panel_run missing CL: %+v", panelCoeffs)
+	}
+	if panelOut["cp_max"].(float64) <= panelOut["cp_min"].(float64) {
+		t.Fatalf("aero_panel_run expected nontrivial Cp range, got min=%v max=%v", panelOut["cp_min"], panelOut["cp_max"])
+	}
+
+	call("aero_supersonic_wave_drag", map[string]any{
+		"mach_list": []float64{1.2, 1.6},
+	})
+
+	call("aero_sweep", map[string]any{
+		"fidelity":  "l2_vlm",
+		"mach":      []float64{0.20},
+		"alpha_deg": []float64{0.0, 4.0},
+	})
+
+	call("aero_build_database", map[string]any{
+		"envelope": map[string]any{"mach": []float64{0.2}, "alpha_deg": []float64{0, 4}},
+		"fidelity": "l2_vlm",
+	})
+
+	_, cfdOut := call("aero_cfd_submit", map[string]any{
+		"backend":          "su2",
+		"turbulence_model": "sa",
+		"mach":             0.25,
+		"alpha_deg":        4.0,
+		"altitude_m":       1500.0,
+		"max_iterations":   200.0,
+	})
+	cfgPath := cfdOut["config_path"].(string)
+	meshPath := cfdOut["mesh_path"].(string)
+	if st, err := os.Stat(cfgPath); err != nil || st.Size() < 100 {
+		t.Fatalf("aero_cfd_submit did not generate SU2 config at %s: %v", cfgPath, err)
+	}
+	if st, err := os.Stat(meshPath); err != nil || st.Size() < 84 {
+		t.Fatalf("aero_cfd_submit did not export watertight STL at %s: %v", meshPath, err)
+	}
+	// Also verify OpenFOAM case export works
+	_, ofOut := call("aero_cfd_submit", map[string]any{
+		"backend":          "openfoam",
+		"turbulence_model": "sst",
+		"mach":             0.25,
+		"alpha_deg":        2.0,
+		"altitude_m":       1500.0,
+	})
+	if _, err := os.Stat(ofOut["config_path"].(string)); err != nil {
+		t.Fatalf("aero_cfd_submit openfoam controlDict missing: %v", err)
+	}
+
+	// =========================================================================
+	// 4. Propulsion, Mass & Structures Tools (6)
+	// =========================================================================
+	call("engine_configure_cycle", map[string]any{
+		"id":            "eng_main",
+		"cycle_type":    "turbofan_high_bpr",
+		"station_cad_m": []float64{1.0, 0.0, 0.0},
+	})
+	call("engine_generate_deck", map[string]any{
+		"engine_id":       "eng_main",
+		"mach_grid":       []float64{0.0, 0.4},
+		"altitude_m_grid": []float64{0.0, 5000.0},
+	})
+	call("mass_compute_cg_inertia", map[string]any{
+		"fuel_fraction":       1.0,
+		"compute_cg_envelope": true,
+	})
+	call("structures_vn_envelope", map[string]any{
+		"standard":   "far23",
+		"altitude_m": 0.0,
+	})
+	call("structures_wingbox_check", map[string]any{
+		"wing_id":        "main",
+		"load_factor_nz": 3.8,
+		"mach":           0.20,
+		"altitude_m":     1500.0,
+	})
+	call("structures_flutter_screen", map[string]any{
+		"wing_id":        "main",
+		"altitude_m":     0.0,
+		"v_dive_eas_m_s": 85.0,
+	})
+
+	// =========================================================================
+	// 5. 6-DOF Flight Dynamics, FCS, Mission & Combat E-M Tools (8)
+	// =========================================================================
+	call("flight_trim", map[string]any{
+		"mode":       "level",
+		"altitude_m": 1500.0,
+		"eas_m_s":    55.0,
+	})
+	call("flight_linearize_eigenmodes", map[string]any{
+		"trim_run_id": "latest",
+	})
+	call("flight_flying_qualities_audit", map[string]any{
+		"eigenmodes_run_id": "latest",
+		"aircraft_class":    "I",
+		"flight_phase":      "B",
+	})
+	call("fcs_configure_laws", map[string]any{
+		"architecture": "sas_pid",
+		"rationale":    "audit SAS pitch damper",
+	})
+	call("fcs_stability_margins", map[string]any{
+		"trim_run_id":        "latest",
+		"loop_break_channel": "pitch_elevator",
+	})
+	call("flight_simulate_maneuver", map[string]any{
+		"maneuver":   "doublet",
+		"axis":       "pitch",
+		"duration_s": 2.0,
+		"dt_s":       0.02,
+	})
+	call("mission_analyze_profile", map[string]any{
+		"segments": []map[string]any{{"type": "cruise", "range_m": 400000.0}},
+	})
+	call("combat_em_diagram", map[string]any{
+		"altitude_m_list": []float64{4500.0},
+		"mach_min":        0.3,
+		"mach_max":        1.4,
+		"mach_steps":      8.0,
+	})
+
+	// =========================================================================
+	// 6. Visual Inspection Tools (2)
+	// =========================================================================
+	renCtr, _ := call("render_viewport", map[string]any{
+		"view":                 "iso_front_right",
+		"width_px":             256.0,
+		"height_px":            160.0,
+		"return_inline_base64": true,
+	})
+	if len(renCtr.Content) < 2 || renCtr.Content[1].Type != "image" {
+		t.Fatalf("render_viewport missing image content block")
+	}
+	pngBytes, err := base64.StdEncoding.DecodeString(renCtr.Content[1].Data)
+	if err != nil {
+		t.Fatalf("render_viewport base64 decode: %v", err)
+	}
+	img, err := png.Decode(bytes.NewReader(pngBytes))
+	if err != nil || img.Bounds().Dx() != 256 || img.Bounds().Dy() != 160 {
+		t.Fatalf("render_viewport PNG decode failed: err=%v bounds=%v", err, img.Bounds())
+	}
+
+	plotSVG, _ := call("plot_export", map[string]any{
+		"plot_type": "drag_polar",
+		"run_ids":   []string{"run_001"},
+		"format":    "svg",
+	})
+	if len(plotSVG.Content) < 2 || !strings.Contains(plotSVG.Content[1].Text, "<svg") {
+		t.Fatalf("plot_export svg missing <svg element")
+	}
+	plotPNG, _ := call("plot_export", map[string]any{
+		"plot_type": "drag_polar",
+		"run_ids":   []string{"run_001"},
+		"format":    "png",
+	})
+	if len(plotPNG.Content) < 2 || plotPNG.Content[1].Type != "image" {
+		t.Fatalf("plot_export png missing image block")
+	}
+	pPngBytes, err := base64.StdEncoding.DecodeString(plotPNG.Content[1].Data)
+	if err != nil {
+		t.Fatalf("plot_export png base64 decode: %v", err)
+	}
+	if _, err := png.Decode(bytes.NewReader(pPngBytes)); err != nil {
+		t.Fatalf("plot_export png.Decode failed: %v", err)
+	}
+
+	// =========================================================================
+	// 7. MDAO & Design Exploration Tools (4)
+	// =========================================================================
+	_, optOut := call("optimize_run", map[string]any{
+		"algorithm":       "nsga2",
+		"variables":       []map[string]any{{"path": "wings[main].aspect_ratio", "min": 6.0, "max": 11.0}},
+		"objectives":      []map[string]any{{"metric": "aero.ld_cruise", "direction": "maximize"}},
+		"max_evaluations": 16.0,
+		"execution":       map[string]any{"seed": 42.0},
+	})
+	provMap := optOut["provenance"].(map[string]any)
+	mdaoRunID := provMap["run_id"].(string)
+
+	call("doe_sample", map[string]any{
+		"method":       "lhs_maximin",
+		"sample_count": 8.0,
+		"variables":    []map[string]any{{"path": "wings[main].aspect_ratio", "min": 6.0, "max": 11.0}},
+		"metrics":      []string{"aero.ld_cruise"},
+	})
+	call("sensitivity_analyze", map[string]any{
+		"method":    "local_fd",
+		"variables": []map[string]any{{"path": "wings[main].aspect_ratio", "min": 6.0, "max": 11.0}},
+		"metrics":   []string{"aero.ld_cruise"},
+	})
+	call("pareto_frontier_query", map[string]any{
+		"mdao_run_id": mdaoRunID,
+	})
+
+	// =========================================================================
+	// 8. Async Job Utilities (2)
+	// =========================================================================
+	_, asyncJob := call("aero_sweep", map[string]any{
+		"fidelity":  "l2_vlm",
+		"mach":      []float64{0.20},
+		"alpha_deg": []float64{0.0, 2.0, 4.0},
+		"execution": map[string]any{"mode": "async"},
+	})
+	jobID := asyncJob["job_id"].(string)
+	call("job_status", map[string]any{"job_id": jobID, "include_result": true})
+	call("job_cancel", map[string]any{"job_id": jobID})
+
+	// =========================================================================
+	// 9. Production Blueprints, TDP & Maximum-Depth Data Export (8)
+	// =========================================================================
+	call("blueprint_validate_dfm", map[string]any{"strict_release_gate": true})
+
+	tdpPath := filepath.Join(tmp, "c172_coupled_TDP.zip")
+	_, tdpOut := call("blueprint_export_tdp", map[string]any{
+		"output_path":      tdpPath,
+		"require_dfm_pass": true,
+	})
+	if tdpOut["fastener_joints"].(float64) < 1 {
+		t.Fatalf("expected coupled bridge TDP fastener_joints > 0, got %+v", tdpOut)
+	}
+	verifyTDPZipContents(t, tdpPath)
+
+	call("blueprint_export_sheet", map[string]any{
+		"sheet_set":   "ga",
+		"format":      "pdf_a1b",
+		"output_path": filepath.Join(tmp, "ga_sheet.pdf"),
+	})
+	call("blueprint_export_cnc_dxf", map[string]any{
+		"output_dir": filepath.Join(tmp, "cnc_dxf"),
+	})
+	call("blueprint_export_step_pmi", map[string]any{
+		"output_path": filepath.Join(tmp, "c172.step"),
+		"include_pmi": true,
+	})
+	call("blueprint_export_bom", map[string]any{
+		"format":      "csv",
+		"output_path": filepath.Join(tmp, "bom.csv"),
+	})
+	call("blueprint_export_cmm", map[string]any{
+		"format":      "qif",
+		"output_path": filepath.Join(tmp, "cmm.qif"),
+	})
+	call("data_export_dataset", map[string]any{
+		"run_id":      "run_001",
+		"format":      "matlab_mat",
+		"output_path": filepath.Join(tmp, "dataset.mat"),
+	})
+
+	// =========================================================================
+	// 10. Military Radar, LO Stealth RCS, IR & BVR Engagement Tools (6)
+	// =========================================================================
+	call("project_create", map[string]any{
+		"path":     filepath.Join(tmp, "5thgen.aerosym"),
+		"name":     "5th-Gen Audit Fighter",
+		"template": "5thgen_stealth",
+	})
+	_, rcsOut := call("stealth_rcs_sweep", map[string]any{
+		"band":           "X",
+		"sweep_step_deg": 30.0,
+		"apply_ram":      true,
+	})
+	if rcsOut["panel_count"].(float64) < 10 {
+		t.Fatalf("stealth_rcs_sweep unexpected panel_count: %+v", rcsOut)
+	}
+	call("stealth_planform_audit", map[string]any{"freq_hz": 10e9})
+	call("stealth_ir_signature", map[string]any{"mach": 0.90, "altitude_m": 10000.0, "pla": 1.0})
+	call("radar_aesa_configure", map[string]any{"generation": "5th_gen_aesa"})
+	call("radar_detection_envelope", map[string]any{"target_rcs_dbsm": 0.0, "altitude_m": 10000.0})
+	_, bvrOut := call("radar_bvr_engagement", map[string]any{
+		"band":       "X",
+		"altitude_m": 10000.0,
+		"mach":       0.90,
+		"apply_ram":  true,
+	})
+	if engs, ok := bvrOut["engagements"].([]any); !ok || len(engs) == 0 {
+		t.Fatalf("radar_bvr_engagement missing engagements: %+v", bvrOut)
+	}
+
+	// =========================================================================
+	// Final Completeness Gate: Assert ALL 58 registered tools were exercised!
+	// =========================================================================
+	var missing []string
+	for _, td := range descriptors {
+		if !called[td.Name] {
+			missing = append(missing, td.Name)
+		}
+	}
+	if len(missing) > 0 {
+		t.Fatalf("coverage gap: %d/58 registered tools were NOT tested: %v", len(missing), missing)
+	}
+	if len(called) != 58 {
+		t.Fatalf("expected exactly 58 unique tools called, got %d", len(called))
+	}
+}
+
+func verifyTDPZipContents(t *testing.T, zipPath string) {
+	t.Helper()
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatalf("open TDP zip %s: %v", zipPath, err)
+	}
+	defer zr.Close()
+
+	var hasPDF, hasDXF, hasSTEP, hasBOM, hasCMM bool
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatalf("open zip entry %s: %v", f.Name, err)
+		}
+		data, _ := io.ReadAll(rc)
+		_ = rc.Close()
+
+		lower := strings.ToLower(f.Name)
+		s := string(data)
+		switch {
+		case strings.HasSuffix(lower, ".pdf"):
+			if strings.Contains(s, "%PDF-1.4") && strings.Contains(s, "pdfaid:part") {
+				hasPDF = true
+			}
+		case strings.HasSuffix(lower, ".dxf"):
+			if strings.Contains(s, "SECTION") && strings.Contains(s, "ENTITIES") {
+				hasDXF = true
+			}
+		case strings.HasSuffix(lower, ".stp") || strings.HasSuffix(lower, ".step"):
+			if strings.Contains(s, "ISO-10303-21;") && strings.Contains(s, "AP242") {
+				hasSTEP = true
+			}
+		case strings.Contains(lower, "bom"):
+			if len(data) > 20 {
+				hasBOM = true
+			}
+		case strings.Contains(lower, "cmm") || strings.HasSuffix(lower, ".qif") || strings.HasSuffix(lower, ".dmis"):
+			if len(data) > 20 {
+				hasCMM = true
+			}
+		}
+	}
+	if !hasPDF || !hasDXF || !hasSTEP || !hasBOM || !hasCMM {
+		t.Fatalf("TDP zip missing required artifacts: pdf=%v dxf=%v step=%v bom=%v cmm=%v", hasPDF, hasDXF, hasSTEP, hasBOM, hasCMM)
+	}
+}
