@@ -162,6 +162,10 @@ func New() (*Renderer, error) {
 		return nil, fmt.Errorf("gpuvk: PTTri struct size mismatch (%d vs %d)",
 			unsafe.Sizeof(PTTri{}), unsafe.Sizeof(C.VkPTTri{}))
 	}
+	if unsafe.Sizeof(gpuDecalUBO{}) != unsafe.Sizeof(C.VkDecalUBO{}) {
+		return nil, fmt.Errorf("gpuvk: decal UBO struct size mismatch (%d vs %d)",
+			unsafe.Sizeof(gpuDecalUBO{}), unsafe.Sizeof(C.VkDecalUBO{}))
+	}
 
 	var pinner runtime.Pinner
 	defer pinner.Unpin()
@@ -498,6 +502,20 @@ func (r *Renderer) uploadSceneLocked(g *builtSceneGeometry) error {
 
 	if rc := C.vk_engine_upload_scene(r.eng, opPtr, opN, wiPtr, wiN, trPtr, trN, grPtr, grN, ovPtr, ovN); rc != 0 {
 		return fmt.Errorf("gpuvk: vk_engine_upload_scene failed (%d)", int(rc))
+	}
+
+	ubo := g.decalUBO
+	pinner.Pin(&ubo)
+	var atlasPtr *C.uint8_t
+	var atlasW, atlasH C.int
+	if len(g.decalAtlasRGBA) > 0 && g.decalAtlasW > 0 && g.decalAtlasH > 0 {
+		pinner.Pin(&g.decalAtlasRGBA[0])
+		atlasPtr = (*C.uint8_t)(unsafe.Pointer(&g.decalAtlasRGBA[0]))
+		atlasW = C.int(g.decalAtlasW)
+		atlasH = C.int(g.decalAtlasH)
+	}
+	if rc := C.vk_engine_upload_decals(r.eng, (*C.VkDecalUBO)(unsafe.Pointer(&ubo)), atlasPtr, atlasW, atlasH); rc != 0 {
+		return fmt.Errorf("gpuvk: vk_engine_upload_decals failed (%d)", int(rc))
 	}
 	return nil
 }

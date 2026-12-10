@@ -72,6 +72,23 @@ typedef struct VkShaderBlobs {
     const uint32_t *ptComp;   size_t ptCompSize;
 } VkShaderBlobs;
 
+#define VK_MAX_DECALS 4
+
+typedef struct VkDecalProj {
+    float   anchorAndOp[4]; // xyz = anchorCAD, w = opacity (0..1)
+    float   sizeAndRot[4];  // x = widthM, y = heightM, z = cos(rotRad), w = sin(rotRad)
+    float   uvRect[4];      // x = u0, y = v0, z = uScale, w = vScale in atlas
+    int32_t flags[4];       // x = surfaceType (1=fuseSide,2=tailFin,3=wingUpper,4=wingLower), y = mirrorLR, z = active, w = pad
+} VkDecalProj;
+
+typedef struct VkDecalUBO {
+    int32_t     count;
+    int32_t     pad[3];
+    float       bboxMin[4];
+    float       bboxMax[4];
+    VkDecalProj decals[VK_MAX_DECALS];
+} VkDecalUBO;
+
 typedef struct VkFrameParams {
     int   width;
     int   height;
@@ -113,6 +130,15 @@ int vk_engine_upload_gizmo(
     VkEngine *eng,
     const VkMeshVertex *gizmoVerts, size_t gizmoCount,
     const VkMeshVertex *gizmoPickVerts, size_t gizmoPickCount
+);
+
+// Upload GPU-textured livery decal projection UBO and RGBA8 atlas texture
+int vk_engine_upload_decals(
+    VkEngine *eng,
+    const VkDecalUBO *ubo,
+    const uint8_t *atlasRGBA,
+    int atlasWidth,
+    int atlasHeight
 );
 
 // Render main 4x MSAA frame and copy RGBA8 directly into dstRGBA (size >= w*h*4)

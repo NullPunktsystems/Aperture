@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/cinderflaer/aperture/pkg/hardware"
@@ -234,9 +235,30 @@ func (c *Controller) CancelBackgroundRefresh() {
 	c.bgMu.Unlock()
 }
 
-// ActiveAircraftShortName returns a crisp human-friendly name for the top-bar dropdown pill.
+func conciseAircraftDisplayName(name string) string {
+	s := strings.TrimSpace(name)
+	for _, sep := range []string{" — ", " – ", " - "} {
+		if idx := strings.Index(s, sep); idx > 0 {
+			s = strings.TrimSpace(s[:idx])
+			break
+		}
+	}
+	if runes := []rune(s); len(runes) > 32 {
+		s = strings.TrimSpace(string(runes[:31])) + "…"
+	}
+	return s
+}
+
+// ActiveAircraftShortName returns a crisp human-friendly name for the top-bar dropdown pill,
+// Inspector header, and bottom status bar.
 func (c *Controller) ActiveAircraftShortName() string {
-	switch c.ActiveRefID {
+	c.mu.RLock()
+	refID := c.ActiveRefID
+	projName := strings.TrimSpace(c.ProjectName)
+	st := c.Store
+	c.mu.RUnlock()
+
+	switch refID {
 	case "blank":
 		return "Custom Blank"
 	case "ref1_c172":
@@ -250,8 +272,13 @@ func (c *Controller) ActiveAircraftShortName() string {
 	case "5thgen":
 		return "5th-Gen Stealth"
 	default:
-		if snap := c.Store.Snapshot(); snap != nil && snap.Meta.Name != "" {
-			return snap.Meta.Name
+		if st != nil {
+			if snap := st.Snapshot(); snap != nil && strings.TrimSpace(snap.Meta.Name) != "" {
+				return conciseAircraftDisplayName(snap.Meta.Name)
+			}
+		}
+		if projName != "" {
+			return conciseAircraftDisplayName(projName)
 		}
 		return "Aircraft"
 	}

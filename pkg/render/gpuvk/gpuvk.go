@@ -41,6 +41,28 @@ type lineVertex struct {
 	fadeRadius float32
 }
 
+const (
+	maxGPUDecals  = 4
+	decalTileSize = 512
+)
+
+// gpuDecalProj matches VkDecalProj in vk_engine.h byte-for-byte (64 bytes).
+type gpuDecalProj struct {
+	anchorAndOp [4]float32
+	sizeAndRot  [4]float32
+	uvRect      [4]float32
+	flags       [4]int32
+}
+
+// gpuDecalUBO matches VkDecalUBO in vk_engine.h byte-for-byte (304 bytes).
+type gpuDecalUBO struct {
+	count   int32
+	pad     [3]int32
+	bboxMin [4]float32
+	bboxMax [4]float32
+	decals  [maxGPUDecals]gpuDecalProj
+}
+
 type meshCacheKey struct {
 	sceneVersion   uint64
 	shading        swrast.ShadingMode
@@ -80,6 +102,10 @@ type builtSceneGeometry struct {
 	overlayLines     []lineVertex
 	gridCenter       [3]float32
 	wireColor        [4]float32
+	decalUBO         gpuDecalUBO
+	decalAtlasRGBA   []byte
+	decalAtlasW      int
+	decalAtlasH      int
 }
 
 func colormapID(name string) int32 {
@@ -157,8 +183,14 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 		emptyPrimary := s.Primary == nil || s.Primary.TriangleCount() == 0
 		if !emptyPrimary {
 			primaryBBox = s.Primary.BBox
+		}
+		cpuLiv := liv
+		if liv != nil && len(liv.Decals) > 0 {
+			out.decalUBO, out.decalAtlasRGBA, out.decalAtlasW, out.decalAtlasH, cpuLiv = buildGPUDecals(liv, primaryBBox)
+		}
+		if !emptyPrimary {
 			start := len(out.opaqueVerts)
-			out.opaqueVerts, out.translucentVerts = appendPrimaryVerts(out.opaqueVerts, out.translucentVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, liv, s.CompNames, opts, false, s, focusOn)
+			out.opaqueVerts, out.translucentVerts = appendPrimaryVerts(out.opaqueVerts, out.translucentVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, cpuLiv, s.CompNames, opts, false, s, focusOn)
 			if opts.Shading == swrast.ShadingWireframeHLR {
 				out.wireVerts = append(out.wireVerts, out.opaqueVerts[start:]...)
 			}
@@ -198,7 +230,7 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s.SelectedComp, nil, primaryBBox, opts, false, 0)
 			} else {
 				start := len(out.opaqueVerts)
-				out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, mp, s.SelectedComp, liv, primaryBBox, opts, false, 0)
+				out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, mp, s.SelectedComp, cpuLiv, primaryBBox, opts, false, 0)
 				if opts.Shading == swrast.ShadingWireframeHLR {
 					out.wireVerts = append(out.wireVerts, out.opaqueVerts[start:]...)
 				}
@@ -259,6 +291,198 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 	}
 
 	return out
+}
+
+func decalSurfaceCode(surface string) int32 {
+	switch strings.ToLower(strings.TrimSpace(surface)) {
+	case livery.SurfaceFuselageSide:
+		return 1
+	case livery.SurfaceTailFin:
+		return 2
+	case livery.SurfaceWingUpper:
+		return 3
+	case livery.SurfaceWingLower:
+		return 4
+	default:
+		return 0
+	}
+}
+
+func decalRoleClass(compName string) float32 {
+	if strings.TrimSpace(compName) == "" {
+		return 0.0
+	}
+	switch livery.NormalizeComponentRole(compName) {
+	case "fuselage", "radome", "aft_deck", "canopy":
+		return 1.0
+	case "main_wing", "lerx", "hstab":
+		return 2.0
+	case "vstab", "vtail":
+		return 3.0
+	default:
+		r := strings.ToLower(compName)
+		if strings.Contains(r, "rudder") {
+			return 3.0
+		}
+		if strings.Contains(r, "flap") || strings.Contains(r, "aileron") || strings.Contains(r, "elev") || strings.Contains(r, "slat") || strings.Contains(r, "spoiler") {
+			return 2.0
+		}
+		return 0.0
+	}
+}
+
+// buildGPUDecals packs up to maxGPUDecals (4) active livery decals into a 512px-per-tile
+// RGBA8 texture atlas (prioritizing custom PNG emblems) and returns the projection UBO plus
+// a filtered LiverySpec containing only any overflow decals not handled on the GPU.
+func buildGPUDecals(liv *livery.LiverySpec, bbox math3d.BBox3) (gpuDecalUBO, []byte, int, int, *livery.LiverySpec) {
+	var ubo gpuDecalUBO
+	if !bbox.IsEmpty() {
+		ubo.bboxMin = [4]float32{float32(bbox.Min.X), float32(bbox.Min.Y), float32(bbox.Min.Z), 0}
+		ubo.bboxMax = [4]float32{float32(bbox.Max.X), float32(bbox.Max.Y), float32(bbox.Max.Z), 0}
+	}
+	if liv == nil || len(liv.Decals) == 0 {
+		return ubo, nil, 0, 0, liv
+	}
+
+	// Prioritize custom PNG emblems first so high-resolution logos always get GPU slots.
+	order := make([]int, 0, len(liv.Decals))
+	for i, d := range liv.Decals {
+		if strings.EqualFold(strings.TrimSpace(d.Kind), livery.DecalCustomPNGLogo) {
+			order = append(order, i)
+		}
+	}
+	for i, d := range liv.Decals {
+		if !strings.EqualFold(strings.TrimSpace(d.Kind), livery.DecalCustomPNGLogo) {
+			order = append(order, i)
+		}
+	}
+
+	type rasterizedSlot struct {
+		idx     int
+		spec    livery.DecalSpec
+		surf    int32
+		img     *image.RGBA
+	}
+	slots := make([]rasterizedSlot, 0, maxGPUDecals)
+	handled := make(map[int]bool, maxGPUDecals)
+	for _, idx := range order {
+		if len(slots) >= maxGPUDecals {
+			break
+		}
+		d := liv.Decals[idx]
+		surf := decalSurfaceCode(d.Surface)
+		if surf == 0 || d.SizeM[0] <= 1e-4 || d.SizeM[1] <= 1e-4 {
+			continue
+		}
+		bmp, err := livery.RasterizeDecal(d, decalTileSize)
+		if err != nil || bmp == nil {
+			continue
+		}
+		slots = append(slots, rasterizedSlot{idx: idx, spec: d, surf: surf, img: bmp})
+		handled[idx] = true
+	}
+	if len(slots) == 0 {
+		return ubo, nil, 0, 0, liv
+	}
+
+	cols := 1
+	rows := 1
+	if len(slots) >= 2 {
+		cols = 2
+	}
+	if len(slots) >= 3 {
+		rows = 2
+	}
+	atlasW := cols * decalTileSize
+	atlasH := rows * decalTileSize
+	atlas := make([]byte, atlasW*atlasH*4)
+
+	for sIdx, sl := range slots {
+		col := sIdx % cols
+		row := sIdx / cols
+		dstX0 := col * decalTileSize
+		dstY0 := row * decalTileSize
+		for y := 0; y < decalTileSize; y++ {
+			srcOff := y * sl.img.Stride
+			dstOff := ((dstY0+y)*atlasW + dstX0) * 4
+			copy(atlas[dstOff:dstOff+decalTileSize*4], sl.img.Pix[srcOff:srcOff+decalTileSize*4])
+		}
+
+		op := sl.spec.Opacity
+		if op <= 0 {
+			op = 1.0
+		}
+		rad := sl.spec.RotationDeg * math.Pi / 180.0
+		halfU := 0.5 / float32(atlasW)
+		halfV := 0.5 / float32(atlasH)
+		u0 := float32(dstX0)/float32(atlasW) + halfU
+		v0 := float32(dstY0)/float32(atlasH) + halfV
+		uScale := float32(decalTileSize)/float32(atlasW) - 2*halfU
+		vScale := float32(decalTileSize)/float32(atlasH) - 2*halfV
+
+		var mirrorFlag int32
+		if sl.spec.MirrorLR {
+			mirrorFlag = 1
+		}
+		ubo.decals[sIdx] = gpuDecalProj{
+			anchorAndOp: [4]float32{
+				float32(sl.spec.AnchorCAD.X),
+				float32(sl.spec.AnchorCAD.Y),
+				float32(sl.spec.AnchorCAD.Z),
+				op,
+			},
+			sizeAndRot: [4]float32{
+				float32(sl.spec.SizeM[0]),
+				float32(sl.spec.SizeM[1]),
+				float32(math.Cos(rad)),
+				float32(math.Sin(rad)),
+			},
+			uvRect: [4]float32{u0, v0, uScale, vScale},
+			flags:  [4]int32{sl.surf, mirrorFlag, 1, 0},
+		}
+	}
+	ubo.count = int32(len(slots))
+
+	// Build a shallow copy of liv without GPU-handled decals so CPU per-vertex coloring
+	// does not smear coarse wing/tail triangles underneath the crisp GPU texture pass.
+	cpuLiv := *liv
+	if len(handled) == len(liv.Decals) {
+		cpuLiv.Decals = nil
+	} else {
+		rem := make([]livery.DecalSpec, 0, len(liv.Decals)-len(handled))
+		for i, d := range liv.Decals {
+			if !handled[i] {
+				rem = append(rem, d)
+			}
+		}
+		cpuLiv.Decals = rem
+	}
+	return ubo, atlas, atlasW, atlasH, &cpuLiv
+}
+
+func isCockpitInteriorVertex(compName string, posCAD, normalCAD math3d.Vec3, bbox math3d.BBox3, hasFuseZ bool, fuseMidZ float64) bool {
+	if livery.NormalizeComponentRole(compName) != "fuselage" {
+		return false
+	}
+	// Inward-facing side walls of an OpenLoop cockpit tub (exterior fuselage walls always have Y*Ny >= 0).
+	if posCAD.Y*normalCAD.Y < -0.04 {
+		return true
+	}
+	// Recessed cockpit tub floor: upward-facing surface strictly below the fuselage vertical midpoint.
+	if hasFuseZ && normalCAD.Z > 0.70 && posCAD.Z < fuseMidZ {
+		return true
+	}
+	// Recessed forward/aft cockpit bulkheads (interior vertical walls, excluding nose/tail end caps).
+	if !bbox.IsEmpty() && math.Abs(normalCAD.X) > 0.75 {
+		acLen := bbox.Max.X - bbox.Min.X
+		if acLen > 1e-3 {
+			xFrac := (posCAD.X - bbox.Min.X) / acLen
+			if xFrac > 0.08 && xFrac < 0.58 && (!hasFuseZ || posCAD.Z < fuseMidZ+0.35) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func sampleCrispSurfaceMaterial(
@@ -389,6 +613,30 @@ func appendPrimaryVerts(
 		smoothN = computeAutoSplitSmoothNormals(m, defaultCreaseAngleDeg)
 	}
 
+	// Compute fuselage vertical midpoint once so recessed cockpit tub floors are identified
+	// cleanly even on aircraft with tall vertical tails.
+	hasFuseZ := false
+	fuseMinZ, fuseMaxZ := math.MaxFloat64, -math.MaxFloat64
+	if !isGhost && opts.Shading == swrast.ShadingMatte && compNames != nil {
+		for t := 0; t < nTris && t < len(m.ComponentID); t++ {
+			if livery.NormalizeComponentRole(compNames[m.ComponentID[t]]) != "fuselage" {
+				continue
+			}
+			for k := 0; k < 3; k++ {
+				vi := m.Indices[t*3+k]
+				z := float64(m.Positions[vi*3+2])
+				if z < fuseMinZ {
+					fuseMinZ = z
+				}
+				if z > fuseMaxZ {
+					fuseMaxZ = z
+				}
+				hasFuseZ = true
+			}
+		}
+	}
+	fuseMidZ := 0.5 * (fuseMinZ + fuseMaxZ)
+
 	for t := 0; t < nTris; t++ {
 		vi0 := m.Indices[t*3]
 		vi1 := m.Indices[t*3+1]
@@ -494,18 +742,30 @@ func appendPrimaryVerts(
 		}
 
 		toTranslucent := isGhost || opts.Shading == swrast.ShadingXRay || dimNonFocused
+		roleClass := decalRoleClass(compName)
 		for _, v := range verts {
 			cr, cg, cb := rBase, gBase, bBase
 			vMet, vRough := met, rough
+			vSp := sp
 			if usePBR {
-				cr, cg, cb, vMet, vRough = sampleCrispSurfaceMaterial(
-					liv,
-					compName,
-					math3d.Vec3{X: float64(v.px), Y: float64(v.py), Z: float64(v.pz)},
-					math3d.Vec3{X: float64(v.nx), Y: float64(v.ny), Z: float64(v.nz)},
-					m.BBox,
-					coarseTri,
-				)
+				posV := math3d.Vec3{X: float64(v.px), Y: float64(v.py), Z: float64(v.pz)}
+				nrmV := math3d.Vec3{X: float64(v.nx), Y: float64(v.ny), Z: float64(v.nz)}
+				if isCockpitInteriorVertex(compName, posV, nrmV, m.BBox, hasFuseZ, fuseMidZ) {
+					// Matte anti-glare fighter cockpit tub charcoal instead of bright exterior aluminum.
+					cr, cg, cb = 34.0/255.0, 38.0/255.0, 44.0/255.0
+					vMet, vRough = 0.08, 0.80
+					vSp = 4.0
+				} else {
+					cr, cg, cb, vMet, vRough = sampleCrispSurfaceMaterial(
+						liv,
+						compName,
+						posV,
+						nrmV,
+						m.BBox,
+						coarseTri,
+					)
+					vSp = roleClass
+				}
 			}
 			if isSelected && !dimNonFocused {
 				// Keep interior material readable; only apply a whisper of warm highlight
@@ -524,7 +784,7 @@ func appendPrimaryVerts(
 				px: v.px, py: v.py, pz: v.pz,
 				nx: v.nx, ny: v.ny, nz: v.nz,
 				r: cr, g: cg, b: cb, a: alpha,
-				met: vMet, rough: vRough, sp: sp, scl: v.sc,
+				met: vMet, rough: vRough, sp: vSp, scl: v.sc,
 				rr: rimR, rg: rimG, rb: rimB, rStr: rimStr,
 				pickID: pid,
 			}
@@ -623,6 +883,7 @@ func appendMovingPartVerts(
 		rB, gB, bB := rStyle/255.0, gStyle/255.0, bStyle/255.0
 		rr, rg, rb, rs := rimR/255.0, rimG/255.0, rimB/255.0, rimStr
 		metVal, roughVal := float32(-1.0), float32(0.42)
+		vSpec := specBoost
 		if useLiveryMat {
 			cx := (p0x + p1x + p2x) * (1.0 / 3.0)
 			cy := (p0y + p1y + p2y) * (1.0 / 3.0)
@@ -641,6 +902,7 @@ func appendMovingPartVerts(
 			bB = sb * 0.94
 			metVal = mVal
 			roughVal = rVal
+			vSpec = decalRoleClass(mp.Role)
 			if !mp.Deflected {
 				rs = 0.0
 			}
@@ -656,9 +918,9 @@ func appendMovingPartVerts(
 		}
 
 		dst = append(dst,
-			gpuVertex{p0x, p0y, p0z, n0x, n0y, n0z, rB, gB, bB, alpha, metVal, roughVal, specBoost, 0, rr, rg, rb, rs, pid},
-			gpuVertex{p1x, p1y, p1z, n1x, n1y, n1z, rB, gB, bB, alpha, metVal, roughVal, specBoost, 0, rr, rg, rb, rs, pid},
-			gpuVertex{p2x, p2y, p2z, n2x, n2y, n2z, rB, gB, bB, alpha, metVal, roughVal, specBoost, 0, rr, rg, rb, rs, pid},
+			gpuVertex{p0x, p0y, p0z, n0x, n0y, n0z, rB, gB, bB, alpha, metVal, roughVal, vSpec, 0, rr, rg, rb, rs, pid},
+			gpuVertex{p1x, p1y, p1z, n1x, n1y, n1z, rB, gB, bB, alpha, metVal, roughVal, vSpec, 0, rr, rg, rb, rs, pid},
+			gpuVertex{p2x, p2y, p2z, n2x, n2y, n2z, rB, gB, bB, alpha, metVal, roughVal, vSpec, 0, rr, rg, rb, rs, pid},
 		)
 	}
 	return dst
