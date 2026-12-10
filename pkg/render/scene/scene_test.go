@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 )
@@ -679,5 +680,170 @@ func TestMainWingControlSurfaceFlagsAndFlapTrackFairings(t *testing.T) {
 	}
 	if ctrlTris == 0 || grooveTris == 0 {
 		t.Fatalf("expected main_wing control surface and hinge groove triangles, got ctrl=%d groove=%d", ctrlTris, grooveTris)
+	}
+}
+
+func TestExhaustTailpipeShroudHollow16PetalNozzle(t *testing.T) {
+	t.Parallel()
+
+	item := hardware.HardwareItem{
+		ID:        "nozzle_stbd",
+		CatalogID: "exhaust_tailpipe_shroud",
+		LengthM:   1.40,
+		WidthM:    0.90,
+		HeightM:   0.90,
+	}
+	center := math3d.Vec3{X: 15.0, Y: 0.55, Z: 0.0}
+	mb := BuildHardwareMesh(item, center, 1001)
+	assertFiniteMeshAndNormals(t, mb, "exhaust_tailpipe_shroud_16petal")
+
+	// 16 primary + 16 secondary C-D petals, titanium collar, sync ring, 16 actuators,
+	// corrugated liner, 2 V-gutter rings, 6 spraybars, and turbine cone => rich mesh.
+	if mb.TriangleCount() < 900 {
+		t.Fatalf("expected multi-petal 16-feather exhaust nozzle >= 900 tris, got %d", mb.TriangleCount())
+	}
+
+	xMin := center.X - 0.5*item.LengthM
+	xMax := center.X + 0.5*item.LengthM
+	if math.Abs(mb.BBox.Max.X-xMax) > 0.03 {
+		t.Fatalf("nozzle BBox.Max.X = %.4f, want ~%.4f", mb.BBox.Max.X, xMax)
+	}
+
+	var blockingExitTris, turbineConeTris int
+	for tri := 0; tri < mb.TriangleCount(); tri++ {
+		i0, i1, i2 := mb.Indices[tri*3], mb.Indices[tri*3+1], mb.Indices[tri*3+2]
+		p0 := math3d.Vec3{X: float64(mb.Positions[i0*3]), Y: float64(mb.Positions[i0*3+1]), Z: float64(mb.Positions[i0*3+2])}
+		p1 := math3d.Vec3{X: float64(mb.Positions[i1*3]), Y: float64(mb.Positions[i1*3+1]), Z: float64(mb.Positions[i1*3+2])}
+		p2 := math3d.Vec3{X: float64(mb.Positions[i2*3]), Y: float64(mb.Positions[i2*3+1]), Z: float64(mb.Positions[i2*3+2])}
+		c := p0.Add(p1).Add(p2).Scale(1.0 / 3.0)
+		rad := math.Hypot(c.Y-center.Y, c.Z-center.Z)
+
+		// Open hollow aft exit: ZERO blocking centerline disc triangles near xMax.
+		if c.X > xMax-0.12*item.LengthM && rad < 0.28*item.WidthM {
+			blockingExitTris++
+		}
+		// Recessed central turbine exhaust centerbody cone deep inside the bore.
+		if c.X >= xMin+0.04*item.LengthM && c.X <= xMin+0.60*item.LengthM && rad < 0.14*item.WidthM {
+			turbineConeTris++
+		}
+	}
+	if blockingExitTris != 0 {
+		t.Fatalf("expected completely hollow open aft exhaust exit (0 blocking centerline tris near xMax), got %d", blockingExitTris)
+	}
+	if turbineConeTris < 16 {
+		t.Fatalf("expected recessed central turbine exhaust cone tris >= 16, got %d", turbineConeTris)
+	}
+}
+
+func TestWingPhysical3DRecessedHingeCoveAndActuatorPods(t *testing.T) {
+	t.Parallel()
+
+	// 1. Main wing: verify physical 3D recessed hinge groove depth & upper/lower actuator pods.
+	wing := model.WingSpec{
+		ID:        "main_wing",
+		Role:      "main_wing",
+		Symmetric: false,
+		OriginCAD: math3d.Vec3{X: 8.0, Y: 0.0, Z: 0.0},
+		Sections: []model.WingSection{
+			{SpanY: 0.0, Chord: 4.0, SweepRad: 0.0, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0010"}},
+			{SpanY: 5.0, Chord: 4.0, SweepRad: 0.0, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0010"}},
+		},
+	}
+	mb := BuildAircraftPreviewMesh(&model.AircraftModel{
+		Geometry: model.GeometryTree{Wings: []model.WingSpec{wing}},
+	})
+	assertFiniteMeshAndNormals(t, mb, "main_wing_3d_recessed_hinge")
+
+	// Measure max Z on upper skin at mid-flap span (Y ≈ 1.75m, s = 0.35):
+	// flush lip at u = 0.708 (X = 10.832) vs recessed cove trough at u = 0.717 (X = 10.868).
+	var maxZLip, maxZTrough = math.Inf(-1), math.Inf(-1)
+	var upperPodZ, lowerPodZ = math.Inf(-1), math.Inf(1)
+	for i := 0; i+2 < len(mb.Positions); i += 3 {
+		x := float64(mb.Positions[i])
+		y := float64(mb.Positions[i+1])
+		z := float64(mb.Positions[i+2])
+		// Mid-flap span station s = 0.25 (Y = 1.25m, away from pods at s = 0.22, 0.36, 0.50)
+		if math.Abs(y-1.25) < 0.08 && z > 0 {
+			if math.Abs(x-(8.0+0.708*4.0)) < 0.008 && z > maxZLip {
+				maxZLip = z
+			}
+			if math.Abs(x-(8.0+0.717*4.0)) < 0.008 && z > maxZTrough {
+				maxZTrough = z
+			}
+		}
+		// Actuator pods at s = 0.22 (Y = 1.10) across u in [0.64, 0.80]
+		if math.Abs(y-1.10) < 0.05 && x >= 8.0+0.64*4.0 && x <= 8.0+0.80*4.0 {
+			if z > upperPodZ {
+				upperPodZ = z
+			}
+			if z < lowerPodZ {
+				lowerPodZ = z
+			}
+		}
+	}
+	recessDepth := maxZLip - maxZTrough
+	if !(recessDepth >= 0.008) {
+		t.Fatalf("expected physical 3D recessed hinge cove >= 8mm on main_wing, got %.4fm (lip=%.4f trough=%.4f)", recessDepth, maxZLip, maxZTrough)
+	}
+	if !(upperPodZ > maxZLip+0.008) {
+		t.Fatalf("expected upper hinge actuator blister protruding above wing skin (upperPodZ=%.4f vs lip=%.4f)", upperPodZ, maxZLip)
+	}
+	if !(lowerPodZ < -maxZLip-0.015) {
+		t.Fatalf("expected underwing flap-track canoe protruding below wing skin (lowerPodZ=%.4f vs -lip=%.4f)", lowerPodZ, -maxZLip)
+	}
+
+	// 2. V-tail (56 deg): verify physical 3D recessed ruddervator cove & actuator fairings on both fins.
+	const deg2Rad = math.Pi / 180.0
+	const dihRad = 56.0 * deg2Rad
+	vtail := model.WingSpec{
+		ID:        "vtail",
+		Role:      "vtail",
+		Symmetric: true,
+		OriginCAD: math3d.Vec3{X: 13.0, Y: 1.0, Z: 0.4},
+		Sections: []model.WingSection{
+			{SpanY: 0.0, Chord: 3.0, SweepRad: 0.0, Dihedral: dihRad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.06}},
+			{SpanY: 2.0, Chord: 3.0, SweepRad: 0.0, Dihedral: dihRad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.06}},
+		},
+	}
+	mbVT := BuildAircraftPreviewMesh(&model.AircraftModel{
+		Geometry: model.GeometryTree{Wings: []model.WingSpec{vtail}},
+	})
+	assertFiniteMeshAndNormals(t, mbVT, "vtail_3d_recessed_hinge_and_pods")
+
+	sinD, cosD := math.Sincos(dihRad)
+	tuStbd := math3d.Vec3{X: 0, Y: -sinD, Z: cosD}
+	var vtLipOff, vtTroughOff = math.Inf(-1), math.Inf(-1)
+	var vtOutPodMin = math.Inf(1)
+	for i := 0; i+2 < len(mbVT.Positions); i += 3 {
+		x := float64(mbVT.Positions[i])
+		y := float64(mbVT.Positions[i+1])
+		z := float64(mbVT.Positions[i+2])
+		if y <= 0 {
+			continue
+		}
+		rel := math3d.Vec3{X: 0, Y: y - 1.0, Z: z - 0.4}
+		sSpan := rel.Y*cosD + rel.Z*sinD
+		off := rel.Dot(tuStbd)
+		// Check cove recess at mid-span s = 0.50 (sSpan = 1.0m, away from pods at s = 0.34, 0.66)
+		if math.Abs(sSpan-1.0) < 0.08 && off > 0 {
+			if math.Abs(x-(13.0+0.708*3.0)) < 0.008 && off > vtLipOff {
+				vtLipOff = off
+			}
+			if math.Abs(x-(13.0+0.717*3.0)) < 0.008 && off > vtTroughOff {
+				vtTroughOff = off
+			}
+		}
+		// Check outboard ruddervator actuator fairing at s = 0.34 (sSpan = 0.68m)
+		if math.Abs(sSpan-0.68) < 0.05 && x >= 13.0+0.64*3.0 && x <= 13.0+0.80*3.0 {
+			if off < vtOutPodMin {
+				vtOutPodMin = off
+			}
+		}
+	}
+	if !(vtLipOff-vtTroughOff >= 0.006) {
+		t.Fatalf("expected physical 3D recessed ruddervator cove >= 6mm on vtail, got %.4fm (lip=%.4f trough=%.4f)", vtLipOff-vtTroughOff, vtLipOff, vtTroughOff)
+	}
+	if !(vtOutPodMin < -vtLipOff-0.008) {
+		t.Fatalf("expected outboard ruddervator actuator fairing protruding on vtail (vtOutPodMin=%.4f vs -lip=%.4f)", vtOutPodMin, -vtLipOff)
 	}
 }
