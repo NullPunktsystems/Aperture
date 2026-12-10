@@ -35,8 +35,40 @@ const (
 	MountExternal MountType = "external"
 )
 
+// NozzleStyle identifies the procedural 3D exhaust/propulsor architecture for an engine.
+type NozzleStyle string
+
+const (
+	NozzleTurkeyFeather   NozzleStyle = "turkey_feather"
+	NozzleStealth2D       NozzleStyle = "stealth_2d"
+	NozzleStealthSawtooth NozzleStyle = "stealth_sawtooth"
+	NozzleTVC3D           NozzleStyle = "tvc_3d"
+	NozzleHighBPRCowl     NozzleStyle = "high_bpr_cowl"
+	NozzleVTOL4Nozzle     NozzleStyle = "vtol_4nozzle"
+	NozzleTurboprop       NozzleStyle = "turboprop"
+	NozzlePistonProp      NozzleStyle = "piston_prop"
+)
+
+// ValidNozzleStyle reports whether style is one of the canonical engine nozzle architectures.
+func ValidNozzleStyle(style NozzleStyle) bool {
+	switch style {
+	case NozzleTurkeyFeather,
+		NozzleStealth2D,
+		NozzleStealthSawtooth,
+		NozzleTVC3D,
+		NozzleHighBPRCowl,
+		NozzleVTOL4Nozzle,
+		NozzleTurboprop,
+		NozzlePistonProp:
+		return true
+	default:
+		return false
+	}
+}
+
 // CatalogEntry defines an industrial aerospace hardware item with nominal SI
-// dimensions, mass/fuel, propulsion, electrical, thermal, aerodynamic, and RCS specs.
+// dimensions, mass/fuel, propulsion, thermodynamic, electrical, thermal,
+// aerodynamic, and RCS specs.
 type CatalogEntry struct {
 	ID             string    `json:"id"`
 	Name           string    `json:"name"`
@@ -54,6 +86,33 @@ type CatalogEntry struct {
 	CoolingCapKW   float64   `json:"cooling_cap_kw"`
 	DragAreaM2     float64   `json:"drag_area_m2"`
 	RCSBoostDBsm   float64   `json:"rcs_boost_dbsm"`
+
+	// Optional OEM propulsion thermodynamic & dimensional specifications.
+	DryThrustKN     float64     `json:"dry_thrust_kn,omitempty"`
+	ABThrustKN      float64     `json:"ab_thrust_kn,omitempty"`
+	OPR             float64     `json:"opr,omitempty"`
+	BPR             float64     `json:"bpr,omitempty"`
+	FPR             float64     `json:"fpr,omitempty"`
+	LPCStages       int         `json:"lpc_stages,omitempty"`
+	HPCStages       int         `json:"hpc_stages,omitempty"`
+	MassFlowKgS     float64     `json:"mass_flow_kg_s,omitempty"`
+	CombustorTempK  float64     `json:"combustor_temp_k,omitempty"`
+	ABTempK         float64     `json:"ab_temp_k,omitempty"`
+	ABFuelAirRatio  float64     `json:"ab_fuel_air_ratio,omitempty"`
+	HPTPR           float64     `json:"hpt_pr,omitempty"`
+	LPTPR           float64     `json:"lpt_pr,omitempty"`
+	IdleThrottle    float64     `json:"idle_throttle,omitempty"`
+	TSFCDry         float64     `json:"tsfc_dry,omitempty"`
+	TSFCAB          float64     `json:"tsfc_ab,omitempty"`
+	ShaftPowerKW    float64     `json:"shaft_power_kw,omitempty"`
+	HydraulicLoad   float64     `json:"hydraulic_load,omitempty"`
+	AlternatorLoad  float64     `json:"alternator_load,omitempty"`
+	TVCMaxDeg       float64     `json:"tvc_max_deg,omitempty"`
+	NozzleStyle     NozzleStyle `json:"nozzle_style,omitempty"`
+	PropBlades      int         `json:"prop_blades,omitempty"`
+	PropDiamM       float64     `json:"prop_diam_m,omitempty"`
+	Manufacturer    string      `json:"manufacturer,omitempty"`
+	TypicalAircraft string      `json:"typical_aircraft,omitempty"`
 }
 
 var (
