@@ -52,9 +52,12 @@ func (s *Server) handleHumanModeTool(ctx context.Context, ipcMethod string, args
 		})
 	}
 
-	out := make(map[string]any, len(result)+3)
+	out := make(map[string]any, len(result)+4)
 	for k, v := range result {
 		out[k] = v
+	}
+	if ipcMethod == "ide.human_usability_audit" {
+		mergeKernelAuditChecks(out, RunHumanAuditKernelChecks(ctx))
 	}
 	out["attached"] = true
 	out["human_mode"] = true

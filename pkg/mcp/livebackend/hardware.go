@@ -61,19 +61,142 @@ func (lb *LiveBackend) ReplaceHardwareJSON(raw json.RawMessage) error {
 }
 
 func (lb *LiveBackend) handleHardwareCatalog(_ context.Context, _ *model.AircraftModel, args map[string]any) (any, error) {
-	catStr, _ := args["category"].(string)
-	catStr = strings.TrimSpace(strings.ToLower(catStr))
-	var entries []hardware.CatalogEntry
-	if catStr != "" {
-		entries = hardware.ByCategory(hardware.Category(catStr))
-	} else {
-		entries = hardware.Catalog()
+	catStr := strings.TrimSpace(strings.ToLower(stringArg(args, "category")))
+	mfgFilter := strings.TrimSpace(strings.ToLower(stringArg(args, "manufacturer")))
+	ataFilter := strings.TrimSpace(strings.ToLower(stringArg(args, "ata_chapter")))
+	storeFilter := strings.TrimSpace(strings.ToLower(stringArg(args, "store_type")))
+	queryFilter := strings.TrimSpace(strings.ToLower(stringArg(args, "query")))
+
+	allEntries := hardware.Catalog()
+	catCounts := make(map[string]int, 7)
+	for _, e := range allEntries {
+		catCounts[string(e.Category)]++
 	}
+
+	var base []hardware.CatalogEntry
+	if catStr != "" {
+		base = hardware.ByCategory(hardware.Category(catStr))
+	} else {
+		base = allEntries
+	}
+
+	entries := make([]hardware.CatalogEntry, 0, len(base))
+	for _, e := range base {
+		if mfgFilter != "" && !strings.Contains(strings.ToLower(e.Manufacturer), mfgFilter) {
+			continue
+		}
+		if ataFilter != "" && !strings.Contains(strings.ToLower(e.ATAChapter), ataFilter) {
+			continue
+		}
+		if storeFilter != "" && !strings.Contains(strings.ToLower(e.StoreType), storeFilter) {
+			continue
+		}
+		if queryFilter != "" {
+			haystack := strings.ToLower(strings.Join([]string{
+				e.ID,
+				e.Name,
+				e.Manufacturer,
+				e.TypicalAircraft,
+				e.StoreType,
+				e.ATAChapter,
+				string(e.NozzleStyle),
+			}, " "))
+			if !strings.Contains(haystack, queryFilter) {
+				continue
+			}
+		}
+		entries = append(entries, e)
+	}
+
 	return map[string]any{
-		"category": catStr,
-		"count":    len(entries),
-		"entries":  entries,
+		"category":            catStr,
+		"count":               len(entries),
+		"total_catalog_count": len(allEntries),
+		"category_counts":     catCounts,
+		"entries":             entries,
 	}, nil
+}
+
+func stringArg(args map[string]any, key string) string {
+	v, _ := args[key].(string)
+	return v
+}
+
+func buildAddedCatalogSpec(catID string) map[string]any {
+	entry, ok := hardware.Lookup(catID)
+	if !ok {
+		return nil
+	}
+	spec := map[string]any{
+		"catalog_id":   entry.ID,
+		"name":         entry.Name,
+		"manufacturer": entry.Manufacturer,
+		"category":     string(entry.Category),
+		"mount":        string(entry.Mount),
+		"dimensions_m": []float64{entry.LengthM, entry.WidthM, entry.HeightM},
+		"dry_mass_kg":  entry.DryMassKg,
+	}
+	if entry.ATAChapter != "" {
+		spec["ata_chapter"] = entry.ATAChapter
+	}
+	if entry.StoreType != "" {
+		spec["store_type"] = entry.StoreType
+	}
+	if entry.Category == hardware.CategoryEngine {
+		dryKN := entry.DryThrustKN
+		if dryKN <= 0 {
+			dryKN = entry.ThrustSLkN
+		}
+		spec["dry_thrust_kn"] = dryKN
+		if entry.ABThrustKN > 0 {
+			spec["ab_thrust_kn"] = entry.ABThrustKN
+		}
+		if entry.NozzleStyle != "" {
+			spec["nozzle_style"] = string(entry.NozzleStyle)
+		}
+		if est := turbineCycleSummaryForCatalogEntry(entry); est != nil {
+			spec["turbine_cycle_estimate"] = est
+		}
+	}
+	return spec
+}
+
+func turbineCycleSummaryForCatalogEntry(e hardware.CatalogEntry) map[string]any {
+	isGasTurbine := e.Category == hardware.CategoryEngine &&
+		e.NozzleStyle != hardware.NozzlePistonProp &&
+		(e.CombustorTempK > 0 || e.OPR > 0 || e.MassFlowKgS > 0 || e.DryThrustKN > 0)
+	if !isGasTurbine {
+		return nil
+	}
+	diam := 0.5 * (e.WidthM + e.HeightM)
+	if diam <= 0 {
+		diam = e.WidthM
+	}
+	est := hardware.EstimateCycleFromTurbineParams(hardware.TurbineCycleParams{
+		DiameterM:      diam,
+		BPR:            e.BPR,
+		LPCStages:      e.LPCStages,
+		HPCStages:      e.HPCStages,
+		CombustorTempK: e.CombustorTempK,
+		Afterburner:    e.ABThrustKN > e.DryThrustKN || e.ABTempK > 0,
+		ABTempK:        e.ABTempK,
+	})
+	return turbineEstimateMap(est)
+}
+
+func turbineEstimateMap(est hardware.TurbineCycleEstimate) map[string]any {
+	return map[string]any{
+		"dry_thrust_kn":      est.DryThrustKN,
+		"ab_thrust_kn":       est.ABThrustKN,
+		"dry_mass_kg":        est.DryMassKg,
+		"length_m":           est.LengthM,
+		"opr":                est.OPR,
+		"fpr":                est.FPR,
+		"mass_flow_kg_s":     est.MassFlowKgS,
+		"tsfc_dry_g_kn_s":    est.TSFCDry,
+		"tsfc_ab_g_kn_s":     est.TSFCAB,
+		"specific_thrust_ns": est.SpecificThrust,
+	}
 }
 
 func (lb *LiveBackend) handleHardwareLayout(_ context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
@@ -212,6 +335,11 @@ func (lb *LiveBackend) handleHardwarePlaceOrMove(_ context.Context, m *model.Air
 		"packaging":      packRep,
 		"built_up_mass":  massRep,
 		"coupled_deltas": deltas,
+	}
+	if action == "add" {
+		if addedSpec := buildAddedCatalogSpec(catID); addedSpec != nil {
+			out["added_spec"] = addedSpec
+		}
 	}
 	attachSpatialFeedback(out, buildSpatialFeedback(m, layout, targetID))
 	return out, nil

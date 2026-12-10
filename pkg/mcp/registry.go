@@ -411,13 +411,14 @@ func ToolSchemaRegistry() []ToolDescriptor {
 		// --- 4. Propulsion, Mass & Structures Tools (6) ---
 		{
 			Name: "engine_configure_cycle", Category: "propulsion", Risk: RiskMutate,
-			Description: "Configure a propulsion unit's thermodynamic cycle (turbojet, AB fighter turbofan, high-BPR turbofan, turboprop, BEMT prop, electric, rocket).",
+			Description: "Configure a propulsion unit's thermodynamic cycle (turbojet, AB fighter turbofan, high-BPR turbofan, turboprop, BEMT prop, electric, rocket), optionally seeded from an OEM hardware catalog engine, returning Brayton cycle and EstimateCycleFromTurbineParams sizing metrics.",
 			InputSchema: objSchema([]string{"id", "cycle_type", "station_cad_m"}, map[string]any{
 				"id":            strProp("Engine identifier"),
 				"cycle_type":    enumProp([]string{"turbojet", "turbofan_low_bpr_ab", "turbofan_high_bpr", "turboprop", "piston_bemt", "electric_bemt", "rocket"}, "Propulsion cycle architecture"),
+				"catalog_id":    strProp("Optional OEM engine catalog_id to seed thermodynamic and nozzle defaults"),
 				"count":         intProp("Number of engines"),
 				"station_cad_m": vec3Prop("m", "Thrust application point in CAD frame"),
-				"design_point":  map[string]any{"type": "object", "description": "Cycle parameters (mass_flow_kg_s, bpr, opr, fpr, tit_k, ab_temp_k, inlet_type, nozzle_type, tvc_max_deg)"},
+				"design_point":  map[string]any{"type": "object", "description": "Cycle parameters (mass_flow_kg_s, bpr, opr, fpr, tit_k, ab_temp_k, diameter_m, lpc_stages, hpc_stages, inlet_type, nozzle_type, tvc_max_deg)"},
 			}),
 		},
 		{
@@ -932,7 +933,7 @@ func ToolSchemaRegistry() []ToolDescriptor {
 		},
 		{
 			Name: "ide_human_usability_audit", Category: "debug", Risk: RiskMutate,
-			Description: "Human-Interaction MCP Usability Audit: runs a full 7-check scripted human playtest against the live Aperture desktop IDE (scroll zoom, orbit/pan ergonomic feel, single-click pick & gizmo drag ratio, marquee box select <200ms, Delete+Undo round-trip with mass/energies update, X-Ray/Fit/Esc shortcuts, and non-blank screenshot + finite energy sanity), returning a PASS/FAIL scorecard, energies & physics telemetry, and saved PNG paths.",
+			Description: "Human-Interaction MCP Usability Audit: runs 7 scripted human playtest checks against the live Aperture desktop IDE plus 4 automated kernel/CAD QA gates (blank_empty_check, delete_all_zero_ghost_check, catalog_spawn_all_categories_check, blueprint_lossless_svg_check), returning an 11-check PASS/FAIL scorecard, energies & physics telemetry, and saved PNG paths.",
 			InputSchema: objSchema(nil, map[string]any{
 				"human_mode":  boolProp("Explicit opt-in flag when aperture-mcp was not launched with --human-mode"),
 				"socket_path": strProp("Optional explicit Aperture IDE Unix socket path (auto-discovered if omitted)"),
@@ -1186,9 +1187,13 @@ func ToolSchemaRegistry() []ToolDescriptor {
 		// ── 3D Hardware Packaging, Propulsion Integration & X-Ray Cutaway ──
 		{
 			Name: "hardware_catalog", Category: "hardware", Risk: RiskRead,
-			Description: "List Aperture's industrial 3D aerospace hardware catalog (turbofans, turboprops, electric motors, S-ducts, TVC nozzles, conformal/wingbox/drop fuel tanks, AESA radar, EOTS, ACES II cockpit, IWB, pylons, gear) with SI dimensions, dry/fuel mass, thrust, electrical, thermal, drag, and RCS parameters.",
+			Description: "List Aperture's 93-item industrial 3D aerospace OEM & ATA hardware catalog (OEM turbofans/turboprops/pistons with dry/AB thrust & NozzleStyle, S-ducts, TVC nozzles, fuel tanks, AESA radars, targeting pods, ejection seats, weapons/racks, flight-control actuators, landing gear, APU/hydraulics/ECS) with SI dimensions, manufacturer, mass, thrust, electrical, thermal, drag, and RCS parameters.",
 			InputSchema: objSchema(nil, map[string]any{
-				"category": enumProp([]string{"engine", "inlet_nozzle", "fuel", "avionics", "cockpit", "weapons", "gear"}, "Optional hardware subsystem category filter"),
+				"category":     enumProp([]string{"engine", "inlet_nozzle", "fuel", "avionics", "cockpit", "weapons", "gear"}, "Optional hardware subsystem category filter"),
+				"manufacturer": strProp("Optional case-insensitive OEM manufacturer substring filter"),
+				"ata_chapter":  strProp("Optional ATA chapter prefix/substring filter (e.g. '72', '27', '32')"),
+				"store_type":   strProp("Optional store/subsystem type substring filter"),
+				"query":        strProp("Optional case-insensitive free-text filter across id, name, manufacturer, typical_aircraft, store_type, and ata_chapter"),
 			}),
 		},
 		{

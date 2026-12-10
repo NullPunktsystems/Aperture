@@ -151,14 +151,19 @@ func TestBugHunt_E2E003_WingUpsertAirfoilValidationAndDragBuildup(t *testing.T) 
 	for _, tc := range validAirfoils {
 		t.Run("valid_"+tc.id, func(t *testing.T) {
 			invokeMCPTool(t, srv, "aircraft_new_blank", map[string]any{"name": "AirfoilTest", "class": "fighter"})
-			invokeMCPTool(t, srv, "fuselage_upsert", map[string]any{
-				"id": "main_fuselage",
+			fusRes := invokeMCPTool(t, srv, "fuselage_upsert", map[string]any{
+				"id":           "main_fuselage",
+				"role":         "fuselage",
+				"origin_cad_m": []float64{0.0, 0.0, 0.0},
 				"stations": []any{
 					map[string]any{"x_m": 0.0, "width_m": 0.1, "height_m": 0.1},
 					map[string]any{"x_m": 6.0, "width_m": 1.6, "height_m": 1.3},
 					map[string]any{"x_m": 14.0, "width_m": 0.4, "height_m": 0.4},
 				},
 			})
+			if fusRes.IsError {
+				t.Fatalf("fuselage_upsert failed for %q: %s", tc.id, fusRes.Content[0].Text)
+			}
 			res := invokeMCPTool(t, srv, "wing_upsert", map[string]any{
 				"id":           "main_wing",
 				"role":         "main_wing",
