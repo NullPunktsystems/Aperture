@@ -213,8 +213,9 @@ func (p *FlightPFDPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 // FCSGraphPanel renders a real vector Fly-By-Wire block diagram (blocks + directional arrows)
 // coupled to live pkg/fcs Bode stability margins and flight envelope protections.
 type FCSGraphPanel struct {
-	ctrl *app.Controller
-	list widget.List
+	ctrl      *app.Controller
+	list      widget.List
+	mixerDeck MixerDeckState
 }
 
 func (p *FCSGraphPanel) ID() dock.PanelID { return "fcs_graph" }
@@ -327,6 +328,13 @@ func (p *FCSGraphPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				marginRows,
 			)
 		}),
+		layout.Flexed(0.75, func(gtx layout.Context) layout.Dimensions {
+			p.list.Axis = layout.Vertical
+			mixerRows := BuildControlMixerRows(th, p.ctrl, &p.mixerDeck)
+			return p.list.Layout(gtx, len(mixerRows), func(gtx layout.Context, i int) layout.Dimensions {
+				return mixerRows[i](gtx)
+			})
+		}),
 	)
 }
 
@@ -364,6 +372,11 @@ func (p *TelemetryStripPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return flatToolbar(gtx, th, 26,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return LayoutFlyTopBarButton(gtx, th, p.ctrl)
+					})
+				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return components.ToolButton(gtx, th, &p.btnPlay, playLabel, p.ctrl.LiveFlight.SimRunning, func() {

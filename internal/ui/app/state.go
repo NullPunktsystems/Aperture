@@ -320,6 +320,9 @@ type Controller struct {
 
 	// Live Moving-Part deflection state (wired directly to pkg/kinematics)
 	LiveRig           *kinematics.RigState
+	ControlMixer      *kinematics.ControlMixer
+	LiveFlyActive     bool
+	LiveFly           LiveFlySession
 	LiveKinDeltas     kinematics.PhysicsDeltas
 	LiveClashes       []kinematics.ClashReport
 	GearDeploy01      float64 // 0=retracted, 1=deployed
@@ -420,6 +423,7 @@ func NewController(onInvalidate func()) (*Controller, error) {
 		OnlineUsers:     1,
 		ActiveLivery:    defaultLiveryForRef("ref3_f16", initial),
 		LiveRig:         kinematics.DefaultRigForModel(initial),
+		ControlMixer:    kinematics.DefaultMixerForModel(initial),
 		LiveHardware:    hardware.DefaultLayoutForModel(initial),
 		FuelFraction:    1.0,
 		ActiveGizmoAxis: -1,
