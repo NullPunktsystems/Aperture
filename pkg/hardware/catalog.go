@@ -114,6 +114,12 @@ type CatalogEntry struct {
 	Manufacturer    string      `json:"manufacturer,omitempty"`
 	TypicalAircraft string      `json:"typical_aircraft,omitempty"`
 
+	// Optional intake/exhaust duct & fuel-line plumbing specifications.
+	CaptureAreaM2 float64 `json:"capture_area_m2,omitempty"`
+	DuctBendDeg   float64 `json:"duct_bend_deg,omitempty"`
+	DuctLengthM   float64 `json:"duct_length_m,omitempty"`
+	PipeODmm      float64 `json:"pipe_od_mm,omitempty"`
+
 	// Optional public OEM store, sensor, crew, and gear metadata.
 	StoreType      string  `json:"store_type,omitempty"`
 	ATAChapter     string  `json:"ata_chapter,omitempty"`

@@ -507,3 +507,145 @@ func TestEvaluateBuildabilityBG8VTailWingParentAndArchetypeTags(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluateBuildabilityAll5ReferenceJetsWithDefaultHardwarePass(t *testing.T) {
+	t.Parallel()
+	refs := loadAll5RefJets(t)
+	for name, m := range refs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hw := hardware.DefaultLayoutForModel(m)
+			rep := dfm.EvaluateBuildability(m, hw)
+			if !rep.Buildable || rep.BlockerCount != 0 {
+				t.Fatalf("%s with default hardware expected BUILDABLE (0 blockers), got status=%s blockers=%d findings=%+v",
+					name, rep.Status, rep.BlockerCount, rep.Findings)
+			}
+		})
+	}
+}
+
+func TestEvaluateBuildabilityPropulsionPlumbingRules(t *testing.T) {
+	t.Parallel()
+
+	// 1. BUILD-PROP-001: Internal engine without air intake tunnel.
+	t.Run("BUILD-PROP-001 missing intake", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatal(err)
+		}
+		hw := hardware.DefaultLayoutForModel(m)
+		if !hw.Remove("chin_intake_duct") {
+			t.Fatal("failed to remove chin_intake_duct")
+		}
+		rep := dfm.EvaluateBuildability(m, hw)
+		if rep.Buildable || !hasRule(rep.Findings, "BUILD-PROP-001") {
+			t.Fatalf("expected UNBUILDABLE with BUILD-PROP-001, got %+v", rep)
+		}
+	})
+
+	// 2. BUILD-PROP-002: Internal jet engine buried >1.5m forward of tail with no exhaust shroud.
+	t.Run("BUILD-PROP-002 trapped exhaust", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatal(err)
+		}
+		hw := hardware.DefaultLayoutForModel(m)
+		if !hw.Remove("exhaust_nozzle") {
+			t.Fatal("failed to remove exhaust_nozzle")
+		}
+		eng := hw.Find("main_engine")
+		if eng == nil {
+			t.Fatal("missing main_engine")
+		}
+		eng.PositionCAD.X -= 2.0 // bury aft face > 1.5m forward of fuselage tail
+		rep := dfm.EvaluateBuildability(m, hw)
+		if rep.Buildable || !hasRule(rep.Findings, "BUILD-PROP-002") {
+			t.Fatalf("expected UNBUILDABLE with BUILD-PROP-002, got %+v", rep)
+		}
+		// Adding exhaust_tailpipe_shroud clears BUILD-PROP-002.
+		if _, err := hw.AddFromCatalog("exhaust_tailpipe_shroud", "tailpipe_shroud", math3d.Vec3{X: 13.8, Y: 0, Z: 0}, false); err != nil {
+			t.Fatal(err)
+		}
+		repFixed := dfm.EvaluateBuildability(m, hw)
+		if hasRule(repFixed.Findings, "BUILD-PROP-002") {
+			t.Fatalf("expected exhaust_tailpipe_shroud to clear BUILD-PROP-002, got %+v", repFixed.Findings)
+		}
+	})
+
+	// 3. BUILD-PROP-003: Non-electric engine with zero fuel capacity.
+	t.Run("BUILD-PROP-003 fuel starvation", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatal(err)
+		}
+		hw := hardware.DefaultLayoutForModel(m)
+		if !hw.Remove("main_fuel_tank") {
+			t.Fatal("failed to remove main_fuel_tank")
+		}
+		rep := dfm.EvaluateBuildability(m, hw)
+		if rep.Buildable || !hasRule(rep.Findings, "BUILD-PROP-003") {
+			t.Fatalf("expected UNBUILDABLE with BUILD-PROP-003, got %+v", rep)
+		}
+	})
+
+	// 4. BUILD-PROP-004: Restricted intake capture area (<85%) or bend (>45 deg).
+	t.Run("BUILD-PROP-004 restricted intake warning", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatal(err)
+		}
+		hw := hardware.DefaultLayoutForModel(m)
+		duct := hw.Find("chin_intake_duct")
+		duct.CaptureAreaM2 = 0.15
+		duct.DuctBendDeg = 52.0
+		rep := dfm.EvaluateBuildability(m, hw)
+		if !rep.Buildable {
+			t.Fatalf("BUILD-PROP-004 should be non-blocking warning, got %+v", rep)
+		}
+		if !hasRule(rep.Findings, "BUILD-PROP-004") {
+			t.Fatalf("expected BUILD-PROP-004 warning, got %+v", rep.Findings)
+		}
+	})
+
+	// 5. BUILD-FUEL-001: Fuel burn CG travel > 8% MAC.
+	t.Run("BUILD-FUEL-001 excessive CG travel warning", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatal(err)
+		}
+		hw := hardware.DefaultLayoutForModel(m)
+		tank := hw.Find("main_fuel_tank")
+		tank.FuelCapacityKg = 9000.0
+		tank.PositionCAD.X = 3.5 // far forward of CG to induce >8% MAC shift
+		rep := dfm.EvaluateBuildability(m, hw)
+		if !hasRule(rep.Findings, "BUILD-FUEL-001") {
+			t.Fatalf("expected BUILD-FUEL-001 warning, got %+v", rep.Findings)
+		}
+	})
+
+	// 6. BUILD-SYS-002: Control surfaces defined with zero flight-control actuators.
+	t.Run("BUILD-SYS-002 missing actuators warning", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatal(err)
+		}
+		hw := hardware.DefaultLayoutForModel(m)
+		rep := dfm.EvaluateBuildability(m, hw)
+		if !rep.Buildable || !hasRule(rep.Findings, "BUILD-SYS-002") {
+			t.Fatalf("expected non-blocking BUILD-SYS-002 warning, got %+v", rep)
+		}
+		if _, err := hw.AddFromCatalog("actuator_hyd_servo", "primary_actuator", math3d.Vec3{X: 11.0, Y: 0.2, Z: 0}, false); err != nil {
+			t.Fatal(err)
+		}
+		repWithAct := dfm.EvaluateBuildability(m, hw)
+		if hasRule(repWithAct.Findings, "BUILD-SYS-002") {
+			t.Fatalf("expected actuator_hyd_servo to clear BUILD-SYS-002, got %+v", repWithAct.Findings)
+		}
+	})
+}

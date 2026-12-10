@@ -103,7 +103,6 @@ func DefaultRigForModel(m *model.AircraftModel) *RigState {
 	fighter := isFighterModel(m)
 
 	// 1. Control surfaces: use explicit Controls if present; otherwise synthesize from Wings.
-	addedParent := make(map[string]bool)
 	for _, cs := range m.Geometry.Controls {
 		ew := wingMap[cs.ParentID]
 		if ew == nil {
@@ -111,7 +110,6 @@ func DefaultRigForModel(m *model.AircraftModel) *RigState {
 		}
 		part := movingPartFromControlSpec(cs, ew)
 		rig.AddPart(part)
-		addedParent[cs.ParentID+":"+string(part.Kind)] = true
 	}
 
 	for _, ws := range m.Geometry.Wings {
@@ -456,17 +454,15 @@ func makeWingSurfacePart(
 
 func mapControlTypeToKind(t string) PartKind {
 	switch strings.ToLower(strings.TrimSpace(t)) {
-	case "aileron":
+	case "aileron", "flaperon":
 		return KindAileron
-	case "elevator":
+	case "elevator", "stabilator":
 		return KindElevator
 	case "elevon":
 		return KindElevon
-	case "flaperon":
-		return KindFlaperon
 	case "rudder":
 		return KindRudder
-	case "flap":
+	case "flap", "fowler_flap", "slotted_flap", "plain_flap":
 		return KindFlap
 	case "slat":
 		return KindSlat
@@ -478,8 +474,9 @@ func mapControlTypeToKind(t string) PartKind {
 }
 
 func hasAnyKindOnParent(rig *RigState, parentID string, kinds ...PartKind) bool {
+	target := strings.TrimSpace(parentID)
 	for _, p := range rig.Parts {
-		if p.ParentCompID != parentID {
+		if !strings.EqualFold(strings.TrimSpace(p.ParentCompID), target) {
 			continue
 		}
 		for _, k := range kinds {

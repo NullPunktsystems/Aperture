@@ -74,8 +74,8 @@ func TestCatalogLoadingAndLookup(t *testing.T) {
 		t.Errorf("expected 22 engines, got %d", len(engines))
 	}
 	inlets := hardware.ByCategory(hardware.CategoryInletNozzle)
-	if len(inlets) != 5 {
-		t.Errorf("expected 5 inlets/nozzles, got %d", len(inlets))
+	if len(inlets) != 8 {
+		t.Errorf("expected 8 inlets/nozzles, got %d", len(inlets))
 	}
 }
 

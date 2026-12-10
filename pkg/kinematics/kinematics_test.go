@@ -585,3 +585,72 @@ func TestConcurrentRaceSafety(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestControlSurfaceKindMappingAndNoDuplicateFlapsOrElevators(t *testing.T) {
+	t.Parallel()
+
+	typeCases := []struct {
+		name     string
+		specType string
+		parentID string
+		wantKind kinematics.PartKind
+	}{
+		{"flap", "flap", "main_wing", kinematics.KindFlap},
+		{"fowler_flap", "fowler_flap", "main_wing", kinematics.KindFlap},
+		{"slotted_flap", "slotted_flap", "main_wing", kinematics.KindFlap},
+		{"plain_flap", "plain_flap", "main_wing", kinematics.KindFlap},
+		{"elevator", "elevator", "hstab", kinematics.KindElevator},
+		{"stabilator", "stabilator", "hstab", kinematics.KindElevator},
+		{"aileron", "aileron", "main_wing", kinematics.KindAileron},
+		{"flaperon", "flaperon", "main_wing", kinematics.KindAileron},
+		{"rudder", "rudder", "vstab", kinematics.KindRudder},
+		{"slat", "slat", "main_wing", kinematics.KindSlat},
+		{"speedbrake", "speedbrake", "main_wing", kinematics.KindSpeedbrake},
+	}
+
+	for _, tc := range typeCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, err := refdata.Ref1C172()
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.Geometry.Controls = []model.ControlSurfaceSpec{
+				{
+					ID:           "custom_" + tc.specType,
+					ParentID:     tc.parentID,
+					Type:         tc.specType,
+					EtaIn:        0.15,
+					EtaOut:       0.55,
+					HingeFracIn:  0.75,
+					HingeFracOut: 0.75,
+					MinDeflRad:   -0.35,
+					MaxDeflRad:   0.52,
+					Symmetric:    tc.parentID != "vstab",
+				},
+			}
+			rig := kinematics.DefaultRigForModel(m)
+
+			found := false
+			kindCountOnParent := 0
+			for _, p := range rig.Parts {
+				if p.ID == "custom_"+tc.specType {
+					found = true
+					if p.Kind != tc.wantKind {
+						t.Errorf("spec type %q mapped to %q, want %q", tc.specType, p.Kind, tc.wantKind)
+					}
+				}
+				if p.ParentCompID == tc.parentID && p.Kind == tc.wantKind {
+					kindCountOnParent++
+				}
+			}
+			if !found {
+				t.Fatalf("missing explicit control surface custom_%s in rig", tc.specType)
+			}
+			if kindCountOnParent != 1 {
+				t.Errorf("expected exactly 1 %q on %s (no synthesized duplicate), got %d",
+					tc.wantKind, tc.parentID, kindCountOnParent)
+			}
+		})
+	}
+}
