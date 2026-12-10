@@ -1497,28 +1497,6 @@ func cloneFuselageSpec(f model.FuselageSpec) model.FuselageSpec {
 }
 
 func computeQuickReqSummary(ctrl *app.Controller) (passed, total int) {
-	total = 5
-	a := ctrl.LiveAero
-	if a.LDMax >= 8.0 {
-		passed++
-	}
-	if ctrl.LiveStruct == nil || ctrl.LiveStruct.Sizing.MinOverallMoS >= 0 {
-		passed++
-	}
-	if ctrl.LiveFlight.Margins.PhaseMarginDeg >= 30.0 || ctrl.LiveFlight.Margins.PhaseMarginDeg == 0 {
-		passed++
-	}
-	if ctrl.LiveRadar == nil || ctrl.LiveRadar.RCS == nil || ctrl.LiveRadar.RCS.Frontal.MedianDBSM <= 5.0 {
-		passed++
-	}
-	hardBlocks := 0
-	for _, f := range ctrl.DFMFindings {
-		if f.Severity == "BLOCK" || f.Severity == "HARD_BLOCK" {
-			hardBlocks++
-		}
-	}
-	if hardBlocks == 0 {
-		passed++
-	}
-	return passed, total
+	rep := evaluateLivePLM(ctrl)
+	return rep.PassedCount, rep.TotalCount
 }

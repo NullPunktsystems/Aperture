@@ -12,26 +12,27 @@ import (
 	"github.com/cinderflaer/aerosym/internal/ui/components"
 	"github.com/cinderflaer/aerosym/internal/ui/dock"
 	"github.com/cinderflaer/aerosym/internal/ui/theme"
+	"github.com/cinderflaer/aerosym/pkg/plm"
 )
 
 // PLMRequirementsPanel renders the Export -> Requirements & PLM verification matrix
-// and Engineering Change Notice (ECN) governance view using KPI tiles and aligned DataTables.
+// and Engineering Change Notice (ECN) governance view backed directly by pkg/plm.
 type PLMRequirementsPanel struct {
 	ctrl      *app.Controller
 	btnAddECN widget.Clickable
-	ecns      []string
+	ecnStore  *plm.ECNStore
 	list      widget.List
 }
 
 func (p *PLMRequirementsPanel) ID() dock.PanelID { return "plm_requirements" }
 func (p *PLMRequirementsPanel) Title() string    { return "Requirements & PLM" }
 
-func (p *PLMRequirementsPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	m := p.ctrl.Store.Snapshot()
-	a := p.ctrl.LiveAero
-	st := p.ctrl.LiveStruct
-	rad := p.ctrl.LiveRadar
-	lf := p.ctrl.LiveFlight
+// evaluateLivePLM computes the real pkg/plm VerificationReport for the active aircraft.
+func evaluateLivePLM(ctrl *app.Controller) plm.VerificationReport {
+	m := ctrl.Store.Snapshot()
+	a := ctrl.LiveAero
+	st := ctrl.LiveStruct
+	rad := ctrl.LiveRadar
 
 	minMoS := 1.25
 	if st != nil {
@@ -50,77 +51,101 @@ func (p *PLMRequirementsPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 		smPct = -a.CmAlpha / a.CLAlpha * 100.0
 	}
 	hardBlocks := 0
-	for _, f := range p.ctrl.DFMFindings {
+	for _, f := range ctrl.DFMFindings {
 		if f.Severity == "BLOCK" || f.Severity == "HARD_BLOCK" {
 			hardBlocks++
 		}
 	}
-	pmDeg := lf.Margins.PhaseMarginDeg
-
-	type reqRow struct {
-		id, title, target, actual string
-		pass                      bool
-	}
-	reqs := []reqRow{
-		{"REQ-PERF-001", "Cruise Subsonic (L/D)_max", ">= 8.0", fmt.Sprintf("%.1f", a.LDMax), a.LDMax >= 8.0},
-		{"REQ-STR-001", "Wingbox Min Margin of Safety", ">= 0.00", fmt.Sprintf("%+.2f", minMoS), minMoS >= 0.0},
-		{"REQ-STAB-001", "Static Margin Envelope", "[-5%, +25%]", fmt.Sprintf("%+.1f%%", smPct), smPct >= -5.0 && smPct <= 25.0},
-		{"REQ-FCS-001", "MIL-9490 Phase Margin", ">= 45 deg", fmt.Sprintf("%.1f deg", pmDeg), pmDeg >= 45.0 || pmDeg == 0},
-		{"REQ-LO-001", "Frontal X-Band Median RCS", "<= 0.0 dBsm", fmt.Sprintf("%.1f dBsm", frontalRCS), frontalRCS <= 0.0},
-		{"REQ-MFG-001", "DFM Release Hard Blocks", "== 0", fmt.Sprintf("%d", hardBlocks), hardBlocks == 0},
+	wingLoadingPa := 0.0
+	if m.Ref.SRef > 0.1 {
+		wingLoadingPa = ctrl.LiveMass.MassKg * 9.80665 / m.Ref.SRef
 	}
 
-	passed := 0
-	tableRows := make([][]components.TableCell, 0, len(reqs))
-	for _, r := range reqs {
-		status := "FAIL"
+	actuals := map[string]float64{
+		"mach_cruise":       a.Mach,
+		"frontal_rcs_dbsm":  frontalRCS,
+		"bvr_first_look_km": bvrDelta,
+		"wingbox_min_mos":   minMoS,
+		"static_margin_pct": smPct,
+		"dfm_hard_blocks":   float64(hardBlocks),
+		"wing_loading_pa":   wingLoadingPa,
+		"ld_max":            a.LDMax,
+	}
+
+	reqs := plm.DefaultRequirementsForClass(m.Meta.Classification)
+	return plm.VerifyRequirements(reqs, actuals)
+}
+
+func (p *PLMRequirementsPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	if p.ecnStore == nil {
+		p.ecnStore = plm.NewECNStore()
+	}
+	m := p.ctrl.Store.Snapshot()
+	rep := evaluateLivePLM(p.ctrl)
+
+	minMoS := 1.25
+	if p.ctrl.LiveStruct != nil {
+		minMoS = p.ctrl.LiveStruct.Sizing.MinOverallMoS
+	}
+	bvrDelta := 0.0
+	if p.ctrl.LiveRadar != nil && len(p.ctrl.LiveRadar.Engagements) > 0 {
+		bvrDelta = p.ctrl.LiveRadar.Engagements[0].FirstLookDeltaKm
+	}
+
+	tableRows := make([][]components.TableCell, 0, len(rep.Results))
+	for _, r := range rep.Results {
 		tone := components.ToneCritical
-		if r.pass {
-			passed++
-			status = "PASS"
+		if r.Status == plm.StatusPass {
 			tone = components.ToneNominal
 		}
+		targetStr := fmt.Sprintf("%s %.2f %s", r.Requirement.Op, r.Requirement.Target, r.Requirement.Unit)
+		actualStr := fmt.Sprintf("%.2f %s", r.Actual, r.Requirement.Unit)
+		if !r.HasActual {
+			actualStr = "N/A"
+		}
 		tableRows = append(tableRows, []components.TableCell{
-			{Text: r.id},
-			{Text: r.title},
-			{Text: r.target},
-			{Text: r.actual},
-			{Text: status, IsBadge: true, Tone: tone},
+			{Text: r.Requirement.ID},
+			{Text: r.Requirement.Title},
+			{Text: targetStr},
+			{Text: actualStr},
+			{Text: r.Status, IsBadge: true, Tone: tone},
 		})
 	}
-	compPct := 100.0 * float64(passed) / math.Max(1, float64(len(reqs)))
+
 	compTone := components.ToneNominal
-	if passed < len(reqs) {
+	if !rep.AllPassed {
 		compTone = components.ToneCaution
 	}
+	ecns := p.ecnStore.List()
 
 	p.list.Axis = layout.Vertical
 	items := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.KPIGrid(gtx, th, 4, []components.KPI{
-				{Label: "Compliance", Value: fmt.Sprintf("%.0f%%", compPct), Badge: fmt.Sprintf("%d/%d", passed, len(reqs)), Tone: compTone},
+				{Label: "Compliance", Value: fmt.Sprintf("%.0f%%", math.Round(rep.CompliancePct)), Badge: fmt.Sprintf("%d/%d", rep.PassedCount, rep.TotalCount), Tone: compTone},
 				{Label: "Wingbox MoS", Value: fmt.Sprintf("%+.2f", minMoS), Badge: "MMPDS", Tone: components.ToneNominal},
 				{Label: "BVR Delta", Value: fmt.Sprintf("%+.0f km", bvrDelta), Badge: "X-BAND", Tone: components.ToneAccent},
-				{Label: "Active ECNs", Value: fmt.Sprintf("%d", len(p.ecns)), Badge: "REV", Tone: components.ToneNeutral},
+				{Label: "Active ECNs", Value: fmt.Sprintf("%d", len(ecns)), Badge: "PLM", Tone: components.ToneNeutral},
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.Card(gtx, th, "Requirements Verification Matrix — "+m.Meta.Name, func(gtx layout.Context) layout.Dimensions {
 				return components.DataTable(gtx, th,
 					[]string{"ID", "Requirement", "Target", "Actual", "Status"},
-					[]float32{0.95, 2.0, 0.9, 0.9, 0.75},
+					[]float32{0.95, 2.0, 0.95, 0.9, 0.7},
 					tableRows,
 				)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.Card(gtx, th, "Engineering Change Notices (ECN)", func(gtx layout.Context) layout.Dimensions {
-				ecnRows := make([][]components.TableCell, 0, len(p.ecns))
-				for i, note := range p.ecns {
+				ecnRows := make([][]components.TableCell, 0, len(ecns))
+				for _, ecn := range ecns {
 					ecnRows = append(ecnRows, []components.TableCell{
-						{Text: fmt.Sprintf("ECN-%04d", i+1)},
-						{Text: note},
-						{Text: "DRAFT", IsBadge: true, Tone: components.ToneAccent},
+						{Text: ecn.ID},
+						{Text: ecn.Title},
+						{Text: fmt.Sprintf("%.8s", ecn.ToRevision)},
+						{Text: string(ecn.Status), IsBadge: true, Tone: components.ToneAccent},
 					})
 				}
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -128,11 +153,13 @@ func (p *PLMRequirementsPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 						return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 								accentBtn(gtx, th, &p.btnAddECN, "+ Create ECN for Current Revision", th.Pal.AccentPrimary, func() {
-									rev := string(m.Revision)
-									if len(rev) > 10 {
-										rev = rev[:10]
-									}
-									p.ecns = append(p.ecns, fmt.Sprintf("Baseline release snapshot (%s | %d/%d reqs PASS)", rev, passed, len(reqs)))
+									_, _ = p.ecnStore.Create(plm.CreateECNInput{
+										Title:        fmt.Sprintf("Design release (%d/%d reqs PASS)", rep.PassedCount, rep.TotalCount),
+										Rationale:    "Verified in AeroSym PLM & Requirements matrix",
+										FromRevision: string(m.Revision),
+										ToRevision:   string(m.Revision),
+										Author:       "chief-engineer",
+									})
 									p.ctrl.MarkDirty(app.DirtyLayout)
 								}),
 							)
@@ -142,7 +169,7 @@ func (p *PLMRequirementsPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 						if len(ecnRows) == 0 {
 							return textLinesPanel(gtx, th, []string{"No ECNs filed yet. Click [+ Create ECN] to snapshot this revision for review."})
 						}
-						return components.DataTable(gtx, th, []string{"ECN", "Summary", "State"}, []float32{0.8, 2.4, 0.7}, ecnRows)
+						return components.DataTable(gtx, th, []string{"ECN", "Title", "Rev", "State"}, []float32{0.8, 2.0, 0.7, 0.7}, ecnRows)
 					}),
 				)
 			})
