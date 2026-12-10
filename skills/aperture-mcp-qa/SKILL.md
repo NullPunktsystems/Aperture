@@ -45,8 +45,10 @@ Follow this loop whenever building or modifying an aircraft over MCP:
 
 ## Blank Starter and Hardware Tool Guarantees
 
-- `aircraft_new_blank` initializes a clean model with empty hardware (`hardware_count: 0`).
-- `hardware_place_or_move` supports `action="clear_all"` alongside `add`, `move`, `remove`, `set_fuel`, and `set_symmetric`.
+- `aircraft_new_blank` initializes a 0-part blank model (`kinematics.NewBlankAircraft`) with empty hardware (`hardware_count: 0`).
+- `hardware_catalog` searches all 93 OEM/ATA entries with `category`, `manufacturer`, `ata_chapter`, `store_type`, and free-text `query` filters.
+- `hardware_place_or_move` supports `action="clear_all"` alongside `add`, `move`, `remove`, `set_fuel`, and `set_symmetric`, and returns a coupled engine cycle summary when placing or editing an OEM engine.
+- `engine_configure_cycle` accepts an optional OEM `catalog_id` (for example `f135_pw_100`) to seed thermodynamic cycle parameters, manufacturer metadata, and `nozzle_style` defaults via `hardware.EstimateCycleFromTurbineParams`.
 - `aircraft_inspect` reports `hardware_count` alongside component and reference geometry summaries.
 - **Parameter & IPC Hardening:** `comp_isar_image` and `evo_*` enforce strict numeric/iteration bounds; `airfoil_id` inputs are validated against traversal/invalid characters; `ipc.Server.Close()` actively closes tracked client connections so shutdown never hangs.
 
@@ -65,7 +67,7 @@ Injects real pointer, scroll, keyboard, and tab actions (single action or batch 
   - Optional `screenshot` (`HumanScreenshotInfo`) with `non_blank`, `pixel_stddev`, and `distinct_colors`.
 
 ### 2. `ide_human_usability_audit`
-Runs 7 automated PASS/FAIL usability checks against the live IDE and captures verification screenshots:
+Runs 11 automated PASS/FAIL usability and CAD kernel checks (7 live IDE interaction checks plus 4 automated kernel/CAD QA gates in `pkg/mcp/human_audit.go`) and captures verification screenshots:
 
 1. `zoom_scroll`
 2. `orbit_and_pan_feel`
@@ -74,6 +76,10 @@ Runs 7 automated PASS/FAIL usability checks against the live IDE and captures ve
 5. `delete_undo_roundtrip`
 6. `shortcuts_and_xray`
 7. `visual_and_energy_sanity`
+8. `blank_empty_check`: verifies `aircraft_new_blank` starts with 0 airframe components and 0 hardware items
+9. `delete_all_zero_ghost_check`: verifies deleting all parts leaves zero ghost meshes, zero hardware items, and clean state
+10. `catalog_spawn_all_categories_check`: verifies all 93 OEM/ATA catalog entries across all 7 categories spawn and couple cleanly
+11. `blueprint_lossless_svg_check`: verifies exported SVG blueprints emit crisp layered vector groups (`outline`, `stations`, `dimensions`, `titleblock`) with no embedded raster fallback
 
 ### Security Guardrails for Human Mode
 - **Dual opt-in:** Disabled by default on both IDE (`-allow-human-mcp`) and MCP (`--human-mode` CLI flag or per-call `"human_mode": true`). Missing MCP opt-in returns `ErrInvalidParameter` locally before touching IPC; missing IDE `-allow-human-mcp` returns IPC `-32010` (`rpcErrHumanDisabled`).
