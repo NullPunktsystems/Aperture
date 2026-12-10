@@ -97,22 +97,23 @@ type StartScreen struct {
 	modalCancelBtn    widget.Clickable
 	modalBackdropBtn  widget.Clickable
 
-	projectList        widget.List
-	remoteList         widget.List
-	quickTestList      widget.List
-	inspectorList      widget.List
-	narrowList         widget.List
-	rowClicks          []widget.Clickable
-	remoteVaultClicks  []widget.Clickable
-	remoteProjClicks   []widget.Clickable
+	projectList       widget.List
+	remoteList        widget.List
+	quickTestList     widget.List
+	inspectorList     widget.List
+	narrowList        widget.List
+	rowClicks         []widget.Clickable
+	remoteVaultClicks []widget.Clickable
+	remoteProjClicks  []widget.Clickable
 
 	// Navigation & form state
-	activeSection      int // 0=Local Projects, 1=Remote Server, 2=Quick Test
-	storageTarget      int // 0=Local .aperture, 1=Remote Server
+	activeSection      atomic.Int32 // 0=Local Projects, 1=Remote Server, 2=Quick Test
+	storageTarget      int          // 0=Local .aperture, 1=Remote Server
 	showPassword       bool
 	showUnlockPassword bool
 	showModalPassword  bool
 	projectsDir        string
+	ramGuardActive     bool
 
 	mu              sync.Mutex
 	localProjects   []app.LocalProjectEntry
@@ -121,6 +122,7 @@ type StartScreen struct {
 	remoteConnected bool
 	remoteErr       string
 	remoteStatus    string
+	quickTestErr    string
 	unlockTarget    *app.LocalProjectEntry
 	remoteUnlockID  string
 	createErr       string
@@ -135,13 +137,15 @@ func NewStartScreen(projectsDir string) *StartScreen {
 	if strings.TrimSpace(projectsDir) == "" {
 		projectsDir = app.DefaultProjectsDir()
 	}
+	dumpable, dumpErr := storage.ProcessDumpable()
 	s := &StartScreen{
-		projectsDir:   projectsDir,
-		projectList:   widget.List{List: layout.List{Axis: layout.Vertical}},
-		remoteList:    widget.List{List: layout.List{Axis: layout.Vertical}},
-		quickTestList: widget.List{List: layout.List{Axis: layout.Vertical}},
-		inspectorList: widget.List{List: layout.List{Axis: layout.Vertical}},
-		narrowList:    widget.List{List: layout.List{Axis: layout.Vertical}},
+		projectsDir:    projectsDir,
+		ramGuardActive: dumpErr == nil && dumpable == 0,
+		projectList:    widget.List{List: layout.List{Axis: layout.Vertical}},
+		remoteList:     widget.List{List: layout.List{Axis: layout.Vertical}},
+		quickTestList:  widget.List{List: layout.List{Axis: layout.Vertical}},
+		inspectorList:  widget.List{List: layout.List{Axis: layout.Vertical}},
+		narrowList:     widget.List{List: layout.List{Axis: layout.Vertical}},
 	}
 	s.nameEd.SingleLine = true
 	s.nameEd.Submit = true
@@ -182,7 +186,7 @@ func (s *StartScreen) RefreshProjects() {
 	s.mu.Lock()
 	s.localProjects = entries
 	if len(s.rowClicks) < len(entries) {
-		s.rowClicks = make([]widget.Clickable, len(entries))
+		s.rowClicks = append(s.rowClicks, make([]widget.Clickable, len(entries)-len(s.rowClicks))...)
 	}
 	s.mu.Unlock()
 }
@@ -192,7 +196,7 @@ func (s *StartScreen) SetActiveSection(section int) {
 	if section < StartSectionLocal || section > StartSectionQuickTest {
 		section = StartSectionLocal
 	}
-	s.activeSection = section
+	s.activeSection.Store(int32(section))
 }
 
 // SetEncryptEnabled configures the Zero-Knowledge AES-256-GCM toggle.
@@ -219,6 +223,7 @@ func (s *StartScreen) SelectUnlockTarget(entry app.LocalProjectEntry, errMsg str
 	s.remoteUnlockID = ""
 	s.unlockErr = errMsg
 	s.mu.Unlock()
+	s.activeSection.Store(StartSectionLocal)
 }
 
 // ClearPasswordEditors wipes all sensitive Gio editor buffers immediately.
@@ -231,6 +236,18 @@ func (s *StartScreen) ClearPasswordEditors() {
 	s.serverAuthEd.SetText("")
 	s.nameEd.SetText("")
 	s.customPathEd.SetText("")
+}
+
+// HasDraftText reports whether any cleared form or secret editor still holds text.
+func (s *StartScreen) HasDraftText() bool {
+	return s.passEd.Text() != "" ||
+		s.confirmEd.Text() != "" ||
+		s.unlockPassEd.Text() != "" ||
+		s.modalPassEd.Text() != "" ||
+		s.modalConfirmEd.Text() != "" ||
+		s.serverAuthEd.Text() != "" ||
+		s.nameEd.Text() != "" ||
+		s.customPathEd.Text() != ""
 }
 
 // PasswordStrength returns (score 0..4, label, semantic tone) for a candidate passphrase.
@@ -283,7 +300,6 @@ func PasswordStrength(pw string) (int, string, components.Tone) {
 func (s *StartScreen) Layout(gtx layout.Context, th *theme.Theme, ctrl *app.Controller) layout.Dimensions {
 	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
 
-	// Drain toolbar / submit events
 	openCustom := false
 	for {
 		ev, ok := s.customPathEd.Update(gtx)
@@ -301,19 +317,15 @@ func (s *StartScreen) Layout(gtx layout.Context, th *theme.Theme, ctrl *app.Cont
 	}
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		// Row 1: 24dp Industrial Title Bar
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutTitleBar(gtx, th, ctrl)
 		}),
-		// Row 2: 28dp Docked Action Tool Strip
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutToolStrip(gtx, th, ctrl)
 		}),
-		// Row 3: Full-Bleed 3-Zone Docked Split Body
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return s.layoutSplitBody(gtx, th, ctrl)
 		}),
-		// Row 4: 22dp Hairline Status Bar
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutStatusBar(gtx, th)
 		}),
@@ -392,8 +404,14 @@ func (s *StartScreen) layoutTitleBar(gtx layout.Context, th *theme.Theme, ctrl *
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return components.ToolButton(gtx, th, &s.blankWorkspaceBtn, "Open Blank Workspace", false, func() {
+					if err := ctrl.LoadReferenceAircraft("blank"); err != nil {
+						s.mu.Lock()
+						s.createErr = fmt.Sprintf("Failed to open blank workspace: %v", err)
+						s.mu.Unlock()
+						ctrl.MarkDirty(app.DirtyLayout)
+						return
+					}
 					s.ClearPasswordEditors()
-					_ = ctrl.LoadReferenceAircraft("blank")
 					ctrl.SetStartScreenOpen(false)
 					ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
 				})
@@ -418,13 +436,16 @@ func (s *StartScreen) layoutToolStrip(gtx layout.Context, th *theme.Theme, ctrl 
 	winDp := float32(totalW) / max(gtx.Metric.PxPerDp, 1)
 	pathW := gtx.Dp(unit.Dp(240))
 	filterW := gtx.Dp(unit.Dp(180))
-	if winDp < 900 {
+	if winDp < 720 {
+		pathW = gtx.Dp(unit.Dp(116))
+		filterW = gtx.Dp(unit.Dp(96))
+	} else if winDp < 900 {
 		pathW = gtx.Dp(unit.Dp(150))
-		filterW = gtx.Dp(unit.Dp(110))
+		filterW = gtx.Dp(unit.Dp(116))
 	}
 
 	return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(tgtx, func(gtx layout.Context) layout.Dimensions {
-		children := []layout.FlexChild{
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Dimensions{Size: image.Pt(0, barH)}
 			}),
@@ -453,7 +474,7 @@ func (s *StartScreen) layoutToolStrip(gtx layout.Context, th *theme.Theme, ctrl 
 			layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return components.ToolButton(gtx, th, &s.refreshBtn, "Refresh", false, func() {
-					if s.activeSection == StartSectionRemote {
+					if int(s.activeSection.Load()) == StartSectionRemote {
 						s.triggerConnectRemote(ctrl)
 					} else {
 						s.RefreshProjects()
@@ -463,24 +484,16 @@ func (s *StartScreen) layoutToolStrip(gtx layout.Context, th *theme.Theme, ctrl 
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return components.ToolSep(gtx, th)
 			}),
-		}
-
-		if winDp >= 720 {
-			children = append(children,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					egtx := gtx
-					egtx.Constraints.Min.X = filterW
-					egtx.Constraints.Max.X = filterW
-					return industrialInput(egtx, th, &s.filterEd, "Filter projects...", 21)
-				}),
-			)
-		}
-
-		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
-		}))
-
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				egtx := gtx
+				egtx.Constraints.Min.X = filterW
+				egtx.Constraints.Max.X = filterW
+				return industrialInput(egtx, th, &s.filterEd, "Filter projects...", 21)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
+			}),
+		)
 	})
 }
 
@@ -502,26 +515,21 @@ func (s *StartScreen) layoutSplitBody(gtx layout.Context, th *theme.Theme, ctrl 
 	rightPx := gtx.Dp(unit.Dp(rightDp))
 
 	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-		// Zone 1: Left Navigation Rail
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			lgtx := gtx
 			lgtx.Constraints.Min.X = leftPx
 			lgtx.Constraints.Max.X = leftPx
 			return s.layoutLeftRail(lgtx, th)
 		}),
-		// 1px vertical hairline
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return drawVHairline(gtx, th)
 		}),
-		// Zone 2: Center Explorer Pane
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return s.layoutCenterExplorer(gtx, th, ctrl)
 		}),
-		// 1px vertical hairline
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return drawVHairline(gtx, th)
 		}),
-		// Zone 3: Right Docked New Project Inspector
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			rgtx := gtx
 			rgtx.Constraints.Min.X = rightPx
@@ -533,10 +541,11 @@ func (s *StartScreen) layoutSplitBody(gtx layout.Context, th *theme.Theme, ctrl 
 
 func (s *StartScreen) layoutNarrowBody(gtx layout.Context, th *theme.Theme, ctrl *app.Controller) layout.Dimensions {
 	tabs := []string{"Local Projects", "Remote Server", "Quick Test"}
+	active := int(s.activeSection.Load())
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.DocTabBar(gtx, th, tabs, s.activeSection, s.narrowTabClicks[:], func(idx int) {
-				s.activeSection = idx
+			return components.DocTabBar(gtx, th, tabs, active, s.narrowTabClicks[:], func(idx int) {
+				s.SetActiveSection(idx)
 				ctrl.MarkDirty(app.DirtyLayout)
 			})
 		}),
@@ -544,8 +553,8 @@ func (s *StartScreen) layoutNarrowBody(gtx layout.Context, th *theme.Theme, ctrl
 			return s.narrowList.Layout(gtx, 2, func(gtx layout.Context, idx int) layout.Dimensions {
 				if idx == 0 {
 					egtx := gtx
-					egtx.Constraints.Min.Y = gtx.Dp(unit.Dp(280))
-					egtx.Constraints.Max.Y = gtx.Dp(unit.Dp(380))
+					egtx.Constraints.Min.Y = gtx.Dp(unit.Dp(260))
+					egtx.Constraints.Max.Y = gtx.Dp(unit.Dp(360))
 					return s.layoutCenterExplorer(egtx, th, ctrl)
 				}
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -570,6 +579,7 @@ func (s *StartScreen) layoutLeftRail(gtx layout.Context, th *theme.Theme) layout
 	remoteConn := s.remoteConnected
 	s.mu.Unlock()
 
+	active := int(s.activeSection.Load())
 	remoteMeta := "—"
 	if remoteConn {
 		remoteMeta = fmt.Sprintf("%d", remoteCount)
@@ -580,13 +590,13 @@ func (s *StartScreen) layoutLeftRail(gtx layout.Context, th *theme.Theme) layout
 			return components.DockHeader(gtx, th, "Explorer", nil)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutRailItem(gtx, th, &s.navClicks[StartSectionLocal], "Local Projects", fmt.Sprintf("%d", localCount), s.activeSection == StartSectionLocal, func() {
-				s.activeSection = StartSectionLocal
+			return s.layoutRailItem(gtx, th, &s.navClicks[StartSectionLocal], "Local Projects", fmt.Sprintf("%d", localCount), active == StartSectionLocal, func() {
+				s.SetActiveSection(StartSectionLocal)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutRailItem(gtx, th, &s.navClicks[StartSectionRemote], "Remote Server", remoteMeta, s.activeSection == StartSectionRemote, func() {
-				s.activeSection = StartSectionRemote
+			return s.layoutRailItem(gtx, th, &s.navClicks[StartSectionRemote], "Remote Server", remoteMeta, active == StartSectionRemote, func() {
+				s.SetActiveSection(StartSectionRemote)
 			})
 		}),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
@@ -594,8 +604,8 @@ func (s *StartScreen) layoutLeftRail(gtx layout.Context, th *theme.Theme) layout
 			return s.layoutRailDividerHeader(gtx, th, "DIAGNOSTICS / QUICK TEST")
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutRailItem(gtx, th, &s.navClicks[StartSectionQuickTest], "Quick Test", fmt.Sprintf("%d", len(quickTestRefs)), s.activeSection == StartSectionQuickTest, func() {
-				s.activeSection = StartSectionQuickTest
+			return s.layoutRailItem(gtx, th, &s.navClicks[StartSectionQuickTest], "Quick Test", fmt.Sprintf("%d", len(quickTestRefs)), active == StartSectionQuickTest, func() {
+				s.SetActiveSection(StartSectionQuickTest)
 			})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -655,7 +665,7 @@ func (s *StartScreen) layoutRailItem(
 					lbl := material.Body2(th.Mat, meta)
 					lbl.TextSize = unit.Sp(9.5)
 					lbl.MaxLines = 1
-					lbl.Color = th.Pal.TextMuted
+					lbl.Color = th.Pal.TextSecondary
 					return lbl.Layout(gtx)
 				}),
 			)
@@ -680,7 +690,7 @@ func (s *StartScreen) layoutRailDividerHeader(gtx layout.Context, th *theme.Them
 				lbl.TextSize = unit.Sp(8.5)
 				lbl.Font.Weight = font.SemiBold
 				lbl.MaxLines = 1
-				lbl.Color = th.Pal.TextMuted
+				lbl.Color = th.Pal.TextSecondary
 				return lbl.Layout(gtx)
 			}),
 		)
@@ -689,19 +699,25 @@ func (s *StartScreen) layoutRailDividerHeader(gtx layout.Context, th *theme.Them
 }
 
 func (s *StartScreen) layoutRailEnvFooter(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	shortDir := shortenPath(s.projectsDir, 22)
+	dirLeaf := shortDirLeaf(s.projectsDir, 13)
+	ramVal := "Inactive"
+	ramCol := th.Pal.StatusCaution
+	if s.ramGuardActive {
+		ramVal = "Active"
+		ramCol = th.Pal.StatusNominal
+	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutRailDividerHeader(gtx, th, "ENVIRONMENT")
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.PropRowText(gtx, th, "Projects Dir", shortDir, false)
+			return components.PropRowText(gtx, th, "Projects Dir", dirLeaf, false)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowText(gtx, th, "Vault Format", "APTVLT01", true)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutEnvStatusRow(gtx, th, "RAM Guard", "Active", th.Pal.StatusNominal, false)
+			return s.layoutEnvStatusRow(gtx, th, "RAM Guard", ramVal, ramCol, false)
 		}),
 	)
 }
@@ -764,7 +780,7 @@ func (s *StartScreen) layoutEnvStatusRow(gtx layout.Context, th *theme.Theme, la
 func (s *StartScreen) layoutCenterExplorer(gtx layout.Context, th *theme.Theme, ctrl *app.Controller) layout.Dimensions {
 	paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: gtx.Constraints.Max}.Op())
 
-	switch s.activeSection {
+	switch int(s.activeSection.Load()) {
 	case StartSectionRemote:
 		return s.layoutRemoteExplorer(gtx, th, ctrl)
 	case StartSectionQuickTest:
@@ -799,15 +815,15 @@ func (s *StartScreen) layoutLocalExplorer(gtx layout.Context, th *theme.Theme, c
 	}
 
 	headers := []string{"NAME", "SECURITY", "SIZE", "MODIFIED", "PATH"}
-	weights := []float32{0.25, 0.13, 0.11, 0.18, 0.33}
+	weights := []float32{0.24, 0.12, 0.11, 0.17, 0.36}
 
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.DockHeader(gtx, th, "Local Projects", func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, shortenPath(s.projectsDir, 44))
+				lbl := material.Body2(th.Mat, ShortenPath(s.projectsDir, 44))
 				lbl.TextSize = unit.Sp(9.5)
 				lbl.MaxLines = 1
-				lbl.Color = th.Pal.TextMuted
+				lbl.Color = th.Pal.TextSecondary
 				return lbl.Layout(gtx)
 			})
 		}),
@@ -875,87 +891,42 @@ func (s *StartScreen) layoutLocalProjectRow(
 		}
 	}
 
-	rowH := gtx.Dp(unit.Dp(26))
-	totalW := gtx.Constraints.Max.X
-	colWidths := computeColWidths(totalW, weights)
-
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		bg := th.Pal.BgPanel
-		if idx%2 == 1 {
-			bg = th.Pal.BgRowAlt
-		}
-		if selected {
-			bg = th.Pal.BgSelection
-		} else if clk.Hovered() {
-			bg = th.Pal.BgHover
-		}
-
-		paint.FillShape(gtx.Ops, bg, clip.Rect{Max: image.Pt(totalW, rowH)}.Op())
-		if selected {
-			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(2, rowH)}.Op())
-		}
-
-		x := 0
-		for cIdx, cw := range colWidths {
-			if cIdx > 0 && x < totalW {
-				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-					Min: image.Pt(x, 0),
-					Max: image.Pt(x+1, rowH),
-				}.Op())
+		return layoutTableRow(gtx, th, 26, idx, weights, selected, clk.Hovered(), func(gtx layout.Context, cIdx, cw int) layout.Dimensions {
+			switch cIdx {
+			case 0:
+				lbl := material.Body2(th.Mat, ent.Name)
+				lbl.TextSize = unit.Sp(10.5)
+				lbl.Font.Weight = font.SemiBold
+				lbl.MaxLines = 1
+				lbl.Color = th.Pal.TextPrimary
+				return lbl.Layout(gtx)
+			case 1:
+				if ent.Encrypted {
+					return industrialBadge(gtx, th, "LOCKED", components.ToneCaution)
+				}
+				return industrialBadge(gtx, th, "OPEN", components.ToneNominal)
+			case 2:
+				lbl := material.Body2(th.Mat, formatBytes(ent.SizeBytes))
+				lbl.TextSize = unit.Sp(10)
+				lbl.MaxLines = 1
+				lbl.Color = th.Pal.TextSecondary
+				return lbl.Layout(gtx)
+			case 3:
+				lbl := material.Body2(th.Mat, ent.ModTime.Format("2006-01-02 15:04"))
+				lbl.TextSize = unit.Sp(10)
+				lbl.MaxLines = 1
+				lbl.Color = th.Pal.TextSecondary
+				return lbl.Layout(gtx)
+			default:
+				maxChars := max(18, (cw-gtx.Dp(unit.Dp(16)))/6)
+				lbl := material.Body2(th.Mat, ShortenPath(ent.Path, maxChars))
+				lbl.TextSize = unit.Sp(9.5)
+				lbl.MaxLines = 1
+				lbl.Color = th.Pal.TextSecondary
+				return lbl.Layout(gtx)
 			}
-			if cw > 0 {
-				off := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
-				cClip := clip.Rect{Max: image.Pt(cw, rowH)}.Push(gtx.Ops)
-				cgtx := gtx
-				cgtx.Constraints = layout.Exact(image.Pt(cw, rowH))
-				layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min = image.Point{}
-						switch cIdx {
-						case 0:
-							lbl := material.Body2(th.Mat, ent.Name)
-							lbl.TextSize = unit.Sp(10.5)
-							lbl.Font.Weight = font.SemiBold
-							lbl.MaxLines = 1
-							lbl.Color = th.Pal.TextPrimary
-							return lbl.Layout(gtx)
-						case 1:
-							if ent.Encrypted {
-								return industrialBadge(gtx, th, "LOCKED", components.ToneCaution)
-							}
-							return industrialBadge(gtx, th, "OPEN", components.ToneNominal)
-						case 2:
-							lbl := material.Body2(th.Mat, formatBytes(ent.SizeBytes))
-							lbl.TextSize = unit.Sp(10)
-							lbl.MaxLines = 1
-							lbl.Color = th.Pal.TextSecondary
-							return lbl.Layout(gtx)
-						case 3:
-							lbl := material.Body2(th.Mat, ent.ModTime.Format("2006-01-02 15:04"))
-							lbl.TextSize = unit.Sp(10)
-							lbl.MaxLines = 1
-							lbl.Color = th.Pal.TextSecondary
-							return lbl.Layout(gtx)
-						default:
-							lbl := material.Body2(th.Mat, ent.Path)
-							lbl.TextSize = unit.Sp(9.5)
-							lbl.MaxLines = 1
-							lbl.Color = th.Pal.TextMuted
-							return lbl.Layout(gtx)
-						}
-					})
-				})
-				cClip.Pop()
-				off.Pop()
-			}
-			x += cw
-		}
-
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-			Min: image.Pt(0, rowH-1),
-			Max: image.Pt(totalW, rowH),
-		}.Op())
-		return layout.Dimensions{Size: image.Pt(totalW, rowH)}
+		})
 	})
 }
 
@@ -1006,11 +977,10 @@ func (s *StartScreen) layoutRemoteExplorer(gtx layout.Context, th *theme.Theme, 
 				lbl := material.Body2(th.Mat, remoteStatus)
 				lbl.TextSize = unit.Sp(9.5)
 				lbl.MaxLines = 1
-				lbl.Color = th.Pal.TextMuted
+				lbl.Color = th.Pal.TextSecondary
 				return lbl.Layout(gtx)
 			})
 		}),
-		// Server connection bar
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			w := gtx.Constraints.Max.X
 			macro := op.Record(gtx.Ops)
@@ -1108,75 +1078,39 @@ func (s *StartScreen) layoutRemoteVaultRow(
 		s.mu.Unlock()
 	}
 
-	rowH := gtx.Dp(unit.Dp(26))
-	totalW := gtx.Constraints.Max.X
-	colWidths := computeColWidths(totalW, weights)
-
-	bg := th.Pal.BgPanel
-	if idx%2 == 1 {
-		bg = th.Pal.BgRowAlt
-	}
-	if selected {
-		bg = th.Pal.BgSelection
-	}
-	paint.FillShape(gtx.Ops, bg, clip.Rect{Max: image.Pt(totalW, rowH)}.Op())
-	if selected {
-		paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(2, rowH)}.Op())
-	}
-
-	x := 0
-	for cIdx, cw := range colWidths {
-		if cIdx > 0 && x < totalW {
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(x, 0), Max: image.Pt(x+1, rowH)}.Op())
+	return layoutTableRow(gtx, th, 26, idx, weights, selected, false, func(gtx layout.Context, cIdx, _ int) layout.Dimensions {
+		switch cIdx {
+		case 0:
+			lbl := material.Body2(th.Mat, v.VaultID)
+			lbl.TextSize = unit.Sp(10)
+			lbl.Font.Weight = font.SemiBold
+			lbl.MaxLines = 1
+			lbl.Color = th.Pal.TextPrimary
+			return lbl.Layout(gtx)
+		case 1:
+			return industrialBadge(gtx, th, "BLIND VAULT", components.ToneCaution)
+		case 2:
+			lbl := material.Body2(th.Mat, fmt.Sprintf("r%d", v.Revision))
+			lbl.TextSize = unit.Sp(10)
+			lbl.MaxLines = 1
+			lbl.Color = th.Pal.TextSecondary
+			return lbl.Layout(gtx)
+		case 3:
+			lbl := material.Body2(th.Mat, formatBytes(int64(v.BucketSize)))
+			lbl.TextSize = unit.Sp(10)
+			lbl.MaxLines = 1
+			lbl.Color = th.Pal.TextSecondary
+			return lbl.Layout(gtx)
+		case 4:
+			lbl := material.Body2(th.Mat, v.UpdatedAt.Format("2006-01-02 15:04"))
+			lbl.TextSize = unit.Sp(10)
+			lbl.MaxLines = 1
+			lbl.Color = th.Pal.TextSecondary
+			return lbl.Layout(gtx)
+		default:
+			return industrialButton(gtx, th, clk, "Unlock", false, s.busy.Load(), 20)
 		}
-		if cw > 0 {
-			off := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
-			cClip := clip.Rect{Max: image.Pt(cw, rowH)}.Push(gtx.Ops)
-			cgtx := gtx
-			cgtx.Constraints = layout.Exact(image.Pt(cw, rowH))
-			layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min = image.Point{}
-					switch cIdx {
-					case 0:
-						lbl := material.Body2(th.Mat, v.VaultID)
-						lbl.TextSize = unit.Sp(10)
-						lbl.Font.Weight = font.SemiBold
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextPrimary
-						return lbl.Layout(gtx)
-					case 1:
-						return industrialBadge(gtx, th, "BLIND VAULT", components.ToneCaution)
-					case 2:
-						lbl := material.Body2(th.Mat, fmt.Sprintf("r%d", v.Revision))
-						lbl.TextSize = unit.Sp(10)
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextSecondary
-						return lbl.Layout(gtx)
-					case 3:
-						lbl := material.Body2(th.Mat, formatBytes(int64(v.BucketSize)))
-						lbl.TextSize = unit.Sp(10)
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextSecondary
-						return lbl.Layout(gtx)
-					case 4:
-						lbl := material.Body2(th.Mat, v.UpdatedAt.Format("2006-01-02 15:04"))
-						lbl.TextSize = unit.Sp(10)
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextMuted
-						return lbl.Layout(gtx)
-					default:
-						return industrialButton(gtx, th, clk, "Unlock", false, s.busy.Load(), 20)
-					}
-				})
-			})
-			cClip.Pop()
-			off.Pop()
-		}
-		x += cw
-	}
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(totalW, rowH)}.Op())
-	return layout.Dimensions{Size: image.Pt(totalW, rowH)}
+	})
 }
 
 func (s *StartScreen) layoutRemoteProjectRow(
@@ -1200,73 +1134,43 @@ func (s *StartScreen) layoutRemoteProjectRow(
 		}
 	}
 
-	rowH := gtx.Dp(unit.Dp(26))
-	totalW := gtx.Constraints.Max.X
-	colWidths := computeColWidths(totalW, weights)
-
-	bg := th.Pal.BgPanel
-	if rowIdx%2 == 1 {
-		bg = th.Pal.BgRowAlt
-	}
-	paint.FillShape(gtx.Ops, bg, clip.Rect{Max: image.Pt(totalW, rowH)}.Op())
-
-	x := 0
-	for cIdx, cw := range colWidths {
-		if cIdx > 0 && x < totalW {
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(x, 0), Max: image.Pt(x+1, rowH)}.Op())
+	return layoutTableRow(gtx, th, 26, rowIdx, weights, false, false, func(gtx layout.Context, cIdx, _ int) layout.Dimensions {
+		switch cIdx {
+		case 0:
+			lbl := material.Body2(th.Mat, p.Name)
+			lbl.TextSize = unit.Sp(10)
+			lbl.Font.Weight = font.SemiBold
+			lbl.MaxLines = 1
+			lbl.Color = th.Pal.TextPrimary
+			return lbl.Layout(gtx)
+		case 1:
+			return industrialBadge(gtx, th, "TEAM GIT", components.ToneAccent)
+		case 2:
+			rev := string(p.Revision)
+			if len(rev) > 8 {
+				rev = rev[:8]
+			}
+			lbl := material.Body2(th.Mat, rev)
+			lbl.TextSize = unit.Sp(10)
+			lbl.MaxLines = 1
+			lbl.Color = th.Pal.TextSecondary
+			return lbl.Layout(gtx)
+		case 3:
+			lbl := material.Body2(th.Mat, fmt.Sprintf("%d online", p.ActiveUsers))
+			lbl.TextSize = unit.Sp(10)
+			lbl.MaxLines = 1
+			lbl.Color = th.Pal.TextSecondary
+			return lbl.Layout(gtx)
+		case 4:
+			lbl := material.Body2(th.Mat, p.UpdatedAt.Format("2006-01-02 15:04"))
+			lbl.TextSize = unit.Sp(10)
+			lbl.MaxLines = 1
+			lbl.Color = th.Pal.TextSecondary
+			return lbl.Layout(gtx)
+		default:
+			return industrialButton(gtx, th, clk, "Open", false, s.busy.Load(), 20)
 		}
-		if cw > 0 {
-			off := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
-			cClip := clip.Rect{Max: image.Pt(cw, rowH)}.Push(gtx.Ops)
-			cgtx := gtx
-			cgtx.Constraints = layout.Exact(image.Pt(cw, rowH))
-			layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min = image.Point{}
-					switch cIdx {
-					case 0:
-						lbl := material.Body2(th.Mat, p.Name)
-						lbl.TextSize = unit.Sp(10)
-						lbl.Font.Weight = font.SemiBold
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextPrimary
-						return lbl.Layout(gtx)
-					case 1:
-						return industrialBadge(gtx, th, "TEAM GIT", components.ToneAccent)
-					case 2:
-						rev := string(p.Revision)
-						if len(rev) > 8 {
-							rev = rev[:8]
-						}
-						lbl := material.Body2(th.Mat, rev)
-						lbl.TextSize = unit.Sp(10)
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextSecondary
-						return lbl.Layout(gtx)
-					case 3:
-						lbl := material.Body2(th.Mat, fmt.Sprintf("%d online", p.ActiveUsers))
-						lbl.TextSize = unit.Sp(10)
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextSecondary
-						return lbl.Layout(gtx)
-					case 4:
-						lbl := material.Body2(th.Mat, p.UpdatedAt.Format("2006-01-02 15:04"))
-						lbl.TextSize = unit.Sp(10)
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextMuted
-						return lbl.Layout(gtx)
-					default:
-						return industrialButton(gtx, th, clk, "Open", false, s.busy.Load(), 20)
-					}
-				})
-			})
-			cClip.Pop()
-			off.Pop()
-		}
-		x += cw
-	}
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(totalW, rowH)}.Op())
-	return layout.Dimensions{Size: image.Pt(totalW, rowH)}
+	})
 }
 
 func (s *StartScreen) layoutQuickTestExplorer(gtx layout.Context, th *theme.Theme, ctrl *app.Controller) layout.Dimensions {
@@ -1285,10 +1189,14 @@ func (s *StartScreen) layoutQuickTestExplorer(gtx layout.Context, th *theme.Them
 		}
 	}
 
+	s.mu.Lock()
+	qtErr := s.quickTestErr
+	s.mu.Unlock()
+
 	headers := []string{"REF ID", "AIRFRAME", "REGIME", "NOTES", "ACTION"}
 	weights := []float32{0.14, 0.20, 0.20, 0.31, 0.15}
 
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.DockHeader(gtx, th, "Quick Test — Solver Reference Airframes", nil)
 		}),
@@ -1310,6 +1218,17 @@ func (s *StartScreen) layoutQuickTestExplorer(gtx layout.Context, th *theme.Them
 			call.Add(gtx.Ops)
 			return layout.Dimensions{Size: image.Pt(w, dims.Size.Y)}
 		}),
+	}
+
+	if qtErr != "" {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return statusBanner(gtx, th, qtErr, components.ToneCritical)
+			})
+		}))
+	}
+
+	children = append(children,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layoutTableHeader(gtx, th, headers, weights)
 		}),
@@ -1322,88 +1241,57 @@ func (s *StartScreen) layoutQuickTestExplorer(gtx layout.Context, th *theme.Them
 				clk := &s.quickTestClicks[item.origIdx]
 				for clk.Clicked(gtx) {
 					if !s.busy.Load() {
+						if err := ctrl.LoadReferenceAircraft(item.ref.ID); err != nil {
+							s.mu.Lock()
+							s.quickTestErr = fmt.Sprintf("Failed to load %s: %v", item.ref.Name, err)
+							s.mu.Unlock()
+							ctrl.MarkDirty(app.DirtyLayout)
+							continue
+						}
+						s.mu.Lock()
+						s.quickTestErr = ""
+						s.mu.Unlock()
 						s.ClearPasswordEditors()
-						_ = ctrl.LoadReferenceAircraft(item.ref.ID)
 						ctrl.SetStartScreenOpen(false)
 						ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
 					}
 				}
-				return layoutQuickTestRow(gtx, th, idx, item.ref, weights, clk, s.busy.Load())
-			})
-		}),
-	)
-}
-
-func layoutQuickTestRow(
-	gtx layout.Context,
-	th *theme.Theme,
-	idx int,
-	ref quickTestRef,
-	weights []float32,
-	clk *widget.Clickable,
-	disabled bool,
-) layout.Dimensions {
-	rowH := gtx.Dp(unit.Dp(28))
-	totalW := gtx.Constraints.Max.X
-	colWidths := computeColWidths(totalW, weights)
-
-	bg := th.Pal.BgPanel
-	if idx%2 == 1 {
-		bg = th.Pal.BgRowAlt
-	}
-	paint.FillShape(gtx.Ops, bg, clip.Rect{Max: image.Pt(totalW, rowH)}.Op())
-
-	x := 0
-	for cIdx, cw := range colWidths {
-		if cIdx > 0 && x < totalW {
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(x, 0), Max: image.Pt(x+1, rowH)}.Op())
-		}
-		if cw > 0 {
-			off := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
-			cClip := clip.Rect{Max: image.Pt(cw, rowH)}.Push(gtx.Ops)
-			cgtx := gtx
-			cgtx.Constraints = layout.Exact(image.Pt(cw, rowH))
-			layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min = image.Point{}
+				return layoutTableRow(gtx, th, 28, idx, weights, false, false, func(gtx layout.Context, cIdx, _ int) layout.Dimensions {
 					switch cIdx {
 					case 0:
-						lbl := material.Body2(th.Mat, ref.ID)
+						lbl := material.Body2(th.Mat, item.ref.ID)
 						lbl.TextSize = unit.Sp(10)
 						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextMuted
+						lbl.Color = th.Pal.TextSecondary
 						return lbl.Layout(gtx)
 					case 1:
-						lbl := material.Body2(th.Mat, ref.Name)
+						lbl := material.Body2(th.Mat, item.ref.Name)
 						lbl.TextSize = unit.Sp(10.5)
 						lbl.Font.Weight = font.SemiBold
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextPrimary
 						return lbl.Layout(gtx)
 					case 2:
-						lbl := material.Body2(th.Mat, ref.Regime)
+						lbl := material.Body2(th.Mat, item.ref.Regime)
 						lbl.TextSize = unit.Sp(10)
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextSecondary
 						return lbl.Layout(gtx)
 					case 3:
-						lbl := material.Body2(th.Mat, ref.Notes)
+						lbl := material.Body2(th.Mat, item.ref.Notes)
 						lbl.TextSize = unit.Sp(10)
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextSecondary
 						return lbl.Layout(gtx)
 					default:
-						return industrialButton(gtx, th, clk, "Load Test", false, disabled, 20)
+						return industrialButton(gtx, th, clk, "Load Test", false, s.busy.Load(), 20)
 					}
 				})
 			})
-			cClip.Pop()
-			off.Pop()
-		}
-		x += cw
-	}
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(totalW, rowH)}.Op())
-	return layout.Dimensions{Size: image.Pt(totalW, rowH)}
+		}),
+	)
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
 func (s *StartScreen) drainUnlockEvents(gtx layout.Context, ctrl *app.Controller) {
@@ -1472,7 +1360,7 @@ func (s *StartScreen) layoutDockedUnlockPanel(gtx layout.Context, th *theme.Them
 						lbl := material.Body2(th.Mat, "File: "+pathReadout)
 						lbl.TextSize = unit.Sp(9.5)
 						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextMuted
+						lbl.Color = th.Pal.TextSecondary
 						return lbl.Layout(gtx)
 					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
@@ -1527,11 +1415,8 @@ func (s *StartScreen) layoutNewProjectInspector(gtx layout.Context, th *theme.Th
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return s.inspectorList.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
-				return s.layoutInspectorRows(gtx, th, ctrl, pass, validationErr, createErr, statusMsg)
+				return s.layoutInspectorRows(gtx, th, ctrl, encryptOn, canCreate, pass, validationErr, createErr, statusMsg)
 			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutInspectorFooter(gtx, th, encryptOn, canCreate)
 		}),
 	)
 }
@@ -1545,10 +1430,7 @@ func (s *StartScreen) layoutNewProjectInspectorInline(gtx layout.Context, th *th
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutInspectorRows(gtx, th, ctrl, pass, validationErr, createErr, statusMsg)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutInspectorFooter(gtx, th, encryptOn, canCreate)
+			return s.layoutInspectorRows(gtx, th, ctrl, encryptOn, canCreate, pass, validationErr, createErr, statusMsg)
 		}),
 	)
 }
@@ -1620,6 +1502,7 @@ func (s *StartScreen) layoutInspectorRows(
 	gtx layout.Context,
 	th *theme.Theme,
 	ctrl *app.Controller,
+	encryptOn, canCreate bool,
 	pass, validationErr, createErr, statusMsg string,
 ) layout.Dimensions {
 	unitIdx := 0
@@ -1660,10 +1543,10 @@ func (s *StartScreen) layoutInspectorRows(
 				return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, shortenPath(outputReadout, 34))
+							lbl := material.Body2(th.Mat, ShortenPath(outputReadout, 34))
 							lbl.TextSize = unit.Sp(9.5)
 							lbl.MaxLines = 1
-							lbl.Color = th.Pal.TextMuted
+							lbl.Color = th.Pal.TextSecondary
 							return lbl.Layout(gtx)
 						}),
 					)
@@ -1803,7 +1686,7 @@ func (s *StartScreen) layoutInspectorRows(
 				dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, "PBKDF2-SHA512 600k · HKDF · bucket-padded · RAM-locked")
 					lbl.TextSize = unit.Sp(9.5)
-					lbl.Color = th.Pal.TextMuted
+					lbl.Color = th.Pal.TextSecondary
 					return lbl.Layout(gtx)
 				})
 				call := macro.Stop()
@@ -1836,10 +1719,15 @@ func (s *StartScreen) layoutInspectorRows(
 		}))
 	}
 
+	// Keep the primary create CTA directly attached beneath the form rows.
+	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return s.layoutInspectorActionBlock(gtx, th, encryptOn, canCreate)
+	}))
+
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
-func (s *StartScreen) layoutInspectorFooter(gtx layout.Context, th *theme.Theme, encryptOn, canCreate bool) layout.Dimensions {
+func (s *StartScreen) layoutInspectorActionBlock(gtx layout.Context, th *theme.Theme, encryptOn, canCreate bool) layout.Dimensions {
 	w := gtx.Constraints.Max.X
 	btnLabel := "Create Blank Project"
 	if s.busy.Load() {
@@ -1849,14 +1737,14 @@ func (s *StartScreen) layoutInspectorFooter(gtx layout.Context, th *theme.Theme,
 	}
 
 	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		bgtx := gtx
 		bgtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return industrialButton(bgtx, th, &s.createBtn, btnLabel, true, !canCreate, 28)
 	})
 	call := macro.Stop()
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, dims.Size.Y)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(w, 1)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(w, dims.Size.Y)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, dims.Size.Y-1), Max: image.Pt(w, dims.Size.Y)}.Op())
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: image.Pt(w, dims.Size.Y)}
 }
@@ -1871,6 +1759,13 @@ func (s *StartScreen) layoutStatusBar(gtx layout.Context, th *theme.Theme) layou
 	sgtx.Constraints.Min = image.Pt(totalW, 0)
 	sgtx.Constraints.Max = image.Pt(totalW, barH)
 
+	ramLabel := "RAM Guard: Unprotected"
+	ramCol := th.Pal.StatusCaution
+	if s.ramGuardActive {
+		ramLabel = "RAM Guard: PR_SET_DUMPABLE=0"
+		ramCol = th.Pal.StatusNominal
+	}
+
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(sgtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Dimensions{Size: image.Pt(0, barH)}
@@ -1882,7 +1777,7 @@ func (s *StartScreen) layoutStatusBar(gtx layout.Context, th *theme.Theme) layou
 			return components.StatusCell(gtx, th, "Vault: APTVLT01 (AES-256-GCM)", color.NRGBA{})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.StatusCell(gtx, th, "RAM Guard: PR_SET_DUMPABLE=0", th.Pal.StatusNominal)
+			return components.StatusCell(gtx, th, ramLabel, ramCol)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
@@ -2092,11 +1987,12 @@ func (s *StartScreen) triggerConnectRemote(ctrl *app.Controller) {
 		client, err := s.newRemoteClient(ctx, srvURL, srvAuth)
 		var vaults []server.BlindVaultSummary
 		var projs []server.ProjectSummary
+		var projErr error
 		if err == nil {
 			vaults, err = client.ListEncryptedVaults(ctx)
 		}
 		if err == nil {
-			projs, _ = client.ListProjects(ctx)
+			projs, projErr = client.ListProjects(ctx)
 		}
 
 		s.mu.Lock()
@@ -2104,6 +2000,12 @@ func (s *StartScreen) triggerConnectRemote(ctrl *app.Controller) {
 			s.remoteErr = err.Error()
 			s.remoteStatus = "Connection failed"
 			s.remoteConnected = false
+		} else if projErr != nil {
+			s.remoteVaults = vaults
+			s.remoteProjects = nil
+			s.remoteErr = fmt.Sprintf("Listed %d vaults, but listing team projects failed: %v", len(vaults), projErr)
+			s.remoteConnected = true
+			s.remoteStatus = fmt.Sprintf("%d vaults · projects error", len(vaults))
 		} else {
 			s.remoteVaults = vaults
 			s.remoteProjects = projs
@@ -2130,15 +2032,19 @@ func (s *StartScreen) triggerOpenRemoteProject(ctrl *app.Controller, projectID s
 		if err == nil {
 			var snap *server.ProjectSnapshot
 			snap, err = client.GetSnapshot(ctx, projectID)
-			if err == nil && snap != nil && snap.Model != nil {
-				bundle := &storage.ProjectBundle{
-					Schema: storage.SchemaProjectBundle,
-					Manifest: storage.ProjectManifest{
-						Name: snap.Name,
-					},
-					Aircraft: snap.Model,
+			if err == nil {
+				if snap == nil || snap.Model == nil {
+					err = fmt.Errorf("remote project %q returned an empty snapshot", projectID)
+				} else {
+					bundle := &storage.ProjectBundle{
+						Schema: storage.SchemaProjectBundle,
+						Manifest: storage.ProjectManifest{
+							Name: snap.Name,
+						},
+						Aircraft: snap.Model,
+					}
+					err = ctrl.ApplyProjectBundle(bundle, "", "", 0, false, nil)
 				}
-				err = ctrl.ApplyProjectBundle(bundle, "", "", 0, false, nil)
 			}
 		}
 		s.mu.Lock()
@@ -2208,6 +2114,8 @@ func (s *StartScreen) openOrPromptLocalPath(ctrl *app.Controller, path string) {
 		s.mu.Lock()
 		s.unlockErr = fmt.Sprintf("Cannot read file: %v", err)
 		s.mu.Unlock()
+		s.activeSection.Store(StartSectionLocal)
+		ctrl.MarkDirty(app.DirtyLayout)
 		return
 	}
 	if locked {
@@ -2221,6 +2129,7 @@ func (s *StartScreen) openOrPromptLocalPath(ctrl *app.Controller, path string) {
 		s.remoteUnlockID = ""
 		s.unlockErr = ""
 		s.mu.Unlock()
+		s.activeSection.Store(StartSectionLocal)
 		ctrl.MarkDirty(app.DirtyLayout)
 		return
 	}
@@ -2232,6 +2141,7 @@ func (s *StartScreen) openOrPromptLocalPath(ctrl *app.Controller, path string) {
 		s.mu.Lock()
 		if err != nil {
 			s.unlockErr = err.Error()
+			s.activeSection.Store(StartSectionLocal)
 		} else {
 			s.unlockTarget = nil
 			s.unlockErr = ""
@@ -2314,6 +2224,66 @@ func drawHHairline(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	sz := image.Pt(gtx.Constraints.Max.X, 1)
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
 	return layout.Dimensions{Size: sz}
+}
+
+func layoutTableRow(
+	gtx layout.Context,
+	th *theme.Theme,
+	heightDp int,
+	rowIdx int,
+	weights []float32,
+	selected, hovered bool,
+	renderCell func(gtx layout.Context, cIdx, cw int) layout.Dimensions,
+) layout.Dimensions {
+	rowH := gtx.Dp(unit.Dp(heightDp))
+	totalW := gtx.Constraints.Max.X
+	colWidths := computeColWidths(totalW, weights)
+
+	bg := th.Pal.BgPanel
+	if rowIdx%2 == 1 {
+		bg = th.Pal.BgRowAlt
+	}
+	if selected {
+		bg = th.Pal.BgSelection
+	} else if hovered {
+		bg = th.Pal.BgHover
+	}
+
+	paint.FillShape(gtx.Ops, bg, clip.Rect{Max: image.Pt(totalW, rowH)}.Op())
+	if selected {
+		paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(2, rowH)}.Op())
+	}
+
+	x := 0
+	for cIdx, cw := range colWidths {
+		if cIdx > 0 && x < totalW {
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
+				Min: image.Pt(x, 0),
+				Max: image.Pt(x+1, rowH),
+			}.Op())
+		}
+		if cw > 0 {
+			off := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
+			cClip := clip.Rect{Max: image.Pt(cw, rowH)}.Push(gtx.Ops)
+			cgtx := gtx
+			cgtx.Constraints = layout.Exact(image.Pt(cw, rowH))
+			layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min = image.Point{}
+					return renderCell(gtx, cIdx, cw)
+				})
+			})
+			cClip.Pop()
+			off.Pop()
+		}
+		x += cw
+	}
+
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
+		Min: image.Pt(0, rowH-1),
+		Max: image.Pt(totalW, rowH),
+	}.Op())
+	return layout.Dimensions{Size: image.Pt(totalW, rowH)}
 }
 
 func propSectionHeader(gtx layout.Context, th *theme.Theme, title string) layout.Dimensions {
@@ -2669,7 +2639,7 @@ func layoutTableEmptyRow(gtx layout.Context, th *theme.Theme, msg string) layout
 	dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		lbl := material.Body2(th.Mat, msg)
 		lbl.TextSize = unit.Sp(10)
-		lbl.Color = th.Pal.TextMuted
+		lbl.Color = th.Pal.TextSecondary
 		return lbl.Layout(gtx)
 	})
 	call := macro.Stop()
@@ -2768,11 +2738,22 @@ func statusBanner(gtx layout.Context, th *theme.Theme, text string, tone compone
 	return layout.Dimensions{Size: rect.Max}
 }
 
-func shortenPath(p string, maxLen int) string {
-	if len(p) <= maxLen || maxLen < 8 {
+// ShortenPath left-truncates p to at most maxRunes runes while preserving the trailing
+// filename/extension and UTF-8 validity.
+func ShortenPath(p string, maxRunes int) string {
+	runes := []rune(p)
+	if len(runes) <= maxRunes || maxRunes < 4 {
 		return p
 	}
-	return "…" + p[len(p)-(maxLen-1):]
+	return "…" + string(runes[len(runes)-(maxRunes-1):])
+}
+
+func shortDirLeaf(dir string, maxRunes int) string {
+	base := filepath.Base(filepath.Clean(dir))
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return ShortenPath(dir, maxRunes)
+	}
+	return ShortenPath("…/"+base, maxRunes)
 }
 
 func formatBytes(n int64) string {

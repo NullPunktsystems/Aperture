@@ -5,8 +5,10 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"gioui.org/gpu/headless"
 	"gioui.org/layout"
@@ -40,6 +42,57 @@ func TestPasswordStrengthScoring(t *testing.T) {
 	}
 }
 
+func TestShortenPathUTF8Safe(t *testing.T) {
+	p := "/home/ユーザー/航空機プロジェクト/設計図/yf-29-block1.aperture"
+	got := panels.ShortenPath(p, 24)
+	if !utf8.ValidString(got) {
+		t.Fatalf("ShortenPath produced invalid UTF-8: %q", got)
+	}
+	if len([]rune(got)) > 24 {
+		t.Fatalf("ShortenPath exceeded maxRunes: len=%d (%q)", len([]rune(got)), got)
+	}
+	if !strings.HasSuffix(got, "yf-29-block1.aperture") {
+		t.Fatalf("ShortenPath did not preserve filename suffix: %q", got)
+	}
+	if unchanged := panels.ShortenPath("short.aperture", 30); unchanged != "short.aperture" {
+		t.Fatalf("ShortenPath altered short path: %q", unchanged)
+	}
+}
+
+func TestStartScreenClearPasswordEditorsAndEmptyState(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+	defer ctrl.WipeSecretsOnShutdown()
+
+	emptyDir := t.TempDir()
+	scr := panels.NewStartScreen(emptyDir)
+	scr.SetProjectName("classified-wing")
+	scr.SetDraftPasswords("Secret-Pass-2026!", "Secret-Pass-2026!")
+	if !scr.HasDraftText() {
+		t.Fatalf("expected HasDraftText() == true after setting draft fields")
+	}
+
+	th := theme.New()
+	for _, dark := range []bool{true, false} {
+		if th.Dark != dark {
+			th.ToggleTheme()
+		}
+		gtx := makeTestContext(1920, 1080)
+		dims := scr.Layout(gtx, th, ctrl)
+		if dims.Size.X <= 0 || dims.Size.Y <= 0 {
+			t.Fatalf("empty-state StartScreen.Layout(dark=%v) returned zero dims: %v", dark, dims.Size)
+		}
+	}
+
+	scr.ClearPasswordEditors()
+	if scr.HasDraftText() {
+		t.Fatalf("expected HasDraftText() == false after ClearPasswordEditors()")
+	}
+}
+
 func TestStartScreenLayoutResponsiveAndThemes(t *testing.T) {
 	ctrl, err := app.NewController(nil)
 	if err != nil {
@@ -49,7 +102,6 @@ func TestStartScreenLayoutResponsiveAndThemes(t *testing.T) {
 	defer ctrl.WipeSecretsOnShutdown()
 
 	dir := t.TempDir()
-	// Seed one plaintext and one encrypted project for realistic table rendering.
 	bundle := ctrl.BuildProjectBundle()
 	bundle.Manifest.Name = "F-16 Agile Baseline"
 	if err := storage.SaveProjectBundleFile(filepath.Join(dir, "f16-baseline.aperture"), bundle); err != nil {
@@ -130,7 +182,10 @@ func TestStartScreenHeadlessScreenshots(t *testing.T) {
 	defer ctrl.CancelBackgroundRefresh()
 	defer ctrl.WipeSecretsOnShutdown()
 
-	projDir := t.TempDir()
+	projDir := filepath.Join(t.TempDir(), "projects")
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", projDir, err)
+	}
 	bundle := ctrl.BuildProjectBundle()
 	bundle.Manifest.Name = "YF-29 Block 1"
 	if err := storage.SaveProjectBundleFile(filepath.Join(projDir, "yf-29-block1.aperture"), bundle); err != nil {
@@ -232,5 +287,10 @@ func TestStartScreenHeadlessScreenshots(t *testing.T) {
 		s.SetProjectName("yf-29-block1")
 		s.SetEncryptEnabled(true)
 		s.SetDraftPasswords("Correct-Horse-Battery-Staple-2026!", "Correct-Horse-Battery-Staple-2026!")
+	})
+	renderShot("06_start_1920x1080_dark_remote.png", 1920, 1080, true, func(s *panels.StartScreen) {
+		s.SetActiveSection(panels.StartSectionRemote)
+		s.SetProjectName("yf-29-block1")
+		s.SetEncryptEnabled(false)
 	})
 }
