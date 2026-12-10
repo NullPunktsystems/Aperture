@@ -88,6 +88,15 @@ type LoopEditorPanel struct {
 	dragStaIdx      int
 	dragDirty       bool
 	dragHasPreview  bool
+
+	// Interactive slider scrub preview state (coalesces slider drags into 1 Undo commit)
+	sliderActive  *widget.Float
+	sliderField   string
+	sliderFusIdx  int
+	sliderStaIdx  int
+	sliderOrigFus model.FuselageSpec
+	sliderCurSec  model.FuselageSection
+	sliderDirty   bool
 }
 
 // NewLoopEditorPanel constructs an interactive 2D Cross-Section Loop Editor panel.
@@ -139,7 +148,11 @@ func (p *LoopEditorPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 			}
 			sIdx := p.ctrl.ActiveStation
 			sec := f.Sections[sIdx]
-			if p.pendingSec != nil && !p.autoApply {
+			if p.dragVert >= 0 && p.dragDirty && fIdx == p.dragFusIdx && sIdx == p.dragStaIdx {
+				sec = p.dragCurSec
+			} else if p.sliderActive != nil && p.sliderDirty && fIdx == p.sliderFusIdx && sIdx == p.sliderStaIdx {
+				sec = p.sliderCurSec
+			} else if p.pendingSec != nil && !p.autoApply {
 				sec = *p.pendingSec
 			}
 
@@ -343,9 +356,11 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 		verts[i] = toScreen(pt[0], pt[1])
 	}
 
-	// Handle pointer events inside the 2D canvas
+	// Handle pointer events inside the 2D canvas, coalescing drag moves so preview
+	// rebuilds execute at most once per frame after the event loop drains.
 	area := clip.Rect{Max: sz}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &p.canvasTag)
+	dragMoved := false
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
 			Target: &p.canvasTag,
@@ -392,18 +407,17 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 				sec = updated
 				p.dragCurSec = cloneFuselageSection(updated)
 				p.dragDirty = true
-				if p.autoApply {
-					p.previewStationSection(fIdx, sIdx, updated)
-				} else {
-					cp := cloneFuselageSection(updated)
-					p.pendingSec = &cp
-				}
-				p.ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+				dragMoved = true
 			}
 		case pointer.Release:
 			if p.dragVert >= 0 {
+				dragMoved = false
 				if p.autoApply {
 					p.finishDraggedStation(p.dragDirty)
+				} else if p.dragDirty {
+					cp := cloneFuselageSection(p.dragCurSec)
+					p.pendingSec = &cp
+					p.ctrl.MarkDirty(app.DirtyLayout)
 				}
 			}
 			p.dragVert = -1
@@ -412,16 +426,27 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 			p.dragOrigPending = nil
 		case pointer.Cancel:
 			if p.dragVert >= 0 {
+				dragMoved = false
 				if p.autoApply {
 					p.finishDraggedStation(false)
 				} else {
 					p.pendingSec = p.dragOrigPending
+					p.ctrl.MarkDirty(app.DirtyLayout)
 				}
 			}
 			p.dragVert = -1
 			p.dragDirty = false
 			p.dragPxPerM = 0
 			p.dragOrigPending = nil
+		}
+	}
+	if dragMoved && p.dragVert >= 0 {
+		if p.autoApply {
+			p.previewStationSection(p.dragFusIdx, p.dragStaIdx, p.dragCurSec)
+		} else {
+			cp := cloneFuselageSection(p.dragCurSec)
+			p.pendingSec = &cp
+			p.ctrl.MarkDirty(app.DirtyLayout)
 		}
 	}
 
@@ -812,7 +837,7 @@ func (p *LoopEditorPanel) layoutStationSliders(gtx layout.Context, th *theme.The
 			d, ch := components.FlyoutSliderRow(gtx, th, "Scale X (Width)", th.FormatLength(sec.Width), &p.slWidth)
 			if ch {
 				v := components.SliderValue(&p.slWidth, 0.05, 5.0)
-				p.mutateStation(fIdx, sIdx, "Station Width", func(s *model.FuselageSection) {
+				p.handleSliderChange(&p.slWidth, fIdx, sIdx, sec, "Station Width", func(s *model.FuselageSection) {
 					if len(s.ContourYZ) >= 3 && s.Width > 1e-4 {
 						scaleY := v / s.Width
 						for i := range s.ContourYZ {
@@ -828,7 +853,7 @@ func (p *LoopEditorPanel) layoutStationSliders(gtx layout.Context, th *theme.The
 			d, ch := components.FlyoutSliderRow(gtx, th, "Scale Y (Height)", th.FormatLength(sec.Height), &p.slHeight)
 			if ch {
 				v := components.SliderValue(&p.slHeight, 0.05, 4.5)
-				p.mutateStation(fIdx, sIdx, "Station Height", func(s *model.FuselageSection) {
+				p.handleSliderChange(&p.slHeight, fIdx, sIdx, sec, "Station Height", func(s *model.FuselageSection) {
 					if len(s.ContourYZ) >= 3 && s.Height > 1e-4 {
 						scaleZ := v / s.Height
 						for i := range s.ContourYZ {
@@ -844,7 +869,7 @@ func (p *LoopEditorPanel) layoutStationSliders(gtx layout.Context, th *theme.The
 			d, ch := components.FlyoutSliderRow(gtx, th, "Offset X (Station)", th.FormatLength(sec.StationX), &p.slStationX)
 			if ch {
 				v := components.SliderValue(&p.slStationX, -2.0, 25.0)
-				p.mutateStation(fIdx, sIdx, "Station X", func(s *model.FuselageSection) { s.StationX = v })
+				p.handleSliderChange(&p.slStationX, fIdx, sIdx, sec, "Station X", func(s *model.FuselageSection) { s.StationX = v })
 			}
 			return d
 		}),
@@ -852,7 +877,7 @@ func (p *LoopEditorPanel) layoutStationSliders(gtx layout.Context, th *theme.The
 			d, ch := components.FlyoutSliderRow(gtx, th, "Offset Z (Vertical)", th.FormatLength(sec.CenterZ), &p.slCenterZ)
 			if ch {
 				v := components.SliderValue(&p.slCenterZ, -1.5, 1.5)
-				p.mutateStation(fIdx, sIdx, "Station Z", func(s *model.FuselageSection) { s.CenterZ = v })
+				p.handleSliderChange(&p.slCenterZ, fIdx, sIdx, sec, "Station Z", func(s *model.FuselageSection) { s.CenterZ = v })
 			}
 			return d
 		}),
@@ -860,7 +885,7 @@ func (p *LoopEditorPanel) layoutStationSliders(gtx layout.Context, th *theme.The
 			d, ch := components.FlyoutSliderRow(gtx, th, "Upper Chine / Exp", fmt.Sprintf("%.2f", expTop), &p.slExpTop)
 			if ch {
 				v := components.SliderValue(&p.slExpTop, 0.6, 5.0)
-				p.mutateStation(fIdx, sIdx, "Upper Exponent", func(s *model.FuselageSection) {
+				p.handleSliderChange(&p.slExpTop, fIdx, sIdx, sec, "Upper Exponent", func(s *model.FuselageSection) {
 					if s.Shape == "" || s.Shape == "ellipse" {
 						s.Shape = "superellipse"
 					}
@@ -874,7 +899,7 @@ func (p *LoopEditorPanel) layoutStationSliders(gtx layout.Context, th *theme.The
 			d, ch := components.FlyoutSliderRow(gtx, th, "Lower Chine / Exp", fmt.Sprintf("%.2f", expBot), &p.slExpBot)
 			if ch {
 				v := components.SliderValue(&p.slExpBot, 0.6, 5.0)
-				p.mutateStation(fIdx, sIdx, "Lower Exponent", func(s *model.FuselageSection) {
+				p.handleSliderChange(&p.slExpBot, fIdx, sIdx, sec, "Lower Exponent", func(s *model.FuselageSection) {
 					if s.Shape == "" || s.Shape == "ellipse" {
 						s.Shape = "superellipse"
 					}
@@ -891,7 +916,7 @@ func (p *LoopEditorPanel) layoutStationSliders(gtx layout.Context, th *theme.The
 				d, ch := components.FlyoutSliderRow(gtx, th, "Arc Start (deg)", fmt.Sprintf("%.0f deg", arcStart), &p.slArcStart)
 				if ch {
 					v := components.SliderValue(&p.slArcStart, 0.0, 360.0)
-					p.mutateStation(fIdx, sIdx, "Open Arc Start", func(s *model.FuselageSection) {
+					p.handleSliderChange(&p.slArcStart, fIdx, sIdx, sec, "Open Arc Start", func(s *model.FuselageSection) {
 						s.OpenArcStartDeg = v
 						if s.OpenArcEndDeg <= v+15.0 {
 							s.OpenArcEndDeg = math.Min(540.0, v+15.0)
@@ -905,7 +930,7 @@ func (p *LoopEditorPanel) layoutStationSliders(gtx layout.Context, th *theme.The
 				d, ch := components.FlyoutSliderRow(gtx, th, "Arc End (deg)", fmt.Sprintf("%.0f deg", arcEnd), &p.slArcEnd)
 				if ch {
 					v := components.SliderValue(&p.slArcEnd, 15.0, 540.0)
-					p.mutateStation(fIdx, sIdx, "Open Arc End", func(s *model.FuselageSection) {
+					p.handleSliderChange(&p.slArcEnd, fIdx, sIdx, sec, "Open Arc End", func(s *model.FuselageSection) {
 						if v <= s.OpenArcStartDeg+15.0 {
 							v = s.OpenArcStartDeg + 15.0
 						}
@@ -917,7 +942,11 @@ func (p *LoopEditorPanel) layoutStationSliders(gtx layout.Context, th *theme.The
 			}),
 		)
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	if p.sliderActive != nil && !p.sliderActive.Dragging() {
+		p.finishSliderDrag()
+	}
+	return dims
 }
 
 // mutateStation routes all station edits through pendingSec when !autoApply
@@ -951,20 +980,67 @@ func (p *LoopEditorPanel) applyPending(fIdx int) {
 	p.pendingSec = nil
 }
 
-func (p *LoopEditorPanel) previewStationSection(fIdx, sIdx int, updated model.FuselageSection) {
-	if p.dragHasPreview {
-		_, _ = p.ctrl.Store.Undo()
-		p.dragHasPreview = false
+func (p *LoopEditorPanel) handleSliderChange(sl *widget.Float, fIdx, sIdx int, sec model.FuselageSection, field string, mut func(*model.FuselageSection)) {
+	if !p.autoApply {
+		p.mutateStation(fIdx, sIdx, field, mut)
+		return
 	}
-	orig := cloneFuselageSpec(p.dragOrigFus)
-	if sIdx < 0 || sIdx >= len(orig.Sections) {
+	if sl != nil && sl.Dragging() {
+		if p.sliderActive != sl {
+			if p.sliderActive != nil {
+				p.finishSliderDrag()
+			}
+			snap := p.ctrl.Store.Snapshot()
+			if snap == nil || fIdx < 0 || fIdx >= len(snap.Geometry.Fuselages) || sIdx < 0 || sIdx >= len(snap.Geometry.Fuselages[fIdx].Sections) {
+				return
+			}
+			p.sliderActive = sl
+			p.sliderField = field
+			p.sliderFusIdx = fIdx
+			p.sliderStaIdx = sIdx
+			p.sliderOrigFus = cloneFuselageSpec(snap.Geometry.Fuselages[fIdx])
+			p.sliderCurSec = cloneFuselageSection(sec)
+			p.sliderDirty = false
+		}
+		mut(&p.sliderCurSec)
+		p.sliderDirty = true
+		p.previewStationSection(p.sliderFusIdx, p.sliderStaIdx, p.sliderCurSec)
+		return
+	}
+	if p.sliderActive == sl {
+		mut(&p.sliderCurSec)
+		p.sliderDirty = true
+		p.finishSliderDrag()
+		return
+	}
+	p.mutateStation(fIdx, sIdx, field, mut)
+}
+
+func (p *LoopEditorPanel) finishSliderDrag() {
+	if p.sliderActive == nil {
+		return
+	}
+	fIdx := p.sliderFusIdx
+	sIdx := p.sliderStaIdx
+	field := p.sliderField
+	orig := cloneFuselageSpec(p.sliderOrigFus)
+	finalSec := cloneFuselageSection(p.sliderCurSec)
+	dirty := p.sliderDirty
+
+	p.sliderActive = nil
+	p.sliderDirty = false
+	p.dragHasPreview = false
+	p.ctrl.SetPreviewModel(nil)
+
+	if !dirty || sIdx < 0 || sIdx >= len(orig.Sections) {
 		return
 	}
 	nextFus := cloneFuselageSpec(orig)
-	nextFus.Sections[sIdx] = cloneFuselageSection(updated)
+	nextFus.Sections[sIdx] = finalSec
+	newActive := nextFus.SortSections(sIdx)
 	cmd := &model.FuncCommand{
-		CmdID: fmt.Sprintf("preview-sta-%d-%d", fIdx, sIdx),
-		Desc:  "Preview Cross-Section",
+		CmdID: fmt.Sprintf("edit-sta-%d-%d-%s", fIdx, sIdx, field),
+		Desc:  fmt.Sprintf("Edit %s station %d %s", orig.Name, sIdx+1, field),
 		Paths: []string{"geometry.fuselages"},
 		DoFn: func(m *model.AircraftModel) error {
 			if fIdx >= 0 && fIdx < len(m.Geometry.Fuselages) {
@@ -979,11 +1055,26 @@ func (p *LoopEditorPanel) previewStationSection(fIdx, sIdx int, updated model.Fu
 			return nil
 		},
 	}
-	if _, _, err := p.ctrl.Store.Commit(cmd); err == nil {
-		p.dragHasPreview = true
-		p.ctrl.RebuildScene()
-		p.ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+	if err := p.ctrl.CommitEditInteractive(cmd); err == nil && newActive >= 0 {
+		p.ctrl.ActiveStation = newActive
 	}
+}
+
+func (p *LoopEditorPanel) previewStationSection(fIdx, sIdx int, updated model.FuselageSection) {
+	snap := p.ctrl.Store.Snapshot()
+	if snap == nil || fIdx < 0 || fIdx >= len(snap.Geometry.Fuselages) {
+		return
+	}
+	if sIdx < 0 || sIdx >= len(snap.Geometry.Fuselages[fIdx].Sections) {
+		return
+	}
+	preview, err := snap.Clone()
+	if err != nil {
+		return
+	}
+	preview.Geometry.Fuselages[fIdx].Sections[sIdx] = cloneFuselageSection(updated)
+	p.dragHasPreview = true
+	p.ctrl.SetPreviewModel(preview)
 }
 
 func (p *LoopEditorPanel) finishDraggedStation(commit bool) {
@@ -995,7 +1086,7 @@ func (p *LoopEditorPanel) finishDraggedStation(commit bool) {
 	p.dragHasPreview = false
 
 	if hadPreview {
-		_, _ = p.ctrl.Store.Undo()
+		p.ctrl.SetPreviewModel(nil)
 	}
 	if commit && sIdx >= 0 && sIdx < len(orig.Sections) {
 		nextFus := cloneFuselageSpec(orig)
@@ -1021,10 +1112,7 @@ func (p *LoopEditorPanel) finishDraggedStation(commit bool) {
 		if err := p.ctrl.CommitEditInteractive(cmd); err == nil && newActive >= 0 {
 			p.ctrl.ActiveStation = newActive
 		}
-		return
 	}
-	p.ctrl.RebuildScene()
-	p.ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
 }
 
 func editFuselageStationSorted(ctrl *app.Controller, fIdx, sIdx int, field string, mut func(*model.FuselageSection)) {

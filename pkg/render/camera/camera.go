@@ -133,20 +133,28 @@ func (c State) WorldPerPixel(viewH int, dist float64) float64 {
 }
 
 // Zoom scales distance / ortho half-height multiplicatively (factor < 1 zooms in).
+// In perspective mode, scrolling in past 0.45m smoothly dollies Target forward
+// along the view ray so the camera can fly inside hollow cockpits, intakes, and nacelles.
 func (c *State) Zoom(factor float64) {
 	if factor <= 0 {
 		return
 	}
-	c.Distance *= factor
-	if c.Distance < 1.5 {
-		c.Distance = 1.5
+	nextDist := c.Distance * factor
+	if c.Proj == Perspective && factor < 1.0 && (c.Distance <= 0.45 || nextDist < 0.45) {
+		step := (1.0 - factor) * math.Max(0.40, c.Distance*1.5)
+		_, _, fwd := c.Basis()
+		c.Target = c.Target.Add(fwd.Scale(step))
+	}
+	c.Distance = nextDist
+	if c.Distance < 0.12 {
+		c.Distance = 0.12
 	}
 	if c.Distance > 250.0 {
 		c.Distance = 250.0
 	}
 	c.OrthoHalfH *= factor
-	if c.OrthoHalfH < 0.4 {
-		c.OrthoHalfH = 0.4
+	if c.OrthoHalfH < 0.06 {
+		c.OrthoHalfH = 0.06
 	}
 	if c.OrthoHalfH > 150.0 {
 		c.OrthoHalfH = 150.0
@@ -276,6 +284,9 @@ func (c State) ProjMatrix(aspect float64) Mat4 {
 	near := c.Near
 	if near <= 0 {
 		near = 0.05
+	}
+	if c.Proj == Perspective && c.Distance > 0 {
+		near = math.Min(near, math.Max(0.015, c.Distance*0.03))
 	}
 	far := c.Far
 	if far <= near+1 {

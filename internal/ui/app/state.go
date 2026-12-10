@@ -5,7 +5,9 @@ package app
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
+	"hash/fnv"
 	"image"
 	"math"
 	"strings"
@@ -361,6 +363,12 @@ type Controller struct {
 	// Transient race-free interactive drag previews (never mutate Store.Snapshot in-place).
 	previewModel    *model.AircraftModel
 	previewHardware *hardware.HardwareLayout
+
+	// Cached procedural 3D hardware meshes (engines, seats, plumbing) keyed by layout + clashes,
+	// avoiding rebuilding multi-thousand-triangle engine assemblies on every airframe drag frame.
+	cachedHWParts []scene.MovingPartMesh
+	cachedHWKey   uint64
+	cachedHWValid bool
 
 	// Non-blocking debounced background physics solver state (async.go)
 	bgMu        sync.Mutex
@@ -721,10 +729,15 @@ func (c *Controller) ClearPreview() {
 // via live pkg/geom meshing, live L2 VLM Cp overlay, and any pending AI ghost proposal.
 func (c *Controller) RebuildScene() {
 	c.mu.RLock()
+	isPreview := c.previewModel != nil
 	cur := c.previewModel
 	if cur == nil {
 		cur = c.Store.Snapshot()
 	}
+	shading := c.Shading
+	cachedHWParts := c.cachedHWParts
+	cachedHWKey := c.cachedHWKey
+	cachedHWValid := c.cachedHWValid
 	var ghost *scene.MeshBuffer
 	for i := len(c.Proposals) - 1; i >= 0; i-- {
 		if c.Proposals[i].Status == ProposalPending && c.Proposals[i].Candidate != nil {
@@ -765,10 +778,12 @@ func (c *Controller) RebuildScene() {
 	meshBuf := BuildLiveGeomMesh(cur)
 
 	var overlay *scene.AeroOverlay
-	if showRCS && radarRep != nil && radarRep.RCS != nil && len(radarRep.RCS.FacetHotspotDBSM) > 0 {
-		overlay = buildLiveRCSOverlay(meshBuf, radarRep.RCS.FacetHotspotDBSM)
-	} else {
-		overlay = buildLiveAeroOverlay(meshBuf, cur, aeroSt)
+	if !(isPreview && shading == swrast.ShadingMatte) {
+		if showRCS && radarRep != nil && radarRep.RCS != nil && len(radarRep.RCS.FacetHotspotDBSM) > 0 {
+			overlay = buildLiveRCSOverlay(meshBuf, radarRep.RCS.FacetHotspotDBSM)
+		} else {
+			overlay = buildLiveAeroOverlay(meshBuf, cur, aeroSt)
+		}
 	}
 
 	var cones []scene.MachCone
@@ -790,8 +805,19 @@ func (c *Controller) RebuildScene() {
 	// Sync moving-parts kinematics rig and build articulated 3D meshes
 	movingMeshes := c.buildMovingPartSceneMeshes(cur)
 
-	// Build 3D hardware cutaway meshes (internal & external, with clash crimson highlight)
-	hwMeshes := buildHardwareSceneMeshes(hwLayout, clashSet)
+	// Reuse cached 3D hardware cutaway meshes when layout, clashes, and custom overrides are unchanged.
+	hwKey := hardwareCacheKey(hwLayout, clashSet)
+	var hwMeshes []scene.MovingPartMesh
+	if cachedHWValid && hwKey == cachedHWKey {
+		hwMeshes = cachedHWParts
+	} else {
+		hwMeshes = buildHardwareSceneMeshes(hwLayout, clashSet)
+		c.mu.Lock()
+		c.cachedHWParts = hwMeshes
+		c.cachedHWKey = hwKey
+		c.cachedHWValid = true
+		c.mu.Unlock()
+	}
 
 	// Build 3D XYZ Gizmo + Station Cross-Section Loops + Wing Control-Point Handles
 	var gizmo *scene.GizmoState
@@ -927,6 +953,54 @@ func (c *Controller) RebuildScene() {
 	c.sceneSnap.Store(sc)
 	c.sceneVersion.Add(1)
 	c.MarkDirty(DirtySceneGeom | DirtySceneAero)
+}
+
+func hardwareCacheKey(layout *hardware.HardwareLayout, clashSet map[string]bool) uint64 {
+	h := fnv.New64a()
+	var buf [8]byte
+	writeU64 := func(v uint64) {
+		binary.LittleEndian.PutUint64(buf[:], v)
+		_, _ = h.Write(buf[:])
+	}
+	writeStr := func(s string) {
+		writeU64(uint64(len(s)))
+		_, _ = h.Write([]byte(s))
+	}
+	writeBool := func(b bool) {
+		if b {
+			_, _ = h.Write([]byte{1})
+			return
+		}
+		_, _ = h.Write([]byte{0})
+	}
+
+	if layout == nil {
+		writeBool(false)
+		return h.Sum64()
+	}
+	writeBool(true)
+	writeU64(math.Float64bits(layout.FuelFraction))
+	writeU64(uint64(len(layout.Items)))
+	for _, it := range layout.Items {
+		writeStr(it.ID)
+		writeStr(it.CatalogID)
+		writeStr(string(it.Category))
+		writeStr(string(it.Mount))
+		writeBool(it.Symmetric)
+		writeU64(math.Float64bits(it.PositionCAD.X))
+		writeU64(math.Float64bits(it.PositionCAD.Y))
+		writeU64(math.Float64bits(it.PositionCAD.Z))
+		writeU64(math.Float64bits(it.LengthM))
+		writeU64(math.Float64bits(it.WidthM))
+		writeU64(math.Float64bits(it.HeightM))
+		writeU64(math.Float64bits(it.FuelCapacityKg))
+		writeU64(math.Float64bits(it.FuelFraction))
+		writeU64(math.Float64bits(it.CaptureAreaM2))
+		writeU64(math.Float64bits(it.DuctBendDeg))
+		writeBool(clashSet != nil && clashSet[it.ID])
+		writeStr(scene.GetCustomHardwareMeshOverride(it.ID))
+	}
+	return h.Sum64()
 }
 
 // ProposeDiff queues an AI/MCP diff for ghost-preview approval (or commits if AutoApproveMCP).
