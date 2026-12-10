@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 
 	"gioui.org/f32"
 	"gioui.org/layout"
@@ -28,8 +29,35 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 		return layout.Dimensions{Size: sz}
 	}
 	headerH := gtx.Dp(unit.Dp(24))
+	footerPad := gtx.Dp(unit.Dp(14))
+	// Auto-pad Y-axis max (+12% headroom) when not explicitly fixed so peaks never clip at top border
+	if spec.YAxis.Min == nil && spec.YAxis.Max == nil && len(spec.Series) > 0 {
+		yMin, yMax := math.Inf(1), math.Inf(-1)
+		for _, s := range spec.Series {
+			for _, y := range s.Y {
+				if !math.IsNaN(y) && !math.IsInf(y, 0) {
+					if y < yMin {
+						yMin = y
+					}
+					if y > yMax {
+						yMax = y
+					}
+				}
+			}
+		}
+		if !math.IsInf(yMin, 1) && !math.IsInf(yMax, -1) {
+			span := yMax - yMin
+			if span < 1e-6 {
+				span = 1.0
+			}
+			lo := yMin - 0.05*span
+			hi := yMax + 0.12*span
+			spec.YAxis.Min = &lo
+			spec.YAxis.Max = &hi
+		}
+	}
 	spec.Width = sz.X
-	spec.Height = max(40, sz.Y-headerH)
+	spec.Height = max(40, sz.Y-headerH-footerPad)
 	lay := plot.ComputeLayout(spec)
 	r := lay.PlotRect
 
@@ -186,10 +214,10 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 		drawTextAt(gtx, th, txt, max(4, plotBox.Min.X-46), py-6, unit.Sp(9), th.Pal.TextSecondary)
 	}
 
-	// X-axis title with units (centered below X ticks)
+	// X-axis title with units (centered cleanly below X ticks with zero overlap)
 	if xTitle := formatAxisTitle(spec.XAxis); xTitle != "" {
 		tx := plotBox.Min.X + plotBox.Dx()/2 - len(xTitle)*3
-		ty := min(sz.Y-14, plotBox.Max.Y+18)
+		ty := min(sz.Y-13, plotBox.Max.Y+18)
 		drawTextAt(gtx, th, xTitle, max(4, tx), ty, unit.Sp(10), th.Pal.TextSecondary)
 	}
 

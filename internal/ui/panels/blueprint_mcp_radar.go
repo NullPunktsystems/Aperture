@@ -90,11 +90,19 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, sheetLabel)
-					lbl.TextSize = unit.Sp(10)
-					lbl.MaxLines = 1
-					lbl.Color = th.Pal.TextPrimary
-					return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(gtx, lbl.Layout)
+					h := gtx.Dp(unit.Dp(22))
+					cgtx := gtx
+					cgtx.Constraints.Min = image.Pt(0, h)
+					cgtx.Constraints.Max.Y = h
+					return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, sheetLabel)
+							lbl.TextSize = unit.Sp(10)
+							lbl.MaxLines = 1
+							lbl.Color = th.Pal.TextPrimary
+							return lbl.Layout(gtx)
+						})
+					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return components.ToolButton(gtx, th, &p.btnNext, ">", false, func() {
@@ -176,7 +184,7 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 			sh := bp.Sheets[bp.ActiveSheet]
 			sw := math.Max(sh.Spec.WidthMM, 100.0)
 			shH := math.Max(sh.Spec.HeightMM, 100.0)
-			pad := 10.0
+			pad := 4.0
 			baseScale := math.Min((float64(sz.X)-2*pad)/sw, (float64(sz.Y)-2*pad)/shH)
 			scale := baseScale * p.zoom
 			ox := (float64(sz.X) - sw*scale) * 0.5
@@ -342,33 +350,53 @@ func (p *BlueprintDFMPanel) Title() string    { return "DFM Gate & TDP Export" }
 
 func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	bp := p.ctrl.LiveBlueprint
+	panelW := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
+	narrow := panelW < 280
+
 	hardBlocks, warns := 0, 0
 	dfmRows := make([][]components.TableCell, 0, len(p.ctrl.DFMFindings))
 	for _, f := range p.ctrl.DFMFindings {
 		tone := components.ToneCaution
-		if f.Severity == "BLOCK" || f.Severity == "HARD_BLOCK" {
+		sevLabel := "WARN"
+		if f.Severity == "BLOCK" || f.Severity == "HARD_BLOCK" || f.Severity == "HARD_FAIL" {
 			hardBlocks++
 			tone = components.ToneCritical
+			sevLabel = "BLOCK"
 		} else {
 			warns++
 		}
-		dfmRows = append(dfmRows, []components.TableCell{
-			{Text: f.Severity, IsBadge: true, Tone: tone},
-			{Text: f.RuleID},
-			{Text: fmt.Sprintf("%s: %s", f.PartName, f.Message)},
-		})
+		if narrow {
+			dfmRows = append(dfmRows, []components.TableCell{
+				{Text: sevLabel, IsBadge: true, Tone: tone},
+				{Text: fmt.Sprintf("%s: %s", f.RuleID, f.Message)},
+			})
+		} else {
+			dfmRows = append(dfmRows, []components.TableCell{
+				{Text: sevLabel, IsBadge: true, Tone: tone},
+				{Text: f.RuleID},
+				{Text: fmt.Sprintf("%s: %s", f.PartName, f.Message)},
+			})
+		}
 	}
 
-	gateSummary := fmt.Sprintf("READY (%d blk · %d warn)", hardBlocks, warns)
+	gateSummary := fmt.Sprintf("READY (%dB/%dW)", hardBlocks, warns)
 	if hardBlocks > 0 {
-		gateSummary = fmt.Sprintf("BLOCKED (%d blk · %d warn)", hardBlocks, warns)
+		gateSummary = fmt.Sprintf("BLOCKED (%dB/%dW)", hardBlocks, warns)
 	} else if warns > 0 {
-		gateSummary = fmt.Sprintf("WARN (%d blk · %d warn)", hardBlocks, warns)
+		gateSummary = fmt.Sprintf("WARN (%dB/%dW)", hardBlocks, warns)
 	}
 
-	stdStr := "MIL-DTL-31000B / ASME Y14.5-2018"
+	stdStr := "ASME Y14.5-2018"
 	if m := p.ctrl.Store.Snapshot(); m.Manufacturing.Standard != "" {
-		stdStr = "MIL-DTL-31000B / " + m.Manufacturing.Standard
+		stdStr = m.Manufacturing.Standard
+	}
+	if !narrow {
+		stdStr = "MIL-31000B / " + stdStr
+	}
+
+	exportLbl := "Export TDP .zip"
+	if narrow {
+		exportLbl = "Export TDP"
 	}
 
 	rows := []layout.Widget{
@@ -376,21 +404,28 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 			return components.PropRowText(gtx, th, "DFM Gate", gateSummary, false)
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return components.PropRowText(gtx, th, "TDP Size", fmt.Sprintf("%d KB (%d sheets)", len(bp.TDPArchive)/1024, len(bp.Sheets)), true)
+			return components.PropRowText(gtx, th, "TDP Size", fmt.Sprintf("%d KB (%d sh)", len(bp.TDPArchive)/1024, len(bp.Sheets)), true)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowText(gtx, th, "Standard", stdStr, false)
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return components.PropCategoryHeader(gtx, th, nil, fmt.Sprintf("Manufacturing Findings (%d)", len(dfmRows)), true, nil)
+			return components.PropCategoryHeader(gtx, th, nil, fmt.Sprintf("DFM Findings (%d)", len(dfmRows)), true, nil)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			if len(dfmRows) == 0 {
 				return textLinesPanel(gtx, th, []string{"Zero manufacturing blockers — ready for MIL-DTL-31000B TDP release."})
 			}
+			if narrow {
+				return components.DenseGridTable(gtx, th,
+					[]string{"Sev", "Finding"},
+					[]float32{0.65, 2.35},
+					dfmRows,
+				)
+			}
 			return components.DenseGridTable(gtx, th,
-				[]string{"Severity", "Code", "Detail"},
-				[]float32{0.65, 0.85, 2.5},
+				[]string{"Sev", "Rule", "Finding"},
+				[]float32{0.8, 1.0, 3.2},
 				dfmRows,
 			)
 		},
@@ -399,22 +434,20 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 	p.list.Axis = layout.Vertical
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.DockHeader(gtx, th, "DFM Gate & TDP Export", func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return components.ToolButton(gtx, th, &p.btnExport, "Export TDP .zip", true, func() {
-								_, _ = p.ctrl.ExportTDPToTemp()
-							})
+			return flatToolbar(gtx, th, 26,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.btnExport, exportLbl, true, func() {
+							_, _ = p.ctrl.ExportTDPToTemp()
 						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnRepair, "Auto-Repair", false, func() {
-							_ = p.ctrl.AutoRepairDFM()
-						})
-					}),
-				)
-			})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.btnRepair, "Auto-Repair", false, func() {
+						_ = p.ctrl.AutoRepairDFM()
+					})
+				}),
+			)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
@@ -609,50 +642,75 @@ func (p *RadarRCSPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 	rams := [4]string{"PEC", "Ferrite", "Salisbury", "Jaumann"}
 	curBand := p.ctrl.RadarBand
 	curRAM := p.ctrl.RadarRAMName
+	panelW := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
 
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			children := make([]layout.FlexChild, 0, 14)
-			children = append(children,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnViewRCS, "360 RCS", !p.showISAR, func() {
-							p.showISAR = false
-							p.ctrl.MarkDirty(app.DirtyCharts)
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &p.btnViewISAR, "2D ISAR", p.showISAR, func() {
-						p.showISAR = true
+	makeViewBtns := func() []layout.FlexChild {
+		return []layout.FlexChild{
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.btnViewRCS, "360 RCS", !p.showISAR, func() {
+						p.showISAR = false
 						p.ctrl.MarkDirty(app.DirtyCharts)
 					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
-			)
-			for i, b := range bands {
-				idx, bnd := i, b
-				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.bandClicks[idx], string(bnd), curBand == bnd, func() {
-							p.ctrl.SetRadarConfig(bnd, curRAM)
-						})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.btnViewISAR, "2D ISAR", p.showISAR, func() {
+					p.showISAR = true
+					p.ctrl.MarkDirty(app.DirtyCharts)
+				})
+			}),
+		}
+	}
+	makeBandBtns := func() []layout.FlexChild {
+		out := make([]layout.FlexChild, 0, len(bands))
+		for i, b := range bands {
+			idx, bnd := i, b
+			out = append(out, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.bandClicks[idx], string(bnd), curBand == bnd, func() {
+						p.ctrl.SetRadarConfig(bnd, curRAM)
 					})
-				}))
-			}
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }))
-			for i, rn := range rams {
-				idx, name := i, rn
-				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.ramClicks[idx], name, curRAM == name, func() {
-							p.ctrl.SetRadarConfig(curBand, name)
-						})
+				})
+			}))
+		}
+		return out
+	}
+	makeRAMBtns := func() []layout.FlexChild {
+		out := make([]layout.FlexChild, 0, len(rams))
+		for i, rn := range rams {
+			idx, name := i, rn
+			out = append(out, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.ramClicks[idx], name, curRAM == name, func() {
+						p.ctrl.SetRadarConfig(curBand, name)
 					})
-				}))
-			}
-			return flatToolbar(gtx, th, 26, children...)
-		}),
+				})
+			}))
+		}
+		return out
+	}
+
+	var topBars []layout.FlexChild
+	if panelW < 560 {
+		row1 := append(makeViewBtns(), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }))
+		row1 = append(row1, makeBandBtns()...)
+		row2 := append([]layout.FlexChild{
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return toolbarLabel(gtx, th, "RAM") }),
+		}, makeRAMBtns()...)
+		topBars = append(topBars,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return flatToolbar(gtx, th, 25, row1...) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return flatToolbar(gtx, th, 25, row2...) }),
+		)
+	} else {
+		row := append(makeViewBtns(), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }))
+		row = append(row, makeBandBtns()...)
+		row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }))
+		row = append(row, makeRAMBtns()...)
+		topBars = append(topBars, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return flatToolbar(gtx, th, 26, row...) }))
+	}
+
+	topBars = append(topBars,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			if p.showISAR {
 				return p.layoutISAR(gtx, th)
@@ -667,19 +725,25 @@ func (p *RadarRCSPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 				az[i] = s.AzDeg
 				dbsm[i] = s.TotalDBSM
 			}
+			title := fmt.Sprintf("%s-Band [%s] · Fr %.1f | Bm %.1f | Rr %.1f dBsm",
+				string(curBand), curRAM,
+				rep.RCS.Frontal.MedianDBSM, rep.RCS.Beam.MedianDBSM, rep.RCS.Rear.MedianDBSM)
+			if panelW < 360 {
+				title = fmt.Sprintf("%s-Band [%s] · Fr %.1f dBsm", string(curBand), curRAM, rep.RCS.Frontal.MedianDBSM)
+			}
 			return charts.Layout(gtx, th, plot.PlotSpec{
-				Kind: plot.KindLine,
-				Title: fmt.Sprintf("%s %s-Band [%s] | Frontal: %.1f | Beam: %.1f | Rear: %.1f dBsm",
-					rep.AircraftName, string(curBand), curRAM,
-					rep.RCS.Frontal.MedianDBSM, rep.RCS.Beam.MedianDBSM, rep.RCS.Rear.MedianDBSM),
+				Kind:  plot.KindLine,
+				Title: title,
 				XAxis: plot.AxisSpec{Label: "Azimuth", Unit: "deg"},
 				YAxis: plot.AxisSpec{Label: "RCS", Unit: "dBsm"},
 				Series: []plot.SeriesData{
-					{Name: "Total RCS (PO+SBR+PTD)", X: az, Y: dbsm},
+					{Name: "RCS (PO+SBR)", X: az, Y: dbsm},
 				},
 			})
 		}),
 	)
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, topBars...)
 }
 
 func (p *RadarRCSPolarPanel) layoutISAR(gtx layout.Context, th *theme.Theme) layout.Dimensions {
@@ -773,6 +837,8 @@ func (p *RadarBVRAuditPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 	if rep == nil {
 		return textLinesPanel(gtx, th, []string{"Evaluating radar/stealth suite..."})
 	}
+	panelW := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
+	narrow := panelW < 360
 
 	frontalRCS := 0.0
 	if rep.RCS != nil {
@@ -780,7 +846,7 @@ func (p *RadarBVRAuditPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 	}
 	rcsClass := "CONV"
 	if frontalRCS < -20 {
-		rcsClass = "STEALTH"
+		rcsClass = "LO/VLO"
 	} else if frontalRCS < 0 {
 		rcsClass = "LO"
 	}
@@ -804,29 +870,45 @@ func (p *RadarBVRAuditPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 				bvrTag = "1ST-LOOK"
 			}
 		}
-		bvrRows = append(bvrRows, []components.TableCell{
-			{Text: d.ThreatName},
-			{Text: fmt.Sprintf("%.0f km", d.OwnDetectThreatKm)},
-			{Text: fmt.Sprintf("%.0f km", d.ThreatEffectiveKm)},
-			{Text: fmt.Sprintf("%+.0f km", d.FirstLookDeltaKm)},
-			{Text: tag, IsBadge: true, Tone: tone},
-		})
+		if narrow {
+			bvrRows = append(bvrRows, []components.TableCell{
+				{Text: d.ThreatName},
+				{Text: fmt.Sprintf("%+.0f km", d.FirstLookDeltaKm)},
+				{Text: tag, IsBadge: true, Tone: tone},
+			})
+		} else {
+			bvrRows = append(bvrRows, []components.TableCell{
+				{Text: d.ThreatName},
+				{Text: fmt.Sprintf("%.0f km", d.OwnDetectThreatKm)},
+				{Text: fmt.Sprintf("%.0f km", d.ThreatEffectiveKm)},
+				{Text: fmt.Sprintf("%+.0f km", d.FirstLookDeltaKm)},
+				{Text: tag, IsBadge: true, Tone: tone},
+			})
+		}
+	}
+
+	frontalVal := fmt.Sprintf("%.1f dBsm (%s)", frontalRCS, rcsClass)
+	bvrVal := fmt.Sprintf("%+.0f km (%s)", bestBVR, bvrTag)
+	iwbVal := fmt.Sprintf("%.1f->%.1f dBsm", rep.StealthAudit.IWBDoorClosedDBSM, rep.StealthAudit.IWBDoorOpenDBSM)
+	if narrow {
+		frontalVal = fmt.Sprintf("%.1f dBsm", frontalRCS)
+		bvrVal = fmt.Sprintf("%+.0f km", bestBVR)
+		iwbVal = fmt.Sprintf("+%.1f dB", rep.StealthAudit.IWBDoorSpikeDeltaDB)
 	}
 
 	auditProps := [][2]string{
-		{"Frontal RCS", fmt.Sprintf("%.1f dBsm (%s)", frontalRCS, rcsClass)},
-		{"Planform Align", fmt.Sprintf("%.0f / 100 (%d spikes)", rep.StealthAudit.PlanformAlignmentScore, rep.StealthAudit.UniqueSpikeDirections)},
-		{"BVR Advantage", fmt.Sprintf("%+.0f km (%s)", bestBVR, bvrTag)},
-		{"AESA Gain / TRM", fmt.Sprintf("%.1f dBi · %d TRM", rep.RadarMetrics.GainTxDB, rep.RadarMetrics.NumTRModules)},
-		{"IWB Door Spike", fmt.Sprintf("%.1f -> %.1f dBsm (+%.1f dB)", rep.StealthAudit.IWBDoorClosedDBSM, rep.StealthAudit.IWBDoorOpenDBSM, rep.StealthAudit.IWBDoorSpikeDeltaDB)},
-		{"MWIR / LWIR", fmt.Sprintf("MW %.0f/%.0f W/sr (%.0fkm) · LW %.0f/%.0f W/sr (%.0fkm)",
-			rep.IRMWIR.NoseOn.TotalIntWsr, rep.IRMWIR.TailOn.TotalIntWsr, rep.IRMWIR.NoseOn.IRSTDetectRangeM/1000.0,
-			rep.IRLWIR.NoseOn.TotalIntWsr, rep.IRLWIR.TailOn.TotalIntWsr, rep.IRLWIR.NoseOn.IRSTDetectRangeM/1000.0)},
+		{"Frontal RCS", frontalVal},
+		{"Planform Align", fmt.Sprintf("%.0f/100 (%d spk)", rep.StealthAudit.PlanformAlignmentScore, rep.StealthAudit.UniqueSpikeDirections)},
+		{"BVR Advantage", bvrVal},
+		{"AESA Gain / TRM", fmt.Sprintf("%.1f dBi · %d", rep.RadarMetrics.GainTxDB, rep.RadarMetrics.NumTRModules)},
+		{"IWB Door Spike", iwbVal},
+		{"MWIR (N/T)", fmt.Sprintf("%.0f/%.0f W/sr · %.0fkm", rep.IRMWIR.NoseOn.TotalIntWsr, rep.IRMWIR.TailOn.TotalIntWsr, rep.IRMWIR.NoseOn.IRSTDetectRangeM/1000.0)},
+		{"LWIR (N/T)", fmt.Sprintf("%.0f/%.0f W/sr · %.0fkm", rep.IRLWIR.NoseOn.TotalIntWsr, rep.IRLWIR.TailOn.TotalIntWsr, rep.IRLWIR.NoseOn.IRSTDetectRangeM/1000.0)},
 	}
 
 	var rows []layout.Widget
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-		return components.PropCategoryHeader(gtx, th, nil, "Stealth, AESA & IR Signature Audit", true, nil)
+		return components.PropCategoryHeader(gtx, th, nil, "Stealth, AESA & IR Audit", true, nil)
 	})
 	for idx, kv := range auditProps {
 		k, v, even := kv[0], kv[1], idx%2 == 1
@@ -839,9 +921,16 @@ func (p *RadarBVRAuditPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 			return components.PropCategoryHeader(gtx, th, nil, "BVR First-Look Engagements", true, nil)
 		},
 		func(gtx layout.Context) layout.Dimensions {
+			if narrow {
+				return components.DenseGridTable(gtx, th,
+					[]string{"Threat", "Delta", "Outcome"},
+					[]float32{1.3, 0.85, 1.15},
+					bvrRows,
+				)
+			}
 			return components.DenseGridTable(gtx, th,
-				[]string{"Threat", "Own Det", "Threat Det", "Delta", "Outcome"},
-				[]float32{1.4, 0.75, 0.8, 0.75, 0.85},
+				[]string{"Threat", "Own", "Enemy", "Delta", "Result"},
+				[]float32{2.2, 0.9, 0.9, 1.0, 1.3},
 				bvrRows,
 			)
 		},

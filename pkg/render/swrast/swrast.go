@@ -2005,18 +2005,23 @@ func drawColorbar(fb *Framebuffer, lut *colormap.LUT, minVal, maxVal float32, da
 		}
 	}
 
-	// Crisp minimal 3x5 bitmap numeric labels (max, mid, min) right-aligned to the left of the bar
+	// Crisp 2x scaled 3x5 bitmap numeric labels (6x10 px glyphs) with subtle backdrop
+	// right-aligned to the left of the bar so numbers are legible at workstation & tiled sizes.
 	midVal := 0.5 * (minVal + maxVal)
+	bgCol := color.RGBA{R: 18, G: 22, B: 28, A: 210}
+	if !dark {
+		bgCol = color.RGBA{R: 244, G: 246, B: 250, A: 225}
+	}
 	labels := [3]struct {
 		text string
 		y    int
 	}{
 		{formatScaleVal(maxVal), y0},
-		{formatScaleVal(midVal), y0 + barH/2 - 2},
-		{formatScaleVal(minVal), y0 + barH - 5},
+		{formatScaleVal(midVal), y0 + barH/2 - 5},
+		{formatScaleVal(minVal), y0 + barH - 10},
 	}
 	for _, lb := range labels {
-		drawBitmapTextRight(fb, x0-5, lb.y, lb.text, textCol)
+		drawBitmapTextRightScaled(fb, x0-6, lb.y, lb.text, textCol, bgCol, 2)
 	}
 }
 
@@ -2049,29 +2054,58 @@ var miniFont3x5 = map[byte][5]uint8{
 	'.': {0b000, 0b000, 0b000, 0b000, 0b010},
 }
 
-func drawBitmapTextRight(fb *Framebuffer, rightX, topY int, text string, col color.RGBA) {
-	if len(text) == 0 {
+func drawBitmapTextRightScaled(fb *Framebuffer, rightX, topY int, text string, col, bg color.RGBA, scale int) {
+	if len(text) == 0 || scale < 1 {
 		return
 	}
-	totalW := len(text)*4 - 1
+	charAdv := 4 * scale
+	totalW := len(text)*charAdv - scale
+	totalH := 5 * scale
 	startX := rightX - totalW
+
+	// Draw subtle padded backdrop behind the label for guaranteed contrast over any 3D mesh/grid
+	padX, padY := 3, 2
+	alpha := float32(bg.A) / 255.0
+	inv := 1.0 - alpha
+	pix := fb.Image.Pix
+	stride := fb.Image.Stride
+	for py := topY - padY; py < topY+totalH+padY; py++ {
+		if py < 0 || py >= fb.Height {
+			continue
+		}
+		for px := startX - padX; px < startX+totalW+padX; px++ {
+			if px < 0 || px >= fb.Width {
+				continue
+			}
+			off := py*stride + px*4
+			pix[off] = clampU8f(float32(bg.R)*alpha + float32(pix[off])*inv)
+			pix[off+1] = clampU8f(float32(bg.G)*alpha + float32(pix[off+1])*inv)
+			pix[off+2] = clampU8f(float32(bg.B)*alpha + float32(pix[off+2])*inv)
+		}
+	}
+
 	for i := 0; i < len(text); i++ {
 		glyph, ok := miniFont3x5[text[i]]
 		if !ok {
 			continue
 		}
-		gx := startX + i*4
+		gx := startX + i*charAdv
 		for row := 0; row < 5; row++ {
 			bits := glyph[row]
-			py := topY + row
-			if py < 0 || py >= fb.Height {
-				continue
-			}
 			for colIdx := 0; colIdx < 3; colIdx++ {
-				if (bits>>(2-colIdx))&1 != 0 {
-					px := gx + colIdx
-					if px >= 0 && px < fb.Width {
-						fb.Image.SetRGBA(px, py, col)
+				if (bits>>(2-colIdx))&1 == 0 {
+					continue
+				}
+				for dy := 0; dy < scale; dy++ {
+					py := topY + row*scale + dy
+					if py < 0 || py >= fb.Height {
+						continue
+					}
+					for dx := 0; dx < scale; dx++ {
+						px := gx + colIdx*scale + dx
+						if px >= 0 && px < fb.Width {
+							fb.Image.SetRGBA(px, py, col)
+						}
 					}
 				}
 			}
