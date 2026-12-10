@@ -315,10 +315,9 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.KPIGrid(gtx, th, 3, []components.KPI{
-						{Label: "DFM Gate", Value: gateVal, Badge: fmt.Sprintf("%d blk", hardBlocks), Tone: gateTone},
-						{Label: "Warnings", Value: fmt.Sprintf("%d", warns)},
-						{Label: "TDP Package", Value: fmt.Sprintf("%d KB", len(bp.TDPArchive)/1024)},
+					return components.KPIGrid(gtx, th, 2, []components.KPI{
+						{Label: "DFM Gate", Value: gateVal, Badge: fmt.Sprintf("%d blk · %d warn", hardBlocks, warns), Tone: gateTone},
+						{Label: "TDP Package", Value: fmt.Sprintf("%d KB", len(bp.TDPArchive)/1024), Badge: "MIL-31000B", Tone: components.ToneNeutral},
 					})
 				})
 			}),

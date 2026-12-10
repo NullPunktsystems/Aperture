@@ -84,21 +84,41 @@ func (p *ComponentTreePanel) layoutOutline(gtx layout.Context, th *theme.Theme, 
 	}
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		// Creation toolbar (calm monochrome buttons)
+		// Creation toolbar: 2 equal buttons per row so labels NEVER wrap
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-					toolBtn(gtx, th, &p.btnNewBlank, "+ Blank", func() { _ = p.ctrl.LoadReferenceAircraft("blank") }),
-					toolBtn(gtx, th, &p.btnAddWing, "+ Wing", func() { p.addWing("main_wing", "Wing", 4.0, 2.2, 1.0, 0.35, 0.05, true, math3d.Vec3{X: 6.0, Y: 0.6, Z: 0.0}) }),
-					toolBtn(gtx, th, &p.btnAddTail, "+ Tail", func() { p.addWing("vstab", "Tail", 2.4, 2.0, 0.7, 0.60, math.Pi/2, false, math3d.Vec3{X: 11.2, Y: 0.0, Z: 0.55}) }),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.ActionButton(gtx, th, &p.btnNewBlank, "+ Blank", false, color.NRGBA{}, func() { _ = p.ctrl.LoadReferenceAircraft("blank") })
+						})
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return components.ActionButton(gtx, th, &p.btnAddWing, "+ Wing", false, color.NRGBA{}, func() { p.addWing("main_wing", "Wing", 4.0, 2.2, 1.0, 0.35, 0.05, true, math3d.Vec3{X: 6.0, Y: 0.6, Z: 0.0}) })
+					}),
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.ActionButton(gtx, th, &p.btnAddTail, "+ Tail", false, color.NRGBA{}, func() { p.addWing("vstab", "Tail", 2.4, 2.0, 0.7, 0.60, math.Pi/2, false, math3d.Vec3{X: 11.2, Y: 0.0, Z: 0.55}) })
+						})
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return components.ActionButton(gtx, th, &p.btnAddFus, "+ Body", false, color.NRGBA{}, func() { p.addFuselage() })
+					}),
 				)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-					toolBtn(gtx, th, &p.btnAddFus, "+ Body", func() { p.addFuselage() }),
-					toolBtn(gtx, th, &p.btnDelete, "Delete", func() { p.deleteSelected() }),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return components.ActionButton(gtx, th, &p.btnDelete, "Delete Selected", false, color.NRGBA{}, func() { p.deleteSelected() })
+					}),
 				)
 			})
 		}),

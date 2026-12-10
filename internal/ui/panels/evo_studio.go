@@ -191,18 +191,36 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 					})
 				})
 			}),
-			// Visualization: live SIMP Topology Density Heatmap OR Convergence Chart (never an empty black void!)
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				if st.Result != nil && st.Result.TopologyResult != nil && len(st.Result.TopologyResult.Densities) > 0 {
-					return p.layoutSIMPHeatmap(gtx, th, st.Result.TopologyResult, "Optimized Wing-Rib SIMP Topology")
-				}
-				if st.Result != nil {
-					return p.layoutConvergenceChart(gtx, th, st.Result)
-				}
-				if prev := p.ensureBaselinePreview(); prev != nil {
-					return p.layoutSIMPHeatmap(gtx, th, prev, "Baseline Wing-Rib SIMP Preview (Click Run to Optimize)")
-				}
-				return textLinesPanel(gtx, th, []string{"Click [Run Part Optimization] to run multi-objective optimization."})
+			// Visualization: clamped 210dp SIMP Topology Heatmap + Pretrained Colab L4 Models Card
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					if st.Result != nil && st.Result.TopologyResult != nil && len(st.Result.TopologyResult.Densities) > 0 {
+						return p.layoutSIMPHeatmap(gtx, th, st.Result.TopologyResult, "Optimized Wing-Rib SIMP Topology")
+					}
+					if st.Result != nil {
+						h := gtx.Dp(unit.Dp(220))
+						gtx.Constraints.Min.Y = h
+						gtx.Constraints.Max.Y = h
+						return p.layoutConvergenceChart(gtx, th, st.Result)
+					}
+					if prev := p.ensureBaselinePreview(); prev != nil {
+						return p.layoutSIMPHeatmap(gtx, th, prev, "Baseline Wing-Rib SIMP Preview (Click Run to Optimize)")
+					}
+					return textLinesPanel(gtx, th, []string{"Click [Run Part Optimization] to run multi-objective optimization."})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.Card(gtx, th, "Pretrained Colab L4 Neural Surrogates", func(gtx layout.Context) layout.Dimensions {
+					return components.DataTable(gtx, th,
+						[]string{"Model", "Accuracy", "Dataset", "Status"},
+						[]float32{1.8, 0.85, 0.85, 0.75},
+						[][]components.TableCell{
+							{{Text: "AirfoilSurrogate-v1"}, {Text: "R² 0.983"}, {Text: "N = 33,012"}, {Text: "READY", IsBadge: true, Tone: components.ToneNominal}},
+							{{Text: "FighterWingStealthSurrogate-v1"}, {Text: "R² 0.858"}, {Text: "N = 25,000"}, {Text: "READY", IsBadge: true, Tone: components.ToneNominal}},
+							{{Text: "Colab CLI Cloud Offload"}, {Text: "T4/L4/A100"}, {Text: "Auto-Route"}, {Text: "READY", IsBadge: true, Tone: components.ToneAccent}},
+						},
+					)
+				})
 			}),
 		)
 	})
@@ -231,15 +249,16 @@ func (p *EvoStudioPanel) layoutConvergenceChart(gtx layout.Context, th *theme.Th
 
 func (p *EvoStudioPanel) layoutSIMPHeatmap(gtx layout.Context, th *theme.Theme, tr *topology.SIMPResult, title string) layout.Dimensions {
 	return components.Card(gtx, th, fmt.Sprintf("%s (VolFrac %.2f · Mass -%.1f%%)", title, tr.VolumeFraction, tr.MassReductionPct), func(gtx layout.Context) layout.Dimensions {
-		sz := gtx.Constraints.Max
-		if sz.X < 40 || sz.Y < 40 || tr.Config.Nx <= 0 || tr.Config.Ny <= 0 {
+		h := gtx.Dp(unit.Dp(210))
+		sz := image.Pt(gtx.Constraints.Max.X, h)
+		if sz.X < 40 || tr.Config.Nx <= 0 || tr.Config.Ny <= 0 {
 			return layout.Dimensions{Size: sz}
 		}
 		paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: sz}.Op())
 
 		if p.cachedSimpPtr != tr {
 			nx, ny := tr.Config.Nx, tr.Config.Ny
-			scale := max(6, min(sz.X/nx, max(120, sz.Y)/ny))
+			scale := max(6, min(sz.X/nx, sz.Y/ny))
 			imgW, imgH := nx*scale, ny*scale
 			img := image.NewRGBA(image.Rect(0, 0, imgW, imgH))
 			for iy := 0; iy < ny; iy++ {

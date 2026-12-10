@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"image/color"
 	"math"
 	"time"
 
 	"github.com/cinderflaer/aerosym/pkg/kinematics"
+	"github.com/cinderflaer/aerosym/pkg/materials"
 	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
 	"github.com/cinderflaer/aerosym/pkg/render/scene"
@@ -284,6 +286,22 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 	rigSnap := rig.Clone()
 	deltas := kinematics.ComputePhysicsDeltas(cur, rigSnap)
 	c.LiveKinDeltas = deltas
+	var wingAlbedo color.RGBA
+	if c.ActiveLivery != nil {
+		matID := c.ActiveLivery.ComponentMaterials["main_wing"]
+		if matID == "" {
+			matID = c.ActiveLivery.ComponentMaterials["fuselage"]
+		}
+		if mat, ok := materials.Lookup(matID); ok {
+			// Darken by 10% so control surface panel seams read cleanly against the wing skin
+			wingAlbedo = color.RGBA{
+				R: uint8(float64(mat.Albedo.R) * 0.90),
+				G: uint8(float64(mat.Albedo.G) * 0.90),
+				B: uint8(float64(mat.Albedo.B) * 0.90),
+				A: 255,
+			}
+		}
+	}
 	c.mu.Unlock()
 
 	artMeshes := kinematics.BuildArticulatedMeshes(cur, rigSnap)
@@ -312,10 +330,15 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 				break
 			}
 		}
+		var col color.RGBA
+		if am.Role == "control_surface" && wingAlbedo.A > 0 {
+			col = wingAlbedo
+		}
 		out = append(out, scene.MovingPartMesh{
 			Mesh:      mb,
 			Role:      am.Role,
 			Deflected: deflected,
+			Color:     col,
 		})
 	}
 	return out

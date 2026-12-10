@@ -194,8 +194,9 @@ func kpiTile(gtx layout.Context, th *theme.Theme, m KPI) layout.Dimensions {
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				val := material.Body1(th.Mat, m.Value)
-				val.TextSize = unit.Sp(15)
+				val.TextSize = unit.Sp(14)
 				val.Font.Weight = font.Bold
+				val.MaxLines = 1
 				val.Color = th.Pal.TextPrimary
 				return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, val.Layout)
 			}),

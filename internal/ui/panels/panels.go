@@ -248,22 +248,22 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			return layout.Dimensions{Size: image.Pt(physW, physH)}
 		}),
 
-		// Layer 2: Calm Floating Bottom-Center Studio Dock (never wraps!)
-		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+		// Layer 2: Calm Floating Bottom-Center Studio Dock (never wraps, pinned to bottom-center!)
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			return layout.S.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return p.layoutFloatingDock(gtx, th)
 				})
 			})
 		}),
 
-		// Layer 3: Subtle Contextual Shortcut Hint (bottom-right when wide enough)
-		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-			if physW < 640 {
+		// Layer 3: Subtle Contextual Shortcut Hint (pinned to bottom-right, zero overlap!)
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			if physW < 760 {
 				return layout.Dimensions{}
 			}
 			return layout.SE.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Right: unit.Dp(10), Bottom: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, "Drag: Orbit · R-Drag: Pan · Scroll: Zoom")
 					lbl.TextSize = unit.Sp(9)
 					lbl.Color = color.NRGBA{R: 0xC8, G: 0xD0, B: 0xDC, A: 0xB8}
