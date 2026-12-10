@@ -1,0 +1,568 @@
+// Package bridge wires AeroSym's geometry, atmosphere, propulsion, and reference
+// aircraft models into the complete military Radar, LO Stealth RCS, IR Signature,
+// AESA, IWB, and BVR Engagement analysis pipeline.
+package bridge
+
+import (
+	"context"
+	"fmt"
+	"math"
+
+	"github.com/cinderflaer/aerosym/pkg/atmo"
+	"github.com/cinderflaer/aerosym/pkg/geom/component"
+	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
+	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aerosym/pkg/prop"
+	"github.com/cinderflaer/aerosym/pkg/radar/aesa"
+	"github.com/cinderflaer/aerosym/pkg/radar/engagement"
+	"github.com/cinderflaer/aerosym/pkg/radar/ir"
+	"github.com/cinderflaer/aerosym/pkg/radar/iwb"
+	"github.com/cinderflaer/aerosym/pkg/radar/ram"
+	"github.com/cinderflaer/aerosym/pkg/radar/rcs"
+)
+
+const deg2Rad = math.Pi / 180.0
+
+// Build5thGenStealthFighter constructs AeroSym's built-in parametric 5th-generation
+// air-superiority stealth fighter (F-22/NGAD-class) in SI CAD coordinates (+X aft, +Y right, +Z up):
+//   - Planform-aligned trapezoidal/diamond main wing (+42 deg LE, -17 deg TE)
+//   - Planform-aligned horizontal stabilators (+42 deg LE, -17 deg TE)
+//   - Twin canted V-tails (28 deg outward cant from vertical, zero 90-deg dihedral!)
+//   - Chined blended stealth fuselage (diamond/low-exponent superellipse cross-sections)
+//   - Caret/DSI serpentine S-duct twin intakes & 2D serrated thrust-vectoring stealth nozzles
+//   - Twin F119-class supercruise turbofans.
+func Build5thGenStealthFighter() (*model.AircraftModel, error) {
+	m := &model.AircraftModel{
+		Schema: model.SchemaAircraft,
+		Meta: model.AircraftMetadata{
+			ID:             "ref5_stealth_fighter_5g",
+			Name:           "Ref-5: 5th-Gen Air Superiority Stealth Fighter (LO/Supercruise)",
+			Classification: "fighter",
+			Author:         "AeroSym Military & LO Engineering Library",
+			Description:    "Planform-aligned diamond/trapezoidal 5th-gen fighter with chined fuselage, twin 28-deg canted V-tails, S-duct caret/DSI intakes, 2D serrated stealth nozzles, and internal weapons bays.",
+			Tags:           []string{"reference", "fighter", "stealth", "5th-gen", "supercruise", "lo", "aesa", "iwb"},
+		},
+		Ref: model.ReferenceGeom{
+			SRef:   78.04,
+			BRef:   13.56,
+			CRef:   6.20,
+			MRCCAD: math3d.Vec3{X: 10.2, Y: 0, Z: 0.0},
+		},
+		Geometry: model.GeometryTree{
+			Wings: []model.WingSpec{
+				{
+					ID:        "main_wing",
+					Name:      "Planform-Aligned Trapezoidal Stealth Wing",
+					Role:      "main_wing",
+					Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 6.40, Y: 0.0, Z: 0.05},
+					// LE sweep = +42 deg, TE sweep = -17 deg:
+					// dy = 6.78 m -> dxLE = 6.78*tan(42) = 6.105 m; dxTE = 6.78*tan(-17) = -2.073 m
+					// Root chord = 9.60 m -> Tip chord = 9.60 - (6.105 - (-2.073)) = 1.42 m
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 9.60, SweepRad: 42.0 * deg2Rad, Dihedral: -1.5 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.042}, SweepFrac: 0.0},
+						{SpanY: 6.78, Chord: 1.42, SweepRad: 42.0 * deg2Rad, Dihedral: -1.5 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.038}, SweepFrac: 0.0},
+					},
+				},
+				{
+					ID:        "hstab",
+					Name:      "Planform-Aligned All-Moving Stabilator",
+					Role:      "hstab",
+					Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 14.3, Y: 1.25, Z: -0.05},
+					// Parallel to main wing: LE = +42 deg, TE = -17 deg!
+					// dy = 3.15 m -> dxLE = 2.836 m, dxTE = -0.963 m -> chord drops by 3.80 m (4.80 -> 1.00 m)
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 4.80, SweepRad: 42.0 * deg2Rad, Dihedral: -3.0 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.04}, SweepFrac: 0.0},
+						{SpanY: 3.15, Chord: 1.00, SweepRad: 42.0 * deg2Rad, Dihedral: -3.0 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.035}, SweepFrac: 0.0},
+					},
+				},
+				{
+					ID:        "vtail",
+					Name:      "Twin Canted Stealth V-Tails (28 deg Cant)",
+					Role:      "vtail",
+					Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 13.4, Y: 1.15, Z: 0.45},
+					// Dihedral = 62 deg from horizontal => 28 deg cant outward from vertical!
+					// Parallel LE = +42 deg, TE = -17 deg!
+					// dy = 1.65 m -> dxLE = 1.486 m, dxTE = -0.504 m -> chord 3.40 -> 1.41 m
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 3.40, SweepRad: 42.0 * deg2Rad, Dihedral: 62.0 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.04}, SweepFrac: 0.0},
+						{SpanY: 1.65, Chord: 1.41, SweepRad: 42.0 * deg2Rad, Dihedral: 62.0 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.035}, SweepFrac: 0.0},
+					},
+				},
+			},
+			Fuselages: []model.FuselageSpec{
+				{
+					ID:   "chined_fuselage",
+					Name: "Chined Blended Stealth Fuselage",
+					// Sharp lateral chines modeled with diamond/low-exponent superellipse (ExpTop=1.35, ExpBot=1.15)
+					// deflecting frontal/oblique radar waves above and below the horizon!
+					Sections: []model.FuselageSection{
+						{StationX: 0.0, CenterZ: 0.0, Width: 0.02, Height: 0.02, Shape: "point"},
+						{StationX: 2.6, CenterZ: 0.05, Width: 1.18, Height: 0.96, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
+						{StationX: 6.2, CenterZ: 0.15, Width: 2.85, Height: 1.55, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
+						{StationX: 10.5, CenterZ: 0.12, Width: 3.60, Height: 1.72, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
+						{StationX: 15.5, CenterZ: 0.05, Width: 3.10, Height: 1.40, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
+						{StationX: 18.9, CenterZ: 0.0, Width: 2.40, Height: 0.65, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
+					},
+				},
+			},
+			Nacelles: []model.NacelleSpec{
+				{
+					ID: "sduct_nacelle", Name: "Twin S-Duct Caret/DSI Stealth Nacelles",
+					OriginCAD: math3d.Vec3{X: 5.8, Y: 0.92, Z: 0.0},
+					Length:    12.8, InletDia: 0.92, MaxDia: 1.18, ExitDia: 0.95,
+					InletType: "caret", NozzleType: "tvc_2d", Symmetric: true,
+				},
+			},
+		},
+		MassItems: []model.MassItem{
+			{
+				ID:       "stealth_5g_combat",
+				Name:     "5th-Gen Combat Weight (50% Internal Fuel + 6x Internal AAM)",
+				Category: "structure",
+				MassKg:   24500.0,
+				CGCAD:    math3d.Vec3{X: 10.1, Y: 0, Z: 0.0},
+			},
+		},
+		Propulsion: []model.PropulsionSpec{
+			{
+				ID:             "f119_class_twin",
+				Name:           "Twin F119-PW-100 Class Supercruise Turbofans",
+				Type:           "turbofan",
+				Count:          2,
+				ThrustPointCAD: math3d.Vec3{X: 18.8, Y: 0, Z: 0.0},
+				MaxThrustN:     232000.0,
+				MaxABThrustN:   312000.0,
+				BypassRatio:    0.30,
+				OPR:            35.0,
+				TITMaxK:        1920.0,
+			},
+		},
+		Structure: model.StructureSpec{
+			NLimitPos:     9.0,
+			NLimitNeg:     -3.0,
+			SafetyFactor:  1.5,
+			FrontSparFrac: 0.16,
+			RearSparFrac:  0.66,
+			MaterialSpec:  "IM7/8552 Carbon-Epoxy + Ti-6Al-4V",
+		},
+		FCS: model.FCSSpec{
+			Architecture: "fbw_ndi",
+		},
+		Manufacturing: model.ManufacturingSpec{
+			PartNumberPrefix: "AS-REF5",
+			CageCode:         "AERO5",
+			Standard:         "ASME_Y14_5_2018",
+			MinTEThicknessM:  0.0008,
+			DefaultProfileTol: 0.00025,
+		},
+	}
+	if err := m.Finalize(); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// BuildAircraftPanelMesh converts an AircraftModel's fuselages, wings (including symmetric
+// left/right halves and vertical fins), and external stores into a combined PanelMesh in CAD frame.
+func BuildAircraftPanelMesh(m *model.AircraftModel) (*mesh.PanelMesh, error) {
+	if m == nil {
+		return nil, fmt.Errorf("bridge: nil AircraftModel")
+	}
+	combined := &mesh.PanelMesh{}
+	var compID uint32 = 1
+
+	appendMesh := func(sub *mesh.PanelMesh) {
+		if sub == nil || len(sub.Faces) == 0 {
+			return
+		}
+		vOff := uint32(len(combined.Vertices))
+		combined.Vertices = append(combined.Vertices, sub.Vertices...)
+		for i, f := range sub.Faces {
+			nf := [4]uint32{f[0] + vOff, f[1] + vOff, f[2] + vOff, f[3] + vOff}
+			combined.Faces = append(combined.Faces, nf)
+			combined.FaceIsTri = append(combined.FaceIsTri, sub.FaceIsTri[i])
+			combined.Normals = append(combined.Normals, sub.Normals[i])
+			combined.Areas = append(combined.Areas, sub.Areas[i])
+			combined.ComponentID = append(combined.ComponentID, sub.ComponentID[i])
+			combined.SurfaceID = append(combined.SurfaceID, sub.SurfaceID[i])
+		}
+	}
+
+	// 1. Fuselages
+	for _, fus := range m.Geometry.Fuselages {
+		ef, err := component.EvaluateFuselage(fus, 24)
+		if err != nil {
+			return nil, fmt.Errorf("bridge: fuselage %q: %w", fus.ID, err)
+		}
+		rings := make([][]math3d.Vec3, len(ef.Rings))
+		for i, r := range ef.Rings {
+			// Drop duplicate closing point for BuildClosedLoftMesh
+			if len(r.Ring3D) > 1 {
+				rings[i] = r.Ring3D[:len(r.Ring3D)-1]
+			} else {
+				rings[i] = r.Ring3D
+			}
+		}
+		fm := mesh.BuildClosedLoftMesh(rings, compID, 1)
+		appendMesh(fm)
+		compID++
+	}
+
+	// 2. Wings, stabilators, vertical fins, and canted V-tails
+	for _, w := range m.Geometry.Wings {
+		ew, err := component.EvaluateWing(w, 19)
+		if err != nil {
+			return nil, fmt.Errorf("bridge: wing %q: %w", w.ID, err)
+		}
+		// Special handling for vertical fins (Role == "vstab"): rotate +Y span into +Z vertical!
+		if w.Role == "vstab" {
+			rotRings := make([][]math3d.Vec3, len(ew.Stations))
+			for i, st := range ew.Stations {
+				ring := make([]math3d.Vec3, 0, len(st.Ring3D)-1)
+				for j := 0; j < len(st.Ring3D)-1; j++ {
+					p := st.Ring3D[j]
+					dy := p.Y - w.OriginCAD.Y
+					dz := p.Z - w.OriginCAD.Z
+					// Rotate +Y -> +Z, +Z -> -Y (vertical fin standing upright in X-Z plane)
+					ring = append(ring, math3d.Vec3{
+						X: p.X,
+						Y: w.OriginCAD.Y - dz,
+						Z: w.OriginCAD.Z + dy,
+					})
+				}
+				rotRings[i] = ring
+			}
+			appendMesh(mesh.BuildClosedLoftMesh(rotRings, compID, 2))
+			compID++
+			continue
+		}
+
+		wm := mesh.BuildWingMesh(ew, compID, 2)
+		appendMesh(wm)
+		compID++
+		if w.Symmetric {
+			// Mirror across Y=0 with reversed ring winding to keep outward CCW normals
+			mirRings := make([][]math3d.Vec3, len(ew.Stations))
+			for i, st := range ew.Stations {
+				n := len(st.Ring3D) - 1
+				ring := make([]math3d.Vec3, n)
+				for j := 0; j < n; j++ {
+					p := st.Ring3D[n-1-j]
+					ring[j] = math3d.Vec3{X: p.X, Y: -p.Y, Z: p.Z}
+				}
+				mirRings[i] = ring
+			}
+			appendMesh(mesh.BuildClosedLoftMesh(mirRings, compID, 2))
+			compID++
+		}
+	}
+
+	return combined, nil
+}
+
+// FighterEvalConfig configures the integrated military radar/stealth/IR/BVR evaluation.
+type FighterEvalConfig struct {
+	FreqHz        float64                `json:"freq_hz"`        // RCS/AESA frequency [Hz] (default 10 GHz)
+	AltM          float64                `json:"alt_m"`          // Evaluation altitude [m] (default 10000 m)
+	Mach          float64                `json:"mach"`           // Evaluation Mach (default 0.90)
+	PLA           float64                `json:"pla"`            // Throttle PLA [0..1 dry, 1..2 AB] (default 1.0 Mil)
+	SweepStepDeg  float64                `json:"sweep_step_deg"` // Azimuth sweep step [deg] (default 5.0)
+	RAMStack      *ram.Stack             `json:"-"`              // Airframe RAM coating (nil => PEC)
+	EdgeRAMFactor float64                `json:"edge_ram_factor"`
+	RadarOverride *aesa.RadarSpec        `json:"-"` // Optional override; auto-fitted if nil
+	IWB           *iwb.BaySpec           `json:"-"`
+	Loadout       []iwb.LoadoutEntry     `json:"-"`
+	Threats       []engagement.ThreatSpec `json:"-"`
+}
+
+// DefaultStealthEvalConfig returns a 5th-gen X-band broadband RAM + GaN LPI AESA evaluation config.
+func DefaultStealthEvalConfig() FighterEvalConfig {
+	lib := iwb.OrdnanceLibrary()
+	return FighterEvalConfig{
+		FreqHz:        10e9,
+		AltM:          10000,
+		Mach:          1.50, // Supercruise
+		PLA:           1.0,  // Mil power (dry)
+		SweepStepDeg:  5.0,
+		RAMStack:      ram.BroadbandStealthRAM(),
+		EdgeRAMFactor: 0.20,
+		IWB: &iwb.BaySpec{
+			ID: "main_iwb", Name: "Ventral Main Weapons Bay",
+			OriginCAD: math3d.Vec3{X: 7.2, Y: 0, Z: -0.65},
+			LengthM: 4.30, WidthM: 2.35, DepthM: 0.65, ClearanceM: 0.05, MaxPayloadKg: 2500,
+		},
+		Loadout: []iwb.LoadoutEntry{{Ordnance: lib["AIM-120D"], Count: 4}},
+	}
+}
+
+// Default4thGenEvalConfig returns a 4th-gen untreated PEC airframe + MSA radar evaluation config.
+func Default4thGenEvalConfig() FighterEvalConfig {
+	return FighterEvalConfig{
+		FreqHz:        10e9,
+		AltM:          10000,
+		Mach:          0.90,
+		PLA:           1.0,
+		SweepStepDeg:  5.0,
+		RAMStack:      nil, // Bare metal PEC airframe
+		EdgeRAMFactor: 1.0,
+	}
+}
+
+// FighterEvalReport is the unified military stealth, IR, AESA, IWB, and BVR engagement output.
+type FighterEvalReport struct {
+	AircraftID   string                  `json:"aircraft_id"`
+	AircraftName string                  `json:"aircraft_name"`
+	PanelCount   int                     `json:"panel_count"`
+	RCS          *rcs.SweepResult        `json:"rcs"`
+	StealthAudit rcs.StealthAudit        `json:"stealth_audit"`
+	ExhaustTempK float64                 `json:"exhaust_temp_k"`
+	IRMWIR       ir.SignatureReport      `json:"ir_mwir"`
+	IRLWIR       ir.SignatureReport      `json:"ir_lwir"`
+	RadomeFit    aesa.RadomeFit          `json:"radome_fit"`
+	Radar        aesa.RadarSpec          `json:"radar"`
+	RadarMetrics aesa.DerivedMetrics     `json:"radar_metrics"`
+	IWBReport    *iwb.FitReport          `json:"iwb_report,omitempty"`
+	Engagements  []engagement.DuelResult `json:"engagements"`
+}
+
+// EvaluateFighterRadarStealth runs AeroSym's end-to-end military radar, stealth RCS,
+// IR thermal signature, AESA fire-control, IWB packaging, and BVR First-Look pipeline.
+func EvaluateFighterRadarStealth(ctx context.Context, m *model.AircraftModel, cfg FighterEvalConfig) (*FighterEvalReport, error) {
+	if m == nil {
+		return nil, fmt.Errorf("bridge: nil AircraftModel")
+	}
+	if cfg.FreqHz <= 0 {
+		cfg.FreqHz = 10e9
+	}
+	if cfg.SweepStepDeg <= 0 {
+		cfg.SweepStepDeg = 5.0
+	}
+	if cfg.Mach <= 0 {
+		cfg.Mach = 0.9
+	}
+	if cfg.PLA <= 0 {
+		cfg.PLA = 1.0
+	}
+
+	// 1. Build 3D PanelMesh from AircraftModel
+	pm, err := BuildAircraftPanelMesh(m)
+	if err != nil {
+		return nil, err
+	}
+
+	// 2. Run 3D PO + SBR + PTD 360-degree RCS Sweep
+	rcsCfg := rcs.DefaultConfig()
+	rcsCfg.FreqHz = cfg.FreqHz
+	rcsCfg.DefaultRAM = cfg.RAMStack
+	rcsCfg.EdgeRAMFactor = cfg.EdgeRAMFactor
+	rcsCfg.SBRGridN = 32 // Fast & accurate for full aircraft sweeps
+	solver := rcs.NewSolver(pm, rcsCfg)
+	sw, err := solver.Sweep360(ctx, 0.0, cfg.SweepStepDeg)
+	if err != nil {
+		return nil, err
+	}
+
+	// 3. Run LO Stealth Planform / Canted-Tail / S-Duct LOS / IWB Door-Delta Audit
+	hasSDuct := false
+	hasStealthNoz := false
+	for _, nac := range m.Geometry.Nacelles {
+		if nac.InletType == "dsi" || nac.InletType == "caret" {
+			hasSDuct = true
+		}
+		if nac.NozzleType == "tvc_2d" {
+			hasStealthNoz = true
+		}
+	}
+	audit := rcs.AuditStealth(m, pm, rcs.AuditConfig{
+		FreqHz:          cfg.FreqHz,
+		HasSDuctOffset:  hasSDuct,
+		FrontalBaseDBSM: sw.Frontal.MedianDBSM,
+	})
+
+	// Add exposed compressor-face cavity RCS onto frontal/all-aspect sweep if direct LOS exists!
+	var cavityAddM2 float64
+	for _, ic := range audit.IntakeLOSChecks {
+		if ic.HasDirectLOS {
+			cavityAddM2 += rcs.DBSMToM2(ic.EstCavityDBSM)
+		}
+	}
+	if cavityAddM2 > 0 {
+		// Exposed compressor face dominates frontal +/-45 deg sector
+		for i := range sw.Samples {
+			az := sw.Samples[i].AzDeg
+			if az <= 45.0 || az >= 315.0 {
+				cosAz := math.Cos(az * deg2Rad)
+				sw.Samples[i].TotalM2 += cavityAddM2 * cosAz * cosAz
+				sw.Samples[i].TotalDBSM = rcs.M2ToDBSM(sw.Samples[i].TotalM2)
+			}
+		}
+		// Recompute frontal sector budget with cavity return included
+		var front []rcs.AspectResult
+		for _, sm := range sw.Samples {
+			if sm.AzDeg <= 30.0 || sm.AzDeg >= 330.0 {
+				front = append(front, sm)
+			}
+		}
+		sw.Frontal = recomputeBudget("Frontal (±30°)", front)
+		audit.IWBDoorClosedDBSM = sw.Frontal.MedianDBSM
+		audit.IWBDoorOpenDBSM = rcs.M2ToDBSM(rcs.DBSMToM2(audit.IWBDoorClosedDBSM) + 0.12*2.4)
+		audit.IWBDoorSpikeDeltaDB = audit.IWBDoorOpenDBSM - audit.IWBDoorClosedDBSM
+	}
+
+	// 4. Propulsion exhaust temperature via pkg/prop Brayton solver + IR MWIR/LWIR Signature
+	exhaustTempK := estimateExhaustTempK(m, cfg.AltM, cfg.Mach, cfg.PLA)
+	nozType := ir.NozzleAxisymmetric
+	skinEmiss := 0.85
+	if hasStealthNoz {
+		nozType = ir.NozzleStealth2D
+		skinEmiss = 0.60
+	}
+	irCfg := ir.TargetConfig{
+		AltM:           cfg.AltM,
+		Mach:           cfg.Mach,
+		RelHumidity:    0.30,
+		WetAreaM2:      pm.WetArea(),
+		SkinEmissivity: skinEmiss,
+		NozzleType:     nozType,
+		NozzleExitArea: 0.75,
+		NozzleTempK:    0.82 * exhaustTempK,
+		PlumeTempK:     exhaustTempK,
+		AfterburnerOn:  cfg.PLA > 1.05,
+	}
+	irMWIR := ir.EvaluateSignature(irCfg, ir.DefaultFighterIRST(ir.BandMWIR))
+	irLWIR := ir.EvaluateSignature(irCfg, ir.DefaultFighterIRST(ir.BandLWIR))
+
+	// 5. Nose Radome AESA Fit & Fire-Control Radar Design
+	fit := aesa.FitNoseAperture(m, 0.14, 0.08)
+	var radarSpec aesa.RadarSpec
+	if cfg.RadarOverride != nil {
+		radarSpec = *cfg.RadarOverride
+	} else if cfg.RAMStack != nil {
+		radarSpec = aesa.Default5thGenAESA(fit)
+	} else {
+		radarSpec = aesa.Default4thGenMSA(fit)
+	}
+	radarMetrics := radarSpec.Derive()
+
+	// 6. Internal Weapons Bay Packaging (if configured)
+	var iwbRep *iwb.FitReport
+	if cfg.IWB != nil {
+		r := iwb.ValidateLoadout(m, *cfg.IWB, cfg.Loadout, sw.Frontal.MedianM2)
+		iwbRep = &r
+	}
+
+	// 7. BVR First-Look / First-Shot & Survivability Engagement Analysis
+	duels := engagement.EvaluateEngagement(
+		radarSpec, sw, &irMWIR, engagement.DefaultSelfScreenECM(), cfg.AltM, cfg.Threats,
+	)
+
+	return &FighterEvalReport{
+		AircraftID:   m.Meta.ID,
+		AircraftName: m.Meta.Name,
+		PanelCount:   len(pm.Faces),
+		RCS:          sw,
+		StealthAudit: audit,
+		ExhaustTempK: exhaustTempK,
+		IRMWIR:       irMWIR,
+		IRLWIR:       irLWIR,
+		RadomeFit:    fit,
+		Radar:        radarSpec,
+		RadarMetrics: radarMetrics,
+		IWBReport:    iwbRep,
+		Engagements:  duels,
+	}, nil
+}
+
+func estimateExhaustTempK(m *model.AircraftModel, altM, mach, pla float64) float64 {
+	st := atmo.DefaultISA().Sample(altM)
+	opr := 30.0
+	bpr := 0.35
+	tit := 1750.0
+	if len(m.Propulsion) > 0 {
+		p := m.Propulsion[0]
+		if p.OPR > 0 {
+			opr = p.OPR
+		}
+		if p.BypassRatio > 0 {
+			bpr = p.BypassRatio
+		}
+		if p.TITMaxK > 0 {
+			tit = p.TITMaxK
+		}
+	}
+	cy := prop.CycleConfig{
+		Name:              "FighterCycle",
+		Arch:              prop.ArchMixedTurbofanAB,
+		DesignMassFlowKgS: 105.0,
+		BPR:               bpr,
+		FPR:               3.6,
+		OPR:               opr,
+		Tt4MaxK:           tit,
+		Tt7MaxK:           2150.0,
+		HasAfterburner:    true,
+	}
+	res, err := prop.SolveBraytonPoint(cy, mach, st.T, st.P, pla, 0.02, 0)
+	if err == nil && res != nil && len(res.Stations) > 0 {
+		last := res.Stations[len(res.Stations)-1]
+		if last.Ts > 350.0 {
+			return last.Ts
+		}
+		if last.Tt > 350.0 {
+			return last.Tt
+		}
+	}
+	if pla > 1.05 {
+		return 1750.0
+	}
+	return 850.0
+}
+
+func recomputeBudget(name string, samples []rcs.AspectResult) rcs.SectorBudget {
+	b := rcs.SectorBudget{Name: name}
+	if len(samples) == 0 {
+		b.MedianDBSM = -80
+		b.MeanDBSM = -80
+		b.PeakDBSM = -80
+		return b
+	}
+	vals := make([]float64, len(samples))
+	sum := 0.0
+	peak := -1.0
+	peakAz := 0.0
+	for i, s := range samples {
+		vals[i] = s.TotalM2
+		sum += s.TotalM2
+		if s.TotalM2 > peak {
+			peak = s.TotalM2
+			peakAz = s.AzDeg
+		}
+	}
+	// Simple insertion sort for small slice
+	for i := 1; i < len(vals); i++ {
+		v := vals[i]
+		j := i - 1
+		for j >= 0 && vals[j] > v {
+			vals[j+1] = vals[j]
+			j--
+		}
+		vals[j+1] = v
+	}
+	mid := len(vals) / 2
+	med := vals[mid]
+	if len(vals)%2 == 0 {
+		med = 0.5 * (vals[mid-1] + vals[mid])
+	}
+	mean := sum / float64(len(samples))
+	b.MedianM2 = med
+	b.MedianDBSM = rcs.M2ToDBSM(med)
+	b.MeanM2 = mean
+	b.MeanDBSM = rcs.M2ToDBSM(mean)
+	b.PeakM2 = peak
+	b.PeakDBSM = rcs.M2ToDBSM(peak)
+	b.PeakAzDeg = peakAz
+	return b
+}
