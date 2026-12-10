@@ -555,3 +555,129 @@ func TestOpenNoseAndOpenAftAerodynamicShroudLipsWatertight(t *testing.T) {
 		t.Fatalf("expected watertight aerodynamic intake/exhaust lip rims (0 open edges), got %d open edges", openLipEdges)
 	}
 }
+
+func TestSymmetricVTailOutwardNormalsPortAndStarboard(t *testing.T) {
+	t.Parallel()
+
+	const deg2Rad = math.Pi / 180.0
+	const dihRad = 56.0 * deg2Rad
+	vtail := model.WingSpec{
+		ID:        "vtail",
+		Role:      "vtail",
+		Symmetric: true,
+		OriginCAD: math3d.Vec3{X: 13.55, Y: 1.14, Z: 0.44},
+		Sections: []model.WingSection{
+			{SpanY: 0.0, Chord: 3.65, SweepRad: 38 * deg2Rad, Dihedral: dihRad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.042}},
+			{SpanY: 2.2, Chord: 1.22, SweepRad: 38 * deg2Rad, Dihedral: dihRad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.036}},
+		},
+	}
+
+	mb := BuildAircraftPreviewMesh(&model.AircraftModel{
+		Geometry: model.GeometryTree{Wings: []model.WingSpec{vtail}},
+	})
+	assertFiniteMeshAndNormals(t, mb, "symmetric_vtail_56deg")
+
+	sinD, cosD := math.Sincos(dihRad)
+	var stbdChecked, portChecked int
+	var stbdCtrl, portCtrl, stbdGroove, portGroove int
+
+	for tri := 0; tri < mb.TriangleCount(); tri++ {
+		i0, i1, i2 := mb.Indices[tri*3], mb.Indices[tri*3+1], mb.Indices[tri*3+2]
+		p0 := math3d.Vec3{X: float64(mb.Positions[i0*3]), Y: float64(mb.Positions[i0*3+1]), Z: float64(mb.Positions[i0*3+2])}
+		p1 := math3d.Vec3{X: float64(mb.Positions[i1*3]), Y: float64(mb.Positions[i1*3+1]), Z: float64(mb.Positions[i1*3+2])}
+		p2 := math3d.Vec3{X: float64(mb.Positions[i2*3]), Y: float64(mb.Positions[i2*3+1]), Z: float64(mb.Positions[i2*3+2])}
+
+		c := p0.Add(p1).Add(p2).Scale(1.0 / 3.0)
+		gn := p1.Sub(p0).Cross(p2.Sub(p0))
+		if gn.Norm() <= 1e-12 {
+			continue
+		}
+		gn = gn.Normalized()
+
+		sign := 1.0
+		if c.Y < 0 {
+			sign = -1.0
+		}
+		// Airfoil midplane lies through root origin (Y0 = sign*1.14, Z0 = 0.44) with
+		// upper/inboard unit normal Tu = (0, -sign*sinD, cosD).
+		tu := math3d.Vec3{X: 0, Y: -sign * sinD, Z: cosD}
+		rel := math3d.Vec3{X: 0, Y: c.Y - sign*vtail.OriginCAD.Y, Z: c.Z - vtail.OriginCAD.Z}
+		signedOff := rel.Dot(tu)
+
+		// Skip wingtip cap triangles (which face outboard along span, not +/-Tu) and ultra-thin LE/TE edges.
+		if math.Abs(signedOff) < 0.008 {
+			continue
+		}
+		wantOut := tu
+		if signedOff < 0 {
+			wantOut = tu.Scale(-1)
+		}
+		if dot := gn.Dot(wantOut); dot <= 0.1 {
+			t.Fatalf("vtail tri %d (sign=%.0f) at %+v has inward normal %+v (dot outward=%.4f)", tri, sign, c, gn, dot)
+		}
+		sn := mb.SmoothNormals[tri*3]
+		snVec := math3d.Vec3{X: float64(sn[0]), Y: float64(sn[1]), Z: float64(sn[2])}
+		if dot := snVec.Dot(wantOut); dot <= 0.1 {
+			t.Fatalf("vtail tri %d (sign=%.0f) has inward SmoothNormal %+v (dot outward=%.4f)", tri, sign, snVec, dot)
+		}
+
+		pid := mb.PanelID[tri]
+		if sign > 0 {
+			stbdChecked++
+			if pid&PanelFlagControlSurface != 0 {
+				stbdCtrl++
+			}
+			if pid&PanelFlagHingeGroove != 0 {
+				stbdGroove++
+			}
+		} else {
+			portChecked++
+			if pid&PanelFlagControlSurface != 0 {
+				portCtrl++
+			}
+			if pid&PanelFlagHingeGroove != 0 {
+				portGroove++
+			}
+		}
+	}
+
+	if stbdChecked < 100 || portChecked < 100 {
+		t.Fatalf("expected >=100 checked tris per side, got stbd=%d port=%d", stbdChecked, portChecked)
+	}
+	if stbdCtrl == 0 || portCtrl == 0 || stbdGroove == 0 || portGroove == 0 {
+		t.Fatalf("expected symmetric V-tail ruddervator & hinge groove flags on both sides, got stbd=(ctrl=%d groove=%d) port=(ctrl=%d groove=%d)",
+			stbdCtrl, stbdGroove, portCtrl, portGroove)
+	}
+}
+
+func TestMainWingControlSurfaceFlagsAndFlapTrackFairings(t *testing.T) {
+	t.Parallel()
+
+	wing := model.WingSpec{
+		ID:        "main_wing",
+		Role:      "main_wing",
+		Symmetric: true,
+		OriginCAD: math3d.Vec3{X: 8.0, Y: 0.0, Z: 0.0},
+		Sections: []model.WingSection{
+			{SpanY: 0.0, Chord: 5.0, SweepRad: -0.40},
+			{SpanY: 7.0, Chord: 1.5, SweepRad: -0.40},
+		},
+	}
+	mb := BuildAircraftPreviewMesh(&model.AircraftModel{
+		Geometry: model.GeometryTree{Wings: []model.WingSpec{wing}},
+	})
+	assertFiniteMeshAndNormals(t, mb, "main_wing_control_surfaces")
+
+	var ctrlTris, grooveTris int
+	for _, pid := range mb.PanelID {
+		if pid&PanelFlagControlSurface != 0 {
+			ctrlTris++
+		}
+		if pid&PanelFlagHingeGroove != 0 {
+			grooveTris++
+		}
+	}
+	if ctrlTris == 0 || grooveTris == 0 {
+		t.Fatalf("expected main_wing control surface and hinge groove triangles, got ctrl=%d groove=%d", ctrlTris, grooveTris)
+	}
+}

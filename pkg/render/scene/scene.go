@@ -42,6 +42,13 @@ type MeshBuffer struct {
 
 const defaultSmoothCreaseAngleDeg = 42.0
 
+// High-bit panel flags stored in MeshBuffer.PanelID (bits 0..15 remain the
+// 16-bit pick panel index masked by pick.EncodePickID).
+const (
+	PanelFlagControlSurface uint32 = 1 << 30
+	PanelFlagHingeGroove    uint32 = 1 << 31
+)
+
 // TriangleCount returns the number of triangles in the mesh.
 func (m *MeshBuffer) TriangleCount() int {
 	if m == nil {
@@ -435,6 +442,9 @@ func BuildComponentNames(m *model.AircraftModel) map[uint32]string {
 		if name == "" {
 			name = "fuselage"
 		}
+		if f.IsCanopy() && !strings.Contains(strings.ToLower(name), "canopy") {
+			name = "canopy"
+		}
 		out[compID] = name
 		compID++
 	}
@@ -491,6 +501,13 @@ func appendTri(mb *MeshBuffer, p0, p1, p2 math3d.Vec3, compID, panelID uint32) {
 
 func appendQuad(mb *MeshBuffer, p0, p1, p2, p3 math3d.Vec3, compID uint32, panelID *uint32) {
 	pid := *panelID
+	appendTri(mb, p0, p1, p2, compID, pid)
+	appendTri(mb, p0, p2, p3, compID, pid)
+	*panelID++
+}
+
+func appendQuadTagged(mb *MeshBuffer, p0, p1, p2, p3 math3d.Vec3, compID uint32, panelID *uint32, flags uint32) {
+	pid := (*panelID & 0xFFFF) | flags
 	appendTri(mb, p0, p1, p2, compID, pid)
 	appendTri(mb, p0, p2, p3, compID, pid)
 	*panelID++
@@ -1958,16 +1975,192 @@ func evalAirfoilProfile(spec model.AirfoilSpec, chord float64, us []float64) (zU
 	return zUpper, zLower
 }
 
-var wingChordCosineU = func() [wingAirfoilChordPts]float64 {
-	var us [wingAirfoilChordPts]float64
+var wingChordCosineU = func() []float64 {
+	raw := make([]float64, 0, wingAirfoilChordPts+8)
 	for j := 0; j < wingAirfoilChordPts; j++ {
 		theta := math.Pi * float64(j) / float64(wingAirfoilChordPts-1)
-		us[j] = 0.5 * (1.0 - math.Cos(theta))
+		raw = append(raw, 0.5*(1.0-math.Cos(theta)))
 	}
-	us[0] = 0.0
-	us[wingAirfoilChordPts-1] = 1.0
-	return us
+	raw[0] = 0.0
+	raw[wingAirfoilChordPts-1] = 1.0
+	// Insert exact chord stops for leading-edge slat (u=0.14) and trailing-edge
+	// flap/aileron/ruddervator (u=0.72) hinge grooves so seams stay razor-sharp.
+	hinges := []float64{0.134, 0.146, 0.714, 0.726}
+	raw = append(raw, hinges...)
+	return sortedUniqueFracs(raw, 0.0025)
 }()
+
+func sortedUniqueFracs(vals []float64, minGap float64) []float64 {
+	// Insertion sort (tiny slice <= 64 elements).
+	for i := 1; i < len(vals); i++ {
+		v := vals[i]
+		j := i - 1
+		for j >= 0 && vals[j] > v {
+			vals[j+1] = vals[j]
+			j--
+		}
+		vals[j+1] = v
+	}
+	out := make([]float64, 0, len(vals))
+	for _, v := range vals {
+		if v < 0 {
+			v = 0
+		}
+		if v > 1 {
+			v = 1
+		}
+		if len(out) == 0 || v-out[len(out)-1] >= minGap {
+			out = append(out, v)
+		}
+	}
+	if len(out) > 0 && out[len(out)-1] < 1.0 {
+		if 1.0-out[len(out)-1] < minGap {
+			out[len(out)-1] = 1.0
+		} else {
+			out = append(out, 1.0)
+		}
+	}
+	return out
+}
+
+type wingControlLayout struct {
+	isMainWing bool
+	isTail     bool
+}
+
+func resolveWingControlLayout(role string) wingControlLayout {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "main_wing":
+		return wingControlLayout{isMainWing: true}
+	case "vtail", "vstab", "hstab", "htail", "canard":
+		return wingControlLayout{isTail: true}
+	default:
+		return wingControlLayout{}
+	}
+}
+
+func (cl wingControlLayout) spanCuts() []float64 {
+	if cl.isMainWing {
+		return []float64{
+			0.145, 0.155, // inboard flap root cut
+			0.175, 0.185, // LE slat root cut
+			0.545, 0.555, // flap / aileron divider cut
+			0.895, 0.905, // LE slat tip cut
+			0.915, 0.925, // outboard aileron tip cut
+		}
+	}
+	if cl.isTail {
+		return []float64{
+			0.115, 0.125, // ruddervator / elevator root cut
+			0.915, 0.925, // ruddervator / elevator tip cut
+		}
+	}
+	return nil
+}
+
+func (cl wingControlLayout) quadFlags(sMid, uMid float64) uint32 {
+	if cl.isMainWing {
+		// Trailing-edge flaps (15%..55% span) & outboard ailerons (55%..92% span), chord 72%..100%.
+		inTESpan := sMid >= 0.145 && sMid <= 0.925
+		if inTESpan && uMid >= 0.714 {
+			if uMid <= 0.726 {
+				return PanelFlagHingeGroove
+			}
+			if (sMid >= 0.145 && sMid <= 0.155) || (sMid >= 0.545 && sMid <= 0.555) || (sMid >= 0.915 && sMid <= 0.925) {
+				return PanelFlagHingeGroove
+			}
+			return PanelFlagControlSurface
+		}
+		// Leading-edge maneuver slats (18%..90% span), chord 0%..14%.
+		inLESpan := sMid >= 0.175 && sMid <= 0.905
+		if inLESpan && uMid <= 0.146 {
+			if uMid >= 0.134 {
+				return PanelFlagHingeGroove
+			}
+			if (sMid >= 0.175 && sMid <= 0.185) || (sMid >= 0.895 && sMid <= 0.905) {
+				return PanelFlagHingeGroove
+			}
+			return PanelFlagControlSurface
+		}
+		return 0
+	}
+	if cl.isTail {
+		// Ruddervators / elevators / rudders (12%..92% span), chord 72%..100%.
+		if sMid >= 0.115 && sMid <= 0.925 && uMid >= 0.714 {
+			if uMid <= 0.726 {
+				return PanelFlagHingeGroove
+			}
+			if (sMid >= 0.115 && sMid <= 0.125) || (sMid >= 0.915 && sMid <= 0.925) {
+				return PanelFlagHingeGroove
+			}
+			return PanelFlagControlSurface
+		}
+	}
+	return 0
+}
+
+// appendFlapTrackFairing emits a sleek 3D teardrop actuator canoe fairing on the
+// lower surface along the main-wing flap hinge line (strictly outward CCW normals).
+func appendFlapTrackFairing(
+	mb *MeshBuffer,
+	xRoot, yRoot, zRoot, chord, ny, nz, sign float64,
+	compID uint32,
+	panelID *uint32,
+) {
+	fairLen := math.Max(0.28, math.Min(0.85, chord*0.24))
+	halfW := math.Max(0.018, math.Min(0.055, chord*0.014))
+	depth := math.Max(0.028, math.Min(0.085, chord*0.022))
+
+	// Local frame: +X aft along chord, +L outward along lower-surface normal (-ny, -nz),
+	// +S spanwise orthogonal to X and L.
+	lx, ly, lz := 0.0, -ny, -nz
+	sx, sy, sz := 0.0, nz, -ny
+	if sign < 0 {
+		sx, sy, sz = -sx, -sy, -sz
+	}
+	_ = lx
+	_ = sx
+
+	xStart := xRoot + chord*0.64
+	const nAx = 6
+	const nCirc = 8
+	rings := make([][]math3d.Vec3, nAx+1)
+	for a := 0; a <= nAx; a++ {
+		t := float64(a) / float64(nAx)
+		// Teardrop profile: blunt nose, smooth taper to sharp aft point.
+		prof := math.Sin(math.Pi*math.Pow(t, 0.72)) * (1.0 - 0.18*t)
+		if a == 0 || a == nAx {
+			prof = 0.04
+		}
+		rx := halfW * prof
+		rd := depth * prof
+		xa := xStart + t*fairLen
+		ring := make([]math3d.Vec3, nCirc)
+		for k := 0; k < nCirc; k++ {
+			th := 2.0 * math.Pi * float64(k) / float64(nCirc)
+			// Center tucked slightly into lower skin so fairing embeds cleanly without gaps.
+			offS := rx * math.Cos(th)
+			offL := rd * (0.45 + 0.55*math.Sin(th))
+			ring[k] = math3d.Vec3{
+				X: xa,
+				Y: yRoot + sy*offS + ly*offL,
+				Z: zRoot + sz*offS + lz*offL,
+			}
+		}
+		rings[a] = ring
+	}
+	for a := 0; a < nAx; a++ {
+		r0, r1 := rings[a], rings[a+1]
+		for k := 0; k < nCirc; k++ {
+			kn := (k + 1) % nCirc
+			if sign > 0 {
+				appendQuadTagged(mb, r0[k], r1[k], r1[kn], r0[kn], compID, panelID, PanelFlagControlSurface)
+			} else {
+				appendQuadTagged(mb, r0[kn], r1[kn], r1[k], r0[k], compID, panelID, PanelFlagControlSurface)
+			}
+		}
+	}
+}
 
 func appendWing(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32) {
 	if len(w.Sections) < 2 {
@@ -1978,8 +2171,12 @@ func appendWing(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32
 	if w.Symmetric {
 		sides = []float64{1.0, -1.0}
 	}
-	us := wingChordCosineU[:]
+	us := wingChordCosineU
 	nChord := len(us)
+	ctrlLayout := resolveWingControlLayout(w.Role)
+	totalSpan := w.Sections[len(w.Sections)-1].SpanY - w.Sections[0].SpanY
+	spanStart := w.Sections[0].SpanY
+	fairingFracs := []float64{0.24, 0.40, 0.54}
 
 	for _, sign := range sides {
 		sinD0, cosD0 := math.Sincos(dihedrals[0])
@@ -2039,21 +2236,68 @@ func appendWing(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32
 				}
 			}
 
+			// Merge uniform span subdivisions with exact control-surface span cut boundaries.
+			vStops := make([]float64, 0, wingSpanSubdivs+12)
+			for sub := 0; sub <= wingSpanSubdivs; sub++ {
+				vStops = append(vStops, float64(sub)/float64(wingSpanSubdivs))
+			}
+			if totalSpan > 1e-6 && ds > 1e-6 {
+				bayS0 := (s0.SpanY - spanStart) / totalSpan
+				bayS1 := (s1.SpanY - spanStart) / totalSpan
+				for _, cut := range ctrlLayout.spanCuts() {
+					if cut > bayS0+1e-4 && cut < bayS1-1e-4 {
+						vStops = append(vStops, (cut-bayS0)/(bayS1-bayS0))
+					}
+				}
+			}
+			vStops = sortedUniqueFracs(vStops, 0.002)
+
 			fillStation(0.0, prevU, prevL)
-			for sub := 1; sub <= wingSpanSubdivs; sub++ {
-				v := float64(sub) / float64(wingSpanSubdivs)
-				fillStation(v, curU, curL)
+			for si := 1; si < len(vStops); si++ {
+				vPrev := vStops[si-1]
+				vCur := vStops[si]
+				fillStation(vCur, curU, curL)
+
+				var sMid float64
+				if totalSpan > 1e-6 {
+					vMid := 0.5 * (vPrev + vCur)
+					sMid = ((s0.SpanY + vMid*ds) - spanStart) / totalSpan
+				}
 				for j := 0; j < nChord-1; j++ {
+					uMid := 0.5 * (us[j] + us[j+1])
+					flags := ctrlLayout.quadFlags(sMid, uMid)
 					if sign > 0 {
-						appendQuad(mb, prevU[j], prevU[j+1], curU[j+1], curU[j], compID, panelID)
-						appendQuad(mb, curL[j], curL[j+1], prevL[j+1], prevL[j], compID, panelID)
+						appendQuadTagged(mb, prevU[j], prevU[j+1], curU[j+1], curU[j], compID, panelID, flags)
+						appendQuadTagged(mb, curL[j], curL[j+1], prevL[j+1], prevL[j], compID, panelID, flags)
 					} else {
-						appendQuad(mb, curU[j], curU[j+1], prevU[j+1], prevU[j], compID, panelID)
-						appendQuad(mb, prevL[j], prevL[j+1], curL[j+1], curL[j], compID, panelID)
+						appendQuadTagged(mb, curU[j], curU[j+1], prevU[j+1], prevU[j], compID, panelID, flags)
+						appendQuadTagged(mb, prevL[j], prevL[j+1], curL[j+1], curL[j], compID, panelID, flags)
 					}
 				}
 				prevU, curU = curU, prevU
 				prevL, curL = curL, prevL
+			}
+
+			// Emit subtle 3D underwing flap-track actuator canoe fairings on main_wing.
+			if ctrlLayout.isMainWing && totalSpan > 1e-6 && ds > 1e-6 {
+				bayS0 := (s0.SpanY - spanStart) / totalSpan
+				bayS1 := (s1.SpanY - spanStart) / totalSpan
+				for _, ff := range fairingFracs {
+					if ff >= bayS0 && ff < bayS1 {
+						v := (ff - bayS0) / (bayS1 - bayS0)
+						xs := x0 + v*(x1-x0)
+						ys := y0 + v*(y1-y0)
+						zs := z0 + v*(z1-z0)
+						ch := s0.Chord + v*(s1.Chord-s0.Chord)
+						ny := ny0 + v*(ny1-ny0)
+						nz := nz0 + v*(nz1-nz0)
+						if nLen := math.Hypot(ny, nz); nLen > 1e-9 {
+							ny /= nLen
+							nz /= nLen
+						}
+						appendFlapTrackFairing(mb, xs, ys, zs, ch, ny, nz, sign, compID, panelID)
+					}
+				}
 			}
 
 			// Close outboard wingtip with non-degenerate triangles/quads.

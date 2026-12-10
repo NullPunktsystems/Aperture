@@ -308,12 +308,26 @@ func decalSurfaceCode(surface string) int32 {
 	}
 }
 
+func isCanopyComponent(compName string) bool {
+	if strings.TrimSpace(compName) == "" {
+		return false
+	}
+	if livery.NormalizeComponentRole(compName) == "canopy" {
+		return true
+	}
+	r := strings.ToLower(compName)
+	return strings.Contains(r, "canopy") || strings.Contains(r, "windscreen")
+}
+
 func decalRoleClass(compName string) float32 {
 	if strings.TrimSpace(compName) == "" {
 		return 0.0
 	}
+	if isCanopyComponent(compName) {
+		return 4.0
+	}
 	switch livery.NormalizeComponentRole(compName) {
-	case "fuselage", "radome", "aft_deck", "canopy":
+	case "fuselage", "radome", "aft_deck":
 		return 1.0
 	case "main_wing", "lerx", "hstab":
 		return 2.0
@@ -726,10 +740,13 @@ func appendPrimaryVerts(
 			rimR, rimG, rimB, rimStr = 220.0/255.0, 38.0/255.0, 38.0/255.0, 0.92
 		}
 		var compName string
-		if usePBR && compNames != nil {
+		if !isGhost && compNames != nil {
 			compName = compNames[compID]
 		}
-		coarseTri := usePBR && liv != nil && len(liv.Decals) > 0 && isCoarseTriangle(p0x, p0y, p0z, p1x, p1y, p1z, p2x, p2y, p2z)
+		isCanopyGlass := usePBR && !dimNonFocused && isCanopyComponent(compName)
+		isControlSurf := usePBR && !isCanopyGlass && (panelID&scene.PanelFlagControlSurface) != 0
+		isHingeGroove := usePBR && !isCanopyGlass && (panelID&scene.PanelFlagHingeGroove) != 0
+		coarseTri := usePBR && !isCanopyGlass && liv != nil && len(liv.Decals) > 0 && isCoarseTriangle(p0x, p0y, p0z, p1x, p1y, p1z, p2x, p2y, p2z)
 
 		verts := [3]struct {
 			px, py, pz float32
@@ -741,13 +758,23 @@ func appendPrimaryVerts(
 			{p2x, p2y, p2z, n2x, n2y, n2z, s2},
 		}
 
-		toTranslucent := isGhost || opts.Shading == swrast.ShadingXRay || dimNonFocused
+		toTranslucent := isGhost || opts.Shading == swrast.ShadingXRay || dimNonFocused || isCanopyGlass
 		roleClass := decalRoleClass(compName)
 		for _, v := range verts {
 			cr, cg, cb := rBase, gBase, bBase
+			vAlpha := alpha
 			vMet, vRough := met, rough
 			vSp := sp
-			if usePBR {
+			vScl := v.sc
+			if isCanopyGlass {
+				// Smooth optical Fresnel gold-ITO canopy glass: routed to translucent pass,
+				// bypassing Case 2 PBR so zero panel seams, zero rivets, and zero decals appear.
+				cr, cg, cb = 190.0/255.0, 150.0/255.0, 88.0/255.0
+				vAlpha = 0.30
+				vMet, vRough = -1.0, 0.04
+				vSp = 1.90
+				vScl = 0.0
+			} else if usePBR {
 				posV := math3d.Vec3{X: float64(v.px), Y: float64(v.py), Z: float64(v.pz)}
 				nrmV := math3d.Vec3{X: float64(v.nx), Y: float64(v.ny), Z: float64(v.nz)}
 				if isCockpitInteriorVertex(compName, posV, nrmV, m.BBox, hasFuseZ, fuseMidZ) {
@@ -766,6 +793,11 @@ func appendPrimaryVerts(
 					)
 					vSp = roleClass
 				}
+				if isHingeGroove {
+					vScl = 2.0
+				} else if isControlSurf {
+					vScl = 1.0
+				}
 			}
 			if isSelected && !dimNonFocused {
 				// Keep interior material readable; only apply a whisper of warm highlight
@@ -783,8 +815,8 @@ func appendPrimaryVerts(
 			gv := gpuVertex{
 				px: v.px, py: v.py, pz: v.pz,
 				nx: v.nx, ny: v.ny, nz: v.nz,
-				r: cr, g: cg, b: cb, a: alpha,
-				met: vMet, rough: vRough, sp: vSp, scl: v.sc,
+				r: cr, g: cg, b: cb, a: vAlpha,
+				met: vMet, rough: vRough, sp: vSp, scl: vScl,
 				rr: rimR, rg: rimG, rb: rimB, rStr: rimStr,
 				pickID: pid,
 			}
@@ -823,6 +855,13 @@ func appendMovingPartVerts(
 		return dst
 	}
 	rStyle, gStyle, bStyle, alpha, specBoost, rimR, rimG, rimB, rimStr := movingPartStyle(mp.Role, mp.Color, mp.Deflected)
+	if opts.Shading == swrast.ShadingMatte && strings.EqualFold(mp.Role, "hw_cockpit") && mp.Color.A == 0 {
+		// Realistic matte tactical charcoal-slate for ACES II ejection seat & cockpit console
+		// when viewed through translucent canopy glass (keep X-Ray green for ShadingXRay).
+		rStyle, gStyle, bStyle = 62, 68, 76
+		specBoost = 0.75
+		rimStr = 0.0
+	}
 	if focusAlphaOverride > 0 && focusAlphaOverride < 0.99 {
 		alpha = focusAlphaOverride
 		rimStr = 0.0
@@ -1488,7 +1527,8 @@ func isAlwaysVisibleHardwareRole(role string) bool {
 	}
 	isExternal := strings.Contains(r, "hw_pylon") || strings.Contains(r, "external")
 	isPropulsion := strings.Contains(r, "hw_engine") || strings.Contains(r, "hw_exhaust") ||
-		strings.Contains(r, "hw_intake") || strings.Contains(r, "hw_inlet_duct")
+		strings.Contains(r, "hw_intake") || strings.Contains(r, "hw_inlet_duct") ||
+		strings.Contains(r, "hw_duct") || strings.Contains(r, "nozzle")
 	isCockpit := strings.Contains(r, "hw_cockpit") || strings.Contains(r, "cockpit") ||
 		strings.Contains(r, "ejection_seat") || strings.Contains(r, "seat") || strings.Contains(r, "hud")
 	return isExternal || isPropulsion || isCockpit

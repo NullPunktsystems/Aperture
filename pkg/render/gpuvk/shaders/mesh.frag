@@ -338,16 +338,18 @@ vec3 sampleEnvLinear(vec3 R, float roughness, bool isDark) {
     float sharpness = mix(1.0, 0.14, clamp(roughness, 0.0, 1.0));
 
     if (isDark) {
-        vec3 nadir   = vec3(0.042, 0.038, 0.036); // warm-dark hangar floor bounce
-        vec3 floorHi = vec3(0.11, 0.115, 0.13);
-        vec3 horizon = vec3(0.20, 0.25, 0.34);
-        vec3 zenith  = vec3(0.15, 0.22, 0.34);    // cool upper hangar sky
+        vec3 nadir   = vec3(0.11, 0.125, 0.155); // soft cool-neutral studio floor bounce
+        vec3 floorHi = vec3(0.22, 0.26, 0.33);
+        vec3 horizon = vec3(0.24, 0.29, 0.39);
+        vec3 zenith  = vec3(0.16, 0.23, 0.36);   // cool upper hangar sky
         vec3 env = (up >= 0.0) ? mix(horizon, zenith, pow(up, 0.58))
-                               : mix(floorHi, nadir, pow(-up, 0.52));
+                               : mix(floorHi, nadir, pow(-up, 0.65));
 
-        // Crisp studio cyclorama horizon sheen band
+        // Crisp studio cyclorama horizon sheen band + lower-wall bounce strip
         float horizBand = exp(-abs(up) * mix(14.0, 2.8, r2));
         env += vec3(0.32, 0.38, 0.48) * horizBand * (0.42 + 0.58 * sharpness);
+        float lowerCyc = exp(-abs(up + 0.36) * mix(5.5, 2.0, r2));
+        env += vec3(0.24, 0.29, 0.36) * lowerCyc * mix(0.88, 0.52, r2);
 
         // 1. Overhead twin studio softbox key strips (parallel longitudinal light bars)
         float stripZ  = smoothstep(mix(0.62, 0.20, r2), mix(0.86, 0.72, r2), R.z);
@@ -504,8 +506,8 @@ void main() {
     float contactAO    = 1.0 - 0.38 * groundProx * (0.28 + 0.72 * bellyMask);
     float curvCavity   = 1.0 - clamp(length(fwidth(N)) * 0.22, 0.0, 0.16);
     float cavityAO     = (0.78 + 0.22 * hemi) * contactAO * curvCavity;
-    vec3 groundBounceCol = isDark ? vec3(0.09, 0.082, 0.075) : vec3(0.18, 0.17, 0.16);
-    vec3 groundBounce    = groundBounceCol * max(0.0, -N.z) * (0.35 + 0.65 * groundProx);
+    vec3 groundBounceCol = isDark ? vec3(0.16, 0.18, 0.22) : vec3(0.22, 0.21, 0.20);
+    vec3 groundBounce    = groundBounceCol * max(0.0, -N.z) * (0.45 + 0.55 * groundProx);
 
     // Case 1: Smooth continuous Cp / RCS scientific colormap (ZERO weathering/panel noise!)
     if (pc.flags.y > 0) {
@@ -593,6 +595,17 @@ void main() {
         baseLinear *= panelOcc;
         roughness = clamp(roughness + seam * 0.16 + rivet * 0.08, 0.08, 0.96);
 
+        // Control-surface hinge grooves (2.2x+ deeper than normal skin seams) & subtle movable-surface contrast
+        if (vMat.w > 1.5) {
+            baseLinear *= 0.22;
+            metallic   *= 0.18;
+            roughness   = clamp(max(roughness, 0.86), 0.08, 0.96);
+            metalFactor = smoothstep(0.22, 0.68, metallic);
+        } else if (vMat.w > 0.5) {
+            baseLinear *= 0.87;
+            roughness   = clamp(roughness + 0.04, 0.08, 0.96);
+        }
+
         float smooth1 = 1.0 - roughness;
 
         // Schlick Fresnel: low dielectric F0 (0.04 for RAM/paint), tinted alloy F0 for bare metal
@@ -600,19 +613,27 @@ void main() {
         float fresnelPow = pow(1.0 - ndotvS, 5.0);
         vec3 F_ibl = F0 + (max(vec3(smooth1), F0) - F0) * fresnelPow;
 
-        // Diffuse lighting in linear space (energy-conserving with metallic factor + hangar ground bounce)
-        float kd = (1.0 - metalFactor * 0.90);
+        // Diffuse lighting in linear space (energy-conserving with metallic factor + studio side/floor bounce)
+        const vec3 L3 = normalize(vec3(-0.32, -0.82, -0.18));
+        const vec3 L4 = normalize(vec3(-0.32,  0.82, -0.18));
+        float diff3S = max(0.0, dot(Ns, L3));
+        float diff4S = max(0.0, dot(Ns, L4));
+        float kd = (1.0 - metalFactor * 0.86);
         vec3 keyCol  = isDark ? vec3(1.24, 1.19, 1.12) : vec3(1.28, 1.23, 1.14);
-        vec3 fillCol = isDark ? vec3(0.32, 0.38, 0.48) : vec3(0.36, 0.44, 0.56);
-        vec3 rimLCol = isDark ? vec3(0.40, 0.50, 0.64) : vec3(0.28, 0.36, 0.48);
-        vec3 ambCol  = isDark ? mix(vec3(0.055, 0.062, 0.078), vec3(0.16, 0.20, 0.26), hemiS)
-                              : mix(vec3(0.14, 0.15, 0.17), vec3(0.26, 0.32, 0.42), hemiS);
+        vec3 fillCol = isDark ? vec3(0.46, 0.52, 0.62) : vec3(0.44, 0.52, 0.64);
+        vec3 rimLCol = isDark ? vec3(0.42, 0.52, 0.66) : vec3(0.30, 0.38, 0.50);
+        vec3 sideCol = isDark ? vec3(0.48, 0.54, 0.64) : vec3(0.42, 0.48, 0.58);
+        vec3 ambCol  = isDark ? mix(vec3(0.115, 0.130, 0.160), vec3(0.20, 0.24, 0.30), hemiS)
+                              : mix(vec3(0.16, 0.17, 0.19), vec3(0.26, 0.32, 0.42), hemiS);
 
-        vec3 diffuse = baseLinear * kd * (ambCol + groundBounce + keyCol * diff0S * 0.88 + fillCol * diff1S * 0.38 + rimLCol * diff2S * 0.30);
+        vec3 diffuse = baseLinear * kd * (ambCol + groundBounce + keyCol * diff0S * 0.88 + fillCol * diff1S * 0.44 + rimLCol * diff2S * 0.30 + sideCol * (diff3S + diff4S) * 0.36);
 
-        // True Cook-Torrance GGX direct specular across studio overhead key + cool rim lights
+        // True Cook-Torrance GGX direct specular across studio overhead key, fill, rim, and lateral bounce lights
         vec3 directSpec = evalGGXDirect(Ns, V, L0, ndotvS, roughness, F0) * keyCol * 1.02
-                        + evalGGXDirect(Ns, V, L2, ndotvS, roughness, F0) * rimLCol * 0.74;
+                        + evalGGXDirect(Ns, V, L1, ndotvS, roughness, F0) * fillCol * 0.55
+                        + evalGGXDirect(Ns, V, L2, ndotvS, roughness, F0) * rimLCol * 0.74
+                        + evalGGXDirect(Ns, V, L3, ndotvS, roughness, F0) * sideCol * 0.42
+                        + evalGGXDirect(Ns, V, L4, ndotvS, roughness, F0) * sideCol * 0.42;
         // Suppress fake specular stripes on strictly matte RAM
         directSpec *= mix(1.0, 0.32, ramFactor);
 
@@ -642,12 +663,12 @@ void main() {
         return;
     }
 
-    // Case 3a: Crystal-Clear Glossy Translucent Canopy Glass (Physical Schlick Fresnel F0=0.05 + Studio HDRI)
+    // Case 3a: Crystal-Clear Glossy Translucent Canopy Glass (Physical Schlick Fresnel F0=0.06 + Gold-ITO Studio HDRI)
     if (vColor.a > 0.12 && vColor.a < 0.95 && vMat.z > 1.5) {
         vec3 tintLin = srgbToLinear(vColor.rgb);
-        float fresnelPow = pow(1.0 - ndotv, 5.0);
-        // Physical dielectric glass Schlick Fresnel (F0 = 0.05) + subtle Gold-ITO champagne sheen
-        vec3 F0_glass = mix(vec3(0.05), tintLin * vec3(0.16, 0.13, 0.06), 0.35);
+        float fresnelPow = pow(1.0 - ndotv, 4.0);
+        // Physical dielectric glass Schlick Fresnel (F0 = 0.06) + subtle Gold-ITO champagne sheen
+        vec3 F0_glass = mix(vec3(0.06), tintLin * vec3(0.22, 0.17, 0.08), 0.40);
         vec3 F_glass  = F0_glass + (vec3(1.0) - F0_glass) * fresnelPow;
 
         vec3 R = reflect(-V, N);
@@ -656,21 +677,21 @@ void main() {
                      + evalGGXDirect(N, V, L2, ndotv, 0.06, F0_glass) * vec3(1.05, 1.18, 1.42) * 0.75;
 
         // Clear low-absorption glass body + crisp sky/softbox Fresnel reflection + sharp specular highlights
-        vec3 glassTint = tintLin * vec3(0.24, 0.20, 0.11);
-        vec3 reflTerm  = studioRefl * mix(F_glass, F_glass * mix(vec3(1.0), tintLin * 1.45, 0.32), 0.50) * 1.35
+        vec3 glassTint = tintLin * vec3(0.28, 0.22, 0.12);
+        vec3 reflTerm  = studioRefl * mix(F_glass, F_glass * mix(vec3(1.0), tintLin * 1.45, 0.36), 0.52) * 1.35
                        + ggxSpec;
-        vec3 glassLin  = glassTint * (0.14 + 0.24 * diff0 + 0.10 * hemi) + reflTerm;
+        vec3 glassLin  = glassTint * (0.16 + 0.24 * diff0 + 0.10 * hemi) + reflTerm;
 
         vec3 srgbCol = linearToSrgb(acesToneMap(glassLin * 1.18));
         if (vRim.a > 0.001 && vRim.r > 0.92 && vRim.g > 0.72 && vRim.b < 0.20) {
             srgbCol = applySelectionRim(srgbCol, N, ndotv, vRim, 1.0);
         }
-        // Clear center opacity (~0.18-0.28) so ACES II ejection seat & cockpit instruments stay vividly visible,
-        // rising smoothly via physical Fresnel and specular highlight energy at grazing angles.
-        float fresnelScalar = 0.05 + 0.95 * fresnelPow;
-        float specEnergy = clamp(dot(reflTerm, vec3(0.2126, 0.7152, 0.0722)) * 0.35, 0.0, 0.55);
-        float centerAlpha = clamp(vColor.a, 0.16, 0.28);
-        float outAlpha = clamp(centerAlpha + 0.56 * fresnelScalar + specEnergy, 0.18, 0.92);
+        // Clear center opacity (~0.28-0.38) so ACES II ejection seat & cockpit instruments stay vividly visible,
+        // rising smoothly via Schlick Fresnel F0 + (1-F0)*(1-NdotV)^4 and specular highlight energy at grazing angles.
+        float fresnelScalar = 0.06 + 0.94 * fresnelPow;
+        float specEnergy = clamp(dot(reflTerm, vec3(0.2126, 0.7152, 0.0722)) * 0.32, 0.0, 0.50);
+        float centerAlpha = clamp(vColor.a, 0.24, 0.38);
+        float outAlpha = clamp(centerAlpha + 0.52 * fresnelScalar + specEnergy, 0.24, 0.92);
         outColor = vec4(clamp(srgbCol, 0.0, 1.0), outAlpha);
         return;
     }
