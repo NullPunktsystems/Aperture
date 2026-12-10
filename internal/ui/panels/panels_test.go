@@ -669,3 +669,214 @@ func TestWingStationsSplitEditAndRemove(t *testing.T) {
 		t.Fatalf("expected %d wing stations after remove, got %d", origStations, got)
 	}
 }
+
+func TestHardwarePickSelectsGizmoAndCacheInvalidatesOnResize(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	vp := panels.NewViewportPanel(ctrl)
+	defer func() { _ = vp.Close() }()
+
+	// Add a symmetric external store so we test both primary (compID) and twin (compID+1).
+	added, err := ctrl.AddHardwareFromCatalog("drop_tank_370gal")
+	if err != nil || added == nil {
+		t.Fatalf("AddHardwareFromCatalog(drop_tank_370gal): %v", err)
+	}
+	hwCompID := ctrl.ResolveCompIDByHardwareID(added.ID)
+	if hwCompID < 1000 {
+		t.Fatalf("expected hardware ComponentID >= 1000, got %d", hwCompID)
+	}
+	if got := ctrl.ResolveHardwareIDByCompID(hwCompID); got != added.ID {
+		t.Fatalf("ResolveHardwareIDByCompID(%d) = %q, want %q", hwCompID, got, added.ID)
+	}
+	if added.InstanceCount() == 2 {
+		if got := ctrl.ResolveHardwareIDByCompID(hwCompID + 1); got != added.ID {
+			t.Fatalf("ResolveHardwareIDByCompID(%d twin) = %q, want %q", hwCompID+1, got, added.ID)
+		}
+	}
+
+	// Simulate clicking the airframe first, then clicking the 3D hardware item in Scale mode
+	// even with Loop 2D open — hardware gizmo must still appear at it.PositionCAD.
+	ctrl.ShowLoopEditor = true
+	ctrl.SelectedComp = 1
+	ctrl.SelectedHardwareID = ""
+	ctrl.SetGizmoTool("scale")
+
+	vp.SelectPickedComponent(hwCompID)
+	if ctrl.SelectedHardwareID != added.ID || ctrl.SelectedComp != 0 {
+		t.Fatalf("SelectPickedComponent(%d): got hwID=%q comp=%d, want hwID=%q comp=0",
+			hwCompID, ctrl.SelectedHardwareID, ctrl.SelectedComp, added.ID)
+	}
+	sc := ctrl.Scene()
+	if sc == nil || sc.Gizmo == nil || !sc.Gizmo.Visible {
+		t.Fatalf("expected visible Gizmo after picking hardware, got %+v", sc)
+	}
+	if sc.Gizmo.Mode != scene.GizmoScale {
+		t.Fatalf("expected GizmoScale mode, got %v", sc.Gizmo.Mode)
+	}
+	if sc.Gizmo.Origin.Sub(added.PositionCAD).Norm() > 1e-6 {
+		t.Fatalf("gizmo origin = %+v, want %+v", sc.Gizmo.Origin, added.PositionCAD)
+	}
+
+	// Verify UpdateHardwareItem updates dimensions and invalidates HardwareParts cache.
+	bboxForComp := func(s *scene.Scene, cid uint32) math3d.BBox3 {
+		bb := math3d.EmptyBBox3()
+		for _, hp := range s.HardwareParts {
+			if hp.Mesh == nil || len(hp.Mesh.ComponentID) == 0 || hp.Mesh.ComponentID[0] != cid {
+				continue
+			}
+			bb = bb.Union(hp.Mesh.BBox)
+		}
+		return bb
+	}
+	bbBefore := bboxForComp(sc, hwCompID)
+	if bbBefore.IsEmpty() {
+		t.Fatalf("expected non-empty HardwareParts bbox for compID=%d", hwCompID)
+	}
+	verBefore := ctrl.SceneVersion()
+	if !ctrl.UpdateHardwareItem(added.ID, func(it *hardware.HardwareItem) {
+		it.LengthM *= 1.8
+		it.WidthM *= 1.5
+		it.HeightM *= 1.5
+	}) {
+		t.Fatalf("UpdateHardwareItem returned false")
+	}
+	if ctrl.SceneVersion() == verBefore {
+		t.Fatalf("expected SceneVersion to increment after UpdateHardwareItem")
+	}
+	bbAfter := bboxForComp(ctrl.Scene(), hwCompID)
+	lenBefore := bbBefore.Max.X - bbBefore.Min.X
+	lenAfter := bbAfter.Max.X - bbAfter.Min.X
+	if lenAfter <= lenBefore*1.25 {
+		t.Fatalf("expected HardwareParts mesh X-extent to grow after resize (before=%.3f after=%.3f)", lenBefore, lenAfter)
+	}
+
+	// Verify Hardware Inspector lays out cleanly with the new resize sliders.
+	th := theme.New()
+	propPanel := panels.NewIDEPropertyGridPanel(ctrl, nil)
+	if dims := propPanel.Layout(makeTestContext(356, 900), th); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("IDEPropertyGridPanel hardware resize layout degenerate: %+v", dims.Size)
+	}
+}
+
+func TestHitTestGizmo2DAndMultiPartScaleDrag(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	vp := panels.NewViewportPanel(ctrl)
+	defer func() { _ = vp.Close() }()
+
+	// 1. Verify HitTestGizmo2D hits X, Y, Z handles cleanly within 14px and misses far away.
+	const physW, physH = 1280, 720
+	cam := camera.DefaultIso()
+	origin := math3d.Vec3{X: 6.0, Y: 0, Z: 0}
+	cam.Target = origin
+	g := &scene.GizmoState{Visible: true, Origin: origin, Mode: scene.GizmoScale, Scale: 1.5}
+	proj := func(pt math3d.Vec3) f32.Point {
+		mvp := cam.ViewProj(float64(physW) / float64(physH))
+		cx, cy, _, cw := mvp.TransformPoint(float32(pt.X), float32(pt.Y), float32(pt.Z))
+		sx := (float64(cx)/float64(cw) + 1.0) * float64(physW) * 0.5
+		sy := (1.0 - float64(cy)/float64(cw)) * float64(physH) * 0.5
+		return f32.Pt(float32(sx), float32(sy))
+	}
+	dirs := [3]math3d.Vec3{{X: 1}, {Y: 1}, {Z: 1}}
+	for axis, dir := range dirs {
+		tipPx := proj(origin.Add(dir.Scale(g.Scale)))
+		// Offset 10px perpendicular/near the tip (strictly within 14px)
+		probe := f32.Pt(tipPx.X+8, tipPx.Y-6)
+		gotAxis, ok := panels.HitTestGizmo2D(g, cam, probe, physW, physH)
+		if !ok || gotAxis != axis {
+			t.Fatalf("HitTestGizmo2D axis %d near tip %+v: got (%d, %v), want (%d, true)", axis, probe, gotAxis, ok, axis)
+		}
+	}
+	if axis, ok := panels.HitTestGizmo2D(g, cam, f32.Pt(10, 10), physW, physH); ok {
+		t.Fatalf("expected miss at corner (10,10), got axis=%d", axis)
+	}
+
+	// 2. Verify Scale gizmo drag resizes fuselage (Length, Width, Height), wing (Chord, Span),
+	// and hardware (LengthM, WidthM, HeightM).
+	ctrl.SnapMode = false
+	ctrl.SetGizmoTool("scale")
+
+	// Fuselage scale X/Y/Z
+	ctrl.SelectedComp = 1
+	ctrl.SelectedHardwareID = ""
+	fus0 := ctrl.Store.Snapshot().Geometry.Fuselages[0]
+	origFusLen := fus0.Sections[len(fus0.Sections)-1].StationX - fus0.Sections[0].StationX
+	origFusW := fus0.Sections[len(fus0.Sections)/2].Width
+	origFusH := fus0.Sections[len(fus0.Sections)/2].Height
+	vp.SimulateGizmoDrag(0, 1.0, true)
+	vp.SimulateGizmoDrag(1, 0.4, true)
+	vp.SimulateGizmoDrag(2, 0.3, true)
+	fus1 := ctrl.Store.Snapshot().Geometry.Fuselages[0]
+	gotFusLen := fus1.Sections[len(fus1.Sections)-1].StationX - fus1.Sections[0].StationX
+	if gotFusLen <= origFusLen+0.5 {
+		t.Fatalf("fuselage Scale X failed: before=%.3f after=%.3f", origFusLen, gotFusLen)
+	}
+	if fus1.Sections[len(fus1.Sections)/2].Width <= origFusW+0.1 {
+		t.Fatalf("fuselage Scale Y failed: before=%.3f after=%.3f", origFusW, fus1.Sections[len(fus1.Sections)/2].Width)
+	}
+	if fus1.Sections[len(fus1.Sections)/2].Height <= origFusH+0.1 {
+		t.Fatalf("fuselage Scale Z failed: before=%.3f after=%.3f", origFusH, fus1.Sections[len(fus1.Sections)/2].Height)
+	}
+
+	// Fuselage Inspector helpers + layout
+	if !ctrl.SetFuselageAxisDimension(0, 0, gotFusLen+1.2) {
+		t.Fatalf("SetFuselageAxisDimension(0, 0) returned false")
+	}
+	if !ctrl.ScaleFuselageUniform(0, 1.10) {
+		t.Fatalf("ScaleFuselageUniform returned false")
+	}
+	if !ctrl.SetFuselageOrigin(0, math3d.Vec3{X: 0.5, Y: 0.0, Z: 0.2}) {
+		t.Fatalf("SetFuselageOrigin returned false")
+	}
+	th := theme.New()
+	propPanel := panels.NewIDEPropertyGridPanel(ctrl, nil)
+	if dims := propPanel.Layout(makeTestContext(356, 900), th); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("IDEPropertyGridPanel fuselage resize layout degenerate: %+v", dims.Size)
+	}
+
+	// Wing scale X (chord) and Y (span)
+	nFus := len(ctrl.Store.Snapshot().Geometry.Fuselages)
+	ctrl.SelectedComp = uint32(nFus + 1)
+	w0 := ctrl.Store.Snapshot().Geometry.Wings[0]
+	origChord := w0.Sections[0].Chord
+	origSpan := w0.Sections[len(w0.Sections)-1].SpanY
+	vp.SimulateGizmoDrag(0, 0.5, true)
+	vp.SimulateGizmoDrag(1, 0.8, true)
+	w1 := ctrl.Store.Snapshot().Geometry.Wings[0]
+	if w1.Sections[0].Chord <= origChord+0.3 {
+		t.Fatalf("wing Scale X chord failed: before=%.3f after=%.3f", origChord, w1.Sections[0].Chord)
+	}
+	if w1.Sections[len(w1.Sections)-1].SpanY <= origSpan+0.5 {
+		t.Fatalf("wing Scale Y span failed: before=%.3f after=%.3f", origSpan, w1.Sections[len(w1.Sections)-1].SpanY)
+	}
+
+	// Hardware scale X/Y/Z
+	hw, err := ctrl.AddHardwareFromCatalog("f110_ge_129")
+	if err != nil || hw == nil {
+		t.Fatalf("AddHardwareFromCatalog: %v", err)
+	}
+	ctrl.SelectedComp = 0
+	ctrl.SelectedHardwareID = hw.ID
+	origL, origW, origH := hw.LengthM, hw.WidthM, hw.HeightM
+	vp.SimulateGizmoDrag(0, 0.6, true)
+	vp.SimulateGizmoDrag(1, 0.3, true)
+	vp.SimulateGizmoDrag(2, 0.25, true)
+	hwAfter := ctrl.LiveHardware.Find(hw.ID)
+	if hwAfter == nil {
+		t.Fatalf("hardware item missing after scale drag")
+	}
+	if math.Abs(hwAfter.LengthM-(origL+0.6)) > 1e-6 ||
+		math.Abs(hwAfter.WidthM-(origW+0.3)) > 1e-6 ||
+		math.Abs(hwAfter.HeightM-(origH+0.25)) > 1e-6 {
+		t.Fatalf("hardware Scale X/Y/Z mismatch: got (%.3f, %.3f, %.3f), want (%.3f, %.3f, %.3f)",
+			hwAfter.LengthM, hwAfter.WidthM, hwAfter.HeightM, origL+0.6, origW+0.3, origH+0.25)
+	}
+}

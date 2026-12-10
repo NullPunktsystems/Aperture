@@ -343,6 +343,91 @@ func ProjectGizmoAxisDelta(cam camera.State, origin math3d.Vec3, axis int, dxPx,
 	return deltaM
 }
 
+// HitTestGizmo2D performs a 2D screen-space hit test against the projected X, Y, Z
+// gizmo axis shafts and tips within a generous 16px tolerance. Used as a fallback
+// when hardware/software pick pixels miss thin 3D shafts (and in Live RT HUD mode).
+func HitTestGizmo2D(g *scene.GizmoState, cam camera.State, pos f32.Point, physW, physH int) (int, bool) {
+	if g == nil || !g.Visible || physW < 2 || physH < 2 {
+		return -1, false
+	}
+	axisLen := g.Scale
+	if axisLen <= 0 {
+		axisLen = clampF64(cam.Distance*0.10, 0.55, 2.0)
+	}
+	aspect := float64(physW) / float64(physH)
+	vp := cam.ViewProj(aspect)
+	halfW, halfH := float64(physW)*0.5, float64(physH)*0.5
+
+	c0x, c0y, _, c0w := vp.TransformPoint(float32(g.Origin.X), float32(g.Origin.Y), float32(g.Origin.Z))
+	if c0w <= 1e-4 {
+		return -1, false
+	}
+	ox := (float64(c0x)/float64(c0w) + 1.0) * halfW
+	oy := (1.0 - float64(c0y)/float64(c0w)) * halfH
+
+	px, py := float64(pos.X), float64(pos.Y)
+	const hitRadiusPx = 16.0
+	dirs := [3]math3d.Vec3{
+		{X: 1, Y: 0, Z: 0},
+		{X: 0, Y: 1, Z: 0},
+		{X: 0, Y: 0, Z: 1},
+	}
+
+	bestAxis := -1
+	bestDist := hitRadiusPx + 1.0
+	for i, dir := range dirs {
+		tip := g.Origin.Add(dir.Scale(axisLen))
+		c1x, c1y, _, c1w := vp.TransformPoint(float32(tip.X), float32(tip.Y), float32(tip.Z))
+		if c1w <= 1e-4 {
+			continue
+		}
+		tx := (float64(c1x)/float64(c1w) + 1.0) * halfW
+		ty := (1.0 - float64(c1y)/float64(c1w)) * halfH
+
+		vx, vy := tx-ox, ty-oy
+		segLen2 := vx*vx + vy*vy
+		var dist float64
+		if segLen2 < 4.0 {
+			dist = math.Hypot(px-tx, py-ty)
+		} else {
+			t := ((px-ox)*vx + (py-oy)*vy) / segLen2
+			if t < 0 {
+				t = 0
+			} else if t > 1 {
+				t = 1
+			}
+			cx := ox + t*vx
+			cy := oy + t*vy
+			dist = math.Hypot(px-cx, py-cy)
+		}
+		if dist <= hitRadiusPx && (bestAxis < 0 || dist < bestDist) {
+			bestAxis = i
+			bestDist = dist
+		}
+	}
+	if bestAxis < 0 {
+		return -1, false
+	}
+	return bestAxis, true
+}
+
+// SelectPickedComponent selects a picked 3D component ID, routing hardware items
+// (ComponentID >= 1000) to SelectedHardwareID with SelectedComp=0 so their 3D
+// gizmo and Hardware Inspector open immediately.
+func (p *ViewportPanel) SelectPickedComponent(compID uint32) {
+	if p.ctrl == nil || compID == 0 {
+		return
+	}
+	if hwID := p.ctrl.ResolveHardwareIDByCompID(compID); hwID != "" {
+		p.ctrl.SelectedComp = 0
+		p.ctrl.SelectedHardwareID = hwID
+	} else {
+		p.ctrl.SelectedComp = compID
+		p.ctrl.SelectedHardwareID = ""
+	}
+	p.ctrl.RebuildScene()
+}
+
 // NewViewportPanel constructs a 3D CAD/CAE viewport panel backed by Vulkan 4x MSAA
 // with automatic software rasterizer fallback.
 func NewViewportPanel(ctrl *app.Controller) *ViewportPanel {
@@ -517,12 +602,19 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 						p.marqueeEnd = pe.Position
 					} else {
 						compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
-						if axis, isGizmo := pick.IsGizmoComp(compID); isGizmo && (p.ctrl.SelectedComp > 0 || p.ctrl.SelectedHardwareID != "") {
+						hasSel := p.ctrl.SelectedComp > 0 || p.ctrl.SelectedHardwareID != ""
+						if axis, isGizmo := pick.IsGizmoComp(compID); isGizmo && hasSel {
 							p.beginGizmoDrag(axis)
+						} else if sc := p.ctrl.Scene(); hasSel && sc != nil && sc.Gizmo != nil {
+							if axis, ok := HitTestGizmo2D(sc.Gizmo, p.ctrl.Camera, pe.Position, physW, physH); ok {
+								p.beginGizmoDrag(axis)
+							} else if compID != 0 {
+								p.SelectPickedComponent(compID)
+							} else {
+								p.pressOnEmpty = true
+							}
 						} else if compID != 0 {
-							p.ctrl.SelectedComp = compID
-							p.ctrl.SelectedHardwareID = ""
-							p.ctrl.RebuildScene()
+							p.SelectPickedComponent(compID)
 						} else {
 							p.pressOnEmpty = true
 						}
@@ -573,9 +665,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 						compID = 0
 					}
 					if compID != 0 {
-						p.ctrl.SelectedComp = compID
-						p.ctrl.SelectedHardwareID = ""
-						p.ctrl.RebuildScene()
+						p.SelectPickedComponent(compID)
 						p.SetContextMenuOpen(true, pos, true)
 					} else {
 						p.SetContextMenuOpen(true, pos, false)
@@ -1993,9 +2083,7 @@ func (p *ViewportPanel) SelectInBox(start, end f32.Point, physW, physH int) bool
 		}
 	}
 	if bestComp != 0 {
-		p.ctrl.SelectedComp = bestComp
-		p.ctrl.SelectedHardwareID = ""
-		p.ctrl.RebuildScene()
+		p.SelectPickedComponent(bestComp)
 		return true
 	}
 
