@@ -26,14 +26,20 @@ func TestViewportPanel_LiveRTAndNarrowCyclesOverlayLayout(t *testing.T) {
 
 	th := theme.New()
 
-	ctrl.Shading = swrast.ShadingPathTrace
+	// Live GPU RT (ShadingPathTrace) must be ON by default in NewController.
+	if ctrl.Shading != swrast.ShadingPathTrace {
+		t.Fatalf("expected default Controller.Shading = ShadingPathTrace, got %v", ctrl.Shading)
+	}
+	if LiveRTMaxSamples != 64 {
+		t.Fatalf("expected LiveRTMaxSamples = 64, got %d", LiveRTMaxSamples)
+	}
 	ctrl.RebuildScene()
 
 	// Render wide (1280x720) and narrow half-screen tile (600x480) with Live RT active.
+	var q input.Router
 	renderFrame := func(sz image.Point) {
 		t.Helper()
 		var ops op.Ops
-		var q input.Router
 		gtx := layout.Context{
 			Ops:         &ops,
 			Source:      q.Source(),
@@ -41,6 +47,7 @@ func TestViewportPanel_LiveRTAndNarrowCyclesOverlayLayout(t *testing.T) {
 			Constraints: layout.Exact(sz),
 		}
 		dims := vp.Layout(gtx, th)
+		q.Frame(&ops)
 		if dims.Size != sz {
 			t.Fatalf("Layout(%v) dims = %v, want %v", sz, dims.Size, sz)
 		}
@@ -56,6 +63,38 @@ func TestViewportPanel_LiveRTAndNarrowCyclesOverlayLayout(t *testing.T) {
 		s2 := vp.vk.PathTraceSampleCount()
 		if s2 <= s1 {
 			t.Fatalf("expected PathTraceSampleCount() to advance on second Live RT frame (%d -> %d)", s1, s2)
+		}
+
+		// Hybrid interactive speed: while dragging, render Fast PBR and reset RT accum.
+		vp.dragging = true
+		renderFrame(image.Pt(1280, 720))
+		if got := vp.vk.PathTraceSampleCount(); got != 0 {
+			t.Fatalf("expected PathTraceSampleCount() == 0 during interactive drag, got %d", got)
+		}
+		// Releasing drag immediately resumes progressive GPU RT accumulation in-place.
+		vp.dragging = false
+		renderFrame(image.Pt(1280, 720))
+		if got := vp.vk.PathTraceSampleCount(); got < 1 {
+			t.Fatalf("expected PathTraceSampleCount() >= 1 after drag release, got %d", got)
+		}
+
+		// Preview model drag also triggers hybrid Fast PBR and resets RT accum.
+		previewCopy, err := ctrl.Store.Snapshot().Clone()
+		if err != nil {
+			t.Fatalf("Snapshot.Clone: %v", err)
+		}
+		ctrl.SetPreviewModel(previewCopy)
+		if !ctrl.HasPreviewModel() {
+			t.Fatalf("expected HasPreviewModel() == true during preview drag")
+		}
+		renderFrame(image.Pt(1280, 720))
+		if got := vp.vk.PathTraceSampleCount(); got != 0 {
+			t.Fatalf("expected PathTraceSampleCount() == 0 during preview model drag, got %d", got)
+		}
+		ctrl.ClearPreview()
+		renderFrame(image.Pt(1280, 720))
+		if got := vp.vk.PathTraceSampleCount(); got < 1 {
+			t.Fatalf("expected PathTraceSampleCount() >= 1 after ClearPreview, got %d", got)
 		}
 	}
 	renderFrame(image.Pt(600, 480))

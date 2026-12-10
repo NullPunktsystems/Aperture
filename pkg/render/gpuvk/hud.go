@@ -24,6 +24,9 @@ func drawHUD(img *image.RGBA, s *scene.Scene, opts swrast.Options) {
 	aspect := float64(w) / float64(h)
 	vp := opts.Camera.ViewProj(aspect)
 
+	if opts.Shading == swrast.ShadingPathTrace {
+		drawPathTraceCADOverlays2D(img, s, opts.Camera, vp)
+	}
 	if len(s.ControlPoints) > 0 && len(s.ActiveLoop) > 0 {
 		drawControlPoints2D(img, s.ControlPoints, vp)
 	}
@@ -201,6 +204,10 @@ func drawTriad2D(img *image.RGBA, cam camera.State) {
 }
 
 func drawAALine2D(img *image.RGBA, x0, y0, x1, y1 float32, col color.RGBA) {
+	drawAALineAlpha2D(img, x0, y0, x1, y1, col, 1.0)
+}
+
+func drawAALineAlpha2D(img *image.RGBA, x0, y0, x1, y1 float32, col color.RGBA, alpha float32) {
 	w, h := img.Bounds().Dx(), img.Bounds().Dy()
 	pix := img.Pix
 	stride := img.Stride
@@ -212,6 +219,7 @@ func drawAALine2D(img *image.RGBA, x0, y0, x1, y1 float32, col color.RGBA) {
 		return
 	}
 	blend := func(x, y int, a float32) {
+		a *= alpha
 		if x < 0 || y < 0 || x >= w || y >= h || a <= 0 {
 			return
 		}
@@ -238,6 +246,137 @@ func drawAALine2D(img *image.RGBA, x0, y0, x1, y1 float32, col color.RGBA) {
 		blend(ix, iy+1, (1-rx)*ry)
 		blend(ix+1, iy+1, rx*ry)
 	}
+}
+
+func projectPoint2D(pt math3d.Vec3, vp camera.Mat4, halfW, halfH float32) (float32, float32, bool) {
+	cx, cy, _, cw := vp.TransformPoint(float32(pt.X), float32(pt.Y), float32(pt.Z))
+	if cw <= 1e-4 {
+		return 0, 0, false
+	}
+	return (cx/cw + 1) * halfW, (1 - cy/cw) * halfH, true
+}
+
+func drawPolyline3D(img *image.RGBA, pts []math3d.Vec3, vp camera.Mat4, col color.RGBA, alpha float32, bold bool) {
+	if len(pts) < 2 {
+		return
+	}
+	halfW := float32(img.Bounds().Dx()) * 0.5
+	halfH := float32(img.Bounds().Dy()) * 0.5
+	for i := 0; i < len(pts); i++ {
+		j := (i + 1) % len(pts)
+		if j == 0 && len(pts) < 3 {
+			break
+		}
+		x0, y0, ok0 := projectPoint2D(pts[i], vp, halfW, halfH)
+		x1, y1, ok1 := projectPoint2D(pts[j], vp, halfW, halfH)
+		if !ok0 || !ok1 {
+			continue
+		}
+		drawAALineAlpha2D(img, x0, y0, x1, y1, col, alpha)
+		if bold {
+			drawAALineAlpha2D(img, x0+0.8, y0, x1+0.8, y1, col, alpha*0.85)
+			drawAALineAlpha2D(img, x0, y0+0.8, x1, y1+0.8, col, alpha*0.85)
+		}
+	}
+}
+
+func drawFilledCircle2D(img *image.RGBA, cx, cy, radius float32, col color.RGBA) {
+	w, h := img.Bounds().Dx(), img.Bounds().Dy()
+	pix := img.Pix
+	stride := img.Stride
+	ir := int(math.Ceil(float64(radius))) + 1
+	icx := int(math.Round(float64(cx)))
+	icy := int(math.Round(float64(cy)))
+	for dy := -ir; dy <= ir; dy++ {
+		y := icy + dy
+		if y < 0 || y >= h {
+			continue
+		}
+		for dx := -ir; dx <= ir; dx++ {
+			x := icx + dx
+			if x < 0 || x >= w {
+				continue
+			}
+			ddx := float32(x) - cx
+			ddy := float32(y) - cy
+			dist := float32(math.Sqrt(float64(ddx*ddx + ddy*ddy)))
+			if dist > radius+0.6 {
+				continue
+			}
+			cov := clamp01(radius + 0.5 - dist)
+			off := y*stride + x*4
+			inv := 1.0 - cov
+			pix[off] = clampU8f(float32(col.R)*cov + float32(pix[off])*inv)
+			pix[off+1] = clampU8f(float32(col.G)*cov + float32(pix[off+1])*inv)
+			pix[off+2] = clampU8f(float32(col.B)*cov + float32(pix[off+2])*inv)
+			pix[off+3] = 255
+		}
+	}
+}
+
+func drawPathTraceCADOverlays2D(img *image.RGBA, s *scene.Scene, cam camera.State, vp camera.Mat4) {
+	stationCol := color.RGBA{R: 168, G: 85, B: 247, A: 255}
+	for _, loop := range s.StationLoops {
+		drawPolyline3D(img, loop, vp, stationCol, 0.42, false)
+	}
+	if len(s.ActiveLoop) >= 2 {
+		activeCol := color.RGBA{R: 232, G: 121, B: 249, A: 255}
+		drawPolyline3D(img, s.ActiveLoop, vp, activeCol, 0.95, true)
+	}
+	if s.Gizmo == nil || !s.Gizmo.Visible {
+		return
+	}
+	halfW := float32(img.Bounds().Dx()) * 0.5
+	halfH := float32(img.Bounds().Dy()) * 0.5
+	ox, oy, ok := projectPoint2D(s.Gizmo.Origin, vp, halfW, halfH)
+	if !ok {
+		return
+	}
+	axisLen := float64(gizmoScaleForCamera(s.Gizmo, cam))
+	axes := [3]struct {
+		dir math3d.Vec3
+		col color.RGBA
+	}{
+		{math3d.Vec3{X: 1, Y: 0, Z: 0}, color.RGBA{R: 217, G: 74, B: 74, A: 255}},
+		{math3d.Vec3{X: 0, Y: 1, Z: 0}, color.RGBA{R: 60, G: 168, B: 92, A: 255}},
+		{math3d.Vec3{X: 0, Y: 0, Z: 1}, color.RGBA{R: 59, G: 130, B: 246, A: 255}},
+	}
+	highlight := color.RGBA{R: 250, G: 204, B: 21, A: 255}
+	for i, ax := range axes {
+		tip := s.Gizmo.Origin.Add(ax.dir.Scale(axisLen))
+		tx, ty, tok := projectPoint2D(tip, vp, halfW, halfH)
+		if !tok {
+			continue
+		}
+		col := ax.col
+		if s.Gizmo.ActiveAxis == i {
+			col = highlight
+		}
+		// Thick anti-aliased axis shaft.
+		dx, dy := tx-ox, ty-oy
+		l := float32(math.Hypot(float64(dx), float64(dy)))
+		if l < 2.0 {
+			continue
+		}
+		nx, ny := -dy/l, dx/l
+		drawAALineAlpha2D(img, ox, oy, tx, ty, col, 1.0)
+		drawAALineAlpha2D(img, ox+nx, oy+ny, tx+nx, ty+ny, col, 0.85)
+		drawAALineAlpha2D(img, ox-nx, oy-ny, tx-nx, ty-ny, col, 0.85)
+		if s.Gizmo.Mode == scene.GizmoScale {
+			// Square handle cap for Scale mode.
+			drawFilledCircle2D(img, tx, ty, 5.0, col)
+		} else {
+			// Crisp arrowhead for Translate mode.
+			ux, uy := dx/l, dy/l
+			headLen := float32(10.0)
+			headW := float32(4.5)
+			bx, by := tx-ux*headLen, ty-uy*headLen
+			drawAALineAlpha2D(img, tx, ty, bx+nx*headW, by+ny*headW, col, 1.0)
+			drawAALineAlpha2D(img, tx, ty, bx-nx*headW, by-ny*headW, col, 1.0)
+			drawAALineAlpha2D(img, bx+nx*headW, by+ny*headW, bx-nx*headW, by-ny*headW, col, 0.9)
+		}
+	}
+	drawFilledCircle2D(img, ox, oy, 3.8, color.RGBA{R: 241, G: 245, B: 249, A: 255})
 }
 
 func drawColorbar2D(img *image.RGBA, lut *colormap.LUT, minVal, maxVal float32, dark bool) {

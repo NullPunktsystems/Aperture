@@ -1238,16 +1238,20 @@ func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID
 				prev = cur
 			}
 		}
-	} else {
-		appendMixedOpenClosedFuselage(mb, f, nSeg, compID, panelID)
+		if f.OpenNose {
+			appendFuselageEndShroud(mb, f, f.Sections[0], nSeg, false, compID, panelID)
+		} else {
+			appendClosedCap(mb, f, f.Sections[0], nSeg, false, compID, panelID)
+		}
+		if f.OpenAft {
+			appendFuselageEndShroud(mb, f, f.Sections[len(f.Sections)-1], nSeg, true, compID, panelID)
+		} else {
+			appendClosedCap(mb, f, f.Sections[len(f.Sections)-1], nSeg, true, compID, panelID)
+		}
+		return
 	}
 
-	if f.OpenNose {
-		appendFuselageEndShroud(mb, f, f.Sections[0], nSeg, false, compID, panelID)
-	}
-	if f.OpenAft {
-		appendFuselageEndShroud(mb, f, f.Sections[len(f.Sections)-1], nSeg, true, compID, panelID)
-	}
+	appendMixedOpenClosedFuselage(mb, f, nSeg, compID, panelID)
 }
 
 func appendMixedOpenClosedFuselage(
@@ -1395,6 +1399,63 @@ func appendMixedOpenClosedFuselage(
 
 		runStart = runEnd + 1
 	}
+
+	if !spanOpen[0] {
+		if f.OpenNose {
+			appendFuselageEndShroud(mb, f, f.Sections[0], nSeg, false, compID, panelID)
+		} else {
+			appendClosedCap(mb, f, f.Sections[0], nSeg, false, compID, panelID)
+		}
+	}
+	if !spanOpen[n-2] {
+		if f.OpenAft {
+			appendFuselageEndShroud(mb, f, f.Sections[n-1], nSeg, true, compID, panelID)
+		} else {
+			appendClosedCap(mb, f, f.Sections[n-1], nSeg, true, compID, panelID)
+		}
+	}
+}
+
+// appendClosedCap closes a closed fuselage nose (-X) or aft (+X) station ring
+// with an outward-CCW triangle fan to the section centerline.
+func appendClosedCap(
+	mb *MeshBuffer,
+	f model.FuselageSpec,
+	s model.FuselageSection,
+	nSeg int,
+	isAft bool,
+	compID uint32,
+	panelID *uint32,
+) {
+	if s.Width <= 1e-4 || s.Height <= 1e-4 || nSeg < 3 {
+		return
+	}
+	x := f.OriginCAD.X + s.StationX
+	center := math3d.Vec3{
+		X: x,
+		Y: f.OriginCAD.Y,
+		Z: f.OriginCAD.Z + s.CenterZ,
+	}
+	ring := make([]math3d.Vec3, nSeg)
+	for k := 0; k < nSeg; k++ {
+		th := 2.0 * math.Pi * float64(k) / float64(nSeg)
+		y, z := EvaluateFuselageSectionPoint(s, th)
+		ring[k] = math3d.Vec3{
+			X: x,
+			Y: f.OriginCAD.Y + y,
+			Z: f.OriginCAD.Z + s.CenterZ + z,
+		}
+	}
+	pid := *panelID
+	for k := 0; k < nSeg; k++ {
+		kn := (k + 1) % nSeg
+		if isAft {
+			appendTri(mb, center, ring[k], ring[kn], compID, pid)
+		} else {
+			appendTri(mb, center, ring[kn], ring[k], compID, pid)
+		}
+	}
+	*panelID++
 }
 
 // appendFuselageEndShroud lofts a thin inward-stepping shroud tunnel at an open

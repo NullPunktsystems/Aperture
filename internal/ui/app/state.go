@@ -412,7 +412,7 @@ func NewController(onInvalidate func()) (*Controller, error) {
 		Ring:            NewTelemetryRing(4096),
 		Mode:            ModeCAD,
 		Camera:          camera.DefaultIso(),
-		Shading:         swrast.ShadingMatte,
+		Shading:         swrast.ShadingPathTrace,
 		Colormap:        "coolwarm",
 		SliceX:          6.0,
 		ShowMachCone:    false,
@@ -712,6 +712,14 @@ func (c *Controller) SetPreviewHardware(hw *hardware.HardwareLayout) {
 	c.MarkDirty(DirtyLayout | DirtySceneGeom)
 }
 
+// HasPreviewModel reports whether a transient interactive drag preview is active.
+func (c *Controller) HasPreviewModel() bool {
+	c.mu.RLock()
+	has := c.previewModel != nil || c.previewHardware != nil
+	c.mu.RUnlock()
+	return has
+}
+
 // ClearPreview removes any transient interactive drag preview and refreshes the scene.
 func (c *Controller) ClearPreview() {
 	c.mu.Lock()
@@ -778,7 +786,7 @@ func (c *Controller) RebuildScene() {
 	meshBuf := BuildLiveGeomMesh(cur)
 
 	var overlay *scene.AeroOverlay
-	if !(isPreview && shading == swrast.ShadingMatte) {
+	if !(isPreview && (shading == swrast.ShadingMatte || shading == swrast.ShadingPathTrace)) {
 		if showRCS && radarRep != nil && radarRep.RCS != nil && len(radarRep.RCS.FacetHotspotDBSM) > 0 {
 			overlay = buildLiveRCSOverlay(meshBuf, radarRep.RCS.FacetHotspotDBSM)
 		} else {

@@ -78,9 +78,9 @@ func TestFighterEngineCADAssembly(t *testing.T) {
 				}
 			}
 
-			// Industrial CAD triangle budget: 1,800..4,500 tris/engine.
-			if totalTris < 1800 || totalTris > 4500 {
-				t.Errorf("%s: total triangles = %d, want in [1800, 4500]", spec.ID, totalTris)
+			// Industrial CAD triangle budget: 1,800..6,500 tris/engine (includes 3D afterburner interior).
+			if totalTris < 1800 || totalTris > 6500 {
+				t.Errorf("%s: total triangles = %d, want in [1800, 6500]", spec.ID, totalTris)
 			}
 
 			// Verify every CAD subsystem contributes substantial geometry.
@@ -90,12 +90,39 @@ func TestFighterEngineCADAssembly(t *testing.T) {
 				"hw_engine_hot":     400, // bolted HPT/LPT/AB Inconel cases + ribs + bosses
 				"hw_fuel_pipe":      500, // combustor/AB fuel manifolds + bleed/oil tubes + clamps + VSV rings
 				"hw_engine_gearbox": 200, // contoured AGB + tower shaft + starter-gen + pumps + finned FADEC
-				"hw_engine_nozzle":  450, // recessed inner liner + unison ring + hydraulic rams + petals/wedges
+				"hw_engine_nozzle":  900, // recessed corrugated liner + bullet cone + 2 V-gutter rings + 8 spraybars + actuators + petals
 			}
 			for role, minTris := range minRoleTris {
 				if got := byRole[role].Mesh.TriangleCount(); got < minTris {
 					t.Errorf("%s/%s: got %d triangles, want >= %d", spec.ID, role, got, minTris)
 				}
+			}
+
+			// Verify 3D afterburner interior hardware (bullet cone + flameholder rings + spraybars)
+			// exists deep inside the hollow afterburner duct [x0+0.73*L .. x0+0.87*L].
+			nozMesh := byRole["hw_engine_nozzle"].Mesh
+			x0 := item.PositionCAD.X - 0.5*spec.LengthM
+			abMinX := x0 + 0.725*spec.LengthM
+			abMaxX := x0 + 0.875*spec.LengthM
+			abInteriorTris := 0
+			hasConeCenter := false
+			for tri := 0; tri < nozMesh.TriangleCount(); tri++ {
+				i0 := nozMesh.Indices[tri*3]
+				px := float64(nozMesh.Positions[i0*3])
+				py := float64(nozMesh.Positions[i0*3+1]) - item.PositionCAD.Y
+				pz := float64(nozMesh.Positions[i0*3+2]) - item.PositionCAD.Z
+				if px >= abMinX && px <= abMaxX {
+					abInteriorTris++
+					if py*py+pz*pz < 0.02*spec.WidthM*spec.WidthM {
+						hasConeCenter = true
+					}
+				}
+			}
+			if abInteriorTris < 400 {
+				t.Errorf("%s: expected >= 400 afterburner interior triangles in [%.2f, %.2f], got %d", spec.ID, abMinX, abMaxX, abInteriorTris)
+			}
+			if !hasConeCenter {
+				t.Errorf("%s: missing central LPT turbine exhaust bullet cone vertices inside afterburner duct", spec.ID)
 			}
 
 			// Combined mesh must match sum of all sub-parts and remain outward-CCW-wound.

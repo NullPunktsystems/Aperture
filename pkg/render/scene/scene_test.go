@@ -142,7 +142,19 @@ func TestAppendFuselageOutwardNormals(t *testing.T) {
 
 		n := p1.Sub(p0).Cross(p2.Sub(p0))
 		centroid := p0.Add(p1).Add(p2).Scale(1.0 / 3.0)
-		// Cylinder centered on Y=0, Z=0: radial outward direction is (0, centroid.Y, centroid.Z).
+		// Nose cap at X=0 faces -X; aft cap at X=4 faces +X; side skin faces radially outward.
+		if math.Abs(p0.X) < 1e-4 && math.Abs(p1.X) < 1e-4 && math.Abs(p2.X) < 1e-4 {
+			if n.X >= 0 {
+				t.Fatalf("nose cap triangle %d has inward normal %+v", tri, n)
+			}
+			continue
+		}
+		if math.Abs(p0.X-4.0) < 1e-4 && math.Abs(p1.X-4.0) < 1e-4 && math.Abs(p2.X-4.0) < 1e-4 {
+			if n.X <= 0 {
+				t.Fatalf("aft cap triangle %d has inward normal %+v", tri, n)
+			}
+			continue
+		}
 		radial := math3d.Vec3{X: 0, Y: centroid.Y, Z: centroid.Z}
 		if n.Dot(radial) <= 0 {
 			t.Fatalf("triangle %d has inward normal %+v at centroid %+v (dot=%.4f)", tri, n, centroid, n.Dot(radial))
