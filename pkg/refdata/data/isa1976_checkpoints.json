@@ -1,0 +1,124 @@
+{
+  "schema": "aerosym.refdata.isa1976.v1",
+  "title": "US Standard Atmosphere 1976 / ISO 2533 Exact Checkpoints",
+  "citation": "NOAA, NASA, USAF, U.S. Standard Atmosphere, 1976 (NOAA-S/T 76-1562); ISO 2533:1975",
+  "constants": {
+    "g0_m_s2": 9.80665,
+    "r0_earth_m": 6356766.0,
+    "r_specific_j_kg_k": 287.05287,
+    "gamma": 1.4,
+    "sutherland_beta_kg_m_s_k05": 1.458e-06,
+    "sutherland_s_k": 110.4,
+    "t0_k": 288.15,
+    "p0_pa": 101325.0,
+    "rho0_kg_m3": 1.225
+  },
+  "tolerances": {
+    "temperature_rel": 1e-07,
+    "speed_of_sound_rel": 1e-07,
+    "pressure_rel": 1e-05,
+    "density_rel": 1e-05,
+    "viscosity_rel": 1e-05
+  },
+  "checkpoints": [
+    {
+      "name": "Sea Level (Troposphere Base)",
+      "geopotential_alt_m": 0.0,
+      "geometric_alt_m": 0.0,
+      "lapse_rate_k_per_m": -0.0065,
+      "temperature_k": 288.15,
+      "pressure_pa": 101325.0,
+      "density_kg_m3": 1.225,
+      "speed_of_sound_m_s": 340.29399,
+      "dynamic_viscosity_pa_s": 1.7893803e-05
+    },
+    {
+      "name": "Mid-Troposphere (5 km)",
+      "geopotential_alt_m": 5000.0,
+      "geometric_alt_m": 5003.935913,
+      "lapse_rate_k_per_m": -0.0065,
+      "temperature_k": 255.65,
+      "pressure_pa": 54019.888,
+      "density_kg_m3": 0.73611555,
+      "speed_of_sound_m_s": 320.52939,
+      "dynamic_viscosity_pa_s": 1.6281177e-05
+    },
+    {
+      "name": "Tropopause (11 km)",
+      "geopotential_alt_m": 11000.0,
+      "geometric_alt_m": 11019.067832,
+      "lapse_rate_k_per_m": 0.0,
+      "temperature_k": 216.65,
+      "pressure_pa": 22632.04,
+      "density_kg_m3": 0.36391765,
+      "speed_of_sound_m_s": 295.06949,
+      "dynamic_viscosity_pa_s": 1.4216131e-05
+    },
+    {
+      "name": "Stratosphere 1 Base (20 km)",
+      "geopotential_alt_m": 20000.0,
+      "geometric_alt_m": 20063.123682,
+      "lapse_rate_k_per_m": 0.001,
+      "temperature_k": 216.65,
+      "pressure_pa": 5474.8774,
+      "density_kg_m3": 0.088034685,
+      "speed_of_sound_m_s": 295.06949,
+      "dynamic_viscosity_pa_s": 1.4216131e-05
+    },
+    {
+      "name": "Stratosphere 2 Base (32 km)",
+      "geopotential_alt_m": 32000.0,
+      "geometric_alt_m": 32161.903223,
+      "lapse_rate_k_per_m": 0.0028,
+      "temperature_k": 228.65,
+      "pressure_pa": 868.01578,
+      "density_kg_m3": 0.013224965,
+      "speed_of_sound_m_s": 303.13115,
+      "dynamic_viscosity_pa_s": 1.4867933e-05
+    },
+    {
+      "name": "Stratopause (47 km)",
+      "geopotential_alt_m": 47000.0,
+      "geometric_alt_m": 47350.092222,
+      "lapse_rate_k_per_m": 0.0,
+      "temperature_k": 270.65,
+      "pressure_pa": 110.90577,
+      "density_kg_m3": 0.0014275267,
+      "speed_of_sound_m_s": 329.79873,
+      "dynamic_viscosity_pa_s": 1.7036784e-05
+    },
+    {
+      "name": "Mesosphere 1 Base (51 km)",
+      "geopotential_alt_m": 51000.0,
+      "geometric_alt_m": 51412.479626,
+      "lapse_rate_k_per_m": -0.0028,
+      "temperature_k": 270.65,
+      "pressure_pa": 66.938528,
+      "density_kg_m3": 0.00086160108,
+      "speed_of_sound_m_s": 329.79873,
+      "dynamic_viscosity_pa_s": 1.7036784e-05
+    },
+    {
+      "name": "Mesosphere 2 Base (71 km)",
+      "geopotential_alt_m": 71000.0,
+      "geometric_alt_m": 71801.970675,
+      "lapse_rate_k_per_m": -0.002,
+      "temperature_k": 214.65,
+      "pressure_pa": 3.9563922,
+      "density_kg_m3": 6.4210573e-05,
+      "speed_of_sound_m_s": 293.70437,
+      "dynamic_viscosity_pa_s": 1.4105994e-05
+    },
+    {
+      "name": "Mesopause (84.852 km)",
+      "geopotential_alt_m": 84852.0,
+      "geometric_alt_m": 85999.952906,
+      "lapse_rate_k_per_m": 0.0,
+      "temperature_k": 186.946,
+      "pressure_pa": 0.3733803,
+      "density_kg_m3": 6.9578223e-06,
+      "speed_of_sound_m_s": 274.09622,
+      "dynamic_viscosity_pa_s": 1.2533423e-05
+    }
+  ]
+}

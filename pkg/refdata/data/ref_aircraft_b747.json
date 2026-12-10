@@ -1,0 +1,93 @@
+{
+  "schema": "aerosym.refdata.aircraft.v1",
+  "id": "ref2_airliner_b747_crm",
+  "name": "Ref-2: Transonic Commercial Airliner (Boeing 747-100 / NASA CRM)",
+  "category": "transonic_airliner",
+  "certification_basis": "FAR Part 25 / MIL-STD-1797A Class III",
+  "citation": "Heffley & Jewell (1972) NASA CR-2144, Aircraft Handling Qualities Data; Vassberg et al. NASA CRM",
+  "geometry": {
+    "wing_area_m2": 510.97,
+    "wing_span_m": 59.64,
+    "mac_m": 8.324,
+    "aspect_ratio": 6.96,
+    "taper_ratio": 0.265,
+    "sweep_c4_rad": 0.654498,
+    "dihedral_rad": 0.122173,
+    "airfoil_family": "supercritical_transonic",
+    "htail_area_m2": 136.57,
+    "htail_arm_m": 31.4,
+    "vtail_area_m2": 77.11,
+    "vtail_arm_m": 29.8
+  },
+  "mass_properties": {
+    "mass_kg": 288773.0,
+    "cg_mac_frac": 0.25,
+    "ixx_kg_m2": 24675886.0,
+    "iyy_kg_m2": 44877574.0,
+    "izz_kg_m2": 67384152.0,
+    "ixz_kg_m2": 1315143.0
+  },
+  "structural_envelope": {
+    "n_limit_pos": 2.5,
+    "n_limit_neg": -1.0,
+    "ultimate_factor": 1.5,
+    "vs_m_s": 69.0,
+    "va_m_s": 109.0,
+    "vc_eas_m_s": 175.0,
+    "vd_eas_m_s": 210.0,
+    "m_mo": 0.92
+  },
+  "flight_conditions": [
+    {
+      "name": "High-Altitude Cruise (40,000 ft, M=0.80, NASA CR-2144)",
+      "altitude_m": 12192.0,
+      "tas_m_s": 236.06,
+      "mach": 0.80,
+      "qbar_pa": 8456.0,
+      "trim_targets": {
+        "cl_trim": 0.654,
+        "cd_trim": 0.043,
+        "alpha_trim_rad": 0.0436,
+        "residual_max": 1e-10
+      },
+      "stability_derivatives": {
+        "cl_alpha": 5.50,
+        "cd_alpha": 0.42,
+        "cm_alpha": -1.60,
+        "cl_q": 6.58,
+        "cm_q": -25.0,
+        "cm_alphadot": -9.0,
+        "cl_de": 0.30,
+        "cm_de": -1.20,
+        "cy_beta": -0.85,
+        "cl_beta": -0.16,
+        "cn_beta": 0.16,
+        "cl_p": -0.34,
+        "cn_p": -0.026,
+        "cl_r": 0.13,
+        "cn_r": -0.28,
+        "cl_da": -0.014,
+        "cn_dr": -0.095,
+        "rel_tol": 0.05
+      },
+      "eigenmodes": {
+        "short_period": { "omega_n_rad_s": 1.10, "zeta": 0.37, "omega_rel_tol": 0.05, "zeta_abs_tol": 0.04 },
+        "phugoid": { "omega_n_rad_s": 0.067, "zeta": 0.048, "omega_rel_tol": 0.05, "zeta_abs_tol": 0.015 },
+        "dutch_roll_yd_off": { "omega_n_rad_s": 0.95, "zeta": 0.062, "omega_rel_tol": 0.05, "zeta_abs_tol": 0.02, "expected_hq_level": 2 },
+        "dutch_roll_yd_on": { "zeta_min": 0.19, "expected_hq_level": 1 },
+        "roll_subsidence": { "lambda_1_s": -0.56, "tau_s": 1.79, "rel_tol": 0.06 },
+        "spiral": { "lambda_1_s": -0.004, "abs_tol": 0.005 }
+      }
+    },
+    {
+      "name": "Sea Level Power Approach (M=0.25, Flaps 30)",
+      "altitude_m": 0.0,
+      "tas_m_s": 85.07,
+      "mach": 0.25,
+      "eigenmodes": {
+        "short_period": { "omega_n_rad_s": 1.25, "zeta": 0.56, "omega_rel_tol": 0.06, "zeta_abs_tol": 0.05 },
+        "dutch_roll_yd_off": { "omega_n_rad_s": 0.72, "zeta": 0.08, "omega_rel_tol": 0.06, "zeta_abs_tol": 0.025 }
+      }
+    }
+  ]
+}

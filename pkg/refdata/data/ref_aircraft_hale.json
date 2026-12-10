@@ -1,0 +1,54 @@
+{
+  "schema": "aerosym.refdata.aircraft.v1",
+  "id": "ref4_hale_uav",
+  "name": "Ref-4: Tactical / High-Aspect-Ratio HALE UAV (Low-Re & Aeroelastic Benchmark)",
+  "category": "hale_uav",
+  "certification_basis": "STANAG 4671 / FAR 23 Aeroelastic Screening",
+  "citation": "Selig UIUC Low-Re Airfoil Database; Goland (1945) & Isogai 2-DOF Theodorsen Flutter Benchmark",
+  "geometry": {
+    "wing_area_m2": 55.68,
+    "wing_span_m": 35.0,
+    "mac_m": 1.66,
+    "aspect_ratio": 22.0,
+    "taper_ratio": 0.45,
+    "sweep_c4_rad": 0.087266,
+    "dihedral_rad": 0.052360,
+    "airfoil": "E387 / NACA 64-418 Low-Re Laminar",
+    "v_tail_enabled": true
+  },
+  "mass_properties": {
+    "mass_kg": 4200.0,
+    "cg_mac_frac": 0.28,
+    "ixx_kg_m2": 145000.0,
+    "iyy_kg_m2": 22000.0,
+    "izz_kg_m2": 162000.0,
+    "ixz_kg_m2": 420.0
+  },
+  "low_reynolds_validation": {
+    "re_low": 300000.0,
+    "re_high": 1500000.0,
+    "require_laminar_separation_bubble_detected_at_re_low": true,
+    "cd0_increase_min_pct": 12.0,
+    "cl_max_drop_min_pct": 5.0,
+    "rel_tol": 0.06
+  },
+  "aeroelastic_benchmarks": {
+    "goland_wing_pk_flutter": {
+      "citation": "Goland (1945) J. Appl. Mech., Flutter of a Uniform Cantilever Wing",
+      "semispan_m": 6.096,
+      "chord_m": 1.8288,
+      "elastic_axis_xc": 0.33,
+      "cg_xc": 0.43,
+      "mass_per_span_kg_m": 35.71,
+      "inertia_ea_kg_m": 8.64,
+      "ei_n_m2": 9.77e6,
+      "gj_n_m2": 0.99e6,
+      "rho_kg_m3": 1.225,
+      "targets": {
+        "flutter_speed_m_s": { "expected": 137.2, "rel_tol": 0.05 },
+        "flutter_freq_rad_s": { "expected": 70.7, "rel_tol": 0.05 },
+        "divergence_q_rel_tol": 0.01
+      }
+    }
+  }
+}

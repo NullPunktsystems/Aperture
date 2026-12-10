@@ -1,0 +1,133 @@
+{
+  "schema": "aerosym.refdata.wings.v1",
+  "title": "3D Subsonic, Transonic & Supersonic Wing & Body Validation Benchmarks",
+  "benchmarks": {
+    "prandtl_elliptic_wing": {
+      "citation": "Prandtl Lifting-Line Theory (1918), exact analytical minimum induced drag",
+      "geometry": { "aspect_ratio": 8.0, "span_m": 12.0, "root_chord_m": 1.909859, "sweep_c4_rad": 0.0, "twist_rad": 0.0 },
+      "condition": { "mach": 0.0, "alpha_rad": 0.087266 },
+      "targets": {
+        "oswald_e": { "expected": 1.000, "abs_tol": 0.005 },
+        "cdi_over_cl2": { "expected": 0.039789, "rel_tol": 0.005 },
+        "spanload_l2_max": 0.010
+      }
+    },
+    "bertin_rectangular_ar5": {
+      "citation": "Bertin & Cummings, Aerodynamics for Engineers (5th Ed.), Canonical VLM Benchmark",
+      "geometry": { "aspect_ratio": 5.0, "taper_ratio": 1.0, "sweep_le_rad": 0.0, "span_m": 10.0, "chord_m": 2.0 },
+      "condition": { "mach": 0.10, "alpha_rad": 0.087266 },
+      "targets": {
+        "cl_alpha_per_rad": { "expected": 4.14, "rel_tol": 0.015 },
+        "cdi_over_cl2": { "expected": 0.0645, "rel_tol": 0.015 },
+        "x_ac_over_mac": { "expected": 0.242, "abs_tol": 0.008 }
+      }
+    },
+    "warren12_swept_wing": {
+      "citation": "ESDU / Katz & Plotkin, Low-Speed Aerodynamics; AVL Warren-12 Benchmark",
+      "geometry": {
+        "aspect_ratio": 2.8284,
+        "taper_ratio": 0.333333,
+        "sweep_le_rad": 0.934449,
+        "sweep_c4_rad": 0.785398,
+        "span_m": 2.828427,
+        "root_chord_m": 1.50,
+        "tip_chord_m": 0.50
+      },
+      "condition": { "mach": 0.0, "alpha_rad": 0.087266 },
+      "targets": {
+        "cl_alpha_per_rad": { "expected": 2.743, "rel_tol": 0.015 },
+        "cdi_over_cl2": { "expected": 0.1145, "rel_tol": 0.020 },
+        "x_ac_over_mac": { "expected": 0.258, "abs_tol": 0.008 },
+        "spanload_l2_max": 0.015
+      }
+    },
+    "naca_rm_a50k27_swept45": {
+      "citation": "Kolbe & Boltz (1951), NACA RM A50K27, 45-deg Swept Wing (AR=3, NACA 64A010)",
+      "geometry": { "aspect_ratio": 3.0, "taper_ratio": 0.5, "sweep_c4_rad": 0.785398, "airfoil": "NACA 64A010" },
+      "conditions": [
+        { "mach": 0.25, "cl_alpha_per_rad": { "expected": 2.86, "rel_tol": 0.030 } },
+        { "mach": 0.80, "cl_alpha_per_rad": { "expected": 3.52, "rel_tol": 0.040 } }
+      ]
+    },
+    "onera_m6_transonic": {
+      "citation": "Schmitt & Charpin (1979), AGARD-AR-138, Pressure Distributions on the ONERA-M6-Wing",
+      "geometry": {
+        "semispan_m": 1.1963,
+        "root_chord_m": 0.8059,
+        "tip_chord_m": 0.4513,
+        "aspect_ratio": 3.8,
+        "taper_ratio": 0.562,
+        "sweep_le_rad": 0.523599,
+        "airfoil": "ONERA-D"
+      },
+      "condition": { "mach": 0.8395, "alpha_rad": 0.053407, "reynolds_mac": 11720000.0 },
+      "span_stations_eta": [0.20, 0.44, 0.65, 0.80, 0.90, 0.96],
+      "targets": {
+        "cl_l2_l3_transonic": { "expected": 0.270, "rel_tol": 0.060 },
+        "cl_l4_cfd": { "expected": 0.270, "rel_tol": 0.025 },
+        "cd_l4_rans": { "expected": 0.0175, "abs_tol": 0.0008 },
+        "lambda_shock_xc_eta80": { "expected": 0.28, "abs_tol": 0.03 },
+        "cp_rmse_l4_max": 0.045
+      }
+    },
+    "nasa_crm_dpw": {
+      "citation": "Vassberg et al., AIAA Drag Prediction Workshop IV/V/VI (NASA CRM WBT)",
+      "condition": { "mach": 0.85, "cl_target": 0.500, "reynolds_mac": 5000000.0 },
+      "targets": {
+        "cd_l0_l2_transonic": { "expected": 0.0253, "abs_tol": 0.0012 },
+        "cd_l4_rans": { "expected": 0.0253, "abs_tol": 0.0005 },
+        "m_dd": { "expected": 0.855, "abs_tol": 0.012 }
+      }
+    },
+    "sears_haack_wave_drag": {
+      "citation": "Sears (1947) Q. Appl. Math; Haack (1941); Eminton & Lord (1956) RAE TN Aero 2409",
+      "geometry": { "length_m": 10.0, "r_max_m": 0.50, "exact_volume_m3": 4.6263759 },
+      "exact_dw_over_q_m2": 0.027758255,
+      "mach_checkpoints": [1.2, 1.6, 2.0, 3.0],
+      "targets": {
+        "area_distribution_rel_tol": 1e-4,
+        "dw_over_q_rel_tol": 0.005
+      }
+    },
+    "polhamus_slender_deltas": {
+      "citation": "Polhamus (1966) NASA TN D-3767; Wentz & Kohlman (1971) NASA CR-1778",
+      "deltas": [
+        {
+          "aspect_ratio": 1.0,
+          "sweep_le_rad": 1.325818,
+          "alpha_breakdown_rad": 0.575959,
+          "alpha_breakdown_tol_rad": 0.043633,
+          "cl_rel_tol": 0.05,
+          "checkpoints": [
+            { "alpha_rad": 0.174533, "cl_expected": 0.365 },
+            { "alpha_rad": 0.349066, "cl_expected": 0.825 },
+            { "alpha_rad": 0.523599, "cl_expected": 1.280 }
+          ]
+        },
+        {
+          "aspect_ratio": 1.5,
+          "sweep_le_rad": 1.212026,
+          "alpha_breakdown_rad": 0.488692,
+          "alpha_breakdown_tol_rad": 0.043633,
+          "cl_rel_tol": 0.05,
+          "checkpoints": [
+            { "alpha_rad": 0.174533, "cl_expected": 0.485 },
+            { "alpha_rad": 0.349066, "cl_expected": 1.020 },
+            { "alpha_rad": 0.436332, "cl_expected": 1.255 }
+          ]
+        },
+        {
+          "aspect_ratio": 2.0,
+          "sweep_le_rad": 1.107149,
+          "alpha_breakdown_rad": 0.383972,
+          "alpha_breakdown_tol_rad": 0.043633,
+          "cl_rel_tol": 0.05,
+          "checkpoints": [
+            { "alpha_rad": 0.174533, "cl_expected": 0.575 },
+            { "alpha_rad": 0.349066, "cl_expected": 1.135 }
+          ]
+        }
+      ]
+    }
+  }
+}

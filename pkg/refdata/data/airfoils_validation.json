@@ -1,0 +1,121 @@
+{
+  "schema": "aerosym.refdata.airfoils.v1",
+  "title": "2D Airfoil Wind-Tunnel & Analytical Validation Benchmarks",
+  "airfoils": [
+    {
+      "id": "naca0012",
+      "name": "NACA 0012",
+      "family": "naca4",
+      "designation": "0012",
+      "citation": "McCroskey (1987) AGARD-CP-437; Ladson (1988) NASA TM-4074; Abbott & von Doenhoff (1959)",
+      "condition": {
+        "mach": 0.15,
+        "reynolds": 6000000.0,
+        "n_crit": 9.0,
+        "forced_transition_xc": null
+      },
+      "solver_level": "L1_viscous",
+      "targets": {
+        "cl_alpha_per_rad": { "expected": 6.32, "rel_tol": 0.025, "abs_tol": 0.0 },
+        "alpha_0l_rad": { "expected": 0.0, "rel_tol": 0.0, "abs_tol": 0.001745 },
+        "cl_max": { "expected": 1.60, "rel_tol": 0.05, "abs_tol": 0.0 },
+        "alpha_stall_rad": { "expected": 0.279253, "rel_tol": 0.0, "abs_tol": 0.020944 },
+        "cd0": { "expected": 0.0056, "rel_tol": 0.08, "abs_tol": 0.0002 },
+        "cm0_c4": { "expected": 0.0, "rel_tol": 0.0, "abs_tol": 0.002 },
+        "cp_rmse_max": 0.030
+      },
+      "polar_samples": [
+        { "alpha_rad": 0.0, "cl": 0.0, "cd": 0.0056, "cm_c4": 0.0 },
+        { "alpha_rad": 0.069813, "cl": 0.441, "cd": 0.0063, "cm_c4": 0.0 },
+        { "alpha_rad": 0.139626, "cl": 0.878, "cd": 0.0085, "cm_c4": -0.002 },
+        { "alpha_rad": 0.174533, "cl": 1.091, "cd": 0.0110, "cm_c4": -0.004 }
+      ]
+    },
+    {
+      "id": "naca2412",
+      "name": "NACA 2412",
+      "family": "naca4",
+      "designation": "2412",
+      "citation": "Abbott & von Doenhoff, Theory of Wing Sections (1959), pp. 478-479",
+      "condition": {
+        "mach": 0.15,
+        "reynolds": 3000000.0,
+        "n_crit": 9.0,
+        "forced_transition_xc": null
+      },
+      "solver_level": "L1_viscous",
+      "targets": {
+        "cl_alpha_per_rad": { "expected": 6.25, "rel_tol": 0.025, "abs_tol": 0.0 },
+        "alpha_0l_rad": { "expected": -0.036652, "rel_tol": 0.0, "abs_tol": 0.002618 },
+        "cl_max": { "expected": 1.68, "rel_tol": 0.05, "abs_tol": 0.0 },
+        "alpha_stall_rad": { "expected": 0.279253, "rel_tol": 0.0, "abs_tol": 0.020944 },
+        "cd0": { "expected": 0.0060, "rel_tol": 0.08, "abs_tol": 0.0002 },
+        "cm0_c4": { "expected": -0.050, "rel_tol": 0.0, "abs_tol": 0.005 },
+        "cp_rmse_max": 0.035
+      },
+      "polar_samples": [
+        { "alpha_rad": -0.036652, "cl": 0.0, "cd": 0.0062, "cm_c4": -0.050 },
+        { "alpha_rad": 0.0, "cl": 0.230, "cd": 0.0060, "cm_c4": -0.050 },
+        { "alpha_rad": 0.069813, "cl": 0.665, "cd": 0.0071, "cm_c4": -0.049 },
+        { "alpha_rad": 0.139626, "cl": 1.095, "cd": 0.0102, "cm_c4": -0.047 }
+      ]
+    },
+    {
+      "id": "nasa_sc2_0714",
+      "name": "NASA SC(2)-0714 Supercritical",
+      "family": "supercritical",
+      "designation": "SC(2)-0714",
+      "citation": "Harris (1990) NASA TP-2969, NASA Supercritical Airfoils",
+      "condition": {
+        "mach": 0.72,
+        "reynolds": 15000000.0,
+        "n_crit": 9.0,
+        "forced_transition_xc": 0.05
+      },
+      "solver_level": "L1_transonic_or_L4",
+      "targets": {
+        "cl_design_at_alpha0": { "expected": 0.70, "rel_tol": 0.05, "abs_tol": 0.0 },
+        "cm_c4_design": { "expected": -0.140, "rel_tol": 0.0, "abs_tol": 0.015 },
+        "m_dd_korn": { "expected": 0.745, "rel_tol": 0.0, "abs_tol": 0.015 },
+        "cd_design": { "expected": 0.0095, "rel_tol": 0.12, "abs_tol": 0.0005 },
+        "cp_rmse_max_l4": 0.040
+      }
+    },
+    {
+      "id": "biconvex_6pct_supersonic",
+      "name": "6% Parabolic Biconvex Supersonic Airfoil",
+      "family": "biconvex",
+      "designation": "BICONVEX-06",
+      "thickness_ratio": 0.06,
+      "citation": "Anderson, Modern Compressible Flow; Ackeret & Busemann Shock-Expansion Theory",
+      "solver_level": "highspeed_2d_shock_expansion",
+      "conditions": [
+        {
+          "mach": 2.0,
+          "alpha_rad": 0.0,
+          "cd_wave_ackeret": 0.011085,
+          "cd_wave_shock_exp": 0.01122,
+          "cl": 0.0,
+          "rel_tol": 0.02
+        },
+        {
+          "mach": 2.0,
+          "alpha_rad": 0.087266,
+          "cl_shock_exp": 0.2035,
+          "cd_wave_shock_exp": 0.02905,
+          "cm_c2": 0.0,
+          "rel_tol": 0.015
+        },
+        {
+          "mach": 3.0,
+          "alpha_rad": 0.087266,
+          "cl_shock_exp": 0.1268,
+          "cd_wave_shock_exp": 0.01815,
+          "cm_c2": 0.0,
+          "rel_tol": 0.015
+        }
+      ],
+      "cp_rmse_max": 0.005
+    }
+  ]
+}

@@ -1,0 +1,160 @@
+{
+  "schema": "aerosym.refdata.propulsion.v1",
+  "title": "Propulsion Brayton Cycle, Supersonic Inlet & BEMT Propeller Benchmarks",
+  "inlet_mil_e_5008b": {
+    "citation": "MIL-E-5008B Supersonic Inlet Total Pressure Recovery Schedule",
+    "checkpoints": [
+      { "mach": 0.8, "eta_r": 1.0000, "rel_tol": 0.001 },
+      { "mach": 1.0, "eta_r": 1.0000, "rel_tol": 0.001 },
+      { "mach": 1.5, "eta_r": 0.9706, "rel_tol": 0.001 },
+      { "mach": 2.0, "eta_r": 0.9250, "rel_tol": 0.001 },
+      { "mach": 2.5, "eta_r": 0.8703, "rel_tol": 0.001 }
+    ]
+  },
+  "engines": [
+    {
+      "id": "j85_turbojet_ref",
+      "name": "J85-GE-21 Class Pure Turbojet",
+      "type": "turbojet",
+      "citation": "Mattingly, Elements of Propulsion (2nd Ed., Ch. 5); NASA EngineSim",
+      "design_params": {
+        "opr": 8.3,
+        "tt4_k": 1250.0,
+        "mass_flow_sls_kg_s": 24.0,
+        "eta_c": 0.85,
+        "eta_t": 0.89,
+        "eta_b": 0.98,
+        "pi_b": 0.96,
+        "pi_n": 0.98,
+        "fuel_lhv_j_kg": 42800000.0
+      },
+      "checkpoints": [
+        {
+          "name": "SLS Static Max Dry",
+          "mach": 0.0,
+          "alt_m": 0.0,
+          "pla": 1.0,
+          "afterburner": false,
+          "tt3_k": 555.0,
+          "pt3_pa": 840998.0,
+          "net_thrust_n": 16000.0,
+          "tsfc_kg_n_s": 2.83e-5,
+          "station_rel_tol": 0.015,
+          "perf_rel_tol": 0.025
+        },
+        {
+          "name": "High-Subsonic Cruise (M=0.9, 11 km)",
+          "mach": 0.9,
+          "alt_m": 11000.0,
+          "pla": 1.0,
+          "afterburner": false,
+          "net_thrust_n": 5850.0,
+          "tsfc_kg_n_s": 3.35e-5,
+          "perf_rel_tol": 0.030
+        }
+      ]
+    },
+    {
+      "id": "f100_ab_turbofan_ref",
+      "name": "F100-PW-229 Class Low-Bypass Afterburning Fighter Turbofan",
+      "type": "mixed_afterburning_turbofan",
+      "citation": "Mattingly AEDsys Fighter Cycle Deck; Public F100-PW-229 Performance Data",
+      "design_params": {
+        "bpr": 0.36,
+        "fpr": 3.8,
+        "opr": 32.0,
+        "tt4_k": 1750.0,
+        "tt7_ab_k": 2100.0,
+        "mass_flow_sls_kg_s": 112.5,
+        "eta_f": 0.87,
+        "eta_c": 0.86,
+        "eta_t": 0.90,
+        "eta_ab": 0.92,
+        "fuel_lhv_j_kg": 42800000.0
+      },
+      "checkpoints": [
+        {
+          "name": "SLS Military Power (Dry)",
+          "mach": 0.0,
+          "alt_m": 0.0,
+          "pla": 1.0,
+          "afterburner": false,
+          "net_thrust_n": 79180.0,
+          "tsfc_kg_n_s": 2.15e-5,
+          "perf_rel_tol": 0.030
+        },
+        {
+          "name": "SLS Max Afterburner",
+          "mach": 0.0,
+          "alt_m": 0.0,
+          "pla": 1.0,
+          "afterburner": true,
+          "net_thrust_n": 129440.0,
+          "tsfc_kg_n_s": 5.50e-5,
+          "perf_rel_tol": 0.035
+        },
+        {
+          "name": "Supersonic Dash (M=1.6, 11 km, Max AB)",
+          "mach": 1.6,
+          "alt_m": 11000.0,
+          "pla": 1.0,
+          "afterburner": true,
+          "net_thrust_n": 74500.0,
+          "tsfc_kg_n_s": 6.10e-5,
+          "perf_rel_tol": 0.040
+        }
+      ]
+    },
+    {
+      "id": "cfm56_high_bpr_ref",
+      "name": "CFM56-5B/7B Class High-Bypass Civil Turbofan",
+      "type": "separate_high_bpr_turbofan",
+      "citation": "NASA EngineSim; ICAO Aircraft Engine Emissions Databank (EEDB)",
+      "design_params": {
+        "bpr": 5.5,
+        "fpr": 1.65,
+        "opr": 32.6,
+        "tt4_k": 1600.0,
+        "mass_flow_sls_kg_s": 355.0,
+        "eta_f": 0.90,
+        "eta_c": 0.88,
+        "eta_t": 0.91,
+        "fuel_lhv_j_kg": 43100000.0
+      },
+      "checkpoints": [
+        {
+          "name": "SLS Takeoff Rated Thrust",
+          "mach": 0.0,
+          "alt_m": 0.0,
+          "pla": 1.0,
+          "afterburner": false,
+          "net_thrust_n": 120100.0,
+          "tsfc_kg_n_s": 1.05e-5,
+          "perf_rel_tol": 0.025
+        },
+        {
+          "name": "Transonic Cruise (M=0.80, 11 km)",
+          "mach": 0.80,
+          "alt_m": 11000.0,
+          "pla": 0.88,
+          "afterburner": false,
+          "net_thrust_n": 24400.0,
+          "tsfc_kg_n_s": 1.70e-5,
+          "perf_rel_tol": 0.025
+        }
+      ]
+    }
+  ],
+  "propeller_bemt_naca_tr640": {
+    "citation": "Hartman & Biermann (1938), NACA TR-640, 2-Blade Clark-Y Propeller (5868-9, beta_0.75=20 deg)",
+    "diameter_m": 3.048,
+    "blades": 2,
+    "beta_75_rad": 0.349066,
+    "rel_tol": 0.030,
+    "checkpoints": [
+      { "advance_ratio_j": 0.40, "ct": 0.088, "cp": 0.049, "eta_p": 0.718 },
+      { "advance_ratio_j": 0.60, "ct": 0.068, "cp": 0.048, "eta_p": 0.850 },
+      { "advance_ratio_j": 0.80, "ct": 0.039, "cp": 0.038, "eta_p": 0.821 }
+    ]
+  }
+}
