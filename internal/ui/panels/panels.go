@@ -44,6 +44,8 @@ func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 		"blueprint_sheet":    &BlueprintSheetPanel{ctrl: ctrl},
 		"blueprint_dfm":      &BlueprintDFMPanel{ctrl: ctrl},
 		"mcp_review":         &MCPReviewPanel{ctrl: ctrl},
+		"radar_rcs_polar":    &RadarRCSPolarPanel{ctrl: ctrl},
+		"radar_bvr_audit":    &RadarBVRAuditPanel{ctrl: ctrl},
 	}
 }
 
@@ -56,6 +58,7 @@ type ViewportPanel struct {
 	btnMatte widget.Clickable
 	btnWire  widget.Clickable
 	btnCp    widget.Clickable
+	btnRCS   widget.Clickable
 	btnIso   widget.Clickable
 	btnTop   widget.Clickable
 }
@@ -68,9 +71,10 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceEnd}.Layout(gtx,
-					toolBtn(gtx, th, &p.btnMatte, "Matte", func() { p.ctrl.Shading = swrast.ShadingMatte; p.ctrl.MarkDirty(app.DirtySceneAero) }),
-					toolBtn(gtx, th, &p.btnWire, "Wire/HLR", func() { p.ctrl.Shading = swrast.ShadingWireframeHLR; p.ctrl.MarkDirty(app.DirtySceneAero) }),
-					toolBtn(gtx, th, &p.btnCp, "Cp Map", func() { p.ctrl.Shading = swrast.ShadingColormap; p.ctrl.MarkDirty(app.DirtySceneAero) }),
+					toolBtn(gtx, th, &p.btnMatte, "Matte", func() { p.ctrl.ShowRCSOverlay = false; p.ctrl.Shading = swrast.ShadingMatte; p.ctrl.RebuildScene() }),
+					toolBtn(gtx, th, &p.btnWire, "Wire/HLR", func() { p.ctrl.ShowRCSOverlay = false; p.ctrl.Shading = swrast.ShadingWireframeHLR; p.ctrl.RebuildScene() }),
+					toolBtn(gtx, th, &p.btnCp, "Cp Map", func() { p.ctrl.ShowRCSOverlay = false; p.ctrl.Colormap = "coolwarm"; p.ctrl.Shading = swrast.ShadingColormap; p.ctrl.RebuildScene() }),
+					toolBtn(gtx, th, &p.btnRCS, "RCS Hot-Spot", func() { p.ctrl.ShowRCSOverlay = true; p.ctrl.Colormap = "inferno"; p.ctrl.Shading = swrast.ShadingColormap; p.ctrl.RebuildScene() }),
 					toolBtn(gtx, th, &p.btnIso, "Iso", func() { p.ctrl.Camera.Snap(camera.PresetIso); p.ctrl.MarkDirty(app.DirtyCamera) }),
 					toolBtn(gtx, th, &p.btnTop, "Top", func() { p.ctrl.Camera.Snap(camera.PresetTop); p.ctrl.MarkDirty(app.DirtyCamera) }),
 				)
@@ -568,6 +572,82 @@ func (p *MCPReviewPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 			}),
 		)
 	})
+}
+
+// RadarRCSPolarPanel renders Mode 7 live 360-degree Azimuth dBsm RCS chart.
+type RadarRCSPolarPanel struct{ ctrl *app.Controller }
+
+func (p *RadarRCSPolarPanel) ID() dock.PanelID { return "radar_rcs_polar" }
+func (p *RadarRCSPolarPanel) Title() string    { return "360 deg Azimuth RCS (dBsm)" }
+func (p *RadarRCSPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	rep := p.ctrl.LiveRadar
+	if rep == nil || rep.RCS == nil || len(rep.RCS.Samples) == 0 {
+		return textLinesPanel(gtx, th, []string{"No RCS sweep data available."})
+	}
+	az := make([]float64, len(rep.RCS.Samples))
+	dbsm := make([]float64, len(rep.RCS.Samples))
+	for i, s := range rep.RCS.Samples {
+		az[i] = s.AzDeg
+		dbsm[i] = s.TotalDBSM
+	}
+	return charts.Layout(gtx, th, plot.PlotSpec{
+		Kind: plot.KindLine,
+		Title: fmt.Sprintf("%s X-Band RCS | Frontal: %.1f dBsm | Beam: %.1f dBsm | Rear: %.1f dBsm",
+			rep.AircraftName, rep.RCS.Frontal.MedianDBSM, rep.RCS.Beam.MedianDBSM, rep.RCS.Rear.MedianDBSM),
+		XAxis: plot.AxisSpec{Label: "Azimuth", Unit: "deg"},
+		YAxis: plot.AxisSpec{Label: "RCS", Unit: "dBsm"},
+		Series: []plot.SeriesData{
+			{Name: "Total RCS (PO+SBR+PTD)", X: az, Y: dbsm},
+		},
+	})
+}
+
+// RadarBVRAuditPanel renders Mode 7 AESA, BVR First-Look, Planform/S-duct LO audit, IR/IRST & IWB.
+type RadarBVRAuditPanel struct{ ctrl *app.Controller }
+
+func (p *RadarBVRAuditPanel) ID() dock.PanelID { return "radar_bvr_audit" }
+func (p *RadarBVRAuditPanel) Title() string    { return "Stealth Audit, AESA, IR & BVR" }
+func (p *RadarBVRAuditPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	rep := p.ctrl.LiveRadar
+	if rep == nil {
+		return textLinesPanel(gtx, th, []string{"Evaluating radar/stealth suite..."})
+	}
+	lines := []string{
+		fmt.Sprintf("AIRCRAFT: %s (%d facets)", rep.AircraftName, rep.PanelCount),
+		fmt.Sprintf("LO PLANFORM ALIGNMENT: %.1f/100 (%d unique spike dirs)",
+			rep.StealthAudit.PlanformAlignmentScore, rep.StealthAudit.UniqueSpikeDirections),
+		fmt.Sprintf("IWB DOOR SPIKE: closed %.1f dBsm -> open %.1f dBsm (+%.1f dB)",
+			rep.StealthAudit.IWBDoorClosedDBSM, rep.StealthAudit.IWBDoorOpenDBSM, rep.StealthAudit.IWBDoorSpikeDeltaDB),
+	}
+	for _, in := range rep.StealthAudit.IntakeLOSChecks {
+		lines = append(lines, fmt.Sprintf("  S-DUCT LOS [%s]: obscured %.0f%% | directLOS=%v | cavity %.1f dBsm",
+			in.InletType, in.ObscuredFraction*100, in.HasDirectLOS, in.EstCavityDBSM))
+	}
+	lines = append(lines,
+		fmt.Sprintf("IR SIGNATURE (Texh=%.0f K): MWIR nose %.1f / tail %.1f W/sr (IRST nose %.1f km)",
+			rep.ExhaustTempK, rep.IRMWIR.NoseOn.TotalIntWsr, rep.IRMWIR.TailOn.TotalIntWsr, rep.IRMWIR.NoseOn.IRSTDetectRangeM/1000.0),
+		fmt.Sprintf("  LWIR nose %.1f / tail %.1f W/sr (IRST nose %.1f km)",
+			rep.IRLWIR.NoseOn.TotalIntWsr, rep.IRLWIR.TailOn.TotalIntWsr, rep.IRLWIR.NoseOn.IRSTDetectRangeM/1000.0),
+		fmt.Sprintf("AESA RADAR: %s (%d TRMs, peak %.1f kW, gain %.1f dBi)",
+			rep.Radar.Name, rep.RadarMetrics.NumTRModules, rep.RadarMetrics.PeakPowerW/1000.0, rep.RadarMetrics.GainTxDB),
+	)
+	if rep.IWBReport != nil {
+		lines = append(lines, fmt.Sprintf("IWB PACKAGING [%s]: fits=%v | fill=%.0f%% | mass=%.0f kg | ext RCS saved +%.1f dB",
+			rep.IWBReport.BayID, rep.IWBReport.FitsInBay, rep.IWBReport.PackingFillFraction*100,
+			rep.IWBReport.TotalOrdnanceMassKg, rep.IWBReport.ExternalRCSPenaltyDB))
+	}
+	lines = append(lines, "BVR FIRST-LOOK ENGAGEMENT VS THREATS:")
+	for _, d := range rep.Engagements {
+		tag := "DISADV"
+		if d.OwnFirstShot {
+			tag = "1ST-SHOT"
+		} else if d.OwnFirstLook {
+			tag = "1ST-LOOK"
+		}
+		lines = append(lines, fmt.Sprintf("  [%s] %-16s | Own %.0f km vs Threat %.0f km (Delta %+.0f km)",
+			tag, d.ThreatName, d.OwnDetectThreatKm, d.ThreatEffectiveKm, d.FirstLookDeltaKm))
+	}
+	return textLinesPanel(gtx, th, lines)
 }
 
 func textLinesPanel(gtx layout.Context, th *theme.Theme, lines []string) layout.Dimensions {

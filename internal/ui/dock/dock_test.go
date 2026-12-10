@@ -7,7 +7,7 @@ import (
 )
 
 func TestDefaultLayoutsSerializeRoundtrip(t *testing.T) {
-	modes := []string{"cad", "aero", "struct_prop", "flight_fbw", "blueprint", "ai_mcp"}
+	modes := []string{"cad", "aero", "struct_prop", "flight_fbw", "blueprint", "ai_mcp", "stealth_radar"}
 	for _, mode := range modes {
 		wl := dock.DefaultLayout(mode)
 		if wl.Root == nil {

@@ -124,6 +124,19 @@ func DefaultLayout(mode string) *WorkspaceLayout {
 				Second: &Node{ID: "mcp", Tabs: []PanelID{"mcp_review"}},
 			},
 		}
+	case "stealth_radar":
+		return &WorkspaceLayout{
+			Mode: mode,
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.58,
+				First: &Node{
+					ID: "left_vp_rcs", IsSplit: true, Axis: AxisVertical, Ratio: 0.56,
+					First:  &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+					Second: &Node{ID: "rcs_polar", Tabs: []PanelID{"radar_rcs_polar"}},
+				},
+				Second: &Node{ID: "bvr_audit", Tabs: []PanelID{"radar_bvr_audit"}},
+			},
+		}
 	default: // "cad"
 		return &WorkspaceLayout{
 			Mode: "cad",

@@ -67,3 +67,48 @@ func TestLiveRef1C172AndRef3F16CpRenderAndTDP(t *testing.T) {
 		_ = os.Remove(outPath)
 	}
 }
+
+func TestWave3StealthRadarStudioAnd5thGenRCSOverlay(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController failed: %v", err)
+	}
+	if err := ctrl.LoadReferenceAircraft("5thgen"); err != nil {
+		t.Fatalf("LoadReferenceAircraft(5thgen) failed: %v", err)
+	}
+	rep := ctrl.LiveRadar
+	if rep == nil || rep.RCS == nil || len(rep.RCS.Samples) < 36 {
+		t.Fatalf("expected live 360-deg RCS sweep on 5thgen, got %+v", rep)
+	}
+	if rep.RCS.Frontal.MedianDBSM > -15.0 {
+		t.Fatalf("expected low-observable frontal RCS on 5th-Gen fighter, got %.2f dBsm", rep.RCS.Frontal.MedianDBSM)
+	}
+	if len(rep.Engagements) == 0 {
+		t.Fatalf("expected live BVR engagement duels on 5thgen")
+	}
+
+	// Enable 3D per-facet RCS hot-spot overlay and render PNG
+	ctrl.ShowRCSOverlay = true
+	ctrl.Colormap = "inferno"
+	ctrl.Shading = swrast.ShadingColormap
+	ctrl.RebuildScene()
+
+	res, err := render.RenderViewport(context.Background(), render.RenderRequest{
+		Backend:      render.BackendSoftware,
+		Width:        480,
+		Height:       270,
+		Scene:        ctrl.Scene(),
+		Preset:       render.ViewIso34,
+		Shading:      swrast.ShadingColormap,
+		Colormap:     "inferno",
+		ShowColorbar: true,
+		ShowMarkers:  true,
+		Theme:        "dark",
+	})
+	if err != nil {
+		t.Fatalf("RenderViewport 5thgen RCS overlay failed: %v", err)
+	}
+	if img, err := png.Decode(bytes.NewReader(res.PNG)); err != nil || img.Bounds().Dx() != 480 {
+		t.Fatalf("invalid 5thgen RCS PNG: err=%v", err)
+	}
+}

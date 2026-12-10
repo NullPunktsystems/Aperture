@@ -13,6 +13,7 @@ import (
 
 	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
+	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
 	"github.com/cinderflaer/aerosym/pkg/refdata"
 	"github.com/cinderflaer/aerosym/pkg/render/camera"
 	"github.com/cinderflaer/aerosym/pkg/render/scene"
@@ -30,6 +31,7 @@ const (
 	ModeFlightFBW
 	ModeBlueprint
 	ModeAIMCP
+	ModeStealthRadar
 )
 
 func (m EngineeringMode) Key() string {
@@ -44,6 +46,8 @@ func (m EngineeringMode) Key() string {
 		return "blueprint"
 	case ModeAIMCP:
 		return "ai_mcp"
+	case ModeStealthRadar:
+		return "stealth_radar"
 	default:
 		return "cad"
 	}
@@ -61,6 +65,8 @@ func (m EngineeringMode) Label() string {
 		return "5:Blueprint"
 	case ModeAIMCP:
 		return "6:AI/MCP"
+	case ModeStealthRadar:
+		return "7:Stealth/Radar"
 	default:
 		return "1:CAD"
 	}
@@ -204,13 +210,14 @@ type Controller struct {
 	Camera      camera.State
 	Shading     swrast.ShadingMode
 	Colormap    string
-	QuadView    bool
-	SliceActive bool
-	SliceX      float32
+	QuadView       bool
+	SliceActive    bool
+	SliceX         float32
+	ShowRCSOverlay bool
 
-	dirty       atomic.Uint32
-	lastMetrics atomic.Pointer[FrameMetrics]
-	sceneSnap   atomic.Pointer[scene.Scene]
+	dirty        atomic.Uint32
+	lastMetrics  atomic.Pointer[FrameMetrics]
+	sceneSnap    atomic.Pointer[scene.Scene]
 	onInvalidate func()
 
 	mu             sync.RWMutex
@@ -218,6 +225,7 @@ type Controller struct {
 	LiveAero       LiveAeroState
 	LiveVn         structures.VnEnvelope
 	LiveBlueprint  LiveBlueprintState
+	LiveRadar      *radarbridge.FighterEvalReport
 	LatestTelem    TelemetryFrame
 	TelemHistory   []TelemetryFrame
 	Proposals      []*Proposal
@@ -316,12 +324,21 @@ func (c *Controller) RebuildScene() {
 	}
 	sel := c.SelectedComp
 	aeroSt := c.LiveAero
+	radarRep := c.LiveRadar
+	showRCS := c.ShowRCSOverlay
 	c.mu.RUnlock()
+
+	var overlay *scene.AeroOverlay
+	if showRCS && radarRep != nil && radarRep.RCS != nil && len(radarRep.RCS.FacetHotspotDBSM) > 0 {
+		overlay = buildLiveRCSOverlay(meshBuf, radarRep.RCS.FacetHotspotDBSM)
+	} else {
+		overlay = buildLiveAeroOverlay(meshBuf, aeroSt)
+	}
 
 	sc := &scene.Scene{
 		Primary: meshBuf,
 		Ghost:   ghost,
-		Aero:    buildLiveAeroOverlay(meshBuf, aeroSt),
+		Aero:    overlay,
 		MachCones: []scene.MachCone{{
 			Apex:      [3]float32{0, 0, 0},
 			Axis:      [3]float32{1, 0, 0},

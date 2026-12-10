@@ -16,6 +16,7 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
 	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
+	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
 	"github.com/cinderflaer/aerosym/pkg/refdata"
 	"github.com/cinderflaer/aerosym/pkg/render/scene"
 	"github.com/cinderflaer/aerosym/pkg/structures"
@@ -61,6 +62,8 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 		m, err = refdata.Ref2B747()
 	case "ref4_hale", "hale":
 		m, err = refdata.Ref4HALE()
+	case "5thgen", "ref5_5thgen":
+		m, err = radarbridge.Build5thGenStealthFighter()
 	default:
 		m, err = refdata.Ref3F16()
 	}
@@ -87,14 +90,20 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 // pkg/structures V-n envelope, and pkg/blueprint TDP/Sheet generation.
 func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	m := c.Store.Snapshot()
+	c.mu.RLock()
+	refID := c.ActiveRefID
+	c.mu.RUnlock()
+
 	aeroRes := computeLiveAero(ctx, m)
 	vnRes := computeLiveVn(m, aeroRes.CLAlpha)
 	bpRes, dfmFindings := computeLiveBlueprint(ctx, m)
+	radarRes := computeLiveRadar(ctx, m, refID)
 
 	c.mu.Lock()
 	c.LiveAero = aeroRes
 	c.LiveVn = vnRes
 	c.LiveBlueprint = bpRes
+	c.LiveRadar = radarRes
 	if len(dfmFindings) > 0 {
 		c.DFMFindings = dfmFindings
 	}
@@ -350,5 +359,32 @@ func buildLiveMarkers(m *model.AircraftModel) []scene.Marker {
 	return []scene.Marker{
 		{Kind: scene.MarkerCG, Label: "CG", Position: m.Ref.MRCCAD, Color: color.RGBA{R: 234, G: 179, B: 8, A: 255}},
 		{Kind: scene.MarkerNP, Label: "NP", Position: m.Ref.MRCCAD.Add(math3d.Vec3{X: 0.35}), Color: color.RGBA{R: 59, G: 130, B: 246, A: 255}},
+	}
+}
+
+func computeLiveRadar(ctx context.Context, m *model.AircraftModel, refID string) *radarbridge.FighterEvalReport {
+	cfg := radarbridge.Default4thGenEvalConfig()
+	if refID == "5thgen" || refID == "ref5_5thgen" {
+		cfg = radarbridge.DefaultStealthEvalConfig()
+	}
+	rep, err := radarbridge.EvaluateFighterRadarStealth(ctx, m, cfg)
+	if err != nil {
+		return nil
+	}
+	return rep
+}
+
+func buildLiveRCSOverlay(meshBuf *scene.MeshBuffer, hotspotDBSM []float32) *scene.AeroOverlay {
+	nTris := meshBuf.TriangleCount()
+	vals := make([]float32, nTris)
+	for i := 0; i < nTris; i++ {
+		vals[i] = hotspotDBSM[i%len(hotspotDBSM)]
+	}
+	return &scene.AeroOverlay{
+		Channel:  scene.ChannelVorticity, // Scalar hot-spot overlay rendered with Inferno/Turbo LUT
+		Values:   vals,
+		PerPanel: true,
+		MinVal:   -60.0,
+		MaxVal:   10.0,
 	}
 }

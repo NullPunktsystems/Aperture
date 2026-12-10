@@ -63,12 +63,13 @@ func run(w *gioapp.Window, sockPath string) error {
 		uiapp.ModeAero:       dock.DefaultLayout("aero"),
 		uiapp.ModeStructProp: dock.DefaultLayout("struct_prop"),
 		uiapp.ModeFlightFBW:  dock.DefaultLayout("flight_fbw"),
-		uiapp.ModeBlueprint:  dock.DefaultLayout("blueprint"),
-		uiapp.ModeAIMCP:      dock.DefaultLayout("ai_mcp"),
+		uiapp.ModeBlueprint:    dock.DefaultLayout("blueprint"),
+		uiapp.ModeAIMCP:        dock.DefaultLayout("ai_mcp"),
+		uiapp.ModeStealthRadar: dock.DefaultLayout("stealth_radar"),
 	}
 
-	var modeClicks [6]widget.Clickable
-	var refClicks [4]widget.Clickable
+	var modeClicks [7]widget.Clickable
+	var refClicks [5]widget.Clickable
 	var unitClick, themeClick widget.Clickable
 	var ops op.Ops
 	var frameID uint64
@@ -91,6 +92,7 @@ func run(w *gioapp.Window, sockPath string) error {
 					modes := []uiapp.EngineeringMode{
 						uiapp.ModeCAD, uiapp.ModeAero, uiapp.ModeStructProp,
 						uiapp.ModeFlightFBW, uiapp.ModeBlueprint, uiapp.ModeAIMCP,
+						uiapp.ModeStealthRadar,
 					}
 					children := make([]layout.FlexChild, 0, len(modes)+2)
 					for i, m := range modes {
@@ -115,11 +117,12 @@ func run(w *gioapp.Window, sockPath string) error {
 					children = append(children,
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
 					)
-					refs := [4]struct{ id, lbl string }{
+					refs := [5]struct{ id, lbl string }{
 						{"ref1_c172", "C172"},
 						{"ref2_b747", "B747"},
 						{"ref3_f16", "F-16"},
 						{"ref4_hale", "HALE"},
+						{"5thgen", "5th-Gen"},
 					}
 					for i, rf := range refs {
 						idx, ref := i, rf
