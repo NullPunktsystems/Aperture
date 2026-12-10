@@ -1323,95 +1323,15 @@ func appendCanopyBox(mb *MeshBuffer, center, size math3d.Vec3, compID uint32, pa
 }
 
 func appendCanopyFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID *uint32) {
-	// 1. Hollow open-bottom glass arch shell (0..180 deg top arch, 48 segments)
+	// Pure hollow open-bottom optical glass arch shell (0..180 deg top arch, 48 segments).
+	// Real cockpit interior geometry (ACES II ejection seat, consoles, HUD, dark tub)
+	// comes from the recessed OpenLoop fuselage bay and installed cockpit hardware
+	// so there are no duplicate translucent boxes or oversized hardcoded bows clipping the glass.
 	canopyShell := f
 	if canopyShell.ShellThicknessM <= 0 {
-		canopyShell.ShellThicknessM = 0.025
+		canopyShell.ShellThicknessM = 0.022
 	}
 	appendOpenShellLoft(mb, canopyShell, fuselageOpenSegs, 0.0, 180.0, compID, panelID)
-
-	// Compute longitudinal bounds and peak cross-section dimensions for interior cockpit tub.
-	xMin := f.OriginCAD.X + f.Sections[0].StationX
-	xMax := f.OriginCAD.X + f.Sections[len(f.Sections)-1].StationX
-	length := xMax - xMin
-	if length < 0.2 {
-		return
-	}
-	var maxW, maxH, refZ float64
-	for _, s := range f.Sections {
-		if s.Width > maxW {
-			maxW = s.Width
-		}
-		if s.Height > maxH {
-			maxH = s.Height
-			refZ = f.OriginCAD.Z + s.CenterZ
-		}
-	}
-	if maxW < 0.1 || maxH < 0.08 {
-		return
-	}
-	cy := f.OriginCAD.Y
-
-	// 2. Recessed cockpit tub floor & left/right side consoles (strictly within [xMin, xMax]).
-	tubLen := length * 0.72
-	tubCX := xMin + length*0.48
-	tubW := maxW * 0.72
-	tubFloorZ := refZ - maxH*0.14
-	appendCanopyBox(mb, math3d.Vec3{X: tubCX, Y: cy, Z: tubFloorZ}, math3d.Vec3{X: tubLen, Y: tubW, Z: math.Max(0.02, maxH*0.06)}, compID, panelID)
-	consoleW := tubW * 0.16
-	consoleH := maxH * 0.18
-	for _, side := range [2]float64{-1, 1} {
-		appendCanopyBox(
-			mb,
-			math3d.Vec3{X: tubCX, Y: cy + side*(tubW*0.5-consoleW*0.5), Z: tubFloorZ + consoleH*0.5},
-			math3d.Vec3{X: tubLen * 0.92, Y: consoleW, Z: consoleH},
-			compID,
-			panelID,
-		)
-	}
-
-	// 3. Forward glare shield coaming + angled HUD combiner frame.
-	glareX := xMin + length*0.24
-	glareZ := refZ + maxH*0.04
-	appendCanopyBox(mb, math3d.Vec3{X: glareX, Y: cy, Z: glareZ}, math3d.Vec3{X: length * 0.14, Y: tubW * 0.68, Z: maxH * 0.14}, compID, panelID)
-	hudX := glareX - length*0.02
-	hudZ := glareZ + maxH*0.14
-	hudW := tubW * 0.24
-	hudH := maxH * 0.14
-	appendCanopyBox(mb, math3d.Vec3{X: hudX, Y: cy - hudW*0.5, Z: hudZ}, math3d.Vec3{X: 0.015, Y: 0.015, Z: hudH}, compID, panelID)
-	appendCanopyBox(mb, math3d.Vec3{X: hudX, Y: cy + hudW*0.5, Z: hudZ}, math3d.Vec3{X: 0.015, Y: 0.015, Z: hudH}, compID, panelID)
-	appendCanopyBox(mb, math3d.Vec3{X: hudX, Y: cy, Z: hudZ + hudH*0.5}, math3d.Vec3{X: 0.015, Y: hudW, Z: 0.015}, compID, panelID)
-
-	// 4. Reclined ejection seat back, headbox, and pilot helmet silhouette (aft of midpoint).
-	seatX := xMin + length*0.62
-	seatW := tubW * 0.44
-	seatH := maxH * 0.42
-	appendCanopyBox(mb, math3d.Vec3{X: seatX, Y: cy, Z: tubFloorZ + seatH*0.5}, math3d.Vec3{X: length * 0.06, Y: seatW, Z: seatH}, compID, panelID)
-	appendCanopyBox(mb, math3d.Vec3{X: seatX + length*0.02, Y: cy, Z: tubFloorZ + seatH + maxH*0.06}, math3d.Vec3{X: length * 0.05, Y: seatW * 0.65, Z: maxH * 0.12}, compID, panelID)
-	// Pilot torso + helmet silhouette forward of seat back
-	pilotX := seatX - length*0.06
-	appendCanopyBox(mb, math3d.Vec3{X: pilotX, Y: cy, Z: tubFloorZ + seatH*0.42}, math3d.Vec3{X: length * 0.07, Y: seatW * 0.72, Z: seatH * 0.55}, compID, panelID)
-	appendCanopyBox(mb, math3d.Vec3{X: pilotX, Y: cy, Z: tubFloorZ + seatH*0.86}, math3d.Vec3{X: maxH * 0.16, Y: maxH * 0.15, Z: maxH * 0.17}, compID, panelID)
-
-	// 5. Structural canopy arch bows at 34% and 74% chord (avoiding 50% mid-station).
-	for _, bowFrac := range [2]float64{0.34, 0.74} {
-		bowX := xMin + length*bowFrac
-		bowW := maxW * 0.86
-		bowH := maxH * 0.86
-		const bowSegs = 32
-		bowThick := math.Max(0.014, length*0.012)
-		for k := 0; k < bowSegs; k++ {
-			th0 := math.Pi * float64(k) / float64(bowSegs)
-			th1 := math.Pi * float64(k+1) / float64(bowSegs)
-			y0, z0 := bowW*0.5*math.Cos(th0), bowH*0.5*math.Sin(th0)
-			y1, z1 := bowW*0.5*math.Cos(th1), bowH*0.5*math.Sin(th1)
-			p0f := math3d.Vec3{X: bowX - bowThick*0.5, Y: cy + y0, Z: refZ + z0}
-			p1f := math3d.Vec3{X: bowX - bowThick*0.5, Y: cy + y1, Z: refZ + z1}
-			p0a := math3d.Vec3{X: bowX + bowThick*0.5, Y: cy + y0, Z: refZ + z0}
-			p1a := math3d.Vec3{X: bowX + bowThick*0.5, Y: cy + y1, Z: refZ + z1}
-			appendQuad(mb, p0f, p1f, p1a, p0a, compID, panelID)
-		}
-	}
 }
 
 // AppendFuselageMesh appends a single fuselage (closed, open-shell, mixed closed +
