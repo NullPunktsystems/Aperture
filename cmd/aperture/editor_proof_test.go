@@ -20,6 +20,7 @@ import (
 	uiapp "github.com/cinderflaer/aperture/internal/ui/app"
 	"github.com/cinderflaer/aperture/internal/ui/assets"
 	"github.com/cinderflaer/aperture/internal/ui/components"
+	"github.com/cinderflaer/aperture/internal/ui/dock"
 	"github.com/cinderflaer/aperture/internal/ui/panels"
 	"github.com/cinderflaer/aperture/internal/ui/schema"
 	"github.com/cinderflaer/aperture/internal/ui/theme"
@@ -308,4 +309,210 @@ func TestEditorV2ProofScreenshots(t *testing.T) {
 	renderShot("05_editor_1920x1080_loop2d_dark.png", true, true, false, false, "ref3_f16")
 	renderShot("06_editor_1920x1080_addpart_dark.png", true, false, true, false, "5thgen")
 	renderShot("07_editor_1920x1080_hardware_dark.png", true, false, false, true, "5thgen")
+}
+
+func savePNGCrop(t *testing.T, img *image.RGBA, rect image.Rectangle, path string) {
+	t.Helper()
+	b := rect.Intersect(img.Bounds())
+	if b.Empty() {
+		t.Fatalf("empty crop rect %v for %s", rect, path)
+	}
+	sub := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	for y := 0; y < b.Dy(); y++ {
+		for x := 0; x < b.Dx(); x++ {
+			sub.SetRGBA(x, y, img.RGBAAt(b.Min.X+x, b.Min.Y+y))
+		}
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("Create(%s): %v", path, err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, sub); err != nil {
+		t.Fatalf("png.Encode(%s): %v", path, err)
+	}
+}
+
+func TestBuilderUIOverhaulProofCrops(t *testing.T) {
+	outDir := os.Getenv("APERTURE_BUILDER_UI_DIR")
+	if outDir == "" {
+		outDir = "/tmp/aperture-builder-ui/crops"
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll(%s): %v", outDir, err)
+	}
+	fullDir := filepath.Dir(outDir)
+
+	uiSchema, err := schema.LoadDefault()
+	if err != nil {
+		t.Fatalf("schema.LoadDefault: %v", err)
+	}
+
+	const w, h = 1920, 1080
+
+	renderIDE := func(fullName, cropName string, cropRect image.Rectangle, setup func(ctrl *uiapp.Controller, reg map[dock.PanelID]dock.Panel), useBlueprintCenter bool) {
+		win, err := headless.NewWindow(w, h)
+		if err != nil {
+			t.Skipf("headless GPU window unavailable: %v", err)
+			return
+		}
+		defer win.Release()
+
+		ctrl, err := uiapp.NewController(nil)
+		if err != nil {
+			t.Fatalf("NewController: %v", err)
+		}
+		defer ctrl.CancelBackgroundRefresh()
+
+		ctrl.ShowLeftDock = false
+		ctrl.ShowBottomDock = false
+		ctrl.ShowRightDock = true
+		ctrl.SetLoopEditorOpen(false)
+
+		th := theme.New()
+		reg := panels.NewRegistry(ctrl)
+		panels.SetRegistrySchema(reg, uiSchema)
+		if vp, ok := reg["viewport"].(*panels.ViewportPanel); ok {
+			defer vp.Close()
+		}
+
+		setup(ctrl, reg)
+
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(w, h)),
+		}
+		paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
+		layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				var cols []layout.FlexChild
+				if ctrl.ShowLoopEditor {
+					wPx := gtx.Dp(unit.Dp(330))
+					cols = append(cols,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							lgtx := gtx
+							lgtx.Constraints.Min.X = wPx
+							lgtx.Constraints.Max.X = wPx
+							return reg["loop_editor"].Layout(lgtx, th)
+						}),
+						vHairline(th),
+					)
+				}
+				cols = append(cols, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					if useBlueprintCenter {
+						return reg["blueprint_sheet"].Layout(gtx, th)
+					}
+					return reg["viewport"].Layout(gtx, th)
+				}))
+				if ctrl.ShowRightDock {
+					wPx := gtx.Dp(unit.Dp(356))
+					cols = append(cols,
+						vHairline(th),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							rgtx := gtx
+							rgtx.Constraints.Min.X = wPx
+							rgtx.Constraints.Max.X = wPx
+							return reg["ide_propgrid"].Layout(rgtx, th)
+						}),
+					)
+				}
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, cols...)
+			}),
+		)
+
+		if err := win.Frame(gtx.Ops); err != nil {
+			t.Fatalf("win.Frame(%s): %v", fullName, err)
+		}
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		if err := win.Screenshot(img); err != nil {
+			t.Fatalf("win.Screenshot(%s): %v", fullName, err)
+		}
+
+		fullPath := filepath.Join(fullDir, fullName)
+		f, err := os.Create(fullPath)
+		if err != nil {
+			t.Fatalf("Create(%s): %v", fullPath, err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			f.Close()
+			t.Fatalf("png.Encode(%s): %v", fullPath, err)
+		}
+		f.Close()
+
+		savePNGCrop(t, img, cropRect, filepath.Join(outDir, cropName))
+	}
+
+	// 1. Blank empty canvas + 3D grid + floating HUD pills
+	renderIDE("01_blank_empty.png", "crop_blank_empty.png", image.Rect(460, 620, 1060, 1060), func(ctrl *uiapp.Controller, reg map[dock.PanelID]dock.Panel) {
+		if err := ctrl.LoadReferenceAircraft("blank"); err != nil {
+			t.Fatalf("LoadReferenceAircraft(blank): %v", err)
+		}
+		ctrl.SetGizmoTool("scale")
+	}, false)
+
+	// 2. Parametric Turbine Customizer in right inspector + 3D engine X-Ray
+	renderIDE("02_turbine_customizer.png", "crop_turbine_customizer.png", image.Rect(1360, 60, 1920, 500), func(ctrl *uiapp.Controller, reg map[dock.PanelID]dock.Panel) {
+		if err := ctrl.LoadReferenceAircraft("5thgen"); err != nil {
+			t.Fatalf("LoadReferenceAircraft(5thgen): %v", err)
+		}
+		if _, err := ctrl.AddHardwareFromCatalog("f119_pw_100"); err != nil {
+			t.Fatalf("AddHardwareFromCatalog(f119_pw_100): %v", err)
+		}
+		if sc := ctrl.Scene(); sc != nil && sc.Primary != nil {
+			ctrl.Camera.Snap(camera.PresetIso)
+			ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, float64(w-356)/float64(h))
+		}
+	}, false)
+
+	// 3. Right-click context menu over selected fuselage
+	renderIDE("03_context_menu.png", "crop_context_menu.png", image.Rect(520, 280, 1040, 700), func(ctrl *uiapp.Controller, reg map[dock.PanelID]dock.Panel) {
+		if err := ctrl.LoadReferenceAircraft("5thgen"); err != nil {
+			t.Fatalf("LoadReferenceAircraft(5thgen): %v", err)
+		}
+		ctrl.SelectedComp = 1
+		ctrl.RebuildScene()
+		if sc := ctrl.Scene(); sc != nil && sc.Primary != nil {
+			ctrl.Camera.Snap(camera.PresetIso)
+			ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, float64(w-356)/float64(h))
+		}
+		if vp, ok := reg["viewport"].(*panels.ViewportPanel); ok {
+			vp.SetContextMenuOpen(true, image.Pt(620, 340), true)
+		}
+	}, false)
+
+	// 4. Upgraded 93-item Hardware & Systems Picker
+	renderIDE("04_hardware_93.png", "crop_hardware_93.png", image.Rect(580, 580, 1180, 1020), func(ctrl *uiapp.Controller, reg map[dock.PanelID]dock.Panel) {
+		if err := ctrl.LoadReferenceAircraft("5thgen"); err != nil {
+			t.Fatalf("LoadReferenceAircraft(5thgen): %v", err)
+		}
+		if vp, ok := reg["viewport"].(*panels.ViewportPanel); ok {
+			vp.SetHardwareMenuOpen(true)
+		}
+	}, false)
+
+	// 5. Lossless GPU-Vector SVG Blueprint at 250% zoom
+	renderIDE("05_blueprint_zoom250.png", "crop_blueprint_zoom250.png", image.Rect(0, 0, 600, 440), func(ctrl *uiapp.Controller, reg map[dock.PanelID]dock.Panel) {
+		if err := ctrl.LoadReferenceAircraft("5thgen"); err != nil {
+			t.Fatalf("LoadReferenceAircraft(5thgen): %v", err)
+		}
+		ctrl.ShowRightDock = false
+		if bp, ok := reg["blueprint_sheet"].(*panels.BlueprintSheetPanel); ok {
+			bp.SetZoom(2.5)
+		}
+	}, true)
+
+	// 6. Hollow Open Half-Shell Cockpit + Loop 2D Editor
+	renderIDE("06_hollow_cockpit.png", "crop_hollow_cockpit.png", image.Rect(560, 320, 1160, 760), func(ctrl *uiapp.Controller, reg map[dock.PanelID]dock.Panel) {
+		if err := ctrl.LoadReferenceAircraft("blank"); err != nil {
+			t.Fatalf("LoadReferenceAircraft(blank): %v", err)
+		}
+		ctrl.AddCanopyPrimitive()
+		ctrl.SetLoopEditorOpen(true)
+		ctrl.Camera.Snap(camera.PresetIso)
+		if sc := ctrl.Scene(); sc != nil && sc.Primary != nil {
+			ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, float64(w-330-356)/float64(h))
+		}
+	}, false)
 }

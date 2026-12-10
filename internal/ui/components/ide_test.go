@@ -96,5 +96,17 @@ func TestIDEWidgetsDarkAndLight(t *testing.T) {
 		if d := components.StatusCell(gtx, th, "SOLVER READY", th.Pal.StatusNominal); d.Size.Y != 28 {
 			t.Fatalf("StatusCell height = %d, want 28", d.Size.Y)
 		}
+
+		ctxItems := []components.ContextMenuItem{
+			{Label: "Duplicate", Click: &clicks[0]},
+			{Label: "Mirror Y", Click: &clicks[1], Disabled: true},
+			{Label: "Delete", Click: &clicks[2], Danger: true},
+		}
+		if d := components.FloatingContextMenu(gtx, th, ctxItems); d.Size.X != 196 || d.Size.Y != 3*30+8 {
+			t.Fatalf("FloatingContextMenu dims = %v, want (196, %d)", d.Size, 3*30+8)
+		}
+		if d := components.FloatingContextMenu(gtx, th, nil); d.Size != (image.Point{}) {
+			t.Fatalf("empty FloatingContextMenu dims = %v, want zero", d.Size)
+		}
 	}
 }

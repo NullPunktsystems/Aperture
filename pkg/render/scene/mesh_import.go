@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 
 const (
 	maxImportedTriangles = 100_000
+	maxImportedVertices  = 300_000
 	maxImportedFileBytes = 64 << 20 // 64 MiB
 )
 
@@ -25,6 +27,7 @@ var (
 	errInvalidMeshPath   = errors.New("scene: invalid custom mesh path")
 	errUnsupportedFormat = errors.New("scene: unsupported mesh extension (want .stl or .obj)")
 	errTriangleCap       = errors.New("scene: mesh exceeds 100000 triangle limit")
+	errVertexCap         = errors.New("scene: mesh exceeds 300000 vertex limit")
 	errNonFiniteVertex   = errors.New("scene: mesh contains non-finite vertex coordinate")
 	errEmptyMesh         = errors.New("scene: mesh contains no triangles")
 )
@@ -41,20 +44,26 @@ func LoadCustomHardwareMesh(path string, targetSize, center math3d.Vec3, compID 
 		return nil, err
 	}
 
-	info, err := os.Stat(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open custom mesh %q: %w", path, err)
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("stat custom mesh %q: %w", path, err)
 	}
 	if info.IsDir() {
 		return nil, fmt.Errorf("%w: path %q is a directory", errInvalidMeshPath, path)
 	}
-	if info.Size() > maxImportedFileBytes {
-		return nil, fmt.Errorf("custom mesh %q exceeds max size (%d bytes)", path, maxImportedFileBytes)
-	}
 
-	data, err := os.ReadFile(path)
+	data, err := io.ReadAll(io.LimitReader(f, maxImportedFileBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read custom mesh %q: %w", path, err)
+	}
+	if int64(len(data)) > maxImportedFileBytes {
+		return nil, fmt.Errorf("custom mesh %q exceeds max size (%d bytes)", path, maxImportedFileBytes)
 	}
 
 	var tris []rawTriangle
@@ -208,6 +217,9 @@ func parseOBJ(data []byte) ([]rawTriangle, error) {
 			p := math3d.Vec3{X: x, Y: y, Z: z}
 			if !isFiniteVec3(p) {
 				return nil, errNonFiniteVertex
+			}
+			if len(verts) >= maxImportedVertices {
+				return nil, errVertexCap
 			}
 			verts = append(verts, p)
 

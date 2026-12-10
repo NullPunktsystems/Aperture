@@ -5,10 +5,14 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"gioui.org/f32"
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
@@ -29,20 +33,29 @@ import (
 )
 
 // BlueprintSheetPanel renders Mode 5 Blueprint Studio live pkg/blueprint/vector.SheetDocument
-// with a flat 26dp CAD drafting toolbar over an edge-to-edge ASME drawing canvas.
+// with a flat CAD drafting toolbar over an edge-to-edge GPU-vector ASME drawing canvas.
 type BlueprintSheetPanel struct {
-	ctrl       *app.Controller
-	btnPrev    widget.Clickable
-	btnNext    widget.Clickable
-	btnZoomOut widget.Clickable
-	btnZoomFit widget.Clickable
-	btnZoomIn  widget.Clickable
-	btnOML     widget.Clickable
-	btnDims    widget.Clickable
-	btnChrome  widget.Clickable
-	btnStruct  widget.Clickable
+	ctrl         *app.Controller
+	btnPrev      widget.Clickable
+	btnNext      widget.Clickable
+	btnZoomFit   widget.Clickable
+	btnZoom100   widget.Clickable
+	btnZoomOut   widget.Clickable
+	btnZoomIn    widget.Clickable
+	btnOML       widget.Clickable
+	btnDims      widget.Clickable
+	btnChrome    widget.Clickable
+	btnStruct    widget.Clickable
+	btnExportSVG widget.Clickable
 
-	zoom       float64
+	zoom         float64
+	panX         float64
+	panY         float64
+	canvasTag    int
+	panning      bool
+	lastPos      f32.Point
+	exportStatus string
+
 	showOML    bool
 	showDims   bool
 	showChrome bool
@@ -51,6 +64,11 @@ type BlueprintSheetPanel struct {
 
 func (p *BlueprintSheetPanel) ID() dock.PanelID { return "blueprint_sheet" }
 func (p *BlueprintSheetPanel) Title() string    { return "Blueprint Studio (Live ASME Y14.5 Sheet)" }
+
+// SetZoom sets the blueprint viewport zoom factor clamped to [0.25, 16.0].
+func (p *BlueprintSheetPanel) SetZoom(z float64) {
+	p.zoom = clampF64(z, 0.25, 16.0)
+}
 
 func (p *BlueprintSheetPanel) layerVisible(layer standards.LayerID) bool {
 	s := strings.ToUpper(string(layer))
@@ -73,31 +91,34 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 	bp := &p.ctrl.LiveBlueprint
 	sheetLabel := "0/0"
 	sheetIDText := ""
+	var activeSheet *vector.SheetDocument
 	if len(bp.Sheets) > 0 && bp.ActiveSheet < len(bp.Sheets) {
+		activeSheet = bp.Sheets[bp.ActiveSheet]
 		sheetLabel = fmt.Sprintf("%d/%d", bp.ActiveSheet+1, len(bp.Sheets))
-		sheetIDText = bp.Sheets[bp.ActiveSheet].SheetID
+		sheetIDText = activeSheet.SheetID
 	}
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return flatToolbar(gtx, th, 26,
+			return flatToolbar(gtx, th, 30,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return components.ToolButton(gtx, th, &p.btnPrev, "<", false, func() {
 						if bp.ActiveSheet > 0 {
 							bp.ActiveSheet--
+							p.exportStatus = ""
 							p.ctrl.MarkDirty(app.DirtyLayout)
 						}
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					h := gtx.Dp(unit.Dp(22))
+					h := gtx.Dp(unit.Dp(24))
 					cgtx := gtx
 					cgtx.Constraints.Min = image.Pt(0, h)
 					cgtx.Constraints.Max.Y = h
 					return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							lbl := material.Body2(th.Mat, sheetLabel)
-							lbl.TextSize = unit.Sp(10)
+							lbl.TextSize = unit.Sp(12)
 							lbl.MaxLines = 1
 							lbl.Color = th.Pal.TextPrimary
 							return lbl.Layout(gtx)
@@ -108,6 +129,7 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 					return components.ToolButton(gtx, th, &p.btnNext, ">", false, func() {
 						if bp.ActiveSheet+1 < len(bp.Sheets) {
 							bp.ActiveSheet++
+							p.exportStatus = ""
 							p.ctrl.MarkDirty(app.DirtyLayout)
 						}
 					})
@@ -115,23 +137,50 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnZoomOut, "-", false, func() {
-							p.zoom = math.Max(0.5, p.zoom*0.8)
+						return components.ToolButton(gtx, th, &p.btnZoomFit, "Fit", false, func() {
+							p.zoom = 1.0
+							p.panX = 0
+							p.panY = 0
 							p.ctrl.MarkDirty(app.DirtyLayout)
 						})
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnZoomFit, fmt.Sprintf("%.0f%%", p.zoom*100), false, func() {
+						return components.ToolButton(gtx, th, &p.btnZoom100, "100%", math.Abs(p.zoom-1.0) < 0.01 && p.panX == 0 && p.panY == 0, func() {
 							p.zoom = 1.0
+							p.panX = 0
+							p.panY = 0
 							p.ctrl.MarkDirty(app.DirtyLayout)
 						})
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.btnZoomOut, "-", false, func() {
+							p.zoom = clampF64(p.zoom*0.8, 0.25, 16.0)
+							p.ctrl.MarkDirty(app.DirtyLayout)
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					h := gtx.Dp(unit.Dp(24))
+					cgtx := gtx
+					cgtx.Constraints.Min = image.Pt(gtx.Dp(unit.Dp(46)), h)
+					cgtx.Constraints.Max.Y = h
+					return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, fmt.Sprintf("%.0f%%", p.zoom*100))
+							lbl.TextSize = unit.Sp(12)
+							lbl.MaxLines = 1
+							lbl.Color = th.Pal.TextPrimary
+							return lbl.Layout(gtx)
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return components.ToolButton(gtx, th, &p.btnZoomIn, "+", false, func() {
-						p.zoom = math.Min(4.0, p.zoom*1.25)
+						p.zoom = clampF64(p.zoom*1.25, 0.25, 16.0)
 						p.ctrl.MarkDirty(app.DirtyLayout)
 					})
 				}),
@@ -166,13 +215,26 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 						p.ctrl.MarkDirty(app.DirtyLayout)
 					})
 				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.btnExportSVG, "Export SVG", false, func() {
+						if activeSheet != nil {
+							p.exportActiveSheetSVG(activeSheet)
+							p.ctrl.MarkDirty(app.DirtyLayout)
+						}
+					})
+				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if sheetIDText == "" {
+					statusTxt := sheetIDText
+					if p.exportStatus != "" {
+						statusTxt = p.exportStatus
+					}
+					if statusTxt == "" {
 						return layout.Dimensions{}
 					}
-					return layout.Inset{Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return toolbarLabel(gtx, th, sheetIDText)
+					return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return toolbarLabel(gtx, th, statusTxt)
 					})
 				}),
 			)
@@ -180,22 +242,73 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			sz := gtx.Constraints.Max
 			paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: sz}.Op())
-			if len(bp.Sheets) == 0 || bp.ActiveSheet >= len(bp.Sheets) || sz.X < 40 || sz.Y < 40 {
+			if activeSheet == nil || sz.X < 40 || sz.Y < 40 {
 				return layout.Dimensions{Size: sz}
 			}
-			sh := bp.Sheets[bp.ActiveSheet]
+			sh := activeSheet
 			sw := math.Max(sh.Spec.WidthMM, 100.0)
 			shH := math.Max(sh.Spec.HeightMM, 100.0)
 			pad := 4.0
 			baseScale := math.Min((float64(sz.X)-2*pad)/sw, (float64(sz.Y)-2*pad)/shH)
+
+			viewClip := clip.Rect{Max: sz}.Push(gtx.Ops)
+			event.Op(gtx.Ops, &p.canvasTag)
+			for {
+				ev, ok := gtx.Event(pointer.Filter{
+					Target:  &p.canvasTag,
+					Kinds:   pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Scroll,
+					ScrollX: pointer.ScrollRange{Min: -10000, Max: 10000},
+					ScrollY: pointer.ScrollRange{Min: -10000, Max: 10000},
+				})
+				if !ok {
+					break
+				}
+				pe, ok := ev.(pointer.Event)
+				if !ok {
+					continue
+				}
+				switch pe.Kind {
+				case pointer.Press:
+					if pe.Buttons.Contain(pointer.ButtonPrimary) || pe.Buttons.Contain(pointer.ButtonTertiary) {
+						p.panning = true
+						p.lastPos = pe.Position
+					}
+				case pointer.Drag:
+					if p.panning {
+						p.panX += float64(pe.Position.X - p.lastPos.X)
+						p.panY += float64(pe.Position.Y - p.lastPos.Y)
+						p.lastPos = pe.Position
+						p.ctrl.MarkDirty(app.DirtyLayout)
+					}
+				case pointer.Release, pointer.Cancel:
+					p.panning = false
+				case pointer.Scroll:
+					dy := float64(pe.Scroll.Y)
+					if dy != 0 {
+						oldZoom := p.zoom
+						newZoom := clampF64(oldZoom*math.Exp(-dy*0.0025), 0.25, 16.0)
+						if newZoom != oldZoom {
+							oldScale := baseScale * oldZoom
+							newScale := baseScale * newZoom
+							oldOx := (float64(sz.X)-sw*oldScale)*0.5 + p.panX
+							oldOy := (float64(sz.Y)-shH*oldScale)*0.5 + p.panY
+							uMM := (float64(pe.Position.X) - oldOx) / oldScale
+							vMM := (float64(pe.Position.Y) - oldOy) / oldScale
+							p.zoom = newZoom
+							p.panX = float64(pe.Position.X) - uMM*newScale - (float64(sz.X)-sw*newScale)*0.5
+							p.panY = float64(pe.Position.Y) - vMM*newScale - (float64(sz.Y)-shH*newScale)*0.5
+							p.ctrl.MarkDirty(app.DirtyLayout)
+						}
+					}
+				}
+			}
+
 			scale := baseScale * p.zoom
-			ox := (float64(sz.X) - sw*scale) * 0.5
-			oy := (float64(sz.Y) - shH*scale) * 0.5
+			ox := (float64(sz.X)-sw*scale)*0.5 + p.panX
+			oy := (float64(sz.Y)-shH*scale)*0.5 + p.panY
 			toPt := func(xMM, yMM float64) f32.Point {
 				return f32.Pt(float32(ox+xMM*scale), float32(oy+(shH-yMM)*scale))
 			}
-
-			viewClip := clip.Rect{Max: sz}.Push(gtx.Ops)
 
 			// Draw sheet paper background rectangle
 			p0 := toPt(0, shH)
@@ -224,6 +337,9 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 			}
 			for _, a := range sh.Arcs {
 				addLayer(a.Layer)
+			}
+			for _, bz := range sh.Beziers {
+				addLayer(bz.Layer)
 			}
 			for _, tx := range sh.Texts {
 				addLayer(tx.Layer)
@@ -258,10 +374,28 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 					if c.Layer != lid || c.Radius <= 0 {
 						continue
 					}
-					const segs = 28
+					segs := clampInt(int(math.Ceil(math.Max(32, c.Radius*scale*0.6))), 32, 256)
 					for i := 0; i <= segs; i++ {
-						ang := float64(i) * 2.0 * math.Pi / segs
+						ang := float64(i) * 2.0 * math.Pi / float64(segs)
 						pt := toPt(c.Center.X+c.Radius*math.Cos(ang), c.Center.Y+c.Radius*math.Sin(ang))
+						if i == 0 {
+							cp.MoveTo(pt)
+						} else {
+							cp.LineTo(pt)
+						}
+					}
+					cp.Close()
+					hasSeg = true
+				}
+				for _, a := range sh.Arcs {
+					if a.Layer != lid || a.Radius <= 0 {
+						continue
+					}
+					sweep := a.EndRad - a.StartRad
+					segs := clampInt(int(math.Ceil(math.Max(20, math.Abs(sweep)*a.Radius*scale*0.18))), 20, 192)
+					for i := 0; i <= segs; i++ {
+						ang := a.StartRad + sweep*float64(i)/float64(segs)
+						pt := toPt(a.Center.X+a.Radius*math.Cos(ang), a.Center.Y+a.Radius*math.Sin(ang))
 						if i == 0 {
 							cp.MoveTo(pt)
 						} else {
@@ -270,21 +404,12 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 					}
 					hasSeg = true
 				}
-				for _, a := range sh.Arcs {
-					if a.Layer != lid || a.Radius <= 0 {
+				for _, bz := range sh.Beziers {
+					if bz.Layer != lid {
 						continue
 					}
-					const segs = 18
-					sweep := a.EndRad - a.StartRad
-					for i := 0; i <= segs; i++ {
-						ang := a.StartRad + sweep*float64(i)/segs
-						pt := toPt(a.Center.X+a.Radius*math.Cos(ang), a.Center.Y+a.Radius*math.Sin(ang))
-						if i == 0 {
-							cp.MoveTo(pt)
-						} else {
-							cp.LineTo(pt)
-						}
-					}
+					cp.MoveTo(toPt(bz.P0.X, bz.P0.Y))
+					cp.CubeTo(toPt(bz.P1.X, bz.P1.Y), toPt(bz.P2.X, bz.P2.Y), toPt(bz.P3.X, bz.P3.Y))
 					hasSeg = true
 				}
 				// Render sheet Texts via exact ISO-3098-B CAD vector strokes (zero cell overflow!)
@@ -306,7 +431,7 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 				if hasSeg {
 					st := standards.StyleForLayer(lid)
 					col := layerColor(st, th)
-					wPx := float32(math.Max(0.85, math.Min(2.2, st.WidthMM*2.0)))
+					wPx := float32(math.Max(0.85, math.Min(2.4, st.WidthMM*2.0*math.Sqrt(p.zoom))))
 					paint.FillShape(gtx.Ops, col, clip.Stroke{Path: cp.End(), Width: wPx}.Op())
 				} else {
 					_ = cp.End()
@@ -317,6 +442,46 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 			return layout.Dimensions{Size: sz}
 		}),
 	)
+}
+
+func (p *BlueprintSheetPanel) exportActiveSheetSVG(sh *vector.SheetDocument) {
+	svgBytes, err := vector.ExportSVG(sh)
+	if err != nil {
+		p.exportStatus = fmt.Sprintf("SVG error: %v", err)
+		return
+	}
+	outDir := os.TempDir()
+	if p.ctrl != nil && p.ctrl.ProjectPath != "" {
+		if dir := filepath.Dir(p.ctrl.ProjectPath); dir != "" && dir != "." {
+			if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
+				outDir = dir
+			}
+		}
+	}
+	name := fmt.Sprintf("aperture_blueprint_%s.svg", sanitizeBlueprintSheetID(sh.SheetID))
+	outPath := filepath.Join(outDir, name)
+	if err := os.WriteFile(outPath, svgBytes, 0o644); err != nil {
+		p.exportStatus = fmt.Sprintf("SVG write failed: %v", err)
+		return
+	}
+	p.exportStatus = fmt.Sprintf("Exported %s (%d KB)", outPath, max(1, len(svgBytes)/1024))
+}
+
+func sanitizeBlueprintSheetID(id string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(id) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	res := strings.Trim(b.String(), "_")
+	if res == "" {
+		return "sheet"
+	}
+	return res
 }
 
 func layerColor(st standards.LayerStyle, th *theme.Theme) color.NRGBA {
@@ -626,16 +791,16 @@ func (p *MCPReviewPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 
 // RadarRCSPolarPanel renders Mode 7 flat 26dp Band/RAM toolbar directly above the live 360-deg RCS chart or 2D ISAR image.
 type RadarRCSPolarPanel struct {
-	ctrl          *app.Controller
-	bandClicks    [6]widget.Clickable
-	ramClicks     [4]widget.Clickable
-	btnViewRCS    widget.Clickable
-	btnViewISAR   widget.Clickable
-	showISAR      bool
+	ctrl            *app.Controller
+	bandClicks      [6]widget.Clickable
+	ramClicks       [4]widget.Clickable
+	btnViewRCS      widget.Clickable
+	btnViewISAR     widget.Clickable
+	showISAR        bool
 	cachedISARPtr   *isar.Image
 	cachedISARScale int
 	cachedISAROp    paint.ImageOp
-	chartRCS      charts.State
+	chartRCS        charts.State
 }
 
 func (p *RadarRCSPolarPanel) ID() dock.PanelID { return "radar_rcs_polar" }

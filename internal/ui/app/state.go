@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -207,6 +208,22 @@ type ActivityEntry struct {
 	Message string
 }
 
+type editKind uint8
+
+const (
+	editKindModel editKind = iota
+	editKindHardware
+)
+
+type editRecord struct {
+	kind      editKind
+	desc      string
+	hwBefore  *hardware.HardwareLayout
+	hwAfter   *hardware.HardwareLayout
+	selBefore string
+	selAfter  string
+}
+
 // DFMFinding represents one manufacturing rule finding for Blueprint Studio 2D<->3D sync.
 type DFMFinding struct {
 	RuleID   string
@@ -293,7 +310,8 @@ type Controller struct {
 	ShowLoopEditor bool
 	MirrorMode     bool
 	SnapMode       bool
-	ActiveTool     string // "select"
+	ActiveTool     string // "select" | "move" | "scale" | "rotate"
+	GizmoMode      scene.GizmoMode
 	ActiveDocTab   int
 
 	// Live Moving-Part deflection state (wired directly to pkg/kinematics)
@@ -308,8 +326,9 @@ type Controller struct {
 	BayDoorDeg      float64 // 0..95 deg
 	CanopyDeg       float64 // 0..48 deg
 	TVCPitchDeg     float64 // -20..+20 deg
-	ActiveStation   int     // Selected fuselage station index for 2D/3D cross-section loop
-	ActiveGizmoAxis int     // -1=none, 0=X, 1=Y, 2=Z
+	ActiveStation     int // Selected fuselage station index for 2D/3D cross-section loop
+	ActiveWingStation int // Selected wing spanwise station index
+	ActiveGizmoAxis   int // -1=none, 0=X, 1=Y, 2=Z
 
 	// Live 3D Hardware Packaging, Built-Up Mass/CG & Aero-Propulsive Coupling (pkg/hardware)
 	LiveHardware       *hardware.HardwareLayout
@@ -330,7 +349,16 @@ type Controller struct {
 	projectEncrypted atomic.Bool
 	showStartScreen  atomic.Bool
 	showLockModal    atomic.Bool
+	textInputFocused atomic.Bool
 	vaultSecret      *storage.SecretBuf
+
+	// Unified undo/redo timeline bridging immutable Store snapshots and LiveHardware edits.
+	undoStack []editRecord
+	redoStack []editRecord
+
+	// Transient race-free interactive drag previews (never mutate Store.Snapshot in-place).
+	previewModel    *model.AircraftModel
+	previewHardware *hardware.HardwareLayout
 
 	// Non-blocking debounced background physics solver state (async.go)
 	bgMu        sync.Mutex
@@ -423,6 +451,43 @@ func (c *Controller) AllowHumanMCP() bool {
 	return c.allowHumanMCP.Load()
 }
 
+// SetTextInputFocused records whether a text editor currently holds keyboard focus
+// so single-letter global shortcuts (G/S/R/E/F/X/W) do not intercept typing.
+func (c *Controller) SetTextInputFocused(focused bool) {
+	c.textInputFocused.Store(focused)
+}
+
+// IsTextInputFocused reports whether a text editor currently holds keyboard focus.
+func (c *Controller) IsTextInputFocused() bool {
+	return c.textInputFocused.Load()
+}
+
+// SetGizmoTool switches the active 3D modeling tool ("select"|"move"|"scale"|"rotate"),
+// updates GizmoMode (GizmoScale for "scale", GizmoTranslate otherwise), rebuilds the
+// scene snapshot so the 3D gizmo updates immediately, and marks layout/geometry dirty.
+func (c *Controller) SetGizmoTool(tool string) {
+	switch strings.ToLower(strings.TrimSpace(tool)) {
+	case "move":
+		tool = "move"
+	case "scale":
+		tool = "scale"
+	case "rotate":
+		tool = "rotate"
+	default:
+		tool = "select"
+	}
+	c.mu.Lock()
+	c.ActiveTool = tool
+	if tool == "scale" {
+		c.GizmoMode = scene.GizmoScale
+	} else {
+		c.GizmoMode = scene.GizmoTranslate
+	}
+	c.mu.Unlock()
+	c.RebuildScene()
+	c.MarkDirty(DirtySceneGeom | DirtyLayout)
+}
+
 // RecordMetrics stores the latest frame timing snapshot.
 func (c *Controller) RecordMetrics(m FrameMetrics) {
 	cp := m
@@ -502,10 +567,14 @@ func (c *Controller) ToggleLoopEditor() {
 
 // CommitEdit applies a reversible model.Command to Store and refreshes all live physics.
 func (c *Controller) CommitEdit(cmd model.Command) error {
-	if _, _, err := c.Store.Commit(cmd); err != nil {
+	cur, _, err := c.Store.Commit(cmd)
+	if err != nil {
 		return err
 	}
 	c.mu.Lock()
+	c.LiveRig = kinematics.DefaultRigForModel(cur)
+	c.undoStack = append(c.undoStack, editRecord{kind: editKindModel, desc: cmd.Description()})
+	c.redoStack = c.redoStack[:0]
 	c.Activity = append(c.Activity, ActivityEntry{
 		Time:    time.Now(),
 		Source:  "CAD",
@@ -518,35 +587,131 @@ func (c *Controller) CommitEdit(cmd model.Command) error {
 	return nil
 }
 
-// Undo reverts the last committed model mutation and refreshes live physics.
+// Undo reverts the last committed model or hardware mutation and refreshes live physics.
 func (c *Controller) Undo() error {
-	if _, err := c.Store.Undo(); err != nil {
+	c.mu.Lock()
+	if n := len(c.undoStack); n > 0 && c.undoStack[n-1].kind == editKindHardware {
+		rec := c.undoStack[n-1]
+		c.undoStack = c.undoStack[:n-1]
+		c.redoStack = append(c.redoStack, rec)
+		c.LiveHardware = rec.hwBefore.Clone()
+		c.SelectedHardwareID = rec.selBefore
+		c.mu.Unlock()
+		c.refreshHardwareCoupling(c.Store.Snapshot())
+		return nil
+	}
+	hasModelRec := len(c.undoStack) > 0 && c.undoStack[len(c.undoStack)-1].kind == editKindModel
+	var popped editRecord
+	if hasModelRec {
+		popped = c.undoStack[len(c.undoStack)-1]
+		c.undoStack = c.undoStack[:len(c.undoStack)-1]
+	}
+	c.mu.Unlock()
+
+	cur, err := c.Store.Undo()
+	if err != nil {
+		if hasModelRec {
+			c.mu.Lock()
+			c.undoStack = append(c.undoStack, popped)
+			c.mu.Unlock()
+		}
 		return err
 	}
+	c.mu.Lock()
+	if hasModelRec {
+		c.redoStack = append(c.redoStack, popped)
+	}
+	c.LiveRig = kinematics.DefaultRigForModel(cur)
+	c.mu.Unlock()
 	c.InitEvoDefaults()
 	c.RefreshLivePhysics(context.Background())
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
 	return nil
 }
 
-// Redo reapplies the last undone model mutation and refreshes live physics.
+// Redo reapplies the last undone model or hardware mutation and refreshes live physics.
 func (c *Controller) Redo() error {
-	if _, err := c.Store.Redo(); err != nil {
+	c.mu.Lock()
+	if n := len(c.redoStack); n > 0 && c.redoStack[n-1].kind == editKindHardware {
+		rec := c.redoStack[n-1]
+		c.redoStack = c.redoStack[:n-1]
+		c.undoStack = append(c.undoStack, rec)
+		c.LiveHardware = rec.hwAfter.Clone()
+		c.SelectedHardwareID = rec.selAfter
+		c.mu.Unlock()
+		c.refreshHardwareCoupling(c.Store.Snapshot())
+		return nil
+	}
+	hasModelRec := len(c.redoStack) > 0 && c.redoStack[len(c.redoStack)-1].kind == editKindModel
+	var popped editRecord
+	if hasModelRec {
+		popped = c.redoStack[len(c.redoStack)-1]
+		c.redoStack = c.redoStack[:len(c.redoStack)-1]
+	}
+	c.mu.Unlock()
+
+	cur, err := c.Store.Redo()
+	if err != nil {
+		if hasModelRec {
+			c.mu.Lock()
+			c.redoStack = append(c.redoStack, popped)
+			c.mu.Unlock()
+		}
 		return err
 	}
+	c.mu.Lock()
+	if hasModelRec {
+		c.undoStack = append(c.undoStack, popped)
+	}
+	c.LiveRig = kinematics.DefaultRigForModel(cur)
+	c.mu.Unlock()
 	c.InitEvoDefaults()
 	c.RefreshLivePhysics(context.Background())
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
 	return nil
+}
+
+// SetPreviewModel installs a transient cloned model for race-free interactive
+// gizmo/loop drag previews without mutating Store.Snapshot or touching Undo/Redo.
+func (c *Controller) SetPreviewModel(m *model.AircraftModel) {
+	c.mu.Lock()
+	c.previewModel = m
+	c.mu.Unlock()
+	c.RebuildScene()
+	c.MarkDirty(DirtyLayout | DirtySceneGeom)
+}
+
+// SetPreviewHardware installs a transient cloned hardware layout for race-free
+// interactive gizmo drag previews without mutating LiveHardware or touching Undo/Redo.
+func (c *Controller) SetPreviewHardware(hw *hardware.HardwareLayout) {
+	c.mu.Lock()
+	c.previewHardware = hw
+	c.mu.Unlock()
+	c.RebuildScene()
+	c.MarkDirty(DirtyLayout | DirtySceneGeom)
+}
+
+// ClearPreview removes any transient interactive drag preview and refreshes the scene.
+func (c *Controller) ClearPreview() {
+	c.mu.Lock()
+	had := c.previewModel != nil || c.previewHardware != nil
+	c.previewModel = nil
+	c.previewHardware = nil
+	c.mu.Unlock()
+	if had {
+		c.RebuildScene()
+		c.MarkDirty(DirtyLayout | DirtySceneGeom)
+	}
 }
 
 // RebuildScene constructs a fresh immutable 3D Scene from the active AircraftModel
 // via live pkg/geom meshing, live L2 VLM Cp overlay, and any pending AI ghost proposal.
 func (c *Controller) RebuildScene() {
-	cur := c.Store.Snapshot()
-	meshBuf := BuildLiveGeomMesh(cur)
-
 	c.mu.RLock()
+	cur := c.previewModel
+	if cur == nil {
+		cur = c.Store.Snapshot()
+	}
 	var ghost *scene.MeshBuffer
 	for i := len(c.Proposals) - 1; i >= 0; i-- {
 		if c.Proposals[i].Status == ProposalPending && c.Proposals[i].Candidate != nil {
@@ -555,11 +720,15 @@ func (c *Controller) RebuildScene() {
 		}
 	}
 	sel := c.SelectedComp
+	selHWID := c.SelectedHardwareID
+	gizmoMode := c.GizmoMode
 	aeroSt := c.LiveAero
 	massSt := c.LiveMass
 	hwMass := c.LiveHWMass
 	var hwLayout *hardware.HardwareLayout
-	if c.LiveHardware != nil {
+	if c.previewHardware != nil {
+		hwLayout = c.previewHardware.Clone()
+	} else if c.LiveHardware != nil {
 		hwLayout = c.LiveHardware.Clone()
 	}
 	clashSet := make(map[string]bool, len(c.LiveHWPack.ClashIDs))
@@ -579,6 +748,8 @@ func (c *Controller) RebuildScene() {
 		liv = &cp
 	}
 	c.mu.RUnlock()
+
+	meshBuf := BuildLiveGeomMesh(cur)
 
 	var overlay *scene.AeroOverlay
 	if showRCS && radarRep != nil && radarRep.RCS != nil && len(radarRep.RCS.FacetHotspotDBSM) > 0 {
@@ -609,8 +780,9 @@ func (c *Controller) RebuildScene() {
 	// Build 3D hardware cutaway meshes (internal & external, with clash crimson highlight)
 	hwMeshes := buildHardwareSceneMeshes(hwLayout, clashSet)
 
-	// Build 3D XYZ Translation Gizmo + Active Cross-Section Loop + Wing Control-Point Handles
+	// Build 3D XYZ Gizmo + Station Cross-Section Loops + Wing Control-Point Handles
 	var gizmo *scene.GizmoState
+	var stationLoops [][]math3d.Vec3
 	var activeLoop []math3d.Vec3
 	var ctrlPts []math3d.Vec3
 	if c.ActiveWorkspace() == WorkspaceModel {
@@ -628,7 +800,9 @@ func (c *Controller) RebuildScene() {
 					Visible:    true,
 					Origin:     math3d.Vec3{X: f.OriginCAD.X + sec.StationX, Y: f.OriginCAD.Y, Z: f.OriginCAD.Z + sec.CenterZ},
 					ActiveAxis: c.ActiveGizmoAxis,
+					Mode:       gizmoMode,
 				}
+				stationLoops = scene.BuildAllFuselageStationLoops(f, 32)
 				activeLoop = scene.BuildFuselageStationLoop(f, sIdx, 36)
 			}
 		} else if sel > 0 {
@@ -643,12 +817,14 @@ func (c *Controller) RebuildScene() {
 					Visible:    true,
 					Origin:     origin,
 					ActiveAxis: c.ActiveGizmoAxis,
+					Mode:       gizmoMode,
 				}
 				if len(f.Sections) > 0 {
 					sIdx := c.ActiveStation
 					if sIdx < 0 || sIdx >= len(f.Sections) {
 						sIdx = len(f.Sections) / 2
 					}
+					stationLoops = scene.BuildAllFuselageStationLoops(f, 32)
 					activeLoop = scene.BuildFuselageStationLoop(f, sIdx, 36)
 				}
 			} else if wIdx := int(sel) - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
@@ -657,18 +833,61 @@ func (c *Controller) RebuildScene() {
 					Visible:    true,
 					Origin:     w.OriginCAD,
 					ActiveAxis: c.ActiveGizmoAxis,
+					Mode:       gizmoMode,
 				}
 				if len(w.Sections) >= 2 {
-					s0 := w.Sections[0]
-					sN := w.Sections[len(w.Sections)-1]
-					dy := sN.SpanY
-					dx := dy * math.Tan(s0.SweepRad)
-					dz := dy * math.Tan(sN.Dihedral)
-					leRoot := w.OriginCAD
-					teRoot := math3d.Vec3{X: leRoot.X + s0.Chord, Y: leRoot.Y, Z: leRoot.Z}
-					leTip := math3d.Vec3{X: leRoot.X + dx, Y: leRoot.Y + dy, Z: leRoot.Z + dz}
-					teTip := math3d.Vec3{X: leTip.X + sN.Chord, Y: leTip.Y, Z: leTip.Z}
-					ctrlPts = []math3d.Vec3{leRoot, teRoot, leTip, teTip}
+					const maxSweepRad = 88.0 * math.Pi / 180.0
+					dih0 := w.Sections[0].Dihedral
+					if math.Abs(dih0) < 1e-9 && math.Abs(w.Sections[1].Dihedral) >= 1e-9 {
+						dih0 = w.Sections[1].Dihedral
+					}
+					if math.Abs(dih0) < 1e-9 && (w.Role == "vstab" || (w.Role == "vtail" && !w.Symmetric)) {
+						dih0 = math.Pi * 0.5
+					}
+					sinD0, cosD0 := math.Sincos(dih0)
+					xLE := w.OriginCAD.X
+					yLE := w.OriginCAD.Y + w.Sections[0].SpanY*cosD0
+					zLE := w.OriginCAD.Z + w.Sections[0].SpanY*sinD0
+					ctrlPts = make([]math3d.Vec3, 0, len(w.Sections)*2)
+					p0 := math3d.Vec3{
+						X: xLE + w.Sections[0].OffsetCAD.X,
+						Y: yLE + w.Sections[0].OffsetCAD.Y,
+						Z: zLE + w.Sections[0].OffsetCAD.Z,
+					}
+					ctrlPts = append(ctrlPts, p0, math3d.Vec3{X: p0.X + w.Sections[0].Chord, Y: p0.Y, Z: p0.Z})
+					for i := 0; i < len(w.Sections)-1; i++ {
+						s0, s1 := w.Sections[i], w.Sections[i+1]
+						ds := s1.SpanY - s0.SpanY
+						sweep := s1.SweepRad
+						if math.Abs(sweep) < 1e-12 && math.Abs(s0.SweepRad) >= 1e-12 {
+							sweep = s0.SweepRad
+						}
+						sweep = math.Max(-maxSweepRad, math.Min(maxSweepRad, sweep))
+						dx := ds*math.Tan(sweep) + s1.SweepFrac*(s0.Chord-s1.Chord)
+						dih := s1.Dihedral
+						if math.Abs(dih) < 1e-9 {
+							dih = dih0
+						}
+						sinD, cosD := math.Sincos(dih)
+						xLE += dx
+						yLE += ds * cosD
+						zLE += ds * sinD
+						p := math3d.Vec3{
+							X: xLE + s1.OffsetCAD.X,
+							Y: yLE + s1.OffsetCAD.Y,
+							Z: zLE + s1.OffsetCAD.Z,
+						}
+						ctrlPts = append(ctrlPts, p, math3d.Vec3{X: p.X + s1.Chord, Y: p.Y, Z: p.Z})
+					}
+				}
+			}
+		} else if sel == 0 && selHWID != "" && hwLayout != nil {
+			if it := hwLayout.Find(selHWID); it != nil {
+				gizmo = &scene.GizmoState{
+					Visible:    true,
+					Origin:     it.PositionCAD,
+					ActiveAxis: c.ActiveGizmoAxis,
+					Mode:       gizmoMode,
 				}
 			}
 		}
@@ -680,6 +899,7 @@ func (c *Controller) RebuildScene() {
 		MovingParts:         movingMeshes,
 		HardwareParts:       hwMeshes,
 		Gizmo:               gizmo,
+		StationLoops:        stationLoops,
 		ActiveLoop:          activeLoop,
 		ControlPoints:       ctrlPts,
 		Aero:                overlay,
@@ -860,10 +1080,215 @@ func (c *Controller) SelectedComponentLabel() string {
 	return "Aircraft: " + c.ActiveAircraftShortName()
 }
 
-// AddWingPrimitive appends a new wing/tail/canard primitive with full undo support.
-func (c *Controller) AddWingPrimitive(role, name string, span, cRoot, cTip, sweepRad, dihedralRad float64, sym bool, orig math3d.Vec3) {
+// RecomputeReferenceGeom recalculates aerodynamic reference geometry (SRef, BRef,
+// CRef/MAC, and MRCCAD) from the active aircraft's lifting surfaces or fuselage so
+// live aero, stability, and structures solvers stay synchronized after geometry edits.
+func RecomputeReferenceGeom(m *model.AircraftModel) {
+	if m == nil {
+		return
+	}
+
+	var primary *model.WingSpec
+	for i := range m.Geometry.Wings {
+		w := &m.Geometry.Wings[i]
+		if len(w.Sections) < 2 {
+			continue
+		}
+		if w.Role == "main_wing" {
+			primary = w
+			break
+		}
+		if primary == nil {
+			primary = w
+		}
+	}
+
+	if primary != nil {
+		const maxSweepRad = 88.0 * math.Pi / 180.0
+		var halfArea, macNum, mrcXNum float64
+		maxSpanY := 0.0
+		xLE := primary.OriginCAD.X
+		for i := 0; i < len(primary.Sections)-1; i++ {
+			s0, s1 := primary.Sections[i], primary.Sections[i+1]
+			ds := math.Abs(s1.SpanY - s0.SpanY)
+			if ds < 1e-6 {
+				continue
+			}
+			c0 := math.Max(s0.Chord, 0.05)
+			c1 := math.Max(s1.Chord, 0.05)
+			panelArea := 0.5 * (c0 + c1) * ds
+			macPanel := (2.0 / 3.0) * (c0*c0 + c0*c1 + c1*c1) / (c0 + c1)
+			sweep := s1.SweepRad
+			if math.Abs(sweep) < 1e-12 && math.Abs(s0.SweepRad) >= 1e-12 {
+				sweep = s0.SweepRad
+			}
+			sweep = math.Max(-maxSweepRad, math.Min(maxSweepRad, sweep))
+			dx := ds*math.Tan(sweep) + s1.SweepFrac*(c0-c1)
+			xQuarter := xLE + 0.5*dx + 0.25*0.5*(c0+c1)
+
+			halfArea += panelArea
+			macNum += macPanel * panelArea
+			mrcXNum += xQuarter * panelArea
+			xLE += dx
+			if s1.SpanY > maxSpanY {
+				maxSpanY = s1.SpanY
+			}
+		}
+
+		sRef := halfArea
+		bRef := maxSpanY
+		if primary.Symmetric {
+			sRef = 2.0 * halfArea
+			bRef = 2.0 * (primary.OriginCAD.Y + maxSpanY)
+		}
+		cRef := 1.0
+		mrcX := primary.OriginCAD.X + 0.25*math.Max(primary.Sections[0].Chord, 0.2)
+		if halfArea > 1e-6 {
+			cRef = macNum / halfArea
+			mrcX = mrcXNum / halfArea
+		}
+		m.Ref.SRef = math.Max(sRef, 0.1)
+		m.Ref.BRef = math.Max(bRef, 0.1)
+		m.Ref.CRef = math.Max(cRef, 0.1)
+		m.Ref.MRCCAD = math3d.Vec3{X: mrcX, Y: 0, Z: primary.OriginCAD.Z}
+		return
+	}
+
+	if f, ok := primaryFuselage(m); ok {
+		x0 := f.OriginCAD.X + f.Sections[0].StationX
+		x1 := f.OriginCAD.X + f.Sections[len(f.Sections)-1].StationX
+		fLen := math.Max(x1-x0, 1.0)
+		maxW := 0.5
+		zSum := 0.0
+		for _, s := range f.Sections {
+			if s.Width > maxW {
+				maxW = s.Width
+			}
+			zSum += f.OriginCAD.Z + s.CenterZ
+		}
+		m.Ref.SRef = math.Max(fLen*maxW, 1.0)
+		m.Ref.BRef = math.Max(maxW, 0.5)
+		m.Ref.CRef = math.Max(fLen*0.25, 0.5)
+		m.Ref.MRCCAD = math3d.Vec3{X: x0 + 0.45*fLen, Y: 0, Z: zSum / float64(len(f.Sections))}
+		return
+	}
+
+	m.Ref.SRef = 1.0
+	m.Ref.BRef = 1.0
+	m.Ref.CRef = 1.0
+	m.Ref.MRCCAD = math3d.Vec3{}
+}
+
+func primaryFuselage(m *model.AircraftModel) (model.FuselageSpec, bool) {
+	if m == nil || len(m.Geometry.Fuselages) == 0 {
+		return model.FuselageSpec{}, false
+	}
+	for _, f := range m.Geometry.Fuselages {
+		if len(f.Sections) >= 2 && !f.IsCanopy() {
+			return f, true
+		}
+	}
+	for _, f := range m.Geometry.Fuselages {
+		if len(f.Sections) >= 2 {
+			return f, true
+		}
+	}
+	return m.Geometry.Fuselages[0], true
+}
+
+func sampleFuselageAtFrac(f model.FuselageSpec, frac float64) (x, width, height, centerZ float64) {
+	if len(f.Sections) == 0 {
+		return f.OriginCAD.X, 1.0, 1.0, f.OriginCAD.Z
+	}
+	if frac < 0 {
+		frac = 0
+	} else if frac > 1 {
+		frac = 1
+	}
+	sFirst := f.Sections[0]
+	sLast := f.Sections[len(f.Sections)-1]
+	targetStation := sFirst.StationX + frac*(sLast.StationX-sFirst.StationX)
+	x = f.OriginCAD.X + targetStation
+	if len(f.Sections) == 1 {
+		return x, math.Max(sFirst.Width, 0.1), math.Max(sFirst.Height, 0.1), f.OriginCAD.Z + sFirst.CenterZ
+	}
+	for i := 0; i < len(f.Sections)-1; i++ {
+		a, b := f.Sections[i], f.Sections[i+1]
+		if targetStation <= b.StationX || i == len(f.Sections)-2 {
+			t := 0.0
+			if span := b.StationX - a.StationX; span > 1e-6 {
+				t = math.Max(0, math.Min(1, (targetStation-a.StationX)/span))
+			}
+			w := a.Width + t*(b.Width-a.Width)
+			h := a.Height + t*(b.Height-a.Height)
+			cz := a.CenterZ + t*(b.CenterZ-a.CenterZ)
+			return x, math.Max(w, 0.1), math.Max(h, 0.1), f.OriginCAD.Z + cz
+		}
+	}
+	return x, math.Max(sLast.Width, 0.1), math.Max(sLast.Height, 0.1), f.OriginCAD.Z + sLast.CenterZ
+}
+
+func dynamicWingOrigin(m *model.AircraftModel, role string, sym bool) math3d.Vec3 {
+	f, ok := primaryFuselage(m)
+	if !ok || len(f.Sections) < 2 {
+		if role == "vstab" {
+			return math3d.Vec3{X: 0, Y: 0, Z: 0.25}
+		}
+		return math3d.Vec3{}
+	}
+
+	fracX := 0.38
+	zFactor := 0.0
+	useRootY := sym
+	switch role {
+	case "canard":
+		fracX = 0.20
+		zFactor = 0.10
+	case "hstab":
+		fracX = 0.78
+		zFactor = -0.05
+	case "vstab":
+		fracX = 0.76
+		zFactor = 0.45
+		useRootY = false
+	case "vtail":
+		fracX = 0.78
+		zFactor = 0.30
+	}
+
+	x, fW, fH, cz := sampleFuselageAtFrac(f, fracX)
+	y := 0.0
+	if useRootY {
+		y = 0.42 * fW
+	}
+	return math3d.Vec3{X: x, Y: y, Z: cz + zFactor*fH}
+}
+
+func cloneFuselageSpec(f model.FuselageSpec) model.FuselageSpec {
+	cp := f
+	cp.Sections = make([]model.FuselageSection, len(f.Sections))
+	for i, s := range f.Sections {
+		sc := s
+		if len(s.ContourYZ) > 0 {
+			sc.ContourYZ = append([][2]float64(nil), s.ContourYZ...)
+		}
+		cp.Sections[i] = sc
+	}
+	return cp
+}
+
+func cloneWingSpec(w model.WingSpec) model.WingSpec {
+	cp := w
+	cp.Sections = append([]model.WingSection(nil), w.Sections...)
+	return cp
+}
+
+// AddWingPrimitive appends a new wing/tail/canard primitive dynamically attached to
+// the active primary fuselage (or origin on a 0-part blank canvas) with single Undo.
+func (c *Controller) AddWingPrimitive(role, name string, span, cRoot, cTip, sweepRad, dihedralRad float64, sym bool, _ math3d.Vec3) {
 	cur := c.Store.Snapshot()
 	idx := len(cur.Geometry.Wings) + 1
+	orig := dynamicWingOrigin(cur, role, sym)
 	newWing := model.WingSpec{
 		ID:        fmt.Sprintf("%s-%d", role, idx),
 		Name:      fmt.Sprintf("%s %d", name, idx),
@@ -878,15 +1303,380 @@ func (c *Controller) AddWingPrimitive(role, name string, span, cRoot, cTip, swee
 	cmd := &model.FuncCommand{
 		CmdID: fmt.Sprintf("add-wing-%d", idx),
 		Desc:  "Add " + newWing.Name,
-		Paths: []string{"geometry.wings"},
+		Paths: []string{"geometry.wings", "ref"},
 		DoFn: func(m *model.AircraftModel) error {
-			m.Geometry.Wings = append(m.Geometry.Wings, newWing)
+			m.Geometry.Wings = append(m.Geometry.Wings, cloneWingSpec(newWing))
+			RecomputeReferenceGeom(m)
 			return nil
 		},
 		UndoFn: func(m *model.AircraftModel) error {
 			if len(m.Geometry.Wings) > 0 {
 				m.Geometry.Wings = m.Geometry.Wings[:len(m.Geometry.Wings)-1]
 			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+	}
+	if err := c.CommitEditInteractive(cmd); err == nil {
+		m := c.Store.Snapshot()
+		c.SelectedHardwareID = ""
+		c.SelectedComp = uint32(len(m.Geometry.Fuselages) + len(m.Geometry.Wings))
+		c.ActiveWingStation = 0
+		c.RebuildScene()
+		c.LogConsole("CAD", "Added %s (%s)", newWing.Name, role)
+	}
+}
+
+// AddFuselagePrimitive appends a new fuselage body dynamically positioned at the
+// origin on a 0-part canvas or attached cleanly to the active primary fuselage.
+func (c *Controller) AddFuselagePrimitive() {
+	cur := c.Store.Snapshot()
+	idx := len(cur.Geometry.Fuselages) + 1
+
+	var newFus model.FuselageSpec
+	if f, ok := primaryFuselage(cur); !ok || len(cur.Geometry.Fuselages) == 0 {
+		newFus = model.FuselageSpec{
+			ID:        fmt.Sprintf("fuselage-%d", idx),
+			Name:      fmt.Sprintf("Fuselage %d", idx),
+			Role:      "fuselage",
+			OriginCAD: math3d.Vec3{},
+			Sections: []model.FuselageSection{
+				{StationX: 0.0, Width: 0.08, Height: 0.08, CenterZ: 0.0, Shape: "point"},
+				{StationX: 1.8, Width: 0.95, Height: 0.90, CenterZ: 0.0, Shape: "ellipse"},
+				{StationX: 4.5, Width: 1.25, Height: 1.15, CenterZ: 0.0, Shape: "superellipse"},
+				{StationX: 8.2, Width: 1.10, Height: 1.00, CenterZ: 0.0, Shape: "ellipse"},
+				{StationX: 10.0, Width: 0.65, Height: 0.65, CenterZ: 0.0, Shape: "ellipse"},
+			},
+		}
+	} else {
+		x0, fW, fH, cz := sampleFuselageAtFrac(f, 0.28)
+		fLen := 6.0
+		if len(f.Sections) >= 2 {
+			fLen = math.Max(f.Sections[len(f.Sections)-1].StationX-f.Sections[0].StationX, 2.0)
+		}
+		podLen := math.Max(3.0, math.Min(0.45*fLen, 6.5))
+		podDia := math.Max(0.45, math.Min(0.48*fW, 0.85))
+		originZ := cz - 0.5*fH - 0.35*podDia
+		newFus = model.FuselageSpec{
+			ID:        fmt.Sprintf("pod-%d", idx),
+			Name:      fmt.Sprintf("Body %d", idx),
+			Role:      "pod",
+			OriginCAD: math3d.Vec3{X: x0, Y: 0, Z: originZ},
+			Sections: []model.FuselageSection{
+				{StationX: 0.0, Width: 0.06, Height: 0.06, CenterZ: 0.0, Shape: "point"},
+				{StationX: 0.18 * podLen, Width: podDia, Height: podDia, CenterZ: 0.0, Shape: "ellipse"},
+				{StationX: 0.78 * podLen, Width: podDia, Height: podDia, CenterZ: 0.0, Shape: "ellipse"},
+				{StationX: podLen, Width: 0.06, Height: 0.06, CenterZ: 0.0, Shape: "point"},
+			},
+		}
+	}
+
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("add-fus-%d", idx),
+		Desc:  "Add " + newFus.Name,
+		Paths: []string{"geometry.fuselages", "ref"},
+		DoFn: func(m *model.AircraftModel) error {
+			m.Geometry.Fuselages = append(m.Geometry.Fuselages, cloneFuselageSpec(newFus))
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if len(m.Geometry.Fuselages) > 0 {
+				m.Geometry.Fuselages = m.Geometry.Fuselages[:len(m.Geometry.Fuselages)-1]
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+	}
+	if err := c.CommitEditInteractive(cmd); err == nil {
+		m := c.Store.Snapshot()
+		c.SelectedHardwareID = ""
+		c.SelectedComp = uint32(len(m.Geometry.Fuselages))
+		c.ActiveStation = len(newFus.Sections) / 2
+		c.RebuildScene()
+		c.LogConsole("CAD", "Added %s", newFus.Name)
+	}
+}
+
+// AddCanopyPrimitive spawns an open half-shell canopy seated atop the primary
+// fuselage (or at {0, 0, 0.45} on a 0-part blank canvas) with single Undo.
+func (c *Controller) AddCanopyPrimitive() {
+	cur := c.Store.Snapshot()
+	idx := len(cur.Geometry.Fuselages) + 1
+
+	orig := math3d.Vec3{X: 0, Y: 0, Z: 0.45}
+	cLen, cW, cH := 2.6, 0.90, 0.56
+	if f, ok := primaryFuselage(cur); ok && len(cur.Geometry.Fuselages) > 0 && len(f.Sections) >= 2 {
+		fLen := math.Max(f.Sections[len(f.Sections)-1].StationX-f.Sections[0].StationX, 2.0)
+		cLen = math.Max(2.2, math.Min(0.28*fLen, 3.6))
+		xMid, fW, fH, cz := sampleFuselageAtFrac(f, 0.28)
+		cW = math.Max(0.70, math.Min(0.72*fW, 1.25))
+		cH = math.Max(0.45, 0.62*cW)
+		orig = math3d.Vec3{
+			X: xMid - 0.5*cLen,
+			Y: f.OriginCAD.Y,
+			Z: cz + 0.42*fH,
+		}
+	}
+
+	canopy := model.FuselageSpec{
+		ID:              fmt.Sprintf("canopy-%d", idx),
+		Name:            fmt.Sprintf("Canopy %d", idx),
+		Role:            "canopy",
+		OriginCAD:       orig,
+		OpenLoop:        true,
+		OpenArcStartDeg: 0,
+		OpenArcEndDeg:   180,
+		ShellThicknessM: 0.035,
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, Width: cW * 0.20, Height: cH * 0.18, Shape: "ellipse", OpenLoop: true, OpenArcStartDeg: 0, OpenArcEndDeg: 180},
+			{StationX: cLen * 0.28, Width: cW * 0.92, Height: cH * 0.95, Shape: "ellipse", OpenLoop: true, OpenArcStartDeg: 0, OpenArcEndDeg: 180},
+			{StationX: cLen * 0.62, Width: cW, Height: cH, Shape: "ellipse", OpenLoop: true, OpenArcStartDeg: 0, OpenArcEndDeg: 180},
+			{StationX: cLen, Width: cW * 0.24, Height: cH * 0.20, Shape: "ellipse", OpenLoop: true, OpenArcStartDeg: 0, OpenArcEndDeg: 180},
+		},
+	}
+
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("add-canopy-%d", idx),
+		Desc:  "Add " + canopy.Name,
+		Paths: []string{"geometry.fuselages", "ref"},
+		DoFn: func(m *model.AircraftModel) error {
+			m.Geometry.Fuselages = append(m.Geometry.Fuselages, cloneFuselageSpec(canopy))
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if len(m.Geometry.Fuselages) > 0 {
+				m.Geometry.Fuselages = m.Geometry.Fuselages[:len(m.Geometry.Fuselages)-1]
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+	}
+	if err := c.CommitEditInteractive(cmd); err == nil {
+		m := c.Store.Snapshot()
+		c.SelectedHardwareID = ""
+		c.SelectedComp = uint32(len(m.Geometry.Fuselages))
+		c.ActiveStation = len(canopy.Sections) / 2
+		c.RebuildScene()
+		c.LogConsole("CAD", "Added %s (open half-shell)", canopy.Name)
+	}
+}
+
+// ExtrudeSelected extends the currently selected fuselage by duplicating its active
+// (or last) cross-section station +0.5m aft, or splits the active (or last) span
+// segment of the currently selected wing into two stations. Single Undo.
+func (c *Controller) ExtrudeSelected() bool {
+	sel := int(c.SelectedComp)
+	if sel <= 0 {
+		return false
+	}
+	cur := c.Store.Snapshot()
+	nFus := len(cur.Geometry.Fuselages)
+
+	if sel <= nFus {
+		fIdx := sel - 1
+		origFus := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
+		if len(origFus.Sections) == 0 {
+			return false
+		}
+		srcIdx := c.ActiveStation
+		if srcIdx < 0 || srcIdx >= len(origFus.Sections) {
+			srcIdx = len(origFus.Sections) - 1
+		}
+		dupSec := origFus.Sections[srcIdx]
+		if len(dupSec.ContourYZ) > 0 {
+			dupSec.ContourYZ = append([][2]float64(nil), dupSec.ContourYZ...)
+		}
+		dupSec.StationX += 0.5
+
+		nextFus := cloneFuselageSpec(origFus)
+		nextFus.Sections = append(nextFus.Sections, dupSec)
+		newActive := nextFus.SortSections(len(nextFus.Sections) - 1)
+
+		cmd := &model.FuncCommand{
+			CmdID: fmt.Sprintf("extrude-fus-%s-%d", origFus.ID, len(nextFus.Sections)),
+			Desc:  "Extrude " + origFus.Name,
+			Paths: []string{"geometry.fuselages", "ref"},
+			DoFn: func(m *model.AircraftModel) error {
+				if fIdx < len(m.Geometry.Fuselages) {
+					m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(nextFus)
+				}
+				RecomputeReferenceGeom(m)
+				return nil
+			},
+			UndoFn: func(m *model.AircraftModel) error {
+				if fIdx < len(m.Geometry.Fuselages) {
+					m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(origFus)
+				}
+				RecomputeReferenceGeom(m)
+				return nil
+			},
+		}
+		if err := c.CommitEditInteractive(cmd); err == nil {
+			if newActive >= 0 {
+				c.ActiveStation = newActive
+			}
+			c.RebuildScene()
+			c.LogConsole("CAD", "Extruded %s station -> X=%.2fm", origFus.Name, dupSec.StationX)
+			return true
+		}
+		return false
+	}
+
+	wIdx := sel - nFus - 1
+	if wIdx < 0 || wIdx >= len(cur.Geometry.Wings) {
+		return false
+	}
+	origWing := cloneWingSpec(cur.Geometry.Wings[wIdx])
+	if len(origWing.Sections) < 2 {
+		return false
+	}
+	segIdx := c.ActiveWingStation
+	if segIdx < 0 || segIdx >= len(origWing.Sections)-1 {
+		segIdx = len(origWing.Sections) - 2
+	}
+	s0, s1 := origWing.Sections[segIdx], origWing.Sections[segIdx+1]
+	mid := model.WingSection{
+		SpanY:     0.5 * (s0.SpanY + s1.SpanY),
+		Chord:     0.5 * (s0.Chord + s1.Chord),
+		SweepRad:  0.5 * (s0.SweepRad + s1.SweepRad),
+		Dihedral:  0.5 * (s0.Dihedral + s1.Dihedral),
+		TwistRad:  0.5 * (s0.TwistRad + s1.TwistRad),
+		Airfoil:   s0.Airfoil,
+		SweepFrac: 0.5 * (s0.SweepFrac + s1.SweepFrac),
+		OffsetCAD: math3d.Vec3{
+			X: 0.5 * (s0.OffsetCAD.X + s1.OffsetCAD.X),
+			Y: 0.5 * (s0.OffsetCAD.Y + s1.OffsetCAD.Y),
+			Z: 0.5 * (s0.OffsetCAD.Z + s1.OffsetCAD.Z),
+		},
+	}
+	nextWing := cloneWingSpec(origWing)
+	nextWing.Sections = append(nextWing.Sections, model.WingSection{})
+	copy(nextWing.Sections[segIdx+2:], nextWing.Sections[segIdx+1:])
+	nextWing.Sections[segIdx+1] = mid
+
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("extrude-wing-%s-%d", origWing.ID, len(nextWing.Sections)),
+		Desc:  "Split Station " + origWing.Name,
+		Paths: []string{"geometry.wings", "ref"},
+		DoFn: func(m *model.AircraftModel) error {
+			if wIdx < len(m.Geometry.Wings) {
+				m.Geometry.Wings[wIdx] = cloneWingSpec(nextWing)
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if wIdx < len(m.Geometry.Wings) {
+				m.Geometry.Wings[wIdx] = cloneWingSpec(origWing)
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+	}
+	if err := c.CommitEditInteractive(cmd); err == nil {
+		c.ActiveWingStation = segIdx + 1
+		c.RebuildScene()
+		c.LogConsole("CAD", "Split %s wing station at y=%.2fm", origWing.Name, mid.SpanY)
+		return true
+	}
+	return false
+}
+
+// DuplicateSelectedComponent duplicates the selected fuselage, wing, or hardware
+// item with a +0.5m X offset and single Undo support.
+func (c *Controller) DuplicateSelectedComponent() bool {
+	sel := int(c.SelectedComp)
+	if sel == 0 && c.SelectedHardwareID != "" {
+		id := c.SelectedHardwareID
+		var newID string
+		ok := c.commitHardwareEdit("Duplicate Hardware", func(layout *hardware.HardwareLayout) bool {
+			src := layout.Find(id)
+			if src == nil {
+				return false
+			}
+			dup := *src
+			dup.PositionCAD.X += 0.5
+			dup.Name = src.Name + " Copy"
+			base := src.ID + "_copy"
+			newID = base
+			for n := 2; layout.Find(newID) != nil; n++ {
+				newID = fmt.Sprintf("%s_%d", base, n)
+			}
+			dup.ID = newID
+			layout.Items = append(layout.Items, dup)
+			return true
+		}, &newID)
+		return ok
+	}
+	if sel <= 0 {
+		return false
+	}
+
+	cur := c.Store.Snapshot()
+	nFus := len(cur.Geometry.Fuselages)
+	if sel <= nFus {
+		src := cur.Geometry.Fuselages[sel-1]
+		dup := cloneFuselageSpec(src)
+		idx := len(cur.Geometry.Fuselages) + 1
+		dup.ID = fmt.Sprintf("%s-copy-%d", src.ID, idx)
+		dup.Name = src.Name + " Copy"
+		dup.OriginCAD.X += 0.5
+
+		cmd := &model.FuncCommand{
+			CmdID: fmt.Sprintf("dup-fus-%s-%d", src.ID, idx),
+			Desc:  "Duplicate " + src.Name,
+			Paths: []string{"geometry.fuselages", "ref"},
+			DoFn: func(m *model.AircraftModel) error {
+				m.Geometry.Fuselages = append(m.Geometry.Fuselages, cloneFuselageSpec(dup))
+				RecomputeReferenceGeom(m)
+				return nil
+			},
+			UndoFn: func(m *model.AircraftModel) error {
+				if len(m.Geometry.Fuselages) > 0 {
+					m.Geometry.Fuselages = m.Geometry.Fuselages[:len(m.Geometry.Fuselages)-1]
+				}
+				RecomputeReferenceGeom(m)
+				return nil
+			},
+		}
+		if err := c.CommitEditInteractive(cmd); err == nil {
+			m := c.Store.Snapshot()
+			c.SelectedHardwareID = ""
+			c.SelectedComp = uint32(len(m.Geometry.Fuselages))
+			c.RebuildScene()
+			c.LogConsole("CAD", "Duplicated %s", src.Name)
+			return true
+		}
+		return false
+	}
+
+	wIdx := sel - nFus - 1
+	if wIdx < 0 || wIdx >= len(cur.Geometry.Wings) {
+		return false
+	}
+	src := cur.Geometry.Wings[wIdx]
+	dup := cloneWingSpec(src)
+	idx := len(cur.Geometry.Wings) + 1
+	dup.ID = fmt.Sprintf("%s-copy-%d", src.ID, idx)
+	dup.Name = src.Name + " Copy"
+	dup.OriginCAD.X += 0.5
+
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("dup-wing-%s-%d", src.ID, idx),
+		Desc:  "Duplicate " + src.Name,
+		Paths: []string{"geometry.wings", "ref"},
+		DoFn: func(m *model.AircraftModel) error {
+			m.Geometry.Wings = append(m.Geometry.Wings, cloneWingSpec(dup))
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if len(m.Geometry.Wings) > 0 {
+				m.Geometry.Wings = m.Geometry.Wings[:len(m.Geometry.Wings)-1]
+			}
+			RecomputeReferenceGeom(m)
 			return nil
 		},
 	}
@@ -895,46 +1685,61 @@ func (c *Controller) AddWingPrimitive(role, name string, span, cRoot, cTip, swee
 		c.SelectedHardwareID = ""
 		c.SelectedComp = uint32(len(m.Geometry.Fuselages) + len(m.Geometry.Wings))
 		c.RebuildScene()
-		c.LogConsole("CAD", "Added %s (%s)", newWing.Name, role)
+		c.LogConsole("CAD", "Duplicated %s", src.Name)
+		return true
 	}
+	return false
 }
 
-// AddFuselagePrimitive appends a new fuselage pod primitive with full undo support.
-func (c *Controller) AddFuselagePrimitive() {
-	cur := c.Store.Snapshot()
-	idx := len(cur.Geometry.Fuselages) + 1
-	newFus := model.FuselageSpec{
-		ID:   fmt.Sprintf("pod-%d", idx),
-		Name: fmt.Sprintf("Body %d", idx),
-		Sections: []model.FuselageSection{
-			{StationX: 4.0, Width: 0.06, Height: 0.06, CenterZ: -0.65, Shape: "point"},
-			{StationX: 5.2, Width: 0.55, Height: 0.55, CenterZ: -0.65, Shape: "ellipse"},
-			{StationX: 8.5, Width: 0.55, Height: 0.55, CenterZ: -0.65, Shape: "ellipse"},
-			{StationX: 10.0, Width: 0.06, Height: 0.06, CenterZ: -0.65, Shape: "point"},
-		},
+// ToggleMirrorSelected flips the Symmetric flag of the currently selected wing or
+// hardware item with single Undo support.
+func (c *Controller) ToggleMirrorSelected() bool {
+	sel := int(c.SelectedComp)
+	if sel == 0 && c.SelectedHardwareID != "" {
+		id := c.SelectedHardwareID
+		return c.UpdateHardwareItem(id, func(it *hardware.HardwareItem) {
+			it.Symmetric = !it.Symmetric
+		})
 	}
+	if sel <= 0 {
+		return false
+	}
+
+	cur := c.Store.Snapshot()
+	nFus := len(cur.Geometry.Fuselages)
+	wIdx := sel - nFus - 1
+	if wIdx < 0 || wIdx >= len(cur.Geometry.Wings) {
+		return false
+	}
+	oldSym := cur.Geometry.Wings[wIdx].Symmetric
+	newSym := !oldSym
+	name := cur.Geometry.Wings[wIdx].Name
+
 	cmd := &model.FuncCommand{
-		CmdID: fmt.Sprintf("add-fus-%d", idx),
-		Desc:  "Add " + newFus.Name,
-		Paths: []string{"geometry.fuselages"},
+		CmdID: fmt.Sprintf("mirror-wing-%s-%t", cur.Geometry.Wings[wIdx].ID, newSym),
+		Desc:  "Toggle Mirror " + name,
+		Paths: []string{"geometry.wings", "ref"},
 		DoFn: func(m *model.AircraftModel) error {
-			m.Geometry.Fuselages = append(m.Geometry.Fuselages, newFus)
+			if wIdx < len(m.Geometry.Wings) {
+				m.Geometry.Wings[wIdx].Symmetric = newSym
+			}
+			RecomputeReferenceGeom(m)
 			return nil
 		},
 		UndoFn: func(m *model.AircraftModel) error {
-			if len(m.Geometry.Fuselages) > 0 {
-				m.Geometry.Fuselages = m.Geometry.Fuselages[:len(m.Geometry.Fuselages)-1]
+			if wIdx < len(m.Geometry.Wings) {
+				m.Geometry.Wings[wIdx].Symmetric = oldSym
 			}
+			RecomputeReferenceGeom(m)
 			return nil
 		},
 	}
 	if err := c.CommitEditInteractive(cmd); err == nil {
-		m := c.Store.Snapshot()
-		c.SelectedHardwareID = ""
-		c.SelectedComp = uint32(len(m.Geometry.Fuselages))
 		c.RebuildScene()
-		c.LogConsole("CAD", "Added %s", newFus.Name)
+		c.LogConsole("CAD", "Toggled mirror on %s -> %t", name, newSym)
+		return true
 	}
+	return false
 }
 
 // DeleteSelectedComponent removes the currently selected fuselage or wing via an
@@ -948,21 +1753,20 @@ func (c *Controller) DeleteSelectedComponent() bool {
 	nFus := len(cur.Geometry.Fuselages)
 	if sel <= nFus {
 		fIdx := sel - 1
-		removed := cur.Geometry.Fuselages[fIdx]
-		removed.Sections = append([]model.FuselageSection(nil), removed.Sections...)
+		removed := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
 		cmd := &model.FuncCommand{
 			CmdID: fmt.Sprintf("del-fus-%s-%d", removed.ID, fIdx),
 			Desc:  "Delete " + removed.Name,
-			Paths: []string{"geometry.fuselages"},
+			Paths: []string{"geometry.fuselages", "ref"},
 			DoFn: func(m *model.AircraftModel) error {
 				if fIdx >= 0 && fIdx < len(m.Geometry.Fuselages) {
 					m.Geometry.Fuselages = append(m.Geometry.Fuselages[:fIdx], m.Geometry.Fuselages[fIdx+1:]...)
 				}
+				RecomputeReferenceGeom(m)
 				return nil
 			},
 			UndoFn: func(m *model.AircraftModel) error {
-				restored := removed
-				restored.Sections = append([]model.FuselageSection(nil), removed.Sections...)
+				restored := cloneFuselageSpec(removed)
 				idx := fIdx
 				if idx < 0 {
 					idx = 0
@@ -973,6 +1777,7 @@ func (c *Controller) DeleteSelectedComponent() bool {
 				m.Geometry.Fuselages = append(m.Geometry.Fuselages, model.FuselageSpec{})
 				copy(m.Geometry.Fuselages[idx+1:], m.Geometry.Fuselages[idx:])
 				m.Geometry.Fuselages[idx] = restored
+				RecomputeReferenceGeom(m)
 				return nil
 			},
 		}
@@ -990,21 +1795,20 @@ func (c *Controller) DeleteSelectedComponent() bool {
 	if wIdx < 0 || wIdx >= len(cur.Geometry.Wings) {
 		return false
 	}
-	removed := cur.Geometry.Wings[wIdx]
-	removed.Sections = append([]model.WingSection(nil), removed.Sections...)
+	removed := cloneWingSpec(cur.Geometry.Wings[wIdx])
 	cmd := &model.FuncCommand{
 		CmdID: fmt.Sprintf("del-wing-%s-%d", removed.ID, wIdx),
 		Desc:  "Delete " + removed.Name,
-		Paths: []string{"geometry.wings"},
+		Paths: []string{"geometry.wings", "ref"},
 		DoFn: func(m *model.AircraftModel) error {
 			if wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
 				m.Geometry.Wings = append(m.Geometry.Wings[:wIdx], m.Geometry.Wings[wIdx+1:]...)
 			}
+			RecomputeReferenceGeom(m)
 			return nil
 		},
 		UndoFn: func(m *model.AircraftModel) error {
-			restored := removed
-			restored.Sections = append([]model.WingSection(nil), removed.Sections...)
+			restored := cloneWingSpec(removed)
 			idx := wIdx
 			if idx < 0 {
 				idx = 0
@@ -1015,6 +1819,7 @@ func (c *Controller) DeleteSelectedComponent() bool {
 			m.Geometry.Wings = append(m.Geometry.Wings, model.WingSpec{})
 			copy(m.Geometry.Wings[idx+1:], m.Geometry.Wings[idx:])
 			m.Geometry.Wings[idx] = restored
+			RecomputeReferenceGeom(m)
 			return nil
 		},
 	}

@@ -151,7 +151,7 @@ func (p *EvoStudioPanel) layoutStepHeader(gtx layout.Context, th *theme.Theme, s
 				cgtx.Constraints = layout.Exact(image.Pt(sz, sz))
 				return layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, stepNum)
-					lbl.TextSize = unit.Sp(10.5)
+					lbl.TextSize = unit.Sp(12)
 					lbl.Font.Weight = font.Bold
 					lbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 					return lbl.Layout(gtx)
@@ -287,7 +287,7 @@ func (p *EvoStudioPanel) layoutPartCard(gtx layout.Context, th *theme.Theme, idx
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							lbl := material.Body2(th.Mat, opt.title)
-							lbl.TextSize = unit.Sp(11.5)
+							lbl.TextSize = unit.Sp(12.5)
 							lbl.Font.Weight = font.SemiBold
 							lbl.MaxLines = 1
 							lbl.Color = th.Pal.TextPrimary
@@ -295,7 +295,7 @@ func (p *EvoStudioPanel) layoutPartCard(gtx layout.Context, th *theme.Theme, idx
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							sub := material.Body2(th.Mat, opt.subtitle)
-							sub.TextSize = unit.Sp(10)
+							sub.TextSize = unit.Sp(12)
 							sub.MaxLines = 2
 							sub.Color = th.Pal.TextSecondary
 							return layout.Inset{Top: unit.Dp(2)}.Layout(gtx, sub.Layout)
@@ -404,7 +404,7 @@ func (p *EvoStudioPanel) layoutStep2GoalCompute(gtx layout.Context, th *theme.Th
 			}
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, hwNote)
-				lbl.TextSize = unit.Sp(10)
+				lbl.TextSize = unit.Sp(12)
 				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextSecondary
 				return layout.Inset{Top: unit.Dp(5)}.Layout(gtx, lbl.Layout)
@@ -486,7 +486,7 @@ func (p *EvoStudioPanel) layoutObjectivePill(gtx layout.Context, th *theme.Theme
 		dims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, opt.label)
-				lbl.TextSize = unit.Sp(10.5)
+				lbl.TextSize = unit.Sp(12)
 				lbl.MaxLines = 1
 				if active {
 					lbl.Font.Weight = font.SemiBold
@@ -527,7 +527,7 @@ func (p *EvoStudioPanel) layoutSurrogateToggle(gtx layout.Context, th *theme.The
 							cgtx.Constraints = layout.Exact(image.Pt(sz, sz))
 							return layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
 								lbl := material.Body2(th.Mat, "✓")
-								lbl.TextSize = unit.Sp(11)
+								lbl.TextSize = unit.Sp(12)
 								lbl.Font.Weight = font.Bold
 								lbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 								return lbl.Layout(gtx)
@@ -542,7 +542,7 @@ func (p *EvoStudioPanel) layoutSurrogateToggle(gtx layout.Context, th *theme.The
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							lbl := material.Body2(th.Mat, "Use AI Surrogate Speed-Up")
-							lbl.TextSize = unit.Sp(11)
+							lbl.TextSize = unit.Sp(12)
 							lbl.Font.Weight = font.Medium
 							lbl.MaxLines = 1
 							lbl.Color = th.Pal.TextPrimary
@@ -550,7 +550,7 @@ func (p *EvoStudioPanel) layoutSurrogateToggle(gtx layout.Context, th *theme.The
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							sub := material.Body2(th.Mat, "Screens 10x more designs per generation with neural models")
-							sub.TextSize = unit.Sp(9.5)
+							sub.TextSize = unit.Sp(12)
 							sub.MaxLines = 2
 							sub.Color = th.Pal.TextSecondary
 							return layout.Inset{Top: unit.Dp(1)}.Layout(gtx, sub.Layout)
@@ -609,7 +609,7 @@ func (p *EvoStudioPanel) layoutRunOrProgress(gtx layout.Context, th *theme.Theme
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, statusLine)
-					lbl.TextSize = unit.Sp(10.5)
+					lbl.TextSize = unit.Sp(12)
 					lbl.Font.Weight = font.Medium
 					lbl.MaxLines = 1
 					lbl.Color = th.Pal.TextPrimary
@@ -688,7 +688,7 @@ func (p *EvoStudioPanel) layoutStep3Results(gtx layout.Context, th *theme.Theme,
 			} else {
 				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, "Evaluating candidate designs in the background — the 3D viewport stays interactive.")
-					lbl.TextSize = unit.Sp(10.5)
+					lbl.TextSize = unit.Sp(12)
 					lbl.Color = th.Pal.TextSecondary
 					return lbl.Layout(gtx)
 				}))
@@ -700,7 +700,7 @@ func (p *EvoStudioPanel) layoutStep3Results(gtx layout.Context, th *theme.Theme,
 		if st.Result == nil {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, "Click Run Optimization above to compare Before vs After performance and apply the winning design.")
-				lbl.TextSize = unit.Sp(10.5)
+				lbl.TextSize = unit.Sp(12)
 				lbl.Color = th.Pal.TextSecondary
 				return lbl.Layout(gtx)
 			}))
@@ -787,7 +787,7 @@ func (p *EvoStudioPanel) layoutStep3Results(gtx layout.Context, th *theme.Theme,
 
 func (p *EvoStudioPanel) fieldLabel(gtx layout.Context, th *theme.Theme, text string) layout.Dimensions {
 	lbl := material.Body2(th.Mat, text)
-	lbl.TextSize = unit.Sp(10.5)
+	lbl.TextSize = unit.Sp(12)
 	lbl.Font.Weight = font.Medium
 	lbl.MaxLines = 1
 	lbl.Color = th.Pal.TextSecondary
@@ -800,7 +800,7 @@ func (p *EvoStudioPanel) layoutInlineBanner(gtx layout.Context, th *theme.Theme,
 		macro := op.Record(gtx.Ops)
 		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, msg)
-			lbl.TextSize = unit.Sp(10.5)
+			lbl.TextSize = unit.Sp(12)
 			lbl.Color = fg
 			return lbl.Layout(gtx)
 		})

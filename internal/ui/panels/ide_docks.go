@@ -72,8 +72,8 @@ func NewIDEExplorerPanel(ctrl *app.Controller, sc *schema.UISchema) *IDEExplorer
 	}
 }
 
-func (p *IDEExplorerPanel) ID() dock.PanelID             { return "ide_explorer" }
-func (p *IDEExplorerPanel) Title() string                { return "Project Explorer" }
+func (p *IDEExplorerPanel) ID() dock.PanelID              { return "ide_explorer" }
+func (p *IDEExplorerPanel) Title() string                 { return "Project Explorer" }
 func (p *IDEExplorerPanel) SetSchema(sc *schema.UISchema) { p.sc = sc }
 
 func (p *IDEExplorerPanel) click(key string) *widget.Clickable {
@@ -121,10 +121,14 @@ func (p *IDEExplorerPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Di
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			var extra layout.Widget
-			if p.activeTab == 0 && p.ctrl.SelectedComp > 0 {
+			if p.activeTab == 0 && (p.ctrl.SelectedComp > 0 || p.ctrl.SelectedHardwareID != "") {
 				extra = func(gtx layout.Context) layout.Dimensions {
 					return components.ToolButton(gtx, th, &p.btnDel, "Del", false, func() {
-						p.loopEditor.deleteSelected()
+						if p.ctrl.SelectedHardwareID != "" {
+							p.ctrl.RemoveHardware(p.ctrl.SelectedHardwareID)
+						} else {
+							p.ctrl.DeleteSelectedComponent()
+						}
 					})
 				}
 			}
@@ -216,7 +220,7 @@ func (p *IDEExplorerPanel) layoutProjectTree(gtx layout.Context, th *theme.Theme
 					add(explorerRow{
 						key: fKey, depth: 3, hasChildren: len(fus.Sections) > 0, expanded: fExp,
 						selected: p.ctrl.SelectedComp == compID,
-						tag: "FUS", label: shortComponentName(fus.Name),
+						tag:      "FUS", label: shortComponentName(fus.Name),
 						meta: fmt.Sprintf("%d sta", len(fus.Sections)),
 						onClick: func() {
 							p.ctrl.SelectedHardwareID = ""
@@ -236,7 +240,7 @@ func (p *IDEExplorerPanel) layoutProjectTree(gtx layout.Context, th *theme.Theme
 							add(explorerRow{
 								key: fmt.Sprintf("fus_%d_sta_%d", idx, sIdx), depth: 4,
 								selected: p.ctrl.SelectedComp == compID && p.ctrl.ActiveStation == sIdx,
-								tag: "STA", label: fmt.Sprintf("Loop %d", sIdx+1),
+								tag:      "STA", label: fmt.Sprintf("Loop %d", sIdx+1),
 								meta: fmt.Sprintf("X=%.2fm", sx),
 								onClick: func() {
 									p.ctrl.SelectedHardwareID = ""
@@ -279,7 +283,7 @@ func (p *IDEExplorerPanel) layoutProjectTree(gtx layout.Context, th *theme.Theme
 					add(explorerRow{
 						key: fmt.Sprintf("wing_%d", idx), depth: 3,
 						selected: p.ctrl.SelectedComp == compID,
-						tag: tag, label: shortComponentName(wg.Name), meta: meta,
+						tag:      tag, label: shortComponentName(wg.Name), meta: meta,
 						onClick: func() {
 							p.ctrl.SelectedHardwareID = ""
 							p.ctrl.SelectedComp = compID
@@ -318,7 +322,7 @@ func (p *IDEExplorerPanel) layoutProjectTree(gtx layout.Context, th *theme.Theme
 				add(explorerRow{
 					key: "hw_" + item.ID, depth: 2,
 					selected: p.ctrl.SelectedHardwareID == item.ID,
-					tag: tag, label: shortComponentName(item.Name), meta: meta,
+					tag:      tag, label: shortComponentName(item.Name), meta: meta,
 					onClick: func() {
 						p.ctrl.SelectedHardwareID = item.ID
 						p.ctrl.SelectedComp = 0
@@ -451,14 +455,14 @@ func (p *IDEExplorerPanel) layoutPrimitives(gtx layout.Context, th *theme.Theme)
 		return layout.Dimensions{Size: gtx.Constraints.Max}
 	}
 	type primRow struct {
-		isCat    bool
-		catK     string
-		title    string
-		exp      bool
-		item     schema.PrimitiveItem
-		hwCatID  string
-		hwLabel  string
-		hwMeta   string
+		isCat   bool
+		catK    string
+		title   string
+		exp     bool
+		item    schema.PrimitiveItem
+		hwCatID string
+		hwLabel string
+		hwMeta  string
 	}
 	var rows []primRow
 	for ci, cat := range p.sc.Primitives {
@@ -582,12 +586,13 @@ func executePrimitiveCommand(ctrl *app.Controller, cmdID string) {
 		ctrl.RebuildScene()
 		ctrl.LogConsole("KIN", "High-lift flaps set to %.0f°", ctrl.FlapDeg)
 	case "actuate_speedbrake":
-		if ctrl.ElevatorDeg == 0 {
-			ctrl.ElevatorDeg = 18
+		if ctrl.BayDoorDeg == 0 {
+			ctrl.BayDoorDeg = 35
 		} else {
-			ctrl.ElevatorDeg = 0
+			ctrl.BayDoorDeg = 0
 		}
 		ctrl.RebuildScene()
+		ctrl.LogConsole("KIN", "Speedbrake / bay doors set to %.0f°", ctrl.BayDoorDeg)
 	case "actuate_bay":
 		if ctrl.BayDoorDeg == 0 {
 			ctrl.BayDoorDeg = 85
@@ -970,8 +975,20 @@ type IDEPropertyGridPanel struct {
 	// Airfoil tab state
 	afThickPct  float64
 	afCamberPct float64
+	afSyncKey   string
 	slAfThick   widget.Float
 	slAfCamber  widget.Float
+
+	// Parametric Turbine Customizer state (seeded from selected engine hardware)
+	turbSyncKey      string
+	turbPresetIdx    int
+	turbParams       hardware.TurbineCycleParams
+	turbIdleThrottle float64
+	turbHPTPR        float64
+	turbLPTPR        float64
+	turbHydraulic    float64
+	turbAlternator   float64
+	turbABFAR        float64
 
 	// Helper to reuse PropertyInspectorPanel's editWing / setFuselage* methods
 	editHelper  *PropertyInspectorPanel
@@ -994,8 +1011,8 @@ func NewIDEPropertyGridPanel(ctrl *app.Controller, sc *schema.UISchema) *IDEProp
 	}
 }
 
-func (p *IDEPropertyGridPanel) ID() dock.PanelID             { return "ide_propgrid" }
-func (p *IDEPropertyGridPanel) Title() string                { return "Properties" }
+func (p *IDEPropertyGridPanel) ID() dock.PanelID              { return "ide_propgrid" }
+func (p *IDEPropertyGridPanel) Title() string                 { return "Properties" }
 func (p *IDEPropertyGridPanel) SetSchema(sc *schema.UISchema) { p.sc = sc }
 
 func (p *IDEPropertyGridPanel) click(key string) *widget.Clickable {
@@ -1152,6 +1169,18 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		}
 	}
 
+	// Multi-Section Wing Stations editor when a Wing is selected
+	if kind == "wing" && wIdx >= 0 && wIdx < len(m.Geometry.Wings) && len(m.Geometry.Wings[wIdx].Sections) > 0 {
+		wsKey := "wing_stations"
+		wsExp := p.isCatExpanded(wsKey, true)
+		rows = append(rows, gridRow{isCat: true, catK: wsKey, title: "Wing Stations", exp: wsExp})
+		if wsExp {
+			for _, fn := range p.wingStationsRows(th, m, wIdx) {
+				rows = append(rows, gridRow{custom: fn})
+			}
+		}
+	}
+
 	// Always show live Built-Up Mass, CG & Packaging section
 	mbKey := "hw_mass_bal"
 	mbExp := p.isCatExpanded(mbKey, true)
@@ -1194,6 +1223,9 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 	thmStr := fmt.Sprintf("+%.0f / -%.0f kW", it.CoolingCapKW*cnt, it.HeatRejectKW*cnt)
 
 	var rowFns []func(gtx layout.Context) layout.Dimensions
+	if it.Category == hardware.CategoryEngine {
+		rowFns = append(rowFns, p.turbineCustomizerRows(th, it)...)
+	}
 	rowFns = append(rowFns,
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropCategoryHeader(gtx, th, nil, "Selected Hardware", true, nil)
@@ -1338,6 +1370,606 @@ func (p *IDEPropertyGridPanel) builtUpMassRows(th *theme.Theme) []func(gtx layou
 			return components.PropRowText(gtx, th, "Packaging Clashes", clashSummary, true)
 		},
 	}
+}
+
+// ApplyTurbineCycleToHardware evaluates hardware.EstimateCycleFromTurbineParams
+// and writes the coupled thrust, mass, and physical dimensions onto the selected
+// engine HardwareItem via ctrl.UpdateHardwareItem (rebuilding 3D engine meshes).
+func ApplyTurbineCycleToHardware(ctrl *app.Controller, itemID string, params hardware.TurbineCycleParams) (hardware.TurbineCycleEstimate, bool) {
+	est := hardware.EstimateCycleFromTurbineParams(params)
+	if ctrl == nil || itemID == "" {
+		return est, false
+	}
+	diam := clampF64(params.DiameterM, 0.25, 4.0)
+	thrustKN := est.DryThrustKN
+	if params.Afterburner && est.ABThrustKN > thrustKN {
+		thrustKN = est.ABThrustKN
+	}
+	ok := ctrl.UpdateHardwareItem(itemID, func(it *hardware.HardwareItem) {
+		it.ThrustSLkN = thrustKN
+		it.DryMassKg = est.DryMassKg
+		it.LengthM = math.Max(0.35, est.LengthM)
+		it.WidthM = diam
+		it.HeightM = diam
+	})
+	return est, ok
+}
+
+func (p *IDEPropertyGridPanel) seedTurbineFromItem(it hardware.HardwareItem, oemEngines []hardware.CatalogEntry) {
+	syncKey := it.ID + "|" + it.CatalogID
+	if p.turbSyncKey == syncKey {
+		return
+	}
+	p.turbSyncKey = syncKey
+	p.turbPresetIdx = 0
+	for i, e := range oemEngines {
+		if strings.EqualFold(e.ID, it.CatalogID) {
+			p.turbPresetIdx = i
+			break
+		}
+	}
+
+	entry, ok := hardware.Lookup(it.CatalogID)
+	diam := it.WidthM
+	if diam <= 0.1 && ok {
+		diam = entry.WidthM
+	}
+	if diam <= 0.1 {
+		diam = 1.0
+	}
+	bpr := 0.60
+	lpc := 3
+	hpc := 6
+	t4 := 1800.0
+	t7 := 2150.0
+	ab := true
+	idle := 0.30
+	hptPR := 0.25
+	lptPR := 0.35
+	hyd := 0.40
+	alt := 0.40
+	abFAR := 0.080
+	if ok {
+		bpr = entry.BPR
+		if entry.LPCStages > 0 {
+			lpc = entry.LPCStages
+		}
+		if entry.HPCStages > 0 {
+			hpc = entry.HPCStages
+		}
+		if entry.CombustorTempK > 0 {
+			t4 = entry.CombustorTempK
+		}
+		ab = entry.ABThrustKN > entry.DryThrustKN || entry.ABTempK > 0
+		if entry.ABTempK > 0 {
+			t7 = entry.ABTempK
+		}
+		if entry.IdleThrottle > 0 {
+			idle = entry.IdleThrottle
+		}
+		if entry.HPTPR > 0 {
+			hptPR = entry.HPTPR
+		}
+		if entry.LPTPR > 0 {
+			lptPR = entry.LPTPR
+		}
+		if entry.HydraulicLoad > 0 {
+			hyd = entry.HydraulicLoad
+		}
+		if entry.AlternatorLoad > 0 {
+			alt = entry.AlternatorLoad
+		}
+		if entry.ABFuelAirRatio > 0 {
+			abFAR = entry.ABFuelAirRatio
+		}
+	}
+	p.turbParams = hardware.TurbineCycleParams{
+		DiameterM:      clampF64(diam, 0.25, 3.5),
+		BPR:            clampF64(bpr, 0.0, 12.0),
+		LPCStages:      lpc,
+		HPCStages:      hpc,
+		CombustorTempK: clampF64(t4, 1050.0, 2250.0),
+		Afterburner:    ab,
+		ABTempK:        clampF64(t7, 1550.0, 2400.0),
+	}
+	p.turbIdleThrottle = clampF64(idle, 0.10, 0.50)
+	p.turbHPTPR = clampF64(hptPR, 0.15, 0.60)
+	p.turbLPTPR = clampF64(lptPR, 0.15, 0.65)
+	p.turbHydraulic = clampF64(hyd, 0.0, 1.0)
+	p.turbAlternator = clampF64(alt, 0.0, 1.0)
+	p.turbABFAR = clampF64(abFAR, 0.020, 0.120)
+}
+
+func (p *IDEPropertyGridPanel) applyTurbinePreset(itemID string, preset hardware.CatalogEntry) {
+	p.ctrl.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) {
+		h.CatalogID = preset.ID
+		h.Name = preset.Name
+		h.LengthM = preset.LengthM
+		h.WidthM = preset.WidthM
+		h.HeightM = preset.HeightM
+		h.DryMassKg = preset.DryMassKg
+		h.ThrustSLkN = preset.ThrustSLkN
+		h.PowerGenKW = preset.PowerGenKW
+		h.HeatRejectKW = preset.HeatRejectKW
+	})
+	p.turbSyncKey = ""
+}
+
+func (p *IDEPropertyGridPanel) turbineCustomizerRows(th *theme.Theme, it hardware.HardwareItem) []func(gtx layout.Context) layout.Dimensions {
+	c := p.ctrl
+	itemID := it.ID
+	oemEngines := hardware.ByCategory(hardware.CategoryEngine)
+	p.seedTurbineFromItem(it, oemEngines)
+
+	est := hardware.EstimateCycleFromTurbineParams(p.turbParams)
+	presetLabel := shortComponentName(it.Name)
+	if len(oemEngines) > 0 {
+		p.turbPresetIdx = clampInt(p.turbPresetIdx, 0, len(oemEngines)-1)
+		presetLabel = fmt.Sprintf("%s (%d/%d)", shortComponentName(oemEngines[p.turbPresetIdx].Name), p.turbPresetIdx+1, len(oemEngines))
+	}
+
+	commitCycle := func() {
+		_, _ = ApplyTurbineCycleToHardware(c, itemID, p.turbParams)
+	}
+
+	rows := []func(gtx layout.Context) layout.Dimensions{
+		func(gtx layout.Context) layout.Dimensions {
+			return components.FlyoutCategoryHeader(gtx, th, nil, "Turbine Customizer", true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowStepper(gtx, th, "OEM Preset", presetLabel, false,
+				p.click("turb_preset_prev_"+itemID), p.click("turb_preset_next_"+itemID),
+				func() {
+					if len(oemEngines) == 0 {
+						return
+					}
+					p.turbPresetIdx = (p.turbPresetIdx - 1 + len(oemEngines)) % len(oemEngines)
+					p.applyTurbinePreset(itemID, oemEngines[p.turbPresetIdx])
+				},
+				func() {
+					if len(oemEngines) == 0 {
+						return
+					}
+					p.turbPresetIdx = (p.turbPresetIdx + 1) % len(oemEngines)
+					p.applyTurbinePreset(itemID, oemEngines[p.turbPresetIdx])
+				},
+			)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.FlyoutCategoryHeader(gtx, th, nil, "General & Compression", true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("turb_diam_" + itemID)
+			components.SetSliderNorm(fl, p.turbParams.DiameterM, 0.25, 3.50)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Diameter (m)", fmt.Sprintf("%.2f m", p.turbParams.DiameterM), fl)
+			if ch {
+				p.turbParams.DiameterM = components.SliderValue(fl, 0.25, 3.50)
+				commitCycle()
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("turb_bpr_" + itemID)
+			components.SetSliderNorm(fl, p.turbParams.BPR, 0.0, 12.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Bypass Ratio", fmt.Sprintf("%.2f", p.turbParams.BPR), fl)
+			if ch {
+				p.turbParams.BPR = components.SliderValue(fl, 0.0, 12.0)
+				commitCycle()
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("turb_lpc_" + itemID)
+			components.SetSliderNorm(fl, float64(p.turbParams.LPCStages), 1.0, 6.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "LPC Stages", fmt.Sprintf("%d", p.turbParams.LPCStages), fl)
+			if ch {
+				p.turbParams.LPCStages = int(math.Round(components.SliderValue(fl, 1.0, 6.0)))
+				commitCycle()
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("turb_hpc_" + itemID)
+			components.SetSliderNorm(fl, float64(p.turbParams.HPCStages), 1.0, 14.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "HPC Stages", fmt.Sprintf("%d", p.turbParams.HPCStages), fl)
+			if ch {
+				p.turbParams.HPCStages = int(math.Round(components.SliderValue(fl, 1.0, 14.0)))
+				commitCycle()
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.FlyoutCategoryHeader(gtx, th, nil, "Combustor & Turbine", true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("turb_t4_" + itemID)
+			components.SetSliderNorm(fl, p.turbParams.CombustorTempK, 1050.0, 2250.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Combustor Temp (K)", fmt.Sprintf("%.0f K", p.turbParams.CombustorTempK), fl)
+			if ch {
+				p.turbParams.CombustorTempK = components.SliderValue(fl, 1050.0, 2250.0)
+				commitCycle()
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("turb_idle_" + itemID)
+			components.SetSliderNorm(fl, p.turbIdleThrottle, 0.10, 0.50)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Idle Throttle", fmt.Sprintf("%.2f", p.turbIdleThrottle), fl)
+			if ch {
+				p.turbIdleThrottle = components.SliderValue(fl, 0.10, 0.50)
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("turb_hpt_" + itemID)
+			components.SetSliderNorm(fl, p.turbHPTPR, 0.15, 0.60)
+			d, ch := components.FlyoutSliderRow(gtx, th, "HPT PR", fmt.Sprintf("%.2f", p.turbHPTPR), fl)
+			if ch {
+				p.turbHPTPR = components.SliderValue(fl, 0.15, 0.60)
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("turb_lpt_" + itemID)
+			components.SetSliderNorm(fl, p.turbLPTPR, 0.15, 0.65)
+			d, ch := components.FlyoutSliderRow(gtx, th, "LPT PR", fmt.Sprintf("%.2f", p.turbLPTPR), fl)
+			if ch {
+				p.turbLPTPR = components.SliderValue(fl, 0.15, 0.65)
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.FlyoutCategoryHeader(gtx, th, nil, "Utility Drive & Afterburner", true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("turb_hyd_" + itemID)
+			components.SetSliderNorm(fl, p.turbHydraulic, 0.0, 1.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Hydraulic", fmt.Sprintf("%.2f", p.turbHydraulic), fl)
+			if ch {
+				p.turbHydraulic = components.SliderValue(fl, 0.0, 1.0)
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("turb_alt_" + itemID)
+			components.SetSliderNorm(fl, p.turbAlternator, 0.0, 1.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Alternator", fmt.Sprintf("%.2f", p.turbAlternator), fl)
+			if ch {
+				p.turbAlternator = components.SliderValue(fl, 0.0, 1.0)
+				c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) {
+					h.PowerGenKW = 20.0 + p.turbAlternator*120.0
+				})
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowToggle(gtx, th, "Afterburner Enable", p.turbParams.Afterburner, false, p.click("turb_ab_en_"+itemID), func() {
+				p.turbParams.Afterburner = !p.turbParams.Afterburner
+				commitCycle()
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("turb_ab_t7_" + itemID)
+			components.SetSliderNorm(fl, p.turbParams.ABTempK, 1550.0, 2400.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "AB Temp (K)", fmt.Sprintf("%.0f K", p.turbParams.ABTempK), fl)
+			if ch {
+				p.turbParams.ABTempK = components.SliderValue(fl, 1550.0, 2400.0)
+				commitCycle()
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("turb_ab_far_" + itemID)
+			components.SetSliderNorm(fl, p.turbABFAR, 0.020, 0.120)
+			d, ch := components.FlyoutSliderRow(gtx, th, "AB FAR", fmt.Sprintf("%.3f", p.turbABFAR), fl)
+			if ch {
+				p.turbABFAR = components.SliderValue(fl, 0.020, 0.120)
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.FlyoutCategoryHeader(gtx, th, nil, "Live Cycle Output", true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Dry / AB Thrust", fmt.Sprintf("%.1f / %.1f kN", est.DryThrustKN, est.ABThrustKN), false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			abTSFC := "—"
+			if p.turbParams.Afterburner && est.TSFCAB > 0 {
+				abTSFC = fmt.Sprintf("%.1f", est.TSFCAB)
+			}
+			return components.PropRowText(gtx, th, "TSFC (Dry / AB)", fmt.Sprintf("%.1f / %s g/kN·s", est.TSFCDry, abTSFC), true)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "OPR / Mass Flow", fmt.Sprintf("%.1f / %.1f kg/s", est.OPR, est.MassFlowKgS), false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Est. Dry Mass", fmt.Sprintf("%.0f kg", est.DryMassKg), true)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Size (L × W × H)", fmt.Sprintf("%.2f × %.2f × %.2f m", est.LengthM, p.turbParams.DiameterM, p.turbParams.DiameterM), false)
+		},
+	}
+	return rows
+}
+
+// EditWingStation mutates a single spanwise station of wing wIdx with single
+// Undo support and recalculates aerodynamic reference geometry.
+func EditWingStation(ctrl *app.Controller, wIdx, sIdx int, field string, mut func(*model.WingSection)) bool {
+	if ctrl == nil || mut == nil {
+		return false
+	}
+	cur := ctrl.Store.Snapshot()
+	if cur == nil || wIdx < 0 || wIdx >= len(cur.Geometry.Wings) {
+		return false
+	}
+	orig := cloneWingSpec(cur.Geometry.Wings[wIdx])
+	if sIdx < 0 || sIdx >= len(orig.Sections) {
+		return false
+	}
+	next := cloneWingSpec(orig)
+	mut(&next.Sections[sIdx])
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("wing-sta-%d-%d-%s", wIdx, sIdx, field),
+		Desc:  fmt.Sprintf("Edit %s Station %d %s", orig.Name, sIdx+1, field),
+		Paths: []string{"geometry.wings", "ref"},
+		DoFn: func(m *model.AircraftModel) error {
+			if wIdx < len(m.Geometry.Wings) {
+				m.Geometry.Wings[wIdx] = cloneWingSpec(next)
+			}
+			app.RecomputeReferenceGeom(m)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if wIdx < len(m.Geometry.Wings) {
+				m.Geometry.Wings[wIdx] = cloneWingSpec(orig)
+			}
+			app.RecomputeReferenceGeom(m)
+			return nil
+		},
+	}
+	if err := ctrl.CommitEditInteractive(cmd); err != nil {
+		return false
+	}
+	ctrl.RebuildScene()
+	return true
+}
+
+// RemoveWingStation deletes spanwise station sIdx from wing wIdx when more than
+// 2 stations exist, preserving single Undo and recomputing reference geometry.
+func RemoveWingStation(ctrl *app.Controller, wIdx, sIdx int) bool {
+	if ctrl == nil {
+		return false
+	}
+	cur := ctrl.Store.Snapshot()
+	if cur == nil || wIdx < 0 || wIdx >= len(cur.Geometry.Wings) {
+		return false
+	}
+	orig := cloneWingSpec(cur.Geometry.Wings[wIdx])
+	if len(orig.Sections) <= 2 || sIdx < 0 || sIdx >= len(orig.Sections) {
+		return false
+	}
+	next := cloneWingSpec(orig)
+	next.Sections = append(next.Sections[:sIdx], next.Sections[sIdx+1:]...)
+	if len(next.Sections) > 0 && sIdx == 0 {
+		next.Sections[0].SpanY = 0
+	}
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("wing-sta-rm-%d-%d", wIdx, sIdx),
+		Desc:  fmt.Sprintf("Remove %s Station %d", orig.Name, sIdx+1),
+		Paths: []string{"geometry.wings", "ref"},
+		DoFn: func(m *model.AircraftModel) error {
+			if wIdx < len(m.Geometry.Wings) {
+				m.Geometry.Wings[wIdx] = cloneWingSpec(next)
+			}
+			app.RecomputeReferenceGeom(m)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if wIdx < len(m.Geometry.Wings) {
+				m.Geometry.Wings[wIdx] = cloneWingSpec(orig)
+			}
+			app.RecomputeReferenceGeom(m)
+			return nil
+		},
+	}
+	if err := ctrl.CommitEditInteractive(cmd); err != nil {
+		return false
+	}
+	ctrl.ActiveWingStation = clampInt(sIdx, 0, len(next.Sections)-1)
+	ctrl.RebuildScene()
+	return true
+}
+
+func (p *IDEPropertyGridPanel) wingStationsRows(th *theme.Theme, m *model.AircraftModel, wIdx int) []func(gtx layout.Context) layout.Dimensions {
+	c := p.ctrl
+	w := m.Geometry.Wings[wIdx]
+	nSta := len(w.Sections)
+	sIdx := clampInt(c.ActiveWingStation, 0, nSta-1)
+	c.ActiveWingStation = sIdx
+	sec := w.Sections[sIdx]
+	nFus := len(m.Geometry.Fuselages)
+	wingCompID := uint32(nFus + wIdx + 1)
+
+	spanLo, spanHi := 0.0, 25.0
+	if sIdx == 0 {
+		spanLo, spanHi = 0.0, 0.0
+	} else {
+		spanLo = w.Sections[sIdx-1].SpanY + 0.05
+		if sIdx < nSta-1 {
+			spanHi = math.Max(spanLo+0.05, w.Sections[sIdx+1].SpanY-0.05)
+		} else {
+			spanHi = math.Max(spanLo+1.0, sec.SpanY*2.0+5.0)
+		}
+	}
+
+	sweepDeg := sec.SweepRad * 180.0 / math.Pi
+	dihDeg := sec.Dihedral * 180.0 / math.Pi
+	twistDeg := sec.TwistRad * 180.0 / math.Pi
+	afCode := sec.Airfoil.Code
+	if afCode == "" {
+		afCode = "0012"
+	}
+
+	rows := []func(gtx layout.Context) layout.Dimensions{
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowStepper(gtx, th, "Active Station", fmt.Sprintf("Station %d / %d", sIdx+1, nSta), false,
+				p.click("ws_prev"), p.click("ws_next"),
+				func() {
+					if c.ActiveWingStation > 0 {
+						c.ActiveWingStation--
+						c.MarkDirty(app.DirtyLayout)
+					}
+				},
+				func() {
+					if c.ActiveWingStation < nSta-1 {
+						c.ActiveWingStation++
+						c.MarkDirty(app.DirtyLayout)
+					}
+				},
+			)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactActionButton(gtx, th, p.click("ws_split"), "+ Split Station", false, th.Pal.AccentPrimary, func() {
+							c.SelectedComp = wingCompID
+							c.SelectedHardwareID = ""
+							c.ExtrudeSelected()
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if nSta <= 2 {
+							return layout.Dimensions{}
+						}
+						return components.CompactActionButton(gtx, th, p.click("ws_remove"), "- Remove", false, th.Pal.StatusCritical, func() {
+							RemoveWingStation(c, wIdx, sIdx)
+						})
+					}),
+				)
+			})
+		},
+	}
+
+	if sIdx > 0 {
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider(fmt.Sprintf("ws_span_%d_%d", wIdx, sIdx))
+			components.SetSliderNorm(fl, sec.SpanY, spanLo, spanHi)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Span (m)", th.FormatLength(sec.SpanY), fl)
+			if ch {
+				v := components.SliderValue(fl, spanLo, spanHi)
+				EditWingStation(c, wIdx, sIdx, "Span", func(s *model.WingSection) { s.SpanY = v })
+			}
+			return d
+		})
+	} else {
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Span (m)", th.FormatLength(sec.SpanY)+" (Root)", true)
+		})
+	}
+
+	rows = append(rows,
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider(fmt.Sprintf("ws_chord_%d_%d", wIdx, sIdx))
+			components.SetSliderNorm(fl, sec.Chord, 0.10, 15.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Chord (m)", th.FormatLength(sec.Chord), fl)
+			if ch {
+				v := components.SliderValue(fl, 0.10, 15.0)
+				EditWingStation(c, wIdx, sIdx, "Chord", func(s *model.WingSection) { s.Chord = v })
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider(fmt.Sprintf("ws_sweep_%d_%d", wIdx, sIdx))
+			components.SetSliderNorm(fl, sweepDeg, -75.0, 75.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Sweep (°)", fmt.Sprintf("%.1f°", sweepDeg), fl)
+			if ch {
+				rad := components.SliderValue(fl, -75.0, 75.0) * math.Pi / 180.0
+				EditWingStation(c, wIdx, sIdx, "Sweep", func(s *model.WingSection) { s.SweepRad = rad })
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider(fmt.Sprintf("ws_dih_%d_%d", wIdx, sIdx))
+			components.SetSliderNorm(fl, dihDeg, -90.0, 90.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Dihedral (°)", fmt.Sprintf("%.1f°", dihDeg), fl)
+			if ch {
+				rad := components.SliderValue(fl, -90.0, 90.0) * math.Pi / 180.0
+				EditWingStation(c, wIdx, sIdx, "Dihedral", func(s *model.WingSection) { s.Dihedral = rad })
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider(fmt.Sprintf("ws_twist_%d_%d", wIdx, sIdx))
+			components.SetSliderNorm(fl, twistDeg, -20.0, 20.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Twist (°)", fmt.Sprintf("%+.1f°", twistDeg), fl)
+			if ch {
+				rad := components.SliderValue(fl, -20.0, 20.0) * math.Pi / 180.0
+				EditWingStation(c, wIdx, sIdx, "Twist", func(s *model.WingSection) { s.TwistRad = rad })
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowStepper(gtx, th, "Airfoil", afCode, false,
+				p.click(fmt.Sprintf("ws_af_prev_%d_%d", wIdx, sIdx)),
+				p.click(fmt.Sprintf("ws_af_next_%d_%d", wIdx, sIdx)),
+				func() {
+					curIdx := 0
+					for i, pr := range airfoilPresets {
+						if pr.spec.Code == afCode {
+							curIdx = i
+							break
+						}
+					}
+					nextIdx := (curIdx - 1 + len(airfoilPresets)) % len(airfoilPresets)
+					EditWingStation(c, wIdx, sIdx, "Airfoil", func(s *model.WingSection) { s.Airfoil = airfoilPresets[nextIdx].spec })
+				},
+				func() {
+					curIdx := 0
+					for i, pr := range airfoilPresets {
+						if pr.spec.Code == afCode {
+							curIdx = i
+							break
+						}
+					}
+					nextIdx := (curIdx + 1) % len(airfoilPresets)
+					EditWingStation(c, wIdx, sIdx, "Airfoil", func(s *model.WingSection) { s.Airfoil = airfoilPresets[nextIdx].spec })
+				},
+			)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider(fmt.Sprintf("ws_offx_%d_%d", wIdx, sIdx))
+			components.SetSliderNorm(fl, sec.OffsetCAD.X, -5.0, 5.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Offset X (m)", fmt.Sprintf("%+.2f m", sec.OffsetCAD.X), fl)
+			if ch {
+				v := components.SliderValue(fl, -5.0, 5.0)
+				EditWingStation(c, wIdx, sIdx, "OffsetX", func(s *model.WingSection) { s.OffsetCAD.X = v })
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider(fmt.Sprintf("ws_offy_%d_%d", wIdx, sIdx))
+			components.SetSliderNorm(fl, sec.OffsetCAD.Y, -5.0, 5.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Offset Y (m)", fmt.Sprintf("%+.2f m", sec.OffsetCAD.Y), fl)
+			if ch {
+				v := components.SliderValue(fl, -5.0, 5.0)
+				EditWingStation(c, wIdx, sIdx, "OffsetY", func(s *model.WingSection) { s.OffsetCAD.Y = v })
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider(fmt.Sprintf("ws_offz_%d_%d", wIdx, sIdx))
+			components.SetSliderNorm(fl, sec.OffsetCAD.Z, -5.0, 5.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Offset Z (m)", fmt.Sprintf("%+.2f m", sec.OffsetCAD.Z), fl)
+			if ch {
+				v := components.SliderValue(fl, -5.0, 5.0)
+				EditWingStation(c, wIdx, sIdx, "OffsetZ", func(s *model.WingSection) { s.OffsetCAD.Z = v })
+			}
+			return d
+		},
+	)
+	return rows
 }
 
 func (p *IDEPropertyGridPanel) layoutPropRow(gtx layout.Context, th *theme.Theme, m *model.AircraftModel, fIdx, wIdx int, def schema.PropRowDef, even bool) layout.Dimensions {
@@ -1561,16 +2193,59 @@ func (p *IDEPropertyGridPanel) bindProperty(th *theme.Theme, m *model.AircraftMo
 	return "—", 0, false, nil, nil
 }
 
+func formatNACA4Code(camberPct, thickPct float64) string {
+	camber := int(math.Round(camberPct))
+	thick := int(math.Round(thickPct))
+	if thick < 3 {
+		thick = 3
+	}
+	if thick > 30 {
+		thick = 30
+	}
+	if camber <= 0 {
+		return fmt.Sprintf("00%02d", thick)
+	}
+	if camber > 9 {
+		camber = 9
+	}
+	return fmt.Sprintf("%d4%02d", camber, thick)
+}
+
+func parseNACA4Params(af model.AirfoilSpec) (thickPct, camberPct float64) {
+	thickPct = 12.0
+	camberPct = 0.0
+	if af.ThickMax > 0 {
+		thickPct = clampF64(af.ThickMax*100.0, 3.0, 20.0)
+	}
+	code := strings.TrimSpace(af.Code)
+	if len(code) == 4 && code[0] >= '0' && code[0] <= '9' && code[2] >= '0' && code[2] <= '9' && code[3] >= '0' && code[3] <= '9' {
+		camberPct = clampF64(float64(code[0]-'0'), 0.0, 6.0)
+		thickPct = clampF64(float64((code[2]-'0')*10+(code[3]-'0')), 3.0, 20.0)
+	} else if len(code) >= 2 {
+		d1, d2 := code[len(code)-2], code[len(code)-1]
+		if d1 >= '0' && d1 <= '9' && d2 >= '0' && d2 <= '9' {
+			thickPct = clampF64(float64((d1-'0')*10+(d2-'0')), 3.0, 20.0)
+		}
+	}
+	return thickPct, camberPct
+}
+
 func (p *IDEPropertyGridPanel) layoutAirfoil(gtx layout.Context, th *theme.Theme, m *model.AircraftModel) layout.Dimensions {
 	wIdx := 0
 	nFus := len(m.Geometry.Fuselages)
 	if sel := int(p.ctrl.SelectedComp); sel > nFus && sel-nFus-1 < len(m.Geometry.Wings) {
 		wIdx = sel - nFus - 1
 	}
-	activeCode := "2412"
+	activeCode := "0012"
 	if wIdx < len(m.Geometry.Wings) && len(m.Geometry.Wings[wIdx].Sections) > 0 {
-		if code := m.Geometry.Wings[wIdx].Sections[0].Airfoil.Code; code != "" {
-			activeCode = code
+		af := m.Geometry.Wings[wIdx].Sections[0].Airfoil
+		if af.Code != "" {
+			activeCode = af.Code
+		}
+		syncKey := fmt.Sprintf("%d|%s|%s", wIdx, af.Type, af.Code)
+		if p.afSyncKey != syncKey {
+			p.afSyncKey = syncKey
+			p.afThickPct, p.afCamberPct = parseNACA4Params(af)
 		}
 	}
 	components.SetSliderNorm(&p.slAfThick, p.afThickPct, 3.0, 20.0)
@@ -1592,12 +2267,13 @@ func (p *IDEPropertyGridPanel) layoutAirfoil(gtx layout.Context, th *theme.Theme
 			d, ch := components.PropRowSlider(gtx, th, "Thickness (t/c)", fmt.Sprintf("%.1f%%", p.afThickPct), true, &p.slAfThick)
 			if ch {
 				p.afThickPct = components.SliderValue(&p.slAfThick, 3.0, 20.0)
-				code := fmt.Sprintf("%d4%02d", int(math.Round(p.afCamberPct)), int(math.Round(p.afThickPct)))
+				code := formatNACA4Code(p.afCamberPct, p.afThickPct)
 				p.editHelper.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
 					for i := range ws.Sections {
 						ws.Sections[i].Airfoil = model.AirfoilSpec{Type: "naca4", Code: code}
 					}
 				})
+				p.afSyncKey = fmt.Sprintf("%d|naca4|%s", wIdx, code)
 			}
 			return d
 		},
@@ -1605,12 +2281,13 @@ func (p *IDEPropertyGridPanel) layoutAirfoil(gtx layout.Context, th *theme.Theme
 			d, ch := components.PropRowSlider(gtx, th, "Max Camber", fmt.Sprintf("%.1f%%", p.afCamberPct), false, &p.slAfCamber)
 			if ch {
 				p.afCamberPct = components.SliderValue(&p.slAfCamber, 0.0, 6.0)
-				code := fmt.Sprintf("%d4%02d", int(math.Round(p.afCamberPct)), int(math.Round(p.afThickPct)))
+				code := formatNACA4Code(p.afCamberPct, p.afThickPct)
 				p.editHelper.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
 					for i := range ws.Sections {
 						ws.Sections[i].Airfoil = model.AirfoilSpec{Type: "naca4", Code: code}
 					}
 				})
+				p.afSyncKey = fmt.Sprintf("%d|naca4|%s", wIdx, code)
 			}
 			return d
 		},

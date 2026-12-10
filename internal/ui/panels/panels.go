@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"strings"
 	"sync"
 
 	"gioui.org/f32"
@@ -33,6 +34,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/render/camera"
 	"github.com/cinderflaer/aperture/pkg/render/gpuvk"
 	"github.com/cinderflaer/aperture/pkg/render/pick"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
 	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
 
@@ -119,22 +121,40 @@ type ViewportPanel struct {
 	lastW      int
 	lastH      int
 
-	dragging      bool
-	panMode       bool
-	pressOnEmpty  bool
-	dragMovedPx   float64
-	pressPos      f32.Point
-	marqueeActive bool
-	marqueeStart  f32.Point
-	marqueeEnd    f32.Point
+	dragging        bool
+	panMode         bool
+	rightButtonDown bool
+	pressOnEmpty    bool
+	dragMovedPx     float64
+	pressPos        f32.Point
+	marqueeActive   bool
+	marqueeStart    f32.Point
+	marqueeEnd      f32.Point
 	gizmoAxis       int // -1 = none, 0=X, 1=Y, 2=Z
 	gizmoComp       uint32
+	gizmoHWID       string
+	gizmoMode       string // "move" | "scale" | "rotate"
 	gizmoAccumM     float64
-	gizmoHasPreview bool
+	gizmoHasOrigFus bool
+	gizmoOrigFus    model.FuselageSpec
+	gizmoHasOrigWng bool
+	gizmoOrigWing   model.WingSpec
+	gizmoHasOrigHW  bool
+	gizmoOrigHW     hardware.HardwareItem
 	lastPos         f32.Point
 
+	// Right-click viewport context menu state
+	ctxMenuOpen   bool
+	ctxMenuPos    image.Point
+	ctxMenuOnPart bool
+	ctxMenuRect   image.Rectangle
+	ctxMenuClicks [10]widget.Clickable
+
 	// Floating Flyout-style over-viewport HUD controls (retained widget state)
-	hudSelect      widget.Clickable
+	hudMove        widget.Clickable
+	hudScale       widget.Clickable
+	hudRotate      widget.Clickable
+	hudExtrude     widget.Clickable
 	hudAddPart     widget.Clickable
 	hudAddHardware widget.Clickable
 	hudLoop2D      widget.Clickable
@@ -151,7 +171,9 @@ type ViewportPanel struct {
 	addPartClicks  [4]widget.Clickable
 	hwMenuOpen     bool
 	hwCatTab       int
-	hwCatClicks    [5]widget.Clickable
+	hwCatClicks    [6]widget.Clickable
+	hwSearchEd     widget.Editor
+	hwSearchClear  widget.Clickable
 	hwMenuList     widget.List
 	hwItemClicks   map[string]*widget.Clickable
 }
@@ -161,6 +183,7 @@ func (p *ViewportPanel) SetAddMenuOpen(open bool) {
 	p.addMenuOpen = open
 	if open {
 		p.hwMenuOpen = false
+		p.ctxMenuOpen = false
 	}
 }
 
@@ -169,7 +192,38 @@ func (p *ViewportPanel) SetHardwareMenuOpen(open bool) {
 	p.hwMenuOpen = open
 	if open {
 		p.addMenuOpen = false
+		p.ctxMenuOpen = false
+	} else if p.ctrl != nil {
+		p.ctrl.SetTextInputFocused(false)
 	}
+}
+
+// SetContextMenuOpen opens or closes the 3D viewport right-click context menu
+// at the given viewport pixel coordinate (used by pointer events and tests).
+func (p *ViewportPanel) SetContextMenuOpen(open bool, pos image.Point, onPart bool) {
+	p.ctxMenuOpen = open
+	if open {
+		p.ctxMenuPos = pos
+		p.ctxMenuOnPart = onPart
+		p.addMenuOpen = false
+		p.hwMenuOpen = false
+		if p.ctrl != nil {
+			p.ctrl.SetTextInputFocused(false)
+			p.ctrl.MarkDirty(app.DirtyLayout)
+		}
+	} else if p.ctrl != nil {
+		p.ctrl.MarkDirty(app.DirtyLayout)
+	}
+}
+
+// ContextMenuOpen reports whether the viewport right-click context menu is open.
+func (p *ViewportPanel) ContextMenuOpen() bool {
+	return p.ctxMenuOpen
+}
+
+// ContextMenuState returns the current right-click menu state for tests.
+func (p *ViewportPanel) ContextMenuState() (open bool, pos image.Point, onPart bool, rect image.Rectangle) {
+	return p.ctxMenuOpen, p.ctxMenuPos, p.ctxMenuOnPart, p.ctxMenuRect
 }
 
 func (p *ViewportPanel) hwItemClick(id string) *widget.Clickable {
@@ -351,6 +405,20 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 
 	area := clip.Rect{Max: image.Pt(physW, physH)}.Push(gtx.Ops)
 	event.Op(gtx.Ops, p)
+	if p.ctxMenuOpen || p.addMenuOpen || p.hwMenuOpen {
+		for {
+			ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+			if !ok {
+				break
+			}
+			if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+				p.ctxMenuOpen = false
+				p.addMenuOpen = false
+				p.SetHardwareMenuOpen(false)
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			}
+		}
+	}
 	for {
 		ev, ok := gtx.Event(ViewportPointerFilter(p))
 		if !ok {
@@ -359,6 +427,11 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		if pe, ok := ev.(pointer.Event); ok {
 			switch pe.Kind {
 			case pointer.Press:
+				clickPt := image.Pt(int(pe.Position.X), int(pe.Position.Y))
+				if p.ctxMenuOpen && !clickPt.In(p.ctxMenuRect) {
+					p.ctxMenuOpen = false
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				}
 				p.dragging = true
 				p.gizmoAxis = -1
 				p.gizmoAccumM = 0
@@ -366,7 +439,8 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				p.dragMovedPx = 0
 				p.pressPos = pe.Position
 				p.marqueeActive = false
-				p.panMode = pe.Buttons.Contain(pointer.ButtonSecondary) || pe.Buttons.Contain(pointer.ButtonTertiary)
+				p.rightButtonDown = pe.Buttons.Contain(pointer.ButtonSecondary)
+				p.panMode = p.rightButtonDown || pe.Buttons.Contain(pointer.ButtonTertiary)
 				p.lastPos = pe.Position
 				if !p.panMode {
 					if pe.Modifiers.Contain(key.ModShift) {
@@ -375,13 +449,8 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 						p.marqueeEnd = pe.Position
 					} else {
 						compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
-						if axis, isGizmo := pick.IsGizmoComp(compID); isGizmo && p.ctrl.SelectedComp > 0 {
-							p.gizmoAxis = axis
-							p.gizmoComp = p.ctrl.SelectedComp
-							p.gizmoAccumM = 0
-							p.gizmoHasPreview = false
-							p.ctrl.ActiveGizmoAxis = axis
-							p.ctrl.RebuildScene()
+						if axis, isGizmo := pick.IsGizmoComp(compID); isGizmo && (p.ctrl.SelectedComp > 0 || p.ctrl.SelectedHardwareID != "") {
+							p.beginGizmoDrag(axis)
 						} else if compID != 0 {
 							p.ctrl.SelectedComp = compID
 							p.ctrl.SelectedHardwareID = ""
@@ -427,7 +496,21 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 					p.ctrl.MarkDirty(app.DirtyCamera)
 				}
 			case pointer.Release:
-				if p.marqueeActive {
+				if p.rightButtonDown && p.dragMovedPx <= 4.0 {
+					pos := image.Pt(int(pe.Position.X), int(pe.Position.Y))
+					compID, _ := p.pickAt(pos.X, pos.Y)
+					if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
+						compID = 0
+					}
+					if compID != 0 {
+						p.ctrl.SelectedComp = compID
+						p.ctrl.SelectedHardwareID = ""
+						p.ctrl.RebuildScene()
+						p.SetContextMenuOpen(true, pos, true)
+					} else {
+						p.SetContextMenuOpen(true, pos, false)
+					}
+				} else if p.marqueeActive {
 					p.marqueeEnd = pe.Position
 					p.marqueeActive = false
 					if math.Abs(float64(p.marqueeEnd.X-p.marqueeStart.X)) > 4 || math.Abs(float64(p.marqueeEnd.Y-p.marqueeStart.Y)) > 4 {
@@ -444,6 +527,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				}
 				p.dragging = false
 				p.panMode = false
+				p.rightButtonDown = false
 				p.pressOnEmpty = false
 				p.ctrl.MarkDirty(app.DirtyCamera)
 			case pointer.Cancel:
@@ -452,6 +536,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				}
 				p.dragging = false
 				p.panMode = false
+				p.rightButtonDown = false
 				p.pressOnEmpty = false
 				p.marqueeActive = false
 				p.ctrl.MarkDirty(app.DirtyCamera)
@@ -570,6 +655,9 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	if p.ctrl.ActiveWorkspace() == app.WorkspaceModel && physW >= 520 && physH >= 240 {
 		p.layoutFloatingHUD(gtx, th, physW, physH)
 	}
+	if p.ctxMenuOpen {
+		p.layoutContextMenu(gtx, th, physW, physH)
+	}
 	return layout.Dimensions{Size: image.Pt(physW, physH)}
 }
 
@@ -609,48 +697,78 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	marginBottom := gtx.Dp(unit.Dp(14))
 	marginRight := gtx.Dp(unit.Dp(14))
 
-	// 2. Bottom-Center Floating Action Pill: Select | + Add Part | + Hardware | Loop 2D | Undo | Redo
+	// 2. Bottom-Center Floating Action Pill:
+	// Move (G) | Scale (S) | Rotate (R) | Extrude (E) | + Add Part | + Hardware | Loop 2D | Undo | Redo
 	centerMacro := op.Record(gtx.Ops)
 	cgtx := gtx
 	cgtx.Constraints.Min = image.Point{}
 	cgtx.Constraints.Max = image.Pt(physW-24, gtx.Dp(unit.Dp(48)))
+	isMove := c.ActiveTool == "" || c.ActiveTool == "select" || c.ActiveTool == "move"
+	isScale := c.ActiveTool == "scale" || c.GizmoMode == scene.GizmoScale
+	isRotate := c.ActiveTool == "rotate"
 	centerDims := components.FloatingHUDPlate(cgtx, th, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.HUDActionButton(gtx, th, &p.hudSelect, "Select", c.ActiveTool == "" || c.ActiveTool == "select", color.NRGBA{}, func() {
-					c.ActiveTool = "select"
+				return components.HUDActionButton(gtx, th, &p.hudMove, "Move (G)", isMove && !isScale && !isRotate, color.NRGBA{}, func() {
+					c.SetGizmoTool("move")
 					p.addMenuOpen = false
-					p.hwMenuOpen = false
+					p.SetHardwareMenuOpen(false)
+					p.ctxMenuOpen = false
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.HUDActionButton(gtx, th, &p.hudScale, "Scale (S)", isScale, color.NRGBA{}, func() {
+						c.SetGizmoTool("scale")
+						p.addMenuOpen = false
+						p.SetHardwareMenuOpen(false)
+						p.ctxMenuOpen = false
+					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.HUDActionButton(gtx, th, &p.hudRotate, "Rotate (R)", isRotate, color.NRGBA{}, func() {
+						c.SetGizmoTool("rotate")
+						p.addMenuOpen = false
+						p.SetHardwareMenuOpen(false)
+						p.ctxMenuOpen = false
+					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.HUDActionButton(gtx, th, &p.hudExtrude, "Extrude (E)", false, color.NRGBA{}, func() {
+						p.addMenuOpen = false
+						p.SetHardwareMenuOpen(false)
+						p.ctxMenuOpen = false
+						c.ExtrudeSelected()
+					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.ToolSep(gtx, th)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.HUDActionButton(gtx, th, &p.hudAddPart, "+ Add Part", p.addMenuOpen, color.NRGBA{}, func() {
+					p.SetAddMenuOpen(!p.addMenuOpen)
 					c.MarkDirty(app.DirtyLayout)
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudAddPart, "+ Add Part", p.addMenuOpen, color.NRGBA{}, func() {
-						p.addMenuOpen = !p.addMenuOpen
-						if p.addMenuOpen {
-							p.hwMenuOpen = false
-						}
-						c.MarkDirty(app.DirtyLayout)
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return components.HUDActionButton(gtx, th, &p.hudAddHardware, "+ Hardware", p.hwMenuOpen, color.NRGBA{}, func() {
-						p.hwMenuOpen = !p.hwMenuOpen
-						if p.hwMenuOpen {
-							p.addMenuOpen = false
-						}
+						p.SetHardwareMenuOpen(!p.hwMenuOpen)
 						c.MarkDirty(app.DirtyLayout)
 					})
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return components.HUDActionButton(gtx, th, &p.hudLoop2D, "Loop 2D", c.ShowLoopEditor, magenta, func() {
 						p.addMenuOpen = false
-						p.hwMenuOpen = false
+						p.SetHardwareMenuOpen(false)
+						p.ctxMenuOpen = false
 						c.ToggleLoopEditor()
 					})
 				})
@@ -666,7 +784,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return components.HUDActionButton(gtx, th, &p.hudRedo, "Redo", false, color.NRGBA{}, func() {
 						if err := c.Redo(); err == nil {
 							c.LogConsole("EDIT", "Redo applied")
@@ -792,13 +910,28 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 
 	// 4. Upward-opening "+ Add Part" Airframe Geometry Popover above Bottom-Center pill
 	if p.addMenuOpen {
+		fitIfFirst := func(wasEmpty bool) {
+			if !wasEmpty {
+				return
+			}
+			if sc := c.Scene(); sc != nil && sc.Primary != nil && !sc.Primary.BBox.IsEmpty() {
+				c.Camera.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
+				c.MarkDirty(app.DirtyCamera)
+			}
+		}
+		isEmptyModel := func() bool {
+			snap := c.Store.Snapshot()
+			return snap == nil || (len(snap.Geometry.Fuselages) == 0 && len(snap.Geometry.Wings) == 0)
+		}
 		items := []components.MenuItem{
 			{Label: "AIRFRAME GEOMETRY", IsHeader: true},
 			{
 				Label: "Fuselage / Body",
 				Click: &p.addPartClicks[0],
 				OnClick: func() {
+					wasEmpty := isEmptyModel()
 					c.AddFuselagePrimitive()
+					fitIfFirst(wasEmpty)
 					p.addMenuOpen = false
 					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
 				},
@@ -807,20 +940,37 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 				Label: "Wing / Surface",
 				Click: &p.addPartClicks[1],
 				OnClick: func() {
-					c.AddWingPrimitive("main_wing", "Wing", 4.2, 2.4, 1.0, 0.35, 0.05, c.MirrorMode, math3d.Vec3{X: 6.0, Y: 0.6, Z: 0.0})
+					wasEmpty := isEmptyModel()
+					c.AddWingPrimitive("main_wing", "Wing", 4.2, 2.4, 1.0, 0.35, 0.05, c.MirrorMode, math3d.Vec3{})
+					fitIfFirst(wasEmpty)
 					p.addMenuOpen = false
 					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
 				},
 			},
 			{
-				Label: "Canopy / Cockpit",
+				Label: "Cockpit Canopy",
 				Click: &p.addPartClicks[2],
 				OnClick: func() {
-					if _, err := c.AddHardwareFromCatalog("aces_ii_cockpit"); err == nil {
-						if c.Shading == swrast.ShadingMatte {
+					wasEmpty := isEmptyModel()
+					c.AddCanopyPrimitive()
+					fitIfFirst(wasEmpty)
+					p.addMenuOpen = false
+					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+				},
+			},
+			{
+				Label: "ACES II Ejection Seat",
+				Click: &p.addPartClicks[3],
+				OnClick: func() {
+					wasEmpty := isEmptyModel()
+					if _, err := c.AddHardwareFromCatalog("aces_ii_cockpit"); err != nil {
+						c.LogConsole("HW", "Failed to add aces_ii_cockpit: %v", err)
+					} else {
+						if !wasEmpty && c.Shading == swrast.ShadingMatte {
 							c.Shading = swrast.ShadingXRay
 						}
 						c.RebuildScene()
+						fitIfFirst(wasEmpty)
 					}
 					p.addMenuOpen = false
 					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
@@ -831,72 +981,283 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 		pgtx := gtx
 		pgtx.Constraints.Min = image.Point{}
 		pgtx.Constraints.Max = image.Pt(physW, physH)
-		popDims := components.MenuDropdown(pgtx, th, 224, items)
+		popDims := components.MenuDropdown(pgtx, th, 232, items)
 		popCall := popMacro.Stop()
-		popX := clampInt(centerX+gtx.Dp(unit.Dp(62)), 8, max(8, physW-popDims.Size.X-8))
+		popX := clampInt(centerX+gtx.Dp(unit.Dp(180)), 8, max(8, physW-popDims.Size.X-8))
 		popY := max(8, centerY-popDims.Size.Y-gtx.Dp(unit.Dp(6)))
 		pOff := op.Offset(image.Pt(popX, popY)).Push(gtx.Ops)
 		popCall.Add(gtx.Ops)
 		pOff.Pop()
 	}
 
-	// 5. Upward-opening "+ Hardware" Dedicated Hardware & Systems Picker
+	// 5. Upward-opening "+ Hardware" Dedicated 93-Item OEM/ATA Hardware & Systems Picker
 	if p.hwMenuOpen {
 		p.layoutHardwarePickerPopover(gtx, th, physW, physH, centerX, centerY)
 	}
 }
 
+func (p *ViewportPanel) layoutContextMenu(gtx layout.Context, th *theme.Theme, physW, physH int) {
+	c := p.ctrl
+	cur := c.Store.Snapshot()
+
+	type menuEntry struct {
+		label   string
+		danger  bool
+		onClick func()
+	}
+	var entries []menuEntry
+	if p.ctxMenuOnPart {
+		sel := int(c.SelectedComp)
+		isFuselage := cur != nil && sel >= 1 && sel <= len(cur.Geometry.Fuselages)
+		entries = append(entries,
+			menuEntry{label: "Move (G)", onClick: func() { c.SetGizmoTool("move") }},
+			menuEntry{label: "Resize / Scale (S)", onClick: func() { c.SetGizmoTool("scale") }},
+			menuEntry{label: "Rotate (R)", onClick: func() { c.SetGizmoTool("rotate") }},
+		)
+		if isFuselage {
+			entries = append(entries, menuEntry{
+				label: "Edit Cross-Section",
+				onClick: func() {
+					if !c.ShowLoopEditor {
+						c.ToggleLoopEditor()
+					}
+				},
+			})
+		}
+		entries = append(entries,
+			menuEntry{label: "Duplicate", onClick: func() { c.DuplicateSelectedComponent() }},
+			menuEntry{label: "Toggle Mirror", onClick: func() { c.ToggleMirrorSelected() }},
+			menuEntry{label: "Focus (F)", onClick: func() {
+				if sc := c.Scene(); sc != nil && sc.Primary != nil && !sc.Primary.BBox.IsEmpty() {
+					c.Camera.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
+					c.MarkDirty(app.DirtyCamera)
+				}
+			}},
+			menuEntry{label: "Delete (Del)", danger: true, onClick: func() {
+				if c.SelectedHardwareID != "" {
+					c.RemoveHardware(c.SelectedHardwareID)
+				} else {
+					c.DeleteSelectedComponent()
+				}
+			}},
+		)
+	} else {
+		entries = append(entries,
+			menuEntry{label: "+ Add Fuselage", onClick: func() { c.AddFuselagePrimitive() }},
+			menuEntry{label: "+ Add Wing / Surface", onClick: func() {
+				c.AddWingPrimitive("main_wing", "Wing", 4.2, 2.4, 1.0, 0.35, 0.05, c.MirrorMode, math3d.Vec3{})
+			}},
+			menuEntry{label: "+ Add Cockpit Canopy", onClick: func() { c.AddCanopyPrimitive() }},
+			menuEntry{label: "+ Hardware & Systems...", onClick: func() { p.SetHardwareMenuOpen(true) }},
+			menuEntry{label: "Reset Camera", onClick: func() {
+				c.Camera = camera.DefaultIso()
+				if sc := c.Scene(); sc != nil && sc.Primary != nil && !sc.Primary.BBox.IsEmpty() {
+					c.Camera.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
+				}
+				c.MarkDirty(app.DirtyCamera)
+			}},
+		)
+	}
+
+	items := make([]components.ContextMenuItem, 0, len(entries))
+	for i := range entries {
+		if i >= len(p.ctxMenuClicks) {
+			break
+		}
+		clk := &p.ctxMenuClicks[i]
+		for clk.Clicked(gtx) {
+			p.ctxMenuOpen = false
+			if entries[i].onClick != nil {
+				entries[i].onClick()
+			}
+			c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+		}
+		items = append(items, components.ContextMenuItem{
+			Label:  entries[i].label,
+			Click:  clk,
+			Danger: entries[i].danger,
+		})
+	}
+
+	macro := op.Record(gtx.Ops)
+	mgtx := gtx
+	mgtx.Constraints.Min = image.Point{}
+	mgtx.Constraints.Max = image.Pt(physW, physH)
+	dims := components.FloatingContextMenu(mgtx, th, items)
+	call := macro.Stop()
+
+	mx := clampInt(p.ctxMenuPos.X, 8, max(8, physW-dims.Size.X-8))
+	my := clampInt(p.ctxMenuPos.Y, 8, max(8, physH-dims.Size.Y-8))
+	p.ctxMenuRect = image.Rect(mx, my, mx+dims.Size.X, my+dims.Size.Y)
+
+	off := op.Offset(image.Pt(mx, my)).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	off.Pop()
+}
+
+// HardwarePickerTabs lists the 6 clean category tabs covering all 93 OEM/ATA entries.
+var HardwarePickerTabs = [6]string{
+	"Engines",
+	"Weapons & Pods",
+	"Seats & Cockpit",
+	"Radars & Avionics",
+	"Actuators & Gear",
+	"Power / Fuel / ECS",
+}
+
+// HardwarePickerCategoryIndex maps every hardware.CatalogEntry to exactly one
+// of the 6 picker tabs (0..5) so all 93 OEM/ATA entries are reachable.
+func HardwarePickerCategoryIndex(e hardware.CatalogEntry) int {
+	switch e.Category {
+	case hardware.CategoryEngine, hardware.CategoryInletNozzle:
+		return 0
+	case hardware.CategoryWeapons:
+		return 1
+	case hardware.CategoryCockpit:
+		return 2
+	case hardware.CategoryGear:
+		return 4
+	case hardware.CategoryFuel:
+		return 5
+	case hardware.CategoryAvionics:
+		switch e.StoreType {
+		case "targeting_pod", "irst_pod":
+			return 1
+		case "flight_control_actuator":
+			return 4
+		case "apu", "rat", "hydraulic_pack", "generator", "ecs_pack":
+			return 5
+		default:
+			return 3
+		}
+	default:
+		return 3
+	}
+}
+
+// FilterHardwareCatalog filters all 93 hardware catalog entries by query (across
+// name, ID, manufacturer, ATA chapter, store type, typical aircraft, and notes).
+// When query is empty, entries are filtered to tabIdx (0..5); when query is
+// non-empty, all 93 entries are searched across every category.
+func FilterHardwareCatalog(query string, tabIdx int) []hardware.CatalogEntry {
+	all := hardware.Catalog()
+	q := strings.ToLower(strings.TrimSpace(query))
+	out := make([]hardware.CatalogEntry, 0, len(all))
+	for _, e := range all {
+		if q == "" {
+			if tabIdx >= 0 && tabIdx < len(HardwarePickerTabs) && HardwarePickerCategoryIndex(e) != tabIdx {
+				continue
+			}
+			out = append(out, e)
+			continue
+		}
+		hay := strings.ToLower(strings.Join([]string{
+			e.Name, e.ID, e.Manufacturer, e.ATAChapter, e.StoreType, e.Notes, e.TypicalAircraft, string(e.Category),
+		}, " "))
+		if strings.Contains(hay, q) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *theme.Theme, physW, physH, centerX, centerY int) {
 	c := p.ctrl
 	p.hwMenuList.Axis = layout.Vertical
+	p.hwSearchEd.SingleLine = true
+	p.hwSearchEd.Submit = false
 
-	hwGroups := []struct {
-		tab  string
-		cats []hardware.Category
-	}{
-		{"Engines", []hardware.Category{hardware.CategoryEngine, hardware.CategoryInletNozzle}},
-		{"Avionics", []hardware.Category{hardware.CategoryAvionics}},
-		{"Fuel", []hardware.Category{hardware.CategoryFuel}},
-		{"Cockpit", []hardware.Category{hardware.CategoryCockpit, hardware.CategoryGear}},
-		{"Weapons", []hardware.Category{hardware.CategoryWeapons}},
-	}
-	if p.hwCatTab < 0 || p.hwCatTab >= len(hwGroups) {
+	if p.hwCatTab < 0 || p.hwCatTab >= len(HardwarePickerTabs) {
 		p.hwCatTab = 0
 	}
 
-	var entries []hardware.CatalogEntry
-	for _, e := range hardware.Catalog() {
-		for _, cat := range hwGroups[p.hwCatTab].cats {
-			if e.Category == cat {
-				entries = append(entries, e)
-				break
-			}
-		}
-	}
+	totalCatalog := len(hardware.Catalog())
+	query := p.hwSearchEd.Text()
+	entries := FilterHardwareCatalog(query, p.hwCatTab)
+	c.SetTextInputFocused(gtx.Focused(&p.hwSearchEd))
 
-	popW := min(gtx.Dp(unit.Dp(420)), physW-16)
-	popMaxH := min(gtx.Dp(unit.Dp(360)), max(gtx.Dp(unit.Dp(180)), centerY-gtx.Dp(unit.Dp(20))))
+	popW := min(gtx.Dp(unit.Dp(472)), physW-16)
+	popMaxH := min(gtx.Dp(unit.Dp(440)), max(gtx.Dp(unit.Dp(220)), centerY-gtx.Dp(unit.Dp(18))))
 
 	popMacro := op.Record(gtx.Ops)
 	pgtx := gtx
 	pgtx.Constraints.Min = image.Pt(popW, 0)
 	pgtx.Constraints.Max = image.Pt(popW, popMaxH)
 
-	tabLabels := make([]string, len(hwGroups))
-	for i, g := range hwGroups {
-		tabLabels[i] = g.tab
-	}
-
+	countBadge := fmt.Sprintf("%d / %d", len(entries), totalCatalog)
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(pgtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.DockHeader(gtx, th, "Hardware & Systems Picker", nil)
+			return components.DockHeader(gtx, th, "Hardware & Systems", func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, countBadge)
+				lbl.TextSize = unit.Sp(12)
+				lbl.Font.Weight = font.SemiBold
+				lbl.Color = th.Pal.AccentPrimary
+				lbl.MaxLines = 1
+				return lbl.Layout(gtx)
+			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.SegmentedControlFull(gtx, th, tabLabels, p.hwCatTab, p.hwCatClicks[:], func(idx int) {
-					p.hwCatTab = idx
-					c.MarkDirty(app.DirtyLayout)
+			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				boxH := gtx.Dp(unit.Dp(32))
+				boxW := gtx.Constraints.Max.X
+				rect := image.Rect(0, 0, boxW, boxH)
+				rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(3)))
+				paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
+				borderCol := th.Pal.BorderSubtle
+				if gtx.Focused(&p.hwSearchEd) {
+					borderCol = th.Pal.AccentPrimary
+				}
+				paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+
+				sgtx := gtx
+				sgtx.Constraints = layout.Exact(rect.Max)
+				layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(sgtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							ed := material.Editor(th.Mat, &p.hwSearchEd, "Search 93 OEM/ATA items (name, ID, OEM, ATA, store)...")
+							ed.TextSize = unit.Sp(12.5)
+							ed.Color = th.Pal.TextPrimary
+							ed.HintColor = th.Pal.TextMuted
+							return ed.Layout(gtx)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if strings.TrimSpace(query) == "" {
+								return layout.Dimensions{}
+							}
+							return components.ToolButton(gtx, th, &p.hwSearchClear, "Clear", false, func() {
+								p.hwSearchEd.SetText("")
+								c.MarkDirty(app.DirtyLayout)
+							})
+						}),
+					)
 				})
+				return layout.Dimensions{Size: rect.Max}
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(2), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.SegmentedControlFull(gtx, th, HardwarePickerTabs[:3], p.hwCatTab, p.hwCatClicks[:3], func(idx int) {
+							p.hwCatTab = idx
+							p.hwSearchEd.SetText("")
+							c.MarkDirty(app.DirtyLayout)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							selRow2 := -1
+							if p.hwCatTab >= 3 {
+								selRow2 = p.hwCatTab - 3
+							}
+							return components.SegmentedControlFull(gtx, th, HardwarePickerTabs[3:], selRow2, p.hwCatClicks[3:], func(idx int) {
+								p.hwCatTab = idx + 3
+								p.hwSearchEd.SetText("")
+								c.MarkDirty(app.DirtyLayout)
+							})
+						})
+					}),
+				)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -905,56 +1266,88 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 			return layout.Dimensions{Size: sz}
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return p.hwMenuList.Layout(gtx, len(entries), func(gtx layout.Context, idx int) layout.Dimensions {
-					ent := entries[idx]
-					clk := p.hwItemClick(ent.ID)
-					for clk.Clicked(gtx) {
-						if _, err := c.AddHardwareFromCatalog(ent.ID); err == nil {
-							if ent.Mount == hardware.MountInternal && c.Shading == swrast.ShadingMatte {
-								c.ShowRCSOverlay = false
-								c.Shading = swrast.ShadingXRay
+			if len(entries) == 0 {
+				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, "No hardware matches search filter")
+					lbl.TextSize = unit.Sp(12.5)
+					lbl.Color = th.Pal.TextMuted
+					return lbl.Layout(gtx)
+				})
+			}
+			listDims := p.hwMenuList.Layout(gtx, len(entries), func(gtx layout.Context, idx int) layout.Dimensions {
+				ent := entries[idx]
+				clk := p.hwItemClick(ent.ID)
+				for clk.Clicked(gtx) {
+					snap := c.Store.Snapshot()
+					wasEmpty := snap == nil || (len(snap.Geometry.Fuselages) == 0 && len(snap.Geometry.Wings) == 0)
+					if _, err := c.AddHardwareFromCatalog(ent.ID); err != nil {
+						c.LogConsole("HW", "Failed to add %s: %v", ent.ID, err)
+					} else {
+						if ent.Mount == hardware.MountInternal && !wasEmpty && c.Shading == swrast.ShadingMatte {
+							c.ShowRCSOverlay = false
+							c.Shading = swrast.ShadingXRay
+						}
+						c.RebuildScene()
+						if wasEmpty {
+							if sc := c.Scene(); sc != nil && sc.Primary != nil && !sc.Primary.BBox.IsEmpty() {
+								c.Camera.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
+								c.MarkDirty(app.DirtyCamera)
 							}
-							c.RebuildScene()
-							c.LogConsole("HW", "Added hardware %s", ent.Name)
 						}
-						p.hwMenuOpen = false
-						c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+						c.LogConsole("HW", "Added hardware %s", ent.Name)
 					}
-					rowH := gtx.Dp(unit.Dp(36))
-					return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						rect := image.Rect(0, 0, popW, rowH)
-						if clk.Hovered() {
-							paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
-						} else if idx%2 == 1 {
-							paint.FillShape(gtx.Ops, th.Pal.BgRowAlt, clip.Rect(rect).Op())
-						}
-						if idx < len(entries)-1 {
-							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(popW, rowH)}.Op())
-						}
+					p.SetHardwareMenuOpen(false)
+					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+				}
+				rowH := gtx.Dp(unit.Dp(44))
+				return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					rect := image.Rect(0, 0, popW, rowH)
+					if clk.Hovered() {
+						paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
+					} else if idx%2 == 1 {
+						paint.FillShape(gtx.Ops, th.Pal.BgRowAlt, clip.Rect(rect).Op())
+					}
+					if idx < len(entries)-1 {
+						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(popW, rowH)}.Op())
+					}
 
-						spec := fmt.Sprintf("%.0f kg · %.1fm", ent.DryMassKg, ent.LengthM)
-						if ent.ThrustSLkN > 0 {
-							spec = fmt.Sprintf("%.0f kN · %.0f kg", ent.ThrustSLkN, ent.DryMassKg)
-						} else if ent.FuelCapacityKg > 0 {
-							spec = fmt.Sprintf("%.0f kg fuel · %.1fm", ent.FuelCapacityKg, ent.LengthM)
-						}
+					spec := fmt.Sprintf("%.0f kg · %.1fm", ent.DryMassKg, ent.LengthM)
+					if ent.ThrustSLkN > 0 {
+						spec = fmt.Sprintf("%.0f kN · %.0f kg", ent.ThrustSLkN, ent.DryMassKg)
+					} else if ent.FuelCapacityKg > 0 {
+						spec = fmt.Sprintf("%.0f kg fuel · %.1fm", ent.FuelCapacityKg, ent.LengthM)
+					}
+					metaParts := make([]string, 0, 3)
+					if ent.Manufacturer != "" {
+						metaParts = append(metaParts, ent.Manufacturer)
+					}
+					if ent.ATAChapter != "" {
+						metaParts = append(metaParts, ent.ATAChapter)
+					}
+					if ent.StoreType != "" {
+						metaParts = append(metaParts, ent.StoreType)
+					}
+					if len(metaParts) == 0 {
+						metaParts = append(metaParts, ent.ID, string(ent.Mount))
+					}
+					subLine := strings.Join(metaParts, " · ")
 
-						rgtx := gtx
-						rgtx.Constraints = layout.Exact(rect.Max)
-						layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
+					rgtx := gtx
+					rgtx.Constraints = layout.Exact(rect.Max)
+					layout.Inset{Left: unit.Dp(10), Right: unit.Dp(12), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceBetween}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 										lbl := material.Body2(th.Mat, ent.Name)
-										lbl.TextSize = unit.Sp(13)
+										lbl.TextSize = unit.Sp(12.5)
+										lbl.Font.Weight = font.Medium
 										lbl.MaxLines = 1
 										lbl.Color = th.Pal.TextPrimary
 										return lbl.Layout(gtx)
 									}),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return layout.Inset{Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 											lbl := material.Body2(th.Mat, spec)
 											lbl.TextSize = unit.Sp(12)
 											lbl.MaxLines = 1
@@ -963,18 +1356,35 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 										})
 									}),
 								)
-							})
-						})
-						return layout.Dimensions{Size: rect.Max}
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								lbl := material.Body2(th.Mat, subLine)
+								lbl.TextSize = unit.Sp(12)
+								lbl.MaxLines = 1
+								lbl.Color = th.Pal.TextMuted
+								return lbl.Layout(gtx)
+							}),
+						)
 					})
+					return layout.Dimensions{Size: rect.Max}
 				})
 			})
+			drawThinScrollbar(gtx, th, &p.hwMenuList, len(entries), listDims)
+			// Subtle bottom fade affordance when more entries remain below the fold
+			if p.hwMenuList.Position.First+p.hwMenuList.Position.Count < len(entries) && listDims.Size.Y > 24 {
+				fadeH := gtx.Dp(unit.Dp(14))
+				fadeCol := th.Pal.BgElevated
+				fadeCol.A = 190
+				fadeRect := image.Rect(0, listDims.Size.Y-fadeH, popW-gtx.Dp(unit.Dp(6)), listDims.Size.Y)
+				paint.FillShape(gtx.Ops, fadeCol, clip.Rect(fadeRect).Op())
+			}
+			return listDims
 		}),
 	)
 	popCall := popMacro.Stop()
 
 	box := image.Rect(0, 0, popW, dims.Size.Y)
-	popX := clampInt(centerX+gtx.Dp(unit.Dp(140)), 8, max(8, physW-popW-8))
+	popX := clampInt(centerX+gtx.Dp(unit.Dp(210)), 8, max(8, physW-popW-8))
 	popY := max(8, centerY-dims.Size.Y-gtx.Dp(unit.Dp(6)))
 	pOff := op.Offset(image.Pt(popX, popY)).Push(gtx.Ops)
 	paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(box).Op())
@@ -1074,7 +1484,7 @@ func (p *ViewportPanel) SelectInBox(start, end f32.Point, physW, physH int) bool
 		pt := f.OriginCAD
 		if len(f.Sections) > 0 {
 			mid := f.Sections[len(f.Sections)/2]
-			pt = math3d.Vec3{X: mid.StationX, Y: 0, Z: mid.CenterZ}
+			pt = f.OriginCAD.Add(math3d.Vec3{X: mid.StationX, Y: 0, Z: mid.CenterZ})
 		}
 		if inBox(pt) {
 			p.ctrl.SelectedComp = uint32(i + 1)
@@ -1106,135 +1516,467 @@ func (p *ViewportPanel) SelectInBox(start, end f32.Point, physW, physH int) bool
 	return false
 }
 
-func (p *ViewportPanel) buildGizmoDragCmd(comp uint32, axis int, deltaM float64) *model.FuncCommand {
-	if math.Abs(deltaM) < 1e-9 || axis < 0 || axis > 2 {
-		return nil
-	}
-	cur := p.ctrl.Store.Snapshot()
-	sel := int(comp)
-	if sel <= 0 {
-		return nil
-	}
-	nFus := len(cur.Geometry.Fuselages)
-	axisName := [3]string{"X", "Y", "Z"}[axis]
-	if sel <= nFus {
-		if axis == 1 {
-			// Fuselages are centerline-symmetric; skip no-op Y-axis commits.
-			return nil
+// QuantizeGizmoDelta quantizes a raw drag delta when snap is enabled:
+// Move and Scale quantize to 0.05 m; Rotate converts meters-of-drag (25 deg/m)
+// and quantizes to 5 degrees (returning degrees for Rotate, meters for Move/Scale).
+func QuantizeGizmoDelta(raw float64, mode string, snap bool) float64 {
+	if mode == "rotate" {
+		deg := raw * 25.0
+		if snap {
+			deg = math.Round(deg/5.0) * 5.0
 		}
-		fIdx := sel - 1
-		return &model.FuncCommand{
-			CmdID: fmt.Sprintf("gizmo-fus-%d-%s", fIdx, axisName),
-			Desc:  fmt.Sprintf("Move %s %+.2fm along %s", cur.Geometry.Fuselages[fIdx].Name, deltaM, axisName),
-			Paths: []string{"geometry.fuselages"},
-			DoFn: func(m *model.AircraftModel) error {
-				if fIdx < len(m.Geometry.Fuselages) {
-					for i := range m.Geometry.Fuselages[fIdx].Sections {
-						if axis == 0 {
-							m.Geometry.Fuselages[fIdx].Sections[i].StationX += deltaM
-						} else if axis == 2 {
-							m.Geometry.Fuselages[fIdx].Sections[i].CenterZ += deltaM
-						}
-					}
-				}
-				return nil
-			},
-			UndoFn: func(m *model.AircraftModel) error {
-				if fIdx < len(m.Geometry.Fuselages) {
-					for i := range m.Geometry.Fuselages[fIdx].Sections {
-						if axis == 0 {
-							m.Geometry.Fuselages[fIdx].Sections[i].StationX -= deltaM
-						} else if axis == 2 {
-							m.Geometry.Fuselages[fIdx].Sections[i].CenterZ -= deltaM
-						}
-					}
-				}
-				return nil
-			},
-		}
+		return deg
 	}
-	wIdx := sel - nFus - 1
-	if wIdx < 0 || wIdx >= len(cur.Geometry.Wings) {
-		return nil
+	if snap {
+		return math.Round(raw/0.05) * 0.05
 	}
-	return &model.FuncCommand{
-		CmdID: fmt.Sprintf("gizmo-wing-%d-%s", wIdx, axisName),
-		Desc:  fmt.Sprintf("Move %s %+.2fm along %s", cur.Geometry.Wings[wIdx].Name, deltaM, axisName),
-		Paths: []string{"geometry.wings"},
-		DoFn: func(m *model.AircraftModel) error {
-			if wIdx < len(m.Geometry.Wings) {
-				switch axis {
-				case 0:
-					m.Geometry.Wings[wIdx].OriginCAD.X += deltaM
-				case 1:
-					m.Geometry.Wings[wIdx].OriginCAD.Y += deltaM
-				case 2:
-					m.Geometry.Wings[wIdx].OriginCAD.Z += deltaM
-				}
-			}
-			return nil
-		},
-		UndoFn: func(m *model.AircraftModel) error {
-			if wIdx < len(m.Geometry.Wings) {
-				switch axis {
-				case 0:
-					m.Geometry.Wings[wIdx].OriginCAD.X -= deltaM
-				case 1:
-					m.Geometry.Wings[wIdx].OriginCAD.Y -= deltaM
-				case 2:
-					m.Geometry.Wings[wIdx].OriginCAD.Z -= deltaM
-				}
-			}
-			return nil
-		},
+	return raw
+}
+
+func (p *ViewportPanel) activeGizmoMode() string {
+	if p.ctrl == nil {
+		return "move"
+	}
+	switch {
+	case p.ctrl.ActiveTool == "scale" || p.ctrl.GizmoMode == scene.GizmoScale:
+		return "scale"
+	case p.ctrl.ActiveTool == "rotate":
+		return "rotate"
+	default:
+		return "move"
 	}
 }
 
-func (p *ViewportPanel) applyGizmoDrag(axis int, deltaM float64) {
-	if cmd := p.buildGizmoDragCmd(p.ctrl.SelectedComp, axis, deltaM); cmd != nil {
-		_ = p.ctrl.CommitEditInteractive(cmd)
+func (p *ViewportPanel) beginGizmoDrag(axis int) {
+	if p.ctrl == nil || axis < 0 || axis > 2 {
+		return
 	}
+	p.ctrl.CancelBackgroundRefresh()
+	p.gizmoAxis = axis
+	p.gizmoComp = p.ctrl.SelectedComp
+	p.gizmoHWID = p.ctrl.SelectedHardwareID
+	p.gizmoMode = p.activeGizmoMode()
+	p.gizmoAccumM = 0
+	p.gizmoHasOrigFus = false
+	p.gizmoHasOrigWng = false
+	p.gizmoHasOrigHW = false
+
+	if p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
+		if it := p.ctrl.LiveHardware.Find(p.gizmoHWID); it != nil {
+			p.gizmoOrigHW = *it
+			p.gizmoHasOrigHW = true
+		}
+	} else if cur := p.ctrl.Store.Snapshot(); cur != nil && p.gizmoComp > 0 {
+		sel := int(p.gizmoComp)
+		nFus := len(cur.Geometry.Fuselages)
+		if sel <= nFus {
+			p.gizmoOrigFus = cloneFuselageSpec(cur.Geometry.Fuselages[sel-1])
+			p.gizmoHasOrigFus = true
+		} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
+			p.gizmoOrigWing = cloneWingSpec(cur.Geometry.Wings[wIdx])
+			p.gizmoHasOrigWng = true
+		}
+	}
+	p.ctrl.ActiveGizmoAxis = axis
+	p.ctrl.RebuildScene()
+}
+
+func applyFuselageGizmoTransform(orig model.FuselageSpec, fIdx int, mode string, axis int, qVal float64) (model.FuselageSpec, bool) {
+	if math.Abs(qVal) < 1e-9 || axis < 0 || axis > 2 || len(orig.Sections) == 0 {
+		return orig, false
+	}
+	out := cloneFuselageSpec(orig)
+	switch mode {
+	case "scale":
+		switch axis {
+		case 0:
+			minX, maxX := out.Sections[0].StationX, out.Sections[len(out.Sections)-1].StationX
+			cx := 0.5 * (minX + maxX)
+			origLen := math.Max(maxX-minX, 0.2)
+			newLen := math.Max(0.08, origLen+qVal)
+			factor := newLen / origLen
+			for i := range out.Sections {
+				out.Sections[i].StationX = cx + (orig.Sections[i].StationX-cx)*factor
+			}
+		case 1:
+			maxW := 0.08
+			for _, s := range orig.Sections {
+				if s.Width > maxW {
+					maxW = s.Width
+				}
+			}
+			factor := math.Max(0.08, maxW+qVal) / maxW
+			for i := range out.Sections {
+				out.Sections[i].Width = math.Max(0.08, orig.Sections[i].Width*factor)
+				for k := range out.Sections[i].ContourYZ {
+					out.Sections[i].ContourYZ[k][0] *= factor
+				}
+			}
+		case 2:
+			maxH := 0.08
+			for _, s := range orig.Sections {
+				if s.Height > maxH {
+					maxH = s.Height
+				}
+			}
+			factor := math.Max(0.08, maxH+qVal) / maxH
+			for i := range out.Sections {
+				out.Sections[i].Height = math.Max(0.08, orig.Sections[i].Height*factor)
+				for k := range out.Sections[i].ContourYZ {
+					out.Sections[i].ContourYZ[k][1] *= factor
+				}
+			}
+		}
+		return out, true
+	case "rotate":
+		deg := clampF64(qVal, -30.0, 30.0)
+		rad := deg * math.Pi / 180.0
+		switch axis {
+		case 0:
+			// Roll offset: rotate open arc or custom contour points
+			if out.OpenLoop {
+				out.OpenArcStartDeg += deg
+				out.OpenArcEndDeg += deg
+				for i := range out.Sections {
+					out.Sections[i].OpenArcStartDeg += deg
+					out.Sections[i].OpenArcEndDeg += deg
+				}
+			} else {
+				cs, sn := math.Cos(rad), math.Sin(rad)
+				for i := range out.Sections {
+					for k, pt := range orig.Sections[i].ContourYZ {
+						out.Sections[i].ContourYZ[k] = [2]float64{
+							pt[0]*cs - pt[1]*sn,
+							pt[0]*sn + pt[1]*cs,
+						}
+					}
+				}
+			}
+		case 1:
+			// Pitch offset about fuselage longitudinal centroid
+			cx := 0.5 * (orig.Sections[0].StationX + orig.Sections[len(orig.Sections)-1].StationX)
+			sn := math.Sin(rad)
+			for i := range out.Sections {
+				out.Sections[i].CenterZ = orig.Sections[i].CenterZ + (orig.Sections[i].StationX-cx)*sn
+			}
+		case 2:
+			if fIdx == 0 {
+				return orig, false
+			}
+			out.OriginCAD.Y = orig.OriginCAD.Y + math.Sin(rad)*2.0
+		}
+		return out, true
+	default: // "move"
+		switch axis {
+		case 0:
+			for i := range out.Sections {
+				out.Sections[i].StationX += qVal
+			}
+		case 1:
+			if fIdx == 0 {
+				return orig, false
+			}
+			out.OriginCAD.Y += qVal
+		case 2:
+			for i := range out.Sections {
+				out.Sections[i].CenterZ += qVal
+			}
+		}
+		return out, true
+	}
+}
+
+func scaleAirfoilThickMax(af model.AirfoilSpec, delta float64) model.AirfoilSpec {
+	tc := af.ThickMax
+	if tc <= 0 {
+		tc = parseAirfoilThicknessRatio(af.Code)
+	}
+	newTC := clampF64(tc+delta*0.10, 0.05, 0.35)
+	af.ThickMax = newTC
+	if af.Type == "naca4" && len(af.Code) == 4 {
+		af.Code = fmt.Sprintf("%s%02d", af.Code[:2], int(math.Round(newTC*100.0)))
+	}
+	return af
+}
+
+func parseAirfoilThicknessRatio(code string) float64 {
+	s := strings.TrimSpace(code)
+	if len(s) >= 2 {
+		d1 := s[len(s)-2]
+		d2 := s[len(s)-1]
+		if d1 >= '0' && d1 <= '9' && d2 >= '0' && d2 <= '9' {
+			v := float64((d1-'0')*10+(d2-'0')) / 100.0
+			if v >= 0.03 && v <= 0.35 {
+				return v
+			}
+		}
+	}
+	return 0.12
+}
+
+func applyWingGizmoTransform(orig model.WingSpec, mode string, axis int, qVal float64) (model.WingSpec, bool) {
+	if math.Abs(qVal) < 1e-9 || axis < 0 || axis > 2 || len(orig.Sections) == 0 {
+		return orig, false
+	}
+	out := cloneWingSpec(orig)
+	switch mode {
+	case "scale":
+		switch axis {
+		case 0:
+			origRoot := math.Max(orig.Sections[0].Chord, 0.2)
+			factor := math.Max(0.05, origRoot+qVal) / origRoot
+			for i := range out.Sections {
+				out.Sections[i].Chord = math.Max(0.05, orig.Sections[i].Chord*factor)
+			}
+		case 1:
+			last := len(orig.Sections) - 1
+			origSpan := math.Max(orig.Sections[last].SpanY, 0.2)
+			factor := math.Max(0.05, origSpan+qVal) / origSpan
+			for i := range out.Sections {
+				if i == 0 && orig.Sections[i].SpanY == 0 {
+					continue
+				}
+				out.Sections[i].SpanY = math.Max(0.05, orig.Sections[i].SpanY*factor)
+				if i > 0 && out.Sections[i].SpanY <= out.Sections[i-1].SpanY+0.02 {
+					out.Sections[i].SpanY = out.Sections[i-1].SpanY + 0.02
+				}
+			}
+		case 2:
+			for i := range out.Sections {
+				out.Sections[i].Airfoil = scaleAirfoilThickMax(orig.Sections[i].Airfoil, qVal)
+			}
+		}
+		return out, true
+	case "rotate":
+		rad := qVal * math.Pi / 180.0
+		maxSweep := 75.0 * math.Pi / 180.0
+		maxDih := 90.0 * math.Pi / 180.0
+		maxTwist := 30.0 * math.Pi / 180.0
+		switch axis {
+		case 0:
+			for i := range out.Sections {
+				out.Sections[i].Dihedral = clampF64(orig.Sections[i].Dihedral+rad, -maxDih, maxDih)
+			}
+		case 1:
+			for i := range out.Sections {
+				out.Sections[i].TwistRad = clampF64(orig.Sections[i].TwistRad+rad, -maxTwist, maxTwist)
+			}
+		case 2:
+			for i := range out.Sections {
+				out.Sections[i].SweepRad = clampF64(orig.Sections[i].SweepRad+rad, -maxSweep, maxSweep)
+			}
+		}
+		return out, true
+	default: // "move"
+		switch axis {
+		case 0:
+			out.OriginCAD.X += qVal
+		case 1:
+			out.OriginCAD.Y += qVal
+			if out.Symmetric && out.OriginCAD.Y < 0 {
+				out.OriginCAD.Y = 0
+			}
+		case 2:
+			out.OriginCAD.Z += qVal
+		}
+		return out, true
+	}
+}
+
+func applyHardwareGizmoTransform(orig hardware.HardwareItem, mode string, axis int, qVal float64) (hardware.HardwareItem, bool) {
+	if math.Abs(qVal) < 1e-9 || axis < 0 || axis > 2 {
+		return orig, false
+	}
+	out := orig
+	switch mode {
+	case "scale":
+		switch axis {
+		case 0:
+			out.LengthM = math.Max(0.05, orig.LengthM+qVal)
+		case 1:
+			out.WidthM = math.Max(0.05, orig.WidthM+qVal)
+		case 2:
+			out.HeightM = math.Max(0.05, orig.HeightM+qVal)
+		}
+		return out, true
+	case "rotate":
+		// Hardware items are axis-aligned packaging primitives; ignore rotate no-op.
+		return orig, false
+	default: // "move"
+		switch axis {
+		case 0:
+			out.PositionCAD.X += qVal
+		case 1:
+			out.PositionCAD.Y += qVal
+			if out.Symmetric && out.PositionCAD.Y < 0 {
+				out.PositionCAD.Y = 0
+			}
+		case 2:
+			out.PositionCAD.Z += qVal
+		}
+		return out, true
+	}
+}
+
+func (p *ViewportPanel) restoreGizmoPreviewToOrig() {
+	p.ctrl.ClearPreview()
 }
 
 func (p *ViewportPanel) previewGizmoDrag() {
-	if p.gizmoHasPreview {
-		_, _ = p.ctrl.Store.Undo()
-		p.gizmoHasPreview = false
-	}
-	cmd := p.buildGizmoDragCmd(p.gizmoComp, p.gizmoAxis, p.gizmoAccumM)
-	if cmd == nil {
+	qVal := QuantizeGizmoDelta(p.gizmoAccumM, p.gizmoMode, p.ctrl.SnapMode)
+	if p.gizmoHasOrigHW && p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
+		hwClone := p.ctrl.LiveHardware.Clone()
+		if it := hwClone.Find(p.gizmoHWID); it != nil {
+			next, ok := applyHardwareGizmoTransform(p.gizmoOrigHW, p.gizmoMode, p.gizmoAxis, qVal)
+			if ok {
+				*it = next
+			} else {
+				*it = p.gizmoOrigHW
+			}
+			p.ctrl.SetPreviewHardware(hwClone)
+		}
 		return
 	}
-	if _, _, err := p.ctrl.Store.Commit(cmd); err == nil {
-		p.gizmoHasPreview = true
-		p.ctrl.RebuildScene()
-		p.ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+	cur := p.ctrl.Store.Snapshot()
+	if cur == nil || p.gizmoComp == 0 {
+		return
+	}
+	sel := int(p.gizmoComp)
+	nFus := len(cur.Geometry.Fuselages)
+	if p.gizmoHasOrigFus && sel <= nFus {
+		fIdx := sel - 1
+		clone, err := cur.Clone()
+		if err != nil {
+			return
+		}
+		next, ok := applyFuselageGizmoTransform(p.gizmoOrigFus, fIdx, p.gizmoMode, p.gizmoAxis, qVal)
+		if ok {
+			clone.Geometry.Fuselages[fIdx] = next
+		} else {
+			clone.Geometry.Fuselages[fIdx] = cloneFuselageSpec(p.gizmoOrigFus)
+		}
+		p.ctrl.SetPreviewModel(clone)
+		return
+	}
+	if p.gizmoHasOrigWng {
+		if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
+			clone, err := cur.Clone()
+			if err != nil {
+				return
+			}
+			next, ok := applyWingGizmoTransform(p.gizmoOrigWing, p.gizmoMode, p.gizmoAxis, qVal)
+			if ok {
+				clone.Geometry.Wings[wIdx] = next
+			} else {
+				clone.Geometry.Wings[wIdx] = cloneWingSpec(p.gizmoOrigWing)
+			}
+			p.ctrl.SetPreviewModel(clone)
+		}
 	}
 }
 
 func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 	axis := p.gizmoAxis
 	comp := p.gizmoComp
-	totalM := p.gizmoAccumM
-	hadPreview := p.gizmoHasPreview
+	hwID := p.gizmoHWID
+	mode := p.gizmoMode
+	qVal := QuantizeGizmoDelta(p.gizmoAccumM, mode, p.ctrl.SnapMode)
+	origFus, hasFus := p.gizmoOrigFus, p.gizmoHasOrigFus
+	origWing, hasWing := p.gizmoOrigWing, p.gizmoHasOrigWng
+	origHW, hasHW := p.gizmoOrigHW, p.gizmoHasOrigHW
+
+	// Always restore the in-place preview before either reverting (Cancel)
+	// or committing ONE coalesced Undo command (Release). Never wipes Redo on Cancel!
+	p.restoreGizmoPreviewToOrig()
 
 	p.gizmoAxis = -1
 	p.gizmoComp = 0
+	p.gizmoHWID = ""
 	p.gizmoAccumM = 0
-	p.gizmoHasPreview = false
+	p.gizmoHasOrigFus = false
+	p.gizmoHasOrigWng = false
+	p.gizmoHasOrigHW = false
 	p.ctrl.ActiveGizmoAxis = -1
 
-	if hadPreview {
-		_, _ = p.ctrl.Store.Undo()
-	}
-	if commit {
-		if cmd := p.buildGizmoDragCmd(comp, axis, totalM); cmd != nil {
-			_ = p.ctrl.CommitEditInteractive(cmd)
-			return
+	if commit && axis >= 0 && axis <= 2 {
+		axisName := [3]string{"X", "Y", "Z"}[axis]
+		if hasHW && hwID != "" {
+			if next, ok := applyHardwareGizmoTransform(origHW, mode, axis, qVal); ok {
+				p.ctrl.UpdateHardwareItem(hwID, func(it *hardware.HardwareItem) {
+					*it = next
+				})
+				return
+			}
+		} else if hasFus && comp > 0 {
+			fIdx := int(comp) - 1
+			if next, ok := applyFuselageGizmoTransform(origFus, fIdx, mode, axis, qVal); ok {
+				cmd := &model.FuncCommand{
+					CmdID: fmt.Sprintf("gizmo-%s-fus-%d-%s", mode, fIdx, axisName),
+					Desc:  fmt.Sprintf("%s %s along %s", strings.ToUpper(mode[:1])+mode[1:], origFus.Name, axisName),
+					Paths: []string{"geometry.fuselages", "ref"},
+					DoFn: func(m *model.AircraftModel) error {
+						if fIdx < len(m.Geometry.Fuselages) {
+							m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(next)
+						}
+						app.RecomputeReferenceGeom(m)
+						return nil
+					},
+					UndoFn: func(m *model.AircraftModel) error {
+						if fIdx < len(m.Geometry.Fuselages) {
+							m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(origFus)
+						}
+						app.RecomputeReferenceGeom(m)
+						return nil
+					},
+				}
+				_ = p.ctrl.CommitEditInteractive(cmd)
+				return
+			}
+		} else if hasWing && comp > 0 {
+			cur := p.ctrl.Store.Snapshot()
+			wIdx := int(comp) - len(cur.Geometry.Fuselages) - 1
+			if wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
+				if next, ok := applyWingGizmoTransform(origWing, mode, axis, qVal); ok {
+					cmd := &model.FuncCommand{
+						CmdID: fmt.Sprintf("gizmo-%s-wing-%d-%s", mode, wIdx, axisName),
+						Desc:  fmt.Sprintf("%s %s along %s", strings.ToUpper(mode[:1])+mode[1:], origWing.Name, axisName),
+						Paths: []string{"geometry.wings", "ref"},
+						DoFn: func(m *model.AircraftModel) error {
+							if wIdx < len(m.Geometry.Wings) {
+								m.Geometry.Wings[wIdx] = cloneWingSpec(next)
+							}
+							app.RecomputeReferenceGeom(m)
+							return nil
+						},
+						UndoFn: func(m *model.AircraftModel) error {
+							if wIdx < len(m.Geometry.Wings) {
+								m.Geometry.Wings[wIdx] = cloneWingSpec(origWing)
+							}
+							app.RecomputeReferenceGeom(m)
+							return nil
+						},
+					}
+					_ = p.ctrl.CommitEditInteractive(cmd)
+					return
+				}
+			}
 		}
 	}
 	p.ctrl.RebuildScene()
 	p.ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+}
+
+// SimulateGizmoDrag runs a full begin -> preview -> finish(commit) gizmo drag
+// sequence on the currently selected component or hardware item (used by tests).
+func (p *ViewportPanel) SimulateGizmoDrag(axis int, deltaM float64, commit bool) {
+	p.beginGizmoDrag(axis)
+	p.gizmoAccumM = deltaM
+	p.previewGizmoDrag()
+	p.finishGizmoDrag(commit)
+}
+
+func (p *ViewportPanel) applyGizmoDrag(axis int, deltaM float64) {
+	p.SimulateGizmoDrag(axis, deltaM, true)
 }
 
 func toolBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, fn func()) layout.FlexChild {

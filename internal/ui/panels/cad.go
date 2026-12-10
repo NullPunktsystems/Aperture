@@ -28,26 +28,26 @@ import (
 
 // ComponentTreePanel displays the calm Airframe Outline & interactive 2D Fuselage Cross-Section Editor.
 type ComponentTreePanel struct {
-	ctrl         *app.Controller
-	mode         int // 0=Outline, 1=Loop 2D
-	modeClicks   [2]widget.Clickable
-	btnNewBlank  widget.Clickable
-	btnAddWing   widget.Clickable
-	btnAddTail   widget.Clickable
-	btnAddFus    widget.Clickable
-	btnDelete    widget.Clickable
-	btnReqJump   widget.Clickable
-	itemClicks   []widget.Clickable
-	list         widget.List
-	btnPrevSta   widget.Clickable
-	btnNextSta   widget.Clickable
-	btnAddSta    widget.Clickable
-	btnDelSta    widget.Clickable
-	slStaW       widget.Float
-	slStaH       widget.Float
-	slStaZ       widget.Float
-	slStaExpTop  widget.Float
-	slStaExpBot  widget.Float
+	ctrl        *app.Controller
+	mode        int // 0=Outline, 1=Loop 2D
+	modeClicks  [2]widget.Clickable
+	btnNewBlank widget.Clickable
+	btnAddWing  widget.Clickable
+	btnAddTail  widget.Clickable
+	btnAddFus   widget.Clickable
+	btnDelete   widget.Clickable
+	btnReqJump  widget.Clickable
+	itemClicks  []widget.Clickable
+	list        widget.List
+	btnPrevSta  widget.Clickable
+	btnNextSta  widget.Clickable
+	btnAddSta   widget.Clickable
+	btnDelSta   widget.Clickable
+	slStaW      widget.Float
+	slStaH      widget.Float
+	slStaZ      widget.Float
+	slStaExpTop widget.Float
+	slStaExpBot widget.Float
 }
 
 func (p *ComponentTreePanel) ID() dock.PanelID { return "component_tree" }
@@ -91,12 +91,16 @@ func (p *ComponentTreePanel) layoutOutline(gtx layout.Context, th *theme.Theme, 
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return components.ActionButton(gtx, th, &p.btnAddWing, "+ Wing", false, color.NRGBA{}, func() { p.addWing("main_wing", "Wing", 4.0, 2.2, 1.0, 0.35, 0.05, true, math3d.Vec3{X: 6.0, Y: 0.6, Z: 0.0}) })
+							return components.ActionButton(gtx, th, &p.btnAddWing, "+ Wing", false, color.NRGBA{}, func() {
+								p.addWing("main_wing", "Wing", 4.0, 2.2, 1.0, 0.35, 0.05, true, math3d.Vec3{X: 6.0, Y: 0.6, Z: 0.0})
+							})
 						})
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return components.ActionButton(gtx, th, &p.btnAddTail, "+ Tail", false, color.NRGBA{}, func() { p.addWing("vstab", "Tail", 2.4, 2.0, 0.7, 0.60, math.Pi/2, false, math3d.Vec3{X: 11.2, Y: 0.0, Z: 0.55}) })
+							return components.ActionButton(gtx, th, &p.btnAddTail, "+ Tail", false, color.NRGBA{}, func() {
+								p.addWing("vstab", "Tail", 2.4, 2.0, 0.7, 0.60, math.Pi/2, false, math3d.Vec3{X: 11.2, Y: 0.0, Z: 0.55})
+							})
 						})
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -150,7 +154,7 @@ func (p *ComponentTreePanel) layoutOutline(gtx layout.Context, th *theme.Theme, 
 							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									lbl := material.Body2(th.Mat, title)
-									lbl.TextSize = unit.Sp(11.5)
+									lbl.TextSize = unit.Sp(12.5)
 									lbl.MaxLines = 1
 									if isSelected {
 										lbl.Font.Weight = font.SemiBold
@@ -162,7 +166,7 @@ func (p *ComponentTreePanel) layoutOutline(gtx layout.Context, th *theme.Theme, 
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									sub := material.Body2(th.Mat, meta)
-									sub.TextSize = unit.Sp(9.5)
+									sub.TextSize = unit.Sp(12)
 									sub.MaxLines = 1
 									if isSelected {
 										sub.Color = color.NRGBA{R: 230, G: 238, B: 250, A: 225}
@@ -193,7 +197,7 @@ func (p *ComponentTreePanel) layoutOutline(gtx layout.Context, th *theme.Theme, 
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								lbl := material.Body2(th.Mat, "Requirements")
-								lbl.TextSize = unit.Sp(10)
+								lbl.TextSize = unit.Sp(12)
 								lbl.Color = th.Pal.TextSecondary
 								return lbl.Layout(gtx)
 							}),
@@ -258,7 +262,7 @@ func (p *ComponentTreePanel) layoutCrossSectionEditor(gtx layout.Context, th *th
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, fmt.Sprintf("Loop %d/%d  (X=%.2fm)", sIdx+1, nSta, sec.StationX))
-						lbl.TextSize = unit.Sp(10)
+						lbl.TextSize = unit.Sp(12)
 						lbl.Font.Weight = font.SemiBold
 						lbl.Color = th.Pal.TextPrimary
 						return layout.Center.Layout(gtx, lbl.Layout)
@@ -547,12 +551,12 @@ func (p *ComponentTreePanel) deleteSelected() {
 // segmented tabs: [Shape | Airfoil | Moving | Paint] (or [Parts | Shape | Airfoil | Moving | Paint]
 // in responsive compact 2-column mode < 1240dp).
 type PropertyInspectorPanel struct {
-	ctrl           *app.Controller
-	tab            int // 0=Shape, 1=Airfoil, 2=Moving, 3=Paint, -1=Parts (compact mode only)
-	tabClicks      [4]widget.Clickable
-	compactClicks  [5]widget.Clickable
-	embeddedTree   *ComponentTreePanel
-	list           widget.List
+	ctrl          *app.Controller
+	tab           int // 0=Shape, 1=Airfoil, 2=Moving, 3=Paint, -1=Parts (compact mode only)
+	tabClicks     [4]widget.Clickable
+	compactClicks [5]widget.Clickable
+	embeddedTree  *ComponentTreePanel
+	list          widget.List
 
 	// Shape sliders (Wing & Fuselage)
 	slSpan    widget.Float
@@ -1075,11 +1079,17 @@ func (p *PropertyInspectorPanel) movingTabRows(gtx layout.Context, th *theme.The
 			if dRCS > 5.0 {
 				rcsTone = components.ToneCaution
 			}
+			clashTone := components.ToneNominal
+			clashBadge := "CLEAR"
+			if len(c.LiveClashes) > 0 {
+				clashTone = components.ToneCritical
+				clashBadge = "CLASH"
+			}
 			return components.KPIGrid(gtx, th, 2, []components.KPI{
 				{Label: "Delta CD0", Value: fmt.Sprintf("%+.4f", dCD0)},
 				{Label: "Delta CL_max", Value: fmt.Sprintf("%+.2f", dCLMax)},
 				{Label: "Delta RCS", Value: fmt.Sprintf("+%.1f dB", dRCS), Badge: "LIVE", Tone: rcsTone},
-				{Label: "Clearance", Value: "0 Clashes", Badge: "CLEAR", Tone: components.ToneNominal},
+				{Label: "Clearance", Value: fmt.Sprintf("%d Clashes", len(c.LiveClashes)), Badge: clashBadge, Tone: clashTone},
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1516,7 +1526,10 @@ func cloneWingSpec(w model.WingSpec) model.WingSpec {
 
 func cloneFuselageSpec(f model.FuselageSpec) model.FuselageSpec {
 	cp := f
-	cp.Sections = append([]model.FuselageSection(nil), f.Sections...)
+	cp.Sections = make([]model.FuselageSection, len(f.Sections))
+	for i, sec := range f.Sections {
+		cp.Sections[i] = cloneFuselageSection(sec)
+	}
 	return cp
 }
 
