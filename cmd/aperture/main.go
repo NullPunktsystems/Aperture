@@ -770,6 +770,40 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						ctrl.MarkDirty(uiapp.DirtyLayout)
 					}
 				}
+			} else if ctrl.LiveFlyActive {
+				const optFly = key.ModShift | key.ModCtrl | key.ModAlt
+				for {
+					ev, ok := gtx.Event(
+						key.Filter{Name: "W", Optional: optFly},
+						key.Filter{Name: "S", Optional: optFly},
+						key.Filter{Name: "A", Optional: optFly},
+						key.Filter{Name: "D", Optional: optFly},
+						key.Filter{Name: "Q", Optional: optFly},
+						key.Filter{Name: "E", Optional: optFly},
+						key.Filter{Name: key.NameUpArrow, Optional: optFly},
+						key.Filter{Name: key.NameDownArrow, Optional: optFly},
+						key.Filter{Name: key.NameLeftArrow, Optional: optFly},
+						key.Filter{Name: key.NameRightArrow, Optional: optFly},
+						key.Filter{Name: key.NameShift, Optional: optFly},
+						key.Filter{Name: key.NameCtrl, Optional: optFly},
+						key.Filter{Name: "F", Optional: optFly},
+						key.Filter{Name: "B", Optional: optFly},
+						key.Filter{Name: "G", Optional: optFly},
+						key.Filter{Name: "C", Optional: optFly},
+						key.Filter{Name: "1", Optional: optFly},
+						key.Filter{Name: "2", Optional: optFly},
+						key.Filter{Name: "3", Optional: optFly},
+						key.Filter{Name: "4", Optional: optFly},
+						key.Filter{Name: "R", Optional: optFly},
+						key.Filter{Name: key.NameEscape, Optional: optFly},
+					)
+					if !ok {
+						break
+					}
+					if ke, ok := ev.(key.Event); ok {
+						panels.HandleFlyKeyInput(ctrl, string(ke.Name), ke.State == key.Press)
+					}
+				}
 			} else {
 				for {
 					ev, ok := gtx.Event(

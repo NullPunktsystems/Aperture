@@ -126,9 +126,10 @@ type ViewportPanel struct {
 	cacheValid bool
 	cacheKey   viewportCacheKey
 	cachedOp   paint.ImageOp
-	lastAspect float64
-	lastW      int
-	lastH      int
+	lastAspect  float64
+	lastW       int
+	lastH       int
+	lastFlyTime time.Time
 
 	dragging        bool
 	panMode         bool
@@ -427,6 +428,22 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		now = time.Now()
 	}
 	focusGliding := p.ctrl.StepCameraGlide(now)
+	liveFlying := p.ctrl.LiveFlyActive
+	if liveFlying {
+		dt := 1.0 / 60.0
+		if !p.lastFlyTime.IsZero() {
+			dt = now.Sub(p.lastFlyTime).Seconds()
+			if dt < 0.004 {
+				dt = 0.004
+			} else if dt > 0.05 {
+				dt = 0.05
+			}
+		}
+		p.lastFlyTime = now
+		p.ctrl.StepLiveFlight(dt)
+	} else {
+		p.lastFlyTime = time.Time{}
+	}
 
 	if p.ctxMenuOpen || p.addMenuOpen || p.hwMenuOpen || p.ctrl.IsCyclesOverlayOpen() || p.ctrl.IsFocusActive() {
 		for {
@@ -604,7 +621,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	}
 
 	p.renderMu.Lock()
-	interactive := p.dragging || p.panMode || p.gizmoAxis >= 0 || p.marqueeActive || p.ctrl.Animating || p.ctrl.HasPreviewModel() || focusGliding
+	interactive := p.dragging || p.panMode || p.gizmoAxis >= 0 || p.marqueeActive || p.ctrl.Animating || p.ctrl.HasPreviewModel() || focusGliding || liveFlying
 	isPathTrace := p.ctrl.Shading == swrast.ShadingPathTrace
 	effectiveShading := p.ctrl.Shading
 	if isPathTrace && interactive {
@@ -612,6 +629,10 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		if p.vk != nil {
 			p.vk.ResetPathTraceAccum()
 		}
+	}
+	renderCam := p.ctrl.Camera
+	if liveFlying {
+		renderCam = p.ctrl.ChaseCamera(p.ctrl.Camera)
 	}
 	useSSAA := p.vk == nil && !interactive
 	useFXAA := p.vk == nil && interactive
@@ -631,7 +652,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	}
 	key := viewportCacheKey{
 		sceneVersion:   p.ctrl.SceneVersion(),
-		camera:         p.ctrl.Camera,
+		camera:         renderCam,
 		shading:        effectiveShading,
 		colormap:       p.ctrl.Colormap,
 		showMachCone:   p.ctrl.ShowMachCone,
@@ -668,7 +689,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		opts := swrast.Options{
 			Width:        physW,
 			Height:       physH,
-			Camera:       p.ctrl.Camera,
+			Camera:       renderCam,
 			Shading:      effectiveShading,
 			ColormapName: p.ctrl.Colormap,
 			ShowColorbar: effectiveShading == swrast.ShadingColormap,
@@ -711,7 +732,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	liveRTHasGPU := p.vk != nil
 	p.renderMu.Unlock()
 
-	if focusGliding || (usePathTracePass && liveRTHasGPU && !cyclesModalOpen && ptSamples > 0 && ptSamples < LiveRTMaxSamples) {
+	if liveFlying || focusGliding || (usePathTracePass && liveRTHasGPU && !cyclesModalOpen && ptSamples > 0 && ptSamples < LiveRTMaxSamples) {
 		gtx.Execute(op.InvalidateCmd{})
 	}
 
@@ -749,15 +770,19 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 
 	area.Pop()
 
-	// Overlay sleek Flyout-inspired floating HUD clusters in 3D modeling mode
-	if p.ctrl.ActiveWorkspace() == app.WorkspaceModel && physW >= 520 && physH >= 240 {
-		p.layoutFloatingHUD(gtx, th, physW, physH)
-	}
-	if isPathTrace && physW >= 320 && physH >= 160 {
-		p.layoutLiveRTStatusPill(gtx, th, physW, physH, ptSamples, liveRTHasGPU)
-	}
-	if p.ctrl.IsFocusActive() && physW >= 360 && physH >= 180 {
-		p.layoutFocusPill(gtx, th, physW, physH)
+	// Overlay Fighter HUD in interactive 3D Live Fly Mode, or Flyout-inspired CAD HUD in Modeling mode.
+	if liveFlying {
+		LayoutFlyViewportOverlay(gtx, th, p.ctrl)
+	} else {
+		if p.ctrl.ActiveWorkspace() == app.WorkspaceModel && physW >= 520 && physH >= 240 {
+			p.layoutFloatingHUD(gtx, th, physW, physH)
+		}
+		if isPathTrace && physW >= 320 && physH >= 160 {
+			p.layoutLiveRTStatusPill(gtx, th, physW, physH, ptSamples, liveRTHasGPU)
+		}
+		if p.ctrl.IsFocusActive() && physW >= 360 && physH >= 180 {
+			p.layoutFocusPill(gtx, th, physW, physH)
+		}
 	}
 	if cyclesModalOpen && physW >= 360 && physH >= 240 {
 		p.layoutCyclesOverlay(gtx, th, physW, physH)
