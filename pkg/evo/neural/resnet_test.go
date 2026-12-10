@@ -169,3 +169,86 @@ func TestColabL4PretrainedGoVsPyTorchParity(t *testing.T) {
 		})
 	}
 }
+
+func TestResNetEnsembleForwardWithGradFiniteDiffParity(t *testing.T) {
+	activations := []string{"silu", "gelu", "relu", "tanh"}
+	const eps = 1e-6
+
+	for _, act := range activations {
+		t.Run(act, func(t *testing.T) {
+			ens := NewResNetEnsemble(ResNetConfig{
+				Name:         "GradCheck-" + act,
+				InputNames:   []string{"x0", "x1", "x2", "x3"},
+				OutputNames:  []string{"y0", "y1", "y2"},
+				HiddenDim:    16,
+				NumBlocks:    3,
+				Activation:   act,
+				EnsembleSize: 3,
+				Seed:         101,
+			})
+			// Non-trivial z-score statistics and affine LayerNorm parameters.
+			ens.Checkpoint.XMean = []float64{1.2, -0.5, 10.0, 0.04}
+			ens.Checkpoint.XStd = []float64{2.5, 0.8, 4.0, 0.02}
+			ens.Checkpoint.YMean = []float64{-3.0, 50.0, 0.7}
+			ens.Checkpoint.YStd = []float64{4.2, 12.5, 0.3}
+			for mi := range ens.Checkpoint.Members {
+				for bi := range ens.Checkpoint.Members[mi].Blocks {
+					for j := range ens.Checkpoint.Members[mi].Blocks[bi].LN.Gamma {
+						ens.Checkpoint.Members[mi].Blocks[bi].LN.Gamma[j] = 0.7 + 0.05*float64(j)
+						ens.Checkpoint.Members[mi].Blocks[bi].LN.Beta[j] = -0.1 + 0.02*float64(j)
+					}
+				}
+				for j := range ens.Checkpoint.Members[mi].FinalLN.Gamma {
+					ens.Checkpoint.Members[mi].FinalLN.Gamma[j] = 1.2 - 0.03*float64(j)
+					ens.Checkpoint.Members[mi].FinalLN.Beta[j] = 0.05 * float64(j)
+				}
+			}
+
+			x := []float64{1.75, -0.22, 8.6, 0.051}
+			w := []float64{1.5, -0.75, 2.25}
+
+			pred, jac, gradX := ens.ForwardWithGrad(x, w)
+			predS, gradXS := ens.ScalarGrad(x, w)
+			predRef := ens.Predict(x)
+
+			for d := range predRef.Mean {
+				if math.Abs(pred.Mean[d]-predRef.Mean[d]) > 1e-12 {
+					t.Fatalf("ForwardWithGrad mean[%d] mismatch: got %.12g want %.12g", d, pred.Mean[d], predRef.Mean[d])
+				}
+				if math.Abs(predS.Mean[d]-predRef.Mean[d]) > 1e-12 {
+					t.Fatalf("ScalarGrad mean[%d] mismatch: got %.12g want %.12g", d, predS.Mean[d], predRef.Mean[d])
+				}
+			}
+
+			maxJacErr := 0.0
+			for i := range x {
+				xp := append([]float64(nil), x...)
+				xm := append([]float64(nil), x...)
+				xp[i] += eps
+				xm[i] -= eps
+				pp := ens.Predict(xp)
+				pm := ens.Predict(xm)
+
+				fdScalar := 0.0
+				for d := range pp.Mean {
+					fd := (pp.Mean[d] - pm.Mean[d]) / (2.0 * eps)
+					err := math.Abs(jac[d][i] - fd)
+					if err > maxJacErr {
+						maxJacErr = err
+					}
+					if err > 1e-4 {
+						t.Fatalf("act=%s J[%d][%d] analytic=%.10g fd=%.10g (|err|=%.3e)", act, d, i, jac[d][i], fd, err)
+					}
+					fdScalar += w[d] * fd
+				}
+				if math.Abs(gradX[i]-fdScalar) > 1e-4 {
+					t.Fatalf("act=%s gradX[%d] analytic=%.10g fd=%.10g", act, i, gradX[i], fdScalar)
+				}
+				if math.Abs(gradXS[i]-gradX[i]) > 1e-11 {
+					t.Fatalf("act=%s ScalarGrad[%d]=%.12g != ForwardWithGrad gradX[%d]=%.12g", act, i, gradXS[i], i, gradX[i])
+				}
+			}
+			t.Logf("ResNetEnsemble(%s) max Jacobian |analytic - fd| = %.3e", act, maxJacErr)
+		})
+	}
+}

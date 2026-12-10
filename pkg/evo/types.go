@@ -24,6 +24,7 @@ const (
 	PartWingboxRibTopology PartKind = "wingbox_rib_topology"
 	PartStealthChineTail   PartKind = "stealth_chine_tail"
 	PartSDuctNozzle        PartKind = "sduct_nozzle"
+	PartFullAircraft       PartKind = "full_aircraft"
 )
 
 // ComputeBackendKind re-exports compute.BackendKind for ergonomic callers.
@@ -72,27 +73,33 @@ type EvolutionConfig struct {
 	Backend          ComputeBackendKind `json:"backend"`
 	ColabGPU         ColabGPU           `json:"colab_gpu"`
 	AutoPolicy       AutoOffloadPolicy  `json:"auto_policy"`
-	PopSize          int                `json:"pop_size"`
-	Generations      int                `json:"generations"`
-	Seed             int64              `json:"seed"`
-	CrossoverProb    float64            `json:"crossover_prob"`    // SBX crossover probability (default 0.9)
-	MutationProb     float64            `json:"mutation_prob"`     // Per-gene polynomial mutation prob (default 1/N)
-	EtaC             float64            `json:"eta_c"`             // SBX distribution index (default 15)
-	EtaM             float64            `json:"eta_m"`             // Polynomial mutation index (default 20)
-	FlightMach       float64            `json:"flight_mach"`       // Design point Mach
-	AltitudeM        float64            `json:"altitude_m"`        // Design point altitude [m]
-	AlphaDeg         float64            `json:"alpha_deg"`         // Design AoA [deg]
-	MinThickness     float64            `json:"min_thickness"`     // Airfoil min t/c constraint
-	MaxThickness     float64            `json:"max_thickness"`     // Airfoil max t/c constraint
+	PopSize            int                  `json:"pop_size"`                 // Population size (8..128, default 16)
+	Generations        int                  `json:"generations"`              // Evolution loops (5..500, default 20)
+	Seed               int64                `json:"seed"`
+	CrossoverProb      float64              `json:"crossover_prob"`           // SBX crossover probability (default 0.9)
+	MutationProb       float64              `json:"mutation_prob"`            // Per-gene polynomial mutation prob (default 1/N)
+	MutationSigma      float64              `json:"mutation_sigma,omitempty"` // Mutation perturbation scale (default 0.25)
+	EtaC               float64              `json:"eta_c"`                    // SBX distribution index (default 15)
+	EtaM               float64              `json:"eta_m"`                    // Polynomial mutation index (default 20)
+	FlightMach         float64              `json:"flight_mach"`              // Design point Mach
+	TargetMach         float64              `json:"target_mach,omitempty"`    // Optional UI alias for FlightMach
+	AltitudeM          float64              `json:"altitude_m"`               // Design point altitude [m]
+	AlphaDeg           float64              `json:"alpha_deg"`                // Design AoA [deg]
+	MinThickness       float64              `json:"min_thickness"`            // Airfoil min t/c constraint
+	MaxThickness       float64              `json:"max_thickness"`            // Airfoil max t/c constraint
+	MinStaticMarginPct float64              `json:"min_static_margin_pct,omitempty"` // Optional static margin floor [% MAC]
+	MaxRCSdBsm         float64              `json:"max_rcs_dbsm,omitempty"`          // Optional frontal RCS ceiling [dBsm] (0 = disabled)
 	SIMPConfig       *topology.SIMPConfig `json:"simp_config,omitempty"`
 	TargetWingID     string             `json:"target_wing_id,omitempty"` // Optional wing ID override
 	ColabClient      *colab.Client      `json:"-"`                        // Optional injected Colab client for tests/UI
 
 	// Online Neural-Ensemble Surrogate-Assisted Evolution settings (pkg/evo/neural)
-	UseNeuralSurrogate bool    `json:"use_neural_surrogate"` // Enable 5-MLP deep ensemble UCB screening
-	SurrogateOversample int    `json:"surrogate_oversample"` // Oversampling factor before screening (default 10)
-	SurrogateBeta      float64 `json:"surrogate_beta"`       // UCB/LCB exploration weight (default 1.25)
-	SurrogateWarmup    int     `json:"surrogate_warmup"`     // Minimum exact evals before surrogate activates (default 16)
+	UseNeuralSurrogate  bool             `json:"use_neural_surrogate"` // Enable 5-MLP deep ensemble UCB screening
+	SurrogateOversample int              `json:"surrogate_oversample"` // Oversampling factor before screening (default 10)
+	SurrogateBeta       float64          `json:"surrogate_beta"`       // UCB/LCB exploration weight (default 1.25)
+	SurrogateWarmup     int              `json:"surrogate_warmup"`     // Minimum exact evals before surrogate activates (default 16)
+	UseMAPElites        bool             `json:"use_map_elites,omitempty"`
+	MAPElitesConfig     *MAPElitesConfig `json:"map_elites_config,omitempty"`
 }
 
 // Normalized fills zero fields with deterministic aerospace defaults.
@@ -114,9 +121,13 @@ func (c EvolutionConfig) Normalized() EvolutionConfig {
 	}
 	if c.PopSize < 4 {
 		c.PopSize = 16
+	} else if c.PopSize > 128 {
+		c.PopSize = 128
 	}
 	if c.Generations < 1 {
-		c.Generations = 12
+		c.Generations = 20
+	} else if c.Generations > 500 {
+		c.Generations = 500
 	}
 	if c.Seed == 0 {
 		c.Seed = 42
@@ -124,11 +135,17 @@ func (c EvolutionConfig) Normalized() EvolutionConfig {
 	if c.CrossoverProb <= 0 || c.CrossoverProb > 1 {
 		c.CrossoverProb = 0.9
 	}
+	if c.MutationSigma <= 0 || c.MutationSigma > 1.0 {
+		c.MutationSigma = 0.25
+	}
 	if c.EtaC <= 0 {
 		c.EtaC = 15.0
 	}
 	if c.EtaM <= 0 {
 		c.EtaM = 20.0
+	}
+	if c.TargetMach > 0 && c.FlightMach <= 0 {
+		c.FlightMach = c.TargetMach
 	}
 	if c.FlightMach <= 0 {
 		if c.Part == PartAirfoilCST {
@@ -136,6 +153,9 @@ func (c EvolutionConfig) Normalized() EvolutionConfig {
 		} else {
 			c.FlightMach = 0.85
 		}
+	}
+	if c.TargetMach <= 0 {
+		c.TargetMach = c.FlightMach
 	}
 	if c.AltitudeM <= 0 {
 		c.AltitudeM = 6000.0
@@ -164,6 +184,8 @@ func (c EvolutionConfig) WorkloadScore() int {
 		mult = 3
 	case PartSDuctNozzle:
 		mult = 2
+	case PartFullAircraft:
+		mult = 8
 	default:
 		mult = 1
 	}
@@ -220,6 +242,7 @@ type EvolutionResult struct {
 	ParetoFront     []Candidate          `json:"pareto_front"`
 	History         []GenerationEvent    `json:"history"`
 	TopologyResult  *topology.SIMPResult `json:"topology_result,omitempty"`
+	MAPElites       *MAPElitesArchive    `json:"map_elites,omitempty"`
 	ElapsedMS       int64                `json:"elapsed_ms"`
 	FallbackWarning string               `json:"fallback_warning,omitempty"`
 }
@@ -270,6 +293,8 @@ func changedPathsForPart(part PartKind) []string {
 		return []string{"geometry.wings.vtail"}
 	case PartSDuctNozzle:
 		return []string{"geometry.nacelles"}
+	case PartFullAircraft:
+		return []string{"geometry.wings", "geometry.fuselages", "propulsion", "ref", "meta.tags"}
 	default:
 		return []string{"geometry"}
 	}
@@ -451,6 +476,113 @@ func mutateModelForCandidate(m *model.AircraftModel, cand Candidate) error {
 		}
 		m.Meta.Tags = appendUniqueTag(m.Meta.Tags, fmt.Sprintf("evo_sduct_offset_%.2f", offsetRatio))
 		m.Meta.Tags = appendUniqueTag(m.Meta.Tags, fmt.Sprintf("evo_nozzle_ar_%.2f", nozzleAR))
+		return nil
+
+	case PartFullAircraft:
+		// 11-gene full-aircraft genome:
+		// [0] wingSweepDeg (-35..+55), [1] halfSpanM, [2] taper, [3] tcRatio,
+		// [4] tailAreaFrac, [5] tailArmFrac, [6] vtailCantDeg, [7] fuseFineness,
+		// [8] engineOPR, [9] engineBPR, [10] cgFracMAC
+		if len(cand.Genome) < 11 {
+			return fmt.Errorf("evo: invalid full_aircraft genome length %d", len(cand.Genome))
+		}
+		sweepRad := cand.Genome[0] * math.Pi / 180.0
+		halfSpan := cand.Genome[1]
+		taper := cand.Genome[2]
+		tc := cand.Genome[3]
+		tailAreaFrac := cand.Genome[4]
+		tailArmFrac := cand.Genome[5]
+		cantRad := cand.Genome[6] * math.Pi / 180.0
+		fineness := cand.Genome[7]
+		opr := cand.Genome[8]
+		bpr := cand.Genome[9]
+		cgFrac := cand.Genome[10]
+
+		// 1. Update main wing planform & thickness
+		if wIdx := findWingByRoles(m, "main_wing", "wing"); wIdx >= 0 {
+			w := &m.Geometry.Wings[wIdx]
+			if len(w.Sections) >= 2 {
+				rootChord := w.Sections[0].Chord
+				if rootChord <= 0 {
+					rootChord = 3.5
+				}
+				tipChord := rootChord * taper
+				last := len(w.Sections) - 1
+				for i := 0; i <= last; i++ {
+					eta := float64(i) / float64(last)
+					w.Sections[i].SpanY = halfSpan * eta
+					w.Sections[i].Chord = rootChord + (tipChord-rootChord)*eta
+					w.Sections[i].SweepRad = sweepRad
+					w.Sections[i].Airfoil = model.AirfoilSpec{Type: "biconvex", ThickMax: tc}
+				}
+				if ew, err := component.EvaluateWing(*w, 17); err == nil && ew.Metrics.PlanformArea > 0 {
+					m.Ref.SRef = ew.Metrics.PlanformArea
+					m.Ref.BRef = ew.Metrics.Span
+					m.Ref.CRef = ew.Metrics.MAC
+					m.Ref.MRCCAD = math3d.Vec3{
+						X: ew.Metrics.MACLE.X + cgFrac*ew.Metrics.MAC,
+						Y: ew.Metrics.MACLE.Y,
+						Z: ew.Metrics.MACLE.Z,
+					}
+				}
+			}
+		}
+
+		// 2. Update V-tail / vertical stabilizer cant
+		if tIdx := findWingByRoles(m, "vtail", "vstab"); tIdx >= 0 {
+			tw := &m.Geometry.Wings[tIdx]
+			tw.Role = "vtail"
+			tw.Symmetric = true
+			dihed := math.Pi/2.0 - cantRad
+			for si := range tw.Sections {
+				tw.Sections[si].Dihedral = dihed
+			}
+		}
+
+		// 3. Scale horizontal stabilizer or canard area & arm when present
+		fuseLen := 15.0
+		if len(m.Geometry.Fuselages) > 0 && len(m.Geometry.Fuselages[0].Sections) >= 2 {
+			f := &m.Geometry.Fuselages[0]
+			fuseLen = math.Max(4.0, f.Sections[len(f.Sections)-1].StationX-f.Sections[0].StationX)
+			// Adjust fuselage cross-section width/height subtly toward target fineness
+			maxD := 0.0
+			for _, sec := range f.Sections {
+				if sec.Width > maxD {
+					maxD = sec.Width
+				}
+			}
+			if maxD > 0.2 && fineness > 4.0 {
+				targetD := fuseLen / fineness
+				scaleD := math.Max(0.75, math.Min(1.25, targetD/maxD))
+				for si := range f.Sections {
+					f.Sections[si].Width *= scaleD
+					f.Sections[si].Height *= scaleD
+				}
+			}
+		}
+		if hIdx := findWingByRoles(m, "hstab", "canard"); hIdx >= 0 {
+			hw := &m.Geometry.Wings[hIdx]
+			if len(hw.Sections) >= 2 {
+				scaleA := math.Sqrt(math.Max(0.5, math.Min(1.8, tailAreaFrac/0.22)))
+				for si := range hw.Sections {
+					hw.Sections[si].SpanY *= scaleA
+					hw.Sections[si].Chord *= scaleA
+				}
+				if hw.Role == "canard" {
+					hw.OriginCAD.X = math.Max(1.0, m.Ref.MRCCAD.X-tailArmFrac*fuseLen*0.65)
+				} else {
+					hw.OriginCAD.X = math.Min(fuseLen-1.0, m.Ref.MRCCAD.X+tailArmFrac*fuseLen)
+				}
+			}
+		}
+
+		// 4. Update propulsion cycle OPR/BPR when present
+		for pi := range m.Propulsion {
+			m.Propulsion[pi].OPR = opr
+			m.Propulsion[pi].BypassRatio = bpr
+		}
+		m.Meta.Tags = appendUniqueTag(m.Meta.Tags, fmt.Sprintf("evo_full_ac_sweep_%.1fdeg", cand.Genome[0]))
+		m.Meta.Tags = appendUniqueTag(m.Meta.Tags, fmt.Sprintf("evo_full_ac_opr_%.1f_bpr_%.2f", opr, bpr))
 		return nil
 	}
 	return fmt.Errorf("evo: unsupported PartKind %q", cand.Part)

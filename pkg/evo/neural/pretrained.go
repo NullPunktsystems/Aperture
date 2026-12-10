@@ -11,7 +11,7 @@ import (
 // has not yet been dropped into pkg/evo/neural/weights/.
 var ErrNotTrained = errors.New("neural: pretrained surrogate weights not yet trained")
 
-//go:embed weights
+//go:embed weights/*.json.gz
 var pretrainedFS embed.FS
 
 // LoadPretrainedAirfoil loads the embedded Colab L4 pretrained AirfoilSurrogate-v1

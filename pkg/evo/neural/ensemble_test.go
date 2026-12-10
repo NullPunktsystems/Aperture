@@ -91,3 +91,71 @@ func TestNeuralEnsembleNonlinearFitDeterminismAndOODUncertainty(t *testing.T) {
 		}
 	}
 }
+
+func TestEnsembleForwardWithGradFiniteDiffParity(t *testing.T) {
+	activations := []string{"silu", "gelu", "relu", "tanh"}
+	const eps = 1e-6
+
+	for _, act := range activations {
+		t.Run(act, func(t *testing.T) {
+			ens := NewEnsemble(Config{
+				InputDim:     4,
+				OutputDim:    3,
+				HiddenDims:   []int{12, 10},
+				EnsembleSize: 3,
+				Activation:   act,
+				Seed:         73,
+			})
+			ens.InMean = []float64{0.5, -1.2, 3.3, 0.1}
+			ens.InStd = []float64{1.7, 0.6, 2.2, 0.05}
+			ens.OutMean = []float64{10.0, -4.0, 0.25}
+			ens.OutStd = []float64{3.5, 1.8, 0.4}
+
+			x := []float64{0.91, -0.84, 2.75, 0.123}
+			w := []float64{-1.2, 0.85, 2.1}
+
+			mean, std, jac, gradX := ens.ForwardWithGrad(x, w)
+			meanS, stdS, gradXS := ens.ScalarGrad(x, w)
+			meanRef, stdRef := ens.Predict(x)
+
+			for d := range meanRef {
+				if math.Abs(mean[d]-meanRef[d]) > 1e-12 || math.Abs(std[d]-stdRef[d]) > 1e-12 {
+					t.Fatalf("ForwardWithGrad pred[%d] mismatch", d)
+				}
+				if math.Abs(meanS[d]-meanRef[d]) > 1e-12 || math.Abs(stdS[d]-stdRef[d]) > 1e-12 {
+					t.Fatalf("ScalarGrad pred[%d] mismatch", d)
+				}
+			}
+
+			maxJacErr := 0.0
+			for i := range x {
+				xp := append([]float64(nil), x...)
+				xm := append([]float64(nil), x...)
+				xp[i] += eps
+				xm[i] -= eps
+				mp, _ := ens.Predict(xp)
+				mm, _ := ens.Predict(xm)
+
+				fdScalar := 0.0
+				for d := range mp {
+					fd := (mp[d] - mm[d]) / (2.0 * eps)
+					err := math.Abs(jac[d][i] - fd)
+					if err > maxJacErr {
+						maxJacErr = err
+					}
+					if err > 1e-4 {
+						t.Fatalf("act=%s J[%d][%d] analytic=%.10g fd=%.10g (|err|=%.3e)", act, d, i, jac[d][i], fd, err)
+					}
+					fdScalar += w[d] * fd
+				}
+				if math.Abs(gradX[i]-fdScalar) > 1e-4 {
+					t.Fatalf("act=%s gradX[%d] analytic=%.10g fd=%.10g", act, i, gradX[i], fdScalar)
+				}
+				if math.Abs(gradXS[i]-gradX[i]) > 1e-11 {
+					t.Fatalf("act=%s ScalarGrad[%d]=%.12g != gradX[%d]=%.12g", act, i, gradXS[i], i, gradX[i])
+				}
+			}
+			t.Logf("Ensemble(%s) max Jacobian |analytic - fd| = %.3e", act, maxJacErr)
+		})
+	}
+}

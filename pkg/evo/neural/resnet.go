@@ -58,6 +58,7 @@ type ResNetCheckpoint struct {
 	OutputNames     []string       `json:"output_names"`
 	HiddenDim       int            `json:"hidden_dim"`
 	NumBlocks       int            `json:"num_blocks"`
+	Activation      string         `json:"activation,omitempty"` // "silu" (default), "gelu", "relu", "tanh"
 	LayerNormEps    float64        `json:"layer_norm_eps"`
 	XMean           []float64      `json:"x_mean"`
 	XStd            []float64      `json:"x_std"`
@@ -90,6 +91,7 @@ type ResNetConfig struct {
 	OutputNames  []string
 	HiddenDim    int
 	NumBlocks    int
+	Activation   string
 	EnsembleSize int
 	LayerNormEps float64
 	Seed         int64
@@ -131,6 +133,9 @@ func NewResNetEnsemble(cfg ResNetConfig) *ResNetEnsemble {
 	}
 	if cfg.LayerNormEps <= 0 {
 		cfg.LayerNormEps = 1e-5
+	}
+	if cfg.Activation == "" {
+		cfg.Activation = "silu"
 	}
 	if cfg.Name == "" {
 		cfg.Name = "ApertureSurrogate"
@@ -182,6 +187,7 @@ func NewResNetEnsemble(cfg ResNetConfig) *ResNetEnsemble {
 			OutputNames:  append([]string(nil), cfg.OutputNames...),
 			HiddenDim:    cfg.HiddenDim,
 			NumBlocks:    cfg.NumBlocks,
+			Activation:   cfg.Activation,
 			LayerNormEps: cfg.LayerNormEps,
 			XMean:        make([]float64, inDim),
 			XStd:         ones(inDim),
@@ -322,6 +328,48 @@ func silu(z float64) float64 {
 	return z / (1.0 + math.Exp(-z))
 }
 
+func resnetActForward(z float64, act string) float64 {
+	switch act {
+	case "gelu":
+		return 0.5 * z * (1.0 + math.Erf(z/math.Sqrt2))
+	case "relu":
+		if z > 0 {
+			return z
+		}
+		return 0
+	case "tanh":
+		return math.Tanh(z)
+	default:
+		return silu(z)
+	}
+}
+
+func resnetActDeriv(z float64, act string) float64 {
+	switch act {
+	case "gelu":
+		cdf := 0.5 * (1.0 + math.Erf(z/math.Sqrt2))
+		pdf := math.Exp(-0.5*z*z) / math.Sqrt(2.0*math.Pi)
+		return cdf + z*pdf
+	case "relu":
+		if z > 0 {
+			return 1.0
+		}
+		return 0.0
+	case "tanh":
+		t := math.Tanh(z)
+		return 1.0 - t*t
+	default:
+		if z < -30 {
+			return 0
+		}
+		if z > 30 {
+			return 1
+		}
+		sig := 1.0 / (1.0 + math.Exp(-z))
+		return sig * (1.0 + z*(1.0-sig))
+	}
+}
+
 func linearInto(d *DenseParams, in, out []float64) {
 	for o := 0; o < d.OutDim; o++ {
 		sum := d.B[o]
@@ -330,6 +378,22 @@ func linearInto(d *DenseParams, in, out []float64) {
 			sum += row[i] * in[i]
 		}
 		out[o] = sum
+	}
+}
+
+func linearBackwardInto(d *DenseParams, dOut, dIn []float64) {
+	for i := range dIn {
+		dIn[i] = 0
+	}
+	for o := 0; o < d.OutDim; o++ {
+		g := dOut[o]
+		if g == 0 {
+			continue
+		}
+		row := d.W[o*d.InDim : (o+1)*d.InDim]
+		for i := 0; i < d.InDim; i++ {
+			dIn[i] += row[i] * g
+		}
 	}
 }
 
@@ -351,18 +415,154 @@ func layerNormInto(ln *LayerNormParams, in, out []float64, eps float64) {
 	}
 }
 
+func layerNormForwardCache(ln *LayerNormParams, in, xHat, out []float64, eps float64) float64 {
+	n := len(in)
+	mean := 0.0
+	for i := 0; i < n; i++ {
+		mean += in[i]
+	}
+	mean /= float64(n)
+	varSum := 0.0
+	for i := 0; i < n; i++ {
+		diff := in[i] - mean
+		varSum += diff * diff
+	}
+	invStd := 1.0 / math.Sqrt(varSum/float64(n)+eps)
+	for i := 0; i < n; i++ {
+		xh := (in[i] - mean) * invStd
+		xHat[i] = xh
+		out[i] = xh*ln.Gamma[i] + ln.Beta[i]
+	}
+	return invStd
+}
+
+func layerNormBackwardInto(ln *LayerNormParams, xHat []float64, invStd float64, dOut, dIn []float64) {
+	n := len(xHat)
+	sumG := 0.0
+	sumGXHat := 0.0
+	for i := 0; i < n; i++ {
+		g := dOut[i] * ln.Gamma[i]
+		sumG += g
+		sumGXHat += g * xHat[i]
+	}
+	scale := invStd / float64(n)
+	nf := float64(n)
+	for i := 0; i < n; i++ {
+		g := dOut[i] * ln.Gamma[i]
+		dIn[i] = scale * (nf*g - sumG - xHat[i]*sumGXHat)
+	}
+}
+
+type resnetBlockCache struct {
+	lnXHat   []float64
+	lnInvStd float64
+	z1       []float64
+}
+
+type resnetForwardCache struct {
+	blocks        []resnetBlockCache
+	finalLNXHat   []float64
+	finalLNInvStd float64
+	feat          []float64
+}
+
+func (m *ResNetMember) forwardFeaturesWithCache(xNorm []float64, eps float64, act string) resnetForwardCache {
+	hDim := m.InputProj.OutDim
+	h := make([]float64, hDim)
+	linearInto(&m.InputProj, xNorm, h)
+
+	nBlk := len(m.Blocks)
+	bCaches := make([]resnetBlockCache, nBlk)
+	u := make([]float64, hDim)
+	a := make([]float64, hDim)
+	r := make([]float64, hDim)
+
+	for bi := range m.Blocks {
+		blk := &m.Blocks[bi]
+		xHat := make([]float64, hDim)
+		z1 := make([]float64, blk.FC1.OutDim)
+		invStd := layerNormForwardCache(&blk.LN, h, xHat, u, eps)
+		linearInto(&blk.FC1, u, z1)
+		for i := range z1 {
+			a[i] = resnetActForward(z1[i], act)
+		}
+		linearInto(&blk.FC2, a, r)
+		for i := range h {
+			h[i] += r[i]
+		}
+		bCaches[bi] = resnetBlockCache{
+			lnXHat:   xHat,
+			lnInvStd: invStd,
+			z1:       z1,
+		}
+	}
+
+	finalXHat := make([]float64, hDim)
+	feat := make([]float64, hDim)
+	finalInvStd := layerNormForwardCache(&m.FinalLN, h, finalXHat, feat, eps)
+
+	return resnetForwardCache{
+		blocks:        bCaches,
+		finalLNXHat:   finalXHat,
+		finalLNInvStd: finalInvStd,
+		feat:          feat,
+	}
+}
+
+// backwardToInputNorm propagates an upstream gradient dHeadMu (len == outDim)
+// w.r.t. the member's normalized mean head output back to dXNorm (len == inDim).
+func (m *ResNetMember) backwardToInputNorm(cache *resnetForwardCache, dHeadMu []float64, act string, dXNorm []float64) {
+	hDim := m.InputProj.OutDim
+	outDim := len(dHeadMu)
+
+	dFeat := make([]float64, hDim)
+	for d := 0; d < outDim; d++ {
+		g := dHeadMu[d]
+		if g == 0 {
+			continue
+		}
+		row := m.Head.W[d*hDim : (d+1)*hDim]
+		for j := 0; j < hDim; j++ {
+			dFeat[j] += row[j] * g
+		}
+	}
+
+	dH := make([]float64, hDim)
+	layerNormBackwardInto(&m.FinalLN, cache.finalLNXHat, cache.finalLNInvStd, dFeat, dH)
+
+	dA := make([]float64, hDim)
+	dU := make([]float64, hDim)
+	dBranch := make([]float64, hDim)
+
+	for bi := len(m.Blocks) - 1; bi >= 0; bi-- {
+		blk := &m.Blocks[bi]
+		bc := &cache.blocks[bi]
+		linearBackwardInto(&blk.FC2, dH, dA)
+		for i := range dA {
+			dA[i] *= resnetActDeriv(bc.z1[i], act)
+		}
+		linearBackwardInto(&blk.FC1, dA, dU)
+		layerNormBackwardInto(&blk.LN, bc.lnXHat, bc.lnInvStd, dU, dBranch)
+		for i := range dH {
+			dH[i] += dBranch[i]
+		}
+	}
+
+	linearBackwardInto(&m.InputProj, dH, dXNorm)
+}
+
 // forwardFeatures matches PyTorch bit-for-bit:
 //   h = InputProj(x_norm)
-//   for blk in Blocks: h = h + FC2(SiLU(FC1(LayerNorm(h))))
+//   for blk in Blocks: h = h + FC2(Act(FC1(LayerNorm(h))))
 //   out = FinalLN(h)
-func (m *ResNetMember) forwardFeatures(xNorm []float64, eps float64, h, tmp1, tmp2, out []float64) {
+func (m *ResNetMember) forwardFeatures(xNorm []float64, eps float64, act string, h, tmp1, tmp2, out []float64) {
 	linearInto(&m.InputProj, xNorm, h)
 	for bi := range m.Blocks {
 		blk := &m.Blocks[bi]
 		layerNormInto(&blk.LN, h, tmp1, eps)
 		linearInto(&blk.FC1, tmp1, tmp2)
 		for i := range tmp2 {
-			tmp2[i] = silu(tmp2[i])
+			tmp2[i] = resnetActForward(tmp2[i], act)
 		}
 		linearInto(&blk.FC2, tmp2, tmp1)
 		for i := range h {
@@ -405,7 +605,7 @@ func (e *ResNetEnsemble) Predict(x []float64) ResNetPrediction {
 
 	for mi := range ck.Members {
 		mem := &ck.Members[mi]
-		mem.forwardFeatures(xNorm, ck.LayerNormEps, h, tmp1, tmp2, feat)
+		mem.forwardFeatures(xNorm, ck.LayerNormEps, ck.Activation, h, tmp1, tmp2, feat)
 		linearInto(&mem.Head, feat, headOut)
 
 		for d := 0; d < outDim; d++ {
@@ -450,6 +650,217 @@ func (e *ResNetEnsemble) Predict(x []float64) ResNetPrediction {
 		AleatoricStd: aleaStd,
 		TotalStd:     totStd,
 	}
+}
+
+// ForwardWithGrad runs exact ensemble inference together with analytical
+// backpropagation through every ResNet block (LayerNorm, activation, residual
+// skip connections, and input/output normalization).
+//
+// It returns:
+//   - pred: denormalized ensemble prediction and uncertainty
+//   - jacobian: [OutDim][InDim] matrix where jacobian[d][i] = d(Mean[d])/d(x[i])
+//   - gradX: [InDim] scalar objective gradient dL/dx = J^T * dLossDOut when
+//     len(dLossDOut) == OutDim (nil if dLossDOut is empty).
+func (e *ResNetEnsemble) ForwardWithGrad(x []float64, dLossDOut []float64) (pred ResNetPrediction, jacobian [][]float64, gradX []float64) {
+	ck := &e.Checkpoint
+	inDim := len(ck.InputNames)
+	outDim := len(ck.OutputNames)
+	mCount := len(ck.Members)
+
+	xNorm := make([]float64, inDim)
+	invXStd := make([]float64, inDim)
+	for i := 0; i < inDim; i++ {
+		std := ck.XStd[i]
+		if std < 1e-8 {
+			std = 1.0
+		}
+		invXStd[i] = 1.0 / std
+		if i < len(x) {
+			xNorm[i] = (x[i] - ck.XMean[i]) * invXStd[i]
+		}
+	}
+
+	headOut := make([]float64, 2*outDim)
+	muNormMean := make([]float64, outDim)
+	muNormSqMean := make([]float64, outDim)
+	aleaNormVar := make([]float64, outDim)
+
+	jacobian = make([][]float64, outDim)
+	for d := 0; d < outDim; d++ {
+		jacobian[d] = make([]float64, inDim)
+	}
+
+	invM := 1.0 / float64(mCount)
+	yStd := make([]float64, outDim)
+	for d := 0; d < outDim; d++ {
+		ys := ck.YStd[d]
+		if ys < 1e-8 {
+			ys = 1.0
+		}
+		yStd[d] = ys
+	}
+
+	dHeadMu := make([]float64, outDim)
+	dXNorm := make([]float64, inDim)
+
+	for mi := range ck.Members {
+		mem := &ck.Members[mi]
+		cache := mem.forwardFeaturesWithCache(xNorm, ck.LayerNormEps, ck.Activation)
+		linearInto(&mem.Head, cache.feat, headOut)
+
+		for d := 0; d < outDim; d++ {
+			mu := headOut[d]
+			lv := headOut[outDim+d]
+			if lv < -10.0 {
+				lv = -10.0
+			} else if lv > 4.0 {
+				lv = 4.0
+			}
+			muNormMean[d] += mu
+			muNormSqMean[d] += mu * mu
+			aleaNormVar[d] += math.Exp(lv)
+		}
+
+		for d := 0; d < outDim; d++ {
+			for k := range dHeadMu {
+				dHeadMu[k] = 0
+			}
+			dHeadMu[d] = yStd[d] * invM
+			mem.backwardToInputNorm(&cache, dHeadMu, ck.Activation, dXNorm)
+			for i := 0; i < inDim; i++ {
+				jacobian[d][i] += dXNorm[i] * invXStd[i]
+			}
+		}
+	}
+
+	mean := make([]float64, outDim)
+	epiStd := make([]float64, outDim)
+	aleaStd := make([]float64, outDim)
+	totStd := make([]float64, outDim)
+	for d := 0; d < outDim; d++ {
+		muEns := muNormMean[d] * invM
+		eVarNorm := math.Max(0.0, muNormSqMean[d]*invM-muEns*muEns)
+		aVarNorm := aleaNormVar[d] * invM
+		totVarNorm := math.Max(0.0, eVarNorm+aVarNorm)
+
+		mean[d] = muEns*yStd[d] + ck.YMean[d]
+		epiStd[d] = math.Sqrt(eVarNorm) * yStd[d]
+		aleaStd[d] = math.Sqrt(aVarNorm) * yStd[d]
+		totStd[d] = math.Sqrt(totVarNorm) * yStd[d]
+	}
+
+	pred = ResNetPrediction{
+		Mean:         mean,
+		EpistemicStd: epiStd,
+		AleatoricStd: aleaStd,
+		TotalStd:     totStd,
+	}
+
+	if len(dLossDOut) == outDim {
+		gradX = make([]float64, inDim)
+		for d := 0; d < outDim; d++ {
+			w := dLossDOut[d]
+			if w == 0 {
+				continue
+			}
+			for i := 0; i < inDim; i++ {
+				gradX[i] += w * jacobian[d][i]
+			}
+		}
+	}
+
+	return pred, jacobian, gradX
+}
+
+// ScalarGrad computes the ensemble prediction and exact scalar objective gradient
+// dL/dx = sum_d dLossDOut[d] * d(Mean[d])/dx in a single backward pass per member.
+func (e *ResNetEnsemble) ScalarGrad(x []float64, dLossDOut []float64) (pred ResNetPrediction, gradX []float64) {
+	ck := &e.Checkpoint
+	inDim := len(ck.InputNames)
+	outDim := len(ck.OutputNames)
+	mCount := len(ck.Members)
+
+	xNorm := make([]float64, inDim)
+	invXStd := make([]float64, inDim)
+	for i := 0; i < inDim; i++ {
+		std := ck.XStd[i]
+		if std < 1e-8 {
+			std = 1.0
+		}
+		invXStd[i] = 1.0 / std
+		if i < len(x) {
+			xNorm[i] = (x[i] - ck.XMean[i]) * invXStd[i]
+		}
+	}
+
+	headOut := make([]float64, 2*outDim)
+	muNormMean := make([]float64, outDim)
+	muNormSqMean := make([]float64, outDim)
+	aleaNormVar := make([]float64, outDim)
+
+	invM := 1.0 / float64(mCount)
+	yStd := make([]float64, outDim)
+	dHeadMu := make([]float64, outDim)
+	for d := 0; d < outDim; d++ {
+		ys := ck.YStd[d]
+		if ys < 1e-8 {
+			ys = 1.0
+		}
+		yStd[d] = ys
+		if d < len(dLossDOut) {
+			dHeadMu[d] = dLossDOut[d] * ys * invM
+		}
+	}
+
+	gradX = make([]float64, inDim)
+	dXNorm := make([]float64, inDim)
+
+	for mi := range ck.Members {
+		mem := &ck.Members[mi]
+		cache := mem.forwardFeaturesWithCache(xNorm, ck.LayerNormEps, ck.Activation)
+		linearInto(&mem.Head, cache.feat, headOut)
+
+		for d := 0; d < outDim; d++ {
+			mu := headOut[d]
+			lv := headOut[outDim+d]
+			if lv < -10.0 {
+				lv = -10.0
+			} else if lv > 4.0 {
+				lv = 4.0
+			}
+			muNormMean[d] += mu
+			muNormSqMean[d] += mu * mu
+			aleaNormVar[d] += math.Exp(lv)
+		}
+
+		mem.backwardToInputNorm(&cache, dHeadMu, ck.Activation, dXNorm)
+		for i := 0; i < inDim; i++ {
+			gradX[i] += dXNorm[i] * invXStd[i]
+		}
+	}
+
+	mean := make([]float64, outDim)
+	epiStd := make([]float64, outDim)
+	aleaStd := make([]float64, outDim)
+	totStd := make([]float64, outDim)
+	for d := 0; d < outDim; d++ {
+		muEns := muNormMean[d] * invM
+		eVarNorm := math.Max(0.0, muNormSqMean[d]*invM-muEns*muEns)
+		aVarNorm := aleaNormVar[d] * invM
+		totVarNorm := math.Max(0.0, eVarNorm+aVarNorm)
+
+		mean[d] = muEns*yStd[d] + ck.YMean[d]
+		epiStd[d] = math.Sqrt(eVarNorm) * yStd[d]
+		aleaStd[d] = math.Sqrt(aVarNorm) * yStd[d]
+		totStd[d] = math.Sqrt(totVarNorm) * yStd[d]
+	}
+
+	return ResNetPrediction{
+		Mean:         mean,
+		EpistemicStd: epiStd,
+		AleatoricStd: aleaStd,
+		TotalStd:     totStd,
+	}, gradX
 }
 
 // FineTune performs fast online Adam adaptation of the heteroscedastic output heads
@@ -548,7 +959,7 @@ func (e *ResNetEnsemble) FineTune(xs, ys [][]float64, epochs int, lr float64) (v
 		feats := make([][]float64, n)
 		for i := 0; i < n; i++ {
 			fOut := make([]float64, hDim)
-			mem.forwardFeatures(xNorm[i], ck.LayerNormEps, hBuf, tmp1, tmp2, fOut)
+			mem.forwardFeatures(xNorm[i], ck.LayerNormEps, ck.Activation, hBuf, tmp1, tmp2, fOut)
 			feats[i] = fOut
 		}
 
