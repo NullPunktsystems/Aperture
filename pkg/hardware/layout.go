@@ -34,6 +34,8 @@ type HardwareItem struct {
 	CoolingCapKW   float64     `json:"cooling_cap_kw"`
 	DragAreaM2     float64     `json:"drag_area_m2"`
 	RCSBoostDBsm   float64     `json:"rcs_boost_dbsm"`
+	CaptureAreaM2  float64     `json:"capture_area_m2,omitempty"`
+	DuctBendDeg    float64     `json:"duct_bend_deg,omitempty"`
 }
 
 // InstanceCount returns 2 if Symmetric is true and |PositionCAD.Y| > 1e-4, else 1.
@@ -132,6 +134,8 @@ func (l *HardwareLayout) AddFromCatalog(catalogID, instanceID string, posCAD mat
 		CoolingCapKW:   entry.CoolingCapKW,
 		DragAreaM2:     entry.DragAreaM2,
 		RCSBoostDBsm:   entry.RCSBoostDBsm,
+		CaptureAreaM2:  entry.CaptureAreaM2,
+		DuctBendDeg:    entry.DuctBendDeg,
 	}
 	l.Items = append(l.Items, item)
 	return &l.Items[len(l.Items)-1], nil
@@ -513,6 +517,8 @@ func fitItemInFuselage(
 		CoolingCapKW:   entry.CoolingCapKW,
 		DragAreaM2:     entry.DragAreaM2,
 		RCSBoostDBsm:   entry.RCSBoostDBsm,
+		CaptureAreaM2:  entry.CaptureAreaM2,
+		DuctBendDeg:    entry.DuctBendDeg,
 	}
 	return item, true
 }
@@ -572,13 +578,14 @@ func DefaultLayoutForModel(m *model.AircraftModel) *HardwareLayout {
 
 	case isFighter:
 		// Single-Engine Supersonic Fighter (e.g., F-16, L ~ 14.8 m)
-		addFitted("aesa_an_apg_77", "nose_aesa_radar", 0.09, 0.155, 0, false, 0.0, 0.85)
-		addFitted("aces_ii_cockpit", "pilot_cockpit", 0.17, 0.30, 0, false, 0.20, 0.95)
-		addFitted("retractable_nose_gear_bay", "nose_gear_bay", 0.31, 0.39, 0, false, -0.40, 0.90)
-		addFitted("avionics_ecs_rack", "avionics_ecs", 0.40, 0.47, 0, false, 0.10, 0.95)
-		addFitted("fuselage_conformal_tank", "main_fuel_tank", 0.48, 0.60, 0, false, 0.0, 0.95)
-		addFitted("retractable_main_gear_bay", "main_gear_bay", 0.61, 0.68, 0.35, true, -0.35, 0.85)
-		addFitted("f110_ge_129", "main_engine", 0.69, 0.89, 0, false, 0.0, 0.95)
+		addFitted("aesa_an_apg_77", "nose_aesa_radar", 0.09, 0.15, 0, false, 0.0, 0.85)
+		addFitted("aces_ii_cockpit", "pilot_cockpit", 0.16, 0.28, 0, false, 0.20, 0.95)
+		addFitted("retractable_nose_gear_bay", "nose_gear_bay", 0.29, 0.35, 0, false, -0.40, 0.90)
+		addFitted("avionics_ecs_rack", "avionics_ecs", 0.36, 0.42, 0, false, 0.10, 0.95)
+		addFitted("intake_duct_pitot", "chin_intake_duct", 0.43, 0.52, 0, false, -0.25, 0.90)
+		addFitted("fuselage_conformal_tank", "main_fuel_tank", 0.53, 0.62, 0, false, 0.0, 0.95)
+		addFitted("retractable_main_gear_bay", "main_gear_bay", 0.63, 0.69, 0.35, true, -0.35, 0.85)
+		addFitted("f110_ge_129", "main_engine", 0.70, 0.89, 0, false, 0.0, 0.95)
 		addFitted("axisym_ab_nozzle", "exhaust_nozzle", 0.90, 0.97, 0, false, 0.0, 0.90)
 
 	case isAirliner:
@@ -617,25 +624,27 @@ func DefaultLayoutForModel(m *model.AircraftModel) *HardwareLayout {
 
 	case isUAV:
 		// High-Aspect-Ratio HALE UAV (e.g., Ref-4, L ~ 13.5 m)
-		addFitted("aesa_an_apg_77", "satcom_sar_payload", 0.08, 0.16, 0, false, 0.1, 0.85)
-		addFitted("retractable_nose_gear_bay", "nose_gear_bay", 0.17, 0.26, 0, false, -0.4, 0.80)
-		addFitted("avionics_ecs_rack", "mission_avionics_ecs", 0.27, 0.36, 0, false, 0.0, 0.90)
-		addFitted("solid_state_battery_pack", "hv_battery_pack", 0.37, 0.45, 0, false, -0.2, 0.90)
-		addFitted("fuselage_conformal_tank", "main_fuel_tank", 0.46, 0.62, 0, false, 0.0, 0.95)
-		addFitted("retractable_main_gear_bay", "main_gear_bay", 0.63, 0.70, 0.22, true, -0.35, 0.75)
+		addFitted("aesa_an_apg_77", "satcom_sar_payload", 0.08, 0.15, 0, false, 0.1, 0.85)
+		addFitted("retractable_nose_gear_bay", "nose_gear_bay", 0.16, 0.24, 0, false, -0.4, 0.80)
+		addFitted("avionics_ecs_rack", "mission_avionics_ecs", 0.25, 0.33, 0, false, 0.0, 0.90)
+		addFitted("solid_state_battery_pack", "hv_battery_pack", 0.34, 0.41, 0, false, -0.2, 0.90)
+		addFitted("intake_duct_cheek", "dorsal_intake_duct", 0.42, 0.50, 0, false, 0.2, 0.85)
+		addFitted("fuselage_conformal_tank", "main_fuel_tank", 0.51, 0.63, 0, false, 0.0, 0.95)
+		addFitted("retractable_main_gear_bay", "main_gear_bay", 0.64, 0.70, 0.22, true, -0.35, 0.75)
 		addFitted("ej200", "hale_turbofan", 0.72, 0.92, 0, false, 0.0, 0.75)
 
 	case isGA:
 		// General Aviation (e.g., C172 / Navion, L ~ 8.35 m)
-		if eng := addFitted("pt6a_67", "nose_engine", 0.08, 0.26, 0, false, 0.0, 0.85); eng != nil {
+		if eng := addFitted("pt6a_67", "nose_engine", 0.08, 0.24, 0, false, 0.0, 0.85); eng != nil {
 			eng.PowerGenKW = 24.0
 		}
-		if av := addFitted("avionics_ecs_rack", "avionics_stack", 0.28, 0.36, 0, false, 0.0, 0.65); av != nil {
+		addFitted("intake_duct_pitot", "cowl_intake_duct", 0.25, 0.31, 0, false, -0.2, 0.35)
+		if av := addFitted("avionics_ecs_rack", "avionics_stack", 0.32, 0.38, 0, false, 0.0, 0.65); av != nil {
 			av.PowerDrawKW = 4.0
 			av.HeatRejectKW = 2.5
 			av.CoolingCapKW = 25.0
 		}
-		addFitted("aces_ii_cockpit", "cabin_cockpit", 0.38, 0.56, 0, false, 0.05, 0.85)
+		addFitted("aces_ii_cockpit", "cabin_cockpit", 0.40, 0.56, 0, false, 0.05, 0.85)
 		if tank := addFitted("fuselage_conformal_tank", "aft_fuel_tank", 0.58, 0.72, 0, false, 0.0, 0.70); tank != nil {
 			tank.FuelCapacityKg = 180.0
 			tank.DryMassKg = 25.0
@@ -647,9 +656,10 @@ func DefaultLayoutForModel(m *model.AircraftModel) *HardwareLayout {
 		if eng := addFitted("ej200", "main_engine", 0.68, 0.90, 0, false, 0.0, 0.85); eng != nil {
 			eng.PowerGenKW = 50.0
 		}
-		addFitted("aces_ii_cockpit", "cockpit_bay", 0.16, 0.32, 0, false, 0.15, 0.85)
-		addFitted("avionics_ecs_rack", "avionics_ecs", 0.35, 0.45, 0, false, 0.0, 0.85)
-		addFitted("fuselage_conformal_tank", "main_fuel_tank", 0.48, 0.64, 0, false, 0.0, 0.85)
+		addFitted("aces_ii_cockpit", "cockpit_bay", 0.16, 0.30, 0, false, 0.15, 0.85)
+		addFitted("avionics_ecs_rack", "avionics_ecs", 0.32, 0.41, 0, false, 0.0, 0.85)
+		addFitted("intake_duct_cheek", "intake_duct", 0.43, 0.51, 0, false, 0.0, 0.85)
+		addFitted("fuselage_conformal_tank", "main_fuel_tank", 0.53, 0.66, 0, false, 0.0, 0.85)
 	}
 
 	// Ensure every item has FuelFraction synced with layout

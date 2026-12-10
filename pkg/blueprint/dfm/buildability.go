@@ -312,6 +312,9 @@ func EvaluateBuildability(m *model.AircraftModel, hw *hardware.HardwareLayout) B
 					iss.Message, "Fix non-finite or non-positive hardware dimensions/mass")
 			}
 		}
+		if len(hw.Items) > 0 {
+			evaluateHardwarePlumbingRules(m, hw, add)
+		}
 	}
 
 	// Rule 4c: Reference geometry, CG & mass sanity.
@@ -1073,6 +1076,143 @@ func componentLabel(id, fallback string) string {
 		return s
 	}
 	return fallback
+}
+
+func evaluateHardwarePlumbingRules(
+	m *model.AircraftModel,
+	hw *hardware.HardwareLayout,
+	add func(ruleID, category string, sev Severity, compID string, meas, lim float64, unit, msg, hint string),
+) {
+	plumb := hardware.ComputePropulsionPlumbing(m, hw, 0.85)
+
+	// BUILD-PROP-001: Internal non-electric engine without connected air intake tunnel.
+	// BUILD-PROP-004: Restricted intake capture area (<85%) or excessive duct bend (>45 deg).
+	for _, t := range plumb.AirTunnels {
+		if t.ExternalPod {
+			continue
+		}
+		if !t.Connected {
+			add(
+				"BUILD-PROP-001",
+				"PROPULSION",
+				SeverityBlock,
+				t.EngineID,
+				0,
+				1,
+				"count",
+				fmt.Sprintf("%s: Engine cannot breathe: add an air intake tunnel (e.g. intake_duct_cheek, intake_duct_pitot, or s_duct_dsi_inlet)", t.EngineID),
+				"Install an internal air intake tunnel (intake_duct_cheek, intake_duct_pitot, or dsi_s_duct) feeding this engine",
+			)
+			continue
+		}
+		if t.AreaRatio < 0.85 || t.DuctBendDeg > 45.0 {
+			thrustPenaltyPct := math.Max(0, (1.0-t.ThrustScale)*100.0)
+			tsfcIncPct := math.Max(0, (t.TSFCFactor-1.0)*100.0)
+			add(
+				"BUILD-PROP-004",
+				"PROPULSION",
+				SeverityWarning,
+				t.EngineID,
+				t.AreaRatio*100.0,
+				85.0,
+				"%",
+				fmt.Sprintf(
+					"Inlet breathing restriction on %s (capture %.0f%% of required, bend %.0f deg): %.1f%% thrust penalty, +%.1f%% TSFC",
+					t.EngineID,
+					t.AreaRatio*100.0,
+					t.DuctBendDeg,
+					thrustPenaltyPct,
+					tsfcIncPct,
+				),
+				"Increase intake capture area (>= 85% required) or reduce duct bend angle (<= 45 deg)",
+			)
+		}
+	}
+
+	// BUILD-PROP-002: Internal jet engine exit buried >1.5m forward of fuselage tail with no exhaust duct/shroud.
+	for _, ex := range plumb.Exhausts {
+		if ex.ExternalPod || ex.Unobstructed || !ex.IsJetEngine {
+			continue
+		}
+		if ex.ExitClearanceM > 1.5 {
+			add(
+				"BUILD-PROP-002",
+				"PROPULSION",
+				SeverityBlock,
+				ex.EngineID,
+				ex.ExitClearanceM,
+				1.5,
+				"m",
+				fmt.Sprintf("%s (%.2f m forward of tail): Engine exhaust trapped inside fuselage: extend engine to tailpipe, add exhaust_tailpipe_shroud, or open aft tailcone", ex.EngineID, ex.ExitClearanceM),
+				"Move engine aft within 1.5 m of tailcone or install exhaust_tailpipe_shroud",
+			)
+		}
+	}
+
+	// BUILD-PROP-003: Non-electric engine installed with zero fuel capacity.
+	if plumb.AirBreathingCount > 0 && plumb.TotalFuelCapacityKg <= 0 {
+		add(
+			"BUILD-PROP-003",
+			"PROPULSION",
+			SeverityBlock,
+			"fuel_system",
+			0,
+			1,
+			"kg",
+			"Fuel starvation: install an internal fuselage or wingbox fuel tank",
+			"Install fuselage_conformal_tank or wingbox_integral_tank with positive fuel capacity",
+		)
+	}
+
+	// BUILD-FUEL-001: Fuel burn CG travel exceeds 8% MAC.
+	if plumb.TotalFuelCapacityKg > 0 && isFinite(m.Ref.CRef) && m.Ref.CRef > 0.1 {
+		massRep := hardware.ComputeBuiltUpMass(m, hw, "")
+		cgShiftMACPct := (massRep.CGShiftM / m.Ref.CRef) * 100.0
+		if isFinite(cgShiftMACPct) && cgShiftMACPct > 8.0 {
+			add(
+				"BUILD-FUEL-001",
+				"STABILITY",
+				SeverityWarning,
+				"cg_envelope",
+				cgShiftMACPct,
+				8.0,
+				"%MAC",
+				fmt.Sprintf("Fuel burn CG travel %.1f%% MAC (%.2f m) exceeds 8%% MAC stability limit", cgShiftMACPct, massRep.CGShiftM),
+				"Move fuel tanks closer to aircraft CG / wingbox to keep fuel-burn CG travel <= 8% MAC",
+			)
+		}
+	}
+
+	// BUILD-SYS-002: Primary control surfaces defined with zero flight-control actuators installed.
+	if len(m.Geometry.Controls) > 0 && !hasFlightControlActuator(hw) {
+		add(
+			"BUILD-SYS-002",
+			"SYSTEMS",
+			SeverityWarning,
+			"flight_controls",
+			0,
+			1,
+			"count",
+			fmt.Sprintf("%d aerodynamic control surfaces defined with zero flight-control actuators installed", len(m.Geometry.Controls)),
+			"Install ATA 27 flight-control actuators (e.g. actuator_eha_moog, actuator_hyd_servo, or actuator_volz_da30)",
+		)
+	}
+}
+
+func hasFlightControlActuator(hw *hardware.HardwareLayout) bool {
+	if hw == nil {
+		return false
+	}
+	for _, it := range hw.Items {
+		if e, ok := hardware.Lookup(it.CatalogID); ok && e.StoreType == "flight_control_actuator" {
+			return true
+		}
+		s := strings.ToLower(it.CatalogID + " " + it.ID + " " + it.Name)
+		if strings.Contains(s, "actuator") {
+			return true
+		}
+	}
+	return false
 }
 
 func hardwareLayoutMassKg(hw *hardware.HardwareLayout) float64 {

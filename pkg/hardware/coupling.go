@@ -35,28 +35,28 @@ func sanitizeNonNeg(v float64) float64 {
 
 // PackagingIssue describes a single geometric or subsystem packaging violation.
 type PackagingIssue struct {
-	Kind          IssueKind `json:"kind"`
-	ItemID        string    `json:"item_id"`
-	OtherItemID   string    `json:"other_item_id,omitempty"`
-	OverlapVolM3  float64   `json:"overlap_vol_m3,omitempty"`
-	DeficitKW     float64   `json:"deficit_kw,omitempty"`
-	Message       string    `json:"message"`
+	Kind         IssueKind `json:"kind"`
+	ItemID       string    `json:"item_id"`
+	OtherItemID  string    `json:"other_item_id,omitempty"`
+	OverlapVolM3 float64   `json:"overlap_vol_m3,omitempty"`
+	DeficitKW    float64   `json:"deficit_kw,omitempty"`
+	Message      string    `json:"message"`
 }
 
 // PackagingReport summarizes OML containment, pairwise 3D AABB interference,
 // electrical power balance, and thermal ECS balance.
 type PackagingReport struct {
-	Pass           bool              `json:"pass"`
-	ClearanceM     float64           `json:"clearance_m"`
-	Issues         []PackagingIssue  `json:"issues,omitempty"`
-	Protrusions    []PackagingIssue  `json:"protrusions,omitempty"`
-	Clashes        []PackagingIssue  `json:"clashes,omitempty"`
-	ClashIDs       map[string]bool   `json:"clash_ids,omitempty"`
-	PowerGenKW     float64           `json:"power_gen_kw"`
-	PowerDrawKW    float64           `json:"power_draw_kw"`
-	PowerMarginKW  float64           `json:"power_margin_kw"`
-	CoolingCapKW   float64           `json:"cooling_cap_kw"`
-	HeatRejectKW   float64           `json:"heat_reject_kw"`
+	Pass            bool             `json:"pass"`
+	ClearanceM      float64          `json:"clearance_m"`
+	Issues          []PackagingIssue `json:"issues,omitempty"`
+	Protrusions     []PackagingIssue `json:"protrusions,omitempty"`
+	Clashes         []PackagingIssue `json:"clashes,omitempty"`
+	ClashIDs        map[string]bool  `json:"clash_ids,omitempty"`
+	PowerGenKW      float64          `json:"power_gen_kw"`
+	PowerDrawKW     float64          `json:"power_draw_kw"`
+	PowerMarginKW   float64          `json:"power_margin_kw"`
+	CoolingCapKW    float64          `json:"cooling_cap_kw"`
+	HeatRejectKW    float64          `json:"heat_reject_kw"`
 	ThermalMarginKW float64          `json:"thermal_margin_kw"`
 }
 
@@ -364,8 +364,8 @@ type BuiltUpMassReport struct {
 }
 
 type massElement struct {
-	massKg float64
-	cg     math3d.Vec3
+	massKg     float64
+	cg         math3d.Vec3
 	lx, ly, lz float64 // bounding dimensions for local cuboid inertia
 }
 
@@ -589,15 +589,19 @@ func ComputeBuiltUpMass(m *model.AircraftModel, layout *HardwareLayout, matID st
 // CoupledAeroPropDeltas summarizes aerodynamic, propulsive, stealth/RCS, and
 // radome-aperture coupling deltas produced by the current hardware packaging.
 type CoupledAeroPropDeltas struct {
-	Mach            float64  `json:"mach"`
-	DeltaCD0        float64  `json:"delta_cd0"`
-	DeltaCDWave     float64  `json:"delta_cd_wave"`
-	DeltaRCSdB      float64  `json:"delta_rcs_db"`
-	DeltaCmThrust   float64  `json:"delta_cm_thrust"`
-	TotalThrustSLkN float64  `json:"total_thrust_sl_kn"`
-	InstalledTWR    float64  `json:"installed_twr"`
-	RadomeMaxTRM    int      `json:"radome_max_trm"`
-	Summary         []string `json:"summary"`
+	Mach                 float64  `json:"mach"`
+	DeltaCD0             float64  `json:"delta_cd0"`
+	DeltaCDWave          float64  `json:"delta_cd_wave"`
+	DeltaRCSdB           float64  `json:"delta_rcs_db"`
+	DeltaCmThrust        float64  `json:"delta_cm_thrust"`
+	TotalThrustSLkN      float64  `json:"total_thrust_sl_kn"`
+	InstalledTWR         float64  `json:"installed_twr"`
+	RadomeMaxTRM         int      `json:"radome_max_trm"`
+	InletRecoveryEta     float64  `json:"inlet_recovery_eta"`
+	InstalledThrustScale float64  `json:"installed_thrust_scale"`
+	TSFCFactor           float64  `json:"tsfc_factor"`
+	PlumbingSummary      []string `json:"plumbing_summary,omitempty"`
+	Summary              []string `json:"summary"`
 }
 
 // ComputeCoupledDeltas computes coupled drag, transonic external-store wave drag,
@@ -682,6 +686,12 @@ func ComputeCoupledDeltas(m *model.AircraftModel, layout *HardwareLayout, mach f
 		deltaCDWave = kWave * (extFrontalArea / sRef)
 	}
 
+	plumbing := ComputePropulsionPlumbing(m, layout, mach)
+	if plumbing.AirBreathingCount > 0 {
+		totalThrustKN *= plumbing.InstalledThrustScale
+		thrustPitchMomentNm *= plumbing.InstalledThrustScale
+	}
+
 	// Thrust-line pitching moment coefficient at reference sea-level dynamic pressure
 	vRef := math.Max(mach*340.294, 80.0)
 	qRef := 0.5 * 1.225 * vRef * vRef
@@ -702,17 +712,29 @@ func ComputeCoupledDeltas(m *model.AircraftModel, layout *HardwareLayout, mach f
 		fmt.Sprintf("Signature & Trim: dRCS = +%.1f dB, dCm_thrust = %+.5f", deltaRCS, deltaCmThrust),
 		fmt.Sprintf("Nose Radome Capacity: ~%d X-band AESA T/R modules", radomeTRM),
 	}
+	if plumbing.AirBreathingCount > 0 {
+		summary = append(summary, fmt.Sprintf(
+			"Inlet Breathing: eta_R=%.3f, ThrustScale=%.3f, TSFC=%.3fx",
+			plumbing.InletRecoveryEta,
+			plumbing.InstalledThrustScale,
+			plumbing.TSFCFactor,
+		))
+	}
 
 	return CoupledAeroPropDeltas{
-		Mach:            mach,
-		DeltaCD0:        deltaCD0,
-		DeltaCDWave:     deltaCDWave,
-		DeltaRCSdB:      deltaRCS,
-		DeltaCmThrust:   deltaCmThrust,
-		TotalThrustSLkN: totalThrustKN,
-		InstalledTWR:    twr,
-		RadomeMaxTRM:    radomeTRM,
-		Summary:         summary,
+		Mach:                 mach,
+		DeltaCD0:             deltaCD0,
+		DeltaCDWave:          deltaCDWave,
+		DeltaRCSdB:           deltaRCS,
+		DeltaCmThrust:        deltaCmThrust,
+		TotalThrustSLkN:      totalThrustKN,
+		InstalledTWR:         twr,
+		RadomeMaxTRM:         radomeTRM,
+		InletRecoveryEta:     plumbing.InletRecoveryEta,
+		InstalledThrustScale: plumbing.InstalledThrustScale,
+		TSFCFactor:           plumbing.TSFCFactor,
+		PlumbingSummary:      plumbing.Summary,
+		Summary:              summary,
 	}
 }
 
