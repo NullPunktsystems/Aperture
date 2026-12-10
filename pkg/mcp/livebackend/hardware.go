@@ -2,6 +2,7 @@ package livebackend
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -38,6 +39,25 @@ func (lb *LiveBackend) setActiveHardware(layout *hardware.HardwareLayout) {
 		return
 	}
 	lb.activeHardware = layout.Clone()
+}
+
+// ReplaceHardwareJSON updates the backend's active hardware layout from a JSON payload
+// fetched from a live IDE session.
+func (lb *LiveBackend) ReplaceHardwareJSON(raw json.RawMessage) error {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		lb.setActiveHardware(nil)
+		return nil
+	}
+	var layout hardware.HardwareLayout
+	if err := json.Unmarshal(raw, &layout); err != nil {
+		return err
+	}
+	if layout.Items == nil {
+		layout.Items = []hardware.HardwareItem{}
+	}
+	lb.setActiveHardware(&layout)
+	return nil
 }
 
 func (lb *LiveBackend) handleHardwareCatalog(_ context.Context, _ *model.AircraftModel, args map[string]any) (any, error) {

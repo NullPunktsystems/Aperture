@@ -315,6 +315,10 @@ type modelReplacer interface {
 	ReplaceModel(m *model.AircraftModel) error
 }
 
+type hardwareReplacer interface {
+	ReplaceHardwareJSON(raw json.RawMessage) error
+}
+
 // IDEAttachedBackend connects over a local Unix domain socket
 // ($XDG_RUNTIME_DIR/aperture/ide-<pid>.sock) using NDJSON JSON-RPC 2.0 so AI
 // tools execute on a full EngineBackend while syncing models bidirectionally
@@ -389,7 +393,9 @@ func (b *IDEAttachedBackend) OpenProject(ctx context.Context, path string) (*mod
 }
 
 func (b *IDEAttachedBackend) CurrentModel(ctx context.Context) (*model.AircraftModel, model.RevisionID, error) {
-	b.syncFromIDE(ctx)
+	if _, err := b.syncFromIDE(ctx); err != nil {
+		return nil, "", err
+	}
 	return b.base.CurrentModel(ctx)
 }
 
@@ -413,7 +419,9 @@ func (b *IDEAttachedBackend) ListRevisions(ctx context.Context) []SnapshotTag {
 }
 
 func (b *IDEAttachedBackend) ExecuteTool(ctx context.Context, name string, args map[string]any, m *model.AircraftModel) (any, error) {
-	b.syncFromIDE(ctx)
+	if _, syncErr := b.syncFromIDE(ctx); syncErr != nil {
+		return nil, syncErr
+	}
 	cur, revBefore, err := b.base.CurrentModel(ctx)
 	if err != nil || cur == nil {
 		cur = m
@@ -429,12 +437,18 @@ func (b *IDEAttachedBackend) ExecuteTool(ctx context.Context, name string, args 
 
 	afterModel, revAfter, _ := b.base.CurrentModel(ctx)
 	var hwPayload any
-	if name == "hardware_place_or_move" {
+	switch name {
+	case "hardware_place_or_move":
 		if resMap, ok := res.(map[string]any); ok && resMap["items"] != nil {
 			hwPayload = map[string]any{
 				"items":         resMap["items"],
 				"fuel_fraction": resMap["fuel_fraction"],
 			}
+		}
+	case "aircraft_new_blank":
+		hwPayload = map[string]any{
+			"items":         []any{},
+			"fuel_fraction": 1.0,
 		}
 	}
 	if revAfter != revBefore || hwPayload != nil {
@@ -448,7 +462,11 @@ func (b *IDEAttachedBackend) ExecuteTool(ctx context.Context, name string, args 
 // CommitCommand syncs edits directly into the running IDE when ide.sync_model is
 // supported, or falls back to ide.propose_diff on legacy proposal-only servers.
 func (b *IDEAttachedBackend) CommitCommand(ctx context.Context, cmd model.Command, rationale string) (*model.AircraftModel, model.DiffSummary, error) {
-	if b.syncFromIDE(ctx) {
+	synced, syncErr := b.syncFromIDE(ctx)
+	if syncErr != nil {
+		return nil, model.DiffSummary{}, syncErr
+	}
+	if synced {
 		next, diff, err := b.base.CommitCommand(ctx, cmd, rationale)
 		if err != nil {
 			return nil, model.DiffSummary{}, err
@@ -488,15 +506,15 @@ func isRPCMethodNotFound(err error) bool {
 	return errors.As(err, &rpcErr) && rpcErr.Code == CodeMethodNotFound
 }
 
-func (b *IDEAttachedBackend) syncFromIDE(ctx context.Context) bool {
+func (b *IDEAttachedBackend) syncFromIDE(ctx context.Context) (bool, error) {
 	b.mu.Lock()
 	if b.syncProbed && !b.syncSupported {
 		b.mu.Unlock()
-		return false
+		return false, nil
 	}
 	b.mu.Unlock()
 
-	m, rev, err := GetIDEModel(ctx, b.socketPath)
+	m, rev, rawHW, err := GetIDEModelWithHardware(ctx, b.socketPath)
 	if err != nil {
 		if isRPCMethodNotFound(err) {
 			b.mu.Lock()
@@ -504,7 +522,7 @@ func (b *IDEAttachedBackend) syncFromIDE(ctx context.Context) bool {
 			b.syncSupported = false
 			b.mu.Unlock()
 		}
-		return false
+		return false, nil
 	}
 
 	b.mu.Lock()
@@ -515,14 +533,22 @@ func (b *IDEAttachedBackend) syncFromIDE(ctx context.Context) bool {
 
 	if needReplace {
 		if replacer, ok := b.base.(modelReplacer); ok {
-			if err := replacer.ReplaceModel(m); err == nil {
-				b.mu.Lock()
-				b.lastSyncedRev = rev
-				b.mu.Unlock()
+			if err := replacer.ReplaceModel(m); err != nil {
+				return true, fmt.Errorf("mcp: sync model from IDE: %w", err)
 			}
 		}
+		if len(rawHW) > 0 && string(rawHW) != "null" {
+			if hwReplacer, ok := b.base.(hardwareReplacer); ok {
+				if err := hwReplacer.ReplaceHardwareJSON(rawHW); err != nil {
+					return true, fmt.Errorf("mcp: sync hardware from IDE: %w", err)
+				}
+			}
+		}
+		b.mu.Lock()
+		b.lastSyncedRev = rev
+		b.mu.Unlock()
 	}
-	return true
+	return true, nil
 }
 
 func (b *IDEAttachedBackend) pushToIDE(ctx context.Context, m *model.AircraftModel, hardwarePayload any, rationale string) error {

@@ -56,6 +56,9 @@ type Server struct {
 	ctrl             *app.Controller
 	ipcMu            sync.Mutex
 	vpMu             sync.Mutex
+	connsMu          sync.Mutex
+	conns            map[net.Conn]struct{}
+	closed           bool
 	viewport         *panels.ViewportPanel
 	ownViewport      bool
 	humanViewportW   int
@@ -127,6 +130,7 @@ func Start(ctrl *app.Controller, socketPath string) (*Server, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
 		ctrl:       ctrl,
+		conns:      make(map[net.Conn]struct{}),
 		socketPath: socketPath,
 		ln:         ln,
 		ctx:        ctx,
@@ -162,10 +166,25 @@ func (s *Server) ensureViewport() *panels.ViewportPanel {
 	return s.viewport
 }
 
-// Close shuts down the listener and removes the socket file.
+// Close shuts down the listener, closes active client connections, and removes the socket file.
 func (s *Server) Close() error {
 	s.cancel()
-	err := s.ln.Close()
+	s.connsMu.Lock()
+	alreadyClosed := s.closed
+	s.closed = true
+	active := make([]net.Conn, 0, len(s.conns))
+	for c := range s.conns {
+		active = append(active, c)
+	}
+	s.connsMu.Unlock()
+
+	var err error
+	if !alreadyClosed {
+		err = s.ln.Close()
+	}
+	for _, c := range active {
+		_ = c.Close()
+	}
 	s.wg.Wait()
 	s.vpMu.Lock()
 	if s.ownViewport && s.viewport != nil {
@@ -190,12 +209,26 @@ func (s *Server) acceptLoop() {
 				return
 			}
 		}
+		s.connsMu.Lock()
+		if s.closed {
+			s.connsMu.Unlock()
+			_ = conn.Close()
+			return
+		}
+		s.conns[conn] = struct{}{}
+		s.connsMu.Unlock()
+
 		s.wg.Add(1)
-		go func() {
-			defer s.wg.Done()
-			defer conn.Close()
-			s.serveConn(conn)
-		}()
+		go func(c net.Conn) {
+			defer func() {
+				s.connsMu.Lock()
+				delete(s.conns, c)
+				s.connsMu.Unlock()
+				_ = c.Close()
+				s.wg.Done()
+			}()
+			s.serveConn(c)
+		}(conn)
 	}
 }
 

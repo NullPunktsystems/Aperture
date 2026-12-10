@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -584,7 +585,15 @@ func (lb *LiveBackend) handleAeroDragBuildup(ctx context.Context, m *model.Aircr
 	sRef := math.Max(1.0, m.Ref.SRef)
 
 	var cfg l0.Config
-	if wings, fuses, err := geombridge.BuildEvaluatedGeometry(m); err == nil && (len(wings) > 0 || len(fuses) > 0) {
+	wings, fuses, err := geombridge.BuildEvaluatedGeometry(m)
+	if err != nil {
+		return nil, &mcp.DomainError{
+			Code:        mcp.ErrInvalidParameter,
+			Message:     fmt.Sprintf("aero_drag_buildup: failed to evaluate aircraft geometry: %v", err),
+			Remediation: "Fix invalid wing/fuselage geometry or airfoil_id specifications before running drag buildup.",
+		}
+	}
+	if len(wings) > 0 || len(fuses) > 0 {
 		cfg = geombridge.BuildL0Config(m, wings, fuses)
 		cfg.SRef = sRef
 		lamWing := floatArg(args, "laminar_fraction_wing", 0.10)

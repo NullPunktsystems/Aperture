@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // StdioTransport runs newline-delimited JSON-RPC 2.0 over any io.Reader/io.Writer
@@ -78,9 +80,11 @@ func (t *StdioTransport) writeJSON(v any) error {
 
 // HTTPTransportOptions configures the MCP 2025-03-26 Streamable HTTP/SSE endpoint.
 type HTTPTransportOptions struct {
-	AuthToken      string   // Optional Bearer token (required for non-loopback binds)
-	AllowedOrigins []string // Optional Origin allowlist; empty allows localhost/127.0.0.1
-	MaxEvents      int      // Per-session SSE Last-Event-ID ring buffer size (default 1024)
+	AuthToken      string        // Optional Bearer token (required for non-loopback binds)
+	AllowedOrigins []string      // Optional Origin allowlist; empty allows localhost/127.0.0.1/::1
+	MaxEvents      int           // Per-session SSE Last-Event-ID ring buffer size (default 1024)
+	MaxSessions    int           // Maximum concurrent active HTTP sessions (default 256)
+	SessionTTL     time.Duration // Idle session expiration duration (default 30m)
 }
 
 type sseEvent struct {
@@ -89,11 +93,20 @@ type sseEvent struct {
 }
 
 type httpSession struct {
-	id     string
-	mu     sync.Mutex
-	events []sseEvent
-	subs   map[chan sseEvent]struct{}
-	closed bool
+	id       string
+	mu       sync.Mutex
+	events   []sseEvent
+	subs     map[chan sseEvent]struct{}
+	done     chan struct{}
+	lastUsed time.Time
+	closed   bool
+}
+
+func (s *httpSession) closeLocked() {
+	if !s.closed {
+		s.closed = true
+		close(s.done)
+	}
 }
 
 // HTTPHandler implements MCP 2025-03-26 Streamable HTTP (POST/GET/DELETE /mcp).
@@ -109,6 +122,12 @@ type HTTPHandler struct {
 func NewHTTPHandler(srv *Server, opts HTTPTransportOptions) http.Handler {
 	if opts.MaxEvents <= 0 {
 		opts.MaxEvents = 1024
+	}
+	if opts.MaxSessions <= 0 {
+		opts.MaxSessions = 256
+	}
+	if opts.SessionTTL <= 0 {
+		opts.SessionTTL = 30 * time.Minute
 	}
 	h := &HTTPHandler{
 		srv:      srv,
@@ -196,9 +215,29 @@ func (h *HTTPHandler) checkOrigin(r *http.Request) bool {
 		}
 		return false
 	}
-	return strings.HasPrefix(origin, "http://localhost") ||
-		strings.HasPrefix(origin, "http://127.0.0.1") ||
-		strings.HasPrefix(origin, "https://localhost")
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+func (h *HTTPHandler) pruneExpiredLocked(now time.Time) {
+	for id, sess := range h.sessions {
+		sess.mu.Lock()
+		expired := len(sess.subs) == 0 && now.Sub(sess.lastUsed) > h.opts.SessionTTL
+		if expired {
+			sess.closeLocked()
+		}
+		sess.mu.Unlock()
+		if expired {
+			delete(h.sessions, id)
+		}
+	}
 }
 
 func (h *HTTPHandler) handlePost(w http.ResponseWriter, r *http.Request) {
@@ -219,26 +258,45 @@ func (h *HTTPHandler) handlePost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sessID := r.Header.Get("Mcp-Session-Id")
+	now := time.Now()
 	if req.Method == "initialize" {
 		sessID = newSessionID()
 		h.mu.Lock()
+		h.pruneExpiredLocked(now)
+		if len(h.sessions) >= h.opts.MaxSessions {
+			h.mu.Unlock()
+			http.Error(w, "too many active MCP sessions", http.StatusTooManyRequests)
+			return
+		}
 		h.sessions[sessID] = &httpSession{
-			id:   sessID,
-			subs: make(map[chan sseEvent]struct{}),
+			id:       sessID,
+			subs:     make(map[chan sseEvent]struct{}),
+			done:     make(chan struct{}),
+			lastUsed: now,
 		}
 		h.mu.Unlock()
 		w.Header().Set("Mcp-Session-Id", sessID)
 	} else if sessID != "" {
 		h.mu.RLock()
-		_, ok := h.sessions[sessID]
+		sess, ok := h.sessions[sessID]
 		h.mu.RUnlock()
 		if !ok {
 			http.Error(w, "unknown Mcp-Session-Id", http.StatusNotFound)
 			return
 		}
+		sess.mu.Lock()
+		closed := sess.closed
+		if !closed {
+			sess.lastUsed = now
+		}
+		sess.mu.Unlock()
+		if closed {
+			http.Error(w, "unknown Mcp-Session-Id", http.StatusNotFound)
+			return
+		}
 	}
 
-	resp := h.srv.HandleRequest(r.Context(), &req)
+	resp := h.srv.HandleRequest(withSessionID(r.Context(), sessID), &req)
 	if resp == nil {
 		w.WriteHeader(http.StatusAccepted)
 		return
@@ -267,13 +325,14 @@ func (h *HTTPHandler) handleGetSSE(w http.ResponseWriter, r *http.Request) {
 		lastID, _ = strconv.ParseUint(rawLast, 10, 64)
 	}
 
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-
 	ch := make(chan sseEvent, 64)
 	sess.mu.Lock()
+	if sess.closed {
+		sess.mu.Unlock()
+		http.Error(w, "session closed", http.StatusNotFound)
+		return
+	}
+	sess.lastUsed = time.Now()
 	var backlog []sseEvent
 	for _, ev := range sess.events {
 		if ev.ID > lastID {
@@ -282,6 +341,11 @@ func (h *HTTPHandler) handleGetSSE(w http.ResponseWriter, r *http.Request) {
 	}
 	sess.subs[ch] = struct{}{}
 	sess.mu.Unlock()
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.WriteHeader(http.StatusOK)
 
 	defer func() {
 		sess.mu.Lock()
@@ -298,6 +362,8 @@ func (h *HTTPHandler) handleGetSSE(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-sess.done:
+			return
 		case ev := <-ch:
 			_, _ = fmt.Fprintf(w, "id: %d\ndata: %s\n\n", ev.ID, ev.Data)
 			flusher.Flush()
@@ -312,7 +378,7 @@ func (h *HTTPHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		delete(h.sessions, sessID)
 		sess.mu.Lock()
-		sess.closed = true
+		sess.closeLocked()
 		sess.mu.Unlock()
 	}
 	h.mu.Unlock()

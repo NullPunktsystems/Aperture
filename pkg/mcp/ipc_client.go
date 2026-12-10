@@ -112,30 +112,43 @@ func RunIDEHumanUsabilityAudit(ctx context.Context, socketPath string, params ma
 
 // GetIDEModel fetches the active AircraftModel snapshot from the running IDE via ide.get_model.
 func GetIDEModel(ctx context.Context, socketPath string) (*model.AircraftModel, model.RevisionID, error) {
+	m, rev, _, err := GetIDEModelWithHardware(ctx, socketPath)
+	return m, rev, err
+}
+
+// GetIDEModelWithHardware fetches the active AircraftModel snapshot and optional
+// serialized HardwareLayout payload from the running IDE via ide.get_model.
+func GetIDEModelWithHardware(ctx context.Context, socketPath string) (*model.AircraftModel, model.RevisionID, json.RawMessage, error) {
 	_, res, err := CallIDEIPC(ctx, socketPath, "ide.get_model", nil)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	rawModel, ok := res["model"]
 	if !ok || rawModel == nil {
-		return nil, "", fmt.Errorf("mcp ipc: ide.get_model returned empty model")
+		return nil, "", nil, fmt.Errorf("mcp ipc: ide.get_model returned empty model")
 	}
 	b, err := json.Marshal(rawModel)
 	if err != nil {
-		return nil, "", fmt.Errorf("mcp ipc: re-encode ide.get_model payload: %w", err)
+		return nil, "", nil, fmt.Errorf("mcp ipc: re-encode ide.get_model payload: %w", err)
 	}
 	var m model.AircraftModel
 	if err := json.Unmarshal(b, &m); err != nil {
-		return nil, "", fmt.Errorf("mcp ipc: decode ide.get_model payload: %w", err)
+		return nil, "", nil, fmt.Errorf("mcp ipc: decode ide.get_model payload: %w", err)
 	}
 	if err := m.Finalize(); err != nil {
-		return nil, "", fmt.Errorf("mcp ipc: finalize ide.get_model payload: %w", err)
+		return nil, "", nil, fmt.Errorf("mcp ipc: finalize ide.get_model payload: %w", err)
 	}
 	rev := m.Revision
 	if s, ok := res["revision_id"].(string); ok && s != "" {
 		rev = model.RevisionID(s)
 	}
-	return &m, rev, nil
+	var rawHW json.RawMessage
+	if hwObj, hasHW := res["hardware"]; hasHW && hwObj != nil {
+		if hb, err := json.Marshal(hwObj); err == nil {
+			rawHW = hb
+		}
+	}
+	return &m, rev, rawHW, nil
 }
 
 // SyncIDEModel pushes an updated AircraftModel (and optional hardware layout payload)
