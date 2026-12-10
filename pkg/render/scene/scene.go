@@ -327,6 +327,10 @@ type Scene struct {
 	MachCones           []MachCone
 	Markers             []Marker
 	SelectedComp        uint32
+	FocusCompID         uint32             // Active 1-based component (or >=1000 hardware) ID isolated by Part Focus
+	FocusSymCompID      uint32             // Optional symmetric twin hardware component ID when focusing symmetric hardware
+	FocusHardwareID     string             // Active hardware item ID isolated by Part Focus
+	FocusDimAlpha       float32            // Non-focused ghost opacity (1.0 = normal, 0.08 = softly ghosted)
 	Livery              *livery.LiverySpec // Optional exterior materials, paint scheme & decals
 	CompNames           map[uint32]string  // Optional componentID -> role/name map for livery lookup
 	FailingComponentIDs []string           // Optional buildability-failing component IDs to tint crimson (#DC2626)

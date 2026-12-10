@@ -42,13 +42,34 @@ type lineVertex struct {
 }
 
 type meshCacheKey struct {
-	sceneVersion uint64
-	shading      swrast.ShadingMode
-	selectedComp uint32
-	darkTheme    bool
-	hasLivery    bool
-	hasAero      bool
-	colormapName string
+	sceneVersion   uint64
+	shading        swrast.ShadingMode
+	selectedComp   uint32
+	focusCompID    uint32
+	focusSymCompID uint32
+	focusDimQuant  uint16
+	darkTheme      bool
+	hasLivery      bool
+	hasAero        bool
+	colormapName   string
+}
+
+func isFocusActive(s *scene.Scene) bool {
+	return s != nil && (s.FocusCompID != 0 || s.FocusHardwareID != "") && s.FocusDimAlpha > 0 && s.FocusDimAlpha < 0.99
+}
+
+func isFocusedComp(s *scene.Scene, compID uint32) bool {
+	if s == nil || compID == 0 {
+		return false
+	}
+	return compID == s.FocusCompID || (s.FocusSymCompID != 0 && compID == s.FocusSymCompID)
+}
+
+func meshFirstCompID(m *scene.MeshBuffer) uint32 {
+	if m != nil && len(m.ComponentID) > 0 {
+		return m.ComponentID[0]
+	}
+	return 0
 }
 
 type builtSceneGeometry struct {
@@ -105,25 +126,27 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 	}
 
 	failingComps := s.ResolvedFailingComps()
+	focusOn := isFocusActive(s)
+	focusDim := s.FocusDimAlpha
 	if opts.Shading == swrast.ShadingXRay {
 		for _, hp := range s.HardwareParts {
 			if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {
 				continue
 			}
 			if strings.EqualFold(hp.Role, "hw_exhaust_plume") {
-				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s.SelectedComp, nil, math3d.BBox3{}, opts, false)
+				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s.SelectedComp, nil, math3d.BBox3{}, opts, false, 0)
 				continue
 			}
-			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s.SelectedComp, nil, math3d.BBox3{}, opts, true)
+			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s.SelectedComp, nil, math3d.BBox3{}, opts, true, 0)
 		}
 		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
-			out.translucentVerts = appendPrimaryVerts(out.translucentVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, nil, nil, opts, false)
+			_, out.translucentVerts = appendPrimaryVerts(out.translucentVerts, out.translucentVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, nil, nil, opts, false, s, false)
 		}
 		for _, mp := range s.MovingParts {
 			if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
 				continue
 			}
-			out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s.SelectedComp, nil, math3d.BBox3{}, opts, false)
+			out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s.SelectedComp, nil, math3d.BBox3{}, opts, false, 0)
 		}
 	} else {
 		var liv *livery.LiverySpec
@@ -135,7 +158,7 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 		if !emptyPrimary {
 			primaryBBox = s.Primary.BBox
 			start := len(out.opaqueVerts)
-			out.opaqueVerts = appendPrimaryVerts(out.opaqueVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, liv, s.CompNames, opts, false)
+			out.opaqueVerts, out.translucentVerts = appendPrimaryVerts(out.opaqueVerts, out.translucentVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, liv, s.CompNames, opts, false, s, focusOn)
 			if opts.Shading == swrast.ShadingWireframeHLR {
 				out.wireVerts = append(out.wireVerts, out.opaqueVerts[start:]...)
 			}
@@ -145,11 +168,17 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 			if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {
 				continue
 			}
-			if !emptyPrimary && !hp.External && !isAlwaysVisibleHardwareRole(hp.Role) {
+			hwComp := meshFirstCompID(hp.Mesh)
+			isFocusedHW := focusOn && isFocusedComp(s, hwComp)
+			if !emptyPrimary && !isFocusedHW && !hp.External && !isAlwaysVisibleHardwareRole(hp.Role) {
+				continue
+			}
+			if focusOn && !isFocusedHW {
+				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s.SelectedComp, nil, primaryBBox, opts, false, focusDim)
 				continue
 			}
 			start := len(out.opaqueVerts)
-			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s.SelectedComp, nil, primaryBBox, opts, false)
+			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s.SelectedComp, nil, primaryBBox, opts, isFocusedHW, 0)
 			if opts.Shading == swrast.ShadingWireframeHLR {
 				out.wireVerts = append(out.wireVerts, out.opaqueVerts[start:]...)
 			}
@@ -159,12 +188,17 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 			if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
 				continue
 			}
+			mpComp := meshFirstCompID(mp.Mesh)
+			if focusOn && !isFocusedComp(s, mpComp) {
+				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s.SelectedComp, nil, primaryBBox, opts, false, focusDim)
+				continue
+			}
 			_, _, _, alpha, _, _, _, _, _ := movingPartStyle(mp.Role, mp.Color, mp.Deflected)
 			if alpha < 0.999 {
-				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s.SelectedComp, nil, primaryBBox, opts, false)
+				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s.SelectedComp, nil, primaryBBox, opts, false, 0)
 			} else {
 				start := len(out.opaqueVerts)
-				out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, mp, s.SelectedComp, liv, primaryBBox, opts, false)
+				out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, mp, s.SelectedComp, liv, primaryBBox, opts, false, 0)
 				if opts.Shading == swrast.ShadingWireframeHLR {
 					out.wireVerts = append(out.wireVerts, out.opaqueVerts[start:]...)
 				}
@@ -189,7 +223,7 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 	}
 
 	if s.Ghost != nil && s.Ghost.TriangleCount() > 0 {
-		out.translucentVerts = appendPrimaryVerts(out.translucentVerts, s.Ghost, nil, 0, nil, nil, nil, opts, true)
+		_, out.translucentVerts = appendPrimaryVerts(out.translucentVerts, out.translucentVerts, s.Ghost, nil, 0, nil, nil, nil, opts, true, nil, false)
 	}
 
 	if s.Primary != nil && !s.Primary.BBox.IsEmpty() {
@@ -227,8 +261,79 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 	return out
 }
 
+func sampleCrispSurfaceMaterial(
+	liv *livery.LiverySpec,
+	compName string,
+	posCAD, normalCAD math3d.Vec3,
+	bbox math3d.BBox3,
+	coarseTri bool,
+) (r, g, b, met, rough float32) {
+	if liv == nil {
+		role := livery.NormalizeComponentRole(compName)
+		if role == "fuselage" && !bbox.IsEmpty() {
+			acLen := bbox.Max.X - bbox.Min.X
+			if acLen > 1e-3 {
+				xFrac := (posCAD.X - bbox.Min.X) / acLen
+				if xFrac < 0.12 {
+					role = "radome"
+				} else if xFrac > 0.88 {
+					role = "aft_deck"
+				}
+			}
+		}
+		switch role {
+		case "radome":
+			return 0.24, 0.26, 0.29, 0.06, 0.42
+		case "aft_deck":
+			return 0.30, 0.31, 0.34, 0.86, 0.28
+		case "canopy":
+			return 0.82, 0.65, 0.24, 0.06, 0.08
+		case "main_wing", "lerx", "hstab", "vstab", "vtail":
+			return 0.62, 0.65, 0.69, 0.22, 0.44
+		default:
+			return 0.73, 0.76, 0.80, 0.68, 0.28
+		}
+	}
+
+	mat := livery.ResolveMaterial(liv, compName, posCAD, normalCAD, bbox)
+	br := float32(mat.Albedo.R) / 255.0
+	bg := float32(mat.Albedo.G) / 255.0
+	bb := float32(mat.Albedo.B) / 255.0
+	bMet, bRough := mat.Metallic, mat.Roughness
+
+	// Clean per-component PBR skin when no explicit decals are present:
+	// skip per-vertex pattern noise so mesh.frag's per-pixel fwidth() seams stay razor-sharp.
+	if len(liv.Decals) == 0 {
+		return br, bg, bb, bMet, bRough
+	}
+
+	albedo, mVal, rVal, decalHit := livery.SampleLiveryAt(liv, compName, posCAD, normalCAD, bbox)
+	if !decalHit {
+		return br, bg, bb, bMet, bRough
+	}
+	dr := float32(albedo.R) / 255.0
+	dg := float32(albedo.G) / 255.0
+	db := float32(albedo.B) / 255.0
+	if coarseTri {
+		// Soften decal contrast on sparse wing/tail quads to prevent blocky vertex bleeding.
+		const w = float32(0.45)
+		inv := 1.0 - w
+		return br*inv + dr*w, bg*inv + dg*w, bb*inv + db*w, bMet*inv + mVal*w, bRough*inv + rVal*w
+	}
+	return dr, dg, db, mVal, rVal
+}
+
+func isCoarseTriangle(p0x, p0y, p0z, p1x, p1y, p1z, p2x, p2y, p2z float32) bool {
+	d01 := (p1x-p0x)*(p1x-p0x) + (p1y-p0y)*(p1y-p0y) + (p1z-p0z)*(p1z-p0z)
+	d12 := (p2x-p1x)*(p2x-p1x) + (p2y-p1y)*(p2y-p1y) + (p2z-p1z)*(p2z-p1z)
+	d20 := (p0x-p2x)*(p0x-p2x) + (p0y-p2y)*(p0y-p2y) + (p0z-p2z)*(p0z-p2z)
+	const thresh2 = 0.65 * 0.65
+	return d01 > thresh2 || d12 > thresh2 || d20 > thresh2
+}
+
 func appendPrimaryVerts(
-	dst []gpuVertex,
+	dstOpaque []gpuVertex,
+	dstTranslucent []gpuVertex,
 	m *scene.MeshBuffer,
 	aero *scene.AeroOverlay,
 	selectedComp uint32,
@@ -237,10 +342,12 @@ func appendPrimaryVerts(
 	compNames map[uint32]string,
 	opts swrast.Options,
 	isGhost bool,
-) []gpuVertex {
+	sc *scene.Scene,
+	focusOn bool,
+) ([]gpuVertex, []gpuVertex) {
 	nTris := m.TriangleCount()
 	if nTris == 0 {
-		return dst
+		return dstOpaque, dstTranslucent
 	}
 
 	valSpan := float32(1.0)
@@ -353,23 +460,28 @@ func appendPrimaryVerts(
 
 		isSelected := !isGhost && selectedComp != 0 && compID == selectedComp
 		isFailing := !isGhost && len(failingComps) > 0 && failingComps[compID]
-		useLiv := !isGhost && liv != nil && opts.Shading == swrast.ShadingMatte
-		if (useLiv || opts.Shading == swrast.ShadingColormap) && !isSelected && !isFailing {
+		dimNonFocused := !isGhost && focusOn && !isFocusedComp(sc, compID)
+		usePBR := !isGhost && opts.Shading == swrast.ShadingMatte
+		if (usePBR || opts.Shading == swrast.ShadingColormap) && !isSelected && !isFailing {
 			rimStr = 0.0
 		}
-		if isSelected {
+		if dimNonFocused {
+			alpha = sc.FocusDimAlpha
+			rimStr = 0.0
+		} else if isSelected {
 			// Crisp Flyout-style warm amber-gold Fresnel silhouette rim (#FACC15 / #F59E0B)
 			// while keeping interior material detail cleanly visible.
 			rimR, rimG, rimB, rimStr = 250.0/255.0, 204.0/255.0, 21.0/255.0, 1.05
 		}
-		if isFailing {
+		if isFailing && !dimNonFocused {
 			// Unmistakable crimson warning rim (#DC2626) for detached or unbuildable parts
 			rimR, rimG, rimB, rimStr = 220.0/255.0, 38.0/255.0, 38.0/255.0, 0.92
 		}
 		var compName string
-		if useLiv && compNames != nil {
+		if usePBR && compNames != nil {
 			compName = compNames[compID]
 		}
+		coarseTri := usePBR && liv != nil && len(liv.Decals) > 0 && isCoarseTriangle(p0x, p0y, p0z, p1x, p1y, p1z, p2x, p2y, p2z)
 
 		verts := [3]struct {
 			px, py, pz float32
@@ -381,47 +493,49 @@ func appendPrimaryVerts(
 			{p2x, p2y, p2z, n2x, n2y, n2z, s2},
 		}
 
+		toTranslucent := isGhost || opts.Shading == swrast.ShadingXRay || dimNonFocused
 		for _, v := range verts {
 			cr, cg, cb := rBase, gBase, bBase
 			vMet, vRough := met, rough
-			if useLiv {
-				albedo, mVal, rVal, _ := livery.SampleLiveryAt(
+			if usePBR {
+				cr, cg, cb, vMet, vRough = sampleCrispSurfaceMaterial(
 					liv,
 					compName,
 					math3d.Vec3{X: float64(v.px), Y: float64(v.py), Z: float64(v.pz)},
 					math3d.Vec3{X: float64(v.nx), Y: float64(v.ny), Z: float64(v.nz)},
 					m.BBox,
+					coarseTri,
 				)
-				cr = float32(albedo.R) / 255.0
-				cg = float32(albedo.G) / 255.0
-				cb = float32(albedo.B) / 255.0
-				vMet = mVal
-				vRough = rVal
 			}
-			if isSelected {
+			if isSelected && !dimNonFocused {
 				// Keep interior material readable; only apply a whisper of warm highlight
 				// so the amber-gold silhouette rim carries the selection cue.
 				cr = min32(1.0, cr*1.03)
 				cg = min32(1.0, cg*1.02)
 			}
-			if isFailing {
+			if isFailing && !dimNonFocused {
 				// Strong 72% crimson buildability warning tint (#DC2626)
 				const failR, failG, failB = float32(220.0 / 255.0), float32(38.0 / 255.0), float32(38.0 / 255.0)
 				cr = cr*0.28 + failR*0.72
 				cg = cg*0.28 + failG*0.72
 				cb = cb*0.28 + failB*0.72
 			}
-			dst = append(dst, gpuVertex{
+			gv := gpuVertex{
 				px: v.px, py: v.py, pz: v.pz,
 				nx: v.nx, ny: v.ny, nz: v.nz,
 				r: cr, g: cg, b: cb, a: alpha,
 				met: vMet, rough: vRough, sp: sp, scl: v.sc,
 				rr: rimR, rg: rimG, rb: rimB, rStr: rimStr,
 				pickID: pid,
-			})
+			}
+			if toTranslucent {
+				dstTranslucent = append(dstTranslucent, gv)
+			} else {
+				dstOpaque = append(dstOpaque, gv)
+			}
 		}
 	}
-	return dst
+	return dstOpaque, dstTranslucent
 }
 
 func isLiveryControlSurfaceRole(role string) bool {
@@ -442,23 +556,27 @@ func appendMovingPartVerts(
 	aircraftBBox math3d.BBox3,
 	opts swrast.Options,
 	forceOpaque bool,
+	focusAlphaOverride float32,
 ) []gpuVertex {
 	m := mp.Mesh
 	if m == nil || m.TriangleCount() == 0 {
 		return dst
 	}
 	rStyle, gStyle, bStyle, alpha, specBoost, rimR, rimG, rimB, rimStr := movingPartStyle(mp.Role, mp.Color, mp.Deflected)
-	if forceOpaque {
+	if focusAlphaOverride > 0 && focusAlphaOverride < 0.99 {
+		alpha = focusAlphaOverride
+		rimStr = 0.0
+	} else if forceOpaque {
 		alpha = 1.0
 	} else if opts.Shading == swrast.ShadingXRay && !strings.EqualFold(mp.Role, "hw_exhaust_plume") {
 		if alpha > 0.22 {
 			alpha = 0.22
 		}
 	}
-	if rimStr <= 0 {
+	if rimStr <= 0 && !(focusAlphaOverride > 0 && focusAlphaOverride < 0.99) {
 		rimR, rimG, rimB, rimStr = 42, 46, 54, 1.0
 	}
-	useLiveryMat := !forceOpaque && liv != nil && mp.Color.A == 0 && opts.Shading == swrast.ShadingMatte && isLiveryControlSurfaceRole(mp.Role)
+	useLiveryMat := !forceOpaque && !(focusAlphaOverride > 0 && focusAlphaOverride < 0.99) && liv != nil && mp.Color.A == 0 && opts.Shading == swrast.ShadingMatte && isLiveryControlSurfaceRole(mp.Role)
 
 	nTris := m.TriangleCount()
 	usePrecomputedN := len(m.SmoothNormals) == nTris*3
@@ -509,24 +627,27 @@ func appendMovingPartVerts(
 			cx := (p0x + p1x + p2x) * (1.0 / 3.0)
 			cy := (p0y + p1y + p2y) * (1.0 / 3.0)
 			cz := (p0z + p1z + p2z) * (1.0 / 3.0)
-			albedo, mVal, rVal, _ := livery.SampleLiveryAt(
+			sr, sg, sb, mVal, rVal := sampleCrispSurfaceMaterial(
 				liv,
 				mp.Role,
 				math3d.Vec3{X: float64(cx), Y: float64(cy), Z: float64(cz)},
 				math3d.Vec3{X: float64(fnx), Y: float64(fny), Z: float64(fnz)},
 				aircraftBBox,
+				isCoarseTriangle(p0x, p0y, p0z, p1x, p1y, p1z, p2x, p2y, p2z),
 			)
 			// Slightly darker tone (-6%) so hinged control surfaces read distinctly against the wing
-			rB = float32(albedo.R) / 255.0 * 0.94
-			gB = float32(albedo.G) / 255.0 * 0.94
-			bB = float32(albedo.B) / 255.0 * 0.94
+			rB = sr * 0.94
+			gB = sg * 0.94
+			bB = sb * 0.94
 			metVal = mVal
 			roughVal = rVal
 			if !mp.Deflected {
 				rs = 0.0
 			}
 		}
-		if selectedComp != 0 && compID == selectedComp {
+		if focusAlphaOverride > 0 && focusAlphaOverride < 0.99 {
+			rs = 0.0
+		} else if selectedComp != 0 && compID == selectedComp {
 			rr, rg, rb, rs = 250.0/255.0, 204.0/255.0, 21.0/255.0, 1.05
 		}
 		var pid uint32

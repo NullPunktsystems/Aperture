@@ -108,12 +108,12 @@ vec2 evalPanelPlane(vec2 uv) {
     vec2 fw = max(fwidth(uv), vec2(1e-4));
     float maxFw = max(fw.x, fw.y);
 
-    // Panel seam lines at integer boundaries with fwidth() AA filtering (zero moire).
+    // Crisp panel seam lines at integer boundaries with fwidth() AA filtering (zero moire or blur).
     vec2 distToEdge = abs(fract(uv - 0.5) - 0.5);
-    const float seamW = 0.0062;
-    vec2 aa = max(fw * 1.25, vec2(seamW * 0.65));
-    vec2 lineMask = 1.0 - smoothstep(vec2(seamW * 0.30), vec2(seamW * 0.30) + aa, distToEdge);
-    float distFade = 1.0 - smoothstep(0.12, 0.32, maxFw);
+    const float seamW = 0.0048;
+    vec2 aa = max(fw * 1.05, vec2(seamW * 0.55));
+    vec2 lineMask = 1.0 - smoothstep(vec2(seamW * 0.25), vec2(seamW * 0.25) + aa, distToEdge);
+    float distFade = 1.0 - smoothstep(0.11, 0.28, maxFw);
     float seam = max(lineMask.x, lineMask.y) * distFade;
 
     // Subtle recessed rivet rows offset slightly inside each panel seam, visible only up close.
@@ -418,31 +418,35 @@ void main() {
 
         vec3 diffuse = baseLinear * kd * (ambCol + keyCol * diff0 * 0.86 + fillCol * diff1 * 0.40 + rimLCol * diff2 * 0.30);
 
-        // True Cook-Torrance GGX direct specular across key + rim studio lights
-        vec3 directSpec = evalGGXDirect(N, V, L0, ndotv, roughness, F0) * keyCol * 0.85
-                        + evalGGXDirect(N, V, L2, ndotv, roughness, F0) * rimLCol * 0.55;
+        // True Cook-Torrance GGX direct specular across studio overhead key + cool rim lights
+        vec3 directSpec = evalGGXDirect(N, V, L0, ndotv, roughness, F0) * keyCol * 0.96
+                        + evalGGXDirect(N, V, L2, ndotv, roughness, F0) * rimLCol * 0.68;
         // Suppress fake specular stripes on strictly matte RAM
-        directSpec *= mix(1.0, 0.38, ramFactor);
+        directSpec *= mix(1.0, 0.34, ramFactor);
 
         // Analytical Aerospace Studio HDRI IBL reflection
         vec3 R = reflect(-V, N);
         vec3 envRefl = sampleEnvLinear(R, roughness, isDark);
-        vec3 blurredEnv = mix(envRefl, ambCol * 1.35, roughness * roughness * 0.65);
-        float envWeight = mix(0.24 * smooth1 * smooth1, 0.62 + 0.38 * smooth1, metalFactor);
-        vec3 iblSpec = blurredEnv * F_ibl * envWeight * (0.68 + 0.32 * contactAO);
+        vec3 blurredEnv = mix(envRefl, ambCol * 1.30, roughness * roughness * 0.62);
+        float envWeight = mix(0.26 * smooth1 * smooth1, 0.68 + 0.32 * smooth1, metalFactor);
+        vec3 iblSpec = blurredEnv * F_ibl * envWeight * (0.70 + 0.30 * contactAO);
 
-        // Subtle leading-edge / aft-deck metallic grazing sheen
-        float metalSheen = metalFactor * smooth1 * pow(1.0 - ndotv, 3.0) * 0.12;
+        // Crisp brushed-alloy micro-sheen along grazing contours
+        float metalSheen = metalFactor * smooth1 * pow(1.0 - ndotv, 2.8) * 0.15;
         vec3 linearCol = (diffuse + directSpec + iblSpec) * cavityAO + baseLinear * metalSheen;
 
         // Balanced exposure + ACES filmic tone map + sRGB encode
-        float exposure = isDark ? 1.16 : 1.08;
+        float exposure = isDark ? 1.18 : 1.10;
         vec3 srgbCol = linearToSrgb(acesToneMap(linearCol * exposure));
 
         // Flyout-style crisp warm amber-gold selection silhouette rim (post-tonemap)
         srgbCol = applySelectionRim(srgbCol, N, ndotv, vRim, 1.0);
 
-        outColor = vec4(clamp(srgbCol, 0.0, 1.0), vColor.a);
+        float outAlpha = vColor.a;
+        if (outAlpha < 0.25) {
+            outAlpha = clamp(outAlpha + pow(1.0 - ndotv, 3.2) * 0.14, 0.0, 0.34);
+        }
+        outColor = vec4(clamp(srgbCol, 0.0, 1.0), outAlpha);
         return;
     }
 
