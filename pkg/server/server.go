@@ -42,8 +42,11 @@ type Config struct {
 	SeedRefs           bool          // Seed built-in reference aircraft (c172, b747, f16, hale, 5thgen)
 	Integrated         bool          // Singleplayer integrated localhost server mode
 	SessionTTL         time.Duration // Defaults to 24h
-	MaxVaultsPerUser   int           // Optional per-user blind vault count cap (defaults to 64)
-	MaxTotalVaultBytes int64         // Optional global blind vault byte cap (defaults to 512 MiB)
+	MaxVaultsPerUser     int           // Optional per-user blind vault count cap (defaults to 64)
+	MaxTotalVaultBytes   int64         // Optional global blind vault byte cap (defaults to 512 MiB)
+	MaxCommitsPerVault   int           // Optional per-vault commit count cap (defaults to 256)
+	MaxCommitsPerProject int           // Optional per-project VCS commit count cap (defaults to 1000)
+	MaxProjectVCSBytes   int64         // Optional per-project VCS snapshot byte cap (defaults to 128 MiB)
 }
 
 type storedUser struct {
@@ -62,6 +65,7 @@ type projectRoom struct {
 	mu          sync.RWMutex
 	id          string
 	store       *model.Store
+	vcs         *projectVCS
 	updatedAt   time.Time
 	revisionSeq int64
 	presence    map[string]Presence
@@ -73,13 +77,22 @@ type projectRoom struct {
 }
 
 func newProjectRoom(id string, initial *model.AircraftModel) (*projectRoom, error) {
+	return newProjectRoomWithAuthor(id, initial, "system")
+}
+
+func newProjectRoomWithAuthor(id string, initial *model.AircraftModel, author string) (*projectRoom, error) {
 	st, err := model.NewStore(initial)
+	if err != nil {
+		return nil, err
+	}
+	vcs, err := newProjectVCS(st.Snapshot(), author)
 	if err != nil {
 		return nil, err
 	}
 	return &projectRoom{
 		id:          id,
 		store:       st,
+		vcs:         vcs,
 		updatedAt:   time.Now().UTC(),
 		revisionSeq: 1,
 		presence:    make(map[string]Presence),
@@ -533,11 +546,24 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/events", s.withAuthOptions(s.handleEvents, true))
 	s.mux.HandleFunc("POST /api/v1/projects/{id}/compute/{domain}", s.withAuth(s.handleCompute))
 
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/branches", s.withAuth(s.handleListBranches))
+	s.mux.HandleFunc("POST /api/v1/projects/{id}/branches", s.withAuth(s.handleCreateBranch))
+	s.mux.HandleFunc("DELETE /api/v1/projects/{id}/branches/{branch...}", s.withAuth(s.handleDeleteBranch))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/commits", s.withAuth(s.handleListCommits))
+	s.mux.HandleFunc("POST /api/v1/projects/{id}/commits", s.withAuth(s.handleCreateCommit))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/commits/{commit_id}", s.withAuth(s.handleGetCommit))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/diff", s.withAuth(s.handleDiffCommits))
+	s.mux.HandleFunc("POST /api/v1/projects/{id}/merge", s.withAuth(s.handleMergeBranch))
+
 	s.mux.HandleFunc("POST /api/v1/vaults", s.withAuth(s.handleCreateVault))
 	s.mux.HandleFunc("GET /api/v1/vaults", s.withAuth(s.handleListVaults))
 	s.mux.HandleFunc("GET /api/v1/vaults/{id}", s.withAuth(s.handleGetVault))
 	s.mux.HandleFunc("PUT /api/v1/vaults/{id}", s.withAuth(s.handleUpdateVault))
 	s.mux.HandleFunc("DELETE /api/v1/vaults/{id}", s.withAuth(s.handleDeleteVault))
+	s.mux.HandleFunc("PUT /api/v1/vaults/{id}/collaborators", s.withAuth(s.handleSetVaultCollaborators))
+	s.mux.HandleFunc("GET /api/v1/vaults/{id}/branches", s.withAuth(s.handleListVaultBranches))
+	s.mux.HandleFunc("GET /api/v1/vaults/{id}/commits", s.withAuth(s.handleListVaultCommits))
+	s.mux.HandleFunc("POST /api/v1/vaults/{id}/commits", s.withAuth(s.handlePushVaultCommit))
 }
 
 type authedHandler func(w http.ResponseWriter, r *http.Request, sess *Session)
@@ -720,7 +746,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request, ses
 		projID, _ = randomHexToken("proj_", 6)
 	}
 
-	room, err := newProjectRoom(projID, ac)
+	room, err := newProjectRoomWithAuthor(projID, ac, sess.User.ID)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return

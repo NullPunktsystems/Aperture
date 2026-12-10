@@ -44,6 +44,7 @@ import (
 
 type launchOpts struct {
 	sockPath      string
+	sockExplicit  bool
 	mode          string
 	ref           string
 	openPath      string
@@ -82,6 +83,8 @@ func main() {
 
 	flag.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "ipc-socket":
+			opts.sockExplicit = true
 		case "ref":
 			opts.refExplicit = true
 		case "open":
@@ -252,6 +255,13 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	ctrl.SetAllowHumanMCP(opts.allowHumanMCP)
 	ipcSrv, err := ipc.Start(ctrl, opts.sockPath)
 	if err != nil {
+		if opts.sockExplicit {
+			return fmt.Errorf(
+				"ipc server failed on explicit -ipc-socket=%q: %w (create a 0700 user-owned dir, e.g. /tmp/aperture-$USER/ide.sock)",
+				opts.sockPath,
+				err,
+			)
+		}
 		log.Printf("warning: IPC server disabled: %v", err)
 	} else {
 		ctrl.IPCSocketPath = ipcSrv.SocketPath()

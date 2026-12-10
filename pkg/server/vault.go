@@ -23,32 +23,41 @@ const (
 )
 
 type vaultDiskMeta struct {
-	VaultID    string    `json:"vault_id"`
-	OwnerID    string    `json:"owner_id"`
-	Revision   int64     `json:"revision"`
-	BucketSize uint32    `json:"bucket_size"`
-	BlobBytes  int       `json:"blob_bytes"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	VaultID       string                `json:"vault_id"`
+	OwnerID       string                `json:"owner_id"`
+	Collaborators []string              `json:"collaborators,omitempty"`
+	Revision      int64                 `json:"revision"`
+	HeadCommitID  string                `json:"head_commit_id,omitempty"`
+	Branches      map[string]string     `json:"branches,omitempty"`
+	Commits       []vaultCommitDiskMeta `json:"commits,omitempty"`
+	BucketSize    uint32                `json:"bucket_size"`
+	BlobBytes     int                   `json:"blob_bytes"`
+	UpdatedAt     time.Time             `json:"updated_at"`
 }
 
 // BlindVaultSummary holds non-sensitive operational metadata for a stored encrypted vault.
 type BlindVaultSummary struct {
-	VaultID    string    `json:"vault_id"`
-	Revision   int64     `json:"revision"`
-	BucketSize uint32    `json:"bucket_size"`
-	BlobBytes  int       `json:"blob_bytes"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	VaultID      string    `json:"vault_id"`
+	Revision     int64     `json:"revision"`
+	HeadCommitID string    `json:"head_commit_id,omitempty"`
+	BucketSize   uint32    `json:"bucket_size"`
+	BlobBytes    int       `json:"blob_bytes"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // BlindVaultRecord stores an opaque client-encrypted vault blob and its revision metadata.
 type BlindVaultRecord struct {
-	VaultID    string    `json:"vault_id"`
-	OwnerID    string    `json:"-"`
-	Revision   int64     `json:"revision"`
-	BucketSize uint32    `json:"bucket_size"`
-	BlobBytes  int       `json:"blob_bytes"`
-	Ciphertext []byte    `json:"ciphertext,omitempty"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	VaultID       string                           `json:"vault_id"`
+	OwnerID       string                           `json:"-"`
+	Collaborators map[string]struct{}              `json:"-"`
+	Commits       map[string]*EncryptedVaultCommit `json:"-"`
+	Branches      map[string]string                `json:"-"`
+	Revision      int64                            `json:"revision"`
+	HeadCommitID  string                           `json:"head_commit_id,omitempty"`
+	BucketSize    uint32                           `json:"bucket_size"`
+	BlobBytes     int                              `json:"blob_bytes"`
+	Ciphertext    []byte                           `json:"ciphertext,omitempty"`
+	UpdatedAt     time.Time                        `json:"updated_at"`
 }
 
 // CreateBlindVaultRequest is the payload for POST /api/v1/vaults.
@@ -64,11 +73,12 @@ type UpdateBlindVaultRequest struct {
 
 func (r *BlindVaultRecord) summary() BlindVaultSummary {
 	return BlindVaultSummary{
-		VaultID:    r.VaultID,
-		Revision:   r.Revision,
-		BucketSize: r.BucketSize,
-		BlobBytes:  r.BlobBytes,
-		UpdatedAt:  r.UpdatedAt,
+		VaultID:      r.VaultID,
+		Revision:     r.Revision,
+		HeadCommitID: r.HeadCommitID,
+		BucketSize:   r.BucketSize,
+		BlobBytes:    r.BlobBytes,
+		UpdatedAt:    r.UpdatedAt,
 	}
 }
 
@@ -125,12 +135,15 @@ func (s *Server) loadPersistedVaults() error {
 		}
 
 		rec := &BlindVaultRecord{
-			VaultID:    id,
-			Revision:   1,
-			BucketSize: hdr.BucketSize,
-			BlobBytes:  len(blob),
-			Ciphertext: blob,
-			UpdatedAt:  time.Now().UTC(),
+			VaultID:       id,
+			Collaborators: make(map[string]struct{}),
+			Commits:       make(map[string]*EncryptedVaultCommit),
+			Branches:      make(map[string]string),
+			Revision:      1,
+			BucketSize:    hdr.BucketSize,
+			BlobBytes:     len(blob),
+			Ciphertext:    blob,
+			UpdatedAt:     time.Now().UTC(),
 		}
 		if fi, statErr := entry.Info(); statErr == nil {
 			rec.UpdatedAt = fi.ModTime().UTC()
@@ -141,13 +154,57 @@ func (s *Server) loadPersistedVaults() error {
 			var meta vaultDiskMeta
 			if json.Unmarshal(rawMeta, &meta) == nil {
 				rec.OwnerID = meta.OwnerID
+				for _, uid := range meta.Collaborators {
+					if isValidCollaboratorID(uid) && uid != rec.OwnerID {
+						rec.Collaborators[uid] = struct{}{}
+					}
+				}
 				if meta.Revision > 0 {
 					rec.Revision = meta.Revision
 				}
 				if !meta.UpdatedAt.IsZero() {
 					rec.UpdatedAt = meta.UpdatedAt.UTC()
 				}
+				cdir := s.vaultCommitsDir(id)
+				for _, cm := range meta.Commits {
+					if !isValidCommitID(cm.CommitID) || !isValidBranchName(cm.Branch) {
+						continue
+					}
+					cBlob, cErr := readBoundedVaultFile(filepath.Join(cdir, cm.CommitID+".vault"), storage.VaultMaxFileSize)
+					if cErr != nil {
+						continue
+					}
+					cHdr, hErr := storage.ParseVaultHeader(cBlob)
+					if hErr != nil {
+						continue
+					}
+					parents := make([]string, len(cm.ParentIDs))
+					copy(parents, cm.ParentIDs)
+					rec.Commits[cm.CommitID] = &EncryptedVaultCommit{
+						CommitID:   cm.CommitID,
+						ParentIDs:  parents,
+						Branch:     cm.Branch,
+						BucketSize: cHdr.BucketSize,
+						BlobBytes:  len(cBlob),
+						Ciphertext: cBlob,
+						CreatedAt:  cm.CreatedAt.UTC(),
+					}
+				}
+				for bName, headID := range meta.Branches {
+					if isValidBranchName(bName) {
+						if _, ok := rec.Commits[headID]; ok {
+							rec.Branches[bName] = headID
+						}
+					}
+				}
+				if headID, ok := rec.Branches["main"]; ok {
+					rec.HeadCommitID = headID
+				}
 			}
+		}
+
+		if len(rec.Commits) == 0 || rec.Branches["main"] == "" {
+			rec.initRootCommit(rec.BucketSize, rec.Ciphertext, rec.UpdatedAt)
 		}
 
 		s.vaults[id] = rec
@@ -169,13 +226,38 @@ func (s *Server) persistVaultLocked(rec *BlindVaultRecord) error {
 		return err
 	}
 
+	commitMetas := make([]vaultCommitDiskMeta, 0, len(rec.Commits))
+	for _, c := range rec.Commits {
+		parents := make([]string, len(c.ParentIDs))
+		copy(parents, c.ParentIDs)
+		commitMetas = append(commitMetas, vaultCommitDiskMeta{
+			CommitID:   c.CommitID,
+			ParentIDs:  parents,
+			Branch:     c.Branch,
+			BucketSize: c.BucketSize,
+			BlobBytes:  c.BlobBytes,
+			CreatedAt:  c.CreatedAt,
+		})
+	}
+	sort.Slice(commitMetas, func(i, j int) bool {
+		return commitMetas[i].CommitID < commitMetas[j].CommitID
+	})
+	branchesCopy := make(map[string]string, len(rec.Branches))
+	for k, v := range rec.Branches {
+		branchesCopy[k] = v
+	}
+
 	metaBytes, err := json.Marshal(vaultDiskMeta{
-		VaultID:    rec.VaultID,
-		OwnerID:    rec.OwnerID,
-		Revision:   rec.Revision,
-		BucketSize: rec.BucketSize,
-		BlobBytes:  rec.BlobBytes,
-		UpdatedAt:  rec.UpdatedAt,
+		VaultID:       rec.VaultID,
+		OwnerID:       rec.OwnerID,
+		Collaborators: rec.collaboratorList(),
+		Revision:      rec.Revision,
+		HeadCommitID:  rec.HeadCommitID,
+		Branches:      branchesCopy,
+		Commits:       commitMetas,
+		BucketSize:    rec.BucketSize,
+		BlobBytes:     rec.BlobBytes,
+		UpdatedAt:     rec.UpdatedAt,
 	})
 	if err != nil {
 		return fmt.Errorf("server: marshal vault metadata: %w", err)
@@ -198,6 +280,9 @@ func (s *Server) removePersistedVaultLocked(id string) error {
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 		}
+	}
+	if err := os.RemoveAll(s.vaultCommitsDir(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }
@@ -226,15 +311,18 @@ func (s *Server) handleCreateVault(w http.ResponseWriter, r *http.Request, sess 
 		return
 	}
 
+	now := time.Now().UTC()
 	rec := &BlindVaultRecord{
-		VaultID:    vaultID,
-		OwnerID:    sess.User.ID,
-		Revision:   1,
-		BucketSize: hdr.BucketSize,
-		BlobBytes:  len(req.Ciphertext),
-		Ciphertext: bytes.Clone(req.Ciphertext),
-		UpdatedAt:  time.Now().UTC(),
+		VaultID:       vaultID,
+		OwnerID:       sess.User.ID,
+		Collaborators: make(map[string]struct{}),
+		Revision:      1,
+		BucketSize:    hdr.BucketSize,
+		BlobBytes:     len(req.Ciphertext),
+		Ciphertext:    bytes.Clone(req.Ciphertext),
+		UpdatedAt:     now,
 	}
+	rec.initRootCommit(hdr.BucketSize, rec.Ciphertext, now)
 
 	s.vaultsMu.Lock()
 	userCount, totalBytes := s.vaultUsageLocked(sess.User.ID)
@@ -250,6 +338,11 @@ func (s *Server) handleCreateVault(w http.ResponseWriter, r *http.Request, sess 
 		writeAPIError(w, http.StatusInsufficientStorage, "vault_storage_limit", "server vault storage quota exceeded")
 		return
 	}
+	if err := s.persistVaultCommitLocked(vaultID, rec.Commits[rec.HeadCommitID]); err != nil {
+		s.vaultsMu.Unlock()
+		writeAPIError(w, http.StatusInternalServerError, "persist_failed", "failed to persist vault root commit")
+		return
+	}
 	if err := s.persistVaultLocked(rec); err != nil {
 		s.vaultsMu.Unlock()
 		writeAPIError(w, http.StatusInternalServerError, "persist_failed", "failed to persist vault")
@@ -259,11 +352,12 @@ func (s *Server) handleCreateVault(w http.ResponseWriter, r *http.Request, sess 
 	s.vaultsMu.Unlock()
 
 	writeJSON(w, http.StatusCreated, BlindVaultRecord{
-		VaultID:    rec.VaultID,
-		Revision:   rec.Revision,
-		BucketSize: rec.BucketSize,
-		BlobBytes:  rec.BlobBytes,
-		UpdatedAt:  rec.UpdatedAt,
+		VaultID:      rec.VaultID,
+		Revision:     rec.Revision,
+		HeadCommitID: rec.HeadCommitID,
+		BucketSize:   rec.BucketSize,
+		BlobBytes:    rec.BlobBytes,
+		UpdatedAt:    rec.UpdatedAt,
 	})
 }
 
@@ -283,7 +377,7 @@ func (s *Server) maxTotalVaultBytes() int64 {
 
 func (s *Server) vaultUsageLocked(ownerID string) (userCount int, totalBytes int64) {
 	for _, rec := range s.vaults {
-		totalBytes += int64(rec.BlobBytes)
+		totalBytes += rec.totalStoredBytes()
 		if rec.OwnerID == ownerID {
 			userCount++
 		}
@@ -295,7 +389,7 @@ func (s *Server) handleListVaults(w http.ResponseWriter, r *http.Request, sess *
 	s.vaultsMu.RLock()
 	list := make([]BlindVaultSummary, 0)
 	for _, rec := range s.vaults {
-		if rec.OwnerID != sess.User.ID {
+		if !rec.canAccess(sess.User.ID) {
 			continue
 		}
 		list = append(list, rec.summary())
@@ -321,18 +415,19 @@ func (s *Server) handleGetVault(w http.ResponseWriter, r *http.Request, sess *Se
 
 	s.vaultsMu.RLock()
 	rec, ok := s.vaults[id]
-	if !ok || rec.OwnerID != sess.User.ID {
+	if !ok || !rec.canAccess(sess.User.ID) {
 		s.vaultsMu.RUnlock()
 		writeAPIError(w, http.StatusNotFound, "not_found", fmt.Sprintf("vault %q not found", id))
 		return
 	}
 	out := BlindVaultRecord{
-		VaultID:    rec.VaultID,
-		Revision:   rec.Revision,
-		BucketSize: rec.BucketSize,
-		BlobBytes:  rec.BlobBytes,
-		Ciphertext: bytes.Clone(rec.Ciphertext),
-		UpdatedAt:  rec.UpdatedAt,
+		VaultID:      rec.VaultID,
+		Revision:     rec.Revision,
+		HeadCommitID: rec.HeadCommitID,
+		BucketSize:   rec.BucketSize,
+		BlobBytes:    rec.BlobBytes,
+		Ciphertext:   bytes.Clone(rec.Ciphertext),
+		UpdatedAt:    rec.UpdatedAt,
 	}
 	s.vaultsMu.RUnlock()
 
@@ -365,7 +460,7 @@ func (s *Server) handleUpdateVault(w http.ResponseWriter, r *http.Request, sess 
 
 	s.vaultsMu.Lock()
 	cur, ok := s.vaults[id]
-	if !ok || cur.OwnerID != sess.User.ID {
+	if !ok || !cur.canAccess(sess.User.ID) {
 		s.vaultsMu.Unlock()
 		writeAPIError(w, http.StatusNotFound, "not_found", fmt.Sprintf("vault %q not found", id))
 		return
@@ -382,38 +477,74 @@ func (s *Server) handleUpdateVault(w http.ResponseWriter, r *http.Request, sess 
 		return
 	}
 
+	if len(cur.Commits)+1 > s.maxCommitsPerVault() {
+		s.vaultsMu.Unlock()
+		writeAPIError(w, http.StatusTooManyRequests, "vault_commit_quota_exceeded", "vault commit limit reached")
+		return
+	}
 	_, totalBytes := s.vaultUsageLocked(sess.User.ID)
-	netBytes := totalBytes - int64(cur.BlobBytes) + int64(len(req.Ciphertext))
-	if netBytes > s.maxTotalVaultBytes() {
+	if totalBytes+int64(len(req.Ciphertext)) > s.maxTotalVaultBytes() {
 		s.vaultsMu.Unlock()
 		writeAPIError(w, http.StatusInsufficientStorage, "vault_storage_limit", "server vault storage quota exceeded")
 		return
 	}
 
-	updated := &BlindVaultRecord{
-		VaultID:    id,
-		OwnerID:    cur.OwnerID,
-		Revision:   cur.Revision + 1,
-		BucketSize: hdr.BucketSize,
-		BlobBytes:  len(req.Ciphertext),
-		Ciphertext: bytes.Clone(req.Ciphertext),
-		UpdatedAt:  time.Now().UTC(),
+	now := time.Now().UTC()
+	parentIDs := []string{}
+	if headID := cur.Branches["main"]; headID != "" {
+		parentIDs = []string{headID}
 	}
-	if err := s.persistVaultLocked(updated); err != nil {
+	commit := newEncryptedVaultCommit(parentIDs, "main", hdr.BucketSize, req.Ciphertext, now)
+	if err := s.persistVaultCommitLocked(id, commit); err != nil {
+		s.vaultsMu.Unlock()
+		writeAPIError(w, http.StatusInternalServerError, "persist_failed", "failed to persist vault commit")
+		return
+	}
+
+	prevMainHead, hadMain := cur.Branches["main"]
+	prevHead := cur.HeadCommitID
+	prevRev := cur.Revision
+	prevBucket := cur.BucketSize
+	prevBlobBytes := cur.BlobBytes
+	prevCiphertext := cur.Ciphertext
+	prevUpdated := cur.UpdatedAt
+
+	cur.Commits[commit.CommitID] = commit
+	cur.Branches["main"] = commit.CommitID
+	cur.HeadCommitID = commit.CommitID
+	cur.Revision++
+	cur.BucketSize = hdr.BucketSize
+	cur.BlobBytes = len(commit.Ciphertext)
+	cur.Ciphertext = commit.Ciphertext
+	cur.UpdatedAt = now
+	if err := s.persistVaultLocked(cur); err != nil {
+		delete(cur.Commits, commit.CommitID)
+		if hadMain {
+			cur.Branches["main"] = prevMainHead
+		} else {
+			delete(cur.Branches, "main")
+		}
+		cur.HeadCommitID = prevHead
+		cur.Revision = prevRev
+		cur.BucketSize = prevBucket
+		cur.BlobBytes = prevBlobBytes
+		cur.Ciphertext = prevCiphertext
+		cur.UpdatedAt = prevUpdated
 		s.vaultsMu.Unlock()
 		writeAPIError(w, http.StatusInternalServerError, "persist_failed", "failed to persist vault")
 		return
 	}
-	s.vaults[id] = updated
+	out := BlindVaultRecord{
+		VaultID:      cur.VaultID,
+		Revision:     cur.Revision,
+		HeadCommitID: cur.HeadCommitID,
+		BucketSize:   cur.BucketSize,
+		BlobBytes:    cur.BlobBytes,
+		UpdatedAt:    cur.UpdatedAt,
+	}
 	s.vaultsMu.Unlock()
 
-	writeJSON(w, http.StatusOK, BlindVaultRecord{
-		VaultID:    updated.VaultID,
-		Revision:   updated.Revision,
-		BucketSize: updated.BucketSize,
-		BlobBytes:  updated.BlobBytes,
-		UpdatedAt:  updated.UpdatedAt,
-	})
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleDeleteVault(w http.ResponseWriter, r *http.Request, sess *Session) {
@@ -430,9 +561,14 @@ func (s *Server) handleDeleteVault(w http.ResponseWriter, r *http.Request, sess 
 
 	s.vaultsMu.Lock()
 	cur, ok := s.vaults[id]
-	if !ok || cur.OwnerID != sess.User.ID {
+	if !ok || !cur.canAccess(sess.User.ID) {
 		s.vaultsMu.Unlock()
 		writeAPIError(w, http.StatusNotFound, "not_found", fmt.Sprintf("vault %q not found", id))
+		return
+	}
+	if cur.OwnerID != sess.User.ID {
+		s.vaultsMu.Unlock()
+		writeAPIError(w, http.StatusForbidden, "forbidden", "only the vault owner may delete a vault")
 		return
 	}
 	if err := s.removePersistedVaultLocked(id); err != nil {
