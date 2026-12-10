@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- App Icon Background -->
+  <rect width="512" height="512" rx="112" fill="#000000"/>
+
+  <!-- Symmetrical Aircraft + Central Airfoil Cutout -->
+  <path
+    fill="#FFFFFF"
+    fill-rule="evenodd"
+    d="M 256.0 109.8
+       L 276.4 186.3
+       L 400.5 293.4
+       L 400.5 320.6
+       L 281.5 301.9
+       L 278.1 335.9
+       L 329.1 380.1
+       L 329.1 398.8
+       L 273.0 381.8
+       L 256.0 395.4
+       L 239.0 381.8
+       L 182.9 398.8
+       L 182.9 380.1
+       L 233.9 335.9
+       L 230.5 301.9
+       L 111.5 320.6
+       L 111.5 293.4
+       L 235.6 186.3
+       Z
+       M 256.0 174.0
+       L 245.0 232.0
+       L 256.0 326.0
+       L 267.0 232.0
+       Z"
+  />
+
+  <!-- Aerodynamic Flow / Optimization Arcs -->
+  <path
+    d="M 380.7 107.4 A 194 194 0 0 1 380.7 404.6"
+    fill="none"
+    stroke="#FFFFFF"
+    stroke-width="18"
+    stroke-linecap="round"
+  />
+  <path
+    d="M 131.3 404.6 A 194 194 0 0 1 131.3 107.4"
+    fill="none"
+    stroke="#FFFFFF"
+    stroke-width="18"
+    stroke-linecap="round"
+  />
+</svg>

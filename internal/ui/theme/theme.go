@@ -22,6 +22,10 @@ type Palette struct {
 	BgPanel        color.NRGBA
 	BgElevated     color.NRGBA
 	BgHeader       color.NRGBA
+	BgHover        color.NRGBA
+	BgSelection    color.NRGBA
+	BgRowAlt       color.NRGBA
+	BgCategory     color.NRGBA
 	BorderSubtle   color.NRGBA
 	BorderStrong   color.NRGBA
 	TextPrimary    color.NRGBA
@@ -38,20 +42,24 @@ type Palette struct {
 	AxisZ          color.NRGBA
 }
 
-// PrecisionDark returns the default calm matte charcoal studio aerospace palette.
+// PrecisionDark returns the default crisp flat charcoal desktop engineering IDE palette.
 func PrecisionDark() Palette {
 	return Palette{
-		BgCanvas:       hex(0x20242A),
-		BgPanel:        hex(0x252930),
-		BgElevated:     hex(0x2E333C),
-		BgHeader:       hex(0x1E2228),
-		BorderSubtle:   hex(0x363C47),
-		BorderStrong:   hex(0x4B5362),
-		TextPrimary:    hex(0xE8ECF2),
-		TextSecondary:  hex(0x9AA3B0),
-		TextMuted:      hex(0x6D7582),
-		AccentPrimary:  hex(0x4A78C2),
-		SelectionCAD:   hex(0x5D8AD4),
+		BgCanvas:       hex(0x181B1F),
+		BgPanel:        hex(0x22262C),
+		BgElevated:     hex(0x2B3038),
+		BgHeader:       hex(0x1C1F24),
+		BgHover:        hex(0x303640),
+		BgSelection:    hex(0x243B5C),
+		BgRowAlt:       hex(0x262B32),
+		BgCategory:     hex(0x282D35),
+		BorderSubtle:   hex(0x343A44),
+		BorderStrong:   hex(0x47505E),
+		TextPrimary:    hex(0xE2E6EC),
+		TextSecondary:  hex(0x939CA8),
+		TextMuted:      hex(0x6B7380),
+		AccentPrimary:  hex(0x2F74D0),
+		SelectionCAD:   hex(0x4E8AE0),
 		StatusNominal:  hex(0x3DA86A),
 		StatusCaution:  hex(0xC89B3C),
 		StatusCritical: hex(0xC95B5B),
@@ -62,19 +70,23 @@ func PrecisionDark() Palette {
 	}
 }
 
-// TechnicalDaylight returns the high-contrast light engineering palette.
+// TechnicalDaylight returns the crisp classic light industrial CAD/CAE workstation palette.
 func TechnicalDaylight() Palette {
 	return Palette{
-		BgCanvas:       hex(0xE8ECF1),
-		BgPanel:        hex(0xF4F6F9),
+		BgCanvas:       hex(0xFFFFFF),
+		BgPanel:        hex(0xF3F4F6),
 		BgElevated:     hex(0xFFFFFF),
-		BgHeader:       hex(0xE2E7EE),
-		BorderSubtle:   hex(0xCDD5E0),
-		BorderStrong:   hex(0x94A3B8),
-		TextPrimary:    hex(0x0F172A),
-		TextSecondary:  hex(0x475569),
-		TextMuted:      hex(0x64748B),
-		AccentPrimary:  hex(0x1D4ED8),
+		BgHeader:       hex(0xE8EAED),
+		BgHover:        hex(0xDCE1E8),
+		BgSelection:    hex(0xD3E3FA),
+		BgRowAlt:       hex(0xF8F9FB),
+		BgCategory:     hex(0xE5E8ED),
+		BorderSubtle:   hex(0xC8CDD5),
+		BorderStrong:   hex(0xA0A8B4),
+		TextPrimary:    hex(0x1A1E24),
+		TextSecondary:  hex(0x555E6B),
+		TextMuted:      hex(0x737D8C),
+		AccentPrimary:  hex(0x1D63C2),
 		SelectionCAD:   hex(0xD97706),
 		StatusNominal:  hex(0x15803D),
 		StatusCaution:  hex(0xB45309),

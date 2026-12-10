@@ -43,6 +43,7 @@ type Node struct {
 	Ratio         float32   `json:"ratio,omitempty"`
 	FixedFirstDp  float32   `json:"fixed_first_dp,omitempty"`
 	FixedSecondDp float32   `json:"fixed_second_dp,omitempty"`
+	HideTabBar    bool      `json:"hide_tab_bar,omitempty"`
 	First         *Node     `json:"first,omitempty"`
 	Second        *Node     `json:"second,omitempty"`
 	Tabs          []PanelID `json:"tabs,omitempty"`
@@ -233,13 +234,21 @@ func (n *Node) Layout(gtx layout.Context, th *theme.Theme, registry map[PanelID]
 			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
 			return layout.Dimensions{Size: sz}
 		})
-		if n.Axis == AxisHorizontal && n.FixedFirstDp > 0 {
-			maxFixed := int(float32(gtx.Constraints.Max.X) * 0.45)
-			wPx := min(gtx.Dp(unit.Dp(n.FixedFirstDp)), max(120, maxFixed))
+		if n.FixedFirstDp > 0 {
+			avail := gtx.Constraints.Max.X
+			if n.Axis == AxisVertical {
+				avail = gtx.Constraints.Max.Y
+			}
+			sizePx := clampFixedPx(gtx.Dp(unit.Dp(n.FixedFirstDp)), avail)
 			return layout.Flex{Axis: flexAxis}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.X = wPx
-					gtx.Constraints.Max.X = wPx
+					if n.Axis == AxisVertical {
+						gtx.Constraints.Min.Y = sizePx
+						gtx.Constraints.Max.Y = sizePx
+					} else {
+						gtx.Constraints.Min.X = sizePx
+						gtx.Constraints.Max.X = sizePx
+					}
 					return n.First.Layout(gtx, th, registry)
 				}),
 				divider,
@@ -248,17 +257,25 @@ func (n *Node) Layout(gtx layout.Context, th *theme.Theme, registry map[PanelID]
 				}),
 			)
 		}
-		if n.Axis == AxisHorizontal && n.FixedSecondDp > 0 {
-			maxFixed := int(float32(gtx.Constraints.Max.X) * 0.45)
-			wPx := min(gtx.Dp(unit.Dp(n.FixedSecondDp)), max(140, maxFixed))
+		if n.FixedSecondDp > 0 {
+			avail := gtx.Constraints.Max.X
+			if n.Axis == AxisVertical {
+				avail = gtx.Constraints.Max.Y
+			}
+			sizePx := clampFixedPx(gtx.Dp(unit.Dp(n.FixedSecondDp)), avail)
 			return layout.Flex{Axis: flexAxis}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return n.First.Layout(gtx, th, registry)
 				}),
 				divider,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.X = wPx
-					gtx.Constraints.Max.X = wPx
+					if n.Axis == AxisVertical {
+						gtx.Constraints.Min.Y = sizePx
+						gtx.Constraints.Max.Y = sizePx
+					} else {
+						gtx.Constraints.Min.X = sizePx
+						gtx.Constraints.Max.X = sizePx
+					}
 					return n.Second.Layout(gtx, th, registry)
 				}),
 			)
@@ -296,6 +313,17 @@ func (n *Node) Layout(gtx layout.Context, th *theme.Theme, registry map[PanelID]
 		}
 		return layout.Dimensions{Size: gtx.Constraints.Max}
 	}
+	// Single-pane docks that render their own DockHeader or DocTabBar
+	if n.HideTabBar {
+		paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
+		if len(n.Tabs) == 0 {
+			return layout.Dimensions{Size: gtx.Constraints.Max}
+		}
+		if p, ok := registry[n.Tabs[n.Active]]; ok && p != nil {
+			return p.Layout(gtx, th)
+		}
+		return layout.Dimensions{Size: gtx.Constraints.Max}
+	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return n.layoutTabBar(gtx, th, registry)
@@ -313,8 +341,27 @@ func (n *Node) Layout(gtx layout.Context, th *theme.Theme, registry map[PanelID]
 	)
 }
 
+func clampFixedPx(desired, avail int) int {
+	if avail <= 1 || desired <= 0 {
+		return 0
+	}
+	maxAllowed := avail - 1
+	cap45 := int(float32(avail) * 0.45)
+	if cap45 < 1 {
+		cap45 = maxAllowed / 2
+	}
+	sz := min(desired, cap45)
+	if sz > maxAllowed {
+		sz = maxAllowed
+	}
+	if sz < 0 {
+		return 0
+	}
+	return sz
+}
+
 func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[PanelID]Panel) layout.Dimensions {
-	barH := gtx.Dp(unit.Dp(30))
+	barH := gtx.Dp(unit.Dp(24))
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, barH)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
 		Min: image.Pt(0, barH-1),
