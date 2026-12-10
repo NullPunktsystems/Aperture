@@ -77,16 +77,7 @@ func renumberSheets(docs []*vector.SheetDocument) {
 		if doc == nil {
 			continue
 		}
-		num := i + 1
-		doc.SheetSet = num
-		doc.TitleBlock.SheetNumber = num
-		doc.TitleBlock.TotalSheets = total
-		wantLabel := fmt.Sprintf("SHEET %d OF %d", num, total)
-		for ti := range doc.Texts {
-			if doc.Texts[ti].Layer == standards.LayerTitleBlock && strings.HasPrefix(doc.Texts[ti].Content, "SHEET ") && strings.Contains(doc.Texts[ti].Content, " OF ") {
-				doc.Texts[ti].Content = wantLabel
-			}
-		}
+		doc.StampSheetNumber(i+1, total)
 	}
 }
 
@@ -123,6 +114,14 @@ func ExportPartPlanSVGs(
 	if err != nil {
 		return nil, fmt.Errorf("blueprint/bridge: generate part plans: %w", err)
 	}
+
+	// Re-stamp every sheet in the final ZIP order with unique sequential SHEET K OF N.
+	orderedDocs := make([]*vector.SheetDocument, 0, 1+len(partPlans))
+	if len(master) > 0 {
+		orderedDocs = append(orderedDocs, master[0])
+	}
+	orderedDocs = append(orderedDocs, partPlans...)
+	renumberSheets(orderedDocs)
 
 	type namedSheet struct {
 		filename string
@@ -377,6 +376,14 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 	if err != nil {
 		return nil, fmt.Errorf("blueprint/bridge: generate part plans: %w", err)
 	}
+
+	// Re-stamp every sheet in the final ZIP order with unique sequential SHEET K OF N.
+	orderedDocs := make([]*vector.SheetDocument, 0, 1+len(partPlans))
+	if len(master) > 0 {
+		orderedDocs = append(orderedDocs, master[0])
+	}
+	orderedDocs = append(orderedDocs, partPlans...)
+	renumberSheets(orderedDocs)
 
 	type bundleSheet struct {
 		entry    InteractivePartEntry

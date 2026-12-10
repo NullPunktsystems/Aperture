@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cinderflaer/aperture/pkg/blueprint/composite"
+	"github.com/cinderflaer/aperture/pkg/blueprint/flatpattern"
 	"github.com/cinderflaer/aperture/pkg/blueprint/sheets"
 	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
 	"github.com/cinderflaer/aperture/pkg/blueprint/vector"
@@ -428,4 +430,244 @@ func TestGeneratePartPlans(t *testing.T) {
 			t.Errorf("expected both CHEEK_INLET_R and CHEEK_INLET_L in air duct schedule, got:\n%s", sysText)
 		}
 	})
+}
+
+func TestBlueprintVisualFixes_X47SForwardSweptInterceptor(t *testing.T) {
+	t.Parallel()
+
+	deg := math.Pi / 180.0
+	m := &model.AircraftModel{
+		Meta: model.AircraftMetadata{
+			ID:             "X47S",
+			Name:           "X-47S Sable",
+			Classification: "fighter",
+		},
+		Ref: model.ReferenceGeom{
+			SRef:   48.0,
+			BRef:   14.791,
+			CRef:   3.8,
+			MRCCAD: math3d.Vec3{X: 9.8, Y: 0, Z: 0},
+		},
+		Geometry: model.GeometryTree{
+			Fuselages: []model.FuselageSpec{
+				{
+					ID:              "FUS_MAIN",
+					Name:            "Chined Stealth Fuselage",
+					Role:            "fuselage",
+					ShellThicknessM: 0.045, // Thick 45mm monocoque shell previously caused 563mm rivet pitch!
+					Sections: []model.FuselageSection{
+						{StationX: 0.0, Width: 0.0, Height: 0.0},
+						{StationX: 2.5, Width: 1.2, Height: 1.0},
+						{StationX: 5.5, Width: 1.8, Height: 1.4, OpenLoop: true, OpenArcStartDeg: 180, OpenArcEndDeg: 360},
+						{StationX: 7.5, Width: 2.0, Height: 1.5, OpenLoop: true, OpenArcStartDeg: 180, OpenArcEndDeg: 360},
+						{StationX: 12.0, Width: 2.2, Height: 1.6},
+						{StationX: 18.6, Width: 1.4, Height: 1.1},
+					},
+				},
+			},
+			Wings: []model.WingSpec{
+				{
+					ID:        "MAIN_WING",
+					Name:      "Forward-Swept Aeroelastic Stealth Wing (-26 deg)",
+					Role:      "main_wing",
+					Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 9.5, Y: 0.9, Z: 0.0},
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 5.8, SweepRad: -26.0 * deg, SweepFrac: 0.0, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0006"}},
+						{SpanY: 2.2, Chord: 4.15, SweepRad: -26.0 * deg, SweepFrac: 0.0, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0005"}},
+						{SpanY: 6.5, Chord: 1.4, SweepRad: -26.0 * deg, SweepFrac: 0.0, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0004"}},
+					},
+				},
+				{
+					ID:        "CANARD",
+					Name:      "Close-Coupled Canard",
+					Role:      "canard",
+					Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 4.2, Y: 0.85, Z: 0.15},
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 2.1, SweepRad: 35.0 * deg, SweepFrac: 0.0, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0005"}},
+						{SpanY: 2.1, Chord: 0.65, SweepRad: 35.0 * deg, SweepFrac: 0.0, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0004"}},
+					},
+				},
+				{
+					ID:        "HSTAB",
+					Name:      "Canted Twin V-Tail",
+					Role:      "hstab",
+					Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 15.0, Y: 0.75, Z: 0.1},
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 2.6, SweepRad: 38.0 * deg, SweepFrac: 0.0, Dihedral: 32.0 * deg, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0005"}},
+						{SpanY: 3.157, Chord: 0.85, SweepRad: 38.0 * deg, SweepFrac: 0.0, Dihedral: 32.0 * deg, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0004"}},
+					},
+				},
+			},
+		},
+		Structure: model.StructureSpec{
+			NLimitPos:     9.0,
+			NLimitNeg:     -3.0,
+			SafetyFactor:  1.5,
+			FrontSparFrac: 0.18,
+			RearSparFrac:  0.65,
+			MaterialSpec:  "IM7/8552 Aerospace Carbon/Epoxy",
+		},
+	}
+	_ = m.Finalize()
+
+	hw := &hardware.HardwareLayout{
+		Items: []hardware.HardwareItem{
+			{
+				ID:          "ENG_F119",
+				Name:        "Pratt & Whitney F119-PW-100 Turbofan",
+				Category:    hardware.CategoryEngine,
+				Mount:       hardware.MountInternal,
+				PositionCAD: math3d.Vec3{X: 14.5, Y: 0, Z: 0},
+				LengthM:     2.418,
+				WidthM:      1.18,
+				HeightM:     0.32, // Intentionally squashed height to verify circular OD recovery
+				DryMassKg:   1770,
+				ThrustSLkN:  156.0,
+			},
+		},
+	}
+
+	cfg := sheets.SheetConfig{
+		Format:        standards.FormatISOA1,
+		Units:         standards.UnitsMM,
+		Projection:    standards.ProjectionThirdAngle,
+		ReleaseStatus: standards.ReleaseProduction,
+		Hardware:      hw,
+	}
+
+	// 1. General Arrangement Sheet 1 checks.
+	master := sheets.GenerateAllSets(m, cfg, []flatpattern.FlatPattern{}, composite.PlyBook{})
+	ga := master[0]
+	assertFiniteSheet(t, ga)
+	gaText := collectSheetText(ga)
+
+	if !strings.Contains(gaText, "B_T = ") || !strings.Contains(gaText, " mm") {
+		t.Fatalf("GA sheet missing B_T dimension with mm unit")
+	}
+	for _, txt := range ga.Texts {
+		if strings.HasPrefix(txt.Content, "B_T = ") && !strings.HasSuffix(txt.Content, " mm") {
+			t.Errorf("tail span dimension missing mm unit: %q", txt.Content)
+		}
+	}
+	// A-A ROOT must match actual C_ROOT (5800 mm).
+	if !strings.Contains(gaText, "A-A ROOT (5800 mm)") {
+		t.Errorf("GA A-A ROOT should report true root chord 5800 mm, got:\n%s", gaText)
+	}
+	// Vertical breathing space >= 12 mm between SEC 4-4..6-6 labels and WING AIRFOIL SECTIONS header.
+	var sec4Y, afHdrTopY float64
+	for _, txt := range ga.Texts {
+		if strings.HasPrefix(txt.Content, "SEC 4-4") {
+			sec4Y = txt.Pos.Y
+		}
+		if txt.Content == "WING AIRFOIL SECTIONS (A-A .. C-C)" {
+			afHdrTopY = txt.Pos.Y + txt.HeightMM
+		}
+	}
+	if gap := sec4Y - afHdrTopY; gap < 12.0 {
+		t.Errorf("insufficient vertical breathing space between SEC 4-4 (y=%.2f) and WING AIRFOIL SECTIONS header top (y=%.2f): gap=%.2f mm < 12 mm",
+			sec4Y, afHdrTopY, gap)
+	}
+
+	// 2. Per-part sheets checks.
+	parts, err := sheets.GeneratePartPlans(m, hw, cfg)
+	if err != nil {
+		t.Fatalf("GeneratePartPlans: %v", err)
+	}
+	for _, doc := range parts {
+		assertFiniteSheet(t, doc)
+	}
+
+	// Fuselage part plan (parts[0]): open-loop area > 0, rivet pitch in [24, 40] mm, clean material spec.
+	fusDoc := parts[0]
+	fusText := collectSheetText(fusDoc)
+	if !strings.Contains(fusText, "RIVET PITCH=36.0 mm") {
+		t.Errorf("expected realistic clamped rivet pitch (36.0 mm for 45mm shell), got:\n%s", fusText)
+	}
+	if strings.Contains(fusText, "563.0 mm") {
+		t.Errorf("absurd 563.0 mm rivet pitch still present")
+	}
+	if !strings.Contains(fusText, "IM7/8552 CF-EP") || strings.Contains(fusText, "AEROE") {
+		t.Errorf("material column should cleanly abbreviate to IM7/8552 CF-EP without mid-word truncation, got:\n%s", fusText)
+	}
+	for _, txt := range fusDoc.Texts {
+		if strings.HasPrefix(txt.Content, "F03 |") || strings.HasPrefix(txt.Content, "F04 |") {
+			if strings.Contains(txt.Content, "|        0.0 |") {
+				t.Errorf("open-loop fuselage station printed 0.0 area: %q", txt.Content)
+			}
+		}
+	}
+
+	// Forward-swept wing part plan (parts[1]): true LE SWEEP=-26.0 DEG, C_ROOT outside root, KINK outside wing.
+	wingDoc := parts[1]
+	wingText := collectSheetText(wingDoc)
+	if !strings.Contains(wingText, "LE SWEEP=-26.0 DEG") {
+		t.Errorf("forward-swept wing should report true LE SWEEP=-26.0 DEG, got:\n%s", wingText)
+	}
+	if wingDoc.CountTextOverlaps() != 0 {
+		t.Errorf("wing part plan has %d non-chrome text overlaps", wingDoc.CountTextOverlaps())
+	}
+	// Verify C_ROOT text sits strictly to the left of the wing root line (planX0 = x0 + 30).
+	x0, _, _, _ := wingDoc.Spec.PrintableRect()
+	rootX := x0 + 30.0
+	foundCRoot := false
+	for _, txt := range wingDoc.Texts {
+		if strings.HasPrefix(txt.Content, "C_ROOT = ") {
+			foundCRoot = true
+			if txt.Pos.X >= rootX {
+				t.Errorf("C_ROOT label at x=%.2f overlaps wing root at x=%.2f", txt.Pos.X, rootX)
+			}
+		}
+	}
+	if !foundCRoot {
+		t.Errorf("missing C_ROOT dimension on wing part plan")
+	}
+
+	// Hardware engine ISO blueprint (parts[4]): non-overlapping Section A vs length dim, circular OD, multi-stage silhouette.
+	engDoc := parts[4]
+	var lenDimBB, topABB, botABB vector.BBox2D
+	foundLen, foundTopA, foundBotA := false, false, false
+	for _, txt := range engDoc.Texts {
+		if strings.Contains(txt.Content, "2418.0 +/-0.25 mm") {
+			lenDimBB = vector.EstimateTextBBox(txt)
+			foundLen = true
+		}
+		if txt.Layer == standards.LayerSectionCut && txt.Content == "A" {
+			bb := vector.EstimateTextBBox(txt)
+			if !foundTopA || bb.MinY > topABB.MinY {
+				if foundTopA {
+					botABB = topABB
+					foundBotA = true
+				}
+				topABB = bb
+				foundTopA = true
+			} else {
+				botABB = bb
+				foundBotA = true
+			}
+		}
+	}
+	if !foundLen || !foundTopA || !foundBotA {
+		t.Fatalf("engine blueprint missing expected labels: len=%v topA=%v botA=%v", foundLen, foundTopA, foundBotA)
+	}
+	if lenDimBB.Intersects(topABB) || lenDimBB.Intersects(botABB) {
+		t.Errorf("engine length dimension %+v collides with section A labels top=%+v bot=%+v", lenDimBB, topABB, botABB)
+	}
+	engText := collectSheetText(engDoc)
+	if !strings.Contains(engText, "OD 1180.0 /") {
+		t.Errorf("cylindrical engine should recover circular outer diameter 1180.0 mm from max(Y,Z), got:\n%s", engText)
+	}
+	// Multi-stage engine silhouette has more than a single 4-vertex rectangle polyline.
+	hasMultiStagePoly := false
+	for _, pl := range engDoc.Polylines {
+		if pl.Layer == standards.LayerOMLVisible && len(pl.Points) >= 12 {
+			hasMultiStagePoly = true
+			break
+		}
+	}
+	if !hasMultiStagePoly {
+		t.Errorf("expected multi-stage aerospace silhouette polyline (>=12 vertices) for turbofan engine")
+	}
 }

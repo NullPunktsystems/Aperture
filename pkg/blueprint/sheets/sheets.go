@@ -104,10 +104,7 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 				if i > 0 {
 					prev := w.Sections[i-1]
 					ds := sec.SpanY - prev.SpanY
-					sweepFrac := sec.SweepFrac
-					if sweepFrac == 0 {
-						sweepFrac = 0.25
-					}
+					sweepFrac := clampFloat(finiteOr(sec.SweepFrac, 0.0), 0.0, 1.0)
 					dxRef := ds * math.Tan(sec.SweepRad)
 					xAcc += dxRef + sweepFrac*(prev.Chord-sec.Chord)
 					yAcc += sign * ds * cosD
@@ -326,10 +323,7 @@ func evalGAWingSides(w model.WingSpec) []gaWingSide {
 			if i > 0 {
 				prev := w.Sections[i-1]
 				ds := finiteOr(sec.SpanY, 0) - finiteOr(prev.SpanY, 0)
-				sweepFrac := finiteOr(sec.SweepFrac, 0.25)
-				if sweepFrac == 0 {
-					sweepFrac = 0.25
-				}
+				sweepFrac := clampFloat(finiteOr(sec.SweepFrac, 0.0), 0.0, 1.0)
 				sweepRad := clampFloat(finiteOr(sec.SweepRad, 0), -1.45, 1.45)
 				prevChord := math.Max(0.02, finiteOr(prev.Chord, 1.0))
 				xAcc += ds*math.Tan(sweepRad) + sweepFrac*(prevChord-chord)
@@ -902,10 +896,18 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 		fusMinX = primSamps[0].x
 		fusMaxX = primSamps[len(primSamps)-1].x
 	}
+	dimLenY := topCenterY + 0.5*spanM*mmPerM + 14.0*tScale
+	if dimLenY > topZoneY1-10.0*tScale {
+		dimLenY = topZoneY1 - 10.0*tScale
+	}
+	maxCutOffsetTop := math.Max(18.0*tScale, (dimLenY-topCenterY)-9.5*tScale)
+	maxCutOffsetBot := math.Max(18.0*tScale, (topCenterY-topZoneY0)-9.5*tScale)
+
 	for idx, frac := range cutFracs {
 		xM := fusMinX + frac*(fusMaxX-fusMinX)
 		cutStationsM = append(cutStationsM, xM)
-		// Find local fuselage half-width at xM so section ticks sit cleanly outside fuselage.
+		// Find local half-width across fuselage + canard/wing/tail envelope at xM
+		// so section cut arrows and labels 1..6 never collide with lifting surfaces.
 		localHalfW := 0.10 * spanM
 		for _, sp := range primSamps {
 			if math.Abs(sp.x-xM) < 0.12*lengthM {
@@ -915,8 +917,40 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 				}
 			}
 		}
-		cutYTop := topCenterY + math.Max(localHalfW*mmPerM+9.0*tScale, 18.0*tScale)
-		cutYBot := topCenterY - math.Max(localHalfW*mmPerM+9.0*tScale, 18.0*tScale)
+		xPad := 0.03 * lengthM
+		for wi := range m.Geometry.Wings {
+			for _, sd := range wingSides[wi] {
+				if len(sd.stations) < 2 {
+					continue
+				}
+				if math.Abs(math.Cos(sd.stations[len(sd.stations)-1].dihedral)) < 0.08 {
+					continue
+				}
+				for j := 0; j < len(sd.stations); j++ {
+					st := sd.stations[j]
+					if xM >= math.Min(st.le.X, st.te.X)-xPad && xM <= math.Max(st.le.X, st.te.X)+xPad {
+						localHalfW = math.Max(localHalfW, math.Max(math.Abs(st.le.Y), math.Abs(st.te.Y)))
+					}
+					if j > 0 {
+						prev := sd.stations[j-1]
+						for _, edge := range [][2]math3d.Vec3{{prev.le, st.le}, {prev.te, st.te}} {
+							a, b := edge[0], edge[1]
+							if xM >= math.Min(a.X, b.X)-xPad && xM <= math.Max(a.X, b.X)+xPad {
+								t := 0.5
+								if math.Abs(b.X-a.X) > 1e-6 {
+									t = clampFloat((xM-a.X)/(b.X-a.X), 0, 1)
+								}
+								localHalfW = math.Max(localHalfW, math.Abs(lerp(a.Y, b.Y, t)))
+							}
+						}
+					}
+				}
+			}
+		}
+		offTop := math.Min(maxCutOffsetTop, math.Max(localHalfW*mmPerM+8.0*tScale, 18.0*tScale))
+		offBot := math.Min(maxCutOffsetBot, math.Max(localHalfW*mmPerM+8.0*tScale, 18.0*tScale))
+		cutYTop := topCenterY + offTop
+		cutYBot := topCenterY - offBot
 		cx := viewLeftX + (xM-minX)*mmPerM
 		// Upper & lower cutting plane stub lines + directional arrows pointing aft (+X).
 		doc.AddLine(standards.LayerSectionCut, cx, cutYTop, cx, cutYTop-7.0*tScale)
@@ -934,7 +968,7 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 	if mainWing != nil && mainWingIdx >= 0 && len(wingSides[mainWingIdx]) > 0 {
 		sd := wingSides[mainWingIdx][0]
 		wingLabels := []string{"A", "B", "C"}
-		wingEtas := []float64{0.15, 0.50, 0.85}
+		wingEtas := []float64{0.00, 0.50, 1.00}
 		for k, eta := range wingEtas {
 			le, te := interpGAWingStation(sd.stations, eta)
 			pLE := mapTop(le.X, le.Y)
@@ -1176,7 +1210,7 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 
 	doc.AddText(standards.LayerDimGDT, rightX0, secZoneY1-1.0*tScale, 4.6*tScale, vector.AlignLeft, "FUSELAGE CROSS-SECTIONS (1-1 .. 6-6)", true)
 	fusGridTop := secZoneY1 - 7.0*tScale
-	fusGridH := secZoneH * 0.60
+	fusGridH := secZoneH * 0.54
 	cellW := secZoneW / 3.0
 	cellH := fusGridH / 2.0
 
@@ -1223,12 +1257,12 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 		doc.AddText(standards.LayerDimGDT, cx, fusGridTop-float64(row+1)*cellH+2.0*tScale, secH, vector.AlignCenter, secLabel, true)
 	}
 
-	// Wing Airfoil Sections Row (A-A, B-B, C-C).
-	afRowTop := fusGridTop - fusGridH - 4.0*tScale
+	// Wing Airfoil Sections Row (A-A, B-B, C-C) with >= 12 mm vertical clearance below SEC 4-4..6-6.
+	afRowTop := fusGridTop - fusGridH - 16.0*tScale
 	doc.AddText(standards.LayerDimGDT, rightX0, afRowTop, 4.5*tScale, vector.AlignLeft, "WING AIRFOIL SECTIONS (A-A .. C-C)", true)
 	afCellH := math.Max(26.0*tScale, afRowTop-secZoneY0-6.0*tScale)
 	afLabels := []string{"A-A ROOT", "B-B MID", "C-C TIP"}
-	afEtas := []float64{0.15, 0.50, 0.85}
+	afEtas := []float64{0.00, 0.50, 1.00}
 	var wingStations []wingStationMetrics
 	if mainWing != nil {
 		wingStations = evaluateWingStations(*mainWing, fFrac, rFrac)
@@ -1265,10 +1299,6 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 	// 1. Overall Length above Top Planform.
 	noseTop := mapTop(minX, minY)
 	tailTop := mapTop(maxX, minY)
-	dimLenY := topCenterY + 0.5*spanM*mmPerM + 11.0*tScale
-	if dimLenY > topZoneY1-10.0*tScale {
-		dimLenY = topZoneY1 - 10.0*tScale
-	}
 	drawGALinearDimH(doc, noseTop.X, tailTop.X, math.Min(noseTop.Y, dimLenY-4.0*tScale), dimLenY, dimH, fmt.Sprintf("L = %.0f mm", lengthM*1000.0))
 
 	// 2. Overall Wingspan left of Top Planform.
@@ -1283,7 +1313,7 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 		tStbd := mapTop(tailXMid, 0.5*tailSpanM)
 		dimTailX := viewLeftX + lengthM*mmPerM + 12.0*tScale
 		if dimTailX < leftX1-8.0*tScale {
-			drawGALinearDimV(doc, dimTailX, tStbd.Y, tPort.Y, viewLeftX+lengthM*mmPerM+3.0*tScale, dimH, fmt.Sprintf("B_T = %.0f", tailSpanM*1000.0))
+			drawGALinearDimV(doc, dimTailX, tStbd.Y, tPort.Y, viewLeftX+lengthM*mmPerM+3.0*tScale, dimH, fmt.Sprintf("B_T = %.0f mm", tailSpanM*1000.0))
 		}
 	}
 

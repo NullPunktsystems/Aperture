@@ -4,8 +4,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -309,6 +312,60 @@ func TestExportPartPlanSVGs_And_BuildCompleteDrawingSet(t *testing.T) {
 		wantSVGs := 1 + len(f16.Geometry.Fuselages) + len(f16.Geometry.Wings) + len(f16.Geometry.Nacelles) + len(hw.Items) + 1
 		if svgCount != wantSVGs {
 			t.Errorf("interactive zip svg count = %d, want %d", svgCount, wantSVGs)
+		}
+
+		// Verify Bug 2 & Bug 7: exact unique sequential SHEET K OF N across all ZIP SVGs,
+		// and every data-target-sheet in 00_general_arrangement.svg maps to a real blueprints/NN_<slug>.svg in the ZIP.
+		var entries []InteractivePartEntry
+		if err := json.Unmarshal(files["parts_index.json"], &entries); err != nil {
+			t.Fatalf("unmarshal parts_index.json: %v", err)
+		}
+		if len(entries) != wantSVGs {
+			t.Fatalf("parts_index.json count = %d, want %d", len(entries), wantSVGs)
+		}
+		bySheetID := make(map[string]InteractivePartEntry, len(entries))
+		seenSheetLabels := make(map[string]string, len(entries))
+		sheetRe := regexp.MustCompile(`SHEET (\d+) OF (\d+)`)
+		for i, e := range entries {
+			bySheetID[e.SheetID] = e
+			svgData := files[e.SVGFile]
+			if len(svgData) == 0 {
+				t.Errorf("parts_index.json entry %s references missing zip file %q", e.SheetID, e.SVGFile)
+				continue
+			}
+			wantLabel := fmt.Sprintf("SHEET %d OF %d", i+1, len(entries))
+			if !bytes.Contains(svgData, []byte(wantLabel)) {
+				t.Errorf("%s missing expected sequential title-block label %q", e.SVGFile, wantLabel)
+			}
+			for _, m := range sheetRe.FindAllString(string(svgData), -1) {
+				if m != wantLabel {
+					t.Errorf("%s has mismatched sheet label %q (want %q)", e.SVGFile, m, wantLabel)
+				}
+				if prev, dup := seenSheetLabels[m]; dup && prev != e.SVGFile {
+					t.Errorf("duplicate sheet label %q in %s and %s", m, prev, e.SVGFile)
+				}
+				seenSheetLabels[m] = e.SVGFile
+			}
+		}
+
+		hitRe := regexp.MustCompile(`data-target-sheet="([^"]+)"`)
+		hits := hitRe.FindAllStringSubmatch(gaSVG, -1)
+		if len(hits) == 0 {
+			t.Fatalf("00_general_arrangement.svg has zero clickable data-target-sheet regions")
+		}
+		for _, h := range hits {
+			targetID := h[1]
+			e, ok := bySheetID[targetID]
+			if !ok {
+				t.Errorf("00_general_arrangement.svg hit region target %q not found in parts_index.json", targetID)
+				continue
+			}
+			if len(files[e.SVGFile]) == 0 {
+				t.Errorf("hit region target %q maps to missing file %q", targetID, e.SVGFile)
+			}
+			if !strings.Contains(htmlStr, targetID) {
+				t.Errorf("index.html missing embedded SVG for hit region target %q", targetID)
+			}
 		}
 	})
 
