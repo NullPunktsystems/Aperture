@@ -14,6 +14,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -60,6 +61,7 @@ func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 		"component_tree":     &ComponentTreePanel{ctrl: ctrl},
 		"property_inspector": &PropertyInspectorPanel{ctrl: ctrl},
 		"ide_explorer":       NewIDEExplorerPanel(ctrl, defSchema),
+		"loop_editor":        NewLoopEditorPanel(ctrl),
 		"ide_structure":      NewIDEStructurePanel(ctrl),
 		"ide_propgrid":       NewIDEPropertyGridPanel(ctrl, defSchema),
 		"ide_utility":        NewIDEUtilityPanel(ctrl),
@@ -128,6 +130,22 @@ type ViewportPanel struct {
 	gizmoAccumM     float64
 	gizmoHasPreview bool
 	lastPos         f32.Point
+
+	// Floating Flyout-style over-viewport HUD controls (retained widget state)
+	hudSelect     widget.Clickable
+	hudAddPart    widget.Clickable
+	hudLoop2D     widget.Clickable
+	hudUndo       widget.Clickable
+	hudRedo       widget.Clickable
+	hudMirror     widget.Clickable
+	hudSnap       widget.Clickable
+	hudWire       widget.Clickable
+	hudXRay       widget.Clickable
+	hudFit        widget.Clickable
+	hudCp         widget.Clickable
+	hudRCS        widget.Clickable
+	addMenuOpen   bool
+	addPartClicks [9]widget.Clickable
 }
 
 // ViewportPointerFilter returns the Gio pointer event filter for the 3D viewport,
@@ -511,7 +529,273 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	}
 
 	area.Pop()
+
+	// Overlay sleek Flyout-inspired floating HUD clusters in 3D modeling mode
+	if p.ctrl.ActiveWorkspace() == app.WorkspaceModel && physW >= 520 && physH >= 240 {
+		p.layoutFloatingHUD(gtx, th, physW, physH)
+	}
 	return layout.Dimensions{Size: image.Pt(physW, physH)}
+}
+
+func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, physW, physH int) {
+	c := p.ctrl
+	magenta := color.NRGBA{R: 0xE8, G: 0x79, B: 0xF9, A: 0xFF}
+
+	// 1. Top-Center station indicator when 2D Cross-Section Loop Editor is active
+	if c.ShowLoopEditor {
+		cur := c.Store.Snapshot()
+		if fIdx := c.ActiveFuselageIndex(cur); fIdx >= 0 && len(cur.Geometry.Fuselages[fIdx].Sections) > 0 {
+			f := cur.Geometry.Fuselages[fIdx]
+			sIdx := clampInt(c.ActiveStation, 0, len(f.Sections)-1)
+			sec := f.Sections[sIdx]
+			msg := fmt.Sprintf("Editing station: %d / %d  (X=%.2fm)", sIdx+1, len(f.Sections), sec.StationX)
+			macro := op.Record(gtx.Ops)
+			tgtx := gtx
+			tgtx.Constraints.Min = image.Point{}
+			tgtx.Constraints.Max = image.Pt(physW-32, gtx.Dp(unit.Dp(28)))
+			dims := components.FloatingHUDPlate(tgtx, th, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, msg)
+					lbl.TextSize = unit.Sp(10.5)
+					lbl.MaxLines = 1
+					lbl.Color = th.Pal.TextPrimary
+					return lbl.Layout(gtx)
+				})
+			})
+			call := macro.Stop()
+			off := op.Offset(image.Pt((physW-dims.Size.X)/2, gtx.Dp(unit.Dp(10)))).Push(gtx.Ops)
+			call.Add(gtx.Ops)
+			off.Pop()
+		}
+	}
+
+	marginBottom := gtx.Dp(unit.Dp(12))
+	marginRight := gtx.Dp(unit.Dp(12))
+
+	// 2. Bottom-Center Floating Action Pill: Select | + Add Part | Loop 2D | Undo | Redo
+	centerMacro := op.Record(gtx.Ops)
+	cgtx := gtx
+	cgtx.Constraints.Min = image.Point{}
+	cgtx.Constraints.Max = image.Pt(physW-24, gtx.Dp(unit.Dp(40)))
+	centerDims := components.FloatingHUDPlate(cgtx, th, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.HUDActionButton(gtx, th, &p.hudSelect, "Select", c.ActiveTool == "" || c.ActiveTool == "select", color.NRGBA{}, func() {
+					c.ActiveTool = "select"
+					p.addMenuOpen = false
+					c.MarkDirty(app.DirtyLayout)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.HUDActionButton(gtx, th, &p.hudAddPart, "+ Add Part", p.addMenuOpen, color.NRGBA{}, func() {
+						p.addMenuOpen = !p.addMenuOpen
+						c.MarkDirty(app.DirtyLayout)
+					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.HUDActionButton(gtx, th, &p.hudLoop2D, "Loop 2D", c.ShowLoopEditor, magenta, func() {
+						p.addMenuOpen = false
+						c.ToggleLoopEditor()
+					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.ToolSep(gtx, th)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.HUDActionButton(gtx, th, &p.hudUndo, "Undo", false, color.NRGBA{}, func() {
+					if err := c.Undo(); err == nil {
+						c.LogConsole("EDIT", "Undo applied")
+					}
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.HUDActionButton(gtx, th, &p.hudRedo, "Redo", false, color.NRGBA{}, func() {
+						if err := c.Redo(); err == nil {
+							c.LogConsole("EDIT", "Redo applied")
+						}
+					})
+				})
+			}),
+		)
+	})
+	centerCall := centerMacro.Stop()
+
+	// 3. Bottom-Right Floating Mode & Snapping Strip: Mirror | Snap | Wire | X-Ray | Fit | Cp | RCS
+	rightMacro := op.Record(gtx.Ops)
+	rgtx := gtx
+	rgtx.Constraints.Min = image.Point{}
+	rgtx.Constraints.Max = image.Pt(physW-24, gtx.Dp(unit.Dp(40)))
+	rightDims := components.FloatingHUDPlate(rgtx, th, func(gtx layout.Context) layout.Dimensions {
+		isWire := c.Shading == swrast.ShadingWireframeHLR
+		isXRay := c.Shading == swrast.ShadingXRay
+		isCp := c.Shading == swrast.ShadingColormap && !c.ShowRCSOverlay
+		isRCS := c.Shading == swrast.ShadingColormap && c.ShowRCSOverlay
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.HUDActionButton(gtx, th, &p.hudMirror, "Mirror", c.MirrorMode, color.NRGBA{}, func() {
+					c.MirrorMode = !c.MirrorMode
+					c.MarkDirty(app.DirtyLayout)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.HUDActionButton(gtx, th, &p.hudSnap, "Snap", c.SnapMode, color.NRGBA{}, func() {
+						c.SnapMode = !c.SnapMode
+						c.MarkDirty(app.DirtyLayout)
+					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.ToolSep(gtx, th)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.HUDActionButton(gtx, th, &p.hudWire, "Wire", isWire, color.NRGBA{}, func() {
+					c.ShowRCSOverlay = false
+					if isWire {
+						c.Shading = swrast.ShadingMatte
+					} else {
+						c.Shading = swrast.ShadingWireframeHLR
+					}
+					c.RebuildScene()
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.HUDActionButton(gtx, th, &p.hudXRay, "X-Ray", isXRay, color.NRGBA{}, func() {
+						c.ShowRCSOverlay = false
+						if isXRay {
+							c.Shading = swrast.ShadingMatte
+						} else {
+							c.Shading = swrast.ShadingXRay
+						}
+						c.RebuildScene()
+					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.HUDActionButton(gtx, th, &p.hudFit, "Fit", false, color.NRGBA{}, func() {
+						if sc := c.Scene(); sc != nil && sc.Primary != nil {
+							c.Camera.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
+							c.MarkDirty(app.DirtyCamera)
+						}
+					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.HUDActionButton(gtx, th, &p.hudCp, "Cp", isCp, color.NRGBA{}, func() {
+						c.ShowRCSOverlay = false
+						if isCp {
+							c.Shading = swrast.ShadingMatte
+						} else {
+							c.Colormap = "coolwarm"
+							c.Shading = swrast.ShadingColormap
+						}
+						c.RebuildScene()
+					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.HUDActionButton(gtx, th, &p.hudRCS, "RCS", isRCS, color.NRGBA{}, func() {
+						if isRCS {
+							c.ShowRCSOverlay = false
+							c.Shading = swrast.ShadingMatte
+						} else {
+							c.ShowRCSOverlay = true
+							c.Colormap = "turbo"
+							c.Shading = swrast.ShadingColormap
+						}
+						c.RebuildScene()
+					})
+				})
+			}),
+		)
+	})
+	rightCall := rightMacro.Stop()
+
+	// Position Bottom-Right strip and Bottom-Center pill without ever overlapping
+	rightX := max(marginRight, physW-rightDims.Size.X-marginRight)
+	rightY := max(8, physH-rightDims.Size.Y-marginBottom)
+	centerX := (physW - centerDims.Size.X) / 2
+	if centerX+centerDims.Size.X+gtx.Dp(unit.Dp(10)) > rightX {
+		centerX = max(marginRight, rightX-centerDims.Size.X-gtx.Dp(unit.Dp(10)))
+	}
+	centerY := max(8, physH-centerDims.Size.Y-marginBottom)
+
+	cOff := op.Offset(image.Pt(centerX, centerY)).Push(gtx.Ops)
+	centerCall.Add(gtx.Ops)
+	cOff.Pop()
+
+	rOff := op.Offset(image.Pt(rightX, rightY)).Push(gtx.Ops)
+	rightCall.Add(gtx.Ops)
+	rOff.Pop()
+
+	// 4. Upward-opening "+ Add Part" Popover above Bottom-Center pill
+	if p.addMenuOpen {
+		parts := []struct {
+			label string
+			fn    func()
+		}{
+			{"Main Wing", func() {
+				c.AddWingPrimitive("main_wing", "Wing", 4.2, 2.4, 1.0, 0.35, 0.05, c.MirrorMode, math3d.Vec3{X: 6.0, Y: 0.6, Z: 0.0})
+			}},
+			{"Delta Wing", func() {
+				c.AddWingPrimitive("main_wing", "Delta Wing", 4.6, 5.8, 0.6, 0.91, 0.0, c.MirrorMode, math3d.Vec3{X: 4.5, Y: 0.55, Z: 0.0})
+			}},
+			{"Stabilator", func() {
+				c.AddWingPrimitive("hstab", "Stabilator", 2.2, 1.9, 0.7, 0.58, -0.04, c.MirrorMode, math3d.Vec3{X: 11.4, Y: 0.5, Z: -0.05})
+			}},
+			{"Vertical Tail", func() {
+				c.AddWingPrimitive("vstab", "Vertical Tail", 2.4, 2.0, 0.7, 0.60, math.Pi/2, false, math3d.Vec3{X: 11.2, Y: 0.0, Z: 0.55})
+			}},
+			{"Twin V-Tail", func() {
+				c.AddWingPrimitive("vtail", "Twin V-Tail", 2.4, 1.9, 0.65, 0.62, 0.61, true, math3d.Vec3{X: 11.3, Y: 0.55, Z: 0.35})
+			}},
+			{"Canard", func() {
+				c.AddWingPrimitive("canard", "Canard", 1.8, 1.4, 0.45, 0.55, 0.05, c.MirrorMode, math3d.Vec3{X: 2.8, Y: 0.55, Z: 0.15})
+			}},
+			{"Fuselage Body", func() {
+				c.AddFuselagePrimitive()
+			}},
+			{"Canopy / Cockpit (HW)", func() {
+				_, _ = c.AddHardwareFromCatalog("ejection_seat_aces2")
+			}},
+			{"Turbofan Engine (HW)", func() {
+				_, _ = c.AddHardwareFromCatalog("f110_ge_129")
+			}},
+		}
+		items := make([]components.MenuItem, len(parts))
+		for i, pt := range parts {
+			fn := pt.fn
+			items[i] = components.MenuItem{
+				Label: pt.label,
+				Click: &p.addPartClicks[i],
+				OnClick: func() {
+					fn()
+					p.addMenuOpen = false
+					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+				},
+			}
+		}
+		popMacro := op.Record(gtx.Ops)
+		pgtx := gtx
+		pgtx.Constraints.Min = image.Point{}
+		pgtx.Constraints.Max = image.Pt(physW, physH)
+		popDims := components.MenuDropdown(pgtx, th, 200, items)
+		popCall := popMacro.Stop()
+		popX := clampInt(centerX+gtx.Dp(unit.Dp(48)), 8, max(8, physW-popDims.Size.X-8))
+		popY := max(8, centerY-popDims.Size.Y-gtx.Dp(unit.Dp(6)))
+		pOff := op.Offset(image.Pt(popX, popY)).Push(gtx.Ops)
+		popCall.Add(gtx.Ops)
+		pOff.Pop()
+	}
 }
 
 // SelectInBox selects the best matching airframe component or hardware item

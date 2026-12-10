@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
-	"github.com/cinderflaer/aperture/pkg/geom/component"
 	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/kinematics"
 	"github.com/cinderflaer/aperture/pkg/livery"
@@ -291,6 +290,10 @@ type Controller struct {
 	ShowLeftDock   bool
 	ShowBottomDock bool
 	ShowRightDock  bool
+	ShowLoopEditor bool
+	MirrorMode     bool
+	SnapMode       bool
+	ActiveTool     string // "select"
 	ActiveDocTab   int
 
 	// Live Moving-Part deflection state (wired directly to pkg/kinematics)
@@ -371,9 +374,13 @@ func NewController(onInvalidate func()) (*Controller, error) {
 		LiveHardware:    hardware.DefaultLayoutForModel(initial),
 		FuelFraction:    1.0,
 		ActiveGizmoAxis: -1,
-		ShowLeftDock:    true,
-		ShowBottomDock:  true,
+		ShowLeftDock:    false,
+		ShowBottomDock:  false,
 		ShowRightDock:   true,
+		ShowLoopEditor:  false,
+		MirrorMode:      true,
+		SnapMode:        true,
+		ActiveTool:      "select",
 		onInvalidate:    onInvalidate,
 	}
 	c.ShowBuildabilityHighlight.Store(true)
@@ -449,6 +456,48 @@ func (c *Controller) GetActiveDocTab() int {
 	v := c.ActiveDocTab
 	c.mu.RUnlock()
 	return v
+}
+
+// ActiveFuselageIndex returns the index of the currently selected fuselage,
+// or 0 if any fuselage exists in m, or -1 if the aircraft has no fuselages.
+func (c *Controller) ActiveFuselageIndex(m *model.AircraftModel) int {
+	if m == nil || len(m.Geometry.Fuselages) == 0 {
+		return -1
+	}
+	if sel := int(c.SelectedComp); sel >= 1 && sel <= len(m.Geometry.Fuselages) {
+		return sel - 1
+	}
+	return 0
+}
+
+// SetLoopEditorOpen opens or closes the left-docked 2D Cross-Section Loop Editor
+// and refreshes the 3D scene so the glowing magenta station ring stays in sync.
+func (c *Controller) SetLoopEditorOpen(open bool) {
+	c.ShowLoopEditor = open
+	if open {
+		c.ShowLeftDock = false
+		cur := c.Store.Snapshot()
+		if len(cur.Geometry.Fuselages) > 0 {
+			fIdx := c.ActiveFuselageIndex(cur)
+			if fIdx >= 0 {
+				c.SelectedComp = uint32(fIdx + 1)
+				c.SelectedHardwareID = ""
+				nSta := len(cur.Geometry.Fuselages[fIdx].Sections)
+				if nSta >= 3 && (c.ActiveStation <= 0 || c.ActiveStation >= nSta-1) {
+					c.ActiveStation = nSta / 2
+				} else if nSta > 0 && (c.ActiveStation < 0 || c.ActiveStation >= nSta) {
+					c.ActiveStation = nSta / 2
+				}
+			}
+		}
+	}
+	c.RebuildScene()
+	c.MarkDirty(DirtyLayout | DirtySceneGeom)
+}
+
+// ToggleLoopEditor toggles the interactive 2D Cross-Section Loop Editor.
+func (c *Controller) ToggleLoopEditor() {
+	c.SetLoopEditorOpen(!c.ShowLoopEditor)
 }
 
 // CommitEdit applies a reversible model.Command to Store and refreshes all live physics.
@@ -564,45 +613,63 @@ func (c *Controller) RebuildScene() {
 	var gizmo *scene.GizmoState
 	var activeLoop []math3d.Vec3
 	var ctrlPts []math3d.Vec3
-	if sel > 0 && c.ActiveWorkspace() == WorkspaceModel {
+	if c.ActiveWorkspace() == WorkspaceModel {
 		nFus := len(cur.Geometry.Fuselages)
-		if int(sel) <= nFus {
-			f := cur.Geometry.Fuselages[sel-1]
-			origin := f.OriginCAD
+		if c.ShowLoopEditor && nFus > 0 {
+			fIdx := c.ActiveFuselageIndex(cur)
+			f := cur.Geometry.Fuselages[fIdx]
 			if len(f.Sections) > 0 {
-				mid := f.Sections[len(f.Sections)/2]
-				origin = math3d.Vec3{X: mid.StationX, Y: 0, Z: mid.CenterZ}
-			}
-			gizmo = &scene.GizmoState{
-				Visible:    true,
-				Origin:     origin,
-				ActiveAxis: c.ActiveGizmoAxis,
-			}
-			if ef, err := component.EvaluateFuselage(f, 32); err == nil && len(ef.Rings) > 0 {
 				sIdx := c.ActiveStation
-				if sIdx < 0 || sIdx >= len(ef.Rings) {
-					sIdx = len(ef.Rings) / 2
+				if sIdx < 0 || sIdx >= len(f.Sections) {
+					sIdx = len(f.Sections) / 2
 				}
-				activeLoop = ef.Rings[sIdx].Ring3D
+				sec := f.Sections[sIdx]
+				gizmo = &scene.GizmoState{
+					Visible:    true,
+					Origin:     math3d.Vec3{X: f.OriginCAD.X + sec.StationX, Y: f.OriginCAD.Y, Z: f.OriginCAD.Z + sec.CenterZ},
+					ActiveAxis: c.ActiveGizmoAxis,
+				}
+				activeLoop = scene.BuildFuselageStationLoop(f, sIdx, 36)
 			}
-		} else if wIdx := int(sel) - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
-			w := cur.Geometry.Wings[wIdx]
-			gizmo = &scene.GizmoState{
-				Visible:    true,
-				Origin:     w.OriginCAD,
-				ActiveAxis: c.ActiveGizmoAxis,
-			}
-			if len(w.Sections) >= 2 {
-				s0 := w.Sections[0]
-				sN := w.Sections[len(w.Sections)-1]
-				dy := sN.SpanY
-				dx := dy * math.Tan(s0.SweepRad)
-				dz := dy * math.Tan(sN.Dihedral)
-				leRoot := w.OriginCAD
-				teRoot := math3d.Vec3{X: leRoot.X + s0.Chord, Y: leRoot.Y, Z: leRoot.Z}
-				leTip := math3d.Vec3{X: leRoot.X + dx, Y: leRoot.Y + dy, Z: leRoot.Z + dz}
-				teTip := math3d.Vec3{X: leTip.X + sN.Chord, Y: leTip.Y, Z: leTip.Z}
-				ctrlPts = []math3d.Vec3{leRoot, teRoot, leTip, teTip}
+		} else if sel > 0 {
+			if int(sel) <= nFus {
+				f := cur.Geometry.Fuselages[sel-1]
+				origin := f.OriginCAD
+				if len(f.Sections) > 0 {
+					mid := f.Sections[len(f.Sections)/2]
+					origin = math3d.Vec3{X: f.OriginCAD.X + mid.StationX, Y: f.OriginCAD.Y, Z: f.OriginCAD.Z + mid.CenterZ}
+				}
+				gizmo = &scene.GizmoState{
+					Visible:    true,
+					Origin:     origin,
+					ActiveAxis: c.ActiveGizmoAxis,
+				}
+				if len(f.Sections) > 0 {
+					sIdx := c.ActiveStation
+					if sIdx < 0 || sIdx >= len(f.Sections) {
+						sIdx = len(f.Sections) / 2
+					}
+					activeLoop = scene.BuildFuselageStationLoop(f, sIdx, 36)
+				}
+			} else if wIdx := int(sel) - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
+				w := cur.Geometry.Wings[wIdx]
+				gizmo = &scene.GizmoState{
+					Visible:    true,
+					Origin:     w.OriginCAD,
+					ActiveAxis: c.ActiveGizmoAxis,
+				}
+				if len(w.Sections) >= 2 {
+					s0 := w.Sections[0]
+					sN := w.Sections[len(w.Sections)-1]
+					dy := sN.SpanY
+					dx := dy * math.Tan(s0.SweepRad)
+					dz := dy * math.Tan(sN.Dihedral)
+					leRoot := w.OriginCAD
+					teRoot := math3d.Vec3{X: leRoot.X + s0.Chord, Y: leRoot.Y, Z: leRoot.Z}
+					leTip := math3d.Vec3{X: leRoot.X + dx, Y: leRoot.Y + dy, Z: leRoot.Z + dz}
+					teTip := math3d.Vec3{X: leTip.X + sN.Chord, Y: leTip.Y, Z: leTip.Z}
+					ctrlPts = []math3d.Vec3{leRoot, teRoot, leTip, teTip}
+				}
 			}
 		}
 	}

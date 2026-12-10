@@ -1163,3 +1163,307 @@ func StatusCell(gtx layout.Context, th *theme.Theme, text string, accent color.N
 	}
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }
+
+// FlyoutCategoryHeader renders a crisp 24dp dark industrial inspector category bar
+// with centered/left-aligned title, disclosure caret, and 1px top/bottom hairlines.
+func FlyoutCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, title string, expanded bool, onToggle func()) layout.Dimensions {
+	if clk != nil {
+		for clk.Clicked(gtx) {
+			if onToggle != nil {
+				onToggle()
+			}
+		}
+	}
+	h := gtx.Dp(unit.Dp(24))
+	w := gtx.Constraints.Max.X
+
+	draw := func(gtx layout.Context) layout.Dimensions {
+		bg := color.NRGBA{R: 0x16, G: 0x1A, B: 0x20, A: 0xFF}
+		if !th.Dark {
+			bg = th.Pal.BgCategory
+		}
+		if clk != nil && clk.Hovered() {
+			bg = th.Pal.BgHover
+		}
+		rect := image.Rect(0, 0, w, h)
+		paint.FillShape(gtx.Ops, bg, clip.Rect(rect).Op())
+		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(w, 1)}.Op())
+		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
+
+		rgtx := gtx
+		rgtx.Constraints = layout.Exact(rect.Max)
+		triW := gtx.Dp(unit.Dp(12))
+		layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					drawDisclosureTriangle(gtx.Ops, float32(triW)*0.45, float32(h)*0.5, float32(gtx.Dp(unit.Dp(6))), expanded, th.Pal.TextSecondary)
+					return layout.Dimensions{Size: image.Pt(triW, h)}
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, title)
+					lbl.TextSize = unit.Sp(10.5)
+					lbl.Font.Weight = font.SemiBold
+					lbl.MaxLines = 1
+					lbl.Color = th.Pal.TextPrimary
+					return lbl.Layout(gtx)
+				}),
+			)
+		})
+		return layout.Dimensions{Size: rect.Max}
+	}
+
+	if clk == nil {
+		return draw(gtx)
+	}
+	return clk.Layout(gtx, draw)
+}
+
+// FlyoutSliderRow renders a sleek 38dp industrial slider with an inline
+// "Label  [value]" header above a full-width thin track and crisp rectangular thumb.
+// Returns dimensions and true when fl's value changed.
+func FlyoutSliderRow(gtx layout.Context, th *theme.Theme, label, value string, fl *widget.Float) (layout.Dimensions, bool) {
+	changed := false
+	if fl != nil {
+		changed = fl.Update(gtx)
+	}
+	h := gtx.Dp(unit.Dp(38))
+	w := gtx.Constraints.Max.X
+	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(w, h)}.Op())
+	paint.FillShape(gtx.Ops, withAlpha(th.Pal.BorderSubtle, 110), clip.Rect{
+		Min: image.Pt(0, h-1),
+		Max: image.Pt(w, h),
+	}.Op())
+
+	rgtx := gtx
+	rgtx.Constraints = layout.Exact(image.Pt(w, h))
+	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, label)
+						lbl.TextSize = unit.Sp(10)
+						lbl.MaxLines = 1
+						lbl.Color = th.Pal.TextSecondary
+						return lbl.Layout(gtx)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						valLbl := material.Body2(th.Mat, "["+value+"]")
+						valLbl.TextSize = unit.Sp(10)
+						valLbl.Font.Weight = font.SemiBold
+						valLbl.MaxLines = 1
+						valLbl.Color = th.Pal.TextPrimary
+						return valLbl.Layout(gtx)
+					}),
+				)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				trackW := gtx.Constraints.Max.X
+				trackH := gtx.Constraints.Max.Y
+				if trackW < 8 || trackH < 6 {
+					return layout.Dimensions{Size: image.Pt(trackW, trackH)}
+				}
+				barH := max(3, gtx.Dp(unit.Dp(4)))
+				thumbW := max(6, gtx.Dp(unit.Dp(7)))
+				thumbH := max(11, gtx.Dp(unit.Dp(12)))
+				midY := trackH / 2
+
+				val := float32(0)
+				if fl != nil {
+					val = fl.Value
+				}
+				if val < 0 {
+					val = 0
+				} else if val > 1 {
+					val = 1
+				}
+
+				trackCol := color.NRGBA{R: 0x32, G: 0x38, B: 0x42, A: 0xFF}
+				if !th.Dark {
+					trackCol = th.Pal.BorderSubtle
+				}
+				trackRect := image.Rect(0, midY-barH/2, trackW, midY-barH/2+barH)
+				paint.FillShape(gtx.Ops, trackCol, clip.Rect(trackRect).Op())
+
+				usableW := max(0, trackW-thumbW)
+				thumbX := int(val * float32(usableW))
+				fillEnd := min(trackW, thumbX+thumbW/2)
+				if fillEnd > 0 {
+					fillCol := th.Pal.AccentPrimary
+					if th.Dark {
+						fillCol = color.NRGBA{R: 0xE2, G: 0xA8, B: 0x2B, A: 0xFF}
+					}
+					fillRect := image.Rect(0, trackRect.Min.Y, fillEnd, trackRect.Max.Y)
+					paint.FillShape(gtx.Ops, fillCol, clip.Rect(fillRect).Op())
+				}
+
+				thumbRect := image.Rect(thumbX, midY-thumbH/2, thumbX+thumbW, midY-thumbH/2+thumbH)
+				thumbCol := color.NRGBA{R: 0xF3, G: 0xF6, B: 0xFA, A: 0xFF}
+				if !th.Dark {
+					thumbCol = th.Pal.TextPrimary
+				}
+				if fl != nil && fl.Dragging() {
+					thumbCol = th.Pal.AccentPrimary
+				}
+				paint.FillShape(gtx.Ops, thumbCol, clip.Rect(thumbRect).Op())
+				paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(thumbRect).Path(), Width: 1}.Op())
+
+				if fl != nil {
+					fgtx := gtx
+					fgtx.Constraints = layout.Exact(image.Pt(trackW, trackH))
+					fl.Layout(fgtx, layout.Horizontal, unit.Dp(4))
+				}
+				return layout.Dimensions{Size: image.Pt(trackW, trackH)}
+			}),
+		)
+	})
+	return layout.Dimensions{Size: image.Pt(w, h)}, changed
+}
+
+// FloatingHUDPlate renders a translucent industrial floating HUD container
+// with a crisp 1px border over the 3D viewport.
+func FloatingHUDPlate(gtx layout.Context, th *theme.Theme, body layout.Widget) layout.Dimensions {
+	bg := color.NRGBA{R: 0x16, G: 0x1A, B: 0x21, A: 0xDC}
+	border := color.NRGBA{R: 0x3E, G: 0x46, B: 0x54, A: 0xFF}
+	if !th.Dark {
+		bg = color.NRGBA{R: 0xF6, G: 0xF8, B: 0xFB, A: 0xE8}
+		border = th.Pal.BorderStrong
+	}
+	r := gtx.Dp(unit.Dp(4))
+
+	macro := op.Record(gtx.Ops)
+	dims := layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, body)
+	call := macro.Stop()
+
+	rect := image.Rect(0, 0, dims.Size.X, dims.Size.Y)
+	rr := clip.UniformRRect(rect, r)
+	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	call.Add(gtx.Ops)
+	return dims
+}
+
+// HUDActionButton renders a compact 26dp button inside a FloatingHUDPlate.
+// When accentCol.A > 0 and active is true, accentCol is used for the highlight border/fill.
+func HUDActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, accentCol color.NRGBA, onClick func()) layout.Dimensions {
+	if clk != nil {
+		for clk.Clicked(gtx) {
+			if onClick != nil {
+				onClick()
+			}
+		}
+	}
+	h := gtx.Dp(unit.Dp(26))
+	r := gtx.Dp(unit.Dp(3))
+
+	draw := func(gtx layout.Context) layout.Dimensions {
+		hovered := clk != nil && clk.Hovered()
+		macro := op.Record(gtx.Ops)
+		igtx := gtx
+		igtx.Constraints.Min = image.Pt(0, h)
+		igtx.Constraints.Max.Y = h
+		dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, label)
+				lbl.TextSize = unit.Sp(10.5)
+				lbl.MaxLines = 1
+				if active {
+					lbl.Font.Weight = font.SemiBold
+					lbl.Color = th.Pal.TextPrimary
+				} else {
+					lbl.Color = th.Pal.TextSecondary
+					if hovered {
+						lbl.Color = th.Pal.TextPrimary
+					}
+				}
+				return lbl.Layout(gtx)
+			})
+		})
+		call := macro.Stop()
+
+		rect := image.Rect(0, 0, dims.Size.X, h)
+		rr := clip.UniformRRect(rect, r)
+		if active {
+			ac := th.Pal.AccentPrimary
+			if accentCol.A > 0 {
+				ac = accentCol
+			}
+			paint.FillShape(gtx.Ops, withAlpha(ac, 54), rr.Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, ac, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		} else if hovered {
+			paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		}
+		call.Add(gtx.Ops)
+		return layout.Dimensions{Size: rect.Max}
+	}
+
+	if clk == nil {
+		return draw(gtx)
+	}
+	return clk.Layout(gtx, draw)
+}
+
+// CompactActionButton renders a full-width or intrinsic 24dp bordered industrial
+// button (used in the Cross-Section Editor and inspector toolbars).
+func CompactActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, accentCol color.NRGBA, onClick func()) layout.Dimensions {
+	if clk != nil {
+		for clk.Clicked(gtx) {
+			if onClick != nil {
+				onClick()
+			}
+		}
+	}
+	h := gtx.Dp(unit.Dp(24))
+	r := gtx.Dp(unit.Dp(2))
+
+	draw := func(gtx layout.Context) layout.Dimensions {
+		hovered := clk != nil && clk.Hovered()
+		macro := op.Record(gtx.Ops)
+		igtx := gtx
+		igtx.Constraints.Min = image.Pt(gtx.Constraints.Min.X, h)
+		igtx.Constraints.Max.Y = h
+		dims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, label)
+				lbl.TextSize = unit.Sp(10)
+				lbl.MaxLines = 1
+				if active || accentCol.A > 0 {
+					lbl.Font.Weight = font.SemiBold
+				}
+				lbl.Color = th.Pal.TextPrimary
+				return lbl.Layout(gtx)
+			})
+		})
+		call := macro.Stop()
+
+		w := max(dims.Size.X, gtx.Constraints.Min.X)
+		rect := image.Rect(0, 0, w, h)
+		rr := clip.UniformRRect(rect, r)
+		bg := th.Pal.BgElevated
+		border := th.Pal.BorderSubtle
+		if active {
+			ac := th.Pal.AccentPrimary
+			if accentCol.A > 0 {
+				ac = accentCol
+			}
+			bg = withAlpha(ac, 64)
+			border = ac
+		} else if accentCol.A > 0 {
+			bg = withAlpha(accentCol, 190)
+			border = accentCol
+		} else if hovered {
+			bg = th.Pal.BgHover
+			border = th.Pal.BorderStrong
+		}
+		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		call.Add(gtx.Ops)
+		return layout.Dimensions{Size: rect.Max}
+	}
+
+	if clk == nil {
+		return draw(gtx)
+	}
+	return clk.Layout(gtx, draw)
+}

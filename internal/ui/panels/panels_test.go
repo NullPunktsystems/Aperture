@@ -21,6 +21,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/radar/ram"
 	"github.com/cinderflaer/aperture/pkg/render/camera"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
 )
 
 func makeTestContext(w, h int) layout.Context {
@@ -337,5 +338,61 @@ func TestBlankRefPropulsionRespectsSpecsAndHardware(t *testing.T) {
 	ctrl.SetPropCondition(1.8, 0.0)
 	if ctrl.LiveProp.NetThrustKN < 80.0 {
 		t.Fatalf("blank ref with placed f119_pw_100 hardware stuck at %.2f kN (want >= 80 kN)", ctrl.LiveProp.NetThrustKN)
+	}
+}
+
+func TestLoopEditorAndStationRing(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	// Viewport-first defaults: left & bottom docks closed, right inspector open.
+	if ctrl.ShowLeftDock || ctrl.ShowBottomDock || !ctrl.ShowRightDock {
+		t.Fatalf("expected viewport-first defaults (left=false, bottom=false, right=true), got left=%v bottom=%v right=%v",
+			ctrl.ShowLeftDock, ctrl.ShowBottomDock, ctrl.ShowRightDock)
+	}
+
+	// Opening Loop 2D activates the glowing magenta 3D fuselage station ring.
+	ctrl.ToggleLoopEditor()
+	if !ctrl.ShowLoopEditor {
+		t.Fatalf("expected ShowLoopEditor=true after ToggleLoopEditor")
+	}
+	sc := ctrl.Scene()
+	if sc == nil || len(sc.ActiveLoop) < 16 {
+		t.Fatalf("expected populated 3D ActiveLoop ring when Loop Editor is open, got len=%d", len(sc.ActiveLoop))
+	}
+
+	// Verify scene.BuildFuselageStationLoop across ellipse, chine, and superellipse shapes.
+	fus := ctrl.Store.Snapshot().Geometry.Fuselages[0]
+	for _, shape := range []string{"ellipse", "chine", "superellipse"} {
+		fusCopy := fus
+		fusCopy.Sections = append([]model.FuselageSection(nil), fus.Sections...)
+		fusCopy.Sections[len(fusCopy.Sections)/2].Shape = shape
+		fusCopy.Sections[len(fusCopy.Sections)/2].ExpTop = 2.4
+		fusCopy.Sections[len(fusCopy.Sections)/2].ExpBot = 1.8
+		ring := scene.BuildFuselageStationLoop(fusCopy, len(fusCopy.Sections)/2, 32)
+		if len(ring) != 32 {
+			t.Fatalf("BuildFuselageStationLoop(%s): got %d points, want 32", shape, len(ring))
+		}
+		for i, pt := range ring {
+			if math.IsNaN(pt.X) || math.IsNaN(pt.Y) || math.IsNaN(pt.Z) {
+				t.Fatalf("BuildFuselageStationLoop(%s)[%d] contains NaN: %+v", shape, i, pt)
+			}
+		}
+	}
+
+	// Verify LoopEditorPanel lays out cleanly in both Dark and Daylight themes.
+	th := theme.New()
+	lp := panels.NewLoopEditorPanel(ctrl)
+	dims := lp.Layout(makeTestContext(304, 960), th)
+	if dims.Size.X != 304 || dims.Size.Y != 960 {
+		t.Fatalf("LoopEditorPanel dark dims = %+v, want 304x960", dims.Size)
+	}
+	th.ToggleTheme()
+	dimsLight := lp.Layout(makeTestContext(304, 960), th)
+	if dimsLight.Size.X != 304 || dimsLight.Size.Y != 960 {
+		t.Fatalf("LoopEditorPanel light dims = %+v, want 304x960", dimsLight.Size)
 	}
 }

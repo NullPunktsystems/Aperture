@@ -162,11 +162,11 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			return fmt.Errorf("load default ui schema: %w", err)
 		}
 	}
-	if uiSchema.Workspaces.Docks != nil {
-		ctrl.ShowLeftDock = uiSchema.Workspaces.Docks.ShowLeft
-		ctrl.ShowBottomDock = uiSchema.Workspaces.Docks.ShowBottom
-		ctrl.ShowRightDock = uiSchema.Workspaces.Docks.ShowRight
-	}
+	// Default to Viewport-First 3D modeling layout (80%+ full-canvas viewport):
+	// collapsible Left Explorer & Bottom Utility Dock start closed while Right Inspector is open.
+	ctrl.ShowLeftDock = false
+	ctrl.ShowBottomDock = false
+	ctrl.ShowRightDock = true
 	ctrl.LogConsole("UI", "Loaded schema (%s)", uiSchema.SourceLabel())
 
 	// Minecraft-style decoupled client-server bootstrap
@@ -444,6 +444,8 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			return ctrl.ShowMachCone
 		case "toggle_left_dock":
 			return ctrl.ShowLeftDock
+		case "toggle_loop_editor":
+			return ctrl.ShowLoopEditor
 		case "toggle_bottom_dock":
 			return ctrl.ShowBottomDock
 		case "toggle_right_dock":
@@ -584,13 +586,22 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			}
 		case "toggle_left_dock":
 			ctrl.ShowLeftDock = !ctrl.ShowLeftDock
+			if ctrl.ShowLeftDock {
+				ctrl.ShowLoopEditor = false
+				ctrl.RebuildScene()
+			}
 			ctrl.MarkDirty(uiapp.DirtyLayout)
+		case "toggle_loop_editor":
+			ctrl.ToggleLoopEditor()
 		case "toggle_bottom_dock":
 			ctrl.ShowBottomDock = !ctrl.ShowBottomDock
 			ctrl.MarkDirty(uiapp.DirtyLayout)
 		case "toggle_right_dock":
 			ctrl.ShowRightDock = !ctrl.ShowRightDock
 			ctrl.MarkDirty(uiapp.DirtyLayout)
+		case "toggle_theme":
+			th.ToggleTheme()
+			ctrl.MarkDirty(uiapp.DirtyTheme | uiapp.DirtyCamera)
 		case "add_wing":
 			ctrl.AddWingPrimitive("main_wing", "Wing", 4.2, 2.4, 1.0, 0.35, 0.05, true, math3d.Vec3{X: 6.0, Y: 0.6, Z: 0.0})
 		case "add_delta_wing":
@@ -855,31 +866,28 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
 
 			winWidthDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
-			leftW := 224
-			rightW := 276
+			leftW := 232
+			loopW := 304
+			rightW := 300
 			bottomH := 148
 			if uiSchema.Workspaces.Docks != nil {
-				if uiSchema.Workspaces.Docks.LeftWidthDp > 0 {
-					leftW = uiSchema.Workspaces.Docks.LeftWidthDp
-				}
-				if uiSchema.Workspaces.Docks.RightWidthDp > 0 {
-					rightW = uiSchema.Workspaces.Docks.RightWidthDp
-				}
 				if uiSchema.Workspaces.Docks.BottomHeightDp > 0 {
 					bottomH = uiSchema.Workspaces.Docks.BottomHeightDp
 				}
 			}
 			if winWidthDp < 1150 {
-				leftW = 196
-				rightW = 244
+				leftW = 200
+				loopW = 276
+				rightW = 256
 			}
+			aircraftPickerX := 0
 
-			// Main Stack: 4-Zone Workbench Shell + Backdrop/Dropdown Overlays
+			// Main Stack: Viewport-First 4-Zone Workbench Shell + Backdrop/Dropdown Overlays
 			layout.Stack{}.Layout(gtx,
 				layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						// ====================================================
-						// ROW 1: 24dp Classic Desktop Menu Bar
+						// ROW 1: 24dp Unified Top Menu, Workspace Tabs & Dock Bar
 						// ====================================================
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							barH := gtx.Dp(unit.Dp(24))
@@ -935,76 +943,126 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									return dims
 								}))
 							}
+
+							// Compact Aircraft / Project Picker
+							children = append(children,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									dims := components.ToolSep(gtx, th)
+									curX += dims.Size.X
+									return dims
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									aircraftPickerX = curX
+									dims := components.ToolButton(gtx, th, getClick("tb_aircraft_picker"), ctrl.ActiveAircraftShortName()+" v", aircraftPickerOpen, func() {
+										dispatchCommand("open_aircraft_picker")
+									})
+									curX += dims.Size.X
+									return dims
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return components.ToolSep(gtx, th)
+								}),
+							)
+
+							// 9 Engineering Workspace Tabs right inside the 24dp top bar
+							wsTabs := []struct {
+								id    string
+								label string
+							}{
+								{"3d", "3D"},
+								{"aero", "Aero"},
+								{"prop", "Prop"},
+								{"struct", "Struct"},
+								{"stealth", "Stealth"},
+								{"fly", "Flight"},
+								{"optimize", "Optimize"},
+								{"blueprint", "Blueprints"},
+								{"plm", "PLM"},
+							}
+							for i, wt := range wsTabs {
+								idx := i
+								tabID := wt.id
+								tabLbl := wt.label
+								if idx >= len(docTabClicks) {
+									break
+								}
+								children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Left: unit.Dp(1), Right: unit.Dp(1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return components.ToolButton(gtx, th, &docTabClicks[idx], tabLbl, activeTab == idx, func() {
+											setDocTabByID(tabID)
+										})
+									})
+								}))
+							}
+
 							children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
 							}))
+
+							// Right-side 1-click dock toggles & theme switch
+							dockButtons := []struct {
+								id     string
+								label  string
+								active bool
+								cmd    string
+							}{
+								{"dock_exp", "Explorer", ctrl.ShowLeftDock, "toggle_left_dock"},
+								{"dock_loop", "Loop 2D", ctrl.ShowLoopEditor, "toggle_loop_editor"},
+								{"dock_dfm", "DFM/Console", ctrl.ShowBottomDock, "toggle_bottom_dock"},
+								{"dock_insp", "Inspector", ctrl.ShowRightDock, "toggle_right_dock"},
+							}
+							for _, db := range dockButtons {
+								b := db
+								children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Left: unit.Dp(1), Right: unit.Dp(1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return components.ToolButton(gtx, th, getClick(b.id), b.label, b.active, func() {
+											dispatchCommand(b.cmd)
+										})
+									})
+								}))
+							}
+							themeLbl := "Light"
+							if !th.Dark {
+								themeLbl = "Dark"
+							}
+							children = append(children,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return components.ToolSep(gtx, th)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return components.ToolButton(gtx, th, getClick("tb_theme_toggle"), themeLbl, false, func() {
+											dispatchCommand("toggle_theme")
+										})
+									})
+								}),
+							)
+
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(mgtx, children...)
 						}),
 
 						// ====================================================
-						// ROW 2: 28dp Compact Docked Engineering Tool Ribbon
-						// ====================================================
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							barH := gtx.Dp(unit.Dp(28))
-							totalW := gtx.Constraints.Max.X
-							paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
-							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-								Min: image.Pt(0, barH-1),
-								Max: image.Pt(totalW, barH),
-							}.Op())
-
-							tgtx := gtx
-							tgtx.Constraints.Min = image.Pt(totalW, 0)
-							tgtx.Constraints.Max = image.Pt(totalW, barH)
-
-							var children []layout.FlexChild
-							children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Dimensions{Size: image.Pt(0, barH)}
-							}))
-
-							for gi, grp := range uiSchema.Toolbar.Groups {
-								g := grp
-								if g.ID == "docks" {
-									children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-										return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
-									}))
-								} else if gi > 0 {
-									children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return components.ToolSep(gtx, th)
-									}))
-								}
-								for _, item := range g.Items {
-									it := item
-									children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										label := it.Label
-										active := false
-										if it.Kind == "aircraft_picker" {
-											label = ctrl.ActiveAircraftShortName() + " v"
-											active = aircraftPickerOpen
-										} else if it.Kind == "toggle" {
-											active = isCommandChecked(it.CommandID)
-										}
-										return layout.Inset{Left: unit.Dp(1), Right: unit.Dp(1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											return components.ToolButton(gtx, th, getClick("tb_"+it.ID), label, active, func() {
-												dispatchCommand(it.CommandID)
-											})
-										})
-									}))
-								}
-							}
-							return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(tgtx, func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
-							})
-						}),
-
-						// ====================================================
-						// ROW 3: 4-Zone Desktop Engineering Workbench Body
+						// ROW 2: Viewport-First 4-Zone Desktop Engineering Body
 						// ====================================================
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							var cols []layout.FlexChild
 
-							// Zone A: Left Dock (Project Explorer / Primitives / Loop 2D)
-							if ctrl.ShowLeftDock {
+							// Zone A: Left Dock (2D Cross-Section Loop Editor OR Project Explorer)
+							if ctrl.ShowLoopEditor {
+								wPx := gtx.Dp(unit.Dp(loopW))
+								cols = append(cols,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										lgtx := gtx
+										lgtx.Constraints.Min.X = wPx
+										lgtx.Constraints.Max.X = wPx
+										if p, ok := registry["loop_editor"]; ok && p != nil {
+											return p.Layout(lgtx, th)
+										}
+										return layout.Dimensions{Size: image.Pt(wPx, gtx.Constraints.Max.Y)}
+									}),
+									vHairline(th),
+								)
+							} else if ctrl.ShowLeftDock {
 								wPx := gtx.Dp(unit.Dp(leftW))
 								cols = append(cols,
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1020,22 +1078,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 								)
 							}
 
-							// Zone B: Center Column (DocTabBar + Active Document View + Bottom Dock)
+							// Zone B: Center Column (Full-Canvas 3D Viewport / Active Workspace + Optional Bottom Dock)
 							cols = append(cols, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								var centerRows []layout.FlexChild
-
-								// Center Top: Document Tab Strip
-								tabLabels := make([]string, len(uiSchema.Workspaces.DocTabs))
-								for i, dt := range uiSchema.Workspaces.DocTabs {
-									tabLabels[i] = dt.Label
-								}
-								centerRows = append(centerRows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.DocTabBar(gtx, th, tabLabels, activeTab, docTabClicks, func(idx int) {
-										if idx >= 0 && idx < len(uiSchema.Workspaces.DocTabs) {
-											setDocTabByID(uiSchema.Workspaces.DocTabs[idx].ID)
-										}
-									})
-								}))
 
 								// Center Active Document View (switches to clean vertical stack when center width < 680dp)
 								activeKey := "cad_viewport_only"
@@ -1057,7 +1102,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									return activeLayout.Root.Layout(gtx, th, registry)
 								}))
 
-								// Zone C: Bottom Utility Dock (Problems/DFM | Console | Req | Telemetry | MCP)
+								// Zone C: Collapsible Bottom Utility Dock (Problems/DFM | Console | Req | Telemetry | MCP)
 								if ctrl.ShowBottomDock {
 									hPx := gtx.Dp(unit.Dp(bottomH))
 									centerRows = append(centerRows,
@@ -1076,34 +1121,19 @@ func run(w *gioapp.Window, opts launchOpts) error {
 								return layout.Flex{Axis: layout.Vertical}.Layout(gtx, centerRows...)
 							}))
 
-							// Zone D: Right Dock (Compact Top: Layers/Moving/History | Flex Bottom: Property Grid)
+							// Zone D: Sleek Full-Height Right-Hand Scrollable Parameter Inspector (~300dp)
 							if ctrl.ShowRightDock {
 								wPx := gtx.Dp(unit.Dp(rightW))
-								topH := gtx.Dp(unit.Dp(218))
 								cols = append(cols,
 									vHairline(th),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 										rgtx := gtx
 										rgtx.Constraints.Min.X = wPx
 										rgtx.Constraints.Max.X = wPx
-										return layout.Flex{Axis: layout.Vertical}.Layout(rgtx,
-											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-												sgtx := gtx
-												sgtx.Constraints.Min.Y = topH
-												sgtx.Constraints.Max.Y = topH
-												if p, ok := registry["ide_structure"]; ok && p != nil {
-													return p.Layout(sgtx, th)
-												}
-												return layout.Dimensions{Size: image.Pt(wPx, topH)}
-											}),
-											hHairline(th),
-											layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-												if p, ok := registry["ide_propgrid"]; ok && p != nil {
-													return p.Layout(gtx, th)
-												}
-												return layout.Dimensions{Size: gtx.Constraints.Max}
-											}),
-										)
+										if p, ok := registry["ide_propgrid"]; ok && p != nil {
+											return p.Layout(rgtx, th)
+										}
+										return layout.Dimensions{Size: image.Pt(wPx, gtx.Constraints.Max.Y)}
 									}),
 								)
 							}
@@ -1255,7 +1285,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 							},
 						})
 					}
-					off := op.Offset(image.Pt(gtx.Dp(unit.Dp(4)), gtx.Dp(unit.Dp(52)))).Push(gtx.Ops)
+					off := op.Offset(image.Pt(max(gtx.Dp(unit.Dp(4)), aircraftPickerX), gtx.Dp(unit.Dp(24)))).Push(gtx.Ops)
 					dims := components.MenuDropdown(gtx, th, 220, items)
 					off.Pop()
 					return dims
