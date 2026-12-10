@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/icon/aperture.svg" alt="Aperture Icon" width="112" height="112" />
+<img src="assets/icon/icon.png" alt="Aperture Icon" width="128" height="128" />
 
 # Aperture
 
