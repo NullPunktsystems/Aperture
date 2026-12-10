@@ -19,6 +19,7 @@ import (
 	"syscall"
 
 	"github.com/cinderflaer/aperture/internal/ui/app"
+	"github.com/cinderflaer/aperture/internal/ui/panels"
 	"github.com/cinderflaer/aperture/pkg/evo"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
@@ -51,13 +52,16 @@ type RPCError struct {
 
 // Server listens on a Unix domain socket and dispatches MCP IDE RPCs.
 type Server struct {
-	ctrl       *app.Controller
-	ipcMu      sync.Mutex
-	socketPath string
-	ln         net.Listener
-	wg         sync.WaitGroup
-	ctx        context.Context
-	cancel     context.CancelFunc
+	ctrl        *app.Controller
+	ipcMu       sync.Mutex
+	vpMu        sync.Mutex
+	viewport    *panels.ViewportPanel
+	ownViewport bool
+	socketPath  string
+	ln          net.Listener
+	wg          sync.WaitGroup
+	ctx         context.Context
+	cancel      context.CancelFunc
 }
 
 // DefaultSocketPath returns $XDG_RUNTIME_DIR/aperture/ide-<pid>.sock
@@ -132,11 +136,40 @@ func Start(ctrl *app.Controller, socketPath string) (*Server, error) {
 // SocketPath returns the active Unix domain socket path.
 func (s *Server) SocketPath() string { return s.socketPath }
 
+// SetViewport binds the live desktop IDE ViewportPanel so human-interaction RPCs
+// drive the exact Vulkan/swrast viewport pipeline.
+func (s *Server) SetViewport(vp *panels.ViewportPanel) {
+	s.vpMu.Lock()
+	defer s.vpMu.Unlock()
+	if s.ownViewport && s.viewport != nil && s.viewport != vp {
+		_ = s.viewport.Close()
+	}
+	s.viewport = vp
+	s.ownViewport = false
+}
+
+func (s *Server) ensureViewport() *panels.ViewportPanel {
+	s.vpMu.Lock()
+	defer s.vpMu.Unlock()
+	if s.viewport == nil {
+		s.viewport = panels.NewViewportPanel(s.ctrl)
+		s.ownViewport = true
+	}
+	return s.viewport
+}
+
 // Close shuts down the listener and removes the socket file.
 func (s *Server) Close() error {
 	s.cancel()
 	err := s.ln.Close()
 	s.wg.Wait()
+	s.vpMu.Lock()
+	if s.ownViewport && s.viewport != nil {
+		_ = s.viewport.Close()
+		s.viewport = nil
+		s.ownViewport = false
+	}
+	s.vpMu.Unlock()
 	_ = os.Remove(s.socketPath)
 	return err
 }
@@ -178,6 +211,15 @@ func (s *Server) serveConn(conn net.Conn) {
 }
 
 func (s *Server) handle(req RPCRequest) RPCResponse {
+	// Human-interaction methods manage fine-grained locking internally so heavy
+	// renders, PNG encoding, disk I/O, and physics refreshes never hold ipcMu.
+	switch req.Method {
+	case "ide.human_interact":
+		return s.handleHumanInteract(req)
+	case "ide.human_usability_audit":
+		return s.handleHumanUsabilityAudit(req)
+	}
+
 	s.ipcMu.Lock()
 	defer s.ipcMu.Unlock()
 

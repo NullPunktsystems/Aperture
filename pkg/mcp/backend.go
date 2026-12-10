@@ -317,6 +317,9 @@ func DiscoverIDESocket() (string, error) {
 
 func (b *IDEAttachedBackend) Mode() BackendMode { return ModeIDEAttached }
 
+// SocketPath returns the configured Aperture IDE Unix domain socket path.
+func (b *IDEAttachedBackend) SocketPath() string { return b.socketPath }
+
 // CommitCommand sends ide.propose_diff over the Unix socket to render a 3D ghost
 // overlay in the running IDE and awaits approve/reject before committing locally.
 func (b *IDEAttachedBackend) CommitCommand(ctx context.Context, cmd model.Command, rationale string) (*model.AircraftModel, model.DiffSummary, error) {

@@ -2,7 +2,7 @@
 // pkg/atmo, pkg/aero, pkg/prop, pkg/mass, pkg/structures, pkg/flight, pkg/fcs,
 // pkg/mission, pkg/render, pkg/plot, pkg/blueprint, pkg/mdao, pkg/refdata,
 // pkg/storage, pkg/kinematics, pkg/allowables, pkg/plm) into mcp.EngineBackend
-// so all 88 MCP tools and aperture-cli execute real aerospace engineering physics
+// so all 90 MCP tools and aperture-cli execute real aerospace engineering physics
 // and production TDP exports.
 package livebackend
 

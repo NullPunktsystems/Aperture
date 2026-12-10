@@ -16,23 +16,25 @@ import (
 
 // ServerConfig configures an Aperture MCP Server instance.
 type ServerConfig struct {
-	Name    string
-	Version string
-	Backend EngineBackend
-	Budget  BudgetConfig
-	Clock   func() time.Time
+	Name      string
+	Version   string
+	Backend   EngineBackend
+	Budget    BudgetConfig
+	Clock     func() time.Time
+	HumanMode bool
 }
 
 // Server implements the MCP 2025-03-26 JSON-RPC 2.0 protocol engine.
 type Server struct {
-	name    string
-	version string
-	backend EngineBackend
-	jobs    *JobManager
-	cache   *RunCache
-	tools   []ToolDescriptor
-	toolMap map[string]ToolDescriptor
-	clock   func() time.Time
+	name      string
+	version   string
+	backend   EngineBackend
+	jobs      *JobManager
+	cache     *RunCache
+	tools     []ToolDescriptor
+	toolMap   map[string]ToolDescriptor
+	clock     func() time.Time
+	humanMode bool
 
 	mu          sync.RWMutex
 	subs        map[string]bool
@@ -66,16 +68,17 @@ func NewServer(cfg ServerConfig) *Server {
 		tmap[td.Name] = td
 	}
 	return &Server{
-		name:     cfg.Name,
-		version:  cfg.Version,
-		backend:  cfg.Backend,
-		jobs:     NewJobManager(cfg.Budget),
-		cache:    NewRunCache(512),
-		tools:    tools,
-		toolMap:  tmap,
-		clock:    cfg.Clock,
-		subs:     make(map[string]bool),
-		inFlight: make(map[string]context.CancelFunc),
+		name:      cfg.Name,
+		version:   cfg.Version,
+		backend:   cfg.Backend,
+		jobs:      NewJobManager(cfg.Budget),
+		cache:     NewRunCache(512),
+		tools:     tools,
+		toolMap:   tmap,
+		clock:     cfg.Clock,
+		humanMode: cfg.HumanMode,
+		subs:      make(map[string]bool),
+		inFlight:  make(map[string]context.CancelFunc),
 	}
 }
 
@@ -424,6 +427,12 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 			"restored_from": target,
 		})
 		return res
+
+	case "ide_human_interact":
+		return s.handleHumanModeTool(ctx, "ide.human_interact", args)
+
+	case "ide_human_usability_audit":
+		return s.handleHumanModeTool(ctx, "ide.human_usability_audit", args)
 	}
 
 	// All remaining tools operate on the active AircraftModel snapshot.
