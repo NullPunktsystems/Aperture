@@ -12,11 +12,14 @@ import (
 	"github.com/cinderflaer/aperture/pkg/blueprint"
 	"github.com/cinderflaer/aperture/pkg/blueprint/bom"
 	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
+	"github.com/cinderflaer/aperture/pkg/blueprint/sheets"
 	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
 	"github.com/cinderflaer/aperture/pkg/blueprint/tdp"
+	"github.com/cinderflaer/aperture/pkg/blueprint/vector"
 	"github.com/cinderflaer/aperture/pkg/geom/component"
 	"github.com/cinderflaer/aperture/pkg/geom/mesh"
 	"github.com/cinderflaer/aperture/pkg/geom/nurbs"
+	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/mass"
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/structures"
@@ -30,22 +33,24 @@ type ExportOptions struct {
 	AllowPrototypeWaiver bool
 	WindTunnelScale      float64
 	SigningKey           ed25519.PrivateKey
-	AirfoilPoints        int // Default 61
-	FuselageCircPoints   int // Default 32
+	AirfoilPoints        int                      // Default 61
+	FuselageCircPoints   int                      // Default 32
+	Hardware             *hardware.HardwareLayout // Optional internal hardware layout for systems/plumbing sheets
 }
 
 // ModelTDPResult bundles the finalized MIL-DTL-31000B TDP alongside the live
 // evaluated geometry, watertight meshes, clash diagnostics, mass/inertia, and
 // structural sizing results that drove the drawings and DFM gate.
 type ModelTDPResult struct {
-	Package    *blueprint.TDPPackage
-	Bundle     *tdp.BundleResult
-	Wings      []*component.EvaluatedWing
-	Fuselages  []*component.EvaluatedFuselage
-	WingMeshes []*mesh.PanelMesh
-	Clashes    []nurbs.ClashResult
-	Inertia    mass.InertiaState
-	Sizing     structures.StructuralSizingResult
+	Package        *blueprint.TDPPackage
+	Bundle         *tdp.BundleResult
+	PartPlanSheets []*vector.SheetDocument
+	Wings          []*component.EvaluatedWing
+	Fuselages      []*component.EvaluatedFuselage
+	WingMeshes     []*mesh.PanelMesh
+	Clashes        []nurbs.ClashResult
+	Inertia        mass.InertiaState
+	Sizing         structures.StructuralSizingResult
 }
 
 // ExportModelTDP executes the full coupled aerospace engineering-to-manufacturing
@@ -252,15 +257,56 @@ func ExportModelTDP(ctx context.Context, m *model.AircraftModel, opts ExportOpti
 		return nil, err
 	}
 
+	// 7. Generate dedicated shop-floor per-part manufacturing plans and append
+	// them to both the IDE Blueprints sheet list and the MIL-DTL-31000B TDP archive.
+	partPlans, err := sheets.GeneratePartPlans(m, opts.Hardware, sheets.SheetConfig{
+		Format:         opts.SheetFormat,
+		Units:          opts.Units,
+		Projection:     opts.Projection,
+		ReleaseStatus:  pkg.DFMReport.ReleaseStatus,
+		ProvenanceHash: string(pkg.ProvenanceHash),
+		DFMSummary:     pkg.DFMReport.SummaryLine(),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("blueprint/bridge: generate part plans: %w", err)
+	}
+	if len(partPlans) > 0 {
+		extraPayload := make(map[string][]byte, len(partPlans)*3)
+		for _, doc := range partPlans {
+			pdfBytes, err := vector.ExportPDFA(doc)
+			if err != nil {
+				return nil, fmt.Errorf("blueprint/bridge: export part plan pdf %s: %w", doc.SheetID, err)
+			}
+			dxfBytes, err := vector.ExportDXF(doc)
+			if err != nil {
+				return nil, fmt.Errorf("blueprint/bridge: export part plan dxf %s: %w", doc.SheetID, err)
+			}
+			svgBytes, err := vector.ExportSVG(doc)
+			if err != nil {
+				return nil, fmt.Errorf("blueprint/bridge: export part plan svg %s: %w", doc.SheetID, err)
+			}
+			extraPayload[fmt.Sprintf("01_DRAWINGS_PDF/%s.pdf", doc.SheetID)] = pdfBytes
+			extraPayload[fmt.Sprintf("02_DRAWINGS_DXF/%s.dxf", doc.SheetID)] = dxfBytes
+			extraPayload[fmt.Sprintf("02_DRAWINGS_DXF/%s.svg", doc.SheetID)] = svgBytes
+		}
+		updatedBundle, err := tdp.AppendToDeterministicZIP(pkg.Bundle, extraPayload, opts.SigningKey)
+		if err != nil {
+			return nil, fmt.Errorf("blueprint/bridge: append part plans to TDP: %w", err)
+		}
+		pkg.Bundle = updatedBundle
+		pkg.Sheets = append(pkg.Sheets, partPlans...)
+	}
+
 	return &ModelTDPResult{
-		Package:    pkg,
-		Bundle:     pkg.Bundle,
-		Wings:      evalWings,
-		Fuselages:  evalFuselages,
-		WingMeshes: wingMeshes,
-		Clashes:    clashes,
-		Inertia:    inertia,
-		Sizing:     sizing,
+		Package:        pkg,
+		Bundle:         pkg.Bundle,
+		PartPlanSheets: partPlans,
+		Wings:          evalWings,
+		Fuselages:      evalFuselages,
+		WingMeshes:     wingMeshes,
+		Clashes:        clashes,
+		Inertia:        inertia,
+		Sizing:         sizing,
 	}, nil
 }
 

@@ -1,0 +1,1742 @@
+package sheets
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+
+	"github.com/cinderflaer/aperture/pkg/blueprint/layout"
+	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/blueprint/vector"
+	"github.com/cinderflaer/aperture/pkg/geom/airfoil"
+	"github.com/cinderflaer/aperture/pkg/hardware"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
+)
+
+// SheetConfig aliases Config for callers configuring per-part manufacturing sheets.
+type SheetConfig = Config
+
+// GeneratePartPlans builds dedicated shop-floor manufacturing drawings with exact
+// millimeter measurements for every fuselage/canopy, every wing/stabilizer/tail,
+// and the internal systems, air tunnels, and fuel plumbing installation.
+func GeneratePartPlans(
+	m *model.AircraftModel,
+	hw *hardware.HardwareLayout,
+	cfg SheetConfig,
+) ([]*vector.SheetDocument, error) {
+	if m == nil {
+		return nil, errors.New("sheets: nil aircraft model")
+	}
+
+	if cfg.Format == "" {
+		cfg.Format = standards.FormatISOA1
+	}
+	if cfg.Units == "" {
+		cfg.Units = standards.UnitsMM
+	}
+	if cfg.ReleaseStatus == "" {
+		cfg.ReleaseStatus = standards.ReleaseProduction
+	}
+	if cfg.DFMSummary == "" {
+		cfg.DFMSummary = "PASS (0 BLOCKS)"
+	}
+
+	prefix := m.Manufacturing.PartNumberPrefix
+	if prefix == "" {
+		prefix = "AS-" + sanitizePrefix(m.Meta.ID)
+	}
+	totalMass := 0.0
+	for _, mi := range m.MassItems {
+		if isFinite(mi.MassKg) && mi.MassKg > 0 {
+			totalMass += mi.MassKg
+		}
+	}
+	matl := nonEmpty(m.Structure.MaterialSpec, "AL 7075-T651 AMS 4078")
+
+	totalSheets := len(m.Geometry.Fuselages) + len(m.Geometry.Wings) + 1
+	docs := make([]*vector.SheetDocument, 0, totalSheets)
+	sheetNum := 0
+
+	makeTB := func(title, ata, partCode string) standards.TitleBlockData {
+		sheetNum++
+		return standards.TitleBlockData{
+			Organization:   "APERTURE AEROSPACE",
+			CageCode:       nonEmpty(m.Manufacturing.CageCode, "0A3R0"),
+			DrawingTitle:   title,
+			DrawingNumber:  fmt.Sprintf("%s-%s-P%02d", prefix, ata, sheetNum),
+			PartNumber:     fmt.Sprintf("%s-%s", prefix, partCode),
+			Revision:       "A",
+			ReleaseStatus:  cfg.ReleaseStatus,
+			ScaleLabel:     "1:10",
+			Units:          cfg.Units,
+			Projection:     cfg.Projection,
+			MassKg:         totalMass,
+			MaterialSpec:   matl,
+			FinishSpec:     "MIL-A-8625 TYPE II + MIL-PRF-23377",
+			SheetNumber:    sheetNum,
+			TotalSheets:    totalSheets,
+			RevisionID:     string(m.Revision),
+			ProvenanceHash: cfg.ProvenanceHash,
+			DFMSummary:     cfg.DFMSummary,
+		}
+	}
+
+	for i, f := range m.Geometry.Fuselages {
+		label := strings.ToUpper(nonEmpty(f.Name, nonEmpty(f.ID, fmt.Sprintf("FUSELAGE_%d", i+1))))
+		partCode := fmt.Sprintf("FUS%02d", i+1)
+		tb := makeTB(fmt.Sprintf("PART PLAN - FUSELAGE: %s", label), "53", partCode)
+		sheetID := fmt.Sprintf("PART-FUS-%02d-%s", i+1, sanitizePrefix(nonEmpty(f.ID, label)))
+		docs = append(docs, buildFuselagePartSheet(f, sheetID, sheetNum, cfg, tb, matl))
+	}
+
+	for i, w := range m.Geometry.Wings {
+		label := strings.ToUpper(nonEmpty(w.Name, nonEmpty(w.ID, fmt.Sprintf("WING_%d", i+1))))
+		partCode := fmt.Sprintf("WNG%02d", i+1)
+		ata := "57"
+		if w.Role == "hstab" || w.Role == "vstab" || w.Role == "vtail" {
+			ata = "55"
+		}
+		tb := makeTB(fmt.Sprintf("PART PLAN - WING/TAIL: %s", label), ata, partCode)
+		sheetID := fmt.Sprintf("PART-WING-%02d-%s", i+1, sanitizePrefix(nonEmpty(w.ID, label)))
+		docs = append(docs, buildWingPartSheet(m, w, sheetID, sheetNum, cfg, tb))
+	}
+
+	tbSys := makeTB("SYSTEMS, AIR TUNNELS & FUEL PLUMBING PLAN", "28", "SYS01")
+	docs = append(docs, buildSystemsPlumbingSheet(m, hw, "PART-SYS-PLUMBING-001", sheetNum, cfg, tbSys))
+
+	return docs, nil
+}
+
+type bulkheadMetrics struct {
+	index        int
+	stationXMM   float64
+	centerZMM    float64
+	widthMM      float64
+	heightMM     float64
+	perimeterMM  float64
+	areaCM2      float64
+	contourYZMM  []math3d.Vec2
+	closed       bool
+	wallGaugeMM  float64
+	rivetPitchMM float64
+}
+
+func buildFuselagePartSheet(
+	f model.FuselageSpec,
+	sheetID string,
+	sheetNum int,
+	cfg Config,
+	tb standards.TitleBlockData,
+	defaultMatl string,
+) *vector.SheetDocument {
+	secs := sortedFuselageSections(f.Sections)
+	originXMM := finiteOr(f.OriginCAD.X, 0) * 1000.0
+	originZMM := finiteOr(f.OriginCAD.Z, 0) * 1000.0
+
+	wallGaugeMM := 1.60
+	if f.IsCanopy() {
+		wallGaugeMM = 2.50
+	}
+	if isFinite(f.ShellThicknessM) && f.ShellThicknessM > 0 {
+		wallGaugeMM = f.ShellThicknessM * 1000.0
+	}
+	rivetPitchMM := math.Max(16.0, math.Round(wallGaugeMM*12.5))
+
+	minXMM, maxXMM := math.Inf(1), math.Inf(-1)
+	minZMM, maxZMM := math.Inf(1), math.Inf(-1)
+	maxWMM, maxHMM := 0.0, 0.0
+
+	metrics := make([]bulkheadMetrics, 0, len(secs))
+	for i, s := range secs {
+		sx := originXMM + finiteOr(s.StationX, 0)*1000.0
+		zc := originZMM + finiteOr(s.CenterZ, 0)*1000.0
+		w := math.Max(0, finiteOr(s.Width, 0)*1000.0)
+		h := math.Max(0, finiteOr(s.Height, 0)*1000.0)
+
+		minXMM = math.Min(minXMM, sx)
+		maxXMM = math.Max(maxXMM, sx)
+		minZMM = math.Min(minZMM, zc-0.5*h)
+		maxZMM = math.Max(maxZMM, zc+0.5*h)
+		maxWMM = math.Max(maxWMM, w)
+		maxHMM = math.Max(maxHMM, h)
+
+		pts, closed := sampleFuselageCrossSectionMM(f, s, 40)
+		perimMM, areaMM2 := polylinePerimeterAndArea(pts, closed)
+		metrics = append(metrics, bulkheadMetrics{
+			index:        i + 1,
+			stationXMM:   sx,
+			centerZMM:    zc,
+			widthMM:      w,
+			heightMM:     h,
+			perimeterMM:  perimMM,
+			areaCM2:      areaMM2 / 100.0,
+			contourYZMM:  pts,
+			closed:       closed,
+			wallGaugeMM:  wallGaugeMM,
+			rivetPitchMM: rivetPitchMM,
+		})
+	}
+
+	if len(metrics) == 0 {
+		minXMM, maxXMM = originXMM, originXMM+1000.0
+		minZMM, maxZMM = originZMM-250.0, originZMM+250.0
+		maxWMM, maxHMM = 500.0, 500.0
+	}
+
+	lengthMM := math.Max(1.0, maxXMM-minXMM)
+	bodyHMM := math.Max(1.0, maxZMM-minZMM)
+	bodyWMM := math.Max(1.0, maxWMM)
+
+	spec := standards.GetSheetSpec(cfg.Format)
+	x0, y0, x1, y1 := spec.PrintableRect()
+	drawW := x1 - x0
+	drawH := y1 - y0
+	leftW := drawW * 0.47
+
+	scaleSide := layout.SelectPreferredScale(lengthMM/1000.0, bodyHMM/1000.0, leftW-36.0, drawH*0.24)
+	scaleTop := layout.SelectPreferredScale(lengthMM/1000.0, bodyWMM/1000.0, leftW-36.0, drawH*0.22)
+	viewScale := math.Min(scaleSide, scaleTop)
+	tb.ScaleLabel = standards.FormatScale(viewScale)
+
+	doc := vector.NewSheetDocument(sheetID, sheetNum, cfg.Format, tb)
+	occ := &layout.OccupancyIndex{}
+
+	header := fmt.Sprintf(
+		"PART PLAN - FUSELAGE: %s | L=%.1f mm | W_MAX=%.1f mm | H_MAX=%.1f mm | STA 0=%.1f mm",
+		strings.ToUpper(nonEmpty(f.Name, f.ID)),
+		lengthMM,
+		maxWMM,
+		maxHMM,
+		originXMM,
+	)
+	occ.PlaceTextCollisionFree(
+		doc,
+		standards.LayerDimGDT,
+		math3d.Vec2{X: x0 + 6, Y: y1 - 8},
+		3.0,
+		vector.AlignLeft,
+		header,
+	)
+
+	// Side profile (FS / WL).
+	sideBaseX := x0 + 22.0
+	sideMidY := y0 + drawH*0.76
+	midZMM := 0.5 * (minZMM + maxZMM)
+	mapSide := func(xMM, zMM float64) math3d.Vec2 {
+		return math3d.Vec2{
+			X: sideBaseX + (xMM-minXMM)*viewScale,
+			Y: sideMidY + (zMM-midZMM)*viewScale,
+		}
+	}
+
+	if len(metrics) >= 2 {
+		topPts := make([]math3d.Vec2, 0, len(metrics))
+		botPts := make([]math3d.Vec2, 0, len(metrics))
+		for _, bm := range metrics {
+			pTop := mapSide(bm.stationXMM, bm.centerZMM+0.5*bm.heightMM)
+			pBot := mapSide(bm.stationXMM, bm.centerZMM-0.5*bm.heightMM)
+			topPts = append(topPts, pTop)
+			botPts = append(botPts, pBot)
+			if bm.heightMM > 1.0 {
+				doc.AddLine(standards.LayerSectionCut, pBot.X, pBot.Y, pTop.X, pTop.Y)
+			}
+		}
+		doc.AddPolyline(standards.LayerOMLVisible, topPts, false)
+		doc.AddPolyline(standards.LayerOMLVisible, botPts, false)
+		doc.AddLine(standards.LayerOMLVisible, topPts[0].X, topPts[0].Y, botPts[0].X, botPts[0].Y)
+		last := len(topPts) - 1
+		doc.AddLine(standards.LayerOMLVisible, topPts[last].X, topPts[last].Y, botPts[last].X, botPts[last].Y)
+	}
+	sideEndX := sideBaseX + lengthMM*viewScale
+	doc.AddLine(standards.LayerCenterline, sideBaseX-8, sideMidY, sideEndX+8, sideMidY)
+	doc.AddDatumSymbol(sideBaseX, sideMidY-bodyHMM*0.5*viewScale-2.0, "0")
+
+	occ.PlaceTextCollisionFree(
+		doc,
+		standards.LayerDimGDT,
+		math3d.Vec2{X: sideBaseX, Y: sideMidY + bodyHMM*0.5*viewScale + 14.0},
+		2.5,
+		vector.AlignLeft,
+		fmt.Sprintf("SIDE PROFILE (FS/WL) - SCALE %s | STA 0 = %.1f mm", tb.ScaleLabel, originXMM),
+	)
+	occ.AddLinearDim(
+		doc,
+		sideBaseX,
+		sideMidY+bodyHMM*0.5*viewScale,
+		sideEndX,
+		sideMidY+bodyHMM*0.5*viewScale,
+		7.0,
+		fmt.Sprintf("L = %.1f mm", lengthMM),
+	)
+	occ.AddLinearDim(
+		doc,
+		sideEndX,
+		sideMidY-bodyHMM*0.5*viewScale,
+		sideEndX,
+		sideMidY+bodyHMM*0.5*viewScale,
+		8.0,
+		fmt.Sprintf("H = %.1f mm", maxHMM),
+	)
+
+	// Top planform (FS / BL).
+	topMidY := y0 + drawH*0.46
+	mapTop := func(xMM, yMM float64) math3d.Vec2 {
+		return math3d.Vec2{
+			X: sideBaseX + (xMM-minXMM)*viewScale,
+			Y: topMidY + yMM*viewScale,
+		}
+	}
+	if len(metrics) >= 2 {
+		portPts := make([]math3d.Vec2, 0, len(metrics))
+		stbdPts := make([]math3d.Vec2, 0, len(metrics))
+		for _, bm := range metrics {
+			pPort := mapTop(bm.stationXMM, 0.5*bm.widthMM)
+			pStbd := mapTop(bm.stationXMM, -0.5*bm.widthMM)
+			portPts = append(portPts, pPort)
+			stbdPts = append(stbdPts, pStbd)
+			if bm.widthMM > 1.0 {
+				doc.AddLine(standards.LayerDatumGrid, pStbd.X, pStbd.Y, pPort.X, pPort.Y)
+			}
+		}
+		doc.AddPolyline(standards.LayerOMLVisible, portPts, false)
+		doc.AddPolyline(standards.LayerOMLVisible, stbdPts, false)
+		doc.AddLine(standards.LayerOMLVisible, portPts[0].X, portPts[0].Y, stbdPts[0].X, stbdPts[0].Y)
+		last := len(portPts) - 1
+		doc.AddLine(standards.LayerOMLVisible, portPts[last].X, portPts[last].Y, stbdPts[last].X, stbdPts[last].Y)
+	}
+	doc.AddLine(standards.LayerCenterline, sideBaseX-8, topMidY, sideEndX+8, topMidY)
+	occ.PlaceTextCollisionFree(
+		doc,
+		standards.LayerDimGDT,
+		math3d.Vec2{X: sideBaseX, Y: topMidY + bodyWMM*0.5*viewScale + 12.0},
+		2.5,
+		vector.AlignLeft,
+		fmt.Sprintf("TOP PLANFORM (FS/BL) - OVERALL W_MAX = %.1f mm", maxWMM),
+	)
+	occ.AddLinearDim(
+		doc,
+		sideEndX,
+		topMidY-bodyWMM*0.5*viewScale,
+		sideEndX,
+		topMidY+bodyWMM*0.5*viewScale,
+		8.0,
+		fmt.Sprintf("W = %.1f mm", maxWMM),
+	)
+
+	// Bulkhead and skin flat-pattern cut table (bottom-left).
+	tblX := x0 + 6.0
+	tblTopY := y0 + drawH*0.28
+	doc.AddText(
+		standards.LayerDimGDT,
+		tblX,
+		tblTopY,
+		2.4,
+		vector.AlignLeft,
+		"BULKHEAD & SKIN FLAT-PATTERN CUT TABLE (ALL DIMENSIONS IN mm / cm2):",
+		true,
+	)
+	tblY := tblTopY - 5.5
+	doc.AddText(
+		standards.LayerDimGDT,
+		tblX,
+		tblY,
+		2.0,
+		vector.AlignLeft,
+		"STA | X (mm)   | W (mm)  | H (mm)  | Z_C (mm) | PERIM (mm) | AREA (cm2) | MATERIAL",
+		true,
+	)
+	doc.AddLine(standards.LayerDatumGrid, tblX, tblY-1.5, x0+leftW, tblY-1.5)
+
+	tableRows := selectEvenlySpacedIndices(len(metrics), 16)
+	matShort := truncateASCII(strings.ToUpper(defaultMatl), 14)
+	for _, idx := range tableRows {
+		tblY -= 4.8
+		if tblY < y0+10.0 {
+			break
+		}
+		bm := metrics[idx]
+		row := fmt.Sprintf(
+			"F%02d | %8.1f | %7.1f | %7.1f | %8.1f | %10.1f | %10.1f | %s",
+			bm.index,
+			bm.stationXMM,
+			bm.widthMM,
+			bm.heightMM,
+			bm.centerZMM,
+			bm.perimeterMM,
+			bm.areaCM2,
+			matShort,
+		)
+		doc.AddText(standards.LayerDimGDT, tblX, tblY, 1.9, vector.AlignLeft, row, true)
+	}
+
+	// Right column: true-scale bulkhead cross-section cuts grid.
+	gridX0 := x0 + drawW*0.50
+	gridX1 := x1 - 4.0
+	gridY0 := y0 + spec.TitleBlockH + 10.0
+	gridY1 := y1 - 18.0
+	doc.AddText(
+		standards.LayerDimGDT,
+		gridX0,
+		gridY1+2.5,
+		2.6,
+		vector.AlignLeft,
+		fmt.Sprintf("TRUE-SCALE BULKHEAD CROSS-SECTION CUTS | GAUGE=%.2f mm | RIVET PITCH=%.1f mm", wallGaugeMM, rivetPitchMM),
+		true,
+	)
+
+	nonZero := make([]bulkheadMetrics, 0, len(metrics))
+	for _, bm := range metrics {
+		if bm.widthMM > 1.0 || bm.heightMM > 1.0 {
+			nonZero = append(nonZero, bm)
+		}
+	}
+	if len(nonZero) == 0 {
+		nonZero = metrics
+	}
+	pickIdx := selectEvenlySpacedIndices(len(nonZero), 9)
+	cols := 3
+	rows := (len(pickIdx) + cols - 1) / cols
+	if rows < 1 {
+		rows = 1
+	}
+	cellW := (gridX1 - gridX0) / float64(cols)
+	cellH := (gridY1 - gridY0) / float64(rows)
+
+	maxDimMM := math.Max(1.0, math.Max(maxWMM, maxHMM))
+	cellScale := layout.SelectPreferredScale(
+		maxDimMM/1000.0,
+		maxDimMM/1000.0,
+		math.Max(12.0, cellW-16.0),
+		math.Max(12.0, cellH-24.0),
+	)
+
+	for slot, idx := range pickIdx {
+		bm := nonZero[idx]
+		r := slot / cols
+		c := slot % cols
+		cx0 := gridX0 + float64(c)*cellW
+		cy1 := gridY1 - float64(r)*cellH
+		cy0 := cy1 - cellH
+
+		doc.AddRect(standards.LayerDatumGrid, cx0+1.5, cy0+1.5, cellW-3.0, cellH-3.0)
+		centerX := cx0 + 0.5*cellW
+		centerY := cy0 + 0.54*cellH
+
+		halfSpan := math.Min(cellW, cellH) * 0.30
+		doc.AddLine(standards.LayerCenterline, centerX-halfSpan, centerY, centerX+halfSpan, centerY)
+		doc.AddLine(standards.LayerCenterline, centerX, centerY-halfSpan, centerX, centerY+halfSpan)
+
+		if len(bm.contourYZMM) >= 2 {
+			outer := make([]math3d.Vec2, len(bm.contourYZMM))
+			inner := make([]math3d.Vec2, len(bm.contourYZMM))
+			insetScale := math.Max(0.75, 1.0-(2.0*bm.wallGaugeMM)/math.Max(bm.widthMM, math.Max(bm.heightMM, 20.0)))
+			for k, p := range bm.contourYZMM {
+				outer[k] = math3d.Vec2{X: centerX + p.X*cellScale, Y: centerY + p.Y*cellScale}
+				inner[k] = math3d.Vec2{X: centerX + p.X*insetScale*cellScale, Y: centerY + p.Y*insetScale*cellScale}
+			}
+			doc.AddPolyline(standards.LayerOMLVisible, outer, bm.closed)
+			doc.AddPolyline(standards.LayerIMLVisible, inner, bm.closed)
+		}
+
+		lbl1 := fmt.Sprintf("F%02d STA X=%.1f mm (%s)", bm.index, bm.stationXMM, standards.FormatScale(cellScale))
+		lbl2 := fmt.Sprintf("W=%.1f mm H=%.1f mm P=%.1f mm", bm.widthMM, bm.heightMM, bm.perimeterMM)
+		lbl3 := fmt.Sprintf("T=%.2f mm RIVET=%.1f mm", bm.wallGaugeMM, bm.rivetPitchMM)
+		doc.AddText(standards.LayerDimGDT, cx0+3.5, cy1-5.5, 1.9, vector.AlignLeft, lbl1, true)
+		doc.AddText(standards.LayerDimGDT, cx0+3.5, cy0+7.2, 1.8, vector.AlignLeft, lbl2, true)
+		doc.AddText(standards.LayerDimGDT, cx0+3.5, cy0+3.2, 1.8, vector.AlignLeft, lbl3, true)
+	}
+
+	return doc
+}
+
+type wingStationMetrics struct {
+	spanYMM          float64
+	xLEMM            float64
+	xTEMM            float64
+	chordMM          float64
+	sweepDeg         float64
+	dihedralDeg      float64
+	twistDeg         float64
+	airfoilSpec      model.AirfoilSpec
+	airfoilCode      string
+	thickRatio       float64
+	tMaxMM           float64
+	frontSparDepthMM float64
+	rearSparDepthMM  float64
+}
+
+func buildWingPartSheet(
+	m *model.AircraftModel,
+	w model.WingSpec,
+	sheetID string,
+	sheetNum int,
+	cfg Config,
+	tb standards.TitleBlockData,
+) *vector.SheetDocument {
+	frontSparFrac := 0.16
+	if isFinite(m.Structure.FrontSparFrac) && m.Structure.FrontSparFrac > 0.05 && m.Structure.FrontSparFrac < 0.45 {
+		frontSparFrac = m.Structure.FrontSparFrac
+	}
+	rearSparFrac := 0.64
+	if isFinite(m.Structure.RearSparFrac) && m.Structure.RearSparFrac > frontSparFrac+0.10 && m.Structure.RearSparFrac < 0.85 {
+		rearSparFrac = m.Structure.RearSparFrac
+	}
+
+	stations := evaluateWingStations(w, frontSparFrac, rearSparFrac)
+	semiSpanMM := 1000.0
+	rootChordMM := 1000.0
+	tipChordMM := 500.0
+	minXMM, maxXMM := math.Inf(1), math.Inf(-1)
+	if len(stations) > 0 {
+		rootChordMM = math.Max(1.0, stations[0].chordMM)
+		tipChordMM = math.Max(1.0, stations[len(stations)-1].chordMM)
+		semiSpanMM = math.Max(1.0, stations[len(stations)-1].spanYMM-stations[0].spanYMM)
+		for _, st := range stations {
+			minXMM = math.Min(minXMM, st.xLEMM)
+			maxXMM = math.Max(maxXMM, st.xTEMM)
+		}
+	} else {
+		minXMM, maxXMM = 0, 1000.0
+	}
+	planXSpanMM := math.Max(1.0, maxXMM-minXMM)
+
+	leSweepDeg := 0.0
+	dihedralDeg := 0.0
+	twistDeg := 0.0
+	if len(stations) >= 2 {
+		last := stations[len(stations)-1]
+		leSweepDeg = math.Atan2(last.xLEMM-stations[0].xLEMM, math.Max(1.0, last.spanYMM-stations[0].spanYMM)) * 180.0 / math.Pi
+		dihedralDeg = last.dihedralDeg
+		twistDeg = last.twistDeg - stations[0].twistDeg
+	}
+
+	spec := standards.GetSheetSpec(cfg.Format)
+	x0, y0, x1, y1 := spec.PrintableRect()
+	drawW := x1 - x0
+	drawH := y1 - y0
+	leftW := drawW * 0.50
+
+	planScale := layout.SelectPreferredScale(
+		semiSpanMM/1000.0,
+		planXSpanMM/1000.0,
+		leftW-42.0,
+		drawH*0.36,
+	)
+	tb.ScaleLabel = standards.FormatScale(planScale)
+
+	doc := vector.NewSheetDocument(sheetID, sheetNum, cfg.Format, tb)
+	occ := &layout.OccupancyIndex{}
+
+	header := fmt.Sprintf(
+		"PART PLAN - WING/TAIL: %s | SEMI-SPAN=%.1f mm | ROOT=%.1f mm | TIP=%.1f mm | SWEEP=%.1f DEG | DIHEDRAL=%.1f DEG | TWIST=%.1f DEG",
+		strings.ToUpper(nonEmpty(w.Name, w.ID)),
+		semiSpanMM,
+		rootChordMM,
+		tipChordMM,
+		leSweepDeg,
+		dihedralDeg,
+		twistDeg,
+	)
+	occ.PlaceTextCollisionFree(
+		doc,
+		standards.LayerDimGDT,
+		math3d.Vec2{X: x0 + 6, Y: y1 - 8},
+		2.8,
+		vector.AlignLeft,
+		header,
+	)
+
+	// True-scale dimensioned planform (top-left).
+	// Planform axes: horizontal = Span Y (root left -> tip right), vertical = -X (LE at top, TE at bottom).
+	planX0 := x0 + 24.0
+	planTopY := y1 - 28.0
+	baseYMM := 0.0
+	if len(stations) > 0 {
+		baseYMM = stations[0].spanYMM
+	}
+	mapPlan := func(spanYMM, xMM float64) math3d.Vec2 {
+		return math3d.Vec2{
+			X: planX0 + (spanYMM-baseYMM)*planScale,
+			Y: planTopY - (xMM-minXMM)*planScale,
+		}
+	}
+
+	ribPitchMM := computeRibPitchMM(semiSpanMM)
+	if len(stations) >= 2 {
+		lePts := make([]math3d.Vec2, 0, len(stations))
+		tePts := make([]math3d.Vec2, 0, len(stations))
+		fsPts := make([]math3d.Vec2, 0, len(stations))
+		rsPts := make([]math3d.Vec2, 0, len(stations))
+		for _, st := range stations {
+			pLE := mapPlan(st.spanYMM, st.xLEMM)
+			pTE := mapPlan(st.spanYMM, st.xTEMM)
+			pFS := mapPlan(st.spanYMM, st.xLEMM+frontSparFrac*st.chordMM)
+			pRS := mapPlan(st.spanYMM, st.xLEMM+rearSparFrac*st.chordMM)
+			lePts = append(lePts, pLE)
+			tePts = append(tePts, pTE)
+			fsPts = append(fsPts, pFS)
+			rsPts = append(rsPts, pRS)
+			doc.AddLine(standards.LayerOMLVisible, pLE.X, pLE.Y, pTE.X, pTE.Y)
+		}
+		doc.AddPolyline(standards.LayerOMLVisible, lePts, false)
+		doc.AddPolyline(standards.LayerOMLVisible, tePts, false)
+		doc.AddPolyline(standards.LayerSectionCut, fsPts, false)
+		doc.AddPolyline(standards.LayerSectionCut, rsPts, false)
+
+		// Draw intermediate rib lines at ribPitchMM.
+		nRibs := int(math.Floor(semiSpanMM / ribPitchMM))
+		if nRibs > 24 {
+			nRibs = 24
+		}
+		for r := 1; r < nRibs; r++ {
+			eta := float64(r) / float64(nRibs)
+			st := interpolateWingStation(stations, eta)
+			pLE := mapPlan(st.spanYMM, st.xLEMM)
+			pTE := mapPlan(st.spanYMM, st.xTEMM)
+			doc.AddLine(standards.LayerIMLVisible, pLE.X, pLE.Y, pTE.X, pTE.Y)
+		}
+
+		// Control surface hinge lines & span fraction callouts.
+		ctrlCount := 0
+		for _, cs := range m.Geometry.Controls {
+			if cs.ParentID != w.ID {
+				continue
+			}
+			etaIn := clampFloat(finiteOr(cs.EtaIn, 0.2), 0, 1)
+			etaOut := clampFloat(finiteOr(cs.EtaOut, 0.8), 0, 1)
+			if etaOut <= etaIn {
+				continue
+			}
+			hIn := finiteOr(cs.HingeFracIn, 0.75)
+			if hIn <= 0.1 || hIn >= 0.98 {
+				hIn = 0.75
+			}
+			hOut := finiteOr(cs.HingeFracOut, hIn)
+			if hOut <= 0.1 || hOut >= 0.98 {
+				hOut = hIn
+			}
+			stIn := interpolateWingStation(stations, etaIn)
+			stOut := interpolateWingStation(stations, etaOut)
+			pHIn := mapPlan(stIn.spanYMM, stIn.xLEMM+hIn*stIn.chordMM)
+			pHOut := mapPlan(stOut.spanYMM, stOut.xLEMM+hOut*stOut.chordMM)
+			pTEIn := mapPlan(stIn.spanYMM, stIn.xTEMM)
+			pTEOut := mapPlan(stOut.spanYMM, stOut.xTEMM)
+
+			doc.AddPolyline(
+				standards.LayerBendLine,
+				[]math3d.Vec2{pHIn, pHOut, pTEOut, pTEIn},
+				true,
+			)
+			midP := math3d.Vec2{X: 0.5 * (pHIn.X + pHOut.X), Y: 0.5*(pHIn.Y+pHOut.Y) - 4.0}
+			ctrlLabel := fmt.Sprintf("%s (%s) ETA %.2f-%.2f HINGE %.0f%%", strings.ToUpper(cs.ID), strings.ToUpper(cs.Type), etaIn, etaOut, hIn*100)
+			occ.PlaceTextCollisionFree(doc, standards.LayerFastenerCallout, midP, 1.9, vector.AlignCenter, ctrlLabel)
+			ctrlCount++
+		}
+
+		// Principal planform linear dimensions (mm).
+		rootLE := lePts[0]
+		rootTE := tePts[0]
+		tipLE := lePts[len(lePts)-1]
+		tipTE := tePts[len(tePts)-1]
+
+		occ.AddLinearDim(
+			doc,
+			rootLE.X,
+			planTopY,
+			tipLE.X,
+			planTopY,
+			7.0,
+			fmt.Sprintf("SEMI-SPAN = %.1f mm", semiSpanMM),
+		)
+		occ.AddLinearDim(
+			doc,
+			rootLE.X,
+			rootTE.Y,
+			rootLE.X,
+			rootLE.Y,
+			-10.0,
+			fmt.Sprintf("C_ROOT = %.1f mm", rootChordMM),
+		)
+		occ.AddLinearDim(
+			doc,
+			tipLE.X,
+			tipTE.Y,
+			tipLE.X,
+			tipLE.Y,
+			8.0,
+			fmt.Sprintf("C_TIP = %.1f mm", tipChordMM),
+		)
+
+		// Kink chord callouts for multi-section wings.
+		for k := 1; k < len(stations)-1; k++ {
+			st := stations[k]
+			pK := mapPlan(st.spanYMM, st.xTEMM)
+			occ.PlaceTextCollisionFree(
+				doc,
+				standards.LayerDimGDT,
+				math3d.Vec2{X: pK.X, Y: pK.Y - 6.0},
+				2.0,
+				vector.AlignCenter,
+				fmt.Sprintf("KINK %d: C=%.1f mm @ Y=%.1f mm", k, st.chordMM, st.spanYMM),
+			)
+		}
+
+		sparNoteY := planTopY - planXSpanMM*planScale - 14.0
+		sparNote := fmt.Sprintf(
+			"SPARS: FRONT=%.0f%%c (ROOT %.1f mm / TIP %.1f mm) | REAR=%.0f%%c (ROOT %.1f mm / TIP %.1f mm) | CONTROLS=%d",
+			frontSparFrac*100.0,
+			frontSparFrac*rootChordMM,
+			frontSparFrac*tipChordMM,
+			rearSparFrac*100.0,
+			rearSparFrac*rootChordMM,
+			rearSparFrac*tipChordMM,
+			ctrlCount,
+		)
+		doc.AddText(standards.LayerDimGDT, x0+6.0, sparNoteY, 2.0, vector.AlignLeft, sparNote, true)
+	}
+
+	// Station and rib manufacturing schedule table (bottom-left).
+	tblX := x0 + 6.0
+	tblTopY := y0 + drawH*0.36
+	doc.AddText(
+		standards.LayerDimGDT,
+		tblX,
+		tblTopY,
+		2.4,
+		vector.AlignLeft,
+		fmt.Sprintf("STATION & RIB MANUFACTURING SCHEDULE (RIB PITCH = %.1f mm):", ribPitchMM),
+		true,
+	)
+	tblY := tblTopY - 5.5
+	doc.AddText(
+		standards.LayerDimGDT,
+		tblX,
+		tblY,
+		2.0,
+		vector.AlignLeft,
+		"STA  | Y (mm)  | X_LE (mm) | CHORD (mm) | T_MAX (mm) | F_SPAR (mm) | R_SPAR (mm) | PITCH (mm)",
+		true,
+	)
+	doc.AddLine(standards.LayerDatumGrid, tblX, tblY-1.5, x0+leftW+10.0, tblY-1.5)
+
+	schedEtas := buildScheduleEtas(stations, 12)
+	for i, eta := range schedEtas {
+		tblY -= 5.0
+		if tblY < y0+12.0 {
+			break
+		}
+		st := interpolateWingStation(stations, eta)
+		row := fmt.Sprintf(
+			"R%02d  | %7.1f | %9.1f | %10.1f | %10.1f | %11.1f | %11.1f | %10.1f",
+			i+1,
+			st.spanYMM,
+			st.xLEMM,
+			st.chordMM,
+			st.tMaxMM,
+			st.frontSparDepthMM,
+			st.rearSparDepthMM,
+			ribPitchMM,
+		)
+		doc.AddText(standards.LayerDimGDT, tblX, tblY, 1.9, vector.AlignLeft, row, true)
+	}
+
+	// Right column: true-scale airfoil rib templates (root, mid, tip).
+	ribX0 := x0 + drawW*0.53
+	ribX1 := x1 - 4.0
+	ribY0 := y0 + spec.TitleBlockH + 10.0
+	ribY1 := y1 - 18.0
+	doc.AddText(
+		standards.LayerDimGDT,
+		ribX0,
+		ribY1+2.5,
+		2.6,
+		vector.AlignLeft,
+		"TRUE-SCALE AIRFOIL RIB TEMPLATES (ROOT / MID / TIP - CNC CUT READY)",
+		true,
+	)
+
+	ribDefs := []struct {
+		name string
+		eta  float64
+	}{
+		{name: "ROOT RIB", eta: 0.0},
+		{name: "MID RIB", eta: 0.5},
+		{name: "TIP RIB", eta: 1.0},
+	}
+	bayW := ribX1 - ribX0
+	bayH := (ribY1 - ribY0) / float64(len(ribDefs))
+
+	for i, rd := range ribDefs {
+		st := interpolateWingStation(stations, rd.eta)
+		by1 := ribY1 - float64(i)*bayH
+		by0 := by1 - bayH
+		doc.AddRect(standards.LayerDatumGrid, ribX0+1.5, by0+1.5, bayW-3.0, bayH-3.0)
+
+		afSec := sampleAirfoilSection(st.airfoilSpec)
+		ribScale := layout.SelectPreferredScale(
+			math.Max(1.0, st.chordMM)/1000.0,
+			math.Max(1.0, st.tMaxMM)/1000.0,
+			math.Max(20.0, bayW-26.0),
+			math.Max(14.0, bayH-30.0),
+		)
+
+		ox := ribX0 + 12.0
+		oy := by0 + bayH*0.50
+		chordSheet := st.chordMM * ribScale
+
+		// Closed airfoil profile on 1:1 cut layer.
+		upperPts := make([]math3d.Vec2, 0, len(afSec.Upper))
+		lowerPts := make([]math3d.Vec2, 0, len(afSec.Lower))
+		for _, p := range afSec.Upper {
+			upperPts = append(upperPts, math3d.Vec2{X: ox + p.X*chordSheet, Y: oy + p.Y*chordSheet})
+		}
+		for k := len(afSec.Lower) - 1; k >= 0; k-- {
+			p := afSec.Lower[k]
+			lowerPts = append(lowerPts, math3d.Vec2{X: ox + p.X*chordSheet, Y: oy + p.Y*chordSheet})
+		}
+		profile := append(upperPts, lowerPts...)
+		doc.AddPolyline(standards.LayerCutProfile1To1, profile, true)
+		doc.AddLine(standards.LayerCenterline, ox-4.0, oy, ox+chordSheet+4.0, oy)
+
+		// Front and rear spar web verticals.
+		drawSparWeb := func(frac float64) {
+			uY, lY := airfoilThicknessAtX(afSec, frac)
+			sx := ox + frac*chordSheet
+			doc.AddLine(standards.LayerIMLVisible, sx, oy+lY*chordSheet, sx, oy+uY*chordSheet)
+		}
+		drawSparWeb(frontSparFrac)
+		drawSparWeb(rearSparFrac)
+
+		titleLine := fmt.Sprintf(
+			"%s (ETA=%.2f, Y=%.1f mm) | SCALE %s | AIRFOIL=%s",
+			rd.name,
+			rd.eta,
+			st.spanYMM,
+			standards.FormatScale(ribScale),
+			st.airfoilCode,
+		)
+		dimLine := fmt.Sprintf(
+			"CHORD=%.1f mm | T_MAX=%.1f mm (%.1f%%) | F_SPAR WEB=%.1f mm | R_SPAR WEB=%.1f mm",
+			st.chordMM,
+			st.tMaxMM,
+			st.thickRatio*100.0,
+			st.frontSparDepthMM,
+			st.rearSparDepthMM,
+		)
+		doc.AddText(standards.LayerDimGDT, ribX0+4.0, by1-6.5, 2.0, vector.AlignLeft, titleLine, true)
+		doc.AddText(standards.LayerDimGDT, ribX0+4.0, by0+4.0, 1.9, vector.AlignLeft, dimLine, true)
+	}
+
+	return doc
+}
+
+type fuelPipeRun struct {
+	id         string
+	fromID     string
+	toID       string
+	odMM       float64
+	cutLenMM   float64
+	waypointsM []math3d.Vec3
+}
+
+type airDuctRun struct {
+	id        string
+	startXMM  float64
+	endXMM    float64
+	centerYMM float64
+	centerZMM float64
+	inletDia  float64
+	exitDia   float64
+	alignment string
+}
+
+func buildSystemsPlumbingSheet(
+	m *model.AircraftModel,
+	hw *hardware.HardwareLayout,
+	sheetID string,
+	sheetNum int,
+	cfg Config,
+	tb standards.TitleBlockData,
+) *vector.SheetDocument {
+	spec := standards.GetSheetSpec(cfg.Format)
+	x0, y0, x1, y1 := spec.PrintableRect()
+	drawW := x1 - x0
+	drawH := y1 - y0
+	leftW := drawW * 0.50
+
+	minXM, maxXM, minYM, maxYM, minZM, maxZM := airframeBoundsM(m, hw)
+	lenM := math.Max(1.0, maxXM-minXM)
+	spanM := math.Max(1.0, maxYM-minYM)
+	heightM := math.Max(0.5, maxZM-minZM)
+
+	scaleSide := layout.SelectPreferredScale(lenM, heightM, leftW-32.0, drawH*0.26)
+	scaleTop := layout.SelectPreferredScale(lenM, spanM, leftW-32.0, drawH*0.26)
+	viewScale := math.Min(scaleSide, scaleTop)
+	tb.ScaleLabel = standards.FormatScale(viewScale)
+
+	doc := vector.NewSheetDocument(sheetID, sheetNum, cfg.Format, tb)
+	occ := &layout.OccupancyIndex{}
+
+	itemCount := 0
+	if hw != nil {
+		itemCount = len(hw.Items)
+	}
+	header := fmt.Sprintf(
+		"SYSTEMS, AIR TUNNELS & FUEL PLUMBING PLAN | SUBSYSTEMS=%d | LENGTH=%.1f mm | SPAN=%.1f mm",
+		itemCount,
+		lenM*1000.0,
+		spanM*1000.0,
+	)
+	occ.PlaceTextCollisionFree(
+		doc,
+		standards.LayerDimGDT,
+		math3d.Vec2{X: x0 + 6, Y: y1 - 8},
+		2.8,
+		vector.AlignLeft,
+		header,
+	)
+
+	// Compute auto-routed fuel pipes and air intake/exhaust ducts.
+	pipes := routeFuelPipes(hw)
+	ducts := collectAirDucts(m, hw)
+
+	// Side elevation internal layout (FS / WL).
+	baseX := x0 + 18.0
+	sideMidY := y0 + drawH*0.74
+	midZM := 0.5 * (minZM + maxZM)
+	mapSide := func(xM, zM float64) math3d.Vec2 {
+		return math3d.Vec2{
+			X: baseX + (xM-minXM)*1000.0*viewScale,
+			Y: sideMidY + (zM-midZM)*1000.0*viewScale,
+		}
+	}
+
+	// Top planform internal layout (FS / BL).
+	topMidY := y0 + drawH*0.36
+	midYM := 0.5 * (minYM + maxYM)
+	mapTop := func(xM, yM float64) math3d.Vec2 {
+		return math3d.Vec2{
+			X: baseX + (xM-minXM)*1000.0*viewScale,
+			Y: topMidY + (yM-midYM)*1000.0*viewScale,
+		}
+	}
+
+	// Draw fuselage reference silhouettes in both views.
+	for _, f := range m.Geometry.Fuselages {
+		secs := sortedFuselageSections(f.Sections)
+		if len(secs) < 2 {
+			continue
+		}
+		var sTop, sBot, tPort, tStbd []math3d.Vec2
+		for _, s := range secs {
+			xM := finiteOr(f.OriginCAD.X, 0) + finiteOr(s.StationX, 0)
+			yM := finiteOr(f.OriginCAD.Y, 0)
+			zM := finiteOr(f.OriginCAD.Z, 0) + finiteOr(s.CenterZ, 0)
+			hwM := 0.5 * math.Max(0, finiteOr(s.Width, 0))
+			hhM := 0.5 * math.Max(0, finiteOr(s.Height, 0))
+			sTop = append(sTop, mapSide(xM, zM+hhM))
+			sBot = append(sBot, mapSide(xM, zM-hhM))
+			tPort = append(tPort, mapTop(xM, yM+hwM))
+			tStbd = append(tStbd, mapTop(xM, yM-hwM))
+		}
+		doc.AddPolyline(standards.LayerOMLVisible, sTop, false)
+		doc.AddPolyline(standards.LayerOMLVisible, sBot, false)
+		doc.AddPolyline(standards.LayerOMLVisible, tPort, false)
+		doc.AddPolyline(standards.LayerOMLVisible, tStbd, false)
+	}
+
+	// Centerlines for side and top views.
+	endX := baseX + lenM*1000.0*viewScale
+	doc.AddLine(standards.LayerCenterline, baseX-6, sideMidY, endX+6, sideMidY)
+	doc.AddLine(standards.LayerCenterline, baseX-6, topMidY, endX+6, topMidY)
+
+	occ.PlaceTextCollisionFree(
+		doc,
+		standards.LayerDimGDT,
+		math3d.Vec2{X: baseX, Y: sideMidY + heightM*500.0*viewScale + 12.0},
+		2.4,
+		vector.AlignLeft,
+		fmt.Sprintf("SIDE ELEVATION INTERNAL PACKAGING & PLUMBING (FS/WL, SCALE %s)", tb.ScaleLabel),
+	)
+	occ.PlaceTextCollisionFree(
+		doc,
+		standards.LayerDimGDT,
+		math3d.Vec2{X: baseX, Y: topMidY + spanM*500.0*viewScale + 12.0},
+		2.4,
+		vector.AlignLeft,
+		"TOP PLANFORM INTERNAL PACKAGING, FUEL LINES & AIR TUNNELS (FS/BL)",
+	)
+
+	// Draw installed hardware bounding boxes and centerlines.
+	totalDryKg := 0.0
+	totalFuelKg := 0.0
+	if hw != nil {
+		for _, it := range hw.Items {
+			count := float64(it.InstanceCount())
+			totalDryKg += math.Max(0, finiteOr(it.DryMassKg, 0)) * count
+			fuelFrac := clampFloat(finiteOr(it.FuelFraction, 1.0), 0, 1)
+			totalFuelKg += math.Max(0, finiteOr(it.FuelCapacityKg, 0)) * fuelFrac * count
+
+			bboxes := it.InstanceBBoxes()
+			centers := it.InstanceCenters()
+			for idx, bb := range bboxes {
+				c := centers[idx]
+				pMinS := mapSide(bb.Min.X, bb.Min.Z)
+				pMaxS := mapSide(bb.Max.X, bb.Max.Z)
+				doc.AddRect(standards.LayerIMLVisible, pMinS.X, pMinS.Y, pMaxS.X-pMinS.X, pMaxS.Y-pMinS.Y)
+				cS := mapSide(c.X, c.Z)
+				doc.AddLine(standards.LayerCenterline, cS.X-2.0, cS.Y, cS.X+2.0, cS.Y)
+				doc.AddLine(standards.LayerCenterline, cS.X, cS.Y-2.0, cS.X, cS.Y+2.0)
+
+				pMinT := mapTop(bb.Min.X, bb.Min.Y)
+				pMaxT := mapTop(bb.Max.X, bb.Max.Y)
+				doc.AddRect(standards.LayerIMLVisible, pMinT.X, pMinT.Y, pMaxT.X-pMinT.X, pMaxT.Y-pMinT.Y)
+				cT := mapTop(c.X, c.Y)
+				doc.AddLine(standards.LayerCenterline, cT.X-2.0, cT.Y, cT.X+2.0, cT.Y)
+				doc.AddLine(standards.LayerCenterline, cT.X, cT.Y-2.0, cT.X, cT.Y+2.0)
+
+				if idx == 0 {
+					occ.PlaceTextCollisionFree(
+						doc,
+						standards.LayerFastenerCallout,
+						math3d.Vec2{X: cS.X, Y: pMaxS.Y + 2.5},
+						1.8,
+						vector.AlignCenter,
+						truncateASCII(strings.ToUpper(it.ID), 12),
+					)
+				}
+			}
+		}
+	}
+
+	// Draw auto-routed fuel pipe centerlines in both views.
+	totalPipeLenMM := 0.0
+	for _, pipe := range pipes {
+		totalPipeLenMM += pipe.cutLenMM
+		sPts := make([]math3d.Vec2, len(pipe.waypointsM))
+		tPts := make([]math3d.Vec2, len(pipe.waypointsM))
+		for i, wp := range pipe.waypointsM {
+			sPts[i] = mapSide(wp.X, wp.Z)
+			tPts[i] = mapTop(wp.X, wp.Y)
+		}
+		doc.AddPolyline(standards.LayerBendLine, sPts, false)
+		doc.AddPolyline(standards.LayerBendLine, tPts, false)
+		if len(sPts) >= 2 {
+			mid := sPts[len(sPts)/2]
+			occ.PlaceTextCollisionFree(
+				doc,
+				standards.LayerDimGDT,
+				math3d.Vec2{X: mid.X, Y: mid.Y - 3.5},
+				1.8,
+				vector.AlignCenter,
+				fmt.Sprintf("%s OD%.1fmm L=%.0fmm", pipe.id, pipe.odMM, pipe.cutLenMM),
+			)
+		}
+	}
+
+	// Draw air intake tunnel / exhaust duct alignment axes.
+	for _, d := range ducts {
+		pStartS := mapSide(d.startXMM/1000.0, d.centerZMM/1000.0)
+		pEndS := mapSide(d.endXMM/1000.0, d.centerZMM/1000.0)
+		doc.AddLine(standards.LayerSectionCut, pStartS.X, pStartS.Y, pEndS.X, pEndS.Y)
+
+		pStartT := mapTop(d.startXMM/1000.0, d.centerYMM/1000.0)
+		pEndT := mapTop(d.endXMM/1000.0, d.centerYMM/1000.0)
+		doc.AddLine(standards.LayerSectionCut, pStartT.X, pStartT.Y, pEndT.X, pEndT.Y)
+	}
+
+	// Overall fuselage/airframe length dimension at bottom of top view.
+	occ.AddLinearDim(
+		doc,
+		baseX,
+		topMidY-spanM*500.0*viewScale,
+		endX,
+		topMidY-spanM*500.0*viewScale,
+		-8.0,
+		fmt.Sprintf("OVERALL X = %.1f mm", lenM*1000.0),
+	)
+
+	// Right column: shop cut-list, mount coordinates, and plumbing table.
+	colX := x0 + drawW*0.53
+	curY := y1 - 18.0
+	minTableY := y0 + spec.TitleBlockH + 14.0
+
+	doc.AddText(
+		standards.LayerDimGDT,
+		colX,
+		curY,
+		2.4,
+		vector.AlignLeft,
+		"SHOP CUT-LIST, MOUNT COORDINATES & PLUMBING SCHEDULE (mm / kg):",
+		true,
+	)
+	curY -= 5.5
+
+	if hw != nil && len(hw.Items) > 0 {
+		doc.AddText(
+			standards.LayerDimGDT,
+			colX,
+			curY,
+			1.9,
+			vector.AlignLeft,
+			"ID          | CAT      | X/Y/Z (mm)             | LxWxH (mm)        | MASS (kg)",
+			true,
+		)
+		doc.AddLine(standards.LayerDatumGrid, colX, curY-1.5, x1-4.0, curY-1.5)
+		maxItems := 18
+		for i, it := range hw.Items {
+			if i >= maxItems || curY < minTableY+55.0 {
+				break
+			}
+			curY -= 4.6
+			qty := it.InstanceCount()
+			massKg := (math.Max(0, finiteOr(it.DryMassKg, 0)) + math.Max(0, finiteOr(it.FuelCapacityKg, 0))*clampFloat(finiteOr(it.FuelFraction, 1.0), 0, 1)) * float64(qty)
+			row := fmt.Sprintf(
+				"%-11s | %-8s | %6.0f/%5.0f/%5.0f | %5.0fX%4.0fX%4.0f | %8.1f",
+				truncateASCII(strings.ToUpper(it.ID), 11),
+				truncateASCII(strings.ToUpper(string(it.Category)), 8),
+				finiteOr(it.PositionCAD.X, 0)*1000.0,
+				finiteOr(it.PositionCAD.Y, 0)*1000.0,
+				finiteOr(it.PositionCAD.Z, 0)*1000.0,
+				math.Abs(finiteOr(it.LengthM, 0))*1000.0,
+				math.Abs(finiteOr(it.WidthM, 0))*1000.0,
+				math.Abs(finiteOr(it.HeightM, 0))*1000.0,
+				massKg,
+			)
+			doc.AddText(standards.LayerDimGDT, colX, curY, 1.8, vector.AlignLeft, row, true)
+		}
+	} else {
+		doc.AddText(
+			standards.LayerDimGDT,
+			colX,
+			curY,
+			2.0,
+			vector.AlignLeft,
+			"NO INTERNAL HARDWARE PLACED - AIRFRAME DATUM SUMMARY:",
+			true,
+		)
+		curY -= 5.0
+		doc.AddText(
+			standards.LayerDimGDT,
+			colX,
+			curY,
+			1.9,
+			vector.AlignLeft,
+			fmt.Sprintf(
+				"MRC DATUM: X=%.1f mm  Y=%.1f mm  Z=%.1f mm | S_REF=%.2f M2 | B_REF=%.1f mm",
+				finiteOr(m.Ref.MRCCAD.X, 0)*1000.0,
+				finiteOr(m.Ref.MRCCAD.Y, 0)*1000.0,
+				finiteOr(m.Ref.MRCCAD.Z, 0)*1000.0,
+				finiteOr(m.Ref.SRef, 0),
+				finiteOr(m.Ref.BRef, 0)*1000.0,
+			),
+			true,
+		)
+		for _, p := range m.Propulsion {
+			if curY < minTableY+40.0 {
+				break
+			}
+			curY -= 4.8
+			doc.AddText(
+				standards.LayerDimGDT,
+				colX,
+				curY,
+				1.9,
+				vector.AlignLeft,
+				fmt.Sprintf(
+					"PROP %-10s | %-9s | THRUST_PT X=%.1f Y=%.1f Z=%.1f mm | %.1f kN",
+					truncateASCII(strings.ToUpper(p.ID), 10),
+					truncateASCII(strings.ToUpper(p.Type), 9),
+					finiteOr(p.ThrustPointCAD.X, 0)*1000.0,
+					finiteOr(p.ThrustPointCAD.Y, 0)*1000.0,
+					finiteOr(p.ThrustPointCAD.Z, 0)*1000.0,
+					finiteOr(p.MaxThrustN, 0)/1000.0,
+				),
+				true,
+			)
+		}
+	}
+
+	// Fuel pipe routing table.
+	curY -= 8.0
+	if curY > minTableY+25.0 {
+		doc.AddText(
+			standards.LayerDimGDT,
+			colX,
+			curY,
+			2.1,
+			vector.AlignLeft,
+			"AUTO-ROUTED FUEL PLUMBING CUT-LIST (TANK -> ENGINE):",
+			true,
+		)
+		curY -= 4.8
+		if len(pipes) == 0 {
+			doc.AddText(standards.LayerDimGDT, colX, curY, 1.8, vector.AlignLeft, "NONE (NO FUEL TANK + ENGINE PAIR IN LAYOUT)", true)
+		} else {
+			for i, pipe := range pipes {
+				if i >= 10 || curY < minTableY+18.0 {
+					break
+				}
+				row := fmt.Sprintf(
+					"%-6s | %-12s -> %-12s | OD=%.1f mm | CUT=%.1f mm",
+					pipe.id,
+					truncateASCII(strings.ToUpper(pipe.fromID), 12),
+					truncateASCII(strings.ToUpper(pipe.toID), 12),
+					pipe.odMM,
+					pipe.cutLenMM,
+				)
+				doc.AddText(standards.LayerDimGDT, colX, curY, 1.8, vector.AlignLeft, row, true)
+				curY -= 4.5
+			}
+		}
+	}
+
+	// Air intake tunnel & exhaust duct alignment table.
+	curY -= 5.0
+	if curY > minTableY+14.0 {
+		doc.AddText(
+			standards.LayerDimGDT,
+			colX,
+			curY,
+			2.1,
+			vector.AlignLeft,
+			"AIR INTAKE TUNNEL & EXHAUST DUCT ALIGNMENT:",
+			true,
+		)
+		curY -= 4.8
+		if len(ducts) == 0 {
+			doc.AddText(standards.LayerDimGDT, colX, curY, 1.8, vector.AlignLeft, "NONE (NO INTAKE/EXHAUST DUCTS DEFINED)", true)
+		} else {
+			for i, d := range ducts {
+				if i >= 6 || curY < minTableY+10.0 {
+					break
+				}
+				row := fmt.Sprintf(
+					"%-12s | X=%.0f..%.0f mm | DIA=%.0f/%.0f mm | %s",
+					truncateASCII(strings.ToUpper(d.id), 12),
+					d.startXMM,
+					d.endXMM,
+					d.inletDia,
+					d.exitDia,
+					d.alignment,
+				)
+				doc.AddText(standards.LayerDimGDT, colX, curY, 1.8, vector.AlignLeft, row, true)
+				curY -= 4.5
+			}
+		}
+	}
+
+	// Totals footer directly above title block.
+	totalsLine := fmt.Sprintf(
+		"TOTALS: DRY=%.1f kg | FUEL=%.1f kg | GROSS SYS=%.1f kg | FUEL PIPE RUN=%.1f mm",
+		totalDryKg,
+		totalFuelKg,
+		totalDryKg+totalFuelKg,
+		totalPipeLenMM,
+	)
+	doc.AddText(standards.LayerDimGDT, colX, minTableY, 2.0, vector.AlignLeft, totalsLine, true)
+
+	return doc
+}
+
+func sortedFuselageSections(in []model.FuselageSection) []model.FuselageSection {
+	out := make([]model.FuselageSection, len(in))
+	copy(out, in)
+	sort.SliceStable(out, func(i, j int) bool {
+		return finiteOr(out[i].StationX, 0) < finiteOr(out[j].StationX, 0)
+	})
+	return out
+}
+
+func sampleFuselageCrossSectionMM(f model.FuselageSpec, s model.FuselageSection, nPts int) ([]math3d.Vec2, bool) {
+	if len(s.ContourYZ) >= 3 {
+		pts := make([]math3d.Vec2, 0, len(s.ContourYZ))
+		for _, p := range s.ContourYZ {
+			pts = append(pts, math3d.Vec2{X: finiteOr(p[0], 0) * 1000.0, Y: finiteOr(p[1], 0) * 1000.0})
+		}
+		open, _, _ := f.EffectiveOpenArc(s)
+		return pts, !open
+	}
+
+	hw := 0.5 * math.Max(0, finiteOr(s.Width, 0)*1000.0)
+	hh := 0.5 * math.Max(0, finiteOr(s.Height, 0)*1000.0)
+	if hw <= 1e-3 && hh <= 1e-3 {
+		return nil, false
+	}
+	if nPts < 16 {
+		nPts = 32
+	}
+
+	expTop := finiteOr(s.ExpTop, 2.0)
+	if expTop <= 0.1 {
+		expTop = 2.0
+	}
+	expBot := finiteOr(s.ExpBot, 2.0)
+	if expBot <= 0.1 {
+		expBot = 2.0
+	}
+
+	open, startDeg, endDeg := f.EffectiveOpenArc(s)
+	startRad := startDeg * math.Pi / 180.0
+	endRad := endDeg * math.Pi / 180.0
+	if !open {
+		startRad = 0
+		endRad = 2.0 * math.Pi
+	}
+
+	count := nPts
+	if open {
+		count = nPts + 1
+	}
+	pts := make([]math3d.Vec2, 0, count)
+	for i := 0; i < count; i++ {
+		var theta float64
+		if open {
+			theta = startRad + (endRad-startRad)*float64(i)/float64(count-1)
+		} else {
+			theta = startRad + (endRad-startRad)*float64(i)/float64(count)
+		}
+		ct := math.Cos(theta)
+		st := math.Sin(theta)
+		nExp := expTop
+		if st < 0 {
+			nExp = expBot
+		}
+		p := 2.0 / nExp
+		y := hw * math.Copysign(math.Pow(math.Abs(ct), p), ct)
+		z := hh * math.Copysign(math.Pow(math.Abs(st), p), st)
+		pts = append(pts, math3d.Vec2{X: finiteOr(y, 0), Y: finiteOr(z, 0)})
+	}
+	return pts, !open
+}
+
+func polylinePerimeterAndArea(pts []math3d.Vec2, closed bool) (float64, float64) {
+	if len(pts) < 2 {
+		return 0, 0
+	}
+	perim := 0.0
+	area2 := 0.0
+	for i := 0; i < len(pts)-1; i++ {
+		a, b := pts[i], pts[i+1]
+		perim += math.Hypot(b.X-a.X, b.Y-a.Y)
+		area2 += a.X*b.Y - b.X*a.Y
+	}
+	if closed {
+		a, b := pts[len(pts)-1], pts[0]
+		perim += math.Hypot(b.X-a.X, b.Y-a.Y)
+		area2 += a.X*b.Y - b.X*a.Y
+		return perim, 0.5 * math.Abs(area2)
+	}
+	return perim, 0
+}
+
+func evaluateWingStations(w model.WingSpec, frontSparFrac, rearSparFrac float64) []wingStationMetrics {
+	if len(w.Sections) == 0 {
+		return nil
+	}
+	out := make([]wingStationMetrics, 0, len(w.Sections))
+	xAcc := finiteOr(w.OriginCAD.X, 0)
+	for i, sec := range w.Sections {
+		chord := math.Max(0.01, finiteOr(sec.Chord, 1.0))
+		if i > 0 {
+			prev := w.Sections[i-1]
+			ds := finiteOr(sec.SpanY, 0) - finiteOr(prev.SpanY, 0)
+			sweepFrac := finiteOr(sec.SweepFrac, 0.25)
+			if sweepFrac == 0 {
+				sweepFrac = 0.25
+			}
+			sweepRad := clampFloat(finiteOr(sec.SweepRad, 0), -1.45, 1.45)
+			dxRef := ds * math.Tan(sweepRad)
+			prevChord := math.Max(0.01, finiteOr(prev.Chord, 1.0))
+			xAcc += dxRef + sweepFrac*(prevChord-chord)
+		}
+		afSec := sampleAirfoilSection(sec.Airfoil)
+		tc := finiteOr(afSec.ThicknessRatio, 0.12)
+		if tc <= 0.005 {
+			tc = 0.12
+		}
+		fUp, fLo := airfoilThicknessAtX(afSec, frontSparFrac)
+		rUp, rLo := airfoilThicknessAtX(afSec, rearSparFrac)
+		chordMM := chord * 1000.0
+		code := formatAirfoilLabel(sec.Airfoil)
+
+		out = append(out, wingStationMetrics{
+			spanYMM:          finiteOr(sec.SpanY, 0) * 1000.0,
+			xLEMM:            xAcc * 1000.0,
+			xTEMM:            (xAcc + chord) * 1000.0,
+			chordMM:          chordMM,
+			sweepDeg:         finiteOr(sec.SweepRad, 0) * 180.0 / math.Pi,
+			dihedralDeg:      finiteOr(sec.Dihedral, 0) * 180.0 / math.Pi,
+			twistDeg:         (finiteOr(sec.TwistRad, 0) + finiteOr(w.Incidence, 0)) * 180.0 / math.Pi,
+			airfoilSpec:      sec.Airfoil,
+			airfoilCode:      code,
+			thickRatio:       tc,
+			tMaxMM:           tc * chordMM,
+			frontSparDepthMM: math.Max(1.0, (fUp-fLo)*chordMM),
+			rearSparDepthMM:  math.Max(1.0, (rUp-rLo)*chordMM),
+		})
+	}
+	return out
+}
+
+func interpolateWingStation(stations []wingStationMetrics, eta float64) wingStationMetrics {
+	if len(stations) == 0 {
+		return wingStationMetrics{
+			chordMM:          1000.0,
+			airfoilCode:      "NACA 0012",
+			thickRatio:       0.12,
+			tMaxMM:           120.0,
+			frontSparDepthMM: 100.0,
+			rearSparDepthMM:  72.0,
+		}
+	}
+	if len(stations) == 1 || eta <= 0 {
+		return stations[0]
+	}
+	if eta >= 1 {
+		return stations[len(stations)-1]
+	}
+	y0 := stations[0].spanYMM
+	y1 := stations[len(stations)-1].spanYMM
+	targetY := y0 + eta*(y1-y0)
+	for i := 0; i < len(stations)-1; i++ {
+		a, b := stations[i], stations[i+1]
+		if targetY >= a.spanYMM-1e-6 && targetY <= b.spanYMM+1e-6 {
+			dy := b.spanYMM - a.spanYMM
+			t := 0.0
+			if math.Abs(dy) > 1e-6 {
+				t = clampFloat((targetY-a.spanYMM)/dy, 0, 1)
+			}
+			res := a
+			if t >= 0.5 {
+				res.airfoilSpec = b.airfoilSpec
+				res.airfoilCode = b.airfoilCode
+			}
+			res.spanYMM = lerp(a.spanYMM, b.spanYMM, t)
+			res.xLEMM = lerp(a.xLEMM, b.xLEMM, t)
+			res.xTEMM = lerp(a.xTEMM, b.xTEMM, t)
+			res.chordMM = lerp(a.chordMM, b.chordMM, t)
+			res.sweepDeg = lerp(a.sweepDeg, b.sweepDeg, t)
+			res.dihedralDeg = lerp(a.dihedralDeg, b.dihedralDeg, t)
+			res.twistDeg = lerp(a.twistDeg, b.twistDeg, t)
+			res.thickRatio = lerp(a.thickRatio, b.thickRatio, t)
+			res.tMaxMM = lerp(a.tMaxMM, b.tMaxMM, t)
+			res.frontSparDepthMM = lerp(a.frontSparDepthMM, b.frontSparDepthMM, t)
+			res.rearSparDepthMM = lerp(a.rearSparDepthMM, b.rearSparDepthMM, t)
+			return res
+		}
+	}
+	return stations[len(stations)-1]
+}
+
+func sampleAirfoilSection(spec model.AirfoilSpec) *airfoil.Section {
+	if sec, err := airfoil.FromSpec(spec, 33); err == nil && sec != nil && len(sec.Upper) >= 2 && len(sec.Lower) >= 2 {
+		return sec
+	}
+	return airfoil.NACA4(0, 0, 0.12, 33, true)
+}
+
+func airfoilThicknessAtX(sec *airfoil.Section, xFrac float64) (float64, float64) {
+	if sec == nil || len(sec.Upper) < 2 || len(sec.Lower) < 2 {
+		return 0.05, -0.05
+	}
+	interp := func(pts []math3d.Vec2, x float64) float64 {
+		for i := 0; i < len(pts)-1; i++ {
+			if (x >= pts[i].X && x <= pts[i+1].X) || (x <= pts[i].X && x >= pts[i+1].X) {
+				dx := pts[i+1].X - pts[i].X
+				if math.Abs(dx) < 1e-9 {
+					return pts[i].Y
+				}
+				t := (x - pts[i].X) / dx
+				return lerp(pts[i].Y, pts[i+1].Y, t)
+			}
+		}
+		return pts[len(pts)-1].Y
+	}
+	return interp(sec.Upper, xFrac), interp(sec.Lower, xFrac)
+}
+
+func formatAirfoilLabel(spec model.AirfoilSpec) string {
+	t := strings.ToUpper(strings.TrimSpace(spec.Type))
+	c := strings.ToUpper(strings.TrimSpace(spec.Code))
+	if t == "" && c == "" {
+		return "NACA 0012"
+	}
+	if t == "" {
+		return "NACA " + c
+	}
+	if c == "" {
+		return t
+	}
+	return t + " " + c
+}
+
+func computeRibPitchMM(semiSpanMM float64) float64 {
+	switch {
+	case semiSpanMM < 1200.0:
+		return 150.0
+	case semiSpanMM < 3500.0:
+		return 300.0
+	case semiSpanMM < 8000.0:
+		return 450.0
+	default:
+		return 600.0
+	}
+}
+
+func buildScheduleEtas(stations []wingStationMetrics, maxRows int) []float64 {
+	if maxRows < 3 {
+		maxRows = 3
+	}
+	if len(stations) < 2 {
+		return []float64{0.0, 0.5, 1.0}
+	}
+	y0 := stations[0].spanYMM
+	span := math.Max(1.0, stations[len(stations)-1].spanYMM-y0)
+	etas := make([]float64, 0, maxRows)
+	for _, st := range stations {
+		etas = append(etas, clampFloat((st.spanYMM-y0)/span, 0, 1))
+	}
+	// Ensure at least 7 spanwise rows for shop-floor rib lofting.
+	if len(etas) < 7 {
+		target := 7
+		if target > maxRows {
+			target = maxRows
+		}
+		for i := 1; i < target-1; i++ {
+			etas = append(etas, float64(i)/float64(target-1))
+		}
+	}
+	sort.Float64s(etas)
+	dedup := make([]float64, 0, len(etas))
+	for _, e := range etas {
+		if len(dedup) == 0 || math.Abs(e-dedup[len(dedup)-1]) > 0.02 {
+			dedup = append(dedup, e)
+		}
+	}
+	if len(dedup) > maxRows {
+		idxs := selectEvenlySpacedIndices(len(dedup), maxRows)
+		trimmed := make([]float64, len(idxs))
+		for i, idx := range idxs {
+			trimmed[i] = dedup[idx]
+		}
+		return trimmed
+	}
+	return dedup
+}
+
+func routeFuelPipes(hw *hardware.HardwareLayout) []fuelPipeRun {
+	if hw == nil || len(hw.Items) == 0 {
+		return nil
+	}
+	type node struct {
+		id       string
+		pos      math3d.Vec3
+		thrustKN float64
+	}
+	tanks := []node{}
+	engines := []node{}
+	for _, it := range hw.Items {
+		centers := it.InstanceCenters()
+		for i, c := range centers {
+			suffix := ""
+			if len(centers) == 2 {
+				if i == 0 {
+					suffix = "_R"
+				} else {
+					suffix = "_L"
+				}
+			}
+			n := node{
+				id:       it.ID + suffix,
+				pos:      math3d.Vec3{X: finiteOr(c.X, 0), Y: finiteOr(c.Y, 0), Z: finiteOr(c.Z, 0)},
+				thrustKN: finiteOr(it.ThrustSLkN, 0),
+			}
+			switch it.Category {
+			case hardware.CategoryFuel:
+				tanks = append(tanks, n)
+			case hardware.CategoryEngine:
+				engines = append(engines, n)
+			}
+		}
+	}
+	if len(tanks) == 0 || len(engines) == 0 {
+		return nil
+	}
+
+	runs := make([]fuelPipeRun, 0, len(tanks)*len(engines))
+	pipeIdx := 0
+	for _, tank := range tanks {
+		for _, eng := range engines {
+			pipeIdx++
+			// Orthogonal spine-routed plumbing path: tank -> axial spine -> engine Y/Z -> engine.
+			wp1 := tank.pos
+			wp2 := math3d.Vec3{X: tank.pos.X, Y: 0.5 * (tank.pos.Y + eng.pos.Y), Z: tank.pos.Z}
+			wp3 := math3d.Vec3{X: eng.pos.X, Y: wp2.Y, Z: tank.pos.Z}
+			wp4 := math3d.Vec3{X: eng.pos.X, Y: eng.pos.Y, Z: eng.pos.Z}
+			wps := []math3d.Vec3{wp1, wp2, wp3, wp4}
+
+			lenM := 0.0
+			for i := 0; i < len(wps)-1; i++ {
+				d := wps[i+1].Sub(wps[i])
+				lenM += math.Sqrt(d.X*d.X + d.Y*d.Y + d.Z*d.Z)
+			}
+			odMM := 12.7
+			if eng.thrustKN >= 20.0 {
+				odMM = 25.4
+			} else if eng.thrustKN >= 5.0 {
+				odMM = 19.05
+			}
+			runs = append(runs, fuelPipeRun{
+				id:         fmt.Sprintf("FP-%02d", pipeIdx),
+				fromID:     tank.id,
+				toID:       eng.id,
+				odMM:       odMM,
+				cutLenMM:   lenM * 1000.0,
+				waypointsM: wps,
+			})
+		}
+	}
+	return runs
+}
+
+func collectAirDucts(m *model.AircraftModel, hw *hardware.HardwareLayout) []airDuctRun {
+	ducts := []airDuctRun{}
+	for _, nac := range m.Geometry.Nacelles {
+		x0 := finiteOr(nac.OriginCAD.X, 0) * 1000.0
+		l := math.Max(100.0, finiteOr(nac.Length, 1.0)*1000.0)
+		ducts = append(ducts, airDuctRun{
+			id:        nonEmpty(nac.ID, nac.Name),
+			startXMM:  x0,
+			endXMM:    x0 + l,
+			centerYMM: finiteOr(nac.OriginCAD.Y, 0) * 1000.0,
+			centerZMM: finiteOr(nac.OriginCAD.Z, 0) * 1000.0,
+			inletDia:  math.Max(50.0, finiteOr(nac.InletDia, 0.5)*1000.0),
+			exitDia:   math.Max(50.0, finiteOr(nac.ExitDia, 0.45)*1000.0),
+			alignment: fmt.Sprintf("%s/%s", strings.ToUpper(nonEmpty(nac.InletType, "PITOT")), strings.ToUpper(nonEmpty(nac.NozzleType, "CONV"))),
+		})
+	}
+	if hw != nil {
+		for _, it := range hw.Items {
+			if it.Category != hardware.CategoryInletNozzle && it.Category != hardware.CategoryEngine {
+				continue
+			}
+			l := math.Max(50.0, math.Abs(finiteOr(it.LengthM, 0.5))*1000.0)
+			dia := math.Max(50.0, 0.5*(math.Abs(finiteOr(it.WidthM, 0.4))+math.Abs(finiteOr(it.HeightM, 0.4)))*1000.0)
+			cx := finiteOr(it.PositionCAD.X, 0) * 1000.0
+			align := "ENGINE AXIS"
+			if it.Category == hardware.CategoryInletNozzle {
+				align = "INLET/EXHAUST DUCT"
+			}
+			ducts = append(ducts, airDuctRun{
+				id:        it.ID,
+				startXMM:  cx - 0.5*l,
+				endXMM:    cx + 0.5*l,
+				centerYMM: finiteOr(it.PositionCAD.Y, 0) * 1000.0,
+				centerZMM: finiteOr(it.PositionCAD.Z, 0) * 1000.0,
+				inletDia:  dia,
+				exitDia:   dia * 0.92,
+				alignment: align,
+			})
+		}
+	}
+	return ducts
+}
+
+func airframeBoundsM(m *model.AircraftModel, hw *hardware.HardwareLayout) (float64, float64, float64, float64, float64, float64) {
+	minX, maxX := math.Inf(1), math.Inf(-1)
+	minY, maxY := math.Inf(1), math.Inf(-1)
+	minZ, maxZ := math.Inf(1), math.Inf(-1)
+	expand := func(x, y, z float64) {
+		if !isFinite(x) || !isFinite(y) || !isFinite(z) {
+			return
+		}
+		minX = math.Min(minX, x)
+		maxX = math.Max(maxX, x)
+		minY = math.Min(minY, y)
+		maxY = math.Max(maxY, y)
+		minZ = math.Min(minZ, z)
+		maxZ = math.Max(maxZ, z)
+	}
+
+	for _, f := range m.Geometry.Fuselages {
+		for _, s := range f.Sections {
+			x := finiteOr(f.OriginCAD.X, 0) + finiteOr(s.StationX, 0)
+			y := finiteOr(f.OriginCAD.Y, 0)
+			z := finiteOr(f.OriginCAD.Z, 0) + finiteOr(s.CenterZ, 0)
+			hwM := 0.5 * math.Max(0, finiteOr(s.Width, 0))
+			hhM := 0.5 * math.Max(0, finiteOr(s.Height, 0))
+			expand(x, y-hwM, z-hhM)
+			expand(x, y+hwM, z+hhM)
+		}
+	}
+	if hw != nil {
+		for _, it := range hw.Items {
+			for _, bb := range it.InstanceBBoxes() {
+				expand(bb.Min.X, bb.Min.Y, bb.Min.Z)
+				expand(bb.Max.X, bb.Max.Y, bb.Max.Z)
+			}
+		}
+	}
+	if math.IsInf(minX, 1) {
+		return 0, 10, -1, 1, -1, 1
+	}
+	return minX, maxX, minY, maxY, minZ, maxZ
+}
+
+func selectEvenlySpacedIndices(n, maxCount int) []int {
+	if n <= 0 || maxCount <= 0 {
+		return []int{}
+	}
+	if n <= maxCount {
+		out := make([]int, n)
+		for i := range n {
+			out[i] = i
+		}
+		return out
+	}
+	out := make([]int, maxCount)
+	for i := range maxCount {
+		idx := int(math.Round(float64(i) * float64(n-1) / float64(maxCount-1)))
+		if idx >= n {
+			idx = n - 1
+		}
+		out[i] = idx
+	}
+	return out
+}
+
+func truncateASCII(s string, maxLen int) string {
+	if maxLen <= 0 || len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen]
+}
+
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func finiteOr(v, fallback float64) float64 {
+	if isFinite(v) {
+		return v
+	}
+	return fallback
+}
+
+func clampFloat(v, lo, hi float64) float64 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func lerp(a, b, t float64) float64 {
+	return a + (b-a)*t
+}

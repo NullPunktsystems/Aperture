@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"sort"
@@ -157,4 +158,63 @@ func BuildDeterministicZIP(
 		ArchiveSHA:   hex.EncodeToString(outerSum[:]),
 		Manifest:     manifest,
 	}, nil
+}
+
+// AppendToDeterministicZIP merges extra payload files into an existing deterministic
+// MIL-DTL-31000B archive and re-signs the manifest and SHA-256 sums deterministically.
+func AppendToDeterministicZIP(
+	existing *BundleResult,
+	extra map[string][]byte,
+	signingKey ed25519.PrivateKey,
+) (*BundleResult, error) {
+	if existing == nil {
+		return nil, fmt.Errorf("tdp: nil existing BundleResult")
+	}
+	if len(extra) == 0 {
+		return existing, nil
+	}
+
+	zr, err := zip.NewReader(bytes.NewReader(existing.ArchiveBytes), int64(len(existing.ArchiveBytes)))
+	if err != nil {
+		return nil, fmt.Errorf("tdp: read existing archive: %w", err)
+	}
+
+	payload := make(map[string][]byte, len(zr.File)+len(extra))
+	for _, f := range zr.File {
+		if strings.HasPrefix(f.Name, "00_MANIFEST/") || f.Name == "00_MANIFEST" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return nil, fmt.Errorf("tdp: open archive entry %q: %w", f.Name, err)
+		}
+		data, readErr := io.ReadAll(rc)
+		closeErr := rc.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("tdp: read archive entry %q: %w", f.Name, readErr)
+		}
+		if closeErr != nil {
+			return nil, fmt.Errorf("tdp: close archive entry %q: %w", f.Name, closeErr)
+		}
+		payload[f.Name] = data
+	}
+
+	for k, v := range extra {
+		if err := validatePayloadPath(k); err != nil {
+			return nil, err
+		}
+		payload[k] = v
+	}
+
+	mf := existing.Manifest
+	return BuildDeterministicZIP(
+		mf.AircraftID,
+		mf.RevisionID,
+		mf.ProvenanceHash,
+		mf.ReleaseStatus,
+		mf.DFMHardBlocks,
+		mf.DFMWarnings,
+		payload,
+		signingKey,
+	)
 }
