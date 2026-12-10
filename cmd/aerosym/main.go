@@ -68,6 +68,7 @@ func run(w *gioapp.Window, sockPath string) error {
 	}
 
 	var modeClicks [6]widget.Clickable
+	var refClicks [4]widget.Clickable
 	var unitClick, themeClick widget.Clickable
 	var ops op.Ops
 	var frameID uint64
@@ -113,6 +114,32 @@ func run(w *gioapp.Window, sockPath string) error {
 					}
 					children = append(children,
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
+					)
+					refs := [4]struct{ id, lbl string }{
+						{"ref1_c172", "C172"},
+						{"ref2_b747", "B747"},
+						{"ref3_f16", "F-16"},
+						{"ref4_hale", "HALE"},
+					}
+					for i, rf := range refs {
+						idx, ref := i, rf
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							for refClicks[idx].Clicked(gtx) {
+								_ = ctrl.LoadReferenceAircraft(ref.id)
+							}
+							btn := material.Button(th.Mat, &refClicks[idx], ref.lbl)
+							btn.TextSize = unit.Sp(10)
+							btn.Inset = layout.Inset{Left: unit.Dp(5), Right: unit.Dp(5), Top: unit.Dp(3), Bottom: unit.Dp(3)}
+							if ctrl.ActiveRefID == ref.id {
+								btn.Background = th.Pal.SelectionCAD
+							} else {
+								btn.Background = th.Pal.BgElevated
+								btn.Color = th.Pal.TextSecondary
+							}
+							return btn.Layout(gtx)
+						}))
+					}
+					children = append(children,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							for unitClick.Clicked(gtx) {
 								th.CycleUnits()

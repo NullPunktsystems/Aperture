@@ -4,8 +4,8 @@
 package app
 
 import (
+	"context"
 	"fmt"
-	"image/color"
 	"math"
 	"sync"
 	"sync/atomic"
@@ -13,9 +13,11 @@ import (
 
 	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aerosym/pkg/refdata"
 	"github.com/cinderflaer/aerosym/pkg/render/camera"
 	"github.com/cinderflaer/aerosym/pkg/render/scene"
 	"github.com/cinderflaer/aerosym/pkg/render/swrast"
+	"github.com/cinderflaer/aerosym/pkg/structures"
 )
 
 // EngineeringMode selects one of the 6 first-class aerospace workbench modes.
@@ -212,6 +214,10 @@ type Controller struct {
 	onInvalidate func()
 
 	mu             sync.RWMutex
+	ActiveRefID    string
+	LiveAero       LiveAeroState
+	LiveVn         structures.VnEnvelope
+	LiveBlueprint  LiveBlueprintState
 	LatestTelem    TelemetryFrame
 	TelemHistory   []TelemetryFrame
 	Proposals      []*Proposal
@@ -221,15 +227,20 @@ type Controller struct {
 	SelectedComp   uint32
 }
 
-// NewController initializes the IDE controller with a default supersonic fighter baseline.
+// NewController initializes the IDE controller with Ref-3 F-16 loaded from pkg/refdata
+// and runs live pkg/geom meshing, L2 VLM aero, V-n structures, and Blueprint TDP generation.
 func NewController(onInvalidate func()) (*Controller, error) {
-	initial := defaultDemoAircraft()
+	initial, err := refdata.Ref3F16()
+	if err != nil {
+		initial = defaultDemoAircraft()
+	}
 	store, err := model.NewStore(initial)
 	if err != nil {
 		return nil, err
 	}
 	c := &Controller{
 		Store:        store,
+		ActiveRefID:  "ref3_f16",
 		Ring:         NewTelemetryRing(4096),
 		Mode:         ModeCAD,
 		Camera:       camera.DefaultIso(),
@@ -248,7 +259,7 @@ func NewController(onInvalidate func()) (*Controller, error) {
 			{RuleID: "DFM-011", Severity: "BLOCK", PartName: "SKIN-UPR-OB", Message: "Composite ply drop-off slope 1:16 exceeds 1:20 limit at BL 3.6m", Anchor3D: math3d.Vec3{X: 7.4, Y: 3.6, Z: 0.08}},
 		},
 	}
-	c.RebuildScene()
+	c.RefreshLivePhysics(context.Background())
 	c.Camera.FitBBox(c.Scene().Primary.BBox)
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCamera)
 	return c, nil
@@ -290,47 +301,34 @@ func (c *Controller) Scene() *scene.Scene {
 }
 
 // RebuildScene constructs a fresh immutable 3D Scene from the active AircraftModel
-// and any pending AI ghost proposal.
+// via live pkg/geom meshing, live L2 VLM Cp overlay, and any pending AI ghost proposal.
 func (c *Controller) RebuildScene() {
 	cur := c.Store.Snapshot()
-	mesh := scene.BuildAircraftPreviewMesh(cur)
-	nTris := mesh.TriangleCount()
-	cp := make([]float32, nTris)
-	for i := range cp {
-		cp[i] = -1.1 + 2.1*float32(i)/float32(max(nTris-1, 1))
-	}
+	meshBuf := BuildLiveGeomMesh(cur)
 
 	c.mu.RLock()
 	var ghost *scene.MeshBuffer
 	for i := len(c.Proposals) - 1; i >= 0; i-- {
 		if c.Proposals[i].Status == ProposalPending && c.Proposals[i].Candidate != nil {
-			ghost = scene.BuildAircraftPreviewMesh(c.Proposals[i].Candidate)
+			ghost = BuildLiveGeomMesh(c.Proposals[i].Candidate)
 			break
 		}
 	}
 	sel := c.SelectedComp
+	aeroSt := c.LiveAero
 	c.mu.RUnlock()
 
 	sc := &scene.Scene{
-		Primary: mesh,
+		Primary: meshBuf,
 		Ghost:   ghost,
-		Aero: &scene.AeroOverlay{
-			Channel:  scene.ChannelCp,
-			Values:   cp,
-			PerPanel: true,
-			MinVal:   -1.1,
-			MaxVal:   1.0,
-		},
+		Aero:    buildLiveAeroOverlay(meshBuf, aeroSt),
 		MachCones: []scene.MachCone{{
 			Apex:      [3]float32{0, 0, 0},
 			Axis:      [3]float32{1, 0, 0},
 			HalfAngle: float32(math.Asin(1.0 / 1.6)),
 			Length:    15.0,
 		}},
-		Markers: []scene.Marker{
-			{Kind: scene.MarkerCG, Label: "CG", Position: cur.Ref.MRCCAD, Color: color.RGBA{R: 234, G: 179, B: 8, A: 255}},
-			{Kind: scene.MarkerNP, Label: "NP", Position: cur.Ref.MRCCAD.Add(math3d.Vec3{X: 0.35}), Color: color.RGBA{R: 59, G: 130, B: 246, A: 255}},
-		},
+		Markers:      buildLiveMarkers(cur),
 		SelectedComp: sel,
 	}
 	c.sceneSnap.Store(sc)

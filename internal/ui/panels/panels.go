@@ -230,36 +230,35 @@ func (p *PropertyInspectorPanel) Layout(gtx layout.Context, th *theme.Theme) lay
 	})
 }
 
-// AeroDeckPanel configures multi-fidelity L0-L4 wind-tunnel sweeps.
+// AeroDeckPanel displays live Level-2 3D VLM solver results for the active aircraft.
 type AeroDeckPanel struct{ ctrl *app.Controller }
 
 func (p *AeroDeckPanel) ID() dock.PanelID { return "aero_deck" }
-func (p *AeroDeckPanel) Title() string    { return "Wind Tunnel Deck (L0-L4)" }
+func (p *AeroDeckPanel) Title() string    { return "Wind Tunnel Deck (Live L2 VLM)" }
 func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	a := p.ctrl.LiveAero
 	return textLinesPanel(gtx, th, []string{
-		"Solver: L2 VLM + Viscous Strip + High-Speed",
-		"Mach Sweep: 0.20, 0.60, 0.85, 1.20, 1.60",
-		"AoA Sweep: -4.0 deg .. +18.0 deg",
-		"CL_alpha: 4.82 /rad   Cm_alpha: -0.32 /rad",
-		"CD0: 0.0168   Oswald e: 0.842",
-		"Korn M_dd: 0.88   CD_wave(M1.6): 0.0215",
+		fmt.Sprintf("Solver: Live pkg/aero/l2 VLM (M=%.2f, %.1f ms)", a.Mach, a.ElapsedMs),
+		fmt.Sprintf("Cruise (alpha=4 deg): CL=%.3f   CDi=%.4f", a.CruiseCL, a.CruiseCDi),
+		fmt.Sprintf("CL_alpha: %.3f /rad   Cm_alpha: %.3f /rad", a.CLAlpha, a.CmAlpha),
+		fmt.Sprintf("Oswald e: %.3f   Panels: %d", a.OswaldE, len(a.PanelDCp)),
 	})
 }
 
-// AeroPolarPanel renders synchronized 2D CL-alpha polar curves via Gio GPU vector paths.
+// AeroPolarPanel renders live synchronized 2D CL-alpha polar curves from pkg/aero/l2.
 type AeroPolarPanel struct{ ctrl *app.Controller }
 
 func (p *AeroPolarPanel) ID() dock.PanelID { return "aero_polars" }
-func (p *AeroPolarPanel) Title() string    { return "2D Aero Polars (CL vs Alpha)" }
+func (p *AeroPolarPanel) Title() string    { return "2D Aero Polars (Live L2 VLM)" }
 func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	a := p.ctrl.LiveAero
 	return charts.Layout(gtx, th, plot.PlotSpec{
 		Kind:  plot.KindLine,
-		Title: "CL vs Alpha (M=0.85) — Baseline vs Proposed",
+		Title: fmt.Sprintf("Live L2 VLM CL vs Alpha (M=%.2f, Oswald e=%.3f)", a.Mach, a.OswaldE),
 		XAxis: plot.AxisSpec{Label: "Alpha", Unit: "deg"},
 		YAxis: plot.AxisSpec{Label: "CL"},
 		Series: []plot.SeriesData{
-			{Name: "Baseline", X: []float64{-4, 0, 4, 8, 12, 16}, Y: []float64{-0.28, 0.05, 0.39, 0.72, 1.04, 1.22}},
-			{Name: "High-AoA Vortex", X: []float64{-4, 0, 4, 8, 12, 16}, Y: []float64{-0.28, 0.05, 0.41, 0.78, 1.15, 1.44}, Dashed: true},
+			{Name: "Live L2 VLM", X: a.AlphaDeg, Y: a.CL},
 		},
 	})
 }
@@ -281,19 +280,30 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 	})
 }
 
-// StructVnPanel renders the FAR/MIL V-n flight envelope chart.
+// StructVnPanel renders the live FAR/MIL V-n flight envelope from pkg/structures.
 type StructVnPanel struct{ ctrl *app.Controller }
 
 func (p *StructVnPanel) ID() dock.PanelID { return "struct_vn" }
-func (p *StructVnPanel) Title() string    { return "Structures V-n Envelope & MoS" }
+func (p *StructVnPanel) Title() string    { return "Structures V-n Envelope (Live)" }
 func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	vn := p.ctrl.LiveVn
+	var xPos, yPos, xNeg, yNeg []float64
+	for _, pt := range vn.ManeuverPos {
+		xPos = append(xPos, pt[0])
+		yPos = append(yPos, pt[1])
+	}
+	for _, pt := range vn.ManeuverNeg {
+		xNeg = append(xNeg, pt[0])
+		yNeg = append(yNeg, pt[1])
+	}
 	return charts.Layout(gtx, th, plot.PlotSpec{
 		Kind:  plot.KindVn,
-		Title: "MIL-A-8861 V-n Maneuver Envelope (+9g / -3g Limit)",
+		Title: fmt.Sprintf("Live %s V-n Envelope (+%.1fg / %.1fg Limit)", vn.Standard, vn.NMax, vn.NMin),
 		XAxis: plot.AxisSpec{Label: "EAS", Unit: "m/s"},
 		YAxis: plot.AxisSpec{Label: "Load Factor Nz", Unit: "g"},
 		Series: []plot.SeriesData{
-			{Name: "Limit Envelope", X: []float64{65, 120, 185, 410, 410, 140, 65}, Y: []float64{1.0, 3.8, 9.0, 9.0, -3.0, -3.0, 0.0}},
+			{Name: "Pos Limit", X: xPos, Y: yPos},
+			{Name: "Neg Limit", X: xNeg, Y: yNeg},
 		},
 	})
 }
@@ -380,38 +390,94 @@ func (p *SPlanePanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensi
 	})
 }
 
-// BlueprintSheetPanel renders Mode 5 Blueprint Studio vector drawing preview.
-type BlueprintSheetPanel struct{ ctrl *app.Controller }
-
-func (p *BlueprintSheetPanel) ID() dock.PanelID { return "blueprint_sheet" }
-func (p *BlueprintSheetPanel) Title() string    { return "Blueprint Studio (ASME Y14.5 Sheet)" }
-func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	sz := gtx.Constraints.Max
-	// Technical white drawing sheet border + title block
-	paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect{Max: sz}.Op())
-	margin := 14
-	if sz.X > 60 && sz.Y > 60 {
-		var border clip.Path
-		border.Begin(gtx.Ops)
-		x0, y0, x1, y1 := float32(margin), float32(margin), float32(sz.X-margin), float32(sz.Y-margin)
-		border.MoveTo(f32.Pt(x0, y0))
-		border.LineTo(f32.Pt(x1, y0))
-		border.LineTo(f32.Pt(x1, y1))
-		border.LineTo(f32.Pt(x0, y1))
-		border.Close()
-		paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: border.End(), Width: 1.5}.Op())
-	}
-	return textLinesPanel(gtx, th, []string{
-		"SHEET 1 OF 7 — GENERAL ARRANGEMENT & DATUM CONTROL (ISO A1 / ASME Y14.5-2018)",
-		"Layers: [x] OML_VISIBLE  [x] HIDDEN  [x] DIM_GDT  [x] CUT_PROFILE_1TO1  [x] PLY_BOUNDARY",
-		fmt.Sprintf("Title Block Rev: %s | MIL-DTL-31000B TDP Ready", p.ctrl.Store.Snapshot().Revision),
-	})
+// BlueprintSheetPanel renders Mode 5 Blueprint Studio live pkg/blueprint/vector.SheetDocument.
+type BlueprintSheetPanel struct {
+	ctrl    *app.Controller
+	btnPrev widget.Clickable
+	btnNext widget.Clickable
 }
 
-// BlueprintDFMPanel lists DFM findings with 2D<->3D camera focus sync.
+func (p *BlueprintSheetPanel) ID() dock.PanelID { return "blueprint_sheet" }
+func (p *BlueprintSheetPanel) Title() string    { return "Blueprint Studio (Live ASME Y14.5 Sheet)" }
+func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	bp := &p.ctrl.LiveBlueprint
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					toolBtn(gtx, th, &p.btnPrev, "< Prev Sheet", func() {
+						if bp.ActiveSheet > 0 {
+							bp.ActiveSheet--
+							p.ctrl.MarkDirty(app.DirtyLayout)
+						}
+					}),
+					toolBtn(gtx, th, &p.btnNext, "Next Sheet >", func() {
+						if bp.ActiveSheet+1 < len(bp.Sheets) {
+							bp.ActiveSheet++
+							p.ctrl.MarkDirty(app.DirtyLayout)
+						}
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						title := "No sheets generated"
+						if len(bp.Sheets) > 0 && bp.ActiveSheet < len(bp.Sheets) {
+							sh := bp.Sheets[bp.ActiveSheet]
+							title = fmt.Sprintf("Sheet %d/%d: %s (%d lines, %d polylines)",
+								bp.ActiveSheet+1, len(bp.Sheets), sh.SheetID, len(sh.Lines), len(sh.Polylines))
+						}
+						lbl := material.Body2(th.Mat, title)
+						lbl.TextSize = unit.Sp(11)
+						lbl.Color = th.Pal.TextPrimary
+						return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, lbl.Layout)
+					}),
+				)
+			})
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			sz := gtx.Constraints.Max
+			paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect{Max: sz}.Op())
+			if len(bp.Sheets) == 0 || bp.ActiveSheet >= len(bp.Sheets) || sz.X < 40 || sz.Y < 40 {
+				return layout.Dimensions{Size: sz}
+			}
+			sh := bp.Sheets[bp.ActiveSheet]
+			sw := math.Max(sh.Spec.WidthMM, 100.0)
+			shH := math.Max(sh.Spec.HeightMM, 100.0)
+			pad := 12.0
+			scale := math.Min((float64(sz.X)-2*pad)/sw, (float64(sz.Y)-2*pad)/shH)
+			ox := (float64(sz.X) - sw*scale) * 0.5
+			oy := (float64(sz.Y) - shH*scale) * 0.5
+			toPt := func(xMM, yMM float64) f32.Point {
+				return f32.Pt(float32(ox+xMM*scale), float32(oy+(shH-yMM)*scale))
+			}
+
+			var vecPath clip.Path
+			vecPath.Begin(gtx.Ops)
+			for _, ln := range sh.Lines {
+				vecPath.MoveTo(toPt(ln.A.X, ln.A.Y))
+				vecPath.LineTo(toPt(ln.B.X, ln.B.Y))
+			}
+			for _, pl := range sh.Polylines {
+				if len(pl.Points) < 2 {
+					continue
+				}
+				vecPath.MoveTo(toPt(pl.Points[0].X, pl.Points[0].Y))
+				for _, pt := range pl.Points[1:] {
+					vecPath.LineTo(toPt(pt.X, pt.Y))
+				}
+				if pl.Closed {
+					vecPath.Close()
+				}
+			}
+			paint.FillShape(gtx.Ops, th.Pal.TextPrimary, clip.Stroke{Path: vecPath.End(), Width: 1.0}.Op())
+			return layout.Dimensions{Size: sz}
+		}),
+	)
+}
+
+// BlueprintDFMPanel lists live DFM findings with 2D<->3D camera focus sync & 1-click TDP export.
 type BlueprintDFMPanel struct {
-	ctrl   *app.Controller
-	clicks []widget.Clickable
+	ctrl      *app.Controller
+	btnExport widget.Clickable
+	clicks    []widget.Clickable
 }
 
 func (p *BlueprintDFMPanel) ID() dock.PanelID { return "blueprint_dfm" }
@@ -420,9 +486,26 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 	if len(p.clicks) != len(p.ctrl.DFMFindings) {
 		p.clicks = make([]widget.Clickable, len(p.ctrl.DFMFindings))
 	}
-	children := make([]layout.FlexChild, 0, len(p.ctrl.DFMFindings)+1)
+	bp := p.ctrl.LiveBlueprint
+	children := make([]layout.FlexChild, 0, len(p.ctrl.DFMFindings)+2)
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return textLinesPanel(gtx, th, []string{"24-Rule DFM Release Gate (Click finding to focus 3D):"})
+		return layout.Inset{Left: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				toolBtn(gtx, th, &p.btnExport, "Export MIL-DTL-31000B TDP .zip", func() {
+					_, _ = p.ctrl.ExportTDPToTemp()
+				}),
+			)
+		})
+	}))
+	summaryLines := []string{
+		"DFM Gate: " + bp.DFMSummary,
+		fmt.Sprintf("TDP SHA-256: %.16s... (%d KB)", bp.TDPSHA256, len(bp.TDPArchive)/1024),
+	}
+	if bp.LastExported != "" {
+		summaryLines = append(summaryLines, "Exported: "+bp.LastExported)
+	}
+	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return textLinesPanel(gtx, th, summaryLines)
 	}))
 	for i, f := range p.ctrl.DFMFindings {
 		idx, finding := i, f
@@ -433,7 +516,7 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 			return p.clicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, fmt.Sprintf("[%s] %s (%s): %s", finding.Severity, finding.RuleID, finding.PartName, finding.Message))
 				lbl.TextSize = unit.Sp(11)
-				if finding.Severity == "BLOCK" {
+				if finding.Severity == "BLOCK" || finding.Severity == "HARD_BLOCK" {
 					lbl.Color = th.Pal.StatusCritical
 				} else {
 					lbl.Color = th.Pal.StatusCaution
