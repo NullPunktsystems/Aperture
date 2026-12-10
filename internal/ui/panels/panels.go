@@ -106,7 +106,7 @@ type viewportCacheKey struct {
 
 // LiveRTMaxSamples is the progressive accumulation cap for the real-time
 // Vulkan Compute path tracer; once reached, frame invalidation stops for zero idle GPU burn.
-const LiveRTMaxSamples = 128
+const LiveRTMaxSamples = 64
 
 // ViewportPanel renders the physical-pixel 1:1 pure, unobstructed 3D CAD/CAE
 // viewport using hardware Vulkan 4x MSAA (gpuvk) as primary backend with
@@ -173,7 +173,6 @@ type ViewportPanel struct {
 	hudCp          widget.Clickable
 	hudRCS         widget.Clickable
 	hudLiveRT      widget.Clickable
-	hudCycles      widget.Clickable
 	cyclesPresets  [4]widget.Clickable
 	cyclesRerender widget.Clickable
 	cyclesCancel   widget.Clickable
@@ -564,13 +563,21 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	}
 
 	p.renderMu.Lock()
-	interactive := p.dragging || p.gizmoAxis >= 0 || p.ctrl.Animating
+	interactive := p.dragging || p.panMode || p.gizmoAxis >= 0 || p.marqueeActive || p.ctrl.Animating || p.ctrl.HasPreviewModel()
+	isPathTrace := p.ctrl.Shading == swrast.ShadingPathTrace
+	effectiveShading := p.ctrl.Shading
+	if isPathTrace && interactive {
+		effectiveShading = swrast.ShadingMatte
+		if p.vk != nil {
+			p.vk.ResetPathTraceAccum()
+		}
+	}
 	useSSAA := p.vk == nil && !interactive
 	useFXAA := p.vk == nil && interactive
 	key := viewportCacheKey{
 		sceneVersion:   p.ctrl.SceneVersion(),
 		camera:         p.ctrl.Camera,
-		shading:        p.ctrl.Shading,
+		shading:        effectiveShading,
 		colormap:       p.ctrl.Colormap,
 		showMachCone:   p.ctrl.ShowMachCone,
 		showRCSOverlay: p.ctrl.ShowRCSOverlay,
@@ -583,16 +590,16 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		fxaa:           useFXAA,
 	}
 
-	isPathTrace := p.ctrl.Shading == swrast.ShadingPathTrace
+	usePathTracePass := effectiveShading == swrast.ShadingPathTrace
 	cyclesModalOpen := p.ctrl.IsCyclesOverlayOpen()
-	if isPathTrace && p.vk != nil && (!p.cacheValid || p.cacheKey.shading != swrast.ShadingPathTrace) {
+	if usePathTracePass && p.vk != nil && (!p.cacheValid || p.cacheKey.shading != swrast.ShadingPathTrace) {
 		p.vk.ResetPathTraceAccum()
 	}
 	ptSamples := 0
-	if isPathTrace && p.vk != nil {
+	if usePathTracePass && p.vk != nil {
 		ptSamples = p.vk.PathTraceSampleCount()
 	}
-	needPTAccum := isPathTrace && p.vk != nil && !cyclesModalOpen && ptSamples < LiveRTMaxSamples
+	needPTAccum := usePathTracePass && p.vk != nil && !cyclesModalOpen && ptSamples < LiveRTMaxSamples
 	needRender := !p.cacheValid || p.cacheKey != key || needPTAccum || (p.vk == nil && p.fb == nil) || (p.vk != nil && p.vkImg == nil)
 	if needRender {
 		var slicePtr *[4]float32
@@ -604,9 +611,9 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			Width:        physW,
 			Height:       physH,
 			Camera:       p.ctrl.Camera,
-			Shading:      p.ctrl.Shading,
+			Shading:      effectiveShading,
 			ColormapName: p.ctrl.Colormap,
-			ShowColorbar: p.ctrl.Shading == swrast.ShadingColormap,
+			ShowColorbar: effectiveShading == swrast.ShadingColormap,
 			ShowMarkers:  true,
 			ShowTriad:    true,
 			SlicePlane:   slicePtr,
@@ -620,7 +627,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			if img, err := p.vk.Render(p.vkImg, p.ctrl.Scene(), opts, p.ctrl.SceneVersion()); err == nil {
 				p.vkImg = img
 				outImg = img
-				if isPathTrace {
+				if usePathTracePass {
 					ptSamples = p.vk.PathTraceSampleCount()
 				}
 			} else {
@@ -646,7 +653,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	liveRTHasGPU := p.vk != nil
 	p.renderMu.Unlock()
 
-	if isPathTrace && liveRTHasGPU && !cyclesModalOpen && ptSamples > 0 && ptSamples < LiveRTMaxSamples {
+	if usePathTracePass && liveRTHasGPU && !cyclesModalOpen && ptSamples > 0 && ptSamples < LiveRTMaxSamples {
 		gtx.Execute(op.InvalidateCmd{})
 	}
 
@@ -844,7 +851,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	})
 	centerCall := centerMacro.Stop()
 
-	// 3. Bottom-Right Floating Mode & Snapping Strip: Mirror | Snap | Wire | X-Ray | Fit | Cp | RCS | Live RT | Cycles
+	// 3. Bottom-Right Floating Mode & Snapping Strip: Mirror | Snap | Wire | X-Ray | Fit | Cp | RCS | Live RT
 	rightMacro := op.Record(gtx.Ops)
 	rgtx := gtx
 	rgtx.Constraints.Min = image.Point{}
@@ -878,7 +885,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 				return components.HUDActionButton(gtx, th, &p.hudWire, "Wire", isWire, color.NRGBA{}, func() {
 					c.ShowRCSOverlay = false
 					if isWire {
-						c.Shading = swrast.ShadingMatte
+						c.Shading = swrast.ShadingPathTrace
 					} else {
 						c.Shading = swrast.ShadingWireframeHLR
 					}
@@ -890,7 +897,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 					return components.HUDActionButton(gtx, th, &p.hudXRay, "X-Ray", isXRay, color.NRGBA{}, func() {
 						c.ShowRCSOverlay = false
 						if isXRay {
-							c.Shading = swrast.ShadingMatte
+							c.Shading = swrast.ShadingPathTrace
 						} else {
 							c.Shading = swrast.ShadingXRay
 						}
@@ -913,7 +920,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 					return components.HUDActionButton(gtx, th, &p.hudCp, "Cp", isCp, color.NRGBA{}, func() {
 						c.ShowRCSOverlay = false
 						if isCp {
-							c.Shading = swrast.ShadingMatte
+							c.Shading = swrast.ShadingPathTrace
 						} else {
 							c.Colormap = "coolwarm"
 							c.Shading = swrast.ShadingColormap
@@ -927,7 +934,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 					return components.HUDActionButton(gtx, th, &p.hudRCS, "RCS", isRCS, color.NRGBA{}, func() {
 						if isRCS {
 							c.ShowRCSOverlay = false
-							c.Shading = swrast.ShadingMatte
+							c.Shading = swrast.ShadingPathTrace
 						} else {
 							c.ShowRCSOverlay = true
 							c.Colormap = "turbo"
@@ -948,37 +955,6 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 						}
 						c.RebuildScene()
 					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.ToolSep(gtx, th)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				snap := c.CyclesSnapshot()
-				lbl := "Cycles"
-				if snap.Running {
-					lbl = "Cycles..."
-				}
-				amber := color.NRGBA{R: 0xF5, G: 0x9E, B: 0x0B, A: 0xFF}
-				return components.HUDActionButton(gtx, th, &p.hudCycles, lbl, snap.OverlayOpen || snap.Running, amber, func() {
-					p.addMenuOpen = false
-					p.SetHardwareMenuOpen(false)
-					p.ctxMenuOpen = false
-					if snap.OverlayOpen && !snap.Running {
-						c.CloseCyclesOverlay()
-						return
-					}
-					if snap.Running {
-						if !snap.OverlayOpen {
-							c.OpenCyclesOverlay()
-						}
-						return
-					}
-					preset := cycles.PresetStudioDark
-					if c.Shading == swrast.ShadingXRay {
-						preset = cycles.PresetXRayCutaway
-					}
-					c.StartCyclesRender(preset)
 				})
 			}),
 		)
@@ -1071,7 +1047,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 					if _, err := c.AddHardwareFromCatalog("aces_ii_cockpit"); err != nil {
 						c.LogConsole("HW", "Failed to add aces_ii_cockpit: %v", err)
 					} else {
-						if !wasEmpty && c.Shading == swrast.ShadingMatte {
+						if !wasEmpty && (c.Shading == swrast.ShadingMatte || c.Shading == swrast.ShadingPathTrace) {
 							c.Shading = swrast.ShadingXRay
 						}
 						c.RebuildScene()
@@ -1688,7 +1664,7 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 					if _, err := c.AddHardwareFromCatalog(ent.ID); err != nil {
 						c.LogConsole("HW", "Failed to add %s: %v", ent.ID, err)
 					} else {
-						if ent.Mount == hardware.MountInternal && !wasEmpty && c.Shading == swrast.ShadingMatte {
+						if ent.Mount == hardware.MountInternal && !wasEmpty && (c.Shading == swrast.ShadingMatte || c.Shading == swrast.ShadingPathTrace) {
 							c.ShowRCSOverlay = false
 							c.Shading = swrast.ShadingXRay
 						}

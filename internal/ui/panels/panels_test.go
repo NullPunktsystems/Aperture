@@ -23,6 +23,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/radar/ram"
 	"github.com/cinderflaer/aperture/pkg/render/camera"
 	"github.com/cinderflaer/aperture/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
 
 func makeTestContext(w, h int) layout.Context {
@@ -142,7 +143,8 @@ func TestAllPanelsLayoutAndViewportCachePerformance(t *testing.T) {
 		}
 	}
 
-	// Verify ViewportPanel static-frame caching drops static frames to < 1ms (far below 25.7ms)
+	// Verify ViewportPanel static-frame caching drops static Fast PBR frames to < 1ms (far below 25.7ms)
+	ctrl.Shading = swrast.ShadingMatte
 	vp := reg["viewport"]
 	// Warm up cache
 	vp.Layout(makeTestContext(800, 500), th)

@@ -73,7 +73,7 @@ func main() {
 	flag.StringVar(&opts.ref, "ref", "f16", "Initial reference aircraft: blank|c172|b747|f16|hale|5thgen")
 	flag.StringVar(&opts.openPath, "open", "", "Open a local .aperture project file or workspace directory")
 	flag.BoolVar(&opts.startScreen, "start", false, "Launch directly into the Aperture Start Screen")
-	flag.StringVar(&opts.shading, "shading", "matte", "Initial 3D shading: matte|wire|cp|rcs|xray")
+	flag.StringVar(&opts.shading, "shading", "pathtrace", "Initial 3D shading: pathtrace|matte|wire|cp|rcs|xray")
 	flag.StringVar(&opts.serverURL, "server", "", "Remote enterprise aperture-server URL (empty = Minecraft-style local integrated server)")
 	flag.StringVar(&opts.token, "token", "", "Bearer session token for remote aperture-server")
 	flag.StringVar(&opts.user, "user", "", "Username (or user:pass) for remote aperture-server login")
@@ -248,9 +248,13 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		ctrl.ShowRCSOverlay = false
 		ctrl.Shading = swrast.ShadingXRay
 		ctrl.RebuildScene()
-	default:
+	case "matte", "solid", "pbr":
 		ctrl.ShowRCSOverlay = false
 		ctrl.Shading = swrast.ShadingMatte
+		ctrl.RebuildScene()
+	default:
+		ctrl.ShowRCSOverlay = false
+		ctrl.Shading = swrast.ShadingPathTrace
 	}
 
 	ctrl.SetAllowHumanMCP(opts.allowHumanMCP)

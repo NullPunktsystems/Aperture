@@ -641,6 +641,77 @@ func (r *Renderer) renderPathTraceLocked(
 	}
 
 	r.ptSampleCount = sampleCnt
+
+	// Keep hardware R32_UINT pick buffers and camera matrices synced on the first
+	// sample of each view/scene change so clicking parts & gizmos works in Live RT.
+	if sampleIdx == 0 || !r.lastFrameValid {
+		r.syncPickStateForPathTraceLocked(s, opts, sceneVersion, w, h)
+	}
+
 	drawHUD(out, s, opts)
 	return out, nil
+}
+
+func (r *Renderer) syncPickStateForPathTraceLocked(
+	s *scene.Scene,
+	opts swrast.Options,
+	sceneVersion uint64,
+	w, h int,
+) {
+	var selComp uint32
+	var hasLiv, hasAero bool
+	if s != nil {
+		selComp = s.SelectedComp
+		hasLiv = s.Livery != nil
+		hasAero = s.Aero != nil && len(s.Aero.Values) > 0
+	}
+	pickOpts := opts
+	pickOpts.Shading = swrast.ShadingMatte
+	key := meshCacheKey{
+		sceneVersion: sceneVersion,
+		shading:      swrast.ShadingMatte,
+		selectedComp: selComp,
+		darkTheme:    opts.DarkTheme,
+		hasLivery:    hasLiv,
+		hasAero:      hasAero,
+		colormapName: opts.ColormapName,
+	}
+	if !r.meshCacheValid || r.meshKey != key || sceneVersion == 0 {
+		geom := buildSceneGeometry(s, pickOpts)
+		if err := r.uploadSceneLocked(&geom); err == nil {
+			r.gridCenter = geom.gridCenter
+			r.wireColor = geom.wireColor
+			r.meshKey = key
+			r.meshCacheValid = true
+		}
+	}
+	var gizmoVerts, gizmoPickVerts []gpuVertex
+	if s != nil && s.Gizmo != nil && s.Gizmo.Visible {
+		gizmoVerts = buildGizmoVerts(s.Gizmo, opts.Camera, false)
+		gizmoPickVerts = buildGizmoVerts(s.Gizmo, opts.Camera, true)
+	}
+	_ = r.uploadGizmoLocked(gizmoVerts, gizmoPickVerts)
+
+	aspect := float64(w) / float64(h)
+	vp := opts.Camera.ViewProj(aspect)
+	eye := opts.Camera.Eye()
+	var params C.VkFrameParams
+	params.width = C.int(w)
+	params.height = C.int(h)
+	for i := 0; i < 16; i++ {
+		params.mvp[i] = C.float(vp[i])
+	}
+	params.eyePos[0] = C.float(eye.X)
+	params.eyePos[1] = C.float(eye.Y)
+	params.eyePos[2] = C.float(eye.Z)
+	params.eyePos[3] = C.float(r.gridCenter[2])
+	if opts.SlicePlane != nil {
+		params.sliceEnabled = 1
+		params.slicePlane[0] = C.float(opts.SlicePlane[0])
+		params.slicePlane[1] = C.float(opts.SlicePlane[1])
+		params.slicePlane[2] = C.float(opts.SlicePlane[2])
+		params.slicePlane[3] = C.float(opts.SlicePlane[3])
+	}
+	r.lastParams = params
+	r.lastFrameValid = true
 }

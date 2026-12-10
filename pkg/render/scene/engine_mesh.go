@@ -203,7 +203,8 @@ func buildFighterTurbofanParts(
 		appendBox(caseMB, railCenter, 0.25*L, 0.06*ry, 0.05*rz, compID, &panelID)
 	}
 
-	// 3. Hot Section (Inconel): bolted HPT, LPT, and Afterburner cases with ribs.
+	// 3. Hot Section (Inconel): bolted HPT/LPT solid turbine core + hollow
+	//    afterburner case so the exhaust opens into the real 3D afterburner duct.
 	hotMB := &MeshBuffer{BBox: math3d.EmptyBBox3()}
 	appendLoft(hotMB, c.Y, c.Z, []axialStation{
 		{x: x0 + 0.584*L, ry: 0.86 * ry, rz: 0.86 * rz, exp: 2}, // HPT case
@@ -214,11 +215,13 @@ func buildFighterTurbofanParts(
 		{x: x0 + 0.712*L, ry: 0.88 * ry, rz: 0.88 * rz, exp: 2},
 		{x: x0 + 0.718*L, ry: 0.95 * ry, rz: 0.95 * rz, exp: 2}, // LPT/AB bolted flange
 		{x: x0 + 0.732*L, ry: 0.95 * ry, rz: 0.95 * rz, exp: 2},
-		{x: x0 + 0.738*L, ry: 0.88 * ry, rz: 0.88 * rz, exp: 2}, // Afterburner case
-		{x: x0 + 0.774*L, ry: 0.91 * ry, rz: 0.91 * rz, exp: 2}, // AB stiffening rib
-		{x: x0 + 0.784*L, ry: 0.88 * ry, rz: 0.88 * rz, exp: 2},
-		{x: x0 + 0.808*L, ry: 0.95 * ry, rz: 0.95 * rz, exp: 2}, // AB/Nozzle flange
-		{x: x0 + 0.822*L, ry: 0.95 * ry, rz: 0.95 * rz, exp: 2},
+	}, 16, compID, &panelID)
+	appendAnnularLoft(hotMB, c.Y, c.Z, []annularStation{
+		{x: x0 + 0.728*L, outY: 0.88 * ry, outZ: 0.88 * rz, inY: 0.80 * ry, inZ: 0.80 * rz}, // Afterburner case
+		{x: x0 + 0.774*L, outY: 0.91 * ry, outZ: 0.91 * rz, inY: 0.80 * ry, inZ: 0.80 * rz}, // AB stiffening rib
+		{x: x0 + 0.784*L, outY: 0.88 * ry, outZ: 0.88 * rz, inY: 0.80 * ry, inZ: 0.80 * rz},
+		{x: x0 + 0.808*L, outY: 0.95 * ry, outZ: 0.95 * rz, inY: 0.80 * ry, inZ: 0.80 * rz}, // AB/Nozzle flange
+		{x: x0 + 0.822*L, outY: 0.95 * ry, outZ: 0.95 * rz, inY: 0.80 * ry, inZ: 0.80 * rz},
 	}, 16, compID, &panelID)
 	appendFlangeBoltBosses(hotMB, x0+0.655*L, c.Y, c.Z, 0.94*ry, 0.94*rz, 0.013*L, 6, compID, &panelID)
 	appendFlangeBoltBosses(hotMB, x0+0.725*L, c.Y, c.Z, 0.95*ry, 0.95*rz, 0.013*L, 6, compID, &panelID)
@@ -234,9 +237,12 @@ func buildFighterTurbofanParts(
 	gbMB := &MeshBuffer{BBox: math3d.EmptyBBox3()}
 	appendAccessoryGearboxAndFADEC(gbMB, x0, L, c.Y, c.Z, ry, rz, compID, &panelID)
 
-	// 6. Articulated Nozzle Mechanism: radial hydraulic actuator rams, unison ring,
-	//    overlapping master/slave petals (or 2D wedges), and dark recessed liner.
+	// 6. Articulated Nozzle Mechanism & 3D Afterburner Interior: deep recessed
+	//    corrugated cooling liner, central LPT exhaust bullet cone, 2 concentric
+	//    V-gutter flameholder rings, 8 radial fuel spraybar struts, radial
+	//    hydraulic actuator rams, unison ring, and overlapping master/slave petals.
 	nozMB := &MeshBuffer{BBox: math3d.EmptyBBox3()}
+	appendAfterburnerInterior(nozMB, x0, L, c.Y, c.Z, 0.88*ry, 0.88*rz, compID, &panelID)
 	switch style {
 	case hardware.NozzleStealthSawtooth:
 		appendSawtoothNozzle(nozMB, x0+0.82*L, x0+L, c.Y, c.Z, 0.88*ry, 0.88*rz, 10, compID, &panelID)
@@ -959,6 +965,57 @@ func appendAccessoryGearboxAndFADEC(
 	}
 }
 
+// appendAfterburnerInterior builds real 3D jet afterburner hardware recessed
+// inside the hollow exhaust duct: a dark corrugated cooling liner, central LPT
+// turbine exhaust bullet cone, 2 concentric V-gutter flameholder rings, and 8
+// radial fuel spraybar struts connecting the cone to the outer flameholder.
+func appendAfterburnerInterior(
+	mb *MeshBuffer,
+	x0, L, cy, cz, ry, rz float64,
+	compID uint32,
+	panelID *uint32,
+) {
+	rMean := 0.5 * (ry + rz)
+
+	// 1. Deep recessed dark corrugated afterburner cooling liner extending forward
+	//    from the nozzle throat to the LPT exit bulkhead.
+	appendAnnularLoft(mb, cy, cz, []annularStation{
+		{x: x0 + 0.730*L, outY: 0.90 * ry, outZ: 0.90 * rz, inY: 0.83 * ry, inZ: 0.83 * rz},
+		{x: x0 + 0.754*L, outY: 0.90 * ry, outZ: 0.90 * rz, inY: 0.79 * ry, inZ: 0.79 * rz},
+		{x: x0 + 0.778*L, outY: 0.90 * ry, outZ: 0.90 * rz, inY: 0.83 * ry, inZ: 0.83 * rz},
+		{x: x0 + 0.802*L, outY: 0.90 * ry, outZ: 0.90 * rz, inY: 0.79 * ry, inZ: 0.79 * rz},
+		{x: x0 + 0.824*L, outY: 0.90 * ry, outZ: 0.90 * rz, inY: 0.82 * ry, inZ: 0.82 * rz},
+	}, 16, compID, panelID)
+
+	// 2. Central LPT turbine exhaust bullet cone (ogive/teardrop centerbody).
+	appendLoft(mb, cy, cz, []axialStation{
+		{x: x0 + 0.730*L, ry: 0.30 * ry, rz: 0.30 * rz, exp: 2},
+		{x: x0 + 0.766*L, ry: 0.32 * ry, rz: 0.32 * rz, exp: 2},
+		{x: x0 + 0.808*L, ry: 0.24 * ry, rz: 0.24 * rz, exp: 2},
+		{x: x0 + 0.844*L, ry: 0.12 * ry, rz: 0.12 * rz, exp: 2},
+		{x: x0 + 0.868*L, ry: 0.015 * ry, rz: 0.015 * rz, exp: 2},
+	}, 14, compID, panelID)
+
+	// 3. Two concentric chamfered V-gutter flameholder rings (inner & outer).
+	innerRingR := math.Max(0.036*rMean, 0.006)
+	outerRingR := math.Max(0.042*rMean, 0.007)
+	appendTorusRing(mb, x0+0.782*L, cy, cz, 0.45*ry, 0.45*rz, innerRingR, 14, 4, compID, panelID)
+	appendTorusRing(mb, x0+0.802*L, cy, cz, 0.67*ry, 0.67*rz, outerRingR, 16, 4, compID, panelID)
+
+	// 4. Eight radial fuel spraybar struts linking the exhaust bullet cone to the
+	//    outer flameholder ring and cooling liner.
+	strutR := math.Max(0.022*rMean, 0.004)
+	xStrut := x0 + 0.790*L
+	const nStruts = 8
+	for i := 0; i < nStruts; i++ {
+		th := 2.0 * math.Pi * float64(i) / float64(nStruts)
+		ct, st := math.Cos(th), math.Sin(th)
+		p0 := math3d.Vec3{X: xStrut, Y: cy + 0.24*ry*ct, Z: cz + 0.24*rz*st}
+		p1 := math3d.Vec3{X: xStrut + 0.012*L, Y: cy + 0.77*ry*ct, Z: cz + 0.77*rz*st}
+		appendTubeSegment(mb, p0, p1, strutR, strutR*0.85, 5, compID, panelID)
+	}
+}
+
 // appendNozzleActuatorsAndUnisonRing builds the circumferential unison ring
 // and nRams radial hydraulic nozzle actuator rams driving the exhaust petals.
 func appendNozzleActuatorsAndUnisonRing(
@@ -1073,11 +1130,12 @@ func appendStealth2DNozzle(
 	panelID *uint32,
 ) {
 	xMid := xStart + 0.45*(xEnd-xStart)
-	// Transition from circular turbine duct to rectangular 2D box.
-	appendLoft(mb, cy, cz, []axialStation{
-		{x: xStart, ry: ry * 0.96, rz: rz * 0.96, exp: 2},
-		{x: xMid, ry: ry * 0.98, rz: rz * 0.78, exp: 5},
-		{x: xEnd - 0.12*(xEnd-xStart), ry: ry * 0.96, rz: rz * 0.56, exp: 7},
+	// Hollow transition from circular turbine duct to rectangular 2D box so the
+	// recessed afterburner interior remains visible looking down the exhaust.
+	appendAnnularLoft(mb, cy, cz, []annularStation{
+		{x: xStart, outY: ry * 0.96, outZ: rz * 0.96, inY: ry * 0.84, inZ: rz * 0.84},
+		{x: xMid, outY: ry * 0.96, outZ: rz * 0.78, inY: ry * 0.84, inZ: rz * 0.66},
+		{x: xEnd - 0.12*(xEnd-xStart), outY: ry * 0.94, outZ: rz * 0.60, inY: ry * 0.82, inZ: rz * 0.48},
 	}, 18, compID, panelID)
 
 	// 8 radial/pitch-vectoring hydraulic actuator rams + unison ring.

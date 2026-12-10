@@ -231,21 +231,40 @@ func TestSmoothAxialLoftingAndResolution(t *testing.T) {
 			}
 		}
 
-		// Verify forward bulkhead (X=2.05) and aft bulkhead (X=4.5) have centerline vertices.
+		// Verify forward bulkhead (X=2.05) and aft bulkhead (X=4.5) have centerline vertices,
+		// and verify closed nose (X=0.0) and closed aft (X=10.0) endcaps emit triangle fans.
 		var foundFwdBH, foundAftBH bool
-		for i := 0; i+2 < len(mb.Positions); i += 3 {
-			x, y, z := float64(mb.Positions[i]), float64(mb.Positions[i+1]), float64(mb.Positions[i+2])
-			if math.Abs(y) < 1e-3 && math.Abs(z) < 1e-3 {
-				if math.Abs(x-2.05) < 1e-3 {
+		var noseCapTris, aftCapTris int
+		for tri := 0; tri < mb.TriangleCount(); tri++ {
+			i0 := mb.Indices[tri*3]
+			i1 := mb.Indices[tri*3+1]
+			i2 := mb.Indices[tri*3+2]
+			x0, y0, z0 := float64(mb.Positions[i0*3]), float64(mb.Positions[i0*3+1]), float64(mb.Positions[i0*3+2])
+			x1 := float64(mb.Positions[i1*3])
+			x2 := float64(mb.Positions[i2*3])
+			if math.Abs(y0) < 1e-3 && math.Abs(z0) < 1e-3 {
+				if math.Abs(x0-2.05) < 1e-3 {
 					foundFwdBH = true
 				}
-				if math.Abs(x-4.5) < 1e-3 {
+				if math.Abs(x0-4.5) < 1e-3 {
 					foundAftBH = true
+				}
+				if math.Abs(x0) < 1e-3 && math.Abs(x1) < 1e-3 && math.Abs(x2) < 1e-3 {
+					noseCapTris++
+				}
+				if math.Abs(x0-10.0) < 1e-3 && math.Abs(x1-10.0) < 1e-3 && math.Abs(x2-10.0) < 1e-3 {
+					aftCapTris++
 				}
 			}
 		}
 		if !foundFwdBH || !foundAftBH {
 			t.Fatalf("missing cockpit bulkhead center vertices: fwd=%v aft=%v", foundFwdBH, foundAftBH)
+		}
+		if noseCapTris < fuselageClosedSegs {
+			t.Fatalf("missing closed nose endcap triangles: got %d, want >= %d", noseCapTris, fuselageClosedSegs)
+		}
+		if aftCapTris < fuselageClosedSegs {
+			t.Fatalf("missing closed aft endcap triangles: got %d, want >= %d", aftCapTris, fuselageClosedSegs)
 		}
 	})
 
