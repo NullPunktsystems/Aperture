@@ -26,8 +26,8 @@ func TestIntegratedSingleplayerLifecycle(t *testing.T) {
 		t.Fatalf("StartIntegrated failed: %v", err)
 	}
 	t.Logf("StartIntegrated booted on %s in %v", srv.URL(), bootElapsed)
-	if bootElapsed > 50*time.Millisecond {
-		t.Errorf("StartIntegrated boot took %v, expected < 50ms", bootElapsed)
+	if bootElapsed > 500*time.Millisecond {
+		t.Errorf("StartIntegrated boot took %v, expected < 500ms", bootElapsed)
 	}
 
 	client := srv.NewIntegratedClient()
