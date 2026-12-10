@@ -19,6 +19,8 @@
       { "label": "Undo", "shortcut": "Ctrl+Z", "command_id": "undo" },
       { "label": "Redo", "shortcut": "Ctrl+Y", "command_id": "redo" },
       { "divider": true },
+      { "label": "Delete Selected", "shortcut": "Del", "command_id": "delete_selected" },
+      { "divider": true },
       { "label": "Auto-Repair DFM Findings", "command_id": "auto_repair_dfm" }
     ]
   },

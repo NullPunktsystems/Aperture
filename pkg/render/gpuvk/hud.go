@@ -24,7 +24,7 @@ func drawHUD(img *image.RGBA, s *scene.Scene, opts swrast.Options) {
 	aspect := float64(w) / float64(h)
 	vp := opts.Camera.ViewProj(aspect)
 
-	if len(s.ControlPoints) > 0 {
+	if len(s.ControlPoints) > 0 && len(s.ActiveLoop) > 0 {
 		drawControlPoints2D(img, s.ControlPoints, vp)
 	}
 	if opts.ShowMarkers && len(s.Markers) > 0 {
@@ -130,32 +130,48 @@ func drawMarkers2D(img *image.RGBA, markers []scene.Marker, vp camera.Mat4) {
 func drawControlPoints2D(img *image.RGBA, pts []math3d.Vec3, vp camera.Mat4) {
 	w, h := img.Bounds().Dx(), img.Bounds().Dy()
 	halfW, halfH := float32(w)*0.5, float32(h)*0.5
-	fillCol := color.RGBA{R: 248, G: 250, B: 252, A: 255}
-	ringCol := color.RGBA{R: 24, G: 27, B: 32, A: 255}
-	accentCol := color.RGBA{R: 56, G: 189, B: 248, A: 255}
-	const r = 4
+	pix := img.Pix
+	stride := img.Stride
+	fillCol := color.RGBA{R: 226, G: 238, B: 252, A: 255}
+	ringCol := color.RGBA{R: 59, G: 130, B: 246, A: 255}
+	const r = float32(1.5)
+	const ir = 2
 	for _, pt := range pts {
 		cx, cy, _, cw := vp.TransformPoint(float32(pt.X), float32(pt.Y), float32(pt.Z))
 		if cw <= 1e-4 {
 			continue
 		}
-		px := int((cx/cw + 1) * halfW)
-		py := int((1 - cy/cw) * halfH)
-		for dy := -r - 1; dy <= r+1; dy++ {
-			for dx := -r - 1; dx <= r+1; dx++ {
-				x, y := px+dx, py+dy
-				if x < 0 || y < 0 || x >= w || y >= h {
+		fpx := (cx/cw + 1) * halfW
+		fpy := (1 - cy/cw) * halfH
+		px := int(math.Round(float64(fpx)))
+		py := int(math.Round(float64(fpy)))
+		for dy := -ir; dy <= ir; dy++ {
+			y := py + dy
+			if y < 0 || y >= h {
+				continue
+			}
+			for dx := -ir; dx <= ir; dx++ {
+				x := px + dx
+				if x < 0 || x >= w {
 					continue
 				}
-				d2 := dx*dx + dy*dy
-				switch {
-				case d2 <= (r-2)*(r-2):
-					img.SetRGBA(x, y, fillCol)
-				case d2 <= (r-1)*(r-1):
-					img.SetRGBA(x, y, accentCol)
-				case d2 <= r*r:
-					img.SetRGBA(x, y, ringCol)
+				ddx := float32(x) - fpx
+				ddy := float32(y) - fpy
+				dist := float32(math.Sqrt(float64(ddx*ddx + ddy*ddy)))
+				if dist > r+0.6 {
+					continue
 				}
+				col := fillCol
+				if dist > r-0.55 {
+					col = ringCol
+				}
+				cov := clamp01(r + 0.5 - dist)
+				off := y*stride + x*4
+				inv := 1.0 - cov
+				pix[off] = clampU8f(float32(col.R)*cov + float32(pix[off])*inv)
+				pix[off+1] = clampU8f(float32(col.G)*cov + float32(pix[off+1])*inv)
+				pix[off+2] = clampU8f(float32(col.B)*cov + float32(pix[off+2])*inv)
+				pix[off+3] = 255
 			}
 		}
 	}

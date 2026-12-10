@@ -133,6 +133,7 @@ type projTri struct {
 	rimStrength         float32
 	compName            string
 	useLivery           bool
+	selected            bool
 	smoothScalar        bool
 	smoothPhong         bool
 }
@@ -380,7 +381,7 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool,
 		if len(s.ActiveLoop) >= 2 {
 			drawActiveLoop(fb, s.ActiveLoop, vp)
 		}
-		if len(s.ControlPoints) > 0 {
+		if len(s.ControlPoints) > 0 && len(s.ActiveLoop) > 0 {
 			drawControlPoints(fb, s.ControlPoints, vp)
 		}
 	}
@@ -706,16 +707,22 @@ func projectMesh(
 				s1 = (v1 - aero.MinVal) / valSpan
 				s2 = (v2 - aero.MinVal) / valSpan
 			}
-		} else {
-			if selectedComp != 0 && compID == selectedComp {
-				rBase, gBase, bBase = 245, 158, 11 // SelectionCAD amber
-			}
+		}
+		isSelected := !isGhost && selectedComp != 0 && compID == selectedComp
+		if !isGhost && !(opts.Shading == ShadingColormap && aero != nil && len(aero.Values) > 0) {
 			if opts.Shading == ShadingXRay {
 				// Crisp translucent ghost cutaway: cool neutral steel-gray + subtle silhouette rim
 				rBase, gBase, bBase = 168, 178, 192
 				rimR, rimG, rimB, rimStrength = 195, 212, 232, 0.85
 				alpha = 0.24
 				wire = false
+			}
+			if isSelected {
+				// Subtle 18% steel-blue CAD tint (#4F9CF9) + crisp blue Fresnel silhouette rim
+				rBase = rBase*0.82 + 79.0*0.18
+				gBase = gBase*0.82 + 156.0*0.18
+				bBase = bBase*0.82 + 249.0*0.18
+				rimR, rimG, rimB, rimStrength = 89, 173, 255, 0.72
 			}
 		}
 
@@ -724,7 +731,7 @@ func projectMesh(
 			pid = pick.EncodePickID(compID, panelID)
 		}
 
-		useLiv := !isGhost && liv != nil && opts.Shading == ShadingMatte && !(selectedComp != 0 && compID == selectedComp)
+		useLiv := !isGhost && liv != nil && opts.Shading == ShadingMatte
 		var compName string
 		if useLiv && compNames != nil {
 			compName = compNames[compID]
@@ -756,6 +763,7 @@ func projectMesh(
 			rimStrength:  rimStrength,
 			compName:     compName,
 			useLivery:    useLiv,
+			selected:     isSelected,
 			smoothScalar: smoothScalar,
 			smoothPhong:  smoothPhong,
 		})
@@ -1208,8 +1216,9 @@ func shadeSmoothPixel(tr *projTri, w0, w1, w2 float32, sctx shadeRenderCtx) (col
 			math3d.Vec3{X: float64(nx), Y: float64(ny), Z: float64(nz)},
 			sctx.bbox,
 		)
-		kd := 1.0 - 0.58*metallic
-		diffTerm := clamp01(0.18+0.14*hemi+0.58*diff0+0.16*diff1+0.12*diff2) * kd
+		kd := 1.0 - 0.50*metallic
+		camFill := 0.18 * ndotv
+		diffTerm := min32(1.15, max32(0, 0.24+0.16*hemi+0.52*diff0+0.22*diff1+0.14*diff2+camFill)) * kd
 
 		rClamped := roughness
 		if rClamped < 0.10 {
@@ -1234,14 +1243,32 @@ func shadeSmoothPixel(tr *projTri, w0, w1, w2 float32, sctx shadeRenderCtx) (col
 		fresnel := (f0 + (1.0-f0)*fresnelPow) * (0.35 + 0.45*(1.0-rClamped))
 
 		ar, ag, ab := float32(albedo.R), float32(albedo.G), float32(albedo.B)
+		if tr.selected {
+			ar = ar*0.82 + 79.0*0.18
+			ag = ag*0.82 + 156.0*0.18
+			ab = ab*0.82 + 249.0*0.18
+		}
 		specR := 255.0*(1.0-metallic) + ar*metallic
 		specG := 255.0*(1.0-metallic) + ag*metallic
 		specB := 255.0*(1.0-metallic) + ab*metallic
 
+		envMul := 0.22 + 0.42*metallic
+		envR := (0.18*(1.0-hemi) + 0.46*hemi) * envMul
+		envG := (0.21*(1.0-hemi) + 0.52*hemi) * envMul
+		envB := (0.26*(1.0-hemi) + 0.60*hemi) * envMul
+		outR := ar*(diffTerm+envR) + specR*spec*specStrength + (170.0*(1.0-metallic)+ar*metallic)*fresnel*0.38
+		outG := ag*(diffTerm+envG) + specG*spec*specStrength + (185.0*(1.0-metallic)+ag*metallic)*fresnel*0.38
+		outB := ab*(diffTerm+envB) + specB*spec*specStrength + (205.0*(1.0-metallic)+ab*metallic)*fresnel*0.38
+		if tr.selected {
+			selRim := oneMinusV * oneMinusV * float32(math.Sqrt(float64(oneMinusV)))
+			outR += tr.rimR * tr.rimStrength * selRim
+			outG += tr.rimG * tr.rimStrength * selRim
+			outB += tr.rimB * tr.rimStrength * selRim
+		}
 		return color.RGBA{
-			R: clampU8f(ar*diffTerm + specR*spec*specStrength + (170.0*(1.0-metallic)+ar*metallic)*fresnel*0.35),
-			G: clampU8f(ag*diffTerm + specG*spec*specStrength + (185.0*(1.0-metallic)+ag*metallic)*fresnel*0.35),
-			B: clampU8f(ab*diffTerm + specB*spec*specStrength + (205.0*(1.0-metallic)+ab*metallic)*fresnel*0.35),
+			R: clampU8f(outR),
+			G: clampU8f(outG),
+			B: clampU8f(outB),
 			A: 255,
 		}, hit
 	}
@@ -1522,8 +1549,12 @@ func projectMovingPart(
 			panelID = m.PanelID[t]
 		}
 		rB, gB, bB := rStyle, gStyle, bStyle
+		rr, rg, rb, rs := rimR, rimG, rimB, rimStrength
 		if selectedComp != 0 && compID == selectedComp {
-			rB, gB, bB = 245, 158, 11
+			rB = rB*0.82 + 79.0*0.18
+			gB = gB*0.82 + 156.0*0.18
+			bB = bB*0.82 + 249.0*0.18
+			rr, rg, rb, rs = 89, 173, 255, 0.72
 		}
 		var pid uint32
 		if compID != 0 || panelID != 0 {
@@ -1549,10 +1580,10 @@ func projectMovingPart(
 			invW0: 1.0 / c0w, invW1: 1.0 / c1w, invW2: 1.0 / c2w,
 			baseR: rB, baseG: gB, baseB: bB,
 			specBoost:   specBoost,
-			rimR:        rimR,
-			rimG:        rimG,
-			rimB:        rimB,
-			rimStrength: rimStrength,
+			rimR:        rr,
+			rimG:        rg,
+			rimB:        rb,
+			rimStrength: rs,
 			smoothPhong: true,
 		})
 	}
@@ -1569,7 +1600,14 @@ func drawGizmo(fb *Framebuffer, g *scene.GizmoState, vp camera.Mat4, cam camera.
 	}
 	scale := float32(g.Scale)
 	if scale <= 0 {
-		scale = float32(math.Max(0.5, cam.Distance*0.18))
+		d := cam.Distance * 0.10
+		if d < 0.55 {
+			d = 0.55
+		}
+		if d > 2.0 {
+			d = 2.0
+		}
+		scale = float32(d)
 	}
 	ox, oy, oz := float32(g.Origin.X), float32(g.Origin.Y), float32(g.Origin.Z)
 	w, h := fb.Width, fb.Height
@@ -1632,18 +1670,20 @@ func drawGizmo(fb *Framebuffer, g *scene.GizmoState, vp camera.Mat4, cam camera.
 		rB, gB, bB float32
 		compID     uint32
 	}
+	// Desaturated industrial CAD RGB axis palette (X: #D94A4A, Y: #3CA85C, Z: #3B82F6)
 	axes := [3]axisSpec{
-		{ax: 1, ay: 0, az: 0, ux: 0, uy: 1, uz: 0, vx: 0, vy: 0, vz: 1, rB: 239, gB: 68, bB: 68, compID: pick.CompGizmoX},
-		{ax: 0, ay: 1, az: 0, ux: 0, uy: 0, uz: 1, vx: 1, vy: 0, vz: 0, rB: 34, gB: 197, bB: 94, compID: pick.CompGizmoY},
+		{ax: 1, ay: 0, az: 0, ux: 0, uy: 1, uz: 0, vx: 0, vy: 0, vz: 1, rB: 217, gB: 74, bB: 74, compID: pick.CompGizmoX},
+		{ax: 0, ay: 1, az: 0, ux: 0, uy: 0, uz: 1, vx: 1, vy: 0, vz: 0, rB: 60, gB: 168, bB: 92, compID: pick.CompGizmoY},
 		{ax: 0, ay: 0, az: 1, ux: 1, uy: 0, uz: 0, vx: 0, vy: 1, vz: 0, rB: 59, gB: 130, bB: 246, compID: pick.CompGizmoZ},
 	}
 
 	const segs = 12
-	shaftR := 0.032 * scale
-	shaftStart := 0.06 * scale
-	shaftEnd := 0.78 * scale
-	coneBase := 0.75 * scale
-	coneR := 0.095 * scale
+	shaftR := 0.018 * scale
+	headLen := 0.22 * scale
+	shaftStart := 0.04 * scale
+	coneBase := scale - headLen
+	shaftEnd := coneBase + 0.02*scale
+	coneR := 0.055 * scale
 	coneTip := 1.0 * scale
 
 	for ai, a := range axes {
@@ -1687,7 +1727,7 @@ func drawGizmo(fb *Framebuffer, g *scene.GizmoState, vp camera.Mat4, cam camera.
 
 	// Crisp white metallic center sphere at gizmo origin
 	const stacks, slices = 6, 12
-	sphR := 0.08 * scale
+	sphR := 0.038 * scale
 	for st := 0; st < stacks; st++ {
 		phi0 := -math.Pi*0.5 + math.Pi*float64(st)/float64(stacks)
 		phi1 := -math.Pi*0.5 + math.Pi*float64(st+1)/float64(stacks)
@@ -1932,32 +1972,48 @@ func drawActiveLoop(fb *Framebuffer, loop []math3d.Vec3, vp camera.Mat4) {
 
 func drawControlPoints(fb *Framebuffer, pts []math3d.Vec3, vp camera.Mat4) {
 	halfW, halfH := float32(fb.Width)*0.5, float32(fb.Height)*0.5
-	fillCol := color.RGBA{R: 248, G: 250, B: 252, A: 255}
-	ringCol := color.RGBA{R: 24, G: 27, B: 32, A: 255}
-	accentCol := color.RGBA{R: 56, G: 189, B: 248, A: 255}
-	const r = 4
+	pix := fb.Image.Pix
+	stride := fb.Image.Stride
+	fillCol := color.RGBA{R: 226, G: 238, B: 252, A: 255}
+	ringCol := color.RGBA{R: 59, G: 130, B: 246, A: 255}
+	const r = float32(1.5)
+	const ir = 2
 	for _, pt := range pts {
 		cx, cy, _, cw := vp.TransformPoint(float32(pt.X), float32(pt.Y), float32(pt.Z))
 		if cw <= 1e-4 {
 			continue
 		}
-		px := int((cx/cw + 1) * halfW)
-		py := int((1 - cy/cw) * halfH)
-		for dy := -r - 1; dy <= r+1; dy++ {
-			for dx := -r - 1; dx <= r+1; dx++ {
-				x, y := px+dx, py+dy
-				if x < 0 || y < 0 || x >= fb.Width || y >= fb.Height {
+		fpx := (cx/cw + 1) * halfW
+		fpy := (1 - cy/cw) * halfH
+		px := int(math.Round(float64(fpx)))
+		py := int(math.Round(float64(fpy)))
+		for dy := -ir; dy <= ir; dy++ {
+			y := py + dy
+			if y < 0 || y >= fb.Height {
+				continue
+			}
+			for dx := -ir; dx <= ir; dx++ {
+				x := px + dx
+				if x < 0 || x >= fb.Width {
 					continue
 				}
-				d2 := dx*dx + dy*dy
-				switch {
-				case d2 <= (r-2)*(r-2):
-					fb.Image.SetRGBA(x, y, fillCol)
-				case d2 <= (r-1)*(r-1):
-					fb.Image.SetRGBA(x, y, accentCol)
-				case d2 <= r*r:
-					fb.Image.SetRGBA(x, y, ringCol)
+				ddx := float32(x) - fpx
+				ddy := float32(y) - fpy
+				dist := float32(math.Sqrt(float64(ddx*ddx + ddy*ddy)))
+				if dist > r+0.6 {
+					continue
 				}
+				col := fillCol
+				if dist > r-0.55 {
+					col = ringCol
+				}
+				cov := clamp01(r + 0.5 - dist)
+				off := y*stride + x*4
+				inv := 1.0 - cov
+				pix[off] = clampU8f(float32(col.R)*cov + float32(pix[off])*inv)
+				pix[off+1] = clampU8f(float32(col.G)*cov + float32(pix[off+1])*inv)
+				pix[off+2] = clampU8f(float32(col.B)*cov + float32(pix[off+2])*inv)
+				pix[off+3] = 255
 			}
 		}
 	}

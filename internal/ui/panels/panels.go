@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
@@ -22,6 +24,7 @@ import (
 	"github.com/cinderflaer/aerosym/internal/ui/dock"
 	"github.com/cinderflaer/aerosym/internal/ui/schema"
 	"github.com/cinderflaer/aerosym/internal/ui/theme"
+	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
 	"github.com/cinderflaer/aerosym/pkg/render/camera"
 	"github.com/cinderflaer/aerosym/pkg/render/gpuvk"
@@ -108,11 +111,97 @@ type ViewportPanel struct {
 	cachedOp   paint.ImageOp
 	lastAspect float64
 
-	dragging    bool
-	panMode     bool
-	gizmoAxis   int // -1 = none, 0=X, 1=Y, 2=Z
-	gizmoAccumM float64
-	lastPos     f32.Point
+	dragging      bool
+	panMode       bool
+	pressOnEmpty  bool
+	dragMovedPx   float64
+	pressPos      f32.Point
+	marqueeActive bool
+	marqueeStart  f32.Point
+	marqueeEnd    f32.Point
+	gizmoAxis     int // -1 = none, 0=X, 1=Y, 2=Z
+	gizmoAccumM   float64
+	lastPos       f32.Point
+}
+
+// ViewportPointerFilter returns the Gio pointer event filter for the 3D viewport,
+// including explicit non-zero ScrollY/ScrollX ranges required for Wayland/X11 wheel zoom.
+func ViewportPointerFilter(target event.Tag) pointer.Filter {
+	return pointer.Filter{
+		Target:  target,
+		Kinds:   pointer.Press | pointer.Drag | pointer.Release | pointer.Scroll,
+		ScrollY: pointer.ScrollRange{Min: -10000, Max: 10000},
+		ScrollX: pointer.ScrollRange{Min: -10000, Max: 10000},
+	}
+}
+
+// ViewportScrollZoomFactor converts a pointer scroll delta into a smooth clamped
+// multiplicative camera zoom factor suitable for both notched wheels and trackpads.
+func ViewportScrollZoomFactor(scrollY float32) float64 {
+	if scrollY == 0 {
+		return 1.0
+	}
+	f := math.Pow(1.0012, float64(scrollY))
+	if f < 0.82 {
+		f = 0.82
+	}
+	if f > 1.22 {
+		f = 1.22
+	}
+	return f
+}
+
+// ProjectGizmoAxisDelta projects a 2D mouse pixel delta (dxPx, dyPx) onto the
+// screen-space direction of a 3D world axis at origin, returning the 1:1 world-meter
+// translation delta (scaled by 0.2 when finePrecision is true).
+func ProjectGizmoAxisDelta(cam camera.State, origin math3d.Vec3, axis int, dxPx, dyPx float64, physW, physH int, finePrecision bool) float64 {
+	if physW < 1 || physH < 1 || axis < 0 || axis > 2 {
+		return 0
+	}
+	var dir math3d.Vec3
+	switch axis {
+	case 0:
+		dir = math3d.Vec3{X: 1}
+	case 1:
+		dir = math3d.Vec3{Y: 1}
+	case 2:
+		dir = math3d.Vec3{Z: 1}
+	}
+	aspect := float64(physW) / float64(physH)
+	vp := cam.ViewProj(aspect)
+	halfW, halfH := float64(physW)*0.5, float64(physH)*0.5
+
+	c0x, c0y, _, c0w := vp.TransformPoint(float32(origin.X), float32(origin.Y), float32(origin.Z))
+	p1 := origin.Add(dir)
+	c1x, c1y, _, c1w := vp.TransformPoint(float32(p1.X), float32(p1.Y), float32(p1.Z))
+	if c0w <= 1e-4 || c1w <= 1e-4 {
+		return 0
+	}
+	sx0 := (float64(c0x)/float64(c0w) + 1.0) * halfW
+	sy0 := (1.0 - float64(c0y)/float64(c0w)) * halfH
+	sx1 := (float64(c1x)/float64(c1w) + 1.0) * halfW
+	sy1 := (1.0 - float64(c1y)/float64(c1w)) * halfH
+
+	axSx := sx1 - sx0
+	axSy := sy1 - sy0
+	axLen := math.Hypot(axSx, axSy)
+	if axLen < 1e-4 {
+		return 0
+	}
+	axSx /= axLen
+	axSy /= axLen
+
+	projPx := dxPx*axSx + dyPx*axSy
+	dist := origin.Sub(cam.Eye()).Norm()
+	if dist < 1e-3 {
+		dist = cam.Distance
+	}
+	wpp := cam.WorldPerPixel(physH, dist)
+	deltaM := projPx * wpp
+	if finePrecision {
+		deltaM *= 0.2
+	}
+	return deltaM
 }
 
 func newViewportPanel(ctrl *app.Controller) *ViewportPanel {
@@ -168,10 +257,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	area := clip.Rect{Max: image.Pt(physW, physH)}.Push(gtx.Ops)
 	event.Op(gtx.Ops, p)
 	for {
-		ev, ok := gtx.Event(pointer.Filter{
-			Target: p,
-			Kinds:  pointer.Press | pointer.Drag | pointer.Release | pointer.Scroll,
-		})
+		ev, ok := gtx.Event(ViewportPointerFilter(p))
 		if !ok {
 			break
 		}
@@ -181,60 +267,94 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				p.dragging = true
 				p.gizmoAxis = -1
 				p.gizmoAccumM = 0
+				p.pressOnEmpty = false
+				p.dragMovedPx = 0
+				p.pressPos = pe.Position
+				p.marqueeActive = false
 				p.panMode = pe.Buttons.Contain(pointer.ButtonSecondary) || pe.Buttons.Contain(pointer.ButtonTertiary)
 				p.lastPos = pe.Position
 				if !p.panMode {
-					compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
-					if axis, isGizmo := pick.IsGizmoComp(compID); isGizmo && p.ctrl.SelectedComp > 0 {
-						p.gizmoAxis = axis
-						p.ctrl.ActiveGizmoAxis = axis
-						p.ctrl.RebuildScene()
-					} else if compID != 0 {
-						p.ctrl.SelectedComp = compID
-						p.ctrl.RebuildScene()
+					if pe.Modifiers.Contain(key.ModShift) {
+						p.marqueeActive = true
+						p.marqueeStart = pe.Position
+						p.marqueeEnd = pe.Position
+					} else {
+						compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
+						if axis, isGizmo := pick.IsGizmoComp(compID); isGizmo && p.ctrl.SelectedComp > 0 {
+							p.gizmoAxis = axis
+							p.ctrl.ActiveGizmoAxis = axis
+							p.ctrl.RebuildScene()
+						} else if compID != 0 {
+							p.ctrl.SelectedComp = compID
+							p.ctrl.SelectedHardwareID = ""
+							p.ctrl.RebuildScene()
+						} else {
+							p.pressOnEmpty = true
+						}
 					}
 				}
 			case pointer.Drag:
-				if p.gizmoAxis >= 0 {
-					dxPx := float64(pe.Position.X - p.lastPos.X)
-					dyPx := float64(pe.Position.Y - p.lastPos.Y)
-					scale := p.ctrl.Camera.Distance * 0.0025
-					deltaM := dxPx * scale
-					if p.gizmoAxis == 2 {
-						deltaM = -dyPx * scale
+				dxPx := float64(pe.Position.X - p.lastPos.X)
+				dyPx := float64(pe.Position.Y - p.lastPos.Y)
+				p.dragMovedPx += math.Hypot(dxPx, dyPx)
+				if p.marqueeActive {
+					p.marqueeEnd = pe.Position
+					p.lastPos = pe.Position
+					p.ctrl.MarkDirty(app.DirtyCamera)
+				} else if p.gizmoAxis >= 0 {
+					origin := p.ctrl.Camera.Target
+					if sc := p.ctrl.Scene(); sc != nil && sc.Gizmo != nil {
+						origin = sc.Gizmo.Origin
 					}
+					deltaM := ProjectGizmoAxisDelta(
+						p.ctrl.Camera,
+						origin,
+						p.gizmoAxis,
+						dxPx, dyPx,
+						physW, physH,
+						pe.Modifiers.Contain(key.ModShift),
+					)
 					p.gizmoAccumM += deltaM
 					p.lastPos = pe.Position
 					p.applyGizmoDrag(p.gizmoAxis, deltaM)
 				} else if p.dragging {
 					if p.panMode {
-						dxNorm := float64(pe.Position.X-p.lastPos.X) / float64(max(physW, 1))
-						dyNorm := float64(pe.Position.Y-p.lastPos.Y) / float64(max(physH, 1))
-						p.ctrl.Camera.Pan(dxNorm, dyNorm)
+						wpp := p.ctrl.Camera.WorldPerPixel(physH, p.ctrl.Camera.Distance)
+						p.ctrl.Camera.PanWorld(dxPx*wpp, dyPx*wpp)
 					} else {
-						dx := float64(pe.Position.X-p.lastPos.X) * 0.008
-						dy := float64(pe.Position.Y-p.lastPos.Y) * 0.008
-						p.ctrl.Camera.Orbit(-dx, dy)
+						const orbitRadPerPx = 0.0042
+						p.ctrl.Camera.Orbit(-dxPx*orbitRadPerPx, dyPx*orbitRadPerPx)
 					}
 					p.lastPos = pe.Position
 					p.ctrl.MarkDirty(app.DirtyCamera)
 				}
 			case pointer.Release:
-				if p.gizmoAxis >= 0 {
+				if p.marqueeActive {
+					p.marqueeEnd = pe.Position
+					p.marqueeActive = false
+					if math.Abs(float64(p.marqueeEnd.X-p.marqueeStart.X)) > 4 || math.Abs(float64(p.marqueeEnd.Y-p.marqueeStart.Y)) > 4 {
+						p.SelectInBox(p.marqueeStart, p.marqueeEnd, physW, physH)
+					}
+				} else if p.gizmoAxis >= 0 {
 					p.gizmoAxis = -1
 					p.ctrl.ActiveGizmoAxis = -1
 					p.ctrl.RebuildScene()
+				} else if p.pressOnEmpty && p.dragMovedPx <= 4.0 {
+					if p.ctrl.SelectedComp != 0 || p.ctrl.SelectedHardwareID != "" {
+						p.ctrl.SelectedComp = 0
+						p.ctrl.SelectedHardwareID = ""
+						p.ctrl.RebuildScene()
+					}
 				}
 				p.dragging = false
 				p.panMode = false
+				p.pressOnEmpty = false
 				p.ctrl.MarkDirty(app.DirtyCamera)
 			case pointer.Scroll:
-				if pe.Scroll.Y > 0 {
-					p.ctrl.Camera.Zoom(1.12)
-				} else if pe.Scroll.Y < 0 {
-					p.ctrl.Camera.Zoom(0.89)
+				if pe.Scroll.Y != 0 {
+					p.ctrl.Camera.Zoom(ViewportScrollZoomFactor(pe.Scroll.Y))
+					p.ctrl.MarkDirty(app.DirtyCamera)
 				}
-				p.ctrl.MarkDirty(app.DirtyCamera)
 			}
 		}
 	}
@@ -306,8 +426,140 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 
 	p.cachedOp.Add(gtx.Ops)
 	paint.PaintOp{}.Add(gtx.Ops)
+
+	// Draw translucent steel-blue 2D marquee selection box while Shift+Dragging
+	if p.marqueeActive {
+		x0 := int(math.Round(float64(min(p.marqueeStart.X, p.marqueeEnd.X))))
+		y0 := int(math.Round(float64(min(p.marqueeStart.Y, p.marqueeEnd.Y))))
+		x1 := int(math.Round(float64(max(p.marqueeStart.X, p.marqueeEnd.X))))
+		y1 := int(math.Round(float64(max(p.marqueeStart.Y, p.marqueeEnd.Y))))
+		if x0 < 0 {
+			x0 = 0
+		}
+		if y0 < 0 {
+			y0 = 0
+		}
+		if x1 > physW {
+			x1 = physW
+		}
+		if y1 > physH {
+			y1 = physH
+		}
+		if x1 > x0 && y1 > y0 {
+			fill := color.NRGBA{R: 59, G: 130, B: 246, A: 45}
+			border := color.NRGBA{R: 59, G: 130, B: 246, A: 255}
+			paint.FillShape(gtx.Ops, fill, clip.Rect{Min: image.Pt(x0, y0), Max: image.Pt(x1, y1)}.Op())
+			paint.FillShape(gtx.Ops, border, clip.Rect{Min: image.Pt(x0, y0), Max: image.Pt(x1, min(y0+1, y1))}.Op())
+			paint.FillShape(gtx.Ops, border, clip.Rect{Min: image.Pt(x0, max(y0, y1-1)), Max: image.Pt(x1, y1)}.Op())
+			paint.FillShape(gtx.Ops, border, clip.Rect{Min: image.Pt(x0, y0), Max: image.Pt(min(x0+1, x1), y1)}.Op())
+			paint.FillShape(gtx.Ops, border, clip.Rect{Min: image.Pt(max(x0, x1-1), y0), Max: image.Pt(x1, y1)}.Op())
+		}
+	}
+
 	area.Pop()
 	return layout.Dimensions{Size: image.Pt(physW, physH)}
+}
+
+// SelectInBox selects the best matching airframe component or hardware item
+// inside the dragged 2D screen-space marquee rectangle.
+func (p *ViewportPanel) SelectInBox(start, end f32.Point, physW, physH int) bool {
+	if p.ctrl == nil || physW < 2 || physH < 2 {
+		return false
+	}
+	x0 := max(0, int(math.Floor(float64(min(start.X, end.X)))))
+	y0 := max(0, int(math.Floor(float64(min(start.Y, end.Y)))))
+	x1 := min(physW-1, int(math.Ceil(float64(max(start.X, end.X)))))
+	y1 := min(physH-1, int(math.Ceil(float64(max(start.Y, end.Y)))))
+	if x1 <= x0 || y1 <= y0 {
+		return false
+	}
+
+	// 1. Sample the hardware/software pick buffer across the marquee box.
+	stepX := max(1, (x1-x0)/24)
+	stepY := max(1, (y1-y0)/24)
+	if stepX > 6 {
+		stepX = 6
+	}
+	if stepY > 6 {
+		stepY = 6
+	}
+	counts := make(map[uint32]int, 8)
+	for y := y0; y <= y1; y += stepY {
+		for x := x0; x <= x1; x += stepX {
+			cid, _ := p.pickAt(x, y)
+			if cid == 0 {
+				continue
+			}
+			if _, isGizmo := pick.IsGizmoComp(cid); isGizmo {
+				continue
+			}
+			counts[cid]++
+		}
+	}
+	var bestComp uint32
+	bestHits := 0
+	for cid, hits := range counts {
+		if hits > bestHits || (hits == bestHits && cid < bestComp) {
+			bestHits = hits
+			bestComp = cid
+		}
+	}
+	if bestComp != 0 {
+		p.ctrl.SelectedComp = bestComp
+		p.ctrl.SelectedHardwareID = ""
+		p.ctrl.RebuildScene()
+		return true
+	}
+
+	// 2. Fallback: project component and hardware centers into screen space.
+	aspect := float64(physW) / float64(physH)
+	vp := p.ctrl.Camera.ViewProj(aspect)
+	halfW, halfH := float64(physW)*0.5, float64(physH)*0.5
+	inBox := func(pt math3d.Vec3) bool {
+		cx, cy, _, cw := vp.TransformPoint(float32(pt.X), float32(pt.Y), float32(pt.Z))
+		if cw <= 1e-4 {
+			return false
+		}
+		sx := (float64(cx)/float64(cw) + 1.0) * halfW
+		sy := (1.0 - float64(cy)/float64(cw)) * halfH
+		return sx >= float64(x0) && sx <= float64(x1) && sy >= float64(y0) && sy <= float64(y1)
+	}
+
+	cur := p.ctrl.Store.Snapshot()
+	for i, f := range cur.Geometry.Fuselages {
+		pt := f.OriginCAD
+		if len(f.Sections) > 0 {
+			mid := f.Sections[len(f.Sections)/2]
+			pt = math3d.Vec3{X: mid.StationX, Y: 0, Z: mid.CenterZ}
+		}
+		if inBox(pt) {
+			p.ctrl.SelectedComp = uint32(i + 1)
+			p.ctrl.SelectedHardwareID = ""
+			p.ctrl.RebuildScene()
+			return true
+		}
+	}
+	nFus := len(cur.Geometry.Fuselages)
+	for i, w := range cur.Geometry.Wings {
+		pt := w.OriginCAD
+		if inBox(pt) || (w.Symmetric && inBox(math3d.Vec3{X: pt.X, Y: -pt.Y, Z: pt.Z})) {
+			p.ctrl.SelectedComp = uint32(nFus + i + 1)
+			p.ctrl.SelectedHardwareID = ""
+			p.ctrl.RebuildScene()
+			return true
+		}
+	}
+	if hw := p.ctrl.LiveHardware; hw != nil {
+		for _, it := range hw.Items {
+			if inBox(it.PositionCAD) {
+				p.ctrl.SelectedComp = 0
+				p.ctrl.SelectedHardwareID = it.ID
+				p.ctrl.RebuildScene()
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (p *ViewportPanel) applyGizmoDrag(axis int, deltaM float64) {
