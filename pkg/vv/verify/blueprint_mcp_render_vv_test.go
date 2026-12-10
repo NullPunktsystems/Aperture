@@ -133,10 +133,10 @@ func TestVV_BlueprintTDPAndDFMGates(t *testing.T) {
 func TestVV_MCPComplianceAndMDAOSmoke(t *testing.T) {
 	ctx := context.Background()
 
-	// 1. 52-Tool MCP Schema Registry Audit
+	// 1. MCP Schema Registry Audit (>= 52 baseline tools; 58 with radar/stealth)
 	tools := mcp.ToolSchemaRegistry()
-	if len(tools) != 52 {
-		t.Fatalf("expected exactly 52 registered MCP tools, got %d", len(tools))
+	if len(tools) < 52 {
+		t.Fatalf("expected >= 52 registered MCP tools, got %d", len(tools))
 	}
 	seen := make(map[string]bool, len(tools))
 	for _, td := range tools {
