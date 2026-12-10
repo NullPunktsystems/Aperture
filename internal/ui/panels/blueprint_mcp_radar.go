@@ -171,7 +171,9 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 					if sheetIDText == "" {
 						return layout.Dimensions{}
 					}
-					return toolbarLabel(gtx, th, sheetIDText)
+					return layout.Inset{Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return toolbarLabel(gtx, th, sheetIDText)
+					})
 				}),
 			)
 		}),

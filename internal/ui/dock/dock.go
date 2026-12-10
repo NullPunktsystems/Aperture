@@ -411,7 +411,8 @@ func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[Pa
 			return n.tabClicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Stack{Alignment: layout.S}.Layout(gtx,
 					layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(7), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.Y = 0
+						return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(4), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							lbl := material.Body2(th.Mat, title)
 							lbl.TextSize = unit.Sp(11)
 							lbl.MaxLines = 1

@@ -85,4 +85,36 @@ func TestUnixSocketNDJSONRoundtrip(t *testing.T) {
 	if b64, _ := ssm["png_base64"].(string); len(b64) < 100 {
 		t.Fatalf("expected non-empty PNG base64 from ide.debug_screenshot")
 	}
+
+	// Verify live Wingform Evolution + Apply over IPC
+	evoResp := call(7, "ide.debug_control", map[string]any{
+		"aircraft":     "5thgen",
+		"mode":         "optimize",
+		"run_evo_wing": true,
+		"apply_evo":    true,
+	})
+	em, _ := evoResp.Result.(map[string]any)
+	evoRes, ok := em["evo_result"].(map[string]any)
+	if !ok || evoRes["part"] != "wing_planform" {
+		t.Fatalf("expected wing_planform evo_result, got %+v", em)
+	}
+	if ctrl.LiveEvo.Result == nil || ctrl.LiveEvo.AppliedNote == "" {
+		t.Fatalf("expected LiveEvo.Result and AppliedNote preserved after apply_evo")
+	}
+
+	// Verify unknown run_evo_part is rejected with RPC -32602
+	rawBad, _ := json.Marshal(map[string]any{"run_evo_part": "invalid_part_xyz"})
+	if err := enc.Encode(ipc.RPCRequest{JSONRPC: "2.0", ID: 8, Method: "ide.debug_control", Params: rawBad}); err != nil {
+		t.Fatalf("encode invalid run_evo_part: %v", err)
+	}
+	if !dec.Scan() {
+		t.Fatalf("no response for invalid run_evo_part")
+	}
+	var badResp ipc.RPCResponse
+	if err := json.Unmarshal(dec.Bytes(), &badResp); err != nil {
+		t.Fatalf("decode invalid run_evo_part: %v", err)
+	}
+	if badResp.Error == nil || badResp.Error.Code != -32602 {
+		t.Fatalf("expected RPC -32602 for unknown run_evo_part, got %+v", badResp)
+	}
 }

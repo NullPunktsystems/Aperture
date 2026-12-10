@@ -440,9 +440,13 @@ func (p *TelemetryStripPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 			} else if p.channel == 2 {
 				yLabel, yUnit, sName = "Mach", "", "Mach"
 			}
+			sampleWord := "samples"
+			if len(hist) == 1 {
+				sampleWord = "sample"
+			}
 			return charts.Layout(gtx, th, plot.PlotSpec{
 				Kind:   plot.KindLine,
-				Title:  fmt.Sprintf("Live 6-DOF RK4 %s (%s, %d samples)", sName, p.ctrl.LiveFlight.ActiveManeuver, len(hist)),
+				Title:  fmt.Sprintf("Live 6-DOF RK4 %s (%s, %d %s)", sName, p.ctrl.LiveFlight.ActiveManeuver, len(hist), sampleWord),
 				XAxis:  plot.AxisSpec{Label: "Time", Unit: "s"},
 				YAxis:  plot.AxisSpec{Label: yLabel, Unit: yUnit},
 				Series: []plot.SeriesData{{Name: sName, X: xs, Y: ys}},

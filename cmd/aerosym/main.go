@@ -675,8 +675,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			if len(docTabClicks) != len(uiSchema.Workspaces.DocTabs) {
 				docTabClicks = make([]widget.Clickable, len(uiSchema.Workspaces.DocTabs))
 			}
-			if ctrl.ActiveDocTab < 0 || ctrl.ActiveDocTab >= len(uiSchema.Workspaces.DocTabs) {
-				ctrl.ActiveDocTab = 0
+			activeTab := ctrl.GetActiveDocTab()
+			if activeTab < 0 || activeTab >= len(uiSchema.Workspaces.DocTabs) {
+				activeTab = 0
+				ctrl.SetActiveDocTab(0)
 			}
 
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
@@ -857,7 +859,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									tabLabels[i] = dt.Label
 								}
 								centerRows = append(centerRows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.DocTabBar(gtx, th, tabLabels, ctrl.ActiveDocTab, docTabClicks, func(idx int) {
+									return components.DocTabBar(gtx, th, tabLabels, activeTab, docTabClicks, func(idx int) {
 										if idx >= 0 && idx < len(uiSchema.Workspaces.DocTabs) {
 											setDocTabByID(uiSchema.Workspaces.DocTabs[idx].ID)
 										}
@@ -866,8 +868,8 @@ func run(w *gioapp.Window, opts launchOpts) error {
 
 								// Center Active Document View (switches to clean vertical stack when center width < 680dp)
 								activeKey := "cad_viewport_only"
-								if ctrl.ActiveDocTab >= 0 && ctrl.ActiveDocTab < len(uiSchema.Workspaces.DocTabs) {
-									activeKey = uiSchema.Workspaces.DocTabs[ctrl.ActiveDocTab].LayoutKey
+								if activeTab >= 0 && activeTab < len(uiSchema.Workspaces.DocTabs) {
+									activeKey = uiSchema.Workspaces.DocTabs[activeTab].LayoutKey
 								}
 								centerWidthDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
 								var activeLayout *dock.WorkspaceLayout

@@ -320,6 +320,7 @@ func mutateModelForCandidate(m *model.AircraftModel, cand Candidate) error {
 			w.Sections[i].TwistRad = twistTip * eta
 			w.Sections[i].Dihedral = dihedral
 		}
+		w.Sections[0].SweepRad = sweepRad
 		w.Sections[0].Dihedral = dihedral
 
 		// Recompute ReferenceGeom SRef, BRef, CRef

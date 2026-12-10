@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	"github.com/cinderflaer/aerosym/internal/ui/app"
+	"github.com/cinderflaer/aerosym/pkg/evo"
 	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
 	"github.com/cinderflaer/aerosym/pkg/render"
@@ -287,12 +288,16 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 			CycleUnits      bool    `json:"cycle_units,omitempty"`
 			ToggleMachCone  bool    `json:"toggle_mach_cone,omitempty"`
 			ToggleSlice     bool    `json:"toggle_slice,omitempty"`
+			RunEvoWing      bool    `json:"run_evo_wing,omitempty"`
+			RunEvoPart      string  `json:"run_evo_part,omitempty"`
+			ApplyEvo        bool    `json:"apply_evo,omitempty"`
 		}
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			resp.Error = &RPCError{Code: -32602, Message: err.Error()}
 			return resp
 		}
 		applied := []string{}
+		var evoSummary map[string]any
 		if p.Aircraft != "" {
 			if err := s.ctrl.LoadReferenceAircraft(strings.ToLower(p.Aircraft)); err != nil {
 				resp.Error = &RPCError{Code: -32002, Message: err.Error()}
@@ -302,24 +307,34 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 		}
 		if p.Mode != "" {
 			switch strings.ToLower(p.Mode) {
-			case "cad", "1":
-				s.ctrl.Mode = app.ModeCAD
-			case "aero", "2":
-				s.ctrl.Mode = app.ModeAero
+			case "cad", "model", "3d", "1":
+				s.ctrl.SetWorkspace(app.WorkspaceModel)
+				s.ctrl.SetActiveDocTab(0)
+			case "aero", "analyze", "2":
+				s.ctrl.SetAnalyzeSubTab(0)
+				s.ctrl.SetActiveDocTab(1)
+			case "prop":
+				s.ctrl.SetAnalyzeSubTab(1)
+				s.ctrl.SetActiveDocTab(2)
 			case "struct", "struct_prop", "3":
-				s.ctrl.Mode = app.ModeStructProp
-			case "flight", "flight_fbw", "4":
-				s.ctrl.Mode = app.ModeFlightFBW
-			case "blueprint", "5":
-				s.ctrl.Mode = app.ModeBlueprint
-			case "mcp", "ai_mcp", "6":
-				s.ctrl.Mode = app.ModeAIMCP
-			case "radar", "stealth_radar", "7":
-				s.ctrl.Mode = app.ModeStealthRadar
-			case "evo", "evolution", "8":
-				s.ctrl.Mode = app.ModeEvolution
+				s.ctrl.SetAnalyzeSubTab(2)
+				s.ctrl.SetActiveDocTab(3)
+			case "radar", "stealth", "stealth_radar", "7":
+				s.ctrl.SetAnalyzeSubTab(3)
+				s.ctrl.SetActiveDocTab(4)
+			case "fly", "flight", "flight_fbw", "fbw", "4":
+				s.ctrl.SetWorkspace(app.WorkspaceFly)
+				s.ctrl.SetActiveDocTab(5)
+			case "evo", "optimize", "evolution", "gpu", "8":
+				s.ctrl.SetWorkspace(app.WorkspaceOptimize)
+				s.ctrl.SetActiveDocTab(6)
+			case "blueprint", "export", "bp", "dfm", "tdp", "5":
+				s.ctrl.SetExportSubTab(0)
+				s.ctrl.SetActiveDocTab(7)
+			case "plm", "requirements", "req", "mcp", "ai_mcp", "6":
+				s.ctrl.SetExportSubTab(2)
+				s.ctrl.SetActiveDocTab(8)
 			}
-			s.ctrl.MarkDirty(app.DirtyLayout)
 			applied = append(applied, "mode="+s.ctrl.Mode.Key())
 		}
 		if p.Shading != "" {
@@ -393,12 +408,73 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 			s.ctrl.MarkDirty(app.DirtyTheme)
 			applied = append(applied, "units=cycle")
 		}
-		resp.Result = map[string]any{
+		if p.RunEvoWing || p.RunEvoPart != "" {
+			part := evo.PartWingPlanform
+			if p.RunEvoPart != "" {
+				switch strings.ToLower(strings.TrimSpace(p.RunEvoPart)) {
+				case "airfoil", "airfoil_cst":
+					part = evo.PartAirfoilCST
+				case "wing", "wing_planform", "wing+lo":
+					part = evo.PartWingPlanform
+				case "rib", "wingbox_rib", "wingbox_rib_topology", "simp":
+					part = evo.PartWingboxRibTopology
+				case "nose", "stealth_chine", "stealth_chine_tail":
+					part = evo.PartStealthChineTail
+				case "nozzle", "sduct", "sduct_nozzle":
+					part = evo.PartSDuctNozzle
+				default:
+					resp.Error = &RPCError{Code: -32602, Message: fmt.Sprintf("invalid run_evo_part: %q", p.RunEvoPart)}
+					return resp
+				}
+			}
+			s.ctrl.SetEvoPart(part)
+			res, err := s.ctrl.RunEvolutionNow()
+			if err != nil {
+				resp.Error = &RPCError{Code: -32003, Message: "evolution failed: " + err.Error()}
+				return resp
+			}
+			surrogateUsed := false
+			evalsSaved := 0
+			if n := len(res.History); n > 0 {
+				surrogateUsed = res.History[n-1].SurrogateEnabled
+				for _, h := range res.History {
+					evalsSaved += h.ExactEvalsSaved
+				}
+			}
+			evoSummary = map[string]any{
+				"part":             string(part),
+				"backend":          string(res.BackendUsed),
+				"elapsed_ms":       res.ElapsedMS,
+				"generations":      len(res.History),
+				"pareto_size":      len(res.ParetoFront),
+				"surrogate_used":   surrogateUsed,
+				"evals_saved":      evalsSaved,
+				"baseline_score":   res.Baseline.ScalarScore,
+				"best_score":       res.Best.ScalarScore,
+				"baseline_metrics": res.Baseline.Metrics,
+				"best_metrics":     res.Best.Metrics,
+				"best_genome":      res.Best.Genome,
+			}
+			applied = append(applied, "run_evo="+string(part))
+		}
+		if p.ApplyEvo {
+			if err := s.ctrl.ApplyBestEvoCandidate(); err != nil {
+				resp.Error = &RPCError{Code: -32004, Message: "apply_evo failed: " + err.Error()}
+				return resp
+			}
+			s.ctrl.RebuildScene()
+			applied = append(applied, "apply_evo=ok")
+		}
+		resMap := map[string]any{
 			"status":  "ok",
 			"applied": applied,
 			"mode":    s.ctrl.Mode.Key(),
 			"ref_id":  s.ctrl.ActiveRefID,
 		}
+		if evoSummary != nil {
+			resMap["evo_result"] = evoSummary
+		}
+		resp.Result = resMap
 	case "ide.debug_screenshot":
 		var p struct {
 			Width  int    `json:"width"`

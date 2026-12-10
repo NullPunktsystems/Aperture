@@ -33,8 +33,12 @@ func flatToolbar(gtx layout.Context, th *theme.Theme, heightDp int, children ...
 
 	barGtx := gtx
 	barGtx.Constraints = layout.Exact(image.Pt(w, h))
-	layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(barGtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+	layout.W.Layout(barGtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min = image.Point{}
+		gtx.Constraints.Max = image.Pt(w, h)
+		return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+		})
 	})
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }
@@ -357,7 +361,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 		{"BPR", bprStr},
 		{"OPR", oprStr},
 		{"T4 (Turbine Inlet)", t4Str},
-		{"Operating Point", fmt.Sprintf("M %.2f · %.1f km · %s", pr.Mach, pr.AltM/1000.0, pr.EngineName)},
+		{"Operating Point", fmt.Sprintf("M %.2f · %.1f km · %s", pr.Mach, pr.AltM/1000.0, shortComponentName(pr.EngineName))},
 	}
 
 	var rows []layout.Widget
@@ -397,6 +401,16 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 	altLabels := [3]string{"Sea Level", "10 km", "15 km"}
 	altVals := [3]float64{0.0, 10000.0, 15000.0}
 
+	// Build live SAE station Tt & Pt profile series for the lower propulsion chart
+	staX := make([]float64, 0, len(pr.Stations))
+	staT := make([]float64, 0, len(pr.Stations))
+	staP := make([]float64, 0, len(pr.Stations))
+	for i, st := range pr.Stations {
+		staX = append(staX, float64(i))
+		staT = append(staT, st.Tt)
+		staP = append(staP, st.Pt/1000.0)
+	}
+
 	p.list.Axis = layout.Vertical
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -429,10 +443,45 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 			}
 			return flatToolbar(gtx, th, 26, tb...)
 		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+		layout.Flexed(0.56, func(gtx layout.Context) layout.Dimensions {
 			return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 				return rows[i](gtx)
 			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			sz := image.Pt(gtx.Constraints.Max.X, 1)
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
+			return layout.Dimensions{Size: sz}
+		}),
+		layout.Flexed(0.44, func(gtx layout.Context) layout.Dimensions {
+			if len(staX) < 2 {
+				return textLinesPanel(gtx, th, []string{"Computing SAE station thermodynamic profile..."})
+			}
+			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+				layout.Flexed(0.5, func(gtx layout.Context) layout.Dimensions {
+					return charts.Layout(gtx, th, plot.PlotSpec{
+						Kind:   plot.KindLine,
+						Title:  "SAE Station Total Temperature",
+						XAxis:  plot.AxisSpec{Label: "SAE Station Index"},
+						YAxis:  plot.AxisSpec{Label: "Tt", Unit: "K"},
+						Series: []plot.SeriesData{{Name: "Tt (K)", X: staX, Y: staT}},
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					sz := image.Pt(1, gtx.Constraints.Max.Y)
+					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
+					return layout.Dimensions{Size: sz}
+				}),
+				layout.Flexed(0.5, func(gtx layout.Context) layout.Dimensions {
+					return charts.Layout(gtx, th, plot.PlotSpec{
+						Kind:   plot.KindLine,
+						Title:  "SAE Station Total Pressure",
+						XAxis:  plot.AxisSpec{Label: "SAE Station Index"},
+						YAxis:  plot.AxisSpec{Label: "Pt", Unit: "kPa"},
+						Series: []plot.SeriesData{{Name: "Pt (kPa)", X: staX, Y: staP}},
+					})
+				}),
+			)
 		}),
 	)
 }

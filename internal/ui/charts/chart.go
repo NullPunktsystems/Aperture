@@ -28,8 +28,8 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 	if sz.X < 60 || sz.Y < 70 {
 		return layout.Dimensions{Size: sz}
 	}
-	headerH := gtx.Dp(unit.Dp(24))
-	footerPad := gtx.Dp(unit.Dp(14))
+	headerH := gtx.Dp(unit.Dp(34))
+	footerPad := gtx.Dp(unit.Dp(26))
 	// Auto-pad Y-axis max (+12% headroom) when not explicitly fixed so peaks never clip at top border
 	if spec.YAxis.Min == nil && spec.YAxis.Max == nil && len(spec.Series) > 0 {
 		yMin, yMax := math.Inf(1), math.Inf(-1)
@@ -114,7 +114,15 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 	}
 
 	// Strict clipping around all contours, series curves, and data points
-	palette := []color.NRGBA{th.Pal.AccentPrimary, th.Pal.SelectionCAD, th.Pal.StatusNominal, th.Pal.AIGhostAccent, th.Pal.StatusCritical}
+	// High-contrast 6-color engineering palette so multi-series charts never reuse identical hues
+	palette := []color.NRGBA{
+		th.Pal.AccentPrimary,
+		{R: 0xF5, G: 0x9E, B: 0x0B, A: 0xFF}, // Amber
+		th.Pal.StatusNominal,
+		{R: 0xC0, G: 0x84, B: 0xFC, A: 0xFF}, // Violet
+		th.Pal.StatusCritical,
+		{R: 0x14, G: 0xB8, B: 0xA6, A: 0xFF}, // Teal
+	}
 	plotClip := clip.Rect(plotBox).Push(gtx.Ops)
 
 	// Marching-squares contours
@@ -193,7 +201,7 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 		}
 		lastTickX = px
 		txt := fmt.Sprintf("%.3g", xt)
-		drawTextAt(gtx, th, txt, px-14, plotBox.Max.Y+5, unit.Sp(9), th.Pal.TextSecondary)
+		drawTextAt(gtx, th, txt, px-14, plotBox.Max.Y+4, unit.Sp(9), th.Pal.TextSecondary)
 	}
 
 	// Numeric Y-axis tick marks & labels
@@ -214,47 +222,70 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 		drawTextAt(gtx, th, txt, max(4, plotBox.Min.X-46), py-6, unit.Sp(9), th.Pal.TextSecondary)
 	}
 
-	// X-axis title with units (centered cleanly below X ticks with zero overlap)
+	// X-axis title with units (centered cleanly below X ticks with generous separation)
 	if xTitle := formatAxisTitle(spec.XAxis); xTitle != "" {
 		tx := plotBox.Min.X + plotBox.Dx()/2 - len(xTitle)*3
-		ty := min(sz.Y-13, plotBox.Max.Y+18)
+		ty := min(sz.Y-14, plotBox.Max.Y+20)
 		drawTextAt(gtx, th, xTitle, max(4, tx), ty, unit.Sp(10), th.Pal.TextSecondary)
 	}
 
-	// Y-axis title with units cleanly in the dedicated top header band (left side)
+	// Y-axis title with units cleanly in row 2 of the top header band (left side)
 	if yTitle := formatAxisTitle(spec.YAxis); yTitle != "" {
-		drawTextAt(gtx, th, yTitle, 6, max(4, headerH-12), unit.Sp(9), th.Pal.TextSecondary)
+		drawTextAt(gtx, th, yTitle, 6, max(18, headerH-13), unit.Sp(9), th.Pal.TextSecondary)
 	}
 
-	// Chart Title cleanly in the top header band (aligned with plotBox left)
+	// Chart Title cleanly in row 1 of the top header band (aligned with plotBox left)
 	if spec.Title != "" {
-		drawTextAt(gtx, th, spec.Title, max(8, plotBox.Min.X), 4, unit.Sp(11), th.Pal.TextPrimary)
+		drawTextAt(gtx, th, spec.Title, max(8, plotBox.Min.X), 3, unit.Sp(11), th.Pal.TextPrimary)
 	}
 
-	// Series color legend (top-right inside plot area)
-	if len(spec.Series) > 0 && plotBox.Dx() > 140 {
-		legX := plotBox.Max.X - 10
-		legY := plotBox.Min.Y + 6
+	// Series color legend rendered horizontally in the dedicated top-right header band
+	// (never collides with curves, never overlaps vertically, dynamically measured to avoid truncation)
+	if len(spec.Series) > 0 && plotBox.Dx() > 120 {
+		type legItem struct {
+			name string
+			col  color.NRGBA
+			w    int
+		}
+		var items []legItem
 		for si, s := range spec.Series {
 			if s.Name == "" {
 				continue
 			}
-			col := seriesColor(s, si, palette)
-			labelW := len(s.Name)*6 + 18
-			xStart := max(plotBox.Min.X+6, legX-labelW)
-			// Legend background pill
-			paint.FillShape(gtx.Ops, color.NRGBA{R: th.Pal.BgPanel.R, G: th.Pal.BgPanel.G, B: th.Pal.BgPanel.B, A: 215}, clip.Rect{
-				Min: image.Pt(xStart-3, legY-1), Max: image.Pt(min(plotBox.Max.X-2, xStart+labelW), legY+13),
-			}.Op())
-			// Color swatch
-			paint.FillShape(gtx.Ops, col, clip.Rect{
-				Min: image.Pt(xStart, legY+4), Max: image.Pt(xStart+10, legY+7),
-			}.Op())
-			drawTextAt(gtx, th, s.Name, xStart+14, legY, unit.Sp(9), th.Pal.TextPrimary)
-			legY += 15
-			if legY > plotBox.Max.Y-18 {
+			// Measure exact text width via op.Record
+			mGtx := gtx
+			mGtx.Constraints.Min = image.Point{}
+			mGtx.Constraints.Max = image.Pt(400, 20)
+			rec := op.Record(mGtx.Ops)
+			lbl := material.Body2(th.Mat, s.Name)
+			lbl.TextSize = unit.Sp(9)
+			lbl.MaxLines = 1
+			dims := lbl.Layout(mGtx)
+			_ = rec.Stop()
+			items = append(items, legItem{
+				name: s.Name,
+				col:  seriesColor(s, si, palette),
+				w:    dims.Size.X + 18,
+			})
+		}
+		// Place right-to-left on row 2 of header (y = headerH - 14) so it never collides with title or plot curves
+		curX := plotBox.Max.X
+		legY := max(18, headerH-14)
+		minX := plotBox.Min.X + 72
+		for i := len(items) - 1; i >= 0; i-- {
+			it := items[i]
+			xStart := curX - it.w
+			if xStart < minX && i < len(items)-1 {
 				break
 			}
+			if xStart < plotBox.Min.X {
+				xStart = plotBox.Min.X
+			}
+			paint.FillShape(gtx.Ops, it.col, clip.Rect{
+				Min: image.Pt(xStart, legY+4), Max: image.Pt(xStart+10, legY+7),
+			}.Op())
+			drawTextAt(gtx, th, it.name, xStart+13, legY, unit.Sp(9), th.Pal.TextPrimary)
+			curX = xStart - 10
 		}
 	}
 

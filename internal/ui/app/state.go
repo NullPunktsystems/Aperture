@@ -392,6 +392,22 @@ func (c *Controller) Scene() *scene.Scene {
 	return c.sceneSnap.Load()
 }
 
+// SetActiveDocTab updates the active top-level document tab index in a concurrency-safe manner.
+func (c *Controller) SetActiveDocTab(idx int) {
+	c.mu.Lock()
+	c.ActiveDocTab = idx
+	c.mu.Unlock()
+	c.MarkDirty(DirtyLayout)
+}
+
+// GetActiveDocTab returns the active top-level document tab index in a concurrency-safe manner.
+func (c *Controller) GetActiveDocTab() int {
+	c.mu.RLock()
+	v := c.ActiveDocTab
+	c.mu.RUnlock()
+	return v
+}
+
 // CommitEdit applies a reversible model.Command to Store and refreshes all live physics.
 func (c *Controller) CommitEdit(cmd model.Command) error {
 	if _, _, err := c.Store.Commit(cmd); err != nil {

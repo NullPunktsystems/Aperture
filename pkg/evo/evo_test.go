@@ -2,6 +2,7 @@ package evo
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -286,5 +287,47 @@ func TestPretrainedColabL4WarmStartScreening(t *testing.T) {
 		}
 		t.Logf("Pretrained Colab L4 warm-start (%s): gen1 R2=%.4f savedEvals=%d bestScore=%.2f",
 			part, events[0].SurrogateR2, events[len(events)-1].ExactEvalsSaved, res.Best.ScalarScore)
+	}
+}
+
+func TestApplyWingPlanformPropagatesAllParameters(t *testing.T) {
+	f16, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatalf("Ref3F16 failed: %v", err)
+	}
+	store, err := model.NewStore(f16)
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+	cand := Candidate{
+		ID:          "test-wing-01",
+		Part:        PartWingPlanform,
+		ScalarScore: 42.0,
+		// [halfSpanM, sweepRad, taper, twistTipRad, dihedralRad]
+		Genome: []float64{5.25, 0.88357, 0.22, -0.04, -0.03},
+	}
+	cmd := ApplyCandidateToModel(store.Snapshot(), cand)
+	if _, _, err := store.Commit(cmd); err != nil {
+		t.Fatalf("Commit wing planform candidate failed: %v", err)
+	}
+	got := store.Snapshot()
+	w := got.Geometry.Wings[0]
+	s0 := w.Sections[0]
+	sLast := w.Sections[len(w.Sections)-1]
+
+	if math.Abs(sLast.SpanY-5.25) > 1e-6 {
+		t.Fatalf("halfSpan not applied: got %.6f want 5.25", sLast.SpanY)
+	}
+	if math.Abs(s0.SweepRad-0.88357) > 1e-6 || math.Abs(sLast.SweepRad-0.88357) > 1e-6 {
+		t.Fatalf("sweepRad not applied to root & tip: root=%.6f tip=%.6f want 0.88357", s0.SweepRad, sLast.SweepRad)
+	}
+	if math.Abs((sLast.Chord/s0.Chord)-0.22) > 1e-6 {
+		t.Fatalf("taper not applied: got %.6f want 0.22", sLast.Chord/s0.Chord)
+	}
+	if math.Abs(sLast.TwistRad-(-0.04)) > 1e-6 {
+		t.Fatalf("twistTip not applied: got %.6f want -0.04", sLast.TwistRad)
+	}
+	if math.Abs(s0.Dihedral-(-0.03)) > 1e-6 || math.Abs(sLast.Dihedral-(-0.03)) > 1e-6 {
+		t.Fatalf("dihedral not applied to root & tip: root=%.6f tip=%.6f want -0.03", s0.Dihedral, sLast.Dihedral)
 	}
 }

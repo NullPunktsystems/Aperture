@@ -59,7 +59,14 @@ type LiveCompeteState struct {
 }
 
 // InitEvoDefaults initializes Mode 8 defaults and probes local GPU & colab-cli non-blockingly.
+// If already initialized, preserves the active part selection and evolution results across edits.
 func (c *Controller) InitEvoDefaults() {
+	c.mu.RLock()
+	alreadyInit := c.LiveEvo.Part != "" && c.LiveEvo.PretrainedBadge != ""
+	c.mu.RUnlock()
+	if alreadyInit {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 	probe := compute.ProbeLocalGPU(ctx)
@@ -81,17 +88,25 @@ func (c *Controller) InitEvoDefaults() {
 		pretrainedBadge = fmt.Sprintf("Pretrained L4 ResNet-MLP: READY (FighterWing R2=%.3f)", fwEns.Checkpoint.ValR2)
 	}
 	c.mu.Lock()
-	c.LiveEvo = LiveEvoState{
-		Part:            evo.PartAirfoilCST,
-		Backend:         evo.BackendAuto,
-		ColabGPU:        colab.GPUT4,
-		UseSurrogate:    true,
-		GPUProbe:        probe,
-		ColabAvail:      colabAvail,
-		ColabStatus:     colabStatus,
-		PretrainedBadge: pretrainedBadge,
+	if c.LiveEvo.Part == "" {
+		c.LiveEvo.Part = evo.PartAirfoilCST
+		c.LiveEvo.Backend = evo.BackendAuto
+		c.LiveEvo.ColabGPU = colab.GPUT4
+		c.LiveEvo.UseSurrogate = true
 	}
+	c.LiveEvo.GPUProbe = probe
+	c.LiveEvo.ColabAvail = colabAvail
+	c.LiveEvo.ColabStatus = colabStatus
+	c.LiveEvo.PretrainedBadge = pretrainedBadge
 	c.mu.Unlock()
+}
+
+// SetEvoPart selects the target part kind for Mode 8 evolution in a concurrency-safe manner.
+func (c *Controller) SetEvoPart(part evo.PartKind) {
+	c.mu.Lock()
+	c.LiveEvo.Part = part
+	c.mu.Unlock()
+	c.MarkDirty(DirtyLayout)
 }
 
 // RunEvolutionNow executes pkg/evo.RunEvolution for the configured Part, Backend, ColabGPU & Surrogate.

@@ -143,7 +143,7 @@ func (p *PLMRequirementsPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 		func(gtx layout.Context) layout.Dimensions {
 			return components.DenseGridTable(gtx, th,
 				[]string{"ID", "Requirement", "Target", "Measured", "Status"},
-				[]float32{0.95, 2.0, 0.95, 0.9, 0.7},
+				[]float32{1.45, 1.85, 0.95, 0.95, 0.7},
 				tableRows,
 			)
 		},
