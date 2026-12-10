@@ -3,6 +3,8 @@ package vector
 import (
 	"bytes"
 	"crypto/sha256"
+	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -82,5 +84,93 @@ func TestExportersPDFA_DXF_SVG_Deterministic(t *testing.T) {
 	}
 	if doc.CountTextOverlaps() != 0 {
 		t.Fatalf("expected 0 non-chrome text overlaps, got %d", doc.CountTextOverlaps())
+	}
+}
+
+func TestExportSVG_SemanticGroupsRotatedTextAndBezier(t *testing.T) {
+	t.Parallel()
+	tb := standards.TitleBlockData{
+		DrawingTitle:  "FUSELAGE STATION LOFT",
+		DrawingNumber: "AS-SVG-001",
+		Revision:      "B",
+		ReleaseStatus: standards.ReleaseProduction,
+		SheetNumber:   1,
+		TotalSheets:   1,
+	}
+	doc := NewSheetDocument("SVG-001", 1, standards.FormatISOA3, tb)
+	doc.AddPolyline(standards.LayerOMLVisible, []math3d.Vec2{{X: 40, Y: 40}, {X: 160, Y: 40}, {X: 160, Y: 120}}, false)
+	doc.AddLine(standards.LayerCenterline, 40, 80, 160, 80)
+	doc.Beziers = append(doc.Beziers, CubicBezier{
+		Layer: standards.LayerOMLVisible,
+		P0:    math3d.Vec2{X: 40, Y: 120},
+		P1:    math3d.Vec2{X: 80, Y: 160},
+		P2:    math3d.Vec2{X: 120, Y: 160},
+		P3:    math3d.Vec2{X: 160, Y: 120},
+	})
+	doc.Arcs = append(doc.Arcs, Arc{
+		Layer:    standards.LayerOMLVisible,
+		Center:   math3d.Vec2{X: 100, Y: 80},
+		Radius:   15.0,
+		StartRad: 0,
+		EndRad:   math.Pi * 0.5,
+	})
+	// Vertical rotated dimension text (+90 deg CCW -> -90.00 deg in SVG Y-down).
+	doc.Texts = append(doc.Texts, Text{
+		Layer:    standards.LayerDimGDT,
+		Pos:      math3d.Vec2{X: 30, Y: 80},
+		HeightMM: 3.5,
+		AngleRad: math.Pi * 0.5,
+		Align:    AlignCenter,
+		Content:  "80.00",
+	})
+	// Horizontal text must not emit a transform attribute.
+	doc.Texts = append(doc.Texts, Text{
+		Layer:    standards.LayerDimGDT,
+		Pos:      math3d.Vec2{X: 100, Y: 30},
+		HeightMM: 3.5,
+		AngleRad: 0,
+		Align:    AlignCenter,
+		Content:  "120.00",
+	})
+
+	svgBytes, err := ExportSVG(doc)
+	if err != nil {
+		t.Fatalf("ExportSVG: %v", err)
+	}
+	svg := string(svgBytes)
+
+	// 1. Verify all 4 top-level semantic groups exist.
+	for _, grp := range []string{`<g id="outline">`, `<g id="stations">`, `<g id="dimensions">`, `<g id="titleblock">`} {
+		if !strings.Contains(svg, grp) {
+			t.Errorf("SVG missing semantic group %s", grp)
+		}
+	}
+
+	// 2. Verify canonical nested layers remain intact.
+	for _, layer := range []string{`id="layer_OML_VISIBLE"`, `id="layer_CENTERLINE"`, `id="layer_DIM_GDT"`, `id="layer_TITLE_BLOCK"`} {
+		if !strings.Contains(svg, layer) {
+			t.Errorf("SVG missing nested canonical layer %s", layer)
+		}
+	}
+
+	// 3. Verify Bezier <path> and Arc <path> output.
+	h := doc.Spec.HeightMM
+	wantBezier := fmt.Sprintf(`d="M40.000 %.3f C80.000 %.3f 120.000 %.3f 160.000 %.3f"`, h-120, h-160, h-160, h-120)
+	if !strings.Contains(svg, wantBezier) {
+		t.Errorf("SVG missing expected Bezier path %s", wantBezier)
+	}
+	if !strings.Contains(svg, `A15.000 15.000 0 0 0`) {
+		t.Errorf("SVG missing expected circular arc path")
+	}
+
+	// 4. Verify rotated <text> emits transform="rotate(-90.00 30.000 ...)" and unrotated text does not.
+	wantRotate := fmt.Sprintf(`transform="rotate(-90.00 30.000 %.3f)"`, h-80)
+	if !strings.Contains(svg, wantRotate) {
+		t.Errorf("SVG missing expected rotated text transform %s", wantRotate)
+	}
+	for _, line := range strings.Split(svg, "\n") {
+		if strings.Contains(line, ">120.00</text>") && strings.Contains(line, "transform=") {
+			t.Errorf("unrotated text unexpectedly emitted transform attribute: %s", line)
+		}
 	}
 }
