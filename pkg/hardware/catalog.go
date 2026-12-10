@@ -113,6 +113,21 @@ type CatalogEntry struct {
 	PropDiamM       float64     `json:"prop_diam_m,omitempty"`
 	Manufacturer    string      `json:"manufacturer,omitempty"`
 	TypicalAircraft string      `json:"typical_aircraft,omitempty"`
+
+	// Optional public OEM store, sensor, crew, and gear metadata.
+	StoreType      string  `json:"store_type,omitempty"`
+	ATAChapter     string  `json:"ata_chapter,omitempty"`
+	RangeKm        float64 `json:"range_km,omitempty"`
+	MaxMach        float64 `json:"max_mach,omitempty"`
+	WarheadKg      float64 `json:"warhead_kg,omitempty"`
+	CustomMeshPath string  `json:"custom_mesh_path,omitempty"`
+	DragIndex      float64 `json:"drag_index,omitempty"`
+	RCSM2          float64 `json:"rcs_m2,omitempty"`
+	MaxG           float64 `json:"max_g,omitempty"`
+	PowerKW        float64 `json:"power_kw,omitempty"`
+	TRModules      int     `json:"tr_modules,omitempty"`
+	CGFracX        float64 `json:"cg_frac_x,omitempty"`
+	Notes          string  `json:"notes,omitempty"`
 }
 
 var (
@@ -128,7 +143,11 @@ func init() {
 	catalogEntries = list
 	catalogIndex = make(map[string]CatalogEntry, len(list))
 	for _, e := range list {
-		catalogIndex[strings.ToLower(strings.TrimSpace(e.ID))] = e
+		key := strings.ToLower(strings.TrimSpace(e.ID))
+		if _, dup := catalogIndex[key]; dup {
+			panic(fmt.Sprintf("hardware: duplicate catalog id %q in embedded hardware_catalog.json", e.ID))
+		}
+		catalogIndex[key] = e
 	}
 }
 
