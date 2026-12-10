@@ -53,15 +53,15 @@ type SnapResult struct {
 
 // DeltaMeasurement holds the delta between a hovered point and a pinned reference.
 type DeltaMeasurement struct {
-	Valid     bool
-	DX        float64
-	DY        float64
-	Slope     float64
-	HasSlope  bool
-	PinX      float64
-	PinY      float64
-	HoverX    float64
-	HoverY    float64
+	Valid    bool
+	DX       float64
+	DY       float64
+	Slope    float64
+	HasSlope bool
+	PinX     float64
+	PinY     float64
+	HoverX   float64
+	HoverY   float64
 }
 
 // State retains hover and click-to-pin interaction state for a single chart.
@@ -883,32 +883,32 @@ func drawTooltipCard(
 
 	padX := gtx.Dp(unit.Dp(8))
 	padY := gtx.Dp(unit.Dp(6))
-	rowH := gtx.Dp(unit.Dp(14))
-	headerH := gtx.Dp(unit.Dp(15))
+	rowH := gtx.Dp(unit.Dp(17))
+	headerH := gtx.Dp(unit.Dp(18))
 	swatchW := gtx.Dp(unit.Dp(10))
 	colGap := gtx.Dp(unit.Dp(10))
 
-	contentW := measureTextWidth(gtx, th, headerTxt, unit.Sp(9.5))
+	contentW := measureTextWidth(gtx, th, headerTxt, unit.Sp(12.5))
 	for _, r := range rows {
-		lw := measureTextWidth(gtx, th, r.label, unit.Sp(9))
-		vw := measureTextWidth(gtx, th, r.val, unit.Sp(9))
+		lw := measureTextWidth(gtx, th, r.label, unit.Sp(12))
+		vw := measureTextWidth(gtx, th, r.val, unit.Sp(12))
 		w := swatchW + lw + colGap + vw
 		if w > contentW {
 			contentW = w
 		}
 	}
 	if overflowTxt != "" {
-		if w := measureTextWidth(gtx, th, overflowTxt, unit.Sp(8.5)); w > contentW {
+		if w := measureTextWidth(gtx, th, overflowTxt, unit.Sp(12)); w > contentW {
 			contentW = w
 		}
 	}
 	if deltaLine1 != "" {
-		if w := measureTextWidth(gtx, th, deltaLine1, unit.Sp(8.5)); w > contentW {
+		if w := measureTextWidth(gtx, th, deltaLine1, unit.Sp(12)); w > contentW {
 			contentW = w
 		}
 	}
 	if deltaLine2 != "" {
-		if w := measureTextWidth(gtx, th, deltaLine2, unit.Sp(8.5)); w > contentW {
+		if w := measureTextWidth(gtx, th, deltaLine2, unit.Sp(12)); w > contentW {
 			contentW = w
 		}
 	}
@@ -977,7 +977,7 @@ func drawTooltipCard(
 	if isPinOnly {
 		headerCol = th.Pal.SelectionCAD
 	}
-	drawTextAt(gtx, th, headerTxt, xLeft, curY, unit.Sp(9.5), headerCol)
+	drawTextAt(gtx, th, headerTxt, xLeft, curY, unit.Sp(12.5), headerCol)
 	curY += headerH
 
 	// Series rows
@@ -988,7 +988,7 @@ func drawTooltipCard(
 			Min: image.Pt(xLeft, swY),
 			Max: image.Pt(xLeft+swSize, swY+swSize),
 		}.Op())
-		vw := measureTextWidth(gtx, th, r.val, unit.Sp(9))
+		vw := measureTextWidth(gtx, th, r.val, unit.Sp(12))
 		valX := max(xLeft+swatchW+4, xRight-vw)
 		labelMaxX := max(xLeft+swatchW, valX-4)
 		if labelMaxX > xLeft+swatchW {
@@ -996,14 +996,14 @@ func drawTooltipCard(
 				Min: image.Pt(xLeft+swatchW, curY),
 				Max: image.Pt(labelMaxX, curY+rowH),
 			}.Push(gtx.Ops)
-			drawTextAt(gtx, th, r.label, xLeft+swatchW, curY, unit.Sp(9), th.Pal.TextSecondary)
+			drawTextAt(gtx, th, r.label, xLeft+swatchW, curY, unit.Sp(12), th.Pal.TextSecondary)
 			lblClip.Pop()
 		}
-		drawTextAt(gtx, th, r.val, valX, curY, unit.Sp(9), th.Pal.TextPrimary)
+		drawTextAt(gtx, th, r.val, valX, curY, unit.Sp(12), th.Pal.TextPrimary)
 		curY += rowH
 	}
 	if overflowTxt != "" {
-		drawTextAt(gtx, th, overflowTxt, xLeft, curY, unit.Sp(8.5), th.Pal.TextMuted)
+		drawTextAt(gtx, th, overflowTxt, xLeft, curY, unit.Sp(12), th.Pal.TextMuted)
 		curY += rowH
 	}
 
@@ -1014,10 +1014,10 @@ func drawTooltipCard(
 			Min: image.Pt(xLeft, divY), Max: image.Pt(xRight, divY+1),
 		}.Op())
 		curY += gtx.Dp(unit.Dp(6))
-		drawTextAt(gtx, th, deltaLine1, xLeft, curY, unit.Sp(8.5), th.Pal.TextPrimary)
+		drawTextAt(gtx, th, deltaLine1, xLeft, curY, unit.Sp(12), th.Pal.TextPrimary)
 		curY += rowH
 		if deltaLine2 != "" {
-			drawTextAt(gtx, th, deltaLine2, xLeft, curY, unit.Sp(8.5), th.Pal.TextSecondary)
+			drawTextAt(gtx, th, deltaLine2, xLeft, curY, unit.Sp(12), th.Pal.TextSecondary)
 		}
 	}
 
