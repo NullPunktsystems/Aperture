@@ -27,8 +27,6 @@ import (
 	"github.com/cinderflaer/aperture/pkg/fcs"
 	"github.com/cinderflaer/aperture/pkg/flight"
 	flightbridge "github.com/cinderflaer/aperture/pkg/flight/bridge"
-	"github.com/cinderflaer/aperture/pkg/geom/component"
-	"github.com/cinderflaer/aperture/pkg/geom/mesh"
 	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/kinematics"
 	"github.com/cinderflaer/aperture/pkg/livery"
@@ -595,77 +593,11 @@ func (c *Controller) CreateSweepOptProposal() (*Proposal, error) {
 	return c.ProposeDiff(propID, rationale, deltaNote, cmd)
 }
 
-// BuildLiveGeomMesh meshes m using the real pkg/geom NURBS/loft/wing mesher
-// and converts it into flat []float32 SoA scene.MeshBuffer.
+// BuildLiveGeomMesh meshes m directly via scene.BuildAircraftPreviewMesh
+// (64-seg Fritsch-Carlson monotone cubic Class-A fuselages, open-arc cockpit bays,
+// open shrouds, 40-pt cosine airfoils, and precomputed 42-deg SmoothNormals).
 func BuildLiveGeomMesh(m *model.AircraftModel) *scene.MeshBuffer {
-	mb := &scene.MeshBuffer{BBox: math3d.EmptyBBox3()}
-	if m == nil {
-		return mb
-	}
-	mb.RevisionID = string(m.Revision)
-	compID := uint32(1)
-	surfID := uint32(1)
-
-	appendRB := func(rb *mesh.RenderBuffers) {
-		if rb == nil || len(rb.Positions) == 0 || len(rb.Indices) == 0 {
-			return
-		}
-		baseVert := uint32(len(mb.Positions) / 3)
-		mb.Positions = append(mb.Positions, rb.Positions...)
-		mb.Normals = append(mb.Normals, rb.Normals...)
-		for _, idx := range rb.Indices {
-			mb.Indices = append(mb.Indices, baseVert+idx)
-		}
-		mb.ComponentID = append(mb.ComponentID, rb.ComponentID...)
-		mb.PanelID = append(mb.PanelID, rb.PanelID...)
-	}
-
-	panelID := uint32(1)
-	for _, f := range m.Geometry.Fuselages {
-		hasOpen := f.OpenAft || f.OpenNose || f.OpenLoop || f.IsCanopy()
-		if !hasOpen {
-			for _, sec := range f.Sections {
-				if sec.OpenLoop {
-					hasOpen = true
-					break
-				}
-			}
-		}
-		if hasOpen {
-			scene.AppendFuselageMesh(mb, f, compID, &panelID)
-			surfID++
-			compID++
-			continue
-		}
-		ef, err := component.EvaluateFuselage(f, 32)
-		if err == nil && len(ef.Rings) >= 2 {
-			rings := make([][]math3d.Vec3, len(ef.Rings))
-			for i, r := range ef.Rings {
-				rings[i] = r.Ring3D
-			}
-			pm := mesh.BuildClosedLoftMesh(rings, compID, surfID)
-			appendRB(pm.ToRenderBuffers())
-			surfID++
-		}
-		compID++
-	}
-
-	for _, w := range m.Geometry.Wings {
-		ew, err := component.EvaluateWing(w, 40)
-		if err == nil && ew != nil {
-			for _, pm := range mesh.BuildFullWingMeshes(ew, compID, surfID) {
-				appendRB(pm.ToRenderBuffers())
-				surfID++
-			}
-		}
-		compID++
-	}
-
-	if mb.TriangleCount() == 0 {
-		return scene.BuildAircraftPreviewMesh(m)
-	}
-	mb.ComputeBBox()
-	return mb
+	return scene.BuildAircraftPreviewMesh(m)
 }
 
 func computeLiveMass(m *model.AircraftModel) mass.InertiaState {

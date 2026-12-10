@@ -4,6 +4,7 @@ import (
 	"math"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cinderflaer/aperture/internal/ui/app"
 	"github.com/cinderflaer/aperture/pkg/hardware"
@@ -294,5 +295,101 @@ func TestControllerExtrudeDuplicateMirrorAndHardwareUndo(t *testing.T) {
 	}
 	if got := ctrl.LiveHardware.Find(added.ID).PositionCAD.X; math.Abs(got-(oldX+1.25)) > 1e-6 {
 		t.Fatalf("after Redo hardware X = %.3f, want %.3f", got, oldX+1.25)
+	}
+}
+
+func TestRebuildSceneHardwarePartsCacheAndPreviewFastPath(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController failed: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	// Add twin symmetric M88-2 industrial CAD engines (2 x 4,332 tris) to stress HardwareParts.
+	hw := ctrl.LiveHardware.Clone()
+	if _, err := hw.AddFromCatalog("m88_2", "twin_m88", math3d.Vec3{X: 9.5, Y: 0.72, Z: 0.0}, true); err != nil {
+		t.Fatalf("AddFromCatalog(m88_2) failed: %v", err)
+	}
+	ctrl.SetHardwareLayout(hw)
+	ctrl.Shading = swrast.ShadingMatte
+	ctrl.RebuildScene()
+
+	sc1 := ctrl.Scene()
+	if len(sc1.HardwareParts) == 0 {
+		t.Fatalf("expected non-empty HardwareParts with twin m88_2 engines")
+	}
+	if len(sc1.Primary.SmoothNormals) != len(sc1.Primary.Indices) {
+		t.Fatalf("expected precomputed SmoothNormals (%d) to match Indices (%d)", len(sc1.Primary.SmoothNormals), len(sc1.Primary.Indices))
+	}
+
+	// Simulate interactive drag preview frames: HardwareParts must be reused identically
+	// and Matte AeroOverlay must be skipped during preview.
+	preview, err := ctrl.Store.Snapshot().Clone()
+	if err != nil {
+		t.Fatalf("Clone failed: %v", err)
+	}
+	preview.Geometry.Fuselages[0].Sections[2].Width += 0.15
+
+	const iters = 8
+	start := time.Now()
+	for i := 0; i < iters; i++ {
+		ctrl.SetPreviewModel(preview)
+	}
+	avgMs := float64(time.Since(start).Nanoseconds()) / float64(iters) / 1e6
+	t.Logf("Cached RebuildScene() with twin m88_2 engines avg: %.2f ms", avgMs)
+
+	sc2 := ctrl.Scene()
+	if len(sc2.HardwareParts) != len(sc1.HardwareParts) || &sc2.HardwareParts[0] != &sc1.HardwareParts[0] {
+		t.Fatalf("expected cached HardwareParts slice to be reused across airframe drag frames")
+	}
+	if sc2.Aero != nil {
+		t.Fatalf("expected AeroOverlay to be skipped during ShadingMatte drag preview")
+	}
+
+	// Clearing preview restores AeroOverlay and still reuses HardwareParts cache.
+	ctrl.SetPreviewModel(nil)
+	sc3 := ctrl.Scene()
+	if sc3.Aero == nil {
+		t.Fatalf("expected AeroOverlay restored after clearing preview")
+	}
+	if &sc3.HardwareParts[0] != &sc1.HardwareParts[0] {
+		t.Fatalf("expected cached HardwareParts slice to stay valid after clearing preview")
+	}
+
+	// Moving hardware must immediately invalidate the HardwareParts cache.
+	if !ctrl.UpdateHardwareItem("twin_m88", func(it *hardware.HardwareItem) {
+		it.PositionCAD.X += 0.50
+	}) {
+		t.Fatalf("UpdateHardwareItem(twin_m88) returned false")
+	}
+	sc4 := ctrl.Scene()
+	if len(sc4.HardwareParts) == 0 || &sc4.HardwareParts[0] == &sc1.HardwareParts[0] {
+		t.Fatalf("expected HardwareParts cache to invalidate immediately when hardware moves")
+	}
+}
+
+func BenchmarkRebuildSceneCachedHardware(b *testing.B) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		b.Fatalf("NewController failed: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	hw := ctrl.LiveHardware.Clone()
+	if _, err := hw.AddFromCatalog("m88_2", "twin_m88", math3d.Vec3{X: 9.5, Y: 0.72, Z: 0.0}, true); err != nil {
+		b.Fatalf("AddFromCatalog(m88_2) failed: %v", err)
+	}
+	ctrl.SetHardwareLayout(hw)
+	ctrl.Shading = swrast.ShadingMatte
+
+	preview, err := ctrl.Store.Snapshot().Clone()
+	if err != nil {
+		b.Fatalf("Clone failed: %v", err)
+	}
+	ctrl.SetPreviewModel(preview)
+
+	b.ResetTimer()
+	for b.Loop() {
+		ctrl.RebuildScene()
 	}
 }

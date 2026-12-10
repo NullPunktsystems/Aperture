@@ -192,11 +192,11 @@ func TestViewportScrollRangeZoomAndGizmoProjection(t *testing.T) {
 		t.Fatalf("scroll=+5000 clamp = %v, want 1.22", z)
 	}
 
-	// Camera distance clamp [1.5, 250.0]
+	// Camera distance clamp [0.12, 250.0]
 	cam := camera.DefaultIso()
 	cam.Zoom(0.0001)
-	if cam.Distance != 1.5 {
-		t.Fatalf("Camera.Zoom min distance = %v, want 1.5", cam.Distance)
+	if cam.Distance != 0.12 {
+		t.Fatalf("Camera.Zoom min distance = %v, want 0.12", cam.Distance)
 	}
 	cam.Zoom(10000.0)
 	if cam.Distance != 250.0 {
