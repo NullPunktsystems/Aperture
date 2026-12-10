@@ -48,12 +48,14 @@ func NewSecretBuf(data []byte) (*SecretBuf, error) {
 	return &SecretBuf{mem: buf, protNone: true}, nil
 }
 
-// NewSecretBufFromString creates a SecretBuf from s.
+// NewSecretBufFromString creates a SecretBuf by copying s directly into the target slice.
 func NewSecretBufFromString(s string) (*SecretBuf, error) {
 	if len(s) == 0 {
 		return nil, ErrEmptyPassword
 	}
-	return NewSecretBuf([]byte(s))
+	buf := make([]byte, len(s))
+	copy(buf, s)
+	return &SecretBuf{mem: buf, protNone: true}, nil
 }
 
 func (s *SecretBuf) Len() int {

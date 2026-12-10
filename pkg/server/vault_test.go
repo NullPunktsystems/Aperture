@@ -194,18 +194,19 @@ func TestBlindVaultRBACViewerRejected(t *testing.T) {
 		t.Fatalf("expected 403 for viewer create, got %v", err)
 	}
 
-	// Engineer creates vault; viewer may list and load (GET) but not update or delete.
+	// Engineer creates vault; viewer must not enumerate or read engineer's vault (owner isolation),
+	// and cannot update or delete it (403 RBAC).
 	created, err := eng.CreateEncryptedVault(ctx, bundle, "pass-rbac")
 	if err != nil {
 		t.Fatalf("engineer create: %v", err)
 	}
 
 	list, err := viewer.ListEncryptedVaults(ctx)
-	if err != nil || len(list) != 1 {
-		t.Fatalf("viewer list failed: len=%d err=%v", len(list), err)
+	if err != nil || len(list) != 0 {
+		t.Fatalf("expected viewer to see 0 vaults owned by engineer, got len=%d err=%v", len(list), err)
 	}
-	if _, _, err := viewer.LoadEncryptedVault(ctx, created.VaultID, "pass-rbac"); err != nil {
-		t.Fatalf("viewer load failed: %v", err)
+	if _, _, err := viewer.LoadEncryptedVault(ctx, created.VaultID, "pass-rbac"); !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound {
+		t.Fatalf("expected 404 for viewer load of engineer's vault, got %v", err)
 	}
 
 	_, err = viewer.UpdateEncryptedVault(ctx, created.VaultID, 1, bundle, "pass-rbac")
@@ -509,5 +510,144 @@ func TestBlindVaultWithSecretBufRoundTrip(t *testing.T) {
 
 	if _, _, err := eng.LoadEncryptedVaultWithSecret(ctx, sum.VaultID, wrongSecret); !errors.Is(err, storage.ErrVaultAuthFailed) {
 		t.Fatalf("expected ErrVaultAuthFailed with wrong SecretBuf, got %v", err)
+	}
+}
+
+func TestBlindVaultOwnerIsolationCVESwarm2026004(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+
+	startSrv := func() (*Server, *Client, *Client) {
+		srv, err := New(Config{
+			ListenAddr: "127.0.0.1:0",
+			DataDir:    dataDir,
+			Users: []UserSeed{
+				{Username: "alice", Password: "alice-password", Role: RoleEngineer},
+				{Username: "charlie", Password: "charlie-password", Role: RoleEngineer},
+			},
+		})
+		if err != nil {
+			t.Fatalf("server.New: %v", err)
+		}
+		if err := srv.Start(ctx); err != nil {
+			t.Fatalf("srv.Start: %v", err)
+		}
+		alice := NewClient(srv.URL())
+		if _, err := alice.Login(ctx, "alice", "alice-password"); err != nil {
+			t.Fatalf("alice Login: %v", err)
+		}
+		charlie := NewClient(srv.URL())
+		if _, err := charlie.Login(ctx, "charlie", "charlie-password"); err != nil {
+			t.Fatalf("charlie Login: %v", err)
+		}
+		return srv, alice, charlie
+	}
+
+	srv1, alice1, charlie1 := startSrv()
+	bundle := makeSecretBundle(t, "Alice-Secret", "Alice-Jet", "Alice-Wing")
+	sum, err := alice1.CreateEncryptedVault(ctx, bundle, "AlicePass!2026")
+	if err != nil {
+		t.Fatalf("alice CreateEncryptedVault: %v", err)
+	}
+
+	// Charlie must NOT see Alice's vault in list, nor read, overwrite, or delete it.
+	if list, err := charlie1.ListEncryptedVaults(ctx); err != nil || len(list) != 0 {
+		t.Fatalf("expected charlie to see 0 vaults, got len=%d err=%v", len(list), err)
+	}
+	if _, _, err := charlie1.LoadEncryptedVault(ctx, sum.VaultID, "AlicePass!2026"); err == nil {
+		t.Fatal("expected charlie GET on alice's vault to fail")
+	}
+	if _, err := charlie1.UpdateEncryptedVault(ctx, sum.VaultID, 1, bundle, "AttackerPass!2026"); err == nil {
+		t.Fatal("expected charlie PUT on alice's vault to fail")
+	}
+	if err := charlie1.DeleteEncryptedVault(ctx, sum.VaultID); err == nil {
+		t.Fatal("expected charlie DELETE on alice's vault to fail")
+	}
+	alice1.Close()
+	charlie1.Close()
+	_ = srv1.Close()
+
+	// Restart server from DataDir and verify OwnerID isolation persists across restarts.
+	srv2, alice2, charlie2 := startSrv()
+	defer srv2.Close()
+	defer alice2.Close()
+	defer charlie2.Close()
+
+	if list, err := charlie2.ListEncryptedVaults(ctx); err != nil || len(list) != 0 {
+		t.Fatalf("after restart: expected charlie to see 0 vaults, got len=%d err=%v", len(list), err)
+	}
+	if _, err := charlie2.UpdateEncryptedVault(ctx, sum.VaultID, 1, bundle, "AttackerPass!2026"); err == nil {
+		t.Fatal("after restart: expected charlie PUT on alice's vault to fail")
+	}
+	loaded, rev, err := alice2.LoadEncryptedVault(ctx, sum.VaultID, "AlicePass!2026")
+	if err != nil || rev != 1 || loaded.Aircraft.Meta.Name != "Alice-Jet" {
+		t.Fatalf("after restart: alice load failed: rev=%d err=%v", rev, err)
+	}
+}
+
+func TestBlindVaultQuotaLimitsCVESwarm2026005(t *testing.T) {
+	ctx := context.Background()
+	bundle := makeSecretBundle(t, "Quota-Proj", "Quota-Craft", "Quota-Wing")
+
+	// 1. Per-user vault count cap -> 429 Too Many Requests.
+	srvCount, err := New(Config{
+		ListenAddr:       "127.0.0.1:0",
+		MaxVaultsPerUser: 2,
+		Users:            []UserSeed{{Username: "eng", Password: "eng-password", Role: RoleEngineer}},
+	})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	if err := srvCount.Start(ctx); err != nil {
+		t.Fatalf("srvCount.Start: %v", err)
+	}
+	defer srvCount.Close()
+
+	eng := NewClient(srvCount.URL())
+	defer eng.Close()
+	if _, err := eng.Login(ctx, "eng", "eng-password"); err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	blob, err := storage.SealProjectBundle(bundle, "QuotaPass!2026")
+	if err != nil {
+		t.Fatalf("SealProjectBundle: %v", err)
+	}
+	if _, err := eng.createBlindVault(ctx, blob); err != nil {
+		t.Fatalf("vault #1 failed: %v", err)
+	}
+	if _, err := eng.createBlindVault(ctx, blob); err != nil {
+		t.Fatalf("vault #2 failed: %v", err)
+	}
+	_, err = eng.createBlindVault(ctx, blob)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 Too Many Requests on 3rd vault, got %v", err)
+	}
+
+	// 2. Global byte cap -> 507 Insufficient Storage.
+	srvBytes, err := New(Config{
+		ListenAddr:         "127.0.0.1:0",
+		MaxTotalVaultBytes: int64(len(blob)) + 1024,
+		Users:              []UserSeed{{Username: "eng", Password: "eng-password", Role: RoleEngineer}},
+	})
+	if err != nil {
+		t.Fatalf("server.New(bytes): %v", err)
+	}
+	if err := srvBytes.Start(ctx); err != nil {
+		t.Fatalf("srvBytes.Start: %v", err)
+	}
+	defer srvBytes.Close()
+
+	eng2 := NewClient(srvBytes.URL())
+	defer eng2.Close()
+	if _, err := eng2.Login(ctx, "eng", "eng-password"); err != nil {
+		t.Fatalf("Login(bytes): %v", err)
+	}
+	if _, err := eng2.createBlindVault(ctx, blob); err != nil {
+		t.Fatalf("vault #1 (bytes) failed: %v", err)
+	}
+	_, err = eng2.createBlindVault(ctx, blob)
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusInsufficientStorage {
+		t.Fatalf("expected 507 Insufficient Storage on byte quota breach, got %v", err)
 	}
 }

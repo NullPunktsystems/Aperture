@@ -560,9 +560,9 @@ func (c *Controller) SetOrChangeVaultPassword(ctx context.Context, newPassword s
 	return nil
 }
 
-// LockVaultAndReturnToStart destroys the off-heap SecretBuf, replaces active
-// in-memory aircraft geometry with an empty blank stub, triggers runtime.GC(),
-// and returns to the Start Screen.
+// LockVaultAndReturnToStart destroys the off-heap SecretBuf, clears console/activity
+// history and telemetry buffers, replaces active in-memory aircraft geometry with an
+// empty blank stub, triggers runtime.GC(), and returns to the Start Screen.
 func (c *Controller) LockVaultAndReturnToStart() {
 	c.mu.Lock()
 	c.replaceVaultSecretLocked(nil)
@@ -572,12 +572,24 @@ func (c *Controller) LockVaultAndReturnToStart() {
 	c.RemoteVaultID = ""
 	c.RemoteVaultRev = 0
 	c.TelemHistory = nil
+	c.LatestTelem = TelemetryFrame{}
 	c.Proposals = nil
+	c.Activity = nil
+	c.DFMFindings = nil
+	c.LiveBlueprint = LiveBlueprintState{}
+	c.LiveRadar = nil
+	c.LiveStruct = nil
+	if c.Ring != nil {
+		clear(c.Ring.buf)
+		c.Ring.head.Store(0)
+		c.Ring.tail.Store(0)
+	}
 	c.showLockModal.Store(false)
 	c.showStartScreen.Store(true)
 	c.mu.Unlock()
 
 	_ = c.LoadReferenceAircraft("blank")
+	c.ClearConsole()
 	runtime.GC()
 	c.MarkDirty(DirtyLayout | DirtySceneGeom)
 }

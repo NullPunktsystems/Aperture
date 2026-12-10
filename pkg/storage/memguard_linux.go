@@ -80,11 +80,28 @@ func NewSecretBuf(data []byte) (*SecretBuf, error) {
 	if len(data) == 0 {
 		return nil, ErrEmptyPassword
 	}
+	return newSecretBufCopy(len(data), func(dst []byte) {
+		copy(dst, data)
+	})
+}
+
+// NewSecretBufFromString creates a guarded off-heap SecretBuf by copying s directly
+// into the anonymous mmap page without allocating a temporary heap []byte.
+func NewSecretBufFromString(s string) (*SecretBuf, error) {
+	if len(s) == 0 {
+		return nil, ErrEmptyPassword
+	}
+	return newSecretBufCopy(len(s), func(dst []byte) {
+		copy(dst, s)
+	})
+}
+
+func newSecretBufCopy(n int, copyFn func(dst []byte)) (*SecretBuf, error) {
 	pageSize := os.Getpagesize()
 	if pageSize <= 0 {
 		pageSize = 4096
 	}
-	allocLen := ((len(data) + pageSize - 1) / pageSize) * pageSize
+	allocLen := ((n + pageSize - 1) / pageSize) * pageSize
 
 	mem, err := unix.Mmap(
 		-1,
@@ -97,7 +114,7 @@ func NewSecretBuf(data []byte) (*SecretBuf, error) {
 		return nil, fmt.Errorf("storage: mmap secret buffer: %w", err)
 	}
 
-	copy(mem, data)
+	copyFn(mem[:n])
 
 	mlocked := false
 	if err := unix.Mlock(mem); err == nil {
@@ -119,19 +136,11 @@ func NewSecretBuf(data []byte) (*SecretBuf, error) {
 
 	sb := &SecretBuf{
 		mem:     mem,
-		dataLen: len(data),
+		dataLen: n,
 		mlocked: mlocked,
 	}
 	sb.protNone.Store(true)
 	return sb, nil
-}
-
-// NewSecretBufFromString creates a guarded off-heap SecretBuf from s.
-func NewSecretBufFromString(s string) (*SecretBuf, error) {
-	if len(s) == 0 {
-		return nil, ErrEmptyPassword
-	}
-	return NewSecretBuf([]byte(s))
 }
 
 // Len returns the number of secret bytes stored.

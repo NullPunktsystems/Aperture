@@ -16,7 +16,20 @@ import (
 	"github.com/cinderflaer/aperture/pkg/storage"
 )
 
-const maxVaultBodyBytes = 24 << 20
+const (
+	maxVaultBodyBytes         = 24 << 20
+	defaultMaxVaultsPerUser   = 64
+	defaultMaxTotalVaultBytes = 512 << 20
+)
+
+type vaultDiskMeta struct {
+	VaultID    string    `json:"vault_id"`
+	OwnerID    string    `json:"owner_id"`
+	Revision   int64     `json:"revision"`
+	BucketSize uint32    `json:"bucket_size"`
+	BlobBytes  int       `json:"blob_bytes"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
 
 // BlindVaultSummary holds non-sensitive operational metadata for a stored encrypted vault.
 type BlindVaultSummary struct {
@@ -30,6 +43,7 @@ type BlindVaultSummary struct {
 // BlindVaultRecord stores an opaque client-encrypted vault blob and its revision metadata.
 type BlindVaultRecord struct {
 	VaultID    string    `json:"vault_id"`
+	OwnerID    string    `json:"-"`
 	Revision   int64     `json:"revision"`
 	BucketSize uint32    `json:"bucket_size"`
 	BlobBytes  int       `json:"blob_bytes"`
@@ -124,8 +138,9 @@ func (s *Server) loadPersistedVaults() error {
 
 		metaPath := filepath.Join(dir, id+".meta.json")
 		if rawMeta, metaErr := os.ReadFile(metaPath); metaErr == nil {
-			var meta BlindVaultSummary
+			var meta vaultDiskMeta
 			if json.Unmarshal(rawMeta, &meta) == nil {
+				rec.OwnerID = meta.OwnerID
 				if meta.Revision > 0 {
 					rec.Revision = meta.Revision
 				}
@@ -154,7 +169,14 @@ func (s *Server) persistVaultLocked(rec *BlindVaultRecord) error {
 		return err
 	}
 
-	metaBytes, err := json.Marshal(rec.summary())
+	metaBytes, err := json.Marshal(vaultDiskMeta{
+		VaultID:    rec.VaultID,
+		OwnerID:    rec.OwnerID,
+		Revision:   rec.Revision,
+		BucketSize: rec.BucketSize,
+		BlobBytes:  rec.BlobBytes,
+		UpdatedAt:  rec.UpdatedAt,
+	})
 	if err != nil {
 		return fmt.Errorf("server: marshal vault metadata: %w", err)
 	}
@@ -206,6 +228,7 @@ func (s *Server) handleCreateVault(w http.ResponseWriter, r *http.Request, sess 
 
 	rec := &BlindVaultRecord{
 		VaultID:    vaultID,
+		OwnerID:    sess.User.ID,
 		Revision:   1,
 		BucketSize: hdr.BucketSize,
 		BlobBytes:  len(req.Ciphertext),
@@ -214,6 +237,19 @@ func (s *Server) handleCreateVault(w http.ResponseWriter, r *http.Request, sess 
 	}
 
 	s.vaultsMu.Lock()
+	userCount, totalBytes := s.vaultUsageLocked(sess.User.ID)
+	maxPerUser := s.maxVaultsPerUser()
+	maxTotalBytes := s.maxTotalVaultBytes()
+	if userCount >= maxPerUser {
+		s.vaultsMu.Unlock()
+		writeAPIError(w, http.StatusTooManyRequests, "vault_quota_exceeded", fmt.Sprintf("user vault limit (%d) reached", maxPerUser))
+		return
+	}
+	if totalBytes+int64(rec.BlobBytes) > maxTotalBytes {
+		s.vaultsMu.Unlock()
+		writeAPIError(w, http.StatusInsufficientStorage, "vault_storage_limit", "server vault storage quota exceeded")
+		return
+	}
 	if err := s.persistVaultLocked(rec); err != nil {
 		s.vaultsMu.Unlock()
 		writeAPIError(w, http.StatusInternalServerError, "persist_failed", "failed to persist vault")
@@ -231,10 +267,37 @@ func (s *Server) handleCreateVault(w http.ResponseWriter, r *http.Request, sess 
 	})
 }
 
+func (s *Server) maxVaultsPerUser() int {
+	if s.cfg.MaxVaultsPerUser > 0 {
+		return s.cfg.MaxVaultsPerUser
+	}
+	return defaultMaxVaultsPerUser
+}
+
+func (s *Server) maxTotalVaultBytes() int64 {
+	if s.cfg.MaxTotalVaultBytes > 0 {
+		return s.cfg.MaxTotalVaultBytes
+	}
+	return defaultMaxTotalVaultBytes
+}
+
+func (s *Server) vaultUsageLocked(ownerID string) (userCount int, totalBytes int64) {
+	for _, rec := range s.vaults {
+		totalBytes += int64(rec.BlobBytes)
+		if rec.OwnerID == ownerID {
+			userCount++
+		}
+	}
+	return userCount, totalBytes
+}
+
 func (s *Server) handleListVaults(w http.ResponseWriter, r *http.Request, sess *Session) {
 	s.vaultsMu.RLock()
-	list := make([]BlindVaultSummary, 0, len(s.vaults))
+	list := make([]BlindVaultSummary, 0)
 	for _, rec := range s.vaults {
+		if rec.OwnerID != sess.User.ID {
+			continue
+		}
 		list = append(list, rec.summary())
 	}
 	s.vaultsMu.RUnlock()
@@ -258,7 +321,7 @@ func (s *Server) handleGetVault(w http.ResponseWriter, r *http.Request, sess *Se
 
 	s.vaultsMu.RLock()
 	rec, ok := s.vaults[id]
-	if !ok {
+	if !ok || rec.OwnerID != sess.User.ID {
 		s.vaultsMu.RUnlock()
 		writeAPIError(w, http.StatusNotFound, "not_found", fmt.Sprintf("vault %q not found", id))
 		return
@@ -302,7 +365,7 @@ func (s *Server) handleUpdateVault(w http.ResponseWriter, r *http.Request, sess 
 
 	s.vaultsMu.Lock()
 	cur, ok := s.vaults[id]
-	if !ok {
+	if !ok || cur.OwnerID != sess.User.ID {
 		s.vaultsMu.Unlock()
 		writeAPIError(w, http.StatusNotFound, "not_found", fmt.Sprintf("vault %q not found", id))
 		return
@@ -319,8 +382,17 @@ func (s *Server) handleUpdateVault(w http.ResponseWriter, r *http.Request, sess 
 		return
 	}
 
+	_, totalBytes := s.vaultUsageLocked(sess.User.ID)
+	netBytes := totalBytes - int64(cur.BlobBytes) + int64(len(req.Ciphertext))
+	if netBytes > s.maxTotalVaultBytes() {
+		s.vaultsMu.Unlock()
+		writeAPIError(w, http.StatusInsufficientStorage, "vault_storage_limit", "server vault storage quota exceeded")
+		return
+	}
+
 	updated := &BlindVaultRecord{
 		VaultID:    id,
+		OwnerID:    cur.OwnerID,
 		Revision:   cur.Revision + 1,
 		BucketSize: hdr.BucketSize,
 		BlobBytes:  len(req.Ciphertext),
@@ -357,7 +429,8 @@ func (s *Server) handleDeleteVault(w http.ResponseWriter, r *http.Request, sess 
 	}
 
 	s.vaultsMu.Lock()
-	if _, ok := s.vaults[id]; !ok {
+	cur, ok := s.vaults[id]
+	if !ok || cur.OwnerID != sess.User.ID {
 		s.vaultsMu.Unlock()
 		writeAPIError(w, http.StatusNotFound, "not_found", fmt.Sprintf("vault %q not found", id))
 		return

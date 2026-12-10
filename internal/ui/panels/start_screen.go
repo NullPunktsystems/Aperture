@@ -181,13 +181,16 @@ func (s *StartScreen) SelectUnlockTarget(entry app.LocalProjectEntry, errMsg str
 	s.mu.Unlock()
 }
 
-// ClearPasswordEditors wipes all Gio password editor buffers immediately.
+// ClearPasswordEditors wipes all sensitive Gio editor buffers immediately.
 func (s *StartScreen) ClearPasswordEditors() {
 	s.passEd.SetText("")
 	s.confirmEd.SetText("")
 	s.unlockPassEd.SetText("")
 	s.modalPassEd.SetText("")
 	s.modalConfirmEd.SetText("")
+	s.serverAuthEd.SetText("")
+	s.nameEd.SetText("")
+	s.customPathEd.SetText("")
 }
 
 // PasswordStrength returns (score 0..4, label, semantic tone) for a candidate passphrase.

@@ -52,10 +52,13 @@ func TestControllerEncryptedProjectLifecycleAndLockWipe(t *testing.T) {
 		t.Fatalf("SetOrChangeVaultPassword: %v", err)
 	}
 
-	// Lock & return to start must wipe secret and reset to blank stub.
+	// Lock & return to start must wipe secret, console activity, and reset to blank stub.
 	ctrl.LockVaultAndReturnToStart()
 	if !ctrl.IsStartScreenOpen() || ctrl.IsProjectEncrypted() || ctrl.ProjectPath != "" {
 		t.Fatalf("expected locked/wiped state after LockVaultAndReturnToStart")
+	}
+	if len(ctrl.Activity) != 0 {
+		t.Fatalf("expected console activity cleared on lock, still has %d entries", len(ctrl.Activity))
 	}
 
 	// Old password must fail; new password must unlock cleanly.
