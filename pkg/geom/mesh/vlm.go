@@ -10,6 +10,7 @@ import (
 
 	"github.com/cinderflaer/aperture/pkg/geom/component"
 	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // VLMSurface describes a logical lifting surface inside a VLMMesh.
@@ -26,7 +27,8 @@ type VLMSurface struct {
 type VLMPanel struct {
 	ID               uint32
 	SurfaceID        uint32
-	P0, P1, P2, P3   math3d.Vec3 // LE-in, LE-out, TE-out, TE-in
+	SpanStripIdx     int // Unique spanwise strip index (collision-free for vertical/canted tails)
+	P0, P1, P2, P3   math3d.Vec3 // Corners: LE-in, LE-out, TE-out, TE-in
 	BoundA, BoundB   math3d.Vec3 // Quarter-chord bound vortex endpoints
 	Collocation      math3d.Vec3 // Three-quarter-chord control point
 	Normal           math3d.Vec3 // Unit upward/outward normal
@@ -45,12 +47,13 @@ type VLMMesh struct {
 	Panels   []VLMPanel
 }
 
-// VLMConfig controls chordwise/spanwise panel counts and spacing.
+// VLMConfig controls chordwise/spanwise panel counts, spacing, and control surfaces.
 type VLMConfig struct {
-	NChord        int  // Chordwise panels per surface (default 8)
-	NSpanPerSeg   int  // Spanwise panels per wing segment (default 12)
-	CosineChord   bool // Cosine clustering in chord
-	CosineSpan    bool // Half-sine clustering toward wingtip
+	NChord      int                        // Chordwise panels per surface (default 8)
+	NSpanPerSeg int                        // Spanwise panels per wing segment (default 12)
+	CosineChord bool                       // Cosine clustering in chord
+	CosineSpan  bool                       // Half-sine clustering toward wingtip
+	Controls    []model.ControlSurfaceSpec // Optional control surfaces to tag onto panels
 }
 
 // BuildVLMMesh builds a camber-surface VLMMesh from evaluated lifting surfaces.
@@ -65,6 +68,7 @@ func BuildVLMMesh(wings []*component.EvaluatedWing, cfg VLMConfig) *VLMMesh {
 	out := &VLMMesh{}
 	var nextPanelID uint32
 	var nextWakeIdx int32
+	nextStripIdx := 1
 
 	chordFrac := func(i, n int) float64 {
 		if cfg.CosineChord {
@@ -96,10 +100,23 @@ func BuildVLMMesh(wings []*component.EvaluatedWing, cfg VLMConfig) *VLMMesh {
 			totalSpan = 1.0
 		}
 
+		// Collect control surfaces attached to this wing.
+		var wingControls []model.ControlSurfaceSpec
+		for _, c := range cfg.Controls {
+			if c.ParentID == w.Spec.ID ||
+				(w.Spec.Name != "" && c.ParentID == w.Spec.Name) ||
+				(w.Spec.Role != "" && c.ParentID == w.Spec.Role) {
+				wingControls = append(wingControls, c)
+			}
+		}
+
 		for _, sideSign := range sides {
 			for segIdx := 0; segIdx < len(w.Stations)-1; segIdx++ {
 				s0, s1 := w.Stations[segIdx], w.Stations[segIdx+1]
 				for j := 0; j < cfg.NSpanPerSeg; j++ {
+					stripIdx := nextStripIdx
+					nextStripIdx++
+
 					t0 := spanFrac(j, cfg.NSpanPerSeg)
 					t1 := spanFrac(j+1, cfg.NSpanPerSeg)
 
@@ -118,6 +135,12 @@ func BuildVLMMesh(wings []*component.EvaluatedWing, cfg VLMConfig) *VLMMesh {
 					teA.Y *= sideSign
 					teB.Y *= sideSign
 
+					// Flat strip unit normal so camber offsets perpendicular to canted/vertical tails.
+					stripNorm := teB.Sub(leA).Cross(leB.Sub(teA)).Normalized()
+					if stripNorm.NormSq() == 0 {
+						stripNorm = math3d.Vec3{Z: 1}
+					}
+
 					cA := s0.Chord + (s1.Chord-s0.Chord)*ta
 					cB := s0.Chord + (s1.Chord-s0.Chord)*tb
 					etaMid := (s0.SpanY + (s1.SpanY-s0.SpanY)*0.5*(t0+t1)) / totalSpan
@@ -125,8 +148,9 @@ func BuildVLMMesh(wings []*component.EvaluatedWing, cfg VLMConfig) *VLMMesh {
 					for i := 0; i < cfg.NChord; i++ {
 						xi0 := chordFrac(i, cfg.NChord)
 						xi1 := chordFrac(i+1, cfg.NChord)
+						xiMid := 0.5 * (xi0 + xi1)
 
-						// Add exact mean camber z-offset perpendicular to chord
+						// Add exact mean camber offset perpendicular to local lifting surface
 						yc0A, _ := s0.Airfoil.CamberAt(xi0)
 						yc0B, _ := s1.Airfoil.CamberAt(xi0)
 						yc1A, _ := s0.Airfoil.CamberAt(xi1)
@@ -137,14 +161,10 @@ func BuildVLMMesh(wings []*component.EvaluatedWing, cfg VLMConfig) *VLMMesh {
 						camA1 := (yc1A + (yc1B-yc1A)*ta) * cA
 						camB1 := (yc1A + (yc1B-yc1A)*tb) * cB
 
-						p0 := leA.Lerp(teA, xi0)
-						p0.Z += camA0
-						p1 := leB.Lerp(teB, xi0)
-						p1.Z += camB0
-						p2 := leB.Lerp(teB, xi1)
-						p2.Z += camB1
-						p3 := leA.Lerp(teA, xi1)
-						p3.Z += camA1
+						p0 := leA.Lerp(teA, xi0).Add(stripNorm.Scale(camA0))
+						p1 := leB.Lerp(teB, xi0).Add(stripNorm.Scale(camB0))
+						p2 := leB.Lerp(teB, xi1).Add(stripNorm.Scale(camB1))
+						p3 := leA.Lerp(teA, xi1).Add(stripNorm.Scale(camA1))
 
 						boundA := p0.Lerp(p3, 0.25)
 						boundB := p1.Lerp(p2, 0.25)
@@ -165,22 +185,62 @@ func BuildVLMMesh(wings []*component.EvaluatedWing, cfg VLMConfig) *VLMMesh {
 							nextWakeIdx++
 						}
 
+						var ctrlID string
+						var hingeLine [2]math3d.Vec3
+						for _, ctrl := range wingControls {
+							if !ctrl.Symmetric && sideSign < 0 {
+								continue
+							}
+							if etaMid < ctrl.EtaIn-1e-6 || etaMid > ctrl.EtaOut+1e-6 {
+								continue
+							}
+							hIn, hOut := ctrl.HingeFracIn, ctrl.HingeFracOut
+							if hIn <= 0 && hOut <= 0 {
+								hIn, hOut = 0.75, 0.75
+							} else if hOut <= 0 {
+								hOut = hIn
+							}
+							uEta := 0.0
+							if ctrl.EtaOut > ctrl.EtaIn+1e-9 {
+								uEta = math.Max(0, math.Min(1, (etaMid-ctrl.EtaIn)/(ctrl.EtaOut-ctrl.EtaIn)))
+							}
+							hingeFrac := hIn + (hOut-hIn)*uEta
+							isSlat := ctrl.Type == "slat" || ctrl.Slot == model.SlotSlat
+							var matchChord bool
+							if isSlat {
+								matchChord = xiMid <= hingeFrac+1e-6 || (i == 0 && hingeFrac > 0.01)
+							} else {
+								matchChord = xiMid >= hingeFrac-1e-6 || (i == cfg.NChord-1 && hingeFrac < 0.99)
+							}
+							if matchChord {
+								ctrlID = ctrl.ID
+								hingeLine = [2]math3d.Vec3{
+									leA.Lerp(teA, hingeFrac),
+									leB.Lerp(teB, hingeFrac),
+								}
+								break
+							}
+						}
+
 						out.Panels = append(out.Panels, VLMPanel{
-							ID:          nextPanelID,
-							SurfaceID:   surfID,
-							P0:          p0,
-							P1:          p1,
-							P2:          p2,
-							P3:          p3,
-							BoundA:      boundA,
-							BoundB:      boundB,
-							Collocation: colloc,
-							Normal:      normal,
-							Area:        area,
-							Chord:       0.5 * (cA + cB) * (xi1 - xi0),
-							SpanStation: etaMid,
-							AirfoilID:   s0.Airfoil.ID,
-							WakeTEIdx:   wakeIdx,
+							ID:               nextPanelID,
+							SurfaceID:        surfID,
+							SpanStripIdx:     stripIdx,
+							P0:               p0,
+							P1:               p1,
+							P2:               p2,
+							P3:               p3,
+							BoundA:           boundA,
+							BoundB:           boundB,
+							Collocation:      colloc,
+							Normal:           normal,
+							Area:             area,
+							Chord:            0.5 * (cA + cB) * (xi1 - xi0),
+							SpanStation:      etaMid,
+							AirfoilID:        s0.Airfoil.ID,
+							ControlSurfaceID: ctrlID,
+							HingeLine:        hingeLine,
+							WakeTEIdx:        wakeIdx,
 						})
 						nextPanelID++
 					}

@@ -48,32 +48,12 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 
 	for i, sec := range sections {
 		pts := make([]math3d.Vec3, nCirc+1)
-		a := 0.5 * sec.Width
-		b := 0.5 * sec.Height
-		mTop := sec.ExpTop
-		if mTop <= 0 {
-			mTop = 2.0
-		}
-		mBot := sec.ExpBot
-		if mBot <= 0 {
-			mBot = 2.0
-		}
 		x := spec.OriginCAD.X + sec.StationX
 		cz := spec.OriginCAD.Z + sec.CenterZ
 
 		for j := 0; j <= nCirc; j++ {
 			theta := 2.0 * math.Pi * float64(j) / float64(nCirc)
-			ct, st := math.Cos(theta), math.Sin(theta)
-			var y, z float64
-			if sec.Shape != "point" && a > 1e-12 && b > 1e-12 {
-				exp := mTop
-				if st < 0 {
-					exp = mBot
-				}
-				inv := 2.0 / exp
-				y = a * signPow(ct, inv)
-				z = b * signPow(st, inv)
-			}
+			y, z := evalFuselageCrossSectionPoint(sec, theta)
 			pts[j] = math3d.Vec3{X: x, Y: spec.OriginCAD.Y + y, Z: cz + z}
 		}
 
@@ -336,6 +316,46 @@ func signPow(x, p float64) float64 {
 	return math.Pow(x, p)
 }
 
+// evalFuselageCrossSectionPoint evaluates a single Y-Z ring point for ellipse,
+// superellipse, point, or stealth chine cross-sections.
+func evalFuselageCrossSectionPoint(sec model.FuselageSection, theta float64) (y, z float64) {
+	a := 0.5 * sec.Width
+	b := 0.5 * sec.Height
+	if sec.Shape == "point" || a <= 1e-12 || b <= 1e-12 {
+		return 0, 0
+	}
+	ct, st := math.Cos(theta), math.Sin(theta)
+	if sec.Shape == "chine" {
+		// Stealth chine: sharp finite-angle lateral chine edge at (y = ±a, z = 0)
+		// with convex arched upper deck and belly controlled by ExpTop/ExpBot (>= 1).
+		k := sec.ExpTop
+		if st < 0 {
+			k = sec.ExpBot
+		}
+		if k <= 0 {
+			k = 2.0
+		}
+		k = math.Max(1.0, k)
+		y = a * ct
+		mag := math.Max(0, 1.0-math.Pow(math.Abs(ct), k))
+		if st < 0 {
+			z = -b * mag
+		} else {
+			z = b * mag
+		}
+		return y, z
+	}
+	exp := sec.ExpTop
+	if st < 0 {
+		exp = sec.ExpBot
+	}
+	if exp <= 0 {
+		exp = 2.0
+	}
+	inv := 2.0 / exp
+	return a * signPow(ct, inv), b * signPow(st, inv)
+}
+
 // resampleFuselageSections smoothly subdivides coarse axial fuselage stations
 // (<= 12 input stations) into 4 sub-rings per axial span using Fritsch-Carlson
 // monotone cubic Hermite (PCHIP) interpolation so fuselages, nose cones, and
@@ -394,7 +414,9 @@ func resampleFuselageSections(in []model.FuselageSection) []model.FuselageSectio
 			etVal := math.Max(0.5, hermiteEval(etops[i], etops[i+1], mET[i], mET[i+1], h, u))
 			ebVal := math.Max(0.5, hermiteEval(ebots[i], ebots[i+1], mEB[i], mEB[i+1], h, u))
 			shape := "superellipse"
-			if in[i].Shape == "ellipse" && in[i+1].Shape == "ellipse" {
+			if in[i].Shape == "chine" || in[i+1].Shape == "chine" {
+				shape = "chine"
+			} else if in[i].Shape == "ellipse" && in[i+1].Shape == "ellipse" {
 				shape = "ellipse"
 			}
 			out = append(out, model.FuselageSection{

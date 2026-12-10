@@ -227,3 +227,67 @@ func TestFuselageSmoothResampling(t *testing.T) {
 		}
 	}
 }
+
+func TestFuselageChineCrossSectionAndOriginCAD(t *testing.T) {
+	chineSpec := model.FuselageSpec{
+		ID:        "stealth_canopy",
+		OriginCAD: math3d.Vec3{X: 2.8, Y: 0.0, Z: 0.65},
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, CenterZ: 0.0, Width: 0.1, Height: 0.1, Shape: "chine", ExpTop: 2.0, ExpBot: 2.0},
+			{StationX: 1.5, CenterZ: 0.2, Width: 1.2, Height: 0.6, Shape: "chine", ExpTop: 2.0, ExpBot: 2.0},
+			{StationX: 3.0, CenterZ: 0.0, Width: 0.1, Height: 0.1, Shape: "chine", ExpTop: 2.0, ExpBot: 2.0},
+		},
+	}
+	efChine, err := EvaluateFuselage(chineSpec, 32)
+	if err != nil {
+		t.Fatalf("EvaluateFuselage(chine): %v", err)
+	}
+	// Verify OriginCAD is honored in BBox.
+	if math.Abs(efChine.BRep.BBox.Min.X-2.8) > 1e-6 || math.Abs(efChine.BRep.BBox.Max.X-5.8) > 1e-6 {
+		t.Fatalf("chine BBox.X = [%.4f, %.4f], want [2.8, 5.8]", efChine.BRep.BBox.Min.X, efChine.BRep.BBox.Max.X)
+	}
+	// Compare mid-section cross-sectional area against an ellipse of identical Width/Height:
+	// parabolic chine area = (8/3)*a*b = 2.667*a*b vs ellipse pi*a*b = 3.142*a*b (~15% sharper/smaller).
+	ellSpec := chineSpec
+	ellSpec.Sections = append([]model.FuselageSection(nil), chineSpec.Sections...)
+	for i := range ellSpec.Sections {
+		ellSpec.Sections[i].Shape = "ellipse"
+	}
+	efEll, err := EvaluateFuselage(ellSpec, 32)
+	if err != nil {
+		t.Fatalf("EvaluateFuselage(ellipse): %v", err)
+	}
+	ratio := efChine.MaxArea / efEll.MaxArea
+	if ratio < 0.78 || ratio > 0.90 {
+		t.Fatalf("chine/ellipse MaxArea ratio = %.4f (chine=%.4f, ell=%.4f), want ~0.849", ratio, efChine.MaxArea, efEll.MaxArea)
+	}
+}
+
+func TestEvaluateWingVTailOmittedDihedralAndOriginYMirror(t *testing.T) {
+	vtail := model.WingSpec{
+		ID:        "vtail_default",
+		Role:      "vtail",
+		Symmetric: true,
+		OriginCAD: math3d.Vec3{X: 12.0, Y: 0.80, Z: 0.50},
+		Sections: []model.WingSection{
+			{SpanY: 0.0, Chord: 2.2, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0006"}},
+			{SpanY: 2.0, Chord: 1.0, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0006"}},
+		},
+	}
+	ew, err := EvaluateWing(vtail, 21)
+	if err != nil {
+		t.Fatalf("EvaluateWing(vtail): %v", err)
+	}
+	if ew.SurfaceL == nil {
+		t.Fatalf("expected symmetric vtail to build SurfaceL")
+	}
+	// Omitted dihedral on symmetric vtail defaults to 45 deg -> tip Z > root Z.
+	if ew.Stations[1].LE.Z <= ew.Stations[0].LE.Z+1.0 {
+		t.Fatalf("expected vtail tip Z > root Z + 1.0, got root=%.3f tip=%.3f", ew.Stations[0].LE.Z, ew.Stations[1].LE.Z)
+	}
+	// Left surface must mirror OriginCAD.Y (+0.80 -> -0.80).
+	bbL := ew.SurfaceL.BBox()
+	if bbL.Max.Y > -0.60 {
+		t.Fatalf("expected mirrored left vtail Max.Y <= -0.60, got %.4f", bbL.Max.Y)
+	}
+}
