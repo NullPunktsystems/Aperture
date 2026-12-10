@@ -1620,6 +1620,9 @@ func applyShading(ctrl *app.Controller, raw string) {
 	case "xray", "x-ray", "cutaway":
 		ctrl.ShowRCSOverlay = false
 		ctrl.Shading = swrast.ShadingXRay
+	case "pathtrace", "raytrace", "rt", "live_rt":
+		ctrl.ShowRCSOverlay = false
+		ctrl.Shading = swrast.ShadingPathTrace
 	default:
 		ctrl.ShowRCSOverlay = false
 		ctrl.Shading = swrast.ShadingMatte
@@ -1638,6 +1641,8 @@ func shadingName(mode swrast.ShadingMode, rcs bool) string {
 		return "cp"
 	case swrast.ShadingXRay:
 		return "xray"
+	case swrast.ShadingPathTrace:
+		return "pathtrace"
 	default:
 		return "matte"
 	}

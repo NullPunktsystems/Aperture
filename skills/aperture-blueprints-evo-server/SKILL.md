@@ -24,6 +24,7 @@ description: Use when editing Aperture MIL-DTL-31000B blueprint/CAD exporters, G
 - `BG-6`: scales minimum root spar depth to span so small tactical UAVs (for example `1.8m` span with `21.6mm` root spar) pass without false blockers.
 - `BG-7` (`BUILD-GEOM-002`): defaults unrecognized custom airfoil names to a safe thickness-to-chord ratio while still flagging thin recognized NACA profiles (for example `NACA 0001`).
 - `BG-8`: accepts wing-mounted V-tails and unpowered gliders without spurious propulsion or connectivity blockers.
+- `BUILD-GEOM-005`: rejects unsealed fuselage endcap holes (without explicit `OpenNose`/`OpenAft`), floating/detached cockpit canopies, and interior cross-section pinch collapses.
 - **Propulsion, Fuel & Systems Realism Rules (`BUILD-PROP-001..004`, `BUILD-FUEL-001`, `BUILD-SYS-002`):** Audit engine intake/exhaust ducting and MIL-E-5008B breathing clearance, fuel tank-to-engine plumbing connectivity, and required flight-control/avionics subsystems against `pkg/hardware/plumbing.go`.
 
 **Common mistake:** Changing the IGES producer string without updating its Hollerith byte count (`8HAperture`) corrupts downstream CAD parsers.

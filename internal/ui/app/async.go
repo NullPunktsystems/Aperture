@@ -707,6 +707,14 @@ func (c *Controller) IsCyclesOverlayOpen() bool {
 	return open
 }
 
+// OpenCyclesOverlay shows the floating Cycles Studio preview overlay.
+func (c *Controller) OpenCyclesOverlay() {
+	c.mu.Lock()
+	c.CyclesOverlayOpen = true
+	c.mu.Unlock()
+	c.MarkDirty(DirtyLayout)
+}
+
 // CloseCyclesOverlay hides the floating Cycles Studio preview overlay.
 func (c *Controller) CloseCyclesOverlay() {
 	c.mu.Lock()
@@ -722,11 +730,11 @@ func (c *Controller) StartCyclesRender(preset cycles.Preset) {
 		preset = cycles.PresetStudioDark
 	}
 	sc := c.Scene()
-	cam := c.Camera
 
 	ctx, cancel := context.WithCancel(context.Background())
 
 	c.mu.Lock()
+	cam := c.Camera
 	if c.cyclesCancel != nil {
 		c.cyclesCancel()
 	}

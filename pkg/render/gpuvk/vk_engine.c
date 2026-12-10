@@ -1892,7 +1892,7 @@ int vk_engine_upload_bvh(
 }
 
 int vk_engine_pathtrace(VkEngine *eng, const VkPTParams *p, uint8_t *dstRGBA) {
-    if (!eng || !eng->pipePT || !p || !dstRGBA) return -1;
+    if (!eng || !eng->pipePT || !p || !dstRGBA || p->width <= 0 || p->height <= 0) return -1;
     if (ensure_pt_targets(eng, p->width, p->height) != 0) return -1;
     if (eng->ptDescDirty) {
         update_pt_descriptors(eng);

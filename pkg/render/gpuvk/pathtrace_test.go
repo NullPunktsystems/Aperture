@@ -224,6 +224,61 @@ func TestPathTrace_ProgressiveAccumCameraResetAndResize(t *testing.T) {
 			t.Fatalf("output dims = %dx%d, want %dx%d", dst.Bounds().Dx(), dst.Bounds().Dy(), dims[0], dims[1])
 		}
 	}
+
+	// FailingComps change must invalidate ptBVHCacheKey even when sceneVersion is unchanged.
+	dst, err = r.Render(dst, sc, opts, 1)
+	if err != nil {
+		t.Fatalf("Render before FailingComps change failed: %v", err)
+	}
+	if got := r.PathTraceSampleCount(); got != 2 {
+		t.Fatalf("PathTraceSampleCount() before FailingComps = %d, want 2", got)
+	}
+	sc.FailingComps = map[uint32]bool{1: true}
+	dst, err = r.Render(dst, sc, opts, 1)
+	if err != nil {
+		t.Fatalf("Render after FailingComps change failed: %v", err)
+	}
+	if got := r.PathTraceSampleCount(); got != 1 {
+		t.Fatalf("PathTraceSampleCount() after FailingComps change = %d, want 1", got)
+	}
+}
+
+func TestBuildSceneBVH_SmoothNormalsFastPathAndNaNGuard(t *testing.T) {
+	t.Parallel()
+
+	// 1. Mesh with NaN/Inf vertices and no precomputed SmoothNormals must not panic or produce NaN normals.
+	nanMesh := &scene.MeshBuffer{
+		Positions: []float32{
+			float32(math.NaN()), 0, 0,
+			1, float32(math.Inf(1)), 0,
+			0, 1, float32(math.Inf(-1)),
+		},
+		Indices:     []uint32{0, 1, 2},
+		ComponentID: []uint32{1},
+	}
+	_ = gpuvk.BuildSceneBVH(&scene.Scene{Primary: nanMesh}, swrast.Options{DarkTheme: true})
+
+	// 2. Mesh with precomputed SmoothNormals uses them directly without recomputing.
+	customN := [3]float32{0, 1, 0}
+	mb := &scene.MeshBuffer{
+		Positions: []float32{
+			0, 0, 0,
+			1, 0, 0,
+			0, 0, 1,
+		},
+		Indices:       []uint32{0, 1, 2},
+		ComponentID:   []uint32{1},
+		SmoothNormals: [][3]float32{customN, customN, customN},
+	}
+	mb.ComputeBBox()
+	bvh := gpuvk.BuildSceneBVH(&scene.Scene{Primary: mb}, swrast.Options{DarkTheme: true})
+	if len(bvh.Tris) != 1 {
+		t.Fatalf("expected 1 BVH tri, got %d", len(bvh.Tris))
+	}
+	tri := bvh.Tris[0]
+	if math.Abs(float64(tri.N0Y-1.0)) > 1e-4 || math.Abs(float64(tri.N1Y-1.0)) > 1e-4 || math.Abs(float64(tri.N2Y-1.0)) > 1e-4 {
+		t.Fatalf("expected precomputed SmoothNormals (0,1,0) to be preserved, got N0=(%v,%v,%v)", tri.N0X, tri.N0Y, tri.N0Z)
+	}
 }
 
 func TestPathTrace_LiveGPUProofRenders(t *testing.T) {

@@ -34,4 +34,35 @@ func TestDebugControlXRayAndInvalidate(t *testing.T) {
 	if invalidated == 0 {
 		t.Fatalf("expected window invalidation callback to fire on ide.debug_control(xray)")
 	}
+
+	for _, alias := range []string{"pathtrace", "raytrace", "rt"} {
+		params, _ = json.Marshal(map[string]any{"shading": alias})
+		resp = srv.handle(RPCRequest{
+			JSONRPC: "2.0",
+			ID:      2,
+			Method:  "ide.debug_control",
+			Params:  params,
+		})
+		if resp.Error != nil {
+			t.Fatalf("ide.debug_control(%s) error: %+v", alias, resp.Error)
+		}
+		if ctrl.Shading != swrast.ShadingPathTrace {
+			t.Fatalf("shading=%q: expected ShadingPathTrace, got %v", alias, ctrl.Shading)
+		}
+		if got := shadingName(ctrl.Shading, ctrl.ShowRCSOverlay); got != "pathtrace" {
+			t.Fatalf("shadingName(ShadingPathTrace) = %q, want \"pathtrace\"", got)
+		}
+	}
+
+	stResp := srv.handle(RPCRequest{JSONRPC: "2.0", ID: 3, Method: "ide.debug_state"})
+	if stResp.Error != nil {
+		t.Fatalf("ide.debug_state error: %+v", stResp.Error)
+	}
+	stMap, ok := stResp.Result.(map[string]any)
+	if !ok {
+		t.Fatalf("unexpected ide.debug_state result type %T", stResp.Result)
+	}
+	if stMap["shading_name"] != "pathtrace" {
+		t.Fatalf("ide.debug_state shading_name = %v, want \"pathtrace\"", stMap["shading_name"])
+	}
 }
