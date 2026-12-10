@@ -991,6 +991,17 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									lbl := ctrl.RenderBackendLabel
+									if lbl == "" {
+										lbl = "CPU: swrast (SSAA)"
+									}
+									col := color.NRGBA{}
+									if strings.HasPrefix(lbl, "Vulkan:") {
+										col = th.Pal.AccentPrimary
+									}
+									return components.StatusCell(gtx, th, lbl, col)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return components.StatusCell(gtx, th, fmt.Sprintf("Server: %s (%d)", ctrl.ServerLabel, ctrl.OnlineUsers), th.Pal.StatusNominal)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {

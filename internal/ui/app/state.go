@@ -235,6 +235,9 @@ type Controller struct {
 	ServerLabel  string
 	OnlineUsers  int
 
+	// Active 3D viewport render backend label shown in the bottom status bar
+	RenderBackendLabel string
+
 	dirty        atomic.Uint32
 	sceneVersion atomic.Uint64
 	lastMetrics  atomic.Pointer[FrameMetrics]

@@ -24,6 +24,7 @@ import (
 	"github.com/cinderflaer/aerosym/internal/ui/theme"
 	"github.com/cinderflaer/aerosym/pkg/model"
 	"github.com/cinderflaer/aerosym/pkg/render/camera"
+	"github.com/cinderflaer/aerosym/pkg/render/gpuvk"
 	"github.com/cinderflaer/aerosym/pkg/render/pick"
 	"github.com/cinderflaer/aerosym/pkg/render/swrast"
 )
@@ -51,7 +52,7 @@ func SetRegistrySchema(reg map[dock.PanelID]dock.Panel, sc *schema.UISchema) {
 func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 	defSchema, _ := schema.LoadDefault()
 	return map[dock.PanelID]dock.Panel{
-		"viewport":           &ViewportPanel{ctrl: ctrl, gizmoAxis: -1},
+		"viewport":           newViewportPanel(ctrl),
 		"component_tree":     &ComponentTreePanel{ctrl: ctrl},
 		"property_inspector": &PropertyInspectorPanel{ctrl: ctrl},
 		"ide_explorer":       NewIDEExplorerPanel(ctrl, defSchema),
@@ -93,11 +94,14 @@ type viewportCacheKey struct {
 }
 
 // ViewportPanel renders the physical-pixel 1:1 pure, unobstructed 3D CAD/CAE
-// viewport with cached software rasterization (<1ms static frames), orbit, pan,
-// zoom, component picking, and XYZ gizmo dragging. All viewport controls live in
-// the docked top tool ribbon and bottom status bar (zero floating overlays).
+// viewport using hardware Vulkan 4x MSAA (gpuvk) as primary backend with
+// automatic fallback to cached software rasterization (swrast). All viewport
+// controls live in the docked top tool ribbon and bottom status bar.
 type ViewportPanel struct {
 	ctrl       *app.Controller
+	vk         *gpuvk.Renderer
+	vkTried    bool
+	vkImg      *image.RGBA
 	fb         *swrast.Framebuffer
 	cacheValid bool
 	cacheKey   viewportCacheKey
@@ -111,10 +115,44 @@ type ViewportPanel struct {
 	lastPos     f32.Point
 }
 
+func newViewportPanel(ctrl *app.Controller) *ViewportPanel {
+	p := &ViewportPanel{ctrl: ctrl, gizmoAxis: -1}
+	p.ensureVulkan()
+	return p
+}
+
+func (p *ViewportPanel) ensureVulkan() {
+	if p.vkTried {
+		return
+	}
+	p.vkTried = true
+	if r, err := gpuvk.New(); err == nil {
+		p.vk = r
+		if p.ctrl != nil {
+			p.ctrl.RenderBackendLabel = r.StatusLabel()
+		}
+		return
+	}
+	if p.ctrl != nil && p.ctrl.RenderBackendLabel == "" {
+		p.ctrl.RenderBackendLabel = "CPU: swrast (SSAA)"
+	}
+}
+
+func (p *ViewportPanel) pickAt(x, y int) (uint32, uint32) {
+	if p.vk != nil {
+		return p.vk.PickAt(x, y)
+	}
+	if p.fb != nil {
+		return p.fb.PickAt(x, y)
+	}
+	return 0, 0
+}
+
 func (p *ViewportPanel) ID() dock.PanelID { return "viewport" }
 func (p *ViewportPanel) Title() string    { return "3D Viewport" }
 
 func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	p.ensureVulkan()
 	physW, physH := gtx.Constraints.Max.X, gtx.Constraints.Max.Y
 	if physW < 8 || physH < 8 {
 		return layout.Dimensions{Size: gtx.Constraints.Max}
@@ -145,8 +183,8 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				p.gizmoAccumM = 0
 				p.panMode = pe.Buttons.Contain(pointer.ButtonSecondary) || pe.Buttons.Contain(pointer.ButtonTertiary)
 				p.lastPos = pe.Position
-				if !p.panMode && p.fb != nil {
-					compID, _ := p.fb.PickAt(int(pe.Position.X), int(pe.Position.Y))
+				if !p.panMode {
+					compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
 					if axis, isGizmo := pick.IsGizmoComp(compID); isGizmo && p.ctrl.SelectedComp > 0 {
 						p.gizmoAxis = axis
 						p.ctrl.ActiveGizmoAxis = axis
@@ -202,8 +240,8 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	}
 
 	interactive := p.dragging || p.gizmoAxis >= 0 || p.ctrl.Animating
-	useSSAA := !interactive
-	useFXAA := interactive
+	useSSAA := p.vk == nil && !interactive
+	useFXAA := p.vk == nil && interactive
 	key := viewportCacheKey{
 		sceneVersion:   p.ctrl.SceneVersion(),
 		camera:         p.ctrl.Camera,
@@ -220,16 +258,14 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		fxaa:           useFXAA,
 	}
 
-	if !p.cacheValid || p.cacheKey != key || p.fb == nil {
-		if p.fb == nil || p.fb.Width != physW || p.fb.Height != physH {
-			p.fb = swrast.NewFramebuffer(physW, physH)
-		}
+	needRender := !p.cacheValid || p.cacheKey != key || (p.vk == nil && p.fb == nil) || (p.vk != nil && p.vkImg == nil)
+	if needRender {
 		var slicePtr *[4]float32
 		if p.ctrl.SliceActive {
 			sp := [4]float32{1, 0, 0, -p.ctrl.SliceX}
 			slicePtr = &sp
 		}
-		swrast.Render(p.fb, p.ctrl.Scene(), swrast.Options{
+		opts := swrast.Options{
 			Width:        physW,
 			Height:       physH,
 			Camera:       p.ctrl.Camera,
@@ -243,8 +279,27 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			HalfRes:      false,
 			SSAA2x:       useSSAA,
 			FXAA:         useFXAA,
-		})
-		p.cachedOp = paint.NewImageOp(p.fb.Image)
+		}
+		var outImg *image.RGBA
+		if p.vk != nil {
+			if img, err := p.vk.Render(p.vkImg, p.ctrl.Scene(), opts, p.ctrl.SceneVersion()); err == nil {
+				p.vkImg = img
+				outImg = img
+			} else {
+				// Graceful runtime fallback to software rasterizer
+				_ = p.vk.Close()
+				p.vk = nil
+				p.ctrl.RenderBackendLabel = "CPU: swrast (SSAA)"
+			}
+		}
+		if outImg == nil {
+			if p.fb == nil || p.fb.Width != physW || p.fb.Height != physH {
+				p.fb = swrast.NewFramebuffer(physW, physH)
+			}
+			swrast.Render(p.fb, p.ctrl.Scene(), opts)
+			outImg = p.fb.Image
+		}
+		p.cachedOp = paint.NewImageOp(outImg)
 		p.cacheKey = key
 		p.cacheValid = true
 	}
