@@ -20,6 +20,7 @@
           vulkan-headers
           libGL
           libX11
+          libxcb
           libXcursor
           libXfixes
           libXi
