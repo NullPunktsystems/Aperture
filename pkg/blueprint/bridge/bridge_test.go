@@ -87,7 +87,7 @@ func TestExportModelTDP_Ref1C172_And_Ref3F16_CoupledE2E(t *testing.T) {
 			}
 
 			// 4. Verify all 8 master production sheet sets plus per-part manufacturing plans and MIL-DTL-31000B archive contents.
-			wantSheets := 8 + len(tc.m.Geometry.Fuselages) + len(tc.m.Geometry.Wings) + 1
+			wantSheets := 8 + len(tc.m.Geometry.Fuselages) + len(tc.m.Geometry.Wings) + len(tc.m.Geometry.Nacelles) + 1
 			if len(res1.Package.Sheets) != wantSheets {
 				t.Fatalf("%s expected %d sheets (8 master + %d part plans), got %d",
 					tc.name, wantSheets, wantSheets-8, len(res1.Package.Sheets))
@@ -192,9 +192,15 @@ func TestExportPartPlanSVGs_And_BuildCompleteDrawingSet(t *testing.T) {
 		if err != nil {
 			t.Fatalf("BuildCompleteDrawingSet: %v", err)
 		}
-		want := 8 + len(f16.Geometry.Fuselages) + len(f16.Geometry.Wings) + 1
+		want := 8 + len(f16.Geometry.Fuselages) + len(f16.Geometry.Wings) + len(f16.Geometry.Nacelles) + len(hw.Items) + 1
 		if len(all) != want {
 			t.Fatalf("got %d sheets, want %d", len(all), want)
+		}
+		if len(all[0].PartHitRegions) == 0 {
+			t.Errorf("expected clickable PartHitRegions on Sheet 1 GA")
+		}
+		if all[0].CountTextOverlaps() != 0 {
+			t.Errorf("expected 0 non-chrome text overlaps on Sheet 1 GA, got %d", all[0].CountTextOverlaps())
 		}
 		for i, doc := range all {
 			if doc.TitleBlock.SheetNumber != i+1 || doc.TitleBlock.TotalSheets != want {
@@ -211,7 +217,7 @@ func TestExportPartPlanSVGs_And_BuildCompleteDrawingSet(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ExportPartPlanSVGs: %v", err)
 		}
-		wantFiles := 1 + len(f16.Geometry.Fuselages) + len(f16.Geometry.Wings) + 1
+		wantFiles := 1 + len(f16.Geometry.Fuselages) + len(f16.Geometry.Wings) + len(f16.Geometry.Nacelles) + len(hw.Items) + 1
 		if len(paths) != wantFiles {
 			t.Fatalf("got %d SVG files, want %d", len(paths), wantFiles)
 		}
@@ -240,6 +246,69 @@ func TestExportPartPlanSVGs_And_BuildCompleteDrawingSet(t *testing.T) {
 					t.Errorf("%s contains non-finite token %s", p, bad)
 				}
 			}
+		}
+	})
+
+	t.Run("ExportInteractiveBlueprintZip produces offline HTML+SVG bundle with clickable hit regions and XSS safety", func(t *testing.T) {
+		t.Parallel()
+		xssModel := *f16
+		xssModel.Meta.Name = `F-16 </script><img src=x onerror=alert(1)>`
+		zip1, err := ExportInteractiveBlueprintZip(&xssModel, hw)
+		if err != nil {
+			t.Fatalf("ExportInteractiveBlueprintZip: %v", err)
+		}
+		zip2, err := ExportInteractiveBlueprintZip(&xssModel, hw)
+		if err != nil {
+			t.Fatalf("ExportInteractiveBlueprintZip repeat: %v", err)
+		}
+		if !bytes.Equal(zip1, zip2) {
+			t.Fatalf("ExportInteractiveBlueprintZip is not deterministic")
+		}
+
+		zr, err := zip.NewReader(bytes.NewReader(zip1), int64(len(zip1)))
+		if err != nil {
+			t.Fatalf("open interactive zip: %v", err)
+		}
+		files := make(map[string][]byte, len(zr.File))
+		for _, f := range zr.File {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatalf("open %s: %v", f.Name, err)
+			}
+			var buf bytes.Buffer
+			_, _ = buf.ReadFrom(rc)
+			_ = rc.Close()
+			files[f.Name] = buf.Bytes()
+		}
+
+		for _, req := range []string{"index.html", "parts_index.json", "parts_list.csv", "blueprints/00_general_arrangement.svg"} {
+			if len(files[req]) == 0 {
+				t.Fatalf("interactive zip missing required entry %q", req)
+			}
+		}
+		htmlStr := string(files["index.html"])
+		if strings.Contains(htmlStr, `</script><img`) {
+			t.Errorf("index.html failed to escape XSS payload in aircraft name")
+		}
+		if !strings.Contains(htmlStr, `Escape`) || !strings.Contains(htmlStr, `data-target-sheet`) {
+			t.Errorf("index.html missing Escape handler or data-target-sheet click wiring")
+		}
+		gaSVG := string(files["blueprints/00_general_arrangement.svg"])
+		for _, tok := range []string{`<g id="part_hit_regions">`, `data-part-id=`, `stroke-width="0.700"`, `stroke-dasharray=`, `SEC 1-1`, `SCALE 1:`} {
+			if !strings.Contains(gaSVG, tok) {
+				t.Errorf("00_general_arrangement.svg missing expected token %q", tok)
+			}
+		}
+		// Must have named per-part SVGs for airframe + hardware.
+		svgCount := 0
+		for name := range files {
+			if strings.HasPrefix(name, "blueprints/") && strings.HasSuffix(name, ".svg") {
+				svgCount++
+			}
+		}
+		wantSVGs := 1 + len(f16.Geometry.Fuselages) + len(f16.Geometry.Wings) + len(f16.Geometry.Nacelles) + len(hw.Items) + 1
+		if svgCount != wantSVGs {
+			t.Errorf("interactive zip svg count = %d, want %d", svgCount, wantSVGs)
 		}
 	})
 

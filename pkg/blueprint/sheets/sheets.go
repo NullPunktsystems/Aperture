@@ -15,6 +15,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/blueprint/layout"
 	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
 	"github.com/cinderflaer/aperture/pkg/blueprint/vector"
+	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/livery"
 	"github.com/cinderflaer/aperture/pkg/materials"
 	"github.com/cinderflaer/aperture/pkg/math3d"
@@ -30,6 +31,31 @@ type Config struct {
 	ProvenanceHash string
 	DFMSummary     string
 	Livery         *livery.LiverySpec
+	Hardware       *hardware.HardwareLayout
+}
+
+// FuselagePartSheetID returns the canonical SheetID for a fuselage/canopy per-part ISO blueprint.
+func FuselagePartSheetID(index int, f model.FuselageSpec) string {
+	label := strings.ToUpper(nonEmpty(f.Name, nonEmpty(f.ID, fmt.Sprintf("FUSELAGE_%d", index+1))))
+	return fmt.Sprintf("PART-FUS-%02d-%s", index+1, sanitizePrefix(nonEmpty(f.ID, label)))
+}
+
+// WingPartSheetID returns the canonical SheetID for a wing/stabilizer/tail per-part ISO blueprint.
+func WingPartSheetID(index int, w model.WingSpec) string {
+	label := strings.ToUpper(nonEmpty(w.Name, nonEmpty(w.ID, fmt.Sprintf("WING_%d", index+1))))
+	return fmt.Sprintf("PART-WING-%02d-%s", index+1, sanitizePrefix(nonEmpty(w.ID, label)))
+}
+
+// NacellePartSheetID returns the canonical SheetID for a nacelle/inlet/nozzle per-part ISO blueprint.
+func NacellePartSheetID(index int, n model.NacelleSpec) string {
+	label := strings.ToUpper(nonEmpty(n.Name, nonEmpty(n.ID, fmt.Sprintf("NACELLE_%d", index+1))))
+	return fmt.Sprintf("PART-NAC-%02d-%s", index+1, sanitizePrefix(nonEmpty(n.ID, label)))
+}
+
+// HardwarePartSheetID returns the canonical SheetID for an installed hardware item ISO blueprint.
+func HardwarePartSheetID(index int, it hardware.HardwareItem) string {
+	label := strings.ToUpper(nonEmpty(it.Name, nonEmpty(it.ID, fmt.Sprintf("HW_%d", index+1))))
+	return fmt.Sprintf("PART-HW-%02d-%s", index+1, sanitizePrefix(nonEmpty(it.ID, label)))
 }
 
 // BuildAircraftScene constructs a 3D wireframe + occluding-surface Scene3D
@@ -237,55 +263,1295 @@ func GenerateAllSets(m *model.AircraftModel, cfg Config, flatParts []flatpattern
 	}
 }
 
-func buildSet1GA(m *model.AircraftModel, scene hlr.Scene3D, cfg Config, tb standards.TitleBlockData) *vector.SheetDocument {
-	topSegs := hlr.ProjectWithHLR(scene, hlr.StandardCamera(hlr.ViewTop), 4)
-	sideSegs := hlr.ProjectWithHLR(scene, hlr.StandardCamera(hlr.ViewSide), 4)
-	frontSegs := hlr.ProjectWithHLR(scene, hlr.StandardCamera(hlr.ViewFront), 4)
-	isoSegs := hlr.ProjectWithHLR(scene, hlr.StandardCamera(hlr.ViewIso), 3)
+type gaWingStation3D struct {
+	le, te     math3d.Vec3
+	spanY      float64
+	chord      float64
+	dihedral   float64
+	twist      float64
+	airfoil    model.AirfoilSpec
+	thickRatio float64
+}
 
-	bbTop := hlr.BBoxOfSegments(topSegs)
+type gaWingSide struct {
+	sign     float64
+	stations []gaWingStation3D
+}
+
+type gaFusSample struct {
+	x    float64
+	zc   float64
+	yMin float64
+	yMax float64
+	zMin float64
+	zMax float64
+	pts  []math3d.Vec2 // local (Y, Z) in meters
+	open bool
+}
+
+func evalGAWingSides(w model.WingSpec) []gaWingSide {
+	if len(w.Sections) < 2 {
+		return nil
+	}
+	dih := make([]float64, len(w.Sections))
+	allZero := true
+	for i, sec := range w.Sections {
+		dih[i] = finiteOr(sec.Dihedral, 0)
+		if math.Abs(dih[i]) >= 1e-9 {
+			allZero = false
+		}
+	}
+	if w.Role == "vstab" && allZero {
+		for i := range dih {
+			dih[i] = math.Pi * 0.5
+		}
+	} else if len(dih) >= 2 && math.Abs(dih[0]) < 1e-9 && math.Abs(dih[1]) >= 1e-9 {
+		dih[0] = dih[1]
+	}
+
+	sides := []float64{1.0}
+	if w.Symmetric {
+		sides = []float64{1.0, -1.0}
+	}
+	out := make([]gaWingSide, 0, len(sides))
+	for _, sign := range sides {
+		sinD0, cosD0 := math.Sincos(dih[0])
+		xAcc := finiteOr(w.OriginCAD.X, 0)
+		yAcc := sign * (finiteOr(w.OriginCAD.Y, 0) + finiteOr(w.Sections[0].SpanY, 0)*cosD0)
+		zAcc := finiteOr(w.OriginCAD.Z, 0) + finiteOr(w.Sections[0].SpanY, 0)*sinD0
+		sts := make([]gaWingStation3D, 0, len(w.Sections))
+		for i, sec := range w.Sections {
+			sinD, cosD := math.Sincos(dih[i])
+			chord := math.Max(0.02, finiteOr(sec.Chord, 1.0))
+			if i > 0 {
+				prev := w.Sections[i-1]
+				ds := finiteOr(sec.SpanY, 0) - finiteOr(prev.SpanY, 0)
+				sweepFrac := finiteOr(sec.SweepFrac, 0.25)
+				if sweepFrac == 0 {
+					sweepFrac = 0.25
+				}
+				sweepRad := clampFloat(finiteOr(sec.SweepRad, 0), -1.45, 1.45)
+				prevChord := math.Max(0.02, finiteOr(prev.Chord, 1.0))
+				xAcc += ds*math.Tan(sweepRad) + sweepFrac*(prevChord-chord)
+				yAcc += sign * ds * cosD
+				zAcc += ds * sinD
+			}
+			twist := finiteOr(sec.TwistRad, 0) + finiteOr(w.Incidence, 0)
+			st, ct := math.Sincos(twist)
+			teZr := -chord * st
+			le := math3d.Vec3{X: xAcc, Y: yAcc, Z: zAcc}
+			te := math3d.Vec3{
+				X: xAcc + chord*ct,
+				Y: yAcc - sign*teZr*sinD,
+				Z: zAcc + teZr*cosD,
+			}
+			af := sampleAirfoilSection(sec.Airfoil)
+			tc := finiteOr(af.ThicknessRatio, 0.10)
+			if tc < 0.02 {
+				tc = 0.10
+			}
+			sts = append(sts, gaWingStation3D{
+				le:         le,
+				te:         te,
+				spanY:      finiteOr(sec.SpanY, 0),
+				chord:      chord,
+				dihedral:   dih[i],
+				twist:      twist,
+				airfoil:    sec.Airfoil,
+				thickRatio: tc,
+			})
+		}
+		out = append(out, gaWingSide{sign: sign, stations: sts})
+	}
+	return out
+}
+
+func sampleGAFuselage(f model.FuselageSpec) []gaFusSample {
+	secs := sortedFuselageSections(f.Sections)
+	out := make([]gaFusSample, 0, len(secs))
+	ox := finiteOr(f.OriginCAD.X, 0)
+	oy := finiteOr(f.OriginCAD.Y, 0)
+	oz := finiteOr(f.OriginCAD.Z, 0)
+	for _, s := range secs {
+		x := ox + finiteOr(s.StationX, 0)
+		zc := oz + finiteOr(s.CenterZ, 0)
+		hw := 0.5 * math.Max(0, finiteOr(s.Width, 0))
+		hh := 0.5 * math.Max(0, finiteOr(s.Height, 0))
+		ptsMM, closed := sampleFuselageCrossSectionMM(f, s, 44)
+		ptsM := make([]math3d.Vec2, len(ptsMM))
+		yMin, yMax := oy-hw, oy+hw
+		zMin, zMax := zc-hh, zc+hh
+		if len(ptsMM) > 0 {
+			yMin, yMax = math.Inf(1), math.Inf(-1)
+			zMin, zMax = math.Inf(1), math.Inf(-1)
+			for i, p := range ptsMM {
+				py := p.X / 1000.0
+				pz := p.Y / 1000.0
+				ptsM[i] = math3d.Vec2{X: py, Y: pz}
+				yMin = math.Min(yMin, oy+py)
+				yMax = math.Max(yMax, oy+py)
+				zMin = math.Min(zMin, zc+pz)
+				zMax = math.Max(zMax, zc+pz)
+			}
+		}
+		out = append(out, gaFusSample{
+			x: x, zc: zc,
+			yMin: yMin, yMax: yMax,
+			zMin: zMin, zMax: zMax,
+			pts:  ptsM,
+			open: !closed,
+		})
+	}
+	return out
+}
+
+func selectGAScale(lengthM, spanM, heightM, availWMM, availTopHMM, availSideHMM float64) float64 {
+	scales := []float64{
+		1.0, 0.5, 0.25, 0.2, 0.1, 0.08, 1.0 / 15.0, 0.05, 0.04, 1.0 / 30.0,
+		0.025, 0.02, 1.0 / 60.0, 1.0 / 75.0, 0.01, 0.008, 0.005, 0.004, 0.002,
+	}
+	lMM := math.Max(100.0, lengthM*1000.0)
+	bMM := math.Max(100.0, spanM*1000.0)
+	hMM := math.Max(100.0, heightM*1000.0)
+	req := math.Min(availWMM/lMM, math.Min(availTopHMM/bMM, availSideHMM/hMM)) * 0.94
+	for _, s := range scales {
+		if s <= req {
+			return s
+		}
+	}
+	return scales[len(scales)-1]
+}
+
+func formatGAScale(s float64) string {
+	if s >= 1.0 {
+		return fmt.Sprintf("%.0f:1", s)
+	}
+	denom := math.Round(1.0 / s)
+	return fmt.Sprintf("1:%.0f", denom)
+}
+
+func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards.TitleBlockData) *vector.SheetDocument {
 	spec := standards.GetSheetSpec(cfg.Format)
 	x0, y0, x1, y1 := spec.PrintableRect()
-	modelW := math.Max(1.0, bbTop.MaxX-bbTop.MinX)
-	modelH := math.Max(1.0, bbTop.MaxY-bbTop.MinY)
-	scale := layout.SelectPreferredScale(modelW, modelH, (x1-x0)*0.45, (y1-y0)*0.42)
-	tb.ScaleLabel = standards.FormatScale(scale)
+	drawW := x1 - x0
+	drawH := y1 - y0
+	// Scale typography proportionally to ISO A1 (841mm wide); on A1 primary dims are >= 4.5 mm.
+	tScale := clampFloat(spec.WidthMM/841.0, 0.55, 1.35)
+	dimH := 4.6 * tScale
+	titleH := 5.4 * tScale
+	lblH := 4.5 * tScale
+	secH := 3.8 * tScale
+
+	// 1. Sample full airframe geometry and exact 3D bounding box.
+	fusSamples := make([][]gaFusSample, len(m.Geometry.Fuselages))
+	wingSides := make([][]gaWingSide, len(m.Geometry.Wings))
+
+	minX, maxX := math.Inf(1), math.Inf(-1)
+	minY, maxY := math.Inf(1), math.Inf(-1)
+	minZ, maxZ := math.Inf(1), math.Inf(-1)
+	expand := func(x, y, z float64) {
+		if !isFinite(x) || !isFinite(y) || !isFinite(z) {
+			return
+		}
+		minX = math.Min(minX, x)
+		maxX = math.Max(maxX, x)
+		minY = math.Min(minY, y)
+		maxY = math.Max(maxY, y)
+		minZ = math.Min(minZ, z)
+		maxZ = math.Max(maxZ, z)
+	}
+
+	for i, f := range m.Geometry.Fuselages {
+		samps := sampleGAFuselage(f)
+		fusSamples[i] = samps
+		for _, sp := range samps {
+			expand(sp.x, sp.yMin, sp.zMin)
+			expand(sp.x, sp.yMax, sp.zMax)
+		}
+	}
+	for i, w := range m.Geometry.Wings {
+		sides := evalGAWingSides(w)
+		wingSides[i] = sides
+		for _, sd := range sides {
+			for _, st := range sd.stations {
+				expand(st.le.X, st.le.Y, st.le.Z)
+				expand(st.te.X, st.te.Y, st.te.Z)
+			}
+		}
+	}
+	for _, nac := range m.Geometry.Nacelles {
+		ys := []float64{finiteOr(nac.OriginCAD.Y, 0)}
+		if nac.Symmetric && math.Abs(ys[0]) > 1e-4 {
+			ys = append(ys, -ys[0])
+		}
+		r := 0.5 * math.Max(finiteOr(nac.MaxDia, 0.5), math.Max(finiteOr(nac.InletDia, 0.4), finiteOr(nac.ExitDia, 0.4)))
+		for _, y := range ys {
+			expand(nac.OriginCAD.X, y-r, nac.OriginCAD.Z-r)
+			expand(nac.OriginCAD.X+math.Max(0.2, finiteOr(nac.Length, 1.0)), y+r, nac.OriginCAD.Z+r)
+		}
+	}
+	for _, st := range m.Geometry.Stores {
+		ys := []float64{finiteOr(st.MountCAD.Y, 0)}
+		if st.Symmetric && math.Abs(ys[0]) > 1e-4 {
+			ys = append(ys, -ys[0])
+		}
+		r := 0.5 * math.Max(0.05, finiteOr(st.Diameter, 0.2))
+		for _, y := range ys {
+			expand(st.MountCAD.X, y-r, st.MountCAD.Z-r)
+			expand(st.MountCAD.X+math.Max(0.2, finiteOr(st.Length, 1.0)), y+r, st.MountCAD.Z+r)
+		}
+	}
+	if math.IsInf(minX, 1) {
+		minX, maxX, minY, maxY, minZ, maxZ = 0, 14, -5, 5, -1.5, 3.0
+	}
+
+	lengthM := math.Max(0.5, maxX-minX)
+	spanM := math.Max(0.5, maxY-minY)
+	heightM := math.Max(0.3, maxZ-minZ)
+	midY := 0.5 * (minY + maxY)
+	midZ := 0.5 * (minZ + maxZ)
+
+	// 2. Partition ISO A1 sheet into rich non-overlapping zones (~72% active drawing coverage).
+	// Left column: Top Planform (upper), Port Side Elevation (lower, X-aligned), Graphic Scale Bar (bottom).
+	// Right column: Front View (upper), Fuselage Cross-Sections 1-1..6-6 & Wing Airfoils A-A..C-C (mid), Spec Table (above Title Block).
+	leftX0 := x0 + 22.0*tScale
+	leftX1 := x0 + drawW*0.585
+	rightX0 := x0 + drawW*0.605
+	rightX1 := x1 - 6.0*tScale
+
+	topZoneY0 := y0 + drawH*0.43
+	topZoneY1 := y1 - 24.0*tScale
+	sideZoneY0 := y0 + 44.0*tScale
+	sideZoneY1 := y0 + drawH*0.40
+
+	availW := (leftX1 - leftX0) - 48.0*tScale
+	availTopH := (topZoneY1 - topZoneY0) - 34.0*tScale
+	availSideH := (sideZoneY1 - sideZoneY0) - 34.0*tScale
+
+	scale := selectGAScale(lengthM, spanM, heightM, availW, availTopH, availSideH)
+	mmPerM := 1000.0 * scale
+	tb.ScaleLabel = formatGAScale(scale)
 
 	doc := vector.NewSheetDocument("SET01-GA-001", 1, cfg.Format, tb)
 	occ := &layout.OccupancyIndex{}
 
-	// Place 3-view + isometric in aligned quadrants.
-	topOrg := math3d.Vec2{X: x0 + 60 - bbTop.MinX*1000*scale, Y: y0 + (y1-y0)*0.68}
-	sideOrg := math3d.Vec2{X: topOrg.X, Y: y0 + (y1-y0)*0.28}
-	frontOrg := math3d.Vec2{X: x0 + (x1-x0)*0.66, Y: sideOrg.Y}
-	isoOrg := math3d.Vec2{X: x0 + (x1-x0)*0.66, Y: topOrg.Y}
+	// Light zone divider hairline separating orthographic main views (left) from front/sections/specs (right).
+	doc.AddLine(standards.LayerHatch, x0+drawW*0.595, y0+70.0*tScale, x0+drawW*0.595, y1-18.0*tScale)
 
-	hlr.RenderSegmentsToSheet(doc, topSegs, topOrg, scale)
-	hlr.RenderSegmentsToSheet(doc, sideSegs, sideOrg, scale)
-	hlr.RenderSegmentsToSheet(doc, frontSegs, frontOrg, scale)
-	hlr.RenderSegmentsToSheet(doc, isoSegs, isoOrg, scale*0.75)
+	// Exact aligned origins for Top and Side views (same X so nose & tail line up vertically).
+	viewLeftX := leftX0 + 26.0*tScale + 0.5*(availW-lengthM*mmPerM)
+	topCenterY := 0.5*(topZoneY0+topZoneY1) - 2.0*tScale
+	sideCenterY := 0.5*(sideZoneY0+sideZoneY1) - 1.0*tScale
 
-	// View labels + principal dimensions.
-	occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: x0 + 60, Y: y0 + (y1-y0)*0.93}, 3.2, vector.AlignLeft, "TOP PLANFORM VIEW (FS/BL)")
-	occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: x0 + 60, Y: y0 + (y1-y0)*0.44}, 3.2, vector.AlignLeft, "PORT ELEVATION VIEW (FS/WL)")
-	occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: x0 + (x1-x0)*0.62, Y: y0 + (y1-y0)*0.44}, 3.2, vector.AlignLeft, "FRONT VIEW (BL/WL)")
-	occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: x0 + (x1-x0)*0.62, Y: y0 + (y1-y0)*0.93}, 3.2, vector.AlignLeft, "ISOMETRIC REFERENCE VIEW")
-
-	// Datum symbols A (WL 0), B (BL 0), C (FS 0).
-	doc.AddDatumSymbol(x0+45, sideOrg.Y, "A")
-	doc.AddDatumSymbol(topOrg.X, y0+(y1-y0)*0.52, "C")
-
-	// Principal Geometry & Mass Table.
-	tx, ty := x0+15, y0+90
-	lines := []string{
-		fmt.Sprintf("PRINCIPAL GEOMETRY: S_REF=%.2f M2  B_REF=%.2f M  MAC=%.3f M", m.Ref.SRef, m.Ref.BRef, m.Ref.CRef),
-		fmt.Sprintf("MRC (CAD): FS %.3f  BL %.3f  WL %.3f M", m.Ref.MRCCAD.X, m.Ref.MRCCAD.Y, m.Ref.MRCCAD.Z),
-		fmt.Sprintf("DESIGN ENVELOPE: N_LIMIT +%.1f / %.1f G  SF=%.2f", m.Structure.NLimitPos, m.Structure.NLimitNeg, m.Structure.SafetyFactor),
+	mapTop := func(xM, yM float64) math3d.Vec2 {
+		return math3d.Vec2{
+			X: viewLeftX + (xM-minX)*mmPerM,
+			Y: topCenterY - (yM-midY)*mmPerM,
+		}
 	}
-	for i, l := range lines {
-		occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: tx, Y: ty - float64(i)*6.5}, 2.6, vector.AlignLeft, l)
+	mapSide := func(xM, zM float64) math3d.Vec2 {
+		return math3d.Vec2{
+			X: viewLeftX + (xM-minX)*mmPerM,
+			Y: sideCenterY + (zM-midZ)*mmPerM,
+		}
 	}
+
+	// Front View origin (top-right zone, shares main scale whenever it fits).
+	frontZoneY0 := y0 + drawH*0.64
+	frontZoneY1 := y1 - 24.0*tScale
+	frontAvailW := (rightX1 - rightX0) - 28.0*tScale
+	frontAvailH := (frontZoneY1 - frontZoneY0) - 30.0*tScale
+	frontScale := scale
+	if spanM*1000.0*frontScale > frontAvailW || heightM*1000.0*frontScale > frontAvailH {
+		frontScale = selectGAScale(spanM, spanM, heightM, frontAvailW, frontAvailW, frontAvailH)
+	}
+	frontMMPerM := 1000.0 * frontScale
+	frontCX := 0.5 * (rightX0 + rightX1)
+	frontCY := 0.5*(frontZoneY0+frontZoneY1) - 2.0*tScale
+	mapFront := func(yM, zM float64) math3d.Vec2 {
+		return math3d.Vec2{
+			X: frontCX - (yM-midY)*frontMMPerM,
+			Y: frontCY + (zM-midZ)*frontMMPerM,
+		}
+	}
+
+	// Helper to register clickable hit regions with a small padding margin for easy clicking.
+	prefix := m.Manufacturing.PartNumberPrefix
+	if prefix == "" {
+		prefix = "AS-" + sanitizePrefix(m.Meta.ID)
+	}
+	recordHit := func(partID, partName, partNum, category, sheetID string, pts []math3d.Vec2) {
+		if len(pts) == 0 {
+			return
+		}
+		bb := vector.BBox2D{MinX: math.Inf(1), MinY: math.Inf(1), MaxX: math.Inf(-1), MaxY: math.Inf(-1)}
+		for _, p := range pts {
+			bb.MinX = math.Min(bb.MinX, p.X)
+			bb.MinY = math.Min(bb.MinY, p.Y)
+			bb.MaxX = math.Max(bb.MaxX, p.X)
+			bb.MaxY = math.Max(bb.MaxY, p.Y)
+		}
+		pad := 2.0 * tScale
+		bb.MinX -= pad
+		bb.MinY -= pad
+		bb.MaxX += pad
+		bb.MaxY += pad
+		doc.AddPartHitRegion(vector.PartHitRegion{
+			PartID:        partID,
+			PartName:      partName,
+			PartNumber:    partNum,
+			Category:      category,
+			TargetSheetID: sheetID,
+			BoundsMM:      bb,
+		})
+	}
+
+	// =========================================================================
+	// VIEW 1: TOP PLANFORM VIEW (FS / BL)
+	// =========================================================================
+	// Longitudinal centerline CL (dash-dot).
+	clA := mapTop(minX-0.06*lengthM, 0)
+	clB := mapTop(maxX+0.06*lengthM, 0)
+	doc.AddLine(standards.LayerCenterline, clA.X, clA.Y, clB.X, clB.Y)
+	doc.AddText(standards.LayerCenterline, clA.X-2.0*tScale, clA.Y-1.5*tScale, 3.6*tScale, vector.AlignRight, "CL", true)
+
+	// Draw wings in Top Planform (bold 0.70mm OML + dashed spars/ribs + 0.35mm control surfaces).
+	fFrac := m.Structure.FrontSparFrac
+	rFrac := m.Structure.RearSparFrac
+	if fFrac <= 0 || fFrac >= 0.5 {
+		fFrac = 0.18
+	}
+	if rFrac <= fFrac || rFrac >= 0.9 {
+		rFrac = 0.65
+	}
+
+	var mainWing *model.WingSpec
+	var mainWingIdx = -1
+	var tailSpanM float64
+	var tailXMid float64
+	for wi, w := range m.Geometry.Wings {
+		if (w.Role == "main_wing" || mainWing == nil) && len(w.Sections) >= 2 {
+			wCopy := w
+			mainWing = &wCopy
+			mainWingIdx = wi
+		}
+		sides := wingSides[wi]
+		sheetID := WingPartSheetID(wi, w)
+		partNum := fmt.Sprintf("%s-WNG%02d", prefix, wi+1)
+		cat := "wing"
+		if w.Role == "hstab" || w.Role == "vstab" || w.Role == "vtail" {
+			cat = "tail"
+		}
+		for _, sd := range sides {
+			if len(sd.stations) < 2 {
+				continue
+			}
+			// Skip pure 90-deg vertical fin in top planform (only draw spine line).
+			if math.Abs(math.Cos(sd.stations[len(sd.stations)-1].dihedral)) < 0.08 {
+				a := mapTop(sd.stations[0].le.X, sd.stations[0].le.Y)
+				b := mapTop(sd.stations[0].te.X, sd.stations[0].te.Y)
+				doc.AddLine(standards.LayerOMLVisible, a.X, a.Y, b.X, b.Y)
+				continue
+			}
+
+			// Track tail span for dimensioning.
+			if w.Role == "hstab" || w.Role == "vtail" {
+				tipY := math.Abs(sd.stations[len(sd.stations)-1].le.Y)
+				if 2.0*tipY > tailSpanM {
+					tailSpanM = 2.0 * tipY
+					tailXMid = 0.5 * (sd.stations[len(sd.stations)-1].le.X + sd.stations[len(sd.stations)-1].te.X)
+				}
+			}
+
+			// Outer closed OML contour: LE root->tip, TE tip->root.
+			poly := make([]math3d.Vec2, 0, len(sd.stations)*2)
+			for _, st := range sd.stations {
+				poly = append(poly, mapTop(st.le.X, st.le.Y))
+			}
+			for j := len(sd.stations) - 1; j >= 0; j-- {
+				poly = append(poly, mapTop(sd.stations[j].te.X, sd.stations[j].te.Y))
+			}
+			doc.AddPolyline(standards.LayerOMLVisible, poly, true)
+			recordHit(nonEmpty(w.ID, fmt.Sprintf("WING_%d", wi+1)), nonEmpty(w.Name, w.ID), partNum, cat, sheetID, poly)
+
+			// Dashed internal front/rear spars & chordwise ribs.
+			for j := 1; j < len(sd.stations); j++ {
+				p0, p1 := sd.stations[j-1], sd.stations[j]
+				fs0, fs1 := p0.le.Lerp(p0.te, fFrac), p1.le.Lerp(p1.te, fFrac)
+				rs0, rs1 := p0.le.Lerp(p0.te, rFrac), p1.le.Lerp(p1.te, rFrac)
+				a0, a1 := mapTop(fs0.X, fs0.Y), mapTop(fs1.X, fs1.Y)
+				b0, b1 := mapTop(rs0.X, rs0.Y), mapTop(rs1.X, rs1.Y)
+				doc.AddLine(standards.LayerHidden, a0.X, a0.Y, a1.X, a1.Y)
+				doc.AddLine(standards.LayerHidden, b0.X, b0.Y, b1.X, b1.Y)
+
+				// Chordwise structural ribs between spars (3-5 per panel).
+				nRibs := 3
+				if w.Role == "main_wing" {
+					nRibs = 5
+				}
+				for r := 1; r < nRibs; r++ {
+					t := float64(r) / float64(nRibs)
+					rLE := p0.le.Lerp(p1.le, t)
+					rTE := p0.te.Lerp(p1.te, t)
+					ra := mapTop(rLE.Lerp(rTE, fFrac).X, rLE.Lerp(rTE, fFrac).Y)
+					rb := mapTop(rLE.Lerp(rTE, rFrac).X, rLE.Lerp(rTE, rFrac).Y)
+					doc.AddLine(standards.LayerHidden, ra.X, ra.Y, rb.X, rb.Y)
+				}
+			}
+
+			// Control surface outlines & hinge lines (0.35mm medium solid).
+			drewCtrl := false
+			for _, cs := range m.Geometry.Controls {
+				if cs.ParentID != w.ID {
+					continue
+				}
+				drewCtrl = true
+				drawGAWingControlTop(doc, sd.stations, cs, mapTop)
+			}
+			// If main wing or hstab has no explicit controls, draw realistic trailing-edge flap/aileron hinge line.
+			if !drewCtrl && (w.Role == "main_wing" || w.Role == "hstab") {
+				drawGAWingControlTop(doc, sd.stations, model.ControlSurfaceSpec{
+					EtaIn: 0.15, EtaOut: 0.90, HingeFracIn: 0.74, HingeFracOut: 0.74,
+				}, mapTop)
+			}
+			// Leading-edge slat hinge line on fighter main wings.
+			if w.Role == "main_wing" && isMilitaryFighterModel(m) {
+				drawGAWingControlTop(doc, sd.stations, model.ControlSurfaceSpec{
+					EtaIn: 0.12, EtaOut: 0.92, HingeFracIn: 0.13, HingeFracOut: 0.13,
+				}, mapTop)
+			}
+		}
+	}
+
+	// Draw fuselages & canopies in Top Planform (smooth multi-point OML + panel seams + canopy bow).
+	primaryFusIdx := 0
+	primaryFusLen := -1.0
+	for fi, f := range m.Geometry.Fuselages {
+		samps := fusSamples[fi]
+		if len(samps) < 2 {
+			continue
+		}
+		fLen := samps[len(samps)-1].x - samps[0].x
+		if !f.IsCanopy() && fLen > primaryFusLen {
+			primaryFusLen = fLen
+			primaryFusIdx = fi
+		}
+	}
+
+	for fi, f := range m.Geometry.Fuselages {
+		samps := fusSamples[fi]
+		if len(samps) < 2 {
+			continue
+		}
+		poly := make([]math3d.Vec2, 0, len(samps)*2)
+		for _, sp := range samps {
+			poly = append(poly, mapTop(sp.x, sp.yMax))
+		}
+		for j := len(samps) - 1; j >= 0; j-- {
+			poly = append(poly, mapTop(samps[j].x, samps[j].yMin))
+		}
+		layer := standards.LayerOMLVisible
+		cat := "fuselage"
+		if f.IsCanopy() {
+			layer = standards.LayerIMLVisible
+			cat = "canopy"
+		}
+		doc.AddPolyline(layer, poly, true)
+		partNum := fmt.Sprintf("%s-FUS%02d", prefix, fi+1)
+		recordHit(nonEmpty(f.ID, fmt.Sprintf("FUS_%d", fi+1)), nonEmpty(f.Name, f.ID), partNum, cat, FuselagePartSheetID(fi, f), poly)
+
+		// Station panel breaks & canopy bow frame lines (0.35mm medium detail).
+		for j := 1; j < len(samps)-1; j++ {
+			sp := samps[j]
+			if sp.yMax-sp.yMin < 0.05 {
+				continue
+			}
+			a := mapTop(sp.x, sp.yMin)
+			b := mapTop(sp.x, sp.yMax)
+			if f.IsCanopy() {
+				doc.AddLine(standards.LayerIMLVisible, a.X, a.Y, b.X, b.Y)
+			} else if j%2 == 0 {
+				doc.AddLine(standards.LayerIMLVisible, a.X, a.Y, b.X, b.Y)
+			}
+		}
+		// Exhaust nozzle petal striations at aft end of primary fuselage.
+		if fi == primaryFusIdx && len(samps) >= 2 {
+			aft := samps[len(samps)-1]
+			prev := samps[len(samps)-2]
+			nozLen := math.Min(0.85, 0.35*(aft.x-prev.x))
+			if nozLen > 0.08 && aft.yMax-aft.yMin > 0.15 {
+				for k := 1; k <= 5; k++ {
+					frac := float64(k) / 6.0
+					y := lerp(aft.yMin, aft.yMax, frac)
+					p0 := mapTop(aft.x-nozLen, y)
+					p1 := mapTop(aft.x, y)
+					doc.AddLine(standards.LayerIMLVisible, p0.X, p0.Y, p1.X, p1.Y)
+				}
+			}
+		}
+	}
+
+	// Draw nacelles & external stores in Top Planform.
+	for ni, nac := range m.Geometry.Nacelles {
+		ys := []float64{finiteOr(nac.OriginCAD.Y, 0)}
+		if nac.Symmetric && math.Abs(ys[0]) > 1e-4 {
+			ys = append(ys, -ys[0])
+		}
+		l := math.Max(0.2, finiteOr(nac.Length, 1.0))
+		ri := 0.5 * math.Max(0.1, finiteOr(nac.InletDia, 0.5))
+		re := 0.5 * math.Max(0.1, finiteOr(nac.ExitDia, 0.45))
+		partNum := fmt.Sprintf("%s-NAC%02d", prefix, ni+1)
+		sheetID := NacellePartSheetID(ni, nac)
+		for _, y := range ys {
+			poly := []math3d.Vec2{
+				mapTop(nac.OriginCAD.X, y+ri),
+				mapTop(nac.OriginCAD.X+l, y+re),
+				mapTop(nac.OriginCAD.X+l, y-re),
+				mapTop(nac.OriginCAD.X, y-ri),
+			}
+			doc.AddPolyline(standards.LayerIMLVisible, poly, true)
+			recordHit(nonEmpty(nac.ID, fmt.Sprintf("NAC_%d", ni+1)), nonEmpty(nac.Name, nac.ID), partNum, "nacelle", sheetID, poly)
+		}
+	}
+	for _, st := range m.Geometry.Stores {
+		ys := []float64{finiteOr(st.MountCAD.Y, 0)}
+		if st.Symmetric && math.Abs(ys[0]) > 1e-4 {
+			ys = append(ys, -ys[0])
+		}
+		l := math.Max(0.2, finiteOr(st.Length, 1.0))
+		r := 0.5 * math.Max(0.05, finiteOr(st.Diameter, 0.2))
+		for _, y := range ys {
+			poly := []math3d.Vec2{
+				mapTop(st.MountCAD.X, y),
+				mapTop(st.MountCAD.X+0.15*l, y+r),
+				mapTop(st.MountCAD.X+l, y+r*0.85),
+				mapTop(st.MountCAD.X+l, y-r*0.85),
+				mapTop(st.MountCAD.X+0.15*l, y-r),
+			}
+			doc.AddPolyline(standards.LayerIMLVisible, poly, true)
+		}
+	}
+
+	// Draw dashed internal hardware silhouettes in Top & Side views (+ clickable hit regions).
+	if cfg.Hardware != nil && len(cfg.Hardware.Items) > 0 {
+		for hi, it := range cfg.Hardware.Items {
+			sheetID := HardwarePartSheetID(hi, it)
+			partNum := fmt.Sprintf("%s-HW%02d", prefix, hi+1)
+			for _, bb := range it.InstanceBBoxes() {
+				topPts := []math3d.Vec2{
+					mapTop(bb.Min.X, bb.Min.Y),
+					mapTop(bb.Max.X, bb.Min.Y),
+					mapTop(bb.Max.X, bb.Max.Y),
+					mapTop(bb.Min.X, bb.Max.Y),
+				}
+				doc.AddPolyline(standards.LayerHidden, topPts, true)
+				if it.Category == hardware.CategoryFuel {
+					doc.AddLine(standards.LayerHidden, topPts[0].X, topPts[0].Y, topPts[2].X, topPts[2].Y)
+					doc.AddLine(standards.LayerHidden, topPts[1].X, topPts[1].Y, topPts[3].X, topPts[3].Y)
+				}
+				recordHit(nonEmpty(it.ID, fmt.Sprintf("HW_%d", hi+1)), nonEmpty(it.Name, it.ID), partNum, "hardware", sheetID, topPts)
+
+				sidePts := []math3d.Vec2{
+					mapSide(bb.Min.X, bb.Min.Z),
+					mapSide(bb.Max.X, bb.Min.Z),
+					mapSide(bb.Max.X, bb.Max.Z),
+					mapSide(bb.Min.X, bb.Max.Z),
+				}
+				doc.AddPolyline(standards.LayerHidden, sidePts, true)
+				recordHit(nonEmpty(it.ID, fmt.Sprintf("HW_%d", hi+1)), nonEmpty(it.Name, it.ID), partNum, "hardware", sheetID, sidePts)
+			}
+		}
+	} else {
+		// Fallback dashed propulsion / fuel / avionics silhouettes from m.Propulsion & m.MassItems.
+		for _, pr := range m.Propulsion {
+			engL := math.Min(3.2, 0.22*lengthM)
+			engR := math.Min(0.48, 0.05*lengthM)
+			ys := []float64{finiteOr(pr.ThrustPointCAD.Y, 0)}
+			if pr.Count >= 2 && math.Abs(ys[0]) < 0.05 {
+				ys = []float64{engR * 1.15, -engR * 1.15}
+			}
+			for _, y := range ys {
+				xEnd := finiteOr(pr.ThrustPointCAD.X, maxX)
+				xStart := xEnd - engL
+				z := finiteOr(pr.ThrustPointCAD.Z, midZ)
+				doc.AddPolyline(standards.LayerHidden, []math3d.Vec2{
+					mapTop(xStart, y-engR), mapTop(xEnd, y-engR*0.85),
+					mapTop(xEnd, y+engR*0.85), mapTop(xStart, y+engR),
+				}, true)
+				doc.AddPolyline(standards.LayerHidden, []math3d.Vec2{
+					mapSide(xStart, z-engR), mapSide(xEnd, z-engR*0.85),
+					mapSide(xEnd, z+engR*0.85), mapSide(xStart, z+engR),
+				}, true)
+			}
+		}
+	}
+
+	// 6 Fuselage Station Cut Planes (1-1 .. 6-6) on Top Planform.
+	cutFracs := []float64{0.12, 0.26, 0.42, 0.58, 0.74, 0.88}
+	cutStationsM := make([]float64, 0, 6)
+	var primFus model.FuselageSpec
+	if len(m.Geometry.Fuselages) > primaryFusIdx {
+		primFus = m.Geometry.Fuselages[primaryFusIdx]
+	}
+	primSamps := []gaFusSample(nil)
+	if len(fusSamples) > primaryFusIdx {
+		primSamps = fusSamples[primaryFusIdx]
+	}
+	fusMinX, fusMaxX := minX, maxX
+	if len(primSamps) >= 2 {
+		fusMinX = primSamps[0].x
+		fusMaxX = primSamps[len(primSamps)-1].x
+	}
+	for idx, frac := range cutFracs {
+		xM := fusMinX + frac*(fusMaxX-fusMinX)
+		cutStationsM = append(cutStationsM, xM)
+		// Find local fuselage half-width at xM so section ticks sit cleanly outside fuselage.
+		localHalfW := 0.10 * spanM
+		for _, sp := range primSamps {
+			if math.Abs(sp.x-xM) < 0.12*lengthM {
+				hw := math.Max(math.Abs(sp.yMax), math.Abs(sp.yMin))
+				if hw > localHalfW {
+					localHalfW = hw
+				}
+			}
+		}
+		cutYTop := topCenterY + math.Max(localHalfW*mmPerM+9.0*tScale, 18.0*tScale)
+		cutYBot := topCenterY - math.Max(localHalfW*mmPerM+9.0*tScale, 18.0*tScale)
+		cx := viewLeftX + (xM-minX)*mmPerM
+		// Upper & lower cutting plane stub lines + directional arrows pointing aft (+X).
+		doc.AddLine(standards.LayerSectionCut, cx, cutYTop, cx, cutYTop-7.0*tScale)
+		doc.AddLine(standards.LayerSectionCut, cx, cutYTop, cx+5.0*tScale, cutYTop)
+		doc.AddArrowhead(standards.LayerSectionCut, cx+6.5*tScale, cutYTop, -1, 0, 3.0*tScale, 1.0*tScale)
+		doc.AddLine(standards.LayerSectionCut, cx, cutYBot, cx, cutYBot+7.0*tScale)
+		doc.AddLine(standards.LayerSectionCut, cx, cutYBot, cx+5.0*tScale, cutYBot)
+		doc.AddArrowhead(standards.LayerSectionCut, cx+6.5*tScale, cutYBot, -1, 0, 3.0*tScale, 1.0*tScale)
+		cutNum := fmt.Sprintf("%d", idx+1)
+		doc.AddText(standards.LayerSectionCut, cx, cutYTop+2.0*tScale, 4.2*tScale, vector.AlignCenter, cutNum, true)
+		doc.AddText(standards.LayerSectionCut, cx, cutYBot-5.2*tScale, 4.2*tScale, vector.AlignCenter, cutNum, true)
+	}
+
+	// 3 Wing Airfoil Section Cut Indicators (A-A, B-B, C-C) on starboard main wing.
+	if mainWing != nil && mainWingIdx >= 0 && len(wingSides[mainWingIdx]) > 0 {
+		sd := wingSides[mainWingIdx][0]
+		wingLabels := []string{"A", "B", "C"}
+		wingEtas := []float64{0.15, 0.50, 0.85}
+		for k, eta := range wingEtas {
+			le, te := interpGAWingStation(sd.stations, eta)
+			pLE := mapTop(le.X, le.Y)
+			pTE := mapTop(te.X, te.Y)
+			doc.AddLine(standards.LayerSectionCut, pLE.X-3.0*tScale, pLE.Y, pTE.X+3.0*tScale, pTE.Y)
+			doc.AddText(standards.LayerSectionCut, pLE.X-4.5*tScale, pLE.Y-1.4*tScale, 4.0*tScale, vector.AlignRight, wingLabels[k], true)
+		}
+	}
+
+	// =========================================================================
+	// VIEW 2: PORT SIDE ELEVATION VIEW (FS / WL) — X-ALIGNED BELOW TOP VIEW
+	// =========================================================================
+	wlA := mapSide(minX-0.06*lengthM, 0)
+	wlB := mapSide(maxX+0.06*lengthM, 0)
+	doc.AddLine(standards.LayerCenterline, wlA.X, wlA.Y, wlB.X, wlB.Y)
+	doc.AddText(standards.LayerCenterline, wlA.X-2.0*tScale, wlA.Y-1.5*tScale, 3.4*tScale, vector.AlignRight, "WL 0", true)
+
+	// Draw fuselages & canopies in Side Elevation.
+	for fi, f := range m.Geometry.Fuselages {
+		samps := fusSamples[fi]
+		if len(samps) < 2 {
+			continue
+		}
+		poly := make([]math3d.Vec2, 0, len(samps)*2)
+		for _, sp := range samps {
+			poly = append(poly, mapSide(sp.x, sp.zMax))
+		}
+		for j := len(samps) - 1; j >= 0; j-- {
+			poly = append(poly, mapSide(samps[j].x, samps[j].zMin))
+		}
+		doc.AddPolyline(standards.LayerOMLVisible, poly, true)
+		partNum := fmt.Sprintf("%s-FUS%02d", prefix, fi+1)
+		cat := "fuselage"
+		if f.IsCanopy() {
+			cat = "canopy"
+		}
+		recordHit(nonEmpty(f.ID, fmt.Sprintf("FUS_%d", fi+1)), nonEmpty(f.Name, f.ID), partNum, cat, FuselagePartSheetID(fi, f), poly)
+
+		// Chine / spine crease line & internal bulkheads.
+		chinePts := make([]math3d.Vec2, 0, len(samps))
+		for j, sp := range samps {
+			chinePts = append(chinePts, mapSide(sp.x, sp.zc))
+			if j > 0 && j < len(samps)-1 && sp.zMax-sp.zMin > 0.05 {
+				a := mapSide(sp.x, sp.zMin)
+				b := mapSide(sp.x, sp.zMax)
+				if f.IsCanopy() {
+					doc.AddLine(standards.LayerIMLVisible, a.X, a.Y, b.X, b.Y)
+				} else {
+					doc.AddLine(standards.LayerHidden, a.X, a.Y, b.X, b.Y)
+				}
+			}
+		}
+		if !f.IsCanopy() && len(chinePts) >= 2 {
+			doc.AddPolyline(standards.LayerIMLVisible, chinePts, false)
+		}
+	}
+
+	// Draw wings & tails in Side Elevation.
+	for wi, w := range m.Geometry.Wings {
+		sides := wingSides[wi]
+		if len(sides) == 0 || len(sides[0].stations) < 2 {
+			continue
+		}
+		sd := sides[0]
+		sheetID := WingPartSheetID(wi, w)
+		partNum := fmt.Sprintf("%s-WNG%02d", prefix, wi+1)
+		cat := "wing"
+		if w.Role == "hstab" || w.Role == "vstab" || w.Role == "vtail" {
+			cat = "tail"
+		}
+		tipDih := math.Abs(sd.stations[len(sd.stations)-1].dihedral)
+		if tipDih > 0.25 {
+			// Vertical fin or canted V-tail: full side elevation profile + rudder hinge line.
+			poly := make([]math3d.Vec2, 0, len(sd.stations)*2)
+			for _, st := range sd.stations {
+				poly = append(poly, mapSide(st.le.X, st.le.Z))
+			}
+			for j := len(sd.stations) - 1; j >= 0; j-- {
+				poly = append(poly, mapSide(sd.stations[j].te.X, sd.stations[j].te.Z))
+			}
+			doc.AddPolyline(standards.LayerOMLVisible, poly, true)
+			recordHit(nonEmpty(w.ID, fmt.Sprintf("WING_%d", wi+1)), nonEmpty(w.Name, w.ID), partNum, cat, sheetID, poly)
+			// Rudder / ruddervator hinge line at 70% chord.
+			r0 := sd.stations[0].le.Lerp(sd.stations[0].te, 0.70)
+			r1 := sd.stations[len(sd.stations)-1].le.Lerp(sd.stations[len(sd.stations)-1].te, 0.70)
+			p0, p1 := mapSide(r0.X, r0.Z), mapSide(r1.X, r1.Z)
+			doc.AddLine(standards.LayerIMLVisible, p0.X, p0.Y, p1.X, p1.Y)
+		} else {
+			// Horizontal wing / stabilator: exact root airfoil contour in side elevation.
+			root := sd.stations[0]
+			af := sampleAirfoilSection(root.airfoil)
+			afPoly := make([]math3d.Vec2, 0, len(af.Upper)+len(af.Lower))
+			for _, pt := range af.Upper {
+				afPoly = append(afPoly, mapSide(root.le.X+pt.X*root.chord, root.le.Z+pt.Y*root.chord))
+			}
+			for j := len(af.Lower) - 1; j >= 0; j-- {
+				pt := af.Lower[j]
+				afPoly = append(afPoly, mapSide(root.le.X+pt.X*root.chord, root.le.Z+pt.Y*root.chord))
+			}
+			doc.AddPolyline(standards.LayerOMLVisible, afPoly, true)
+			recordHit(nonEmpty(w.ID, fmt.Sprintf("WING_%d", wi+1)), nonEmpty(w.Name, w.ID), partNum, cat, sheetID, afPoly)
+		}
+	}
+
+	// Draw nacelles & stores in Side Elevation.
+	for _, nac := range m.Geometry.Nacelles {
+		l := math.Max(0.2, finiteOr(nac.Length, 1.0))
+		ri := 0.5 * math.Max(0.1, finiteOr(nac.InletDia, 0.5))
+		re := 0.5 * math.Max(0.1, finiteOr(nac.ExitDia, 0.45))
+		doc.AddPolyline(standards.LayerIMLVisible, []math3d.Vec2{
+			mapSide(nac.OriginCAD.X, nac.OriginCAD.Z+ri),
+			mapSide(nac.OriginCAD.X+l, nac.OriginCAD.Z+re),
+			mapSide(nac.OriginCAD.X+l, nac.OriginCAD.Z-re),
+			mapSide(nac.OriginCAD.X, nac.OriginCAD.Z-ri),
+		}, true)
+	}
+	for _, st := range m.Geometry.Stores {
+		l := math.Max(0.2, finiteOr(st.Length, 1.0))
+		r := 0.5 * math.Max(0.05, finiteOr(st.Diameter, 0.2))
+		doc.AddPolyline(standards.LayerIMLVisible, []math3d.Vec2{
+			mapSide(st.MountCAD.X, st.MountCAD.Z),
+			mapSide(st.MountCAD.X+0.15*l, st.MountCAD.Z+r),
+			mapSide(st.MountCAD.X+l, st.MountCAD.Z+r*0.85),
+			mapSide(st.MountCAD.X+l, st.MountCAD.Z-r*0.85),
+			mapSide(st.MountCAD.X+0.15*l, st.MountCAD.Z-r),
+		}, true)
+	}
+
+	// Aerospace CG / MRC quadrant target symbol on Side Elevation.
+	cgX := finiteOr(m.Ref.MRCCAD.X, 0.5*(minX+maxX))
+	cgZ := finiteOr(m.Ref.MRCCAD.Z, midZ)
+	cgPt := mapSide(cgX, cgZ)
+	drawCGTargetSymbol(doc, cgPt.X, cgPt.Y, 3.6*tScale)
+
+	// =========================================================================
+	// VIEW 3: FRONT VIEW (BL / WL) — TOP-RIGHT ZONE
+	// =========================================================================
+	fCL0 := mapFront(0, minZ-0.12*heightM)
+	fCL1 := mapFront(0, maxZ+0.12*heightM)
+	doc.AddLine(standards.LayerCenterline, fCL0.X, fCL0.Y, fCL1.X, fCL1.Y)
+	fWL0 := mapFront(minY-0.06*spanM, 0)
+	fWL1 := mapFront(maxY+0.06*spanM, 0)
+	doc.AddLine(standards.LayerCenterline, fWL0.X, fWL0.Y, fWL1.X, fWL1.Y)
+
+	// Front-view wings & tails (true dihedral + thickness envelope).
+	for wi, w := range m.Geometry.Wings {
+		sheetID := WingPartSheetID(wi, w)
+		partNum := fmt.Sprintf("%s-WNG%02d", prefix, wi+1)
+		cat := "wing"
+		if w.Role == "hstab" || w.Role == "vstab" || w.Role == "vtail" {
+			cat = "tail"
+		}
+		for _, sd := range wingSides[wi] {
+			if len(sd.stations) < 2 {
+				continue
+			}
+			poly := make([]math3d.Vec2, 0, len(sd.stations)*2)
+			for _, st := range sd.stations {
+				halfT := 0.5 * st.thickRatio * st.chord
+				nx := -sd.sign * math.Sin(st.dihedral)
+				nz := math.Cos(st.dihedral)
+				poly = append(poly, mapFront(st.le.Y+nx*halfT, st.le.Z+nz*halfT))
+			}
+			for j := len(sd.stations) - 1; j >= 0; j-- {
+				st := sd.stations[j]
+				halfT := 0.5 * st.thickRatio * st.chord
+				nx := -sd.sign * math.Sin(st.dihedral)
+				nz := math.Cos(st.dihedral)
+				poly = append(poly, mapFront(st.le.Y-nx*halfT, st.le.Z-nz*halfT))
+			}
+			doc.AddPolyline(standards.LayerOMLVisible, poly, true)
+			recordHit(nonEmpty(w.ID, fmt.Sprintf("WING_%d", wi+1)), nonEmpty(w.Name, w.ID), partNum, cat, sheetID, poly)
+		}
+	}
+
+	// Front-view fuselage & canopy maximum-envelope cross-sections.
+	for fi, f := range m.Geometry.Fuselages {
+		samps := fusSamples[fi]
+		if len(samps) == 0 {
+			continue
+		}
+		best := samps[0]
+		bestArea := -1.0
+		for _, sp := range samps {
+			a := (sp.yMax - sp.yMin) * (sp.zMax - sp.zMin)
+			if a > bestArea {
+				bestArea = a
+				best = sp
+			}
+		}
+		if len(best.pts) >= 3 {
+			oy := finiteOr(f.OriginCAD.Y, 0)
+			poly := make([]math3d.Vec2, len(best.pts))
+			for i, p := range best.pts {
+				poly[i] = mapFront(oy+p.X, best.zc+p.Y)
+			}
+			doc.AddPolyline(standards.LayerOMLVisible, poly, !best.open)
+			partNum := fmt.Sprintf("%s-FUS%02d", prefix, fi+1)
+			cat := "fuselage"
+			if f.IsCanopy() {
+				cat = "canopy"
+			}
+			recordHit(nonEmpty(f.ID, fmt.Sprintf("FUS_%d", fi+1)), nonEmpty(f.Name, f.ID), partNum, cat, FuselagePartSheetID(fi, f), poly)
+		}
+	}
+
+	// Front-view nacelle intake openings & external stores.
+	for _, nac := range m.Geometry.Nacelles {
+		ys := []float64{finiteOr(nac.OriginCAD.Y, 0)}
+		if nac.Symmetric && math.Abs(ys[0]) > 1e-4 {
+			ys = append(ys, -ys[0])
+		}
+		r := 0.5 * math.Max(0.1, finiteOr(nac.InletDia, 0.5)) * frontMMPerM
+		for _, y := range ys {
+			c := mapFront(y, nac.OriginCAD.Z)
+			doc.AddCircle(standards.LayerOMLVisible, c.X, c.Y, r)
+			doc.AddCircle(standards.LayerIMLVisible, c.X, c.Y, r*0.82)
+		}
+	}
+	for _, st := range m.Geometry.Stores {
+		ys := []float64{finiteOr(st.MountCAD.Y, 0)}
+		if st.Symmetric && math.Abs(ys[0]) > 1e-4 {
+			ys = append(ys, -ys[0])
+		}
+		r := 0.5 * math.Max(0.05, finiteOr(st.Diameter, 0.2)) * frontMMPerM
+		for _, y := range ys {
+			c := mapFront(y, st.MountCAD.Z)
+			doc.AddCircle(standards.LayerIMLVisible, c.X, c.Y, r)
+		}
+	}
+
+	// =========================================================================
+	// INLINE FUSELAGE CROSS-SECTIONS (1-1 .. 6-6) & WING AIRFOILS (A-A .. C-C)
+	// =========================================================================
+	secZoneY1 := y0 + drawH*0.61
+	secZoneY0 := y0 + 138.0*tScale
+	secZoneW := rightX1 - rightX0
+	secZoneH := secZoneY1 - secZoneY0
+
+	doc.AddText(standards.LayerDimGDT, rightX0, secZoneY1-1.0*tScale, 4.6*tScale, vector.AlignLeft, "FUSELAGE CROSS-SECTIONS (1-1 .. 6-6)", true)
+	fusGridTop := secZoneY1 - 7.0*tScale
+	fusGridH := secZoneH * 0.60
+	cellW := secZoneW / 3.0
+	cellH := fusGridH / 2.0
+
+	for idx, xM := range cutStationsM {
+		row := idx / 3
+		col := idx % 3
+		cx := rightX0 + (float64(col)+0.5)*cellW
+		cy := fusGridTop - (float64(row)+0.5)*cellH + 2.0*tScale
+
+		// Find nearest actual fuselage section to xM.
+		if len(primFus.Sections) > 0 {
+			nearest := primFus.Sections[0]
+			bestDist := math.Inf(1)
+			ox := finiteOr(primFus.OriginCAD.X, 0)
+			for _, s := range primFus.Sections {
+				d := math.Abs((ox + finiteOr(s.StationX, 0)) - xM)
+				if d < bestDist {
+					bestDist = d
+					nearest = s
+				}
+			}
+			ptsMM, closed := sampleFuselageCrossSectionMM(primFus, nearest, 40)
+			if len(ptsMM) >= 3 {
+				maxAbs := 100.0
+				for _, p := range ptsMM {
+					maxAbs = math.Max(maxAbs, math.Max(math.Abs(p.X), math.Abs(p.Y)))
+				}
+				csScale := math.Min((cellW-14.0*tScale)/(2.0*maxAbs), (cellH-18.0*tScale)/(2.0*maxAbs))
+				outer := make([]math3d.Vec2, len(ptsMM))
+				inner := make([]math3d.Vec2, len(ptsMM))
+				for k, p := range ptsMM {
+					outer[k] = math3d.Vec2{X: cx + p.X*csScale, Y: cy + p.Y*csScale}
+					inner[k] = math3d.Vec2{X: cx + p.X*csScale*0.88, Y: cy + p.Y*csScale*0.88}
+				}
+				// Crosshairs.
+				rad := maxAbs*csScale + 3.0*tScale
+				doc.AddLine(standards.LayerCenterline, cx-rad, cy, cx+rad, cy)
+				doc.AddLine(standards.LayerCenterline, cx, cy-rad, cx, cy+rad)
+				doc.AddPolyline(standards.LayerOMLVisible, outer, closed)
+				doc.AddPolyline(standards.LayerHidden, inner, closed)
+			}
+		}
+		secLabel := fmt.Sprintf("SEC %d-%d  FS %.0f", idx+1, idx+1, xM*1000.0)
+		doc.AddText(standards.LayerDimGDT, cx, fusGridTop-float64(row+1)*cellH+2.0*tScale, secH, vector.AlignCenter, secLabel, true)
+	}
+
+	// Wing Airfoil Sections Row (A-A, B-B, C-C).
+	afRowTop := fusGridTop - fusGridH - 4.0*tScale
+	doc.AddText(standards.LayerDimGDT, rightX0, afRowTop, 4.5*tScale, vector.AlignLeft, "WING AIRFOIL SECTIONS (A-A .. C-C)", true)
+	afCellH := math.Max(26.0*tScale, afRowTop-secZoneY0-6.0*tScale)
+	afLabels := []string{"A-A ROOT", "B-B MID", "C-C TIP"}
+	afEtas := []float64{0.15, 0.50, 0.85}
+	var wingStations []wingStationMetrics
+	if mainWing != nil {
+		wingStations = evaluateWingStations(*mainWing, fFrac, rFrac)
+	}
+	for k := 0; k < 3; k++ {
+		cx0 := rightX0 + float64(k)*cellW + 6.0*tScale
+		afW := cellW - 12.0*tScale
+		cy := secZoneY0 + afCellH*0.52
+		st := interpolateWingStation(wingStations, afEtas[k])
+		afSec := sampleAirfoilSection(st.airfoilSpec)
+		ptsU := make([]math3d.Vec2, len(afSec.Upper))
+		ptsL := make([]math3d.Vec2, len(afSec.Lower))
+		for i, p := range afSec.Upper {
+			ptsU[i] = math3d.Vec2{X: cx0 + p.X*afW, Y: cy + p.Y*afW*1.35}
+		}
+		for i, p := range afSec.Lower {
+			ptsL[i] = math3d.Vec2{X: cx0 + p.X*afW, Y: cy + p.Y*afW*1.35}
+		}
+		doc.AddLine(standards.LayerCenterline, cx0-2.0*tScale, cy, cx0+afW+2.0*tScale, cy)
+		doc.AddPolyline(standards.LayerOMLVisible, ptsU, false)
+		doc.AddPolyline(standards.LayerOMLVisible, ptsL, false)
+		// Front & rear spar web lines inside airfoil.
+		fu, fl := airfoilThicknessAtX(afSec, fFrac)
+		ru, rl := airfoilThicknessAtX(afSec, rFrac)
+		doc.AddLine(standards.LayerHidden, cx0+fFrac*afW, cy+fl*afW*1.35, cx0+fFrac*afW, cy+fu*afW*1.35)
+		doc.AddLine(standards.LayerHidden, cx0+rFrac*afW, cy+rl*afW*1.35, cx0+rFrac*afW, cy+ru*afW*1.35)
+		doc.AddText(standards.LayerDimGDT, cx0+0.5*afW, secZoneY0+1.5*tScale, 3.5*tScale, vector.AlignCenter,
+			fmt.Sprintf("%s (%.0f mm)", afLabels[k], st.chordMM), true)
+	}
+
+	// =========================================================================
+	// REAL DIMENSION CHAINS (FILLED ARROWHEADS + >= 4.5 MM LEGIBLE TEXT ON A1)
+	// =========================================================================
+	// 1. Overall Length above Top Planform.
+	noseTop := mapTop(minX, minY)
+	tailTop := mapTop(maxX, minY)
+	dimLenY := topCenterY + 0.5*spanM*mmPerM + 11.0*tScale
+	if dimLenY > topZoneY1-10.0*tScale {
+		dimLenY = topZoneY1 - 10.0*tScale
+	}
+	drawGALinearDimH(doc, noseTop.X, tailTop.X, math.Min(noseTop.Y, dimLenY-4.0*tScale), dimLenY, dimH, fmt.Sprintf("L = %.0f mm", lengthM*1000.0))
+
+	// 2. Overall Wingspan left of Top Planform.
+	portTip := mapTop(minX, minY)
+	stbdTip := mapTop(minX, maxY)
+	dimSpanX := viewLeftX - 13.0*tScale
+	drawGALinearDimV(doc, dimSpanX, stbdTip.Y, portTip.Y, viewLeftX-3.0*tScale, dimH, fmt.Sprintf("B = %.0f mm", spanM*1000.0))
+
+	// 3. Tail Span right of Top Planform (when hstab/vtail exists).
+	if tailSpanM > 0.2 {
+		tPort := mapTop(tailXMid, -0.5*tailSpanM)
+		tStbd := mapTop(tailXMid, 0.5*tailSpanM)
+		dimTailX := viewLeftX + lengthM*mmPerM + 12.0*tScale
+		if dimTailX < leftX1-8.0*tScale {
+			drawGALinearDimV(doc, dimTailX, tStbd.Y, tPort.Y, viewLeftX+lengthM*mmPerM+3.0*tScale, dimH, fmt.Sprintf("B_T = %.0f", tailSpanM*1000.0))
+		}
+	}
+
+	// 4. Overall Height right of Side Elevation.
+	sideBot := mapSide(maxX, minZ)
+	sideTop := mapSide(maxX, maxZ)
+	dimHtX := viewLeftX + lengthM*mmPerM + 12.0*tScale
+	drawGALinearDimV(doc, dimHtX, sideBot.Y, sideTop.Y, viewLeftX+lengthM*mmPerM+3.0*tScale, dimH, fmt.Sprintf("H = %.0f mm", heightM*1000.0))
+
+	// 5. CG Axial Station dimension below Side Elevation.
+	cgDimY := sideCenterY - 0.5*heightM*mmPerM - 10.0*tScale
+	if cgDimY < sideZoneY0+4.0*tScale {
+		cgDimY = sideZoneY0 + 4.0*tScale
+	}
+	drawGALinearDimH(doc, viewLeftX, cgPt.X, sideBot.Y-2.0*tScale, cgDimY, dimH, fmt.Sprintf("CG FS %.0f mm", cgX*1000.0))
+
+	// =========================================================================
+	// LEADER CALLOUTS ON TOP PLANFORM & SIDE ELEVATION
+	// =========================================================================
+	radomeLbl := "NOSE RADOME"
+	if isMilitaryFighterModel(m) {
+		radomeLbl = "RADOME / AESA"
+	}
+	drawGALeaderCallout(doc, occ, mapTop(minX+0.06*lengthM, 0), math3d.Vec2{X: viewLeftX + 8.0*tScale, Y: topZoneY1 - 20.0*tScale}, lblH, radomeLbl)
+	drawGALeaderCallout(doc, occ, mapTop(minX+0.26*lengthM, 0), math3d.Vec2{X: viewLeftX + 0.24*lengthM*mmPerM, Y: topZoneY1 - 20.0*tScale}, lblH, "COCKPIT CANOPY")
+	if mainWing != nil && len(wingSides[mainWingIdx]) > 0 {
+		sd := wingSides[mainWingIdx][0]
+		midLE, midTE := interpGAWingStation(sd.stations, 0.55)
+		midPt := mapTop(0.5*(midLE.X+midTE.X), 0.5*(midLE.Y+midTE.Y))
+		drawGALeaderCallout(doc, occ, midPt, math3d.Vec2{X: midPt.X + 20.0*tScale, Y: topZoneY0 + 14.0*tScale}, lblH, "MAIN WING")
+	}
+	drawGALeaderCallout(doc, occ, mapSide(maxX-0.04*lengthM, midZ), math3d.Vec2{X: viewLeftX + lengthM*mmPerM - 45.0*tScale, Y: sideZoneY1 - 14.0*tScale}, lblH, "EXHAUST NOZZLE")
+
+	// View Titles (crisp 5.4 mm on A1, marked as chrome/headers to stay clean).
+	doc.AddText(standards.LayerDimGDT, leftX0, y1-14.0*tScale, titleH, vector.AlignLeft, "TOP PLANFORM VIEW (FS / BL)", true)
+	doc.AddText(standards.LayerDimGDT, leftX0, sideZoneY1-4.0*tScale, titleH, vector.AlignLeft, "PORT SIDE ELEVATION (FS / WL)", true)
+	doc.AddText(standards.LayerDimGDT, rightX0, y1-14.0*tScale, titleH, vector.AlignLeft, "FRONT VIEW (BL / WL)", true)
+
+	// =========================================================================
+	// ALTERNATING GRAPHIC SCALE BAR (0 - 1 - 2 - ... - 10 m)
+	// =========================================================================
+	drawGAGraphicScaleBar(doc, leftX0+6.0*tScale, y0+15.0*tScale, scale, tScale, leftX1-leftX0-24.0*tScale)
+
+	// =========================================================================
+	// PRINCIPAL SPECIFICATIONS TABLE (RIGHT COLUMN ABOVE TITLE BLOCK)
+	// =========================================================================
+	drawGASpecTable(doc, m, lengthM, spanM, heightM, tb.MassKg, rightX0, y0+70.0*tScale, rightX1-rightX0, 62.0*tScale, tScale)
+
 	return doc
+}
+
+func interpGAWingStation(sts []gaWingStation3D, eta float64) (math3d.Vec3, math3d.Vec3) {
+	if len(sts) == 0 {
+		return math3d.Vec3{}, math3d.Vec3{}
+	}
+	if len(sts) == 1 || eta <= 0 {
+		return sts[0].le, sts[0].te
+	}
+	if eta >= 1 {
+		last := sts[len(sts)-1]
+		return last.le, last.te
+	}
+	y0 := sts[0].spanY
+	y1 := sts[len(sts)-1].spanY
+	target := y0 + eta*(y1-y0)
+	for i := 0; i < len(sts)-1; i++ {
+		a, b := sts[i], sts[i+1]
+		if target >= a.spanY-1e-6 && target <= b.spanY+1e-6 {
+			dy := b.spanY - a.spanY
+			t := 0.0
+			if math.Abs(dy) > 1e-6 {
+				t = clampFloat((target-a.spanY)/dy, 0, 1)
+			}
+			return a.le.Lerp(b.le, t), a.te.Lerp(b.te, t)
+		}
+	}
+	last := sts[len(sts)-1]
+	return last.le, last.te
+}
+
+func drawGAWingControlTop(doc *vector.SheetDocument, sts []gaWingStation3D, cs model.ControlSurfaceSpec, mapTop func(float64, float64) math3d.Vec2) {
+	etaIn := clampFloat(finiteOr(cs.EtaIn, 0.2), 0.02, 0.96)
+	etaOut := clampFloat(finiteOr(cs.EtaOut, 0.85), etaIn+0.02, 0.98)
+	hIn := clampFloat(finiteOr(cs.HingeFracIn, 0.74), 0.08, 0.90)
+	hOut := clampFloat(finiteOr(cs.HingeFracOut, hIn), 0.08, 0.90)
+	leIn, teIn := interpGAWingStation(sts, etaIn)
+	leOut, teOut := interpGAWingStation(sts, etaOut)
+	hingeIn := leIn.Lerp(teIn, hIn)
+	hingeOut := leOut.Lerp(teOut, hOut)
+	pHIn := mapTop(hingeIn.X, hingeIn.Y)
+	pHOut := mapTop(hingeOut.X, hingeOut.Y)
+	doc.AddLine(standards.LayerIMLVisible, pHIn.X, pHIn.Y, pHOut.X, pHOut.Y)
+	if hIn < 0.5 {
+		// Leading-edge slat side seams to LE.
+		pLEIn := mapTop(leIn.X, leIn.Y)
+		pLEOut := mapTop(leOut.X, leOut.Y)
+		doc.AddLine(standards.LayerIMLVisible, pLEIn.X, pLEIn.Y, pHIn.X, pHIn.Y)
+		doc.AddLine(standards.LayerIMLVisible, pLEOut.X, pLEOut.Y, pHOut.X, pHOut.Y)
+	} else {
+		// Trailing-edge flap/aileron/elevon side seams to TE.
+		pTEIn := mapTop(teIn.X, teIn.Y)
+		pTEOut := mapTop(teOut.X, teOut.Y)
+		doc.AddLine(standards.LayerIMLVisible, pHIn.X, pHIn.Y, pTEIn.X, pTEIn.Y)
+		doc.AddLine(standards.LayerIMLVisible, pHOut.X, pHOut.Y, pTEOut.X, pTEOut.Y)
+	}
+}
+
+func drawCGTargetSymbol(doc *vector.SheetDocument, cx, cy, r float64) {
+	doc.AddCircle(standards.LayerDimGDT, cx, cy, r)
+	doc.AddLine(standards.LayerDimGDT, cx-r*1.5, cy, cx+r*1.5, cy)
+	doc.AddLine(standards.LayerDimGDT, cx, cy-r*1.5, cx, cy+r*1.5)
+	// Fill top-right (0..90 deg) and bottom-left (180..270 deg) quadrants.
+	for _, startDeg := range []float64{0, 180} {
+		pts := make([]math3d.Vec2, 0, 10)
+		pts = append(pts, math3d.Vec2{X: cx, Y: cy})
+		for i := 0; i <= 8; i++ {
+			ang := (startDeg + float64(i)*90.0/8.0) * math.Pi / 180.0
+			pts = append(pts, math3d.Vec2{X: cx + r*math.Cos(ang), Y: cy + r*math.Sin(ang)})
+		}
+		doc.AddFilledPolygon(standards.LayerDimGDT, pts)
+	}
+}
+
+func drawGALinearDimH(doc *vector.SheetDocument, x1, x2, refY, dimY, textH float64, label string) {
+	if x2 < x1 {
+		x1, x2 = x2, x1
+	}
+	if x2-x1 < 4.0 {
+		return
+	}
+	ext := 2.0
+	if dimY < refY {
+		ext = -2.0
+	}
+	doc.AddLine(standards.LayerDimGDT, x1, refY, x1, dimY+ext)
+	doc.AddLine(standards.LayerDimGDT, x2, refY, x2, dimY+ext)
+	doc.AddLine(standards.LayerDimGDT, x1, dimY, x2, dimY)
+	aLen := math.Min(3.8, (x2-x1)*0.22)
+	doc.AddArrowhead(standards.LayerDimGDT, x1, dimY, 1, 0, aLen, aLen*0.30)
+	doc.AddArrowhead(standards.LayerDimGDT, x2, dimY, -1, 0, aLen, aLen*0.30)
+	doc.AddText(standards.LayerDimGDT, 0.5*(x1+x2), dimY+1.6, textH, vector.AlignCenter, label, true)
+}
+
+func drawGALinearDimV(doc *vector.SheetDocument, dimX, y1, y2, refX, textH float64, label string) {
+	if y2 < y1 {
+		y1, y2 = y2, y1
+	}
+	if y2-y1 < 4.0 {
+		return
+	}
+	ext := 2.0
+	if dimX < refX {
+		ext = -2.0
+	}
+	doc.AddLine(standards.LayerDimGDT, refX, y1, dimX+ext, y1)
+	doc.AddLine(standards.LayerDimGDT, refX, y2, dimX+ext, y2)
+	doc.AddLine(standards.LayerDimGDT, dimX, y1, dimX, y2)
+	aLen := math.Min(3.8, (y2-y1)*0.22)
+	doc.AddArrowhead(standards.LayerDimGDT, dimX, y1, 0, 1, aLen, aLen*0.30)
+	doc.AddArrowhead(standards.LayerDimGDT, dimX, y2, 0, -1, aLen, aLen*0.30)
+	doc.Texts = append(doc.Texts, vector.Text{
+		Layer:    standards.LayerDimGDT,
+		Pos:      math3d.Vec2{X: dimX - 2.2, Y: 0.5 * (y1 + y2)},
+		HeightMM: textH,
+		AngleRad: math.Pi * 0.5,
+		Align:    vector.AlignCenter,
+		Content:  label,
+		IsChrome: true,
+	})
+}
+
+func drawGALeaderCallout(doc *vector.SheetDocument, occ *layout.OccupancyIndex, target, anchor math3d.Vec2, textH float64, label string) {
+	placed := occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, anchor, textH, vector.AlignLeft, label)
+	shelfW := math.Min(38.0, float64(len(label))*textH*0.58)
+	kneeX := placed.X - 2.0
+	kneeY := placed.Y - 0.8
+	doc.AddLine(standards.LayerDimGDT, kneeX, kneeY, placed.X+shelfW, kneeY)
+	doc.AddLine(standards.LayerDimGDT, target.X, target.Y, kneeX, kneeY)
+	doc.AddArrowhead(standards.LayerDimGDT, target.X, target.Y, kneeX-target.X, kneeY-target.Y, 3.2, 0.95)
+}
+
+func drawGAGraphicScaleBar(doc *vector.SheetDocument, x, y, scale, tScale, maxWidthMM float64) {
+	mmPerM := 1000.0 * scale
+	if mmPerM <= 0 {
+		return
+	}
+	// Choose clean total bar length in meters (2, 5, 10, 20, 50m) fitting inside maxWidthMM.
+	totalM := 10.0
+	for _, cand := range []float64{50, 20, 10, 5, 2, 1} {
+		if cand*mmPerM <= maxWidthMM*0.82 && cand*mmPerM >= 45.0*tScale {
+			totalM = cand
+			break
+		}
+	}
+	stepM := totalM / 5.0
+	if totalM == 10 {
+		stepM = 1.0
+	} else if totalM == 5 {
+		stepM = 1.0
+	}
+	barW := totalM * mmPerM
+	if barW > maxWidthMM {
+		barW = maxWidthMM
+		stepM = totalM / 5.0
+	}
+	barH := 4.2 * tScale
+	nSegs := int(math.Round(totalM / stepM))
+	if nSegs < 2 {
+		nSegs = 5
+	}
+	segW := barW / float64(nSegs)
+
+	doc.AddRect(standards.LayerTitleBlock, x, y, barW, barH)
+	for i := 0; i < nSegs; i++ {
+		sx := x + float64(i)*segW
+		if i%2 == 0 {
+			doc.AddFilledRect(standards.LayerTitleBlock, sx, y, segW, barH)
+		}
+		if i == 0 || i == nSegs || i%2 == 0 || nSegs <= 5 {
+			doc.AddLine(standards.LayerTitleBlock, sx, y+barH, sx, y+barH+2.0*tScale)
+			valM := float64(i) * stepM
+			lbl := fmt.Sprintf("%.0f", valM)
+			if i == nSegs {
+				lbl = fmt.Sprintf("%.0f m", valM)
+			}
+			doc.AddText(standards.LayerTitleBlock, sx, y+barH+3.0*tScale, 3.8*tScale, vector.AlignCenter, lbl, true)
+		}
+	}
+	doc.AddLine(standards.LayerTitleBlock, x+barW, y+barH, x+barW, y+barH+2.0*tScale)
+	doc.AddText(standards.LayerTitleBlock, x+barW, y+barH+3.0*tScale, 3.8*tScale, vector.AlignCenter, fmt.Sprintf("%.0f m", totalM), true)
+	doc.AddText(standards.LayerTitleBlock, x+barW+12.0*tScale, y+0.6*tScale, 4.0*tScale, vector.AlignLeft,
+		fmt.Sprintf("SCALE %s", formatGAScale(scale)), true)
+}
+
+func drawGASpecTable(doc *vector.SheetDocument, m *model.AircraftModel, lengthM, spanM, heightM, massKg, x, y, w, h, tScale float64) {
+	doc.AddRect(standards.LayerTitleBlock, x, y, w, h)
+	powerplant := "UNPOWERED / GLIDER"
+	if len(m.Propulsion) > 0 {
+		pr := m.Propulsion[0]
+		cnt := pr.Count
+		if cnt <= 0 {
+			cnt = 1
+		}
+		powerplant = fmt.Sprintf("%dx %s (%.1f kN)", cnt, strings.ToUpper(nonEmpty(pr.Name, pr.Type)), pr.MaxThrustN/1000.0)
+	}
+	rows := [][2]string{
+		{"AIRCRAFT", strings.ToUpper(nonEmpty(m.Meta.Name, m.Meta.ID))},
+		{"WINGSPAN / LENGTH", fmt.Sprintf("%.2f m (%.0f mm)  /  %.2f m (%.0f mm)", spanM, spanM*1000.0, lengthM, lengthM*1000.0)},
+		{"HEIGHT / WING AREA", fmt.Sprintf("%.2f m (%.0f mm)  /  S_REF %.2f m2", heightM, heightM*1000.0, m.Ref.SRef)},
+		{"MASS / CG DATUM", fmt.Sprintf("%.0f kg  /  FS %.0f mm  MAC %.3f m", massKg, m.Ref.MRCCAD.X*1000.0, m.Ref.CRef)},
+		{"POWERPLANT", truncateASCII(powerplant, 40)},
+		{"LOAD ENVELOPE", fmt.Sprintf("+%.1f / %.1f G  (SF %.2f)  |  ASME Y14.5", m.Structure.NLimitPos, m.Structure.NLimitNeg, m.Structure.SafetyFactor)},
+	}
+	headerH := 9.0 * tScale
+	doc.AddLine(standards.LayerTitleBlock, x, y+h-headerH, x+w, y+h-headerH)
+	doc.AddText(standards.LayerTitleBlock, x+3.0*tScale, y+h-headerH+2.6*tScale, 4.0*tScale, vector.AlignLeft, "PRINCIPAL SPECIFICATIONS", true)
+	colDiv := x + w*0.33
+	doc.AddLine(standards.LayerTitleBlock, colDiv, y, colDiv, y+h-headerH)
+
+	rowH := (h - headerH) / float64(len(rows))
+	for i, r := range rows {
+		ry := y + h - headerH - float64(i+1)*rowH
+		if i < len(rows)-1 {
+			doc.AddLine(standards.LayerTitleBlock, x, ry, x+w, ry)
+		}
+		doc.AddText(standards.LayerTitleBlock, x+2.5*tScale, ry+rowH*0.28, 3.2*tScale, vector.AlignLeft, r[0], true)
+		doc.AddText(standards.LayerTitleBlock, colDiv+2.5*tScale, ry+rowH*0.28, 3.2*tScale, vector.AlignLeft, r[1], true)
+	}
 }
 
 func buildSet2LoftOML(m *model.AircraftModel, cfg Config, tb standards.TitleBlockData) *vector.SheetDocument {

@@ -67,15 +67,58 @@ func ExportSVG(doc *SheetDocument) ([]byte, error) {
 		b.WriteString("</g>\n")
 	}
 
+	if len(doc.PartHitRegions) > 0 {
+		b.WriteString(`<g id="part_hit_regions">` + "\n")
+		for _, hr := range doc.PartHitRegions {
+			rw := hr.BoundsMM.MaxX - hr.BoundsMM.MinX
+			rh := hr.BoundsMM.MaxY - hr.BoundsMM.MinY
+			if rw <= 0 || rh <= 0 {
+				continue
+			}
+			fmt.Fprintf(&b, `  <g class="part-hit" data-part-id="%s" data-part-name="%s" data-part-number="%s" data-category="%s" data-target-sheet="%s">`+"\n",
+				xmlEscape(hr.PartID), xmlEscape(hr.PartName), xmlEscape(hr.PartNumber), xmlEscape(hr.Category), xmlEscape(hr.TargetSheetID))
+			fmt.Fprintf(&b, `    <rect x="%.3f" y="%.3f" width="%.3f" height="%.3f" fill="transparent" stroke="none"/>`+"\n",
+				hr.BoundsMM.MinX, h-hr.BoundsMM.MaxY, rw, rh)
+			b.WriteString("  </g>\n")
+		}
+		b.WriteString("</g>\n")
+	}
+
 	b.WriteString("</svg>\n")
 	return b.Bytes(), nil
 }
 
+// svgLayerStroke returns the ASME Y14.5 / ISO 128 line weight (mm) and dash array
+// for lossless SVG output, giving unmistakable visual hierarchy across layers.
+func svgLayerStroke(st standards.LayerStyle) (float64, []float64) {
+	switch st.ID {
+	case standards.LayerOMLVisible:
+		return 0.70, nil
+	case standards.LayerIMLVisible:
+		return 0.35, nil
+	case standards.LayerHidden:
+		return 0.20, []float64{3.0, 1.5}
+	case standards.LayerCenterline:
+		return 0.18, []float64{10.0, 1.5, 2.0, 1.5}
+	case standards.LayerSectionCut:
+		return 0.45, []float64{12.0, 2.0, 2.0, 2.0}
+	case standards.LayerDimGDT:
+		return 0.22, nil
+	case standards.LayerHatch:
+		return 0.18, nil
+	case standards.LayerTitleBlock:
+		return 0.35, nil
+	default:
+		return st.WidthMM, st.DashMM
+	}
+}
+
 func writeSVGLayer(b *bytes.Buffer, doc *SheetDocument, st standards.LayerStyle, h float64) {
+	widthMM, dashMM := svgLayerStroke(st)
 	dashAttr := ""
-	if len(st.DashMM) > 0 {
+	if len(dashMM) > 0 {
 		var ds bytes.Buffer
-		for i, v := range st.DashMM {
+		for i, v := range dashMM {
 			if i > 0 {
 				ds.WriteByte(',')
 			}
@@ -84,7 +127,7 @@ func writeSVGLayer(b *bytes.Buffer, doc *SheetDocument, st standards.LayerStyle,
 		dashAttr = fmt.Sprintf(` stroke-dasharray="%s"`, ds.String())
 	}
 	fmt.Fprintf(b, `  <g id="layer_%s" fill="none" stroke="%s" stroke-width="%.3f" stroke-linecap="round" stroke-linejoin="round"%s>`+"\n",
-		string(st.ID), st.PrintHex, st.WidthMM, dashAttr)
+		string(st.ID), st.PrintHex, widthMM, dashAttr)
 
 	for _, ln := range doc.Lines {
 		if ln.Layer != st.ID {
@@ -108,7 +151,11 @@ func writeSVGLayer(b *bytes.Buffer, doc *SheetDocument, st standards.LayerStyle,
 		if pl.Closed {
 			b.WriteString(" Z")
 		}
-		b.WriteString(`"/>` + "\n")
+		if pl.Filled {
+			fmt.Fprintf(b, `" fill="%s" stroke="none"/>`+"\n", st.PrintHex)
+		} else {
+			b.WriteString(`"/>` + "\n")
+		}
 	}
 	for _, c := range doc.Circles {
 		if c.Layer != st.ID {
