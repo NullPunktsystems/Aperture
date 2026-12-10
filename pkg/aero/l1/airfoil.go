@@ -63,13 +63,14 @@ type PolarResult struct {
 // precomputedPanel caches the geometry-only LU factorization of the linear-vorticity
 // streamfunction influence matrix so an entire alpha polar reuses one factorization.
 type precomputedPanel struct {
-	n      int
-	x, y   []float64 // Node coordinates (0 = TE-upper -> LE -> n-1 = TE-lower)
-	s      []float64 // Arc length from node 0
-	leIdx  int       // Leading edge index (min x)
-	gam0   []float64 // Unit inviscid vorticity solution at alpha = 0
-	gam90  []float64 // Unit inviscid vorticity solution at alpha = 90 deg
-	cond   float64
+	n     int
+	x, y  []float64 // Node coordinates (0 = TE-upper -> LE -> n-1 = TE-lower)
+	s     []float64 // Arc length from node 0
+	leIdx int       // Leading edge index (min x)
+	tc    float64   // Estimated max thickness-to-chord ratio
+	gam0  []float64 // Unit inviscid vorticity solution at alpha = 0
+	gam90 []float64 // Unit inviscid vorticity solution at alpha = 90 deg
+	cond  float64
 }
 
 func buildInviscidPanel(sec *aero.AirfoilSection) (*precomputedPanel, error) {
@@ -209,12 +210,24 @@ func buildInviscidPanel(sec *aero.AirfoilSection) (*precomputedPanel, error) {
 		return nil, err
 	}
 
+	yMin, yMax := y[0], y[0]
+	for _, yi := range y[1:] {
+		if yi < yMin {
+			yMin = yi
+		}
+		if yi > yMax {
+			yMax = yi
+		}
+	}
+	tc := math.Max(0.02, math.Min(0.30, yMax-yMin))
+
 	return &precomputedPanel{
 		n:     n,
 		x:     x,
 		y:     y,
 		s:     s,
 		leIdx: leIdx,
+		tc:    tc,
 		gam0:  sol0[:n],
 		gam90: sol90[:n],
 		cond:  lu.CondEst,
@@ -328,6 +341,14 @@ func solveSingleAlpha(p *precomputedPanel, alpha, mach, re float64, cfg AirfoilS
 	beta := math.Sqrt(1.0 - mach*mach)
 	ktFac := (mach * mach) / (1.0 + beta)
 
+	cpMin := math.Inf(-1)
+	cpMax := math.Inf(1)
+	if mach > 1e-3 {
+		// Physical vacuum pressure floor Cp_vac = -2/(gamma*M^2) and isentropic stagnation cap.
+		cpMin = -1.4285714285714286 / (mach * mach)
+		cpMax = (math.Pow(1.0+0.2*mach*mach, 3.5) - 1.0) / (0.7 * mach * mach)
+	}
+
 	for i := 0; i < n; i++ {
 		qInc := p.gam0[i]*ca + p.gam90[i]*sa
 		ue[i] = qInc
@@ -337,7 +358,13 @@ func solveSingleAlpha(p *precomputedPanel, alpha, mach, re float64, cfg AirfoilS
 			if denom < 0.15 {
 				denom = 0.15
 			}
-			cp[i] = cpInc / denom
+			cpi := cpInc / denom
+			if cpi < cpMin {
+				cpi = cpMin
+			} else if cpi > cpMax {
+				cpi = cpMax
+			}
+			cp[i] = cpi
 		} else {
 			cp[i] = cpInc
 		}
@@ -419,6 +446,10 @@ func solveSingleAlpha(p *precomputedPanel, alpha, mach, re float64, cfg AirfoilS
 
 		// Skin friction drag Cdf = integral(Cf * (u_e/U_inf)^2 * cos(theta_panel - alpha) ds)
 		cdf = blUp.cdf + blLow.cdf
+		// Total profile drag cannot fall below integrated skin friction (plus minimum form factor).
+		if cd < cdf*1.05 {
+			cd = cdf * 1.05
+		}
 
 		// Viscous decambering & trailing-edge separation lift reduction
 		dStarDiff := blUp.dstarTE - blLow.dstarTE
@@ -429,6 +460,18 @@ func solveSingleAlpha(p *precomputedPanel, alpha, mach, re float64, cfg AirfoilS
 			cl *= fSep * fSep
 			// Additional separated pressure drag
 			cd += 0.12 * (1.0 - xsepUp) * (1.0 - xsepUp) * math.Sin(math.Abs(alpha))
+		}
+		// Korn transonic wave drag rise above critical Mach M_cr
+		if mach > 0.45 {
+			mdd := 0.87 - p.tc - math.Abs(cl)/10.0
+			mcr := mdd - math.Cbrt(0.1/80.0)
+			if mach > mcr {
+				dm := math.Min(mach-mcr, 0.18)
+				cd += 20.0 * dm * dm * dm * dm
+				// Shock-induced boundary-layer thickening attenuates transonic Cl_max.
+				shockFactor := 1.0 / (1.0 + 3.0*dm)
+				cl *= shockFactor
+			}
 		}
 		cdp = math.Max(0, cd-cdf)
 	}
@@ -582,7 +625,15 @@ func marchSurfaceBL(s, x, ue []float64, re, nCrit, forcedTrip float64) surfaceBL
 			cf[i] = cfLoc
 
 			// Momentum integral: d(theta)/ds = Cf/2 - (H + 2) * (theta/u) * du/ds
-			dth := (0.5*cfLoc - (H+2.0)*(th/uMid)*duds) * ds
+			// Clamp blunt-TE numerical acceleration spikes so momentum thickness cannot collapse.
+			dudsEff := duds
+			if x[i] > 0.96 && dudsEff > 0 {
+				dudsEff = 0
+			}
+			dth := (0.5*cfLoc - (H+2.0)*(th/uMid)*dudsEff) * ds
+			if dth < -0.25*th {
+				dth = -0.25 * th
+			}
 			th = math.Max(1e-6, th+dth)
 
 			// Head's entrainment equation: d(u*theta*H1)/ds = u * F(H1)

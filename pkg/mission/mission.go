@@ -6,6 +6,7 @@
 package mission
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/cinderflaer/aperture/pkg/prop"
@@ -14,28 +15,28 @@ import (
 // AircraftPerfModel defines a lightweight drag-polar + thrust-callback performance model
 // usable standalone or wired directly to AeroDB + EngineDeck.
 type AircraftPerfModel struct {
-	WingAreaM2  float64
-	CD0         func(mach float64) float64
-	KInduced    func(mach float64) float64
-	CLMaxClean  func(mach float64) float64
-	CLMaxTO     float64
-	CLMaxLand   float64
-	NMaxStruct  float64
-	NumEngines  int
-	ThrustTSFC  func(mach, altM, pla float64) (thrustN, tsfcKgNS float64)
+	WingAreaM2 float64
+	CD0        func(mach float64) float64
+	KInduced   func(mach float64) float64
+	CLMaxClean func(mach float64) float64
+	CLMaxTO    float64
+	CLMaxLand  float64
+	NMaxStruct float64
+	NumEngines int
+	ThrustTSFC func(mach, altM, pla float64) (thrustN, tsfcKgNS float64)
 }
 
 // FieldPerfResult holds takeoff, Balanced Field Length (BFL), OEI climb, and landing metrics.
 type FieldPerfResult struct {
-	VStallTO      float64 `json:"v_stall_to_m_s"`
-	V1MS          float64 `json:"v1_m_s"`
-	VRMS          float64 `json:"vr_m_s"`
-	V2MS          float64 `json:"v2_m_s"`
-	GroundRollM   float64 `json:"ground_roll_m"`
-	TakeoffDistM  float64 `json:"takeoff_dist_m"`
-	BFLM          float64 `json:"balanced_field_length_m"`
-	OEIClimbGrad  float64 `json:"oei_climb_gradient"`
-	LandingDistM  float64 `json:"landing_dist_m"`
+	VStallTO     float64 `json:"v_stall_to_m_s"`
+	V1MS         float64 `json:"v1_m_s"`
+	VRMS         float64 `json:"vr_m_s"`
+	V2MS         float64 `json:"v2_m_s"`
+	GroundRollM  float64 `json:"ground_roll_m"`
+	TakeoffDistM float64 `json:"takeoff_dist_m"`
+	BFLM         float64 `json:"balanced_field_length_m"`
+	OEIClimbGrad float64 `json:"oei_climb_gradient"`
+	LandingDistM float64 `json:"landing_dist_m"`
 }
 
 // ComputeFieldPerformance simulates takeoff, Balanced Field Length (V1 bisection),
@@ -151,12 +152,15 @@ type MissionSegment struct {
 
 // MissionResult summarizes fuel burn, range, endurance, and segment breakdown.
 type MissionResult struct {
-	InitialMassKg float64 `json:"initial_mass_kg"`
-	FinalMassKg   float64 `json:"final_mass_kg"`
-	FuelBurnedKg  float64 `json:"fuel_burned_kg"`
-	TotalRangeM   float64 `json:"total_range_m"`
-	TotalTimeS    float64 `json:"total_time_s"`
-	CruiseLD      float64 `json:"cruise_ld"`
+	InitialMassKg    float64  `json:"initial_mass_kg"`
+	FinalMassKg      float64  `json:"final_mass_kg"`
+	FuelBurnedKg     float64  `json:"fuel_burned_kg"`
+	TotalRangeM      float64  `json:"total_range_m"`
+	TotalTimeS       float64  `json:"total_time_s"`
+	CruiseLD         float64  `json:"cruise_ld"`
+	Infeasible       bool     `json:"infeasible,omitempty"`
+	InfeasibleReason string   `json:"infeasible_reason,omitempty"`
+	InfeasibleSegs   []string `json:"infeasible_segments,omitempty"`
 }
 
 // RunTimeMarchingMission integrates trimmed fuel burn and range across all MissionSegments.
@@ -164,6 +168,9 @@ func RunTimeMarchingMission(pm AircraftPerfModel, initMassKg float64, segs []Mis
 	const g0 = 9.80665
 	mass := initMassKg
 	var totRange, totTime, lastLD float64
+	var infeasible bool
+	var infeasibleReason string
+	var infeasibleSegs []string
 
 	for _, seg := range segs {
 		t0, _, rho := prop.ISAQuick(seg.AltM)
@@ -189,9 +196,19 @@ func RunTimeMarchingMission(pm AircraftPerfModel, initMassKg float64, segs []Mis
 			if pla <= 0 {
 				pla = 0.85
 			}
-			_, tsfc := pm.ThrustTSFC(seg.Mach, seg.AltM, pla)
-			if tsfc <= 0 {
-				tsfc = 2.0e-5
+			thrustAvail, tsfc := pm.ThrustTSFC(seg.Mach, seg.AltM, pla)
+			if seg.Name != "descent" && thrustAvail < drag {
+				infeasible = true
+				infeasibleSegs = append(infeasibleSegs, seg.Name)
+				if infeasibleReason == "" {
+					infeasibleReason = fmt.Sprintf("segment %q: available thrust %.1f N < drag %.1f N", seg.Name, thrustAvail, drag)
+				}
+				break
+			}
+			if thrustAvail <= 0 || tsfc <= 0 {
+				totRange += v * dt
+				totTime += dt
+				continue
 			}
 			fuelBurn := drag * tsfc * dt
 			mass = math.Max(initMassKg*0.35, mass-fuelBurn)
@@ -202,6 +219,7 @@ func RunTimeMarchingMission(pm AircraftPerfModel, initMassKg float64, segs []Mis
 	return MissionResult{
 		InitialMassKg: initMassKg, FinalMassKg: mass, FuelBurnedKg: initMassKg - mass,
 		TotalRangeM: totRange, TotalTimeS: totTime, CruiseLD: lastLD,
+		Infeasible: infeasible, InfeasibleReason: infeasibleReason, InfeasibleSegs: infeasibleSegs,
 	}
 }
 

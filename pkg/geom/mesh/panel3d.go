@@ -331,6 +331,32 @@ func BuildClosedLoftMesh(rings [][]math3d.Vec3, compID, surfID uint32) *PanelMes
 	return m
 }
 
+func tagWingTEEdges(m *PanelMesh, nRings, nLoop int, bluntTE, reverseEdge bool) {
+	if nRings < 2 || nLoop < 3 {
+		return
+	}
+	lowerOff := nLoop - 1
+	if bluntTE {
+		lowerOff = nLoop - 2
+	}
+	for r := 0; r < nRings-1; r++ {
+		v0 := uint32(r * nLoop)
+		v1 := uint32((r + 1) * nLoop)
+		if reverseEdge {
+			v0, v1 = v1, v0
+		}
+		faceUpper := uint32(r * nLoop)
+		faceLower := uint32(r*nLoop + lowerOff)
+		m.TEEdges = append(m.TEEdges, Edge{
+			V0:         v0,
+			V1:         v1,
+			FaceUpper:  faceUpper,
+			FaceLower:  faceLower,
+			WakeBisect: math3d.Vec3{X: 1, Y: 0, Z: 0},
+		})
+	}
+}
+
 // BuildWingMesh generates a watertight 3D PanelMesh for an EvaluatedWing (right side closed shell)
 // with Kutta trailing-edge edges tagged in TEEdges.
 func BuildWingMesh(w *component.EvaluatedWing, compID, surfID uint32) *PanelMesh {
@@ -338,26 +364,19 @@ func BuildWingMesh(w *component.EvaluatedWing, compID, surfID uint32) *PanelMesh
 		return &PanelMesh{}
 	}
 	rings := make([][]math3d.Vec3, len(w.Stations))
+	bluntTE := false
 	for i, st := range w.Stations {
 		// Drop duplicate final TE vertex if closed (Ring3D starts and ends at TE)
 		n := len(st.Ring3D)
 		if n > 3 && st.Ring3D[0].Dist(st.Ring3D[n-1]) < 1e-9 {
 			n--
+		} else if i == 0 && n > 3 {
+			bluntTE = true
 		}
 		rings[i] = st.Ring3D[:n]
 	}
 	m := BuildClosedLoftMesh(rings, compID, surfID)
-	// Tag trailing-edge vertices (index 0 in each ring) as Kutta wake shedding edges.
-	nLoop := len(rings[0])
-	for r := 0; r < len(rings)-1; r++ {
-		v0 := uint32(r * nLoop)
-		v1 := uint32((r + 1) * nLoop)
-		m.TEEdges = append(m.TEEdges, Edge{
-			V0:         v0,
-			V1:         v1,
-			WakeBisect: math3d.Vec3{X: 1, Y: 0, Z: 0},
-		})
-	}
+	tagWingTEEdges(m, len(rings), len(rings[0]), bluntTE, false)
 	return m
 }
 
@@ -375,10 +394,13 @@ func BuildFullWingMeshes(w *component.EvaluatedWing, compID, surfID uint32) []*P
 	}
 
 	mirRings := make([][]math3d.Vec3, len(w.Stations))
+	bluntTE := false
 	for i, st := range w.Stations {
 		n := len(st.Ring3D)
 		if n > 3 && st.Ring3D[0].Dist(st.Ring3D[n-1]) < 1e-9 {
 			n--
+		} else if i == 0 && n > 3 {
+			bluntTE = true
 		}
 		ring := make([]math3d.Vec3, n)
 		for j := 0; j < n; j++ {
@@ -388,16 +410,7 @@ func BuildFullWingMeshes(w *component.EvaluatedWing, compID, surfID uint32) []*P
 		mirRings[i] = ring
 	}
 	left := BuildClosedLoftMesh(mirRings, compID, surfID)
-	nLoop := len(mirRings[0])
-	for r := 0; r < len(mirRings)-1; r++ {
-		v0 := uint32(r * nLoop)
-		v1 := uint32((r + 1) * nLoop)
-		left.TEEdges = append(left.TEEdges, Edge{
-			V0:         v0,
-			V1:         v1,
-			WakeBisect: math3d.Vec3{X: 1, Y: 0, Z: 0},
-		})
-	}
+	tagWingTEEdges(left, len(mirRings), len(mirRings[0]), bluntTE, true)
 	return []*PanelMesh{right, left}
 }
 

@@ -9,10 +9,10 @@ import (
 type EngineArch string
 
 const (
-	ArchTurbojet        EngineArch = "turbojet"
-	ArchMixedTurbofanAB EngineArch = "mixed_turbofan_ab"
+	ArchTurbojet         EngineArch = "turbojet"
+	ArchMixedTurbofanAB  EngineArch = "mixed_turbofan_ab"
 	ArchSeparateTurbofan EngineArch = "separate_turbofan"
-	ArchTurboprop       EngineArch = "turboprop"
+	ArchTurboprop        EngineArch = "turboprop"
 )
 
 // StationState exposes the 1D thermodynamic state at SAE ARP755A stations (0..9, 13, 16, 19)
@@ -34,11 +34,11 @@ type StationState struct {
 
 // CycleConfig defines an on-design/off-design gas-turbine Brayton engine.
 type CycleConfig struct {
-	Name        string     `json:"name"`
-	Arch        EngineArch `json:"arch"`
-	Fuel        FuelSpec   `json:"fuel"`
-	Inlet       InletSpec  `json:"inlet"`
-	Nozzle      NozzleSpec `json:"nozzle"`
+	Name         string     `json:"name"`
+	Arch         EngineArch `json:"arch"`
+	Fuel         FuelSpec   `json:"fuel"`
+	Inlet        InletSpec  `json:"inlet"`
+	Nozzle       NozzleSpec `json:"nozzle"`
 	BypassNozzle NozzleSpec `json:"bypass_nozzle"`
 
 	// Design-point airflow & pressure ratios.
@@ -49,6 +49,7 @@ type CycleConfig struct {
 	Tt4MaxK           float64 `json:"tt4_max_k"`             // Max combustor exit temp [K] (Mil)
 	Tt7MaxK           float64 `json:"tt7_max_k"`             // Max afterburner exit temp [K] (Max AB; 0=no AB)
 	HasAfterburner    bool    `json:"has_afterburner"`
+	TotalAircraft     bool    `json:"total_aircraft,omitempty"` // True when DesignMassFlowKgS already aggregates all engines
 
 	// Component efficiencies & losses.
 	EtaFan     float64 `json:"eta_fan"`
@@ -70,23 +71,23 @@ type CycleConfig struct {
 
 // CyclePointResult is the complete station-by-station output of a 1D Brayton cycle solve.
 type CyclePointResult struct {
-	Mach             float64        `json:"mach"`
-	AltM             float64        `json:"alt_m"`
-	PLA              float64        `json:"pla"`
-	Stations         []StationState `json:"stations"`
-	UninstalledN     float64        `json:"uninstalled_thrust_n"`
-	InstalledN       float64        `json:"installed_thrust_n"`
-	GrossThrustN     float64        `json:"gross_thrust_n"`
-	SpillageDragN    float64        `json:"spillage_drag_n"`
-	BleedDragN       float64        `json:"bleed_drag_n"`
-	FuelFlowKgS      float64        `json:"fuel_flow_kg_s"`
-	TSFC             float64        `json:"tsfc_kg_n_s"` // [kg/(N*s)]
-	SpecificThrust   float64        `json:"specific_thrust_n_s_kg"`
-	ShaftPowerW      float64        `json:"shaft_power_w"`
-	ThermalEff       float64        `json:"thermal_eff"`
-	PropulsiveEff    float64        `json:"propulsive_eff"`
-	ABActive         bool           `json:"ab_active"`
-	N1Pct, N2Pct     float64        `json:"-"`
+	Mach           float64        `json:"mach"`
+	AltM           float64        `json:"alt_m"`
+	PLA            float64        `json:"pla"`
+	Stations       []StationState `json:"stations"`
+	UninstalledN   float64        `json:"uninstalled_thrust_n"`
+	InstalledN     float64        `json:"installed_thrust_n"`
+	GrossThrustN   float64        `json:"gross_thrust_n"`
+	SpillageDragN  float64        `json:"spillage_drag_n"`
+	BleedDragN     float64        `json:"bleed_drag_n"`
+	FuelFlowKgS    float64        `json:"fuel_flow_kg_s"`
+	TSFC           float64        `json:"tsfc_kg_n_s"` // [kg/(N*s)]
+	SpecificThrust float64        `json:"specific_thrust_n_s_kg"`
+	ShaftPowerW    float64        `json:"shaft_power_w"`
+	ThermalEff     float64        `json:"thermal_eff"`
+	PropulsiveEff  float64        `json:"propulsive_eff"`
+	ABActive       bool           `json:"ab_active"`
+	N1Pct, N2Pct   float64        `json:"-"`
 }
 
 func defaultIfZero(v, def float64) float64 {

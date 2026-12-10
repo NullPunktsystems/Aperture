@@ -71,3 +71,29 @@ func TestFieldPerformanceMissionAndFighterEM(t *testing.T) {
 		t.Fatalf("unexpected M0.8->M1.6 accel time: %.1f s", em.Accel08to16S)
 	}
 }
+
+func TestRunTimeMarchingMissionInfeasibleThrust(t *testing.T) {
+	underpowered := AircraftPerfModel{
+		WingAreaM2: 27.87,
+		CD0:        func(float64) float64 { return 0.020 },
+		KInduced:   func(float64) float64 { return 0.12 },
+		CLMaxClean: func(float64) float64 { return 1.5 },
+		NumEngines: 1,
+		ThrustTSFC: func(m, altM, pla float64) (float64, float64) {
+			return 100.0, 2.0e-5 // Far below cruise drag
+		},
+	}
+
+	mr := RunTimeMarchingMission(underpowered, 12000.0, []MissionSegment{
+		{Name: "cruise", AltM: 10000.0, Mach: 0.80, RangeM: 500000.0, PLA: 1.0},
+	})
+	if !mr.Infeasible {
+		t.Fatalf("expected infeasible mission when thrust < drag, got %+v", mr)
+	}
+	if len(mr.InfeasibleSegs) != 1 || mr.InfeasibleSegs[0] != "cruise" {
+		t.Fatalf("unexpected InfeasibleSegs: %v", mr.InfeasibleSegs)
+	}
+	if mr.FuelBurnedKg != 0 {
+		t.Fatalf("expected 0 fuel burned on infeasible segment, got %.2f kg", mr.FuelBurnedKg)
+	}
+}

@@ -128,10 +128,10 @@ func Ref1C172() (*model.AircraftModel, error) {
 			Architecture: "mechanical",
 		},
 		Manufacturing: model.ManufacturingSpec{
-			PartNumberPrefix: "AS-REF1",
-			CageCode:         "AERO1",
-			Standard:         "ASME_Y14_5_2018",
-			MinTEThicknessM:  0.0012,
+			PartNumberPrefix:  "AS-REF1",
+			CageCode:          "AERO1",
+			Standard:          "ASME_Y14_5_2018",
+			MinTEThicknessM:   0.0012,
 			DefaultProfileTol: 0.0005,
 		},
 	}
@@ -158,7 +158,7 @@ func Ref2B747() (*model.AircraftModel, error) {
 			SRef:   510.97,
 			BRef:   59.64,
 			CRef:   8.324,
-			MRCCAD: math3d.Vec3{X: 31.8, Y: 0, Z: 0.0},
+			MRCCAD: math3d.Vec3{X: 34.4, Y: 0, Z: 0.0},
 		},
 		Geometry: model.GeometryTree{
 			Wings: []model.WingSpec{
@@ -229,7 +229,7 @@ func Ref2B747() (*model.AircraftModel, error) {
 				Name:        "NASA CR-2144 Cruise Mass & Inertia",
 				Category:    "structure",
 				MassKg:      288773.0,
-				CGCAD:       math3d.Vec3{X: 31.8, Y: 0, Z: 0.0},
+				CGCAD:       math3d.Vec3{X: 34.4, Y: 0, Z: 0.0},
 				InertiaKgM2: inertiaDiag(24675886.0, 44877574.0, 67384152.0, 1315143.0),
 			},
 		},
@@ -261,10 +261,10 @@ func Ref2B747() (*model.AircraftModel, error) {
 			},
 		},
 		Manufacturing: model.ManufacturingSpec{
-			PartNumberPrefix: "AS-REF2",
-			CageCode:         "AERO2",
-			Standard:         "ASME_Y14_5_2018",
-			MinTEThicknessM:  0.0020,
+			PartNumberPrefix:  "AS-REF2",
+			CageCode:          "AERO2",
+			Standard:          "ASME_Y14_5_2018",
+			MinTEThicknessM:   0.0020,
 			DefaultProfileTol: 0.0010,
 		},
 	}
@@ -399,17 +399,17 @@ func Ref3F16() (*model.AircraftModel, error) {
 		FCS: model.FCSSpec{
 			Architecture: "fbw_cas",
 			Gains: map[string]float64{
-				"kq_pitch":       0.32,
-				"kalpha_limiter": 0.50,
+				"kq_pitch":        0.32,
+				"kalpha_limiter":  0.50,
 				"alpha_limit_rad": 25.0 * deg2Rad,
-				"nz_limit_g":     9.0,
+				"nz_limit_g":      9.0,
 			},
 		},
 		Manufacturing: model.ManufacturingSpec{
-			PartNumberPrefix: "AS-REF3",
-			CageCode:         "AERO3",
-			Standard:         "ASME_Y14_5_2018",
-			MinTEThicknessM:  0.0010,
+			PartNumberPrefix:  "AS-REF3",
+			CageCode:          "AERO3",
+			Standard:          "ASME_Y14_5_2018",
+			MinTEThicknessM:   0.0010,
 			DefaultProfileTol: 0.0004,
 		},
 	}
@@ -436,7 +436,7 @@ func Ref4HALE() (*model.AircraftModel, error) {
 			SRef:   55.68,
 			BRef:   35.0,
 			CRef:   1.66,
-			MRCCAD: math3d.Vec3{X: 6.40, Y: 0, Z: 0.0},
+			MRCCAD: math3d.Vec3{X: 7.0, Y: 0, Z: 0.0},
 		},
 		Geometry: model.GeometryTree{
 			Wings: []model.WingSpec{
@@ -479,6 +479,7 @@ func Ref4HALE() (*model.AircraftModel, error) {
 			Controls: []model.ControlSurfaceSpec{
 				{ID: "aileron", ParentID: "main_wing", Type: "aileron", Slot: model.SlotAileron, EtaIn: 0.65, EtaOut: 0.95, HingeFracIn: 0.78, HingeFracOut: 0.78, MinDeflRad: -20 * deg2Rad, MaxDeflRad: 20 * deg2Rad, Symmetric: true, AntiSym: true},
 				{ID: "ruddervator", ParentID: "vtail", Type: "elevator", Slot: model.SlotElevator, EtaIn: 0.10, EtaOut: 0.95, HingeFracIn: 0.68, HingeFracOut: 0.68, MinDeflRad: -25 * deg2Rad, MaxDeflRad: 25 * deg2Rad, Symmetric: true},
+				{ID: "ruddervator_yaw", ParentID: "vtail", Type: "rudder", Slot: model.SlotRudder, EtaIn: 0.10, EtaOut: 0.95, HingeFracIn: 0.68, HingeFracOut: 0.68, MinDeflRad: -25 * deg2Rad, MaxDeflRad: 25 * deg2Rad, Symmetric: true, AntiSym: true},
 			},
 		},
 		MassItems: []model.MassItem{
@@ -487,7 +488,7 @@ func Ref4HALE() (*model.AircraftModel, error) {
 				Name:        "HALE Mission Gross Weight",
 				Category:    "structure",
 				MassKg:      4200.0,
-				CGCAD:       math3d.Vec3{X: 6.40, Y: 0, Z: 0.0},
+				CGCAD:       math3d.Vec3{X: 7.0, Y: 0, Z: 0.0},
 				InertiaKgM2: inertiaDiag(145000.0, 22000.0, 162000.0, 420.0),
 			},
 		},
@@ -519,10 +520,10 @@ func Ref4HALE() (*model.AircraftModel, error) {
 			},
 		},
 		Manufacturing: model.ManufacturingSpec{
-			PartNumberPrefix: "AS-REF4",
-			CageCode:         "AERO4",
-			Standard:         "ASME_Y14_5_2018",
-			MinTEThicknessM:  0.0010,
+			PartNumberPrefix:  "AS-REF4",
+			CageCode:          "AERO4",
+			Standard:          "ASME_Y14_5_2018",
+			MinTEThicknessM:   0.0010,
 			DefaultProfileTol: 0.0005,
 		},
 	}
