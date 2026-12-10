@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"sort"
+	"strings"
 
 	"github.com/cinderflaer/aperture/pkg/math3d"
 )
@@ -89,7 +91,8 @@ type WingSection struct {
 	Dihedral  float64     `json:"dihedral_rad"`         // Dihedral angle (rad)
 	TwistRad  float64     `json:"twist_rad"`            // Geometric twist / washout (rad)
 	Airfoil   AirfoilSpec `json:"airfoil"`
-	SweepFrac float64     `json:"sweep_frac,omitempty"` // Chord fraction for sweep (default 0.25)
+	SweepFrac float64     `json:"sweep_frac,omitempty"` // Chord fraction for sweep (0.0 = LE, 0.25 = c/4)
+	OffsetCAD math3d.Vec3 `json:"offset_cad,omitempty"` // Optional local X/Y/Z kink offset (CAD meters)
 }
 
 // WingSpec defines a lifting surface (main wing, H-tail, V-tail, canard, LERX, winglet).
@@ -105,21 +108,94 @@ type WingSpec struct {
 
 // FuselageSection defines one axial loft station of a FuselageSpec.
 type FuselageSection struct {
-	StationX float64 `json:"station_x"` // Axial station in CAD frame (m)
-	CenterZ  float64 `json:"center_z"`  // Spine Z camber (m)
-	Width    float64 `json:"width"`     // Full width (m)
-	Height   float64 `json:"height"`    // Full height (m)
-	Shape    string  `json:"shape"`     // "point", "ellipse", "superellipse", "cst"
-	ExpTop   float64 `json:"exp_top,omitempty"`
-	ExpBot   float64 `json:"exp_bot,omitempty"`
+	StationX        float64      `json:"station_x"`                   // Axial station in CAD frame (m)
+	CenterZ         float64      `json:"center_z"`                    // Spine Z camber (m)
+	Width           float64      `json:"width"`                       // Full width (m)
+	Height          float64      `json:"height"`                      // Full height (m)
+	Shape           string       `json:"shape"`                       // "point", "ellipse", "superellipse", "chine", "cst"
+	ExpTop          float64      `json:"exp_top,omitempty"`
+	ExpBot          float64      `json:"exp_bot,omitempty"`
+	ContourYZ       [][2]float64 `json:"contour_yz,omitempty"`        // Optional freeform local (Y, Z) vertices (m)
+	OpenLoop        bool         `json:"open_loop,omitempty"`         // Optional open-arc/half-shell cross-section
+	OpenArcStartDeg float64      `json:"open_arc_start_deg,omitempty"`
+	OpenArcEndDeg   float64      `json:"open_arc_end_deg,omitempty"`
 }
 
-// FuselageSpec defines a lofted body (fuselage, canopy, external pod).
+// FuselageSpec defines a lofted body (fuselage, canopy, cockpit, external pod, intake).
 type FuselageSpec struct {
-	ID        string            `json:"id"`
-	Name      string            `json:"name"`
-	OriginCAD math3d.Vec3       `json:"origin_cad"`
-	Sections  []FuselageSection `json:"sections"`
+	ID              string            `json:"id"`
+	Name            string            `json:"name"`
+	Role            string            `json:"role,omitempty"` // "fuselage", "canopy", "cockpit", "pod", "intake"
+	OriginCAD       math3d.Vec3       `json:"origin_cad"`
+	Sections        []FuselageSection `json:"sections"`
+	OpenLoop        bool              `json:"open_loop,omitempty"`
+	OpenArcStartDeg float64           `json:"open_arc_start_deg,omitempty"`
+	OpenArcEndDeg   float64           `json:"open_arc_end_deg,omitempty"`
+	ShellThicknessM float64           `json:"shell_thickness_m,omitempty"` // Wall thickness for open half-shells (default 0.035m)
+}
+
+// SortSections stably sorts Sections in non-decreasing StationX order and returns
+// the updated index of activeIdx (or -1 if activeIdx is out of range).
+func (f *FuselageSpec) SortSections(activeIdx int) int {
+	if f == nil || len(f.Sections) <= 1 {
+		if activeIdx >= 0 && f != nil && activeIdx < len(f.Sections) {
+			return activeIdx
+		}
+		return -1
+	}
+	type indexed struct {
+		sec FuselageSection
+		idx int
+	}
+	items := make([]indexed, len(f.Sections))
+	for i, s := range f.Sections {
+		items[i] = indexed{sec: s, idx: i}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		return items[i].sec.StationX < items[j].sec.StationX
+	})
+	newActive := -1
+	for i, it := range items {
+		f.Sections[i] = it.sec
+		if it.idx == activeIdx {
+			newActive = i
+		}
+	}
+	return newActive
+}
+
+// IsCanopy reports whether this FuselageSpec represents a canopy or cockpit component.
+func (f FuselageSpec) IsCanopy() bool {
+	role := strings.ToLower(strings.TrimSpace(f.Role))
+	if role == "canopy" || role == "cockpit" {
+		return true
+	}
+	id := strings.ToLower(strings.TrimSpace(f.ID))
+	name := strings.ToLower(strings.TrimSpace(f.Name))
+	return strings.Contains(id, "canopy") || strings.Contains(id, "cockpit") ||
+		strings.Contains(name, "canopy") || strings.Contains(name, "cockpit")
+}
+
+// EffectiveOpenArc resolves whether a section is open-arc and its [startDeg, endDeg] range.
+func (f FuselageSpec) EffectiveOpenArc(sec FuselageSection) (open bool, startDeg, endDeg float64) {
+	if sec.OpenLoop {
+		startDeg, endDeg = sec.OpenArcStartDeg, sec.OpenArcEndDeg
+		open = true
+	} else if f.OpenLoop {
+		startDeg, endDeg = f.OpenArcStartDeg, f.OpenArcEndDeg
+		open = true
+	}
+	if !open {
+		return false, 0, 360
+	}
+	if startDeg == 0 && endDeg == 0 {
+		// Default open-top cockpit/half-shell arc: bottom half (-180 deg to 0 deg).
+		return true, 180.0, 360.0
+	}
+	if endDeg <= startDeg {
+		endDeg = startDeg + 180.0
+	}
+	return true, startDeg, endDeg
 }
 
 // NacelleSpec defines an engine nacelle, inlet, or nozzle geometry.

@@ -130,3 +130,32 @@ func TestStoreCoWUndoRedoAndBatch(t *testing.T) {
 		t.Fatalf("BatchCommand failed: snap=%+v diff=%+v err=%v", snap2.Ref, bdiff, err)
 	}
 }
+
+func TestFuselageSortSectionsAndHelpers(t *testing.T) {
+	t.Parallel()
+	f := FuselageSpec{
+		ID:       "cockpit_shell",
+		Name:     "Open Cockpit",
+		Role:     "cockpit",
+		OpenLoop: true,
+		Sections: []FuselageSection{
+			{StationX: 4.0, Width: 1.0, Height: 1.0},
+			{StationX: 1.0, Width: 0.6, Height: 0.6},
+			{StationX: 2.5, Width: 1.2, Height: 1.1, ContourYZ: [][2]float64{{0.6, 0}, {0, 0.55}, {-0.6, 0}, {0, -0.55}}},
+		},
+	}
+	if !f.IsCanopy() {
+		t.Fatal("expected IsCanopy() == true for cockpit role")
+	}
+	newActive := f.SortSections(2)
+	if newActive != 1 {
+		t.Fatalf("SortSections(2) = %d, want 1", newActive)
+	}
+	if f.Sections[0].StationX != 1.0 || f.Sections[1].StationX != 2.5 || f.Sections[2].StationX != 4.0 {
+		t.Fatalf("unexpected sorted stations: %+v", f.Sections)
+	}
+	open, sDeg, eDeg := f.EffectiveOpenArc(f.Sections[0])
+	if !open || sDeg != 180.0 || eDeg != 360.0 {
+		t.Fatalf("EffectiveOpenArc default = (%v, %g, %g), want (true, 180, 360)", open, sDeg, eDeg)
+	}
+}
