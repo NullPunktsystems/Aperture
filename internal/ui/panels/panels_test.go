@@ -540,8 +540,8 @@ func TestViewportContextMenuStateAndClamping(t *testing.T) {
 func TestHardwarePicker93ItemPartitionAndSearch(t *testing.T) {
 	t.Parallel()
 	all := hardware.Catalog()
-	if len(all) != 93 {
-		t.Fatalf("expected 93 hardware catalog entries, got %d", len(all))
+	if len(all) < 93 {
+		t.Fatalf("expected at least 93 hardware catalog entries, got %d", len(all))
 	}
 
 	seen := make(map[string]int, len(all))

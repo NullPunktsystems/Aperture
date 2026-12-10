@@ -498,6 +498,9 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 			case "wire", "hlr":
 				s.ctrl.ShowRCSOverlay = false
 				s.ctrl.Shading = swrast.ShadingWireframeHLR
+			case "xray", "x-ray", "cutaway":
+				s.ctrl.ShowRCSOverlay = false
+				s.ctrl.Shading = swrast.ShadingXRay
 			case "cp":
 				s.ctrl.ShowRCSOverlay = false
 				s.ctrl.Colormap = "coolwarm"
@@ -511,6 +514,7 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 				s.ctrl.Shading = swrast.ShadingMatte
 			}
 			s.ctrl.RebuildScene()
+			s.ctrl.MarkDirty(app.DirtySceneGeom | app.DirtyCamera | app.DirtyLayout)
 			applied = append(applied, "shading="+p.Shading)
 		}
 		if p.CameraPreset != "" {

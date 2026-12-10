@@ -696,20 +696,28 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 
 	marginBottom := gtx.Dp(unit.Dp(14))
 	marginRight := gtx.Dp(unit.Dp(14))
+	isNarrow := physW < gtx.Dp(unit.Dp(980))
 
 	// 2. Bottom-Center Floating Action Pill:
 	// Move (G) | Scale (S) | Rotate (R) | Extrude (E) | + Add Part | + Hardware | Loop 2D | Undo | Redo
+	lblMove, lblScale, lblRotate, lblExtrude := "Move (G)", "Scale (S)", "Rotate (R)", "Extrude (E)"
+	lblAddPart, lblAddHW, lblLoop := "+ Add Part", "+ Hardware", "Loop 2D"
+	if isNarrow {
+		lblMove, lblScale, lblRotate, lblExtrude = "Move", "Scale", "Rot", "Ext"
+		lblAddPart, lblAddHW, lblLoop = "+Part", "+HW", "Loop"
+	}
+
 	centerMacro := op.Record(gtx.Ops)
 	cgtx := gtx
 	cgtx.Constraints.Min = image.Point{}
-	cgtx.Constraints.Max = image.Pt(physW-24, gtx.Dp(unit.Dp(48)))
+	cgtx.Constraints.Max = image.Pt(max(120, physW-24), gtx.Dp(unit.Dp(48)))
 	isMove := c.ActiveTool == "" || c.ActiveTool == "select" || c.ActiveTool == "move"
 	isScale := c.ActiveTool == "scale" || c.GizmoMode == scene.GizmoScale
 	isRotate := c.ActiveTool == "rotate"
 	centerDims := components.FloatingHUDPlate(cgtx, th, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.HUDActionButton(gtx, th, &p.hudMove, "Move (G)", isMove && !isScale && !isRotate, color.NRGBA{}, func() {
+				return components.HUDActionButton(gtx, th, &p.hudMove, lblMove, isMove && !isScale && !isRotate, color.NRGBA{}, func() {
 					c.SetGizmoTool("move")
 					p.addMenuOpen = false
 					p.SetHardwareMenuOpen(false)
@@ -718,7 +726,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudScale, "Scale (S)", isScale, color.NRGBA{}, func() {
+					return components.HUDActionButton(gtx, th, &p.hudScale, lblScale, isScale, color.NRGBA{}, func() {
 						c.SetGizmoTool("scale")
 						p.addMenuOpen = false
 						p.SetHardwareMenuOpen(false)
@@ -728,7 +736,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudRotate, "Rotate (R)", isRotate, color.NRGBA{}, func() {
+					return components.HUDActionButton(gtx, th, &p.hudRotate, lblRotate, isRotate, color.NRGBA{}, func() {
 						c.SetGizmoTool("rotate")
 						p.addMenuOpen = false
 						p.SetHardwareMenuOpen(false)
@@ -738,7 +746,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudExtrude, "Extrude (E)", false, color.NRGBA{}, func() {
+					return components.HUDActionButton(gtx, th, &p.hudExtrude, lblExtrude, false, color.NRGBA{}, func() {
 						p.addMenuOpen = false
 						p.SetHardwareMenuOpen(false)
 						p.ctxMenuOpen = false
@@ -750,14 +758,14 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 				return components.ToolSep(gtx, th)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.HUDActionButton(gtx, th, &p.hudAddPart, "+ Add Part", p.addMenuOpen, color.NRGBA{}, func() {
+				return components.HUDActionButton(gtx, th, &p.hudAddPart, lblAddPart, p.addMenuOpen, color.NRGBA{}, func() {
 					p.SetAddMenuOpen(!p.addMenuOpen)
 					c.MarkDirty(app.DirtyLayout)
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudAddHardware, "+ Hardware", p.hwMenuOpen, color.NRGBA{}, func() {
+					return components.HUDActionButton(gtx, th, &p.hudAddHardware, lblAddHW, p.hwMenuOpen, color.NRGBA{}, func() {
 						p.SetHardwareMenuOpen(!p.hwMenuOpen)
 						c.MarkDirty(app.DirtyLayout)
 					})
@@ -765,7 +773,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudLoop2D, "Loop 2D", c.ShowLoopEditor, magenta, func() {
+					return components.HUDActionButton(gtx, th, &p.hudLoop2D, lblLoop, c.ShowLoopEditor, magenta, func() {
 						p.addMenuOpen = false
 						p.SetHardwareMenuOpen(false)
 						p.ctxMenuOpen = false
@@ -800,7 +808,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	rightMacro := op.Record(gtx.Ops)
 	rgtx := gtx
 	rgtx.Constraints.Min = image.Point{}
-	rgtx.Constraints.Max = image.Pt(physW-24, gtx.Dp(unit.Dp(48)))
+	rgtx.Constraints.Max = image.Pt(max(120, physW-24), gtx.Dp(unit.Dp(48)))
 	rightDims := components.FloatingHUDPlate(rgtx, th, func(gtx layout.Context) layout.Dimensions {
 		isWire := c.Shading == swrast.ShadingWireframeHLR
 		isXRay := c.Shading == swrast.ShadingXRay
@@ -891,14 +899,25 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	})
 	rightCall := rightMacro.Stop()
 
-	// Position Bottom-Right strip and Bottom-Center pill without ever overlapping
-	rightX := max(marginRight, physW-rightDims.Size.X-marginRight)
-	rightY := max(8, physH-rightDims.Size.Y-marginBottom)
-	centerX := (physW - centerDims.Size.X) / 2
-	if centerX+centerDims.Size.X+gtx.Dp(unit.Dp(10)) > rightX {
-		centerX = max(marginRight, rightX-centerDims.Size.X-gtx.Dp(unit.Dp(10)))
-	}
+	// Position Bottom-Right strip and Bottom-Center pill without ever overlapping.
+	// On narrow viewports (< 980dp) or when both bars cannot fit side-by-side with a
+	// 10dp gap, stack the shading/view bar cleanly above the primary tool bar.
+	gapX := gtx.Dp(unit.Dp(10))
+	gapY := gtx.Dp(unit.Dp(6))
 	centerY := max(8, physH-centerDims.Size.Y-marginBottom)
+	var centerX, rightX, rightY int
+	if isNarrow || centerDims.Size.X+rightDims.Size.X+gapX+2*marginRight > physW {
+		centerX = max(8, (physW-centerDims.Size.X)/2)
+		rightX = max(8, (physW-rightDims.Size.X)/2)
+		rightY = max(8, centerY-rightDims.Size.Y-gapY)
+	} else {
+		rightX = max(marginRight, physW-rightDims.Size.X-marginRight)
+		rightY = max(8, physH-rightDims.Size.Y-marginBottom)
+		centerX = (physW - centerDims.Size.X) / 2
+		if centerX+centerDims.Size.X+gapX > rightX {
+			centerX = max(marginRight, rightX-centerDims.Size.X-gapX)
+		}
+	}
 
 	cOff := op.Offset(image.Pt(centerX, centerY)).Push(gtx.Ops)
 	centerCall.Add(gtx.Ops)

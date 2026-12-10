@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"path/filepath"
 	"strings"
 
 	"gioui.org/layout"
@@ -12,6 +13,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"gioui.org/widget/material"
 
 	"github.com/cinderflaer/aperture/internal/ui/app"
 	"github.com/cinderflaer/aperture/internal/ui/components"
@@ -26,6 +28,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/plm"
 	"github.com/cinderflaer/aperture/pkg/render/camera"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
 	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
 
@@ -987,6 +990,11 @@ type IDEPropertyGridPanel struct {
 	turbHPTPR        float64
 	turbLPTPR        float64
 	turbHydraulic    float64
+
+	// Direct Custom CAD Mesh (.STL / .OBJ) importer state for selected hardware/engine
+	cadMeshEd     widget.Editor
+	cadMeshItemID string
+	cadMeshStatus string
 	turbAlternator   float64
 	turbABFAR        float64
 
@@ -1293,6 +1301,9 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowText(gtx, th, "Packaging", packStatus, false)
 		},
+	)
+	rowFns = append(rowFns, p.customCADMeshRows(th, it)...)
+	rowFns = append(rowFns,
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}.Layout(gtx,
@@ -1321,6 +1332,114 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 	})
 	drawThinScrollbar(gtx, th, &p.list, len(rowFns), dims)
 	return dims
+}
+
+func (p *IDEPropertyGridPanel) customCADMeshRows(th *theme.Theme, it hardware.HardwareItem) []func(gtx layout.Context) layout.Dimensions {
+	c := p.ctrl
+	itemID := it.ID
+	if p.cadMeshItemID != itemID {
+		p.cadMeshItemID = itemID
+		p.cadMeshEd.SingleLine = true
+		p.cadMeshEd.Submit = true
+		p.cadMeshEd.SetText(scene.GetCustomHardwareMeshOverride(itemID))
+		p.cadMeshStatus = ""
+	}
+	applyPath := func() {
+		rawPath := strings.TrimSpace(p.cadMeshEd.Text())
+		if rawPath == "" {
+			scene.SetCustomHardwareMeshOverride(itemID, "")
+			p.cadMeshStatus = "Reverted to procedural CAD mesh"
+			c.RebuildScene()
+			c.MarkDirty(app.DirtySceneGeom | app.DirtyLayout)
+			return
+		}
+		target := math3d.Vec3{
+			X: math.Max(it.LengthM, 0.05),
+			Y: math.Max(it.WidthM, 0.05),
+			Z: math.Max(it.HeightM, 0.05),
+		}
+		mb, err := scene.LoadCustomHardwareMesh(rawPath, target, it.PositionCAD, 1000)
+		if err != nil {
+			p.cadMeshStatus = fmt.Sprintf("Import error: %v", err)
+			c.MarkDirty(app.DirtyLayout)
+			return
+		}
+		scene.SetCustomHardwareMeshOverride(itemID, rawPath)
+		p.cadMeshStatus = fmt.Sprintf("Loaded %s (%d tris)", filepath.Base(rawPath), mb.TriangleCount())
+		c.RebuildScene()
+		c.MarkDirty(app.DirtySceneGeom | app.DirtyLayout)
+	}
+	return []func(gtx layout.Context) layout.Dimensions{
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Custom CAD Mesh (.STL / .OBJ)", true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			for {
+				ev, ok := p.cadMeshEd.Update(gtx)
+				if !ok {
+					break
+				}
+				if _, isSubmit := ev.(widget.SubmitEvent); isSubmit {
+					applyPath()
+				}
+			}
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Stack{}.Layout(gtx,
+							layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+								sz := gtx.Constraints.Min
+								paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: sz}.Op())
+								paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{
+									Path:  clip.Rect{Max: sz}.Path(),
+									Width: 1,
+								}.Op())
+								return layout.Dimensions{Size: sz}
+							}),
+							layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									ed := material.Editor(th.Mat, &p.cadMeshEd, "/path/to/engine.stl or .obj")
+									ed.TextSize = unit.Sp(12)
+									ed.Color = th.Pal.TextPrimary
+									ed.HintColor = th.Pal.TextMuted
+									return ed.Layout(gtx)
+								})
+							}),
+						)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return components.ToolButton(gtx, th, p.click("hw_cad_apply_"+itemID), "Apply", false, applyPath)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return components.ToolButton(gtx, th, p.click("hw_cad_clear_"+itemID), "Clear", false, func() {
+										p.cadMeshEd.SetText("")
+										scene.SetCustomHardwareMeshOverride(itemID, "")
+										p.cadMeshStatus = "Cleared custom CAD mesh"
+										c.RebuildScene()
+										c.MarkDirty(app.DirtySceneGeom | app.DirtyLayout)
+									})
+								}),
+							)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if p.cadMeshStatus == "" {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Top: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, p.cadMeshStatus)
+							lbl.TextSize = unit.Sp(12)
+							lbl.Color = th.Pal.TextSecondary
+							return lbl.Layout(gtx)
+						})
+					}),
+				)
+			})
+		},
+	}
 }
 
 func (p *IDEPropertyGridPanel) builtUpMassRows(th *theme.Theme) []func(gtx layout.Context) layout.Dimensions {

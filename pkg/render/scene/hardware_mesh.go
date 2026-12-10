@@ -22,7 +22,11 @@ func buildHardwareMeshWithEntry(item hardware.HardwareItem, entry hardware.Catal
 	W := math.Max(item.WidthM, 0.05)
 	H := math.Max(item.HeightM, 0.05)
 
-	if customPath := strings.TrimSpace(entry.CustomMeshPath); customPath != "" {
+	customPath := strings.TrimSpace(GetCustomHardwareMeshOverride(item.ID))
+	if customPath == "" {
+		customPath = strings.TrimSpace(entry.CustomMeshPath)
+	}
+	if customPath != "" {
 		if customMB, err := LoadCustomHardwareMesh(customPath, math3d.Vec3{X: L, Y: W, Z: H}, center, compID); err == nil && customMB != nil && customMB.TriangleCount() > 0 {
 			return customMB
 		}
@@ -33,6 +37,16 @@ func buildHardwareMeshWithEntry(item hardware.HardwareItem, entry hardware.Catal
 
 	catID := strings.ToLower(strings.TrimSpace(item.CatalogID))
 	switch {
+	case strings.Contains(catID, "intake_duct_cheek"):
+		appendCheekIntakeDuct(mb, center, L, W, H, compID, &panelID)
+	case strings.Contains(catID, "intake_duct_pitot") || strings.Contains(catID, "pitot_inlet"):
+		appendPitotIntakeDuct(mb, center, L, W, H, compID, &panelID)
+	case strings.Contains(catID, "s_duct_dsi_inlet") || strings.Contains(catID, "dsi_s_duct") || strings.Contains(catID, "caret_inlet"):
+		appendSDuctDSIInlet(mb, center, L, W, H, compID, &panelID)
+	case strings.Contains(catID, "exhaust_tailpipe_shroud") || strings.Contains(catID, "tailpipe"):
+		appendExhaustTailpipeShroud(mb, center, L, W, H, compID, &panelID)
+	case strings.Contains(catID, "fuel_pipe_manifold") || strings.Contains(catID, "fuel_manifold"):
+		appendFuelPipeManifold(mb, center, L, W, H, compID, &panelID)
 	case isStealthCruiseID(catID):
 		appendStealthCruiseMissile(mb, center, L, W, H, compID, &panelID)
 	case isAAMOrTacticalMissileID(catID):
@@ -92,7 +106,11 @@ func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]boo
 		role := hardware.RoleForItem(it, isClash)
 		entry, _ := hardware.Lookup(it.CatalogID)
 
-		if it.Category == hardware.CategoryEngine && strings.TrimSpace(entry.CustomMeshPath) == "" {
+		customPath := strings.TrimSpace(GetCustomHardwareMeshOverride(it.ID))
+		if customPath == "" {
+			customPath = strings.TrimSpace(entry.CustomMeshPath)
+		}
+		if it.Category == hardware.CategoryEngine && customPath == "" {
 			centers := it.InstanceCenters()
 			for _, c := range centers {
 				single := it
@@ -111,6 +129,18 @@ func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]boo
 			continue
 		}
 
+		catID := strings.ToLower(strings.TrimSpace(it.CatalogID))
+		if !isClash {
+			switch {
+			case strings.Contains(catID, "exhaust_tailpipe_shroud") || strings.Contains(catID, "tailpipe"):
+				role = "hw_exhaust_shroud"
+			case strings.Contains(catID, "intake_duct") || strings.Contains(catID, "s_duct_dsi"):
+				role = "hw_inlet_duct"
+			case strings.Contains(catID, "fuel_pipe_manifold") || strings.Contains(catID, "fuel_manifold"):
+				role = "hw_fuel_pipe"
+			}
+		}
+
 		for _, c := range it.InstanceCenters() {
 			mb := buildHardwareMeshWithEntry(it, entry, c, compID)
 			if mb == nil || mb.TriangleCount() == 0 {
@@ -124,6 +154,10 @@ func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]boo
 			compID++
 		}
 	}
+
+	// Auto-generate 3D tubular fuel pipes connecting fuel tanks to non-electric engines,
+	// and curved 3D air intake tunnels connecting intake items to nearest engine faces.
+	parts = appendAutoPlumbingParts(parts, layout, &compID)
 	return parts
 }
 
@@ -826,4 +860,315 @@ func appendChamferedModule(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compI
 		hwSuperEllipseRing(x0+L, c.Y, c.Z, ry*(1-b), rz*(1-b), 6.0, 16),
 	}
 	appendLoftedRings(mb, rings, compID, panelID, true, true)
+}
+
+// 9. Procedural Air Intake Tunnels, Exhaust Tailpipe Shrouds & Fuel Pipe Manifolds
+
+func appendCheekIntakeDuct(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	x0 := c.X - 0.5*L
+	const nStations = 8
+	rings := make([][]math3d.Vec3, nStations)
+	sideSign := 1.0
+	if c.Y < 0 {
+		sideSign = -1.0
+	}
+	for i := 0; i < nStations; i++ {
+		u := float64(i) / float64(nStations-1)
+		sCurve := u * u * (3 - 2*u)
+		cy := c.Y - sideSign*0.18*W*sCurve
+		cz := c.Z - 0.04*H*math.Sin(u*math.Pi)
+		ry := (0.48 - 0.06*u) * W
+		rz := (0.46 - 0.04*u) * H
+		exp := 5.0 - 3.0*u
+		rings[i] = hwSuperEllipseRing(x0+u*L, cy, cz, ry, rz, exp, 16)
+	}
+	appendLoftedRings(mb, rings, compID, panelID, false, false)
+	appendLoftedRings(mb, [][]math3d.Vec3{
+		hwSuperEllipseRing(x0-0.02*L, c.Y, c.Z, 0.52*W, 0.50*H, 5.0, 16),
+		hwSuperEllipseRing(x0+0.04*L, c.Y, c.Z, 0.50*W, 0.48*H, 5.0, 16),
+	}, compID, panelID, true, true)
+	endY := c.Y - sideSign*0.18*W
+	appendLoftedRings(mb, [][]math3d.Vec3{
+		hwEllipseRing(x0+0.95*L, endY, c.Z, 0.48*W, 0.48*H, 16),
+		hwEllipseRing(x0+L, endY, c.Z, 0.48*W, 0.48*H, 16),
+	}, compID, panelID, true, true)
+}
+
+func appendPitotIntakeDuct(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	x0 := c.X - 0.5*L
+	const nStations = 7
+	rings := make([][]math3d.Vec3, nStations)
+	for i := 0; i < nStations; i++ {
+		u := float64(i) / float64(nStations-1)
+		ry := (0.46 + 0.04*math.Sin(u*math.Pi)) * W
+		rz := (0.46 + 0.04*math.Sin(u*math.Pi)) * H
+		rings[i] = hwEllipseRing(x0+u*L, c.Y, c.Z, ry, rz, 18)
+	}
+	appendLoftedRings(mb, rings, compID, panelID, false, false)
+	appendLoftedRings(mb, [][]math3d.Vec3{
+		hwEllipseRing(x0-0.02*L, c.Y, c.Z, 0.50*W, 0.50*H, 18),
+		hwEllipseRing(x0+0.05*L, c.Y, c.Z, 0.48*W, 0.48*H, 18),
+	}, compID, panelID, true, true)
+	appendLoftedRings(mb, [][]math3d.Vec3{
+		hwEllipseRing(x0+0.94*L, c.Y, c.Z, 0.50*W, 0.50*H, 18),
+		hwEllipseRing(x0+L, c.Y, c.Z, 0.50*W, 0.50*H, 18),
+	}, compID, panelID, true, true)
+}
+
+func appendSDuctDSIInlet(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	x0 := c.X - 0.5*L
+	const nStations = 10
+	rings := make([][]math3d.Vec3, nStations)
+	for i := 0; i < nStations; i++ {
+		u := float64(i) / float64(nStations-1)
+		cy := c.Y + 0.16*W*math.Cos(u*math.Pi)
+		cz := c.Z - 0.10*H*math.Sin(u*math.Pi)
+		ry := (0.44 - 0.02*u) * W
+		rz := (0.44 - 0.02*u) * H
+		exp := 4.5 - 2.5*u
+		rings[i] = hwSuperEllipseRing(x0+u*L, cy, cz, ry, rz, exp, 16)
+	}
+	appendLoftedRings(mb, rings, compID, panelID, false, false)
+	appendHWBox(mb, math3d.Vec3{X: x0 + 0.08*L, Y: c.Y + 0.14*W, Z: c.Z + 0.24*H}, math3d.Vec3{X: 0.22 * L, Y: 0.26 * W, Z: 0.18 * H}, compID, panelID)
+	appendLoftedRings(mb, [][]math3d.Vec3{
+		hwEllipseRing(x0+0.95*L, c.Y-0.16*W, c.Z, 0.48*W, 0.48*H, 16),
+		hwEllipseRing(x0+L, c.Y-0.16*W, c.Z, 0.48*W, 0.48*H, 16),
+	}, compID, panelID, true, true)
+}
+
+func appendExhaustTailpipeShroud(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	x0 := c.X - 0.5*L
+	ry, rz := 0.48*W, 0.48*H
+	const nSeg = 20
+	rings := [][]math3d.Vec3{
+		hwEllipseRing(x0, c.Y, c.Z, ry, rz, nSeg),
+		hwEllipseRing(x0+0.50*L, c.Y, c.Z, ry*0.97, rz*0.97, nSeg),
+		hwEllipseRing(x0+0.92*L, c.Y, c.Z, ry*0.92, rz*0.92, nSeg),
+		hwEllipseRing(x0+L, c.Y, c.Z, ry*0.88, rz*0.88, nSeg),
+	}
+	appendLoftedRings(mb, rings, compID, panelID, false, false)
+	for _, frac := range [4]float64{0.15, 0.40, 0.65, 0.88} {
+		rx := x0 + frac*L
+		s := 1.0 - 0.08*frac
+		appendLoftedRings(mb, [][]math3d.Vec3{
+			hwEllipseRing(rx-0.025*L, c.Y, c.Z, ry*s*1.06, rz*s*1.06, nSeg),
+			hwEllipseRing(rx+0.025*L, c.Y, c.Z, ry*s*1.06, rz*s*1.06, nSeg),
+		}, compID, panelID, true, true)
+	}
+}
+
+func appendFuelPipeManifold(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	appendHWBox(mb, c, math3d.Vec3{X: 0.28 * L, Y: 0.45 * W, Z: 0.42 * H}, compID, panelID)
+	pipeR := math.Max(0.018, math.Min(W, H)*0.11)
+	for _, yf := range [3]float64{-0.32, 0.0, 0.32} {
+		y := c.Y + yf*W
+		appendOrientedCylinder(mb,
+			math3d.Vec3{X: c.X - 0.5*L, Y: y, Z: c.Z},
+			math3d.Vec3{X: c.X + 0.5*L, Y: y, Z: c.Z},
+			pipeR, pipeR, 10, compID, panelID,
+		)
+	}
+	appendOrientedCylinder(mb,
+		math3d.Vec3{X: c.X - 0.35*L, Y: c.Y - 0.36*W, Z: c.Z},
+		math3d.Vec3{X: c.X - 0.35*L, Y: c.Y + 0.36*W, Z: c.Z},
+		pipeR*1.15, pipeR*1.15, 10, compID, panelID,
+	)
+	appendOrientedCylinder(mb,
+		math3d.Vec3{X: c.X + 0.35*L, Y: c.Y - 0.36*W, Z: c.Z},
+		math3d.Vec3{X: c.X + 0.35*L, Y: c.Y + 0.36*W, Z: c.Z},
+		pipeR*1.15, pipeR*1.15, 10, compID, panelID,
+	)
+}
+
+func appendPipePolyline(mb *MeshBuffer, pts []math3d.Vec3, radius float64, compID uint32, panelID *uint32) {
+	if len(pts) < 2 {
+		return
+	}
+	for i := 1; i < len(pts); i++ {
+		if pts[i].Sub(pts[i-1]).Norm() < 1e-4 {
+			continue
+		}
+		appendOrientedCylinder(mb, pts[i-1], pts[i], radius, radius, 10, compID, panelID)
+	}
+	for i := 1; i < len(pts)-1; i++ {
+		dPrev := pts[i].Sub(pts[i-1])
+		dNext := pts[i+1].Sub(pts[i])
+		if dPrev.Norm() < 1e-4 || dNext.Norm() < 1e-4 {
+			continue
+		}
+		pA := pts[i].Sub(dPrev.Normalized().Scale(math.Min(radius*1.4, dPrev.Norm()*0.3)))
+		pB := pts[i].Add(dNext.Normalized().Scale(math.Min(radius*1.4, dNext.Norm()*0.3)))
+		appendOrientedCylinder(mb, pA, pB, radius*1.18, radius*1.18, 10, compID, panelID)
+	}
+}
+
+func appendCurvedAirTunnel(
+	mb *MeshBuffer,
+	pStart, pEnd math3d.Vec3,
+	ryStart, rzStart, rEnd float64,
+	compID uint32,
+	panelID *uint32,
+) {
+	if pEnd.Sub(pStart).Norm() < 0.05 {
+		return
+	}
+	const nStations = 8
+	const nSeg = 16
+	rings := make([][]math3d.Vec3, nStations)
+	for i := 0; i < nStations; i++ {
+		u := float64(i) / float64(nStations-1)
+		s := u * u * (3 - 2*u)
+		x := pStart.X + (pEnd.X-pStart.X)*u
+		y := pStart.Y + (pEnd.Y-pStart.Y)*s
+		z := pStart.Z + (pEnd.Z-pStart.Z)*s
+		ry := ryStart + (rEnd-ryStart)*u
+		rz := rzStart + (rEnd-rzStart)*u
+		exp := 4.0 - 2.0*u
+		rings[i] = hwSuperEllipseRing(x, y, z, ry, rz, exp, nSeg)
+	}
+	appendLoftedRings(mb, rings, compID, panelID, false, false)
+}
+
+func appendAutoPlumbingParts(parts []MovingPartMesh, layout *hardware.HardwareLayout, compID *uint32) []MovingPartMesh {
+	type engineInst struct {
+		center math3d.Vec3
+		length float64
+		width  float64
+		height float64
+		elec   bool
+	}
+	type fuelInst struct {
+		center math3d.Vec3
+		length float64
+		height float64
+	}
+	type inletInst struct {
+		center   math3d.Vec3
+		length   float64
+		width    float64
+		height   float64
+		external bool
+	}
+
+	var engines []engineInst
+	var fuels []fuelInst
+	var inlets []inletInst
+
+	for _, it := range layout.Items {
+		catID := strings.ToLower(strings.TrimSpace(it.CatalogID))
+		name := strings.ToLower(strings.TrimSpace(it.Name))
+		switch it.Category {
+		case hardware.CategoryEngine:
+			isElec := strings.Contains(catID, "electric") || strings.Contains(name, "electric")
+			for _, c := range it.InstanceCenters() {
+				engines = append(engines, engineInst{
+					center: c,
+					length: math.Max(it.LengthM, 0.3),
+					width:  math.Max(it.WidthM, 0.2),
+					height: math.Max(it.HeightM, 0.2),
+					elec:   isElec,
+				})
+			}
+		case hardware.CategoryFuel:
+			if it.FuelCapacityKg <= 0 || strings.Contains(catID, "manifold") || strings.Contains(catID, "pipe") {
+				continue
+			}
+			for _, c := range it.InstanceCenters() {
+				fuels = append(fuels, fuelInst{
+					center: c,
+					length: math.Max(it.LengthM, 0.2),
+					height: math.Max(it.HeightM, 0.2),
+				})
+			}
+		case hardware.CategoryInletNozzle:
+			if strings.Contains(catID, "nozzle") || strings.Contains(catID, "exhaust") || strings.Contains(catID, "tailpipe") {
+				continue
+			}
+			for _, c := range it.InstanceCenters() {
+				inlets = append(inlets, inletInst{
+					center:   c,
+					length:   math.Max(it.LengthM, 0.2),
+					width:    math.Max(it.WidthM, 0.2),
+					height:   math.Max(it.HeightM, 0.2),
+					external: it.Mount == hardware.MountExternal,
+				})
+			}
+		}
+	}
+
+	// 1. Auto-generated 3D tubular Fuel Pipes (OD ~36mm -> radius 0.018m)
+	if len(fuels) > 0 && len(engines) > 0 {
+		pipeMB := &MeshBuffer{BBox: math3d.EmptyBBox3()}
+		pid := uint32(1)
+		const pipeRadius = 0.018
+		for _, fl := range fuels {
+			for _, eng := range engines {
+				if eng.elec {
+					continue
+				}
+				pStart := math3d.Vec3{X: fl.center.X + 0.35*fl.length, Y: fl.center.Y, Z: fl.center.Z - 0.22*fl.height}
+				pEnd := math3d.Vec3{X: eng.center.X - 0.28*eng.length, Y: eng.center.Y, Z: eng.center.Z - 0.32*eng.height}
+				midX := 0.5 * (pStart.X + pEnd.X)
+				if pEnd.X < pStart.X {
+					pStart.X = fl.center.X - 0.35*fl.length
+					midX = 0.5 * (pStart.X + pEnd.X)
+				}
+				route := []math3d.Vec3{
+					pStart,
+					{X: midX, Y: pStart.Y, Z: pStart.Z},
+					{X: midX, Y: pEnd.Y, Z: pEnd.Z},
+					pEnd,
+				}
+				appendPipePolyline(pipeMB, route, pipeRadius, *compID, &pid)
+			}
+		}
+		if pipeMB.TriangleCount() > 0 {
+			pipeMB.ComputeBBox()
+			parts = append(parts, MovingPartMesh{
+				Mesh:     pipeMB,
+				Role:     "hw_fuel_pipe",
+				External: false,
+			})
+			*compID++
+		}
+	}
+
+	// 2. Auto-generated visible Air Intake Tunnel ducts from each intake to nearest engine intake face
+	if len(inlets) > 0 && len(engines) > 0 {
+		for _, in := range inlets {
+			bestIdx := -1
+			bestDist := math.Inf(1)
+			for ei, eng := range engines {
+				d := in.center.Sub(eng.center).Norm()
+				if d < bestDist {
+					bestDist = d
+					bestIdx = ei
+				}
+			}
+			if bestIdx < 0 {
+				continue
+			}
+			eng := engines[bestIdx]
+			pStart := math3d.Vec3{X: in.center.X + 0.45*in.length, Y: in.center.Y, Z: in.center.Z}
+			pEnd := math3d.Vec3{X: eng.center.X - 0.48*eng.length, Y: eng.center.Y, Z: eng.center.Z}
+			if pEnd.X <= pStart.X+0.04 {
+				continue
+			}
+			ductMB := &MeshBuffer{BBox: math3d.EmptyBBox3()}
+			pid := uint32(1)
+			rEnd := math.Min(eng.width, eng.height) * 0.44
+			appendCurvedAirTunnel(ductMB, pStart, pEnd, 0.42*in.width, 0.42*in.height, rEnd, *compID, &pid)
+			if ductMB.TriangleCount() > 0 {
+				ductMB.ComputeBBox()
+				parts = append(parts, MovingPartMesh{
+					Mesh:     ductMB,
+					Role:     "hw_inlet_duct",
+					External: in.external,
+				})
+				*compID++
+			}
+		}
+	}
+
+	return parts
 }

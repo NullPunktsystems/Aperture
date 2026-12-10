@@ -132,6 +132,8 @@ type FuselageSpec struct {
 	OpenArcStartDeg float64           `json:"open_arc_start_deg,omitempty"`
 	OpenArcEndDeg   float64           `json:"open_arc_end_deg,omitempty"`
 	ShellThicknessM float64           `json:"shell_thickness_m,omitempty"` // Wall thickness for open half-shells (default 0.035m)
+	OpenAft         bool              `json:"open_aft,omitempty"`          // Omit aft cap and loft an inner exhaust shroud tunnel
+	OpenNose        bool              `json:"open_nose,omitempty"`         // Omit nose cap and loft an inner intake lip shroud
 }
 
 // SortSections stably sorts Sections in non-decreasing StationX order and returns

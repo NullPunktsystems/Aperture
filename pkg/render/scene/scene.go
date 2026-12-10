@@ -650,6 +650,12 @@ func appendCanopyFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, p
 	}
 }
 
+// AppendFuselageMesh appends a single fuselage (closed, open-shell, mixed closed +
+// open-arc cockpit bay, open aft exhaust shroud, or open nose intake shroud) to mb.
+func AppendFuselageMesh(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID *uint32) {
+	appendFuselage(mb, f, compID, panelID)
+}
+
 func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID *uint32) {
 	if len(f.Sections) < 2 {
 		return
@@ -659,23 +665,22 @@ func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID
 		return
 	}
 
-	anyOpen := f.OpenLoop
-	if !anyOpen {
-		for _, s := range f.Sections {
-			if s.OpenLoop {
-				anyOpen = true
-				break
-			}
-		}
-	}
-	if anyOpen {
+	if f.OpenLoop {
 		appendOpenShellLoft(mb, f, 20, 180.0, 360.0, compID, panelID)
 		return
 	}
 
+	anySectionOpen := false
+	for _, s := range f.Sections {
+		if s.OpenLoop {
+			anySectionOpen = true
+			break
+		}
+	}
+
 	const nSeg = 24
-	ring := func(s model.FuselageSection) [nSeg]math3d.Vec3 {
-		var pts [nSeg]math3d.Vec3
+	buildClosedRing := func(s model.FuselageSection) []math3d.Vec3 {
+		pts := make([]math3d.Vec3, nSeg)
 		for k := 0; k < nSeg; k++ {
 			th := 2.0 * math.Pi * float64(k) / float64(nSeg)
 			y, z := EvaluateFuselageSectionPoint(s, th)
@@ -687,14 +692,245 @@ func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID
 		}
 		return pts
 	}
-	prev := ring(f.Sections[0])
-	for i := 1; i < len(f.Sections); i++ {
-		cur := ring(f.Sections[i])
-		for k := 0; k < nSeg; k++ {
-			kn := (k + 1) % nSeg
-			appendQuad(mb, prev[k], prev[kn], cur[kn], cur[k], compID, panelID)
+
+	if !anySectionOpen {
+		prev := buildClosedRing(f.Sections[0])
+		for i := 1; i < len(f.Sections); i++ {
+			cur := buildClosedRing(f.Sections[i])
+			for k := 0; k < nSeg; k++ {
+				kn := (k + 1) % nSeg
+				appendQuad(mb, prev[k], prev[kn], cur[kn], cur[k], compID, panelID)
+			}
+			prev = cur
 		}
-		prev = cur
+	} else {
+		appendMixedOpenClosedFuselage(mb, f, nSeg, buildClosedRing, compID, panelID)
+	}
+
+	if f.OpenNose {
+		appendFuselageEndShroud(mb, f, f.Sections[0], nSeg, false, compID, panelID)
+	}
+	if f.OpenAft {
+		appendFuselageEndShroud(mb, f, f.Sections[len(f.Sections)-1], nSeg, true, compID, panelID)
+	}
+}
+
+func appendMixedOpenClosedFuselage(
+	mb *MeshBuffer,
+	f model.FuselageSpec,
+	nSeg int,
+	buildClosedRing func(model.FuselageSection) []math3d.Vec3,
+	compID uint32,
+	panelID *uint32,
+) {
+	thickness := f.ShellThicknessM
+	if thickness <= 0 {
+		thickness = 0.035
+	}
+	nArc := 20
+	resolveArc := func(s model.FuselageSection) (float64, float64) {
+		if open, st, en := f.EffectiveOpenArc(s); open {
+			return st, en
+		}
+		return 180.0, 360.0
+	}
+	buildArcPair := func(s model.FuselageSection, startDeg, endDeg float64) (outer, inner []math3d.Vec3) {
+		startRad := startDeg * math.Pi / 180.0
+		endRad := endDeg * math.Pi / 180.0
+		outer = make([]math3d.Vec3, nArc+1)
+		inner = make([]math3d.Vec3, nArc+1)
+		for k := 0; k <= nArc; k++ {
+			frac := float64(k) / float64(nArc)
+			y, z := evaluateSectionArcPoint(s, frac, startRad, endRad, true)
+			outer[k] = math3d.Vec3{
+				X: f.OriginCAD.X + s.StationX,
+				Y: f.OriginCAD.Y + y,
+				Z: f.OriginCAD.Z + s.CenterZ + z,
+			}
+			rad := math.Hypot(y, z)
+			inset := math.Min(thickness, rad*0.45)
+			iy, iz := y, z
+			if rad > 1e-6 {
+				scale := (rad - inset) / rad
+				iy *= scale
+				iz *= scale
+			}
+			inner[k] = math3d.Vec3{
+				X: f.OriginCAD.X + s.StationX,
+				Y: f.OriginCAD.Y + iy,
+				Z: f.OriginCAD.Z + s.CenterZ + iz,
+			}
+		}
+		return outer, inner
+	}
+	appendBulkhead := func(s model.FuselageSection, startDeg, endDeg float64, faceAft bool) {
+		_, inner := buildArcPair(s, startDeg, endDeg)
+		center := math3d.Vec3{
+			X: f.OriginCAD.X + s.StationX,
+			Y: f.OriginCAD.Y,
+			Z: f.OriginCAD.Z + s.CenterZ,
+		}
+		pid := *panelID
+		for k := 0; k < nArc; k++ {
+			if faceAft {
+				appendTri(mb, center, inner[k], inner[k+1], compID, pid)
+			} else {
+				appendTri(mb, center, inner[k+1], inner[k], compID, pid)
+			}
+		}
+		*panelID++
+	}
+
+	n := len(f.Sections)
+	spanOpen := make([]bool, n-1)
+	for i := 0; i < n-1; i++ {
+		if f.Sections[i].OpenLoop && f.Sections[i+1].OpenLoop {
+			spanOpen[i] = true
+		}
+	}
+	// If only isolated single stations have OpenLoop, open their trailing span so the cutout renders.
+	anySpanOpen := false
+	for _, op := range spanOpen {
+		if op {
+			anySpanOpen = true
+			break
+		}
+	}
+	if !anySpanOpen {
+		for i := 0; i < n-1; i++ {
+			if f.Sections[i].OpenLoop || f.Sections[i+1].OpenLoop {
+				spanOpen[i] = true
+			}
+		}
+	}
+
+	for i := 0; i < n-1; i++ {
+		s0, s1 := f.Sections[i], f.Sections[i+1]
+		if !spanOpen[i] {
+			r0 := buildClosedRing(s0)
+			r1 := buildClosedRing(s1)
+			for k := 0; k < nSeg; k++ {
+				kn := (k + 1) % nSeg
+				appendQuad(mb, r0[k], r0[kn], r1[kn], r1[k], compID, panelID)
+			}
+			continue
+		}
+
+		st0, en0 := resolveArc(s0)
+		st1, en1 := resolveArc(s1)
+		if !s0.OpenLoop {
+			st0, en0 = st1, en1
+		}
+		if !s1.OpenLoop {
+			st1, en1 = st0, en0
+		}
+		out0, in0 := buildArcPair(s0, st0, en0)
+		out1, in1 := buildArcPair(s1, st1, en1)
+
+		// Forward bulkhead when transitioning from closed -> open
+		if i == 0 || !spanOpen[i-1] {
+			appendBulkhead(s0, st0, en0, true)
+			for k := 0; k < nArc; k++ {
+				appendQuad(mb, in0[k], in0[k+1], out0[k+1], out0[k], compID, panelID)
+			}
+		}
+
+		for k := 0; k < nArc; k++ {
+			// Outer skin (outward CCW)
+			appendQuad(mb, out0[k], out0[k+1], out1[k+1], out1[k], compID, panelID)
+			// Inner cockpit wall (inward CCW)
+			appendQuad(mb, in0[k+1], in0[k], in1[k], in1[k+1], compID, panelID)
+		}
+		// Longitudinal cockpit coaming rim caps
+		appendQuad(mb, in0[0], out0[0], out1[0], in1[0], compID, panelID)
+		appendQuad(mb, out0[nArc], in0[nArc], in1[nArc], out1[nArc], compID, panelID)
+
+		// Recessed inner cockpit tub floor spanning lower quarter points
+		kL := nArc / 4
+		kR := nArc - kL
+		if kR > kL {
+			appendQuad(mb, in0[kL], in1[kL], in1[kR], in0[kR], compID, panelID)
+		}
+
+		// Aft bulkhead when transitioning from open -> closed
+		if i == n-2 || !spanOpen[i+1] {
+			appendBulkhead(s1, st1, en1, false)
+			for k := 0; k < nArc; k++ {
+				appendQuad(mb, out1[k], out1[k+1], in1[k+1], in1[k], compID, panelID)
+			}
+		}
+	}
+}
+
+// appendFuselageEndShroud lofts a thin inward-stepping shroud tunnel at an open
+// aft exhaust or forward nose intake station (omitting any flat disc cap).
+func appendFuselageEndShroud(
+	mb *MeshBuffer,
+	f model.FuselageSpec,
+	s model.FuselageSection,
+	nSeg int,
+	isAft bool,
+	compID uint32,
+	panelID *uint32,
+) {
+	if s.Width <= 0.02 || s.Height <= 0.02 {
+		return
+	}
+	fusLen := math.Abs(f.Sections[len(f.Sections)-1].StationX - f.Sections[0].StationX)
+	depth := 0.35
+	if !isAft {
+		depth = 0.30
+	}
+	if fusLen > 0 && depth > fusLen*0.40 {
+		depth = fusLen * 0.40
+	}
+	if depth < 0.04 {
+		return
+	}
+	thick := f.ShellThicknessM
+	if thick <= 0 {
+		thick = 0.035
+	}
+
+	xEnd := f.OriginCAD.X + s.StationX
+	xDeep := xEnd - depth
+	if !isAft {
+		xDeep = xEnd + depth
+	}
+
+	outer := make([]math3d.Vec3, nSeg)
+	innerLip := make([]math3d.Vec3, nSeg)
+	innerDeep := make([]math3d.Vec3, nSeg)
+	for k := 0; k < nSeg; k++ {
+		th := 2.0 * math.Pi * float64(k) / float64(nSeg)
+		y, z := EvaluateFuselageSectionPoint(s, th)
+		rad := math.Hypot(y, z)
+		insetLip := math.Min(thick, rad*0.35)
+		insetDeep := math.Min(thick*1.20, rad*0.42)
+		yl, zl := y, z
+		yd, zd := y, z
+		if rad > 1e-6 {
+			sl := (rad - insetLip) / rad
+			sd := (rad - insetDeep) / rad
+			yl, zl = y*sl, z*sl
+			yd, zd = y*sd, z*sd
+		}
+		outer[k] = math3d.Vec3{X: xEnd, Y: f.OriginCAD.Y + y, Z: f.OriginCAD.Z + s.CenterZ + z}
+		innerLip[k] = math3d.Vec3{X: xEnd, Y: f.OriginCAD.Y + yl, Z: f.OriginCAD.Z + s.CenterZ + zl}
+		innerDeep[k] = math3d.Vec3{X: xDeep, Y: f.OriginCAD.Y + yd, Z: f.OriginCAD.Z + s.CenterZ + zd}
+	}
+
+	for k := 0; k < nSeg; k++ {
+		kn := (k + 1) % nSeg
+		if isAft {
+			// Aft rim lip facing +X, inner tunnel wall facing radially inward
+			appendQuad(mb, outer[k], outer[kn], innerLip[kn], innerLip[k], compID, panelID)
+			appendQuad(mb, innerLip[k], innerLip[kn], innerDeep[kn], innerDeep[k], compID, panelID)
+		} else {
+			// Forward rim lip facing -X, inner intake tunnel wall facing radially inward
+			appendQuad(mb, outer[kn], outer[k], innerLip[k], innerLip[kn], compID, panelID)
+			appendQuad(mb, innerLip[kn], innerLip[k], innerDeep[k], innerDeep[kn], compID, panelID)
+		}
 	}
 }
 

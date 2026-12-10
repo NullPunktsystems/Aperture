@@ -185,29 +185,42 @@ func (lb *LiveBackend) handleFuselageUpsert(ctx context.Context, m *model.Aircra
 			} else if exp > 0 && math.Abs(exp-2.0) > 1e-3 {
 				shape = "superellipse"
 			}
+			openLoopSec, _ := sm["open_loop"].(bool)
+			openStartDeg, _ := toFloat(sm["open_arc_start_deg"])
+			openEndDeg, _ := toFloat(sm["open_arc_end_deg"])
 			secs = append(secs, model.FuselageSection{
-				StationX: xM,
-				CenterZ:  zM,
-				Width:    wM,
-				Height:   hM,
-				Shape:    shape,
-				ExpTop:   expTop,
-				ExpBot:   expBot,
+				StationX:        xM,
+				CenterZ:         zM,
+				Width:           wM,
+				Height:          hM,
+				Shape:           shape,
+				ExpTop:          expTop,
+				ExpBot:          expBot,
+				OpenLoop:        openLoopSec,
+				OpenArcStartDeg: openStartDeg,
+				OpenArcEndDeg:   openEndDeg,
 			})
 		}
 	}
+	shellThick, _ := toFloat(args["shell_thickness_m"])
 	spec := model.FuselageSpec{
-		ID:        id,
-		Name:      name,
-		Role:      strings.TrimSpace(role),
-		OriginCAD: orig,
-		Sections:  secs,
+		ID:              id,
+		Name:            name,
+		Role:            strings.TrimSpace(role),
+		OriginCAD:       orig,
+		Sections:        secs,
+		OpenLoop:        boolArg(args, "open_loop", false),
+		ShellThicknessM: shellThick,
+		OpenAft:         boolArg(args, "open_aft", false),
+		OpenNose:        boolArg(args, "open_nose", false),
 	}
 	if spec.IsCanopy() {
 		spec.OpenLoop = true
 		spec.OpenArcStartDeg = 0
 		spec.OpenArcEndDeg = 180
-		spec.ShellThicknessM = 0.03
+		if spec.ShellThicknessM <= 0 {
+			spec.ShellThicknessM = 0.03
+		}
 	}
 	cmd := &model.FuncCommand{
 		CmdID: "fuselage_upsert:" + id,

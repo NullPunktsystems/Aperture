@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -439,7 +440,19 @@ func (b *IDEAttachedBackend) ExecuteTool(ctx context.Context, name string, args 
 		}
 	}
 
-	res, err := b.base.ExecuteTool(ctx, name, args, cur)
+	callArgs := args
+	if b.socketPath != "" && strings.HasPrefix(name, "ide_debug_") {
+		if existing, _ := args["socket_path"].(string); strings.TrimSpace(existing) == "" {
+			cloned := make(map[string]any, len(args)+1)
+			for k, v := range args {
+				cloned[k] = v
+			}
+			cloned["socket_path"] = b.socketPath
+			callArgs = cloned
+		}
+	}
+
+	res, err := b.base.ExecuteTool(ctx, name, callArgs, cur)
 	if err != nil {
 		return res, err
 	}
