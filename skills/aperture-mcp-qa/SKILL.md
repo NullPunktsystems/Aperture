@@ -28,8 +28,8 @@ Five geometry and packaging mutation tools attach a rich `SpatialFeedback` paylo
 - `fuselage_envelope_at_x` & `fuselage_station_profile`: primary fuselage cross-section samples (`station`, `x_m`, `half_width_y_m`, `top_z_m`, `bottom_z_m`, `inside_x_range`) plus 10% axial envelope station profile.
 - `wing_station_coords`: exact 3D `(X_LE, Y, Z)` and `(X_TE, Y, Z)` spanwise coordinates, sweep, dihedral, and airfoil thickness per wing station.
 - `balance_and_performance`: CG X, AC X, Neutral Point X, static margin %, wing loading `W/S`, `T/W` (dry & afterburner), wetted area, fineness ratio, aspect ratio, inlet recovery / thrust scale / TSFC factor, power & thermal margins, fuel-burn CG shift, plus an actionable `flyable_verdict` with numeric cm `fix_hint`.
-- `hardware_clearances` & `plumbing_summary`: millimeter skin clearance and nearest-item gap for every placed hardware item plus intake/exhaust/fuel routing summary.
-- `buildability`: DFM physical buildability summary (`status`, `buildable`, `blocker_count`, `failing_component_ids`, and `blockers` — including `BUILD-GEOM-005` unsealed hole / floating canopy / interior pinch — with numeric `fix_hint` coordinate guidance).
+- `hardware_clearances` & `plumbing_summary`: millimeter skin clearance and nearest-item gap for every placed hardware item plus intake/exhaust/fuel routing summary, per-engine `plume_path` (`origin_cad_m`, `exit_radius_m`, `half_angle_deg`, `length_m`, `peak_temp_k`, `shroud_gap_m`), and `exhaust_plume_hazards` (metal-melting / thermal-wash / shroud-gap warnings along the direct aft exhaust heatbeam).
+- `buildability`: DFM physical buildability summary (`status`, `buildable`, `blocker_count`, `failing_component_ids`, and `blockers` — including `BUILD-GEOM-005` unsealed hole / floating canopy / interior pinch, `BUILD-PROP-005` exhaust heatbeam metal-melting impingement, and `BUILD-PROP-006` >120 mm engine-to-shroud seal gap — with numeric `fix_hint` coordinate guidance).
 - `physics_pulse`: instant mass, CG X, static margin %, T/W ratio, and `hardware_clashes` count.
 
 ### Certification Gate (`aircraft_certify_build`, `pkg/mcp/livebackend/certify.go`)

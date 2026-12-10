@@ -80,21 +80,35 @@ type HardwareItemClearance struct {
 	GapMM              float64 `json:"gap_mm"`
 }
 
-// PlumbingSummary summarizes engine air tunnels, exhaust exits, and fuel pipes.
+// ExhaustPlumePath describes a jet engine's direct aft exhaust heatbeam cone.
+type ExhaustPlumePath struct {
+	EngineID     string     `json:"engine_id"`
+	OriginCADM   [3]float64 `json:"origin_cad_m"`
+	ExitRadiusM  float64    `json:"exit_radius_m"`
+	HalfAngleDeg float64    `json:"half_angle_deg"`
+	LengthM      float64    `json:"length_m"`
+	PeakTempK    float64    `json:"peak_temp_k"`
+	ShroudGapM   float64    `json:"shroud_gap_m"`
+}
+
+// PlumbingSummary summarizes engine air tunnels, exhaust exits, thermal plume
+// impingement hazards, and fuel pipes.
 type PlumbingSummary struct {
-	AirTunnelCount       int                       `json:"air_tunnel_count"`
-	ConnectedAirTunnels  int                       `json:"connected_air_tunnels"`
-	ExhaustExitCount     int                       `json:"exhaust_exit_count"`
-	UnobstructedExhausts int                       `json:"unobstructed_exhausts"`
-	FuelPipeCount        int                       `json:"fuel_pipe_count"`
-	TotalFuelPipeLengthM float64                   `json:"total_fuel_pipe_length_m"`
-	InletRecoveryEta     float64                   `json:"inlet_recovery_eta"`
-	InstalledThrustScale float64                   `json:"installed_thrust_scale"`
-	TSFCFactor           float64                   `json:"tsfc_factor"`
-	AirTunnels           []hardware.AirTunnelRoute `json:"air_tunnels"`
-	Exhausts             []hardware.ExhaustRoute   `json:"exhausts"`
-	FuelPipes            []hardware.FuelPipeRoute  `json:"fuel_pipes"`
-	Notes                []string                  `json:"notes"`
+	AirTunnelCount       int                           `json:"air_tunnel_count"`
+	ConnectedAirTunnels  int                           `json:"connected_air_tunnels"`
+	ExhaustExitCount     int                           `json:"exhaust_exit_count"`
+	UnobstructedExhausts int                           `json:"unobstructed_exhausts"`
+	FuelPipeCount        int                           `json:"fuel_pipe_count"`
+	TotalFuelPipeLengthM float64                       `json:"total_fuel_pipe_length_m"`
+	InletRecoveryEta     float64                       `json:"inlet_recovery_eta"`
+	InstalledThrustScale float64                       `json:"installed_thrust_scale"`
+	TSFCFactor           float64                       `json:"tsfc_factor"`
+	AirTunnels           []hardware.AirTunnelRoute     `json:"air_tunnels"`
+	Exhausts             []hardware.ExhaustRoute       `json:"exhausts"`
+	PlumePaths           []ExhaustPlumePath            `json:"plume_path"`
+	ExhaustPlumeHazards  []hardware.ExhaustPlumeHazard `json:"exhaust_plume_hazards"`
+	FuelPipes            []hardware.FuelPipeRoute      `json:"fuel_pipes"`
+	Notes                []string                      `json:"notes"`
 }
 
 // RichTelemetry bundles the full geometric, balance, clearance, and plumbing
@@ -416,13 +430,36 @@ func computePlumbingSummary(m *model.AircraftModel, hw *hardware.HardwareLayout)
 	if exhausts == nil {
 		exhausts = []hardware.ExhaustRoute{}
 	}
+	plumePaths := make([]ExhaustPlumePath, 0, len(exhausts))
+	for _, ex := range exhausts {
+		if !ex.IsJetEngine || ex.PlumeLengthM <= 0 {
+			continue
+		}
+		plumePaths = append(plumePaths, ExhaustPlumePath{
+			EngineID: ex.EngineID,
+			OriginCADM: [3]float64{
+				sanitizeFinite(ex.PlumeOriginCAD.X, 0),
+				sanitizeFinite(ex.PlumeOriginCAD.Y, 0),
+				sanitizeFinite(ex.PlumeOriginCAD.Z, 0),
+			},
+			ExitRadiusM:  sanitizeFinite(ex.PlumeExitRadiusM, 0),
+			HalfAngleDeg: sanitizeFinite(ex.PlumeHalfAngleDeg, 0),
+			LengthM:      sanitizeFinite(ex.PlumeLengthM, 0),
+			PeakTempK:    sanitizeFinite(ex.PlumePeakTempK, 0),
+			ShroudGapM:   sanitizeFinite(ex.ShroudGapM, 0),
+		})
+	}
+	plumeHazards := rep.PlumeHazards
+	if plumeHazards == nil {
+		plumeHazards = []hardware.ExhaustPlumeHazard{}
+	}
 	fuelPipes := rep.FuelPipes
 	if fuelPipes == nil {
 		fuelPipes = []hardware.FuelPipeRoute{}
 	}
-	notes := rep.Summary
-	if notes == nil {
-		notes = []string{}
+	notes := append([]string{}, rep.Summary...)
+	if len(plumeHazards) > 0 {
+		notes = append(notes, fmt.Sprintf("WARNING: %d exhaust thermal plume hazard(s) detected along aft heatbeam path", len(plumeHazards)))
 	}
 	return PlumbingSummary{
 		AirTunnelCount:       len(airTunnels),
@@ -436,6 +473,8 @@ func computePlumbingSummary(m *model.AircraftModel, hw *hardware.HardwareLayout)
 		TSFCFactor:           sanitizeFinite(rep.TSFCFactor, 1.0),
 		AirTunnels:           airTunnels,
 		Exhausts:             exhausts,
+		PlumePaths:           plumePaths,
+		ExhaustPlumeHazards:  plumeHazards,
 		FuelPipes:            fuelPipes,
 		Notes:                notes,
 	}

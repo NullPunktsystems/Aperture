@@ -422,3 +422,71 @@ func TestIDEDebugControlShadingXrayAndPathtrace(t *testing.T) {
 		t.Errorf("expected schema validation error for invalid shading mode")
 	}
 }
+
+func TestPlumbingSummaryExposesPlumePathAndHazards(t *testing.T) {
+	t.Parallel()
+
+	srv := mcp.NewServer(mcp.ServerConfig{Backend: livebackend.New()})
+	defer srv.Shutdown()
+
+	callMCPTool(t, srv, "project_create", map[string]any{
+		"path":           filepath.Join(t.TempDir(), "f16_plume.aperture"),
+		"name":           "Plume Hazard Test",
+		"template":       "f16_tp1538",
+		"aircraft_class": "fighter",
+	})
+
+	// Place an afterburning jet engine so plumbing_summary emits plume_path telemetry.
+	callMCPTool(t, srv, "hardware_place_or_move", map[string]any{
+		"action":       "add",
+		"id":           "main_engine",
+		"catalog_id":   "f110_ge_129",
+		"position_cad": []any{11.8, 0.0, 0.0},
+	})
+
+	// Place a tail directly in the aft heatbeam path to trigger BUILD-PROP-005 & exhaust_plume_hazards.
+	tailOut := decodeToolJSON(t, callMCPTool(t, srv, "wing_upsert", map[string]any{
+		"id":            "aft_hot_tail",
+		"role":          "hstab",
+		"symmetry":      "xz_mirror",
+		"origin_cad_m":  []any{15.0, 0.0, 0.0},
+		"recompute_ref": false,
+		"sections": []any{
+			map[string]any{"span_m": 0.0, "chord_m": 1.4, "sweep_le_deg": 10.0, "dihedral_deg": 0.0, "airfoil_id": "0010"},
+			map[string]any{"span_m": 1.6, "chord_m": 0.8, "sweep_le_deg": 10.0, "dihedral_deg": 0.0, "airfoil_id": "0010"},
+		},
+	}))
+
+	plumb, ok := tailOut["plumbing_summary"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing plumbing_summary in wing_upsert response")
+	}
+	plumePaths, ok := plumb["plume_path"].([]any)
+	if !ok || len(plumePaths) == 0 {
+		t.Fatalf("expected non-empty plume_path in plumbing_summary, got %v", plumb["plume_path"])
+	}
+	firstPath := plumePaths[0].(map[string]any)
+	for _, key := range []string{"origin_cad_m", "exit_radius_m", "half_angle_deg", "length_m", "peak_temp_k", "shroud_gap_m"} {
+		if _, exists := firstPath[key]; !exists {
+			t.Errorf("plume_path[0] missing key %q", key)
+		}
+	}
+	if firstPath["peak_temp_k"].(float64) < 1900 {
+		t.Errorf("expected afterburning peak_temp_k >= 1900 K, got %v", firstPath["peak_temp_k"])
+	}
+
+	hazards, ok := plumb["exhaust_plume_hazards"].([]any)
+	if !ok || len(hazards) == 0 {
+		t.Fatalf("expected exhaust_plume_hazards for aft_hot_tail in plume, got %v", plumb["exhaust_plume_hazards"])
+	}
+	foundMelting := false
+	for _, raw := range hazards {
+		hm := raw.(map[string]any)
+		if hm["target_id"] == "aft_hot_tail" && hm["melts_metal"] == true {
+			foundMelting = true
+		}
+	}
+	if !foundMelting {
+		t.Fatalf("expected melts_metal=true hazard targeting aft_hot_tail, got %+v", hazards)
+	}
+}

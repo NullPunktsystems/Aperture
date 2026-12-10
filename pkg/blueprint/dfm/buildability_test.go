@@ -847,3 +847,71 @@ func TestEvaluateBuildabilityFloatingExternalStoreAdvisory(t *testing.T) {
 		t.Fatalf("expected 0 BUILD-HW-004 warnings when wing_pylon_launcher supports missile, got %+v", repMounted.Findings)
 	}
 }
+
+func TestEvaluateBuildabilityExhaustPlumeThermalRules(t *testing.T) {
+	t.Parallel()
+
+	t.Run("BUILD-PROP-005 blocks metal-melting tail impingement", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Structure.MaterialSpec = "AMS-4045 (7075-T6)"
+		// Mount a horizontal tail directly in the aft exhaust plume cone at X=15.0..16.4, Z=0.
+		m.Geometry.Wings = append(m.Geometry.Wings, model.WingSpec{
+			ID:        "plume_blocked_tail",
+			Name:      "Plume Blocked Tail",
+			Role:      "hstab",
+			Symmetric: true,
+			OriginCAD: math3d.Vec3{X: 14.9, Y: 0.0, Z: 0.0},
+			Sections: []model.WingSection{
+				{SpanY: 0.0, Chord: 1.4, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0010"}, SweepFrac: 0.25},
+				{SpanY: 1.6, Chord: 0.8, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0010"}, SweepFrac: 0.25},
+			},
+		})
+		hw := hardware.DefaultLayoutForModel(m)
+		rep := dfm.EvaluateBuildability(m, hw)
+		if rep.Buildable || rep.BlockerCount == 0 {
+			t.Fatalf("expected UNBUILDABLE with BUILD-PROP-005 blocker, got %+v", rep)
+		}
+		foundBlocker := false
+		for _, f := range rep.Findings {
+			if f.RuleID == "BUILD-PROP-005" && f.Severity == dfm.SeverityBlock && f.PartNumber == "plume_blocked_tail" {
+				foundBlocker = true
+				if !strings.Contains(f.Message, "plume_temp_k=") || !strings.Contains(f.Message, "material_limit_k=") || !strings.Contains(f.Message, "impingement_x_m=") {
+					t.Errorf("BUILD-PROP-005 message missing required numeric metrics: %q", f.Message)
+				}
+				if f.RemediationHint == "" {
+					t.Errorf("BUILD-PROP-005 missing numeric remediation hint")
+				}
+			}
+		}
+		if !foundBlocker {
+			t.Fatalf("expected BUILD-PROP-005 HARD_BLOCK on plume_blocked_tail, got %+v", rep.Findings)
+		}
+	})
+
+	t.Run("BUILD-PROP-006 warns on engine-to-shroud gap > 120mm", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatal(err)
+		}
+		hw := hardware.DefaultLayoutForModel(m)
+		nozzle := hw.Find("exhaust_nozzle")
+		if nozzle == nil {
+			t.Fatal("missing exhaust_nozzle in F-16 default layout")
+		}
+		nozzle.PositionCAD.X += 0.25 // widen gap well past 120mm
+		rep := dfm.EvaluateBuildability(m, hw)
+		if !hasRule(rep.Findings, "BUILD-PROP-006") {
+			t.Fatalf("expected BUILD-PROP-006 warning for shroud gap > 120mm, got %+v", rep.Findings)
+		}
+		for _, f := range rep.Findings {
+			if f.RuleID == "BUILD-PROP-006" && f.Severity != dfm.SeverityWarning {
+				t.Errorf("expected BUILD-PROP-006 severity WARNING, got %s", f.Severity)
+			}
+		}
+	})
+}

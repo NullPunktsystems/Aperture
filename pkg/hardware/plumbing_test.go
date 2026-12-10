@@ -238,3 +238,141 @@ func TestCoupledInletBreathingEfficiencyPhysics(t *testing.T) {
 		t.Errorf("expected electric engine excluded from air-breathing plumbing, got %+v", elecRep)
 	}
 }
+
+func TestExhaustPlumeThermalImpingementAndShroudGap(t *testing.T) {
+	t.Parallel()
+
+	t.Run("direct metal-melting tail impingement caught", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatalf("Ref3F16: %v", err)
+		}
+		m.Structure.MaterialSpec = "AMS-4045 (7075-T6)"
+		// Place a horizontal tail directly in the aft exhaust path at X=14.8..16.2, Y=0, Z=0.
+		m.Geometry.Wings = append(m.Geometry.Wings, model.WingSpec{
+			ID:        "aft_melting_tail",
+			Name:      "Aft Tail In Plume",
+			Role:      "hstab",
+			Symmetric: true,
+			OriginCAD: math3d.Vec3{X: 15.0, Y: 0.0, Z: 0.0},
+			Sections: []model.WingSection{
+				{SpanY: 0.0, Chord: 1.4, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0010"}, SweepFrac: 0.25},
+				{SpanY: 1.8, Chord: 0.8, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0010"}, SweepFrac: 0.25},
+			},
+		})
+		layout := &hardware.HardwareLayout{FuelFraction: 1.0}
+		if _, err := layout.AddFromCatalog("f110_ge_129", "main_engine", math3d.Vec3{X: 11.8, Y: 0.0, Z: 0.0}, false); err != nil {
+			t.Fatalf("AddFromCatalog f110_ge_129: %v", err)
+		}
+
+		rep := hardware.ComputePropulsionPlumbing(m, layout, 0.85)
+		if len(rep.Exhausts) != 1 || rep.Exhausts[0].PlumePeakTempK < 1900 {
+			t.Fatalf("expected afterburning plume peak temp ~1950 K, got %+v", rep.Exhausts)
+		}
+		var foundWing bool
+		for _, h := range rep.PlumeHazards {
+			if h.Kind == "airframe_wing" && h.TargetID == "aft_melting_tail" {
+				foundWing = true
+				if !h.MeltsMetal {
+					t.Errorf("expected MeltsMetal=true for Al-7075 tail in 1950 K plume, got %+v", h)
+				}
+				if h.PlumeTempK <= h.MaterialMeltK {
+					t.Errorf("expected PlumeTempK (%.0f) > MaterialMeltK (%.0f)", h.PlumeTempK, h.MaterialMeltK)
+				}
+				if h.FixHint == "" {
+					t.Errorf("expected actionable numeric FixHint")
+				}
+			}
+		}
+		if !foundWing {
+			t.Fatalf("expected airframe_wing plume hazard for aft_melting_tail, got %+v", rep.PlumeHazards)
+		}
+	})
+
+	t.Run("shroud gap > 120mm caught", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatalf("Ref3F16: %v", err)
+		}
+		layout := &hardware.HardwareLayout{FuelFraction: 1.0}
+		eng, err := layout.AddFromCatalog("f110_ge_129", "main_engine", math3d.Vec3{X: 10.5, Y: 0.0, Z: 0.0}, false)
+		if err != nil {
+			t.Fatalf("AddFromCatalog engine: %v", err)
+		}
+		shroudX := eng.PositionCAD.X + 0.5*eng.LengthM + 0.25 + 0.70 // 0.25m gap + half of 1.4m shroud
+		if _, err := layout.AddFromCatalog("exhaust_tailpipe_shroud", "tail_shroud", math3d.Vec3{X: shroudX, Y: 0.0, Z: 0.0}, false); err != nil {
+			t.Fatalf("AddFromCatalog shroud: %v", err)
+		}
+
+		rep := hardware.ComputePropulsionPlumbing(m, layout, 0.85)
+		if len(rep.Exhausts) != 1 || rep.Exhausts[0].ShroudGapM < 0.20 {
+			t.Fatalf("expected ShroudGapM ~0.25 m, got %+v", rep.Exhausts)
+		}
+		foundGap := false
+		for _, h := range rep.PlumeHazards {
+			if h.Kind == "shroud_gap" {
+				foundGap = true
+				if h.GapM < 0.20 {
+					t.Errorf("expected GapM >= 0.20 m, got %.3f", h.GapM)
+				}
+			}
+		}
+		if !foundGap {
+			t.Fatalf("expected shroud_gap hazard in PlumeHazards, got %+v", rep.PlumeHazards)
+		}
+	})
+
+	t.Run("downstream hardware item in heatbeam caught", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatalf("Ref3F16: %v", err)
+		}
+		layout := &hardware.HardwareLayout{FuelFraction: 1.0}
+		eng, err := layout.AddFromCatalog("f110_ge_129", "main_engine", math3d.Vec3{X: 11.8, Y: 0.0, Z: 0.0}, false)
+		if err != nil {
+			t.Fatalf("AddFromCatalog engine: %v", err)
+		}
+		aftX := math.Max(15.2, eng.PositionCAD.X+0.5*eng.LengthM+1.0)
+		if _, err := layout.AddFromCatalog("actuator_hyd_servo", "aft_actuator", math3d.Vec3{X: aftX, Y: 0.0, Z: 0.0}, false); err != nil {
+			t.Fatalf("AddFromCatalog actuator: %v", err)
+		}
+		rep := hardware.ComputePropulsionPlumbing(m, layout, 0.85)
+		foundHW := false
+		for _, h := range rep.PlumeHazards {
+			if h.Kind == "hardware_item" && h.TargetID == "aft_actuator" {
+				foundHW = true
+				if !h.MeltsMetal {
+					t.Errorf("expected MeltsMetal=true for aft_actuator in core plume, got %+v", h)
+				}
+			}
+		}
+		if !foundHW {
+			t.Fatalf("expected hardware_item plume hazard for aft_actuator, got %+v", rep.PlumeHazards)
+		}
+	})
+
+	t.Run("clean unobstructed aft exhaust passes with 0 hazards", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatalf("Ref3F16: %v", err)
+		}
+		layout := &hardware.HardwareLayout{FuelFraction: 1.0}
+		eng, err := layout.AddFromCatalog("f110_ge_129", "main_engine", math3d.Vec3{X: 11.8, Y: 0.0, Z: 0.0}, false)
+		if err != nil {
+			t.Fatalf("AddFromCatalog engine: %v", err)
+		}
+		// Mated shroud with 40mm gap (<= 120mm limit) discharging cleanly past tail.
+		shroudX := eng.PositionCAD.X + 0.5*eng.LengthM + 0.04 + 0.70
+		if _, err := layout.AddFromCatalog("exhaust_tailpipe_shroud", "tail_shroud", math3d.Vec3{X: shroudX, Y: 0.0, Z: 0.0}, false); err != nil {
+			t.Fatalf("AddFromCatalog shroud: %v", err)
+		}
+		rep := hardware.ComputePropulsionPlumbing(m, layout, 0.85)
+		if len(rep.PlumeHazards) != 0 {
+			t.Fatalf("expected 0 plume hazards for clean unobstructed aft exhaust, got %+v", rep.PlumeHazards)
+		}
+	})
+}

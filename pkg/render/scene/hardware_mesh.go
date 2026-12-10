@@ -114,6 +114,7 @@ func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]boo
 			customPath = strings.TrimSpace(entry.CustomMeshPath)
 		}
 		if it.Category == hardware.CategoryEngine && customPath == "" {
+			isJet := isJetHardwareEngine(it, entry)
 			centers := it.InstanceCenters()
 			for _, c := range centers {
 				single := it
@@ -127,6 +128,11 @@ func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]boo
 					}
 				}
 				parts = append(parts, engParts...)
+				if isJet {
+					if plumePart, ok := buildExhaustPlumePart(single, c, compID, isClash); ok {
+						parts = append(parts, plumePart)
+					}
+				}
 				compID++
 			}
 			continue
@@ -154,6 +160,11 @@ func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]boo
 				Role:     role,
 				External: it.Mount == hardware.MountExternal,
 			})
+			if it.Category == hardware.CategoryEngine && isJetHardwareEngine(it, entry) {
+				if plumePart, ok := buildExhaustPlumePart(it, c, compID, isClash); ok {
+					parts = append(parts, plumePart)
+				}
+			}
 			compID++
 		}
 	}
@@ -1351,4 +1362,69 @@ func appendAutoPlumbingParts(parts []MovingPartMesh, layout *hardware.HardwareLa
 	}
 
 	return parts
+}
+
+func isJetHardwareEngine(it hardware.HardwareItem, entry hardware.CatalogEntry) bool {
+	if entry.NozzleStyle == hardware.NozzleTurboprop || entry.NozzleStyle == hardware.NozzlePistonProp {
+		return false
+	}
+	s := strings.ToLower(it.CatalogID + " " + it.ID + " " + it.Name)
+	for _, tok := range []string{"electric", "emrax", "brushless", "evtol", "piston", "turboprop", "rotax", "pt6"} {
+		if strings.Contains(s, tok) {
+			return false
+		}
+	}
+	return true
+}
+
+// buildExhaustPlumePart constructs a 2-stage translucent Direct Exhaust Heatbeam Path
+// cone (inner bright core + outer expanding 7.5 deg thermal plume path) extending
+// straight aft (+X) 3.5 m from the engine nozzle exit.
+func buildExhaustPlumePart(it hardware.HardwareItem, center math3d.Vec3, compID uint32, hazard bool) (MovingPartMesh, bool) {
+	L := math.Max(it.LengthM, 0.25)
+	W := math.Max(it.WidthM, 0.15)
+	H := math.Max(it.HeightM, 0.15)
+	diam := math.Max(0.15, math.Min(W, H))
+	r0 := 0.42 * diam
+
+	const (
+		plumeLenM = 3.5
+		nSeg      = 24
+	)
+	tanHalf := math.Tan(7.5 * math.Pi / 180.0)
+	xExit := center.X + 0.5*L
+
+	mb := &MeshBuffer{BBox: math3d.EmptyBBox3()}
+	panelID := uint32(1)
+
+	// Stage 1: Inner high-temperature core lance (tapers from 0.58*r0 to 0.14*r0 over 55% plume length).
+	coreLen := 0.55 * plumeLenM
+	coreRings := [][]math3d.Vec3{
+		hwEllipseRing(xExit, center.Y, center.Z, 0.58*r0, 0.58*r0, nSeg),
+		hwEllipseRing(xExit+0.35*coreLen, center.Y, center.Z, 0.44*r0, 0.44*r0, nSeg),
+		hwEllipseRing(xExit+0.72*coreLen, center.Y, center.Z, 0.28*r0, 0.28*r0, nSeg),
+		hwEllipseRing(xExit+coreLen, center.Y, center.Z, 0.14*r0, 0.14*r0, nSeg),
+	}
+	appendLoftedRings(mb, coreRings, compID, &panelID, false, false)
+
+	// Stage 2: Outer expanding 7.5 deg direct heatbeam path cone running straight aft 3.5 m.
+	outerRings := make([][]math3d.Vec3, 5)
+	for i := range outerRings {
+		dx := plumeLenM * float64(i) / float64(len(outerRings)-1)
+		r := r0 + dx*tanHalf
+		outerRings[i] = hwEllipseRing(xExit+dx, center.Y, center.Z, r, r, nSeg)
+	}
+	appendLoftedRings(mb, outerRings, compID, &panelID, false, false)
+
+	if mb.TriangleCount() == 0 {
+		return MovingPartMesh{}, false
+	}
+	mb.ComputeBBox()
+	mb.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+	return MovingPartMesh{
+		Mesh:      mb,
+		Role:      "hw_exhaust_plume",
+		External:  false,
+		Deflected: hazard,
+	}, true
 }
