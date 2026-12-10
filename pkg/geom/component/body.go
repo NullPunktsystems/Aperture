@@ -42,10 +42,11 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 		nCirc = 32
 	}
 
-	rings := make([]FuselageRing3D, len(spec.Sections))
-	ringPts := make([][]math3d.Vec3, len(spec.Sections))
+	sections := resampleFuselageSections(spec.Sections)
+	rings := make([]FuselageRing3D, len(sections))
+	ringPts := make([][]math3d.Vec3, len(sections))
 
-	for i, sec := range spec.Sections {
+	for i, sec := range sections {
 		pts := make([]math3d.Vec3, nCirc+1)
 		a := 0.5 * sec.Width
 		b := 0.5 * sec.Height
@@ -333,4 +334,133 @@ func signPow(x, p float64) float64 {
 		return -math.Pow(-x, p)
 	}
 	return math.Pow(x, p)
+}
+
+// resampleFuselageSections smoothly subdivides coarse axial fuselage stations
+// (<= 12 input stations) into 4 sub-rings per axial span using Fritsch-Carlson
+// monotone cubic Hermite (PCHIP) interpolation so fuselages, nose cones, and
+// canopies loft as sleek continuously curved surfaces with zero overshoot and
+// crisp nose/tail endpoints.
+func resampleFuselageSections(in []model.FuselageSection) []model.FuselageSection {
+	n := len(in)
+	if n < 2 || n > 12 {
+		return in
+	}
+	// Verify strictly increasing StationX; if not, keep original sections untouched.
+	for i := 1; i < n; i++ {
+		if in[i].StationX <= in[i-1].StationX+1e-9 {
+			return in
+		}
+	}
+
+	xs := make([]float64, n)
+	czs := make([]float64, n)
+	ws := make([]float64, n)
+	hs := make([]float64, n)
+	etops := make([]float64, n)
+	ebots := make([]float64, n)
+	for i, s := range in {
+		xs[i] = s.StationX
+		czs[i] = s.CenterZ
+		ws[i] = s.Width
+		hs[i] = s.Height
+		et := s.ExpTop
+		if et <= 0 {
+			et = 2.0
+		}
+		eb := s.ExpBot
+		if eb <= 0 {
+			eb = 2.0
+		}
+		etops[i] = et
+		ebots[i] = eb
+	}
+
+	mCZ := pchipSlopes(xs, czs)
+	mW := pchipSlopes(xs, ws)
+	mH := pchipSlopes(xs, hs)
+	mET := pchipSlopes(xs, etops)
+	mEB := pchipSlopes(xs, ebots)
+
+	const subDivs = 4
+	out := make([]model.FuselageSection, 0, (n-1)*subDivs+1)
+	for i := 0; i < n-1; i++ {
+		out = append(out, in[i])
+		h := xs[i+1] - xs[i]
+		for s := 1; s < subDivs; s++ {
+			u := float64(s) / float64(subDivs)
+			wVal := math.Max(0, hermiteEval(ws[i], ws[i+1], mW[i], mW[i+1], h, u))
+			hVal := math.Max(0, hermiteEval(hs[i], hs[i+1], mH[i], mH[i+1], h, u))
+			etVal := math.Max(0.5, hermiteEval(etops[i], etops[i+1], mET[i], mET[i+1], h, u))
+			ebVal := math.Max(0.5, hermiteEval(ebots[i], ebots[i+1], mEB[i], mEB[i+1], h, u))
+			shape := "superellipse"
+			if in[i].Shape == "ellipse" && in[i+1].Shape == "ellipse" {
+				shape = "ellipse"
+			}
+			out = append(out, model.FuselageSection{
+				StationX: xs[i] + u*h,
+				CenterZ:  hermiteEval(czs[i], czs[i+1], mCZ[i], mCZ[i+1], h, u),
+				Width:    wVal,
+				Height:   hVal,
+				Shape:    shape,
+				ExpTop:   etVal,
+				ExpBot:   ebVal,
+			})
+		}
+	}
+	out = append(out, in[n-1])
+	return out
+}
+
+// pchipSlopes computes Fritsch-Carlson monotone piecewise cubic Hermite tangents.
+func pchipSlopes(x, y []float64) []float64 {
+	n := len(x)
+	m := make([]float64, n)
+	if n == 2 {
+		d := (y[1] - y[0]) / (x[1] - x[0])
+		m[0], m[1] = d, d
+		return m
+	}
+	h := make([]float64, n-1)
+	d := make([]float64, n-1)
+	for i := 0; i < n-1; i++ {
+		h[i] = x[i+1] - x[i]
+		d[i] = (y[i+1] - y[i]) / h[i]
+	}
+	for i := 1; i < n-1; i++ {
+		if d[i-1]*d[i] <= 0 {
+			m[i] = 0
+		} else {
+			w1 := 2.0*h[i] + h[i-1]
+			w2 := h[i] + 2.0*h[i-1]
+			m[i] = (w1 + w2) / (w1/d[i-1] + w2/d[i])
+		}
+	}
+	// Endpoint tangents with standard PCHIP monotonicity clamping
+	m0 := ((2.0*h[0]+h[1])*d[0] - h[0]*d[1]) / (h[0] + h[1])
+	if m0*d[0] <= 0 {
+		m0 = 0
+	} else if d[0]*d[1] <= 0 && math.Abs(m0) > 3.0*math.Abs(d[0]) {
+		m0 = 3.0 * d[0]
+	}
+	m[0] = m0
+
+	mn := ((2.0*h[n-2]+h[n-3])*d[n-2] - h[n-2]*d[n-3]) / (h[n-2] + h[n-3])
+	if mn*d[n-2] <= 0 {
+		mn = 0
+	} else if d[n-2]*d[n-3] <= 0 && math.Abs(mn) > 3.0*math.Abs(d[n-2]) {
+		mn = 3.0 * d[n-2]
+	}
+	m[n-1] = mn
+	return m
+}
+
+func hermiteEval(y0, y1, m0, m1, h, u float64) float64 {
+	u2 := u * u
+	u3 := u2 * u
+	h00 := 2*u3 - 3*u2 + 1
+	h10 := u3 - 2*u2 + u
+	h01 := -2*u3 + 3*u2
+	h11 := u3 - u2
+	return h00*y0 + h10*h*m0 + h01*y1 + h11*h*m1
 }

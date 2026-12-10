@@ -172,41 +172,88 @@ func (m *PanelMesh) Volume() float64 {
 	return vol6 / 6.0
 }
 
-// ToRenderBuffers converts PanelMesh into flat []float32 SoA buffers for pkg/render.
+// ToRenderBuffers converts PanelMesh into flat []float32 SoA buffers for pkg/render
+// using crease-angle vertex normal splitting (creaseAngle = 42 deg): vertices shared
+// by smooth adjacent faces (<= 42 deg) receive area-weighted smooth normals, while
+// sharp aerodynamic creases (> 42 deg: wing TE, tip caps, fuselage caps, stealth chines)
+// split cleanly with crisp normals.
 func (m *PanelMesh) ToRenderBuffers() *RenderBuffers {
 	nv := len(m.Vertices)
-	pos := make([]float32, nv*3)
-	nrm := make([]float32, nv*3)
-	vNormAcc := make([]math3d.Vec3, nv)
+	nf := len(m.Faces)
+	if nv == 0 || nf == 0 {
+		return &RenderBuffers{}
+	}
 
-	var indices []uint32
-	var panelID []uint32
-	var compID []uint32
+	const creaseAngleDeg = 42.0
+	cosCrease := math.Cos(creaseAngleDeg * math.Pi / 180.0)
 
-	for i, f := range m.Faces {
-		fn := m.Normals[i]
-		vNormAcc[f[0]] = vNormAcc[f[0]].Add(fn)
-		vNormAcc[f[1]] = vNormAcc[f[1]].Add(fn)
-		vNormAcc[f[2]] = vNormAcc[f[2]].Add(fn)
-		indices = append(indices, f[0], f[1], f[2])
-		panelID = append(panelID, uint32(i))
-		compID = append(compID, m.ComponentID[i])
-		if !m.FaceIsTri[i] {
-			vNormAcc[f[3]] = vNormAcc[f[3]].Add(fn)
-			indices = append(indices, f[0], f[2], f[3])
-			panelID = append(panelID, uint32(i))
-			compID = append(compID, m.ComponentID[i])
+	// Build vertex -> incident face adjacency list.
+	vertFaces := make([][]int, nv)
+	for fi, f := range m.Faces {
+		vertFaces[f[0]] = append(vertFaces[f[0]], fi)
+		vertFaces[f[1]] = append(vertFaces[f[1]], fi)
+		vertFaces[f[2]] = append(vertFaces[f[2]], fi)
+		if !m.FaceIsTri[fi] {
+			vertFaces[f[3]] = append(vertFaces[f[3]], fi)
 		}
 	}
 
-	for i, v := range m.Vertices {
-		pos[3*i+0] = float32(v.X)
-		pos[3*i+1] = float32(v.Y)
-		pos[3*i+2] = float32(v.Z)
-		vn := vNormAcc[i].Normalized()
-		nrm[3*i+0] = float32(vn.X)
-		nrm[3*i+1] = float32(vn.Y)
-		nrm[3*i+2] = float32(vn.Z)
+	// Per-original-vertex emitted output vertex groups (deduplicated by smooth normal).
+	type emittedVert struct {
+		outIdx uint32
+		normal math3d.Vec3
+	}
+	emitted := make([][]emittedVert, nv)
+	pos := make([]float32, 0, nv*3)
+	nrm := make([]float32, 0, nv*3)
+
+	emitCorner := func(v uint32, fi int) uint32 {
+		fn := m.Normals[fi]
+		var acc math3d.Vec3
+		for _, nb := range vertFaces[v] {
+			nbN := m.Normals[nb]
+			if fn.Dot(nbN) >= cosCrease {
+				w := m.Areas[nb]
+				if w <= 1e-12 {
+					w = 1e-12
+				}
+				acc = acc.Add(nbN.Scale(w))
+			}
+		}
+		sn := acc.Normalized()
+		if sn.NormSq() == 0 {
+			sn = fn
+		}
+		for _, ev := range emitted[v] {
+			if ev.normal.Dot(sn) > 0.9999 {
+				return ev.outIdx
+			}
+		}
+		outIdx := uint32(len(pos) / 3)
+		p := m.Vertices[v]
+		pos = append(pos, float32(p.X), float32(p.Y), float32(p.Z))
+		nrm = append(nrm, float32(sn.X), float32(sn.Y), float32(sn.Z))
+		emitted[v] = append(emitted[v], emittedVert{outIdx: outIdx, normal: sn})
+		return outIdx
+	}
+
+	indices := make([]uint32, 0, nf*6)
+	panelID := make([]uint32, 0, nf*2)
+	compID := make([]uint32, 0, nf*2)
+
+	for fi, f := range m.Faces {
+		o0 := emitCorner(f[0], fi)
+		o1 := emitCorner(f[1], fi)
+		o2 := emitCorner(f[2], fi)
+		indices = append(indices, o0, o1, o2)
+		panelID = append(panelID, uint32(fi))
+		compID = append(compID, m.ComponentID[fi])
+		if !m.FaceIsTri[fi] {
+			o3 := emitCorner(f[3], fi)
+			indices = append(indices, o0, o2, o3)
+			panelID = append(panelID, uint32(fi))
+			compID = append(compID, m.ComponentID[fi])
+		}
 	}
 
 	return &RenderBuffers{

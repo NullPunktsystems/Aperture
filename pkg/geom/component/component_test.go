@@ -197,3 +197,33 @@ func TestVerticalFinAndCantedTailEvaluation(t *testing.T) {
 		t.Fatalf("expected symmetric canted vtail to produce SurfaceL")
 	}
 }
+
+func TestFuselageSmoothResampling(t *testing.T) {
+	spec := model.FuselageSpec{
+		ID: "fighter_fuse",
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, CenterZ: 0.0, Width: 0.02, Height: 0.02, Shape: "point"},
+			{StationX: 3.2, CenterZ: 0.15, Width: 1.25, Height: 1.15, Shape: "ellipse"},
+			{StationX: 7.5, CenterZ: 0.10, Width: 2.15, Height: 1.55, Shape: "superellipse", ExpTop: 2.0, ExpBot: 2.5},
+			{StationX: 13.5, CenterZ: 0.0, Width: 1.45, Height: 1.35, Shape: "ellipse"},
+			{StationX: 14.8, CenterZ: 0.0, Width: 1.10, Height: 1.10, Shape: "ellipse"},
+		},
+	}
+	f, err := EvaluateFuselage(spec, 24)
+	if err != nil {
+		t.Fatalf("EvaluateFuselage failed: %v", err)
+	}
+	// 5 coarse stations -> (5-1)*4 + 1 = 17 smooth axial rings
+	if len(f.Rings) != 17 {
+		t.Fatalf("got %d resampled fuselage rings, want 17", len(f.Rings))
+	}
+	if f.Volume <= 0 || f.WetArea <= 0 || math.IsNaN(f.Volume) {
+		t.Fatalf("invalid resampled fuselage metrics: V=%g Wet=%g", f.Volume, f.WetArea)
+	}
+	// Monotonicity check on nose cone [0..3.2]: widths must be non-decreasing and non-negative
+	for i := 1; i <= 4; i++ {
+		if f.Rings[i].Width < f.Rings[i-1].Width-1e-9 || f.Rings[i].Width < 0 {
+			t.Fatalf("nose width non-monotone at ring %d: %g < %g", i, f.Rings[i].Width, f.Rings[i-1].Width)
+		}
+	}
+}

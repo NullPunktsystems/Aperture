@@ -215,3 +215,38 @@ func TestSymmetricWingAndVerticalFinMesh(t *testing.T) {
 		t.Fatalf("5th-Gen vtail right/left volume mismatch: %g vs %g", shells5G[0].Volume(), shells5G[1].Volume())
 	}
 }
+
+func TestCreaseAngleNormalSplitting(t *testing.T) {
+	// 1. Smooth UV sphere (adjacent facets <= 15 deg < 42 deg): vertices should stay smoothly shared!
+	sph := BuildSphereMesh(1.0, 24, 48)
+	rbSph := sph.ToRenderBuffers()
+	if len(rbSph.Positions)/3 != len(sph.Vertices) {
+		t.Fatalf("smooth sphere unexpectedly split vertices: got %d, want %d", len(rbSph.Positions)/3, len(sph.Vertices))
+	}
+
+	// 2. Wing with sharp trailing edge & tip caps (> 42 deg): crease vertices must split cleanly!
+	spec := model.WingSpec{
+		ID: "wing_crease", Role: "main_wing", Symmetric: false,
+		Sections: []model.WingSection{
+			{SpanY: 0, Chord: 2.0, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0012"}},
+			{SpanY: 4, Chord: 1.0, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0012"}},
+		},
+	}
+	ew, err := component.EvaluateWing(spec, 33)
+	if err != nil {
+		t.Fatalf("EvaluateWing: %v", err)
+	}
+	pm := BuildWingMesh(ew, 1, 1)
+	rb := pm.ToRenderBuffers()
+	if len(rb.Positions)/3 <= len(pm.Vertices) {
+		t.Fatalf("expected wing sharp TE/caps to split crease vertices: outVerts=%d rawVerts=%d", len(rb.Positions)/3, len(pm.Vertices))
+	}
+	// Every emitted normal must be finite and unit-length
+	for i := 0; i < len(rb.Normals); i += 3 {
+		nx, ny, nz := float64(rb.Normals[i]), float64(rb.Normals[i+1]), float64(rb.Normals[i+2])
+		l := math.Sqrt(nx*nx + ny*ny + nz*nz)
+		if math.IsNaN(l) || math.Abs(l-1.0) > 1e-3 {
+			t.Fatalf("non-unit normal at vertex %d: (%g,%g,%g) len=%g", i/3, nx, ny, nz, l)
+		}
+	}
+}
