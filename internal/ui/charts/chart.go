@@ -186,8 +186,12 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect{Min: image.Pt(plotBox.Min.X, plotBox.Min.Y), Max: image.Pt(plotBox.Min.X+1, plotBox.Max.Y)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect{Min: image.Pt(plotBox.Max.X-1, plotBox.Min.Y), Max: image.Pt(plotBox.Max.X, plotBox.Max.Y)}.Op())
 
-	// Numeric X-axis tick marks & labels
+	// Numeric or custom-labeled X-axis tick marks & labels
 	lastTickX := -1000
+	minTickGapX := 38
+	if len(spec.XAxis.TickLabels) > 0 {
+		minTickGapX = 20
+	}
 	for _, xt := range lay.XTicks {
 		px := int(lay.MapX(xt, spec.XAxis))
 		if px < plotBox.Min.X || px > plotBox.Max.X {
@@ -196,15 +200,25 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 		paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect{
 			Min: image.Pt(px, plotBox.Max.Y), Max: image.Pt(px+1, plotBox.Max.Y+4),
 		}.Op())
-		if px-lastTickX < 38 {
+		if px-lastTickX < minTickGapX {
 			continue
 		}
 		lastTickX = px
 		txt := fmt.Sprintf("%.3g", xt)
-		drawTextAt(gtx, th, txt, px-14, plotBox.Max.Y+4, unit.Sp(9), th.Pal.TextSecondary)
+		if len(spec.XAxis.TickLabels) > 0 {
+			idx := int(math.Round(xt))
+			if idx >= 0 && idx < len(spec.XAxis.TickLabels) {
+				txt = spec.XAxis.TickLabels[idx]
+			}
+		}
+		tx := px - len(txt)*3
+		if tx > sz.X-len(txt)*6-4 {
+			tx = sz.X - len(txt)*6 - 4
+		}
+		drawTextAt(gtx, th, txt, tx, plotBox.Max.Y+4, unit.Sp(9), th.Pal.TextSecondary)
 	}
 
-	// Numeric Y-axis tick marks & labels
+	// Numeric or custom-labeled Y-axis tick marks & labels
 	lastTickY := -1000
 	for _, yt := range lay.YTicks {
 		py := int(mapY(yt))
@@ -214,11 +228,17 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 		paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect{
 			Min: image.Pt(plotBox.Min.X-4, py), Max: image.Pt(plotBox.Min.X, py+1),
 		}.Op())
-		if lastTickY != -1000 && absInt(py-lastTickY) < 16 {
+		if lastTickY != -1000 && absInt(py-lastTickY) < 12 {
 			continue
 		}
 		lastTickY = py
 		txt := fmt.Sprintf("%.3g", yt)
+		if len(spec.YAxis.TickLabels) > 0 {
+			idx := int(math.Round(yt))
+			if idx >= 0 && idx < len(spec.YAxis.TickLabels) {
+				txt = spec.YAxis.TickLabels[idx]
+			}
+		}
 		drawTextAt(gtx, th, txt, max(4, plotBox.Min.X-46), py-6, unit.Sp(9), th.Pal.TextSecondary)
 	}
 

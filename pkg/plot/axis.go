@@ -84,14 +84,29 @@ func ComputeLayout(spec PlotSpec) ComputedLayout {
 		yMax = yMin + 1
 	}
 
+	xTicks := NiceTicks(xMin, xMax, 6)
+	if len(spec.XAxis.TickLabels) > 0 {
+		xTicks = make([]float64, len(spec.XAxis.TickLabels))
+		for i := range spec.XAxis.TickLabels {
+			xTicks[i] = float64(i)
+		}
+	}
+	yTicks := NiceTicks(yMin, yMax, 5)
+	if len(spec.YAxis.TickLabels) > 0 {
+		yTicks = make([]float64, len(spec.YAxis.TickLabels))
+		for i := range spec.YAxis.TickLabels {
+			yTicks[i] = float64(i)
+		}
+	}
+
 	lay := ComputedLayout{
 		PlotRect: rect,
 		XMin:     xMin,
 		XMax:     xMax,
 		YMin:     yMin,
 		YMax:     yMax,
-		XTicks:   NiceTicks(xMin, xMax, 6),
-		YTicks:   NiceTicks(yMin, yMax, 5),
+		XTicks:   xTicks,
+		YTicks:   yTicks,
 	}
 	if spec.Contours != nil {
 		lay.Contours = ExtractContours(spec.Contours)
@@ -133,33 +148,57 @@ func NiceTicks(lo, hi float64, targetCount int) []float64 {
 	if span <= 0 || math.IsNaN(span) || math.IsInf(span, 0) {
 		return []float64{lo}
 	}
+	gen := func(step float64) []float64 {
+		start := math.Ceil(lo/step-1e-9) * step
+		var ticks []float64
+		for v := start; v <= hi+step*1e-6; v += step {
+			if math.Abs(v) < step*1e-9 {
+				v = 0
+			}
+			ticks = append(ticks, v)
+			if len(ticks) > 32 {
+				break
+			}
+		}
+		return ticks
+	}
 	rawStep := span / float64(targetCount)
 	mag := math.Pow(10, math.Floor(math.Log10(rawStep)))
-	norm := rawStep / mag
-	var nice float64
-	switch {
-	case norm <= 1.5:
-		nice = 1.0
-	case norm <= 3.0:
-		nice = 2.0
-	case norm <= 7.0:
-		nice = 5.0
-	default:
-		nice = 10.0
+	candidates := []float64{
+		10.0 * mag,
+		5.0 * mag,
+		2.5 * mag,
+		2.0 * mag,
+		1.0 * mag,
+		0.5 * mag,
 	}
-	step := nice * mag
-	start := math.Ceil(lo/step-1e-9) * step
-	var ticks []float64
-	for v := start; v <= hi+step*1e-6; v += step {
-		if math.Abs(v) < step*1e-9 {
-			v = 0
+	minDesired := max(3, targetCount-1)
+	var best []float64
+	bestErr := math.Inf(1)
+	for _, step := range candidates {
+		if step <= 0 {
+			continue
 		}
-		ticks = append(ticks, v)
-		if len(ticks) > 32 {
-			break
+		ticks := gen(step)
+		n := len(ticks)
+		if n == 0 {
+			continue
+		}
+		errVal := math.Abs(float64(n) - float64(targetCount))
+		if n < minDesired {
+			errVal += 10.0 * float64(minDesired-n)
+		} else if n > targetCount+2 {
+			errVal += 2.0 * float64(n-(targetCount+2))
+		}
+		if errVal < bestErr {
+			bestErr = errVal
+			best = ticks
 		}
 	}
-	return ticks
+	if len(best) == 0 {
+		return []float64{lo, hi}
+	}
+	return best
 }
 
 // FormatTick formats a tick value compactly in engineering notation.

@@ -656,6 +656,11 @@ func (c *Controller) DrainTelemetry() int {
 		}
 		c.mu.Lock()
 		c.LatestTelem = f
+		// Reset history on time-reversal (e.g. transitioning from pre-seeded trim preview
+		// to live Play / maneuver playback) so TelemetryStrip timestamps stay strictly monotonic.
+		if len(c.TelemHistory) > 0 && f.TimeSec <= c.TelemHistory[len(c.TelemHistory)-1].TimeSec {
+			c.TelemHistory = c.TelemHistory[:0]
+		}
 		c.TelemHistory = append(c.TelemHistory, f)
 		if len(c.TelemHistory) > 2000 {
 			c.TelemHistory = c.TelemHistory[len(c.TelemHistory)-2000:]

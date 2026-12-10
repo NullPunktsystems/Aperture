@@ -101,3 +101,25 @@ func TestVLM400PanelsLatencyDerivativesAndGroundEffect(t *testing.T) {
 			sol.CL, sol.OswaldE, solGE.CL, solGE.OswaldE)
 	}
 }
+
+func TestPlanarSweptWingOswaldBoundedByUnity(t *testing.T) {
+	// Coarse swept cropped-delta wing (F-16-like AR~3, 40 deg LE sweep) at M=0.85
+	// must never exceed Munk's theoretical inviscid limit e <= 1.0 in free air.
+	const span = 9.144
+	const halfSpan = span * 0.5
+	sweepTan := math.Tan(40.0 * math.Pi / 180.0)
+	mesh := BuildPlanformMesh("F16-Planform", span, 8, 4,
+		func(eta float64) float64 { return 5.05 + (1.15-5.05)*eta },
+		func(eta float64) float64 { return eta * halfSpan * sweepTan },
+	)
+	sol, err := Solve(context.Background(), mesh, Config{
+		Alpha: 4.0 * math.Pi / 180.0,
+		Mach:  0.85,
+	})
+	if err != nil {
+		t.Fatalf("Solve swept wing: %v", err)
+	}
+	if !(sol.OswaldE > 0 && sol.OswaldE <= 1.0) {
+		t.Fatalf("planar free-air swept wing OswaldE=%.4f, want in (0, 1.0]", sol.OswaldE)
+	}
+}

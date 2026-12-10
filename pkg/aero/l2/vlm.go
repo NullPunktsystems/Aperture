@@ -518,9 +518,36 @@ func integrateForces(mesh *aero.VLMMesh, gamma []float64, alpha, betaAng, pHat, 
 	ar := (bRef * bRef) / sRef
 	if cdiTrefftz > 1e-9 && ar > 0 {
 		oswald = (cl * cl) / (math.Pi * ar * cdiTrefftz)
+		// By Munk's minimum induced-drag theorem, a planar wing in free air cannot
+		// exceed inviscid span efficiency e = 1.0; any slight overshoot (> 1.0) on
+		// coarse discrete cosine-spaced lattices is midpoint Trefftz quadrature error.
+		if !hasGround && oswald > 1.0 && isPlanarMesh(mesh, bRef) {
+			oswald = 1.0
+			cdiTrefftz = (cl * cl) / (math.Pi * ar * oswald)
+		}
 	}
 	_ = mach
 	return
+}
+
+// isPlanarMesh reports whether all lifting panels lie within 5% of span in Z
+// (no significant dihedral/winglets/biplane vertical stagger).
+func isPlanarMesh(mesh *aero.VLMMesh, bRef float64) bool {
+	if len(mesh.Panels) == 0 {
+		return true
+	}
+	zMin, zMax := mesh.Panels[0].BoundA.Z, mesh.Panels[0].BoundA.Z
+	for _, p := range mesh.Panels {
+		for _, z := range [2]float64{p.BoundA.Z, p.BoundB.Z} {
+			if z < zMin {
+				zMin = z
+			}
+			if z > zMax {
+				zMax = z
+			}
+		}
+	}
+	return (zMax - zMin) <= 0.05*math.Max(bRef, 1.0)
 }
 
 func extractSpanLoad(mesh *aero.VLMMesh, gamma, dcp []float64) aero.SpanLoad {

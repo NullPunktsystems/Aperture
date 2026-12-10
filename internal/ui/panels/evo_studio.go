@@ -182,7 +182,7 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						h := gtx.Dp(unit.Dp(185))
+						h := gtx.Dp(unit.Dp(240))
 						cgtx := gtx
 						cgtx.Constraints.Min.Y = h
 						cgtx.Constraints.Max.Y = h

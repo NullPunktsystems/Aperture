@@ -21,6 +21,7 @@ import (
 	"github.com/cinderflaer/aerosym/internal/ui/dock"
 	"github.com/cinderflaer/aerosym/internal/ui/theme"
 	"github.com/cinderflaer/aerosym/pkg/plot"
+	"github.com/cinderflaer/aerosym/pkg/units"
 )
 
 // FlightPFDPanel renders a pure-vector engineering Primary Flight Display with
@@ -188,7 +189,11 @@ func (p *FlightPFDPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 					return components.StatusCell(gtx, th, fmt.Sprintf("TAS %.0f m/s", tas), color.NRGBA{})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.StatusCell(gtx, th, "Alt "+th.FormatLength(t.PosLLA[2]), color.NRGBA{})
+					altStr := fmt.Sprintf("Alt %.0f m", t.PosLLA[2])
+					if th.Units != units.SystemSI {
+						altStr = fmt.Sprintf("Alt %.0f ft", t.PosLLA[2]*3.28084)
+					}
+					return components.StatusCell(gtx, th, altStr, color.NRGBA{})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return components.StatusCell(gtx, th, fmt.Sprintf("Alpha %+.1f°", alphaDeg), color.NRGBA{})

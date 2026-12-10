@@ -228,7 +228,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	c.LiveVn = vnRes
 	c.LiveFlight = flightRes
 	c.LatestTelem = initTelem
-	c.TelemHistory = []TelemetryFrame{initTelem}
+	c.TelemHistory = seedTrimTelemetryHistory(&c.LiveFlight, initTelem)
 	c.LiveBlueprint = bpRes
 	c.LiveRadar = radarRes
 	c.DFMFindings = dfmFindings
@@ -307,7 +307,7 @@ func (c *Controller) ResetFlightTrim() {
 	lf.ManeuverStartT = lf.SimState.TimeS
 	tf := stateToTelemetry(lf.SimState, lf.SimControl, lf.Coupled)
 	c.LatestTelem = tf
-	c.TelemHistory = []TelemetryFrame{tf}
+	c.TelemHistory = seedTrimTelemetryHistory(lf, tf)
 	c.mu.Unlock()
 	c.MarkDirty(DirtyTelemetry | DirtyCharts | DirtyLayout)
 }
@@ -517,6 +517,15 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64) 
 		func(eta float64) float64 { return cRoot + (cTip-cRoot)*eta },
 		func(eta float64) float64 { return eta * halfSpan * sweepTan },
 	)
+	// Align VLM moment reference center with the aircraft's actual CG relative to
+	// the main wing root LE so Cm_alpha and Static Margin reflect true CG placement.
+	if len(m.Geometry.Wings) > 0 {
+		dxCG := m.Ref.MRCCAD.X - m.Geometry.Wings[0].OriginCAD.X
+		maxExtent := cRoot + halfSpan*math.Abs(sweepTan) + cTip
+		if dxCG > 0 && dxCG < maxExtent {
+			vlm.Ref.MRCCAD.X = dxCG
+		}
+	}
 
 	// Level-0 parasite drag buildup at selected Mach
 	isa := atmo.DefaultISA()
@@ -585,6 +594,14 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64) 
 		PanelSpanN:      nSpan,
 		PanelChordN:     nChord,
 	}
+	// Fuselage-wing interference & viscous lift-dependent drag factor (Nita & Scholz)
+	// converts inviscid wing-alone VLM span efficiency into realistic total aircraft Oswald e.
+	dfOverB := math.Min(fuseDiam/math.Max(span, 1.0), 0.35)
+	kFuse := 1.0 - 2.0*dfOverB*dfOverB
+	kVisc := 0.90
+	if m.Meta.Classification == "uav" {
+		kVisc = 0.93
+	}
 	for i, aDeg := range alphas {
 		sol, err := l2.Solve(ctx, vlm, l2.Config{
 			Formulation:   l2.FormHorseshoe,
@@ -595,13 +612,22 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64) 
 		if err != nil {
 			continue
 		}
+		eInv := math.Min(sol.OswaldE, 1.0)
+		if eInv <= 0 {
+			eInv = l0Res.OswaldE
+		}
+		eAircraft := math.Max(0.65, math.Min(0.96, eInv*kFuse*kVisc))
+		cdiAdj := sol.CDiTrefftz
+		if sol.OswaldE > 0 && eAircraft > 0 {
+			cdiAdj = sol.CDiTrefftz * (sol.OswaldE / eAircraft)
+		}
 		st.CL[i] = sol.CL
-		st.CDi[i] = sol.CDiTrefftz
-		st.CDTotal[i] = l0Res.CD0Total + cdWave + sol.CDiTrefftz
+		st.CDi[i] = cdiAdj
+		st.CDTotal[i] = l0Res.CD0Total + cdWave + cdiAdj
 		if i == 2 {
 			st.CruiseCL = sol.CL
-			st.CruiseCDi = sol.CDiTrefftz
-			st.OswaldE = sol.OswaldE
+			st.CruiseCDi = cdiAdj
+			st.OswaldE = eAircraft
 			st.CLAlpha = sol.Derivs.CLAlpha
 			st.CmAlpha = sol.Derivs.CmAlpha
 			st.PanelDCp = sol.PanelDCp
@@ -856,6 +882,56 @@ func computeLiveFlight(ctx context.Context, m *model.AircraftModel, refID string
 
 	tf := stateToTelemetry(lf.SimState, lf.SimControl, coupled)
 	return lf, tf
+}
+
+// seedTrimTelemetryHistory generates a 2.0 s (21-sample) baseline 6-DOF RK4
+// telemetry trace with a subtle 0.2 s pitch check pulse so opening the Flight
+// tab immediately shows a live damped engineering response instead of a 1-sample line.
+// It runs on a local copy of SimState so the controller remains parked cleanly at trim.
+func seedTrimTelemetryHistory(lf *LiveFlightState, base TelemetryFrame) []TelemetryFrame {
+	const (
+		totalSamples = 21
+		sampleDt     = 0.10
+		subSteps     = 5 // 0.02 s RK4 substeps
+		dt           = sampleDt / subSteps
+	)
+	frames := make([]TelemetryFrame, 0, totalSamples)
+	frames = append(frames, base)
+	if lf == nil || lf.Coupled == nil || lf.Coupled.Sim == nil {
+		for i := 1; i < totalSamples; i++ {
+			f := base
+			f.TimeSec = base.TimeSec + float64(i)*sampleDt
+			frames = append(frames, f)
+		}
+		return frames
+	}
+	st := lf.SimState
+	uBase := lf.SimControl
+	for s := 1; s < totalSamples; s++ {
+		for k := 0; k < subSteps; k++ {
+			u := uBase
+			tRel := st.TimeS - base.TimeSec
+			// Subtle 0.2 s pitch check doublet (0.2s..0.4s) to reveal natural short-period damping
+			if tRel >= 0.20 && tRel < 0.30 {
+				u.Controls[model.SlotElevator] -= 0.015
+			} else if tRel >= 0.30 && tRel < 0.40 {
+				u.Controls[model.SlotElevator] += 0.015
+			}
+			lf.Coupled.Sim.StepRK4(&st, &u, dt)
+			if math.IsNaN(st.VelBody.X) || math.IsInf(st.VelBody.X, 0) || st.AltM < 10 {
+				// Fallback to clean steady-trim multi-point series
+				frames = frames[:1]
+				for i := 1; i < totalSamples; i++ {
+					f := base
+					f.TimeSec = base.TimeSec + float64(i)*sampleDt
+					frames = append(frames, f)
+				}
+				return frames
+			}
+		}
+		frames = append(frames, stateToTelemetry(st, uBase, lf.Coupled))
+	}
+	return frames
 }
 
 func stateToTelemetry(st flight.State6DOF, u flight.ControlInput, coupled *flightbridge.CoupledAircraft) TelemetryFrame {

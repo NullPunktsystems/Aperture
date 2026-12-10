@@ -30,12 +30,13 @@ const (
 
 // AxisSpec configures one plot axis.
 type AxisSpec struct {
-	Label    string
-	Unit     string
-	Min      *float64
-	Max      *float64
-	LogScale bool
-	Inverted bool // e.g. -Cp upward in aerodynamic pressure plots
+	Label      string
+	Unit       string
+	Min        *float64
+	Max        *float64
+	LogScale   bool
+	Inverted   bool     // e.g. -Cp upward in aerodynamic pressure plots
+	TickLabels []string // Optional categorical/station tick labels indexed at 0, 1, ..., N-1
 }
 
 // SeriesData holds one 2D curve or scatter dataset.

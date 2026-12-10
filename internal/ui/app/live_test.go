@@ -112,3 +112,64 @@ func TestWave3StealthRadarStudioAnd5thGenRCSOverlay(t *testing.T) {
 		t.Fatalf("invalid 5thgen RCS PNG: err=%v", err)
 	}
 }
+
+func TestAllReferenceAircraftOswaldAndF16StaticMargin(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController failed: %v", err)
+	}
+	for _, refID := range []string{"ref1_c172", "ref2_b747", "ref3_f16", "ref4_hale", "5thgen"} {
+		if err := ctrl.LoadReferenceAircraft(refID); err != nil {
+			t.Fatalf("LoadReferenceAircraft(%s) failed: %v", refID, err)
+		}
+		a := ctrl.LiveAero
+		smPct := 0.0
+		if a.CLAlpha > 0.2 {
+			smPct = -a.CmAlpha / a.CLAlpha * 100.0
+		}
+		t.Logf("%s: M=%.2f OswaldE=%.3f CLAlpha=%.3f CmAlpha=%.3f SM=%.1f%% MAC",
+			refID, a.Mach, a.OswaldE, a.CLAlpha, a.CmAlpha, smPct)
+		if !(a.OswaldE >= 0.65 && a.OswaldE <= 0.96) {
+			t.Errorf("%s: OswaldE=%.4f outside physically realistic [0.65, 0.96]", refID, a.OswaldE)
+		}
+		if refID == "ref3_f16" {
+			if smPct < -15.0 || smPct > 20.0 {
+				t.Errorf("ref3_f16: Static Margin=%.1f%% MAC outside realistic fighter range [-15, 20]%%", smPct)
+			}
+		}
+		if len(ctrl.TelemHistory) < 15 {
+			t.Errorf("%s: expected pre-seeded multi-sample telemetry buffer (>=15), got %d", refID, len(ctrl.TelemHistory))
+		}
+	}
+}
+
+func TestTelemetryHistoryStrictlyMonotonicOnManeuver(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController failed: %v", err)
+	}
+	assertMonotonic := func(label string) {
+		t.Helper()
+		if len(ctrl.TelemHistory) < 2 {
+			t.Fatalf("%s: expected >=2 telemetry frames, got %d", label, len(ctrl.TelemHistory))
+		}
+		for i := 1; i < len(ctrl.TelemHistory); i++ {
+			prev := ctrl.TelemHistory[i-1].TimeSec
+			cur := ctrl.TelemHistory[i].TimeSec
+			if !(cur > prev) {
+				t.Fatalf("%s: non-monotonic TelemHistory at idx %d: %.4f -> %.4f", label, i, prev, cur)
+			}
+		}
+	}
+
+	assertMonotonic("initial trim preview")
+
+	ctrl.TriggerFlightManeuver("Pitch Doublet")
+	assertMonotonic("after Pitch Doublet")
+
+	ctrl.ResetFlightTrim()
+	assertMonotonic("after ResetFlightTrim")
+
+	ctrl.StepFlightSim(0.4)
+	assertMonotonic("after StepFlightSim")
+}

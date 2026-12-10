@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"strings"
 
 	"gioui.org/layout"
 	"gioui.org/op/clip"
@@ -355,13 +356,17 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 		})
 	}
 
+	altOpStr := "SL"
+	if pr.AltM >= 50 {
+		altOpStr = fmt.Sprintf("%.0f km", pr.AltM/1000.0)
+	}
 	metrics := [][2]string{
 		{"Thrust", fmt.Sprintf("%.1f kN (%s)", pr.NetThrustKN, abTag)},
 		{"TSFC", fmt.Sprintf("%.1f g/kNs  (%.3f kg/s)", pr.TSFCgPerKNs, pr.FuelFlowKgS)},
 		{"BPR", bprStr},
 		{"OPR", oprStr},
 		{"T4 (Turbine Inlet)", t4Str},
-		{"Operating Point", fmt.Sprintf("M %.2f · %.1f km · %s", pr.Mach, pr.AltM/1000.0, shortComponentName(pr.EngineName))},
+		{"Operating Point", fmt.Sprintf("M %.2f · %s · %s", pr.Mach, altOpStr, shortEngineLabel(pr.EngineName))},
 	}
 
 	var rows []layout.Widget
@@ -403,10 +408,12 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 
 	// Build live SAE station Tt & Pt profile series for the lower propulsion chart
 	staX := make([]float64, 0, len(pr.Stations))
+	staLabels := make([]string, 0, len(pr.Stations))
 	staT := make([]float64, 0, len(pr.Stations))
 	staP := make([]float64, 0, len(pr.Stations))
 	for i, st := range pr.Stations {
 		staX = append(staX, float64(i))
+		staLabels = append(staLabels, st.StationID)
 		staT = append(staT, st.Tt)
 		staP = append(staP, st.Pt/1000.0)
 	}
@@ -462,7 +469,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 					return charts.Layout(gtx, th, plot.PlotSpec{
 						Kind:   plot.KindLine,
 						Title:  "SAE Station Total Temperature",
-						XAxis:  plot.AxisSpec{Label: "SAE Station Index"},
+						XAxis:  plot.AxisSpec{Label: "SAE Station", TickLabels: staLabels},
 						YAxis:  plot.AxisSpec{Label: "Tt", Unit: "K"},
 						Series: []plot.SeriesData{{Name: "Tt (K)", X: staX, Y: staT}},
 					})
@@ -476,7 +483,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 					return charts.Layout(gtx, th, plot.PlotSpec{
 						Kind:   plot.KindLine,
 						Title:  "SAE Station Total Pressure",
-						XAxis:  plot.AxisSpec{Label: "SAE Station Index"},
+						XAxis:  plot.AxisSpec{Label: "SAE Station", TickLabels: staLabels},
 						YAxis:  plot.AxisSpec{Label: "Pt", Unit: "kPa"},
 						Series: []plot.SeriesData{{Name: "Pt (kPa)", X: staX, Y: staP}},
 					})
@@ -576,15 +583,28 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 					xNeg = append(xNeg, pt[0])
 					yNeg = append(yNeg, pt[1])
 				}
+				xAxis := plot.AxisSpec{Label: "EAS", Unit: "m/s"}
+				series := []plot.SeriesData{
+					{Name: "Pos Limit", X: xPos, Y: yPos},
+					{Name: "Neg Limit", X: xNeg, Y: yNeg},
+				}
+				if len(xPos) > 0 && len(xNeg) > 0 {
+					vdX := xPos[len(xPos)-1]
+					xMin, xMax := 0.0, vdX*1.05
+					xAxis.Min = &xMin
+					xAxis.Max = &xMax
+					series = append(series, plot.SeriesData{
+						Name: "V_D Limit",
+						X:    []float64{vdX, vdX},
+						Y:    []float64{yPos[len(yPos)-1], yNeg[len(yNeg)-1]},
+					})
+				}
 				return charts.Layout(gtx, th, plot.PlotSpec{
-					Kind:  plot.KindVn,
-					Title: fmt.Sprintf("%s V-n Envelope (+%.1fg / %.1fg Limit)", vn.Standard, vn.NMax, vn.NMin),
-					XAxis: plot.AxisSpec{Label: "EAS", Unit: "m/s"},
-					YAxis: plot.AxisSpec{Label: "Load Factor Nz", Unit: "g"},
-					Series: []plot.SeriesData{
-						{Name: "Pos Limit", X: xPos, Y: yPos},
-						{Name: "Neg Limit", X: xNeg, Y: yNeg},
-					},
+					Kind:   plot.KindVn,
+					Title:  fmt.Sprintf("%s V-n Envelope (+%.1fg / %.1fg Limit)", vn.Standard, vn.NMax, vn.NMin),
+					XAxis:  xAxis,
+					YAxis:  plot.AxisSpec{Label: "Load Factor Nz", Unit: "g"},
+					Series: series,
 				})
 			}
 		}),
@@ -800,4 +820,26 @@ func (p *StructVnPanel) layoutSizing(gtx layout.Context, th *theme.Theme) layout
 		YAxis:  plot.AxisSpec{Label: "Thrust-to-Weight T/W"},
 		Series: series,
 	})
+}
+
+// shortEngineLabel condenses verbose propulsion cycle titles into a crisp
+// engineering label so Operating Point never truncates in 2-column property tables.
+func shortEngineLabel(name string) string {
+	switch {
+	case strings.Contains(name, "F119"):
+		return "F119 Turbofan"
+	case strings.Contains(name, "F100"):
+		return "F100 Turbofan"
+	case strings.Contains(name, "JT9D"):
+		return "JT9D Turbofan (x4)"
+	case strings.Contains(name, "Lycoming"):
+		return "O-320 Piston"
+	case strings.Contains(name, "HALE"):
+		return "HALE Turboprop"
+	default:
+		if r := []rune(name); len(r) > 18 {
+			return strings.TrimSpace(string(r[:18]))
+		}
+		return name
+	}
 }
