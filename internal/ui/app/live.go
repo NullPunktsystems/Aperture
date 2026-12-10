@@ -244,6 +244,41 @@ func (c *Controller) SetHardwareLayout(hw *hardware.HardwareLayout) {
 	c.ScheduleBackgroundRefresh(50 * time.Millisecond)
 }
 
+// ModelAndHardwareSnapshot returns a race-free snapshot of the current model and hardware layout.
+func (c *Controller) ModelAndHardwareSnapshot() (*model.AircraftModel, *hardware.HardwareLayout) {
+	c.mu.RLock()
+	st := c.Store
+	var hw *hardware.HardwareLayout
+	if c.LiveHardware != nil {
+		hw = c.LiveHardware.Clone()
+	}
+	c.mu.RUnlock()
+	var m *model.AircraftModel
+	if st != nil {
+		m = st.Snapshot()
+	}
+	return m, hw
+}
+
+// GetSelection returns the currently selected component and hardware IDs under c.mu.
+func (c *Controller) GetSelection() (uint32, string) {
+	c.mu.RLock()
+	compID, hwID := c.SelectedComp, c.SelectedHardwareID
+	c.mu.RUnlock()
+	return compID, hwID
+}
+
+// SetSelection updates the active selection under c.mu and optionally rebuilds the 3D scene.
+func (c *Controller) SetSelection(compID uint32, hwID string, rebuild bool) {
+	c.mu.Lock()
+	c.SelectedComp = compID
+	c.SelectedHardwareID = hwID
+	c.mu.Unlock()
+	if rebuild {
+		c.RebuildScene()
+	}
+}
+
 // RefreshLivePhysics runs live pkg/mass, pkg/geom, pkg/aero (L0+L2+HighSpeed),
 // pkg/prop, pkg/structures/bridge, pkg/flight/bridge, pkg/blueprint/bridge, and pkg/radar/bridge.
 func (c *Controller) RefreshLivePhysics(ctx context.Context) {

@@ -156,23 +156,20 @@ func (p *ViewportPanel) PickAtPixel(x, y int) uint32 {
 // ApplyPickSelection applies a previously picked component or gizmo ID to the
 // controller's selection state identically to pointer.Press.
 func (p *ViewportPanel) ApplyPickSelection(compID uint32) (isGizmo bool, gizmoAxis int) {
-	if axis, gizmo := pick.IsGizmoComp(compID); gizmo && p.ctrl.SelectedComp > 0 {
+	selComp, selHW := p.ctrl.GetSelection()
+	if axis, gizmo := pick.IsGizmoComp(compID); gizmo && selComp > 0 {
 		p.ctrl.ActiveGizmoAxis = axis
 		p.ctrl.RebuildScene()
 		return true, axis
 	}
 	if compID != 0 {
-		p.ctrl.SelectedComp = compID
-		p.ctrl.SelectedHardwareID = ""
 		p.ctrl.ActiveGizmoAxis = -1
-		p.ctrl.RebuildScene()
+		p.ctrl.SetSelection(compID, "", true)
 		return false, -1
 	}
-	if p.ctrl.SelectedComp != 0 || p.ctrl.SelectedHardwareID != "" {
-		p.ctrl.SelectedComp = 0
-		p.ctrl.SelectedHardwareID = ""
+	if selComp != 0 || selHW != "" {
 		p.ctrl.ActiveGizmoAxis = -1
-		p.ctrl.RebuildScene()
+		p.ctrl.SetSelection(0, "", true)
 	}
 	return false, -1
 }
@@ -471,7 +468,7 @@ func (p *ViewportPanel) ProjectComponentScreenBBoxes(physW, physH int, cam camer
 			out = append(out, makeBBox(cid, w.ID, "wing", a))
 		}
 	}
-	if hw := p.ctrl.LiveHardware; hw != nil {
+	if _, hw := p.ctrl.ModelAndHardwareSnapshot(); hw != nil {
 		for _, it := range hw.Items {
 			sx, sy, ok := projectPt(it.PositionCAD)
 			if !ok {
@@ -487,15 +484,11 @@ func (p *ViewportPanel) ProjectComponentScreenBBoxes(physW, physH int, cam camer
 // ApplyMarqueeSelection commits a PickMarquee result to controller selection state.
 func (p *ViewportPanel) ApplyMarqueeSelection(compID uint32, hwID string) bool {
 	if compID != 0 {
-		p.ctrl.SelectedComp = compID
-		p.ctrl.SelectedHardwareID = ""
-		p.ctrl.RebuildScene()
+		p.ctrl.SetSelection(compID, "", true)
 		return true
 	}
 	if hwID != "" {
-		p.ctrl.SelectedComp = 0
-		p.ctrl.SelectedHardwareID = hwID
-		p.ctrl.RebuildScene()
+		p.ctrl.SetSelection(0, hwID, true)
 		return true
 	}
 	return false
@@ -511,7 +504,8 @@ func (p *ViewportPanel) HumanMarqueeSelect(
 	t0 := time.Now()
 	selected = p.SelectInBox(f32.Pt(x0, y0), f32.Pt(x1, y1), physW, physH)
 	latencyMs = float64(time.Since(t0).Microseconds()) / 1000.0
-	return selected, p.ctrl.SelectedComp, p.ctrl.SelectedHardwareID, latencyMs
+	compID, hwID = p.ctrl.GetSelection()
+	return selected, compID, hwID, latencyMs
 }
 
 // HumanGizmoDrag executes ProjectGizmoAxisDelta + applyGizmoDrag on the active

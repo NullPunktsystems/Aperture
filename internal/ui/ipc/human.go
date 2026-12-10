@@ -346,10 +346,8 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	s.ctrl.SetActiveDocTab(0)
 	s.ctrl.ShowRCSOverlay = false
 	s.ctrl.Shading = swrast.ShadingMatte
-	s.ctrl.SelectedComp = 0
-	s.ctrl.SelectedHardwareID = ""
 	s.ctrl.ActiveGizmoAxis = -1
-	s.ctrl.RebuildScene()
+	s.ctrl.SetSelection(0, "", true)
 	s.fitCameraLocked()
 	s.ipcMu.Unlock()
 
@@ -464,9 +462,7 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 
 	// 4. Marquee box selection check (< 200ms, GPU PickRect outside ipcMu).
 	s.ipcMu.Lock()
-	s.ctrl.SelectedComp = 0
-	s.ctrl.SelectedHardwareID = ""
-	s.ctrl.RebuildScene()
+	s.ctrl.SetSelection(0, "", true)
 	camMarquee := s.ctrl.Camera
 	s.ipcMu.Unlock()
 	_, _, _ = s.renderViewportFrame(vp, physW, physH)
@@ -509,11 +505,9 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	s.ipcMu.Lock()
 	curSnap := s.ctrl.Store.Snapshot()
 	if len(curSnap.Geometry.Wings) > 0 {
-		s.ctrl.SelectedComp = uint32(len(curSnap.Geometry.Fuselages) + len(curSnap.Geometry.Wings))
-		s.ctrl.SelectedHardwareID = ""
+		s.ctrl.SetSelection(uint32(len(curSnap.Geometry.Fuselages)+len(curSnap.Geometry.Wings)), "", false)
 	} else if len(curSnap.Geometry.Fuselages) > 0 {
-		s.ctrl.SelectedComp = 1
-		s.ctrl.SelectedHardwareID = ""
+		s.ctrl.SetSelection(1, "", false)
 	}
 	s.ipcMu.Unlock()
 
@@ -555,7 +549,7 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 
 	// 6. Shortcuts & X-Ray check (X -> X-Ray, F -> Fit, Esc -> ClearSelection).
 	s.ipcMu.Lock()
-	s.ctrl.SelectedComp = 1
+	s.ctrl.SetSelection(1, "", false)
 	s.ctrl.Shading = swrast.ShadingMatte
 	s.ipcMu.Unlock()
 
@@ -573,7 +567,8 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	camFit := s.snapshotCamera()
 	_, _, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "Esc"}, physW, physH)
 	s.ipcMu.Lock()
-	escCleared := s.ctrl.SelectedComp == 0 && s.ctrl.SelectedHardwareID == ""
+	selCompEsc, selHWEsc := s.ctrl.GetSelection()
+	escCleared := selCompEsc == 0 && selHWEsc == ""
 	s.ipcMu.Unlock()
 
 	shortcutsPass := xrayEnabled && xrayRestored && escCleared && camFit.Distance > 0.5 && isFinite(camFit.Distance)
@@ -778,7 +773,8 @@ func (s *Server) executeHumanAction(
 			return HumanActionResult{}, false, "", err
 		}
 		s.ipcMu.Lock()
-		noSelection := s.ctrl.SelectedComp == 0 && s.ctrl.SelectedHardwareID == ""
+		selComp, selHW := s.ctrl.GetSelection()
+		noSelection := selComp == 0 && selHW == ""
 		deltaM, worldDispM, scaleM := vp.HumanGizmoDrag(axis, act.DxPx, act.DyPx, physW, physH, act.Shift)
 		s.ipcMu.Unlock()
 		if noSelection {
@@ -843,11 +839,10 @@ func (s *Server) executeHumanKey(rawKey string, details map[string]any) (bool, e
 
 	switch k {
 	case "delete", "backspace":
-		if s.ctrl.SelectedHardwareID != "" {
-			id := s.ctrl.SelectedHardwareID
-			removed := s.ctrl.RemoveHardware(id)
+		if _, hwID := s.ctrl.GetSelection(); hwID != "" {
+			removed := s.ctrl.RemoveHardware(hwID)
 			if removed {
-				s.ctrl.SelectedHardwareID = ""
+				s.ctrl.SetSelection(0, "", false)
 			}
 			details["deleted_hardware"] = removed
 			return removed, nil
@@ -867,11 +862,9 @@ func (s *Server) executeHumanKey(rawKey string, details map[string]any) (bool, e
 		return err == nil, nil
 
 	case "esc", "escape":
-		s.ctrl.SelectedComp = 0
-		s.ctrl.SelectedHardwareID = ""
 		s.ctrl.ActiveGizmoAxis = -1
 		s.multiSelectedIDs = nil
-		s.ctrl.RebuildScene()
+		s.ctrl.SetSelection(0, "", true)
 		details["cleared_selection"] = true
 		return false, nil
 
@@ -950,7 +943,7 @@ func (s *Server) buildTelemetryReport(
 	energies, physics := s.computeEnergiesAndPhysics()
 	selectedIDs := s.selectedIDs()
 	s.ipcMu.Lock()
-	selComp := s.ctrl.SelectedComp
+	selComp, _ := s.ctrl.GetSelection()
 	activeTab := s.ctrl.Mode.Key()
 	shading := shadingName(s.ctrl.Shading, s.ctrl.ShowRCSOverlay)
 	xray := s.ctrl.Shading == swrast.ShadingXRay
@@ -1135,8 +1128,8 @@ func (s *Server) selectedIDs() []string {
 		s.ipcMu.Unlock()
 		return out
 	}
-	hwID := s.ctrl.SelectedHardwareID
-	sel := int(s.ctrl.SelectedComp)
+	selComp, hwID := s.ctrl.GetSelection()
+	sel := int(selComp)
 	s.ipcMu.Unlock()
 	if hwID != "" {
 		return []string{"hw:" + hwID}

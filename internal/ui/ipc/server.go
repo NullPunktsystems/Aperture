@@ -244,11 +244,7 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 			"quad_view":   s.ctrl.QuadView,
 		}
 	case "ide.get_model":
-		cur := s.ctrl.Store.Snapshot()
-		var hw *hardware.HardwareLayout
-		if s.ctrl.LiveHardware != nil {
-			hw = s.ctrl.LiveHardware.Clone()
-		}
+		cur, hw := s.ctrl.ModelAndHardwareSnapshot()
 		resp.Result = map[string]any{
 			"revision_id": cur.Revision,
 			"model":       cur,
