@@ -503,41 +503,220 @@ func signPow(x, p float64) float64 {
 	return math.Pow(x, p)
 }
 
-func sampleContourYZ(pts [][2]float64, frac float64, closed bool) (float64, float64) {
-	n := len(pts)
+type contourArcTable struct {
+	pts    [][2]float64
+	cum    []float64
+	total  float64
+	closed bool
+}
+
+func cleanContourPoints(pts [][2]float64, closed bool) [][2]float64 {
+	clean := make([][2]float64, 0, len(pts))
+	for _, pt := range pts {
+		if math.IsNaN(pt[0]) || math.IsInf(pt[0], 0) || math.IsNaN(pt[1]) || math.IsInf(pt[1], 0) {
+			continue
+		}
+		if len(clean) > 0 {
+			prev := clean[len(clean)-1]
+			if math.Hypot(pt[0]-prev[0], pt[1]-prev[1]) <= 1e-9 {
+				continue
+			}
+		}
+		clean = append(clean, pt)
+	}
+	if closed && len(clean) > 1 {
+		first := clean[0]
+		last := clean[len(clean)-1]
+		if math.Hypot(last[0]-first[0], last[1]-first[1]) <= 1e-9 {
+			clean = clean[:len(clean)-1]
+		}
+	}
+	return clean
+}
+
+// normalizeClosedContourYZ sanitizes a closed 2D (Y, Z) contour so it has CCW
+// winding (positive signed area, matching +Y -> +Z -> -Y -> -Z) and starts
+// deterministically at top-dead-center (upper Y=0 crossing, or upper centroid Y
+// crossing if offset from Y=0).
+func normalizeClosedContourYZ(pts [][2]float64) [][2]float64 {
+	clean := cleanContourPoints(pts, true)
+	n := len(clean)
+	if n < 3 {
+		return clean
+	}
+
+	var area2 float64
+	minY, maxY := clean[0][0], clean[0][0]
+	for i := 0; i < n; i++ {
+		p0 := clean[i]
+		p1 := clean[(i+1)%n]
+		area2 += p0[0]*p1[1] - p1[0]*p0[1]
+		if p0[0] < minY {
+			minY = p0[0]
+		}
+		if p0[0] > maxY {
+			maxY = p0[0]
+		}
+	}
+	if area2 < 0 {
+		for i, j := 0, n-1; i < j; i, j = i+1, j-1 {
+			clean[i], clean[j] = clean[j], clean[i]
+		}
+	}
+
+	yTarget := 0.0
+	if minY > 1e-9 || maxY < -1e-9 {
+		yTarget = 0.5 * (minY + maxY)
+	}
+
+	foundCross := false
+	bestEdge := 0
+	bestT := 0.0
+	bestZ := math.Inf(-1)
+	for i := 0; i < n; i++ {
+		p0 := clean[i]
+		p1 := clean[(i+1)%n]
+		d0 := p0[0] - yTarget
+		d1 := p1[0] - yTarget
+		if math.Abs(d0) <= 1e-9 {
+			if !foundCross || p0[1] > bestZ {
+				foundCross = true
+				bestEdge = i
+				bestT = 0.0
+				bestZ = p0[1]
+			}
+			continue
+		}
+		if d0*d1 < 0 {
+			t := -d0 / (p1[0] - p0[0])
+			zCross := p0[1] + t*(p1[1]-p0[1])
+			if !foundCross || zCross > bestZ {
+				foundCross = true
+				bestEdge = i
+				bestT = t
+				bestZ = zCross
+			}
+		}
+	}
+	if !foundCross {
+		bestDist := math.Inf(1)
+		for i, p := range clean {
+			dist := math.Abs(p[0] - yTarget)
+			if p[1] > bestZ+1e-9 || (math.Abs(p[1]-bestZ) <= 1e-9 && dist < bestDist) {
+				bestEdge = i
+				bestT = 0.0
+				bestZ = p[1]
+				bestDist = dist
+			}
+		}
+	}
+
+	if bestT <= 1e-6 || bestT >= 1.0-1e-6 {
+		startIdx := bestEdge
+		if bestT >= 1.0-1e-6 {
+			startIdx = (bestEdge + 1) % n
+		}
+		if startIdx == 0 {
+			return clean
+		}
+		rot := make([][2]float64, n)
+		copy(rot, clean[startIdx:])
+		copy(rot[n-startIdx:], clean[:startIdx])
+		return rot
+	}
+
+	rot := make([][2]float64, 0, n+1)
+	rot = append(rot, [2]float64{yTarget, bestZ})
+	rot = append(rot, clean[bestEdge+1:]...)
+	rot = append(rot, clean[:bestEdge+1]...)
+	return rot
+}
+
+func newContourArcTable(pts [][2]float64, closed bool) contourArcTable {
+	var clean [][2]float64
+	if closed {
+		clean = normalizeClosedContourYZ(pts)
+	} else {
+		clean = cleanContourPoints(pts, false)
+	}
+	n := len(clean)
+	if n < 2 {
+		return contourArcTable{pts: clean, closed: closed}
+	}
+	nSegs := n - 1
+	if closed {
+		nSegs = n
+	}
+	cum := make([]float64, nSegs+1)
+	for i := 0; i < nSegs; i++ {
+		p0 := clean[i]
+		p1 := clean[(i+1)%n]
+		cum[i+1] = cum[i] + math.Hypot(p1[0]-p0[0], p1[1]-p0[1])
+	}
+	return contourArcTable{
+		pts:    clean,
+		cum:    cum,
+		total:  cum[nSegs],
+		closed: closed,
+	}
+}
+
+func (ct contourArcTable) sample(frac float64) (float64, float64) {
+	n := len(ct.pts)
 	if n == 0 {
 		return 0, 0
 	}
-	if n == 1 {
-		return pts[0][0], pts[0][1]
+	if n == 1 || ct.total <= 1e-12 {
+		return ct.pts[0][0], ct.pts[0][1]
 	}
-	if closed {
-		u := math.Mod(frac, 1.0)
+	var u float64
+	if ct.closed {
+		u = math.Mod(frac, 1.0)
 		if u < 0 {
 			u += 1.0
 		}
-		fIdx := u * float64(n)
-		i0 := int(math.Floor(fIdx)) % n
-		i1 := (i0 + 1) % n
-		t := fIdx - math.Floor(fIdx)
-		return pts[i0][0] + t*(pts[i1][0]-pts[i0][0]), pts[i0][1] + t*(pts[i1][1]-pts[i0][1])
+	} else {
+		if frac <= 0 {
+			return ct.pts[0][0], ct.pts[0][1]
+		}
+		if frac >= 1 {
+			return ct.pts[n-1][0], ct.pts[n-1][1]
+		}
+		u = frac
 	}
-	u := math.Max(0, math.Min(1, frac))
-	fIdx := u * float64(n-1)
-	i0 := int(math.Floor(fIdx))
-	if i0 >= n-1 {
-		return pts[n-1][0], pts[n-1][1]
+
+	target := u * ct.total
+	nSegs := len(ct.cum) - 1
+	lo, hi := 0, nSegs-1
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		if ct.cum[mid+1] < target {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
 	}
-	t := fIdx - float64(i0)
-	return pts[i0][0] + t*(pts[i0+1][0]-pts[i0][0]), pts[i0][1] + t*(pts[i0+1][1]-pts[i0][1])
+	segLen := ct.cum[lo+1] - ct.cum[lo]
+	p0 := ct.pts[lo]
+	p1 := ct.pts[(lo+1)%n]
+	if segLen <= 1e-12 {
+		return p0[0], p0[1]
+	}
+	t := (target - ct.cum[lo]) / segLen
+	return p0[0] + t*(p1[0]-p0[0]), p0[1] + t*(p1[1]-p0[1])
+}
+
+func sampleContourYZ(pts [][2]float64, frac float64, closed bool) (float64, float64) {
+	return newContourArcTable(pts, closed).sample(frac)
 }
 
 // EvaluateFuselageSectionPoint computes the local (Y, Z) coordinates on a fuselage
 // cross-section contour at polar angle theta (radians, 0 = +Y right, pi/2 = +Z top).
-// When s.ContourYZ has at least 3 vertices, it smoothly samples the freeform contour.
+// When s.ContourYZ has at least 3 vertices, it smoothly resamples the normalized
+// CCW freeform contour by arc length anchored at top-dead-center (theta = pi/2).
 func EvaluateFuselageSectionPoint(s model.FuselageSection, theta float64) (float64, float64) {
 	if len(s.ContourYZ) >= 3 {
-		return sampleContourYZ(s.ContourYZ, theta/(2.0*math.Pi), true)
+		return sampleContourYZ(s.ContourYZ, (theta-math.Pi*0.5)/(2.0*math.Pi), true)
 	}
 	rx := math.Max(s.Width*0.5, 0.005)
 	rz := math.Max(s.Height*0.5, 0.005)
@@ -560,6 +739,39 @@ func EvaluateFuselageSectionPoint(s model.FuselageSection, theta float64) (float
 	}
 	inv := 2.0 / exp
 	return rx * signPow(ct, inv), rz * signPow(st, inv)
+}
+
+func evalClosedSectionYZ(s model.FuselageSection, nSeg int, arcLenParam bool) [][2]float64 {
+	out := make([][2]float64, nSeg)
+	if len(s.ContourYZ) >= 3 {
+		tbl := newContourArcTable(s.ContourYZ, true)
+		for k := 0; k < nSeg; k++ {
+			y, z := tbl.sample(float64(k) / float64(nSeg))
+			out[k] = [2]float64{y, z}
+		}
+		return out
+	}
+	if arcLenParam && s.Shape != "point" && s.Width > 0.02 && s.Height > 0.02 {
+		const denseSegs = 256
+		dense := make([][2]float64, denseSegs)
+		for k := 0; k < denseSegs; k++ {
+			th := math.Pi*0.5 + 2.0*math.Pi*float64(k)/float64(denseSegs)
+			y, z := EvaluateFuselageSectionPoint(s, th)
+			dense[k] = [2]float64{y, z}
+		}
+		tbl := newContourArcTable(dense, true)
+		for k := 0; k < nSeg; k++ {
+			y, z := tbl.sample(float64(k) / float64(nSeg))
+			out[k] = [2]float64{y, z}
+		}
+		return out
+	}
+	for k := 0; k < nSeg; k++ {
+		th := math.Pi*0.5 + 2.0*math.Pi*float64(k)/float64(nSeg)
+		y, z := EvaluateFuselageSectionPoint(s, th)
+		out[k] = [2]float64{y, z}
+	}
+	return out
 }
 
 func evaluateSectionArcPoint(s model.FuselageSection, frac, startRad, endRad float64, open bool) (float64, float64) {
@@ -828,14 +1040,18 @@ func newClosedRunSplines(secs []model.FuselageSection, nSeg int) fuselageRunSpli
 		anyContour: anyContour,
 	}
 	if anyContour {
+		secRings := make([][][2]float64, n)
+		for i, s := range secs {
+			secRings[i] = evalClosedSectionYZ(s, nSeg, true)
+		}
 		rs.ySplines = make([]monoCubicSpline, nSeg)
 		rs.zSplines = make([]monoCubicSpline, nSeg)
 		ys := make([]float64, n)
 		zs := make([]float64, n)
 		for k := 0; k < nSeg; k++ {
-			th := 2.0 * math.Pi * float64(k) / float64(nSeg)
-			for i, s := range secs {
-				ys[i], zs[i] = EvaluateFuselageSectionPoint(s, th)
+			for i := range secs {
+				ys[i] = secRings[i][k][0]
+				zs[i] = secRings[i][k][1]
 			}
 			yCopy := append([]float64(nil), ys...)
 			zCopy := append([]float64(nil), zs...)
@@ -888,7 +1104,7 @@ func (rs *fuselageRunSplines) evalClosedRing(origin math3d.Vec3, bay int, t floa
 	}
 
 	for k := 0; k < nSeg; k++ {
-		th := 2.0 * math.Pi * float64(k) / float64(nSeg)
+		th := math.Pi*0.5 + 2.0*math.Pi*float64(k)/float64(nSeg)
 		y, z := EvaluateFuselageSectionPoint(sec0, th)
 		if blendShape {
 			y1, z1 := EvaluateFuselageSectionPoint(sec1, th)
@@ -1292,6 +1508,103 @@ func appendMixedOpenClosedFuselage(
 		}
 		*panelID++
 	}
+	appendCoamingTransition := func(
+		s model.FuselageSection,
+		startDeg, endDeg, openRunLen float64,
+		outer, inner []math3d.Vec3,
+		faceAft bool,
+	) {
+		complementSpanDeg := (startDeg + 360.0) - endDeg
+		if complementSpanDeg <= 1.0 || complementSpanDeg >= 359.0 {
+			appendBulkhead(s, inner, faceAft)
+			return
+		}
+		recessDist := math.Min(0.12, openRunLen*0.18)
+		recessSign := 1.0
+		if !faceAft {
+			recessSign = -1.0
+		}
+
+		xB := f.OriginCAD.X + s.StationX
+		upperOut := make([]math3d.Vec3, nArc+1)
+		bevelMid := make([]math3d.Vec3, nArc+1)
+		sillIn := make([]math3d.Vec3, nArc+1)
+
+		upperOut[0] = outer[nArc]
+		upperOut[nArc] = outer[0]
+		for k := 1; k < nArc; k++ {
+			u := float64(k) / float64(nArc)
+			th := (endDeg + u*complementSpanDeg) * math.Pi / 180.0
+			y, z := EvaluateFuselageSectionPoint(s, th)
+			upperOut[k] = math3d.Vec3{
+				X: xB,
+				Y: f.OriginCAD.Y + y,
+				Z: f.OriginCAD.Z + s.CenterZ + z,
+			}
+		}
+
+		for k := 0; k <= nArc; k++ {
+			u := float64(k) / float64(nArc)
+			sinU := math.Sin(math.Pi * u)
+			sillY := inner[nArc].Y + u*(inner[0].Y-inner[nArc].Y)
+			sillZ := inner[nArc].Z + u*(inner[0].Z-inner[nArc].Z)
+			sillIn[k] = math3d.Vec3{
+				X: xB + recessSign*recessDist*sinU,
+				Y: sillY,
+				Z: sillZ,
+			}
+			bevelMid[k] = math3d.Vec3{
+				X: xB + recessSign*recessDist*0.45*sinU,
+				Y: 0.5 * (upperOut[k].Y + sillIn[k].Y),
+				Z: sillIn[k].Z + 0.62*(upperOut[k].Z-sillIn[k].Z),
+			}
+		}
+
+		// 2-step sloped/beveled coaming collar sealing the exposed closed upper arch
+		// cleanly down to the recessed inner cockpit sill.
+		for k := 0; k < nArc; k++ {
+			if faceAft {
+				appendQuad(mb, upperOut[k], upperOut[k+1], bevelMid[k+1], bevelMid[k], compID, panelID)
+				appendQuad(mb, bevelMid[k], bevelMid[k+1], sillIn[k+1], sillIn[k], compID, panelID)
+			} else {
+				appendQuad(mb, upperOut[k], bevelMid[k], bevelMid[k+1], upperOut[k+1], compID, panelID)
+				appendQuad(mb, bevelMid[k], sillIn[k], sillIn[k+1], bevelMid[k+1], compID, panelID)
+			}
+		}
+
+		// Flush lower bulkhead below the coaming sill + underside of the recessed glare-shield lip.
+		bulkheadCenter := math3d.Vec3{
+			X: xB,
+			Y: f.OriginCAD.Y,
+			Z: f.OriginCAD.Z + s.CenterZ,
+		}
+		pid := *panelID
+		for k := 0; k < nArc; k++ {
+			if faceAft {
+				appendTri(mb, bulkheadCenter, sillIn[k], sillIn[k+1], compID, pid)
+				appendTri(mb, bulkheadCenter, inner[k], inner[k+1], compID, pid)
+			} else {
+				appendTri(mb, bulkheadCenter, sillIn[k+1], sillIn[k], compID, pid)
+				appendTri(mb, bulkheadCenter, inner[k+1], inner[k], compID, pid)
+			}
+		}
+		*panelID++
+	}
+	flangeW := math.Min(thickness*0.45, 0.018)
+	flangeDrop := math.Min(thickness*0.40, 0.016)
+	coamingFlangePts := func(inPt math3d.Vec3, inwardSign float64) (flange, ret math3d.Vec3) {
+		flange = math3d.Vec3{
+			X: inPt.X,
+			Y: inPt.Y + inwardSign*flangeW,
+			Z: inPt.Z - flangeDrop*0.25,
+		}
+		ret = math3d.Vec3{
+			X: inPt.X,
+			Y: inPt.Y,
+			Z: inPt.Z - flangeDrop,
+		}
+		return flange, ret
+	}
 
 	n := len(f.Sections)
 	spanOpen := make([]bool, n-1)
@@ -1362,12 +1675,34 @@ func appendMixedOpenClosedFuselage(
 
 		rs := newOpenRunSplines(runSecs, startDegs, endDegs, nArc)
 		prevOut, prevIn := rs.evalOpenArcPair(f.OriginCAD, 0, 0.0, startDegs[0], endDegs[0], thickness, nArc)
+		openRunLen := math.Abs(runSecs[m-1].StationX - runSecs[0].StationX)
 
-		// Forward bulkhead when transitioning from closed -> open
-		appendBulkhead(runSecs[0], prevIn, true)
-		for k := 0; k < nArc; k++ {
-			appendQuad(mb, prevIn[k], prevIn[k+1], prevOut[k+1], prevOut[k], compID, panelID)
+		// Forward transition: seamless sloped coaming collar when preceded by a closed run,
+		// or simple end-cap bulkhead when the fuselage begins open.
+		if runStart > 0 {
+			appendCoamingTransition(
+				runSecs[0],
+				startDegs[0],
+				endDegs[0],
+				openRunLen,
+				prevOut,
+				prevIn,
+				true,
+			)
+		} else {
+			appendBulkhead(runSecs[0], prevIn, true)
+			for k := 0; k < nArc; k++ {
+				appendQuad(mb, prevIn[k], prevIn[k+1], prevOut[k+1], prevOut[k], compID, panelID)
+			}
 		}
+
+		// Close front triangular ends of the longitudinal coaming trim flanges.
+		pLFlange, pLRet := coamingFlangePts(prevIn[0], 1.0)
+		pRFlange, pRRet := coamingFlangePts(prevIn[nArc], -1.0)
+		pidFlange := *panelID
+		appendTri(mb, prevIn[0], pLRet, pLFlange, compID, pidFlange)
+		appendTri(mb, prevIn[nArc], pRFlange, pRRet, compID, pidFlange)
+		*panelID++
 
 		kL := nArc / 4
 		kR := nArc - kL
@@ -1384,21 +1719,51 @@ func appendMixedOpenClosedFuselage(
 					// Inner cockpit wall (inward CCW)
 					appendQuad(mb, prevIn[k+1], prevIn[k], curIn[k], curIn[k+1], compID, panelID)
 				}
-				// Longitudinal cockpit coaming rim caps
+				// Longitudinal cockpit coaming rim caps + subtle inward trim flanges sealed to inner wall
 				appendQuad(mb, prevIn[0], prevOut[0], curOut[0], curIn[0], compID, panelID)
 				appendQuad(mb, prevOut[nArc], prevIn[nArc], curIn[nArc], curOut[nArc], compID, panelID)
+
+				cLFlange, cLRet := coamingFlangePts(curIn[0], 1.0)
+				appendQuad(mb, pLFlange, prevIn[0], curIn[0], cLFlange, compID, panelID)
+				appendQuad(mb, pLRet, pLFlange, cLFlange, cLRet, compID, panelID)
+
+				cRFlange, cRRet := coamingFlangePts(curIn[nArc], -1.0)
+				appendQuad(mb, prevIn[nArc], pRFlange, cRFlange, curIn[nArc], compID, panelID)
+				appendQuad(mb, pRFlange, pRRet, cRRet, cRFlange, compID, panelID)
+
 				// Recessed inner cockpit tub floor spanning lower quarter points
 				if kR > kL {
 					appendQuad(mb, prevIn[kL], curIn[kL], curIn[kR], prevIn[kR], compID, panelID)
 				}
 				prevOut, prevIn = curOut, curIn
+				pLFlange, pLRet = cLFlange, cLRet
+				pRFlange, pRRet = cRFlange, cRRet
 			}
 		}
 
-		// Aft bulkhead when transitioning from open -> closed
-		appendBulkhead(runSecs[m-1], prevIn, false)
-		for k := 0; k < nArc; k++ {
-			appendQuad(mb, prevOut[k], prevOut[k+1], prevIn[k+1], prevIn[k], compID, panelID)
+		// Close aft triangular ends of the longitudinal coaming trim flanges.
+		pidFlange = *panelID
+		appendTri(mb, prevIn[0], pLFlange, pLRet, compID, pidFlange)
+		appendTri(mb, prevIn[nArc], pRRet, pRFlange, compID, pidFlange)
+		*panelID++
+
+		// Aft transition: seamless sloped coaming collar when followed by a closed run,
+		// or simple end-cap bulkhead when the fuselage ends open.
+		if runEnd < n-2 {
+			appendCoamingTransition(
+				runSecs[m-1],
+				startDegs[m-1],
+				endDegs[m-1],
+				openRunLen,
+				prevOut,
+				prevIn,
+				false,
+			)
+		} else {
+			appendBulkhead(runSecs[m-1], prevIn, false)
+			for k := 0; k < nArc; k++ {
+				appendQuad(mb, prevOut[k], prevOut[k+1], prevIn[k+1], prevIn[k], compID, panelID)
+			}
 		}
 
 		runStart = runEnd + 1
@@ -1420,6 +1785,15 @@ func appendMixedOpenClosedFuselage(
 	}
 }
 
+func fuselageHasContour(f model.FuselageSpec) bool {
+	for _, s := range f.Sections {
+		if len(s.ContourYZ) >= 3 {
+			return true
+		}
+	}
+	return false
+}
+
 // appendClosedCap closes a closed fuselage nose (-X) or aft (+X) station ring
 // with an outward-CCW triangle fan to the section centerline.
 func appendClosedCap(
@@ -1431,7 +1805,7 @@ func appendClosedCap(
 	compID uint32,
 	panelID *uint32,
 ) {
-	if s.Width <= 1e-4 || s.Height <= 1e-4 || nSeg < 3 {
+	if nSeg < 3 || (len(s.ContourYZ) < 3 && (s.Width <= 1e-4 || s.Height <= 1e-4)) {
 		return
 	}
 	x := f.OriginCAD.X + s.StationX
@@ -1440,14 +1814,13 @@ func appendClosedCap(
 		Y: f.OriginCAD.Y,
 		Z: f.OriginCAD.Z + s.CenterZ,
 	}
+	yz := evalClosedSectionYZ(s, nSeg, fuselageHasContour(f))
 	ring := make([]math3d.Vec3, nSeg)
 	for k := 0; k < nSeg; k++ {
-		th := 2.0 * math.Pi * float64(k) / float64(nSeg)
-		y, z := EvaluateFuselageSectionPoint(s, th)
 		ring[k] = math3d.Vec3{
 			X: x,
-			Y: f.OriginCAD.Y + y,
-			Z: f.OriginCAD.Z + s.CenterZ + z,
+			Y: f.OriginCAD.Y + yz[k][0],
+			Z: f.OriginCAD.Z + s.CenterZ + yz[k][1],
 		}
 	}
 	pid := *panelID
@@ -1462,8 +1835,9 @@ func appendClosedCap(
 	*panelID++
 }
 
-// appendFuselageEndShroud lofts a thin inward-stepping shroud tunnel at an open
-// aft exhaust or forward nose intake station (omitting any flat disc cap).
+// appendFuselageEndShroud lofts an aerodynamic multi-step lip (smooth rounded
+// intake cowl on OpenNose, crisp machined bevel on OpenAft) transitioning into
+// a recessed internal shroud tunnel (omitting any flat disc cap).
 func appendFuselageEndShroud(
 	mb *MeshBuffer,
 	f model.FuselageSpec,
@@ -1473,7 +1847,7 @@ func appendFuselageEndShroud(
 	compID uint32,
 	panelID *uint32,
 ) {
-	if s.Width <= 0.02 || s.Height <= 0.02 {
+	if nSeg < 3 || (len(s.ContourYZ) < 3 && (s.Width <= 0.02 || s.Height <= 0.02)) {
 		return
 	}
 	fusLen := math.Abs(f.Sections[len(f.Sections)-1].StationX - f.Sections[0].StationX)
@@ -1491,6 +1865,7 @@ func appendFuselageEndShroud(
 	if thick <= 0 {
 		thick = 0.035
 	}
+	lipLen := math.Min(thick*1.10, depth*0.30)
 
 	xEnd := f.OriginCAD.X + s.StationX
 	xDeep := xEnd - depth
@@ -1498,38 +1873,71 @@ func appendFuselageEndShroud(
 		xDeep = xEnd + depth
 	}
 
-	outer := make([]math3d.Vec3, nSeg)
-	innerLip := make([]math3d.Vec3, nSeg)
-	innerDeep := make([]math3d.Vec3, nSeg)
+	type lipProfileRing struct {
+		x         float64
+		insetFrac float64
+		useDeep   bool
+	}
+	var profile []lipProfileRing
+	if isAft {
+		// Crisp 2-step beveled nozzle lip: outer 45-deg chamfer -> flat trailing rim -> inner bevel -> shroud tunnel
+		profile = []lipProfileRing{
+			{x: xEnd, insetFrac: 0.0},
+			{x: xEnd + lipLen*0.42, insetFrac: 0.42},
+			{x: xEnd + lipLen*0.42, insetFrac: 0.78},
+			{x: xEnd + lipLen*0.08, insetFrac: 1.00},
+			{x: xDeep, insetFrac: 1.00, useDeep: true},
+		}
+	} else {
+		// Smooth rounded aerodynamic intake cowl edge curving cleanly into the intake throat
+		xThroat := math.Min(xEnd+lipLen*0.35, xDeep-1e-3)
+		profile = []lipProfileRing{
+			{x: xEnd, insetFrac: 0.0},
+			{x: xEnd - lipLen*0.32, insetFrac: 0.18},
+			{x: xEnd - lipLen*0.38, insetFrac: 0.58},
+			{x: xEnd - lipLen*0.16, insetFrac: 0.92},
+			{x: xThroat, insetFrac: 1.00},
+			{x: xDeep, insetFrac: 1.00, useDeep: true},
+		}
+	}
+
+	yz := evalClosedSectionYZ(s, nSeg, fuselageHasContour(f))
+	rings := make([][]math3d.Vec3, len(profile))
+	for r := range profile {
+		rings[r] = make([]math3d.Vec3, nSeg)
+	}
 	for k := 0; k < nSeg; k++ {
-		th := 2.0 * math.Pi * float64(k) / float64(nSeg)
-		y, z := EvaluateFuselageSectionPoint(s, th)
+		y, z := yz[k][0], yz[k][1]
 		rad := math.Hypot(y, z)
 		insetLip := math.Min(thick, rad*0.35)
 		insetDeep := math.Min(thick*1.20, rad*0.42)
-		yl, zl := y, z
-		yd, zd := y, z
-		if rad > 1e-6 {
-			sl := (rad - insetLip) / rad
-			sd := (rad - insetDeep) / rad
-			yl, zl = y*sl, z*sl
-			yd, zd = y*sd, z*sd
+		for r, pr := range profile {
+			inset := insetLip * pr.insetFrac
+			if pr.useDeep {
+				inset = insetDeep
+			}
+			yr, zr := y, z
+			if rad > 1e-6 && inset > 0 {
+				sc := (rad - inset) / rad
+				yr, zr = y*sc, z*sc
+			}
+			rings[r][k] = math3d.Vec3{
+				X: pr.x,
+				Y: f.OriginCAD.Y + yr,
+				Z: f.OriginCAD.Z + s.CenterZ + zr,
+			}
 		}
-		outer[k] = math3d.Vec3{X: xEnd, Y: f.OriginCAD.Y + y, Z: f.OriginCAD.Z + s.CenterZ + z}
-		innerLip[k] = math3d.Vec3{X: xEnd, Y: f.OriginCAD.Y + yl, Z: f.OriginCAD.Z + s.CenterZ + zl}
-		innerDeep[k] = math3d.Vec3{X: xDeep, Y: f.OriginCAD.Y + yd, Z: f.OriginCAD.Z + s.CenterZ + zd}
 	}
 
-	for k := 0; k < nSeg; k++ {
-		kn := (k + 1) % nSeg
-		if isAft {
-			// Aft rim lip facing +X, inner tunnel wall facing radially inward
-			appendQuad(mb, outer[k], outer[kn], innerLip[kn], innerLip[k], compID, panelID)
-			appendQuad(mb, innerLip[k], innerLip[kn], innerDeep[kn], innerDeep[k], compID, panelID)
-		} else {
-			// Forward rim lip facing -X, inner intake tunnel wall facing radially inward
-			appendQuad(mb, outer[kn], outer[k], innerLip[k], innerLip[kn], compID, panelID)
-			appendQuad(mb, innerLip[kn], innerLip[k], innerDeep[k], innerDeep[kn], compID, panelID)
+	for r := 0; r < len(rings)-1; r++ {
+		a, b := rings[r], rings[r+1]
+		for k := 0; k < nSeg; k++ {
+			kn := (k + 1) % nSeg
+			if isAft {
+				appendQuad(mb, a[k], a[kn], b[kn], b[k], compID, panelID)
+			} else {
+				appendQuad(mb, a[kn], a[k], b[k], b[kn], compID, panelID)
+			}
 		}
 	}
 }

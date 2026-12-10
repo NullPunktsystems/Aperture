@@ -279,3 +279,279 @@ func TestAppendWingSweepZeroPreservedOffsetCADAnd90DegClamp(t *testing.T) {
 		}
 	}
 }
+
+func assertFiniteMeshAndNormals(t *testing.T, mb *MeshBuffer, label string) {
+	t.Helper()
+	if mb == nil || mb.TriangleCount() == 0 {
+		t.Fatalf("%s: expected non-empty mesh", label)
+	}
+	for i, v := range mb.Positions {
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			t.Fatalf("%s: non-finite position[%d] = %v", label, i, v)
+		}
+	}
+	for i, v := range mb.Normals {
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			t.Fatalf("%s: non-finite normal[%d] = %v", label, i, v)
+		}
+	}
+	if len(mb.SmoothNormals) != mb.TriangleCount()*3 {
+		t.Fatalf("%s: SmoothNormals len = %d, want %d", label, len(mb.SmoothNormals), mb.TriangleCount()*3)
+	}
+	for i, n := range mb.SmoothNormals {
+		nx, ny, nz := float64(n[0]), float64(n[1]), float64(n[2])
+		l := math.Sqrt(nx*nx + ny*ny + nz*nz)
+		if math.IsNaN(l) || math.IsInf(l, 0) || math.Abs(l-1.0) > 1e-3 {
+			t.Fatalf("%s: invalid SmoothNormals[%d] = %v (len=%.5f)", label, i, n, l)
+		}
+	}
+}
+
+func TestSeamlessMixedCockpitCoamingWithCanopy(t *testing.T) {
+	t.Parallel()
+
+	fus := model.FuselageSpec{
+		ID:              "fighter_fus",
+		Name:            "Fighter Fuselage",
+		Role:            "fuselage",
+		ShellThicknessM: 0.04,
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, CenterZ: 0.0, Width: 0.12, Height: 0.12, Shape: "ellipse"},
+			{StationX: 2.0, CenterZ: 0.0, Width: 1.20, Height: 0.96, Shape: "chine", ExpTop: 2.0, ExpBot: 2.0},
+			{StationX: 2.2, CenterZ: 0.0, Width: 1.24, Height: 1.00, Shape: "chine", ExpTop: 2.0, ExpBot: 2.0, OpenLoop: true, OpenArcStartDeg: 180, OpenArcEndDeg: 360},
+			{StationX: 4.8, CenterZ: 0.0, Width: 1.32, Height: 1.06, Shape: "chine", ExpTop: 2.0, ExpBot: 2.0, OpenLoop: true, OpenArcStartDeg: 180, OpenArcEndDeg: 360},
+			{StationX: 5.0, CenterZ: 0.0, Width: 1.34, Height: 1.08, Shape: "chine", ExpTop: 2.0, ExpBot: 2.0},
+			{StationX: 11.0, CenterZ: 0.0, Width: 0.90, Height: 0.85, Shape: "ellipse"},
+		},
+	}
+	canopy := model.FuselageSpec{
+		ID:        "canopy",
+		Name:      "Bubble Canopy",
+		Role:      "canopy",
+		OriginCAD: math3d.Vec3{X: 2.2, Y: 0.0, Z: 0.0},
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, CenterZ: 0.0, Width: 1.24, Height: 0.40, Shape: "ellipse"},
+			{StationX: 1.3, CenterZ: 0.0, Width: 1.28, Height: 0.90, Shape: "ellipse"},
+			{StationX: 2.6, CenterZ: 0.0, Width: 1.32, Height: 0.40, Shape: "ellipse"},
+		},
+	}
+
+	mb := BuildAircraftPreviewMesh(&model.AircraftModel{
+		Geometry: model.GeometryTree{Fuselages: []model.FuselageSpec{fus, canopy}},
+	})
+	assertFiniteMeshAndNormals(t, mb, "mixed_cockpit_with_canopy")
+
+	// Inspect fuselage component (compID == 1) specifically.
+	var fwdCollarTris, aftCollarTris, flangeTris int
+	for tri := 0; tri < mb.TriangleCount(); tri++ {
+		if mb.ComponentID[tri] != 1 {
+			continue
+		}
+		i0, i1, i2 := mb.Indices[tri*3], mb.Indices[tri*3+1], mb.Indices[tri*3+2]
+		p0 := math3d.Vec3{X: float64(mb.Positions[i0*3]), Y: float64(mb.Positions[i0*3+1]), Z: float64(mb.Positions[i0*3+2])}
+		p1 := math3d.Vec3{X: float64(mb.Positions[i1*3]), Y: float64(mb.Positions[i1*3+1]), Z: float64(mb.Positions[i1*3+2])}
+		p2 := math3d.Vec3{X: float64(mb.Positions[i2*3]), Y: float64(mb.Positions[i2*3+1]), Z: float64(mb.Positions[i2*3+2])}
+		n := p1.Sub(p0).Cross(p2.Sub(p0))
+		if n.Norm() <= 1e-12 {
+			continue
+		}
+		nUnit := n.Normalized()
+		c := p0.Add(p1).Add(p2).Scale(1.0 / 3.0)
+
+		// 1. No vertical flat bulkhead slab sticking up above the coaming rim (Z > 0.02) at X=2.2 or X=4.8.
+		if math.Abs(p0.X-2.2) < 1e-3 && math.Abs(p1.X-2.2) < 1e-3 && math.Abs(p2.X-2.2) < 1e-3 && c.Z > 0.02 {
+			t.Fatalf("vertical bulkhead slab protrudes above coaming rim at X=2.2: centroid=%+v", c)
+		}
+		if math.Abs(p0.X-4.8) < 1e-3 && math.Abs(p1.X-4.8) < 1e-3 && math.Abs(p2.X-4.8) < 1e-3 && c.Z > 0.02 {
+			t.Fatalf("vertical bulkhead slab protrudes above coaming rim at X=4.8: centroid=%+v", c)
+		}
+
+		// 2. Interior of open cockpit (beyond the 12cm sloped coaming collars) must stay at or below the sill (Z <= 0.005).
+		if c.X > 2.34 && c.X < 4.66 && c.Z > 0.005 {
+			t.Fatalf("fuselage geometry protrudes above cockpit sill at centroid=%+v", c)
+		}
+
+		// 3. Forward sloped coaming collar (2.2 < X < 2.33, Z > 0.02) must face aft (+X) and upward (+Z).
+		if c.X > 2.201 && c.X < 2.33 && c.Z > 0.02 {
+			if nUnit.X <= 0 || nUnit.Z <= 0 {
+				t.Fatalf("forward coaming collar tri %d has inward/inverted normal %+v at %+v", tri, nUnit, c)
+			}
+			fwdCollarTris++
+		}
+		// 4. Aft sloped coaming collar (4.67 < X < 4.799, Z > 0.02) must face forward (-X) and upward (+Z).
+		if c.X > 4.67 && c.X < 4.799 && c.Z > 0.02 {
+			if nUnit.X >= 0 || nUnit.Z <= 0 {
+				t.Fatalf("aft coaming collar tri %d has inward/inverted normal %+v at %+v", tri, nUnit, c)
+			}
+			aftCollarTris++
+		}
+		// 5. Longitudinal coaming trim flanges sit just below sill Z in [-0.02, 0.0] along the inner sills.
+		if c.X > 2.4 && c.X < 4.6 && c.Z < -0.001 && c.Z > -0.02 && math.Abs(c.Y) > 0.50 {
+			flangeTris++
+		}
+	}
+
+	if fwdCollarTris < fuselageOpenSegs*2 {
+		t.Fatalf("expected sealed forward sloped coaming collar tris >= %d, got %d", fuselageOpenSegs*2, fwdCollarTris)
+	}
+	if aftCollarTris < fuselageOpenSegs*2 {
+		t.Fatalf("expected sealed aft sloped coaming collar tris >= %d, got %d", fuselageOpenSegs*2, aftCollarTris)
+	}
+	if flangeTris == 0 {
+		t.Fatalf("expected longitudinal coaming trim flange triangles along cockpit sills, got 0")
+	}
+}
+
+func TestContourYZArcLengthBlendedBodyLofting(t *testing.T) {
+	t.Parallel()
+
+	// Build a 24-point twin-dorsal-hump ContourYZ (valley at Y=0, humps at Y=±0.45)
+	// intentionally in CW order and starting at the bottom belly to verify deterministic
+	// CCW normalization and top-dead-center seam alignment.
+	const nTwin = 24
+	twinCW := make([][2]float64, nTwin)
+	for k := 0; k < nTwin; k++ {
+		// Start at bottom (-pi/2) and walk CW (-theta)
+		th := -math.Pi*0.5 - 2.0*math.Pi*float64(k)/float64(nTwin)
+		y := 0.95 * math.Cos(th)
+		z := 0.55 * math.Sin(th)
+		if z > 0 {
+			// Twin dorsal engine humps peaking at |Y| ~ 0.45 with a centerline valley at Y=0
+			hump := 0.22 * math.Exp(-math.Pow((math.Abs(y)-0.45)/0.22, 2))
+			z += hump
+		}
+		twinCW[k] = [2]float64{y, z}
+	}
+
+	// Verify normalized closed contour starts at deterministic TDC (Y ≈ 0, Z > 0).
+	yTDC, zTDC := sampleContourYZ(twinCW, 0.0, true)
+	if math.Abs(yTDC) > 1e-6 || zTDC <= 0.4 {
+		t.Fatalf("sampleContourYZ(u=0) = (%.5f, %.5f), want TDC (Y≈0, Z>0.4)", yTDC, zTDC)
+	}
+	// Verify EvaluateFuselageSectionPoint(theta = pi/2) hits the exact same TDC seam.
+	yEval, zEval := EvaluateFuselageSectionPoint(model.FuselageSection{ContourYZ: twinCW}, math.Pi*0.5)
+	if math.Abs(yEval-yTDC) > 1e-6 || math.Abs(zEval-zTDC) > 1e-6 {
+		t.Fatalf("EvaluateFuselageSectionPoint(pi/2) = (%.5f, %.5f), want TDC (%.5f, %.5f)", yEval, zEval, yTDC, zTDC)
+	}
+
+	// Loft point -> superellipse -> twin-hump CW ContourYZ -> 16-pt oval CCW ContourYZ.
+	aftCCW := make([][2]float64, 16)
+	for k := 0; k < 16; k++ {
+		th := 2.0 * math.Pi * float64(k) / 16.0
+		aftCCW[k] = [2]float64{0.75 * math.Cos(th), 0.45 * math.Sin(th)}
+	}
+	fus := model.FuselageSpec{
+		ID:   "blended_body",
+		Name: "Blended Body",
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, Width: 0.0, Height: 0.0, Shape: "point"},
+			{StationX: 2.5, Width: 1.4, Height: 0.9, Shape: "superellipse", ExpTop: 2.4, ExpBot: 2.0},
+			{StationX: 6.0, Width: 1.9, Height: 1.3, ContourYZ: twinCW},
+			{StationX: 10.0, Width: 1.5, Height: 0.9, ContourYZ: aftCCW},
+		},
+	}
+
+	mb := BuildAircraftPreviewMesh(&model.AircraftModel{
+		Geometry: model.GeometryTree{Fuselages: []model.FuselageSpec{fus}},
+	})
+	assertFiniteMeshAndNormals(t, mb, "blended_body_contour_yz")
+
+	// Verify zero twisted quads / zero degenerate normals on side loft faces.
+	var sideTris int
+	for tri := 0; tri < mb.TriangleCount(); tri++ {
+		i0, i1, i2 := mb.Indices[tri*3], mb.Indices[tri*3+1], mb.Indices[tri*3+2]
+		p0 := math3d.Vec3{X: float64(mb.Positions[i0*3]), Y: float64(mb.Positions[i0*3+1]), Z: float64(mb.Positions[i0*3+2])}
+		p1 := math3d.Vec3{X: float64(mb.Positions[i1*3]), Y: float64(mb.Positions[i1*3+1]), Z: float64(mb.Positions[i1*3+2])}
+		p2 := math3d.Vec3{X: float64(mb.Positions[i2*3]), Y: float64(mb.Positions[i2*3+1]), Z: float64(mb.Positions[i2*3+2])}
+		n := p1.Sub(p0).Cross(p2.Sub(p0))
+		if n.Norm() <= 1e-12 {
+			t.Fatalf("degenerate zero-area triangle %d in blended-body loft", tri)
+		}
+		// Skip flat aft end-cap at X = 10.0
+		if math.Abs(p0.X-10.0) < 1e-4 && math.Abs(p1.X-10.0) < 1e-4 && math.Abs(p2.X-10.0) < 1e-4 {
+			continue
+		}
+		// Skip nose cap at X = 0.0
+		if math.Abs(p0.X) < 1e-4 && math.Abs(p1.X) < 1e-4 && math.Abs(p2.X) < 1e-4 {
+			continue
+		}
+		c := p0.Add(p1).Add(p2).Scale(1.0 / 3.0)
+		// Radial check in YZ plane (note: in the slight twin-hump valley the normal still points +Z outward)
+		radial := math3d.Vec3{X: 0, Y: c.Y, Z: c.Z}
+		if radial.Norm() > 0.05 && n.Dot(radial) <= 0 {
+			t.Fatalf("twisted/inward side triangle %d at centroid=%+v: normal=%+v dot radial=%.5f", tri, c, n.Normalized(), n.Dot(radial))
+		}
+		sideTris++
+	}
+	if sideTris < fuselageClosedSegs*10 {
+		t.Fatalf("expected rich blended-body loft side triangles, got %d", sideTris)
+	}
+}
+
+func TestOpenNoseAndOpenAftAerodynamicShroudLipsWatertight(t *testing.T) {
+	t.Parallel()
+
+	fus := model.FuselageSpec{
+		ID:              "jet_nacelle",
+		Name:            "Jet Nacelle",
+		OpenNose:        true,
+		OpenAft:         true,
+		ShellThicknessM: 0.04,
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, Width: 1.0, Height: 1.0, Shape: "ellipse"},
+			{StationX: 2.0, Width: 1.2, Height: 1.2, Shape: "ellipse"},
+			{StationX: 4.0, Width: 0.9, Height: 0.9, Shape: "ellipse"},
+		},
+	}
+
+	mb := BuildAircraftPreviewMesh(&model.AircraftModel{
+		Geometry: model.GeometryTree{Fuselages: []model.FuselageSpec{fus}},
+	})
+	assertFiniteMeshAndNormals(t, mb, "open_nose_aft_lips")
+
+	// Aerodynamic lips should extend slightly beyond nominal [0.0, 4.0] stations.
+	if !(mb.BBox.Min.X < -0.005) {
+		t.Fatalf("expected rounded OpenNose intake cowl lip to protrude forward (Min.X < -0.005), got %.5f", mb.BBox.Min.X)
+	}
+	if !(mb.BBox.Max.X > 4.005) {
+		t.Fatalf("expected beveled OpenAft nozzle lip to protrude aft (Max.X > 4.005), got %.5f", mb.BBox.Max.X)
+	}
+
+	// Verify watertight directed edge pairing along both lip rims (every edge on the outer->lip->throat
+	// transition outside the deep interior tunnel termination must have an opposite twin edge).
+	type vKey struct{ x, y, z int64 }
+	type dirEdge struct{ a, b vKey }
+	quant := func(idx uint32) vKey {
+		return vKey{
+			x: int64(math.Round(float64(mb.Positions[idx*3]) * 1e4)),
+			y: int64(math.Round(float64(mb.Positions[idx*3+1]) * 1e4)),
+			z: int64(math.Round(float64(mb.Positions[idx*3+2]) * 1e4)),
+		}
+	}
+	edges := make(map[dirEdge]int, mb.TriangleCount()*3)
+	for tri := 0; tri < mb.TriangleCount(); tri++ {
+		v0 := quant(mb.Indices[tri*3])
+		v1 := quant(mb.Indices[tri*3+1])
+		v2 := quant(mb.Indices[tri*3+2])
+		edges[dirEdge{v0, v1}]++
+		edges[dirEdge{v1, v2}]++
+		edges[dirEdge{v2, v0}]++
+	}
+
+	var openLipEdges int
+	for e, cnt := range edges {
+		if edges[dirEdge{e.b, e.a}] == cnt {
+			continue
+		}
+		// Only the deep interior tunnel end rings (X ≈ 0.30 for nose tunnel, X ≈ 3.65 for aft tunnel)
+		// are intentionally open boundaries; the lip rims (X <= 0.15 or X >= 3.85) must have ZERO cracks.
+		xA := float64(e.a.x) / 1e4
+		xB := float64(e.b.x) / 1e4
+		if xA < 0.15 || xB < 0.15 || xA > 3.85 || xB > 3.85 {
+			openLipEdges++
+		}
+	}
+	if openLipEdges != 0 {
+		t.Fatalf("expected watertight aerodynamic intake/exhaust lip rims (0 open edges), got %d open edges", openLipEdges)
+	}
+}
