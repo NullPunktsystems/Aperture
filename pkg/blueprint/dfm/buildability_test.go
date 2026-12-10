@@ -760,4 +760,25 @@ func TestEvaluateBuildabilityBUILDGEOM005UnsealedHolesAndCanopySeams(t *testing.
 			t.Fatalf("expected fuselage in FailingComponentIDs, got %+v", rep.FailingComponentIDs)
 		}
 	})
+
+	t.Run("freeform ContourYZ interior station with zero Width/Height passes", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Geometry.Fuselages[0].Sections[2].Width = 0
+		m.Geometry.Fuselages[0].Sections[2].Height = 0
+		m.Geometry.Fuselages[0].Sections[2].ContourYZ = [][2]float64{
+			{0.9, 0.0},
+			{0.0, 0.7},
+			{-0.9, 0.0},
+			{0.0, -0.7},
+		}
+
+		rep := dfm.EvaluateBuildability(m, nil)
+		if hasRule(rep.Findings, "BUILD-GEOM-005") {
+			t.Fatalf("expected 0 BUILD-GEOM-005 findings for valid ContourYZ interior station, got %+v", rep.Findings)
+		}
+	})
 }

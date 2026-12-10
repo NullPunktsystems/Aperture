@@ -1296,8 +1296,9 @@ func checkFuselageInteriorPinch(
 		if !isFinite(sec.StationX) || !isFinite(sec.Width) || !isFinite(sec.Height) {
 			continue
 		}
-		if sec.Width <= minInteriorStationDimM || sec.Height <= minInteriorStationDimM {
-			minDimMM := math.Min(sec.Width, sec.Height) * 1000.0
+		w, h := effectiveSectionDims(sec)
+		if w <= minInteriorStationDimM || h <= minInteriorStationDimM {
+			minDimMM := math.Min(w, h) * 1000.0
 			add(
 				"BUILD-GEOM-005",
 				"GEOMETRY",
@@ -1311,8 +1312,8 @@ func checkFuselageInteriorPinch(
 					fid,
 					k,
 					f.OriginCAD.X+sec.StationX,
-					sec.Width*1000.0,
-					sec.Height*1000.0,
+					w*1000.0,
+					h*1000.0,
 				),
 				fmt.Sprintf(
 					"Increase interior station %d Width and Height above 0.005 m (5 mm) or remove collapsed station",
@@ -1417,7 +1418,8 @@ func checkOpenLoopCutoutCoverage(
 			)
 			return
 		}
-		if sec.Shape == "point" || sec.Width <= minInteriorStationDimM || sec.Height <= minInteriorStationDimM {
+		effW, effH := effectiveSectionDims(sec)
+		if sec.Shape == "point" || effW <= minInteriorStationDimM || effH <= minInteriorStationDimM {
 			continue
 		}
 		gapDeg := 360.0 - (endDeg - startDeg)
@@ -1440,8 +1442,7 @@ func checkOpenLoopCutoutCoverage(
 		}
 
 		xWorld := f.OriginCAD.X + sec.StationX
-		yStart, zStart := fuselageSectionRimPoint(sec, startDeg)
-		yEnd, zEnd := fuselageSectionRimPoint(sec, endDeg)
+		yStart, zStart, yEnd, zEnd := fuselageOpenRimPoints(sec, startDeg, endDeg)
 		zRimStart := f.OriginCAD.Z + sec.CenterZ + zStart
 		zRimEnd := f.OriginCAD.Z + sec.CenterZ + zEnd
 		zRimMin := math.Min(zRimStart, zRimEnd)
@@ -1511,11 +1512,39 @@ func checkOpenLoopCutoutCoverage(
 			return
 		}
 
-		measMM := math.Max(bestSillDrop, openingW-bestCanopyW) * 1000.0
-		limMM := canopySillDropTolM * 1000.0
-		if bestSillDrop <= canopySillDropTolM {
-			measMM = (openingW - bestCanopyW) * 1000.0
-			limMM = canopyWidthCoverTolM * 1000.0
+		var measMM, limMM float64
+		var msg string
+		if bestSillDrop > canopySillDropTolM {
+			measMM = bestSillDrop * 1000.0
+			limMM = canopySillDropTolM * 1000.0
+			msg = fmt.Sprintf(
+				"Unsealed open-loop cheek/sill cutout on fuselage %s station %d (X=%.2f m, arc %.0f..%.0f deg): openingW=%.2f m vs canopyW=%.2f m, rim drops %.0f mm below canopy sill",
+				fid,
+				k,
+				xWorld,
+				startDeg,
+				endDeg,
+				openingW,
+				bestCanopyW,
+				measMM,
+			)
+		} else {
+			widthShortfallM := math.Max(0, openingW-bestCanopyW)
+			maxAllowedShortfallM := math.Max(canopyWidthCoverTolM, (1.0-canopyWidthCoverRatio)*openingW)
+			measMM = widthShortfallM * 1000.0
+			limMM = maxAllowedShortfallM * 1000.0
+			msg = fmt.Sprintf(
+				"Unsealed open-loop cutout on fuselage %s station %d (X=%.2f m, arc %.0f..%.0f deg): openingW=%.2f m exceeds canopyW=%.2f m by %.0f mm (max %.0f mm)",
+				fid,
+				k,
+				xWorld,
+				startDeg,
+				endDeg,
+				openingW,
+				bestCanopyW,
+				measMM,
+				limMM,
+			)
 		}
 		add(
 			"BUILD-GEOM-005",
@@ -1525,37 +1554,57 @@ func checkOpenLoopCutoutCoverage(
 			measMM,
 			limMM,
 			"mm",
-			fmt.Sprintf(
-				"Unsealed open-loop cheek/sill cutout on fuselage %s station %d (X=%.2f m, arc %.0f..%.0f deg): openingW=%.2f m vs canopyW=%.2f m, rim drops %.0f mm below canopy sill",
-				fid,
-				k,
-				xWorld,
-				startDeg,
-				endDeg,
-				openingW,
-				bestCanopyW,
-				bestSillDrop*1000.0,
-			),
+			msg,
 			"Narrow open_arc_start_deg/end_deg to stay inside canopy sill (e.g. 128..412 deg) or widen/lower canopy",
 		)
 		return
 	}
 }
 
-func fuselageSectionRimPoint(sec model.FuselageSection, deg float64) (y, z float64) {
-	if len(sec.ContourYZ) >= 3 {
-		u := math.Mod(deg/360.0, 1.0)
-		if u < 0 {
-			u += 1.0
+func effectiveSectionDims(sec model.FuselageSection) (width, height float64) {
+	width, height = sec.Width, sec.Height
+	if len(sec.ContourYZ) >= 3 && (width <= 0 || height <= 0) {
+		minY, maxY := math.Inf(1), math.Inf(-1)
+		minZ, maxZ := math.Inf(1), math.Inf(-1)
+		for _, pt := range sec.ContourYZ {
+			if !isFinite(pt[0]) || !isFinite(pt[1]) {
+				continue
+			}
+			if pt[0] < minY {
+				minY = pt[0]
+			}
+			if pt[0] > maxY {
+				maxY = pt[0]
+			}
+			if pt[1] < minZ {
+				minZ = pt[1]
+			}
+			if pt[1] > maxZ {
+				maxZ = pt[1]
+			}
 		}
-		n := len(sec.ContourYZ)
-		pos := u * float64(n)
-		i0 := int(math.Floor(pos)) % n
-		i1 := (i0 + 1) % n
-		frac := pos - math.Floor(pos)
-		p0, p1 := sec.ContourYZ[i0], sec.ContourYZ[i1]
-		return p0[0] + frac*(p1[0]-p0[0]), p0[1] + frac*(p1[1]-p0[1])
+		if width <= 0 && isFinite(maxY-minY) {
+			width = maxY - minY
+		}
+		if height <= 0 && isFinite(maxZ-minZ) {
+			height = maxZ - minZ
+		}
 	}
+	return width, height
+}
+
+func fuselageOpenRimPoints(sec model.FuselageSection, startDeg, endDeg float64) (yStart, zStart, yEnd, zEnd float64) {
+	if len(sec.ContourYZ) >= 3 {
+		p0 := sec.ContourYZ[0]
+		pN := sec.ContourYZ[len(sec.ContourYZ)-1]
+		return p0[0], p0[1], pN[0], pN[1]
+	}
+	yStart, zStart = fuselageSectionRimPoint(sec, startDeg)
+	yEnd, zEnd = fuselageSectionRimPoint(sec, endDeg)
+	return yStart, zStart, yEnd, zEnd
+}
+
+func fuselageSectionRimPoint(sec model.FuselageSection, deg float64) (y, z float64) {
 	a := 0.5 * sec.Width
 	b := 0.5 * sec.Height
 	if sec.Shape == "point" || a <= 1e-12 || b <= 1e-12 {
