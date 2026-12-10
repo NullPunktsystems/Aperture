@@ -96,14 +96,21 @@ type projTri struct {
 	p0x, p0y, p0z       float32
 	p1x, p1y, p1z       float32
 	p2x, p2y, p2z       float32
+	n0x, n0y, n0z       float32
+	n1x, n1y, n1z       float32
+	n2x, n2y, n2z       float32
 	invW0, invW1, invW2 float32
-	nx, ny, nz          float32
+	s0, s1, s2          float32
+	baseR, baseG, baseB float32
 	compName            string
 	useLivery           bool
+	smoothScalar        bool
+	smoothPhong         bool
 }
 
-type liveryRenderCtx struct {
+type shadeRenderCtx struct {
 	liv  *livery.LiverySpec
+	lut  *colormap.LUT
 	bbox math3d.BBox3
 	eyeX float32
 	eyeY float32
@@ -124,18 +131,18 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 
 	// 1. Project & shade primary mesh triangles
 	var tris []projTri
-	var lctx liveryRenderCtx
+	eye := opts.Camera.Eye()
+	sctx := shadeRenderCtx{
+		lut:  lut,
+		eyeX: float32(eye.X),
+		eyeY: float32(eye.Y),
+		eyeZ: float32(eye.Z),
+	}
 	if s.Livery != nil && opts.Shading == ShadingMatte {
-		eye := opts.Camera.Eye()
-		lctx = liveryRenderCtx{
-			liv:  s.Livery,
-			eyeX: float32(eye.X),
-			eyeY: float32(eye.Y),
-			eyeZ: float32(eye.Z),
-		}
-		if s.Primary != nil {
-			lctx.bbox = s.Primary.BBox
-		}
+		sctx.liv = s.Livery
+	}
+	if s.Primary != nil {
+		sctx.bbox = s.Primary.BBox
 	}
 	if s.Primary != nil && s.Primary.TriangleCount() > 0 {
 		tris = projectMesh(s.Primary, s.Aero, s.SelectedComp, s.Livery, s.CompNames, vp, w, h, opts, lut, false)
@@ -163,7 +170,7 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 	}
 
 	// 5. Tile-binned parallel deterministic rasterization (32x32 tiles)
-	rasterizeTiles(fb, tris, lctx)
+	rasterizeTiles(fb, tris, sctx)
 
 	// 5a. Subtle 3D CAD Ground Reference Grid below aircraft (depth-tested against mesh)
 	if s.Primary != nil && !s.Primary.BBox.IsEmpty() {
@@ -244,17 +251,42 @@ func projectMesh(
 	nTris := m.TriangleCount()
 	out := make([]projTri, 0, nTris)
 
-	// Normalized dual-hemisphere CAD studio light directions (key + cool fill)
-	const (
-		lx0, ly0, lz0 float32 = -0.4513, 0.5516, 0.7021
-		lx1, ly1, lz1 float32 = 0.7171, -0.5976, -0.3586
-	)
 	eye := opts.Camera.Eye()
 	eyeX, eyeY, eyeZ := float32(eye.X), float32(eye.Y), float32(eye.Z)
 
 	valSpan := float32(1.0)
 	if aero != nil && aero.MaxVal > aero.MinVal {
 		valSpan = aero.MaxVal - aero.MinVal
+	}
+
+	// Pre-average PerPanel scalars (e.g. Cp / RCS) onto spatially welded vertices
+	// so ShadingColormap renders silky-smooth continuous contour gradients instead
+	// of flat faceted triangle stripes.
+	type posKey [3]int32
+	quantPos := func(x, y, z float32) posKey {
+		return posKey{
+			int32(math.Round(float64(x) * 1000.0)),
+			int32(math.Round(float64(y) * 1000.0)),
+			int32(math.Round(float64(z) * 1000.0)),
+		}
+	}
+	var smoothVertScalar map[posKey]float32
+	if !isGhost && opts.Shading == ShadingColormap && aero != nil && aero.PerPanel && len(aero.Values) > 0 {
+		sums := make(map[posKey]float64, nTris)
+		cnts := make(map[posKey]int32, nTris)
+		for t := 0; t < nTris && t < len(aero.Values); t++ {
+			v := float64(aero.Values[t])
+			for k := 0; k < 3; k++ {
+				vi := m.Indices[t*3+k]
+				pk := quantPos(m.Positions[vi*3], m.Positions[vi*3+1], m.Positions[vi*3+2])
+				sums[pk] += v
+				cnts[pk]++
+			}
+		}
+		smoothVertScalar = make(map[posKey]float32, len(sums))
+		for pk, sum := range sums {
+			smoothVertScalar[pk] = float32(sum / float64(cnts[pk]))
+		}
 	}
 
 	halfW := float32(w) * 0.5
@@ -305,10 +337,11 @@ func projectMesh(
 			continue
 		}
 
-		// Compute geometric flat face normal and smooth averaged vertex normal.
-		// When the smooth normal deviates > 35 deg from the geometric face normal
-		// (sharp wing LE/TE, tip caps, fuselage chines), fall back to the flat face
-		// normal to eliminate chordwise shading striping.
+		// Compute geometric flat face normal and crease-aware per-vertex smooth normals.
+		// When a vertex normal deviates > 42 deg from the geometric face normal
+		// (sharp wing LE/TE, tip caps, stealth chines), fall back to the flat face
+		// normal for that vertex so curved skins shade butter-smooth while sharp
+		// edges stay razor-crisp.
 		e1x, e1y, e1z := p1x-p0x, p1y-p0y, p1z-p0z
 		e2x, e2y, e2z := p2x-p0x, p2y-p0y, p2z-p0z
 		fnx := e1y*e2z - e1z*e2y
@@ -318,26 +351,11 @@ func projectMesh(
 		if fnLen > 1e-6 {
 			invFN := 1.0 / fnLen
 			fnx, fny, fnz = fnx*invFN, fny*invFN, fnz*invFN
-		}
-
-		nx := m.Normals[vi0*3] + m.Normals[vi1*3] + m.Normals[vi2*3]
-		ny := m.Normals[vi0*3+1] + m.Normals[vi1*3+1] + m.Normals[vi2*3+1]
-		nz := m.Normals[vi0*3+2] + m.Normals[vi1*3+2] + m.Normals[vi2*3+2]
-		nLen := float32(math.Sqrt(float64(nx*nx + ny*ny + nz*nz)))
-		if nLen > 1e-6 {
-			invN := 1.0 / nLen
-			nx, ny, nz = nx*invN, ny*invN, nz*invN
-			// cos(35 deg) ~= 0.81915: crease-split sharp edges to prevent wing striping
-			if fnLen > 1e-6 && abs32(nx*fnx+ny*fny+nz*fnz) < 0.81915 {
-				nx, ny, nz = fnx, fny, fnz
-			}
-		} else if fnLen > 1e-6 {
-			nx, ny, nz = fnx, fny, fnz
 		} else {
-			nx, ny, nz = 0, 0, 1
+			fnx, fny, fnz = 0, 0, 1
 		}
 
-		// View vector from triangle centroid toward camera eye
+		// View vector from triangle centroid toward camera eye for two-sided orientation
 		vx := eyeX - (p0x+p1x+p2x)*(1.0/3.0)
 		vy := eyeY - (p0y+p1y+p2y)*(1.0/3.0)
 		vz := eyeZ - (p0z+p1z+p2z)*(1.0/3.0)
@@ -348,34 +366,35 @@ func projectMesh(
 		} else {
 			vx, vy, vz = 0, 0, 1
 		}
-		// Two-sided CAD normal orientation toward viewer
-		ndotv := nx*vx + ny*vy + nz*vz
-		if ndotv < 0 {
-			nx, ny, nz = -nx, -ny, -nz
-			ndotv = -ndotv
+		if fnx*vx+fny*vy+fnz*vz < 0 {
+			fnx, fny, fnz = -fnx, -fny, -fnz
 		}
-		ndotv = clamp01(ndotv)
 
-		diff0 := max32(0, nx*lx0+ny*ly0+nz*lz0)
-		diff1 := max32(0, nx*lx1+ny*ly1+nz*lz1)
-		hemi := 0.5 + 0.5*nz
-		shade := clamp01(0.22 + 0.12*hemi + 0.58*diff0 + 0.18*diff1)
-
-		// Blinn-Phong studio specular highlight + Fresnel rim lighting (NX / CATIA CAD look)
-		hx, hy, hz := lx0+vx, ly0+vy, lz0+vz
-		hLen := float32(math.Sqrt(float64(hx*hx + hy*hy + hz*hz)))
-		var spec float32
-		if hLen > 1e-6 {
-			invH := 1.0 / hLen
-			ndoth := max32(0, (nx*hx+ny*hy+nz*hz)*invH)
-			s2 := ndoth * ndoth
-			s4 := s2 * s2
-			s8 := s4 * s4
-			s16 := s8 * s8
-			spec = s16 * s16 * s4 // ndoth^36
+		resolveVertNormal := func(vi uint32) (float32, float32, float32) {
+			if int(vi*3+2) >= len(m.Normals) {
+				return fnx, fny, fnz
+			}
+			vnx, vny, vnz := m.Normals[vi*3], m.Normals[vi*3+1], m.Normals[vi*3+2]
+			vl := float32(math.Sqrt(float64(vnx*vnx + vny*vny + vnz*vnz)))
+			if vl <= 1e-6 {
+				return fnx, fny, fnz
+			}
+			inv := 1.0 / vl
+			vnx, vny, vnz = vnx*inv, vny*inv, vnz*inv
+			dot := vnx*fnx + vny*fny + vnz*fnz
+			if dot < 0 {
+				vnx, vny, vnz = -vnx, -vny, -vnz
+				dot = -dot
+			}
+			// cos(42 deg) ~= 0.74314: crease-split sharp edges while preserving smooth curvature
+			if dot < 0.74314 {
+				return fnx, fny, fnz
+			}
+			return vnx, vny, vnz
 		}
-		oneMinusV := 1.0 - ndotv
-		rim := oneMinusV * oneMinusV * oneMinusV
+		n0x, n0y, n0z := resolveVertNormal(vi0)
+		n1x, n1y, n1z := resolveVertNormal(vi1)
+		n2x, n2y, n2z := resolveVertNormal(vi2)
 
 		var compID, panelID uint32
 		if t < len(m.ComponentID) {
@@ -386,6 +405,7 @@ func projectMesh(
 		}
 
 		var baseCol color.RGBA
+		rBase, gBase, bBase := float32(188), float32(198), float32(212)
 		alpha := float32(1.0)
 		wire := opts.Shading == ShadingWireframeHLR
 		wireCol := color.RGBA{R: 35, G: 44, B: 56, A: 255}
@@ -393,38 +413,42 @@ func projectMesh(
 			wireCol = color.RGBA{R: 165, G: 185, B: 210, A: 255}
 		}
 
+		var s0, s1, s2 float32
+		smoothScalar := false
+		smoothPhong := !isGhost
+
 		if isGhost {
 			baseCol = color.RGBA{R: 168, G: 85, B: 247, A: 255} // AIGhostAccent
 			wireCol = color.RGBA{R: 56, G: 189, B: 248, A: 255}
 			alpha = 0.28
 			wire = true
 		} else if opts.Shading == ShadingColormap && aero != nil && len(aero.Values) > 0 {
-			var sv float32
-			if aero.PerPanel && t < len(aero.Values) {
-				sv = aero.Values[t]
-			} else if !aero.PerPanel && int(vi0) < len(aero.Values) {
-				sv = aero.Values[vi0]
-			}
-			normVal := (sv - aero.MinVal) / valSpan
-			raw := lut.Sample(normVal)
-			lit := 0.55 + 0.45*shade
-			baseCol = color.RGBA{
-				R: clampU8f(float32(raw.R)*lit + 45*spec),
-				G: clampU8f(float32(raw.G)*lit + 45*spec),
-				B: clampU8f(float32(raw.B)*lit + 45*spec),
-				A: 255,
+			smoothScalar = true
+			if aero.PerPanel && smoothVertScalar != nil {
+				v0 := smoothVertScalar[quantPos(p0x, p0y, p0z)]
+				v1 := smoothVertScalar[quantPos(p1x, p1y, p1z)]
+				v2 := smoothVertScalar[quantPos(p2x, p2y, p2z)]
+				s0 = (v0 - aero.MinVal) / valSpan
+				s1 = (v1 - aero.MinVal) / valSpan
+				s2 = (v2 - aero.MinVal) / valSpan
+			} else {
+				var v0, v1, v2 float32
+				if int(vi0) < len(aero.Values) {
+					v0 = aero.Values[vi0]
+				}
+				if int(vi1) < len(aero.Values) {
+					v1 = aero.Values[vi1]
+				}
+				if int(vi2) < len(aero.Values) {
+					v2 = aero.Values[vi2]
+				}
+				s0 = (v0 - aero.MinVal) / valSpan
+				s1 = (v1 - aero.MinVal) / valSpan
+				s2 = (v2 - aero.MinVal) / valSpan
 			}
 		} else {
-			// Industrial CAD MatCap matte aluminum/titanium with crisp specular + cool Fresnel rim
-			rBase, gBase, bBase := float32(188), float32(198), float32(212)
 			if selectedComp != 0 && compID == selectedComp {
 				rBase, gBase, bBase = 245, 158, 11 // SelectionCAD amber
-			}
-			baseCol = color.RGBA{
-				R: clampU8f(rBase*shade + 76*spec + 34*rim),
-				G: clampU8f(gBase*shade + 80*spec + 40*rim),
-				B: clampU8f(bBase*shade + 86*spec + 48*rim),
-				A: 255,
 			}
 			if opts.Shading == ShadingXRay {
 				alpha = 0.35
@@ -457,10 +481,16 @@ func projectMesh(
 			p0x: p0x, p0y: p0y, p0z: p0z,
 			p1x: p1x, p1y: p1y, p1z: p1z,
 			p2x: p2x, p2y: p2y, p2z: p2z,
+			n0x: n0x, n0y: n0y, n0z: n0z,
+			n1x: n1x, n1y: n1y, n1z: n1z,
+			n2x: n2x, n2y: n2y, n2z: n2z,
 			invW0: 1.0 / c0w, invW1: 1.0 / c1w, invW2: 1.0 / c2w,
-			nx: nx, ny: ny, nz: nz,
-			compName:  compName,
-			useLivery: useLiv,
+			s0: s0, s1: s1, s2: s2,
+			baseR: rBase, baseG: gBase, baseB: bBase,
+			compName:     compName,
+			useLivery:    useLiv,
+			smoothScalar: smoothScalar,
+			smoothPhong:  smoothPhong,
 		})
 	}
 	return out
@@ -665,7 +695,7 @@ func drawMachConeWireframe(fb *Framebuffer, mc scene.MachCone, maxLen float32, v
 	}
 }
 
-func rasterizeTiles(fb *Framebuffer, tris []projTri, lctx liveryRenderCtx) {
+func rasterizeTiles(fb *Framebuffer, tris []projTri, sctx shadeRenderCtx) {
 	if len(tris) == 0 {
 		return
 	}
@@ -712,7 +742,7 @@ func rasterizeTiles(fb *Framebuffer, tris []projTri, lctx liveryRenderCtx) {
 				xEnd := min(fb.Width-1, xStart+tileSize-1)
 				yEnd := min(fb.Height-1, yStart+tileSize-1)
 				for _, ti := range list {
-					localHits += rasterTriInTile(fb, &tris[ti], xStart, yStart, xEnd, yEnd, lctx)
+					localHits += rasterTriInTile(fb, &tris[ti], xStart, yStart, xEnd, yEnd, sctx)
 				}
 			}
 			if localHits > 0 {
@@ -728,7 +758,7 @@ func edgeFn(ax, ay, bx, by, px, py float32) float32 {
 	return (px-ax)*(by-ay) - (py-ay)*(bx-ax)
 }
 
-func rasterTriInTile(fb *Framebuffer, tr *projTri, x0, y0, x1, y1 int, lctx liveryRenderCtx) int64 {
+func rasterTriInTile(fb *Framebuffer, tr *projTri, x0, y0, x1, y1 int, sctx shadeRenderCtx) int64 {
 	area := edgeFn(tr.sx0, tr.sy0, tr.sx1, tr.sy1, tr.sx2, tr.sy2)
 	if abs32(area) < 1e-4 {
 		return 0
@@ -761,9 +791,9 @@ func rasterTriInTile(fb *Framebuffer, tr *projTri, x0, y0, x1, y1 int, lctx live
 				continue
 			}
 			col := tr.c0
-			if tr.useLivery && lctx.liv != nil {
+			if tr.smoothPhong {
 				var hit bool
-				col, hit = shadeLiveryPixel(tr, w0, w1, w2, lctx)
+				col, hit = shadeSmoothPixel(tr, w0, w1, w2, sctx)
 				if hit {
 					decalHits++
 				}
@@ -793,8 +823,8 @@ func rasterTriInTile(fb *Framebuffer, tr *projTri, x0, y0, x1, y1 int, lctx live
 	return decalHits
 }
 
-func shadeLiveryPixel(tr *projTri, w0, w1, w2 float32, lctx liveryRenderCtx) (color.RGBA, bool) {
-	// Perspective-correct 3D CAD position interpolation for warp-free decal projection.
+func shadeSmoothPixel(tr *projTri, w0, w1, w2 float32, sctx shadeRenderCtx) (color.RGBA, bool) {
+	// Perspective-correct barycentric weights for warp-free normal, scalar & decal interpolation.
 	pw0 := w0 * tr.invW0
 	pw1 := w1 * tr.invW1
 	pw2 := w2 * tr.invW2
@@ -806,25 +836,26 @@ func shadeLiveryPixel(tr *projTri, w0, w1, w2 float32, lctx liveryRenderCtx) (co
 	} else {
 		bw0, bw1, bw2 = w0, w1, w2
 	}
+
+	// Interpolate 3D CAD world position
 	px := bw0*tr.p0x + bw1*tr.p1x + bw2*tr.p2x
 	py := bw0*tr.p0y + bw1*tr.p1y + bw2*tr.p2y
 	pz := bw0*tr.p0z + bw1*tr.p1z + bw2*tr.p2z
 
-	albedo, metallic, roughness, hit := livery.SampleLiveryAt(
-		lctx.liv,
-		tr.compName,
-		math3d.Vec3{X: float64(px), Y: float64(py), Z: float64(pz)},
-		math3d.Vec3{X: float64(tr.nx), Y: float64(tr.ny), Z: float64(tr.nz)},
-		lctx.bbox,
-	)
+	// Interpolate smooth vertex normal and re-normalize per pixel (true Phong shading)
+	nx := bw0*tr.n0x + bw1*tr.n1x + bw2*tr.n2x
+	ny := bw0*tr.n0y + bw1*tr.n1y + bw2*tr.n2y
+	nz := bw0*tr.n0z + bw1*tr.n1z + bw2*tr.n2z
+	nLen := float32(math.Sqrt(float64(nx*nx + ny*ny + nz*nz)))
+	if nLen > 1e-6 {
+		invN := 1.0 / nLen
+		nx, ny, nz = nx*invN, ny*invN, nz*invN
+	} else {
+		nx, ny, nz = 0, 0, 1
+	}
 
-	// Dual-hemisphere studio PBR metallic/roughness Blinn-Phong + Fresnel shading.
-	const (
-		lx0, ly0, lz0 float32 = -0.4513, 0.5516, 0.7021
-		lx1, ly1, lz1 float32 = 0.7171, -0.5976, -0.3586
-	)
-	nx, ny, nz := tr.nx, tr.ny, tr.nz
-	vx, vy, vz := lctx.eyeX-px, lctx.eyeY-py, lctx.eyeZ-pz
+	// Per-pixel view direction toward camera eye
+	vx, vy, vz := sctx.eyeX-px, sctx.eyeY-py, sctx.eyeZ-pz
 	vLen := float32(math.Sqrt(float64(vx*vx + vy*vy + vz*vz)))
 	if vLen > 1e-6 {
 		invV := 1.0 / vLen
@@ -832,58 +863,109 @@ func shadeLiveryPixel(tr *projTri, w0, w1, w2 float32, lctx liveryRenderCtx) (co
 	} else {
 		vx, vy, vz = 0, 0, 1
 	}
-	ndotv := clamp01(nx*vx + ny*vy + nz*vz)
+	ndotv := nx*vx + ny*vy + nz*vz
+	if ndotv < 0 {
+		nx, ny, nz = -nx, -ny, -nz
+		ndotv = -ndotv
+	}
+	ndotv = clamp01(ndotv)
+
+	// Studio 3-point lighting: key (warm overhead-front), cool fill, crisp top-back rim
+	const (
+		lx0, ly0, lz0 float32 = -0.4513, 0.5516, 0.7021
+		lx1, ly1, lz1 float32 = 0.7171, -0.5976, -0.3586
+		lx2, ly2, lz2 float32 = 0.3536, 0.3536, 0.8660
+	)
 	diff0 := max32(0, nx*lx0+ny*ly0+nz*lz0)
 	diff1 := max32(0, nx*lx1+ny*ly1+nz*lz1)
+	diff2 := max32(0, nx*lx2+ny*ly2+nz*lz2)
 	hemi := 0.5 + 0.5*nz
 
-	kd := 1.0 - 0.58*metallic
-	diffTerm := clamp01(0.20+0.14*hemi+0.62*diff0+0.18*diff1) * kd
-
-	// Specular Blinn-Phong with roughness-controlled exponent
-	rClamped := roughness
-	if rClamped < 0.10 {
-		rClamped = 0.10
-	}
-	if rClamped > 0.96 {
-		rClamped = 0.96
-	}
-	shininess := float64(2.0/(rClamped*rClamped) - 2.0)
-	if shininess > 128.0 {
-		shininess = 128.0
-	}
+	// Halfway vector for Blinn-Phong key specular
 	hx, hy, hz := lx0+vx, ly0+vy, lz0+vz
 	hLen := float32(math.Sqrt(float64(hx*hx + hy*hy + hz*hz)))
-	var spec float32
+	var ndoth float32
 	if hLen > 1e-6 {
-		ndoth := max32(0, (nx*hx+ny*hy+nz*hz)/hLen)
+		ndoth = max32(0, (nx*hx+ny*hy+nz*hz)/hLen)
+	}
+
+	// Case 1: Full PBR Materials + Livery + 3D UV-projected Decals/Logos
+	if tr.useLivery && sctx.liv != nil {
+		albedo, metallic, roughness, hit := livery.SampleLiveryAt(
+			sctx.liv,
+			tr.compName,
+			math3d.Vec3{X: float64(px), Y: float64(py), Z: float64(pz)},
+			math3d.Vec3{X: float64(nx), Y: float64(ny), Z: float64(nz)},
+			sctx.bbox,
+		)
+		kd := 1.0 - 0.58*metallic
+		diffTerm := clamp01(0.18+0.14*hemi+0.58*diff0+0.16*diff1+0.12*diff2) * kd
+
+		rClamped := roughness
+		if rClamped < 0.10 {
+			rClamped = 0.10
+		}
+		if rClamped > 0.96 {
+			rClamped = 0.96
+		}
+		shininess := float64(2.0/(rClamped*rClamped) - 2.0)
+		if shininess > 128.0 {
+			shininess = 128.0
+		}
+		var spec float32
 		if ndoth > 1e-4 {
 			spec = float32(math.Pow(float64(ndoth), shininess))
 		}
+		specStrength := (0.28 + 0.72*(1.0-rClamped)) * (0.45 + 0.85*metallic)
+
+		oneMinusV := 1.0 - ndotv
+		fresnelPow := oneMinusV * oneMinusV * oneMinusV * oneMinusV
+		f0 := 0.04 + 0.52*metallic
+		fresnel := (f0 + (1.0-f0)*fresnelPow) * (0.35 + 0.45*(1.0-rClamped))
+
+		ar, ag, ab := float32(albedo.R), float32(albedo.G), float32(albedo.B)
+		specR := 255.0*(1.0-metallic) + ar*metallic
+		specG := 255.0*(1.0-metallic) + ag*metallic
+		specB := 255.0*(1.0-metallic) + ab*metallic
+
+		return color.RGBA{
+			R: clampU8f(ar*diffTerm + specR*spec*specStrength + (170.0*(1.0-metallic)+ar*metallic)*fresnel*0.35),
+			G: clampU8f(ag*diffTerm + specG*spec*specStrength + (185.0*(1.0-metallic)+ag*metallic)*fresnel*0.35),
+			B: clampU8f(ab*diffTerm + specB*spec*specStrength + (205.0*(1.0-metallic)+ab*metallic)*fresnel*0.35),
+			A: 255,
+		}, hit
 	}
-	specStrength := (0.28 + 0.72*(1.0-rClamped)) * (0.45 + 0.85*metallic)
 
-	// Schlick Fresnel rim
+	// Fast Blinn-Phong ndoth^36 specular + cubic Fresnel rim for Colormap & Matte CAD
+	s2 := ndoth * ndoth
+	s4 := s2 * s2
+	s8 := s4 * s4
+	s16 := s8 * s8
+	spec := s16 * s16 * s4
 	oneMinusV := 1.0 - ndotv
-	fresnelPow := oneMinusV * oneMinusV * oneMinusV * oneMinusV
-	f0 := 0.04 + 0.52*metallic
-	fresnel := (f0 + (1.0-f0)*fresnelPow) * (0.35 + 0.45*(1.0-rClamped))
+	rim := oneMinusV * oneMinusV * oneMinusV
+	shade := clamp01(0.20 + 0.13*hemi + 0.54*diff0 + 0.16*diff1 + 0.12*diff2)
 
-	ar, ag, ab := float32(albedo.R), float32(albedo.G), float32(albedo.B)
-	specR := 255.0*(1.0-metallic) + ar*metallic
-	specG := 255.0*(1.0-metallic) + ag*metallic
-	specB := 255.0*(1.0-metallic) + ab*metallic
+	// Case 2: Smooth continuous aerodynamic/RCS scalar colormap (Cp / RCS) x per-pixel Phong
+	if tr.smoothScalar && sctx.lut != nil {
+		sv := bw0*tr.s0 + bw1*tr.s1 + bw2*tr.s2
+		raw := sctx.lut.Sample(sv)
+		lit := 0.52 + 0.48*shade
+		return color.RGBA{
+			R: clampU8f(float32(raw.R)*lit + 48*spec + 18*rim),
+			G: clampU8f(float32(raw.G)*lit + 48*spec + 20*rim),
+			B: clampU8f(float32(raw.B)*lit + 48*spec + 24*rim),
+			A: 255,
+		}, false
+	}
 
-	outR := ar*diffTerm + specR*spec*specStrength + (170.0*(1.0-metallic)+ar*metallic)*fresnel*0.35
-	outG := ag*diffTerm + specG*spec*specStrength + (185.0*(1.0-metallic)+ag*metallic)*fresnel*0.35
-	outB := ab*diffTerm + specB*spec*specStrength + (205.0*(1.0-metallic)+ab*metallic)*fresnel*0.35
-
+	// Case 3: Industrial CAD MatCap matte aluminum/titanium with smooth per-pixel Phong
 	return color.RGBA{
-		R: clampU8f(outR),
-		G: clampU8f(outG),
-		B: clampU8f(outB),
+		R: clampU8f(tr.baseR*shade + 76*spec + 34*rim),
+		G: clampU8f(tr.baseG*shade + 80*spec + 40*rim),
+		B: clampU8f(tr.baseB*shade + 86*spec + 48*rim),
 		A: 255,
-	}, hit
+	}, false
 }
 
 func drawStreamlines(fb *Framebuffer, sl *scene.StreamlineSet, vp camera.Mat4, lut *colormap.LUT) {
