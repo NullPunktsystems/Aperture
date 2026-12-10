@@ -218,6 +218,9 @@ func (c *Controller) SetModel(m *model.AircraftModel) error {
 	}
 	c.mu.Lock()
 	c.Store = store
+	if c.ActiveLivery == nil || c.ActiveLivery.ID == "blank" || c.ActiveLivery.ID == "nasa_flight_test" {
+		c.ActiveLivery = defaultLiveryForRef("", cp)
+	}
 	c.LiveRig = kinematics.DefaultRigForModel(cp)
 	c.LiveKinDeltas = kinematics.ComputePhysicsDeltas(cp, c.LiveRig)
 	c.Proposals = nil
@@ -1779,6 +1782,12 @@ func buildLiveRCSOverlay(meshBuf *scene.MeshBuffer, hotspotDBSM []float32) *scen
 func defaultLiveryForRef(refID string, m *model.AircraftModel) *livery.LiverySpec {
 	var presetID string
 	switch refID {
+	case "blank":
+		return &livery.LiverySpec{
+			ID:         "blank",
+			Name:       "Bare Aerospace Alloy",
+			BaseScheme: "bare_metal",
+		}
 	case "5thgen", "ref5_5thgen":
 		presetID = "have_glass_v"
 	case "ref3_f16", "f16":
