@@ -26,6 +26,7 @@ import (
 	"github.com/cinderflaer/aperture/internal/ui/dock"
 	"github.com/cinderflaer/aperture/internal/ui/theme"
 	"github.com/cinderflaer/aperture/pkg/aerocomp/isar"
+	bpbridge "github.com/cinderflaer/aperture/pkg/blueprint/bridge"
 	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
 	"github.com/cinderflaer/aperture/pkg/blueprint/vector"
 	"github.com/cinderflaer/aperture/pkg/plot"
@@ -35,16 +36,16 @@ import (
 // BlueprintSheetPanel renders Mode 5 Blueprint Studio live pkg/blueprint/vector.SheetDocument
 // with a flat CAD drafting toolbar over an edge-to-edge GPU-vector ASME drawing canvas.
 type BlueprintSheetPanel struct {
-	ctrl         *app.Controller
-	btnPrev      widget.Clickable
-	btnNext      widget.Clickable
-	btnZoomFit   widget.Clickable
-	btnZoom100   widget.Clickable
-	btnZoomOut   widget.Clickable
-	btnZoomIn    widget.Clickable
-	btnOML       widget.Clickable
-	btnDims      widget.Clickable
-	btnChrome    widget.Clickable
+	ctrl            *app.Controller
+	btnPrev         widget.Clickable
+	btnNext         widget.Clickable
+	btnZoomFit      widget.Clickable
+	btnZoom100      widget.Clickable
+	btnZoomOut      widget.Clickable
+	btnZoomIn       widget.Clickable
+	btnOML          widget.Clickable
+	btnDims         widget.Clickable
+	btnChrome       widget.Clickable
 	btnStruct       widget.Clickable
 	btnExportSVG    widget.Clickable
 	btnExportAllSVG widget.Clickable
@@ -503,6 +504,25 @@ func (p *BlueprintSheetPanel) exportAllSheetsSVG(sheets []*vector.SheetDocument)
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		p.exportStatus = fmt.Sprintf("SVG dir failed: %v", err)
 		return
+	}
+	// Prune stale *.svg files before exporting fresh per-part plans.
+	if entries, err := os.ReadDir(targetDir); err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() && strings.HasSuffix(strings.ToLower(entry.Name()), ".svg") {
+				_ = os.Remove(filepath.Join(targetDir, entry.Name()))
+			}
+		}
+	}
+	if p.ctrl != nil {
+		if m, hw := p.ctrl.ModelAndHardwareSnapshot(); m != nil {
+			written, err := bpbridge.ExportPartPlanSVGs(targetDir, m, hw)
+			if err != nil {
+				p.exportStatus = fmt.Sprintf("Part-plan SVG error: %v", err)
+				return
+			}
+			p.exportStatus = fmt.Sprintf("Exported %d part-plan SVGs -> %s", len(written), targetDir)
+			return
+		}
 	}
 	exported := 0
 	for i, sh := range sheets {

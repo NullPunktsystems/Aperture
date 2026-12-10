@@ -119,7 +119,7 @@ func execOptsProp() map[string]any {
 }
 
 // ToolSchemaRegistry returns the complete, deterministically ordered registry of
-// all 91 Aperture MCP tools with full JSON Schemas and SI x-unit annotations.
+// all 92 Aperture MCP tools with full JSON Schemas and SI x-unit annotations.
 func ToolSchemaRegistry() []ToolDescriptor {
 	reg := []ToolDescriptor{
 		// --- 1. Workspace & Revision Tools (6) ---
@@ -367,12 +367,12 @@ func ToolSchemaRegistry() []ToolDescriptor {
 			Name: "aero_drag_buildup", Category: "aero", Risk: RiskCompute,
 			Description: "Run Level-0 Raymer/DATCOM/Hoerner component parasitic drag buildup with Eckert reference-temperature Cf.",
 			InputSchema: objSchema([]string{"mach", "altitude_m"}, map[string]any{
-				"mach":                 numProp("1", "Freestream Mach number"),
-				"altitude_m":           numProp("m", "Geometric altitude"),
+				"mach":                  numProp("1", "Freestream Mach number"),
+				"altitude_m":            numProp("m", "Geometric altitude"),
 				"laminar_fraction_wing": numProp("1", "Laminar boundary-layer fraction on lifting surfaces"),
-				"excrescence_factor":   numProp("1", "Leakage and protuberance drag factor"),
-				"gear_deployed":        boolProp("Include landing gear drag increment"),
-				"speedbrake_fraction":  numProp("1", "Speedbrake deployment [0,1]"),
+				"excrescence_factor":    numProp("1", "Leakage and protuberance drag factor"),
+				"gear_deployed":         boolProp("Include landing gear drag increment"),
+				"speedbrake_fraction":   numProp("1", "Speedbrake deployment [0,1]"),
 			}),
 		},
 		{
@@ -455,13 +455,13 @@ func ToolSchemaRegistry() []ToolDescriptor {
 			Name: "structures_vn_envelope", Category: "structures", Risk: RiskCompute,
 			Description: "Generate FAR Part 23/25 or MIL-A-8861 V-n maneuver & discrete gust load factor envelope and corner load cases.",
 			InputSchema: objSchema([]string{"standard", "altitude_m"}, map[string]any{
-				"standard":        enumProp([]string{"far23", "far25", "mil_a_8861"}, "Certification structural standard"),
-				"altitude_m":      numProp("m", "Evaluation altitude"),
-				"mass_kg":         numProp("kg", "Evaluation aircraft mass"),
-				"n_pos_limit":     numProp("g", "Positive limit load factor"),
-				"n_neg_limit":     numProp("g", "Negative limit load factor"),
+				"standard":         enumProp([]string{"far23", "far25", "mil_a_8861"}, "Certification structural standard"),
+				"altitude_m":       numProp("m", "Evaluation altitude"),
+				"mass_kg":          numProp("kg", "Evaluation aircraft mass"),
+				"n_pos_limit":      numProp("g", "Positive limit load factor"),
+				"n_neg_limit":      numProp("g", "Negative limit load factor"),
 				"v_cruise_eas_m_s": numProp("m/s", "Design cruise speed V_C (EAS)"),
-				"v_dive_eas_m_s":  numProp("m/s", "Design dive speed V_D (EAS)"),
+				"v_dive_eas_m_s":   numProp("m/s", "Design dive speed V_D (EAS)"),
 			}),
 		},
 		{
@@ -509,9 +509,9 @@ func ToolSchemaRegistry() []ToolDescriptor {
 			Name: "flight_linearize_eigenmodes", Category: "flight", Risk: RiskCompute,
 			Description: "Linearize 6-DOF EOM around a trim state into 12-state (A,B,C,D) matrices and classify Short Period, Phugoid, Dutch Roll, Roll, and Spiral modes.",
 			InputSchema: objSchema([]string{"trim_run_id"}, map[string]any{
-				"trim_run_id":            strProp("RunID of a converged flight_trim"),
+				"trim_run_id":             strProp("RunID of a converged flight_trim"),
 				"include_closed_loop_fcs": boolProp("Include active FBW/SAS control laws in linearization"),
-				"perturbation_method":    enumProp([]string{"central_diff", "complex_step"}, "Jacobian differentiation scheme"),
+				"perturbation_method":     enumProp([]string{"central_diff", "complex_step"}, "Jacobian differentiation scheme"),
 			}),
 		},
 		{
@@ -1245,6 +1245,22 @@ func ToolSchemaRegistry() []ToolDescriptor {
 				"cruise_mach":          numProp("1", "Optional cruise Mach number for aero stability and flight trim checks"),
 				"cruise_alt_m":         numProp("m", "Optional cruise altitude in meters for aero stability and flight trim checks"),
 				"return_inline_base64": boolProp("Attach contact_sheet.png as an inline MCP image content block (default false)"),
+			}),
+		},
+
+		// --- 22. Blender 5.1+ Cycles Studio PBR Renderer (1) ---
+		{
+			Name: "render_cycles_studio", Category: "render", Risk: RiskCompute,
+			Description: "Render the active live aircraft (including airframe, hardware, air tunnels, fuel pipes, and 4,332-tri industrial CAD engines) with headless Blender 5.1+ Cycles Studio PBR (AgX, OIDN, 13 aerospace materials, 4 lighting presets).",
+			InputSchema: objSchema(nil, map[string]any{
+				"preset":               enumProp([]string{"studio_dark", "hangar_daylight", "tarmac_sunset", "xray_cutaway"}, "Cycles studio lighting and material preset (default studio_dark)"),
+				"width":                intProp("Output image width in pixels [320..3840] (default 1280)"),
+				"height":               intProp("Output image height in pixels [320..3840] (default 720)"),
+				"samples":              intProp("Cycles path-tracing sample count [16..512] (default 64)"),
+				"output_path":          strProp("Optional temp-contained destination .png path inside os.TempDir()"),
+				"yaw_deg":              numProp("deg", "Optional camera azimuth yaw angle in degrees"),
+				"pitch_deg":            numProp("deg", "Optional camera elevation pitch angle in degrees"),
+				"return_inline_base64": boolProp("Attach rendered PNG as an inline MCP image content block (default false)"),
 			}),
 		},
 	}

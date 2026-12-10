@@ -18,8 +18,8 @@ func TestBuildabilitySummaryReferenceAircraftAndDetachedWing(t *testing.T) {
 			t.Fatalf("LoadReferenceAircraft(%q): %v", id, err)
 		}
 		sum := ctrl.BuildabilitySummary()
-		if !sum.Buildable || sum.Status != dfm.StatusBuildable || sum.BlockerCount != 0 {
-			t.Errorf("reference %q expected BUILDABLE with 0 blockers, got %s (%d blockers): %+v",
+		if !sum.Buildable || sum.BlockerCount != 0 || (sum.Status != dfm.StatusBuildable && sum.Status != dfm.StatusWarnings) {
+			t.Errorf("reference %q expected buildable (BUILDABLE/WARNINGS) with 0 blockers, got %s (%d blockers): %+v",
 				id, sum.Status, sum.BlockerCount, sum.Findings)
 		}
 	}

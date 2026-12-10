@@ -2,7 +2,7 @@
 // pkg/atmo, pkg/aero, pkg/prop, pkg/mass, pkg/structures, pkg/flight, pkg/fcs,
 // pkg/mission, pkg/render, pkg/plot, pkg/blueprint, pkg/mdao, pkg/refdata,
 // pkg/storage, pkg/kinematics, pkg/allowables, pkg/plm) into mcp.EngineBackend
-// so all 91 MCP tools and aperture-cli execute real aerospace engineering physics
+// so all 92 MCP tools and aperture-cli execute real aerospace engineering physics
 // and production TDP exports.
 package livebackend
 
@@ -330,6 +330,10 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 	// Closed-Loop Aircraft Build & Flight Certification
 	case "aircraft_certify_build":
 		return lb.handleAircraftCertifyBuild(ctx, m, args)
+
+	// Blender 5.1+ Cycles Studio PBR Renderer
+	case "render_cycles_studio":
+		return lb.handleRenderCyclesStudio(ctx, m, args)
 	}
 	return nil, nil
 }
@@ -730,9 +734,9 @@ func (lb *LiveBackend) handleAeroWaveDrag(ctx context.Context, m *model.Aircraft
 			continue
 		}
 		out = append(out, map[string]any{
-			"mach":    mach,
+			"mach":      mach,
 			"dw_over_q": dwq,
-			"cd_wave": cdw,
+			"cd_wave":   cdw,
 		})
 	}
 	return map[string]any{
