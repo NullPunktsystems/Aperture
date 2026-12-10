@@ -1,0 +1,425 @@
+// Package geombridge connects AeroSym's parametric CAD kernel (pkg/geom) and
+// immutable model (pkg/model) directly to the multi-fidelity aerodynamics
+// solvers (L0, L1, L2, L3, High-Speed) and AeroDB builder.
+package geombridge
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+
+	"github.com/cinderflaer/aerosym/pkg/aero"
+	"github.com/cinderflaer/aerosym/pkg/aero/db"
+	"github.com/cinderflaer/aerosym/pkg/aero/highspeed"
+	"github.com/cinderflaer/aerosym/pkg/aero/l0"
+	"github.com/cinderflaer/aerosym/pkg/aero/l2"
+	"github.com/cinderflaer/aerosym/pkg/aero/l3"
+	"github.com/cinderflaer/aerosym/pkg/atmo"
+	"github.com/cinderflaer/aerosym/pkg/geom/component"
+	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
+	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aerosym/pkg/model"
+)
+
+// FlowCondition specifies a single aerodynamic evaluation point.
+type FlowCondition struct {
+	Mach       float64
+	AltitudeM  float64
+	AlphaRad   float64
+	BetaRad    float64
+	Controls   [model.NumControlSlots]float64
+	HeightAGL  float64
+	RunL3Panel bool // Optional L3 thick-body Cp solve
+}
+
+// AircraftAeroReport bundles multi-fidelity aero results and visualization buffers.
+type AircraftAeroReport struct {
+	CL, CD, CD0, CDi, CDWave, CY float64
+	Cl, Cm, Cn                   float64
+	OswaldE                      float64
+	L0                           l0.Result
+	L2                           *l2.Solution
+	L3                           *l3.Solution
+	Transonic                    *highspeed.TransonicResult
+	Polhamus                     *highspeed.PolhamusResult
+	FieldMesh                    *aero.AeroFieldMesh
+	SpanLoad                     aero.SpanLoad
+}
+
+// BuildEvaluatedGeometry evaluates all wings and fuselages of an AircraftModel.
+func BuildEvaluatedGeometry(m *model.AircraftModel) ([]*component.EvaluatedWing, []*component.EvaluatedFuselage, error) {
+	if m == nil {
+		return nil, nil, errors.New("geombridge: nil AircraftModel")
+	}
+	wings := make([]*component.EvaluatedWing, 0, len(m.Geometry.Wings))
+	for _, ws := range m.Geometry.Wings {
+		ew, err := component.EvaluateWing(ws, 33)
+		if err != nil {
+			return nil, nil, fmt.Errorf("wing %q: %w", ws.ID, err)
+		}
+		wings = append(wings, ew)
+	}
+	fuses := make([]*component.EvaluatedFuselage, 0, len(m.Geometry.Fuselages))
+	for _, fs := range m.Geometry.Fuselages {
+		ef, err := component.EvaluateFuselage(fs, 24)
+		if err != nil {
+			return nil, nil, fmt.Errorf("fuselage %q: %w", fs.ID, err)
+		}
+		fuses = append(fuses, ef)
+	}
+	return wings, fuses, nil
+}
+
+// BuildL0Config translates evaluated aircraft geometry into a Level-0 drag buildup config.
+func BuildL0Config(m *model.AircraftModel, wings []*component.EvaluatedWing, fuses []*component.EvaluatedFuselage) l0.Config {
+	cfg := l0.Config{
+		SRef:             m.Ref.SRef,
+		AspectRatio:      6.0,
+		ExposedAreaRatio: 0.88,
+		AirfoilClMax2D:   1.5,
+		LeakProtFrac:     0.06,
+	}
+	for _, ew := range wings {
+		kind := l0.CompTail
+		q := 1.04
+		if ew.Spec.Role == "main_wing" || ew.Spec.Role == "wing" {
+			kind = l0.CompWing
+			q = 1.0
+			if ew.Metrics.AspectRatio > 0 {
+				cfg.AspectRatio = ew.Metrics.AspectRatio
+			}
+			if len(ew.Spec.Sections) > 1 {
+				cfg.SweepQuarterC = ew.Spec.Sections[1].SweepRad
+				cfg.SweepLE = ew.Spec.Sections[1].SweepRad
+			}
+		}
+		tc := 0.12
+		if len(ew.Stations) > 0 && ew.Stations[0].Airfoil != nil && ew.Stations[0].Airfoil.ThicknessRatio > 0 {
+			tc = ew.Stations[0].Airfoil.ThicknessRatio
+		}
+		cfg.Components = append(cfg.Components, l0.ComponentSpec{
+			Name:          ew.Spec.ID,
+			Kind:          kind,
+			WetArea:       ew.Metrics.WetArea,
+			CharLength:    math.Max(0.2, ew.Metrics.MAC),
+			ThickRatio:    tc,
+			MaxThickXC:    0.30,
+			SweepMaxThick: cfg.SweepQuarterC,
+			LaminarFrac:   0.15,
+			InterferenceQ: q,
+		})
+	}
+	for _, ef := range fuses {
+		dEq := math.Sqrt(4.0 * math.Max(1e-3, ef.MaxArea) / math.Pi)
+		fineness := ef.Length / math.Max(0.1, dEq)
+		cfg.FuseMaxArea = math.Max(cfg.FuseMaxArea, ef.MaxArea)
+		if m.Ref.BRef > 0 {
+			cfg.FuseDiamToSpan = dEq / m.Ref.BRef
+		}
+		cfg.Components = append(cfg.Components, l0.ComponentSpec{
+			Name:          ef.Spec.ID,
+			Kind:          l0.CompFuselage,
+			WetArea:       ef.WetArea,
+			CharLength:    math.Max(0.5, ef.Length),
+			FinenessRatio: fineness,
+			InterferenceQ: 1.0,
+		})
+	}
+	return cfg
+}
+
+// ConvertVLMMesh converts pkg/geom/mesh.VLMMesh into pkg/aero.VLMMesh with ControlSlot tagging.
+func ConvertVLMMesh(m *model.AircraftModel, gm *mesh.VLMMesh) *aero.VLMMesh {
+	out := &aero.VLMMesh{
+		Name:   m.Meta.Name,
+		Ref:    m.Ref,
+		Panels: make([]aero.VLMPanel, len(gm.Panels)),
+	}
+	// Map ControlSurfaceID -> ControlSlot
+	slotByID := make(map[string]int)
+	for _, c := range m.Geometry.Controls {
+		slotByID[c.ID] = int(c.Slot)
+	}
+
+	// Track unique (SurfaceID, spanBin) for Strip indexing
+	stripIDs := make(map[[2]int]int)
+	nextStrip := 0
+	for i, p := range gm.Panels {
+		yMid := 0.5 * (p.BoundA.Y + p.BoundB.Y)
+		yBin := int(math.Round(yMid * 100.0))
+		key := [2]int{int(p.SurfaceID), yBin}
+		sIdx, ok := stripIDs[key]
+		if !ok {
+			sIdx = nextStrip
+			stripIDs[key] = sIdx
+			nextStrip++
+		}
+		slot := -1
+		gain := 1.0
+		if s, ok := slotByID[p.ControlSurfaceID]; ok {
+			slot = s
+			if slot == int(model.SlotAileron) && yMid < 0 {
+				gain = -1.0
+			}
+		}
+		hAxis := p.HingeLine[1].Sub(p.HingeLine[0]).Normalized()
+		if hAxis.NormSq() == 0 {
+			hAxis = math3d.Vec3{X: 0, Y: 1, Z: 0}
+		}
+		out.Panels[i] = aero.VLMPanel{
+			SurfaceID:      int(p.SurfaceID),
+			SpanIdx:        sIdx,
+			P0:             p.P0,
+			P1:             p.P1,
+			P2:             p.P2,
+			P3:             p.P3,
+			BoundA:         p.BoundA,
+			BoundB:         p.BoundB,
+			Collocation:    p.Collocation,
+			Normal:         p.Normal,
+			Area:           p.Area,
+			Chord:          p.Chord,
+			Span:           p.BoundB.Sub(p.BoundA).Norm(),
+			ControlSlot:    slot,
+			ControlGain:    gain,
+			HingePoint:     p.HingeLine[0],
+			HingeAxis:      hAxis,
+			IsTrailingEdge: p.WakeTEIdx >= 0,
+		}
+	}
+	out.NumStrips = nextStrip
+	return out
+}
+
+// EvaluateAircraftAero runs the full multi-fidelity pipeline (geom -> L0 + L2 + HighSpeed + optional L3)
+// on an AircraftModel and returns combined coefficients, derivatives, and 3D visualization buffers.
+func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow FlowCondition) (*AircraftAeroReport, error) {
+	wings, fuses, err := BuildEvaluatedGeometry(m)
+	if err != nil {
+		return nil, err
+	}
+	st := atmo.DefaultISA().Sample(flow.AltitudeM)
+	l0Cfg := BuildL0Config(m, wings, fuses)
+	l0Res := l0.Compute(l0Cfg, flow.Mach, st)
+
+	// Build & solve L2 VLM on horizontal/main lifting surfaces
+	gmVLM := mesh.BuildVLMMesh(wings, mesh.VLMConfig{NChord: 4, NSpanPerSeg: 8, CosineChord: true})
+	aeroVLM := ConvertVLMMesh(m, gmVLM)
+	l2Sol, err := l2.Solve(ctx, aeroVLM, l2.Config{
+		Mach:          math.Min(0.82, flow.Mach),
+		Alpha:         flow.AlphaRad,
+		Beta:          flow.BetaRad,
+		Controls:      flow.Controls,
+		HeightAGL:     flow.HeightAGL,
+		ComputeDerivs: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	cl := l2Sol.CL
+	cdi := l2Sol.CDiTrefftz
+	cdWave := 0.0
+	cm := l2Sol.Cm
+
+	// High-speed transonic / supersonic augmentation
+	var trPtr *highspeed.TransonicResult
+	if flow.Mach >= 0.65 {
+		tr := highspeed.EvaluateTransonic(flow.Mach, cl, 0.09, l0Cfg.SweepQuarterC, m.Meta.Classification == "airliner")
+		trPtr = &tr
+		cdWave = tr.CDWave
+		cm += tr.DeltaCmTuck
+	}
+	if flow.Mach >= 1.1 && len(fuses) > 0 {
+		// Build fuselage watertight mesh and compute Eminton-Lord Area Rule wave drag
+		rings := make([][]math3d.Vec3, len(fuses[0].Rings))
+		for i, r := range fuses[0].Rings {
+			rings[i] = r.Ring3D
+		}
+		fusePM := mesh.BuildClosedLoftMesh(rings, 0, 0)
+		nX := 33
+		xs := make([]float64, nX)
+		x0 := fuses[0].Spec.OriginCAD.X
+		for i := 0; i < nX; i++ {
+			xs[i] = x0 + fuses[0].Length*float64(i)/float64(nX-1)
+		}
+		gDist := mesh.ComputeAreaDistribution(fusePM, flow.Mach, []float64{0, math.Pi / 2}, xs)
+		aDist := aero.AreaDistribution{
+			Mach:       gDist.Mach,
+			RollAngles: gDist.RollAngles,
+			XStations:  gDist.XStations,
+			Areas:      gDist.Areas,
+			MaxArea:    gDist.MaxArea,
+			Length:     gDist.Length,
+			Volume:     gDist.Volume,
+		}
+		if _, cdwSup, er := highspeed.EmintonLordWaveDrag(aDist, m.Ref.SRef); er == nil && cdwSup > 0 {
+			cdWave = math.Max(cdWave, cdwSup)
+		}
+	}
+
+	// Fighter high-AoA Polhamus vortex lift augmentation when swept & high alpha
+	var polPtr *highspeed.PolhamusResult
+	if l0Cfg.SweepLE > 35.0*math.Pi/180.0 && math.Abs(flow.AlphaRad) > 10.0*math.Pi/180.0 {
+		pol := highspeed.PolhamusVortexLift(flow.AlphaRad, math.Max(1.5, l2Sol.Derivs.CLAlpha), 2.8, l0Cfg.SweepLE)
+		polPtr = &pol
+		cl = pol.CLTotal
+		cdi = pol.CDi
+	}
+
+	// Build 3D AeroFieldMesh (from L3 if requested, else from VLM panels)
+	var l3Sol *l3.Solution
+	var fieldMesh *aero.AeroFieldMesh
+	if flow.RunL3Panel && len(wings) > 0 {
+		wingPM := mesh.BuildWingMesh(wings[0], 0, 0)
+		sol3, err3 := l3.Solve(ctx, wingPM, l3.Config{
+			Mach:  math.Min(0.82, flow.Mach),
+			Alpha: flow.AlphaRad,
+			Beta:  flow.BetaRad,
+			Atmo:  st,
+			Ref:   m.Ref,
+		})
+		if err3 == nil {
+			l3Sol = sol3
+			fieldMesh = sol3.FieldMesh
+		}
+	}
+	if fieldMesh == nil {
+		fieldMesh = vlmToAeroFieldMesh(aeroVLM, l2Sol)
+	}
+
+	return &AircraftAeroReport{
+		CL:        cl,
+		CD:        l0Res.CD0Total + cdi + cdWave,
+		CD0:       l0Res.CD0Total,
+		CDi:       cdi,
+		CDWave:    cdWave,
+		CY:        l2Sol.CY,
+		Cl:        l2Sol.Cl,
+		Cm:        cm,
+		Cn:        l2Sol.Cn,
+		OswaldE:   l2Sol.OswaldE,
+		L0:        l0Res,
+		L2:        l2Sol,
+		L3:        l3Sol,
+		Transonic: trPtr,
+		Polhamus:  polPtr,
+		FieldMesh: fieldMesh,
+		SpanLoad:  l2Sol.SpanLoad,
+	}, nil
+}
+
+// BuildAircraftAeroDB sweeps (machs, alphas, betas) for an AircraftModel and
+// returns a zero-allocation real-time *db.AeroDB ready for 6-DOF flight simulation.
+func BuildAircraftAeroDB(ctx context.Context, m *model.AircraftModel, altitudeM float64, machs, alphas, betas []float64) (*db.AeroDB, error) {
+	wings, fuses, err := BuildEvaluatedGeometry(m)
+	if err != nil {
+		return nil, err
+	}
+	st := atmo.DefaultISA().Sample(altitudeM)
+	l0Cfg := BuildL0Config(m, wings, fuses)
+	gmVLM := mesh.BuildVLMMesh(wings, mesh.VLMConfig{NChord: 3, NSpanPerSeg: 6, CosineChord: true})
+	aeroVLM := ConvertVLMMesh(m, gmVLM)
+
+	nM, nA, nB := len(machs), len(alphas), len(betas)
+	slab := make([]float64, nM*nA*nB*6)
+
+	rates := db.RateDerivTable{
+		CLq: make([]float64, nM), Cmq: make([]float64, nM),
+		Clp: make([]float64, nM), Cnp: make([]float64, nM),
+		Clr: make([]float64, nM), Cnr: make([]float64, nM),
+		CLAlphaDot: make([]float64, nM), CmAlphaDot: make([]float64, nM),
+	}
+	var ctrls db.ControlDerivTable
+	for s := 0; s < model.NumControlSlots; s++ {
+		ctrls.CLDelta[s] = make([]float64, nM)
+		ctrls.CmDelta[s] = make([]float64, nM)
+		ctrls.CYDelta[s] = make([]float64, nM)
+		ctrls.ClDelta[s] = make([]float64, nM)
+		ctrls.CnDelta[s] = make([]float64, nM)
+		ctrls.ChDelta[s] = make([]float64, nM)
+	}
+
+	for iM, mach := range machs {
+		l0Res := l0.Compute(l0Cfg, mach, st)
+		// Solve VLM once at this Mach with full derivatives
+		baseSol, err := l2.Solve(ctx, aeroVLM, l2.Config{
+			Mach:          math.Min(0.82, mach),
+			Alpha:         0,
+			Beta:          0,
+			ComputeDerivs: true,
+		})
+		if err != nil {
+			return nil, err
+		}
+		d := baseSol.Derivs
+		rates.CLq[iM], rates.Cmq[iM] = d.CLq, d.Cmq
+		rates.Clp[iM], rates.Cnp[iM] = d.Clp, d.Cnp
+		rates.Clr[iM], rates.Cnr[iM] = d.Clr, d.Cnr
+		rates.CLAlphaDot[iM], rates.CmAlphaDot[iM] = d.CLAlphaDot, d.CmAlphaDot
+		for s := 0; s < model.NumControlSlots; s++ {
+			ctrls.CLDelta[s][iM] = d.CLDelta[s]
+			ctrls.CmDelta[s][iM] = d.CmDelta[s]
+			ctrls.CYDelta[s][iM] = d.CYDelta[s]
+			ctrls.ClDelta[s][iM] = d.ClDelta[s]
+			ctrls.CnDelta[s][iM] = d.CnDelta[s]
+			ctrls.ChDelta[s][iM] = d.ChDelta[s]
+		}
+
+		for iA, a := range alphas {
+			cl := baseSol.CL + d.CLAlpha*a
+			cdi := cl * cl * l0Res.KInduced
+			tr := highspeed.EvaluateTransonic(mach, cl, 0.09, l0Cfg.SweepQuarterC, m.Meta.Classification == "airliner")
+			cd := l0Res.CD0Total + cdi + tr.CDWave
+			cm := baseSol.Cm + d.CmAlpha*a + tr.DeltaCmTuck
+			if math.Abs(a) > 15.0*math.Pi/180.0 {
+				cl, cd = highspeed.ViternaPostStall(a, 15.0*math.Pi/180.0, baseSol.CL+d.CLAlpha*(15.0*math.Pi/180.0), l0Res.CD0Total+0.08, l0Cfg.AspectRatio)
+			}
+			for iB, b := range betas {
+				idx := ((iM*nA+iA)*nB + iB) * 6
+				slab[idx+0] = cl
+				slab[idx+1] = cd
+				slab[idx+2] = d.CYBeta * b
+				slab[idx+3] = d.ClBeta * b
+				slab[idx+4] = cm
+				slab[idx+5] = d.CnBeta * b
+			}
+		}
+	}
+
+	adb, err := db.NewAeroDB(m.Ref, machs, alphas, betas, slab)
+	if err != nil {
+		return nil, err
+	}
+	adb.Rates = rates
+	adb.Controls = ctrls
+	return adb, nil
+}
+
+func vlmToAeroFieldMesh(vlm *aero.VLMMesh, sol *l2.Solution) *aero.AeroFieldMesh {
+	n := len(vlm.Panels)
+	fm := &aero.AeroFieldMesh{
+		Positions: make([]float32, 0, n*4*3),
+		Normals:   make([]float32, 0, n*4*3),
+		Indices:   make([]uint32, 0, n*6),
+		PanelID:   make([]uint32, 0, n*2),
+		Cp:        make([]float32, 0, n*4),
+		Gamma:     make([]float32, 0, n*4),
+	}
+	for i, p := range vlm.Panels {
+		base := uint32(i * 4)
+		pts := [4]math3d.Vec3{p.P0, p.P1, p.P2, p.P3}
+		cpVal := float32(-sol.PanelDCp[i])
+		gVal := float32(sol.Gamma[i])
+		for _, pt := range pts {
+			fm.Positions = append(fm.Positions, float32(pt.X), float32(pt.Y), float32(pt.Z))
+			fm.Normals = append(fm.Normals, float32(p.Normal.X), float32(p.Normal.Y), float32(p.Normal.Z))
+			fm.Cp = append(fm.Cp, cpVal)
+			fm.Gamma = append(fm.Gamma, gVal)
+		}
+		fm.Indices = append(fm.Indices, base, base+1, base+2, base, base+2, base+3)
+		fm.PanelID = append(fm.PanelID, uint32(i), uint32(i))
+	}
+	return fm
+}
