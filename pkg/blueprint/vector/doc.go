@@ -23,6 +23,7 @@ type Polyline struct {
 	Layer  standards.LayerID `json:"layer"`
 	Points []math3d.Vec2     `json:"points"`
 	Closed bool              `json:"closed"`
+	Filled bool              `json:"filled,omitempty"`
 }
 
 // Circle is a 2D circle in sheet millimeters.
@@ -103,20 +104,32 @@ type DFMAnchor struct {
 	WorldPosM  math3d.Vec3 `json:"world_pos_m"`
 }
 
+// PartHitRegion links a 2D bounding box on a General Arrangement sheet to a
+// clickable airframe or hardware component and its dedicated per-part ISO sheet.
+type PartHitRegion struct {
+	PartID        string `json:"part_id"`
+	PartName      string `json:"part_name"`
+	PartNumber    string `json:"part_number,omitempty"`
+	Category      string `json:"category"`
+	TargetSheetID string `json:"target_sheet_id"`
+	BoundsMM      BBox2D `json:"bounds_mm"`
+}
+
 // SheetDocument is the canonical pure-Go 2D display list shared by PDF/A-1b,
 // DXF R2018, SVG 1.1, and the Native Gio Blueprint Studio viewer.
 type SheetDocument struct {
-	SheetID    string                   `json:"sheet_id"`
-	SheetSet   int                      `json:"sheet_set"`
-	Spec       standards.SheetSpec      `json:"spec"`
-	TitleBlock standards.TitleBlockData `json:"title_block"`
-	Lines      []Line                   `json:"lines,omitempty"`
-	Polylines  []Polyline               `json:"polylines,omitempty"`
-	Circles    []Circle                 `json:"circles,omitempty"`
-	Arcs       []Arc                    `json:"arcs,omitempty"`
-	Beziers    []CubicBezier            `json:"beziers,omitempty"`
-	Texts      []Text                   `json:"texts,omitempty"`
-	DFMAnchors []DFMAnchor              `json:"dfm_anchors,omitempty"`
+	SheetID        string                   `json:"sheet_id"`
+	SheetSet       int                      `json:"sheet_set"`
+	Spec           standards.SheetSpec      `json:"spec"`
+	TitleBlock     standards.TitleBlockData `json:"title_block"`
+	Lines          []Line                   `json:"lines,omitempty"`
+	Polylines      []Polyline               `json:"polylines,omitempty"`
+	Circles        []Circle                 `json:"circles,omitempty"`
+	Arcs           []Arc                    `json:"arcs,omitempty"`
+	Beziers        []CubicBezier            `json:"beziers,omitempty"`
+	Texts          []Text                   `json:"texts,omitempty"`
+	DFMAnchors     []DFMAnchor              `json:"dfm_anchors,omitempty"`
+	PartHitRegions []PartHitRegion          `json:"part_hit_regions,omitempty"`
 }
 
 // NewSheetDocument creates a sheet pre-populated with border, zone grid, title block, and projection symbol.
@@ -168,6 +181,139 @@ func (d *SheetDocument) AddPolyline(layer standards.LayerID, pts []math3d.Vec2, 
 	cp := make([]math3d.Vec2, len(pts))
 	copy(cp, pts)
 	d.Polylines = append(d.Polylines, Polyline{Layer: layer, Points: cp, Closed: closed})
+}
+
+// AddFilledPolygon adds a closed, filled vector polygon (used for ASME arrowheads,
+// CG target quadrants, datum triangles, and alternating graphic scale bars).
+func (d *SheetDocument) AddFilledPolygon(layer standards.LayerID, pts []math3d.Vec2) {
+	if len(pts) < 3 {
+		return
+	}
+	cp := make([]math3d.Vec2, len(pts))
+	copy(cp, pts)
+	d.Polylines = append(d.Polylines, Polyline{Layer: layer, Points: cp, Closed: true, Filled: true})
+}
+
+// AddFilledRect adds a filled axis-aligned rectangle in sheet millimeters.
+func (d *SheetDocument) AddFilledRect(layer standards.LayerID, x, y, w, h float64) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	d.AddFilledPolygon(layer, []math3d.Vec2{
+		{X: x, Y: y},
+		{X: x + w, Y: y},
+		{X: x + w, Y: y + h},
+		{X: x, Y: y + h},
+	})
+}
+
+// AddArrowhead adds a crisp filled triangular ASME Y14.5 arrowhead whose apex is at
+// (tipX, tipY) and whose body extends in direction (dirX, dirY) away from the tip.
+func (d *SheetDocument) AddArrowhead(layer standards.LayerID, tipX, tipY, dirX, dirY, lengthMM, halfWidthMM float64) {
+	mag := math.Hypot(dirX, dirY)
+	if mag < 1e-9 || lengthMM <= 0 || halfWidthMM <= 0 {
+		return
+	}
+	ux, uy := dirX/mag, dirY/mag
+	nx, ny := -uy*halfWidthMM, ux*halfWidthMM
+	bx, by := tipX+ux*lengthMM, tipY+uy*lengthMM
+	d.AddFilledPolygon(layer, []math3d.Vec2{
+		{X: tipX, Y: tipY},
+		{X: bx + nx, Y: by + ny},
+		{X: bx - nx, Y: by - ny},
+	})
+}
+
+// AddHatch45Rect fills an axis-aligned rectangle with ISO 128 45-degree cross-hatching.
+func (d *SheetDocument) AddHatch45Rect(layer standards.LayerID, x, y, w, h, spacingMM float64) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	d.AddHatch45Polygon(layer, []math3d.Vec2{
+		{X: x, Y: y},
+		{X: x + w, Y: y},
+		{X: x + w, Y: y + h},
+		{X: x, Y: y + h},
+	}, spacingMM)
+}
+
+// AddHatch45Polygon fills an arbitrary closed 2D polygon with ISO 128 45-degree
+// cross-hatching lines (slope +1, y - x = c) clipped exactly to the polygon boundary.
+func (d *SheetDocument) AddHatch45Polygon(layer standards.LayerID, poly []math3d.Vec2, spacingMM float64) {
+	if len(poly) < 3 {
+		return
+	}
+	if spacingMM < 0.8 {
+		spacingMM = 2.0
+	}
+	cMin, cMax := math.Inf(1), math.Inf(-1)
+	for _, p := range poly {
+		c := p.Y - p.X
+		if c < cMin {
+			cMin = c
+		}
+		if c > cMax {
+			cMax = c
+		}
+	}
+	if math.IsInf(cMin, 1) || math.IsInf(cMax, -1) || cMax-cMin < 1e-6 {
+		return
+	}
+	step := spacingMM * math.Sqrt2
+	// Cap total lines to keep degenerate huge polygons fast and deterministic.
+	if (cMax-cMin)/step > 400 {
+		step = (cMax - cMin) / 400
+	}
+	xs := make([]float64, 0, 16)
+	for c := cMin + step*0.5; c < cMax; c += step {
+		xs = xs[:0]
+		for i := 0; i < len(poly); i++ {
+			a := poly[i]
+			b := poly[(i+1)%len(poly)]
+			da := (a.Y - a.X) - c
+			db := (b.Y - b.X) - c
+			if (da <= 0 && db > 0) || (db <= 0 && da > 0) {
+				t := -da / (db - da)
+				xs = append(xs, a.X+t*(b.X-a.X))
+			}
+		}
+		if len(xs) < 2 {
+			continue
+		}
+		// Insertion sort small intersection slice.
+		for i := 1; i < len(xs); i++ {
+			v := xs[i]
+			j := i - 1
+			for j >= 0 && xs[j] > v {
+				xs[j+1] = xs[j]
+				j--
+			}
+			xs[j+1] = v
+		}
+		for i := 0; i+1 < len(xs); i += 2 {
+			x0, x1 := xs[i], xs[i+1]
+			if x1-x0 < 0.15 {
+				continue
+			}
+			d.AddLine(layer, x0, x0+c, x1, x1+c)
+		}
+	}
+}
+
+// AddPartHitRegion registers a clickable part bounding box on the sheet.
+func (d *SheetDocument) AddPartHitRegion(r PartHitRegion) {
+	if r.PartID == "" || r.TargetSheetID == "" {
+		return
+	}
+	b := r.BoundsMM
+	if math.IsNaN(b.MinX) || math.IsNaN(b.MinY) || math.IsNaN(b.MaxX) || math.IsNaN(b.MaxY) ||
+		math.IsInf(b.MinX, 0) || math.IsInf(b.MinY, 0) || math.IsInf(b.MaxX, 0) || math.IsInf(b.MaxY, 0) {
+		return
+	}
+	if b.MaxX <= b.MinX || b.MaxY <= b.MinY {
+		return
+	}
+	d.PartHitRegions = append(d.PartHitRegions, r)
 }
 
 func (d *SheetDocument) AddCircle(layer standards.LayerID, cx, cy, r float64) {

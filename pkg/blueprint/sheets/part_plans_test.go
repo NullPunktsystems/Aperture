@@ -263,8 +263,8 @@ func TestGeneratePartPlans(t *testing.T) {
 			t.Fatalf("GeneratePartPlans: %v", err)
 		}
 
-		// 2 fuselages (main + canopy) + 3 wings (main, hstab, vstab) + 1 systems/plumbing = 6 sheets.
-		wantCount := len(m.Geometry.Fuselages) + len(m.Geometry.Wings) + 1
+		// 2 fuselages (main + canopy) + 3 wings + 1 nacelle + 4 hardware items + 1 systems/plumbing = 11 sheets.
+		wantCount := len(m.Geometry.Fuselages) + len(m.Geometry.Wings) + len(m.Geometry.Nacelles) + len(hw.Items) + 1
 		if len(docs) != wantCount {
 			t.Fatalf("got %d sheets, want %d", len(docs), wantCount)
 		}
@@ -304,6 +304,26 @@ func TestGeneratePartPlans(t *testing.T) {
 			if !strings.Contains(wingText, tok) {
 				t.Errorf("wing sheet missing expected token %q", tok)
 			}
+		}
+
+		// Verify nacelle & hardware ISO part blueprints include 45-deg hatching and section A-A.
+		nacDoc := docs[len(m.Geometry.Fuselages)+len(m.Geometry.Wings)]
+		if !strings.Contains(collectSheetText(nacDoc), "SECTION A-A") {
+			t.Errorf("nacelle ISO part sheet missing SECTION A-A")
+		}
+		hwDoc := docs[len(m.Geometry.Fuselages)+len(m.Geometry.Wings)+len(m.Geometry.Nacelles)]
+		if !strings.Contains(collectSheetText(hwDoc), "SECTION A-A") {
+			t.Errorf("hardware ISO part sheet missing SECTION A-A")
+		}
+		hasHatch := false
+		for _, ln := range hwDoc.Lines {
+			if ln.Layer == standards.LayerHatch {
+				hasHatch = true
+				break
+			}
+		}
+		if !hasHatch {
+			t.Errorf("expected 45-degree LayerHatch lines on hardware ISO part blueprint")
 		}
 
 		// Verify systems & fuel plumbing sheet content.

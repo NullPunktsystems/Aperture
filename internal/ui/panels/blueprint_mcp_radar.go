@@ -12,6 +12,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
@@ -36,27 +37,35 @@ import (
 // BlueprintSheetPanel renders Mode 5 Blueprint Studio live pkg/blueprint/vector.SheetDocument
 // with a flat CAD drafting toolbar over an edge-to-edge GPU-vector ASME drawing canvas.
 type BlueprintSheetPanel struct {
-	ctrl            *app.Controller
-	btnPrev         widget.Clickable
-	btnNext         widget.Clickable
-	btnZoomFit      widget.Clickable
-	btnZoom100      widget.Clickable
-	btnZoomOut      widget.Clickable
-	btnZoomIn       widget.Clickable
-	btnOML          widget.Clickable
-	btnDims         widget.Clickable
-	btnChrome       widget.Clickable
-	btnStruct       widget.Clickable
-	btnExportSVG    widget.Clickable
-	btnExportAllSVG widget.Clickable
+	ctrl             *app.Controller
+	btnBack          widget.Clickable
+	btnPrev          widget.Clickable
+	btnNext          widget.Clickable
+	btnZoomFit       widget.Clickable
+	btnZoom100       widget.Clickable
+	btnZoomOut       widget.Clickable
+	btnZoomIn        widget.Clickable
+	btnOML           widget.Clickable
+	btnDims          widget.Clickable
+	btnChrome        widget.Clickable
+	btnStruct        widget.Clickable
+	btnExportSVG     widget.Clickable
+	btnExportHTMLZip widget.Clickable
 
 	zoom         float64
 	panX         float64
 	panY         float64
 	canvasTag    int
 	panning      bool
+	pressPos     f32.Point
 	lastPos      f32.Point
+	dragMoved    bool
+	hasHover     bool
+	hoverHitIdx  int
 	exportStatus string
+
+	partList   widget.List
+	partClicks []widget.Clickable
 
 	showOML    bool
 	showDims   bool
@@ -91,377 +100,739 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		p.zoom = 1.0
 	}
 	bp := &p.ctrl.LiveBlueprint
-	sheetLabel := "Sheet 0/0"
-	sheetIDText := ""
+	sheetCounter := "0/0"
+	sheetTitleText := ""
 	var activeSheet *vector.SheetDocument
 	if len(bp.Sheets) > 0 && bp.ActiveSheet < len(bp.Sheets) {
 		activeSheet = bp.Sheets[bp.ActiveSheet]
+		sheetCounter = fmt.Sprintf("Sheet %d/%d", bp.ActiveSheet+1, len(bp.Sheets))
 		title := strings.TrimSpace(activeSheet.TitleBlock.DrawingTitle)
 		if title == "" {
 			title = strings.TrimSpace(activeSheet.SheetID)
 		}
-		if title != "" {
-			sheetLabel = fmt.Sprintf("Sheet %d/%d: %s", bp.ActiveSheet+1, len(bp.Sheets), title)
-		} else {
-			sheetLabel = fmt.Sprintf("Sheet %d/%d", bp.ActiveSheet+1, len(bp.Sheets))
-		}
-		sheetIDText = activeSheet.SheetID
+		sheetTitleText = title
 	}
+
+	// Global Escape key returns immediately from any per-part ISO blueprint to Sheet 1 (General Arrangement).
+	for {
+		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+		if !ok {
+			break
+		}
+		if ke, ok := ev.(key.Event); ok && ke.State == key.Press && bp.ActiveSheet != 0 && len(bp.Sheets) > 0 {
+			bp.ActiveSheet = 0
+			p.zoom = 1.0
+			p.panX = 0
+			p.panY = 0
+			p.hasHover = false
+			p.exportStatus = ""
+			p.ctrl.MarkDirty(app.DirtyLayout)
+		}
+	}
+
+	statusTxt := sheetTitleText
+	if p.hasHover && activeSheet != nil && p.hoverHitIdx >= 0 && p.hoverHitIdx < len(activeSheet.PartHitRegions) {
+		hr := activeSheet.PartHitRegions[p.hoverHitIdx]
+		statusTxt = fmt.Sprintf("Click -> ISO Blueprint: %s (%s)", hr.PartName, hr.PartNumber)
+	} else if p.exportStatus != "" {
+		statusTxt = p.exportStatus
+	}
+
+	toolbarChildren := make([]layout.FlexChild, 0, 22)
+	if bp.ActiveSheet > 0 {
+		toolbarChildren = append(toolbarChildren,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.btnBack, "<- Back (Esc)", true, func() {
+						bp.ActiveSheet = 0
+						p.zoom = 1.0
+						p.panX = 0
+						p.panY = 0
+						p.hasHover = false
+						p.exportStatus = ""
+						p.ctrl.MarkDirty(app.DirtyLayout)
+					})
+				})
+			}),
+		)
+	}
+	toolbarChildren = append(toolbarChildren,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.ToolButton(gtx, th, &p.btnPrev, "<", false, func() {
+				if bp.ActiveSheet > 0 {
+					bp.ActiveSheet--
+					p.hasHover = false
+					p.exportStatus = ""
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				}
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			h := gtx.Dp(unit.Dp(24))
+			cgtx := gtx
+			cgtx.Constraints.Min = image.Pt(gtx.Dp(unit.Dp(74)), h)
+			cgtx.Constraints.Max.Y = h
+			return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, sheetCounter)
+					lbl.TextSize = unit.Sp(12)
+					lbl.MaxLines = 1
+					lbl.Color = th.Pal.TextPrimary
+					return lbl.Layout(gtx)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.ToolButton(gtx, th, &p.btnNext, ">", false, func() {
+				if bp.ActiveSheet+1 < len(bp.Sheets) {
+					bp.ActiveSheet++
+					p.hasHover = false
+					p.exportStatus = ""
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				}
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.btnZoomFit, "Fit", false, func() {
+					p.zoom = 1.0
+					p.panX = 0
+					p.panY = 0
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.btnZoom100, "100%", math.Abs(p.zoom-1.0) < 0.01 && p.panX == 0 && p.panY == 0, func() {
+					p.zoom = 1.0
+					p.panX = 0
+					p.panY = 0
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.btnZoomOut, "-", false, func() {
+					p.zoom = clampF64(p.zoom*0.8, 0.25, 16.0)
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			h := gtx.Dp(unit.Dp(24))
+			cgtx := gtx
+			cgtx.Constraints.Min = image.Pt(gtx.Dp(unit.Dp(44)), h)
+			cgtx.Constraints.Max.Y = h
+			return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, fmt.Sprintf("%.0f%%", p.zoom*100))
+					lbl.TextSize = unit.Sp(12)
+					lbl.MaxLines = 1
+					lbl.Color = th.Pal.TextPrimary
+					return lbl.Layout(gtx)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.ToolButton(gtx, th, &p.btnZoomIn, "+", false, func() {
+				p.zoom = clampF64(p.zoom*1.25, 0.25, 16.0)
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.btnOML, "OML", p.showOML, func() {
+					p.showOML = !p.showOML
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.btnDims, "Dims", p.showDims, func() {
+					p.showDims = !p.showDims
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.btnChrome, "Title", p.showChrome, func() {
+					p.showChrome = !p.showChrome
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.ToolButton(gtx, th, &p.btnStruct, "Struct", p.showStruct, func() {
+				p.showStruct = !p.showStruct
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.btnExportSVG, "SVG", false, func() {
+					if activeSheet != nil {
+						p.exportActiveSheetSVG(activeSheet)
+						p.ctrl.MarkDirty(app.DirtyLayout)
+					}
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.ToolButton(gtx, th, &p.btnExportHTMLZip, "HTML+SVG ZIP", false, func() {
+				p.exportInteractiveBlueprintZip()
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			})
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			if statusTxt == "" {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				h := gtx.Dp(unit.Dp(24))
+				cgtx := gtx
+				cgtx.Constraints.Min = image.Pt(0, h)
+				cgtx.Constraints.Max.Y = h
+				return layout.W.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, statusTxt)
+					lbl.TextSize = unit.Sp(12)
+					lbl.MaxLines = 1
+					lbl.Color = th.Pal.TextMuted
+					return lbl.Layout(gtx)
+				})
+			})
+		}),
+	)
+
+	showIndex := len(bp.Sheets) > 1 && gtx.Constraints.Max.X >= gtx.Dp(unit.Dp(740))
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return flatToolbar(gtx, th, 30,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &p.btnPrev, "<", false, func() {
-						if bp.ActiveSheet > 0 {
-							bp.ActiveSheet--
-							p.exportStatus = ""
-							p.ctrl.MarkDirty(app.DirtyLayout)
-						}
-					})
+			return flatToolbar(gtx, th, 30, toolbarChildren...)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			if !showIndex {
+				return p.layoutBlueprintCanvas(gtx, th, bp, activeSheet)
+			}
+			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return p.layoutBlueprintCanvas(gtx, th, bp, activeSheet)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					h := gtx.Dp(unit.Dp(24))
-					cgtx := gtx
-					cgtx.Constraints.Min = image.Pt(0, h)
-					cgtx.Constraints.Max.Y = h
-					return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, sheetLabel)
-							lbl.TextSize = unit.Sp(12)
-							lbl.MaxLines = 1
-							lbl.Color = th.Pal.TextPrimary
-							return lbl.Layout(gtx)
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &p.btnNext, ">", false, func() {
-						if bp.ActiveSheet+1 < len(bp.Sheets) {
-							bp.ActiveSheet++
-							p.exportStatus = ""
-							p.ctrl.MarkDirty(app.DirtyLayout)
-						}
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnZoomFit, "Fit", false, func() {
-							p.zoom = 1.0
-							p.panX = 0
-							p.panY = 0
-							p.ctrl.MarkDirty(app.DirtyLayout)
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnZoom100, "100%", math.Abs(p.zoom-1.0) < 0.01 && p.panX == 0 && p.panY == 0, func() {
-							p.zoom = 1.0
-							p.panX = 0
-							p.panY = 0
-							p.ctrl.MarkDirty(app.DirtyLayout)
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnZoomOut, "-", false, func() {
-							p.zoom = clampF64(p.zoom*0.8, 0.25, 16.0)
-							p.ctrl.MarkDirty(app.DirtyLayout)
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					h := gtx.Dp(unit.Dp(24))
-					cgtx := gtx
-					cgtx.Constraints.Min = image.Pt(gtx.Dp(unit.Dp(46)), h)
-					cgtx.Constraints.Max.Y = h
-					return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, fmt.Sprintf("%.0f%%", p.zoom*100))
-							lbl.TextSize = unit.Sp(12)
-							lbl.MaxLines = 1
-							lbl.Color = th.Pal.TextPrimary
-							return lbl.Layout(gtx)
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &p.btnZoomIn, "+", false, func() {
-						p.zoom = clampF64(p.zoom*1.25, 0.25, 16.0)
-						p.ctrl.MarkDirty(app.DirtyLayout)
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnOML, "OML", p.showOML, func() {
-							p.showOML = !p.showOML
-							p.ctrl.MarkDirty(app.DirtyLayout)
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnDims, "Dims", p.showDims, func() {
-							p.showDims = !p.showDims
-							p.ctrl.MarkDirty(app.DirtyLayout)
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnChrome, "Title", p.showChrome, func() {
-							p.showChrome = !p.showChrome
-							p.ctrl.MarkDirty(app.DirtyLayout)
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &p.btnStruct, "Struct", p.showStruct, func() {
-						p.showStruct = !p.showStruct
-						p.ctrl.MarkDirty(app.DirtyLayout)
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnExportSVG, "Export SVG", false, func() {
-							if activeSheet != nil {
-								p.exportActiveSheetSVG(activeSheet)
-								p.ctrl.MarkDirty(app.DirtyLayout)
-							}
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &p.btnExportAllSVG, "Export All SVGs", false, func() {
-						if len(bp.Sheets) > 0 {
-							p.exportAllSheetsSVG(bp.Sheets)
-							p.ctrl.MarkDirty(app.DirtyLayout)
-						}
-					})
-				}),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					statusTxt := sheetIDText
-					if p.exportStatus != "" {
-						statusTxt = p.exportStatus
+					w := gtx.Dp(unit.Dp(1))
+					if w < 1 {
+						w = 1
 					}
-					if statusTxt == "" {
-						return layout.Dimensions{}
-					}
-					return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return toolbarLabel(gtx, th, statusTxt)
-					})
+					sz := image.Pt(w, gtx.Constraints.Max.Y)
+					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
+					return layout.Dimensions{Size: sz}
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					idxW := gtx.Dp(unit.Dp(224))
+					cgtx := gtx
+					cgtx.Constraints.Min = image.Pt(idxW, gtx.Constraints.Max.Y)
+					cgtx.Constraints.Max = image.Pt(idxW, gtx.Constraints.Max.Y)
+					return p.layoutPartIndexSidebar(cgtx, th, bp)
 				}),
 			)
 		}),
+	)
+}
+
+func (p *BlueprintSheetPanel) layoutPartIndexSidebar(gtx layout.Context, th *theme.Theme, bp *app.LiveBlueprintState) layout.Dimensions {
+	sz := gtx.Constraints.Max
+	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: sz}.Op())
+
+	if len(p.partClicks) < len(bp.Sheets) {
+		p.partClicks = make([]widget.Clickable, len(bp.Sheets))
+	}
+	p.partList.Axis = layout.Vertical
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.DockHeader(gtx, th, fmt.Sprintf("ISO Blueprints (%d)", len(bp.Sheets)), nil)
+		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			sz := gtx.Constraints.Max
-			paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: sz}.Op())
-			if activeSheet == nil || sz.X < 40 || sz.Y < 40 {
-				return layout.Dimensions{Size: sz}
-			}
-			sh := activeSheet
-			sw := math.Max(sh.Spec.WidthMM, 100.0)
-			shH := math.Max(sh.Spec.HeightMM, 100.0)
-			pad := 4.0
-			baseScale := math.Min((float64(sz.X)-2*pad)/sw, (float64(sz.Y)-2*pad)/shH)
+			return p.partList.Layout(gtx, len(bp.Sheets), func(gtx layout.Context, i int) layout.Dimensions {
+				sh := bp.Sheets[i]
+				if sh == nil {
+					return layout.Dimensions{}
+				}
+				active := bp.ActiveSheet == i
+				click := &p.partClicks[i]
+				for click.Clicked(gtx) {
+					bp.ActiveSheet = i
+					p.zoom = 1.0
+					p.panX = 0
+					p.panY = 0
+					p.hasHover = false
+					p.exportStatus = ""
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				}
+				return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					rowH := gtx.Dp(unit.Dp(36))
+					cgtx := gtx
+					cgtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, rowH)
+					cgtx.Constraints.Max = image.Pt(gtx.Constraints.Max.X, rowH)
+					if active {
+						paint.FillShape(cgtx.Ops, th.Pal.BgSelection, clip.Rect{Max: cgtx.Constraints.Max}.Op())
+						paint.FillShape(cgtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(gtx.Dp(unit.Dp(2)), rowH)}.Op())
+					}
+					// Bottom 1px hairline separator.
+					paint.FillShape(cgtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(cgtx.Constraints.Max.X, rowH)}.Op())
 
-			viewClip := clip.Rect{Max: sz}.Push(gtx.Ops)
-			event.Op(gtx.Ops, &p.canvasTag)
-			for {
-				ev, ok := gtx.Event(pointer.Filter{
-					Target:  &p.canvasTag,
-					Kinds:   pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Scroll,
-					ScrollX: pointer.ScrollRange{Min: -10000, Max: 10000},
-					ScrollY: pointer.ScrollRange{Min: -10000, Max: 10000},
+					title := strings.TrimSpace(sh.TitleBlock.DrawingTitle)
+					title = strings.TrimPrefix(title, "PART PLAN - ")
+					title = strings.TrimPrefix(title, "ISO PART BLUEPRINT - ")
+					if title == "" {
+						title = sh.SheetID
+					}
+					sub := fmt.Sprintf("%02d · %s · %s", i+1, sh.TitleBlock.PartNumber, sh.TitleBlock.ScaleLabel)
+
+					return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								lbl := material.Body2(th.Mat, title)
+								lbl.TextSize = unit.Sp(11.5)
+								lbl.MaxLines = 1
+								lbl.Color = th.Pal.TextPrimary
+								return lbl.Layout(gtx)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								lbl := material.Body2(th.Mat, sub)
+								lbl.TextSize = unit.Sp(10)
+								lbl.MaxLines = 1
+								lbl.Color = th.Pal.TextMuted
+								return lbl.Layout(gtx)
+							}),
+						)
+					})
 				})
-				if !ok {
-					break
-				}
-				pe, ok := ev.(pointer.Event)
-				if !ok {
-					continue
-				}
-				switch pe.Kind {
-				case pointer.Press:
-					if pe.Buttons.Contain(pointer.ButtonPrimary) || pe.Buttons.Contain(pointer.ButtonTertiary) {
-						p.panning = true
-						p.lastPos = pe.Position
-					}
-				case pointer.Drag:
-					if p.panning {
-						p.panX += float64(pe.Position.X - p.lastPos.X)
-						p.panY += float64(pe.Position.Y - p.lastPos.Y)
-						p.lastPos = pe.Position
-						p.ctrl.MarkDirty(app.DirtyLayout)
-					}
-				case pointer.Release, pointer.Cancel:
-					p.panning = false
-				case pointer.Scroll:
-					dy := float64(pe.Scroll.Y)
-					if dy != 0 {
-						oldZoom := p.zoom
-						newZoom := clampF64(oldZoom*math.Exp(-dy*0.0025), 0.25, 16.0)
-						if newZoom != oldZoom {
-							oldScale := baseScale * oldZoom
-							newScale := baseScale * newZoom
-							oldOx := (float64(sz.X)-sw*oldScale)*0.5 + p.panX
-							oldOy := (float64(sz.Y)-shH*oldScale)*0.5 + p.panY
-							uMM := (float64(pe.Position.X) - oldOx) / oldScale
-							vMM := (float64(pe.Position.Y) - oldOy) / oldScale
-							p.zoom = newZoom
-							p.panX = float64(pe.Position.X) - uMM*newScale - (float64(sz.X)-sw*newScale)*0.5
-							p.panY = float64(pe.Position.Y) - vMM*newScale - (float64(sz.Y)-shH*newScale)*0.5
-							p.ctrl.MarkDirty(app.DirtyLayout)
-						}
-					}
-				}
-			}
-
-			scale := baseScale * p.zoom
-			ox := (float64(sz.X)-sw*scale)*0.5 + p.panX
-			oy := (float64(sz.Y)-shH*scale)*0.5 + p.panY
-			toPt := func(xMM, yMM float64) f32.Point {
-				return f32.Pt(float32(ox+xMM*scale), float32(oy+(shH-yMM)*scale))
-			}
-
-			// Draw sheet paper background rectangle
-			p0 := toPt(0, shH)
-			p1 := toPt(sw, 0)
-			paperRect := image.Rect(int(p0.X), int(p0.Y), int(p1.X), int(p1.Y))
-			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect(paperRect).Op())
-
-			// Collect unique visible layers first, then stroke one clip.Path per layer sequentially
-			// (Gio forbids interleaving multiple open clip.Path objects on the same op.Ops).
-			layerSeen := make(map[standards.LayerID]bool)
-			layerOrder := make([]standards.LayerID, 0, 12)
-			addLayer := func(lid standards.LayerID) {
-				if !layerSeen[lid] && p.layerVisible(lid) {
-					layerSeen[lid] = true
-					layerOrder = append(layerOrder, lid)
-				}
-			}
-			for _, ln := range sh.Lines {
-				addLayer(ln.Layer)
-			}
-			for _, pl := range sh.Polylines {
-				addLayer(pl.Layer)
-			}
-			for _, c := range sh.Circles {
-				addLayer(c.Layer)
-			}
-			for _, a := range sh.Arcs {
-				addLayer(a.Layer)
-			}
-			for _, bz := range sh.Beziers {
-				addLayer(bz.Layer)
-			}
-			for _, tx := range sh.Texts {
-				addLayer(tx.Layer)
-			}
-
-			for _, lid := range layerOrder {
-				var cp clip.Path
-				cp.Begin(gtx.Ops)
-				hasSeg := false
-				for _, ln := range sh.Lines {
-					if ln.Layer != lid {
-						continue
-					}
-					cp.MoveTo(toPt(ln.A.X, ln.A.Y))
-					cp.LineTo(toPt(ln.B.X, ln.B.Y))
-					hasSeg = true
-				}
-				for _, pl := range sh.Polylines {
-					if pl.Layer != lid || len(pl.Points) < 2 {
-						continue
-					}
-					cp.MoveTo(toPt(pl.Points[0].X, pl.Points[0].Y))
-					for _, pt := range pl.Points[1:] {
-						cp.LineTo(toPt(pt.X, pt.Y))
-					}
-					if pl.Closed {
-						cp.Close()
-					}
-					hasSeg = true
-				}
-				for _, c := range sh.Circles {
-					if c.Layer != lid || c.Radius <= 0 {
-						continue
-					}
-					segs := clampInt(int(math.Ceil(math.Max(32, c.Radius*scale*0.6))), 32, 256)
-					for i := 0; i <= segs; i++ {
-						ang := float64(i) * 2.0 * math.Pi / float64(segs)
-						pt := toPt(c.Center.X+c.Radius*math.Cos(ang), c.Center.Y+c.Radius*math.Sin(ang))
-						if i == 0 {
-							cp.MoveTo(pt)
-						} else {
-							cp.LineTo(pt)
-						}
-					}
-					cp.Close()
-					hasSeg = true
-				}
-				for _, a := range sh.Arcs {
-					if a.Layer != lid || a.Radius <= 0 {
-						continue
-					}
-					sweep := a.EndRad - a.StartRad
-					segs := clampInt(int(math.Ceil(math.Max(20, math.Abs(sweep)*a.Radius*scale*0.18))), 20, 192)
-					for i := 0; i <= segs; i++ {
-						ang := a.StartRad + sweep*float64(i)/float64(segs)
-						pt := toPt(a.Center.X+a.Radius*math.Cos(ang), a.Center.Y+a.Radius*math.Sin(ang))
-						if i == 0 {
-							cp.MoveTo(pt)
-						} else {
-							cp.LineTo(pt)
-						}
-					}
-					hasSeg = true
-				}
-				for _, bz := range sh.Beziers {
-					if bz.Layer != lid {
-						continue
-					}
-					cp.MoveTo(toPt(bz.P0.X, bz.P0.Y))
-					cp.CubeTo(toPt(bz.P1.X, bz.P1.Y), toPt(bz.P2.X, bz.P2.Y), toPt(bz.P3.X, bz.P3.Y))
-					hasSeg = true
-				}
-				// Render sheet Texts via exact ISO-3098-B CAD vector strokes (zero cell overflow!)
-				for _, tx := range sh.Texts {
-					if tx.Layer != lid || tx.Content == "" {
-						continue
-					}
-					for _, poly := range vector.StrokeText(tx) {
-						if len(poly) < 2 {
-							continue
-						}
-						cp.MoveTo(toPt(poly[0].X, poly[0].Y))
-						for _, pt := range poly[1:] {
-							cp.LineTo(toPt(pt.X, pt.Y))
-						}
-						hasSeg = true
-					}
-				}
-				if hasSeg {
-					st := standards.StyleForLayer(lid)
-					col := layerColor(st, th)
-					wPx := float32(math.Max(0.85, math.Min(2.4, st.WidthMM*2.0*math.Sqrt(p.zoom))))
-					paint.FillShape(gtx.Ops, col, clip.Stroke{Path: cp.End(), Width: wPx}.Op())
-				} else {
-					_ = cp.End()
-				}
-			}
-
-			viewClip.Pop()
-			return layout.Dimensions{Size: sz}
+			})
 		}),
 	)
+}
+
+func (p *BlueprintSheetPanel) layoutBlueprintCanvas(gtx layout.Context, th *theme.Theme, bp *app.LiveBlueprintState, activeSheet *vector.SheetDocument) layout.Dimensions {
+	sz := gtx.Constraints.Max
+	paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: sz}.Op())
+	if activeSheet == nil || sz.X < 40 || sz.Y < 40 {
+		return layout.Dimensions{Size: sz}
+	}
+	sh := activeSheet
+	sw := math.Max(sh.Spec.WidthMM, 100.0)
+	shH := math.Max(sh.Spec.HeightMM, 100.0)
+	pad := 6.0
+	baseScale := math.Min((float64(sz.X)-2*pad)/sw, (float64(sz.Y)-2*pad)/shH)
+
+	scale := baseScale * p.zoom
+	ox := (float64(sz.X)-sw*scale)*0.5 + p.panX
+	oy := (float64(sz.Y)-shH*scale)*0.5 + p.panY
+
+	findHitAt := func(pos f32.Point) int {
+		if len(sh.PartHitRegions) == 0 || scale <= 0 {
+			return -1
+		}
+		xMM := (float64(pos.X) - ox) / scale
+		yMM := shH - (float64(pos.Y)-oy)/scale
+		bestIdx := -1
+		bestArea := math.Inf(1)
+		for i, hr := range sh.PartHitRegions {
+			b := hr.BoundsMM
+			if xMM >= b.MinX && xMM <= b.MaxX && yMM >= b.MinY && yMM <= b.MaxY {
+				area := (b.MaxX - b.MinX) * (b.MaxY - b.MinY)
+				if area < bestArea {
+					bestArea = area
+					bestIdx = i
+				}
+			}
+		}
+		return bestIdx
+	}
+
+	viewClip := clip.Rect{Max: sz}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &p.canvasTag)
+	for {
+		ev, ok := gtx.Event(pointer.Filter{
+			Target:  &p.canvasTag,
+			Kinds:   pointer.Press | pointer.Move | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Scroll,
+			ScrollX: pointer.ScrollRange{Min: -10000, Max: 10000},
+			ScrollY: pointer.ScrollRange{Min: -10000, Max: 10000},
+		})
+		if !ok {
+			break
+		}
+		pe, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		switch pe.Kind {
+		case pointer.Move:
+			idx := findHitAt(pe.Position)
+			wantHover := idx >= 0
+			if wantHover != p.hasHover || (wantHover && idx != p.hoverHitIdx) {
+				p.hasHover = wantHover
+				p.hoverHitIdx = idx
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			}
+		case pointer.Press:
+			if pe.Buttons.Contain(pointer.ButtonPrimary) || pe.Buttons.Contain(pointer.ButtonTertiary) {
+				p.panning = true
+				p.pressPos = pe.Position
+				p.lastPos = pe.Position
+				p.dragMoved = false
+			}
+		case pointer.Drag:
+			if p.panning {
+				dx := float64(pe.Position.X - p.lastPos.X)
+				dy := float64(pe.Position.Y - p.lastPos.Y)
+				p.panX += dx
+				p.panY += dy
+				p.lastPos = pe.Position
+				if math.Hypot(float64(pe.Position.X-p.pressPos.X), float64(pe.Position.Y-p.pressPos.Y)) > 5.0 {
+					p.dragMoved = true
+				}
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			}
+		case pointer.Release:
+			if p.panning && !p.dragMoved {
+				if hitIdx := findHitAt(pe.Position); hitIdx >= 0 && hitIdx < len(sh.PartHitRegions) {
+					targetID := sh.PartHitRegions[hitIdx].TargetSheetID
+					for si, cand := range bp.Sheets {
+						if cand != nil && cand.SheetID == targetID {
+							bp.ActiveSheet = si
+							p.zoom = 1.0
+							p.panX = 0
+							p.panY = 0
+							p.hasHover = false
+							p.exportStatus = ""
+							p.ctrl.MarkDirty(app.DirtyLayout)
+							break
+						}
+					}
+				}
+			}
+			p.panning = false
+		case pointer.Cancel:
+			p.panning = false
+		case pointer.Scroll:
+			dy := float64(pe.Scroll.Y)
+			if dy != 0 {
+				oldZoom := p.zoom
+				newZoom := clampF64(oldZoom*math.Exp(-dy*0.0025), 0.25, 16.0)
+				if newZoom != oldZoom {
+					oldScale := baseScale * oldZoom
+					newScale := baseScale * newZoom
+					oldOx := (float64(sz.X)-sw*oldScale)*0.5 + p.panX
+					oldOy := (float64(sz.Y)-shH*oldScale)*0.5 + p.panY
+					uMM := (float64(pe.Position.X) - oldOx) / oldScale
+					vMM := (float64(pe.Position.Y) - oldOy) / oldScale
+					p.zoom = newZoom
+					p.panX = float64(pe.Position.X) - uMM*newScale - (float64(sz.X)-sw*newScale)*0.5
+					p.panY = float64(pe.Position.Y) - vMM*newScale - (float64(sz.Y)-shH*newScale)*0.5
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				}
+			}
+		}
+	}
+
+	scale = baseScale * p.zoom
+	ox = (float64(sz.X)-sw*scale)*0.5 + p.panX
+	oy = (float64(sz.Y)-shH*scale)*0.5 + p.panY
+	toPt := func(xMM, yMM float64) f32.Point {
+		return f32.Pt(float32(ox+xMM*scale), float32(oy+(shH-yMM)*scale))
+	}
+
+	// Draw sheet paper background rectangle (crisp white in Light theme, deep drafting slate in Dark theme).
+	p0 := toPt(0, shH)
+	p1 := toPt(sw, 0)
+	paperRect := image.Rect(int(p0.X), int(p0.Y), int(p1.X), int(p1.Y))
+	paperCol := th.Pal.BgPanel
+	if !th.Dark {
+		paperCol = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
+	}
+	paint.FillShape(gtx.Ops, paperCol, clip.Rect(paperRect).Op())
+
+	// Highlight hovered clickable part region on Sheet 1.
+	if p.hasHover && p.hoverHitIdx >= 0 && p.hoverHitIdx < len(sh.PartHitRegions) {
+		b := sh.PartHitRegions[p.hoverHitIdx].BoundsMM
+		hp0 := toPt(b.MinX, b.MaxY)
+		hp1 := toPt(b.MaxX, b.MinY)
+		hrRect := image.Rect(int(hp0.X), int(hp0.Y), int(hp1.X), int(hp1.Y))
+		paint.FillShape(gtx.Ops, color.NRGBA{R: 0x2F, G: 0x74, B: 0xD0, A: 0x28}, clip.Rect(hrRect).Op())
+		var hcp clip.Path
+		hcp.Begin(gtx.Ops)
+		hcp.MoveTo(f32.Pt(hp0.X, hp0.Y))
+		hcp.LineTo(f32.Pt(hp1.X, hp0.Y))
+		hcp.LineTo(f32.Pt(hp1.X, hp1.Y))
+		hcp.LineTo(f32.Pt(hp0.X, hp1.Y))
+		hcp.Close()
+		paint.FillShape(gtx.Ops, color.NRGBA{R: 0x2F, G: 0x74, B: 0xD0, A: 0xE0}, clip.Stroke{Path: hcp.End(), Width: 1.5}.Op())
+	}
+
+	// Collect unique visible layers first, then stroke/fill per layer sequentially.
+	layerSeen := make(map[standards.LayerID]bool)
+	layerOrder := make([]standards.LayerID, 0, 12)
+	addLayer := func(lid standards.LayerID) {
+		if !layerSeen[lid] && p.layerVisible(lid) {
+			layerSeen[lid] = true
+			layerOrder = append(layerOrder, lid)
+		}
+	}
+	for _, ln := range sh.Lines {
+		addLayer(ln.Layer)
+	}
+	for _, pl := range sh.Polylines {
+		addLayer(pl.Layer)
+	}
+	for _, c := range sh.Circles {
+		addLayer(c.Layer)
+	}
+	for _, a := range sh.Arcs {
+		addLayer(a.Layer)
+	}
+	for _, bz := range sh.Beziers {
+		addLayer(bz.Layer)
+	}
+	for _, tx := range sh.Texts {
+		addLayer(tx.Layer)
+	}
+
+	for _, lid := range layerOrder {
+		st := standards.StyleForLayer(lid)
+		col := layerColor(st, th)
+		widthMM, dashMM := blueprintLayerStrokeSpec(st)
+		var dashPx []float32
+		if len(dashMM) > 0 {
+			dashPx = make([]float32, len(dashMM))
+			for i, d := range dashMM {
+				px := float32(d * scale)
+				minPx := float32(2.2)
+				if i%2 == 1 {
+					minPx = 1.6
+				}
+				if px < minPx {
+					px = minPx
+				}
+				dashPx[i] = px
+			}
+		}
+
+		// 1. Render filled polygons first (arrowheads, CG target quadrants, graphic scale bar blocks).
+		var fillPath clip.Path
+		fillPath.Begin(gtx.Ops)
+		hasFill := false
+		for _, pl := range sh.Polylines {
+			if pl.Layer != lid || !pl.Filled || len(pl.Points) < 3 {
+				continue
+			}
+			fillPath.MoveTo(toPt(pl.Points[0].X, pl.Points[0].Y))
+			for _, pt := range pl.Points[1:] {
+				fillPath.LineTo(toPt(pt.X, pt.Y))
+			}
+			fillPath.Close()
+			hasFill = true
+		}
+		if hasFill {
+			paint.FillShape(gtx.Ops, col, clip.Outline{Path: fillPath.End()}.Op())
+		} else {
+			_ = fillPath.End()
+		}
+
+		// 2. Render stroked geometry (with real dashed / dash-dot patterns when configured).
+		var cp clip.Path
+		cp.Begin(gtx.Ops)
+		hasSeg := false
+		for _, ln := range sh.Lines {
+			if ln.Layer != lid {
+				continue
+			}
+			addStyledSegment(&cp, toPt(ln.A.X, ln.A.Y), toPt(ln.B.X, ln.B.Y), dashPx)
+			hasSeg = true
+		}
+		for _, pl := range sh.Polylines {
+			if pl.Layer != lid || pl.Filled || len(pl.Points) < 2 {
+				continue
+			}
+			if len(dashPx) > 0 {
+				for i := 0; i < len(pl.Points)-1; i++ {
+					addStyledSegment(&cp, toPt(pl.Points[i].X, pl.Points[i].Y), toPt(pl.Points[i+1].X, pl.Points[i+1].Y), dashPx)
+				}
+				if pl.Closed {
+					addStyledSegment(&cp, toPt(pl.Points[len(pl.Points)-1].X, pl.Points[len(pl.Points)-1].Y), toPt(pl.Points[0].X, pl.Points[0].Y), dashPx)
+				}
+			} else {
+				cp.MoveTo(toPt(pl.Points[0].X, pl.Points[0].Y))
+				for _, pt := range pl.Points[1:] {
+					cp.LineTo(toPt(pt.X, pt.Y))
+				}
+				if pl.Closed {
+					cp.Close()
+				}
+			}
+			hasSeg = true
+		}
+		for _, c := range sh.Circles {
+			if c.Layer != lid || c.Radius <= 0 {
+				continue
+			}
+			segs := clampInt(int(math.Ceil(math.Max(32, c.Radius*scale*0.6))), 32, 256)
+			for i := 0; i <= segs; i++ {
+				ang := float64(i) * 2.0 * math.Pi / float64(segs)
+				pt := toPt(c.Center.X+c.Radius*math.Cos(ang), c.Center.Y+c.Radius*math.Sin(ang))
+				if i == 0 {
+					cp.MoveTo(pt)
+				} else {
+					cp.LineTo(pt)
+				}
+			}
+			cp.Close()
+			hasSeg = true
+		}
+		for _, a := range sh.Arcs {
+			if a.Layer != lid || a.Radius <= 0 {
+				continue
+			}
+			sweep := a.EndRad - a.StartRad
+			segs := clampInt(int(math.Ceil(math.Max(20, math.Abs(sweep)*a.Radius*scale*0.18))), 20, 192)
+			for i := 0; i <= segs; i++ {
+				ang := a.StartRad + sweep*float64(i)/float64(segs)
+				pt := toPt(a.Center.X+a.Radius*math.Cos(ang), a.Center.Y+a.Radius*math.Sin(ang))
+				if i == 0 {
+					cp.MoveTo(pt)
+				} else {
+					cp.LineTo(pt)
+				}
+			}
+			hasSeg = true
+		}
+		for _, bz := range sh.Beziers {
+			if bz.Layer != lid {
+				continue
+			}
+			cp.MoveTo(toPt(bz.P0.X, bz.P0.Y))
+			cp.CubeTo(toPt(bz.P1.X, bz.P1.Y), toPt(bz.P2.X, bz.P2.Y), toPt(bz.P3.X, bz.P3.Y))
+			hasSeg = true
+		}
+		// Render sheet Texts via exact ISO-3098-B CAD vector strokes (always solid, never dashed).
+		for _, tx := range sh.Texts {
+			if tx.Layer != lid || tx.Content == "" {
+				continue
+			}
+			for _, poly := range vector.StrokeText(tx) {
+				if len(poly) < 2 {
+					continue
+				}
+				cp.MoveTo(toPt(poly[0].X, poly[0].Y))
+				for _, pt := range poly[1:] {
+					cp.LineTo(toPt(pt.X, pt.Y))
+				}
+				hasSeg = true
+			}
+		}
+		if hasSeg {
+			wPx := float32(clampF64(widthMM*scale*1.55, 0.80, 4.8))
+			if lid == standards.LayerOMLVisible {
+				wPx = float32(clampF64(widthMM*scale*1.90, 1.75, 5.2))
+			} else if lid == standards.LayerIMLVisible || lid == standards.LayerTitleBlock {
+				wPx = float32(clampF64(widthMM*scale*1.45, 1.05, 3.2))
+			}
+			paint.FillShape(gtx.Ops, col, clip.Stroke{Path: cp.End(), Width: wPx}.Op())
+		} else {
+			_ = cp.End()
+		}
+	}
+
+	viewClip.Pop()
+	return layout.Dimensions{Size: sz}
+}
+
+func blueprintLayerStrokeSpec(st standards.LayerStyle) (float64, []float64) {
+	switch st.ID {
+	case standards.LayerOMLVisible:
+		return 0.70, nil
+	case standards.LayerIMLVisible:
+		return 0.35, nil
+	case standards.LayerHidden:
+		return 0.20, []float64{3.0, 1.5}
+	case standards.LayerCenterline:
+		return 0.18, []float64{10.0, 1.5, 2.0, 1.5}
+	case standards.LayerSectionCut:
+		return 0.45, []float64{12.0, 2.0, 2.0, 2.0}
+	case standards.LayerDimGDT:
+		return 0.22, nil
+	case standards.LayerHatch:
+		return 0.18, nil
+	case standards.LayerTitleBlock:
+		return 0.35, nil
+	default:
+		return st.WidthMM, st.DashMM
+	}
+}
+
+func addStyledSegment(cp *clip.Path, a, b f32.Point, dashPx []float32) {
+	if len(dashPx) == 0 {
+		cp.MoveTo(a)
+		cp.LineTo(b)
+		return
+	}
+	dx := float64(b.X - a.X)
+	dy := float64(b.Y - a.Y)
+	dist := math.Hypot(dx, dy)
+	if dist < 0.5 {
+		return
+	}
+	ux, uy := dx/dist, dy/dist
+	pos := 0.0
+	idx := 0
+	for pos < dist {
+		seg := float64(dashPx[idx%len(dashPx)])
+		next := math.Min(dist, pos+seg)
+		if idx%2 == 0 {
+			cp.MoveTo(f32.Pt(a.X+float32(ux*pos), a.Y+float32(uy*pos)))
+			cp.LineTo(f32.Pt(a.X+float32(ux*next), a.Y+float32(uy*next)))
+		}
+		pos = next
+		idx++
+	}
+}
+
+func (p *BlueprintSheetPanel) exportInteractiveBlueprintZip() {
+	if p.ctrl == nil {
+		p.exportStatus = "No active aircraft model"
+		return
+	}
+	m, hw := p.ctrl.ModelAndHardwareSnapshot()
+	if m == nil {
+		p.exportStatus = "No active aircraft model"
+		return
+	}
+	zipBytes, err := bpbridge.ExportInteractiveBlueprintZip(m, hw)
+	if err != nil {
+		p.exportStatus = fmt.Sprintf("HTML+SVG ZIP error: %v", err)
+		return
+	}
+	outDir := os.TempDir()
+	if p.ctrl.ProjectPath != "" {
+		if dir := filepath.Dir(p.ctrl.ProjectPath); dir != "" && dir != "." {
+			if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
+				outDir = dir
+			}
+		}
+	}
+	name := fmt.Sprintf("aperture_%s_iso_blueprints.zip", sanitizeBlueprintSheetID(m.Meta.ID))
+	outPath := filepath.Join(outDir, name)
+	if err := os.WriteFile(outPath, zipBytes, 0o644); err != nil {
+		p.exportStatus = fmt.Sprintf("ZIP write failed: %v", err)
+		return
+	}
+	p.exportStatus = fmt.Sprintf("Exported %s (%d KB)", outPath, max(1, len(zipBytes)/1024))
 }
 
 func (p *BlueprintSheetPanel) exportActiveSheetSVG(sh *vector.SheetDocument) {

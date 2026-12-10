@@ -174,3 +174,52 @@ func TestExportSVG_SemanticGroupsRotatedTextAndBezier(t *testing.T) {
 		}
 	}
 }
+
+func TestExportSVG_ASMEHierarchyHatchingAndHitRegions(t *testing.T) {
+	t.Parallel()
+	tb := standards.TitleBlockData{
+		DrawingTitle:  "GENERAL ARRANGEMENT",
+		DrawingNumber: "AS-GA-001",
+		Revision:      "A",
+		ReleaseStatus: standards.ReleaseProduction,
+		SheetNumber:   1,
+		TotalSheets:   1,
+	}
+	doc := NewSheetDocument("SET01-GA-001", 1, standards.FormatISOA1, tb)
+	doc.AddArrowhead(standards.LayerDimGDT, 100, 100, 1, 0, 4.0, 1.2)
+	doc.AddHatch45Rect(standards.LayerHatch, 120, 120, 40, 30, 3.0)
+	doc.AddPartHitRegion(PartHitRegion{
+		PartID:        "MAIN_WING",
+		PartName:      "Main Wing",
+		PartNumber:    "AS-FX-WNG01",
+		Category:      "wing",
+		TargetSheetID: "PART-WING-01-MAINWING",
+		BoundsMM:      BBox2D{MinX: 150, MinY: 200, MaxX: 320, MaxY: 360},
+	})
+
+	if len(doc.Lines) < 5 {
+		t.Fatalf("expected 45-deg hatch lines to be generated, got %d total lines", len(doc.Lines))
+	}
+
+	svgBytes, err := ExportSVG(doc)
+	if err != nil {
+		t.Fatalf("ExportSVG: %v", err)
+	}
+	svg := string(svgBytes)
+	for _, want := range []string{
+		`id="layer_OML_VISIBLE" fill="none" stroke="#000000" stroke-width="0.700"`,
+		`id="layer_IML_VISIBLE" fill="none" stroke="#000000" stroke-width="0.350"`,
+		`id="layer_HIDDEN" fill="none" stroke="#333333" stroke-width="0.200"`,
+		`stroke-dasharray="3.00,1.50"`,
+		`id="layer_CENTERLINE" fill="none" stroke="#1F4E79" stroke-width="0.180"`,
+		`id="layer_DIM_GDT" fill="none" stroke="#000000" stroke-width="0.220"`,
+		`fill="#000000" stroke="none"/>`,
+		`<g id="part_hit_regions">`,
+		`data-part-id="MAIN_WING"`,
+		`data-target-sheet="PART-WING-01-MAINWING"`,
+	} {
+		if !strings.Contains(svg, want) {
+			t.Errorf("SVG missing expected ASME/interactive token %q", want)
+		}
+	}
+}

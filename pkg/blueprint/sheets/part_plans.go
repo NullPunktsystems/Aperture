@@ -56,7 +56,11 @@ func GeneratePartPlans(
 	}
 	matl := nonEmpty(m.Structure.MaterialSpec, "AL 7075-T651 AMS 4078")
 
-	totalSheets := len(m.Geometry.Fuselages) + len(m.Geometry.Wings) + 1
+	nHw := 0
+	if hw != nil {
+		nHw = len(hw.Items)
+	}
+	totalSheets := len(m.Geometry.Fuselages) + len(m.Geometry.Wings) + len(m.Geometry.Nacelles) + nHw + 1
 	docs := make([]*vector.SheetDocument, 0, totalSheets)
 	sheetNum := 0
 
@@ -88,7 +92,7 @@ func GeneratePartPlans(
 		label := strings.ToUpper(nonEmpty(f.Name, nonEmpty(f.ID, fmt.Sprintf("FUSELAGE_%d", i+1))))
 		partCode := fmt.Sprintf("FUS%02d", i+1)
 		tb := makeTB(fmt.Sprintf("PART PLAN - FUSELAGE: %s", label), "53", partCode)
-		sheetID := fmt.Sprintf("PART-FUS-%02d-%s", i+1, sanitizePrefix(nonEmpty(f.ID, label)))
+		sheetID := FuselagePartSheetID(i, f)
 		docs = append(docs, buildFuselagePartSheet(f, sheetID, sheetNum, cfg, tb, matl))
 	}
 
@@ -100,8 +104,29 @@ func GeneratePartPlans(
 			ata = "55"
 		}
 		tb := makeTB(fmt.Sprintf("PART PLAN - WING/TAIL: %s", label), ata, partCode)
-		sheetID := fmt.Sprintf("PART-WING-%02d-%s", i+1, sanitizePrefix(nonEmpty(w.ID, label)))
+		sheetID := WingPartSheetID(i, w)
 		docs = append(docs, buildWingPartSheet(m, w, sheetID, sheetNum, cfg, tb))
+	}
+
+	for i, nac := range m.Geometry.Nacelles {
+		label := strings.ToUpper(nonEmpty(nac.Name, nonEmpty(nac.ID, fmt.Sprintf("NACELLE_%d", i+1))))
+		partCode := fmt.Sprintf("NAC%02d", i+1)
+		tb := makeTB(fmt.Sprintf("ISO PART BLUEPRINT - NACELLE: %s", label), "54", partCode)
+		sheetID := NacellePartSheetID(i, nac)
+		docs = append(docs, buildNacellePartSheet(nac, sheetID, sheetNum, cfg, tb, matl))
+	}
+
+	if hw != nil {
+		for i, it := range hw.Items {
+			label := strings.ToUpper(nonEmpty(it.Name, nonEmpty(it.ID, fmt.Sprintf("HW_%d", i+1))))
+			partCode := fmt.Sprintf("HW%02d", i+1)
+			tb := makeTB(fmt.Sprintf("ISO PART BLUEPRINT - %s: %s", strings.ToUpper(string(it.Category)), label), "28", partCode)
+			if it.DryMassKg > 0 && isFinite(it.DryMassKg) {
+				tb.MassKg = it.DryMassKg
+			}
+			sheetID := HardwarePartSheetID(i, it)
+			docs = append(docs, buildHardwarePartSheet(it, sheetID, sheetNum, cfg, tb))
+		}
 	}
 
 	tbSys := makeTB("SYSTEMS, AIR TUNNELS & FUEL PLUMBING PLAN", "28", "SYS01")
@@ -452,6 +477,9 @@ func buildFuselagePartSheet(
 			for k, p := range bm.contourYZMM {
 				outer[k] = math3d.Vec2{X: centerX + p.X*cellScale, Y: centerY + p.Y*cellScale}
 				inner[k] = math3d.Vec2{X: centerX + p.X*insetScale*cellScale, Y: centerY + p.Y*insetScale*cellScale}
+			}
+			if bm.closed && len(outer) >= 3 {
+				doc.AddHatch45Polygon(standards.LayerHatch, outer, 3.2)
 			}
 			doc.AddPolyline(standards.LayerOMLVisible, outer, bm.closed)
 			doc.AddPolyline(standards.LayerIMLVisible, inner, bm.closed)
@@ -814,6 +842,7 @@ func buildWingPartSheet(
 			lowerPts = append(lowerPts, math3d.Vec2{X: ox + p.X*chordSheet, Y: oy + p.Y*chordSheet})
 		}
 		profile := append(upperPts, lowerPts...)
+		doc.AddHatch45Polygon(standards.LayerHatch, profile, 3.0)
 		doc.AddPolyline(standards.LayerCutProfile1To1, profile, true)
 		doc.AddLine(standards.LayerCenterline, ox-4.0, oy, ox+chordSheet+4.0, oy)
 
@@ -1254,6 +1283,271 @@ func buildSystemsPlumbingSheet(
 		totalPipeLenMM,
 	)
 	doc.AddText(standards.LayerDimGDT, colX, minTableY, 2.0, vector.AlignLeft, totalsLine, true)
+
+	return doc
+}
+
+// buildNacellePartSheet generates a full ISO 128 / ASME Y14.5 part blueprint for a nacelle,
+// inlet duct, or exhaust shroud with Front + Side + Top views, a 45-degree cross-hatched
+// longitudinal section cut A-A, and millimeter tolerance dimensions.
+func buildNacellePartSheet(
+	nac model.NacelleSpec,
+	sheetID string,
+	sheetNum int,
+	cfg Config,
+	tb standards.TitleBlockData,
+	matl string,
+) *vector.SheetDocument {
+	lenMM := math.Max(100.0, finiteOr(nac.Length, 1.5)*1000.0)
+	inletMM := math.Max(60.0, finiteOr(nac.InletDia, 0.55)*1000.0)
+	maxMM := math.Max(inletMM, finiteOr(nac.MaxDia, 0.65)*1000.0)
+	exitMM := math.Max(60.0, finiteOr(nac.ExitDia, 0.48)*1000.0)
+	wallMM := math.Max(3.0, math.Min(18.0, maxMM*0.035))
+
+	tb.MaterialSpec = nonEmpty(matl, "TI-6AL-4V AMS 4911 / INCONEL 718")
+	return buildISOMechanicalPartSheet(isoPartGeom{
+		sheetID:     sheetID,
+		sheetNum:    sheetNum,
+		cfg:         cfg,
+		tb:          tb,
+		partTitle:   strings.ToUpper(nonEmpty(nac.Name, nac.ID)),
+		category:    "NACELLE / DUCT",
+		lengthMM:    lenMM,
+		widthMM:     maxMM,
+		heightMM:    maxMM,
+		inletDiaMM:  inletMM,
+		exitDiaMM:   exitMM,
+		wallThickMM: wallMM,
+		cylindrical: true,
+		datumCAD:    nac.OriginCAD,
+		specs: [][2]string{
+			{"INLET TYPE", strings.ToUpper(nonEmpty(nac.InletType, "PITOT"))},
+			{"NOZZLE TYPE", strings.ToUpper(nonEmpty(nac.NozzleType, "CONVERGENT"))},
+			{"INLET / EXIT DIA", fmt.Sprintf("%.1f mm / %.1f mm (+/-0.25)", inletMM, exitMM)},
+			{"WALL THICKNESS", fmt.Sprintf("%.2f mm (+/-0.10 mm)", wallMM)},
+			{"SYMMETRY", fmt.Sprintf("%v", nac.Symmetric)},
+		},
+	})
+}
+
+// buildHardwarePartSheet generates a full ISO 128 / ASME Y14.5 part blueprint for any
+// installed hardware item (engine, S-duct, fuel tank, AESA radar, ACES II seat, pylon,
+// weapon, landing gear) with orthographic views, 45-degree hatched section A-A, and mm tolerances.
+func buildHardwarePartSheet(
+	it hardware.HardwareItem,
+	sheetID string,
+	sheetNum int,
+	cfg Config,
+	tb standards.TitleBlockData,
+) *vector.SheetDocument {
+	lenMM := math.Max(80.0, math.Abs(finiteOr(it.LengthM, 0.8))*1000.0)
+	widMM := math.Max(60.0, math.Abs(finiteOr(it.WidthM, 0.4))*1000.0)
+	hgtMM := math.Max(60.0, math.Abs(finiteOr(it.HeightM, 0.4))*1000.0)
+	wallMM := math.Max(2.5, math.Min(22.0, math.Min(widMM, hgtMM)*0.06))
+	cyl := it.Category == hardware.CategoryEngine || it.Category == hardware.CategoryInletNozzle || it.Category == hardware.CategoryWeapons
+
+	matSpec := "AL 7075-T651 AMS 4078"
+	switch it.Category {
+	case hardware.CategoryEngine:
+		matSpec = "TI-6AL-4V / INCONEL 718 HOT SECTION"
+	case hardware.CategoryAvionics:
+		matSpec = "AL 6061-T6 CHASSIS / ARINC 404A"
+	case hardware.CategoryFuel:
+		matSpec = "AL 2024-T3 + AMS-S-8802 B-2 SEALANT"
+	case hardware.CategoryGear:
+		matSpec = "300M ULTRA-HIGH-STRENGTH STEEL"
+	}
+	tb.MaterialSpec = matSpec
+
+	specs := [][2]string{
+		{"CATEGORY / MOUNT", fmt.Sprintf("%s / %s", strings.ToUpper(string(it.Category)), strings.ToUpper(string(it.Mount)))},
+		{"ENVELOPE (L x W x H)", fmt.Sprintf("%.1f x %.1f x %.1f mm (+/-0.25)", lenMM, widMM, hgtMM)},
+		{"DRY / FUEL MASS", fmt.Sprintf("%.1f kg DRY / %.1f kg FUEL", finiteOr(it.DryMassKg, 0), finiteOr(it.FuelCapacityKg, 0))},
+		{"WALL / SHELL GAUGE", fmt.Sprintf("%.2f mm (+/-0.10 mm)", wallMM)},
+		{"CAD DATUM (FS/BL/WL)", fmt.Sprintf("%.0f / %.0f / %.0f mm", it.PositionCAD.X*1000, it.PositionCAD.Y*1000, it.PositionCAD.Z*1000)},
+	}
+	if it.ThrustSLkN > 0 {
+		specs = append(specs, [2]string{"RATED THRUST (SL)", fmt.Sprintf("%.1f kN", it.ThrustSLkN)})
+	}
+	return buildISOMechanicalPartSheet(isoPartGeom{
+		sheetID:     sheetID,
+		sheetNum:    sheetNum,
+		cfg:         cfg,
+		tb:          tb,
+		partTitle:   strings.ToUpper(nonEmpty(it.Name, it.ID)),
+		category:    strings.ToUpper(string(it.Category)),
+		lengthMM:    lenMM,
+		widthMM:     widMM,
+		heightMM:    hgtMM,
+		inletDiaMM:  math.Min(widMM, hgtMM),
+		exitDiaMM:   math.Min(widMM, hgtMM) * 0.90,
+		wallThickMM: wallMM,
+		cylindrical: cyl,
+		datumCAD:    it.PositionCAD,
+		specs:       specs,
+	})
+}
+
+type isoPartGeom struct {
+	sheetID     string
+	sheetNum    int
+	cfg         Config
+	tb          standards.TitleBlockData
+	partTitle   string
+	category    string
+	lengthMM    float64
+	widthMM     float64
+	heightMM    float64
+	inletDiaMM  float64
+	exitDiaMM   float64
+	wallThickMM float64
+	cylindrical bool
+	datumCAD    math3d.Vec3
+	specs       [][2]string
+}
+
+func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
+	spec := standards.GetSheetSpec(g.cfg.Format)
+	x0, y0, x1, y1 := spec.PrintableRect()
+	drawW := x1 - x0
+	drawH := y1 - y0
+	tScale := clampFloat(spec.WidthMM/841.0, 0.55, 1.35)
+
+	availW := drawW*0.44 - 36.0*tScale
+	availH := drawH*0.34 - 34.0*tScale
+	viewScale := selectGAScale(g.lengthMM/1000.0, g.widthMM/1000.0, g.heightMM/1000.0, availW, availH, availH)
+	g.tb.ScaleLabel = formatGAScale(viewScale)
+
+	doc := vector.NewSheetDocument(g.sheetID, g.sheetNum, g.cfg.Format, g.tb)
+	occ := &layout.OccupancyIndex{}
+
+	lS := g.lengthMM * viewScale
+	wS := g.widthMM * viewScale
+	hS := g.heightMM * viewScale
+	tS := math.Max(2.2*tScale, g.wallThickMM*viewScale*2.5)
+	if tS > math.Min(wS, hS)*0.22 {
+		tS = math.Min(wS, hS) * 0.22
+	}
+
+	// Zone divider between orthographic views (left) and hatched section A-A + specs (right).
+	midX := x0 + drawW*0.52
+	doc.AddLine(standards.LayerHatch, midX, y0+70.0*tScale, midX, y1-18.0*tScale)
+
+	// 1. SIDE ELEVATION (Top-Left) with cutting plane A-A.
+	sideCX := x0 + drawW*0.26
+	sideCY := y0 + drawH*0.72
+	sx0, sy0 := sideCX-0.5*lS, sideCY-0.5*hS
+	doc.AddText(standards.LayerDimGDT, x0+10.0*tScale, y1-14.0*tScale, 4.8*tScale, vector.AlignLeft,
+		fmt.Sprintf("ISO 128 PART BLUEPRINT: %s (%s)", g.partTitle, g.category), true)
+	doc.AddText(standards.LayerDimGDT, sx0, sideCY+0.5*hS+16.0*tScale, 4.2*tScale, vector.AlignLeft, "SIDE ELEVATION (FS / WL)", true)
+
+	doc.AddLine(standards.LayerCenterline, sx0-8.0*tScale, sideCY, sx0+lS+8.0*tScale, sideCY)
+	doc.AddRect(standards.LayerOMLVisible, sx0, sy0, lS, hS)
+	// Mounting flanges at forward & aft bulkheads (0.35mm medium solid).
+	flangeW := math.Min(8.0*tScale, lS*0.08)
+	doc.AddRect(standards.LayerIMLVisible, sx0+lS*0.12, sy0-2.0*tScale, flangeW, hS+4.0*tScale)
+	doc.AddRect(standards.LayerIMLVisible, sx0+lS*0.82, sy0-2.0*tScale, flangeW, hS+4.0*tScale)
+	// Hidden inner bore / cavity walls.
+	doc.AddLine(standards.LayerHidden, sx0, sy0+tS, sx0+lS, sy0+tS)
+	doc.AddLine(standards.LayerHidden, sx0, sy0+hS-tS, sx0+lS, sy0+hS-tS)
+
+	// Section cut plane A-A vertical line across Side Elevation.
+	doc.AddLine(standards.LayerSectionCut, sideCX, sy0-10.0*tScale, sideCX, sy0+hS+10.0*tScale)
+	doc.AddArrowhead(standards.LayerSectionCut, sideCX+5.0*tScale, sy0+hS+10.0*tScale, -1, 0, 3.0*tScale, 1.0*tScale)
+	doc.AddArrowhead(standards.LayerSectionCut, sideCX+5.0*tScale, sy0-10.0*tScale, -1, 0, 3.0*tScale, 1.0*tScale)
+	doc.AddText(standards.LayerSectionCut, sideCX, sy0+hS+12.0*tScale, 4.4*tScale, vector.AlignCenter, "A", true)
+	doc.AddText(standards.LayerSectionCut, sideCX, sy0-15.5*tScale, 4.4*tScale, vector.AlignCenter, "A", true)
+
+	// Millimeter linear dimensions with +/- tolerances.
+	drawGALinearDimH(doc, sx0, sx0+lS, sy0+hS+2.0*tScale, sy0+hS+9.0*tScale, 4.4*tScale, fmt.Sprintf("%.1f +/-0.25 mm", g.lengthMM))
+	drawGALinearDimV(doc, sx0-12.0*tScale, sy0, sy0+hS, sx0-2.0*tScale, 4.4*tScale, fmt.Sprintf("%.1f +/-0.20", g.heightMM))
+
+	// 2. TOP PLANFORM (Bottom-Left, X-aligned under Side Elevation).
+	topCY := y0 + drawH*0.28
+	ty0 := topCY - 0.5*wS
+	doc.AddText(standards.LayerDimGDT, sx0, topCY+0.5*wS+12.0*tScale, 4.2*tScale, vector.AlignLeft, "TOP PLANFORM (FS / BL)", true)
+	doc.AddLine(standards.LayerCenterline, sx0-8.0*tScale, topCY, sx0+lS+8.0*tScale, topCY)
+	doc.AddRect(standards.LayerOMLVisible, sx0, ty0, lS, wS)
+	doc.AddLine(standards.LayerHidden, sx0, ty0+tS, sx0+lS, ty0+tS)
+	doc.AddLine(standards.LayerHidden, sx0, ty0+wS-tS, sx0+lS, ty0+wS-tS)
+	drawGALinearDimV(doc, sx0-12.0*tScale, ty0, ty0+wS, sx0-2.0*tScale, 4.4*tScale, fmt.Sprintf("%.1f +/-0.20", g.widthMM))
+
+	// 3. SECTION A-A (45-DEGREE CROSS-HATCHED CUT, Top-Right) — ISO 128 flange/housing cut!
+	secCX := midX + (x1-midX)*0.50
+	secCY := y0 + drawH*0.66
+	secMaxMM := math.Max(g.widthMM, g.heightMM)
+	secAvail := math.Min((x1-midX)*0.68, drawH*0.36)
+	secScale := (secAvail * 0.72) / math.Max(50.0, secMaxMM)
+	swS := g.widthMM * secScale
+	shS := g.heightMM * secScale
+	stS := math.Max(4.0*tScale, math.Min(swS, shS)*0.16)
+
+	doc.AddText(standards.LayerDimGDT, midX+10.0*tScale, y1-22.0*tScale, 4.6*tScale, vector.AlignLeft, "SECTION A-A (ISO 128 45 DEG HATCH)", true)
+	doc.AddLine(standards.LayerCenterline, secCX-0.65*swS, secCY, secCX+0.65*swS, secCY)
+	doc.AddLine(standards.LayerCenterline, secCX, secCY-0.65*shS, secCX, secCY+0.65*shS)
+
+	if g.cylindrical {
+		rOut := 0.5 * math.Min(swS, shS)
+		rIn := math.Max(rOut*0.45, rOut-stS)
+		// Build annular ring polygon (outer CCW -> slit -> inner CW) and hatch with 45-degree lines!
+		const nSeg = 48
+		ring := make([]math3d.Vec2, 0, nSeg*2+2)
+		for i := 0; i <= nSeg; i++ {
+			a := float64(i) * 2.0 * math.Pi / float64(nSeg)
+			ring = append(ring, math3d.Vec2{X: secCX + rOut*math.Cos(a), Y: secCY + rOut*math.Sin(a)})
+		}
+		for i := nSeg; i >= 0; i-- {
+			a := float64(i) * 2.0 * math.Pi / float64(nSeg)
+			ring = append(ring, math3d.Vec2{X: secCX + rIn*math.Cos(a), Y: secCY + rIn*math.Sin(a)})
+		}
+		doc.AddHatch45Polygon(standards.LayerHatch, ring, 2.8*tScale)
+		doc.AddCircle(standards.LayerOMLVisible, secCX, secCY, rOut)
+		doc.AddCircle(standards.LayerOMLVisible, secCX, secCY, rIn)
+		// Bolt-circle pitch ring + 6 mounting lug holes.
+		rBolt := 0.5 * (rOut + rIn)
+		doc.AddCircle(standards.LayerCenterline, secCX, secCY, rBolt)
+		for k := 0; k < 6; k++ {
+			ang := float64(k) * math.Pi / 3.0
+			bx, by := secCX+rBolt*math.Cos(ang), secCY+rBolt*math.Sin(ang)
+			doc.AddCircle(standards.LayerIMLVisible, bx, by, math.Max(1.6*tScale, stS*0.22))
+		}
+		drawGALeaderCallout(doc, occ, math3d.Vec2{X: secCX + rOut*0.707, Y: secCY + rOut*0.707},
+			math3d.Vec2{X: secCX + rOut + 12.0*tScale, Y: secCY + rOut*0.85}, 4.0*tScale,
+			fmt.Sprintf("OD %.1f / ID %.1f mm", g.inletDiaMM, math.Max(10.0, g.inletDiaMM-2.0*g.wallThickMM)))
+	} else {
+		rx0, ry0 := secCX-0.5*swS, secCY-0.5*shS
+		// Hatch the 4 structural walls (leaving interior cavity unhatched!).
+		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0, swS, stS, 2.8*tScale)
+		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0+shS-stS, swS, stS, 2.8*tScale)
+		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0+stS, stS, shS-2*stS, 2.8*tScale)
+		doc.AddHatch45Rect(standards.LayerHatch, rx0+swS-stS, ry0+stS, stS, shS-2*stS, 2.8*tScale)
+		doc.AddRect(standards.LayerOMLVisible, rx0, ry0, swS, shS)
+		doc.AddRect(standards.LayerOMLVisible, rx0+stS, ry0+stS, swS-2*stS, shS-2*stS)
+		drawGALeaderCallout(doc, occ, math3d.Vec2{X: rx0 + swS, Y: ry0 + shS - stS*0.5},
+			math3d.Vec2{X: rx0 + swS + 10.0*tScale, Y: ry0 + shS + 4.0*tScale}, 4.0*tScale,
+			fmt.Sprintf("WALL T = %.2f +/-0.10 mm", g.wallThickMM))
+	}
+
+	// 4. PART MANUFACTURING & TOLERANCE SCHEDULE (Bottom-Right above Title Block).
+	tblX := midX + 10.0*tScale
+	tblY := y0 + 72.0*tScale
+	tblW := (x1 - 6.0*tScale) - tblX
+	tblH := math.Max(56.0*tScale, float64(len(g.specs)+1)*10.0*tScale)
+	doc.AddRect(standards.LayerTitleBlock, tblX, tblY, tblW, tblH)
+	hdrH := 9.0 * tScale
+	doc.AddLine(standards.LayerTitleBlock, tblX, tblY+tblH-hdrH, tblX+tblW, tblY+tblH-hdrH)
+	doc.AddText(standards.LayerTitleBlock, tblX+3.0*tScale, tblY+tblH-hdrH+2.5*tScale, 3.8*tScale, vector.AlignLeft, "PART SPECIFICATIONS & ISO 2768-mK TOLERANCES", true)
+	colDiv := tblX + tblW*0.38
+	doc.AddLine(standards.LayerTitleBlock, colDiv, tblY, colDiv, tblY+tblH-hdrH)
+	rowH := (tblH - hdrH) / float64(len(g.specs))
+	for i, sp := range g.specs {
+		ry := tblY + tblH - hdrH - float64(i+1)*rowH
+		if i < len(g.specs)-1 {
+			doc.AddLine(standards.LayerTitleBlock, tblX, ry, tblX+tblW, ry)
+		}
+		doc.AddText(standards.LayerTitleBlock, tblX+2.5*tScale, ry+rowH*0.28, 3.1*tScale, vector.AlignLeft, sp[0], true)
+		doc.AddText(standards.LayerTitleBlock, colDiv+2.5*tScale, ry+rowH*0.28, 3.1*tScale, vector.AlignLeft, sp[1], true)
+	}
 
 	return doc
 }
