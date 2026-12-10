@@ -153,6 +153,9 @@ type Server struct {
 	roomsMu sync.RWMutex
 	rooms   map[string]*projectRoom
 
+	vaultsMu sync.RWMutex
+	vaults   map[string]*BlindVaultRecord
+
 	integratedToken string
 	integratedUser  User
 
@@ -191,6 +194,7 @@ func New(cfg Config) (*Server, error) {
 		users:          make(map[string]*storedUser),
 		sessions:       make(map[string]*Session),
 		rooms:          make(map[string]*projectRoom),
+		vaults:         make(map[string]*BlindVaultRecord),
 		mux:            http.NewServeMux(),
 		shutdownCtx:    sctx,
 		shutdownCancel: scancel,
@@ -238,6 +242,10 @@ func New(cfg Config) (*Server, error) {
 			return nil, fmt.Errorf("server: create data dir: %w", err)
 		}
 		if err := s.loadPersistedProjects(); err != nil {
+			scancel()
+			return nil, err
+		}
+		if err := s.loadPersistedVaults(); err != nil {
 			scancel()
 			return nil, err
 		}
@@ -522,6 +530,12 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/projects/{id}/presence", s.withAuth(s.handleUpdatePresence))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/events", s.withAuthOptions(s.handleEvents, true))
 	s.mux.HandleFunc("POST /api/v1/projects/{id}/compute/{domain}", s.withAuth(s.handleCompute))
+
+	s.mux.HandleFunc("POST /api/v1/vaults", s.withAuth(s.handleCreateVault))
+	s.mux.HandleFunc("GET /api/v1/vaults", s.withAuth(s.handleListVaults))
+	s.mux.HandleFunc("GET /api/v1/vaults/{id}", s.withAuth(s.handleGetVault))
+	s.mux.HandleFunc("PUT /api/v1/vaults/{id}", s.withAuth(s.handleUpdateVault))
+	s.mux.HandleFunc("DELETE /api/v1/vaults/{id}", s.withAuth(s.handleDeleteVault))
 }
 
 type authedHandler func(w http.ResponseWriter, r *http.Request, sess *Session)

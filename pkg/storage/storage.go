@@ -122,8 +122,26 @@ func SaveProject(dir string, manifest ProjectManifest, aircraft *model.AircraftM
 	return os.WriteFile(filepath.Join(dir, "project.json"), mBytes, 0o644)
 }
 
-// LoadProject reads a .aperture workspace directory and verifies its RevisionID integrity.
+// LoadProject reads a .aperture workspace directory (or single-file plaintext
+// bundle) and verifies its RevisionID integrity. If path is an encrypted vault
+// file, LoadProject immediately returns ErrVaultLocked.
 func LoadProject(dir string) (ProjectManifest, *model.AircraftModel, error) {
+	if locked, err := IsEncryptedVaultFile(dir); err != nil {
+		return ProjectManifest{}, nil, err
+	} else if locked {
+		return ProjectManifest{}, nil, ErrVaultLocked
+	}
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return ProjectManifest{}, nil, err
+	}
+	if !fi.IsDir() {
+		bundle, err := LoadProjectBundleFile(dir)
+		if err != nil {
+			return ProjectManifest{}, nil, err
+		}
+		return bundle.Manifest, bundle.Aircraft, nil
+	}
 	mBytes, err := os.ReadFile(filepath.Join(dir, "project.json"))
 	if err != nil {
 		return ProjectManifest{}, nil, err
@@ -152,6 +170,11 @@ func LoadProject(dir string) (ProjectManifest, *model.AircraftModel, error) {
 
 // LoadAircraftFile reads and validates a standalone aircraft JSON file.
 func LoadAircraftFile(path string) (*model.AircraftModel, error) {
+	if locked, err := IsEncryptedVaultFile(path); err != nil {
+		return nil, err
+	} else if locked {
+		return nil, ErrVaultLocked
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err

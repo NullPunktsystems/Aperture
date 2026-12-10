@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"image"
@@ -11,6 +12,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -36,6 +38,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/render/camera"
 	"github.com/cinderflaer/aperture/pkg/render/swrast"
 	"github.com/cinderflaer/aperture/pkg/server"
+	"github.com/cinderflaer/aperture/pkg/storage"
 	"github.com/cinderflaer/aperture/pkg/units"
 )
 
@@ -43,6 +46,10 @@ type launchOpts struct {
 	sockPath      string
 	mode          string
 	ref           string
+	openPath      string
+	startScreen   bool
+	refExplicit   bool
+	openExplicit  bool
 	shading       string
 	serverURL     string
 	token         string
@@ -53,10 +60,17 @@ type launchOpts struct {
 }
 
 func main() {
+	// Harden process memory before any secrets or projects are loaded.
+	if st := storage.HardenProcessMemory(); st.Err != nil {
+		log.Printf("warning: process memory hardening partial: %v", st.Err)
+	}
+
 	var opts launchOpts
 	flag.StringVar(&opts.sockPath, "ipc-socket", "", "Unix domain socket path for Live MCP Attached Mode")
 	flag.StringVar(&opts.mode, "mode", "model", "Initial document tab: model|3d|aero|prop|struct|stealth|fly|optimize|blueprint|plm")
 	flag.StringVar(&opts.ref, "ref", "f16", "Initial reference aircraft: blank|c172|b747|f16|hale|5thgen")
+	flag.StringVar(&opts.openPath, "open", "", "Open a local .aperture project file or workspace directory")
+	flag.BoolVar(&opts.startScreen, "start", false, "Launch directly into the Aperture Start Screen")
 	flag.StringVar(&opts.shading, "shading", "matte", "Initial 3D shading: matte|wire|cp|rcs|xray")
 	flag.StringVar(&opts.serverURL, "server", "", "Remote enterprise aperture-server URL (empty = Minecraft-style local integrated server)")
 	flag.StringVar(&opts.token, "token", "", "Bearer session token for remote aperture-server")
@@ -65,6 +79,15 @@ func main() {
 	flag.StringVar(&opts.themeName, "theme", "dark", "Initial UI theme: dark|light")
 	flag.BoolVar(&opts.allowHumanMCP, "allow-human-mcp", false, "Allow external MCP human-interaction usability testing input injection")
 	flag.Parse()
+
+	flag.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "ref":
+			opts.refExplicit = true
+		case "open":
+			opts.openExplicit = true
+		}
+	})
 
 	go func() {
 		w := new(gioapp.Window)
@@ -118,6 +141,13 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		return err
 	}
 	defer ctrl.CancelBackgroundRefresh()
+	defer ctrl.WipeSecretsOnShutdown()
+
+	startScreen := panels.NewStartScreen("")
+	// Launch Start Screen when invoked bare (no explicit -ref/-open and no -ipc-socket) or with -start=true.
+	if opts.startScreen || (!opts.refExplicit && !opts.openExplicit && strings.TrimSpace(opts.sockPath) == "") {
+		ctrl.ShowStartScreen = true
+	}
 
 	// Load declarative UI schema (embedded defaults + optional user override)
 	uiSchema, err := schema.LoadWithOverride(opts.schemaPath)
@@ -173,7 +203,22 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		defer client.Close()
 	}
 
-	if opts.ref != "" && strings.ToLower(opts.ref) != "f16" && strings.ToLower(opts.ref) != "ref3_f16" {
+	if strings.TrimSpace(opts.openPath) != "" {
+		if err := ctrl.OpenLocalProject(opts.openPath, ""); err != nil {
+			if errors.Is(err, storage.ErrVaultLocked) {
+				ctrl.ShowStartScreen = true
+				startScreen.SelectUnlockTarget(uiapp.LocalProjectEntry{
+					Name:      strings.TrimSuffix(filepath.Base(opts.openPath), filepath.Ext(opts.openPath)),
+					Path:      opts.openPath,
+					Encrypted: true,
+				}, "")
+			} else {
+				log.Printf("warning: failed opening -open=%s: %v", opts.openPath, err)
+			}
+		} else {
+			ctrl.ShowStartScreen = false
+		}
+	} else if opts.ref != "" && strings.ToLower(opts.ref) != "f16" && strings.ToLower(opts.ref) != "ref3_f16" {
 		if err := ctrl.LoadReferenceAircraft(strings.ToLower(opts.ref)); err != nil {
 			log.Printf("warning: failed loading --ref=%s: %v", opts.ref, err)
 		}
@@ -430,6 +475,27 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			aircraftPickerOpen = !aircraftPickerOpen
 			openMenuIdx = -1
 			return
+		case "start_screen":
+			startScreen.RefreshProjects()
+			ctrl.ShowStartScreen = true
+			ctrl.MarkDirty(uiapp.DirtyLayout)
+		case "save_project":
+			go func() {
+				dest, err := ctrl.SaveActiveProject(context.Background())
+				if err != nil {
+					ctrl.LogConsole("FILE", "Save project failed: %v", err)
+				} else {
+					ctrl.LogConsole("FILE", "Saved project to %s", dest)
+				}
+				ctrl.MarkDirty(uiapp.DirtyLayout)
+			}()
+		case "lock_vault_password":
+			ctrl.ShowLockModal = true
+			ctrl.MarkDirty(uiapp.DirtyLayout)
+		case "lock_and_return_start":
+			startScreen.ClearPasswordEditors()
+			ctrl.LockVaultAndReturnToStart()
+			startScreen.RefreshProjects()
 		case "new_blank":
 			_ = ctrl.LoadReferenceAircraft("blank")
 			ctrl.LogConsole("FILE", "Created new blank aircraft")
@@ -648,6 +714,19 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				ctrl.PendingUnits = false
 			}
 
+			// Render Start Screen when active (bypasses 4-zone IDE workbench).
+			if ctrl.ShowStartScreen {
+				startScreen.Layout(gtx, th, ctrl)
+				frameID++
+				ctrl.RecordMetrics(uiapp.FrameMetrics{
+					FrameID:    frameID,
+					TotalNs:    time.Since(start).Nanoseconds(),
+					DirtyFlags: dirty,
+				})
+				e.Frame(gtx.Ops)
+				continue
+			}
+
 			// Global keyboard shortcuts
 			for {
 				ev, ok := gtx.Event(
@@ -659,6 +738,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 					key.Filter{Name: "Z", Required: key.ModShortcut},
 					key.Filter{Name: "Y", Required: key.ModShortcut},
 					key.Filter{Name: "N", Required: key.ModShortcut},
+					key.Filter{Name: "S", Required: key.ModShortcut},
 					key.Filter{Name: "E", Required: key.ModShortcut},
 					key.Filter{Name: key.NameDeleteForward},
 					key.Filter{Name: key.NameDeleteBackward},
@@ -689,6 +769,8 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						dispatchCommand("redo")
 					case "N":
 						dispatchCommand("new_blank")
+					case "S":
+						dispatchCommand("save_project")
 					case "E":
 						dispatchCommand("export_tdp")
 					case key.NameDeleteForward, key.NameDeleteBackward:
@@ -1136,6 +1218,11 @@ func run(w *gioapp.Window, opts launchOpts) error {
 					dims := components.MenuDropdown(gtx, th, 220, items)
 					off.Pop()
 					return dims
+				}),
+
+				// In-IDE Lock / Change Vault Password Modal Overlay
+				layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+					return startScreen.LayoutLockModal(gtx, th, ctrl)
 				}),
 			)
 

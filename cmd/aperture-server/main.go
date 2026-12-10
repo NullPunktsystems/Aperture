@@ -15,9 +15,13 @@ import (
 	"time"
 
 	"github.com/cinderflaer/aperture/pkg/server"
+	"github.com/cinderflaer/aperture/pkg/storage"
 )
 
 func main() {
+	if st := storage.HardenProcessMemory(); st.Err != nil {
+		log.Printf("aperture-server: process memory hardening warning: %v", st.Err)
+	}
 	listenAddr := flag.String("listen", ":8443", "TCP listen address (e.g. :8443 or 127.0.0.1:8080)")
 	dataDir := flag.String("data", "./aperture-data", "Persistent directory for .aperture project workspaces")
 	devUsers := flag.String("dev-users", "", "Comma-separated user specs user:pass:role (e.g. alice:pass:lead,bob:pass:engineer)")

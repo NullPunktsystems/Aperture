@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cinderflaer/aperture/pkg/storage"
 )
 
 // Client is a thread-safe Go thin client for Aperture's HTTP + SSE backend.
@@ -248,6 +250,159 @@ func (c *Client) ComputeComp(ctx context.Context, projectID string, params map[s
 	return c.Compute(ctx, projectID, ComputeComp, params)
 }
 
+// CreateEncryptedVault seals proj client-side with password and uploads the opaque blob.
+func (c *Client) CreateEncryptedVault(
+	ctx context.Context,
+	proj *storage.ProjectBundle,
+	password string,
+) (*BlindVaultSummary, error) {
+	blob, err := storage.SealProjectBundle(proj, password)
+	if err != nil {
+		return nil, err
+	}
+	return c.createBlindVault(ctx, blob)
+}
+
+// CreateEncryptedVaultWithSecret seals proj client-side with a guarded SecretBuf and uploads the opaque blob.
+func (c *Client) CreateEncryptedVaultWithSecret(
+	ctx context.Context,
+	proj *storage.ProjectBundle,
+	secret *storage.SecretBuf,
+) (*BlindVaultSummary, error) {
+	blob, err := storage.SealProjectBundleWithSecret(proj, secret)
+	if err != nil {
+		return nil, err
+	}
+	return c.createBlindVault(ctx, blob)
+}
+
+func (c *Client) createBlindVault(ctx context.Context, blob []byte) (*BlindVaultSummary, error) {
+	var out BlindVaultSummary
+	err := c.doJSON(
+		ctx,
+		http.MethodPost,
+		"/api/v1/vaults",
+		CreateBlindVaultRequest{Ciphertext: blob},
+		&out,
+		true,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// UpdateEncryptedVault seals proj client-side with password and replaces vaultID using OCC.
+func (c *Client) UpdateEncryptedVault(
+	ctx context.Context,
+	vaultID string,
+	expectedRev int64,
+	proj *storage.ProjectBundle,
+	password string,
+) (*BlindVaultSummary, error) {
+	blob, err := storage.SealProjectBundle(proj, password)
+	if err != nil {
+		return nil, err
+	}
+	return c.updateBlindVault(ctx, vaultID, expectedRev, blob)
+}
+
+// UpdateEncryptedVaultWithSecret seals proj client-side with secret and replaces vaultID using OCC.
+func (c *Client) UpdateEncryptedVaultWithSecret(
+	ctx context.Context,
+	vaultID string,
+	expectedRev int64,
+	proj *storage.ProjectBundle,
+	secret *storage.SecretBuf,
+) (*BlindVaultSummary, error) {
+	blob, err := storage.SealProjectBundleWithSecret(proj, secret)
+	if err != nil {
+		return nil, err
+	}
+	return c.updateBlindVault(ctx, vaultID, expectedRev, blob)
+}
+
+func (c *Client) updateBlindVault(
+	ctx context.Context,
+	vaultID string,
+	expectedRev int64,
+	blob []byte,
+) (*BlindVaultSummary, error) {
+	var out BlindVaultSummary
+	path := fmt.Sprintf("/api/v1/vaults/%s", url.PathEscape(vaultID))
+	req := UpdateBlindVaultRequest{
+		ExpectedRevision: expectedRev,
+		Ciphertext:       blob,
+	}
+	if err := c.doJSON(ctx, http.MethodPut, path, req, &out, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// LoadEncryptedVault downloads vaultID and decrypts it strictly client-side with password.
+func (c *Client) LoadEncryptedVault(
+	ctx context.Context,
+	vaultID string,
+	password string,
+) (*storage.ProjectBundle, int64, error) {
+	rec, err := c.getBlindVault(ctx, vaultID)
+	if err != nil {
+		return nil, 0, err
+	}
+	bundle, err := storage.OpenProjectBundle(rec.Ciphertext, password)
+	if err != nil {
+		return nil, 0, err
+	}
+	return bundle, rec.Revision, nil
+}
+
+// LoadEncryptedVaultWithSecret downloads vaultID and decrypts it strictly client-side with secret.
+func (c *Client) LoadEncryptedVaultWithSecret(
+	ctx context.Context,
+	vaultID string,
+	secret *storage.SecretBuf,
+) (*storage.ProjectBundle, int64, error) {
+	rec, err := c.getBlindVault(ctx, vaultID)
+	if err != nil {
+		return nil, 0, err
+	}
+	bundle, err := storage.OpenProjectBundleWithSecret(rec.Ciphertext, secret)
+	if err != nil {
+		return nil, 0, err
+	}
+	return bundle, rec.Revision, nil
+}
+
+func (c *Client) getBlindVault(ctx context.Context, vaultID string) (*BlindVaultRecord, error) {
+	var out BlindVaultRecord
+	path := fmt.Sprintf("/api/v1/vaults/%s", url.PathEscape(vaultID))
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListEncryptedVaults lists opaque blind vault summaries hosted on the server.
+func (c *Client) ListEncryptedVaults(ctx context.Context) ([]BlindVaultSummary, error) {
+	var resp struct {
+		Vaults []BlindVaultSummary `json:"vaults"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/vaults", nil, &resp, true); err != nil {
+		return nil, err
+	}
+	if resp.Vaults == nil {
+		return []BlindVaultSummary{}, nil
+	}
+	return resp.Vaults, nil
+}
+
+// DeleteEncryptedVault removes vaultID from the server.
+func (c *Client) DeleteEncryptedVault(ctx context.Context, vaultID string) error {
+	path := fmt.Sprintf("/api/v1/vaults/%s", url.PathEscape(vaultID))
+	return c.doJSON(ctx, http.MethodDelete, path, nil, nil, true)
+}
+
 // SubscribeEvents connects to GET /api/v1/projects/{id}/events and streams live SSE
 // events into handler until ctx is cancelled or the server closes the connection.
 // An optional readyCh (if non-nil in SubscribeEventsReady) is not needed here;
@@ -369,7 +524,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return nil
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return json.NewDecoder(io.LimitReader(resp.Body, maxVaultBodyBytes)).Decode(out)
 }
 
 func parseErrorResponse(resp *http.Response) error {

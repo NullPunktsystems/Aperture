@@ -25,6 +25,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/render/scene"
 	"github.com/cinderflaer/aperture/pkg/render/swrast"
 	"github.com/cinderflaer/aperture/pkg/server"
+	"github.com/cinderflaer/aperture/pkg/storage"
 	"github.com/cinderflaer/aperture/pkg/structures"
 	structbridge "github.com/cinderflaer/aperture/pkg/structures/bridge"
 )
@@ -313,6 +314,17 @@ type Controller struct {
 	FuelFraction       float64
 	baseHWCGX          float64
 	baseHWCGValid      bool
+
+	// Active project & zero-knowledge encrypted vault state (project.go).
+	// Raw passwords are NEVER stored as Go heap strings — only inside off-heap PROT_NONE SecretBuf.
+	ProjectPath      string
+	ProjectName      string
+	ProjectEncrypted bool
+	RemoteVaultID    string
+	RemoteVaultRev   int64
+	ShowStartScreen  bool
+	ShowLockModal    bool
+	vaultSecret      *storage.SecretBuf
 
 	// Non-blocking debounced background physics solver state (async.go)
 	bgMu        sync.Mutex
