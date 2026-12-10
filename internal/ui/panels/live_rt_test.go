@@ -26,13 +26,16 @@ func TestViewportPanel_LiveRTAndNarrowCyclesOverlayLayout(t *testing.T) {
 
 	th := theme.New()
 
-	// Live GPU RT (ShadingPathTrace) must be ON by default in NewController.
-	if ctrl.Shading != swrast.ShadingPathTrace {
-		t.Fatalf("expected default Controller.Shading = ShadingPathTrace, got %v", ctrl.Shading)
+	// Hardware Vulkan 4x MSAA PBR raster (ShadingMatte) must be the default in NewController;
+	// Live GPU RT (ShadingPathTrace) is an explicit opt-in mode.
+	if ctrl.Shading != swrast.ShadingMatte {
+		t.Fatalf("expected default Controller.Shading = ShadingMatte, got %v", ctrl.Shading)
 	}
 	if LiveRTMaxSamples != 64 {
 		t.Fatalf("expected LiveRTMaxSamples = 64, got %d", LiveRTMaxSamples)
 	}
+	// Explicitly opt into Live GPU RT to verify progressive accumulation and hybrid drag behavior.
+	ctrl.Shading = swrast.ShadingPathTrace
 	ctrl.RebuildScene()
 
 	// Render wide (1280x720) and narrow half-screen tile (600x480) with Live RT active.

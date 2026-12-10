@@ -264,6 +264,8 @@ type Controller struct {
 	dirty         atomic.Uint32
 	sceneVersion  atomic.Uint64
 	allowHumanMCP atomic.Bool
+	liveRTSamples atomic.Int32
+	liveRTHasGPU  atomic.Bool
 	lastMetrics   atomic.Pointer[FrameMetrics]
 	sceneSnap     atomic.Pointer[scene.Scene]
 	onInvalidate  func()
@@ -415,7 +417,7 @@ func NewController(onInvalidate func()) (*Controller, error) {
 		Ring:            NewTelemetryRing(4096),
 		Mode:            ModeCAD,
 		Camera:          camera.DefaultIso(),
-		Shading:         swrast.ShadingPathTrace,
+		Shading:         swrast.ShadingMatte,
 		Colormap:        "coolwarm",
 		SliceX:          6.0,
 		ShowMachCone:    false,
@@ -474,6 +476,17 @@ func (c *Controller) SetAllowHumanMCP(allow bool) {
 // AllowHumanMCP reports whether external MCP human-interaction input injection is enabled.
 func (c *Controller) AllowHumanMCP() bool {
 	return c.allowHumanMCP.Load()
+}
+
+// SetLiveRTProgress records the latest Live GPU RT sample count for the bottom status bar.
+func (c *Controller) SetLiveRTProgress(samples int, hasGPU bool) {
+	c.liveRTSamples.Store(int32(samples))
+	c.liveRTHasGPU.Store(hasGPU)
+}
+
+// LiveRTProgress returns the latest Live GPU RT sample count and GPU availability.
+func (c *Controller) LiveRTProgress() (samples int, hasGPU bool) {
+	return int(c.liveRTSamples.Load()), c.liveRTHasGPU.Load()
 }
 
 // SetTextInputFocused records whether a text editor currently holds keyboard focus
@@ -1817,8 +1830,10 @@ func (c *Controller) DuplicateSelectedComponent() bool {
 		}
 		if err := c.CommitEditInteractive(cmd); err == nil {
 			m := c.Store.Snapshot()
+			c.mu.Lock()
 			c.SelectedHardwareID = ""
 			c.SelectedComp = uint32(len(m.Geometry.Fuselages))
+			c.mu.Unlock()
 			c.RebuildScene()
 			c.LogConsole("CAD", "Duplicated %s", src.Name)
 			return true
@@ -1856,8 +1871,10 @@ func (c *Controller) DuplicateSelectedComponent() bool {
 	}
 	if err := c.CommitEditInteractive(cmd); err == nil {
 		m := c.Store.Snapshot()
+		c.mu.Lock()
 		c.SelectedHardwareID = ""
 		c.SelectedComp = uint32(len(m.Geometry.Fuselages) + len(m.Geometry.Wings))
+		c.mu.Unlock()
 		c.RebuildScene()
 		c.LogConsole("CAD", "Duplicated %s", src.Name)
 		return true

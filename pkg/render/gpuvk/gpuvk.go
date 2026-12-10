@@ -1306,8 +1306,8 @@ func movingPartStyle(role string, col color.RGBA, deflected bool) (rBase, gBase,
 		specBoost = 0.25
 		rimR, rimG, rimB, rimStrength = 55, 65, 78, 0.22
 	case strings.Contains(r, "canopy") || strings.Contains(r, "glass") || strings.Contains(r, "cockpit"):
-		rBase, gBase, bBase = 212, 167, 58
-		alpha = 0.58
+		rBase, gBase, bBase = 218, 178, 78
+		alpha = 0.24
 		specBoost = 1.90
 		rimR, rimG, rimB, rimStrength = 250, 215, 110, 0.55
 	case strings.Contains(r, "nozzle") || strings.Contains(r, "tvc") || strings.Contains(r, "exhaust") || strings.Contains(r, "petal"):
