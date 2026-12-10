@@ -8,9 +8,11 @@ import (
 	"image"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	gioapp "gioui.org/app"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -24,10 +26,22 @@ import (
 	"github.com/cinderflaer/aerosym/internal/ui/ipc"
 	"github.com/cinderflaer/aerosym/internal/ui/panels"
 	"github.com/cinderflaer/aerosym/internal/ui/theme"
+	"github.com/cinderflaer/aerosym/pkg/render/swrast"
 )
 
+type launchOpts struct {
+	sockPath string
+	mode     string
+	ref      string
+	shading  string
+}
+
 func main() {
-	sockPath := flag.String("ipc-socket", "", "Unix domain socket path for Live MCP Attached Mode")
+	var opts launchOpts
+	flag.StringVar(&opts.sockPath, "ipc-socket", "", "Unix domain socket path for Live MCP Attached Mode")
+	flag.StringVar(&opts.mode, "mode", "cad", "Initial engineering mode: cad|aero|struct|flight|blueprint|mcp|radar")
+	flag.StringVar(&opts.ref, "ref", "f16", "Initial reference aircraft: c172|b747|f16|hale|5thgen")
+	flag.StringVar(&opts.shading, "shading", "matte", "Initial 3D shading: matte|wire|cp|rcs")
 	flag.Parse()
 
 	go func() {
@@ -36,7 +50,7 @@ func main() {
 			gioapp.Title("AeroSym — Industrial Aerospace Engineering IDE"),
 			gioapp.Size(unit.Dp(1440), unit.Dp(900)),
 		)
-		if err := run(w, *sockPath); err != nil {
+		if err := run(w, opts); err != nil {
 			log.Fatal(err)
 		}
 		os.Exit(0)
@@ -44,25 +58,71 @@ func main() {
 	gioapp.Main()
 }
 
-func run(w *gioapp.Window, sockPath string) error {
+func parseMode(s string) uiapp.EngineeringMode {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "aero", "2":
+		return uiapp.ModeAero
+	case "struct", "struct_prop", "prop", "3":
+		return uiapp.ModeStructProp
+	case "flight", "flight_fbw", "fbw", "4":
+		return uiapp.ModeFlightFBW
+	case "blueprint", "bp", "5":
+		return uiapp.ModeBlueprint
+	case "mcp", "ai_mcp", "ai", "6":
+		return uiapp.ModeAIMCP
+	case "radar", "stealth", "stealth_radar", "7":
+		return uiapp.ModeStealthRadar
+	default:
+		return uiapp.ModeCAD
+	}
+}
+
+func run(w *gioapp.Window, opts launchOpts) error {
 	ctrl, err := uiapp.NewController(w.Invalidate)
 	if err != nil {
 		return err
 	}
-	ipcSrv, err := ipc.Start(ctrl, sockPath)
+	if opts.ref != "" && strings.ToLower(opts.ref) != "f16" && strings.ToLower(opts.ref) != "ref3_f16" {
+		if err := ctrl.LoadReferenceAircraft(strings.ToLower(opts.ref)); err != nil {
+			log.Printf("warning: failed loading --ref=%s: %v", opts.ref, err)
+		}
+	}
+	ctrl.Mode = parseMode(opts.mode)
+	switch strings.ToLower(strings.TrimSpace(opts.shading)) {
+	case "wire", "hlr", "wireframe":
+		ctrl.ShowRCSOverlay = false
+		ctrl.Shading = swrast.ShadingWireframeHLR
+		ctrl.RebuildScene()
+	case "cp", "colormap":
+		ctrl.ShowRCSOverlay = false
+		ctrl.Colormap = "coolwarm"
+		ctrl.Shading = swrast.ShadingColormap
+		ctrl.RebuildScene()
+	case "rcs":
+		ctrl.ShowRCSOverlay = true
+		ctrl.Colormap = "inferno"
+		ctrl.Shading = swrast.ShadingColormap
+		ctrl.RebuildScene()
+	default:
+		ctrl.ShowRCSOverlay = false
+		ctrl.Shading = swrast.ShadingMatte
+	}
+
+	ipcSrv, err := ipc.Start(ctrl, opts.sockPath)
 	if err != nil {
 		log.Printf("warning: IPC server disabled: %v", err)
 	} else {
+		ctrl.IPCSocketPath = ipcSrv.SocketPath()
 		defer ipcSrv.Close()
 	}
 
 	th := theme.New()
 	registry := panels.NewRegistry(ctrl)
 	layouts := map[uiapp.EngineeringMode]*dock.WorkspaceLayout{
-		uiapp.ModeCAD:        dock.DefaultLayout("cad"),
-		uiapp.ModeAero:       dock.DefaultLayout("aero"),
-		uiapp.ModeStructProp: dock.DefaultLayout("struct_prop"),
-		uiapp.ModeFlightFBW:  dock.DefaultLayout("flight_fbw"),
+		uiapp.ModeCAD:          dock.DefaultLayout("cad"),
+		uiapp.ModeAero:         dock.DefaultLayout("aero"),
+		uiapp.ModeStructProp:   dock.DefaultLayout("struct_prop"),
+		uiapp.ModeFlightFBW:    dock.DefaultLayout("flight_fbw"),
 		uiapp.ModeBlueprint:    dock.DefaultLayout("blueprint"),
 		uiapp.ModeAIMCP:        dock.DefaultLayout("ai_mcp"),
 		uiapp.ModeStealthRadar: dock.DefaultLayout("stealth_radar"),
@@ -83,6 +143,53 @@ func run(w *gioapp.Window, sockPath string) error {
 			gtx := gioapp.NewContext(&ops, e)
 			dirty := ctrl.ConsumeDirty()
 
+			// Global keyboard shortcuts: Ctrl+1..7 (Modes), Ctrl+Z (Undo), Ctrl+Y (Redo)
+			for {
+				ev, ok := gtx.Event(
+					key.Filter{Name: "1", Required: key.ModShortcut},
+					key.Filter{Name: "2", Required: key.ModShortcut},
+					key.Filter{Name: "3", Required: key.ModShortcut},
+					key.Filter{Name: "4", Required: key.ModShortcut},
+					key.Filter{Name: "5", Required: key.ModShortcut},
+					key.Filter{Name: "6", Required: key.ModShortcut},
+					key.Filter{Name: "7", Required: key.ModShortcut},
+					key.Filter{Name: "Z", Required: key.ModShortcut},
+					key.Filter{Name: "Y", Required: key.ModShortcut},
+				)
+				if !ok {
+					break
+				}
+				if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+					switch ke.Name {
+					case "1":
+						ctrl.Mode = uiapp.ModeCAD
+						ctrl.MarkDirty(uiapp.DirtyLayout)
+					case "2":
+						ctrl.Mode = uiapp.ModeAero
+						ctrl.MarkDirty(uiapp.DirtyLayout)
+					case "3":
+						ctrl.Mode = uiapp.ModeStructProp
+						ctrl.MarkDirty(uiapp.DirtyLayout)
+					case "4":
+						ctrl.Mode = uiapp.ModeFlightFBW
+						ctrl.MarkDirty(uiapp.DirtyLayout)
+					case "5":
+						ctrl.Mode = uiapp.ModeBlueprint
+						ctrl.MarkDirty(uiapp.DirtyLayout)
+					case "6":
+						ctrl.Mode = uiapp.ModeAIMCP
+						ctrl.MarkDirty(uiapp.DirtyLayout)
+					case "7":
+						ctrl.Mode = uiapp.ModeStealthRadar
+						ctrl.MarkDirty(uiapp.DirtyLayout)
+					case "Z":
+						_ = ctrl.Undo()
+					case "Y":
+						_ = ctrl.Redo()
+					}
+				}
+			}
+
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
 			layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				// Top 30dp Mode Switcher Bar
@@ -94,7 +201,7 @@ func run(w *gioapp.Window, sockPath string) error {
 						uiapp.ModeFlightFBW, uiapp.ModeBlueprint, uiapp.ModeAIMCP,
 						uiapp.ModeStealthRadar,
 					}
-					children := make([]layout.FlexChild, 0, len(modes)+2)
+					children := make([]layout.FlexChild, 0, len(modes)+8)
 					for i, m := range modes {
 						idx, mode := i, m
 						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -181,8 +288,8 @@ func run(w *gioapp.Window, sockPath string) error {
 					barH := gtx.Dp(unit.Dp(22))
 					paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, barH)}.Op())
 					fm := ctrl.LastMetrics()
-					status := fmt.Sprintf("AeroSym | Rev %.12s | CAD (+X aft,+Y right,+Z up) | Frame %.2f ms | Scale %.2fx",
-						string(ctrl.Store.Snapshot().Revision), float64(fm.TotalNs)/1e6, gtx.Metric.PxPerDp)
+					status := fmt.Sprintf("AeroSym | %s | Rev %.12s | CAD (+X aft,+Y right,+Z up) | Frame %.2f ms | Scale %.2fx | Ctrl+1..7 Modes, Ctrl+Z/Y Undo/Redo",
+						ctrl.Store.Snapshot().Meta.Name, string(ctrl.Store.Snapshot().Revision), float64(fm.TotalNs)/1e6, gtx.Metric.PxPerDp)
 					lbl := material.Body2(th.Mat, status)
 					lbl.TextSize = unit.Sp(10)
 					lbl.Color = th.Pal.TextSecondary

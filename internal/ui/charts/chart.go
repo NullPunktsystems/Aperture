@@ -3,11 +3,13 @@
 package charts
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 
 	"gioui.org/f32"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -17,10 +19,12 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/plot"
 )
 
-// Layout renders spec into the available Gio constraints using GPU vector paths.
+// Layout renders spec into the available Gio constraints using GPU vector paths,
+// with numeric X/Y tick labels, axis titles with units, subtle plot border,
+// series legend, and strict clip.Rect around curves and points.
 func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dimensions {
 	sz := gtx.Constraints.Max
-	if sz.X < 40 || sz.Y < 40 {
+	if sz.X < 60 || sz.Y < 50 {
 		return layout.Dimensions{Size: sz}
 	}
 	spec.Width = sz.X
@@ -31,21 +35,54 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 	// Background & plot canvas
 	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: sz}.Op())
 	plotBox := image.Rect(int(r.X0), int(r.Y0), int(r.X1), int(r.Y1))
+	if plotBox.Dx() < 10 || plotBox.Dy() < 10 {
+		return layout.Dimensions{Size: sz}
+	}
 	paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect(plotBox).Op())
 
-	// Gridlines (1px physical hairlines)
+	// Gridlines (1px physical hairlines) inside plotBox
 	for _, xt := range lay.XTicks {
 		px := int(lay.MapX(xt, spec.XAxis))
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-			Min: image.Pt(px, int(r.Y0)), Max: image.Pt(px+1, int(r.Y1)),
-		}.Op())
+		if px >= plotBox.Min.X && px <= plotBox.Max.X {
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
+				Min: image.Pt(px, plotBox.Min.Y), Max: image.Pt(px+1, plotBox.Max.Y),
+			}.Op())
+		}
 	}
 	for _, yt := range lay.YTicks {
 		py := int(lay.MapY(yt, spec.YAxis))
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-			Min: image.Pt(int(r.X0), py), Max: image.Pt(int(r.X1), py+1),
-		}.Op())
+		if py >= plotBox.Min.Y && py <= plotBox.Max.Y {
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
+				Min: image.Pt(plotBox.Min.X, py), Max: image.Pt(plotBox.Max.X, py+1),
+			}.Op())
+		}
 	}
+
+	// Highlight zero axes when 0 falls strictly within the plot range (crucial for s-plane & V-n)
+	if lay.XMin < 0 && lay.XMax > 0 {
+		px0 := int(lay.MapX(0, spec.XAxis))
+		if px0 > plotBox.Min.X && px0 < plotBox.Max.X {
+			col := th.Pal.BorderStrong
+			if spec.Kind == plot.KindSPlane {
+				col = th.Pal.StatusCritical
+			}
+			paint.FillShape(gtx.Ops, col, clip.Rect{
+				Min: image.Pt(px0, plotBox.Min.Y), Max: image.Pt(px0+1, plotBox.Max.Y),
+			}.Op())
+		}
+	}
+	if lay.YMin < 0 && lay.YMax > 0 {
+		py0 := int(lay.MapY(0, spec.YAxis))
+		if py0 > plotBox.Min.Y && py0 < plotBox.Max.Y {
+			paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect{
+				Min: image.Pt(plotBox.Min.X, py0), Max: image.Pt(plotBox.Max.X, py0+1),
+			}.Op())
+		}
+	}
+
+	// Strict clipping around all contours, series curves, and data points
+	palette := []color.NRGBA{th.Pal.AccentPrimary, th.Pal.SelectionCAD, th.Pal.StatusNominal, th.Pal.AIGhostAccent, th.Pal.StatusCritical}
+	plotClip := clip.Rect(plotBox).Push(gtx.Ops)
 
 	// Marching-squares contours
 	for _, cl := range lay.Contours {
@@ -60,17 +97,13 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 		paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: p.End(), Width: 1.3}.Op())
 	}
 
-	// Series curves
-	palette := []color.NRGBA{th.Pal.AccentPrimary, th.Pal.SelectionCAD, th.Pal.StatusNominal, th.Pal.AIGhostAccent}
+	// Series curves & points
 	for si, s := range spec.Series {
 		n := min(len(s.X), len(s.Y))
 		if n == 0 {
 			continue
 		}
-		col := palette[si%len(palette)]
-		if s.Color.A != 0 {
-			col = color.NRGBA{R: s.Color.R, G: s.Color.G, B: s.Color.B, A: s.Color.A}
-		}
+		col := seriesColor(s, si, palette)
 		if !s.Points && n >= 2 {
 			var p clip.Path
 			p.Begin(gtx.Ops)
@@ -87,21 +120,153 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 			for i := 0; i < n; i++ {
 				cx := int(lay.MapX(s.X[i], spec.XAxis))
 				cy := int(lay.MapY(s.Y[i], spec.YAxis))
-				paint.FillShape(gtx.Ops, col, clip.Rect{
-					Min: image.Pt(cx-3, cy-3), Max: image.Pt(cx+3, cy+3),
-				}.Op())
+				if spec.Kind == plot.KindSPlane {
+					// Draw crisp 'X' pole marker for s-plane
+					var xp clip.Path
+					xp.Begin(gtx.Ops)
+					xp.MoveTo(f32.Pt(float32(cx-4), float32(cy-4)))
+					xp.LineTo(f32.Pt(float32(cx+4), float32(cy+4)))
+					xp.MoveTo(f32.Pt(float32(cx+4), float32(cy-4)))
+					xp.LineTo(f32.Pt(float32(cx-4), float32(cy+4)))
+					paint.FillShape(gtx.Ops, col, clip.Stroke{Path: xp.End(), Width: 1.8}.Op())
+				} else {
+					paint.FillShape(gtx.Ops, col, clip.Rect{
+						Min: image.Pt(cx-3, cy-3), Max: image.Pt(cx+3, cy+3),
+					}.Op())
+				}
+			}
+		}
+	}
+	plotClip.Pop()
+
+	// Subtle 1px plot border around plotBox
+	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect{Min: image.Pt(plotBox.Min.X, plotBox.Min.Y), Max: image.Pt(plotBox.Max.X, plotBox.Min.Y+1)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect{Min: image.Pt(plotBox.Min.X, plotBox.Max.Y-1), Max: image.Pt(plotBox.Max.X, plotBox.Max.Y)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect{Min: image.Pt(plotBox.Min.X, plotBox.Min.Y), Max: image.Pt(plotBox.Min.X+1, plotBox.Max.Y)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect{Min: image.Pt(plotBox.Max.X-1, plotBox.Min.Y), Max: image.Pt(plotBox.Max.X, plotBox.Max.Y)}.Op())
+
+	// Numeric X-axis tick marks & labels
+	lastTickX := -1000
+	for _, xt := range lay.XTicks {
+		px := int(lay.MapX(xt, spec.XAxis))
+		if px < plotBox.Min.X || px > plotBox.Max.X {
+			continue
+		}
+		paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect{
+			Min: image.Pt(px, plotBox.Max.Y), Max: image.Pt(px+1, plotBox.Max.Y+4),
+		}.Op())
+		if px-lastTickX < 38 {
+			continue
+		}
+		lastTickX = px
+		txt := fmt.Sprintf("%.3g", xt)
+		drawTextAt(gtx, th, txt, px-14, plotBox.Max.Y+5, unit.Sp(9), th.Pal.TextSecondary)
+	}
+
+	// Numeric Y-axis tick marks & labels
+	lastTickY := -1000
+	for _, yt := range lay.YTicks {
+		py := int(lay.MapY(yt, spec.YAxis))
+		if py < plotBox.Min.Y || py > plotBox.Max.Y {
+			continue
+		}
+		paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect{
+			Min: image.Pt(plotBox.Min.X-4, py), Max: image.Pt(plotBox.Min.X, py+1),
+		}.Op())
+		if lastTickY != -1000 && absInt(py-lastTickY) < 16 {
+			continue
+		}
+		lastTickY = py
+		txt := fmt.Sprintf("%.3g", yt)
+		drawTextAt(gtx, th, txt, max(4, plotBox.Min.X-46), py-6, unit.Sp(9), th.Pal.TextSecondary)
+	}
+
+	// X-axis title with units (centered below X ticks)
+	if xTitle := formatAxisTitle(spec.XAxis); xTitle != "" {
+		tx := plotBox.Min.X + plotBox.Dx()/2 - len(xTitle)*3
+		ty := min(sz.Y-14, plotBox.Max.Y+18)
+		drawTextAt(gtx, th, xTitle, max(4, tx), ty, unit.Sp(10), th.Pal.TextSecondary)
+	}
+
+	// Y-axis title with units (top-left above plot area so it never clips or overlaps Y ticks)
+	if yTitle := formatAxisTitle(spec.YAxis); yTitle != "" {
+		drawTextAt(gtx, th, yTitle, 6, max(16, plotBox.Min.Y-14), unit.Sp(9), th.Pal.TextSecondary)
+	}
+
+	// Chart Title (top-left)
+	if spec.Title != "" {
+		drawTextAt(gtx, th, spec.Title, max(8, plotBox.Min.X), 4, unit.Sp(11), th.Pal.TextPrimary)
+	}
+
+	// Series color legend (top-right inside plot area)
+	if len(spec.Series) > 0 && plotBox.Dx() > 140 {
+		legX := plotBox.Max.X - 10
+		legY := plotBox.Min.Y + 6
+		for si, s := range spec.Series {
+			if s.Name == "" {
+				continue
+			}
+			col := seriesColor(s, si, palette)
+			labelW := len(s.Name)*6 + 18
+			xStart := max(plotBox.Min.X+6, legX-labelW)
+			// Legend background pill
+			paint.FillShape(gtx.Ops, color.NRGBA{R: th.Pal.BgPanel.R, G: th.Pal.BgPanel.G, B: th.Pal.BgPanel.B, A: 215}, clip.Rect{
+				Min: image.Pt(xStart-3, legY-1), Max: image.Pt(min(plotBox.Max.X-2, xStart+labelW), legY+13),
+			}.Op())
+			// Color swatch
+			paint.FillShape(gtx.Ops, col, clip.Rect{
+				Min: image.Pt(xStart, legY+4), Max: image.Pt(xStart+10, legY+7),
+			}.Op())
+			drawTextAt(gtx, th, s.Name, xStart+14, legY, unit.Sp(9), th.Pal.TextPrimary)
+			legY += 15
+			if legY > plotBox.Max.Y-18 {
+				break
 			}
 		}
 	}
 
-	// Title overlay
-	if spec.Title != "" {
-		layout.Inset{Left: unit.Dp(8), Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, spec.Title)
-			lbl.TextSize = unit.Sp(11)
-			lbl.Color = th.Pal.TextPrimary
-			return lbl.Layout(gtx)
-		})
-	}
 	return layout.Dimensions{Size: sz}
+}
+
+func seriesColor(s plot.SeriesData, si int, palette []color.NRGBA) color.NRGBA {
+	if s.Color.A != 0 {
+		return color.NRGBA{R: s.Color.R, G: s.Color.G, B: s.Color.B, A: s.Color.A}
+	}
+	return palette[si%len(palette)]
+}
+
+func formatAxisTitle(a plot.AxisSpec) string {
+	if a.Label == "" {
+		return ""
+	}
+	if a.Unit != "" {
+		return fmt.Sprintf("%s (%s)", a.Label, a.Unit)
+	}
+	return a.Label
+}
+
+func drawTextAt(gtx layout.Context, th *theme.Theme, s string, x, y int, size unit.Sp, col color.NRGBA) {
+	if x < 0 {
+		x = 0
+	}
+	if y < 0 {
+		y = 0
+	}
+	stack := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+	cgtx := gtx
+	cgtx.Constraints.Min = image.Point{}
+	cgtx.Constraints.Max = image.Pt(max(1, gtx.Constraints.Max.X-x), max(1, gtx.Constraints.Max.Y-y))
+	lbl := material.Body2(th.Mat, s)
+	lbl.TextSize = size
+	lbl.Color = col
+	lbl.MaxLines = 1
+	lbl.Layout(cgtx)
+	stack.Pop()
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
 }

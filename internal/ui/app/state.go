@@ -11,17 +11,20 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cinderflaer/aerosym/pkg/mass"
 	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
 	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
+	"github.com/cinderflaer/aerosym/pkg/radar/ram"
 	"github.com/cinderflaer/aerosym/pkg/refdata"
 	"github.com/cinderflaer/aerosym/pkg/render/camera"
 	"github.com/cinderflaer/aerosym/pkg/render/scene"
 	"github.com/cinderflaer/aerosym/pkg/render/swrast"
 	"github.com/cinderflaer/aerosym/pkg/structures"
+	structbridge "github.com/cinderflaer/aerosym/pkg/structures/bridge"
 )
 
-// EngineeringMode selects one of the 6 first-class aerospace workbench modes.
+// EngineeringMode selects one of the 7 first-class aerospace workbench modes.
 type EngineeringMode uint8
 
 const (
@@ -204,26 +207,39 @@ type DFMFinding struct {
 
 // Controller owns AeroSym's immutable model store, scene snapshot, and UI state.
 type Controller struct {
-	Store       *model.Store
-	Ring        *TelemetryRing
-	Mode        EngineeringMode
-	Camera      camera.State
-	Shading     swrast.ShadingMode
-	Colormap    string
+	Store          *model.Store
+	Ring           *TelemetryRing
+	Mode           EngineeringMode
+	Camera         camera.State
+	Shading        swrast.ShadingMode
+	Colormap       string
 	QuadView       bool
 	SliceActive    bool
 	SliceX         float32
 	ShowRCSOverlay bool
+	ShowMachCone   bool
+	IPCSocketPath  string
 
 	dirty        atomic.Uint32
+	sceneVersion atomic.Uint64
 	lastMetrics  atomic.Pointer[FrameMetrics]
 	sceneSnap    atomic.Pointer[scene.Scene]
 	onInvalidate func()
 
 	mu             sync.RWMutex
 	ActiveRefID    string
+	AeroMach       float64
+	AeroChartKind  int // 0=CL vs Alpha, 1=Drag Polar, 2=Spanload Cl(y)
+	PropPLA        float64
+	PropAltM       float64
+	RadarBand      ram.Band
+	RadarRAMName   string
+	LiveMass       mass.InertiaState
 	LiveAero       LiveAeroState
+	LiveProp       LivePropState
 	LiveVn         structures.VnEnvelope
+	LiveStruct     *structbridge.AircraftStructuresReport
+	LiveFlight     LiveFlightState
 	LiveBlueprint  LiveBlueprintState
 	LiveRadar      *radarbridge.FighterEvalReport
 	LatestTelem    TelemetryFrame
@@ -236,7 +252,8 @@ type Controller struct {
 }
 
 // NewController initializes the IDE controller with Ref-3 F-16 loaded from pkg/refdata
-// and runs live pkg/geom meshing, L2 VLM aero, V-n structures, and Blueprint TDP generation.
+// and runs live pkg/geom meshing, L0/L2/highspeed aero, propulsion, structures,
+// 6-DOF/FBW trim & eigenmodes, coupled Blueprint TDP, and Radar/Stealth evaluation.
 func NewController(onInvalidate func()) (*Controller, error) {
 	initial, err := refdata.Ref3F16()
 	if err != nil {
@@ -249,23 +266,19 @@ func NewController(onInvalidate func()) (*Controller, error) {
 	c := &Controller{
 		Store:        store,
 		ActiveRefID:  "ref3_f16",
+		AeroMach:     0.85,
+		PropPLA:      1.0,
+		PropAltM:     0.0,
+		RadarBand:    ram.BandX,
+		RadarRAMName: "PEC",
 		Ring:         NewTelemetryRing(4096),
 		Mode:         ModeCAD,
 		Camera:       camera.DefaultIso(),
 		Shading:      swrast.ShadingMatte,
 		Colormap:     "coolwarm",
 		SliceX:       6.0,
+		ShowMachCone: false,
 		onInvalidate: onInvalidate,
-		LatestTelem: TelemetryFrame{
-			Vtas: 265.0, Vcas: 220.0, Mach: 0.85,
-			Alpha: 3.2 * math.Pi / 180.0, Beta: 0.0, Nz: 1.0,
-			PosLLA: [3]float64{0.61, -2.05, 9144.0},
-			Mass:   11200.0, Thrust: 38500.0,
-		},
-		DFMFindings: []DFMFinding{
-			{RuleID: "DFM-003", Severity: "WARN", PartName: "WING-RIB-04", Message: "Fastener edge distance 2.05D near front spar flange (min 2.0D)", Anchor3D: math3d.Vec3{X: 6.2, Y: 2.4, Z: 0.05}},
-			{RuleID: "DFM-011", Severity: "BLOCK", PartName: "SKIN-UPR-OB", Message: "Composite ply drop-off slope 1:16 exceeds 1:20 limit at BL 3.6m", Anchor3D: math3d.Vec3{X: 7.4, Y: 3.6, Z: 0.08}},
-		},
 	}
 	c.RefreshLivePhysics(context.Background())
 	c.Camera.FitBBox(c.Scene().Primary.BBox)
@@ -289,6 +302,11 @@ func (c *Controller) ConsumeDirty() DirtyFlags {
 	return DirtyFlags(c.dirty.Swap(0))
 }
 
+// SceneVersion returns the monotonically increasing 3D scene version for viewport caching.
+func (c *Controller) SceneVersion() uint64 {
+	return c.sceneVersion.Load()
+}
+
 // RecordMetrics stores the latest frame timing snapshot.
 func (c *Controller) RecordMetrics(m FrameMetrics) {
 	cp := m
@@ -308,6 +326,43 @@ func (c *Controller) Scene() *scene.Scene {
 	return c.sceneSnap.Load()
 }
 
+// CommitEdit applies a reversible model.Command to Store and refreshes all live physics.
+func (c *Controller) CommitEdit(cmd model.Command) error {
+	if _, _, err := c.Store.Commit(cmd); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.Activity = append(c.Activity, ActivityEntry{
+		Time:    time.Now(),
+		Source:  "CAD",
+		Message: cmd.Description(),
+	})
+	c.mu.Unlock()
+	c.RefreshLivePhysics(context.Background())
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
+	return nil
+}
+
+// Undo reverts the last committed model mutation and refreshes live physics.
+func (c *Controller) Undo() error {
+	if _, err := c.Store.Undo(); err != nil {
+		return err
+	}
+	c.RefreshLivePhysics(context.Background())
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
+	return nil
+}
+
+// Redo reapplies the last undone model mutation and refreshes live physics.
+func (c *Controller) Redo() error {
+	if _, err := c.Store.Redo(); err != nil {
+		return err
+	}
+	c.RefreshLivePhysics(context.Background())
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
+	return nil
+}
+
 // RebuildScene constructs a fresh immutable 3D Scene from the active AircraftModel
 // via live pkg/geom meshing, live L2 VLM Cp overlay, and any pending AI ghost proposal.
 func (c *Controller) RebuildScene() {
@@ -324,31 +379,45 @@ func (c *Controller) RebuildScene() {
 	}
 	sel := c.SelectedComp
 	aeroSt := c.LiveAero
+	massSt := c.LiveMass
 	radarRep := c.LiveRadar
 	showRCS := c.ShowRCSOverlay
+	showCone := c.ShowMachCone
 	c.mu.RUnlock()
 
 	var overlay *scene.AeroOverlay
 	if showRCS && radarRep != nil && radarRep.RCS != nil && len(radarRep.RCS.FacetHotspotDBSM) > 0 {
 		overlay = buildLiveRCSOverlay(meshBuf, radarRep.RCS.FacetHotspotDBSM)
 	} else {
-		overlay = buildLiveAeroOverlay(meshBuf, aeroSt)
+		overlay = buildLiveAeroOverlay(meshBuf, cur, aeroSt)
+	}
+
+	var cones []scene.MachCone
+	if showCone {
+		mCone := aeroSt.Mach
+		if mCone <= 1.05 {
+			mCone = 1.6
+		}
+		noseX := float32(meshBuf.BBox.Min.X)
+		length := float32(math.Max(meshBuf.BBox.Max.X-meshBuf.BBox.Min.X, 12.0))
+		cones = []scene.MachCone{{
+			Apex:      [3]float32{noseX, 0, 0},
+			Axis:      [3]float32{1, 0, 0},
+			HalfAngle: float32(math.Asin(1.0 / mCone)),
+			Length:    length,
+		}}
 	}
 
 	sc := &scene.Scene{
-		Primary: meshBuf,
-		Ghost:   ghost,
-		Aero:    overlay,
-		MachCones: []scene.MachCone{{
-			Apex:      [3]float32{0, 0, 0},
-			Axis:      [3]float32{1, 0, 0},
-			HalfAngle: float32(math.Asin(1.0 / 1.6)),
-			Length:    15.0,
-		}},
-		Markers:      buildLiveMarkers(cur),
+		Primary:      meshBuf,
+		Ghost:        ghost,
+		Aero:         overlay,
+		MachCones:    cones,
+		Markers:      buildLiveMarkers(cur, massSt, aeroSt),
 		SelectedComp: sel,
 	}
 	c.sceneSnap.Store(sc)
+	c.sceneVersion.Add(1)
 	c.MarkDirty(DirtySceneGeom | DirtySceneAero)
 }
 
@@ -415,6 +484,7 @@ func (c *Controller) DecideProposal(id string, accept bool) error {
 			Message: fmt.Sprintf("Accepted %s -> %s", id, c.Store.Snapshot().Revision),
 		})
 		c.mu.Unlock()
+		c.RefreshLivePhysics(context.Background())
 	} else {
 		c.mu.Lock()
 		target.Status = ProposalRejected
@@ -423,9 +493,9 @@ func (c *Controller) DecideProposal(id string, accept bool) error {
 			Message: fmt.Sprintf("Rejected %s", id),
 		})
 		c.mu.Unlock()
+		c.RebuildScene()
 	}
-	c.RebuildScene()
-	c.MarkDirty(DirtyMCP | DirtySceneGeom)
+	c.MarkDirty(DirtyMCP | DirtySceneGeom | DirtyCharts)
 	return nil
 }
 

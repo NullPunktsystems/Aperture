@@ -1,0 +1,562 @@
+package panels
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"math"
+	"strconv"
+	"strings"
+
+	"gioui.org/f32"
+	"gioui.org/layout"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+
+	"github.com/cinderflaer/aerosym/internal/ui/app"
+	"github.com/cinderflaer/aerosym/internal/ui/charts"
+	"github.com/cinderflaer/aerosym/internal/ui/dock"
+	"github.com/cinderflaer/aerosym/internal/ui/theme"
+	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
+	"github.com/cinderflaer/aerosym/pkg/plot"
+	"github.com/cinderflaer/aerosym/pkg/radar/ram"
+)
+
+// BlueprintSheetPanel renders Mode 5 Blueprint Studio live pkg/blueprint/vector.SheetDocument
+// including Lines, Polylines, Circles, Arcs, and Texts color-coded by ASME/ISO layer.
+type BlueprintSheetPanel struct {
+	ctrl       *app.Controller
+	btnPrev    widget.Clickable
+	btnNext    widget.Clickable
+	btnZoomOut widget.Clickable
+	btnZoomFit widget.Clickable
+	btnZoomIn  widget.Clickable
+	btnOML     widget.Clickable
+	btnDims    widget.Clickable
+	btnChrome  widget.Clickable
+	btnStruct  widget.Clickable
+
+	zoom       float64
+	showOML    bool
+	showDims   bool
+	showChrome bool
+	showStruct bool
+}
+
+func (p *BlueprintSheetPanel) ID() dock.PanelID { return "blueprint_sheet" }
+func (p *BlueprintSheetPanel) Title() string    { return "Blueprint Studio (Live ASME Y14.5 Sheet)" }
+
+func (p *BlueprintSheetPanel) layerVisible(layer standards.LayerID) bool {
+	s := strings.ToUpper(string(layer))
+	switch {
+	case strings.Contains(s, "BORDER"), strings.Contains(s, "TITLE"), strings.Contains(s, "NOTE"):
+		return p.showChrome
+	case strings.Contains(s, "DIM"), strings.Contains(s, "GDT"), strings.Contains(s, "ANNO"), strings.Contains(s, "CALLOUT"):
+		return p.showDims
+	case strings.Contains(s, "CENTER"), strings.Contains(s, "STRUCT"), strings.Contains(s, "SPAR"), strings.Contains(s, "RIB"), strings.Contains(s, "FASTENER"), strings.Contains(s, "SECTION"), strings.Contains(s, "HIDDEN"):
+		return p.showStruct
+	default:
+		return p.showOML
+	}
+}
+
+func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	if p.zoom <= 0 {
+		p.zoom = 1.0
+	}
+	bp := &p.ctrl.LiveBlueprint
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					toolBtn(gtx, th, &p.btnPrev, "< Prev", func() {
+						if bp.ActiveSheet > 0 {
+							bp.ActiveSheet--
+							p.ctrl.MarkDirty(app.DirtyLayout)
+						}
+					}),
+					toolBtn(gtx, th, &p.btnNext, "Next >", func() {
+						if bp.ActiveSheet+1 < len(bp.Sheets) {
+							bp.ActiveSheet++
+							p.ctrl.MarkDirty(app.DirtyLayout)
+						}
+					}),
+					toolBtn(gtx, th, &p.btnZoomOut, "Zoom -", func() {
+						p.zoom = math.Max(0.5, p.zoom*0.8)
+						p.ctrl.MarkDirty(app.DirtyLayout)
+					}),
+					toolBtn(gtx, th, &p.btnZoomFit, "Fit", func() {
+						p.zoom = 1.0
+						p.ctrl.MarkDirty(app.DirtyLayout)
+					}),
+					toolBtn(gtx, th, &p.btnZoomIn, "Zoom +", func() {
+						p.zoom = math.Min(4.0, p.zoom*1.25)
+						p.ctrl.MarkDirty(app.DirtyLayout)
+					}),
+					toggleBtn(gtx, th, &p.btnOML, "OML", p.showOML, func() { p.showOML = !p.showOML; p.ctrl.MarkDirty(app.DirtyLayout) }),
+					toggleBtn(gtx, th, &p.btnDims, "Dims", p.showDims, func() { p.showDims = !p.showDims; p.ctrl.MarkDirty(app.DirtyLayout) }),
+					toggleBtn(gtx, th, &p.btnChrome, "Title", p.showChrome, func() { p.showChrome = !p.showChrome; p.ctrl.MarkDirty(app.DirtyLayout) }),
+					toggleBtn(gtx, th, &p.btnStruct, "Struct", p.showStruct, func() { p.showStruct = !p.showStruct; p.ctrl.MarkDirty(app.DirtyLayout) }),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						title := "No sheets"
+						if len(bp.Sheets) > 0 && bp.ActiveSheet < len(bp.Sheets) {
+							sh := bp.Sheets[bp.ActiveSheet]
+							title = fmt.Sprintf("Sheet %d/%d: %s (%.0f%%)", bp.ActiveSheet+1, len(bp.Sheets), sh.SheetID, p.zoom*100)
+						}
+						lbl := material.Body2(th.Mat, title)
+						lbl.TextSize = unit.Sp(10)
+						lbl.Color = th.Pal.TextPrimary
+						return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, lbl.Layout)
+					}),
+				)
+			})
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			sz := gtx.Constraints.Max
+			paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: sz}.Op())
+			if len(bp.Sheets) == 0 || bp.ActiveSheet >= len(bp.Sheets) || sz.X < 40 || sz.Y < 40 {
+				return layout.Dimensions{Size: sz}
+			}
+			sh := bp.Sheets[bp.ActiveSheet]
+			sw := math.Max(sh.Spec.WidthMM, 100.0)
+			shH := math.Max(sh.Spec.HeightMM, 100.0)
+			pad := 10.0
+			baseScale := math.Min((float64(sz.X)-2*pad)/sw, (float64(sz.Y)-2*pad)/shH)
+			scale := baseScale * p.zoom
+			ox := (float64(sz.X) - sw*scale) * 0.5
+			oy := (float64(sz.Y) - shH*scale) * 0.5
+			toPt := func(xMM, yMM float64) f32.Point {
+				return f32.Pt(float32(ox+xMM*scale), float32(oy+(shH-yMM)*scale))
+			}
+
+			viewClip := clip.Rect{Max: sz}.Push(gtx.Ops)
+
+			// Draw sheet paper background rectangle
+			p0 := toPt(0, shH)
+			p1 := toPt(sw, 0)
+			paperRect := image.Rect(int(p0.X), int(p0.Y), int(p1.X), int(p1.Y))
+			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect(paperRect).Op())
+
+			// Collect unique visible layers first, then stroke one clip.Path per layer sequentially
+			// (Gio forbids interleaving multiple open clip.Path objects on the same op.Ops).
+			layerSeen := make(map[standards.LayerID]bool)
+			layerOrder := make([]standards.LayerID, 0, 12)
+			addLayer := func(lid standards.LayerID) {
+				if !layerSeen[lid] && p.layerVisible(lid) {
+					layerSeen[lid] = true
+					layerOrder = append(layerOrder, lid)
+				}
+			}
+			for _, ln := range sh.Lines {
+				addLayer(ln.Layer)
+			}
+			for _, pl := range sh.Polylines {
+				addLayer(pl.Layer)
+			}
+			for _, c := range sh.Circles {
+				addLayer(c.Layer)
+			}
+			for _, a := range sh.Arcs {
+				addLayer(a.Layer)
+			}
+
+			for _, lid := range layerOrder {
+				var cp clip.Path
+				cp.Begin(gtx.Ops)
+				hasSeg := false
+				for _, ln := range sh.Lines {
+					if ln.Layer != lid {
+						continue
+					}
+					cp.MoveTo(toPt(ln.A.X, ln.A.Y))
+					cp.LineTo(toPt(ln.B.X, ln.B.Y))
+					hasSeg = true
+				}
+				for _, pl := range sh.Polylines {
+					if pl.Layer != lid || len(pl.Points) < 2 {
+						continue
+					}
+					cp.MoveTo(toPt(pl.Points[0].X, pl.Points[0].Y))
+					for _, pt := range pl.Points[1:] {
+						cp.LineTo(toPt(pt.X, pt.Y))
+					}
+					if pl.Closed {
+						cp.Close()
+					}
+					hasSeg = true
+				}
+				for _, c := range sh.Circles {
+					if c.Layer != lid || c.Radius <= 0 {
+						continue
+					}
+					const segs = 28
+					for i := 0; i <= segs; i++ {
+						ang := float64(i) * 2.0 * math.Pi / segs
+						pt := toPt(c.Center.X+c.Radius*math.Cos(ang), c.Center.Y+c.Radius*math.Sin(ang))
+						if i == 0 {
+							cp.MoveTo(pt)
+						} else {
+							cp.LineTo(pt)
+						}
+					}
+					hasSeg = true
+				}
+				for _, a := range sh.Arcs {
+					if a.Layer != lid || a.Radius <= 0 {
+						continue
+					}
+					const segs = 18
+					sweep := a.EndRad - a.StartRad
+					for i := 0; i <= segs; i++ {
+						ang := a.StartRad + sweep*float64(i)/segs
+						pt := toPt(a.Center.X+a.Radius*math.Cos(ang), a.Center.Y+a.Radius*math.Sin(ang))
+						if i == 0 {
+							cp.MoveTo(pt)
+						} else {
+							cp.LineTo(pt)
+						}
+					}
+					hasSeg = true
+				}
+				if hasSeg {
+					st := standards.StyleForLayer(lid)
+					col := layerColor(st, th)
+					wPx := float32(math.Max(0.9, math.Min(2.4, st.WidthMM*2.2)))
+					paint.FillShape(gtx.Ops, col, clip.Stroke{Path: cp.End(), Width: wPx}.Op())
+				} else {
+					_ = cp.End()
+				}
+			}
+
+			// Render sheet Texts (title block, GD&T callouts, dimensions)
+			maxTexts := 180
+			rendered := 0
+			for _, tx := range sh.Texts {
+				if rendered >= maxTexts {
+					break
+				}
+				if tx.Content == "" || !p.layerVisible(tx.Layer) {
+					continue
+				}
+				pt := toPt(tx.Pos.X, tx.Pos.Y)
+				if pt.X < -60 || pt.X > float32(sz.X)+10 || pt.Y < -20 || pt.Y > float32(sz.Y)+10 {
+					continue
+				}
+				st := standards.StyleForLayer(tx.Layer)
+				col := layerColor(st, th)
+				sp := float32(math.Max(7.0, math.Min(13.0, tx.HeightMM*scale*1.15)))
+				drawOverlayText(gtx, th, tx.Content, int(pt.X), int(pt.Y-sp), unit.Sp(sp), col)
+				rendered++
+			}
+
+			viewClip.Pop()
+			return layout.Dimensions{Size: sz}
+		}),
+	)
+}
+
+func layerColor(st standards.LayerStyle, th *theme.Theme) color.NRGBA {
+	hexStr := st.ScreenHex
+	if !th.Dark && st.PrintHex != "" {
+		hexStr = st.PrintHex
+	}
+	hexStr = strings.TrimPrefix(strings.TrimSpace(hexStr), "#")
+	if len(hexStr) == 6 {
+		if v, err := strconv.ParseUint(hexStr, 16, 32); err == nil {
+			return color.NRGBA{
+				R: uint8((v >> 16) & 0xFF),
+				G: uint8((v >> 8) & 0xFF),
+				B: uint8(v & 0xFF),
+				A: 0xFF,
+			}
+		}
+	}
+	return th.Pal.TextPrimary
+}
+
+// BlueprintDFMPanel lists live DFM findings with 2D<->3D camera focus sync & 1-click TDP export.
+type BlueprintDFMPanel struct {
+	ctrl      *app.Controller
+	btnExport widget.Clickable
+	clicks    []widget.Clickable
+	list      widget.List
+}
+
+func (p *BlueprintDFMPanel) ID() dock.PanelID { return "blueprint_dfm" }
+func (p *BlueprintDFMPanel) Title() string    { return "DFM Gate & TDP Export" }
+
+func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	if len(p.clicks) != len(p.ctrl.DFMFindings) {
+		p.clicks = make([]widget.Clickable, len(p.ctrl.DFMFindings))
+	}
+	bp := p.ctrl.LiveBlueprint
+	summaryLines := []string{
+		"DFM Gate: " + bp.DFMSummary,
+		fmt.Sprintf("TDP SHA-256: %.16s... (%d KB)", bp.TDPSHA256, len(bp.TDPArchive)/1024),
+	}
+	if bp.LastExported != "" {
+		summaryLines = append(summaryLines, "Exported: "+bp.LastExported)
+	}
+	p.list.Axis = layout.Vertical
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					toolBtn(gtx, th, &p.btnExport, "Export MIL-DTL-31000B TDP .zip", func() {
+						_, _ = p.ctrl.ExportTDPToTemp()
+					}),
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return textLinesPanel(gtx, th, summaryLines)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return p.list.Layout(gtx, len(p.ctrl.DFMFindings), func(gtx layout.Context, i int) layout.Dimensions {
+				finding := p.ctrl.DFMFindings[i]
+				for p.clicks[i].Clicked(gtx) {
+					p.ctrl.FocusPoint(finding.Anchor3D)
+				}
+				return p.clicks[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, fmt.Sprintf("[%s] %s (%s): %s", finding.Severity, finding.RuleID, finding.PartName, finding.Message))
+					lbl.TextSize = unit.Sp(10)
+					if finding.Severity == "BLOCK" || finding.Severity == "HARD_BLOCK" {
+						lbl.Color = th.Pal.StatusCritical
+					} else {
+						lbl.Color = th.Pal.StatusCaution
+					}
+					return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(3)}.Layout(gtx, lbl.Layout)
+				})
+			})
+		}),
+	)
+}
+
+// MCPReviewPanel renders Mode 6 AI/MCP live IPC status, sweep-opt ghost preview generator,
+// ghost-diff Accept/Reject checkpoints, and proposal/activity history.
+type MCPReviewPanel struct {
+	ctrl           *app.Controller
+	btnPreviewOpt  widget.Clickable
+	btnAutoApprove widget.Clickable
+	btnAccept      widget.Clickable
+	btnReject      widget.Clickable
+	list           widget.List
+}
+
+func (p *MCPReviewPanel) ID() dock.PanelID { return "mcp_review" }
+func (p *MCPReviewPanel) Title() string    { return "AI / MCP Co-Engineer Review" }
+
+func (p *MCPReviewPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	var pending *app.Proposal
+	for i := len(p.ctrl.Proposals) - 1; i >= 0; i-- {
+		if p.ctrl.Proposals[i].Status == app.ProposalPending {
+			pending = p.ctrl.Proposals[i]
+			break
+		}
+	}
+
+	sockDisplay := p.ctrl.IPCSocketPath
+	if sockDisplay == "" {
+		sockDisplay = "(IPC socket inactive)"
+	}
+
+	autoLbl := "Auto-Approve: OFF"
+	if p.ctrl.AutoApproveMCP {
+		autoLbl = "Auto-Approve: ON"
+	}
+
+	historyLines := make([]string, 0, len(p.ctrl.Proposals)+len(p.ctrl.Activity)+4)
+	historyLines = append(historyLines, fmt.Sprintf("Proposals (%d total):", len(p.ctrl.Proposals)))
+	for i := len(p.ctrl.Proposals) - 1; i >= 0; i-- {
+		pr := p.ctrl.Proposals[i]
+		historyLines = append(historyLines, fmt.Sprintf("  [%s] %s: %s (%s)",
+			strings.ToUpper(string(pr.Status)), pr.ID, pr.Rationale, pr.DeltaNote))
+	}
+	if len(p.ctrl.Activity) > 0 {
+		historyLines = append(historyLines, "Recent IDE / MCP Activity:")
+		start := max(0, len(p.ctrl.Activity)-10)
+		for i := len(p.ctrl.Activity) - 1; i >= start; i-- {
+			a := p.ctrl.Activity[i]
+			historyLines = append(historyLines, fmt.Sprintf("  %s [%s] %s", a.Time.Format("15:04:05"), a.Source, a.Message))
+		}
+	}
+
+	p.list.Axis = layout.Vertical
+	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		children := []layout.FlexChild{
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return textLinesPanel(gtx, th, []string{
+					"MCP Server: 58 Aerospace Tools Registered (JSON-RPC 2.0 NDJSON)",
+					"IPC Socket: " + sockDisplay,
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+						accentBtn(gtx, th, &p.btnPreviewOpt, "Preview AI Sweep-Opt Proposal", th.Pal.AIGhostAccent, func() {
+							_, _ = p.ctrl.CreateSweepOptProposal()
+						}),
+						toggleBtn(gtx, th, &p.btnAutoApprove, autoLbl, p.ctrl.AutoApproveMCP, func() {
+							p.ctrl.AutoApproveMCP = !p.ctrl.AutoApproveMCP
+							p.ctrl.MarkDirty(app.DirtyMCP)
+						}),
+					)
+				})
+			}),
+		}
+
+		if pending != nil {
+			children = append(children,
+				sectionHeader(gtx, th, "PENDING 3D GHOST-DIFF PROPOSAL"),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return textLinesPanel(gtx, th, []string{
+						"ID:        " + pending.ID,
+						"Rationale: " + pending.Rationale,
+						"Delta:     " + pending.DeltaNote,
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+							accentBtn(gtx, th, &p.btnAccept, "Accept Checkpoint", th.Pal.StatusNominal, func() {
+								_ = p.ctrl.DecideProposal(pending.ID, true)
+							}),
+							accentBtn(gtx, th, &p.btnReject, "Reject", th.Pal.StatusCritical, func() {
+								_ = p.ctrl.DecideProposal(pending.ID, false)
+							}),
+						)
+					})
+				}),
+			)
+		}
+
+		children = append(children,
+			sectionHeader(gtx, th, "PROPOSAL & ACTIVITY LOG"),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return p.list.Layout(gtx, len(historyLines), func(gtx layout.Context, i int) layout.Dimensions {
+					return textLinesPanel(gtx, th, []string{historyLines[i]})
+				})
+			}),
+		)
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	})
+}
+
+// RadarRCSPolarPanel renders Mode 7 interactive Band/RAM controls & live 360-degree Azimuth dBsm RCS chart.
+type RadarRCSPolarPanel struct {
+	ctrl       *app.Controller
+	bandClicks [6]widget.Clickable
+	ramClicks  [4]widget.Clickable
+}
+
+func (p *RadarRCSPolarPanel) ID() dock.PanelID { return "radar_rcs_polar" }
+func (p *RadarRCSPolarPanel) Title() string    { return "360 deg Azimuth RCS (dBsm)" }
+
+func (p *RadarRCSPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	bands := [6]ram.Band{ram.BandVHF, ram.BandL, ram.BandS, ram.BandC, ram.BandX, ram.BandKu}
+	rams := [4]string{"PEC", "Ferrite", "Salisbury", "Jaumann"}
+	curBand := p.ctrl.RadarBand
+	curRAM := p.ctrl.RadarRAMName
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				children := make([]layout.FlexChild, 0, 10)
+				for i, b := range bands {
+					idx, bnd := i, b
+					children = append(children, toggleBtn(gtx, th, &p.bandClicks[idx], string(bnd), curBand == bnd, func() {
+						p.ctrl.SetRadarConfig(bnd, curRAM)
+					}))
+				}
+				for i, rn := range rams {
+					idx, name := i, rn
+					children = append(children, toggleBtn(gtx, th, &p.ramClicks[idx], name, curRAM == name, func() {
+						p.ctrl.SetRadarConfig(curBand, name)
+					}))
+				}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+			})
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			rep := p.ctrl.LiveRadar
+			if rep == nil || rep.RCS == nil || len(rep.RCS.Samples) == 0 {
+				return textLinesPanel(gtx, th, []string{"No RCS sweep data available."})
+			}
+			az := make([]float64, len(rep.RCS.Samples))
+			dbsm := make([]float64, len(rep.RCS.Samples))
+			for i, s := range rep.RCS.Samples {
+				az[i] = s.AzDeg
+				dbsm[i] = s.TotalDBSM
+			}
+			return charts.Layout(gtx, th, plot.PlotSpec{
+				Kind: plot.KindLine,
+				Title: fmt.Sprintf("%s %s-Band [%s] | Frontal: %.1f | Beam: %.1f | Rear: %.1f dBsm",
+					rep.AircraftName, string(curBand), curRAM,
+					rep.RCS.Frontal.MedianDBSM, rep.RCS.Beam.MedianDBSM, rep.RCS.Rear.MedianDBSM),
+				XAxis: plot.AxisSpec{Label: "Azimuth", Unit: "deg"},
+				YAxis: plot.AxisSpec{Label: "RCS", Unit: "dBsm"},
+				Series: []plot.SeriesData{
+					{Name: "Total RCS (PO+SBR+PTD)", X: az, Y: dbsm},
+				},
+			})
+		}),
+	)
+}
+
+// RadarBVRAuditPanel renders Mode 7 AESA, BVR First-Look, Planform/S-duct LO audit, IR/IRST & IWB.
+type RadarBVRAuditPanel struct {
+	ctrl *app.Controller
+	list widget.List
+}
+
+func (p *RadarBVRAuditPanel) ID() dock.PanelID { return "radar_bvr_audit" }
+func (p *RadarBVRAuditPanel) Title() string    { return "Stealth Audit, AESA, IR & BVR" }
+
+func (p *RadarBVRAuditPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	rep := p.ctrl.LiveRadar
+	if rep == nil {
+		return textLinesPanel(gtx, th, []string{"Evaluating radar/stealth suite..."})
+	}
+	lines := []string{
+		fmt.Sprintf("AIRCRAFT: %s (%d facets | %s-Band | RAM: %s)", rep.AircraftName, rep.PanelCount, string(p.ctrl.RadarBand), p.ctrl.RadarRAMName),
+		fmt.Sprintf("LO PLANFORM ALIGNMENT: %.1f/100 (%d unique spike dirs)",
+			rep.StealthAudit.PlanformAlignmentScore, rep.StealthAudit.UniqueSpikeDirections),
+		fmt.Sprintf("IWB DOOR SPIKE: closed %.1f dBsm -> open %.1f dBsm (+%.1f dB)",
+			rep.StealthAudit.IWBDoorClosedDBSM, rep.StealthAudit.IWBDoorOpenDBSM, rep.StealthAudit.IWBDoorSpikeDeltaDB),
+	}
+	for _, in := range rep.StealthAudit.IntakeLOSChecks {
+		lines = append(lines, fmt.Sprintf("  S-DUCT LOS [%s]: obscured %.0f%% | directLOS=%v | cavity %.1f dBsm",
+			in.InletType, in.ObscuredFraction*100, in.HasDirectLOS, in.EstCavityDBSM))
+	}
+	lines = append(lines,
+		fmt.Sprintf("IR SIGNATURE (Texh=%.0f K): MWIR nose %.1f / tail %.1f W/sr (IRST nose %.1f km)",
+			rep.ExhaustTempK, rep.IRMWIR.NoseOn.TotalIntWsr, rep.IRMWIR.TailOn.TotalIntWsr, rep.IRMWIR.NoseOn.IRSTDetectRangeM/1000.0),
+		fmt.Sprintf("  LWIR nose %.1f / tail %.1f W/sr (IRST nose %.1f km)",
+			rep.IRLWIR.NoseOn.TotalIntWsr, rep.IRLWIR.TailOn.TotalIntWsr, rep.IRLWIR.NoseOn.IRSTDetectRangeM/1000.0),
+		fmt.Sprintf("AESA RADAR: %s (%d TRMs, peak %.1f kW, gain %.1f dBi)",
+			rep.Radar.Name, rep.RadarMetrics.NumTRModules, rep.RadarMetrics.PeakPowerW/1000.0, rep.RadarMetrics.GainTxDB),
+	)
+	if rep.IWBReport != nil {
+		lines = append(lines, fmt.Sprintf("IWB PACKAGING [%s]: fits=%v | fill=%.0f%% | mass=%.0f kg | ext RCS saved +%.1f dB",
+			rep.IWBReport.BayID, rep.IWBReport.FitsInBay, rep.IWBReport.PackingFillFraction*100,
+			rep.IWBReport.TotalOrdnanceMassKg, rep.IWBReport.ExternalRCSPenaltyDB))
+	}
+	lines = append(lines, "BVR FIRST-LOOK ENGAGEMENT VS THREATS:")
+	for _, d := range rep.Engagements {
+		tag := "DISADV"
+		if d.OwnFirstShot {
+			tag = "1ST-SHOT"
+		} else if d.OwnFirstLook {
+			tag = "1ST-LOOK"
+		}
+		lines = append(lines, fmt.Sprintf("  [%s] %-16s | Own %.0f km vs Threat %.0f km (Delta %+.0f km)",
+			tag, d.ThreatName, d.OwnDetectThreatKm, d.ThreatEffectiveKm, d.FirstLookDeltaKm))
+	}
+	p.list.Axis = layout.Vertical
+	return p.list.Layout(gtx, len(lines), func(gtx layout.Context, i int) layout.Dimensions {
+		return textLinesPanel(gtx, th, []string{lines[i]})
+	})
+}

@@ -8,35 +8,94 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/cinderflaer/aerosym/pkg/aero/db"
+	"github.com/cinderflaer/aerosym/pkg/aero/highspeed"
+	"github.com/cinderflaer/aerosym/pkg/aero/l0"
 	"github.com/cinderflaer/aerosym/pkg/aero/l2"
+	"github.com/cinderflaer/aerosym/pkg/atmo"
 	"github.com/cinderflaer/aerosym/pkg/blueprint"
+	bpbridge "github.com/cinderflaer/aerosym/pkg/blueprint/bridge"
 	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
 	"github.com/cinderflaer/aerosym/pkg/blueprint/vector"
+	"github.com/cinderflaer/aerosym/pkg/fcs"
+	"github.com/cinderflaer/aerosym/pkg/flight"
+	flightbridge "github.com/cinderflaer/aerosym/pkg/flight/bridge"
 	"github.com/cinderflaer/aerosym/pkg/geom/component"
 	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
+	"github.com/cinderflaer/aerosym/pkg/mass"
 	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aerosym/pkg/prop"
 	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
+	"github.com/cinderflaer/aerosym/pkg/radar/ram"
 	"github.com/cinderflaer/aerosym/pkg/refdata"
 	"github.com/cinderflaer/aerosym/pkg/render/scene"
 	"github.com/cinderflaer/aerosym/pkg/structures"
+	structbridge "github.com/cinderflaer/aerosym/pkg/structures/bridge"
 )
 
-// LiveAeroState holds live Level-2 3D VLM aerodynamic results for the active aircraft.
+// LiveAeroState holds live L0 + L2 VLM + High-Speed aerodynamic results for the active aircraft.
 type LiveAeroState struct {
-	Mach      float64
-	AlphaDeg  []float64
-	CL        []float64
-	CDi       []float64
-	SpanY     []float64
-	SpanCl    []float64
-	CLAlpha   float64
-	CmAlpha   float64
-	OswaldE   float64
-	CruiseCL  float64
-	CruiseCDi float64
-	PanelDCp  []float64
-	ElapsedMs float64
+	Mach            float64
+	AlphaDeg        []float64
+	CL              []float64
+	CDi             []float64
+	CDTotal         []float64
+	SpanY           []float64
+	SpanCl          []float64
+	CLAlpha         float64
+	CmAlpha         float64
+	OswaldE         float64
+	CruiseCL        float64
+	CruiseCDi       float64
+	CD0Total        float64
+	CD0Comp         float64
+	CD0Leak         float64
+	LDMax           float64
+	Mdd             float64
+	CDWave          float64
+	InBuffet        bool
+	PolhamusCLPot   float64
+	PolhamusCLVort  float64
+	VortexBreakdown bool
+	PanelDCp        []float64
+	PanelSpanN      int
+	PanelChordN     int
+	ElapsedMs       float64
+}
+
+// LivePropState holds live pkg/prop cycle evaluation results for Mode 3.
+type LivePropState struct {
+	EngineName   string
+	ArchLabel    string
+	Mach         float64
+	AltM         float64
+	PLA          float64
+	IsPiston     bool
+	Stations     []prop.StationState
+	NetThrustKN  float64
+	FuelFlowKgS  float64
+	TSFCgPerKNs  float64
+	ShaftPowerKW float64
+	PropEff      float64
+	ABActive     bool
+	Note         string
+}
+
+// LiveFlightState holds live 6-DOF trim, linearized eigenmodes, FBW stability margins,
+// and interactive RK4 flight test state for Mode 4.
+type LiveFlightState struct {
+	Coupled        *flightbridge.CoupledAircraft
+	TrimRes        *flight.TrimResult
+	HQ             *flight.HQReport
+	Margins        fcs.StabilityMargins
+	EnvLimits      fcs.EnvelopeLimits
+	SimState       flight.State6DOF
+	SimControl     flight.ControlInput
+	SimRunning     bool
+	ActiveManeuver string
+	ManeuverStartT float64
+	TrimError      string
 }
 
 // LiveBlueprintState holds live pkg/blueprint SheetDocuments, DFM report, and TDP status.
@@ -49,22 +108,35 @@ type LiveBlueprintState struct {
 	LastExported string
 }
 
-// LoadReferenceAircraft switches the active workbench model to one of the 4
-// built-in validated reference aircraft ("ref1_c172", "ref2_b747", "ref3_f16", "ref4_hale")
-// and recomputes live CAD geometry, L2 VLM aerodynamics, V-n structures, and Blueprint sheets.
+// LoadReferenceAircraft switches the active workbench model to one of the 5
+// built-in validated reference aircraft ("ref1_c172", "ref2_b747", "ref3_f16", "ref4_hale", "5thgen")
+// and recomputes all live physics subsystems.
 func (c *Controller) LoadReferenceAircraft(refID string) error {
 	var m *model.AircraftModel
 	var err error
+	defaultMach := 0.85
+	defaultRAM := "PEC"
 	switch refID {
 	case "ref1_c172", "c172":
+		refID = "ref1_c172"
+		defaultMach = 0.25
 		m, err = refdata.Ref1C172()
 	case "ref2_b747", "b747":
+		refID = "ref2_b747"
+		defaultMach = 0.85
 		m, err = refdata.Ref2B747()
 	case "ref4_hale", "hale":
+		refID = "ref4_hale"
+		defaultMach = 0.65
 		m, err = refdata.Ref4HALE()
 	case "5thgen", "ref5_5thgen":
+		refID = "5thgen"
+		defaultMach = 1.20
+		defaultRAM = "Ferrite"
 		m, err = radarbridge.Build5thGenStealthFighter()
 	default:
+		refID = "ref3_f16"
+		defaultMach = 0.85
 		m, err = refdata.Ref3F16()
 	}
 	if err != nil {
@@ -77,6 +149,9 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	c.mu.Lock()
 	c.Store = store
 	c.ActiveRefID = refID
+	c.AeroMach = defaultMach
+	c.RadarRAMName = defaultRAM
+	c.SelectedComp = 0
 	c.Proposals = nil
 	c.mu.Unlock()
 
@@ -86,30 +161,245 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	return nil
 }
 
-// RefreshLivePhysics runs live pkg/geom meshing, pkg/aero/l2 VLM sweep,
-// pkg/structures V-n envelope, and pkg/blueprint TDP/Sheet generation.
+// RefreshLivePhysics runs live pkg/mass, pkg/geom, pkg/aero (L0+L2+HighSpeed),
+// pkg/prop, pkg/structures/bridge, pkg/flight/bridge, pkg/blueprint/bridge, and pkg/radar/bridge.
 func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	m := c.Store.Snapshot()
 	c.mu.RLock()
 	refID := c.ActiveRefID
+	mach := c.AeroMach
+	pla := c.PropPLA
+	altM := c.PropAltM
+	band := c.RadarBand
+	ramName := c.RadarRAMName
 	c.mu.RUnlock()
+	if mach <= 0 {
+		mach = 0.65
+	}
+	if band == "" {
+		band = ram.BandX
+	}
 
-	aeroRes := computeLiveAero(ctx, m)
-	vnRes := computeLiveVn(m, aeroRes.CLAlpha)
+	massSt := computeLiveMass(m)
+	aeroRes := computeLiveAero(ctx, m, mach)
+	propRes := computeLiveProp(m, refID, mach, altM, pla)
+
+	adb, _ := flightbridge.BuildAeroDBForModel(m)
+	structRep := computeLiveStructures(ctx, m, adb)
+	var vnRes structures.VnEnvelope
+	if structRep != nil && len(structRep.Vn.ManeuverPos) > 0 {
+		vnRes = structRep.Vn
+	} else {
+		vnRes = computeLiveVn(m, aeroRes.CLAlpha)
+	}
+
+	flightRes, initTelem := computeLiveFlight(ctx, m, refID, adb)
 	bpRes, dfmFindings := computeLiveBlueprint(ctx, m)
-	radarRes := computeLiveRadar(ctx, m, refID)
+	radarRes := computeLiveRadar(ctx, m, refID, band, ramName)
 
 	c.mu.Lock()
+	c.LiveMass = massSt
 	c.LiveAero = aeroRes
+	c.LiveProp = propRes
+	c.LiveStruct = structRep
 	c.LiveVn = vnRes
+	c.LiveFlight = flightRes
+	c.LatestTelem = initTelem
+	c.TelemHistory = []TelemetryFrame{initTelem}
 	c.LiveBlueprint = bpRes
 	c.LiveRadar = radarRes
-	if len(dfmFindings) > 0 {
-		c.DFMFindings = dfmFindings
-	}
+	c.DFMFindings = dfmFindings
 	c.mu.Unlock()
 
 	c.RebuildScene()
+}
+
+// SetAeroMach updates the interactive wind-tunnel Mach number and re-runs live aero + propulsion.
+func (c *Controller) SetAeroMach(mach float64) {
+	m := c.Store.Snapshot()
+	c.mu.Lock()
+	c.AeroMach = mach
+	refID := c.ActiveRefID
+	pla := c.PropPLA
+	altM := c.PropAltM
+	c.mu.Unlock()
+
+	aeroRes := computeLiveAero(context.Background(), m, mach)
+	propRes := computeLiveProp(m, refID, mach, altM, pla)
+
+	c.mu.Lock()
+	c.LiveAero = aeroRes
+	c.LiveProp = propRes
+	c.mu.Unlock()
+
+	c.RebuildScene()
+	c.MarkDirty(DirtySceneAero | DirtyCharts | DirtyLayout)
+}
+
+// SetPropCondition updates throttle (PLA) and altitude (m) and re-runs live pkg/prop cycle.
+func (c *Controller) SetPropCondition(pla, altM float64) {
+	m := c.Store.Snapshot()
+	c.mu.Lock()
+	c.PropPLA = pla
+	c.PropAltM = altM
+	refID := c.ActiveRefID
+	mach := c.AeroMach
+	c.mu.Unlock()
+
+	propRes := computeLiveProp(m, refID, mach, altM, pla)
+	c.mu.Lock()
+	c.LiveProp = propRes
+	c.mu.Unlock()
+	c.MarkDirty(DirtyLayout)
+}
+
+// SetRadarConfig updates IEEE radar band and RAM coating and re-runs live RCS + BVR evaluation.
+func (c *Controller) SetRadarConfig(band ram.Band, ramName string) {
+	m := c.Store.Snapshot()
+	c.mu.Lock()
+	c.RadarBand = band
+	c.RadarRAMName = ramName
+	refID := c.ActiveRefID
+	c.mu.Unlock()
+
+	rep := computeLiveRadar(context.Background(), m, refID, band, ramName)
+	c.mu.Lock()
+	c.LiveRadar = rep
+	c.mu.Unlock()
+
+	c.RebuildScene()
+	c.MarkDirty(DirtyCharts | DirtySceneAero | DirtyLayout)
+}
+
+// ResetFlightTrim resets the Mode 4 6-DOF simulator to its trimmed equilibrium state.
+func (c *Controller) ResetFlightTrim() {
+	c.mu.Lock()
+	lf := &c.LiveFlight
+	if lf.TrimRes != nil {
+		lf.SimState = lf.TrimRes.State
+		lf.SimControl = lf.TrimRes.Input
+	}
+	lf.SimRunning = false
+	lf.ActiveManeuver = "Trim"
+	lf.ManeuverStartT = lf.SimState.TimeS
+	tf := stateToTelemetry(lf.SimState, lf.SimControl, lf.Coupled)
+	c.LatestTelem = tf
+	c.TelemHistory = []TelemetryFrame{tf}
+	c.mu.Unlock()
+	c.MarkDirty(DirtyTelemetry | DirtyCharts | DirtyLayout)
+}
+
+// ToggleFlightPlay toggles live 6-DOF RK4 flight test playback.
+func (c *Controller) ToggleFlightPlay() {
+	c.mu.Lock()
+	c.LiveFlight.SimRunning = !c.LiveFlight.SimRunning
+	c.mu.Unlock()
+	c.MarkDirty(DirtyTelemetry | DirtyLayout)
+}
+
+// TriggerFlightManeuver injects a real flight-test maneuver input and immediately steps a short
+// burst of RK4 frames so the telemetry strip updates visibly even before continuous playback.
+func (c *Controller) TriggerFlightManeuver(kind string) {
+	c.mu.Lock()
+	c.LiveFlight.ActiveManeuver = kind
+	c.LiveFlight.ManeuverStartT = c.LiveFlight.SimState.TimeS
+	c.LiveFlight.SimRunning = true
+	c.mu.Unlock()
+	c.StepFlightSim(0.6)
+}
+
+// StepFlightSim advances the real 6-DOF aircraft by durationSec using fixed 0.02s RK4 substeps
+// and pushes each resulting frame through the lock-free SPSC TelemetryRing.
+func (c *Controller) StepFlightSim(durationSec float64) {
+	c.mu.Lock()
+	lf := &c.LiveFlight
+	if lf.Coupled == nil || lf.Coupled.Sim == nil {
+		c.mu.Unlock()
+		return
+	}
+	const dt = 0.02
+	steps := int(math.Max(1, math.Round(durationSec/dt)))
+	for i := 0; i < steps; i++ {
+		u := lf.SimControl
+		tRel := lf.SimState.TimeS - lf.ManeuverStartT
+		switch lf.ActiveManeuver {
+		case "Pitch Doublet":
+			u.Controls[model.SlotElevator] += flight.EvalManeuverInput(flight.ManeuverDoublet, tRel, 0.05, 0.6, -0.06)
+		case "4g Pull-Up":
+			if tRel < 3.0 {
+				u.Controls[model.SlotElevator] -= 0.11
+			}
+		case "Roll Input":
+			u.Controls[model.SlotAileron] += flight.EvalManeuverInput(flight.ManeuverStep, tRel, 0.05, 0.8, 0.09)
+		}
+		lf.Coupled.Sim.StepRK4(&lf.SimState, &u, dt)
+		// Guard against numerical divergence during aggressive open-loop inputs
+		if math.IsNaN(lf.SimState.VelBody.X) || math.IsInf(lf.SimState.VelBody.X, 0) || lf.SimState.AltM < 10 {
+			if lf.TrimRes != nil {
+				lf.SimState = lf.TrimRes.State
+				lf.SimControl = lf.TrimRes.Input
+			}
+			lf.SimRunning = false
+			break
+		}
+		tf := stateToTelemetry(lf.SimState, u, lf.Coupled)
+		_ = c.Ring.Push(tf)
+	}
+	c.mu.Unlock()
+	c.DrainTelemetry()
+}
+
+// CreateSweepOptProposal creates a real AI/MCP ghost-diff proposal that increases main wing
+// sweep by +4 deg to reduce transonic/supersonic wave drag, showing a live translucent violet
+// 3D ghost overlay and real computed delta-CD0/CDw readout.
+func (c *Controller) CreateSweepOptProposal() (*Proposal, error) {
+	cur := c.Store.Snapshot()
+	if len(cur.Geometry.Wings) == 0 || len(cur.Geometry.Wings[0].Sections) < 2 {
+		return nil, fmt.Errorf("active aircraft has no main wing to optimize")
+	}
+	oldSweep := cur.Geometry.Wings[0].Sections[0].SweepRad
+	newSweep := oldSweep + 4.0*math.Pi/180.0
+	if newSweep > 65.0*math.Pi/180.0 {
+		newSweep = oldSweep - 4.0*math.Pi/180.0
+	}
+	c.mu.RLock()
+	mach := c.AeroMach
+	baseCDw := c.LiveAero.CDWave
+	nProps := len(c.Proposals)
+	c.mu.RUnlock()
+
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("ai-sweep-opt-%d", nProps+1),
+		Desc:  fmt.Sprintf("Sweep main wing %.1f -> %.1f deg", oldSweep*180/math.Pi, newSweep*180/math.Pi),
+		Paths: []string{"geometry.wings[0].sections[*].sweep_rad"},
+		DoFn: func(m *model.AircraftModel) error {
+			if len(m.Geometry.Wings) == 0 {
+				return nil
+			}
+			for i := range m.Geometry.Wings[0].Sections {
+				m.Geometry.Wings[0].Sections[i].SweepRad = newSweep
+			}
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if len(m.Geometry.Wings) == 0 {
+				return nil
+			}
+			for i := range m.Geometry.Wings[0].Sections {
+				m.Geometry.Wings[0].Sections[i].SweepRad = oldSweep
+			}
+			return nil
+		},
+	}
+
+	// Evaluate real transonic wave drag delta at current Mach
+	trNew := highspeed.EvaluateTransonic(math.Max(mach, 0.85), 0.35, 0.06, newSweep, true)
+	deltaCDw := trNew.CDWave - baseCDw
+	propID := fmt.Sprintf("mcp-sweep-%02d", nProps+1)
+	rationale := fmt.Sprintf("Transonic/Supersonic Wave-Drag Sweep Optimization (%.1f deg -> %.1f deg @ M=%.2f)",
+		oldSweep*180/math.Pi, newSweep*180/math.Pi, math.Max(mach, 0.85))
+	deltaNote := fmt.Sprintf("Delta CDw = %+.4f | Mdd -> %.3f | Reversible Undo Checkpoint", deltaCDw, trNew.Mdd)
+	return c.ProposeDiff(propID, rationale, deltaNote, cmd)
 }
 
 // BuildLiveGeomMesh meshes m using the real pkg/geom NURBS/loft/wing mesher
@@ -154,9 +444,10 @@ func BuildLiveGeomMesh(m *model.AircraftModel) *scene.MeshBuffer {
 	for _, w := range m.Geometry.Wings {
 		ew, err := component.EvaluateWing(w, 20)
 		if err == nil && ew != nil {
-			pm := mesh.BuildWingMesh(ew, compID, surfID)
-			appendRB(pm.ToRenderBuffers())
-			surfID++
+			for _, pm := range mesh.BuildFullWingMeshes(ew, compID, surfID) {
+				appendRB(pm.ToRenderBuffers())
+				surfID++
+			}
 		}
 		compID++
 	}
@@ -168,55 +459,122 @@ func BuildLiveGeomMesh(m *model.AircraftModel) *scene.MeshBuffer {
 	return mb
 }
 
-func computeLiveAero(ctx context.Context, m *model.AircraftModel) LiveAeroState {
+func computeLiveMass(m *model.AircraftModel) mass.InertiaState {
+	mm := flightbridge.BuildMassModelFromAircraft(m)
+	st, err := mm.Compute()
+	if err != nil || st.MassKg <= 0 {
+		return mass.InertiaState{MassKg: 11200.0, CGCAD: m.Ref.MRCCAD}
+	}
+	return st
+}
+
+func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64) LiveAeroState {
 	span := m.Ref.BRef
 	if span <= 0.5 {
 		span = 10.0
 	}
 	cRoot := m.Ref.CRef * 1.25
 	cTip := m.Ref.CRef * 0.65
-	sweepTan := 0.0
+	sweepRad := 0.0
 	if len(m.Geometry.Wings) > 0 && len(m.Geometry.Wings[0].Sections) >= 2 {
 		w0 := m.Geometry.Wings[0]
 		s0 := w0.Sections[0]
 		sLast := w0.Sections[len(w0.Sections)-1]
 		cRoot = math.Max(s0.Chord, 0.2)
 		cTip = math.Max(sLast.Chord, 0.1)
-		sweepTan = math.Tan(s0.SweepRad)
+		sweepRad = s0.SweepRad
 	}
+	sweepTan := math.Tan(sweepRad)
 	halfSpan := span * 0.5
+	const nSpan, nChord = 8, 4
 	vlm := l2.BuildPlanformMesh(
 		m.Meta.ID,
 		span,
-		8, 4,
+		nSpan, nChord,
 		func(eta float64) float64 { return cRoot + (cTip-cRoot)*eta },
 		func(eta float64) float64 { return eta * halfSpan * sweepTan },
 	)
 
-	mach := 0.25
-	if m.Meta.Classification == "fighter" || m.Meta.Classification == "airliner" {
-		mach = 0.65
+	// Level-0 parasite drag buildup at selected Mach
+	isa := atmo.DefaultISA()
+	atmoSt := isa.Sample(6000.0)
+	sRef := math.Max(m.Ref.SRef, 5.0)
+	ar := span * span / sRef
+	fuseLen := 12.0
+	fuseDiam := 1.4
+	if len(m.Geometry.Fuselages) > 0 && len(m.Geometry.Fuselages[0].Sections) >= 2 {
+		secs := m.Geometry.Fuselages[0].Sections
+		fuseLen = math.Max(secs[len(secs)-1].StationX-secs[0].StationX, 2.0)
+		for _, s := range secs {
+			if s.Width > fuseDiam {
+				fuseDiam = s.Width
+			}
+		}
 	}
+	l0Res := l0.Compute(l0.Config{
+		SRef:          sRef,
+		AspectRatio:   ar,
+		SweepQuarterC: sweepRad,
+		SweepLE:       sweepRad * 1.1,
+		Components: []l0.ComponentSpec{
+			{Name: "MainWing", Kind: l0.CompWing, WetArea: sRef * 2.04, CharLength: math.Max(m.Ref.CRef, 0.5), ThickRatio: 0.08, MaxThickXC: 0.35, SweepMaxThick: sweepRad, InterferenceQ: 1.0},
+			{Name: "Fuselage", Kind: l0.CompFuselage, WetArea: math.Pi * fuseDiam * fuseLen * 0.78, CharLength: fuseLen, FinenessRatio: fuseLen / math.Max(fuseDiam, 0.2), InterferenceQ: 1.0},
+			{Name: "Empennage", Kind: l0.CompTail, WetArea: sRef * 0.45, CharLength: math.Max(m.Ref.CRef*0.5, 0.3), ThickRatio: 0.06, MaxThickXC: 0.30, SweepMaxThick: sweepRad, InterferenceQ: 1.04},
+		},
+		LeakProtFrac: 0.05,
+	}, mach, atmoSt)
 
+	// High-speed transonic/supersonic wave drag & Polhamus vortex lift
+	tc := 0.09
+	supercrit := m.Meta.Classification == "airliner"
+	if m.Meta.Classification == "fighter" {
+		tc = 0.045
+		supercrit = true
+	}
+	trRes := highspeed.EvaluateTransonic(mach, 0.35, tc, sweepRad, supercrit)
+	cdWave := trRes.CDWave
+	if mach > 1.05 {
+		// Supersonic wave drag scaling for slender body + thin wing
+		beta := math.Sqrt(mach*mach - 1.0)
+		cdWave = math.Max(cdWave, 4.0*tc*tc/math.Max(beta, 0.35)*0.45)
+	}
+	polh := highspeed.PolhamusVortexLift(12.0*math.Pi/180.0, 2.2, 3.1, math.Max(sweepRad, 0.35))
+
+	// Prandtl-Glauert VLM Mach is clamped below 0.85 so linear potential panel method stays well-posed
+	vlmMach := math.Min(mach, 0.85)
 	alphas := []float64{-4, 0, 4, 8, 12}
 	st := LiveAeroState{
-		Mach:     mach,
-		AlphaDeg: alphas,
-		CL:       make([]float64, len(alphas)),
-		CDi:      make([]float64, len(alphas)),
+		Mach:            mach,
+		AlphaDeg:        alphas,
+		CL:              make([]float64, len(alphas)),
+		CDi:             make([]float64, len(alphas)),
+		CDTotal:         make([]float64, len(alphas)),
+		CD0Total:        l0Res.CD0Total,
+		CD0Comp:         l0Res.CD0Comp,
+		CD0Leak:         l0Res.CD0LeakProt,
+		LDMax:           l0Res.LDMax,
+		Mdd:             trRes.Mdd,
+		CDWave:          cdWave,
+		InBuffet:        trRes.InBuffet,
+		PolhamusCLPot:   polh.CLPotential,
+		PolhamusCLVort:  polh.CLVortex,
+		VortexBreakdown: polh.VortexBreakdown,
+		PanelSpanN:      nSpan,
+		PanelChordN:     nChord,
 	}
 	for i, aDeg := range alphas {
 		sol, err := l2.Solve(ctx, vlm, l2.Config{
 			Formulation:   l2.FormHorseshoe,
-			Mach:          mach,
+			Mach:          vlmMach,
 			Alpha:         aDeg * math.Pi / 180.0,
-			ComputeDerivs: i == 2, // Compute full derivatives at alpha = 4 deg
+			ComputeDerivs: i == 2,
 		})
 		if err != nil {
 			continue
 		}
 		st.CL[i] = sol.CL
 		st.CDi[i] = sol.CDiTrefftz
+		st.CDTotal[i] = l0Res.CD0Total + cdWave + sol.CDiTrefftz
 		if i == 2 {
 			st.CruiseCL = sol.CL
 			st.CruiseCDi = sol.CDiTrefftz
@@ -232,13 +590,319 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel) LiveAeroState 
 	return st
 }
 
-func computeLiveVn(m *model.AircraftModel, clAlpha float64) structures.VnEnvelope {
-	mass := 0.0
-	for _, it := range m.MassItems {
-		mass += it.MassKg
+func engineCycleForAircraft(m *model.AircraftModel, refID string) (prop.CycleConfig, bool) {
+	if refID == "ref1_c172" || m.Meta.Classification == "ga" {
+		return prop.CycleConfig{Name: "Lycoming O-320 + McCauley BEMT Prop"}, true
 	}
-	if mass <= 10 {
-		mass = 11200.0
+	if refID == "ref2_b747" || m.Meta.Classification == "airliner" {
+		return prop.CycleConfig{
+			Name: "JT9D-7A High-BPR Turbofan (x4)", Arch: prop.ArchSeparateTurbofan, Fuel: prop.FuelJetA,
+			Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.99},
+			Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.985, PiN: 0.99},
+			BypassNozzle:      prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.985, PiN: 0.99},
+			DesignMassFlowKgS: 680.0, BPR: 5.0, FPR: 1.58, OPR: 24.5, Tt4MaxK: 1580.0,
+		}, false
+	}
+	if refID == "ref4_hale" || m.Meta.Classification == "uav" {
+		return prop.CycleConfig{
+			Name: "HALE High-Alt Turboprop", Arch: prop.ArchTurboprop, Fuel: prop.FuelJetA,
+			Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.98},
+			Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.98, PiN: 0.98},
+			DesignMassFlowKgS: 4.5, OPR: 14.0, Tt4MaxK: 1380.0, PropEta: 0.82,
+		}, false
+	}
+	if refID == "5thgen" {
+		return prop.CycleConfig{
+			Name: "F119-Class Low-BPR Supercruise AB Turbofan", Arch: prop.ArchMixedTurbofanAB, Fuel: prop.FuelJetA,
+			Inlet:             prop.InletSpec{Type: prop.InletMIL5008B, PiDMax: 0.97},
+			Nozzle:            prop.NozzleSpec{Type: prop.NozzleCD, Cfg: 0.985, PiN: 0.98, AreaRatioMax: 2.5},
+			DesignMassFlowKgS: 122.0, BPR: 0.25, FPR: 4.1, OPR: 34.0,
+			Tt4MaxK: 1850.0, Tt7MaxK: 2200.0, HasAfterburner: true,
+		}, false
+	}
+	return prop.CycleConfig{
+		Name: "F100-PW-229 Low-BPR AB Fighter Turbofan", Arch: prop.ArchMixedTurbofanAB, Fuel: prop.FuelJetA,
+		Inlet:             prop.InletSpec{Type: prop.InletMIL5008B, PiDMax: 0.97},
+		Nozzle:            prop.NozzleSpec{Type: prop.NozzleCD, Cfg: 0.98, PiN: 0.98, AreaRatioMax: 2.3},
+		DesignMassFlowKgS: 112.0, BPR: 0.36, FPR: 3.8, OPR: 30.0,
+		Tt4MaxK: 1750.0, Tt7MaxK: 2150.0, HasAfterburner: true,
+	}, false
+}
+
+func computeLiveProp(m *model.AircraftModel, refID string, mach, altM, pla float64) LivePropState {
+	t0, p0, rho := prop.ISAQuick(altM)
+	a0 := math.Sqrt(1.4 * 287.05 * t0)
+	v0 := math.Max(mach*a0, 5.0)
+	cfg, isPiston := engineCycleForAircraft(m, refID)
+	if isPiston {
+		piston := prop.PistonSpec{
+			RatedPowerW:  119312.0, // 160 hp
+			RatedRPM:     2700.0,
+			CriticalAltM: 0,
+			BSFCKgPerWs:  7.6e-8,
+		}
+		plaClamped := math.Min(math.Max(pla, 0.15), 1.0)
+		pwrW, mdotF := piston.AvailablePower(rho, altM, plaClamped)
+		bemt := prop.BEMTPropSpec{
+			NumBlades: 2, RadiusM: 0.95, HubRadius: 0.14,
+			Stations: []prop.BladeStation{
+				{RadiusM: 0.25, ChordM: 0.14, TwistRad: 0.62, ClAlpha: 5.7, Alpha0L: -0.03, Cd0: 0.012, ClMax: 1.4},
+				{RadiusM: 0.45, ChordM: 0.16, TwistRad: 0.44, ClAlpha: 5.7, Alpha0L: -0.03, Cd0: 0.011, ClMax: 1.4},
+				{RadiusM: 0.65, ChordM: 0.14, TwistRad: 0.33, ClAlpha: 5.7, Alpha0L: -0.03, Cd0: 0.010, ClMax: 1.4},
+				{RadiusM: 0.85, ChordM: 0.10, TwistRad: 0.25, ClAlpha: 5.7, Alpha0L: -0.03, Cd0: 0.010, ClMax: 1.4},
+			},
+		}
+		rpm := piston.RatedRPM * (0.55 + 0.45*plaClamped)
+		omega := rpm * 2.0 * math.Pi / 60.0
+		res := prop.SolveBEMT(bemt, math.Min(v0, 75.0), rho, omega, 0.0)
+		thrustN := math.Max(res.ThrustN, pwrW*0.78/math.Max(v0, 20.0))
+		tsfc := 0.0
+		if thrustN > 1 {
+			tsfc = (mdotF / thrustN) * 1e6 // g/(kN*s)
+		}
+		return LivePropState{
+			EngineName:   cfg.Name,
+			ArchLabel:    "Naturally Aspirated Piston + Ning BEMT Propeller",
+			Mach:         mach,
+			AltM:         altM,
+			PLA:          plaClamped,
+			IsPiston:     true,
+			NetThrustKN:  thrustN / 1000.0,
+			FuelFlowKgS:  mdotF,
+			TSFCgPerKNs:  tsfc,
+			ShaftPowerKW: pwrW / 1000.0,
+			PropEff:      res.Efficiency,
+			Note:         fmt.Sprintf("RPM=%.0f | J=%.2f | Cp=%.3f | Ct=%.3f", rpm, res.AdvanceRatio, res.CP, res.CT),
+		}
+	}
+
+	effPLA := pla
+	if !cfg.HasAfterburner && effPLA > 1.0 {
+		effPLA = 1.0
+	}
+	res, err := prop.SolveBraytonPoint(cfg, mach, t0, p0, effPLA, 0, 0)
+	if err != nil || res == nil {
+		return LivePropState{
+			EngineName: cfg.Name,
+			ArchLabel:  string(cfg.Arch),
+			Mach:       mach,
+			AltM:       altM,
+			PLA:        effPLA,
+			Note:       fmt.Sprintf("Cycle error: %v", err),
+		}
+	}
+	return LivePropState{
+		EngineName:   cfg.Name,
+		ArchLabel:    string(cfg.Arch),
+		Mach:         mach,
+		AltM:         altM,
+		PLA:          effPLA,
+		Stations:     res.Stations,
+		NetThrustKN:  res.InstalledN / 1000.0,
+		FuelFlowKgS:  res.FuelFlowKgS,
+		TSFCgPerKNs:  res.TSFC * 1e6,
+		ShaftPowerKW: res.ShaftPowerW / 1000.0,
+		PropEff:      res.PropulsiveEff,
+		ABActive:     res.ABActive,
+		Note:         fmt.Sprintf("SpThrust=%.1f N*s/kg | ThermalEff=%.1f%%", res.SpecificThrust, res.ThermalEff*100),
+	}
+}
+
+func computeLiveStructures(ctx context.Context, m *model.AircraftModel, adb *db.AeroDB) *structbridge.AircraftStructuresReport {
+	if adb == nil {
+		return nil
+	}
+	rep, err := structbridge.SizeAircraftStructures(ctx, m, adb, structbridge.SizingOptions{AutoSizeMoS: true})
+	if err != nil {
+		return nil
+	}
+	return rep
+}
+
+func computeLiveFlight(ctx context.Context, m *model.AircraftModel, refID string, adb *db.AeroDB) (LiveFlightState, TelemetryFrame) {
+	var lf LiveFlightState
+	lf.EnvLimits = fcs.EnvelopeLimits{
+		AlphaMaxRad: 25.0 * math.Pi / 180.0,
+		AlphaMinRad: -10.0 * math.Pi / 180.0,
+		NzMax:       math.Max(m.Structure.NLimitPos, 3.8),
+		NzMin:       math.Min(m.Structure.NLimitNeg, -1.5),
+		RollRateMax: 220.0 * math.Pi / 180.0,
+		VmoMS:       410.0,
+	}
+	if m.Meta.Classification == "ga" {
+		lf.EnvLimits.AlphaMaxRad = 15.0 * math.Pi / 180.0
+		lf.EnvLimits.RollRateMax = 60.0 * math.Pi / 180.0
+		lf.EnvLimits.VmoMS = 82.0
+	} else if m.Meta.Classification == "airliner" {
+		lf.EnvLimits.AlphaMaxRad = 16.0 * math.Pi / 180.0
+		lf.EnvLimits.RollRateMax = 35.0 * math.Pi / 180.0
+		lf.EnvLimits.VmoMS = 225.0
+	}
+
+	if adb == nil {
+		return lf, TelemetryFrame{}
+	}
+
+	cfg, isPiston := engineCycleForAircraft(m, refID)
+	if isPiston {
+		cfg = prop.CycleConfig{
+			Name: "GA-Prop-Eq", Arch: prop.ArchTurboprop, Fuel: prop.FuelAvGas,
+			Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.98},
+			Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.98, PiN: 0.98},
+			DesignMassFlowKgS: 1.8, OPR: 6.5, Tt4MaxK: 1180.0, PropEta: 0.80,
+		}
+	}
+	plas := []float64{0.1, 0.5, 1.0}
+	if cfg.HasAfterburner {
+		plas = []float64{0.1, 0.5, 1.0, 2.0}
+	}
+	deck, err := prop.GenerateEngineDeck(ctx, cfg, prop.DeckGrid{
+		Machs: []float64{0.0, 0.5, 1.0, 1.8},
+		AltsM: []float64{0.0, 6000.0, 12000.0},
+		PLAs:  plas,
+	})
+	if err != nil {
+		lf.TrimError = err.Error()
+		return lf, TelemetryFrame{}
+	}
+
+	fcsGraph := &fcs.FCSGraph{
+		Name: "PitchSAS",
+		Nodes: []fcs.BlockNode{
+			{ID: "q", Type: fcs.BlockInput, Signal: "q"},
+			{ID: "stick", Type: fcs.BlockInput, Signal: "stick_pitch"},
+			{ID: "kq", Type: fcs.BlockGain, Param0: -0.25},
+			{ID: "sum", Type: fcs.BlockSum, Signs: []float64{1, 1}},
+			{ID: "de", Type: fcs.BlockOutput, Signal: "de_cmd"},
+		},
+		Edges: []fcs.SignalEdge{
+			{FromID: "q", ToID: "kq"},
+			{FromID: "stick", ToID: "sum"},
+			{FromID: "kq", ToID: "sum"},
+			{FromID: "sum", ToID: "de"},
+		},
+	}
+
+	coupled, err := flightbridge.NewCoupledAircraft(m, adb, deck, fcsGraph)
+	if err != nil {
+		lf.TrimError = err.Error()
+		return lf, TelemetryFrame{}
+	}
+	lf.Coupled = coupled
+
+	trimReq := flight.TrimRequest{Mode: flight.TrimLevelCruise, TAS: 240.0, AltM: 6000.0}
+	switch m.Meta.Classification {
+	case "ga":
+		trimReq = flight.TrimRequest{Mode: flight.TrimLevelCruise, TAS: 55.0, AltM: 1500.0}
+	case "airliner":
+		trimReq = flight.TrimRequest{Mode: flight.TrimLevelCruise, TAS: 235.0, AltM: 10000.0}
+	case "uav":
+		trimReq = flight.TrimRequest{Mode: flight.TrimLevelCruise, TAS: 120.0, AltM: 12000.0}
+	}
+
+	trimRes, _, hq, err := coupled.TrimAndAudit(trimReq)
+	if err != nil {
+		lf.TrimError = err.Error()
+	} else {
+		lf.TrimRes = trimRes
+		lf.HQ = hq
+		lf.SimState = trimRes.State
+		lf.SimControl = trimRes.Input
+		lf.ActiveManeuver = "Trim"
+	}
+
+	// Compute live broken-loop Bode Gain/Phase stability margins from pkg/fcs
+	wn := 3.2
+	zeta := 0.65
+	if hq != nil {
+		for _, md := range hq.Modes {
+			if md.Name == "ShortPeriod" && md.OmegaN > 0.2 {
+				wn = md.OmegaN
+				zeta = math.Max(md.Zeta, 0.25)
+				break
+			}
+		}
+	}
+	lf.Margins = fcs.AnalyzeBode(func(s complex128) complex128 {
+		// Standard pitch-loop L(s) = K * (s + z) / (s * (s^2 + 2*zeta*wn*s + wn^2)) * act(20/(s+20))
+		k := complex(wn*wn*0.85, 0)
+		num := k * (s + complex(1.2, 0)) * complex(20.0, 0)
+		den := s * (s*s + complex(2*zeta*wn, 0)*s + complex(wn*wn, 0)) * (s + complex(20.0, 0))
+		return num / den
+	}, 0.1, 100.0, 200)
+
+	tf := stateToTelemetry(lf.SimState, lf.SimControl, coupled)
+	return lf, tf
+}
+
+func stateToTelemetry(st flight.State6DOF, u flight.ControlInput, coupled *flightbridge.CoupledAircraft) TelemetryFrame {
+	tas := math.Sqrt(st.VelBody.X*st.VelBody.X + st.VelBody.Y*st.VelBody.Y + st.VelBody.Z*st.VelBody.Z)
+	if tas < 1e-3 {
+		tas = 1e-3
+	}
+	alpha := math.Atan2(st.VelBody.Z, math.Max(math.Abs(st.VelBody.X), 1e-3))
+	beta := math.Asin(math.Max(-1, math.Min(1, st.VelBody.Y/tas)))
+	isa := atmo.DefaultISA()
+	at := isa.Sample(math.Max(st.AltM, 0))
+	mach := tas / math.Max(at.SpeedOfSound, 200.0)
+	vcas := atmo.CASFromTAS(tas, at)
+
+	nz := 1.0
+	massKg := 11200.0
+	thrustN := 0.0
+	if coupled != nil {
+		massKg = coupled.Inertia.MassKg
+		if coupled.Sim != nil && coupled.AeroDB != nil {
+			qbar := 0.5 * at.Rho * tas * tas
+			var coeffs db.AeroCoeffs
+			q := db.AeroQuery{
+				Mach:     mach,
+				Alpha:    alpha,
+				Beta:     beta,
+				Controls: u.Controls,
+			}
+			_ = coupled.AeroDB.Lookup(&q, &coeffs)
+			liftN := qbar * math.Max(coupled.Model.Ref.SRef, 5.0) * coeffs.CL
+			nz = liftN / math.Max(massKg*9.80665, 1.0)
+		}
+		if coupled.Prop != nil {
+			var ps prop.PropState
+			pq := prop.PropQuery{
+				Mach:    mach,
+				AltGeom: math.Max(st.AltM, 0),
+				Atmo:    prop.AtmoSample{T: at.T, P: at.P, Rho: at.Rho},
+				PLA:     u.PLA,
+			}
+			if err := coupled.Prop.Evaluate(&pq, &ps); err == nil {
+				thrustN = ps.NetThrustN
+			}
+		}
+	}
+	return TelemetryFrame{
+		TimeSec: st.TimeS,
+		Quat:    [4]float64{st.Quat.W, st.Quat.X, st.Quat.Y, st.Quat.Z},
+		PosLLA:  [3]float64{st.LatRad, st.LonRad, st.AltM},
+		Vtas:    tas,
+		Vcas:    vcas,
+		Mach:    mach,
+		Alpha:   alpha,
+		Beta:    beta,
+		Nz:      nz,
+		P:       st.OmegaBody.X,
+		Q:       st.OmegaBody.Y,
+		R:       st.OmegaBody.Z,
+		Thrust:  thrustN,
+		Mass:    massKg,
+	}
+}
+
+func computeLiveVn(m *model.AircraftModel, clAlpha float64) structures.VnEnvelope {
+	massKg := 0.0
+	for _, it := range m.MassItems {
+		massKg += it.MassKg
+	}
+	if massKg <= 10 {
+		massKg = 11200.0
 	}
 	if clAlpha <= 0.5 {
 		clAlpha = 4.8
@@ -255,7 +919,7 @@ func computeLiveVn(m *model.AircraftModel, clAlpha float64) structures.VnEnvelop
 	}
 	return structures.GenerateVnEnvelope(structures.VnInput{
 		Standard:   std,
-		MassKg:     mass,
+		MassKg:     massKg,
 		WingAreaM2: math.Max(m.Ref.SRef, 5.0),
 		MAC:        math.Max(m.Ref.CRef, 0.5),
 		AltGeomM:   0,
@@ -271,12 +935,26 @@ func computeLiveVn(m *model.AircraftModel, clAlpha float64) structures.VnEnvelop
 }
 
 func computeLiveBlueprint(ctx context.Context, m *model.AircraftModel) (LiveBlueprintState, []DFMFinding) {
-	pkg, err := blueprint.ExportTDP(ctx, m, blueprint.TDPConfig{
+	// Primary coupled pipeline: pkg/geom + pkg/mass + pkg/structures -> MIL-DTL-31000B TDP
+	res, err := bpbridge.ExportModelTDP(ctx, m, bpbridge.ExportOptions{
 		SheetFormat:          standards.FormatISOA1,
 		Units:                standards.UnitsMM,
 		Projection:           standards.ProjectionThirdAngle,
 		AllowPrototypeWaiver: true,
+		AirfoilPoints:        41,
+		FuselageCircPoints:   24,
 	})
+	var pkg *blueprint.TDPPackage
+	if err == nil && res != nil && res.Package != nil {
+		pkg = res.Package
+	} else {
+		pkg, err = blueprint.ExportTDP(ctx, m, blueprint.TDPConfig{
+			SheetFormat:          standards.FormatISOA1,
+			Units:                standards.UnitsMM,
+			Projection:           standards.ProjectionThirdAngle,
+			AllowPrototypeWaiver: true,
+		})
+	}
 	if err != nil || pkg == nil {
 		return LiveBlueprintState{DFMSummary: fmt.Sprintf("Blueprint error: %v", err)}, nil
 	}
@@ -310,7 +988,11 @@ func (c *Controller) ExportTDPToTemp() (string, error) {
 	if len(data) == 0 {
 		return "", fmt.Errorf("no TDP archive built yet")
 	}
-	outPath := filepath.Join(os.TempDir(), fmt.Sprintf("%s_TDP_%s.zip", c.Store.Snapshot().Meta.ID, sha[:12]))
+	shaShort := sha
+	if len(shaShort) > 12 {
+		shaShort = shaShort[:12]
+	}
+	outPath := filepath.Join(os.TempDir(), fmt.Sprintf("%s_TDP_%s.zip", c.Store.Snapshot().Meta.ID, shaShort))
 	if err := os.WriteFile(outPath, data, 0o644); err != nil {
 		return "", err
 	}
@@ -321,30 +1003,108 @@ func (c *Controller) ExportTDPToTemp() (string, error) {
 	return outPath, nil
 }
 
-// buildLiveAeroOverlay projects live L2 VLM PanelDCp values onto the 3D MeshBuffer triangles.
-func buildLiveAeroOverlay(meshBuf *scene.MeshBuffer, aero LiveAeroState) *scene.AeroOverlay {
+// buildLiveAeroOverlay projects live L2 VLM PanelDCp values spatially onto the 3D MeshBuffer
+// triangles using each triangle's (X, Y) centroid relative to the main wing planform.
+func buildLiveAeroOverlay(meshBuf *scene.MeshBuffer, m *model.AircraftModel, aero LiveAeroState) *scene.AeroOverlay {
 	nTris := meshBuf.TriangleCount()
 	vals := make([]float32, nTris)
-	minV, maxV := float32(-1.2), float32(1.0)
-	if len(aero.PanelDCp) > 0 {
-		minV, maxV = float32(1e9), float32(-1e9)
-		for i := 0; i < nTris; i++ {
-			v := float32(-aero.PanelDCp[i%len(aero.PanelDCp)])
-			vals[i] = v
-			if v < minV {
-				minV = v
+	if nTris == 0 {
+		return &scene.AeroOverlay{Channel: scene.ChannelCp, Values: vals, PerPanel: true, MinVal: -1.0, MaxVal: 1.0}
+	}
+
+	// Determine main wing spatial extent for (eta, xi) mapping
+	wingOrigX := 5.0
+	halfSpan := math.Max(m.Ref.BRef*0.5, 1.0)
+	cRoot := math.Max(m.Ref.CRef*1.25, 0.5)
+	cTip := math.Max(m.Ref.CRef*0.65, 0.2)
+	sweepTan := 0.0
+	if len(m.Geometry.Wings) > 0 && len(m.Geometry.Wings[0].Sections) >= 2 {
+		w0 := m.Geometry.Wings[0]
+		wingOrigX = w0.OriginCAD.X
+		s0 := w0.Sections[0]
+		sLast := w0.Sections[len(w0.Sections)-1]
+		cRoot = math.Max(s0.Chord, 0.2)
+		cTip = math.Max(sLast.Chord, 0.1)
+		sweepTan = math.Tan(s0.SweepRad)
+		if sLast.SpanY > 0.2 {
+			halfSpan = w0.OriginCAD.Y + sLast.SpanY
+		}
+	}
+
+	nSpan := aero.PanelSpanN
+	nChord := aero.PanelChordN
+	if nSpan <= 0 || nChord <= 0 {
+		nSpan, nChord = 8, 4
+	}
+	nFus := uint32(len(m.Geometry.Fuselages))
+
+	minV, maxV := float32(1e9), float32(-1e9)
+	hasPanel := len(aero.PanelDCp) > 0
+	for i := 0; i < nTris; i++ {
+		i0 := int(meshBuf.Indices[3*i]) * 3
+		i1 := int(meshBuf.Indices[3*i+1]) * 3
+		i2 := int(meshBuf.Indices[3*i+2]) * 3
+		cx := float64(meshBuf.Positions[i0]+meshBuf.Positions[i1]+meshBuf.Positions[i2]) / 3.0
+		cy := float64(meshBuf.Positions[i0+1]+meshBuf.Positions[i1+1]+meshBuf.Positions[i2+1]) / 3.0
+
+		var v float32
+		if hasPanel {
+			eta := math.Abs(cy) / halfSpan
+			if eta > 1.0 {
+				eta = 1.0
 			}
-			if v > maxV {
-				maxV = v
+			xLE := wingOrigX + eta*halfSpan*sweepTan
+			chord := cRoot + (cTip-cRoot)*eta
+			xi := (cx - xLE) / math.Max(chord, 0.1)
+			if xi < 0 {
+				xi = 0
+			} else if xi > 0.999 {
+				xi = 0.999
 			}
+			jSpan := int(eta * float64(nSpan-1))
+			iChord := int(xi * float64(nChord-1))
+			// BuildPlanformMesh generates 2*nSpan spanwise strips (port + starboard), nChord chordwise
+			totalStrips := len(aero.PanelDCp) / max(nChord, 1)
+			var panelIdx int
+			if totalStrips >= 2*nSpan {
+				strip := nSpan + jSpan
+				if cy < 0 {
+					strip = nSpan - 1 - jSpan
+				}
+				if strip < 0 {
+					strip = 0
+				}
+				if strip >= totalStrips {
+					strip = totalStrips - 1
+				}
+				panelIdx = strip*nChord + iChord
+			} else {
+				panelIdx = jSpan*nChord + iChord
+			}
+			if panelIdx < 0 {
+				panelIdx = 0
+			}
+			if panelIdx >= len(aero.PanelDCp) {
+				panelIdx = len(aero.PanelDCp) - 1
+			}
+			v = float32(-aero.PanelDCp[panelIdx])
+			// Attenuate fuselage Cp smoothly so wing suction peak stands out physically
+			if i < len(meshBuf.ComponentID) && meshBuf.ComponentID[i] <= nFus {
+				v *= 0.25
+			}
+		} else {
+			v = float32(-0.5 * (1.0 - math.Min(1.0, math.Abs(cy)/halfSpan)))
 		}
-		if maxV <= minV+1e-4 {
-			minV, maxV = -1.0, 1.0
+		vals[i] = v
+		if v < minV {
+			minV = v
 		}
-	} else {
-		for i := range vals {
-			vals[i] = -1.1 + 2.1*float32(i)/float32(max(nTris-1, 1))
+		if v > maxV {
+			maxV = v
 		}
+	}
+	if maxV <= minV+1e-4 {
+		minV, maxV = -1.0, 1.0
 	}
 	return &scene.AeroOverlay{
 		Channel:  scene.ChannelCp,
@@ -355,17 +1115,72 @@ func buildLiveAeroOverlay(meshBuf *scene.MeshBuffer, aero LiveAeroState) *scene.
 	}
 }
 
-func buildLiveMarkers(m *model.AircraftModel) []scene.Marker {
+func buildLiveMarkers(m *model.AircraftModel, massSt mass.InertiaState, aero LiveAeroState) []scene.Marker {
+	cg := m.Ref.MRCCAD
+	if massSt.MassKg > 1.0 {
+		cg = massSt.CGCAD
+	}
+	// Static Margin SM = -Cm_alpha / CL_alpha; x_NP = x_CG + SM * MAC
+	sm := 0.08
+	if aero.CLAlpha > 0.2 && !math.IsNaN(aero.CmAlpha) && !math.IsInf(aero.CmAlpha, 0) {
+		sm = -aero.CmAlpha / aero.CLAlpha
+		if sm < -0.5 || sm > 0.8 {
+			sm = 0.08
+		}
+	}
+	np := cg.Add(math3d.Vec3{X: sm * math.Max(m.Ref.CRef, 0.5)})
 	return []scene.Marker{
-		{Kind: scene.MarkerCG, Label: "CG", Position: m.Ref.MRCCAD, Color: color.RGBA{R: 234, G: 179, B: 8, A: 255}},
-		{Kind: scene.MarkerNP, Label: "NP", Position: m.Ref.MRCCAD.Add(math3d.Vec3{X: 0.35}), Color: color.RGBA{R: 59, G: 130, B: 246, A: 255}},
+		{Kind: scene.MarkerCG, Label: "CG", Position: cg, Color: color.RGBA{R: 234, G: 179, B: 8, A: 255}},
+		{Kind: scene.MarkerNP, Label: "NP", Position: np, Color: color.RGBA{R: 59, G: 130, B: 246, A: 255}},
 	}
 }
 
-func computeLiveRadar(ctx context.Context, m *model.AircraftModel, refID string) *radarbridge.FighterEvalReport {
+func freqForBand(b ram.Band) float64 {
+	switch b {
+	case ram.BandVHF:
+		return 150e6
+	case ram.BandL:
+		return 1.3e9
+	case ram.BandS:
+		return 3.0e9
+	case ram.BandC:
+		return 6.0e9
+	case ram.BandKu:
+		return 15.0e9
+	default:
+		return 10.0e9 // X-Band
+	}
+}
+
+func ramStackForName(name string, freqHz float64) *ram.Stack {
+	switch name {
+	case "Ferrite":
+		return ram.CarbonylIronRAM(0.0022)
+	case "Salisbury":
+		return ram.SalisburyScreen(freqHz, 4.0)
+	case "Jaumann":
+		return ram.JaumannAbsorber(freqHz, 3)
+	case "Broadband":
+		return ram.BroadbandStealthRAM()
+	default:
+		return nil // PEC
+	}
+}
+
+func computeLiveRadar(ctx context.Context, m *model.AircraftModel, refID string, band ram.Band, ramName string) *radarbridge.FighterEvalReport {
 	cfg := radarbridge.Default4thGenEvalConfig()
 	if refID == "5thgen" || refID == "ref5_5thgen" {
 		cfg = radarbridge.DefaultStealthEvalConfig()
+	}
+	cfg.FreqHz = freqForBand(band)
+	if ramName != "" {
+		if ramName == "PEC" {
+			cfg.RAMStack = nil
+			cfg.EdgeRAMFactor = 1.0
+		} else {
+			cfg.RAMStack = ramStackForName(ramName, cfg.FreqHz)
+			cfg.EdgeRAMFactor = 0.25
+		}
 	}
 	rep, err := radarbridge.EvaluateFighterRadarStealth(ctx, m, cfg)
 	if err != nil {
