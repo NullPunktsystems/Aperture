@@ -356,6 +356,10 @@ type Controller struct {
 	undoStack []editRecord
 	redoStack []editRecord
 
+	// Transient race-free interactive drag previews (never mutate Store.Snapshot in-place).
+	previewModel    *model.AircraftModel
+	previewHardware *hardware.HardwareLayout
+
 	// Non-blocking debounced background physics solver state (async.go)
 	bgMu        sync.Mutex
 	bgTimer     *time.Timer
@@ -667,13 +671,47 @@ func (c *Controller) Redo() error {
 	return nil
 }
 
+// SetPreviewModel installs a transient cloned model for race-free interactive
+// gizmo/loop drag previews without mutating Store.Snapshot or touching Undo/Redo.
+func (c *Controller) SetPreviewModel(m *model.AircraftModel) {
+	c.mu.Lock()
+	c.previewModel = m
+	c.mu.Unlock()
+	c.RebuildScene()
+	c.MarkDirty(DirtyLayout | DirtySceneGeom)
+}
+
+// SetPreviewHardware installs a transient cloned hardware layout for race-free
+// interactive gizmo drag previews without mutating LiveHardware or touching Undo/Redo.
+func (c *Controller) SetPreviewHardware(hw *hardware.HardwareLayout) {
+	c.mu.Lock()
+	c.previewHardware = hw
+	c.mu.Unlock()
+	c.RebuildScene()
+	c.MarkDirty(DirtyLayout | DirtySceneGeom)
+}
+
+// ClearPreview removes any transient interactive drag preview and refreshes the scene.
+func (c *Controller) ClearPreview() {
+	c.mu.Lock()
+	had := c.previewModel != nil || c.previewHardware != nil
+	c.previewModel = nil
+	c.previewHardware = nil
+	c.mu.Unlock()
+	if had {
+		c.RebuildScene()
+		c.MarkDirty(DirtyLayout | DirtySceneGeom)
+	}
+}
+
 // RebuildScene constructs a fresh immutable 3D Scene from the active AircraftModel
 // via live pkg/geom meshing, live L2 VLM Cp overlay, and any pending AI ghost proposal.
 func (c *Controller) RebuildScene() {
-	cur := c.Store.Snapshot()
-	meshBuf := BuildLiveGeomMesh(cur)
-
 	c.mu.RLock()
+	cur := c.previewModel
+	if cur == nil {
+		cur = c.Store.Snapshot()
+	}
 	var ghost *scene.MeshBuffer
 	for i := len(c.Proposals) - 1; i >= 0; i-- {
 		if c.Proposals[i].Status == ProposalPending && c.Proposals[i].Candidate != nil {
@@ -688,7 +726,9 @@ func (c *Controller) RebuildScene() {
 	massSt := c.LiveMass
 	hwMass := c.LiveHWMass
 	var hwLayout *hardware.HardwareLayout
-	if c.LiveHardware != nil {
+	if c.previewHardware != nil {
+		hwLayout = c.previewHardware.Clone()
+	} else if c.LiveHardware != nil {
 		hwLayout = c.LiveHardware.Clone()
 	}
 	clashSet := make(map[string]bool, len(c.LiveHWPack.ClashIDs))
@@ -708,6 +748,8 @@ func (c *Controller) RebuildScene() {
 		liv = &cp
 	}
 	c.mu.RUnlock()
+
+	meshBuf := BuildLiveGeomMesh(cur)
 
 	var overlay *scene.AeroOverlay
 	if showRCS && radarRep != nil && radarRep.RCS != nil && len(radarRep.RCS.FacetHotspotDBSM) > 0 {

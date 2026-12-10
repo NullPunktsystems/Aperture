@@ -1819,39 +1819,21 @@ func applyHardwareGizmoTransform(orig hardware.HardwareItem, mode string, axis i
 }
 
 func (p *ViewportPanel) restoreGizmoPreviewToOrig() {
-	if p.gizmoHasOrigHW && p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
-		if it := p.ctrl.LiveHardware.Find(p.gizmoHWID); it != nil {
-			*it = p.gizmoOrigHW
-		}
-		return
-	}
-	cur := p.ctrl.Store.Snapshot()
-	if cur == nil || p.gizmoComp == 0 {
-		return
-	}
-	sel := int(p.gizmoComp)
-	nFus := len(cur.Geometry.Fuselages)
-	if p.gizmoHasOrigFus && sel <= nFus {
-		cur.Geometry.Fuselages[sel-1] = cloneFuselageSpec(p.gizmoOrigFus)
-	} else if p.gizmoHasOrigWng {
-		if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
-			cur.Geometry.Wings[wIdx] = cloneWingSpec(p.gizmoOrigWing)
-		}
-	}
+	p.ctrl.ClearPreview()
 }
 
 func (p *ViewportPanel) previewGizmoDrag() {
 	qVal := QuantizeGizmoDelta(p.gizmoAccumM, p.gizmoMode, p.ctrl.SnapMode)
 	if p.gizmoHasOrigHW && p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
-		if it := p.ctrl.LiveHardware.Find(p.gizmoHWID); it != nil {
+		hwClone := p.ctrl.LiveHardware.Clone()
+		if it := hwClone.Find(p.gizmoHWID); it != nil {
 			next, ok := applyHardwareGizmoTransform(p.gizmoOrigHW, p.gizmoMode, p.gizmoAxis, qVal)
 			if ok {
 				*it = next
 			} else {
 				*it = p.gizmoOrigHW
 			}
-			p.ctrl.RebuildScene()
-			p.ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+			p.ctrl.SetPreviewHardware(hwClone)
 		}
 		return
 	}
@@ -1863,26 +1845,32 @@ func (p *ViewportPanel) previewGizmoDrag() {
 	nFus := len(cur.Geometry.Fuselages)
 	if p.gizmoHasOrigFus && sel <= nFus {
 		fIdx := sel - 1
+		clone, err := cur.Clone()
+		if err != nil {
+			return
+		}
 		next, ok := applyFuselageGizmoTransform(p.gizmoOrigFus, fIdx, p.gizmoMode, p.gizmoAxis, qVal)
 		if ok {
-			cur.Geometry.Fuselages[fIdx] = next
+			clone.Geometry.Fuselages[fIdx] = next
 		} else {
-			cur.Geometry.Fuselages[fIdx] = cloneFuselageSpec(p.gizmoOrigFus)
+			clone.Geometry.Fuselages[fIdx] = cloneFuselageSpec(p.gizmoOrigFus)
 		}
-		p.ctrl.RebuildScene()
-		p.ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+		p.ctrl.SetPreviewModel(clone)
 		return
 	}
 	if p.gizmoHasOrigWng {
 		if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
+			clone, err := cur.Clone()
+			if err != nil {
+				return
+			}
 			next, ok := applyWingGizmoTransform(p.gizmoOrigWing, p.gizmoMode, p.gizmoAxis, qVal)
 			if ok {
-				cur.Geometry.Wings[wIdx] = next
+				clone.Geometry.Wings[wIdx] = next
 			} else {
-				cur.Geometry.Wings[wIdx] = cloneWingSpec(p.gizmoOrigWing)
+				clone.Geometry.Wings[wIdx] = cloneWingSpec(p.gizmoOrigWing)
 			}
-			p.ctrl.RebuildScene()
-			p.ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+			p.ctrl.SetPreviewModel(clone)
 		}
 	}
 }
