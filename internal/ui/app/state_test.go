@@ -1,11 +1,16 @@
 package app_test
 
 import (
+	"math"
 	"sync"
 	"testing"
 
 	"github.com/cinderflaer/aperture/internal/ui/app"
+	"github.com/cinderflaer/aperture/pkg/hardware"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
 
 func TestTelemetryRingSPSCConcurrent(t *testing.T) {
@@ -73,5 +78,221 @@ func TestControllerProposalUndoAndDirtyZeroIdle(t *testing.T) {
 	}
 	if ctrl.Store.Snapshot().Revision != baseRev {
 		t.Fatalf("expected Undo to restore base revision %s, got %s", baseRev, ctrl.Store.Snapshot().Revision)
+	}
+}
+
+func TestControllerGizmoToolAndSceneLoops(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController failed: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	ctrl.SelectedComp = 1 // Main fuselage
+	ctrl.SetGizmoTool("scale")
+	if ctrl.ActiveTool != "scale" || ctrl.GizmoMode != scene.GizmoScale {
+		t.Fatalf("SetGizmoTool(scale): tool=%q mode=%v", ctrl.ActiveTool, ctrl.GizmoMode)
+	}
+	sc := ctrl.Scene()
+	if sc == nil || sc.Gizmo == nil || !sc.Gizmo.Visible || sc.Gizmo.Mode != scene.GizmoScale {
+		t.Fatalf("expected visible GizmoScale in scene, got %+v", sc.Gizmo)
+	}
+	nSta := len(ctrl.Store.Snapshot().Geometry.Fuselages[0].Sections)
+	if len(sc.StationLoops) != nSta {
+		t.Fatalf("StationLoops len = %d, want %d", len(sc.StationLoops), nSta)
+	}
+
+	ctrl.SetGizmoTool("move")
+	if ctrl.ActiveTool != "move" || ctrl.GizmoMode != scene.GizmoTranslate {
+		t.Fatalf("SetGizmoTool(move): tool=%q mode=%v", ctrl.ActiveTool, ctrl.GizmoMode)
+	}
+	if ctrl.Scene().Gizmo.Mode != scene.GizmoTranslate {
+		t.Fatalf("expected GizmoTranslate in scene after move")
+	}
+
+	// Loop editor centers gizmo on active station
+	ctrl.ActiveStation = 2
+	ctrl.SetLoopEditorOpen(true)
+	f0 := ctrl.Store.Snapshot().Geometry.Fuselages[0]
+	wantX := f0.OriginCAD.X + f0.Sections[2].StationX
+	if got := ctrl.Scene().Gizmo.Origin.X; math.Abs(got-wantX) > 1e-6 {
+		t.Fatalf("LoopEditor gizmo origin X = %.3f, want %.3f", got, wantX)
+	}
+	if len(ctrl.Scene().StationLoops) != len(f0.Sections) {
+		t.Fatalf("LoopEditor StationLoops len = %d, want %d", len(ctrl.Scene().StationLoops), len(f0.Sections))
+	}
+}
+
+func TestControllerBlankCanvasSpawnsAndCanopy(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController failed: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	if err := ctrl.LoadReferenceAircraft("blank"); err != nil {
+		t.Fatalf("LoadReferenceAircraft(blank) failed: %v", err)
+	}
+	// Strip starter parts to test true 0-part blank canvas
+	for ctrl.Store.Snapshot() != nil && (len(ctrl.Store.Snapshot().Geometry.Fuselages) > 0 || len(ctrl.Store.Snapshot().Geometry.Wings) > 0) {
+		ctrl.SelectedComp = 1
+		if !ctrl.DeleteSelectedComponent() {
+			break
+		}
+	}
+	if len(ctrl.Store.Snapshot().Geometry.Fuselages) != 0 || len(ctrl.Store.Snapshot().Geometry.Wings) != 0 {
+		t.Fatalf("expected 0-part blank canvas")
+	}
+
+	// Canopy on 0-part blank canvas spawns at {0, 0, 0.45} as open half-shell
+	ctrl.AddCanopyPrimitive()
+	snap := ctrl.Store.Snapshot()
+	if len(snap.Geometry.Fuselages) != 1 {
+		t.Fatalf("expected 1 canopy fuselage, got %d", len(snap.Geometry.Fuselages))
+	}
+	can := snap.Geometry.Fuselages[0]
+	if can.Role != "canopy" || !can.OpenLoop || can.OpenArcStartDeg != 0 || can.OpenArcEndDeg != 180 || math.Abs(can.ShellThicknessM-0.035) > 1e-6 {
+		t.Fatalf("unexpected canopy spec: %+v", can)
+	}
+	if math.Abs(can.OriginCAD.X) > 1e-6 || math.Abs(can.OriginCAD.Y) > 1e-6 || math.Abs(can.OriginCAD.Z-0.45) > 1e-6 {
+		t.Fatalf("blank canvas canopy origin = %+v, want {0,0,0.45}", can.OriginCAD)
+	}
+	if err := ctrl.Undo(); err != nil {
+		t.Fatalf("Undo AddCanopyPrimitive failed: %v", err)
+	}
+	if len(ctrl.Store.Snapshot().Geometry.Fuselages) != 0 {
+		t.Fatalf("expected 0 fuselages after Undo canopy")
+	}
+
+	// Fuselage on 0-part blank canvas spawns at origin {0,0,0}
+	ctrl.AddFuselagePrimitive()
+	f0 := ctrl.Store.Snapshot().Geometry.Fuselages[0]
+	if f0.OriginCAD != (math3d.Vec3{}) {
+		t.Fatalf("blank canvas fuselage origin = %+v, want origin", f0.OriginCAD)
+	}
+
+	// Wing attaches dynamically to primary fuselage and recomputes Ref geometry
+	ctrl.AddWingPrimitive("main_wing", "Wing", 4.0, 2.5, 1.0, 0.35, 0.05, true, math3d.Vec3{X: 99, Y: 99, Z: 99})
+	snap = ctrl.Store.Snapshot()
+	if len(snap.Geometry.Wings) != 1 {
+		t.Fatalf("expected 1 wing, got %d", len(snap.Geometry.Wings))
+	}
+	w0 := snap.Geometry.Wings[0]
+	if w0.OriginCAD.X >= 90 || w0.OriginCAD.Y >= 90 {
+		t.Fatalf("expected dynamic fuselage attachment, got hardcoded origin %+v", w0.OriginCAD)
+	}
+	if snap.Ref.SRef <= 5.0 || snap.Ref.BRef <= 5.0 || snap.Ref.CRef <= 1.0 {
+		t.Fatalf("expected RecomputeReferenceGeom to update Ref, got %+v", snap.Ref)
+	}
+
+	// Vertical tail with 90-deg dihedral must produce finite ControlPoints (B14)
+	ctrl.AddWingPrimitive("vstab", "Vertical Tail", 2.4, 2.0, 0.7, math.Pi/2, math.Pi/2, false, math3d.Vec3{})
+	sc := ctrl.Scene()
+	if len(sc.ControlPoints) < 4 {
+		t.Fatalf("expected >= 4 wing control points, got %d", len(sc.ControlPoints))
+	}
+	for i, pt := range sc.ControlPoints {
+		if math.IsNaN(pt.X) || math.IsInf(pt.X, 0) || math.IsNaN(pt.Y) || math.IsInf(pt.Y, 0) || math.IsNaN(pt.Z) || math.IsInf(pt.Z, 0) {
+			t.Fatalf("non-finite wing control point %d: %+v", i, pt)
+		}
+	}
+}
+
+func TestControllerExtrudeDuplicateMirrorAndHardwareUndo(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController failed: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	// 1. Extrude fuselage
+	ctrl.SelectedComp = 1
+	origStaCount := len(ctrl.Store.Snapshot().Geometry.Fuselages[0].Sections)
+	ctrl.ActiveStation = origStaCount - 1
+	if !ctrl.ExtrudeSelected() {
+		t.Fatalf("ExtrudeSelected fuselage returned false")
+	}
+	if got := len(ctrl.Store.Snapshot().Geometry.Fuselages[0].Sections); got != origStaCount+1 {
+		t.Fatalf("fuselage stations after extrude = %d, want %d", got, origStaCount+1)
+	}
+	if err := ctrl.Undo(); err != nil {
+		t.Fatalf("Undo extrude fuselage failed: %v", err)
+	}
+	if got := len(ctrl.Store.Snapshot().Geometry.Fuselages[0].Sections); got != origStaCount {
+		t.Fatalf("fuselage stations after undo = %d, want %d", got, origStaCount)
+	}
+
+	// 2. Extrude wing (split station)
+	nFus := len(ctrl.Store.Snapshot().Geometry.Fuselages)
+	ctrl.SelectedComp = uint32(nFus + 1)
+	origWingSta := len(ctrl.Store.Snapshot().Geometry.Wings[0].Sections)
+	if !ctrl.ExtrudeSelected() {
+		t.Fatalf("ExtrudeSelected wing returned false")
+	}
+	if got := len(ctrl.Store.Snapshot().Geometry.Wings[0].Sections); got != origWingSta+1 {
+		t.Fatalf("wing stations after split = %d, want %d", got, origWingSta+1)
+	}
+	if err := ctrl.Undo(); err != nil {
+		t.Fatalf("Undo extrude wing failed: %v", err)
+	}
+
+	// 3. Duplicate wing & ToggleMirrorSelected
+	origWingCount := len(ctrl.Store.Snapshot().Geometry.Wings)
+	origX := ctrl.Store.Snapshot().Geometry.Wings[0].OriginCAD.X
+	if !ctrl.DuplicateSelectedComponent() {
+		t.Fatalf("DuplicateSelectedComponent wing returned false")
+	}
+	if got := len(ctrl.Store.Snapshot().Geometry.Wings); got != origWingCount+1 {
+		t.Fatalf("wings after duplicate = %d, want %d", got, origWingCount+1)
+	}
+	dupW := ctrl.Store.Snapshot().Geometry.Wings[origWingCount]
+	if math.Abs(dupW.OriginCAD.X-(origX+0.5)) > 1e-6 {
+		t.Fatalf("duplicated wing X = %.3f, want %.3f", dupW.OriginCAD.X, origX+0.5)
+	}
+	origSym := dupW.Symmetric
+	if !ctrl.ToggleMirrorSelected() {
+		t.Fatalf("ToggleMirrorSelected wing returned false")
+	}
+	if ctrl.Store.Snapshot().Geometry.Wings[origWingCount].Symmetric == origSym {
+		t.Fatalf("expected wing Symmetric to toggle")
+	}
+
+	// 4. AddHardwareFromCatalog auto-X-Ray + gizmo attached + UpdateHardwareItem Undo/Redo
+	ctrl.Shading = swrast.ShadingMatte
+	added, err := ctrl.AddHardwareFromCatalog("f119_pw_100")
+	if err != nil {
+		t.Fatalf("AddHardwareFromCatalog failed: %v", err)
+	}
+	if ctrl.Shading != swrast.ShadingXRay {
+		t.Fatalf("expected auto ShadingXRay for internal engine, got %v", ctrl.Shading)
+	}
+	if ctrl.SelectedHardwareID != added.ID || ctrl.SelectedComp != 0 {
+		t.Fatalf("expected hardware %q selected with SelectedComp=0, got id=%q comp=%d", added.ID, ctrl.SelectedHardwareID, ctrl.SelectedComp)
+	}
+	sc := ctrl.Scene()
+	if sc.Gizmo == nil || !sc.Gizmo.Visible || math.Abs(sc.Gizmo.Origin.X-added.PositionCAD.X) > 1e-6 {
+		t.Fatalf("expected gizmo centered on hardware %+v, got %+v", added.PositionCAD, sc.Gizmo)
+	}
+
+	oldX := added.PositionCAD.X
+	if !ctrl.UpdateHardwareItem(added.ID, func(it *hardware.HardwareItem) {
+		it.PositionCAD.X += 1.25
+	}) {
+		t.Fatalf("UpdateHardwareItem returned false")
+	}
+	if got := ctrl.LiveHardware.Find(added.ID).PositionCAD.X; math.Abs(got-(oldX+1.25)) > 1e-6 {
+		t.Fatalf("updated hardware X = %.3f, want %.3f", got, oldX+1.25)
+	}
+	if err := ctrl.Undo(); err != nil {
+		t.Fatalf("Undo UpdateHardwareItem failed: %v", err)
+	}
+	if got := ctrl.LiveHardware.Find(added.ID).PositionCAD.X; math.Abs(got-oldX) > 1e-6 {
+		t.Fatalf("after Undo hardware X = %.3f, want %.3f", got, oldX)
+	}
+	if err := ctrl.Redo(); err != nil {
+		t.Fatalf("Redo UpdateHardwareItem failed: %v", err)
+	}
+	if got := ctrl.LiveHardware.Find(added.ID).PositionCAD.X; math.Abs(got-(oldX+1.25)) > 1e-6 {
+		t.Fatalf("after Redo hardware X = %.3f, want %.3f", got, oldX+1.25)
 	}
 }

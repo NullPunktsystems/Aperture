@@ -616,6 +616,8 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			ctrl.AddWingPrimitive("canard", "Canard", 1.8, 1.4, 0.45, 0.55, 0.05, true, math3d.Vec3{X: 2.8, Y: 0.55, Z: 0.15})
 		case "add_fuselage":
 			ctrl.AddFuselagePrimitive()
+		case "add_canopy":
+			ctrl.AddCanopyPrimitive()
 		case "view_3d":
 			setDocTabByID("3d")
 		case "view_aero":
@@ -775,8 +777,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						key.Filter{Name: "Z", Required: key.ModShortcut},
 						key.Filter{Name: "Y", Required: key.ModShortcut},
 						key.Filter{Name: "N", Required: key.ModShortcut},
-						key.Filter{Name: "S", Required: key.ModShortcut},
-						key.Filter{Name: "E", Required: key.ModShortcut},
+						key.Filter{Name: "S", Optional: key.ModShortcut},
+						key.Filter{Name: "E", Optional: key.ModShortcut},
+						key.Filter{Name: "G"},
+						key.Filter{Name: "R"},
 						key.Filter{Name: key.NameDeleteForward},
 						key.Filter{Name: key.NameDeleteBackward},
 						key.Filter{Name: "F"},
@@ -807,9 +811,27 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						case "N":
 							dispatchCommand("new_blank")
 						case "S":
-							dispatchCommand("save_project")
+							if ke.Modifiers.Contain(key.ModShortcut) {
+								dispatchCommand("save_project")
+							} else if ke.Modifiers == 0 && !ctrl.IsTextInputFocused() {
+								ctrl.SetGizmoTool("scale")
+							}
 						case "E":
-							dispatchCommand("export_tdp")
+							if ke.Modifiers.Contain(key.ModShortcut) {
+								dispatchCommand("export_tdp")
+							} else if ke.Modifiers == 0 && !ctrl.IsTextInputFocused() {
+								if ctrl.ExtrudeSelected() {
+									ctrl.LogConsole("CAD", "Extruded selected component")
+								}
+							}
+						case "G":
+							if ke.Modifiers == 0 && !ctrl.IsTextInputFocused() {
+								ctrl.SetGizmoTool("move")
+							}
+						case "R":
+							if ke.Modifiers == 0 && !ctrl.IsTextInputFocused() {
+								ctrl.SetGizmoTool("rotate")
+							}
 						case key.NameDeleteForward, key.NameDeleteBackward:
 							dispatchCommand("delete_selected")
 						case "F":
