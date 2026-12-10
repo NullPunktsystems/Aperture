@@ -472,3 +472,93 @@ func BenchmarkHalfRes800x600(b *testing.B) {
 		Render(fb, sc, opts)
 	}
 }
+
+func TestXRayHardwareCutawayRender(t *testing.T) {
+	// Outer fuselage box enclosing distinct internal hardware assemblies:
+	// an aft burnt-orange engine (hw_engine) and a forward cyan radar (hw_avionics),
+	// plus an external slate pylon (hw_pylon).
+	outerShell := makeBoxMesh(6.0, 0.0, 0.0, 10.0, 2.6, 2.2, 1)
+	engineMesh := makeBoxMesh(8.2, 0.0, 0.0, 3.2, 1.2, 1.2, 101)
+	avionicsMesh := makeBoxMesh(2.8, 0.0, 0.0, 1.4, 1.1, 1.1, 102)
+	extPylonMesh := makeBoxMesh(6.0, 0.0, 1.8, 2.2, 0.8, 0.7, 103)
+
+	sc := &scene.Scene{
+		Primary: outerShell,
+		HardwareParts: []scene.MovingPartMesh{
+			{Mesh: engineMesh, Role: "hw_engine", External: false},
+			{Mesh: avionicsMesh, Role: "hw_avionics", External: false},
+			{Mesh: extPylonMesh, Role: "hw_pylon", External: true},
+		},
+	}
+
+	cam := camera.DefaultIso()
+	cam.FitBBox(outerShell.BBox)
+	cam.Distance *= 1.05
+
+	const w, h = 240, 180
+	fbXRay := NewFramebuffer(w, h)
+	Render(fbXRay, sc, Options{
+		Width:     w,
+		Height:    h,
+		Camera:    cam,
+		Shading:   ShadingXRay,
+		DarkTheme: true,
+	})
+
+	var engineHits, avionicsHits, orangePixels, cyanPixels int
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			comp, _ := fbXRay.PickAt(x, y)
+			c := fbXRay.Image.RGBAAt(x, y)
+			if comp == 101 {
+				engineHits++
+				// Burnt orange (#E07A2F) blended under subtle steel-gray ghost OML still has R noticeably > B
+				if int(c.R) > int(c.B)+25 {
+					orangePixels++
+				}
+			}
+			if comp == 102 {
+				avionicsHits++
+				// Cyan (#2EA8B8) blended under steel-gray ghost OML has B noticeably > R
+				if int(c.B) > int(c.R)+20 {
+					cyanPixels++
+				}
+			}
+		}
+	}
+
+	if engineHits < 40 || orangePixels < 25 {
+		t.Fatalf("expected opaque burnt-orange hw_engine visible through translucent X-Ray OML shell; engineHits=%d orangePixels=%d", engineHits, orangePixels)
+	}
+	if avionicsHits < 20 || cyanPixels < 10 {
+		t.Fatalf("expected opaque cyan hw_avionics visible through translucent X-Ray OML shell; avionicsHits=%d cyanPixels=%d", avionicsHits, cyanPixels)
+	}
+
+	// Verify ShadingMatte hides internal hardware while keeping external hardware visible.
+	fbMatte := NewFramebuffer(w, h)
+	Render(fbMatte, sc, Options{
+		Width:     w,
+		Height:    h,
+		Camera:    cam,
+		Shading:   ShadingMatte,
+		DarkTheme: true,
+	})
+	var matteInternalHits, matteExternalHits int
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			comp, _ := fbMatte.PickAt(x, y)
+			if comp == 101 || comp == 102 {
+				matteInternalHits++
+			}
+			if comp == 103 {
+				matteExternalHits++
+			}
+		}
+	}
+	if matteInternalHits != 0 {
+		t.Fatalf("expected 0 internal hardware hits in ShadingMatte, got %d", matteInternalHits)
+	}
+	if matteExternalHits < 10 {
+		t.Fatalf("expected external hw_pylon visible in ShadingMatte, got %d hits", matteExternalHits)
+	}
+}

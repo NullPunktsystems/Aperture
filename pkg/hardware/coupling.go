@@ -1,0 +1,675 @@
+package hardware
+
+import (
+	"fmt"
+	"math"
+	"strings"
+
+	"github.com/cinderflaer/aerosym/pkg/geom/component"
+	"github.com/cinderflaer/aerosym/pkg/materials"
+	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aerosym/pkg/model"
+)
+
+// IssueKind classifies a packaging or subsystem-balance audit defect.
+type IssueKind string
+
+const (
+	IssueProtrusion     IssueKind = "PROTRUSION"
+	IssueClash          IssueKind = "CLASH"
+	IssuePowerDeficit   IssueKind = "POWER_DEFICIT"
+	IssueThermalDeficit IssueKind = "THERMAL_DEFICIT"
+)
+
+// PackagingIssue describes a single geometric or subsystem packaging violation.
+type PackagingIssue struct {
+	Kind          IssueKind `json:"kind"`
+	ItemID        string    `json:"item_id"`
+	OtherItemID   string    `json:"other_item_id,omitempty"`
+	OverlapVolM3  float64   `json:"overlap_vol_m3,omitempty"`
+	DeficitKW     float64   `json:"deficit_kw,omitempty"`
+	Message       string    `json:"message"`
+}
+
+// PackagingReport summarizes OML containment, pairwise 3D AABB interference,
+// electrical power balance, and thermal ECS balance.
+type PackagingReport struct {
+	Pass           bool              `json:"pass"`
+	ClearanceM     float64           `json:"clearance_m"`
+	Issues         []PackagingIssue  `json:"issues,omitempty"`
+	Protrusions    []PackagingIssue  `json:"protrusions,omitempty"`
+	Clashes        []PackagingIssue  `json:"clashes,omitempty"`
+	ClashIDs       map[string]bool   `json:"clash_ids,omitempty"`
+	PowerGenKW     float64           `json:"power_gen_kw"`
+	PowerDrawKW    float64           `json:"power_draw_kw"`
+	PowerMarginKW  float64           `json:"power_margin_kw"`
+	CoolingCapKW   float64           `json:"cooling_cap_kw"`
+	HeatRejectKW   float64           `json:"heat_reject_kw"`
+	ThermalMarginKW float64          `json:"thermal_margin_kw"`
+}
+
+// AuditPackaging audits internal OML containment (default 0.01 m clearance),
+// pairwise 3D AABB clashes, electrical power balance, and thermal ECS balance.
+func AuditPackaging(m *model.AircraftModel, layout *HardwareLayout) PackagingReport {
+	return AuditPackagingWithClearance(m, layout, 0.01)
+}
+
+// AuditPackagingWithClearance runs the full packaging audit with a caller-specified
+// OML inward clearance margin in meters.
+func AuditPackagingWithClearance(m *model.AircraftModel, layout *HardwareLayout, clearanceM float64) PackagingReport {
+	rep := PackagingReport{
+		Pass:       true,
+		ClearanceM: clearanceM,
+		ClashIDs:   make(map[string]bool),
+	}
+	if layout == nil {
+		return rep
+	}
+
+	type placedBox struct {
+		itemID string
+		idx    int
+		bbox   math3d.BBox3
+	}
+	var allBoxes []placedBox
+
+	for _, it := range layout.Items {
+		cnt := float64(it.InstanceCount())
+		rep.PowerGenKW += it.PowerGenKW * cnt
+		rep.PowerDrawKW += it.PowerDrawKW * cnt
+		rep.CoolingCapKW += it.CoolingCapKW * cnt
+		rep.HeatRejectKW += it.HeatRejectKW * cnt
+
+		boxes := it.InstanceBBoxes()
+		for bi, bb := range boxes {
+			allBoxes = append(allBoxes, placedBox{itemID: it.ID, idx: bi, bbox: bb})
+		}
+
+		// 1. Check OML containment for internal items against fuselages and wings.
+		if it.Mount == MountInternal && m != nil && (len(m.Geometry.Fuselages) > 0 || len(m.Geometry.Wings) > 0) {
+			protrudes := false
+			for _, bb := range boxes {
+				corners := bboxCorners(bb)
+				for _, pt := range corners {
+					if !pointInsideAircraftOML(m, pt, clearanceM) {
+						protrudes = true
+						break
+					}
+				}
+				if protrudes {
+					break
+				}
+			}
+			if protrudes {
+				iss := PackagingIssue{
+					Kind:    IssueProtrusion,
+					ItemID:  it.ID,
+					Message: fmt.Sprintf("internal item %q (%s) protrudes outside OML skin (clearance %.3fm)", it.ID, it.Name, clearanceM),
+				}
+				rep.Protrusions = append(rep.Protrusions, iss)
+				rep.Issues = append(rep.Issues, iss)
+				rep.ClashIDs[it.ID] = true
+				rep.Pass = false
+			}
+		}
+	}
+
+	// 2. Pairwise 3D AABB overlap detection across all distinct placed boxes.
+	for i := 0; i < len(allBoxes); i++ {
+		for j := i + 1; j < len(allBoxes); j++ {
+			a, b := allBoxes[i], allBoxes[j]
+			vol := aabbOverlapVolume(a.bbox, b.bbox)
+			if vol > 1e-6 {
+				iss := PackagingIssue{
+					Kind:         IssueClash,
+					ItemID:       a.itemID,
+					OtherItemID:  b.itemID,
+					OverlapVolM3: vol,
+					Message:      fmt.Sprintf("3D AABB clash between %q and %q (overlap %.4f m^3)", a.itemID, b.itemID, vol),
+				}
+				rep.Clashes = append(rep.Clashes, iss)
+				rep.Issues = append(rep.Issues, iss)
+				rep.ClashIDs[a.itemID] = true
+				rep.ClashIDs[b.itemID] = true
+				rep.Pass = false
+			}
+		}
+	}
+
+	// 3. Electrical power balance
+	rep.PowerMarginKW = rep.PowerGenKW - rep.PowerDrawKW
+	if rep.PowerMarginKW < -1e-6 {
+		iss := PackagingIssue{
+			Kind:      IssuePowerDeficit,
+			DeficitKW: -rep.PowerMarginKW,
+			Message:   fmt.Sprintf("electrical power deficit: draw %.1f kW exceeds generation %.1f kW by %.1f kW", rep.PowerDrawKW, rep.PowerGenKW, -rep.PowerMarginKW),
+		}
+		rep.Issues = append(rep.Issues, iss)
+		rep.Pass = false
+	}
+
+	// 4. Thermal ECS balance
+	rep.ThermalMarginKW = rep.CoolingCapKW - rep.HeatRejectKW
+	if rep.ThermalMarginKW < -1e-6 {
+		iss := PackagingIssue{
+			Kind:      IssueThermalDeficit,
+			DeficitKW: -rep.ThermalMarginKW,
+			Message:   fmt.Sprintf("thermal ECS deficit: heat rejection %.1f kW exceeds cooling capacity %.1f kW by %.1f kW", rep.HeatRejectKW, rep.CoolingCapKW, -rep.ThermalMarginKW),
+		}
+		rep.Issues = append(rep.Issues, iss)
+		rep.Pass = false
+	}
+
+	return rep
+}
+
+func bboxCorners(b math3d.BBox3) [8]math3d.Vec3 {
+	return [8]math3d.Vec3{
+		{X: b.Min.X, Y: b.Min.Y, Z: b.Min.Z},
+		{X: b.Max.X, Y: b.Min.Y, Z: b.Min.Z},
+		{X: b.Min.X, Y: b.Max.Y, Z: b.Min.Z},
+		{X: b.Max.X, Y: b.Max.Y, Z: b.Min.Z},
+		{X: b.Min.X, Y: b.Min.Y, Z: b.Max.Z},
+		{X: b.Max.X, Y: b.Min.Y, Z: b.Max.Z},
+		{X: b.Min.X, Y: b.Max.Y, Z: b.Max.Z},
+		{X: b.Max.X, Y: b.Max.Y, Z: b.Max.Z},
+	}
+}
+
+func aabbOverlapVolume(a, b math3d.BBox3) float64 {
+	dx := math.Min(a.Max.X, b.Max.X) - math.Max(a.Min.X, b.Min.X)
+	if dx <= 0 {
+		return 0
+	}
+	dy := math.Min(a.Max.Y, b.Max.Y) - math.Max(a.Min.Y, b.Min.Y)
+	if dy <= 0 {
+		return 0
+	}
+	dz := math.Min(a.Max.Z, b.Max.Z) - math.Max(a.Min.Z, b.Min.Z)
+	if dz <= 0 {
+		return 0
+	}
+	return dx * dy * dz
+}
+
+func pointInsideAircraftOML(m *model.AircraftModel, pt math3d.Vec3, clearance float64) bool {
+	for _, f := range m.Geometry.Fuselages {
+		if pointInsideFuselage(f, pt, clearance) {
+			return true
+		}
+	}
+	for _, w := range m.Geometry.Wings {
+		if pointInsideWing(w, pt, clearance) {
+			return true
+		}
+	}
+	return false
+}
+
+// pointInsideWing checks whether point pt lies inside a WingSpec's lofted airfoil volume.
+func pointInsideWing(w model.WingSpec, pt math3d.Vec3, clearance float64) bool {
+	if len(w.Sections) < 2 || w.Role == "vstab" {
+		return false
+	}
+	dy := pt.Y - w.OriginCAD.Y
+	if w.Symmetric {
+		dy = math.Abs(dy)
+	}
+	if dy < w.Sections[0].SpanY-1e-6 || dy > w.Sections[len(w.Sections)-1].SpanY+1e-6 {
+		return false
+	}
+
+	// Walk spanwise sections to interpolate LE, chord, Z, and thickness
+	xLE := w.OriginCAD.X
+	zLE := w.OriginCAD.Z
+	for i := 0; i < len(w.Sections)-1; i++ {
+		s0, s1 := w.Sections[i], w.Sections[i+1]
+		ds := s1.SpanY - s0.SpanY
+		sweepFrac := s1.SweepFrac
+		if sweepFrac == 0 {
+			sweepFrac = 0.25
+		}
+		dxLE := ds*math.Tan(s1.SweepRad) + sweepFrac*(s0.Chord-s1.Chord)
+		dzLE := ds * math.Tan(s1.Dihedral)
+
+		if dy >= s0.SpanY-1e-9 && dy <= s1.SpanY+1e-9 {
+			t := 0.0
+			if math.Abs(ds) > 1e-9 {
+				t = (dy - s0.SpanY) / ds
+			}
+			x0 := xLE + t*dxLE
+			z0 := zLE + t*dzLE
+			chord := s0.Chord + t*(s1.Chord-s0.Chord)
+			if chord <= 2*clearance {
+				return false
+			}
+			u := (pt.X - x0) / chord
+			if u < clearance/chord || u > 1.0-clearance/chord {
+				return false
+			}
+			tc := airfoilThickRatio(s0.Airfoil)
+			// Parabolic/biconvex conservative thickness envelope: 4*u*(1-u)
+			halfT := 0.5*chord*tc*4.0*u*(1.0-u) - clearance
+			if halfT <= 0 {
+				return false
+			}
+			return math.Abs(pt.Z-z0) <= halfT
+		}
+		xLE += dxLE
+		zLE += dzLE
+	}
+	return false
+}
+
+func airfoilThickRatio(af model.AirfoilSpec) float64 {
+	if af.ThickMax > 0.01 && af.ThickMax < 0.40 {
+		return af.ThickMax
+	}
+	code := strings.TrimSpace(af.Code)
+	if len(code) >= 2 {
+		// Parse last 2 digits of NACA / SC(2) codes (e.g., "2412" -> 0.12, "SC(2)-0714" -> 0.14)
+		d1 := code[len(code)-2]
+		d0 := code[len(code)-1]
+		if d1 >= '0' && d1 <= '9' && d0 >= '0' && d0 <= '9' {
+			val := float64((d1-'0')*10+(d0-'0')) / 100.0
+			if val >= 0.03 && val <= 0.30 {
+				return val
+			}
+		}
+	}
+	return 0.10
+}
+
+// CGEnvelopePoint captures total mass and CG at a specific mission fuel fraction.
+type CGEnvelopePoint struct {
+	FuelFraction float64     `json:"fuel_fraction"`
+	TotalMassKg  float64     `json:"total_mass_kg"`
+	CG           math3d.Vec3 `json:"cg"`
+}
+
+// BuiltUpMassReport contains the complete built-up mass breakdown, CG,
+// parallel-axis inertia tensor (about aircraft CG), and 5-point CG travel envelope.
+type BuiltUpMassReport struct {
+	MaterialID          string            `json:"material_id"`
+	MaterialDensityKgM3 float64           `json:"material_density_kg_m3"`
+	WettedAreaM2        float64           `json:"wetted_area_m2"`
+	AirframeStructKg    float64           `json:"airframe_struct_kg"`
+	HardwareDryKg       float64           `json:"hardware_dry_kg"`
+	FuelMassKg          float64           `json:"fuel_mass_kg"`
+	OEWKg               float64           `json:"oew_kg"`
+	TotalMassKg         float64           `json:"total_mass_kg"`
+	CG                  math3d.Vec3       `json:"cg"`
+	Ixx                 float64           `json:"ixx"`
+	Iyy                 float64           `json:"iyy"`
+	Izz                 float64           `json:"izz"`
+	Ixz                 float64           `json:"ixz"`
+	PotatoEnvelope      []CGEnvelopePoint `json:"potato_envelope"`
+	CGShiftM            float64           `json:"cg_shift_m"`
+	ForwardCGX          float64           `json:"forward_cg_x"`
+	AftCGX              float64           `json:"aft_cg_x"`
+}
+
+type massElement struct {
+	massKg float64
+	cg     math3d.Vec3
+	lx, ly, lz float64 // bounding dimensions for local cuboid inertia
+}
+
+// ComputeBuiltUpMass computes airframe structural mass from evaluated OML wetted
+// area + material density, combined with every placed HardwareItem (honoring
+// Symmetric doubling and FuelFraction), inertia tensor via parallel-axis theorem,
+// and a 5-point CG Travel ("Potato") Envelope at FuelFraction = 0, 0.25, 0.5, 0.75, 1.0.
+func ComputeBuiltUpMass(m *model.AircraftModel, layout *HardwareLayout, matID string) BuiltUpMassReport {
+	mat, ok := materials.Lookup(matID)
+	if !ok {
+		cls := ""
+		if m != nil {
+			cls = m.Meta.Classification
+		}
+		mat = materials.DefaultForComponent("fuselage", cls)
+	}
+	if mat.DensityKgM3 <= 0 {
+		mat.DensityKgM3 = 2780.0
+	}
+
+	// Equivalent structural gauge (skin + frames/spars/ribs) scales with limit load factor.
+	nLimit := 3.8
+	if m != nil && m.Structure.NLimitPos > 1.0 {
+		nLimit = m.Structure.NLimitPos
+	}
+	eqThickM := 0.0045 + 0.00075*nLimit // ~6.4 mm airliner, ~7.4 mm GA, ~11.2 mm 9g fighter
+
+	var structElements []massElement
+	var totalWetArea float64
+	var airframeMass float64
+
+	if m != nil {
+		for _, f := range m.Geometry.Fuselages {
+			ef, err := component.EvaluateFuselage(f, 20)
+			if err != nil || ef.WetArea <= 0 {
+				continue
+			}
+			totalWetArea += ef.WetArea
+			mass := ef.WetArea * eqThickM * mat.DensityKgM3
+			airframeMass += mass
+			bb := ef.BRep.BBox
+			c := math3d.Vec3{
+				X: 0.5 * (bb.Min.X + bb.Max.X),
+				Y: 0.5 * (bb.Min.Y + bb.Max.Y),
+				Z: 0.5 * (bb.Min.Z + bb.Max.Z),
+			}
+			structElements = append(structElements, massElement{
+				massKg: mass,
+				cg:     c,
+				lx:     math.Max(bb.Max.X-bb.Min.X, 0.2),
+				ly:     math.Max(bb.Max.Y-bb.Min.Y, 0.2),
+				lz:     math.Max(bb.Max.Z-bb.Min.Z, 0.2),
+			})
+		}
+		for _, w := range m.Geometry.Wings {
+			ew, err := component.EvaluateWing(w, 21)
+			if err != nil || ew.Metrics.WetArea <= 0 {
+				continue
+			}
+			totalWetArea += ew.Metrics.WetArea
+			// Wings carry bending spars, slightly higher areal gauge than fuselage skin
+			mass := ew.Metrics.WetArea * (eqThickM * 1.15) * mat.DensityKgM3
+			airframeMass += mass
+			bb := ew.BRep.BBox
+			c := math3d.Vec3{
+				X: 0.5 * (bb.Min.X + bb.Max.X),
+				Y: 0.0,
+				Z: 0.5 * (bb.Min.Z + bb.Max.Z),
+			}
+			if !w.Symmetric {
+				c.Y = 0.5 * (bb.Min.Y + bb.Max.Y)
+			}
+			structElements = append(structElements, massElement{
+				massKg: mass,
+				cg:     c,
+				lx:     math.Max(bb.Max.X-bb.Min.X, 0.2),
+				ly:     math.Max(ew.Metrics.Span, 0.2),
+				lz:     math.Max(bb.Max.Z-bb.Min.Z, 0.1),
+			})
+		}
+	}
+
+	// Fallback if model has no evaluatable geometry
+	if airframeMass <= 0 && m != nil && len(m.MassItems) > 0 {
+		for _, mi := range m.MassItems {
+			airframeMass += mi.MassKg * 0.45
+			structElements = append(structElements, massElement{
+				massKg: mi.MassKg * 0.45,
+				cg:     mi.CGCAD,
+				lx:     2.0, ly: 2.0, lz: 1.0,
+			})
+		}
+	}
+
+	evalAtFuel := func(fuelOverride float64) (hwDry, fuelKg, totalKg float64, cg math3d.Vec3, ixx, iyy, izz, ixz float64) {
+		elems := make([]massElement, 0, len(structElements)+16)
+		elems = append(elems, structElements...)
+
+		if layout != nil {
+			for _, it := range layout.Items {
+				centers := it.InstanceCenters()
+				ff := fuelOverride
+				if ff < 0 {
+					ff = it.FuelFraction
+				}
+				if ff < 0 {
+					ff = 0
+				} else if ff > 1 {
+					ff = 1
+				}
+				for _, c := range centers {
+					hwDry += it.DryMassKg
+					fMass := it.FuelCapacityKg * ff
+					fuelKg += fMass
+					mTot := it.DryMassKg + fMass
+					if mTot > 0 {
+						elems = append(elems, massElement{
+							massKg: mTot,
+							cg:     c,
+							lx:     math.Max(it.LengthM, 0.05),
+							ly:     math.Max(it.WidthM, 0.05),
+							lz:     math.Max(it.HeightM, 0.05),
+						})
+					}
+				}
+			}
+		}
+
+		totalKg = airframeMass + hwDry + fuelKg
+		if totalKg <= 1e-9 {
+			return
+		}
+		var sumPos math3d.Vec3
+		for _, e := range elems {
+			sumPos = sumPos.Add(e.cg.Scale(e.massKg))
+		}
+		cg = sumPos.Scale(1.0 / totalKg)
+
+		// Parallel-axis theorem in Body/CAD frame:
+		// Ixx = sum(Ixx_local + m*(dy^2 + dz^2))
+		// Iyy = sum(Iyy_local + m*(dx^2 + dz^2))
+		// Izz = sum(Izz_local + m*(dx^2 + dy^2))
+		// Ixz = sum(m * dx * dz)  (product of inertia in X-Z plane)
+		for _, e := range elems {
+			dx := e.cg.X - cg.X
+			dy := e.cg.Y - cg.Y
+			dz := e.cg.Z - cg.Z
+			ixxLocal := (e.massKg / 12.0) * (e.ly*e.ly + e.lz*e.lz)
+			iyyLocal := (e.massKg / 12.0) * (e.lx*e.lx + e.lz*e.lz)
+			izzLocal := (e.massKg / 12.0) * (e.lx*e.lx + e.ly*e.ly)
+			ixx += ixxLocal + e.massKg*(dy*dy+dz*dz)
+			iyy += iyyLocal + e.massKg*(dx*dx+dz*dz)
+			izz += izzLocal + e.massKg*(dx*dx+dy*dy)
+			ixz += e.massKg * dx * dz
+		}
+		return
+	}
+
+	// Evaluate nominal state using current layout fuel fractions
+	nominalFrac := -1.0
+	if layout != nil && layout.FuelFraction >= 0 && layout.FuelFraction <= 1.0 {
+		nominalFrac = layout.FuelFraction
+	}
+	hwDry, fuelKg, totalKg, cg, ixx, iyy, izz, ixz := evalAtFuel(nominalFrac)
+
+	// 5-point CG Travel ("Potato") Envelope at FuelFraction = 0.0, 0.25, 0.50, 0.75, 1.0
+	fracs := [5]float64{0.0, 0.25, 0.50, 0.75, 1.0}
+	envelope := make([]CGEnvelopePoint, 5)
+	fwdX := math.Inf(1)
+	aftX := math.Inf(-1)
+	for i, ff := range fracs {
+		_, _, mTot, ptCG, _, _, _, _ := evalAtFuel(ff)
+		envelope[i] = CGEnvelopePoint{
+			FuelFraction: ff,
+			TotalMassKg:  mTot,
+			CG:           ptCG,
+		}
+		if ptCG.X < fwdX {
+			fwdX = ptCG.X
+		}
+		if ptCG.X > aftX {
+			aftX = ptCG.X
+		}
+	}
+	if math.IsInf(fwdX, 1) {
+		fwdX, aftX = 0, 0
+	}
+
+	return BuiltUpMassReport{
+		MaterialID:          mat.ID,
+		MaterialDensityKgM3: mat.DensityKgM3,
+		WettedAreaM2:        totalWetArea,
+		AirframeStructKg:    airframeMass,
+		HardwareDryKg:       hwDry,
+		FuelMassKg:          fuelKg,
+		OEWKg:               airframeMass + hwDry,
+		TotalMassKg:         totalKg,
+		CG:                  cg,
+		Ixx:                 ixx,
+		Iyy:                 iyy,
+		Izz:                 izz,
+		Ixz:                 ixz,
+		PotatoEnvelope:      envelope,
+		CGShiftM:            aftX - fwdX,
+		ForwardCGX:          fwdX,
+		AftCGX:              aftX,
+	}
+}
+
+// CoupledAeroPropDeltas summarizes aerodynamic, propulsive, stealth/RCS, and
+// radome-aperture coupling deltas produced by the current hardware packaging.
+type CoupledAeroPropDeltas struct {
+	Mach            float64  `json:"mach"`
+	DeltaCD0        float64  `json:"delta_cd0"`
+	DeltaCDWave     float64  `json:"delta_cd_wave"`
+	DeltaRCSdB      float64  `json:"delta_rcs_db"`
+	DeltaCmThrust   float64  `json:"delta_cm_thrust"`
+	TotalThrustSLkN float64  `json:"total_thrust_sl_kn"`
+	InstalledTWR    float64  `json:"installed_twr"`
+	RadomeMaxTRM    int      `json:"radome_max_trm"`
+	Summary         []string `json:"summary"`
+}
+
+// ComputeCoupledDeltas computes coupled drag, transonic external-store wave drag,
+// RCS penalties, thrust-line pitching moment, installed T/W, and nose radome TRM capacity.
+func ComputeCoupledDeltas(m *model.AircraftModel, layout *HardwareLayout, mach float64) CoupledAeroPropDeltas {
+	if mach < 0 {
+		mach = 0
+	}
+	sRef := 25.0
+	cRef := 3.0
+	mrc := math3d.Vec3{}
+	if m != nil {
+		if m.Ref.SRef > 0.1 {
+			sRef = m.Ref.SRef
+		}
+		if m.Ref.CRef > 0.1 {
+			cRef = m.Ref.CRef
+		}
+		mrc = m.Ref.MRCCAD
+	}
+
+	massRep := ComputeBuiltUpMass(m, layout, "")
+	if massRep.TotalMassKg > 1.0 && mrc.NormSq() == 0 {
+		mrc = massRep.CG
+	}
+
+	var deltaCD0 float64
+	var extFrontalArea float64
+	var deltaRCS float64
+	var totalThrustKN float64
+	var thrustPitchMomentNm float64
+	extStoreCount := 0
+
+	if layout != nil {
+		for _, it := range layout.Items {
+			cnt := float64(it.InstanceCount())
+
+			// Parasitic drag increment from external stores, inlets (spillage), and nozzles (boattail)
+			if it.DragAreaM2 > 0 {
+				scale := 1.0
+				if it.Category == CategoryInletNozzle && mach > 0.85 {
+					// Supersonic spillage & boattail drag rise
+					scale = 1.0 + 0.35*math.Min(mach-0.85, 1.2)
+				}
+				deltaCD0 += (it.DragAreaM2 * cnt * scale) / sRef
+			}
+
+			// External store cross-sectional area for transonic area-rule wave drag
+			if it.Mount == MountExternal {
+				extStoreCount += it.InstanceCount()
+				area := (math.Pi * 0.25) * it.WidthM * it.HeightM
+				extFrontalArea += area * cnt
+			}
+
+			// RCS penalty from inlet cavities, non-stealth nozzles, and external stores
+			if it.RCSBoostDBsm > 0 {
+				deltaRCS += it.RCSBoostDBsm * cnt
+			}
+
+			// Propulsion thrust and vertical thrust-line pitching moment
+			if it.ThrustSLkN > 0 {
+				tN := it.ThrustSLkN * 1000.0 * cnt
+				totalThrustKN += it.ThrustSLkN * cnt
+				// In CAD (+Z up): thrust below CG (z < z_ref) produces nose-up (+Cm) moment
+				dz := mrc.Z - it.PositionCAD.Z
+				thrustPitchMomentNm += tN * dz
+			}
+		}
+	}
+
+	// Transonic / supersonic area-rule wave drag penalty for external stores
+	var deltaCDWave float64
+	if extFrontalArea > 0 && mach > 0.72 {
+		// Smooth transonic drag-rise bell peaking near Mach 1.05-1.20, tapering slowly in supersonic
+		var kWave float64
+		if mach <= 1.10 {
+			u := (mach - 0.72) / (1.10 - 0.72)
+			kWave = 0.55 * u * u * (3.0 - 2.0*u)
+		} else {
+			kWave = 0.55 / math.Sqrt(1.0+0.6*(mach-1.10))
+		}
+		deltaCDWave = kWave * (extFrontalArea / sRef)
+	}
+
+	// Thrust-line pitching moment coefficient at reference sea-level dynamic pressure
+	vRef := math.Max(mach*340.294, 80.0)
+	qRef := 0.5 * 1.225 * vRef * vRef
+	deltaCmThrust := thrustPitchMomentNm / (qRef * sRef * cRef)
+
+	// Installed Sea-Level Static Thrust-to-Weight Ratio
+	var twr float64
+	if massRep.TotalMassKg > 1.0 {
+		twr = (totalThrustKN * 1000.0) / (massRep.TotalMassKg * 9.80665)
+	}
+
+	// Radome max AESA T/R module count from nose fuselage cross-section diameter (~12% station)
+	radomeTRM := estimateRadomeMaxTRM(m)
+
+	summary := []string{
+		fmt.Sprintf("Installed Thrust: %.1f kN SL (T/W = %.2f at %.0f kg)", totalThrustKN, twr, massRep.TotalMassKg),
+		fmt.Sprintf("Drag Deltas (M=%.2f): dCD0 = +%.5f, dCD_wave = +%.5f (%d ext stores)", mach, deltaCD0, deltaCDWave, extStoreCount),
+		fmt.Sprintf("Signature & Trim: dRCS = +%.1f dB, dCm_thrust = %+.5f", deltaRCS, deltaCmThrust),
+		fmt.Sprintf("Nose Radome Capacity: ~%d X-band AESA T/R modules", radomeTRM),
+	}
+
+	return CoupledAeroPropDeltas{
+		Mach:            mach,
+		DeltaCD0:        deltaCD0,
+		DeltaCDWave:     deltaCDWave,
+		DeltaRCSdB:      deltaRCS,
+		DeltaCmThrust:   deltaCmThrust,
+		TotalThrustSLkN: totalThrustKN,
+		InstalledTWR:    twr,
+		RadomeMaxTRM:    radomeTRM,
+		Summary:         summary,
+	}
+}
+
+func estimateRadomeMaxTRM(m *model.AircraftModel) int {
+	f, x0, _, fLen, ok := primaryFuselageBounds(m)
+	if !ok || fLen < 1.0 {
+		return 0
+	}
+	ev := evalFuselageAt(f, x0+0.12*fLen)
+	if !ev.valid {
+		return 0
+	}
+	// Effective circular antenna aperture fits inside 75% of local nose min(W, H)
+	dia := 0.75 * 2.0 * math.Min(ev.halfW, ev.halfH)
+	if dia <= 0.15 {
+		return 0
+	}
+	apertureArea := math.Pi * 0.25 * dia * dia
+	// X-band (~10 GHz) half-wavelength triangular lattice pitch ~0.0175 m -> ~3200 TRMs/m^2
+	trm := int(math.Round(apertureArea * 3200.0))
+	if trm > 4000 {
+		trm = 4000
+	}
+	return trm
+}

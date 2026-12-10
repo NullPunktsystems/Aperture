@@ -1,0 +1,332 @@
+package hardware_test
+
+import (
+	"math"
+	"testing"
+
+	"github.com/cinderflaer/aerosym/pkg/hardware"
+	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aerosym/pkg/radar/bridge"
+	"github.com/cinderflaer/aerosym/pkg/refdata"
+)
+
+func buildBlankAircraft() *model.AircraftModel {
+	m := &model.AircraftModel{
+		Schema: model.SchemaAircraft,
+		Meta: model.AircraftMetadata{
+			ID:             "blank_custom_01",
+			Name:           "Blank Scratch Concept",
+			Classification: "experimental",
+		},
+		Ref: model.ReferenceGeom{
+			SRef:   24.0,
+			BRef:   10.0,
+			CRef:   2.4,
+			MRCCAD: math3d.Vec3{X: 6.0, Y: 0, Z: 0},
+		},
+		Geometry: model.GeometryTree{
+			Fuselages: []model.FuselageSpec{
+				{
+					ID:   "fuselage",
+					Name: "Blank Fuselage",
+					Sections: []model.FuselageSection{
+						{StationX: 0.0, CenterZ: 0.0, Width: 0.04, Height: 0.04, Shape: "point"},
+						{StationX: 2.0, CenterZ: 0.0, Width: 1.4, Height: 1.3, Shape: "ellipse"},
+						{StationX: 9.0, CenterZ: 0.0, Width: 1.6, Height: 1.4, Shape: "ellipse"},
+						{StationX: 12.0, CenterZ: 0.0, Width: 0.9, Height: 0.9, Shape: "ellipse"},
+					},
+				},
+			},
+		},
+		Structure: model.StructureSpec{NLimitPos: 4.5},
+	}
+	_ = m.Finalize()
+	return m
+}
+
+func TestCatalogLoadingAndLookup(t *testing.T) {
+	all := hardware.Catalog()
+	if len(all) < 25 {
+		t.Fatalf("expected at least 25 catalog entries, got %d", len(all))
+	}
+
+	requiredIDs := []string{
+		"f119_pw_100", "f135_pw_100", "f110_ge_129", "ej200", "cfm56_7b", "pt6a_67", "emrax_348_hv",
+		"dsi_s_duct", "caret_inlet", "pitot_inlet", "tvc_2d_stealth_nozzle", "axisym_ab_nozzle",
+		"fuselage_conformal_tank", "wingbox_integral_tank", "drop_tank_370gal", "solid_state_battery_pack",
+		"aesa_an_apg_77", "eots_irst_turret", "aces_ii_cockpit", "avionics_ecs_rack",
+		"iwb_main_bay", "iwb_side_bay", "underwing_pylon_aim120", "retractable_nose_gear_bay", "retractable_main_gear_bay",
+	}
+	for _, id := range requiredIDs {
+		e, ok := hardware.Lookup(id)
+		if !ok {
+			t.Errorf("missing required catalog entry %q", id)
+			continue
+		}
+		if e.LengthM <= 0 || e.WidthM <= 0 || e.HeightM <= 0 || e.DryMassKg <= 0 {
+			t.Errorf("catalog entry %q has invalid dimensions/mass: %+v", id, e)
+		}
+	}
+
+	engines := hardware.ByCategory(hardware.CategoryEngine)
+	if len(engines) != 7 {
+		t.Errorf("expected 7 engines, got %d", len(engines))
+	}
+	inlets := hardware.ByCategory(hardware.CategoryInletNozzle)
+	if len(inlets) != 5 {
+		t.Errorf("expected 5 inlets/nozzles, got %d", len(inlets))
+	}
+}
+
+func TestDefaultLayoutsZeroProtrusionZeroClash(t *testing.T) {
+	c172, err := refdata.Ref1C172()
+	if err != nil {
+		t.Fatalf("Ref1C172: %v", err)
+	}
+	b747, err := refdata.Ref2B747()
+	if err != nil {
+		t.Fatalf("Ref2B747: %v", err)
+	}
+	f16, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatalf("Ref3F16: %v", err)
+	}
+	hale, err := refdata.Ref4HALE()
+	if err != nil {
+		t.Fatalf("Ref4HALE: %v", err)
+	}
+	stealth5g, err := bridge.Build5thGenStealthFighter()
+	if err != nil {
+		t.Fatalf("Build5thGenStealthFighter: %v", err)
+	}
+	blank := buildBlankAircraft()
+
+	cases := []struct {
+		name string
+		m    *model.AircraftModel
+	}{
+		{"5thgen", stealth5g},
+		{"f16", f16},
+		{"b747", b747},
+		{"c172", c172},
+		{"hale", hale},
+		{"blank", blank},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := hardware.DefaultLayoutForModel(tc.m)
+			if len(layout.Items) < 4 {
+				t.Fatalf("%s: expected >= 4 hardware items, got %d", tc.name, len(layout.Items))
+			}
+
+			rep := hardware.AuditPackaging(tc.m, layout)
+			if !rep.Pass {
+				for _, iss := range rep.Issues {
+					t.Errorf("%s audit issue [%s]: %s", tc.name, iss.Kind, iss.Message)
+				}
+				t.Fatalf("%s default layout failed packaging audit (%d issues)", tc.name, len(rep.Issues))
+			}
+
+			// Verify procedural meshes are watertight and properly mirrored
+			meshes := hardware.BuildHardwareMeshes(layout, rep.ClashIDs)
+			if len(meshes) < len(layout.Items) {
+				t.Fatalf("%s: expected >= %d meshes, got %d", tc.name, len(layout.Items), len(meshes))
+			}
+			for _, hm := range meshes {
+				if !hm.Mesh.IsWatertight() {
+					t.Errorf("%s mesh %q (%s) is not watertight", tc.name, hm.ItemID, hm.Role)
+				}
+				if ec := hm.Mesh.EulerCharacteristic(); ec != 2 {
+					t.Errorf("%s mesh %q EulerCharacteristic = %d, want 2", tc.name, hm.ItemID, ec)
+				}
+				if hm.Mesh.Volume() <= 0 {
+					t.Errorf("%s mesh %q volume = %f, want > 0", tc.name, hm.ItemID, hm.Mesh.Volume())
+				}
+			}
+
+			// Verify built-up mass & positive-definite inertia tensor
+			massRep := hardware.ComputeBuiltUpMass(tc.m, layout, "")
+			if massRep.AirframeStructKg <= 0 || massRep.HardwareDryKg <= 0 || massRep.TotalMassKg <= massRep.OEWKg {
+				t.Errorf("%s invalid mass breakdown: %+v", tc.name, massRep)
+			}
+			if massRep.Ixx <= 0 || massRep.Iyy <= 0 || massRep.Izz <= 0 {
+				t.Errorf("%s non-positive principal inertias: Ixx=%f Iyy=%f Izz=%f", tc.name, massRep.Ixx, massRep.Iyy, massRep.Izz)
+			}
+			if detXZ := massRep.Ixx*massRep.Izz - massRep.Ixz*massRep.Ixz; detXZ <= 0 {
+				t.Errorf("%s inertia tensor not positive definite: Ixx*Izz - Ixz^2 = %f", tc.name, detXZ)
+			}
+			if len(massRep.PotatoEnvelope) != 5 {
+				t.Errorf("%s expected 5-point potato envelope, got %d", tc.name, len(massRep.PotatoEnvelope))
+			}
+
+			// Verify coupled aero-propulsive deltas
+			deltas := hardware.ComputeCoupledDeltas(tc.m, layout, 0.90)
+			if deltas.TotalThrustSLkN <= 0 || deltas.InstalledTWR <= 0 {
+				t.Errorf("%s expected positive thrust & TWR, got %+v", tc.name, deltas)
+			}
+			if len(deltas.Summary) == 0 {
+				t.Errorf("%s expected non-empty coupled summary", tc.name)
+			}
+		})
+	}
+}
+
+func TestProtrusionAndPairwiseClashDetection(t *testing.T) {
+	m, err := bridge.Build5thGenStealthFighter()
+	if err != nil {
+		t.Fatalf("Build5thGenStealthFighter: %v", err)
+	}
+	layout := hardware.DefaultLayoutForModel(m)
+
+	// 1. Move internal cockpit far laterally (+Y) to force an OML protrusion
+	if !layout.Move("pilot_cockpit", math3d.Vec3{X: 0, Y: 3.5, Z: 0}) {
+		t.Fatal("failed to move pilot_cockpit")
+	}
+	rep := hardware.AuditPackaging(m, layout)
+	if rep.Pass || len(rep.Protrusions) == 0 {
+		t.Fatalf("expected PROTRUSION after moving pilot_cockpit outside fuselage, got %+v", rep)
+	}
+	if !rep.ClashIDs["pilot_cockpit"] {
+		t.Errorf("expected pilot_cockpit in ClashIDs")
+	}
+
+	// 2. Restore layout and force a pairwise 3D AABB clash between two internal items
+	layout2 := hardware.DefaultLayoutForModel(m)
+	ecs := layout2.Find("avionics_ecs")
+	tank := layout2.Find("fwd_fuel_tank")
+	if ecs == nil || tank == nil {
+		t.Fatal("missing avionics_ecs or fwd_fuel_tank in 5thgen layout")
+	}
+	// Move avionics_ecs directly on top of fwd_fuel_tank
+	ecs.PositionCAD = tank.PositionCAD
+
+	rep2 := hardware.AuditPackaging(m, layout2)
+	if rep2.Pass || len(rep2.Clashes) == 0 {
+		t.Fatalf("expected pairwise CLASH, got %+v", rep2)
+	}
+	if !rep2.ClashIDs["avionics_ecs"] || !rep2.ClashIDs["fwd_fuel_tank"] {
+		t.Errorf("expected both clashing items in ClashIDs, got %+v", rep2.ClashIDs)
+	}
+	if rep2.Clashes[0].OverlapVolM3 <= 0 {
+		t.Errorf("expected positive overlap volume, got %f", rep2.Clashes[0].OverlapVolM3)
+	}
+
+	// Verify BuildHardwareMeshes tags clashing items as hw_clash
+	meshes := hardware.BuildHardwareMeshes(layout2, rep2.ClashIDs)
+	foundClashRole := false
+	for _, hm := range meshes {
+		if hm.ItemID == "avionics_ecs" && hm.Role == "hw_clash" && hm.Clash {
+			foundClashRole = true
+		}
+	}
+	if !foundClashRole {
+		t.Error("expected BuildHardwareMeshes to assign role hw_clash to clashing item")
+	}
+}
+
+func TestCGShiftEngineMoveAndFuelBurn(t *testing.T) {
+	m, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatalf("Ref3F16: %v", err)
+	}
+	layout := hardware.DefaultLayoutForModel(m)
+
+	baseMass := hardware.ComputeBuiltUpMass(m, layout, "al_2024_polished")
+	if baseMass.CGShiftM <= 1e-4 {
+		t.Errorf("expected non-zero CG travel across fuel burn 100%%->0%%, got CGShiftM=%f", baseMass.CGShiftM)
+	}
+	if baseMass.PotatoEnvelope[0].TotalMassKg >= baseMass.PotatoEnvelope[4].TotalMassKg {
+		t.Errorf("expected empty mass < full fuel mass in potato envelope: %+v", baseMass.PotatoEnvelope)
+	}
+
+	// Move engine aft by +1.5m -> aircraft CG must shift aft (+X)
+	moved := layout.Clone()
+	if !moved.Move("main_engine", math3d.Vec3{X: 1.5, Y: 0, Z: 0}) {
+		t.Fatal("failed to move main_engine")
+	}
+	aftMass := hardware.ComputeBuiltUpMass(m, moved, "al_2024_polished")
+	if aftMass.CG.X <= baseMass.CG.X+0.05 {
+		t.Errorf("expected CG.X to shift aft when moving engine +1.5m: base=%.4f aft=%.4f", baseMass.CG.X, aftMass.CG.X)
+	}
+
+	// Verify material density sensitivity (Ti-6Al-4V heavier than CFRP)
+	cfrpMass := hardware.ComputeBuiltUpMass(m, layout, "cfrp_im7_8552")
+	tiMass := hardware.ComputeBuiltUpMass(m, layout, "ti_6al_4v_raw")
+	if tiMass.AirframeStructKg <= cfrpMass.AirframeStructKg {
+		t.Errorf("expected Ti-6Al-4V airframe (%.1f kg) > CFRP airframe (%.1f kg)", tiMass.AirframeStructKg, cfrpMass.AirframeStructKg)
+	}
+}
+
+func TestExternalDropTankDragWaveRCSPenalties(t *testing.T) {
+	m, err := bridge.Build5thGenStealthFighter()
+	if err != nil {
+		t.Fatalf("Build5thGenStealthFighter: %v", err)
+	}
+	clean := hardware.DefaultLayoutForModel(m)
+	cleanDeltas := hardware.ComputeCoupledDeltas(m, clean, 1.05)
+
+	loaded := clean.Clone()
+	if _, err := loaded.AddFromCatalog("drop_tank_370gal", "ext_drop_tanks", math3d.Vec3{X: 10.5, Y: 3.2, Z: -0.65}, true); err != nil {
+		t.Fatalf("AddFromCatalog drop_tank_370gal: %v", err)
+	}
+	if _, err := loaded.AddFromCatalog("underwing_pylon_aim120", "ext_amraam_pylons", math3d.Vec3{X: 11.2, Y: 4.5, Z: -0.55}, true); err != nil {
+		t.Fatalf("AddFromCatalog underwing_pylon_aim120: %v", err)
+	}
+	loadedDeltas := hardware.ComputeCoupledDeltas(m, loaded, 1.05)
+
+	if loadedDeltas.DeltaCD0 <= cleanDeltas.DeltaCD0 {
+		t.Errorf("expected external stores to increase DeltaCD0: clean=%.5f loaded=%.5f", cleanDeltas.DeltaCD0, loadedDeltas.DeltaCD0)
+	}
+	if loadedDeltas.DeltaCDWave <= cleanDeltas.DeltaCDWave {
+		t.Errorf("expected external stores to increase transonic DeltaCDWave: clean=%.5f loaded=%.5f", cleanDeltas.DeltaCDWave, loadedDeltas.DeltaCDWave)
+	}
+	if loadedDeltas.DeltaRCSdB <= cleanDeltas.DeltaRCSdB+10.0 {
+		t.Errorf("expected external stores to significantly increase DeltaRCSdB: clean=%.2f loaded=%.2f", cleanDeltas.DeltaRCSdB, loadedDeltas.DeltaRCSdB)
+	}
+	if loadedDeltas.RadomeMaxTRM < 500 {
+		t.Errorf("expected 5th-gen nose radome to support >=500 AESA TRMs, got %d", loadedDeltas.RadomeMaxTRM)
+	}
+}
+
+func TestPowerAndThermalDeficitDetection(t *testing.T) {
+	m, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatalf("Ref3F16: %v", err)
+	}
+	layout := hardware.DefaultLayoutForModel(m)
+
+	// Remove the avionics ECS rack (eliminating cooling) and add 3 high-power AESA radars
+	if !layout.Remove("avionics_ecs") {
+		t.Fatal("failed to remove avionics_ecs")
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := layout.AddFromCatalog("aesa_an_apg_77", "extra_radar_"+string(rune('a'+i)), math3d.Vec3{X: 3.0 + float64(i)*1.5, Y: 2.5, Z: 0}, false); err != nil {
+			t.Fatalf("AddFromCatalog: %v", err)
+		}
+	}
+
+	rep := hardware.AuditPackaging(m, layout)
+	if rep.Pass {
+		t.Fatal("expected packaging audit to fail on power and thermal deficits")
+	}
+	var hasPower, hasThermal bool
+	for _, iss := range rep.Issues {
+		if iss.Kind == hardware.IssuePowerDeficit && iss.DeficitKW > 0 {
+			hasPower = true
+		}
+		if iss.Kind == hardware.IssueThermalDeficit && iss.DeficitKW > 0 {
+			hasThermal = true
+		}
+	}
+	if !hasPower {
+		t.Errorf("expected POWER_DEFICIT issue, power margin = %.2f kW", rep.PowerMarginKW)
+	}
+	if !hasThermal {
+		t.Errorf("expected THERMAL_DEFICIT issue, thermal margin = %.2f kW", rep.ThermalMarginKW)
+	}
+	if math.IsNaN(rep.PowerMarginKW) || math.IsNaN(rep.ThermalMarginKW) {
+		t.Error("margins must be finite")
+	}
+}

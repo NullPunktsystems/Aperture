@@ -119,13 +119,14 @@ type GizmoState struct {
 }
 
 // MovingPartMesh represents an articulated aircraft sub-assembly (landing gear,
-// flaps, ailerons, rudder, canopy, TVC nozzle, speedbrake) rendered with
-// role-aware industrial shading.
+// flaps, ailerons, rudder, canopy, TVC nozzle, speedbrake) or internal/external
+// hardware subsystem rendered with role-aware industrial shading.
 type MovingPartMesh struct {
 	Mesh      *MeshBuffer
 	Role      string
 	Deflected bool
 	Color     color.RGBA
+	External  bool // True for external hardware stores/pylons/nacelles visible outside X-Ray mode
 }
 
 // Scene is an immutable snapshot passed to any 3D renderer backend.
@@ -133,6 +134,7 @@ type Scene struct {
 	Primary       *MeshBuffer
 	Ghost         *MeshBuffer // Optional AI-proposed revision overlay
 	MovingParts   []MovingPartMesh
+	HardwareParts []MovingPartMesh // Internal & external 3D hardware cutaway assemblies
 	Gizmo         *GizmoState
 	ActiveLoop    []math3d.Vec3 // Selected fuselage cross-section loop highlighted in 3D
 	ControlPoints []math3d.Vec3 // Active wing LE/TE root & tip handle points

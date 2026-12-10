@@ -232,27 +232,62 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool)
 	if s.Primary != nil {
 		sctx.bbox = s.Primary.BBox
 	}
-	if s.Primary != nil && s.Primary.TriangleCount() > 0 {
-		tris = append(tris, projectMesh(s.Primary, s.Aero, s.SelectedComp, s.Livery, s.CompNames, vp, w, h, opts, lut, false)...)
-	}
 
-	// 1b. Project opaque articulated moving parts (landing gear, flaps, ailerons, TVC nozzles)
-	var translucentParts []scene.MovingPartMesh
-	for _, mp := range s.MovingParts {
-		if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
-			continue
+	if opts.Shading == ShadingXRay {
+		// 1a. In X-Ray Cutaway mode, render ALL hardware parts OPAQUE FIRST (full depth-write
+		// & Phong lighting) so engines, S-ducts, fuel tanks, radar, cockpit, gear & weapons bays
+		// are crystal-clear inside the translucent outer aircraft skin.
+		for _, hp := range s.HardwareParts {
+			if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {
+				continue
+			}
+			tris = projectMovingPart(tris, hp, s.SelectedComp, vp, w, h, opts, true)
 		}
-		_, _, _, alpha, _, _, _, _, _ := movingPartStyle(mp.Role, mp.Color, mp.Deflected)
-		if alpha < 0.999 {
-			translucentParts = append(translucentParts, mp)
-			continue
+		// 1b. Render translucent outer OML shell AFTER opaque hardware (depth-test ON, depth-write OFF).
+		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
+			tris = append(tris, projectMesh(s.Primary, s.Aero, s.SelectedComp, s.Livery, s.CompNames, vp, w, h, opts, lut, false)...)
 		}
-		tris = projectMovingPart(tris, mp, s.SelectedComp, vp, w, h, opts)
-	}
+		for _, mp := range s.MovingParts {
+			if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
+				continue
+			}
+			tris = projectMovingPart(tris, mp, s.SelectedComp, vp, w, h, opts, false)
+		}
+	} else {
+		// 1a. Standard opaque outer OML skin
+		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
+			tris = append(tris, projectMesh(s.Primary, s.Aero, s.SelectedComp, s.Livery, s.CompNames, vp, w, h, opts, lut, false)...)
+		}
 
-	// 1c. Project translucent articulated moving parts (e.g., golden-tinted canopy) after opaque geometry
-	for _, mp := range translucentParts {
-		tris = projectMovingPart(tris, mp, s.SelectedComp, vp, w, h, opts)
+		// 1b. External-only hardware parts (pylons, drop tanks, underwing engines); skip internal-only parts.
+		for _, hp := range s.HardwareParts {
+			if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {
+				continue
+			}
+			if !hp.External && !isExternalHardwareRole(hp.Role) {
+				continue
+			}
+			tris = projectMovingPart(tris, hp, s.SelectedComp, vp, w, h, opts, false)
+		}
+
+		// 1c. Project opaque articulated moving parts (landing gear, flaps, ailerons, TVC nozzles)
+		var translucentParts []scene.MovingPartMesh
+		for _, mp := range s.MovingParts {
+			if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
+				continue
+			}
+			_, _, _, alpha, _, _, _, _, _ := movingPartStyle(mp.Role, mp.Color, mp.Deflected)
+			if alpha < 0.999 {
+				translucentParts = append(translucentParts, mp)
+				continue
+			}
+			tris = projectMovingPart(tris, mp, s.SelectedComp, vp, w, h, opts, false)
+		}
+
+		// 1d. Project translucent articulated moving parts (e.g., golden-tinted canopy) after opaque geometry
+		for _, mp := range translucentParts {
+			tris = projectMovingPart(tris, mp, s.SelectedComp, vp, w, h, opts, false)
+		}
 	}
 
 	// 2. Project vortex sheet quads (translucent wake)
@@ -576,6 +611,7 @@ func projectMesh(
 
 		var baseCol color.RGBA
 		rBase, gBase, bBase := float32(188), float32(198), float32(212)
+		var rimR, rimG, rimB, rimStrength float32
 		alpha := float32(1.0)
 		wire := opts.Shading == ShadingWireframeHLR
 		wireCol := color.RGBA{R: 35, G: 44, B: 56, A: 255}
@@ -621,8 +657,11 @@ func projectMesh(
 				rBase, gBase, bBase = 245, 158, 11 // SelectionCAD amber
 			}
 			if opts.Shading == ShadingXRay {
-				alpha = 0.35
-				wire = true
+				// Crisp translucent ghost cutaway: cool neutral steel-gray + subtle silhouette rim
+				rBase, gBase, bBase = 168, 178, 192
+				rimR, rimG, rimB, rimStrength = 195, 212, 232, 0.85
+				alpha = 0.24
+				wire = false
 			}
 		}
 
@@ -657,6 +696,10 @@ func projectMesh(
 			invW0: 1.0 / c0w, invW1: 1.0 / c1w, invW2: 1.0 / c2w,
 			s0: s0, s1: s1, s2: s2,
 			baseR: rBase, baseG: gBase, baseB: bBase,
+			rimR:         rimR,
+			rimG:         rimG,
+			rimB:         rimB,
+			rimStrength:  rimStrength,
 			compName:     compName,
 			useLivery:    useLiv,
 			smoothScalar: smoothScalar,
@@ -1186,6 +1229,11 @@ func shadeSmoothPixel(tr *projTri, w0, w1, w2 float32, sctx shadeRenderCtx) (col
 	}, false
 }
 
+func isExternalHardwareRole(role string) bool {
+	r := strings.ToLower(role)
+	return strings.Contains(r, "hw_pylon") || strings.Contains(r, "external")
+}
+
 func movingPartStyle(role string, col color.RGBA, deflected bool) (rBase, gBase, bBase, alpha, specBoost, rimR, rimG, rimB, rimStrength float32) {
 	r := strings.ToLower(role)
 	alpha = 1.0
@@ -1193,6 +1241,54 @@ func movingPartStyle(role string, col color.RGBA, deflected bool) (rBase, gBase,
 	rBase, gBase, bBase = 166, 181, 198 // Default brushed aerospace alloy
 
 	switch {
+	// --- 3D Hardware & X-Ray Cutaway Industrial Color Coding ---
+	case r == "hw_clash":
+		// Crimson clash/protrusion alert (#E53E3E) with high rim glow
+		rBase, gBase, bBase = 229, 62, 62
+		specBoost = 1.35
+		rimR, rimG, rimB, rimStrength = 255, 110, 110, 1.10
+	case r == "hw_engine":
+		// Burnt orange propulsion core (#E07A2F)
+		rBase, gBase, bBase = 224, 122, 47
+		specBoost = 1.35
+		rimR, rimG, rimB, rimStrength = 255, 168, 96, 0.45
+	case r == "hw_duct":
+		// Steel blue inlet/nozzle ducting (#5B87B8)
+		rBase, gBase, bBase = 91, 135, 184
+		specBoost = 1.25
+		rimR, rimG, rimB, rimStrength = 140, 185, 232, 0.38
+	case r == "hw_fuel":
+		// Amber internal/external fuel tanks (#D4A72C)
+		rBase, gBase, bBase = 212, 167, 44
+		specBoost = 1.10
+		rimR, rimG, rimB, rimStrength = 248, 212, 104, 0.35
+	case r == "hw_avionics":
+		// Cyan radar/avionics/ECS racks (#2EA8B8)
+		rBase, gBase, bBase = 46, 168, 184
+		specBoost = 1.25
+		rimR, rimG, rimB, rimStrength = 104, 224, 240, 0.42
+	case r == "hw_cockpit":
+		// Emerald pressurized cockpit & ejection seat (#3C9A6E)
+		rBase, gBase, bBase = 60, 154, 110
+		specBoost = 1.15
+		rimR, rimG, rimB, rimStrength = 112, 218, 168, 0.40
+	case r == "hw_weapons":
+		// Violet internal weapons bay (#8B6CE8)
+		rBase, gBase, bBase = 139, 108, 232
+		specBoost = 1.20
+		rimR, rimG, rimB, rimStrength = 188, 164, 255, 0.42
+	case r == "hw_gear":
+		// Silver landing gear bay (#B8C2CC)
+		rBase, gBase, bBase = 184, 194, 204
+		specBoost = 1.45
+		rimR, rimG, rimB, rimStrength = 224, 234, 244, 0.35
+	case r == "hw_pylon":
+		// Slate external underwing pylons & stores (#7A8696)
+		rBase, gBase, bBase = 122, 134, 150
+		specBoost = 1.15
+		rimR, rimG, rimB, rimStrength = 172, 186, 204, 0.32
+
+	// --- Articulated Control Surfaces & Exterior Sub-Assemblies ---
 	case strings.Contains(r, "tire") || strings.Contains(r, "wheel"):
 		// Dark vulcanized rubber tire (#1E242B)
 		rBase, gBase, bBase = 30, 36, 43
@@ -1249,6 +1345,7 @@ func projectMovingPart(
 	vp camera.Mat4,
 	w, h int,
 	opts Options,
+	forceOpaque bool,
 ) []projTri {
 	m := mp.Mesh
 	if m == nil || m.TriangleCount() == 0 {
@@ -1264,11 +1361,14 @@ func projectMovingPart(
 	if opts.DarkTheme {
 		wireCol = color.RGBA{R: 165, G: 185, B: 210, A: 255}
 	}
-	if opts.Shading == ShadingXRay {
-		if alpha > 0.35 {
-			alpha = 0.35
+	if forceOpaque {
+		alpha = 1.0
+		wire = false
+	} else if opts.Shading == ShadingXRay {
+		if alpha > 0.24 {
+			alpha = 0.24
 		}
-		wire = true
+		wire = false
 	}
 
 	nTris := m.TriangleCount()
