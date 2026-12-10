@@ -258,7 +258,9 @@ func (s *Server) handleHumanInteract(req RPCRequest) RPCResponse {
 	actionLatencyMs := float64(time.Since(tStart).Microseconds()) / 1000.0
 
 	if geomMutated {
+		s.ipcMu.Lock()
 		s.ctrl.RefreshLivePhysics(context.Background())
+		s.ipcMu.Unlock()
 	}
 
 	// Render updated frame and optionally persist PNG outside any IPC mutex.
@@ -321,8 +323,11 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	}
 
 	if strings.TrimSpace(p.Ref) != "" {
-		if err := s.ctrl.LoadReferenceAircraft(strings.ToLower(strings.TrimSpace(p.Ref))); err != nil {
-			resp.Error = &RPCError{Code: -32002, Message: "load reference aircraft: " + err.Error()}
+		s.ipcMu.Lock()
+		loadErr := s.ctrl.LoadReferenceAircraft(strings.ToLower(strings.TrimSpace(p.Ref)))
+		s.ipcMu.Unlock()
+		if loadErr != nil {
+			resp.Error = &RPCError{Code: -32002, Message: "load reference aircraft: " + loadErr.Error()}
 			return resp
 		}
 	}
@@ -497,7 +502,9 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	})
 
 	// 5. Delete + Undo round-trip check (with mass & energies update verification).
+	s.ipcMu.Lock()
 	s.ctrl.RefreshLivePhysics(context.Background())
+	s.ipcMu.Unlock()
 	compBefore := s.componentCount()
 	enBefore, physBefore := s.computeEnergiesAndPhysics()
 
@@ -512,12 +519,16 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	s.ipcMu.Unlock()
 
 	_, _, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "Delete"}, physW, physH)
+	s.ipcMu.Lock()
 	s.ctrl.RefreshLivePhysics(context.Background())
+	s.ipcMu.Unlock()
 	compAfterDel := s.componentCount()
 	enAfterDel, physAfterDel := s.computeEnergiesAndPhysics()
 
 	_, _, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "Ctrl+Z"}, physW, physH)
+	s.ipcMu.Lock()
 	s.ctrl.RefreshLivePhysics(context.Background())
+	s.ipcMu.Unlock()
 	compAfterUndo := s.componentCount()
 	enAfterUndo, physAfterUndo := s.computeEnergiesAndPhysics()
 
@@ -667,11 +678,15 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 			passed++
 		}
 	}
+	s.ipcMu.Lock()
+	activeRefID := s.ctrl.ActiveRefID
+	s.ipcMu.Unlock()
+
 	report := HumanUsabilityAuditReport{
 		OverallPass:     passed == len(checks),
 		PassedChecks:    passed,
 		TotalChecks:     len(checks),
-		ActiveRefID:     s.ctrl.ActiveRefID,
+		ActiveRefID:     activeRefID,
 		RendererBackend: backend,
 		FrameTimeMs:     frameMs,
 		TotalElapsedMs:  float64(time.Since(auditStart).Microseconds()) / 1000.0,
@@ -800,24 +815,31 @@ func (s *Server) executeHumanAction(
 	case "switch_tab":
 		s.ipcMu.Lock()
 		applyDocTab(s.ctrl, act.Tab)
+		modeKey := s.ctrl.Mode.Key()
 		s.ipcMu.Unlock()
 		details["tab"] = act.Tab
-		details["mode"] = s.ctrl.Mode.Key()
+		details["mode"] = modeKey
 
 	case "set_shading":
 		s.ipcMu.Lock()
 		applyShading(s.ctrl, act.Shading)
+		shadeName := shadingName(s.ctrl.Shading, s.ctrl.ShowRCSOverlay)
 		s.ipcMu.Unlock()
-		details["shading"] = shadingName(s.ctrl.Shading, s.ctrl.ShowRCSOverlay)
+		details["shading"] = shadeName
 
 	case "set_ref":
-		if err := s.ctrl.LoadReferenceAircraft(strings.ToLower(strings.TrimSpace(act.Ref))); err != nil {
-			return HumanActionResult{}, false, "", fmt.Errorf("set_ref %q: %w", act.Ref, err)
-		}
 		s.ipcMu.Lock()
-		s.multiSelectedIDs = nil
+		loadErr := s.ctrl.LoadReferenceAircraft(strings.ToLower(strings.TrimSpace(act.Ref)))
+		var activeRef string
+		if loadErr == nil {
+			s.multiSelectedIDs = nil
+			activeRef = s.ctrl.ActiveRefID
+		}
 		s.ipcMu.Unlock()
-		details["ref"] = s.ctrl.ActiveRefID
+		if loadErr != nil {
+			return HumanActionResult{}, false, "", fmt.Errorf("set_ref %q: %w", act.Ref, loadErr)
+		}
+		details["ref"] = activeRef
 
 	default:
 		return HumanActionResult{}, false, "", fmt.Errorf("unsupported human action %q", act.Action)
@@ -974,6 +996,9 @@ func (s *Server) buildTelemetryReport(
 }
 
 func (s *Server) computeEnergiesAndPhysics() (HumanEnergiesTelemetry, HumanPhysicsTelemetry) {
+	s.ipcMu.Lock()
+	defer s.ipcMu.Unlock()
+
 	cur := s.ctrl.Store.Snapshot()
 	massKg := s.ctrl.LiveHWMass.TotalMassKg
 	if massKg <= 0 || !isFinite(massKg) {
@@ -1237,13 +1262,43 @@ func (s *Server) resolveHumanViewportDims(w, h int, vp *panels.ViewportPanel) (i
 	return w, h, warn, nil
 }
 
-func resolvedTempRoot() (string, error) {
-	tmp := filepath.Clean(os.TempDir())
-	resolved, err := filepath.EvalSymlinks(tmp)
-	if err != nil {
-		return "", fmt.Errorf("resolve temp root %q: %w", tmp, err)
+type tempRootPair struct {
+	raw      string
+	resolved string
+}
+
+func allowedTempRoots() ([]tempRootPair, error) {
+	candidates := []string{os.TempDir(), "/tmp"}
+	roots := make([]tempRootPair, 0, len(candidates))
+	seen := make(map[string]bool, len(candidates))
+	var firstErr error
+	for _, c := range candidates {
+		raw := filepath.Clean(c)
+		if raw == "" || !filepath.IsAbs(raw) {
+			continue
+		}
+		resolved, err := filepath.EvalSymlinks(raw)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("resolve temp root %q: %w", raw, err)
+			}
+			continue
+		}
+		resolved = filepath.Clean(resolved)
+		key := raw + "\x00" + resolved
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		roots = append(roots, tempRootPair{raw: raw, resolved: resolved})
 	}
-	return filepath.Clean(resolved), nil
+	if len(roots) == 0 {
+		if firstErr != nil {
+			return nil, firstErr
+		}
+		return nil, errors.New("no valid temp root available")
+	}
+	return roots, nil
 }
 
 func isWithinRoot(path, root string) bool {
@@ -1257,11 +1312,11 @@ func isWithinRoot(path, root string) bool {
 	return strings.HasPrefix(path, root)
 }
 
-// verifyTempContainedPath checks that target is confined inside os.TempDir()
-// and that no existing path component between tempRoot and target is a symlink
-// or resolves outside tempRoot. Must run BEFORE os.MkdirAll.
+// verifyTempContainedPath checks that target is confined inside os.TempDir() or /tmp
+// and that no existing path component between the matched temp root and target is a
+// symlink or resolves outside that root. Must run BEFORE os.MkdirAll.
 func verifyTempContainedPath(target string) (string, error) {
-	tmpRoot, err := resolvedTempRoot()
+	roots, err := allowedTempRoots()
 	if err != nil {
 		return "", err
 	}
@@ -1269,27 +1324,40 @@ func verifyTempContainedPath(target string) (string, error) {
 	if !filepath.IsAbs(clean) {
 		return "", fmt.Errorf("expected absolute path, got %q", target)
 	}
-	if !isWithinRoot(clean, tmpRoot) {
-		// Also accept the unresolved os.TempDir() prefix (e.g. /tmp -> /private/tmp on macOS)
-		// by rebasing onto resolved tmpRoot.
-		rawTmp := filepath.Clean(os.TempDir())
-		if !isWithinRoot(clean, rawTmp) {
-			return "", fmt.Errorf("path %q escapes allowed temp root %q", target, tmpRoot)
+
+	var matchedRoot string
+	for _, r := range roots {
+		if isWithinRoot(clean, r.resolved) {
+			matchedRoot = r.resolved
+			break
 		}
-		rel, relErr := filepath.Rel(rawTmp, clean)
-		if relErr != nil || hasPathTraversal(rel) {
-			return "", fmt.Errorf("path %q escapes allowed temp root %q", target, tmpRoot)
+	}
+	if matchedRoot == "" {
+		// Also accept an unresolved root prefix (e.g. /tmp -> /private/tmp on macOS)
+		// by rebasing onto its resolved root.
+		for _, r := range roots {
+			if isWithinRoot(clean, r.raw) {
+				rel, relErr := filepath.Rel(r.raw, clean)
+				if relErr != nil || hasPathTraversal(rel) {
+					return "", fmt.Errorf("path %q escapes allowed temp root %q", target, r.resolved)
+				}
+				clean = filepath.Join(r.resolved, rel)
+				matchedRoot = r.resolved
+				break
+			}
 		}
-		clean = filepath.Join(tmpRoot, rel)
+	}
+	if matchedRoot == "" {
+		return "", fmt.Errorf("path %q escapes allowed temp root %q", target, roots[0].resolved)
 	}
 
-	rel, err := filepath.Rel(tmpRoot, clean)
+	rel, err := filepath.Rel(matchedRoot, clean)
 	if err != nil || hasPathTraversal(rel) {
-		return "", fmt.Errorf("path %q escapes allowed temp root %q", target, tmpRoot)
+		return "", fmt.Errorf("path %q escapes allowed temp root %q", target, matchedRoot)
 	}
 
-	// Walk every existing component from tmpRoot downward and reject symlinks before any mkdir.
-	cur := tmpRoot
+	// Walk every existing component from matchedRoot downward and reject symlinks before any mkdir.
+	cur := matchedRoot
 	if rel != "." {
 		for _, part := range strings.Split(rel, string(filepath.Separator)) {
 			cur = filepath.Join(cur, part)
@@ -1306,7 +1374,7 @@ func verifyTempContainedPath(target string) (string, error) {
 		}
 	}
 
-	// Verify deepest existing ancestor resolves inside tmpRoot.
+	// Verify deepest existing ancestor resolves inside matchedRoot.
 	anc := clean
 	for {
 		if _, statErr := os.Lstat(anc); statErr == nil {
@@ -1314,14 +1382,14 @@ func verifyTempContainedPath(target string) (string, error) {
 			if evalErr != nil {
 				return "", fmt.Errorf("resolve ancestor %q: %w", anc, evalErr)
 			}
-			if !isWithinRoot(filepath.Clean(resolvedAnc), tmpRoot) {
-				return "", fmt.Errorf("resolved ancestor %q escapes temp root %q", resolvedAnc, tmpRoot)
+			if !isWithinRoot(filepath.Clean(resolvedAnc), matchedRoot) {
+				return "", fmt.Errorf("resolved ancestor %q escapes temp root %q", resolvedAnc, matchedRoot)
 			}
 			break
 		}
 		parent := filepath.Dir(anc)
 		if parent == anc {
-			return "", fmt.Errorf("path %q has no existing ancestor inside temp root %q", target, tmpRoot)
+			return "", fmt.Errorf("path %q has no existing ancestor inside temp root %q", target, matchedRoot)
 		}
 		anc = parent
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,28 @@ type ServerConfig struct {
 	HumanMode bool
 }
 
+type sessionIDContextKey struct{}
+
+func withSessionID(ctx context.Context, sessionID string) context.Context {
+	if sessionID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, sessionIDContextKey{}, sessionID)
+}
+
+func sessionIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(sessionIDContextKey{}).(string)
+	return id
+}
+
+type inFlightKey struct {
+	sessionID string
+	reqID     string
+}
+
 // Server implements the MCP 2025-03-26 JSON-RPC 2.0 protocol engine.
 type Server struct {
 	name      string
@@ -39,7 +62,8 @@ type Server struct {
 
 	mu          sync.RWMutex
 	subs        map[string]bool
-	inFlight    map[string]context.CancelFunc
+	inFlight    map[inFlightKey]map[uint64]context.CancelFunc
+	inFlightSeq atomic.Uint64
 	notifyFn    func(Notification)
 	runSeq      atomic.Uint64
 	initialized atomic.Bool
@@ -79,7 +103,7 @@ func NewServer(cfg ServerConfig) *Server {
 		clock:     cfg.Clock,
 		humanMode: cfg.HumanMode,
 		subs:      make(map[string]bool),
-		inFlight:  make(map[string]context.CancelFunc),
+		inFlight:  make(map[inFlightKey]map[uint64]context.CancelFunc),
 	}
 }
 
@@ -94,10 +118,12 @@ func (s *Server) SetNotifier(fn func(Notification)) {
 func (s *Server) Shutdown() {
 	s.jobs.CancelAll()
 	s.mu.Lock()
-	for _, cancel := range s.inFlight {
-		cancel()
+	for _, entries := range s.inFlight {
+		for _, cancel := range entries {
+			cancel()
+		}
 	}
-	s.inFlight = make(map[string]context.CancelFunc)
+	s.inFlight = make(map[inFlightKey]map[uint64]context.CancelFunc)
 	s.mu.Unlock()
 }
 
@@ -149,19 +175,31 @@ func (s *Server) HandleRaw(ctx context.Context, raw []byte) (*Response, error) {
 // HandleRequest dispatches a parsed JSON-RPC 2.0 request or notification.
 func (s *Server) HandleRequest(ctx context.Context, req *Request) *Response {
 	if req.IsNotification() {
-		s.handleNotification(req)
+		s.handleNotification(ctx, req)
 		return nil
 	}
 
-	reqKey := string(req.ID)
+	key := inFlightKey{
+		sessionID: sessionIDFromContext(ctx),
+		reqID:     string(req.ID),
+	}
+	seq := s.inFlightSeq.Add(1)
 	reqCtx, cancel := context.WithCancel(ctx)
 	s.mu.Lock()
-	s.inFlight[reqKey] = cancel
+	if s.inFlight[key] == nil {
+		s.inFlight[key] = make(map[uint64]context.CancelFunc)
+	}
+	s.inFlight[key][seq] = cancel
 	s.mu.Unlock()
 	defer func() {
 		cancel()
 		s.mu.Lock()
-		delete(s.inFlight, reqKey)
+		if entries := s.inFlight[key]; entries != nil {
+			delete(entries, seq)
+			if len(entries) == 0 {
+				delete(s.inFlight, key)
+			}
+		}
 		s.mu.Unlock()
 	}()
 
@@ -172,7 +210,7 @@ func (s *Server) HandleRequest(ctx context.Context, req *Request) *Response {
 	return &Response{JSONRPC: "2.0", ID: req.ID, Result: res}
 }
 
-func (s *Server) handleNotification(req *Request) {
+func (s *Server) handleNotification(ctx context.Context, req *Request) {
 	switch req.Method {
 	case "notifications/initialized":
 		s.initialized.Store(true)
@@ -181,10 +219,18 @@ func (s *Server) handleNotification(req *Request) {
 			RequestID json.RawMessage `json:"requestId"`
 		}
 		if err := json.Unmarshal(req.Params, &p); err == nil {
+			key := inFlightKey{
+				sessionID: sessionIDFromContext(ctx),
+				reqID:     string(p.RequestID),
+			}
 			s.mu.RLock()
-			cancel := s.inFlight[string(p.RequestID)]
+			entries := s.inFlight[key]
+			cancels := make([]context.CancelFunc, 0, len(entries))
+			for _, cancel := range entries {
+				cancels = append(cancels, cancel)
+			}
 			s.mu.RUnlock()
-			if cancel != nil {
+			for _, cancel := range cancels {
 				cancel()
 			}
 		}
@@ -576,13 +622,17 @@ func (s *Server) handleWingUpsert(ctx context.Context, cur *model.AircraftModel,
 			dihDeg := extractFloat(sm["dihedral_deg"])
 			twistDeg := extractFloat(sm["twist_deg"])
 			afID, _ := sm["airfoil_id"].(string)
+			afSpec, afErr := parseAirfoilID(afID)
+			if afErr != nil {
+				return toDomainResult(afErr)
+			}
 			secs = append(secs, model.WingSection{
 				SpanY:    spanM,
 				Chord:    chordM,
 				SweepRad: sweepDeg * math.Pi / 180.0,
 				Dihedral: dihDeg * math.Pi / 180.0,
 				TwistRad: twistDeg * math.Pi / 180.0,
-				Airfoil:  model.AirfoilSpec{Type: "naca4", Code: afID},
+				Airfoil:  afSpec,
 			})
 		}
 	}
@@ -634,6 +684,102 @@ func (s *Server) handleWingUpsert(ctx context.Context, cur *model.AircraftModel,
 		},
 	})
 	return res
+}
+
+// parseAirfoilID normalizes and validates a user-supplied airfoil_id string into a
+// valid model.AirfoilSpec supported by pkg/geom/airfoil.FromSpec.
+func parseAirfoilID(raw string) (model.AirfoilSpec, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return model.AirfoilSpec{Type: "naca4", Code: "0012"}, nil
+	}
+	lower := strings.ToLower(trimmed)
+
+	// Supercritical NASA SC(2) presets (e.g. "SC(2)-0714", "SC(2)-0610", "NASA SC(2)-0714").
+	if strings.Contains(lower, "sc(2)") || strings.Contains(lower, "sc2") {
+		return model.AirfoilSpec{Type: "sc2", Code: trimmed}, nil
+	}
+
+	// Supersonic biconvex or diamond presets (e.g. "biconvex", "biconvex-6%", "diamond-0.04").
+	for _, kind := range []string{"biconvex", "diamond"} {
+		if lower == kind || strings.HasPrefix(lower, kind+"-") || strings.HasPrefix(lower, kind+"_") || strings.HasPrefix(lower, kind+" ") {
+			tc := 0.06
+			rest := strings.TrimSpace(strings.TrimLeft(lower[len(kind):], "-_ "))
+			if rest != "" {
+				isPct := strings.HasSuffix(rest, "%")
+				numStr := strings.TrimSuffix(rest, "%")
+				v, err := strconv.ParseFloat(numStr, 64)
+				if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+					return model.AirfoilSpec{}, &DomainError{
+						Code:    ErrInvalidParameter,
+						Message: fmt.Sprintf("wing_upsert: invalid %s thickness in airfoil_id %q", kind, raw),
+					}
+				}
+				if isPct || v >= 1.0 {
+					v /= 100.0
+				}
+				if v <= 0 || v >= 0.5 {
+					return model.AirfoilSpec{}, &DomainError{
+						Code:    ErrInvalidParameter,
+						Message: fmt.Sprintf("wing_upsert: %s thickness ratio %.3f out of range (0, 0.5) in airfoil_id %q", kind, v, raw),
+					}
+				}
+				tc = v
+			}
+			return model.AirfoilSpec{Type: kind, Code: trimmed, ThickMax: tc}, nil
+		}
+	}
+
+	// Strip optional leading "NACA" prefix + separator(s).
+	code := trimmed
+	if len(code) >= 4 && strings.EqualFold(code[:4], "naca") {
+		code = strings.TrimLeft(code[4:], " -_")
+	}
+	if isAllDigits(code) {
+		switch len(code) {
+		case 4:
+			return model.AirfoilSpec{Type: "naca4", Code: code}, nil
+		case 5:
+			return model.AirfoilSpec{Type: "naca5", Code: code}, nil
+		}
+	}
+
+	// NACA 6-series (e.g. "64A006", "NACA 64A006", "64-206", "65A210").
+	upper := strings.ToUpper(code)
+	if len(upper) >= 5 && upper[0] == '6' && upper[1] >= '3' && upper[1] <= '7' {
+		tail := upper[2:]
+		if len(tail) > 0 && (tail[0] == 'A' || tail[0] == '-') {
+			tail = tail[1:]
+		}
+		if len(tail) >= 3 && len(tail) <= 4 && isAllDigits(tail) {
+			tPct, err := strconv.Atoi(tail[len(tail)-2:])
+			if err == nil && tPct > 0 && tPct < 40 {
+				return model.AirfoilSpec{
+					Type:     "naca6",
+					Code:     "NACA" + upper,
+					ThickMax: float64(tPct) / 100.0,
+				}, nil
+			}
+		}
+	}
+
+	return model.AirfoilSpec{}, &DomainError{
+		Code:        ErrInvalidParameter,
+		Message:     fmt.Sprintf("wing_upsert: invalid airfoil_id %q (expected NACA 4-digit e.g. 2412, NACA 5-digit e.g. 23012, NACA 6-series e.g. 64A006, SC(2) supercritical, biconvex, or diamond)", raw),
+		Remediation: "Provide a valid NACA 4/5/6-series code (with or without 'NACA ' prefix), SC(2)-0714/SC(2)-0610, biconvex, or diamond.",
+	}
+}
+
+func isAllDigits(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // RecomputeReferenceGeom updates m.Ref (SRef, BRef, CRef/MAC, MRCCAD at 25% MAC)

@@ -3,6 +3,7 @@ package mcp
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // RiskClass classifies a tool's side-effect profile for IDE approval & MCP annotations.
@@ -1258,9 +1259,10 @@ func ValidateToolArgs(desc ToolDescriptor, args map[string]any) error {
 			if !isStr {
 				return fmt.Errorf("parameter %q must be a string enum", k)
 			}
+			caseInsensitive := desc.Name == "ide_human_interact" && k == "key"
 			found := false
 			for _, ev := range enumVals {
-				if ev == s {
+				if ev == s || (caseInsensitive && strings.EqualFold(ev, strings.TrimSpace(s))) {
 					found = true
 					break
 				}

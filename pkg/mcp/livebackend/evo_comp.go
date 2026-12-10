@@ -2,7 +2,9 @@ package livebackend
 
 import (
 	"context"
+	"fmt"
 	"math"
+	"time"
 
 	"github.com/cinderflaer/aperture/pkg/aero/l2"
 	"github.com/cinderflaer/aperture/pkg/aerocomp/airfoillab"
@@ -24,9 +26,23 @@ import (
 	"github.com/cinderflaer/aperture/pkg/structures"
 )
 
+const (
+	maxEvoPopulation   = 256
+	maxEvoGenerations  = 200
+	maxTopoGridDim     = 128
+	maxTopoGridCells   = 4096
+	maxTopoIterations  = 200
+	maxISARFreqBins    = 256
+	maxISARAspectBins  = 256
+	maxISARTopK        = 256
+	evoProbeTimeout    = 2 * time.Second
+)
+
 func (lb *LiveBackend) handleEvoProbeHardware(ctx context.Context, _ *model.AircraftModel, args map[string]any) (any, error) {
-	gpuProbe := compute.ProbeLocalGPU(ctx)
-	colabProbe := colab.NewClient().Probe(ctx)
+	probeCtx, cancel := context.WithTimeout(ctx, evoProbeTimeout)
+	defer cancel()
+	gpuProbe := compute.ProbeLocalGPU(probeCtx)
+	colabProbe := colab.NewClient().Probe(probeCtx)
 	workload := intArg(args, "workload_score", 2500)
 	routing := compute.RouteCompute(compute.RouteConfig{
 		RequestedBackend: compute.BackendAuto,
@@ -42,6 +58,24 @@ func (lb *LiveBackend) handleEvoProbeHardware(ctx context.Context, _ *model.Airc
 }
 
 func (lb *LiveBackend) handleEvoRunPartEvolution(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	pop := intArg(args, "population", 12)
+	if pop < 1 || pop > maxEvoPopulation {
+		return nil, &mcp.DomainError{
+			Code:    mcp.ErrInvalidParameter,
+			Message: fmt.Sprintf("evo_run_part_evolution: population %d out of range [1, %d]", pop, maxEvoPopulation),
+		}
+	}
+	gens := intArg(args, "generations", 6)
+	if gens < 1 || gens > maxEvoGenerations {
+		return nil, &mcp.DomainError{
+			Code:    mcp.ErrInvalidParameter,
+			Message: fmt.Sprintf("evo_run_part_evolution: generations %d out of range [1, %d]", gens, maxEvoGenerations),
+		}
+	}
+
 	partStr, _ := args["part"].(string)
 	if partStr == "" {
 		partStr = string(evo.PartAirfoilCST)
@@ -63,8 +97,8 @@ func (lb *LiveBackend) handleEvoRunPartEvolution(ctx context.Context, m *model.A
 		Part:               evo.PartKind(partStr),
 		Backend:            evo.ComputeBackendKind(backendStr),
 		ColabGPU:           evo.ColabGPU(colabGPU),
-		PopSize:            intArg(args, "population", 12),
-		Generations:        intArg(args, "generations", 6),
+		PopSize:            pop,
+		Generations:        gens,
 		Seed:               int64(intArg(args, "seed", 42)),
 		FlightMach:         floatArg(args, "flight_mach", 0.25),
 		AltitudeM:          floatArg(args, "altitude_m", 3000.0),
@@ -116,16 +150,42 @@ func (lb *LiveBackend) handleEvoRunPartEvolution(ctx context.Context, m *model.A
 }
 
 func (lb *LiveBackend) handleEvoTopologyOptimizeRib(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	nx := intArg(args, "nx", 20)
+	ny := intArg(args, "ny", 8)
+	maxIter := intArg(args, "max_iter", 25)
+	volFrac := floatArg(args, "volume_frac", 0.45)
+	if nx < 1 || nx > maxTopoGridDim || ny < 1 || ny > maxTopoGridDim || nx*ny > maxTopoGridCells {
+		return nil, &mcp.DomainError{
+			Code:    mcp.ErrInvalidParameter,
+			Message: fmt.Sprintf("evo_topology_optimize_rib: grid %dx%d exceeds bounds (1..%d per axis, max %d cells)", nx, ny, maxTopoGridDim, maxTopoGridCells),
+		}
+	}
+	if maxIter < 1 || maxIter > maxTopoIterations {
+		return nil, &mcp.DomainError{
+			Code:    mcp.ErrInvalidParameter,
+			Message: fmt.Sprintf("evo_topology_optimize_rib: max_iter %d out of range [1, %d]", maxIter, maxTopoIterations),
+		}
+	}
+	if math.IsNaN(volFrac) || math.IsInf(volFrac, 0) || volFrac <= 0 || volFrac > 1.0 {
+		return nil, &mcp.DomainError{
+			Code:    mcp.ErrInvalidParameter,
+			Message: fmt.Sprintf("evo_topology_optimize_rib: volume_frac %v out of range (0, 1]", volFrac),
+		}
+	}
+
 	lcStr, _ := args["load_case"].(string)
 	if lcStr == "" {
 		lcStr = string(topology.LoadCaseWingRib)
 	}
 	cfg := topology.SIMPConfig{
 		LoadCase:     topology.LoadCase(lcStr),
-		Nx:           intArg(args, "nx", 20),
-		Ny:           intArg(args, "ny", 8),
-		VolumeFrac:   floatArg(args, "volume_frac", 0.45),
-		MaxIter:      intArg(args, "max_iter", 25),
+		Nx:           nx,
+		Ny:           ny,
+		VolumeFrac:   volFrac,
+		MaxIter:      maxIter,
 		GyroidInfill: boolArg(args, "gyroid_infill", false),
 	}
 	res, err := topology.RunSIMP(ctx, cfg)
@@ -368,9 +428,37 @@ func (lb *LiveBackend) handleCompSizingConstraints(ctx context.Context, m *model
 }
 
 func (lb *LiveBackend) handleCompISARImage(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	nFreq := intArg(args, "n_freq", 16)
+	if nFreq < 1 || nFreq > maxISARFreqBins {
+		return nil, &mcp.DomainError{
+			Code:    mcp.ErrInvalidParameter,
+			Message: fmt.Sprintf("comp_isar_image: n_freq %d out of range [1, %d]", nFreq, maxISARFreqBins),
+		}
+	}
+	nAspect := intArg(args, "n_aspect", 16)
+	if nAspect < 1 || nAspect > maxISARAspectBins {
+		return nil, &mcp.DomainError{
+			Code:    mcp.ErrInvalidParameter,
+			Message: fmt.Sprintf("comp_isar_image: n_aspect %d out of range [1, %d]", nAspect, maxISARAspectBins),
+		}
+	}
+	topK := intArg(args, "top_k", 6)
+	if topK < 1 || topK > maxISARTopK {
+		return nil, &mcp.DomainError{
+			Code:    mcp.ErrInvalidParameter,
+			Message: fmt.Sprintf("comp_isar_image: top_k %d out of range [1, %d]", topK, maxISARTopK),
+		}
+	}
+
 	var meshes []*mesh.PanelMesh
 	compNames := map[uint32]string{}
 	for i, w := range m.Geometry.Wings {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		cid := uint32(i + 1)
 		compNames[cid] = w.ID
 		if ew, err := component.EvaluateWing(w, 19); err == nil {
@@ -380,6 +468,9 @@ func (lb *LiveBackend) handleCompISARImage(ctx context.Context, m *model.Aircraf
 		}
 	}
 	for i, f := range m.Geometry.Fuselages {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		cid := uint32(100 + i + 1)
 		compNames[cid] = f.ID
 		if ef, err := component.EvaluateFuselage(f, 16); err == nil {
@@ -399,9 +490,9 @@ func (lb *LiveBackend) handleCompISARImage(ctx context.Context, m *model.Aircraf
 	cfg.CenterAzDeg = floatArg(args, "center_az_deg", 0.0)
 	cfg.ElDeg = floatArg(args, "el_deg", 0.0)
 	cfg.ApertureDeg = floatArg(args, "aperture_deg", 8.0)
-	cfg.NFreq = intArg(args, "n_freq", 16)
-	cfg.NAspect = intArg(args, "n_aspect", 16)
-	cfg.TopK = intArg(args, "top_k", 6)
+	cfg.NFreq = nFreq
+	cfg.NAspect = nAspect
+	cfg.TopK = topK
 	cfg.ComponentNames = compNames
 
 	solver := rcs.NewSolver(combined, rcs.DefaultConfig())
