@@ -177,8 +177,8 @@ func TestBuildEngineMeshSymmetricTwinAndFallback(t *testing.T) {
 
 	// Passing an empty CatalogEntry must fall back to CatalogID lookup cleanly.
 	parts := BuildEngineParts(twin, hardware.CatalogEntry{}, 2001)
-	if len(parts) != 10 {
-		t.Fatalf("symmetric twin fighter engine should produce 10 sub-parts (5x2), got %d", len(parts))
+	if len(parts) != 12 {
+		t.Fatalf("symmetric twin fighter engine should produce 12 sub-parts (6x2), got %d", len(parts))
 	}
 	combined := BuildEngineMesh(twin, hardware.CatalogEntry{}, 2001)
 	assertValidOutwardMesh(t, "twin_f119", combined)

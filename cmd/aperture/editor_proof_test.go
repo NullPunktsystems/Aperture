@@ -25,7 +25,13 @@ import (
 	"github.com/cinderflaer/aperture/internal/ui/schema"
 	"github.com/cinderflaer/aperture/internal/ui/theme"
 	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
+	"github.com/cinderflaer/aperture/pkg/hardware"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/render/camera"
+	"github.com/cinderflaer/aperture/pkg/render/gpuvk"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
 
 func TestEditorV2ProofScreenshots(t *testing.T) {
@@ -515,4 +521,215 @@ func TestBuilderUIOverhaulProofCrops(t *testing.T) {
 			ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, float64(w-330-356)/float64(h))
 		}
 	}, false)
+}
+
+func TestOpenShellAndNarrowHUDProofCrops(t *testing.T) {
+	outDir := "/tmp/aperture-realism/crops"
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll(%s): %v", outDir, err)
+	}
+
+	uiSchema, err := schema.LoadDefault()
+	if err != nil {
+		t.Fatalf("schema.LoadDefault: %v", err)
+	}
+
+	// 1. Half-screen 960x1080 narrow viewport HUD overlap proof
+	{
+		const w, h = 960, 1080
+		win, err := headless.NewWindow(w, h)
+		if err != nil {
+			t.Skipf("headless GPU window unavailable: %v", err)
+			return
+		}
+		defer win.Release()
+
+		ctrl, err := uiapp.NewController(nil)
+		if err != nil {
+			t.Fatalf("NewController: %v", err)
+		}
+		defer ctrl.CancelBackgroundRefresh()
+		if err := ctrl.LoadReferenceAircraft("5thgen"); err != nil {
+			t.Fatalf("LoadReferenceAircraft(5thgen): %v", err)
+		}
+		ctrl.Shading = swrast.ShadingXRay
+		ctrl.ShowLeftDock = false
+		ctrl.ShowBottomDock = false
+		ctrl.ShowRightDock = true
+		ctrl.RebuildScene()
+
+		th := theme.New()
+		reg := panels.NewRegistry(ctrl)
+		panels.SetRegistrySchema(reg, uiSchema)
+		if vp, ok := reg["viewport"].(*panels.ViewportPanel); ok {
+			defer vp.Close()
+		}
+
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(w, h)),
+		}
+		paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
+		layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return reg["viewport"].Layout(gtx, th)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				rw := gtx.Dp(unit.Dp(320))
+				rgtx := gtx
+				rgtx.Constraints = layout.Exact(image.Pt(rw, gtx.Constraints.Max.Y))
+				return reg["ide_propgrid"].Layout(rgtx, th)
+			}),
+		)
+		if err := win.Frame(gtx.Ops); err != nil {
+			t.Fatalf("win.Frame(narrow): %v", err)
+		}
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		if err := win.Screenshot(img); err != nil {
+			t.Fatalf("win.Screenshot(narrow): %v", err)
+		}
+		savePNGCrop(t, img, image.Rect(0, 760, w, h), filepath.Join(outDir, "crop_hud_narrow_960.png"))
+	}
+
+	// 2. Open cockpit bay + open aft exhaust + 3D fuel pipes + air tunnels X-Ray proof
+	{
+		fus := model.FuselageSpec{
+			ID:              "open_shell_fus",
+			Name:            "fuselage",
+			Role:            "fuselage",
+			OpenAft:         true,
+			OpenNose:        true,
+			ShellThicknessM: 0.04,
+			Sections: []model.FuselageSection{
+				{StationX: 0.0, Width: 0.55, Height: 0.50, Shape: "ellipse"},
+				{StationX: 2.0, Width: 1.15, Height: 0.95, Shape: "chine"},
+				{StationX: 2.1, Width: 1.18, Height: 0.98, Shape: "chine", OpenLoop: true, OpenArcStartDeg: 180, OpenArcEndDeg: 360},
+				{StationX: 4.4, Width: 1.32, Height: 1.08, Shape: "chine", OpenLoop: true, OpenArcStartDeg: 180, OpenArcEndDeg: 360},
+				{StationX: 4.5, Width: 1.34, Height: 1.10, Shape: "chine"},
+				{StationX: 8.5, Width: 1.28, Height: 1.05, Shape: "chine"},
+				{StationX: 12.2, Width: 0.92, Height: 0.88, Shape: "ellipse"},
+			},
+		}
+		canopy := model.FuselageSpec{
+			ID:              "cockpit_canopy",
+			Name:            "canopy",
+			Role:            "canopy",
+			OpenLoop:        true,
+			OpenArcStartDeg: 0,
+			OpenArcEndDeg:   180,
+			ShellThicknessM: 0.025,
+			Sections: []model.FuselageSection{
+				{StationX: 2.05, CenterZ: 0.30, Width: 0.82, Height: 0.16, Shape: "ellipse"},
+				{StationX: 3.10, CenterZ: 0.36, Width: 0.98, Height: 0.72, Shape: "ellipse"},
+				{StationX: 4.45, CenterZ: 0.30, Width: 0.86, Height: 0.18, Shape: "ellipse"},
+			},
+		}
+		ac := &model.AircraftModel{
+			Geometry: model.GeometryTree{
+				Fuselages: []model.FuselageSpec{fus, canopy},
+			},
+		}
+		hw := &hardware.HardwareLayout{
+			Items: []hardware.HardwareItem{
+				{ID: "seat", CatalogID: "martin_baker_us16e", Name: "US16E Seat", Category: hardware.CategoryCockpit, Mount: hardware.MountInternal, PositionCAD: math3d.Vec3{X: 3.25, Y: 0, Z: 0.15}, LengthM: 0.9, WidthM: 0.56, HeightM: 0.95},
+				{ID: "inlet", CatalogID: "intake_duct_cheek", Name: "Cheek Intake", Category: hardware.CategoryInletNozzle, Mount: hardware.MountInternal, Symmetric: true, PositionCAD: math3d.Vec3{X: 4.6, Y: 0.52, Z: -0.05}, LengthM: 1.8, WidthM: 0.38, HeightM: 0.36},
+				{ID: "fuel", CatalogID: "fuselage_fuel_cell", Name: "Main Fuel Cell", Category: hardware.CategoryFuel, Mount: hardware.MountInternal, PositionCAD: math3d.Vec3{X: 6.4, Y: 0, Z: 0.0}, LengthM: 2.2, WidthM: 0.90, HeightM: 0.65, FuelCapacityKg: 1900},
+				{ID: "eng", CatalogID: "m88_2", Name: "Safran M88-2", Category: hardware.CategoryEngine, Mount: hardware.MountInternal, PositionCAD: math3d.Vec3{X: 10.2, Y: 0, Z: 0.0}, LengthM: 3.53, WidthM: 0.70, HeightM: 0.70},
+			},
+		}
+		primary := scene.BuildAircraftPreviewMesh(ac)
+		sc := &scene.Scene{
+			Primary:       primary,
+			CompNames:     scene.BuildComponentNames(ac),
+			HardwareParts: scene.BuildHardwareParts(hw, nil),
+		}
+		cam := camera.DefaultIso()
+		cam.FitBBoxAspect(primary.BBox, 960.0/640.0)
+		cam.Distance *= 0.88
+
+		var outImg *image.RGBA
+		if vk, err := gpuvk.New(); err == nil {
+			defer vk.Close()
+			if rendered, rErr := vk.Render(nil, sc, swrast.Options{
+				Width:     960,
+				Height:    640,
+				Camera:    cam,
+				Shading:   swrast.ShadingXRay,
+				DarkTheme: true,
+			}, 1); rErr == nil && rendered != nil {
+				outImg = rendered
+			}
+		}
+		if outImg == nil {
+			fb := swrast.NewFramebuffer(960, 640)
+			swrast.Render(fb, sc, swrast.Options{
+				Width:     960,
+				Height:    640,
+				Camera:    cam,
+				Shading:   swrast.ShadingXRay,
+				DarkTheme: true,
+			})
+			outImg = fb.Image
+		}
+		savePNGCrop(t, outImg, outImg.Bounds(), filepath.Join(outDir, "crop_open_cockpit_xray.png"))
+	}
+
+	// 3. Standalone close-up 3/4 Vulkan 4x MSAA render of m88_2 industrial CAD engine
+	{
+		engItem := hardware.HardwareItem{
+			ID:          "m88_proof",
+			CatalogID:   "m88_2",
+			Name:        "Safran M88-2",
+			Category:    hardware.CategoryEngine,
+			Mount:       hardware.MountExternal,
+			PositionCAD: math3d.Vec3{X: 0, Y: 0, Z: 0},
+			LengthM:     3.53,
+			WidthM:      0.70,
+			HeightM:     0.70,
+		}
+		spec, _ := hardware.Lookup("m88_2")
+		parts := scene.BuildEngineParts(engItem, spec, 1001)
+		bbox := math3d.EmptyBBox3()
+		for _, p := range parts {
+			if p.Mesh != nil {
+				bbox.Expand(p.Mesh.BBox.Min)
+				bbox.Expand(p.Mesh.BBox.Max)
+			}
+		}
+		sc := &scene.Scene{
+			Primary:       &scene.MeshBuffer{BBox: bbox},
+			HardwareParts: parts,
+		}
+		cam := camera.DefaultIso()
+		cam.FitBBoxAspect(bbox, 960.0/640.0)
+		cam.Distance *= 0.80
+
+		var outImg *image.RGBA
+		if vk, err := gpuvk.New(); err == nil {
+			defer vk.Close()
+			if rendered, rErr := vk.Render(nil, sc, swrast.Options{
+				Width:     960,
+				Height:    640,
+				Camera:    cam,
+				Shading:   swrast.ShadingMatte,
+				DarkTheme: true,
+			}, 1); rErr == nil && rendered != nil {
+				outImg = rendered
+			}
+		}
+		if outImg == nil {
+			fb := swrast.NewFramebuffer(960, 640)
+			swrast.Render(fb, sc, swrast.Options{
+				Width:     960,
+				Height:    640,
+				Camera:    cam,
+				Shading:   swrast.ShadingMatte,
+				DarkTheme: true,
+			})
+			outImg = fb.Image
+		}
+		savePNGCrop(t, outImg, outImg.Bounds(), filepath.Join(outDir, "crop_engine_cad_closeup.png"))
+	}
 }

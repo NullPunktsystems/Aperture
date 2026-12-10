@@ -45,8 +45,9 @@ type BlueprintSheetPanel struct {
 	btnOML       widget.Clickable
 	btnDims      widget.Clickable
 	btnChrome    widget.Clickable
-	btnStruct    widget.Clickable
-	btnExportSVG widget.Clickable
+	btnStruct       widget.Clickable
+	btnExportSVG    widget.Clickable
+	btnExportAllSVG widget.Clickable
 
 	zoom         float64
 	panX         float64
@@ -89,12 +90,20 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		p.zoom = 1.0
 	}
 	bp := &p.ctrl.LiveBlueprint
-	sheetLabel := "0/0"
+	sheetLabel := "Sheet 0/0"
 	sheetIDText := ""
 	var activeSheet *vector.SheetDocument
 	if len(bp.Sheets) > 0 && bp.ActiveSheet < len(bp.Sheets) {
 		activeSheet = bp.Sheets[bp.ActiveSheet]
-		sheetLabel = fmt.Sprintf("%d/%d", bp.ActiveSheet+1, len(bp.Sheets))
+		title := strings.TrimSpace(activeSheet.TitleBlock.DrawingTitle)
+		if title == "" {
+			title = strings.TrimSpace(activeSheet.SheetID)
+		}
+		if title != "" {
+			sheetLabel = fmt.Sprintf("Sheet %d/%d: %s", bp.ActiveSheet+1, len(bp.Sheets), title)
+		} else {
+			sheetLabel = fmt.Sprintf("Sheet %d/%d", bp.ActiveSheet+1, len(bp.Sheets))
+		}
 		sheetIDText = activeSheet.SheetID
 	}
 
@@ -217,9 +226,19 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &p.btnExportSVG, "Export SVG", false, func() {
-						if activeSheet != nil {
-							p.exportActiveSheetSVG(activeSheet)
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.btnExportSVG, "Export SVG", false, func() {
+							if activeSheet != nil {
+								p.exportActiveSheetSVG(activeSheet)
+								p.ctrl.MarkDirty(app.DirtyLayout)
+							}
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.btnExportAllSVG, "Export All SVGs", false, func() {
+						if len(bp.Sheets) > 0 {
+							p.exportAllSheetsSVG(bp.Sheets)
 							p.ctrl.MarkDirty(app.DirtyLayout)
 						}
 					})
@@ -465,6 +484,44 @@ func (p *BlueprintSheetPanel) exportActiveSheetSVG(sh *vector.SheetDocument) {
 		return
 	}
 	p.exportStatus = fmt.Sprintf("Exported %s (%d KB)", outPath, max(1, len(svgBytes)/1024))
+}
+
+func (p *BlueprintSheetPanel) exportAllSheetsSVG(sheets []*vector.SheetDocument) {
+	if len(sheets) == 0 {
+		p.exportStatus = "No sheets to export"
+		return
+	}
+	baseDir := os.TempDir()
+	if p.ctrl != nil && p.ctrl.ProjectPath != "" {
+		if dir := filepath.Dir(p.ctrl.ProjectPath); dir != "" && dir != "." {
+			if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
+				baseDir = dir
+			}
+		}
+	}
+	targetDir := filepath.Join(baseDir, "aperture_blueprints_svg")
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		p.exportStatus = fmt.Sprintf("SVG dir failed: %v", err)
+		return
+	}
+	exported := 0
+	for i, sh := range sheets {
+		if sh == nil {
+			continue
+		}
+		svgBytes, err := vector.ExportSVG(sh)
+		if err != nil {
+			p.exportStatus = fmt.Sprintf("SVG error (sheet %d): %v", i+1, err)
+			return
+		}
+		name := fmt.Sprintf("%02d_%s.svg", i+1, sanitizeBlueprintSheetID(sh.SheetID))
+		if err := os.WriteFile(filepath.Join(targetDir, name), svgBytes, 0o644); err != nil {
+			p.exportStatus = fmt.Sprintf("SVG write failed: %v", err)
+			return
+		}
+		exported++
+	}
+	p.exportStatus = fmt.Sprintf("Exported %d SVGs -> %s", exported, targetDir)
 }
 
 func sanitizeBlueprintSheetID(id string) string {

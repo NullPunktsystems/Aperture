@@ -13,9 +13,44 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/cinderflaer/aperture/pkg/math3d"
 )
+
+var (
+	customMeshMu        sync.RWMutex
+	customMeshOverrides = map[string]string{}
+)
+
+// SetCustomHardwareMeshOverride registers or clears a per-item .STL/.OBJ CAD mesh
+// path override without mutating the hardware catalog.
+func SetCustomHardwareMeshOverride(itemID, path string) {
+	id := strings.TrimSpace(itemID)
+	if id == "" {
+		return
+	}
+	p := strings.TrimSpace(path)
+	customMeshMu.Lock()
+	if p == "" {
+		delete(customMeshOverrides, id)
+	} else {
+		customMeshOverrides[id] = p
+	}
+	customMeshMu.Unlock()
+}
+
+// GetCustomHardwareMeshOverride returns any custom .STL/.OBJ path override for itemID.
+func GetCustomHardwareMeshOverride(itemID string) string {
+	id := strings.TrimSpace(itemID)
+	if id == "" {
+		return ""
+	}
+	customMeshMu.RLock()
+	p := customMeshOverrides[id]
+	customMeshMu.RUnlock()
+	return p
+}
 
 const (
 	maxImportedTriangles = 100_000

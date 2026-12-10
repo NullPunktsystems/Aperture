@@ -1131,7 +1131,9 @@ func buildGizmoVerts(g *scene.GizmoState, cam camera.State, forPick bool) []gpuV
 
 func isExternalHardwareRole(role string) bool {
 	r := strings.ToLower(role)
-	return strings.Contains(r, "hw_pylon") || strings.Contains(r, "external")
+	return strings.Contains(r, "hw_pylon") || strings.Contains(r, "external") ||
+		strings.Contains(r, "hw_engine_nozzle") || strings.Contains(r, "hw_exhaust_shroud") ||
+		strings.Contains(r, "hw_engine_prop") || strings.Contains(r, "hw_engine_spinner")
 }
 
 func movingPartStyle(role string, col color.RGBA, deflected bool) (rBase, gBase, bBase, alpha, specBoost, rimR, rimG, rimB, rimStrength float32) {
@@ -1145,6 +1147,18 @@ func movingPartStyle(role string, col color.RGBA, deflected bool) (rBase, gBase,
 		rBase, gBase, bBase = 229, 62, 62
 		specBoost = 1.35
 		rimR, rimG, rimB, rimStrength = 255, 110, 110, 1.10
+	case r == "hw_fuel_pipe":
+		rBase, gBase, bBase = 232, 178, 52
+		specBoost = 1.55
+		rimR, rimG, rimB, rimStrength = 255, 224, 120, 0.45
+	case r == "hw_inlet_duct":
+		rBase, gBase, bBase = 76, 94, 114
+		specBoost = 1.40
+		rimR, rimG, rimB, rimStrength = 132, 168, 206, 0.38
+	case r == "hw_exhaust_shroud":
+		rBase, gBase, bBase = 58, 66, 77
+		specBoost = 1.50
+		rimR, rimG, rimB, rimStrength = 120, 155, 210, 0.35
 	case r == "hw_engine":
 		rBase, gBase, bBase = 224, 122, 47
 		specBoost = 1.35

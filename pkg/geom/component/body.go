@@ -688,14 +688,6 @@ func resampleFuselageSections(in []model.FuselageSection) []model.FuselageSectio
 				subSec.OpenLoop = true
 				subSec.OpenArcStartDeg = in[i].OpenArcStartDeg + u*(in[i+1].OpenArcStartDeg-in[i].OpenArcStartDeg)
 				subSec.OpenArcEndDeg = in[i].OpenArcEndDeg + u*(in[i+1].OpenArcEndDeg-in[i].OpenArcEndDeg)
-			} else if in[i].OpenLoop {
-				subSec.OpenLoop = true
-				subSec.OpenArcStartDeg = in[i].OpenArcStartDeg
-				subSec.OpenArcEndDeg = in[i].OpenArcEndDeg
-			} else if in[i+1].OpenLoop {
-				subSec.OpenLoop = true
-				subSec.OpenArcStartDeg = in[i+1].OpenArcStartDeg
-				subSec.OpenArcEndDeg = in[i+1].OpenArcEndDeg
 			}
 			out = append(out, subSec)
 		}

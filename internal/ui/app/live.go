@@ -620,7 +620,23 @@ func BuildLiveGeomMesh(m *model.AircraftModel) *scene.MeshBuffer {
 		mb.PanelID = append(mb.PanelID, rb.PanelID...)
 	}
 
+	panelID := uint32(1)
 	for _, f := range m.Geometry.Fuselages {
+		hasOpen := f.OpenAft || f.OpenNose || f.OpenLoop || f.IsCanopy()
+		if !hasOpen {
+			for _, sec := range f.Sections {
+				if sec.OpenLoop {
+					hasOpen = true
+					break
+				}
+			}
+		}
+		if hasOpen {
+			scene.AppendFuselageMesh(mb, f, compID, &panelID)
+			surfID++
+			compID++
+			continue
+		}
 		ef, err := component.EvaluateFuselage(f, 32)
 		if err == nil && len(ef.Rings) >= 2 {
 			rings := make([][]math3d.Vec3, len(ef.Rings))

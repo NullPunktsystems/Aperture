@@ -9,14 +9,15 @@ import (
 )
 
 var (
-	colorEngineCasing  = color.RGBA{R: 138, G: 148, B: 160, A: 255}
-	colorEngineFan     = color.RGBA{R: 184, G: 194, B: 204, A: 255}
-	colorEngineGearbox = color.RGBA{R: 74, G: 82, B: 92, A: 255}
-	colorEngineHotDuct = color.RGBA{R: 124, G: 104, B: 88, A: 255}
-	colorEngineNozzle  = color.RGBA{R: 54, G: 60, B: 68, A: 255}
-	colorEngineCowl    = color.RGBA{R: 200, G: 208, B: 216, A: 255}
-	colorEngineProp    = color.RGBA{R: 43, G: 48, B: 56, A: 255}
-	colorEngineSpinner = color.RGBA{R: 208, G: 216, B: 224, A: 255}
+	colorEngineCasing   = color.RGBA{R: 138, G: 148, B: 160, A: 255}
+	colorEngineFan      = color.RGBA{R: 192, G: 202, B: 212, A: 255}
+	colorEngineGearbox  = color.RGBA{R: 70, G: 78, B: 88, A: 255}
+	colorEngineHotDuct  = color.RGBA{R: 108, G: 88, B: 74, A: 255}
+	colorEngineFuelPipe = color.RGBA{R: 206, G: 168, B: 96, A: 255}
+	colorEngineNozzle   = color.RGBA{R: 50, G: 56, B: 64, A: 255}
+	colorEngineCowl     = color.RGBA{R: 200, G: 208, B: 216, A: 255}
+	colorEngineProp     = color.RGBA{R: 43, G: 48, B: 56, A: 255}
+	colorEngineSpinner  = color.RGBA{R: 208, G: 216, B: 224, A: 255}
 )
 
 type axialStation struct {
@@ -24,6 +25,14 @@ type axialStation struct {
 	ry  float64
 	rz  float64
 	exp float64 // <= 2 gives ellipse, > 2 gives superellipse (rounded rectangle)
+}
+
+type annularStation struct {
+	x    float64
+	outY float64
+	outZ float64
+	inY  float64
+	inZ  float64
 }
 
 // BuildEngineParts constructs multi-part procedural 3D meshes for an engine
@@ -50,7 +59,7 @@ func BuildEngineParts(
 	external := item.Mount == hardware.MountExternal
 
 	centers := item.InstanceCenters()
-	parts := make([]MovingPartMesh, 0, len(centers)*5)
+	parts := make([]MovingPartMesh, 0, len(centers)*6)
 
 	for _, c := range centers {
 		switch style {
@@ -124,63 +133,125 @@ func buildFighterTurbofanParts(
 	ry := 0.5 * W
 	rz := 0.5 * H
 	rMean := 0.5 * (ry + rz)
-
-	// Conical intake spinner and angled fan blades.
-	fanMB := &MeshBuffer{BBox: math3d.EmptyBBox3()}
 	panelID := uint32(1)
+
+	// 1. Fan & Intake: conical spinner, 22 twisted wide-chord titanium fan blades,
+	//    and 16 counter-pitched outlet guide stator vanes.
+	fanMB := &MeshBuffer{BBox: math3d.EmptyBBox3()}
 	appendLoft(fanMB, c.Y, c.Z, []axialStation{
-		{x: x0 + 0.00*L, ry: 0.02 * ry, rz: 0.02 * rz, exp: 2},
-		{x: x0 + 0.05*L, ry: 0.16 * ry, rz: 0.16 * rz, exp: 2},
-		{x: x0 + 0.11*L, ry: 0.28 * ry, rz: 0.28 * rz, exp: 2},
-	}, 14, compID, &panelID)
-	appendFanBlades(fanMB, x0+0.08*L, c.Y, c.Z, 0.26*rMean, 0.88*rMean, 0.045*L, 12, 0.62, compID, &panelID)
+		{x: x0 + 0.000*L, ry: 0.015 * ry, rz: 0.015 * rz, exp: 2},
+		{x: x0 + 0.032*L, ry: 0.120 * ry, rz: 0.120 * rz, exp: 2},
+		{x: x0 + 0.072*L, ry: 0.225 * ry, rz: 0.225 * rz, exp: 2},
+		{x: x0 + 0.112*L, ry: 0.290 * ry, rz: 0.290 * rz, exp: 2},
+	}, 12, compID, &panelID)
+	appendTwistedFanBlades(
+		fanMB,
+		x0+0.074*L, c.Y, c.Z,
+		0.26*rMean, 0.87*rMean, 0.050*L,
+		22,
+		50.0*math.Pi/180.0, 22.0*math.Pi/180.0,
+		compID, &panelID,
+	)
+	appendFanBlades(
+		fanMB,
+		x0+0.126*L, c.Y, c.Z,
+		0.34*rMean, 0.87*rMean, 0.026*L,
+		16,
+		-16.0*math.Pi/180.0,
+		compID, &panelID,
+	)
 
-	// Stepped compressor/combustor casing with circumferential stiffening rings.
+	// 2. Bolted Split-Flange Cases: hollow flanged fan containment ring + stepped
+	//    LPC, HPC, and Combustor cases with raised bolted flanges, radial bolt
+	//    bosses, stiffening ribs, and horizontal split-case bolt rails.
 	caseMB := &MeshBuffer{BBox: math3d.EmptyBBox3()}
+	appendAnnularLoft(caseMB, c.Y, c.Z, []annularStation{
+		{x: x0 + 0.014*L, outY: 0.99 * ry, outZ: 0.99 * rz, inY: 0.89 * ry, inZ: 0.89 * rz},
+		{x: x0 + 0.030*L, outY: 0.99 * ry, outZ: 0.99 * rz, inY: 0.89 * ry, inZ: 0.89 * rz},
+		{x: x0 + 0.036*L, outY: 0.94 * ry, outZ: 0.94 * rz, inY: 0.89 * ry, inZ: 0.89 * rz},
+		{x: x0 + 0.142*L, outY: 0.95 * ry, outZ: 0.95 * rz, inY: 0.89 * ry, inZ: 0.89 * rz},
+		{x: x0 + 0.148*L, outY: 1.03 * ry, outZ: 1.03 * rz, inY: 0.89 * ry, inZ: 0.89 * rz},
+		{x: x0 + 0.164*L, outY: 1.03 * ry, outZ: 1.03 * rz, inY: 0.89 * ry, inZ: 0.89 * rz},
+	}, 14, compID, &panelID)
 	appendLoft(caseMB, c.Y, c.Z, []axialStation{
-		{x: x0 + 0.04*L, ry: 0.90 * ry, rz: 0.90 * rz, exp: 2},
-		{x: x0 + 0.11*L, ry: 0.98 * ry, rz: 0.98 * rz, exp: 2},
-		{x: x0 + 0.16*L, ry: 1.00 * ry, rz: 1.00 * rz, exp: 2}, // Fan/LPC flange
-		{x: x0 + 0.18*L, ry: 0.93 * ry, rz: 0.93 * rz, exp: 2},
-		{x: x0 + 0.33*L, ry: 0.90 * ry, rz: 0.90 * rz, exp: 2},
-		{x: x0 + 0.35*L, ry: 0.96 * ry, rz: 0.96 * rz, exp: 2}, // HPC flange
-		{x: x0 + 0.37*L, ry: 0.84 * ry, rz: 0.84 * rz, exp: 2}, // Combustor waist
-		{x: x0 + 0.50*L, ry: 0.88 * ry, rz: 0.88 * rz, exp: 2},
-		{x: x0 + 0.52*L, ry: 0.94 * ry, rz: 0.94 * rz, exp: 2}, // Turbine flange
-		{x: x0 + 0.60*L, ry: 0.88 * ry, rz: 0.88 * rz, exp: 2},
-	}, 20, compID, &panelID)
+		{x: x0 + 0.156*L, ry: 0.90 * ry, rz: 0.90 * rz, exp: 2}, // LPC front bulkhead behind OGVs
+		{x: x0 + 0.252*L, ry: 0.86 * ry, rz: 0.86 * rz, exp: 2}, // LPC aft
+		{x: x0 + 0.258*L, ry: 0.96 * ry, rz: 0.96 * rz, exp: 2}, // LPC/HPC bolted flange
+		{x: x0 + 0.274*L, ry: 0.96 * ry, rz: 0.96 * rz, exp: 2},
+		{x: x0 + 0.280*L, ry: 0.82 * ry, rz: 0.82 * rz, exp: 2}, // HPC front
+		{x: x0 + 0.332*L, ry: 0.85 * ry, rz: 0.85 * rz, exp: 2}, // HPC stiffening rib 1
+		{x: x0 + 0.342*L, ry: 0.80 * ry, rz: 0.80 * rz, exp: 2},
+		{x: x0 + 0.382*L, ry: 0.83 * ry, rz: 0.83 * rz, exp: 2}, // HPC stiffening rib 2
+		{x: x0 + 0.392*L, ry: 0.78 * ry, rz: 0.78 * rz, exp: 2},
+		{x: x0 + 0.428*L, ry: 0.79 * ry, rz: 0.79 * rz, exp: 2}, // HPC aft
+		{x: x0 + 0.434*L, ry: 0.94 * ry, rz: 0.94 * rz, exp: 2}, // HPC/Combustor bolted flange
+		{x: x0 + 0.450*L, ry: 0.94 * ry, rz: 0.94 * rz, exp: 2},
+		{x: x0 + 0.458*L, ry: 0.84 * ry, rz: 0.84 * rz, exp: 2}, // Combustor diffuser
+		{x: x0 + 0.512*L, ry: 0.88 * ry, rz: 0.88 * rz, exp: 2}, // Combustor bulge
+		{x: x0 + 0.562*L, ry: 0.85 * ry, rz: 0.85 * rz, exp: 2},
+		{x: x0 + 0.568*L, ry: 0.95 * ry, rz: 0.95 * rz, exp: 2}, // Combustor/HPT bolted flange
+		{x: x0 + 0.584*L, ry: 0.95 * ry, rz: 0.95 * rz, exp: 2},
+	}, 16, compID, &panelID)
+	appendFlangeBoltBosses(caseMB, x0+0.156*L, c.Y, c.Z, 1.03*ry, 1.03*rz, 0.015*L, 6, compID, &panelID)
+	appendFlangeBoltBosses(caseMB, x0+0.266*L, c.Y, c.Z, 0.96*ry, 0.96*rz, 0.014*L, 6, compID, &panelID)
+	appendFlangeBoltBosses(caseMB, x0+0.442*L, c.Y, c.Z, 0.94*ry, 0.94*rz, 0.014*L, 6, compID, &panelID)
+	appendFlangeBoltBosses(caseMB, x0+0.576*L, c.Y, c.Z, 0.95*ry, 0.95*rz, 0.014*L, 6, compID, &panelID)
+	for _, side := range []float64{-1.0, 1.0} {
+		railCenter := math3d.Vec3{X: x0 + 0.30*L, Y: c.Y + side*0.86*ry, Z: c.Z}
+		appendBox(caseMB, railCenter, 0.25*L, 0.06*ry, 0.05*rz, compID, &panelID)
+	}
 
-	// Ventral accessory gearbox mounted cleanly under the compressor waist.
-	gbMB := &MeshBuffer{BBox: math3d.EmptyBBox3()}
-	gbCenter := math3d.Vec3{X: x0 + 0.32*L, Y: c.Y, Z: c.Z - 0.82*rz}
-	appendBox(gbMB, gbCenter, 0.26*L, 0.52*ry, 0.30*rz, compID, &panelID)
-
-	// Heat-tinted aft turbine / afterburner duct.
+	// 3. Hot Section (Inconel): bolted HPT, LPT, and Afterburner cases with ribs.
 	hotMB := &MeshBuffer{BBox: math3d.EmptyBBox3()}
 	appendLoft(hotMB, c.Y, c.Z, []axialStation{
-		{x: x0 + 0.60*L, ry: 0.88 * ry, rz: 0.88 * rz, exp: 2},
-		{x: x0 + 0.72*L, ry: 0.90 * ry, rz: 0.90 * rz, exp: 2},
-		{x: x0 + 0.82*L, ry: 0.86 * ry, rz: 0.86 * rz, exp: 2},
-	}, 20, compID, &panelID)
+		{x: x0 + 0.584*L, ry: 0.86 * ry, rz: 0.86 * rz, exp: 2}, // HPT case
+		{x: x0 + 0.642*L, ry: 0.86 * ry, rz: 0.86 * rz, exp: 2},
+		{x: x0 + 0.648*L, ry: 0.94 * ry, rz: 0.94 * rz, exp: 2}, // HPT/LPT bolted flange
+		{x: x0 + 0.662*L, ry: 0.94 * ry, rz: 0.94 * rz, exp: 2},
+		{x: x0 + 0.668*L, ry: 0.88 * ry, rz: 0.88 * rz, exp: 2}, // LPT case
+		{x: x0 + 0.712*L, ry: 0.88 * ry, rz: 0.88 * rz, exp: 2},
+		{x: x0 + 0.718*L, ry: 0.95 * ry, rz: 0.95 * rz, exp: 2}, // LPT/AB bolted flange
+		{x: x0 + 0.732*L, ry: 0.95 * ry, rz: 0.95 * rz, exp: 2},
+		{x: x0 + 0.738*L, ry: 0.88 * ry, rz: 0.88 * rz, exp: 2}, // Afterburner case
+		{x: x0 + 0.774*L, ry: 0.91 * ry, rz: 0.91 * rz, exp: 2}, // AB stiffening rib
+		{x: x0 + 0.784*L, ry: 0.88 * ry, rz: 0.88 * rz, exp: 2},
+		{x: x0 + 0.808*L, ry: 0.95 * ry, rz: 0.95 * rz, exp: 2}, // AB/Nozzle flange
+		{x: x0 + 0.822*L, ry: 0.95 * ry, rz: 0.95 * rz, exp: 2},
+	}, 16, compID, &panelID)
+	appendFlangeBoltBosses(hotMB, x0+0.655*L, c.Y, c.Z, 0.94*ry, 0.94*rz, 0.013*L, 6, compID, &panelID)
+	appendFlangeBoltBosses(hotMB, x0+0.725*L, c.Y, c.Z, 0.95*ry, 0.95*rz, 0.013*L, 6, compID, &panelID)
 
-	// Architecture-specific exhaust nozzle.
+	// 4. External Plumbing & VSV Hardware: combustor & AB fuel manifold rings,
+	//    longitudinal bleed-air / oil transfer tubes with clamp collars, and
+	//    HPC Variable Stator Vane (VSV) actuator rings & linkage bars.
+	pipeMB := &MeshBuffer{BBox: math3d.EmptyBBox3()}
+	appendExternalPlumbingAndVSV(pipeMB, x0, L, c.Y, c.Z, ry, rz, compID, &panelID)
+
+	// 5. Accessory Gearbox (AGB) & FADEC: contoured ventral cast housing, radial
+	//    tower shaft, starter-generator drum, dual pump canisters, finned FADEC.
+	gbMB := &MeshBuffer{BBox: math3d.EmptyBBox3()}
+	appendAccessoryGearboxAndFADEC(gbMB, x0, L, c.Y, c.Z, ry, rz, compID, &panelID)
+
+	// 6. Articulated Nozzle Mechanism: radial hydraulic actuator rams, unison ring,
+	//    overlapping master/slave petals (or 2D wedges), and dark recessed liner.
 	nozMB := &MeshBuffer{BBox: math3d.EmptyBBox3()}
 	switch style {
 	case hardware.NozzleStealthSawtooth:
-		appendSawtoothNozzle(nozMB, x0+0.82*L, x0+L, c.Y, c.Z, 0.86*ry, 0.86*rz, 10, compID, &panelID)
+		appendSawtoothNozzle(nozMB, x0+0.82*L, x0+L, c.Y, c.Z, 0.88*ry, 0.88*rz, 10, compID, &panelID)
 	case hardware.NozzleStealth2D:
-		appendStealth2DNozzle(nozMB, x0+0.82*L, x0+L, c.Y, c.Z, 0.86*ry, 0.86*rz, compID, &panelID)
+		appendStealth2DNozzle(nozMB, x0+0.82*L, x0+L, c.Y, c.Z, 0.88*ry, 0.88*rz, compID, &panelID)
 	case hardware.NozzleTVC3D:
-		appendTVC3DNozzle(nozMB, x0+0.82*L, x0+L, c.Y, c.Z, 0.86*ry, 0.86*rz, 12, compID, &panelID)
+		appendTVC3DNozzle(nozMB, x0+0.82*L, x0+L, c.Y, c.Z, 0.88*ry, 0.88*rz, 12, compID, &panelID)
 	default:
-		appendTurkeyFeatherNozzle(nozMB, x0+0.82*L, x0+L, c.Y, c.Z, 0.86*ry, 0.86*rz, 12, compID, &panelID)
+		appendTurkeyFeatherNozzle(nozMB, x0+0.82*L, x0+L, c.Y, c.Z, 0.88*ry, 0.88*rz, 12, compID, &panelID)
 	}
 
 	return []MovingPartMesh{
 		makePart(fanMB, "hw_engine_fan", colorEngineFan, external),
 		makePart(caseMB, "hw_engine", colorEngineCasing, external),
-		makePart(gbMB, "hw_engine_gearbox", colorEngineGearbox, external),
 		makePart(hotMB, "hw_engine_hot", colorEngineHotDuct, external),
+		makePart(pipeMB, "hw_fuel_pipe", colorEngineFuelPipe, external),
+		makePart(gbMB, "hw_engine_gearbox", colorEngineGearbox, external),
 		makePart(nozMB, "hw_engine_nozzle", colorEngineNozzle, external),
 	}
 }
@@ -560,8 +631,376 @@ func appendFanBlades(
 	}
 }
 
+// appendAnnularLoft builds a closed, thick-walled hollow outward-CCW-wound
+// shell connecting outer and inner concentric rings with forward and aft rims.
+func appendAnnularLoft(
+	mb *MeshBuffer,
+	cy, cz float64,
+	stations []annularStation,
+	nSeg int,
+	compID uint32,
+	panelID *uint32,
+) {
+	if len(stations) < 2 || nSeg < 3 {
+		return
+	}
+	outRings := make([][]math3d.Vec3, len(stations))
+	inRings := make([][]math3d.Vec3, len(stations))
+	for i, st := range stations {
+		outRings[i] = evalStationRing(st.x, cy, cz, st.outY, st.outZ, 2, nSeg)
+		inRings[i] = evalStationRing(st.x, cy, cz, st.inY, st.inZ, 2, nSeg)
+	}
+	for i := 0; i < len(stations)-1; i++ {
+		o0, o1 := outRings[i], outRings[i+1]
+		n0, n1 := inRings[i], inRings[i+1]
+		for k := 0; k < nSeg; k++ {
+			kn := (k + 1) % nSeg
+			// Outer wall (+radial outward)
+			appendQuad(mb, o0[k], o0[kn], o1[kn], o1[k], compID, panelID)
+			// Inner wall (-radial outward into bore)
+			appendQuad(mb, n0[k], n1[k], n1[kn], n0[kn], compID, panelID)
+		}
+	}
+	// Forward annular rim (-X outward): (+theta) x (+radial) = -X.
+	oFirst, nFirst := outRings[0], inRings[0]
+	for k := 0; k < nSeg; k++ {
+		kn := (k + 1) % nSeg
+		appendQuad(mb, nFirst[k], nFirst[kn], oFirst[kn], oFirst[k], compID, panelID)
+	}
+	// Aft annular rim (+X outward): (+theta) x (-radial) = +X.
+	last := len(stations) - 1
+	oLast, nLast := outRings[last], inRings[last]
+	for k := 0; k < nSeg; k++ {
+		kn := (k + 1) % nSeg
+		appendQuad(mb, oLast[k], oLast[kn], nLast[kn], nLast[k], compID, panelID)
+	}
+}
+
+// appendTorusRing builds a closed outward-CCW-wound elliptical torus centered at
+// (x, cy, cz) with major radii (majorRY, majorRZ) and circular tube radius minorR.
+func appendTorusRing(
+	mb *MeshBuffer,
+	x, cy, cz, majorRY, majorRZ, minorR float64,
+	nRing, nTube int,
+	compID uint32,
+	panelID *uint32,
+) {
+	if nRing < 3 || nTube < 3 || minorR <= 1e-6 {
+		return
+	}
+	pts := make([][]math3d.Vec3, nRing)
+	for i := 0; i < nRing; i++ {
+		th := 2.0 * math.Pi * float64(i) / float64(nRing)
+		ct, st := math.Cos(th), math.Sin(th)
+		cx := x
+		cyRing := cy + majorRY*ct
+		czRing := cz + majorRZ*st
+
+		pts[i] = make([]math3d.Vec3, nTube)
+		for j := 0; j < nTube; j++ {
+			phi := 2.0 * math.Pi * float64(j) / float64(nTube)
+			cp, sp := math.Cos(phi), math.Sin(phi)
+			pts[i][j] = math3d.Vec3{
+				X: cx + minorR*sp,
+				Y: cyRing + minorR*cp*ct,
+				Z: czRing + minorR*cp*st,
+			}
+		}
+	}
+	for i := 0; i < nRing; i++ {
+		in := (i + 1) % nRing
+		for j := 0; j < nTube; j++ {
+			jn := (j + 1) % nTube
+			// (+dtheta) x (+dphi) = outward surface normal.
+			appendQuad(mb, pts[i][j], pts[in][j], pts[in][jn], pts[i][jn], compID, panelID)
+		}
+	}
+}
+
+// appendFlangeBoltBosses places nBosses radial bolt lugs around a circumferential
+// split flange at axial station x.
+func appendFlangeBoltBosses(
+	mb *MeshBuffer,
+	x, cy, cz, ry, rz, axialW float64,
+	nBosses int,
+	compID uint32,
+	panelID *uint32,
+) {
+	if nBosses < 1 {
+		return
+	}
+	rMean := 0.5 * (ry + rz)
+	halfX := 0.52 * axialW
+	halfT := math.Max(0.036*rMean, 0.005)
+	radialH := math.Max(0.042*rMean, 0.006)
+	embed := 0.015 * rMean
+	ax := math3d.Vec3{X: 1, Y: 0, Z: 0}
+
+	for i := 0; i < nBosses; i++ {
+		th := 2.0 * math.Pi * float64(i) / float64(nBosses)
+		ct, st := math.Cos(th), math.Sin(th)
+		tan := math3d.Vec3{X: 0, Y: -st, Z: ct}
+
+		baseC := math3d.Vec3{X: x, Y: cy + (ry-embed)*ct, Z: cz + (rz-embed)*st}
+		topC := math3d.Vec3{X: x, Y: cy + (ry+radialH)*ct, Z: cz + (rz+radialH)*st}
+
+		// Right-handed: (+tan) x (+ax) = +rad (base -> top).
+		b0 := baseC.Add(tan.Scale(-halfT)).Add(ax.Scale(-halfX))
+		b1 := baseC.Add(tan.Scale(+halfT)).Add(ax.Scale(-halfX))
+		b2 := baseC.Add(tan.Scale(+halfT)).Add(ax.Scale(+halfX))
+		b3 := baseC.Add(tan.Scale(-halfT)).Add(ax.Scale(+halfX))
+
+		t0 := topC.Add(tan.Scale(-0.82 * halfT)).Add(ax.Scale(-0.85 * halfX))
+		t1 := topC.Add(tan.Scale(+0.82 * halfT)).Add(ax.Scale(-0.85 * halfX))
+		t2 := topC.Add(tan.Scale(+0.82 * halfT)).Add(ax.Scale(+0.85 * halfX))
+		t3 := topC.Add(tan.Scale(-0.82 * halfT)).Add(ax.Scale(+0.85 * halfX))
+
+		appendOrientedPrism(mb, b0, b1, b2, b3, t0, t1, t2, t3, compID, panelID)
+	}
+}
+
+// appendTwistedFanBlades appends nBlades wide-chord, spanwise-twisted titanium
+// fan blades radiating from rHub to rTip with 2 spanwise segments (root/mid/tip).
+func appendTwistedFanBlades(
+	mb *MeshBuffer,
+	x, cy, cz, rHub, rTip, chord float64,
+	nBlades int,
+	rootPitchRad, tipPitchRad float64,
+	compID uint32,
+	panelID *uint32,
+) {
+	if nBlades < 1 || rTip <= rHub+1e-4 {
+		return
+	}
+	const nSpan = 2
+	center := math3d.Vec3{X: x, Y: cy, Z: cz}
+	ax := math3d.Vec3{X: 1, Y: 0, Z: 0}
+
+	for i := 0; i < nBlades; i++ {
+		th := 2.0 * math.Pi * float64(i) / float64(nBlades)
+		rad := math3d.Vec3{X: 0, Y: math.Cos(th), Z: math.Sin(th)}
+		tan := math3d.Vec3{X: 0, Y: -math.Sin(th), Z: math.Cos(th)}
+
+		var loops [nSpan + 1][4]math3d.Vec3
+		for s := 0; s <= nSpan; s++ {
+			u := float64(s) / float64(nSpan)
+			r := rHub + u*(rTip-rHub)
+			pitch := rootPitchRad + u*(tipPitchRad-rootPitchRad)
+			cp, sp := math.Cos(pitch), math.Sin(pitch)
+
+			// Right-handed frame: chordDir x thickDir = +rad.
+			chordDir := ax.Scale(cp).Add(tan.Scale(sp))
+			thickDir := ax.Scale(sp).Add(tan.Scale(-cp))
+
+			// Wide-chord profile widest at mid-span with subtle forward sweep.
+			hc := 0.5 * chord * (0.86 + 0.28*math.Sin(math.Pi*u))
+			ht := 0.5 * math.Max(chord*(0.15-0.08*u), 0.0035)
+			sweepX := -0.14 * chord * math.Sin(math.Pi*u)
+			secC := center.Add(rad.Scale(r)).Add(ax.Scale(sweepX))
+
+			loops[s][0] = secC.Add(chordDir.Scale(-hc)).Add(thickDir.Scale(-ht))
+			loops[s][1] = secC.Add(chordDir.Scale(+hc)).Add(thickDir.Scale(-ht))
+			loops[s][2] = secC.Add(chordDir.Scale(+hc)).Add(thickDir.Scale(+ht))
+			loops[s][3] = secC.Add(chordDir.Scale(-hc)).Add(thickDir.Scale(+ht))
+		}
+		// Root cap (-rad) and tip cap (+rad).
+		b := loops[0]
+		appendQuad(mb, b[0], b[3], b[2], b[1], compID, panelID)
+		t := loops[nSpan]
+		appendQuad(mb, t[0], t[1], t[2], t[3], compID, panelID)
+		// Side skins connecting root -> mid -> tip without internal cap faces.
+		for s := 0; s < nSpan; s++ {
+			l0, l1 := loops[s], loops[s+1]
+			for k := 0; k < 4; k++ {
+				kn := (k + 1) % 4
+				appendQuad(mb, l0[k], l0[kn], l1[kn], l1[k], compID, panelID)
+			}
+		}
+	}
+}
+
+// appendExternalPlumbingAndVSV builds combustor & afterburner fuel manifold rings,
+// longitudinal bleed-air / oil transfer tubes with clamp collars, and HPC VSV
+// actuator sync rings & linkage bars.
+func appendExternalPlumbingAndVSV(
+	mb *MeshBuffer,
+	x0, L, cy, cz, ry, rz float64,
+	compID uint32,
+	panelID *uint32,
+) {
+	rMean := 0.5 * (ry + rz)
+	manifoldR := math.Max(0.022*rMean, 0.004)
+
+	// Combustor and Afterburner circumferential fuel manifold rings.
+	appendTorusRing(mb, x0+0.505*L, cy, cz, 0.93*ry, 0.93*rz, manifoldR, 10, 4, compID, panelID)
+	appendTorusRing(mb, x0+0.752*L, cy, cz, 0.94*ry, 0.94*rz, manifoldR, 10, 4, compID, panelID)
+
+	// 4 longitudinal bleed-air / oil transfer tubes routed around the upper and
+	// lower-lateral case flanks with clamp collars.
+	tubeR := math.Max(0.017*rMean, 0.0035)
+	clampSize := 2.4 * tubeR
+	tubeAngles := []float64{
+		35.0 * math.Pi / 180.0,
+		145.0 * math.Pi / 180.0,
+		212.0 * math.Pi / 180.0,
+		328.0 * math.Pi / 180.0,
+	}
+	for _, th := range tubeAngles {
+		ct, st := math.Cos(th), math.Sin(th)
+		p0 := math3d.Vec3{X: x0 + 0.19*L, Y: cy + 0.94*ry*ct, Z: cz + 0.94*rz*st}
+		p1 := math3d.Vec3{X: x0 + 0.505*L, Y: cy + 0.93*ry*ct, Z: cz + 0.93*rz*st}
+		p2 := math3d.Vec3{X: x0 + 0.752*L, Y: cy + 0.94*ry*ct, Z: cz + 0.94*rz*st}
+		appendTubeSegment(mb, p0, p1, tubeR, tubeR, 4, compID, panelID)
+		appendTubeSegment(mb, p1, p2, tubeR, tubeR, 4, compID, panelID)
+
+		// Two clamp collars securing each transfer line to the casing.
+		for _, frac := range []float64{0.34, 0.63} {
+			cc := math3d.Vec3{X: x0 + frac*L, Y: cy + 0.935*ry*ct, Z: cz + 0.935*rz*st}
+			appendBox(mb, cc, clampSize*1.2, clampSize, clampSize, compID, panelID)
+		}
+	}
+
+	// Variable Stator Vane (VSV) actuator sync rings along the HPC.
+	vsvR := math.Max(0.013*rMean, 0.003)
+	vsvStations := []struct {
+		xFrac float64
+		rFrac float64
+	}{
+		{xFrac: 0.305, rFrac: 0.87},
+		{xFrac: 0.356, rFrac: 0.85},
+		{xFrac: 0.408, rFrac: 0.84},
+	}
+	for _, st := range vsvStations {
+		appendTorusRing(mb, x0+st.xFrac*L, cy, cz, st.rFrac*ry, st.rFrac*rz, vsvR, 10, 4, compID, panelID)
+	}
+
+	// Port & starboard VSV linkage bars + hydraulic bellcrank actuators.
+	for _, side := range []float64{-1.0, 1.0} {
+		barC := math3d.Vec3{
+			X: x0 + 0.356*L,
+			Y: cy + side*0.89*ry,
+			Z: cz + 0.24*rz,
+		}
+		appendBox(mb, barC, 0.13*L, 0.032*ry, 0.036*rz, compID, panelID)
+
+		actP0 := math3d.Vec3{X: x0 + 0.26*L, Y: cy + side*0.92*ry, Z: cz + 0.24*rz}
+		actP1 := math3d.Vec3{X: x0 + 0.34*L, Y: cy + side*0.90*ry, Z: cz + 0.24*rz}
+		appendTubeSegment(mb, actP0, actP1, 0.026*rMean, 0.022*rMean, 5, compID, panelID)
+	}
+}
+
+// appendAccessoryGearboxAndFADEC builds a contoured ventral cast AGB housing,
+// radial tower shaft, starter-generator drum, dual fuel/hydraulic pump canisters,
+// and a finned FADEC electronics module.
+func appendAccessoryGearboxAndFADEC(
+	mb *MeshBuffer,
+	x0, L, cy, cz, ry, rz float64,
+	compID uint32,
+	panelID *uint32,
+) {
+	rMean := 0.5 * (ry + rz)
+
+	// Contoured ventral cast AGB housing (superellipse saddle under compressor waist).
+	appendLoft(mb, cy, cz-0.88*rz, []axialStation{
+		{x: x0 + 0.19*L, ry: 0.34 * ry, rz: 0.13 * rz, exp: 4},
+		{x: x0 + 0.25*L, ry: 0.48 * ry, rz: 0.18 * rz, exp: 4},
+		{x: x0 + 0.36*L, ry: 0.46 * ry, rz: 0.18 * rz, exp: 4},
+		{x: x0 + 0.43*L, ry: 0.32 * ry, rz: 0.13 * rz, exp: 4},
+	}, 12, compID, panelID)
+
+	// Vertical radial tower shaft driving the AGB from the high-pressure spool.
+	appendTubeSegment(
+		mb,
+		math3d.Vec3{X: x0 + 0.30*L, Y: cy, Z: cz - 0.62*rz},
+		math3d.Vec3{X: x0 + 0.30*L, Y: cy, Z: cz - 0.88*rz},
+		0.075*rMean, 0.085*rMean,
+		8, compID, panelID,
+	)
+
+	// Starter-generator drum mounted on the aft-port pad of the AGB.
+	appendTubeSegment(
+		mb,
+		math3d.Vec3{X: x0 + 0.34*L, Y: cy - 0.34*ry, Z: cz - 0.88*rz},
+		math3d.Vec3{X: x0 + 0.48*L, Y: cy - 0.34*ry, Z: cz - 0.88*rz},
+		0.13*rMean, 0.12*rMean,
+		10, compID, panelID,
+	)
+
+	// Fuel and hydraulic pump canisters on the forward/aft starboard AGB pads.
+	appendTubeSegment(
+		mb,
+		math3d.Vec3{X: x0 + 0.21*L, Y: cy + 0.32*ry, Z: cz - 0.89*rz},
+		math3d.Vec3{X: x0 + 0.31*L, Y: cy + 0.32*ry, Z: cz - 0.89*rz},
+		0.095*rMean, 0.090*rMean,
+		8, compID, panelID,
+	)
+	appendTubeSegment(
+		mb,
+		math3d.Vec3{X: x0 + 0.35*L, Y: cy + 0.30*ry, Z: cz - 0.89*rz},
+		math3d.Vec3{X: x0 + 0.45*L, Y: cy + 0.30*ry, Z: cz - 0.89*rz},
+		0.105*rMean, 0.095*rMean,
+		8, compID, panelID,
+	)
+
+	// Finned FADEC electronics module mounted on the lower-port fan/LPC flank.
+	fadecC := math3d.Vec3{X: x0 + 0.24*L, Y: cy - 0.85*ry, Z: cz - 0.42*rz}
+	fadecL, fadecW, fadecH := 0.13*L, 0.12*ry, 0.34*rz
+	appendBox(mb, fadecC, fadecL, fadecW, fadecH, compID, panelID)
+	for i := 0; i < 4; i++ {
+		zOff := (-0.36 + 0.24*float64(i)) * fadecH
+		finC := math3d.Vec3{
+			X: fadecC.X,
+			Y: fadecC.Y - 0.65*fadecW,
+			Z: fadecC.Z + zOff,
+		}
+		appendBox(mb, finC, 0.92*fadecL, 0.35*fadecW, 0.09*fadecH, compID, panelID)
+	}
+}
+
+// appendNozzleActuatorsAndUnisonRing builds the circumferential unison ring
+// and nRams radial hydraulic nozzle actuator rams driving the exhaust petals.
+func appendNozzleActuatorsAndUnisonRing(
+	mb *MeshBuffer,
+	xStart, xEnd, cy, cz, ry, rz float64,
+	nRams int,
+	compID uint32,
+	panelID *uint32,
+) {
+	nozLen := xEnd - xStart
+	rMean := 0.5 * (ry + rz)
+	xRing := xStart + 0.16*nozLen
+
+	// Circumferential unison ring linking all actuator rams.
+	appendTorusRing(
+		mb, xRing, cy, cz,
+		1.06*ry, 1.06*rz,
+		math.Max(0.022*rMean, 0.004),
+		12, 4,
+		compID, panelID,
+	)
+
+	if nRams < 1 {
+		return
+	}
+	cylR := math.Max(0.028*rMean, 0.005)
+	rodR := math.Max(0.014*rMean, 0.003)
+	xCyl0 := xStart - 0.30*nozLen
+	xRod1 := xStart + 0.42*nozLen
+
+	for i := 0; i < nRams; i++ {
+		th := 2.0 * math.Pi * float64(i) / float64(nRams)
+		ct, st := math.Cos(th), math.Sin(th)
+		p0 := math3d.Vec3{X: xCyl0, Y: cy + 1.06*ry*ct, Z: cz + 1.06*rz*st}
+		pMid := math3d.Vec3{X: xRing, Y: cy + 1.05*ry*ct, Z: cz + 1.05*rz*st}
+		pEnd := math3d.Vec3{X: xRod1, Y: cy + 0.94*ry*ct, Z: cz + 0.94*rz*st}
+		appendTubeSegment(mb, p0, pMid, cylR, cylR*0.95, 4, compID, panelID)
+		appendTubeSegment(mb, pMid, pEnd, rodR, rodR, 4, compID, panelID)
+	}
+}
+
 // appendTurkeyFeatherNozzle builds a convergent-divergent axisymmetric fighter
-// nozzle with overlapping variable turkey-feather petals.
+// nozzle with recessed inner ceramic/Inconel liner, hydraulic actuator rams,
+// unison ring, and overlapping master/slave turkey-feather petals.
 func appendTurkeyFeatherNozzle(
 	mb *MeshBuffer,
 	xStart, xEnd, cy, cz, ry, rz float64,
@@ -569,20 +1008,20 @@ func appendTurkeyFeatherNozzle(
 	compID uint32,
 	panelID *uint32,
 ) {
-	// Inner convergent-divergent core liner.
 	xMid := xStart + 0.55*(xEnd-xStart)
-	appendLoft(mb, cy, cz, []axialStation{
-		{x: xStart, ry: ry * 0.96, rz: rz * 0.96, exp: 2},
-		{x: xMid, ry: ry * 0.78, rz: rz * 0.78, exp: 2},
-		{x: xEnd, ry: ry * 0.70, rz: rz * 0.70, exp: 2},
-	}, nPetals*2, compID, panelID)
+	appendAnnularLoft(mb, cy, cz, []annularStation{
+		{x: xStart, outY: ry * 0.94, outZ: rz * 0.94, inY: ry * 0.84, inZ: rz * 0.84},
+		{x: xMid, outY: ry * 0.78, outZ: rz * 0.78, inY: ry * 0.68, inZ: rz * 0.68},
+		{x: xEnd - 0.04*(xEnd-xStart), outY: ry * 0.72, outZ: rz * 0.72, inY: ry * 0.64, inZ: rz * 0.64},
+	}, 14, compID, panelID)
 
-	// Overlapping articulated external turkey-feather petals.
-	appendPetalRing(mb, xStart, xEnd, cy, cz, ry, rz, 0.76, nPetals, 0.0, false, compID, panelID)
+	appendNozzleActuatorsAndUnisonRing(mb, xStart, xEnd, cy, cz, ry, rz, 10, compID, panelID)
+	appendMasterSlavePetals(mb, xStart, xEnd, cy, cz, ry, rz, 0.76, nPetals, 0.0, false, compID, panelID)
 }
 
 // appendSawtoothNozzle builds a low-observable chevron/sawtooth serrated nozzle
-// (e.g., F135 / XA100) with alternating pointed trailing petals.
+// (e.g., F135 / XA100) with recessed inner liner, hydraulic rams, unison ring,
+// and alternating master/slave pointed trailing petals.
 func appendSawtoothNozzle(
 	mb *MeshBuffer,
 	xStart, xEnd, cy, cz, ry, rz float64,
@@ -591,17 +1030,18 @@ func appendSawtoothNozzle(
 	panelID *uint32,
 ) {
 	xNeck := xStart + 0.52*(xEnd-xStart)
-	appendLoft(mb, cy, cz, []axialStation{
-		{x: xStart, ry: ry * 0.96, rz: rz * 0.96, exp: 2},
-		{x: xNeck, ry: ry * 0.80, rz: rz * 0.80, exp: 2},
-		{x: xEnd - 0.18*(xEnd-xStart), ry: ry * 0.72, rz: rz * 0.72, exp: 2},
-	}, nPetals*2, compID, panelID)
+	appendAnnularLoft(mb, cy, cz, []annularStation{
+		{x: xStart, outY: ry * 0.94, outZ: rz * 0.94, inY: ry * 0.84, inZ: rz * 0.84},
+		{x: xNeck, outY: ry * 0.80, outZ: rz * 0.80, inY: ry * 0.70, inZ: rz * 0.70},
+		{x: xEnd - 0.16*(xEnd-xStart), outY: ry * 0.73, outZ: rz * 0.73, inY: ry * 0.65, inZ: rz * 0.65},
+	}, 14, compID, panelID)
 
-	appendPetalRing(mb, xStart, xEnd, cy, cz, ry, rz, 0.74, nPetals, 0.0, true, compID, panelID)
+	appendNozzleActuatorsAndUnisonRing(mb, xStart, xEnd, cy, cz, ry, rz, 8, compID, panelID)
+	appendMasterSlavePetals(mb, xStart, xEnd, cy, cz, ry, rz, 0.74, nPetals, 0.0, true, compID, panelID)
 }
 
 // appendTVC3DNozzle builds a gimbaled 3D thrust-vectoring nozzle (e.g., AL-41F1S)
-// with a spherical gimbal collar and subtly canted vectoring petals.
+// with a recessed inner liner, hydraulic rams, unison ring, and canted master/slave petals.
 func appendTVC3DNozzle(
 	mb *MeshBuffer,
 	xStart, xEnd, cy, cz, ry, rz float64,
@@ -610,18 +1050,20 @@ func appendTVC3DNozzle(
 	panelID *uint32,
 ) {
 	xGimbal := xStart + 0.25*(xEnd-xStart)
-	appendLoft(mb, cy, cz, []axialStation{
-		{x: xStart, ry: ry * 1.00, rz: rz * 1.00, exp: 2},
-		{x: xGimbal, ry: ry * 0.94, rz: rz * 0.94, exp: 2},
-		{x: xEnd - 0.05*(xEnd-xStart), ry: ry * 0.70, rz: rz * 0.70, exp: 2},
-	}, nPetals*2, compID, panelID)
+	appendAnnularLoft(mb, cy, cz, []annularStation{
+		{x: xStart, outY: ry * 0.98, outZ: rz * 0.98, inY: ry * 0.88, inZ: rz * 0.88},
+		{x: xGimbal, outY: ry * 0.92, outZ: rz * 0.92, inY: ry * 0.82, inZ: rz * 0.82},
+		{x: xEnd - 0.05*(xEnd-xStart), outY: ry * 0.72, outZ: rz * 0.72, inY: ry * 0.63, inZ: rz * 0.63},
+	}, 14, compID, panelID)
 
-	// 6-degree downward pitch cant on the aft petals.
-	appendPetalRing(mb, xGimbal, xEnd, cy, cz, ry*0.94, rz*0.94, 0.74, nPetals, -0.105, false, compID, panelID)
+	appendNozzleActuatorsAndUnisonRing(mb, xStart, xEnd, cy, cz, ry, rz, 10, compID, panelID)
+	// 6-degree downward pitch cant on the aft master/slave petals.
+	appendMasterSlavePetals(mb, xGimbal, xEnd, cy, cz, ry*0.94, rz*0.94, 0.74, nPetals, -0.105, false, compID, panelID)
 }
 
 // appendStealth2DNozzle builds a rectangular 2D pitch-vectoring stealth nozzle
-// (e.g., F119 / F118) with transition duct, upper/lower vectoring wedges, and side cheeks.
+// (e.g., F119 / F118) with transition duct, hydraulic vectoring rams, unison ring,
+// upper/lower vectoring wedges, and side cheeks.
 func appendStealth2DNozzle(
 	mb *MeshBuffer,
 	xStart, xEnd, cy, cz, ry, rz float64,
@@ -634,7 +1076,10 @@ func appendStealth2DNozzle(
 		{x: xStart, ry: ry * 0.96, rz: rz * 0.96, exp: 2},
 		{x: xMid, ry: ry * 0.98, rz: rz * 0.78, exp: 5},
 		{x: xEnd - 0.12*(xEnd-xStart), ry: ry * 0.96, rz: rz * 0.56, exp: 7},
-	}, 20, compID, panelID)
+	}, 18, compID, panelID)
+
+	// 8 radial/pitch-vectoring hydraulic actuator rams + unison ring.
+	appendNozzleActuatorsAndUnisonRing(mb, xStart, xEnd, cy, cz, ry, rz, 8, compID, panelID)
 
 	// Upper and lower tapered 2D vectoring wedges.
 	wedgeLen := xEnd - xMid
@@ -659,11 +1104,40 @@ func appendStealth2DNozzle(
 	}
 }
 
-func appendPetalRing(
+// appendMasterSlavePetals emits nPetals outer master petals and nPetals recessed
+// inner slave seal petals tucked underneath the master edges.
+func appendMasterSlavePetals(
 	mb *MeshBuffer,
 	xStart, xEnd, cy, cz, ry, rz, exitScale float64,
 	nPetals int,
 	cantPitchRad float64,
+	sawtooth bool,
+	compID uint32,
+	panelID *uint32,
+) {
+	thick := math.Max(0.05*math.Min(ry, rz), 0.008)
+	// Outer master petals.
+	appendPetalRing(
+		mb, xStart, xEnd, cy, cz,
+		ry, rz, exitScale,
+		nPetals, 0.0, 0.36, cantPitchRad, sawtooth,
+		compID, panelID,
+	)
+	// Recessed slave seal petals offset by half a pitch.
+	dTheta := 2.0 * math.Pi / float64(nPetals)
+	appendPetalRing(
+		mb, xStart, xEnd-0.06*(xEnd-xStart), cy, cz,
+		ry-0.55*thick, rz-0.55*thick, exitScale*0.98,
+		nPetals, 0.5*dTheta, 0.33, cantPitchRad, sawtooth,
+		compID, panelID,
+	)
+}
+
+func appendPetalRing(
+	mb *MeshBuffer,
+	xStart, xEnd, cy, cz, ry, rz, exitScale float64,
+	nPetals int,
+	thetaOffset, halfSpanFrac, cantPitchRad float64,
 	sawtooth bool,
 	compID uint32,
 	panelID *uint32,
@@ -673,9 +1147,9 @@ func appendPetalRing(
 	dzCant := (xEnd - xStart) * math.Sin(cantPitchRad)
 
 	for i := 0; i < nPetals; i++ {
-		th0 := float64(i)*dTheta - 0.42*dTheta
-		th1 := float64(i)*dTheta + 0.42*dTheta
-		thMid := float64(i) * dTheta
+		thMid := float64(i)*dTheta + thetaOffset
+		th0 := thMid - halfSpanFrac*dTheta
+		th1 := thMid + halfSpanFrac*dTheta
 
 		c0, s0 := math.Cos(th0), math.Sin(th0)
 		c1, s1 := math.Cos(th1), math.Sin(th1)
