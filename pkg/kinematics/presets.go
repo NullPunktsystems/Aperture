@@ -265,13 +265,27 @@ func DefaultRigForModel(m *model.AircraftModel) *RigState {
 				Dimensions:    [3]float64{bayLen, bayW, bayT},
 			})
 
-			// 2D/3D TVC Nozzle petals at engine exit.
+			// 2D/3D TVC Nozzle petals only when explicitly configured (nacelle or stealth/5th-gen/F-16 reference aircraft).
+			hasTVC := false
+			clsLow := strings.ToLower(m.Meta.Classification + " " + m.Meta.ID)
+			if strings.Contains(clsLow, "stealth") || strings.Contains(clsLow, "5g") || strings.Contains(clsLow, "5th") || strings.Contains(clsLow, "tvc") || strings.Contains(clsLow, "f16") || strings.Contains(clsLow, "ref3") {
+				hasTVC = true
+			}
+			for _, tag := range m.Meta.Tags {
+				t := strings.ToLower(tag)
+				if t == "stealth" || t == "5th_gen" || t == "tvc" {
+					hasTVC = true
+				}
+			}
 			nozzleX := fInfo.xMax
 			nozzleY := 0.0
 			nozzleZ := fInfo.centerZAt(fInfo.xMax)
 			nozzleW := clampRange(0.55*fInfo.widthAt(fInfo.xMax), 0.55, 1.25)
 			nozzleSym := false
 			for _, nac := range m.Geometry.Nacelles {
+				if nac.NozzleType == "tvc_2d" {
+					hasTVC = true
+				}
 				if nac.NozzleType == "tvc_2d" || nac.NozzleType == "condi" || nac.Symmetric {
 					nozzleX = nac.OriginCAD.X + nac.Length
 					nozzleY = nac.OriginCAD.Y
@@ -283,21 +297,23 @@ func DefaultRigForModel(m *model.AircraftModel) *RigState {
 					break
 				}
 			}
-			petalLen := clampRange(0.95*nozzleW, 0.65, 1.35)
-			rig.AddPart(MovingPart{
-				ID:            "tvc_nozzle",
-				Name:          "2D/3D TVC Nozzle Petals",
-				Kind:          KindTVCNozzle,
-				ParentCompID:  fInfo.id,
-				HingeOrigin:   math3d.Vec3{X: nozzleX, Y: nozzleY, Z: nozzleZ},
-				HingeAxis:     math3d.Vec3{X: 0, Y: 1, Z: 0},
-				MinAngleDeg:   -20,
-				MaxAngleDeg:   20,
-				DefaultDeg:    0,
-				RateDegPerSec: 60,
-				Symmetric:     nozzleSym,
-				Dimensions:    [3]float64{petalLen, nozzleW, 0.06},
-			})
+			if hasTVC {
+				petalLen := clampRange(0.95*nozzleW, 0.65, 1.35)
+				rig.AddPart(MovingPart{
+					ID:            "tvc_nozzle",
+					Name:          "2D/3D TVC Nozzle Petals",
+					Kind:          KindTVCNozzle,
+					ParentCompID:  fInfo.id,
+					HingeOrigin:   math3d.Vec3{X: nozzleX, Y: nozzleY, Z: nozzleZ},
+					HingeAxis:     math3d.Vec3{X: 0, Y: 1, Z: 0},
+					MinAngleDeg:   -20,
+					MaxAngleDeg:   20,
+					DefaultDeg:    0,
+					RateDegPerSec: 60,
+					Symmetric:     nozzleSym,
+					Dimensions:    [3]float64{petalLen, nozzleW, 0.06},
+				})
+			}
 
 			// Dorsal spine speedbrake aft of canopy.
 			sbX := fInfo.xMin + 0.68*fInfo.length

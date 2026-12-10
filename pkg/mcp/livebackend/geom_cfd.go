@@ -199,8 +199,15 @@ func (lb *LiveBackend) handleFuselageUpsert(ctx context.Context, m *model.Aircra
 	spec := model.FuselageSpec{
 		ID:        id,
 		Name:      name,
+		Role:      strings.TrimSpace(role),
 		OriginCAD: orig,
 		Sections:  secs,
+	}
+	if spec.IsCanopy() {
+		spec.OpenLoop = true
+		spec.OpenArcStartDeg = 0
+		spec.OpenArcEndDeg = 180
+		spec.ShellThicknessM = 0.03
 	}
 	cmd := &model.FuncCommand{
 		CmdID: "fuselage_upsert:" + id,
