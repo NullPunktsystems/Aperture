@@ -111,13 +111,22 @@ type Marker struct {
 	Color    color.RGBA
 }
 
-// GizmoState configures an interactive 3D XYZ translation gizmo rendered on top
+// GizmoMode selects the active 3D manipulator tool (translate vs scale).
+type GizmoMode uint8
+
+const (
+	GizmoTranslate GizmoMode = iota
+	GizmoScale
+)
+
+// GizmoState configures an interactive 3D XYZ gizmo rendered on top
 // of the scene for direct CAD component manipulation.
 type GizmoState struct {
 	Visible    bool
 	Origin     math3d.Vec3
 	Scale      float64 // Axis length in CAD meters (auto-scaled if <= 0)
 	ActiveAxis int     // -1 = none, 0 = X, 1 = Y, 2 = Z
+	Mode       GizmoMode
 }
 
 // MovingPartMesh represents an articulated aircraft sub-assembly (landing gear,
@@ -133,18 +142,19 @@ type MovingPartMesh struct {
 
 // Scene is an immutable snapshot passed to any 3D renderer backend.
 type Scene struct {
-	Primary       *MeshBuffer
-	Ghost         *MeshBuffer // Optional AI-proposed revision overlay
-	MovingParts   []MovingPartMesh
-	HardwareParts []MovingPartMesh // Internal & external 3D hardware cutaway assemblies
-	Gizmo         *GizmoState
-	ActiveLoop    []math3d.Vec3 // Selected fuselage cross-section loop highlighted in 3D
-	ControlPoints []math3d.Vec3 // Active wing LE/TE root & tip handle points
-	Aero          *AeroOverlay
-	Streamlines   *StreamlineSet
-	VortexSheet   *VortexSheet
-	MachCones     []MachCone
-	Markers       []Marker
+	Primary             *MeshBuffer
+	Ghost               *MeshBuffer // Optional AI-proposed revision overlay
+	MovingParts         []MovingPartMesh
+	HardwareParts       []MovingPartMesh // Internal & external 3D hardware cutaway assemblies
+	Gizmo               *GizmoState
+	StationLoops        [][]math3d.Vec3 // All station cross-section loops of selected fuselage (subtle purple)
+	ActiveLoop          []math3d.Vec3   // Selected fuselage cross-section loop highlighted in 3D (bright magenta)
+	ControlPoints       []math3d.Vec3   // Active wing LE/TE root & tip handle points
+	Aero                *AeroOverlay
+	Streamlines         *StreamlineSet
+	VortexSheet         *VortexSheet
+	MachCones           []MachCone
+	Markers             []Marker
 	SelectedComp        uint32
 	Livery              *livery.LiverySpec // Optional exterior materials, paint scheme & decals
 	CompNames           map[uint32]string  // Optional componentID -> role/name map for livery lookup
@@ -317,9 +327,42 @@ func signPow(x, p float64) float64 {
 	return math.Pow(x, p)
 }
 
+func sampleContourYZ(pts [][2]float64, frac float64, closed bool) (float64, float64) {
+	n := len(pts)
+	if n == 0 {
+		return 0, 0
+	}
+	if n == 1 {
+		return pts[0][0], pts[0][1]
+	}
+	if closed {
+		u := math.Mod(frac, 1.0)
+		if u < 0 {
+			u += 1.0
+		}
+		fIdx := u * float64(n)
+		i0 := int(math.Floor(fIdx)) % n
+		i1 := (i0 + 1) % n
+		t := fIdx - math.Floor(fIdx)
+		return pts[i0][0] + t*(pts[i1][0]-pts[i0][0]), pts[i0][1] + t*(pts[i1][1]-pts[i0][1])
+	}
+	u := math.Max(0, math.Min(1, frac))
+	fIdx := u * float64(n-1)
+	i0 := int(math.Floor(fIdx))
+	if i0 >= n-1 {
+		return pts[n-1][0], pts[n-1][1]
+	}
+	t := fIdx - float64(i0)
+	return pts[i0][0] + t*(pts[i0+1][0]-pts[i0][0]), pts[i0][1] + t*(pts[i0+1][1]-pts[i0][1])
+}
+
 // EvaluateFuselageSectionPoint computes the local (Y, Z) coordinates on a fuselage
 // cross-section contour at polar angle theta (radians, 0 = +Y right, pi/2 = +Z top).
+// When s.ContourYZ has at least 3 vertices, it smoothly samples the freeform contour.
 func EvaluateFuselageSectionPoint(s model.FuselageSection, theta float64) (float64, float64) {
+	if len(s.ContourYZ) >= 3 {
+		return sampleContourYZ(s.ContourYZ, theta/(2.0*math.Pi), true)
+	}
 	rx := math.Max(s.Width*0.5, 0.005)
 	rz := math.Max(s.Height*0.5, 0.005)
 	ct, st := math.Cos(theta), math.Sin(theta)
@@ -343,9 +386,17 @@ func EvaluateFuselageSectionPoint(s model.FuselageSection, theta float64) (float
 	return rx * signPow(ct, inv), rz * signPow(st, inv)
 }
 
-// BuildFuselageStationLoop builds a closed 3D polyline around the specified fuselage
-// station index with a small outward offset so the glowing magenta (#E879F9) station
-// highlight ring renders crisply over the fuselage skin without z-fighting.
+func evaluateSectionArcPoint(s model.FuselageSection, frac, startRad, endRad float64, open bool) (float64, float64) {
+	if len(s.ContourYZ) >= 3 {
+		return sampleContourYZ(s.ContourYZ, frac, !open)
+	}
+	th := startRad + frac*(endRad-startRad)
+	return EvaluateFuselageSectionPoint(s, th)
+}
+
+// BuildFuselageStationLoop builds a 3D polyline around the specified fuselage
+// station index with a small outward offset so the station highlight ring renders
+// crisply over the fuselage skin without z-fighting.
 func BuildFuselageStationLoop(f model.FuselageSpec, stationIdx, nSeg int) []math3d.Vec3 {
 	if len(f.Sections) == 0 {
 		return nil
@@ -360,6 +411,33 @@ func BuildFuselageStationLoop(f model.FuselageSpec, stationIdx, nSeg int) []math
 	}
 	s := f.Sections[stationIdx]
 	const outwardOffsetM = 0.014
+	open, startDeg, endDeg := f.EffectiveOpenArc(s)
+	if !open && f.IsCanopy() {
+		open, startDeg, endDeg = true, 0.0, 180.0
+	}
+
+	if open {
+		startRad := startDeg * math.Pi / 180.0
+		endRad := endDeg * math.Pi / 180.0
+		pts := make([]math3d.Vec3, nSeg+1)
+		for k := 0; k <= nSeg; k++ {
+			frac := float64(k) / float64(nSeg)
+			y, z := evaluateSectionArcPoint(s, frac, startRad, endRad, true)
+			rad := math.Hypot(y, z)
+			if rad > 1e-6 {
+				scale := (rad + outwardOffsetM) / rad
+				y *= scale
+				z *= scale
+			}
+			pts[k] = math3d.Vec3{
+				X: f.OriginCAD.X + s.StationX,
+				Y: f.OriginCAD.Y + y,
+				Z: f.OriginCAD.Z + s.CenterZ + z,
+			}
+		}
+		return pts
+	}
+
 	pts := make([]math3d.Vec3, nSeg)
 	for k := 0; k < nSeg; k++ {
 		th := 2.0 * math.Pi * float64(k) / float64(nSeg)
@@ -379,40 +457,228 @@ func BuildFuselageStationLoop(f model.FuselageSpec, stationIdx, nSeg int) []math
 	return pts
 }
 
+// BuildAllFuselageStationLoops builds 3D station polylines for every station of f.
+func BuildAllFuselageStationLoops(f model.FuselageSpec, nSeg int) [][]math3d.Vec3 {
+	if len(f.Sections) == 0 {
+		return nil
+	}
+	loops := make([][]math3d.Vec3, len(f.Sections))
+	for i := range f.Sections {
+		loops[i] = BuildFuselageStationLoop(f, i, nSeg)
+	}
+	return loops
+}
+
+func appendOpenShellLoft(
+	mb *MeshBuffer,
+	f model.FuselageSpec,
+	nSeg int,
+	defaultStartDeg, defaultEndDeg float64,
+	compID uint32,
+	panelID *uint32,
+) {
+	thickness := f.ShellThicknessM
+	if thickness <= 0 {
+		thickness = 0.035
+	}
+	buildArcPair := func(s model.FuselageSection) (outer, inner []math3d.Vec3) {
+		open, startDeg, endDeg := f.EffectiveOpenArc(s)
+		if !open {
+			startDeg, endDeg = defaultStartDeg, defaultEndDeg
+		}
+		startRad := startDeg * math.Pi / 180.0
+		endRad := endDeg * math.Pi / 180.0
+		outer = make([]math3d.Vec3, nSeg+1)
+		inner = make([]math3d.Vec3, nSeg+1)
+		for k := 0; k <= nSeg; k++ {
+			frac := float64(k) / float64(nSeg)
+			y, z := evaluateSectionArcPoint(s, frac, startRad, endRad, true)
+			outer[k] = math3d.Vec3{
+				X: f.OriginCAD.X + s.StationX,
+				Y: f.OriginCAD.Y + y,
+				Z: f.OriginCAD.Z + s.CenterZ + z,
+			}
+			rad := math.Hypot(y, z)
+			inset := math.Min(thickness, rad*0.45)
+			iy, iz := y, z
+			if rad > 1e-6 {
+				scale := (rad - inset) / rad
+				iy *= scale
+				iz *= scale
+			}
+			inner[k] = math3d.Vec3{
+				X: f.OriginCAD.X + s.StationX,
+				Y: f.OriginCAD.Y + iy,
+				Z: f.OriginCAD.Z + s.CenterZ + iz,
+			}
+		}
+		return outer, inner
+	}
+
+	prevOut, prevIn := buildArcPair(f.Sections[0])
+	// Front end-cap rim
+	for k := 0; k < nSeg; k++ {
+		appendQuad(mb, prevIn[k], prevIn[k+1], prevOut[k+1], prevOut[k], compID, panelID)
+	}
+	for i := 1; i < len(f.Sections); i++ {
+		curOut, curIn := buildArcPair(f.Sections[i])
+		for k := 0; k < nSeg; k++ {
+			// Outer skin (outward CCW)
+			appendQuad(mb, prevOut[k], prevOut[k+1], curOut[k+1], curOut[k], compID, panelID)
+			// Inner shell (inward CCW)
+			appendQuad(mb, prevIn[k+1], prevIn[k], curIn[k], curIn[k+1], compID, panelID)
+		}
+		// Longitudinal rim caps along the two open edges
+		appendQuad(mb, prevIn[0], prevOut[0], curOut[0], curIn[0], compID, panelID)
+		appendQuad(mb, prevOut[nSeg], prevIn[nSeg], curIn[nSeg], curOut[nSeg], compID, panelID)
+		prevOut, prevIn = curOut, curIn
+	}
+	// Aft end-cap rim
+	for k := 0; k < nSeg; k++ {
+		appendQuad(mb, prevOut[k], prevOut[k+1], prevIn[k+1], prevIn[k], compID, panelID)
+	}
+}
+
+func appendCanopyBox(mb *MeshBuffer, center, size math3d.Vec3, compID uint32, panelID *uint32) {
+	hx, hy, hz := size.X*0.5, size.Y*0.5, size.Z*0.5
+	v000 := math3d.Vec3{X: center.X - hx, Y: center.Y - hy, Z: center.Z - hz}
+	v100 := math3d.Vec3{X: center.X + hx, Y: center.Y - hy, Z: center.Z - hz}
+	v110 := math3d.Vec3{X: center.X + hx, Y: center.Y + hy, Z: center.Z - hz}
+	v010 := math3d.Vec3{X: center.X - hx, Y: center.Y + hy, Z: center.Z - hz}
+	v001 := math3d.Vec3{X: center.X - hx, Y: center.Y - hy, Z: center.Z + hz}
+	v101 := math3d.Vec3{X: center.X + hx, Y: center.Y - hy, Z: center.Z + hz}
+	v111 := math3d.Vec3{X: center.X + hx, Y: center.Y + hy, Z: center.Z + hz}
+	v011 := math3d.Vec3{X: center.X - hx, Y: center.Y + hy, Z: center.Z + hz}
+
+	appendQuad(mb, v001, v101, v111, v011, compID, panelID) // +Z top
+	appendQuad(mb, v000, v010, v110, v100, compID, panelID) // -Z bottom
+	appendQuad(mb, v100, v110, v111, v101, compID, panelID) // +X aft
+	appendQuad(mb, v010, v000, v001, v011, compID, panelID) // -X front
+	appendQuad(mb, v010, v011, v111, v110, compID, panelID) // +Y right
+	appendQuad(mb, v000, v100, v101, v001, compID, panelID) // -Y left
+}
+
+func appendCanopyFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID *uint32) {
+	// 1. Hollow open-bottom glass arch shell (0..180 deg top arch, 18 segments)
+	canopyShell := f
+	if canopyShell.ShellThicknessM <= 0 {
+		canopyShell.ShellThicknessM = 0.025
+	}
+	appendOpenShellLoft(mb, canopyShell, 18, 0.0, 180.0, compID, panelID)
+
+	// Compute longitudinal bounds and peak cross-section dimensions for interior cockpit tub.
+	xMin := f.OriginCAD.X + f.Sections[0].StationX
+	xMax := f.OriginCAD.X + f.Sections[len(f.Sections)-1].StationX
+	length := xMax - xMin
+	if length < 0.2 {
+		return
+	}
+	var maxW, maxH, refZ float64
+	for _, s := range f.Sections {
+		if s.Width > maxW {
+			maxW = s.Width
+		}
+		if s.Height > maxH {
+			maxH = s.Height
+			refZ = f.OriginCAD.Z + s.CenterZ
+		}
+	}
+	if maxW < 0.1 || maxH < 0.08 {
+		return
+	}
+	cy := f.OriginCAD.Y
+
+	// 2. Recessed cockpit tub floor & left/right side consoles (strictly within [xMin, xMax]).
+	tubLen := length * 0.72
+	tubCX := xMin + length*0.48
+	tubW := maxW * 0.72
+	tubFloorZ := refZ - maxH*0.14
+	appendCanopyBox(mb, math3d.Vec3{X: tubCX, Y: cy, Z: tubFloorZ}, math3d.Vec3{X: tubLen, Y: tubW, Z: math.Max(0.02, maxH*0.06)}, compID, panelID)
+	consoleW := tubW * 0.16
+	consoleH := maxH * 0.18
+	for _, side := range [2]float64{-1, 1} {
+		appendCanopyBox(
+			mb,
+			math3d.Vec3{X: tubCX, Y: cy + side*(tubW*0.5-consoleW*0.5), Z: tubFloorZ + consoleH*0.5},
+			math3d.Vec3{X: tubLen * 0.92, Y: consoleW, Z: consoleH},
+			compID,
+			panelID,
+		)
+	}
+
+	// 3. Forward glare shield coaming + angled HUD combiner frame.
+	glareX := xMin + length*0.24
+	glareZ := refZ + maxH*0.04
+	appendCanopyBox(mb, math3d.Vec3{X: glareX, Y: cy, Z: glareZ}, math3d.Vec3{X: length * 0.14, Y: tubW * 0.68, Z: maxH * 0.14}, compID, panelID)
+	hudX := glareX - length*0.02
+	hudZ := glareZ + maxH*0.14
+	hudW := tubW * 0.24
+	hudH := maxH * 0.14
+	appendCanopyBox(mb, math3d.Vec3{X: hudX, Y: cy - hudW*0.5, Z: hudZ}, math3d.Vec3{X: 0.015, Y: 0.015, Z: hudH}, compID, panelID)
+	appendCanopyBox(mb, math3d.Vec3{X: hudX, Y: cy + hudW*0.5, Z: hudZ}, math3d.Vec3{X: 0.015, Y: 0.015, Z: hudH}, compID, panelID)
+	appendCanopyBox(mb, math3d.Vec3{X: hudX, Y: cy, Z: hudZ + hudH*0.5}, math3d.Vec3{X: 0.015, Y: hudW, Z: 0.015}, compID, panelID)
+
+	// 4. Reclined ejection seat back, headbox, and pilot helmet silhouette (aft of midpoint).
+	seatX := xMin + length*0.62
+	seatW := tubW * 0.44
+	seatH := maxH * 0.42
+	appendCanopyBox(mb, math3d.Vec3{X: seatX, Y: cy, Z: tubFloorZ + seatH*0.5}, math3d.Vec3{X: length * 0.06, Y: seatW, Z: seatH}, compID, panelID)
+	appendCanopyBox(mb, math3d.Vec3{X: seatX + length*0.02, Y: cy, Z: tubFloorZ + seatH + maxH*0.06}, math3d.Vec3{X: length * 0.05, Y: seatW * 0.65, Z: maxH * 0.12}, compID, panelID)
+	// Pilot torso + helmet silhouette forward of seat back
+	pilotX := seatX - length*0.06
+	appendCanopyBox(mb, math3d.Vec3{X: pilotX, Y: cy, Z: tubFloorZ + seatH*0.42}, math3d.Vec3{X: length * 0.07, Y: seatW * 0.72, Z: seatH * 0.55}, compID, panelID)
+	appendCanopyBox(mb, math3d.Vec3{X: pilotX, Y: cy, Z: tubFloorZ + seatH*0.86}, math3d.Vec3{X: maxH * 0.16, Y: maxH * 0.15, Z: maxH * 0.17}, compID, panelID)
+
+	// 5. Structural canopy arch bows at 34% and 74% chord (avoiding 50% mid-station).
+	for _, bowFrac := range [2]float64{0.34, 0.74} {
+		bowX := xMin + length*bowFrac
+		bowW := maxW * 0.86
+		bowH := maxH * 0.86
+		const bowSegs = 12
+		bowThick := math.Max(0.014, length*0.012)
+		for k := 0; k < bowSegs; k++ {
+			th0 := math.Pi * float64(k) / float64(bowSegs)
+			th1 := math.Pi * float64(k+1) / float64(bowSegs)
+			y0, z0 := bowW*0.5*math.Cos(th0), bowH*0.5*math.Sin(th0)
+			y1, z1 := bowW*0.5*math.Cos(th1), bowH*0.5*math.Sin(th1)
+			p0f := math3d.Vec3{X: bowX - bowThick*0.5, Y: cy + y0, Z: refZ + z0}
+			p1f := math3d.Vec3{X: bowX - bowThick*0.5, Y: cy + y1, Z: refZ + z1}
+			p0a := math3d.Vec3{X: bowX + bowThick*0.5, Y: cy + y0, Z: refZ + z0}
+			p1a := math3d.Vec3{X: bowX + bowThick*0.5, Y: cy + y1, Z: refZ + z1}
+			appendQuad(mb, p0f, p1f, p1a, p0a, compID, panelID)
+		}
+	}
+}
+
 func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID *uint32) {
 	if len(f.Sections) < 2 {
 		return
 	}
-	const nSeg = 16
+	if f.IsCanopy() {
+		appendCanopyFuselage(mb, f, compID, panelID)
+		return
+	}
+
+	anyOpen := f.OpenLoop
+	if !anyOpen {
+		for _, s := range f.Sections {
+			if s.OpenLoop {
+				anyOpen = true
+				break
+			}
+		}
+	}
+	if anyOpen {
+		appendOpenShellLoft(mb, f, 20, 180.0, 360.0, compID, panelID)
+		return
+	}
+
+	const nSeg = 24
 	ring := func(s model.FuselageSection) [nSeg]math3d.Vec3 {
 		var pts [nSeg]math3d.Vec3
-		rx := math.Max(s.Width*0.5, 0.005)
-		rz := math.Max(s.Height*0.5, 0.005)
 		for k := 0; k < nSeg; k++ {
 			th := 2.0 * math.Pi * float64(k) / float64(nSeg)
-			ct, st := math.Cos(th), math.Sin(th)
-			exp := s.ExpTop
-			if st < 0 {
-				exp = s.ExpBot
-			}
-			if exp <= 0 {
-				exp = 2.0
-			}
-			var y, z float64
-			if s.Shape == "chine" {
-				exp = math.Max(1.0, exp)
-				y = rx * ct
-				mag := math.Max(0, 1.0-math.Pow(math.Abs(ct), exp))
-				if st < 0 {
-					z = -rz * mag
-				} else {
-					z = rz * mag
-				}
-			} else {
-				inv := 2.0 / exp
-				y = rx * signPow(ct, inv)
-				z = rz * signPow(st, inv)
-			}
+			y, z := EvaluateFuselageSectionPoint(s, th)
 			pts[k] = math3d.Vec3{
 				X: f.OriginCAD.X + s.StationX,
 				Y: f.OriginCAD.Y + y,
@@ -486,17 +752,16 @@ func appendWing(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32
 			if math.Abs(sweep) < 1e-12 && math.Abs(s0.SweepRad) >= 1e-12 {
 				sweep = s0.SweepRad
 			}
+			const maxSweepRad = 88.0 * math.Pi / 180.0
+			sweep = math.Max(-maxSweepRad, math.Min(maxSweepRad, sweep))
 			sweepFrac := s1.SweepFrac
-			if sweepFrac == 0 {
-				sweepFrac = 0.25
-			}
 			dx := ds*math.Tan(sweep) + sweepFrac*(s0.Chord-s1.Chord)
 			sinD, cosD := math.Sincos(dihedrals[i+1])
 			dy := ds * cosD
 			dz := ds * sinD
 
-			x0, y0, z0 := xLE, yLE, zLE
-			x1, y1, z1 := xLE+dx, yLE+sign*dy, zLE+dz
+			x0, y0, z0 := xLE+s0.OffsetCAD.X, yLE+sign*s0.OffsetCAD.Y, zLE+s0.OffsetCAD.Z
+			x1, y1, z1 := xLE+dx+s1.OffsetCAD.X, yLE+sign*(dy+s1.OffsetCAD.Y), zLE+dz+s1.OffsetCAD.Z
 
 			t0 := math.Max(s0.Chord*0.10, 0.04) * 0.5
 			t1 := math.Max(s1.Chord*0.10, 0.04) * 0.5
@@ -527,7 +792,7 @@ func appendWing(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32
 				appendQuad(mb, le0, mid0L, mid1L, le1, compID, panelID)
 				appendQuad(mb, mid0L, te0, te1, mid1L, compID, panelID)
 			}
-			xLE, yLE, zLE = x1, y1, z1
+			xLE, yLE, zLE = xLE+dx, yLE+sign*dy, zLE+dz
 		}
 	}
 }

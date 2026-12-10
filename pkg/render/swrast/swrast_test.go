@@ -876,3 +876,56 @@ func BenchmarkSSAA2x1280x720(b *testing.B) {
 		Render(fb, sc, opts)
 	}
 }
+
+func TestEmptySceneGridAndScaleGizmo(t *testing.T) {
+	t.Parallel()
+	const w, h = 320, 200
+	cam := camera.DefaultIso()
+	opts := Options{
+		Width:     w,
+		Height:    h,
+		Camera:    cam,
+		Shading:   ShadingMatte,
+		DarkTheme: true,
+	}
+
+	fbEmpty := NewFramebuffer(w, h)
+	Render(fbEmpty, &scene.Scene{
+		StationLoops: [][]math3d.Vec3{
+			{{X: 0, Y: 1, Z: 0}, {X: 0, Y: 0, Z: 1}, {X: 0, Y: -1, Z: 0}},
+		},
+	}, opts)
+
+	fbNil := NewFramebuffer(w, h)
+	Render(fbNil, nil, opts)
+
+	// Empty scene with floor grid + station loop must differ from a pure nil-scene background.
+	var diff int
+	for i := 0; i < len(fbEmpty.Image.Pix); i += 4 {
+		if fbEmpty.Image.Pix[i] != fbNil.Image.Pix[i] ||
+			fbEmpty.Image.Pix[i+1] != fbNil.Image.Pix[i+1] ||
+			fbEmpty.Image.Pix[i+2] != fbNil.Image.Pix[i+2] {
+			diff++
+		}
+	}
+	if diff < 100 {
+		t.Fatalf("expected empty scene to draw ground grid lines, got only %d differing pixels", diff)
+	}
+
+	// Scale gizmo must render cleanly and stamp gizmo pick IDs.
+	fbScale := NewFramebuffer(w, h)
+	Render(fbScale, &scene.Scene{
+		Gizmo: &scene.GizmoState{Visible: true, Mode: scene.GizmoScale},
+	}, opts)
+	var gizmoHits int
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			if c, _ := fbScale.PickAt(x, y); c == pick.CompGizmoX || c == pick.CompGizmoY || c == pick.CompGizmoZ {
+				gizmoHits++
+			}
+		}
+	}
+	if gizmoHits < 50 {
+		t.Fatalf("expected >= 50 scale gizmo pick pixels, got %d", gizmoHits)
+	}
+}

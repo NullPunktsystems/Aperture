@@ -74,6 +74,24 @@ func colormapID(name string) int32 {
 	}
 }
 
+func isBlankLivery(liv *livery.LiverySpec) bool {
+	if liv == nil {
+		return true
+	}
+	id := strings.ToLower(strings.TrimSpace(liv.ID))
+	if id == "blank" || id == "primer" || id == "bare" {
+		return true
+	}
+	return id == "" && len(liv.Decals) == 0
+}
+
+func defaultEmptyGridBBox() math3d.BBox3 {
+	return math3d.BBox3{
+		Min: math3d.Vec3{X: -6, Y: -6, Z: 0},
+		Max: math3d.Vec3{X: 6, Y: 6, Z: 0},
+	}
+}
+
 func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry {
 	var out builtSceneGeometry
 	if s == nil {
@@ -105,11 +123,12 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 		}
 	} else {
 		var liv *livery.LiverySpec
-		if opts.Shading == swrast.ShadingMatte {
+		if opts.Shading == swrast.ShadingMatte && !isBlankLivery(s.Livery) {
 			liv = s.Livery
 		}
 		var primaryBBox math3d.BBox3
-		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
+		emptyPrimary := s.Primary == nil || s.Primary.TriangleCount() == 0
+		if !emptyPrimary {
 			primaryBBox = s.Primary.BBox
 			start := len(out.opaqueVerts)
 			out.opaqueVerts = appendPrimaryVerts(out.opaqueVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, liv, s.CompNames, opts, false)
@@ -122,7 +141,7 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 			if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {
 				continue
 			}
-			if !hp.External && !isExternalHardwareRole(hp.Role) {
+			if !emptyPrimary && !hp.External && !isExternalHardwareRole(hp.Role) {
 				continue
 			}
 			start := len(out.opaqueVerts)
@@ -172,6 +191,8 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 	if s.Primary != nil && !s.Primary.BBox.IsEmpty() {
 		out.gridLines, out.gridCenter = buildGroundGridLines(s.Primary.BBox, opts.DarkTheme)
 		out.translucentVerts = appendGroundShadowQuad(out.translucentVerts, s.Primary.BBox, opts.DarkTheme)
+	} else {
+		out.gridLines, out.gridCenter = buildGroundGridLines(defaultEmptyGridBBox(), opts.DarkTheme)
 	}
 
 	if s.Streamlines != nil && len(s.Streamlines.Offsets) >= 2 {
@@ -190,6 +211,11 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 		}
 	}
 
+	for _, loop := range s.StationLoops {
+		if len(loop) >= 2 {
+			out.overlayLines = appendStationLoopLines(out.overlayLines, loop)
+		}
+	}
 	if len(s.ActiveLoop) >= 2 {
 		out.overlayLines = appendActiveLoopLines(out.overlayLines, s.ActiveLoop)
 	}
@@ -790,7 +816,7 @@ func appendStreamlineLines(dst []lineVertex, sl *scene.StreamlineSet, lut *color
 	return dst
 }
 
-// appendSelectedCreaseLines extracts boundary and sharp crease edges (> 22 deg dihedral)
+// appendSelectedCreaseLines extracts boundary and sharp crease edges (> 50 deg dihedral)
 // of selectedComp and emits a crisp Flyout-style warm amber-gold (#FACC15) outline.
 func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, selectedComp uint32) []lineVertex {
 	if m == nil || selectedComp == 0 || m.TriangleCount() == 0 {
@@ -800,7 +826,7 @@ func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, selectedCo
 	type edgeKey struct{ a, b vKey }
 	type edgeInfo struct {
 		p0, p1 [3]float32
-		n0     [3]float32
+		n0, n1 [3]float32
 		count  int
 		sharp  bool
 	}
@@ -860,11 +886,12 @@ func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, selectedCo
 			ek := edgeKey{a: ka, b: kb}
 			info, ok := edges[ek]
 			if !ok {
-				edges[ek] = &edgeInfo{p0: pa, p1: pb, n0: [3]float32{nx, ny, nz}, count: 1}
+				edges[ek] = &edgeInfo{p0: pa, p1: pb, n0: [3]float32{nx, ny, nz}, n1: [3]float32{nx, ny, nz}, count: 1}
 			} else {
 				info.count++
+				info.n1 = [3]float32{nx, ny, nz}
 				dot := info.n0[0]*nx + info.n0[1]*ny + info.n0[2]*nz
-				if dot < 0.927 { // > ~22 degrees dihedral crease
+				if dot < 0.643 { // > ~50 degrees dihedral crease
 					info.sharp = true
 				}
 			}
@@ -874,13 +901,40 @@ func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, selectedCo
 	const r, g, b, a = float32(250.0 / 255.0), float32(204.0 / 255.0), float32(21.0 / 255.0), float32(0.96)
 	for _, info := range edges {
 		if info.count == 1 || info.sharp {
-			// Offset slightly along face normal (3 mm) to prevent Z-fighting against the surface
-			ox, oy, oz := info.n0[0]*0.004, info.n0[1]*0.004, info.n0[2]*0.004
+			// Offset slightly along the bisector normal to prevent Z-fighting against either face.
+			bx := info.n0[0] + info.n1[0]
+			by := info.n0[1] + info.n1[1]
+			bz := info.n0[2] + info.n1[2]
+			bLen := float32(math.Sqrt(float64(bx*bx + by*by + bz*bz)))
+			if bLen > 1e-4 {
+				bx, by, bz = bx/bLen, by/bLen, bz/bLen
+			} else {
+				bx, by, bz = info.n0[0], info.n0[1], info.n0[2]
+			}
+			ox, oy, oz := bx*0.005, by*0.005, bz*0.005
 			dst = append(dst,
 				lineVertex{info.p0[0] + ox, info.p0[1] + oy, info.p0[2] + oz, r, g, b, a, 0},
 				lineVertex{info.p1[0] + ox, info.p1[1] + oy, info.p1[2] + oz, r, g, b, a, 0},
 			)
 		}
+	}
+	return dst
+}
+
+func appendStationLoopLines(dst []lineVertex, loop []math3d.Vec3) []lineVertex {
+	n := len(loop)
+	segCount := n - 1
+	if n >= 3 {
+		segCount = n
+	}
+	const r, g, b, a = float32(168.0 / 255.0), float32(85.0 / 255.0), float32(247.0 / 255.0), float32(0.35)
+	for i := 0; i < segCount; i++ {
+		p0 := loop[i]
+		p1 := loop[(i+1)%n]
+		dst = append(dst,
+			lineVertex{float32(p0.X), float32(p0.Y), float32(p0.Z), r, g, b, a, 0},
+			lineVertex{float32(p1.X), float32(p1.Y), float32(p1.Z), r, g, b, a, 0},
+		)
 	}
 	return dst
 }
@@ -985,14 +1039,55 @@ func buildGizmoVerts(g *scene.GizmoState, cam camera.State, forPick bool) []gpuV
 				v(b0x, b0y, b0z, n0x, n0y, n0z), v(t1x, t1y, t1z, n1x, n1y, n1z), v(b1x, b1y, b1z, n1x, n1y, n1z),
 			)
 
-			cb0x, cb0y, cb0z := baseCX+n0x*coneR, baseCY+n0y*coneR, baseCZ+n0z*coneR
-			cb1x, cb1y, cb1z := baseCX+n1x*coneR, baseCY+n1y*coneR, baseCZ+n1z*coneR
-			cn0x, cn0y, cn0z := n0x*0.92+a.ax*0.39, n0y*0.92+a.ay*0.39, n0z*0.92+a.az*0.39
-			cn1x, cn1y, cn1z := n1x*0.92+a.ax*0.39, n1y*0.92+a.ay*0.39, n1z*0.92+a.az*0.39
-			verts = append(verts,
-				v(cb0x, cb0y, cb0z, cn0x, cn0y, cn0z), v(tipX, tipY, tipZ, a.ax, a.ay, a.az), v(cb1x, cb1y, cb1z, cn1x, cn1y, cn1z),
-				v(baseCX, baseCY, baseCZ, -a.ax, -a.ay, -a.az), v(cb1x, cb1y, cb1z, -a.ax, -a.ay, -a.az), v(cb0x, cb0y, cb0z, -a.ax, -a.ay, -a.az),
-			)
+			if g.Mode != scene.GizmoScale {
+				cb0x, cb0y, cb0z := baseCX+n0x*coneR, baseCY+n0y*coneR, baseCZ+n0z*coneR
+				cb1x, cb1y, cb1z := baseCX+n1x*coneR, baseCY+n1y*coneR, baseCZ+n1z*coneR
+				cn0x, cn0y, cn0z := n0x*0.92+a.ax*0.39, n0y*0.92+a.ay*0.39, n0z*0.92+a.az*0.39
+				cn1x, cn1y, cn1z := n1x*0.92+a.ax*0.39, n1y*0.92+a.ay*0.39, n1z*0.92+a.az*0.39
+				verts = append(verts,
+					v(cb0x, cb0y, cb0z, cn0x, cn0y, cn0z), v(tipX, tipY, tipZ, a.ax, a.ay, a.az), v(cb1x, cb1y, cb1z, cn1x, cn1y, cn1z),
+					v(baseCX, baseCY, baseCZ, -a.ax, -a.ay, -a.az), v(cb1x, cb1y, cb1z, -a.ax, -a.ay, -a.az), v(cb0x, cb0y, cb0z, -a.ax, -a.ay, -a.az),
+				)
+			}
+		}
+
+		if g.Mode == scene.GizmoScale {
+			halfC := float32(0.055) * scale
+			if forPick {
+				halfC *= 1.6
+			}
+			ccx := baseCX + a.ax*halfC
+			ccy := baseCY + a.ay*halfC
+			ccz := baseCZ + a.az*halfC
+			pt := func(da, du, dv float32) (float32, float32, float32) {
+				return ccx + a.ax*da + a.ux*du + a.vx*dv,
+					ccy + a.ay*da + a.uy*du + a.vy*dv,
+					ccz + a.az*da + a.uz*du + a.vz*dv
+			}
+			v := func(px, py, pz, nx, ny, nz float32) gpuVertex {
+				return gpuVertex{px, py, pz, nx, ny, nz, rB, gB, bB, 1.0, -1.0, 0.35, 1.35, 0, rB, gB, bB, 0.25, pid}
+			}
+			addCubeQuad := func(p0x, p0y, p0z, p1x, p1y, p1z, p2x, p2y, p2z, p3x, p3y, p3z, nx, ny, nz float32) {
+				verts = append(verts,
+					v(p0x, p0y, p0z, nx, ny, nz), v(p1x, p1y, p1z, nx, ny, nz), v(p2x, p2y, p2z, nx, ny, nz),
+					v(p0x, p0y, p0z, nx, ny, nz), v(p2x, p2y, p2z, nx, ny, nz), v(p3x, p3y, p3z, nx, ny, nz),
+				)
+			}
+			c000x, c000y, c000z := pt(-halfC, -halfC, -halfC)
+			c100x, c100y, c100z := pt(halfC, -halfC, -halfC)
+			c110x, c110y, c110z := pt(halfC, halfC, -halfC)
+			c010x, c010y, c010z := pt(-halfC, halfC, -halfC)
+			c001x, c001y, c001z := pt(-halfC, -halfC, halfC)
+			c101x, c101y, c101z := pt(halfC, -halfC, halfC)
+			c111x, c111y, c111z := pt(halfC, halfC, halfC)
+			c011x, c011y, c011z := pt(-halfC, halfC, halfC)
+
+			addCubeQuad(c100x, c100y, c100z, c110x, c110y, c110z, c111x, c111y, c111z, c101x, c101y, c101z, a.ax, a.ay, a.az)
+			addCubeQuad(c010x, c010y, c010z, c000x, c000y, c000z, c001x, c001y, c001z, c011x, c011y, c011z, -a.ax, -a.ay, -a.az)
+			addCubeQuad(c010x, c010y, c010z, c011x, c011y, c011z, c111x, c111y, c111z, c110x, c110y, c110z, a.ux, a.uy, a.uz)
+			addCubeQuad(c000x, c000y, c000z, c100x, c100y, c100z, c101x, c101y, c101z, c001x, c001y, c001z, -a.ux, -a.uy, -a.uz)
+			addCubeQuad(c001x, c001y, c001z, c101x, c101y, c101z, c111x, c111y, c111z, c011x, c011y, c011z, a.vx, a.vy, a.vz)
+			addCubeQuad(c000x, c000y, c000z, c010x, c010y, c010z, c110x, c110y, c110z, c100x, c100y, c100z, -a.vx, -a.vy, -a.vz)
 		}
 	}
 
