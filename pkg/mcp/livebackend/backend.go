@@ -1,8 +1,9 @@
 // Package livebackend wires all real AeroSym engineering kernels (pkg/geom,
 // pkg/atmo, pkg/aero, pkg/prop, pkg/mass, pkg/structures, pkg/flight, pkg/fcs,
 // pkg/mission, pkg/render, pkg/plot, pkg/blueprint, pkg/mdao, pkg/refdata,
-// pkg/storage) into mcp.EngineBackend so all 76 MCP tools and aerosym-cli
-// execute real aerospace engineering physics and production TDP exports.
+// pkg/storage, pkg/kinematics, pkg/allowables, pkg/plm) into mcp.EngineBackend
+// so all 84 MCP tools and aerosym-cli execute real aerospace engineering physics
+// and production TDP exports.
 package livebackend
 
 import (
@@ -26,9 +27,11 @@ import (
 	geomio "github.com/cinderflaer/aerosym/pkg/geom/io"
 	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
 	"github.com/cinderflaer/aerosym/pkg/geom/nurbs"
+	"github.com/cinderflaer/aerosym/pkg/kinematics"
 	"github.com/cinderflaer/aerosym/pkg/livery"
 	"github.com/cinderflaer/aerosym/pkg/mcp"
 	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aerosym/pkg/plm"
 	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
 	"github.com/cinderflaer/aerosym/pkg/refdata"
 	"github.com/cinderflaer/aerosym/pkg/storage"
@@ -38,13 +41,16 @@ import (
 type LiveBackend struct {
 	*mcp.HeadlessBackend
 
-	mu           sync.RWMutex
-	lastTrim     map[string]any
-	lastEigen    map[string]any
-	lastVLM      *l2.Solution
-	lastAeroDB   map[string]any
-	revModels    map[model.RevisionID]*model.AircraftModel
-	activeLivery *livery.LiverySpec
+	mu              sync.RWMutex
+	lastTrim        map[string]any
+	lastEigen       map[string]any
+	lastVLM         *l2.Solution
+	lastAeroDB      map[string]any
+	revModels       map[model.RevisionID]*model.AircraftModel
+	activeLivery    *livery.LiverySpec
+	activeRig       *kinematics.RigState
+	ecnStore        *plm.ECNStore
+	lastVerifiedRev model.RevisionID
 }
 
 // New creates a fully wired LiveBackend.
@@ -52,6 +58,7 @@ func New() *LiveBackend {
 	lb := &LiveBackend{
 		HeadlessBackend: mcp.NewHeadlessBackend(),
 		revModels:       make(map[model.RevisionID]*model.AircraftModel),
+		ecnStore:        plm.NewECNStore(),
 	}
 	lb.SetExtensionHandler(lb.dispatch)
 	if cur, _, err := lb.CurrentModel(context.Background()); err == nil {
@@ -81,6 +88,7 @@ func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, 
 		if err == nil {
 			lb.recordRevisionModel(cur)
 			lb.setActiveLivery(nil)
+			lb.setActiveRig(nil)
 		}
 		return cur, err
 	}
@@ -105,6 +113,7 @@ func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, 
 		if err == nil {
 			lb.recordRevisionModel(cur)
 			lb.setActiveLivery(nil)
+			lb.setActiveRig(nil)
 		}
 		return cur, err
 	}
@@ -281,6 +290,24 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 		return lb.handleLiveryApplyPreset(ctx, m, args)
 	case "livery_add_logo_decal":
 		return lb.handleLiveryAddLogoDecal(ctx, m, args)
+
+	// Blank-Scratch Modeling, Kinematics, MMPDS Allowables & PLM
+	case "aircraft_new_blank":
+		return lb.handleAircraftNewBlank(ctx, m, args)
+	case "kinematics_list":
+		return lb.handleKinematicsList(ctx, m, args)
+	case "kinematics_upsert_part":
+		return lb.handleKinematicsUpsertPart(ctx, m, args)
+	case "kinematics_set_deflection":
+		return lb.handleKinematicsSetDeflection(ctx, m, args)
+	case "kinematics_check_clash":
+		return lb.handleKinematicsCheckClash(ctx, m, args)
+	case "allowables_query":
+		return lb.handleAllowablesQuery(ctx, m, args)
+	case "plm_requirements_verify":
+		return lb.handlePLMRequirementsVerify(ctx, m, args)
+	case "plm_ecn_create":
+		return lb.handlePLMECNCreate(ctx, m, args)
 	}
 	return nil, nil
 }

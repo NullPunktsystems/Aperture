@@ -21,20 +21,21 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/mcp/livebackend"
 )
 
-// TestAll76MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 76 registered
+// TestAll84MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 84 registered
 // AeroSym MCP tools over real JSON-RPC 2.0 requests against LiveBackend,
 // asserting zero errors, zero "backend_wire_pending" stubs, valid physics/CAD
 // outputs, decoded PNG/SVG visuals with PBR livery & logos, coupled TDP ZIP,
 // SU2/OpenFOAM CFD case exports, all 6 radar/stealth tools, all 5
 // app-debugging tools, all 4 GPU evolution/SIMP tools, all 5
-// competitor-parity tools, and all 4 material & livery tools.
-func TestAll76MCPToolsLiveBackend(t *testing.T) {
+// competitor-parity tools, all 4 material & livery tools, and all 8
+// blank-scratch modeling, kinematics, MMPDS allowables & PLM tools.
+func TestAll84MCPToolsLiveBackend(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 	srv := mcp.NewServer(mcp.ServerConfig{Backend: livebackend.New()})
 	defer srv.Shutdown()
 
-	// 0. Verify tools/list returns all 76 tools
+	// 0. Verify tools/list returns all 84 tools
 	listResp := srv.HandleRequest(ctx, &mcp.Request{
 		JSONRPC: "2.0",
 		ID:      json.RawMessage(`1`),
@@ -45,11 +46,11 @@ func TestAll76MCPToolsLiveBackend(t *testing.T) {
 	}
 	listMap := listResp.Result.(map[string]any)
 	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
-	if len(descriptors) != 76 {
-		t.Fatalf("expected 76 registered MCP tools, got %d", len(descriptors))
+	if len(descriptors) != 84 {
+		t.Fatalf("expected 84 registered MCP tools, got %d", len(descriptors))
 	}
 
-	called := make(map[string]bool, 76)
+	called := make(map[string]bool, 84)
 	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
 		t.Helper()
 		ctr := callMCPTool(t, srv, name, args)
@@ -773,7 +774,97 @@ func TestAll76MCPToolsLiveBackend(t *testing.T) {
 	}
 
 	// =========================================================================
-	// Final Completeness Gate: Assert ALL 76 registered tools were exercised!
+	// 15. Blank-Scratch Modeling, Kinematics, MMPDS Allowables & PLM (8)
+	// =========================================================================
+	_, blankOut := call("aircraft_new_blank", map[string]any{
+		"name":      "Scratch Stealth Demonstrator",
+		"class":     "fighter",
+		"rationale": "start blank fighter design from scratch",
+	})
+	if blankOut["wing_count"].(float64) < 1 || blankOut["fuselage_count"].(float64) < 1 || blankOut["moving_part_count"].(float64) < 1 {
+		t.Fatalf("aircraft_new_blank unexpected counts: %+v", blankOut)
+	}
+
+	_, kinListOut := call("kinematics_list", map[string]any{})
+	if kinListOut["part_count"].(float64) < 1 {
+		t.Fatalf("kinematics_list expected >= 1 moving part, got %+v", kinListOut)
+	}
+
+	_, upsertPartOut := call("kinematics_upsert_part", map[string]any{
+		"id":             "custom_speedbrake",
+		"name":           "Dorsal Speedbrake",
+		"kind":           "speedbrake",
+		"hinge_origin_m": []float64{6.5, 0.0, 0.75},
+		"hinge_axis":     []float64{0.0, 1.0, 0.0},
+		"min_angle_deg":  0.0,
+		"max_angle_deg":  55.0,
+		"symmetric":      false,
+		"dimensions_m":   []float64{1.2, 0.8, 0.06},
+	})
+	if upsertPartOut["articulated_mesh_count"].(float64) < 1 {
+		t.Fatalf("kinematics_upsert_part expected articulated meshes, got %+v", upsertPartOut)
+	}
+
+	_, deflOut := call("kinematics_set_deflection", map[string]any{
+		"part_id":         "custom_speedbrake",
+		"angle_deg":       45.0,
+		"animation_phase": 0.5,
+	})
+	pDeltas := deflOut["physics_deltas"].(map[string]any)
+	if pDeltas["delta_cd0"].(float64) <= 0 {
+		t.Fatalf("kinematics_set_deflection expected positive delta_cd0 for deployed speedbrake, got %+v", pDeltas)
+	}
+
+	_, clashOut := call("kinematics_check_clash", map[string]any{
+		"steps": 6.0,
+	})
+	if _, hasClear := clashOut["clear"]; !hasClear {
+		t.Fatalf("kinematics_check_clash missing clear flag: %+v", clashOut)
+	}
+
+	_, allowOut := call("allowables_query", map[string]any{
+		"material_id":        "IM7/8552 CFRP Quasi-Iso",
+		"basis":              "A",
+		"temp_k":             366.0,
+		"wet":                true,
+		"applied_stress_mpa": 220.0,
+		"safety_factor":      1.5,
+		"failure_mode":       "fcy",
+	})
+	allowRec := allowOut["allowable"].(map[string]any)
+	if allowRec["ftu_mpa"].(float64) <= 0 || allowRec["basis"] != "A" {
+		t.Fatalf("allowables_query unexpected result: %+v", allowOut)
+	}
+	if _, hasMoS := allowOut["mos"]; !hasMoS {
+		t.Fatalf("allowables_query missing computed MoS: %+v", allowOut)
+	}
+
+	_, plmVerOut := call("plm_requirements_verify", map[string]any{
+		"class":             "fighter",
+		"baseline_revision": "rev-baseline-0000",
+		"mach_cruise":       1.2,
+		"altitude_m":        12000.0,
+	})
+	plmRep := plmVerOut["report"].(map[string]any)
+	if plmRep["total_count"].(float64) < 5 || plmRep["suspect_count"].(float64) < 1 {
+		t.Fatalf("plm_requirements_verify unexpected report: %+v", plmRep)
+	}
+
+	_, ecnOut := call("plm_ecn_create", map[string]any{
+		"title":          "Add dorsal speedbrake and update wingbox laminate",
+		"description":    "Incorporates dorsal speedbrake mechanism and IM7/8552 CFRP allowables baseline",
+		"rationale":      "REQ-PERF-001 / REQ-STRC-001",
+		"affected_parts": []string{"main_wing", "custom_speedbrake"},
+		"author":         "lead-plm-allow",
+		"transition_to":  "Approved",
+	})
+	ecnRec := ecnOut["ecn"].(map[string]any)
+	if ecnRec["id"] != "ECN-0001" || ecnRec["status"] != "Approved" {
+		t.Fatalf("plm_ecn_create unexpected ECN: %+v", ecnRec)
+	}
+
+	// =========================================================================
+	// Final Completeness Gate: Assert ALL 84 registered tools were exercised!
 	// =========================================================================
 	var missing []string
 	for _, td := range descriptors {
@@ -782,10 +873,10 @@ func TestAll76MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("coverage gap: %d/76 registered tools were NOT tested: %v", len(missing), missing)
+		t.Fatalf("coverage gap: %d/84 registered tools were NOT tested: %v", len(missing), missing)
 	}
-	if len(called) != 76 {
-		t.Fatalf("expected exactly 76 unique tools called, got %d", len(called))
+	if len(called) != 84 {
+		t.Fatalf("expected exactly 84 unique tools called, got %d", len(called))
 	}
 }
 

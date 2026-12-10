@@ -118,7 +118,7 @@ func execOptsProp() map[string]any {
 }
 
 // ToolSchemaRegistry returns the complete, deterministically ordered registry of
-// all 76 AeroSym MCP tools with full JSON Schemas and SI x-unit annotations.
+// all 84 AeroSym MCP tools with full JSON Schemas and SI x-unit annotations.
 func ToolSchemaRegistry() []ToolDescriptor {
 	reg := []ToolDescriptor{
 		// --- 1. Workspace & Revision Tools (6) ---
@@ -1019,6 +1019,98 @@ func ToolSchemaRegistry() []ToolDescriptor {
 				"text":         strProp("Optional text for tail_serial marking"),
 				"png_base64":   strProp("Base64-encoded PNG image for kind=custom_png_logo"),
 				"png_path":     strProp("Local filesystem path to PNG image for kind=custom_png_logo"),
+			}),
+		},
+
+		// --- 15. Blank-Scratch Modeling, Kinematics, MMPDS Allowables & PLM (8) ---
+		{
+			Name: "aircraft_new_blank", Category: "modeling", Risk: RiskMutate,
+			Description: "Create a clean, minimal blank starter aircraft from scratch (1 starter fuselage + 1 symmetric starter wing) via pkg/kinematics and initialize its default moving-parts rig.",
+			InputSchema: objSchema(nil, map[string]any{
+				"name":      strProp("Aircraft name (default 'Untitled Aircraft')"),
+				"class":     enumProp([]string{"fighter", "airliner", "ga", "uav"}, "Aircraft classification for starter proportions (default ga)"),
+				"rationale": strProp("Optional commit rationale"),
+			}),
+		},
+		{
+			Name: "kinematics_list", Category: "kinematics", Risk: RiskRead,
+			Description: "List all moving parts on the active aircraft's kinematics rig, including hinge origins, hinge axes, travel limits, current deflections/deployments, and live aerodynamic/RCS physics deltas.",
+			InputSchema: objSchema(nil, map[string]any{}),
+		},
+		{
+			Name: "kinematics_upsert_part", Category: "kinematics", Risk: RiskMutate,
+			Description: "Create or update an articulated moving part (flap, aileron, elevator, elevon, flaperon, rudder, slat, speedbrake, landing_gear, weapons_bay_door, canopy, tvc_nozzle, swing_wing, prop_rotor) on the active kinematics rig.",
+			InputSchema: objSchema([]string{"id", "kind"}, map[string]any{
+				"id":              strProp("Unique moving-part identifier"),
+				"name":            strProp("Human-readable part name"),
+				"kind":            enumProp([]string{"aileron", "elevator", "elevon", "flaperon", "rudder", "flap", "slat", "speedbrake", "landing_gear", "weapons_bay_door", "canopy", "tvc_nozzle", "swing_wing", "prop_rotor"}, "Moving-part kinematic kind"),
+				"parent_comp_id":  strProp("Parent wing or fuselage component ID"),
+				"hinge_origin_m":  vec3Prop("m", "Hinge pivot origin in CAD frame [X,Y,Z]"),
+				"hinge_axis":      vec3Prop("1", "Unit hinge rotation axis in CAD frame [X,Y,Z]"),
+				"span_start_frac": numProp("1", "Normalized inboard span start fraction [0..1]"),
+				"span_end_frac":   numProp("1", "Normalized outboard span end fraction [0..1]"),
+				"chord_frac":      numProp("1", "Control surface chord fraction [0..1]"),
+				"min_angle_deg":   numProp("deg", "Minimum deflection angle (deg)"),
+				"max_angle_deg":   numProp("deg", "Maximum deflection angle (deg)"),
+				"default_deg":     numProp("deg", "Default neutral angle (deg)"),
+				"rate_deg_per_s":  numProp("deg/s", "Actuator slew rate (deg/s)"),
+				"symmetric":       boolProp("Mirror part symmetrically across Y=0"),
+				"anti_sym":        boolProp("Deflect opposite on port/starboard (e.g. ailerons)"),
+				"dimensions_m":    numArrayProp("m", "Mechanism dimensions [L, W, H/T] or gear [strutL, wheelR, tireW]"),
+			}),
+		},
+		{
+			Name: "kinematics_set_deflection", Category: "kinematics", Risk: RiskMutate,
+			Description: "Set live deflection (deg) or normalized deployment [0..1] for one or more moving parts and return real-time aerodynamic/RCS PhysicsDeltas (DeltaCD0, DeltaCLMax, DeltaRCSdB, TVCPitchMomentNm).",
+			InputSchema: objSchema(nil, map[string]any{
+				"part_id":         strProp("Target moving-part ID (optional if values map is provided)"),
+				"angle_deg":       numProp("deg", "Deflection angle in degrees for part_id"),
+				"travel_01":       numProp("1", "Normalized travel [0..1] (or [-1..1] for bi-directional parts) for part_id"),
+				"values":          map[string]any{"type": "object", "description": "Map of part_id -> angle_deg for batch updates"},
+				"animation_phase": numProp("1", "Optional continuous animation phase in radians"),
+			}),
+		},
+		{
+			Name: "kinematics_check_clash", Category: "kinematics", Risk: RiskCompute,
+			Description: "Run swept-travel kinematic interference and clash detection across [0..1] articulation steps and report any collisions plus live PhysicsDeltas.",
+			InputSchema: objSchema(nil, map[string]any{
+				"steps": numProp("1", "Number of swept travel steps across [0..1] (default 10)"),
+			}),
+		},
+		{
+			Name: "allowables_query", Category: "allowables", Risk: RiskRead,
+			Description: "Query MMPDS-15 / CMH-17 statistical A-Basis (T99/95) or B-Basis (T90/95) material allowables (Ftu, Fty, Fcy, Fsu, Et, Ec) at operating temperature (218..1000 K) and wet/dry environment, with optional statistical Margin of Safety.",
+			InputSchema: objSchema([]string{"material_id"}, map[string]any{
+				"material_id":        strProp("Material ID or spec name (e.g. 'AMS 4045 Al 7075-T6', 'AMS 4037 Al 2024-T3', 'AMS 4911 Ti-6Al-4V', 'IM7/8552 CFRP Quasi-Iso', 'AMS 5596 Inconel 718')"),
+				"basis":              enumProp([]string{"A", "B", "A-Basis", "B-Basis", "T99/95", "T90/95"}, "Statistical basis (default A / T99/95)"),
+				"temp_k":             numProp("K", "Operating temperature in Kelvin [218..1000] (default 294.26 K RTD)"),
+				"wet":                boolProp("Apply elevated-temperature-wet (ETW) environmental knockdown (default false)"),
+				"applied_stress_mpa": numProp("MPa", "Optional applied stress in MPa to compute statistical Margin of Safety"),
+				"safety_factor":      numProp("1", "Optional safety factor for MoS calculation (default 1.5)"),
+				"failure_mode":       enumProp([]string{"ftu", "fty", "fcy", "fsu"}, "Allowable strength mode for MoS calculation (default fty)"),
+			}),
+		},
+		{
+			Name: "plm_requirements_verify", Category: "plm", Risk: RiskCompute,
+			Description: "Evaluate the active aircraft against certification & mission requirements (Performance, Stealth, Structures, Stability, Manufacturing) using live physics solvers, returning PASS/FAIL, margins, compliance %, and revision suspect-link flags.",
+			InputSchema: objSchema(nil, map[string]any{
+				"class":             strProp("Optional aircraft class override: fighter, airliner, ga, uav"),
+				"baseline_revision": strProp("Optional previously verified RevisionID for suspect-link detection"),
+				"mach_cruise":       numProp("1", "Optional cruise Mach override for live evaluation"),
+				"altitude_m":        numProp("m", "Optional cruise altitude in meters"),
+			}),
+		},
+		{
+			Name: "plm_ecn_create", Category: "plm", Risk: RiskMutate,
+			Description: "Create an Engineering Change Notice (ECN-0001, ...) in the PLM governance ledger linked to the current RevisionID and revision diff, with affected BOM parts, optional approval workflow transition, and JSON export.",
+			InputSchema: objSchema([]string{"title"}, map[string]any{
+				"title":          strProp("Short ECN title"),
+				"description":    strProp("Detailed technical change description"),
+				"rationale":      strProp("Engineering justification or requirement ID"),
+				"from_revision":  strProp("Baseline RevisionID (defaults to prior model revision)"),
+				"affected_parts": strArrayProp("List of affected BOM part IDs or component names"),
+				"author":         strProp("ECN author identifier (default chief-engineer)"),
+				"transition_to":  enumProp([]string{"Draft", "InReview", "Approved", "Released"}, "Optional target governance workflow state"),
 			}),
 		},
 	}
