@@ -38,6 +38,8 @@ const (
 	minInteriorStationDimM  = 0.005 // 5 mm minimum interior fuselage station width/height
 	canopyAxialCoverTolM    = 0.02  // 20 mm axial seam tolerance for canopy X coverage
 	canopyLateralAlignTolM  = 0.10  // 100 mm lateral alignment tolerance for canopy sealing
+	floatingStoreMaxGapM    = 0.14  // 140 mm max unpyloned gap below wing/fuselage OML
+	pylonSupportProximityM  = 0.35  // 350 mm max distance to supporting pylon/rail/rack
 )
 
 // BuildabilityReport summarizes the physical buildability & structural feasibility gate.
@@ -326,6 +328,7 @@ func EvaluateBuildability(m *model.AircraftModel, hw *hardware.HardwareLayout) B
 		}
 		if len(hw.Items) > 0 {
 			evaluateHardwarePlumbingRules(m, hw, add)
+			evaluateFloatingExternalStores(m, hw, add)
 		}
 	}
 
@@ -1225,6 +1228,120 @@ func hasFlightControlActuator(hw *hardware.HardwareLayout) bool {
 		}
 	}
 	return false
+}
+
+func evaluateFloatingExternalStores(
+	m *model.AircraftModel,
+	hw *hardware.HardwareLayout,
+	add func(ruleID, category string, sev Severity, compID string, meas, lim float64, unit, msg, hint string),
+) {
+	if m == nil || hw == nil || (len(m.Geometry.Wings) == 0 && len(m.Geometry.Fuselages) == 0) {
+		return
+	}
+
+	pylonBoxes := make([]math3d.BBox3, 0)
+	for _, it := range hw.Items {
+		if !isPylonOrRailHardware(it) {
+			continue
+		}
+		for _, c := range it.InstanceCenters() {
+			pylonBoxes = append(pylonBoxes, hardwareInstanceBBox(it, c))
+		}
+	}
+
+	for _, it := range hw.Items {
+		if it.Mount != hardware.MountExternal || isPylonOrRailHardware(it) || !isExternalSuspendedStore(it) {
+			continue
+		}
+		for _, c := range it.InstanceCenters() {
+			bb := hardwareInstanceBBox(it, c)
+			topPt := math3d.Vec3{X: c.X, Y: c.Y, Z: bb.Max.Z}
+
+			minOMLGap := math.Inf(1)
+			for _, w := range m.Geometry.Wings {
+				if g := pointToWingGap(w, topPt); g < minOMLGap {
+					minOMLGap = g
+				}
+			}
+			for _, f := range m.Geometry.Fuselages {
+				if g := pointToFuselageGap(f, topPt); g < minOMLGap {
+					minOMLGap = g
+				}
+			}
+			if !isFinite(minOMLGap) || minOMLGap <= floatingStoreMaxGapM {
+				continue
+			}
+
+			supported := false
+			for _, pbb := range pylonBoxes {
+				if bboxToBBoxGap(bb, pbb) <= pylonSupportProximityM {
+					supported = true
+					break
+				}
+			}
+			if supported {
+				continue
+			}
+
+			compID := componentLabel(it.ID, it.CatalogID)
+			add(
+				"BUILD-HW-004",
+				"HARDWARE",
+				SeverityWarning,
+				compID,
+				minOMLGap*1000.0,
+				floatingStoreMaxGapM*1000.0,
+				"mm",
+				fmt.Sprintf(
+					"External store %s floats %.0f mm below nearest wing/fuselage OML with no pylon/rail/rack within %.0f mm",
+					compID,
+					minOMLGap*1000.0,
+					pylonSupportProximityM*1000.0,
+				),
+				"Mount a wing_pylon_launcher or lau128_rail above the store to structurally attach it to the wing or fuselage",
+			)
+			break
+		}
+	}
+}
+
+func isPylonOrRailHardware(it hardware.HardwareItem) bool {
+	if e, ok := hardware.Lookup(it.CatalogID); ok {
+		st := strings.ToLower(e.StoreType)
+		if st == "pylon" || st == "missile_rail" || st == "rack" || st == "bomb_rack" {
+			return true
+		}
+	}
+	s := strings.ToLower(it.CatalogID + " " + it.ID + " " + it.Name)
+	return strings.Contains(s, "pylon") || strings.Contains(s, "rail") ||
+		strings.Contains(s, "lau128") || strings.Contains(s, "lau129") ||
+		strings.Contains(s, "bru61") || strings.Contains(s, "rack")
+}
+
+func isExternalSuspendedStore(it hardware.HardwareItem) bool {
+	switch it.Category {
+	case hardware.CategoryWeapons, hardware.CategoryFuel, hardware.CategoryAvionics:
+		return true
+	default:
+		return false
+	}
+}
+
+func hardwareInstanceBBox(it hardware.HardwareItem, c math3d.Vec3) math3d.BBox3 {
+	hx := 0.5 * math.Max(it.LengthM, 0)
+	hy := 0.5 * math.Max(it.WidthM, 0)
+	hz := 0.5 * math.Max(it.HeightM, 0)
+	return math3d.BBox3{
+		Min: math3d.Vec3{X: c.X - hx, Y: c.Y - hy, Z: c.Z - hz},
+		Max: math3d.Vec3{X: c.X + hx, Y: c.Y + hy, Z: c.Z + hz},
+	}
+}
+
+func bboxToBBoxGap(a, b math3d.BBox3) float64 {
+	dx := math.Max(0, math.Max(a.Min.X-b.Max.X, b.Min.X-a.Max.X))
+	dy := math.Max(0, math.Max(a.Min.Y-b.Max.Y, b.Min.Y-a.Max.Y))
+	dz := math.Max(0, math.Max(a.Min.Z-b.Max.Z, b.Min.Z-a.Max.Z))
+	return math.Sqrt(dx*dx + dy*dy + dz*dz)
 }
 
 func hardwareLayoutMassKg(hw *hardware.HardwareLayout) float64 {

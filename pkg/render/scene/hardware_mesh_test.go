@@ -124,8 +124,13 @@ func TestBuildHardwareMeshArchetypes(t *testing.T) {
 		},
 		{
 			name:  "lau128_rail",
-			item:  hardware.HardwareItem{CatalogID: "lau128_rail", Category: hardware.CategoryWeapons, LengthM: 2.75, WidthM: 0.14, HeightM: 0.18},
-			minTr: 40,
+			item:  hardware.HardwareItem{CatalogID: "lau128_rail", Category: hardware.CategoryWeapons, Mount: hardware.MountExternal, LengthM: 2.75, WidthM: 0.14, HeightM: 0.18},
+			minTr: 140,
+		},
+		{
+			name:  "wing_pylon_launcher",
+			item:  hardware.HardwareItem{CatalogID: "wing_pylon_launcher", Category: hardware.CategoryWeapons, Mount: hardware.MountExternal, LengthM: 2.65, WidthM: 0.18, HeightM: 0.36},
+			minTr: 280,
 		},
 		{
 			name:  "sniper_atp",

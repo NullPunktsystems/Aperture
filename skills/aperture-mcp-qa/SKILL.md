@@ -55,7 +55,7 @@ Follow this loop whenever building or modifying an aircraft over MCP:
 ## Blank Starter and Hardware Tool Guarantees
 
 - `aircraft_new_blank` initializes a 0-part blank model (`kinematics.NewBlankAircraft`) with empty hardware (`hardware_count: 0`).
-- `hardware_catalog` searches all 97 OEM/ATA entries (including air intake tunnels, exhaust shrouds, and fuel pipe manifolds) with `category`, `manufacturer`, `ata_chapter`, `store_type`, and free-text `query` filters.
+- `hardware_catalog` searches all 98 OEM/ATA entries (including `wing_pylon_launcher` underwing pylons + LAU-128 slider rails, air intake tunnels, exhaust shrouds, and fuel pipe manifolds) with `category`, `manufacturer`, `ata_chapter`, `store_type`, and free-text `query` filters.
 - `hardware_place_or_move` supports `action="clear_all"` alongside `add`, `move`, `remove`, `set_fuel`, and `set_symmetric`, and returns a coupled engine cycle summary when placing or editing an OEM engine.
 - `engine_configure_cycle` accepts an optional OEM `catalog_id` (for example `f135_pw_100`) to seed thermodynamic cycle parameters, manufacturer metadata, and `nozzle_style` defaults via `hardware.EstimateCycleFromTurbineParams`.
 - `render_cycles_studio` (`Category: "render"`, `Risk: RiskCompute`) renders the active live aircraft, hardware, air tunnels, fuel pipes, and 4,332-tri industrial CAD engines via headless Blender 5.1+ Cycles (`preset`: `studio_dark|hangar_daylight|tarmac_sunset|xray_cutaway`, `width`, `height`, `samples`, temp-contained `output_path`, `yaw_deg`, `pitch_deg`, `return_inline_base64`) and returns `png_path`, `device_used`, `blender_version`, `duration_ms`, and `triangle_count`.
@@ -88,7 +88,7 @@ Runs 11 automated PASS/FAIL usability and CAD kernel checks (7 live IDE interact
 7. `visual_and_energy_sanity`
 8. `blank_empty_check`: verifies `aircraft_new_blank` starts with 0 airframe components and 0 hardware items
 9. `delete_all_zero_ghost_check`: verifies deleting all parts leaves zero ghost meshes, zero hardware items, and clean state
-10. `catalog_spawn_all_categories_check`: verifies all 97 OEM/ATA catalog entries across all 7 categories spawn and couple cleanly
+10. `catalog_spawn_all_categories_check`: verifies all 98 OEM/ATA catalog entries across all 7 categories spawn and couple cleanly
 11. `blueprint_lossless_svg_check`: verifies exported SVG blueprints emit crisp layered vector groups (`outline`, `stations`, `dimensions`, `titleblock`) with no embedded raster fallback
 
 ### Security Guardrails for Human Mode

@@ -61,6 +61,8 @@ func buildHardwareMeshWithEntry(item hardware.HardwareItem, entry hardware.Catal
 		appendJDAMBomb(mb, center, L, W, H, compID, &panelID)
 	case strings.Contains(catID, "drop_tank") || strings.Contains(catID, "370gal") || strings.Contains(catID, "600gal"):
 		appendDropTank(mb, center, L, W, H, compID, &panelID)
+	case strings.Contains(catID, "wing_pylon_launcher") || strings.Contains(catID, "pylon"):
+		appendUnderwingPylonRail(mb, center, L, W, H, compID, &panelID)
 	case strings.Contains(catID, "lau128") || strings.Contains(catID, "lau129") || strings.Contains(catID, "rail"):
 		appendLaunchRail(mb, center, L, W, H, compID, &panelID)
 	case isTargetingPodID(catID):
@@ -654,14 +656,186 @@ func appendDropTank(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint3
 	}
 }
 
-// 3e. LAU-128 / LAU-129 Guided Missile Launch Rail
+// 3e. LAU-128 / LAU-129 Machined Guided Missile Slider Launch Rail
 func appendLaunchRail(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
 	x0 := c.X - 0.5*L
-	appendHWBox(mb, c, math3d.Vec3{X: L * 0.88, Y: W * 0.72, Z: H * 0.65}, compID, panelID)
-	// Forward sloped detent fairing
-	appendOrientedCylinder(mb, math3d.Vec3{X: x0, Y: c.Y, Z: c.Z}, math3d.Vec3{X: x0 + 0.08*L, Y: c.Y, Z: c.Z}, W*0.12, W*0.38, 8, compID, panelID)
-	// Lower T-slot rail flange
-	appendHWBox(mb, math3d.Vec3{X: c.X, Y: c.Y, Z: c.Z - H*0.40}, math3d.Vec3{X: L * 0.92, Y: W, Z: H * 0.18}, compID, panelID)
+
+	// Main machined aluminum rail housing beam.
+	appendHWBox(
+		mb,
+		math3d.Vec3{X: x0 + 0.52*L, Y: c.Y, Z: c.Z + 0.08*H},
+		math3d.Vec3{X: L * 0.80, Y: W * 0.68, Z: H * 0.44},
+		compID,
+		panelID,
+	)
+
+	// Beveled forward aero nose fairing lofted from sharp tip into housing cross-section.
+	noseRings := [][]math3d.Vec3{
+		hwSuperEllipseRing(x0, c.Y, c.Z+0.04*H, W*0.07, H*0.08, 2.2, 12),
+		hwSuperEllipseRing(x0+0.05*L, c.Y, c.Z+0.06*H, W*0.24, H*0.18, 2.6, 12),
+		hwSuperEllipseRing(x0+0.12*L, c.Y, c.Z+0.08*H, W*0.34, H*0.22, 3.0, 12),
+	}
+	appendLoftedRings(mb, noseRings, compID, panelID, true, true)
+
+	// Machined lower T-slot missile slider track: central web + split left/right slider lips.
+	appendHWBox(
+		mb,
+		math3d.Vec3{X: x0 + 0.51*L, Y: c.Y, Z: c.Z - 0.22*H},
+		math3d.Vec3{X: L * 0.86, Y: W * 0.34, Z: H * 0.18},
+		compID,
+		panelID,
+	)
+	for _, side := range [2]float64{-1, 1} {
+		// Upper T-slot rail shoulder lip.
+		appendHWBox(
+			mb,
+			math3d.Vec3{X: x0 + 0.51*L, Y: c.Y + side*W*0.34, Z: c.Z - 0.34*H},
+			math3d.Vec3{X: L * 0.88, Y: W * 0.26, Z: H * 0.14},
+			compID,
+			panelID,
+		)
+		// Lower slider shoe guide flange leaving a crisp central T-slot groove.
+		appendHWBox(
+			mb,
+			math3d.Vec3{X: x0 + 0.51*L, Y: c.Y + side*W*0.28, Z: c.Z - 0.44*H},
+			math3d.Vec3{X: L * 0.88, Y: W * 0.16, Z: H * 0.10},
+			compID,
+			panelID,
+		)
+	}
+
+	// 3 forward/mid/aft structural hanger lugs along the dorsal face.
+	for _, xf := range [3]float64{0.22, 0.50, 0.78} {
+		appendHWBox(
+			mb,
+			math3d.Vec3{X: x0 + xf*L, Y: c.Y, Z: c.Z + 0.39*H},
+			math3d.Vec3{X: L * 0.065, Y: W * 0.44, Z: H * 0.20},
+			compID,
+			panelID,
+		)
+	}
+
+	// Forward and aft lateral sway-brace clamp pads.
+	for _, xf := range [2]float64{0.28, 0.72} {
+		for _, side := range [2]float64{-1, 1} {
+			pTop := math3d.Vec3{X: x0 + xf*L, Y: c.Y + side*W*0.32, Z: c.Z - 0.06*H}
+			pBot := math3d.Vec3{X: x0 + xf*L, Y: c.Y + side*W*0.50, Z: c.Z - 0.28*H}
+			appendOrientedStrut(mb, pTop, pBot, W*0.07, L*0.028, compID, panelID)
+		}
+	}
+
+	// Aft MIL-STD-1760 umbilical connector block.
+	appendHWBox(
+		mb,
+		math3d.Vec3{X: x0 + 0.94*L, Y: c.Y, Z: c.Z + 0.04*H},
+		math3d.Vec3{X: L * 0.10, Y: W * 0.54, Z: H * 0.34},
+		compID,
+		panelID,
+	)
+}
+
+// 3f. Aerodynamic Underwing Weapons Pylon + Integrated LAU-128 Slider Rail
+func appendUnderwingPylonRail(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	x0 := c.X - 0.5*L
+
+	// 1. Upper structural mounting shoe / wing-box saddle flange (bolts cleanly into wing underside).
+	zShoeTop := c.Z + 0.50*H
+	zShoeBot := c.Z + 0.38*H
+	appendHWBox(
+		mb,
+		math3d.Vec3{X: x0 + 0.45*L, Y: c.Y, Z: 0.5 * (zShoeTop + zShoeBot)},
+		math3d.Vec3{X: L * 0.74, Y: W * 0.96, Z: zShoeTop - zShoeBot},
+		compID,
+		panelID,
+	)
+	for _, xf := range [2]float64{0.20, 0.68} {
+		appendHWBox(
+			mb,
+			math3d.Vec3{X: x0 + xf*L, Y: c.Y, Z: zShoeTop - 0.02*H},
+			math3d.Vec3{X: L * 0.09, Y: W * 1.00, Z: H * 0.08},
+			compID,
+			panelID,
+		)
+	}
+
+	// 2. Swept trapezoidal airfoil-cross-section vertical pylon strut (~38 deg LE sweep, beveled TE).
+	zStrutTop := c.Z + 0.40*H
+	zStrutBot := c.Z - 0.14*H
+	strutH := zStrutTop - zStrutBot
+	tanSweep := math.Tan(38.0 * math.Pi / 180.0)
+
+	// Loft bottom -> top with CCW-in-XY airfoil contour so outward normals face cleanly outward.
+	type pylonStation struct {
+		zFrac     float64 // 0 at bottom (rail junction), 1 at top (wing saddle)
+		halfThick float64 // half-width as fraction of W
+	}
+	strutStations := []pylonStation{
+		{0.00, 0.28},
+		{0.25, 0.24},
+		{0.70, 0.27},
+		{1.00, 0.42},
+	}
+	pylonAirfoilRing := func(xLE, xTE, z, halfW float64) []math3d.Vec3 {
+		chord := math.Max(xTE-xLE, 0.05)
+		// Symmetric biconvex/beveled airfoil profile in XY, ordered CCW viewed from +Z.
+		type pt2 struct{ u, v float64 }
+		profile := []pt2{
+			{0.00, 0.00},
+			{0.08, -0.42},
+			{0.22, -0.86},
+			{0.42, -1.00},
+			{0.68, -0.84},
+			{0.88, -0.44},
+			{1.00, -0.06},
+			{1.00, 0.06},
+			{0.88, 0.44},
+			{0.68, 0.84},
+			{0.42, 1.00},
+			{0.22, 0.86},
+			{0.08, 0.42},
+		}
+		ring := make([]math3d.Vec3, len(profile))
+		for i, p := range profile {
+			ring[i] = math3d.Vec3{
+				X: xLE + p.u*chord,
+				Y: c.Y + p.v*halfW,
+				Z: z,
+			}
+		}
+		return ring
+	}
+
+	strutRings := make([][]math3d.Vec3, len(strutStations))
+	for i, st := range strutStations {
+		z := zStrutBot + st.zFrac*strutH
+		dropFromTop := zStrutTop - z
+		xLE := x0 + 0.06*L + dropFromTop*tanSweep
+		xTE := x0 + 0.88*L - (1.0-st.zFrac)*0.04*L
+		strutRings[i] = pylonAirfoilRing(xLE, xTE, z, W*st.halfThick)
+	}
+	appendLoftedRings(mb, strutRings, compID, panelID, true, true)
+
+	// 3. Lower machined LAU-128 missile slider rail with T-slot groove and forward aero nose cone.
+	railH := 0.36 * H
+	railCenter := math3d.Vec3{X: c.X + 0.02*L, Y: c.Y, Z: c.Z - 0.32*H}
+	appendLaunchRail(mb, railCenter, L*0.94, W*0.78, railH, compID, panelID)
+
+	// 4. Dual angled sway-brace clamp arms bracing the suspended store on both sides.
+	for _, xf := range [2]float64{0.34, 0.68} {
+		for _, side := range [2]float64{-1, 1} {
+			pRoot := math3d.Vec3{X: x0 + xf*L, Y: c.Y + side*W*0.24, Z: c.Z - 0.10*H}
+			pTip := math3d.Vec3{X: x0 + xf*L, Y: c.Y + side*W*0.50, Z: c.Z - 0.34*H}
+			appendOrientedStrut(mb, pRoot, pTip, W*0.075, L*0.026, compID, panelID)
+			// Clamping foot pad at tip of sway brace.
+			appendHWBox(
+				mb,
+				pTip,
+				math3d.Vec3{X: L * 0.055, Y: W * 0.14, Z: H * 0.06},
+				compID,
+				panelID,
+			)
+		}
+	}
 }
 
 // 4. Targeting & EW Pods (Sniper ATP, Legion IRST, AN/AAQ-40 EOTS, LITENING G4)

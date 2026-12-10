@@ -782,3 +782,68 @@ func TestEvaluateBuildabilityBUILDGEOM005UnsealedHolesAndCanopySeams(t *testing.
 		}
 	})
 }
+
+func TestEvaluateBuildabilityFloatingExternalStoreAdvisory(t *testing.T) {
+	t.Parallel()
+
+	m, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	missile := hardware.HardwareItem{
+		ID:          "underwing_amraam",
+		CatalogID:   "aim120d_amraam",
+		Name:        "AIM-120D AMRAAM",
+		Category:    hardware.CategoryWeapons,
+		Mount:       hardware.MountExternal,
+		Symmetric:   true,
+		PositionCAD: math3d.Vec3{X: 8.5, Y: 2.6, Z: -0.65},
+		LengthM:     3.66,
+		WidthM:      0.178,
+		HeightM:     0.178,
+		DryMassKg:   152.0,
+	}
+
+	// 1. Floating missile >0.14m below wing with no pylon emits BUILD-HW-004 WARNING (non-blocking).
+	repFloating := dfm.EvaluateBuildability(m, &hardware.HardwareLayout{
+		FuelFraction: 1.0,
+		Items:        []hardware.HardwareItem{missile},
+	})
+	if !repFloating.Buildable {
+		t.Fatalf("expected BUILD-HW-004 to be advisory (Buildable=true), got %+v", repFloating)
+	}
+	if !hasRule(repFloating.Findings, "BUILD-HW-004") {
+		t.Fatalf("expected BUILD-HW-004 warning for floating underwing missile, got %+v", repFloating.Findings)
+	}
+	for _, f := range repFloating.Findings {
+		if f.RuleID == "BUILD-HW-004" && f.Severity != dfm.SeverityWarning {
+			t.Fatalf("expected BUILD-HW-004 severity WARNING, got %s", f.Severity)
+		}
+	}
+
+	// 2. Adding a wing_pylon_launcher directly above the missile clears BUILD-HW-004.
+	pylon := hardware.HardwareItem{
+		ID:          "underwing_pylon",
+		CatalogID:   "wing_pylon_launcher",
+		Name:        "Aerodynamic Underwing Weapons Pylon + LAU-128 Slider Rail",
+		Category:    hardware.CategoryWeapons,
+		Mount:       hardware.MountExternal,
+		Symmetric:   true,
+		PositionCAD: math3d.Vec3{X: 8.5, Y: 2.6, Z: -0.36},
+		LengthM:     2.65,
+		WidthM:      0.18,
+		HeightM:     0.36,
+		DryMassKg:   68.0,
+	}
+	repMounted := dfm.EvaluateBuildability(m, &hardware.HardwareLayout{
+		FuelFraction: 1.0,
+		Items:        []hardware.HardwareItem{pylon, missile},
+	})
+	if !repMounted.Buildable {
+		t.Fatalf("expected aircraft with pylon+missile to be buildable, got %+v", repMounted)
+	}
+	if hasRule(repMounted.Findings, "BUILD-HW-004") {
+		t.Fatalf("expected 0 BUILD-HW-004 warnings when wing_pylon_launcher supports missile, got %+v", repMounted.Findings)
+	}
+}
