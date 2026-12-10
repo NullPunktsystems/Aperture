@@ -1,6 +1,7 @@
 package scene
 
 import (
+	"image/color"
 	"math"
 	"strings"
 
@@ -12,10 +13,22 @@ import (
 // 3D MeshBuffer for a single hardware item centered at center (CAD meters: +X aft,
 // +Y right, +Z up).
 func BuildHardwareMesh(item hardware.HardwareItem, center math3d.Vec3, compID uint32) *MeshBuffer {
-	mb := &MeshBuffer{BBox: math3d.EmptyBBox3()}
+	entry, _ := hardware.Lookup(item.CatalogID)
+	return buildHardwareMeshWithEntry(item, entry, center, compID)
+}
+
+func buildHardwareMeshWithEntry(item hardware.HardwareItem, entry hardware.CatalogEntry, center math3d.Vec3, compID uint32) *MeshBuffer {
 	L := math.Max(item.LengthM, 0.05)
 	W := math.Max(item.WidthM, 0.05)
 	H := math.Max(item.HeightM, 0.05)
+
+	if customPath := strings.TrimSpace(entry.CustomMeshPath); customPath != "" {
+		if customMB, err := LoadCustomHardwareMesh(customPath, math3d.Vec3{X: L, Y: W, Z: H}, center, compID); err == nil && customMB != nil && customMB.TriangleCount() > 0 {
+			return customMB
+		}
+	}
+
+	mb := &MeshBuffer{BBox: math3d.EmptyBBox3()}
 	panelID := uint32(1)
 
 	catID := strings.ToLower(strings.TrimSpace(item.CatalogID))
@@ -46,7 +59,12 @@ func BuildHardwareMesh(item hardware.HardwareItem, center math3d.Vec3, compID ui
 		twinWheel := strings.Contains(catID, "nose")
 		appendLandingGear(mb, center, L, W, H, twinWheel, compID, &panelID)
 	case item.Category == hardware.CategoryEngine:
-		// HOOK: plug in BuildEngineMesh(item, spec, ...) once lead-oem-engines merges
+		single := item
+		single.PositionCAD = center
+		single.Symmetric = false
+		if engMB := BuildEngineMesh(single, entry, compID); engMB != nil && engMB.TriangleCount() > 0 {
+			return engMB
+		}
 		appendTurbofanFallback(mb, center, L, W, H, compID, &panelID)
 	case item.Category == hardware.CategoryInletNozzle:
 		appendInletOrNozzle(mb, center, L, W, H, strings.Contains(catID, "nozzle"), strings.Contains(catID, "2d"), compID, &panelID)
@@ -72,8 +90,29 @@ func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]boo
 	for _, it := range layout.Items {
 		isClash := clashIDs != nil && clashIDs[it.ID]
 		role := hardware.RoleForItem(it, isClash)
+		entry, _ := hardware.Lookup(it.CatalogID)
+
+		if it.Category == hardware.CategoryEngine && strings.TrimSpace(entry.CustomMeshPath) == "" {
+			centers := it.InstanceCenters()
+			for _, c := range centers {
+				single := it
+				single.PositionCAD = c
+				single.Symmetric = false
+				engParts := BuildEngineParts(single, entry, compID)
+				for i := range engParts {
+					if isClash {
+						engParts[i].Role = role
+						engParts[i].Color = color.RGBA{}
+					}
+				}
+				parts = append(parts, engParts...)
+				compID++
+			}
+			continue
+		}
+
 		for _, c := range it.InstanceCenters() {
-			mb := BuildHardwareMesh(it, c, compID)
+			mb := buildHardwareMeshWithEntry(it, entry, c, compID)
 			if mb == nil || mb.TriangleCount() == 0 {
 				continue
 			}

@@ -14,6 +14,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/radar/ram"
 	"github.com/cinderflaer/aperture/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
 
 // WorkspaceKind represents one of Aperture's 5 clean, plain-English top-level workspaces.
@@ -152,10 +153,14 @@ func (c *Controller) IsComputing() bool {
 // rebuilds the 3D scene mesh in <2ms, and schedules heavy physics solvers asynchronously
 // (debounced 150ms) so dragging sliders or 3D gizmos NEVER blocks the UI.
 func (c *Controller) CommitEditInteractive(cmd model.Command) error {
-	if _, _, err := c.Store.Commit(cmd); err != nil {
+	cur, _, err := c.Store.Commit(cmd)
+	if err != nil {
 		return err
 	}
 	c.mu.Lock()
+	c.LiveRig = kinematics.DefaultRigForModel(cur)
+	c.undoStack = append(c.undoStack, editRecord{kind: editKindModel, desc: cmd.Description()})
+	c.redoStack = c.redoStack[:0]
 	c.Activity = append(c.Activity, ActivityEntry{
 		Time:    time.Now(),
 		Source:  "CAD",
@@ -366,37 +371,12 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 }
 
 // buildHardwareSceneMeshes converts a HardwareLayout into 3D scene.MovingPartMesh entries
-// for swrast X-Ray cutaway & external store rendering.
+// for swrast/Vulkan X-Ray cutaway & external store rendering using procedural hardware/engine meshes.
 func buildHardwareSceneMeshes(layout *hardware.HardwareLayout, clashSet map[string]bool) []scene.MovingPartMesh {
 	if layout == nil || len(layout.Items) == 0 {
 		return nil
 	}
-	hwMeshes := hardware.BuildHardwareMeshes(layout, clashSet)
-	out := make([]scene.MovingPartMesh, 0, len(hwMeshes))
-	for _, hm := range hwMeshes {
-		if hm.Mesh == nil {
-			continue
-		}
-		rb := hm.Mesh.ToRenderBuffers()
-		if rb == nil || len(rb.Positions) == 0 || len(rb.Indices) == 0 {
-			continue
-		}
-		mb := &scene.MeshBuffer{
-			Positions:   rb.Positions,
-			Normals:     rb.Normals,
-			Indices:     rb.Indices,
-			ComponentID: rb.ComponentID,
-			PanelID:     rb.PanelID,
-			BBox:        math3d.EmptyBBox3(),
-		}
-		mb.ComputeBBox()
-		out = append(out, scene.MovingPartMesh{
-			Mesh:     mb,
-			Role:     hm.Role,
-			External: hm.Mount == hardware.MountExternal,
-		})
-	}
-	return out
+	return scene.BuildHardwareParts(layout, clashSet)
 }
 
 // defaultPlacementForCatalog picks a sensible initial CAD position and symmetry flag
@@ -465,6 +445,8 @@ func (c *Controller) AddHardwareFromCatalog(catalogID string) (*hardware.Hardwar
 	if c.LiveHardware == nil {
 		c.LiveHardware = hardware.DefaultLayoutForModel(cur)
 	}
+	before := c.LiveHardware.Clone()
+	selBefore := c.SelectedHardwareID
 	it, err := c.LiveHardware.AddFromCatalog(catalogID, "", pos, sym)
 	if err != nil {
 		c.mu.Unlock()
@@ -473,6 +455,19 @@ func (c *Controller) AddHardwareFromCatalog(catalogID string) (*hardware.Hardwar
 	added := *it
 	c.SelectedHardwareID = added.ID
 	c.SelectedComp = 0
+	if len(cur.Geometry.Fuselages) > 0 && added.Mount == hardware.MountInternal {
+		c.ShowRCSOverlay = false
+		c.Shading = swrast.ShadingXRay
+	}
+	c.undoStack = append(c.undoStack, editRecord{
+		kind:      editKindHardware,
+		desc:      fmt.Sprintf("Add %s", added.Name),
+		hwBefore:  before,
+		hwAfter:   c.LiveHardware.Clone(),
+		selBefore: selBefore,
+		selAfter:  added.ID,
+	})
+	c.redoStack = c.redoStack[:0]
 	c.Activity = append(c.Activity, ActivityEntry{
 		Time:    time.Now(),
 		Source:  "HW",
@@ -482,6 +477,65 @@ func (c *Controller) AddHardwareFromCatalog(catalogID string) (*hardware.Hardwar
 
 	c.refreshHardwareCoupling(cur)
 	return &added, nil
+}
+
+// commitHardwareEdit applies a layout mutation with Undo/Redo history and refreshes physics/scene.
+func (c *Controller) commitHardwareEdit(desc string, mut func(*hardware.HardwareLayout) bool, nextSel *string) bool {
+	if mut == nil {
+		return false
+	}
+	cur := c.Store.Snapshot()
+	c.mu.Lock()
+	if c.LiveHardware == nil {
+		c.mu.Unlock()
+		return false
+	}
+	before := c.LiveHardware.Clone()
+	selBefore := c.SelectedHardwareID
+	if !mut(c.LiveHardware) {
+		c.mu.Unlock()
+		return false
+	}
+	selAfter := c.SelectedHardwareID
+	if nextSel != nil && *nextSel != "" {
+		c.SelectedHardwareID = *nextSel
+		c.SelectedComp = 0
+		selAfter = *nextSel
+	}
+	c.undoStack = append(c.undoStack, editRecord{
+		kind:      editKindHardware,
+		desc:      desc,
+		hwBefore:  before,
+		hwAfter:   c.LiveHardware.Clone(),
+		selBefore: selBefore,
+		selAfter:  selAfter,
+	})
+	c.redoStack = c.redoStack[:0]
+	c.Activity = append(c.Activity, ActivityEntry{
+		Time:    time.Now(),
+		Source:  "HW",
+		Message: desc,
+	})
+	c.mu.Unlock()
+
+	c.refreshHardwareCoupling(cur)
+	return true
+}
+
+// UpdateHardwareItem mutates a single hardware item by ID with Undo/Redo support
+// and triggers live hardware packaging, mass/CG, aero/RCS, and 3D scene refresh.
+func (c *Controller) UpdateHardwareItem(id string, mut func(*hardware.HardwareItem)) bool {
+	if id == "" || mut == nil {
+		return false
+	}
+	return c.commitHardwareEdit(fmt.Sprintf("Update hardware %s", id), func(layout *hardware.HardwareLayout) bool {
+		it := layout.Find(id)
+		if it == nil {
+			return false
+		}
+		mut(it)
+		return true
+	}, nil)
 }
 
 // RemoveHardware removes a hardware item by ID, recomputes coupled physics, and rebuilds the 3D scene.

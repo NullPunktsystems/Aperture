@@ -1,7 +1,9 @@
 package scene
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
 	"math"
 	"os"
 	"path/filepath"
@@ -225,21 +227,98 @@ func TestBuildHardwarePartsSymmetricAndClash(t *testing.T) {
 	}
 
 	parts := BuildHardwareParts(layout, map[string]bool{"eng_1": true})
-	if len(parts) != 3 {
-		t.Fatalf("expected 3 parts (2 symmetric missiles + 1 engine), got %d", len(parts))
+	if len(parts) < 4 {
+		t.Fatalf("expected >= 4 parts (2 symmetric missiles + multi-part engine), got %d", len(parts))
 	}
 	if !parts[0].External || !parts[1].External {
 		t.Fatalf("expected external missile twins to have External=true")
 	}
-	if parts[2].External {
-		t.Fatalf("expected internal engine to have External=false")
-	}
-	if parts[2].Role != "hw_clash" {
-		t.Fatalf("clashing engine role = %q, want hw_clash", parts[2].Role)
+	for i := 2; i < len(parts); i++ {
+		if parts[i].External {
+			t.Fatalf("expected internal engine part %d to have External=false", i)
+		}
+		if parts[i].Role != "hw_clash" {
+			t.Fatalf("clashing engine part %d role = %q, want hw_clash", i, parts[i].Role)
+		}
+		if parts[i].Color.A != 0 {
+			t.Fatalf("clashing engine part %d should clear Color override, got %+v", i, parts[i].Color)
+		}
 	}
 	// Mirrored missile should sit on -Y
 	if parts[1].Mesh.BBox.Max.Y >= 0 {
 		t.Fatalf("expected mirrored missile on -Y, got Y=[%.2f, %.2f]", parts[1].Mesh.BBox.Min.Y, parts[1].Mesh.BBox.Max.Y)
+	}
+}
+
+func TestBuildHardwarePartsEngineCatalogAndCustomMeshFallback(t *testing.T) {
+	t.Parallel()
+
+	engineIDs := []string{"f119_pw_100", "ge9x_105b", "pt6a_67", "pegasus_11_61"}
+	for _, catID := range engineIDs {
+		t.Run(catID, func(t *testing.T) {
+			t.Parallel()
+			entry, ok := hardware.Lookup(catID)
+			if !ok {
+				t.Fatalf("expected catalog entry %q", catID)
+			}
+			layout := &hardware.HardwareLayout{
+				Items: []hardware.HardwareItem{{
+					ID:          "eng_" + catID,
+					CatalogID:   catID,
+					Category:    hardware.CategoryEngine,
+					Mount:       entry.Mount,
+					Symmetric:   true,
+					PositionCAD: math3d.Vec3{X: 8.0, Y: 1.5, Z: 0.0},
+					LengthM:     entry.LengthM,
+					WidthM:      entry.WidthM,
+					HeightM:     entry.HeightM,
+				}},
+			}
+			parts := BuildHardwareParts(layout, nil)
+			if len(parts) < 4 {
+				t.Fatalf("%s expected multi-part symmetric engine (>= 4 parts), got %d", catID, len(parts))
+			}
+			compIDs := make(map[uint32]bool)
+			for _, p := range parts {
+				if p.Mesh == nil || p.Mesh.TriangleCount() == 0 {
+					t.Fatalf("%s emitted empty sub-part mesh", catID)
+				}
+				for _, cid := range p.Mesh.ComponentID {
+					compIDs[cid] = true
+				}
+			}
+			if len(compIDs) != 2 {
+				t.Fatalf("%s expected 2 distinct compIDs for symmetric engine twins, got %d (%v)", catID, len(compIDs), compIDs)
+			}
+		})
+	}
+
+	// Custom mesh path load and fallback on missing file
+	dir := t.TempDir()
+	customPath := filepath.Join(dir, "custom_pod.stl")
+	writeBinarySTL(t, customPath, [][3][3]float32{
+		{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}},
+		{{0, 0, 0}, {0, 1, 0}, {0, 0, 1}},
+	})
+	item := hardware.HardwareItem{
+		CatalogID: "custom_test_pod",
+		Category:  hardware.CategoryAvionics,
+		LengthM:   1.2,
+		WidthM:    0.5,
+		HeightM:   0.4,
+	}
+	center := math3d.Vec3{X: 3.0, Y: 0.0, Z: 0.2}
+
+	mbCustom := buildHardwareMeshWithEntry(item, hardware.CatalogEntry{CustomMeshPath: customPath}, center, 1101)
+	assertFiniteMesh(t, mbCustom, 1101)
+	if mbCustom.TriangleCount() != 2 {
+		t.Fatalf("custom STL tri count = %d, want 2", mbCustom.TriangleCount())
+	}
+
+	mbFallback := buildHardwareMeshWithEntry(item, hardware.CatalogEntry{CustomMeshPath: filepath.Join(dir, "missing.stl")}, center, 1102)
+	assertFiniteMesh(t, mbFallback, 1102)
+	if mbFallback.TriangleCount() <= 2 {
+		t.Fatalf("expected procedural fallback mesh (> 2 tris), got %d", mbFallback.TriangleCount())
 	}
 }
 
@@ -378,5 +457,42 @@ f 1//2 2//2 5//2
 		if _, err := LoadCustomHardwareMesh(bp, target, center, 1); err == nil {
 			t.Fatalf("expected path validation error for %q", bp)
 		}
+	}
+
+	// 7. Reject directory path with valid extension
+	dirWithExt := filepath.Join(dir, "folder.stl")
+	if err := os.Mkdir(dirWithExt, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadCustomHardwareMesh(dirWithExt, target, center, 1); !errors.Is(err, errInvalidMeshPath) {
+		t.Fatalf("expected errInvalidMeshPath for directory, got %v", err)
+	}
+
+	// 8. Reject oversized file (> maxImportedFileBytes) using sparse truncate
+	oversizedPath := filepath.Join(dir, "oversized.stl")
+	of, err := os.Create(oversizedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := of.Truncate(maxImportedFileBytes + 1); err != nil {
+		_ = of.Close()
+		t.Fatal(err)
+	}
+	if err := of.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadCustomHardwareMesh(oversizedPath, target, center, 1); err == nil {
+		t.Fatalf("expected error for oversized file > %d bytes", maxImportedFileBytes)
+	}
+
+	// 9. Reject OBJ exceeding maxImportedVertices (300,000)
+	var objBuf bytes.Buffer
+	line := []byte("v 0 0 0\n")
+	objBuf.Grow((maxImportedVertices + 2) * len(line))
+	for i := 0; i <= maxImportedVertices; i++ {
+		objBuf.Write(line)
+	}
+	if _, err := parseOBJ(objBuf.Bytes()); !errors.Is(err, errVertexCap) {
+		t.Fatalf("expected errVertexCap for > %d OBJ vertices, got %v", maxImportedVertices, err)
 	}
 }

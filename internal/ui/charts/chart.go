@@ -236,7 +236,7 @@ func LayoutInteractive(gtx layout.Context, th *theme.Theme, state *State, spec p
 		if tx > sz.X-len(txt)*6-4 {
 			tx = sz.X - len(txt)*6 - 4
 		}
-		drawTextAt(gtx, th, txt, tx, plotBox.Max.Y+4, unit.Sp(9), th.Pal.TextSecondary)
+		drawTextAt(gtx, th, txt, tx, plotBox.Max.Y+4, unit.Sp(12), th.Pal.TextSecondary)
 	}
 
 	// Numeric or custom-labeled Y-axis tick marks & labels
@@ -249,7 +249,7 @@ func LayoutInteractive(gtx layout.Context, th *theme.Theme, state *State, spec p
 		paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect{
 			Min: image.Pt(plotBox.Min.X-4, py), Max: image.Pt(plotBox.Min.X, py+1),
 		}.Op())
-		if lastTickY != -1000 && absInt(py-lastTickY) < 12 {
+		if lastTickY != -1000 && absInt(py-lastTickY) < 15 {
 			continue
 		}
 		lastTickY = py
@@ -260,26 +260,26 @@ func LayoutInteractive(gtx layout.Context, th *theme.Theme, state *State, spec p
 				txt = spec.YAxis.TickLabels[idx]
 			}
 		}
-		drawTextAt(gtx, th, txt, max(4, plotBox.Min.X-46), py-6, unit.Sp(9), th.Pal.TextSecondary)
+		drawTextAt(gtx, th, txt, max(4, plotBox.Min.X-46), py-7, unit.Sp(12), th.Pal.TextSecondary)
 	}
 
 	// X-axis title with units (centered cleanly below X ticks with generous separation)
 	if xTitle := formatAxisTitle(spec.XAxis); xTitle != "" {
 		tx := plotBox.Min.X + plotBox.Dx()/2 - len(xTitle)*3
-		ty := min(sz.Y-14, plotBox.Max.Y+20)
-		drawTextAt(gtx, th, xTitle, max(4, tx), ty, unit.Sp(10), th.Pal.TextSecondary)
+		ty := min(sz.Y-16, plotBox.Max.Y+20)
+		drawTextAt(gtx, th, xTitle, max(4, tx), ty, unit.Sp(12), th.Pal.TextSecondary)
 	}
 
 	// Y-axis title with units cleanly in row 2 of the top header band (left side)
 	yTitleEndX := plotBox.Min.X
 	if yTitle := formatAxisTitle(spec.YAxis); yTitle != "" {
-		drawTextAt(gtx, th, yTitle, 6, max(18, headerH-13), unit.Sp(9), th.Pal.TextSecondary)
-		yTitleEndX = max(yTitleEndX, 6+measureTextWidth(gtx, th, yTitle, unit.Sp(9))+10)
+		drawTextAt(gtx, th, yTitle, 6, max(18, headerH-16), unit.Sp(12), th.Pal.TextSecondary)
+		yTitleEndX = max(yTitleEndX, 6+measureTextWidth(gtx, th, yTitle, unit.Sp(12))+10)
 	}
 
 	// Chart Title cleanly in row 1 of the top header band (aligned with plotBox left)
 	if spec.Title != "" {
-		drawTextAt(gtx, th, spec.Title, max(8, plotBox.Min.X), 3, unit.Sp(11), th.Pal.TextPrimary)
+		drawTextAt(gtx, th, spec.Title, max(8, plotBox.Min.X), 2, unit.Sp(12.5), th.Pal.TextPrimary)
 	}
 
 	// Series color legend rendered horizontally in the dedicated top-right header band
@@ -298,12 +298,12 @@ func LayoutInteractive(gtx layout.Context, th *theme.Theme, state *State, spec p
 			items = append(items, legItem{
 				name: s.Name,
 				col:  seriesColor(s, si, palette),
-				w:    measureTextWidth(gtx, th, s.Name, unit.Sp(9)) + 18,
+				w:    measureTextWidth(gtx, th, s.Name, unit.Sp(12)) + 18,
 			})
 		}
-		// Place right-to-left on row 2 of header (y = headerH - 14) so it never collides with title or plot curves
+		// Place right-to-left on row 2 of header (y = headerH - 16) so it never collides with title or plot curves
 		curX := plotBox.Max.X
-		legY := max(18, headerH-14)
+		legY := max(18, headerH-16)
 		minX := yTitleEndX
 		for i := len(items) - 1; i >= 0; i-- {
 			it := items[i]
@@ -312,9 +312,9 @@ func LayoutInteractive(gtx layout.Context, th *theme.Theme, state *State, spec p
 				break
 			}
 			paint.FillShape(gtx.Ops, it.col, clip.Rect{
-				Min: image.Pt(xStart, legY+4), Max: image.Pt(xStart+10, legY+7),
+				Min: image.Pt(xStart, legY+6), Max: image.Pt(xStart+10, legY+9),
 			}.Op())
-			drawTextAt(gtx, th, it.name, xStart+13, legY, unit.Sp(9), th.Pal.TextPrimary)
+			drawTextAt(gtx, th, it.name, xStart+13, legY, unit.Sp(12), th.Pal.TextPrimary)
 			curX = xStart - 10
 		}
 	}
