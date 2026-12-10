@@ -380,3 +380,186 @@ func TestEvaluateWingAndFuselageValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestFuselageFreeformContourYZ32Vertices(t *testing.T) {
+	// Build a 32-vertex circular contour of radius 1.0m -> area = pi, cylinder V = 6*pi.
+	makeCircleContour := func(n int, r float64) [][2]float64 {
+		pts := make([][2]float64, n)
+		for i := 0; i < n; i++ {
+			th := 2.0 * math.Pi * float64(i) / float64(n)
+			pts[i] = [2]float64{r * math.Cos(th), r * math.Sin(th)}
+		}
+		return pts
+	}
+	c32 := makeCircleContour(32, 1.0)
+	spec := model.FuselageSpec{
+		ID: "freeform_32",
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, Width: 2.0, Height: 2.0, Shape: "ellipse", ContourYZ: c32},
+			{StationX: 3.0, Width: 2.0, Height: 2.0, Shape: "ellipse", ContourYZ: c32},
+			{StationX: 6.0, Width: 2.0, Height: 2.0, Shape: "ellipse", ContourYZ: c32},
+		},
+	}
+	ef, err := EvaluateFuselage(spec, 64)
+	if err != nil {
+		t.Fatalf("EvaluateFuselage(freeform_32) failed: %v", err)
+	}
+	wantV := 6.0 * math.Pi
+	if math.Abs(ef.Volume-wantV)/wantV > 0.02 {
+		t.Fatalf("freeform 32-pt cylinder Volume = %g, want ~%g", ef.Volume, wantV)
+	}
+	if ef.WetArea <= 0 || math.IsNaN(ef.WetArea) || math.IsInf(ef.WetArea, 0) {
+		t.Fatalf("invalid freeform WetArea = %g", ef.WetArea)
+	}
+
+	// Non-finite contour coordinate must fail validation.
+	badSpec := spec
+	badContour := append([][2]float64(nil), c32...)
+	badContour[7] = [2]float64{math.NaN(), 0.2}
+	badSpec.Sections = []model.FuselageSection{
+		{StationX: 0.0, Width: 2.0, Height: 2.0, ContourYZ: badContour},
+		{StationX: 3.0, Width: 2.0, Height: 2.0, ContourYZ: c32},
+	}
+	if _, err := EvaluateFuselage(badSpec, 32); err == nil {
+		t.Fatal("expected EvaluateFuselage to reject NaN in ContourYZ")
+	}
+}
+
+func TestFuselageOpenArcHalfShell(t *testing.T) {
+	tests := []struct {
+		name  string
+		spec  model.FuselageSpec
+		thick float64
+	}{
+		{
+			name: "default_open_cockpit_tub",
+			spec: model.FuselageSpec{
+				ID:       "open_tub",
+				Role:     "cockpit",
+				OpenLoop: true,
+				Sections: []model.FuselageSection{
+					{StationX: 0.0, Width: 0.8, Height: 0.6, Shape: "ellipse"},
+					{StationX: 1.5, Width: 1.2, Height: 0.8, Shape: "ellipse"},
+					{StationX: 3.0, Width: 0.8, Height: 0.6, Shape: "ellipse"},
+				},
+			},
+			thick: 0.035,
+		},
+		{
+			name: "explicit_upper_glare_arch",
+			spec: model.FuselageSpec{
+				ID:              "open_arch",
+				Role:            "canopy",
+				OpenLoop:        true,
+				OpenArcStartDeg: 0,
+				OpenArcEndDeg:   180,
+				ShellThicknessM: 0.04,
+				Sections: []model.FuselageSection{
+					{StationX: 0.0, Width: 0.6, Height: 0.4, Shape: "ellipse"},
+					{StationX: 1.2, Width: 1.0, Height: 0.7, Shape: "ellipse"},
+					{StationX: 2.4, Width: 0.6, Height: 0.4, Shape: "ellipse"},
+				},
+			},
+			thick: 0.04,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ef, err := EvaluateFuselage(tc.spec, 32)
+			if err != nil {
+				t.Fatalf("EvaluateFuselage(%s) failed: %v", tc.name, err)
+			}
+			if ef.WetArea <= 0 || math.IsNaN(ef.WetArea) || math.IsInf(ef.WetArea, 0) {
+				t.Fatalf("invalid open-arc WetArea = %g", ef.WetArea)
+			}
+			if ef.Volume <= 0 || math.IsNaN(ef.Volume) || math.IsInf(ef.Volume, 0) {
+				t.Fatalf("invalid open-arc Volume = %g", ef.Volume)
+			}
+			if ef.Surface == nil || ef.BRep.BBox.IsEmpty() {
+				t.Fatalf("expected valid NURBS surface and non-empty BBox for open-arc shell")
+			}
+			// Verify closed double-sided ring (outer + inner + closing point).
+			for i, ring := range ef.Rings {
+				if len(ring.Ring3D) < 19 {
+					t.Fatalf("ring %d too few points for double-sided shell: %d", i, len(ring.Ring3D))
+				}
+				if ring.Ring3D[0].Dist(ring.Ring3D[len(ring.Ring3D)-1]) > 1e-12 {
+					t.Fatalf("ring %d not closed", i)
+				}
+			}
+		})
+	}
+
+	negThick := model.FuselageSpec{
+		ID:              "bad_thick",
+		OpenLoop:        true,
+		ShellThicknessM: -0.02,
+		Sections: []model.FuselageSection{
+			{StationX: 0, Width: 1, Height: 1, Shape: "ellipse"},
+			{StationX: 2, Width: 1, Height: 1, Shape: "ellipse"},
+		},
+	}
+	if _, err := EvaluateFuselage(negThick, 24); err == nil {
+		t.Fatal("expected EvaluateFuselage to reject negative ShellThicknessM")
+	}
+}
+
+func TestEvaluateWingMultiSectionOffsetCADAndSweepClamp(t *testing.T) {
+	af := model.AirfoilSpec{Type: "naca4", Code: "0012"}
+	kink := math3d.Vec3{X: 0.45, Y: 0.10, Z: 0.25}
+	baseSpec := model.WingSpec{
+		ID:        "kinked_wing",
+		Role:      "main_wing",
+		Symmetric: true,
+		OriginCAD: math3d.Vec3{X: 2.0, Y: 0.0, Z: 0.0},
+		Sections: []model.WingSection{
+			{SpanY: 0.0, Chord: 3.0, Airfoil: af},
+			{SpanY: 2.5, Chord: 2.0, SweepRad: 15 * math.Pi / 180, Airfoil: af},
+			{SpanY: 5.0, Chord: 1.0, SweepRad: 25 * math.Pi / 180, Airfoil: af},
+		},
+	}
+	ewBase, err := EvaluateWing(baseSpec, 21)
+	if err != nil {
+		t.Fatalf("EvaluateWing(base) failed: %v", err)
+	}
+
+	kinkSpec := baseSpec
+	kinkSpec.Sections = append([]model.WingSection(nil), baseSpec.Sections...)
+	kinkSpec.Sections[1].OffsetCAD = kink
+	ewKink, err := EvaluateWing(kinkSpec, 21)
+	if err != nil {
+		t.Fatalf("EvaluateWing(kink) failed: %v", err)
+	}
+
+	wantMidLE := ewBase.Stations[1].LE.Add(kink)
+	if d := ewKink.Stations[1].LE.Dist(wantMidLE); d > 1e-12 {
+		t.Fatalf("kink station LE = %+v, want %+v (err=%g)", ewKink.Stations[1].LE, wantMidLE, d)
+	}
+	// Root and tip stations with zero OffsetCAD must remain identical.
+	if ewKink.Stations[0].LE.Dist(ewBase.Stations[0].LE) > 1e-12 {
+		t.Fatalf("root station shifted unexpectedly: got %+v, want %+v", ewKink.Stations[0].LE, ewBase.Stations[0].LE)
+	}
+	if ewKink.Stations[2].LE.Dist(ewBase.Stations[2].LE) > 1e-12 {
+		t.Fatalf("tip station shifted unexpectedly: got %+v, want %+v", ewKink.Stations[2].LE, ewBase.Stations[2].LE)
+	}
+
+	// Non-finite OffsetCAD must be rejected.
+	badOffset := kinkSpec
+	badOffset.Sections = append([]model.WingSection(nil), kinkSpec.Sections...)
+	badOffset.Sections[1].OffsetCAD = math3d.Vec3{X: math.Inf(1)}
+	if _, err := EvaluateWing(badOffset, 21); err == nil {
+		t.Fatal("expected EvaluateWing to reject non-finite OffsetCAD")
+	}
+
+	// safeTanSweep must clamp +/-90 deg below 88 deg and never produce Inf or NaN.
+	for _, ang := range []float64{math.Pi / 2, -math.Pi / 2, 89.5 * math.Pi / 180, math.NaN(), math.Inf(1)} {
+		v := safeTanSweep(ang)
+		if !isFinite(v) {
+			t.Fatalf("safeTanSweep(%g) returned non-finite %g", ang, v)
+		}
+	}
+	maxExpected := math.Tan(88.0 * math.Pi / 180.0)
+	if got := safeTanSweep(math.Pi / 2); math.Abs(got-maxExpected) > 1e-12 {
+		t.Fatalf("safeTanSweep(pi/2) = %g, want tan(88 deg) = %g", got, maxExpected)
+	}
+}

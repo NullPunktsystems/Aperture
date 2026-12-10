@@ -14,9 +14,8 @@ const (
 	rad2Deg = 180.0 / math.Pi
 )
 
-// NewBlankAircraft creates a clean, minimal, valid starting airframe from scratch
-// (1 smooth starter fuselage + 1 symmetric starter wing + clean defaults) ready for
-// user sculpting, moving-part rigging, and optional auto-optimization.
+// NewBlankAircraft creates a truly empty starting airframe (0 fuselages, 0 wings,
+// 0 propulsion, 0 mass items, zero Ref) ready for user sculpting from scratch.
 func NewBlankAircraft(name, classification string) *model.AircraftModel {
 	if strings.TrimSpace(name) == "" {
 		name = "Untitled Aircraft"
@@ -37,81 +36,16 @@ func NewBlankAircraft(name, classification string) *model.AircraftModel {
 			Name:           name,
 			Classification: classification,
 			Author:         "Aperture Blank-Scratch Designer",
-			Description:    "Clean minimal starter airframe for parametric sculpting and kinematics.",
+			Description:    "Empty blank airframe canvas for parametric sculpting.",
 			Tags:           []string{"custom", "blank-scratch", strings.ToLower(classification)},
 		},
-		Ref: model.ReferenceGeom{
-			SRef:   16.0,
-			BRef:   10.0,
-			CRef:   1.65,
-			MRCCAD: math3d.Vec3{X: 3.60, Y: 0.0, Z: 0.0},
-		},
+		Ref: model.ReferenceGeom{},
 		Geometry: model.GeometryTree{
-			Fuselages: []model.FuselageSpec{
-				{
-					ID:        "fuselage",
-					Name:      "Starter Fuselage",
-					OriginCAD: math3d.Vec3{},
-					Sections: []model.FuselageSection{
-						{StationX: 0.0, CenterZ: 0.0, Width: 0.04, Height: 0.04, Shape: "point"},
-						{StationX: 1.6, CenterZ: 0.04, Width: 1.10, Height: 1.15, Shape: "superellipse", ExpTop: 2.1, ExpBot: 2.1},
-						{StationX: 4.2, CenterZ: 0.08, Width: 1.30, Height: 1.35, Shape: "superellipse", ExpTop: 2.2, ExpBot: 2.0},
-						{StationX: 7.4, CenterZ: 0.06, Width: 0.72, Height: 0.80, Shape: "ellipse"},
-						{StationX: 9.6, CenterZ: 0.12, Width: 0.16, Height: 0.30, Shape: "ellipse"},
-					},
-				},
-			},
-			Wings: []model.WingSpec{
-				{
-					ID:        "main_wing",
-					Name:      "Starter Main Wing",
-					Role:      "main_wing",
-					Symmetric: true,
-					OriginCAD: math3d.Vec3{X: 2.85, Y: 0.0, Z: -0.05},
-					Incidence: 1.5 * deg2Rad,
-					Sections: []model.WingSection{
-						{
-							SpanY:     0.0,
-							Chord:     2.00,
-							SweepRad:  6.0 * deg2Rad,
-							Dihedral:  3.0 * deg2Rad,
-							TwistRad:  0.0,
-							Airfoil:   model.AirfoilSpec{Type: "naca4", Code: "2412"},
-							SweepFrac: 0.25,
-						},
-						{
-							SpanY:     5.0,
-							Chord:     1.20,
-							SweepRad:  6.0 * deg2Rad,
-							Dihedral:  3.0 * deg2Rad,
-							TwistRad:  -1.5 * deg2Rad,
-							Airfoil:   model.AirfoilSpec{Type: "naca4", Code: "2412"},
-							SweepFrac: 0.25,
-						},
-					},
-				},
-			},
+			Fuselages: []model.FuselageSpec{},
+			Wings:     []model.WingSpec{},
 		},
-		MassItems: []model.MassItem{
-			{
-				ID:          "starter_airframe",
-				Name:        "Starter Airframe Mass",
-				Category:    "structure",
-				MassKg:      1500.0,
-				CGCAD:       math3d.Vec3{X: 3.60, Y: 0.0, Z: 0.0},
-				InertiaKgM2: math3d.Mat3{1800, 0, 0, 0, 2800, 0, 0, 0, 4200},
-			},
-		},
-		Propulsion: []model.PropulsionSpec{
-			{
-				ID:             "starter_engine",
-				Name:           "Starter Propulsion Unit",
-				Type:           "turbofan",
-				Count:          1,
-				ThrustPointCAD: math3d.Vec3{X: 9.6, Y: 0.0, Z: 0.10},
-				MaxThrustN:     12000.0,
-			},
-		},
+		MassItems:  []model.MassItem{},
+		Propulsion: []model.PropulsionSpec{},
 		Structure: model.StructureSpec{
 			NLimitPos:     4.4,
 			NLimitNeg:     -1.76,
@@ -124,25 +58,12 @@ func NewBlankAircraft(name, classification string) *model.AircraftModel {
 			Architecture: "mechanical",
 		},
 		Manufacturing: model.ManufacturingSpec{
-			PartNumberPrefix: "AS-CUSTOM",
-			CageCode:         "AERO0",
-			Standard:         "ASME_Y14_5_2018",
-			MinTEThicknessM:  0.0012,
+			PartNumberPrefix:  "AS-CUSTOM",
+			CageCode:          "AERO0",
+			Standard:          "ASME_Y14_5_2018",
+			MinTEThicknessM:   0.0012,
 			DefaultProfileTol: 0.0005,
 		},
-	}
-
-	// Recompute exact reference metrics from the starter wing.
-	if ew, err := component.EvaluateWing(m.Geometry.Wings[0], 33); err == nil && ew.Metrics.PlanformArea > 0 {
-		m.Ref.SRef = ew.Metrics.PlanformArea
-		m.Ref.BRef = ew.Metrics.Span
-		m.Ref.CRef = ew.Metrics.MAC
-		m.Ref.MRCCAD = math3d.Vec3{
-			X: ew.Metrics.MACLE.X + 0.25*ew.Metrics.MAC,
-			Y: 0,
-			Z: ew.Metrics.MACLE.Z,
-		}
-		m.MassItems[0].CGCAD = m.Ref.MRCCAD
 	}
 
 	_ = m.Finalize()
@@ -153,7 +74,7 @@ func NewBlankAircraft(name, classification string) *model.AircraftModel {
 // moving-part rig matching m's exact wing, fuselage, nacelle, and propulsion geometry.
 func DefaultRigForModel(m *model.AircraftModel) *RigState {
 	rig := NewRigState()
-	if m == nil {
+	if m == nil || (len(m.Geometry.Fuselages) == 0 && len(m.Geometry.Wings) == 0) {
 		return rig
 	}
 
@@ -248,150 +169,156 @@ func DefaultRigForModel(m *model.AircraftModel) *RigState {
 		}
 	}
 
-	// 2. Tricycle Landing Gear (nose gear + symmetric main gear).
-	strutLen := clampRange(0.085*fInfo.length, 0.55, 3.2)
-	noseWheelR := clampRange(0.22*strutLen, 0.14, 0.65)
-	mainWheelR := clampRange(0.27*strutLen, 0.18, 0.80)
-	noseTireW := clampRange(0.65*noseWheelR, 0.08, 0.45)
-	mainTireW := clampRange(0.75*mainWheelR, 0.10, 0.55)
+	hasFuselage := len(m.Geometry.Fuselages) > 0
 
-	noseX := fInfo.xMin + 0.17*fInfo.length
-	noseBellyZ := fInfo.bellyZAt(noseX)
-	rig.AddPart(MovingPart{
-		ID:            "nose_gear",
-		Name:          "Nose Landing Gear",
-		Kind:          KindLandingGear,
-		ParentCompID:  fInfo.id,
-		HingeOrigin:   math3d.Vec3{X: noseX, Y: 0, Z: noseBellyZ + 0.04},
-		HingeAxis:     math3d.Vec3{X: 0, Y: 1, Z: 0}, // Retracts aft/forward in X-Z plane
-		MinAngleDeg:   0,
-		MaxAngleDeg:   90,
-		DefaultDeg:    0, // 0 deg = deployed down, 90 deg = retracted flush
-		RateDegPerSec: 18,
-		Symmetric:     false,
-		Dimensions:    [3]float64{strutLen, noseWheelR, noseTireW},
-	})
+	// 2. Tricycle Landing Gear (nose gear + symmetric main gear) — only when a fuselage exists.
+	if hasFuselage {
+		strutLen := clampRange(0.085*fInfo.length, 0.55, 3.2)
+		noseWheelR := clampRange(0.22*strutLen, 0.14, 0.65)
+		mainWheelR := clampRange(0.27*strutLen, 0.18, 0.80)
+		noseTireW := clampRange(0.65*noseWheelR, 0.08, 0.45)
+		mainTireW := clampRange(0.75*mainWheelR, 0.10, 0.55)
 
-	mainX := fInfo.xMin + 0.57*fInfo.length
-	if m.Ref.MRCCAD.X > fInfo.xMin+0.25*fInfo.length && m.Ref.MRCCAD.X < fInfo.xMax-0.15*fInfo.length {
-		mainX = m.Ref.MRCCAD.X + 0.06*fInfo.length
+		noseX := fInfo.xMin + 0.17*fInfo.length
+		noseBellyZ := fInfo.bellyZAt(noseX)
+		rig.AddPart(MovingPart{
+			ID:            "nose_gear",
+			Name:          "Nose Landing Gear",
+			Kind:          KindLandingGear,
+			ParentCompID:  fInfo.id,
+			HingeOrigin:   math3d.Vec3{X: noseX, Y: 0, Z: noseBellyZ + 0.04},
+			HingeAxis:     math3d.Vec3{X: 0, Y: 1, Z: 0}, // Retracts aft/forward in X-Z plane
+			MinAngleDeg:   0,
+			MaxAngleDeg:   90,
+			DefaultDeg:    0, // 0 deg = deployed down, 90 deg = retracted flush
+			RateDegPerSec: 18,
+			Symmetric:     false,
+			Dimensions:    [3]float64{strutLen, noseWheelR, noseTireW},
+		})
+
+		mainX := fInfo.xMin + 0.57*fInfo.length
+		if m.Ref.MRCCAD.X > fInfo.xMin+0.25*fInfo.length && m.Ref.MRCCAD.X < fInfo.xMax-0.15*fInfo.length {
+			mainX = m.Ref.MRCCAD.X + 0.06*fInfo.length
+		}
+		mainY := math.Max(0.55*fInfo.maxWidth, 0.14*halfSpan)
+		mainBellyZ := fInfo.bellyZAt(mainX)
+		// Match wheel ground clearance with nose gear.
+		mainStrutLen := math.Max(0.45, (mainBellyZ+0.04)-(noseBellyZ+0.04-strutLen-noseWheelR)-mainWheelR)
+		rig.AddPart(MovingPart{
+			ID:            "main_gear",
+			Name:          "Main Landing Gear",
+			Kind:          KindLandingGear,
+			ParentCompID:  fInfo.id,
+			HingeOrigin:   math3d.Vec3{X: mainX, Y: mainY, Z: mainBellyZ + 0.04},
+			HingeAxis:     math3d.Vec3{X: 1, Y: 0, Z: 0}, // Retracts inward toward fuselage
+			MinAngleDeg:   0,
+			MaxAngleDeg:   90,
+			DefaultDeg:    0,
+			RateDegPerSec: 15,
+			Symmetric:     true,
+			Dimensions:    [3]float64{mainStrutLen, mainWheelR, mainTireW},
+		})
+
+		// 3. Canopy (hinged atop forward fuselage — never synthesized without a fuselage).
+		canopyX := fInfo.xMin + 0.21*fInfo.length
+		canopyLen := clampRange(0.18*fInfo.length, 1.4, 4.2)
+		canopyW := clampRange(0.62*fInfo.widthAt(canopyX+0.4*canopyLen), 0.70, 2.2)
+		canopyH := clampRange(0.48*canopyW, 0.35, 1.1)
+		canopyBaseZ := fInfo.spineZAt(canopyX + 0.5*canopyLen)
+		rig.AddPart(MovingPart{
+			ID:            "canopy",
+			Name:          "Cockpit Canopy",
+			Kind:          KindCanopy,
+			ParentCompID:  fInfo.id,
+			HingeOrigin:   math3d.Vec3{X: canopyX + canopyLen, Y: 0, Z: canopyBaseZ - 0.02},
+			HingeAxis:     math3d.Vec3{X: 0, Y: 1, Z: 0},
+			MinAngleDeg:   0,
+			MaxAngleDeg:   48,
+			DefaultDeg:    0,
+			RateDegPerSec: 16,
+			Symmetric:     false,
+			Dimensions:    [3]float64{canopyLen, canopyW, canopyH},
+		})
 	}
-	mainY := math.Max(0.55*fInfo.maxWidth, 0.14*halfSpan)
-	mainBellyZ := fInfo.bellyZAt(mainX)
-	// Match wheel ground clearance with nose gear.
-	mainStrutLen := math.Max(0.45, (mainBellyZ+0.04)-(noseBellyZ+0.04-strutLen-noseWheelR)-mainWheelR)
-	rig.AddPart(MovingPart{
-		ID:            "main_gear",
-		Name:          "Main Landing Gear",
-		Kind:          KindLandingGear,
-		ParentCompID:  fInfo.id,
-		HingeOrigin:   math3d.Vec3{X: mainX, Y: mainY, Z: mainBellyZ + 0.04},
-		HingeAxis:     math3d.Vec3{X: 1, Y: 0, Z: 0}, // Retracts inward toward fuselage
-		MinAngleDeg:   0,
-		MaxAngleDeg:   90,
-		DefaultDeg:    0,
-		RateDegPerSec: 15,
-		Symmetric:     true,
-		Dimensions:    [3]float64{mainStrutLen, mainWheelR, mainTireW},
-	})
-
-	// 3. Canopy (hinged atop forward fuselage).
-	canopyX := fInfo.xMin + 0.21*fInfo.length
-	canopyLen := clampRange(0.18*fInfo.length, 1.4, 4.2)
-	canopyW := clampRange(0.62*fInfo.widthAt(canopyX+0.4*canopyLen), 0.70, 2.2)
-	canopyH := clampRange(0.48*canopyW, 0.35, 1.1)
-	canopyBaseZ := fInfo.spineZAt(canopyX + 0.5*canopyLen)
-	rig.AddPart(MovingPart{
-		ID:            "canopy",
-		Name:          "Cockpit Canopy",
-		Kind:          KindCanopy,
-		ParentCompID:  fInfo.id,
-		HingeOrigin:   math3d.Vec3{X: canopyX + canopyLen, Y: 0, Z: canopyBaseZ - 0.02},
-		HingeAxis:     math3d.Vec3{X: 0, Y: 1, Z: 0},
-		MinAngleDeg:   0,
-		MaxAngleDeg:   48,
-		DefaultDeg:    0,
-		RateDegPerSec: 16,
-		Symmetric:     false,
-		Dimensions:    [3]float64{canopyLen, canopyW, canopyH},
-	})
 
 	// 4. Fighter / Stealth specific mechanisms: weapons bay doors, TVC nozzle, speedbrake, swing-wing.
 	if fighter {
-		// Twin sawtooth stealth weapons bay doors cleanly between nose gear and main gear.
-		bayStartX := fInfo.xMin + 0.31*fInfo.length
-		bayLen := clampRange(0.19*fInfo.length, 1.8, 4.4)
-		bayW := clampRange(0.24*fInfo.widthAt(bayStartX+0.5*bayLen), 0.35, 0.95)
-		bayT := clampRange(0.03*bayW, 0.02, 0.06)
-		bayZ := fInfo.bellyZAt(bayStartX + 0.5*bayLen)
-		rig.AddPart(MovingPart{
-			ID:            "weapons_bay_doors",
-			Name:          "Internal Weapons Bay Doors",
-			Kind:          KindWeaponsBayDoor,
-			ParentCompID:  fInfo.id,
-			HingeOrigin:   math3d.Vec3{X: bayStartX, Y: bayW + 0.04, Z: bayZ - 0.01},
-			HingeAxis:     math3d.Vec3{X: 1, Y: 0, Z: 0},
-			MinAngleDeg:   0,
-			MaxAngleDeg:   95,
-			DefaultDeg:    0,
-			RateDegPerSec: 90,
-			Symmetric:     true,
-			Dimensions:    [3]float64{bayLen, bayW, bayT},
-		})
+		if hasFuselage {
+			// Twin sawtooth stealth weapons bay doors cleanly between nose gear and main gear.
+			bayStartX := fInfo.xMin + 0.31*fInfo.length
+			bayLen := clampRange(0.19*fInfo.length, 1.8, 4.4)
+			bayW := clampRange(0.24*fInfo.widthAt(bayStartX+0.5*bayLen), 0.35, 0.95)
+			bayT := clampRange(0.03*bayW, 0.02, 0.06)
+			bayZ := fInfo.bellyZAt(bayStartX + 0.5*bayLen)
+			rig.AddPart(MovingPart{
+				ID:            "weapons_bay_doors",
+				Name:          "Internal Weapons Bay Doors",
+				Kind:          KindWeaponsBayDoor,
+				ParentCompID:  fInfo.id,
+				HingeOrigin:   math3d.Vec3{X: bayStartX, Y: bayW + 0.04, Z: bayZ - 0.01},
+				HingeAxis:     math3d.Vec3{X: 1, Y: 0, Z: 0},
+				MinAngleDeg:   0,
+				MaxAngleDeg:   95,
+				DefaultDeg:    0,
+				RateDegPerSec: 90,
+				Symmetric:     true,
+				Dimensions:    [3]float64{bayLen, bayW, bayT},
+			})
 
-		// 2D/3D TVC Nozzle petals at engine exit.
-		nozzleX := fInfo.xMax
-		nozzleY := 0.0
-		nozzleZ := fInfo.centerZAt(fInfo.xMax)
-		nozzleW := clampRange(0.55*fInfo.widthAt(fInfo.xMax), 0.55, 1.25)
-		nozzleSym := false
-		for _, nac := range m.Geometry.Nacelles {
-			if nac.NozzleType == "tvc_2d" || nac.NozzleType == "condi" || nac.Symmetric {
-				nozzleX = nac.OriginCAD.X + nac.Length
-				nozzleY = nac.OriginCAD.Y
-				nozzleZ = nac.OriginCAD.Z
-				if nac.ExitDia > 0 {
-					nozzleW = nac.ExitDia
+			// 2D/3D TVC Nozzle petals at engine exit.
+			nozzleX := fInfo.xMax
+			nozzleY := 0.0
+			nozzleZ := fInfo.centerZAt(fInfo.xMax)
+			nozzleW := clampRange(0.55*fInfo.widthAt(fInfo.xMax), 0.55, 1.25)
+			nozzleSym := false
+			for _, nac := range m.Geometry.Nacelles {
+				if nac.NozzleType == "tvc_2d" || nac.NozzleType == "condi" || nac.Symmetric {
+					nozzleX = nac.OriginCAD.X + nac.Length
+					nozzleY = nac.OriginCAD.Y
+					nozzleZ = nac.OriginCAD.Z
+					if nac.ExitDia > 0 {
+						nozzleW = nac.ExitDia
+					}
+					nozzleSym = nac.Symmetric && math.Abs(nozzleY) > 0.05
+					break
 				}
-				nozzleSym = nac.Symmetric && math.Abs(nozzleY) > 0.05
-				break
 			}
-		}
-		petalLen := clampRange(0.95*nozzleW, 0.65, 1.35)
-		rig.AddPart(MovingPart{
-			ID:            "tvc_nozzle",
-			Name:          "2D/3D TVC Nozzle Petals",
-			Kind:          KindTVCNozzle,
-			ParentCompID:  fInfo.id,
-			HingeOrigin:   math3d.Vec3{X: nozzleX, Y: nozzleY, Z: nozzleZ},
-			HingeAxis:     math3d.Vec3{X: 0, Y: 1, Z: 0},
-			MinAngleDeg:   -20,
-			MaxAngleDeg:   20,
-			DefaultDeg:    0,
-			RateDegPerSec: 60,
-			Symmetric:     nozzleSym,
-			Dimensions:    [3]float64{petalLen, nozzleW, 0.06},
-		})
+			petalLen := clampRange(0.95*nozzleW, 0.65, 1.35)
+			rig.AddPart(MovingPart{
+				ID:            "tvc_nozzle",
+				Name:          "2D/3D TVC Nozzle Petals",
+				Kind:          KindTVCNozzle,
+				ParentCompID:  fInfo.id,
+				HingeOrigin:   math3d.Vec3{X: nozzleX, Y: nozzleY, Z: nozzleZ},
+				HingeAxis:     math3d.Vec3{X: 0, Y: 1, Z: 0},
+				MinAngleDeg:   -20,
+				MaxAngleDeg:   20,
+				DefaultDeg:    0,
+				RateDegPerSec: 60,
+				Symmetric:     nozzleSym,
+				Dimensions:    [3]float64{petalLen, nozzleW, 0.06},
+			})
 
-		// Dorsal spine speedbrake aft of canopy.
-		sbX := fInfo.xMin + 0.68*fInfo.length
-		sbLen := clampRange(0.11*fInfo.length, 0.9, 2.2)
-		sbW := clampRange(0.40*fInfo.widthAt(sbX), 0.45, 1.3)
-		sbZ := fInfo.spineZAt(sbX)
-		rig.AddPart(MovingPart{
-			ID:            "speedbrake",
-			Name:          "Dorsal Speedbrake",
-			Kind:          KindSpeedbrake,
-			ParentCompID:  fInfo.id,
-			HingeOrigin:   math3d.Vec3{X: sbX, Y: 0, Z: sbZ + 0.01},
-			HingeAxis:     math3d.Vec3{X: 0, Y: 1, Z: 0},
-			MinAngleDeg:   0,
-			MaxAngleDeg:   55,
-			DefaultDeg:    0,
-			RateDegPerSec: 45,
-			Symmetric:     false,
-			Dimensions:    [3]float64{sbLen, sbW, 0.05},
-		})
+			// Dorsal spine speedbrake aft of canopy.
+			sbX := fInfo.xMin + 0.68*fInfo.length
+			sbLen := clampRange(0.11*fInfo.length, 0.9, 2.2)
+			sbW := clampRange(0.40*fInfo.widthAt(sbX), 0.45, 1.3)
+			sbZ := fInfo.spineZAt(sbX)
+			rig.AddPart(MovingPart{
+				ID:            "speedbrake",
+				Name:          "Dorsal Speedbrake",
+				Kind:          KindSpeedbrake,
+				ParentCompID:  fInfo.id,
+				HingeOrigin:   math3d.Vec3{X: sbX, Y: 0, Z: sbZ + 0.01},
+				HingeAxis:     math3d.Vec3{X: 0, Y: 1, Z: 0},
+				MinAngleDeg:   0,
+				MaxAngleDeg:   55,
+				DefaultDeg:    0,
+				RateDegPerSec: 45,
+				Symmetric:     false,
+				Dimensions:    [3]float64{sbLen, sbW, 0.05},
+			})
+		}
 
 		// Optional variable-sweep swing-wing pivot (at 0 deg by default).
 		for _, ws := range m.Geometry.Wings {
@@ -599,6 +526,12 @@ func analyzeFuselage(m *model.AircraftModel) fuselageEnvelope {
 		return env
 	}
 	fs := m.Geometry.Fuselages[0]
+	for _, cand := range m.Geometry.Fuselages {
+		if !cand.IsCanopy() {
+			fs = cand
+			break
+		}
+	}
 	env.id = fs.ID
 	env.origin = fs.OriginCAD
 	env.sections = fs.Sections

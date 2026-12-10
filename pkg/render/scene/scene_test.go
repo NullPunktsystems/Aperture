@@ -149,3 +149,121 @@ func TestAppendFuselageOutwardNormals(t *testing.T) {
 		}
 	}
 }
+
+func TestFreeformContour32PtAndOpenHalfShellLoft(t *testing.T) {
+	t.Parallel()
+
+	// 32-point custom asymmetric ContourYZ (wider on +Y than -Y)
+	contour := make([][2]float64, 32)
+	for k := 0; k < 32; k++ {
+		th := 2.0 * math.Pi * float64(k) / 32.0
+		y := 0.8 * math.Cos(th)
+		if y > 0 {
+			y *= 1.4
+		}
+		z := 0.5 * math.Sin(th)
+		contour[k] = [2]float64{y, z}
+	}
+
+	fus := model.FuselageSpec{
+		ID:   "custom_body",
+		Name: "Custom Body",
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, Width: 1.0, Height: 1.0, ContourYZ: contour},
+			{StationX: 4.0, Width: 1.0, Height: 1.0, ContourYZ: contour},
+		},
+	}
+	mb := BuildAircraftPreviewMesh(&model.AircraftModel{
+		Geometry: model.GeometryTree{Fuselages: []model.FuselageSpec{fus}},
+	})
+	if mb.TriangleCount() == 0 {
+		t.Fatalf("expected non-empty mesh for 32-pt ContourYZ")
+	}
+	if math.Abs(mb.BBox.Max.Y-1.12) > 0.05 || math.Abs(mb.BBox.Min.Y-(-0.8)) > 0.05 {
+		t.Fatalf("ContourYZ Y bounds = [%.3f, %.3f], want ~[-0.80, 1.12]", mb.BBox.Min.Y, mb.BBox.Max.Y)
+	}
+
+	// Open half-shell mode (bottom tub 180..360 deg with 0.04m wall thickness)
+	openFus := model.FuselageSpec{
+		ID:              "open_tub",
+		Name:            "Open Tub",
+		OpenLoop:        true,
+		OpenArcStartDeg: 180,
+		OpenArcEndDeg:   360,
+		ShellThicknessM: 0.04,
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, Width: 1.2, Height: 0.8, Shape: "ellipse"},
+			{StationX: 3.0, Width: 1.4, Height: 0.9, Shape: "ellipse"},
+		},
+	}
+	mbOpen := BuildAircraftPreviewMesh(&model.AircraftModel{
+		Geometry: model.GeometryTree{Fuselages: []model.FuselageSpec{openFus}},
+	})
+	if mbOpen.TriangleCount() < 100 {
+		t.Fatalf("expected double-sided open half-shell triangles >= 100, got %d", mbOpen.TriangleCount())
+	}
+	if mbOpen.BBox.Max.Z > 0.02 {
+		t.Fatalf("bottom half-shell (180..360 deg) should not extend above Z=0, got Max.Z=%.4f", mbOpen.BBox.Max.Z)
+	}
+
+	loops := BuildAllFuselageStationLoops(openFus, 16)
+	if len(loops) != 2 || len(loops[0]) != 17 {
+		t.Fatalf("BuildAllFuselageStationLoops = %d loops (len0=%d), want 2 loops of 17 pts", len(loops), len(loops[0]))
+	}
+}
+
+func TestAppendWingSweepZeroPreservedOffsetCADAnd90DegClamp(t *testing.T) {
+	t.Parallel()
+
+	// 1. SweepFrac == 0.0 must be preserved (LE sweep = 0 means X_LE stays constant across span,
+	// NOT shifted aft by 0.25*(c0 - c1)).
+	wLE := model.WingSpec{
+		ID:        "le_zero",
+		Role:      "main_wing",
+		Symmetric: false,
+		OriginCAD: math3d.Vec3{X: 2.0, Y: 0.0, Z: 0.0},
+		Sections: []model.WingSection{
+			{SpanY: 0.0, Chord: 4.0, SweepRad: 0.0, SweepFrac: 0.0},
+			{SpanY: 5.0, Chord: 1.0, SweepRad: 0.0, SweepFrac: 0.0, OffsetCAD: math3d.Vec3{X: 0.0, Y: 0.0, Z: 0.5}},
+		},
+	}
+	mbLE := BuildAircraftPreviewMesh(&model.AircraftModel{
+		Geometry: model.GeometryTree{Wings: []model.WingSpec{wLE}},
+	})
+	if math.Abs(mbLE.BBox.Min.X-2.0) > 1e-4 {
+		t.Fatalf("SweepFrac=0 LE Min.X = %.4f, want 2.0", mbLE.BBox.Min.X)
+	}
+	// Tip X at Y=5.0 should start at X=2.0 (not 2.75 from the old 0.25 override) and have OffsetCAD.Z=0.5.
+	tipMinX := math.Inf(1)
+	for i := 0; i+2 < len(mbLE.Positions); i += 3 {
+		if mbLE.Positions[i+1] > 4.9 {
+			if float64(mbLE.Positions[i]) < tipMinX {
+				tipMinX = float64(mbLE.Positions[i])
+			}
+		}
+	}
+	if math.Abs(tipMinX-2.0) > 1e-3 {
+		t.Fatalf("SweepFrac=0 tip LE X = %.4f, want 2.000 (must not coerce SweepFrac=0 to 0.25)", tipMinX)
+	}
+	if mbLE.BBox.Max.Z < 0.49 {
+		t.Fatalf("expected OffsetCAD.Z=0.5 to raise tip, got Max.Z=%.4f", mbLE.BBox.Max.Z)
+	}
+
+	// 2. SweepRad = 90 deg must be safely clamped to <= 88 deg (no Inf/NaN blowup).
+	w90 := model.WingSpec{
+		ID:   "sweep90",
+		Role: "main_wing",
+		Sections: []model.WingSection{
+			{SpanY: 0.0, Chord: 2.0, SweepRad: math.Pi * 0.5},
+			{SpanY: 3.0, Chord: 1.0, SweepRad: math.Pi * 0.5},
+		},
+	}
+	mb90 := BuildAircraftPreviewMesh(&model.AircraftModel{
+		Geometry: model.GeometryTree{Wings: []model.WingSpec{w90}},
+	})
+	for i, v := range mb90.Positions {
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) || math.Abs(float64(v)) > 1e4 {
+			t.Fatalf("90-deg sweep blew up at pos[%d] = %v", i, v)
+		}
+	}
+}

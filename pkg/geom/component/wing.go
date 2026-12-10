@@ -38,12 +38,12 @@ type WingMetrics struct {
 
 // EvaluatedWing is the immutable evaluated geometry of a model.WingSpec.
 type EvaluatedWing struct {
-	Spec        model.WingSpec
-	Stations    []WingStation3D // Right (or single) side stations
-	Metrics     WingMetrics
-	SurfaceR    *nurbs.NURBSSurface
-	SurfaceL    *nurbs.NURBSSurface // Non-nil if Spec.Symmetric
-	BRep        nurbs.BRepSolid
+	Spec     model.WingSpec
+	Stations []WingStation3D // Right (or single) side stations
+	Metrics  WingMetrics
+	SurfaceR *nurbs.NURBSSurface
+	SurfaceL *nurbs.NURBSSurface // Non-nil if Spec.Symmetric
+	BRep     nurbs.BRepSolid
 }
 
 // effectiveWingDihedrals resolves per-section dihedral angles (rad), handling
@@ -86,6 +86,22 @@ func isFinite(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
+const maxSafeTanSweepRad = 88.0 * math.Pi / 180.0
+
+// safeTanSweep evaluates tan(sweepRad) with sweep clamped to (-88 deg, +88 deg)
+// so near-90-degree sweeps never produce Inf or NaN.
+func safeTanSweep(sweepRad float64) float64 {
+	if !isFinite(sweepRad) {
+		return 0
+	}
+	if sweepRad > maxSafeTanSweepRad {
+		sweepRad = maxSafeTanSweepRad
+	} else if sweepRad < -maxSafeTanSweepRad {
+		sweepRad = -maxSafeTanSweepRad
+	}
+	return math.Tan(sweepRad)
+}
+
 // EvaluateWing evaluates a model.WingSpec into 3D stations, NURBS surfaces, B-Rep solid, and exact metrics.
 func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) {
 	if len(spec.Sections) < 2 {
@@ -97,7 +113,8 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 	const maxSweepRad = 85.0 * math.Pi / 180.0
 	for i, sec := range spec.Sections {
 		if !isFinite(sec.SpanY) || !isFinite(sec.Chord) || !isFinite(sec.SweepRad) ||
-			!isFinite(sec.Dihedral) || !isFinite(sec.TwistRad) || !isFinite(sec.SweepFrac) {
+			!isFinite(sec.Dihedral) || !isFinite(sec.TwistRad) || !isFinite(sec.SweepFrac) ||
+			!isFinite(sec.OffsetCAD.X) || !isFinite(sec.OffsetCAD.Y) || !isFinite(sec.OffsetCAD.Z) {
 			return nil, fmt.Errorf("component: wing %q section %d has non-finite parameter", spec.ID, i)
 		}
 		if sec.Chord <= 0 {
@@ -132,7 +149,7 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 			ds := sec.SpanY - prev.SpanY
 			// Sweep referenced at sec.SweepFrac chord (0.0 = LE, 0.25 = c/4):
 			// x_ref(i) = x_ref(i-1) + ds * tan(sweep)
-			dxRef := ds * math.Tan(sec.SweepRad)
+			dxRef := ds * safeTanSweep(sec.SweepRad)
 			dxLE := dxRef + sec.SweepFrac*(prev.Chord-sec.Chord)
 			curLE = math3d.Vec3{
 				X: curLE.X + dxLE,
@@ -146,6 +163,7 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 				Z: spec.OriginCAD.Z + sec.SpanY*sinD,
 			}
 		}
+		stLE := curLE.Add(sec.OffsetCAD)
 
 		twist := spec.Incidence + sec.TwistRad
 		// Rotate chord about LE by +twist (nose up => +zLocal at LE, -zLocal at TE in CAD frame)
@@ -160,19 +178,19 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 			// Rotate local thickness vector (0, 0, zr) around +X by dihedral angle:
 			// yOff = -zr * sinD, zOff = zr * cosD (so 90-deg vertical fin has thickness along Y).
 			ring[j] = math3d.Vec3{
-				X: curLE.X + xr,
-				Y: curLE.Y - zr*sinD,
-				Z: curLE.Z + zr*cosD,
+				X: stLE.X + xr,
+				Y: stLE.Y - zr*sinD,
+				Z: stLE.Z + zr*cosD,
 			}
 		}
 		teZr := -sec.Chord * st
 		te := math3d.Vec3{
-			X: curLE.X + sec.Chord*ct,
-			Y: curLE.Y - teZr*sinD,
-			Z: curLE.Z + teZr*cosD,
+			X: stLE.X + sec.Chord*ct,
+			Y: stLE.Y - teZr*sinD,
+			Z: stLE.Z + teZr*cosD,
 		}
 		stations[i] = WingStation3D{
-			LE:      curLE,
+			LE:      stLE,
 			TE:      te,
 			Chord:   sec.Chord,
 			Twist:   twist,

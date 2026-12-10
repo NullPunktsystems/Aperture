@@ -177,8 +177,8 @@ func TestEvaluateBuildabilityHardwareAndAirworthiness(t *testing.T) {
 				Mount:       hardware.MountInternal,
 				PositionCAD: math3d.Vec3{X: 3.0, Y: 0, Z: 3.0}, // outside fuselage OML
 				LengthM:     0.5, WidthM: 0.5, HeightM: 0.5,
-				DryMassKg:   50,
-				PowerDrawKW: 20, // exceeds 0 kW generation -> power deficit
+				DryMassKg:    50,
+				PowerDrawKW:  20, // exceeds 0 kW generation -> power deficit
 				HeatRejectKW: 15, // exceeds 0 kW cooling -> thermal deficit
 			},
 			{
@@ -187,7 +187,7 @@ func TestEvaluateBuildabilityHardwareAndAirworthiness(t *testing.T) {
 				Mount:       hardware.MountInternal,
 				PositionCAD: math3d.Vec3{X: 3.0, Y: 0, Z: 3.0}, // identical center -> 3D clash
 				LengthM:     0.5, WidthM: 0.5, HeightM: 0.5,
-				DryMassKg:   20,
+				DryMassKg: 20,
 			},
 		},
 	}
@@ -231,5 +231,279 @@ func TestDFMNaNInfFailsClosed(t *testing.T) {
 	// Report must serialize to JSON cleanly (no NaN/Inf leaked into Finding fields).
 	if _, err := json.Marshal(rep); err != nil {
 		t.Fatalf("json.Marshal(rep) failed on NaN/Inf findings: %v", err)
+	}
+}
+
+func TestEvaluateBuildabilityBG1OutOfOrderFuselageStations(t *testing.T) {
+	t.Parallel()
+	m, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Geometry.Fuselages[0].Sections = []model.FuselageSection{
+		{StationX: 0.0, Width: 0.2, Height: 0.2},
+		{StationX: 2.4, Width: 1.2, Height: 1.1},
+		{StationX: 12.0, Width: 1.4, Height: 1.2},
+		{StationX: 11.2, Width: 1.1, Height: 1.0}, // out-of-order
+		{StationX: 14.8, Width: 0.5, Height: 0.5},
+	}
+	rep := dfm.EvaluateBuildability(m, nil)
+	if rep.Buildable || !hasRule(rep.Findings, "BUILD-GEOM-001") {
+		t.Fatalf("BG-1: expected BUILD-GEOM-001 for out-of-order StationX, got %+v", rep)
+	}
+}
+
+func TestEvaluateBuildabilityBG2WingSweepAndSweepFracBounds(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		sweepRad  float64
+		sweepFrac float64
+	}{
+		{name: "sweep +89 deg", sweepRad: 89.0 * math.Pi / 180.0, sweepFrac: 0.25},
+		{name: "sweep -85 deg", sweepRad: -85.0 * math.Pi / 180.0, sweepFrac: 0.25},
+		{name: "sweepFrac negative", sweepRad: 0.2, sweepFrac: -0.1},
+		{name: "sweepFrac above 1", sweepRad: 0.2, sweepFrac: 1.05},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, err := refdata.Ref1C172()
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.Geometry.Wings[0].Sections[1].SweepRad = tc.sweepRad
+			m.Geometry.Wings[0].Sections[1].SweepFrac = tc.sweepFrac
+			rep := dfm.EvaluateBuildability(m, nil)
+			if rep.Buildable || !hasRule(rep.Findings, "BUILD-GEOM-001") {
+				t.Fatalf("BG-2 (%s): expected BUILD-GEOM-001, got %+v", tc.name, rep)
+			}
+		})
+	}
+}
+
+func TestEvaluateBuildabilityBG3PairwiseWingOverlap(t *testing.T) {
+	t.Parallel()
+	m, err := refdata.Ref1C172()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dup := m.Geometry.Wings[0]
+	dup.ID = "main_wing_dup"
+	m.Geometry.Wings = append(m.Geometry.Wings, dup)
+
+	rep := dfm.EvaluateBuildability(m, nil)
+	if rep.Buildable || !hasRule(rep.Findings, "BUILD-GEOM-004") {
+		t.Fatalf("BG-3: expected BUILD-GEOM-004 for duplicate overlapping main_wing, got %+v", rep)
+	}
+}
+
+func TestEvaluateBuildabilityBG4ZeroTotalMassRejected(t *testing.T) {
+	t.Parallel()
+	m, err := refdata.Ref1C172()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.MassItems = nil
+	rep := dfm.EvaluateBuildability(m, nil)
+	if rep.Buildable || !hasRule(rep.Findings, "BUILD-AERO-003") {
+		t.Fatalf("BG-4: expected BUILD-AERO-003 when totalMass == 0, got %+v", rep)
+	}
+
+	// Providing valid internal hardware mass inside fuselage satisfies mass requirement.
+	hw := &hardware.HardwareLayout{
+		FuelFraction: 0.5,
+		Items: []hardware.HardwareItem{
+			{
+				ID:          "avionics_bay",
+				Name:        "Avionics",
+				Mount:       hardware.MountInternal,
+				PositionCAD: math3d.Vec3{X: 2.5, Y: 0, Z: 0.0},
+				LengthM:     0.3,
+				WidthM:      0.3,
+				HeightM:     0.2,
+				DryMassKg:   15.0,
+			},
+		},
+	}
+	repWithHW := dfm.EvaluateBuildability(m, hw)
+	if !repWithHW.Buildable {
+		t.Fatalf("BG-4: expected BUILDABLE when hardware provides positive mass, got %+v", repWithHW)
+	}
+}
+
+func TestEvaluateBuildabilityBG5SweptWingStripAndVStabMirror(t *testing.T) {
+	t.Parallel()
+	// 1. Floating hstab positioned inside a swept wing's coarse AABB but 2m away from the actual swept wing strip.
+	m, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Place hstab outboard at Y=3.0 (inside main wing's Y=[0,4.57] and X=[5.4,10.5] AABB)
+	// but forward at X=5.6 where the 40-deg swept wing LE is already past X=7.9.
+	m.Geometry.Wings[2].OriginCAD = math3d.Vec3{X: 5.6, Y: 3.0, Z: 0.0}
+	m.Geometry.Wings[2].Sections[0].Chord = 0.8
+	m.Geometry.Wings[2].Sections[1].Chord = 0.5
+	rep := dfm.EvaluateBuildability(m, nil)
+	if rep.Buildable || !hasRule(rep.Findings, "BUILD-CONN-001") {
+		t.Fatalf("BG-5: expected BUILD-CONN-001 for floating hstab inside swept wing AABB, got %+v", rep)
+	}
+
+	// 2. Symmetric twin vstab (-Y mirror) supporting a negative-Y attached hstab.
+	mTwin, err := refdata.Ref1C172()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Convert vstab into twin symmetric fins at Y=±0.20 (touching tailcone) and mount hstab on left (-Y) fin tip.
+	mTwin.Geometry.Wings[2].Symmetric = true
+	mTwin.Geometry.Wings[2].OriginCAD = math3d.Vec3{X: 6.75, Y: 0.20, Z: 0.15}
+	mTwin.Geometry.Wings[1].Symmetric = false
+	mTwin.Geometry.Wings[1].OriginCAD = math3d.Vec3{X: 7.30, Y: -0.20, Z: 1.50}
+	mTwin.Geometry.Wings[1].Sections[0].Chord = 0.72
+	mTwin.Geometry.Wings[1].Sections[1].Chord = 0.50
+	repTwin := dfm.EvaluateBuildability(mTwin, nil)
+	if !repTwin.Buildable {
+		t.Fatalf("BG-5: expected BUILDABLE for hstab attached to mirrored -Y symmetric vstab, got %+v", repTwin)
+	}
+}
+
+func TestEvaluateBuildabilityBG6SmallTacticalUAVPasses(t *testing.T) {
+	t.Parallel()
+	uav := &model.AircraftModel{
+		Meta: model.AircraftMetadata{
+			Name:           "Tactical UAV 1.8m",
+			Classification: "uav",
+		},
+		Ref: model.ReferenceGeom{
+			SRef:   0.324,
+			BRef:   1.80,
+			CRef:   0.18,
+			MRCCAD: math3d.Vec3{X: 0.45, Y: 0, Z: 0},
+		},
+		Geometry: model.GeometryTree{
+			Fuselages: []model.FuselageSpec{
+				{
+					ID: "uav_fus",
+					Sections: []model.FuselageSection{
+						{StationX: 0.0, Width: 0.06, Height: 0.06},
+						{StationX: 0.35, Width: 0.14, Height: 0.12},
+						{StationX: 0.85, Width: 0.10, Height: 0.10},
+						{StationX: 1.25, Width: 0.05, Height: 0.05},
+					},
+				},
+			},
+			Wings: []model.WingSpec{
+				{
+					ID:        "main_wing",
+					Role:      "main_wing",
+					Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 0.38, Y: 0, Z: 0.02},
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 0.18, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "2412"}, SweepFrac: 0.25},
+						{SpanY: 0.90, Chord: 0.14, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "2412"}, SweepFrac: 0.25},
+					},
+				},
+				{
+					ID:        "vtail",
+					Role:      "vtail",
+					Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 1.05, Y: 0, Z: 0.02},
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 0.12, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0012"}, SweepFrac: 0.25},
+						{SpanY: 0.28, Chord: 0.08, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0012"}, SweepFrac: 0.25},
+					},
+				},
+			},
+		},
+		Propulsion: []model.PropulsionSpec{
+			{ID: "electric_pusher", Count: 1, MaxThrustN: 25.0},
+		},
+		MassItems: []model.MassItem{
+			{ID: "airframe_battery", MassKg: 4.2, CGCAD: math3d.Vec3{X: 0.45, Y: 0, Z: 0}},
+		},
+	}
+
+	rep := dfm.EvaluateBuildability(uav, nil)
+	if !rep.Buildable || rep.Status != dfm.StatusBuildable {
+		t.Fatalf("BG-6: expected 1.8m tactical UAV (21.6mm root spar) to be BUILDABLE, got %+v", rep)
+	}
+}
+
+func TestEvaluateBuildabilityBG7CustomAirfoilCodeNotMisread(t *testing.T) {
+	t.Parallel()
+	for _, code := range []string{"custom_v01", "af_02"} {
+		t.Run(code, func(t *testing.T) {
+			t.Parallel()
+			m, err := refdata.Ref1C172()
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.Geometry.Wings[0].Sections[0].Airfoil = model.AirfoilSpec{
+				Type: "custom",
+				Code: code,
+			}
+			rep := dfm.EvaluateBuildability(m, nil)
+			if !rep.Buildable {
+				t.Fatalf("BG-7: custom airfoil %q should default to safe t/c and be BUILDABLE, got %+v", code, rep)
+			}
+		})
+	}
+
+	// Recognized NACA code with 1% thickness still triggers BUILD-GEOM-002.
+	mThin, err := refdata.Ref1C172()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mThin.Geometry.Wings[0].Sections[0].Airfoil = model.AirfoilSpec{
+		Type: "naca4",
+		Code: "0001",
+	}
+	repThin := dfm.EvaluateBuildability(mThin, nil)
+	if repThin.Buildable || !hasRule(repThin.Findings, "BUILD-GEOM-002") {
+		t.Fatalf("BG-7: recognized NACA 0001 (1%% t/c) should trigger BUILD-GEOM-002, got %+v", repThin)
+	}
+}
+
+func TestEvaluateBuildabilityBG8VTailWingParentAndArchetypeTags(t *testing.T) {
+	t.Parallel()
+	// 1. Wing-mounted vtail attaches cleanly to main_wing via allowWingParent.
+	m, err := refdata.Ref1C172()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Geometry.Wings = []model.WingSpec{
+		m.Geometry.Wings[0],
+		{
+			ID:        "boom_vtail",
+			Role:      "vtail",
+			Symmetric: true,
+			OriginCAD: math3d.Vec3{X: 2.40, Y: 1.50, Z: -0.05}, // attached directly on main_wing at Y=1.50
+			Sections: []model.WingSection{
+				{SpanY: 0.0, Chord: 1.20, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0012"}, SweepFrac: 0.25},
+				{SpanY: 1.60, Chord: 0.70, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0012"}, SweepFrac: 0.25},
+			},
+		},
+	}
+	repVTail := dfm.EvaluateBuildability(m, nil)
+	if !repVTail.Buildable {
+		t.Fatalf("BG-8: wing-mounted vtail should be BUILDABLE, got %+v", repVTail)
+	}
+
+	// 2. Flying wing / tailless glider passes without empennage or propulsion blockers.
+	for _, tag := range []string{"tailless", "flying_wing", "flying wing"} {
+		t.Run(tag, func(t *testing.T) {
+			t.Parallel()
+			fw, err := refdata.Ref1C172()
+			if err != nil {
+				t.Fatal(err)
+			}
+			fw.Geometry.Wings = fw.Geometry.Wings[:1] // main_wing only
+			fw.Propulsion = nil
+			fw.Meta.Tags = []string{tag, "glider"}
+			rep := dfm.EvaluateBuildability(fw, nil)
+			if !rep.Buildable {
+				t.Fatalf("BG-8 (%s + glider): expected BUILDABLE, got %+v", tag, rep)
+			}
+		})
 	}
 }

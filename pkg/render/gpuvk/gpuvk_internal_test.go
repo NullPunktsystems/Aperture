@@ -3,6 +3,8 @@ package gpuvk
 import (
 	"testing"
 
+	"github.com/cinderflaer/aperture/pkg/hardware"
+	"github.com/cinderflaer/aperture/pkg/livery"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/render/camera"
@@ -87,5 +89,68 @@ func TestBuildSceneGeometryFailingWingCrimsonTint(t *testing.T) {
 		if compID == 2 && v.r-v.b > 0.15 {
 			t.Fatalf("clean wing vertex unexpectedly tinted red: rgb=(%.3f, %.3f, %.3f)", v.r, v.g, v.b)
 		}
+	}
+}
+
+func TestEmptySceneGridInternalHardwareBlankLiveryAndScaleGizmo(t *testing.T) {
+	t.Parallel()
+
+	opts := swrast.Options{
+		Camera:    camera.DefaultIso(),
+		Shading:   swrast.ShadingMatte,
+		DarkTheme: true,
+	}
+
+	// 1. Empty canvas must still generate ground grid lines, skip shadow quad,
+	// and render internal HardwareParts immediately.
+	engMesh := scene.BuildHardwareMesh(hardware.HardwareItem{
+		CatalogID: "f110_ge_129",
+		Category:  hardware.CategoryEngine,
+		Mount:     hardware.MountInternal,
+		LengthM:   4.62,
+		WidthM:    1.18,
+		HeightM:   1.18,
+	}, math3d.Vec3{}, 1000)
+
+	emptySc := &scene.Scene{
+		Primary: &scene.MeshBuffer{BBox: math3d.EmptyBBox3()},
+		HardwareParts: []scene.MovingPartMesh{{
+			Mesh:     engMesh,
+			Role:     "hw_engine",
+			External: false,
+		}},
+		StationLoops: [][]math3d.Vec3{
+			{{X: 0, Y: 1, Z: 0}, {X: 0, Y: 0, Z: 1}, {X: 0, Y: -1, Z: 0}},
+		},
+	}
+	geo := buildSceneGeometry(emptySc, opts)
+	if len(geo.gridLines) == 0 {
+		t.Fatalf("expected non-empty ground grid lines on empty canvas")
+	}
+	if len(geo.translucentVerts) != 0 {
+		t.Fatalf("expected no ground shadow quad on empty canvas, got %d translucent verts", len(geo.translucentVerts))
+	}
+	if len(geo.opaqueVerts) == 0 {
+		t.Fatalf("expected internal engine hardware to render on empty canvas")
+	}
+	if len(geo.overlayLines) == 0 {
+		t.Fatalf("expected StationLoops purple lines in overlayLines")
+	}
+
+	// 2. Blank livery must be treated as neutral matte (no livery decals/stripes).
+	if !isBlankLivery(nil) || !isBlankLivery(&livery.LiverySpec{ID: "blank"}) || !isBlankLivery(&livery.LiverySpec{ID: "primer"}) || !isBlankLivery(&livery.LiverySpec{ID: "bare"}) {
+		t.Fatalf("expected nil/blank/primer/bare liveries to be recognized as blank")
+	}
+	if isBlankLivery(&livery.LiverySpec{ID: "compass_ghost"}) {
+		t.Fatalf("expected named livery compass_ghost not to be treated as blank")
+	}
+
+	// 3. Scale gizmo emits cube end-caps (distinct vertex count from translate cone gizmo).
+	gTrans := &scene.GizmoState{Visible: true, Mode: scene.GizmoTranslate}
+	gScale := &scene.GizmoState{Visible: true, Mode: scene.GizmoScale}
+	vTrans := buildGizmoVerts(gTrans, camera.DefaultIso(), false)
+	vScale := buildGizmoVerts(gScale, camera.DefaultIso(), false)
+	if len(vTrans) == 0 || len(vScale) == 0 || len(vTrans) == len(vScale) {
+		t.Fatalf("expected distinct non-empty translate (%d) vs scale (%d) gizmo geometry", len(vTrans), len(vScale))
 	}
 }

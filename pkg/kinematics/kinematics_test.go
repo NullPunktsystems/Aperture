@@ -5,8 +5,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/geom/component"
-	"github.com/cinderflaer/aperture/pkg/geom/mesh"
 	"github.com/cinderflaer/aperture/pkg/kinematics"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
@@ -63,51 +61,135 @@ func TestNewBlankAircraftValidity(t *testing.T) {
 	if m.Revision == "" {
 		t.Fatal("Revision not finalized")
 	}
-	if len(m.Geometry.Fuselages) != 1 {
-		t.Fatalf("expected 1 starter fuselage, got %d", len(m.Geometry.Fuselages))
+	if len(m.Geometry.Fuselages) != 0 {
+		t.Fatalf("expected 0 fuselages on blank aircraft, got %d", len(m.Geometry.Fuselages))
 	}
-	if len(m.Geometry.Wings) != 1 || !m.Geometry.Wings[0].Symmetric {
-		t.Fatalf("expected 1 symmetric starter wing, got %+v", m.Geometry.Wings)
+	if len(m.Geometry.Wings) != 0 {
+		t.Fatalf("expected 0 wings on blank aircraft, got %d", len(m.Geometry.Wings))
 	}
-
-	ef, err := component.EvaluateFuselage(m.Geometry.Fuselages[0], 24)
-	if err != nil {
-		t.Fatalf("EvaluateFuselage failed: %v", err)
+	if len(m.Propulsion) != 0 {
+		t.Fatalf("expected 0 propulsion units on blank aircraft, got %d", len(m.Propulsion))
 	}
-	if ef.Volume <= 0 || ef.Length <= 0 {
-		t.Fatalf("invalid fuselage metrics: vol=%v len=%v", ef.Volume, ef.Length)
+	if len(m.MassItems) != 0 {
+		t.Fatalf("expected 0 mass items on blank aircraft, got %d", len(m.MassItems))
 	}
-
-	ew, err := component.EvaluateWing(m.Geometry.Wings[0], 33)
-	if err != nil {
-		t.Fatalf("EvaluateWing failed: %v", err)
-	}
-	if ew.Metrics.PlanformArea <= 0 || math.Abs(m.Ref.SRef-ew.Metrics.PlanformArea) > 1e-6 {
-		t.Fatalf("Ref.SRef=%v does not match wing PlanformArea=%v", m.Ref.SRef, ew.Metrics.PlanformArea)
-	}
-	wingMeshes := mesh.BuildFullWingMeshes(ew, 1, 0)
-	if len(wingMeshes) != 2 {
-		t.Fatalf("expected 2 wing meshes (symmetric), got %d", len(wingMeshes))
-	}
-	for i, wm := range wingMeshes {
-		if !wm.IsWatertight() || wm.Volume() <= 0 {
-			t.Fatalf("blank aircraft wing mesh %d not watertight or non-positive volume (%v)", i, wm.Volume())
-		}
+	if m.Ref != (model.ReferenceGeom{}) {
+		t.Fatalf("expected zero Ref on blank aircraft, got %+v", m.Ref)
 	}
 
 	rig := kinematics.DefaultRigForModel(m)
-	if len(rig.Parts) < 5 {
-		t.Fatalf("expected realistic default rig for blank fighter, got %d parts", len(rig.Parts))
+	if len(rig.Parts) != 0 {
+		t.Fatalf("expected 0 phantom rig parts on empty blank model, got %d", len(rig.Parts))
 	}
 	meshes := kinematics.BuildArticulatedMeshes(m, rig)
-	if len(meshes) == 0 {
-		t.Fatal("expected articulated meshes for blank aircraft")
+	if len(meshes) != 0 {
+		t.Fatalf("expected 0 articulated meshes on empty blank model, got %d", len(meshes))
 	}
-	for _, am := range meshes {
-		if !am.Mesh.IsWatertight() || am.Mesh.Volume() <= 0 {
-			t.Fatalf("blank aircraft part %q (%s) not watertight/positive volume: watertight=%v vol=%v",
-				am.PartID, am.Role, am.Mesh.IsWatertight(), am.Mesh.Volume())
+}
+
+func TestDefaultRigNoOrphanCanopyWithoutFuselage(t *testing.T) {
+	m := kinematics.NewBlankAircraft("Wing Only", "fighter")
+	m.Geometry.Wings = []model.WingSpec{
+		{
+			ID:        "main_wing",
+			Name:      "Main Wing",
+			Role:      "main_wing",
+			Symmetric: true,
+			Sections: []model.WingSection{
+				{SpanY: 0, Chord: 2.0, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0012"}},
+				{SpanY: 4.0, Chord: 1.0, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0012"}},
+			},
+		},
+	}
+	rig := kinematics.DefaultRigForModel(m)
+	if len(rig.Parts) == 0 {
+		t.Fatal("expected wing control surfaces on wing-only aircraft")
+	}
+	for _, p := range rig.Parts {
+		if p.Kind == kinematics.KindCanopy {
+			t.Fatalf("unexpected orphan canopy synthesized with 0 fuselages: %+v", p)
 		}
+	}
+}
+
+func TestHollowCanopyArchAndCockpitInterior(t *testing.T) {
+	rig := kinematics.NewRigState()
+	rig.AddPart(kinematics.MovingPart{
+		ID:          "canopy",
+		Name:        "Cockpit Canopy",
+		Kind:        kinematics.KindCanopy,
+		HingeOrigin: math3d.Vec3{X: 4.5, Y: 0, Z: 0.8},
+		HingeAxis:   math3d.Vec3{Y: 1},
+		MinAngleDeg: 0,
+		MaxAngleDeg: 48,
+		DefaultDeg:  0,
+		Dimensions:  [3]float64{2.4, 1.0, 0.55},
+	})
+
+	closedMeshes := kinematics.BuildArticulatedMeshes(nil, rig)
+	roles := make(map[string]int)
+	var glassClosedMaxZ, tubClosedMaxZ float64
+	for _, am := range closedMeshes {
+		roles[am.Role]++
+		if !am.Mesh.IsWatertight() {
+			t.Errorf("canopy sub-mesh %q (%s) not watertight", am.PartName, am.Role)
+		}
+		if vol := am.Mesh.Volume(); vol <= 0 || math.IsNaN(vol) {
+			t.Errorf("canopy sub-mesh %q (%s) invalid volume=%v", am.PartName, am.Role, vol)
+		}
+		if chi := am.Mesh.EulerCharacteristic(); chi != 2 {
+			t.Errorf("canopy sub-mesh %q (%s) EulerCharacteristic=%d, want 2", am.PartName, am.Role, chi)
+		}
+		if am.Role == "canopy" {
+			// Hollow arch with nRings >= 16 and nArch >= 18 => >= 2*16*18 = 576 vertices.
+			if len(am.Mesh.Vertices) < 2*16*18 {
+				t.Errorf("canopy glass vertex count = %d, want >= %d (nRings>=16, nArch>=18)", len(am.Mesh.Vertices), 2*16*18)
+			}
+			for _, v := range am.Mesh.Vertices {
+				if v.Z > glassClosedMaxZ {
+					glassClosedMaxZ = v.Z
+				}
+			}
+		}
+		if am.Role == "interior_tub" {
+			for _, v := range am.Mesh.Vertices {
+				if v.Z > tubClosedMaxZ {
+					tubClosedMaxZ = v.Z
+				}
+			}
+		}
+	}
+	for _, wantRole := range []string{"canopy", "arch_frame", "interior_tub", "glare_shield", "ejection_seat"} {
+		if roles[wantRole] == 0 {
+			t.Errorf("missing expected canopy sub-mesh role %q (got roles=%v)", wantRole, roles)
+		}
+	}
+
+	// Open canopy 40 deg: glass lifts upward while cockpit tub stays fixed.
+	rig.SetAngleDeg("canopy", 40)
+	openMeshes := kinematics.BuildArticulatedMeshes(nil, rig)
+	var glassOpenMaxZ, tubOpenMaxZ float64
+	for _, am := range openMeshes {
+		if am.Role == "canopy" {
+			for _, v := range am.Mesh.Vertices {
+				if v.Z > glassOpenMaxZ {
+					glassOpenMaxZ = v.Z
+				}
+			}
+		}
+		if am.Role == "interior_tub" {
+			for _, v := range am.Mesh.Vertices {
+				if v.Z > tubOpenMaxZ {
+					tubOpenMaxZ = v.Z
+				}
+			}
+		}
+	}
+	if !(glassOpenMaxZ > glassClosedMaxZ+0.5) {
+		t.Fatalf("expected hinged canopy glass to lift when opened: closedMaxZ=%.3f openMaxZ=%.3f", glassClosedMaxZ, glassOpenMaxZ)
+	}
+	if math.Abs(tubOpenMaxZ-tubClosedMaxZ) > 1e-9 {
+		t.Fatalf("expected fixed cockpit tub to remain stationary: closed=%.4f open=%.4f", tubClosedMaxZ, tubOpenMaxZ)
 	}
 }
 

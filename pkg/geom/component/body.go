@@ -38,16 +38,26 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 	if len(spec.Sections) < 2 {
 		return nil, fmt.Errorf("component: fuselage %q requires at least 2 sections", spec.ID)
 	}
-	if !isFinite(spec.OriginCAD.X) || !isFinite(spec.OriginCAD.Y) || !isFinite(spec.OriginCAD.Z) {
-		return nil, fmt.Errorf("component: fuselage %q has non-finite origin", spec.ID)
+	if !isFinite(spec.OriginCAD.X) || !isFinite(spec.OriginCAD.Y) || !isFinite(spec.OriginCAD.Z) ||
+		!isFinite(spec.OpenArcStartDeg) || !isFinite(spec.OpenArcEndDeg) || !isFinite(spec.ShellThicknessM) {
+		return nil, fmt.Errorf("component: fuselage %q has non-finite parameter", spec.ID)
+	}
+	if spec.ShellThicknessM < 0 {
+		return nil, fmt.Errorf("component: fuselage %q shell_thickness_m must be >= 0 (got %g)", spec.ID, spec.ShellThicknessM)
 	}
 	for i, sec := range spec.Sections {
 		if !isFinite(sec.StationX) || !isFinite(sec.CenterZ) || !isFinite(sec.Width) ||
-			!isFinite(sec.Height) || !isFinite(sec.ExpTop) || !isFinite(sec.ExpBot) {
+			!isFinite(sec.Height) || !isFinite(sec.ExpTop) || !isFinite(sec.ExpBot) ||
+			!isFinite(sec.OpenArcStartDeg) || !isFinite(sec.OpenArcEndDeg) {
 			return nil, fmt.Errorf("component: fuselage %q section %d has non-finite parameter", spec.ID, i)
 		}
 		if sec.Width < 0 || sec.Height < 0 {
 			return nil, fmt.Errorf("component: fuselage %q section %d width/height must be >= 0 (got %g, %g)", spec.ID, i, sec.Width, sec.Height)
+		}
+		for k, pt := range sec.ContourYZ {
+			if !isFinite(pt[0]) || !isFinite(pt[1]) {
+				return nil, fmt.Errorf("component: fuselage %q section %d contour_yz[%d] has non-finite coordinate", spec.ID, i, k)
+			}
 		}
 		if i > 0 && sec.StationX < spec.Sections[i-1].StationX {
 			return nil, fmt.Errorf("component: fuselage %q section %d station_x must be non-decreasing (%g < %g)", spec.ID, i, sec.StationX, spec.Sections[i-1].StationX)
@@ -61,23 +71,44 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 	}
 
 	sections := resampleFuselageSections(spec.Sections)
+	anyOpen := spec.OpenLoop
+	if !anyOpen {
+		for _, sec := range sections {
+			if sec.OpenLoop {
+				anyOpen = true
+				break
+			}
+		}
+	}
+	nArc := nCirc / 2
+	if nArc < 8 {
+		nArc = 8
+	}
+
 	rings := make([]FuselageRing3D, len(sections))
 	ringPts := make([][]math3d.Vec3, len(sections))
 
 	for i, sec := range sections {
-		pts := make([]math3d.Vec3, nCirc+1)
 		x := spec.OriginCAD.X + sec.StationX
 		cz := spec.OriginCAD.Z + sec.CenterZ
+		var pts []math3d.Vec3
 
-		for j := 0; j <= nCirc; j++ {
-			theta := 2.0 * math.Pi * float64(j) / float64(nCirc)
-			y, z := evalFuselageCrossSectionPoint(sec, theta)
-			pts[j] = math3d.Vec3{X: x, Y: spec.OriginCAD.Y + y, Z: cz + z}
+		if anyOpen {
+			_, startDeg, endDeg := spec.EffectiveOpenArc(sec)
+			pts = buildOpenArcShellRing(spec, sec, x, cz, nArc, startDeg, endDeg)
+		} else {
+			pts = make([]math3d.Vec3, nCirc+1)
+			for j := 0; j <= nCirc; j++ {
+				theta := 2.0 * math.Pi * float64(j) / float64(nCirc)
+				y, z := evalFuselageCrossSectionPoint(sec, theta)
+				pts[j] = math3d.Vec3{X: x, Y: spec.OriginCAD.Y + y, Z: cz + z}
+			}
 		}
 
 		// Exact 2D polygon area via Green's theorem in Y-Z plane
 		var area float64
-		for j := 0; j < nCirc; j++ {
+		nSeg := len(pts) - 1
+		for j := 0; j < nSeg; j++ {
 			p0, p1 := pts[j], pts[j+1]
 			area += p0.Y*p1.Z - p1.Y*p0.Z
 		}
@@ -106,7 +137,8 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 		r0, r1 := rings[i-1], rings[i]
 		dx := math.Abs(r1.StationX - r0.StationX)
 		vol += (dx / 3.0) * (r0.Area + r1.Area + math.Sqrt(r0.Area*r1.Area))
-		for j := 0; j < nCirc; j++ {
+		nSeg := len(r0.Ring3D) - 1
+		for j := 0; j < nSeg; j++ {
 			p00, p01 := r0.Ring3D[j], r0.Ring3D[j+1]
 			p10, p11 := r1.Ring3D[j], r1.Ring3D[j+1]
 			e1 := p10.Sub(p00)
@@ -155,10 +187,10 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 // FuelTank represents an internal triangulated fuel cavity in CAD coordinates
 // supporting exact Divergence-Theorem volume/CG and attitude-dependent partial fill.
 type FuelTank struct {
-	ID         string
-	Vertices   []math3d.Vec3
-	Triangles  [][3]uint32 // Outward CCW triangles
-	FuelDensity float64    // kg/m^3 (e.g. Jet-A = 804.0 kg/m^3)
+	ID          string
+	Vertices    []math3d.Vec3
+	Triangles   [][3]uint32 // Outward CCW triangles
+	FuelDensity float64     // kg/m^3 (e.g. Jet-A = 804.0 kg/m^3)
 }
 
 // BoxFuelTank creates a watertight rectangular fuel tank cavity for testing/layout.
@@ -334,9 +366,16 @@ func signPow(x, p float64) float64 {
 	return math.Pow(x, p)
 }
 
-// evalFuselageCrossSectionPoint evaluates a single Y-Z ring point for ellipse,
-// superellipse, point, or stealth chine cross-sections.
+// evalFuselageCrossSectionPoint evaluates a single Y-Z ring point for freeform
+// ContourYZ, ellipse, superellipse, point, or stealth chine cross-sections.
 func evalFuselageCrossSectionPoint(sec model.FuselageSection, theta float64) (y, z float64) {
+	if len(sec.ContourYZ) >= 3 {
+		u := math.Mod(theta/(2.0*math.Pi), 1.0)
+		if u < 0 {
+			u += 1.0
+		}
+		return sampleContourYZ(sec.ContourYZ, u, true)
+	}
 	a := 0.5 * sec.Width
 	b := 0.5 * sec.Height
 	if sec.Shape == "point" || a <= 1e-12 || b <= 1e-12 {
@@ -372,6 +411,182 @@ func evalFuselageCrossSectionPoint(sec model.FuselageSection, theta float64) (y,
 	}
 	inv := 2.0 / exp
 	return a * signPow(ct, inv), b * signPow(st, inv)
+}
+
+// sampleContourYZ resamples a freeform 2D (Y, Z) contour by cumulative arc length.
+func sampleContourYZ(pts [][2]float64, u float64, closed bool) (y, z float64) {
+	n := len(pts)
+	if n == 0 {
+		return 0, 0
+	}
+	if n == 1 {
+		return pts[0][0], pts[0][1]
+	}
+
+	nSegs := n - 1
+	if closed {
+		nSegs = n
+	}
+	cum := make([]float64, nSegs+1)
+	for i := 0; i < nSegs; i++ {
+		p0 := pts[i]
+		p1 := pts[(i+1)%n]
+		cum[i+1] = cum[i] + math.Hypot(p1[0]-p0[0], p1[1]-p0[1])
+	}
+	total := cum[nSegs]
+	if total <= 1e-12 {
+		return pts[0][0], pts[0][1]
+	}
+
+	if closed {
+		u = math.Mod(u, 1.0)
+		if u < 0 {
+			u += 1.0
+		}
+	} else {
+		if u <= 0 {
+			return pts[0][0], pts[0][1]
+		}
+		if u >= 1 {
+			return pts[n-1][0], pts[n-1][1]
+		}
+	}
+
+	target := u * total
+	for i := 0; i < nSegs; i++ {
+		if target <= cum[i+1] || i == nSegs-1 {
+			segLen := cum[i+1] - cum[i]
+			p0 := pts[i]
+			p1 := pts[(i+1)%n]
+			if segLen <= 1e-12 {
+				return p0[0], p0[1]
+			}
+			t := (target - cum[i]) / segLen
+			return p0[0] + t*(p1[0]-p0[0]), p0[1] + t*(p1[1]-p0[1])
+		}
+	}
+	return pts[0][0], pts[0][1]
+}
+
+// buildOpenArcShellRing constructs a closed thin-walled double-sided cross-section ring
+// (outer arc + rim + offset inner arc + rim) spanning [startDeg, endDeg].
+func buildOpenArcShellRing(
+	spec model.FuselageSpec,
+	sec model.FuselageSection,
+	x, cz float64,
+	nArc int,
+	startDeg, endDeg float64,
+) []math3d.Vec3 {
+	startRad := startDeg * math.Pi / 180.0
+	endRad := endDeg * math.Pi / 180.0
+
+	outer := make([][2]float64, nArc+1)
+	var sumY, sumZ float64
+	for k := 0; k <= nArc; k++ {
+		frac := float64(k) / float64(nArc)
+		var y, z float64
+		if len(sec.ContourYZ) >= 3 {
+			y, z = sampleContourYZ(sec.ContourYZ, frac, false)
+		} else {
+			theta := startRad + frac*(endRad-startRad)
+			y, z = evalFuselageCrossSectionPoint(sec, theta)
+		}
+		outer[k] = [2]float64{y, z}
+		sumY += y
+		sumZ += z
+	}
+	cY := sumY / float64(nArc+1)
+	cZ := sumZ / float64(nArc+1)
+
+	maxR := 0.0
+	for _, p := range outer {
+		if d := math.Hypot(p[0]-cY, p[1]-cZ); d > maxR {
+			maxR = d
+		}
+	}
+
+	thick := spec.ShellThicknessM
+	if thick <= 0 {
+		thick = 0.035
+	}
+	tEff := thick
+	if maxR > 1e-9 {
+		tEff = math.Min(thick, math.Max(1e-4, 0.35*maxR))
+	} else {
+		tEff = 1e-4
+	}
+
+	// Compute smooth 2D unit normals along the arc and orient consistently inward toward centroid.
+	normals := make([][2]float64, nArc+1)
+	inwardScore := 0.0
+	for k := 0; k <= nArc; k++ {
+		var ty, tz float64
+		switch k {
+		case 0:
+			ty = outer[1][0] - outer[0][0]
+			tz = outer[1][1] - outer[0][1]
+		case nArc:
+			ty = outer[nArc][0] - outer[nArc-1][0]
+			tz = outer[nArc][1] - outer[nArc-1][1]
+		default:
+			ty = outer[k+1][0] - outer[k-1][0]
+			tz = outer[k+1][1] - outer[k-1][1]
+		}
+		tLen := math.Hypot(ty, tz)
+		if tLen > 1e-12 {
+			ny, nz := -tz/tLen, ty/tLen
+			normals[k] = [2]float64{ny, nz}
+			inwardScore += (cY-outer[k][0])*ny + (cZ-outer[k][1])*nz
+		}
+	}
+	sign := 1.0
+	if inwardScore < 0 {
+		sign = -1.0
+	}
+
+	pts := make([]math3d.Vec3, 0, 2*(nArc+1)+1)
+	for k := 0; k <= nArc; k++ {
+		pts = append(pts, math3d.Vec3{
+			X: x,
+			Y: spec.OriginCAD.Y + outer[k][0],
+			Z: cz + outer[k][1],
+		})
+	}
+	for k := nArc; k >= 0; k-- {
+		iy := outer[k][0] + sign*tEff*normals[k][0]
+		iz := outer[k][1] + sign*tEff*normals[k][1]
+		pts = append(pts, math3d.Vec3{
+			X: x,
+			Y: spec.OriginCAD.Y + iy,
+			Z: cz + iz,
+		})
+	}
+	pts = append(pts, pts[0])
+	return pts
+}
+
+func sampleSectionContourForBlend(sec model.FuselageSection, m int) [][2]float64 {
+	out := make([][2]float64, m)
+	if len(sec.ContourYZ) >= 3 {
+		closed := !sec.OpenLoop
+		for k := 0; k < m; k++ {
+			var u float64
+			if closed {
+				u = float64(k) / float64(m)
+			} else {
+				u = float64(k) / float64(m-1)
+			}
+			y, z := sampleContourYZ(sec.ContourYZ, u, closed)
+			out[k] = [2]float64{y, z}
+		}
+		return out
+	}
+	for k := 0; k < m; k++ {
+		theta := 2.0 * math.Pi * float64(k) / float64(m)
+		y, z := evalFuselageCrossSectionPoint(sec, theta)
+		out[k] = [2]float64{y, z}
+	}
+	return out
 }
 
 // resampleFuselageSections smoothly subdivides coarse axial fuselage stations
@@ -425,6 +640,19 @@ func resampleFuselageSections(in []model.FuselageSection) []model.FuselageSectio
 	for i := 0; i < n-1; i++ {
 		out = append(out, in[i])
 		h := xs[i+1] - xs[i]
+		hasContour := len(in[i].ContourYZ) >= 3 || len(in[i+1].ContourYZ) >= 3
+		var c0, c1 [][2]float64
+		if hasContour {
+			m := len(in[i].ContourYZ)
+			if len(in[i+1].ContourYZ) > m {
+				m = len(in[i+1].ContourYZ)
+			}
+			if m < 32 {
+				m = 32
+			}
+			c0 = sampleSectionContourForBlend(in[i], m)
+			c1 = sampleSectionContourForBlend(in[i+1], m)
+		}
 		for s := 1; s < subDivs; s++ {
 			u := float64(s) / float64(subDivs)
 			wVal := math.Max(0, hermiteEval(ws[i], ws[i+1], mW[i], mW[i+1], h, u))
@@ -437,7 +665,7 @@ func resampleFuselageSections(in []model.FuselageSection) []model.FuselageSectio
 			} else if in[i].Shape == "ellipse" && in[i+1].Shape == "ellipse" {
 				shape = "ellipse"
 			}
-			out = append(out, model.FuselageSection{
+			subSec := model.FuselageSection{
 				StationX: xs[i] + u*h,
 				CenterZ:  hermiteEval(czs[i], czs[i+1], mCZ[i], mCZ[i+1], h, u),
 				Width:    wVal,
@@ -445,7 +673,31 @@ func resampleFuselageSections(in []model.FuselageSection) []model.FuselageSectio
 				Shape:    shape,
 				ExpTop:   etVal,
 				ExpBot:   ebVal,
-			})
+			}
+			if hasContour {
+				blended := make([][2]float64, len(c0))
+				for k := range c0 {
+					blended[k] = [2]float64{
+						c0[k][0] + u*(c1[k][0]-c0[k][0]),
+						c0[k][1] + u*(c1[k][1]-c0[k][1]),
+					}
+				}
+				subSec.ContourYZ = blended
+			}
+			if in[i].OpenLoop && in[i+1].OpenLoop {
+				subSec.OpenLoop = true
+				subSec.OpenArcStartDeg = in[i].OpenArcStartDeg + u*(in[i+1].OpenArcStartDeg-in[i].OpenArcStartDeg)
+				subSec.OpenArcEndDeg = in[i].OpenArcEndDeg + u*(in[i+1].OpenArcEndDeg-in[i].OpenArcEndDeg)
+			} else if in[i].OpenLoop {
+				subSec.OpenLoop = true
+				subSec.OpenArcStartDeg = in[i].OpenArcStartDeg
+				subSec.OpenArcEndDeg = in[i].OpenArcEndDeg
+			} else if in[i+1].OpenLoop {
+				subSec.OpenLoop = true
+				subSec.OpenArcStartDeg = in[i+1].OpenArcStartDeg
+				subSec.OpenArcEndDeg = in[i+1].OpenArcEndDeg
+			}
+			out = append(out, subSec)
 		}
 	}
 	out = append(out, in[n-1])
