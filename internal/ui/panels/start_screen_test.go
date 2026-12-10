@@ -49,7 +49,7 @@ func TestStartScreenLayoutResponsiveAndThemes(t *testing.T) {
 	defer ctrl.WipeSecretsOnShutdown()
 
 	dir := t.TempDir()
-	// Seed one plaintext and one encrypted project for realistic list rendering.
+	// Seed one plaintext and one encrypted project for realistic table rendering.
 	bundle := ctrl.BuildProjectBundle()
 	bundle.Manifest.Name = "F-16 Agile Baseline"
 	if err := storage.SaveProjectBundleFile(filepath.Join(dir, "f16-baseline.aperture"), bundle); err != nil {
@@ -60,30 +60,39 @@ func TestStartScreenLayoutResponsiveAndThemes(t *testing.T) {
 	}
 
 	scr := panels.NewStartScreen(dir)
-	scr.SetProjectName("X-59 Quiet Supersonic")
+	scr.SetProjectName("yf-29-block1")
 	scr.SetEncryptEnabled(true)
 	scr.SetDraftPasswords("Correct-Horse-Battery-Staple-2026!", "Correct-Horse-Battery-Staple-2026!")
 
 	th := theme.New()
 	sizes := []image.Point{
-		{X: 640, Y: 900},
+		{X: 800, Y: 900},
 		{X: 1280, Y: 800},
 		{X: 1920, Y: 1080},
+	}
+	sections := []int{
+		panels.StartSectionLocal,
+		panels.StartSectionRemote,
+		panels.StartSectionQuickTest,
 	}
 	for _, dark := range []bool{true, false} {
 		if th.Dark != dark {
 			th.ToggleTheme()
 		}
-		for _, sz := range sizes {
-			gtx := makeTestContext(sz.X, sz.Y)
-			dims := scr.Layout(gtx, th, ctrl)
-			if dims.Size.X <= 0 || dims.Size.Y <= 0 {
-				t.Fatalf("StartScreen.Layout(dark=%v, size=%v) returned zero dims: %v", dark, sz, dims.Size)
+		for _, sec := range sections {
+			scr.SetActiveSection(sec)
+			for _, sz := range sizes {
+				gtx := makeTestContext(sz.X, sz.Y)
+				dims := scr.Layout(gtx, th, ctrl)
+				if dims.Size.X <= 0 || dims.Size.Y <= 0 {
+					t.Fatalf("StartScreen.Layout(dark=%v, sec=%d, size=%v) returned zero dims: %v", dark, sec, sz, dims.Size)
+				}
 			}
 		}
 	}
 
-	// Verify inline Unlock dialog layout and Lock Modal layout.
+	// Verify docked Vault Unlock Strip and in-IDE Lock Modal layout.
+	scr.SetActiveSection(panels.StartSectionLocal)
 	scr.SelectUnlockTarget(app.LocalProjectEntry{
 		Name:      "blackbird-mk9",
 		Path:      filepath.Join(dir, "blackbird-mk9.aperture"),
@@ -91,13 +100,13 @@ func TestStartScreenLayoutResponsiveAndThemes(t *testing.T) {
 		SizeBytes: 65616,
 		ModTime:   time.Now(),
 	}, "Incorrect password or tampered file")
-	gtx := makeTestContext(1440, 900)
+	gtx := makeTestContext(1920, 1080)
 	if dims := scr.Layout(gtx, th, ctrl); dims.Size.X <= 0 {
-		t.Fatalf("StartScreen.Layout with unlock dialog returned zero dims")
+		t.Fatalf("StartScreen.Layout with unlock panel returned zero dims")
 	}
 
 	ctrl.SetLockModalOpen(true)
-	gtxModal := makeTestContext(1440, 900)
+	gtxModal := makeTestContext(1920, 1080)
 	if dims := scr.LayoutLockModal(gtxModal, th, ctrl); dims.Size.X <= 0 {
 		t.Fatalf("LayoutLockModal returned zero dims")
 	}
@@ -123,12 +132,15 @@ func TestStartScreenHeadlessScreenshots(t *testing.T) {
 
 	projDir := t.TempDir()
 	bundle := ctrl.BuildProjectBundle()
-	bundle.Manifest.Name = "F-16 Agile Baseline"
-	if err := storage.SaveProjectBundleFile(filepath.Join(projDir, "f16-baseline.aperture"), bundle); err != nil {
+	bundle.Manifest.Name = "YF-29 Block 1"
+	if err := storage.SaveProjectBundleFile(filepath.Join(projDir, "yf-29-block1.aperture"), bundle); err != nil {
 		t.Fatalf("SaveProjectBundleFile: %v", err)
 	}
 	if err := storage.SaveProjectEncrypted(filepath.Join(projDir, "stealth-x59-classified.aperture"), bundle, "VaultPass-2026!"); err != nil {
 		t.Fatalf("SaveProjectEncrypted: %v", err)
+	}
+	if err := storage.SaveProjectBundleFile(filepath.Join(projDir, "wingbox-rev4.aperture"), bundle); err != nil {
+		t.Fatalf("SaveProjectBundleFile: %v", err)
 	}
 
 	renderShot := func(name string, w, h int, dark bool, setup func(*panels.StartScreen)) {
@@ -186,14 +198,22 @@ func TestStartScreenHeadlessScreenshots(t *testing.T) {
 		}
 	}
 
-	renderShot("01_start_dark_create_locked.png", 1440, 900, true, func(s *panels.StartScreen) {
-		s.SetProjectName("X-59 Quiet Supersonic")
+	renderShot("01_start_1920x1080_dark_local.png", 1920, 1080, true, func(s *panels.StartScreen) {
+		s.SetActiveSection(panels.StartSectionLocal)
+		s.SetProjectName("yf-29-block1")
+		s.SetEncryptEnabled(false)
+	})
+	renderShot("02_start_1920x1080_light_local.png", 1920, 1080, false, func(s *panels.StartScreen) {
+		s.SetActiveSection(panels.StartSectionLocal)
+		s.SetProjectName("yf-29-block1")
 		s.SetEncryptEnabled(true)
 		s.SetDraftPasswords("Correct-Horse-Battery-Staple-2026!", "Correct-Horse-Battery-Staple-2026!")
 	})
-	renderShot("02_start_dark_unlock_dialog.png", 1440, 900, true, func(s *panels.StartScreen) {
-		s.SetProjectName("X-59 Quiet Supersonic")
-		s.SetEncryptEnabled(false)
+	renderShot("03_start_1920x1080_dark_encrypt_unlock.png", 1920, 1080, true, func(s *panels.StartScreen) {
+		s.SetActiveSection(panels.StartSectionLocal)
+		s.SetProjectName("yf-29-classified")
+		s.SetEncryptEnabled(true)
+		s.SetDraftPasswords("Correct-Horse-Battery-Staple-2026!", "Correct-Horse-Battery-Staple-2026!")
 		s.SelectUnlockTarget(app.LocalProjectEntry{
 			Name:      "stealth-x59-classified",
 			Path:      filepath.Join(projDir, "stealth-x59-classified.aperture"),
@@ -202,13 +222,14 @@ func TestStartScreenHeadlessScreenshots(t *testing.T) {
 			ModTime:   time.Now(),
 		}, "Incorrect password or tampered file")
 	})
-	renderShot("03_start_light_create_locked.png", 1440, 900, false, func(s *panels.StartScreen) {
-		s.SetProjectName("X-59 Quiet Supersonic")
-		s.SetEncryptEnabled(true)
-		s.SetDraftPasswords("Correct-Horse-Battery-Staple-2026!", "Correct-Horse-Battery-Staple-2026!")
+	renderShot("04_start_1920x1080_dark_quicktest.png", 1920, 1080, true, func(s *panels.StartScreen) {
+		s.SetActiveSection(panels.StartSectionQuickTest)
+		s.SetProjectName("yf-29-block1")
+		s.SetEncryptEnabled(false)
 	})
-	renderShot("04_start_narrow_640.png", 640, 900, true, func(s *panels.StartScreen) {
-		s.SetProjectName("X-59 Quiet Supersonic")
+	renderShot("05_start_800x900_narrow_dark.png", 800, 900, true, func(s *panels.StartScreen) {
+		s.SetActiveSection(panels.StartSectionLocal)
+		s.SetProjectName("yf-29-block1")
 		s.SetEncryptEnabled(true)
 		s.SetDraftPasswords("Correct-Horse-Battery-Staple-2026!", "Correct-Horse-Battery-Staple-2026!")
 	})
