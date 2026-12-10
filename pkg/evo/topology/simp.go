@@ -42,6 +42,7 @@ type SIMPConfig struct {
 	GyroidInfill    bool     `json:"gyroid_infill"`    // Apply TPMS Gyroid lattice infill mask to intermediate zones
 	GyroidFreq      float64  `json:"gyroid_freq"`      // Spatial frequency of Gyroid cells (default 4.0)
 	CutoutThreshold float64  `json:"cutout_threshold"` // Density below which voids become CNC lightening-hole cutouts (default 0.45)
+	OnProgress      func(iter, maxIter int, compliance float64) `json:"-"` // Optional per-iteration progress callback
 }
 
 // Normalized fills default values for zero/out-of-range fields.
@@ -295,6 +296,9 @@ func RunSIMP(ctx context.Context, cfg SIMPConfig) (*SIMPResult, error) {
 
 		// 5. Optimality Criteria (OC) update with bisection for volume constraint
 		maxChange := ocUpdate(rho, dcFilt, cfg.VolumeFrac)
+		if cfg.OnProgress != nil {
+			cfg.OnProgress(iter, cfg.MaxIter, comp)
+		}
 		if iter >= 5 && maxChange < cfg.ConvTol {
 			break
 		}

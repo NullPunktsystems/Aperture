@@ -54,9 +54,20 @@ func DefaultAutoOffloadPolicy() AutoOffloadPolicy {
 	return compute.DefaultAutoOffloadPolicy()
 }
 
+// ObjectivePreset selects a plain-English multi-objective optimization emphasis.
+type ObjectivePreset string
+
+const (
+	ObjectiveBalanced    ObjectivePreset = "balanced"
+	ObjectiveMaxRange    ObjectivePreset = "max_range"
+	ObjectiveMinRCS      ObjectivePreset = "min_rcs"
+	ObjectiveLightWeight ObjectivePreset = "light_weight"
+)
+
 // EvolutionConfig configures an evolutionary or topology optimization run.
 type EvolutionConfig struct {
 	Part             PartKind           `json:"part"`
+	Objective        ObjectivePreset    `json:"objective,omitempty"`
 	Backend          ComputeBackendKind `json:"backend"`
 	ColabGPU         ColabGPU           `json:"colab_gpu"`
 	AutoPolicy       AutoOffloadPolicy  `json:"auto_policy"`
@@ -87,6 +98,9 @@ type EvolutionConfig struct {
 func (c EvolutionConfig) Normalized() EvolutionConfig {
 	if c.Part == "" {
 		c.Part = PartAirfoilCST
+	}
+	if c.Objective == "" {
+		c.Objective = ObjectiveBalanced
 	}
 	if c.Backend == "" {
 		c.Backend = BackendAuto

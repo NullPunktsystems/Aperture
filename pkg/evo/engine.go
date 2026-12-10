@@ -44,6 +44,9 @@ func RunEvolution(ctx context.Context, baseModel *model.AircraftModel, cfg Evolu
 	if baseModel == nil {
 		return nil, fmt.Errorf("evo: nil base AircraftModel")
 	}
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	t0 := time.Now()
 	cfg = cfg.Normalized()
 
@@ -231,6 +234,37 @@ func runWingboxRibTopology(
 			simpCfg.AppliedForceN = ribShearN
 		}
 	}
+	if cfg.Objective == ObjectiveLightWeight && simpCfg.VolumeFrac > 0.35 {
+		simpCfg.VolumeFrac = 0.35
+	}
+
+	var firstComp float64
+	if onProgress != nil {
+		simpCfg.OnProgress = func(iter, maxIter int, comp float64) {
+			if iter == 1 {
+				firstComp = comp
+			}
+			compRatio := comp / math.Max(1e-30, firstComp)
+			massRed := (1.0 - simpCfg.VolumeFrac) * 100.0
+			score := massRed + (1.0-compRatio)*50.0
+			ev := GenerationEvent{
+				Generation:    iter,
+				TotalGens:     maxIter,
+				Backend:       res.BackendUsed,
+				BestScore:     score,
+				BaselineScore: 0.0,
+				ParetoSize:    1,
+				BestMetrics: map[string]float64{
+					"final_compliance":   comp,
+					"volume_fraction":    simpCfg.VolumeFrac,
+					"mass_reduction_pct": massRed,
+				},
+				ElapsedMS: time.Since(t0).Milliseconds(),
+			}
+			res.History = append(res.History, ev)
+			onProgress(ev)
+		}
+	}
 
 	simpRes, err := topology.RunSIMP(ctx, simpCfg)
 	if err != nil {
@@ -269,20 +303,22 @@ func runWingboxRibTopology(
 		Topology:    simpRes,
 	}
 
-	ev := GenerationEvent{
-		Generation:    simpRes.Iterations,
-		TotalGens:     simpCfg.Normalized().MaxIter,
-		Backend:       res.BackendUsed,
-		BestScore:     bestCand.ScalarScore,
-		BaselineScore: baseCand.ScalarScore,
-		ParetoSize:    1,
-		BestMetrics:   bestCand.Metrics,
-		ElapsedMS:     time.Since(t0).Milliseconds(),
-		Message:       simpRes.SummaryString(),
-	}
-	res.History = append(res.History, ev)
-	if onProgress != nil {
-		onProgress(ev)
+	if len(res.History) == 0 {
+		ev := GenerationEvent{
+			Generation:    simpRes.Iterations,
+			TotalGens:     simpCfg.Normalized().MaxIter,
+			Backend:       res.BackendUsed,
+			BestScore:     bestCand.ScalarScore,
+			BaselineScore: baseCand.ScalarScore,
+			ParetoSize:    1,
+			BestMetrics:   bestCand.Metrics,
+			ElapsedMS:     time.Since(t0).Milliseconds(),
+			Message:       simpRes.SummaryString(),
+		}
+		res.History = append(res.History, ev)
+		if onProgress != nil {
+			onProgress(ev)
+		}
 	}
 
 	res.Baseline = baseCand
@@ -601,6 +637,12 @@ func buildAirfoilCSTProblem(baseModel *model.AircraftModel, cfg EvolutionConfig)
 
 			obj := []float64{-ld + viol, absCm0 + viol*0.05}
 			score := ld - 25.0*absCm0 - viol
+			switch cfg.Objective {
+			case ObjectiveMaxRange:
+				score = ld*1.4 - 12.0*absCm0 - viol
+			case ObjectiveLightWeight:
+				score = ld + sec.ThicknessRatio*60.0 - 20.0*absCm0 - viol
+			}
 			return Candidate{
 				ID:             id,
 				Part:           PartAirfoilCST,
@@ -715,6 +757,14 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 
 			obj := []float64{-ld, tr.CDWave, frontalDBSM, wingMassKg}
 			score := ld*1.5 - tr.CDWave*200.0 - frontalDBSM*0.35 - wingMassKg*0.008
+			switch cfg.Objective {
+			case ObjectiveMaxRange:
+				score = ld*2.6 - tr.CDWave*180.0 - frontalDBSM*0.12 - wingMassKg*0.005
+			case ObjectiveMinRCS:
+				score = ld*0.8 - tr.CDWave*150.0 - frontalDBSM*0.90 - wingMassKg*0.005
+			case ObjectiveLightWeight:
+				score = ld*1.0 - tr.CDWave*150.0 - frontalDBSM*0.20 - wingMassKg*0.025
+			}
 			return Candidate{
 				ID:             id,
 				Part:           PartWingPlanform,
@@ -790,6 +840,9 @@ func buildStealthTailProblem(baseModel *model.AircraftModel, cfg EvolutionConfig
 
 			obj := []float64{frontalDBSM + cornerPen, -audit.PlanformAlignmentScore + cornerPen}
 			score := audit.PlanformAlignmentScore - frontalDBSM*1.2 - cornerPen
+			if cfg.Objective == ObjectiveMinRCS {
+				score = audit.PlanformAlignmentScore*1.3 - frontalDBSM*1.8 - cornerPen
+			}
 			return Candidate{
 				ID:             id,
 				Part:           PartStealthChineTail,
@@ -869,6 +922,12 @@ func buildSDuctNozzleProblem(baseModel *model.AircraftModel, cfg EvolutionConfig
 			}
 			obj := []float64{-etaR + viol*0.01, -losShield, irKwSr}
 			score := etaR*100.0 + losShield*40.0 - irKwSr*2.5 - viol
+			switch cfg.Objective {
+			case ObjectiveMinRCS:
+				score = etaR*80.0 + losShield*60.0 - irKwSr*4.0 - viol
+			case ObjectiveMaxRange:
+				score = etaR*140.0 + losShield*30.0 - irKwSr*1.5 - viol
+			}
 			return Candidate{
 				ID:             id,
 				Part:           PartSDuctNozzle,
