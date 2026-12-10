@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"image"
 	"image/color"
 	"math"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/radar/ram"
+	"github.com/cinderflaer/aperture/pkg/render/cycles"
 	"github.com/cinderflaer/aperture/pkg/render/scene"
 	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
@@ -664,4 +667,136 @@ func (c *Controller) refreshHardwareCoupling(cur *model.AircraftModel) {
 
 	c.RebuildScene()
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
+}
+
+// CyclesStateSnapshot is a race-free snapshot of async Cycles Studio render state for the UI thread.
+type CyclesStateSnapshot struct {
+	Running     bool
+	OverlayOpen bool
+	Preset      cycles.Preset
+	Status      string
+	ResultPath  string
+	Preview     *image.RGBA
+	Err         string
+}
+
+// CyclesSnapshot returns a thread-safe snapshot of the current Cycles Studio render state.
+func (c *Controller) CyclesSnapshot() CyclesStateSnapshot {
+	c.mu.RLock()
+	snap := CyclesStateSnapshot{
+		Running:     c.CyclesRunning,
+		OverlayOpen: c.CyclesOverlayOpen,
+		Preset:      c.CyclesPreset,
+		Status:      c.CyclesStatus,
+		ResultPath:  c.CyclesResultPath,
+		Preview:     c.CyclesPreview,
+		Err:         c.CyclesErr,
+	}
+	c.mu.RUnlock()
+	if snap.Preset == "" {
+		snap.Preset = cycles.PresetStudioDark
+	}
+	return snap
+}
+
+// IsCyclesOverlayOpen reports whether the floating Cycles Studio preview overlay is visible.
+func (c *Controller) IsCyclesOverlayOpen() bool {
+	c.mu.RLock()
+	open := c.CyclesOverlayOpen
+	c.mu.RUnlock()
+	return open
+}
+
+// CloseCyclesOverlay hides the floating Cycles Studio preview overlay.
+func (c *Controller) CloseCyclesOverlay() {
+	c.mu.Lock()
+	c.CyclesOverlayOpen = false
+	c.mu.Unlock()
+	c.MarkDirty(DirtyLayout)
+}
+
+// StartCyclesRender launches a non-blocking headless Blender Cycles render for
+// the active 3D scene and camera, cancelling any prior in-flight Cycles job.
+func (c *Controller) StartCyclesRender(preset cycles.Preset) {
+	if preset == "" {
+		preset = cycles.PresetStudioDark
+	}
+	sc := c.Scene()
+	cam := c.Camera
+
+	ctx, cancel := context.WithCancel(context.Background())
+
+	c.mu.Lock()
+	if c.cyclesCancel != nil {
+		c.cyclesCancel()
+	}
+	c.cyclesSeq++
+	seq := c.cyclesSeq
+	c.cyclesCancel = cancel
+	c.CyclesRunning = true
+	c.CyclesOverlayOpen = true
+	c.CyclesPreset = preset
+	c.CyclesErr = ""
+	c.CyclesStatus = fmt.Sprintf("Rendering %s...", preset)
+	c.mu.Unlock()
+	c.MarkDirty(DirtyLayout)
+
+	go func() {
+		defer cancel()
+		opts := cycles.DefaultOptions()
+		opts.Preset = preset
+		opts.Camera = cam
+		opts.Width = 1280
+		opts.Height = 720
+		opts.Samples = 48
+
+		res, err := cycles.RenderScene(ctx, sc, opts)
+
+		c.mu.Lock()
+		if c.cyclesSeq != seq {
+			c.mu.Unlock()
+			return
+		}
+		c.CyclesRunning = false
+		c.cyclesCancel = nil
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				c.CyclesStatus = "Render cancelled"
+				c.CyclesErr = ""
+			} else {
+				c.CyclesErr = err.Error()
+				c.CyclesStatus = "Cycles render failed"
+			}
+			c.mu.Unlock()
+			c.MarkDirty(DirtyLayout)
+			return
+		}
+		c.CyclesPreview = res.Image
+		c.CyclesResultPath = res.PNGPath
+		c.CyclesErr = ""
+		c.CyclesStatus = fmt.Sprintf(
+			"%s | %s | %.1fs | %d tris",
+			preset,
+			res.DeviceUsed,
+			res.Duration.Seconds(),
+			res.TriangleCount,
+		)
+		c.mu.Unlock()
+		c.LogConsole("CYCLES", "Rendered %s (%s, %.1fs) -> %s", preset, res.DeviceUsed, res.Duration.Seconds(), res.PNGPath)
+		c.MarkDirty(DirtyLayout)
+	}()
+}
+
+// CancelCyclesRender cancels any in-flight asynchronous Cycles Studio render.
+func (c *Controller) CancelCyclesRender() {
+	c.mu.Lock()
+	if c.cyclesCancel != nil {
+		c.cyclesCancel()
+		c.cyclesCancel = nil
+	}
+	c.cyclesSeq++
+	c.CyclesRunning = false
+	c.CyclesStatus = "Render cancelled"
+	c.mu.Unlock()
+	c.MarkDirty(DirtyLayout)
 }

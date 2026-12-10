@@ -15,7 +15,7 @@ Aperture (`github.com/cinderflaer/aperture`) is a pure-Go aerospace engineering 
 | :--- | :--- |
 | `cmd/aperture/` | Native Gio + Hardware Vulkan 4x MSAA desktop IDE (CGO on Linux) |
 | `cmd/aperture-cli/` | Headless batch/CI CLI (`CGO_ENABLED=0`) |
-| `cmd/aperture-mcp/` | 91-tool Model Context Protocol server over stdio or HTTP/SSE (`CGO_ENABLED=0`) |
+| `cmd/aperture-mcp/` | 92-tool Model Context Protocol server over stdio or HTTP/SSE (`CGO_ENABLED=0`) |
 | `cmd/aperture-server/` | Multi-user enterprise HTTP + SSE backend server (`CGO_ENABLED=0`) |
 | `cmd/aperture-datagen/` | Parallel physics dataset generator for Colab L4 ResNet-MLP surrogates (`CGO_ENABLED=0`) |
 | `internal/archcheck/` | Static AST package DAG and headless-isolation verifier (`dag_test.go`) |
@@ -89,14 +89,13 @@ Keep this host-hardening baseline in `skills/` (do not copy it into `README.md`)
 
 Study public aerodynamic formulations, UI ergonomics, and file formats from NASA OpenVSP (NOSA), FreeCAD/OpenCASCADE (LGPL), XFLR5/XFOIL/AVL, OpenAeroStruct (BSD-3), SUAVE (LGPL), JSBSim (LGPL), Blender (GPL), and OpenRocket (GPL). Implement every solver, geometry kernel, UI widget, and shader as pure clean-room Go and GLSL inside Aperture with zero copied GPL or copyleft source code.
 
-Aperture ships a 93-item public OEM/ATA hardware catalog (`pkg/hardware/defaults/hardware_catalog.json`), 26 procedural 3D mesh builders across `pkg/render/scene/{engine_mesh,hardware_mesh}.go` (8 engine nozzle styles + 18 airframe/store/subsystem archetypes), and a bounded pure-Go STL/OBJ mesh importer (`pkg/render/scene/mesh_import.go`). Visual ergonomics follow the 13 local reference plates cataloged in `docs/reference/editor-visuals/INDEX.md`.
+Aperture ships a 97-item public OEM/ATA hardware catalog (`pkg/hardware/defaults/hardware_catalog.json`, including air intake tunnels, exhaust shrouds, and fuel pipe manifolds), 4,332-tri 6-material industrial CAD engine assemblies (`pkg/render/scene/engine_mesh.go`), auto-routed 3D fuel pipes and air tunnels (`pkg/render/scene/hardware_mesh.go`), a bounded pure-Go STL/OBJ mesh importer (`pkg/render/scene/mesh_import.go`), and headless Blender 5.1+ Cycles Studio PBR rendering (`pkg/render/cycles`). Visual ergonomics follow the 13 local reference plates cataloged in `docs/reference/editor-visuals/INDEX.md`.
 
 ## Deferred Roadmap Notes
 
 Do not start implementing these unless requested:
 
-1. **Two-tier photorealistic rendering:** Combine a real-time Vulkan Studio PBR viewport tier with an optional on-demand Blender 5.1.1 Cycles raytraced render mode for studio stills.
-2. **Curated 250+ Aerospace/Engineering Material Catalog + Custom Importer:** Expand `pkg/materials` with 250+ verified aerospace materials (MIL-HDBK-5J, FAA/NIAR NCAMP/CMH-17, NIST MDR, NASA MAPTIS) plus a custom MatML, CSV, JSON, and `.FCMat` importer.
+1. **Curated 250+ Aerospace/Engineering Material Catalog + Custom Importer:** Expand `pkg/materials` with 250+ verified aerospace materials (MIL-HDBK-5J, FAA/NIAR NCAMP/CMH-17, NIST MDR, NASA MAPTIS) plus a custom MatML, CSV, JSON, and `.FCMat` importer.
 
 ## Mandatory Skill Maintenance Rule
 
@@ -106,5 +105,5 @@ Every code change that alters packages, CLI flags, MCP tools, UI schemas, shader
 
 - `aperture-cad-physics`: `pkg/` physics solvers, CAD geometry, hardware packaging, and invariants
 - `aperture-vulkan-ui`: Hardware Vulkan 4x MSAA renderer, Gio 4-zone IDE, JSON schemas, and interactive charts
-- `aperture-mcp-qa`: 91-tool MCP server, live IDE IPC, `--human-mode` usability testing, and V&V suite
+- `aperture-mcp-qa`: 92-tool MCP server, live IDE IPC, `--human-mode` usability testing, and V&V suite
 - `aperture-blueprints-evo-server`: MIL-DTL-31000B blueprints, GPU/Colab evolution, and client/server storage

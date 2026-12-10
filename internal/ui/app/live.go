@@ -359,7 +359,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	}
 
 	flightRes, initTelem := computeLiveFlight(ctx, m, refID, hwSnap, adb)
-	bpRes, dfmFindings := computeLiveBlueprint(ctx, m)
+	bpRes, dfmFindings := computeLiveBlueprint(ctx, m, hwSnap)
 	buildabilityRes := dfm.EvaluateBuildability(m, hwSnap)
 	radarRes := computeLiveRadar(ctx, m, refID, band, ramName, hwDeltas.DeltaRCSdB)
 
@@ -1487,7 +1487,7 @@ func computeLiveVn(m *model.AircraftModel, clAlpha float64) structures.VnEnvelop
 	})
 }
 
-func computeLiveBlueprint(ctx context.Context, m *model.AircraftModel) (LiveBlueprintState, []DFMFinding) {
+func computeLiveBlueprint(ctx context.Context, m *model.AircraftModel, hw *hardware.HardwareLayout) (LiveBlueprintState, []DFMFinding) {
 	// Primary coupled pipeline: pkg/geom + pkg/mass + pkg/structures -> MIL-DTL-31000B TDP
 	res, err := bpbridge.ExportModelTDP(ctx, m, bpbridge.ExportOptions{
 		SheetFormat:          standards.FormatISOA1,
@@ -1511,8 +1511,12 @@ func computeLiveBlueprint(ctx context.Context, m *model.AircraftModel) (LiveBlue
 	if err != nil || pkg == nil {
 		return LiveBlueprintState{DFMSummary: fmt.Sprintf("Blueprint error: %v", err)}, nil
 	}
+	allSheets := pkg.Sheets
+	if complete, cErr := bpbridge.BuildCompleteDrawingSet(m, hw); cErr == nil && len(complete) > 0 {
+		allSheets = complete
+	}
 	bp := LiveBlueprintState{
-		Sheets:     pkg.Sheets,
+		Sheets:     allSheets,
 		DFMSummary: pkg.DFMReport.SummaryLine(),
 	}
 	if pkg.Bundle != nil {

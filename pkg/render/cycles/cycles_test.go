@@ -468,3 +468,55 @@ func TestRenderScene_LiveBlenderProof(t *testing.T) {
 	t.Logf("X-Ray proof: path=%s device=%s tris=%d duration=%s",
 		xrayRes.PNGPath, xrayRes.DeviceUsed, xrayRes.TriangleCount, xrayRes.Duration.Round(time.Millisecond))
 }
+
+func TestExportSceneOBJ_DedicatedCanopySkipsDorsalPaint(t *testing.T) {
+	t.Parallel()
+
+	// Build a fuselage spanning X=[0, 10], Z=[-1, 1] with a dorsal upward-facing triangle at xFrac=0.25.
+	buildFuselage := func() *scene.MeshBuffer {
+		mb := &scene.MeshBuffer{
+			Positions: []float32{
+				0, 0, -1, 10, 0, -1, 5, 0.5, -1, // floor triangle to establish bbox [0..10] x [-1..1]
+				2.3, -0.2, 0.9, 2.7, -0.2, 0.9, 2.5, 0.2, 0.9, // dorsal triangle at xFrac=0.25, zFrac=0.95, +Z normal
+			},
+			Normals: []float32{
+				0, 0, -1, 0, 0, -1, 0, 0, -1,
+				0, 0, 1, 0, 0, 1, 0, 0, 1,
+			},
+			Indices:     []uint32{0, 1, 2, 3, 4, 5},
+			ComponentID: []uint32{1, 1},
+			PanelID:     []uint32{1, 2},
+		}
+		mb.ComputeBBox()
+		return mb
+	}
+
+	// Without a dedicated canopy component, the dorsal region receives MatGoldITOGlass.
+	var bufNoCanopy bytes.Buffer
+	_, matsNoCanopy, err := cycles.ExportSceneOBJ(&bufNoCanopy, &scene.Scene{
+		Primary:   buildFuselage(),
+		CompNames: map[uint32]string{1: "fuselage"},
+	}, false)
+	if err != nil {
+		t.Fatalf("ExportSceneOBJ without canopy: %v", err)
+	}
+	if !slices.Contains(matsNoCanopy, cycles.MatGoldITOGlass) {
+		t.Errorf("expected MatGoldITOGlass dorsal paint without dedicated canopy, got %v", matsNoCanopy)
+	}
+
+	// With a dedicated canopy component in CompNames, fuselage dorsal region is NOT painted as canopy glass.
+	var bufWithCanopy bytes.Buffer
+	_, matsWithCanopy, err := cycles.ExportSceneOBJ(&bufWithCanopy, &scene.Scene{
+		Primary: buildFuselage(),
+		CompNames: map[uint32]string{
+			1: "fuselage",
+			2: "canopy",
+		},
+	}, false)
+	if err != nil {
+		t.Fatalf("ExportSceneOBJ with dedicated canopy: %v", err)
+	}
+	if slices.Contains(matsWithCanopy, cycles.MatGoldITOGlass) {
+		t.Errorf("fuselage dorsal triangles should not get MatGoldITOGlass when dedicated canopy exists, got %v", matsWithCanopy)
+	}
+}

@@ -32,6 +32,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/render/camera"
+	"github.com/cinderflaer/aperture/pkg/render/cycles"
 	"github.com/cinderflaer/aperture/pkg/render/gpuvk"
 	"github.com/cinderflaer/aperture/pkg/render/pick"
 	"github.com/cinderflaer/aperture/pkg/render/scene"
@@ -167,6 +168,13 @@ type ViewportPanel struct {
 	hudFit         widget.Clickable
 	hudCp          widget.Clickable
 	hudRCS         widget.Clickable
+	hudCycles      widget.Clickable
+	cyclesPresets  [4]widget.Clickable
+	cyclesRerender widget.Clickable
+	cyclesCancel   widget.Clickable
+	cyclesClose    widget.Clickable
+	cyclesImgPtr   *image.RGBA
+	cyclesImgOp    paint.ImageOp
 	addMenuOpen    bool
 	addPartClicks  [4]widget.Clickable
 	hwMenuOpen     bool
@@ -405,7 +413,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 
 	area := clip.Rect{Max: image.Pt(physW, physH)}.Push(gtx.Ops)
 	event.Op(gtx.Ops, p)
-	if p.ctxMenuOpen || p.addMenuOpen || p.hwMenuOpen {
+	if p.ctxMenuOpen || p.addMenuOpen || p.hwMenuOpen || p.ctrl.IsCyclesOverlayOpen() {
 		for {
 			ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
 			if !ok {
@@ -415,6 +423,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				p.ctxMenuOpen = false
 				p.addMenuOpen = false
 				p.SetHardwareMenuOpen(false)
+				p.ctrl.CloseCyclesOverlay()
 				p.ctrl.MarkDirty(app.DirtyLayout)
 			}
 		}
@@ -654,6 +663,9 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	// Overlay sleek Flyout-inspired floating HUD clusters in 3D modeling mode
 	if p.ctrl.ActiveWorkspace() == app.WorkspaceModel && physW >= 520 && physH >= 240 {
 		p.layoutFloatingHUD(gtx, th, physW, physH)
+	}
+	if p.ctrl.IsCyclesOverlayOpen() && physW >= 360 && physH >= 240 {
+		p.layoutCyclesOverlay(gtx, th, physW, physH)
 	}
 	if p.ctxMenuOpen {
 		p.layoutContextMenu(gtx, th, physW, physH)
@@ -895,6 +907,34 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 					})
 				})
 			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.ToolSep(gtx, th)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				snap := c.CyclesSnapshot()
+				lbl := "Cycles"
+				if snap.Running {
+					lbl = "Cycles..."
+				}
+				amber := color.NRGBA{R: 0xF5, G: 0x9E, B: 0x0B, A: 0xFF}
+				return components.HUDActionButton(gtx, th, &p.hudCycles, lbl, snap.OverlayOpen || snap.Running, amber, func() {
+					p.addMenuOpen = false
+					p.SetHardwareMenuOpen(false)
+					p.ctxMenuOpen = false
+					if snap.OverlayOpen && !snap.Running {
+						c.CloseCyclesOverlay()
+						return
+					}
+					if snap.Running {
+						return
+					}
+					preset := cycles.PresetStudioDark
+					if c.Shading == swrast.ShadingXRay {
+						preset = cycles.PresetXRayCutaway
+					}
+					c.StartCyclesRender(preset)
+				})
+			}),
 		)
 	})
 	rightCall := rightMacro.Stop()
@@ -1009,10 +1049,203 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 		pOff.Pop()
 	}
 
-	// 5. Upward-opening "+ Hardware" Dedicated 93-Item OEM/ATA Hardware & Systems Picker
+	// 5. Upward-opening "+ Hardware" Dedicated 97-Item OEM/ATA Hardware & Systems Picker
 	if p.hwMenuOpen {
 		p.layoutHardwarePickerPopover(gtx, th, physW, physH, centerX, centerY)
 	}
+}
+
+func (p *ViewportPanel) layoutCyclesOverlay(gtx layout.Context, th *theme.Theme, physW, physH int) {
+	c := p.ctrl
+	snap := c.CyclesSnapshot()
+
+	// Dim backdrop scrim
+	paint.FillShape(gtx.Ops, color.NRGBA{R: 6, G: 9, B: 14, A: 175}, clip.Rect{Max: image.Pt(physW, physH)}.Op())
+
+	pad := gtx.Dp(unit.Dp(24))
+	cardW := min(max(320, physW-2*pad), gtx.Dp(unit.Dp(960)))
+	cardH := min(max(220, physH-2*pad), gtx.Dp(unit.Dp(620)))
+	ox := (physW - cardW) / 2
+	oy := (physH - cardH) / 2
+
+	cardOff := op.Offset(image.Pt(ox, oy)).Push(gtx.Ops)
+	defer cardOff.Pop()
+
+	cardSize := image.Pt(cardW, cardH)
+	rad := gtx.Dp(unit.Dp(8))
+	rr := clip.RRect{Rect: image.Rectangle{Max: cardSize}, NE: rad, NW: rad, SE: rad, SW: rad}
+	paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+
+	cardClip := rr.Push(gtx.Ops)
+	defer cardClip.Pop()
+
+	cgtx := gtx
+	cgtx.Constraints = layout.Exact(cardSize)
+
+	type presetBtn struct {
+		label  string
+		preset cycles.Preset
+	}
+	presets := [4]presetBtn{
+		{"Studio Dark", cycles.PresetStudioDark},
+		{"Daylight", cycles.PresetHangarDaylight},
+		{"Sunset", cycles.PresetTarmacSunset},
+		{"X-Ray", cycles.PresetXRayCutaway},
+	}
+
+	layout.Flex{Axis: layout.Vertical}.Layout(cgtx,
+		// Header: Title + Preset switcher + Re-render / Cancel + Close (Esc)
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, "Cycles Studio")
+						lbl.TextSize = unit.Sp(13)
+						lbl.Font.Weight = font.SemiBold
+						lbl.Color = th.Pal.TextPrimary
+						lbl.MaxLines = 1
+						return lbl.Layout(gtx)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return components.ToolButton(gtx, th, &p.cyclesPresets[0], presets[0].label, snap.Preset == presets[0].preset, func() {
+										c.StartCyclesRender(presets[0].preset)
+									})
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return components.ToolButton(gtx, th, &p.cyclesPresets[1], presets[1].label, snap.Preset == presets[1].preset, func() {
+											c.StartCyclesRender(presets[1].preset)
+										})
+									})
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return components.ToolButton(gtx, th, &p.cyclesPresets[2], presets[2].label, snap.Preset == presets[2].preset, func() {
+											c.StartCyclesRender(presets[2].preset)
+										})
+									})
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return components.ToolButton(gtx, th, &p.cyclesPresets[3], presets[3].label, snap.Preset == presets[3].preset, func() {
+											c.StartCyclesRender(presets[3].preset)
+										})
+									})
+								}),
+							)
+						})
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Dimensions{}
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if snap.Running {
+							return components.ToolButton(gtx, th, &p.cyclesCancel, "Cancel", false, func() {
+								c.CancelCyclesRender()
+							})
+						}
+						return components.ToolButton(gtx, th, &p.cyclesRerender, "Re-render", true, func() {
+							c.StartCyclesRender(snap.Preset)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, th, &p.cyclesClose, "Close (Esc)", false, func() {
+								c.CloseCyclesOverlay()
+							})
+						})
+					}),
+				)
+			})
+		}),
+		// Preview canvas body
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			sz := gtx.Constraints.Max
+			paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: sz}.Op())
+
+			if snap.Preview != nil {
+				if p.cyclesImgPtr != snap.Preview {
+					p.cyclesImgPtr = snap.Preview
+					p.cyclesImgOp = paint.NewImageOp(snap.Preview)
+				}
+				ib := snap.Preview.Bounds()
+				if ib.Dx() > 0 && ib.Dy() > 0 && sz.X > 0 && sz.Y > 0 {
+					scaleX := float32(sz.X) / float32(ib.Dx())
+					scaleY := float32(sz.Y) / float32(ib.Dy())
+					sc := scaleX
+					if scaleY < sc {
+						sc = scaleY
+					}
+					drawW := float32(ib.Dx()) * sc
+					drawH := float32(ib.Dy()) * sc
+					dx := (float32(sz.X) - drawW) * 0.5
+					dy := (float32(sz.Y) - drawH) * 0.5
+					imgClip := clip.Rect{Max: sz}.Push(gtx.Ops)
+					tr := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(sc, sc)).Offset(f32.Pt(dx, dy))).Push(gtx.Ops)
+					p.cyclesImgOp.Add(gtx.Ops)
+					paint.PaintOp{}.Add(gtx.Ops)
+					tr.Pop()
+					imgClip.Pop()
+				}
+				if snap.Running {
+					badge := material.Body2(th.Mat, "Rendering...")
+					badge.TextSize = unit.Sp(12)
+					badge.Font.Weight = font.SemiBold
+					badge.Color = th.Pal.TextPrimary
+					bOff := op.Offset(image.Pt(gtx.Dp(unit.Dp(12)), gtx.Dp(unit.Dp(10)))).Push(gtx.Ops)
+					bgtx := gtx
+					bgtx.Constraints.Min = image.Point{}
+					components.FloatingHUDPlate(bgtx, th, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, badge.Layout)
+					})
+					bOff.Pop()
+				}
+				return layout.Dimensions{Size: sz}
+			}
+
+			msg := snap.Status
+			msgCol := th.Pal.TextSecondary
+			if snap.Err != "" {
+				msg = snap.Err
+				msgCol = color.NRGBA{R: 0xEF, G: 0x44, B: 0x44, A: 0xFF}
+			} else if msg == "" {
+				msg = "Rendering Cycles Studio PBR..."
+			}
+			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(24), Right: unit.Dp(24)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, msg)
+					lbl.TextSize = unit.Sp(13)
+					lbl.Color = msgCol
+					return lbl.Layout(gtx)
+				})
+			})
+		}),
+		// Footer: Status & saved PNG path
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			footerText := snap.Status
+			if snap.ResultPath != "" {
+				if footerText != "" {
+					footerText += "  |  " + snap.ResultPath
+				} else {
+					footerText = snap.ResultPath
+				}
+			}
+			if footerText == "" {
+				footerText = "Blender 5.1+ Cycles Studio PBR"
+			}
+			return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(6), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, footerText)
+				lbl.TextSize = unit.Sp(12)
+				lbl.Color = th.Pal.TextSecondary
+				lbl.MaxLines = 1
+				return lbl.Layout(gtx)
+			})
+		}),
+	)
 }
 
 func (p *ViewportPanel) layoutContextMenu(gtx layout.Context, th *theme.Theme, physW, physH int) {

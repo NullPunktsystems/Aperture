@@ -397,18 +397,19 @@ def setup_environment(scene):
     floor.data.materials.append(fmat)
 
     s = SPAN
+    e_scale = (s / 14.0) ** 2
     c = Vector(CENTER)
 
     if PRESET == 'hangar_daylight':
         bg.inputs['Color'].default_value = (0.26, 0.30, 0.36, 1.0)
         bg.inputs['Strength'].default_value = 0.55
         set_input(fbsdf, 'Base Color', (0.24, 0.26, 0.28, 1.0))
-        set_input(fbsdf, 'Roughness', 0.34)
+        set_input(fbsdf, 'Roughness', 0.54)
         set_input(fbsdf, 'Coat Weight', 0.18)
         set_input(fbsdf, 'Coat Roughness', 0.22)
-        add_area_light('HangarBay1', (c.x - 0.3*s, c.y - 0.2*s, c.z + 0.9*s), CENTER, 320.0 * s, 0.9*s, 0.35*s, (0.98, 0.99, 1.0))
-        add_area_light('HangarBay2', (c.x + 0.4*s, c.y + 0.3*s, c.z + 0.9*s), CENTER, 260.0 * s, 0.9*s, 0.35*s, (0.95, 0.97, 1.0))
-        add_area_light('HangarFill', (c.x - 0.8*s, c.y - 0.9*s, c.z + 0.4*s), CENTER, 150.0 * s, 0.8*s, 0.5*s, (0.90, 0.94, 1.0))
+        add_area_light('HangarBay1', (c.x - 0.3*s, c.y - 0.2*s, c.z + 0.9*s), CENTER, 4480.0 * e_scale, 0.9*s, 0.35*s, (0.98, 0.99, 1.0))
+        add_area_light('HangarBay2', (c.x + 0.4*s, c.y + 0.3*s, c.z + 0.9*s), CENTER, 3640.0 * e_scale, 0.9*s, 0.35*s, (0.95, 0.97, 1.0))
+        add_area_light('HangarFill', (c.x - 0.8*s, c.y - 0.9*s, c.z + 0.4*s), CENTER, 2100.0 * e_scale, 0.8*s, 0.5*s, (0.90, 0.94, 1.0))
     elif PRESET == 'tarmac_sunset':
         sky = nt.nodes.new('ShaderNodeTexSky')
         try:
@@ -423,28 +424,28 @@ def setup_environment(scene):
         bg.inputs['Strength'].default_value = 0.45
         set_input(fbsdf, 'Base Color', (0.07, 0.075, 0.08, 1.0))
         add_micro_grain(fnt, fbsdf, 90.0, 0.55, 0.72, 0.08)
-        add_area_light('SunsetRim', (c.x + 0.8*s, c.y + 0.8*s, c.z + 0.5*s), CENTER, 140.0 * s, 0.7*s, 0.4*s, (0.72, 0.84, 1.0))
+        add_area_light('SunsetRim', (c.x + 0.8*s, c.y + 0.8*s, c.z + 0.5*s), CENTER, 1960.0 * e_scale, 0.7*s, 0.4*s, (0.72, 0.84, 1.0))
     elif PRESET == 'xray_cutaway':
         bg.inputs['Color'].default_value = (0.012, 0.018, 0.030, 1.0)
         bg.inputs['Strength'].default_value = 0.25
         set_input(fbsdf, 'Base Color', (0.016, 0.022, 0.034, 1.0))
-        set_input(fbsdf, 'Roughness', 0.34)
+        set_input(fbsdf, 'Roughness', 0.54)
         set_input(fbsdf, 'Specular IOR Level', 0.40)
-        add_area_light('XRayKey', (c.x - 0.75*s, c.y - 0.85*s, c.z + 0.85*s), CENTER, 240.0 * s, 0.75*s, 0.50*s, (1.0, 0.98, 0.95))
-        add_area_light('XRayRim', (c.x + 0.85*s, c.y + 0.75*s, c.z + 0.65*s), CENTER, 280.0 * s, 0.90*s, 0.35*s, (0.68, 0.86, 1.0))
-        add_area_light('XRayFill', (c.x - 0.40*s, c.y + 0.95*s, c.z + 0.35*s), CENTER, 90.0 * s, 0.80*s, 0.45*s, (0.78, 0.90, 1.0))
-        add_area_light('XRayOverhead', (c.x, c.y, c.z + 1.10*s), CENTER, 120.0 * s, 1.1*s, 0.28*s, (0.92, 0.96, 1.0))
+        add_area_light('XRayKey', (c.x - 0.75*s, c.y - 0.85*s, c.z + 0.85*s), CENTER, 3360.0 * e_scale, 0.75*s, 0.50*s, (1.0, 0.98, 0.95))
+        add_area_light('XRayRim', (c.x + 0.85*s, c.y + 0.75*s, c.z + 0.65*s), CENTER, 3920.0 * e_scale, 0.90*s, 0.35*s, (0.68, 0.86, 1.0))
+        add_area_light('XRayFill', (c.x - 0.40*s, c.y + 0.95*s, c.z + 0.35*s), CENTER, 1260.0 * e_scale, 0.80*s, 0.45*s, (0.78, 0.90, 1.0))
+        add_area_light('XRayOverhead', (c.x, c.y, c.z + 1.10*s), CENTER, 1680.0 * e_scale, 1.1*s, 0.28*s, (0.92, 0.96, 1.0))
     else:
         # studio_dark
         bg.inputs['Color'].default_value = (0.014, 0.018, 0.024, 1.0)
         bg.inputs['Strength'].default_value = 0.22
         set_input(fbsdf, 'Base Color', (0.022, 0.025, 0.032, 1.0))
-        set_input(fbsdf, 'Roughness', 0.30)
+        set_input(fbsdf, 'Roughness', 0.54)
         set_input(fbsdf, 'Specular IOR Level', 0.45)
-        add_area_light('StudioKey', (c.x - 0.75*s, c.y - 0.85*s, c.z + 0.85*s), CENTER, 260.0 * s, 0.80*s, 0.50*s, (1.0, 0.96, 0.90))
-        add_area_light('StudioRim', (c.x + 0.85*s, c.y + 0.75*s, c.z + 0.60*s), CENTER, 300.0 * s, 0.90*s, 0.35*s, (0.72, 0.86, 1.0))
-        add_area_light('StudioFill', (c.x - 0.35*s, c.y + 0.95*s, c.z + 0.40*s), CENTER, 85.0 * s, 0.85*s, 0.45*s, (0.80, 0.90, 1.0))
-        add_area_light('StudioStrip', (c.x, c.y, c.z + 1.15*s), CENTER, 150.0 * s, 1.20*s, 0.22*s, (0.96, 0.98, 1.0))
+        add_area_light('StudioKey', (c.x - 0.75*s, c.y - 0.85*s, c.z + 0.85*s), CENTER, 3640.0 * e_scale, 0.80*s, 0.50*s, (1.0, 0.96, 0.90))
+        add_area_light('StudioRim', (c.x + 0.85*s, c.y + 0.75*s, c.z + 0.60*s), CENTER, 4200.0 * e_scale, 0.90*s, 0.35*s, (0.72, 0.86, 1.0))
+        add_area_light('StudioFill', (c.x - 0.35*s, c.y + 0.95*s, c.z + 0.40*s), CENTER, 1190.0 * e_scale, 0.85*s, 0.45*s, (0.80, 0.90, 1.0))
+        add_area_light('StudioStrip', (c.x, c.y, c.z + 1.15*s), CENTER, 2100.0 * e_scale, 1.20*s, 0.22*s, (0.96, 0.98, 1.0))
 
 def setup_camera(scene):
     cam_data = bpy.data.cameras.new('ApertureCamera')

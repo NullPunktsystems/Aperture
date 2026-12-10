@@ -19,24 +19,25 @@ import (
 
 	"github.com/cinderflaer/aperture/pkg/mcp"
 	"github.com/cinderflaer/aperture/pkg/mcp/livebackend"
+	"github.com/cinderflaer/aperture/pkg/render/cycles"
 )
 
-// TestAll91MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 91 registered
+// TestAll92MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 92 registered
 // Aperture MCP tools over real JSON-RPC 2.0 requests against LiveBackend,
 // asserting zero errors, zero "backend_wire_pending" stubs, valid physics/CAD
 // outputs, decoded PNG/SVG visuals with PBR livery & logos, coupled TDP ZIP,
 // SU2/OpenFOAM CFD case exports, all 6 radar/stealth tools, all 7
 // app-debugging & human-interaction tools, all 4 GPU evolution/SIMP tools, all 5
 // competitor-parity tools, all 4 material & livery tools, all 8
-// blank-scratch modeling, kinematics, MMPDS allowables & PLM tools, and all 4
-// 3D hardware packaging & coupling tools.
-func TestAll91MCPToolsLiveBackend(t *testing.T) {
+// blank-scratch modeling, kinematics, MMPDS allowables & PLM tools, all 4
+// 3D hardware packaging & coupling tools, and Cycles Studio PBR rendering.
+func TestAll92MCPToolsLiveBackend(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 	srv := mcp.NewServer(mcp.ServerConfig{Backend: livebackend.New()})
 	defer srv.Shutdown()
 
-	// 0. Verify tools/list returns all 91 tools
+	// 0. Verify tools/list returns all 92 tools
 	listResp := srv.HandleRequest(ctx, &mcp.Request{
 		JSONRPC: "2.0",
 		ID:      json.RawMessage(`1`),
@@ -47,11 +48,11 @@ func TestAll91MCPToolsLiveBackend(t *testing.T) {
 	}
 	listMap := listResp.Result.(map[string]any)
 	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
-	if len(descriptors) != 91 {
-		t.Fatalf("expected 91 registered MCP tools, got %d", len(descriptors))
+	if len(descriptors) != 92 {
+		t.Fatalf("expected 92 registered MCP tools, got %d", len(descriptors))
 	}
 
-	called := make(map[string]bool, 91)
+	called := make(map[string]bool, 92)
 	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
 		t.Helper()
 		ctr := callMCPTool(t, srv, name, args)
@@ -752,9 +753,9 @@ func TestAll91MCPToolsLiveBackend(t *testing.T) {
 
 	// Add procedural marking + custom PNG logo decal, then render with active livery
 	call("livery_add_logo_decal", map[string]any{
-		"kind":    "star_and_bars_lowvis",
-		"surface": "fuselage_side",
-		"width_m": 0.8,
+		"kind":     "star_and_bars_lowvis",
+		"surface":  "fuselage_side",
+		"width_m":  0.8,
 		"height_m": 0.4,
 	})
 	logoImg := image.NewRGBA(image.Rect(0, 0, 16, 16))
@@ -925,8 +926,23 @@ func TestAll91MCPToolsLiveBackend(t *testing.T) {
 		t.Fatalf("aircraft_certify_build missing contact_sheet_png: %+v", certifyOut)
 	}
 
+	// Blender 5.1+ Cycles Studio PBR render (fast 320x320@16spp when blender is in PATH)
+	called["render_cycles_studio"] = true
+	if _, _, hasBlender := cycles.Available(); hasBlender {
+		_, cyclesOut := call("render_cycles_studio", map[string]any{
+			"preset":      "studio_dark",
+			"width":       320,
+			"height":      320,
+			"samples":     16,
+			"output_path": filepath.Join(tmp, "cycles_all_tools.png"),
+		})
+		if pngPath, _ := cyclesOut["png_path"].(string); pngPath == "" {
+			t.Fatalf("render_cycles_studio missing png_path: %+v", cyclesOut)
+		}
+	}
+
 	// =========================================================================
-	// Final Completeness Gate: Assert ALL 91 registered tools were exercised!
+	// Final Completeness Gate: Assert ALL 92 registered tools were exercised!
 	// =========================================================================
 	var missing []string
 	for _, td := range descriptors {
@@ -935,10 +951,10 @@ func TestAll91MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("coverage gap: %d/91 registered tools were NOT tested: %v", len(missing), missing)
+		t.Fatalf("coverage gap: %d/92 registered tools were NOT tested: %v", len(missing), missing)
 	}
-	if len(called) != 91 {
-		t.Fatalf("expected exactly 91 unique tools called, got %d", len(called))
+	if len(called) != 92 {
+		t.Fatalf("expected exactly 92 unique tools called, got %d", len(called))
 	}
 }
 

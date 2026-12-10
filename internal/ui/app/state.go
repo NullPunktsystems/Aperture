@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"image"
 	"math"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/radar/ram"
 	"github.com/cinderflaer/aperture/pkg/refdata"
 	"github.com/cinderflaer/aperture/pkg/render/camera"
+	"github.com/cinderflaer/aperture/pkg/render/cycles"
 	"github.com/cinderflaer/aperture/pkg/render/scene"
 	"github.com/cinderflaer/aperture/pkg/render/swrast"
 	"github.com/cinderflaer/aperture/pkg/server"
@@ -91,8 +93,8 @@ func (m EngineeringMode) Label() string {
 type DirtyFlags uint32
 
 const (
-	DirtyNone      DirtyFlags = 0
-	DirtyLayout    DirtyFlags = 1 << iota
+	DirtyNone   DirtyFlags = 0
+	DirtyLayout DirtyFlags = 1 << iota
 	DirtySceneGeom
 	DirtySceneAero
 	DirtyCamera
@@ -235,15 +237,15 @@ type DFMFinding struct {
 
 // Controller owns Aperture's immutable model store, scene snapshot, and UI state.
 type Controller struct {
-	Store          *model.Store
-	Ring           *TelemetryRing
-	Mode           EngineeringMode
-	Camera         camera.State
-	Shading        swrast.ShadingMode
-	Colormap       string
-	QuadView       bool
-	SliceActive    bool
-	SliceX         float32
+	Store                     *model.Store
+	Ring                      *TelemetryRing
+	Mode                      EngineeringMode
+	Camera                    camera.State
+	Shading                   swrast.ShadingMode
+	Colormap                  string
+	QuadView                  bool
+	SliceActive               bool
+	SliceX                    float32
 	ShowRCSOverlay            bool
 	ShowMachCone              bool
 	ShowBuildabilityHighlight atomic.Bool
@@ -261,36 +263,36 @@ type Controller struct {
 	sceneVersion  atomic.Uint64
 	allowHumanMCP atomic.Bool
 	lastMetrics   atomic.Pointer[FrameMetrics]
-	sceneSnap    atomic.Pointer[scene.Scene]
-	onInvalidate func()
+	sceneSnap     atomic.Pointer[scene.Scene]
+	onInvalidate  func()
 
-	mu             sync.RWMutex
-	ActiveRefID    string
-	AeroMach       float64
-	AeroChartKind  int // 0=CL vs Alpha, 1=Drag Polar, 2=Spanload Cl(y)
-	PropPLA        float64
-	PropAltM       float64
-	RadarBand      ram.Band
-	RadarRAMName   string
-	LiveMass       mass.InertiaState
-	LiveAero       LiveAeroState
-	LiveProp       LivePropState
-	LiveVn         structures.VnEnvelope
-	LiveStruct     *structbridge.AircraftStructuresReport
-	LiveFlight     LiveFlightState
+	mu               sync.RWMutex
+	ActiveRefID      string
+	AeroMach         float64
+	AeroChartKind    int // 0=CL vs Alpha, 1=Drag Polar, 2=Spanload Cl(y)
+	PropPLA          float64
+	PropAltM         float64
+	RadarBand        ram.Band
+	RadarRAMName     string
+	LiveMass         mass.InertiaState
+	LiveAero         LiveAeroState
+	LiveProp         LivePropState
+	LiveVn           structures.VnEnvelope
+	LiveStruct       *structbridge.AircraftStructuresReport
+	LiveFlight       LiveFlightState
 	LiveBlueprint    LiveBlueprintState
 	LiveBuildability dfm.BuildabilityReport
 	LiveRadar        *radarbridge.FighterEvalReport
-	ActiveLivery   *livery.LiverySpec
-	LiveEvo        LiveEvoState
-	LiveCompete    LiveCompeteState
-	LatestTelem    TelemetryFrame
-	TelemHistory   []TelemetryFrame
-	Proposals      []*Proposal
-	Activity       []ActivityEntry
-	DFMFindings    []DFMFinding
-	AutoApproveMCP bool
-	SelectedComp   uint32
+	ActiveLivery     *livery.LiverySpec
+	LiveEvo          LiveEvoState
+	LiveCompete      LiveCompeteState
+	LatestTelem      TelemetryFrame
+	TelemHistory     []TelemetryFrame
+	Proposals        []*Proposal
+	Activity         []ActivityEntry
+	DFMFindings      []DFMFinding
+	AutoApproveMCP   bool
+	SelectedComp     uint32
 
 	// Optional IPC-triggered UI actions applied on the next Gio frame
 	PendingTheme string // "dark" | "light" | ""
@@ -315,20 +317,20 @@ type Controller struct {
 	ActiveDocTab   int
 
 	// Live Moving-Part deflection state (wired directly to pkg/kinematics)
-	LiveRig         *kinematics.RigState
-	LiveKinDeltas   kinematics.PhysicsDeltas
-	LiveClashes     []kinematics.ClashReport
-	GearDeploy01    float64 // 0=retracted, 1=deployed
-	FlapDeg         float64 // 0..40 deg
-	AileronDeg      float64 // -25..+25 deg
-	ElevatorDeg     float64 // -25..+25 deg
-	RudderDeg       float64 // -30..+30 deg
-	BayDoorDeg      float64 // 0..95 deg
-	CanopyDeg       float64 // 0..48 deg
-	TVCPitchDeg     float64 // -20..+20 deg
-	ActiveStation     int // Selected fuselage station index for 2D/3D cross-section loop
-	ActiveWingStation int // Selected wing spanwise station index
-	ActiveGizmoAxis   int // -1=none, 0=X, 1=Y, 2=Z
+	LiveRig           *kinematics.RigState
+	LiveKinDeltas     kinematics.PhysicsDeltas
+	LiveClashes       []kinematics.ClashReport
+	GearDeploy01      float64 // 0=retracted, 1=deployed
+	FlapDeg           float64 // 0..40 deg
+	AileronDeg        float64 // -25..+25 deg
+	ElevatorDeg       float64 // -25..+25 deg
+	RudderDeg         float64 // -30..+30 deg
+	BayDoorDeg        float64 // 0..95 deg
+	CanopyDeg         float64 // 0..48 deg
+	TVCPitchDeg       float64 // -20..+20 deg
+	ActiveStation     int     // Selected fuselage station index for 2D/3D cross-section loop
+	ActiveWingStation int     // Selected wing spanwise station index
+	ActiveGizmoAxis   int     // -1=none, 0=X, 1=Y, 2=Z
 
 	// Live 3D Hardware Packaging, Built-Up Mass/CG & Aero-Propulsive Coupling (pkg/hardware)
 	LiveHardware       *hardware.HardwareLayout
@@ -366,6 +368,17 @@ type Controller struct {
 	bgCancel    context.CancelFunc
 	bgSeq       atomic.Uint64
 	bgComputing atomic.Bool
+
+	// Async Blender 5.1+ Cycles Studio PBR render state (guarded by mu)
+	CyclesRunning     bool
+	CyclesStatus      string
+	CyclesResultPath  string
+	CyclesPreview     *image.RGBA
+	CyclesErr         string
+	CyclesPreset      cycles.Preset
+	CyclesOverlayOpen bool
+	cyclesCancel      context.CancelFunc
+	cyclesSeq         uint64
 }
 
 // NewController initializes the IDE controller with Ref-3 F-16 loaded from pkg/refdata
@@ -381,20 +394,20 @@ func NewController(onInvalidate func()) (*Controller, error) {
 		return nil, err
 	}
 	c := &Controller{
-		Store:        store,
-		ActiveRefID:  "ref3_f16",
-		AeroMach:     0.85,
-		PropPLA:      1.0,
-		PropAltM:     0.0,
-		RadarBand:    ram.BandX,
-		RadarRAMName: "PEC",
-		Ring:         NewTelemetryRing(4096),
-		Mode:         ModeCAD,
-		Camera:       camera.DefaultIso(),
-		Shading:      swrast.ShadingMatte,
-		Colormap:     "coolwarm",
-		SliceX:       6.0,
-		ShowMachCone: false,
+		Store:           store,
+		ActiveRefID:     "ref3_f16",
+		AeroMach:        0.85,
+		PropPLA:         1.0,
+		PropAltM:        0.0,
+		RadarBand:       ram.BandX,
+		RadarRAMName:    "PEC",
+		Ring:            NewTelemetryRing(4096),
+		Mode:            ModeCAD,
+		Camera:          camera.DefaultIso(),
+		Shading:         swrast.ShadingMatte,
+		Colormap:        "coolwarm",
+		SliceX:          6.0,
+		ShowMachCone:    false,
 		ServerLabel:     "Local Integrated",
 		OnlineUsers:     1,
 		ActiveLivery:    defaultLiveryForRef("ref3_f16", initial),
@@ -980,7 +993,7 @@ func (c *Controller) DecideProposal(id string, accept bool) error {
 		})
 		c.mu.Unlock()
 		c.InitEvoDefaults()
-	c.RefreshLivePhysics(context.Background())
+		c.RefreshLivePhysics(context.Background())
 	} else {
 		c.mu.Lock()
 		target.Status = ProposalRejected

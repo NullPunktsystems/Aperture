@@ -301,6 +301,7 @@ func ExportSceneOBJ(w io.Writer, sc *scene.Scene, xray bool) (triCount int, matN
 	}
 
 	failing := sc.ResolvedFailingComps()
+	hasDedicatedCanopy := hasCanopyComponent(sc.CompNames)
 	if sc.Primary != nil && sc.Primary.TriangleCount() > 0 {
 		bbox := sc.Primary.BBox
 		if bbox.IsEmpty() {
@@ -320,7 +321,7 @@ func ExportSceneOBJ(w io.Writer, sc *scene.Scene, xray bool) (triCount int, matN
 			}
 			centroid := p0.Add(p1).Add(p2).Scale(1.0 / 3.0)
 			normal := p1.Sub(p0).Cross(p2.Sub(p0)).Normalized()
-			return primaryMaterialForTri(sc.Livery, compName, centroid, normal, bbox, xray)
+			return primaryMaterialForTri(sc.Livery, compName, centroid, normal, bbox, xray, hasDedicatedCanopy)
 		}, getGroup)
 	}
 
@@ -420,12 +421,26 @@ func exportMeshBuffer(
 	}
 }
 
+func hasCanopyComponent(compNames map[uint32]string) bool {
+	for _, name := range compNames {
+		if livery.NormalizeComponentRole(name) == "canopy" {
+			return true
+		}
+		low := strings.ToLower(name)
+		if strings.Contains(low, "canopy") || strings.Contains(low, "cockpit") {
+			return true
+		}
+	}
+	return false
+}
+
 func primaryMaterialForTri(
 	liv *livery.LiverySpec,
 	compName string,
 	posCAD, normalCAD math3d.Vec3,
 	bbox math3d.BBox3,
 	xray bool,
+	hasDedicatedCanopy bool,
 ) string {
 	role := livery.NormalizeComponentRole(compName)
 	if role == "fuselage" && !bbox.IsEmpty() {
@@ -437,7 +452,7 @@ func primaryMaterialForTri(
 			if acH > 1e-3 {
 				zFrac = (posCAD.Z - bbox.Min.Z) / acH
 			}
-			isDorsalCanopy := xFrac >= 0.18 && xFrac <= 0.36 &&
+			isDorsalCanopy := !hasDedicatedCanopy && xFrac >= 0.18 && xFrac <= 0.36 &&
 				normalCAD.Z > 0.35 && zFrac > 0.52 && math.Abs(posCAD.Y) < 0.75
 			switch {
 			case xFrac < 0.13:
