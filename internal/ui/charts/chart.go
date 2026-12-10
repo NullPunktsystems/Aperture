@@ -24,21 +24,26 @@ import (
 // series legend, and strict clip.Rect around curves and points.
 func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dimensions {
 	sz := gtx.Constraints.Max
-	if sz.X < 60 || sz.Y < 50 {
+	if sz.X < 60 || sz.Y < 70 {
 		return layout.Dimensions{Size: sz}
 	}
+	headerH := gtx.Dp(unit.Dp(24))
 	spec.Width = sz.X
-	spec.Height = sz.Y
+	spec.Height = max(40, sz.Y-headerH)
 	lay := plot.ComputeLayout(spec)
 	r := lay.PlotRect
 
-	// Background & plot canvas
+	// Background & plot canvas (offset down by headerH so title & Y-axis label never collide)
 	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: sz}.Op())
-	plotBox := image.Rect(int(r.X0), int(r.Y0), int(r.X1), int(r.Y1))
+	plotBox := image.Rect(int(r.X0), int(r.Y0)+headerH, int(r.X1), int(r.Y1)+headerH)
 	if plotBox.Dx() < 10 || plotBox.Dy() < 10 {
 		return layout.Dimensions{Size: sz}
 	}
 	paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect(plotBox).Op())
+
+	mapY := func(v float64) float64 {
+		return lay.MapY(v, spec.YAxis) + float64(headerH)
+	}
 
 	// Gridlines (1px physical hairlines) inside plotBox
 	for _, xt := range lay.XTicks {
@@ -50,7 +55,7 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 		}
 	}
 	for _, yt := range lay.YTicks {
-		py := int(lay.MapY(yt, spec.YAxis))
+		py := int(mapY(yt))
 		if py >= plotBox.Min.Y && py <= plotBox.Max.Y {
 			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
 				Min: image.Pt(plotBox.Min.X, py), Max: image.Pt(plotBox.Max.X, py+1),
@@ -72,7 +77,7 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 		}
 	}
 	if lay.YMin < 0 && lay.YMax > 0 {
-		py0 := int(lay.MapY(0, spec.YAxis))
+		py0 := int(mapY(0))
 		if py0 > plotBox.Min.Y && py0 < plotBox.Max.Y {
 			paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect{
 				Min: image.Pt(plotBox.Min.X, py0), Max: image.Pt(plotBox.Max.X, py0+1),
@@ -89,8 +94,8 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 		var p clip.Path
 		p.Begin(gtx.Ops)
 		for _, seg := range cl.Segments {
-			x0, y0 := float32(lay.MapX(seg[0].X, spec.XAxis)), float32(lay.MapY(seg[0].Y, spec.YAxis))
-			x1, y1 := float32(lay.MapX(seg[1].X, spec.XAxis)), float32(lay.MapY(seg[1].Y, spec.YAxis))
+			x0, y0 := float32(lay.MapX(seg[0].X, spec.XAxis)), float32(mapY(seg[0].Y))
+			x1, y1 := float32(lay.MapX(seg[1].X, spec.XAxis)), float32(mapY(seg[1].Y))
 			p.MoveTo(f32.Pt(x0, y0))
 			p.LineTo(f32.Pt(x1, y1))
 		}
@@ -108,7 +113,7 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 			var p clip.Path
 			p.Begin(gtx.Ops)
 			for i := 0; i < n; i++ {
-				pt := f32.Pt(float32(lay.MapX(s.X[i], spec.XAxis)), float32(lay.MapY(s.Y[i], spec.YAxis)))
+				pt := f32.Pt(float32(lay.MapX(s.X[i], spec.XAxis)), float32(mapY(s.Y[i])))
 				if i == 0 {
 					p.MoveTo(pt)
 				} else {
@@ -119,7 +124,7 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 		} else {
 			for i := 0; i < n; i++ {
 				cx := int(lay.MapX(s.X[i], spec.XAxis))
-				cy := int(lay.MapY(s.Y[i], spec.YAxis))
+				cy := int(mapY(s.Y[i]))
 				if spec.Kind == plot.KindSPlane {
 					// Draw crisp 'X' pole marker for s-plane
 					var xp clip.Path
@@ -166,7 +171,7 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 	// Numeric Y-axis tick marks & labels
 	lastTickY := -1000
 	for _, yt := range lay.YTicks {
-		py := int(lay.MapY(yt, spec.YAxis))
+		py := int(mapY(yt))
 		if py < plotBox.Min.Y || py > plotBox.Max.Y {
 			continue
 		}
@@ -188,12 +193,12 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 		drawTextAt(gtx, th, xTitle, max(4, tx), ty, unit.Sp(10), th.Pal.TextSecondary)
 	}
 
-	// Y-axis title with units (top-left above plot area so it never clips or overlaps Y ticks)
+	// Y-axis title with units cleanly in the dedicated top header band (left side)
 	if yTitle := formatAxisTitle(spec.YAxis); yTitle != "" {
-		drawTextAt(gtx, th, yTitle, 6, max(16, plotBox.Min.Y-14), unit.Sp(9), th.Pal.TextSecondary)
+		drawTextAt(gtx, th, yTitle, 6, max(4, headerH-12), unit.Sp(9), th.Pal.TextSecondary)
 	}
 
-	// Chart Title (top-left)
+	// Chart Title cleanly in the top header band (aligned with plotBox left)
 	if spec.Title != "" {
 		drawTextAt(gtx, th, spec.Title, max(8, plotBox.Min.X), 4, unit.Sp(11), th.Pal.TextPrimary)
 	}

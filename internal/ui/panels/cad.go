@@ -299,7 +299,7 @@ var airfoilPresets = []struct {
 	{"NACA 0012", model.AirfoilSpec{Type: "naca4", Code: "0012"}},
 	{"NACA 2412", model.AirfoilSpec{Type: "naca4", Code: "2412"}},
 	{"NACA 64A004", model.AirfoilSpec{Type: "naca6", Code: "64A004"}},
-	{"SC(2)-0714", model.AirfoilSpec{Type: "supercritical", Code: "SC(2)-0714"}},
+	{"SC(2)-0714", model.AirfoilSpec{Type: "sc2", Code: "SC(2)-0714"}},
 	{"Biconvex 4%", model.AirfoilSpec{Type: "biconvex", Code: "04"}},
 }
 

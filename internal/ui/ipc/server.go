@@ -13,12 +13,15 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 
 	"github.com/cinderflaer/aerosym/internal/ui/app"
 	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
 	"github.com/cinderflaer/aerosym/pkg/render"
+	"github.com/cinderflaer/aerosym/pkg/render/camera"
 	"github.com/cinderflaer/aerosym/pkg/render/swrast"
 )
 
@@ -233,6 +236,204 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 		_ = json.Unmarshal(req.Params, &p)
 		s.ctrl.FocusPoint(math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z})
 		resp.Result = map[string]any{"focused": true}
+	case "ide.debug_state":
+		cur := s.ctrl.Store.Snapshot()
+		fm := s.ctrl.LastMetrics()
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		recentAct := make([]string, 0, 8)
+		start := max(0, len(s.ctrl.Activity)-8)
+		for _, a := range s.ctrl.Activity[start:] {
+			recentAct = append(recentAct, fmt.Sprintf("%s [%s] %s", a.Time.Format("15:04:05"), a.Source, a.Message))
+		}
+		resp.Result = map[string]any{
+			"status":             "ok",
+			"socket_path":        s.socketPath,
+			"mode":               s.ctrl.Mode.Key(),
+			"active_ref_id":      s.ctrl.ActiveRefID,
+			"aircraft_id":        cur.Meta.ID,
+			"aircraft_name":      cur.Meta.Name,
+			"revision_id":        cur.Revision,
+			"selected_component": s.ctrl.SelectedComp,
+			"shading":            s.ctrl.Shading,
+			"colormap":           s.ctrl.Colormap,
+			"show_mach_cone":     s.ctrl.ShowMachCone,
+			"slice_active":       s.ctrl.SliceActive,
+			"camera": map[string]any{
+				"target":   s.ctrl.Camera.Target,
+				"yaw_rad":  s.ctrl.Camera.YawRad,
+				"pitch_rad": s.ctrl.Camera.PitchRad,
+				"distance": s.ctrl.Camera.Distance,
+			},
+			"frame_metrics": map[string]any{
+				"frame_id": fm.FrameID,
+				"total_ms": float64(fm.TotalNs) / 1e6,
+			},
+			"alloc_mb":      float64(ms.Alloc) / (1024.0 * 1024.0),
+			"sys_mb":        float64(ms.Sys) / (1024.0 * 1024.0),
+			"num_goroutine": runtime.NumGoroutine(),
+			"activity_ring": recentAct,
+		}
+	case "ide.debug_control":
+		var p struct {
+			Mode            string  `json:"mode,omitempty"`
+			Aircraft        string  `json:"aircraft,omitempty"`
+			Shading         string  `json:"shading,omitempty"`
+			CameraPreset    string  `json:"camera_preset,omitempty"`
+			SelectComponent *uint32 `json:"select_component,omitempty"`
+			TriggerManeuver string  `json:"trigger_maneuver,omitempty"`
+			ToggleTheme     bool    `json:"toggle_theme,omitempty"`
+			Theme           string  `json:"theme,omitempty"`
+			CycleUnits      bool    `json:"cycle_units,omitempty"`
+			ToggleMachCone  bool    `json:"toggle_mach_cone,omitempty"`
+			ToggleSlice     bool    `json:"toggle_slice,omitempty"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			resp.Error = &RPCError{Code: -32602, Message: err.Error()}
+			return resp
+		}
+		applied := []string{}
+		if p.Aircraft != "" {
+			if err := s.ctrl.LoadReferenceAircraft(strings.ToLower(p.Aircraft)); err != nil {
+				resp.Error = &RPCError{Code: -32002, Message: err.Error()}
+				return resp
+			}
+			applied = append(applied, "aircraft="+p.Aircraft)
+		}
+		if p.Mode != "" {
+			switch strings.ToLower(p.Mode) {
+			case "cad", "1":
+				s.ctrl.Mode = app.ModeCAD
+			case "aero", "2":
+				s.ctrl.Mode = app.ModeAero
+			case "struct", "struct_prop", "3":
+				s.ctrl.Mode = app.ModeStructProp
+			case "flight", "flight_fbw", "4":
+				s.ctrl.Mode = app.ModeFlightFBW
+			case "blueprint", "5":
+				s.ctrl.Mode = app.ModeBlueprint
+			case "mcp", "ai_mcp", "6":
+				s.ctrl.Mode = app.ModeAIMCP
+			case "radar", "stealth_radar", "7":
+				s.ctrl.Mode = app.ModeStealthRadar
+			case "evo", "evolution", "8":
+				s.ctrl.Mode = app.ModeEvolution
+			}
+			s.ctrl.MarkDirty(app.DirtyLayout)
+			applied = append(applied, "mode="+s.ctrl.Mode.Key())
+		}
+		if p.Shading != "" {
+			switch strings.ToLower(p.Shading) {
+			case "wire", "hlr":
+				s.ctrl.ShowRCSOverlay = false
+				s.ctrl.Shading = swrast.ShadingWireframeHLR
+			case "cp":
+				s.ctrl.ShowRCSOverlay = false
+				s.ctrl.Colormap = "coolwarm"
+				s.ctrl.Shading = swrast.ShadingColormap
+			case "rcs":
+				s.ctrl.ShowRCSOverlay = true
+				s.ctrl.Colormap = "turbo"
+				s.ctrl.Shading = swrast.ShadingColormap
+			default:
+				s.ctrl.ShowRCSOverlay = false
+				s.ctrl.Shading = swrast.ShadingMatte
+			}
+			s.ctrl.RebuildScene()
+			applied = append(applied, "shading="+p.Shading)
+		}
+		if p.CameraPreset != "" {
+			switch strings.ToLower(p.CameraPreset) {
+			case "front":
+				s.ctrl.Camera.Snap(camera.PresetFront)
+			case "side", "right":
+				s.ctrl.Camera.Snap(camera.PresetRight)
+			case "top":
+				s.ctrl.Camera.Snap(camera.PresetTop)
+			case "fit":
+				if sc := s.ctrl.Scene(); sc != nil && sc.Primary != nil {
+					s.ctrl.Camera.FitBBox(sc.Primary.BBox)
+				}
+			default:
+				s.ctrl.Camera.Snap(camera.PresetIso)
+			}
+			s.ctrl.MarkDirty(app.DirtyCamera)
+			applied = append(applied, "camera="+p.CameraPreset)
+		}
+		if p.SelectComponent != nil {
+			s.ctrl.SelectedComp = *p.SelectComponent
+			s.ctrl.RebuildScene()
+			applied = append(applied, fmt.Sprintf("select=%d", *p.SelectComponent))
+		}
+		if p.TriggerManeuver != "" {
+			s.ctrl.TriggerFlightManeuver(p.TriggerManeuver)
+			applied = append(applied, "maneuver="+p.TriggerManeuver)
+		}
+		if p.ToggleMachCone {
+			s.ctrl.ShowMachCone = !s.ctrl.ShowMachCone
+			s.ctrl.RebuildScene()
+			applied = append(applied, fmt.Sprintf("mach_cone=%v", s.ctrl.ShowMachCone))
+		}
+		if p.ToggleSlice {
+			s.ctrl.SliceActive = !s.ctrl.SliceActive
+			s.ctrl.MarkDirty(app.DirtyCamera)
+			applied = append(applied, fmt.Sprintf("slice=%v", s.ctrl.SliceActive))
+		}
+		if p.Theme != "" {
+			s.ctrl.PendingTheme = strings.ToLower(p.Theme)
+			s.ctrl.MarkDirty(app.DirtyTheme)
+			applied = append(applied, "theme="+p.Theme)
+		} else if p.ToggleTheme {
+			s.ctrl.PendingTheme = "toggle"
+			s.ctrl.MarkDirty(app.DirtyTheme)
+			applied = append(applied, "theme=toggle")
+		}
+		if p.CycleUnits {
+			s.ctrl.PendingUnits = true
+			s.ctrl.MarkDirty(app.DirtyTheme)
+			applied = append(applied, "units=cycle")
+		}
+		resp.Result = map[string]any{
+			"status":  "ok",
+			"applied": applied,
+			"mode":    s.ctrl.Mode.Key(),
+			"ref_id":  s.ctrl.ActiveRefID,
+		}
+	case "ide.debug_screenshot":
+		var p struct {
+			Width  int    `json:"width"`
+			Height int    `json:"height"`
+			Preset string `json:"preset"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		if p.Width <= 0 {
+			p.Width = 960
+		}
+		if p.Height <= 0 {
+			p.Height = 540
+		}
+		res, err := render.RenderViewport(s.ctx, render.RenderRequest{
+			Backend:      render.BackendSoftware,
+			Width:        p.Width,
+			Height:       p.Height,
+			Scene:        s.ctrl.Scene(),
+			Preset:       render.ViewPreset(p.Preset),
+			Shading:      s.ctrl.Shading,
+			Colormap:     s.ctrl.Colormap,
+			ShowColorbar: s.ctrl.Shading == swrast.ShadingColormap,
+			ShowMarkers:  true,
+			Theme:        "dark",
+		})
+		if err != nil {
+			resp.Error = &RPCError{Code: -32001, Message: err.Error()}
+			return resp
+		}
+		resp.Result = map[string]any{
+			"width":      res.Width,
+			"height":     res.Height,
+			"mode":       s.ctrl.Mode.Key(),
+			"png_base64": base64.StdEncoding.EncodeToString(res.PNG),
+		}
 	default:
 		resp.Error = &RPCError{Code: -32601, Message: "method not found: " + req.Method}
 	}

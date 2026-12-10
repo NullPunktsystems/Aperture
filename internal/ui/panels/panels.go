@@ -43,6 +43,7 @@ func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 		"mcp_review":         &MCPReviewPanel{ctrl: ctrl},
 		"radar_rcs_polar":    &RadarRCSPolarPanel{ctrl: ctrl},
 		"radar_bvr_audit":    &RadarBVRAuditPanel{ctrl: ctrl},
+		"evo_studio":         &EvoStudioPanel{ctrl: ctrl},
 	}
 }
 
@@ -68,6 +69,7 @@ type ViewportPanel struct {
 	cacheValid bool
 	cacheKey   viewportCacheKey
 	cachedOp   paint.ImageOp
+	lastAspect float64
 
 	dragging  bool
 	panMode   bool
@@ -111,7 +113,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 					}),
 					toggleBtn(gtx, th, &p.btnRCS, "RCS", p.ctrl.ShowRCSOverlay && p.ctrl.Shading == swrast.ShadingColormap, func() {
 						p.ctrl.ShowRCSOverlay = true
-						p.ctrl.Colormap = "inferno"
+						p.ctrl.Colormap = "turbo"
 						p.ctrl.Shading = swrast.ShadingColormap
 						p.ctrl.RebuildScene()
 					}),
@@ -133,7 +135,11 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 					}),
 					toolBtn(gtx, th, &p.btnFit, "Fit", func() {
 						if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
-							p.ctrl.Camera.FitBBox(sc.Primary.BBox)
+							asp := p.lastAspect
+							if asp <= 0 {
+								asp = 1.5
+							}
+							p.ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, asp)
 							p.ctrl.MarkDirty(app.DirtyCamera)
 						}
 					}),
@@ -156,6 +162,13 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			if physW < 8 || physH < 8 {
 				return layout.Dimensions{Size: gtx.Constraints.Max}
 			}
+			aspect := float64(physW) / float64(physH)
+			if p.lastAspect == 0 {
+				if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
+					p.ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, aspect)
+				}
+			}
+			p.lastAspect = aspect
 			area := clip.Rect{Max: image.Pt(physW, physH)}.Push(gtx.Ops)
 			event.Op(gtx.Ops, p)
 			for {
@@ -267,7 +280,8 @@ func toggleBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label
 		return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			btn := material.Button(th.Mat, clk, label)
 			btn.TextSize = unit.Sp(10)
-			btn.Inset = layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(2)}
+			btn.CornerRadius = unit.Dp(4)
+			btn.Inset = layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7), Top: unit.Dp(3), Bottom: unit.Dp(3)}
 			if active {
 				btn.Background = th.Pal.AccentPrimary
 				btn.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
@@ -288,7 +302,8 @@ func accentBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label
 		return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			btn := material.Button(th.Mat, clk, label)
 			btn.TextSize = unit.Sp(10)
-			btn.Inset = layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(2)}
+			btn.CornerRadius = unit.Dp(4)
+			btn.Inset = layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7), Top: unit.Dp(3), Bottom: unit.Dp(3)}
 			btn.Background = bg
 			btn.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 			return btn.Layout(gtx)

@@ -12,6 +12,7 @@ import (
 	"github.com/cinderflaer/aerosym/internal/ui/app"
 	"github.com/cinderflaer/aerosym/internal/ui/panels"
 	"github.com/cinderflaer/aerosym/internal/ui/theme"
+	"github.com/cinderflaer/aerosym/pkg/evo"
 	"github.com/cinderflaer/aerosym/pkg/radar/ram"
 )
 
@@ -76,6 +77,30 @@ func TestAllPanelsLayoutAndViewportCachePerformance(t *testing.T) {
 	ctrl.SetRadarConfig(ram.BandS, "Jaumann")
 	if ctrl.LiveRadar == nil || ctrl.RadarBand != ram.BandS || ctrl.RadarRAMName != "Jaumann" {
 		t.Fatalf("expected live radar re-evaluation for S-Band Jaumann")
+	}
+
+	// Verify Mode 8 GPU/Colab Evolution Studio (Airfoil CST + SIMP Rib Topology)
+	ctrl.LiveEvo.Part = evo.PartWingboxRibTopology
+	ctrl.LiveEvo.Backend = evo.BackendCPU
+	if res, err := ctrl.RunEvolutionNow(); err != nil || res == nil || res.TopologyResult == nil {
+		t.Fatalf("expected live SIMP Rib Topology evolution result, err=%v res=%+v", err, res)
+	}
+	// Verify Competitor-Parity lazy runners (Airfoil Lab, FSI & Thermal, Sizing, ISAR)
+	if lab := ctrl.EnsureAirfoilLab(); lab == nil || len(lab.Curves) < 3 {
+		t.Fatalf("expected live Airfoil Lab comparison curves")
+	}
+	if fsiRes, zones, mats := ctrl.EnsureFSIAndThermal(); fsiRes == nil || len(zones) == 0 || len(mats) == 0 {
+		t.Fatalf("expected live FSI & Thermal results")
+	}
+	if diag, _ := ctrl.EnsureSizingDiagram(); diag == nil || len(diag.Curves) == 0 {
+		t.Fatalf("expected live Sizing T/W-W/S diagram")
+	}
+	if isarImg := ctrl.EnsureISARImage(); isarImg == nil || len(isarImg.ImageDBSM) == 0 {
+		t.Fatalf("expected live 2D ISAR scatterer image")
+	}
+	// Verify Auto-Repair DFM flips to RELEASE READY
+	if err := ctrl.AutoRepairDFM(); err != nil {
+		t.Fatalf("AutoRepairDFM failed: %v", err)
 	}
 
 	th := theme.New()

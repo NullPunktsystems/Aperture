@@ -39,7 +39,7 @@ type launchOpts struct {
 func main() {
 	var opts launchOpts
 	flag.StringVar(&opts.sockPath, "ipc-socket", "", "Unix domain socket path for Live MCP Attached Mode")
-	flag.StringVar(&opts.mode, "mode", "cad", "Initial engineering mode: cad|aero|struct|flight|blueprint|mcp|radar")
+	flag.StringVar(&opts.mode, "mode", "cad", "Initial engineering mode: cad|aero|struct|flight|blueprint|mcp|radar|evo")
 	flag.StringVar(&opts.ref, "ref", "f16", "Initial reference aircraft: c172|b747|f16|hale|5thgen")
 	flag.StringVar(&opts.shading, "shading", "matte", "Initial 3D shading: matte|wire|cp|rcs")
 	flag.Parse()
@@ -72,6 +72,8 @@ func parseMode(s string) uiapp.EngineeringMode {
 		return uiapp.ModeAIMCP
 	case "radar", "stealth", "stealth_radar", "7":
 		return uiapp.ModeStealthRadar
+	case "evo", "evolution", "gpu", "8":
+		return uiapp.ModeEvolution
 	default:
 		return uiapp.ModeCAD
 	}
@@ -100,7 +102,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		ctrl.RebuildScene()
 	case "rcs":
 		ctrl.ShowRCSOverlay = true
-		ctrl.Colormap = "inferno"
+		ctrl.Colormap = "turbo"
 		ctrl.Shading = swrast.ShadingColormap
 		ctrl.RebuildScene()
 	default:
@@ -126,9 +128,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		uiapp.ModeBlueprint:    dock.DefaultLayout("blueprint"),
 		uiapp.ModeAIMCP:        dock.DefaultLayout("ai_mcp"),
 		uiapp.ModeStealthRadar: dock.DefaultLayout("stealth_radar"),
+		uiapp.ModeEvolution:    dock.DefaultLayout("evo"),
 	}
 
-	var modeClicks [7]widget.Clickable
+	var modeClicks [8]widget.Clickable
 	var refClicks [5]widget.Clickable
 	var unitClick, themeClick widget.Clickable
 	var ops op.Ops
@@ -143,7 +146,28 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			gtx := gioapp.NewContext(&ops, e)
 			dirty := ctrl.ConsumeDirty()
 
-			// Global keyboard shortcuts: Ctrl+1..7 (Modes), Ctrl+Z (Undo), Ctrl+Y (Redo)
+			// Apply any IPC-requested theme or unit changes on the UI goroutine
+			if ctrl.PendingTheme != "" {
+				switch ctrl.PendingTheme {
+				case "dark":
+					if !th.Dark {
+						th.ToggleTheme()
+					}
+				case "light":
+					if th.Dark {
+						th.ToggleTheme()
+					}
+				default:
+					th.ToggleTheme()
+				}
+				ctrl.PendingTheme = ""
+			}
+			if ctrl.PendingUnits {
+				th.CycleUnits()
+				ctrl.PendingUnits = false
+			}
+
+			// Global keyboard shortcuts: Ctrl+1..8 (Modes), Ctrl+Z (Undo), Ctrl+Y (Redo)
 			for {
 				ev, ok := gtx.Event(
 					key.Filter{Name: "1", Required: key.ModShortcut},
@@ -153,6 +177,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 					key.Filter{Name: "5", Required: key.ModShortcut},
 					key.Filter{Name: "6", Required: key.ModShortcut},
 					key.Filter{Name: "7", Required: key.ModShortcut},
+					key.Filter{Name: "8", Required: key.ModShortcut},
 					key.Filter{Name: "Z", Required: key.ModShortcut},
 					key.Filter{Name: "Y", Required: key.ModShortcut},
 				)
@@ -182,6 +207,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 					case "7":
 						ctrl.Mode = uiapp.ModeStealthRadar
 						ctrl.MarkDirty(uiapp.DirtyLayout)
+					case "8":
+						ctrl.Mode = uiapp.ModeEvolution
+						ctrl.MarkDirty(uiapp.DirtyLayout)
 					case "Z":
 						_ = ctrl.Undo()
 					case "Y":
@@ -199,7 +227,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 					modes := []uiapp.EngineeringMode{
 						uiapp.ModeCAD, uiapp.ModeAero, uiapp.ModeStructProp,
 						uiapp.ModeFlightFBW, uiapp.ModeBlueprint, uiapp.ModeAIMCP,
-						uiapp.ModeStealthRadar,
+						uiapp.ModeStealthRadar, uiapp.ModeEvolution,
 					}
 					children := make([]layout.FlexChild, 0, len(modes)+8)
 					for i, m := range modes {
@@ -288,7 +316,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 					barH := gtx.Dp(unit.Dp(22))
 					paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, barH)}.Op())
 					fm := ctrl.LastMetrics()
-					status := fmt.Sprintf("AeroSym | %s | Rev %.12s | CAD (+X aft,+Y right,+Z up) | Frame %.2f ms | Scale %.2fx | Ctrl+1..7 Modes, Ctrl+Z/Y Undo/Redo",
+					status := fmt.Sprintf("AeroSym | %s | Rev %.12s | CAD (+X aft,+Y right,+Z up) | Frame %.2f ms | Scale %.2fx | Ctrl+1..8 Modes, Ctrl+Z/Y Undo/Redo",
 						ctrl.Store.Snapshot().Meta.Name, string(ctrl.Store.Snapshot().Revision), float64(fm.TotalNs)/1e6, gtx.Metric.PxPerDp)
 					lbl := material.Body2(th.Mat, status)
 					lbl.TextSize = unit.Sp(10)

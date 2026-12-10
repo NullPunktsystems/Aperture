@@ -35,6 +35,7 @@ const (
 	ModeBlueprint
 	ModeAIMCP
 	ModeStealthRadar
+	ModeEvolution
 )
 
 func (m EngineeringMode) Key() string {
@@ -51,6 +52,8 @@ func (m EngineeringMode) Key() string {
 		return "ai_mcp"
 	case ModeStealthRadar:
 		return "stealth_radar"
+	case ModeEvolution:
+		return "evo"
 	default:
 		return "cad"
 	}
@@ -70,6 +73,8 @@ func (m EngineeringMode) Label() string {
 		return "6:AI/MCP"
 	case ModeStealthRadar:
 		return "7:Stealth/Radar"
+	case ModeEvolution:
+		return "8:Evo/GPU"
 	default:
 		return "1:CAD"
 	}
@@ -242,6 +247,8 @@ type Controller struct {
 	LiveFlight     LiveFlightState
 	LiveBlueprint  LiveBlueprintState
 	LiveRadar      *radarbridge.FighterEvalReport
+	LiveEvo        LiveEvoState
+	LiveCompete    LiveCompeteState
 	LatestTelem    TelemetryFrame
 	TelemHistory   []TelemetryFrame
 	Proposals      []*Proposal
@@ -249,6 +256,10 @@ type Controller struct {
 	DFMFindings    []DFMFinding
 	AutoApproveMCP bool
 	SelectedComp   uint32
+
+	// Optional IPC-triggered UI actions applied on the next Gio frame
+	PendingTheme   string // "dark" | "light" | ""
+	PendingUnits   bool
 }
 
 // NewController initializes the IDE controller with Ref-3 F-16 loaded from pkg/refdata
@@ -280,6 +291,7 @@ func NewController(onInvalidate func()) (*Controller, error) {
 		ShowMachCone: false,
 		onInvalidate: onInvalidate,
 	}
+	c.InitEvoDefaults()
 	c.RefreshLivePhysics(context.Background())
 	c.Camera.FitBBox(c.Scene().Primary.BBox)
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCamera)
@@ -338,6 +350,7 @@ func (c *Controller) CommitEdit(cmd model.Command) error {
 		Message: cmd.Description(),
 	})
 	c.mu.Unlock()
+	c.InitEvoDefaults()
 	c.RefreshLivePhysics(context.Background())
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
 	return nil
@@ -348,6 +361,7 @@ func (c *Controller) Undo() error {
 	if _, err := c.Store.Undo(); err != nil {
 		return err
 	}
+	c.InitEvoDefaults()
 	c.RefreshLivePhysics(context.Background())
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
 	return nil
@@ -358,6 +372,7 @@ func (c *Controller) Redo() error {
 	if _, err := c.Store.Redo(); err != nil {
 		return err
 	}
+	c.InitEvoDefaults()
 	c.RefreshLivePhysics(context.Background())
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
 	return nil
@@ -484,7 +499,8 @@ func (c *Controller) DecideProposal(id string, accept bool) error {
 			Message: fmt.Sprintf("Accepted %s -> %s", id, c.Store.Snapshot().Revision),
 		})
 		c.mu.Unlock()
-		c.RefreshLivePhysics(context.Background())
+		c.InitEvoDefaults()
+	c.RefreshLivePhysics(context.Background())
 	} else {
 		c.mu.Lock()
 		target.Status = ProposalRejected

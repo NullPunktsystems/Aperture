@@ -20,7 +20,9 @@ import (
 	"github.com/cinderflaer/aerosym/internal/ui/charts"
 	"github.com/cinderflaer/aerosym/internal/ui/dock"
 	"github.com/cinderflaer/aerosym/internal/ui/theme"
+	"github.com/cinderflaer/aerosym/pkg/aerocomp/isar"
 	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
+	"github.com/cinderflaer/aerosym/pkg/blueprint/vector"
 	"github.com/cinderflaer/aerosym/pkg/plot"
 	"github.com/cinderflaer/aerosym/pkg/radar/ram"
 )
@@ -162,6 +164,9 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 			for _, a := range sh.Arcs {
 				addLayer(a.Layer)
 			}
+			for _, tx := range sh.Texts {
+				addLayer(tx.Layer)
+			}
 
 			for _, lid := range layerOrder {
 				var cp clip.Path
@@ -221,35 +226,30 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 					}
 					hasSeg = true
 				}
+				// Render sheet Texts via exact ISO-3098-B CAD vector strokes (zero cell overflow!)
+				for _, tx := range sh.Texts {
+					if tx.Layer != lid || tx.Content == "" {
+						continue
+					}
+					for _, poly := range vector.StrokeText(tx) {
+						if len(poly) < 2 {
+							continue
+						}
+						cp.MoveTo(toPt(poly[0].X, poly[0].Y))
+						for _, pt := range poly[1:] {
+							cp.LineTo(toPt(pt.X, pt.Y))
+						}
+						hasSeg = true
+					}
+				}
 				if hasSeg {
 					st := standards.StyleForLayer(lid)
 					col := layerColor(st, th)
-					wPx := float32(math.Max(0.9, math.Min(2.4, st.WidthMM*2.2)))
+					wPx := float32(math.Max(0.85, math.Min(2.2, st.WidthMM*2.0)))
 					paint.FillShape(gtx.Ops, col, clip.Stroke{Path: cp.End(), Width: wPx}.Op())
 				} else {
 					_ = cp.End()
 				}
-			}
-
-			// Render sheet Texts (title block, GD&T callouts, dimensions)
-			maxTexts := 180
-			rendered := 0
-			for _, tx := range sh.Texts {
-				if rendered >= maxTexts {
-					break
-				}
-				if tx.Content == "" || !p.layerVisible(tx.Layer) {
-					continue
-				}
-				pt := toPt(tx.Pos.X, tx.Pos.Y)
-				if pt.X < -60 || pt.X > float32(sz.X)+10 || pt.Y < -20 || pt.Y > float32(sz.Y)+10 {
-					continue
-				}
-				st := standards.StyleForLayer(tx.Layer)
-				col := layerColor(st, th)
-				sp := float32(math.Max(7.0, math.Min(13.0, tx.HeightMM*scale*1.15)))
-				drawOverlayText(gtx, th, tx.Content, int(pt.X), int(pt.Y-sp), unit.Sp(sp), col)
-				rendered++
 			}
 
 			viewClip.Pop()
@@ -277,10 +277,11 @@ func layerColor(st standards.LayerStyle, th *theme.Theme) color.NRGBA {
 	return th.Pal.TextPrimary
 }
 
-// BlueprintDFMPanel lists live DFM findings with 2D<->3D camera focus sync & 1-click TDP export.
+// BlueprintDFMPanel lists live DFM findings with 2D<->3D camera focus sync, Auto-Repair & 1-click TDP export.
 type BlueprintDFMPanel struct {
 	ctrl      *app.Controller
 	btnExport widget.Clickable
+	btnRepair widget.Clickable
 	clicks    []widget.Clickable
 	list      widget.List
 }
@@ -307,6 +308,9 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					toolBtn(gtx, th, &p.btnExport, "Export MIL-DTL-31000B TDP .zip", func() {
 						_, _ = p.ctrl.ExportTDPToTemp()
+					}),
+					accentBtn(gtx, th, &p.btnRepair, "Auto-Repair DFM", th.Pal.StatusNominal, func() {
+						_ = p.ctrl.AutoRepairDFM()
 					}),
 				)
 			})
@@ -389,7 +393,7 @@ func (p *MCPReviewPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 		children := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return textLinesPanel(gtx, th, []string{
-					"MCP Server: 58 Aerospace Tools Registered (JSON-RPC 2.0 NDJSON)",
+					"MCP Server: 72 Aerospace/Evo/Debug Tools Registered (JSON-RPC 2.0 NDJSON)",
 					"IPC Socket: " + sockDisplay,
 				})
 			}),
@@ -445,15 +449,20 @@ func (p *MCPReviewPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 	})
 }
 
-// RadarRCSPolarPanel renders Mode 7 interactive Band/RAM controls & live 360-degree Azimuth dBsm RCS chart.
+// RadarRCSPolarPanel renders Mode 7 interactive Band/RAM controls, live 360-deg RCS chart, & 2D ISAR scatterer imaging.
 type RadarRCSPolarPanel struct {
-	ctrl       *app.Controller
-	bandClicks [6]widget.Clickable
-	ramClicks  [4]widget.Clickable
+	ctrl          *app.Controller
+	bandClicks    [6]widget.Clickable
+	ramClicks     [4]widget.Clickable
+	btnViewRCS    widget.Clickable
+	btnViewISAR   widget.Clickable
+	showISAR      bool
+	cachedISARPtr *isar.Image
+	cachedISAROp  paint.ImageOp
 }
 
 func (p *RadarRCSPolarPanel) ID() dock.PanelID { return "radar_rcs_polar" }
-func (p *RadarRCSPolarPanel) Title() string    { return "360 deg Azimuth RCS (dBsm)" }
+func (p *RadarRCSPolarPanel) Title() string    { return "360 deg Azimuth RCS & 2D ISAR" }
 
 func (p *RadarRCSPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	bands := [6]ram.Band{ram.BandVHF, ram.BandL, ram.BandS, ram.BandC, ram.BandX, ram.BandKu}
@@ -464,7 +473,11 @@ func (p *RadarRCSPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				children := make([]layout.FlexChild, 0, 10)
+				children := make([]layout.FlexChild, 0, 12)
+				children = append(children,
+					toggleBtn(gtx, th, &p.btnViewRCS, "360 RCS", !p.showISAR, func() { p.showISAR = false; p.ctrl.MarkDirty(app.DirtyCharts) }),
+					toggleBtn(gtx, th, &p.btnViewISAR, "2D ISAR", p.showISAR, func() { p.showISAR = true; p.ctrl.MarkDirty(app.DirtyCharts) }),
+				)
 				for i, b := range bands {
 					idx, bnd := i, b
 					children = append(children, toggleBtn(gtx, th, &p.bandClicks[idx], string(bnd), curBand == bnd, func() {
@@ -481,6 +494,9 @@ func (p *RadarRCSPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 			})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			if p.showISAR {
+				return p.layoutISAR(gtx, th)
+			}
 			rep := p.ctrl.LiveRadar
 			if rep == nil || rep.RCS == nil || len(rep.RCS.Samples) == 0 {
 				return textLinesPanel(gtx, th, []string{"No RCS sweep data available."})
@@ -502,6 +518,64 @@ func (p *RadarRCSPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 					{Name: "Total RCS (PO+SBR+PTD)", X: az, Y: dbsm},
 				},
 			})
+		}),
+	)
+}
+
+func (p *RadarRCSPolarPanel) layoutISAR(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	imgData := p.ctrl.EnsureISARImage()
+	if imgData == nil || len(imgData.ImageDBSM) == 0 || len(imgData.ImageDBSM[0]) == 0 {
+		return textLinesPanel(gtx, th, []string{"Synthesizing 2D Range-Doppler ISAR scatterer image..."})
+	}
+	ny := len(imgData.ImageDBSM)
+	nx := len(imgData.ImageDBSM[0])
+
+	var hsLines []string
+	hsLines = append(hsLines, fmt.Sprintf("2D ISAR (%.1f GHz, BW %.1f GHz, Peak %.1f dBsm, dR=%.2fm dCR=%.2fm)",
+		imgData.CenterFreqHz/1e9, imgData.BandwidthHz/1e9, imgData.PeakDBSM, imgData.RangeResM, imgData.CrossRangeResM))
+	for i, hs := range imgData.Hotspots {
+		if i >= 4 {
+			break
+		}
+		hsLines = append(hsLines, fmt.Sprintf("  #%d %-14s | %.1f dBsm | CAD (%.1f, %.1f, %.1f) m",
+			i+1, hs.ComponentHint, hs.IntensityDBSM, hs.XCAD, hs.YCAD, hs.ZCAD))
+	}
+
+	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+		layout.Flexed(0.55, func(gtx layout.Context) layout.Dimensions {
+			sz := gtx.Constraints.Max
+			if sz.X < 32 || sz.Y < 32 {
+				return layout.Dimensions{Size: sz}
+			}
+			paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: sz}.Op())
+			if p.cachedISARPtr != imgData {
+				scale := max(3, min(sz.X/nx, sz.Y/ny))
+				rgba := image.NewRGBA(image.Rect(0, 0, nx*scale, ny*scale))
+				minDB := imgData.PeakDBSM - 40.0
+				for iy := 0; iy < ny; iy++ {
+					for ix := 0; ix < nx; ix++ {
+						t := (imgData.ImageDBSM[iy][ix] - minDB) / 40.0
+						col := turboColor(t)
+						py0 := (ny - 1 - iy) * scale
+						px0 := ix * scale
+						for dy := 0; dy < scale; dy++ {
+							for dx := 0; dx < scale; dx++ {
+								rgba.SetRGBA(px0+dx, py0+dy, col)
+							}
+						}
+					}
+				}
+				p.cachedISAROp = paint.NewImageOp(rgba)
+				p.cachedISARPtr = imgData
+			}
+			area := clip.Rect{Max: sz}.Push(gtx.Ops)
+			p.cachedISAROp.Add(gtx.Ops)
+			paint.PaintOp{}.Add(gtx.Ops)
+			area.Pop()
+			return layout.Dimensions{Size: sz}
+		}),
+		layout.Flexed(0.45, func(gtx layout.Context) layout.Dimensions {
+			return textLinesPanel(gtx, th, hsLines)
 		}),
 	)
 }

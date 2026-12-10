@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/cinderflaer/aerosym/pkg/aero/db"
 	"github.com/cinderflaer/aerosym/pkg/aero/highspeed"
@@ -1192,14 +1193,31 @@ func computeLiveRadar(ctx context.Context, m *model.AircraftModel, refID string,
 func buildLiveRCSOverlay(meshBuf *scene.MeshBuffer, hotspotDBSM []float32) *scene.AeroOverlay {
 	nTris := meshBuf.TriangleCount()
 	vals := make([]float32, nTris)
+	if nTris == 0 || len(hotspotDBSM) == 0 {
+		return &scene.AeroOverlay{Channel: scene.ChannelVorticity, Values: vals, PerPanel: true, MinVal: -50, MaxVal: 0}
+	}
 	for i := 0; i < nTris; i++ {
 		vals[i] = hotspotDBSM[i%len(hotspotDBSM)]
 	}
+	// Auto-scale [MinVal, MaxVal] to [p10, p99] of the active aircraft's actual dBsm distribution
+	// so both 4th-gen (+10 dBsm) and 5th-gen stealth (-55 dBsm) hot spots pop cleanly!
+	sorted := make([]float64, len(hotspotDBSM))
+	for i, v := range hotspotDBSM {
+		sorted[i] = float64(v)
+	}
+	sort.Float64s(sorted)
+	p10 := sorted[len(sorted)*10/100]
+	p99 := sorted[min(len(sorted)-1, len(sorted)*99/100)]
+	if p99-p10 < 12.0 {
+		mid := 0.5 * (p10 + p99)
+		p10 = mid - 6.0
+		p99 = mid + 6.0
+	}
 	return &scene.AeroOverlay{
-		Channel:  scene.ChannelVorticity, // Scalar hot-spot overlay rendered with Inferno/Turbo LUT
+		Channel:  scene.ChannelVorticity, // Scalar hot-spot overlay rendered with Turbo LUT
 		Values:   vals,
 		PerPanel: true,
-		MinVal:   -60.0,
-		MaxVal:   10.0,
+		MinVal:   float32(p10),
+		MaxVal:   float32(p99),
 	}
 }

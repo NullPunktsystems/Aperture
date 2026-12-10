@@ -98,12 +98,13 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	})
 }
 
-// AeroPolarPanel renders live synchronized 2D CL-alpha, Drag Polar, and Spanload Cl(y) charts.
+// AeroPolarPanel renders live synchronized 2D CL-alpha, Drag Polar, Spanload Cl(y), and Airfoil Lab charts.
 type AeroPolarPanel struct {
-	ctrl       *app.Controller
-	btnCLAlpha widget.Clickable
-	btnPolar   widget.Clickable
-	btnSpan    widget.Clickable
+	ctrl          *app.Controller
+	btnCLAlpha    widget.Clickable
+	btnPolar      widget.Clickable
+	btnSpan       widget.Clickable
+	btnAirfoilLab widget.Clickable
 }
 
 func (p *AeroPolarPanel) ID() dock.PanelID { return "aero_polars" }
@@ -127,11 +128,41 @@ func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 						p.ctrl.AeroChartKind = 2
 						p.ctrl.MarkDirty(app.DirtyCharts)
 					}),
+					toggleBtn(gtx, th, &p.btnAirfoilLab, "Airfoil Lab", p.ctrl.AeroChartKind == 3, func() {
+						p.ctrl.AeroChartKind = 3
+						p.ctrl.MarkDirty(app.DirtyCharts)
+					}),
 				)
 			})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			switch p.ctrl.AeroChartKind {
+			case 3:
+				lab := p.ctrl.EnsureAirfoilLab()
+				if lab == nil || len(lab.Curves) == 0 {
+					return textLinesPanel(gtx, th, []string{"Computing multi-airfoil viscous polars (pkg/aerocomp/airfoillab)..."})
+				}
+				series := make([]plot.SeriesData, 0, len(lab.Curves))
+				for _, cv := range lab.Curves {
+					xs := make([]float64, 0, len(cv.Points))
+					ys := make([]float64, 0, len(cv.Points))
+					for _, pt := range cv.Points {
+						xs = append(xs, pt.AlphaDeg)
+						ys = append(ys, pt.Cl)
+					}
+					series = append(series, plot.SeriesData{
+						Name: fmt.Sprintf("%s (L/D=%.0f)", cv.AirfoilName, cv.MaxLD),
+						X:    xs,
+						Y:    ys,
+					})
+				}
+				return charts.Layout(gtx, th, plot.PlotSpec{
+					Kind:   plot.KindLine,
+					Title:  fmt.Sprintf("Airfoil Polar Lab (Re=3e6, M=%.2f | Best L/D: %s)", lab.Mach, lab.Curves[lab.BestLDIndex].AirfoilName),
+					XAxis:  plot.AxisSpec{Label: "Alpha", Unit: "deg"},
+					YAxis:  plot.AxisSpec{Label: "Section Cl"},
+					Series: series,
+				})
 			case 1:
 				return charts.Layout(gtx, th, plot.PlotSpec{
 					Kind:  plot.KindLine,
@@ -232,26 +263,22 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 	)
 }
 
-// StructVnPanel renders live pkg/structures/bridge wingbox sizing, flutter/divergence summary,
-// and the live FAR/MIL V-n flight envelope chart.
-type StructVnPanel struct{ ctrl *app.Controller }
+// StructVnPanel renders live pkg/structures/bridge wingbox sizing, V-n envelope,
+// Two-Way Aeroelastic FSI + Supersonic Thermal Soak, and SUAVE/Raymer T/W-W/S Sizing.
+type StructVnPanel struct {
+	ctrl       *app.Controller
+	tab        int // 0=V-n, 1=FSI & Thermal, 2=Sizing T/W-W/S
+	btnVn      widget.Clickable
+	btnFSI     widget.Clickable
+	btnSizing  widget.Clickable
+}
 
 func (p *StructVnPanel) ID() dock.PanelID { return "struct_vn" }
-func (p *StructVnPanel) Title() string    { return "Structures Sizing & V-n Envelope (Live)" }
+func (p *StructVnPanel) Title() string    { return "Structures, FSI/Thermal & Sizing (Live)" }
 
 func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	vn := p.ctrl.LiveVn
 	st := p.ctrl.LiveStruct
-
-	var xPos, yPos, xNeg, yNeg []float64
-	for _, pt := range vn.ManeuverPos {
-		xPos = append(xPos, pt[0])
-		yPos = append(yPos, pt[1])
-	}
-	for _, pt := range vn.ManeuverNeg {
-		xNeg = append(xNeg, pt[0])
-		yNeg = append(yNeg, pt[1])
-	}
 
 	var summaryLines []string
 	if st != nil {
@@ -264,7 +291,7 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		summaryLines = []string{
 			fmt.Sprintf("Wingbox Sizing: Min MoS = %+.2f | Wingbox Mass = %.1f kg | Spars=%d Ribs=%d Fasteners=%d",
 				st.Sizing.MinOverallMoS, st.Sizing.WingboxMassKg, len(st.Sizing.Spars), len(st.Sizing.Ribs), len(st.Sizing.FastenerJoints)),
-			fmt.Sprintf("Max Root Bending Moment: %.1f kN*m | Flutter Vf: %.1f m/s (Margin %+.1f%%) | Divergence qD: %.1f kPa (VD: %.1f m/s)",
+			fmt.Sprintf("Max Root BM: %.1f kN*m | Flutter Vf: %.1f m/s (Margin %+.1f%%) | Divergence qD: %.1f kPa (VD: %.1f m/s)",
 				maxBM/1000.0, st.Flutter.FlutterSpeedMS, st.Flutter.MarginPct, st.StaticAero.QDivergencePa/1000.0, st.StaticAero.VDivergenceMS),
 		}
 	} else {
@@ -275,21 +302,92 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					toggleBtn(gtx, th, &p.btnVn, "V-n Envelope", p.tab == 0, func() { p.tab = 0; p.ctrl.MarkDirty(app.DirtyCharts) }),
+					toggleBtn(gtx, th, &p.btnFSI, "FSI & Thermal", p.tab == 1, func() { p.tab = 1; p.ctrl.MarkDirty(app.DirtyCharts) }),
+					toggleBtn(gtx, th, &p.btnSizing, "Sizing T/W-W/S", p.tab == 2, func() { p.tab = 2; p.ctrl.MarkDirty(app.DirtyCharts) }),
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return textLinesPanel(gtx, th, summaryLines)
 			})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return charts.Layout(gtx, th, plot.PlotSpec{
-				Kind:  plot.KindVn,
-				Title: fmt.Sprintf("Live %s V-n Envelope (+%.1fg / %.1fg Limit)", vn.Standard, vn.NMax, vn.NMin),
-				XAxis: plot.AxisSpec{Label: "EAS", Unit: "m/s"},
-				YAxis: plot.AxisSpec{Label: "Load Factor Nz", Unit: "g"},
-				Series: []plot.SeriesData{
-					{Name: "Pos Limit", X: xPos, Y: yPos},
-					{Name: "Neg Limit", X: xNeg, Y: yNeg},
-				},
-			})
+			switch p.tab {
+			case 1:
+				fsiRes, zones, mats := p.ctrl.EnsureFSIAndThermal()
+				var lines []string
+				if fsiRes != nil {
+					lines = append(lines,
+						fmt.Sprintf("Two-Way Aeroelastic FSI (pkg/aerocomp/fsi): Converged=%v (%d iters) | q=%.1f kPa | q/qD=%.2f",
+							fsiRes.Converged, fsiRes.Iterations, fsiRes.DynamicQPa/1000.0, fsiRes.DivergenceRatio),
+						fmt.Sprintf("Rigid CL = %.3f -> Elastic CL = %.3f (Ratio %.3f) | Tip Deflection = %.3f m | Max Twist = %+.2f deg",
+							fsiRes.RigidCL, fsiRes.ElasticCL, fsiRes.CLRatio, fsiRes.MaxTipDeflectionM, fsiRes.MaxAbsElasticTwistDeg),
+					)
+				}
+				lines = append(lines, "--- Supersonic Radiative Equilibrium Thermal Soak (M>=2.2 @ 15 km) ---")
+				for _, z := range zones {
+					lines = append(lines, fmt.Sprintf("  %-14s | T_rec=%5.0f K | T_eq=%5.0f K | h_c=%5.1f W/m2K | q_eq=%4.1f kW/m2",
+						z.Zone.Name, z.TRecoveryK, z.TEquilibriumK, z.ConvectiveHC, z.HeatFluxEqWM2/1000.0))
+				}
+				lines = append(lines, "--- Material Temperature-Limit & Thermal Stress Audit ---")
+				for _, ma := range mats {
+					lines = append(lines, fmt.Sprintf("  [%s] %-16s | T_max=%4.0f K | Margin=%+4.0f K | sigma_th=%5.1f MPa | MoS=%+.2f",
+						ma.Status, ma.MaterialName, ma.MaxTempK, ma.TempMarginK, ma.ThermalStressPa/1e6, ma.MoSStress))
+				}
+				return textLinesPanel(gtx, th, lines)
+			case 2:
+				diag, eval := p.ctrl.EnsureSizingDiagram()
+				if diag == nil {
+					return textLinesPanel(gtx, th, []string{"Computing SUAVE/Raymer T/W vs W/S constraint diagram..."})
+				}
+				series := make([]plot.SeriesData, 0, len(diag.Curves)+1)
+				for _, cv := range diag.Curves {
+					if cv.IsVertical || len(cv.WSGridPa) == 0 {
+						continue
+					}
+					series = append(series, plot.SeriesData{Name: cv.Name, X: cv.WSGridPa, Y: cv.TWRequired})
+				}
+				if eval != nil {
+					series = append(series, plot.SeriesData{
+						Name:   fmt.Sprintf("Active (Feasible=%v)", eval.Feasible),
+						X:      []float64{eval.Point.WSPa},
+						Y:      []float64{eval.Point.TWSL},
+						Points: true,
+					})
+				}
+				return charts.Layout(gtx, th, plot.PlotSpec{
+					Kind: plot.KindLine,
+					Title: fmt.Sprintf("Constraint Diagram T/W vs W/S (Opt W/S=%.0f Pa, T/W=%.2f, Limit=%s)",
+						diag.OptimalPoint.WSPa, diag.OptimalPoint.TWSL, diag.OptimalLimitingID),
+					XAxis:  plot.AxisSpec{Label: "Wing Loading W/S", Unit: "N/m^2"},
+					YAxis:  plot.AxisSpec{Label: "Thrust-to-Weight T/W"},
+					Series: series,
+				})
+			default:
+				var xPos, yPos, xNeg, yNeg []float64
+				for _, pt := range vn.ManeuverPos {
+					xPos = append(xPos, pt[0])
+					yPos = append(yPos, pt[1])
+				}
+				for _, pt := range vn.ManeuverNeg {
+					xNeg = append(xNeg, pt[0])
+					yNeg = append(yNeg, pt[1])
+				}
+				return charts.Layout(gtx, th, plot.PlotSpec{
+					Kind:  plot.KindVn,
+					Title: fmt.Sprintf("Live %s V-n Envelope (+%.1fg / %.1fg Limit)", vn.Standard, vn.NMax, vn.NMin),
+					XAxis: plot.AxisSpec{Label: "EAS", Unit: "m/s"},
+					YAxis: plot.AxisSpec{Label: "Load Factor Nz", Unit: "g"},
+					Series: []plot.SeriesData{
+						{Name: "Pos Limit", X: xPos, Y: yPos},
+						{Name: "Neg Limit", X: xNeg, Y: yNeg},
+					},
+				})
+			}
 		}),
 	)
 }

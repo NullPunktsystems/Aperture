@@ -137,6 +137,15 @@ func DefaultLayout(mode string) *WorkspaceLayout {
 				Second: &Node{ID: "bvr_audit", Tabs: []PanelID{"radar_bvr_audit"}},
 			},
 		}
+	case "evo":
+		return &WorkspaceLayout{
+			Mode: mode,
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.56,
+				First:  &Node{ID: "evo", Tabs: []PanelID{"evo_studio"}},
+				Second: &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+			},
+		}
 	default: // "cad"
 		return &WorkspaceLayout{
 			Mode: "cad",
@@ -231,16 +240,26 @@ func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[Pa
 				title = p.Title()
 			}
 			return n.tabClicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, title)
-					lbl.TextSize = unit.Sp(11)
-					if idx == n.Active {
-						lbl.Color = th.Pal.TextPrimary
-					} else {
-						lbl.Color = th.Pal.TextSecondary
-					}
-					return lbl.Layout(gtx)
-				})
+				return layout.Stack{}.Layout(gtx,
+					layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(5), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, title)
+							lbl.TextSize = unit.Sp(11)
+							if idx == n.Active {
+								lbl.Color = th.Pal.TextPrimary
+							} else {
+								lbl.Color = th.Pal.TextSecondary
+							}
+							return lbl.Layout(gtx)
+						})
+					}),
+					layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+						if idx == n.Active {
+							paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(gtx.Constraints.Min.X, 2)}.Op())
+						}
+						return layout.Dimensions{Size: gtx.Constraints.Min}
+					}),
+				)
 			})
 		}))
 	}

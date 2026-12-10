@@ -41,16 +41,16 @@ type Palette struct {
 // PrecisionDark returns the default dark aerospace workbench palette.
 func PrecisionDark() Palette {
 	return Palette{
-		BgCanvas:       hex(0x0F1216),
-		BgPanel:        hex(0x161A20),
-		BgElevated:     hex(0x1E242D),
-		BgHeader:       hex(0x1A1F27),
-		BorderSubtle:   hex(0x262D38),
-		BorderStrong:   hex(0x3A4556),
+		BgCanvas:       hex(0x0B0F14),
+		BgPanel:        hex(0x12171F),
+		BgElevated:     hex(0x1B2430),
+		BgHeader:       hex(0x19212C),
+		BorderSubtle:   hex(0x253040),
+		BorderStrong:   hex(0x3B4B61),
 		TextPrimary:    hex(0xE6EDF3),
 		TextSecondary:  hex(0x94A3B8),
 		TextMuted:      hex(0x64748B),
-		AccentPrimary:  hex(0x3B82F6),
+		AccentPrimary:  hex(0x2F81F7),
 		SelectionCAD:   hex(0xF59E0B),
 		StatusNominal:  hex(0x22C55E),
 		StatusCaution:  hex(0xEAB308),

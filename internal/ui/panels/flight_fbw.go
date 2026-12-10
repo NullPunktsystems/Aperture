@@ -46,8 +46,8 @@ func (p *FlightPFDPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 			}
 			paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: sz}.Op())
 
-			// Central attitude indicator box (leaving room for left speed tape & right altitude tape)
-			tapeW := min(72, sz.X/5)
+			// Central attitude indicator box (leaving >=76dp for left speed tape & right altitude/Nz tape)
+			tapeW := max(gtx.Dp(unit.Dp(76)), min(96, sz.X/5))
 			attBox := image.Rect(tapeW+6, 8, sz.X-tapeW-6, sz.Y-8)
 			if attBox.Dx() < 40 || attBox.Dy() < 40 {
 				return layout.Dimensions{Size: sz}

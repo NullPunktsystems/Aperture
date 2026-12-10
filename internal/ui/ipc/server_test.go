@@ -65,4 +65,24 @@ func TestUnixSocketNDJSONRoundtrip(t *testing.T) {
 	if b64, _ := m["png_base64"].(string); len(b64) < 100 {
 		t.Fatalf("expected non-empty PNG base64 from ide.render_viewport")
 	}
+
+	// Verify live App-Debugging IPC handlers
+	st := call(4, "ide.debug_state", nil)
+	stMap, _ := st.Result.(map[string]any)
+	if stMap["mode"] != "cad" || stMap["num_goroutine"] == nil {
+		t.Fatalf("unexpected ide.debug_state result: %+v", stMap)
+	}
+	ctrlResp := call(5, "ide.debug_control", map[string]any{
+		"mode":    "evo",
+		"shading": "rcs",
+	})
+	cm, _ := ctrlResp.Result.(map[string]any)
+	if cm["mode"] != "evo" || ctrl.Mode != app.ModeEvolution {
+		t.Fatalf("expected ide.debug_control to switch to mode=evo, got %+v", cm)
+	}
+	ss := call(6, "ide.debug_screenshot", map[string]any{"width": 160, "height": 90})
+	ssm, _ := ss.Result.(map[string]any)
+	if b64, _ := ssm["png_base64"].(string); len(b64) < 100 {
+		t.Fatalf("expected non-empty PNG base64 from ide.debug_screenshot")
+	}
 }
