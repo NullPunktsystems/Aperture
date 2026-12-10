@@ -649,3 +649,136 @@ func TestEvaluateBuildabilityPropulsionPlumbingRules(t *testing.T) {
 		}
 	})
 }
+
+func TestEvaluateBuildabilityBUILDGEOM005UnsealedHolesAndCanopySeams(t *testing.T) {
+	t.Parallel()
+
+	newMatchingCanopy := func(centerZ, width float64) model.FuselageSpec {
+		return model.FuselageSpec{
+			ID:        "cockpit_canopy",
+			Name:      "Cockpit Canopy",
+			Role:      "canopy",
+			OriginCAD: math3d.Vec3{X: 0, Y: 0, Z: 0},
+			Sections: []model.FuselageSection{
+				{StationX: 2.2, CenterZ: centerZ, Width: width, Height: 0.45, Shape: "ellipse"},
+				{StationX: 3.2, CenterZ: centerZ, Width: width, Height: 0.55, Shape: "ellipse"},
+				{StationX: 4.6, CenterZ: centerZ, Width: width, Height: 0.40, Shape: "ellipse"},
+			},
+		}
+	}
+
+	t.Run("open 180..360 cheek hole under narrow canopy blocked", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Geometry.Fuselages[0].Sections[1].OpenLoop = true
+		m.Geometry.Fuselages[0].Sections[1].OpenArcStartDeg = 180
+		m.Geometry.Fuselages[0].Sections[1].OpenArcEndDeg = 360
+		m.Geometry.Fuselages = append(m.Geometry.Fuselages, newMatchingCanopy(0.62, 0.82))
+
+		rep := dfm.EvaluateBuildability(m, nil)
+		if rep.Buildable || !hasRule(rep.Findings, "BUILD-GEOM-005") {
+			t.Fatalf("expected UNBUILDABLE with BUILD-GEOM-005 for 180..360 cheek hole, got %+v", rep)
+		}
+		if !containsStr(rep.FailingComponentIDs, "fuselage") {
+			t.Fatalf("expected fuselage in FailingComponentIDs, got %+v", rep.FailingComponentIDs)
+		}
+	})
+
+	t.Run("properly sealed recessed cockpit bay 128..412 passes", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Geometry.Fuselages[0].Sections[1].OpenLoop = true
+		m.Geometry.Fuselages[0].Sections[1].OpenArcStartDeg = 128
+		m.Geometry.Fuselages[0].Sections[1].OpenArcEndDeg = 412
+		m.Geometry.Fuselages = append(m.Geometry.Fuselages, newMatchingCanopy(0.62, 0.82))
+
+		rep := dfm.EvaluateBuildability(m, nil)
+		if hasRule(rep.Findings, "BUILD-GEOM-005") {
+			t.Fatalf("expected 0 BUILD-GEOM-005 findings for sealed 128..412 cockpit bay, got %+v", rep.Findings)
+		}
+		if !rep.Buildable || rep.BlockerCount != 0 {
+			t.Fatalf("expected BUILDABLE for sealed cockpit bay, got %+v", rep)
+		}
+	})
+
+	t.Run("open fuselage cutout with no canopy blocked", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Geometry.Fuselages[0].Sections[1].OpenLoop = true
+		m.Geometry.Fuselages[0].Sections[1].OpenArcStartDeg = 128
+		m.Geometry.Fuselages[0].Sections[1].OpenArcEndDeg = 412
+
+		rep := dfm.EvaluateBuildability(m, nil)
+		if rep.Buildable || !hasRule(rep.Findings, "BUILD-GEOM-005") {
+			t.Fatalf("expected UNBUILDABLE with BUILD-GEOM-005 for uncovered open cutout, got %+v", rep)
+		}
+		if !containsStr(rep.FailingComponentIDs, "fuselage") {
+			t.Fatalf("expected fuselage in FailingComponentIDs, got %+v", rep.FailingComponentIDs)
+		}
+	})
+
+	t.Run("floating canopy 0.25m above fuselage spine blocked", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Primary F-16 spine at canopy midX=3.4m is ~0.73m; CenterZ=0.98m floats +0.25m above spine.
+		m.Geometry.Fuselages = append(m.Geometry.Fuselages, newMatchingCanopy(0.98, 0.82))
+
+		rep := dfm.EvaluateBuildability(m, nil)
+		if rep.Buildable || !hasRule(rep.Findings, "BUILD-GEOM-005") {
+			t.Fatalf("expected UNBUILDABLE with BUILD-GEOM-005 for floating canopy, got %+v", rep)
+		}
+		if !containsStr(rep.FailingComponentIDs, "cockpit_canopy") {
+			t.Fatalf("expected cockpit_canopy in FailingComponentIDs, got %+v", rep.FailingComponentIDs)
+		}
+	})
+
+	t.Run("interior pinched zero-width fuselage station blocked", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Geometry.Fuselages[0].Sections[2].Width = 0.0
+
+		rep := dfm.EvaluateBuildability(m, nil)
+		if rep.Buildable || !hasRule(rep.Findings, "BUILD-GEOM-005") {
+			t.Fatalf("expected UNBUILDABLE with BUILD-GEOM-005 for pinched interior station, got %+v", rep)
+		}
+		if !containsStr(rep.FailingComponentIDs, "fuselage") {
+			t.Fatalf("expected fuselage in FailingComponentIDs, got %+v", rep.FailingComponentIDs)
+		}
+	})
+
+	t.Run("freeform ContourYZ interior station with zero Width/Height passes", func(t *testing.T) {
+		t.Parallel()
+		m, err := refdata.Ref3F16()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Geometry.Fuselages[0].Sections[2].Width = 0
+		m.Geometry.Fuselages[0].Sections[2].Height = 0
+		m.Geometry.Fuselages[0].Sections[2].ContourYZ = [][2]float64{
+			{0.9, 0.0},
+			{0.0, 0.7},
+			{-0.9, 0.0},
+			{0.0, -0.7},
+		}
+
+		rep := dfm.EvaluateBuildability(m, nil)
+		if hasRule(rep.Findings, "BUILD-GEOM-005") {
+			t.Fatalf("expected 0 BUILD-GEOM-005 findings for valid ContourYZ interior station, got %+v", rep.Findings)
+		}
+	})
+}
