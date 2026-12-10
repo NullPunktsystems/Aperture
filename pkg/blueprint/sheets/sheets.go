@@ -35,27 +35,62 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 		return sc
 	}
 
-	// Wings (symmetric & asymmetric lifting surfaces).
+	// Wings (symmetric & asymmetric lifting surfaces, including vertical fins and canted tails).
 	for _, w := range m.Geometry.Wings {
 		if len(w.Sections) < 2 {
 			continue
 		}
+		// Resolve per-section dihedral: Role=="vstab" with omitted dihedral defaults to +90 deg (+Z),
+		// and section 0 inherits section 1's dihedral when section 0 is 0.
+		dih := make([]float64, len(w.Sections))
+		allZero := true
+		for i, sec := range w.Sections {
+			dih[i] = sec.Dihedral
+			if math.Abs(sec.Dihedral) >= 1e-9 {
+				allZero = false
+			}
+		}
+		if w.Role == "vstab" && allZero {
+			for i := range dih {
+				dih[i] = math.Pi * 0.5
+			}
+		} else if len(dih) >= 2 && math.Abs(dih[0]) < 1e-9 && math.Abs(dih[1]) >= 1e-9 {
+			dih[0] = dih[1]
+		}
+
 		sides := []float64{1.0}
 		if w.Symmetric {
 			sides = []float64{1.0, -1.0}
 		}
 		for _, sign := range sides {
+			sinD0, cosD0 := math.Sincos(dih[0])
 			xAcc := w.OriginCAD.X
-			zAcc := w.OriginCAD.Z
+			yAcc := sign * (w.OriginCAD.Y + w.Sections[0].SpanY*cosD0)
+			zAcc := w.OriginCAD.Z + w.Sections[0].SpanY*sinD0
 			var prevLE, prevTE math3d.Vec3
 			for i, sec := range w.Sections {
+				sinD, cosD := math.Sincos(dih[i])
 				if i > 0 {
-					dy := sec.SpanY - w.Sections[i-1].SpanY
-					xAcc += dy * math.Tan(sec.SweepRad)
-					zAcc += dy * math.Tan(sec.Dihedral)
+					prev := w.Sections[i-1]
+					ds := sec.SpanY - prev.SpanY
+					sweepFrac := sec.SweepFrac
+					if sweepFrac == 0 {
+						sweepFrac = 0.25
+					}
+					dxRef := ds * math.Tan(sec.SweepRad)
+					xAcc += dxRef + sweepFrac*(prev.Chord-sec.Chord)
+					yAcc += sign * ds * cosD
+					zAcc += ds * sinD
 				}
-				le := math3d.Vec3{X: xAcc, Y: w.OriginCAD.Y + sign*sec.SpanY, Z: zAcc}
-				te := math3d.Vec3{X: xAcc + sec.Chord, Y: le.Y, Z: zAcc - sec.Chord*math.Sin(sec.TwistRad+w.Incidence)}
+				twist := sec.TwistRad + w.Incidence
+				st, ct := math.Sincos(twist)
+				teZr := -sec.Chord * st
+				le := math3d.Vec3{X: xAcc, Y: yAcc, Z: zAcc}
+				te := math3d.Vec3{
+					X: xAcc + sec.Chord*ct,
+					Y: yAcc - sign*teZr*sinD,
+					Z: zAcc + teZr*cosD,
+				}
 				sc.Edges = append(sc.Edges, hlr.Edge3D{A: le, B: te, Layer: standards.LayerIMLVisible})
 				if i > 0 {
 					sc.Edges = append(sc.Edges,

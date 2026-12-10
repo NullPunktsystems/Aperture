@@ -8,12 +8,14 @@
 package swrast
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
 	"runtime"
 	"sync"
 
+	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/render/camera"
 	"github.com/cinderflaer/aerosym/pkg/render/colormap"
 	"github.com/cinderflaer/aerosym/pkg/render/pick"
@@ -132,6 +134,11 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 	// 5. Tile-binned parallel deterministic rasterization (32x32 tiles)
 	rasterizeTiles(fb, tris)
 
+	// 5a. Subtle 3D CAD Ground Reference Grid below aircraft (depth-tested against mesh)
+	if s.Primary != nil && !s.Primary.BBox.IsEmpty() {
+		drawGroundGrid(fb, s.Primary.BBox, vp, opts.DarkTheme)
+	}
+
 	// 5b. Overlay crisp thin cyan Mach cone wireframe generators and rings
 	for _, mc := range s.MachCones {
 		drawMachConeWireframe(fb, mc, maxConeLen, vp)
@@ -154,7 +161,7 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 
 	// 9. Overlay calibrated colorbar legend if colormap active
 	if opts.ShowColorbar && s.Aero != nil && opts.Shading == ShadingColormap {
-		drawColorbar(fb, lut, opts.DarkTheme)
+		drawColorbar(fb, lut, s.Aero.MinVal, s.Aero.MaxVal, opts.DarkTheme)
 	}
 }
 
@@ -264,22 +271,34 @@ func projectMesh(
 			continue
 		}
 
-		// Averaged triangle normal with geometric cross-product fallback
+		// Compute geometric flat face normal and smooth averaged vertex normal.
+		// When the smooth normal deviates > 35 deg from the geometric face normal
+		// (sharp wing LE/TE, tip caps, fuselage chines), fall back to the flat face
+		// normal to eliminate chordwise shading striping.
+		e1x, e1y, e1z := p1x-p0x, p1y-p0y, p1z-p0z
+		e2x, e2y, e2z := p2x-p0x, p2y-p0y, p2z-p0z
+		fnx := e1y*e2z - e1z*e2y
+		fny := e1z*e2x - e1x*e2z
+		fnz := e1x*e2y - e1y*e2x
+		fnLen := float32(math.Sqrt(float64(fnx*fnx + fny*fny + fnz*fnz)))
+		if fnLen > 1e-6 {
+			invFN := 1.0 / fnLen
+			fnx, fny, fnz = fnx*invFN, fny*invFN, fnz*invFN
+		}
+
 		nx := m.Normals[vi0*3] + m.Normals[vi1*3] + m.Normals[vi2*3]
 		ny := m.Normals[vi0*3+1] + m.Normals[vi1*3+1] + m.Normals[vi2*3+1]
 		nz := m.Normals[vi0*3+2] + m.Normals[vi1*3+2] + m.Normals[vi2*3+2]
 		nLen := float32(math.Sqrt(float64(nx*nx + ny*ny + nz*nz)))
-		if nLen < 1e-6 {
-			e1x, e1y, e1z := p1x-p0x, p1y-p0y, p1z-p0z
-			e2x, e2y, e2z := p2x-p0x, p2y-p0y, p2z-p0z
-			nx = e1y*e2z - e1z*e2y
-			ny = e1z*e2x - e1x*e2z
-			nz = e1x*e2y - e1y*e2x
-			nLen = float32(math.Sqrt(float64(nx*nx + ny*ny + nz*nz)))
-		}
 		if nLen > 1e-6 {
 			invN := 1.0 / nLen
 			nx, ny, nz = nx*invN, ny*invN, nz*invN
+			// cos(35 deg) ~= 0.81915: crease-split sharp edges to prevent wing striping
+			if fnLen > 1e-6 && abs32(nx*fnx+ny*fny+nz*fnz) < 0.81915 {
+				nx, ny, nz = fnx, fny, fnz
+			}
+		} else if fnLen > 1e-6 {
+			nx, ny, nz = fnx, fny, fnz
 		} else {
 			nx, ny, nz = 0, 0, 1
 		}
@@ -792,7 +811,87 @@ func drawTriad(fb *Framebuffer, cam camera.State) {
 	}
 }
 
-func drawColorbar(fb *Framebuffer, lut *colormap.LUT, dark bool) {
+func drawGroundGrid(fb *Framebuffer, bb math3d.BBox3, vp camera.Mat4, dark bool) {
+	if fb.Width < 64 || fb.Height < 64 || bb.IsEmpty() {
+		return
+	}
+	z := float32(bb.Min.Z - 0.15)
+	cx := 0.5 * (bb.Min.X + bb.Max.X)
+	cy := 0.5 * (bb.Min.Y + bb.Max.Y)
+	span := math.Max(bb.Max.X-bb.Min.X, bb.Max.Y-bb.Min.Y)
+	if span < 2.0 {
+		span = 2.0
+	}
+	// Choose clean engineering datum grid spacing (1m, 2m, 5m, 10m, ...)
+	rawStep := span / 8.0
+	step := 1.0
+	switch {
+	case rawStep <= 0.75:
+		step = 0.5
+	case rawStep <= 1.5:
+		step = 1.0
+	case rawStep <= 3.5:
+		step = 2.0
+	case rawStep <= 7.5:
+		step = 5.0
+	default:
+		step = 10.0
+	}
+
+	halfExt := math.Ceil((span*0.85)/step) * step
+	xMin := math.Floor((cx-halfExt)/step) * step
+	xMax := math.Ceil((cx+halfExt)/step) * step
+	yMin := math.Floor((cy-halfExt)/step) * step
+	yMax := math.Ceil((cy+halfExt)/step) * step
+
+	minorCol := color.RGBA{R: 78, G: 96, B: 118, A: 255}
+	minorAlpha := float32(0.18)
+	axisXCol := color.RGBA{R: 185, G: 92, B: 96, A: 255}
+	axisYCol := color.RGBA{R: 86, G: 165, B: 110, A: 255}
+	axisAlpha := float32(0.32)
+	if !dark {
+		minorCol = color.RGBA{R: 115, G: 130, B: 150, A: 255}
+		minorAlpha = 0.22
+		axisAlpha = 0.36
+	}
+
+	halfW, halfH := float32(fb.Width)*0.5, float32(fb.Height)*0.5
+	drawSeg3D := func(ax, ay, az, bx, by, bz float32, col color.RGBA, alpha float32) {
+		const subs = 8
+		for s := 0; s < subs; s++ {
+			t0 := float32(s) / float32(subs)
+			t1 := float32(s+1) / float32(subs)
+			p0x, p0y, p0z := ax+(bx-ax)*t0, ay+(by-ay)*t0, az+(bz-az)*t0
+			p1x, p1y, p1z := ax+(bx-ax)*t1, ay+(by-ay)*t1, az+(bz-az)*t1
+			c0x, c0y, c0z, c0w := vp.TransformPoint(p0x, p0y, p0z)
+			c1x, c1y, c1z, c1w := vp.TransformPoint(p1x, p1y, p1z)
+			if c0w <= 1e-4 || c1w <= 1e-4 {
+				continue
+			}
+			drawLineDepthAlpha(fb,
+				int((c0x/c0w+1)*halfW), int((1-c0y/c0w)*halfH), c0z/c0w,
+				int((c1x/c1w+1)*halfW), int((1-c1y/c1w)*halfH), c1z/c1w,
+				col, alpha, true)
+		}
+	}
+
+	for x := xMin; x <= xMax+1e-6; x += step {
+		col, a := minorCol, minorAlpha
+		if math.Abs(x) < 1e-4 {
+			col, a = axisYCol, axisAlpha
+		}
+		drawSeg3D(float32(x), float32(yMin), z, float32(x), float32(yMax), z, col, a)
+	}
+	for y := yMin; y <= yMax+1e-6; y += step {
+		col, a := minorCol, minorAlpha
+		if math.Abs(y) < 1e-4 {
+			col, a = axisXCol, axisAlpha
+		}
+		drawSeg3D(float32(xMin), float32(y), z, float32(xMax), float32(y), z, col, a)
+	}
+}
+
+func drawColorbar(fb *Framebuffer, lut *colormap.LUT, minVal, maxVal float32, dark bool) {
 	if fb.Width < 100 || fb.Height < 140 {
 		return
 	}
@@ -801,8 +900,10 @@ func drawColorbar(fb *Framebuffer, lut *colormap.LUT, dark bool) {
 	x0 := fb.Width - barW - 18
 	y0 := (fb.Height - barH) / 2
 	border := color.RGBA{R: 60, G: 72, B: 88, A: 255}
+	textCol := color.RGBA{R: 214, G: 224, B: 236, A: 255}
 	if !dark {
 		border = color.RGBA{R: 120, G: 132, B: 148, A: 255}
+		textCol = color.RGBA{R: 32, G: 42, B: 56, A: 255}
 	}
 	for y := 0; y < barH; y++ {
 		t := 1.0 - float32(y)/float32(max(barH-1, 1))
@@ -813,6 +914,79 @@ func drawColorbar(fb *Framebuffer, lut *colormap.LUT, dark bool) {
 				col = border
 			}
 			fb.Image.SetRGBA(x0+x, y0+y, col)
+		}
+	}
+
+	// Crisp minimal 3x5 bitmap numeric labels (max, mid, min) right-aligned to the left of the bar
+	midVal := 0.5 * (minVal + maxVal)
+	labels := [3]struct {
+		text string
+		y    int
+	}{
+		{formatScaleVal(maxVal), y0},
+		{formatScaleVal(midVal), y0 + barH/2 - 2},
+		{formatScaleVal(minVal), y0 + barH - 5},
+	}
+	for _, lb := range labels {
+		drawBitmapTextRight(fb, x0-5, lb.y, lb.text, textCol)
+	}
+}
+
+func formatScaleVal(v float32) string {
+	av := abs32(v)
+	switch {
+	case av >= 100:
+		return fmt.Sprintf("%.0f", v)
+	case av >= 10:
+		return fmt.Sprintf("%.1f", v)
+	default:
+		return fmt.Sprintf("%.2f", v)
+	}
+}
+
+// 3x5 bitmap glyphs (each row is 3 bits MSB-first) for crisp numeric legend labels.
+var miniFont3x5 = map[byte][5]uint8{
+	'0': {0b111, 0b101, 0b101, 0b101, 0b111},
+	'1': {0b010, 0b110, 0b010, 0b010, 0b111},
+	'2': {0b111, 0b001, 0b111, 0b100, 0b111},
+	'3': {0b111, 0b001, 0b111, 0b001, 0b111},
+	'4': {0b101, 0b101, 0b111, 0b001, 0b001},
+	'5': {0b111, 0b100, 0b111, 0b001, 0b111},
+	'6': {0b111, 0b100, 0b111, 0b101, 0b111},
+	'7': {0b111, 0b001, 0b010, 0b010, 0b010},
+	'8': {0b111, 0b101, 0b111, 0b101, 0b111},
+	'9': {0b111, 0b101, 0b111, 0b001, 0b111},
+	'-': {0b000, 0b000, 0b111, 0b000, 0b000},
+	'+': {0b000, 0b010, 0b111, 0b010, 0b000},
+	'.': {0b000, 0b000, 0b000, 0b000, 0b010},
+}
+
+func drawBitmapTextRight(fb *Framebuffer, rightX, topY int, text string, col color.RGBA) {
+	if len(text) == 0 {
+		return
+	}
+	totalW := len(text)*4 - 1
+	startX := rightX - totalW
+	for i := 0; i < len(text); i++ {
+		glyph, ok := miniFont3x5[text[i]]
+		if !ok {
+			continue
+		}
+		gx := startX + i*4
+		for row := 0; row < 5; row++ {
+			bits := glyph[row]
+			py := topY + row
+			if py < 0 || py >= fb.Height {
+				continue
+			}
+			for colIdx := 0; colIdx < 3; colIdx++ {
+				if (bits>>(2-colIdx))&1 != 0 {
+					px := gx + colIdx
+					if px >= 0 && px < fb.Width {
+						fb.Image.SetRGBA(px, py, col)
+					}
+				}
+			}
 		}
 	}
 }

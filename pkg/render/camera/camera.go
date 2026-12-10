@@ -164,10 +164,20 @@ func (c *State) Snap(p Preset) {
 	}
 }
 
-// FitBBox frames a 3D bounding box tightly within the viewport (~70% fill ratio).
+// FitBBox frames a 3D bounding box cleanly within a standard viewport.
 func (c *State) FitBBox(b math3d.BBox3) {
+	c.FitBBoxAspect(b, 1.0)
+}
+
+// FitBBoxAspect frames a 3D bounding box cleanly inside a viewport of the given
+// width/height aspect ratio with ~15% margin on both axes, preventing clipping on
+// narrow/tall viewports (aspect < 1).
+func (c *State) FitBBoxAspect(b math3d.BBox3, aspect float64) {
 	if b.IsEmpty() {
 		return
+	}
+	if aspect <= 0.05 {
+		aspect = 1.0
 	}
 	center := b.Min.Add(b.Max).Scale(0.5)
 	radius := b.Max.Sub(b.Min).Norm() * 0.5
@@ -179,8 +189,21 @@ func (c *State) FitBBox(b math3d.BBox3) {
 	if fovRad <= 0.1 {
 		fovRad = 38.0 * math.Pi / 180.0
 	}
-	c.Distance = (radius / math.Sin(fovRad*0.5)) * 0.92
-	c.OrthoHalfH = radius * 0.95
+	halfVFOV := fovRad * 0.5
+	sinHalf := math.Sin(halfVFOV)
+	if aspect < 1.0 {
+		halfHFOV := math.Atan(math.Tan(halfVFOV) * aspect)
+		if sh := math.Sin(halfHFOV); sh < sinHalf {
+			sinHalf = sh
+		}
+	}
+	const margin = 1.18 // ~15% margin (1.28x wider than previous 0.92)
+	c.Distance = (radius / sinHalf) * margin
+	orthoH := radius * margin
+	if aspect < 1.0 {
+		orthoH = radius * margin / aspect
+	}
+	c.OrthoHalfH = orthoH
 }
 
 // Mat4 is a column-major 4x4 single-precision matrix matching Vulkan/GL conventions.
