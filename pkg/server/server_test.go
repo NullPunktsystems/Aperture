@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"math"
@@ -414,5 +416,110 @@ func TestEnterpriseMultiUserCollaboration(t *testing.T) {
 	}
 	if reloaded.Revision != aliceRes.Revision {
 		t.Errorf("persisted revision mismatch after restart: got %s, want %s", reloaded.Revision, aliceRes.Revision)
+	}
+}
+
+func TestSecurityCVESwarm2026002(t *testing.T) {
+	srv, err := New(Config{
+		ListenAddr: "127.0.0.1:0",
+		SeedRefs:   true,
+		SessionTTL: 200 * time.Millisecond,
+		Users: []UserSeed{
+			{Username: "eng", Password: "eng-password", Role: RoleEngineer},
+			{Username: "viewer", Password: "viewer-password", Role: RoleViewer},
+		},
+	})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	ctx := context.Background()
+	if err := srv.Start(ctx); err != nil {
+		t.Fatalf("srv.Start: %v", err)
+	}
+	defer srv.Close()
+
+	// 1. Password hash is PBKDF2 (not raw single-round SHA-256).
+	rawSHA := sha256.Sum256([]byte("deadbeef:secret"))
+	pbkdfHash := hashPassword("deadbeef", "secret")
+	if bytes.Equal(rawSHA[:], pbkdfHash) {
+		t.Fatal("hashPassword must not be raw single-round SHA-256")
+	}
+
+	eng := NewClient(srv.URL())
+	defer eng.Close()
+	engLogin, err := eng.Login(ctx, "eng", "eng-password")
+	if err != nil {
+		t.Fatalf("eng Login: %v", err)
+	}
+
+	viewer := NewClient(srv.URL())
+	defer viewer.Close()
+	if _, err := viewer.Login(ctx, "viewer", "viewer-password"); err != nil {
+		t.Fatalf("viewer Login: %v", err)
+	}
+
+	// 2. Query-string ?token= must be rejected on non-SSE endpoints.
+	resp, err := http.Get(srv.URL() + "/api/v1/projects?token=" + engLogin.Token)
+	if err != nil {
+		t.Fatalf("GET with query token: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("expected 401 for ?token= on non-SSE route, got %d", resp.StatusCode)
+	}
+
+	// 3. Viewer must be blocked (403) from colab_gpu compute.
+	_, err = viewer.ComputeEvo(ctx, "c172", map[string]any{
+		"part":    "airfoil_cst",
+		"backend": "colab_gpu",
+	})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden for viewer colab_gpu compute, got %v", err)
+	}
+
+	// 4. Author spoofing must be overwritten with authenticated username.
+	snap0, err := eng.GetSnapshot(ctx, "c172")
+	if err != nil {
+		t.Fatalf("GetSnapshot: %v", err)
+	}
+	payload, _ := json.Marshal(map[string]any{"sweep_deg": 12.0})
+	cmdRes, err := eng.SubmitCommand(ctx, "c172", CommandEnvelope{
+		BaseRevision: snap0.Revision,
+		Author:       "spoofed_admin",
+		Op:           "set_wing_sweep",
+		Payload:      payload,
+	})
+	if err != nil {
+		t.Fatalf("SubmitCommand: %v", err)
+	}
+	if cmdRes.Author != "eng" {
+		t.Errorf("expected author to be overwritten to %q, got %q", "eng", cmdRes.Author)
+	}
+
+	// 5. Stale base_revision on Undo/Redo returns 409 Conflict.
+	staleBody := bytes.NewReader([]byte(`{"base_revision":"` + string(snap0.Revision) + `"}`))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL()+"/api/v1/projects/c172/undo", staleBody)
+	req.Header.Set("Authorization", "Bearer "+engLogin.Token)
+	req.Header.Set("Content-Type", "application/json")
+	uResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST undo with stale base_revision: %v", err)
+	}
+	uResp.Body.Close()
+	if uResp.StatusCode != http.StatusConflict {
+		t.Errorf("expected 409 Conflict for stale undo base_revision, got %d", uResp.StatusCode)
+	}
+
+	// 6. Expired sessions are evicted on lookup.
+	time.Sleep(250 * time.Millisecond)
+	if _, err := eng.ListProjects(ctx); err == nil {
+		t.Fatal("expected expired session to fail")
+	}
+	srv.authMu.RLock()
+	_, stillPresent := srv.sessions[engLogin.Token]
+	srv.authMu.RUnlock()
+	if stillPresent {
+		t.Error("expected expired session token to be evicted from s.sessions")
 	}
 }

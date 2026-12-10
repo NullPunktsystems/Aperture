@@ -162,6 +162,11 @@ func Solve(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.Sol
 	if mesh == nil || len(mesh.Panels) == 0 {
 		return nil, errors.New("l2: empty VLM mesh")
 	}
+	for _, v := range []float64{cfg.Mach, cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, errors.New("l2: non-finite aerodynamic input parameter")
+		}
+	}
 	o := aero.ApplyOptions(opts)
 	n := len(mesh.Panels)
 
@@ -592,6 +597,9 @@ func extractSpanLoad(mesh *aero.VLMMesh, gamma, dcp []float64) aero.SpanLoad {
 // defined by chord(eta) and xLE(eta) for |eta| = |2y/b| in [0, 1].
 // Useful for both standalone parametric studies and V&V benchmarks (elliptic, rectangular, swept).
 func BuildPlanformMesh(name string, span float64, nSpanHalf, nChord int, chordFn, xLEFn func(eta float64) float64) *aero.VLMMesh {
+	if math.IsNaN(span) || math.IsInf(span, 0) || span <= 0 || nSpanHalf < 1 || nChord < 1 || chordFn == nil || xLEFn == nil {
+		return &aero.VLMMesh{Name: name}
+	}
 	// Cosine spanwise spacing from -b/2 to +b/2
 	nSpan := 2 * nSpanHalf
 	yNodes := make([]float64, nSpan+1)

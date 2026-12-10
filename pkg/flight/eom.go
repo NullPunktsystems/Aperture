@@ -120,17 +120,25 @@ type Aircraft6DOF struct {
 	LastTas float64
 }
 
-// NormalGravityWGS84 computes Somigliana + J2 altitude-dependent normal gravity g(lat, h) [m/s^2].
+// NormalGravityWGS84 computes Somigliana + inverse-square altitude-dependent normal gravity g(lat, h) [m/s^2].
 func NormalGravityWGS84(latRad, altM float64) float64 {
 	const (
 		ge = 9.7803253359
 		k  = 0.00193185265241
 	)
+	if math.IsNaN(latRad) || math.IsInf(latRad, 0) {
+		latRad = 0
+	}
+	if math.IsNaN(altM) || math.IsInf(altM, 0) {
+		altM = 0
+	}
 	s := math.Sin(latRad)
 	s2 := s * s
 	g0 := ge * (1.0 + k*s2) / math.Sqrt(1.0-coord.WGS84E2*s2)
-	// Free-air altitude attenuation.
-	return g0 * (1.0 - 2.0*altM/coord.WGS84A)
+	// Inverse-square altitude attenuation (strictly attractive at all altitudes).
+	altClamped := math.Max(altM, -0.5*coord.WGS84A)
+	ratio := 1.0 + altClamped/coord.WGS84A
+	return g0 / (ratio * ratio)
 }
 
 // StandardAtmo is a lightweight pure-Go ISA 1976 AtmoProvider fallback for standalone/V&V runs.
@@ -224,7 +232,10 @@ func (a *Aircraft6DOF) EvaluateDeriv(s *State6DOF, u *ControlInput, dtProp float
 	}
 
 	// Specific forces (load factors Nx, Ny, Nz in g's, +Nz upward = -Fz/mg).
-	mass := math.Max(a.MassKg, 1e-3)
+	mass := a.MassKg
+	if math.IsNaN(mass) || math.IsInf(mass, 0) || mass < 1e-3 {
+		mass = 1e-3
+	}
 	invM := 1.0 / mass
 	const gRef = 9.80665
 	a.LastNx = (fTotal.X * invM) / gRef
@@ -257,9 +268,17 @@ func (a *Aircraft6DOF) EvaluateDeriv(s *State6DOF, u *ControlInput, dtProp float
 		denom := math.Sqrt(1.0 - coord.WGS84E2*sL*sL)
 		rN := coord.WGS84A / denom
 		rM := coord.WGS84A * (1.0 - coord.WGS84E2) / (denom * denom * denom)
-		latDot = vNED.X / (rM + s.AltM)
+		rmDenom := rM + s.AltM
+		if math.IsNaN(rmDenom) || math.IsInf(rmDenom, 0) || rmDenom < 1.0 {
+			rmDenom = 1.0
+		}
+		rnDenom := rN + s.AltM
+		if math.IsNaN(rnDenom) || math.IsInf(rnDenom, 0) || rnDenom < 1.0 {
+			rnDenom = 1.0
+		}
+		latDot = vNED.X / rmDenom
 		cosSafe := math.Max(math.Abs(cL), 1e-6)
-		lonDot = vNED.Y / ((rN + s.AltM) * cosSafe)
+		lonDot = vNED.Y / (rnDenom * cosSafe)
 		omegaNENed = math3d.Vec3{X: lonDot * cL, Y: -latDot, Z: -lonDot * sL}
 		if !a.Flags.DisableEarthRotation {
 			omegaENed = math3d.Vec3{X: coord.WGS84OmegaE * cL, Z: -coord.WGS84OmegaE * sL}

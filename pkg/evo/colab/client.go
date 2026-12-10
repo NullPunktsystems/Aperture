@@ -15,13 +15,42 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
+
+var (
+	validSessionNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+	allowedWorkerParts = map[string]struct{}{
+		"airfoil_cst":          {},
+		"wing_planform":        {},
+		"wingbox_rib_topology": {},
+		"stealth_chine_tail":   {},
+		"sduct_nozzle":         {},
+	}
+)
+
+// ValidateSessionName enforces a safe, non-flag session identifier.
+func ValidateSessionName(name string) error {
+	if !validSessionNameRe.MatchString(name) {
+		return fmt.Errorf("colab: invalid session name %q (must match ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$)", name)
+	}
+	return nil
+}
+
+// ValidatePart enforces that part is one of the known worker part kinds.
+func ValidatePart(part string) error {
+	if _, ok := allowedWorkerParts[part]; !ok {
+		return fmt.Errorf("colab: unsupported worker part %q", part)
+	}
+	return nil
+}
 
 //go:embed evo_gpu_worker.py
 var WorkerScriptSource string
@@ -308,8 +337,9 @@ func (c *Client) StopSession(ctx context.Context, sessionName string) error {
 	if c.BinPath == "" {
 		return errors.New("colab: binary path not configured")
 	}
-	if strings.TrimSpace(sessionName) == "" {
-		return errors.New("colab: empty session name")
+	sessionName = strings.TrimSpace(sessionName)
+	if err := ValidateSessionName(sessionName); err != nil {
+		return err
 	}
 	args := []string{"stop", "-s", sessionName}
 	if err := c.guardArgs(args); err != nil {
@@ -344,6 +374,37 @@ func (c *Client) RunEvolutionJob(ctx context.Context, req JobRequest, onProgress
 	if sessionName == "" {
 		sessionName = "aerosym-evo-" + shortRandomID()
 	}
+	if err := ValidateSessionName(sessionName); err != nil {
+		return nil, err
+	}
+	if math.IsNaN(req.Mach) || math.IsInf(req.Mach, 0) {
+		return nil, fmt.Errorf("colab: non-finite mach %v", req.Mach)
+	}
+	if math.IsNaN(req.AlphaDeg) || math.IsInf(req.AlphaDeg, 0) {
+		return nil, fmt.Errorf("colab: non-finite alpha_deg %v", req.AlphaDeg)
+	}
+
+	part := req.Part
+	if part == "" {
+		part = "airfoil_cst"
+	}
+	if err := ValidatePart(part); err != nil {
+		return nil, err
+	}
+	popSize := req.PopSize
+	if popSize < 4 {
+		popSize = 32
+	}
+	if popSize > 512 {
+		popSize = 512
+	}
+	gens := req.Generations
+	if gens < 1 {
+		gens = 20
+	}
+	if gens > 500 {
+		gens = 500
+	}
 
 	// Write embedded worker script to a temporary file
 	tmpDir, err := os.MkdirTemp("", "aerosym-colab-*")
@@ -355,19 +416,6 @@ func (c *Client) RunEvolutionJob(ctx context.Context, req JobRequest, onProgress
 	scriptPath := filepath.Join(tmpDir, "evo_gpu_worker.py")
 	if err := os.WriteFile(scriptPath, []byte(WorkerScriptSource), 0o600); err != nil {
 		return nil, fmt.Errorf("colab: write worker script: %w", err)
-	}
-
-	part := req.Part
-	if part == "" {
-		part = "airfoil_cst"
-	}
-	popSize := req.PopSize
-	if popSize < 4 {
-		popSize = 32
-	}
-	gens := req.Generations
-	if gens < 1 {
-		gens = 20
 	}
 
 	args := []string{

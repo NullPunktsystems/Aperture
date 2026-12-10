@@ -3,8 +3,12 @@ package ipc_test
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"net"
+	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/cinderflaer/aerosym/internal/ui/app"
@@ -117,4 +121,95 @@ func TestUnixSocketNDJSONRoundtrip(t *testing.T) {
 	if badResp.Error == nil || badResp.Error.Code != -32602 {
 		t.Fatalf("expected RPC -32602 for unknown run_evo_part, got %+v", badResp)
 	}
+}
+
+func TestSecurityCVESwarm2026003(t *testing.T) {
+	// 1. DefaultSocketPath uses per-UID directory when XDG_RUNTIME_DIR is unset.
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	defPath := ipc.DefaultSocketPath()
+	wantSubdir := fmt.Sprintf("aerosym-%d", os.Getuid())
+	if !strings.Contains(defPath, wantSubdir) {
+		t.Errorf("DefaultSocketPath() = %q, expected per-UID subdir %q", defPath, wantSubdir)
+	}
+
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+
+	// 2. Reject symlink socket directory.
+	tmp := t.TempDir()
+	realDir := filepath.Join(tmp, "real")
+	if err := os.Mkdir(realDir, 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	symDir := filepath.Join(tmp, "sym")
+	if err := os.Symlink(realDir, symDir); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	if srv, err := ipc.Start(ctrl, filepath.Join(symDir, "ide.sock")); err == nil {
+		srv.Close()
+		t.Fatal("ipc.Start succeeded with symlink parent directory, expected error")
+	}
+
+	// 3. Start valid server and verify oversized dimensions rejected + concurrent clients race-free.
+	sock := filepath.Join(tmp, "sec-ide.sock")
+	srv, err := ipc.Start(ctrl, sock)
+	if err != nil {
+		t.Fatalf("ipc.Start: %v", err)
+	}
+	defer srv.Close()
+
+	sendOne := func(method string, params any) ipc.RPCResponse {
+		conn, err := net.Dial("unix", sock)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer conn.Close()
+		rawP, _ := json.Marshal(params)
+		if err := json.NewEncoder(conn).Encode(ipc.RPCRequest{JSONRPC: "2.0", ID: 1, Method: method, Params: rawP}); err != nil {
+			t.Fatalf("encode: %v", err)
+		}
+		sc := bufio.NewScanner(conn)
+		if !sc.Scan() {
+			t.Fatalf("no response: %v", sc.Err())
+		}
+		var resp ipc.RPCResponse
+		if err := json.Unmarshal(sc.Bytes(), &resp); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		return resp
+	}
+
+	for _, method := range []string{"ide.render_viewport", "ide.debug_screenshot"} {
+		resp := sendOne(method, map[string]any{"width": 20000, "height": 20000})
+		if resp.Error == nil || resp.Error.Code != -32602 {
+			t.Errorf("%s accepted oversized dimensions: %+v", method, resp)
+		}
+	}
+
+	// 4. Concurrent IPC mutations and state reads must not race under -race.
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			if idx%2 == 0 {
+				resp := sendOne("ide.debug_control", map[string]any{
+					"mode":             "aero",
+					"toggle_mach_cone": true,
+					"toggle_slice":     true,
+				})
+				if resp.Error != nil {
+					t.Errorf("concurrent debug_control error: %+v", resp.Error)
+				}
+			} else {
+				resp := sendOne("ide.debug_state", nil)
+				if resp.Error != nil {
+					t.Errorf("concurrent debug_state error: %+v", resp.Error)
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
 }

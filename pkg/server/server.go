@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -166,6 +167,7 @@ type Server struct {
 	closeOnce      sync.Once
 	wg             sync.WaitGroup
 	jobCounter     atomic.Int64
+	computeSem     chan struct{}
 }
 
 var defaultUserPalette = []string{
@@ -193,6 +195,7 @@ func New(cfg Config) (*Server, error) {
 		shutdownCtx:    sctx,
 		shutdownCancel: scancel,
 		closedCh:       make(chan struct{}),
+		computeSem:     make(chan struct{}, 4),
 	}
 
 	// Register configured user accounts.
@@ -416,9 +419,28 @@ func (s *Server) registerUser(seed UserSeed, idx int) error {
 	return nil
 }
 
+const (
+	pbkdf2Iterations = 100_000
+	pbkdf2KeyLen     = 32
+	computeTimeout   = 120 * time.Second
+)
+
 func hashPassword(saltHex, password string) []byte {
-	sum := sha256.Sum256([]byte(saltHex + ":" + password))
-	return sum[:]
+	key, err := pbkdf2.Key(sha256.New, password, []byte(saltHex), pbkdf2Iterations, pbkdf2KeyLen)
+	if err != nil {
+		// Fallback should never trigger for valid SHA-256 + 32-byte key parameters.
+		sum := sha256.Sum256([]byte(saltHex + ":" + password))
+		return sum[:]
+	}
+	return key
+}
+
+func (s *Server) evictExpiredSessionsLocked(now time.Time) {
+	for tok, sess := range s.sessions {
+		if now.After(sess.ExpiresAt) {
+			delete(s.sessions, tok)
+		}
+	}
 }
 
 func randomHexToken(prefix string, nBytes int) (string, error) {
@@ -498,23 +520,36 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/projects/{id}/redo", s.withAuth(s.handleRedo))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/presence", s.withAuth(s.handleGetPresence))
 	s.mux.HandleFunc("POST /api/v1/projects/{id}/presence", s.withAuth(s.handleUpdatePresence))
-	s.mux.HandleFunc("GET /api/v1/projects/{id}/events", s.withAuth(s.handleEvents))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/events", s.withAuthOptions(s.handleEvents, true))
 	s.mux.HandleFunc("POST /api/v1/projects/{id}/compute/{domain}", s.withAuth(s.handleCompute))
 }
 
 type authedHandler func(w http.ResponseWriter, r *http.Request, sess *Session)
 
 func (s *Server) withAuth(next authedHandler) http.HandlerFunc {
+	return s.withAuthOptions(next, false)
+}
+
+func (s *Server) withAuthOptions(next authedHandler, allowQueryToken bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		tok := extractBearerToken(r)
+		tok := extractBearerToken(r, allowQueryToken)
 		if tok == "" {
 			writeAPIError(w, http.StatusUnauthorized, "unauthorized", "missing bearer token")
 			return
 		}
+		now := time.Now().UTC()
 		s.authMu.RLock()
 		sess, ok := s.sessions[tok]
 		s.authMu.RUnlock()
-		if !ok || time.Now().UTC().After(sess.ExpiresAt) {
+		if !ok {
+			writeAPIError(w, http.StatusUnauthorized, "unauthorized", "invalid or expired session token")
+			return
+		}
+		if now.After(sess.ExpiresAt) {
+			s.authMu.Lock()
+			delete(s.sessions, tok)
+			s.evictExpiredSessionsLocked(now)
+			s.authMu.Unlock()
 			writeAPIError(w, http.StatusUnauthorized, "unauthorized", "invalid or expired session token")
 			return
 		}
@@ -522,13 +557,15 @@ func (s *Server) withAuth(next authedHandler) http.HandlerFunc {
 	}
 }
 
-func extractBearerToken(r *http.Request) string {
+func extractBearerToken(r *http.Request, allowQuery bool) string {
 	auth := strings.TrimSpace(r.Header.Get("Authorization"))
 	if len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
 		return strings.TrimSpace(auth[7:])
 	}
-	if q := strings.TrimSpace(r.URL.Query().Get("token")); q != "" {
-		return q
+	if allowQuery {
+		if q := strings.TrimSpace(r.URL.Query().Get("token")); q != "" {
+			return q
+		}
 	}
 	return ""
 }
@@ -583,6 +620,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt: now.Add(s.cfg.SessionTTL),
 	}
 	s.authMu.Lock()
+	s.evictExpiredSessionsLocked(now)
 	s.sessions[tok] = sess
 	s.authMu.Unlock()
 
@@ -738,9 +776,8 @@ func (s *Server) handleSubmitCommand(w http.ResponseWriter, r *http.Request, ses
 		writeAPIError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	if env.Author == "" {
-		env.Author = sess.User.Username
-	}
+	// Always attribute commands to the authenticated session user.
+	env.Author = sess.User.Username
 	cmd, err := buildCommand(env)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid_command", err.Error())
@@ -813,8 +850,31 @@ func (s *Server) handleUndo(w http.ResponseWriter, r *http.Request, sess *Sessio
 		return
 	}
 
+	var occReq struct {
+		BaseRevision model.RevisionID `json:"base_revision,omitempty"`
+	}
+	if r.Body != nil {
+		if err := decodeJSONOptional(r, &occReq); err != nil {
+			writeAPIError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+	}
+
 	rm.mu.Lock()
-	prevRev := rm.store.Snapshot().Revision
+	cur := rm.store.Snapshot()
+	if occReq.BaseRevision != "" && occReq.BaseRevision != cur.Revision {
+		conflict := ConflictError{
+			Code:             "revision_conflict",
+			Message:          fmt.Sprintf("stale base_revision %s; current revision is %s", occReq.BaseRevision, cur.Revision),
+			ExpectedRevision: occReq.BaseRevision,
+			CurrentRevision:  cur.Revision,
+			CurrentModel:     cur,
+		}
+		rm.mu.Unlock()
+		writeJSON(w, http.StatusConflict, conflict)
+		return
+	}
+	prevRev := cur.Revision
 	next, err := rm.store.Undo()
 	if err != nil {
 		rm.mu.Unlock()
@@ -862,8 +922,31 @@ func (s *Server) handleRedo(w http.ResponseWriter, r *http.Request, sess *Sessio
 		return
 	}
 
+	var occReq struct {
+		BaseRevision model.RevisionID `json:"base_revision,omitempty"`
+	}
+	if r.Body != nil {
+		if err := decodeJSONOptional(r, &occReq); err != nil {
+			writeAPIError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+	}
+
 	rm.mu.Lock()
-	prevRev := rm.store.Snapshot().Revision
+	cur := rm.store.Snapshot()
+	if occReq.BaseRevision != "" && occReq.BaseRevision != cur.Revision {
+		conflict := ConflictError{
+			Code:             "revision_conflict",
+			Message:          fmt.Sprintf("stale base_revision %s; current revision is %s", occReq.BaseRevision, cur.Revision),
+			ExpectedRevision: occReq.BaseRevision,
+			CurrentRevision:  cur.Revision,
+			CurrentModel:     cur,
+		}
+		rm.mu.Unlock()
+		writeJSON(w, http.StatusConflict, conflict)
+		return
+	}
+	prevRev := cur.Revision
 	next, err := rm.store.Redo()
 	if err != nil {
 		rm.mu.Unlock()
@@ -1038,6 +1121,28 @@ func (s *Server) handleCompute(w http.ResponseWriter, r *http.Request, sess *Ses
 		}
 	}
 
+	if domain == ComputeEvo && strings.EqualFold(paramString(req.Params, "backend", ""), "colab_gpu") {
+		if !sess.User.Role.CanMutate() {
+			writeAPIError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("role %q is not permitted to invoke colab_gpu compute", sess.User.Role))
+			return
+		}
+	}
+
+	// Enforce bounded concurrency across all compute jobs.
+	select {
+	case s.computeSem <- struct{}{}:
+		defer func() { <-s.computeSem }()
+	case <-r.Context().Done():
+		writeAPIError(w, http.StatusServiceUnavailable, "compute_cancelled", "compute request cancelled while waiting for worker slot")
+		return
+	case <-s.shutdownCtx.Done():
+		writeAPIError(w, http.StatusServiceUnavailable, "server_shutting_down", "server shutting down")
+		return
+	}
+
+	computeCtx, computeCancel := context.WithTimeout(r.Context(), computeTimeout)
+	defer computeCancel()
+
 	// Lock-free immutable snapshot read!
 	snap := rm.store.Snapshot()
 	jobID := fmt.Sprintf("job_%s_%d", domain, s.jobCounter.Add(1))
@@ -1052,7 +1157,7 @@ func (s *Server) handleCompute(w http.ResponseWriter, r *http.Request, sess *Ses
 		Progress:   0.1,
 	})
 
-	data, err := executeCompute(r.Context(), domain, snap, req.Params)
+	data, err := executeCompute(computeCtx, domain, snap, req.Params)
 	elapsed := time.Since(start).Milliseconds()
 	if err != nil {
 		rm.broadcast(EventJobCompleted, JobCompletedEvent{

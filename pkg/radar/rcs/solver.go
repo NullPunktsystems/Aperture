@@ -52,7 +52,7 @@ func DefaultConfig() Config {
 }
 
 func (c Config) normalized() Config {
-	if c.FreqHz <= 0 {
+	if math.IsNaN(c.FreqHz) || math.IsInf(c.FreqHz, 0) || c.FreqHz <= 0 {
 		c.FreqHz = 10e9
 	}
 	if c.Pol == "" {
@@ -67,7 +67,7 @@ func (c Config) normalized() Config {
 	if c.SBRGridN < 8 {
 		c.SBRGridN = 48
 	}
-	if c.EdgeRAMFactor <= 0 {
+	if math.IsNaN(c.EdgeRAMFactor) || math.IsInf(c.EdgeRAMFactor, 0) || c.EdgeRAMFactor <= 0 {
 		c.EdgeRAMFactor = 1.0
 	}
 	if c.ParallelWorkers <= 0 {
@@ -134,7 +134,7 @@ func NewSolver(pm *mesh.PanelMesh, cfg Config) *Solver {
 
 // M2ToDBSM converts linear RCS [m^2] to dBsm (floored at -80 dBsm).
 func M2ToDBSM(sigmaM2 float64) float64 {
-	if sigmaM2 < 1e-8 {
+	if math.IsNaN(sigmaM2) || math.IsInf(sigmaM2, 0) || sigmaM2 < 1e-8 {
 		return -80.0
 	}
 	return 10.0 * math.Log10(sigmaM2)
@@ -669,12 +669,21 @@ func (s *Solver) solvePTD(kInc, kScat, eInc, eRec math3d.Vec3, k0 float64) compl
 // Sweep360 runs a concurrent 360-degree azimuth sweep at fixed elevation elDeg [deg]
 // with angular step stepDeg [deg] (e.g. 2.0 or 5.0 deg).
 func (s *Solver) Sweep360(ctx context.Context, elDeg, stepDeg float64) (*SweepResult, error) {
-	if stepDeg <= 0 {
+	if math.IsNaN(elDeg) || math.IsInf(elDeg, 0) {
+		elDeg = 0
+	}
+	if math.IsNaN(stepDeg) || math.IsInf(stepDeg, 0) || stepDeg <= 0 {
 		stepDeg = 5.0
+	}
+	if stepDeg < 0.5 {
+		stepDeg = 0.5
 	}
 	nSteps := int(math.Round(360.0 / stepDeg))
 	if nSteps < 4 {
 		nSteps = 4
+	}
+	if nSteps > 720 {
+		nSteps = 720
 	}
 	actualStep := 360.0 / float64(nSteps)
 	elRad := elDeg * math.Pi / 180.0

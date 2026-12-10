@@ -7,11 +7,59 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/cinderflaer/aerosym/pkg/model"
 )
+
+// resolveProjectFile validates that rel is a clean relative path strictly
+// contained within dir and rejects path traversal, control characters, and
+// symlinks along the path under dir.
+func resolveProjectFile(dir, rel string) (string, error) {
+	if rel == "" || rel == "." {
+		return "", fmt.Errorf("storage: invalid project file path %q", rel)
+	}
+	if strings.ContainsAny(rel, "\\\x00\r\n") || strings.HasPrefix(rel, "/") {
+		return "", fmt.Errorf("storage: invalid project file path %q", rel)
+	}
+	if !fs.ValidPath(rel) {
+		return "", fmt.Errorf("storage: invalid project file path %q", rel)
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("storage: resolve project dir: %w", err)
+	}
+	absTarget, err := filepath.Abs(filepath.Join(absDir, filepath.FromSlash(rel)))
+	if err != nil {
+		return "", fmt.Errorf("storage: resolve target path: %w", err)
+	}
+	relCheck, err := filepath.Rel(absDir, absTarget)
+	if err != nil {
+		return "", fmt.Errorf("storage: rel path check: %w", err)
+	}
+	if relCheck == "." || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) || filepath.IsAbs(relCheck) {
+		return "", fmt.Errorf("storage: path %q escapes project directory", rel)
+	}
+	// Reject symlinks on any existing path component under absDir.
+	cur := absDir
+	for _, part := range strings.Split(rel, "/") {
+		cur = filepath.Join(cur, part)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return "", fmt.Errorf("storage: lstat %q: %w", cur, err)
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("storage: symlink not allowed for project file %q", rel)
+		}
+	}
+	return absTarget, nil
+}
 
 // ProjectManifest is stored at <project>.aerosym/project.json.
 type ProjectManifest struct {
@@ -36,6 +84,10 @@ func SaveProject(dir string, manifest ProjectManifest, aircraft *model.AircraftM
 	if manifest.AircraftFile == "" {
 		manifest.AircraftFile = "aircraft.json"
 	}
+	acTarget, err := resolveProjectFile(dir, manifest.AircraftFile)
+	if err != nil {
+		return err
+	}
 	if manifest.Name == "" {
 		manifest.Name = aircraft.Meta.Name
 	}
@@ -55,7 +107,10 @@ func SaveProject(dir string, manifest ProjectManifest, aircraft *model.AircraftM
 		return err
 	}
 	acBytes = append(acBytes, '\n')
-	if err := os.WriteFile(filepath.Join(dir, manifest.AircraftFile), acBytes, 0o644); err != nil {
+	if err := os.MkdirAll(filepath.Dir(acTarget), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(acTarget, acBytes, 0o644); err != nil {
 		return err
 	}
 
@@ -84,7 +139,11 @@ func LoadProject(dir string) (ProjectManifest, *model.AircraftModel, error) {
 	if acFile == "" {
 		acFile = "aircraft.json"
 	}
-	ac, err := LoadAircraftFile(filepath.Join(dir, acFile))
+	acTarget, err := resolveProjectFile(dir, acFile)
+	if err != nil {
+		return ProjectManifest{}, nil, err
+	}
+	ac, err := LoadAircraftFile(acTarget)
 	if err != nil {
 		return ProjectManifest{}, nil, err
 	}

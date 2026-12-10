@@ -6,6 +6,7 @@ package render
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -66,19 +67,32 @@ type RenderResult struct {
 	ElapsedNs   int64
 }
 
+const (
+	// MaxRenderDim is the maximum allowed width or height for a viewport render.
+	MaxRenderDim = 4096
+	// MaxRenderPixels is the maximum total pixel count (4096x4096) per render.
+	MaxRenderPixels = 16_777_216
+)
+
 // RenderViewport renders req to an RGBA image and deterministic PNG bytes.
 func RenderViewport(ctx context.Context, req RenderRequest) (*RenderResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if req.Width < 0 || req.Height < 0 || req.Width > MaxRenderDim || req.Height > MaxRenderDim {
+		return nil, fmt.Errorf("render: invalid dimensions %dx%d (must be within [1, %d])", req.Width, req.Height, MaxRenderDim)
+	}
 	start := time.Now()
 	w := req.Width
 	h := req.Height
-	if w <= 0 {
+	if w == 0 {
 		w = 1280
 	}
-	if h <= 0 {
+	if h == 0 {
 		h = 720
+	}
+	if int64(w)*int64(h) > MaxRenderPixels {
+		return nil, fmt.Errorf("render: pixel count %d exceeds limit %d", int64(w)*int64(h), MaxRenderPixels)
 	}
 	dark := req.Theme != "light"
 

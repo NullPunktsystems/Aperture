@@ -10,11 +10,30 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"path"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
 )
+
+func validatePayloadPath(p string) error {
+	if p == "" || p == "." {
+		return fmt.Errorf("tdp: invalid empty/dot payload path %q", p)
+	}
+	if strings.ContainsAny(p, "\r\n\x00\\") || strings.HasPrefix(p, "/") {
+		return fmt.Errorf("tdp: invalid characters or absolute payload path %q", p)
+	}
+	if !fs.ValidPath(p) || path.Clean(p) != p {
+		return fmt.Errorf("tdp: unsafe payload path %q", p)
+	}
+	if p == "00_MANIFEST" || strings.HasPrefix(p, "00_MANIFEST/") {
+		return fmt.Errorf("tdp: payload path %q collides with reserved 00_MANIFEST/", p)
+	}
+	return nil
+}
 
 const SchemaTDP = "aerosym.tdp.v1"
 
@@ -58,6 +77,9 @@ func BuildDeterministicZIP(
 ) (*BundleResult, error) {
 	paths := make([]string, 0, len(payload))
 	for p := range payload {
+		if err := validatePayloadPath(p); err != nil {
+			return nil, err
+		}
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)

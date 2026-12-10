@@ -19,7 +19,19 @@ const (
 	IssueClash          IssueKind = "CLASH"
 	IssuePowerDeficit   IssueKind = "POWER_DEFICIT"
 	IssueThermalDeficit IssueKind = "THERMAL_DEFICIT"
+	IssueInvalidData    IssueKind = "INVALID_DATA"
 )
+
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func sanitizeNonNeg(v float64) float64 {
+	if !isFinite(v) || v < 0 {
+		return 0
+	}
+	return v
+}
 
 // PackagingIssue describes a single geometric or subsystem packaging violation.
 type PackagingIssue struct {
@@ -66,6 +78,16 @@ func AuditPackagingWithClearance(m *model.AircraftModel, layout *HardwareLayout,
 		return rep
 	}
 
+	if !isFinite(clearanceM) {
+		iss := PackagingIssue{
+			Kind:    IssueInvalidData,
+			Message: fmt.Sprintf("non-finite clearance margin: %v", clearanceM),
+		}
+		rep.Issues = append(rep.Issues, iss)
+		rep.Pass = false
+		clearanceM = 0
+	}
+
 	type placedBox struct {
 		itemID string
 		idx    int
@@ -74,6 +96,26 @@ func AuditPackagingWithClearance(m *model.AircraftModel, layout *HardwareLayout,
 	var allBoxes []placedBox
 
 	for _, it := range layout.Items {
+		itemInvalid := !isFinite(it.PositionCAD.X) || !isFinite(it.PositionCAD.Y) || !isFinite(it.PositionCAD.Z) ||
+			!isFinite(it.LengthM) || !isFinite(it.WidthM) || !isFinite(it.HeightM) ||
+			it.LengthM <= 0 || it.WidthM <= 0 || it.HeightM <= 0 ||
+			!isFinite(it.DryMassKg) || it.DryMassKg < 0 ||
+			!isFinite(it.FuelCapacityKg) || it.FuelCapacityKg < 0 ||
+			!isFinite(it.PowerGenKW) || it.PowerGenKW < 0 ||
+			!isFinite(it.PowerDrawKW) || it.PowerDrawKW < 0 ||
+			!isFinite(it.CoolingCapKW) || it.CoolingCapKW < 0 ||
+			!isFinite(it.HeatRejectKW) || it.HeatRejectKW < 0
+		if itemInvalid {
+			iss := PackagingIssue{
+				Kind:    IssueInvalidData,
+				ItemID:  it.ID,
+				Message: fmt.Sprintf("item %q (%s) has non-finite or non-positive/negative physical properties", it.ID, it.Name),
+			}
+			rep.Issues = append(rep.Issues, iss)
+			rep.ClashIDs[it.ID] = true
+			rep.Pass = false
+		}
+
 		cnt := float64(it.InstanceCount())
 		rep.PowerGenKW += it.PowerGenKW * cnt
 		rep.PowerDrawKW += it.PowerDrawKW * cnt
@@ -138,11 +180,15 @@ func AuditPackagingWithClearance(m *model.AircraftModel, layout *HardwareLayout,
 
 	// 3. Electrical power balance
 	rep.PowerMarginKW = rep.PowerGenKW - rep.PowerDrawKW
-	if rep.PowerMarginKW < -1e-6 {
+	if !isFinite(rep.PowerMarginKW) || rep.PowerMarginKW < -1e-6 {
+		deficit := 0.0
+		if isFinite(rep.PowerMarginKW) {
+			deficit = -rep.PowerMarginKW
+		}
 		iss := PackagingIssue{
 			Kind:      IssuePowerDeficit,
-			DeficitKW: -rep.PowerMarginKW,
-			Message:   fmt.Sprintf("electrical power deficit: draw %.1f kW exceeds generation %.1f kW by %.1f kW", rep.PowerDrawKW, rep.PowerGenKW, -rep.PowerMarginKW),
+			DeficitKW: deficit,
+			Message:   fmt.Sprintf("electrical power deficit: draw %.1f kW exceeds generation %.1f kW by %.1f kW", rep.PowerDrawKW, rep.PowerGenKW, deficit),
 		}
 		rep.Issues = append(rep.Issues, iss)
 		rep.Pass = false
@@ -150,11 +196,15 @@ func AuditPackagingWithClearance(m *model.AircraftModel, layout *HardwareLayout,
 
 	// 4. Thermal ECS balance
 	rep.ThermalMarginKW = rep.CoolingCapKW - rep.HeatRejectKW
-	if rep.ThermalMarginKW < -1e-6 {
+	if !isFinite(rep.ThermalMarginKW) || rep.ThermalMarginKW < -1e-6 {
+		deficit := 0.0
+		if isFinite(rep.ThermalMarginKW) {
+			deficit = -rep.ThermalMarginKW
+		}
 		iss := PackagingIssue{
 			Kind:      IssueThermalDeficit,
-			DeficitKW: -rep.ThermalMarginKW,
-			Message:   fmt.Sprintf("thermal ECS deficit: heat rejection %.1f kW exceeds cooling capacity %.1f kW by %.1f kW", rep.HeatRejectKW, rep.CoolingCapKW, -rep.ThermalMarginKW),
+			DeficitKW: deficit,
+			Message:   fmt.Sprintf("thermal ECS deficit: heat rejection %.1f kW exceeds cooling capacity %.1f kW by %.1f kW", rep.HeatRejectKW, rep.CoolingCapKW, deficit),
 		}
 		rep.Issues = append(rep.Issues, iss)
 		rep.Pass = false
@@ -414,34 +464,45 @@ func ComputeBuiltUpMass(m *model.AircraftModel, layout *HardwareLayout, matID st
 			for _, it := range layout.Items {
 				centers := it.InstanceCenters()
 				ff := fuelOverride
-				if ff < 0 {
+				if !isFinite(ff) || ff < 0 {
 					ff = it.FuelFraction
 				}
-				if ff < 0 {
+				if !isFinite(ff) || ff < 0 {
 					ff = 0
 				} else if ff > 1 {
 					ff = 1
 				}
+				dryMass := sanitizeNonNeg(it.DryMassKg)
+				fuelCap := sanitizeNonNeg(it.FuelCapacityKg)
+				lx := math.Max(sanitizeNonNeg(it.LengthM), 0.05)
+				ly := math.Max(sanitizeNonNeg(it.WidthM), 0.05)
+				lz := math.Max(sanitizeNonNeg(it.HeightM), 0.05)
 				for _, c := range centers {
-					hwDry += it.DryMassKg
-					fMass := it.FuelCapacityKg * ff
+					if !isFinite(c.X) || !isFinite(c.Y) || !isFinite(c.Z) {
+						continue
+					}
+					hwDry += dryMass
+					fMass := fuelCap * ff
 					fuelKg += fMass
-					mTot := it.DryMassKg + fMass
+					mTot := dryMass + fMass
 					if mTot > 0 {
 						elems = append(elems, massElement{
 							massKg: mTot,
 							cg:     c,
-							lx:     math.Max(it.LengthM, 0.05),
-							ly:     math.Max(it.WidthM, 0.05),
-							lz:     math.Max(it.HeightM, 0.05),
+							lx:     lx,
+							ly:     ly,
+							lz:     lz,
 						})
 					}
 				}
 			}
 		}
 
-		totalKg = airframeMass + hwDry + fuelKg
-		if totalKg <= 1e-9 {
+		totalKg = 0
+		for _, e := range elems {
+			totalKg += e.massKg
+		}
+		if !isFinite(totalKg) || totalKg <= 1e-9 {
 			return
 		}
 		var sumPos math3d.Vec3
@@ -538,7 +599,7 @@ type CoupledAeroPropDeltas struct {
 // ComputeCoupledDeltas computes coupled drag, transonic external-store wave drag,
 // RCS penalties, thrust-line pitching moment, installed T/W, and nose radome TRM capacity.
 func ComputeCoupledDeltas(m *model.AircraftModel, layout *HardwareLayout, mach float64) CoupledAeroPropDeltas {
-	if mach < 0 {
+	if !isFinite(mach) || mach < 0 {
 		mach = 0
 	}
 	sRef := 25.0

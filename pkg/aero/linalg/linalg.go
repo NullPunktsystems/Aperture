@@ -35,6 +35,11 @@ func FactorLU(n int, a []float64) (*DenseLU, error) {
 	if n <= 0 || len(a) != n*n {
 		return nil, ErrDimMismatch
 	}
+	for _, v := range a {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, ErrSingularMatrix
+		}
+	}
 	lu := make([]float64, n*n)
 	copy(lu, a)
 	piv := make([]int, n)
@@ -62,7 +67,7 @@ func FactorLU(n int, a []float64) (*DenseLU, error) {
 				pivRow = i
 			}
 		}
-		if pivVal < 1e-14 {
+		if math.IsNaN(pivVal) || math.IsInf(pivVal, 0) || pivVal < 1e-14 {
 			return nil, ErrSingularMatrix
 		}
 		if pivVal > maxDiag {

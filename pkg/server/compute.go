@@ -360,7 +360,10 @@ func runComputeRadar(ctx context.Context, m *model.AircraftModel, params map[str
 	if mach := paramFloat(params, "mach", 0); mach > 0 {
 		cfg.Mach = mach
 	}
-	if step := paramFloat(params, "sweep_step_deg", 0); step > 0 {
+	if step := paramFloat(params, "sweep_step_deg", 0); !math.IsNaN(step) && !math.IsInf(step, 0) && step > 0 {
+		if step < 0.5 {
+			step = 0.5
+		}
 		cfg.SweepStepDeg = step
 	}
 	rep, err := radarbridge.EvaluateFighterRadarStealth(ctx, m, cfg)
@@ -440,12 +443,20 @@ func runComputeEvo(ctx context.Context, m *model.AircraftModel, params map[strin
 	if partStr == "stealth_tail" {
 		partStr = string(evo.PartStealthChineTail)
 	}
+	popSize := paramInt(params, "population", 8)
+	if popSize > 128 {
+		popSize = 128
+	}
+	gens := paramInt(params, "generations", 3)
+	if gens > 200 {
+		gens = 200
+	}
 	cfg := evo.EvolutionConfig{
 		Part:               evo.PartKind(partStr),
 		Backend:            evo.ComputeBackendKind(paramString(params, "backend", string(evo.BackendCPU))),
 		ColabGPU:           evo.ColabGPU(paramString(params, "colab_gpu", string(evo.ColabGPUL4))),
-		PopSize:            paramInt(params, "population", 8),
-		Generations:        paramInt(params, "generations", 3),
+		PopSize:            popSize,
+		Generations:        gens,
 		Seed:               int64(paramInt(params, "seed", 42)),
 		FlightMach:         paramFloat(params, "flight_mach", 0.25),
 		AltitudeM:          paramFloat(params, "altitude_m", 3000.0),

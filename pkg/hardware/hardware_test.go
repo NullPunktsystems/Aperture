@@ -330,3 +330,90 @@ func TestPowerAndThermalDeficitDetection(t *testing.T) {
 		t.Error("margins must be finite")
 	}
 }
+
+func TestSecurityCVESwarm2026005(t *testing.T) {
+	// 1. NaN power/thermal and inverted (negative) BBox clash must NOT pass audit.
+	layout := &hardware.HardwareLayout{
+		FuelFraction: 1.0,
+		Items: []hardware.HardwareItem{
+			{
+				ID:           "bad_a",
+				Name:         "Bad A",
+				Mount:        hardware.MountExternal,
+				PositionCAD:  math3d.Vec3{X: 1, Y: 0, Z: 0},
+				LengthM:      -2.0,
+				WidthM:       -2.0,
+				HeightM:      -2.0,
+				PowerDrawKW:  math.NaN(),
+				HeatRejectKW: math.NaN(),
+			},
+			{
+				ID:          "bad_b",
+				Name:        "Bad B",
+				Mount:       hardware.MountExternal,
+				PositionCAD: math3d.Vec3{X: 1, Y: 0, Z: 0},
+				LengthM:     2.0,
+				WidthM:      2.0,
+				HeightM:     2.0,
+			},
+		},
+	}
+	rep := hardware.AuditPackaging(nil, layout)
+	if rep.Pass {
+		t.Fatal("AuditPackaging returned Pass=true for NaN power/thermal and negative-dimension items")
+	}
+	if len(rep.Clashes) == 0 {
+		t.Fatal("expected inverted BBox to be normalized with math.Abs and detect clash")
+	}
+
+	// 2. NaN FuelFraction must be safely clamped and never poison TotalMassKg/CG.
+	nanFuelLayout := &hardware.HardwareLayout{
+		FuelFraction: math.NaN(),
+		Items: []hardware.HardwareItem{
+			{
+				ID:             "tank1",
+				PositionCAD:    math3d.Vec3{X: 5, Y: 0, Z: 0},
+				LengthM:        1, WidthM: 1, HeightM: 1,
+				DryMassKg:      100,
+				FuelCapacityKg: 500,
+				FuelFraction:   math.NaN(),
+			},
+		},
+	}
+	massNan := hardware.ComputeBuiltUpMass(nil, nanFuelLayout, "")
+	if math.IsNaN(massNan.TotalMassKg) || math.IsNaN(massNan.FuelMassKg) || math.IsNaN(massNan.CG.X) {
+		t.Fatalf("NaN FuelFraction poisoned mass report: %+v", massNan)
+	}
+
+	// 3. Negative DryMassKg must not violate conservation or explode CG/inertia.
+	negMassLayout := &hardware.HardwareLayout{
+		FuelFraction: 0,
+		Items: []hardware.HardwareItem{
+			{
+				ID:          "pos_item",
+				PositionCAD: math3d.Vec3{X: 10, Y: 0, Z: 0},
+				LengthM:     1, WidthM: 1, HeightM: 1,
+				DryMassKg:   1000.0,
+			},
+			{
+				ID:          "neg_item",
+				PositionCAD: math3d.Vec3{X: 0, Y: 0, Z: 0},
+				LengthM:     1, WidthM: 1, HeightM: 1,
+				DryMassKg:   -999.999999,
+			},
+		},
+	}
+	massNeg := hardware.ComputeBuiltUpMass(nil, negMassLayout, "")
+	if math.Abs(massNeg.TotalMassKg-1000.0) > 1e-6 || math.Abs(massNeg.CG.X-10.0) > 1e-6 || massNeg.Iyy > 1e6 {
+		t.Fatalf("negative DryMassKg caused conservation/CG/inertia explosion: Total=%v CG=%+v Iyy=%v",
+			massNeg.TotalMassKg, massNeg.CG, massNeg.Iyy)
+	}
+
+	// 4. Non-finite Mach in ComputeCoupledDeltas must be sanitized to 0.
+	for _, badMach := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		d := hardware.ComputeCoupledDeltas(nil, negMassLayout, badMach)
+		if d.Mach != 0 || math.IsNaN(d.DeltaCD0) || math.IsNaN(d.DeltaCDWave) || math.IsNaN(d.DeltaCmThrust) {
+			t.Errorf("ComputeCoupledDeltas(%v) produced non-finite/unsanitized output: %+v", badMach, d)
+		}
+	}
+}

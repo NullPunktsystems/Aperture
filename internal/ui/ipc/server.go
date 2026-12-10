@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/cinderflaer/aerosym/internal/ui/app"
 	"github.com/cinderflaer/aerosym/pkg/evo"
@@ -51,6 +52,7 @@ type RPCError struct {
 // Server listens on a Unix domain socket and dispatches MCP IDE RPCs.
 type Server struct {
 	ctrl       *app.Controller
+	ipcMu      sync.Mutex
 	socketPath string
 	ln         net.Listener
 	wg         sync.WaitGroup
@@ -58,13 +60,36 @@ type Server struct {
 	cancel     context.CancelFunc
 }
 
-// DefaultSocketPath returns $XDG_RUNTIME_DIR/aerosym/ide-<pid>.sock (or /tmp fallback).
+// DefaultSocketPath returns $XDG_RUNTIME_DIR/aerosym/ide-<pid>.sock
+// (or a per-UID private directory under os.TempDir() when XDG_RUNTIME_DIR is unset).
 func DefaultSocketPath() string {
 	base := os.Getenv("XDG_RUNTIME_DIR")
-	if base == "" {
-		base = os.TempDir()
+	if base != "" {
+		return filepath.Join(base, "aerosym", fmt.Sprintf("ide-%d.sock", os.Getpid()))
 	}
-	return filepath.Join(base, "aerosym", fmt.Sprintf("ide-%d.sock", os.Getpid()))
+	return filepath.Join(os.TempDir(), fmt.Sprintf("aerosym-%d", os.Getuid()), fmt.Sprintf("ide-%d.sock", os.Getpid()))
+}
+
+func ensurePrivateSocketDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return fmt.Errorf("ipc: socket directory %q is not a regular directory", dir)
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("ipc: socket directory %q owned by uid %d, expected %d", dir, st.Uid, os.Getuid())
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return fmt.Errorf("ipc: restrict socket directory %q permissions: %w", dir, err)
+		}
+	}
+	return nil
 }
 
 // Start binds the Unix socket and begins serving NDJSON JSON-RPC 2.0 requests.
@@ -72,15 +97,24 @@ func Start(ctrl *app.Controller, socketPath string) (*Server, error) {
 	if socketPath == "" {
 		socketPath = DefaultSocketPath()
 	}
-	if err := os.MkdirAll(filepath.Dir(socketPath), 0o700); err != nil {
+	if err := ensurePrivateSocketDir(filepath.Dir(socketPath)); err != nil {
 		return nil, err
 	}
-	_ = os.Remove(socketPath)
+	if fi, err := os.Lstat(socketPath); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("ipc: refusing to remove symlink at socket path %q", socketPath)
+		}
+		_ = os.Remove(socketPath)
+	}
 	ln, err := net.Listen("unix", socketPath)
 	if err != nil {
 		return nil, err
 	}
-	_ = os.Chmod(socketPath, 0o600)
+	if err := os.Chmod(socketPath, 0o600); err != nil {
+		_ = ln.Close()
+		_ = os.Remove(socketPath)
+		return nil, err
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
@@ -144,6 +178,9 @@ func (s *Server) serveConn(conn net.Conn) {
 }
 
 func (s *Server) handle(req RPCRequest) RPCResponse {
+	s.ipcMu.Lock()
+	defer s.ipcMu.Unlock()
+
 	resp := RPCResponse{JSONRPC: "2.0", ID: req.ID}
 	switch req.Method {
 	case "ide.ping":
@@ -209,6 +246,10 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 			Preset string `json:"preset"`
 		}
 		_ = json.Unmarshal(req.Params, &p)
+		if p.Width < 0 || p.Height < 0 || p.Width > render.MaxRenderDim || p.Height > render.MaxRenderDim || int64(p.Width)*int64(p.Height) > render.MaxRenderPixels {
+			resp.Error = &RPCError{Code: -32602, Message: fmt.Sprintf("invalid render dimensions %dx%d (max %d, max pixels %d)", p.Width, p.Height, render.MaxRenderDim, render.MaxRenderPixels)}
+			return resp
+		}
 		res, err := render.RenderViewport(s.ctx, render.RenderRequest{
 			Backend:      render.BackendSoftware,
 			Width:        p.Width,
@@ -482,10 +523,14 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 			Preset string `json:"preset"`
 		}
 		_ = json.Unmarshal(req.Params, &p)
-		if p.Width <= 0 {
+		if p.Width < 0 || p.Height < 0 || p.Width > render.MaxRenderDim || p.Height > render.MaxRenderDim || int64(p.Width)*int64(p.Height) > render.MaxRenderPixels {
+			resp.Error = &RPCError{Code: -32602, Message: fmt.Sprintf("invalid screenshot dimensions %dx%d (max %d, max pixels %d)", p.Width, p.Height, render.MaxRenderDim, render.MaxRenderPixels)}
+			return resp
+		}
+		if p.Width == 0 {
 			p.Width = 960
 		}
-		if p.Height <= 0 {
+		if p.Height == 0 {
 			p.Height = 540
 		}
 		res, err := render.RenderViewport(s.ctx, render.RenderRequest{

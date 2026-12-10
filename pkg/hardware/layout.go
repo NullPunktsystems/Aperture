@@ -60,9 +60,9 @@ func (it HardwareItem) InstanceCenters() []math3d.Vec3 {
 func (it HardwareItem) InstanceBBoxes() []math3d.BBox3 {
 	centers := it.InstanceCenters()
 	out := make([]math3d.BBox3, len(centers))
-	hx := 0.5 * it.LengthM
-	hy := 0.5 * it.WidthM
-	hz := 0.5 * it.HeightM
+	hx := 0.5 * math.Abs(it.LengthM)
+	hy := 0.5 * math.Abs(it.WidthM)
+	hz := 0.5 * math.Abs(it.HeightM)
 	for i, c := range centers {
 		out[i] = math3d.BBox3{
 			Min: math3d.Vec3{X: c.X - hx, Y: c.Y - hy, Z: c.Z - hz},

@@ -45,8 +45,13 @@ type TrimResult struct {
 // over free vector z = [alpha, beta, de, da, dr, PLA] (6 equations: uDot, vDot, wDot, pDot, qDot, rDot = 0).
 func SolveTrim(ac *Aircraft6DOF, req TrimRequest) (*TrimResult, error) {
 	tStart := time.Now()
-	if req.TAS <= 1.0 {
-		return nil, errors.New("flight: trim TAS must be > 1 m/s")
+	if math.IsNaN(req.TAS) || math.IsInf(req.TAS, 0) || req.TAS <= 1.0 {
+		return nil, errors.New("flight: trim TAS must be finite and > 1 m/s")
+	}
+	for _, v := range []float64{req.AltM, req.GammaRad, req.BankPhiRad, req.BetaRad} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, errors.New("flight: trim request contains non-finite parameter")
+		}
 	}
 	// Free vector z = [alpha, beta, de, da, dr, pla]
 	z := [6]float64{0.05, req.BetaRad, -0.02, 0.0, 0.0, 0.5}
