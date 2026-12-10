@@ -1,6 +1,6 @@
 ---
 name: aperture-blueprints-evo-server
-description: Use when editing Aperture MIL-DTL-31000B blueprint/CAD exporters, GPU/Colab wing evolution and neural surrogates, or client/server storage and RBAC.
+description: Use when editing Aperture MIL-DTL-31000B blueprint/CAD exporters, GPU/Colab wing evolution and neural surrogates, encrypted .aperture vaults, Linux RAM guards, or client/server VCS and RBAC.
 ---
 
 # Aperture Blueprints, GPU Evolution, and Client/Server
@@ -38,6 +38,17 @@ Aperture runs a Minecraft-style decoupled architecture: launching `cmd/aperture`
 | Auth and RBAC | `pkg/server/server.go`, `protocol.go` | PBKDF2-HMAC-SHA256 (`100_000` iterations, 32-byte key); 4 roles: `admin`, `lead`, `engineer`, `viewer` |
 | Optimistic Concurrency (OCC) | `pkg/server/server.go` | Mutating endpoints require `base_revision`; stale revisions fail with conflict instead of silently overwriting |
 | Project bundles (`.aperture`) | `pkg/storage/storage.go`, `colstore.go`, `export.go` | Content-addressed `AircraftModel` snapshots (`RevisionID`), columnar run artifacts, strict path-traversal rejection on archive I/O |
+| Encrypted `.aperture` vault | `pkg/storage/vault.go` | Zero-knowledge pattern-free vault: `APTVLT01` 64-byte AAD-authenticated header, AES-256-GCM, 600,000-iteration PBKDF2-HMAC-SHA512 floor (`VaultMinIterations = 600_000`, max `10_000_000`), HKDF-SHA512, fresh 32-byte salt and 12-byte nonce per save, no pre-encryption compression, power-of-two CSPRNG bucket padding (`64 KiB` to `64 MiB`), `ErrVaultLocked` on plaintext loaders, atomic `0600` writes |
+| Linux RAM guard | `pkg/storage/memguard_linux.go` | `HardenProcessMemory()` sets `PR_SET_DUMPABLE=0` and `RLIMIT_CORE=0`; `SecretBuf` stores secrets in off-heap anonymous `mmap` pages with `mlock`, `MADV_DONTDUMP`, `MADV_WIPEONFORK`, and `PROT_NONE` at rest |
+
+## Git-Style Multi-Worker VCS and Blind Vault DAG (`pkg/server`)
+
+Implemented across `pkg/server/{vault,vcs,merge,vault_vcs,client}.go`:
+
+- **Project VCS:** SHA-256 Commit DAG with named branches (`main` protected from deletion) exposed on `/api/v1/projects/{id}/commits`, `/api/v1/projects/{id}/commits/{commit_id}`, `/api/v1/projects/{id}/branches`, `/api/v1/projects/{id}/branches/{branch...}`, `/api/v1/projects/{id}/diff`, and `/api/v1/projects/{id}/merge`. Divergent edits run automatic 3-way structural JSON/component merge (`Merge3Way` in `pkg/server/merge.go`) into 2-parent merge commits; overlapping field edits return `409 Conflict` with structured conflict paths for explicit resolution.
+- **Blind Vault Endpoints & Encrypted DAG:** Stores opaque encrypted commit blobs under `<DataDir>/vaults/<id>.commits/`. Access control enforces `OwnerID` plus owner-managed `PUT /api/v1/vaults/{id}/collaborators` and returns `404` for non-members. Exposes `GET`/`POST /api/v1/vaults`, `GET`/`PUT`/`DELETE /api/v1/vaults/{id}`, `GET /api/v1/vaults/{id}/branches`, and `GET`/`POST /api/v1/vaults/{id}/commits`.
+- **Zero-Knowledge Auto-Merge (`Client.PushEncryptedVaultWithAutoMerge`):** On branch divergence, the client fetches the encrypted LCA and remote head, decrypts both in local RAM using `SecretBuf`, runs `Merge3Way`, re-seals with fresh salt/nonce/padding, and pushes a 2-parent encrypted merge commit with zero server plaintext exposure.
+- **DoS Quotas (`pkg/server/server.go`):** Configurable caps default to `MaxVaultsPerUser = 64`, `MaxTotalVaultBytes = 512 MiB`, `MaxCommitsPerVault = 256`, and `MaxCommitsPerProject = 1000`.
 
 ## Verification Commands
 
