@@ -436,6 +436,9 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 	if extRes, extErr := s.backend.ExecuteTool(ctx, desc.Name, args, cur); extErr != nil {
 		return toDomainResult(extErr)
 	} else if extRes != nil {
+		if ctr, ok := extRes.(*CallToolResult); ok {
+			return ctr
+		}
 		res, _ := TextResult(extRes)
 		return res
 	}

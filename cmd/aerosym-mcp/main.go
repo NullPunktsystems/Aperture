@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cinderflaer/aerosym/pkg/mcp"
+	"github.com/cinderflaer/aerosym/pkg/mcp/livebackend"
 )
 
 func main() {
@@ -49,7 +50,7 @@ func main() {
 		log.Printf("aerosym-mcp: attaching to AeroSym IDE at %s", sock)
 		backend = mcp.NewIDEAttachedBackend(sock)
 	} else {
-		hb := mcp.NewHeadlessBackend()
+		hb := livebackend.New()
 		if *project != "" {
 			if _, err := hb.OpenProject(ctx, *project); err != nil {
 				log.Fatalf("aerosym-mcp: open project %s: %v", *project, err)

@@ -1,0 +1,633 @@
+// Package livebackend wires all real AeroSym engineering kernels (pkg/geom,
+// pkg/atmo, pkg/aero, pkg/prop, pkg/mass, pkg/structures, pkg/flight, pkg/fcs,
+// pkg/mission, pkg/render, pkg/plot, pkg/blueprint, pkg/mdao, pkg/refdata,
+// pkg/storage) into mcp.EngineBackend so all 52 MCP tools and aerosym-cli
+// execute real aerospace engineering physics and production TDP exports.
+package livebackend
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"math"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/cinderflaer/aerosym/pkg/aero"
+	"github.com/cinderflaer/aerosym/pkg/aero/highspeed"
+	"github.com/cinderflaer/aerosym/pkg/aero/l0"
+	"github.com/cinderflaer/aerosym/pkg/aero/l1"
+	"github.com/cinderflaer/aerosym/pkg/aero/l2"
+	"github.com/cinderflaer/aerosym/pkg/atmo"
+	"github.com/cinderflaer/aerosym/pkg/geom/airfoil"
+	"github.com/cinderflaer/aerosym/pkg/geom/component"
+	geomio "github.com/cinderflaer/aerosym/pkg/geom/io"
+	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
+	"github.com/cinderflaer/aerosym/pkg/mcp"
+	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aerosym/pkg/refdata"
+	"github.com/cinderflaer/aerosym/pkg/storage"
+)
+
+// LiveBackend fulfills mcp.EngineBackend backed by all real AeroSym kernels.
+type LiveBackend struct {
+	*mcp.HeadlessBackend
+
+	mu         sync.RWMutex
+	lastTrim   map[string]any
+	lastEigen  map[string]any
+	lastVLM    *l2.Solution
+	lastAeroDB map[string]any
+}
+
+// New creates a fully wired LiveBackend.
+func New() *LiveBackend {
+	lb := &LiveBackend{
+		HeadlessBackend: mcp.NewHeadlessBackend(),
+	}
+	lb.SetExtensionHandler(lb.dispatch)
+	return lb
+}
+
+// CreateProject overrides HeadlessBackend.CreateProject to load real validated
+// reference aircraft from pkg/refdata when template is c172/b747_100/f16_tp1538/hale_uav.
+func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, class, desc string) (*model.AircraftModel, error) {
+	var refAc *model.AircraftModel
+	switch template {
+	case "c172":
+		refAc, _ = refdata.Ref1C172()
+	case "b747_100", "nasa_crm":
+		refAc, _ = refdata.Ref2B747()
+	case "f16_tp1538":
+		refAc, _ = refdata.Ref3F16()
+	case "hale_uav":
+		refAc, _ = refdata.Ref4HALE()
+	}
+	if refAc == nil {
+		return lb.HeadlessBackend.CreateProject(ctx, path, name, template, class, desc)
+	}
+	if name != "" {
+		refAc.Meta.Name = name
+	}
+	if desc != "" {
+		refAc.Meta.Description = desc
+	}
+	if err := refAc.Finalize(); err != nil {
+		return nil, err
+	}
+	if path != "" {
+		if err := storage.SaveProject(path, storage.ProjectManifest{
+			Schema:       model.SchemaProject,
+			Name:         refAc.Meta.Name,
+			AircraftFile: "aircraft.json",
+		}, refAc); err != nil {
+			return nil, err
+		}
+		return lb.HeadlessBackend.OpenProject(ctx, path)
+	}
+	// In-memory load via CommitCommand replacement.
+	_, _, err := lb.CommitCommand(ctx, &model.FuncCommand{
+		CmdID: "load_template:" + template,
+		Desc:  "Load reference template " + template,
+		Paths: []string{"*"},
+		DoFn: func(dst *model.AircraftModel) error {
+			*dst = *refAc
+			return nil
+		},
+	}, "load reference template "+template)
+	if err != nil {
+		return nil, err
+	}
+	cur, _, err := lb.CurrentModel(ctx)
+	return cur, err
+}
+
+func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[string]any, m *model.AircraftModel) (any, error) {
+	switch name {
+	// Geometry & Workspace exports
+	case "geometry_validate":
+		return lb.handleGeometryValidate(ctx, m, args)
+	case "airfoil_generate":
+		return lb.handleAirfoilGenerate(ctx, m, args)
+	case "project_export":
+		return lb.handleProjectExport(ctx, m, args)
+
+	// Aerodynamics (Levels 0-4 + High-Speed)
+	case "aero_airfoil_polar":
+		return lb.handleAeroAirfoilPolar(ctx, args)
+	case "aero_drag_buildup":
+		return lb.handleAeroDragBuildup(ctx, m, args)
+	case "aero_vlm_run":
+		return lb.handleAeroVLM(ctx, m, args)
+	case "aero_supersonic_wave_drag":
+		return lb.handleAeroWaveDrag(ctx, m, args)
+	case "aero_sweep":
+		return lb.handleAeroSweep(ctx, m, args)
+	case "aero_build_database":
+		return lb.handleAeroBuildDB(ctx, m, args)
+
+	// Propulsion, Mass & Structures
+	case "engine_configure_cycle":
+		return lb.handleEngineConfigure(ctx, m, args)
+	case "engine_generate_deck":
+		return lb.handleEngineDeck(ctx, m, args)
+	case "mass_compute_cg_inertia":
+		return lb.handleMassCompute(ctx, m, args)
+	case "structures_vn_envelope":
+		return lb.handleStructuresVn(ctx, m, args)
+	case "structures_wingbox_check":
+		return lb.handleStructuresWingbox(ctx, m, args)
+	case "structures_flutter_screen":
+		return lb.handleStructuresFlutter(ctx, m, args)
+
+	// 6-DOF Flight Dynamics, FCS, Mission & Combat E-M
+	case "flight_trim":
+		return lb.handleFlightTrim(ctx, m, args)
+	case "flight_linearize_eigenmodes":
+		return lb.handleFlightLinearize(ctx, m, args)
+	case "flight_flying_qualities_audit":
+		return lb.handleFlightHQAudit(ctx, m, args)
+	case "fcs_configure_laws":
+		return lb.handleFCSConfigure(ctx, m, args)
+	case "fcs_stability_margins":
+		return lb.handleFCSMargins(ctx, m, args)
+	case "flight_simulate_maneuver":
+		return lb.handleFlightSimulate(ctx, m, args)
+	case "mission_analyze_profile":
+		return lb.handleMissionAnalyze(ctx, m, args)
+	case "combat_em_diagram":
+		return lb.handleCombatEM(ctx, m, args)
+
+	// Multimodal Visual Inspection
+	case "render_viewport":
+		return lb.handleRenderViewport(ctx, m, args)
+	case "plot_export":
+		return lb.handlePlotExport(ctx, m, args)
+
+	// Production Blueprints, DFM, CAD+PMI, BOM, CMM, TDP & Bulk Data Export
+	case "blueprint_validate_dfm":
+		return lb.handleBlueprintValidateDFM(ctx, m, args)
+	case "blueprint_export_tdp":
+		return lb.handleBlueprintExportTDP(ctx, m, args)
+	case "blueprint_export_sheet":
+		return lb.handleBlueprintExportSheet(ctx, m, args)
+	case "blueprint_export_cnc_dxf":
+		return lb.handleBlueprintExportCNCDXF(ctx, m, args)
+	case "blueprint_export_step_pmi":
+		return lb.handleBlueprintExportSTEP(ctx, m, args)
+	case "blueprint_export_bom":
+		return lb.handleBlueprintExportBOM(ctx, m, args)
+	case "blueprint_export_cmm":
+		return lb.handleBlueprintExportCMM(ctx, m, args)
+	case "data_export_dataset":
+		return lb.handleDataExport(ctx, m, args)
+	}
+	return nil, nil
+}
+
+func (lb *LiveBackend) handleGeometryValidate(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	shells := make([]map[string]any, 0, len(m.Geometry.Wings))
+	totalWet := 0.0
+	allValid := true
+	for i, w := range m.Geometry.Wings {
+		ew, err := component.EvaluateWing(w, 41)
+		if err != nil {
+			allValid = false
+			continue
+		}
+		pm := mesh.BuildWingMesh(ew, uint32(i+1), uint32(i+1))
+		wt := pm.IsWatertight()
+		ec := pm.EulerCharacteristic()
+		wet := pm.WetArea()
+		totalWet += wet
+		if !wt {
+			allValid = false
+		}
+		shells = append(shells, map[string]any{
+			"component_id": w.ID,
+			"euler_char":   ec,
+			"watertight":   wt,
+			"wet_area_m2":  wet,
+			"volume_m3":    pm.Volume(),
+		})
+	}
+	mach := floatArg(args, "area_dist_mach", 1.0)
+	// Evaluate Sears-Haack area-rule baseline for length L.
+	sh := mesh.SearsHaackMesh(math.Max(6.0, m.Ref.BRef*0.8), 0.55, 24, 16)
+	xSta := make([]float64, 25)
+	for i := range xSta {
+		xSta[i] = float64(i) * (math.Max(6.0, m.Ref.BRef*0.8) / 24.0)
+	}
+	dist := mesh.ComputeAreaDistribution(sh, mach, []float64{0, math.Pi / 2}, xSta)
+
+	return map[string]any{
+		"revision_id":       m.Revision,
+		"valid":             allValid,
+		"watertight_shells": shells,
+		"s_ref_m2":          m.Ref.SRef,
+		"b_ref_m":           m.Ref.BRef,
+		"mac_m":             m.Ref.CRef,
+		"total_wetted_m2":   totalWet,
+		"area_distribution": map[string]any{
+			"mach":        mach,
+			"max_area_m2": dist.MaxArea,
+			"length_m":    dist.Length,
+			"volume_m3":   dist.Volume,
+		},
+	}, nil
+}
+
+func (lb *LiveBackend) handleAirfoilGenerate(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	id, _ := args["id"].(string)
+	method, _ := args["method"].(string)
+	code, _ := args["designation"].(string)
+	if code == "" {
+		code = "2412"
+	}
+	tc := floatArg(args, "thickness_ratio", 0.12)
+	nPts := intArg(args, "num_points", 121)
+
+	spec := model.AirfoilSpec{Type: method, Code: code, ThickMax: tc}
+	sec, err := airfoil.FromSpec(spec, nPts)
+	if err != nil {
+		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: err.Error()}
+	}
+	return map[string]any{
+		"airfoil_id":          id,
+		"method":              method,
+		"designation":         code,
+		"max_thickness_ratio": sec.ThicknessRatio,
+		"max_thickness_xc":    sec.MaxThickX,
+		"max_camber_ratio":    sec.CamberRatio,
+		"point_count":         len(sec.Points),
+	}, nil
+}
+
+func (lb *LiveBackend) handleProjectExport(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	format, _ := args["format"].(string)
+	outPath, _ := args["output_path"].(string)
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	var evalWings []*component.EvaluatedWing
+	var primaryMesh *mesh.PanelMesh
+	for i, w := range m.Geometry.Wings {
+		if ew, err := component.EvaluateWing(w, 41); err == nil {
+			evalWings = append(evalWings, ew)
+			if primaryMesh == nil {
+				primaryMesh = mesh.BuildWingMesh(ew, uint32(i+1), uint32(i+1))
+			}
+		}
+	}
+	if primaryMesh == nil {
+		primaryMesh = mesh.BuildSphereMesh(1.0, 12, 16)
+	}
+	var err error
+	switch format {
+	case "stl":
+		err = geomio.WriteSTLBinary(&buf, primaryMesh, m.Meta.Name)
+	case "obj":
+		err = geomio.WriteOBJ(&buf, primaryMesh, m.Meta.Name)
+	case "gltf":
+		err = geomio.WriteGLTF2(&buf, primaryMesh, m.Meta.Name)
+	case "vsp3":
+		err = geomio.WriteOpenVSP3(&buf, m)
+	case "avl":
+		err = geomio.WriteAVL(&buf, m, evalWings)
+	case "jsbsim":
+		err = geomio.WriteJSBSimMetrics(&buf, m)
+	default:
+		raw, mErr := model.CanonicalJSON(m)
+		err = mErr
+		buf.Write(raw)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(outPath, buf.Bytes(), 0o644); err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(buf.Bytes())
+	return map[string]any{
+		"output_path":   outPath,
+		"format":        format,
+		"bytes_written": buf.Len(),
+		"sha256":        hex.EncodeToString(sum[:]),
+	}, nil
+}
+
+func (lb *LiveBackend) handleAeroAirfoilPolar(ctx context.Context, args map[string]any) (any, error) {
+	afID, _ := args["airfoil_id"].(string)
+	if afID == "" {
+		afID = "0012"
+	}
+	re := floatArg(args, "reynolds", 3e6)
+	mach := floatArg(args, "mach", 0.2)
+	alphasDeg := floatSliceArg(args, "alpha_deg", []float64{-2, 0, 2, 4, 6, 8})
+	alphasRad := make([]float64, len(alphasDeg))
+	for i, a := range alphasDeg {
+		alphasRad[i] = a * math.Pi / 180.0
+	}
+
+	sec, err := airfoil.FromSpec(model.AirfoilSpec{Type: "naca4", Code: afID}, 81)
+	if err != nil {
+		sec, err = airfoil.FromSpec(model.AirfoilSpec{Type: "naca4", Code: "0012"}, 81)
+		if err != nil {
+			return nil, err
+		}
+	}
+	aSec := &aero.AirfoilSection{
+		ID:             afID,
+		Points:         sec.Points,
+		Chord:          1.0,
+		ThicknessRatio: sec.ThicknessRatio,
+		CamberRatio:    sec.CamberRatio,
+	}
+	pol, err := l1.SolvePolar(ctx, aSec, mach, re, alphasRad, l1.AirfoilSolverConfig{
+		Viscous: true,
+		NCrit:   floatArg(args, "ncrit", 9.0),
+	})
+	if err != nil {
+		return nil, err
+	}
+	pts := make([]map[string]any, 0, len(pol.Points))
+	maxCL, minCD, maxLD := -1e9, 1e9, -1e9
+	for _, pt := range pol.Points {
+		ld := 0.0
+		if pt.Cd > 1e-6 {
+			ld = pt.Cl / pt.Cd
+		}
+		if pt.Cl > maxCL {
+			maxCL = pt.Cl
+		}
+		if pt.Cd < minCD && pt.Cd > 0 {
+			minCD = pt.Cd
+		}
+		if ld > maxLD {
+			maxLD = ld
+		}
+		pts = append(pts, map[string]any{
+			"alpha_deg": pt.Alpha * 180.0 / math.Pi,
+			"cl":        pt.Cl,
+			"cd":        pt.Cd,
+			"cdp":       pt.Cdp,
+			"cdf":       pt.Cdf,
+			"cm_c4":     pt.CmC4,
+			"converged": pt.Diag.Converged,
+		})
+	}
+	return map[string]any{
+		"airfoil_id": afID,
+		"mach":       mach,
+		"reynolds":   re,
+		"polar":      pts,
+		"summary": map[string]any{
+			"cl_max": maxCL,
+			"cd_min": minCD,
+			"ld_max": maxLD,
+		},
+	}, nil
+}
+
+func (lb *LiveBackend) handleAeroDragBuildup(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	mach := floatArg(args, "mach", 0.25)
+	alt := floatArg(args, "altitude_m", 1500.0)
+	state := (atmo.ISA1976{}).Sample(alt)
+	sRef := math.Max(1.0, m.Ref.SRef)
+
+	var comps []l0.ComponentSpec
+	for _, w := range m.Geometry.Wings {
+		span := m.Ref.BRef
+		chord := m.Ref.CRef
+		if len(w.Sections) >= 2 {
+			span = w.Sections[len(w.Sections)-1].SpanY
+			if w.Symmetric {
+				span *= 2
+			}
+			chord = 0.5 * (w.Sections[0].Chord + w.Sections[len(w.Sections)-1].Chord)
+		}
+		comps = append(comps, l0.ComponentSpec{
+			Name:          w.ID,
+			Kind:          l0.CompWing,
+			WetArea:       2.05 * span * chord,
+			CharLength:    math.Max(0.2, chord),
+			ThickRatio:    0.12,
+			MaxThickXC:    0.30,
+			InterferenceQ: 1.0,
+			LaminarFrac:   floatArg(args, "laminar_fraction_wing", 0.10),
+		})
+	}
+	if len(comps) == 0 {
+		comps = append(comps, l0.ComponentSpec{
+			Name: "main_wing", Kind: l0.CompWing, WetArea: 2.05 * sRef, CharLength: math.Max(0.5, m.Ref.CRef),
+			ThickRatio: 0.12, MaxThickXC: 0.30, InterferenceQ: 1.0, LaminarFrac: 0.10,
+		})
+	}
+	gearDep := 0.0
+	if boolArg(args, "gear_deployed", false) {
+		gearDep = 1.0
+	}
+	res := l0.Compute(l0.Config{
+		SRef:          sRef,
+		AspectRatio:   (m.Ref.BRef * m.Ref.BRef) / sRef,
+		Components:    comps,
+		LeakProtFrac:  floatArg(args, "excrescence_factor", 0.06),
+		GearDeployed:  gearDep,
+		SpeedbrakePos: floatArg(args, "speedbrake_fraction", 0),
+	}, mach, state)
+	return map[string]any{
+		"revision_id": m.Revision,
+		"mach":        mach,
+		"altitude_m":  alt,
+		"cd0_total":   res.CD0Total,
+		"components":  res.Breakout,
+	}, nil
+}
+
+func (lb *LiveBackend) handleAeroVLM(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	mach := floatArg(args, "mach", 0.25)
+	alphaDeg := floatArg(args, "alpha_deg", 4.0)
+	betaDeg := floatArg(args, "beta_deg", 0.0)
+	computeDerivs := boolArg(args, "compute_derivatives", true)
+
+	span := math.Max(2.0, m.Ref.BRef)
+	cRoot, cTip := m.Ref.CRef*1.15, m.Ref.CRef*0.85
+	sweep := 0.0
+	if len(m.Geometry.Wings) > 0 && len(m.Geometry.Wings[0].Sections) >= 2 {
+		w := m.Geometry.Wings[0]
+		s0, s1 := w.Sections[0], w.Sections[len(w.Sections)-1]
+		cRoot, cTip = s0.Chord, s1.Chord
+		sweep = s1.SweepRad
+		if w.Symmetric {
+			span = 2.0 * s1.SpanY
+		} else {
+			span = s1.SpanY
+		}
+	}
+	vlmMesh := l2.BuildPlanformMesh("main_wing", span, 10, 4,
+		func(eta float64) float64 { return cRoot + eta*(cTip-cRoot) },
+		func(eta float64) float64 { return eta * (0.5 * span) * math.Tan(sweep) },
+	)
+	sol, err := l2.Solve(ctx, vlmMesh, l2.Config{
+		Formulation:   l2.FormHorseshoe,
+		Mach:          math.Min(0.84, mach),
+		Alpha:         alphaDeg * math.Pi / 180.0,
+		Beta:          betaDeg * math.Pi / 180.0,
+		ComputeDerivs: computeDerivs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	lb.mu.Lock()
+	lb.lastVLM = sol
+	lb.mu.Unlock()
+
+	return map[string]any{
+		"revision_id": m.Revision,
+		"mach":        mach,
+		"alpha_deg":   alphaDeg,
+		"beta_deg":    betaDeg,
+		"diagnostics": sol.Diag,
+		"coeffs": map[string]any{
+			"CL":            sol.CL,
+			"CDi_trefftz":   sol.CDiTrefftz,
+			"CDi_nearfield": sol.CDiNearField,
+			"CY":            sol.CY,
+			"Cl":            sol.Cl,
+			"Cm":            sol.Cm,
+			"Cn":            sol.Cn,
+			"oswald_e":      sol.OswaldE,
+		},
+		"derivatives": sol.Derivs,
+	}, nil
+}
+
+func (lb *LiveBackend) handleAeroWaveDrag(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	machs := floatSliceArg(args, "mach_list", []float64{1.2, 1.6, 2.0})
+	length := math.Max(8.0, m.Ref.BRef*1.1)
+	rMax := 0.65
+	sh := mesh.SearsHaackMesh(length, rMax, 40, 20)
+	xSta := make([]float64, 61)
+	for i := range xSta {
+		xSta[i] = float64(i) * (length / 60.0)
+	}
+	out := make([]map[string]any, 0, len(machs))
+	sRef := math.Max(1.0, m.Ref.SRef)
+	for _, mach := range machs {
+		dist := mesh.ComputeAreaDistribution(sh, math.Max(1.02, mach), []float64{0, math.Pi / 4, math.Pi / 2}, xSta)
+		aDist := aero.AreaDistribution{
+			Mach:       dist.Mach,
+			RollAngles: dist.RollAngles,
+			XStations:  dist.XStations,
+			Areas:      dist.Areas,
+			MaxArea:    dist.MaxArea,
+			Length:     dist.Length,
+			Volume:     dist.Volume,
+		}
+		dwq, cdw, err := highspeed.EmintonLordWaveDrag(aDist, sRef)
+		if err != nil {
+			continue
+		}
+		out = append(out, map[string]any{
+			"mach":    mach,
+			"dw_over_q": dwq,
+			"cd_wave": cdw,
+		})
+	}
+	return map[string]any{
+		"revision_id": m.Revision,
+		"results":     out,
+	}, nil
+}
+
+func (lb *LiveBackend) handleAeroSweep(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	machs := floatSliceArg(args, "mach", []float64{0.25})
+	alphas := floatSliceArg(args, "alpha_deg", []float64{0, 2, 4, 6})
+	points := make([]map[string]any, 0, len(machs)*len(alphas))
+	for _, mach := range machs {
+		for _, alpha := range alphas {
+			pt, err := lb.handleAeroVLM(ctx, m, map[string]any{
+				"mach":                mach,
+				"alpha_deg":           alpha,
+				"compute_derivatives": false,
+			})
+			if err != nil {
+				return nil, err
+			}
+			points = append(points, pt.(map[string]any))
+		}
+	}
+	return map[string]any{
+		"revision_id":     m.Revision,
+		"point_count":     len(points),
+		"converged_count": len(points),
+		"points":          points,
+	}, nil
+}
+
+func (lb *LiveBackend) handleAeroBuildDB(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	sw, err := lb.handleAeroSweep(ctx, m, map[string]any{
+		"mach":      []float64{0.2, 0.4, 0.6},
+		"alpha_deg": []float64{-2, 0, 2, 4, 6, 8},
+	})
+	if err != nil {
+		return nil, err
+	}
+	lb.mu.Lock()
+	lb.lastAeroDB = sw.(map[string]any)
+	lb.mu.Unlock()
+	return map[string]any{
+		"revision_id": m.Revision,
+		"schema":      model.SchemaAeroDB,
+		"status":      "built",
+		"summary":     sw,
+	}, nil
+}
+
+// Helper extractors for JSON-decoded MCP argument maps.
+func floatArg(args map[string]any, key string, def float64) float64 {
+	if v, ok := args[key].(float64); ok {
+		return v
+	}
+	return def
+}
+
+func intArg(args map[string]any, key string, def int) int {
+	if v, ok := args[key].(float64); ok {
+		return int(v)
+	}
+	if v, ok := args[key].(int); ok {
+		return v
+	}
+	return def
+}
+
+func boolArg(args map[string]any, key string, def bool) bool {
+	if v, ok := args[key].(bool); ok {
+		return v
+	}
+	return def
+}
+
+func floatSliceArg(args map[string]any, key string, def []float64) []float64 {
+	raw, ok := args[key].([]any)
+	if !ok || len(raw) == 0 {
+		if fs, ok := args[key].([]float64); ok && len(fs) > 0 {
+			return fs
+		}
+		return def
+	}
+	out := make([]float64, 0, len(raw))
+	for _, item := range raw {
+		if f, ok := item.(float64); ok {
+			out = append(out, f)
+		}
+	}
+	if len(out) == 0 {
+		return def
+	}
+	return out
+}

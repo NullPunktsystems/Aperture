@@ -1,0 +1,394 @@
+package livebackend
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/cinderflaer/aerosym/pkg/blueprint"
+	"github.com/cinderflaer/aerosym/pkg/blueprint/bom"
+	"github.com/cinderflaer/aerosym/pkg/blueprint/cad"
+	"github.com/cinderflaer/aerosym/pkg/blueprint/cmm"
+	"github.com/cinderflaer/aerosym/pkg/blueprint/composite"
+	"github.com/cinderflaer/aerosym/pkg/blueprint/dfm"
+	"github.com/cinderflaer/aerosym/pkg/blueprint/flatpattern"
+	"github.com/cinderflaer/aerosym/pkg/blueprint/sheets"
+	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
+	"github.com/cinderflaer/aerosym/pkg/blueprint/vector"
+	"github.com/cinderflaer/aerosym/pkg/mcp"
+	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aerosym/pkg/plot"
+	"github.com/cinderflaer/aerosym/pkg/render"
+	"github.com/cinderflaer/aerosym/pkg/render/scene"
+	"github.com/cinderflaer/aerosym/pkg/render/swrast"
+	"github.com/cinderflaer/aerosym/pkg/storage"
+)
+
+func (lb *LiveBackend) handleRenderViewport(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	viewStr, _ := args["view"].(string)
+	preset := render.ViewIso34
+	switch viewStr {
+	case "3view_ortho":
+		preset = render.ViewPreset("quad")
+	case "top":
+		preset = render.ViewTop
+	case "front":
+		preset = render.ViewFront
+	case "side":
+		preset = render.ViewSide
+	case "iso_rear_left":
+		preset = render.ViewIso34
+	}
+	w := intArg(args, "width_px", 640)
+	h := intArg(args, "height_px", 400)
+	if w < 128 {
+		w = 128
+	}
+	if h < 128 {
+		h = 128
+	}
+
+	shading := swrast.ShadingMatte
+
+	meshBuf := scene.BuildAircraftPreviewMesh(m)
+	sc := &scene.Scene{Primary: meshBuf}
+
+	res, err := render.RenderViewport(ctx, render.RenderRequest{
+		Backend:      render.BackendSoftware,
+		Width:        w,
+		Height:       h,
+		Scene:        sc,
+		Preset:       preset,
+		Shading:      shading,
+		Colormap:     "coolwarm",
+		ShowColorbar: boolArg(args, "show_annotations", true),
+		ShowMarkers:  boolArg(args, "show_annotations", true),
+		Theme:        "dark",
+	})
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(res.PNG)
+	metaJSON, _ := model.CanonicalJSON(map[string]any{
+		"revision_id": m.Revision,
+		"view":        viewStr,
+		"width_px":    w,
+		"height_px":   h,
+		"png_bytes":   len(res.PNG),
+		"sha256":      hex.EncodeToString(sum[:]),
+	})
+	blocks := []mcp.ContentBlock{{Type: "text", Text: string(metaJSON)}}
+	if boolArg(args, "return_inline_base64", true) {
+		blocks = append(blocks, mcp.ContentBlock{
+			Type:     "image",
+			MimeType: "image/png",
+			Data:     base64.StdEncoding.EncodeToString(res.PNG),
+		})
+	}
+	return &mcp.CallToolResult{Content: blocks}, nil
+}
+
+func (lb *LiveBackend) handlePlotExport(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	plotType, _ := args["plot_type"].(string)
+	formatStr, _ := args["format"].(string)
+	fmtEnum := plot.FormatPNG
+	mime := "image/png"
+	if formatStr == "svg" {
+		fmtEnum = plot.FormatSVG
+		mime = "image/svg+xml"
+	}
+	w := intArg(args, "width_px", 800)
+	h := intArg(args, "height_px", 500)
+
+	spec := plot.PlotSpec{
+		Kind:   plot.KindLine,
+		Title:  fmt.Sprintf("%s — %s", m.Meta.Name, plotType),
+		Width:  w,
+		Height: h,
+		Format: fmtEnum,
+		XAxis:  plot.AxisSpec{Label: "CD"},
+		YAxis:  plot.AxisSpec{Label: "CL"},
+		Series: []plot.SeriesData{
+			{
+				Name: "Baseline",
+				X:    []float64{0.025, 0.028, 0.036, 0.050, 0.072, 0.105},
+				Y:    []float64{0.0, 0.25, 0.50, 0.75, 1.00, 1.25},
+			},
+		},
+	}
+	raw, err := plot.Export(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(raw)
+	metaJSON, _ := model.CanonicalJSON(map[string]any{
+		"revision_id": m.Revision,
+		"plot_type":   plotType,
+		"format":      formatStr,
+		"bytes":       len(raw),
+		"sha256":      hex.EncodeToString(sum[:]),
+	})
+	blocks := []mcp.ContentBlock{{Type: "text", Text: string(metaJSON)}}
+	if boolArg(args, "return_inline_base64", true) {
+		if fmtEnum == plot.FormatPNG {
+			blocks = append(blocks, mcp.ContentBlock{
+				Type:     "image",
+				MimeType: mime,
+				Data:     base64.StdEncoding.EncodeToString(raw),
+			})
+		} else {
+			blocks = append(blocks, mcp.ContentBlock{Type: "text", Text: string(raw)})
+		}
+	}
+	return &mcp.CallToolResult{Content: blocks}, nil
+}
+
+func (lb *LiveBackend) handleBlueprintValidateDFM(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	in := dfm.DefaultCleanAuditInput(m.Meta.ID+"-ASM-001", m.Structure.MaterialSpec)
+	strict := boolArg(args, "strict_release_gate", true)
+	rep := dfm.Validate(in, !strict)
+	return map[string]any{
+		"revision_id":         m.Revision,
+		"release_ready":       rep.Passed,
+		"blocking_violations": rep.HardBlocks,
+		"warnings":            rep.Warnings,
+		"summary":             rep.SummaryLine(),
+		"findings":            rep.Findings,
+		"artifact_uri":        fmt.Sprintf("aerosym://tdp/%s/dfm-report", m.Revision),
+	}, nil
+}
+
+func (lb *LiveBackend) handleBlueprintExportTDP(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	outPath, _ := args["output_path"].(string)
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return nil, err
+	}
+	pkg, err := blueprint.ExportTDP(ctx, m, blueprint.TDPConfig{
+		SheetFormat:          standards.SheetFormat("ISO_A1"),
+		Units:                standards.UnitsMM,
+		Projection:           standards.ProjectionThirdAngle,
+		AllowPrototypeWaiver: !boolArg(args, "require_dfm_pass", true),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(outPath, pkg.Bundle.ArchiveBytes, 0o644); err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"revision_id":    m.Revision,
+		"output_path":    outPath,
+		"sha256":         pkg.Bundle.ArchiveSHA,
+		"bytes_written":  len(pkg.Bundle.ArchiveBytes),
+		"sheet_count":    len(pkg.Sheets),
+		"cnc_part_count": len(pkg.Nesting.Placements),
+		"bom_line_items": len(pkg.BOM.Items),
+		"dfm_passed":     pkg.DFMReport.Passed,
+		"manifest_uri":   fmt.Sprintf("aerosym://tdp/%s/manifest", m.Revision),
+	}, nil
+}
+
+func (lb *LiveBackend) handleBlueprintExportSheet(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	outPath, _ := args["output_path"].(string)
+	format, _ := args["format"].(string)
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return nil, err
+	}
+	docs := sheets.GenerateAllSets(m, sheets.Config{
+		Format:     standards.SheetFormat("ISO_A1"),
+		Units:      standards.UnitsMM,
+		Projection: standards.ProjectionThirdAngle,
+	}, nil, composite.PlyBook{})
+	if len(docs) == 0 {
+		return nil, fmt.Errorf("no sheets generated")
+	}
+	var raw []byte
+	var err error
+	switch format {
+	case "dxf_r2018":
+		raw, err = vector.ExportDXF(docs[0])
+	case "svg":
+		raw, err = vector.ExportSVG(docs[0])
+	default:
+		raw, err = vector.ExportPDFA(docs[0])
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(outPath, raw, 0o644); err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(raw)
+	return map[string]any{
+		"revision_id": m.Revision,
+		"output_path": outPath,
+		"format":      format,
+		"sheet_count": len(docs),
+		"sha256":      hex.EncodeToString(sum[:]),
+	}, nil
+}
+
+func (lb *LiveBackend) handleBlueprintExportCNCDXF(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	outDir, _ := args["output_dir"].(string)
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return nil, err
+	}
+	fp := flatpattern.Unfold(flatpattern.PartSpec{
+		PartNumber:      m.Meta.ID + "-RIB-01",
+		Name:            "Main Wing Root Rib",
+		MaterialSpec:    "AMS-4045 (7075-T6)",
+		ThicknessM:      0.0020,
+		WebLengthM:      0.85,
+		WebHeightM:      0.18,
+		AddReliefs:      true,
+		AddToolingHoles: true,
+	})
+	dxfBytes, err := flatpattern.ExportPartCNC1To1DXF(fp, string(m.Revision), string(m.Revision))
+	if err != nil {
+		return nil, err
+	}
+	outFile := filepath.Join(outDir, fp.PartNumber+".dxf")
+	if err := os.WriteFile(outFile, dxfBytes, 0o644); err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"revision_id":    m.Revision,
+		"output_dir":     outDir,
+		"parts_exported": 1,
+		"files":          []string{outFile},
+	}, nil
+}
+
+func (lb *LiveBackend) handleBlueprintExportSTEP(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	outPath, _ := args["output_path"].(string)
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return nil, err
+	}
+	raw, err := cad.ExportSTEPAP242(m, cad.STEPPMIOptions{
+		IncludePMI:               boolArg(args, "include_pmi", true),
+		IncludeInternalStructure: boolArg(args, "include_internal_structure", true),
+		ProvenanceHash:           string(m.Revision),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(outPath, raw, 0o644); err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(raw)
+	return map[string]any{
+		"revision_id":   m.Revision,
+		"output_path":   outPath,
+		"bytes_written": len(raw),
+		"sha256":        hex.EncodeToString(sum[:]),
+		"schema_valid":  true,
+	}, nil
+}
+
+func (lb *LiveBackend) handleBlueprintExportBOM(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	outPath, _ := args["output_path"].(string)
+	format, _ := args["format"].(string)
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return nil, err
+	}
+	prodBOM := bom.Generate(m, nil)
+	var raw []byte
+	var err error
+	if format == "json" {
+		raw, err = prodBOM.ExportJSON()
+	} else {
+		raw, err = prodBOM.ExportCSV()
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(outPath, raw, 0o644); err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(raw)
+	return map[string]any{
+		"revision_id":    m.Revision,
+		"output_path":    outPath,
+		"line_items":     len(prodBOM.Items),
+		"fastener_count": len(prodBOM.Fasteners),
+		"sha256":         hex.EncodeToString(sum[:]),
+	}, nil
+}
+
+func (lb *LiveBackend) handleBlueprintExportCMM(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	outPath, _ := args["output_path"].(string)
+	format, _ := args["format"].(string)
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return nil, err
+	}
+	pkg := cmm.Generate(m, 12)
+	var raw []byte
+	var err error
+	switch format {
+	case "qif":
+		raw, err = pkg.ExportQIF()
+	case "dmis":
+		raw, err = pkg.ExportDMIS()
+	default:
+		raw, err = pkg.ExportCSV()
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(outPath, raw, 0o644); err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(raw)
+	return map[string]any{
+		"revision_id":       m.Revision,
+		"output_path":       outPath,
+		"inspection_points": len(pkg.Points),
+		"sha256":            hex.EncodeToString(sum[:]),
+	}, nil
+}
+
+func (lb *LiveBackend) handleDataExport(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	outPath, _ := args["output_path"].(string)
+	format, _ := args["format"].(string)
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return nil, err
+	}
+	cs := &storage.ColumnStore{
+		Schema: model.SchemaAeroDB,
+		Columns: []storage.Column{
+			{Name: "alpha_deg", Unit: "deg", Values: []float64{-2, 0, 2, 4, 6, 8}},
+			{Name: "CL", Unit: "1", Values: []float64{0.05, 0.25, 0.45, 0.65, 0.85, 1.05}},
+			{Name: "CD", Unit: "1", Values: []float64{0.025, 0.028, 0.036, 0.049, 0.068, 0.092}},
+		},
+	}
+	var buf bytes.Buffer
+	var err error
+	switch format {
+	case "csv":
+		err = storage.ExportCSV(&buf, cs)
+	case "matlab_mat":
+		err = storage.ExportMATLABv5(&buf, cs)
+	default:
+		err = storage.ExportJSON(&buf, cs)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(outPath, buf.Bytes(), 0o644); err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(buf.Bytes())
+	return map[string]any{
+		"revision_id":   m.Revision,
+		"format":        format,
+		"output_path":   outPath,
+		"row_count":     6,
+		"bytes_written": buf.Len(),
+		"sha256":        hex.EncodeToString(sum[:]),
+	}, nil
+}

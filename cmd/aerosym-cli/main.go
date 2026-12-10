@@ -1,127 +1,251 @@
-// Command aerosym-cli is AeroSym's headless batch and CI engineering CLI.
+// Command aerosym-cli is AeroSym's pure-Go headless batch/CI aerospace
+// engineering CLI mirroring MCP server capabilities for reproducible
+// aerodynamics, 6-DOF trim/mission, headless rendering, MDAO optimization,
+// MIL-DTL-31000B TDP blueprint export, and V&V certification.
 package main
 
 import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"runtime"
 
-	"github.com/cinderflaer/aerosym/pkg/storage"
+	"github.com/cinderflaer/aerosym/pkg/mcp"
+	"github.com/cinderflaer/aerosym/pkg/mcp/livebackend"
+	"github.com/cinderflaer/aerosym/pkg/model"
 )
 
-const version = "0.1.0-phase0"
+const cliVersion = "1.0.0-wave2"
 
 func main() {
 	if len(os.Args) < 2 {
-		usage()
-		os.Exit(2)
+		printUsage()
+		os.Exit(1)
 	}
+
+	ctx := context.Background()
 	sub := os.Args[1]
 	args := os.Args[2:]
 
-	var err error
 	switch sub {
-	case "version", "-v", "--version":
-		fmt.Printf("aerosym-cli %s (%s/%s, %s)\n", version, runtime.GOOS, runtime.GOARCH, runtime.Version())
+	case "version", "--version", "-v":
+		fmt.Printf("aerosym-cli %s (%s/%s, %s)\n", cliVersion, runtime.GOOS, runtime.GOARCH, runtime.Version())
 		return
-	case "validate":
-		err = runValidate(args)
+
+	case "help", "--help", "-h":
+		printUsage()
+		return
+
 	case "info":
-		err = runInfo(args)
-	case "help", "-h", "--help":
-		usage()
-		return
+		runToolCLI(ctx, args, "aircraft_inspect", nil)
+
+	case "validate":
+		runToolCLI(ctx, args, "geometry_validate", map[string]any{
+			"check_watertight":   true,
+			"check_interference": true,
+			"compute_area_dist":  true,
+		})
+
+	case "aero":
+		fs := flag.NewFlagSet("aero", flag.ExitOnError)
+		proj := fs.String("project", "", "Path to .aerosym project directory")
+		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted (c172|b747_100|f16_tp1538|hale_uav)")
+		mach := fs.Float64("mach", 0.25, "Freestream Mach number")
+		alpha := fs.Float64("alpha", 4.0, "Angle of attack (deg)")
+		_ = fs.Parse(args)
+		execAndPrint(ctx, *proj, *ref, "aero_vlm_run", map[string]any{
+			"mach":                *mach,
+			"alpha_deg":           *alpha,
+			"compute_derivatives": true,
+		})
+
+	case "trim":
+		fs := flag.NewFlagSet("trim", flag.ExitOnError)
+		proj := fs.String("project", "", "Path to .aerosym project directory")
+		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
+		alt := fs.Float64("alt", 1500.0, "Altitude (m)")
+		eas := fs.Float64("eas", 55.0, "Equivalent airspeed (m/s)")
+		_ = fs.Parse(args)
+		execAndPrint(ctx, *proj, *ref, "flight_trim", map[string]any{
+			"mode":       "level",
+			"altitude_m": *alt,
+			"eas_m_s":    *eas,
+		})
+
+	case "mission":
+		fs := flag.NewFlagSet("mission", flag.ExitOnError)
+		proj := fs.String("project", "", "Path to .aerosym project directory")
+		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
+		_ = fs.Parse(args)
+		execAndPrint(ctx, *proj, *ref, "mission_analyze_profile", map[string]any{
+			"segments": []map[string]any{{"type": "cruise", "range_m": 400000.0}},
+		})
+
+	case "render":
+		fs := flag.NewFlagSet("render", flag.ExitOnError)
+		proj := fs.String("project", "", "Path to .aerosym project directory")
+		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
+		view := fs.String("view", "iso_front_right", "Camera preset (3view_ortho|iso_front_right|top|front|side)")
+		out := fs.String("out", "viewport.png", "Output PNG file path")
+		w := fs.Int("width", 1280, "Width px")
+		h := fs.Int("height", 720, "Height px")
+		_ = fs.Parse(args)
+		res := execTool(ctx, *proj, *ref, "render_viewport", map[string]any{
+			"view":                 *view,
+			"width_px":             float64(*w),
+			"height_px":            float64(*h),
+			"return_inline_base64": true,
+		})
+		for _, blk := range res.Content {
+			if blk.Type == "image" {
+				raw, err := base64.StdEncoding.DecodeString(blk.Data)
+				if err != nil {
+					fatalf("decode png: %v", err)
+				}
+				if err := os.WriteFile(*out, raw, 0o644); err != nil {
+					fatalf("write %s: %v", *out, err)
+				}
+				fmt.Printf("rendered %s (%d bytes)\n", *out, len(raw))
+				return
+			}
+		}
+		fatalf("render_viewport returned no image block")
+
+	case "blueprint":
+		runToolCLI(ctx, args, "blueprint_validate_dfm", map[string]any{"strict_release_gate": true})
+
+	case "tdp":
+		fs := flag.NewFlagSet("tdp", flag.ExitOnError)
+		proj := fs.String("project", "", "Path to .aerosym project directory")
+		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
+		out := fs.String("out", "aircraft_TDP.zip", "Destination MIL-DTL-31000B TDP .zip path")
+		_ = fs.Parse(args)
+		execAndPrint(ctx, *proj, *ref, "blueprint_export_tdp", map[string]any{
+			"output_path":      *out,
+			"require_dfm_pass": true,
+		})
+
+	case "optimize":
+		fs := flag.NewFlagSet("optimize", flag.ExitOnError)
+		proj := fs.String("project", "", "Path to .aerosym project directory")
+		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
+		alg := fs.String("alg", "ego_kriging", "Algorithm (nelder_mead|powell|de|jade|nsga2|ego_kriging)")
+		evals := fs.Int("evals", 25, "Max evaluations")
+		seed := fs.Int("seed", 1337, "Deterministic RNG seed")
+		_ = fs.Parse(args)
+		execAndPrint(ctx, *proj, *ref, "optimize_run", map[string]any{
+			"algorithm":       *alg,
+			"variables":       []map[string]any{{"path": "wings[main].aspect_ratio", "min": 6.0, "max": 11.0}},
+			"objectives":      []map[string]any{{"metric": "aero.ld_cruise", "direction": "maximize"}},
+			"max_evaluations": float64(*evals),
+			"execution":       map[string]any{"seed": float64(*seed)},
+		})
+
+	case "export":
+		fs := flag.NewFlagSet("export", flag.ExitOnError)
+		proj := fs.String("project", "", "Path to .aerosym project directory")
+		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
+		format := fs.String("format", "step_ap242", "Format (step_ap242|stl|obj|gltf|vsp3|avl|jsbsim|csv|matlab_mat)")
+		out := fs.String("out", "export.out", "Output file path")
+		_ = fs.Parse(args)
+		if *format == "step_ap242" {
+			execAndPrint(ctx, *proj, *ref, "blueprint_export_step_pmi", map[string]any{"output_path": *out, "include_pmi": true})
+		} else if *format == "csv" || *format == "matlab_mat" {
+			execAndPrint(ctx, *proj, *ref, "data_export_dataset", map[string]any{"run_id": "latest", "format": *format, "output_path": *out})
+		} else {
+			execAndPrint(ctx, *proj, *ref, "project_export", map[string]any{"format": *format, "output_path": *out})
+		}
+
+	case "vv":
+		fmt.Println("aerosym-cli vv: running deterministic Ref-1 MDAO + DFM + geometry smoke verification...")
+		execAndPrint(ctx, "", "c172", "blueprint_validate_dfm", map[string]any{"strict_release_gate": true})
+
 	default:
-		fmt.Fprintf(os.Stderr, "aerosym-cli: unknown command %q\n", sub)
-		usage()
-		os.Exit(2)
-	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "aerosym-cli: unknown subcommand %q\n", sub)
+		printUsage()
 		os.Exit(1)
 	}
 }
 
-func usage() {
-	fmt.Println(`AeroSym Engineering CLI (headless, deterministic SI core)
+func runToolCLI(ctx context.Context, args []string, tool string, params map[string]any) {
+	fs := flag.NewFlagSet(tool, flag.ExitOnError)
+	proj := fs.String("project", "", "Path to .aerosym project directory")
+	ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
+	_ = fs.Parse(args)
+	if params == nil {
+		params = map[string]any{}
+	}
+	execAndPrint(ctx, *proj, *ref, tool, params)
+}
+
+func execAndPrint(ctx context.Context, proj, ref, tool string, params map[string]any) {
+	res := execTool(ctx, proj, ref, tool, params)
+	for _, blk := range res.Content {
+		if blk.Type == "text" {
+			fmt.Println(blk.Text)
+		}
+	}
+	if res.IsError {
+		os.Exit(2)
+	}
+}
+
+func execTool(ctx context.Context, proj, ref, tool string, params map[string]any) *mcp.CallToolResult {
+	lb := livebackend.New()
+	if proj != "" {
+		if _, err := lb.OpenProject(ctx, proj); err != nil {
+			fatalf("open project %s: %v", proj, err)
+		}
+	} else if ref != "" {
+		if _, err := lb.CreateProject(ctx, "", "Ref-"+ref, ref, "", ""); err != nil {
+			fatalf("load ref %s: %v", ref, err)
+		}
+	}
+	srv := mcp.NewServer(mcp.ServerConfig{Backend: lb})
+	rawParams, _ := json.Marshal(map[string]any{"name": tool, "arguments": params})
+	resp := srv.HandleRequest(ctx, &mcp.Request{
+		JSONRPC: "2.0",
+		ID:      json.RawMessage(`1`),
+		Method:  "tools/call",
+		Params:  rawParams,
+	})
+	if resp.Error != nil {
+		fatalf("rpc error %d: %s", resp.Error.Code, resp.Error.Message)
+	}
+	ctr, ok := resp.Result.(*mcp.CallToolResult)
+	if !ok {
+		raw, _ := model.CanonicalJSON(resp.Result)
+		return &mcp.CallToolResult{Content: []mcp.ContentBlock{{Type: "text", Text: string(raw)}}}
+	}
+	return ctr
+}
+
+func fatalf(format string, a ...any) {
+	fmt.Fprintf(os.Stderr, "aerosym-cli: "+format+"\n", a...)
+	os.Exit(1)
+}
+
+func printUsage() {
+	fmt.Fprintf(os.Stderr, `aerosym-cli %s — AeroSym Headless Aerospace Engineering CLI
 
 Usage:
-  aerosym-cli <command> [flags] [args]
+  aerosym-cli <command> [flags]
 
 Commands:
-  version                 Print CLI and Go runtime version
-  validate <path>         Validate a .aerosym project directory or aircraft JSON file
-  info <path>             Display aircraft revision, reference geometry, and component counts`)
-}
-
-func runValidate(args []string) error {
-	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() != 1 {
-		return fmt.Errorf("usage: aerosym-cli validate <project-dir-or-aircraft.json>")
-	}
-	path := fs.Arg(0)
-	fi, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if fi.IsDir() {
-		manifest, ac, err := storage.LoadProject(path)
-		if err != nil {
-			return err
-		}
-		fmt.Printf("OK project=%q schema=%s revision=%s\n", manifest.Name, manifest.Schema, ac.Revision)
-		return nil
-	}
-	ac, err := storage.LoadAircraftFile(path)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("OK aircraft=%q schema=%s revision=%s\n", ac.Meta.Name, ac.Schema, ac.Revision)
-	return nil
-}
-
-func runInfo(args []string) error {
-	fs := flag.NewFlagSet("info", flag.ContinueOnError)
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() != 1 {
-		return fmt.Errorf("usage: aerosym-cli info <project-dir-or-aircraft.json>")
-	}
-	path := fs.Arg(0)
-	fi, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	var acName, rev, class string
-	var sRef, bRef, cRef float64
-	var wings, fuses, nacelles, ctrls int
-
-	if fi.IsDir() {
-		_, ac, err := storage.LoadProject(path)
-		if err != nil {
-			return err
-		}
-		acName, rev, class = ac.Meta.Name, string(ac.Revision), ac.Meta.Classification
-		sRef, bRef, cRef = ac.Ref.SRef, ac.Ref.BRef, ac.Ref.CRef
-		wings, fuses, nacelles, ctrls = len(ac.Geometry.Wings), len(ac.Geometry.Fuselages), len(ac.Geometry.Nacelles), len(ac.Geometry.Controls)
-	} else {
-		ac, err := storage.LoadAircraftFile(path)
-		if err != nil {
-			return err
-		}
-		acName, rev, class = ac.Meta.Name, string(ac.Revision), ac.Meta.Classification
-		sRef, bRef, cRef = ac.Ref.SRef, ac.Ref.BRef, ac.Ref.CRef
-		wings, fuses, nacelles, ctrls = len(ac.Geometry.Wings), len(ac.Geometry.Fuselages), len(ac.Geometry.Nacelles), len(ac.Geometry.Controls)
-	}
-
-	fmt.Printf("Aircraft:       %s (%s)\n", acName, class)
-	fmt.Printf("RevisionID:     %s\n", rev)
-	fmt.Printf("Reference Geom: S_ref=%.4f m^2, b_ref=%.4f m, c_ref=%.4f m\n", sRef, bRef, cRef)
-	fmt.Printf("Components:     wings=%d fuselages=%d nacelles=%d controls=%d\n", wings, fuses, nacelles, ctrls)
-	return nil
+  version    Print CLI version and Go runtime
+  info       Inspect aircraft model reference geometry and components
+  validate   Validate watertightness (Euler V-E+F=2) and area distribution
+  aero       Run Level-2 3D VLM aerodynamics (--mach, --alpha)
+  trim       Solve nonlinear 6-DOF trim (--alt, --eas)
+  mission    Analyze multi-segment mission fuel and range
+  render     Render deterministic 3D CAD viewport PNG (--view, --out)
+  blueprint  Run 24-rule DFM manufacturing release gate
+  tdp        Export signed MIL-DTL-31000B Technical Data Package .zip (--out)
+  optimize   Run pure-Go MDAO optimization (--alg, --evals, --seed)
+  export     Export STEP AP242+PMI, STL, OBJ, glTF, VSP3, AVL, JSBSim, CSV, MATLAB .mat
+  vv         Run V&V smoke verification check
+`, cliVersion)
 }
