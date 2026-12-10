@@ -82,9 +82,9 @@ func TestExportModelTDP_Ref1C172_And_Ref3F16_CoupledE2E(t *testing.T) {
 					tc.name, len(res1.Sizing.Spars), len(res1.Sizing.FastenerJoints))
 			}
 
-			// 4. Verify all 7 production sheet sets and MIL-DTL-31000B archive contents.
-			if len(res1.Package.Sheets) != 7 {
-				t.Fatalf("%s expected 7 sheet sets, got %d", tc.name, len(res1.Package.Sheets))
+			// 4. Verify all 8 production sheet sets and MIL-DTL-31000B archive contents.
+			if len(res1.Package.Sheets) != 8 {
+				t.Fatalf("%s expected 8 sheet sets, got %d", tc.name, len(res1.Package.Sheets))
 			}
 			zr, err := zip.NewReader(bytes.NewReader(res1.Bundle.ArchiveBytes), int64(len(res1.Bundle.ArchiveBytes)))
 			if err != nil {

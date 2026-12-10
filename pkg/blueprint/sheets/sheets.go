@@ -1,11 +1,13 @@
-// Package sheets generates all 7 complete aerospace production drawing sets
+// Package sheets generates all 8 complete aerospace production drawing sets
 // (GA, Master Loft/OML, Primary Structure, 1:1 CNC Flat-Patterns, Composite
-// Ply-Book, Kinematics/ICDs, and Systems Routing) with zero manual touchups.
+// Ply-Book, Kinematics/ICDs, Systems Routing, and Exterior Finish/Paint/RAM/Livery)
+// with zero manual touchups.
 package sheets
 
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/cinderflaer/aerosym/pkg/blueprint/composite"
 	"github.com/cinderflaer/aerosym/pkg/blueprint/flatpattern"
@@ -13,6 +15,8 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/blueprint/layout"
 	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
 	"github.com/cinderflaer/aerosym/pkg/blueprint/vector"
+	"github.com/cinderflaer/aerosym/pkg/livery"
+	"github.com/cinderflaer/aerosym/pkg/materials"
 	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
 )
@@ -25,6 +29,7 @@ type Config struct {
 	ReleaseStatus  standards.ReleaseStatus
 	ProvenanceHash string
 	DFMSummary     string
+	Livery         *livery.LiverySpec
 }
 
 // BuildAircraftScene constructs a 3D wireframe + occluding-surface Scene3D
@@ -168,7 +173,7 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 	return sc
 }
 
-// GenerateAllSets builds all 7 aerospace production drawing sets for an AircraftModel.
+// GenerateAllSets builds all 8 aerospace production drawing sets for an AircraftModel.
 func GenerateAllSets(m *model.AircraftModel, cfg Config, flatParts []flatpattern.FlatPattern, plyBook composite.PlyBook) []*vector.SheetDocument {
 	if cfg.Format == "" {
 		cfg.Format = standards.FormatISOA1
@@ -212,7 +217,7 @@ func GenerateAllSets(m *model.AircraftModel, cfg Config, flatParts []flatpattern
 			MaterialSpec:   matl,
 			FinishSpec:     "MIL-A-8625 TYPE II + MIL-PRF-23377",
 			SheetNumber:    set,
-			TotalSheets:    7,
+			TotalSheets:    8,
 			RevisionID:     string(m.Revision),
 			ProvenanceHash: cfg.ProvenanceHash,
 			DFMSummary:     cfg.DFMSummary,
@@ -228,6 +233,7 @@ func GenerateAllSets(m *model.AircraftModel, cfg Config, flatParts []flatpattern
 		buildSet5CompositePlyBook(m, cfg, baseTB(5, "COMPOSITE PLY-BOOK & AUTOCLAVE LAYUP PACK", "57"), plyBook),
 		buildSet6KinematicsICD(m, cfg, baseTB(6, "MECHANICAL KINEMATICS & INTERFACE CONTROL (ICD)", "27")),
 		buildSet7SystemsRouting(m, cfg, baseTB(7, "SYSTEMS INSTALLATION, FUEL & HARNESS ROUTING", "24")),
+		buildSet8ExteriorLivery(m, scene, cfg, baseTB(8, "EXTERIOR FINISH, PAINT, RAM & LIVERY MARKING SPECIFICATION", "11")),
 	}
 }
 
@@ -462,6 +468,103 @@ func buildSet7SystemsRouting(m *model.AircraftModel, cfg Config, tb standards.Ti
 	}
 	for i, n := range notes {
 		occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: x0 + 15, Y: y1 - 36 - float64(i)*9.0}, 2.5, vector.AlignLeft, n)
+	}
+	return doc
+}
+
+func buildSet8ExteriorLivery(m *model.AircraftModel, scene hlr.Scene3D, cfg Config, tb standards.TitleBlockData) *vector.SheetDocument {
+	liv := livery.DefaultForAircraft(m)
+	if cfg.Livery != nil {
+		liv = cfg.Livery.Clone()
+	}
+
+	topSegs := hlr.ProjectWithHLR(scene, hlr.StandardCamera(hlr.ViewTop), 4)
+	sideSegs := hlr.ProjectWithHLR(scene, hlr.StandardCamera(hlr.ViewSide), 4)
+	frontSegs := hlr.ProjectWithHLR(scene, hlr.StandardCamera(hlr.ViewFront), 4)
+
+	bbTop := hlr.BBoxOfSegments(topSegs)
+	spec := standards.GetSheetSpec(cfg.Format)
+	x0, y0, x1, y1 := spec.PrintableRect()
+	modelW := math.Max(1.0, bbTop.MaxX-bbTop.MinX)
+	modelH := math.Max(1.0, bbTop.MaxY-bbTop.MinY)
+	scale := layout.SelectPreferredScale(modelW, modelH, (x1-x0)*0.40, (y1-y0)*0.36)
+	tb.ScaleLabel = standards.FormatScale(scale)
+	tb.FinishSpec = "MIL-PRF-85285 / AMS-STD-595 / LO RAM SPEC"
+
+	doc := vector.NewSheetDocument("SET08-LIV-001", 8, cfg.Format, tb)
+	occ := &layout.OccupancyIndex{}
+
+	// 3-view exterior marking & paint callout layout.
+	topOrg := math3d.Vec2{X: x0 + 55 - bbTop.MinX*1000*scale, Y: y0 + (y1-y0)*0.72}
+	sideOrg := math3d.Vec2{X: topOrg.X, Y: y0 + (y1-y0)*0.34}
+	frontOrg := math3d.Vec2{X: x0 + (x1-x0)*0.56, Y: sideOrg.Y}
+
+	hlr.RenderSegmentsToSheet(doc, topSegs, topOrg, scale)
+	hlr.RenderSegmentsToSheet(doc, sideSegs, sideOrg, scale)
+	hlr.RenderSegmentsToSheet(doc, frontSegs, frontOrg, scale)
+
+	occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: x0 + 15, Y: y1 - 12}, 3.2, vector.AlignLeft,
+		fmt.Sprintf("EXTERIOR FINISH, PAINT, RAM & LIVERY SPEC: %s", strings.ToUpper(liv.Name)))
+	occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: x0 + 55, Y: y0 + (y1-y0)*0.90}, 2.8, vector.AlignLeft, "TOP PLANFORM MARKING & RAM ZONES (FS/BL)")
+	occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: x0 + 55, Y: y0 + (y1-y0)*0.49}, 2.8, vector.AlignLeft, "PORT ELEVATION LIVERY & TAIL SERIAL (FS/WL)")
+	occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: x0 + (x1-x0)*0.50, Y: y0 + (y1-y0)*0.49}, 2.8, vector.AlignLeft, "FRONT VIEW RAM/RADOME ZONES (BL/WL)")
+
+	// Right-side column: Exterior Finish Notes, RAM Zone Boundaries & Material Schedule.
+	colX := x0 + (x1-x0)*0.56
+	curY := y1 - 28.0
+	headerLines := []string{
+		fmt.Sprintf("LIVERY SCHEME: %s (%s)", strings.ToUpper(liv.Name), strings.ToUpper(liv.BaseScheme)),
+		fmt.Sprintf("TAIL NUMBER: %s   UNIT/OPERATOR: %s", nonEmpty(liv.TailNumber, "TBD"), nonEmpty(liv.AirlineOrSquadron, "AEROSYM")),
+		"FINISH STD: MIL-PRF-85285 TOPCOAT OVER MIL-PRF-23377 PRIMER; COLOR PER AMS-STD-595.",
+		"RAM ZONES: NOSE RADOME FS 0-13% QUARTZ DIELECTRIC | CANOPY FS 18-36% ITO GOLD | AFT DECK FS 88-100% TI-6AL-4V.",
+	}
+	for _, line := range headerLines {
+		occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: colX, Y: curY}, 2.2, vector.AlignLeft, line)
+		curY -= 6.5
+	}
+
+	curY -= 4.0
+	occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: colX, Y: curY}, 2.3, vector.AlignLeft, "COMPONENT COATING & MATERIAL SCHEDULE:")
+	curY -= 6.0
+	compOrder := []string{"fuselage", "main_wing", "hstab", "vstab", "canopy", "radome", "aft_deck"}
+	for _, role := range compOrder {
+		matID := liv.ComponentMaterials[role]
+		mat, ok := materials.Lookup(matID)
+		if !ok {
+			mat = materials.DefaultForComponent(role, m.Meta.Classification)
+		}
+		line := fmt.Sprintf("%-10s | %-10s | %-26s | RAM=%s",
+			strings.ToUpper(role), mat.AMS595ColorCode, strings.ToUpper(mat.AMSSpec), mat.RAMClass)
+		occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: colX, Y: curY}, 2.0, vector.AlignLeft, line)
+		curY -= 5.8
+	}
+
+	// Bottom-left Decal & Marking Placement Coordinate Schedule (FS/BL/WL).
+	decX := x0 + 15.0
+	decY := y0 + 108.0
+	occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: decX, Y: decY}, 2.4, vector.AlignLeft,
+		"DECAL & MARKING PLACEMENT SCHEDULE (CAD DATUM FS / BL / WL METERS):")
+	decY -= 6.2
+	for i, d := range liv.Decals {
+		if i >= 8 {
+			break
+		}
+		mirrorStr := "SINGLE"
+		if d.MirrorLR {
+			mirrorStr = "MIRROR L/R"
+		}
+		extra := ""
+		if d.Text != "" {
+			extra = fmt.Sprintf(" TEXT=%q", d.Text)
+		} else if len(d.CustomPNG) > 0 {
+			extra = fmt.Sprintf(" LOGO_PNG=%dB", len(d.CustomPNG))
+		}
+		line := fmt.Sprintf("%-18s | %-20s | %-13s | FS %.2f BL %.2f WL %.2f | %.2fX%.2fM | %s%s",
+			strings.ToUpper(d.ID), strings.ToUpper(d.Kind), strings.ToUpper(d.Surface),
+			d.AnchorCAD.X, d.AnchorCAD.Y, d.AnchorCAD.Z,
+			d.SizeM[0], d.SizeM[1], mirrorStr, extra)
+		occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: decX, Y: decY}, 2.0, vector.AlignLeft, line)
+		decY -= 5.8
 	}
 	return doc
 }

@@ -14,7 +14,9 @@ import (
 	"math"
 	"runtime"
 	"sync"
+	"sync/atomic"
 
+	"github.com/cinderflaer/aerosym/pkg/livery"
 	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/render/camera"
 	"github.com/cinderflaer/aerosym/pkg/render/colormap"
@@ -47,11 +49,12 @@ type Options struct {
 
 // Framebuffer holds the rendered RGBA image, IEEE-754 depth buffer, and R32_UINT picking buffer.
 type Framebuffer struct {
-	Image   *image.RGBA
-	Depth   []float32
-	PickIDs []uint32
-	Width   int
-	Height  int
+	Image          *image.RGBA
+	Depth          []float32
+	PickIDs        []uint32
+	Width          int
+	Height         int
+	DecalHitPixels int
 }
 
 // NewFramebuffer allocates a Framebuffer of exact physical dimensions (w, h).
@@ -80,16 +83,31 @@ func (fb *Framebuffer) PickAt(x, y int) (uint32, uint32) {
 }
 
 type projTri struct {
-	sx0, sy0, sz0 float32
-	sx1, sy1, sz1 float32
-	sx2, sy2, sz2 float32
-	c0, c1, c2    color.RGBA
-	pickID        uint32
-	minX, minY    int
-	maxX, maxY    int
-	wireframe     bool
-	alpha         float32
-	wireColor     color.RGBA
+	sx0, sy0, sz0       float32
+	sx1, sy1, sz1       float32
+	sx2, sy2, sz2       float32
+	c0, c1, c2          color.RGBA
+	pickID              uint32
+	minX, minY          int
+	maxX, maxY          int
+	wireframe           bool
+	alpha               float32
+	wireColor           color.RGBA
+	p0x, p0y, p0z       float32
+	p1x, p1y, p1z       float32
+	p2x, p2y, p2z       float32
+	invW0, invW1, invW2 float32
+	nx, ny, nz          float32
+	compName            string
+	useLivery           bool
+}
+
+type liveryRenderCtx struct {
+	liv  *livery.LiverySpec
+	bbox math3d.BBox3
+	eyeX float32
+	eyeY float32
+	eyeZ float32
 }
 
 // Render rasterizes s into fb deterministically.
@@ -106,8 +124,21 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 
 	// 1. Project & shade primary mesh triangles
 	var tris []projTri
+	var lctx liveryRenderCtx
+	if s.Livery != nil && opts.Shading == ShadingMatte {
+		eye := opts.Camera.Eye()
+		lctx = liveryRenderCtx{
+			liv:  s.Livery,
+			eyeX: float32(eye.X),
+			eyeY: float32(eye.Y),
+			eyeZ: float32(eye.Z),
+		}
+		if s.Primary != nil {
+			lctx.bbox = s.Primary.BBox
+		}
+	}
 	if s.Primary != nil && s.Primary.TriangleCount() > 0 {
-		tris = projectMesh(s.Primary, s.Aero, s.SelectedComp, vp, w, h, opts, lut, false)
+		tris = projectMesh(s.Primary, s.Aero, s.SelectedComp, s.Livery, s.CompNames, vp, w, h, opts, lut, false)
 	}
 
 	// 2. Project vortex sheet quads (translucent wake)
@@ -128,11 +159,11 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 
 	// 4. Project AI-proposed Ghost Diff mesh (translucent violet wireframe)
 	if s.Ghost != nil && s.Ghost.TriangleCount() > 0 {
-		tris = append(tris, projectMesh(s.Ghost, nil, 0, vp, w, h, opts, lut, true)...)
+		tris = append(tris, projectMesh(s.Ghost, nil, 0, nil, nil, vp, w, h, opts, lut, true)...)
 	}
 
 	// 5. Tile-binned parallel deterministic rasterization (32x32 tiles)
-	rasterizeTiles(fb, tris)
+	rasterizeTiles(fb, tris, lctx)
 
 	// 5a. Subtle 3D CAD Ground Reference Grid below aircraft (depth-tested against mesh)
 	if s.Primary != nil && !s.Primary.BBox.IsEmpty() {
@@ -166,6 +197,7 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 }
 
 func clearBackground(fb *Framebuffer, dark bool) {
+	fb.DecalHitPixels = 0
 	w, h := fb.Width, fb.Height
 	pix := fb.Image.Pix
 	stride := fb.Image.Stride
@@ -201,6 +233,8 @@ func projectMesh(
 	m *scene.MeshBuffer,
 	aero *scene.AeroOverlay,
 	selectedComp uint32,
+	liv *livery.LiverySpec,
+	compNames map[uint32]string,
 	vp camera.Mat4,
 	w, h int,
 	opts Options,
@@ -403,6 +437,12 @@ func projectMesh(
 			pid = pick.EncodePickID(compID, panelID)
 		}
 
+		useLiv := !isGhost && liv != nil && opts.Shading == ShadingMatte && !(selectedComp != 0 && compID == selectedComp)
+		var compName string
+		if useLiv && compNames != nil {
+			compName = compNames[compID]
+		}
+
 		out = append(out, projTri{
 			sx0: sx0, sy0: sy0, sz0: sz0,
 			sx1: sx1, sy1: sy1, sz1: sz1,
@@ -414,6 +454,13 @@ func projectMesh(
 			wireframe: wire,
 			alpha:     alpha,
 			wireColor: wireCol,
+			p0x: p0x, p0y: p0y, p0z: p0z,
+			p1x: p1x, p1y: p1y, p1z: p1z,
+			p2x: p2x, p2y: p2y, p2z: p2z,
+			invW0: 1.0 / c0w, invW1: 1.0 / c1w, invW2: 1.0 / c2w,
+			nx: nx, ny: ny, nz: nz,
+			compName:  compName,
+			useLivery: useLiv,
 		})
 	}
 	return out
@@ -618,7 +665,7 @@ func drawMachConeWireframe(fb *Framebuffer, mc scene.MachCone, maxLen float32, v
 	}
 }
 
-func rasterizeTiles(fb *Framebuffer, tris []projTri) {
+func rasterizeTiles(fb *Framebuffer, tris []projTri, lctx liveryRenderCtx) {
 	if len(tris) == 0 {
 		return
 	}
@@ -646,11 +693,13 @@ func rasterizeTiles(fb *Framebuffer, tris []projTri) {
 	if workers > numTiles {
 		workers = numTiles
 	}
+	var totalDecalHits atomic.Int64
 	var wg sync.WaitGroup
 	wg.Add(workers)
 	for wi := 0; wi < workers; wi++ {
 		go func(workerID int) {
 			defer wg.Done()
+			var localHits int64
 			for tileID := workerID; tileID < numTiles; tileID += workers {
 				list := bins[tileID]
 				if len(list) == 0 {
@@ -663,22 +712,26 @@ func rasterizeTiles(fb *Framebuffer, tris []projTri) {
 				xEnd := min(fb.Width-1, xStart+tileSize-1)
 				yEnd := min(fb.Height-1, yStart+tileSize-1)
 				for _, ti := range list {
-					rasterTriInTile(fb, &tris[ti], xStart, yStart, xEnd, yEnd)
+					localHits += rasterTriInTile(fb, &tris[ti], xStart, yStart, xEnd, yEnd, lctx)
 				}
+			}
+			if localHits > 0 {
+				totalDecalHits.Add(localHits)
 			}
 		}(wi)
 	}
 	wg.Wait()
+	fb.DecalHitPixels = int(totalDecalHits.Load())
 }
 
 func edgeFn(ax, ay, bx, by, px, py float32) float32 {
 	return (px-ax)*(by-ay) - (py-ay)*(bx-ax)
 }
 
-func rasterTriInTile(fb *Framebuffer, tr *projTri, x0, y0, x1, y1 int) {
+func rasterTriInTile(fb *Framebuffer, tr *projTri, x0, y0, x1, y1 int, lctx liveryRenderCtx) int64 {
 	area := edgeFn(tr.sx0, tr.sy0, tr.sx1, tr.sy1, tr.sx2, tr.sy2)
 	if abs32(area) < 1e-4 {
-		return
+		return 0
 	}
 	invArea := 1.0 / area
 	minX := max(x0, tr.minX)
@@ -689,6 +742,7 @@ func rasterTriInTile(fb *Framebuffer, tr *projTri, x0, y0, x1, y1 int) {
 	pix := fb.Image.Pix
 	stride := fb.Image.Stride
 	w := fb.Width
+	var decalHits int64
 
 	for y := minY; y <= maxY; y++ {
 		py := float32(y) + 0.5
@@ -707,6 +761,13 @@ func rasterTriInTile(fb *Framebuffer, tr *projTri, x0, y0, x1, y1 int) {
 				continue
 			}
 			col := tr.c0
+			if tr.useLivery && lctx.liv != nil {
+				var hit bool
+				col, hit = shadeLiveryPixel(tr, w0, w1, w2, lctx)
+				if hit {
+					decalHits++
+				}
+			}
 			if tr.wireframe && (w0 < 0.03 || w1 < 0.03 || w2 < 0.03) {
 				col = tr.wireColor
 			}
@@ -729,6 +790,100 @@ func rasterTriInTile(fb *Framebuffer, tr *projTri, x0, y0, x1, y1 int) {
 			}
 		}
 	}
+	return decalHits
+}
+
+func shadeLiveryPixel(tr *projTri, w0, w1, w2 float32, lctx liveryRenderCtx) (color.RGBA, bool) {
+	// Perspective-correct 3D CAD position interpolation for warp-free decal projection.
+	pw0 := w0 * tr.invW0
+	pw1 := w1 * tr.invW1
+	pw2 := w2 * tr.invW2
+	pSum := pw0 + pw1 + pw2
+	var bw0, bw1, bw2 float32
+	if pSum > 1e-9 {
+		invSum := 1.0 / pSum
+		bw0, bw1, bw2 = pw0*invSum, pw1*invSum, pw2*invSum
+	} else {
+		bw0, bw1, bw2 = w0, w1, w2
+	}
+	px := bw0*tr.p0x + bw1*tr.p1x + bw2*tr.p2x
+	py := bw0*tr.p0y + bw1*tr.p1y + bw2*tr.p2y
+	pz := bw0*tr.p0z + bw1*tr.p1z + bw2*tr.p2z
+
+	albedo, metallic, roughness, hit := livery.SampleLiveryAt(
+		lctx.liv,
+		tr.compName,
+		math3d.Vec3{X: float64(px), Y: float64(py), Z: float64(pz)},
+		math3d.Vec3{X: float64(tr.nx), Y: float64(tr.ny), Z: float64(tr.nz)},
+		lctx.bbox,
+	)
+
+	// Dual-hemisphere studio PBR metallic/roughness Blinn-Phong + Fresnel shading.
+	const (
+		lx0, ly0, lz0 float32 = -0.4513, 0.5516, 0.7021
+		lx1, ly1, lz1 float32 = 0.7171, -0.5976, -0.3586
+	)
+	nx, ny, nz := tr.nx, tr.ny, tr.nz
+	vx, vy, vz := lctx.eyeX-px, lctx.eyeY-py, lctx.eyeZ-pz
+	vLen := float32(math.Sqrt(float64(vx*vx + vy*vy + vz*vz)))
+	if vLen > 1e-6 {
+		invV := 1.0 / vLen
+		vx, vy, vz = vx*invV, vy*invV, vz*invV
+	} else {
+		vx, vy, vz = 0, 0, 1
+	}
+	ndotv := clamp01(nx*vx + ny*vy + nz*vz)
+	diff0 := max32(0, nx*lx0+ny*ly0+nz*lz0)
+	diff1 := max32(0, nx*lx1+ny*ly1+nz*lz1)
+	hemi := 0.5 + 0.5*nz
+
+	kd := 1.0 - 0.58*metallic
+	diffTerm := clamp01(0.20+0.14*hemi+0.62*diff0+0.18*diff1) * kd
+
+	// Specular Blinn-Phong with roughness-controlled exponent
+	rClamped := roughness
+	if rClamped < 0.10 {
+		rClamped = 0.10
+	}
+	if rClamped > 0.96 {
+		rClamped = 0.96
+	}
+	shininess := float64(2.0/(rClamped*rClamped) - 2.0)
+	if shininess > 128.0 {
+		shininess = 128.0
+	}
+	hx, hy, hz := lx0+vx, ly0+vy, lz0+vz
+	hLen := float32(math.Sqrt(float64(hx*hx + hy*hy + hz*hz)))
+	var spec float32
+	if hLen > 1e-6 {
+		ndoth := max32(0, (nx*hx+ny*hy+nz*hz)/hLen)
+		if ndoth > 1e-4 {
+			spec = float32(math.Pow(float64(ndoth), shininess))
+		}
+	}
+	specStrength := (0.28 + 0.72*(1.0-rClamped)) * (0.45 + 0.85*metallic)
+
+	// Schlick Fresnel rim
+	oneMinusV := 1.0 - ndotv
+	fresnelPow := oneMinusV * oneMinusV * oneMinusV * oneMinusV
+	f0 := 0.04 + 0.52*metallic
+	fresnel := (f0 + (1.0-f0)*fresnelPow) * (0.35 + 0.45*(1.0-rClamped))
+
+	ar, ag, ab := float32(albedo.R), float32(albedo.G), float32(albedo.B)
+	specR := 255.0*(1.0-metallic) + ar*metallic
+	specG := 255.0*(1.0-metallic) + ag*metallic
+	specB := 255.0*(1.0-metallic) + ab*metallic
+
+	outR := ar*diffTerm + specR*spec*specStrength + (170.0*(1.0-metallic)+ar*metallic)*fresnel*0.35
+	outG := ag*diffTerm + specG*spec*specStrength + (185.0*(1.0-metallic)+ag*metallic)*fresnel*0.35
+	outB := ab*diffTerm + specB*spec*specStrength + (205.0*(1.0-metallic)+ab*metallic)*fresnel*0.35
+
+	return color.RGBA{
+		R: clampU8f(outR),
+		G: clampU8f(outG),
+		B: clampU8f(outB),
+		A: 255,
+	}, hit
 }
 
 func drawStreamlines(fb *Framebuffer, sl *scene.StreamlineSet, vp camera.Mat4, lut *colormap.LUT) {

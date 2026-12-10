@@ -18,6 +18,7 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
 	"github.com/cinderflaer/aerosym/pkg/blueprint/tdp"
 	"github.com/cinderflaer/aerosym/pkg/blueprint/vector"
+	"github.com/cinderflaer/aerosym/pkg/livery"
 	"github.com/cinderflaer/aerosym/pkg/model"
 )
 
@@ -31,6 +32,7 @@ type TDPConfig struct {
 	FastenerJoints       []bom.FastenerJointInput
 	WindTunnelScale      float64
 	SigningKey           ed25519.PrivateKey
+	Livery               *livery.LiverySpec
 }
 
 // TDPPackage is the complete in-memory and archived production TDP output.
@@ -137,7 +139,7 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 	}
 	dfmReport := dfm.Validate(auditIn, cfg.AllowPrototypeWaiver)
 
-	// 5. Generate all 7 Production Sheet Sets.
+	// 5. Generate all 8 Production Sheet Sets (including Set 8 Exterior Finish & Livery).
 	sheetDocs := sheets.GenerateAllSets(m, sheets.Config{
 		Format:         cfg.SheetFormat,
 		Units:          cfg.Units,
@@ -145,6 +147,7 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 		ReleaseStatus:  dfmReport.ReleaseStatus,
 		ProvenanceHash: string(prov),
 		DFMSummary:     dfmReport.SummaryLine(),
+		Livery:         cfg.Livery,
 	}, flatParts, plyBook)
 
 	// 6. CMM Inspection Pack.

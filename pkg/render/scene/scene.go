@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"math"
 
+	"github.com/cinderflaer/aerosym/pkg/livery"
 	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
 )
@@ -118,6 +119,38 @@ type Scene struct {
 	MachCones    []MachCone
 	Markers      []Marker
 	SelectedComp uint32
+	Livery       *livery.LiverySpec // Optional exterior materials, paint scheme & decals
+	CompNames    map[uint32]string  // Optional componentID -> role/name map for livery lookup
+}
+
+// BuildComponentNames returns the componentID -> role/name mapping matching
+// BuildAircraftPreviewMesh so swrast can resolve per-component materials & decals.
+func BuildComponentNames(m *model.AircraftModel) map[uint32]string {
+	out := make(map[uint32]string)
+	if m == nil {
+		return out
+	}
+	compID := uint32(1)
+	for _, f := range m.Geometry.Fuselages {
+		name := f.ID
+		if name == "" {
+			name = "fuselage"
+		}
+		out[compID] = name
+		compID++
+	}
+	for _, w := range m.Geometry.Wings {
+		name := w.Role
+		if name == "" {
+			name = w.ID
+		}
+		if name == "" {
+			name = "main_wing"
+		}
+		out[compID] = name
+		compID++
+	}
+	return out
 }
 
 // BuildAircraftPreviewMesh constructs a clean, watertight 3D CAD preview mesh

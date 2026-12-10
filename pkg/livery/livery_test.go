@@ -1,0 +1,221 @@
+package livery_test
+
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
+	"testing"
+
+	"github.com/cinderflaer/aerosym/pkg/livery"
+	"github.com/cinderflaer/aerosym/pkg/materials"
+	"github.com/cinderflaer/aerosym/pkg/math3d"
+	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
+	"github.com/cinderflaer/aerosym/pkg/refdata"
+	"github.com/cinderflaer/aerosym/pkg/render/camera"
+	"github.com/cinderflaer/aerosym/pkg/render/scene"
+	"github.com/cinderflaer/aerosym/pkg/render/swrast"
+)
+
+func makeSyntheticLogoPNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+	// Bold emerald & gold aerospace chevron logo on transparent background.
+	for y := 8; y < 56; y++ {
+		for x := 8; x < 56; x++ {
+			dx := x - 32
+			dy := y - 32
+			if dx*dx+dy*dy <= 22*22 {
+				col := color.NRGBA{R: 16, G: 185, B: 129, A: 255}
+				if dy > -6 && dy < 6 {
+					col = color.NRGBA{R: 250, G: 204, B: 21, A: 255}
+				}
+				img.SetNRGBA(x, y, col)
+			}
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode synthetic logo png: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func countNonTransparentPixels(img *image.RGBA) int {
+	b := img.Bounds()
+	n := 0
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if img.RGBAAt(x, y).A > 16 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func TestPresetsValidAndComplete(t *testing.T) {
+	presets := livery.Presets()
+	if len(presets) != 6 {
+		t.Fatalf("expected 6 built-in livery presets, got %d", len(presets))
+	}
+	wantIDs := []string{
+		"have_glass_v",
+		"compass_ghost",
+		"raptor_metallic",
+		"nasa_flight_test",
+		"factory_primer",
+		"commercial_airline",
+	}
+	for _, id := range wantIDs {
+		p, ok := livery.PresetByID(id)
+		if !ok {
+			t.Fatalf("PresetByID(%q) not found", id)
+		}
+		if p.Name == "" || p.TailNumber == "" || len(p.Decals) == 0 {
+			t.Errorf("preset %q missing metadata or decals: %+v", id, p)
+		}
+		for comp, matID := range p.ComponentMaterials {
+			if _, ok := materials.Lookup(matID); !ok {
+				t.Errorf("preset %q component %q references unknown material %q", id, comp, matID)
+			}
+		}
+	}
+}
+
+func TestRasterizeAllBuiltInDecalsAndCustomPNG(t *testing.T) {
+	kinds := []string{
+		livery.DecalStarAndBarsLowVis,
+		livery.DecalStarAndBarsHiVis,
+		livery.DecalRoundelTactical,
+		livery.DecalTailChevron,
+		livery.DecalDangerIntake,
+		livery.DecalTailSerial,
+		livery.DecalAirlineStripe,
+	}
+	for _, k := range kinds {
+		img, err := livery.RasterizeDecal(livery.DecalSpec{
+			ID:   "test_" + k,
+			Kind: k,
+			Text: "AF 26-001",
+			Tint: color.RGBA{R: 220, G: 60, B: 40, A: 255},
+		}, 96)
+		if err != nil {
+			t.Fatalf("RasterizeDecal(%q) error: %v", k, err)
+		}
+		if got := countNonTransparentPixels(img); got < 50 {
+			t.Errorf("RasterizeDecal(%q) produced too few opaque pixels: %d", k, got)
+		}
+	}
+
+	// Custom PNG logo upload & rasterization
+	logoPNG := makeSyntheticLogoPNG(t)
+	logoImg, err := livery.RasterizeDecal(livery.DecalSpec{
+		ID:        "company_logo",
+		Kind:      livery.DecalCustomPNGLogo,
+		CustomPNG: logoPNG,
+	}, 96)
+	if err != nil {
+		t.Fatalf("RasterizeDecal(custom_png_logo) error: %v", err)
+	}
+	if got := countNonTransparentPixels(logoImg); got < 200 {
+		t.Errorf("custom PNG logo produced too few opaque pixels: %d", got)
+	}
+}
+
+func TestSwrast3DRenderWithLiveryAndCustomLogo(t *testing.T) {
+	stealthAc, err := radarbridge.Build5thGenStealthFighter()
+	if err != nil {
+		t.Fatalf("Build5thGenStealthFighter: %v", err)
+	}
+	f16Ac, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatalf("Ref3F16: %v", err)
+	}
+	logoPNG := makeSyntheticLogoPNG(t)
+
+	models := []struct {
+		name     string
+		presetID string
+		mesh     *scene.MeshBuffer
+		names    map[uint32]string
+	}{
+		{
+			name:     "5thGenStealthFighter_HaveGlassV_CustomLogo",
+			presetID: "have_glass_v",
+			mesh:     scene.BuildAircraftPreviewMesh(stealthAc),
+			names:    scene.BuildComponentNames(stealthAc),
+		},
+		{
+			name:     "Ref3F16_CompassGhost_CustomLogo",
+			presetID: "compass_ghost",
+			mesh:     scene.BuildAircraftPreviewMesh(f16Ac),
+			names:    scene.BuildComponentNames(f16Ac),
+		},
+		{
+			name:     "Ref3F16_CommercialAirline",
+			presetID: "commercial_airline",
+			mesh:     scene.BuildAircraftPreviewMesh(f16Ac),
+			names:    scene.BuildComponentNames(f16Ac),
+		},
+	}
+
+	for _, tc := range models {
+		t.Run(tc.name, func(t *testing.T) {
+			liv, ok := livery.PresetByID(tc.presetID)
+			if !ok {
+				t.Fatalf("preset %q not found", tc.presetID)
+			}
+			// Add a custom PNG logo decal on the upper wing to verify end-to-end 3D logo projection.
+			liv.Decals = append(liv.Decals, livery.DecalSpec{
+				ID:        "custom_wing_logo",
+				Kind:      livery.DecalCustomPNGLogo,
+				Surface:   livery.SurfaceWingUpper,
+				AnchorCAD: math3d.Vec3{X: 8.2, Y: 2.2, Z: 0.0},
+				SizeM:     [2]float64{1.6, 1.6},
+				MirrorLR:  true,
+				Opacity:   0.95,
+				CustomPNG: logoPNG,
+			})
+
+			cam := camera.DefaultIso()
+			cam.Target = tc.mesh.BBox.Center()
+			cam.Distance = tc.mesh.BBox.Size().Norm() * 1.15
+			opts := swrast.Options{
+				Width:     320,
+				Height:    200,
+				Camera:    cam,
+				Shading:   swrast.ShadingMatte,
+				DarkTheme: true,
+			}
+
+			// Render with livery
+			scLiv := &scene.Scene{
+				Primary:   tc.mesh,
+				Livery:    &liv,
+				CompNames: tc.names,
+			}
+			fb1 := swrast.NewFramebuffer(opts.Width, opts.Height)
+			swrast.Render(fb1, scLiv, opts)
+
+			if fb1.DecalHitPixels == 0 {
+				t.Fatalf("%s expected non-zero DecalHitPixels in 3D swrast render, got 0", tc.name)
+			}
+
+			// Verify bit-exact determinism across repeated parallel tile renders
+			fb2 := swrast.NewFramebuffer(opts.Width, opts.Height)
+			swrast.Render(fb2, scLiv, opts)
+			if !bytes.Equal(fb1.Image.Pix, fb2.Image.Pix) {
+				t.Fatalf("%s swrast livery render is not deterministic", tc.name)
+			}
+
+			// Verify livery render differs from default nil-livery CAD titanium render
+			scDefault := &scene.Scene{Primary: tc.mesh}
+			fbDef := swrast.NewFramebuffer(opts.Width, opts.Height)
+			swrast.Render(fbDef, scDefault, opts)
+			if bytes.Equal(fb1.Image.Pix, fbDef.Image.Pix) {
+				t.Fatalf("%s livery render produced identical pixels to nil-livery fallback", tc.name)
+			}
+		})
+	}
+}
