@@ -8,11 +8,13 @@
 package swrast
 
 import (
+	"encoding/binary"
 	"fmt"
 	"image"
 	"image/color"
 	"math"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -45,6 +47,7 @@ type Options struct {
 	ShowTriad     bool
 	SlicePlane    *[4]float32 // Optional (nx, ny, nz, d): clips dot(n,p)+d < 0
 	DarkTheme     bool
+	HalfRes       bool // Fast 1/2x1/2 interactive drag/animation mode with 2x2 upscale
 }
 
 // Framebuffer holds the rendered RGBA image, IEEE-754 depth buffer, and R32_UINT picking buffer.
@@ -55,6 +58,14 @@ type Framebuffer struct {
 	Width          int
 	Height         int
 	DecalHitPixels int
+
+	// Reusable scratch buffers to avoid per-frame allocations in hot interactive loops.
+	halfBuf  *Framebuffer
+	halfPick bool // When true, PickAt reads from halfBuf (zero-cost PickIDs upscale during HalfRes)
+	tileBins [][]int
+	triBuf   []projTri
+	gizmoBuf []projTri
+	depthOne []float32
 }
 
 // NewFramebuffer allocates a Framebuffer of exact physical dimensions (w, h).
@@ -79,6 +90,17 @@ func (fb *Framebuffer) PickAt(x, y int) (uint32, uint32) {
 	if fb == nil || x < 0 || y < 0 || x >= fb.Width || y >= fb.Height {
 		return 0, 0
 	}
+	if fb.halfPick && fb.halfBuf != nil {
+		hx := x / 2
+		hy := y / 2
+		if hx >= fb.halfBuf.Width {
+			hx = fb.halfBuf.Width - 1
+		}
+		if hy >= fb.halfBuf.Height {
+			hy = fb.halfBuf.Height - 1
+		}
+		return pick.DecodePickID(fb.halfBuf.PickIDs[hy*fb.halfBuf.Width+hx])
+	}
 	return pick.DecodePickID(fb.PickIDs[y*fb.Width+x])
 }
 
@@ -102,6 +124,9 @@ type projTri struct {
 	invW0, invW1, invW2 float32
 	s0, s1, s2          float32
 	baseR, baseG, baseB float32
+	specBoost           float32
+	rimR, rimG, rimB    float32
+	rimStrength         float32
 	compName            string
 	useLivery           bool
 	smoothScalar        bool
@@ -119,6 +144,69 @@ type shadeRenderCtx struct {
 
 // Render rasterizes s into fb deterministically.
 func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
+	if fb == nil || fb.Width < 1 || fb.Height < 1 {
+		return
+	}
+	w, h := fb.Width, fb.Height
+	if opts.HalfRes && w >= 2 && h >= 2 {
+		hw := (w + 1) / 2
+		hh := (h + 1) / 2
+		if fb.halfBuf == nil || fb.halfBuf.Width != hw || fb.halfBuf.Height != hh {
+			fb.halfBuf = NewFramebuffer(hw, hh)
+		}
+		halfOpts := opts
+		halfOpts.HalfRes = false
+		halfOpts.Width = hw
+		halfOpts.Height = hh
+		halfOpts.ShowMarkers = false
+		halfOpts.ShowTriad = false
+		halfOpts.ShowColorbar = false
+		renderCore(fb.halfBuf, s, halfOpts, true)
+		upscale2x2(fb.halfBuf, fb)
+		fb.halfPick = true
+		fb.DecalHitPixels = fb.halfBuf.DecalHitPixels * 4
+
+		if s != nil {
+			aspect := float64(w) / float64(h)
+			vp := opts.Camera.ViewProj(aspect)
+			if opts.ShowMarkers {
+				drawMarkers(fb, s.Markers, vp)
+			}
+			if opts.ShowTriad {
+				drawTriad(fb, opts.Camera)
+			}
+			if opts.ShowColorbar && s.Aero != nil && opts.Shading == ShadingColormap {
+				drawColorbar(fb, colormap.Lookup(opts.ColormapName), s.Aero.MinVal, s.Aero.MaxVal, opts.DarkTheme)
+			}
+		}
+		return
+	}
+
+	fb.halfPick = false
+	renderCore(fb, s, opts, true)
+	if s == nil {
+		return
+	}
+	aspect := float64(w) / float64(h)
+	vp := opts.Camera.ViewProj(aspect)
+
+	// 7. Overlay engineering reference markers (CG, NP, AC, DFM)
+	if opts.ShowMarkers {
+		drawMarkers(fb, s.Markers, vp)
+	}
+
+	// 8. Overlay CAD coordinate triad in bottom-left corner
+	if opts.ShowTriad {
+		drawTriad(fb, opts.Camera)
+	}
+
+	// 9. Overlay calibrated colorbar legend if colormap active
+	if opts.ShowColorbar && s.Aero != nil && opts.Shading == ShadingColormap {
+		drawColorbar(fb, colormap.Lookup(opts.ColormapName), s.Aero.MinVal, s.Aero.MaxVal, opts.DarkTheme)
+	}
+}
+
+func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool) {
 	w, h := fb.Width, fb.Height
 	clearBackground(fb, opts.DarkTheme)
 	if s == nil {
@@ -130,7 +218,7 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 	lut := colormap.Lookup(opts.ColormapName)
 
 	// 1. Project & shade primary mesh triangles
-	var tris []projTri
+	tris := fb.triBuf[:0]
 	eye := opts.Camera.Eye()
 	sctx := shadeRenderCtx{
 		lut:  lut,
@@ -145,7 +233,26 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 		sctx.bbox = s.Primary.BBox
 	}
 	if s.Primary != nil && s.Primary.TriangleCount() > 0 {
-		tris = projectMesh(s.Primary, s.Aero, s.SelectedComp, s.Livery, s.CompNames, vp, w, h, opts, lut, false)
+		tris = append(tris, projectMesh(s.Primary, s.Aero, s.SelectedComp, s.Livery, s.CompNames, vp, w, h, opts, lut, false)...)
+	}
+
+	// 1b. Project opaque articulated moving parts (landing gear, flaps, ailerons, TVC nozzles)
+	var translucentParts []scene.MovingPartMesh
+	for _, mp := range s.MovingParts {
+		if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
+			continue
+		}
+		_, _, _, alpha, _, _, _, _, _ := movingPartStyle(mp.Role, mp.Color, mp.Deflected)
+		if alpha < 0.999 {
+			translucentParts = append(translucentParts, mp)
+			continue
+		}
+		tris = projectMovingPart(tris, mp, s.SelectedComp, vp, w, h, opts)
+	}
+
+	// 1c. Project translucent articulated moving parts (e.g., golden-tinted canopy) after opaque geometry
+	for _, mp := range translucentParts {
+		tris = projectMovingPart(tris, mp, s.SelectedComp, vp, w, h, opts)
 	}
 
 	// 2. Project vortex sheet quads (translucent wake)
@@ -169,6 +276,8 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 		tris = append(tris, projectMesh(s.Ghost, nil, 0, nil, nil, vp, w, h, opts, lut, true)...)
 	}
 
+	fb.triBuf = tris
+
 	// 5. Tile-binned parallel deterministic rasterization (32x32 tiles)
 	rasterizeTiles(fb, tris, sctx)
 
@@ -187,20 +296,71 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 		drawStreamlines(fb, s.Streamlines, vp, lut)
 	}
 
-	// 7. Overlay engineering reference markers (CG, NP, AC, DFM)
-	if opts.ShowMarkers {
-		drawMarkers(fb, s.Markers, vp)
+	// 6a. 3D active cross-section loop & wing control-point handles
+	if renderGizmo {
+		if len(s.ActiveLoop) >= 2 {
+			drawActiveLoop(fb, s.ActiveLoop, vp)
+		}
+		if len(s.ControlPoints) > 0 {
+			drawControlPoints(fb, s.ControlPoints, vp)
+		}
 	}
 
-	// 8. Overlay CAD coordinate triad in bottom-left corner
-	if opts.ShowTriad {
-		drawTriad(fb, opts.Camera)
+	// 6b. Always-on-top 3D interactive translation gizmo
+	if renderGizmo && s.Gizmo != nil && s.Gizmo.Visible {
+		drawGizmo(fb, s.Gizmo, vp, opts.Camera, sctx)
+	}
+}
+
+func upscale2x2(src, dst *Framebuffer) {
+	srcW, srcH := src.Width, src.Height
+	dstW, dstH := dst.Width, dst.Height
+	srcPix, dstPix := src.Image.Pix, dst.Image.Pix
+	srcStride, dstStride := src.Image.Stride, dst.Image.Stride
+	rowBytes := dstW * 4
+
+	workers := runtime.GOMAXPROCS(0)
+	if workers > srcH {
+		workers = srcH
+	}
+	if workers < 1 {
+		workers = 1
 	}
 
-	// 9. Overlay calibrated colorbar legend if colormap active
-	if opts.ShowColorbar && s.Aero != nil && opts.Shading == ShadingColormap {
-		drawColorbar(fb, lut, s.Aero.MinVal, s.Aero.MaxVal, opts.DarkTheme)
+	maxFullSX := dstW / 2
+	if maxFullSX > srcW {
+		maxFullSX = srcW
 	}
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for wi := 0; wi < workers; wi++ {
+		yStart := wi * srcH / workers
+		yEnd := (wi + 1) * srcH / workers
+		go func(y0, y1 int) {
+			defer wg.Done()
+			for sy := y0; sy < y1; sy++ {
+				dy0 := sy * 2
+				if dy0 >= dstH {
+					break
+				}
+				sRowPix := srcPix[sy*srcStride : sy*srcStride+srcW*4]
+				dRow0 := dstPix[dy0*dstStride : dy0*dstStride+rowBytes]
+
+				for sx := 0; sx < maxFullSX; sx++ {
+					p := uint64(binary.LittleEndian.Uint32(sRowPix[sx*4:]))
+					binary.LittleEndian.PutUint64(dRow0[sx*8:], p|(p<<32))
+				}
+				if maxFullSX < srcW && maxFullSX*2 < dstW {
+					copy(dRow0[maxFullSX*8:maxFullSX*8+4], sRowPix[maxFullSX*4:maxFullSX*4+4])
+				}
+				if dy1 := dy0 + 1; dy1 < dstH {
+					copy(dstPix[dy1*dstStride:dy1*dstStride+rowBytes], dRow0)
+				}
+			}
+		}(yStart, yEnd)
+	}
+	wg.Wait()
 }
 
 func clearBackground(fb *Framebuffer, dark bool) {
@@ -208,31 +368,41 @@ func clearBackground(fb *Framebuffer, dark bool) {
 	w, h := fb.Width, fb.Height
 	pix := fb.Image.Pix
 	stride := fb.Image.Stride
+	rowBytes := w * 4
+
+	clear(fb.PickIDs)
+
+	if len(fb.depthOne) != w {
+		fb.depthOne = make([]float32, w)
+		for i := range fb.depthOne {
+			fb.depthOne[i] = 1.0
+		}
+	}
+
+	invH := float32(1.0) / float32(max(h-1, 1))
 	for y := 0; y < h; y++ {
-		t := float32(y) / float32(max(h-1, 1))
+		t := float32(y) * invH
 		var r, g, b uint8
 		if dark {
-			// Precision Dark subtle vertical engineering gradient (#0F1216 -> #161C24)
-			r = uint8(15 + t*7)
-			g = uint8(18 + t*10)
-			b = uint8(22 + t*14)
+			// Calm neutral mid-gray studio horizon gradient (#646A73 upper -> #484E57 lower)
+			r = uint8(100 - t*28)
+			g = uint8(106 - t*28)
+			b = uint8(115 - t*28)
 		} else {
 			// Technical Daylight (#E8ECF1 -> #DCE3EC)
 			r = uint8(232 - t*12)
 			g = uint8(236 - t*9)
 			b = uint8(241 - t*5)
 		}
-		row := y * stride
-		dRow := y * w
-		for x := 0; x < w; x++ {
-			off := row + x*4
-			pix[off] = r
-			pix[off+1] = g
-			pix[off+2] = b
-			pix[off+3] = 255
-			fb.Depth[dRow+x] = 1.0
-			fb.PickIDs[dRow+x] = 0
+		row := pix[y*stride : y*stride+rowBytes]
+		row[0] = r
+		row[1] = g
+		row[2] = b
+		row[3] = 255
+		for filled := 4; filled < rowBytes; filled *= 2 {
+			copy(row[filled:], row[:filled])
 		}
+		copy(fb.Depth[y*w:(y+1)*w], fb.depthOne)
 	}
 }
 
@@ -704,16 +874,26 @@ func rasterizeTiles(fb *Framebuffer, tris []projTri, sctx shadeRenderCtx) {
 	tilesY := (fb.Height + tileSize - 1) / tileSize
 	numTiles := tilesX * tilesY
 
-	bins := make([][]int, numTiles)
+	if cap(fb.tileBins) < numTiles {
+		fb.tileBins = make([][]int, numTiles)
+	} else {
+		fb.tileBins = fb.tileBins[:numTiles]
+	}
+	bins := fb.tileBins
+	for i := range bins {
+		bins[i] = bins[i][:0]
+	}
+
 	for ti := range tris {
 		tr := &tris[ti]
-		tx0 := tr.minX / tileSize
-		ty0 := tr.minY / tileSize
-		tx1 := tr.maxX / tileSize
-		ty1 := tr.maxY / tileSize
+		tx0 := tr.minX >> 5
+		ty0 := tr.minY >> 5
+		tx1 := tr.maxX >> 5
+		ty1 := tr.maxY >> 5
 		for ty := ty0; ty <= ty1; ty++ {
+			rowBase := ty * tilesX
 			for tx := tx0; tx <= tx1; tx++ {
-				id := ty*tilesX + tx
+				id := rowBase + tx
 				bins[id] = append(bins[id], ti)
 			}
 		}
@@ -768,57 +948,84 @@ func rasterTriInTile(fb *Framebuffer, tr *projTri, x0, y0, x1, y1 int, sctx shad
 	minY := max(y0, tr.minY)
 	maxX := min(x1, tr.maxX)
 	maxY := min(y1, tr.maxY)
+	if minX > maxX || minY > maxY {
+		return 0
+	}
 
 	pix := fb.Image.Pix
 	stride := fb.Image.Stride
+	depth := fb.Depth
+	pickIDs := fb.PickIDs
 	w := fb.Width
 	var decalHits int64
 
+	// Incremental barycentric edge gradients eliminate per-pixel edgeFn calls.
+	dw0dx := (tr.sy2 - tr.sy1) * invArea
+	dw0dy := (tr.sx1 - tr.sx2) * invArea
+	dw1dx := (tr.sy0 - tr.sy2) * invArea
+	dw1dy := (tr.sx2 - tr.sx0) * invArea
+
+	startPX := float32(minX) + 0.5
+	startPY := float32(minY) + 0.5
+	w0Row := edgeFn(tr.sx1, tr.sy1, tr.sx2, tr.sy2, startPX, startPY) * invArea
+	w1Row := edgeFn(tr.sx2, tr.sy2, tr.sx0, tr.sy0, startPX, startPY) * invArea
+
+	span := maxX - minX
+	opaque := tr.alpha >= 0.999
+	alpha := tr.alpha
+	invAlpha := 1.0 - alpha
+	smooth := tr.smoothPhong
+	wire := tr.wireframe
+	pickID := tr.pickID
+	sz0, sz1, sz2 := tr.sz0, tr.sz1, tr.sz2
+
 	for y := minY; y <= maxY; y++ {
-		py := float32(y) + 0.5
-		rowOff := y * stride
-		dRow := y * w
-		for x := minX; x <= maxX; x++ {
-			px := float32(x) + 0.5
-			w0 := edgeFn(tr.sx1, tr.sy1, tr.sx2, tr.sy2, px, py) * invArea
-			w1 := edgeFn(tr.sx2, tr.sy2, tr.sx0, tr.sy0, px, py) * invArea
+		dStart := y*w + minX
+		pStart := y*stride + minX*4
+		depthRow := depth[dStart : dStart+span+1]
+		pickRow := pickIDs[dStart : dStart+span+1]
+		pixRow := pix[pStart : pStart+(span+1)*4]
+
+		w0 := w0Row
+		w1 := w1Row
+		for i := 0; i <= span; i++ {
 			w2 := 1.0 - w0 - w1
-			if w0 < 0 || w1 < 0 || w2 < 0 {
-				continue
-			}
-			z := w0*tr.sz0 + w1*tr.sz1 + w2*tr.sz2
-			if z < 0 || z >= fb.Depth[dRow+x] {
-				continue
-			}
-			col := tr.c0
-			if tr.smoothPhong {
-				var hit bool
-				col, hit = shadeSmoothPixel(tr, w0, w1, w2, sctx)
-				if hit {
-					decalHits++
+			if w0 >= 0 && w1 >= 0 && w2 >= 0 {
+				z := w0*sz0 + w1*sz1 + w2*sz2
+				if z >= 0 && z < depthRow[i] {
+					col := tr.c0
+					if smooth {
+						var hit bool
+						col, hit = shadeSmoothPixel(tr, w0, w1, w2, sctx)
+						if hit {
+							decalHits++
+						}
+					}
+					if wire && (w0 < 0.03 || w1 < 0.03 || w2 < 0.03) {
+						col = tr.wireColor
+					}
+					off := i * 4
+					if opaque {
+						depthRow[i] = z
+						if pickID != 0 {
+							pickRow[i] = pickID
+						}
+						pixRow[off] = col.R
+						pixRow[off+1] = col.G
+						pixRow[off+2] = col.B
+						pixRow[off+3] = 255
+					} else {
+						pixRow[off] = clampU8f(float32(col.R)*alpha + float32(pixRow[off])*invAlpha)
+						pixRow[off+1] = clampU8f(float32(col.G)*alpha + float32(pixRow[off+1])*invAlpha)
+						pixRow[off+2] = clampU8f(float32(col.B)*alpha + float32(pixRow[off+2])*invAlpha)
+					}
 				}
 			}
-			if tr.wireframe && (w0 < 0.03 || w1 < 0.03 || w2 < 0.03) {
-				col = tr.wireColor
-			}
-			off := rowOff + x*4
-			if tr.alpha >= 0.999 {
-				fb.Depth[dRow+x] = z
-				if tr.pickID != 0 {
-					fb.PickIDs[dRow+x] = tr.pickID
-				}
-				pix[off] = col.R
-				pix[off+1] = col.G
-				pix[off+2] = col.B
-				pix[off+3] = 255
-			} else {
-				a := tr.alpha
-				inv := 1.0 - a
-				pix[off] = clampU8f(float32(col.R)*a + float32(pix[off])*inv)
-				pix[off+1] = clampU8f(float32(col.G)*a + float32(pix[off+1])*inv)
-				pix[off+2] = clampU8f(float32(col.B)*a + float32(pix[off+2])*inv)
-			}
+			w0 += dw0dx
+			w1 += dw1dx
 		}
+		w0Row += dw0dy
+		w1Row += dw1dy
 	}
 	return decalHits
 }
@@ -870,9 +1077,9 @@ func shadeSmoothPixel(tr *projTri, w0, w1, w2 float32, sctx shadeRenderCtx) (col
 	}
 	ndotv = clamp01(ndotv)
 
-	// Studio 3-point lighting: key (warm overhead-front), cool fill, crisp top-back rim
+	// Studio 3-point lighting: bright overhead-front key, soft neutral fill, crisp top-back rim
 	const (
-		lx0, ly0, lz0 float32 = -0.4513, 0.5516, 0.7021
+		lx0, ly0, lz0 float32 = -0.3482, 0.4477, 0.8238
 		lx1, ly1, lz1 float32 = 0.7171, -0.5976, -0.3586
 		lx2, ly2, lz2 float32 = 0.3536, 0.3536, 0.8660
 	)
@@ -959,13 +1166,549 @@ func shadeSmoothPixel(tr *projTri, w0, w1, w2 float32, sctx shadeRenderCtx) (col
 		}, false
 	}
 
-	// Case 3: Industrial CAD MatCap matte aluminum/titanium with smooth per-pixel Phong
+	// Case 3: Photorealistic studio metallic specular CAD MatCap + role-aware moving-part Phong
+	studioShade := clamp01(0.26 + 0.18*hemi + 0.52*diff0 + 0.16*diff1 + 0.10*diff2)
+	specMul := float32(1.0)
+	if tr.specBoost > 0 {
+		specMul = tr.specBoost
+	}
+	rimR, rimG, rimB := float32(42), float32(46), float32(54)
+	if tr.rimStrength > 0 {
+		rimR = tr.rimR * tr.rimStrength
+		rimG = tr.rimG * tr.rimStrength
+		rimB = tr.rimB * tr.rimStrength
+	}
 	return color.RGBA{
-		R: clampU8f(tr.baseR*shade + 76*spec + 34*rim),
-		G: clampU8f(tr.baseG*shade + 80*spec + 40*rim),
-		B: clampU8f(tr.baseB*shade + 86*spec + 48*rim),
+		R: clampU8f(tr.baseR*studioShade + 94*specMul*spec + rimR*rim),
+		G: clampU8f(tr.baseG*studioShade + 96*specMul*spec + rimG*rim),
+		B: clampU8f(tr.baseB*studioShade + 100*specMul*spec + rimB*rim),
 		A: 255,
 	}, false
+}
+
+func movingPartStyle(role string, col color.RGBA, deflected bool) (rBase, gBase, bBase, alpha, specBoost, rimR, rimG, rimB, rimStrength float32) {
+	r := strings.ToLower(role)
+	alpha = 1.0
+	specBoost = 1.0
+	rBase, gBase, bBase = 166, 181, 198 // Default brushed aerospace alloy
+
+	switch {
+	case strings.Contains(r, "tire") || strings.Contains(r, "wheel"):
+		// Dark vulcanized rubber tire (#1E242B)
+		rBase, gBase, bBase = 30, 36, 43
+		specBoost = 0.25
+		rimR, rimG, rimB, rimStrength = 55, 65, 78, 0.22
+	case strings.Contains(r, "canopy") || strings.Contains(r, "glass") || strings.Contains(r, "cockpit"):
+		// Translucent golden-tinted radar-absorbent canopy (#D4A73A)
+		rBase, gBase, bBase = 212, 167, 58
+		alpha = 0.58
+		specBoost = 1.90
+		rimR, rimG, rimB, rimStrength = 250, 215, 110, 0.55
+	case strings.Contains(r, "nozzle") || strings.Contains(r, "tvc") || strings.Contains(r, "exhaust") || strings.Contains(r, "petal"):
+		// Dark heat-treated titanium TVC nozzle petals
+		rBase, gBase, bBase = 58, 66, 77
+		specBoost = 1.55
+		rimR, rimG, rimB, rimStrength = 120, 155, 210, 0.35
+	case strings.Contains(r, "strut") || strings.Contains(r, "oleo") || strings.Contains(r, "gear"):
+		// Chrome/steel landing gear strut (#C8D4E0)
+		rBase, gBase, bBase = 200, 212, 224
+		specBoost = 1.65
+		rimR, rimG, rimB, rimStrength = 220, 235, 250, 0.30
+	case strings.Contains(r, "speedbrake") || strings.Contains(r, "spoiler") || strings.Contains(r, "bay") || strings.Contains(r, "door"):
+		rBase, gBase, bBase = 150, 168, 188
+		specBoost = 1.05
+		if deflected {
+			rimR, rimG, rimB, rimStrength = 245, 158, 11, 0.65 // Amber deflection rim accent
+		}
+	case strings.Contains(r, "flap") || strings.Contains(r, "aileron") || strings.Contains(r, "elevator") ||
+		strings.Contains(r, "elevon") || strings.Contains(r, "rudder") || strings.Contains(r, "canard") || strings.Contains(r, "slat"):
+		rBase, gBase, bBase = 158, 176, 196
+		specBoost = 1.05
+		if deflected {
+			rimR, rimG, rimB, rimStrength = 56, 189, 248, 0.65 // Cyan deflection rim accent
+		}
+	default:
+		if deflected {
+			rimR, rimG, rimB, rimStrength = 56, 189, 248, 0.55
+		}
+	}
+
+	if col.A > 0 {
+		rBase, gBase, bBase = float32(col.R), float32(col.G), float32(col.B)
+		if col.A < 255 {
+			alpha = float32(col.A) / 255.0
+		}
+	}
+	return
+}
+
+func projectMovingPart(
+	dst []projTri,
+	mp scene.MovingPartMesh,
+	selectedComp uint32,
+	vp camera.Mat4,
+	w, h int,
+	opts Options,
+) []projTri {
+	m := mp.Mesh
+	if m == nil || m.TriangleCount() == 0 {
+		return dst
+	}
+	rStyle, gStyle, bStyle, alpha, specBoost, rimR, rimG, rimB, rimStrength := movingPartStyle(mp.Role, mp.Color, mp.Deflected)
+
+	eye := opts.Camera.Eye()
+	eyeX, eyeY, eyeZ := float32(eye.X), float32(eye.Y), float32(eye.Z)
+	halfW, halfH := float32(w)*0.5, float32(h)*0.5
+	wire := opts.Shading == ShadingWireframeHLR
+	wireCol := color.RGBA{R: 35, G: 44, B: 56, A: 255}
+	if opts.DarkTheme {
+		wireCol = color.RGBA{R: 165, G: 185, B: 210, A: 255}
+	}
+	if opts.Shading == ShadingXRay {
+		if alpha > 0.35 {
+			alpha = 0.35
+		}
+		wire = true
+	}
+
+	nTris := m.TriangleCount()
+	for t := 0; t < nTris; t++ {
+		vi0 := m.Indices[t*3]
+		vi1 := m.Indices[t*3+1]
+		vi2 := m.Indices[t*3+2]
+
+		p0x, p0y, p0z := m.Positions[vi0*3], m.Positions[vi0*3+1], m.Positions[vi0*3+2]
+		p1x, p1y, p1z := m.Positions[vi1*3], m.Positions[vi1*3+1], m.Positions[vi1*3+2]
+		p2x, p2y, p2z := m.Positions[vi2*3], m.Positions[vi2*3+1], m.Positions[vi2*3+2]
+
+		if opts.SlicePlane != nil {
+			pl := *opts.SlicePlane
+			if pl[0]*p0x+pl[1]*p0y+pl[2]*p0z+pl[3] < 0 &&
+				pl[0]*p1x+pl[1]*p1y+pl[2]*p1z+pl[3] < 0 &&
+				pl[0]*p2x+pl[1]*p2y+pl[2]*p2z+pl[3] < 0 {
+				continue
+			}
+		}
+
+		c0x, c0y, c0z, c0w := vp.TransformPoint(p0x, p0y, p0z)
+		c1x, c1y, c1z, c1w := vp.TransformPoint(p1x, p1y, p1z)
+		c2x, c2y, c2z, c2w := vp.TransformPoint(p2x, p2y, p2z)
+		if c0w <= 1e-4 || c1w <= 1e-4 || c2w <= 1e-4 {
+			continue
+		}
+
+		sx0, sy0, sz0 := (c0x/c0w+1.0)*halfW, (1.0-c0y/c0w)*halfH, c0z/c0w
+		sx1, sy1, sz1 := (c1x/c1w+1.0)*halfW, (1.0-c1y/c1w)*halfH, c1z/c1w
+		sx2, sy2, sz2 := (c2x/c2w+1.0)*halfW, (1.0-c2y/c2w)*halfH, c2z/c2w
+
+		minX := max(0, int(math.Floor(float64(min3(sx0, sx1, sx2)))))
+		minY := max(0, int(math.Floor(float64(min3(sy0, sy1, sy2)))))
+		maxX := min(w-1, int(math.Ceil(float64(max3(sx0, sx1, sx2)))))
+		maxY := min(h-1, int(math.Ceil(float64(max3(sy0, sy1, sy2)))))
+		if minX > maxX || minY > maxY {
+			continue
+		}
+
+		e1x, e1y, e1z := p1x-p0x, p1y-p0y, p1z-p0z
+		e2x, e2y, e2z := p2x-p0x, p2y-p0y, p2z-p0z
+		fnx := e1y*e2z - e1z*e2y
+		fny := e1z*e2x - e1x*e2z
+		fnz := e1x*e2y - e1y*e2x
+		fnLen := float32(math.Sqrt(float64(fnx*fnx + fny*fny + fnz*fnz)))
+		if fnLen > 1e-6 {
+			invFN := 1.0 / fnLen
+			fnx, fny, fnz = fnx*invFN, fny*invFN, fnz*invFN
+		} else {
+			fnx, fny, fnz = 0, 0, 1
+		}
+
+		vx := eyeX - (p0x+p1x+p2x)*(1.0/3.0)
+		vy := eyeY - (p0y+p1y+p2y)*(1.0/3.0)
+		vz := eyeZ - (p0z+p1z+p2z)*(1.0/3.0)
+		if fnx*vx+fny*vy+fnz*vz < 0 {
+			fnx, fny, fnz = -fnx, -fny, -fnz
+		}
+
+		resolveN := func(vi uint32) (float32, float32, float32) {
+			if int(vi*3+2) >= len(m.Normals) {
+				return fnx, fny, fnz
+			}
+			vnx, vny, vnz := m.Normals[vi*3], m.Normals[vi*3+1], m.Normals[vi*3+2]
+			vl := float32(math.Sqrt(float64(vnx*vnx + vny*vny + vnz*vnz)))
+			if vl <= 1e-6 {
+				return fnx, fny, fnz
+			}
+			inv := 1.0 / vl
+			vnx, vny, vnz = vnx*inv, vny*inv, vnz*inv
+			dot := vnx*fnx + vny*fny + vnz*fnz
+			if dot < 0 {
+				vnx, vny, vnz = -vnx, -vny, -vnz
+				dot = -dot
+			}
+			if dot < 0.74314 {
+				return fnx, fny, fnz
+			}
+			return vnx, vny, vnz
+		}
+		n0x, n0y, n0z := resolveN(vi0)
+		n1x, n1y, n1z := resolveN(vi1)
+		n2x, n2y, n2z := resolveN(vi2)
+
+		var compID, panelID uint32
+		if t < len(m.ComponentID) {
+			compID = m.ComponentID[t]
+		}
+		if t < len(m.PanelID) {
+			panelID = m.PanelID[t]
+		}
+		rB, gB, bB := rStyle, gStyle, bStyle
+		if selectedComp != 0 && compID == selectedComp {
+			rB, gB, bB = 245, 158, 11
+		}
+		var pid uint32
+		if compID != 0 || panelID != 0 {
+			pid = pick.EncodePickID(compID, panelID)
+		}
+
+		dst = append(dst, projTri{
+			sx0: sx0, sy0: sy0, sz0: sz0,
+			sx1: sx1, sy1: sy1, sz1: sz1,
+			sx2: sx2, sy2: sy2, sz2: sz2,
+			pickID:    pid,
+			minX:      minX, minY: minY,
+			maxX:      maxX, maxY: maxY,
+			wireframe: wire,
+			alpha:     alpha,
+			wireColor: wireCol,
+			p0x: p0x, p0y: p0y, p0z: p0z,
+			p1x: p1x, p1y: p1y, p1z: p1z,
+			p2x: p2x, p2y: p2y, p2z: p2z,
+			n0x: n0x, n0y: n0y, n0z: n0z,
+			n1x: n1x, n1y: n1y, n1z: n1z,
+			n2x: n2x, n2y: n2y, n2z: n2z,
+			invW0: 1.0 / c0w, invW1: 1.0 / c1w, invW2: 1.0 / c2w,
+			baseR: rB, baseG: gB, baseB: bB,
+			specBoost:   specBoost,
+			rimR:        rimR,
+			rimG:        rimG,
+			rimB:        rimB,
+			rimStrength: rimStrength,
+			smoothPhong: true,
+		})
+	}
+	return dst
+}
+
+// drawGizmo renders an always-on-top 3D Red (+X), Green (+Y), Blue (+Z)
+// translation gizmo with cylindrical shafts, conical arrowheads, and a white
+// center sphere, stamping CompGizmoX/Y/Z into fb.PickIDs with a generous 10px
+// hit tolerance for effortless interactive dragging.
+func drawGizmo(fb *Framebuffer, g *scene.GizmoState, vp camera.Mat4, cam camera.State, sctx shadeRenderCtx) {
+	if g == nil || !g.Visible || fb.Width < 4 || fb.Height < 4 {
+		return
+	}
+	scale := float32(g.Scale)
+	if scale <= 0 {
+		scale = float32(math.Max(0.5, cam.Distance*0.18))
+	}
+	ox, oy, oz := float32(g.Origin.X), float32(g.Origin.Y), float32(g.Origin.Z)
+	w, h := fb.Width, fb.Height
+	halfW, halfH := float32(w)*0.5, float32(h)*0.5
+
+	tris := fb.gizmoBuf[:0]
+	appendGizmoTri := func(
+		p0x, p0y, p0z, n0x, n0y, n0z float32,
+		p1x, p1y, p1z, n1x, n1y, n1z float32,
+		p2x, p2y, p2z, n2x, n2y, n2z float32,
+		rB, gB, bB float32,
+		pickID uint32,
+	) {
+		c0x, c0y, c0z, c0w := vp.TransformPoint(p0x, p0y, p0z)
+		c1x, c1y, c1z, c1w := vp.TransformPoint(p1x, p1y, p1z)
+		c2x, c2y, c2z, c2w := vp.TransformPoint(p2x, p2y, p2z)
+		if c0w <= 1e-4 || c1w <= 1e-4 || c2w <= 1e-4 {
+			return
+		}
+		sx0, sy0, sz0 := (c0x/c0w+1.0)*halfW, (1.0-c0y/c0w)*halfH, c0z/c0w
+		sx1, sy1, sz1 := (c1x/c1w+1.0)*halfW, (1.0-c1y/c1w)*halfH, c1z/c1w
+		sx2, sy2, sz2 := (c2x/c2w+1.0)*halfW, (1.0-c2y/c2w)*halfH, c2z/c2w
+
+		minX := max(0, int(math.Floor(float64(min3(sx0, sx1, sx2)))))
+		minY := max(0, int(math.Floor(float64(min3(sy0, sy1, sy2)))))
+		maxX := min(w-1, int(math.Ceil(float64(max3(sx0, sx1, sx2)))))
+		maxY := min(h-1, int(math.Ceil(float64(max3(sy0, sy1, sy2)))))
+		if minX > maxX || minY > maxY {
+			return
+		}
+		tris = append(tris, projTri{
+			sx0: sx0, sy0: sy0, sz0: sz0,
+			sx1: sx1, sy1: sy1, sz1: sz1,
+			sx2: sx2, sy2: sy2, sz2: sz2,
+			pickID: pidOrZero(pickID),
+			minX:   minX, minY: minY,
+			maxX:   maxX, maxY: maxY,
+			alpha:  1.0,
+			p0x: p0x, p0y: p0y, p0z: p0z,
+			p1x: p1x, p1y: p1y, p1z: p1z,
+			p2x: p2x, p2y: p2y, p2z: p2z,
+			n0x: n0x, n0y: n0y, n0z: n0z,
+			n1x: n1x, n1y: n1y, n1z: n1z,
+			n2x: n2x, n2y: n2y, n2z: n2z,
+			invW0: 1.0 / c0w, invW1: 1.0 / c1w, invW2: 1.0 / c2w,
+			baseR: rB, baseG: gB, baseB: bB,
+			specBoost:   1.35,
+			rimR:        rB,
+			rimG:        gB,
+			rimB:        bB,
+			rimStrength: 0.25,
+			smoothPhong: true,
+		})
+	}
+
+	type axisSpec struct {
+		ax, ay, az float32
+		ux, uy, uz float32
+		vx, vy, vz float32
+		rB, gB, bB float32
+		compID     uint32
+	}
+	axes := [3]axisSpec{
+		{ax: 1, ay: 0, az: 0, ux: 0, uy: 1, uz: 0, vx: 0, vy: 0, vz: 1, rB: 239, gB: 68, bB: 68, compID: pick.CompGizmoX},
+		{ax: 0, ay: 1, az: 0, ux: 0, uy: 0, uz: 1, vx: 1, vy: 0, vz: 0, rB: 34, gB: 197, bB: 94, compID: pick.CompGizmoY},
+		{ax: 0, ay: 0, az: 1, ux: 1, uy: 0, uz: 0, vx: 0, vy: 1, vz: 0, rB: 59, gB: 130, bB: 246, compID: pick.CompGizmoZ},
+	}
+
+	const segs = 12
+	shaftR := 0.032 * scale
+	shaftStart := 0.06 * scale
+	shaftEnd := 0.78 * scale
+	coneBase := 0.75 * scale
+	coneR := 0.095 * scale
+	coneTip := 1.0 * scale
+
+	for ai, a := range axes {
+		rB, gB, bB := a.rB, a.gB, a.bB
+		if g.ActiveAxis == ai {
+			rB = min32(255, rB*0.65+255*0.35)
+			gB = min32(255, gB*0.65+255*0.35)
+			bB = min32(255, bB*0.65+255*0.35)
+		}
+		pid := pick.EncodePickID(a.compID, 0)
+		tipX, tipY, tipZ := ox+a.ax*coneTip, oy+a.ay*coneTip, oz+a.az*coneTip
+		baseCX, baseCY, baseCZ := ox+a.ax*coneBase, oy+a.ay*coneBase, oz+a.az*coneBase
+
+		for k := 0; k < segs; k++ {
+			th0 := 2.0 * math.Pi * float64(k) / float64(segs)
+			th1 := 2.0 * math.Pi * float64(k+1) / float64(segs)
+			c0, s0 := float32(math.Cos(th0)), float32(math.Sin(th0))
+			c1, s1 := float32(math.Cos(th1)), float32(math.Sin(th1))
+
+			n0x, n0y, n0z := c0*a.ux+s0*a.vx, c0*a.uy+s0*a.vy, c0*a.uz+s0*a.vz
+			n1x, n1y, n1z := c1*a.ux+s1*a.vx, c1*a.uy+s1*a.vy, c1*a.uz+s1*a.vz
+
+			// Cylindrical shaft quad (2 triangles)
+			b0x, b0y, b0z := ox+a.ax*shaftStart+n0x*shaftR, oy+a.ay*shaftStart+n0y*shaftR, oz+a.az*shaftStart+n0z*shaftR
+			b1x, b1y, b1z := ox+a.ax*shaftStart+n1x*shaftR, oy+a.ay*shaftStart+n1y*shaftR, oz+a.az*shaftStart+n1z*shaftR
+			t0x, t0y, t0z := ox+a.ax*shaftEnd+n0x*shaftR, oy+a.ay*shaftEnd+n0y*shaftR, oz+a.az*shaftEnd+n0z*shaftR
+			t1x, t1y, t1z := ox+a.ax*shaftEnd+n1x*shaftR, oy+a.ay*shaftEnd+n1y*shaftR, oz+a.az*shaftEnd+n1z*shaftR
+
+			appendGizmoTri(b0x, b0y, b0z, n0x, n0y, n0z, t0x, t0y, t0z, n0x, n0y, n0z, t1x, t1y, t1z, n1x, n1y, n1z, rB, gB, bB, pid)
+			appendGizmoTri(b0x, b0y, b0z, n0x, n0y, n0z, t1x, t1y, t1z, n1x, n1y, n1z, b1x, b1y, b1z, n1x, n1y, n1z, rB, gB, bB, pid)
+
+			// Conical arrowhead side + base cap
+			cb0x, cb0y, cb0z := baseCX+n0x*coneR, baseCY+n0y*coneR, baseCZ+n0z*coneR
+			cb1x, cb1y, cb1z := baseCX+n1x*coneR, baseCY+n1y*coneR, baseCZ+n1z*coneR
+			cn0x, cn0y, cn0z := n0x*0.92+a.ax*0.39, n0y*0.92+a.ay*0.39, n0z*0.92+a.az*0.39
+			cn1x, cn1y, cn1z := n1x*0.92+a.ax*0.39, n1y*0.92+a.ay*0.39, n1z*0.92+a.az*0.39
+			appendGizmoTri(cb0x, cb0y, cb0z, cn0x, cn0y, cn0z, tipX, tipY, tipZ, a.ax, a.ay, a.az, cb1x, cb1y, cb1z, cn1x, cn1y, cn1z, rB, gB, bB, pid)
+			appendGizmoTri(baseCX, baseCY, baseCZ, -a.ax, -a.ay, -a.az, cb1x, cb1y, cb1z, -a.ax, -a.ay, -a.az, cb0x, cb0y, cb0z, -a.ax, -a.ay, -a.az, rB, gB, bB, pid)
+		}
+	}
+
+	// Crisp white metallic center sphere at gizmo origin
+	const stacks, slices = 6, 12
+	sphR := 0.08 * scale
+	for st := 0; st < stacks; st++ {
+		phi0 := -math.Pi*0.5 + math.Pi*float64(st)/float64(stacks)
+		phi1 := -math.Pi*0.5 + math.Pi*float64(st+1)/float64(stacks)
+		cp0, sp0 := float32(math.Cos(phi0)), float32(math.Sin(phi0))
+		cp1, sp1 := float32(math.Cos(phi1)), float32(math.Sin(phi1))
+		for sl := 0; sl < slices; sl++ {
+			th0 := 2.0 * math.Pi * float64(sl) / float64(slices)
+			th1 := 2.0 * math.Pi * float64(sl+1) / float64(slices)
+			ct0, st0 := float32(math.Cos(th0)), float32(math.Sin(th0))
+			ct1, st1 := float32(math.Cos(th1)), float32(math.Sin(th1))
+
+			n00x, n00y, n00z := cp0*ct0, cp0*st0, sp0
+			n01x, n01y, n01z := cp0*ct1, cp0*st1, sp0
+			n10x, n10y, n10z := cp1*ct0, cp1*st0, sp1
+			n11x, n11y, n11z := cp1*ct1, cp1*st1, sp1
+
+			p00x, p00y, p00z := ox+n00x*sphR, oy+n00y*sphR, oz+n00z*sphR
+			p01x, p01y, p01z := ox+n01x*sphR, oy+n01y*sphR, oz+n01z*sphR
+			p10x, p10y, p10z := ox+n10x*sphR, oy+n10y*sphR, oz+n10z*sphR
+			p11x, p11y, p11z := ox+n11x*sphR, oy+n11y*sphR, oz+n11z*sphR
+
+			appendGizmoTri(p00x, p00y, p00z, n00x, n00y, n00z, p10x, p10y, p10z, n10x, n10y, n10z, p11x, p11y, p11z, n11x, n11y, n11z, 241, 245, 249, 0)
+			appendGizmoTri(p00x, p00y, p00z, n00x, n00y, n00z, p11x, p11y, p11z, n11x, n11y, n11z, p01x, p01y, p01z, n01x, n01y, n01z, 241, 245, 249, 0)
+		}
+	}
+
+	fb.gizmoBuf = tris
+	if len(tris) == 0 {
+		return
+	}
+
+	// Compute tight screen-space bounding box of gizmo and clear depth in that
+	// region so the gizmo renders crisply always-on-top while still self-occluding in 3D.
+	gMinX, gMinY := w-1, h-1
+	gMaxX, gMaxY := 0, 0
+	for i := range tris {
+		tr := &tris[i]
+		if tr.minX < gMinX {
+			gMinX = tr.minX
+		}
+		if tr.minY < gMinY {
+			gMinY = tr.minY
+		}
+		if tr.maxX > gMaxX {
+			gMaxX = tr.maxX
+		}
+		if tr.maxY > gMaxY {
+			gMaxY = tr.maxY
+		}
+	}
+	if gMinX <= gMaxX && gMinY <= gMaxY {
+		for y := gMinY; y <= gMaxY; y++ {
+			row := fb.Depth[y*w+gMinX : y*w+gMaxX+1]
+			for i := range row {
+				row[i] = 1.0
+			}
+		}
+		for i := range tris {
+			rasterTriInTile(fb, &tris[i], gMinX, gMinY, gMaxX, gMaxY, sctx)
+		}
+	}
+
+	// Stamp generous 10px hit tolerance around each projected axis shaft & arrowhead
+	// into fb.PickIDs (without overriding exact 3D-rasterized gizmo axis pixels).
+	stampGizmoHitTolerance(fb, ox, oy, oz, scale, vp)
+}
+
+func pidOrZero(pid uint32) uint32 {
+	return pid
+}
+
+func stampGizmoHitTolerance(fb *Framebuffer, ox, oy, oz, scale float32, vp camera.Mat4) {
+	w, h := fb.Width, fb.Height
+	halfW, halfH := float32(w)*0.5, float32(h)*0.5
+	cOx, cOy, cOz, cOw := vp.TransformPoint(ox, oy, oz)
+	if cOw <= 1e-4 {
+		return
+	}
+	oSX, oSY := (cOx/cOw+1.0)*halfW, (1.0-cOy/cOw)*halfH
+	_ = cOz
+
+	type seg2D struct {
+		x0, y0, x1, y1 float32
+		pickID         uint32
+		valid          bool
+	}
+	dirs := [3][3]float32{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}
+	comps := [3]uint32{pick.CompGizmoX, pick.CompGizmoY, pick.CompGizmoZ}
+	var segs [3]seg2D
+	bMinX, bMinY := w-1, h-1
+	bMaxX, bMaxY := 0, 0
+	const hitTol = float32(10.0)
+	const hitTolSq = hitTol * hitTol
+
+	for i := 0; i < 3; i++ {
+		tx, ty, tz := ox+dirs[i][0]*scale, oy+dirs[i][1]*scale, oz+dirs[i][2]*scale
+		cTx, cTy, _, cTw := vp.TransformPoint(tx, ty, tz)
+		if cTw <= 1e-4 {
+			continue
+		}
+		tSX, tSY := (cTx/cTw+1.0)*halfW, (1.0-cTy/cTw)*halfH
+		// Start hit segment slightly outside the center sphere (12% along shaft)
+		s0x := oSX + (tSX-oSX)*0.12
+		s0y := oSY + (tSY-oSY)*0.12
+		segs[i] = seg2D{
+			x0:     s0x,
+			y0:     s0y,
+			x1:     tSX,
+			y1:     tSY,
+			pickID: pick.EncodePickID(comps[i], 0),
+			valid:  true,
+		}
+		minX := max(0, int(math.Floor(float64(min32(s0x, tSX)-hitTol))))
+		minY := max(0, int(math.Floor(float64(min32(s0y, tSY)-hitTol))))
+		maxX := min(w-1, int(math.Ceil(float64(max32(s0x, tSX)+hitTol))))
+		maxY := min(h-1, int(math.Ceil(float64(max32(s0y, tSY)+hitTol))))
+		if minX < bMinX {
+			bMinX = minX
+		}
+		if minY < bMinY {
+			bMinY = minY
+		}
+		if maxX > bMaxX {
+			bMaxX = maxX
+		}
+		if maxY > bMaxY {
+			bMaxY = maxY
+		}
+	}
+	if bMinX > bMaxX || bMinY > bMaxY {
+		return
+	}
+
+	pickIDs := fb.PickIDs
+	for y := bMinY; y <= bMaxY; y++ {
+		py := float32(y) + 0.5
+		row := pickIDs[y*w : (y+1)*w]
+		for x := bMinX; x <= bMaxX; x++ {
+			// Preserve exact 3D-rasterized gizmo pixels
+			if existing := row[x]; existing != 0 {
+				comp, _ := pick.DecodePickID(existing)
+				if _, isGizmo := pick.IsGizmoComp(comp); isGizmo {
+					continue
+				}
+			}
+			px := float32(x) + 0.5
+			bestDistSq := hitTolSq + 1.0
+			var bestPID uint32
+			for i := 0; i < 3; i++ {
+				if !segs[i].valid {
+					continue
+				}
+				d2 := distPointSegSq(px, py, segs[i].x0, segs[i].y0, segs[i].x1, segs[i].y1)
+				if d2 <= hitTolSq && d2 < bestDistSq {
+					bestDistSq = d2
+					bestPID = segs[i].pickID
+				}
+			}
+			if bestPID != 0 {
+				row[x] = bestPID
+			}
+		}
+	}
+}
+
+func distPointSegSq(px, py, ax, ay, bx, by float32) float32 {
+	abx, aby := bx-ax, by-ay
+	abLenSq := abx*abx + aby*aby
+	if abLenSq < 1e-6 {
+		dx, dy := px-ax, py-ay
+		return dx*dx + dy*dy
+	}
+	t := ((px-ax)*abx + (py-ay)*aby) / abLenSq
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	cx, cy := ax+t*abx, ay+t*aby
+	dx, dy := px-cx, py-cy
+	return dx*dx + dy*dy
 }
 
 func drawStreamlines(fb *Framebuffer, sl *scene.StreamlineSet, vp camera.Mat4, lut *colormap.LUT) {
@@ -993,8 +1736,74 @@ func drawStreamlines(fb *Framebuffer, sl *scene.StreamlineSet, vp camera.Mat4, l
 	}
 }
 
+func drawActiveLoop(fb *Framebuffer, loop []math3d.Vec3, vp camera.Mat4) {
+	n := len(loop)
+	if n < 2 {
+		return
+	}
+	halfW, halfH := float32(fb.Width)*0.5, float32(fb.Height)*0.5
+	loopCol := color.RGBA{R: 232, G: 121, B: 249, A: 255} // Crisp magenta/accent cross-section highlight
+	projectPt := func(p math3d.Vec3) (int, int, float32, bool) {
+		cx, cy, cz, cw := vp.TransformPoint(float32(p.X), float32(p.Y), float32(p.Z))
+		if cw <= 1e-4 {
+			return 0, 0, 0, false
+		}
+		return int((cx/cw + 1) * halfW), int((1 - cy/cw) * halfH), cz / cw, true
+	}
+	segCount := n - 1
+	if n >= 3 {
+		segCount = n // Close cross-section loop
+	}
+	for i := 0; i < segCount; i++ {
+		x0, y0, z0, ok0 := projectPt(loop[i])
+		x1, y1, z1, ok1 := projectPt(loop[(i+1)%n])
+		if !ok0 || !ok1 {
+			continue
+		}
+		// 2px crisp polyline
+		drawLineDepth(fb, x0, y0, z0, x1, y1, z1, loopCol, false)
+		drawLineDepth(fb, x0+1, y0, z0, x1+1, y1, z1, loopCol, false)
+		drawLineDepth(fb, x0, y0+1, z0, x1, y1+1, z1, loopCol, false)
+	}
+}
+
+func drawControlPoints(fb *Framebuffer, pts []math3d.Vec3, vp camera.Mat4) {
+	halfW, halfH := float32(fb.Width)*0.5, float32(fb.Height)*0.5
+	fillCol := color.RGBA{R: 248, G: 250, B: 252, A: 255}
+	ringCol := color.RGBA{R: 24, G: 27, B: 32, A: 255}
+	accentCol := color.RGBA{R: 56, G: 189, B: 248, A: 255}
+	const r = 4
+	for _, pt := range pts {
+		cx, cy, _, cw := vp.TransformPoint(float32(pt.X), float32(pt.Y), float32(pt.Z))
+		if cw <= 1e-4 {
+			continue
+		}
+		px := int((cx/cw + 1) * halfW)
+		py := int((1 - cy/cw) * halfH)
+		for dy := -r - 1; dy <= r+1; dy++ {
+			for dx := -r - 1; dx <= r+1; dx++ {
+				x, y := px+dx, py+dy
+				if x < 0 || y < 0 || x >= fb.Width || y >= fb.Height {
+					continue
+				}
+				d2 := dx*dx + dy*dy
+				switch {
+				case d2 <= (r-2)*(r-2):
+					fb.Image.SetRGBA(x, y, fillCol)
+				case d2 <= (r-1)*(r-1):
+					fb.Image.SetRGBA(x, y, accentCol)
+				case d2 <= r*r:
+					fb.Image.SetRGBA(x, y, ringCol)
+				}
+			}
+		}
+	}
+}
+
 func drawMarkers(fb *Framebuffer, markers []scene.Marker, vp camera.Mat4) {
 	halfW, halfH := float32(fb.Width)*0.5, float32(fb.Height)*0.5
+	pix := fb.Image.Pix
+	stride := fb.Image.Stride
 	for _, mk := range markers {
 		cx, cy, _, cw := vp.TransformPoint(float32(mk.Position.X), float32(mk.Position.Y), float32(mk.Position.Z))
 		if cw <= 1e-4 {
@@ -1006,6 +1815,52 @@ func drawMarkers(fb *Framebuffer, markers []scene.Marker, vp camera.Mat4) {
 		if col.A == 0 {
 			col = color.RGBA{R: 234, G: 179, B: 8, A: 255}
 		}
+		if mk.Kind == scene.MarkerCG {
+			// Classic aerospace black-and-yellow quartered CG sphere (9px radius, AA edge + 1px outline)
+			const r = float32(9.0)
+			const ir = 10
+			blackQ := color.RGBA{R: 24, G: 27, B: 32, A: 255}    // #181B20
+			yellowQ := color.RGBA{R: 234, G: 179, B: 8, A: 255}  // #EAB308
+			outline := color.RGBA{R: 17, G: 20, B: 24, A: 255}
+			for dy := -ir; dy <= ir; dy++ {
+				y := py + dy
+				if y < 0 || y >= fb.Height {
+					continue
+				}
+				for dx := -ir; dx <= ir; dx++ {
+					x := px + dx
+					if x < 0 || x >= fb.Width {
+						continue
+					}
+					dist := float32(math.Sqrt(float64(dx*dx + dy*dy)))
+					if dist > r+0.75 {
+						continue
+					}
+					var c color.RGBA
+					if dist >= r-1.05 {
+						c = outline
+					} else if (dx >= 0 && dy < 0) || (dx < 0 && dy >= 0) {
+						c = blackQ
+					} else {
+						c = yellowQ
+					}
+					cov := clamp01(r + 0.5 - dist)
+					off := y*stride + x*4
+					if cov >= 0.999 {
+						pix[off] = c.R
+						pix[off+1] = c.G
+						pix[off+2] = c.B
+						pix[off+3] = 255
+					} else if cov > 0.001 {
+						inv := 1.0 - cov
+						pix[off] = clampU8f(float32(c.R)*cov + float32(pix[off])*inv)
+						pix[off+1] = clampU8f(float32(c.G)*cov + float32(pix[off+1])*inv)
+						pix[off+2] = clampU8f(float32(c.B)*cov + float32(pix[off+2])*inv)
+					}
+				}
+			}
+			continue
+		}
 		const r = 5
 		for dy := -r; dy <= r; dy++ {
 			for dx := -r; dx <= r; dx++ {
@@ -1016,11 +1871,7 @@ func drawMarkers(fb *Framebuffer, markers []scene.Marker, vp camera.Mat4) {
 				if x < 0 || y < 0 || x >= fb.Width || y >= fb.Height {
 					continue
 				}
-				c := col
-				if mk.Kind == scene.MarkerCG && ((dx >= 0 && dy < 0) || (dx < 0 && dy >= 0)) {
-					c = color.RGBA{R: 15, G: 18, B: 22, A: 255} // Standard aerospace CG quadrant symbol
-				}
-				fb.Image.SetRGBA(x, y, c)
+				fb.Image.SetRGBA(x, y, col)
 			}
 		}
 	}
@@ -1081,15 +1932,15 @@ func drawGroundGrid(fb *Framebuffer, bb math3d.BBox3, vp camera.Mat4, dark bool)
 	yMin := math.Floor((cy-halfExt)/step) * step
 	yMax := math.Ceil((cy+halfExt)/step) * step
 
-	minorCol := color.RGBA{R: 78, G: 96, B: 118, A: 255}
-	minorAlpha := float32(0.18)
-	axisXCol := color.RGBA{R: 185, G: 92, B: 96, A: 255}
-	axisYCol := color.RGBA{R: 86, G: 165, B: 110, A: 255}
-	axisAlpha := float32(0.32)
+	minorCol := color.RGBA{R: 118, G: 125, B: 136, A: 255} // Crisp subtle #767D88 studio grid
+	minorAlpha := float32(0.42)
+	axisXCol := color.RGBA{R: 217, G: 83, B: 88, A: 255}  // Thin red +X datum center axis
+	axisYCol := color.RGBA{R: 74, G: 143, B: 226, A: 255} // Thin blue +Y datum center axis
+	axisAlpha := float32(0.62)
 	if !dark {
 		minorCol = color.RGBA{R: 115, G: 130, B: 150, A: 255}
-		minorAlpha = 0.22
-		axisAlpha = 0.36
+		minorAlpha = 0.28
+		axisAlpha = 0.48
 	}
 
 	halfW, halfH := float32(fb.Width)*0.5, float32(fb.Height)*0.5
@@ -1289,6 +2140,12 @@ func absInt(v int) int {
 		return -v
 	}
 	return v
+}
+func min32(a, b float32) float32 {
+	if a < b {
+		return a
+	}
+	return b
 }
 func max32(a, b float32) float32 {
 	if a > b {

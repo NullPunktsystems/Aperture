@@ -9,14 +9,36 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/render/scene"
 )
 
-// EncodePickID packs (componentID [12-bit], panelID [20-bit]) into a uint32 R32_UINT ID.
+const (
+	// Reserved pick component IDs for the 3D interactive translation gizmo axes.
+	CompGizmoX uint32 = 65531
+	CompGizmoY uint32 = 65532
+	CompGizmoZ uint32 = 65533
+)
+
+// IsGizmoComp reports whether compID is a reserved 3D translation gizmo axis
+// component ID, returning the axis index (0=X, 1=Y, 2=Z) and true if so.
+func IsGizmoComp(compID uint32) (axis int, ok bool) {
+	switch compID {
+	case CompGizmoX:
+		return 0, true
+	case CompGizmoY:
+		return 1, true
+	case CompGizmoZ:
+		return 2, true
+	default:
+		return -1, false
+	}
+}
+
+// EncodePickID packs (componentID [16-bit], panelID [16-bit]) into a uint32 R32_UINT ID.
 func EncodePickID(componentID, panelID uint32) uint32 {
-	return (componentID << 20) | (panelID & 0xFFFFF)
+	return (componentID << 16) | (panelID & 0xFFFF)
 }
 
 // DecodePickID unpacks an R32_UINT attachment value into (componentID, panelID).
 func DecodePickID(id uint32) (componentID, panelID uint32) {
-	return id >> 20, id & 0xFFFFF
+	return id >> 16, id & 0xFFFF
 }
 
 // Hit describes an exact 3D ray intersection with a MeshBuffer triangle.

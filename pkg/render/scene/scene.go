@@ -109,18 +109,41 @@ type Marker struct {
 	Color    color.RGBA
 }
 
+// GizmoState configures an interactive 3D XYZ translation gizmo rendered on top
+// of the scene for direct CAD component manipulation.
+type GizmoState struct {
+	Visible    bool
+	Origin     math3d.Vec3
+	Scale      float64 // Axis length in CAD meters (auto-scaled if <= 0)
+	ActiveAxis int     // -1 = none, 0 = X, 1 = Y, 2 = Z
+}
+
+// MovingPartMesh represents an articulated aircraft sub-assembly (landing gear,
+// flaps, ailerons, rudder, canopy, TVC nozzle, speedbrake) rendered with
+// role-aware industrial shading.
+type MovingPartMesh struct {
+	Mesh      *MeshBuffer
+	Role      string
+	Deflected bool
+	Color     color.RGBA
+}
+
 // Scene is an immutable snapshot passed to any 3D renderer backend.
 type Scene struct {
-	Primary      *MeshBuffer
-	Ghost        *MeshBuffer // Optional AI-proposed revision overlay
-	Aero         *AeroOverlay
-	Streamlines  *StreamlineSet
-	VortexSheet  *VortexSheet
-	MachCones    []MachCone
-	Markers      []Marker
-	SelectedComp uint32
-	Livery       *livery.LiverySpec // Optional exterior materials, paint scheme & decals
-	CompNames    map[uint32]string  // Optional componentID -> role/name map for livery lookup
+	Primary       *MeshBuffer
+	Ghost         *MeshBuffer // Optional AI-proposed revision overlay
+	MovingParts   []MovingPartMesh
+	Gizmo         *GizmoState
+	ActiveLoop    []math3d.Vec3 // Selected fuselage cross-section loop highlighted in 3D
+	ControlPoints []math3d.Vec3 // Active wing LE/TE root & tip handle points
+	Aero          *AeroOverlay
+	Streamlines   *StreamlineSet
+	VortexSheet   *VortexSheet
+	MachCones     []MachCone
+	Markers       []Marker
+	SelectedComp  uint32
+	Livery        *livery.LiverySpec // Optional exterior materials, paint scheme & decals
+	CompNames     map[uint32]string  // Optional componentID -> role/name map for livery lookup
 }
 
 // BuildComponentNames returns the componentID -> role/name mapping matching
