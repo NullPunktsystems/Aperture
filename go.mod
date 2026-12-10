@@ -1,4 +1,4 @@
-module github.com/cinderflaer/aerosym
+module github.com/cinderflaer/aperture
 
 go 1.26
 

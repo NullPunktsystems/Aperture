@@ -1,4 +1,4 @@
-// Package blueprint is AeroSym's industrial-grade Production Blueprint, CAD+PMI,
+// Package blueprint is Aperture's industrial-grade Production Blueprint, CAD+PMI,
 // DFM Release Gate, and MIL-DTL-31000B Technical Data Package (TDP) engine.
 package blueprint
 
@@ -8,18 +8,18 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/cinderflaer/aerosym/pkg/blueprint/bom"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/cad"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/cmm"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/composite"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/dfm"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/flatpattern"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/sheets"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/tdp"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/vector"
-	"github.com/cinderflaer/aerosym/pkg/livery"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/blueprint/bom"
+	"github.com/cinderflaer/aperture/pkg/blueprint/cad"
+	"github.com/cinderflaer/aperture/pkg/blueprint/cmm"
+	"github.com/cinderflaer/aperture/pkg/blueprint/composite"
+	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
+	"github.com/cinderflaer/aperture/pkg/blueprint/flatpattern"
+	"github.com/cinderflaer/aperture/pkg/blueprint/sheets"
+	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/blueprint/tdp"
+	"github.com/cinderflaer/aperture/pkg/blueprint/vector"
+	"github.com/cinderflaer/aperture/pkg/livery"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // TDPConfig configures a full MIL-DTL-31000B Technical Data Package export.

@@ -7,13 +7,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 func sampleAircraft() *model.AircraftModel {
 	m := &model.AircraftModel{
-		Meta: model.AircraftMetadata{ID: "FX01", Name: "AeroSym Test Fighter"},
+		Meta: model.AircraftMetadata{ID: "FX01", Name: "Aperture Test Fighter"},
 		Ref:  model.ReferenceGeom{SRef: 28.0, BRef: 10.0, CRef: 3.0},
 		Geometry: model.GeometryTree{
 			Wings: []model.WingSpec{{

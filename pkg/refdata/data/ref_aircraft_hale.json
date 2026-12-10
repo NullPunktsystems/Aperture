@@ -1,5 +1,5 @@
 {
-  "schema": "aerosym.refdata.aircraft.v1",
+  "schema": "aperture.refdata.aircraft.v1",
   "id": "ref4_hale_uav",
   "name": "Ref-4: Tactical / High-Aspect-Ratio HALE UAV (Low-Re & Aeroelastic Benchmark)",
   "category": "hale_uav",

@@ -1,4 +1,4 @@
-// Package prop implements AeroSym's industrial propulsion cycle-deck engine:
+// Package prop implements Aperture's industrial propulsion cycle-deck engine:
 // variable-gamma(T,f) real-gas thermodynamics, SAE ARP755A Station 0..9/13/16/19
 // 1D Brayton cycle solver (turbojet, low-BPR AB fighter turbofan, high-BPR civil
 // turbofan, turboprop), supersonic inlets, C/C-D nozzles & 2D/3D TVC, piston +

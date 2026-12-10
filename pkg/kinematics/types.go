@@ -1,4 +1,4 @@
-// Package kinematics provides AeroSym's moving-parts articulation, hinge
+// Package kinematics provides Aperture's moving-parts articulation, hinge
 // kinematics, blank-scratch aircraft creation, swept clearance checking, and
 // real-time aerodynamic/RCS/TVC physics deltas in canonical CAD coordinates
 // (+X aft, +Y right, +Z up, SI meters).
@@ -7,8 +7,8 @@ package kinematics
 import (
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
 // PartKind identifies the kinematic and aerodynamic category of a MovingPart.

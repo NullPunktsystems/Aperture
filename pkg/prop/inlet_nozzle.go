@@ -3,7 +3,7 @@ package prop
 import (
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
 // InletType selects the supersonic/subsonic inlet pressure recovery model.

@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/refdata"
+	"github.com/cinderflaer/aperture/pkg/refdata"
 )
 
 func TestFreeSpaceRadarRangeEquationExact(t *testing.T) {

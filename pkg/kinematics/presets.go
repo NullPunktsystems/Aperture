@@ -4,9 +4,9 @@ import (
 	"math"
 	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/geom/component"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/geom/component"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 const (
@@ -36,7 +36,7 @@ func NewBlankAircraft(name, classification string) *model.AircraftModel {
 			ID:             id,
 			Name:           name,
 			Classification: classification,
-			Author:         "AeroSym Blank-Scratch Designer",
+			Author:         "Aperture Blank-Scratch Designer",
 			Description:    "Clean minimal starter airframe for parametric sculpting and kinematics.",
 			Tags:           []string{"custom", "blank-scratch", strings.ToLower(classification)},
 		},

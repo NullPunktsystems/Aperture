@@ -1,4 +1,4 @@
-// Package rcs implements AeroSym's 3D Electromagnetic Radar Cross Section (RCS)
+// Package rcs implements Aperture's 3D Electromagnetic Radar Cross Section (RCS)
 // and Low-Observable (LO) Stealth solver directly on watertight PanelMesh CAD geometry:
 //   - Gordon (1975) exact closed-form polygonal Physical Optics (PO) with RAM TE/TM reflection
 //   - Shooting-and-Bouncing Rays (SBR) multi-bounce raytracer (2-4 bounces) with BVH acceleration
@@ -11,8 +11,8 @@ import (
 	"math"
 	"sort"
 
-	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
 // Tri is an immutable triangulated facet derived from a PanelMesh face.

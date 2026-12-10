@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // Direction indicates whether an objective is minimized or maximized.

@@ -119,19 +119,19 @@ func TestForbiddenInteractiveCommandsRejected(t *testing.T) {
 
 func TestProbeSuccessAndFailure(t *testing.T) {
 	fr := &fakeRunner{
-		whoamiOut:   "pilot@aerosym.dev\n",
+		whoamiOut:   "pilot@aperture.dev\n",
 		usageOut:    "Compute units remaining: 84.5\n",
-		sessionsOut: "NAME              GPU   STATUS\naerosym-evo-1234  T4    running\n",
+		sessionsOut: "NAME              GPU   STATUS\naperture-evo-1234  T4    running\n",
 	}
 	c := NewClientWithRunner("/run/current-system/sw/bin/colab", fr)
 	st := c.Probe(context.Background())
 	if !st.Available || !st.Authenticated {
 		t.Fatalf("expected available & authenticated probe, got %+v", st)
 	}
-	if st.Account != "pilot@aerosym.dev" {
+	if st.Account != "pilot@aperture.dev" {
 		t.Fatalf("unexpected account %q", st.Account)
 	}
-	if len(st.ActiveSessions) != 1 || st.ActiveSessions[0] != "aerosym-evo-1234" {
+	if len(st.ActiveSessions) != 1 || st.ActiveSessions[0] != "aperture-evo-1234" {
 		t.Fatalf("unexpected active sessions: %+v", st.ActiveSessions)
 	}
 
@@ -163,7 +163,7 @@ func TestRunEvolutionJobStreamsProgressAndTeardownOnCancel(t *testing.T) {
 		Seed:        7,
 		Mach:        0.25,
 		AlphaDeg:    3.0,
-		SessionName: "aerosym-evo-test01",
+		SessionName: "aperture-evo-test01",
 	}, func(ev StreamEvent) {
 		seen = append(seen, ev)
 	})
@@ -181,7 +181,7 @@ func TestRunEvolutionJobStreamsProgressAndTeardownOnCancel(t *testing.T) {
 		t.Fatalf("expected single colab run call, got %+v", calls)
 	}
 	joined := strings.Join(calls[0].Args, " ")
-	if !strings.Contains(joined, "--gpu T4 --session aerosym-evo-test01") {
+	if !strings.Contains(joined, "--gpu T4 --session aperture-evo-test01") {
 		t.Fatalf("expected explicit --gpu and --session flags, got %q", joined)
 	}
 
@@ -203,7 +203,7 @@ func TestRunEvolutionJobStreamsProgressAndTeardownOnCancel(t *testing.T) {
 		GPU:         GPUL4,
 		PopSize:     16,
 		Generations: 50,
-		SessionName: "aerosym-evo-cancel99",
+		SessionName: "aperture-evo-cancel99",
 	}, nil)
 	if errCancel == nil {
 		t.Fatal("expected error when context is cancelled")
@@ -214,12 +214,12 @@ func TestRunEvolutionJobStreamsProgressAndTeardownOnCancel(t *testing.T) {
 	cancelCalls := frCancel.getCalls()
 	foundStop := false
 	for _, call := range cancelCalls {
-		if len(call.Args) >= 3 && call.Args[0] == "stop" && call.Args[1] == "-s" && call.Args[2] == "aerosym-evo-cancel99" {
+		if len(call.Args) >= 3 && call.Args[0] == "stop" && call.Args[1] == "-s" && call.Args[2] == "aperture-evo-cancel99" {
 			foundStop = true
 		}
 	}
 	if !foundStop {
-		t.Fatalf("expected automatic `colab stop -s aerosym-evo-cancel99` call, got %+v", cancelCalls)
+		t.Fatalf("expected automatic `colab stop -s aperture-evo-cancel99` call, got %+v", cancelCalls)
 	}
 
 	// 3. Invalid GPU rejected before spawning any command

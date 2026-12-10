@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/cinderflaer/aerosym/pkg/render/pick"
+	"github.com/cinderflaer/aperture/pkg/render/pick"
 )
 
 // parallelBandWorkers returns the optimal worker count for horizontal scanline

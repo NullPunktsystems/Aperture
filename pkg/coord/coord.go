@@ -1,4 +1,4 @@
-// Package coord implements AeroSym's canonical aerospace coordinate systems and
+// Package coord implements Aperture's canonical aerospace coordinate systems and
 // exact transformations:
 //
 //   - CAD  : +X aft (FS/STA), +Y right (BL), +Z up (WL), right-handed, SI meters.
@@ -13,7 +13,7 @@ package coord
 import (
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
 // WGS-84 Reference Ellipsoid constants (exact NGA/ICAO values).

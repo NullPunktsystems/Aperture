@@ -5,8 +5,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // TrimMode selects the steady-state trim constraint set.

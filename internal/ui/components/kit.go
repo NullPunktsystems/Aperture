@@ -1,4 +1,4 @@
-// Package components provides AeroSym's modern industrial CAD/CAE UI component kit:
+// Package components provides Aperture's modern industrial CAD/CAE UI component kit:
 // elevated rounded cards, KPI metric tile grids, cohesive segmented controls,
 // smooth draggable sliders, aligned multi-column data tables, and semantic badges.
 package components
@@ -16,7 +16,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/cinderflaer/aerosym/internal/ui/theme"
+	"github.com/cinderflaer/aperture/internal/ui/theme"
 )
 
 // Tone identifies semantic badge / KPI pill colors.

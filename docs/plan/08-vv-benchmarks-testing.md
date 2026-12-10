@@ -1,18 +1,18 @@
-# AeroSym Master Plan 08: Verification & Validation (V&V), Aerospace Benchmarks & Automated QA Specification
+# Aperture Master Plan 08: Verification & Validation (V&V), Aerospace Benchmarks & Automated QA Specification
 
-**Module:** `github.com/cinderflaer/aerosym` (Go 1.26+, Native UI `gioui.org` v0.10+)  
-**Owner Package:** `pkg/vv/...`, `testdata/vv/...`, CI quality gates (`nix flake check`, `aerosym-cli vv`)  
+**Module:** `github.com/cinderflaer/aperture` (Go 1.26+, Native UI `gioui.org` v0.10+)  
+**Owner Package:** `pkg/vv/...`, `testdata/vv/...`, CI quality gates (`nix flake check`, `aperture-cli vv`)  
 **Standards Alignment:** AIAA G-077-1998 (*Guide for the Verification and Validation of Computational Fluid Dynamics Simulations*), NASA-STD-7009B (*Standard for Models and Simulations*), MIL-STD-1797A (*Flying Qualities of Piloted Aircraft*), FAR Part 23 & Part 25, ASME V&V 20-2009.
 
 ---
 
 ## 0. Executive Overview & V&V Governance
 
-AeroSym is an **industrial-grade aerospace engineering IDE and flight simulator**, not an entertainment game. Every aerodynamic coefficient, thermodynamic station state, structural margin of safety, and 6-DOF trajectory computed by AeroSym must be mathematically verified, quantitatively validated against primary wind-tunnel and flight-test data, and guarded against numerical regression on every commit.
+Aperture is an **industrial-grade aerospace engineering IDE and flight simulator**, not an entertainment game. Every aerodynamic coefficient, thermodynamic station state, structural margin of safety, and 6-DOF trajectory computed by Aperture must be mathematically verified, quantitatively validated against primary wind-tunnel and flight-test data, and guarded against numerical regression on every commit.
 
 ### 0.1 AIAA G-077-1998 & NASA-STD-7009B Methodology
 
-AeroSym enforces a strict four-pillar V&V separation:
+Aperture enforces a strict four-pillar V&V separation:
 
 1. **Code Verification (Mathematical Correctness — "Solving the equations right")**
    - Proves that the Go implementation of every PDE, ODE, integral boundary layer, matrix solver, coordinate transform, and thermodynamic equation matches exact analytical solutions, Method of Manufactured Solutions (MMS), and conservation laws to machine or discretization precision.
@@ -21,18 +21,18 @@ AeroSym enforces a strict four-pillar V&V separation:
    - Quantifies spatial (panel/mesh count) and temporal ($\Delta t$) discretization error using systematic grid refinement, observed order of accuracy $\hat{p}$, Richardson extrapolation, and Roache's Grid Convergence Index (GCI).
    - Quantifies iterative convergence via residual norms (`SolverDiagnostics.FinalResidual`) and matrix conditioning (`SolverDiagnostics.CondEst`).
 3. **Solution Validation (Physical Fidelity — "Solving the right equations")**
-   - Compares AeroSym outputs against curated, published wind-tunnel, engine-test, and flight-test datasets across the full subsonic, transonic, and supersonic envelope with explicit quantitative acceptance bands (`PASS` / `WARN` / `FAIL`) tailored to each fidelity level (L0–L4).
+   - Compares Aperture outputs against curated, published wind-tunnel, engine-test, and flight-test datasets across the full subsonic, transonic, and supersonic envelope with explicit quantitative acceptance bands (`PASS` / `WARN` / `FAIL`) tailored to each fidelity level (L0–L4).
 4. **Reproducibility, Provenance & Regression Governance**
    - Every solver run produces a content-addressed `ProvenanceHash`:
      ```text
      ProvenanceHash = SHA-256(canonical_json(RevisionID, SolverID, SolverVersion, SolverConfig, AtmoConfig, Seed))
      ```
    - All stochastic components (Dryden/von Karman turbulence, Monte Carlo dispersion, Differential Evolution / NSGA-II MDAO, Sobol/LHS sampling) require an explicit `Seed uint64` for **zero-flake determinism**.
-   - Every committed binary artifact, golden numerical snapshot, and reference aircraft ships with a schema version (`aerosym.vv.report.v1`) and automated CI enforcement.
+   - Every committed binary artifact, golden numerical snapshot, and reference aircraft ships with a schema version (`aperture.vv.report.v1`) and automated CI enforcement.
 
 ### 0.2 NASA-STD-7009B Credibility Assessment Scale (CAS) Targets
 
-| AeroSym Subsystem | Fidelity Level | Target CAS Level | Verification Basis | Validation Basis |
+| Aperture Subsystem | Fidelity Level | Target CAS Level | Verification Basis | Validation Basis |
 | :--- | :--- | :---: | :--- | :--- |
 | Atmosphere (`pkg/atmo`) | Exact ISA 1976 + MIL-HDBK-310 | **Level 4** | Exact table checkpoints ($<10^{-5}$), hydrostatic ODE | US Standard Atmosphere 1976, MIL-F-8785C PSD |
 | Geometry & Mesh (`pkg/geom`) | NURBS/CST, VLM/3D/Area-Rule | **Level 4** | Analytical primitives, Euler $\chi=2$, exact Sears-Haack $A(x)$ | OpenVSP / CAD reference cross-checks |
@@ -49,7 +49,7 @@ AeroSym enforces a strict four-pillar V&V separation:
 ### 0.3 Canonical `pkg/vv` Package Architecture & Cross-Lead V&V Hooks
 
 ```text
-github.com/cinderflaer/aerosym/
+github.com/cinderflaer/aperture/
 ├── pkg/vv/
 │   ├── vv.go                    # Core Suite, Case, Tolerance, Verdict, CredibilityReport types
 │   ├── tolerance.go             # Float64 relative/absolute/ULP/RMSE/Linf/SSIM comparators
@@ -272,7 +272,7 @@ Asymptotic range check: $\frac{\text{GCI}_{32}}{r^{\hat{p}} \text{GCI}_{21}} \ap
 
 ## 2. Part II: Solution Validation (Published Wind-Tunnel & Flight-Test Benchmarks)
 
-All reference wind-tunnel datasets, engine cycle decks, and flight-test parameters are embedded in `pkg/refdata` via `//go:embed` (with primary literature citations, tunnel correction notes, and SHA-256 integrity hashes) and exposed via MCP resources (`aerosym://library/reference-aircraft`, `aerosym://library/airfoils`).
+All reference wind-tunnel datasets, engine cycle decks, and flight-test parameters are embedded in `pkg/refdata` via `//go:embed` (with primary literature citations, tunnel correction notes, and SHA-256 integrity hashes) and exposed via MCP resources (`aperture://library/reference-aircraft`, `aperture://library/airfoils`).
 
 Validation tolerances follow a two-tier gate:
 - **PASS:** $|\text{error}| \le \text{Tol}$
@@ -346,7 +346,7 @@ Validation tolerances follow a two-tier gate:
 
 #### 2.3.4 Supersonic / High-AoA Slender Delta Wings — Polhamus Vortex-Lift Validation
 - **Reference:** Polhamus (NASA TN D-3767, 1966) & Wentz & Kohlman (NASA CR-1778, 1971) sharp-leading-edge flat delta wings, $\alpha \in [0^\circ, 35^\circ]$.
-- **Equation Verified:** $C_L(\alpha) = K_p \sin\alpha \cos^2\alpha + K_v \cos\alpha \sin^2\alpha$ with $K_p, K_v$ extracted directly from AeroSym's L2 VLM leading-edge suction distribution.
+- **Equation Verified:** $C_L(\alpha) = K_p \sin\alpha \cos^2\alpha + K_v \cos\alpha \sin^2\alpha$ with $K_p, K_v$ extracted directly from Aperture's L2 VLM leading-edge suction distribution.
 
 | Delta Aspect Ratio | $\Lambda_{LE}$ | Pre-Breakdown $\alpha$ Range | Vortex Breakdown $\alpha_{bd,\text{ref}}$ | $C_L(\alpha)$ Tolerance (Pre-Breakdown) | $\alpha_{bd}$ Tolerance |
 | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -371,7 +371,7 @@ Validated using station-by-station `StationState{StationID, Tt, Pt, Mach, MassFl
 
 ### 2.5 6-DOF Stability, Control & Built-In Reference Aircraft Library (`pkg/refdata`, `pkg/flight`, `pkg/fcs`, `pkg/structures`)
 
-AeroSym ships **four industrial, fully validated Reference Aircraft** inside `pkg/refdata` (loadable directly in the GUI, CLI, and MCP via `aerosym://library/reference-aircraft/{id}`). Every release must pass all eigenmode, trim, flying-qualities, structural, and performance checkpoints for all four aircraft.
+Aperture ships **four industrial, fully validated Reference Aircraft** inside `pkg/refdata` (loadable directly in the GUI, CLI, and MCP via `aperture://library/reference-aircraft/{id}`). Every release must pass all eigenmode, trim, flying-qualities, structural, and performance checkpoints for all four aircraft.
 
 #### Ref-1: General Aviation — Cessna 172 / Navion (`ref1_ga_navion`)
 - **Primary Reference:** Roskam (*Airplane Flight Dynamics*, Part I) & Nelson (*Flight Stability and Automatic Control*, Appendix B — Navion at $V_0 = 53.64\text{ m/s}$ [176 ft/s], SL, $m = 1247\text{ kg}$, $S = 17.1\text{ m}^2$, $b = 10.18\text{ m}$, $\bar{c} = 1.74\text{ m}$).
@@ -424,7 +424,7 @@ AeroSym ships **four industrial, fully validated Reference Aircraft** inside `pk
 
 ### 3.1 Go Test Pyramid, Property-Based Fuzzing & Golden Numerical Regression
 
-AeroSym enforces four test tiers using standard Go 1.26 tooling (`go test`, `testing.F`, `testing.B`) with zero external flaky runners:
+Aperture enforces four test tiers using standard Go 1.26 tooling (`go test`, `testing.F`, `testing.B`) with zero external flaky runners:
 
 1. **Unit & Analytical Verification Tests (`go test ./...`, PR Gate `< 30 s`)**
    - All Part I Code Verification suites (`pkg/vv/verify/...`), coordinate round-trips, unit conversions, `RevisionID`/`ProvenanceHash` determinism, and fast L0/L1/L2/6-DOF unit tests.
@@ -436,7 +436,7 @@ AeroSym enforces four test tiers using standard Go 1.26 tooling (`go test`, `tes
      - `FuzzWingVLMAndMesher`: arbitrary sweep $[-45^\circ, 75^\circ]$, taper $[0.05, 2.0]$, dihedral $[-20^\circ, 45^\circ]$, twist $[-15^\circ, 15^\circ]$, control deflections $[-45^\circ, 45^\circ]$ — asserts finite $C_L, C_D, C_m$, graceful error on degenerate geometry, and `EulerCharacteristic() == 2` on valid closed shells.
      - `FuzzPropulsionCycle`: arbitrary OPR, BPR, $T_{t4}$, Mach, altitude — asserts conservation of energy and clean `ErrCompressorSurge` / `ErrThermalChoke` instead of NaN/panic.
      - `Fuzz6DOFStepAndTrim`: randomized states, inertias, wind gusts, and fault injections — asserts finite derivatives and bounded quaternion norm.
-     - `FuzzDataExporters`: round-trip fuzzing of `.aerosym` YAML/JSON, columnar binary `.aerodb`/`.telemetry`, CSV, MATLAB `.mat`, JSBSim XML, and DATCOM exports verifying bit-exact / `< 1e-12` schema fidelity.
+     - `FuzzDataExporters`: round-trip fuzzing of `.aperture` YAML/JSON, columnar binary `.aerodb`/`.telemetry`, CSV, MATLAB `.mat`, JSBSim XML, and DATCOM exports verifying bit-exact / `< 1e-12` schema fidelity.
 3. **Golden Numerical Regression Tests (`testdata/vv/golden_numeric/...`)**
    - Canonical sorted-key JSON snapshots for every reference aircraft (`Ref-1`..`Ref-4`), airfoil polar, VLM spanload, engine cycle deck, linearized `(A,B,C,D)` matrix, and `AeroDB` slice.
    - Strict float comparator: $|a - b| \le \text{AbsTol} + \text{RelTol} \cdot |b|$ (default $\text{AbsTol} = 10^{-10}$, $\text{RelTol} = 10^{-7}$ for deterministic pure-Go solvers).
@@ -448,7 +448,7 @@ AeroSym enforces four test tiers using standard Go 1.26 tooling (`go test`, `tes
 
 ### 3.2 Native UI & Headless 3D Renderer Visual Regression Suite (NixOS CI)
 
-Because CI runs on **headless Linux/NixOS** with zero physical display or GPU guaranteed, visual verification uses AeroSym's deterministic pure-Go rendering pipeline (`pkg/render/swrast`, `pkg/plot`, and `gio/app/headless`):
+Because CI runs on **headless Linux/NixOS** with zero physical display or GPU guaranteed, visual verification uses Aperture's deterministic pure-Go rendering pipeline (`pkg/render/swrast`, `pkg/plot`, and `gio/app/headless`):
 
 #### 3.2.1 Golden PNG Visual Regression Corpus (`pkg/vv/visual/...`)
 Every PR renders a curated 10-image golden corpus at `1280×720` via `pkg/render.RenderViewport(ctx, RenderRequest{Backend: BackendSoftware, ...})` and `pkg/plot.Export(ctx, PlotSpec{Format: FormatPNG, ...})`:
@@ -499,7 +499,7 @@ Per the zero-human-cleanup manufacturing requirement (`docs/plan/09-production-b
 
 1. **Dual-Transport Protocol Compliance (`protocol_test.go`)**
    - Tests identical JSON-RPC 2.0 sequences over both `mcp.NewStdioTransport(r, w)` (`io.Pipe`) and `mcp.NewHTTPHandler(srv, opts)` (`httptest.NewServer` Streamable HTTP/SSE).
-   - Verifies `initialize` handshake, protocol version negotiation (`2025-03-26`), capability advertisement, bearer-token auth enforcement (401/403 on missing/invalid token), `tools/list`, `tools/call`, `resources/read` (`aerosym://...`), and `prompts/get`.
+   - Verifies `initialize` handshake, protocol version negotiation (`2025-03-26`), capability advertisement, bearer-token auth enforcement (401/403 on missing/invalid token), `tools/list`, `tools/call`, `resources/read` (`aperture://...`), and `prompts/get`.
 2. **Programmatic JSON Schema & SI-Unit Audit (`schema_audit_test.go`)**
    - Iterates over `mcp.ToolSchemaRegistry()` and asserts:
      - Every tool input & output schema compiles as valid **JSON Schema Draft 2020-12**.
@@ -509,9 +509,9 @@ Per the zero-human-cleanup manufacturing requirement (`docs/plan/09-production-b
    - Fires 16 concurrent `tools/call` requests (mix of read-only `aircraft_inspect`, `aero_vlm_run`, and `flight_trim`) with `-race` enabled; verifies revision isolation and deterministic cache hits.
    - Sends `notifications/cancelled` / `ctx.Cancel()` mid-sweep; asserts solver aborts cleanly within `< 50 ms` with zero leaked goroutines (`runtime.NumGoroutine()` check).
    - Injects wall-clock & memory cap violations; asserts graceful `ERR_BUDGET_EXCEEDED` without crashing the server.
-   - Spins up a mock IDE Unix domain socket (`$XDG_RUNTIME_DIR/aerosym/ide-<pid>.sock`) and verifies the full NDJSON JSON-RPC 2.0 proposal flow: `ide.propose_diff` $\to$ ghost preview $\to$ `ide.proposal_decision(accepted)` $\to$ atomic undo checkpoint `new_rev` $\to$ `project_rollback`.
+   - Spins up a mock IDE Unix domain socket (`$XDG_RUNTIME_DIR/aperture/ide-<pid>.sock`) and verifies the full NDJSON JSON-RPC 2.0 proposal flow: `ide.propose_diff` $\to$ ghost preview $\to$ `ide.proposal_decision(accepted)` $\to$ atomic undo checkpoint `new_rev` $\to$ `project_rollback`.
 4. **Closed-Loop AI-in-the-Loop Optimization Smoke Test (`ai_e2e_test.go`)**
-   - A deterministic scripted mock-LLM agent connects over MCP `stdio` to `aerosym-mcp` and executes a complete multi-disciplinary engineering loop on the built-in `pkg/mdao/fixtures` Ref-1 / NACA 2412 wing fixture (`seed = 42`):
+   - A deterministic scripted mock-LLM agent connects over MCP `stdio` to `aperture-mcp` and executes a complete multi-disciplinary engineering loop on the built-in `pkg/mdao/fixtures` Ref-1 / NACA 2412 wing fixture (`seed = 42`):
      1. `project_create` / load Ref-1 baseline $\to$ `aircraft_inspect`
      2. `aero_vlm_run` + `structures_wingbox_check` (record baseline $L/D$, static margin, wingbox MoS)
      3. `optimize_run` (2-variable aspect-ratio + taper-ratio optimization subject to static margin $\ge 5\%$ and wingbox $\text{MoS} \ge 0.0$)
@@ -539,7 +539,7 @@ Enforced via Go `testing.B` benchmarks and `benchstat` regression checks (CI fai
 
 ---
 
-### 3.6 CI/CD Quality Gates, NixOS Flake Checks & Certification Dossier (`aerosym-cli vv`)
+### 3.6 CI/CD Quality Gates, NixOS Flake Checks & Certification Dossier (`aperture-cli vv`)
 
 All CI runs execute inside the pinned Nix devShell (`flake.nix`) guaranteeing identical Go 1.26+, Wayland/Vulkan headers, and font packages across developer machines and CI runners.
 
@@ -553,7 +553,7 @@ All CI runs execute inside the pinned Nix devShell (`flake.nix`) guaranteeing id
    - `go test -tags=vv_full ./pkg/vv/validate/...` (all Part II wind-tunnel, propulsion, and 4 Reference Aircraft validation suites + Roache 3-grid GCI convergence)
    - `go test -fuzz=. -fuzztime=60s ./pkg/vv/fuzz/...` across all 5 fuzz targets
    - L4 external CFD smoke check (ONERA M6 Euler/RANS via SU2 container)
-3. **Release Certification Dossier (`aerosym-cli vv report --out vv-dossier/`):**
-   - Executes the complete Code Verification + Solution Validation + Visual + MCP + Blueprint/DFM + Performance suites and emits a signed **NASA-STD-7009B V&V Credibility Dossier** (`aerosym.vv.report.v1`):
+3. **Release Certification Dossier (`aperture-cli vv report --out vv-dossier/`):**
+   - Executes the complete Code Verification + Solution Validation + Visual + MCP + Blueprint/DFM + Performance suites and emits a signed **NASA-STD-7009B V&V Credibility Dossier** (`aperture.vv.report.v1`):
      - `vv-scorecard.json`: machine-readable pass/warn/fail matrix, measured vs reference values, GCI error bars, CAS level per subsystem, and `ProvenanceHash` of every run.
      - `vv-dossier.md` / `vv-dossier.pdf`: publication-ready engineering report embedded directly into every MIL-DTL-31000B TDP release bundle.

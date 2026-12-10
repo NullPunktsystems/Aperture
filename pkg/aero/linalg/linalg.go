@@ -1,5 +1,5 @@
 // Package linalg provides high-performance pure-Go numerical linear algebra
-// kernels for AeroSym's aerodynamic solvers: cache-blocked dense LU factorization
+// kernels for Aperture's aerodynamic solvers: cache-blocked dense LU factorization
 // with partial pivoting and multi-RHS reuse, restarted GMRES(m) with Jacobi
 // preconditioning, and deterministic bounded goroutine worker pools.
 package linalg

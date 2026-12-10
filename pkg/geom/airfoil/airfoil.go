@@ -1,4 +1,4 @@
-// Package airfoil implements AeroSym's parametric and tabulated 2D airfoil
+// Package airfoil implements Aperture's parametric and tabulated 2D airfoil
 // generators (NACA 4/5/6-series, Kulfan CST, NASA SC(2) supercritical,
 // supersonic biconvex & diamond, and Selig/Lednicer .dat I/O).
 //
@@ -15,8 +15,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // Section is an evaluated 2D airfoil section in normalized [0,1] coordinates.

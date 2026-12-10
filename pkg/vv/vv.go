@@ -4,11 +4,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // SchemaVVReport is the canonical schema ID for serialized V&V certification dossiers.
-const SchemaVVReport = "aerosym.vv.report.v1"
+const SchemaVVReport = "aperture.vv.report.v1"
 
 // CASLevel represents the NASA-STD-7009B Credibility Assessment Scale (0..4).
 type CASLevel int

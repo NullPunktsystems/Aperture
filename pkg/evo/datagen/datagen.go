@@ -1,5 +1,5 @@
 // Package datagen provides deterministic parallel exact-physics dataset generators
-// for training AeroSym's pretrained Colab L4 ResNet-MLP neural surrogates:
+// for training Aperture's pretrained Colab L4 ResNet-MLP neural surrogates:
 //   - AirfoilSurrogate-v1 (12 inputs -> 6 real l1+highspeed outputs)
 //   - FighterWingStealthSurrogate-v1 (10 inputs -> 7 real l2+l0+highspeed+rcs+structures outputs)
 package datagen
@@ -16,20 +16,20 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/cinderflaer/aerosym/pkg/aero"
-	"github.com/cinderflaer/aerosym/pkg/aero/geombridge"
-	"github.com/cinderflaer/aerosym/pkg/aero/highspeed"
-	"github.com/cinderflaer/aerosym/pkg/aero/l0"
-	"github.com/cinderflaer/aerosym/pkg/aero/l1"
-	"github.com/cinderflaer/aerosym/pkg/aero/l2"
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/geom/airfoil"
-	"github.com/cinderflaer/aerosym/pkg/geom/component"
-	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/radar/rcs"
-	"github.com/cinderflaer/aerosym/pkg/refdata"
-	"github.com/cinderflaer/aerosym/pkg/structures"
+	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/aero/geombridge"
+	"github.com/cinderflaer/aperture/pkg/aero/highspeed"
+	"github.com/cinderflaer/aperture/pkg/aero/l0"
+	"github.com/cinderflaer/aperture/pkg/aero/l1"
+	"github.com/cinderflaer/aperture/pkg/aero/l2"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/geom/airfoil"
+	"github.com/cinderflaer/aperture/pkg/geom/component"
+	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/radar/rcs"
+	"github.com/cinderflaer/aperture/pkg/refdata"
+	"github.com/cinderflaer/aperture/pkg/structures"
 )
 
 // SurrogateSpec defines the canonical input/output feature schema and sampling bounds.

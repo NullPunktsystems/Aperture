@@ -8,9 +8,9 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/radar/ram"
+	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/radar/ram"
 )
 
 // Polarization selects transmit/receive linear radar polarization.
@@ -146,7 +146,7 @@ func DBSMToM2(dbsm float64) float64 {
 }
 
 // LookDirCAD returns the unit vector pointing FROM the aircraft TOWARD the radar
-// in AeroSym CAD coordinates (+X aft, +Y right, +Z up):
+// in Aperture CAD coordinates (+X aft, +Y right, +Z up):
 //   az=0, el=0 => (-1, 0, 0) (nose-on)
 //   az=90, el=0 => (0, +1, 0) (starboard beam)
 //   az=180, el=0 => (+1, 0, 0) (tail-on)

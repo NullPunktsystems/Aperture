@@ -1,4 +1,4 @@
-// Package l1 implements AeroSym's Level 1 2D viscous-inviscid airfoil solver
+// Package l1 implements Aperture's Level 1 2D viscous-inviscid airfoil solver
 // (XFoil-class in pure Go): linear-vorticity streamfunction panel method with
 // single-LU polar reuse, Karman-Tsien compressibility correction, Thwaites/Head/
 // Drela-style integral boundary layer with e^N transition criterion, separation
@@ -11,10 +11,10 @@ import (
 	"math"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/aero"
-	"github.com/cinderflaer/aerosym/pkg/aero/linalg"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/aero/linalg"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // AirfoilSolverConfig configures the 2D viscous airfoil solver.

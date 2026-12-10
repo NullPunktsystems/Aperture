@@ -1,5 +1,5 @@
 // Package colab provides a safe, non-interactive Go client for google-colab-cli
-// (v0.8.0+) to offload heavy AeroSym evolutionary and topology optimization jobs
+// (v0.8.0+) to offload heavy Aperture evolutionary and topology optimization jobs
 // to Google Colab GPU VMs with strict hardware whitelisting, live JSONL progress
 // streaming, and guaranteed automatic VM teardown.
 package colab
@@ -184,7 +184,7 @@ type JobRequest struct {
 	Seed        int64   `json:"seed"`
 	Mach        float64 `json:"mach"`
 	AlphaDeg    float64 `json:"alpha_deg"`
-	SessionName string  `json:"session_name,omitempty"` // Optional override; defaults to aerosym-evo-<shortid>
+	SessionName string  `json:"session_name,omitempty"` // Optional override; defaults to aperture-evo-<shortid>
 }
 
 // StreamEvent is parsed from `EVO_GEN:{...}` JSONL lines emitted by evo_gpu_worker.py.
@@ -372,7 +372,7 @@ func (c *Client) RunEvolutionJob(ctx context.Context, req JobRequest, onProgress
 
 	sessionName := strings.TrimSpace(req.SessionName)
 	if sessionName == "" {
-		sessionName = "aerosym-evo-" + shortRandomID()
+		sessionName = "aperture-evo-" + shortRandomID()
 	}
 	if err := ValidateSessionName(sessionName); err != nil {
 		return nil, err
@@ -407,7 +407,7 @@ func (c *Client) RunEvolutionJob(ctx context.Context, req JobRequest, onProgress
 	}
 
 	// Write embedded worker script to a temporary file
-	tmpDir, err := os.MkdirTemp("", "aerosym-colab-*")
+	tmpDir, err := os.MkdirTemp("", "aperture-colab-*")
 	if err != nil {
 		return nil, fmt.Errorf("colab: create temp dir: %w", err)
 	}

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-AeroSym Pretrained Neural Surrogate Trainer for Google Colab L4 / A100 GPU.
+Aperture Pretrained Neural Surrogate Trainer for Google Colab L4 / A100 GPU.
 
 Trains 5-member Pre-Norm ResNet-MLP Deep Ensembles (HiddenDim=128, NumBlocks=3,
 LayerNorm eps=1e-5, SiLU, Residual Skips, Final LayerNorm, Heteroscedastic
@@ -245,7 +245,7 @@ def train_ensemble(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="AeroSym Colab L4 Pre-Norm ResNet-MLP Surrogate Trainer")
+    ap = argparse.ArgumentParser(description="Aperture Colab L4 Pre-Norm ResNet-MLP Surrogate Trainer")
     ap.add_argument("--airfoil-csv", default="airfoil_data.csv")
     ap.add_argument("--fighter-wing-csv", default="fighter_wing_data.csv")
     ap.add_argument("--out-dir", default=".")

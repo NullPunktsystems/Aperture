@@ -14,7 +14,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/cinderflaer/aerosym/internal/ui/theme"
+	"github.com/cinderflaer/aperture/internal/ui/theme"
 )
 
 // drawDisclosureTriangle draws a crisp filled vector disclosure triangle

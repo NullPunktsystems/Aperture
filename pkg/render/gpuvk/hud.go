@@ -6,11 +6,11 @@ import (
 	"image/color"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/render/camera"
-	"github.com/cinderflaer/aerosym/pkg/render/colormap"
-	"github.com/cinderflaer/aerosym/pkg/render/scene"
-	"github.com/cinderflaer/aerosym/pkg/render/swrast"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/render/camera"
+	"github.com/cinderflaer/aperture/pkg/render/colormap"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
 
 func drawHUD(img *image.RGBA, s *scene.Scene, opts swrast.Options) {

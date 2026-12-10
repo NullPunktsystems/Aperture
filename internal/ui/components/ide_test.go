@@ -9,8 +9,8 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
-	"github.com/cinderflaer/aerosym/internal/ui/components"
-	"github.com/cinderflaer/aerosym/internal/ui/theme"
+	"github.com/cinderflaer/aperture/internal/ui/components"
+	"github.com/cinderflaer/aperture/internal/ui/theme"
 )
 
 func testContext(w, h int) layout.Context {

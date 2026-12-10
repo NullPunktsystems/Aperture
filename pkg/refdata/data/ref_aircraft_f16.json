@@ -1,5 +1,5 @@
 {
-  "schema": "aerosym.refdata.aircraft.v1",
+  "schema": "aperture.refdata.aircraft.v1",
   "id": "ref3_fighter_f16_tp1538",
   "name": "Ref-3: Supersonic Relaxed-Static-Stability Fighter (F-16 NASA TP-1538)",
   "category": "supersonic_fighter",

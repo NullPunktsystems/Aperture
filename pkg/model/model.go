@@ -1,4 +1,4 @@
-// Package model defines AeroSym's immutable Copy-on-Write AircraftModel,
+// Package model defines Aperture's immutable Copy-on-Write AircraftModel,
 // canonical component specifications, content-addressed RevisionID &
 // ProvenanceHash, canonical ControlSlot indices, SolverDiagnostics,
 // ProgressEvent, and command-sourced branching undo/redo history.
@@ -11,16 +11,16 @@ import (
 	"errors"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
-// Canonical Schema IDs locked across all AeroSym packages.
+// Canonical Schema IDs locked across all Aperture packages.
 const (
-	SchemaProject    = "aerosym.project.v1"
-	SchemaAircraft   = "aerosym.aircraft.v1"
-	SchemaAeroDB     = "aerosym.aerodb.v1"
-	SchemaTelemetry  = "aerosym.telemetry.v1"
-	SchemaProvenance = "aerosym.provenance.v1"
+	SchemaProject    = "aperture.project.v1"
+	SchemaAircraft   = "aperture.aircraft.v1"
+	SchemaAeroDB     = "aperture.aerodb.v1"
+	SchemaTelemetry  = "aperture.telemetry.v1"
+	SchemaProvenance = "aperture.provenance.v1"
 )
 
 // RevisionID uniquely identifies an immutable AircraftModel snapshot.

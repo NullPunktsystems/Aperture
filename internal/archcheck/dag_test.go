@@ -1,4 +1,4 @@
-// Package archcheck enforces AeroSym's strict layered acyclic package DAG and
+// Package archcheck enforces Aperture's strict layered acyclic package DAG and
 // headless-core isolation invariants using Go's stdlib go/parser.
 package archcheck_test
 
@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-const modulePrefix = "github.com/cinderflaer/aerosym/"
+const modulePrefix = "github.com/cinderflaer/aperture/"
 
 func repoRoot(t *testing.T) string {
 	t.Helper()
@@ -89,12 +89,12 @@ func TestArchitectureInvariants(t *testing.T) {
 	}
 
 	// 1. Verify zero imports of internal/... from any pkg/... package.
-	// 2. Verify zero imports of gioui.org/... outside internal/ui/... and cmd/aerosym.
-	// 3. Verify zero imports of internal/ui/... from pkg/..., cmd/aerosym-mcp, or cmd/aerosym-cli.
+	// 2. Verify zero imports of gioui.org/... outside internal/ui/... and cmd/aperture.
+	// 3. Verify zero imports of internal/ui/... from pkg/..., cmd/aperture-mcp, or cmd/aperture-cli.
 	for pkg, imps := range imports {
 		isPkg := strings.HasPrefix(pkg, "pkg/") || pkg == "pkg"
-		isUIAllowed := strings.HasPrefix(pkg, "internal/ui") || pkg == "cmd/aerosym" || strings.HasPrefix(pkg, "cmd/aerosym/")
-		isHeadlessCmd := pkg == "cmd/aerosym-mcp" || pkg == "cmd/aerosym-cli"
+		isUIAllowed := strings.HasPrefix(pkg, "internal/ui") || pkg == "cmd/aperture" || strings.HasPrefix(pkg, "cmd/aperture/")
+		isHeadlessCmd := pkg == "cmd/aperture-mcp" || pkg == "cmd/aperture-cli"
 
 		for _, imp := range imps {
 			if isPkg && strings.HasPrefix(imp, modulePrefix+"internal/") {

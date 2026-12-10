@@ -1,4 +1,4 @@
-// Package mesh implements AeroSym's automated aerodynamic & visualization
+// Package mesh implements Aperture's automated aerodynamic & visualization
 // meshing pipelines: camber-surface VLM panelizer, watertight 3D surface
 // PanelMesh (V-E+F=2), oblique Mach-plane supersonic area-rule slicer A(x,θ),
 // analytical Sears-Haack body generator, flat []float32 SoA render buffers,
@@ -8,8 +8,8 @@ package mesh
 import (
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/geom/component"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/geom/component"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
 // VLMSurface describes a logical lifting surface inside a VLMMesh.

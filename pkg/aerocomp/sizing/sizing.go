@@ -1,4 +1,4 @@
-// Package sizing implements AeroSym's SUAVE / Raymer Constraint Diagram
+// Package sizing implements Aperture's SUAVE / Raymer Constraint Diagram
 // (T/W vs W/S) Aircraft Sizing Engine:
 //   - Exact analytical constraint curves over Wing Loading W/S (500..9000 N/m^2):
 //     * Stall speed & Landing field length (vertical W/S_max bounds)
@@ -16,8 +16,8 @@ import (
 	"errors"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // PropulsionKind selects the Mattingly / Raymer thrust-lapse model alpha(M, h).
@@ -572,7 +572,7 @@ func EvaluateDesignPoint(diag *Diagram, pt DesignPoint) (*Evaluation, error) {
 	}, nil
 }
 
-// DesignPointFromModel extracts (W/S, T/W_SL) directly from an AeroSym AircraftModel.
+// DesignPointFromModel extracts (W/S, T/W_SL) directly from an Aperture AircraftModel.
 func DesignPointFromModel(m *model.AircraftModel) (DesignPoint, error) {
 	if m == nil || m.Ref.SRef <= 0 {
 		return DesignPoint{}, errors.New("sizing: invalid AircraftModel or SRef")

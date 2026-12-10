@@ -3,8 +3,8 @@ package iwb
 import (
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/refdata"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/refdata"
 )
 
 func TestIWBPackagingAndTrades(t *testing.T) {

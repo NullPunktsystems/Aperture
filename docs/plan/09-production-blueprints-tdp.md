@@ -1,9 +1,9 @@
-# AeroSym Master Plan — 09: Production Blueprints, CAD + PMI & Technical Data Package (TDP) Engine (`pkg/blueprint`)
+# Aperture Master Plan — 09: Production Blueprints, CAD + PMI & Technical Data Package (TDP) Engine (`pkg/blueprint`)
 
-- **Document ID:** `AEROSYM-PLAN-09`
+- **Document ID:** `APERTURE-PLAN-09`
 - **Status:** Canonical Engineering Specification (Pre-Implementation Baseline)
 - **Owner:** Manufacturing Blueprint, Production CAD & TDP Lead (`lead-mfg`)
-- **Go Module:** `github.com/cinderflaer/aerosym` (Go 1.26+, pure Go core, zero CGo required for CAD/PDF/DXF/TDP generation)
+- **Go Module:** `github.com/cinderflaer/aperture` (Go 1.26+, pure Go core, zero CGo required for CAD/PDF/DXF/TDP generation)
 - **Canonical Coordinate Frame:** `CAD` frame (`+X` aft = Fuselage Station `FS`/`STA`, `+Y` right = Buttock Line `BL`, `+Z` up = Waterline `WL`; right-handed). Internal computations strictly SI (`m`, `kg`, `s`, `rad`, `Pa`, `N`, `N·m`, `K`); drawing presentation supports single or dual dimensioning (`mm` primary / `in` secondary or `in` / `mm`).
 - **Provenance Contract:** Every drawing sheet, CAD file, BOM, CMM point cloud, DFM audit, and TDP archive carries `RevisionID` (`"rev:" + hex(sha256(canonical(AircraftModel)))`) and `ProvenanceHash` (`sha256(canonical(RevisionID, SolverID, SolverVersion, SolverConfig, AtmoConfig, Seed))`).
 
@@ -11,7 +11,7 @@
 
 ## 0. Executive Objective & Normative Standards
 
-AeroSym is an industrial-grade aerospace engineering IDE and simulator. Its manufacturing output layer (`pkg/blueprint/...`) is designed to bridge parametric geometry (`pkg/geom`), structural sizing (`pkg/mass`), aerodynamics (`pkg/aero`), and flight dynamics (`pkg/flight`) directly to **shop-floor production with zero manual CAD/drafting cleanup**.
+Aperture is an industrial-grade aerospace engineering IDE and simulator. Its manufacturing output layer (`pkg/blueprint/...`) is designed to bridge parametric geometry (`pkg/geom`), structural sizing (`pkg/mass`), aerodynamics (`pkg/aero`), and flight dynamics (`pkg/flight`) directly to **shop-floor production with zero manual CAD/drafting cleanup**.
 
 Every exported Technical Data Package (TDP) conforms to the following normative standards:
 
@@ -56,7 +56,7 @@ All sheets are generated in exact millimeters on standard ISO (A-series) or ANSI
 Every sheet includes three standardized corner blocks:
 
 1. **Title Block (bottom-right):**
-   - `ORGANIZATION / CAGE CODE` (configurable, e.g., `AEROSYM / 0A3R0`)
+   - `ORGANIZATION / CAGE CODE` (configurable, e.g., `APERTURE / 0A3R0`)
    - `DRAWING TITLE` (e.g., `WINGBOX PRIMARY STRUCTURE — INBOARD STATION FS 2.400 TO FS 5.800`)
    - `DRAWING NUMBER` (`AS-<PROGRAM>-<ATA_CHAPTER>-<SHEET_SET>-<SEQ>`, e.g., `AS-FX01-57-03-001`)
    - `PART NUMBER` (matching BOM root or detail part P/N)
@@ -103,7 +103,7 @@ All drawings are authored into a single pure-Go 2D vector Intermediate Represent
    - Pure Go writer emitting PDF 1.4 conforming strictly to **ISO 19005-1 (PDF/A-1b)**:
      - Binary header `%PDF-1.4\n%\xE2\xE3\xCF\xD3\n`.
      - Embedded `sRGB` ICC profile stream referenced via `/OutputIntents` (`/S /GTS_PDFA1`).
-     - Complete XMP metadata stream (`pdfaid:part=1`, `pdfaid:conformance=B`, `dc:title`, `xmp:CreatorTool=AeroSym`, custom `aerosym:RevisionID` and `aerosym:ProvenanceHash`).
+     - Complete XMP metadata stream (`pdfaid:part=1`, `pdfaid:conformance=B`, `dc:title`, `xmp:CreatorTool=Aperture`, custom `aperture:RevisionID` and `aperture:ProvenanceHash`).
      - **Embedded Fonts:** Built-in ISO 3098-B technical lettering TrueType subset (embedded as CIDFontType2 with `/ToUnicode` CMap) plus pure-vector Hershey/ISO-3098 stroke fallback for GD&T geometric symbols (`⌖`, `⏥`, `⌒`, `⌓`, `∥`, `⊥`, `∠`, `◎`, `↗`, `⌰`, `Ⓜ`, `Ⓛ`, `Ø`, `±`, `°`, `⌴`, `⌵`, `↧`).
      - Zero transparency (`/CA 1`, `/ca 1`, no SMask) as mandated by PDF/A-1b; exact cubic Bézier curves (`c` operator) for projected NURBS arcs/splines; deterministic object numbering and fixed `/CreationDate` / `/ModDate` derived from build/revision metadata for bit-for-bit reproducible SHA-256 hashes.
 2. **DXF AC1032 / R2018 (`pkg/blueprint/vector/dxf.go`):**
@@ -114,7 +114,7 @@ All drawings are authored into a single pure-Go 2D vector Intermediate Represent
 
 ### 1.4 Automated Exact Orthographic Projection & Hidden-Line Removal (HLR) Engine (`pkg/blueprint/hlr`)
 
-Faceting NURBS surfaces into coarse triangles produces visibly jagged blueprints. AeroSym's HLR engine operates directly on the exact trimmed NURBS B-Rep (`pkg/geom.BRepSolid`) and internal structural solids:
+Faceting NURBS surfaces into coarse triangles produces visibly jagged blueprints. Aperture's HLR engine operates directly on the exact trimmed NURBS B-Rep (`pkg/geom.BRepSolid`) and internal structural solids:
 
 1. **Projection Camera & View Matrix:**
    - Standard orthographic views defined in CAD frame (`+X` aft, `+Y` right, `+Z` up):
@@ -230,7 +230,7 @@ Every full-aircraft TDP generates **7 comprehensive Sheet Sets** automatically f
 
 ### 3.1 Pure-Go STEP AP242 Ed.3 Exporter (`pkg/blueprint/cad/step_ap242.go`)
 
-AeroSym includes a **100% pure-Go ISO 10303-21 / ISO 10303-242 Ed.3 writer** (zero OpenCASCADE/CGo dependency) that exports exact trimmed NURBS B-Rep geometry directly from `pkg/geom`:
+Aperture includes a **100% pure-Go ISO 10303-21 / ISO 10303-242 Ed.3 writer** (zero OpenCASCADE/CGo dependency) that exports exact trimmed NURBS B-Rep geometry directly from `pkg/geom`:
 
 - **File Header:** `FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }'));` with `FILE_DESCRIPTION` embedding `RevisionID` and `ProvenanceHash`.
 - **Assembly Product Structure Tree:**
@@ -348,7 +348,7 @@ Produces `<aircraft_slug>_rev-<rev12>_TDP.zip` with deterministic ZIP entry orde
 ```text
 <aircraft_slug>_rev-<rev12>_TDP.zip
 ├── 00_MANIFEST/
-│   ├── TDP_MANIFEST.json            # Schema aerosym.tdp.v1 (RevisionID, ProvenanceHash, ReleaseStatus, SheetIndex)
+│   ├── TDP_MANIFEST.json            # Schema aperture.tdp.v1 (RevisionID, ProvenanceHash, ReleaseStatus, SheetIndex)
 │   ├── SHA256SUMS.txt               # Deterministic SHA-256 checksum for every file in archive
 │   └── TDP_SIGNATURE.ed25519        # Optional detached Ed25519 signature
 ├── 01_DRAWINGS_PDF/                 # ISO 19005-1 PDF/A-1b multi-sheet production drawings (Sets 1–7)
@@ -392,7 +392,7 @@ pkg/blueprint/
 └── tdp/                  # MIL-DTL-31000B deterministic ZIP bundler, SHA-256 manifest, Ed25519 signing
 ```
 
-**Acyclic Import DAG:** `pkg/blueprint/...` imports `pkg/units`, `pkg/math3d`, `pkg/coord`, `pkg/model`, `pkg/geom`, `pkg/mass`, `pkg/aero`, `pkg/flight`, `pkg/sim` — and is imported by `pkg/mcp`, `cmd/aerosym-cli`, `internal/ui`, and `pkg/vv`. Zero circular dependencies.
+**Acyclic Import DAG:** `pkg/blueprint/...` imports `pkg/units`, `pkg/math3d`, `pkg/coord`, `pkg/model`, `pkg/geom`, `pkg/mass`, `pkg/aero`, `pkg/flight`, `pkg/sim` — and is imported by `pkg/mcp`, `cmd/aperture-cli`, `internal/ui`, and `pkg/vv`. Zero circular dependencies.
 
 **Cross-Package Upstream Contracts:**
 - **`pkg/geom` (`lead-arch`):** Exposes exact trimmed NURBS B-Rep (`BRepSolid`, `BRepFace`, `NURBSSurface`, `TrimLoop`, `EdgeCurve`, `AnalyticFace`), structural solids, `ClashResult`, and `ToleranceMetadata` (datum tags, fit classes, surface roughness).
@@ -413,10 +413,10 @@ All blueprint tools accept `context.Context`, support `WithProgress` streaming, 
 | `blueprint_export_cmm` | `format` (`qif\|dmis\|csv`), `station_density`, `output_path` | `CMMExportResult` (`path`, `point_count`, `feature_count`, `sha256`) |
 
 **MCP Resources:**
-- `aerosym://tdp/{rev_id}/manifest` (`application/json`)
-- `aerosym://tdp/{rev_id}/dfm-report` (`application/json`)
-- `aerosym://tdp/{rev_id}/bom` (`application/json`)
-- `aerosym://tdp/{rev_id}/sheets/{sheet_id}` (`image/svg+xml` or `application/pdf`)
+- `aperture://tdp/{rev_id}/manifest` (`application/json`)
+- `aperture://tdp/{rev_id}/dfm-report` (`application/json`)
+- `aperture://tdp/{rev_id}/bom` (`application/json`)
+- `aperture://tdp/{rev_id}/sheets/{sheet_id}` (`image/svg+xml` or `application/pdf`)
 
 ### 5.3 Native Gio UI — Blueprint Studio Integration (`internal/ui`)
 

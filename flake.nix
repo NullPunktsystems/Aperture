@@ -1,5 +1,5 @@
 {
-  description = "AeroSym — Industrial Aerospace Engineering IDE, Parametric CAD, Multi-Fidelity Aero & 6-DOF Simulator";
+  description = "Aperture — Industrial Aerospace Engineering IDE, Parametric CAD, Multi-Fidelity Aero & 6-DOF Simulator";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -29,7 +29,7 @@
         ];
       in {
         devShells.default = pkgs.mkShell {
-          name = "aerosym-dev";
+          name = "aperture-dev";
 
           nativeBuildInputs = with pkgs; [
             go
@@ -45,7 +45,7 @@
           LD_LIBRARY_PATH = pkgs.lib.optionalString isLinux (pkgs.lib.makeLibraryPath linuxGuiLibs);
 
           shellHook = ''
-            export AEROSYM_DEV=1
+            export APERTURE_DEV=1
           '';
         };
       });

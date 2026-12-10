@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/vv"
-	"github.com/cinderflaer/aerosym/pkg/vv/report"
-	"github.com/cinderflaer/aerosym/pkg/vv/visual"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/vv"
+	"github.com/cinderflaer/aperture/pkg/vv/report"
+	"github.com/cinderflaer/aperture/pkg/vv/visual"
 )
 
 func TestCheckScalarAndSlices(t *testing.T) {
@@ -138,7 +138,7 @@ func TestVisualSSIMAndDossier(t *testing.T) {
 		t.Fatalf("unexpected suite report: %+v", rep)
 	}
 	md := report.RenderMarkdown(rep)
-	if !strings.Contains(md, "V-SMOKE-01") || !strings.Contains(md, "aerosym.vv.report.v1") {
+	if !strings.Contains(md, "V-SMOKE-01") || !strings.Contains(md, "aperture.vv.report.v1") {
 		t.Fatalf("unexpected markdown dossier:\n%s", md)
 	}
 	js, err := report.RenderJSON(rep)

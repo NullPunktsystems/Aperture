@@ -5,7 +5,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 func TestSchedulerPriorityAndCancel(t *testing.T) {

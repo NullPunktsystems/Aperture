@@ -17,9 +17,9 @@ import (
 	"sync"
 	"unsafe"
 
-	"github.com/cinderflaer/aerosym/pkg/render/pick"
-	"github.com/cinderflaer/aerosym/pkg/render/scene"
-	"github.com/cinderflaer/aerosym/pkg/render/swrast"
+	"github.com/cinderflaer/aperture/pkg/render/pick"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
 
 //go:embed shaders/bg.vert.spv

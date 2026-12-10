@@ -5,13 +5,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/geom/component"
-	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
-	"github.com/cinderflaer/aerosym/pkg/kinematics"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/radar/bridge"
-	"github.com/cinderflaer/aerosym/pkg/refdata"
+	"github.com/cinderflaer/aperture/pkg/geom/component"
+	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/kinematics"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/radar/bridge"
+	"github.com/cinderflaer/aperture/pkg/refdata"
 )
 
 func TestRodriguesRotationAccuracy(t *testing.T) {
@@ -53,7 +53,7 @@ func TestRodriguesRotationAccuracy(t *testing.T) {
 }
 
 func TestNewBlankAircraftValidity(t *testing.T) {
-	m := kinematics.NewBlankAircraft("AeroSym Custom-1", "fighter")
+	m := kinematics.NewBlankAircraft("Aperture Custom-1", "fighter")
 	if m == nil {
 		t.Fatal("NewBlankAircraft returned nil")
 	}

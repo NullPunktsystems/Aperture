@@ -1,7 +1,7 @@
-# AeroSym Master Plan — 04: Propulsion, Mass Properties, Structures & Aircraft Subsystems
+# Aperture Master Plan — 04: Propulsion, Mass Properties, Structures & Aircraft Subsystems
 
 > **Status:** Master Engineering Specification (Phase 0 Architecture)  
-> **Module:** `github.com/cinderflaer/aerosym` (Go 1.26+)  
+> **Module:** `github.com/cinderflaer/aperture` (Go 1.26+)  
 > **Packages:** `pkg/prop/...`, `pkg/mass/...`, `pkg/structures/...`, `pkg/systems/...`  
 > **Aligned Contracts:** Architecture (`#11`/`#16`/`#22`), Aerodynamics (`#8`/`#17`), Native UI (`#10`/`#15`), MCP (`#9`), V&V (`#13`), Manufacturing/TDP (`#23`/`#24`)
 
@@ -9,9 +9,9 @@
 
 ## 1. Architectural Overview & Cross-Package Contracts
 
-All propulsion, mass/inertia, structural loads, aeroelastic screening, and aircraft subsystem engines in AeroSym adhere to four non-negotiable invariants:
+All propulsion, mass/inertia, structural loads, aeroelastic screening, and aircraft subsystem engines in Aperture adhere to four non-negotiable invariants:
 
-1. **SI Units Everywhere:** All internal computation uses strict SI (`m`, `kg`, `s`, `rad`, `K`, `Pa`, `N`, `N·m`, `W`, `J`, `kg/s`). Display conversions (`lbf`, `kt`, `ft`, `slug·ft²`, `lbm/(hr·lbf)`, `psi`) occur exclusively at UI (`internal/ui`), CLI (`cmd/aerosym-cli`), and MCP (`pkg/mcp`) serialization boundaries via `pkg/units`.
+1. **SI Units Everywhere:** All internal computation uses strict SI (`m`, `kg`, `s`, `rad`, `K`, `Pa`, `N`, `N·m`, `W`, `J`, `kg/s`). Display conversions (`lbf`, `kt`, `ft`, `slug·ft²`, `lbm/(hr·lbf)`, `psi`) occur exclusively at UI (`internal/ui`), CLI (`cmd/aperture-cli`), and MCP (`pkg/mcp`) serialization boundaries via `pkg/units`.
 2. **Canonical Coordinate Frames (per `pkg/coord`):**
    - **CAD Frame (`CAD`):** $+X$ aft (Fuselage Station / FS), $+Y$ right (Buttline / BL), $+Z$ up (Waterline / WL). All component geometry, fuel tank meshes, engine nozzle/inlet coordinates, and mass items are stored in `CAD`.
    - **Body Frame (`Body` FRD):** $+X$ forward, $+Y$ right, $+Z$ down, origin at instantaneous aircraft CG $\mathbf{r}_{cg}$:
@@ -52,7 +52,7 @@ pkg/
 
 ### 2.1 Variable-$\gamma(T, f)$ Real-Gas Thermodynamics (`pkg/prop/thermo`)
 
-Constant-$\gamma$ ideal gas assumptions produce 5–12% thrust and TSFC errors in high-OPR civil turbofans and afterburning fighter engines ($T_{t4} \approx 1600\text{–}2100\text{ K}$, $T_{t7} \approx 2000\text{–}2300\text{ K}$). AeroSym uses NASA Glenn 7-coefficient polynomial fits (McBride et al., NASA TP-2002-211556) for dry air and stoichiometric hydrocarbon/hydrogen combustion products across $200\text{ K} \le T \le 3000\text{ K}$ (two temperature bands: $[200, 1000]\text{ K}$ and $[1000, 3000]\text{ K}$).
+Constant-$\gamma$ ideal gas assumptions produce 5–12% thrust and TSFC errors in high-OPR civil turbofans and afterburning fighter engines ($T_{t4} \approx 1600\text{–}2100\text{ K}$, $T_{t7} \approx 2000\text{–}2300\text{ K}$). Aperture uses NASA Glenn 7-coefficient polynomial fits (McBride et al., NASA TP-2002-211556) for dry air and stoichiometric hydrocarbon/hydrogen combustion products across $200\text{ K} \le T \le 3000\text{ K}$ (two temperature bands: $[200, 1000]\text{ K}$ and $[1000, 3000]\text{ K}$).
 
 For a gas mixture with fuel-air mass ratio $f = \dot{m}_f / \dot{m}_a$:
 $$c_p(T, f) = \frac{c_{p,\text{air}}(T) + f \cdot c_{p,\text{prod}}(T)}{1 + f}, \qquad h(T, f) = \frac{h_{\text{air}}(T) + f \cdot h_{\text{prod}}(T)}{1 + f}$$
@@ -71,7 +71,7 @@ $$s^\circ(T, f) = \frac{s^\circ_{\text{air}}(T) + f \cdot s^\circ_{\text{prod}}(
 
 ### 2.2 Station-by-Station 1D Brayton Cycle Solver (`pkg/prop/brayton`)
 
-AeroSym adopts canonical SAE ARP755A station numbering so every engine run exposes an inspectable station table for both UI schematics and V&V checkpoints (`#13`):
+Aperture adopts canonical SAE ARP755A station numbering so every engine run exposes an inspectable station table for both UI schematics and V&V checkpoints (`#13`):
 
 | Station | Description | Applies To |
 | :--- | :--- | :--- |
@@ -181,7 +181,7 @@ Total pressure recovery $\pi_d = P_{t2} / P_{t0} = \pi_{d,\max} \cdot \eta_r(M_0
 - **Nonlinear Spool Lag:** Commanded PLA $\to$ target steady-state thrust $F_{\text{cmd}}(M, h, \text{PLA})$ and spool speed $N_{\text{cmd}}$ via asymmetric first-order (or 2-state core/AB) lag:
   $$\dot{N} = \frac{N_{\text{cmd}} - N}{\tau(M, h, N, \text{dir})}, \qquad \tau = \tau_{\text{SL}} \cdot \frac{\sqrt{\theta_2}}{\delta_2} \cdot \begin{cases} 1.0 & N_{\text{cmd}} \ge N \text{ (accel)} \\ \kappa_{\text{dec}} & N_{\text{cmd}} < N \text{ (decel)} \end{cases}$$
   Afterburner staging includes configurable light-off delay ($0.3\text{–}0.8\text{ s}$) and smooth zone ramping.
-- **Precomputed Engine Deck (`EngineDeck`):** 3D tensor over `(Mach, Altitude, PLA)` stored in `aerosym.enginedeck.v1` columnar binary format (shared with `pkg/storage`) with monotone Fritsch-Carlson cubic interpolation. Hot-path `Evaluate(in *PropQuery, out *PropState)` performs zero heap allocations in `< 1.5 µs`.
+- **Precomputed Engine Deck (`EngineDeck`):** 3D tensor over `(Mach, Altitude, PLA)` stored in `aperture.enginedeck.v1` columnar binary format (shared with `pkg/storage`) with monotone Fritsch-Carlson cubic interpolation. Hot-path `Evaluate(in *PropQuery, out *PropState)` performs zero heap allocations in `< 1.5 µs`.
 
 ---
 
@@ -326,9 +326,9 @@ package prop
 
 import (
     "context"
-    "github.com/cinderflaer/aerosym/pkg/atmo"
-    "github.com/cinderflaer/aerosym/pkg/math3d"
-    "github.com/cinderflaer/aerosym/pkg/model"
+    "github.com/cinderflaer/aperture/pkg/atmo"
+    "github.com/cinderflaer/aperture/pkg/math3d"
+    "github.com/cinderflaer/aperture/pkg/model"
 )
 
 // StationState exposes 1D thermodynamic state at SAE ARP755A stations (0..9, 13, 16, 19)
@@ -396,7 +396,7 @@ type CycleSolver interface {
 package mass
 
 import (
-    "github.com/cinderflaer/aerosym/pkg/math3d"
+    "github.com/cinderflaer/aperture/pkg/math3d"
 )
 
 // InertiaState is the instantaneous rigid-body mass property snapshot in Body FRD.

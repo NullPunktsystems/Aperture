@@ -1,4 +1,4 @@
-// Package highspeed implements AeroSym's transonic, supersonic, and high-AoA
+// Package highspeed implements Aperture's transonic, supersonic, and high-AoA
 // fighter aerodynamics solvers: Korn drag-divergence Mach M_dd, Lock fourth-power
 // wave drag rise, transonic buffet & AC shift, exact oblique shock (theta-beta-M)
 // and Prandtl-Meyer (nu(M)) 2D shock-expansion, noise-immune Eminton-Lord
@@ -11,10 +11,10 @@ import (
 	"errors"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/aero"
-	"github.com/cinderflaer/aerosym/pkg/aero/linalg"
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/aero/linalg"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
 const gamma = atmo.Gamma // 1.4

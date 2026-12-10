@@ -11,16 +11,16 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/aero"
-	"github.com/cinderflaer/aerosym/pkg/aero/cfd"
-	"github.com/cinderflaer/aerosym/pkg/aero/l3"
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/geom/component"
-	geomio "github.com/cinderflaer/aerosym/pkg/geom/io"
-	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/mcp"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/aero/cfd"
+	"github.com/cinderflaer/aperture/pkg/aero/l3"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/geom/component"
+	geomio "github.com/cinderflaer/aperture/pkg/geom/io"
+	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/mcp"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 func vec3Arg(args map[string]any, key string) math3d.Vec3 {
@@ -537,7 +537,7 @@ func (lb *LiveBackend) handleAeroCFDSubmit(ctx context.Context, m *model.Aircraf
 
 	baseDir := lb.ProjectPath()
 	if baseDir == "" {
-		baseDir = filepath.Join(os.TempDir(), "aerosym-cfd")
+		baseDir = filepath.Join(os.TempDir(), "aperture-cfd")
 	} else {
 		baseDir = filepath.Join(baseDir, "cfd_cases")
 	}

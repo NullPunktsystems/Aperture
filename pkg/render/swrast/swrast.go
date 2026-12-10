@@ -1,4 +1,4 @@
-// Package swrast implements AeroSym's deterministic, zero-CGO, tile-binned
+// Package swrast implements Aperture's deterministic, zero-CGO, tile-binned
 // parallel pure-Go 3D CAD/CAE software rasterizer.
 //
 // Each 32x32 pixel tile is rasterized in deterministic triangle index order by
@@ -18,12 +18,12 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/cinderflaer/aerosym/pkg/livery"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/render/camera"
-	"github.com/cinderflaer/aerosym/pkg/render/colormap"
-	"github.com/cinderflaer/aerosym/pkg/render/pick"
-	"github.com/cinderflaer/aerosym/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/livery"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/render/camera"
+	"github.com/cinderflaer/aperture/pkg/render/colormap"
+	"github.com/cinderflaer/aperture/pkg/render/pick"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
 )
 
 // ShadingMode selects the engineering surface shading pipeline.

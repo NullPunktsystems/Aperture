@@ -1,4 +1,4 @@
-// Package bridge wires AeroSym's geometry, atmosphere, propulsion, and reference
+// Package bridge wires Aperture's geometry, atmosphere, propulsion, and reference
 // aircraft models into the complete military Radar, LO Stealth RCS, IR Signature,
 // AESA, IWB, and BVR Engagement analysis pipeline.
 package bridge
@@ -8,23 +8,23 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/geom/component"
-	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/prop"
-	"github.com/cinderflaer/aerosym/pkg/radar/aesa"
-	"github.com/cinderflaer/aerosym/pkg/radar/engagement"
-	"github.com/cinderflaer/aerosym/pkg/radar/ir"
-	"github.com/cinderflaer/aerosym/pkg/radar/iwb"
-	"github.com/cinderflaer/aerosym/pkg/radar/ram"
-	"github.com/cinderflaer/aerosym/pkg/radar/rcs"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/geom/component"
+	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/prop"
+	"github.com/cinderflaer/aperture/pkg/radar/aesa"
+	"github.com/cinderflaer/aperture/pkg/radar/engagement"
+	"github.com/cinderflaer/aperture/pkg/radar/ir"
+	"github.com/cinderflaer/aperture/pkg/radar/iwb"
+	"github.com/cinderflaer/aperture/pkg/radar/ram"
+	"github.com/cinderflaer/aperture/pkg/radar/rcs"
 )
 
 const deg2Rad = math.Pi / 180.0
 
-// Build5thGenStealthFighter constructs AeroSym's built-in parametric 5th-generation
+// Build5thGenStealthFighter constructs Aperture's built-in parametric 5th-generation
 // air-superiority stealth fighter (F-22/NGAD-class) in SI CAD coordinates (+X aft, +Y right, +Z up):
 //   - Planform-aligned trapezoidal/diamond main wing (+42 deg LE, -17 deg TE)
 //   - Planform-aligned horizontal stabilators (+42 deg LE, -17 deg TE)
@@ -39,7 +39,7 @@ func Build5thGenStealthFighter() (*model.AircraftModel, error) {
 			ID:             "ref5_stealth_fighter_5g",
 			Name:           "Ref-5: 5th-Gen Air Superiority Stealth Fighter (LO/Supercruise)",
 			Classification: "fighter",
-			Author:         "AeroSym Military & LO Engineering Library",
+			Author:         "Aperture Military & LO Engineering Library",
 			Description:    "Planform-aligned diamond/trapezoidal 5th-gen fighter with chined fuselage, twin 28-deg canted V-tails, S-duct caret/DSI intakes, 2D serrated stealth nozzles, and internal weapons bays.",
 			Tags:           []string{"reference", "fighter", "stealth", "5th-gen", "supercruise", "lo", "aesa", "iwb"},
 		},
@@ -292,7 +292,7 @@ type FighterEvalReport struct {
 	Engagements  []engagement.DuelResult `json:"engagements"`
 }
 
-// EvaluateFighterRadarStealth runs AeroSym's end-to-end military radar, stealth RCS,
+// EvaluateFighterRadarStealth runs Aperture's end-to-end military radar, stealth RCS,
 // IR thermal signature, AESA fire-control, IWB packaging, and BVR First-Look pipeline.
 func EvaluateFighterRadarStealth(ctx context.Context, m *model.AircraftModel, cfg FighterEvalConfig) (*FighterEvalReport, error) {
 	if m == nil {

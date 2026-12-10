@@ -1,4 +1,4 @@
-// Package geombridge connects AeroSym's parametric CAD kernel (pkg/geom) and
+// Package geombridge connects Aperture's parametric CAD kernel (pkg/geom) and
 // immutable model (pkg/model) directly to the multi-fidelity aerodynamics
 // solvers (L0, L1, L2, L3, High-Speed) and AeroDB builder.
 package geombridge
@@ -9,17 +9,17 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/aero"
-	"github.com/cinderflaer/aerosym/pkg/aero/db"
-	"github.com/cinderflaer/aerosym/pkg/aero/highspeed"
-	"github.com/cinderflaer/aerosym/pkg/aero/l0"
-	"github.com/cinderflaer/aerosym/pkg/aero/l2"
-	"github.com/cinderflaer/aerosym/pkg/aero/l3"
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/geom/component"
-	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/aero/db"
+	"github.com/cinderflaer/aperture/pkg/aero/highspeed"
+	"github.com/cinderflaer/aperture/pkg/aero/l0"
+	"github.com/cinderflaer/aperture/pkg/aero/l2"
+	"github.com/cinderflaer/aperture/pkg/aero/l3"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/geom/component"
+	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // FlowCondition specifies a single aerodynamic evaluation point.

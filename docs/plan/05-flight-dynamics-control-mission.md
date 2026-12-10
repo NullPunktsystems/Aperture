@@ -1,7 +1,7 @@
-# AeroSym Master Plan — 05: 6-DOF Flight Dynamics, Stability, Fly-By-Wire FCS & Mission Analysis
+# Aperture Master Plan — 05: 6-DOF Flight Dynamics, Stability, Fly-By-Wire FCS & Mission Analysis
 
 > **Status:** Master Engineering Specification (Phase 0 Architecture)  
-> **Module:** `github.com/cinderflaer/aerosym` (Go 1.26+)  
+> **Module:** `github.com/cinderflaer/aperture` (Go 1.26+)  
 > **Packages:** `pkg/flight/...`, `pkg/fcs/...`, `pkg/mission/...`, `pkg/sim/...`  
 > **Aligned Contracts:** Architecture (`#11`/`#16`/`#22`), Aerodynamics (`#8`/`#17`), Propulsion/Mass/Structures (`doc 04`), Native UI (`#10`/`#15`), MCP (`#9`), V&V (`#13`/`#24`)
 
@@ -9,7 +9,7 @@
 
 ## 1. Architectural Overview & Package Hierarchy
 
-AeroSym's flight dynamics, control law, and performance engine operates as a deterministic, zero-allocation real-time kernel (100–400 Hz) that simultaneously runs headless batch sweeps at `> 1000x` real-time for Monte Carlo dispersion, mission time-marching, and MDAO optimization.
+Aperture's flight dynamics, control law, and performance engine operates as a deterministic, zero-allocation real-time kernel (100–400 Hz) that simultaneously runs headless batch sweeps at `> 1000x` real-time for Monte Carlo dispersion, mission time-marching, and MDAO optimization.
 
 ```text
 pkg/
@@ -201,7 +201,7 @@ Linearizes the coupled open-loop system (Airframe + Actuators + Sensors + FCS) a
 ## 6. Simulation Runner, Monte Carlo & Telemetry (`pkg/sim`)
 
 - **Lock-Free SPSC Telemetry Ring (`pkg/sim/telemetry`):** Zero-lock single-producer / single-consumer ring buffer (`TelemetryRing`) streaming `TelemetryFrame` snapshots from the 6-DOF goroutine to `internal/ui` without ever blocking Gio's `FrameEvent` (`< 4 ms` frame budget).
-- **Flight Test Recorder & Replayer:** Records every channel at full simulation rate into `aerosym.telemetry.v1` columnar binary, with lossless exporters to **Apache Parquet**, **CSV**, **canonical JSON**, and **MATLAB `.mat`** (`#24`). Supports deterministic timeline scrubbing and 3D attitude/surface replay in the IDE.
+- **Flight Test Recorder & Replayer:** Records every channel at full simulation rate into `aperture.telemetry.v1` columnar binary, with lossless exporters to **Apache Parquet**, **CSV**, **canonical JSON**, and **MATLAB `.mat`** (`#24`). Supports deterministic timeline scrubbing and 3D attitude/surface replay in the IDE.
 - **Monte Carlo & Fault-Injection Suite (`pkg/sim/montecarlo`, `pkg/sim/runner`):**
   - Parallel goroutine worker pool cloning `PropulsionModel`, `AeroDB` (immutable/read-only), `FCS`, and `MassModel` per trial with deterministic per-trial seeds (`SplitMix64(baseSeed, trialIdx)`).
   - Samples parameter dispersions (aero $\Delta C_{m_\alpha}, \Delta C_D$, CG shift $\Delta x_{cg}$, thrust scale, wind/turbulence, actuator lag) via Sobol/LHS and evaluates automated pass/fail flight-test assertions (departure, max $N_z$, overshoot, runway excursion).
@@ -216,8 +216,8 @@ package flight
 
 import (
     "context"
-    "github.com/cinderflaer/aerosym/pkg/math3d"
-    "github.com/cinderflaer/aerosym/pkg/model"
+    "github.com/cinderflaer/aperture/pkg/math3d"
+    "github.com/cinderflaer/aperture/pkg/model"
 )
 
 // SimIsolationFlags allows pkg/vv to isolate physics terms for exact truth tests (#13).

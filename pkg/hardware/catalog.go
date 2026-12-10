@@ -1,4 +1,4 @@
-// Package hardware provides AeroSym's 3D aerospace hardware catalog,
+// Package hardware provides Aperture's 3D aerospace hardware catalog,
 // internal/external subsystem packaging layouts, procedural watertight 3D
 // cutaway meshes, OML protrusion & pairwise clash auditing, built-up mass/CG/
 // inertia computation, and coupled aero-propulsive/RCS deltas.

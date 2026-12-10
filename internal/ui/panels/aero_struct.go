@@ -13,12 +13,12 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/cinderflaer/aerosym/internal/ui/app"
-	"github.com/cinderflaer/aerosym/internal/ui/charts"
-	"github.com/cinderflaer/aerosym/internal/ui/components"
-	"github.com/cinderflaer/aerosym/internal/ui/dock"
-	"github.com/cinderflaer/aerosym/internal/ui/theme"
-	"github.com/cinderflaer/aerosym/pkg/plot"
+	"github.com/cinderflaer/aperture/internal/ui/app"
+	"github.com/cinderflaer/aperture/internal/ui/charts"
+	"github.com/cinderflaer/aperture/internal/ui/components"
+	"github.com/cinderflaer/aperture/internal/ui/dock"
+	"github.com/cinderflaer/aperture/internal/ui/theme"
+	"github.com/cinderflaer/aperture/pkg/plot"
 )
 
 // flatToolbar renders a crisp desktop IDE toolbar strip with BgHeader fill,

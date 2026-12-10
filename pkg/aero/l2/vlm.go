@@ -1,4 +1,4 @@
-// Package l2 implements AeroSym's Level 2 3D multi-surface Vortex Lattice Method
+// Package l2 implements Aperture's Level 2 3D multi-surface Vortex Lattice Method
 // (Horseshoe & Vortex-Ring VLM) with Vatistas core regularization, Gothert
 // compressibility scaling, image-vortex ground effect, far-field Trefftz-plane
 // induced drag & Oswald efficiency, full static/rotary/control/hinge derivatives,
@@ -11,10 +11,10 @@ import (
 	"math"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/aero"
-	"github.com/cinderflaer/aerosym/pkg/aero/linalg"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/aero/linalg"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 type Formulation uint8

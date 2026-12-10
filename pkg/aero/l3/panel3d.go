@@ -1,4 +1,4 @@
-// Package l3 implements AeroSym's Level 3 3D thick-body Morino / Katz-Plotkin
+// Package l3 implements Aperture's Level 3 3D thick-body Morino / Katz-Plotkin
 // Dirichlet internal-potential source-doublet panel solver on watertight
 // pkg/geom/mesh.PanelMesh surfaces, with Morino Kutta wake shedding, surface
 // gradient velocity/Cp recovery, Karman-Tsien compressibility, and zero-copy
@@ -11,14 +11,14 @@ import (
 	"math"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/aero"
-	"github.com/cinderflaer/aerosym/pkg/aero/highspeed"
-	"github.com/cinderflaer/aerosym/pkg/aero/l0"
-	"github.com/cinderflaer/aerosym/pkg/aero/linalg"
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/aero/highspeed"
+	"github.com/cinderflaer/aperture/pkg/aero/l0"
+	"github.com/cinderflaer/aperture/pkg/aero/linalg"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // Config configures a Level-3 3D source-doublet panel solve.

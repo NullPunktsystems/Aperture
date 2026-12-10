@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
 )
 
 const mmToPt = 72.0 / 25.4
@@ -206,13 +206,13 @@ func buildXMPMetadata(doc *SheetDocument) []byte {
     xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/"
     xmlns:dc="http://purl.org/dc/elements/1.1/"
     xmlns:xmp="http://ns.adobe.com/xap/1.0/"
-    xmlns:aerosym="https://aerosym.dev/ns/1.0/">
+    xmlns:aperture="https://aperture.dev/ns/1.0/">
    <pdfaid:part>1</pdfaid:part>
    <pdfaid:conformance>B</pdfaid:conformance>
    <dc:title><rdf:Alt><rdf:li xml:lang="x-default">%s</rdf:li></rdf:Alt></dc:title>
-   <xmp:CreatorTool>AeroSym pkg/blueprint</xmp:CreatorTool>
-   <aerosym:RevisionID>%s</aerosym:RevisionID>
-   <aerosym:ProvenanceHash>%s</aerosym:ProvenanceHash>
+   <xmp:CreatorTool>Aperture pkg/blueprint</xmp:CreatorTool>
+   <aperture:RevisionID>%s</aperture:RevisionID>
+   <aperture:ProvenanceHash>%s</aperture:ProvenanceHash>
   </rdf:Description>
  </rdf:RDF>
 </x:xmpmeta>

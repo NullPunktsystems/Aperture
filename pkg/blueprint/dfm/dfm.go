@@ -1,4 +1,4 @@
-// Package dfm implements AeroSym's 24-rule Design for Manufacturability (DFM)
+// Package dfm implements Aperture's 24-rule Design for Manufacturability (DFM)
 // Release Gate validator (DFM-001 through DFM-024). Any HARD_BLOCK violation
 // prevents PRODUCTION_RELEASE until resolved or explicitly waived to PROTOTYPE_WAIVER.
 package dfm
@@ -6,8 +6,8 @@ package dfm
 import (
 	"fmt"
 
-	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
 // Severity classifies DFM findings as release-blocking or advisory.

@@ -1,4 +1,4 @@
-// Command aerosym-cli is AeroSym's pure-Go headless batch/CI aerospace
+// Command aperture-cli is Aperture's pure-Go headless batch/CI aerospace
 // engineering CLI mirroring MCP server capabilities for reproducible
 // aerodynamics, 6-DOF trim/mission, headless rendering, MDAO optimization,
 // MIL-DTL-31000B TDP blueprint export, and V&V certification.
@@ -13,9 +13,9 @@ import (
 	"os"
 	"runtime"
 
-	"github.com/cinderflaer/aerosym/pkg/mcp"
-	"github.com/cinderflaer/aerosym/pkg/mcp/livebackend"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/mcp"
+	"github.com/cinderflaer/aperture/pkg/mcp/livebackend"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 const cliVersion = "1.0.0-wave2"
@@ -32,7 +32,7 @@ func main() {
 
 	switch sub {
 	case "version", "--version", "-v":
-		fmt.Printf("aerosym-cli %s (%s/%s, %s)\n", cliVersion, runtime.GOOS, runtime.GOARCH, runtime.Version())
+		fmt.Printf("aperture-cli %s (%s/%s, %s)\n", cliVersion, runtime.GOOS, runtime.GOARCH, runtime.Version())
 		return
 
 	case "help", "--help", "-h":
@@ -51,7 +51,7 @@ func main() {
 
 	case "aero":
 		fs := flag.NewFlagSet("aero", flag.ExitOnError)
-		proj := fs.String("project", "", "Path to .aerosym project directory")
+		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted (c172|b747_100|f16_tp1538|hale_uav)")
 		mach := fs.Float64("mach", 0.25, "Freestream Mach number")
 		alpha := fs.Float64("alpha", 4.0, "Angle of attack (deg)")
@@ -64,7 +64,7 @@ func main() {
 
 	case "trim":
 		fs := flag.NewFlagSet("trim", flag.ExitOnError)
-		proj := fs.String("project", "", "Path to .aerosym project directory")
+		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		alt := fs.Float64("alt", 1500.0, "Altitude (m)")
 		eas := fs.Float64("eas", 55.0, "Equivalent airspeed (m/s)")
@@ -77,7 +77,7 @@ func main() {
 
 	case "mission":
 		fs := flag.NewFlagSet("mission", flag.ExitOnError)
-		proj := fs.String("project", "", "Path to .aerosym project directory")
+		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		_ = fs.Parse(args)
 		execAndPrint(ctx, *proj, *ref, "mission_analyze_profile", map[string]any{
@@ -86,7 +86,7 @@ func main() {
 
 	case "render":
 		fs := flag.NewFlagSet("render", flag.ExitOnError)
-		proj := fs.String("project", "", "Path to .aerosym project directory")
+		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		view := fs.String("view", "iso_front_right", "Camera preset (3view_ortho|iso_front_right|top|front|side)")
 		out := fs.String("out", "viewport.png", "Output PNG file path")
@@ -119,7 +119,7 @@ func main() {
 
 	case "tdp":
 		fs := flag.NewFlagSet("tdp", flag.ExitOnError)
-		proj := fs.String("project", "", "Path to .aerosym project directory")
+		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		out := fs.String("out", "aircraft_TDP.zip", "Destination MIL-DTL-31000B TDP .zip path")
 		_ = fs.Parse(args)
@@ -130,7 +130,7 @@ func main() {
 
 	case "optimize":
 		fs := flag.NewFlagSet("optimize", flag.ExitOnError)
-		proj := fs.String("project", "", "Path to .aerosym project directory")
+		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		alg := fs.String("alg", "ego_kriging", "Algorithm (nelder_mead|powell|de|jade|nsga2|ego_kriging)")
 		evals := fs.Int("evals", 25, "Max evaluations")
@@ -146,7 +146,7 @@ func main() {
 
 	case "export":
 		fs := flag.NewFlagSet("export", flag.ExitOnError)
-		proj := fs.String("project", "", "Path to .aerosym project directory")
+		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		format := fs.String("format", "step_ap242", "Format (step_ap242|stl|obj|gltf|vsp3|avl|jsbsim|csv|matlab_mat)")
 		out := fs.String("out", "export.out", "Output file path")
@@ -161,7 +161,7 @@ func main() {
 
 	case "radar":
 		fs := flag.NewFlagSet("radar", flag.ExitOnError)
-		proj := fs.String("project", "", "Path to .aerosym project directory")
+		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "5thgen", "Reference fighter if --project omitted (5thgen|f16)")
 		band := fs.String("band", "X", "Radar band (L|S|C|X|Ku|Ka)")
 		alt := fs.Float64("alt", 10000.0, "Combat altitude (m)")
@@ -182,7 +182,7 @@ func main() {
 
 	case "evo":
 		fs := flag.NewFlagSet("evo", flag.ExitOnError)
-		proj := fs.String("project", "", "Path to .aerosym project directory")
+		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted (c172|b747_100|f16_tp1538|hale_uav|5thgen_stealth)")
 		part := fs.String("part", "airfoil_cst", "Part to evolve (airfoil_cst|wing_planform|stealth_tail|sduct_nozzle)")
 		backend := fs.String("backend", "auto", "Compute backend (auto|cpu|local_gpu|colab_gpu)")
@@ -213,11 +213,11 @@ func main() {
 		})
 
 	case "vv":
-		fmt.Println("aerosym-cli vv: running deterministic Ref-1 MDAO + DFM + geometry smoke verification...")
+		fmt.Println("aperture-cli vv: running deterministic Ref-1 MDAO + DFM + geometry smoke verification...")
 		execAndPrint(ctx, "", "c172", "blueprint_validate_dfm", map[string]any{"strict_release_gate": true})
 
 	default:
-		fmt.Fprintf(os.Stderr, "aerosym-cli: unknown subcommand %q\n", sub)
+		fmt.Fprintf(os.Stderr, "aperture-cli: unknown subcommand %q\n", sub)
 		printUsage()
 		os.Exit(1)
 	}
@@ -225,7 +225,7 @@ func main() {
 
 func runToolCLI(ctx context.Context, args []string, tool string, params map[string]any) {
 	fs := flag.NewFlagSet(tool, flag.ExitOnError)
-	proj := fs.String("project", "", "Path to .aerosym project directory")
+	proj := fs.String("project", "", "Path to .aperture project directory")
 	ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 	_ = fs.Parse(args)
 	if params == nil {
@@ -277,15 +277,15 @@ func execTool(ctx context.Context, proj, ref, tool string, params map[string]any
 }
 
 func fatalf(format string, a ...any) {
-	fmt.Fprintf(os.Stderr, "aerosym-cli: "+format+"\n", a...)
+	fmt.Fprintf(os.Stderr, "aperture-cli: "+format+"\n", a...)
 	os.Exit(1)
 }
 
 func printUsage() {
-	fmt.Fprintf(os.Stderr, `aerosym-cli %s — AeroSym Headless Aerospace Engineering CLI
+	fmt.Fprintf(os.Stderr, `aperture-cli %s — Aperture Headless Aerospace Engineering CLI
 
 Usage:
-  aerosym-cli <command> [flags]
+  aperture-cli <command> [flags]
 
 Commands:
   version    Print CLI version and Go runtime

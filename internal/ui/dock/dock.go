@@ -1,4 +1,4 @@
-// Package dock implements AeroSym's custom immediate-mode binary-tree
+// Package dock implements Aperture's custom immediate-mode binary-tree
 // split-pane and tabbed workspace docking manager for Gio.
 package dock
 
@@ -14,7 +14,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/cinderflaer/aerosym/internal/ui/theme"
+	"github.com/cinderflaer/aperture/internal/ui/theme"
 )
 
 // Axis defines split orientation.

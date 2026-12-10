@@ -1,4 +1,4 @@
-// Package vv implements AeroSym's industrial Verification & Validation (V&V)
+// Package vv implements Aperture's industrial Verification & Validation (V&V)
 // harness aligned with AIAA G-077-1998 and NASA-STD-7009B.
 package vv
 

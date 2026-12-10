@@ -6,14 +6,14 @@ import (
 	"math"
 	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/allowables"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/dfm"
-	"github.com/cinderflaer/aerosym/pkg/kinematics"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/mcp"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/plm"
-	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
+	"github.com/cinderflaer/aperture/pkg/allowables"
+	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
+	"github.com/cinderflaer/aperture/pkg/kinematics"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/mcp"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/plm"
+	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
 )
 
 func (lb *LiveBackend) getOrInitRig(m *model.AircraftModel) *kinematics.RigState {
@@ -295,7 +295,7 @@ func (lb *LiveBackend) handlePLMRequirementsVerify(ctx context.Context, m *model
 	}
 	reqs := plm.DefaultRequirementsForClass(cls)
 
-	// Gather live engineering metrics from real AeroSym solvers.
+	// Gather live engineering metrics from real Aperture solvers.
 	mm := buildMassModel(m)
 	ms, _ := mm.Compute()
 	sRef := math.Max(1.0, m.Ref.SRef)

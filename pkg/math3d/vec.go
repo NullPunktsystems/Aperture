@@ -1,6 +1,6 @@
 // Package math3d provides deterministic 2D/3D vector, matrix, quaternion,
 // rigid-transform, bounding-box, dense linear algebra, and interpolation
-// primitives used across all AeroSym geometry, aero, and 6-DOF packages.
+// primitives used across all Aperture geometry, aero, and 6-DOF packages.
 package math3d
 
 import "math"

@@ -4,12 +4,12 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/flight"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/prop"
-	"github.com/cinderflaer/aerosym/pkg/refdata"
-	"github.com/cinderflaer/aerosym/pkg/structures"
-	"github.com/cinderflaer/aerosym/pkg/vv"
+	"github.com/cinderflaer/aperture/pkg/flight"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/prop"
+	"github.com/cinderflaer/aperture/pkg/refdata"
+	"github.com/cinderflaer/aperture/pkg/structures"
+	"github.com/cinderflaer/aperture/pkg/vv"
 )
 
 func TestVV_PropulsionCyclesAndInlet(t *testing.T) {

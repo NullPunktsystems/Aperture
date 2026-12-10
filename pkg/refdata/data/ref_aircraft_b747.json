@@ -1,5 +1,5 @@
 {
-  "schema": "aerosym.refdata.aircraft.v1",
+  "schema": "aperture.refdata.aircraft.v1",
   "id": "ref2_airliner_b747_crm",
   "name": "Ref-2: Transonic Commercial Airliner (Boeing 747-100 / NASA CRM)",
   "category": "transonic_airliner",

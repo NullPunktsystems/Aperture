@@ -8,9 +8,9 @@ import (
 	"errors"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/coord"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/coord"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // AircraftClass selects Class I/II regression correlations.

@@ -5,7 +5,7 @@ package camera
 import (
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
 // Projection selects perspective or distortion-free orthographic CAD viewing.

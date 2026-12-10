@@ -1,28 +1,28 @@
 # 13 — Enterprise Aerospace Feature Blueprint & Phased Roadmap (Phases 9–16)
 
 **Status**: Strategic Roadmap & Execution Plan  
-**Baseline Codebase**: AeroSym Phases 0–8 (`pkg/geom`, `pkg/aero`, `pkg/aerocomp`, `pkg/prop`, `pkg/mass`, `pkg/structures`, `pkg/flight`, `pkg/fcs`, `pkg/mission`, `pkg/radar`, `pkg/blueprint`, `pkg/evo`, `pkg/materials`, `pkg/livery`, `pkg/server`, `pkg/mcp`, `internal/ui`)  
+**Baseline Codebase**: Aperture Phases 0–8 (`pkg/geom`, `pkg/aero`, `pkg/aerocomp`, `pkg/prop`, `pkg/mass`, `pkg/structures`, `pkg/flight`, `pkg/fcs`, `pkg/mission`, `pkg/radar`, `pkg/blueprint`, `pkg/evo`, `pkg/materials`, `pkg/livery`, `pkg/server`, `pkg/mcp`, `internal/ui`)  
 **Source Specification**: *Feature Blueprint and Architecture Guide for an Aerospace Aircraft Creation Platform* (Parts 1 & 2)
 
 ---
 
 ## 1. Strategic Architecture & Non-Negotiable Guardrails
 
-AeroSym already delivers an **aircraft-native, pure-Go engineering wedge** (Phases 0–8) that generic mechanical PLM/CAD suites lack: parametric aeronautical geometry, multi-fidelity aerodynamics (L0–L4), 2-way aeroelastic FSI, supersonic thermal-structural coupling, Raymer/SUAVE constraint sizing, 2D Range-Doppler ISAR & PO/SBR/PTD stealth, 6-DOF/FBW simulation, GPU-trained ResNet-MLP neural-surrogate evolution, ASME Y14.5 / STEP AP242 / MIL-DTL-31000B TDP blueprints, and a Minecraft-style decoupled client-server architecture (`pkg/server`).
+Aperture already delivers an **aircraft-native, pure-Go engineering wedge** (Phases 0–8) that generic mechanical PLM/CAD suites lack: parametric aeronautical geometry, multi-fidelity aerodynamics (L0–L4), 2-way aeroelastic FSI, supersonic thermal-structural coupling, Raymer/SUAVE constraint sizing, 2D Range-Doppler ISAR & PO/SBR/PTD stealth, 6-DOF/FBW simulation, GPU-trained ResNet-MLP neural-surrogate evolution, ASME Y14.5 / STEP AP242 / MIL-DTL-31000B TDP blueprints, and a Minecraft-style decoupled client-server architecture (`pkg/server`).
 
-To scale AeroSym from an industrial engineering IDE into a full **enterprise aircraft creation, certification, production, and sustainment platform** without falling into the 24–36 month "rip-and-replace ERP/PLM" trap, all roadmap work in **Phases 9–16** follows four strict architectural rules:
+To scale Aperture from an industrial engineering IDE into a full **enterprise aircraft creation, certification, production, and sustainment platform** without falling into the 24–36 month "rip-and-replace ERP/PLM" trap, all roadmap work in **Phases 9–16** follows four strict architectural rules:
 
 1. **Step-for-Step Build Discipline**: Every capability is delivered strictly in three gated layers:
    - **Layer A — Physics & Authoritative Data Model** (`pkg/<domain>/...`, pure Go stdlib + existing `pkg/...`, `-race` unit & V&V tests)
-   - **Layer B — Client-Server API & AI Automation** (`pkg/server` `/api/v1/...` endpoints, SSE events, OCC/RBAC + `pkg/mcp` typed tools + `cmd/aerosym-cli` subcommands)
+   - **Layer B — Client-Server API & AI Automation** (`pkg/server` `/api/v1/...` endpoints, SSE events, OCC/RBAC + `pkg/mcp` typed tools + `cmd/aperture-cli` subcommands)
    - **Layer C — Native Desktop UI** (`internal/ui/...` Gio panels, 3D overlays, interactive charts)
-2. **Immutable Persistent UUIDs & Event-Sourced Baselining**: Extend AeroSym's content-addressed `RevisionID` (`rev:<sha256>`) and `ProvenanceHash` (`prov:<sha256>`) to every CAD face, requirement, material allowable, shop-floor measurement, and flight-test channel so audit trails remain verifiable 30–40 years after delivery.
+2. **Immutable Persistent UUIDs & Event-Sourced Baselining**: Extend Aperture's content-addressed `RevisionID` (`rev:<sha256>`) and `ProvenanceHash` (`prov:<sha256>`) to every CAD face, requirement, material allowable, shop-floor measurement, and flight-test channel so audit trails remain verifiable 30–40 years after delivery.
 3. **Two-Tier AI Surrogate Governance**: Never substitute AI/ML surrogates (`pkg/evo/neural`) for deterministic certification solvers. Surrogates accelerate interactive screening with explicit epistemic uncertainty ($\hat{\sigma}$) and geometric similarity OOD warnings; shortlisted candidates always route to deterministic solvers with formal VVUQ evidence.
-4. **Zero-Cloud-Lock-In Sovereign Portability**: Maintain `CGO_ENABLED=0` static binaries and zero mandatory external cloud dependencies so the exact same `aerosym-server` + `aerosym` stack deploys identically in singleplayer localhost, commercial cloud, sovereign EU/US enclaves, and physically air-gapped defense networks with local AI inference.
+4. **Zero-Cloud-Lock-In Sovereign Portability**: Maintain `CGO_ENABLED=0` static binaries and zero mandatory external cloud dependencies so the exact same `aperture-server` + `aperture` stack deploys identically in singleplayer localhost, commercial cloud, sovereign EU/US enclaves, and physically air-gapped defense networks with local AI inference.
 
 ---
 
-## 2. Executive Coverage Matrix (Blueprint vs. Live AeroSym Codebase)
+## 2. Executive Coverage Matrix (Blueprint vs. Live Aperture Codebase)
 
 Legend:
 - **`BUILT & VERIFIED`** — Production pure-Go implementation + `-race` tests live on `main`.
@@ -31,13 +31,13 @@ Legend:
 
 ### 2.1 Part 1 — Core Enterprise Lifecycle Pillars (PLM, CAD/CAE, MBSE/RM, ERP/MRO/Capacity)
 
-| Blueprint Pillar | Capability Domain | AeroSym Status | Live Packages / Artifacts | Target Phase |
+| Blueprint Pillar | Capability Domain | Aperture Status | Live Packages / Artifacts | Target Phase |
 | :--- | :--- | :--- | :--- | :--- |
 | **PLM Backbone** | Multi-domain EBOM / MBOM / BOP alignment, substitutes, alternates, kits | `FOUNDATION READY` | `pkg/blueprint/bom`, `pkg/model` (CoW `RevisionID`) | **Phase 9** (`pkg/plm`) |
 | **PLM Backbone** | As-designed / as-built / as-maintained configuration, serial/date effectivity, variants | `ROADMAP PHASE 9` | `model.Store` DAG history | **Phase 9** (`pkg/plm`) |
 | **PLM Backbone** | Issue tracking, CR / ECN / ECO / MCN workflows, redlining, impact analysis | `ROADMAP PHASE 9` | `pkg/server` OCC + RBAC | **Phase 9** (`pkg/plm`) |
 | **PLM Backbone** | Role-tailored BOM views, target rollups (weight/cost/LCA), AI copilots | `FOUNDATION READY` | `pkg/mcp` (76 tools), `pkg/mass`, `pkg/server` | **Phase 9 / 15** |
-| **PLM Backbone** | Cloud, sovereign, and air-gapped multi-tier on-prem deployment | `FOUNDATION READY` | `pkg/server`, `cmd/aerosym-server` (`CGO_ENABLED=0`) | **Phase 16** (`pkg/sovereign`) |
+| **PLM Backbone** | Cloud, sovereign, and air-gapped multi-tier on-prem deployment | `FOUNDATION READY` | `pkg/server`, `cmd/aperture-server` (`CGO_ENABLED=0`) | **Phase 16** (`pkg/sovereign`) |
 | **CAD / CAM** | Parametric B-Rep / NURBS surfacing, wings/fuselages/inlets/stores, direct edits | `BUILT & VERIFIED` | `pkg/geom/{airfoil,nurbs,component,mesh,io}` | Continuous |
 | **CAD / CAM** | Massive assembly master-model skeleton & selective lightweight loading | `FOUNDATION READY` | `pkg/model.GeometryTree`, `pkg/render/scene` | **Phase 9** (`pkg/plm`) |
 | **CAD / CAM** | Aerospace structures, sheet-metal flat patterns, composite ply-books & AFP/ATL | `BUILT & VERIFIED` | `pkg/structures`, `pkg/blueprint/{flatpattern,composite}` | **Phase 13** (AFP/NDT) |
@@ -61,7 +61,7 @@ Legend:
 
 ### 2.2 Part 2 — Eleven Specialized Aerospace & Certification Domains
 
-| # | Specialized Domain | AeroSym Status | Live Packages / Artifacts | Target Phase |
+| # | Specialized Domain | Aperture Status | Live Packages / Artifacts | Target Phase |
 | :---: | :--- | :--- | :--- | :--- |
 | **1** | **Conceptual Aircraft Sizing, Parametric Layout & MDO** (`T/W` vs `W/S`, CPACS XML, hybrid/electric/H2 cycle) | `BUILT & VERIFIED` *(Core)* / `FOUNDATION READY` *(CPACS, H2)* | `pkg/aerocomp/sizing`, `pkg/geom`, `pkg/prop`, `pkg/mdao`, `pkg/evo` | **Phase 9** (CPACS XML & H2/hybrid cycles) |
 | **2** | **Mass Properties Engineering (SAWE RP7 / RP8 / RP A-13)** (Group Weight Statement, 3D inertia, maturity tags, CG envelopes) | `FOUNDATION READY` | `pkg/mass` (mass/CG/inertia/fuel-burn) | **Phase 9** (`pkg/mass` SAWE ledger) |
@@ -85,7 +85,7 @@ Each phase adheres to the strict **`Physics & Data Model -> Server & MCP -> Nati
 
 ### Phase 9: Digital Thread Spine, PLM Backbone, SAWE Mass Ledger & MMPDS/CMH-17 Allowables
 
-**Objective**: Establish the governed single-source-of-truth digital thread (UUID knowledge graph, EBOM/MBOM/BOP, ECN workflows, CPACS interchange) and upgrade AeroSym's material and mass-properties layers to regulatory-grade statistical pedigrees.
+**Objective**: Establish the governed single-source-of-truth digital thread (UUID knowledge graph, EBOM/MBOM/BOP, ECN workflows, CPACS interchange) and upgrade Aperture's material and mass-properties layers to regulatory-grade statistical pedigrees.
 
 #### 1. Physics & Data Model Packages
 - **`pkg/plm`**:
@@ -140,14 +140,14 @@ Each phase adheres to the strict **`Physics & Data Model -> Server & MCP -> Nati
 
 ### Phase 11: Airworthiness & Cybersecurity Certification, CbA VVUQ & DO-330 Qualification
 
-**Objective**: Turn AeroSym into a certification-evidence factory supporting FAA/EASA Type Certification, airborne software/hardware traceability, airworthiness cybersecurity, Certification by Analysis (CbA), and onboard AI trustworthiness.
+**Objective**: Turn Aperture into a certification-evidence factory supporting FAA/EASA Type Certification, airborne software/hardware traceability, airworthiness cybersecurity, Certification by Analysis (CbA), and onboard AI trustworthiness.
 
 #### 1. Physics & Data Model Packages
 - **`pkg/cert`**:
   - `CertBasis`: Replaceable regulatory catalogs (FAA 14 CFR Parts 21/23/25/27/29/33, EASA CS-23/CS-25/SC-VTOL), Compliance Checklists, Means of Compliance (`MoC0..MoC9`), and DER/CVE authority review sign-off workflows.
   - `DALTrace`: Bidirectional **RTCA DO-178C / ED-12C** (with DO-331/332/333 supplements), **DO-254 / ED-80**, **DO-160**, and **AC 20-193** multicore interference traceability matrices.
   - `CyberSec`: Complete 7-step **RTCA DO-326A/B (ED-202A/B)** & **DO-356A (ED-203A)** airworthiness cybersecurity engine (PSecAC, Security Scope, ASRA Threat Modeling, Risk Acceptability, Security Assurance Levels `SAL-1..3`, attack-surface & refutation test linkage, **DO-355A/392** continuing monitoring, **EASA Part-IS** compliance) tightly cross-linked to `pkg/mbse` safety requirements.
-  - `DO330QualKit`: Automated **RTCA DO-330 / ED-215** Tool Qualification Support Pack generator (`TQL-1..TQL-5`, Tool Operational Requirements, deterministic verification test harness, configuration index, problem reporting log) for AeroSym's own solvers and code generators.
+  - `DO330QualKit`: Automated **RTCA DO-330 / ED-215** Tool Qualification Support Pack generator (`TQL-1..TQL-5`, Tool Operational Requirements, deterministic verification test harness, configuration index, problem reporting log) for Aperture's own solvers and code generators.
   - `CbAGovernance`: Formal **Certification by Analysis (CbA)** VVUQ engine (NASA-CR-20210015404 / NASA-STD-7009B) enforcing explicit **Domains of Calibration**, physical-to-virtual correlation error bounds, and automated extrapolation blocks.
   - `CertPhysics`: Certification-specific physics extensions — FAR/CS 25.571 **bird strike** analytical momentum/penetration & fastener shear model (1.8 kg / 8.0 lb porous projectile), **icing accretion** aerodynamic $C_{L,\max}$/$C_{D0}$ degradation & anti-ice thermal load, **EWIS** zonal separation/flammability checks (FAR 25 Subpart H / AMC 20-21), and **HIRF/lightning** indirect-effect cable-coupling screening.
   - `AITrust`: **EASA AI Trustworthiness Framework** & **SAE ARP6983 / ED-324** tracker (ODD taxonomy, dataset lineage, quantization error bounds, runtime safety monitor specs).
@@ -173,7 +173,7 @@ Each phase adheres to the strict **`Physics & Data Model -> Server & MCP -> Nati
   - `IMAArch`: Compute modules, partitions, health monitors, and **ARINC 653** APEX time-and-space partitioning scheduler + XML configuration generator & schedulability validator (verifying major/minor frame utilization and zero window overlap).
   - `BusNetwork`: **ARINC 664 (AFDX)** Virtual Link (VL) Bandwidth Allocation Gap (BAG) and worst-case end-to-end latency analyzer (Network Calculus), plus **ARINC 429**, Time-Triggered Ethernet, and CAN bus topologies.
   - `ICDRegistry`: Centralized pin-to-pin, connector, harness, and signal **Interface Control Document (ICD)** database with 3D spline harness routing & minimum bend-radius/EWIS separation validation against `pkg/geom`.
-  - `IronBird`: **FMI 3.0 (Functional Mock-up Interface)** & **SSP (System Structure and Parameterization)** co-simulation orchestrator (synchronous/scheduled clocks, FMI-LS-BUS network frames) coupling AeroSym's `pkg/flight` 6-DOF, `pkg/fcs` control laws, `pkg/systems` actuators, and external supplier FMUs with automated fault-injection regression suites (stuck actuator, AFDX VL drop, sensor bias).
+  - `IronBird`: **FMI 3.0 (Functional Mock-up Interface)** & **SSP (System Structure and Parameterization)** co-simulation orchestrator (synchronous/scheduled clocks, FMI-LS-BUS network frames) coupling Aperture's `pkg/flight` 6-DOF, `pkg/fcs` control laws, `pkg/systems` actuators, and external supplier FMUs with automated fault-injection regression suites (stuck actuator, AFDX VL drop, sensor bias).
 
 #### 2. Server API & MCP Tools
 - `pkg/server`: `/api/v1/projects/{id}/avionics/{arinc653,afdx,icd,ironbird/run}` + streaming SSE telemetry during Virtual Iron Bird fault-injection runs.
@@ -189,7 +189,7 @@ Each phase adheres to the strict **`Physics & Data Model -> Server & MCP -> Nati
 
 ### Phase 13: Shop-Floor Aerospace MES, Automated AS9102 FAI & Composite NDT Digital Twins
 
-**Objective**: Close the engineering-to-factory gap by tying paperless shop-floor execution, automated First Article Inspection, QIF 3.0 metrology, and composite cure/NDT inspection directly to AeroSym's revision-locked CAD/BOM.
+**Objective**: Close the engineering-to-factory gap by tying paperless shop-floor execution, automated First Article Inspection, QIF 3.0 metrology, and composite cure/NDT inspection directly to Aperture's revision-locked CAD/BOM.
 
 #### 1. Physics & Data Model Packages
 - **`pkg/mes`**:
@@ -213,13 +213,13 @@ Each phase adheres to the strict **`Physics & Data Model -> Server & MCP -> Nati
 
 ### Phase 14: Flight-Test Operations Management (FTOM), IRIG-106 Telemetry & Cabin Human Factors
 
-**Objective**: Connect AeroSym's physics models directly to real flight-test campaigns (`IRIG-106`) and bring cabin human factors / 90-second evacuation into early fuselage design loops.
+**Objective**: Connect Aperture's physics models directly to real flight-test campaigns (`IRIG-106`) and bring cabin human factors / 90-second evacuation into early fuselage design loops.
 
 #### 1. Physics & Data Model Packages
 - **`pkg/ftm`**:
   - `CampaignManager`: Digital Flight Test Plans, Test Cards, Hazard Analyses, Flight Releases, FTI calibration logs, and live condition-completion tracking linked directly into `pkg/cert` compliance matrices.
   - `IRIG106`: Pure-Go **IRIG-106 Chapter 10** packet decoder & **TMATS** metadata parser with packet-integrity validation, time-synchronized channel extraction, FFT/waterfall & order-based **Campbell spectral analysis** (for flutter flight-test damping extraction), and forensic partial-file recovery.
-  - `FlightCorr`: Automated flight-test vs. AeroSym 6-DOF/VLM residual comparison feeding `pkg/cert` CbA validation evidence.
+  - `FlightCorr`: Automated flight-test vs. Aperture 6-DOF/VLM residual comparison feeding `pkg/cert` CbA validation evidence.
 - **`pkg/cabin`**:
   - `CabinLayout`: Parametric cabin monuments (seating pitch/abreast, galleys, lavatories, overhead bins, Type A/B/C/I/II/III exits) associatively coupled to fuselage cross-sections (`pkg/geom`) and `pkg/mass` SAWE useful-load stations.
   - `ErgonomicsDHM`: Anthropometric Digital Human Models (**1st/5th to 95th/99th percentile**), cockpit **Design Eye Position (DEP)** external & instrument vision-cone raycasting, reach-envelope checks (stick/throttle/overhead), and technician maintenance-access clearance checks.
@@ -275,7 +275,7 @@ Each phase adheres to the strict **`Physics & Data Model -> Server & MCP -> Nati
   - `CMMCCompliance`: Automated **NIST SP 800-171 Rev 2 / CMMC 2.0 Level 2** (110 controls) evidence ledger, cryptographic hash-chained tamper-evident audit logs, FIPS-140-3 compliant TLS/cipher-suite configuration profiles, 72-hour DFARS 252.204-7012 incident-report webhook/export, and **IEC 62443** shop-floor OT zone boundary checks.
   - `AirGapRuntime`: Zero-egress startup verifier (blocks accidental outbound DNS/HTTP calls in `--airgap` mode), offline license/bundle packaging, and local-only LLM/surrogate inference router (Ollama / local ONNX / pure-Go `pkg/evo/neural`).
 - **`pkg/mission/tactical`**:
-  - Certified **Flight Performance Model (FPM)** & stores/RCS/IR signature exporter bridging AeroSym into military tactical mission-planning systems: 3D terrain LOS / radar SAM threat-envelope ingress/egress routing, Time-on-Target (TOT), aerial refueling/airdrop tracks, and MIL-STD cockpit **Data Transfer Cartridge (DTC)** mission-load package export.
+  - Certified **Flight Performance Model (FPM)** & stores/RCS/IR signature exporter bridging Aperture into military tactical mission-planning systems: 3D terrain LOS / radar SAM threat-envelope ingress/egress routing, Time-on-Target (TOT), aerial refueling/airdrop tracks, and MIL-STD cockpit **Data Transfer Cartridge (DTC)** mission-load package export.
 
 #### 2. Server API & MCP Tools
 - `pkg/server`: `--airgap`, `--abac-policy`, `--audit-log-chain`, `/api/v1/sovereign/{audit-verify,cmmc-status,export-check}`, `/api/v1/projects/{id}/tactical/fpm-export`.

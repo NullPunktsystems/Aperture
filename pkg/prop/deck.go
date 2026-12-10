@@ -4,8 +4,8 @@ import (
 	"context"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // AtmoSample is the minimal zero-alloc ambient snapshot required by PropQuery

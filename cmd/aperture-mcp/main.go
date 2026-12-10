@@ -1,4 +1,4 @@
-// Command aerosym-mcp runs the AeroSym Model Context Protocol (MCP 2025-03-26)
+// Command aperture-mcp runs the Aperture Model Context Protocol (MCP 2025-03-26)
 // server in either Headless Standalone Mode or Live IDE Attached Mode over stdio
 // or Streamable HTTP/SSE.
 package main
@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/mcp"
-	"github.com/cinderflaer/aerosym/pkg/mcp/livebackend"
+	"github.com/cinderflaer/aperture/pkg/mcp"
+	"github.com/cinderflaer/aperture/pkg/mcp/livebackend"
 )
 
 func main() {
@@ -26,10 +26,10 @@ func main() {
 	var (
 		useStdio  = flag.Bool("stdio", true, "Serve MCP over newline-delimited stdio")
 		httpAddr  = flag.String("http", "", "Serve Streamable HTTP/SSE on address (e.g. 127.0.0.1:8765); disables stdio")
-		authToken = flag.String("auth-token", os.Getenv("AEROSYM_MCP_TOKEN"), "Bearer auth token for Streamable HTTP transport")
-		attachIDE = flag.Bool("attach-ide", false, "Attach to a running AeroSym Native IDE via Unix domain socket")
+		authToken = flag.String("auth-token", os.Getenv("APERTURE_MCP_TOKEN"), "Bearer auth token for Streamable HTTP transport")
+		attachIDE = flag.Bool("attach-ide", false, "Attach to a running Aperture Native IDE via Unix domain socket")
 		ideSocket = flag.String("socket", "", "Explicit IDE Unix socket path (auto-discovered if empty)")
-		project   = flag.String("project", "", "Optional .aerosym project directory to open at startup")
+		project   = flag.String("project", "", "Optional .aperture project directory to open at startup")
 		maxJobs   = flag.Int("max-jobs", 4, "Maximum concurrent async compute jobs")
 	)
 	flag.Parse()
@@ -44,18 +44,18 @@ func main() {
 			var err error
 			sock, err = mcp.DiscoverIDESocket()
 			if err != nil {
-				log.Fatalf("aerosym-mcp: %v", err)
+				log.Fatalf("aperture-mcp: %v", err)
 			}
 		}
-		log.Printf("aerosym-mcp: attaching to AeroSym IDE at %s", sock)
+		log.Printf("aperture-mcp: attaching to Aperture IDE at %s", sock)
 		backend = mcp.NewIDEAttachedBackend(sock)
 	} else {
 		hb := livebackend.New()
 		if *project != "" {
 			if _, err := hb.OpenProject(ctx, *project); err != nil {
-				log.Fatalf("aerosym-mcp: open project %s: %v", *project, err)
+				log.Fatalf("aperture-mcp: open project %s: %v", *project, err)
 			}
-			log.Printf("aerosym-mcp: opened project %s", *project)
+			log.Printf("aperture-mcp: opened project %s", *project)
 		}
 		backend = hb
 	}
@@ -64,7 +64,7 @@ func main() {
 	budget.MaxConcurrentJobs = *maxJobs
 
 	srv := mcp.NewServer(mcp.ServerConfig{
-		Name:    "aerosym-mcp",
+		Name:    "aperture-mcp",
 		Version: "1.0.0",
 		Backend: backend,
 		Budget:  budget,
@@ -87,9 +87,9 @@ func main() {
 			defer cancel()
 			_ = httpSrv.Shutdown(shCtx)
 		}()
-		log.Printf("aerosym-mcp: listening on http://%s/mcp (mode=%s)", *httpAddr, backend.Mode())
+		log.Printf("aperture-mcp: listening on http://%s/mcp (mode=%s)", *httpAddr, backend.Mode())
 		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("aerosym-mcp: http server error: %v", err)
+			log.Fatalf("aperture-mcp: http server error: %v", err)
 		}
 		return
 	}
@@ -97,7 +97,7 @@ func main() {
 	if *useStdio {
 		tr := mcp.NewStdioTransport(os.Stdin, os.Stdout)
 		if err := tr.Serve(ctx, srv); err != nil && err != context.Canceled {
-			fmt.Fprintf(os.Stderr, "aerosym-mcp: stdio error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "aperture-mcp: stdio error: %v\n", err)
 			os.Exit(1)
 		}
 	}

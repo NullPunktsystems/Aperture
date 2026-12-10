@@ -1,5 +1,5 @@
 {
-  "schema": "aerosym.refdata.aircraft.v1",
+  "schema": "aperture.refdata.aircraft.v1",
   "id": "ref1_ga_c172_navion",
   "name": "Ref-1: General Aviation (Cessna 172 / Navion Baseline)",
   "category": "general_aviation",

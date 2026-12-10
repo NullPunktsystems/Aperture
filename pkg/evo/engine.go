@@ -8,24 +8,24 @@ import (
 	"sort"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/aero"
-	"github.com/cinderflaer/aerosym/pkg/aero/geombridge"
-	"github.com/cinderflaer/aerosym/pkg/aero/highspeed"
-	"github.com/cinderflaer/aerosym/pkg/aero/l0"
-	"github.com/cinderflaer/aerosym/pkg/aero/l1"
-	"github.com/cinderflaer/aerosym/pkg/aero/l2"
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/evo/colab"
-	"github.com/cinderflaer/aerosym/pkg/evo/compute"
-	"github.com/cinderflaer/aerosym/pkg/evo/neural"
-	"github.com/cinderflaer/aerosym/pkg/evo/topology"
-	"github.com/cinderflaer/aerosym/pkg/geom/airfoil"
-	"github.com/cinderflaer/aerosym/pkg/geom/component"
-	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/radar/ir"
-	"github.com/cinderflaer/aerosym/pkg/radar/rcs"
-	"github.com/cinderflaer/aerosym/pkg/structures"
+	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/aero/geombridge"
+	"github.com/cinderflaer/aperture/pkg/aero/highspeed"
+	"github.com/cinderflaer/aperture/pkg/aero/l0"
+	"github.com/cinderflaer/aperture/pkg/aero/l1"
+	"github.com/cinderflaer/aperture/pkg/aero/l2"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/evo/colab"
+	"github.com/cinderflaer/aperture/pkg/evo/compute"
+	"github.com/cinderflaer/aperture/pkg/evo/neural"
+	"github.com/cinderflaer/aperture/pkg/evo/topology"
+	"github.com/cinderflaer/aperture/pkg/geom/airfoil"
+	"github.com/cinderflaer/aperture/pkg/geom/component"
+	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/radar/ir"
+	"github.com/cinderflaer/aperture/pkg/radar/rcs"
+	"github.com/cinderflaer/aperture/pkg/structures"
 )
 
 type problemSpec struct {
@@ -78,7 +78,7 @@ func RunEvolution(ctx context.Context, baseModel *model.AircraftModel, cfg Evolu
 		return runWingboxRibTopology(ctx, baseModel, cfg, res, t0, onProgress)
 	}
 
-	// 3. Build part-specific problem specification wired to real AeroSym physics
+	// 3. Build part-specific problem specification wired to real Aperture physics
 	prob, err := buildProblemSpec(baseModel, cfg)
 	if err != nil {
 		return nil, err
@@ -121,7 +121,7 @@ func RunEvolution(ctx context.Context, baseModel *model.AircraftModel, cfg Evolu
 		})
 		if cerr == nil && colabRes != nil {
 			res.ColabSession = colabRes.SessionName
-			// Always verify the Colab winner with exact local AeroSym physics!
+			// Always verify the Colab winner with exact local Aperture physics!
 			bestGenome := colabRes.BestGenome
 			if len(bestGenome) != len(prob.lo) {
 				bestGenome = prob.baseline

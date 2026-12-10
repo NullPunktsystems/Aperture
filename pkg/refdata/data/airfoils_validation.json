@@ -1,5 +1,5 @@
 {
-  "schema": "aerosym.refdata.airfoils.v1",
+  "schema": "aperture.refdata.airfoils.v1",
   "title": "2D Airfoil Wind-Tunnel & Analytical Validation Benchmarks",
   "airfoils": [
     {

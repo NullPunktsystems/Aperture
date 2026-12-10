@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
 )
 
 func validatePayloadPath(p string) error {
@@ -35,7 +35,7 @@ func validatePayloadPath(p string) error {
 	return nil
 }
 
-const SchemaTDP = "aerosym.tdp.v1"
+const SchemaTDP = "aperture.tdp.v1"
 
 // FileEntry is a single deterministic payload inside the MIL-DTL-31000B TDP archive.
 type FileEntry struct {

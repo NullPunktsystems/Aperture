@@ -1,4 +1,4 @@
-// Package evo implements AeroSym's GPU-accelerated multi-objective evolutionary
+// Package evo implements Aperture's GPU-accelerated multi-objective evolutionary
 // part optimization engine, 2D SIMP structural topology optimization, local GPU
 // (Vulkan/ROCm) compute routing, and automatic Google Colab CLI cloud offload.
 package evo
@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/evo/colab"
-	"github.com/cinderflaer/aerosym/pkg/evo/compute"
-	"github.com/cinderflaer/aerosym/pkg/evo/topology"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/evo/colab"
+	"github.com/cinderflaer/aperture/pkg/evo/compute"
+	"github.com/cinderflaer/aperture/pkg/evo/topology"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // PartKind identifies which aircraft subsystem/part is being evolved.

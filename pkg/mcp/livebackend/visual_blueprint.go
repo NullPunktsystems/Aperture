@@ -11,23 +11,23 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/blueprint/bom"
-	blueprintbridge "github.com/cinderflaer/aerosym/pkg/blueprint/bridge"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/cad"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/cmm"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/composite"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/dfm"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/flatpattern"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/sheets"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/vector"
-	"github.com/cinderflaer/aerosym/pkg/mcp"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/plot"
-	"github.com/cinderflaer/aerosym/pkg/render"
-	"github.com/cinderflaer/aerosym/pkg/render/scene"
-	"github.com/cinderflaer/aerosym/pkg/render/swrast"
-	"github.com/cinderflaer/aerosym/pkg/storage"
+	"github.com/cinderflaer/aperture/pkg/blueprint/bom"
+	blueprintbridge "github.com/cinderflaer/aperture/pkg/blueprint/bridge"
+	"github.com/cinderflaer/aperture/pkg/blueprint/cad"
+	"github.com/cinderflaer/aperture/pkg/blueprint/cmm"
+	"github.com/cinderflaer/aperture/pkg/blueprint/composite"
+	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
+	"github.com/cinderflaer/aperture/pkg/blueprint/flatpattern"
+	"github.com/cinderflaer/aperture/pkg/blueprint/sheets"
+	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/blueprint/vector"
+	"github.com/cinderflaer/aperture/pkg/mcp"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/plot"
+	"github.com/cinderflaer/aperture/pkg/render"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/render/swrast"
+	"github.com/cinderflaer/aperture/pkg/storage"
 )
 
 func (lb *LiveBackend) handleRenderViewport(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
@@ -164,7 +164,7 @@ func (lb *LiveBackend) handleBlueprintValidateDFM(ctx context.Context, m *model.
 		"warnings":            rep.Warnings,
 		"summary":             rep.SummaryLine(),
 		"findings":            rep.Findings,
-		"artifact_uri":        fmt.Sprintf("aerosym://tdp/%s/dfm-report", m.Revision),
+		"artifact_uri":        fmt.Sprintf("aperture://tdp/%s/dfm-report", m.Revision),
 	}, nil
 }
 
@@ -211,7 +211,7 @@ func (lb *LiveBackend) handleBlueprintExportTDP(ctx context.Context, m *model.Ai
 		"clash_count":     len(res.Clashes),
 		"mass_kg":         res.Inertia.MassKg,
 		"dfm_passed":      res.Package.DFMReport.Passed,
-		"manifest_uri":    fmt.Sprintf("aerosym://tdp/%s/manifest", m.Revision),
+		"manifest_uri":    fmt.Sprintf("aperture://tdp/%s/manifest", m.Revision),
 	}, nil
 }
 

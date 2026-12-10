@@ -1,5 +1,5 @@
-#ifndef AEROSYM_VK_ENGINE_H
-#define AEROSYM_VK_ENGINE_H
+#ifndef APERTURE_VK_ENGINE_H
+#define APERTURE_VK_ENGINE_H
 
 #include <stdint.h>
 #include <stddef.h>
@@ -89,4 +89,4 @@ int vk_engine_pick_rect(VkEngine *eng, const VkFrameParams *params, int x0, int 
 }
 #endif
 
-#endif // AEROSYM_VK_ENGINE_H
+#endif // APERTURE_VK_ENGINE_H

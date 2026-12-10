@@ -1,4 +1,4 @@
-// Package storage implements AeroSym's .aerosym project workspace persistence,
+// Package storage implements Aperture's .aperture project workspace persistence,
 // deterministic canonical JSON serialization, binary columnar .aerodb/.astel
 // framing primitives, and bulk CSV/JSON/MATLAB-v5 (.mat) data exporters.
 package storage
@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // resolveProjectFile validates that rel is a clean relative path strictly
@@ -61,16 +61,16 @@ func resolveProjectFile(dir, rel string) (string, error) {
 	return absTarget, nil
 }
 
-// ProjectManifest is stored at <project>.aerosym/project.json.
+// ProjectManifest is stored at <project>.aperture/project.json.
 type ProjectManifest struct {
-	Schema        string           `json:"schema"` // "aerosym.project.v1"
+	Schema        string           `json:"schema"` // "aperture.project.v1"
 	Name          string           `json:"name"`
 	ActiveRev     model.RevisionID `json:"active_rev"`
 	AircraftFile  string           `json:"aircraft_file"` // Default "aircraft.json"
 	UnitSystem    string           `json:"unit_system,omitempty"`
 }
 
-// SaveProject writes a human-readable, git-diffable .aerosym workspace directory.
+// SaveProject writes a human-readable, git-diffable .aperture workspace directory.
 func SaveProject(dir string, manifest ProjectManifest, aircraft *model.AircraftModel) error {
 	if aircraft == nil {
 		return errors.New("storage: nil aircraft model")
@@ -122,7 +122,7 @@ func SaveProject(dir string, manifest ProjectManifest, aircraft *model.AircraftM
 	return os.WriteFile(filepath.Join(dir, "project.json"), mBytes, 0o644)
 }
 
-// LoadProject reads a .aerosym workspace directory and verifies its RevisionID integrity.
+// LoadProject reads a .aperture workspace directory and verifies its RevisionID integrity.
 func LoadProject(dir string) (ProjectManifest, *model.AircraftModel, error) {
 	mBytes, err := os.ReadFile(filepath.Join(dir, "project.json"))
 	if err != nil {

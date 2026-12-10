@@ -3,7 +3,7 @@ package sizing
 import (
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/refdata"
+	"github.com/cinderflaer/aperture/pkg/refdata"
 )
 
 func TestF16FighterConstraintEnvelope(t *testing.T) {
@@ -131,7 +131,7 @@ func TestC172GeneralAviationConstraintEnvelope(t *testing.T) {
 		t.Errorf("expected C172 design point (W/S=%.0f, T/W=%.2f) to be feasible", c172.WSPa, c172.TWSL)
 	}
 
-	// Also test extracting a DesignPoint directly from AeroSym's built-in Ref1C172 model.
+	// Also test extracting a DesignPoint directly from Aperture's built-in Ref1C172 model.
 	refModel, err := refdata.Ref1C172()
 	if err != nil {
 		t.Fatalf("Ref1C172 failed: %v", err)

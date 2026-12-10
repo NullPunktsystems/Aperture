@@ -6,14 +6,14 @@ import (
 	"context"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 func testAircraftModel() *model.AircraftModel {
 	m := &model.AircraftModel{
-		Meta: model.AircraftMetadata{ID: "FX01", Name: "AeroSym Reference Fighter", Classification: "fighter"},
+		Meta: model.AircraftMetadata{ID: "FX01", Name: "Aperture Reference Fighter", Classification: "fighter"},
 		Ref:  model.ReferenceGeom{SRef: 27.87, BRef: 9.45, CRef: 3.45, MRCCAD: math3d.Vec3{X: 7.2, Y: 0, Z: 0}},
 		Geometry: model.GeometryTree{
 			Wings: []model.WingSpec{

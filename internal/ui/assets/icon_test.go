@@ -4,7 +4,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/internal/ui/assets"
+	"github.com/cinderflaer/aperture/internal/ui/assets"
 )
 
 func TestAppIconImage(t *testing.T) {

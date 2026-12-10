@@ -178,7 +178,7 @@ func (s *ECNStore) List() []ECN {
 func (s *ECNStore) ExportJSON() ([]byte, error) {
 	list := s.List()
 	return json.MarshalIndent(map[string]any{
-		"schema": "aerosym.plm.ecn_ledger.v1",
+		"schema": "aperture.plm.ecn_ledger.v1",
 		"count":  len(list),
 		"ecns":   list,
 	}, "", "  ")

@@ -3,7 +3,7 @@ package tdp
 import (
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
 )
 
 func TestBuildDeterministicZIPRejectsZipSlipAndManifestInjection(t *testing.T) {

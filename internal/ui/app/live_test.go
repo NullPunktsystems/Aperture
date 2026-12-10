@@ -7,10 +7,10 @@ import (
 	"os"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/internal/ui/app"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/render"
-	"github.com/cinderflaer/aerosym/pkg/render/swrast"
+	"github.com/cinderflaer/aperture/internal/ui/app"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/render"
+	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
 
 func TestLiveRef1C172AndRef3F16CpRenderAndTDP(t *testing.T) {

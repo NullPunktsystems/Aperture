@@ -1,4 +1,4 @@
-// Package theme implements AeroSym's Precision Dark & Technical Daylight
+// Package theme implements Aperture's Precision Dark & Technical Daylight
 // engineering themes, embedded typography, and live SI/Aviation/Imperial unit
 // formatting and expression parsing.
 package theme
@@ -13,7 +13,7 @@ import (
 	"gioui.org/text"
 	"gioui.org/widget/material"
 
-	"github.com/cinderflaer/aerosym/pkg/units"
+	"github.com/cinderflaer/aperture/pkg/units"
 )
 
 // Palette holds exact industrial CAD/CAE color tokens (WCAG AA+ contrast).
@@ -107,7 +107,7 @@ func hex(v uint32) color.NRGBA {
 	}
 }
 
-// Theme wraps Gio's material.Theme with AeroSym's palette and unit profile.
+// Theme wraps Gio's material.Theme with Aperture's palette and unit profile.
 type Theme struct {
 	Mat   *material.Theme
 	Pal   Palette

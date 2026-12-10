@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/storage"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/storage"
 )
 
 // BackendMode identifies Headless Standalone vs Live IDE Attached mode.
@@ -245,7 +245,7 @@ func defaultBlankAircraft(name, class string) *model.AircraftModel {
 	ac := &model.AircraftModel{
 		Schema: model.SchemaAircraft,
 		Meta: model.AircraftMetadata{
-			ID:             "aerosym-aircraft",
+			ID:             "aperture-aircraft",
 			Name:           name,
 			Classification: class,
 		},
@@ -285,8 +285,8 @@ func defaultBlankAircraft(name, class string) *model.AircraftModel {
 }
 
 // IDEAttachedBackend connects over a local Unix domain socket
-// ($XDG_RUNTIME_DIR/aerosym/ide-<pid>.sock) using NDJSON JSON-RPC 2.0 so AI
-// mutations trigger 3D ghost overlays & approve/reject checkpoints in cmd/aerosym.
+// ($XDG_RUNTIME_DIR/aperture/ide-<pid>.sock) using NDJSON JSON-RPC 2.0 so AI
+// mutations trigger 3D ghost overlays & approve/reject checkpoints in cmd/aperture.
 type IDEAttachedBackend struct {
 	*HeadlessBackend
 	socketPath string
@@ -302,15 +302,15 @@ func NewIDEAttachedBackend(socketPath string) *IDEAttachedBackend {
 	}
 }
 
-// DiscoverIDESocket locates an active AeroSym IDE Unix socket in XDG_RUNTIME_DIR.
+// DiscoverIDESocket locates an active Aperture IDE Unix socket in XDG_RUNTIME_DIR.
 func DiscoverIDESocket() (string, error) {
 	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
 	if runtimeDir == "" {
 		runtimeDir = os.TempDir()
 	}
-	matches, err := filepath.Glob(filepath.Join(runtimeDir, "aerosym", "ide-*.sock"))
+	matches, err := filepath.Glob(filepath.Join(runtimeDir, "aperture", "ide-*.sock"))
 	if err != nil || len(matches) == 0 {
-		return "", errors.New("mcp: no running AeroSym IDE socket found in XDG_RUNTIME_DIR/aerosym")
+		return "", errors.New("mcp: no running Aperture IDE socket found in XDG_RUNTIME_DIR/aperture")
 	}
 	return matches[0], nil
 }
@@ -350,7 +350,7 @@ func (b *IDEAttachedBackend) proposeDiffRPC(ctx context.Context, baseRev, propos
 	if err != nil {
 		return "", "", &DomainError{
 			Code:    ErrBackendUnavailable,
-			Message: fmt.Sprintf("failed to reach AeroSym IDE socket %s: %v", b.socketPath, err),
+			Message: fmt.Sprintf("failed to reach Aperture IDE socket %s: %v", b.socketPath, err),
 		}
 	}
 	defer conn.Close()

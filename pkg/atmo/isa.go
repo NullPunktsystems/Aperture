@@ -1,4 +1,4 @@
-// Package atmo implements AeroSym's industrial atmosphere and environment engine:
+// Package atmo implements Aperture's industrial atmosphere and environment engine:
 // US Standard Atmosphere 1976 / ISO 2533 (0 to 86 km), MIL-HDBK-310 non-standard
 // profiles, Arden Buck humidity & Newton density altitude, Sutherland dynamic
 // viscosity, compressible airspeed conversions (IAS/CAS/EAS/TAS/Mach), steady

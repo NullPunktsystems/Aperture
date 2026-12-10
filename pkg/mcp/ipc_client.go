@@ -12,7 +12,7 @@ import (
 
 var ipcReqSeq atomic.Int64
 
-// CallIDEIPC sends a single NDJSON JSON-RPC 2.0 request to a running AeroSym
+// CallIDEIPC sends a single NDJSON JSON-RPC 2.0 request to a running Aperture
 // Gio IDE Unix domain socket and decodes its JSON object result.
 // If socketPath is empty, DiscoverIDESocket() is used.
 func CallIDEIPC(ctx context.Context, socketPath, method string, params map[string]any) (string, map[string]any, error) {
@@ -29,7 +29,7 @@ func CallIDEIPC(ctx context.Context, socketPath, method string, params map[strin
 	if err != nil {
 		return socketPath, nil, &DomainError{
 			Code:    ErrBackendUnavailable,
-			Message: fmt.Sprintf("failed to connect to AeroSym IDE socket %s: %v", socketPath, err),
+			Message: fmt.Sprintf("failed to connect to Aperture IDE socket %s: %v", socketPath, err),
 		}
 	}
 	defer conn.Close()

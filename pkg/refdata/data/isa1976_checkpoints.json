@@ -1,5 +1,5 @@
 {
-  "schema": "aerosym.refdata.isa1976.v1",
+  "schema": "aperture.refdata.isa1976.v1",
   "title": "US Standard Atmosphere 1976 / ISO 2533 Exact Checkpoints",
   "citation": "NOAA, NASA, USAF, U.S. Standard Atmosphere, 1976 (NOAA-S/T 76-1562); ISO 2533:1975",
   "constants": {

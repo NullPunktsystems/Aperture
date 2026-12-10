@@ -6,12 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 func TestSaveAndLoadProjectRejectsTraversalAndSymlinks(t *testing.T) {
 	base := t.TempDir()
-	projDir := filepath.Join(base, "demo.aerosym")
+	projDir := filepath.Join(base, "demo.aperture")
 	outside := filepath.Join(base, "secret.json")
 
 	ac := &model.AircraftModel{

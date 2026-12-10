@@ -3,10 +3,10 @@ package livebackend
 import (
 	"context"
 
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/radar/aesa"
-	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
-	"github.com/cinderflaer/aerosym/pkg/radar/rcs"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/radar/aesa"
+	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
+	"github.com/cinderflaer/aperture/pkg/radar/rcs"
 )
 
 func bandToFreqHz(band string) float64 {
@@ -31,7 +31,7 @@ func bandToFreqHz(band string) float64 {
 }
 
 func buildRadarEvalCfg(m *model.AircraftModel, args map[string]any) radarbridge.FighterEvalConfig {
-	isStealth := boolArg(args, "apply_ram", m.Meta.ID == "aerosym-5thgen-stealth" || m.Meta.Classification == "stealth_fighter")
+	isStealth := boolArg(args, "apply_ram", m.Meta.ID == "aperture-5thgen-stealth" || m.Meta.Classification == "stealth_fighter")
 	var cfg radarbridge.FighterEvalConfig
 	if isStealth {
 		cfg = radarbridge.DefaultStealthEvalConfig()

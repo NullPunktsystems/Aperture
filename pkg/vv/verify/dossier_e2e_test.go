@@ -7,18 +7,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/aero/highspeed"
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/dfm"
-	"github.com/cinderflaer/aerosym/pkg/flight"
-	"github.com/cinderflaer/aerosym/pkg/mcp"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/prop"
-	"github.com/cinderflaer/aerosym/pkg/radar/aesa"
-	"github.com/cinderflaer/aerosym/pkg/radar/ram"
-	"github.com/cinderflaer/aerosym/pkg/refdata"
-	"github.com/cinderflaer/aerosym/pkg/vv"
-	"github.com/cinderflaer/aerosym/pkg/vv/report"
+	"github.com/cinderflaer/aperture/pkg/aero/highspeed"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
+	"github.com/cinderflaer/aperture/pkg/flight"
+	"github.com/cinderflaer/aperture/pkg/mcp"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/prop"
+	"github.com/cinderflaer/aperture/pkg/radar/aesa"
+	"github.com/cinderflaer/aperture/pkg/radar/ram"
+	"github.com/cinderflaer/aperture/pkg/refdata"
+	"github.com/cinderflaer/aperture/pkg/vv"
+	"github.com/cinderflaer/aperture/pkg/vv/report"
 )
 
 // TestVV_CertificationDossierEndToEnd executes an integrated multi-discipline
@@ -28,7 +28,7 @@ func TestVV_CertificationDossierEndToEnd(t *testing.T) {
 	ctx := context.Background()
 
 	suite := &vv.Suite{
-		Name: "AeroSym Integrated Certification Gate (Wave 2)",
+		Name: "Aperture Integrated Certification Gate (Wave 2)",
 		Cases: []vv.Case{
 			{
 				ID:           "V-ATMO-01",

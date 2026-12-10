@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	fbridge "github.com/cinderflaer/aerosym/pkg/flight/bridge"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/refdata"
+	fbridge "github.com/cinderflaer/aperture/pkg/flight/bridge"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/refdata"
 )
 
 func TestSizeAircraftStructuresRef1Ref2Ref3(t *testing.T) {

@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/evo/colab"
-	"github.com/cinderflaer/aerosym/pkg/evo/compute"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/refdata"
+	"github.com/cinderflaer/aperture/pkg/evo/colab"
+	"github.com/cinderflaer/aperture/pkg/evo/compute"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/refdata"
 )
 
 func TestBackendAutoRoutingPolicy(t *testing.T) {
@@ -219,7 +219,7 @@ type fakeColabRunner struct{}
 
 func (fakeColabRunner) Run(_ context.Context, _ string, args []string) (string, string, error) {
 	if len(args) > 0 && args[0] == "whoami" {
-		return "pilot@aerosym.dev", "", nil
+		return "pilot@aperture.dev", "", nil
 	}
 	return "", "", nil
 }
@@ -252,7 +252,7 @@ func TestColabOffloadIntegrationWithExactPhysicsVerification(t *testing.T) {
 	if res.BackendUsed != BackendColabGPU || res.ColabSession == "" {
 		t.Fatalf("expected BackendColabGPU with session name, got %+v", res)
 	}
-	// Verify returned Best candidate has exact AeroSym L1 physics metrics (Cl, Cd, L_D)
+	// Verify returned Best candidate has exact Aperture L1 physics metrics (Cl, Cd, L_D)
 	if res.Best.Metrics["L_D"] <= 0 || res.Best.Metrics["Cd"] <= 0 {
 		t.Fatalf("expected exact local L1 physics verification on Colab winner, got metrics=%+v", res.Best.Metrics)
 	}

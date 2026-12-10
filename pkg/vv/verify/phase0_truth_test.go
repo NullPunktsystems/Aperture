@@ -5,12 +5,12 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/coord"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/refdata"
-	"github.com/cinderflaer/aerosym/pkg/units"
-	"github.com/cinderflaer/aerosym/pkg/vv"
+	"github.com/cinderflaer/aperture/pkg/coord"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/refdata"
+	"github.com/cinderflaer/aperture/pkg/units"
+	"github.com/cinderflaer/aperture/pkg/vv"
 )
 
 // TestPhase0CoordRoundTripBijectivity verifies CAD<->Body<->Stab<->Wind and

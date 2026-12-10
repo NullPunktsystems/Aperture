@@ -1,4 +1,4 @@
-// Package thermal implements AeroSym's Supersonic / High-Mach Thermal-Structural
+// Package thermal implements Aperture's Supersonic / High-Mach Thermal-Structural
 // Coupling solver (Ansys Mechanical + Fluent parity):
 //   - Stagnation & Eckert laminar/turbulent recovery temperature T_r(M, h)
 //   - Eckert reference-temperature Stanton number & Reynolds analogy convective h_c
@@ -15,7 +15,7 @@ import (
 	"errors"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/atmo"
 )
 
 const (

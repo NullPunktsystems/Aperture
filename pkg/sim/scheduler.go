@@ -1,4 +1,4 @@
-// Package sim provides AeroSym's 4-lane priority job scheduler, deterministic
+// Package sim provides Aperture's 4-lane priority job scheduler, deterministic
 // run provenance manager, and content-addressed disk/memory run cache.
 package sim
 
@@ -12,10 +12,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
-// Lane identifies one of AeroSym's 4 execution priority lanes (docs/plan/01-system-architecture.md).
+// Lane identifies one of Aperture's 4 execution priority lanes (docs/plan/01-system-architecture.md).
 type Lane uint8
 
 const (

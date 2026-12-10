@@ -102,12 +102,12 @@ func TestStdioTransportEndToEnd(t *testing.T) {
 	}
 
 	// 3. Create project in temp dir + upsert wing + inspect
-	projDir := filepath.Join(t.TempDir(), "test.aerosym")
+	projDir := filepath.Join(t.TempDir(), "test.aperture")
 	rpcCall(3, "tools/call", map[string]any{
 		"name": "project_create",
 		"arguments": map[string]any{
 			"path": projDir,
-			"name": "AeroSym Test Wing",
+			"name": "Aperture Test Wing",
 		},
 	})
 	rpcCall(4, "tools/call", map[string]any{
@@ -152,7 +152,7 @@ func TestStdioTransportEndToEnd(t *testing.T) {
 	}
 
 	// 5. Resources & Prompts
-	resRead := rpcCall(7, "resources/read", map[string]any{"uri": "aerosym://standards/mil-std-1797a"})
+	resRead := rpcCall(7, "resources/read", map[string]any{"uri": "aperture://standards/mil-std-1797a"})
 	contents := resRead.Result.(map[string]any)["contents"].([]any)
 	if len(contents) != 1 {
 		t.Fatalf("expected 1 resource content item")

@@ -1,4 +1,4 @@
-// Package vector implements AeroSym's pure-Go 2D drafting vector IR
+// Package vector implements Aperture's pure-Go 2D drafting vector IR
 // (SheetDocument) and deterministic exporters for ISO 19005-1 PDF/A-1b,
 // AutoCAD DXF AC1032 (R2018), and SVG 1.1.
 package vector
@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
 // Line is a straight 2D vector segment in sheet millimeters (origin bottom-left).
@@ -126,7 +126,7 @@ func NewSheetDocument(sheetID string, sheetSet int, format standards.SheetFormat
 		tb.Projection = spec.DefaultProj
 	}
 	if tb.Organization == "" {
-		tb.Organization = "AEROSYM AEROSPACE"
+		tb.Organization = "APERTURE AEROSPACE"
 	}
 	if tb.CageCode == "" {
 		tb.CageCode = "0A3R0"
