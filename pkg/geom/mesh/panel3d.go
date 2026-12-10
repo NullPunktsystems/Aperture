@@ -287,6 +287,9 @@ func BuildClosedLoftMesh(rings [][]math3d.Vec3, compID, surfID uint32) *PanelMes
 // BuildWingMesh generates a watertight 3D PanelMesh for an EvaluatedWing (right side closed shell)
 // with Kutta trailing-edge edges tagged in TEEdges.
 func BuildWingMesh(w *component.EvaluatedWing, compID, surfID uint32) *PanelMesh {
+	if w == nil || len(w.Stations) < 2 {
+		return &PanelMesh{}
+	}
 	rings := make([][]math3d.Vec3, len(w.Stations))
 	for i, st := range w.Stations {
 		// Drop duplicate final TE vertex if closed (Ring3D starts and ends at TE)
@@ -309,6 +312,46 @@ func BuildWingMesh(w *component.EvaluatedWing, compID, surfID uint32) *PanelMesh
 		})
 	}
 	return m
+}
+
+// BuildFullWingMeshes returns all watertight 3D PanelMesh shells for an EvaluatedWing:
+// [rightMesh] when !w.Spec.Symmetric, or [rightMesh, leftMesh] when w.Spec.Symmetric.
+// The mirrored leftMesh reflects every station ring across Y=0 (Y -> -Y) and guarantees
+// outward CCW winding (Volume() > 0, IsWatertight() == true, EulerCharacteristic() == 2).
+func BuildFullWingMeshes(w *component.EvaluatedWing, compID, surfID uint32) []*PanelMesh {
+	if w == nil || len(w.Stations) < 2 {
+		return nil
+	}
+	right := BuildWingMesh(w, compID, surfID)
+	if !w.Spec.Symmetric {
+		return []*PanelMesh{right}
+	}
+
+	mirRings := make([][]math3d.Vec3, len(w.Stations))
+	for i, st := range w.Stations {
+		n := len(st.Ring3D)
+		if n > 3 && st.Ring3D[0].Dist(st.Ring3D[n-1]) < 1e-9 {
+			n--
+		}
+		ring := make([]math3d.Vec3, n)
+		for j := 0; j < n; j++ {
+			p := st.Ring3D[j]
+			ring[j] = math3d.Vec3{X: p.X, Y: -p.Y, Z: p.Z}
+		}
+		mirRings[i] = ring
+	}
+	left := BuildClosedLoftMesh(mirRings, compID, surfID)
+	nLoop := len(mirRings[0])
+	for r := 0; r < len(mirRings)-1; r++ {
+		v0 := uint32(r * nLoop)
+		v1 := uint32((r + 1) * nLoop)
+		left.TEEdges = append(left.TEEdges, Edge{
+			V0:         v0,
+			V1:         v1,
+			WakeBisect: math3d.Vec3{X: 1, Y: 0, Z: 0},
+		})
+	}
+	return []*PanelMesh{right, left}
 }
 
 // BuildSphereMesh creates a watertight UV-sphere of radius R centered at origin (V-E+F == 2).

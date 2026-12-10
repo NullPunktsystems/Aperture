@@ -113,9 +113,15 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 		tris = append(tris, projectVortexSheet(s.VortexSheet, vp, w, h, lut)...)
 	}
 
-	// 3. Project translucent Mach cones
+	// 3. Project translucent Mach cone shells (capped to 1.3 * aircraftLength)
+	var maxConeLen float32
+	if s.Primary != nil && !s.Primary.BBox.IsEmpty() {
+		if acLen := float32(s.Primary.BBox.Max.X - s.Primary.BBox.Min.X); acLen > 0.1 {
+			maxConeLen = 1.3 * acLen
+		}
+	}
 	for _, mc := range s.MachCones {
-		tris = append(tris, projectMachCone(mc, vp, w, h)...)
+		tris = append(tris, projectMachCone(mc, maxConeLen, vp, w, h)...)
 	}
 
 	// 4. Project AI-proposed Ghost Diff mesh (translucent violet wireframe)
@@ -125,6 +131,11 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 
 	// 5. Tile-binned parallel deterministic rasterization (32x32 tiles)
 	rasterizeTiles(fb, tris)
+
+	// 5b. Overlay crisp thin cyan Mach cone wireframe generators and rings
+	for _, mc := range s.MachCones {
+		drawMachConeWireframe(fb, mc, maxConeLen, vp)
+	}
 
 	// 6. Overlay 3D streamlines (CSR polylines)
 	if s.Streamlines != nil && len(s.Streamlines.Offsets) >= 2 {
@@ -192,11 +203,13 @@ func projectMesh(
 	nTris := m.TriangleCount()
 	out := make([]projTri, 0, nTris)
 
-	// Dual-hemisphere CAD studio light directions (key + fill)
+	// Normalized dual-hemisphere CAD studio light directions (key + cool fill)
 	const (
-		lx0, ly0, lz0 float32 = -0.45, 0.55, 0.70
-		lx1, ly1, lz1 float32 = 0.60, -0.50, -0.30
+		lx0, ly0, lz0 float32 = -0.4513, 0.5516, 0.7021
+		lx1, ly1, lz1 float32 = 0.7171, -0.5976, -0.3586
 	)
+	eye := opts.Camera.Eye()
+	eyeX, eyeY, eyeZ := float32(eye.X), float32(eye.Y), float32(eye.Z)
 
 	valSpan := float32(1.0)
 	if aero != nil && aero.MaxVal > aero.MinVal {
@@ -251,10 +264,65 @@ func projectMesh(
 			continue
 		}
 
-		nx, ny, nz := m.Normals[vi0*3], m.Normals[vi0*3+1], m.Normals[vi0*3+2]
-		diff0 := abs32(nx*lx0 + ny*ly0 + nz*lz0)
+		// Averaged triangle normal with geometric cross-product fallback
+		nx := m.Normals[vi0*3] + m.Normals[vi1*3] + m.Normals[vi2*3]
+		ny := m.Normals[vi0*3+1] + m.Normals[vi1*3+1] + m.Normals[vi2*3+1]
+		nz := m.Normals[vi0*3+2] + m.Normals[vi1*3+2] + m.Normals[vi2*3+2]
+		nLen := float32(math.Sqrt(float64(nx*nx + ny*ny + nz*nz)))
+		if nLen < 1e-6 {
+			e1x, e1y, e1z := p1x-p0x, p1y-p0y, p1z-p0z
+			e2x, e2y, e2z := p2x-p0x, p2y-p0y, p2z-p0z
+			nx = e1y*e2z - e1z*e2y
+			ny = e1z*e2x - e1x*e2z
+			nz = e1x*e2y - e1y*e2x
+			nLen = float32(math.Sqrt(float64(nx*nx + ny*ny + nz*nz)))
+		}
+		if nLen > 1e-6 {
+			invN := 1.0 / nLen
+			nx, ny, nz = nx*invN, ny*invN, nz*invN
+		} else {
+			nx, ny, nz = 0, 0, 1
+		}
+
+		// View vector from triangle centroid toward camera eye
+		vx := eyeX - (p0x+p1x+p2x)*(1.0/3.0)
+		vy := eyeY - (p0y+p1y+p2y)*(1.0/3.0)
+		vz := eyeZ - (p0z+p1z+p2z)*(1.0/3.0)
+		vLen := float32(math.Sqrt(float64(vx*vx + vy*vy + vz*vz)))
+		if vLen > 1e-6 {
+			invV := 1.0 / vLen
+			vx, vy, vz = vx*invV, vy*invV, vz*invV
+		} else {
+			vx, vy, vz = 0, 0, 1
+		}
+		// Two-sided CAD normal orientation toward viewer
+		ndotv := nx*vx + ny*vy + nz*vz
+		if ndotv < 0 {
+			nx, ny, nz = -nx, -ny, -nz
+			ndotv = -ndotv
+		}
+		ndotv = clamp01(ndotv)
+
+		diff0 := max32(0, nx*lx0+ny*ly0+nz*lz0)
 		diff1 := max32(0, nx*lx1+ny*ly1+nz*lz1)
-		shade := clamp01(0.24 + 0.64*diff0 + 0.22*diff1)
+		hemi := 0.5 + 0.5*nz
+		shade := clamp01(0.22 + 0.12*hemi + 0.58*diff0 + 0.18*diff1)
+
+		// Blinn-Phong studio specular highlight + Fresnel rim lighting (NX / CATIA CAD look)
+		hx, hy, hz := lx0+vx, ly0+vy, lz0+vz
+		hLen := float32(math.Sqrt(float64(hx*hx + hy*hy + hz*hz)))
+		var spec float32
+		if hLen > 1e-6 {
+			invH := 1.0 / hLen
+			ndoth := max32(0, (nx*hx+ny*hy+nz*hz)*invH)
+			s2 := ndoth * ndoth
+			s4 := s2 * s2
+			s8 := s4 * s4
+			s16 := s8 * s8
+			spec = s16 * s16 * s4 // ndoth^36
+		}
+		oneMinusV := 1.0 - ndotv
+		rim := oneMinusV * oneMinusV * oneMinusV
 
 		var compID, panelID uint32
 		if t < len(m.ComponentID) {
@@ -288,21 +356,21 @@ func projectMesh(
 			raw := lut.Sample(normVal)
 			lit := 0.55 + 0.45*shade
 			baseCol = color.RGBA{
-				R: clampU8f(float32(raw.R) * lit),
-				G: clampU8f(float32(raw.G) * lit),
-				B: clampU8f(float32(raw.B) * lit),
+				R: clampU8f(float32(raw.R)*lit + 45*spec),
+				G: clampU8f(float32(raw.G)*lit + 45*spec),
+				B: clampU8f(float32(raw.B)*lit + 45*spec),
 				A: 255,
 			}
 		} else {
-			// Industrial CAD MatCap matte aluminum/titanium grey
-			rBase, gBase, bBase := float32(198), float32(208), float32(220)
+			// Industrial CAD MatCap matte aluminum/titanium with crisp specular + cool Fresnel rim
+			rBase, gBase, bBase := float32(188), float32(198), float32(212)
 			if selectedComp != 0 && compID == selectedComp {
 				rBase, gBase, bBase = 245, 158, 11 // SelectionCAD amber
 			}
 			baseCol = color.RGBA{
-				R: clampU8f(rBase * shade),
-				G: clampU8f(gBase * shade),
-				B: clampU8f(bBase * shade),
+				R: clampU8f(rBase*shade + 76*spec + 34*rim),
+				G: clampU8f(gBase*shade + 80*spec + 40*rim),
+				B: clampU8f(bBase*shade + 86*spec + 48*rim),
 				A: 255,
 			}
 			if opts.Shading == ShadingXRay {
@@ -379,29 +447,48 @@ func projectVortexSheet(vs *scene.VortexSheet, vp camera.Mat4, w, h int, lut *co
 	return out
 }
 
-func projectMachCone(mc scene.MachCone, vp camera.Mat4, w, h int) []projTri {
-	const segs = 24
+func machConeBasis(mc scene.MachCone, maxLen float32) (coneLen, radius float32, ax, ay, az, ux, uy, uz, vx, vy, vz float32, ok bool) {
 	if mc.HalfAngle <= 0.01 || mc.Length <= 0.01 {
-		return nil
+		return
 	}
-	radius := mc.Length * float32(math.Tan(float64(mc.HalfAngle)))
-	ax, ay, az := mc.Axis[0], mc.Axis[1], mc.Axis[2]
-	if ax == 0 && ay == 0 && az == 0 {
-		ax = 1
+	coneLen = mc.Length
+	if maxLen > 0.1 && coneLen > maxLen {
+		coneLen = maxLen
+	}
+	radius = coneLen * float32(math.Tan(float64(mc.HalfAngle)))
+	ax, ay, az = mc.Axis[0], mc.Axis[1], mc.Axis[2]
+	aLen := float32(math.Sqrt(float64(ax*ax + ay*ay + az*az)))
+	if aLen < 1e-6 {
+		ax, ay, az = 1, 0, 0
+	} else {
+		ax, ay, az = ax/aLen, ay/aLen, az/aLen
 	}
 	// Construct orthonormal basis (u, v) perpendicular to cone axis
-	ux, uy, uz := float32(0), float32(1), float32(0)
+	ux, uy, uz = 0, 1, 0
 	if abs32(ay) > 0.9 {
 		ux, uy, uz = 0, 0, 1
 	}
-	vx := ay*uz - az*uy
-	vy := az*ux - ax*uz
-	vz := ax*uy - ay*ux
+	vx = ay*uz - az*uy
+	vy = az*ux - ax*uz
+	vz = ax*uy - ay*ux
 	vLen := float32(math.Sqrt(float64(vx*vx + vy*vy + vz*vz)))
+	if vLen < 1e-6 {
+		return
+	}
 	vx, vy, vz = vx/vLen, vy/vLen, vz/vLen
 	ux = vy*az - vz*ay
 	uy = vz*ax - vx*az
 	uz = vx*ay - vy*ax
+	ok = true
+	return
+}
+
+func projectMachCone(mc scene.MachCone, maxLen float32, vp camera.Mat4, w, h int) []projTri {
+	const segs = 32
+	coneLen, radius, ax, ay, az, ux, uy, uz, vx, vy, vz, ok := machConeBasis(mc, maxLen)
+	if !ok {
+		return nil
+	}
 
 	halfW, halfH := float32(w)*0.5, float32(h)*0.5
 	cAx, cAy, cAz, cAw := vp.TransformPoint(mc.Apex[0], mc.Apex[1], mc.Apex[2])
@@ -410,8 +497,8 @@ func projectMachCone(mc scene.MachCone, vp camera.Mat4, w, h int) []projTri {
 	}
 	aSX, aSY, aSZ := (cAx/cAw+1)*halfW, (1-cAy/cAw)*halfH, cAz/cAw
 
-	col := color.RGBA{R: 59, G: 130, B: 246, A: 255}
-	wireCol := color.RGBA{R: 147, G: 197, B: 253, A: 255}
+	// Clean subtle translucent cyan cone shell (no blobby barycentric triangle edges)
+	col := color.RGBA{R: 34, G: 211, B: 238, A: 255}
 	out := make([]projTri, 0, segs)
 	for k := 0; k < segs; k++ {
 		t0 := 2.0 * math.Pi * float64(k) / float64(segs)
@@ -419,12 +506,12 @@ func projectMachCone(mc scene.MachCone, vp camera.Mat4, w, h int) []projTri {
 		c0, s0 := float32(math.Cos(t0)), float32(math.Sin(t0))
 		c1, s1 := float32(math.Cos(t1)), float32(math.Sin(t1))
 
-		b0x := mc.Apex[0] + ax*mc.Length + radius*(c0*ux+s0*vx)
-		b0y := mc.Apex[1] + ay*mc.Length + radius*(c0*uy+s0*vy)
-		b0z := mc.Apex[2] + az*mc.Length + radius*(c0*uz+s0*vz)
-		b1x := mc.Apex[0] + ax*mc.Length + radius*(c1*ux+s1*vx)
-		b1y := mc.Apex[1] + ay*mc.Length + radius*(c1*uy+s1*vy)
-		b1z := mc.Apex[2] + az*mc.Length + radius*(c1*uz+s1*vz)
+		b0x := mc.Apex[0] + ax*coneLen + radius*(c0*ux+s0*vx)
+		b0y := mc.Apex[1] + ay*coneLen + radius*(c0*uy+s0*vy)
+		b0z := mc.Apex[2] + az*coneLen + radius*(c0*uz+s0*vz)
+		b1x := mc.Apex[0] + ax*coneLen + radius*(c1*ux+s1*vx)
+		b1y := mc.Apex[1] + ay*coneLen + radius*(c1*uy+s1*vy)
+		b1z := mc.Apex[2] + az*coneLen + radius*(c1*uz+s1*vz)
 
 		p0x, p0y, p0z, p0w := vp.TransformPoint(b0x, b0y, b0z)
 		p1x, p1y, p1z, p1w := vp.TransformPoint(b1x, b1y, b1z)
@@ -444,11 +531,72 @@ func projectMachCone(mc scene.MachCone, vp camera.Mat4, w, h int) []projTri {
 				sx2: sx2, sy2: sy2, sz2: sz2,
 				c0: col, c1: col, c2: col,
 				minX: minX, minY: minY, maxX: maxX, maxY: maxY,
-				alpha: 0.14, wireframe: true, wireColor: wireCol,
+				alpha: 0.12, wireframe: false,
 			})
 		}
 	}
 	return out
+}
+
+func drawMachConeWireframe(fb *Framebuffer, mc scene.MachCone, maxLen float32, vp camera.Mat4) {
+	coneLen, radius, ax, ay, az, ux, uy, uz, vx, vy, vz, ok := machConeBasis(mc, maxLen)
+	if !ok {
+		return
+	}
+	halfW, halfH := float32(fb.Width)*0.5, float32(fb.Height)*0.5
+	wireCol := color.RGBA{R: 56, G: 224, B: 248, A: 255}
+
+	projectPt := func(x, y, z float32) (int, int, float32, bool) {
+		cx, cy, cz, cw := vp.TransformPoint(x, y, z)
+		if cw <= 1e-4 {
+			return 0, 0, 0, false
+		}
+		return int((cx/cw + 1) * halfW), int((1 - cy/cw) * halfH), cz / cw, true
+	}
+
+	// 1. Crisp thin cyan generator lines (8 evenly spaced rays from apex to base)
+	ax0, ay0, az0, okA := projectPt(mc.Apex[0], mc.Apex[1], mc.Apex[2])
+	if okA {
+		const nGen = 8
+		for k := 0; k < nGen; k++ {
+			th := 2.0 * math.Pi * float64(k) / float64(nGen)
+			ct, st := float32(math.Cos(th)), float32(math.Sin(th))
+			bx := mc.Apex[0] + ax*coneLen + radius*(ct*ux+st*vx)
+			by := mc.Apex[1] + ay*coneLen + radius*(ct*uy+st*vy)
+			bz := mc.Apex[2] + az*coneLen + radius*(ct*uz+st*vz)
+			if bx0, by0, bz0, okB := projectPt(bx, by, bz); okB {
+				drawLineDepthAlpha(fb, ax0, ay0, az0, bx0, by0, bz0, wireCol, 0.45, true)
+			}
+		}
+	}
+
+	// 2. Crisp thin cyan circular rings at 33%, 66%, and 100% of cone length
+	const ringSegs = 36
+	for _, frac := range [3]float32{0.33, 0.66, 1.0} {
+		l := coneLen * frac
+		r := radius * frac
+		alpha := float32(0.42)
+		if frac > 0.99 {
+			alpha = 0.60
+		}
+		for k := 0; k < ringSegs; k++ {
+			t0 := 2.0 * math.Pi * float64(k) / float64(ringSegs)
+			t1 := 2.0 * math.Pi * float64(k+1) / float64(ringSegs)
+			c0, s0 := float32(math.Cos(t0)), float32(math.Sin(t0))
+			c1, s1 := float32(math.Cos(t1)), float32(math.Sin(t1))
+			p0x := mc.Apex[0] + ax*l + r*(c0*ux+s0*vx)
+			p0y := mc.Apex[1] + ay*l + r*(c0*uy+s0*vy)
+			p0z := mc.Apex[2] + az*l + r*(c0*uz+s0*vz)
+			p1x := mc.Apex[0] + ax*l + r*(c1*ux+s1*vx)
+			p1y := mc.Apex[1] + ay*l + r*(c1*uy+s1*vy)
+			p1z := mc.Apex[2] + az*l + r*(c1*uz+s1*vz)
+			x0, y0, z0, ok0 := projectPt(p0x, p0y, p0z)
+			x1, y1, z1, ok1 := projectPt(p1x, p1y, p1z)
+			if ok0 && ok1 {
+				drawLineDepthAlpha(fb, x0, y0, z0, x1, y1, z1, wireCol, alpha, true)
+			}
+		}
+	}
 }
 
 func rasterizeTiles(fb *Framebuffer, tris []projTri) {
@@ -666,6 +814,34 @@ func drawColorbar(fb *Framebuffer, lut *colormap.LUT, dark bool) {
 			}
 			fb.Image.SetRGBA(x0+x, y0+y, col)
 		}
+	}
+}
+
+func drawLineDepthAlpha(fb *Framebuffer, x0, y0 int, z0 float32, x1, y1 int, z1 float32, col color.RGBA, alpha float32, depthTest bool) {
+	dx := absInt(x1 - x0)
+	dy := absInt(y1 - y0)
+	steps := max(dx, dy)
+	if steps == 0 {
+		return
+	}
+	inv := 1.0 - alpha
+	pix := fb.Image.Pix
+	stride := fb.Image.Stride
+	for i := 0; i <= steps; i++ {
+		t := float32(i) / float32(steps)
+		x := x0 + int(float32(x1-x0)*t+0.5)
+		y := y0 + int(float32(y1-y0)*t+0.5)
+		if x < 0 || y < 0 || x >= fb.Width || y >= fb.Height {
+			continue
+		}
+		z := z0 + (z1-z0)*t
+		if depthTest && z > fb.Depth[y*fb.Width+x]+0.002 {
+			continue
+		}
+		off := y*stride + x*4
+		pix[off] = clampU8f(float32(col.R)*alpha + float32(pix[off])*inv)
+		pix[off+1] = clampU8f(float32(col.G)*alpha + float32(pix[off+1])*inv)
+		pix[off+2] = clampU8f(float32(col.B)*alpha + float32(pix[off+2])*inv)
 	}
 }
 

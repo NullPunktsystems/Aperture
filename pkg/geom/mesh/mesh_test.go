@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/cinderflaer/aerosym/pkg/geom/component"
+	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aerosym/pkg/refdata"
 )
 
 func TestWatertightSphereAndEulerChar(t *testing.T) {
@@ -101,5 +103,115 @@ func TestWingWatertightVLMAndRebuildLatency(t *testing.T) {
 	}
 	if elapsed > 200*time.Millisecond { // generous CI bound; typical is <5ms
 		t.Fatalf("full wing eval + VLM + 3D mesh took %v (target <20ms)", elapsed)
+	}
+}
+
+func TestSymmetricWingAndVerticalFinMesh(t *testing.T) {
+	f16, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatalf("Ref3F16 failed: %v", err)
+	}
+
+	assertFiniteWatertight := func(label string, pm *PanelMesh) {
+		t.Helper()
+		if pm == nil || len(pm.Vertices) == 0 || len(pm.Faces) == 0 {
+			t.Fatalf("%s: empty PanelMesh", label)
+		}
+		for i, v := range pm.Vertices {
+			if math.IsNaN(v.X) || math.IsNaN(v.Y) || math.IsNaN(v.Z) ||
+				math.IsInf(v.X, 0) || math.IsInf(v.Y, 0) || math.IsInf(v.Z, 0) ||
+				math.Abs(v.X) > 1e4 || math.Abs(v.Y) > 1e4 || math.Abs(v.Z) > 1e4 {
+				t.Fatalf("%s: vertex %d non-finite/exploded: %+v", label, i, v)
+			}
+		}
+		if !pm.IsWatertight() {
+			t.Fatalf("%s: PanelMesh is not watertight", label)
+		}
+		if chi := pm.EulerCharacteristic(); chi != 2 {
+			t.Fatalf("%s: EulerCharacteristic = %d, want 2", label, chi)
+		}
+		if vol := pm.Volume(); vol <= 0 || math.IsNaN(vol) || math.IsInf(vol, 0) {
+			t.Fatalf("%s: Volume = %g, want > 0", label, vol)
+		}
+	}
+
+	// Verify all F-16 lifting surfaces: main_wing, lerx, hstab (symmetric => 2 shells each) and vstab (single vertical fin => 1 shell)
+	seenRoles := make(map[string]bool)
+	for idx, wSpec := range f16.Geometry.Wings {
+		seenRoles[wSpec.Role] = true
+		ew, err := component.EvaluateWing(wSpec, 25)
+		if err != nil {
+			t.Fatalf("F-16 EvaluateWing(%s) failed: %v", wSpec.ID, err)
+		}
+		shells := BuildFullWingMeshes(ew, uint32(idx+1), uint32(idx+1))
+		wantCount := 1
+		if wSpec.Symmetric {
+			wantCount = 2
+		}
+		if len(shells) != wantCount {
+			t.Fatalf("F-16 %s (symmetric=%v): got %d shells, want %d", wSpec.ID, wSpec.Symmetric, len(shells), wantCount)
+		}
+		for si, sh := range shells {
+			assertFiniteWatertight("F-16/"+wSpec.ID, sh)
+			if wSpec.Symmetric && si == 1 {
+				// Left mirrored shell must span into -Y
+				var minY float64
+				for _, v := range sh.Vertices {
+					if v.Y < minY {
+						minY = v.Y
+					}
+				}
+				if minY >= -1e-3 {
+					t.Fatalf("F-16 %s left shell expected negative Y span, got minY=%g", wSpec.ID, minY)
+				}
+			}
+			if wSpec.Role == "vstab" {
+				// Vertical fin must stand upright along +Z with finite height and thin Y width
+				var maxZ, maxAbsY float64
+				for _, v := range sh.Vertices {
+					if v.Z > maxZ {
+						maxZ = v.Z
+					}
+					if a := math.Abs(v.Y); a > maxAbsY {
+						maxAbsY = a
+					}
+				}
+				if maxZ < wSpec.OriginCAD.Z+2.5 || maxAbsY > 0.5 {
+					t.Fatalf("F-16 vstab unexpected extents: maxZ=%g maxAbsY=%g", maxZ, maxAbsY)
+				}
+			}
+		}
+	}
+	for _, reqRole := range []string{"main_wing", "lerx", "hstab", "vstab"} {
+		if !seenRoles[reqRole] {
+			t.Fatalf("expected F-16 to include role %q", reqRole)
+		}
+	}
+
+	// Verify 5th-Gen twin canted V-tails (62 deg dihedral = 28 deg cant from vertical, Symmetric: true)
+	deg2Rad := math.Pi / 180.0
+	vtail5G := model.WingSpec{
+		ID:        "vtail",
+		Name:      "Twin Canted Stealth V-Tails (28 deg Cant)",
+		Role:      "vtail",
+		Symmetric: true,
+		OriginCAD: math3d.Vec3{X: 13.4, Y: 1.15, Z: 0.45},
+		Sections: []model.WingSection{
+			{SpanY: 0.0, Chord: 3.40, SweepRad: 42.0 * deg2Rad, Dihedral: 62.0 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.04}, SweepFrac: 0.0},
+			{SpanY: 1.65, Chord: 1.41, SweepRad: 42.0 * deg2Rad, Dihedral: 62.0 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.035}, SweepFrac: 0.0},
+		},
+	}
+	ew5G, err := component.EvaluateWing(vtail5G, 25)
+	if err != nil {
+		t.Fatalf("5th-Gen EvaluateWing(vtail) failed: %v", err)
+	}
+	shells5G := BuildFullWingMeshes(ew5G, 10, 10)
+	if len(shells5G) != 2 {
+		t.Fatalf("5th-Gen vtail: got %d shells, want 2", len(shells5G))
+	}
+	assertFiniteWatertight("5thGen/vtail-right", shells5G[0])
+	assertFiniteWatertight("5thGen/vtail-left", shells5G[1])
+	if math.Abs(shells5G[0].Volume()-shells5G[1].Volume())/shells5G[0].Volume() > 1e-9 {
+		t.Fatalf("5th-Gen vtail right/left volume mismatch: %g vs %g", shells5G[0].Volume(), shells5G[1].Volume())
 	}
 }

@@ -42,15 +42,16 @@ type State struct {
 	Proj       Projection
 }
 
-// DefaultIso returns a standard 3/4 isometric CAD camera framed on a 15m aircraft.
+// DefaultIso returns a classic aerospace front-3/4 upper isometric CAD camera
+// (nose pointing front-left/bottom-left, both wings and empennage clearly framed).
 func DefaultIso() State {
 	return State{
 		Target:     math3d.Vec3{X: 5.0, Y: 0, Z: 0},
-		YawRad:     -0.65, // Front-right 3/4 view
-		PitchRad:   0.38,
-		Distance:   22.0,
+		YawRad:     -2.30, // Front-3/4 upper-left view (nose toward front-left/bottom-left)
+		PitchRad:   0.44,  // ~25 deg elevation above XY plane
+		Distance:   20.0,
 		FOVDeg:     38.0,
-		OrthoHalfH: 8.5,
+		OrthoHalfH: 8.0,
 		Near:       0.05,
 		Far:        5000.0,
 		Proj:       Perspective,
@@ -157,13 +158,13 @@ func (c *State) Snap(p Preset) {
 		c.PitchRad = 0
 		c.Proj = Orthographic
 	default: // PresetIso
-		c.YawRad = -0.65
-		c.PitchRad = 0.38
+		c.YawRad = -2.30
+		c.PitchRad = 0.44
 		c.Proj = Perspective
 	}
 }
 
-// FitBBox frames a 3D bounding box tightly within the viewport.
+// FitBBox frames a 3D bounding box tightly within the viewport (~70% fill ratio).
 func (c *State) FitBBox(b math3d.BBox3) {
 	if b.IsEmpty() {
 		return
@@ -178,8 +179,8 @@ func (c *State) FitBBox(b math3d.BBox3) {
 	if fovRad <= 0.1 {
 		fovRad = 38.0 * math.Pi / 180.0
 	}
-	c.Distance = (radius / math.Sin(fovRad*0.5)) * 1.15
-	c.OrthoHalfH = radius * 1.15
+	c.Distance = (radius / math.Sin(fovRad*0.5)) * 0.92
+	c.OrthoHalfH = radius * 0.95
 }
 
 // Mat4 is a column-major 4x4 single-precision matrix matching Vulkan/GL conventions.

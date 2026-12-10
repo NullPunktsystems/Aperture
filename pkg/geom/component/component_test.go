@@ -114,3 +114,86 @@ func TestFuelTankPartialFillConservation(t *testing.T) {
 		t.Fatalf("expected fuel CG to shift aft (+X > 1.0) on nose-up pitch, got %+v", cg25)
 	}
 }
+
+func TestVerticalFinAndCantedTailEvaluation(t *testing.T) {
+	deg2Rad := math.Pi / 180.0
+
+	// 1. Explicit 90-deg vertical fin with root Dihedral == 0 and tip Dihedral == pi/2
+	//    Must NOT explode via tan(pi/2), must inherit root orientation (no 90-deg twist),
+	//    advance purely along +Z by 3.25m, and orient airfoil thickness along Y.
+	vfin := model.WingSpec{
+		ID:        "vstab_90",
+		Name:      "Vertical Fin 90deg",
+		Role:      "vstab",
+		Symmetric: false,
+		OriginCAD: math3d.Vec3{X: 10.6, Y: 0.0, Z: 0.45},
+		Sections: []model.WingSection{
+			{SpanY: 0.0, Chord: 3.45, SweepRad: 47.5 * deg2Rad, Dihedral: 0.0, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.05}, SweepFrac: 0.0},
+			{SpanY: 3.25, Chord: 0.85, SweepRad: 47.5 * deg2Rad, Dihedral: math.Pi / 2.0, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.05}, SweepFrac: 0.0},
+		},
+	}
+	ew, err := EvaluateWing(vfin, 25)
+	if err != nil {
+		t.Fatalf("EvaluateWing(vstab_90) failed: %v", err)
+	}
+	if len(ew.Stations) != 2 {
+		t.Fatalf("got %d stations, want 2", len(ew.Stations))
+	}
+	root, tip := ew.Stations[0], ew.Stations[1]
+	if root.LE.Dist(vfin.OriginCAD) > 1e-9 {
+		t.Fatalf("vstab root LE = %+v, want %+v", root.LE, vfin.OriginCAD)
+	}
+	if math.IsNaN(tip.LE.Z) || math.IsInf(tip.LE.Z, 0) || math.Abs(tip.LE.Z-(0.45+3.25)) > 1e-9 {
+		t.Fatalf("vstab tip LE.Z = %g, want %g", tip.LE.Z, 0.45+3.25)
+	}
+	if math.Abs(tip.LE.Y-0.0) > 1e-9 {
+		t.Fatalf("vstab tip LE.Y = %g, want 0", tip.LE.Y)
+	}
+	// Root and tip rings must both have thickness along Y (not Z), proving co-planar orientation.
+	for si, st := range ew.Stations {
+		var maxAbsY, maxAbsDZ float64
+		for _, p := range st.Ring3D {
+			if math.IsNaN(p.X) || math.IsNaN(p.Y) || math.IsNaN(p.Z) || math.IsInf(p.Z, 0) {
+				t.Fatalf("station %d has non-finite point %+v", si, p)
+			}
+			if a := math.Abs(p.Y - st.LE.Y); a > maxAbsY {
+				maxAbsY = a
+			}
+			if a := math.Abs(p.Z - st.LE.Z); a > maxAbsDZ {
+				maxAbsDZ = a
+			}
+		}
+		if maxAbsY <= 1e-3 {
+			t.Fatalf("station %d vertical fin thickness along Y too small: %g", si, maxAbsY)
+		}
+		if maxAbsDZ > 1e-9 {
+			t.Fatalf("station %d vertical fin ring leaked into Z: %g", si, maxAbsDZ)
+		}
+	}
+
+	// 2. Canted twin V-tail (62 deg dihedral = 28 deg cant from vertical, 5th-Gen fighter)
+	vtail := model.WingSpec{
+		ID:        "vtail",
+		Name:      "Twin Canted V-Tails",
+		Role:      "vtail",
+		Symmetric: true,
+		OriginCAD: math3d.Vec3{X: 13.4, Y: 1.15, Z: 0.45},
+		Sections: []model.WingSection{
+			{SpanY: 0.0, Chord: 3.40, SweepRad: 42.0 * deg2Rad, Dihedral: 62.0 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.04}, SweepFrac: 0.0},
+			{SpanY: 1.65, Chord: 1.41, SweepRad: 42.0 * deg2Rad, Dihedral: 62.0 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.035}, SweepFrac: 0.0},
+		},
+	}
+	ewVT, err := EvaluateWing(vtail, 25)
+	if err != nil {
+		t.Fatalf("EvaluateWing(vtail) failed: %v", err)
+	}
+	sinD, cosD := math.Sincos(62.0 * deg2Rad)
+	wantY := 1.15 + 1.65*cosD
+	wantZ := 0.45 + 1.65*sinD
+	if math.Abs(ewVT.Stations[1].LE.Y-wantY) > 1e-9 || math.Abs(ewVT.Stations[1].LE.Z-wantZ) > 1e-9 {
+		t.Fatalf("canted vtail tip LE=(%g,%g), want (%g,%g)", ewVT.Stations[1].LE.Y, ewVT.Stations[1].LE.Z, wantY, wantZ)
+	}
+	if ewVT.SurfaceL == nil {
+		t.Fatalf("expected symmetric canted vtail to produce SurfaceL")
+	}
+}

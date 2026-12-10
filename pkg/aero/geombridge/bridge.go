@@ -272,7 +272,7 @@ func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow Flow
 	var l3Sol *l3.Solution
 	var fieldMesh *aero.AeroFieldMesh
 	if flow.RunL3Panel && len(wings) > 0 {
-		wingPM := mesh.BuildWingMesh(wings[0], 0, 0)
+		wingPM := mergePanelMeshes(mesh.BuildFullWingMeshes(wings[0], 0, 0))
 		sol3, err3 := l3.Solve(ctx, wingPM, l3.Config{
 			Mach:  math.Min(0.82, flow.Mach),
 			Alpha: flow.AlphaRad,
@@ -395,6 +395,39 @@ func BuildAircraftAeroDB(ctx context.Context, m *model.AircraftModel, altitudeM 
 	adb.Rates = rates
 	adb.Controls = ctrls
 	return adb, nil
+}
+
+func mergePanelMeshes(meshes []*mesh.PanelMesh) *mesh.PanelMesh {
+	if len(meshes) == 1 {
+		return meshes[0]
+	}
+	out := &mesh.PanelMesh{}
+	for _, sub := range meshes {
+		if sub == nil || len(sub.Faces) == 0 {
+			continue
+		}
+		vOff := uint32(len(out.Vertices))
+		fOff := uint32(len(out.Faces))
+		out.Vertices = append(out.Vertices, sub.Vertices...)
+		for i, f := range sub.Faces {
+			out.Faces = append(out.Faces, [4]uint32{f[0] + vOff, f[1] + vOff, f[2] + vOff, f[3] + vOff})
+			out.FaceIsTri = append(out.FaceIsTri, sub.FaceIsTri[i])
+			out.Normals = append(out.Normals, sub.Normals[i])
+			out.Areas = append(out.Areas, sub.Areas[i])
+			out.ComponentID = append(out.ComponentID, sub.ComponentID[i])
+			out.SurfaceID = append(out.SurfaceID, sub.SurfaceID[i])
+		}
+		for _, te := range sub.TEEdges {
+			out.TEEdges = append(out.TEEdges, mesh.Edge{
+				V0:         te.V0 + vOff,
+				V1:         te.V1 + vOff,
+				FaceUpper:  te.FaceUpper + fOff,
+				FaceLower:  te.FaceLower + fOff,
+				WakeBisect: te.WakeBisect,
+			})
+		}
+	}
+	return out
 }
 
 func vlmToAeroFieldMesh(vlm *aero.VLMMesh, sol *l2.Solution) *aero.AeroFieldMesh {

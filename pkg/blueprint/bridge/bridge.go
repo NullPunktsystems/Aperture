@@ -93,9 +93,10 @@ func ExportModelTDP(ctx context.Context, m *model.AircraftModel, opts ExportOpti
 		}
 		evalWings = append(evalWings, ew)
 		brepSolids = append(brepSolids, ew.BRep)
-		wm := mesh.BuildWingMesh(ew, uint32(i+1), uint32(i+1))
-		if wm != nil {
-			wingMeshes = append(wingMeshes, wm)
+		for _, wm := range mesh.BuildFullWingMeshes(ew, uint32(i+1), uint32(i+1)) {
+			if wm != nil {
+				wingMeshes = append(wingMeshes, wm)
+			}
 		}
 		if wSpec.Role == "main_wing" || len(mainWingbox) == 0 {
 			wb, err := ew.ExtractWingbox(frontSpar, rearSpar)

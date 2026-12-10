@@ -218,45 +218,8 @@ func BuildAircraftPanelMesh(m *model.AircraftModel) (*mesh.PanelMesh, error) {
 		if err != nil {
 			return nil, fmt.Errorf("bridge: wing %q: %w", w.ID, err)
 		}
-		// Special handling for vertical fins (Role == "vstab"): rotate +Y span into +Z vertical!
-		if w.Role == "vstab" {
-			rotRings := make([][]math3d.Vec3, len(ew.Stations))
-			for i, st := range ew.Stations {
-				ring := make([]math3d.Vec3, 0, len(st.Ring3D)-1)
-				for j := 0; j < len(st.Ring3D)-1; j++ {
-					p := st.Ring3D[j]
-					dy := p.Y - w.OriginCAD.Y
-					dz := p.Z - w.OriginCAD.Z
-					// Rotate +Y -> +Z, +Z -> -Y (vertical fin standing upright in X-Z plane)
-					ring = append(ring, math3d.Vec3{
-						X: p.X,
-						Y: w.OriginCAD.Y - dz,
-						Z: w.OriginCAD.Z + dy,
-					})
-				}
-				rotRings[i] = ring
-			}
-			appendMesh(mesh.BuildClosedLoftMesh(rotRings, compID, 2))
-			compID++
-			continue
-		}
-
-		wm := mesh.BuildWingMesh(ew, compID, 2)
-		appendMesh(wm)
-		compID++
-		if w.Symmetric {
-			// Mirror across Y=0 with reversed ring winding to keep outward CCW normals
-			mirRings := make([][]math3d.Vec3, len(ew.Stations))
-			for i, st := range ew.Stations {
-				n := len(st.Ring3D) - 1
-				ring := make([]math3d.Vec3, n)
-				for j := 0; j < n; j++ {
-					p := st.Ring3D[n-1-j]
-					ring[j] = math3d.Vec3{X: p.X, Y: -p.Y, Z: p.Z}
-				}
-				mirRings[i] = ring
-			}
-			appendMesh(mesh.BuildClosedLoftMesh(mirRings, compID, 2))
+		for _, wm := range mesh.BuildFullWingMeshes(ew, compID, 2) {
+			appendMesh(wm)
 			compID++
 		}
 	}

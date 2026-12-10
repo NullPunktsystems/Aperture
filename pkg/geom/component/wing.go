@@ -46,6 +46,31 @@ type EvaluatedWing struct {
 	BRep        nurbs.BRepSolid
 }
 
+// effectiveWingDihedrals resolves per-section dihedral angles (rad), handling
+// vertical stabilizers (Role == "vstab" with omitted dihedral -> +pi/2) and
+// propagating section 1's dihedral to section 0 when section 0 has Dihedral == 0
+// so root and tip airfoil cross-sections remain co-planar without twisting.
+func effectiveWingDihedrals(spec model.WingSpec) []float64 {
+	dih := make([]float64, len(spec.Sections))
+	allZero := true
+	for i, sec := range spec.Sections {
+		dih[i] = sec.Dihedral
+		if math.Abs(sec.Dihedral) >= 1e-9 {
+			allZero = false
+		}
+	}
+	if spec.Role == "vstab" && allZero {
+		for i := range dih {
+			dih[i] = math.Pi * 0.5
+		}
+		return dih
+	}
+	if len(dih) >= 2 && math.Abs(dih[0]) < 1e-9 && math.Abs(dih[1]) >= 1e-9 {
+		dih[0] = dih[1]
+	}
+	return dih
+}
+
 // EvaluateWing evaluates a model.WingSpec into 3D stations, NURBS surfaces, B-Rep solid, and exact metrics.
 func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) {
 	if len(spec.Sections) < 2 {
@@ -56,6 +81,7 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 	}
 
 	stations := make([]WingStation3D, len(spec.Sections))
+	dihedrals := effectiveWingDihedrals(spec)
 	curLE := spec.OriginCAD
 
 	for i, sec := range spec.Sections {
@@ -63,50 +89,53 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 		if err != nil {
 			return nil, fmt.Errorf("component: wing %q section %d airfoil: %w", spec.ID, i, err)
 		}
+		sinD, cosD := math.Sincos(dihedrals[i])
 		if i > 0 {
 			prev := spec.Sections[i-1]
-			dy := sec.SpanY - prev.SpanY
+			ds := sec.SpanY - prev.SpanY
 			sweepFrac := sec.SweepFrac
 			if sweepFrac == 0 {
 				sweepFrac = 0.25
 			}
-			// Sweep referenced at sweepFrac chord: x_ref(i) = x_ref(i-1) + dy * tan(sweep)
-			dxRef := dy * math.Tan(sec.SweepRad)
+			// Sweep referenced at sweepFrac chord: x_ref(i) = x_ref(i-1) + ds * tan(sweep)
+			dxRef := ds * math.Tan(sec.SweepRad)
 			dxLE := dxRef + sweepFrac*(prev.Chord-sec.Chord)
-			dzLE := dy * math.Tan(sec.Dihedral)
 			curLE = math3d.Vec3{
 				X: curLE.X + dxLE,
-				Y: spec.OriginCAD.Y + sec.SpanY,
-				Z: curLE.Z + dzLE,
+				Y: curLE.Y + ds*cosD,
+				Z: curLE.Z + ds*sinD,
 			}
 		} else {
 			curLE = math3d.Vec3{
 				X: spec.OriginCAD.X,
-				Y: spec.OriginCAD.Y + sec.SpanY,
-				Z: spec.OriginCAD.Z,
+				Y: spec.OriginCAD.Y + sec.SpanY*cosD,
+				Z: spec.OriginCAD.Z + sec.SpanY*sinD,
 			}
 		}
 
 		twist := spec.Incidence + sec.TwistRad
-		// Rotate chord about LE by +twist (nose up => +Z at LE, -Z at TE in CAD frame)
+		// Rotate chord about LE by +twist (nose up => +zLocal at LE, -zLocal at TE in CAD frame)
 		st, ct := math.Sincos(twist)
 		ring := make([]math3d.Vec3, len(af.Points))
 		for j, p := range af.Points {
 			xc := p.X * sec.Chord
 			zc := p.Y * sec.Chord
-			// Twist rotation in X-Z plane: nose up means positive x goes downward (-Z)
+			// Twist rotation in local X-Z plane: nose up means positive x goes downward (-zLocal)
 			xr := xc*ct + zc*st
 			zr := -xc*st + zc*ct
+			// Rotate local thickness vector (0, 0, zr) around +X by dihedral angle:
+			// yOff = -zr * sinD, zOff = zr * cosD (so 90-deg vertical fin has thickness along Y).
 			ring[j] = math3d.Vec3{
 				X: curLE.X + xr,
-				Y: curLE.Y,
-				Z: curLE.Z + zr,
+				Y: curLE.Y - zr*sinD,
+				Z: curLE.Z + zr*cosD,
 			}
 		}
+		teZr := -sec.Chord * st
 		te := math3d.Vec3{
 			X: curLE.X + sec.Chord*ct,
-			Y: curLE.Y,
-			Z: curLE.Z - sec.Chord*st,
+			Y: curLE.Y - teZr*sinD,
+			Z: curLE.Z + teZr*cosD,
 		}
 		stations[i] = WingStation3D{
 			LE:      curLE,
