@@ -1,0 +1,69 @@
+---
+name: aperture-vulkan-ui
+description: Use when editing Aperture's Vulkan 4x MSAA 3D viewport, GLSL shaders, Gio 4-zone IDE, JSON UI schemas, interactive charts, or viewport pointer/gizmo/IPC interactions.
+---
+
+# Aperture Vulkan Renderer and Native Gio IDE
+
+## Hardware Vulkan 4x MSAA Viewport (`pkg/render/gpuvk`)
+
+Aperture renders its 3D CAD viewport with a pure C/CGO Hardware Vulkan offscreen engine (`vk_engine.c`, `vk_engine.h`, `gpuvk_linux.go`) backed by Vulkan 1.2+ APIs (running on Vulkan 1.4 drivers) with 4x MSAA (`VK_SAMPLE_COUNT_4_BIT`) and zero external Go graphics wrappers.
+
+| Component | Path | Details |
+| :--- | :--- | :--- |
+| Go wrapper and vertex layout | `pkg/render/gpuvk/gpuvk.go` | `gpuVertex` (76 bytes) and `lineVertex` (32 bytes) match `VkMeshVertex` / `VkLineVertex` byte-for-byte |
+| Linux CGO backend | `pkg/render/gpuvk/gpuvk_linux.go` | Embeds 8 `.spv` shaders via `//go:embed`, prefers `VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU`, exposes `Render`, `PickAt`, and single-pass `PickRect` |
+| Headless/non-Linux stub | `pkg/render/gpuvk/gpuvk_stub.go` | Build tag `//go:build !linux || !cgo`; returns `ErrUnavailable` so `CGO_ENABLED=0` binaries compile cleanly |
+| Software fallback | `pkg/render/swrast/` | Parallel band rasterizer with 2x2 SSAA, FXAA, Wu AA lines, and X-Ray cutaway when Vulkan ICD is absent |
+| Camera, Scene, Pick, Colormap | `pkg/render/{camera,scene,pick,colormap}` | Orbit/pan/zoom camera, scene graph, ID picking, viridis/turbo/coolwarm/inferno colormaps (`pkg/geom/mesh` owns meshes) |
+
+### Recompiling GLSL 450 Shaders
+
+Shaders live in `pkg/render/gpuvk/shaders/` (`bg`, `mesh`, `line`, `pick`, each `.vert` and `.frag`). After editing any `.vert` or `.frag` file, recompile `.spv` binaries inside the Nix devShell:
+
+```bash
+nix develop --command bash -c 'for f in pkg/render/gpuvk/shaders/*.{vert,frag}; do glslangValidator -V "$f" -o "$f.spv"; done'
+```
+
+## Native Gio 4-Zone Desktop IDE (`cmd/aperture`, `internal/ui/`)
+
+| Package | Responsibility |
+| :--- | :--- |
+| `cmd/aperture/` | Window bootstrap, CLI flags (`-mode`, `-ref`, `-shading`, `-theme`, `-ui-schema`, `-ipc-socket`, `-server`, `-token`, `-user`, `-allow-human-mcp`) |
+| `internal/ui/app/` | `Controller` state, reactive background solver refresh (`live.go`), live evolution (`evo_compete.go`), undo/redo store |
+| `internal/ui/dock/` | 4-zone collapsible docking layout (left outline, center viewport/tabs, right inspector, bottom console/telemetry) |
+| `internal/ui/panels/` | Viewport (`panels.go`), CAD (`cad.go`), docks (`ide_docks.go`), Aero/Prop/Struct (`aero_struct.go`), Flight/FBW (`flight_fbw.go`), Evo (`evo_studio.go`), Blueprint/MCP/Radar (`blueprint_mcp_radar.go`), PLM (`plm.go`), Human-mode driver (`human_driver.go`) |
+| `internal/ui/theme/`, `components/`, `assets/` | Precision Dark and Technical Daylight CAD themes, dense flat widgets, embedded icon/font assets |
+
+## Data-Driven JSON UI Schemas (`internal/ui/schema/`)
+
+Menus, toolbars, primitives, property grids, and workspace docks load from embedded JSON defaults in `internal/ui/schema/defaults/` (`menus.json`, `primitives.json`, `property_grid.json`, `toolbar.json`, `workspaces.json`).
+
+Override resolution order (`schema.LoadWithOverride` in `internal/ui/schema/schema.go`):
+1. Explicit `-ui-schema <path>` CLI flag
+2. `$APERTURE_UI_SCHEMA` environment variable
+3. `~/.config/aperture/ui_schema.json`
+4. Embedded defaults (automatic fallback if override fails validation)
+
+## Interactive Hoverable and Clickable Charts (`internal/ui/charts/`)
+
+All 12 analysis charts use `charts.LayoutInteractive(gtx, th, &panel.chartState, spec)` with a retained `charts.State` stored directly on the owning panel struct (`internal/ui/charts/interact.go`, `chart.go`).
+
+- **Snapping:** `isMonotonicChart(spec)` selects shared-X vertical crosshair snapping (`snapMonotonic`) for sorted X curves; non-monotonic loops (such as closed V-n envelopes or drag polars) use 2D Euclidean screen-space snapping (`snapEuclidean`).
+- **Click-to-pin delta:** Clicking pins a reference sample (`PinAt`) and computes `DeltaMeasurement` (`ΔX`, `ΔY`, and slope `ΔY/ΔX`) against the live hover point. Clicking within `14 px` unpins. Tooltips clamp inside chart bounds.
+
+## Critical Gio and Vulkan Pitfalls
+
+1. **Wayland/X11 scroll wheel zoom:** `ViewportPointerFilter` in `internal/ui/panels/panels.go` MUST specify non-zero `ScrollY: pointer.ScrollRange{Min: -10000, Max: 10000}` (and `ScrollX`). Omitting `ScrollY` causes Gio to drop scroll events silently.
+2. **Stuck drags on focus loss:** Always include `pointer.Cancel` in pointer event filters and reset orbit, pan, marquee, and gizmo drag state on `case pointer.Cancel:`.
+3. **1:1 projected gizmo drag:** Project cursor delta onto the active world axis in screen space so gizmo movement tracks the pointer 1:1 regardless of camera distance or angle.
+4. **Never hold `ipcMu` across GPU renders or picks:** `internal/ui/ipc/server.go` and `human.go` snapshot state under `ipcMu`, release `ipcMu`, and run Vulkan renders, `PickAt`, `PickRect`, PNG encoding, and disk I/O lock-free to prevent UI deadlocks.
+5. **Single-pass marquee picking:** Use `vk.PickRect(x0, y0, x1, y1)` for box selection instead of calling `PickAt` in a pixel loop.
+
+## Local Hyprland Launch (BenQ `HDMI-A-1` Fullscreen)
+
+When launching Aperture for visual QA on Cinder's dual-monitor workstation, target the BenQ display (`HDMI-A-1`) fullscreen:
+
+```bash
+hyprctl dispatch exec "[monitor HDMI-A-1; fullscreen] nix develop --command go run ./cmd/aperture -ref=5thgen -allow-human-mcp"
+```

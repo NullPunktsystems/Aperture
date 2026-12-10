@@ -6,7 +6,7 @@
 
 **Design a fighter jet from scratch, pack real engines and radar inside, test its stealth and aerodynamics, evolve its wings on a GPU, and export shop-floor blueprints in one native desktop app.**
 
-Built in Go with a native GPU-accelerated UI (no Electron, no browser wrapper) · Vulkan 4× MSAA at **0.42 ms/frame** (RX 9060 XT) · **25** real hardware components · **88** AI/MCP tools
+Built in Go with a native GPU-accelerated UI (no Electron, no browser wrapper) · Vulkan 4× MSAA at **0.42 ms/frame** (RX 9060 XT) · **25** real hardware components · **90** AI/MCP tools
 
 *Named for AESA radar arrays and the curved framing brackets in the icon.*
 
@@ -63,7 +63,7 @@ Turn a finished design into manufacturing deliverables in one click: multi-sheet
 Out of the box, the desktop app runs a local integrated server behind the scenes (like single-player Minecraft). Ready to work with a team? Run `aperture-server` and point each desktop client at it with `-server` to share live aircraft projects, revisions, and collaborative engineering sessions.
 
 ### AI-native MCP control
-Aperture ships a pure-Go **Model Context Protocol (MCP)** server with **88 typed engineering tools** over `stdio` or HTTP/SSE. Connect Claude, Cursor, Antigravity, or any MCP client to inspect your aircraft, run aerodynamic or stealth sweeps, optimize wings, or attach to a running desktop window (`--attach-ide`) so AI-proposed geometry changes appear as **3D ghost overlays** you can accept or reject with a click.
+Aperture ships a pure-Go **Model Context Protocol (MCP)** server with **90 typed engineering tools** over `stdio` or HTTP/SSE. Connect Claude, Cursor, Antigravity, or any MCP client to inspect your aircraft, run aerodynamic or stealth sweeps, optimize wings, or attach to a running desktop window (`--attach-ide`) so AI-proposed geometry changes appear as **3D ghost overlays** you can accept or reject with a click. Pass `--human-mode` on `aperture-mcp` with `-allow-human-mcp` on `aperture` to run automated **human-interaction usability audits** (`ide_human_interact`, `ide_human_usability_audit`) with live camera, energy, and physics telemetry.
 
 ---
 
@@ -105,7 +105,7 @@ go run ./cmd/aperture -ref=blank
 # Headless batch CLI (aero sweeps, stealth analysis, blueprints, optimization)
 go run ./cmd/aperture-cli --help
 
-# AI-native MCP server (88 tools; add --attach-ide for live 3D ghost-diff mode)
+# AI-native MCP server (90 tools; add --attach-ide for live 3D ghost-diff mode, --human-mode for UI usability QA)
 go run ./cmd/aperture-mcp --stdio --attach-ide
 
 # Shared team server (connect desktop clients with -server http://host:port)
@@ -133,7 +133,7 @@ Switch between six starting points at any time from the top toolbar or via `-ref
 
 Aperture is written in **Go** with a clean split between its **pure-Go headless physics and CAD kernel** (`pkg/`) and its **native Gio + Vulkan desktop UI** (`internal/ui/`, `cmd/aperture`). Every physics calculation runs in strict SI units internally while letting you view and edit in Aviation, Imperial, or SI units on the fly, backed by deterministic revision hashing and verification benchmarks across aerodynamics, stealth, propulsion, and flight dynamics.
 
-Read the full technical architecture, solver equations, and engineering roadmaps in [`docs/plan/`](docs/plan/):
+Read the full technical architecture, solver equations, and engineering roadmaps in [`docs/plan/`](docs/plan/), or start from [`AGENTS.md`](AGENTS.md) and [`skills/`](skills/) for zero-context agent reference guides:
 
 - [00: Master Engineering Plan & Module Index](docs/plan/00-MASTER-PLAN.md)
 - [01: System Architecture, Coordinates & Persistence](docs/plan/01-system-architecture.md)

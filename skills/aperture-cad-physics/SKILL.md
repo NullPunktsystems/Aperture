@@ -1,0 +1,47 @@
+---
+name: aperture-cad-physics
+description: Use when editing or debugging Aperture geometry, aerodynamics, propulsion, structures, flight dynamics, stealth radar, hardware packaging, materials, livery, or kinematics under pkg/.
+---
+
+# Aperture CAD and Physics Kernel
+
+## Core Principle
+
+Every solver under `pkg/` runs pure Go with zero UI dependencies (`CGO_ENABLED=0`) and operates strictly in SI units (`pkg/units`). UI display units convert at the presentation boundary only.
+
+## Package Map (`pkg/`)
+
+| Domain | Packages | Responsibility |
+| :--- | :--- | :--- |
+| Foundation (Layer 0) | `pkg/units`, `pkg/math3d`, `pkg/coord` | SI unit conversions, 3D vectors/matrices/quaternions, CAD vs Body vs Wind vs NED frames |
+| Model and Reference | `pkg/model`, `pkg/refdata`, `pkg/mass`, `pkg/atmo` | Content-addressed `AircraftModel` (`RevisionID`), 6 reference presets (`blank`, `c172`, `b747`, `f16`, `hale`, `5thgen`), mass/CG/inertia tensor, ISA atmosphere |
+| Parametric Geometry | `pkg/geom`, `pkg/geom/airfoil`, `pkg/geom/component`, `pkg/geom/io`, `pkg/geom/mesh`, `pkg/geom/nurbs` | NACA/SC(2)/biconvex airfoils, wing/fuselage/tail/intake/store components, NURBS surfaces, watertight triangle meshes, STL/OBJ/IGES I/O |
+| Aerodynamics | `pkg/aero`, `pkg/aero/l0`, `pkg/aero/l1`, `pkg/aero/l2`, `pkg/aero/l3`, `pkg/aero/highspeed`, `pkg/aero/cfd`, `pkg/aero/surrogate`, `pkg/aero/geombridge`, `pkg/aero/db`, `pkg/aero/linalg` | L0 empirical drag buildup, L1 lifting-line, L2 Vortex Lattice Method (`vlm.go`), L3 3D panel solver, supersonic wave drag, CFD bridge, surrogates, dense linear algebra |
+| Propulsion | `pkg/prop` | Variable-gamma real-gas cycle thermodynamics (`thermo.go`), SAE ARP755A stations `0..9` / `13`/`16`/`19`, afterburning turbofans, propellers |
+| Structures | `pkg/structures`, `pkg/structures/bridge`, `pkg/allowables` | FAR 23/25 and MIL-A-8861 V-n maneuver/gust envelopes (`loads.go`), wingbox skin/spar bending/shear/buckling Margins of Safety, material allowables |
+| Flight Dynamics | `pkg/flight`, `pkg/flight/bridge`, `pkg/fcs`, `pkg/sim`, `pkg/mission`, `pkg/systems` | 6-DOF EOM (`eom.go`), trim and linearization (`trim_linear_hq.go`), MIL-STD-1797A flying qualities, fly-by-wire control loops, mission fuel/range segments, aircraft subsystems |
+| Stealth and Radar | `pkg/radar`, `pkg/radar/rcs`, `pkg/radar/ir`, `pkg/radar/aesa`, `pkg/radar/engagement`, `pkg/radar/iwb`, `pkg/radar/ram`, `pkg/radar/bridge` | 360-deg monostatic RCS (`solver.go`), planform edge-alignment audit, IR plume signature, AESA radar equation, BVR first-look/first-shot duels, internal weapons bay, RAM zones |
+| Hardware Packaging | `pkg/hardware`, `pkg/hardware/defaults` | 25-item real hardware catalog (`hardware_catalog.json`), 3D bay placement (`layout.go`), OML/AABB clash, power/thermal audit, coupled physics deltas (`coupling.go`), 3D meshes (`mesh.go`) |
+| Appearance and Motion | `pkg/materials`, `pkg/livery`, `pkg/kinematics` | Structural/RAM material specs, livery presets and decals, articulated control surfaces, landing gear, and clash checks |
+| Coupled Multidisciplinary | `pkg/aerocomp/{airfoillab,fsi,isar,sizing,thermal}`, `pkg/mdao`, `pkg/plot` | Aeroelastic FSI, thermal soak, sizing constraints, ISAR imaging, airfoil lab, MDAO optimization, chart `PlotSpec` definitions |
+
+## Key Engineering Invariants and Traps
+
+| Area | Invariant | Trap to Avoid |
+| :--- | :--- | :--- |
+| VLM Induced Drag (`pkg/aero/l2/vlm.go`) | Enforce Munk's minimum induced-drag bound: Oswald efficiency `e <= 1.0` for planar wings in free air | Accepting Trefftz-plane or wake numerical drift that produces `e > 1.0` or negative induced drag |
+| Moment Reference (`MRCCAD`) | Align VLM `Ref.MRCCAD` to the coupled aircraft CG (`m.Ref.MRCCAD + cgShiftX`) relative to wing origin (`internal/ui/app/live.go`) | Computing `Cm_alpha` and static margin about `(0,0,0)` instead of CG, which corrupts F-16 relaxed static stability |
+| V-n Structural Envelope (`pkg/structures/loads.go`) | MIL-A-8861 and FAR 23/25 maneuver curves MUST form a closed polygon (`+n_max` to `-n_min` through `V_D`) | Leaving the right boundary open at `V_D`, which breaks chart rendering and corner load-case extraction |
+| Propulsion Stations (`pkg/prop/thermo.go`) | Label cycle stations with SAE ARP755A indices (`0..9`, bypass `13`/`16`/`19`); turbine inlet is Station `4` (`T4`) | Using arbitrary 0-based array indices as display labels instead of `st.StationID` |
+| Hardware Coupling (`pkg/hardware/coupling.go`) | Every placement or move across the 25-item catalog recomputes OML containment, AABB clashes, electrical power margin (kW), thermal dissipation margin (kW), plus coupled mass, CG shift, inertia tensor, frontal RCS delta, and drag delta | Mutating `HardwareParts` without re-running coupling and updating `AircraftModel` revision |
+| Finite-Value Guards | Validate `!math.IsNaN(v) && !math.IsInf(v, 0)` and positive geometry (`span > 0`, `SRef > 0`, `CRef > 0`) at solver entrypoints | Letting NaN/Inf propagate into linear solves (`pkg/aero/linalg`), 6-DOF integration (`pkg/flight/eom.go`), or RCS integrals |
+
+## Verification Commands
+
+```bash
+# Run core physics, hardware, and stealth unit tests
+nix develop --command go test -race -count=1 ./pkg/aero/... ./pkg/prop/... ./pkg/structures/... ./pkg/flight/... ./pkg/radar/... ./pkg/hardware/...
+
+# Run V&V aerospace truth benchmarks
+nix develop --command go test -race -count=1 ./pkg/vv/verify/...
+```
