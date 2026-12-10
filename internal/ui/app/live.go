@@ -532,23 +532,29 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	}
 	hwDeltas := hardware.ComputeCoupledDeltas(m, hwSnap, mach)
 
-	massSt := computeLiveMass(m)
-	aeroRes := computeLiveAero(ctx, m, mach, hwDeltas, cgShiftX)
-	propRes := computeLiveProp(m, refID, hwSnap, mach, altM, pla)
+	effM, usedBuiltUp := effectiveModelWithHardwareMass(m, hwSnap, hwMass)
+	aeroCGShiftX := cgShiftX
+	if usedBuiltUp {
+		aeroCGShiftX = 0
+	}
 
-	adb, _ := flightbridge.BuildAeroDBForModel(m)
-	structRep := computeLiveStructures(ctx, m, adb)
+	massSt := computeLiveMass(effM, hwSnap)
+	aeroRes := computeLiveAero(ctx, effM, mach, hwDeltas, aeroCGShiftX)
+	propRes := computeLiveProp(effM, refID, hwSnap, mach, altM, pla)
+
+	adb, _ := flightbridge.BuildAeroDBForModel(effM)
+	structRep := computeLiveStructures(ctx, effM, adb)
 	var vnRes structures.VnEnvelope
 	if structRep != nil && len(structRep.Vn.ManeuverPos) > 0 {
 		vnRes = structRep.Vn
 	} else {
-		vnRes = computeLiveVn(m, aeroRes.CLAlpha)
+		vnRes = computeLiveVn(effM, aeroRes.CLAlpha)
 	}
 
-	flightRes, initTelem := computeLiveFlight(ctx, m, refID, hwSnap, adb)
-	bpRes, dfmFindings := computeLiveBlueprint(ctx, m, hwSnap)
-	buildabilityRes := dfm.EvaluateBuildability(m, hwSnap)
-	radarRes := computeLiveRadar(ctx, m, refID, band, ramName, hwDeltas.DeltaRCSdB)
+	flightRes, initTelem := computeLiveFlight(ctx, effM, refID, hwSnap, adb)
+	bpRes, dfmFindings := computeLiveBlueprint(ctx, effM, hwSnap)
+	buildabilityRes := dfm.EvaluateBuildability(effM, hwSnap)
+	radarRes := computeLiveRadar(ctx, effM, refID, band, ramName, hwDeltas.DeltaRCSdB)
 
 	c.mu.Lock()
 	if c.LiveHardware == nil {
@@ -598,8 +604,13 @@ func (c *Controller) SetAeroMach(mach float64) {
 	c.mu.Unlock()
 
 	hwDeltas := hardware.ComputeCoupledDeltas(m, hwSnap, mach)
-	aeroRes := computeLiveAero(context.Background(), m, mach, hwDeltas, cgShiftX)
-	propRes := computeLiveProp(m, refID, hwSnap, mach, altM, pla)
+	effM, usedBuiltUp := effectiveModelWithHardwareMass(m, hwSnap, hwMass)
+	aeroCGShiftX := cgShiftX
+	if usedBuiltUp {
+		aeroCGShiftX = 0
+	}
+	aeroRes := computeLiveAero(context.Background(), effM, mach, hwDeltas, aeroCGShiftX)
+	propRes := computeLiveProp(effM, refID, hwSnap, mach, altM, pla)
 
 	c.mu.Lock()
 	c.LiveHWDeltas = hwDeltas
@@ -789,8 +800,40 @@ func BuildLiveGeomMesh(m *model.AircraftModel) *scene.MeshBuffer {
 	return scene.BuildAircraftPreviewMesh(m)
 }
 
-func computeLiveMass(m *model.AircraftModel) mass.InertiaState {
-	mm := flightbridge.BuildMassModelFromAircraft(m)
+// effectiveModelWithHardwareMass synthesizes a built-up mass item and MRC from
+// installed hardware whenever m has no explicit MassItems (blank/MCP aircraft),
+// keeping Inspector mass, static margin, 6-DOF flight, and Blueprints DFM aligned.
+func effectiveModelWithHardwareMass(
+	m *model.AircraftModel,
+	hw *hardware.HardwareLayout,
+	hwMass hardware.BuiltUpMassReport,
+) (*model.AircraftModel, bool) {
+	if m == nil || len(m.MassItems) > 0 || hw == nil || len(hw.Items) == 0 || hwMass.TotalMassKg <= 1.0 {
+		return m, false
+	}
+	mm := flightbridge.BuildMassModelWithHardware(m, hw)
+	st, err := mm.Compute()
+	if err != nil || st.MassKg <= 1.0 {
+		return m, false
+	}
+	cp, err := m.Clone()
+	if err != nil {
+		return m, false
+	}
+	cp.MassItems = []model.MassItem{{
+		ID:          "builtup_hardware",
+		Name:        "Built-Up Airframe + Hardware",
+		Category:    "structure",
+		MassKg:      st.MassKg,
+		CGCAD:       st.CGCAD,
+		InertiaKgM2: st.I,
+	}}
+	cp.Ref.MRCCAD = st.CGCAD
+	return cp, true
+}
+
+func computeLiveMass(m *model.AircraftModel, hw *hardware.HardwareLayout) mass.InertiaState {
+	mm := flightbridge.BuildMassModelWithHardware(m, hw)
 	st, err := mm.Compute()
 	if err != nil || st.MassKg <= 0 {
 		return mass.InertiaState{MassKg: 11200.0, CGCAD: m.Ref.MRCCAD}
