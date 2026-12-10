@@ -18,6 +18,8 @@ import (
 	"sync"
 	"unsafe"
 
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/render/camera"
 	"github.com/cinderflaer/aperture/pkg/render/pick"
 	"github.com/cinderflaer/aperture/pkg/render/scene"
 	"github.com/cinderflaer/aperture/pkg/render/swrast"
@@ -47,7 +49,25 @@ var spvPickVert []byte
 //go:embed shaders/pick.frag.spv
 var spvPickFrag []byte
 
-// Renderer manages a hardware Vulkan offscreen 4x MSAA rendering pipeline.
+//go:embed shaders/pathtrace.comp.spv
+var spvPTComp []byte
+
+type ptBVHCacheKey struct {
+	sceneVersion uint64
+	hasLivery    bool
+}
+
+type ptAccumKey struct {
+	width        int
+	height       int
+	cam          camera.State
+	darkTheme    bool
+	sliceEnabled bool
+	slicePlane   [4]float32
+}
+
+// Renderer manages a hardware Vulkan offscreen 4x MSAA rendering pipeline and
+// real-time Vulkan Compute progressive BVH path tracer.
 // All methods are safe for concurrent use (serialized under mu).
 type Renderer struct {
 	mu         sync.Mutex
@@ -60,6 +80,15 @@ type Renderer struct {
 	meshKey        meshCacheKey
 	gridCenter     [3]float32
 	wireColor      [4]float32
+
+	ptBVHValid    bool
+	ptBVHKey      ptBVHCacheKey
+	ptSceneBBox   math3d.BBox3
+	ptNodeCount   uint32
+	ptTriCount    uint32
+	ptAccumValid  bool
+	ptAccumKey    ptAccumKey
+	ptSampleCount int
 
 	lastFrameValid bool
 	lastParams     C.VkFrameParams
@@ -93,6 +122,14 @@ func New() (*Renderer, error) {
 		return nil, fmt.Errorf("gpuvk: line vertex struct size mismatch (%d vs %d)",
 			unsafe.Sizeof(lineVertex{}), unsafe.Sizeof(C.VkLineVertex{}))
 	}
+	if unsafe.Sizeof(BVHNode{}) != unsafe.Sizeof(C.VkBVHNode{}) {
+		return nil, fmt.Errorf("gpuvk: BVHNode struct size mismatch (%d vs %d)",
+			unsafe.Sizeof(BVHNode{}), unsafe.Sizeof(C.VkBVHNode{}))
+	}
+	if unsafe.Sizeof(PTTri{}) != unsafe.Sizeof(C.VkPTTri{}) {
+		return nil, fmt.Errorf("gpuvk: PTTri struct size mismatch (%d vs %d)",
+			unsafe.Sizeof(PTTri{}), unsafe.Sizeof(C.VkPTTri{}))
+	}
 
 	var pinner runtime.Pinner
 	defer pinner.Unpin()
@@ -110,6 +147,7 @@ func New() (*Renderer, error) {
 	blobs.lineFrag, blobs.lineFragSize = pinBytes(spvLineFrag)
 	blobs.pickVert, blobs.pickVertSize = pinBytes(spvPickVert)
 	blobs.pickFrag, blobs.pickFragSize = pinBytes(spvPickFrag)
+	blobs.ptComp, blobs.ptCompSize = pinBytes(spvPTComp)
 
 	var errBuf [256]C.char
 	eng := C.vk_engine_create(&blobs, &errBuf[0], C.size_t(len(errBuf)))
@@ -149,6 +187,29 @@ func (r *Renderer) StatusLabel() string {
 	return fmt.Sprintf("Vulkan: %s (%dx MSAA)", r.deviceName, r.samples)
 }
 
+// PathTraceSampleCount returns the number of progressive path-traced samples
+// accumulated for the current static camera & scene view.
+func (r *Renderer) PathTraceSampleCount() int {
+	if r == nil {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ptSampleCount
+}
+
+// ResetPathTraceAccum resets the progressive GPU path-tracer sample counter so
+// the next ShadingPathTrace Render starts a fresh accumulation pass.
+func (r *Renderer) ResetPathTraceAccum() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ptSampleCount = 0
+	r.ptAccumValid = false
+}
+
 // Render renders s into dst (reusing dst if its dimensions match opts.Width x opts.Height)
 // using hardware Vulkan 4x MSAA, then overlays 2D HUD elements (markers, triad, colorbar).
 // Passing a monotonic sceneVersion avoids re-uploading vertex buffers on camera-only frames.
@@ -170,6 +231,10 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 		h = 1
 	}
 	out := ensureRGBA(dst, w, h)
+
+	if opts.Shading == swrast.ShadingPathTrace {
+		return r.renderPathTraceLocked(out, s, opts, sceneVersion, w, h)
+	}
 
 	// Upload scene VBOs only when sceneVersion or shading/selection/theme/livery changes.
 	var selComp uint32
@@ -418,4 +483,143 @@ func (r *Renderer) uploadGizmoLocked(vis, pickVerts []gpuVertex) error {
 		return fmt.Errorf("gpuvk: vk_engine_upload_gizmo failed (%d)", int(rc))
 	}
 	return nil
+}
+
+func (r *Renderer) uploadBVHLocked(nodes []BVHNode, tris []PTTri) error {
+	var pinner runtime.Pinner
+	defer pinner.Unpin()
+
+	var nodePtr *C.VkBVHNode
+	var nodeN C.size_t
+	if len(nodes) > 0 {
+		pinner.Pin(&nodes[0])
+		nodePtr = (*C.VkBVHNode)(unsafe.Pointer(&nodes[0]))
+		nodeN = C.size_t(len(nodes))
+	}
+	var triPtr *C.VkPTTri
+	var triN C.size_t
+	if len(tris) > 0 {
+		pinner.Pin(&tris[0])
+		triPtr = (*C.VkPTTri)(unsafe.Pointer(&tris[0]))
+		triN = C.size_t(len(tris))
+	}
+	if rc := C.vk_engine_upload_bvh(r.eng, nodePtr, nodeN, triPtr, triN); rc != 0 {
+		return fmt.Errorf("gpuvk: vk_engine_upload_bvh failed (%d)", int(rc))
+	}
+	return nil
+}
+
+func (r *Renderer) renderPathTraceLocked(
+	out *image.RGBA,
+	s *scene.Scene,
+	opts swrast.Options,
+	sceneVersion uint64,
+	w, h int,
+) (*image.RGBA, error) {
+	hasLiv := s != nil && !isBlankLivery(s.Livery)
+	bvhKey := ptBVHCacheKey{
+		sceneVersion: sceneVersion,
+		hasLivery:    hasLiv,
+	}
+	if !r.ptBVHValid || r.ptBVHKey != bvhKey || sceneVersion == 0 {
+		bvh := BuildSceneBVH(s, opts)
+		if err := r.uploadBVHLocked(bvh.Nodes, bvh.Tris); err != nil {
+			return nil, err
+		}
+		r.ptSceneBBox = bvh.BBox
+		r.ptNodeCount = uint32(len(bvh.Nodes))
+		r.ptTriCount = uint32(len(bvh.Tris))
+		r.ptBVHKey = bvhKey
+		r.ptBVHValid = true
+		r.ptSampleCount = 0
+		r.ptAccumValid = false
+	}
+
+	var sp [4]float32
+	if opts.SlicePlane != nil {
+		sp = *opts.SlicePlane
+	}
+	accumKey := ptAccumKey{
+		width:        w,
+		height:       h,
+		cam:          opts.Camera,
+		darkTheme:    opts.DarkTheme,
+		sliceEnabled: opts.SlicePlane != nil,
+		slicePlane:   sp,
+	}
+	if !r.ptAccumValid || r.ptAccumKey != accumKey {
+		r.ptSampleCount = 0
+		r.ptAccumKey = accumKey
+		r.ptAccumValid = true
+	}
+
+	aspect := float64(w) / float64(h)
+	eye := opts.Camera.Eye()
+	right, up, fwd := opts.Camera.Basis()
+
+	fovDeg := opts.Camera.FOVDeg
+	if fovDeg <= 1.0 {
+		fovDeg = 38.0
+	}
+	camParamW := float32(math.Tan(fovDeg * math.Pi / 360.0))
+	isOrtho := float32(0.0)
+	if opts.Camera.Proj == camera.Orthographic {
+		isOrtho = 1.0
+		orthoH := opts.Camera.OrthoHalfH
+		if orthoH <= 0 {
+			orthoH = 8.0
+		}
+		camParamW = float32(orthoH)
+	}
+
+	bbox := r.ptSceneBBox
+	if bbox.IsEmpty() {
+		bbox = defaultEmptyGridBBox()
+	}
+	cx := float32(0.5 * (bbox.Min.X + bbox.Max.X))
+	cy := float32(0.5 * (bbox.Min.Y + bbox.Max.Y))
+	cz := float32(0.5 * (bbox.Min.Z + bbox.Max.Z))
+	dx := bbox.Max.X - bbox.Min.X
+	dy := bbox.Max.Y - bbox.Min.Y
+	dz := bbox.Max.Z - bbox.Min.Z
+	span := float32(math.Sqrt(dx*dx + dy*dy + dz*dz))
+	if span < 1.0 {
+		span = 10.0
+	}
+	floorZ := float32(bbox.Min.Z - 0.02)
+
+	sampleIdx := r.ptSampleCount
+	sampleCnt := sampleIdx + 1
+
+	var ptParams C.VkPTParams
+	ptParams.eye = [4]C.float{C.float(eye.X), C.float(eye.Y), C.float(eye.Z), C.float(camParamW)}
+	ptParams.right = [4]C.float{C.float(right.X), C.float(right.Y), C.float(right.Z), C.float(aspect)}
+	ptParams.up = [4]C.float{C.float(up.X), C.float(up.Y), C.float(up.Z), C.float(isOrtho)}
+	ptParams.fwd = [4]C.float{C.float(fwd.X), C.float(fwd.Y), C.float(fwd.Z), C.float(floorZ)}
+	ptParams.sceneCenter = [4]C.float{C.float(cx), C.float(cy), C.float(cz), C.float(span)}
+	ptParams.slicePlane = [4]C.float{C.float(sp[0]), C.float(sp[1]), C.float(sp[2]), C.float(sp[3])}
+	ptParams.width = C.int32_t(w)
+	ptParams.height = C.int32_t(h)
+	ptParams.sampleIndex = C.int32_t(sampleIdx)
+	ptParams.sampleCount = C.int32_t(sampleCnt)
+	ptParams.nodeCount = C.uint32_t(r.ptNodeCount)
+	ptParams.triCount = C.uint32_t(r.ptTriCount)
+	if opts.DarkTheme {
+		ptParams.darkTheme = 1
+	}
+	if opts.SlicePlane != nil {
+		ptParams.sliceEnabled = 1
+	}
+
+	var pinner runtime.Pinner
+	pinner.Pin(&out.Pix[0])
+	rc := C.vk_engine_pathtrace(r.eng, &ptParams, (*C.uint8_t)(unsafe.Pointer(&out.Pix[0])))
+	pinner.Unpin()
+	if rc != 0 {
+		return nil, fmt.Errorf("gpuvk: vk_engine_pathtrace failed (%d)", int(rc))
+	}
+
+	r.ptSampleCount = sampleCnt
+	drawHUD(out, s, opts)
+	return out, nil
 }

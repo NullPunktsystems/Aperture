@@ -108,21 +108,27 @@ def configure_cycles(scene):
 
     device_used = 'CPU'
     scene.cycles.device = 'CPU'
-    if REQ_DEVICE in ('auto', 'hip'):
+    if REQ_DEVICE != 'cpu':
+        backends = ('HIP',) if REQ_DEVICE == 'hip' else ('OPTIX', 'CUDA', 'HIP', 'ONEAPI', 'METAL')
         try:
             prefs = bpy.context.preferences.addons['cycles'].preferences
-            prefs.compute_device_type = 'HIP'
-            prefs.get_devices()
-            hip_found = False
-            for d in prefs.devices:
-                if getattr(d, 'type', '') == 'HIP':
-                    d.use = True
-                    hip_found = True
-                else:
-                    d.use = False
-            if hip_found:
-                scene.cycles.device = 'GPU'
-                device_used = 'HIP'
+            for backend in backends:
+                try:
+                    prefs.compute_device_type = backend
+                    prefs.get_devices()
+                except (TypeError, RuntimeError, ValueError):
+                    continue
+                gpu_names = []
+                for d in prefs.devices:
+                    if getattr(d, 'type', '') == backend:
+                        d.use = True
+                        gpu_names.append(getattr(d, 'name', backend))
+                    else:
+                        d.use = False
+                if gpu_names:
+                    scene.cycles.device = 'GPU'
+                    device_used = backend + ' (' + ', '.join(gpu_names) + ')'
+                    break
         except Exception:
             scene.cycles.device = 'CPU'
             device_used = 'CPU'

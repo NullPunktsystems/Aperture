@@ -169,31 +169,86 @@ vec3 acesToneMap(vec3 x) {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
-// Theme-aware procedural studio / atmospheric sky environment reflection (linear space).
-vec3 sampleEnvLinear(vec3 R, bool isDark) {
+// Analytical Aerospace Studio HDRI environment reflection (linear space).
+// Roughness blurs the overhead softbox strip, warm key bank, cool rim strip,
+// and studio cyclorama horizon gradient into a silky Class-A CAD reflection.
+vec3 sampleEnvLinear(vec3 R, float roughness, bool isDark) {
     float up = clamp(R.z, -1.0, 1.0);
+    float r2 = roughness * roughness;
+    float sharpness = mix(1.0, 0.14, clamp(roughness, 0.0, 1.0));
+
     if (isDark) {
-        vec3 nadir   = vec3(0.025, 0.030, 0.038);
-        vec3 horizon = vec3(0.16, 0.19, 0.24);
-        vec3 zenith  = vec3(0.28, 0.33, 0.42);
-        vec3 env = (up >= 0.0) ? mix(horizon, zenith, pow(up, 0.65))
-                               : mix(horizon * 0.72, nadir, pow(-up, 0.60));
-        // Overhead studio softbox strip for crisp aerospace fuselage specular roll
-        float softbox = smoothstep(0.62, 0.92, R.z) * smoothstep(0.45, 0.0, abs(R.y));
-        env += vec3(0.55, 0.58, 0.64) * softbox;
+        vec3 nadir   = vec3(0.022, 0.026, 0.035);
+        vec3 horizon = vec3(0.18, 0.22, 0.29);
+        vec3 zenith  = vec3(0.24, 0.30, 0.40);
+        vec3 env = (up >= 0.0) ? mix(horizon, zenith, pow(up, 0.60))
+                               : mix(horizon * 0.65, nadir, pow(-up, 0.55));
+
+        // Crisp studio horizon cyclorama band
+        float horizBand = exp(-abs(up) * mix(11.0, 2.5, r2));
+        env += vec3(0.22, 0.26, 0.34) * horizBand * (0.45 + 0.55 * sharpness);
+
+        // 1. Overhead main aerospace softbox strip (longitudinal along fuselage X)
+        float stripZ = smoothstep(mix(0.68, 0.25, r2), mix(0.90, 0.78, r2), R.z);
+        float stripY = smoothstep(mix(0.32, 0.85, r2), 0.0, abs(R.y));
+        env += vec3(1.15, 1.18, 1.24) * stripZ * stripY * mix(1.0, 0.38, r2);
+
+        // 2. Warm front-3/4 key studio softbox reflection
+        const vec3 warmKeyDir = normalize(vec3(-0.55, -0.52, 0.65));
+        float warmLobe = pow(max(0.0, dot(R, warmKeyDir)), mix(28.0, 3.5, r2));
+        env += vec3(0.95, 0.86, 0.72) * warmLobe * mix(0.85, 0.32, r2);
+
+        // 3. Cool aft-3/4 rim studio strip reflection
+        const vec3 coolRimDir = normalize(vec3(0.62, 0.56, 0.54));
+        float coolLobe = pow(max(0.0, dot(R, coolRimDir)), mix(22.0, 3.0, r2));
+        env += vec3(0.55, 0.76, 1.05) * coolLobe * mix(0.75, 0.28, r2);
         return env;
     }
-    // Daylight atmospheric blue sky + pale horizon + neutral tarmac
+
+    // Daylight atmospheric blue sky + pale horizon + neutral tarmac + warm sun bank
     vec3 tarmac  = vec3(0.18, 0.20, 0.23);
-    vec3 horizon = vec3(0.68, 0.76, 0.85);
-    vec3 zenith  = vec3(0.11, 0.28, 0.58);
+    vec3 horizon = vec3(0.72, 0.80, 0.90);
+    vec3 zenith  = vec3(0.12, 0.30, 0.62);
     vec3 env = (up >= 0.0) ? mix(horizon, zenith, pow(up, 0.55))
                            : mix(horizon * 0.55, tarmac, pow(-up, 0.50));
-    // Crisp atmospheric sun reflection lobe along key light
+
+    float horizBand = exp(-abs(up) * mix(9.0, 2.5, r2));
+    env += vec3(0.24, 0.26, 0.30) * horizBand * sharpness;
+
     const vec3 sunDir = normalize(vec3(-0.3482, 0.4477, 0.8238));
-    float sun = pow(max(0.0, dot(R, sunDir)), 48.0);
-    env += vec3(1.15, 1.08, 0.95) * sun;
+    float sun = pow(max(0.0, dot(R, sunDir)), mix(64.0, 6.0, r2));
+    env += vec3(1.45, 1.34, 1.15) * sun * mix(1.0, 0.35, r2);
+
+    const vec3 skyRimDir = normalize(vec3(0.60, -0.45, 0.66));
+    float skyRim = pow(max(0.0, dot(R, skyRimDir)), mix(18.0, 3.0, r2));
+    env += vec3(0.45, 0.64, 0.92) * skyRim * mix(0.55, 0.22, r2);
     return env;
+}
+
+// Cook-Torrance GGX direct specular microfacet BRDF evaluation.
+vec3 evalGGXDirect(vec3 N, vec3 V, vec3 L, float ndotv, float roughness, vec3 F0) {
+    float ndotl = max(0.0, dot(N, L));
+    if (ndotl <= 1e-4) {
+        return vec3(0.0);
+    }
+    vec3 H = normalize(L + V);
+    float ndoth = max(0.0, dot(N, H));
+    float vdoth = max(0.0, dot(V, H));
+
+    float a  = max(roughness * roughness, 0.02);
+    float a2 = a * a;
+    float dDenom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+    float D = a2 / (3.14159265 * dDenom * dDenom);
+
+    float k = (roughness + 1.0);
+    k = (k * k) * 0.125;
+    float gV = ndotv / (ndotv * (1.0 - k) + k);
+    float gL = ndotl / (ndotl * (1.0 - k) + k);
+    float G = gV * gL;
+
+    vec3 F = F0 + (vec3(1.0) - F0) * pow(1.0 - vdoth, 5.0);
+    vec3 spec = (D * G * F) / max(4.0 * ndotv * ndotl, 0.05);
+    return min(spec, vec3(4.0)) * ndotl;
 }
 
 // Crisp Flyout-style warm amber-gold Fresnel + sharp-edge silhouette rim (#FACC15 / #F59E0B).
@@ -347,48 +402,41 @@ void main() {
         roughness = clamp(roughness + seam * 0.14 + rivet * 0.08, 0.08, 0.96);
 
         float smooth1 = 1.0 - roughness;
-        float a2 = roughness * roughness;
-        a2 = max(a2 * a2, 0.002);
 
-        // GGX normal distribution for crisp physically-based specular highlight
-        float denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
-        float ggxD  = a2 / (3.14159265 * denom * denom);
-        float specG = 1.0 / max(4.0 * ndotv * max(diff0, 0.15) + 0.15, 0.25);
-        float specLobe = min(ggxD * specG * 0.22, 3.5);
-
-        // Schlick Fresnel: low dielectric F0 (0.035 for RAM/paint), albedo F0 for bare metal
-        vec3 F0 = mix(vec3(0.035), max(baseLinear, vec3(0.35)), metalFactor);
+        // Schlick Fresnel: low dielectric F0 (0.04 for RAM/paint), albedo F0 for bare metal
+        vec3 F0 = mix(vec3(0.04), max(baseLinear, vec3(0.35)), metalFactor);
         float fresnelPow = pow(1.0 - ndotv, 5.0);
-        vec3 F = F0 + (vec3(1.0) - F0) * fresnelPow;
+        vec3 F_ibl = F0 + (max(vec3(smooth1), F0) - F0) * fresnelPow;
 
         // Diffuse lighting in linear space (energy-conserving with metallic factor)
-        float kd = (1.0 - metalFactor * 0.82);
-        vec3 keyCol  = isDark ? vec3(1.12, 1.10, 1.08) : vec3(1.25, 1.21, 1.14);
-        vec3 fillCol = isDark ? vec3(0.32, 0.36, 0.44) : vec3(0.38, 0.46, 0.58);
-        vec3 rimLCol = isDark ? vec3(0.28, 0.32, 0.38) : vec3(0.24, 0.30, 0.40);
-        vec3 ambCol  = isDark ? mix(vec3(0.07, 0.08, 0.10), vec3(0.18, 0.20, 0.24), hemi)
+        float kd = (1.0 - metalFactor * 0.86);
+        vec3 keyCol  = isDark ? vec3(1.22, 1.18, 1.12) : vec3(1.30, 1.25, 1.16);
+        vec3 fillCol = isDark ? vec3(0.34, 0.39, 0.48) : vec3(0.38, 0.46, 0.58);
+        vec3 rimLCol = isDark ? vec3(0.38, 0.46, 0.58) : vec3(0.28, 0.36, 0.48);
+        vec3 ambCol  = isDark ? mix(vec3(0.06, 0.07, 0.09), vec3(0.17, 0.20, 0.25), hemi)
                               : mix(vec3(0.14, 0.15, 0.17), vec3(0.26, 0.32, 0.42), hemi);
 
-        vec3 diffuse = baseLinear * kd * (ambCol + keyCol * diff0 * 0.88 + fillCol * diff1 * 0.42 + rimLCol * diff2 * 0.28);
+        vec3 diffuse = baseLinear * kd * (ambCol + keyCol * diff0 * 0.86 + fillCol * diff1 * 0.40 + rimLCol * diff2 * 0.30);
 
-        // Direct key specular (heavily suppressed on matte RAM so no fake chrome stripes ever appear)
-        float specScale = mix(0.25 + 0.55 * smooth1 * smooth1, 0.85 + 0.65 * smooth1, metalFactor);
-        vec3 directSpec = F * keyCol * specLobe * specScale * (0.35 + 0.65 * diff0);
+        // True Cook-Torrance GGX direct specular across key + rim studio lights
+        vec3 directSpec = evalGGXDirect(N, V, L0, ndotv, roughness, F0) * keyCol * 0.85
+                        + evalGGXDirect(N, V, L2, ndotv, roughness, F0) * rimLCol * 0.55;
+        // Suppress fake specular stripes on strictly matte RAM
+        directSpec *= mix(1.0, 0.38, ramFactor);
 
-        // Studio / Daylight IBL reflection
+        // Analytical Aerospace Studio HDRI IBL reflection
         vec3 R = reflect(-V, N);
-        vec3 envRefl = sampleEnvLinear(R, isDark);
-        // Roughness blurs & attenuates environment reflection cleanly
-        vec3 blurredEnv = mix(envRefl, ambCol * 1.4, roughness * roughness);
-        float envWeight = mix(0.18 * smooth1 * smooth1, 0.52 + 0.48 * smooth1, metalFactor);
-        vec3 iblSpec = blurredEnv * F * envWeight * (0.65 + 0.35 * contactAO);
+        vec3 envRefl = sampleEnvLinear(R, roughness, isDark);
+        vec3 blurredEnv = mix(envRefl, ambCol * 1.35, roughness * roughness * 0.65);
+        float envWeight = mix(0.24 * smooth1 * smooth1, 0.62 + 0.38 * smooth1, metalFactor);
+        vec3 iblSpec = blurredEnv * F_ibl * envWeight * (0.68 + 0.32 * contactAO);
 
         // Subtle leading-edge / aft-deck metallic grazing sheen
-        float metalSheen = metalFactor * smooth1 * pow(1.0 - ndotv, 3.0) * 0.14;
+        float metalSheen = metalFactor * smooth1 * pow(1.0 - ndotv, 3.0) * 0.12;
         vec3 linearCol = (diffuse + directSpec + iblSpec) * cavityAO + baseLinear * metalSheen;
 
         // Balanced exposure + ACES filmic tone map + sRGB encode
-        float exposure = isDark ? 1.18 : 1.08;
+        float exposure = isDark ? 1.16 : 1.08;
         vec3 srgbCol = linearToSrgb(acesToneMap(linearCol * exposure));
 
         // Flyout-style crisp warm amber-gold selection silhouette rim (post-tonemap)
@@ -398,45 +446,59 @@ void main() {
         return;
     }
 
-    // Case 3a: Translucent Glass Canopy / Gold-ITO (Schlick Fresnel + smoked absorption + sharp sky reflection)
+    // Case 3a: Translucent Glass Canopy / Gold-ITO (Physical IOR 1.52 Fresnel + Gold-ITO sheen + Studio HDRI)
     if (vColor.a > 0.35 && vColor.a < 0.95 && vMat.z > 1.5) {
         vec3 tintLin = srgbToLinear(vColor.rgb);
         float fresnelPow = pow(1.0 - ndotv, 5.0);
-        float F = 0.06 + 0.94 * fresnelPow;
+        // Dielectric glass F0 (IOR 1.52 -> 0.0426) + Gold-ITO thin-film gold reflection boost
+        vec3 F0_ito = mix(vec3(0.055), tintLin * vec3(1.15, 0.95, 0.48), 0.52);
+        vec3 F_ito  = F0_ito + (vec3(1.0) - F0_ito) * fresnelPow;
 
         vec3 R = reflect(-V, N);
-        vec3 skyRefl = sampleEnvLinear(R, isDark);
-        float sharpSpec = pow(ndoth, 220.0) * 2.4 + pow(ndoth, 36.0) * 0.18;
+        vec3 studioRefl = sampleEnvLinear(R, 0.04, isDark);
+        vec3 ggxSpec = evalGGXDirect(N, V, L0, ndotv, 0.06, F0_ito) * vec3(1.45, 1.32, 1.05)
+                     + evalGGXDirect(N, V, L2, ndotv, 0.08, F0_ito) * vec3(0.95, 1.05, 1.25) * 0.65;
 
-        // Deep smoked / Gold-ITO glass absorption + crisp reflected sky & specular highlight
-        vec3 deepGlass = tintLin * vec3(0.32, 0.26, 0.14);
-        vec3 glassLin = deepGlass * (0.18 + 0.35 * diff0 + 0.14 * hemi)
-                      + mix(skyRefl, skyRefl * tintLin * 1.45, 0.48) * (0.22 + 1.05 * F)
-                      + vec3(1.35, 1.24, 1.02) * sharpSpec;
+        // Deep smoked Gold-ITO glass absorption + crisp HDRI softbox reflections + golden Fresnel rim
+        vec3 deepGlass = tintLin * vec3(0.28, 0.22, 0.11);
+        vec3 glassLin = deepGlass * (0.16 + 0.30 * diff0 + 0.12 * hemi)
+                      + studioRefl * mix(F_ito, F_ito * tintLin * 1.55, 0.42) * 1.25
+                      + ggxSpec;
 
         vec3 srgbCol = linearToSrgb(acesToneMap(glassLin * 1.15));
         if (vRim.a > 0.001 && vRim.r > 0.92 && vRim.g > 0.72 && vRim.b < 0.20) {
             srgbCol = applySelectionRim(srgbCol, N, ndotv, vRim, 1.0);
         }
-        float outAlpha = clamp(vColor.a * 0.85 + 0.42 * F, 0.0, 0.95);
+        float fresnelScalar = 0.06 + 0.94 * fresnelPow;
+        float outAlpha = clamp(vColor.a * 0.80 + 0.46 * fresnelScalar, 0.0, 0.96);
         outColor = vec4(clamp(srgbCol, 0.0, 1.0), outAlpha);
         return;
     }
 
-    // Case 3b: Studio Hardware, Moving Parts, X-Ray Cutaway & Gizmo
+    // Case 3b: Class-A Studio CAD Surface, Hardware, Moving Parts, X-Ray Cutaway & Gizmo (GGX + Studio HDRI)
     vec3 baseLin = srgbToLinear(vColor.rgb);
     float specMul = (vMat.z > 0.0) ? vMat.z : 1.0;
-    float hwMetal = smoothstep(1.05, 1.55, specMul);
+    float hwMetal = smoothstep(0.92, 1.55, specMul);
+    float hwRough = clamp(mix(0.36, 0.22, hwMetal), 0.14, 0.65);
+    float hwSmooth = 1.0 - hwRough;
+
+    vec3 F0_hw = mix(vec3(0.045), max(baseLin, vec3(0.40)), hwMetal);
+    vec3 F_hw  = F0_hw + (max(vec3(hwSmooth), F0_hw) - F0_hw) * pow(1.0 - ndotv, 5.0);
+
     vec3 R = reflect(-V, N);
-    vec3 envRefl = sampleEnvLinear(R, isDark);
+    vec3 envRefl = sampleEnvLinear(R, hwRough, isDark);
 
-    float studioDiff = clamp(0.24 + 0.18 * hemi + 0.54 * diff0 + 0.16 * diff1 + 0.10 * diff2, 0.0, 1.0);
-    float spec = pow(ndoth, mix(32.0, 84.0, hwMetal));
-    float fresnel = pow(1.0 - ndotv, 3.5);
+    vec3 keyCol  = isDark ? vec3(1.18, 1.14, 1.08) : vec3(1.25, 1.20, 1.12);
+    vec3 fillCol = isDark ? vec3(0.32, 0.37, 0.46) : vec3(0.36, 0.44, 0.56);
+    vec3 rimLCol = isDark ? vec3(0.34, 0.42, 0.54) : vec3(0.26, 0.34, 0.44);
+    vec3 ambCol  = isDark ? mix(vec3(0.06, 0.07, 0.09), vec3(0.16, 0.19, 0.24), hemi)
+                          : mix(vec3(0.14, 0.15, 0.17), vec3(0.25, 0.31, 0.40), hemi);
 
-    vec3 hwLin = baseLin * studioDiff * (1.0 - 0.35 * hwMetal) * cavityAO
-               + mix(vec3(0.45), baseLin, hwMetal) * spec * specMul * 0.55
-               + mix(envRefl, envRefl * baseLin, 0.55) * hwMetal * (0.18 + 0.48 * fresnel) * cavityAO;
+    vec3 hwDiff = baseLin * (1.0 - 0.72 * hwMetal) * (ambCol + keyCol * diff0 * 0.82 + fillCol * diff1 * 0.36 + rimLCol * diff2 * 0.28);
+    vec3 hwSpec = evalGGXDirect(N, V, L0, ndotv, hwRough, F0_hw) * keyCol * 0.78
+                + evalGGXDirect(N, V, L2, ndotv, hwRough, F0_hw) * rimLCol * 0.48;
+    vec3 hwIBL  = mix(envRefl, ambCol * 1.35, hwRough * hwRough * 0.55) * F_hw * mix(0.32, 0.82, hwMetal);
+    vec3 hwLin  = (hwDiff + hwSpec + hwIBL) * cavityAO;
 
     // X-Ray ghost shell / non-selection subtle rim
     bool isSelAmber = (vRim.a > 0.90 && vRim.r > 0.92 && vRim.g > 0.72 && vRim.b < 0.20);

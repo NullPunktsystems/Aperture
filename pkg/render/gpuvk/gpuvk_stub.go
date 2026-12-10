@@ -29,6 +29,12 @@ func (r *Renderer) DriverInfo() string { return "" }
 // StatusLabel returns an empty string on stub builds.
 func (r *Renderer) StatusLabel() string { return "" }
 
+// PathTraceSampleCount returns 0 on stub builds.
+func (r *Renderer) PathTraceSampleCount() int { return 0 }
+
+// ResetPathTraceAccum is a no-op on stub builds.
+func (r *Renderer) ResetPathTraceAccum() {}
+
 // Render returns ErrUnavailable on stub builds.
 func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, sceneVersion uint64) (*image.RGBA, error) {
 	return nil, ErrUnavailable
