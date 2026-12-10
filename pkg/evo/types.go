@@ -1,0 +1,444 @@
+// Package evo implements AeroSym's GPU-accelerated multi-objective evolutionary
+// part optimization engine, 2D SIMP structural topology optimization, local GPU
+// (Vulkan/ROCm) compute routing, and automatic Google Colab CLI cloud offload.
+package evo
+
+import (
+	"fmt"
+	"math"
+
+	"github.com/cinderflaer/aerosym/pkg/evo/colab"
+	"github.com/cinderflaer/aerosym/pkg/evo/compute"
+	"github.com/cinderflaer/aerosym/pkg/evo/topology"
+	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aerosym/pkg/model"
+)
+
+// PartKind identifies which aircraft subsystem/part is being evolved.
+type PartKind string
+
+const (
+	PartAirfoilCST         PartKind = "airfoil_cst"
+	PartWingPlanform       PartKind = "wing_planform"
+	PartWingboxRibTopology PartKind = "wingbox_rib_topology"
+	PartStealthChineTail   PartKind = "stealth_chine_tail"
+	PartSDuctNozzle        PartKind = "sduct_nozzle"
+)
+
+// ComputeBackendKind re-exports compute.BackendKind for ergonomic callers.
+type ComputeBackendKind = compute.BackendKind
+
+const (
+	BackendAuto     ComputeBackendKind = compute.BackendAuto
+	BackendCPU      ComputeBackendKind = compute.BackendCPU
+	BackendLocalGPU ComputeBackendKind = compute.BackendLocalGPU
+	BackendColabGPU ComputeBackendKind = compute.BackendColabGPU
+)
+
+// ColabGPU re-exports colab.GPU (strictly whitelisted: T4, L4, G4, A100, H100).
+type ColabGPU = colab.GPU
+
+const (
+	ColabGPUT4   ColabGPU = colab.GPUT4
+	ColabGPUL4   ColabGPU = colab.GPUL4
+	ColabGPUG4   ColabGPU = colab.GPUG4
+	ColabGPUA100 ColabGPU = colab.GPUA100
+	ColabGPUH100 ColabGPU = colab.GPUH100
+)
+
+// AutoOffloadPolicy re-exports compute.AutoOffloadPolicy.
+type AutoOffloadPolicy = compute.AutoOffloadPolicy
+
+// DefaultAutoOffloadPolicy returns production defaults for hybrid local/Colab offload.
+func DefaultAutoOffloadPolicy() AutoOffloadPolicy {
+	return compute.DefaultAutoOffloadPolicy()
+}
+
+// EvolutionConfig configures an evolutionary or topology optimization run.
+type EvolutionConfig struct {
+	Part             PartKind           `json:"part"`
+	Backend          ComputeBackendKind `json:"backend"`
+	ColabGPU         ColabGPU           `json:"colab_gpu"`
+	AutoPolicy       AutoOffloadPolicy  `json:"auto_policy"`
+	PopSize          int                `json:"pop_size"`
+	Generations      int                `json:"generations"`
+	Seed             int64              `json:"seed"`
+	CrossoverProb    float64            `json:"crossover_prob"`    // SBX crossover probability (default 0.9)
+	MutationProb     float64            `json:"mutation_prob"`     // Per-gene polynomial mutation prob (default 1/N)
+	EtaC             float64            `json:"eta_c"`             // SBX distribution index (default 15)
+	EtaM             float64            `json:"eta_m"`             // Polynomial mutation index (default 20)
+	FlightMach       float64            `json:"flight_mach"`       // Design point Mach
+	AltitudeM        float64            `json:"altitude_m"`        // Design point altitude [m]
+	AlphaDeg         float64            `json:"alpha_deg"`         // Design AoA [deg]
+	MinThickness     float64            `json:"min_thickness"`     // Airfoil min t/c constraint
+	MaxThickness     float64            `json:"max_thickness"`     // Airfoil max t/c constraint
+	SIMPConfig       *topology.SIMPConfig `json:"simp_config,omitempty"`
+	TargetWingID     string             `json:"target_wing_id,omitempty"` // Optional wing ID override
+	ColabClient      *colab.Client      `json:"-"`                        // Optional injected Colab client for tests/UI
+
+	// Online Neural-Ensemble Surrogate-Assisted Evolution settings (pkg/evo/neural)
+	UseNeuralSurrogate bool    `json:"use_neural_surrogate"` // Enable 5-MLP deep ensemble UCB screening
+	SurrogateOversample int    `json:"surrogate_oversample"` // Oversampling factor before screening (default 10)
+	SurrogateBeta      float64 `json:"surrogate_beta"`       // UCB/LCB exploration weight (default 1.25)
+	SurrogateWarmup    int     `json:"surrogate_warmup"`     // Minimum exact evals before surrogate activates (default 16)
+}
+
+// Normalized fills zero fields with deterministic aerospace defaults.
+func (c EvolutionConfig) Normalized() EvolutionConfig {
+	if c.Part == "" {
+		c.Part = PartAirfoilCST
+	}
+	if c.Backend == "" {
+		c.Backend = BackendAuto
+	}
+	if c.ColabGPU == "" {
+		c.ColabGPU = ColabGPUT4
+	}
+	if c.AutoPolicy.ColabEscalationThreshold <= 0 {
+		c.AutoPolicy = DefaultAutoOffloadPolicy()
+	}
+	if c.PopSize < 4 {
+		c.PopSize = 16
+	}
+	if c.Generations < 1 {
+		c.Generations = 12
+	}
+	if c.Seed == 0 {
+		c.Seed = 42
+	}
+	if c.CrossoverProb <= 0 || c.CrossoverProb > 1 {
+		c.CrossoverProb = 0.9
+	}
+	if c.EtaC <= 0 {
+		c.EtaC = 15.0
+	}
+	if c.EtaM <= 0 {
+		c.EtaM = 20.0
+	}
+	if c.FlightMach <= 0 {
+		if c.Part == PartAirfoilCST {
+			c.FlightMach = 0.25
+		} else {
+			c.FlightMach = 0.85
+		}
+	}
+	if c.AltitudeM <= 0 {
+		c.AltitudeM = 6000.0
+	}
+	if c.AlphaDeg == 0 {
+		c.AlphaDeg = 3.0
+	}
+	if c.MinThickness <= 0 {
+		c.MinThickness = 0.06
+	}
+	if c.MaxThickness <= 0 {
+		c.MaxThickness = 0.16
+	}
+	return c
+}
+
+// WorkloadScore estimates total compute complexity for BackendAuto routing.
+func (c EvolutionConfig) WorkloadScore() int {
+	mult := 1
+	switch c.Part {
+	case PartWingPlanform:
+		mult = 4
+	case PartWingboxRibTopology:
+		mult = 6
+	case PartStealthChineTail:
+		mult = 3
+	case PartSDuctNozzle:
+		mult = 2
+	default:
+		mult = 1
+	}
+	return c.PopSize * c.Generations * mult
+}
+
+// Candidate represents one evaluated design in the evolutionary population.
+type Candidate struct {
+	ID            string             `json:"id"`
+	Part          PartKind           `json:"part"`
+	Generation    int                `json:"generation"`
+	Genome        []float64          `json:"genome"`
+	Objectives    []float64          `json:"objectives"`     // Minimization objectives for NSGA-II
+	ObjectiveNames []string          `json:"objective_names"`
+	Metrics       map[string]float64 `json:"metrics"`        // Human-readable physical metrics (L/D, RCS_dBsm, etc.)
+	ConstraintViol float64           `json:"constraint_viol"`
+	ScalarScore   float64            `json:"scalar_score"`   // Higher is better (convenience ranking)
+	Rank          int                `json:"rank"`           // Pareto front rank (0 = non-dominated)
+	CrowdingDist  float64            `json:"crowding_dist"`
+	Topology      *topology.SIMPResult `json:"topology,omitempty"`
+}
+
+// GenerationEvent is streamed live to the Gio UI and MCP clients after each generation.
+type GenerationEvent struct {
+	Generation         int                `json:"generation"`
+	TotalGens          int                `json:"total_gens"`
+	Backend            ComputeBackendKind `json:"backend"`
+	BestScore          float64            `json:"best_score"`
+	BaselineScore      float64            `json:"baseline_score"`
+	ParetoSize         int                `json:"pareto_size"`
+	BestMetrics        map[string]float64 `json:"best_metrics"`
+	ElapsedMS          int64              `json:"elapsed_ms"`
+	Message            string             `json:"message,omitempty"`
+	SurrogateEnabled   bool               `json:"surrogate_enabled"`
+	SurrogateR2        float64            `json:"surrogate_r2,omitempty"`
+	SurrogateMAE       float64            `json:"surrogate_mae,omitempty"`
+	ScreenedCandidates int                `json:"screened_candidates,omitempty"`
+	ExactEvalsSaved    int                `json:"exact_evals_saved,omitempty"`
+}
+
+// ProgressFunc receives live GenerationEvents during an evolution run.
+type ProgressFunc func(ev GenerationEvent)
+
+// EvolutionResult summarizes the completed evolutionary run.
+type EvolutionResult struct {
+	Part            PartKind             `json:"part"`
+	BackendRequested ComputeBackendKind  `json:"backend_requested"`
+	BackendUsed     ComputeBackendKind   `json:"backend_used"`
+	RoutingReason   string               `json:"routing_reason"`
+	ColabSession    string               `json:"colab_session,omitempty"`
+	GPUProbe        compute.GPUProbe     `json:"gpu_probe"`
+	Baseline        Candidate            `json:"baseline"`
+	Best            Candidate            `json:"best"`
+	ParetoFront     []Candidate          `json:"pareto_front"`
+	History         []GenerationEvent    `json:"history"`
+	TopologyResult  *topology.SIMPResult `json:"topology_result,omitempty"`
+	ElapsedMS       int64                `json:"elapsed_ms"`
+	FallbackWarning string               `json:"fallback_warning,omitempty"`
+}
+
+// ApplyCandidateToModel returns an atomic, reversible model.Command that applies
+// an evolved Candidate to an AircraftModel with full Undo/Redo support.
+func ApplyCandidateToModel(m *model.AircraftModel, cand Candidate) model.Command {
+	if m == nil {
+		return &model.FuncCommand{
+			CmdID: "evo:apply:nil",
+			Desc:  "Apply evolved candidate (nil model)",
+			DoFn:  func(*model.AircraftModel) error { return fmt.Errorf("evo: nil AircraftModel") },
+			UndoFn: func(*model.AircraftModel) error { return nil },
+		}
+	}
+	origSnapshot, _ := m.Clone()
+
+	return &model.FuncCommand{
+		CmdID: fmt.Sprintf("evo:apply:%s:%s", cand.Part, cand.ID),
+		Desc:  fmt.Sprintf("Apply evolved %s candidate %s (score=%.4f)", cand.Part, cand.ID, cand.ScalarScore),
+		Paths: changedPathsForPart(cand.Part),
+		DoFn: func(target *model.AircraftModel) error {
+			return mutateModelForCandidate(target, cand)
+		},
+		UndoFn: func(target *model.AircraftModel) error {
+			if origSnapshot == nil {
+				return fmt.Errorf("evo: missing undo snapshot")
+			}
+			restored, err := origSnapshot.Clone()
+			if err != nil {
+				return err
+			}
+			*target = *restored
+			return nil
+		},
+	}
+}
+
+func changedPathsForPart(part PartKind) []string {
+	switch part {
+	case PartAirfoilCST:
+		return []string{"geometry.wings.main_wing.sections.airfoil"}
+	case PartWingPlanform:
+		return []string{"geometry.wings.main_wing", "ref"}
+	case PartWingboxRibTopology:
+		return []string{"structure", "meta.tags"}
+	case PartStealthChineTail:
+		return []string{"geometry.wings.vtail"}
+	case PartSDuctNozzle:
+		return []string{"geometry.nacelles"}
+	default:
+		return []string{"geometry"}
+	}
+}
+
+func mutateModelForCandidate(m *model.AircraftModel, cand Candidate) error {
+	if m == nil {
+		return fmt.Errorf("evo: nil AircraftModel")
+	}
+	switch cand.Part {
+	case PartAirfoilCST:
+		if len(cand.Genome) < 4 || len(cand.Genome)%2 != 0 {
+			return fmt.Errorf("evo: invalid CST genome length %d", len(cand.Genome))
+		}
+		half := len(cand.Genome) / 2
+		upper := append([]float64(nil), cand.Genome[:half]...)
+		lower := append([]float64(nil), cand.Genome[half:]...)
+		idx := findWingByRoles(m, "main_wing", "wing")
+		if idx < 0 {
+			return fmt.Errorf("evo: no main_wing found in model")
+		}
+		for si := range m.Geometry.Wings[idx].Sections {
+			m.Geometry.Wings[idx].Sections[si].Airfoil = model.AirfoilSpec{
+				Type:     "cst",
+				Code:     fmt.Sprintf("EVO-CST-%s", cand.ID),
+				UpperCST: upper,
+				LowerCST: lower,
+				TEGap:    0.002,
+			}
+		}
+		return nil
+
+	case PartWingPlanform:
+		// Genome: [halfSpanM, sweepRad, taper, twistTipRad, dihedralRad]
+		if len(cand.Genome) < 5 {
+			return fmt.Errorf("evo: invalid wing planform genome length %d", len(cand.Genome))
+		}
+		idx := findWingByRoles(m, "main_wing", "wing")
+		if idx < 0 {
+			return fmt.Errorf("evo: no main_wing found in model")
+		}
+		w := &m.Geometry.Wings[idx]
+		if len(w.Sections) < 2 {
+			return fmt.Errorf("evo: main_wing needs at least 2 sections")
+		}
+		halfSpan := cand.Genome[0]
+		sweepRad := cand.Genome[1]
+		taper := cand.Genome[2]
+		twistTip := cand.Genome[3]
+		dihedral := cand.Genome[4]
+
+		rootChord := w.Sections[0].Chord
+		if rootChord <= 0 {
+			rootChord = 3.0
+		}
+		tipChord := rootChord * taper
+		last := len(w.Sections) - 1
+		for i := 1; i <= last; i++ {
+			eta := float64(i) / float64(last)
+			w.Sections[i].SpanY = halfSpan * eta
+			w.Sections[i].Chord = rootChord + (tipChord-rootChord)*eta
+			w.Sections[i].SweepRad = sweepRad
+			w.Sections[i].TwistRad = twistTip * eta
+			w.Sections[i].Dihedral = dihedral
+		}
+		w.Sections[0].Dihedral = dihedral
+
+		// Recompute ReferenceGeom SRef, BRef, CRef
+		sHalf := 0.5 * (rootChord + tipChord) * halfSpan
+		if w.Symmetric {
+			m.Ref.SRef = 2.0 * sHalf
+			m.Ref.BRef = 2.0 * halfSpan
+		} else {
+			m.Ref.SRef = sHalf
+			m.Ref.BRef = halfSpan
+		}
+		m.Ref.CRef = (2.0 / 3.0) * rootChord * (1.0 + taper + taper*taper) / math.Max(1e-6, 1.0+taper)
+		return nil
+
+	case PartWingboxRibTopology:
+		if cand.Topology != nil {
+			// Record mass reduction & topology tag on model metadata
+			tag := fmt.Sprintf("simp_rib_mass_red_%.1fpct", cand.Topology.MassReductionPct)
+			m.Meta.Tags = appendUniqueTag(m.Meta.Tags, tag)
+		}
+		return nil
+
+	case PartStealthChineTail:
+		// Genome: [cantDeg, leSweepDeg, teSweepDeg]
+		if len(cand.Genome) < 3 {
+			return fmt.Errorf("evo: invalid stealth tail genome length %d", len(cand.Genome))
+		}
+		cantRad := cand.Genome[0] * math.Pi / 180.0
+		leSweepRad := cand.Genome[1] * math.Pi / 180.0
+		teSweepRad := cand.Genome[2] * math.Pi / 180.0
+
+		idx := findWingByRoles(m, "vtail", "vstab")
+		if idx < 0 {
+			// Add a canted twin V-tail if the baseline had none
+			m.Geometry.Wings = append(m.Geometry.Wings, model.WingSpec{
+				ID:        "evo_vtail",
+				Name:      "Evolved Canted V-Tail",
+				Role:      "vtail",
+				Symmetric: true,
+				OriginCAD: math3d.Vec3{X: 11.0, Y: 0.6, Z: 0.3},
+				Sections: []model.WingSection{
+					{SpanY: 0.0, Chord: 2.2, SweepRad: leSweepRad, Dihedral: math.Pi/2 - cantRad, SweepFrac: 0.0, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.05}},
+					{SpanY: 1.8, Chord: 1.0, SweepRad: leSweepRad, Dihedral: math.Pi/2 - cantRad, SweepFrac: 0.0, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.04}},
+				},
+			})
+			return nil
+		}
+		w := &m.Geometry.Wings[idx]
+		w.Role = "vtail"
+		w.Symmetric = true
+		dihedral := math.Pi/2.0 - cantRad
+		if len(w.Sections) >= 2 {
+			dy := math.Max(0.5, math.Abs(w.Sections[len(w.Sections)-1].SpanY-w.Sections[0].SpanY))
+			rootC := math.Max(0.8, w.Sections[0].Chord)
+			// Choose tip chord so TE sweep matches teSweepRad
+			tipC := rootC + dy*(math.Tan(teSweepRad)-math.Tan(leSweepRad))
+			tipC = math.Max(0.35*rootC, math.Min(0.95*rootC, tipC))
+			w.Sections[0].Dihedral = dihedral
+			w.Sections[0].SweepFrac = 0.0
+			w.Sections[0].SweepRad = leSweepRad
+			last := len(w.Sections) - 1
+			w.Sections[last].Chord = tipC
+			w.Sections[last].Dihedral = dihedral
+			w.Sections[last].SweepFrac = 0.0
+			w.Sections[last].SweepRad = leSweepRad
+		}
+		return nil
+
+	case PartSDuctNozzle:
+		// Genome: [sDuctOffsetRatio, sDuctLengthRatio, nozzleAspectRatio]
+		if len(cand.Genome) < 3 {
+			return fmt.Errorf("evo: invalid sduct/nozzle genome length %d", len(cand.Genome))
+		}
+		lengthRatio := cand.Genome[1]
+		if len(m.Geometry.Nacelles) == 0 {
+			m.Geometry.Nacelles = append(m.Geometry.Nacelles, model.NacelleSpec{
+				ID:         "evo_nacelle",
+				Name:       "Evolved S-Duct & 2D Stealth Nozzle",
+				OriginCAD:  math3d.Vec3{X: 4.5, Y: 0.7, Z: -0.1},
+				Length:     lengthRatio * 0.9,
+				InletDia:   0.85,
+				MaxDia:     1.05,
+				ExitDia:    0.78,
+				InletType:  "dsi",
+				NozzleType: "tvc_2d",
+				Symmetric:  true,
+			})
+		} else {
+			for i := range m.Geometry.Nacelles {
+				m.Geometry.Nacelles[i].InletType = "dsi"
+				m.Geometry.Nacelles[i].NozzleType = "tvc_2d"
+				d := math.Max(0.5, m.Geometry.Nacelles[i].InletDia)
+				m.Geometry.Nacelles[i].Length = lengthRatio * d
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("evo: unsupported PartKind %q", cand.Part)
+}
+
+func findWingByRoles(m *model.AircraftModel, roles ...string) int {
+	for _, role := range roles {
+		for i, w := range m.Geometry.Wings {
+			if w.Role == role {
+				return i
+			}
+		}
+	}
+	if len(m.Geometry.Wings) > 0 {
+		return 0
+	}
+	return -1
+}
+
+func appendUniqueTag(tags []string, tag string) []string {
+	for _, t := range tags {
+		if t == tag {
+			return tags
+		}
+	}
+	return append(tags, tag)
+}
