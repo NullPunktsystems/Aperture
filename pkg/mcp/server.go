@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -455,9 +456,14 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 	// Built-in Wave 1 handlers for geometry inspection/mutation, MDAO, and cached provenance.
 	switch desc.Name {
 	case "aircraft_inspect":
+		hwCount := 0
+		if hcp, ok := s.backend.(interface{ HardwareCount() int }); ok {
+			hwCount = hcp.HardwareCount()
+		}
 		res, _ := TextResult(map[string]any{
-			"revision_id": rev,
-			"name":        cur.Meta.Name,
+			"revision_id":    rev,
+			"name":           cur.Meta.Name,
+			"hardware_count": hwCount,
 			"reference": map[string]any{
 				"s_ref_m2":       cur.Ref.SRef,
 				"b_ref_m":        cur.Ref.BRef,
@@ -554,22 +560,21 @@ func (s *Server) handleWingUpsert(ctx context.Context, cur *model.AircraftModel,
 	if symStr, ok := args["symmetry"].(string); ok && symStr == "none" {
 		sym = false
 	}
-	incDeg, _ := args["incidence_deg"].(float64)
-	orig := math3d.Vec3{}
-	if arr, ok := args["origin_cad_m"].([]any); ok && len(arr) == 3 {
-		orig.X, _ = arr[0].(float64)
-		orig.Y, _ = arr[1].(float64)
-		orig.Z, _ = arr[2].(float64)
+	incDeg := extractFloat(args["incidence_deg"])
+	orig := extractVec3(args["origin_cad_m"])
+	recomputeRef := true
+	if v, ok := args["recompute_ref"].(bool); ok {
+		recomputeRef = v
 	}
 	var secs []model.WingSection
 	if rawSecs, ok := args["sections"].([]any); ok {
 		for _, item := range rawSecs {
 			sm, _ := item.(map[string]any)
-			spanM, _ := sm["span_m"].(float64)
-			chordM, _ := sm["chord_m"].(float64)
-			sweepDeg, _ := sm["sweep_le_deg"].(float64)
-			dihDeg, _ := sm["dihedral_deg"].(float64)
-			twistDeg, _ := sm["twist_deg"].(float64)
+			spanM := extractFloat(sm["span_m"])
+			chordM := extractFloat(sm["chord_m"])
+			sweepDeg := extractFloat(sm["sweep_le_deg"])
+			dihDeg := extractFloat(sm["dihedral_deg"])
+			twistDeg := extractFloat(sm["twist_deg"])
 			afID, _ := sm["airfoil_id"].(string)
 			secs = append(secs, model.WingSection{
 				SpanY:    spanM,
@@ -595,13 +600,20 @@ func (s *Server) handleWingUpsert(ctx context.Context, cur *model.AircraftModel,
 		Desc:  "Upsert wing " + id,
 		Paths: []string{"geometry.wings[" + id + "]"},
 		DoFn: func(m *model.AircraftModel) error {
+			replaced := false
 			for i := range m.Geometry.Wings {
 				if m.Geometry.Wings[i].ID == id {
 					m.Geometry.Wings[i] = spec
-					return nil
+					replaced = true
+					break
 				}
 			}
-			m.Geometry.Wings = append(m.Geometry.Wings, spec)
+			if !replaced {
+				m.Geometry.Wings = append(m.Geometry.Wings, spec)
+			}
+			if recomputeRef {
+				RecomputeReferenceGeom(m)
+			}
 			return nil
 		},
 	}
@@ -611,11 +623,205 @@ func (s *Server) handleWingUpsert(ctx context.Context, cur *model.AircraftModel,
 	}
 	s.notifyResourceUpdated("aperture://project/model")
 	res, _ := TextResult(map[string]any{
-		"revision_id":  next.Revision,
-		"component_id": id,
+		"revision_id":   next.Revision,
+		"component_id":  id,
 		"section_count": len(secs),
+		"reference": map[string]any{
+			"s_ref_m2":       next.Ref.SRef,
+			"b_ref_m":        next.Ref.BRef,
+			"mac_m":          next.Ref.CRef,
+			"moment_ref_cad": []float64{next.Ref.MRCCAD.X, next.Ref.MRCCAD.Y, next.Ref.MRCCAD.Z},
+		},
 	})
 	return res
+}
+
+// RecomputeReferenceGeom updates m.Ref (SRef, BRef, CRef/MAC, MRCCAD at 25% MAC)
+// from the primary lifting wing, falling back to the primary fuselage midpoint for
+// MRCCAD when no lifting wing is present.
+func RecomputeReferenceGeom(m *model.AircraftModel) {
+	if m == nil {
+		return
+	}
+	type wingMetrics struct {
+		area  float64
+		span  float64
+		mac   float64
+		macLE math3d.Vec3
+		isMain bool
+		isVStab bool
+	}
+	computeWing := func(w model.WingSpec) (wingMetrics, bool) {
+		if len(w.Sections) < 2 {
+			return wingMetrics{}, false
+		}
+		var halfArea, macNum, macXNum, macYNum, macZNum float64
+		curLE := w.OriginCAD
+		prevLE := curLE
+		for i, sec := range w.Sections {
+			sinD, cosD := math.Sincos(sec.Dihedral)
+			if i == 0 {
+				curLE = math3d.Vec3{
+					X: w.OriginCAD.X,
+					Y: w.OriginCAD.Y + sec.SpanY*cosD,
+					Z: w.OriginCAD.Z + sec.SpanY*sinD,
+				}
+				prevLE = curLE
+				continue
+			}
+			prev := w.Sections[i-1]
+			ds := sec.SpanY - prev.SpanY
+			sweepFrac := sec.SweepFrac
+			if sweepFrac == 0 {
+				sweepFrac = 0.25
+			}
+			dxLE := ds*math.Tan(sec.SweepRad) + sweepFrac*(prev.Chord-sec.Chord)
+			curLE = math3d.Vec3{
+				X: prevLE.X + dxLE,
+				Y: prevLE.Y + ds*cosD,
+				Z: prevLE.Z + ds*sinD,
+			}
+			dy := math.Abs(ds)
+			if dy > 1e-12 && prev.Chord > 1e-12 {
+				c0, c1 := prev.Chord, sec.Chord
+				segArea := 0.5 * (c0 + c1) * dy
+				lam := c1 / c0
+				segMAC := (2.0 / 3.0) * c0 * (1.0 + lam + lam*lam) / (1.0 + lam)
+				etaMAC := (1.0 + 2.0*lam) / (3.0 * (1.0 + lam))
+				leMAC := prevLE.Lerp(curLE, etaMAC)
+				halfArea += segArea
+				macNum += segArea * segMAC
+				macXNum += segArea * leMAC.X
+				macYNum += segArea * leMAC.Y
+				macZNum += segArea * leMAC.Z
+			}
+			prevLE = curLE
+		}
+		if halfArea <= 1e-9 {
+			return wingMetrics{}, false
+		}
+		mult := 1.0
+		if w.Symmetric {
+			mult = 2.0
+		}
+		halfSpan := math.Abs(w.Sections[len(w.Sections)-1].SpanY - w.Sections[0].SpanY)
+		macLE := math3d.Vec3{
+			X: macXNum / halfArea,
+			Y: macYNum / halfArea,
+			Z: macZNum / halfArea,
+		}
+		if w.Symmetric {
+			macLE.Y = 0
+		}
+		roleLower := strings.ToLower(strings.TrimSpace(w.Role))
+		return wingMetrics{
+			area:    halfArea * mult,
+			span:    halfSpan * mult,
+			mac:     macNum / halfArea,
+			macLE:   macLE,
+			isMain:  roleLower == "main_wing",
+			isVStab: roleLower == "vstab",
+		}, true
+	}
+
+	var best wingMetrics
+	found := false
+	for _, w := range m.Geometry.Wings {
+		wm, ok := computeWing(w)
+		if !ok {
+			continue
+		}
+		if !found {
+			best = wm
+			found = true
+			continue
+		}
+		// Prefer main_wing over other roles, and non-vstab over vstab; break ties by area.
+		if wm.isMain != best.isMain {
+			if wm.isMain {
+				best = wm
+			}
+			continue
+		}
+		if wm.isVStab != best.isVStab {
+			if !wm.isVStab {
+				best = wm
+			}
+			continue
+		}
+		if wm.area > best.area {
+			best = wm
+		}
+	}
+
+	if found && best.area > 1e-6 && best.span > 1e-6 && best.mac > 1e-6 {
+		m.Ref.SRef = best.area
+		m.Ref.BRef = best.span
+		m.Ref.CRef = best.mac
+		m.Ref.MRCCAD = math3d.Vec3{
+			X: best.macLE.X + 0.25*best.mac,
+			Y: best.macLE.Y,
+			Z: best.macLE.Z,
+		}
+		return
+	}
+
+	// Fuselage midpoint fallback when no lifting wing exists.
+	var bestFuse *model.FuselageSpec
+	bestLen := -1.0
+	for i := range m.Geometry.Fuselages {
+		f := &m.Geometry.Fuselages[i]
+		if len(f.Sections) < 2 {
+			continue
+		}
+		l := math.Abs(f.Sections[len(f.Sections)-1].StationX - f.Sections[0].StationX)
+		if l > bestLen {
+			bestLen = l
+			bestFuse = f
+		}
+	}
+	if bestFuse != nil && bestLen > 1e-6 {
+		s0 := bestFuse.Sections[0]
+		s1 := bestFuse.Sections[len(bestFuse.Sections)-1]
+		m.Ref.MRCCAD = math3d.Vec3{
+			X: bestFuse.OriginCAD.X + 0.5*(s0.StationX+s1.StationX),
+			Y: bestFuse.OriginCAD.Y,
+			Z: bestFuse.OriginCAD.Z + 0.5*(s0.CenterZ+s1.CenterZ),
+		}
+	}
+}
+
+func extractFloat(v any) float64 {
+	switch x := v.(type) {
+	case float64:
+		return x
+	case float32:
+		return float64(x)
+	case int:
+		return float64(x)
+	case int64:
+		return float64(x)
+	default:
+		return 0
+	}
+}
+
+func extractVec3(v any) math3d.Vec3 {
+	switch arr := v.(type) {
+	case []any:
+		if len(arr) >= 3 {
+			return math3d.Vec3{
+				X: extractFloat(arr[0]),
+				Y: extractFloat(arr[1]),
+				Z: extractFloat(arr[2]),
+			}
+		}
+	case []float64:
+		if len(arr) >= 3 {
+			return math3d.Vec3{X: arr[0], Y: arr[1], Z: arr[2]}
+		}
+	}
+	return math3d.Vec3{}
 }
 
 func (s *Server) handleOptimizeRun(ctx context.Context, cur *model.AircraftModel, args map[string]any, progressToken any) *CallToolResult {

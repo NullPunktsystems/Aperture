@@ -417,3 +417,29 @@ func TestSecurityCVESwarm2026005(t *testing.T) {
 		}
 	}
 }
+
+func TestHardwareLayoutClearAndTotalThrustN(t *testing.T) {
+	t.Parallel()
+
+	layout := &hardware.HardwareLayout{FuelFraction: 1.0}
+	if _, err := layout.AddFromCatalog("f135_pw_100", "eng_center", math3d.Vec3{X: 13.0, Y: 0.0, Z: 0.0}, false); err != nil {
+		t.Fatalf("AddFromCatalog f135_pw_100: %v", err)
+	}
+	singleN := layout.TotalThrustN()
+	if singleN < 180_000.0 || singleN > 205_000.0 {
+		t.Errorf("single F135 TotalThrustN = %.1f, want ~191300 N", singleN)
+	}
+
+	layout.Clear()
+	if len(layout.Items) != 0 || layout.TotalThrustN() != 0 {
+		t.Fatalf("after Clear: len=%d thrust=%.1f, want 0/0", len(layout.Items), layout.TotalThrustN())
+	}
+
+	if _, err := layout.AddFromCatalog("f119_pw_100", "eng_twin", math3d.Vec3{X: 14.0, Y: 0.65, Z: 0.0}, true); err != nil {
+		t.Fatalf("AddFromCatalog f119_pw_100: %v", err)
+	}
+	twinN := layout.TotalThrustN()
+	if twinN < 300_000.0 || twinN > 330_000.0 {
+		t.Errorf("symmetric twin F119 TotalThrustN = %.1f, want ~312000 N", twinN)
+	}
+}

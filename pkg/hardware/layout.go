@@ -151,6 +151,29 @@ func (l *HardwareLayout) Remove(id string) bool {
 	return false
 }
 
+// Clear removes all placed items from the layout.
+func (l *HardwareLayout) Clear() {
+	if l == nil {
+		return
+	}
+	l.Items = []HardwareItem{}
+}
+
+// TotalThrustN returns the summed sea-level static thrust (N) across all placed
+// propulsion hardware items, accounting for symmetric twins.
+func (l *HardwareLayout) TotalThrustN() float64 {
+	if l == nil {
+		return 0
+	}
+	var total float64
+	for _, it := range l.Items {
+		if !math.IsNaN(it.ThrustSLkN) && !math.IsInf(it.ThrustSLkN, 0) && it.ThrustSLkN > 0 {
+			total += it.ThrustSLkN * 1000.0 * float64(it.InstanceCount())
+		}
+	}
+	return total
+}
+
 // Move translates the HardwareItem with the given ID by delta in CAD coordinates.
 func (l *HardwareLayout) Move(id string, delta math3d.Vec3) bool {
 	if l == nil {
