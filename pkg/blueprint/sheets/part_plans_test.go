@@ -671,3 +671,119 @@ func TestBlueprintVisualFixes_X47SForwardSweptInterceptor(t *testing.T) {
 		t.Errorf("expected multi-stage aerospace silhouette polyline (>=12 vertices) for turbofan engine")
 	}
 }
+
+func TestBlueprintDensityAndISO128Fixes(t *testing.T) {
+	t.Parallel()
+
+	m, hw := buildTestFighterAndHardware()
+	hw.Items = append(hw.Items,
+		hardware.HardwareItem{
+			ID: "RADAR_AESA", Name: "AN/APG-81 AESA Radar", Category: hardware.CategoryAvionics,
+			Mount: hardware.MountInternal, PositionCAD: math3d.Vec3{X: 1.5, Y: 0, Z: 0},
+			LengthM: 0.9, WidthM: 0.72, HeightM: 0.72, DryMassKg: 145,
+		},
+		hardware.HardwareItem{
+			ID: "IWB_MAIN", Name: "Ventral Internal Weapons Bay", Category: hardware.CategoryWeapons,
+			Mount: hardware.MountInternal, PositionCAD: math3d.Vec3{X: 7.5, Y: 0, Z: -0.4},
+			LengthM: 4.2, WidthM: 1.2, HeightM: 0.55, DryMassKg: 180,
+		},
+		hardware.HardwareItem{
+			ID: "MLG_STRUT", Name: "Main Landing Gear Strut", Category: hardware.CategoryGear,
+			Mount: hardware.MountInternal, PositionCAD: math3d.Vec3{X: 8.2, Y: 0.9, Z: -0.5},
+			LengthM: 1.4, WidthM: 0.45, HeightM: 0.95, DryMassKg: 130,
+		},
+		hardware.HardwareItem{
+			ID: "EHA_FLAPERON", Name: "Flaperon EHA Servo Actuator", Category: hardware.CategoryAvionics,
+			Mount: hardware.MountInternal, PositionCAD: math3d.Vec3{X: 8.8, Y: 1.6, Z: 0.0},
+			LengthM: 0.65, WidthM: 0.18, HeightM: 0.18, DryMassKg: 14,
+		},
+	)
+
+	cfg := sheets.SheetConfig{
+		Format:        standards.FormatISOA1,
+		Units:         standards.UnitsMM,
+		Projection:    standards.ProjectionThirdAngle,
+		ReleaseStatus: standards.ReleaseProduction,
+		Hardware:      hw,
+	}
+
+	// 1. Sheet 1 GA checks: Aft View, rich callouts, ISO 128 section cut placement, 0 overlaps.
+	ga := sheets.GenerateAllSets(m, cfg, []flatpattern.FlatPattern{}, composite.PlyBook{})[0]
+	assertFiniteSheet(t, ga)
+	if overlaps := ga.CountTextOverlaps(); overlaps != 0 {
+		t.Errorf("GA sheet has %d non-chrome text overlaps, want 0", overlaps)
+	}
+	gaText := collectSheetText(ga)
+	for _, want := range []string{
+		"FRONT VIEW (BL / WL)",
+		"AFT VIEW (NOZZLES / BL-WL)",
+		"PITOT & AOA PROBE",
+		"RADOME HINGE / AESA",
+		"ACES II COCKPIT & HUD",
+		"EOTS CHIN WINDOW",
+		"VENTRAL IWB DOOR",
+		"2D/PETAL EXHAUST NOZZLE",
+	} {
+		if !strings.Contains(gaText, want) {
+			t.Errorf("GA sheet missing expected aerospace detail/callout %q", want)
+		}
+	}
+
+	// Verify ISO 128 section cut placement: 1..6 strictly in lower Side Elevation, A..C strictly in upper Top Planform.
+	_, y0, _, y1 := ga.Spec.PrintableRect()
+	midSheetY := y0 + 0.43*(y1-y0)
+	for _, txt := range ga.Texts {
+		if txt.Layer != standards.LayerSectionCut {
+			continue
+		}
+		switch txt.Content {
+		case "1", "2", "3", "4", "5", "6":
+			if txt.Pos.Y >= midSheetY {
+				t.Errorf("section cut label %q at Y=%.1f should be on Side Elevation (< %.1f), not Top Planform", txt.Content, txt.Pos.Y, midSheetY)
+			}
+		case "A", "B", "C":
+			if txt.Pos.Y < midSheetY {
+				t.Errorf("wing airfoil cut label %q at Y=%.1f should be on Top Planform (>= %.1f)", txt.Content, txt.Pos.Y, midSheetY)
+			}
+		}
+	}
+
+	// 2. Per-part ISO sheets checks: zero overlaps, enlarged wing with spanwise wing-box + lightening holes,
+	// engine ISO flange 45 DEG + PCD bolt circle, and all new hardware silhouettes finite.
+	parts, err := sheets.GeneratePartPlans(m, hw, cfg)
+	if err != nil {
+		t.Fatalf("GeneratePartPlans: %v", err)
+	}
+	for _, doc := range parts {
+		assertFiniteSheet(t, doc)
+		if overlaps := doc.CountTextOverlaps(); overlaps != 0 {
+			t.Errorf("part sheet %s has %d non-chrome text overlaps, want 0", doc.SheetID, overlaps)
+		}
+	}
+
+	wingDoc := parts[2] // MAIN_WING
+	wingText := collectSheetText(wingDoc)
+	if !strings.Contains(wingText, "FRONT SPANWISE WING-BOX SECTION") {
+		t.Errorf("wing part plan missing FRONT SPANWISE WING-BOX SECTION")
+	}
+	if len(wingDoc.Circles) < 9 {
+		t.Errorf("expected >= 9 CNC lightening hole circles across root/mid/tip ribs, got %d", len(wingDoc.Circles))
+	}
+
+	// Find engine ISO sheet and verify 45 DEG angular bolt-circle flange section A-A.
+	foundEngineFlange := false
+	for _, doc := range parts {
+		txt := collectSheetText(doc)
+		if strings.Contains(txt, "F110-GE-129") {
+			foundEngineFlange = true
+			for _, tok := range []string{"45 DEG", "4x M10 MOUNT HOLES / PCD", "SECTION A-A"} {
+				if !strings.Contains(txt, tok) {
+					t.Errorf("engine ISO sheet missing %q", tok)
+				}
+			}
+		}
+	}
+	if !foundEngineFlange {
+		t.Errorf("did not find F110-GE-129 engine ISO part sheet")
+	}
+}

@@ -36,7 +36,7 @@ func ExportSVG(doc *SheetDocument) ([]byte, error) {
 	w, h := doc.Spec.WidthMM, doc.Spec.HeightMM
 	var b bytes.Buffer
 	fmt.Fprintf(&b, `<?xml version="1.0" encoding="UTF-8"?>`+"\n")
-	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%.2fmm" height="%.2fmm" viewBox="0 0 %.3f %.3f">`+"\n", w, h, w, h)
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%.2fmm" height="%.2fmm" viewBox="0 0 %.3f %.3f" shape-rendering="geometricPrecision" text-rendering="geometricPrecision">`+"\n", w, h, w, h)
 	fmt.Fprintf(&b, `<metadata><aperture sheet="%s" rev="%s" prov="%s"/></metadata>`+"\n",
 		xmlEscape(doc.SheetID), xmlEscape(doc.TitleBlock.RevisionID), xmlEscape(doc.TitleBlock.ProvenanceHash))
 	fmt.Fprintf(&b, `<rect x="0" y="0" width="%.3f" height="%.3f" fill="#FFFFFF"/>`+"\n", w, h)
@@ -205,7 +205,7 @@ func writeSVGLayer(b *bytes.Buffer, doc *SheetDocument, st standards.LayerStyle,
 		if math.Abs(rotDeg) > 1e-6 {
 			transformAttr = fmt.Sprintf(` transform="rotate(%.2f %.3f %.3f)"`, -rotDeg, tx, ty)
 		}
-		fmt.Fprintf(b, `    <text x="%.3f" y="%.3f"%s font-family="monospace" font-size="%.2f" fill="%s" stroke="none" text-anchor="%s">%s</text>`+"\n",
+		fmt.Fprintf(b, `    <text x="%.3f" y="%.3f"%s font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="%.2f" fill="%s" stroke="none" text-anchor="%s" text-rendering="geometricPrecision">%s</text>`+"\n",
 			tx, ty, transformAttr, t.HeightMM, st.PrintHex, anchor, xmlEscape(t.Content))
 	}
 	b.WriteString("  </g>\n")
