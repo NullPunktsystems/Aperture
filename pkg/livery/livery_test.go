@@ -219,3 +219,40 @@ func TestSwrast3DRenderWithLiveryAndCustomLogo(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveMaterialDoesNotPaintCanopyOnFuselageSkin(t *testing.T) {
+	liv, ok := livery.PresetByID("have_glass_v")
+	if !ok {
+		t.Fatal("have_glass_v preset not found")
+	}
+	bbox := math3d.BBox3{
+		Min: math3d.Vec3{X: 0, Y: -2, Z: -1},
+		Max: math3d.Vec3{X: 20, Y: 2, Z: 1},
+	}
+	// Dorsal fuselage point at xFrac=0.25 must stay fuselage RAM/paint, never canopy gold.
+	fusMat := livery.ResolveMaterial(
+		&liv,
+		"chined_fuselage",
+		math3d.Vec3{X: 5.0, Y: 0.0, Z: 0.7},
+		math3d.Vec3{X: 0, Y: 0, Z: 1},
+		bbox,
+	)
+	if fusMat.ID == "ito_gold_canopy" || fusMat.ID == "canopy_glass" {
+		t.Fatalf("fuselage skin at xFrac=0.25 must not receive canopy material, got %q", fusMat.ID)
+	}
+	if fusMat.ID != liv.ComponentMaterials["fuselage"] {
+		t.Fatalf("fuselage skin at xFrac=0.25 got %q, want %q", fusMat.ID, liv.ComponentMaterials["fuselage"])
+	}
+
+	// Real canopy component receives ITO gold canopy material.
+	canopyMat := livery.ResolveMaterial(
+		&liv,
+		"canopy",
+		math3d.Vec3{X: 5.0, Y: 0.0, Z: 0.9},
+		math3d.Vec3{X: 0, Y: 0, Z: 1},
+		bbox,
+	)
+	if canopyMat.ID != liv.ComponentMaterials["canopy"] {
+		t.Fatalf("canopy component got %q, want %q", canopyMat.ID, liv.ComponentMaterials["canopy"])
+	}
+}
