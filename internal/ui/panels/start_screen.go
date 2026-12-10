@@ -974,7 +974,7 @@ func (s *StartScreen) layoutLocalEmptyState(gtx layout.Context, th *theme.Theme,
 		})
 		call := macro.Stop()
 		box := image.Rect(0, 0, maxW, dims.Size.Y)
-		rr := clip.UniformRRect(box, gtx.Dp(unit.Dp(3)))
+		rr := clip.UniformRRect(box, gtx.Dp(unit.Dp(2)))
 		paint.FillShape(cgtx.Ops, th.Pal.BgPanel, rr.Op(cgtx.Ops))
 		paint.FillShape(cgtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(cgtx.Ops), Width: 1}.Op())
 		call.Add(cgtx.Ops)
@@ -2649,53 +2649,7 @@ func industrialSegment(
 }
 
 func industrialBadge(gtx layout.Context, th *theme.Theme, text string, tone components.Tone) layout.Dimensions {
-	bg, fg := components.ToneColors(th, tone)
-	if th.Dark {
-		switch tone {
-		case components.ToneCritical:
-			bg = color.NRGBA{R: 0x5C, G: 0x1D, B: 0x1D, A: 0xFF}
-			fg = color.NRGBA{R: 0xFC, G: 0xA5, B: 0xA5, A: 0xFF}
-		case components.ToneCaution:
-			bg = color.NRGBA{R: 0x52, G: 0x3D, B: 0x16, A: 0xFF}
-			fg = color.NRGBA{R: 0xFA, G: 0xD8, B: 0x82, A: 0xFF}
-		case components.ToneNominal:
-			bg = color.NRGBA{R: 0x1A, G: 0x45, B: 0x2D, A: 0xFF}
-			fg = color.NRGBA{R: 0x86, G: 0xE6, B: 0xAD, A: 0xFF}
-		case components.ToneAccent:
-			bg = color.NRGBA{R: 0x1D, G: 0x3A, B: 0x62, A: 0xFF}
-			fg = color.NRGBA{R: 0x9C, G: 0xC8, B: 0xFF, A: 0xFF}
-		}
-	} else {
-		switch tone {
-		case components.ToneCritical:
-			bg = color.NRGBA{R: 0xFE, G: 0xE2, B: 0xE2, A: 0xFF}
-			fg = color.NRGBA{R: 0x99, G: 0x1B, B: 0x1B, A: 0xFF}
-		case components.ToneCaution:
-			bg = color.NRGBA{R: 0xFE, G: 0xF3, B: 0xC7, A: 0xFF}
-			fg = color.NRGBA{R: 0x92, G: 0x40, B: 0x0E, A: 0xFF}
-		case components.ToneNominal:
-			bg = color.NRGBA{R: 0xDC, G: 0xFC, B: 0xE7, A: 0xFF}
-			fg = color.NRGBA{R: 0x16, G: 0x65, B: 0x34, A: 0xFF}
-		case components.ToneAccent:
-			bg = color.NRGBA{R: 0xDB, G: 0xEA, B: 0xFE, A: 0xFF}
-			fg = color.NRGBA{R: 0x1E, G: 0x40, B: 0xAF, A: 0xFF}
-		}
-	}
-
-	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		lbl := material.Body2(th.Mat, text)
-		lbl.TextSize = unit.Sp(12)
-		lbl.Font.Weight = font.SemiBold
-		lbl.MaxLines = 1
-		lbl.Color = fg
-		return lbl.Layout(gtx)
-	})
-	call := macro.Stop()
-	rect := image.Rect(0, 0, dims.Size.X, dims.Size.Y)
-	paint.FillShape(gtx.Ops, bg, clip.UniformRRect(rect, gtx.Dp(unit.Dp(2))).Op(gtx.Ops))
-	call.Add(gtx.Ops)
-	return dims
+	return components.Badge(gtx, th, text, tone)
 }
 
 func computeColWidths(totalW int, weights []float32) []int {
@@ -2823,34 +2777,10 @@ func layoutStrengthBar(gtx layout.Context, th *theme.Theme, score int, label str
 }
 
 func statusBanner(gtx layout.Context, th *theme.Theme, text string, tone components.Tone) layout.Dimensions {
-	bg, fg := components.ToneColors(th, tone)
-	borderCol := fg
-	if th.Dark {
-		switch tone {
-		case components.ToneCritical:
-			bg = color.NRGBA{R: 0x52, G: 0x1B, B: 0x1B, A: 0xFF}
-			fg = color.NRGBA{R: 0xFE, G: 0xCA, B: 0xCA, A: 0xFF}
-			borderCol = color.NRGBA{R: 0xDC, G: 0x52, B: 0x52, A: 0xFF}
-		case components.ToneAccent:
-			bg = color.NRGBA{R: 0x1D, G: 0x35, B: 0x57, A: 0xFF}
-			fg = color.NRGBA{R: 0xBF, G: 0xDB, B: 0xFE, A: 0xFF}
-			borderCol = th.Pal.AccentPrimary
-		case components.ToneNominal:
-			bg = color.NRGBA{R: 0x16, G: 0x3B, B: 0x26, A: 0xFF}
-			fg = color.NRGBA{R: 0xBB, G: 0xF7, B: 0xD0, A: 0xFF}
-			borderCol = th.Pal.StatusNominal
-		}
-	} else {
-		switch tone {
-		case components.ToneCritical:
-			bg = color.NRGBA{R: 0xFE, G: 0xE2, B: 0xE2, A: 0xFF}
-			fg = color.NRGBA{R: 0x99, G: 0x1B, B: 0x1B, A: 0xFF}
-			borderCol = color.NRGBA{R: 0xDC, G: 0x26, B: 0x26, A: 0xFF}
-		}
-	}
+	bg, borderCol, accent, fg := components.IndustrialToneStyle(th, tone)
 	rad := gtx.Dp(unit.Dp(2))
 	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(10), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		lbl := material.Body2(th.Mat, text)
 		lbl.TextSize = unit.Sp(12.5)
 		lbl.Font.Weight = font.Medium
@@ -2862,6 +2792,10 @@ func statusBanner(gtx layout.Context, th *theme.Theme, text string, tone compone
 	rect := image.Rect(0, 0, max(dims.Size.X, gtx.Constraints.Max.X), dims.Size.Y)
 	rr := clip.UniformRRect(rect, rad)
 	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+	if accent.A > 0 && rect.Dy() > 2 {
+		barW := max(3, gtx.Dp(unit.Dp(3)))
+		paint.FillShape(gtx.Ops, accent, clip.Rect{Min: image.Pt(1, 1), Max: image.Pt(1+barW, rect.Max.Y-1)}.Op())
+	}
 	paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: rect.Max}

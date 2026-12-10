@@ -1108,47 +1108,7 @@ func DenseGridTable(gtx layout.Context, th *theme.Theme, headers []string, weigh
 				return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min = image.Point{}
 					if cell.IsBadge {
-						bgCol, fgCol := ToneColors(th, cell.Tone)
-						if th.Dark {
-							// Raise dark-mode badge text luminance for crisp WCAG AA+ legibility
-							switch cell.Tone {
-							case ToneCritical:
-								bgCol = color.NRGBA{R: 0x5C, G: 0x1D, B: 0x1D, A: 0xFF}
-								fgCol = color.NRGBA{R: 0xFC, G: 0xA5, B: 0xA5, A: 0xFF}
-							case ToneCaution:
-								bgCol = color.NRGBA{R: 0x52, G: 0x3D, B: 0x16, A: 0xFF}
-								fgCol = color.NRGBA{R: 0xFA, G: 0xD8, B: 0x82, A: 0xFF}
-							case ToneNominal:
-								bgCol = color.NRGBA{R: 0x1A, G: 0x45, B: 0x2D, A: 0xFF}
-								fgCol = color.NRGBA{R: 0x86, G: 0xE6, B: 0xAD, A: 0xFF}
-							case ToneAccent:
-								bgCol = color.NRGBA{R: 0x1D, G: 0x3A, B: 0x62, A: 0xFF}
-								fgCol = color.NRGBA{R: 0x9C, G: 0xC8, B: 0xFF, A: 0xFF}
-							}
-						} else {
-							switch cell.Tone {
-							case ToneCritical:
-								bgCol = color.NRGBA{R: 0xFE, G: 0xE2, B: 0xE2, A: 0xFF}
-								fgCol = color.NRGBA{R: 0x99, G: 0x1B, B: 0x1B, A: 0xFF}
-							case ToneNominal:
-								bgCol = color.NRGBA{R: 0xDC, G: 0xFC, B: 0xE7, A: 0xFF}
-								fgCol = color.NRGBA{R: 0x16, G: 0x65, B: 0x34, A: 0xFF}
-							}
-						}
-						macro := op.Record(gtx.Ops)
-						bdims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, cell.Text)
-							lbl.TextSize = unit.Sp(12)
-							lbl.Font.Weight = font.SemiBold
-							lbl.MaxLines = 1
-							lbl.Color = fgCol
-							return lbl.Layout(gtx)
-						})
-						bcall := macro.Stop()
-						brect := image.Rect(0, 0, bdims.Size.X, bdims.Size.Y)
-						paint.FillShape(gtx.Ops, bgCol, clip.UniformRRect(brect, gtx.Dp(unit.Dp(2))).Op(gtx.Ops))
-						bcall.Add(gtx.Ops)
-						return bdims
+						return Badge(gtx, th, cell.Text, cell.Tone)
 					}
 					lbl := material.Body2(th.Mat, cell.Text)
 					lbl.TextSize = unit.Sp(12.5)
@@ -1392,10 +1352,10 @@ func FloatingHUDPlate(gtx layout.Context, th *theme.Theme, body layout.Widget) l
 		bg = color.NRGBA{R: 0xF6, G: 0xF8, B: 0xFB, A: 0xE8}
 		border = th.Pal.BorderStrong
 	}
-	r := gtx.Dp(unit.Dp(4))
+	r := gtx.Dp(unit.Dp(2))
 
 	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Left: unit.Dp(5), Right: unit.Dp(5), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, body)
+	dims := layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, body)
 	call := macro.Stop()
 
 	rect := image.Rect(0, 0, dims.Size.X, dims.Size.Y)
@@ -1417,7 +1377,7 @@ func HUDActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable,
 		}
 	}
 	h := gtx.Dp(unit.Dp(34))
-	r := gtx.Dp(unit.Dp(3))
+	r := gtx.Dp(unit.Dp(2))
 
 	draw := func(gtx layout.Context) layout.Dimensions {
 		hovered := clk != nil && clk.Hovered()
@@ -1505,21 +1465,31 @@ func CompactActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clicka
 		rr := clip.UniformRRect(rect, r)
 		bg := th.Pal.BgElevated
 		border := th.Pal.BorderSubtle
+		var barCol color.NRGBA
 		if active {
 			ac := th.Pal.AccentPrimary
 			if accentCol.A > 0 {
 				ac = accentCol
 			}
-			bg = withAlpha(ac, 64)
+			bg = withAlpha(ac, 48)
 			border = ac
+			barCol = ac
 		} else if accentCol.A > 0 {
-			bg = withAlpha(accentCol, 190)
+			bg = th.Pal.BgElevated
+			if hovered {
+				bg = th.Pal.BgHover
+			}
 			border = accentCol
+			barCol = accentCol
 		} else if hovered {
 			bg = th.Pal.BgHover
 			border = th.Pal.BorderStrong
 		}
 		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+		if barCol.A > 0 && h > 2 {
+			barW := max(2, gtx.Dp(unit.Dp(2)))
+			paint.FillShape(gtx.Ops, barCol, clip.Rect{Min: image.Pt(1, 1), Max: image.Pt(1+barW, h-1)}.Op())
+		}
 		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 		call.Add(gtx.Ops)
 		return layout.Dimensions{Size: rect.Max}
@@ -1552,8 +1522,8 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 	}
 	rowH := gtx.Dp(unit.Dp(30))
 	padV := gtx.Dp(unit.Dp(4))
-	r := gtx.Dp(unit.Dp(4))
-	rowR := gtx.Dp(unit.Dp(3))
+	r := gtx.Dp(unit.Dp(2))
+	rowR := gtx.Dp(unit.Dp(1))
 
 	bg := color.NRGBA{R: 0x16, G: 0x1A, B: 0x21, A: 0xF2}
 	border := color.NRGBA{R: 0x3E, G: 0x46, B: 0x54, A: 0xFF}

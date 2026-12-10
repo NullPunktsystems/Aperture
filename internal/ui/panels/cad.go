@@ -148,7 +148,10 @@ func (p *ComponentTreePanel) layoutOutline(gtx layout.Context, th *theme.Theme, 
 					return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						if isSelected {
 							r := image.Rect(0, 0, gtx.Constraints.Max.X, gtx.Dp(unit.Dp(40)))
-							paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.UniformRRect(r, gtx.Dp(unit.Dp(6))).Op(gtx.Ops))
+							rr := clip.UniformRRect(r, gtx.Dp(unit.Dp(2)))
+							paint.FillShape(gtx.Ops, th.Pal.BgSelection, rr.Op(gtx.Ops))
+							paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(2, r.Max.Y)}.Op())
+							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 						}
 						return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -158,21 +161,15 @@ func (p *ComponentTreePanel) layoutOutline(gtx layout.Context, th *theme.Theme, 
 									lbl.MaxLines = 1
 									if isSelected {
 										lbl.Font.Weight = font.SemiBold
-										lbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
-									} else {
-										lbl.Color = th.Pal.TextPrimary
 									}
+									lbl.Color = th.Pal.TextPrimary
 									return lbl.Layout(gtx)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									sub := material.Body2(th.Mat, meta)
 									sub.TextSize = unit.Sp(12)
 									sub.MaxLines = 1
-									if isSelected {
-										sub.Color = color.NRGBA{R: 230, G: 238, B: 250, A: 225}
-									} else {
-										sub.Color = th.Pal.TextSecondary
-									}
+									sub.Color = th.Pal.TextSecondary
 									return layout.Inset{Top: unit.Dp(2)}.Layout(gtx, sub.Layout)
 								}),
 							)
@@ -340,7 +337,7 @@ func drawCrossSectionCanvas(gtx layout.Context, th *theme.Theme, sec model.Fusel
 		return layout.Dimensions{Size: sz}
 	}
 	r := image.Rect(0, 0, sz.X, sz.Y)
-	rr := clip.UniformRRect(r, gtx.Dp(unit.Dp(6)))
+	rr := clip.UniformRRect(r, gtx.Dp(unit.Dp(2)))
 	paint.FillShape(gtx.Ops, th.Pal.BgCanvas, rr.Op(gtx.Ops))
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 
@@ -404,7 +401,7 @@ func drawCrossSectionCanvas(gtx layout.Context, th *theme.Theme, sec model.Fusel
 		px := int(cx + float32(math.Copysign(math.Pow(math.Abs(c), pow), c)*sx))
 		py := int(cy - float32(math.Copysign(math.Pow(math.Abs(s), pow), s)*sy))
 		dot := image.Rect(px-3, py-3, px+3, py+3)
-		paint.FillShape(gtx.Ops, th.Pal.TextPrimary, clip.UniformRRect(dot, 3).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, th.Pal.TextPrimary, clip.Rect(dot).Op())
 	}
 
 	return layout.Dimensions{Size: sz}
@@ -971,8 +968,9 @@ func drawAirfoilCanvas(gtx layout.Context, th *theme.Theme, tc, camber float64) 
 		return layout.Dimensions{Size: sz}
 	}
 	r := image.Rect(0, 0, sz.X, sz.Y)
-	rr := clip.UniformRRect(r, gtx.Dp(unit.Dp(5)))
+	rr := clip.UniformRRect(r, gtx.Dp(unit.Dp(2)))
 	paint.FillShape(gtx.Ops, th.Pal.BgCanvas, rr.Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 	area := rr.Push(gtx.Ops)
 	defer area.Pop()
 
