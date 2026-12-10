@@ -25,7 +25,7 @@ import (
 
 // FlightPFDPanel renders a pure-vector engineering Primary Flight Display with
 // real quaternion-driven rotating & pitching artificial horizon, pitch ladder,
-// flight-path marker, and airspeed/altitude tapes.
+// flight-path marker, airspeed/altitude tapes, and a flat 24dp hairline telemetry strip.
 type FlightPFDPanel struct{ ctrl *app.Controller }
 
 func (p *FlightPFDPanel) ID() dock.PanelID { return "flight_pfd" }
@@ -168,22 +168,49 @@ func (p *FlightPFDPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 
 			return layout.Dimensions{Size: sz}
 		}),
+		// Compact flat 24dp hairline telemetry strip (Mach | TAS | Alt | Alpha | Nz | Thrust)
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.KPIGrid(gtx, th, 4, []components.KPI{
-					{Label: "Mach / VCAS", Value: fmt.Sprintf("M%.2f", t.Mach), Badge: fmt.Sprintf("%.0f m/s", t.Vcas), Tone: components.ToneNeutral},
-					{Label: "Altitude", Value: th.FormatLength(t.PosLLA[2])},
-					{Label: "Alpha / Load", Value: fmt.Sprintf("%+.1f° · %.2fg", alphaDeg, t.Nz)},
-					{Label: "Thrust", Value: fmt.Sprintf("%.1f kN", t.Thrust/1000.0)},
-				})
-			})
+			h := gtx.Dp(unit.Dp(24))
+			w := gtx.Constraints.Max.X
+			paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(w, 1)}.Op())
+			tas := t.Vtas
+			if tas <= 0 {
+				tas = t.Vcas
+			}
+			bgtx := gtx
+			bgtx.Constraints = layout.Exact(image.Pt(w, h))
+			layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(bgtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.StatusCell(gtx, th, fmt.Sprintf("Mach %.2f", t.Mach), th.Pal.AccentPrimary)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.StatusCell(gtx, th, fmt.Sprintf("TAS %.0f m/s", tas), color.NRGBA{})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.StatusCell(gtx, th, "Alt "+th.FormatLength(t.PosLLA[2]), color.NRGBA{})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.StatusCell(gtx, th, fmt.Sprintf("Alpha %+.1f°", alphaDeg), color.NRGBA{})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.StatusCell(gtx, th, fmt.Sprintf("Nz %.2fg", t.Nz), th.Pal.SelectionCAD)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.StatusCell(gtx, th, fmt.Sprintf("Thrust %.1f kN", t.Thrust/1000.0), th.Pal.StatusNominal)
+				}),
+			)
+			return layout.Dimensions{Size: image.Pt(w, h)}
 		}),
 	)
 }
 
 // FCSGraphPanel renders a real vector Fly-By-Wire block diagram (blocks + directional arrows)
 // coupled to live pkg/fcs Bode stability margins and flight envelope protections.
-type FCSGraphPanel struct{ ctrl *app.Controller }
+type FCSGraphPanel struct {
+	ctrl *app.Controller
+	list widget.List
+}
 
 func (p *FCSGraphPanel) ID() dock.PanelID { return "fcs_graph" }
 func (p *FCSGraphPanel) Title() string    { return "FBW FCS Block Diagram" }
@@ -193,12 +220,33 @@ func (p *FCSGraphPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	mg := lf.Margins
 	lim := lf.EnvLimits
 
-	passTag := "PASS"
+	passTag, passTone := "PASS", components.ToneNominal
 	if !mg.MIL9490Pass {
-		passTag = "CHECK"
+		passTag, passTone = "CHECK", components.ToneCaution
+	}
+
+	gmTone := components.ToneNominal
+	if mg.GainMarginDB < 6.0 {
+		gmTone = components.ToneCaution
+	}
+	pmTone := components.ToneNominal
+	if mg.PhaseMarginDeg < 45.0 {
+		pmTone = components.ToneCaution
+	}
+
+	marginRows := [][]components.TableCell{
+		{{Text: "Gain Margin (GM)"}, {Text: fmt.Sprintf("%.1f dB", mg.GainMarginDB)}, {Text: ">= 6.0 dB"}, {Text: passTag, IsBadge: true, Tone: gmTone}},
+		{{Text: "Phase Margin (PM)"}, {Text: fmt.Sprintf("%.1f deg", mg.PhaseMarginDeg)}, {Text: ">= 45.0 deg"}, {Text: passTag, IsBadge: true, Tone: pmTone}},
+		{{Text: "Delay Margin"}, {Text: fmt.Sprintf("%.3f s", mg.DelayMarginS)}, {Text: "MIL-DTL-9490E"}, {Text: passTag, IsBadge: true, Tone: passTone}},
+		{{Text: "Envelope Alpha / Nz"}, {Text: fmt.Sprintf("%.1f° / [%.1f, +%.1f]g", lim.AlphaMaxRad*180/math.Pi, lim.NzMin, lim.NzMax)}, {Text: fmt.Sprintf("p<=%.0f°/s · Vmo %.0f", lim.RollRateMax*180/math.Pi, lim.VmoMS)}, {Text: "ACTIVE", IsBadge: true, Tone: components.ToneAccent}},
 	}
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.DockHeader(gtx, th, "FBW Control Architecture — MIL-DTL-9490E", func(gtx layout.Context) layout.Dimensions {
+				return toolbarLabel(gtx, th, fmt.Sprintf("GM %.1fdB · PM %.1f°", mg.GainMarginDB, mg.PhaseMarginDeg))
+			})
+		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			sz := gtx.Constraints.Max
 			if sz.X < 120 || sz.Y < 90 {
@@ -232,7 +280,7 @@ func (p *FCSGraphPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			drawBoxOutline(gtx.Ops, fbBox, th.Pal.SelectionCAD)
 			drawOverlayText(gtx, th, "IMU (p,q,r,Nz,Alpha) + EnvProtect", fbBox.Min.X+6, fbBox.Min.Y+7, unit.Sp(9), th.Pal.SelectionCAD)
 
-			// Now record all directional signal arrows in a single clean clip.Path
+			// Record all directional signal arrows in a single clean clip.Path
 			var arrows clip.Path
 			arrows.Begin(gtx.Ops)
 			for i := 0; i < n-1; i++ {
@@ -263,18 +311,20 @@ func (p *FCSGraphPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			return layout.Dimensions{Size: sz}
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return textLinesPanel(gtx, th, []string{
-				fmt.Sprintf("Live Bode Margins (pkg/fcs): GM = %.1f dB | PM = %.1f deg | Delay = %.3f s | MIL-DTL-9490E: %s",
-					mg.GainMarginDB, mg.PhaseMarginDeg, mg.DelayMarginS, passTag),
-				fmt.Sprintf("Envelope Protections: Alpha_max = %.1f deg | Nz = [%.1fg, +%.1fg] | RollRate_max = %.0f deg/s | Vmo = %.0f m/s",
-					lim.AlphaMaxRad*180/math.Pi, lim.NzMin, lim.NzMax, lim.RollRateMax*180/math.Pi, lim.VmoMS),
-			})
+			return components.PropCategoryHeader(gtx, th, nil, "Bode Stability Margins & Envelope Protections", true, nil)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.DenseGridTable(gtx, th,
+				[]string{"Metric", "Measured", "Limit / Spec", "Status"},
+				[]float32{1.2, 1.1, 1.2, 0.7},
+				marginRows,
+			)
 		}),
 	)
 }
 
 // TelemetryStripPanel renders live 6-DOF RK4 strip charts from TelemetryRing with
-// interactive Flight Test maneuver controls.
+// a flat 26dp desktop Flight Test maneuver toolbar.
 type TelemetryStripPanel struct {
 	ctrl       *app.Controller
 	btnPlay    widget.Clickable
@@ -305,18 +355,64 @@ func (p *TelemetryStripPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					toggleBtn(gtx, th, &p.btnPlay, playLabel, p.ctrl.LiveFlight.SimRunning, func() { p.ctrl.ToggleFlightPlay() }),
-					toolBtn(gtx, th, &p.btnReset, "Reset Trim", func() { p.ctrl.ResetFlightTrim() }),
-					toolBtn(gtx, th, &p.btnDoublet, "Pitch Doublet", func() { p.ctrl.TriggerFlightManeuver("Pitch Doublet") }),
-					toolBtn(gtx, th, &p.btnPullUp, "4g Pull-Up", func() { p.ctrl.TriggerFlightManeuver("4g Pull-Up") }),
-					toolBtn(gtx, th, &p.btnRoll, "Roll Input", func() { p.ctrl.TriggerFlightManeuver("Roll Input") }),
-					toggleBtn(gtx, th, &p.btnChNz, "Nz", p.channel == 0, func() { p.channel = 0; p.ctrl.MarkDirty(app.DirtyCharts) }),
-					toggleBtn(gtx, th, &p.btnChAlpha, "Alpha", p.channel == 1, func() { p.channel = 1; p.ctrl.MarkDirty(app.DirtyCharts) }),
-					toggleBtn(gtx, th, &p.btnChMach, "Mach", p.channel == 2, func() { p.channel = 2; p.ctrl.MarkDirty(app.DirtyCharts) }),
-				)
-			})
+			return flatToolbar(gtx, th, 26,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.btnPlay, playLabel, p.ctrl.LiveFlight.SimRunning, func() {
+							p.ctrl.ToggleFlightPlay()
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.btnReset, "Reset", false, func() {
+							p.ctrl.ResetFlightTrim()
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.btnDoublet, "Pitch Doublet", p.ctrl.LiveFlight.ActiveManeuver == "Pitch Doublet", func() {
+							p.ctrl.TriggerFlightManeuver("Pitch Doublet")
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.btnPullUp, "4g Pull-Up", p.ctrl.LiveFlight.ActiveManeuver == "4g Pull-Up", func() {
+							p.ctrl.TriggerFlightManeuver("4g Pull-Up")
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.btnRoll, "Roll", p.ctrl.LiveFlight.ActiveManeuver == "Roll Input", func() {
+						p.ctrl.TriggerFlightManeuver("Roll Input")
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.btnChNz, "Nz", p.channel == 0, func() {
+							p.channel = 0
+							p.ctrl.MarkDirty(app.DirtyCharts)
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.btnChAlpha, "Alpha", p.channel == 1, func() {
+							p.channel = 1
+							p.ctrl.MarkDirty(app.DirtyCharts)
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.btnChMach, "Mach", p.channel == 2, func() {
+						p.channel = 2
+						p.ctrl.MarkDirty(app.DirtyCharts)
+					})
+				}),
+			)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			hist := p.ctrl.TelemHistory
@@ -355,7 +451,8 @@ func (p *TelemetryStripPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 	)
 }
 
-// SPlanePanel renders live MIL-STD-1797A linearized eigenvalues from pkg/flight/bridge TrimAndAudit.
+// SPlanePanel renders live MIL-STD-1797A linearized eigenvalues from pkg/flight/bridge TrimAndAudit
+// with a flat hairline header and dense eigenmode table.
 type SPlanePanel struct{ ctrl *app.Controller }
 
 func (p *SPlanePanel) ID() dock.PanelID { return "flight_splane" }
@@ -372,28 +469,42 @@ func (p *SPlanePanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensi
 	}
 
 	var xs, ys []float64
-	modeSummary := fmt.Sprintf("MIL-STD-1797A Level %d | CAP=%.2f | Cooper-Harper=%d | ",
-		hq.OverallLevel, hq.CAP, hq.CooperHarperEst)
-	for i, md := range hq.Modes {
+	modeRows := make([][]components.TableCell, 0, len(hq.Modes))
+	for _, md := range hq.Modes {
 		xs = append(xs, md.Real)
 		ys = append(ys, md.Imag)
 		if math.Abs(md.Imag) > 1e-4 {
 			xs = append(xs, md.Real)
 			ys = append(ys, -md.Imag)
 		}
-		if i < 4 {
-			modeSummary += fmt.Sprintf("%s(z=%.2f,wn=%.2f) ", md.Name, md.Zeta, md.OmegaN)
+		lvlTone := components.ToneNominal
+		if md.Level == 2 {
+			lvlTone = components.ToneCaution
+		} else if md.Level >= 3 {
+			lvlTone = components.ToneCritical
 		}
+		modeRows = append(modeRows, []components.TableCell{
+			{Text: md.Name},
+			{Text: fmt.Sprintf("%+.3f", md.Real)},
+			{Text: fmt.Sprintf("±%.3f", md.Imag)},
+			{Text: fmt.Sprintf("%.2f", md.OmegaN)},
+			{Text: fmt.Sprintf("%.2f", md.Zeta)},
+			{Text: fmt.Sprintf("L%d", md.Level), IsBadge: true, Tone: lvlTone},
+		})
 	}
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return textLinesPanel(gtx, th, []string{modeSummary})
+			return components.DockHeader(gtx, th,
+				fmt.Sprintf("MIL-STD-1797A Flying Qualities — Level %d", hq.OverallLevel),
+				func(gtx layout.Context) layout.Dimensions {
+					return toolbarLabel(gtx, th, fmt.Sprintf("CAP %.2f · CH %d", hq.CAP, hq.CooperHarperEst))
+				})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return charts.Layout(gtx, th, plot.PlotSpec{
 				Kind:  plot.KindSPlane,
-				Title: fmt.Sprintf("Live MIL-STD-1797A s-Plane Eigenmodes (Level %d)", hq.OverallLevel),
+				Title: fmt.Sprintf("Linearized 12-State s-Plane Eigenmodes (Level %d)", hq.OverallLevel),
 				XAxis: plot.AxisSpec{Label: "Real (sigma)", Unit: "1/s"},
 				YAxis: plot.AxisSpec{Label: "Imag (j*omega)", Unit: "rad/s"},
 				Series: []plot.SeriesData{{
@@ -403,6 +514,16 @@ func (p *SPlanePanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensi
 					Points: true,
 				}},
 			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Dynamic Eigenmodes (MIL-STD-1797A)", true, nil)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.DenseGridTable(gtx, th,
+				[]string{"Mode", "Real (1/s)", "Imag (rad/s)", "wn", "Zeta", "Level"},
+				[]float32{1.3, 0.85, 0.9, 0.65, 0.65, 0.55},
+				modeRows,
+			)
 		}),
 	)
 }

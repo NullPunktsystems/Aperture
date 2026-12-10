@@ -2,11 +2,15 @@ package panels
 
 import (
 	"fmt"
+	"image"
 	"math"
 
 	"gioui.org/layout"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"gioui.org/widget/material"
 
 	"github.com/cinderflaer/aerosym/internal/ui/app"
 	"github.com/cinderflaer/aerosym/internal/ui/charts"
@@ -16,23 +20,64 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/plot"
 )
 
-// AeroDeckPanel displays a smooth Mach slider, quick presets, and crisp KPI tiles for live Aero.
+// flatToolbar renders a crisp desktop IDE toolbar strip with BgHeader fill,
+// horizontal padding, and a 1px bottom hairline.
+func flatToolbar(gtx layout.Context, th *theme.Theme, heightDp int, children ...layout.FlexChild) layout.Dimensions {
+	h := gtx.Dp(unit.Dp(heightDp))
+	w := gtx.Constraints.Max.X
+	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
+		Min: image.Pt(0, h-1),
+		Max: image.Pt(w, h),
+	}.Op())
+
+	barGtx := gtx
+	barGtx.Constraints = layout.Exact(image.Pt(w, h))
+	layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(barGtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+	})
+	return layout.Dimensions{Size: image.Pt(w, h)}
+}
+
+// toolbarLabel renders a compact 10sp muted toolbar prefix label.
+func toolbarLabel(gtx layout.Context, th *theme.Theme, text string) layout.Dimensions {
+	return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		lbl := material.Body2(th.Mat, text)
+		lbl.TextSize = unit.Sp(10)
+		lbl.MaxLines = 1
+		lbl.Color = th.Pal.TextMuted
+		return lbl.Layout(gtx)
+	})
+}
+
+// AeroDeckPanel displays a flat Mach condition toolbar, inline Mach scrubber,
+// and hairline-divided aerodynamic performance properties.
 type AeroDeckPanel struct {
-	ctrl       *app.Controller
-	slMach     widget.Float
-	machClicks [4]widget.Clickable
-	list       widget.List
+	ctrl         *app.Controller
+	slMach       widget.Float
+	machClicks   [4]widget.Clickable
+	catCondClick widget.Clickable
+	catPerfClick widget.Clickable
+	condOpen     bool
+	perfOpen     bool
+	inited       bool
+	list         widget.List
 }
 
 func (p *AeroDeckPanel) ID() dock.PanelID { return "aero_deck" }
 func (p *AeroDeckPanel) Title() string    { return "Aerodynamics" }
 
 func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	if !p.inited {
+		p.condOpen = true
+		p.perfOpen = true
+		p.inited = true
+	}
 	a := p.ctrl.LiveAero
 	components.SetSliderNorm(&p.slMach, a.Mach, 0.15, 2.20)
 
 	presets := [4]float64{0.25, 0.85, 1.20, 1.80}
-	presetLabels := []string{"0.25", "0.85", "1.20", "1.80"}
+	presetLabels := [4]string{"0.25", "0.85", "1.20", "1.80"}
 	activePreset := -1
 	for i, m := range presets {
 		if math.Abs(a.Mach-m) < 0.04 {
@@ -41,62 +86,93 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		}
 	}
 
-	buffetBadge, buffetTone := "CLEAR", components.ToneNominal
+	buffetStatus := "CLEAR"
 	if a.InBuffet {
-		buffetBadge, buffetTone = "BUFFET", components.ToneCaution
+		buffetStatus = "BUFFET (ONSET)"
 	}
-	vortBadge, vortTone := "ATTACHED", components.ToneNominal
+	vortexStatus := "ATTACHED"
 	if a.VortexBreakdown {
-		vortBadge, vortTone = "BREAKDOWN", components.ToneCaution
+		vortexStatus = "BREAKDOWN"
 	}
 	sm := 0.0
 	if a.CLAlpha > 0.2 {
 		sm = -a.CmAlpha / a.CLAlpha * 100.0
 	}
 
-	rows := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Card(gtx, th, "Flight Condition", func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Mach Number", fmt.Sprintf("M %.2f", a.Mach), &p.slMach, 0.15, 2.20)
-						if ch {
-							p.ctrl.SetAeroMach(components.SliderValue(&p.slMach, 0.15, 2.20))
-						}
-						return dims
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return components.SegmentedControl(gtx, th, presetLabels, activePreset, p.machClicks[:], func(idx int) {
-								p.ctrl.SetAeroMach(presets[idx])
-							})
-						})
-					}),
-				)
+	perfProps := [][2]string{
+		{"Cruise CL", fmt.Sprintf("%.3f", a.CruiseCL)},
+		{"(L/D) Max", fmt.Sprintf("%.1f", a.LDMax)},
+		{"CD0 Parasite", fmt.Sprintf("%.4f", a.CD0Total)},
+		{"CD Wave", fmt.Sprintf("%.4f", a.CDWave)},
+		{"Buffet Status", buffetStatus},
+		{"Static Margin", fmt.Sprintf("%.1f%% MAC", sm)},
+		{"Oswald e", fmt.Sprintf("%.3f", a.OswaldE)},
+		{"Drag Div Mdd", fmt.Sprintf("%.3f", a.Mdd)},
+		{"Polhamus Vortex Lift", fmt.Sprintf("%.3f", a.PolhamusCLVort)},
+		{"Vortex Status", vortexStatus},
+	}
+
+	var rows []layout.Widget
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		return components.PropCategoryHeader(gtx, th, &p.catCondClick, "Flight Condition", p.condOpen, func() {
+			p.condOpen = !p.condOpen
+		})
+	})
+	if p.condOpen {
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			dims, ch := components.PropRowSlider(gtx, th, "Mach Number", fmt.Sprintf("M %.2f", a.Mach), false, &p.slMach)
+			if ch {
+				p.ctrl.SetAeroMach(components.SliderValue(&p.slMach, 0.15, 2.20))
+			}
+			return dims
+		})
+	}
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		return components.PropCategoryHeader(gtx, th, &p.catPerfClick, "Aerodynamic Performance", p.perfOpen, func() {
+			p.perfOpen = !p.perfOpen
+		})
+	})
+	if p.perfOpen {
+		for idx, kv := range perfProps {
+			k, v, even := kv[0], kv[1], idx%2 == 1
+			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+				return components.PropRowText(gtx, th, k, v, even)
 			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.KPIGrid(gtx, th, 2, []components.KPI{
-				{Label: "Cruise CL", Value: fmt.Sprintf("%.3f", a.CruiseCL)},
-				{Label: "(L/D) Max", Value: fmt.Sprintf("%.1f", a.LDMax)},
-				{Label: "CD0 Parasite", Value: fmt.Sprintf("%.4f", a.CD0Total)},
-				{Label: "CD Wave", Value: fmt.Sprintf("%.4f", a.CDWave), Badge: buffetBadge, Tone: buffetTone},
-				{Label: "Static Margin", Value: fmt.Sprintf("%.1f%%", sm)},
-				{Label: "Oswald e", Value: fmt.Sprintf("%.3f", a.OswaldE)},
-				{Label: "Drag Div Mdd", Value: fmt.Sprintf("%.3f", a.Mdd)},
-				{Label: "Vortex Lift", Value: fmt.Sprintf("%.2f", a.PolhamusCLVort), Badge: vortBadge, Tone: vortTone},
-			})
-		}),
+		}
 	}
 
 	p.list.Axis = layout.Vertical
-	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
-			return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows[i])
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			tbChildren := []layout.FlexChild{
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return toolbarLabel(gtx, th, "Mach")
+				}),
+			}
+			for i := 0; i < 4; i++ {
+				idx := i
+				tbChildren = append(tbChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.machClicks[idx], presetLabels[idx], activePreset == idx, func() {
+							p.ctrl.SetAeroMach(presets[idx])
+						})
+					})
+				}))
+			}
+			tbChildren = append(tbChildren,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return toolbarLabel(gtx, th, fmt.Sprintf("M %.2f", a.Mach))
+				}),
+			)
+			return flatToolbar(gtx, th, 28, tbChildren...)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+				return rows[i](gtx)
 			})
-		})
-	})
+		}),
+	)
 }
 
 // AeroPolarPanel renders synchronized 2D CL-alpha, Drag Polar, Spanload Cl(y), and Airfoil Lab charts.
@@ -110,16 +186,29 @@ func (p *AeroPolarPanel) Title() string    { return "Aero Polars" }
 
 func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	a := p.ctrl.LiveAero
+	tabs := [4]string{"CL vs Alpha", "Drag Polar", "Spanload Cl(y)", "Airfoil Lab"}
+
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.SegmentedControl(gtx, th,
-					[]string{"CL vs Alpha", "Drag Polar", "Spanload Cl(y)", "Airfoil Lab"},
-					p.ctrl.AeroChartKind, p.tabClicks[:], func(idx int) {
-						p.ctrl.AeroChartKind = idx
-						p.ctrl.MarkDirty(app.DirtyCharts)
+			children := make([]layout.FlexChild, 0, len(tabs)+2)
+			for i := range tabs {
+				idx := i
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.tabClicks[idx], tabs[idx], p.ctrl.AeroChartKind == idx, func() {
+							p.ctrl.AeroChartKind = idx
+							p.ctrl.MarkDirty(app.DirtyCharts)
+						})
 					})
-			})
+				}))
+			}
+			children = append(children,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return toolbarLabel(gtx, th, fmt.Sprintf("M %.2f · e=%.3f", a.Mach, a.OswaldE))
+				}),
+			)
+			return flatToolbar(gtx, th, 26, children...)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			switch p.ctrl.AeroChartKind {
@@ -185,21 +274,33 @@ func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 	)
 }
 
-// PropSchematicPanel renders live propulsion KPI tiles and an aligned SAE ARP755A station table.
+// PropSchematicPanel renders flat propulsion controls, cycle key metrics,
+// and an aligned 1px-hairline SAE ARP755A station table.
 type PropSchematicPanel struct {
-	ctrl      *app.Controller
-	plaClicks [3]widget.Clickable
-	altClicks [3]widget.Clickable
-	list      widget.List
+	ctrl       *app.Controller
+	plaClicks  [3]widget.Clickable
+	altClicks  [3]widget.Clickable
+	catMetrics widget.Clickable
+	catSta     widget.Clickable
+	metricsOn  bool
+	staOn      bool
+	inited     bool
+	list       widget.List
 }
 
 func (p *PropSchematicPanel) ID() dock.PanelID { return "prop_schematic" }
 func (p *PropSchematicPanel) Title() string    { return "Propulsion" }
 
 func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	if !p.inited {
+		p.metricsOn = true
+		p.staOn = true
+		p.inited = true
+	}
 	pr := p.ctrl.LiveProp
 	pla := p.ctrl.PropPLA
 	alt := p.ctrl.PropAltM
+	m := p.ctrl.Store.Snapshot()
 
 	plaIdx := 1
 	if pla < 0.5 {
@@ -214,9 +315,29 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 		altIdx = 2
 	}
 
-	abBadge, abTone := "DRY", components.ToneNeutral
+	abTag := "DRY"
 	if pr.ABActive {
-		abBadge, abTone = "MAX AB", components.ToneCaution
+		abTag = "MAX AB"
+	}
+
+	bprStr, oprStr, t4Str := "—", "—", "—"
+	if len(m.Propulsion) > 0 {
+		ps := m.Propulsion[0]
+		if ps.BypassRatio > 0 {
+			bprStr = fmt.Sprintf("%.2f", ps.BypassRatio)
+		}
+		if ps.OPR > 0 {
+			oprStr = fmt.Sprintf("%.1f : 1", ps.OPR)
+		}
+		if ps.TITMaxK > 0 {
+			t4Str = fmt.Sprintf("%.0f K", ps.TITMaxK)
+		}
+	}
+	for _, st := range pr.Stations {
+		if st.StationID == "4" || st.StationID == "04" {
+			t4Str = fmt.Sprintf("%.0f K", st.Tt)
+			break
+		}
 	}
 
 	staRows := make([][]components.TableCell, 0, len(pr.Stations))
@@ -224,68 +345,104 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 		staRows = append(staRows, []components.TableCell{
 			{Text: st.StationID},
 			{Text: st.Name},
-			{Text: fmt.Sprintf("%.0f K", st.Tt)},
-			{Text: fmt.Sprintf("%.1f kPa", st.Pt/1000.0)},
+			{Text: fmt.Sprintf("%.0f", st.Tt)},
+			{Text: fmt.Sprintf("%.1f", st.Pt/1000.0)},
 			{Text: fmt.Sprintf("%.2f", st.Mach)},
 		})
 	}
 
-	items := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.SegmentedControl(gtx, th, []string{"Idle", "Mil", "Max AB"}, plaIdx, p.plaClicks[:], func(idx int) {
-							vals := [3]float64{0.25, 1.0, 1.8}
-							p.ctrl.SetPropCondition(vals[idx], alt)
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.SegmentedControl(gtx, th, []string{"Sea Level", "10 km", "15 km"}, altIdx, p.altClicks[:], func(idx int) {
-						vals := [3]float64{0.0, 10000.0, 15000.0}
-						p.ctrl.SetPropCondition(pla, vals[idx])
-					})
-				}),
-			)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.KPIGrid(gtx, th, 2, []components.KPI{
-				{Label: "Net Thrust", Value: fmt.Sprintf("%.1f kN", pr.NetThrustKN), Badge: abBadge, Tone: abTone},
-				{Label: "Fuel Flow", Value: fmt.Sprintf("%.3f kg/s", pr.FuelFlowKgS)},
-				{Label: "TSFC", Value: fmt.Sprintf("%.1f g/kNs", pr.TSFCgPerKNs)},
-				{Label: "Mach / Alt", Value: fmt.Sprintf("M%.2f · %.0fkm", pr.Mach, pr.AltM/1000.0)},
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Card(gtx, th, pr.EngineName+" — SAE ARP755A Stations", func(gtx layout.Context) layout.Dimensions {
-				if len(staRows) == 0 {
-					return textLinesPanel(gtx, th, []string{pr.ArchLabel, pr.Note})
-				}
-				return components.DataTable(gtx, th,
-					[]string{"Sta", "Component", "Tt", "Pt", "Mach"},
-					[]float32{0.55, 1.45, 0.8, 0.9, 0.6},
-					staRows,
-				)
-			})
-		}),
+	metrics := [][2]string{
+		{"Thrust", fmt.Sprintf("%.1f kN (%s)", pr.NetThrustKN, abTag)},
+		{"TSFC", fmt.Sprintf("%.1f g/kNs  (%.3f kg/s)", pr.TSFCgPerKNs, pr.FuelFlowKgS)},
+		{"BPR", bprStr},
+		{"OPR", oprStr},
+		{"T4 (Turbine Inlet)", t4Str},
+		{"Operating Point", fmt.Sprintf("M %.2f · %.1f km · %s", pr.Mach, pr.AltM/1000.0, pr.EngineName)},
 	}
 
-	p.list.Axis = layout.Vertical
-	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return p.list.Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
-			return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, items[i])
-			})
+	var rows []layout.Widget
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		return components.PropCategoryHeader(gtx, th, &p.catMetrics, "Cycle Performance — "+pr.EngineName, p.metricsOn, func() {
+			p.metricsOn = !p.metricsOn
 		})
 	})
+	if p.metricsOn {
+		for idx, kv := range metrics {
+			k, v, even := kv[0], kv[1], idx%2 == 1
+			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+				return components.PropRowText(gtx, th, k, v, even)
+			})
+		}
+	}
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		return components.PropCategoryHeader(gtx, th, &p.catSta, "Propulsion Cycle — SAE Stations 0..9", p.staOn, func() {
+			p.staOn = !p.staOn
+		})
+	})
+	if p.staOn {
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			if len(staRows) == 0 {
+				return textLinesPanel(gtx, th, []string{pr.ArchLabel, pr.Note})
+			}
+			return components.DenseGridTable(gtx, th,
+				[]string{"Station", "Name", "T (K)", "P (kPa)", "Mach"},
+				[]float32{0.55, 1.45, 0.75, 0.85, 0.55},
+				staRows,
+			)
+		})
+	}
+
+	plaLabels := [3]string{"Idle", "Mil", "Max AB"}
+	plaVals := [3]float64{0.25, 1.0, 1.8}
+	altLabels := [3]string{"Sea Level", "10 km", "15 km"}
+	altVals := [3]float64{0.0, 10000.0, 15000.0}
+
+	p.list.Axis = layout.Vertical
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			tb := []layout.FlexChild{
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return toolbarLabel(gtx, th, "PLA") }),
+			}
+			for i := 0; i < 3; i++ {
+				idx := i
+				tb = append(tb, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.plaClicks[idx], plaLabels[idx], plaIdx == idx, func() {
+							p.ctrl.SetPropCondition(plaVals[idx], alt)
+						})
+					})
+				}))
+			}
+			tb = append(tb,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return toolbarLabel(gtx, th, "Alt") }),
+			)
+			for i := 0; i < 3; i++ {
+				idx := i
+				tb = append(tb, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.altClicks[idx], altLabels[idx], altIdx == idx, func() {
+							p.ctrl.SetPropCondition(pla, altVals[idx])
+						})
+					})
+				}))
+			}
+			return flatToolbar(gtx, th, 26, tb...)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+				return rows[i](gtx)
+			})
+		}),
+	)
 }
 
-// StructVnPanel renders live wingbox sizing KPIs, V-n envelope, FSI & Thermal tables, and Sizing diagrams.
+// StructVnPanel renders a flat desktop engineering view strip for V-n Envelope,
+// Wingbox & Allowables, Aeroelastic FSI, Thermal Soak, and Constraint Sizing.
 type StructVnPanel struct {
 	ctrl      *app.Controller
-	tab       int // 0=V-n, 1=FSI & Thermal, 2=Sizing T/W-W/S
-	tabClicks [3]widget.Clickable
+	tab       int // 0=V-n, 1=Wingbox, 2=FSI, 3=Thermal, 4=Sizing
+	tabClicks [5]widget.Clickable
 	list      widget.List
 }
 
@@ -297,73 +454,222 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	st := p.ctrl.LiveStruct
 
 	mosVal, massVal, vfVal, qdVal := "+1.20", "—", "—", "—"
-	mosTone := components.ToneNominal
+	mosCol := th.Pal.StatusNominal
 	if st != nil {
 		mosVal = fmt.Sprintf("%+.2f", st.Sizing.MinOverallMoS)
 		if st.Sizing.MinOverallMoS < 0 {
-			mosTone = components.ToneCritical
+			mosCol = th.Pal.StatusCritical
 		}
 		massVal = fmt.Sprintf("%.0f kg", st.Sizing.WingboxMassKg)
 		vfVal = fmt.Sprintf("%.0f m/s", st.Flutter.FlutterSpeedMS)
 		qdVal = fmt.Sprintf("%.1f kPa", st.StaticAero.QDivergencePa/1000.0)
 	}
 
-	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.SegmentedControl(gtx, th,
-						[]string{"V-n Envelope", "FSI & Thermal", "Sizing T/W-W/S"},
-						p.tab, p.tabClicks[:], func(idx int) {
+	tabs := [5]string{"V-n Envelope", "Wingbox & Allowables", "Aeroelastic FSI", "Thermal Soak", "Constraint Sizing"}
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			tb := make([]layout.FlexChild, 0, len(tabs))
+			for i := range tabs {
+				idx := i
+				tb = append(tb, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.tabClicks[idx], tabs[idx], p.tab == idx, func() {
 							p.tab = idx
 							p.ctrl.MarkDirty(app.DirtyCharts)
 						})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.KPIGrid(gtx, th, 4, []components.KPI{
-						{Label: "Wingbox MoS", Value: mosVal, Badge: "LIMIT", Tone: mosTone},
-						{Label: "Wingbox Mass", Value: massVal},
-						{Label: "Flutter Vf", Value: vfVal},
-						{Label: "Divergence qD", Value: qdVal},
 					})
-				})
-			}),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				switch p.tab {
-				case 1:
-					return p.layoutFSIThermal(gtx, th)
-				case 2:
-					return p.layoutSizing(gtx, th)
-				default:
-					var xPos, yPos, xNeg, yNeg []float64
-					for _, pt := range vn.ManeuverPos {
-						xPos = append(xPos, pt[0])
-						yPos = append(yPos, pt[1])
-					}
-					for _, pt := range vn.ManeuverNeg {
-						xNeg = append(xNeg, pt[0])
-						yNeg = append(yNeg, pt[1])
-					}
-					return charts.Layout(gtx, th, plot.PlotSpec{
-						Kind:  plot.KindVn,
-						Title: fmt.Sprintf("%s V-n Envelope (+%.1fg / %.1fg Limit)", vn.Standard, vn.NMax, vn.NMin),
-						XAxis: plot.AxisSpec{Label: "EAS", Unit: "m/s"},
-						YAxis: plot.AxisSpec{Label: "Load Factor Nz", Unit: "g"},
-						Series: []plot.SeriesData{
-							{Name: "Pos Limit", X: xPos, Y: yPos},
-							{Name: "Neg Limit", X: xNeg, Y: yNeg},
-						},
-					})
+				}))
+			}
+			return flatToolbar(gtx, th, 26, tb...)
+		}),
+		// Compact 22dp hairline structural summary strip (zero bulky KPI tiles)
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			h := gtx.Dp(unit.Dp(22))
+			w := gtx.Constraints.Max.X
+			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(w, h)}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
+			sgtx := gtx
+			sgtx.Constraints = layout.Exact(image.Pt(w, h))
+			layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(sgtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.StatusCell(gtx, th, "MoS "+mosVal, mosCol)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.StatusCell(gtx, th, "Wingbox "+massVal, th.Pal.AccentPrimary)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.StatusCell(gtx, th, "Vf "+vfVal, th.Pal.TextMuted)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.StatusCell(gtx, th, "qD "+qdVal, th.Pal.TextMuted)
+				}),
+			)
+			return layout.Dimensions{Size: image.Pt(w, h)}
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			switch p.tab {
+			case 1:
+				return p.layoutWingbox(gtx, th)
+			case 2:
+				return p.layoutFSI(gtx, th)
+			case 3:
+				return p.layoutThermal(gtx, th)
+			case 4:
+				return p.layoutSizing(gtx, th)
+			default:
+				var xPos, yPos, xNeg, yNeg []float64
+				for _, pt := range vn.ManeuverPos {
+					xPos = append(xPos, pt[0])
+					yPos = append(yPos, pt[1])
 				}
-			}),
-		)
+				for _, pt := range vn.ManeuverNeg {
+					xNeg = append(xNeg, pt[0])
+					yNeg = append(yNeg, pt[1])
+				}
+				return charts.Layout(gtx, th, plot.PlotSpec{
+					Kind:  plot.KindVn,
+					Title: fmt.Sprintf("%s V-n Envelope (+%.1fg / %.1fg Limit)", vn.Standard, vn.NMax, vn.NMin),
+					XAxis: plot.AxisSpec{Label: "EAS", Unit: "m/s"},
+					YAxis: plot.AxisSpec{Label: "Load Factor Nz", Unit: "g"},
+					Series: []plot.SeriesData{
+						{Name: "Pos Limit", X: xPos, Y: yPos},
+						{Name: "Neg Limit", X: xNeg, Y: yNeg},
+					},
+				})
+			}
+		}),
+	)
+}
+
+func (p *StructVnPanel) layoutWingbox(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	st := p.ctrl.LiveStruct
+	if st == nil {
+		return textLinesPanel(gtx, th, []string{"Structural wingbox sizing unavailable."})
+	}
+	skinRows := make([][]components.TableCell, 0, min(len(st.Sizing.Skins), 12))
+	for i, sk := range st.Sizing.Skins {
+		if i >= 12 {
+			break
+		}
+		tone := components.ToneNominal
+		if sk.MoSBend < 0 || sk.MoSBuckle < 0 {
+			tone = components.ToneCritical
+		}
+		skinRows = append(skinRows, []components.TableCell{
+			{Text: sk.Side},
+			{Text: fmt.Sprintf("%.2f m", sk.StationY)},
+			{Text: fmt.Sprintf("%.2f mm", sk.GaugeM*1000.0)},
+			{Text: fmt.Sprintf("%.0f MPa", sk.SigmaAppPa/1e6)},
+			{Text: fmt.Sprintf("%+.2f", sk.MoSBend)},
+			{Text: fmt.Sprintf("%+.2f", sk.MoSBuckle), IsBadge: true, Tone: tone},
+		})
+	}
+	sparRows := make([][]components.TableCell, 0, min(len(st.Sizing.Spars), 12))
+	for i, sp := range st.Sizing.Spars {
+		if i >= 12 {
+			break
+		}
+		tone := components.ToneNominal
+		if sp.MoSShear < 0 {
+			tone = components.ToneCritical
+		}
+		sparRows = append(sparRows, []components.TableCell{
+			{Text: sp.Location},
+			{Text: fmt.Sprintf("%.2f m", sp.StationY)},
+			{Text: fmt.Sprintf("%.2f mm", sp.WebGaugeM*1000.0)},
+			{Text: sp.MaterialAMS},
+			{Text: fmt.Sprintf("%+.2f", sp.MoSShear), IsBadge: true, Tone: tone},
+		})
+	}
+
+	rows := []layout.Widget{
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Wingbox Summary & Allowables", true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Minimum Overall MoS", fmt.Sprintf("%+.2f (Ultimate FS=1.5)", st.Sizing.MinOverallMoS), false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Wingbox Structural Mass", fmt.Sprintf("%.1f kg", st.Sizing.WingboxMassKg), true)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Flutter Margin", fmt.Sprintf("%.1f%% (Vf = %.0f m/s)", st.Sizing.FlutterMarginPct, st.Flutter.FlutterSpeedMS), false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Skin Panels (Bending & Buckling)", true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			if len(skinRows) == 0 {
+				return textLinesPanel(gtx, th, []string{"No skin panel stations computed."})
+			}
+			return components.DenseGridTable(gtx, th,
+				[]string{"Side", "Station Y", "Gauge", "Stress", "MoS Bend", "MoS Buckle"},
+				[]float32{0.7, 0.8, 0.8, 0.9, 0.8, 0.85},
+				skinRows,
+			)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Spar Webs (Shear Allowables)", true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			if len(sparRows) == 0 {
+				return textLinesPanel(gtx, th, []string{"No spar stations computed."})
+			}
+			return components.DenseGridTable(gtx, th,
+				[]string{"Spar", "Station Y", "Web Gauge", "Material", "MoS Shear"},
+				[]float32{0.9, 0.75, 0.8, 1.35, 0.8},
+				sparRows,
+			)
+		},
+	}
+
+	p.list.Axis = layout.Vertical
+	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+		return rows[i](gtx)
 	})
 }
 
-func (p *StructVnPanel) layoutFSIThermal(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	fsiRes, zones, mats := p.ctrl.EnsureFSIAndThermal()
+func (p *StructVnPanel) layoutFSI(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	fsiRes, _, _ := p.ctrl.EnsureFSIAndThermal()
+	st := p.ctrl.LiveStruct
+
+	var props [][2]string
+	if fsiRes != nil {
+		props = append(props,
+			[2]string{"Elastic / Rigid CL Ratio", fmt.Sprintf("%.3f", fsiRes.CLRatio)},
+			[2]string{"Max Tip Deflection", fmt.Sprintf("%.3f m", fsiRes.MaxTipDeflectionM)},
+			[2]string{"Max Elastic Twist", fmt.Sprintf("%+.2f deg", fsiRes.MaxAbsElasticTwistDeg)},
+		)
+	}
+	if st != nil {
+		props = append(props,
+			[2]string{"Divergence Dynamic Pressure qD", fmt.Sprintf("%.1f kPa", st.StaticAero.QDivergencePa/1000.0)},
+			[2]string{"Flutter Speed Vf", fmt.Sprintf("%.1f m/s", st.Flutter.FlutterSpeedMS)},
+			[2]string{"Flutter Margin", fmt.Sprintf("%.1f%%", st.Sizing.FlutterMarginPct)},
+		)
+	}
+
+	rows := []layout.Widget{
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Coupled Static & Dynamic Aeroelastic FSI", true, nil)
+		},
+	}
+	for idx, kv := range props {
+		k, v, even := kv[0], kv[1], idx%2 == 1
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, k, v, even)
+		})
+	}
+
+	p.list.Axis = layout.Vertical
+	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+		return rows[i](gtx)
+	})
+}
+
+func (p *StructVnPanel) layoutThermal(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	_, zones, mats := p.ctrl.EnsureFSIAndThermal()
 	zoneRows := make([][]components.TableCell, 0, len(zones))
 	for _, z := range zones {
 		zoneRows = append(zoneRows, []components.TableCell{
@@ -388,42 +694,32 @@ func (p *StructVnPanel) layoutFSIThermal(gtx layout.Context, th *theme.Theme) la
 		})
 	}
 
-	var items []layout.FlexChild
-	if fsiRes != nil {
-		items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.KPIGrid(gtx, th, 3, []components.KPI{
-				{Label: "Elastic / Rigid CL", Value: fmt.Sprintf("%.3f", fsiRes.CLRatio)},
-				{Label: "Tip Deflection", Value: fmt.Sprintf("%.3f m", fsiRes.MaxTipDeflectionM)},
-				{Label: "Max Twist", Value: fmt.Sprintf("%+.2f deg", fsiRes.MaxAbsElasticTwistDeg)},
-			})
-		}))
+	rows := []layout.Widget{
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Supersonic Thermal Soak Zones", true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.DenseGridTable(gtx, th,
+				[]string{"Zone", "T_rec", "T_eq", "Heat Flux"},
+				[]float32{1.4, 0.8, 0.8, 0.9},
+				zoneRows,
+			)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Material Thermal Stress Audit", true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.DenseGridTable(gtx, th,
+				[]string{"Material", "T_max", "Margin", "MoS", "Status"},
+				[]float32{1.5, 0.7, 0.7, 0.7, 0.7},
+				matRows,
+			)
+		},
 	}
-	items = append(items,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Card(gtx, th, "Supersonic Thermal Soak Zones", func(gtx layout.Context) layout.Dimensions {
-				return components.DataTable(gtx, th,
-					[]string{"Zone", "T_rec", "T_eq", "Heat Flux"},
-					[]float32{1.4, 0.8, 0.8, 0.9},
-					zoneRows,
-				)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Card(gtx, th, "Material Thermal Stress Audit", func(gtx layout.Context) layout.Dimensions {
-				return components.DataTable(gtx, th,
-					[]string{"Material", "T_max", "Margin", "MoS", "Status"},
-					[]float32{1.5, 0.7, 0.7, 0.7, 0.7},
-					matRows,
-				)
-			})
-		}),
-	)
 
 	p.list.Axis = layout.Vertical
-	return p.list.Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
-		return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, items[i])
-		})
+	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+		return rows[i](gtx)
 	})
 }
 

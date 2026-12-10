@@ -19,6 +19,7 @@ import (
 // and Engineering Change Notice (ECN) governance view backed directly by pkg/plm.
 type PLMRequirementsPanel struct {
 	ctrl      *app.Controller
+	btnVerify widget.Clickable
 	btnAddECN widget.Clickable
 	ecnStore  *plm.ECNStore
 	list      widget.List
@@ -112,75 +113,86 @@ func (p *PLMRequirementsPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 		})
 	}
 
-	compTone := components.ToneNominal
-	if !rep.AllPassed {
-		compTone = components.ToneCaution
-	}
 	ecns := p.ecnStore.List()
+	ecnRows := make([][]components.TableCell, 0, len(ecns))
+	for _, ecn := range ecns {
+		ecnRows = append(ecnRows, []components.TableCell{
+			{Text: ecn.ID},
+			{Text: ecn.Title},
+			{Text: string(ecn.Status), IsBadge: true, Tone: components.ToneAccent},
+			{Text: ecn.Author},
+		})
+	}
+
+	rows := []layout.Widget{
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Compliance", fmt.Sprintf("%.0f%% (%d/%d PASS)", math.Round(rep.CompliancePct), rep.PassedCount, rep.TotalCount), false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Wingbox MoS", fmt.Sprintf("%+.2f (MMPDS)", minMoS), true)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "BVR Delta", fmt.Sprintf("%+.0f km (X-Band)", bvrDelta), false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Active ECNs", fmt.Sprintf("%d (Rev %.8s)", len(ecns), string(m.Revision)), true)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Requirements Verification Matrix — "+m.Meta.Name, true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.DenseGridTable(gtx, th,
+				[]string{"ID", "Requirement", "Target", "Measured", "Status"},
+				[]float32{0.95, 2.0, 0.95, 0.9, 0.7},
+				tableRows,
+			)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, fmt.Sprintf("Engineering Change Notices (%d)", len(ecns)), true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			if len(ecnRows) == 0 {
+				return textLinesPanel(gtx, th, []string{"No ECNs filed yet. Click [New ECN] in the header to snapshot this revision for review."})
+			}
+			return components.DenseGridTable(gtx, th,
+				[]string{"ECN", "Title", "Status", "Author"},
+				[]float32{0.8, 2.0, 0.75, 0.85},
+				ecnRows,
+			)
+		},
+	}
 
 	p.list.Axis = layout.Vertical
-	items := []layout.FlexChild{
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.KPIGrid(gtx, th, 4, []components.KPI{
-				{Label: "Compliance", Value: fmt.Sprintf("%.0f%%", math.Round(rep.CompliancePct)), Badge: fmt.Sprintf("%d/%d", rep.PassedCount, rep.TotalCount), Tone: compTone},
-				{Label: "Wingbox MoS", Value: fmt.Sprintf("%+.2f", minMoS), Badge: "MMPDS", Tone: components.ToneNominal},
-				{Label: "BVR Delta", Value: fmt.Sprintf("%+.0f km", bvrDelta), Badge: "X-BAND", Tone: components.ToneAccent},
-				{Label: "Active ECNs", Value: fmt.Sprintf("%d", len(ecns)), Badge: "PLM", Tone: components.ToneNeutral},
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Card(gtx, th, "Requirements Verification Matrix — "+m.Meta.Name, func(gtx layout.Context) layout.Dimensions {
-				return components.DataTable(gtx, th,
-					[]string{"ID", "Requirement", "Target", "Actual", "Status"},
-					[]float32{0.95, 2.0, 0.95, 0.9, 0.7},
-					tableRows,
-				)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Card(gtx, th, "Engineering Change Notices (ECN)", func(gtx layout.Context) layout.Dimensions {
-				ecnRows := make([][]components.TableCell, 0, len(ecns))
-				for _, ecn := range ecns {
-					ecnRows = append(ecnRows, []components.TableCell{
-						{Text: ecn.ID},
-						{Text: ecn.Title},
-						{Text: fmt.Sprintf("%.8s", ecn.ToRevision)},
-						{Text: string(ecn.Status), IsBadge: true, Tone: components.ToneAccent},
-					})
-				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			return components.DockHeader(gtx, th, "Requirements & PLM Governance", func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-								accentBtn(gtx, th, &p.btnAddECN, "+ Create ECN for Current Revision", th.Pal.AccentPrimary, func() {
-									_, _ = p.ecnStore.Create(plm.CreateECNInput{
-										Title:        fmt.Sprintf("Design release (%d/%d reqs PASS)", rep.PassedCount, rep.TotalCount),
-										Rationale:    "Verified in AeroSym PLM & Requirements matrix",
-										FromRevision: string(m.Revision),
-										ToRevision:   string(m.Revision),
-										Author:       "chief-engineer",
-									})
-									p.ctrl.MarkDirty(app.DirtyLayout)
-								}),
-							)
+						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, th, &p.btnVerify, "Verify All", false, func() {
+								p.ctrl.MarkDirty(app.DirtyLayout)
+							})
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if len(ecnRows) == 0 {
-							return textLinesPanel(gtx, th, []string{"No ECNs filed yet. Click [+ Create ECN] to snapshot this revision for review."})
-						}
-						return components.DataTable(gtx, th, []string{"ECN", "Title", "Rev", "State"}, []float32{0.8, 2.0, 0.7, 0.7}, ecnRows)
+						return components.ToolButton(gtx, th, &p.btnAddECN, "New ECN", true, func() {
+							_, _ = p.ecnStore.Create(plm.CreateECNInput{
+								Title:        fmt.Sprintf("Design release (%d/%d reqs PASS)", rep.PassedCount, rep.TotalCount),
+								Rationale:    "Verified in AeroSym PLM & Requirements matrix",
+								FromRevision: string(m.Revision),
+								ToRevision:   string(m.Revision),
+								Author:       "chief-engineer",
+							})
+							p.ctrl.MarkDirty(app.DirtyLayout)
+						})
 					}),
 				)
 			})
 		}),
-	}
-
-	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return p.list.Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
-			return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, items[i])
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+				return rows[i](gtx)
 			})
-		})
-	})
+		}),
+	)
 }

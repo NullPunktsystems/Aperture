@@ -24,8 +24,9 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/plot"
 )
 
-// EvoStudioPanel implements the Optimize workspace: optional AI/GPU/Colab part optimization
-// and 2D SIMP structural topology with immediate baseline KPIs and preview (zero empty void).
+// EvoStudioPanel implements the Optimize workspace: industrial Optimization Studio chrome
+// with a flat docked toolbar, hairline summary properties, framed 2D SIMP density viewport,
+// and a dense neural surrogate table.
 type EvoStudioPanel struct {
 	ctrl          *app.Controller
 	partClicks    [5]widget.Clickable
@@ -73,7 +74,7 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 		evo.PartStealthChineTail,
 		evo.PartSDuctNozzle,
 	}
-	partLabels := []string{"Airfoil", "Wing+LO", "Rib SIMP", "Tail", "Nozzle"}
+	partLabels := [5]string{"Airfoil", "Wing+LO", "Rib SIMP", "Tail", "Nozzle"}
 	activePart := 0
 	for i, pk := range partKinds {
 		if st.Part == pk {
@@ -88,7 +89,7 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 		evo.BackendLocalGPU,
 		evo.BackendColabGPU,
 	}
-	backendLabels := []string{"Auto", "CPU", "Local GPU", "Colab"}
+	backendLabels := [4]string{"Auto", "CPU", "GPU", "Colab"}
 	activeBackend := 0
 	for i, bk := range backendKinds {
 		if st.Backend == bk {
@@ -98,7 +99,7 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 	}
 
 	gpus := [4]evo.ColabGPU{colab.GPUT4, colab.GPUL4, colab.GPUA100, colab.GPUH100}
-	gpuLabels := []string{"T4", "L4", "A100", "H100"}
+	gpuLabels := [4]string{"T4", "L4", "A100", "H100"}
 	activeGPU := 1
 	for i, g := range gpus {
 		if st.ColabGPU == g {
@@ -107,129 +108,151 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 		}
 	}
 
-	gpuVal := "CPU Fallback"
-	gpuBadge := "LOCAL"
+	gpuVal := "CPU Fallback (Local)"
 	if st.GPUProbe.Available {
-		gpuVal = st.GPUProbe.DeviceName
-		gpuBadge = fmt.Sprintf("%d GB", st.GPUProbe.VRAMBytes/(1024*1024*1024))
+		gpuVal = fmt.Sprintf("%s (%d GB VRAM)", st.GPUProbe.DeviceName, st.GPUProbe.VRAMBytes/(1024*1024*1024))
 	}
-	fitVal := fmt.Sprintf("L/D %.1f", p.ctrl.LiveAero.LDMax)
-	fitBadge := "BASELINE"
-	fitTone := components.ToneNeutral
-	if st.Result != nil {
-		fitVal = fmt.Sprintf("%.3f -> %.3f", st.Result.Baseline.ScalarScore, st.Result.Best.ScalarScore)
-		fitBadge = fmt.Sprintf("%d ms", st.Result.ElapsedMS)
-		fitTone = components.ToneNominal
+	fitVal := fmt.Sprintf("Baseline L/D %.1f", p.ctrl.LiveAero.LDMax)
+	statusVal := "Ready — Idle"
+	if st.LastError != "" {
+		statusVal = "Error: " + st.LastError
+	} else if st.AppliedNote != "" {
+		statusVal = st.AppliedNote
+	} else if st.Result != nil {
+		fitVal = fmt.Sprintf("%.3f -> %.3f (%d ms)", st.Result.Baseline.ScalarScore, st.Result.Best.ScalarScore, st.Result.ElapsedMS)
+		statusVal = fmt.Sprintf("Converged (%s · %s)", st.Result.Part, st.Result.BackendUsed)
 	}
-	surrVal := "Active"
+	surrVal := "Active (ResNet Surrogate)"
 	if !st.UseSurrogate {
-		surrVal = "Off"
+		surrVal = "Disabled (Direct Physics)"
 	}
 
-	panelWidthDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
-	kpiCols := 3
-	if panelWidthDp < 540 {
-		kpiCols = 2
+	rows := []layout.Widget{
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Optimization Summary", true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Local GPU", gpuVal, false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Fitness", fitVal, true)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Neural Surrogate", surrVal, false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Status", statusVal, true)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			if st.Result != nil && st.Result.TopologyResult != nil && len(st.Result.TopologyResult.Densities) > 0 {
+				return p.layoutSIMPHeatmap(gtx, th, st.Result.TopologyResult, "Optimized Wing-Rib SIMP Density Map")
+			}
+			if st.Result != nil {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.DockHeader(gtx, th, fmt.Sprintf("Evolution Convergence — %s (%s)", st.Result.Part, st.Result.BackendUsed), nil)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						h := gtx.Dp(unit.Dp(210))
+						cgtx := gtx
+						cgtx.Constraints.Min.Y = h
+						cgtx.Constraints.Max.Y = h
+						return p.layoutConvergenceChart(cgtx, th, st.Result)
+					}),
+				)
+			}
+			if prev := p.ensureBaselinePreview(); prev != nil {
+				return p.layoutSIMPHeatmap(gtx, th, prev, "2D SIMP Wing-Rib Density Map (Baseline)")
+			}
+			return textLinesPanel(gtx, th, []string{"Click [Run] in the toolbar to run multi-objective optimization."})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Pretrained Colab L4 Neural Surrogates", true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.DenseGridTable(gtx, th,
+				[]string{"Model", "Accuracy", "Dataset", "Status"},
+				[]float32{1.8, 0.85, 0.85, 0.75},
+				[][]components.TableCell{
+					{{Text: "AirfoilSurrogate-v1"}, {Text: "R² 0.983"}, {Text: "N = 33,012"}, {Text: "READY", IsBadge: true, Tone: components.ToneNominal}},
+					{{Text: "FighterWingStealthSurrogate-v1"}, {Text: "R² 0.858"}, {Text: "N = 25,000"}, {Text: "READY", IsBadge: true, Tone: components.ToneNominal}},
+					{{Text: "Colab CLI Cloud Offload"}, {Text: "T4/L4/A100"}, {Text: "Auto-Route"}, {Text: "READY", IsBadge: true, Tone: components.ToneAccent}},
+				},
+			)
+		},
 	}
 
-	return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(12), Bottom: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.KPIGrid(gtx, th, kpiCols, []components.KPI{
-						{Label: "Compute", Value: gpuVal, Badge: gpuBadge, Tone: components.ToneNeutral},
-						{Label: "Fitness", Value: fitVal, Badge: fitBadge, Tone: fitTone},
-						{Label: "Neural Surrogate", Value: surrVal, Badge: "RESNET", Tone: components.ToneAccent},
+	p.list.Axis = layout.Vertical
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		// Top 28dp docked optimization toolbar
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			tb := make([]layout.FlexChild, 0, 20)
+			for i := 0; i < 5; i++ {
+				idx := i
+				tb = append(tb, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.partClicks[idx], partLabels[idx], activePart == idx, func() {
+							st.Part = partKinds[idx]
+							p.ctrl.MarkDirty(app.DirtyLayout)
+						})
 					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.Card(gtx, th, "Optional Part Optimization", func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return components.SegmentedControlFull(gtx, th, partLabels, activePart, p.partClicks[:], func(idx int) {
-										st.Part = partKinds[idx]
-										p.ctrl.MarkDirty(app.DirtyLayout)
-									})
-								})
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-										layout.Flexed(1.3, func(gtx layout.Context) layout.Dimensions {
-											return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-												return components.SegmentedControlFull(gtx, th, backendLabels, activeBackend, p.backendClicks[:], func(idx int) {
-													st.Backend = backendKinds[idx]
-													p.ctrl.MarkDirty(app.DirtyLayout)
-												})
-											})
-										}),
-										layout.Flexed(1.0, func(gtx layout.Context) layout.Dimensions {
-											return components.SegmentedControlFull(gtx, th, gpuLabels, activeGPU, p.gpuClicks[:], func(idx int) {
-												st.ColabGPU = gpus[idx]
-												p.ctrl.MarkDirty(app.DirtyLayout)
-											})
-										}),
-									)
-								})
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								surrLbl := "Surrogate: Off"
-								if st.UseSurrogate {
-									surrLbl = "Surrogate: On"
-								}
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-									accentBtn(gtx, th, &p.btnRun, "Run Part Optimization", th.Pal.AccentPrimary, func() {
-										_, _ = p.ctrl.RunEvolutionNow()
-									}),
-									toolBtn(gtx, th, &p.btnApply, "Apply Best", func() {
-										_ = p.ctrl.ApplyBestEvoCandidate()
-									}),
-									toggleBtn(gtx, th, &p.btnSurrogate, surrLbl, st.UseSurrogate, func() {
-										st.UseSurrogate = !st.UseSurrogate
-										p.ctrl.MarkDirty(app.DirtyLayout)
-									}),
-								)
-							}),
-						)
+				}))
+			}
+			tb = append(tb, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }))
+			for i := 0; i < 4; i++ {
+				idx := i
+				tb = append(tb, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.backendClicks[idx], backendLabels[idx], activeBackend == idx, func() {
+							st.Backend = backendKinds[idx]
+							p.ctrl.MarkDirty(app.DirtyLayout)
+						})
 					})
-				})
-			}),
-			// Visualization: clamped 210dp SIMP Topology Heatmap + Pretrained Colab L4 Models Card
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					if st.Result != nil && st.Result.TopologyResult != nil && len(st.Result.TopologyResult.Densities) > 0 {
-						return p.layoutSIMPHeatmap(gtx, th, st.Result.TopologyResult, "Optimized Wing-Rib SIMP Topology")
-					}
-					if st.Result != nil {
-						h := gtx.Dp(unit.Dp(220))
-						gtx.Constraints.Min.Y = h
-						gtx.Constraints.Max.Y = h
-						return p.layoutConvergenceChart(gtx, th, st.Result)
-					}
-					if prev := p.ensureBaselinePreview(); prev != nil {
-						return p.layoutSIMPHeatmap(gtx, th, prev, "Baseline Wing-Rib SIMP Preview (Click Run to Optimize)")
-					}
-					return textLinesPanel(gtx, th, []string{"Click [Run Part Optimization] to run multi-objective optimization."})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.Card(gtx, th, "Pretrained Colab L4 Neural Surrogates", func(gtx layout.Context) layout.Dimensions {
-					return components.DataTable(gtx, th,
-						[]string{"Model", "Accuracy", "Dataset", "Status"},
-						[]float32{1.8, 0.85, 0.85, 0.75},
-						[][]components.TableCell{
-							{{Text: "AirfoilSurrogate-v1"}, {Text: "R² 0.983"}, {Text: "N = 33,012"}, {Text: "READY", IsBadge: true, Tone: components.ToneNominal}},
-							{{Text: "FighterWingStealthSurrogate-v1"}, {Text: "R² 0.858"}, {Text: "N = 25,000"}, {Text: "READY", IsBadge: true, Tone: components.ToneNominal}},
-							{{Text: "Colab CLI Cloud Offload"}, {Text: "T4/L4/A100"}, {Text: "Auto-Route"}, {Text: "READY", IsBadge: true, Tone: components.ToneAccent}},
-						},
-					)
-				})
-			}),
-		)
-	})
+				}))
+			}
+			tb = append(tb, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }))
+			for i := 0; i < 4; i++ {
+				idx := i
+				tb = append(tb, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.gpuClicks[idx], gpuLabels[idx], activeGPU == idx, func() {
+							st.ColabGPU = gpus[idx]
+							p.ctrl.MarkDirty(app.DirtyLayout)
+						})
+					})
+				}))
+			}
+			tb = append(tb,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.btnSurrogate, "Surrogate", st.UseSurrogate, func() {
+							st.UseSurrogate = !st.UseSurrogate
+							p.ctrl.MarkDirty(app.DirtyLayout)
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.btnRun, "Run", true, func() {
+							_, _ = p.ctrl.RunEvolutionNow()
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.btnApply, "Apply", false, func() {
+						_ = p.ctrl.ApplyBestEvoCandidate()
+					})
+				}),
+			)
+			return flatToolbar(gtx, th, 28, tb...)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+				return rows[i](gtx)
+			})
+		}),
+	)
 }
 
 func (p *EvoStudioPanel) layoutConvergenceChart(gtx layout.Context, th *theme.Theme, res *evo.EvolutionResult) layout.Dimensions {
@@ -254,48 +277,57 @@ func (p *EvoStudioPanel) layoutConvergenceChart(gtx layout.Context, th *theme.Th
 }
 
 func (p *EvoStudioPanel) layoutSIMPHeatmap(gtx layout.Context, th *theme.Theme, tr *topology.SIMPResult, title string) layout.Dimensions {
-	return components.Card(gtx, th, fmt.Sprintf("%s (VolFrac %.2f · Mass -%.1f%%)", title, tr.VolumeFraction, tr.MassReductionPct), func(gtx layout.Context) layout.Dimensions {
-		h := gtx.Dp(unit.Dp(210))
-		sz := image.Pt(gtx.Constraints.Max.X, h)
-		if sz.X < 40 || tr.Config.Nx <= 0 || tr.Config.Ny <= 0 {
-			return layout.Dimensions{Size: sz}
-		}
-		paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: sz}.Op())
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.DockHeader(gtx, th, title, func(gtx layout.Context) layout.Dimensions {
+				return toolbarLabel(gtx, th, fmt.Sprintf("VolFrac %.2f · Mass -%.1f%%", tr.VolumeFraction, tr.MassReductionPct))
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			h := gtx.Dp(unit.Dp(210))
+			sz := image.Pt(gtx.Constraints.Max.X, h)
+			if sz.X < 40 || tr.Config.Nx <= 0 || tr.Config.Ny <= 0 {
+				return layout.Dimensions{Size: sz}
+			}
+			paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: sz}.Op())
 
-		if p.cachedSimpPtr != tr {
-			nx, ny := tr.Config.Nx, tr.Config.Ny
-			scale := max(6, min(sz.X/nx, sz.Y/ny))
-			imgW, imgH := nx*scale, ny*scale
-			img := image.NewRGBA(image.Rect(0, 0, imgW, imgH))
-			for iy := 0; iy < ny; iy++ {
-				for ix := 0; ix < nx; ix++ {
-					rho := math.Max(0, math.Min(1, tr.Densities[iy*nx+ix]))
-					// Calm studio steel-blue density ramp
-					col := color.RGBA{
-						R: uint8(32 + rho*155),
-						G: uint8(36 + rho*170),
-						B: uint8(44 + rho*190),
-						A: 255,
-					}
-					py0 := (ny - 1 - iy) * scale
-					px0 := ix * scale
-					for dy := 0; dy < scale; dy++ {
-						for dx := 0; dx < scale; dx++ {
-							img.SetRGBA(px0+dx, py0+dy, col)
+			if p.cachedSimpPtr != tr {
+				nx, ny := tr.Config.Nx, tr.Config.Ny
+				scale := max(6, min(sz.X/nx, sz.Y/ny))
+				imgW, imgH := nx*scale, ny*scale
+				img := image.NewRGBA(image.Rect(0, 0, imgW, imgH))
+				for iy := 0; iy < ny; iy++ {
+					for ix := 0; ix < nx; ix++ {
+						rho := math.Max(0, math.Min(1, tr.Densities[iy*nx+ix]))
+						// Calm studio steel-blue density ramp
+						col := color.RGBA{
+							R: uint8(32 + rho*155),
+							G: uint8(36 + rho*170),
+							B: uint8(44 + rho*190),
+							A: 255,
+						}
+						py0 := (ny - 1 - iy) * scale
+						px0 := ix * scale
+						for dy := 0; dy < scale; dy++ {
+							for dx := 0; dx < scale; dx++ {
+								img.SetRGBA(px0+dx, py0+dy, col)
+							}
 						}
 					}
 				}
+				p.cachedSimpOp = paint.NewImageOp(img)
+				p.cachedSimpPtr = tr
 			}
-			p.cachedSimpOp = paint.NewImageOp(img)
-			p.cachedSimpPtr = tr
-		}
 
-		area := clip.Rect{Max: sz}.Push(gtx.Ops)
-		p.cachedSimpOp.Add(gtx.Ops)
-		paint.PaintOp{}.Add(gtx.Ops)
-		area.Pop()
-		return layout.Dimensions{Size: sz}
-	})
+			area := clip.Rect{Max: sz}.Push(gtx.Ops)
+			p.cachedSimpOp.Add(gtx.Ops)
+			paint.PaintOp{}.Add(gtx.Ops)
+			area.Pop()
+			// Crisp 1px outer frame around SIMP viewport
+			drawBoxOutline(gtx.Ops, image.Rect(0, 0, sz.X, sz.Y), th.Pal.BorderSubtle)
+			return layout.Dimensions{Size: sz}
+		}),
+	)
 }
 
 // Helper for thermal/ISAR heatmaps shared across panels.
