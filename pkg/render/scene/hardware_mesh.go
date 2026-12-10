@@ -89,6 +89,7 @@ func buildHardwareMeshWithEntry(item hardware.HardwareItem, entry hardware.Catal
 	}
 
 	mb.ComputeBBox()
+	mb.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
 	return mb
 }
 
@@ -158,6 +159,11 @@ func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]boo
 	// Auto-generate 3D tubular fuel pipes connecting fuel tanks to non-electric engines,
 	// and curved 3D air intake tunnels connecting intake items to nearest engine faces.
 	parts = appendAutoPlumbingParts(parts, layout, &compID)
+	for i := range parts {
+		if parts[i].Mesh != nil && len(parts[i].Mesh.SmoothNormals) != len(parts[i].Mesh.Indices) {
+			parts[i].Mesh.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+		}
+	}
 	return parts
 }
 
