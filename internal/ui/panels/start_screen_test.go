@@ -198,7 +198,7 @@ func TestStartScreenHeadlessScreenshots(t *testing.T) {
 		t.Fatalf("SaveProjectBundleFile: %v", err)
 	}
 
-	renderShot := func(name string, w, h int, dark bool, setup func(*panels.StartScreen)) {
+	renderShot := func(name string, dir string, w, h int, dark bool, setup func(*panels.StartScreen)) {
 		win, err := headless.NewWindow(w, h)
 		if err != nil {
 			t.Skipf("headless GPU window unavailable: %v", err)
@@ -210,7 +210,7 @@ func TestStartScreenHeadlessScreenshots(t *testing.T) {
 		if !dark {
 			th.ToggleTheme()
 		}
-		scr := panels.NewStartScreen(projDir)
+		scr := panels.NewStartScreen(dir)
 		setup(scr)
 
 		var ops op.Ops
@@ -253,18 +253,15 @@ func TestStartScreenHeadlessScreenshots(t *testing.T) {
 		}
 	}
 
-	renderShot("01_start_1920x1080_dark_local.png", 1920, 1080, true, func(s *panels.StartScreen) {
+	emptyDir := filepath.Join(t.TempDir(), "empty_projects")
+	_ = os.MkdirAll(emptyDir, 0o755)
+
+	renderShot("01_start_1920x1080_dark_empty.png", emptyDir, 1920, 1080, true, func(s *panels.StartScreen) {
 		s.SetActiveSection(panels.StartSectionLocal)
 		s.SetProjectName("yf-29-block1")
 		s.SetEncryptEnabled(false)
 	})
-	renderShot("02_start_1920x1080_light_local.png", 1920, 1080, false, func(s *panels.StartScreen) {
-		s.SetActiveSection(panels.StartSectionLocal)
-		s.SetProjectName("yf-29-block1")
-		s.SetEncryptEnabled(true)
-		s.SetDraftPasswords("Correct-Horse-Battery-Staple-2026!", "Correct-Horse-Battery-Staple-2026!")
-	})
-	renderShot("03_start_1920x1080_dark_encrypt_unlock.png", 1920, 1080, true, func(s *panels.StartScreen) {
+	renderShot("02_start_1920x1080_dark_populated_encrypt.png", projDir, 1920, 1080, true, func(s *panels.StartScreen) {
 		s.SetActiveSection(panels.StartSectionLocal)
 		s.SetProjectName("yf-29-classified")
 		s.SetEncryptEnabled(true)
@@ -277,18 +274,24 @@ func TestStartScreenHeadlessScreenshots(t *testing.T) {
 			ModTime:   time.Now(),
 		}, "Incorrect password or tampered file")
 	})
-	renderShot("04_start_1920x1080_dark_quicktest.png", 1920, 1080, true, func(s *panels.StartScreen) {
-		s.SetActiveSection(panels.StartSectionQuickTest)
-		s.SetProjectName("yf-29-block1")
-		s.SetEncryptEnabled(false)
-	})
-	renderShot("05_start_800x900_narrow_dark.png", 800, 900, true, func(s *panels.StartScreen) {
+	renderShot("03_start_1920x1080_light.png", projDir, 1920, 1080, false, func(s *panels.StartScreen) {
 		s.SetActiveSection(panels.StartSectionLocal)
 		s.SetProjectName("yf-29-block1")
 		s.SetEncryptEnabled(true)
 		s.SetDraftPasswords("Correct-Horse-Battery-Staple-2026!", "Correct-Horse-Battery-Staple-2026!")
 	})
-	renderShot("06_start_1920x1080_dark_remote.png", 1920, 1080, true, func(s *panels.StartScreen) {
+	renderShot("04_start_1920x1080_dark_quicktest.png", projDir, 1920, 1080, true, func(s *panels.StartScreen) {
+		s.SetActiveSection(panels.StartSectionQuickTest)
+		s.SetProjectName("yf-29-block1")
+		s.SetEncryptEnabled(false)
+	})
+	renderShot("05_start_800x900_narrow_dark.png", projDir, 800, 900, true, func(s *panels.StartScreen) {
+		s.SetActiveSection(panels.StartSectionLocal)
+		s.SetProjectName("yf-29-block1")
+		s.SetEncryptEnabled(true)
+		s.SetDraftPasswords("Correct-Horse-Battery-Staple-2026!", "Correct-Horse-Battery-Staple-2026!")
+	})
+	renderShot("06_start_1920x1080_dark_remote.png", projDir, 1920, 1080, true, func(s *panels.StartScreen) {
 		s.SetActiveSection(panels.StartSectionRemote)
 		s.SetProjectName("yf-29-block1")
 		s.SetEncryptEnabled(false)

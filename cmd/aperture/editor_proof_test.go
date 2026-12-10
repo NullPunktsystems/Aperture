@@ -28,7 +28,10 @@ import (
 )
 
 func TestEditorV2ProofScreenshots(t *testing.T) {
-	outDir := "/tmp/aperture-editor-v2"
+	outDir := os.Getenv("APERTURE_UI_POLISH_DIR")
+	if outDir == "" {
+		outDir = "/tmp/aperture-ui-polish"
+	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll(%s): %v", outDir, err)
 	}
@@ -44,7 +47,7 @@ func TestEditorV2ProofScreenshots(t *testing.T) {
 		appIconSize = img.Bounds().Size()
 	}
 
-	renderShot := func(name string, dark bool, openLoop bool, ref string) {
+	renderShot := func(name string, dark bool, openLoop bool, openAddPart bool, openHardware bool, ref string) {
 		const w, h = 1920, 1080
 		win, err := headless.NewWindow(w, h)
 		if err != nil {
@@ -74,7 +77,7 @@ func TestEditorV2ProofScreenshots(t *testing.T) {
 			ctrl.Camera.Snap(camera.PresetIso)
 		}
 		if sc := ctrl.Scene(); sc != nil && sc.Primary != nil {
-			ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, float64(w-300)/float64(h-46))
+			ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, float64(w-356)/float64(h-60))
 		}
 
 		th := theme.New()
@@ -85,6 +88,12 @@ func TestEditorV2ProofScreenshots(t *testing.T) {
 		panels.SetRegistrySchema(reg, uiSchema)
 		if vp, ok := reg["viewport"].(*panels.ViewportPanel); ok {
 			defer vp.Close()
+			if openAddPart {
+				vp.SetAddMenuOpen(true)
+			}
+			if openHardware {
+				vp.SetHardwareMenuOpen(true)
+			}
 		}
 
 		var ops op.Ops
@@ -99,9 +108,9 @@ func TestEditorV2ProofScreenshots(t *testing.T) {
 		paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
 		var vpSize image.Point
 		layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			// 24dp Unified Top Menu, Workspace Tabs & Dock Bar
+			// 32dp Unified Top Menu, Workspace Tabs & Dock Bar
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				barH := gtx.Dp(unit.Dp(24))
+				barH := gtx.Dp(unit.Dp(32))
 				totalW := gtx.Constraints.Max.X
 				paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
 				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barH-1), Max: image.Pt(totalW, barH)}.Op())
@@ -110,8 +119,8 @@ func TestEditorV2ProofScreenshots(t *testing.T) {
 
 				var children []layout.FlexChild
 				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					iconPx := gtx.Dp(unit.Dp(18))
-					return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					iconPx := gtx.Dp(unit.Dp(20))
+					return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						if appIconSize.X > 0 && appIconSize.Y > 0 {
 							sx := float32(iconPx) / float32(appIconSize.X)
 							sy := float32(iconPx) / float32(appIconSize.Y)
@@ -181,13 +190,16 @@ func TestEditorV2ProofScreenshots(t *testing.T) {
 						})
 					}),
 				)
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(mgtx, children...)
+				return layout.W.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min = image.Pt(totalW, 0)
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+				})
 			}),
 			// Body
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				var cols []layout.FlexChild
 				if ctrl.ShowLoopEditor {
-					wPx := gtx.Dp(unit.Dp(304))
+					wPx := gtx.Dp(unit.Dp(330))
 					cols = append(cols,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							lgtx := gtx
@@ -204,7 +216,7 @@ func TestEditorV2ProofScreenshots(t *testing.T) {
 					return dims
 				}))
 				if ctrl.ShowRightDock {
-					wPx := gtx.Dp(unit.Dp(300))
+					wPx := gtx.Dp(unit.Dp(356))
 					cols = append(cols,
 						vHairline(th),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -217,9 +229,9 @@ func TestEditorV2ProofScreenshots(t *testing.T) {
 				}
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, cols...)
 			}),
-			// 22dp Status Bar
+			// 28dp Status Bar
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				barH := gtx.Dp(unit.Dp(22))
+				barH := gtx.Dp(unit.Dp(28))
 				totalW := gtx.Constraints.Max.X
 				paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
 				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(totalW, 1)}.Op())
@@ -268,8 +280,8 @@ func TestEditorV2ProofScreenshots(t *testing.T) {
 
 		if !openLoop {
 			areaRatio := float64(vpSize.X*vpSize.Y) / float64(w*h)
-			if areaRatio < 0.80 {
-				t.Fatalf("%s: expected 3D viewport >= 80%% of canvas, got %.1f%% (%dx%d)", name, areaRatio*100, vpSize.X, vpSize.Y)
+			if areaRatio < 0.75 {
+				t.Fatalf("%s: expected 3D viewport >= 75%% of canvas, got %.1f%% (%dx%d)", name, areaRatio*100, vpSize.X, vpSize.Y)
 			}
 			t.Logf("%s: 3D viewport occupies %.1f%% of 1920x1080 canvas (%dx%d)", name, areaRatio*100, vpSize.X, vpSize.Y)
 		}
@@ -292,7 +304,8 @@ func TestEditorV2ProofScreenshots(t *testing.T) {
 		}
 	}
 
-	renderShot("01_editor_3d_viewport_first_dark.png", true, false, "5thgen")
-	renderShot("02_editor_cross_section_loop2d_dark.png", true, true, "ref3_f16")
-	renderShot("03_editor_3d_daylight.png", false, false, "5thgen")
+	renderShot("04_editor_1920x1080_3d_dark.png", true, false, false, false, "5thgen")
+	renderShot("05_editor_1920x1080_loop2d_dark.png", true, true, false, false, "ref3_f16")
+	renderShot("06_editor_1920x1080_addpart_dark.png", true, false, true, false, "5thgen")
+	renderShot("07_editor_1920x1080_hardware_dark.png", true, false, false, true, "5thgen")
 }

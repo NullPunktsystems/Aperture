@@ -866,19 +866,19 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
 
 			winWidthDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
-			leftW := 232
-			loopW := 304
-			rightW := 300
-			bottomH := 148
+			leftW := 260
+			loopW := 330
+			rightW := 356
+			bottomH := 168
 			if uiSchema.Workspaces.Docks != nil {
 				if uiSchema.Workspaces.Docks.BottomHeightDp > 0 {
 					bottomH = uiSchema.Workspaces.Docks.BottomHeightDp
 				}
 			}
-			if winWidthDp < 1150 {
-				leftW = 200
-				loopW = 276
-				rightW = 256
+			if winWidthDp < 1280 {
+				leftW = 220
+				loopW = 300
+				rightW = 310
 			}
 			aircraftPickerX := 0
 
@@ -887,10 +887,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						// ====================================================
-						// ROW 1: 24dp Unified Top Menu, Workspace Tabs & Dock Bar
+						// ROW 1: 32dp Unified Top Menu, Workspace Tabs & Dock Bar
 						// ====================================================
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							barH := gtx.Dp(unit.Dp(24))
+							barH := gtx.Dp(unit.Dp(32))
 							totalW := gtx.Constraints.Max.X
 							paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
 							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
@@ -899,21 +899,17 @@ func run(w *gioapp.Window, opts launchOpts) error {
 							}.Op())
 
 							mgtx := gtx
-							mgtx.Constraints.Min = image.Pt(totalW, 0)
-							mgtx.Constraints.Max = image.Pt(totalW, barH)
+							mgtx.Constraints = layout.Exact(image.Pt(totalW, barH))
 
 							curX := 0
 							var children []layout.FlexChild
+							// Embedded 20x20dp Aperture monochrome icon
 							children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Dimensions{Size: image.Pt(0, barH)}
-							}))
-							// Embedded 18x18dp Aperture monochrome icon
-							children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								iconPx := gtx.Dp(unit.Dp(18))
-								padL := gtx.Dp(unit.Dp(6))
-								padR := gtx.Dp(unit.Dp(4))
+								iconPx := gtx.Dp(unit.Dp(20))
+								padL := gtx.Dp(unit.Dp(8))
+								padR := gtx.Dp(unit.Dp(6))
 								curX += padL + iconPx + padR
-								return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 									if appIconSize.X > 0 && appIconSize.Y > 0 {
 										sx := float32(iconPx) / float32(appIconSize.X)
 										sy := float32(iconPx) / float32(appIconSize.Y)
@@ -1038,7 +1034,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 								}),
 							)
 
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(mgtx, children...)
+							return layout.W.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Min = image.Pt(totalW, 0)
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+							})
 						}),
 
 						// ====================================================
@@ -1142,10 +1141,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						}),
 
 						// ====================================================
-						// ROW 4: 22dp Hairline-Segmented Status Bar
+						// ROW 4: 28dp Hairline-Segmented Status Bar
 						// ====================================================
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							barH := gtx.Dp(unit.Dp(22))
+							barH := gtx.Dp(unit.Dp(28))
 							totalW := gtx.Constraints.Max.X
 							paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
 							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(totalW, 1)}.Op())
@@ -1158,8 +1157,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 							}
 
 							sgtx := gtx
-							sgtx.Constraints.Min = image.Pt(totalW, 0)
-							sgtx.Constraints.Max = image.Pt(totalW, barH)
+							sgtx.Constraints = layout.Exact(image.Pt(totalW, barH))
 
 							syncText := "Synced"
 							syncCol := th.Pal.StatusNominal
@@ -1169,9 +1167,6 @@ func run(w *gioapp.Window, opts launchOpts) error {
 							}
 
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(sgtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return layout.Dimensions{Size: image.Pt(0, barH)}
-								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return components.StatusCell(gtx, th, ctrl.SelectedComponentLabel(), th.Pal.AccentPrimary)
 								}),
@@ -1190,7 +1185,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									return components.StatusCell(gtx, th, bLabel, bCol)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.StatusCell(gtx, th, "Drag: Orbit · R-Drag: Pan · Shift+Drag: Box Select · Scroll: Zoom · Del: Delete", color.NRGBA{})
+									return components.StatusCell(gtx, th, "Drag: Orbit · R-Drag: Pan · Shift+Drag: Box · Scroll: Zoom · Del: Delete", color.NRGBA{})
 								}),
 								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 									return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
@@ -1261,9 +1256,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						})
 					}
 					xOff := menuAnchorX[openMenuIdx]
-					yOff := gtx.Dp(unit.Dp(24))
+					yOff := gtx.Dp(unit.Dp(32))
 					off := op.Offset(image.Pt(xOff, yOff)).Push(gtx.Ops)
-					dims := components.MenuDropdown(gtx, th, 236, items)
+					dims := components.MenuDropdown(gtx, th, 256, items)
 					off.Pop()
 					return dims
 				}),
@@ -1285,8 +1280,8 @@ func run(w *gioapp.Window, opts launchOpts) error {
 							},
 						})
 					}
-					off := op.Offset(image.Pt(max(gtx.Dp(unit.Dp(4)), aircraftPickerX), gtx.Dp(unit.Dp(24)))).Push(gtx.Ops)
-					dims := components.MenuDropdown(gtx, th, 220, items)
+					off := op.Offset(image.Pt(max(gtx.Dp(unit.Dp(4)), aircraftPickerX), gtx.Dp(unit.Dp(32)))).Push(gtx.Ops)
+					dims := components.MenuDropdown(gtx, th, 240, items)
 					off.Pop()
 					return dims
 				}),

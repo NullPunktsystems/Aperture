@@ -361,7 +361,7 @@ func clampFixedPx(desired, avail int) int {
 }
 
 func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[PanelID]Panel) layout.Dimensions {
-	barH := gtx.Dp(unit.Dp(24))
+	barH := gtx.Dp(unit.Dp(32))
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, barH)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
 		Min: image.Pt(0, barH-1),
@@ -374,23 +374,19 @@ func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[Pa
 		if p, ok := registry[n.Tabs[0]]; ok && p != nil {
 			title = p.Title()
 		}
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		gtx.Constraints.Min.Y = 0
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Dimensions{Size: image.Pt(0, barH)}
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, title)
-					lbl.TextSize = unit.Sp(11)
-					lbl.Font.Weight = font.SemiBold
-					lbl.MaxLines = 1
-					lbl.Color = th.Pal.TextPrimary
-					return lbl.Layout(gtx)
-				})
-			}),
-		)
+		hgtx := gtx
+		hgtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, barH))
+		return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min = image.Point{}
+				lbl := material.Body2(th.Mat, title)
+				lbl.TextSize = unit.Sp(13)
+				lbl.Font.Weight = font.SemiBold
+				lbl.MaxLines = 1
+				lbl.Color = th.Pal.TextPrimary
+				return lbl.Layout(gtx)
+			})
+		})
 	}
 
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -411,18 +407,21 @@ func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[Pa
 			return n.tabClicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Stack{Alignment: layout.S}.Layout(gtx,
 					layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.Y = 0
-						return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(4), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, title)
-							lbl.TextSize = unit.Sp(11)
-							lbl.MaxLines = 1
-							if idx == n.Active {
-								lbl.Font.Weight = font.SemiBold
-								lbl.Color = th.Pal.TextPrimary
-							} else {
-								lbl.Color = th.Pal.TextSecondary
-							}
-							return lbl.Layout(gtx)
+						gtx.Constraints.Min.Y = barH
+						return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Min = image.Point{}
+								lbl := material.Body2(th.Mat, title)
+								lbl.TextSize = unit.Sp(12.5)
+								lbl.MaxLines = 1
+								if idx == n.Active {
+									lbl.Font.Weight = font.SemiBold
+									lbl.Color = th.Pal.TextPrimary
+								} else {
+									lbl.Color = th.Pal.TextSecondary
+								}
+								return lbl.Layout(gtx)
+							})
 						})
 					}),
 					layout.Expanded(func(gtx layout.Context) layout.Dimensions {

@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"gioui.org/f32"
+	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -26,6 +27,7 @@ import (
 	"github.com/cinderflaer/aperture/internal/ui/dock"
 	"github.com/cinderflaer/aperture/internal/ui/schema"
 	"github.com/cinderflaer/aperture/internal/ui/theme"
+	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/render/camera"
@@ -132,20 +134,54 @@ type ViewportPanel struct {
 	lastPos         f32.Point
 
 	// Floating Flyout-style over-viewport HUD controls (retained widget state)
-	hudSelect     widget.Clickable
-	hudAddPart    widget.Clickable
-	hudLoop2D     widget.Clickable
-	hudUndo       widget.Clickable
-	hudRedo       widget.Clickable
-	hudMirror     widget.Clickable
-	hudSnap       widget.Clickable
-	hudWire       widget.Clickable
-	hudXRay       widget.Clickable
-	hudFit        widget.Clickable
-	hudCp         widget.Clickable
-	hudRCS        widget.Clickable
-	addMenuOpen   bool
-	addPartClicks [9]widget.Clickable
+	hudSelect      widget.Clickable
+	hudAddPart     widget.Clickable
+	hudAddHardware widget.Clickable
+	hudLoop2D      widget.Clickable
+	hudUndo        widget.Clickable
+	hudRedo        widget.Clickable
+	hudMirror      widget.Clickable
+	hudSnap        widget.Clickable
+	hudWire        widget.Clickable
+	hudXRay        widget.Clickable
+	hudFit         widget.Clickable
+	hudCp          widget.Clickable
+	hudRCS         widget.Clickable
+	addMenuOpen    bool
+	addPartClicks  [4]widget.Clickable
+	hwMenuOpen     bool
+	hwCatTab       int
+	hwCatClicks    [5]widget.Clickable
+	hwMenuList     widget.List
+	hwItemClicks   map[string]*widget.Clickable
+}
+
+// SetAddMenuOpen opens or closes the floating + Add Part popover (used by tests & UI).
+func (p *ViewportPanel) SetAddMenuOpen(open bool) {
+	p.addMenuOpen = open
+	if open {
+		p.hwMenuOpen = false
+	}
+}
+
+// SetHardwareMenuOpen opens or closes the floating + Hardware picker popover.
+func (p *ViewportPanel) SetHardwareMenuOpen(open bool) {
+	p.hwMenuOpen = open
+	if open {
+		p.addMenuOpen = false
+	}
+}
+
+func (p *ViewportPanel) hwItemClick(id string) *widget.Clickable {
+	if p.hwItemClicks == nil {
+		p.hwItemClicks = make(map[string]*widget.Clickable)
+	}
+	c, ok := p.hwItemClicks[id]
+	if !ok {
+		c = &widget.Clickable{}
+		p.hwItemClicks[id] = c
+	}
+	return c
 }
 
 // ViewportPointerFilter returns the Gio pointer event filter for the 3D viewport,
@@ -552,52 +588,69 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			macro := op.Record(gtx.Ops)
 			tgtx := gtx
 			tgtx.Constraints.Min = image.Point{}
-			tgtx.Constraints.Max = image.Pt(physW-32, gtx.Dp(unit.Dp(28)))
+			tgtx.Constraints.Max = image.Pt(physW-32, gtx.Dp(unit.Dp(36)))
 			dims := components.FloatingHUDPlate(tgtx, th, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, msg)
-					lbl.TextSize = unit.Sp(10.5)
+					lbl.TextSize = unit.Sp(12.5)
+					lbl.Font.Weight = font.SemiBold
 					lbl.MaxLines = 1
 					lbl.Color = th.Pal.TextPrimary
 					return lbl.Layout(gtx)
 				})
 			})
 			call := macro.Stop()
-			off := op.Offset(image.Pt((physW-dims.Size.X)/2, gtx.Dp(unit.Dp(10)))).Push(gtx.Ops)
+			off := op.Offset(image.Pt((physW-dims.Size.X)/2, gtx.Dp(unit.Dp(12)))).Push(gtx.Ops)
 			call.Add(gtx.Ops)
 			off.Pop()
 		}
 	}
 
-	marginBottom := gtx.Dp(unit.Dp(12))
-	marginRight := gtx.Dp(unit.Dp(12))
+	marginBottom := gtx.Dp(unit.Dp(14))
+	marginRight := gtx.Dp(unit.Dp(14))
 
-	// 2. Bottom-Center Floating Action Pill: Select | + Add Part | Loop 2D | Undo | Redo
+	// 2. Bottom-Center Floating Action Pill: Select | + Add Part | + Hardware | Loop 2D | Undo | Redo
 	centerMacro := op.Record(gtx.Ops)
 	cgtx := gtx
 	cgtx.Constraints.Min = image.Point{}
-	cgtx.Constraints.Max = image.Pt(physW-24, gtx.Dp(unit.Dp(40)))
+	cgtx.Constraints.Max = image.Pt(physW-24, gtx.Dp(unit.Dp(48)))
 	centerDims := components.FloatingHUDPlate(cgtx, th, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return components.HUDActionButton(gtx, th, &p.hudSelect, "Select", c.ActiveTool == "" || c.ActiveTool == "select", color.NRGBA{}, func() {
 					c.ActiveTool = "select"
 					p.addMenuOpen = false
+					p.hwMenuOpen = false
 					c.MarkDirty(app.DirtyLayout)
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return components.HUDActionButton(gtx, th, &p.hudAddPart, "+ Add Part", p.addMenuOpen, color.NRGBA{}, func() {
 						p.addMenuOpen = !p.addMenuOpen
+						if p.addMenuOpen {
+							p.hwMenuOpen = false
+						}
 						c.MarkDirty(app.DirtyLayout)
 					})
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.HUDActionButton(gtx, th, &p.hudAddHardware, "+ Hardware", p.hwMenuOpen, color.NRGBA{}, func() {
+						p.hwMenuOpen = !p.hwMenuOpen
+						if p.hwMenuOpen {
+							p.addMenuOpen = false
+						}
+						c.MarkDirty(app.DirtyLayout)
+					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return components.HUDActionButton(gtx, th, &p.hudLoop2D, "Loop 2D", c.ShowLoopEditor, magenta, func() {
 						p.addMenuOpen = false
+						p.hwMenuOpen = false
 						c.ToggleLoopEditor()
 					})
 				})
@@ -613,7 +666,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return components.HUDActionButton(gtx, th, &p.hudRedo, "Redo", false, color.NRGBA{}, func() {
 						if err := c.Redo(); err == nil {
 							c.LogConsole("EDIT", "Redo applied")
@@ -629,7 +682,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	rightMacro := op.Record(gtx.Ops)
 	rgtx := gtx
 	rgtx.Constraints.Min = image.Point{}
-	rgtx.Constraints.Max = image.Pt(physW-24, gtx.Dp(unit.Dp(40)))
+	rgtx.Constraints.Max = image.Pt(physW-24, gtx.Dp(unit.Dp(48)))
 	rightDims := components.FloatingHUDPlate(rgtx, th, func(gtx layout.Context) layout.Dimensions {
 		isWire := c.Shading == swrast.ShadingWireframeHLR
 		isXRay := c.Shading == swrast.ShadingXRay
@@ -737,65 +790,197 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	rightCall.Add(gtx.Ops)
 	rOff.Pop()
 
-	// 4. Upward-opening "+ Add Part" Popover above Bottom-Center pill
+	// 4. Upward-opening "+ Add Part" Airframe Geometry Popover above Bottom-Center pill
 	if p.addMenuOpen {
-		parts := []struct {
-			label string
-			fn    func()
-		}{
-			{"Main Wing", func() {
-				c.AddWingPrimitive("main_wing", "Wing", 4.2, 2.4, 1.0, 0.35, 0.05, c.MirrorMode, math3d.Vec3{X: 6.0, Y: 0.6, Z: 0.0})
-			}},
-			{"Delta Wing", func() {
-				c.AddWingPrimitive("main_wing", "Delta Wing", 4.6, 5.8, 0.6, 0.91, 0.0, c.MirrorMode, math3d.Vec3{X: 4.5, Y: 0.55, Z: 0.0})
-			}},
-			{"Stabilator", func() {
-				c.AddWingPrimitive("hstab", "Stabilator", 2.2, 1.9, 0.7, 0.58, -0.04, c.MirrorMode, math3d.Vec3{X: 11.4, Y: 0.5, Z: -0.05})
-			}},
-			{"Vertical Tail", func() {
-				c.AddWingPrimitive("vstab", "Vertical Tail", 2.4, 2.0, 0.7, 0.60, math.Pi/2, false, math3d.Vec3{X: 11.2, Y: 0.0, Z: 0.55})
-			}},
-			{"Twin V-Tail", func() {
-				c.AddWingPrimitive("vtail", "Twin V-Tail", 2.4, 1.9, 0.65, 0.62, 0.61, true, math3d.Vec3{X: 11.3, Y: 0.55, Z: 0.35})
-			}},
-			{"Canard", func() {
-				c.AddWingPrimitive("canard", "Canard", 1.8, 1.4, 0.45, 0.55, 0.05, c.MirrorMode, math3d.Vec3{X: 2.8, Y: 0.55, Z: 0.15})
-			}},
-			{"Fuselage Body", func() {
-				c.AddFuselagePrimitive()
-			}},
-			{"Canopy / Cockpit (HW)", func() {
-				_, _ = c.AddHardwareFromCatalog("ejection_seat_aces2")
-			}},
-			{"Turbofan Engine (HW)", func() {
-				_, _ = c.AddHardwareFromCatalog("f110_ge_129")
-			}},
-		}
-		items := make([]components.MenuItem, len(parts))
-		for i, pt := range parts {
-			fn := pt.fn
-			items[i] = components.MenuItem{
-				Label: pt.label,
-				Click: &p.addPartClicks[i],
+		items := []components.MenuItem{
+			{Label: "AIRFRAME GEOMETRY", IsHeader: true},
+			{
+				Label: "Fuselage / Body",
+				Click: &p.addPartClicks[0],
 				OnClick: func() {
-					fn()
+					c.AddFuselagePrimitive()
 					p.addMenuOpen = false
 					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
 				},
-			}
+			},
+			{
+				Label: "Wing / Surface",
+				Click: &p.addPartClicks[1],
+				OnClick: func() {
+					c.AddWingPrimitive("main_wing", "Wing", 4.2, 2.4, 1.0, 0.35, 0.05, c.MirrorMode, math3d.Vec3{X: 6.0, Y: 0.6, Z: 0.0})
+					p.addMenuOpen = false
+					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+				},
+			},
+			{
+				Label: "Canopy / Cockpit",
+				Click: &p.addPartClicks[2],
+				OnClick: func() {
+					if _, err := c.AddHardwareFromCatalog("aces_ii_cockpit"); err == nil {
+						if c.Shading == swrast.ShadingMatte {
+							c.Shading = swrast.ShadingXRay
+						}
+						c.RebuildScene()
+					}
+					p.addMenuOpen = false
+					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+				},
+			},
 		}
 		popMacro := op.Record(gtx.Ops)
 		pgtx := gtx
 		pgtx.Constraints.Min = image.Point{}
 		pgtx.Constraints.Max = image.Pt(physW, physH)
-		popDims := components.MenuDropdown(pgtx, th, 200, items)
+		popDims := components.MenuDropdown(pgtx, th, 224, items)
 		popCall := popMacro.Stop()
-		popX := clampInt(centerX+gtx.Dp(unit.Dp(48)), 8, max(8, physW-popDims.Size.X-8))
+		popX := clampInt(centerX+gtx.Dp(unit.Dp(62)), 8, max(8, physW-popDims.Size.X-8))
 		popY := max(8, centerY-popDims.Size.Y-gtx.Dp(unit.Dp(6)))
 		pOff := op.Offset(image.Pt(popX, popY)).Push(gtx.Ops)
 		popCall.Add(gtx.Ops)
 		pOff.Pop()
 	}
+
+	// 5. Upward-opening "+ Hardware" Dedicated Hardware & Systems Picker
+	if p.hwMenuOpen {
+		p.layoutHardwarePickerPopover(gtx, th, physW, physH, centerX, centerY)
+	}
+}
+
+func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *theme.Theme, physW, physH, centerX, centerY int) {
+	c := p.ctrl
+	p.hwMenuList.Axis = layout.Vertical
+
+	hwGroups := []struct {
+		tab  string
+		cats []hardware.Category
+	}{
+		{"Engines", []hardware.Category{hardware.CategoryEngine, hardware.CategoryInletNozzle}},
+		{"Avionics", []hardware.Category{hardware.CategoryAvionics}},
+		{"Fuel", []hardware.Category{hardware.CategoryFuel}},
+		{"Cockpit", []hardware.Category{hardware.CategoryCockpit, hardware.CategoryGear}},
+		{"Weapons", []hardware.Category{hardware.CategoryWeapons}},
+	}
+	if p.hwCatTab < 0 || p.hwCatTab >= len(hwGroups) {
+		p.hwCatTab = 0
+	}
+
+	var entries []hardware.CatalogEntry
+	for _, e := range hardware.Catalog() {
+		for _, cat := range hwGroups[p.hwCatTab].cats {
+			if e.Category == cat {
+				entries = append(entries, e)
+				break
+			}
+		}
+	}
+
+	popW := min(gtx.Dp(unit.Dp(420)), physW-16)
+	popMaxH := min(gtx.Dp(unit.Dp(360)), max(gtx.Dp(unit.Dp(180)), centerY-gtx.Dp(unit.Dp(20))))
+
+	popMacro := op.Record(gtx.Ops)
+	pgtx := gtx
+	pgtx.Constraints.Min = image.Pt(popW, 0)
+	pgtx.Constraints.Max = image.Pt(popW, popMaxH)
+
+	tabLabels := make([]string, len(hwGroups))
+	for i, g := range hwGroups {
+		tabLabels[i] = g.tab
+	}
+
+	dims := layout.Flex{Axis: layout.Vertical}.Layout(pgtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.DockHeader(gtx, th, "Hardware & Systems Picker", nil)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.SegmentedControlFull(gtx, th, tabLabels, p.hwCatTab, p.hwCatClicks[:], func(idx int) {
+					p.hwCatTab = idx
+					c.MarkDirty(app.DirtyLayout)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			sz := image.Pt(popW, 1)
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
+			return layout.Dimensions{Size: sz}
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return p.hwMenuList.Layout(gtx, len(entries), func(gtx layout.Context, idx int) layout.Dimensions {
+					ent := entries[idx]
+					clk := p.hwItemClick(ent.ID)
+					for clk.Clicked(gtx) {
+						if _, err := c.AddHardwareFromCatalog(ent.ID); err == nil {
+							if ent.Mount == hardware.MountInternal && c.Shading == swrast.ShadingMatte {
+								c.ShowRCSOverlay = false
+								c.Shading = swrast.ShadingXRay
+							}
+							c.RebuildScene()
+							c.LogConsole("HW", "Added hardware %s", ent.Name)
+						}
+						p.hwMenuOpen = false
+						c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+					}
+					rowH := gtx.Dp(unit.Dp(36))
+					return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						rect := image.Rect(0, 0, popW, rowH)
+						if clk.Hovered() {
+							paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
+						} else if idx%2 == 1 {
+							paint.FillShape(gtx.Ops, th.Pal.BgRowAlt, clip.Rect(rect).Op())
+						}
+						if idx < len(entries)-1 {
+							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(popW, rowH)}.Op())
+						}
+
+						spec := fmt.Sprintf("%.0f kg · %.1fm", ent.DryMassKg, ent.LengthM)
+						if ent.ThrustSLkN > 0 {
+							spec = fmt.Sprintf("%.0f kN · %.0f kg", ent.ThrustSLkN, ent.DryMassKg)
+						} else if ent.FuelCapacityKg > 0 {
+							spec = fmt.Sprintf("%.0f kg fuel · %.1fm", ent.FuelCapacityKg, ent.LengthM)
+						}
+
+						rgtx := gtx
+						rgtx.Constraints = layout.Exact(rect.Max)
+						layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+										lbl := material.Body2(th.Mat, ent.Name)
+										lbl.TextSize = unit.Sp(13)
+										lbl.MaxLines = 1
+										lbl.Color = th.Pal.TextPrimary
+										return lbl.Layout(gtx)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return layout.Inset{Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											lbl := material.Body2(th.Mat, spec)
+											lbl.TextSize = unit.Sp(12)
+											lbl.MaxLines = 1
+											lbl.Color = th.Pal.TextSecondary
+											return lbl.Layout(gtx)
+										})
+									}),
+								)
+							})
+						})
+						return layout.Dimensions{Size: rect.Max}
+					})
+				})
+			})
+		}),
+	)
+	popCall := popMacro.Stop()
+
+	box := image.Rect(0, 0, popW, dims.Size.Y)
+	popX := clampInt(centerX+gtx.Dp(unit.Dp(140)), 8, max(8, physW-popW-8))
+	popY := max(8, centerY-dims.Size.Y-gtx.Dp(unit.Dp(6)))
+	pOff := op.Offset(image.Pt(popX, popY)).Push(gtx.Ops)
+	paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(box).Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(box).Path(), Width: 1}.Op())
+	popCall.Add(gtx.Ops)
+	pOff.Pop()
 }
 
 // SelectInBox selects the best matching airframe component or hardware item
@@ -1074,11 +1259,11 @@ func accentBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label
 
 func stepperRow(gtx layout.Context, th *theme.Theme, label, value string, decClk, incClk *widget.Clickable, onDec, onInc func()) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, label+": "+value)
-					lbl.TextSize = unit.Sp(10)
+					lbl.TextSize = unit.Sp(12.5)
 					lbl.Color = th.Pal.TextPrimary
 					return lbl.Layout(gtx)
 				}),
@@ -1091,9 +1276,10 @@ func stepperRow(gtx layout.Context, th *theme.Theme, label, value string, decClk
 
 func sectionHeader(gtx layout.Context, th *theme.Theme, title string) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(10), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, title)
-			lbl.TextSize = unit.Sp(10)
+			lbl.TextSize = unit.Sp(12)
+			lbl.Font.Weight = font.SemiBold
 			lbl.Color = th.Pal.TextSecondary
 			return lbl.Layout(gtx)
 		})
@@ -1106,9 +1292,9 @@ func textLinesPanel(gtx layout.Context, th *theme.Theme, lines []string) layout.
 		txt := line
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, txt)
-			lbl.TextSize = unit.Sp(11)
+			lbl.TextSize = unit.Sp(12.5)
 			lbl.Color = th.Pal.TextPrimary
-			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(1)}.Layout(gtx, lbl.Layout)
+			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(3), Bottom: unit.Dp(2)}.Layout(gtx, lbl.Layout)
 		}))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
