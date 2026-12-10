@@ -862,15 +862,17 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 
 	area.Pop()
 
-	// Overlay Fighter HUD in interactive 3D Live Fly Mode, or Flyout-inspired CAD HUD in Modeling mode.
+	if isPathTrace {
+		p.ctrl.SetLiveRTProgress(ptSamples, liveRTHasGPU)
+	} else {
+		p.ctrl.SetLiveRTProgress(0, false)
+	}
+	// Overlay Fighter HUD in interactive 3D Live Fly Mode, or flush docked CAD tool strip in Modeling mode.
 	if liveFlying {
 		LayoutFlyViewportOverlay(gtx, th, p.ctrl)
 	} else {
 		if p.ctrl.ActiveWorkspace() == app.WorkspaceModel && physW >= 520 && physH >= 240 {
 			p.layoutFloatingHUD(gtx, th, physW, physH)
-		}
-		if isPathTrace && physW >= 320 && physH >= 160 {
-			p.layoutLiveRTStatusPill(gtx, th, physW, physH, ptSamples, liveRTHasGPU)
 		}
 		if p.ctrl.IsFocusActive() && physW >= 360 && physH >= 180 {
 			p.layoutFocusPill(gtx, th, physW, physH)
@@ -887,7 +889,6 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 
 func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, physW, physH int) {
 	c := p.ctrl
-	magenta := color.NRGBA{R: 0xE8, G: 0x79, B: 0xF9, A: 0xFF}
 
 	// 1. Top-Center station indicator when 2D Cross-Section Loop Editor is active
 	if c.ShowLoopEditor {
@@ -900,11 +901,11 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			macro := op.Record(gtx.Ops)
 			tgtx := gtx
 			tgtx.Constraints.Min = image.Point{}
-			tgtx.Constraints.Max = image.Pt(physW-32, gtx.Dp(unit.Dp(36)))
+			tgtx.Constraints.Max = image.Pt(physW-32, gtx.Dp(unit.Dp(32)))
 			dims := layoutIndustrialHUDPlate(tgtx, th, func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, msg)
-					lbl.TextSize = unit.Sp(12.5)
+					lbl.TextSize = unit.Sp(12)
 					lbl.Font.Weight = font.SemiBold
 					lbl.MaxLines = 1
 					lbl.Color = th.Pal.TextPrimary
@@ -912,19 +913,16 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 				})
 			})
 			call := macro.Stop()
-			off := op.Offset(image.Pt((physW-dims.Size.X)/2, gtx.Dp(unit.Dp(12)))).Push(gtx.Ops)
+			off := op.Offset(image.Pt((physW-dims.Size.X)/2, gtx.Dp(unit.Dp(10)))).Push(gtx.Ops)
 			call.Add(gtx.Ops)
 			off.Pop()
 		}
 	}
 
-	marginBottom := gtx.Dp(unit.Dp(14))
-	marginRight := gtx.Dp(unit.Dp(14))
-	isNarrow := physW < gtx.Dp(unit.Dp(980))
-	stackNarrow := physW < gtx.Dp(unit.Dp(1150))
-
-	// 2. Bottom-Center Floating Action Pill:
-	// Move (G) | Scale (S) | Rotate (R) | Extrude (E) | + Add Part | + Hardware | Loop 2D | Undo | Redo
+	// 2. Flush Edge-to-Edge Docked 28dp Industrial CAD Tool Strip anchored at viewport bottom edge:
+	// Left-aligned edit tools | Right-aligned display toggles (0dp corners, flat BgHeader, 1px top hairline).
+	stripH := gtx.Dp(unit.Dp(28))
+	isNarrow := physW < gtx.Dp(unit.Dp(1020))
 	lblMove, lblScale, lblRotate, lblExtrude := "Move (G)", "Scale (S)", "Rotate (R)", "Extrude (E)"
 	lblAddPart, lblAddHW, lblLoop := "+ Add Part", "+ Hardware", "Loop 2D"
 	if isNarrow {
@@ -932,243 +930,226 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 		lblAddPart, lblAddHW, lblLoop = "+Part", "+HW", "Loop"
 	}
 
-	centerMacro := op.Record(gtx.Ops)
-	cgtx := gtx
-	cgtx.Constraints.Min = image.Point{}
-	cgtx.Constraints.Max = image.Pt(max(120, physW-24), gtx.Dp(unit.Dp(48)))
+	leftMacro := op.Record(gtx.Ops)
+	lgtx := gtx
+	lgtx.Constraints.Min = image.Point{}
+	lgtx.Constraints.Max = image.Pt(max(120, physW-8), stripH)
 	isMove := c.ActiveTool == "" || c.ActiveTool == "select" || c.ActiveTool == "move"
 	isScale := c.ActiveTool == "scale" || c.GizmoMode == scene.GizmoScale
 	isRotate := c.ActiveTool == "rotate"
-	centerDims := layoutIndustrialHUDPlate(cgtx, th, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.HUDActionButton(gtx, th, &p.hudMove, lblMove, isMove && !isScale && !isRotate, color.NRGBA{}, func() {
-					c.SetGizmoTool("move")
-					p.addMenuOpen = false
-					p.SetHardwareMenuOpen(false)
-					p.ctxMenuOpen = false
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudScale, lblScale, isScale, color.NRGBA{}, func() {
-						c.SetGizmoTool("scale")
-						p.addMenuOpen = false
-						p.SetHardwareMenuOpen(false)
-						p.ctxMenuOpen = false
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudRotate, lblRotate, isRotate, color.NRGBA{}, func() {
-						c.SetGizmoTool("rotate")
-						p.addMenuOpen = false
-						p.SetHardwareMenuOpen(false)
-						p.ctxMenuOpen = false
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudExtrude, lblExtrude, false, color.NRGBA{}, func() {
-						p.addMenuOpen = false
-						p.SetHardwareMenuOpen(false)
-						p.ctxMenuOpen = false
-						c.ExtrudeSelected()
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.ToolSep(gtx, th)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.HUDActionButton(gtx, th, &p.hudAddPart, lblAddPart, p.addMenuOpen, color.NRGBA{}, func() {
-					p.SetAddMenuOpen(!p.addMenuOpen)
-					c.MarkDirty(app.DirtyLayout)
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudAddHardware, lblAddHW, p.hwMenuOpen, color.NRGBA{}, func() {
-						p.SetHardwareMenuOpen(!p.hwMenuOpen)
-						c.MarkDirty(app.DirtyLayout)
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudLoop2D, lblLoop, c.ShowLoopEditor, magenta, func() {
-						p.addMenuOpen = false
-						p.SetHardwareMenuOpen(false)
-						p.ctxMenuOpen = false
-						c.ToggleLoopEditor()
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.ToolSep(gtx, th)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.HUDActionButton(gtx, th, &p.hudUndo, "Undo", false, color.NRGBA{}, func() {
-					if err := c.Undo(); err == nil {
-						c.LogConsole("EDIT", "Undo applied")
-					}
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudRedo, "Redo", false, color.NRGBA{}, func() {
-						if err := c.Redo(); err == nil {
-							c.LogConsole("EDIT", "Redo applied")
-						}
-					})
-				})
-			}),
-		)
-	})
-	centerCall := centerMacro.Stop()
+	leftDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(lgtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudMove, lblMove, isMove && !isScale && !isRotate, stripH, func() {
+				c.SetGizmoTool("move")
+				p.addMenuOpen = false
+				p.SetHardwareMenuOpen(false)
+				p.ctxMenuOpen = false
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudScale, lblScale, isScale, stripH, func() {
+				c.SetGizmoTool("scale")
+				p.addMenuOpen = false
+				p.SetHardwareMenuOpen(false)
+				p.ctxMenuOpen = false
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudRotate, lblRotate, isRotate, stripH, func() {
+				c.SetGizmoTool("rotate")
+				p.addMenuOpen = false
+				p.SetHardwareMenuOpen(false)
+				p.ctxMenuOpen = false
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudExtrude, lblExtrude, false, stripH, func() {
+				p.addMenuOpen = false
+				p.SetHardwareMenuOpen(false)
+				p.ctxMenuOpen = false
+				c.ExtrudeSelected()
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolSep(gtx, th, stripH)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudAddPart, lblAddPart, p.addMenuOpen, stripH, func() {
+				p.SetAddMenuOpen(!p.addMenuOpen)
+				c.MarkDirty(app.DirtyLayout)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudAddHardware, lblAddHW, p.hwMenuOpen, stripH, func() {
+				p.SetHardwareMenuOpen(!p.hwMenuOpen)
+				c.MarkDirty(app.DirtyLayout)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudLoop2D, lblLoop, c.ShowLoopEditor, stripH, func() {
+				p.addMenuOpen = false
+				p.SetHardwareMenuOpen(false)
+				p.ctxMenuOpen = false
+				c.ToggleLoopEditor()
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolSep(gtx, th, stripH)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudUndo, "Undo", false, stripH, func() {
+				if err := c.Undo(); err == nil {
+					c.LogConsole("EDIT", "Undo applied")
+				}
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudRedo, "Redo", false, stripH, func() {
+				if err := c.Redo(); err == nil {
+					c.LogConsole("EDIT", "Redo applied")
+				}
+			})
+		}),
+	)
+	leftCall := leftMacro.Stop()
 
-	// 3. Bottom-Right Floating Mode & Snapping Strip: Mirror | Snap | Wire | X-Ray | Fit | Cp | RCS | Live RT
 	rightMacro := op.Record(gtx.Ops)
 	rgtx := gtx
 	rgtx.Constraints.Min = image.Point{}
-	rgtx.Constraints.Max = image.Pt(max(120, physW-24), gtx.Dp(unit.Dp(48)))
-	rightDims := layoutIndustrialHUDPlate(rgtx, th, func(gtx layout.Context) layout.Dimensions {
-		isWire := c.Shading == swrast.ShadingWireframeHLR
-		isXRay := c.Shading == swrast.ShadingXRay
-		isCp := c.Shading == swrast.ShadingColormap && !c.ShowRCSOverlay
-		isRCS := c.Shading == swrast.ShadingColormap && c.ShowRCSOverlay
-		isLiveRT := c.Shading == swrast.ShadingPathTrace
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.HUDActionButton(gtx, th, &p.hudMirror, "Mirror", c.MirrorMode, color.NRGBA{}, func() {
-					c.MirrorMode = !c.MirrorMode
-					c.MarkDirty(app.DirtyLayout)
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudSnap, "Snap", c.SnapMode, color.NRGBA{}, func() {
-						c.SnapMode = !c.SnapMode
-						c.MarkDirty(app.DirtyLayout)
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.ToolSep(gtx, th)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.HUDActionButton(gtx, th, &p.hudWire, "Wire", isWire, color.NRGBA{}, func() {
+	rgtx.Constraints.Max = image.Pt(max(120, physW-8), stripH)
+	isWire := c.Shading == swrast.ShadingWireframeHLR
+	isXRay := c.Shading == swrast.ShadingXRay
+	isCp := c.Shading == swrast.ShadingColormap && !c.ShowRCSOverlay
+	isRCS := c.Shading == swrast.ShadingColormap && c.ShowRCSOverlay
+	isLiveRT := c.Shading == swrast.ShadingPathTrace
+	rightDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudMirror, "Mirror", c.MirrorMode, stripH, func() {
+				c.MirrorMode = !c.MirrorMode
+				c.MarkDirty(app.DirtyLayout)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudSnap, "Snap", c.SnapMode, stripH, func() {
+				c.SnapMode = !c.SnapMode
+				c.MarkDirty(app.DirtyLayout)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolSep(gtx, th, stripH)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudWire, "Wire", isWire, stripH, func() {
+				c.ShowRCSOverlay = false
+				if isWire {
+					c.Shading = swrast.ShadingMatte
+				} else {
+					c.Shading = swrast.ShadingWireframeHLR
+				}
+				c.RebuildScene()
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudXRay, "X-Ray", isXRay, stripH, func() {
+				c.ShowRCSOverlay = false
+				if isXRay {
+					c.Shading = swrast.ShadingMatte
+				} else {
+					c.Shading = swrast.ShadingXRay
+				}
+				c.RebuildScene()
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudFit, "Fit", false, stripH, func() {
+				if c.IsFocusActive() {
+					c.UnfocusPart()
+					return
+				}
+				if sc := c.Scene(); sc != nil && sc.Primary != nil {
+					c.Camera.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
+					c.MarkDirty(app.DirtyCamera)
+				}
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudCp, "Cp", isCp, stripH, func() {
+				c.ShowRCSOverlay = false
+				if isCp {
+					c.Shading = swrast.ShadingMatte
+				} else {
+					c.Colormap = "coolwarm"
+					c.Shading = swrast.ShadingColormap
+				}
+				c.RebuildScene()
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudRCS, "RCS", isRCS, stripH, func() {
+				if isRCS {
 					c.ShowRCSOverlay = false
-					if isWire {
-						c.Shading = swrast.ShadingMatte
-					} else {
-						c.Shading = swrast.ShadingWireframeHLR
-					}
-					c.RebuildScene()
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudXRay, "X-Ray", isXRay, color.NRGBA{}, func() {
-						c.ShowRCSOverlay = false
-						if isXRay {
-							c.Shading = swrast.ShadingMatte
-						} else {
-							c.Shading = swrast.ShadingXRay
-						}
-						c.RebuildScene()
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudFit, "Fit", false, color.NRGBA{}, func() {
-						if c.IsFocusActive() {
-							c.UnfocusPart()
-							return
-						}
-						if sc := c.Scene(); sc != nil && sc.Primary != nil {
-							c.Camera.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
-							c.MarkDirty(app.DirtyCamera)
-						}
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudCp, "Cp", isCp, color.NRGBA{}, func() {
-						c.ShowRCSOverlay = false
-						if isCp {
-							c.Shading = swrast.ShadingMatte
-						} else {
-							c.Colormap = "coolwarm"
-							c.Shading = swrast.ShadingColormap
-						}
-						c.RebuildScene()
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudRCS, "RCS", isRCS, color.NRGBA{}, func() {
-						if isRCS {
-							c.ShowRCSOverlay = false
-							c.Shading = swrast.ShadingMatte
-						} else {
-							c.ShowRCSOverlay = true
-							c.Colormap = "turbo"
-							c.Shading = swrast.ShadingColormap
-						}
-						c.RebuildScene()
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudLiveRT, "Live RT", isLiveRT, color.NRGBA{}, func() {
-						c.ShowRCSOverlay = false
-						if isLiveRT {
-							c.Shading = swrast.ShadingMatte
-						} else {
-							c.Shading = swrast.ShadingPathTrace
-						}
-						c.RebuildScene()
-					})
-				})
-			}),
-		)
-	})
+					c.Shading = swrast.ShadingMatte
+				} else {
+					c.ShowRCSOverlay = true
+					c.Colormap = "turbo"
+					c.Shading = swrast.ShadingColormap
+				}
+				c.RebuildScene()
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolSep(gtx, th, stripH)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudLiveRT, "Live RT", isLiveRT, stripH, func() {
+				c.ShowRCSOverlay = false
+				if isLiveRT {
+					c.Shading = swrast.ShadingMatte
+				} else {
+					c.Shading = swrast.ShadingPathTrace
+				}
+				c.RebuildScene()
+			})
+		}),
+	)
 	rightCall := rightMacro.Stop()
 
-	// Position Bottom-Right strip and Bottom-Center pill without ever overlapping.
-	// On narrow viewports (< 1150dp) or when both bars cannot fit side-by-side with a
-	// 10dp gap, stack the shading/view bar cleanly above the primary tool bar.
-	gapX := gtx.Dp(unit.Dp(10))
-	gapY := gtx.Dp(unit.Dp(6))
-	centerY := max(8, physH-centerDims.Size.Y-marginBottom)
-	var centerX, rightX, rightY int
-	if stackNarrow || centerDims.Size.X+rightDims.Size.X+gapX+2*marginRight > physW {
-		centerX = max(8, (physW-centerDims.Size.X)/2)
-		rightX = max(8, (physW-rightDims.Size.X)/2)
-		rightY = max(8, centerY-rightDims.Size.Y-gapY)
+	padX := gtx.Dp(unit.Dp(4))
+	singleRow := leftDims.Size.X+rightDims.Size.X+2*padX+gtx.Dp(unit.Dp(8)) <= physW
+	var centerX, centerY int
+	if singleRow {
+		barY := max(0, physH-stripH)
+		paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Min: image.Pt(0, barY), Max: image.Pt(physW, physH)}.Op())
+		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barY), Max: image.Pt(physW, barY+1)}.Op())
+
+		lOff := op.Offset(image.Pt(padX, barY)).Push(gtx.Ops)
+		leftCall.Add(gtx.Ops)
+		lOff.Pop()
+
+		rOff := op.Offset(image.Pt(max(padX, physW-rightDims.Size.X-padX), barY)).Push(gtx.Ops)
+		rightCall.Add(gtx.Ops)
+		rOff.Pop()
+
+		centerX = padX
+		centerY = barY
 	} else {
-		rightX = max(marginRight, physW-rightDims.Size.X-marginRight)
-		rightY = max(8, physH-rightDims.Size.Y-marginBottom)
-		centerX = (physW - centerDims.Size.X) / 2
-		if centerX+centerDims.Size.X+gapX > rightX {
-			centerX = max(marginRight, rightX-centerDims.Size.X-gapX)
-		}
+		row1Y := max(0, physH-2*stripH)
+		row2Y := max(0, physH-stripH)
+		paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Min: image.Pt(0, row1Y), Max: image.Pt(physW, physH)}.Op())
+		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, row1Y), Max: image.Pt(physW, row1Y+1)}.Op())
+		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, row2Y), Max: image.Pt(physW, row2Y+1)}.Op())
+
+		rOff := op.Offset(image.Pt(padX, row1Y)).Push(gtx.Ops)
+		rightCall.Add(gtx.Ops)
+		rOff.Pop()
+
+		lOff := op.Offset(image.Pt(padX, row2Y)).Push(gtx.Ops)
+		leftCall.Add(gtx.Ops)
+		lOff.Pop()
+
+		centerX = padX
+		centerY = row1Y
 	}
-
-	cOff := op.Offset(image.Pt(centerX, centerY)).Push(gtx.Ops)
-	centerCall.Add(gtx.Ops)
-	cOff.Pop()
-
-	rOff := op.Offset(image.Pt(rightX, rightY)).Push(gtx.Ops)
-	rightCall.Add(gtx.Ops)
-	rOff.Pop()
 
 	// 4. Upward-opening "+ Add Part" Airframe Geometry Popover above Bottom-Center pill
 	if p.addMenuOpen {
@@ -1258,6 +1239,55 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	}
 }
 
+// dockedToolButton renders a flat 0dp-radius machined industrial CAD toolbar button
+// inside the flush 28dp bottom viewport tool strip.
+func dockedToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, stripH int, onClick func()) layout.Dimensions {
+	if clk.Clicked(gtx) && onClick != nil {
+		onClick()
+	}
+	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		macro := op.Record(gtx.Ops)
+		lbl := material.Body2(th.Mat, label)
+		lbl.TextSize = unit.Sp(12)
+		lbl.MaxLines = 1
+		if active {
+			lbl.Color = th.Pal.TextPrimary
+			lbl.Font.Weight = font.SemiBold
+		} else {
+			lbl.Color = th.Pal.TextSecondary
+			lbl.Font.Weight = font.Medium
+		}
+		textDims := layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7)}.Layout(gtx, lbl.Layout)
+		textCall := macro.Stop()
+
+		w := textDims.Size.X
+		h := stripH
+		rect := image.Rect(0, 0, w, h)
+		if active {
+			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
+			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, h-2), Max: image.Pt(w, h)}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.UniformRRect(rect, 0).Path(gtx.Ops), Width: 1}.Op())
+		} else if clk.Hovered() {
+			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
+		}
+		yOff := max(0, (h-textDims.Size.Y)/2)
+		off := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
+		textCall.Add(gtx.Ops)
+		off.Pop()
+		return layout.Dimensions{Size: image.Pt(w, h)}
+	})
+}
+
+// dockedToolSep draws a crisp 1px vertical separator inside the flush 28dp tool strip.
+func dockedToolSep(gtx layout.Context, th *theme.Theme, stripH int) layout.Dimensions {
+	pad := gtx.Dp(unit.Dp(4))
+	w := 1 + 2*pad
+	y0 := gtx.Dp(unit.Dp(5))
+	y1 := max(y0+2, stripH-y0)
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(pad, y0), Max: image.Pt(pad+1, y1)}.Op())
+	return layout.Dimensions{Size: image.Pt(w, stripH)}
+}
+
 // layoutIndustrialHUDPlate renders a crisp 1dp-radius machined industrial CAD bar
 // with a flat dark graphite surface and 1px steel border (zero rounded SaaS pills).
 func layoutIndustrialHUDPlate(gtx layout.Context, th *theme.Theme, content layout.Widget) layout.Dimensions {
@@ -1277,89 +1307,6 @@ func layoutIndustrialHUDPlate(gtx layout.Context, th *theme.Theme, content layou
 	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 	call.Add(gtx.Ops)
 	return dims
-}
-
-func (p *ViewportPanel) layoutLiveRTStatusPill(gtx layout.Context, th *theme.Theme, physW, physH, samples int, hasGPU bool) {
-	if samples < 0 {
-		samples = 0
-	}
-	if samples > LiveRTMaxSamples {
-		samples = LiveRTMaxSamples
-	}
-	converged := hasGPU && samples >= LiveRTMaxSamples
-	barCol := th.Pal.AccentPrimary
-	msg := fmt.Sprintf("LIVE RT  %d/%d SPP", samples, LiveRTMaxSamples)
-	if !hasGPU {
-		barCol = th.Pal.TextMuted
-		msg = "LIVE RT  CPU FALLBACK"
-	} else if converged {
-		barCol = th.Pal.StatusNominal
-		msg = fmt.Sprintf("LIVE RT  %d SPP", LiveRTMaxSamples)
-	}
-	progress := float32(0)
-	if hasGPU && LiveRTMaxSamples > 0 {
-		progress = float32(samples) / float32(LiveRTMaxSamples)
-		if progress > 1 {
-			progress = 1
-		}
-	}
-
-	macro := op.Record(gtx.Ops)
-	pgtx := gtx
-	pgtx.Constraints.Min = image.Point{}
-	pgtx.Constraints.Max = image.Pt(max(120, physW-28), gtx.Dp(unit.Dp(42)))
-	dims := layoutIndustrialHUDPlate(pgtx, th, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(10), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			rowMacro := op.Record(gtx.Ops)
-			rowDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					w := max(2, gtx.Dp(unit.Dp(2)))
-					h := gtx.Dp(unit.Dp(12))
-					paint.FillShape(gtx.Ops, barCol, clip.Rect{Max: image.Pt(w, h)}.Op())
-					return layout.Dimensions{Size: image.Pt(w, h)}
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, msg)
-						lbl.TextSize = unit.Sp(12)
-						lbl.Font.Weight = font.SemiBold
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextPrimary
-						return lbl.Layout(gtx)
-					})
-				}),
-			)
-			rowCall := rowMacro.Stop()
-			rowCall.Add(gtx.Ops)
-
-			if !hasGPU {
-				return rowDims
-			}
-			barTop := rowDims.Size.Y + gtx.Dp(unit.Dp(4))
-			barH := max(2, gtx.Dp(unit.Dp(2)))
-			barW := rowDims.Size.X
-			trackRect := image.Rect(0, barTop, barW, barTop+barH)
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect(trackRect).Op())
-			fillW := int(math.Round(float64(barW) * float64(progress)))
-			if fillW > 0 {
-				fillRect := image.Rect(0, barTop, min(barW, fillW), barTop+barH)
-				paint.FillShape(gtx.Ops, barCol, clip.Rect(fillRect).Op())
-			}
-			return layout.Dimensions{Size: image.Pt(barW, barTop+barH)}
-		})
-	})
-	call := macro.Stop()
-
-	marginRight := gtx.Dp(unit.Dp(14))
-	topY := gtx.Dp(unit.Dp(12))
-	if p.ctrl != nil && p.ctrl.ShowLoopEditor && physW < gtx.Dp(unit.Dp(760)) {
-		topY = gtx.Dp(unit.Dp(54))
-	}
-	pillX := max(8, physW-dims.Size.X-marginRight)
-	pillY := min(topY, max(8, physH-dims.Size.Y-8))
-	off := op.Offset(image.Pt(pillX, pillY)).Push(gtx.Ops)
-	call.Add(gtx.Ops)
-	off.Pop()
 }
 
 func (p *ViewportPanel) layoutFocusPill(gtx layout.Context, th *theme.Theme, physW, physH int) {

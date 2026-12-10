@@ -18,6 +18,7 @@ import (
 
 	gioapp "gioui.org/app"
 	"gioui.org/f32"
+	"gioui.org/font"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -25,6 +26,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"gioui.org/widget/material"
 
 	uiapp "github.com/cinderflaer/aperture/internal/ui/app"
 	"github.com/cinderflaer/aperture/internal/ui/assets"
@@ -957,16 +959,23 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				rightW = 310
 			}
 			aircraftPickerX := 0
+			topMenus := compactHeaderMenus(uiSchema.Menus)
+			for len(menuClicks) < len(topMenus) {
+				menuClicks = append(menuClicks, widget.Clickable{})
+			}
+			for len(menuAnchorX) < len(topMenus) {
+				menuAnchorX = append(menuAnchorX, 0)
+			}
 
 			// Main Stack: Viewport-First 4-Zone Workbench Shell + Backdrop/Dropdown Overlays
 			layout.Stack{}.Layout(gtx,
 				layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						// ====================================================
-						// ROW 1: 32dp Unified Top Menu, Workspace Tabs & Dock Bar
+						// ROW 1 (24dp): Compact Industrial Menu Bar + Preset + Docks + Theme
 						// ====================================================
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							barH := gtx.Dp(unit.Dp(32))
+							barH := gtx.Dp(unit.Dp(24))
 							totalW := gtx.Constraints.Max.X
 							paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
 							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
@@ -978,10 +987,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 							mgtx.Constraints = layout.Exact(image.Pt(totalW, barH))
 
 							curX := 0
-							var children []layout.FlexChild
-							// Embedded 20x20dp Aperture monochrome icon
-							children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								iconPx := gtx.Dp(unit.Dp(20))
+							var leftChildren []layout.FlexChild
+							// Embedded 16x16dp Aperture monochrome icon
+							leftChildren = append(leftChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								iconPx := gtx.Dp(unit.Dp(16))
 								padL := gtx.Dp(unit.Dp(8))
 								padR := gtx.Dp(unit.Dp(6))
 								curX += padL + iconPx + padR
@@ -998,10 +1007,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 								})
 							}))
 
-							for i, mDef := range uiSchema.Menus {
+							for i, mDef := range topMenus {
 								idx := i
 								lbl := mDef.Label
-								children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								leftChildren = append(leftChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									menuAnchorX[idx] = curX
 									dims := components.MenuBarItem(gtx, th, &menuClicks[idx], lbl, openMenuIdx == idx, func() {
 										if openMenuIdx == idx {
@@ -1016,27 +1025,88 @@ func run(w *gioapp.Window, opts launchOpts) error {
 								}))
 							}
 
-							// Compact Aircraft / Project Picker
-							children = append(children,
+							// Measure right-aligned cluster: Preset dropdown | Dock toggles | Theme switch
+							rightMacro := op.Record(gtx.Ops)
+							rgtx := gtx
+							rgtx.Constraints.Min = image.Point{}
+							rgtx.Constraints.Max = image.Pt(totalW, barH)
+							dockButtons := []struct {
+								id     string
+								label  string
+								active bool
+								cmd    string
+							}{
+								{"dock_exp", "Explorer", ctrl.ShowLeftDock, "toggle_left_dock"},
+								{"dock_loop", "Loop 2D", ctrl.ShowLoopEditor, "toggle_loop_editor"},
+								{"dock_dfm", "Console", ctrl.ShowBottomDock, "toggle_bottom_dock"},
+								{"dock_insp", "Inspector", ctrl.ShowRightDock, "toggle_right_dock"},
+							}
+							themeLbl := "Light"
+							if !th.Dark {
+								themeLbl = "Dark"
+							}
+							var rightChildren []layout.FlexChild
+							rightChildren = append(rightChildren,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									dims := components.ToolSep(gtx, th)
-									curX += dims.Size.X
-									return dims
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									aircraftPickerX = curX
-									dims := components.ToolButton(gtx, th, getClick("tb_aircraft_picker"), ctrl.ActiveAircraftShortName()+" v", aircraftPickerOpen, func() {
+									return components.ToolButton(gtx, th, getClick("tb_aircraft_picker"), ctrl.ActiveAircraftShortName()+" ▾", aircraftPickerOpen, func() {
 										dispatchCommand("open_aircraft_picker")
 									})
-									curX += dims.Size.X
-									return dims
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return components.ToolSep(gtx, th)
 								}),
 							)
+							for _, db := range dockButtons {
+								b := db
+								rightChildren = append(rightChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Left: unit.Dp(1), Right: unit.Dp(1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return components.ToolButton(gtx, th, getClick(b.id), b.label, b.active, func() {
+											dispatchCommand(b.cmd)
+										})
+									})
+								}))
+							}
+							rightChildren = append(rightChildren,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return components.ToolSep(gtx, th)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return components.ToolButton(gtx, th, getClick("tb_theme_toggle"), themeLbl, false, func() {
+											dispatchCommand("toggle_theme")
+										})
+									})
+								}),
+							)
+							rightDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx, rightChildren...)
+							rightCall := rightMacro.Stop()
 
-							// 9 Engineering Workspace Tabs right inside the 24dp top bar
+							// Draw left menus
+							layout.W.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, leftChildren...)
+							})
+
+							// Draw right cluster flush right and record exact Preset picker X anchor
+							rightStartX := max(curX+gtx.Dp(unit.Dp(8)), totalW-rightDims.Size.X)
+							aircraftPickerX = min(rightStartX, max(gtx.Dp(unit.Dp(4)), totalW-gtx.Dp(unit.Dp(248))))
+							rOff := op.Offset(image.Pt(rightStartX, max(0, (barH-rightDims.Size.Y)/2))).Push(gtx.Ops)
+							rightCall.Add(gtx.Ops)
+							rOff.Pop()
+							return layout.Dimensions{Size: image.Pt(totalW, barH)}
+						}),
+
+						// ====================================================
+						// ROW 2 (26dp): Dedicated Flush Workbench Tab Strip (All 9 Tabs)
+						// ====================================================
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							tabH := gtx.Dp(unit.Dp(26))
+							totalW := gtx.Constraints.Max.X
+							paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(totalW, tabH)}.Op())
+							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
+								Min: image.Pt(0, tabH-1),
+								Max: image.Pt(totalW, tabH),
+							}.Op())
+
 							wsTabs := []struct {
 								id    string
 								label string
@@ -1051,6 +1121,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 								{"blueprint", "Blueprints"},
 								{"plm", "PLM"},
 							}
+							var tabChildren []layout.FlexChild
 							for i, wt := range wsTabs {
 								idx := i
 								tabID := wt.id
@@ -1058,62 +1129,26 @@ func run(w *gioapp.Window, opts launchOpts) error {
 								if idx >= len(docTabClicks) {
 									break
 								}
-								children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return layout.Inset{Left: unit.Dp(1), Right: unit.Dp(1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return components.ToolButton(gtx, th, &docTabClicks[idx], tabLbl, activeTab == idx, func() {
+								isActive := activeTab == idx
+								tabChildren = append(tabChildren,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return workbenchTabCell(gtx, th, &docTabClicks[idx], tabLbl, isActive, tabH, func() {
 											setDocTabByID(tabID)
 										})
-									})
-								}))
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, tabH)}.Op())
+										return layout.Dimensions{Size: image.Pt(1, tabH)}
+									}),
+								)
 							}
-
-							children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
+							tabChildren = append(tabChildren, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, tabH)}
 							}))
 
-							// Right-side 1-click dock toggles & theme switch
-							dockButtons := []struct {
-								id     string
-								label  string
-								active bool
-								cmd    string
-							}{
-								{"dock_exp", "Explorer", ctrl.ShowLeftDock, "toggle_left_dock"},
-								{"dock_loop", "Loop 2D", ctrl.ShowLoopEditor, "toggle_loop_editor"},
-								{"dock_dfm", "DFM/Console", ctrl.ShowBottomDock, "toggle_bottom_dock"},
-								{"dock_insp", "Inspector", ctrl.ShowRightDock, "toggle_right_dock"},
-							}
-							for _, db := range dockButtons {
-								b := db
-								children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return layout.Inset{Left: unit.Dp(1), Right: unit.Dp(1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return components.ToolButton(gtx, th, getClick(b.id), b.label, b.active, func() {
-											dispatchCommand(b.cmd)
-										})
-									})
-								}))
-							}
-							themeLbl := "Light"
-							if !th.Dark {
-								themeLbl = "Dark"
-							}
-							children = append(children,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.ToolSep(gtx, th)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return components.ToolButton(gtx, th, getClick("tb_theme_toggle"), themeLbl, false, func() {
-											dispatchCommand("toggle_theme")
-										})
-									})
-								}),
-							)
-
-							return layout.W.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
-								gtx.Constraints.Min = image.Pt(totalW, 0)
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
-							})
+							tgtx := gtx
+							tgtx.Constraints = layout.Exact(image.Pt(totalW, tabH))
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(tgtx, tabChildren...)
 						}),
 
 						// ====================================================
@@ -1284,6 +1319,24 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									return components.StatusCell(gtx, th, "Units: "+th.Units.String(), color.NRGBA{})
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									if ctrl.Shading != swrast.ShadingPathTrace {
+										return layout.Dimensions{}
+									}
+									samples, hasGPU := ctrl.LiveRTProgress()
+									rtText := "RT CPU"
+									rtCol := th.Pal.TextMuted
+									if hasGPU {
+										if samples >= panels.LiveRTMaxSamples {
+											rtText = fmt.Sprintf("RT %d spp", panels.LiveRTMaxSamples)
+											rtCol = th.Pal.StatusNominal
+										} else {
+											rtText = fmt.Sprintf("RT %d/%d", samples, panels.LiveRTMaxSamples)
+											rtCol = th.Pal.AccentPrimary
+										}
+									}
+									return components.StatusCell(gtx, th, rtText, rtCol)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return components.StatusCell(gtx, th, perfLabel, color.NRGBA{})
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1310,10 +1363,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 
 				// Active Menu Bar Dropdown Overlay
 				layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-					if openMenuIdx < 0 || openMenuIdx >= len(uiSchema.Menus) {
+					if openMenuIdx < 0 || openMenuIdx >= len(topMenus) {
 						return layout.Dimensions{}
 					}
-					mDef := uiSchema.Menus[openMenuIdx]
+					mDef := topMenus[openMenuIdx]
 					items := make([]components.MenuItem, 0, len(mDef.Items))
 					for _, it := range mDef.Items {
 						itemDef := it
@@ -1332,7 +1385,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						})
 					}
 					xOff := menuAnchorX[openMenuIdx]
-					yOff := gtx.Dp(unit.Dp(32))
+					yOff := gtx.Dp(unit.Dp(24))
 					off := op.Offset(image.Pt(xOff, yOff)).Push(gtx.Ops)
 					dims := components.MenuDropdown(gtx, th, 256, items)
 					off.Pop()
@@ -1356,7 +1409,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 							},
 						})
 					}
-					off := op.Offset(image.Pt(max(gtx.Dp(unit.Dp(4)), aircraftPickerX), gtx.Dp(unit.Dp(32)))).Push(gtx.Ops)
+					off := op.Offset(image.Pt(max(gtx.Dp(unit.Dp(4)), aircraftPickerX), gtx.Dp(unit.Dp(24)))).Push(gtx.Ops)
 					dims := components.MenuDropdown(gtx, th, 240, items)
 					off.Pop()
 					return dims
@@ -1392,5 +1445,87 @@ func hHairline(th *theme.Theme) layout.FlexChild {
 		sz := image.Pt(gtx.Constraints.Max.X, 1)
 		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
 		return layout.Dimensions{Size: sz}
+	})
+}
+
+// compactHeaderMenus folds redundant secondary top-level menus (Simulation, Blueprint, Window)
+// into Analysis, Tools, and View so Row 1 stays clean and uncramped while keeping every item accessible.
+func compactHeaderMenus(menus []schema.MenuDef) []schema.MenuDef {
+	if len(menus) <= 7 {
+		return menus
+	}
+	foldTarget := map[string]string{
+		"simulation": "analysis",
+		"blueprint":  "tools",
+		"blueprints": "tools",
+		"window":     "view",
+	}
+	out := make([]schema.MenuDef, 0, len(menus))
+	idxByKey := make(map[string]int, len(menus))
+	for _, m := range menus {
+		k := strings.ToLower(strings.TrimSpace(m.Label))
+		if _, fold := foldTarget[k]; fold {
+			continue
+		}
+		cp := m
+		cp.Items = append([]schema.MenuItemDef(nil), m.Items...)
+		idxByKey[k] = len(out)
+		out = append(out, cp)
+	}
+	for _, m := range menus {
+		k := strings.ToLower(strings.TrimSpace(m.Label))
+		dstKey, fold := foldTarget[k]
+		if !fold {
+			continue
+		}
+		if di, ok := idxByKey[dstKey]; ok {
+			if len(out[di].Items) > 0 && !out[di].Items[len(out[di].Items)-1].Divider {
+				out[di].Items = append(out[di].Items, schema.MenuItemDef{Divider: true})
+			}
+			out[di].Items = append(out[di].Items, m.Items...)
+		} else {
+			cp := m
+			cp.Items = append([]schema.MenuItemDef(nil), m.Items...)
+			idxByKey[k] = len(out)
+			out = append(out, cp)
+		}
+	}
+	return out
+}
+
+// workbenchTabCell renders a flush 0dp-radius industrial workbench tab cell inside the 26dp Row 2 strip.
+func workbenchTabCell(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, tabH int, onClick func()) layout.Dimensions {
+	if clk.Clicked(gtx) && onClick != nil {
+		onClick()
+	}
+	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		macro := op.Record(gtx.Ops)
+		lbl := material.Body2(th.Mat, label)
+		lbl.TextSize = unit.Sp(12)
+		lbl.MaxLines = 1
+		if active {
+			lbl.Color = th.Pal.TextPrimary
+			lbl.Font.Weight = font.SemiBold
+		} else {
+			lbl.Color = th.Pal.TextSecondary
+			lbl.Font.Weight = font.Medium
+		}
+		textDims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, lbl.Layout)
+		textCall := macro.Stop()
+
+		w := textDims.Size.X
+		h := tabH
+		rect := image.Rect(0, 0, w, h)
+		if active {
+			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
+			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, h-2), Max: image.Pt(w, h)}.Op())
+		} else if clk.Hovered() {
+			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
+		}
+		yOff := max(0, (h-textDims.Size.Y)/2)
+		off := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
+		textCall.Add(gtx.Ops)
+		off.Pop()
+		return layout.Dimensions{Size: image.Pt(w, h)}
 	})
 }
