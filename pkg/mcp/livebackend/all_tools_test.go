@@ -21,7 +21,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/mcp/livebackend"
 )
 
-// TestAll90MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 90 registered
+// TestAll91MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 91 registered
 // Aperture MCP tools over real JSON-RPC 2.0 requests against LiveBackend,
 // asserting zero errors, zero "backend_wire_pending" stubs, valid physics/CAD
 // outputs, decoded PNG/SVG visuals with PBR livery & logos, coupled TDP ZIP,
@@ -30,13 +30,13 @@ import (
 // competitor-parity tools, all 4 material & livery tools, all 8
 // blank-scratch modeling, kinematics, MMPDS allowables & PLM tools, and all 4
 // 3D hardware packaging & coupling tools.
-func TestAll90MCPToolsLiveBackend(t *testing.T) {
+func TestAll91MCPToolsLiveBackend(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 	srv := mcp.NewServer(mcp.ServerConfig{Backend: livebackend.New()})
 	defer srv.Shutdown()
 
-	// 0. Verify tools/list returns all 90 tools
+	// 0. Verify tools/list returns all 91 tools
 	listResp := srv.HandleRequest(ctx, &mcp.Request{
 		JSONRPC: "2.0",
 		ID:      json.RawMessage(`1`),
@@ -47,11 +47,11 @@ func TestAll90MCPToolsLiveBackend(t *testing.T) {
 	}
 	listMap := listResp.Result.(map[string]any)
 	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
-	if len(descriptors) != 90 {
-		t.Fatalf("expected 90 registered MCP tools, got %d", len(descriptors))
+	if len(descriptors) != 91 {
+		t.Fatalf("expected 91 registered MCP tools, got %d", len(descriptors))
 	}
 
-	called := make(map[string]bool, 90)
+	called := make(map[string]bool, 91)
 	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
 		t.Helper()
 		ctr := callMCPTool(t, srv, name, args)
@@ -914,8 +914,18 @@ func TestAll90MCPToolsLiveBackend(t *testing.T) {
 		t.Fatalf("hardware_audit_packaging missing packaging report: %+v", hwAuditOut)
 	}
 
+	_, certifyOut := call("aircraft_certify_build", map[string]any{
+		"output_dir": filepath.Join(tmp, "certify"),
+	})
+	if _, ok := certifyOut["certifiable"].(bool); !ok {
+		t.Fatalf("aircraft_certify_build missing certifiable bool: %+v", certifyOut)
+	}
+	if pngPath, _ := certifyOut["contact_sheet_png"].(string); pngPath == "" {
+		t.Fatalf("aircraft_certify_build missing contact_sheet_png: %+v", certifyOut)
+	}
+
 	// =========================================================================
-	// Final Completeness Gate: Assert ALL 90 registered tools were exercised!
+	// Final Completeness Gate: Assert ALL 91 registered tools were exercised!
 	// =========================================================================
 	var missing []string
 	for _, td := range descriptors {
@@ -924,10 +934,10 @@ func TestAll90MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("coverage gap: %d/90 registered tools were NOT tested: %v", len(missing), missing)
+		t.Fatalf("coverage gap: %d/91 registered tools were NOT tested: %v", len(missing), missing)
 	}
-	if len(called) != 90 {
-		t.Fatalf("expected exactly 90 unique tools called, got %d", len(called))
+	if len(called) != 91 {
+		t.Fatalf("expected exactly 91 unique tools called, got %d", len(called))
 	}
 }
 

@@ -119,7 +119,7 @@ func execOptsProp() map[string]any {
 }
 
 // ToolSchemaRegistry returns the complete, deterministically ordered registry of
-// all 90 Aperture MCP tools with full JSON Schemas and SI x-unit annotations.
+// all 91 Aperture MCP tools with full JSON Schemas and SI x-unit annotations.
 func ToolSchemaRegistry() []ToolDescriptor {
 	reg := []ToolDescriptor{
 		// --- 1. Workspace & Revision Tools (6) ---
@@ -1221,6 +1221,18 @@ func ToolSchemaRegistry() []ToolDescriptor {
 				"clearance_m": numProp("m", "Inward OML skin clearance margin in meters (default 0.01)"),
 				"mach":        numProp("1", "Optional Mach number for coupled aero/prop/RCS summary (default 0.85)"),
 				"material_id": strProp("Optional airframe structural material ID"),
+			}),
+		},
+
+		// --- 21. Closed-Loop Aircraft Build & Flight Certification (1) ---
+		{
+			Name: "aircraft_certify_build", Category: "modeling", Risk: RiskCompute,
+			Description: "Run closed-loop aircraft build certification (DFM physical buildability, VLM aerodynamic stability, and 6-DOF cruise trim) and render a 1280x720 2x2 4-view visual contact sheet PNG with CG/AC markers and failing components highlighted crimson-red.",
+			InputSchema: objSchema(nil, map[string]any{
+				"output_dir":           strProp("Optional temp-contained output directory for contact_sheet.png (defaults to <TempDir>/aperture-certify)"),
+				"cruise_mach":          numProp("1", "Optional cruise Mach number for aero stability and flight trim checks"),
+				"cruise_alt_m":         numProp("m", "Optional cruise altitude in meters for aero stability and flight trim checks"),
+				"return_inline_base64": boolProp("Attach contact_sheet.png as an inline MCP image content block (default false)"),
 			}),
 		},
 	}

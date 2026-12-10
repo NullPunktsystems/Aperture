@@ -672,7 +672,7 @@ func (s *Server) handleWingUpsert(ctx context.Context, cur *model.AircraftModel,
 		return toDomainResult(err)
 	}
 	s.notifyResourceUpdated("aperture://project/model")
-	res, _ := TextResult(map[string]any{
+	payload := map[string]any{
 		"revision_id":   next.Revision,
 		"component_id":  id,
 		"section_count": len(secs),
@@ -682,7 +682,13 @@ func (s *Server) handleWingUpsert(ctx context.Context, cur *model.AircraftModel,
 			"mac_m":          next.Ref.CRef,
 			"moment_ref_cad": []float64{next.Ref.MRCCAD.X, next.Ref.MRCCAD.Y, next.Ref.MRCCAD.Z},
 		},
-	})
+	}
+	if sfp, ok := s.backend.(interface {
+		AttachSpatialFeedback(out map[string]any, m *model.AircraftModel, targetCompID string)
+	}); ok {
+		sfp.AttachSpatialFeedback(payload, next, id)
+	}
+	res, _ := TextResult(payload)
 	return res
 }
 
