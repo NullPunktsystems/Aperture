@@ -561,55 +561,231 @@ func buildWeaponsBayDoorMeshes(p MovingPart, angRad float64, compID uint32) []Ar
 	return out
 }
 
-// buildCanopyMeshes builds a smooth curved bubble/fighter canopy frame hinging open 0..48 deg.
+// buildCanopyMeshes builds a smooth hollow glass canopy arch shell (nArch >= 18, nRings >= 16)
+// with hinged canopy arch bows plus a fixed dark recessed cockpit tub cavity,
+// instrument glare shield, and ejection seat headrest.
 func buildCanopyMeshes(p MovingPart, angRad float64, compID uint32) []ArticulatedMesh {
 	L := posOr(p.Dimensions[0], 2.4)
 	W := posOr(p.Dimensions[1], 1.0)
 	H := posOr(p.Dimensions[2], 0.55)
 
-	const nRings = 9
-	const nArch = 10
-	rings := make([][]math3d.Vec3, nRings)
-	// Canopy extends forward from aft hinge (HingeOrigin.X - L) to HingeOrigin.X.
-	for i := 0; i < nRings; i++ {
-		u := float64(i) / float64(nRings-1) // 0 = front tip, 1 = aft hinge
-		x := p.HingeOrigin.X - (1.0-u)*L
-		// Smooth teardrop profile (non-zero endpoints so no degenerate rings)
-		profile := math.Sin(math.Pi * (0.06 + 0.88*u))
-		halfW := math.Max(0.04, 0.5*W*math.Pow(profile, 0.72))
-		archH := math.Max(0.03, H*math.Pow(profile, 0.85))
-		baseZ := p.HingeOrigin.Z
-
-		ring := make([]math3d.Vec3, nArch)
-		// Upper arch from -halfW to +halfW (nArch-2 points) plus flat bottom sill (2 points)
-		for j := 0; j < nArch-2; j++ {
-			th := math.Pi * float64(j) / float64(nArch-3) // 0 -> pi
-			ring[j] = math3d.Vec3{
-				X: x,
-				Y: p.HingeOrigin.Y + halfW*math.Cos(th),
-				Z: baseZ + archH*math.Sin(th),
-			}
-		}
-		// Sill bottom closure
-		ring[nArch-2] = math3d.Vec3{X: x, Y: p.HingeOrigin.Y - 0.92*halfW, Z: baseZ - 0.02}
-		ring[nArch-1] = math3d.Vec3{X: x, Y: p.HingeOrigin.Y + 0.92*halfW, Z: baseZ - 0.02}
-		rings[i] = ring
-	}
-	base := mesh.BuildClosedLoftMesh(rings, compID, 0)
 	axis := p.HingeAxis.Normalized()
 	if axis.NormSq() == 0 {
 		axis = math3d.Vec3{Y: 1}
 	}
-	// Positive angle about +Y lifts forward canopy (-X from aft hinge) upward (+Z).
-	rot := RotateMeshRodrigues(base, p.HingeOrigin, axis, angRad)
-	return []ArticulatedMesh{{
-		PartID:   p.ID,
-		PartName: p.Name,
-		Kind:     p.Kind,
-		Role:     "canopy",
-		Side:     "center",
-		Mesh:     rot,
-	}}
+
+	canopyProfile := func(u float64) (x, halfW, archH float64) {
+		x = p.HingeOrigin.X - (1.0-u)*L
+		prof := math.Sin(math.Pi * (0.04 + 0.92*u))
+		halfW = math.Max(0.05, 0.5*W*math.Pow(prof, 0.68))
+		archH = math.Max(0.04, H*math.Pow(prof, 0.80))
+		return x, halfW, archH
+	}
+
+	// 1. Hollow curved glass arch shell (nRings=16, nArch=18), hinged about p.HingeOrigin.
+	const nRings = 16
+	const nArch = 18
+	wallT := clampRange(0.025*W, 0.015, 0.032)
+	baseZ := p.HingeOrigin.Z
+
+	outerGlass := make([][]math3d.Vec3, nRings)
+	innerGlass := make([][]math3d.Vec3, nRings)
+	for i := 0; i < nRings; i++ {
+		u := float64(i) / float64(nRings-1)
+		x, halfW, archH := canopyProfile(u)
+		tEff := math.Min(wallT, 0.35*math.Min(halfW, archH))
+		inW := math.Max(0.01, halfW-tEff)
+		inH := math.Max(0.01, archH-tEff)
+
+		oRing := make([]math3d.Vec3, nArch)
+		iRing := make([]math3d.Vec3, nArch)
+		for j := 0; j < nArch; j++ {
+			th := math.Pi * float64(j) / float64(nArch-1)
+			ct, st := math.Cos(th), math.Sin(th)
+			oRing[j] = math3d.Vec3{X: x, Y: p.HingeOrigin.Y + halfW*ct, Z: baseZ + archH*st}
+			iRing[j] = math3d.Vec3{X: x, Y: p.HingeOrigin.Y + inW*ct, Z: baseZ + inH*st}
+		}
+		outerGlass[i] = oRing
+		innerGlass[i] = iRing
+	}
+	glassBase := buildHollowShellMesh(outerGlass, innerGlass, compID, 0)
+	glassRot := RotateMeshRodrigues(glassBase, p.HingeOrigin, axis, angRad)
+
+	// 2. Opaque canopy arch bows (forward windscreen bow + aft hoop bow), hinged with glass.
+	buildArchBow := func(u0, u1 float64, surfID uint32) *mesh.PanelMesh {
+		const bowRings = 4
+		oBow := make([][]math3d.Vec3, bowRings)
+		iBow := make([][]math3d.Vec3, bowRings)
+		bowPad := 0.006
+		bowThick := wallT + 0.014
+		for i := 0; i < bowRings; i++ {
+			u := u0 + (u1-u0)*float64(i)/float64(bowRings-1)
+			x, halfW, archH := canopyProfile(u)
+			oW, oH := halfW+bowPad, archH+bowPad
+			inW := math.Max(0.01, halfW-bowThick)
+			inH := math.Max(0.01, archH-bowThick)
+			oRing := make([]math3d.Vec3, nArch)
+			iRing := make([]math3d.Vec3, nArch)
+			for j := 0; j < nArch; j++ {
+				th := math.Pi * float64(j) / float64(nArch-1)
+				ct, st := math.Cos(th), math.Sin(th)
+				oRing[j] = math3d.Vec3{X: x, Y: p.HingeOrigin.Y + oW*ct, Z: baseZ + oH*st}
+				iRing[j] = math3d.Vec3{X: x, Y: p.HingeOrigin.Y + inW*ct, Z: baseZ + inH*st}
+			}
+			oBow[i] = oRing
+			iBow[i] = iRing
+		}
+		return RotateMeshRodrigues(buildHollowShellMesh(oBow, iBow, compID, surfID), p.HingeOrigin, axis, angRad)
+	}
+	fwdBow := buildArchBow(0.24, 0.28, 1)
+	aftBow := buildArchBow(0.84, 0.89, 2)
+
+	// 3. Dark recessed cockpit tub cavity (fixed U-channel well below sill).
+	const tubRings = 8
+	const tubArc = 12
+	tubDepth := clampRange(0.38*H, 0.12, 0.35)
+	tubWall := clampRange(0.04*W, 0.02, 0.045)
+	oTub := make([][]math3d.Vec3, tubRings)
+	iTub := make([][]math3d.Vec3, tubRings)
+	for i := 0; i < tubRings; i++ {
+		u := 0.10 + 0.80*float64(i)/float64(tubRings-1)
+		x, halfW, _ := canopyProfile(u)
+		oW := math.Max(0.08, 0.90*halfW)
+		inW := math.Max(0.04, oW-tubWall)
+		oD := tubDepth
+		inD := math.Max(0.04, tubDepth-tubWall)
+		oRing := make([]math3d.Vec3, tubArc)
+		iRing := make([]math3d.Vec3, tubArc)
+		for j := 0; j < tubArc; j++ {
+			th := math.Pi + math.Pi*float64(j)/float64(tubArc-1) // pi -> 2*pi (lower U-basin)
+			ct, st := math.Cos(th), math.Sin(th)
+			oRing[j] = math3d.Vec3{X: x, Y: p.HingeOrigin.Y + oW*ct, Z: baseZ - 0.005 + oD*st}
+			iRing[j] = math3d.Vec3{X: x, Y: p.HingeOrigin.Y + inW*ct, Z: baseZ - 0.005 + inD*st}
+		}
+		oTub[i] = oRing
+		iTub[i] = iRing
+	}
+	tubMesh := buildHollowShellMesh(oTub, iTub, compID, 3)
+
+	// 4. Instrument glare shield / coaming hood at forward cockpit (fixed).
+	glareRings := make([][]math3d.Vec3, 3)
+	glareUs := []float64{0.10, 0.21, 0.31}
+	glareHFrac := []float64{0.12, 0.28, 0.24}
+	for i, u := range glareUs {
+		x, halfW, archH := canopyProfile(u)
+		gw := math.Max(0.06, 0.62*halfW)
+		gh := math.Max(0.04, glareHFrac[i]*archH)
+		zBot := baseZ - 0.25*tubDepth
+		zTop := baseZ + gh
+		glareRings[i] = []math3d.Vec3{
+			{X: x, Y: p.HingeOrigin.Y - gw, Z: zBot},
+			{X: x, Y: p.HingeOrigin.Y + gw, Z: zBot},
+			{X: x, Y: p.HingeOrigin.Y + 0.82*gw, Z: zTop},
+			{X: x, Y: p.HingeOrigin.Y - 0.82*gw, Z: zTop},
+		}
+	}
+	glareMesh := mesh.BuildClosedLoftMesh(glareRings, compID, 4)
+
+	// 5. Ejection seat headrest & reclined seatback (fixed inside cockpit tub).
+	seatX0, _, _ := canopyProfile(0.54)
+	seatX1, seatHW, seatArchH := canopyProfile(0.66)
+	seatW := clampRange(0.42*seatHW, 0.12, 0.24)
+	seatDepth := math.Max(0.08, 0.45*(seatX1-seatX0))
+	zFloor := baseZ - 0.65*tubDepth
+	zHead := baseZ + math.Min(0.62*seatArchH, 0.58*H)
+	reclineDX := 0.22 * (zHead - zFloor)
+	seatLevels := []struct {
+		z, dx, hw, d float64
+	}{
+		{zFloor, 0, seatW, seatDepth},
+		{baseZ + 0.15*seatArchH, 0.50 * reclineDX, seatW, 0.92 * seatDepth},
+		{zHead - 0.08*seatArchH, 0.88 * reclineDX, 0.78 * seatW, 0.75 * seatDepth},
+		{zHead, reclineDX, 0.62 * seatW, 0.55 * seatDepth},
+	}
+	seatRings := make([][]math3d.Vec3, len(seatLevels))
+	for i, lv := range seatLevels {
+		xc := 0.5*(seatX0+seatX1) + lv.dx
+		seatRings[i] = []math3d.Vec3{
+			{X: xc - 0.5*lv.d, Y: p.HingeOrigin.Y - lv.hw, Z: lv.z},
+			{X: xc + 0.5*lv.d, Y: p.HingeOrigin.Y - lv.hw, Z: lv.z},
+			{X: xc + 0.5*lv.d, Y: p.HingeOrigin.Y + lv.hw, Z: lv.z},
+			{X: xc - 0.5*lv.d, Y: p.HingeOrigin.Y + lv.hw, Z: lv.z},
+		}
+	}
+	seatMesh := mesh.BuildClosedLoftMesh(seatRings, compID, 5)
+
+	return []ArticulatedMesh{
+		{PartID: p.ID, PartName: p.Name, Kind: p.Kind, Role: "canopy", Side: "center", Mesh: glassRot},
+		{PartID: p.ID, PartName: p.Name + " Forward Bow", Kind: p.Kind, Role: "arch_frame", Side: "center", Mesh: fwdBow},
+		{PartID: p.ID, PartName: p.Name + " Aft Bow", Kind: p.Kind, Role: "arch_frame", Side: "center", Mesh: aftBow},
+		{PartID: p.ID, PartName: p.Name + " Interior Tub", Kind: p.Kind, Role: "interior_tub", Side: "center", Mesh: tubMesh},
+		{PartID: p.ID, PartName: p.Name + " Glare Shield", Kind: p.Kind, Role: "glare_shield", Side: "center", Mesh: glareMesh},
+		{PartID: p.ID, PartName: p.Name + " Ejection Seat", Kind: p.Kind, Role: "ejection_seat", Side: "center", Mesh: seatMesh},
+	}
+}
+
+// buildHollowShellMesh constructs a watertight, outward-CCW genus-0 (EulerCharacteristic == 2)
+// thin-walled open-arc shell from matched outer and inner point grids with full rim closures.
+func buildHollowShellMesh(outerRings, innerRings [][]math3d.Vec3, compID, surfID uint32) *mesh.PanelMesh {
+	pm := &mesh.PanelMesh{}
+	nRings := len(outerRings)
+	if nRings < 2 || len(innerRings) != nRings || len(outerRings[0]) < 2 || len(innerRings[0]) != len(outerRings[0]) {
+		return pm
+	}
+	nArc := len(outerRings[0])
+
+	outBase := make([]uint32, nRings)
+	inBase := make([]uint32, nRings)
+	for r := 0; r < nRings; r++ {
+		outBase[r] = uint32(len(pm.Vertices))
+		pm.Vertices = append(pm.Vertices, outerRings[r]...)
+		inBase[r] = uint32(len(pm.Vertices))
+		pm.Vertices = append(pm.Vertices, innerRings[r]...)
+	}
+
+	addQuad := func(i0, i1, i2, i3 uint32) {
+		p0, p1, p2, p3 := pm.Vertices[i0], pm.Vertices[i1], pm.Vertices[i2], pm.Vertices[i3]
+		c := p2.Sub(p0).Cross(p3.Sub(p1))
+		pm.Faces = append(pm.Faces, [4]uint32{i0, i1, i2, i3})
+		pm.FaceIsTri = append(pm.FaceIsTri, false)
+		pm.Areas = append(pm.Areas, 0.5*c.Norm())
+		pm.Normals = append(pm.Normals, c.Normalized())
+		pm.ComponentID = append(pm.ComponentID, compID)
+		pm.SurfaceID = append(pm.SurfaceID, surfID)
+	}
+
+	// Outer skin, inner shell, and left/right sill rims.
+	for r := 0; r < nRings-1; r++ {
+		o0, o1 := outBase[r], outBase[r+1]
+		n0, n1 := inBase[r], inBase[r+1]
+		for j := 0; j < nArc-1; j++ {
+			ju := uint32(j)
+			addQuad(o0+ju, o0+ju+1, o1+ju+1, o1+ju)
+			addQuad(n0+ju+1, n0+ju, n1+ju, n1+ju+1)
+		}
+		// Sill rim at j = 0
+		addQuad(n0, o0, o1, n1)
+		// Sill rim at j = nArc-1
+		last := uint32(nArc - 1)
+		addQuad(o0+last, n0+last, n1+last, o1+last)
+	}
+
+	// Front and aft crescent end rims (no centroid fan curtain).
+	oFront, nFront := outBase[0], inBase[0]
+	oBack, nBack := outBase[nRings-1], inBase[nRings-1]
+	for j := 0; j < nArc-1; j++ {
+		ju := uint32(j)
+		addQuad(oFront+ju+1, oFront+ju, nFront+ju, nFront+ju+1)
+		addQuad(oBack+ju, oBack+ju+1, nBack+ju+1, nBack+ju)
+	}
+
+	if pm.Volume() < 0 {
+		for i, f := range pm.Faces {
+			pm.Faces[i] = [4]uint32{f[0], f[3], f[2], f[1]}
+			pm.Normals[i] = pm.Normals[i].Neg()
+		}
+	}
+	return pm
 }
 
 // buildTVCNozzleMeshes builds upper and lower 2D/3D thrust-vectoring nozzle paddles
