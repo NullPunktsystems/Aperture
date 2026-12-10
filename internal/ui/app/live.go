@@ -216,11 +216,15 @@ func (c *Controller) SetModel(m *model.AircraftModel) error {
 	}
 	c.mu.Lock()
 	c.Store = store
+	if id := strings.TrimSpace(cp.Meta.ID); id != "" && !isBuiltInRefID(id) {
+		c.ActiveRefID = id
+	}
 	if c.ActiveLivery == nil || c.ActiveLivery.ID == "blank" || c.ActiveLivery.ID == "nasa_flight_test" {
 		c.ActiveLivery = defaultLiveryForRef("", cp)
 	}
 	c.LiveRig = kinematics.DefaultRigForModel(cp)
 	c.LiveKinDeltas = kinematics.ComputePhysicsDeltas(cp, c.LiveRig)
+	c.baseHWCGValid = false
 	c.Proposals = nil
 	var hwSnap *hardware.HardwareLayout
 	if c.LiveHardware != nil {
@@ -856,6 +860,9 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64, 
 		cRoot = math.Max(s0.Chord, 0.2)
 		cTip = math.Max(sLast.Chord, 0.1)
 		sweepRad = s0.SweepRad
+		if sweepRad == 0 && sLast.SweepRad != 0 {
+			sweepRad = sLast.SweepRad
+		}
 	}
 	sweepTan := math.Tan(sweepRad)
 	halfSpan := span * 0.5
@@ -869,11 +876,14 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64, 
 	)
 	// Align VLM moment reference center with the aircraft's actual CG relative to
 	// the main wing root LE so Cm_alpha and Static Margin reflect true CG placement
-	// and live hardware/fuel CG shifts.
+	// and live hardware/fuel CG shifts (including forward-swept wings where sweepTan < 0
+	// and dxCG can be negative relative to wing0.OriginCAD.X).
 	if len(m.Geometry.Wings) > 0 {
 		dxCG := (m.Ref.MRCCAD.X + cgShiftX) - m.Geometry.Wings[0].OriginCAD.X
-		maxExtent := cRoot + halfSpan*math.Abs(sweepTan) + cTip
-		if dxCG > 0 && dxCG < maxExtent {
+		tipLE := halfSpan * sweepTan
+		minX := math.Min(0, tipLE)
+		maxX := math.Max(cRoot, tipLE+cTip)
+		if dxCG >= minX-0.5*cRoot && dxCG <= maxX+0.5*cRoot {
 			vlm.Ref.MRCCAD.X = dxCG
 		}
 	}
@@ -894,15 +904,16 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64, 
 			}
 		}
 	}
+	absSweep := math.Abs(sweepRad)
 	l0Res := l0.Compute(l0.Config{
 		SRef:          sRef,
 		AspectRatio:   ar,
-		SweepQuarterC: sweepRad,
-		SweepLE:       sweepRad * 1.1,
+		SweepQuarterC: absSweep,
+		SweepLE:       absSweep * 1.1,
 		Components: []l0.ComponentSpec{
-			{Name: "MainWing", Kind: l0.CompWing, WetArea: sRef * 2.04, CharLength: math.Max(m.Ref.CRef, 0.5), ThickRatio: 0.08, MaxThickXC: 0.35, SweepMaxThick: sweepRad, InterferenceQ: 1.0},
+			{Name: "MainWing", Kind: l0.CompWing, WetArea: sRef * 2.04, CharLength: math.Max(m.Ref.CRef, 0.5), ThickRatio: 0.08, MaxThickXC: 0.35, SweepMaxThick: absSweep, InterferenceQ: 1.0},
 			{Name: "Fuselage", Kind: l0.CompFuselage, WetArea: math.Pi * fuseDiam * fuseLen * 0.78, CharLength: fuseLen, FinenessRatio: fuseLen / math.Max(fuseDiam, 0.2), InterferenceQ: 1.0},
-			{Name: "Empennage", Kind: l0.CompTail, WetArea: sRef * 0.45, CharLength: math.Max(m.Ref.CRef*0.5, 0.3), ThickRatio: 0.06, MaxThickXC: 0.30, SweepMaxThick: sweepRad, InterferenceQ: 1.04},
+			{Name: "Empennage", Kind: l0.CompTail, WetArea: sRef * 0.45, CharLength: math.Max(m.Ref.CRef*0.5, 0.3), ThickRatio: 0.06, MaxThickXC: 0.30, SweepMaxThick: absSweep, InterferenceQ: 1.04},
 		},
 		LeakProtFrac: 0.05,
 	}, mach, atmoSt)
@@ -914,14 +925,14 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64, 
 		tc = 0.045
 		supercrit = true
 	}
-	trRes := highspeed.EvaluateTransonic(mach, 0.35, tc, sweepRad, supercrit)
+	trRes := highspeed.EvaluateTransonic(mach, 0.35, tc, absSweep, supercrit)
 	cdWave := trRes.CDWave
 	if mach > 1.05 {
 		// Supersonic wave drag scaling for slender body + thin wing
 		beta := math.Sqrt(mach*mach - 1.0)
 		cdWave = math.Max(cdWave, 4.0*tc*tc/math.Max(beta, 0.35)*0.45)
 	}
-	polh := highspeed.PolhamusVortexLift(12.0*math.Pi/180.0, 2.2, 3.1, math.Max(sweepRad, 0.35))
+	polh := highspeed.PolhamusVortexLift(12.0*math.Pi/180.0, 2.2, 3.1, math.Max(absSweep, 0.35))
 
 	cd0Total := l0Res.CD0Total + hwDeltas.DeltaCD0
 	cdWaveTotal := cdWave + hwDeltas.DeltaCDWave
@@ -960,6 +971,11 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64, 
 	if m.Meta.Classification == "uav" {
 		kVisc = 0.93
 	}
+	// Compute horizontal tail / V-tail / canard longitudinal stability contribution
+	// so total aircraft CL_alpha, Cm_alpha, and Static Margin account for empennage
+	// (critical for forward-swept wings, conventional tailed aircraft, and canard layouts).
+	empDCLa, empDCma := computeEmpennageLongitudinalDerivs(m, sRef, vlm.Ref.CRef, cgShiftX)
+
 	for i, aDeg := range alphas {
 		sol, err := l2.Solve(ctx, vlm, l2.Config{
 			Formulation:   l2.FormHorseshoe,
@@ -986,8 +1002,8 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64, 
 			st.CruiseCL = sol.CL
 			st.CruiseCDi = cdiAdj
 			st.OswaldE = eAircraft
-			st.CLAlpha = sol.Derivs.CLAlpha
-			st.CmAlpha = sol.Derivs.CmAlpha
+			st.CLAlpha = sol.Derivs.CLAlpha + empDCLa
+			st.CmAlpha = sol.Derivs.CmAlpha + empDCma
 			st.PanelDCp = sol.PanelDCp
 			st.SpanY = sol.SpanLoad.Y
 			st.SpanCl = sol.SpanLoad.Cl
@@ -995,6 +1011,72 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64, 
 		}
 	}
 	return st
+}
+
+// computeEmpennageLongitudinalDerivs evaluates the horizontal-projection CL_alpha and
+// Cm_alpha contributions of secondary lifting surfaces (hstab, vtail, canard) using
+// Helmbold finite-wing lift-curve slope and Roskam tail efficiency / downwash factors.
+func computeEmpennageLongitudinalDerivs(m *model.AircraftModel, sRef, cMAC, cgShiftX float64) (dCLa, dCma float64) {
+	if m == nil || len(m.Geometry.Wings) < 2 || sRef <= 0.1 || cMAC <= 0.1 {
+		return 0, 0
+	}
+	cgX := m.Ref.MRCCAD.X + cgShiftX
+	for idx := 1; idx < len(m.Geometry.Wings); idx++ {
+		w := m.Geometry.Wings[idx]
+		if len(w.Sections) < 2 {
+			continue
+		}
+		role := strings.ToLower(strings.TrimSpace(w.Role))
+		if role != "hstab" && role != "vtail" && role != "canard" {
+			continue
+		}
+		s0 := w.Sections[0]
+		sLast := w.Sections[len(w.Sections)-1]
+		cRoot := math.Max(s0.Chord, 0.1)
+		cTip := math.Max(sLast.Chord, 0.05)
+		halfSpan := math.Abs(sLast.SpanY - s0.SpanY)
+		if halfSpan <= 0.05 {
+			continue
+		}
+		dihedral := s0.Dihedral
+		if dihedral == 0 {
+			dihedral = sLast.Dihedral
+		}
+		cosD := math.Cos(dihedral)
+		cos2D := cosD * cosD
+		if cos2D < 0.05 {
+			continue
+		}
+		sweep := s0.SweepRad
+		if sweep == 0 {
+			sweep = sLast.SweepRad
+		}
+		mult := 1.0
+		if w.Symmetric {
+			mult = 2.0
+		}
+		area := mult * 0.5 * (cRoot + cTip) * halfSpan
+		effArea := area * cos2D
+		fullSpan := mult * halfSpan
+		ar := (fullSpan * fullSpan) / math.Max(area, 0.1)
+		tanSw := math.Tan(sweep)
+		clAlphaSurf := (2.0 * math.Pi * ar) / (2.0 + math.Sqrt(4.0+ar*ar*(1.0+tanSw*tanSw)))
+
+		xAC := w.OriginCAD.X + 0.25*cRoot + 0.45*halfSpan*tanSw
+		arm := xAC - cgX
+		if math.Abs(arm) < 0.05 {
+			continue
+		}
+		// Aft tail sees dynamic pressure loss + wing downwash (~0.85 * 0.56); forward canard sees clean/upwash flow.
+		effFactor := 0.48
+		if arm < 0 || role == "canard" {
+			effFactor = 0.95
+		}
+		surfCLa := effFactor * (effArea / sRef) * clAlphaSurf
+		dCLa += surfCLa
+		dCma -= surfCLa * (arm / cMAC)
+	}
+	return dCLa, dCma
 }
 
 func cycleFromPropulsionSpecs(specs []model.PropulsionSpec) (prop.CycleConfig, bool, bool) {

@@ -168,6 +168,25 @@ func (c *Controller) replaceVaultSecretLocked(next *storage.SecretBuf) {
 	c.vaultSecret = next
 }
 
+func isBuiltInRefID(id string) bool {
+	switch strings.ToLower(strings.TrimSpace(id)) {
+	case "blank", "ref1_c172", "ref2_b747", "ref3_f16", "ref4_hale", "5thgen":
+		return true
+	default:
+		return false
+	}
+}
+
+func customRefIDForModel(m *model.AircraftModel) string {
+	if m != nil {
+		id := strings.TrimSpace(m.Meta.ID)
+		if id != "" && !isBuiltInRefID(id) {
+			return id
+		}
+	}
+	return "custom"
+}
+
 // ApplyProjectBundle loads a decrypted or plaintext ProjectBundle into the IDE.
 func (c *Controller) ApplyProjectBundle(
 	bundle *storage.ProjectBundle,
@@ -187,6 +206,7 @@ func (c *Controller) ApplyProjectBundle(
 
 	c.mu.Lock()
 	c.Store = store
+	c.ActiveRefID = customRefIDForModel(bundle.Aircraft)
 	c.ProjectPath = localPath
 	c.ProjectName = bundle.Manifest.Name
 	if c.ProjectName == "" {
@@ -208,6 +228,7 @@ func (c *Controller) ApplyProjectBundle(
 		c.LiveHardware = hardware.DefaultLayoutForModel(bundle.Aircraft)
 	}
 	c.LiveRig = kinematics.DefaultRigForModel(bundle.Aircraft)
+	c.baseHWCGValid = false
 	c.SelectedComp = 0
 	c.SelectedHardwareID = ""
 	c.showStartScreen.Store(false)
@@ -216,7 +237,10 @@ func (c *Controller) ApplyProjectBundle(
 
 	c.RebuildScene()
 	c.RefreshLivePhysics(context.Background())
-	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
+	if sc := c.Scene(); sc != nil && sc.Primary != nil && !sc.Primary.BBox.IsEmpty() {
+		c.Camera.FitBBox(sc.Primary.BBox)
+	}
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCamera | DirtyCharts)
 	return nil
 }
 
@@ -250,6 +274,7 @@ func (c *Controller) CreateNewProjectLocal(
 
 	c.mu.Lock()
 	c.Store = store
+	c.ActiveRefID = "custom"
 	c.ProjectName = cleanName
 	c.ProjectPath = targetPath
 	c.RemoteVaultID = ""
@@ -317,6 +342,7 @@ func (c *Controller) CreateNewProjectRemote(
 
 	c.mu.Lock()
 	c.Store = store
+	c.ActiveRefID = "custom"
 	c.ProjectName = cleanName
 	c.ProjectPath = ""
 	c.ServerClient = client

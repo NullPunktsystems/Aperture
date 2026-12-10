@@ -6,14 +6,17 @@ import (
 	"image/png"
 	"math"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/cinderflaer/aperture/internal/ui/app"
 	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/refdata"
 	"github.com/cinderflaer/aperture/pkg/render"
 	"github.com/cinderflaer/aperture/pkg/render/swrast"
+	"github.com/cinderflaer/aperture/pkg/storage"
 )
 
 func TestLiveRef1C172AndRef3F16CpRenderAndTDP(t *testing.T) {
@@ -294,5 +297,112 @@ func TestRefreshLivePhysicsSyncsBuiltUpHardwareMassToInspectorAndBlueprints(t *t
 		if f.RuleID == "BUILD-AERO-003" {
 			t.Fatalf("unexpected BUILD-AERO-003 zero-mass blocker when hardware is installed: %+v", f)
 		}
+	}
+}
+
+func TestOpenCustomProjectUpdatesAircraftDisplayName(t *testing.T) {
+	m, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatalf("Ref3F16: %v", err)
+	}
+	m.Meta.ID = "daphne_01"
+	m.Meta.Name = "Daphne-01 — Forward-Swept Stealth Fighter"
+	m.Revision = ""
+
+	bundle := &storage.ProjectBundle{
+		Schema: storage.SchemaProjectBundle,
+		Manifest: storage.ProjectManifest{
+			Schema:       model.SchemaProject,
+			Name:         m.Meta.Name,
+			AircraftFile: "aircraft.json",
+		},
+		Aircraft: m,
+	}
+	path := filepath.Join(t.TempDir(), "daphne_01.aperture")
+	if err := storage.SaveProjectBundleFile(path, bundle); err != nil {
+		t.Fatalf("SaveProjectBundleFile: %v", err)
+	}
+
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	if err := ctrl.OpenLocalProject(path, ""); err != nil {
+		t.Fatalf("OpenLocalProject: %v", err)
+	}
+	if got := ctrl.ActiveAircraftShortName(); got != "Daphne-01" {
+		t.Fatalf("ActiveAircraftShortName() = %q, want %q", got, "Daphne-01")
+	}
+	if got := ctrl.SelectedComponentLabel(); got != "Aircraft: Daphne-01" {
+		t.Fatalf("SelectedComponentLabel() = %q, want %q", got, "Aircraft: Daphne-01")
+	}
+}
+
+func TestForwardSweptWingPositiveStaticMargin(t *testing.T) {
+	m, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatalf("Ref3F16: %v", err)
+	}
+	m.Meta.ID = "daphne_01_fsw"
+	m.Meta.Name = "Daphne-01"
+	// Forward-swept wing geometry modeled on Daphne-01:
+	// wing root LE at X=11.55, forward sweep -26 deg, CG at X=11.21 (dxCG = -0.34 < 0),
+	// with aft canted V-tail at X=15.8.
+	m.Ref.BRef = 12.6
+	m.Ref.SRef = 44.0
+	m.Ref.CRef = 3.8
+	m.Ref.MRCCAD = math3d.Vec3{X: 11.21, Y: 0, Z: 0}
+	m.MassItems = []model.MassItem{
+		{ID: "airframe_cg", Name: "Airframe", Category: "structure", MassKg: 14500, CGCAD: math3d.Vec3{X: 11.21, Y: 0, Z: 0}},
+	}
+	af := m.Geometry.Wings[0].Sections[0].Airfoil
+	m.Geometry.Wings = []model.WingSpec{
+		{
+			ID:        "main_wing",
+			Name:      "Forward-Swept Main Wing",
+			Role:      "main_wing",
+			Symmetric: true,
+			OriginCAD: math3d.Vec3{X: 11.55, Y: 0, Z: 0},
+			Sections: []model.WingSection{
+				{SpanY: 0.0, Chord: 5.8, SweepRad: -26.0 * math.Pi / 180.0, Airfoil: af},
+				{SpanY: 6.3, Chord: 1.6, SweepRad: -26.0 * math.Pi / 180.0, Airfoil: af},
+			},
+		},
+		{
+			ID:        "vtail",
+			Name:      "Canted V-Tail",
+			Role:      "vtail",
+			Symmetric: true,
+			OriginCAD: math3d.Vec3{X: 15.8, Y: 0.5, Z: 0.3},
+			Sections: []model.WingSection{
+				{SpanY: 0.0, Chord: 2.6, SweepRad: 35.0 * math.Pi / 180.0, Dihedral: 35.0 * math.Pi / 180.0, Airfoil: af},
+				{SpanY: 2.8, Chord: 1.1, SweepRad: 35.0 * math.Pi / 180.0, Dihedral: 35.0 * math.Pi / 180.0, Airfoil: af},
+			},
+		},
+	}
+	m.Revision = ""
+
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	if err := ctrl.SetModel(m); err != nil {
+		t.Fatalf("SetModel: %v", err)
+	}
+	ctrl.CancelBackgroundRefresh()
+	ctrl.RefreshLivePhysics(context.Background())
+
+	a := ctrl.LiveAero
+	if a.CLAlpha <= 0.5 {
+		t.Fatalf("expected positive CLAlpha, got %.3f", a.CLAlpha)
+	}
+	smPct := -a.CmAlpha / a.CLAlpha * 100.0
+	t.Logf("Forward-swept Daphne-01: CLAlpha=%.3f CmAlpha=%.3f SM=%.1f%% MAC", a.CLAlpha, a.CmAlpha, smPct)
+	if smPct <= 0.0 || smPct > 45.0 {
+		t.Fatalf("forward-swept wing Static Margin = %.1f%% MAC, want realistic positive stability margin in (0, 45]%%", smPct)
 	}
 }

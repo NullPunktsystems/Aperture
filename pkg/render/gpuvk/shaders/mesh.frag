@@ -17,6 +17,151 @@ layout(location = 5) in float vClipDist;
 
 layout(location = 0) out vec4 outColor;
 
+struct DecalProj {
+    vec4  anchorAndOp; // xyz = anchorCAD, w = opacity
+    vec4  sizeAndRot;  // x = widthM, y = heightM, z = cos(rot), w = sin(rot)
+    vec4  uvRect;      // x = u0, y = v0, z = uScale, w = vScale
+    ivec4 flags;       // x = surfaceType (1=fuseSide,2=tailFin,3=wingUpper,4=wingLower), y = mirrorLR, z = active, w = pad
+};
+
+layout(set = 0, binding = 0, std140) uniform DecalUBO {
+    ivec4     header; // x = count (0..4)
+    vec4      bboxMin;
+    vec4      bboxMax;
+    DecalProj decals[4];
+} uDecals;
+
+layout(set = 0, binding = 1) uniform sampler2D uDecalAtlas;
+
+// Per-fragment planar decal projection matching pkg/livery/project.go at full native atlas sharpness.
+// roleClass: 0 = unspecified, 1 = fuselage/radome/aft_deck/canopy, 2 = wing/lerx/hstab, 3 = vstab/vtail, 4 = cockpit interior.
+void applyGPUDecals(vec3 pos, vec3 Ngeom, int roleClass, inout vec3 baseLinear, inout float metallic, inout float roughness) {
+    int n = min(uDecals.header.x, 4);
+    if (n <= 0 || roleClass == 4) {
+        return;
+    }
+    vec3 bboxSpan = uDecals.bboxMax.xyz - uDecals.bboxMin.xyz;
+    for (int i = 0; i < 4; i++) {
+        if (i >= n) {
+            break;
+        }
+        DecalProj d = uDecals.decals[i];
+        if (d.flags.z == 0) {
+            continue;
+        }
+        float w = d.sizeAndRot.x;
+        float h = d.sizeAndRot.y;
+        if (w <= 1e-4 || h <= 1e-4) {
+            continue;
+        }
+        int surf = d.flags.x;
+        bool mirrorLR = (d.flags.y != 0);
+        vec3 anchor = d.anchorAndOp.xyz;
+        float du = 0.0;
+        float dv = 0.0;
+
+        if (surf == 1) {
+            // SurfaceFuselageSide
+            if (roleClass != 0 && roleClass != 1) {
+                continue;
+            }
+            if (abs(Ngeom.y) < 0.22) {
+                continue;
+            }
+            if (!mirrorLR) {
+                if (anchor.y >= 0.0 && Ngeom.y < 0.0) continue;
+                if (anchor.y < 0.0 && Ngeom.y > 0.0) continue;
+            }
+            float dx = pos.x - anchor.x;
+            du = (Ngeom.y > 0.0) ? -dx : dx;
+            dv = -(pos.z - anchor.z);
+        } else if (surf == 2) {
+            // SurfaceTailFin
+            bool isTail = (roleClass == 3);
+            if (!isTail && bboxSpan.x > 1e-3 && bboxSpan.z > 1e-3) {
+                float xFrac = (pos.x - uDecals.bboxMin.x) / bboxSpan.x;
+                float zFrac = (pos.z - uDecals.bboxMin.z) / bboxSpan.z;
+                if (xFrac > 0.60 && zFrac > 0.45) {
+                    isTail = true;
+                }
+            }
+            if (!isTail) {
+                continue;
+            }
+            if (abs(Ngeom.y) < 0.20) {
+                continue;
+            }
+            if (!mirrorLR) {
+                if (anchor.y >= 0.0 && Ngeom.y < 0.0) continue;
+                if (anchor.y < 0.0 && Ngeom.y > 0.0) continue;
+            }
+            float dx = pos.x - anchor.x;
+            du = (Ngeom.y > 0.0) ? -dx : dx;
+            dv = -(pos.z - anchor.z);
+        } else if (surf == 3) {
+            // SurfaceWingUpper
+            if (Ngeom.z < 0.30) {
+                continue;
+            }
+            if (roleClass != 0 && roleClass != 2) {
+                continue;
+            }
+            float targetY = anchor.y;
+            if (mirrorLR) {
+                targetY = (pos.y < 0.0) ? -abs(anchor.y) : abs(anchor.y);
+            }
+            du = pos.y - targetY;
+            if (mirrorLR && pos.y < 0.0) {
+                du = -du;
+            }
+            dv = pos.x - anchor.x;
+        } else if (surf == 4) {
+            // SurfaceWingLower
+            if (Ngeom.z > -0.30) {
+                continue;
+            }
+            if (roleClass != 0 && roleClass != 2) {
+                continue;
+            }
+            float targetY = anchor.y;
+            if (mirrorLR) {
+                targetY = (pos.y < 0.0) ? -abs(anchor.y) : abs(anchor.y);
+            }
+            du = pos.y - targetY;
+            if (mirrorLR && pos.y < 0.0) {
+                du = -du;
+            }
+            dv = pos.x - anchor.x;
+        } else {
+            continue;
+        }
+
+        float c = d.sizeAndRot.z;
+        float s = d.sizeAndRot.w;
+        float ru = du * c - dv * s;
+        float rv = du * s + dv * c;
+        float u = ru / w + 0.5;
+        float v = rv / h + 0.5;
+        if (u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0) {
+            continue;
+        }
+
+        vec2 atlasUV = d.uvRect.xy + vec2(u, v) * d.uvRect.zw;
+        vec4 tex = texture(uDecalAtlas, atlasUV);
+        float op = (d.anchorAndOp.w > 0.0) ? d.anchorAndOp.w : 1.0;
+        float alpha = clamp(tex.a * op, 0.0, 1.0);
+        if (alpha <= 0.01) {
+            continue;
+        }
+        // Texture stores premultiplied sRGB from Go image.RGBA; unpremultiply after bilinear filter.
+        vec3 decalSrgb = clamp(tex.rgb / max(tex.a, 1e-4), 0.0, 1.0);
+        vec3 decalLin  = pow(decalSrgb, vec3(2.2));
+        baseLinear = mix(baseLinear, decalLin, alpha);
+        metallic   = mix(metallic, 0.12, alpha);
+        roughness  = mix(roughness, 0.42, alpha);
+    }
+}
+
 vec3 evalViridis(float t) {
     t = clamp(t, 0.0, 1.0);
     const vec3 c0 = vec3(0.267, 0.005, 0.329);
@@ -323,7 +468,8 @@ void main() {
     }
 
     float nLen = length(vNormal);
-    vec3 N = (nLen > 1e-5) ? (vNormal / nLen) : vec3(0.0, 0.0, 1.0);
+    vec3 Ngeom = (nLen > 1e-5) ? (vNormal / nLen) : vec3(0.0, 0.0, 1.0);
+    vec3 N = Ngeom;
     vec3 toEye = pc.eyePos.xyz - vWorldPos;
     float vLen = length(toEye);
     vec3 V = (vLen > 1e-5) ? (toEye / vLen) : vec3(0.0, 0.0, 1.0);
@@ -430,6 +576,14 @@ void main() {
             float micro = (valueNoise3D(ramCoord) - 0.5) * ramFade * ramFactor;
             roughness = clamp(roughness + micro * 0.07, 0.45, 0.96);
             baseLinear *= (1.0 + micro * 0.025);
+        }
+
+        // Apply GPU-textured planar decals (512x512 native sharpness) over PBR skin before seams/lighting
+        if (uDecals.header.x > 0) {
+            int roleClass = int(floor(vMat.z + 0.5));
+            applyGPUDecals(vWorldPos, Ngeom, roleClass, baseLinear, metallic, roughness);
+            metalFactor = smoothstep(0.22, 0.68, metallic);
+            ramFactor   = (1.0 - smoothstep(0.15, 0.32, metallic)) * smoothstep(0.45, 0.65, roughness);
         }
 
         // Apply recessed panel seams & rivet micro-occlusion
