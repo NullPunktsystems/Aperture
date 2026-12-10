@@ -13,8 +13,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
 	"github.com/cinderflaer/aperture/pkg/mcp"
 	"github.com/cinderflaer/aperture/pkg/mcp/livebackend"
+	"github.com/cinderflaer/aperture/pkg/model"
+	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
+	"github.com/cinderflaer/aperture/pkg/refdata"
 )
 
 func decodeToolJSON(t *testing.T, ctr *mcp.CallToolResult) map[string]any {
@@ -301,5 +305,152 @@ func TestAircraftCertifyBuildSecurityAndInlineBase64(t *testing.T) {
 	}
 	if !strings.HasPrefix(string(decoded), "\x89PNG") {
 		t.Fatal("decoded inline bytes do not start with PNG signature")
+	}
+}
+
+func TestAllFiveReferencePresetsCertifyCleanly(t *testing.T) {
+	presets := []struct {
+		name     string
+		template string
+		class    string
+		build    func() (*model.AircraftModel, error)
+	}{
+		{"Ref1C172", "c172", "ga", refdata.Ref1C172},
+		{"Ref2B747", "b747_100", "transport", refdata.Ref2B747},
+		{"Ref3F16", "f16_tp1538", "fighter", refdata.Ref3F16},
+		{"Ref4HALE", "hale_uav", "uav", refdata.Ref4HALE},
+		{"Ref5Stealth", "5thgen_stealth", "fighter", radarbridge.Build5thGenStealthFighter},
+	}
+
+	for _, tc := range presets {
+		t.Run(tc.name, func(t *testing.T) {
+			ac, err := tc.build()
+			if err != nil {
+				t.Fatalf("build %s: %v", tc.name, err)
+			}
+			// 1. Verify DFM buildability passes with 0 blockers.
+			rep := dfm.EvaluateBuildability(ac, nil)
+			if rep.BlockerCount != 0 {
+				t.Errorf("%s DFM blockers = %d, want 0; report=%+v", tc.name, rep.BlockerCount, rep)
+			}
+			if tc.name == "Ref5Stealth" {
+				foundCanopy := false
+				for _, f := range ac.Geometry.Fuselages {
+					if f.IsCanopy() && len(f.Sections) >= 3 {
+						foundCanopy = true
+						break
+					}
+				}
+				if !foundCanopy {
+					t.Errorf("Ref5Stealth missing 3D canopy FuselageSpec with Role=canopy")
+				}
+			}
+
+			// 2. Verify MCP aircraft_certify_build certifies cleanly with positive Dutch Roll & realistic L/D.
+			srv := mcp.NewServer(mcp.ServerConfig{Backend: livebackend.New()})
+			defer srv.Shutdown()
+			callMCPTool(t, srv, "project_create", map[string]any{
+				"path":           filepath.Join(t.TempDir(), tc.name+".aperture"),
+				"name":           tc.name,
+				"template":       tc.template,
+				"aircraft_class": tc.class,
+			})
+			cert := decodeToolJSON(t, callMCPTool(t, srv, "aircraft_certify_build", map[string]any{
+				"output_dir": filepath.Join(t.TempDir(), "cert"),
+			}))
+			if cert["certifiable"] != true {
+				t.Fatalf("%s certifiable = %v, want true; checks=%+v hints=%+v",
+					tc.name, cert["certifiable"], cert["checks"], cert["fix_hints"])
+			}
+			if fq, ok := cert["flying_qualities"].(map[string]any); ok {
+				if avail, _ := fq["available"].(bool); avail {
+					if drZeta, ok := fq["dutch_roll_zeta"].(float64); ok && drZeta < 0 {
+						t.Errorf("%s divergent Dutch Roll zeta=%.4f < 0", tc.name, drZeta)
+					}
+				}
+			}
+			if checks, ok := cert["checks"].([]any); ok {
+				for _, raw := range checks {
+					cm := raw.(map[string]any)
+					if cm["id"] == "aero_stability" {
+						metrics := cm["metrics"].(map[string]any)
+						ld := metrics["lift_to_drag"].(float64)
+						t.Logf("%s aero_stability: L/D=%.2f, summary=%s", tc.name, ld, cm["summary"])
+						if ld < 5.0 {
+							t.Errorf("%s L/D = %.2f < 5.0", tc.name, ld)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestBuiltUpHardwareMassAndLowLDTruthGate(t *testing.T) {
+	srv := mcp.NewServer(mcp.ServerConfig{Backend: livebackend.New()})
+	defer srv.Shutdown()
+
+	callMCPTool(t, srv, "aircraft_new_blank", map[string]any{
+		"name":  "Blank Hardware Mass Truth Fighter",
+		"class": "fighter",
+	})
+	callMCPTool(t, srv, "fuselage_upsert", map[string]any{
+		"id":           "fuselage",
+		"role":         "fuselage",
+		"origin_cad_m": []any{0.0, 0.0, 0.0},
+		"stations": []any{
+			map[string]any{"x_m": 0.0, "z_center_m": 0.0, "width_m": 0.12, "height_m": 0.12},
+			map[string]any{"x_m": 4.0, "z_center_m": 0.05, "width_m": 1.80, "height_m": 1.45},
+			map[string]any{"x_m": 11.0, "z_center_m": 0.05, "width_m": 2.00, "height_m": 1.50},
+			map[string]any{"x_m": 16.0, "z_center_m": 0.0, "width_m": 1.10, "height_m": 1.00},
+		},
+	})
+	callMCPTool(t, srv, "wing_upsert", map[string]any{
+		"id":           "main_wing",
+		"role":         "main_wing",
+		"symmetry":     "xz_mirror",
+		"origin_cad_m": []any{6.0, 0.5, 0.0},
+		"sections": []any{
+			map[string]any{"span_m": 0.0, "chord_m": 4.5, "sweep_le_deg": 35.0, "dihedral_deg": 0.0, "airfoil_id": "NACA 0006"},
+			map[string]any{"span_m": 5.0, "chord_m": 1.2, "sweep_le_deg": 35.0, "dihedral_deg": 0.0, "airfoil_id": "NACA 0006"},
+		},
+	})
+	// Install real heavy hardware inside the blank plane (which has empty m.MassItems).
+	callMCPTool(t, srv, "hardware_place_or_move", map[string]any{
+		"action":        "add",
+		"id":            "main_engine",
+		"catalog_id":     "f119_pw_100",
+		"position_cad": []any{11.5, 0.0, 0.0},
+	})
+
+	massOut := decodeToolJSON(t, callMCPTool(t, srv, "mass_compute_cg_inertia", map[string]any{}))
+	totalMass := massOut["total_mass_kg"].(float64)
+	cg := massOut["cg_cad_m"].([]any)
+	cgX := cg[0].(float64)
+	if totalMass < 2000.0 {
+		t.Fatalf("blank aircraft with F119 hardware reported mass=%.1f kg (looks like bogus 1000kg fallback)", totalMass)
+	}
+	if cgX < 4.0 || cgX > 14.0 {
+		t.Fatalf("blank aircraft with F119 hardware reported CG X=%.2f m (looks like bogus X=0 fallback)", cgX)
+	}
+
+	// Certify should evaluate aero_stability against the real built-up CG & mass, not 1000 kg / X=0.
+	cert := decodeToolJSON(t, callMCPTool(t, srv, "aircraft_certify_build", map[string]any{
+		"output_dir": filepath.Join(t.TempDir(), "cert_hw"),
+	}))
+	checks := cert["checks"].([]any)
+	for _, raw := range checks {
+		cm := raw.(map[string]any)
+		if cm["id"] == "aero_stability" {
+			metrics := cm["metrics"].(map[string]any)
+			evalMass := metrics["eval_mass_kg"].(float64)
+			evalCGX := metrics["eval_cg_x_m"].(float64)
+			if evalMass < 2000.0 {
+				t.Errorf("aero_stability eval_mass_kg = %.1f, want built-up hardware mass > 2000 kg", evalMass)
+			}
+			if evalCGX < 4.0 {
+				t.Errorf("aero_stability eval_cg_x_m = %.2f, want built-up CG X > 4.0 m", evalCGX)
+			}
+		}
 	}
 }

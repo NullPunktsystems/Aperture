@@ -19,6 +19,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/aero/geombridge"
 	"github.com/cinderflaer/aperture/pkg/atmo"
 	"github.com/cinderflaer/aperture/pkg/flight"
+	flightbridge "github.com/cinderflaer/aperture/pkg/flight/bridge"
 	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/mcp"
@@ -116,8 +117,8 @@ func (lb *LiveBackend) handleAircraftCertifyBuild(ctx context.Context, m *model.
 		},
 	}
 
-	// Gate 2: Aerodynamic stability (VLM / geombridge).
-	aeroCheck, aeroHint := evaluateCertifyAeroStability(ctx, m, cruiseMach, cruiseAltM)
+	// Gate 2: Aerodynamic stability (VLM / geombridge) evaluated about true built-up CG.
+	aeroCheck, aeroHint := evaluateCertifyAeroStability(ctx, m, hw, cruiseMach, cruiseAltM)
 	if aeroHint != "" {
 		fixHints = append(fixHints, aeroHint)
 	}
@@ -190,9 +191,23 @@ func (lb *LiveBackend) handleAircraftCertifyBuild(ctx context.Context, m *model.
 	return payload, nil
 }
 
-func evaluateCertifyAeroStability(ctx context.Context, m *model.AircraftModel, cruiseMach, cruiseAltM float64) (CertifyCheck, string) {
+func evaluateCertifyAeroStability(ctx context.Context, m *model.AircraftModel, hw *hardware.HardwareLayout, cruiseMach, cruiseAltM float64) (CertifyCheck, string) {
+	mm := flightbridge.BuildMassModelWithHardware(m, hw)
+	ms, massErr := mm.Compute()
+	evalModel := *m
+	evalMassKg := 0.0
+	evalCGX := evalModel.Ref.MRCCAD.X
+	if massErr == nil && isFiniteNum(ms.MassKg) && ms.MassKg > 1.0 &&
+		isFiniteNum(ms.CGCAD.X) && isFiniteNum(ms.CGCAD.Y) && isFiniteNum(ms.CGCAD.Z) {
+		evalMassKg = ms.MassKg
+		if len(m.MassItems) > 0 || (hw != nil && len(hw.Items) > 0) {
+			evalModel.Ref.MRCCAD = ms.CGCAD
+			evalCGX = ms.CGCAD.X
+		}
+	}
+
 	vlmMach := math.Min(0.82, cruiseMach)
-	rep, err := geombridge.EvaluateAircraftAero(ctx, m, geombridge.FlowCondition{
+	rep, err := geombridge.EvaluateAircraftAero(ctx, &evalModel, geombridge.FlowCondition{
 		Mach:      vlmMach,
 		AltitudeM: cruiseAltM,
 		AlphaRad:  2.0 * math.Pi / 180.0,
@@ -224,7 +239,7 @@ func evaluateCertifyAeroStability(ctx context.Context, m *model.AircraftModel, c
 	pitchOK := isFiniteNum(cmAlpha) && (cmAlpha < 0 || (fbwRelaxed && cmAlpha <= 0.6))
 	isTailless := isTaillessAircraft(m)
 	yawOK := isFiniteNum(cnBeta) && (cnBeta > 0 || (isTailless && cnBeta >= -0.05))
-	ldOK := isFiniteNum(ld) && ld > 0
+	ldOK := isFiniteNum(ld) && ld >= 5.0
 
 	passed := claOK && pitchOK && yawOK && ldOK
 	var issues []string
@@ -242,8 +257,10 @@ func evaluateCertifyAeroStability(ctx context.Context, m *model.AircraftModel, c
 		hints = append(hints, "Add or enlarge vertical stabilizer (vstab/vtail) aft of CG so Cn_beta > 0")
 	}
 	if !ldOK {
-		issues = append(issues, fmt.Sprintf("L/D=%.2f <= 0", ld))
-		hints = append(hints, "Check wing incidence/camber and drag buildup so cruise L/D > 0")
+		issues = append(issues, fmt.Sprintf("L/D=%.2f < 5.0", ld))
+		hints = append(hints, "Increase wing aspect ratio, incidence/camber, or reduce wetted-area drag so cruise L/D >= 5.0")
+	} else if ld < 8.0 && isFighterOrTransportAircraft(m) {
+		hints = append(hints, fmt.Sprintf("Warning: cruise L/D=%.2f < 8.0 for fighter/transport; refine airfoil camber/incidence or reduce parasitic drag", ld))
 	}
 
 	pitchMode := "static_stable"
@@ -278,6 +295,8 @@ func evaluateCertifyAeroStability(ctx context.Context, m *model.AircraftModel, c
 			"pitch_mode":     pitchMode,
 			"eval_mach":      vlmMach,
 			"eval_alpha_deg": 2.0,
+			"eval_mass_kg":   sanitizeFinite(evalMassKg, 0),
+			"eval_cg_x_m":    sanitizeFinite(evalCGX, 0),
 		},
 	}, hint
 }
@@ -353,7 +372,8 @@ func (lb *LiveBackend) evaluateCertifyFlightTrim(
 	betaOK := isFiniteNum(betaDeg) && math.Abs(betaDeg) < 1.0
 	throttleOK := isFiniteNum(throttle) && throttle > 0 && throttle <= 1.0
 	controlsOK := isFiniteNum(alphaDeg) && isFiniteNum(elevDeg)
-	passed := convergedOK && betaOK && throttleOK && controlsOK
+	dutchRollOK := !fq.Available || (isFiniteNum(fq.DutchRollZeta) && fq.DutchRollZeta >= 0.0)
+	passed := convergedOK && betaOK && throttleOK && controlsOK && dutchRollOK
 
 	var issues []string
 	var hints []string
@@ -372,6 +392,10 @@ func (lb *LiveBackend) evaluateCertifyFlightTrim(
 	if !controlsOK {
 		issues = append(issues, "non-finite alpha or elevator deflection")
 		hints = append(hints, "Verify finite mass, CG, and aerodynamic reference geometry")
+	}
+	if !dutchRollOK {
+		issues = append(issues, fmt.Sprintf("divergent Dutch Roll zeta=%.3f < 0", fq.DutchRollZeta))
+		hints = append(hints, fmt.Sprintf("Divergent Dutch Roll (zeta=%.3f < 0): enlarge vertical tail(s) or move vtail/vstab aft to increase directional damping Cnr/Cn_beta", fq.DutchRollZeta))
 	}
 
 	summary := fmt.Sprintf(
@@ -403,6 +427,7 @@ func (lb *LiveBackend) evaluateCertifyFlightTrim(
 			"tas_m_s":               sanitizeFinite(tas, 0),
 			"short_period_zeta":     fq.ShortPeriodZeta,
 			"phugoid_zeta":          fq.PhugoidZeta,
+			"dutch_roll_zeta":       fq.DutchRollZeta,
 			"mil1797_overall_level": fq.OverallLevel,
 		},
 	}, hint, fq
@@ -634,6 +659,16 @@ func isTaillessAircraft(m *model.AircraftModel) bool {
 	}
 	cls := strings.ToLower(strings.TrimSpace(m.Meta.Classification + " " + strings.Join(m.Meta.Tags, " ")))
 	return strings.Contains(cls, "tailless") || strings.Contains(cls, "flying_wing") || strings.Contains(cls, "bwb")
+}
+
+func isFighterOrTransportAircraft(m *model.AircraftModel) bool {
+	if m == nil {
+		return false
+	}
+	cls := strings.ToLower(strings.TrimSpace(m.Meta.Classification + " " + m.Meta.Name + " " + strings.Join(m.Meta.Tags, " ")))
+	return strings.Contains(cls, "fighter") || strings.Contains(cls, "5thgen") || strings.Contains(cls, "stealth") ||
+		strings.Contains(cls, "f16") || strings.Contains(cls, "transport") || strings.Contains(cls, "airliner") ||
+		strings.Contains(cls, "b747") || strings.Contains(cls, "crm")
 }
 
 // resolveCertifyOutputDir validates and creates a temp-contained directory for

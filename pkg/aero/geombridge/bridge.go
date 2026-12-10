@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/cinderflaer/aperture/pkg/aero"
 	"github.com/cinderflaer/aperture/pkg/aero/db"
@@ -114,7 +115,7 @@ func BuildL0Config(m *model.AircraftModel, wings []*component.EvaluatedWing, fus
 			InterferenceQ: q,
 		})
 	}
-	for _, ef := range fuses {
+	for i, ef := range fuses {
 		dEq := math.Sqrt(4.0 * math.Max(1e-3, ef.MaxArea) / math.Pi)
 		fineness := ef.Length / math.Max(0.1, dEq)
 		cfg.FuseMaxArea = math.Max(cfg.FuseMaxArea, ef.MaxArea)
@@ -128,16 +129,119 @@ func BuildL0Config(m *model.AircraftModel, wings []*component.EvaluatedWing, fus
 		if name == "" {
 			name = "fuselage"
 		}
+		wetArea := ef.WetArea
+		interferenceQ := 1.0
+		role := strings.ToLower(strings.TrimSpace(ef.Spec.Role))
+		isSecondary := i > 0 || (role != "" && role != "fuselage")
+		if isSecondary && i > 0 {
+			wetArea = exposedFuselageWetArea(ef, fuses[:i])
+			interferenceQ = 1.05
+		}
 		cfg.Components = append(cfg.Components, l0.ComponentSpec{
 			Name:          name,
 			Kind:          l0.CompFuselage,
-			WetArea:       ef.WetArea,
+			WetArea:       wetArea,
 			CharLength:    math.Max(0.5, ef.Length),
 			FinenessRatio: fineness,
-			InterferenceQ: 1.0,
+			InterferenceQ: interferenceQ,
 		})
 	}
 	return cfg
+}
+
+// exposedFuselageWetArea integrates only the portion of ef's surface quads whose
+// centroids lie outside all earlier fuselage envelopes, preventing multi-body
+// overlap double/triple-counting of buried skin.
+func exposedFuselageWetArea(ef *component.EvaluatedFuselage, earlier []*component.EvaluatedFuselage) float64 {
+	if ef == nil || len(ef.Rings) < 2 {
+		return 0
+	}
+	if len(earlier) == 0 {
+		return ef.WetArea
+	}
+	var exposed float64
+	for i := 1; i < len(ef.Rings); i++ {
+		r0, r1 := ef.Rings[i-1], ef.Rings[i]
+		nSeg := len(r0.Ring3D) - 1
+		if nSeg <= 0 || len(r1.Ring3D) != len(r0.Ring3D) {
+			continue
+		}
+		for j := 0; j < nSeg; j++ {
+			p00, p01 := r0.Ring3D[j], r0.Ring3D[j+1]
+			p10, p11 := r1.Ring3D[j], r1.Ring3D[j+1]
+			c := math3d.Vec3{
+				X: 0.25 * (p00.X + p01.X + p10.X + p11.X),
+				Y: 0.25 * (p00.Y + p01.Y + p10.Y + p11.Y),
+				Z: 0.25 * (p00.Z + p01.Z + p10.Z + p11.Z),
+			}
+			buried := false
+			for _, prev := range earlier {
+				if pointInsideEvaluatedFuselage(prev, c) {
+					buried = true
+					break
+				}
+			}
+			if !buried {
+				e1 := p10.Sub(p00)
+				e2 := p01.Sub(p00)
+				e3 := p11.Sub(p10)
+				e4 := p01.Sub(p11)
+				exposed += 0.5*e1.Cross(e2).Norm() + 0.5*e3.Cross(e4).Norm()
+			}
+		}
+	}
+	return exposed
+}
+
+func pointInsideEvaluatedFuselage(prev *component.EvaluatedFuselage, pt math3d.Vec3) bool {
+	if prev == nil || len(prev.Rings) < 2 {
+		return false
+	}
+	ox := prev.Spec.OriginCAD.X
+	xMin := ox + prev.Rings[0].StationX
+	xMax := ox + prev.Rings[len(prev.Rings)-1].StationX
+	if pt.X < xMin-1e-6 || pt.X > xMax+1e-6 {
+		return false
+	}
+	idx := 0
+	for k := 0; k < len(prev.Rings)-1; k++ {
+		x0 := ox + prev.Rings[k].StationX
+		x1 := ox + prev.Rings[k+1].StationX
+		if pt.X >= x0-1e-9 && pt.X <= x1+1e-9 {
+			idx = k
+			break
+		}
+	}
+	r0, r1 := prev.Rings[idx], prev.Rings[idx+1]
+	if len(r0.Ring3D) < 3 || len(r0.Ring3D) != len(r1.Ring3D) {
+		return false
+	}
+	dx := r1.StationX - r0.StationX
+	t := 0.0
+	if math.Abs(dx) > 1e-9 {
+		t = (pt.X - (ox + r0.StationX)) / dx
+		if t < 0 {
+			t = 0
+		} else if t > 1 {
+			t = 1
+		}
+	}
+	n := len(r0.Ring3D)
+	inside := false
+	for j := 0; j < n; j++ {
+		k := (j + 1) % n
+		y0 := r0.Ring3D[j].Y + t*(r1.Ring3D[j].Y-r0.Ring3D[j].Y)
+		z0 := r0.Ring3D[j].Z + t*(r1.Ring3D[j].Z-r0.Ring3D[j].Z)
+		y1 := r0.Ring3D[k].Y + t*(r1.Ring3D[k].Y-r0.Ring3D[k].Y)
+		z1 := r0.Ring3D[k].Z + t*(r1.Ring3D[k].Z-r0.Ring3D[k].Z)
+		if (z0 > pt.Z) != (z1 > pt.Z) {
+			yCross := y0 + (pt.Z-z0)*(y1-y0)/(z1-z0)
+			if pt.Y < yCross {
+				inside = !inside
+			}
+		}
+	}
+	return inside
 }
 
 func mainWingThickRatio(wings []*component.EvaluatedWing) float64 {

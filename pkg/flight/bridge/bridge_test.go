@@ -8,6 +8,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/atmo"
 	"github.com/cinderflaer/aperture/pkg/fcs"
 	"github.com/cinderflaer/aperture/pkg/flight"
+	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/mission"
 	"github.com/cinderflaer/aperture/pkg/model"
@@ -413,5 +414,78 @@ func TestBuildPerfModelMultiEngineAndNilProp(t *testing.T) {
 	if mrNil.FuelBurnedKg != 0 || mrNil.TotalRangeM != 0 {
 		t.Fatalf("expected 0 fuel burn and 0 range on infeasible nil-prop mission, got fuel=%.2f range=%.1f",
 			mrNil.FuelBurnedKg, mrNil.TotalRangeM)
+	}
+}
+
+func TestBuildMassModelWithHardware(t *testing.T) {
+	m := &model.AircraftModel{
+		Meta: model.AircraftMetadata{ID: "blank_fighter", Classification: "fighter"},
+		Ref:  model.ReferenceGeom{SRef: 32.0, BRef: 11.0, CRef: 3.4, MRCCAD: math3d.Vec3{X: 0, Y: 0, Z: 0}},
+		Geometry: model.GeometryTree{
+			Fuselages: []model.FuselageSpec{
+				{
+					ID:   "fuselage",
+					Role: "fuselage",
+					Sections: []model.FuselageSection{
+						{StationX: 0.0, Width: 0.1, Height: 0.1, Shape: "point"},
+						{StationX: 5.0, Width: 1.8, Height: 1.4, Shape: "ellipse"},
+						{StationX: 14.0, Width: 1.4, Height: 1.2, Shape: "ellipse"},
+					},
+				},
+			},
+		},
+	}
+
+	// Backwards compatibility: nil hardware still falls back to 1000 kg at MRCCAD.
+	fallbackMM := BuildMassModelFromAircraft(m)
+	fbSt, err := fallbackMM.Compute()
+	if err != nil {
+		t.Fatalf("BuildMassModelFromAircraft.Compute: %v", err)
+	}
+	if math.Abs(fbSt.MassKg-1000.0) > 1e-6 {
+		t.Fatalf("fallback mass = %.2f, want 1000.0", fbSt.MassKg)
+	}
+
+	// With installed hardware on a blank plane (empty MassItems), BuildMassModelWithHardware
+	// must return real built-up mass, CG, and invertible inertia tensor.
+	hw := &hardware.HardwareLayout{
+		FuelFraction: 1.0,
+		Items: []hardware.HardwareItem{
+			{
+				ID:          "engine_1",
+				Name:        "F119-PW-100",
+				Category:    hardware.CategoryEngine,
+				Mount:       hardware.MountInternal,
+				PositionCAD: math3d.Vec3{X: 11.0, Y: 0, Z: 0},
+				LengthM:     4.5, WidthM: 1.1, HeightM: 1.1,
+				DryMassKg: 1800.0,
+			},
+			{
+				ID:             "main_fuel",
+				Name:           "Fuselage Fuel Tank",
+				Category:       hardware.CategoryFuel,
+				Mount:          hardware.MountInternal,
+				PositionCAD:    math3d.Vec3{X: 7.0, Y: 0, Z: 0},
+				LengthM:        3.0, WidthM: 1.2, HeightM: 0.9,
+				DryMassKg:      120.0,
+				FuelCapacityKg: 2400.0,
+				FuelFraction:   1.0,
+			},
+		},
+	}
+	hwMM := BuildMassModelWithHardware(m, hw)
+	hwSt, err := hwMM.Compute()
+	if err != nil {
+		t.Fatalf("BuildMassModelWithHardware.Compute: %v", err)
+	}
+	if hwSt.MassKg < 4000.0 {
+		t.Fatalf("built-up hardware mass = %.1f kg, want > 4000 kg", hwSt.MassKg)
+	}
+	if hwSt.CGCAD.X < 5.0 || hwSt.CGCAD.X > 11.5 {
+		t.Fatalf("built-up hardware CG.X = %.2f m, want in [5.0, 11.5]", hwSt.CGCAD.X)
+	}
+	if hwSt.I.At(0, 0) <= 100.0 || hwSt.I.At(1, 1) <= 100.0 || hwSt.I.At(2, 2) <= 100.0 {
+		t.Fatalf("expected realistic inertia tensor, got Ixx=%.1f Iyy=%.1f Izz=%.1f",
+			hwSt.I.At(0, 0), hwSt.I.At(1, 1), hwSt.I.At(2, 2))
 	}
 }

@@ -323,3 +323,64 @@ func TestF16TransonicSupersonicSmoothWaveDragAndCL(t *testing.T) {
 		t.Errorf("supersonic CL should decrease with Mach: CL(1.20)=%.4f, CL(2.40)=%.4f", cl120, cl240)
 	}
 }
+
+func TestMultiBodyWettedAreaExcludesBuriedOverlap(t *testing.T) {
+	primary := model.FuselageSpec{
+		ID:   "primary",
+		Role: "fuselage",
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, Width: 0.1, Height: 0.1, Shape: "point"},
+			{StationX: 4.0, Width: 2.4, Height: 1.8, Shape: "ellipse"},
+			{StationX: 12.0, Width: 2.4, Height: 1.8, Shape: "ellipse"},
+			{StationX: 16.0, Width: 0.8, Height: 0.6, Shape: "ellipse"},
+		},
+	}
+	buriedNacelle := model.FuselageSpec{
+		ID:        "buried_nacelle",
+		Role:      "nacelle",
+		OriginCAD: math3d.Vec3{X: 5.0, Y: 0.0, Z: 0.0},
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, Width: 0.8, Height: 0.6, Shape: "ellipse"},
+			{StationX: 5.0, Width: 0.8, Height: 0.6, Shape: "ellipse"},
+		},
+	}
+	partialNacelle := model.FuselageSpec{
+		ID:        "side_nacelle",
+		Role:      "nacelle",
+		OriginCAD: math3d.Vec3{X: 5.0, Y: 1.1, Z: 0.0},
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, Width: 1.0, Height: 0.9, Shape: "ellipse"},
+			{StationX: 5.0, Width: 1.0, Height: 0.9, Shape: "ellipse"},
+		},
+	}
+
+	m := &model.AircraftModel{
+		Ref: model.ReferenceGeom{SRef: 30.0, BRef: 11.0, CRef: 3.0},
+		Geometry: model.GeometryTree{
+			Fuselages: []model.FuselageSpec{primary, buriedNacelle, partialNacelle},
+		},
+	}
+	wings, fuses, err := BuildEvaluatedGeometry(m)
+	if err != nil {
+		t.Fatalf("BuildEvaluatedGeometry: %v", err)
+	}
+	cfg := BuildL0Config(m, wings, fuses)
+	if len(cfg.Components) != 3 {
+		t.Fatalf("expected 3 fuselage components, got %d", len(cfg.Components))
+	}
+	// Primary fuselage: 100% counted, InterferenceQ = 1.0.
+	if math.Abs(cfg.Components[0].WetArea-fuses[0].WetArea) > 1e-6 {
+		t.Errorf("primary wet area = %.3f, want %.3f", cfg.Components[0].WetArea, fuses[0].WetArea)
+	}
+	// Completely buried nacelle: ~0 exposed wet area!
+	if cfg.Components[1].WetArea > 0.05*fuses[1].WetArea {
+		t.Errorf("buried nacelle wet area = %.3f (raw %.3f), want ~0", cfg.Components[1].WetArea, fuses[1].WetArea)
+	}
+	// Partially embedded side nacelle: strictly less than raw wet area and > 30% exposed.
+	if cfg.Components[2].WetArea >= fuses[2].WetArea*0.90 || cfg.Components[2].WetArea <= fuses[2].WetArea*0.30 {
+		t.Errorf("partial nacelle exposed wet area = %.3f (raw %.3f), expected partial exposure", cfg.Components[2].WetArea, fuses[2].WetArea)
+	}
+	if math.Abs(cfg.Components[2].InterferenceQ-1.05) > 1e-6 {
+		t.Errorf("secondary nacelle InterferenceQ = %.2f, want 1.05", cfg.Components[2].InterferenceQ)
+	}
+}
