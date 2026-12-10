@@ -1,0 +1,505 @@
+package kinematics_test
+
+import (
+	"math"
+	"sync"
+	"testing"
+
+	"github.com/cinderflaer/aerosym/pkg/geom/component"
+	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
+	"github.com/cinderflaer/aerosym/pkg/kinematics"
+	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aerosym/pkg/radar/bridge"
+	"github.com/cinderflaer/aerosym/pkg/refdata"
+)
+
+func TestRodriguesRotationAccuracy(t *testing.T) {
+	const tol = 1e-12
+
+	// 1. 90 deg rotation around +Y axis through origin (1, 2, 3):
+	// Point (2, 2, 3) -> r = (1, 0, 0); +90 deg about +Y sends +X -> -Z => (1, 2, 2).
+	origin := math3d.Vec3{X: 1, Y: 2, Z: 3}
+	axis := math3d.Vec3{X: 0, Y: 3.5, Z: 0} // unnormalized to test normalization
+	p := math3d.Vec3{X: 2, Y: 2, Z: 3}
+	got := kinematics.RotatePointRodrigues(p, origin, axis, math.Pi/2)
+	want := math3d.Vec3{X: 1, Y: 2, Z: 2}
+	if d := got.Dist(want); d > tol {
+		t.Fatalf("90 deg +Y rotation: got %+v, want %+v (err=%e > %e)", got, want, d, tol)
+	}
+
+	// 2. Arbitrary oblique axis: verify distance preservation, axis invariance, and exact invertibility.
+	obOrigin := math3d.Vec3{X: 5.25, Y: -1.4, Z: 0.75}
+	obAxis := math3d.Vec3{X: 0.6, Y: 1.7, Z: -0.9}
+	testPt := math3d.Vec3{X: 8.1, Y: 2.3, Z: -0.4}
+	angles := []float64{-1.23456789, -0.35, 0.0, 0.7853981633974483, 2.41, math.Pi}
+	origDist := testPt.Dist(obOrigin)
+	for _, ang := range angles {
+		rot := kinematics.RotatePointRodrigues(testPt, obOrigin, obAxis, ang)
+		if err := math.Abs(rot.Dist(obOrigin) - origDist); err > tol {
+			t.Fatalf("angle=%.4f distance not preserved: err=%e", ang, err)
+		}
+		back := kinematics.RotatePointRodrigues(rot, obOrigin, obAxis, -ang)
+		if d := back.Dist(testPt); d > tol {
+			t.Fatalf("angle=%.4f inverse failed: err=%e", ang, d)
+		}
+		// Point on axis must be invariant.
+		onAxis := obOrigin.Add(obAxis.Normalized().Scale(3.7))
+		onAxisRot := kinematics.RotatePointRodrigues(onAxis, obOrigin, obAxis, ang)
+		if d := onAxisRot.Dist(onAxis); d > tol {
+			t.Fatalf("angle=%.4f point on axis moved by %e", ang, d)
+		}
+	}
+}
+
+func TestNewBlankAircraftValidity(t *testing.T) {
+	m := kinematics.NewBlankAircraft("AeroSym Custom-1", "fighter")
+	if m == nil {
+		t.Fatal("NewBlankAircraft returned nil")
+	}
+	if m.Schema != model.SchemaAircraft {
+		t.Fatalf("unexpected schema: %q", m.Schema)
+	}
+	if m.Revision == "" {
+		t.Fatal("Revision not finalized")
+	}
+	if len(m.Geometry.Fuselages) != 1 {
+		t.Fatalf("expected 1 starter fuselage, got %d", len(m.Geometry.Fuselages))
+	}
+	if len(m.Geometry.Wings) != 1 || !m.Geometry.Wings[0].Symmetric {
+		t.Fatalf("expected 1 symmetric starter wing, got %+v", m.Geometry.Wings)
+	}
+
+	ef, err := component.EvaluateFuselage(m.Geometry.Fuselages[0], 24)
+	if err != nil {
+		t.Fatalf("EvaluateFuselage failed: %v", err)
+	}
+	if ef.Volume <= 0 || ef.Length <= 0 {
+		t.Fatalf("invalid fuselage metrics: vol=%v len=%v", ef.Volume, ef.Length)
+	}
+
+	ew, err := component.EvaluateWing(m.Geometry.Wings[0], 33)
+	if err != nil {
+		t.Fatalf("EvaluateWing failed: %v", err)
+	}
+	if ew.Metrics.PlanformArea <= 0 || math.Abs(m.Ref.SRef-ew.Metrics.PlanformArea) > 1e-6 {
+		t.Fatalf("Ref.SRef=%v does not match wing PlanformArea=%v", m.Ref.SRef, ew.Metrics.PlanformArea)
+	}
+	wingMeshes := mesh.BuildFullWingMeshes(ew, 1, 0)
+	if len(wingMeshes) != 2 {
+		t.Fatalf("expected 2 wing meshes (symmetric), got %d", len(wingMeshes))
+	}
+	for i, wm := range wingMeshes {
+		if !wm.IsWatertight() || wm.Volume() <= 0 {
+			t.Fatalf("blank aircraft wing mesh %d not watertight or non-positive volume (%v)", i, wm.Volume())
+		}
+	}
+
+	rig := kinematics.DefaultRigForModel(m)
+	if len(rig.Parts) < 5 {
+		t.Fatalf("expected realistic default rig for blank fighter, got %d parts", len(rig.Parts))
+	}
+	meshes := kinematics.BuildArticulatedMeshes(m, rig)
+	if len(meshes) == 0 {
+		t.Fatal("expected articulated meshes for blank aircraft")
+	}
+	for _, am := range meshes {
+		if !am.Mesh.IsWatertight() || am.Mesh.Volume() <= 0 {
+			t.Fatalf("blank aircraft part %q (%s) not watertight/positive volume: watertight=%v vol=%v",
+				am.PartID, am.Role, am.Mesh.IsWatertight(), am.Mesh.Volume())
+		}
+	}
+}
+
+func TestArticulatedMeshesWatertightAllReferenceAircraft(t *testing.T) {
+	c172, err := refdata.Ref1C172()
+	if err != nil {
+		t.Fatalf("Ref1C172: %v", err)
+	}
+	f16, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatalf("Ref3F16: %v", err)
+	}
+	stealth, err := bridge.Build5thGenStealthFighter()
+	if err != nil {
+		t.Fatalf("Build5thGenStealthFighter: %v", err)
+	}
+
+	cases := []struct {
+		name          string
+		model         *model.AircraftModel
+		requiredKinds []kinematics.PartKind
+	}{
+		{
+			name:  "Ref1C172",
+			model: c172,
+			requiredKinds: []kinematics.PartKind{
+				kinematics.KindAileron,
+				kinematics.KindFlap,
+				kinematics.KindElevator,
+				kinematics.KindRudder,
+				kinematics.KindLandingGear,
+				kinematics.KindCanopy,
+				kinematics.KindPropRotor,
+			},
+		},
+		{
+			name:  "Ref3F16",
+			model: f16,
+			requiredKinds: []kinematics.PartKind{
+				kinematics.KindAileron,
+				kinematics.KindSlat,
+				kinematics.KindElevator,
+				kinematics.KindRudder,
+				kinematics.KindLandingGear,
+				kinematics.KindCanopy,
+				kinematics.KindWeaponsBayDoor,
+				kinematics.KindTVCNozzle,
+				kinematics.KindSpeedbrake,
+				kinematics.KindSwingWing,
+			},
+		},
+		{
+			name:  "5thGenStealth",
+			model: stealth,
+			requiredKinds: []kinematics.PartKind{
+				kinematics.KindFlaperon,
+				kinematics.KindFlap,
+				kinematics.KindSlat,
+				kinematics.KindElevator,
+				kinematics.KindRudder,
+				kinematics.KindLandingGear,
+				kinematics.KindCanopy,
+				kinematics.KindWeaponsBayDoor,
+				kinematics.KindTVCNozzle,
+				kinematics.KindSpeedbrake,
+				kinematics.KindSwingWing,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := kinematics.DefaultRigForModel(tc.model)
+			seenKinds := make(map[kinematics.PartKind]bool)
+			for _, p := range rig.Parts {
+				seenKinds[p.Kind] = true
+			}
+			for _, rk := range tc.requiredKinds {
+				if !seenKinds[rk] {
+					t.Errorf("%s: missing expected PartKind %q in DefaultRigForModel", tc.name, rk)
+				}
+			}
+
+			// Test at both neutral state and mid-animation deflected state.
+			for _, step := range []struct {
+				label string
+				dt    float64
+			}{
+				{"neutral", 0},
+				{"animated", 0.35},
+			} {
+				if step.dt > 0 {
+					rig.StepAnimation(step.dt, true)
+				}
+				meshes := kinematics.BuildArticulatedMeshes(tc.model, rig)
+				if len(meshes) == 0 {
+					t.Fatalf("%s (%s): no articulated meshes generated", tc.name, step.label)
+				}
+				for _, am := range meshes {
+					if am.Mesh == nil {
+						t.Fatalf("%s (%s): nil mesh for part %q", tc.name, step.label, am.PartID)
+					}
+					if !am.Mesh.IsWatertight() {
+						t.Errorf("%s (%s): part %q (%s/%s) is NOT watertight", tc.name, step.label, am.PartID, am.Kind, am.Role)
+					}
+					if vol := am.Mesh.Volume(); vol <= 0 || math.IsNaN(vol) || math.IsInf(vol, 0) {
+						t.Errorf("%s (%s): part %q (%s/%s) invalid volume=%v", tc.name, step.label, am.PartID, am.Kind, am.Role, vol)
+					}
+					if chi := am.Mesh.EulerCharacteristic(); chi != 2 {
+						t.Errorf("%s (%s): part %q (%s/%s) EulerCharacteristic=%d, want 2", tc.name, step.label, am.PartID, am.Kind, am.Role, chi)
+					}
+					rb := am.Mesh.ToRenderBuffers()
+					if len(rb.Positions) == 0 || len(rb.Indices) == 0 {
+						t.Errorf("%s (%s): part %q produced empty RenderBuffers", tc.name, step.label, am.PartID)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestAll14PartKindsWatertight(t *testing.T) {
+	m := kinematics.NewBlankAircraft("All-Parts Testbed", "fighter")
+	rig := kinematics.NewRigState()
+
+	for i, kind := range kinematics.AllPartKinds() {
+		p := kinematics.MovingPart{
+			ID:            "part_" + string(kind),
+			Name:          string(kind),
+			Kind:          kind,
+			ParentCompID:  "main_wing",
+			HingeOrigin:   math3d.Vec3{X: 2.0 + float64(i)*0.5, Y: 0.8, Z: 0.1},
+			HingeAxis:     math3d.Vec3{Y: 1},
+			SpanStartFrac: 0.2,
+			SpanEndFrac:   0.8,
+			ChordFrac:     0.25,
+			MinAngleDeg:   -20,
+			MaxAngleDeg:   45,
+			DefaultDeg:    15,
+			Symmetric:     kind != kinematics.KindCanopy && kind != kinematics.KindPropRotor,
+			AntiSym:       kind == kinematics.KindAileron || kind == kinematics.KindFlaperon,
+			Dimensions:    [3]float64{1.2, 0.35, 0.12},
+		}
+		if kind == kinematics.KindPropRotor {
+			p.HingeAxis = math3d.Vec3{X: 1}
+			p.Dimensions = [3]float64{0.9, 0.12, 3}
+		}
+		rig.AddPart(p)
+	}
+	rig.AnimationPhase = 0.75
+
+	meshes := kinematics.BuildArticulatedMeshes(m, rig)
+	if len(meshes) < len(kinematics.AllPartKinds()) {
+		t.Fatalf("expected at least %d meshes, got %d", len(kinematics.AllPartKinds()), len(meshes))
+	}
+	for _, am := range meshes {
+		if !am.Mesh.IsWatertight() || am.Mesh.Volume() <= 0 {
+			t.Errorf("kind %q (%s/%s): watertight=%v vol=%v",
+				am.Kind, am.Role, am.Side, am.Mesh.IsWatertight(), am.Mesh.Volume())
+		}
+	}
+}
+
+func TestGearRetractionAndPropSpinMotion(t *testing.T) {
+	c172, err := refdata.Ref1C172()
+	if err != nil {
+		t.Fatalf("Ref1C172: %v", err)
+	}
+	rig := kinematics.DefaultRigForModel(c172)
+
+	// Check nose gear moves upward when retracting from 0 deg to 90 deg.
+	rig.SetAngleDeg("nose_gear", 0)
+	deployed := kinematics.BuildArticulatedMeshes(c172, rig)
+	rig.SetAngleDeg("nose_gear", 90)
+	retracted := kinematics.BuildArticulatedMeshes(c172, rig)
+
+	minZ := func(meshes []kinematics.ArticulatedMesh, partID, role string) float64 {
+		z := math.Inf(1)
+		for _, am := range meshes {
+			if am.PartID == partID && am.Role == role {
+				for _, v := range am.Mesh.Vertices {
+					if v.Z < z {
+						z = v.Z
+					}
+				}
+			}
+		}
+		return z
+	}
+	zDep := minZ(deployed, "nose_gear", "tire")
+	zRet := minZ(retracted, "nose_gear", "tire")
+	if !(zRet > zDep+0.3) {
+		t.Fatalf("expected nose gear tire to retract upward: zDep=%.3f zRet=%.3f", zDep, zRet)
+	}
+
+	// Check propeller blade vertices actually rotate when AnimationPhase advances.
+	rig.AnimationPhase = 0
+	m0 := kinematics.BuildArticulatedMeshes(c172, rig)
+	rig.AnimationPhase = math.Pi / 3
+	m1 := kinematics.BuildArticulatedMeshes(c172, rig)
+
+	var v0, v1 math3d.Vec3
+	for _, am := range m0 {
+		if am.PartID == "prop_rotor" && am.PartName == "Propeller / Rotor Blade 1" {
+			v0 = am.Mesh.Vertices[len(am.Mesh.Vertices)-1]
+		}
+	}
+	for _, am := range m1 {
+		if am.PartID == "prop_rotor" && am.PartName == "Propeller / Rotor Blade 1" {
+			v1 = am.Mesh.Vertices[len(am.Mesh.Vertices)-1]
+		}
+	}
+	if v0.Dist(v1) < 0.1 {
+		t.Fatalf("expected propeller blade to rotate with AnimationPhase: v0=%+v v1=%+v", v0, v1)
+	}
+}
+
+func TestSweptClashChecker(t *testing.T) {
+	m := kinematics.NewBlankAircraft("Clash Test", "fighter")
+
+	// 1. Deliberately overlapping pair: two bay doors placed at the exact same coordinates.
+	clashRig := kinematics.NewRigState()
+	clashRig.AddPart(kinematics.MovingPart{
+		ID:          "door_a",
+		Name:        "Door A",
+		Kind:        kinematics.KindWeaponsBayDoor,
+		HingeOrigin: math3d.Vec3{X: 3.0, Y: 0.4, Z: -0.5},
+		HingeAxis:   math3d.Vec3{X: 1},
+		MinAngleDeg: 0,
+		MaxAngleDeg: 90,
+		Dimensions:  [3]float64{2.0, 0.5, 0.05},
+	})
+	clashRig.AddPart(kinematics.MovingPart{
+		ID:          "door_b",
+		Name:        "Door B",
+		Kind:        kinematics.KindWeaponsBayDoor,
+		HingeOrigin: math3d.Vec3{X: 3.2, Y: 0.4, Z: -0.5},
+		HingeAxis:   math3d.Vec3{X: 1},
+		MinAngleDeg: 0,
+		MaxAngleDeg: 90,
+		Dimensions:  [3]float64{2.0, 0.5, 0.05},
+	})
+
+	clashes := kinematics.CheckSweptClashes(m, clashRig, 9)
+	if len(clashes) == 0 {
+		t.Fatal("expected CheckSweptClashes to report interference between overlapping door_a and door_b")
+	}
+	if clashes[0].PartA != "door_a" || clashes[0].PartB != "door_b" || clashes[0].PenetrationM <= 0 {
+		t.Fatalf("unexpected clash report: %+v", clashes[0])
+	}
+
+	// 2. Well-separated pair: zero clashes.
+	cleanRig := kinematics.NewRigState()
+	cleanRig.AddPart(kinematics.MovingPart{
+		ID:          "canopy_clean",
+		Name:        "Canopy",
+		Kind:        kinematics.KindCanopy,
+		HingeOrigin: math3d.Vec3{X: 3.0, Y: 0, Z: 0.8},
+		HingeAxis:   math3d.Vec3{Y: 1},
+		MinAngleDeg: 0,
+		MaxAngleDeg: 45,
+		Dimensions:  [3]float64{1.8, 0.9, 0.45},
+	})
+	cleanRig.AddPart(kinematics.MovingPart{
+		ID:          "nozzle_clean",
+		Name:        "Nozzle",
+		Kind:        kinematics.KindTVCNozzle,
+		HingeOrigin: math3d.Vec3{X: 9.6, Y: 0, Z: 0.0},
+		HingeAxis:   math3d.Vec3{Y: 1},
+		MinAngleDeg: -20,
+		MaxAngleDeg: 20,
+		Dimensions:  [3]float64{0.8, 0.8, 0.05},
+	})
+	if got := kinematics.CheckSweptClashes(m, cleanRig, 9); len(got) != 0 {
+		t.Fatalf("expected 0 clashes for well-separated parts, got %+v", got)
+	}
+}
+
+func TestPhysicsDeltasMonotonicity(t *testing.T) {
+	stealth, err := bridge.Build5thGenStealthFighter()
+	if err != nil {
+		t.Fatalf("Build5thGenStealthFighter: %v", err)
+	}
+
+	// Start with all parts stowed/retracted/neutral.
+	baseRig := kinematics.DefaultRigForModel(stealth)
+	baseRig.SetAngleDeg("nose_gear", 90) // retracted
+	baseRig.SetAngleDeg("main_gear", 90) // retracted
+
+	// 1. Flaps monotonicity: DeltaCD0 and DeltaCLMax strictly increase with deflection.
+	var prevCD0, prevCLMax float64
+	for i, deg := range []float64{0, 10, 20, 40} {
+		r := baseRig.Clone()
+		r.SetAngleDeg("main_wing_flap", deg)
+		d := kinematics.ComputePhysicsDeltas(stealth, r)
+		if i > 0 {
+			if !(d.DeltaCD0 > prevCD0) {
+				t.Errorf("flap deg=%.0f: DeltaCD0 not monotonic (%v <= %v)", deg, d.DeltaCD0, prevCD0)
+			}
+			if !(d.DeltaCLMax > prevCLMax) {
+				t.Errorf("flap deg=%.0f: DeltaCLMax not monotonic (%v <= %v)", deg, d.DeltaCLMax, prevCLMax)
+			}
+		}
+		prevCD0, prevCLMax = d.DeltaCD0, d.DeltaCLMax
+	}
+
+	// 2. Slats monotonicity: DeltaCLMax strictly increases.
+	prevCLMax = -1
+	for _, deg := range []float64{0, 10, 25} {
+		r := baseRig.Clone()
+		r.SetAngleDeg("main_wing_slat", deg)
+		d := kinematics.ComputePhysicsDeltas(stealth, r)
+		if !(d.DeltaCLMax > prevCLMax) {
+			t.Errorf("slat deg=%.0f: DeltaCLMax not monotonic (%v <= %v)", deg, d.DeltaCLMax, prevCLMax)
+		}
+		prevCLMax = d.DeltaCLMax
+	}
+
+	// 3. Speedbrake monotonicity: DeltaCD0 strictly increases.
+	prevCD0 = -1
+	for _, deg := range []float64{0, 25, 55} {
+		r := baseRig.Clone()
+		r.SetAngleDeg("speedbrake", deg)
+		d := kinematics.ComputePhysicsDeltas(stealth, r)
+		if !(d.DeltaCD0 > prevCD0) {
+			t.Errorf("speedbrake deg=%.0f: DeltaCD0 not monotonic (%v <= %v)", deg, d.DeltaCD0, prevCD0)
+		}
+		prevCD0 = d.DeltaCD0
+	}
+
+	// 4. Landing gear monotonicity: 90 deg (retracted) -> 45 deg -> 0 deg (deployed) increases DeltaCD0 and DeltaRCSdB.
+	prevCD0, prevRCS := -1.0, -1.0
+	for _, deg := range []float64{90, 45, 0} {
+		r := baseRig.Clone()
+		r.SetAngleDeg("main_gear", deg)
+		d := kinematics.ComputePhysicsDeltas(stealth, r)
+		if !(d.DeltaCD0 > prevCD0) || !(d.DeltaRCSdB > prevRCS) {
+			t.Errorf("main_gear deg=%.0f: not monotonic CD0=%v (prev %v), RCS=%v (prev %v)",
+				deg, d.DeltaCD0, prevCD0, d.DeltaRCSdB, prevRCS)
+		}
+		prevCD0, prevRCS = d.DeltaCD0, d.DeltaRCSdB
+	}
+
+	// 5. Weapons bay doors monotonicity: 0 deg -> 45 deg -> 95 deg increases DeltaRCSdB strictly.
+	prevRCS = -1.0
+	for _, deg := range []float64{0, 45, 95} {
+		r := baseRig.Clone()
+		r.SetAngleDeg("weapons_bay_doors", deg)
+		d := kinematics.ComputePhysicsDeltas(stealth, r)
+		if !(d.DeltaRCSdB > prevRCS) {
+			t.Errorf("weapons_bay_doors deg=%.0f: DeltaRCSdB not monotonic (%v <= %v)", deg, d.DeltaRCSdB, prevRCS)
+		}
+		prevRCS = d.DeltaRCSdB
+	}
+
+	// 6. TVC nozzle pitch moment monotonicity: -20 -> 0 -> +20 deg.
+	prevM := math.Inf(-1)
+	for _, deg := range []float64{-20, -10, 0, 10, 20} {
+		r := baseRig.Clone()
+		r.SetAngleDeg("tvc_nozzle", deg)
+		d := kinematics.ComputePhysicsDeltas(stealth, r)
+		if !(d.TVCPitchMomentNm > prevM) {
+			t.Errorf("tvc_nozzle deg=%.0f: TVCPitchMomentNm not monotonic (%v <= %v)", deg, d.TVCPitchMomentNm, prevM)
+		}
+		if deg == 0 && math.Abs(d.TVCPitchMomentNm) > 1e-9 {
+			t.Errorf("tvc_nozzle deg=0: expected 0 pitch moment, got %v", d.TVCPitchMomentNm)
+		}
+		prevM = d.TVCPitchMomentNm
+	}
+}
+
+func TestConcurrentRaceSafety(t *testing.T) {
+	f16, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatalf("Ref3F16: %v", err)
+	}
+	baseRig := kinematics.DefaultRigForModel(f16)
+
+	var wg sync.WaitGroup
+	for g := 0; g < 6; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			r := baseRig.Clone()
+			r.StepAnimation(0.1*float64(id+1), true)
+			meshes := kinematics.BuildArticulatedMeshes(f16, r)
+			if len(meshes) == 0 {
+				t.Errorf("goroutine %d: empty meshes", id)
+			}
+			_ = kinematics.ComputePhysicsDeltas(f16, r)
+			_ = kinematics.CheckSweptClashes(f16, r, 5)
+		}(g)
+	}
+	wg.Wait()
+}
