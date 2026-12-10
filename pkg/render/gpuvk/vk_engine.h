@@ -44,12 +44,14 @@ typedef struct VkFrameParams {
     float slicePlane[4];
     float wireColor[4];
     float bgTop[4];
+    float bgMid[4];
     float bgBot[4];
     float gridCenter[4];
     int   sliceEnabled;
     int   colormapID;
     int   hasWire;
     int   skipTranslucentPick;
+    int   darkTheme;
 } VkFrameParams;
 
 // Lifecycle

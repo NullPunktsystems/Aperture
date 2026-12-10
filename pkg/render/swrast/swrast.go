@@ -256,7 +256,7 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 
 func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool, hitScale float32) {
 	w, h := fb.Width, fb.Height
-	clearBackground(fb, opts.DarkTheme)
+	clearBackgroundWithPitch(fb, opts.DarkTheme, opts.Camera.PitchRad)
 	if s == nil {
 		return
 	}
@@ -448,6 +448,10 @@ func upscale2x2(src, dst *Framebuffer) {
 }
 
 func clearBackground(fb *Framebuffer, dark bool) {
+	clearBackgroundWithPitch(fb, dark, 0.44)
+}
+
+func clearBackgroundWithPitch(fb *Framebuffer, dark bool, pitchRad float64) {
 	fb.DecalHitPixels = 0
 	w, h := fb.Width, fb.Height
 	pix := fb.Image.Pix
@@ -459,6 +463,13 @@ func clearBackground(fb *Framebuffer, dark bool) {
 		for i := range fb.depthOne {
 			fb.depthOne[i] = 1.0
 		}
+	}
+
+	horizonY := float32(0.42 - 0.32*math.Sin(pitchRad))
+	if horizonY < 0.16 {
+		horizonY = 0.16
+	} else if horizonY > 0.78 {
+		horizonY = 0.78
 	}
 
 	invH := float32(1.0) / float32(max(h-1, 1))
@@ -475,15 +486,31 @@ func clearBackground(fb *Framebuffer, dark bool) {
 				t := float32(y) * invH
 				var r, g, b uint8
 				if dark {
-					// Calm neutral mid-gray studio horizon gradient (#646A73 upper -> #484E57 lower)
-					r = uint8(100 - t*28)
-					g = uint8(106 - t*28)
-					b = uint8(115 - t*28)
+					// Rich deep charcoal studio backdrop with subtle slate horizon glow
+					if t < horizonY {
+						u := (horizonY - t) / max32(horizonY, 0.01)
+						r = clampU8f(58 - u*30)
+						g = clampU8f(67 - u*34)
+						b = clampU8f(82 - u*40)
+					} else {
+						u := (t - horizonY) / max32(1.0-horizonY, 0.01)
+						r = clampU8f(48 - u*28)
+						g = clampU8f(56 - u*32)
+						b = clampU8f(69 - u*38)
+					}
 				} else {
-					// Technical Daylight (#E8ECF1 -> #DCE3EC)
-					r = uint8(232 - t*12)
-					g = uint8(236 - t*9)
-					b = uint8(241 - t*5)
+					// Daylight atmospheric blue sky above horizon + neutral airfield tarmac below
+					if t < horizonY {
+						u := (horizonY - t) / max32(horizonY, 0.01)
+						r = clampU8f(222 - u*150)
+						g = clampU8f(234 - u*106)
+						b = clampU8f(246 - u*50)
+					} else {
+						u := (t - horizonY) / max32(1.0-horizonY, 0.01)
+						r = clampU8f(198 - u*58)
+						g = clampU8f(208 - u*58)
+						b = clampU8f(218 - u*56)
+					}
 				}
 				row := pix[y*stride : y*stride+rowBytes]
 				row[0] = r
@@ -728,11 +755,9 @@ func projectMesh(
 				wire = false
 			}
 			if isSelected {
-				// Subtle 18% steel-blue CAD tint (#4F9CF9) + crisp blue Fresnel silhouette rim
-				rBase = rBase*0.82 + 79.0*0.18
-				gBase = gBase*0.82 + 156.0*0.18
-				bBase = bBase*0.82 + 249.0*0.18
-				rimR, rimG, rimB, rimStrength = 89, 173, 255, 0.72
+				// Crisp Flyout-style warm amber-gold Fresnel silhouette rim (#FACC15 / #F59E0B)
+				// while keeping interior material detail cleanly visible.
+				rimR, rimG, rimB, rimStrength = 250, 204, 21, 1.05
 			}
 			if isFailing {
 				// Strong 72% crimson buildability warning tint (#DC2626) + crimson rim
@@ -744,7 +769,7 @@ func projectMesh(
 		} else if isFailing {
 			rimR, rimG, rimB, rimStrength = 220, 38, 38, 0.92
 		} else if isSelected {
-			rimR, rimG, rimB, rimStrength = 89, 173, 255, 0.72
+			rimR, rimG, rimB, rimStrength = 250, 204, 21, 1.05
 		}
 
 		pid := uint32(0)
@@ -1271,11 +1296,6 @@ func shadeSmoothPixel(tr *projTri, w0, w1, w2 float32, sctx shadeRenderCtx) (col
 		specStrength := dielecSpec*(1.0-metalFactor) + metalSpec*metalFactor
 
 		ar, ag, ab := float32(albedo.R), float32(albedo.G), float32(albedo.B)
-		if tr.selected {
-			ar = ar*0.82 + 79.0*0.18
-			ag = ag*0.82 + 156.0*0.18
-			ab = ab*0.82 + 249.0*0.18
-		}
 		if tr.failing {
 			ar = ar*0.28 + 220.0*0.72
 			ag = ag*0.28 + 38.0*0.72
@@ -1304,11 +1324,19 @@ func shadeSmoothPixel(tr *projTri, w0, w1, w2 float32, sctx shadeRenderCtx) (col
 		outR := ar*(diffTerm+nbR) + specR*spec*specStrength + 255.0*dielecFresnel*0.25 + (255.0*envR*0.35+ar*envR*0.65)*metalFresnel
 		outG := ag*(diffTerm+nbG) + specG*spec*specStrength + 255.0*dielecFresnel*0.25 + (255.0*envG*0.35+ag*envG*0.65)*metalFresnel
 		outB := ab*(diffTerm+nbB) + specB*spec*specStrength + 255.0*dielecFresnel*0.25 + (255.0*envB*0.35+ab*envB*0.65)*metalFresnel
-		if tr.selected || tr.failing {
+		if tr.failing {
 			selRim := oneMinusV * oneMinusV * float32(math.Sqrt(float64(oneMinusV)))
 			outR += tr.rimR * tr.rimStrength * selRim
 			outG += tr.rimG * tr.rimStrength * selRim
 			outB += tr.rimB * tr.rimStrength * selRim
+		} else if tr.selected {
+			tightRim := smoothstep32(0.68, 0.94, oneMinusV)
+			om2 := oneMinusV * oneMinusV
+			outerRim := om2 * om2 * oneMinusV
+			selRim := clamp01(tightRim*0.85 + outerRim*0.65)
+			outR = outR*(1.0-selRim*0.85) + tr.rimR*(selRim*0.85+tightRim*0.28)
+			outG = outG*(1.0-selRim*0.85) + tr.rimG*(selRim*0.85+tightRim*0.28)
+			outB = outB*(1.0-selRim*0.85) + tr.rimB*(selRim*0.85+tightRim*0.28)
 		}
 		return color.RGBA{
 			R: clampU8f(outR),
@@ -1337,10 +1365,10 @@ func shadeSmoothPixel(tr *projTri, w0, w1, w2 float32, sctx shadeRenderCtx) (col
 		outG := float32(raw.G)*lit + 48*spec + 20*rim
 		outB := float32(raw.B)*lit + 48*spec + 24*rim
 		if tr.selected && tr.rimStrength > 0 {
-			selRim := oneMinusV * oneMinusV * float32(math.Sqrt(float64(oneMinusV))) * 0.65
-			outR += tr.rimR * tr.rimStrength * selRim
-			outG += tr.rimG * tr.rimStrength * selRim
-			outB += tr.rimB * tr.rimStrength * selRim
+			thinRim := smoothstep32(0.58, 0.92, oneMinusV) * 0.75
+			outR = outR*(1.0-thinRim) + tr.rimR*thinRim
+			outG = outG*(1.0-thinRim) + tr.rimG*thinRim
+			outB = outB*(1.0-thinRim) + tr.rimB*thinRim
 		}
 		return color.RGBA{
 			R: clampU8f(outR),
@@ -1609,10 +1637,7 @@ func projectMovingPart(
 		rB, gB, bB := rStyle, gStyle, bStyle
 		rr, rg, rb, rs := rimR, rimG, rimB, rimStrength
 		if selectedComp != 0 && compID == selectedComp {
-			rB = rB*0.82 + 79.0*0.18
-			gB = gB*0.82 + 156.0*0.18
-			bB = bB*0.82 + 249.0*0.18
-			rr, rg, rb, rs = 89, 173, 255, 0.72
+			rr, rg, rb, rs = 250, 204, 21, 1.05
 		}
 		var pid uint32
 		if compID != 0 || panelID != 0 {

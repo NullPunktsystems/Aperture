@@ -92,7 +92,7 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 			if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {
 				continue
 			}
-			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s.SelectedComp, opts, true)
+			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s.SelectedComp, nil, math3d.BBox3{}, opts, true)
 		}
 		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
 			out.translucentVerts = appendPrimaryVerts(out.translucentVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, nil, nil, opts, false)
@@ -101,14 +101,16 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 			if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
 				continue
 			}
-			out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s.SelectedComp, opts, false)
+			out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s.SelectedComp, nil, math3d.BBox3{}, opts, false)
 		}
 	} else {
+		var liv *livery.LiverySpec
+		if opts.Shading == swrast.ShadingMatte {
+			liv = s.Livery
+		}
+		var primaryBBox math3d.BBox3
 		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
-			var liv *livery.LiverySpec
-			if opts.Shading == swrast.ShadingMatte {
-				liv = s.Livery
-			}
+			primaryBBox = s.Primary.BBox
 			start := len(out.opaqueVerts)
 			out.opaqueVerts = appendPrimaryVerts(out.opaqueVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, liv, s.CompNames, opts, false)
 			if opts.Shading == swrast.ShadingWireframeHLR {
@@ -124,7 +126,7 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 				continue
 			}
 			start := len(out.opaqueVerts)
-			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s.SelectedComp, opts, false)
+			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s.SelectedComp, nil, primaryBBox, opts, false)
 			if opts.Shading == swrast.ShadingWireframeHLR {
 				out.wireVerts = append(out.wireVerts, out.opaqueVerts[start:]...)
 			}
@@ -136,10 +138,10 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 			}
 			_, _, _, alpha, _, _, _, _, _ := movingPartStyle(mp.Role, mp.Color, mp.Deflected)
 			if alpha < 0.999 {
-				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s.SelectedComp, opts, false)
+				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s.SelectedComp, nil, primaryBBox, opts, false)
 			} else {
 				start := len(out.opaqueVerts)
-				out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, mp, s.SelectedComp, opts, false)
+				out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, mp, s.SelectedComp, liv, primaryBBox, opts, false)
 				if opts.Shading == swrast.ShadingWireframeHLR {
 					out.wireVerts = append(out.wireVerts, out.opaqueVerts[start:]...)
 				}
@@ -169,11 +171,23 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 
 	if s.Primary != nil && !s.Primary.BBox.IsEmpty() {
 		out.gridLines, out.gridCenter = buildGroundGridLines(s.Primary.BBox, opts.DarkTheme)
+		out.translucentVerts = appendGroundShadowQuad(out.translucentVerts, s.Primary.BBox, opts.DarkTheme)
 	}
 
 	if s.Streamlines != nil && len(s.Streamlines.Offsets) >= 2 {
 		lut := colormap.Lookup(opts.ColormapName)
 		out.overlayLines = appendStreamlineLines(out.overlayLines, s.Streamlines, lut)
+	}
+
+	if s.SelectedComp != 0 {
+		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
+			out.overlayLines = appendSelectedCreaseLines(out.overlayLines, s.Primary, s.SelectedComp)
+		}
+		for _, mp := range s.MovingParts {
+			if mp.Mesh != nil && mp.Mesh.TriangleCount() > 0 {
+				out.overlayLines = appendSelectedCreaseLines(out.overlayLines, mp.Mesh, s.SelectedComp)
+			}
+		}
 	}
 
 	if len(s.ActiveLoop) >= 2 {
@@ -335,8 +349,9 @@ func appendPrimaryVerts(
 			rimStr = 0.0
 		}
 		if isSelected {
-			// Crisp steel-blue Fresnel silhouette rim while preserving underlying material/shading
-			rimR, rimG, rimB, rimStr = 0.35, 0.68, 1.0, 0.72
+			// Crisp Flyout-style warm amber-gold Fresnel silhouette rim (#FACC15 / #F59E0B)
+			// while keeping interior material detail cleanly visible.
+			rimR, rimG, rimB, rimStr = 250.0/255.0, 204.0/255.0, 21.0/255.0, 1.05
 		}
 		if isFailing {
 			// Unmistakable crimson warning rim (#DC2626) for detached or unbuildable parts
@@ -375,11 +390,10 @@ func appendPrimaryVerts(
 				vRough = rVal
 			}
 			if isSelected {
-				// Subtle 18% steel-blue CAD selection tint (#4F9CF9)
-				const tintR, tintG, tintB = float32(79.0 / 255.0), float32(156.0 / 255.0), float32(249.0 / 255.0)
-				cr = cr*0.82 + tintR*0.18
-				cg = cg*0.82 + tintG*0.18
-				cb = cb*0.82 + tintB*0.18
+				// Keep interior material readable; only apply a whisper of warm highlight
+				// so the amber-gold silhouette rim carries the selection cue.
+				cr = min32(1.0, cr*1.03)
+				cg = min32(1.0, cg*1.02)
 			}
 			if isFailing {
 				// Strong 72% crimson buildability warning tint (#DC2626)
@@ -401,10 +415,22 @@ func appendPrimaryVerts(
 	return dst
 }
 
+func isLiveryControlSurfaceRole(role string) bool {
+	r := strings.ToLower(role)
+	return strings.Contains(r, "control_surface") || strings.Contains(r, "flap") ||
+		strings.Contains(r, "aileron") || strings.Contains(r, "elevator") ||
+		strings.Contains(r, "elevon") || strings.Contains(r, "rudder") ||
+		strings.Contains(r, "canard") || strings.Contains(r, "slat") ||
+		strings.Contains(r, "speedbrake") || strings.Contains(r, "spoiler") ||
+		strings.Contains(r, "bay") || strings.Contains(r, "door")
+}
+
 func appendMovingPartVerts(
 	dst []gpuVertex,
 	mp scene.MovingPartMesh,
 	selectedComp uint32,
+	liv *livery.LiverySpec,
+	aircraftBBox math3d.BBox3,
 	opts swrast.Options,
 	forceOpaque bool,
 ) []gpuVertex {
@@ -423,6 +449,7 @@ func appendMovingPartVerts(
 	if rimStr <= 0 {
 		rimR, rimG, rimB, rimStr = 42, 46, 54, 1.0
 	}
+	useLiveryMat := !forceOpaque && liv != nil && mp.Color.A == 0 && opts.Shading == swrast.ShadingMatte && isLiveryControlSurfaceRole(mp.Role)
 
 	nTris := m.TriangleCount()
 	for t := 0; t < nTris; t++ {
@@ -482,12 +509,30 @@ func appendMovingPartVerts(
 		}
 		rB, gB, bB := rStyle/255.0, gStyle/255.0, bStyle/255.0
 		rr, rg, rb, rs := rimR/255.0, rimG/255.0, rimB/255.0, rimStr
+		metVal, roughVal := float32(-1.0), float32(0.42)
+		if useLiveryMat {
+			cx := (p0x + p1x + p2x) * (1.0 / 3.0)
+			cy := (p0y + p1y + p2y) * (1.0 / 3.0)
+			cz := (p0z + p1z + p2z) * (1.0 / 3.0)
+			albedo, mVal, rVal, _ := livery.SampleLiveryAt(
+				liv,
+				mp.Role,
+				math3d.Vec3{X: float64(cx), Y: float64(cy), Z: float64(cz)},
+				math3d.Vec3{X: float64(fnx), Y: float64(fny), Z: float64(fnz)},
+				aircraftBBox,
+			)
+			// Slightly darker tone (-6%) so hinged control surfaces read distinctly against the wing
+			rB = float32(albedo.R) / 255.0 * 0.94
+			gB = float32(albedo.G) / 255.0 * 0.94
+			bB = float32(albedo.B) / 255.0 * 0.94
+			metVal = mVal
+			roughVal = rVal
+			if !mp.Deflected {
+				rs = 0.0
+			}
+		}
 		if selectedComp != 0 && compID == selectedComp {
-			const tintR, tintG, tintB = float32(79.0 / 255.0), float32(156.0 / 255.0), float32(249.0 / 255.0)
-			rB = rB*0.82 + tintR*0.18
-			gB = gB*0.82 + tintG*0.18
-			bB = bB*0.82 + tintB*0.18
-			rr, rg, rb, rs = 0.35, 0.68, 1.0, 0.72
+			rr, rg, rb, rs = 250.0/255.0, 204.0/255.0, 21.0/255.0, 1.05
 		}
 		var pid uint32
 		if compID != 0 || panelID != 0 {
@@ -495,9 +540,9 @@ func appendMovingPartVerts(
 		}
 
 		dst = append(dst,
-			gpuVertex{p0x, p0y, p0z, n0x, n0y, n0z, rB, gB, bB, alpha, -1.0, 0.42, specBoost, 0, rr, rg, rb, rs, pid},
-			gpuVertex{p1x, p1y, p1z, n1x, n1y, n1z, rB, gB, bB, alpha, -1.0, 0.42, specBoost, 0, rr, rg, rb, rs, pid},
-			gpuVertex{p2x, p2y, p2z, n2x, n2y, n2z, rB, gB, bB, alpha, -1.0, 0.42, specBoost, 0, rr, rg, rb, rs, pid},
+			gpuVertex{p0x, p0y, p0z, n0x, n0y, n0z, rB, gB, bB, alpha, metVal, roughVal, specBoost, 0, rr, rg, rb, rs, pid},
+			gpuVertex{p1x, p1y, p1z, n1x, n1y, n1z, rB, gB, bB, alpha, metVal, roughVal, specBoost, 0, rr, rg, rb, rs, pid},
+			gpuVertex{p2x, p2y, p2z, n2x, n2y, n2z, rB, gB, bB, alpha, metVal, roughVal, specBoost, 0, rr, rg, rb, rs, pid},
 		)
 	}
 	return dst
@@ -659,13 +704,13 @@ func buildGroundGridLines(bb math3d.BBox3, dark bool) ([]lineVertex, [3]float32)
 	yMin := math.Floor((cy-halfExt)/step) * step
 	yMax := math.Ceil((cy+halfExt)/step) * step
 
-	minorR, minorG, minorB, minorA := float32(124.0/255.0), float32(132.0/255.0), float32(144.0/255.0), float32(0.42)
+	minorR, minorG, minorB, minorA := float32(118.0/255.0), float32(130.0/255.0), float32(148.0/255.0), float32(0.34)
 	axisXR, axisXG, axisXB := float32(217.0/255.0), float32(83.0/255.0), float32(88.0/255.0)
 	axisYR, axisYG, axisYB := float32(74.0/255.0), float32(143.0/255.0), float32(226.0/255.0)
-	axisA := float32(0.68)
+	axisA := float32(0.62)
 	if !dark {
-		minorR, minorG, minorB, minorA = 115.0/255.0, 130.0/255.0, 150.0/255.0, 0.30
-		axisA = 0.52
+		minorR, minorG, minorB, minorA = 78.0/255.0, 92.0/255.0, 110.0/255.0, 0.24
+		axisA = 0.48
 	}
 	fadeRadius := float32(halfExt * 1.15)
 
@@ -693,6 +738,37 @@ func buildGroundGridLines(bb math3d.BBox3, dark bool) ([]lineVertex, [3]float32)
 	return lines, [3]float32{float32(cx), float32(cy), z}
 }
 
+func appendGroundShadowQuad(dst []gpuVertex, bb math3d.BBox3, dark bool) []gpuVertex {
+	z := float32(bb.Min.Z - 0.148)
+	cx := float32(0.5 * (bb.Min.X + bb.Max.X))
+	cy := float32(0.5 * (bb.Min.Y + bb.Max.Y))
+	rx := float32(0.68 * (bb.Max.X - bb.Min.X))
+	ry := float32(0.68 * (bb.Max.Y - bb.Min.Y))
+	if rx < 1.2 {
+		rx = 1.2
+	}
+	if ry < 1.2 {
+		ry = 1.2
+	}
+	opacity := float32(0.36)
+	if !dark {
+		opacity = 0.26
+	}
+	v := func(x, y, u, w float32) gpuVertex {
+		return gpuVertex{
+			px: x, py: y, pz: z,
+			nx: 0, ny: 0, nz: 1,
+			r: u, g: w, b: 0, a: opacity,
+			met: -3.0,
+		}
+	}
+	p00 := v(cx-rx, cy-ry, -1, -1)
+	p10 := v(cx+rx, cy-ry, 1, -1)
+	p11 := v(cx+rx, cy+ry, 1, 1)
+	p01 := v(cx-rx, cy+ry, -1, 1)
+	return append(dst, p00, p10, p11, p00, p11, p01)
+}
+
 func appendStreamlineLines(dst []lineVertex, sl *scene.StreamlineSet, lut *colormap.LUT) []lineVertex {
 	for li := 0; li < len(sl.Offsets)-1; li++ {
 		start := int(sl.Offsets[li])
@@ -708,6 +784,101 @@ func appendStreamlineLines(dst []lineVertex, sl *scene.StreamlineSet, lut *color
 			dst = append(dst,
 				lineVertex{sl.Points[p0], sl.Points[p0+1], sl.Points[p0+2], r, g, b, 0.95, 0},
 				lineVertex{sl.Points[p1], sl.Points[p1+1], sl.Points[p1+2], r, g, b, 0.95, 0},
+			)
+		}
+	}
+	return dst
+}
+
+// appendSelectedCreaseLines extracts boundary and sharp crease edges (> 22 deg dihedral)
+// of selectedComp and emits a crisp Flyout-style warm amber-gold (#FACC15) outline.
+func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, selectedComp uint32) []lineVertex {
+	if m == nil || selectedComp == 0 || m.TriangleCount() == 0 {
+		return dst
+	}
+	type vKey [3]int32
+	type edgeKey struct{ a, b vKey }
+	type edgeInfo struct {
+		p0, p1 [3]float32
+		n0     [3]float32
+		count  int
+		sharp  bool
+	}
+	quant := func(x, y, z float32) vKey {
+		return vKey{
+			int32(math.Round(float64(x) * 2000.0)),
+			int32(math.Round(float64(y) * 2000.0)),
+			int32(math.Round(float64(z) * 2000.0)),
+		}
+	}
+	lessKey := func(a, b vKey) bool {
+		if a[0] != b[0] {
+			return a[0] < b[0]
+		}
+		if a[1] != b[1] {
+			return a[1] < b[1]
+		}
+		return a[2] < b[2]
+	}
+
+	edges := make(map[edgeKey]*edgeInfo, 256)
+	nTris := m.TriangleCount()
+	for t := 0; t < nTris; t++ {
+		if t >= len(m.ComponentID) || m.ComponentID[t] != selectedComp {
+			continue
+		}
+		vi0, vi1, vi2 := m.Indices[t*3], m.Indices[t*3+1], m.Indices[t*3+2]
+		p := [3][3]float32{
+			{m.Positions[vi0*3], m.Positions[vi0*3+1], m.Positions[vi0*3+2]},
+			{m.Positions[vi1*3], m.Positions[vi1*3+1], m.Positions[vi1*3+2]},
+			{m.Positions[vi2*3], m.Positions[vi2*3+1], m.Positions[vi2*3+2]},
+		}
+		e1x, e1y, e1z := p[1][0]-p[0][0], p[1][1]-p[0][1], p[1][2]-p[0][2]
+		e2x, e2y, e2z := p[2][0]-p[0][0], p[2][1]-p[0][1], p[2][2]-p[0][2]
+		nx, ny, nz := e1y*e2z-e1z*e2y, e1z*e2x-e1x*e2z, e1x*e2y-e1y*e2x
+		nLen := float32(math.Sqrt(float64(nx*nx + ny*ny + nz*nz)))
+		if nLen <= 1e-6 {
+			continue
+		}
+		nx, ny, nz = nx/nLen, ny/nLen, nz/nLen
+		k := [3]vKey{
+			quant(p[0][0], p[0][1], p[0][2]),
+			quant(p[1][0], p[1][1], p[1][2]),
+			quant(p[2][0], p[2][1], p[2][2]),
+		}
+		for e := 0; e < 3; e++ {
+			i0, i1 := e, (e+1)%3
+			ka, kb := k[i0], k[i1]
+			if ka == kb {
+				continue
+			}
+			pa, pb := p[i0], p[i1]
+			if lessKey(kb, ka) {
+				ka, kb = kb, ka
+				pa, pb = pb, pa
+			}
+			ek := edgeKey{a: ka, b: kb}
+			info, ok := edges[ek]
+			if !ok {
+				edges[ek] = &edgeInfo{p0: pa, p1: pb, n0: [3]float32{nx, ny, nz}, count: 1}
+			} else {
+				info.count++
+				dot := info.n0[0]*nx + info.n0[1]*ny + info.n0[2]*nz
+				if dot < 0.927 { // > ~22 degrees dihedral crease
+					info.sharp = true
+				}
+			}
+		}
+	}
+
+	const r, g, b, a = float32(250.0 / 255.0), float32(204.0 / 255.0), float32(21.0 / 255.0), float32(0.96)
+	for _, info := range edges {
+		if info.count == 1 || info.sharp {
+			// Offset slightly along face normal (3 mm) to prevent Z-fighting against the surface
+			ox, oy, oz := info.n0[0]*0.004, info.n0[1]*0.004, info.n0[2]*0.004
+			dst = append(dst,
+				lineVertex{info.p0[0] + ox, info.p0[1] + oy, info.p0[2] + oz, r, g, b, a, 0},
+				lineVertex{info.p1[0] + ox, info.p1[1] + oy, info.p1[2] + oz, r, g, b, a, 0},
 			)
 		}
 	}

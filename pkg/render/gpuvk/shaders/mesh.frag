@@ -2,17 +2,17 @@
 
 layout(push_constant) uniform MeshPC {
     mat4  mvp;
-    vec4  eyePos;
-    vec4  slicePlane;
-    vec4  overrideColor;
-    ivec4 flags; // x=sliceEnabled, y=colormapID (1=viridis,2=turbo,3=coolwarm,4=inferno), z=wireOverride, w=unused
+    vec4  eyePos;        // xyz = camera eye, w = groundZ
+    vec4  slicePlane;    // xyz = normal, w = d
+    vec4  overrideColor; // used for wireframe HLR pass
+    ivec4 flags;         // x=sliceEnabled, y=colormapID (1..4), z=wireOverride, w=darkTheme (1=dark, 0=light)
 } pc;
 
 layout(location = 0) in vec3  vWorldPos;
 layout(location = 1) in vec3  vNormal;
 layout(location = 2) in vec4  vColor;
-layout(location = 3) in vec4  vMat;
-layout(location = 4) in vec4  vRim;
+layout(location = 3) in vec4  vMat; // (metallic, roughness, specBoost, scalarT)
+layout(location = 4) in vec4  vRim; // (rimR, rimG, rimB, rimStrength)
 layout(location = 5) in float vClipDist;
 
 layout(location = 0) out vec4 outColor;
@@ -78,12 +78,162 @@ vec3 evalColormap(int id, float t) {
     return evalViridis(t);
 }
 
+float hash31(vec3 p) {
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+
+float valueNoise3D(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+    float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+    float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+    float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+    float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+    float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+    float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+    float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+    float nx00 = mix(n000, n100, f.x);
+    float nx10 = mix(n010, n110, f.x);
+    float nx01 = mix(n001, n101, f.x);
+    float nx11 = mix(n011, n111, f.x);
+    return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
+}
+
+// Anti-aliased 2D aerospace panel seam + close-range recessed fastener/rivet rows.
+vec2 evalPanelPlane(vec2 uv) {
+    vec2 fw = max(fwidth(uv), vec2(1e-4));
+    float maxFw = max(fw.x, fw.y);
+
+    // Panel seam lines at integer boundaries with fwidth() AA filtering (zero moire).
+    vec2 distToEdge = abs(fract(uv - 0.5) - 0.5);
+    const float seamW = 0.0062;
+    vec2 aa = max(fw * 1.25, vec2(seamW * 0.65));
+    vec2 lineMask = 1.0 - smoothstep(vec2(seamW * 0.30), vec2(seamW * 0.30) + aa, distToEdge);
+    float distFade = 1.0 - smoothstep(0.12, 0.32, maxFw);
+    float seam = max(lineMask.x, lineMask.y) * distFade;
+
+    // Subtle recessed rivet rows offset slightly inside each panel seam, visible only up close.
+    float rivetFade = 1.0 - smoothstep(0.018, 0.060, maxFw);
+    float rivet = 0.0;
+    if (rivetFade > 0.001) {
+        vec2 cell = fract(uv);
+        const float edgeOff = 0.042;
+        const float pitch = 10.0;
+        // Rivets along X-parallel seams (near cell.y = edgeOff or 1 - edgeOff)
+        float dyRow = min(abs(cell.y - edgeOff), abs(cell.y - (1.0 - edgeOff)));
+        float dxDot = (fract(cell.x * pitch) - 0.5) / pitch;
+        float r1 = length(vec2(dxDot, dyRow));
+        // Rivets along Y-parallel seams (near cell.x = edgeOff or 1 - edgeOff)
+        float dxRow = min(abs(cell.x - edgeOff), abs(cell.x - (1.0 - edgeOff)));
+        float dyDot = (fract(cell.y * pitch) - 0.5) / pitch;
+        float r2 = length(vec2(dxRow, dyDot));
+        float rDist = min(r1, r2);
+        float rRad = 0.0085;
+        float rAA = max(maxFw * 0.85, 0.003);
+        rivet = (1.0 - smoothstep(rRad, rRad + rAA, rDist)) * rivetFade;
+    }
+    return vec2(seam, rivet);
+}
+
+// Tri-planar aerospace panel seams and rivet rows in world meters.
+vec2 evalTriplanarPanels(vec3 pos, vec3 N) {
+    vec3 p = pos / vec3(1.15, 1.05, 0.85);
+    vec3 w = pow(abs(N), vec3(4.0));
+    w /= (w.x + w.y + w.z + 1e-5);
+
+    vec2 dXY = evalPanelPlane(p.xy);
+    vec2 dXZ = evalPanelPlane(p.xz);
+    vec2 dYZ = evalPanelPlane(p.yz);
+    return dXY * w.z + dXZ * w.y + dYZ * w.x;
+}
+
+vec3 srgbToLinear(vec3 c) {
+    return pow(max(c, vec3(0.0)), vec3(2.2));
+}
+
+vec3 linearToSrgb(vec3 c) {
+    return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
+}
+
+// Balanced Narkowicz ACES filmic tone map.
+vec3 acesToneMap(vec3 x) {
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+// Theme-aware procedural studio / atmospheric sky environment reflection (linear space).
+vec3 sampleEnvLinear(vec3 R, bool isDark) {
+    float up = clamp(R.z, -1.0, 1.0);
+    if (isDark) {
+        vec3 nadir   = vec3(0.025, 0.030, 0.038);
+        vec3 horizon = vec3(0.16, 0.19, 0.24);
+        vec3 zenith  = vec3(0.28, 0.33, 0.42);
+        vec3 env = (up >= 0.0) ? mix(horizon, zenith, pow(up, 0.65))
+                               : mix(horizon * 0.72, nadir, pow(-up, 0.60));
+        // Overhead studio softbox strip for crisp aerospace fuselage specular roll
+        float softbox = smoothstep(0.62, 0.92, R.z) * smoothstep(0.45, 0.0, abs(R.y));
+        env += vec3(0.55, 0.58, 0.64) * softbox;
+        return env;
+    }
+    // Daylight atmospheric blue sky + pale horizon + neutral tarmac
+    vec3 tarmac  = vec3(0.18, 0.20, 0.23);
+    vec3 horizon = vec3(0.68, 0.76, 0.85);
+    vec3 zenith  = vec3(0.11, 0.28, 0.58);
+    vec3 env = (up >= 0.0) ? mix(horizon, zenith, pow(up, 0.55))
+                           : mix(horizon * 0.55, tarmac, pow(-up, 0.50));
+    // Crisp atmospheric sun reflection lobe along key light
+    const vec3 sunDir = normalize(vec3(-0.3482, 0.4477, 0.8238));
+    float sun = pow(max(0.0, dot(R, sunDir)), 48.0);
+    env += vec3(1.15, 1.08, 0.95) * sun;
+    return env;
+}
+
+// Crisp Flyout-style warm amber-gold Fresnel + sharp-edge silhouette rim (#FACC15 / #F59E0B).
+// Keeps flat wing/fuselage interiors clean while lighting up curved grazing silhouettes,
+// leading edges, trailing edges, wingtips, and stealth chines with a crisp gold outline.
+vec3 applySelectionRim(vec3 srgbCol, vec3 N, float ndotv, vec4 rim, float intensityScale) {
+    if (rim.a <= 0.001) {
+        return srgbCol;
+    }
+    float g = 1.0 - ndotv;
+    float fresnelRim = smoothstep(0.60, 0.92, g) * 0.85 + pow(g, 4.2) * 0.40;
+    float edgeCrease = smoothstep(0.14, 0.52, length(fwidth(N)));
+    float rimMask    = clamp(max(fresnelRim, edgeCrease * 0.92), 0.0, 1.0) * intensityScale;
+    vec3 amber = vec3(0.961, 0.620, 0.043); // #F59E0B
+    vec3 gold  = vec3(0.980, 0.800, 0.082); // #FACC15
+    vec3 rimCol = mix(amber, gold, clamp(smoothstep(0.65, 0.95, g) + edgeCrease * 0.6, 0.0, 1.0));
+    if (rim.g < 0.50 || rim.b > 0.45) {
+        rimCol = rim.rgb;
+    }
+    vec3 outCol = mix(srgbCol, rimCol, clamp(rimMask * 0.88, 0.0, 0.94)) + rimCol * (rimMask * 0.22);
+    return clamp(outCol, 0.0, 1.0);
+}
+
 void main() {
     if (pc.flags.x != 0 && vClipDist < 0.0) {
         discard;
     }
     if (pc.flags.z != 0) {
         outColor = pc.overrideColor;
+        return;
+    }
+    // Special tag: soft elliptical ground contact shadow quad under aircraft
+    if (vMat.x < -2.5) {
+        float r2 = dot(vColor.rg, vColor.rg);
+        if (r2 >= 1.0) {
+            discard;
+        }
+        float falloff = smoothstep(1.0, 0.0, r2);
+        falloff = falloff * falloff;
+        outColor = vec4(0.02, 0.025, 0.035, falloff * vColor.a);
         return;
     }
     if (vMat.x < -1.5) {
@@ -104,7 +254,9 @@ void main() {
     }
     ndotv = clamp(ndotv, 0.0, 1.0);
 
-    // 3-point industrial CAD studio lighting (warm key, cool fill, crisp top-back rim)
+    bool isDark = (pc.flags.w != 0);
+
+    // 3-point aerospace studio / daylight lighting
     const vec3 L0 = vec3(-0.3482,  0.4477,  0.8238);
     const vec3 L1 = vec3( 0.7171, -0.5976, -0.3586);
     const vec3 L2 = vec3( 0.3536,  0.3536,  0.8660);
@@ -119,78 +271,188 @@ void main() {
     vec3 H = (hLen > 1e-5) ? (hRaw / hLen) : N;
     float ndoth = max(0.0, dot(N, H));
 
-    // Case 1: Smooth continuous Cp / RCS colormap
+    // Contact / cavity ambient occlusion (belly + wing underside + ground proximity)
+    float hAboveGround = max(0.0, vWorldPos.z - pc.eyePos.w);
+    float groundProx   = 1.0 - smoothstep(0.0, 2.4, hAboveGround);
+    float bellyMask    = smoothstep(0.18, -0.85, N.z);
+    float contactAO    = 1.0 - 0.32 * groundProx * (0.30 + 0.70 * bellyMask);
+    float cavityAO     = (0.86 + 0.14 * hemi) * contactAO;
+
+    // Case 1: Smooth continuous Cp / RCS scientific colormap (ZERO weathering/panel noise!)
     if (pc.flags.y > 0) {
         vec3 raw = evalColormap(pc.flags.y, vMat.w);
-        float shade = clamp(0.20 + 0.13 * hemi + 0.54 * diff0 + 0.16 * diff1 + 0.12 * diff2, 0.0, 1.0);
+        float shade = clamp(0.22 + 0.14 * hemi + 0.52 * diff0 + 0.16 * diff1 + 0.12 * diff2, 0.0, 1.0);
         float spec  = pow(ndoth, 36.0);
-        float rim   = pow(1.0 - ndotv, 3.0);
-        float lit   = 0.52 + 0.48 * shade;
-        vec3 col    = raw * lit + vec3(0.188) * spec + vec3(0.071, 0.078, 0.094) * rim;
+        float lit   = (0.54 + 0.46 * shade) * (0.90 + 0.10 * contactAO);
+        vec3 col    = raw * lit + vec3(0.14) * spec;
         if (vRim.a > 0.001) {
-            float selRim = pow(1.0 - ndotv, 2.6);
-            col += (vRim.rgb * vRim.a) * selRim * 0.65;
+            // Thin crisp selection rim so scientific colormap data remains pure
+            float g = 1.0 - ndotv;
+            float thinRim = smoothstep(0.58, 0.92, g);
+            vec3 gold = vec3(0.980, 0.800, 0.082);
+            col = mix(col, gold, thinRim * 0.75);
         }
         outColor = vec4(clamp(col, 0.0, 1.0), vColor.a);
         return;
     }
 
-    // Case 2: PBR livery material (metallic >= 0.0)
+    // Case 2: Physically-Based Aerospace Livery (metallic >= 0.0)
     if (vMat.x >= 0.0) {
         float metallic  = clamp(vMat.x, 0.0, 1.0);
-        float roughness = clamp(vMat.y, 0.10, 0.96);
-        float smooth1   = 1.0 - roughness;
-        // Separate painted dielectrics (metallic <= 0.18) from bare metals so painted
-        // skins stay clean diffuse+dielectric and never show fake metallic chrome bands.
-        float metalFactor = smoothstep(0.18, 0.75, metallic);
-        float kd = 1.0 - 0.65 * metalFactor;
-        float diffTerm = clamp(0.22 + 0.14 * hemi + 0.46 * diff0 + 0.14 * diff1 + 0.08 * diff2 + 0.06 * ndotv, 0.0, 1.0) * kd;
+        float roughness = clamp(vMat.y, 0.08, 0.96);
 
-        float shininess = mix(16.0, 128.0, smooth1 * smooth1);
-        float spec = (ndoth > 1e-4) ? pow(ndoth, shininess) : 0.0;
-        float specStrength = mix(0.06 + 0.16 * smooth1, 0.35 + 0.65 * smooth1, metalFactor);
+        // Separate painted dielectrics / RAM (metallic < 0.25) from bare metals (metallic > 0.55)
+        float metalFactor = smoothstep(0.22, 0.68, metallic);
+        float ramFactor   = (1.0 - smoothstep(0.15, 0.32, metallic)) * smoothstep(0.45, 0.65, roughness);
 
-        vec3 albedo = vColor.rgb;
-        vec3 specCol = mix(vec3(1.0), albedo, metalFactor);
+        // Procedural tri-planar aerospace panel seams & close-range rivets (fwidth AA)
+        vec2 panelDR = evalTriplanarPanels(vWorldPos, N);
+        float seam  = panelDR.x;
+        float rivet = panelDR.y;
 
-        // Dielectric grazing Fresnel is subtle neutral clearcoat; metallic reflection
-        // uses view-reflected studio sky/ground only in proportion to metalFactor.
-        float fresnelPow = pow(1.0 - ndotv, 5.0);
-        float dielecFresnel = (0.04 * (1.0 - fresnelPow) + 0.22 * fresnelPow) * smooth1 * (1.0 - metalFactor);
+        // Deterministic per-panel tonal variation aligned to panel bay cells
+        vec3 panelCell = floor(vWorldPos / vec3(1.15, 1.05, 0.85));
+        float cellRand = hash31(panelCell) * 2.0 - 1.0; // [-1, 1]
+        float toneAmp  = mix(0.014, 0.042, metalFactor);
+        toneAmp = mix(toneAmp, 0.022, ramFactor);
 
-        vec3 R = reflect(-V, N);
-        float reflHemi = 0.5 + 0.5 * R.z;
-        vec3 studioEnv = mix(vec3(0.16, 0.18, 0.21), vec3(0.52, 0.56, 0.62), reflHemi);
-        float metalReflWeight = metalFactor * (0.24 + 0.52 * smooth1);
-        float metalFresnel = (0.35 + 0.65 * fresnelPow) * metalReflWeight;
+        vec3 baseLinear = srgbToLinear(vColor.rgb);
+        baseLinear *= (1.0 + cellRand * toneAmp);
 
-        vec3 neutralBounce = vec3(0.04, 0.04, 0.045) * hemi * (1.0 - metalFactor);
-        vec3 col = albedo * (diffTerm + neutralBounce)
-                 + specCol * spec * specStrength
-                 + vec3(1.0) * dielecFresnel * 0.25
-                 + mix(studioEnv, studioEnv * albedo, 0.65) * metalFresnel;
-        if (vRim.a > 0.001) {
-            float selRim = pow(1.0 - ndotv, 2.6);
-            col += (vRim.rgb * vRim.a) * selRim;
+        // Material-specific surface micro-detail (anti-aliased via fwidth fade)
+        if (metalFactor > 0.01) {
+            // Directional brushed aluminum/titanium grain along fuselage longitudinal X
+            vec2 grainUV = vec2(vWorldPos.x * 2.4, (vWorldPos.y + vWorldPos.z) * 44.0);
+            float grainFw = length(fwidth(grainUV));
+            float grainFade = 1.0 - smoothstep(0.18, 0.55, grainFw);
+            float brush = (valueNoise3D(vec3(grainUV, 0.5)) - 0.5) * grainFade * metalFactor;
+            baseLinear *= (1.0 + brush * 0.065);
+            roughness = clamp(roughness + brush * 0.06 + cellRand * 0.028 * metalFactor, 0.08, 0.96);
         }
-        outColor = vec4(clamp(col, 0.0, 1.0), vColor.a);
+        if (ramFactor > 0.01) {
+            // Fine-grain composite RAM micro-roughness (strictly matte, zero glossy stripe)
+            vec3 ramCoord = vWorldPos * 18.0;
+            float ramFw = length(fwidth(ramCoord));
+            float ramFade = 1.0 - smoothstep(0.22, 0.65, ramFw);
+            float micro = (valueNoise3D(ramCoord) - 0.5) * ramFade * ramFactor;
+            roughness = clamp(roughness + micro * 0.07, 0.45, 0.96);
+            baseLinear *= (1.0 + micro * 0.025);
+        }
+
+        // Apply recessed panel seams & rivet micro-occlusion
+        float seamDark = mix(0.11, 0.18, metalFactor);
+        seamDark = mix(seamDark, 0.11, ramFactor);
+        float panelOcc = (1.0 - seam * seamDark) * (1.0 - rivet * 0.14);
+        baseLinear *= panelOcc;
+        roughness = clamp(roughness + seam * 0.14 + rivet * 0.08, 0.08, 0.96);
+
+        float smooth1 = 1.0 - roughness;
+        float a2 = roughness * roughness;
+        a2 = max(a2 * a2, 0.002);
+
+        // GGX normal distribution for crisp physically-based specular highlight
+        float denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+        float ggxD  = a2 / (3.14159265 * denom * denom);
+        float specG = 1.0 / max(4.0 * ndotv * max(diff0, 0.15) + 0.15, 0.25);
+        float specLobe = min(ggxD * specG * 0.22, 3.5);
+
+        // Schlick Fresnel: low dielectric F0 (0.035 for RAM/paint), albedo F0 for bare metal
+        vec3 F0 = mix(vec3(0.035), max(baseLinear, vec3(0.35)), metalFactor);
+        float fresnelPow = pow(1.0 - ndotv, 5.0);
+        vec3 F = F0 + (vec3(1.0) - F0) * fresnelPow;
+
+        // Diffuse lighting in linear space (energy-conserving with metallic factor)
+        float kd = (1.0 - metalFactor * 0.82);
+        vec3 keyCol  = isDark ? vec3(1.12, 1.10, 1.08) : vec3(1.25, 1.21, 1.14);
+        vec3 fillCol = isDark ? vec3(0.32, 0.36, 0.44) : vec3(0.38, 0.46, 0.58);
+        vec3 rimLCol = isDark ? vec3(0.28, 0.32, 0.38) : vec3(0.24, 0.30, 0.40);
+        vec3 ambCol  = isDark ? mix(vec3(0.07, 0.08, 0.10), vec3(0.18, 0.20, 0.24), hemi)
+                              : mix(vec3(0.14, 0.15, 0.17), vec3(0.26, 0.32, 0.42), hemi);
+
+        vec3 diffuse = baseLinear * kd * (ambCol + keyCol * diff0 * 0.88 + fillCol * diff1 * 0.42 + rimLCol * diff2 * 0.28);
+
+        // Direct key specular (heavily suppressed on matte RAM so no fake chrome stripes ever appear)
+        float specScale = mix(0.25 + 0.55 * smooth1 * smooth1, 0.85 + 0.65 * smooth1, metalFactor);
+        vec3 directSpec = F * keyCol * specLobe * specScale * (0.35 + 0.65 * diff0);
+
+        // Studio / Daylight IBL reflection
+        vec3 R = reflect(-V, N);
+        vec3 envRefl = sampleEnvLinear(R, isDark);
+        // Roughness blurs & attenuates environment reflection cleanly
+        vec3 blurredEnv = mix(envRefl, ambCol * 1.4, roughness * roughness);
+        float envWeight = mix(0.18 * smooth1 * smooth1, 0.52 + 0.48 * smooth1, metalFactor);
+        vec3 iblSpec = blurredEnv * F * envWeight * (0.65 + 0.35 * contactAO);
+
+        // Subtle leading-edge / aft-deck metallic grazing sheen
+        float metalSheen = metalFactor * smooth1 * pow(1.0 - ndotv, 3.0) * 0.14;
+        vec3 linearCol = (diffuse + directSpec + iblSpec) * cavityAO + baseLinear * metalSheen;
+
+        // Balanced exposure + ACES filmic tone map + sRGB encode
+        float exposure = isDark ? 1.18 : 1.08;
+        vec3 srgbCol = linearToSrgb(acesToneMap(linearCol * exposure));
+
+        // Flyout-style crisp warm amber-gold selection silhouette rim (post-tonemap)
+        srgbCol = applySelectionRim(srgbCol, N, ndotv, vRim, 1.0);
+
+        outColor = vec4(clamp(srgbCol, 0.0, 1.0), vColor.a);
         return;
     }
 
-    // Case 3: Studio CAD Metallic Phong + Fresnel silhouette rim (X-Ray, Hardware, Moving Parts, Matte)
-    float studioShade = clamp(0.26 + 0.18 * hemi + 0.52 * diff0 + 0.16 * diff1 + 0.10 * diff2, 0.0, 1.0);
-    float spec = pow(ndoth, 36.0);
-    float rim  = pow(1.0 - ndotv, 3.0);
-    float specMul = (vMat.z > 0.0) ? vMat.z : 1.0;
+    // Case 3a: Translucent Glass Canopy / Gold-ITO (Schlick Fresnel + smoked absorption + sharp sky reflection)
+    if (vColor.a > 0.35 && vColor.a < 0.95 && vMat.z > 1.5) {
+        vec3 tintLin = srgbToLinear(vColor.rgb);
+        float fresnelPow = pow(1.0 - ndotv, 5.0);
+        float F = 0.06 + 0.94 * fresnelPow;
 
-    vec3 col = vColor.rgb * studioShade
-             + vec3(94.0, 96.0, 100.0) / 255.0 * specMul * spec
-             + (vRim.rgb * vRim.a) * rim;
+        vec3 R = reflect(-V, N);
+        vec3 skyRefl = sampleEnvLinear(R, isDark);
+        float sharpSpec = pow(ndoth, 220.0) * 2.4 + pow(ndoth, 36.0) * 0.18;
+
+        // Deep smoked / Gold-ITO glass absorption + crisp reflected sky & specular highlight
+        vec3 deepGlass = tintLin * vec3(0.32, 0.26, 0.14);
+        vec3 glassLin = deepGlass * (0.18 + 0.35 * diff0 + 0.14 * hemi)
+                      + mix(skyRefl, skyRefl * tintLin * 1.45, 0.48) * (0.22 + 1.05 * F)
+                      + vec3(1.35, 1.24, 1.02) * sharpSpec;
+
+        vec3 srgbCol = linearToSrgb(acesToneMap(glassLin * 1.15));
+        if (vRim.a > 0.001 && vRim.r > 0.92 && vRim.g > 0.72 && vRim.b < 0.20) {
+            srgbCol = applySelectionRim(srgbCol, N, ndotv, vRim, 1.0);
+        }
+        float outAlpha = clamp(vColor.a * 0.85 + 0.42 * F, 0.0, 0.95);
+        outColor = vec4(clamp(srgbCol, 0.0, 1.0), outAlpha);
+        return;
+    }
+
+    // Case 3b: Studio Hardware, Moving Parts, X-Ray Cutaway & Gizmo
+    vec3 baseLin = srgbToLinear(vColor.rgb);
+    float specMul = (vMat.z > 0.0) ? vMat.z : 1.0;
+    float hwMetal = smoothstep(1.05, 1.55, specMul);
+    vec3 R = reflect(-V, N);
+    vec3 envRefl = sampleEnvLinear(R, isDark);
+
+    float studioDiff = clamp(0.24 + 0.18 * hemi + 0.54 * diff0 + 0.16 * diff1 + 0.10 * diff2, 0.0, 1.0);
+    float spec = pow(ndoth, mix(32.0, 84.0, hwMetal));
+    float fresnel = pow(1.0 - ndotv, 3.5);
+
+    vec3 hwLin = baseLin * studioDiff * (1.0 - 0.35 * hwMetal) * cavityAO
+               + mix(vec3(0.45), baseLin, hwMetal) * spec * specMul * 0.55
+               + mix(envRefl, envRefl * baseLin, 0.55) * hwMetal * (0.18 + 0.48 * fresnel) * cavityAO;
+
+    // X-Ray ghost shell / non-selection subtle rim
+    bool isSelAmber = (vRim.a > 0.90 && vRim.r > 0.92 && vRim.g > 0.72 && vRim.b < 0.20);
+    if (!isSelAmber && vRim.a > 0.001) {
+        hwLin += srgbToLinear(vRim.rgb) * vRim.a * pow(1.0 - ndotv, 2.8) * 0.65;
+    }
+
+    vec3 srgbCol = linearToSrgb(acesToneMap(hwLin * 1.15));
+    if (isSelAmber) {
+        srgbCol = applySelectionRim(srgbCol, N, ndotv, vRim, 1.0);
+    }
 
     // For translucent X-Ray ghost skin, boost alpha along silhouette edges for studio cutaway clarity
     float outAlpha = vColor.a;
     if (outAlpha < 0.35 && vRim.a > 0.5) {
-        outAlpha = clamp(outAlpha + rim * 0.42, 0.0, 0.85);
+        outAlpha = clamp(outAlpha + pow(1.0 - ndotv, 2.6) * 0.46, 0.0, 0.85);
     }
-    outColor = vec4(clamp(col, 0.0, 1.0), outAlpha);
+    outColor = vec4(clamp(srgbCol, 0.0, 1.0), outAlpha);
 }
