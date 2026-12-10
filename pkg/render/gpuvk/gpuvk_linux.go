@@ -55,6 +55,22 @@ var spvPTComp []byte
 type ptBVHCacheKey struct {
 	sceneVersion uint64
 	hasLivery    bool
+	failingHash  uint64
+}
+
+func hashFailingComps(failing map[uint32]bool) uint64 {
+	var h, count uint64
+	for id, active := range failing {
+		if !active {
+			continue
+		}
+		count++
+		x := uint64(id) + 0x9e3779b97f4a7c15
+		x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+		x = (x ^ (x >> 27)) * 0x94d049bb133111eb
+		h ^= x ^ (x >> 31)
+	}
+	return h ^ (count * 0x9e3779b97f4a7c15)
 }
 
 type ptAccumKey struct {
@@ -517,9 +533,14 @@ func (r *Renderer) renderPathTraceLocked(
 	w, h int,
 ) (*image.RGBA, error) {
 	hasLiv := s != nil && !isBlankLivery(s.Livery)
+	var failHash uint64
+	if s != nil {
+		failHash = hashFailingComps(s.ResolvedFailingComps())
+	}
 	bvhKey := ptBVHCacheKey{
 		sceneVersion: sceneVersion,
 		hasLivery:    hasLiv,
+		failingHash:  failHash,
 	}
 	if !r.ptBVHValid || r.ptBVHKey != bvhKey || sceneVersion == 0 {
 		bvh := BuildSceneBVH(s, opts)

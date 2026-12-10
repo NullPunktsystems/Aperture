@@ -104,6 +104,10 @@ type viewportCacheKey struct {
 	fxaa           bool
 }
 
+// LiveRTMaxSamples is the progressive accumulation cap for the real-time
+// Vulkan Compute path tracer; once reached, frame invalidation stops for zero idle GPU burn.
+const LiveRTMaxSamples = 128
+
 // ViewportPanel renders the physical-pixel 1:1 pure, unobstructed 3D CAD/CAE
 // viewport using hardware Vulkan 4x MSAA (gpuvk) as primary backend with
 // automatic fallback to cached software rasterization (swrast). All viewport
@@ -168,6 +172,7 @@ type ViewportPanel struct {
 	hudFit         widget.Clickable
 	hudCp          widget.Clickable
 	hudRCS         widget.Clickable
+	hudLiveRT      widget.Clickable
 	hudCycles      widget.Clickable
 	cyclesPresets  [4]widget.Clickable
 	cyclesRerender widget.Clickable
@@ -578,7 +583,17 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		fxaa:           useFXAA,
 	}
 
-	needRender := !p.cacheValid || p.cacheKey != key || (p.vk == nil && p.fb == nil) || (p.vk != nil && p.vkImg == nil)
+	isPathTrace := p.ctrl.Shading == swrast.ShadingPathTrace
+	cyclesModalOpen := p.ctrl.IsCyclesOverlayOpen()
+	if isPathTrace && p.vk != nil && (!p.cacheValid || p.cacheKey.shading != swrast.ShadingPathTrace) {
+		p.vk.ResetPathTraceAccum()
+	}
+	ptSamples := 0
+	if isPathTrace && p.vk != nil {
+		ptSamples = p.vk.PathTraceSampleCount()
+	}
+	needPTAccum := isPathTrace && p.vk != nil && !cyclesModalOpen && ptSamples < LiveRTMaxSamples
+	needRender := !p.cacheValid || p.cacheKey != key || needPTAccum || (p.vk == nil && p.fb == nil) || (p.vk != nil && p.vkImg == nil)
 	if needRender {
 		var slicePtr *[4]float32
 		if p.ctrl.SliceActive {
@@ -605,10 +620,14 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			if img, err := p.vk.Render(p.vkImg, p.ctrl.Scene(), opts, p.ctrl.SceneVersion()); err == nil {
 				p.vkImg = img
 				outImg = img
+				if isPathTrace {
+					ptSamples = p.vk.PathTraceSampleCount()
+				}
 			} else {
 				// Graceful runtime fallback to software rasterizer
 				_ = p.vk.Close()
 				p.vk = nil
+				ptSamples = 0
 				p.ctrl.RenderBackendLabel = "CPU: swrast (SSAA)"
 			}
 		}
@@ -624,7 +643,12 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		p.cacheValid = true
 	}
 	cachedOp := p.cachedOp
+	liveRTHasGPU := p.vk != nil
 	p.renderMu.Unlock()
+
+	if isPathTrace && liveRTHasGPU && !cyclesModalOpen && ptSamples > 0 && ptSamples < LiveRTMaxSamples {
+		gtx.Execute(op.InvalidateCmd{})
+	}
 
 	cachedOp.Add(gtx.Ops)
 	paint.PaintOp{}.Add(gtx.Ops)
@@ -664,7 +688,10 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	if p.ctrl.ActiveWorkspace() == app.WorkspaceModel && physW >= 520 && physH >= 240 {
 		p.layoutFloatingHUD(gtx, th, physW, physH)
 	}
-	if p.ctrl.IsCyclesOverlayOpen() && physW >= 360 && physH >= 240 {
+	if isPathTrace && physW >= 320 && physH >= 160 {
+		p.layoutLiveRTStatusPill(gtx, th, physW, physH, ptSamples, liveRTHasGPU)
+	}
+	if cyclesModalOpen && physW >= 360 && physH >= 240 {
 		p.layoutCyclesOverlay(gtx, th, physW, physH)
 	}
 	if p.ctxMenuOpen {
@@ -709,6 +736,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	marginBottom := gtx.Dp(unit.Dp(14))
 	marginRight := gtx.Dp(unit.Dp(14))
 	isNarrow := physW < gtx.Dp(unit.Dp(980))
+	stackNarrow := physW < gtx.Dp(unit.Dp(1150))
 
 	// 2. Bottom-Center Floating Action Pill:
 	// Move (G) | Scale (S) | Rotate (R) | Extrude (E) | + Add Part | + Hardware | Loop 2D | Undo | Redo
@@ -816,7 +844,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	})
 	centerCall := centerMacro.Stop()
 
-	// 3. Bottom-Right Floating Mode & Snapping Strip: Mirror | Snap | Wire | X-Ray | Fit | Cp | RCS
+	// 3. Bottom-Right Floating Mode & Snapping Strip: Mirror | Snap | Wire | X-Ray | Fit | Cp | RCS | Live RT | Cycles
 	rightMacro := op.Record(gtx.Ops)
 	rgtx := gtx
 	rgtx.Constraints.Min = image.Point{}
@@ -826,6 +854,8 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 		isXRay := c.Shading == swrast.ShadingXRay
 		isCp := c.Shading == swrast.ShadingColormap && !c.ShowRCSOverlay
 		isRCS := c.Shading == swrast.ShadingColormap && c.ShowRCSOverlay
+		isLiveRT := c.Shading == swrast.ShadingPathTrace
+		emerald := color.NRGBA{R: 0x10, G: 0xB9, B: 0x81, A: 0xFF}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return components.HUDActionButton(gtx, th, &p.hudMirror, "Mirror", c.MirrorMode, color.NRGBA{}, func() {
@@ -908,6 +938,19 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.HUDActionButton(gtx, th, &p.hudLiveRT, "Live RT", isLiveRT, emerald, func() {
+						c.ShowRCSOverlay = false
+						if isLiveRT {
+							c.Shading = swrast.ShadingMatte
+						} else {
+							c.Shading = swrast.ShadingPathTrace
+						}
+						c.RebuildScene()
+					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return components.ToolSep(gtx, th)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -926,6 +969,9 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 						return
 					}
 					if snap.Running {
+						if !snap.OverlayOpen {
+							c.OpenCyclesOverlay()
+						}
 						return
 					}
 					preset := cycles.PresetStudioDark
@@ -940,13 +986,13 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	rightCall := rightMacro.Stop()
 
 	// Position Bottom-Right strip and Bottom-Center pill without ever overlapping.
-	// On narrow viewports (< 980dp) or when both bars cannot fit side-by-side with a
+	// On narrow viewports (< 1150dp) or when both bars cannot fit side-by-side with a
 	// 10dp gap, stack the shading/view bar cleanly above the primary tool bar.
 	gapX := gtx.Dp(unit.Dp(10))
 	gapY := gtx.Dp(unit.Dp(6))
 	centerY := max(8, physH-centerDims.Size.Y-marginBottom)
 	var centerX, rightX, rightY int
-	if isNarrow || centerDims.Size.X+rightDims.Size.X+gapX+2*marginRight > physW {
+	if stackNarrow || centerDims.Size.X+rightDims.Size.X+gapX+2*marginRight > physW {
 		centerX = max(8, (physW-centerDims.Size.X)/2)
 		rightX = max(8, (physW-rightDims.Size.X)/2)
 		rightY = max(8, centerY-rightDims.Size.Y-gapY)
@@ -1055,6 +1101,89 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	}
 }
 
+func (p *ViewportPanel) layoutLiveRTStatusPill(gtx layout.Context, th *theme.Theme, physW, physH, samples int, hasGPU bool) {
+	if samples < 0 {
+		samples = 0
+	}
+	if samples > LiveRTMaxSamples {
+		samples = LiveRTMaxSamples
+	}
+	converged := hasGPU && samples >= LiveRTMaxSamples
+	dotCol := color.NRGBA{R: 0x10, G: 0xB9, B: 0x81, A: 0xFF}
+	msg := fmt.Sprintf("Live GPU RT • %d/%d spp", samples, LiveRTMaxSamples)
+	if !hasGPU {
+		dotCol = color.NRGBA{R: 0x94, G: 0xA3, B: 0xB8, A: 0xFF}
+		msg = "Live RT • CPU fallback"
+	} else if converged {
+		dotCol = color.NRGBA{R: 0x34, G: 0xD3, B: 0x99, A: 0xFF}
+		msg = fmt.Sprintf("Converged • %d spp", LiveRTMaxSamples)
+	}
+	progress := float32(0)
+	if hasGPU && LiveRTMaxSamples > 0 {
+		progress = float32(samples) / float32(LiveRTMaxSamples)
+		if progress > 1 {
+			progress = 1
+		}
+	}
+
+	macro := op.Record(gtx.Ops)
+	pgtx := gtx
+	pgtx.Constraints.Min = image.Point{}
+	pgtx.Constraints.Max = image.Pt(max(120, physW-28), gtx.Dp(unit.Dp(42)))
+	dims := components.FloatingHUDPlate(pgtx, th, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(5), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			rowMacro := op.Record(gtx.Ops)
+			rowDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					d := gtx.Dp(unit.Dp(7))
+					rr := clip.Ellipse{Max: image.Pt(d, d)}.Op(gtx.Ops)
+					paint.FillShape(gtx.Ops, dotCol, rr)
+					return layout.Dimensions{Size: image.Pt(d, d)}
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, msg)
+						lbl.TextSize = unit.Sp(12)
+						lbl.Font.Weight = font.SemiBold
+						lbl.MaxLines = 1
+						lbl.Color = th.Pal.TextPrimary
+						return lbl.Layout(gtx)
+					})
+				}),
+			)
+			rowCall := rowMacro.Stop()
+			rowCall.Add(gtx.Ops)
+
+			if !hasGPU {
+				return rowDims
+			}
+			barTop := rowDims.Size.Y + gtx.Dp(unit.Dp(4))
+			barH := max(2, gtx.Dp(unit.Dp(2.5)))
+			barW := rowDims.Size.X
+			trackRect := image.Rect(0, barTop, barW, barTop+barH)
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.UniformRRect(trackRect, barH/2).Op(gtx.Ops))
+			fillW := int(math.Round(float64(barW) * float64(progress)))
+			if fillW > 0 {
+				fillRect := image.Rect(0, barTop, min(barW, fillW), barTop+barH)
+				paint.FillShape(gtx.Ops, dotCol, clip.UniformRRect(fillRect, barH/2).Op(gtx.Ops))
+			}
+			return layout.Dimensions{Size: image.Pt(barW, barTop+barH)}
+		})
+	})
+	call := macro.Stop()
+
+	marginRight := gtx.Dp(unit.Dp(14))
+	topY := gtx.Dp(unit.Dp(12))
+	if p.ctrl != nil && p.ctrl.ShowLoopEditor && physW < gtx.Dp(unit.Dp(760)) {
+		topY = gtx.Dp(unit.Dp(54))
+	}
+	pillX := max(8, physW-dims.Size.X-marginRight)
+	pillY := min(topY, max(8, physH-dims.Size.Y-8))
+	off := op.Offset(image.Pt(pillX, pillY)).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	off.Pop()
+}
+
 func (p *ViewportPanel) layoutCyclesOverlay(gtx layout.Context, th *theme.Theme, physW, physH int) {
 	c := p.ctrl
 	snap := c.CyclesSnapshot()
@@ -1094,70 +1223,94 @@ func (p *ViewportPanel) layoutCyclesOverlay(gtx layout.Context, th *theme.Theme,
 		{"X-Ray", cycles.PresetXRayCutaway},
 	}
 
+	layoutPresetStrip := func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.cyclesPresets[0], presets[0].label, snap.Preset == presets[0].preset, func() {
+					c.StartCyclesRender(presets[0].preset)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.cyclesPresets[1], presets[1].label, snap.Preset == presets[1].preset, func() {
+						c.StartCyclesRender(presets[1].preset)
+					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.cyclesPresets[2], presets[2].label, snap.Preset == presets[2].preset, func() {
+						c.StartCyclesRender(presets[2].preset)
+					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.cyclesPresets[3], presets[3].label, snap.Preset == presets[3].preset, func() {
+						c.StartCyclesRender(presets[3].preset)
+					})
+				})
+			}),
+		)
+	}
+	compactHeader := cardW < gtx.Dp(unit.Dp(560))
+	closeLabel := "Close (Esc)"
+	if compactHeader {
+		closeLabel = "Close"
+	}
+
 	layout.Flex{Axis: layout.Vertical}.Layout(cgtx,
-		// Header: Title + Preset switcher + Re-render / Cancel + Close (Esc)
+		// Header: Title + Preset switcher + Re-render / Cancel + Close (Esc).
+		// Wraps presets onto a clean second row below 560dp so controls never clip or overlap.
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, "Cycles Studio")
-						lbl.TextSize = unit.Sp(13)
-						lbl.Font.Weight = font.SemiBold
-						lbl.Color = th.Pal.TextPrimary
-						lbl.MaxLines = 1
-						return lbl.Layout(gtx)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.ToolButton(gtx, th, &p.cyclesPresets[0], presets[0].label, snap.Preset == presets[0].preset, func() {
-										c.StartCyclesRender(presets[0].preset)
-									})
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return components.ToolButton(gtx, th, &p.cyclesPresets[1], presets[1].label, snap.Preset == presets[1].preset, func() {
-											c.StartCyclesRender(presets[1].preset)
-										})
-									})
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return components.ToolButton(gtx, th, &p.cyclesPresets[2], presets[2].label, snap.Preset == presets[2].preset, func() {
-											c.StartCyclesRender(presets[2].preset)
-										})
-									})
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return components.ToolButton(gtx, th, &p.cyclesPresets[3], presets[3].label, snap.Preset == presets[3].preset, func() {
-											c.StartCyclesRender(presets[3].preset)
-										})
-									})
-								}),
-							)
-						})
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.Dimensions{}
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if snap.Running {
-							return components.ToolButton(gtx, th, &p.cyclesCancel, "Cancel", false, func() {
-								c.CancelCyclesRender()
+				topRow := func(gtx layout.Context) layout.Dimensions {
+					children := []layout.FlexChild{
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, "Cycles Studio")
+							lbl.TextSize = unit.Sp(13)
+							lbl.Font.Weight = font.SemiBold
+							lbl.Color = th.Pal.TextPrimary
+							lbl.MaxLines = 1
+							return lbl.Layout(gtx)
+						}),
+					}
+					if !compactHeader {
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Left: unit.Dp(10)}.Layout(gtx, layoutPresetStrip)
+						}))
+					}
+					children = append(children,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return layout.Dimensions{}
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if snap.Running {
+								return components.ToolButton(gtx, th, &p.cyclesCancel, "Cancel", false, func() {
+									c.CancelCyclesRender()
+								})
+							}
+							return components.ToolButton(gtx, th, &p.cyclesRerender, "Re-render", true, func() {
+								c.StartCyclesRender(snap.Preset)
 							})
-						}
-						return components.ToolButton(gtx, th, &p.cyclesRerender, "Re-render", true, func() {
-							c.StartCyclesRender(snap.Preset)
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return components.ToolButton(gtx, th, &p.cyclesClose, "Close (Esc)", false, func() {
-								c.CloseCyclesOverlay()
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return components.ToolButton(gtx, th, &p.cyclesClose, closeLabel, false, func() {
+									c.CloseCyclesOverlay()
+								})
 							})
-						})
+						}),
+					)
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+				}
+				if !compactHeader {
+					return topRow(gtx)
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(topRow),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, layoutPresetStrip)
 					}),
 				)
 			})

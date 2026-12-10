@@ -22,6 +22,17 @@ func computeAutoSplitSmoothNormals(m *scene.MeshBuffer, creaseAngleDeg float64) 
 		return nil
 	}
 
+	if len(m.SmoothNormals) == nTris*3 {
+		out := make([][3][3]float32, nTris)
+		for t := 0; t < nTris; t++ {
+			base := t * 3
+			out[t][0] = m.SmoothNormals[base]
+			out[t][1] = m.SmoothNormals[base+1]
+			out[t][2] = m.SmoothNormals[base+2]
+		}
+		return out
+	}
+
 	cosCrease := float32(math.Cos(creaseAngleDeg * math.Pi / 180.0))
 
 	type weldKey struct {
@@ -30,12 +41,25 @@ func computeAutoSplitSmoothNormals(m *scene.MeshBuffer, creaseAngleDeg float64) 
 		qy   int32
 		qz   int32
 	}
+	quantCoord := func(v float32) int32 {
+		fv := float64(v) * 2000.0
+		if math.IsNaN(fv) || math.IsInf(fv, 0) {
+			return 0
+		}
+		if fv > math.MaxInt32 {
+			return math.MaxInt32
+		}
+		if fv < math.MinInt32 {
+			return math.MinInt32
+		}
+		return int32(math.Round(fv))
+	}
 	quant := func(comp uint32, x, y, z float32) weldKey {
 		return weldKey{
 			comp: comp,
-			qx:   int32(math.Round(float64(x) * 2000.0)),
-			qy:   int32(math.Round(float64(y) * 2000.0)),
-			qz:   int32(math.Round(float64(z) * 2000.0)),
+			qx:   quantCoord(x),
+			qy:   quantCoord(y),
+			qz:   quantCoord(z),
 		}
 	}
 

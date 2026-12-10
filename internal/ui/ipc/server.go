@@ -413,6 +413,7 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 			"revision_id":        cur.Revision,
 			"selected_component": s.ctrl.SelectedComp,
 			"shading":            s.ctrl.Shading,
+			"shading_name":       shadingName(s.ctrl.Shading, s.ctrl.ShowRCSOverlay),
 			"colormap":           s.ctrl.Colormap,
 			"show_mach_cone":     s.ctrl.ShowMachCone,
 			"slice_active":       s.ctrl.SliceActive,
@@ -509,6 +510,9 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 				s.ctrl.ShowRCSOverlay = true
 				s.ctrl.Colormap = "turbo"
 				s.ctrl.Shading = swrast.ShadingColormap
+			case "pathtrace", "raytrace", "rt", "live_rt":
+				s.ctrl.ShowRCSOverlay = false
+				s.ctrl.Shading = swrast.ShadingPathTrace
 			default:
 				s.ctrl.ShowRCSOverlay = false
 				s.ctrl.Shading = swrast.ShadingMatte
