@@ -4,8 +4,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/internal/ui/app"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/internal/ui/app"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 func TestTelemetryRingSPSCConcurrent(t *testing.T) {

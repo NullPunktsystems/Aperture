@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // InspectionPoint is a single nominal CMM / laser-tracker target point in mm.
@@ -115,7 +115,7 @@ func (p InspectionPackage) ExportQIF() ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
 	b.WriteString(`<QIFDocument xmlns="http://qifstandards.org/xsd/qif3" versionQIF="3.0.0">` + "\n")
-	fmt.Fprintf(&b, `  <Header><Application><Name>AeroSym pkg/blueprint/cmm</Name></Application><Description>%s (%s)</Description></Header>`+"\n", p.AircraftID, p.RevisionID)
+	fmt.Fprintf(&b, `  <Header><Application><Name>Aperture pkg/blueprint/cmm</Name></Application><Description>%s (%s)</Description></Header>`+"\n", p.AircraftID, p.RevisionID)
 	fmt.Fprintf(&b, `  <Features><FeatureNominals n="%d">`+"\n", len(p.Points))
 	for i, pt := range p.Points {
 		fmt.Fprintf(&b, `    <PointFeatureNominal id="%d"><FeatureName>%s</FeatureName><Location>%.4f %.4f %.4f</Location><Normal>%.6f %.6f %.6f</Normal></PointFeatureNominal>`+"\n",

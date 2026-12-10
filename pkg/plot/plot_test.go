@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/plot"
+	"github.com/cinderflaer/aperture/pkg/plot"
 )
 
 func TestExportPolarPNGAndSVG(t *testing.T) {

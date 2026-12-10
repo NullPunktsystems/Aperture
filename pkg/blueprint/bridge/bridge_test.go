@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
-	"github.com/cinderflaer/aerosym/pkg/refdata"
+	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/model"
+	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
+	"github.com/cinderflaer/aperture/pkg/refdata"
 )
 
 func TestExportModelTDP_Ref1C172_And_Ref3F16_CoupledE2E(t *testing.T) {

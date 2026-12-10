@@ -1,4 +1,4 @@
-// Package fcs implements AeroSym's modular Fly-By-Wire (FBW) control law IDE
+// Package fcs implements Aperture's modular Fly-By-Wire (FBW) control law IDE
 // backend: serializable FCSGraph compiled into a zero-alloc execution tape,
 // classical SAS/CAS, gain-scheduled PID, continuous-time LQR (CARE), NDI/INDI
 // inner-loop inversion with control allocation, alpha/Nz/roll/Vmo envelope
@@ -10,7 +10,7 @@ import (
 	"math"
 	"math/cmplx"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
 // BlockType identifies primitive control-law blocks editable in internal/ui.

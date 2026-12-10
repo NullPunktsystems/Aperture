@@ -1,4 +1,4 @@
-// Package server implements AeroSym's Minecraft-style decoupled client-server
+// Package server implements Aperture's Minecraft-style decoupled client-server
 // engine. Both singleplayer desktop sessions (via StartIntegrated on 127.0.0.1:0)
 // and company-hosted multi-user enterprise deployments share the exact same
 // HTTP/JSON + Server-Sent Events (SSE) wire protocol, optimistic concurrency
@@ -9,13 +9,13 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // ServerVersion identifies the wire protocol and server implementation version.
 const ServerVersion = "1.0.0"
 
-// Role defines RBAC authorization levels for AeroSym users.
+// Role defines RBAC authorization levels for Aperture users.
 type Role string
 
 const (
@@ -45,7 +45,7 @@ func (r Role) CanMutate() bool {
 	}
 }
 
-// User represents an authenticated AeroSym identity.
+// User represents an authenticated Aperture identity.
 type User struct {
 	ID          string `json:"id"`
 	Username    string `json:"username"`
@@ -172,7 +172,7 @@ type Presence struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
-// ComputeDomain identifies one of AeroSym's server-side physics compute domains.
+// ComputeDomain identifies one of Aperture's server-side physics compute domains.
 type ComputeDomain string
 
 const (

@@ -1,7 +1,7 @@
-# AeroSym Engineering Specification 10: Radar, Low-Observable (LO) Stealth RCS, IR Signature & Military Fighter Systems
+# Aperture Engineering Specification 10: Radar, Low-Observable (LO) Stealth RCS, IR Signature & Military Fighter Systems
 
-**Document ID:** `AEROSYM-SPEC-10`  
-**Status:** Implemented & Verified (`pkg/radar/...`, pure Go stdlib + AeroSym core packages)  
+**Document ID:** `APERTURE-SPEC-10`  
+**Status:** Implemented & Verified (`pkg/radar/...`, pure Go stdlib + Aperture core packages)  
 **Target Domain:** Industrial 4th / 5th / 6th-Generation Military Fighter Aircraft Design, Low-Observable (LO) Signature Engineering, Airborne AESA Fire-Control Radar, Internal Weapons Bay (IWB) Packaging, and BVR Survivability Analysis.
 
 ---
@@ -110,7 +110,7 @@ For a plane wave incident from free space ($\eta_0 = \mu_0 c_0 \approx 376.7303\
 
 ## 3. 3D Electromagnetic RCS & LO Stealth Solver (`pkg/radar/rcs`)
 
-`pkg/radar/rcs` operates directly on AeroSym's watertight `pkg/geom/mesh.PanelMesh` in canonical CAD coordinates (`+X` aft, `+Y` starboard, `+Z` up). Look direction from target toward radar is:
+`pkg/radar/rcs` operates directly on Aperture's watertight `pkg/geom/mesh.PanelMesh` in canonical CAD coordinates (`+X` aft, `+Y` starboard, `+Z` up). Look direction from target toward radar is:
 $$\hat{k}_i(\phi, \theta) = \big(-\cos\theta\cos\phi,\; \cos\theta\sin\phi,\; \sin\theta\big)$$
 so $\phi = 0^\circ$ is nose-on, $\phi = 90^\circ$ is starboard beam, and $\phi = 180^\circ$ is tail-on.
 
@@ -209,7 +209,7 @@ Mode 7 (`Stealth & Radar Studio`) integrates into `internal/ui` alongside Modes 
 
 ## 9. MCP Tool Schemas (`stealth_*`, `radar_*`, `iwb_*`, `bvr_*`)
 
-To enable AI-assisted military fighter MDAO via `pkg/mcp`, AeroSym exposes deterministic JSON-RPC tools:
+To enable AI-assisted military fighter MDAO via `pkg/mcp`, Aperture exposes deterministic JSON-RPC tools:
 
 | MCP Tool Name | Inputs (JSON Schema Summary) | Key Outputs |
 | :--- | :--- | :--- |
@@ -238,7 +238,7 @@ When generating Technical Data Packages (`pkg/blueprint`), military LO fighters 
 
 All benchmarks below are automated in `go test -v -race -count=1 ./pkg/radar/...`:
 
-| Benchmark ID | Test Case | Analytical / Engineering Target | Verified AeroSym Result | Status |
+| Benchmark ID | Test Case | Analytical / Engineering Target | Verified Aperture Result | Status |
 | :--- | :--- | :--- | :--- | :--- |
 | `VV-RAD-01` | PEC $1\,\text{m}^2$ Flat Square Plate broadside @ 10 GHz | $\sigma_{\max} = 4\pi A^2/\lambda^2 = 13981.973\,\text{m}^2$ ($<1\%$ error) | `13981.9730 m²` (`0.0000%` error) | **PASS** |
 | `VV-RAD-02` | PEC Sphere ($r = 0.5\,\text{m}$, $kr = 31.4 \gg 10$) | $\sigma \to \pi r^2 = 0.78540\,\text{m}^2$ ($<5\%$ error) | `0.78415 m²` (`0.16%` error) | **PASS** |

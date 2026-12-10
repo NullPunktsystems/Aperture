@@ -1,4 +1,4 @@
-// Package app manages AeroSym's decoupled UI application state, dirty-flag
+// Package app manages Aperture's decoupled UI application state, dirty-flag
 // reactive invalidation, FrameMetrics performance telemetry, lock-free SPSC
 // 6-DOF telemetry ring buffer, and AI/MCP ghost-diff approval workflow.
 package app
@@ -11,22 +11,22 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/geom/component"
-	"github.com/cinderflaer/aerosym/pkg/hardware"
-	"github.com/cinderflaer/aerosym/pkg/kinematics"
-	"github.com/cinderflaer/aerosym/pkg/livery"
-	"github.com/cinderflaer/aerosym/pkg/mass"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
-	"github.com/cinderflaer/aerosym/pkg/radar/ram"
-	"github.com/cinderflaer/aerosym/pkg/refdata"
-	"github.com/cinderflaer/aerosym/pkg/render/camera"
-	"github.com/cinderflaer/aerosym/pkg/render/scene"
-	"github.com/cinderflaer/aerosym/pkg/render/swrast"
-	"github.com/cinderflaer/aerosym/pkg/server"
-	"github.com/cinderflaer/aerosym/pkg/structures"
-	structbridge "github.com/cinderflaer/aerosym/pkg/structures/bridge"
+	"github.com/cinderflaer/aperture/pkg/geom/component"
+	"github.com/cinderflaer/aperture/pkg/hardware"
+	"github.com/cinderflaer/aperture/pkg/kinematics"
+	"github.com/cinderflaer/aperture/pkg/livery"
+	"github.com/cinderflaer/aperture/pkg/mass"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
+	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
+	"github.com/cinderflaer/aperture/pkg/radar/ram"
+	"github.com/cinderflaer/aperture/pkg/refdata"
+	"github.com/cinderflaer/aperture/pkg/render/camera"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/render/swrast"
+	"github.com/cinderflaer/aperture/pkg/server"
+	"github.com/cinderflaer/aperture/pkg/structures"
+	structbridge "github.com/cinderflaer/aperture/pkg/structures/bridge"
 )
 
 // EngineeringMode selects one of the 7 first-class aerospace workbench modes.
@@ -215,7 +215,7 @@ type DFMFinding struct {
 	Anchor3D math3d.Vec3
 }
 
-// Controller owns AeroSym's immutable model store, scene snapshot, and UI state.
+// Controller owns Aperture's immutable model store, scene snapshot, and UI state.
 type Controller struct {
 	Store          *model.Store
 	Ring           *TelemetryRing
@@ -360,7 +360,7 @@ func NewController(onInvalidate func()) (*Controller, error) {
 		ShowRightDock:   true,
 		onInvalidate:    onInvalidate,
 	}
-	c.LogConsole("SYS", "AeroSym IDE initialized (%s)", initial.Meta.Name)
+	c.LogConsole("SYS", "Aperture IDE initialized (%s)", initial.Meta.Name)
 	c.InitEvoDefaults()
 	c.RefreshLivePhysics(context.Background())
 	c.Camera.FitBBox(c.Scene().Primary.BBox)
@@ -931,8 +931,8 @@ func (c *Controller) DeleteSelectedComponent() bool {
 func defaultDemoAircraft() *model.AircraftModel {
 	m := &model.AircraftModel{
 		Meta: model.AircraftMetadata{
-			ID:             "aerosym-ref3-f16",
-			Name:           "AeroSym Ref-3 Supersonic Fighter",
+			ID:             "aperture-ref3-f16",
+			Name:           "Aperture Ref-3 Supersonic Fighter",
 			Classification: "fighter",
 		},
 		Ref: model.ReferenceGeom{

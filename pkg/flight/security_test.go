@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/coord"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/coord"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
 func TestSecurityCVESwarm2026006Flight(t *testing.T) {

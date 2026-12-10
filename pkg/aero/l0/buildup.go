@@ -1,4 +1,4 @@
-// Package l0 implements AeroSym's Level 0 conceptual aerodynamic solver:
+// Package l0 implements Aperture's Level 0 conceptual aerodynamic solver:
 // Raymer / USAF DATCOM / Hoerner component parasite drag buildup with Eckert
 // reference-temperature skin friction, form/interference/misc/base/upsweep/
 // spillage/store/gear drag, and rapid subsonic lift & Oswald efficiency estimates.
@@ -8,8 +8,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 type ComponentKind uint8

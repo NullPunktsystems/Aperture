@@ -1,4 +1,4 @@
-// Package bridge couples AeroSym's parametric CAD wingbox geometry
+// Package bridge couples Aperture's parametric CAD wingbox geometry
 // (pkg/geom/component), aerodynamic spanloads (pkg/aero/db), mass properties
 // (pkg/mass), and structural/aeroelastic sizing (pkg/structures) to produce
 // a complete StructuralSizingResult ready for pkg/blueprint.
@@ -9,11 +9,11 @@ import (
 	"errors"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/aero/db"
-	"github.com/cinderflaer/aerosym/pkg/geom/component"
-	"github.com/cinderflaer/aerosym/pkg/mass"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/structures"
+	"github.com/cinderflaer/aperture/pkg/aero/db"
+	"github.com/cinderflaer/aperture/pkg/geom/component"
+	"github.com/cinderflaer/aperture/pkg/mass"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/structures"
 )
 
 // SizingOptions configures coupled geometry + aero -> structures sizing.

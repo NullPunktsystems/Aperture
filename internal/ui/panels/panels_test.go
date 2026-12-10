@@ -12,14 +12,14 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
-	"github.com/cinderflaer/aerosym/internal/ui/app"
-	"github.com/cinderflaer/aerosym/internal/ui/panels"
-	"github.com/cinderflaer/aerosym/internal/ui/theme"
-	"github.com/cinderflaer/aerosym/pkg/evo"
-	"github.com/cinderflaer/aerosym/pkg/livery"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/radar/ram"
-	"github.com/cinderflaer/aerosym/pkg/render/camera"
+	"github.com/cinderflaer/aperture/internal/ui/app"
+	"github.com/cinderflaer/aperture/internal/ui/panels"
+	"github.com/cinderflaer/aperture/internal/ui/theme"
+	"github.com/cinderflaer/aperture/pkg/evo"
+	"github.com/cinderflaer/aperture/pkg/livery"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/radar/ram"
+	"github.com/cinderflaer/aperture/pkg/render/camera"
 )
 
 func makeTestContext(w, h int) layout.Context {

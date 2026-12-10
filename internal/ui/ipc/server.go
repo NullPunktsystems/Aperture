@@ -1,6 +1,6 @@
-// Package ipc implements AeroSym's bidirectional Live IDE Attached Mode
+// Package ipc implements Aperture's bidirectional Live IDE Attached Mode
 // Unix-domain socket server using newline-delimited JSON-RPC 2.0 (NDJSON)
-// so cmd/aerosym-mcp streams live AI edits, ghost overlays, and viewport
+// so cmd/aperture-mcp streams live AI edits, ghost overlays, and viewport
 // renders directly with the open native Gio IDE.
 package ipc
 
@@ -18,13 +18,13 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/cinderflaer/aerosym/internal/ui/app"
-	"github.com/cinderflaer/aerosym/pkg/evo"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/render"
-	"github.com/cinderflaer/aerosym/pkg/render/camera"
-	"github.com/cinderflaer/aerosym/pkg/render/swrast"
+	"github.com/cinderflaer/aperture/internal/ui/app"
+	"github.com/cinderflaer/aperture/pkg/evo"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/render"
+	"github.com/cinderflaer/aperture/pkg/render/camera"
+	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
 
 // RPCRequest is a JSON-RPC 2.0 request frame.
@@ -60,14 +60,14 @@ type Server struct {
 	cancel     context.CancelFunc
 }
 
-// DefaultSocketPath returns $XDG_RUNTIME_DIR/aerosym/ide-<pid>.sock
+// DefaultSocketPath returns $XDG_RUNTIME_DIR/aperture/ide-<pid>.sock
 // (or a per-UID private directory under os.TempDir() when XDG_RUNTIME_DIR is unset).
 func DefaultSocketPath() string {
 	base := os.Getenv("XDG_RUNTIME_DIR")
 	if base != "" {
-		return filepath.Join(base, "aerosym", fmt.Sprintf("ide-%d.sock", os.Getpid()))
+		return filepath.Join(base, "aperture", fmt.Sprintf("ide-%d.sock", os.Getpid()))
 	}
-	return filepath.Join(os.TempDir(), fmt.Sprintf("aerosym-%d", os.Getuid()), fmt.Sprintf("ide-%d.sock", os.Getpid()))
+	return filepath.Join(os.TempDir(), fmt.Sprintf("aperture-%d", os.Getuid()), fmt.Sprintf("ide-%d.sock", os.Getpid()))
 }
 
 func ensurePrivateSocketDir(dir string) error {

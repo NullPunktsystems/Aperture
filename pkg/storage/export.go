@@ -81,7 +81,7 @@ func ExportMATLABv5(w io.Writer, cs *ColumnStore) error {
 	// bytes 0..115: descriptive text, 116..123: subsystem offset (0),
 	// 124..125: version 0x0100, 126..127: endian indicator "IM" (little-endian).
 	var hdr [128]byte
-	desc := "MATLAB 5.0 MAT-file, Platform: AeroSym, Created by github.com/cinderflaer/aerosym"
+	desc := "MATLAB 5.0 MAT-file, Platform: Aperture, Created by github.com/cinderflaer/aperture"
 	copy(hdr[:116], desc)
 	for i := len(desc); i < 116; i++ {
 		hdr[i] = ' '

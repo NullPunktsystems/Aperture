@@ -16,14 +16,14 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/cinderflaer/aerosym/internal/ui/app"
-	"github.com/cinderflaer/aerosym/internal/ui/components"
-	"github.com/cinderflaer/aerosym/internal/ui/dock"
-	"github.com/cinderflaer/aerosym/internal/ui/theme"
-	"github.com/cinderflaer/aerosym/pkg/livery"
-	"github.com/cinderflaer/aerosym/pkg/materials"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/internal/ui/app"
+	"github.com/cinderflaer/aperture/internal/ui/components"
+	"github.com/cinderflaer/aperture/internal/ui/dock"
+	"github.com/cinderflaer/aperture/internal/ui/theme"
+	"github.com/cinderflaer/aperture/pkg/livery"
+	"github.com/cinderflaer/aperture/pkg/materials"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // ComponentTreePanel displays the calm Airframe Outline & interactive 2D Fuselage Cross-Section Editor.

@@ -12,35 +12,35 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/cinderflaer/aerosym/pkg/aero/db"
-	"github.com/cinderflaer/aerosym/pkg/aero/highspeed"
-	"github.com/cinderflaer/aerosym/pkg/aero/l0"
-	"github.com/cinderflaer/aerosym/pkg/aero/l2"
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/blueprint"
-	bpbridge "github.com/cinderflaer/aerosym/pkg/blueprint/bridge"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/vector"
-	"github.com/cinderflaer/aerosym/pkg/fcs"
-	"github.com/cinderflaer/aerosym/pkg/flight"
-	flightbridge "github.com/cinderflaer/aerosym/pkg/flight/bridge"
-	"github.com/cinderflaer/aerosym/pkg/geom/component"
-	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
-	"github.com/cinderflaer/aerosym/pkg/hardware"
-	"github.com/cinderflaer/aerosym/pkg/kinematics"
-	"github.com/cinderflaer/aerosym/pkg/livery"
-	"github.com/cinderflaer/aerosym/pkg/mass"
-	"github.com/cinderflaer/aerosym/pkg/materials"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/prop"
-	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
-	"github.com/cinderflaer/aerosym/pkg/radar/ram"
-	"github.com/cinderflaer/aerosym/pkg/radar/rcs"
-	"github.com/cinderflaer/aerosym/pkg/refdata"
-	"github.com/cinderflaer/aerosym/pkg/render/scene"
-	"github.com/cinderflaer/aerosym/pkg/structures"
-	structbridge "github.com/cinderflaer/aerosym/pkg/structures/bridge"
+	"github.com/cinderflaer/aperture/pkg/aero/db"
+	"github.com/cinderflaer/aperture/pkg/aero/highspeed"
+	"github.com/cinderflaer/aperture/pkg/aero/l0"
+	"github.com/cinderflaer/aperture/pkg/aero/l2"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/blueprint"
+	bpbridge "github.com/cinderflaer/aperture/pkg/blueprint/bridge"
+	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/blueprint/vector"
+	"github.com/cinderflaer/aperture/pkg/fcs"
+	"github.com/cinderflaer/aperture/pkg/flight"
+	flightbridge "github.com/cinderflaer/aperture/pkg/flight/bridge"
+	"github.com/cinderflaer/aperture/pkg/geom/component"
+	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/hardware"
+	"github.com/cinderflaer/aperture/pkg/kinematics"
+	"github.com/cinderflaer/aperture/pkg/livery"
+	"github.com/cinderflaer/aperture/pkg/mass"
+	"github.com/cinderflaer/aperture/pkg/materials"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/prop"
+	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
+	"github.com/cinderflaer/aperture/pkg/radar/ram"
+	"github.com/cinderflaer/aperture/pkg/radar/rcs"
+	"github.com/cinderflaer/aperture/pkg/refdata"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/structures"
+	structbridge "github.com/cinderflaer/aperture/pkg/structures/bridge"
 )
 
 // LiveAeroState holds live L0 + L2 VLM + High-Speed aerodynamic results for the active aircraft.
@@ -1472,7 +1472,7 @@ func (c *Controller) CycleComponentMaterial(role string) {
 	c.MarkDirty(DirtySceneGeom | DirtyLayout)
 }
 
-// AddLiveryDecal projects a procedural marking or custom AeroSym PNG logo onto the active aircraft.
+// AddLiveryDecal projects a procedural marking or custom Aperture PNG logo onto the active aircraft.
 func (c *Controller) AddLiveryDecal(kind string) {
 	m := c.Store.Snapshot()
 	bbox := math3d.EmptyBBox3()
@@ -1532,7 +1532,7 @@ func (c *Controller) AddLiveryDecal(kind string) {
 		}
 	case livery.DecalCustomPNGLogo:
 		d = livery.DecalSpec{
-			ID:        "decal-aerosym-logo",
+			ID:        "decal-aperture-logo",
 			Kind:      livery.DecalCustomPNGLogo,
 			Surface:   livery.SurfaceFuselageSide,
 			AnchorCAD: math3d.Vec3{X: bbox.Min.X + 0.24*lenX, Y: 0.7, Z: 0.1},
@@ -1540,7 +1540,7 @@ func (c *Controller) AddLiveryDecal(kind string) {
 			MirrorLR:  true,
 			Tint:      color.RGBA{R: 255, G: 255, B: 255, A: 255},
 			Opacity:   0.96,
-			CustomPNG: generateAeroSymLogoPNG(),
+			CustomPNG: generateApertureLogoPNG(),
 		}
 	default:
 		return
@@ -1568,8 +1568,8 @@ func (c *Controller) ClearLiveryDecals() {
 	c.MarkDirty(DirtySceneGeom | DirtyLayout)
 }
 
-// generateAeroSymLogoPNG creates a crisp 128x64 transparent-background aerospace delta-wing emblem PNG.
-func generateAeroSymLogoPNG() []byte {
+// generateApertureLogoPNG creates a crisp 128x64 transparent-background aerospace delta-wing emblem PNG.
+func generateApertureLogoPNG() []byte {
 	const w, h = 128, 64
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	blue := color.RGBA{R: 47, G: 129, B: 247, A: 255}

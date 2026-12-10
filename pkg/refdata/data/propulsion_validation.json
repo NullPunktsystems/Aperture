@@ -1,5 +1,5 @@
 {
-  "schema": "aerosym.refdata.propulsion.v1",
+  "schema": "aperture.refdata.propulsion.v1",
   "title": "Propulsion Brayton Cycle, Supersonic Inlet & BEMT Propeller Benchmarks",
   "inlet_mil_e_5008b": {
     "citation": "MIL-E-5008B Supersonic Inlet Total Pressure Recovery Schedule",

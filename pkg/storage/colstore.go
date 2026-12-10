@@ -12,7 +12,7 @@ import (
 	"io"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // Binary columnar magic identifiers (8 bytes each).

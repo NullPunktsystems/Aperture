@@ -4,15 +4,15 @@ import (
 	"context"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/fcs"
-	"github.com/cinderflaer/aerosym/pkg/flight"
-	"github.com/cinderflaer/aerosym/pkg/mass"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/mission"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/prop"
-	"github.com/cinderflaer/aerosym/pkg/structures"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/fcs"
+	"github.com/cinderflaer/aperture/pkg/flight"
+	"github.com/cinderflaer/aperture/pkg/mass"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/mission"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/prop"
+	"github.com/cinderflaer/aperture/pkg/structures"
 )
 
 func (lb *LiveBackend) handleEngineConfigure(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {

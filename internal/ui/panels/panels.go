@@ -1,5 +1,5 @@
 // Package panels implements all interactive engineering workbench panels for
-// AeroSym's 5 modern workspaces (Model, Analyze, Fly, Optimize, Export).
+// Aperture's 5 modern workspaces (Model, Analyze, Fly, Optimize, Export).
 package panels
 
 import (
@@ -19,17 +19,17 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/cinderflaer/aerosym/internal/ui/app"
-	"github.com/cinderflaer/aerosym/internal/ui/components"
-	"github.com/cinderflaer/aerosym/internal/ui/dock"
-	"github.com/cinderflaer/aerosym/internal/ui/schema"
-	"github.com/cinderflaer/aerosym/internal/ui/theme"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/render/camera"
-	"github.com/cinderflaer/aerosym/pkg/render/gpuvk"
-	"github.com/cinderflaer/aerosym/pkg/render/pick"
-	"github.com/cinderflaer/aerosym/pkg/render/swrast"
+	"github.com/cinderflaer/aperture/internal/ui/app"
+	"github.com/cinderflaer/aperture/internal/ui/components"
+	"github.com/cinderflaer/aperture/internal/ui/dock"
+	"github.com/cinderflaer/aperture/internal/ui/schema"
+	"github.com/cinderflaer/aperture/internal/ui/theme"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/render/camera"
+	"github.com/cinderflaer/aperture/pkg/render/gpuvk"
+	"github.com/cinderflaer/aperture/pkg/render/pick"
+	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
 
 // SchemaConsumer is implemented by schema-driven IDE dock panels so live

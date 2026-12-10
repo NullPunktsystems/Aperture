@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/aero"
 )
 
 func TestThinAirfoilInviscidTwoPi(t *testing.T) {

@@ -8,7 +8,7 @@ package mission
 import (
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/prop"
+	"github.com/cinderflaer/aperture/pkg/prop"
 )
 
 // AircraftPerfModel defines a lightweight drag-polar + thrust-callback performance model

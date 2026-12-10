@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/livery"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/render/camera"
-	"github.com/cinderflaer/aerosym/pkg/render/pick"
-	"github.com/cinderflaer/aerosym/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/livery"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/render/camera"
+	"github.com/cinderflaer/aperture/pkg/render/pick"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
 )
 
 func TestSmoothPerPixelPhongShadingWithinSingleTriangle(t *testing.T) {

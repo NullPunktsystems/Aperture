@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/internal/ui/theme"
-	"github.com/cinderflaer/aerosym/pkg/units"
+	"github.com/cinderflaer/aperture/internal/ui/theme"
+	"github.com/cinderflaer/aperture/pkg/units"
 )
 
 func TestThemeToggleAndUnits(t *testing.T) {

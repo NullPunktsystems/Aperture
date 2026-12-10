@@ -7,14 +7,14 @@ import (
 	"image/png"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/livery"
-	"github.com/cinderflaer/aerosym/pkg/materials"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
-	"github.com/cinderflaer/aerosym/pkg/refdata"
-	"github.com/cinderflaer/aerosym/pkg/render/camera"
-	"github.com/cinderflaer/aerosym/pkg/render/scene"
-	"github.com/cinderflaer/aerosym/pkg/render/swrast"
+	"github.com/cinderflaer/aperture/pkg/livery"
+	"github.com/cinderflaer/aperture/pkg/materials"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
+	"github.com/cinderflaer/aperture/pkg/refdata"
+	"github.com/cinderflaer/aperture/pkg/render/camera"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
 
 func makeSyntheticLogoPNG(t *testing.T) []byte {

@@ -118,15 +118,15 @@ func execOptsProp() map[string]any {
 }
 
 // ToolSchemaRegistry returns the complete, deterministically ordered registry of
-// all 88 AeroSym MCP tools with full JSON Schemas and SI x-unit annotations.
+// all 88 Aperture MCP tools with full JSON Schemas and SI x-unit annotations.
 func ToolSchemaRegistry() []ToolDescriptor {
 	reg := []ToolDescriptor{
 		// --- 1. Workspace & Revision Tools (6) ---
 		{
 			Name: "project_create", Category: "workspace", Risk: RiskMutate,
-			Description: "Create a new .aerosym project workspace from scratch or a validated reference aircraft template.",
+			Description: "Create a new .aperture project workspace from scratch or a validated reference aircraft template.",
 			InputSchema: objSchema([]string{"path", "name"}, map[string]any{
-				"path":           strProp("Target directory for the new .aerosym workspace"),
+				"path":           strProp("Target directory for the new .aperture workspace"),
 				"name":           strProp("Human-readable aircraft project name"),
 				"template":       enumProp([]string{"blank", "c172", "b747_100", "nasa_crm", "f16_tp1538", "hale_uav", "5thgen_stealth"}, "Reference aircraft template"),
 				"aircraft_class": enumProp([]string{"ga", "transport", "fighter", "uav", "supersonic_business", "experimental"}, "Aircraft classification"),
@@ -135,9 +135,9 @@ func ToolSchemaRegistry() []ToolDescriptor {
 		},
 		{
 			Name: "project_open", Category: "workspace", Risk: RiskRead,
-			Description: "Open an existing .aerosym project directory and load its active or pinned revision.",
+			Description: "Open an existing .aperture project directory and load its active or pinned revision.",
 			InputSchema: objSchema([]string{"path"}, map[string]any{
-				"path":        strProp("Path to .aerosym workspace directory"),
+				"path":        strProp("Path to .aperture workspace directory"),
 				"revision_id": strProp("Optional historical RevisionID to pin"),
 			}),
 		},
@@ -380,7 +380,7 @@ func ToolSchemaRegistry() []ToolDescriptor {
 		},
 		{
 			Name: "aero_build_database", Category: "aero", Risk: RiskCompute,
-			Description: "Build and cache a full aerosym.aerodb.v1 multi-dimensional lookup tensor and surrogate for 6-DOF simulation.",
+			Description: "Build and cache a full aperture.aerodb.v1 multi-dimensional lookup tensor and surrogate for 6-DOF simulation.",
 			InputSchema: objSchema([]string{"envelope"}, map[string]any{
 				"envelope":   map[string]any{"type": "object", "description": "Mach/alpha/beta/altitude grid specification"},
 				"fidelity":   enumProp([]string{"l0", "l2_vlm", "l3_panel", "hybrid_highspeed"}, "Solver fidelity"),
@@ -818,18 +818,18 @@ func ToolSchemaRegistry() []ToolDescriptor {
 		// --- 11. App-Debugging & Deep Introspection Tools (5) ---
 		{
 			Name: "ide_debug_state", Category: "debug", Risk: RiskRead,
-			Description: "Query live running AeroSym Gio IDE state over Unix socket IPC (mode, aircraft, revision, camera, FrameMetrics, open panels, runtime memory, goroutines, recent errors), falling back gracefully to headless state.",
+			Description: "Query live running Aperture Gio IDE state over Unix socket IPC (mode, aircraft, revision, camera, FrameMetrics, open panels, runtime memory, goroutines, recent errors), falling back gracefully to headless state.",
 			InputSchema: objSchema(nil, map[string]any{
-				"socket_path":           strProp("Optional explicit AeroSym IDE Unix socket path (auto-discovered if omitted)"),
+				"socket_path":           strProp("Optional explicit Aperture IDE Unix socket path (auto-discovered if omitted)"),
 				"include_runtime":       boolProp("Include Go runtime memory and goroutine telemetry (default true)"),
 				"include_recent_errors": boolProp("Include recent IDE error log entries (default true)"),
 			}),
 		},
 		{
 			Name: "ide_debug_control", Category: "debug", Risk: RiskMutate,
-			Description: "Drive the live running AeroSym Gio IDE over IPC (switch mode/aircraft, select component, set shading/camera preset, toggle theme/units/mach-cone/slice, trigger 6-DOF maneuver).",
+			Description: "Drive the live running Aperture Gio IDE over IPC (switch mode/aircraft, select component, set shading/camera preset, toggle theme/units/mach-cone/slice, trigger 6-DOF maneuver).",
 			InputSchema: objSchema(nil, map[string]any{
-				"socket_path":      strProp("Optional explicit AeroSym IDE Unix socket path"),
+				"socket_path":      strProp("Optional explicit Aperture IDE Unix socket path"),
 				"mode":             enumProp([]string{"cad", "aero", "struct", "flight", "blueprint", "mcp", "radar", "evo"}, "Target IDE workspace mode"),
 				"aircraft":         enumProp([]string{"c172", "b747", "f16", "hale", "5thgen"}, "Reference aircraft to load"),
 				"select_component": strProp("Component ID to select in the scene tree"),
@@ -844,9 +844,9 @@ func ToolSchemaRegistry() []ToolDescriptor {
 		},
 		{
 			Name: "ide_debug_screenshot", Category: "debug", Risk: RiskRead,
-			Description: "Capture a live PNG screenshot of the running AeroSym IDE viewport/window/sheet/plot over IPC (or headless software render fallback), returning multimodal image/png base64 and SHA-256 metadata.",
+			Description: "Capture a live PNG screenshot of the running Aperture IDE viewport/window/sheet/plot over IPC (or headless software render fallback), returning multimodal image/png base64 and SHA-256 metadata.",
 			InputSchema: objSchema(nil, map[string]any{
-				"socket_path":          strProp("Optional explicit AeroSym IDE Unix socket path"),
+				"socket_path":          strProp("Optional explicit Aperture IDE Unix socket path"),
 				"target":               enumProp([]string{"viewport", "window", "sheet", "plot"}, "Capture target (default viewport)"),
 				"view":                 enumProp([]string{"iso", "top", "front", "side", "3view_ortho"}, "Camera preset for headless fallback"),
 				"width_px":             intProp("Image width in pixels (default 640)"),
@@ -856,9 +856,9 @@ func ToolSchemaRegistry() []ToolDescriptor {
 		},
 		{
 			Name: "debug_physics_trace", Category: "debug", Risk: RiskCompute,
-			Description: "Run a deep diagnostic trace on any AeroSym physics/CAD/manufacturing subsystem, scanning outputs for NaN/Inf, checking mesh watertightness, Euler characteristic, solver residuals, condition numbers, and elapsed microseconds.",
+			Description: "Run a deep diagnostic trace on any Aperture physics/CAD/manufacturing subsystem, scanning outputs for NaN/Inf, checking mesh watertightness, Euler characteristic, solver residuals, condition numbers, and elapsed microseconds.",
 			InputSchema: objSchema([]string{"subsystem"}, map[string]any{
-				"subsystem":  enumProp([]string{"geom", "aero_l0", "aero_l1", "aero_l2", "aero_l3", "highspeed", "prop", "structures", "flight_6dof", "radar_rcs", "blueprint_dfm"}, "Target AeroSym subsystem to trace"),
+				"subsystem":  enumProp([]string{"geom", "aero_l0", "aero_l1", "aero_l2", "aero_l3", "highspeed", "prop", "structures", "flight_6dof", "radar_rcs", "blueprint_dfm"}, "Target Aperture subsystem to trace"),
 				"mach":       numProp("1", "Optional evaluation Mach number"),
 				"alpha_deg":  numProp("deg", "Optional evaluation angle of attack"),
 				"altitude_m": numProp("m", "Optional evaluation geometric altitude"),
@@ -1117,7 +1117,7 @@ func ToolSchemaRegistry() []ToolDescriptor {
 		// ── 3D Hardware Packaging, Propulsion Integration & X-Ray Cutaway ──
 		{
 			Name: "hardware_catalog", Category: "hardware", Risk: RiskRead,
-			Description: "List AeroSym's industrial 3D aerospace hardware catalog (turbofans, turboprops, electric motors, S-ducts, TVC nozzles, conformal/wingbox/drop fuel tanks, AESA radar, EOTS, ACES II cockpit, IWB, pylons, gear) with SI dimensions, dry/fuel mass, thrust, electrical, thermal, drag, and RCS parameters.",
+			Description: "List Aperture's industrial 3D aerospace hardware catalog (turbofans, turboprops, electric motors, S-ducts, TVC nozzles, conformal/wingbox/drop fuel tanks, AESA radar, EOTS, ACES II cockpit, IWB, pylons, gear) with SI dimensions, dry/fuel mass, thrust, electrical, thermal, drag, and RCS parameters.",
 			InputSchema: objSchema(nil, map[string]any{
 				"category": enumProp([]string{"engine", "inlet_nozzle", "fuel", "avionics", "cockpit", "weapons", "gear"}, "Optional hardware subsystem category filter"),
 			}),

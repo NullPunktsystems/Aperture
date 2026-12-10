@@ -14,9 +14,9 @@ import (
 	"time"
 )
 
-// Client is a thread-safe Go thin client for AeroSym's HTTP + SSE backend.
+// Client is a thread-safe Go thin client for Aperture's HTTP + SSE backend.
 // It speaks the exact same protocol to both an integrated singleplayer server
-// (127.0.0.1:<port>) and a remote company-hosted enterprise aerosym-server.
+// (127.0.0.1:<port>) and a remote company-hosted enterprise aperture-server.
 type Client struct {
 	baseURL      string
 	httpClient   *http.Client
@@ -27,7 +27,7 @@ type Client struct {
 	user  *User
 }
 
-// NewClient creates a new AeroSym Client targeting baseURL (e.g. "http://127.0.0.1:8443").
+// NewClient creates a new Aperture Client targeting baseURL (e.g. "http://127.0.0.1:8443").
 func NewClient(baseURL string) *Client {
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),

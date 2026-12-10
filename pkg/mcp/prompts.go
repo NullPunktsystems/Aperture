@@ -87,7 +87,7 @@ func renderPrompt(name string, args map[string]string) (*PromptGetResult, error)
 	switch name {
 	case "design-supersonic-fighter":
 		text := fmt.Sprintf(
-			"Execute the AeroSym Supersonic Fighter Design Workflow (M_max=%s, R_combat=%skm, Nz_sustained=%sg):\n"+
+			"Execute the Aperture Supersonic Fighter Design Workflow (M_max=%s, R_combat=%skm, Nz_sustained=%sg):\n"+
 				"1. Create/inspect baseline with `project_create(template='f16_tp1538')` or `wing_upsert` (slender delta + LERX + 4-6%% biconvex/6-series airfoil via `airfoil_generate`).\n"+
 				"2. Configure low-BPR afterburning turbofan (`engine_configure_cycle`, `engine_generate_deck`).\n"+
 				"3. Validate geometry & supersonic area rule (`geometry_validate`, `aero_supersonic_wave_drag`).\n"+
@@ -103,7 +103,7 @@ func renderPrompt(name string, args map[string]string) (*PromptGetResult, error)
 
 	case "design-transonic-airliner":
 		text := fmt.Sprintf(
-			"Execute the AeroSym Transonic Airliner Design Workflow (M_cruise=%s, Range=%skm, PAX=%s):\n"+
+			"Execute the Aperture Transonic Airliner Design Workflow (M_cruise=%s, Range=%skm, PAX=%s):\n"+
 				"1. Generate supercritical NASA SC(2) wing sections (`airfoil_generate`, `wing_upsert`) and high-BPR turbofan (`engine_configure_cycle`).\n"+
 				"2. Verify Korn M_dd > M_cruise + 0.02 (`aero_supersonic_wave_drag`) and build AeroDB (`aero_build_database`).\n"+
 				"3. Run `optimize_run(algorithm='ego_kriging')` minimizing mission fuel burn subject to FAR 25 takeoff BFL, OEI climb gradient, `structures.wingbox.min_mos >= 0.0`, and `structures.flutter.margin_ratio >= 1.15`.\n"+

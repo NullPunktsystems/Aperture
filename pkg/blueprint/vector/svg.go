@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
 )
 
 // ExportSVG renders a SheetDocument to a millimeter-scaled layered SVG 1.1 document.
@@ -17,7 +17,7 @@ func ExportSVG(doc *SheetDocument) ([]byte, error) {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, `<?xml version="1.0" encoding="UTF-8"?>`+"\n")
 	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%.2fmm" height="%.2fmm" viewBox="0 0 %.3f %.3f">`+"\n", w, h, w, h)
-	fmt.Fprintf(&b, `<metadata><aerosym sheet="%s" rev="%s" prov="%s"/></metadata>`+"\n",
+	fmt.Fprintf(&b, `<metadata><aperture sheet="%s" rev="%s" prov="%s"/></metadata>`+"\n",
 		xmlEscape(doc.SheetID), xmlEscape(doc.TitleBlock.RevisionID), xmlEscape(doc.TitleBlock.ProvenanceHash))
 	fmt.Fprintf(&b, `<rect x="0" y="0" width="%.3f" height="%.3f" fill="#FFFFFF"/>`+"\n", w, h)
 

@@ -4,9 +4,9 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/aero"
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
 func TestExactObliqueShockAndPrandtlMeyer(t *testing.T) {

@@ -3,7 +3,7 @@ package model
 import (
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
 func sampleAircraft() *AircraftModel {

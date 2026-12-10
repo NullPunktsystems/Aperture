@@ -6,9 +6,9 @@ import (
 	"math"
 	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/model"
-	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
-	"github.com/cinderflaer/aerosym/pkg/refdata"
+	"github.com/cinderflaer/aperture/pkg/model"
+	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
+	"github.com/cinderflaer/aperture/pkg/refdata"
 )
 
 // builtinRefTemplates lists the canonical reference aircraft seeded in

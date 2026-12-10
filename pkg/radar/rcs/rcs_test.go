@@ -5,9 +5,9 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/radar/ram"
+	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/radar/ram"
 )
 
 // buildSquarePlateYZ builds a flat square plate of side a in the Y-Z plane (x=0),

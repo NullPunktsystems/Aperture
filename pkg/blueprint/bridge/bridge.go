@@ -1,4 +1,4 @@
-// Package bridge wires AeroSym's real geometry kernel (pkg/geom), structural
+// Package bridge wires Aperture's real geometry kernel (pkg/geom), structural
 // wingbox sizing engine (pkg/structures), and mass/inertia engine (pkg/mass)
 // directly into pkg/blueprint to produce fully coupled MIL-DTL-31000B TDPs.
 package bridge
@@ -9,17 +9,17 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/blueprint"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/bom"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/dfm"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/tdp"
-	"github.com/cinderflaer/aerosym/pkg/geom/component"
-	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
-	"github.com/cinderflaer/aerosym/pkg/geom/nurbs"
-	"github.com/cinderflaer/aerosym/pkg/mass"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/structures"
+	"github.com/cinderflaer/aperture/pkg/blueprint"
+	"github.com/cinderflaer/aperture/pkg/blueprint/bom"
+	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
+	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/blueprint/tdp"
+	"github.com/cinderflaer/aperture/pkg/geom/component"
+	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/geom/nurbs"
+	"github.com/cinderflaer/aperture/pkg/mass"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/structures"
 )
 
 // ExportOptions configures coupled geometry + structures + mass -> TDP export.

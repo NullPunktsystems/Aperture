@@ -1,4 +1,4 @@
-// Package iwb implements AeroSym's Internal Weapons Bay (IWB) & Military Stores
+// Package iwb implements Aperture's Internal Weapons Bay (IWB) & Military Stores
 // Packaging engine:
 //   - Canonical military ordnance library (AIM-120D, AIM-260, AIM-9X, Meteor, GBU-39 SDB, GBU-31 JDAM, AGM-158 JASSM)
 //   - 3D bay volumetric clearance & ejection-rail fit validation against fuselage mold line
@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // OrdnanceSpec defines the physical, inertial, aerodynamic, and RCS properties of a military store.
@@ -27,7 +27,7 @@ type OrdnanceSpec struct {
 	ExternalRCSM2 float64 `json:"external_rcs_m2"`  // External carriage frontal X-band RCS contribution [m^2] incl. pylon/fins
 }
 
-// OrdnanceLibrary returns AeroSym's canonical military ordnance catalog.
+// OrdnanceLibrary returns Aperture's canonical military ordnance catalog.
 func OrdnanceLibrary() map[string]OrdnanceSpec {
 	return map[string]OrdnanceSpec{
 		"AIM-120D": {

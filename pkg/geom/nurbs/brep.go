@@ -1,6 +1,6 @@
 package nurbs
 
-import "github.com/cinderflaer/aerosym/pkg/math3d"
+import "github.com/cinderflaer/aperture/pkg/math3d"
 
 // EdgeCurve defines a 3D B-Rep boundary or intersection curve and its 2D (u,v) p-curve.
 type EdgeCurve struct {

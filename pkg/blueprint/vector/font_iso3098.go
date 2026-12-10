@@ -4,7 +4,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
 // strokeGlyph defines a single ISO-3098-B uppercase/numeric/symbol technical

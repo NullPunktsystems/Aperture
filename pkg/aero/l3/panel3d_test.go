@@ -5,8 +5,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/aero"
-	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/geom/mesh"
 )
 
 func TestSphereAnalyticalCpDistribution(t *testing.T) {

@@ -5,8 +5,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/aero/db"
-	"github.com/cinderflaer/aerosym/pkg/refdata"
+	"github.com/cinderflaer/aperture/pkg/aero/db"
+	"github.com/cinderflaer/aperture/pkg/refdata"
 )
 
 func TestRef1C172EndToEndAeroPipeline(t *testing.T) {

@@ -5,9 +5,9 @@ import (
 	"math"
 	"sort"
 
-	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // EdgeAlignBin groups planform leading/trailing edge segments within +/- 3 deg of AngleDeg.

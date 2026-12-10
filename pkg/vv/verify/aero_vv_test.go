@@ -6,17 +6,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/aero"
-	"github.com/cinderflaer/aerosym/pkg/aero/db"
-	"github.com/cinderflaer/aerosym/pkg/aero/highspeed"
-	"github.com/cinderflaer/aerosym/pkg/aero/l1"
-	"github.com/cinderflaer/aerosym/pkg/aero/l2"
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/geom/airfoil"
-	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/refdata"
-	"github.com/cinderflaer/aerosym/pkg/vv"
+	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/aero/db"
+	"github.com/cinderflaer/aperture/pkg/aero/highspeed"
+	"github.com/cinderflaer/aperture/pkg/aero/l1"
+	"github.com/cinderflaer/aperture/pkg/aero/l2"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/geom/airfoil"
+	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/refdata"
+	"github.com/cinderflaer/aperture/pkg/vv"
 )
 
 func TestVV_ISA1976AndTurbulence(t *testing.T) {

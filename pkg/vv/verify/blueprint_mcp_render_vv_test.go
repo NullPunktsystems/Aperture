@@ -10,16 +10,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/blueprint"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/dfm"
-	"github.com/cinderflaer/aerosym/pkg/mcp"
-	"github.com/cinderflaer/aerosym/pkg/mdao"
-	"github.com/cinderflaer/aerosym/pkg/plot"
-	"github.com/cinderflaer/aerosym/pkg/refdata"
-	"github.com/cinderflaer/aerosym/pkg/render"
-	"github.com/cinderflaer/aerosym/pkg/render/scene"
-	"github.com/cinderflaer/aerosym/pkg/render/swrast"
-	"github.com/cinderflaer/aerosym/pkg/vv/visual"
+	"github.com/cinderflaer/aperture/pkg/blueprint"
+	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
+	"github.com/cinderflaer/aperture/pkg/mcp"
+	"github.com/cinderflaer/aperture/pkg/mdao"
+	"github.com/cinderflaer/aperture/pkg/plot"
+	"github.com/cinderflaer/aperture/pkg/refdata"
+	"github.com/cinderflaer/aperture/pkg/render"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/render/swrast"
+	"github.com/cinderflaer/aperture/pkg/vv/visual"
 )
 
 func TestVV_HeadlessRenderAndPlotDeterminism(t *testing.T) {

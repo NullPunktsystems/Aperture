@@ -30,7 +30,7 @@ func CompileShaderSPIRV(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("compute: glslc not found in PATH: %w", err)
 	}
-	tmpDir, err := os.MkdirTemp("", "aerosym-vk-*")
+	tmpDir, err := os.MkdirTemp("", "aperture-vk-*")
 	if err != nil {
 		return nil, err
 	}

@@ -5,8 +5,8 @@ package gpuvk
 import (
 	"image"
 
-	"github.com/cinderflaer/aerosym/pkg/render/scene"
-	"github.com/cinderflaer/aerosym/pkg/render/swrast"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
 
 // Renderer is a stub when built without Linux CGo support (e.g. CGO_ENABLED=0).

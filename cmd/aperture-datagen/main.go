@@ -1,9 +1,9 @@
-// Command aerosym-datagen generates clean, parallel exact-physics CSV/JSONL
-// datasets for training AeroSym's pretrained Colab L4 ResNet-MLP neural surrogates.
+// Command aperture-datagen generates clean, parallel exact-physics CSV/JSONL
+// datasets for training Aperture's pretrained Colab L4 ResNet-MLP neural surrogates.
 //
 // Usage:
-//   aerosym-datagen --task=airfoil --samples=12000 --out=airfoil_data.csv
-//   aerosym-datagen --task=fighter_wing --samples=8000 --out=fighter_wing_data.csv
+//   aperture-datagen --task=airfoil --samples=12000 --out=airfoil_data.csv
+//   aperture-datagen --task=fighter_wing --samples=8000 --out=fighter_wing_data.csv
 package main
 
 import (
@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/evo/datagen"
+	"github.com/cinderflaer/aperture/pkg/evo/datagen"
 )
 
 func main() {
@@ -32,13 +32,13 @@ func main() {
 	} else {
 		if dir := filepath.Dir(*outPath); dir != "" && dir != "." {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
-				fmt.Fprintf(os.Stderr, "aerosym-datagen: mkdir %s: %v\n", dir, err)
+				fmt.Fprintf(os.Stderr, "aperture-datagen: mkdir %s: %v\n", dir, err)
 				os.Exit(1)
 			}
 		}
 		f, err := os.Create(*outPath)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "aerosym-datagen: create %s: %v\n", *outPath, err)
+			fmt.Fprintf(os.Stderr, "aperture-datagen: create %s: %v\n", *outPath, err)
 			os.Exit(1)
 		}
 		defer f.Close()
@@ -57,13 +57,13 @@ func main() {
 	case "fighter_wing":
 		n, err = datagen.GenerateFighterWingStealthDataset(ctx, *samples, *seed, *workers, *format, out)
 	default:
-		fmt.Fprintf(os.Stderr, "aerosym-datagen: unknown task %q (expected airfoil or fighter_wing)\n", *task)
+		fmt.Fprintf(os.Stderr, "aperture-datagen: unknown task %q (expected airfoil or fighter_wing)\n", *task)
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "aerosym-datagen: %v\n", err)
+		fmt.Fprintf(os.Stderr, "aperture-datagen: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Fprintf(os.Stderr, "aerosym-datagen: task=%s wrote %d/%d clean samples (%s) in %v\n",
+	fmt.Fprintf(os.Stderr, "aperture-datagen: task=%s wrote %d/%d clean samples (%s) in %v\n",
 		*task, n, *samples, *format, time.Since(t0).Round(time.Millisecond))
 }

@@ -9,16 +9,16 @@ import (
 	"math"
 	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/blueprint/composite"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/flatpattern"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/hlr"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/layout"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/vector"
-	"github.com/cinderflaer/aerosym/pkg/livery"
-	"github.com/cinderflaer/aerosym/pkg/materials"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/blueprint/composite"
+	"github.com/cinderflaer/aperture/pkg/blueprint/flatpattern"
+	"github.com/cinderflaer/aperture/pkg/blueprint/hlr"
+	"github.com/cinderflaer/aperture/pkg/blueprint/layout"
+	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/blueprint/vector"
+	"github.com/cinderflaer/aperture/pkg/livery"
+	"github.com/cinderflaer/aperture/pkg/materials"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // Config controls drawing format, units, projection, and provenance stamping.
@@ -203,7 +203,7 @@ func GenerateAllSets(m *model.AircraftModel, cfg Config, flatParts []flatpattern
 
 	baseTB := func(set int, title, ata string) standards.TitleBlockData {
 		return standards.TitleBlockData{
-			Organization:   "AEROSYM AEROSPACE",
+			Organization:   "APERTURE AEROSPACE",
 			CageCode:       nonEmpty(m.Manufacturing.CageCode, "0A3R0"),
 			DrawingTitle:   title,
 			DrawingNumber:  fmt.Sprintf("%s-%s-%02d-001", prefix, ata, set),
@@ -514,7 +514,7 @@ func buildSet8ExteriorLivery(m *model.AircraftModel, scene hlr.Scene3D, cfg Conf
 	curY := y1 - 28.0
 	headerLines := []string{
 		fmt.Sprintf("LIVERY SCHEME: %s (%s)", strings.ToUpper(liv.Name), strings.ToUpper(liv.BaseScheme)),
-		fmt.Sprintf("TAIL NUMBER: %s   UNIT/OPERATOR: %s", nonEmpty(liv.TailNumber, "TBD"), nonEmpty(liv.AirlineOrSquadron, "AEROSYM")),
+		fmt.Sprintf("TAIL NUMBER: %s   UNIT/OPERATOR: %s", nonEmpty(liv.TailNumber, "TBD"), nonEmpty(liv.AirlineOrSquadron, "APERTURE")),
 		"FINISH STD: MIL-PRF-85285 TOPCOAT OVER MIL-PRF-23377 PRIMER; COLOR PER AMS-STD-595.",
 		"RAM ZONES: NOSE RADOME FS 0-13% QUARTZ DIELECTRIC | CANOPY FS 18-36% ITO GOLD | AFT DECK FS 88-100% TI-6AL-4V.",
 	}

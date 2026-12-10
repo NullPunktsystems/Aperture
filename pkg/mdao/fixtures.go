@@ -4,8 +4,8 @@ import (
 	"context"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // Ref1WingOptSmoke builds the deterministic V&V smoke-test optimization fixture

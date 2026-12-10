@@ -8,8 +8,8 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
-	"github.com/cinderflaer/aerosym/internal/ui/dock"
-	"github.com/cinderflaer/aerosym/internal/ui/theme"
+	"github.com/cinderflaer/aperture/internal/ui/dock"
+	"github.com/cinderflaer/aperture/internal/ui/theme"
 )
 
 type stubPanel struct {

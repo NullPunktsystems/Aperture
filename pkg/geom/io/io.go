@@ -12,18 +12,18 @@ import (
 	stdIO "io"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/geom/component"
-	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/units"
+	"github.com/cinderflaer/aperture/pkg/geom/component"
+	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/units"
 )
 
 // WriteSTLBinary writes a PanelMesh as an IEEE-754 little-endian binary STL file.
 func WriteSTLBinary(w stdIO.Writer, m *mesh.PanelMesh, headerText string) error {
 	var hdr [80]byte
 	if headerText == "" {
-		headerText = "AeroSym Binary STL (SI meters, CAD frame)"
+		headerText = "Aperture Binary STL (SI meters, CAD frame)"
 	}
 	copy(hdr[:], headerText)
 	if _, err := w.Write(hdr[:]); err != nil {
@@ -74,7 +74,7 @@ func WriteSTLBinary(w stdIO.Writer, m *mesh.PanelMesh, headerText string) error 
 // WriteSTLAscii writes a PanelMesh in human-readable ASCII STL format.
 func WriteSTLAscii(w stdIO.Writer, m *mesh.PanelMesh, solidName string) error {
 	if solidName == "" {
-		solidName = "aerosym_solid"
+		solidName = "aperture_solid"
 	}
 	if _, err := fmt.Fprintf(w, "solid %s\n", solidName); err != nil {
 		return err
@@ -102,9 +102,9 @@ func WriteSTLAscii(w stdIO.Writer, m *mesh.PanelMesh, solidName string) error {
 // WriteOBJ writes a PanelMesh as a Wavefront OBJ file preserving quads and triangles.
 func WriteOBJ(w stdIO.Writer, m *mesh.PanelMesh, groupName string) error {
 	if groupName == "" {
-		groupName = "aerosym_mesh"
+		groupName = "aperture_mesh"
 	}
-	if _, err := fmt.Fprintf(w, "# AeroSym OBJ Export (SI meters, CAD frame)\ng %s\n", groupName); err != nil {
+	if _, err := fmt.Fprintf(w, "# Aperture OBJ Export (SI meters, CAD frame)\ng %s\n", groupName); err != nil {
 		return err
 	}
 	for _, v := range m.Vertices {
@@ -129,7 +129,7 @@ func WriteOBJ(w stdIO.Writer, m *mesh.PanelMesh, groupName string) error {
 // WriteGLTF2 writes a self-contained glTF 2.0 JSON file with embedded base64 position/normal/index buffers.
 func WriteGLTF2(w stdIO.Writer, m *mesh.PanelMesh, name string) error {
 	if name == "" {
-		name = "AeroSymAircraft"
+		name = "ApertureAircraft"
 	}
 	rb := m.ToRenderBuffers()
 
@@ -160,7 +160,7 @@ func WriteGLTF2(w stdIO.Writer, m *mesh.PanelMesh, name string) error {
 
 	uri := "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString(bin.Bytes())
 	doc := map[string]any{
-		"asset": map[string]any{"version": "2.0", "generator": "AeroSym pkg/geom/io"},
+		"asset": map[string]any{"version": "2.0", "generator": "Aperture pkg/geom/io"},
 		"scene": 0,
 		"scenes": []map[string]any{{"nodes": []int{0}}},
 		"nodes":  []map[string]any{{"name": name, "mesh": 0}},

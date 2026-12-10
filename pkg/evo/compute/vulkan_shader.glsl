@@ -1,6 +1,6 @@
 #version 450
 
-// AeroSym GPU Compute Kernel (Vulkan 1.3 / GLSL 450, Wave64 / 2xWarp32)
+// Aperture GPU Compute Kernel (Vulkan 1.3 / GLSL 450, Wave64 / 2xWarp32)
 // Supports:
 //   mode == 0: Batched Kulfan CST airfoil & swept wing-panel fitness evaluation
 //   mode == 1: SIMP 2D Q4 finite-element matrix-vector product (K(rho) * u) for GPU PCG

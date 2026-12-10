@@ -1,4 +1,4 @@
-// Package report generates machine-readable JSON (aerosym.vv.report.v1) and
+// Package report generates machine-readable JSON (aperture.vv.report.v1) and
 // publication-ready Markdown NASA-STD-7009B V&V Certification Dossiers.
 package report
 
@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/vv"
+	"github.com/cinderflaer/aperture/pkg/vv"
 )
 
 // RenderJSON serializes a SuiteReport into deterministic indented JSON.
@@ -23,7 +23,7 @@ func RenderJSON(rep vv.SuiteReport) ([]byte, error) {
 // RenderMarkdown renders a NASA-STD-7009B & AIAA G-077-1998 V&V Certification Dossier.
 func RenderMarkdown(rep vv.SuiteReport) string {
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "# AeroSym V&V Certification Dossier: %s\n\n", rep.SuiteName)
+	fmt.Fprintf(&b, "# Aperture V&V Certification Dossier: %s\n\n", rep.SuiteName)
 	fmt.Fprintf(&b, "- **Schema:** `%s`\n", rep.Schema)
 	fmt.Fprintf(&b, "- **Generated (UTC):** `%s`\n", rep.GeneratedUTC)
 	fmt.Fprintf(&b, "- **Overall Verdict:** **%s** (`%d` passed, `%d` warned, `%d` failed of `%d` cases)\n\n",

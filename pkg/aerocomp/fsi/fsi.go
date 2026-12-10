@@ -1,4 +1,4 @@
-// Package fsi implements AeroSym's Two-Way Static Aeroelastic Fluid-Structure
+// Package fsi implements Aperture's Two-Way Static Aeroelastic Fluid-Structure
 // Interaction (FSI) solver (Siemens Nastran/Flightstream & Ansys FSI parity):
 //   - Iterative coupled loop between pkg/aero/l2 3D VLM spanloads and a swept
 //     cantilevered Euler-Bernoulli / Saint-Venant wingbox beam (EI(y), GJ(y))
@@ -15,11 +15,11 @@ import (
 	"math"
 	"sort"
 
-	"github.com/cinderflaer/aerosym/pkg/aero"
-	"github.com/cinderflaer/aerosym/pkg/aero/l2"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/structures"
+	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/aero/l2"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/structures"
 )
 
 // StationStiffness defines structural bending and torsional stiffness at one

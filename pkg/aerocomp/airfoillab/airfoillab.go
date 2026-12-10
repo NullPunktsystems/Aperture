@@ -1,4 +1,4 @@
-// Package airfoillab implements AeroSym's flow5 / XFLR5 Multi-Airfoil Polar Lab
+// Package airfoillab implements Aperture's flow5 / XFLR5 Multi-Airfoil Polar Lab
 // and VSPAERO Actuator-Disk Propwash engine:
 //   - CompareAirfoils: concurrent multi-airfoil, multi-Reynolds viscous polar sweeps
 //     via pkg/aero/l1 extracting (L/D)_max, Cl_max, Cd_min, laminar bucket width,
@@ -16,12 +16,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/cinderflaer/aerosym/pkg/aero"
-	"github.com/cinderflaer/aerosym/pkg/aero/l1"
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/geom/airfoil"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/aero/l1"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/geom/airfoil"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // PolarPoint holds aerodynamic, transition, and surface pressure outputs at one AoA.

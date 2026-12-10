@@ -1,4 +1,4 @@
-// Package gpuvk provides AeroSym's pure Hardware Vulkan (1.2/1.3/1.4 + 4x MSAA)
+// Package gpuvk provides Aperture's pure Hardware Vulkan (1.2/1.3/1.4 + 4x MSAA)
 // offscreen 3D CAD/CAE viewport renderer with embedded SPIR-V shaders and zero
 // external Go dependencies.
 package gpuvk
@@ -10,13 +10,13 @@ import (
 	"math"
 	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/livery"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/render/camera"
-	"github.com/cinderflaer/aerosym/pkg/render/colormap"
-	"github.com/cinderflaer/aerosym/pkg/render/pick"
-	"github.com/cinderflaer/aerosym/pkg/render/scene"
-	"github.com/cinderflaer/aerosym/pkg/render/swrast"
+	"github.com/cinderflaer/aperture/pkg/livery"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/render/camera"
+	"github.com/cinderflaer/aperture/pkg/render/colormap"
+	"github.com/cinderflaer/aperture/pkg/render/pick"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
 
 // ErrUnavailable is returned when hardware Vulkan rendering is not available on

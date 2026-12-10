@@ -1,4 +1,4 @@
-// Command aerosym-server runs AeroSym's standalone CGO_ENABLED=0 enterprise
+// Command aperture-server runs Aperture's standalone CGO_ENABLED=0 enterprise
 // multi-user HTTP + SSE aerospace engineering backend server.
 package main
 
@@ -14,12 +14,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/server"
+	"github.com/cinderflaer/aperture/pkg/server"
 )
 
 func main() {
 	listenAddr := flag.String("listen", ":8443", "TCP listen address (e.g. :8443 or 127.0.0.1:8080)")
-	dataDir := flag.String("data", "./aerosym-data", "Persistent directory for .aerosym project workspaces")
+	dataDir := flag.String("data", "./aperture-data", "Persistent directory for .aperture project workspaces")
 	devUsers := flag.String("dev-users", "", "Comma-separated user specs user:pass:role (e.g. alice:pass:lead,bob:pass:engineer)")
 	seedRefs := flag.Bool("seed-refs", true, "Seed built-in reference aircraft (c172, b747, f16, hale, 5thgen)")
 	tlsCert := flag.String("tls-cert", "", "Optional TLS certificate PEM path")
@@ -28,13 +28,13 @@ func main() {
 	flag.Parse()
 
 	if *showVersion {
-		fmt.Printf("aerosym-server %s (%s/%s, %s)\n", server.ServerVersion, runtime.GOOS, runtime.GOARCH, runtime.Version())
+		fmt.Printf("aperture-server %s (%s/%s, %s)\n", server.ServerVersion, runtime.GOOS, runtime.GOARCH, runtime.Version())
 		return
 	}
 
 	users, err := parseDevUsers(*devUsers)
 	if err != nil {
-		log.Fatalf("aerosym-server: invalid --dev-users: %v", err)
+		log.Fatalf("aperture-server: invalid --dev-users: %v", err)
 	}
 
 	srv, err := server.New(server.Config{
@@ -45,7 +45,7 @@ func main() {
 		Integrated: false,
 	})
 	if err != nil {
-		log.Fatalf("aerosym-server: init failed: %v", err)
+		log.Fatalf("aperture-server: init failed: %v", err)
 	}
 
 	sigCh := make(chan os.Signal, 1)
@@ -53,23 +53,23 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("aerosym-server %s listening on %s (data=%s, users=%d, seed-refs=%v)",
+		log.Printf("aperture-server %s listening on %s (data=%s, users=%d, seed-refs=%v)",
 			server.ServerVersion, *listenAddr, *dataDir, len(users), *seedRefs)
 		errCh <- srv.ListenAndServeTLS(*tlsCert, *tlsKey)
 	}()
 
 	select {
 	case sig := <-sigCh:
-		log.Printf("aerosym-server: received %s, shutting down...", sig)
+		log.Printf("aperture-server: received %s, shutting down...", sig)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = ctx
 		if err := srv.Close(); err != nil {
-			log.Printf("aerosym-server: shutdown error: %v", err)
+			log.Printf("aperture-server: shutdown error: %v", err)
 		}
 	case err := <-errCh:
 		if err != nil {
-			log.Fatalf("aerosym-server: serve error: %v", err)
+			log.Fatalf("aperture-server: serve error: %v", err)
 		}
 	}
 }

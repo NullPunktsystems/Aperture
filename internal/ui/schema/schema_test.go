@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/internal/ui/schema"
+	"github.com/cinderflaer/aperture/internal/ui/schema"
 )
 
 func TestLoadDefaultAndValidate(t *testing.T) {
@@ -99,12 +99,12 @@ func TestEnvOverrideAndMissingExplicitError(t *testing.T) {
 	if err := os.WriteFile(envPath, []byte(`{"workspaces":{"docks":{"show_left":true,"show_bottom":true,"show_right":false}}}`), 0o644); err != nil {
 		t.Fatalf("write env override: %v", err)
 	}
-	t.Setenv("AEROSYM_UI_SCHEMA", envPath)
+	t.Setenv("APERTURE_UI_SCHEMA", envPath)
 	s, err := schema.LoadWithOverride("")
 	if err != nil {
 		t.Fatalf("LoadWithOverride with env failed: %v", err)
 	}
 	if s.Workspaces.Docks.ShowRight {
-		t.Fatalf("expected ShowRight=false from $AEROSYM_UI_SCHEMA")
+		t.Fatalf("expected ShowRight=false from $APERTURE_UI_SCHEMA")
 	}
 }

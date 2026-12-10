@@ -3,9 +3,9 @@ package engagement
 import (
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/radar/aesa"
-	"github.com/cinderflaer/aerosym/pkg/radar/ir"
-	"github.com/cinderflaer/aerosym/pkg/radar/rcs"
+	"github.com/cinderflaer/aperture/pkg/radar/aesa"
+	"github.com/cinderflaer/aperture/pkg/radar/ir"
+	"github.com/cinderflaer/aperture/pkg/radar/rcs"
 )
 
 func TestBVRFirstLookAndBurnThrough(t *testing.T) {

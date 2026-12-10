@@ -1,7 +1,7 @@
-// Package isar implements AeroSym's Ansys HFSS SBR+-Class 2D Range-Doppler
+// Package isar implements Aperture's Ansys HFSS SBR+-Class 2D Range-Doppler
 // ISAR (Inverse Synthetic Aperture Radar) Scatterer Imaging engine:
 //   - Synthesizes coherent complex monostatic radar returns S(f_m, phi_n)
-//     directly from AeroSym's pkg/radar/rcs BVH using Gordon Physical Optics (PO),
+//     directly from Aperture's pkg/radar/rcs BVH using Gordon Physical Optics (PO),
 //     multi-bounce Shooting-and-Bouncing Rays (SBR), and Ufimtsev PTD diffraction
 //     over a synthetic frequency bandwidth Delta_f and aspect aperture Delta_phi
 //   - 2D coherent Hann-windowed Fourier / Range-Doppler focusing (pure-Go FFT)
@@ -20,9 +20,9 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/radar/ram"
-	"github.com/cinderflaer/aerosym/pkg/radar/rcs"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/radar/ram"
+	"github.com/cinderflaer/aperture/pkg/radar/rcs"
 )
 
 const speedOfLight = 299792458.0
@@ -145,7 +145,7 @@ func isarFrame(azRad, elRad float64) (k0, uDown, uCross math3d.Vec3, cosEl float
 	return k0, uDown, uCross, cosEl
 }
 
-// Synthesize generates a 2D Range-Doppler ISAR image directly from an AeroSym rcs.Solver
+// Synthesize generates a 2D Range-Doppler ISAR image directly from an Aperture rcs.Solver
 // by coherently evaluating PO + SBR + PTD returns across the synthetic (frequency, aspect) grid.
 func Synthesize(ctx context.Context, solver *rcs.Solver, cfg Config) (*Image, error) {
 	if solver == nil || solver.BVH == nil || len(solver.BVH.Tris) == 0 {

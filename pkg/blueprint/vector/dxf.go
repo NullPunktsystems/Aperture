@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
 )
 
 // ExportDXF renders a SheetDocument to deterministic AutoCAD R2018 (AC1032)

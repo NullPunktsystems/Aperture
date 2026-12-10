@@ -1,4 +1,4 @@
-// Package flight implements AeroSym's rotating WGS-84 6-DOF nonlinear flight
+// Package flight implements Aperture's rotating WGS-84 6-DOF nonlinear flight
 // dynamics kernel, multi-dimensional Levenberg-Marquardt trim solver, 12-state
 // Jacobian linearization, eigenmode & MIL-STD-1797A / FAR 25 flying qualities
 // evaluation, lock-free SPSC TelemetryRing, and deterministic Monte Carlo runner.
@@ -7,10 +7,10 @@ package flight
 import (
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/coord"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/prop"
+	"github.com/cinderflaer/aperture/pkg/coord"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/prop"
 )
 
 // AtmoState mirrors pkg/atmo.AtmoState so pkg/flight compiles cleanly without waiting on pkg/aero.

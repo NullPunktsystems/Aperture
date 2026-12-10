@@ -5,8 +5,8 @@ package pick
 import (
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
 )
 
 const (

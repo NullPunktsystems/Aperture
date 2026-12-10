@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 const deg2Rad = math.Pi / 180.0
@@ -28,7 +28,7 @@ func Ref1C172() (*model.AircraftModel, error) {
 			ID:             "ref1_ga_c172_navion",
 			Name:           "Ref-1: General Aviation (Cessna 172 / Navion)",
 			Classification: "ga",
-			Author:         "AeroSym V&V Reference Library",
+			Author:         "Aperture V&V Reference Library",
 			Description:    "Validated FAR Part 23 General Aviation baseline aligned with Roskam/Nelson Appendix B.",
 			Tags:           []string{"reference", "ga", "far23", "subsonic"},
 		},
@@ -150,7 +150,7 @@ func Ref2B747() (*model.AircraftModel, error) {
 			ID:             "ref2_airliner_b747_crm",
 			Name:           "Ref-2: Transonic Airliner (Boeing 747-100 / NASA CRM)",
 			Classification: "airliner",
-			Author:         "AeroSym V&V Reference Library",
+			Author:         "Aperture V&V Reference Library",
 			Description:    "Validated FAR Part 25 transonic widebody aligned with Heffley & Jewell NASA CR-2144.",
 			Tags:           []string{"reference", "airliner", "far25", "transonic"},
 		},
@@ -283,7 +283,7 @@ func Ref3F16() (*model.AircraftModel, error) {
 			ID:             "ref3_fighter_f16_tp1538",
 			Name:           "Ref-3: Supersonic Fighter (F-16 NASA TP-1538)",
 			Classification: "fighter",
-			Author:         "AeroSym V&V Reference Library",
+			Author:         "Aperture V&V Reference Library",
 			Description:    "Validated MIL-STD-1797A Class IV RSS supersonic fighter with LERX and FBW pitch-rate/alpha-limiter CAS.",
 			Tags:           []string{"reference", "fighter", "supersonic", "rss", "fbw"},
 		},
@@ -428,7 +428,7 @@ func Ref4HALE() (*model.AircraftModel, error) {
 			ID:             "ref4_hale_uav",
 			Name:           "Ref-4: High-Aspect-Ratio HALE UAV",
 			Classification: "uav",
-			Author:         "AeroSym V&V Reference Library",
+			Author:         "Aperture V&V Reference Library",
 			Description:    "High-AR=22 low-Reynolds composite HALE UAV for laminar separation bubble & p-k flutter screening.",
 			Tags:           []string{"reference", "uav", "hale", "low-re", "aeroelastic"},
 		},

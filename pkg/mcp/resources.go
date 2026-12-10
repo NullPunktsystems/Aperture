@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // ResourceDescriptor describes a concrete MCP resource.
@@ -32,41 +32,41 @@ type ResourceContent struct {
 	Blob     string `json:"blob,omitempty"`
 }
 
-// StaticResources returns the built-in static aerosym:// resource list.
+// StaticResources returns the built-in static aperture:// resource list.
 func StaticResources() []ResourceDescriptor {
 	return []ResourceDescriptor{
-		{URI: "aerosym://project/model", Name: "Active Aircraft Model", Description: "Canonical JSON of active AircraftModel at HEAD RevisionID", MimeType: "application/json"},
-		{URI: "aerosym://project/mass", Name: "Project Mass & CG", Description: "Current mass breakdown, 3D CG, and inertia tensor", MimeType: "application/json"},
-		{URI: "aerosym://project/revisions", Name: "Revision History", Description: "Immutable revision DAG and named snapshots", MimeType: "application/json"},
-		{URI: "aerosym://standards/mil-std-1797a", Name: "MIL-STD-1797A Criteria", Description: "Machine-readable Level 1/2/3 flying qualities criteria tables", MimeType: "application/json"},
-		{URI: "aerosym://standards/far-25", Name: "FAR Part 25 Criteria", Description: "FAR 25 V-n gust/maneuver, OEI climb, and flutter margin rules", MimeType: "application/json"},
-		{URI: "aerosym://library/airfoils", Name: "Airfoil Library", Description: "Validated built-in airfoil catalog (NACA, SC(2), biconvex)", MimeType: "application/json"},
-		{URI: "aerosym://library/reference-aircraft", Name: "Reference Aircraft Library", Description: "Validated V&V reference aircraft (C172, B747-100, F-16 TP-1538, HALE UAV)", MimeType: "application/json"},
+		{URI: "aperture://project/model", Name: "Active Aircraft Model", Description: "Canonical JSON of active AircraftModel at HEAD RevisionID", MimeType: "application/json"},
+		{URI: "aperture://project/mass", Name: "Project Mass & CG", Description: "Current mass breakdown, 3D CG, and inertia tensor", MimeType: "application/json"},
+		{URI: "aperture://project/revisions", Name: "Revision History", Description: "Immutable revision DAG and named snapshots", MimeType: "application/json"},
+		{URI: "aperture://standards/mil-std-1797a", Name: "MIL-STD-1797A Criteria", Description: "Machine-readable Level 1/2/3 flying qualities criteria tables", MimeType: "application/json"},
+		{URI: "aperture://standards/far-25", Name: "FAR Part 25 Criteria", Description: "FAR 25 V-n gust/maneuver, OEI climb, and flutter margin rules", MimeType: "application/json"},
+		{URI: "aperture://library/airfoils", Name: "Airfoil Library", Description: "Validated built-in airfoil catalog (NACA, SC(2), biconvex)", MimeType: "application/json"},
+		{URI: "aperture://library/reference-aircraft", Name: "Reference Aircraft Library", Description: "Validated V&V reference aircraft (C172, B747-100, F-16 TP-1538, HALE UAV)", MimeType: "application/json"},
 	}
 }
 
-// ResourceTemplates returns the parameterized aerosym:// URI templates.
+// ResourceTemplates returns the parameterized aperture:// URI templates.
 func ResourceTemplates() []ResourceTemplate {
 	return []ResourceTemplate{
-		{URITemplate: "aerosym://project/revisions/{rev_id}", Name: "Aircraft Snapshot by Revision", MimeType: "application/json"},
-		{URITemplate: "aerosym://runs/{run_id}/summary", Name: "Solver Run Summary", MimeType: "application/json"},
-		{URITemplate: "aerosym://runs/{run_id}/polars", Name: "Aerodynamic Polars", MimeType: "application/json"},
-		{URITemplate: "aerosym://runs/{run_id}/eigenmodes", Name: "6-DOF Eigenmodes & (A,B,C,D)", MimeType: "application/json"},
-		{URITemplate: "aerosym://runs/{run_id}/mdao", Name: "MDAO Optimization Archive", MimeType: "application/json"},
-		{URITemplate: "aerosym://tdp/{rev_id}/manifest", Name: "MIL-DTL-31000B TDP Manifest", MimeType: "application/json"},
-		{URITemplate: "aerosym://tdp/{rev_id}/dfm-report", Name: "DFM Release Gate Audit", MimeType: "application/json"},
-		{URITemplate: "aerosym://tdp/{rev_id}/bom", Name: "Production Bill of Materials", MimeType: "text/csv"},
-		{URITemplate: "aerosym://tdp/{rev_id}/sheets/{id}", Name: "Production Drawing Sheet", MimeType: "application/json"},
-		{URITemplate: "aerosym://library/airfoils/{name}", Name: "Airfoil Specification", MimeType: "application/json"},
-		{URITemplate: "aerosym://library/reference-aircraft/{id}", Name: "Reference Aircraft Specification", MimeType: "application/json"},
+		{URITemplate: "aperture://project/revisions/{rev_id}", Name: "Aircraft Snapshot by Revision", MimeType: "application/json"},
+		{URITemplate: "aperture://runs/{run_id}/summary", Name: "Solver Run Summary", MimeType: "application/json"},
+		{URITemplate: "aperture://runs/{run_id}/polars", Name: "Aerodynamic Polars", MimeType: "application/json"},
+		{URITemplate: "aperture://runs/{run_id}/eigenmodes", Name: "6-DOF Eigenmodes & (A,B,C,D)", MimeType: "application/json"},
+		{URITemplate: "aperture://runs/{run_id}/mdao", Name: "MDAO Optimization Archive", MimeType: "application/json"},
+		{URITemplate: "aperture://tdp/{rev_id}/manifest", Name: "MIL-DTL-31000B TDP Manifest", MimeType: "application/json"},
+		{URITemplate: "aperture://tdp/{rev_id}/dfm-report", Name: "DFM Release Gate Audit", MimeType: "application/json"},
+		{URITemplate: "aperture://tdp/{rev_id}/bom", Name: "Production Bill of Materials", MimeType: "text/csv"},
+		{URITemplate: "aperture://tdp/{rev_id}/sheets/{id}", Name: "Production Drawing Sheet", MimeType: "application/json"},
+		{URITemplate: "aperture://library/airfoils/{name}", Name: "Airfoil Specification", MimeType: "application/json"},
+		{URITemplate: "aperture://library/reference-aircraft/{id}", Name: "Reference Aircraft Specification", MimeType: "application/json"},
 	}
 }
 
 func (s *Server) readResource(ctx context.Context, uri string) ([]ResourceContent, error) {
-	if !strings.HasPrefix(uri, "aerosym://") {
+	if !strings.HasPrefix(uri, "aperture://") {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: fmt.Sprintf("unsupported resource scheme in %q", uri)}
 	}
-	path := strings.TrimPrefix(uri, "aerosym://")
+	path := strings.TrimPrefix(uri, "aperture://")
 
 	encodeJSON := func(v any) ([]ResourceContent, error) {
 		raw, err := model.CanonicalJSON(v)

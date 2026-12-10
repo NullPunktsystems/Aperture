@@ -1,4 +1,4 @@
-// Package ir implements AeroSym's Infrared (IR) & Thermal Signature Engine:
+// Package ir implements Aperture's Infrared (IR) & Thermal Signature Engine:
 //   - Exact Planck blackbody spectral radiance integrated over MWIR (3-5 um) and LWIR (8-14 um)
 //   - Beer-Lambert atmospheric transmittance coupled to pkg/atmo (H2O, CO2, aerosol)
 //   - Supersonic Eckert aerodynamic skin heating (recovery temperature)
@@ -9,7 +9,7 @@ package ir
 import (
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/atmo"
 )
 
 // Exact SI 2019 radiation constants.

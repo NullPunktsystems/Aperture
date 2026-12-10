@@ -1,6 +1,6 @@
-# 02 — AeroSym Parametric Geometry & CAD Kernel Specification
+# 02 — Aperture Parametric Geometry & CAD Kernel Specification
 
-**Go Package Root**: `github.com/cinderflaer/aerosym/pkg/geom`  
+**Go Package Root**: `github.com/cinderflaer/aperture/pkg/geom`  
 **Coordinate Frame**: Canonical `CAD` frame (`+X` aft / Station `STA`, `+Y` right / Buttline `BL`, `+Z` up / Waterline `WL`), right-handed, strict SI meters (`m`) and radians (`rad`).  
 **Status**: Master Engineering Plan (Phase 1 Specification)
 
@@ -8,7 +8,7 @@
 
 ## 1. Kernel Architecture & Evaluation Pipeline
 
-AeroSym implements a **pure-Go, OpenVSP-class parametric aircraft CAD kernel** (`CGO_ENABLED=0`, zero external C++ CAD kernel dependencies like OpenCASCADE) engineered specifically for aerospace vehicle synthesis, automated aerodynamic meshing, volumetric mass/fuel calculations, and real-time interactive manipulation (<20 ms full-aircraft regeneration).
+Aperture implements a **pure-Go, OpenVSP-class parametric aircraft CAD kernel** (`CGO_ENABLED=0`, zero external C++ CAD kernel dependencies like OpenCASCADE) engineered specifically for aerospace vehicle synthesis, automated aerodynamic meshing, volumetric mass/fuel calculations, and real-time interactive manipulation (<20 ms full-aircraft regeneration).
 
 ### 1.1 Deterministic Evaluation Pipeline
 
@@ -247,7 +247,7 @@ For Eminton-Lord / Sears-Haack supersonic wave-drag integration at Mach $M > 1$ 
 ```go
 package geom
 
-import "github.com/cinderflaer/aerosym/pkg/math3d"
+import "github.com/cinderflaer/aperture/pkg/math3d"
 
 // Canonical numerical tolerances for geometric operations (SI meters / radians).
 const (
@@ -374,4 +374,4 @@ Every implementation milestone in `pkg/geom` MUST pass these exact analytical tr
 3. **Sears-Haack Body Exact Area Distribution**: A lofted Sears-Haack body of length $L$ and maximum radius $R_{\max}$ reproduces the exact analytical cross-sectional area $A(x) = \pi R_{\max}^2 \left[4\frac{x}{L}\left(1 - \frac{x}{L}\right)\right]^{3/2}$ at $M=1$ within $< 10^{-3}$ relative $L_2$ error.
 4. **Wing MAC & Reference Metrics**: Multi-section cranked and swept wings reproduce analytical $S_{\text{ref}}$, $AR$, $\bar{c}$ (MAC), and $(X_{\text{mac}}, Y_{\text{mac}}, Z_{\text{mac}})$ within $< 10^{-10}$.
 5. **Fuel Free-Surface Conservation**: For any attitude $(\theta, \phi)$ and fill fraction $f \in [0.05, 0.95]$, the clipped liquid sub-volume matches $f V_{\text{total}}$ within $< 10^{-5}$ and produces monotonic CG travel.
-6. **STEP / glTF / AVL Round-Trip**: Exported STEP NURBS surfaces re-evaluate within $< 10^{-6}\;\text{m}$ Hausdorff distance of the internal AeroSym NURBS surfaces; AVL export matches VLM panel count and hinge lines 1:1.
+6. **STEP / glTF / AVL Round-Trip**: Exported STEP NURBS surfaces re-evaluate within $< 10^{-6}\;\text{m}$ Hausdorff distance of the internal Aperture NURBS surfaces; AVL export matches VLM panel count and hinge lines 1:1.

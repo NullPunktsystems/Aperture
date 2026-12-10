@@ -1,6 +1,6 @@
-// Package mcp implements AeroSym's pure-Go Model Context Protocol (MCP 2025-03-26)
+// Package mcp implements Aperture's pure-Go Model Context Protocol (MCP 2025-03-26)
 // JSON-RPC 2.0 server, stdio and Streamable HTTP/SSE transports, 52-tool aerospace
-// schema registry, aerosym:// resources, industrial engineering prompts, async job
+// schema registry, aperture:// resources, industrial engineering prompts, async job
 // execution with progress & cancellation, deterministic run caching, and Live IDE
 // Unix-socket IPC.
 package mcp
@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // Supported MCP protocol versions (newest first).

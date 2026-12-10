@@ -8,8 +8,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // ExportIGES writes an IGES 5.3 ASCII file containing Entity 128 Rational
@@ -19,8 +19,8 @@ func ExportIGES(m *model.AircraftModel) ([]byte, error) {
 		return nil, fmt.Errorf("cad: nil AircraftModel")
 	}
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "%-72sS%07d\n", "AeroSym IGES 5.3 Exact NURBS Export", 1)
-	fmt.Fprintf(&b, "%-72sG%07d\n", fmt.Sprintf("1H,,1H;,7HAeroSym,10H%s.igs,7HAeroSym,3H1.0,32,38,6,308,15,,1.0,2,2HMM;", m.Meta.ID), 1)
+	fmt.Fprintf(&b, "%-72sS%07d\n", "Aperture IGES 5.3 Exact NURBS Export", 1)
+	fmt.Fprintf(&b, "%-72sG%07d\n", fmt.Sprintf("1H,,1H;,8HAperture,10H%s.igs,8HAperture,3H1.0,32,38,6,308,15,,1.0,2,2HMM;", m.Meta.ID), 1)
 	dirSeq := 1
 	paramSeq := 1
 	for _, w := range m.Geometry.Wings {
@@ -134,7 +134,7 @@ func ExportWindTunnelSTL(m *model.AircraftModel, opts WindTunnelModelOptions) ([
 	tris := buildWindTunnelMesh(m, opts)
 	var b bytes.Buffer
 	header := make([]byte, 80)
-	copy(header, fmt.Sprintf("AeroSym Wind-Tunnel STL (scale=%.4f, stingD=%.1fmm)", opts.ScaleFactor, opts.StingDiameterMM))
+	copy(header, fmt.Sprintf("Aperture Wind-Tunnel STL (scale=%.4f, stingD=%.1fmm)", opts.ScaleFactor, opts.StingDiameterMM))
 	b.Write(header)
 	_ = binary.Write(&b, binary.LittleEndian, uint32(len(tris)))
 	for _, tr := range tris {

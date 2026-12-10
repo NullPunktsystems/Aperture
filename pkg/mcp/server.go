@@ -9,12 +9,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/mdao"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/mdao"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
-// ServerConfig configures an AeroSym MCP Server instance.
+// ServerConfig configures an Aperture MCP Server instance.
 type ServerConfig struct {
 	Name    string
 	Version string
@@ -42,11 +42,11 @@ type Server struct {
 	initialized atomic.Bool
 }
 
-// NewServer creates a fully registered AeroSym MCP server with all 52 tools,
-// aerosym:// resources, and 5 industrial prompt templates.
+// NewServer creates a fully registered Aperture MCP server with all 52 tools,
+// aperture:// resources, and 5 industrial prompt templates.
 func NewServer(cfg ServerConfig) *Server {
 	if cfg.Name == "" {
-		cfg.Name = "aerosym-mcp"
+		cfg.Name = "aperture-mcp"
 	}
 	if cfg.Version == "" {
 		cfg.Version = "1.0.0"
@@ -332,7 +332,7 @@ func (s *Server) callTool(ctx context.Context, desc ToolDescriptor, args map[str
 				"status":       rec.Status,
 				"job_id":       rec.JobID,
 				"run_id":       rec.RunID,
-				"progress_uri": "aerosym://runs/" + rec.RunID + "/summary",
+				"progress_uri": "aperture://runs/" + rec.RunID + "/summary",
 			})
 			return out
 		}
@@ -371,7 +371,7 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 		if err != nil {
 			return ErrorResult(&DomainError{Code: ErrInvalidParameter, Message: err.Error()})
 		}
-		s.notifyResourceUpdated("aerosym://project/model")
+		s.notifyResourceUpdated("aperture://project/model")
 		res, _ := TextResult(map[string]any{
 			"project_path":    path,
 			"revision_id":     ac.Revision,
@@ -391,7 +391,7 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 		if err != nil {
 			return ErrorResult(&DomainError{Code: ErrProjectNotOpen, Message: err.Error()})
 		}
-		s.notifyResourceUpdated("aerosym://project/model")
+		s.notifyResourceUpdated("aperture://project/model")
 		res, _ := TextResult(map[string]any{
 			"project_path": path,
 			"name":         ac.Meta.Name,
@@ -417,7 +417,7 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 		if err != nil {
 			return toDomainResult(err)
 		}
-		s.notifyResourceUpdated("aerosym://project/model")
+		s.notifyResourceUpdated("aperture://project/model")
 		res, _ := TextResult(map[string]any{
 			"previous_rev":  prevRev,
 			"new_rev":       ac.Revision,
@@ -486,7 +486,7 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 		if err != nil {
 			return toDomainResult(err)
 		}
-		s.notifyResourceUpdated("aerosym://project/model")
+		s.notifyResourceUpdated("aperture://project/model")
 		res, _ := TextResult(map[string]any{"revision_id": next.Revision, "removed_ids": []string{id}})
 		return res
 
@@ -600,7 +600,7 @@ func (s *Server) handleWingUpsert(ctx context.Context, cur *model.AircraftModel,
 	if err != nil {
 		return toDomainResult(err)
 	}
-	s.notifyResourceUpdated("aerosym://project/model")
+	s.notifyResourceUpdated("aperture://project/model")
 	res, _ := TextResult(map[string]any{
 		"revision_id":  next.Revision,
 		"component_id": id,
@@ -660,7 +660,7 @@ func (s *Server) handleOptimizeRun(ctx context.Context, cur *model.AircraftModel
 			"feasible": optRes.Best.Feasible,
 		},
 		"pareto_size":  len(optRes.Pareto),
-		"artifact_uri": "aerosym://runs/" + prov.RunID + "/mdao",
+		"artifact_uri": "aperture://runs/" + prov.RunID + "/mdao",
 	}
 	s.cache.Put(&CachedRun{
 		RunID:      prov.RunID,
@@ -694,7 +694,7 @@ func (s *Server) handleDOESample(ctx context.Context, cur *model.AircraftModel, 
 		"method":       method,
 		"sample_count": len(samples),
 		"samples":      samples,
-		"artifact_uri": "aerosym://runs/" + prov.RunID + "/mdao",
+		"artifact_uri": "aperture://runs/" + prov.RunID + "/mdao",
 	}
 	s.cache.Put(&CachedRun{
 		RunID:      prov.RunID,
@@ -730,7 +730,7 @@ func (s *Server) handleSensitivityAnalyze(ctx context.Context, cur *model.Aircra
 		"provenance":   prov,
 		"method":       method,
 		"entries":      entries,
-		"artifact_uri": "aerosym://runs/" + prov.RunID + "/mdao",
+		"artifact_uri": "aperture://runs/" + prov.RunID + "/mdao",
 	}
 	res, _ := TextResult(payload)
 	return res

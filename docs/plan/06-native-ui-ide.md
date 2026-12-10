@@ -1,20 +1,20 @@
 # 06 — Native UI IDE, 3D CAD/CAE Viewport & Scientific Visualization Architecture
 
-**Module:** `github.com/cinderflaer/aerosym`  
-**Scope:** Native Desktop IDE (`cmd/aerosym`), Immediate-Mode Workbench (`internal/ui/...`), Hardware & Software 3D CAD/Aero Renderer (`pkg/render/...`), 2D Scientific Plotting Engine (`internal/ui/charts`, `pkg/plot`), and Live MCP/IDE IPC (`internal/ui/ipc`).  
+**Module:** `github.com/cinderflaer/aperture`  
+**Scope:** Native Desktop IDE (`cmd/aperture`), Immediate-Mode Workbench (`internal/ui/...`), Hardware & Software 3D CAD/Aero Renderer (`pkg/render/...`), 2D Scientific Plotting Engine (`internal/ui/charts`, `pkg/plot`), and Live MCP/IDE IPC (`internal/ui/ipc`).  
 **Target Stack:** Go `1.26+`, `gioui.org` `v0.10+` (zero Electron, zero WebView, zero browser runtime), Vulkan `1.3` (Linux Wayland/RADV, Windows, macOS via MoltenVK) + Pure-Go Software Rasterizer Fallback (`pkg/render/swrast`).
 
 ---
 
 ## 1. Executive Summary & Architectural Invariants
 
-AeroSym's desktop application (`cmd/aerosym`) is an **industrial aerospace engineering IDE & simulator** — inspired by Siemens NX, CATIA, OpenVSP, ParaView, and MATLAB/Simulink — **not a game or arcade flight sim**. Every pixel, interaction, and threading boundary is engineered for dense quantitative inspection, deterministic reproducibility, and low-latency CAD/CAE workflows.
+Aperture's desktop application (`cmd/aperture`) is an **industrial aerospace engineering IDE & simulator** — inspired by Siemens NX, CATIA, OpenVSP, ParaView, and MATLAB/Simulink — **not a game or arcade flight sim**. Every pixel, interaction, and threading boundary is engineered for dense quantitative inspection, deterministic reproducibility, and low-latency CAD/CAE workflows.
 
 ### 1.1 Hard Engineering Invariants
 
 | Invariant | Specification | Verification Gate |
 | :--- | :--- | :--- |
-| **Zero Web/Electron Stack** | 100% native Go + `gioui.org` v0.10+ + native GPU graphics APIs. No Chromium, CEF, WebView2, or JS bridge. | `go list -deps ./cmd/aerosym` |
+| **Zero Web/Electron Stack** | 100% native Go + `gioui.org` v0.10+ + native GPU graphics APIs. No Chromium, CEF, WebView2, or JS bridge. | `go list -deps ./cmd/aperture` |
 | **SI Internal / Display-Edge Units** | All state, models, solvers, and scene graphs use strict SI (`m`, `kg`, `s`, `rad`, `K`, `Pa`, `N`). Unit conversions occur strictly at UI format/parse boundaries via `pkg/units`. | Static lint + unit tests |
 | **Non-Blocking UI Thread** | Gio's `FrameEvent` loop **never** runs meshing, aerodynamic solves, 6-DOF integration, file I/O, or blocking mutexes. All heavy compute runs in background goroutines communicating via immutable snapshots (`atomic.Pointer[T]`) and lock-free SPSC ring buffers. | Race detector + `FrameMetrics` |
 | **Frame Time & Idle Budget** | `< 4.0 ms` total frame time during active 3D orbit or 240 Hz telemetry streaming; **0.0% idle CPU/GPU burn** when static (zero `InvalidateCmd` emissions when dirty bitmask is `0`). | `pkg/vv` headless frame bench |
@@ -24,13 +24,13 @@ AeroSym's desktop application (`cmd/aerosym`) is an **industrial aerospace engin
 
 ### 1.2 Cross-Team Interface Alignment
 
-AeroSym's UI and rendering layers lock onto the canonical module contracts defined across the master plan:
+Aperture's UI and rendering layers lock onto the canonical module contracts defined across the master plan:
 
-- **`docs/plan/01-system-architecture.md` (`@lead-arch`):** Module `github.com/cinderflaer/aerosym`, `pkg/units`, `pkg/math3d`, `pkg/coord`, immutable `pkg/model.AircraftModel` CoW snapshots with `RevisionID` (`"rev:" + hex(sha256)`), `pkg/model.Command` / `BatchCommand` undo/redo log, and Nix `flake.nix` Wayland/Vulkan/XKB/Fontconfig devShell dependencies.
+- **`docs/plan/01-system-architecture.md` (`@lead-arch`):** Module `github.com/cinderflaer/aperture`, `pkg/units`, `pkg/math3d`, `pkg/coord`, immutable `pkg/model.AircraftModel` CoW snapshots with `RevisionID` (`"rev:" + hex(sha256)`), `pkg/model.Command` / `BatchCommand` undo/redo log, and Nix `flake.nix` Wayland/Vulkan/XKB/Fontconfig devShell dependencies.
 - **`docs/plan/02-geometry-cad-kernel.md` (`@lead-arch`):** `pkg/geom.AirfoilSection`, `VLMMesh`, `PanelMesh` (watertight `V-E+F=2` with `ComponentID`/`SurfaceID` for picking), and `AreaDistribution` (`A(x, theta)`).
 - **`docs/plan/03-aerodynamics-solvers.md` (`@lead-aero`):** Flat `[]float32` SoA overlay buffers (`AeroFieldMesh` with `Cp`, `Cf`, `Gamma`, `MachLocal`, `Vorticity`), CSR-packed `StreamlineSet` / `VortexSheet`, `SpanLoad`, `MachCone`, and `std430`-aligned Vulkan SSBO interop.
 - **`docs/plan/04-propulsion-structures-systems.md` & `05-flight-dynamics-control-mission.md` (`@lead-flight`):** Lock-free SPSC `TelemetryFrame` ring buffer (100–400 Hz), `FCSGraph` (FBW block-diagram DAG), engine cycle stations `0..9`, V-n envelopes, `V(y)/M(y)/T(y)` beam loads, `EigenMode` / `BodeSweep` / `PsGrid` data structures.
-- **`docs/plan/07-mcp-ai-automation-mdao.md` (`@lead-mcp`):** Live IDE Attached Mode over Unix domain socket (`$XDG_RUNTIME_DIR/aerosym/ide-<pid>.sock`) using NDJSON JSON-RPC 2.0, ghost-diff approval checkpoints, and headless `pkg/render.RenderViewport` / `pkg/plot.Export` APIs.
+- **`docs/plan/07-mcp-ai-automation-mdao.md` (`@lead-mcp`):** Live IDE Attached Mode over Unix domain socket (`$XDG_RUNTIME_DIR/aperture/ide-<pid>.sock`) using NDJSON JSON-RPC 2.0, ghost-diff approval checkpoints, and headless `pkg/render.RenderViewport` / `pkg/plot.Export` APIs.
 - **`docs/plan/08-vv-benchmarks-testing.md` (`@lead-qa`):** Deterministic `pkg/render/swrast` golden PNG visual regression, `pkg/plot` golden SVG/PNG export tests, and `internal/ui/app.FrameMetrics` `<4ms` frame-budget CI harness.
 - **`docs/plan/09-production-blueprints-tdp.md` (`@lead-mfg`):** `pkg/blueprint/vector.SheetDocument` pure-Go 2D vector display list, CAD layer visibility, DFM/GD&T violation anchors, and one-click MIL-DTL-31000B TDP bundle export in Blueprint Studio.
 
@@ -40,7 +40,7 @@ AeroSym's UI and rendering layers lock onto the canonical module contracts defin
 
 ### 2.1 Visual Language: Precision Engineering Workbench
 
-AeroSym adopts a strict **instrument-panel CAD/CAE aesthetic**:
+Aperture adopts a strict **instrument-panel CAD/CAE aesthetic**:
 
 1. **Information Density over Whitespace:** Engineers inspect 20–40 simultaneous parameters (MAC, static margin, `CL_alpha`, `Cm_q`, wingbox MoS, station temperatures). Compact `22–26 dp` control rows, `1 px` physical hairlines, and collapsible property groups maximize usable viewport area.
 2. **Zero Decorative Bloat:** No drop shadows, no backdrop blur/glassmorphism, no spring-bounce animations, no rounded "card" padding waste. Corner radii are `0 px` on docked panels/splitters and `2 px` max on interactive buttons/inputs.
@@ -88,7 +88,7 @@ Fonts are embedded into the binary via `//go:embed` (`internal/ui/theme/fonts`) 
 
 ### 2.4 Live Unit System & Expression-Evaluating Inputs
 
-AeroSym stores **SI units exclusively** in `pkg/model`. The UI exposes a live `UnitProfile` in `internal/ui/theme/units.go` backed by `pkg/units`:
+Aperture stores **SI units exclusively** in `pkg/model`. The UI exposes a live `UnitProfile` in `internal/ui/theme/units.go` backed by `pkg/units`:
 
 - **One-Click Global Presets** (status bar selector):
   - **SI Engineering:** `m`, `m/s`, `N`, `Pa`, `kg`, `deg`, `K`
@@ -126,7 +126,7 @@ Linux engineering workstations frequently run Wayland compositors (Hyprland, Swa
 
 ### 3.1 Immediate-Mode Binary-Tree Docking Engine (`internal/ui/dock`)
 
-Gio (`gioui.org`) is an immediate-mode UI framework: every frame is a pure function `Layout(gtx layout.Context) layout.Dimensions` over retained state structs. To achieve Siemens NX / ParaView-class workspace flexibility without retained DOM bloat, AeroSym implements a custom **Binary-Tree Split-Pane & Tabbed Docking Engine** (`internal/ui/dock`).
+Gio (`gioui.org`) is an immediate-mode UI framework: every frame is a pure function `Layout(gtx layout.Context) layout.Dimensions` over retained state structs. To achieve Siemens NX / ParaView-class workspace flexibility without retained DOM bloat, Aperture implements a custom **Binary-Tree Split-Pane & Tabbed Docking Engine** (`internal/ui/dock`).
 
 #### Core Data Model
 
@@ -183,7 +183,7 @@ type Panel interface {
 #### Drag-and-Drop Re-Docking & Serialization
 - **Live Drop Zones:** Dragging a tab header overlays a translucent geometric compass over the hovered leaf `TabGroupNode` with 5 deterministic hit targets (`Left 25%`, `Right 25%`, `Top 25%`, `Bottom 25%`, `Center Tab Merge`). Releasing mutates the `DockTree` in-place (pruning empty leaf nodes and collapsing single-child splits) and marks `DirtyLayout`.
 - **Splitter Snapping:** Dragging a `4 px` hit-target splitter (rendered as a `1 px` physical hairline) enforces `MinA`/`MinB` panel constraints so engineering inspectors never crush to unreadable widths. Double-clicking a splitter resets `Ratio = 0.50`.
-- **Savable Layouts:** Each of the 5 engineering modes stores a default layout plus user-saved custom layouts in `$XDG_CONFIG_HOME/aerosym/layouts/<mode>.json` and project-local overrides in `.aerosym/layout.json`.
+- **Savable Layouts:** Each of the 5 engineering modes stores a default layout plus user-saved custom layouts in `$XDG_CONFIG_HOME/aperture/layouts/<mode>.json` and project-local overrides in `.aperture/layout.json`.
 
 ---
 
@@ -193,7 +193,7 @@ A permanent `32 dp` top **Mode Switcher Bar** (`Ctrl+1` .. `Ctrl+6`) switches wo
 
 ```text
 +---------------------------------------------------------------------------------------------------+
-| [AeroSym] [1:CAD] [2:Aero] [3:Struct/Prop] [4:6-DOF/FBW] [5:Blueprint] [6:AI/MCP] | Rev:a8f | SI  |
+| [Aperture] [1:CAD] [2:Aero] [3:Struct/Prop] [4:6-DOF/FBW] [5:Blueprint] [6:AI/MCP] | Rev:a8f | SI  |
 +-------------------+---------------------------------------------------+---------------------------+
 | Left Dock (260dp) | Center Primary Workspace (Flex)                   | Right Dock (320dp)        |
 | (Trees / Decks)   | (3D Viewport / Quad-View / PFD / Sheet / Graph)   | (Inspectors / DFM / Diff) |
@@ -277,7 +277,7 @@ A permanent `32 dp` top **Mode Switcher Bar** (`Ctrl+1` .. `Ctrl+6`) switches wo
 | `Ctrl+1` .. `Ctrl+6` | Global | Switch Engineering Mode (CAD, Aero, Struct/Prop, 6-DOF/FBW, Blueprint/TDP, AI/MCP) |
 | `Ctrl+K` / `F1` | Global | Open fuzzy **Command Palette** (all actions, MCP tools, unit switches, panels) |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Global | Atomic Undo / Redo via `pkg/model.CommandLog` |
-| `Ctrl+S` / `Ctrl+Shift+E` | Global | Save `.aerosym` project / Export dialog (STEP, STL, VSP3, AVL, Report) |
+| `Ctrl+S` / `Ctrl+Shift+E` | Global | Save `.aperture` project / Export dialog (STEP, STL, VSP3, AVL, Report) |
 | `Numpad 1 / 3 / 7` | Viewport | Snap Orthographic Front / Right / Top (`Ctrl+` for Rear / Left / Bottom) |
 | `Numpad 5` / `Numpad 0` | Viewport | Toggle Orthographic/Perspective / Snap Isometric 3/4 View |
 | `F` | Viewport | Zoom-to-Selection (or Zoom-Extents if nothing selected) |
@@ -292,7 +292,7 @@ A permanent `32 dp` top **Mode Switcher Bar** (`Ctrl+1` .. `Ctrl+6`) switches wo
 
 ### 3.4 Deterministic Dirty-Flag Reactive Frame Invalidation
 
-A critical defect in naive immediate-mode UIs is calling `op.InvalidateCmd{}.Add(gtx.Ops)` unconditionally every frame, pegging a CPU core and GPU at 240 FPS while the engineer is simply reading a table. AeroSym enforces **strict dirty-flag invalidation**:
+A critical defect in naive immediate-mode UIs is calling `op.InvalidateCmd{}.Add(gtx.Ops)` unconditionally every frame, pegging a CPU core and GPU at 240 FPS while the engineer is simply reading a table. Aperture enforces **strict dirty-flag invalidation**:
 
 ```go
 package app
@@ -312,7 +312,7 @@ const (
 )
 ```
 
-- **Idle Path (`DirtyFlags == 0`):** After `FrameEvent` completes, if `dirty == DirtyNone` and no smooth camera damping or live 6-DOF simulation is active, AeroSym emits **zero** `InvalidateCmd`. Gio blocks cleanly in the OS event loop (`wl_display_dispatch` / `epoll` on Linux) at **0.0% CPU and 0.0% GPU utilization**.
+- **Idle Path (`DirtyFlags == 0`):** After `FrameEvent` completes, if `dirty == DirtyNone` and no smooth camera damping or live 6-DOF simulation is active, Aperture emits **zero** `InvalidateCmd`. Gio blocks cleanly in the OS event loop (`wl_display_dispatch` / `epoll` on Linux) at **0.0% CPU and 0.0% GPU utilization**.
 - **Async Wakeup:** Background worker goroutines (solver progress, 6-DOF telemetry producer, MCP IPC server) set the appropriate atomic dirty bit (`app.MarkDirty(DirtyTelemetry)`) and call `window.Invalidate()` — coalesced by Gio so 400 Hz physics updates never queue redundant frames beyond display VSync (e.g., 165–240 Hz).
 - **CI Performance Hook (`FrameMetrics`):** Every frame records a zero-alloc `FrameMetrics` struct (`FrameID uint64`, `LayoutNs`, `ChartNs`, `ViewportBlitNs`, `TotalNs int64`, `DirtyFlags`, `HeapAllocs uint64`) readable by `pkg/vv` headless benchmarks to enforce the `< 4.0 ms` frame budget.
 
@@ -320,9 +320,9 @@ const (
 
 ## 4. Hardware-Accelerated 3D CAD & Aero Viewport Architecture (`pkg/render`)
 
-AeroSym separates 3D rendering into a standalone, UI-agnostic package tree under `pkg/render/...` so that:
-1. The interactive desktop IDE (`cmd/aerosym`) renders at **165–240 Hz** with hardware Vulkan 1.3 MSAA & GPU compute interop.
-2. The MCP server (`cmd/aerosym-mcp`), batch CLI (`cmd/aerosym-cli`), and NixOS CI visual-regression suite (`pkg/vv`) call the **exact same `pkg/render.RenderViewport` API** using either headless Vulkan or a **100% pure-Go deterministic software rasterizer (`pkg/render/swrast`)** with zero Wayland/X11/GPU dependency.
+Aperture separates 3D rendering into a standalone, UI-agnostic package tree under `pkg/render/...` so that:
+1. The interactive desktop IDE (`cmd/aperture`) renders at **165–240 Hz** with hardware Vulkan 1.3 MSAA & GPU compute interop.
+2. The MCP server (`cmd/aperture-mcp`), batch CLI (`cmd/aperture-cli`), and NixOS CI visual-regression suite (`pkg/vv`) call the **exact same `pkg/render.RenderViewport` API** using either headless Vulkan or a **100% pure-Go deterministic software rasterizer (`pkg/render/swrast`)** with zero Wayland/X11/GPU dependency.
 
 ### 4.1 Dual-Backend Unified Scene Graph (`pkg/render/scene`)
 
@@ -512,7 +512,7 @@ func RenderViewport(ctx context.Context, req RenderRequest) (*RenderResult, erro
 
 ## 5. High-Density 2D Scientific Plotting & Telemetry Engine (`pkg/plot` & `internal/ui/charts`)
 
-To avoid duplicated math between interactive IDE charts and headless MCP/CLI/CI figure exports, AeroSym splits 2D scientific visualization into two layers:
+To avoid duplicated math between interactive IDE charts and headless MCP/CLI/CI figure exports, Aperture splits 2D scientific visualization into two layers:
 
 1. **Shared Pure-Go Layout & Plot Core (`pkg/plot`):** Computes exact axis bounds, Wilkinson's extended nice-number tick placement, linear/log/symlog transforms, marching-squares iso-contours, multi-series decimation, and headless **SVG** + **PNG** export (`pkg/plot.Export(ctx, PlotSpec) ([]byte, error)`). Zero dependency on Gio or any display server.
 2. **Interactive Gio GPU Vector Renderer (`internal/ui/charts`):** Consumes `pkg/plot`'s computed layout geometry and renders directly via Gio's GPU-accelerated `clip.Path`, `clip.Stroke`, `paint.FillShape`, and `text.Shaper`, adding interactive crosshairs, box-zoom, pan, series toggles, and cross-brushing with the 3D viewport.
@@ -583,7 +583,7 @@ func Export(ctx context.Context, spec PlotSpec) ([]byte, error)
 
 ### 6.1 Unidirectional Non-Blocking Data Flow
 
-Gio's `FrameEvent` runs on a single UI goroutine. To guarantee `< 4.0 ms` frame times and zero UI freezes even while running 3D panel solvers, MDAO sweeps, or 400 Hz 6-DOF integration, AeroSym enforces strict thread isolation:
+Gio's `FrameEvent` runs on a single UI goroutine. To guarantee `< 4.0 ms` frame times and zero UI freezes even while running 3D panel solvers, MDAO sweeps, or 400 Hz 6-DOF integration, Aperture enforces strict thread isolation:
 
 ```text
 +----------------------------------------------------------------------------------+
@@ -658,12 +658,12 @@ type TelemetryRing struct {
 
 ### 6.3 Bidirectional Live MCP / IDE IPC Protocol (`internal/ui/ipc`, Aligned with `@lead-mcp` #15/#20)
 
-When an AI agent runs `aerosym-mcp` in **Live IDE Attached Mode**, it connects to the running `cmd/aerosym` desktop process over a local Unix domain socket (Linux/macOS) or Named Pipe (Windows):
+When an AI agent runs `aperture-mcp` in **Live IDE Attached Mode**, it connects to the running `cmd/aperture` desktop process over a local Unix domain socket (Linux/macOS) or Named Pipe (Windows):
 
 - **Socket Path & Discovery:**
-  - Linux/macOS: `$XDG_RUNTIME_DIR/aerosym/ide-<pid>.sock` (mode `0600`, user-only).
-  - Windows: `\\.\pipe\aerosym-ide-<pid>`.
-  - Active instances register in `$XDG_RUNTIME_DIR/aerosym/instances.json` (`[{pid, socket_path, project_path, active_rev, started_at}]`) with automatic stale-PID pruning on startup.
+  - Linux/macOS: `$XDG_RUNTIME_DIR/aperture/ide-<pid>.sock` (mode `0600`, user-only).
+  - Windows: `\\.\pipe\aperture-ide-<pid>`.
+  - Active instances register in `$XDG_RUNTIME_DIR/aperture/instances.json` (`[{pid, socket_path, project_path, active_rev, started_at}]`) with automatic stale-PID pruning on startup.
 - **Wire Framing:** Newline-delimited JSON-RPC 2.0 (**NDJSON**) for trivial inspection, zero external protobuf compiler requirement, and clean streaming notifications.
 
 #### IPC Method Catalog
@@ -688,8 +688,8 @@ Per the maximum engineering data depth requirement, every engineering mode inclu
 ### 6.5 Exact Go Package Layout (`internal/ui/...`, `pkg/render/...`, `pkg/plot/...`)
 
 ```text
-github.com/cinderflaer/aerosym/
-├── cmd/aerosym/                  # Desktop IDE entrypoint (Gio window loop + CLI flags)
+github.com/cinderflaer/aperture/
+├── cmd/aperture/                  # Desktop IDE entrypoint (Gio window loop + CLI flags)
 ├── pkg/
 │   ├── plot/                     # Pure-Go headless 2D scientific plotting core (SVG/PNG)
 │   │   ├── axis.go               # Wilkinson ticks, linear/log/symlog scales
@@ -751,7 +751,7 @@ github.com/cinderflaer/aerosym/
 ### 7.2 NixOS `flake.nix` & Cross-Platform Runtime Dependencies (Aligned with `@lead-arch` #16)
 
 - **Linux Wayland / Hyprland (`flake.nix` devShell):** `go` (`1.26+`), `pkg-config`, `wayland`, `wayland-protocols`, `libxkbcommon`, `vulkan-loader`, `vulkan-headers`, `libGL`, `libX11`, `libXcursor`, `libXfixes`, `libXi`, `fontconfig`, `freetype`.
-- **Headless CI / Server Builds (`cmd/aerosym-mcp`, `cmd/aerosym-cli`, `pkg/vv`):** Pure Go (`CGO_ENABLED=0` supported when building without Vulkan hardware backend via `-tags=swrast_only`), zero Wayland/X11/Vulkan runtime libraries needed.
+- **Headless CI / Server Builds (`cmd/aperture-mcp`, `cmd/aperture-cli`, `pkg/vv`):** Pure Go (`CGO_ENABLED=0` supported when building without Vulkan hardware backend via `-tags=swrast_only`), zero Wayland/X11/Vulkan runtime libraries needed.
 - **macOS & Windows:** Native Gio backends (Cocoa/Metal on macOS, Win32 on Windows) with Vulkan (`MoltenVK` / Vulkan SDK) or OpenGL fallback for `pkg/render/gpu`.
 
 ### 7.3 Automated UI & Visual Regression V&V Hooks (`@lead-qa` #13/#19)

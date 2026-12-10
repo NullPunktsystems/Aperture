@@ -1,5 +1,5 @@
-// Package db implements AeroSym's zero-allocation real-time Aerodynamic Database
-// (AeroDB, schema aerosym.aerodb.v1), cold-path structural spanload queries,
+// Package db implements Aperture's zero-allocation real-time Aerodynamic Database
+// (AeroDB, schema aperture.aerodb.v1), cold-path structural spanload queries,
 // content-addressed binary .aerodb persistence, and JSBSim / DATCOM exporters.
 package db
 
@@ -14,9 +14,9 @@ import (
 	"math"
 	"os"
 
-	"github.com/cinderflaer/aerosym/pkg/aero"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/storage"
+	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/storage"
 )
 
 // AeroQuery is passed by pointer on the 6-DOF hot path (0 heap allocations).
@@ -401,7 +401,7 @@ func (db *AeroDB) ExportJSBSimXML() []byte {
 // ExportDATCOM writes a USAF Digital DATCOM-style coefficient summary table.
 func (db *AeroDB) ExportDATCOM() []byte {
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "AEROSYM DIGITAL DATCOM EXPORT (SREF=%.4f BREF=%.4f CREF=%.4f)\n", db.Ref.SRef, db.Ref.BRef, db.Ref.CRef)
+	fmt.Fprintf(&b, "APERTURE DIGITAL DATCOM EXPORT (SREF=%.4f BREF=%.4f CREF=%.4f)\n", db.Ref.SRef, db.Ref.BRef, db.Ref.CRef)
 	b.WriteString("   MACH    ALPHA(DEG)      CL          CD          CM\n")
 	nA, nB := len(db.AlphaAxis), len(db.BetaAxis)
 	iB0 := nB / 2

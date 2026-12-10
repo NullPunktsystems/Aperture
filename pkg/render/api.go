@@ -1,4 +1,4 @@
-// Package render exposes AeroSym's unified 3D CAD & Aero rendering API
+// Package render exposes Aperture's unified 3D CAD & Aero rendering API
 // supporting headless PNG export (for MCP render_viewport and NixOS CI golden
 // visual regression) as well as live physical-pixel framebuffers for Gio.
 package render
@@ -13,9 +13,9 @@ import (
 	"image/png"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/render/camera"
-	"github.com/cinderflaer/aerosym/pkg/render/scene"
-	"github.com/cinderflaer/aerosym/pkg/render/swrast"
+	"github.com/cinderflaer/aperture/pkg/render/camera"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
 
 // Backend selects the rendering implementation.

@@ -1,4 +1,4 @@
-// Package cfd implements AeroSym's Level 4 external high-fidelity CFD bridge:
+// Package cfd implements Aperture's Level 4 external high-fidelity CFD bridge:
 // asynchronous CFDRunner interface, SU2 & OpenFOAM case exporters, and residual
 // history / surface field CSV parsers into aero.AeroFieldMesh.
 package cfd
@@ -13,9 +13,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/aero"
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 type SolverBackend string
@@ -80,7 +80,7 @@ func ExportSU2Case(spec CFDCaseSpec) (string, error) {
 	if maxIter <= 0 {
 		maxIter = 500
 	}
-	cfg := fmt.Sprintf(`%% AeroSym Generated SU2 Configuration (%s)
+	cfg := fmt.Sprintf(`%% Aperture Generated SU2 Configuration (%s)
 SOLVER= %s
 KIND_TURB_MODEL= %s
 MATH_PROBLEM= DIRECT
@@ -105,7 +105,7 @@ OUTPUT_FILES= (RESTART, PARAVIEW, SURFACE_CSV)
 		spec.BetaRad*180.0/3.141592653589793, spec.Atmo.T, spec.Atmo.P, spec.Re,
 		spec.Ref.SRef, spec.Ref.CRef, spec.Ref.MRCCAD.X, spec.Ref.MRCCAD.Y, spec.Ref.MRCCAD.Z, maxIter)
 
-	cfgPath := filepath.Join(spec.WorkDir, "aerosym.cfg")
+	cfgPath := filepath.Join(spec.WorkDir, "aperture.cfg")
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
 		return "", err
 	}

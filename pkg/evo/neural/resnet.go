@@ -46,7 +46,7 @@ type ResNetMember struct {
 }
 
 // ResNetCheckpoint is the versioned JSON / JSON.GZ schema exchanged between
-// scripts/train_surrogates_colab.py (PyTorch on Colab L4 GPU) and AeroSym's
+// scripts/train_surrogates_colab.py (PyTorch on Colab L4 GPU) and Aperture's
 // pure-Go forward inference & online fine-tuning engine.
 type ResNetCheckpoint struct {
 	Name            string         `json:"name"`
@@ -133,7 +133,7 @@ func NewResNetEnsemble(cfg ResNetConfig) *ResNetEnsemble {
 		cfg.LayerNormEps = 1e-5
 	}
 	if cfg.Name == "" {
-		cfg.Name = "AeroSymSurrogate"
+		cfg.Name = "ApertureSurrogate"
 	}
 	if cfg.Version == "" {
 		cfg.Version = "1.0.0"

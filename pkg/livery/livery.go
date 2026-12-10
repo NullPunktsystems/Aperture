@@ -1,15 +1,15 @@
 // Package livery provides aerospace paint schemes, component material
 // assignments, squadron/airline markings, procedural vector decals, custom
-// PNG logo support, and 3D surface projection evaluation for AeroSym.
+// PNG logo support, and 3D surface projection evaluation for Aperture.
 package livery
 
 import (
 	"image/color"
 	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/materials"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/materials"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // Decal kind identifiers.
@@ -346,11 +346,11 @@ func Presets() []LiverySpec {
 		},
 		{
 			ID:                "factory_primer",
-			Name:              "AeroSym Factory Primer",
+			Name:              "Aperture Factory Primer",
 			BaseScheme:        "MIL-PRF-23377 Zinc Chromate Green + Bare Composite",
 			AccentColor:       color.RGBA{R: 134, G: 164, B: 112, A: 255},
 			TailNumber:        "X-26A",
-			AirlineOrSquadron: "AEROSYM FLIGHT TEST",
+			AirlineOrSquadron: "APERTURE FLIGHT TEST",
 			ComponentMaterials: map[string]string{
 				"fuselage":  "zinc_chromate_primer",
 				"main_wing": "cfrp_im7_8552",
@@ -392,7 +392,7 @@ func Presets() []LiverySpec {
 			BaseScheme:        "AMS 3095 Gloss White + Sapphire Cheatline & Tail Emblem",
 			AccentColor:       color.RGBA{R: 18, G: 84, B: 178, A: 255},
 			TailNumber:        "N26AS",
-			AirlineOrSquadron: "AEROSYM AIRWAYS",
+			AirlineOrSquadron: "APERTURE AIRWAYS",
 			ComponentMaterials: map[string]string{
 				"fuselage":  "airline_gloss_white",
 				"main_wing": "al_2024_polished",

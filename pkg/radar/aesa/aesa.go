@@ -1,4 +1,4 @@
-// Package aesa implements AeroSym's Airborne Fire-Control AESA Radar Designer &
+// Package aesa implements Aperture's Airborne Fire-Control AESA Radar Designer &
 // Range Engine:
 //   - Nose radome aperture diameter/elliptical fit against fuselage CAD stations
 //   - T/R module count & triangular/rectangular lattice spacing (grating-lobe-free scan limit)
@@ -11,8 +11,8 @@ package aesa
 import (
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 const (

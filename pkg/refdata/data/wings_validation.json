@@ -1,5 +1,5 @@
 {
-  "schema": "aerosym.refdata.wings.v1",
+  "schema": "aperture.refdata.wings.v1",
   "title": "3D Subsonic, Transonic & Supersonic Wing & Body Validation Benchmarks",
   "benchmarks": {
     "prandtl_elliptic_wing": {

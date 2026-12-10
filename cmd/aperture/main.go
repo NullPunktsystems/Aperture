@@ -1,4 +1,4 @@
-// Command aerosym launches AeroSym's native industrial aerospace engineering IDE
+// Command aperture launches Aperture's native industrial aerospace engineering IDE
 // built with Go + gioui.org (zero Electron/WebView).
 package main
 
@@ -24,19 +24,19 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
-	uiapp "github.com/cinderflaer/aerosym/internal/ui/app"
-	"github.com/cinderflaer/aerosym/internal/ui/assets"
-	"github.com/cinderflaer/aerosym/internal/ui/components"
-	"github.com/cinderflaer/aerosym/internal/ui/dock"
-	"github.com/cinderflaer/aerosym/internal/ui/ipc"
-	"github.com/cinderflaer/aerosym/internal/ui/panels"
-	"github.com/cinderflaer/aerosym/internal/ui/schema"
-	"github.com/cinderflaer/aerosym/internal/ui/theme"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/render/camera"
-	"github.com/cinderflaer/aerosym/pkg/render/swrast"
-	"github.com/cinderflaer/aerosym/pkg/server"
-	"github.com/cinderflaer/aerosym/pkg/units"
+	uiapp "github.com/cinderflaer/aperture/internal/ui/app"
+	"github.com/cinderflaer/aperture/internal/ui/assets"
+	"github.com/cinderflaer/aperture/internal/ui/components"
+	"github.com/cinderflaer/aperture/internal/ui/dock"
+	"github.com/cinderflaer/aperture/internal/ui/ipc"
+	"github.com/cinderflaer/aperture/internal/ui/panels"
+	"github.com/cinderflaer/aperture/internal/ui/schema"
+	"github.com/cinderflaer/aperture/internal/ui/theme"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/render/camera"
+	"github.com/cinderflaer/aperture/pkg/render/swrast"
+	"github.com/cinderflaer/aperture/pkg/server"
+	"github.com/cinderflaer/aperture/pkg/units"
 )
 
 type launchOpts struct {
@@ -57,9 +57,9 @@ func main() {
 	flag.StringVar(&opts.mode, "mode", "model", "Initial document tab: model|3d|aero|prop|struct|stealth|fly|optimize|blueprint|plm")
 	flag.StringVar(&opts.ref, "ref", "f16", "Initial reference aircraft: blank|c172|b747|f16|hale|5thgen")
 	flag.StringVar(&opts.shading, "shading", "matte", "Initial 3D shading: matte|wire|cp|rcs|xray")
-	flag.StringVar(&opts.serverURL, "server", "", "Remote enterprise aerosym-server URL (empty = Minecraft-style local integrated server)")
-	flag.StringVar(&opts.token, "token", "", "Bearer session token for remote aerosym-server")
-	flag.StringVar(&opts.user, "user", "", "Username (or user:pass) for remote aerosym-server login")
+	flag.StringVar(&opts.serverURL, "server", "", "Remote enterprise aperture-server URL (empty = Minecraft-style local integrated server)")
+	flag.StringVar(&opts.token, "token", "", "Bearer session token for remote aperture-server")
+	flag.StringVar(&opts.user, "user", "", "Username (or user:pass) for remote aperture-server login")
 	flag.StringVar(&opts.schemaPath, "ui-schema", "", "Optional path to UI schema JSON override")
 	flag.StringVar(&opts.themeName, "theme", "dark", "Initial UI theme: dark|light")
 	flag.Parse()
@@ -67,7 +67,7 @@ func main() {
 	go func() {
 		w := new(gioapp.Window)
 		w.Option(
-			gioapp.Title("AeroSym — Industrial Aerospace Engineering IDE"),
+			gioapp.Title("Aperture — Industrial Aerospace Engineering IDE"),
 			gioapp.Size(unit.Dp(1440), unit.Dp(900)),
 		)
 		if err := run(w, opts); err != nil {
@@ -281,7 +281,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		},
 	}
 
-	// Pre-decode embedded 64x64 AeroSym monochrome icon
+	// Pre-decode embedded 64x64 Aperture monochrome icon
 	var appIconOp paint.ImageOp
 	var appIconSize image.Point
 	if img := assets.AppIconImage(); img != nil {
@@ -782,7 +782,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 							children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return layout.Dimensions{Size: image.Pt(0, barH)}
 							}))
-							// Embedded 18x18dp AeroSym monochrome icon
+							// Embedded 18x18dp Aperture monochrome icon
 							children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								iconPx := gtx.Dp(unit.Dp(18))
 								padL := gtx.Dp(unit.Dp(6))

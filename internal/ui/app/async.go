@@ -7,16 +7,16 @@ import (
 	"math"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/hardware"
-	"github.com/cinderflaer/aerosym/pkg/kinematics"
-	"github.com/cinderflaer/aerosym/pkg/materials"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/radar/ram"
-	"github.com/cinderflaer/aerosym/pkg/render/scene"
+	"github.com/cinderflaer/aperture/pkg/hardware"
+	"github.com/cinderflaer/aperture/pkg/kinematics"
+	"github.com/cinderflaer/aperture/pkg/materials"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/radar/ram"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
 )
 
-// WorkspaceKind represents one of AeroSym's 5 clean, plain-English top-level workspaces.
+// WorkspaceKind represents one of Aperture's 5 clean, plain-English top-level workspaces.
 type WorkspaceKind uint8
 
 const (

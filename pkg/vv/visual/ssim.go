@@ -1,4 +1,4 @@
-// Package visual implements AeroSym's pure-Go headless PNG perceptual diff
+// Package visual implements Aperture's pure-Go headless PNG perceptual diff
 // engine (SHA-256 fast-path + SSIM + per-channel delta + 10x diff heatmap) for
 // zero-GPU NixOS CI visual regression testing.
 package visual

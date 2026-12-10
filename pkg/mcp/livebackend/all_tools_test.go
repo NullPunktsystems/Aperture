@@ -17,12 +17,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/mcp"
-	"github.com/cinderflaer/aerosym/pkg/mcp/livebackend"
+	"github.com/cinderflaer/aperture/pkg/mcp"
+	"github.com/cinderflaer/aperture/pkg/mcp/livebackend"
 )
 
 // TestAll88MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 88 registered
-// AeroSym MCP tools over real JSON-RPC 2.0 requests against LiveBackend,
+// Aperture MCP tools over real JSON-RPC 2.0 requests against LiveBackend,
 // asserting zero errors, zero "backend_wire_pending" stubs, valid physics/CAD
 // outputs, decoded PNG/SVG visuals with PBR livery & logos, coupled TDP ZIP,
 // SU2/OpenFOAM CFD case exports, all 6 radar/stealth tools, all 5
@@ -73,7 +73,7 @@ func TestAll88MCPToolsLiveBackend(t *testing.T) {
 	// =========================================================================
 	// 1. Workspace & Revision Tools (6)
 	// =========================================================================
-	projDir := filepath.Join(tmp, "c172_audit.aerosym")
+	projDir := filepath.Join(tmp, "c172_audit.aperture")
 	_, createOut := call("project_create", map[string]any{
 		"path":     projDir,
 		"name":     "C172 Full Audit",
@@ -486,7 +486,7 @@ func TestAll88MCPToolsLiveBackend(t *testing.T) {
 	// 10. Military Radar, LO Stealth RCS, IR & BVR Engagement Tools (6)
 	// =========================================================================
 	call("project_create", map[string]any{
-		"path":     filepath.Join(tmp, "5thgen.aerosym"),
+		"path":     filepath.Join(tmp, "5thgen.aperture"),
 		"name":     "5th-Gen Audit Fighter",
 		"template": "5thgen_stealth",
 	})
@@ -724,7 +724,7 @@ func TestAll88MCPToolsLiveBackend(t *testing.T) {
 	_, presetOut := call("livery_apply_preset", map[string]any{
 		"preset_id":     "have_glass_v",
 		"tail_number":   "AF 26-007",
-		"squadron_name": "AeroSym Test Squadron",
+		"squadron_name": "Aperture Test Squadron",
 	})
 	if presetOut["preset_id"] != "have_glass_v" || presetOut["tail_number"] != "AF 26-007" {
 		t.Fatalf("livery_apply_preset unexpected result: %+v", presetOut)

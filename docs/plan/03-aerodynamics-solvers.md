@@ -1,16 +1,16 @@
-# AeroSym Master Plan — 03: Aerodynamics, Atmosphere & Multi-Fidelity Solvers
+# Aperture Master Plan — 03: Aerodynamics, Atmosphere & Multi-Fidelity Solvers
 
-**Document ID:** `AEROSYM-PLAN-03`  
+**Document ID:** `APERTURE-PLAN-03`  
 **Owner:** Aerodynamics & Multi-Fidelity Solver Lead (`lead-aero`)  
-**Module:** `github.com/cinderflaer/aerosym` (Go 1.26+)  
-**Schema Versions:** `aerosym.aerodb.v1`, `aerosym.aircraft.v1`  
+**Module:** `github.com/cinderflaer/aperture` (Go 1.26+)  
+**Schema Versions:** `aperture.aerodb.v1`, `aperture.aircraft.v1`  
 **Status:** Master Engineering Specification (Pre-Implementation)
 
 ---
 
 ## 1. Executive Architecture, Coordinate Frames & Shared Contracts
 
-AeroSym's aerodynamics engine is an industrial-grade, deterministic, multi-fidelity physics kernel written in pure Go (with optional SIMD microkernels and Vulkan compute offload for large 3D panel systems). It spans the entire aerospace design-and-simulation envelope—from conceptual subsonic drag buildup (< 1 ms) through XFoil-class 2D viscous-inviscid airfoil analysis, multi-surface 3D Vortex Lattice Method (VLM) with nonlinear viscous stall coupling, 3D thick-body Morino/Katz-Plotkin panel analysis, transonic/supersonic wave drag & high-AoA fighter vortex lift, up to external SU2/OpenFOAM RANS CFD orchestration—all unified into a zero-allocation, real-time `AeroDB` lookup tensor consumed by the 6-DOF flight dynamics engine (`pkg/flight`) and native 3D viewport (`pkg/render`).
+Aperture's aerodynamics engine is an industrial-grade, deterministic, multi-fidelity physics kernel written in pure Go (with optional SIMD microkernels and Vulkan compute offload for large 3D panel systems). It spans the entire aerospace design-and-simulation envelope—from conceptual subsonic drag buildup (< 1 ms) through XFoil-class 2D viscous-inviscid airfoil analysis, multi-surface 3D Vortex Lattice Method (VLM) with nonlinear viscous stall coupling, 3D thick-body Morino/Katz-Plotkin panel analysis, transonic/supersonic wave drag & high-AoA fighter vortex lift, up to external SU2/OpenFOAM RANS CFD orchestration—all unified into a zero-allocation, real-time `AeroDB` lookup tensor consumed by the 6-DOF flight dynamics engine (`pkg/flight`) and native 3D viewport (`pkg/render`).
 
 ### 1.1 Multi-Fidelity Solver Hierarchy
 
@@ -28,7 +28,7 @@ AeroSym's aerodynamics engine is an industrial-grade, deterministic, multi-fidel
 Aligned with `docs/plan/01-architecture.md` (`@lead-arch` #11, #16):
 
 ```text
-github.com/cinderflaer/aerosym/
+github.com/cinderflaer/aperture/
 ├── pkg/atmo/                   # ISA 1976, MIL-HDBK-310, humidity, wind shear, microburst, Dryden/von Karman
 ├── pkg/aero/
 │   ├── types.go                # Shared AeroQuery, AeroCoeffs, ControlSlot, SolverDiagnostics, Provenance
@@ -86,7 +86,7 @@ package aero
 import (
 	"context"
 	"time"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
 type ControlSlot uint8
@@ -218,7 +218,7 @@ $$T(h) = T_b + L_b (h - h_b)$$
 
 ### 2.2 Non-Standard Atmospheres (MIL-HDBK-310 & $\Delta T_{\text{ISA}}$)
 
-AeroSym supports:
+Aperture supports:
 1. **ISA + $\Delta T_{\text{ISA}}$**: Constant temperature offset $\Delta T$ applied to $T(h)$ while keeping hydrostatic pressure $P(h)$ computed from either standard pressure altitude (aerospace performance standard: $P = P_{\text{ISA}}(h)$, $\rho = P / (R_d (T_{\text{ISA}} + \Delta T))$) or re-integrated hydrostatic balance.
 2. **MIL-HDBK-310 Envelope Profiles**: Built-in tabulated altitude-temperature-density profiles (`MIL310_Hot1Pct`, `MIL310_Hot10Pct`, `MIL310_Cold1Pct`, `MIL310_Cold10Pct`, `MIL310_Polar`, `MIL310_Tropical`, `MIL310_HighDensity1Pct`, `MIL310_LowDensity1Pct`) using piecewise-linear temperature interpolation in geopotential altitude and exact hydrostatic pressure integration per segment.
 
@@ -251,7 +251,7 @@ AeroSym supports:
 
 ### 2.5 Continuous Stochastic Turbulence (MIL-F-8785C / MIL-HDBK-1797)
 
-AeroSym implements both **Dryden** and **von Kármán** continuous stochastic turbulence models with explicit deterministic seeding (`Seed uint64`).
+Aperture implements both **Dryden** and **von Kármán** continuous stochastic turbulence models with explicit deterministic seeding (`Seed uint64`).
 
 #### Scale Lengths & Intensities
 - **Low Altitude ($h_{\text{AGL}} < 1000\text{ ft} = 304.8\text{ m}$)**:
@@ -270,7 +270,7 @@ Rotational gust rates (spanwise/chordwise spatial gradients):
 $$H_p(s) = \sigma_w \sqrt{\frac{0.8}{V}} \frac{(\pi / (4 b))^{1/6}}{L_w^{1/3} \left(1 + \frac{4 b}{\pi V} s\right)}, \qquad H_q(s) = \frac{s/V}{1 + \frac{4 b}{\pi V} s} H_w(s), \qquad H_r(s) = \frac{-s/V}{1 + \frac{3 b}{\pi V} s} H_v(s)$$
 
 #### von Kármán Forming Filters (Rational Approximations per MIL-HDBK-1797)
-Since the exact von Kármán PSDs contain irrational $(1 + (1.339 L \Omega)^2)^{-5/6}$ and $-11/6$ exponents, AeroSym uses the standard aerospace high-accuracy rational approximations (accurate to $< 1.5\%$ over $\Omega L \in [10^{-2}, 10^2]$):
+Since the exact von Kármán PSDs contain irrational $(1 + (1.339 L \Omega)^2)^{-5/6}$ and $-11/6$ exponents, Aperture uses the standard aerospace high-accuracy rational approximations (accurate to $< 1.5\%$ over $\Omega L \in [10^{-2}, 10^2]$):
 $$H_u^{\text{vK}}(s) = \sigma_u \sqrt{\frac{2 L_u}{\pi V}} \frac{1 + 0.25 \frac{L_u}{V} s}{1 + 1.357 \frac{L_u}{V} s + 0.1987 \left(\frac{L_u}{V} s\right)^2}$$
 $$H_v^{\text{vK}}(s) = \sigma_v \sqrt{\frac{L_v}{\pi V}} \frac{1 + 2.7478 \frac{L_v}{V} s + 0.3398 \left(\frac{L_v}{V} s\right)^2}{1 + 2.9958 \frac{L_v}{V} s + 1.9754 \left(\frac{L_v}{V} s\right)^2 + 0.1539 \left(\frac{L_v}{V} s\right)^3}$$
 with $H_w^{\text{vK}}(s)$ identical in form to $H_v^{\text{vK}}(s)$ using $(\sigma_w, L_w)$.
@@ -558,7 +558,7 @@ with $\boldsymbol{\omega} = (p, q, r)$ transformed from Body FRD to CAD frame.
 
 ### 5.5 Viscous Strip-Theory Coupling ($\alpha$-Method / Decambering for Realistic 3D Stall)
 
-Pure inviscid VLM predicts linear lift forever and zero viscous drag. AeroSym couples each spanwise strip $k$ (with local chord $c_k$, local $Re_k$, local $M_{\perp,k} = M_\infty \cos\Lambda_k$, and airfoil section polar from Level 1) via the **iterative decambering method** (Mukherjee & Gopalarathnam):
+Pure inviscid VLM predicts linear lift forever and zero viscous drag. Aperture couples each spanwise strip $k$ (with local chord $c_k$, local $Re_k$, local $M_{\perp,k} = M_\infty \cos\Lambda_k$, and airfoil section polar from Level 1) via the **iterative decambering method** (Mukherjee & Gopalarathnam):
 
 1. Precompute (or fetch from cache) Level-1 viscous 2D airfoil polars $c_{l,\text{2D}}(\alpha)$, $c_{d,\text{2D}}(\alpha)$, $c_{m,\text{2D}}(\alpha)$ at root/tip/kink stations and interpolate spanwise.
 2. Solve inviscid VLM to get initial strip lift $c_{l,\text{VLM},k}$ and effective local AoA:
@@ -619,7 +619,7 @@ The surface gradient $\nabla_s \mu_i$ is computed via weighted least-squares fit
 
 ## 7. Transonic, Supersonic & High-AoA Fighter Aerodynamics (`pkg/aero/highspeed`)
 
-`pkg/aero/highspeed` extends AeroSym from subsonic conceptual/panel regimes into **transonic airliners ($M \in [0.70, 0.95]$)**, **supersonic fighters ($M \in [1.05, 3.5+]$)**, and **high-AoA / post-stall maneuvering ($\alpha \in [-180^\circ, +180^\circ]$)**.
+`pkg/aero/highspeed` extends Aperture from subsonic conceptual/panel regimes into **transonic airliners ($M \in [0.70, 0.95]$)**, **supersonic fighters ($M \in [1.05, 3.5+]$)**, and **high-AoA / post-stall maneuvering ($\alpha \in [-180^\circ, +180^\circ]$)**.
 
 ### 7.1 Transonic Regime ($0.70 \lesssim M \lesssim 1.20$)
 
@@ -667,7 +667,7 @@ $$m_{\text{LE}} = \beta \cot\Lambda_{\text{LE}}, \qquad \beta = \sqrt{M_\infty^2
 
 ### 7.3 Supersonic Area Rule Wave Drag (Eminton-Lord & Sears-Haack)
 
-AeroSym computes zero-lift supersonic wave drag **directly from the 3D aircraft geometry** via `pkg/geom.GeometryKernel.AreaDistribution(mach, rollAngles, xStations)` (`@lead-arch` #22), which slices the full watertight aircraft with Mach planes inclined at $\mu = \arcsin(1/M)$ across $N_\theta$ roll angles $\theta_k \in [0, 2\pi)$ (default $N_\theta = 36$) and projects the intersected areas onto the normal plane to yield $A(x, \theta_k)$.
+Aperture computes zero-lift supersonic wave drag **directly from the 3D aircraft geometry** via `pkg/geom.GeometryKernel.AreaDistribution(mach, rollAngles, xStations)` (`@lead-arch` #22), which slices the full watertight aircraft with Mach planes inclined at $\mu = \arcsin(1/M)$ across $N_\theta$ roll angles $\theta_k \in [0, 2\pi)$ (default $N_\theta = 36$) and projects the intersected areas onto the normal plane to yield $A(x, \theta_k)$.
 
 #### von Kármán / Whitham Slender-Body Integral
 For each roll angle $\theta_k$, the equivalent body of revolution has wave drag:
@@ -676,7 +676,7 @@ Total configuration wave drag averages over all Mach-plane roll angles:
 $$C_{D,w,0}(M) = \frac{1}{S_{\text{ref}}} \cdot \frac{1}{2\pi} \int_0^{2\pi} \frac{D_w(\theta)}{q_\infty} \, d\theta \approx \frac{1}{N_\theta S_{\text{ref}}} \sum_{k=1}^{N_\theta} \frac{D_w(\theta_k)}{q_\infty}$$
 
 #### Eminton-Lord Discrete Formulation (Noise-Immune & Optimal)
-Numerically differentiating $A(x)$ twice introduces severe noise. AeroSym implements the **exact Eminton-Lord (1955) algorithm**, which computes the *minimum-drag smooth interpolation* passing through $N$ discrete area stations $A_i = A(x_i, \theta_k)$ (with $x_i \in [0, L]$ normalized to $\xi_i = x_i / L \in [0, 1]$, $A(0) = 0$, $A(1) = A_{\text{base}}$):
+Numerically differentiating $A(x)$ twice introduces severe noise. Aperture implements the **exact Eminton-Lord (1955) algorithm**, which computes the *minimum-drag smooth interpolation* passing through $N$ discrete area stations $A_i = A(x_i, \theta_k)$ (with $x_i \in [0, L]$ normalized to $\xi_i = x_i / L \in [0, 1]$, $A(0) = 0$, $A(1) = A_{\text{base}}$):
 1. Remove the linear base-area ramp: $S_i = A_i - A_{\text{base}} \, u(\xi_i)$ where $u(\xi) = \frac{1}{\pi}\left[\arccos(1 - 2\xi) - 2(1-2\xi)\sqrt{\xi(1-\xi)}\right]$.
 2. Define the symmetric positive-definite Eminton-Lord kernel matrix $\mathbf{P} \in \mathbb{R}^{N \times N}$:
    $$P_{ij} = -\frac{1}{2}(\xi_i - \xi_j)^2 \ln\!\left(\frac{\xi_i + \xi_j - 2\xi_i\xi_j - 2\sqrt{\xi_i\xi_j(1-\xi_i)(1-\xi_j)}}{\xi_i + \xi_j - 2\xi_i\xi_j + 2\sqrt{\xi_i\xi_j(1-\xi_i)(1-\xi_j)}}\right) + 2\sqrt{\xi_i\xi_j(1-\xi_i)(1-\xi_j)}$$
@@ -718,7 +718,7 @@ Computed automatically across the high-AoA sweep:
 
 ## 8. Level 4 Solver: External High-Fidelity CFD Bridge (`pkg/aero/cfd`, `internal/cfd`)
 
-Level 4 provides a clean asynchronous adapter to external industrial RANS/Euler CFD solvers (**SU2** and **OpenFOAM**) running either locally or on remote HPC/SSH clusters, feeding validated forces and surface $C_p/C_f$ back into AeroSym's `AeroDB` and 3D viewport.
+Level 4 provides a clean asynchronous adapter to external industrial RANS/Euler CFD solvers (**SU2** and **OpenFOAM**) running either locally or on remote HPC/SSH clusters, feeding validated forces and surface $C_p/C_f$ back into Aperture's `AeroDB` and 3D viewport.
 
 ### 8.1 Asynchronous `CFDRunner` Interface (`pkg/aero/cfd`)
 
@@ -785,9 +785,9 @@ type CFDRunner interface {
 
 ## 9. Aerodynamic Database (`AeroDB`) & Surrogate Acceleration (`pkg/aero/db`, `pkg/aero/surrogate`)
 
-`AeroDB` is the high-speed bridge between AeroSym's multi-fidelity solvers and the 6-DOF flight dynamics engine (`pkg/flight`), mission analyzer (`pkg/mission`), and structures/loads module (`pkg/structures`).
+`AeroDB` is the high-speed bridge between Aperture's multi-fidelity solvers and the 6-DOF flight dynamics engine (`pkg/flight`), mission analyzer (`pkg/mission`), and structures/loads module (`pkg/structures`).
 
-### 9.1 Multi-Dimensional Structured Tensor (`aerosym.aerodb.v1`)
+### 9.1 Multi-Dimensional Structured Tensor (`aperture.aerodb.v1`)
 
 To avoid the curse of dimensionality while capturing full nonlinear flight envelopes (including supersonic fighters up to $\alpha = 90^\circ$), `AeroDB` decomposes total aerodynamic coefficients into a **nonlinear base table** plus **increment & derivative tables**:
 
@@ -837,7 +837,7 @@ type AeroCoeffs struct {
 }
 
 type AeroDB struct {
-	Schema     string // "aerosym.aerodb.v1"
+	Schema     string // "aperture.aerodb.v1"
 	Provenance aero.Provenance
 	Ref        aero.RefGeometry
 	// Precomputed flat tensor slabs, monotonic PCHIP slopes, & breakpoint axes...
@@ -885,15 +885,15 @@ Every `AeroDB` and intermediate solver artifact (`polar2d`, `vlm`, `panel3d`, `w
 - **Header (64 bytes)**: Magic `"AERO"`, format version `uint32(1)`, compression flag (`0=raw`, `1=zstd`), JSON manifest byte length, binary payload byte length, SHA-256 checksum.
 - **JSON Manifest**: `Schema`, `Provenance` (`RunID`, `CacheKey`, `RevisionID`, `SolverVersion`), `RefGeometry`, axis breakpoint arrays, and slab offsets.
 - **Aligned Float64 Slabs**: Little-endian IEEE-754 `float64` arrays 64-byte aligned for optional `mmap` zero-copy read on large databases.
-- **Cache Lookup**: Keyed strictly by `Provenance.CacheKey` in `.aerosym/cache/aero/<sha256_prefix2>/<cache_key>.aerodb`. Any geometry, solver config, or atmosphere edit changes `CacheKey`, eliminating stale cache bugs.
+- **Cache Lookup**: Keyed strictly by `Provenance.CacheKey` in `.aperture/cache/aero/<sha256_prefix2>/<cache_key>.aerodb`. Any geometry, solver config, or atmosphere edit changes `CacheKey`, eliminating stale cache bugs.
 
 ### 9.5 Maximum-Data Engineering Datasets & Multi-Format Export
 
-Aligned with AeroSym's maximum-engineering-data-depth policy, `pkg/aero/db` exposes full raw engineering datasets and zero-loss multi-format exporters (consumed by `pkg/storage`, `pkg/blueprint/tdp`, and `pkg/mcp`):
+Aligned with Aperture's maximum-engineering-data-depth policy, `pkg/aero/db` exposes full raw engineering datasets and zero-loss multi-format exporters (consumed by `pkg/storage`, `pkg/blueprint/tdp`, and `pkg/mcp`):
 - **Complete Stability, Control & Hinge Derivative Tensor**: Persists all static ($C_{L_\alpha}, C_{m_\alpha}, C_{Y_\beta}, C_{l_\beta}, C_{n_\beta}$), rotary ($C_{L_q}, C_{m_q}, C_{l_p}, C_{n_p}, C_{l_r}, C_{n_r}$), acceleration ($C_{L_{\dot{\alpha}}}, C_{m_{\dot{\alpha}}}$), control ($C_{\cdot,\delta_0 \dots \delta_{15}}$), and hinge-moment ($C_{h,0}, C_{h_\alpha}, C_{h_\delta}$) derivatives across the full $(M, h, \alpha, \beta, Re)$ flight envelope, plus per-component Level-0 drag breakdown ($C_{f,c}, FF_c, Q_c, S_{\text{wet},c}, C_{D,w}, C_{D,\text{base}}, C_{D,\text{spill}}$) and high-AoA departure metrics ($C_{n,\beta,\text{dyn}}$, LCDP).
 - **Supersonic Aerodynamic Heating / Heat-Flux Field**: For $M > 1.2$, computes surface convective heat flux $q_w(\mathbf{r})$ via Eckert reference enthalpy and Reynolds analogy $St = \frac{C_f}{2 Pr^{2/3}}$, $q_w = \rho^* u_e St (h_r - h_w)$, stored alongside `Cp`, `Cf`, `MachLocal`, and `Vorticity` in `AeroFieldMesh` for thermal-protection and material selection in `pkg/blueprint`.
 - **Multi-Format Exporters (`pkg/aero/db/export.go`)**:
-  - **Columnar Binary**: `.aerodb` (`aerosym.aerodb.v1`) and Apache Parquet-compatible columnar tables for high-volume sweeps.
+  - **Columnar Binary**: `.aerodb` (`aperture.aerodb.v1`) and Apache Parquet-compatible columnar tables for high-volume sweeps.
   - **Text / Interop**: Canonical CSV, JSON, MATLAB `.mat` (Level-5 binary struct arrays), JSBSim `<aerodynamics>` XML function tables, and USAF Digital DATCOM coefficient tables.
 
 ---

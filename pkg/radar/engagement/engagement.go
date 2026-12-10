@@ -1,4 +1,4 @@
-// Package engagement implements AeroSym's BVR First-Look / First-Shot &
+// Package engagement implements Aperture's BVR First-Look / First-Shot &
 // Survivability Analyzer:
 //   - Configurable threat library (4th-gen fighter, 5th-gen LO fighter, S-400/Patriot-class SAM, AWACS VHF/S-band)
 //   - Aspect-dependent detection-range advantage ratio (R_own / R_threat) and First-Look Delta [km]
@@ -8,9 +8,9 @@ package engagement
 import (
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/radar/aesa"
-	"github.com/cinderflaer/aerosym/pkg/radar/ir"
-	"github.com/cinderflaer/aerosym/pkg/radar/rcs"
+	"github.com/cinderflaer/aperture/pkg/radar/aesa"
+	"github.com/cinderflaer/aperture/pkg/radar/ir"
+	"github.com/cinderflaer/aperture/pkg/radar/rcs"
 )
 
 // ThreatSpec defines an adversary air or surface radar + RCS/IR threat profile.

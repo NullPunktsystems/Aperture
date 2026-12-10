@@ -1,6 +1,6 @@
 # 12 — Client-Server Enterprise Architecture & Decoupled Backend
 
-> **Core Design Mandate**: AeroSym's user interface (`cmd/aerosym`, `cmd/aerosym-cli`, MCP adapters) and authoritative engineering backend (`pkg/server`, `cmd/aerosym-server`) are strictly decoupled over an HTTP + Server-Sent Events (SSE) protocol. Like Minecraft's integrated-server architecture, **even singleplayer runs a real localhost server** (`127.0.0.1:0`), ensuring 100% parity between solo desktop workflows and company-hosted multi-user enterprise deployments.
+> **Core Design Mandate**: Aperture's user interface (`cmd/aperture`, `cmd/aperture-cli`, MCP adapters) and authoritative engineering backend (`pkg/server`, `cmd/aperture-server`) are strictly decoupled over an HTTP + Server-Sent Events (SSE) protocol. Like Minecraft's integrated-server architecture, **even singleplayer runs a real localhost server** (`127.0.0.1:0`), ensuring 100% parity between solo desktop workflows and company-hosted multi-user enterprise deployments.
 
 ---
 
@@ -8,13 +8,13 @@
 
 Traditional CAD and aerospace tools couple UI state directly to in-process mutable geometry trees, making multi-user collaboration, role-based access control (RBAC), audit trails, and remote compute offloading painful afterthoughts.
 
-AeroSym eliminates this split from day one:
+Aperture eliminates this split from day one:
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                         SINGLEPLAYER MODE                               │
 │  ┌─────────────────────┐   HTTP/JSON + SSE    ┌──────────────────────┐  │
-│  │  AeroSym Desktop UI │ ◄──────────────────► │  Integrated Server   │  │
+│  │  Aperture Desktop UI │ ◄──────────────────► │  Integrated Server   │  │
 │  │  (*server.Client)   │   127.0.0.1:<port>   │  StartIntegrated()   │  │
 │  └─────────────────────┘   auto-token auth    │  + pkg/* kernels     │  │
 │                                               └──────────────────────┘  │
@@ -25,21 +25,21 @@ AeroSym eliminates this split from day one:
 │  ┌─────────────────────┐                                                │
 │  │ Engineer A (Desktop)│──┐                                             │
 │  └─────────────────────┘  │   HTTPS/TLS + SSE  ┌──────────────────────┐ │
-│  ┌─────────────────────┐  ├───────────────────►│  aerosym-server      │ │
+│  ┌─────────────────────┐  ├───────────────────►│  aperture-server      │ │
 │  │ Engineer B (Desktop)│──┤   Bearer Token +   │  (Company Hosted)    │ │
 │  └─────────────────────┘  │   RBAC + Rooms     │  • Auth & Sessions   │ │
 │  ┌─────────────────────┐  │                    │  • Project Rooms     │ │
 │  │ Reviewer C (Viewer) │──┤                    │  • Optimistic OCC    │ │
 │  └─────────────────────┘  │                    │  • SSE Fan-Out Hub   │ │
 │  ┌─────────────────────┐  │                    │  • Physics Workers   │ │
-│  │ CI / CLI / MCP Bot  │──┘                    │  • .aerosym Storage  │ │
+│  │ CI / CLI / MCP Bot  │──┘                    │  • .aperture Storage  │ │
 │  └─────────────────────┘                       └──────────────────────┘ │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### Key Properties
-1. **Single Protocol, Dual Deployment**: Every UI action—loading a reference aircraft, sweeping a wing, undoing a change, running VLM/RCS/TDP compute, or viewing a teammate's selection—travels through the exact same `*server.Client` API whether connected to an integrated localhost server or a remote corporate `aerosym-server`.
-2. **Zero External Dependencies**: The server and client use pure Go standard library (`net/http`, `encoding/json`, `sync`, `crypto/rand`, `crypto/sha256`, `crypto/subtle`) plus AeroSym's existing `pkg/...` physics kernels, enabling `CGO_ENABLED=0` static binaries for air-gapped defense and enterprise Linux/container environments.
+1. **Single Protocol, Dual Deployment**: Every UI action—loading a reference aircraft, sweeping a wing, undoing a change, running VLM/RCS/TDP compute, or viewing a teammate's selection—travels through the exact same `*server.Client` API whether connected to an integrated localhost server or a remote corporate `aperture-server`.
+2. **Zero External Dependencies**: The server and client use pure Go standard library (`net/http`, `encoding/json`, `sync`, `crypto/rand`, `crypto/sha256`, `crypto/subtle`) plus Aperture's existing `pkg/...` physics kernels, enabling `CGO_ENABLED=0` static binaries for air-gapped defense and enterprise Linux/container environments.
 3. **Immutable Snapshots & Lock-Free Physics**: Each project room wraps `model.Store`, whose `Snapshot()` returns an immutable Copy-on-Write `*model.AircraftModel` identified by a deterministic SHA-256 `RevisionID`. Long-running server-side physics jobs (`aero`, `radar`, `blueprint`, `evo`, etc.) read immutable snapshots without blocking concurrent edits or SSE fan-out.
 
 ---
@@ -47,16 +47,16 @@ AeroSym eliminates this split from day one:
 ## 2. Deployment Modes
 
 ### 2.1 Integrated Singleplayer Mode (`server.StartIntegrated(ctx)`)
-- Binds `127.0.0.1:0` (OS-assigned ephemeral loopback port) so multiple local AeroSym instances never collide.
+- Binds `127.0.0.1:0` (OS-assigned ephemeral loopback port) so multiple local Aperture instances never collide.
 - Auto-provisions a cryptographic bearer session token for a local `engineer` user (`local`).
 - Seeds the 5 built-in validated reference aircraft (`c172`, `b747`, `f16`, `hale`, `5thgen`) in memory in `<50ms`.
 - Optionally persists workspaces to disk when a `DataDir` is supplied.
 - Tears down cleanly on `Close()`: cancels the server shutdown context to immediately terminate all SSE streams, drains HTTP connections, and exits with zero leaked goroutines.
 
-### 2.2 Enterprise Hosted Mode (`cmd/aerosym-server`)
+### 2.2 Enterprise Hosted Mode (`cmd/aperture-server`)
 - Standalone static binary (`CGO_ENABLED=0`) configurable via CLI flags:
   - `--listen :8443` — bind address (`host:port`)
-  - `--data ./aerosym-data` — persistent directory storing `<project-id>.aerosym/` workspaces via `pkg/storage`
+  - `--data ./aperture-data` — persistent directory storing `<project-id>.aperture/` workspaces via `pkg/storage`
   - `--dev-users alice:pass:lead,bob:pass:engineer,carol:pass:viewer` — bootstrap user accounts (salted SHA-256 password verification)
   - `--seed-refs` — seed the 5 reference aircraft if not already present in `--data`
   - `--tls-cert` / `--tls-key` — optional native TLS termination (or run behind corporate Envoy/Nginx/Cloudflare Tunnel)
@@ -115,7 +115,7 @@ Every mutation carries a `CommandEnvelope`:
 ```
 - The project room acquires its write lock (`sync.RWMutex`), verifies `envelope.BaseRevision == current.Revision`.
 - If another engineer has committed a newer revision in the meantime, the server rejects the mutation with **`409 Conflict`** containing `expected_revision`, `current_revision`, and the latest `AircraftModel` snapshot so the client can rebase/retry without silent overwrites.
-- On success, `model.Store.Commit` produces a new deterministic SHA-256 `RevisionID`, persists the updated `.aerosym` project (if `DataDir` is configured), and broadcasts a `revision_applied` SSE event to every connected worker in the room.
+- On success, `model.Store.Commit` produces a new deterministic SHA-256 `RevisionID`, persists the updated `.aperture` project (if `DataDir` is configured), and broadcasts a `revision_applied` SSE event to every connected worker in the room.
 
 ### 4.3 Real-Time SSE Event Stream
 `GET /api/v1/projects/{id}/events` streams standard Server-Sent Events (`id:`, `event:`, `data:`):
@@ -132,7 +132,7 @@ Each subscriber owns a bounded non-blocking channel so a slow or stalled client 
 
 ## 5. Server-Side Physics Compute Execution
 
-All 8 AeroSym physics domains execute directly on the server against the room's immutable `*model.AircraftModel` snapshot:
+All 8 Aperture physics domains execute directly on the server against the room's immutable `*model.AircraftModel` snapshot:
 
 | Domain | Endpoint | Real Kernel Package(s) |
 | :--- | :--- | :--- |
@@ -152,4 +152,4 @@ All 8 AeroSym physics domains execute directly on the server against the room's 
 1. **Git-Style Design Branches & Merge Reviews**: Leverage `model.Store`'s existing branching `HistoryNode` DAG to expose named branches (`main`, `wing-sweep-trade`, `stealth-tail-v2`), visual 3D diffs, and lead-engineer approval gates.
 2. **Fine-Grained Component Locks & CRDTs**: Allow simultaneous non-overlapping edits (e.g., Propulsion Engineer editing `NacelleSpec` while Aero Lead edits `WingSpec`) to auto-merge without 409 conflicts via path-level operational transform / LWW-Element-Set CRDTs on `GeometryTree`.
 3. **Enterprise SSO & Audit Logging**: Plug OIDC / SAML2 / mTLS identity providers into the `AuthProvider` interface and stream immutable signed command/compute audit logs to SIEM systems (ITAR/EAR compliance).
-4. **Distributed Compute Workers**: Dispatch heavy CFD (`pkg/aero/cfd`) and GPU evolution (`pkg/evo/colab`) jobs from `aerosym-server` to elastic worker pools over gRPC/NATS while streaming `job_progress` back to clients over SSE.
+4. **Distributed Compute Workers**: Dispatch heavy CFD (`pkg/aero/cfd`) and GPU evolution (`pkg/evo/colab`) jobs from `aperture-server` to elastic worker pools over gRPC/NATS while streaming `job_progress` back to clients over SSE.

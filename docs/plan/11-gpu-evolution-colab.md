@@ -12,7 +12,7 @@ Aerospace conceptual and preliminary design requires exploring high-dimensional,
 - **Low Observability (LO / Stealth):** Minimizing frontal X-band RCS (dBsm), aligning leading/trailing planform edges into $\le 2$ primary spike directions, eliminating $90^\circ$ vertical-tail dihedral corner reflectors, shielding engine compressor faces with serpentine S-ducts, and suppressing MWIR/LWIR nozzle signatures.
 - **Structures & Manufacturing:** Minimizing wingbox rib, bulkhead, and actuator bracket mass via **nTop-style 2D SIMP (Solid Isotropic Material with Penalization)** structural topology optimization with **TPMS Gyroid** lattice infill masks and 1:1 CNC-ready DXF lightening-hole contour extraction (`[][]math3d.Vec2` compatible with `pkg/blueprint/flatpattern`).
 
-Evaluating 64–256 candidates across 40–200 generations (or 100×40 Q4 finite-element SIMP meshes) benefits massively from data-parallel GPU execution. AeroSym provides a **zero-friction hybrid compute architecture**:
+Evaluating 64–256 candidates across 40–200 generations (or 100×40 Q4 finite-element SIMP meshes) benefits massively from data-parallel GPU execution. Aperture provides a **zero-friction hybrid compute architecture**:
 1. **Local CPU (`BackendCPU`):** Pure-Go deterministic multi-core fallback with zero external dependencies.
 2. **Local GPU (`BackendLocalGPU`):** Targets workstation GPUs such as the **AMD Radeon RX 9060 XT (RDNA4, 16 GB VRAM, Vulkan 1.3 / ROCm)** via embedded **GLSL 450 compute shaders** (`std430` SSBOs) compiled via `glslc` when available, with exact deterministic CPU parity in headless/CI environments.
 3. **Cloud Colab GPU (`BackendColabGPU`):** Automatically provisions, streams, and tears down Google Colab GPU VMs (`T4`, `L4`, `G4`, `A100`, `H100`) using the local **`colab` CLI (`google-colab-cli 0.8.0`)**, running an embedded vectorized PyTorch/CUDA GPU evolution worker (`evo_gpu_worker.py`) that emits live `EVO_GEN:{...}` JSONL progress events.
@@ -54,7 +54,7 @@ pkg/evo/
 
 ## 3. Supported Evolvable Part Kinds (`PartKind`)
 
-| `PartKind` | Design Variables (Genome) | Real AeroSym Physics Solvers | Multi-Objective Targets | Model Mutation (`ApplyCandidateToModel`) |
+| `PartKind` | Design Variables (Genome) | Real Aperture Physics Solvers | Multi-Objective Targets | Model Mutation (`ApplyCandidateToModel`) |
 |---|---|---|---|---|
 | `PartAirfoilCST` | 8–12 Kulfan CST Bernstein weights ($w_u[0..k], w_l[0..k]$) | `pkg/geom/airfoil.FromCST`, `pkg/aero/l1.SolvePolar` | Max $L/D$, bound $t/c \in [t_{\min}, t_{\max}]$, min $|C_{m0}|$ | Updates `WingSection.Airfoil` (`Type: "cst"`, `UpperCST`, `LowerCST`) |
 | `PartWingPlanform` | Span $b$, LE/c/4 sweep $\Lambda$, taper $\lambda$, washout $\theta_t$, dihedral $\Gamma$ | `pkg/aero/geombridge`, `pkg/aero/l2.Solve`, `pkg/aero/highspeed.EvaluateTransonic`, `pkg/radar/rcs.NewSolver` | Max $L/D$, min $C_{Dw}$, min frontal X-band RCS (dBsm), min wing structural mass | Updates `main_wing` `Sections` + `Ref.{SRef, BRef, CRef}` |
@@ -91,7 +91,7 @@ pkg/evo/
    - TPUs: ONLY `{"v5e1", "v6e1"}` (`ColabTPU`).
 2. **Non-Interactive Only:** The client **NEVER** invokes interactive TTY commands (`repl`, bare `ssh`, `auth`, `drivemount`, `edit`, `pay`).
 3. **Explicit Session Naming & Automatic Teardown:**
-   - Every job uses an explicit deterministic-prefix session name `aerosym-evo-<shortid>`.
+   - Every job uses an explicit deterministic-prefix session name `aperture-evo-<shortid>`.
    - Executes one-shot `colab run --gpu <GPU> --session <name> <worker.py> -- <args>` so the CLI automatically releases the VM on normal exit.
    - Wraps execution in `defer client.StopSession(cleanupCtx, sessionName)` on context cancellation, timeout, or error so **zero idle VMs ever burn Colab compute units**.
 4. **Live Progress Streaming:**
@@ -126,7 +126,7 @@ Designed for aircraft wingbox ribs, fuselage bulkheads, and actuator brackets:
 
 ## 7. Mode 8 Gio Native IDE — Evolution Studio (UI Spec)
 
-Mode 8 in AeroSym's Gio IDE (`internal/ui`) integrates directly with `pkg/evo`:
+Mode 8 in Aperture's Gio IDE (`internal/ui`) integrates directly with `pkg/evo`:
 - **Left Inspector Panel:**
   - Part selector (`Airfoil CST`, `Wing Planform`, `Wingbox Rib SIMP`, `Stealth Chine Tail`, `S-Duct & 2D Nozzle`).
   - Compute backend selector (`Auto`, `Local GPU [RX 9060 XT]`, `Colab GPU`, `Local CPU`) with live hardware badge and Colab GPU tier dropdown (`T4`, `L4`, `G4`, `A100`, `H100`).
@@ -149,4 +149,4 @@ Mode 8 in AeroSym's Gio IDE (`internal/ui`) integrates directly with `pkg/evo`:
 | `evo_run_part_evolution` | `part_kind`, `backend`, `colab_gpu`, `auto_policy`, `pop_size`, `generations`, `seed`, `flight_mach`, `altitude_m` | `EvolutionResult` with Pareto front, `BestCandidate`, `BackendUsed`, `RoutingReason`, `ElapsedMS`, and `GenerationHistory`. |
 | `evo_run_rib_topology` | `nx`, `ny`, `volume_frac`, `penal`, `rmin`, `max_iter`, `load_case`, `gyroid_infill` | `SIMPResult` with `InitialCompliance`, `FinalCompliance`, `MassReductionPct`, `DensityGrid`, and `CutoutContours` (`[][]math3d.Vec2`). |
 | `evo_apply_candidate` | `candidate_id` or `candidate` JSON | Commits `ApplyCandidateToModel(m, cand)` to active `model.Store`, returning new `RevisionID` and `DiffSummary`. |
-| `evo_stop_colab_sessions` | `session_name` (optional) | Stops the specified or all active `aerosym-evo-*` Colab sessions to guarantee zero runaway billing. |
+| `evo_stop_colab_sessions` | `session_name` (optional) | Stops the specified or all active `aperture-evo-*` Colab sessions to guarantee zero runaway billing. |

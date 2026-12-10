@@ -1,4 +1,4 @@
-// Package units defines AeroSym's strict SI internal scalar types and
+// Package units defines Aperture's strict SI internal scalar types and
 // lossless conversion functions for UI, CLI, MCP, and file-I/O boundaries.
 //
 // All physics, geometry, and simulation code MUST operate strictly in SI units:

@@ -6,24 +6,24 @@ import (
 	"math"
 	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/aero/l0"
-	"github.com/cinderflaer/aerosym/pkg/aero/l2"
-	"github.com/cinderflaer/aerosym/pkg/aerocomp/sizing"
-	"github.com/cinderflaer/aerosym/pkg/aerocomp/thermal"
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	blueprintbridge "github.com/cinderflaer/aerosym/pkg/blueprint/bridge"
-	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
-	"github.com/cinderflaer/aerosym/pkg/evo"
-	"github.com/cinderflaer/aerosym/pkg/flight"
-	"github.com/cinderflaer/aerosym/pkg/mass"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/prop"
-	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
-	"github.com/cinderflaer/aerosym/pkg/structures"
+	"github.com/cinderflaer/aperture/pkg/aero/l0"
+	"github.com/cinderflaer/aperture/pkg/aero/l2"
+	"github.com/cinderflaer/aperture/pkg/aerocomp/sizing"
+	"github.com/cinderflaer/aperture/pkg/aerocomp/thermal"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	blueprintbridge "github.com/cinderflaer/aperture/pkg/blueprint/bridge"
+	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/evo"
+	"github.com/cinderflaer/aperture/pkg/flight"
+	"github.com/cinderflaer/aperture/pkg/mass"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/prop"
+	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
+	"github.com/cinderflaer/aperture/pkg/structures"
 )
 
-// executeCompute dispatches a server-side physics job to AeroSym's real engineering kernels.
+// executeCompute dispatches a server-side physics job to Aperture's real engineering kernels.
 func executeCompute(ctx context.Context, domain ComputeDomain, m *model.AircraftModel, params map[string]any) (map[string]any, error) {
 	if params == nil {
 		params = map[string]any{}
@@ -341,7 +341,7 @@ func runComputeFlight(m *model.AircraftModel, params map[string]any) (map[string
 }
 
 func runComputeRadar(ctx context.Context, m *model.AircraftModel, params map[string]any) (map[string]any, error) {
-	isStealth := paramBool(params, "apply_ram", m.Meta.ID == "aerosym-5thgen-stealth" || m.Meta.Classification == "stealth_fighter")
+	isStealth := paramBool(params, "apply_ram", m.Meta.ID == "aperture-5thgen-stealth" || m.Meta.Classification == "stealth_fighter")
 	var cfg radarbridge.FighterEvalConfig
 	if isStealth {
 		cfg = radarbridge.DefaultStealthEvalConfig()

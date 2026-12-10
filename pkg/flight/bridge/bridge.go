@@ -1,4 +1,4 @@
-// Package bridge couples AeroSym's real atmosphere (pkg/atmo), aerodynamic
+// Package bridge couples Aperture's real atmosphere (pkg/atmo), aerodynamic
 // database (pkg/aero/db), propulsion decks (pkg/prop), mass properties
 // (pkg/mass), 6-DOF flight dynamics (pkg/flight), Fly-By-Wire FCS (pkg/fcs),
 // and mission/E-M performance (pkg/mission) into a single runnable aircraft.
@@ -8,16 +8,16 @@ import (
 	"errors"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/aero"
-	"github.com/cinderflaer/aerosym/pkg/aero/db"
-	"github.com/cinderflaer/aerosym/pkg/atmo"
-	"github.com/cinderflaer/aerosym/pkg/fcs"
-	"github.com/cinderflaer/aerosym/pkg/flight"
-	"github.com/cinderflaer/aerosym/pkg/mass"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/mission"
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/prop"
+	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/aero/db"
+	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/fcs"
+	"github.com/cinderflaer/aperture/pkg/flight"
+	"github.com/cinderflaer/aperture/pkg/mass"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/mission"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/prop"
 )
 
 // AtmoAdapter wraps pkg/atmo.Atmosphere + optional SteadyWindShear & Turbulence
@@ -145,7 +145,7 @@ func BuildMassModelFromAircraft(m *model.AircraftModel) *mass.MassModel {
 	return mm
 }
 
-// NewCoupledAircraft wires all real AeroSym physics engines for m into a CoupledAircraft.
+// NewCoupledAircraft wires all real Aperture physics engines for m into a CoupledAircraft.
 func NewCoupledAircraft(
 	m *model.AircraftModel,
 	aeroDB *db.AeroDB,

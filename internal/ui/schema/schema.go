@@ -1,4 +1,4 @@
-// Package schema provides AeroSym's declarative, data-driven desktop IDE
+// Package schema provides Aperture's declarative, data-driven desktop IDE
 // workbench configuration (menus, docked toolbar, aerospace primitive catalog,
 // 2-column property grid definitions, and workspace document tabs) with
 // embedded JSON defaults and live user override merging.
@@ -113,7 +113,7 @@ type WorkspaceSchema struct {
 	Docks   *DockDefaults `json:"docks,omitempty"`
 }
 
-// UISchema is the complete declarative specification for AeroSym's desktop IDE.
+// UISchema is the complete declarative specification for Aperture's desktop IDE.
 type UISchema struct {
 	Menus        []MenuDef           `json:"menus,omitempty"`
 	Toolbar      ToolbarSchema       `json:"toolbar,omitempty"`
@@ -172,22 +172,22 @@ func loadEmbedded(path string, dst any) error {
 }
 
 // ResolveOverridePath determines the override file path from an explicit argument,
-// $AEROSYM_UI_SCHEMA, or ~/.config/aerosym/ui_schema.json.
+// $APERTURE_UI_SCHEMA, or ~/.config/aperture/ui_schema.json.
 func ResolveOverridePath(explicit string) string {
 	if explicit != "" {
 		return explicit
 	}
-	if env := os.Getenv("AEROSYM_UI_SCHEMA"); env != "" {
+	if env := os.Getenv("APERTURE_UI_SCHEMA"); env != "" {
 		return env
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".config", "aerosym", "ui_schema.json")
+		return filepath.Join(home, ".config", "aperture", "ui_schema.json")
 	}
 	return ""
 }
 
 // LoadWithOverride loads embedded defaults and merges any JSON override found at
-// path (or $AEROSYM_UI_SCHEMA / ~/.config/aerosym/ui_schema.json when path is empty).
+// path (or $APERTURE_UI_SCHEMA / ~/.config/aperture/ui_schema.json when path is empty).
 // When path is explicitly provided and missing, an error is returned; when path is
 // empty and default override files do not exist, embedded defaults are returned.
 func LoadWithOverride(path string) (*UISchema, error) {

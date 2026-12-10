@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-AeroSym GPU-Accelerated Evolutionary & SIMP Topology Worker for Google Colab VMs.
+Aperture GPU-Accelerated Evolutionary & SIMP Topology Worker for Google Colab VMs.
 Runs batched PyTorch/CUDA tensor NSGA-II / CMA-ES / SIMP optimization when a GPU
 is available, with a clean deterministic NumPy fallback on CPU VMs.
 
 Streams single-line JSON progress events prefixed with `EVO_GEN:` to stdout so
-the AeroSym Go client (`pkg/evo/colab`) can update the Gio UI and MCP live.
+the Aperture Go client (`pkg/evo/colab`) can update the Gio UI and MCP live.
 """
 
 import argparse
@@ -216,7 +216,7 @@ def run_cst_airfoil_evolution(args) -> dict:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="AeroSym Colab GPU Evolution Worker")
+    ap = argparse.ArgumentParser(description="Aperture Colab GPU Evolution Worker")
     ap.add_argument("--part", default="airfoil_cst")
     ap.add_argument("--pop-size", type=int, default=32)
     ap.add_argument("--generations", type=int, default=20)

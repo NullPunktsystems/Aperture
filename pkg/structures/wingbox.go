@@ -3,7 +3,7 @@ package structures
 import (
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // MaterialSpec defines aerospace metallic or composite material allowables (SI).

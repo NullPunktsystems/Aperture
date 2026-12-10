@@ -21,8 +21,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/model"
-	"github.com/cinderflaer/aerosym/pkg/storage"
+	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/storage"
 )
 
 // UserSeed defines a pre-configured user account for enterprise or dev mode.
@@ -37,7 +37,7 @@ type UserSeed struct {
 // Config configures a Server instance for either Integrated Singleplayer or Enterprise Hosted mode.
 type Config struct {
 	ListenAddr string        // e.g. "127.0.0.1:0" or ":8443"
-	DataDir    string        // Optional persistent directory for .aerosym projects
+	DataDir    string        // Optional persistent directory for .aperture projects
 	Users      []UserSeed    // Pre-seeded user accounts
 	SeedRefs   bool          // Seed built-in reference aircraft (c172, b747, f16, hale, 5thgen)
 	Integrated bool          // Singleplayer integrated localhost server mode
@@ -141,7 +141,7 @@ func (r *projectRoom) broadcast(evType EventType, payload any) {
 	}
 }
 
-// Server is AeroSym's authoritative HTTP + SSE engineering backend.
+// Server is Aperture's authoritative HTTP + SSE engineering backend.
 type Server struct {
 	cfg       Config
 	startedAt time.Time
@@ -174,7 +174,7 @@ var defaultUserPalette = []string{
 	"#38BDF8", "#34D399", "#FBBF24", "#F472B6", "#A78BFA", "#FB7185", "#2DD4BF", "#F97316",
 }
 
-// New constructs a configured AeroSym Server without binding a network socket yet.
+// New constructs a configured Aperture Server without binding a network socket yet.
 // Call Start(ctx) or ListenAndServe() to begin accepting connections.
 func New(cfg Config) (*Server, error) {
 	if cfg.ListenAddr == "" {
@@ -457,10 +457,10 @@ func (s *Server) loadPersistedProjects() error {
 		return err
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() || !strings.HasSuffix(entry.Name(), ".aerosym") {
+		if !entry.IsDir() || !strings.HasSuffix(entry.Name(), ".aperture") {
 			continue
 		}
-		id := strings.TrimSuffix(entry.Name(), ".aerosym")
+		id := strings.TrimSuffix(entry.Name(), ".aperture")
 		dir := filepath.Join(s.cfg.DataDir, entry.Name())
 		_, ac, err := storage.LoadProject(dir)
 		if err != nil {
@@ -479,7 +479,7 @@ func (s *Server) persistRoomLocked(id string, m *model.AircraftModel) {
 	if s.cfg.DataDir == "" || m == nil {
 		return
 	}
-	dir := filepath.Join(s.cfg.DataDir, sanitizeProjectID(id)+".aerosym")
+	dir := filepath.Join(s.cfg.DataDir, sanitizeProjectID(id)+".aperture")
 	_ = storage.SaveProject(dir, storage.ProjectManifest{
 		Schema:       model.SchemaProject,
 		Name:         m.Meta.Name,

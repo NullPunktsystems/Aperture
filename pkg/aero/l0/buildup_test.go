@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/atmo"
+	"github.com/cinderflaer/aperture/pkg/atmo"
 )
 
 func TestLevel0DragBuildupC172Class(t *testing.T) {

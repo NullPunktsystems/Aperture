@@ -1,7 +1,7 @@
 // Package component evaluates parametric aircraft components (multi-section
 // wings/LERX/winglets, lofted fuselages/canopies, nacelles/inlets/nozzles,
 // articulated control surfaces, wingbox spars/ribs, and fuel tank volumes/CG)
-// in AeroSym's canonical CAD frame (+X aft, +Y right, +Z up, SI meters).
+// in Aperture's canonical CAD frame (+X aft, +Y right, +Z up, SI meters).
 package component
 
 import (
@@ -9,10 +9,10 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/geom/airfoil"
-	"github.com/cinderflaer/aerosym/pkg/geom/nurbs"
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/geom/airfoil"
+	"github.com/cinderflaer/aperture/pkg/geom/nurbs"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // WingStation3D is an evaluated 3D wing cross-section in CAD coordinates.

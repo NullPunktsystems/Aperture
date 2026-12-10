@@ -1,4 +1,4 @@
-// Package mdao implements AeroSym's pure-Go Multi-Disciplinary Design Analysis
+// Package mdao implements Aperture's pure-Go Multi-Disciplinary Design Analysis
 // and Optimization (MDAO) framework: DesignSpace parameter lenses, parallel MDF
 // evaluation, DOE (Maximin LHS, Joe-Kuo Sobol'), sensitivity analysis, local &
 // global optimizers (Nelder-Mead, Powell, DE/JADE, NSGA-II), and surrogate-
@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // VarType classifies an optimization variable.

@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // CachedRun stores a deterministic solver output and its provenance metadata.
@@ -20,7 +20,7 @@ type CachedRun struct {
 }
 
 // RunCache provides thread-safe, content-addressed deterministic caching by
-// ProvenanceHash and direct lookup by RunID for aerosym://runs/{run_id}/... resources.
+// ProvenanceHash and direct lookup by RunID for aperture://runs/{run_id}/... resources.
 type RunCache struct {
 	mu       sync.RWMutex
 	byKey    map[model.ProvenanceHash]*CachedRun

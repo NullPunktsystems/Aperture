@@ -8,11 +8,11 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
-	"github.com/cinderflaer/aerosym/internal/ui/app"
-	"github.com/cinderflaer/aerosym/internal/ui/components"
-	"github.com/cinderflaer/aerosym/internal/ui/dock"
-	"github.com/cinderflaer/aerosym/internal/ui/theme"
-	"github.com/cinderflaer/aerosym/pkg/plm"
+	"github.com/cinderflaer/aperture/internal/ui/app"
+	"github.com/cinderflaer/aperture/internal/ui/components"
+	"github.com/cinderflaer/aperture/internal/ui/dock"
+	"github.com/cinderflaer/aperture/internal/ui/theme"
+	"github.com/cinderflaer/aperture/pkg/plm"
 )
 
 // PLMRequirementsPanel renders the Export -> Requirements & PLM verification matrix
@@ -178,7 +178,7 @@ func (p *PLMRequirementsPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 						return components.ToolButton(gtx, th, &p.btnAddECN, "New ECN", true, func() {
 							_, _ = p.ecnStore.Create(plm.CreateECNInput{
 								Title:        fmt.Sprintf("Design release (%d/%d reqs PASS)", rep.PassedCount, rep.TotalCount),
-								Rationale:    "Verified in AeroSym PLM & Requirements matrix",
+								Rationale:    "Verified in Aperture PLM & Requirements matrix",
 								FromRevision: string(m.Revision),
 								ToRevision:   string(m.Revision),
 								Author:       "chief-engineer",

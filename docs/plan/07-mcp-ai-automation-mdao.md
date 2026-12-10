@@ -1,8 +1,8 @@
-# AeroSym Engineering Plan 07: AI-First MCP Server, Headless CLI & MDAO Optimization Framework
+# Aperture Engineering Plan 07: AI-First MCP Server, Headless CLI & MDAO Optimization Framework
 
-> **Document ID:** `AEROSYM-PLAN-07`  
-> **Module:** `github.com/cinderflaer/aerosym` (Go 1.26+)  
-> **Scope:** Model Context Protocol (MCP) server (`pkg/mcp`, `cmd/aerosym-mcp`), Live IDE IPC bridge (`pkg/mcp/ipc`), Multi-Disciplinary Design Analysis & Optimization engine (`pkg/mdao`), and Headless Automation CLI (`cmd/aerosym-cli`).  
+> **Document ID:** `APERTURE-PLAN-07`  
+> **Module:** `github.com/cinderflaer/aperture` (Go 1.26+)  
+> **Scope:** Model Context Protocol (MCP) server (`pkg/mcp`, `cmd/aperture-mcp`), Live IDE IPC bridge (`pkg/mcp/ipc`), Multi-Disciplinary Design Analysis & Optimization engine (`pkg/mdao`), and Headless Automation CLI (`cmd/aperture-cli`).  
 > **Cross-References:**
 > - `01-system-architecture.md` — Go module layout, coordinate frames (CAD/Body FRD/Stab/Wind/NED/ECEF), `pkg/model.RevisionID`, `ProvenanceHash`, `BatchCommand` undo transactions.
 > - `02-geometry-cad-kernel.md` — Parametric wing/fuselage/airfoil/control-surface/store structs, watertightness & area-distribution validators, CAD/aero interchange formats.
@@ -16,24 +16,24 @@
 
 ## 1. Executive Architecture & Package Topology
 
-AeroSym is designed from day one as an **AI-first industrial aerospace engineering workbench**. Every modeling, aerodynamic, propulsion, structural, flight-dynamics, visualization, and optimization capability exposed in the Native Gio IDE (`cmd/aerosym`) is equally accessible — with bit-exact deterministic physics and full revision provenance — to AI models (Claude, Gemini, local LLMs via Ollama/vLLM, autonomous multi-agent engineering pipelines) through the **Model Context Protocol (MCP)** and to CI/CD clusters through the **Headless CLI**.
+Aperture is designed from day one as an **AI-first industrial aerospace engineering workbench**. Every modeling, aerodynamic, propulsion, structural, flight-dynamics, visualization, and optimization capability exposed in the Native Gio IDE (`cmd/aperture`) is equally accessible — with bit-exact deterministic physics and full revision provenance — to AI models (Claude, Gemini, local LLMs via Ollama/vLLM, autonomous multi-agent engineering pipelines) through the **Model Context Protocol (MCP)** and to CI/CD clusters through the **Headless CLI**.
 
 ### 1.1 Architectural Invariants
 
-1. **Zero GUI Dependency in Core Automation:** Neither `pkg/mcp`, `pkg/mdao`, `cmd/aerosym-mcp`, nor `cmd/aerosym-cli` may import `gioui.org` or `internal/ui`. Offscreen 3D rendering (`pkg/render/swrast`, optional Vulkan headless) and 2D scientific plotting (`pkg/plot`) live in pure-Go public packages so headless Linux/NixOS containers and CI runners require zero Wayland/X11 display server.
+1. **Zero GUI Dependency in Core Automation:** Neither `pkg/mcp`, `pkg/mdao`, `cmd/aperture-mcp`, nor `cmd/aperture-cli` may import `gioui.org` or `internal/ui`. Offscreen 3D rendering (`pkg/render/swrast`, optional Vulkan headless) and 2D scientific plotting (`pkg/plot`) live in pure-Go public packages so headless Linux/NixOS containers and CI runners require zero Wayland/X11 display server.
 2. **SI Internal Units Everywhere:** All JSON inputs and outputs in MCP tools and CLI JSON payloads use strict **SI units** (`m`, `m^2`, `kg`, `s`, `rad`, `K`, `Pa`, `N`, `N*m`, `W`, `J`, dimensionless Mach/Re/coefficients) unless an explicit unit suffix (`_deg`, `_kt`, `_ft`, `_nm`, `_g`) is part of the field name and documented in the JSON Schema. Every numeric schema field carries a machine-readable `x-unit` annotation (e.g., `"x-unit": "m"`, `"x-unit": "rad"`, `"x-unit": "N/m^2"`).
 3. **Immutable Copy-on-Write Revisions & Provenance:** Every project mutation produces an immutable `pkg/model.AircraftModel` snapshot identified by `RevisionID = "rev:" + hex(sha256(canonical_json(AircraftModel)))`. Every solver execution is keyed by `CacheKey = sha256(canonical_json(RevisionID, SolverID, SolverVersion, SolverConfig, AtmoConfig, Seed))` and assigned a time-ordered `RunID` (UUIDv7).
 4. **Canonical Deterministic Serialization:** All MCP JSON tool responses use deterministic sorted-key JSON encoding with explicit IEEE-754 finite checks (never emitting `NaN` or `Inf`; non-finite solver outputs are converted to structured `SOLVER_NONFINITE` errors).
-5. **Dual-Mode Execution Parity:** The exact same tool registry, JSON Schemas, and validation layer power both **Headless Standalone Mode** (`aerosym-mcp --mode=headless`) and **Live IDE Attached Mode** (`aerosym-mcp --mode=attach`).
+5. **Dual-Mode Execution Parity:** The exact same tool registry, JSON Schemas, and validation layer power both **Headless Standalone Mode** (`aperture-mcp --mode=headless`) and **Live IDE Attached Mode** (`aperture-mcp --mode=attach`).
 
 ### 1.2 Go Package Layout
 
 ```text
-github.com/cinderflaer/aerosym/
+github.com/cinderflaer/aperture/
 ├── cmd/
-│   ├── aerosym-mcp/               # Standalone / IDE-attached MCP server binary
+│   ├── aperture-mcp/               # Standalone / IDE-attached MCP server binary
 │   │   └── main.go                # Transport flags (stdio, http), mode flags, budget config
-│   └── aerosym-cli/               # Headless scriptable CLI & pipeline runner
+│   └── aperture-cli/               # Headless scriptable CLI & pipeline runner
 │       ├── main.go
 │       └── commands/              # Subcommand tree mirroring MCP tools + pipeline + report
 ├── pkg/
@@ -57,7 +57,7 @@ github.com/cinderflaer/aerosym/
 │   │   ├── tools_visual.go        # render_viewport, plot_export (2)
 │   │   ├── tools_mdao.go          # optimize_run, doe_sample, sensitivity_analyze, pareto_frontier_query (4)
 │   │   ├── tools_jobs.go          # job_status, job_cancel (2)
-│   │   ├── resources.go           # aerosym:// URI router, templates, resource subscriptions
+│   │   ├── resources.go           # aperture:// URI router, templates, resource subscriptions
 │   │   ├── prompts.go             # Built-in industrial MCP prompt templates (5)
 │   │   └── errors.go              # Structured domain error codes & remediation hints
 │   └── mdao/                      # Pure-Go Multi-Disciplinary Design Analysis & Optimization
@@ -85,7 +85,7 @@ flowchart LR
     subgraph Clients["AI & Automation Clients"]
         C1["Claude / Gemini / Local LLM<br/>(stdio MCP)"]
         C2["Multi-Agent Pipeline / Cloud<br/>(Streamable HTTP + SSE)"]
-        C3["CI/CD & Slurm Cluster<br/>(aerosym-cli)"]
+        C3["CI/CD & Slurm Cluster<br/>(aperture-cli)"]
     end
 
     subgraph MCP["pkg/mcp Server Core"]
@@ -108,7 +108,7 @@ flowchart LR
         REND["pkg/render (swrast/Vulkan + plot)"]
     end
 
-    subgraph IDE["Running AeroSym Native IDE (cmd/aerosym)"]
+    subgraph IDE["Running Aperture Native IDE (cmd/aperture)"]
         IPC["internal/ui/ipc<br/>(ide-<pid>.sock)"]
         GH["3D Ghost Overlay &<br/>Approve/Reject UI"]
         UNDO["BatchCommand<br/>Undo Stack"]
@@ -149,7 +149,7 @@ flowchart LR
         "completions": {}
       },
       "serverInfo": {
-        "name": "aerosym-mcp",
+        "name": "aperture-mcp",
         "version": "1.0.0"
       }
     }
@@ -224,16 +224,16 @@ type EngineBackend interface {
 
 #### Mode 2: Live IDE Attached (`--mode=attach`)
 Aligned with `06-native-ui-ide.md` (#15/#19):
-- **Discovery & Transport:** Connects to a running `cmd/aerosym` Native UI instance via Unix domain socket `$XDG_RUNTIME_DIR/aerosym/ide-<pid>.sock` (Linux/macOS; Windows named pipe `\\.\pipe\aerosym-ide-<pid>`). Active instances register metadata `{pid, socket_path, project_path, started_at}` in `$XDG_RUNTIME_DIR/aerosym/instances.json`.
+- **Discovery & Transport:** Connects to a running `cmd/aperture` Native UI instance via Unix domain socket `$XDG_RUNTIME_DIR/aperture/ide-<pid>.sock` (Linux/macOS; Windows named pipe `\\.\pipe\aperture-ide-<pid>`). Active instances register metadata `{pid, socket_path, project_path, started_at}` in `$XDG_RUNTIME_DIR/aperture/instances.json`.
 - **Framing:** Bidirectional newline-delimited JSON-RPC 2.0 over the local socket with `SO_PEERCRED` UID verification (rejecting connections from other OS users).
 - **Transactional Ghost-Preview & Approve/Reject Lifecycle:**
   1. When an AI client invokes a mutating tool (e.g., `wing_upsert`, `fuselage_upsert`, `fcs_configure_laws`), `IDEAttachedBackend` constructs a `pkg/model.BatchCommand` and sends `ide.propose_diff(base_rev, commands, rationale, tool_name)` over the socket.
   2. The IDE validates `base_rev` against the currently open revision (returning `REVISION_CONFLICT` if the human engineer edited the model concurrently).
   3. **Approval Policy (configurable per-project in IDE AI/MCP panel):**
-     - `review_mutations` *(default)*: The IDE renders the proposed geometry as a translucent cyan/amber **3D ghost overlay** alongside the current model, computes an instant L0/L2 polar delta card in the AI/MCP Co-Engineer panel, and pauses the MCP call (emitting `notifications/progress` with `"Awaiting engineer approval in AeroSym IDE"`). The human engineer clicks **Approve** (commits atomic `BatchCommand` undo checkpoint, returns `new_rev`) or **Reject** (discards ghost, returns structured `PROPOSAL_REJECTED` with optional human feedback string so the AI can revise its design!).
+     - `review_mutations` *(default)*: The IDE renders the proposed geometry as a translucent cyan/amber **3D ghost overlay** alongside the current model, computes an instant L0/L2 polar delta card in the AI/MCP Co-Engineer panel, and pauses the MCP call (emitting `notifications/progress` with `"Awaiting engineer approval in Aperture IDE"`). The human engineer clicks **Approve** (commits atomic `BatchCommand` undo checkpoint, returns `new_rev`) or **Reject** (discards ghost, returns structured `PROPOSAL_REJECTED` with optional human feedback string so the AI can revise its design!).
      - `auto_approve`: Immediately commits the `BatchCommand` as a tagged `[AI] <tool_name>` entry on the IDE's undo stack so the engineer can hit `Ctrl+Z` at any time.
      - `read_only`: Rejects all mutating tools with `IDE_READ_ONLY_MODE`, allowing only inspection, aero/flight analysis, and rendering.
-  4. **Read-Only Analysis Isolation:** Read-only compute tools (`aero_vlm_run`, `flight_trim`, `optimize_run`) fetch the immutable `AircraftModel` snapshot at `current_rev` and execute in `aerosym-mcp`'s own worker pool (never blocking Gio's 240Hz UI thread!), optionally streaming `AeroFieldMesh` / `SpanLoad` results back to the IDE via `ide.publish_run_overlay(run_id, artifact_uri)` for live visualization.
+  4. **Read-Only Analysis Isolation:** Read-only compute tools (`aero_vlm_run`, `flight_trim`, `optimize_run`) fetch the immutable `AircraftModel` snapshot at `current_rev` and execute in `aperture-mcp`'s own worker pool (never blocking Gio's 240Hz UI thread!), optionally streaming `AeroFieldMesh` / `SpanLoad` results back to the IDE via `ide.publish_run_overlay(run_id, artifact_uri)` for live visualization.
 
 ### 2.4 Session Isolation, Deterministic Run Caching & Provenance
 
@@ -247,7 +247,7 @@ Aligned with `06-native-ui-ide.md` (#15/#19):
   - Every deterministic analysis computes:
     $$\text{CacheKey} = \text{SHA256}\Big(\text{CanonicalJSON}\big(\text{RevisionID},\ \text{SolverID},\ \text{SolverVersion},\ \text{SolverConfig},\ \text{AtmoConfig},\ \text{Seed}\big)\Big)$$
   - Cache hits return immediately (`< 2 ms`) with `cache_hit: true` and the original `Provenance` record.
-  - Storage layout under `<project>/.aerosym/cache/`:
+  - Storage layout under `<project>/.aperture/cache/`:
     - `index.db`: Embedded transactional key-value index (`bbolt` or pure-Go SQLite) mapping `CacheKey -> RunMetadata{RunID, CreatedAt, ArtifactPaths, SizeBytes, LastAccessedAt}`.
     - `blobs/<prefix>/<CacheKey>.zst`: Zstandard-compressed canonical JSON + columnar binary tensors (`.aerodb`, `.telemetry`, `.png`, `.svg`).
   - Bounded LRU eviction (configurable `--cache-max-gb=8`, pinned runs exempt).
@@ -271,7 +271,7 @@ Aerospace analyses span 5 orders of magnitude in runtime — from `< 5 ms` (`air
       "status": "running",
       "job_id": "job_0193a8f2-7c10-7b2a-9e11-44c0a9d1e001",
       "run_id": "0193a8f2-7c10-7b2a-9e11-44c0a9d1e001",
-      "progress_uri": "aerosym://runs/0193a8f2-7c10-7b2a-9e11-44c0a9d1e001/summary",
+      "progress_uri": "aperture://runs/0193a8f2-7c10-7b2a-9e11-44c0a9d1e001/summary",
       "eta_s": 42.5
     }
     ```
@@ -299,7 +299,7 @@ Aerospace analyses span 5 orders of magnitude in runtime — from `< 5 ms` (`air
 | Max VLM / 3D Panel count | `4,000` VLM / `15,000` 3D | Configurable | Pre-allocation rejection -> `BUDGET_EXCEEDED` |
 | Wall-clock timeout (fast tools) | `30 s` | `30 s` | `context.WithTimeout` |
 | Wall-clock timeout (sweeps/MDAO) | `1,800 s` (30 min) | `14,400 s` (4 hr) | `context.WithTimeout` + checkpoint save on timeout |
-| Max response inline payload | `2 MiB` | `2 MiB` | Large arrays/tensors auto-spill to `aerosym://runs/{run_id}/...` URI with summary stats inline |
+| Max response inline payload | `2 MiB` | `2 MiB` | Large arrays/tensors auto-spill to `aperture://runs/{run_id}/...` URI with summary stats inline |
 
 ---
 
@@ -354,14 +354,14 @@ Every tool in `pkg/mcp` follows uniform conventions:
 | `project_rollback` | `mutate` | `pkg/model.Workspace.Rollback` |
 | `project_export` | `external` | `pkg/geom/io` + `pkg/mdao/report` |
 
-1. **`project_create`** — Creates a new `.aerosym` workspace from scratch or cloned from a built-in validated reference aircraft (`c172`, `b747_100`, `nasa_crm`, `f16_tp1538`, `hale_uav`).
+1. **`project_create`** — Creates a new `.aperture` workspace from scratch or cloned from a built-in validated reference aircraft (`c172`, `b747_100`, `nasa_crm`, `f16_tp1538`, `hale_uav`).
    - **Input Schema:**
      ```json
      {
        "type": "object",
        "required": ["path", "name"],
        "properties": {
-         "path": { "type": "string", "description": "Directory path for the new .aerosym project" },
+         "path": { "type": "string", "description": "Directory path for the new .aperture project" },
          "name": { "type": "string" },
          "template": { "type": "string", "enum": ["blank", "c172", "b747_100", "nasa_crm", "f16_tp1538", "hale_uav"], "default": "blank" },
          "aircraft_class": { "type": "string", "enum": ["ga", "transport", "fighter", "uav", "supersonic_business", "experimental"], "default": "ga" },
@@ -369,9 +369,9 @@ Every tool in `pkg/mcp` follows uniform conventions:
        }
      }
      ```
-   - **Output:** `{ "project_path", "revision_id", "schema_id": "aerosym.project.v1", "component_count", "reference_dims": { "s_ref_m2", "b_ref_m", "c_ref_m" } }`.
+   - **Output:** `{ "project_path", "revision_id", "schema_id": "aperture.project.v1", "component_count", "reference_dims": { "s_ref_m2", "b_ref_m", "c_ref_m" } }`.
 
-2. **`project_open`** — Opens an existing `.aerosym` project directory and loads HEAD revision into session state.
+2. **`project_open`** — Opens an existing `.aperture` project directory and loads HEAD revision into session state.
    - **Input Schema:** `{ "required": ["path"], "properties": { "path": {"type":"string"}, "revision_id": {"type":"string", "description":"Optional pin to historical revision"} } }`.
    - **Output:** `{ "project_path", "name", "revision_id", "head_revision_id", "snapshots": [...], "cached_runs": 14 }`.
 
@@ -499,7 +499,7 @@ Aligned with `03-aerodynamics-solvers.md` (#12, #17) and `08-vv-benchmarks-testi
 
 15. **`aero_airfoil_polar`** (`compute`) — Runs Level-1 2D viscous XFoil-class panel + integral boundary-layer solver across an $\alpha$ schedule.
     - **Input Schema:** `{ "required": ["airfoil_id", "reynolds", "mach", "alpha_deg"], "properties": { "airfoil_id":{"type":"string"}, "reynolds":{"type":"number","exclusiveMinimum":0}, "mach":{"type":"number","minimum":0,"maximum":0.95}, "alpha_deg":{"type":"array","items":{"type":"number","x-unit":"deg"},"minItems":1}, "ncrit":{"type":"number","default":9.0}, "forced_trip_upper":{"type":"number","minimum":0,"maximum":1}, "forced_trip_lower":{"type":"number","minimum":0,"maximum":1}, "include_cp_cf":{"type":"boolean","default":false} } }`.
-    - **Output:** `{ "provenance", "diagnostics", "polar": [{"alpha_deg", "cl", "cd", "cdp", "cdf", "cm_c4", "xtr_upper", "xtr_lower", "xsep_upper", "xsep_lower", "converged"}], "summary": {"cl_alpha_per_rad", "alpha_zero_lift_deg", "cl_max", "cd_min", "ld_max"}, "artifact_uri": "aerosym://runs/{run_id}/polar2d" }`.
+    - **Output:** `{ "provenance", "diagnostics", "polar": [{"alpha_deg", "cl", "cd", "cdp", "cdf", "cm_c4", "xtr_upper", "xtr_lower", "xsep_upper", "xsep_lower", "converged"}], "summary": {"cl_alpha_per_rad", "alpha_zero_lift_deg", "cl_max", "cd_min", "ld_max"}, "artifact_uri": "aperture://runs/{run_id}/polar2d" }`.
 
 16. **`aero_vlm_run`** (`compute`) — Runs Level-2 3D Vortex Lattice Method (horseshoe or vortex-ring) with Trefftz-plane induced drag, Prandtl-Glauert compressibility, optional viscous strip-theory coupling, ground effect, and rotary/control derivatives.
     - **Input Schema:**
@@ -520,15 +520,15 @@ Aligned with `03-aerodynamics-solvers.md` (#12, #17) and `08-vv-benchmarks-testi
         }
       }
       ```
-    - **Output:** `{ "provenance", "diagnostics", "coeffs": {"CL", "CDi_trefftz", "CDi_nearfield", "CD_viscous", "CD_total", "CY", "Cl", "Cm", "Cn", "oswald_e"}, "derivatives": {"CL_alpha", "Cm_alpha", "CY_beta", "Cl_beta", "Cn_beta", "CL_q", "Cm_q", "Cl_p", "Cn_p", "Cl_r", "Cn_r", "control_derivs": {...}, "hinge_moments": {...}}, "neutral_point_cad_x_m", "static_margin_mac", "artifact_uri": "aerosym://runs/{run_id}/vlm" }`.
+    - **Output:** `{ "provenance", "diagnostics", "coeffs": {"CL", "CDi_trefftz", "CDi_nearfield", "CD_viscous", "CD_total", "CY", "Cl", "Cm", "Cn", "oswald_e"}, "derivatives": {"CL_alpha", "Cm_alpha", "CY_beta", "Cl_beta", "Cn_beta", "CL_q", "Cm_q", "Cl_p", "Cn_p", "Cl_r", "Cn_r", "control_derivs": {...}, "hinge_moments": {...}}, "neutral_point_cad_x_m", "static_margin_mac", "artifact_uri": "aperture://runs/{run_id}/vlm" }`.
 
 17. **`aero_panel_run`** (`compute`) — Runs Level-3 3D thick-body source-doublet panel method (Morino/Katz-Plotkin) for wing-body-nacelle interference and accurate 3D surface $C_p(x,y,z)$.
     - **Input Schema:** `{ "required": ["mach", "alpha_deg"], "properties": { "mach":{"type":"number","minimum":0,"maximum":0.85}, "alpha_deg":{"type":"number","x-unit":"deg"}, "beta_deg":{"type":"number","x-unit":"deg","default":0}, "solver":{"type":"string","enum":["lu","gmres"],"default":"gmres"}, "gmres_tol":{"type":"number","default":1e-7}, "mesh_resolution":{"type":"string","enum":["coarse","medium","fine"],"default":"medium"} } }`.
-    - **Output:** `{ "provenance", "diagnostics", "panel_count", "coeffs": {"CL","CDi","CY","Cl","Cm","Cn"}, "cp_min", "cp_max", "cp_crit", "artifact_uri": "aerosym://runs/{run_id}/panel3d" }`.
+    - **Output:** `{ "provenance", "diagnostics", "panel_count", "coeffs": {"CL","CDi","CY","Cl","Cm","Cn"}, "cp_min", "cp_max", "cp_crit", "artifact_uri": "aperture://runs/{run_id}/panel3d" }`.
 
 18. **`aero_supersonic_wave_drag`** (`compute`) — Computes supersonic Eminton-Lord / Sears-Haack area-rule wave drag from Mach-cut cross-sectional areas $A(x,\theta)$, transonic $M_{dd}$ (Korn), and Polhamus delta/LERX vortex lift where applicable.
     - **Input Schema:** `{ "required": ["mach_list"], "properties": { "mach_list":{"type":"array","items":{"type":"number","minimum":0.6,"maximum":5.0},"minItems":1}, "roll_cuts":{"type":"integer","minimum":8,"maximum":64,"default":16}, "x_stations":{"type":"integer","minimum":50,"maximum":500,"default":200} } }`.
-    - **Output:** `{ "provenance", "m_dd_korn", "results": [{"mach", "cd_wave", "cd_wave_sears_haack_min", "area_rule_efficiency", "max_da_dx_location_m"}], "artifact_uri": "aerosym://runs/{run_id}/wavedrag" }`.
+    - **Output:** `{ "provenance", "m_dd_korn", "results": [{"mach", "cd_wave", "cd_wave_sears_haack_min", "area_rule_efficiency", "max_da_dx_location_m"}], "artifact_uri": "aperture://runs/{run_id}/wavedrag" }`.
 
 19. **`aero_drag_buildup`** (`compute`) — Runs Level-0 component drag buildup (Raymer/DATCOM/Hoerner) returning a full wetted-area & parasitic drag breakdown.
     - **Input Schema:** `{ "required": ["mach", "altitude_m"], "properties": { "mach":{"type":"number"}, "altitude_m":{"type":"number","x-unit":"m"}, "laminar_fraction_wing":{"type":"number","default":0.1}, "excrescence_factor":{"type":"number","default":0.06}, "gear_deployed":{"type":"boolean","default":false}, "speedbrake_fraction":{"type":"number","minimum":0,"maximum":1,"default":0} } }`.
@@ -536,15 +536,15 @@ Aligned with `03-aerodynamics-solvers.md` (#12, #17) and `08-vv-benchmarks-testi
 
 20. **`aero_sweep`** (`compute`) — Executes a parallelized multi-dimensional aerodynamic sweep over $(M, \alpha, \beta, \delta_e, \delta_a, \delta_r, \delta_f)$ at chosen fidelity level (`l0`, `l2_vlm`, `l3_panel`, `hybrid_highspeed`).
     - **Input Schema:** `{ "required": ["fidelity", "mach", "alpha_deg"], "properties": { "fidelity":{"type":"string","enum":["l0","l2_vlm","l3_panel","hybrid_highspeed"]}, "mach":{"type":"array","items":{"type":"number"},"minItems":1}, "alpha_deg":{"type":"array","items":{"type":"number","x-unit":"deg"},"minItems":1}, "beta_deg":{"type":"array","items":{"type":"number","x-unit":"deg"},"default":[0]}, "altitude_m":{"type":"number","x-unit":"m","default":0}, "control_matrix":{"type":"object"}, "execution":{"$ref":"#/$defs/ExecutionOpts"} } }`.
-    - **Output:** `{ "provenance", "point_count", "converged_count", "ld_max", "cl_max", "artifact_uri": "aerosym://runs/{run_id}/polars" }`.
+    - **Output:** `{ "provenance", "point_count", "converged_count", "ld_max", "cl_max", "artifact_uri": "aperture://runs/{run_id}/polars" }`.
 
-21. **`aero_build_database`** (`compute`) — Builds and persists a full `aerosym.aerodb.v1` multi-dimensional lookup tensor + optional Kriging/RBF surrogate for 6-DOF flight dynamics.
+21. **`aero_build_database`** (`compute`) — Builds and persists a full `aperture.aerodb.v1` multi-dimensional lookup tensor + optional Kriging/RBF surrogate for 6-DOF flight dynamics.
     - **Input Schema:** `{ "required": ["envelope"], "properties": { "envelope":{"type":"object","required":["mach_grid","alpha_deg_grid","beta_deg_grid"],"properties":{"mach_grid":{"type":"array","items":{"type":"number"}},"alpha_deg_grid":{"type":"array","items":{"type":"number"}},"beta_deg_grid":{"type":"array","items":{"type":"number"}},"altitude_m_grid":{"type":"array","items":{"type":"number"}},"include_controls":{"type":"boolean","default":true},"include_rotary_derivs":{"type":"boolean","default":true},"include_high_aoa_polhamus":{"type":"boolean","default":false}}}, "fidelity":{"type":"string","enum":["l0","l2_vlm","l3_panel","hybrid_highspeed"],"default":"l2_vlm"}, "set_active":{"type":"boolean","default":true}, "execution":{"$ref":"#/$defs/ExecutionOpts"} } }`.
-    - **Output:** `{ "provenance", "aerodb_id", "tensor_shape": [...], "memory_bytes", "artifact_uri": "aerosym://runs/{run_id}/aerodb" }`.
+    - **Output:** `{ "provenance", "aerodb_id", "tensor_shape": [...], "memory_bytes", "artifact_uri": "aperture://runs/{run_id}/aerodb" }`.
 
 22. **`aero_cfd_submit`** (`external`) — Asynchronous Level-4 external CFD bridge: exports watertight mesh, generates SU2 or OpenFOAM case deck, launches local/remote solver with live residual streaming via `notifications/progress`, and ingests surface $C_p/C_f$ into `AeroDB`.
     - **Input Schema:** `{ "required": ["backend", "mach", "alpha_deg", "altitude_m"], "properties": { "backend":{"type":"string","enum":["su2","openfoam"]}, "turbulence_model":{"type":"string","enum":["euler","sa","sst"],"default":"sst"}, "mach":{"type":"number"}, "alpha_deg":{"type":"number","x-unit":"deg"}, "beta_deg":{"type":"number","x-unit":"deg","default":0}, "altitude_m":{"type":"number","x-unit":"m"}, "max_iterations":{"type":"integer","default":1000}, "residual_target":{"type":"number","default":1e-6}, "mpi_ranks":{"type":"integer","default":4}, "execution":{"$ref":"#/$defs/ExecutionOpts"} } }`.
-    - **Output:** `JobHandle` (async) resolving to `{ "provenance", "converged", "iterations", "final_residual", "coeffs": {"CL","CD","CDp","CDf","Cm"}, "residuals_uri": "aerosym://runs/{run_id}/cfd/residuals", "surface_uri": "aerosym://runs/{run_id}/cfd/surface" }`.
+    - **Output:** `JobHandle` (async) resolving to `{ "provenance", "converged", "iterations", "final_residual", "coeffs": {"CL","CD","CDp","CDf","Cm"}, "residuals_uri": "aperture://runs/{run_id}/cfd/residuals", "surface_uri": "aperture://runs/{run_id}/cfd/surface" }`.
 
 ---
 
@@ -584,23 +584,23 @@ Aligned with `04-propulsion-structures-systems.md` (#21):
 
 24. **`engine_generate_deck`** (`compute`) — Sweeps the 1D Brayton/propulsion solver over $(M, h, \text{PLA})$ to build an installed thrust, TSFC, mass-flow, and spillage drag deck (`EngineDeck`) for 6-DOF & mission analysis.
     - **Input Schema:** `{ "required": ["engine_id", "mach_grid", "altitude_m_grid"], "properties": { "engine_id":{"type":"string"}, "mach_grid":{"type":"array","items":{"type":"number"}}, "altitude_m_grid":{"type":"array","items":{"type":"number","x-unit":"m"}}, "pla_grid":{"type":"array","items":{"type":"number"},"default":[0.0,0.25,0.5,0.75,1.0,1.2]}, "set_active":{"type":"boolean","default":true} } }`.
-    - **Output:** `{ "provenance", "engine_id", "max_thrust_n", "min_tsfc_kg_n_s", "grid_points", "artifact_uri": "aerosym://runs/{run_id}/engine_deck" }`.
+    - **Output:** `{ "provenance", "engine_id", "max_thrust_n", "min_tsfc_kg_n_s", "grid_points", "artifact_uri": "aperture://runs/{run_id}/engine_deck" }`.
 
 25. **`mass_compute_cg_inertia`** (`compute`) — Computes total mass, 3D CG (CAD frame), full $3\times 3$ inertia tensor ($I_{xx}, I_{yy}, I_{zz}, I_{xz}$ in Body FRD about CG), Class I/II component weight breakdown, and fuel-burn CG travel envelope (`MassReport`).
     - **Input Schema:** `{ "properties": { "revision_id":{"type":"string"}, "fuel_fraction":{"type":"number","minimum":0,"maximum":1,"default":1.0}, "payload_kg":{"type":"number","x-unit":"kg"}, "stores_loaded":{"type":"array","items":{"type":"string"}}, "gear_deployed":{"type":"boolean","default":false}, "compute_cg_envelope":{"type":"boolean","default":true} } }`.
-    - **Output:** `{ "provenance", "total_mass_kg", "empty_mass_kg", "fuel_mass_kg", "cg_cad_m": [x,y,z], "cg_mac_fraction", "inertia_body_kg_m2": {"ixx","iyy","izz","ixz","ixy","iyz"}, "cg_envelope_mac": {"most_fwd","most_aft"}, "breakdown": [...], "artifact_uri": "aerosym://runs/{run_id}/mass_report" }`.
+    - **Output:** `{ "provenance", "total_mass_kg", "empty_mass_kg", "fuel_mass_kg", "cg_cad_m": [x,y,z], "cg_mac_fraction", "inertia_body_kg_m2": {"ixx","iyy","izz","ixz","ixy","iyz"}, "cg_envelope_mac": {"most_fwd","most_aft"}, "breakdown": [...], "artifact_uri": "aperture://runs/{run_id}/mass_report" }`.
 
 26. **`structures_vn_envelope`** (`compute`) — Generates the FAR Part 23/25 or MIL-A-8861 V-n maneuver & gust load factor diagram (`VnEnvelope`) and identifies critical corner load cases.
     - **Input Schema:** `{ "required": ["standard", "altitude_m"], "properties": { "standard":{"type":"string","enum":["far23","far25","mil_a_8861"]}, "altitude_m":{"type":"number","x-unit":"m"}, "mass_kg":{"type":"number","x-unit":"kg"}, "n_pos_limit":{"type":"number"}, "n_neg_limit":{"type":"number"}, "v_cruise_eas_m_s":{"type":"number","x-unit":"m/s"}, "v_dive_eas_m_s":{"type":"number","x-unit":"m/s"} } }`.
-    - **Output:** `{ "provenance", "vs1_m_s", "va_m_s", "vc_m_s", "vd_m_s", "n_max_maneuver", "n_max_gust", "n_ultimate", "critical_corners": [...], "artifact_uri": "aerosym://runs/{run_id}/vn_envelope" }`.
+    - **Output:** `{ "provenance", "vs1_m_s", "va_m_s", "vc_m_s", "vd_m_s", "n_max_maneuver", "n_max_gust", "n_ultimate", "critical_corners": [...], "artifact_uri": "aperture://runs/{run_id}/vn_envelope" }`.
 
 27. **`structures_wingbox_check`** (`compute`) — Integrates spanwise aerodynamic + inertial/fuel loads into $V(y), M(y), T(y)$ and evaluates preliminary wingbox beam stresses, buckling, and Margin of Safety (`WingboxReport`).
     - **Input Schema:** `{ "required": ["wing_id", "load_factor_nz", "mach", "altitude_m"], "properties": { "wing_id":{"type":"string"}, "load_factor_nz":{"type":"number"}, "mach":{"type":"number"}, "altitude_m":{"type":"number","x-unit":"m"}, "material":{"type":"string","enum":["al_7075_t6","ti_6al_4v","cfrp_im7"],"default":"al_7075_t6"}, "safety_factor":{"type":"number","default":1.5}, "fuel_relief":{"type":"boolean","default":true} } }`.
-    - **Output:** `{ "provenance", "root_shear_n", "root_bending_nm", "root_torsion_nm", "min_mos", "critical_eta", "tip_deflection_m", "estimated_wingbox_mass_kg", "pass": true, "artifact_uri": "aerosym://runs/{run_id}/wingbox" }`.
+    - **Output:** `{ "provenance", "root_shear_n", "root_bending_nm", "root_torsion_nm", "min_mos", "critical_eta", "tip_deflection_m", "estimated_wingbox_mass_kg", "pass": true, "artifact_uri": "aperture://runs/{run_id}/wingbox" }`.
 
 28. **`structures_flutter_screen`** (`compute`) — Runs static torsional divergence ($q_D$), aileron control reversal speed, and 2-DOF / modal $p$-$k$ flutter screening (`FlutterReport`).
     - **Input Schema:** `{ "required": ["wing_id", "altitude_m", "v_dive_eas_m_s"], "properties": { "wing_id":{"type":"string"}, "altitude_m":{"type":"number","x-unit":"m"}, "v_dive_eas_m_s":{"type":"number","x-unit":"m/s"}, "mach_sweep":{"type":"array","items":{"type":"number"}} } }`.
-    - **Output:** `{ "provenance", "v_divergence_eas_m_s", "v_reversal_eas_m_s", "v_flutter_eas_m_s", "flutter_freq_hz", "flutter_margin_ratio", "pass_15pct_margin": true, "artifact_uri": "aerosym://runs/{run_id}/flutter" }`.
+    - **Output:** `{ "provenance", "v_divergence_eas_m_s", "v_reversal_eas_m_s", "v_flutter_eas_m_s", "flutter_freq_hz", "flutter_margin_ratio", "pass_15pct_margin": true, "artifact_uri": "aperture://runs/{run_id}/flutter" }`.
 
 ---
 
@@ -610,15 +610,15 @@ Aligned with `05-flight-dynamics-control-mission.md` (#21), using canonical 12-s
 
 29. **`flight_trim`** (`compute`) — Solves nonlinear 6-DOF trim via Levenberg-Marquardt / Newton-Raphson for level cruise, climb/descent, steady coordinated turn, steady sideslip, or OEI $V_{MC}$ (`TrimResult`).
     - **Input Schema:** `{ "required": ["mode", "altitude_m"], "properties": { "mode":{"type":"string","enum":["level","climb","coordinated_turn","sideslip","oei_vmc"]}, "mach":{"type":"number"}, "eas_m_s":{"type":"number","x-unit":"m/s"}, "altitude_m":{"type":"number","x-unit":"m"}, "gamma_deg":{"type":"number","x-unit":"deg","default":0}, "bank_deg":{"type":"number","x-unit":"deg","default":0}, "beta_deg":{"type":"number","x-unit":"deg","default":0}, "load_factor_nz":{"type":"number"}, "failed_engine_id":{"type":"string"}, "fuel_fraction":{"type":"number","default":0.8} } }`.
-    - **Output:** `{ "provenance", "diagnostics": {"converged", "iterations", "residual_norm", "cond_est"}, "state_trim": {"alpha_deg", "beta_deg", "theta_deg", "phi_deg", "tas_m_s", "mach"}, "controls_trim": {"de_deg", "da_deg", "dr_deg", "throttle", "tv_pitch_deg"}, "thrust_required_n", "ld_trimmed", "saturated_controls": [...], "artifact_uri": "aerosym://runs/{run_id}/trim" }`.
+    - **Output:** `{ "provenance", "diagnostics": {"converged", "iterations", "residual_norm", "cond_est"}, "state_trim": {"alpha_deg", "beta_deg", "theta_deg", "phi_deg", "tas_m_s", "mach"}, "controls_trim": {"de_deg", "da_deg", "dr_deg", "throttle", "tv_pitch_deg"}, "thrust_required_n", "ld_trimmed", "saturated_controls": [...], "artifact_uri": "aperture://runs/{run_id}/trim" }`.
 
 30. **`flight_linearize_eigenmodes`** (`compute`) — Linearizes 6-DOF EOM around a trim point via central-difference or complex-step Jacobian to produce $(A,B,C,D)$ (`LinearModel`) and automatically classifies all longitudinal & lateral-directional eigenmodes (`EigenmodeReport`).
     - **Input Schema:** `{ "required": ["trim_run_id"], "properties": { "trim_run_id":{"type":"string"}, "include_closed_loop_fcs":{"type":"boolean","default":false}, "perturbation_method":{"type":"string","enum":["central_diff","complex_step"],"default":"central_diff"} } }`.
-    - **Output:** `{ "provenance", "state_names": ["u","v","w","p","q","r","phi","theta","psi","pN","pE","pD"], "input_names": [...], "modes": [{"name": "short_period|phugoid|dutch_roll|roll_subsidence|spiral", "eigenvalues": [{"re","im"}], "omega_n_rad_s", "zeta", "t_half_s", "t_double_s", "period_s", "cap"}], "static_margin_mac", "artifact_uri": "aerosym://runs/{run_id}/eigenmodes" }`.
+    - **Output:** `{ "provenance", "state_names": ["u","v","w","p","q","r","phi","theta","psi","pN","pE","pD"], "input_names": [...], "modes": [{"name": "short_period|phugoid|dutch_roll|roll_subsidence|spiral", "eigenvalues": [{"re","im"}], "omega_n_rad_s", "zeta", "t_half_s", "t_double_s", "period_s", "cap"}], "static_margin_mac", "artifact_uri": "aperture://runs/{run_id}/eigenmodes" }`.
 
 31. **`flight_flying_qualities_audit`** (`compute`) — Evaluates open-loop or closed-loop eigenmodes & transient response against MIL-STD-1797A (Class I–IV, Category A/B/C) and FAR Part 25 (`HQReport`).
     - **Input Schema:** `{ "required": ["eigenmodes_run_id", "aircraft_class", "flight_phase"], "properties": { "eigenmodes_run_id":{"type":"string"}, "standard":{"type":"string","enum":["mil_std_1797a","far25"],"default":"mil_std_1797a"}, "aircraft_class":{"type":"string","enum":["I","II","III","IV"]}, "flight_phase":{"type":"string","enum":["A","B","C"]} } }`.
-    - **Output:** `{ "provenance", "overall_level": 1, "criteria": [{"criterion": "short_period_zeta", "value": 0.68, "level1_bounds": [0.35, 1.30], "level": 1, "pass": true}], "recommendations": [...], "artifact_uri": "aerosym://runs/{run_id}/hq_report" }`.
+    - **Output:** `{ "provenance", "overall_level": 1, "criteria": [{"criterion": "short_period_zeta", "value": 0.68, "level1_bounds": [0.35, 1.30], "level": 1, "pass": true}], "recommendations": [...], "artifact_uri": "aperture://runs/{run_id}/hq_report" }`.
 
 32. **`fcs_configure_laws`** (`mutate`) — Configures or updates the Fly-By-Wire / Stability Augmentation System (`FCSGraph`: SAS/CAS, gain-scheduled PID over $(M, \bar{q})$, LQR/LQG, NDI/INDI, and envelope protections: $\alpha$-limiter, $N_z$-limiter, roll-rate/bank limiter).
     - **Input Schema:** `{ "required": ["architecture"], "properties": { "architecture":{"type":"string","enum":["open_loop","sas_pid","cas_gain_scheduled","lqr","ndi","custom_graph"]}, "envelope_protections":{"type":"object","properties":{"alpha_max_deg":{"type":"number"},"nz_max":{"type":"number"},"nz_min":{"type":"number"},"roll_rate_max_deg_s":{"type":"number"}}}, "gain_schedules":{"type":"array","items":{"type":"object"}}, "graph":{"type":"object","description":"Typed FCSGraph nodes & signal edges"}, "rationale":{"type":"string"} } }`.
@@ -626,19 +626,19 @@ Aligned with `05-flight-dynamics-control-mission.md` (#21), using canonical 12-s
 
 33. **`fcs_stability_margins`** (`compute`) — Breaks the feedback loop at specified actuator/sensor channels and computes Bode/Nyquist gain margin (dB), phase margin (deg), crossover frequencies, and Nichols robustness (`BodeSweep`).
     - **Input Schema:** `{ "required": ["trim_run_id", "loop_break_channel"], "properties": { "trim_run_id":{"type":"string"}, "loop_break_channel":{"type":"string","enum":["pitch_elevator","roll_aileron","yaw_rudder","all"]}, "freq_min_rad_s":{"type":"number","default":0.1}, "freq_max_rad_s":{"type":"number","default":200.0}, "points":{"type":"integer","default":200} } }`.
-    - **Output:** `{ "provenance", "channels": [{"channel", "gain_margin_db", "phase_margin_deg", "w_gc_rad_s", "w_pc_rad_s", "pass_mil_9490d": true}], "artifact_uri": "aerosym://runs/{run_id}/bode" }`.
+    - **Output:** `{ "provenance", "channels": [{"channel", "gain_margin_db", "phase_margin_deg", "w_gc_rad_s", "w_pc_rad_s", "pass_mil_9490d": true}], "artifact_uri": "aperture://runs/{run_id}/bode" }`.
 
 34. **`flight_simulate_maneuver`** (`compute`) — Runs deterministic nonlinear 6-DOF time-domain simulation (`SimTrajectory`) for standard flight-test inputs (step, doublet, 3-2-1-1, wind-up pull-up, 360° roll, OEI cut, takeoff, landing) with optional Dryden/von Kármán turbulence.
     - **Input Schema:** `{ "required": ["maneuver", "duration_s"], "properties": { "trim_run_id":{"type":"string"}, "maneuver":{"type":"string","enum":["step","doublet","3211","pull_up","roll","oei_cut","takeoff","landing","custom_script"]}, "axis":{"type":"string","enum":["pitch","roll","yaw","throttle"]}, "amplitude":{"type":"number"}, "duration_s":{"type":"number","x-unit":"s","maximum":3600}, "dt_s":{"type":"number","x-unit":"s","default":0.005}, "integrator":{"type":"string","enum":["rk4","dopri54","symplectic"],"default":"rk4"}, "turbulence":{"type":"object","properties":{"model":{"type":"string","enum":["none","dryden","von_karman"],"default":"none"},"severity":{"type":"string","enum":["light","moderate","severe"]}}}, "fcs_enabled":{"type":"boolean","default":true}, "execution":{"$ref":"#/$defs/ExecutionOpts"} } }`.
-    - **Output:** `{ "provenance", "sample_count", "peaks": {"max_alpha_deg", "max_beta_deg", "max_nz", "min_nz", "max_qbar_pa", "max_roll_rate_deg_s"}, "envelope_violations": [...], "ground_roll_m", "artifact_uri": "aerosym://runs/{run_id}/trajectory" }`.
+    - **Output:** `{ "provenance", "sample_count", "peaks": {"max_alpha_deg", "max_beta_deg", "max_nz", "min_nz", "max_qbar_pa", "max_roll_rate_deg_s"}, "envelope_violations": [...], "ground_roll_m", "artifact_uri": "aperture://runs/{run_id}/trajectory" }`.
 
 35. **`mission_analyze_profile`** (`compute`) — Executes multi-segment time-marching / Breguet mission analysis (takeoff, climb, cruise, combat/loiter, descent, reserves, landing) and optional payload-range diagram (`MissionResult`).
     - **Input Schema:** `{ "required": ["segments"], "properties": { "segments":{"type":"array","minItems":1,"items":{"type":"object","required":["type"],"properties":{"type":{"type":"string","enum":["takeoff","climb","cruise","dash","loiter","combat","descent","reserve","landing"]},"mach":{"type":"number"},"altitude_m":{"type":"number","x-unit":"m"},"range_m":{"type":"number","x-unit":"m"},"duration_s":{"type":"number","x-unit":"s"},"drop_store_ids":{"type":"array","items":{"type":"string"}}}}}, "compute_payload_range":{"type":"boolean","default":false} } }`.
-    - **Output:** `{ "provenance", "feasible": true, "total_range_m", "total_time_s", "fuel_burned_kg", "fuel_remaining_kg", "takeoff_balanced_field_m", "landing_distance_m", "service_ceiling_m", "segment_breakdown": [...], "artifact_uri": "aerosym://runs/{run_id}/mission" }`.
+    - **Output:** `{ "provenance", "feasible": true, "total_range_m", "total_time_s", "fuel_burned_kg", "fuel_remaining_kg", "takeoff_balanced_field_m", "landing_distance_m", "service_ceiling_m", "segment_breakdown": [...], "artifact_uri": "aperture://runs/{run_id}/mission" }`.
 
 36. **`combat_em_diagram`** (`compute`) — Computes fighter Energy-Maneuverability Specific Excess Power $P_s(M, h, N_z)$ contours, sustained & instantaneous turn-rate doghouse, corner velocity, and acceleration times (`EMDiagram`).
     - **Input Schema:** `{ "required": ["altitude_m_list", "mach_min", "mach_max"], "properties": { "altitude_m_list":{"type":"array","items":{"type":"number","x-unit":"m"},"minItems":1}, "mach_min":{"type":"number"}, "mach_max":{"type":"number"}, "mach_steps":{"type":"integer","default":25}, "pla":{"type":"number","default":1.2,"description":"1.0=Mil, 1.2=Max AB"}, "nz_max_structural":{"type":"number","default":9.0}, "fuel_fraction":{"type":"number","default":0.5} } }`.
-    - **Output:** `{ "provenance", "corner_velocity_m_s", "max_sustained_turn_rate_deg_s", "max_inst_turn_rate_deg_s", "ps_max_m_s", "accel_m08_to_m16_s", "artifact_uri": "aerosym://runs/{run_id}/em_diagram" }`.
+    - **Output:** `{ "provenance", "corner_velocity_m_s", "max_sustained_turn_rate_deg_s", "max_inst_turn_rate_deg_s", "ps_max_m_s", "accel_m08_to_m16_s", "artifact_uri": "aperture://runs/{run_id}/em_diagram" }`.
 
 ---
 
@@ -666,7 +666,7 @@ Designed explicitly for multimodal AI models (Claude, Gemini, etc.) to visually 
         }
       }
       ```
-    - **Output:** MCP multi-content response: `[ { "type": "text", "text": "{\"provenance\":..., \"artifact_uri\":\"aerosym://runs/{run_id}/render.png\", \"camera\":...}" }, { "type": "image", "mimeType": "image/png", "data": "<base64>" } ]`.
+    - **Output:** MCP multi-content response: `[ { "type": "text", "text": "{\"provenance\":..., \"artifact_uri\":\"aperture://runs/{run_id}/render.png\", \"camera\":...}" }, { "type": "image", "mimeType": "image/png", "data": "<base64>" } ]`.
 
 38. **`plot_export`** (`compute`) — Renders publication-grade 2D scientific engineering plots via `pkg/plot.Export` (`PNG` or `SVG`) with optional multi-revision overlay comparisons.
     - **Input Schema:** `{ "required": ["plot_type", "run_ids"], "properties": { "plot_type":{"type":"string","enum":["airfoil_polar","drag_polar","spanload","area_distribution","vn_envelope","wingbox_vmt","root_locus","bode","em_doghouse","payload_range","pareto_front","telemetry_strip"]}, "run_ids":{"type":"array","items":{"type":"string"},"minItems":1}, "format":{"type":"string","enum":["png","svg"],"default":"png"}, "width_px":{"type":"integer","default":1200}, "height_px":{"type":"integer","default":800}, "theme":{"type":"string","enum":["dark","light_print"],"default":"light_print"}, "return_inline_base64":{"type":"boolean","default":true} } }`.
@@ -733,15 +733,15 @@ Backed by `pkg/mdao` (detailed in Section 5):
         }
       }
       ```
-    - **Output:** `{ "provenance", "converged", "evaluations", "feasible_count", "best_design": {"variables": {...}, "objectives": {...}, "constraints": {...}, "revision_id"}, "pareto_size": 14, "artifact_uri": "aerosym://runs/{run_id}/mdao" }`.
+    - **Output:** `{ "provenance", "converged", "evaluations", "feasible_count", "best_design": {"variables": {...}, "objectives": {...}, "constraints": {...}, "revision_id"}, "pareto_size": 14, "artifact_uri": "aperture://runs/{run_id}/mdao" }`.
 
 40. **`doe_sample`** (`compute`) — Generates and evaluates a Latin Hypercube (Maximin LHS) or Sobol' low-discrepancy design-of-experiments table over `variables` and `metrics`.
     - **Input Schema:** `{ "required": ["method", "sample_count", "variables", "metrics"], "properties": { "method":{"type":"string","enum":["lhs_maximin","sobol"]}, "sample_count":{"type":"integer","minimum":4,"maximum":10000}, "variables":{"type":"array","items":{"$ref":"#/$defs/DesignVar"}}, "metrics":{"type":"array","items":{"type":"string"}}, "fit_surrogate":{"type":"string","enum":["none","rbf","kriging"],"default":"none"}, "execution":{"$ref":"#/$defs/ExecutionOpts"} } }`.
-    - **Output:** `{ "provenance", "sample_count", "feasible_count", "surrogate_cv_r2": {...}, "artifact_uri": "aerosym://runs/{run_id}/doe" }`.
+    - **Output:** `{ "provenance", "sample_count", "feasible_count", "surrogate_cv_r2": {...}, "artifact_uri": "aperture://runs/{run_id}/doe" }`.
 
 41. **`sensitivity_analyze`** (`compute`) — Computes local finite-difference/complex-step gradients $\partial f_i / \partial x_j$ around a baseline revision OR global variance-based Sobol' first-order ($S_i$) and total-effect ($S_{Ti}$) sensitivity indices.
     - **Input Schema:** `{ "required": ["method", "variables", "metrics"], "properties": { "method":{"type":"string","enum":["local_fd","sobol_global"]}, "variables":{"type":"array","items":{"$ref":"#/$defs/DesignVar"}}, "metrics":{"type":"array","items":{"type":"string"}}, "step_rel":{"type":"number","default":1e-3}, "sobol_base_n":{"type":"integer","default":128}, "execution":{"$ref":"#/$defs/ExecutionOpts"} } }`.
-    - **Output:** `{ "provenance", "method", "rankings": [{"metric", "sensitivities": [{"variable", "gradient", "normalized_elasticity", "sobol_s1", "sobol_st"}]}], "artifact_uri": "aerosym://runs/{run_id}/sensitivity" }`.
+    - **Output:** `{ "provenance", "method", "rankings": [{"metric", "sensitivities": [{"variable", "gradient", "normalized_elasticity", "sobol_s1", "sobol_st"}]}], "artifact_uri": "aperture://runs/{run_id}/sensitivity" }`.
 
 42. **`pareto_frontier_query`** (`read`) — Filters, sorts, knee-point-ranks (TOPSIS / utopia distance), and extracts non-dominated designs from a completed NSGA-II or multi-objective EGO `run_id`.
     - **Input Schema:** `{ "required": ["mdao_run_id"], "properties": { "mdao_run_id":{"type":"string"}, "filters":{"type":"array","items":{"type":"object","required":["metric","op","limit"],"properties":{"metric":{"type":"string"},"op":{"type":"string","enum":["<=",">="]},"limit":{"type":"number"}}}}, "weights":{"type":"object","additionalProperties":{"type":"number"}}, "limit":{"type":"integer","default":20} } }`.
@@ -767,11 +767,11 @@ Aligned with `09-production-blueprints-tdp.md` (`pkg/blueprint`, #23, #24, #25),
 
 45. **`blueprint_validate_dfm`** (`compute`) — Runs the automated Design-for-Manufacturability (DFM) release gate validator prior to shop-floor blueprint release: checks minimum sheet-metal bend radii, fastener minimum edge distance ($2D$) & pitch ($4D$), CNC tool-access & undercut clearance, composite ply drop-off ramp ratio ($\le 1:20$), minimum machinable trailing-edge thickness, internal part clash/interference, and verified structural Margin of Safety ($\text{MoS} \ge 0$).
     - **Input Schema:** `{ "properties": { "revision_id":{"type":"string"}, "strict_release_gate":{"type":"boolean","default":true}, "min_te_thickness_m":{"type":"number","x-unit":"m","default":0.0008}, "max_ply_dropoff_slope":{"type":"number","default":0.05} } }`.
-    - **Output:** `{ "provenance", "release_ready": true, "blocking_violations": [{"code", "part_id", "station_cad_m", "measured", "limit", "remediation"}], "warnings": [...], "artifact_uri": "aerosym://tdp/{rev_id}/dfm-report" }`.
+    - **Output:** `{ "provenance", "release_ready": true, "blocking_violations": [{"code", "part_id", "station_cad_m", "measured", "limit", "remediation"}], "warnings": [...], "artifact_uri": "aperture://tdp/{rev_id}/dfm-report" }`.
 
 46. **`blueprint_export_tdp`** (`external`) — Builds and cryptographically signs a complete **MIL-DTL-31000B Technical Data Package (TDP)** bundle (`<aircraft>_rev-<hash>_TDP.zip`) containing Sheet Sets 1–7 (PDF/A-1b + DXF R2018 + SVG), exact NURBS STEP AP242 + PMI, 1:1 nested CNC flat-pattern DXFs, composite ply-book & autoclave cure specs, indented BOM & fastener schedule, DFM audit report, CMM inspection point cloud (`QIF`/CSV), and full Aero/6-DOF/Structures certification dossier.
     - **Input Schema:** `{ "required": ["output_path"], "properties": { "output_path":{"type":"string"}, "sheet_format":{"type":"string","enum":["iso_a0","iso_a1","iso_a2","iso_a3","ansi_c","ansi_d","ansi_e"],"default":"iso_a1"}, "projection":{"type":"string","enum":["third_angle","first_angle"],"default":"third_angle"}, "units_drawing":{"type":"string","enum":["mm","in"],"default":"mm"}, "include_run_ids":{"type":"array","items":{"type":"string"}}, "require_dfm_pass":{"type":"boolean","default":true}, "execution":{"$ref":"#/$defs/ExecutionOpts"} } }`.
-    - **Output:** `{ "provenance", "output_path", "sha256", "bytes_written", "sheet_count", "cnc_part_count", "bom_line_items", "dfm_passed": true, "manifest_uri": "aerosym://tdp/{rev_id}/manifest" }`.
+    - **Output:** `{ "provenance", "output_path", "sha256", "bytes_written", "sheet_count", "cnc_part_count", "bom_line_items", "dfm_passed": true, "manifest_uri": "aperture://tdp/{rev_id}/manifest" }`.
 
 47. **`blueprint_export_sheet`** (`external`) — Exports one or more specific production drawing sheets (Sheet Sets 1–7: General Arrangement, Master Lofting OML/IML, Primary Structure, 1:1 Fabrication, Composite Ply-Book, Kinematics/ICDs, Systems Routing) with ASME Y14.5-2018 GD&T, datum reference frames, hidden-line removal, and provenance title block.
     - **Input Schema:** `{ "required": ["sheet_set", "format", "output_path"], "properties": { "sheet_set":{"type":"string","enum":["ga","lofting_oml","primary_structure","fabrication_1to1","composite_plybook","kinematics_icd","systems_routing"]}, "part_ids":{"type":"array","items":{"type":"string"}}, "format":{"type":"string","enum":["pdf_a1b","dxf_r2018","svg","png_preview"]}, "sheet_format":{"type":"string","enum":["iso_a0","iso_a1","iso_a2","iso_a3","ansi_c","ansi_d","ansi_e"],"default":"iso_a1"}, "output_path":{"type":"string"}, "return_preview_base64":{"type":"boolean","default":false} } }`.
@@ -801,33 +801,33 @@ Aligned with `09-production-blueprints-tdp.md` (`pkg/blueprint`, #23, #24, #25),
 
 ## 4. MCP Resources & Built-In Industrial Prompt Templates
 
-### 4.1 Structured `aerosym://` Resource URI Scheme
+### 4.1 Structured `aperture://` Resource URI Scheme
 
 Resources provide read-only, cacheable, subscribable views of the project, solver artifacts, manufacturing TDP data, aerospace standards, and built-in validated reference libraries. Clients can subscribe via `resources/subscribe` and receive `notifications/resources/updated` whenever a mutation commits a new `RevisionID` or an async run completes.
 
 | URI / URI Template | MIME Type | Backing Source | Description |
 | :--- | :--- | :--- | :--- |
-| `aerosym://project/model` | `application/json` | `pkg/model` | Full canonical JSON of active `AircraftModel` at HEAD `RevisionID` |
-| `aerosym://project/mass` | `application/json` | `pkg/mass` | Current mass breakdown, 3D CG, inertia tensor, and fuel-burn CG envelope |
-| `aerosym://project/revisions` | `application/json` | `pkg/model` | Revision DAG, named snapshots, author (`human` vs `ai`), and timestamps |
-| `aerosym://project/revisions/{rev_id}` | `application/json` | `pkg/model` | Immutable `AircraftModel` snapshot at a specific `RevisionID` |
-| `aerosym://runs/{run_id}/summary` | `application/json` | `pkg/mcp/cache` | Run provenance, diagnostics, scalar KPIs, and links to child artifacts |
-| `aerosym://runs/{run_id}/polars` | `application/json` | `pkg/aero` | Full 2D/3D aerodynamic polar tables ($C_L, C_D, C_m, L/D$, derivatives) |
-| `aerosym://runs/{run_id}/aerodb` | `application/json` | `pkg/aero/db` | `aerosym.aerodb.v1` manifest, grid bounds, and derivative slice summary |
-| `aerosym://runs/{run_id}/surface` | `application/json` | `pkg/aero` | Per-panel surface $C_p, C_f, M_{\text{loc}}, \Gamma$ field summary & binary URI |
-| `aerosym://runs/{run_id}/eigenmodes` | `application/json` | `pkg/flight` | Full $(A,B,C,D)$ matrices, eigenvalues, mode classification, CAP, and HQ audit |
-| `aerosym://runs/{run_id}/trajectory` | `application/json` | `pkg/sim` | Downsampled telemetry JSON + full columnar binary reference |
-| `aerosym://runs/{run_id}/mdao` | `application/json` | `pkg/mdao` | Convergence history, Pareto frontier, constraint margins, surrogate CV $R^2$ |
-| `aerosym://tdp/{rev_id}/manifest` | `application/json` | `pkg/blueprint` | MIL-DTL-31000B TDP sheet index, BOM summary, fastener count, SHA-256 manifest |
-| `aerosym://tdp/{rev_id}/dfm-report` | `application/json` | `pkg/blueprint` | Full DFM gate pass/fail breakdown and manufacturability remediation list |
-| `aerosym://tdp/{rev_id}/bom` | `text/csv` | `pkg/blueprint` | Indented multi-level production Bill of Materials (AMS/MIL specs, mass, routing) |
-| `aerosym://tdp/{rev_id}/sheets/{id}` | `application/json` | `pkg/blueprint` | Production drawing sheet metadata, GD&T annotations, and vector preview URI |
-| `aerosym://standards/mil-std-1797a` | `application/json` | `pkg/flight/hq` | Machine-readable MIL-STD-1797A Level 1/2/3 flying qualities tables (Class I–IV, Cat A/B/C) |
-| `aerosym://standards/far-25` | `application/json` | `pkg/structures` | FAR Part 25 V-n gust/maneuver rules, OEI climb gradients, $V_{MC}$ & flutter margins |
-| `aerosym://library/airfoils` | `application/json` | `pkg/refdata` | Catalog of built-in validated airfoils (NACA 4/5/6, NASA SC(2), supercritical, biconvex) |
-| `aerosym://library/airfoils/{name}` | `application/json` | `pkg/refdata` | Exact normalized coordinates, CST fit, and published benchmark polar metadata |
-| `aerosym://library/reference-aircraft` | `application/json` | `pkg/refdata` | Index of built-in V&V reference aircraft (`c172`, `b747_100`, `nasa_crm`, `f16_tp1538`, `hale_uav`) |
-| `aerosym://library/reference-aircraft/{id}` | `application/json` | `pkg/refdata` | Full reference aircraft specification, published stability derivatives & flight-test checkpoints |
+| `aperture://project/model` | `application/json` | `pkg/model` | Full canonical JSON of active `AircraftModel` at HEAD `RevisionID` |
+| `aperture://project/mass` | `application/json` | `pkg/mass` | Current mass breakdown, 3D CG, inertia tensor, and fuel-burn CG envelope |
+| `aperture://project/revisions` | `application/json` | `pkg/model` | Revision DAG, named snapshots, author (`human` vs `ai`), and timestamps |
+| `aperture://project/revisions/{rev_id}` | `application/json` | `pkg/model` | Immutable `AircraftModel` snapshot at a specific `RevisionID` |
+| `aperture://runs/{run_id}/summary` | `application/json` | `pkg/mcp/cache` | Run provenance, diagnostics, scalar KPIs, and links to child artifacts |
+| `aperture://runs/{run_id}/polars` | `application/json` | `pkg/aero` | Full 2D/3D aerodynamic polar tables ($C_L, C_D, C_m, L/D$, derivatives) |
+| `aperture://runs/{run_id}/aerodb` | `application/json` | `pkg/aero/db` | `aperture.aerodb.v1` manifest, grid bounds, and derivative slice summary |
+| `aperture://runs/{run_id}/surface` | `application/json` | `pkg/aero` | Per-panel surface $C_p, C_f, M_{\text{loc}}, \Gamma$ field summary & binary URI |
+| `aperture://runs/{run_id}/eigenmodes` | `application/json` | `pkg/flight` | Full $(A,B,C,D)$ matrices, eigenvalues, mode classification, CAP, and HQ audit |
+| `aperture://runs/{run_id}/trajectory` | `application/json` | `pkg/sim` | Downsampled telemetry JSON + full columnar binary reference |
+| `aperture://runs/{run_id}/mdao` | `application/json` | `pkg/mdao` | Convergence history, Pareto frontier, constraint margins, surrogate CV $R^2$ |
+| `aperture://tdp/{rev_id}/manifest` | `application/json` | `pkg/blueprint` | MIL-DTL-31000B TDP sheet index, BOM summary, fastener count, SHA-256 manifest |
+| `aperture://tdp/{rev_id}/dfm-report` | `application/json` | `pkg/blueprint` | Full DFM gate pass/fail breakdown and manufacturability remediation list |
+| `aperture://tdp/{rev_id}/bom` | `text/csv` | `pkg/blueprint` | Indented multi-level production Bill of Materials (AMS/MIL specs, mass, routing) |
+| `aperture://tdp/{rev_id}/sheets/{id}` | `application/json` | `pkg/blueprint` | Production drawing sheet metadata, GD&T annotations, and vector preview URI |
+| `aperture://standards/mil-std-1797a` | `application/json` | `pkg/flight/hq` | Machine-readable MIL-STD-1797A Level 1/2/3 flying qualities tables (Class I–IV, Cat A/B/C) |
+| `aperture://standards/far-25` | `application/json` | `pkg/structures` | FAR Part 25 V-n gust/maneuver rules, OEI climb gradients, $V_{MC}$ & flutter margins |
+| `aperture://library/airfoils` | `application/json` | `pkg/refdata` | Catalog of built-in validated airfoils (NACA 4/5/6, NASA SC(2), supercritical, biconvex) |
+| `aperture://library/airfoils/{name}` | `application/json` | `pkg/refdata` | Exact normalized coordinates, CST fit, and published benchmark polar metadata |
+| `aperture://library/reference-aircraft` | `application/json` | `pkg/refdata` | Index of built-in V&V reference aircraft (`c172`, `b747_100`, `nasa_crm`, `f16_tp1538`, `hale_uav`) |
+| `aperture://library/reference-aircraft/{id}` | `application/json` | `pkg/refdata` | Full reference aircraft specification, published stability derivatives & flight-test checkpoints |
 
 ### 4.2 Built-In Industrial MCP Prompt Templates (`pkg/mcp/prompts.go`)
 
@@ -896,7 +896,7 @@ type DesignSpace struct {
 
 ### 5.2 Coupled Multi-Disciplinary Evaluator Pipeline (MDF DAG)
 
-AeroSym uses a **Multi-Disciplinary Feasible (MDF)** evaluation DAG with early short-circuiting so infeasible designs fail in milliseconds before burning expensive aerodynamics or 6-DOF compute:
+Aperture uses a **Multi-Disciplinary Feasible (MDF)** evaluation DAG with early short-circuiting so infeasible designs fail in milliseconds before burning expensive aerodynamics or 6-DOF compute:
 
 ```mermaid
 flowchart TD
@@ -972,14 +972,14 @@ All algorithms accept a deterministic `Seed uint64` (using `math/rand/v2` PCG64)
 
 ---
 
-## 6. Headless CLI (`cmd/aerosym-cli`) & Automation Pipelines
+## 6. Headless CLI (`cmd/aperture-cli`) & Automation Pipelines
 
-`cmd/aerosym-cli` provides a fast, zero-GUI, scriptable command-line interface sharing the exact same `pkg/mcp` / `pkg/mdao` / `pkg/blueprint` backend as the MCP server — designed for CI/CD, Linux/NixOS compute clusters, Slurm job arrays, and reproducible certification builds.
+`cmd/aperture-cli` provides a fast, zero-GUI, scriptable command-line interface sharing the exact same `pkg/mcp` / `pkg/mdao` / `pkg/blueprint` backend as the MCP server — designed for CI/CD, Linux/NixOS compute clusters, Slurm job arrays, and reproducible certification builds.
 
 ### 6.1 Subcommand Hierarchy
 
 ```text
-aerosym-cli
+aperture-cli
 ├── project      {create | open | inspect | diff | snapshot | rollback | export}
 ├── geom         {validate | area-dist | mesh-vlm | mesh-panel | export-cad}
 ├── aero         {airfoil-polar | drag-buildup | vlm | panel | wave-drag | sweep | build-db | cfd}
@@ -1004,12 +1004,12 @@ aerosym-cli
   - `4`: Safety budget (wall-clock timeout or memory/panel cap) exceeded.
   - `130`: Cancelled via `SIGINT` / `SIGTERM` (checkpoint saved).
 
-### 6.2 Declarative Automation Pipelines (`aerosym-cli pipeline run workflow.yaml`)
+### 6.2 Declarative Automation Pipelines (`aperture-cli pipeline run workflow.yaml`)
 
-Engineering teams and CI runners can define reproducible multi-stage DAG pipelines in YAML (checked into git alongside `.aerosym` project files):
+Engineering teams and CI runners can define reproducible multi-stage DAG pipelines in YAML (checked into git alongside `.aperture` project files):
 
 ```yaml
-schema: aerosym.pipeline.v1
+schema: aperture.pipeline.v1
 name: transonic-wing-release-gate
 project: ./aircraft/asx-180
 seed: 20260101
@@ -1053,12 +1053,12 @@ stages:
     params: { output_path: "./dist/asx-180_TDP.zip", require_dfm_pass: true }
 ```
 
-- **Cluster / Slurm Fan-Out:** `aerosym-cli aero sweep --shard-index=$SLURM_ARRAY_TASK_ID --shard-count=$SLURM_ARRAY_TASK_COUNT` partitions large Mach/AoA/Beta sweeps or DOE tables deterministically across HPC nodes and merges shard artifacts into a single content-addressed `aerosym.aerodb.v1` or `mdao` archive via `aerosym-cli data merge`.
+- **Cluster / Slurm Fan-Out:** `aperture-cli aero sweep --shard-index=$SLURM_ARRAY_TASK_ID --shard-count=$SLURM_ARRAY_TASK_COUNT` partitions large Mach/AoA/Beta sweeps or DOE tables deterministically across HPC nodes and merges shard artifacts into a single content-addressed `aperture.aerodb.v1` or `mdao` archive via `aperture-cli data merge`.
 
 ### 6.3 Reproducible Certification & Design Report Generator (`pkg/mdao/report.go`)
 
-`aerosym-cli report generate --format=markdown|pdf|json` (and MCP `project_export(format="report_pdf")`) compiles a self-contained, cryptographically traceable engineering dossier containing:
-1. **Provenance Header:** `RevisionID`, Git commit SHA, `AeroSym` binary version, solver versions, `CacheKey` table, RNG seed, and timestamp.
+`aperture-cli report generate --format=markdown|pdf|json` (and MCP `project_export(format="report_pdf")`) compiles a self-contained, cryptographically traceable engineering dossier containing:
+1. **Provenance Header:** `RevisionID`, Git commit SHA, `Aperture` binary version, solver versions, `CacheKey` table, RNG seed, and timestamp.
 2. **Geometry & Mass Summary:** Principal dimensions ($S_{\text{ref}}, b, \bar{c}, AR, \lambda$), wetted area, 3-view orthographic render (`pkg/render/swrast`), component mass breakdown, 3D CG travel envelope, and inertia tensor.
 3. **Aerodynamics & Propulsion Dossier:** Component drag buildup table, drag polars, $C_p$ heatmap renders, spanwise lift distribution, transonic $M_{dd}$ & area-rule $A(x)$ plot, and propulsion thrust/TSFC carpet plots.
 4. **Structures & Aeroelasticity:** FAR 25 / MIL-A-8861 V-n diagram, critical $V(y)/M(y)/T(y)$ shear/bending/torsion plots, wingbox minimum MoS table, and $V$-$g$-$\omega$ flutter margin proof.

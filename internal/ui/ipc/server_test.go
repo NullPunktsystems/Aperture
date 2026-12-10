@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/internal/ui/app"
-	"github.com/cinderflaer/aerosym/internal/ui/ipc"
+	"github.com/cinderflaer/aperture/internal/ui/app"
+	"github.com/cinderflaer/aperture/internal/ui/ipc"
 )
 
 func TestUnixSocketNDJSONRoundtrip(t *testing.T) {
@@ -127,7 +127,7 @@ func TestSecurityCVESwarm2026003(t *testing.T) {
 	// 1. DefaultSocketPath uses per-UID directory when XDG_RUNTIME_DIR is unset.
 	t.Setenv("XDG_RUNTIME_DIR", "")
 	defPath := ipc.DefaultSocketPath()
-	wantSubdir := fmt.Sprintf("aerosym-%d", os.Getuid())
+	wantSubdir := fmt.Sprintf("aperture-%d", os.Getuid())
 	if !strings.Contains(defPath, wantSubdir) {
 		t.Errorf("DefaultSocketPath() = %q, expected per-UID subdir %q", defPath, wantSubdir)
 	}

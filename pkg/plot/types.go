@@ -1,4 +1,4 @@
-// Package plot provides AeroSym's pure-Go 2D scientific plotting core
+// Package plot provides Aperture's pure-Go 2D scientific plotting core
 // supporting polars, marching-squares contours (Ps doghouse / TSFC carpet),
 // FAR/MIL V-n envelopes, MIL-STD-1797A s-plane pole-zero maps, Bode/Nichols
 // stability charts, and high-frequency telemetry strip charts with deterministic

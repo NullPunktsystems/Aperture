@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/cinderflaer/aerosym/pkg/mcp"
-	"github.com/cinderflaer/aerosym/pkg/mcp/livebackend"
+	"github.com/cinderflaer/aperture/pkg/mcp"
+	"github.com/cinderflaer/aperture/pkg/mcp/livebackend"
 )
 
 func callMCPTool(t *testing.T, srv *mcp.Server, name string, args map[string]any) *mcp.CallToolResult {
@@ -56,7 +56,7 @@ func TestLiveBackendEndToEndAerospacePipeline(t *testing.T) {
 	srv := mcp.NewServer(mcp.ServerConfig{Backend: livebackend.New()})
 
 	// 1. Create Ref-1 C172 project
-	projDir := filepath.Join(tmp, "c172.aerosym")
+	projDir := filepath.Join(tmp, "c172.aperture")
 	callMCPTool(t, srv, "project_create", map[string]any{
 		"path":     projDir,
 		"name":     "C172 E2E",
@@ -173,7 +173,7 @@ func TestLiveBackendRadarStealthEndToEnd(t *testing.T) {
 
 	// 1. Load 5th-Gen Stealth Fighter via MCP project_create
 	callMCPTool(t, srv, "project_create", map[string]any{
-		"path":     filepath.Join(t.TempDir(), "5thgen.aerosym"),
+		"path":     filepath.Join(t.TempDir(), "5thgen.aperture"),
 		"name":     "5th-Gen Stealth Fighter",
 		"template": "5thgen_stealth",
 	})

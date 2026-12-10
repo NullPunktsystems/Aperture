@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/aerosym/pkg/math3d"
-	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // STEPPMIOptions controls semantic PMI and structural assembly inclusion in STEP AP242.
@@ -37,9 +37,9 @@ func ExportSTEPAP242(m *model.AircraftModel, opts STEPPMIOptions) ([]byte, error
 
 	// ISO 10303-21 HEADER.
 	b.WriteString("ISO-10303-21;\nHEADER;\n")
-	fmt.Fprintf(&b, "FILE_DESCRIPTION(('AeroSym Production CAD + Semantic PMI','REV=%s','PROV=%s'),'2;1');\n",
+	fmt.Fprintf(&b, "FILE_DESCRIPTION(('Aperture Production CAD + Semantic PMI','REV=%s','PROV=%s'),'2;1');\n",
 		string(m.Revision), opts.ProvenanceHash)
-	fmt.Fprintf(&b, "FILE_NAME('%s.stp','2026-01-01T00:00:00',('AeroSym'),('AeroSym Aerospace'),'pkg/blueprint/cad','AeroSym','PRODUCTION');\n",
+	fmt.Fprintf(&b, "FILE_NAME('%s.stp','2026-01-01T00:00:00',('Aperture'),('Aperture Aerospace'),'pkg/blueprint/cad','Aperture','PRODUCTION');\n",
 		m.Meta.ID)
 	b.WriteString("FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }'));\n")
 	b.WriteString("ENDSEC;\nDATA;\n")
@@ -66,7 +66,7 @@ func ExportSTEPAP242(m *model.AircraftModel, opts STEPPMIOptions) ([]byte, error
 	prodCtx := alloc()
 	fmt.Fprintf(&b, "#%d=PRODUCT_CONTEXT('',#%d,'mechanical');\n", prodCtx, appCtx)
 	rootProd := alloc()
-	fmt.Fprintf(&b, "#%d=PRODUCT('%s','%s','AeroSym Top Assembly',(#%d));\n", rootProd, m.Meta.ID, m.Meta.Name, prodCtx)
+	fmt.Fprintf(&b, "#%d=PRODUCT('%s','%s','Aperture Top Assembly',(#%d));\n", rootProd, m.Meta.ID, m.Meta.Name, prodCtx)
 	rootForm := alloc()
 	fmt.Fprintf(&b, "#%d=PRODUCT_DEFINITION_FORMATION('A','Rev %s',#%d);\n", rootForm, string(m.Revision), rootProd)
 	defCtx := alloc()
