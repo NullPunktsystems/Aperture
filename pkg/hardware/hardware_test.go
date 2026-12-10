@@ -238,6 +238,163 @@ func TestEstimateCycleFromTurbineParams(t *testing.T) {
 	}
 }
 
+func TestEstimateCycleFromTurbineParams_SmoothNegativeClamping(t *testing.T) {
+	t.Parallel()
+
+	// Exact zero selects nominal defaults.
+	zeroEst := hardware.EstimateCycleFromTurbineParams(hardware.TurbineCycleParams{
+		Afterburner: true,
+	})
+	defaultEst := hardware.EstimateCycleFromTurbineParams(hardware.TurbineCycleParams{
+		DiameterM:      1.0,
+		BPR:            0.0,
+		LPCStages:      3,
+		HPCStages:      6,
+		CombustorTempK: 1750.0,
+		Afterburner:    true,
+		ABTempK:        2050.0,
+	})
+	if zeroEst != defaultEst {
+		t.Errorf("zero-value params = %+v, want nominal defaults %+v", zeroEst, defaultEst)
+	}
+
+	// Negative out-of-range inputs clamp smoothly to minimum physical bounds
+	// (no step jump back up to nominal defaults).
+	negEst := hardware.EstimateCycleFromTurbineParams(hardware.TurbineCycleParams{
+		DiameterM:      -0.5,
+		BPR:            -2.0,
+		LPCStages:      -3,
+		HPCStages:      -4,
+		CombustorTempK: -100.0,
+		Afterburner:    true,
+		ABTempK:        -50.0,
+	})
+	minBoundEst := hardware.EstimateCycleFromTurbineParams(hardware.TurbineCycleParams{
+		DiameterM:      0.25,
+		BPR:            0.0,
+		LPCStages:      1,
+		HPCStages:      1,
+		CombustorTempK: 1050.0,
+		Afterburner:    true,
+		ABTempK:        1550.0,
+	})
+	if negEst != minBoundEst {
+		t.Errorf("negative params = %+v, want min-bound clamped %+v", negEst, minBoundEst)
+	}
+	if negEst.DryThrustKN >= defaultEst.DryThrustKN {
+		t.Errorf("negative-clamped DryThrustKN (%.2f) should be strictly less than default (%.2f)",
+			negEst.DryThrustKN, defaultEst.DryThrustKN)
+	}
+}
+
+func TestPublicOEMHardwareCatalog(t *testing.T) {
+	t.Parallel()
+
+	all := hardware.Catalog()
+	if len(all) < 90 {
+		t.Fatalf("expected expanded public OEM catalog (>=90 entries), got %d", len(all))
+	}
+
+	seen := make(map[string]bool, len(all))
+	for _, e := range all {
+		if e.ID == "" || e.Name == "" || e.Category == "" {
+			t.Errorf("catalog entry missing core identifiers: %+v", e)
+		}
+		if seen[e.ID] {
+			t.Errorf("duplicate catalog ID %q", e.ID)
+		}
+		seen[e.ID] = true
+		if e.Mount != hardware.MountInternal && e.Mount != hardware.MountExternal {
+			t.Errorf("entry %q has invalid mount %q", e.ID, e.Mount)
+		}
+		for field, val := range map[string]float64{
+			"LengthM":   e.LengthM,
+			"WidthM":    e.WidthM,
+			"HeightM":   e.HeightM,
+			"DryMassKg": e.DryMassKg,
+		} {
+			if math.IsNaN(val) || math.IsInf(val, 0) || val <= 0 {
+				t.Errorf("entry %q %s = %v, want finite > 0", e.ID, field, val)
+			}
+		}
+		if e.FuelCapacityKg < 0 || math.IsNaN(e.FuelCapacityKg) || math.IsInf(e.FuelCapacityKg, 0) {
+			t.Errorf("entry %q invalid FuelCapacityKg = %v", e.ID, e.FuelCapacityKg)
+		}
+	}
+
+	publicOEMIDs := []string{
+		// Lockheed Martin missiles & pods
+		"agm158_jassm", "agm158c_lrasm", "agm114_hellfire",
+		"sniper_atp", "legion_pod", "an_aaq40_eots",
+		// RTX weapons
+		"aim9x_sidewinder", "aim120c7", "aim120d_amraam", "agm154_jsow",
+		// MBDA / European weapons
+		"mbda_meteor", "iris_t", "storm_shadow", "mbda_brimstone",
+		// Boeing munitions, racks, rails, tanks & pods
+		"gbu39_sdb", "bru61_rack", "gbu31_jdam", "gbu32_jdam", "gbu38_jdam",
+		"tank_370gal", "tank_600gal", "lau128_rail", "litening_g4",
+		// Ejection seats
+		"aces_ii_cockpit", "martin_baker_us16e", "aces_5", "k36d_35",
+		// AESA radars
+		"an_apg77", "an_apg81", "an_apg83", "captor_e", "rbe2_aa",
+		// Landing gear (fighter, UAV, naval, transport)
+		"nose_gear_fighter", "main_gear_fighter", "gear_uav_tactical",
+		"nose_gear_naval_twin", "main_gear_bogie_4w",
+		// Flight control actuators (ATA 27)
+		"actuator_eha_moog", "actuator_ema_flap", "actuator_hyd_servo", "actuator_volz_da30",
+		// Secondary power & hydraulics (ATA 24/29/49)
+		"apu_gtcp36_150", "rat_emergency_turbine", "hyd_pack_5000psi", "idg_generator_90kva",
+		// Fuel, ECS & life support (ATA 21/28/35)
+		"fuel_probe_cobham", "obiggs_inerting", "ecs_acm_pack", "obogs_concentrator",
+		// Avionics, air-data & EW (ATA 23/27/34)
+		"fcc_triplex_vpx", "ins_egi_h764g", "pitot_aoa_rosemount", "ew_ale47_dispenser", "satcom_ku_radome",
+	}
+	for _, id := range publicOEMIDs {
+		e, ok := hardware.Lookup(id)
+		if !ok {
+			t.Errorf("missing public OEM catalog entry %q", id)
+			continue
+		}
+		if e.Manufacturer == "" || e.TypicalAircraft == "" || e.StoreType == "" || e.Notes == "" {
+			t.Errorf("entry %q missing OEM metadata (mfr=%q aircraft=%q type=%q notes=%q)",
+				id, e.Manufacturer, e.TypicalAircraft, e.StoreType, e.Notes)
+		}
+		if e.CGFracX <= 0 || e.CGFracX >= 1 {
+			t.Errorf("entry %q CGFracX = %v, want in (0, 1)", id, e.CGFracX)
+		}
+	}
+
+	// Verify AESA radar T/R modules & power specs.
+	for _, id := range []string{"an_apg77", "an_apg81", "an_apg83", "captor_e", "rbe2_aa"} {
+		e, _ := hardware.Lookup(id)
+		if e.TRModules <= 0 || e.PowerKW <= 0 || e.RangeKm <= 0 {
+			t.Errorf("AESA radar %q missing TRModules/PowerKW/RangeKm: %+v", id, e)
+		}
+	}
+
+	// Verify supersonic drop tanks carry external fuel.
+	for _, id := range []string{"tank_370gal", "tank_600gal"} {
+		e, _ := hardware.Lookup(id)
+		if e.Mount != hardware.MountExternal || e.FuelCapacityKg <= 1000 {
+			t.Errorf("drop tank %q expected external mount & >1000 kg fuel: %+v", id, e)
+		}
+	}
+
+	// Verify ATA chapter populated on mechanical/avionics/gear subsystems.
+	for _, id := range []string{
+		"actuator_eha_moog", "actuator_ema_flap", "actuator_hyd_servo", "actuator_volz_da30",
+		"nose_gear_naval_twin", "main_gear_bogie_4w",
+		"apu_gtcp36_150", "rat_emergency_turbine", "hyd_pack_5000psi", "idg_generator_90kva",
+		"fuel_probe_cobham", "obiggs_inerting", "ecs_acm_pack", "obogs_concentrator",
+		"fcc_triplex_vpx", "ins_egi_h764g", "pitot_aoa_rosemount", "ew_ale47_dispenser", "satcom_ku_radome",
+	} {
+		e, _ := hardware.Lookup(id)
+		if e.ATAChapter == "" {
+			t.Errorf("ATA subsystem %q missing ATAChapter", id)
+		}
+	}
+}
+
 func TestDefaultLayoutsZeroProtrusionZeroClash(t *testing.T) {
 	c172, err := refdata.Ref1C172()
 	if err != nil {

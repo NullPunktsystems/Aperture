@@ -42,39 +42,48 @@ func clampFinite(val, lo, hi, fallback float64) float64 {
 	return val
 }
 
+func clampPositiveOrDefault(val, lo, hi, def float64) float64 {
+	if val == 0 || math.IsNaN(val) || math.IsInf(val, 0) {
+		return def
+	}
+	if val < lo {
+		return lo
+	}
+	if val > hi {
+		return hi
+	}
+	return val
+}
+
+func clampIntOrDefault(val, lo, hi, def int) int {
+	if val == 0 {
+		return def
+	}
+	if val < lo {
+		return lo
+	}
+	if val > hi {
+		return hi
+	}
+	return val
+}
+
 // EstimateCycleFromTurbineParams computes physically coupled sea-level static
 // thrust, dry mass, length, pressure ratios, mass flow, and TSFC from
 // gas-turbine design parameters.
+//
+// Exact 0 (unset) or non-finite values for DiameterM, CombustorTempK, ABTempK,
+// LPCStages, and HPCStages select nominal defaults; negative out-of-range
+// inputs clamp smoothly to the minimum physical bound rather than jumping to
+// the default. BPR treats 0 as a valid turbojet bypass ratio and clamps
+// negative values to 0.
 func EstimateCycleFromTurbineParams(p TurbineCycleParams) TurbineCycleEstimate {
-	diam := clampFinite(p.DiameterM, 0.25, 4.0, 1.0)
-	if p.DiameterM <= 0 {
-		diam = 1.0
-	}
+	diam := clampPositiveOrDefault(p.DiameterM, 0.25, 4.0, 1.0)
 	bpr := clampFinite(p.BPR, 0.0, 14.0, 0.6)
-
-	lpc := p.LPCStages
-	if lpc <= 0 {
-		lpc = 3
-	}
-	if lpc > 6 {
-		lpc = 6
-	}
-	hpc := p.HPCStages
-	if hpc <= 0 {
-		hpc = 6
-	}
-	if hpc > 14 {
-		hpc = 14
-	}
-
-	t4 := clampFinite(p.CombustorTempK, 1050.0, 2250.0, 1750.0)
-	if p.CombustorTempK <= 0 {
-		t4 = 1750.0
-	}
-	t7 := clampFinite(p.ABTempK, 1550.0, 2400.0, 2050.0)
-	if p.ABTempK <= 0 {
-		t7 = 2050.0
-	}
+	lpc := clampIntOrDefault(p.LPCStages, 1, 6, 3)
+	hpc := clampIntOrDefault(p.HPCStages, 1, 14, 6)
+	t4 := clampPositiveOrDefault(p.CombustorTempK, 1050.0, 2250.0, 1750.0)
+	t7 := clampPositiveOrDefault(p.ABTempK, 1550.0, 2400.0, 2050.0)
 
 	// Stage-based fan and overall pressure ratios.
 	prLPCStage := clampFinite(1.38-0.025*math.Min(bpr, 8.0), 1.14, 1.42, 1.30)
