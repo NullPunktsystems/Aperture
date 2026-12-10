@@ -57,7 +57,11 @@ func (lb *LiveBackend) handleRenderViewport(ctx context.Context, m *model.Aircra
 	shading := swrast.ShadingMatte
 
 	meshBuf := scene.BuildAircraftPreviewMesh(m)
-	sc := &scene.Scene{Primary: meshBuf}
+	sc := &scene.Scene{
+		Primary:   meshBuf,
+		Livery:    lb.getOrInitLivery(m),
+		CompNames: scene.BuildComponentNames(m),
+	}
 
 	res, err := render.RenderViewport(ctx, render.RenderRequest{
 		Backend:      render.BackendSoftware,

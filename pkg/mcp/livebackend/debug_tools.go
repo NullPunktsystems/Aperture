@@ -242,10 +242,14 @@ func (lb *LiveBackend) handleIDEDebugScreenshot(ctx context.Context, m *model.Ai
 	}
 	meshBuf := scene.BuildAircraftPreviewMesh(m)
 	res, rErr := render.RenderViewport(ctx, render.RenderRequest{
-		Backend:      render.BackendSoftware,
-		Width:        w,
-		Height:       h,
-		Scene:        &scene.Scene{Primary: meshBuf},
+		Backend: render.BackendSoftware,
+		Width:   w,
+		Height:  h,
+		Scene: &scene.Scene{
+			Primary:   meshBuf,
+			Livery:    lb.getOrInitLivery(m),
+			CompNames: scene.BuildComponentNames(m),
+		},
 		Preset:       preset,
 		Shading:      swrast.ShadingMatte,
 		Colormap:     "coolwarm",

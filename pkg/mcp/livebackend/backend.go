@@ -1,7 +1,7 @@
 // Package livebackend wires all real AeroSym engineering kernels (pkg/geom,
 // pkg/atmo, pkg/aero, pkg/prop, pkg/mass, pkg/structures, pkg/flight, pkg/fcs,
 // pkg/mission, pkg/render, pkg/plot, pkg/blueprint, pkg/mdao, pkg/refdata,
-// pkg/storage) into mcp.EngineBackend so all 72 MCP tools and aerosym-cli
+// pkg/storage) into mcp.EngineBackend so all 76 MCP tools and aerosym-cli
 // execute real aerospace engineering physics and production TDP exports.
 package livebackend
 
@@ -26,6 +26,7 @@ import (
 	geomio "github.com/cinderflaer/aerosym/pkg/geom/io"
 	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
 	"github.com/cinderflaer/aerosym/pkg/geom/nurbs"
+	"github.com/cinderflaer/aerosym/pkg/livery"
 	"github.com/cinderflaer/aerosym/pkg/mcp"
 	"github.com/cinderflaer/aerosym/pkg/model"
 	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
@@ -37,12 +38,13 @@ import (
 type LiveBackend struct {
 	*mcp.HeadlessBackend
 
-	mu         sync.RWMutex
-	lastTrim   map[string]any
-	lastEigen  map[string]any
-	lastVLM    *l2.Solution
-	lastAeroDB map[string]any
-	revModels  map[model.RevisionID]*model.AircraftModel
+	mu           sync.RWMutex
+	lastTrim     map[string]any
+	lastEigen    map[string]any
+	lastVLM      *l2.Solution
+	lastAeroDB   map[string]any
+	revModels    map[model.RevisionID]*model.AircraftModel
+	activeLivery *livery.LiverySpec
 }
 
 // New creates a fully wired LiveBackend.
@@ -78,6 +80,7 @@ func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, 
 		cur, err := lb.HeadlessBackend.CreateProject(ctx, path, name, template, class, desc)
 		if err == nil {
 			lb.recordRevisionModel(cur)
+			lb.setActiveLivery(nil)
 		}
 		return cur, err
 	}
@@ -101,6 +104,7 @@ func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, 
 		cur, err := lb.HeadlessBackend.OpenProject(ctx, path)
 		if err == nil {
 			lb.recordRevisionModel(cur)
+			lb.setActiveLivery(nil)
 		}
 		return cur, err
 	}
@@ -120,6 +124,7 @@ func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, 
 	cur, _, err := lb.CurrentModel(ctx)
 	if err == nil {
 		lb.recordRevisionModel(cur)
+		lb.setActiveLivery(nil)
 	}
 	return cur, err
 }
@@ -266,6 +271,16 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 		return lb.handleCompISARImage(ctx, m, args)
 	case "comp_airfoil_lab":
 		return lb.handleCompAirfoilLab(ctx, m, args)
+
+	// Aerospace PBR Materials, Livery & Custom Logo Decals
+	case "material_catalog":
+		return lb.handleMaterialCatalog(ctx, m, args)
+	case "material_assign":
+		return lb.handleMaterialAssign(ctx, m, args)
+	case "livery_apply_preset":
+		return lb.handleLiveryApplyPreset(ctx, m, args)
+	case "livery_add_logo_decal":
+		return lb.handleLiveryAddLogoDecal(ctx, m, args)
 	}
 	return nil, nil
 }

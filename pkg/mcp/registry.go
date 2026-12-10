@@ -118,7 +118,7 @@ func execOptsProp() map[string]any {
 }
 
 // ToolSchemaRegistry returns the complete, deterministically ordered registry of
-// all 72 AeroSym MCP tools with full JSON Schemas and SI x-unit annotations.
+// all 76 AeroSym MCP tools with full JSON Schemas and SI x-unit annotations.
 func ToolSchemaRegistry() []ToolDescriptor {
 	reg := []ToolDescriptor{
 		// --- 1. Workspace & Revision Tools (6) ---
@@ -977,6 +977,48 @@ func ToolSchemaRegistry() []ToolDescriptor {
 				"mach":             numProp("1", "Freestream Mach number (default 0.20)"),
 				"alpha_deg":        numArrayProp("deg", "Angles of attack sweep"),
 				"include_propwash": boolProp("Also evaluate Froude-Rankine/Conway actuator-disk propwash sample"),
+			}),
+		},
+
+		// --- 14. Aerospace PBR Materials, Livery & Custom Logo Decals (4) ---
+		{
+			Name: "material_catalog", Category: "livery", Risk: RiskRead,
+			Description: "List all 12 aerospace structural & coating materials (AMS spec, AMS-STD-595 code, density, Young's modulus, yield strength, max temp K, RAM class, and PBR albedo/metallic/roughness).",
+			InputSchema: objSchema(nil, map[string]any{}),
+		},
+		{
+			Name: "material_assign", Category: "livery", Risk: RiskMutate,
+			Description: "Assign an aerospace material ID from pkg/materials to a component role (fuselage, main_wing, vstab, hstab, canopy, radome) on the active aircraft livery.",
+			InputSchema: objSchema([]string{"role", "material_id"}, map[string]any{
+				"role":        enumProp([]string{"fuselage", "main_wing", "vstab", "hstab", "canopy", "radome"}, "Target aircraft component role"),
+				"material_id": strProp("Material identifier from material_catalog (e.g. al_7075_t6, have_glass_v_ram, cfrp_im7_8552)"),
+			}),
+		},
+		{
+			Name: "livery_apply_preset", Category: "livery", Risk: RiskMutate,
+			Description: "Apply one of the 6 built-in aerospace livery presets (have_glass_v, compass_ghost, raptor_metallic, nasa_flight_test, factory_primer, commercial_airline) with optional tail number and squadron/airline name.",
+			InputSchema: objSchema([]string{"preset_id"}, map[string]any{
+				"preset_id":     enumProp([]string{"have_glass_v", "compass_ghost", "raptor_metallic", "nasa_flight_test", "factory_primer", "commercial_airline"}, "Built-in livery preset identifier"),
+				"tail_number":   strProp("Optional custom tail serial / registration number (e.g. AF 26-001)"),
+				"squadron_name": strProp("Optional custom squadron or airline name"),
+			}),
+		},
+		{
+			Name: "livery_add_logo_decal", Category: "livery", Risk: RiskMutate,
+			Description: "Add a procedural tactical/airline marking or custom PNG logo decal onto fuselage_side, wing_upper, wing_lower, or tail_fin for 3D PBR rendering.",
+			InputSchema: objSchema([]string{"kind", "surface"}, map[string]any{
+				"kind":         enumProp([]string{"star_and_bars_lowvis", "star_and_bars_hivis", "roundel_tactical", "tail_chevron", "danger_intake", "tail_serial", "airline_stripe", "custom_png_logo"}, "Decal marking type or custom_png_logo"),
+				"surface":      enumProp([]string{"fuselage_side", "wing_upper", "wing_lower", "tail_fin"}, "Target 3D projection surface"),
+				"id":           strProp("Optional unique decal identifier"),
+				"anchor_cad_m": vec3Prop("m", "Optional 3D anchor position in CAD frame [X,Y,Z]"),
+				"width_m":      numProp("m", "Decal width in meters (default 1.0)"),
+				"height_m":     numProp("m", "Decal height in meters (default 0.6)"),
+				"rotation_deg": numProp("deg", "In-plane rotation angle (deg)"),
+				"mirror_lr":    boolProp("Mirror decal symmetrically on port/starboard sides (default true)"),
+				"opacity":      numProp("1", "Decal opacity in [0,1] (default 0.95)"),
+				"text":         strProp("Optional text for tail_serial marking"),
+				"png_base64":   strProp("Base64-encoded PNG image for kind=custom_png_logo"),
+				"png_path":     strProp("Local filesystem path to PNG image for kind=custom_png_logo"),
 			}),
 		},
 	}

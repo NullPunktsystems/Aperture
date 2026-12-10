@@ -21,20 +21,20 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/mcp/livebackend"
 )
 
-// TestAll72MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 72 registered
+// TestAll76MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 76 registered
 // AeroSym MCP tools over real JSON-RPC 2.0 requests against LiveBackend,
 // asserting zero errors, zero "backend_wire_pending" stubs, valid physics/CAD
-// outputs, decoded PNG/SVG visuals, coupled MIL-DTL-31000B TDP ZIP contents,
+// outputs, decoded PNG/SVG visuals with PBR livery & logos, coupled TDP ZIP,
 // SU2/OpenFOAM CFD case exports, all 6 radar/stealth tools, all 5
-// app-debugging tools, all 4 GPU evolution/SIMP tools, and all 5
-// competitor-parity aeroelastic/thermal/sizing/ISAR/airfoil-lab tools.
-func TestAll72MCPToolsLiveBackend(t *testing.T) {
+// app-debugging tools, all 4 GPU evolution/SIMP tools, all 5
+// competitor-parity tools, and all 4 material & livery tools.
+func TestAll76MCPToolsLiveBackend(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 	srv := mcp.NewServer(mcp.ServerConfig{Backend: livebackend.New()})
 	defer srv.Shutdown()
 
-	// 0. Verify tools/list returns all 72 tools
+	// 0. Verify tools/list returns all 76 tools
 	listResp := srv.HandleRequest(ctx, &mcp.Request{
 		JSONRPC: "2.0",
 		ID:      json.RawMessage(`1`),
@@ -45,11 +45,11 @@ func TestAll72MCPToolsLiveBackend(t *testing.T) {
 	}
 	listMap := listResp.Result.(map[string]any)
 	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
-	if len(descriptors) != 72 {
-		t.Fatalf("expected 72 registered MCP tools, got %d", len(descriptors))
+	if len(descriptors) != 76 {
+		t.Fatalf("expected 76 registered MCP tools, got %d", len(descriptors))
 	}
 
-	called := make(map[string]bool, 72)
+	called := make(map[string]bool, 76)
 	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
 		t.Helper()
 		ctr := callMCPTool(t, srv, name, args)
@@ -710,7 +710,70 @@ func TestAll72MCPToolsLiveBackend(t *testing.T) {
 	}
 
 	// =========================================================================
-	// Final Completeness Gate: Assert ALL 72 registered tools were exercised!
+	// 14. Aerospace PBR Materials, Livery & Custom Logo Decals (4)
+	// =========================================================================
+	_, catOut := call("material_catalog", map[string]any{})
+	if catOut["count"].(float64) < 12 {
+		t.Fatalf("material_catalog expected >= 12 materials, got %+v", catOut)
+	}
+	matList := catOut["materials"].([]any)
+	firstMatID := matList[0].(map[string]any)["id"].(string)
+
+	_, presetOut := call("livery_apply_preset", map[string]any{
+		"preset_id":     "have_glass_v",
+		"tail_number":   "AF 26-007",
+		"squadron_name": "AeroSym Test Squadron",
+	})
+	if presetOut["preset_id"] != "have_glass_v" || presetOut["tail_number"] != "AF 26-007" {
+		t.Fatalf("livery_apply_preset unexpected result: %+v", presetOut)
+	}
+
+	_, assignOut := call("material_assign", map[string]any{
+		"role":        "main_wing",
+		"material_id": firstMatID,
+	})
+	if assignOut["role"] != "main_wing" {
+		t.Fatalf("material_assign unexpected result: %+v", assignOut)
+	}
+
+	// Add procedural marking + custom PNG logo decal, then render with active livery
+	call("livery_add_logo_decal", map[string]any{
+		"kind":    "star_and_bars_lowvis",
+		"surface": "fuselage_side",
+		"width_m": 0.8,
+		"height_m": 0.4,
+	})
+	logoImg := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	for y := 0; y < 16; y++ {
+		for x := 0; x < 16; x++ {
+			logoImg.Set(x, y, color.RGBA{R: 40, G: 180, B: 255, A: 255})
+		}
+	}
+	var logoBuf bytes.Buffer
+	_ = png.Encode(&logoBuf, logoImg)
+	_, logoOut := call("livery_add_logo_decal", map[string]any{
+		"kind":       "custom_png_logo",
+		"surface":    "tail_fin",
+		"png_base64": base64.StdEncoding.EncodeToString(logoBuf.Bytes()),
+		"width_m":    0.6,
+		"height_m":   0.6,
+	})
+	if logoOut["total_decals"].(float64) < 2 {
+		t.Fatalf("livery_add_logo_decal expected total_decals >= 2, got %+v", logoOut)
+	}
+	// Re-render viewport with active PBR livery & custom logo applied
+	livRen, _ := call("render_viewport", map[string]any{
+		"view":                 "iso_front_right",
+		"width_px":             256.0,
+		"height_px":            160.0,
+		"return_inline_base64": true,
+	})
+	if len(livRen.Content) < 2 || livRen.Content[1].Type != "image" {
+		t.Fatalf("render_viewport with livery missing image block")
+	}
+
+	// =========================================================================
+	// Final Completeness Gate: Assert ALL 76 registered tools were exercised!
 	// =========================================================================
 	var missing []string
 	for _, td := range descriptors {
@@ -719,10 +782,10 @@ func TestAll72MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("coverage gap: %d/72 registered tools were NOT tested: %v", len(missing), missing)
+		t.Fatalf("coverage gap: %d/76 registered tools were NOT tested: %v", len(missing), missing)
 	}
-	if len(called) != 72 {
-		t.Fatalf("expected exactly 72 unique tools called, got %d", len(called))
+	if len(called) != 76 {
+		t.Fatalf("expected exactly 76 unique tools called, got %d", len(called))
 	}
 }
 
