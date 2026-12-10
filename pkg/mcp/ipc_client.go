@@ -37,7 +37,11 @@ func CallIDEIPC(ctx context.Context, socketPath, method string, params map[strin
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	} else {
-		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		timeout := 5 * time.Second
+		if method == "ide.human_usability_audit" || method == "ide.human_interact" {
+			timeout = 30 * time.Second
+		}
+		_ = conn.SetDeadline(time.Now().Add(timeout))
 	}
 
 	if params == nil {
@@ -92,4 +96,14 @@ func SendIDEDebugControl(ctx context.Context, socketPath string, params map[stri
 // CaptureIDEDebugScreenshot calls ide.debug_screenshot over the live IDE Unix socket.
 func CaptureIDEDebugScreenshot(ctx context.Context, socketPath string, params map[string]any) (string, map[string]any, error) {
 	return CallIDEIPC(ctx, socketPath, "ide.debug_screenshot", params)
+}
+
+// SendIDEHumanInteract calls ide.human_interact over the live IDE Unix socket.
+func SendIDEHumanInteract(ctx context.Context, socketPath string, params map[string]any) (string, map[string]any, error) {
+	return CallIDEIPC(ctx, socketPath, "ide.human_interact", params)
+}
+
+// RunIDEHumanUsabilityAudit calls ide.human_usability_audit over the live IDE Unix socket.
+func RunIDEHumanUsabilityAudit(ctx context.Context, socketPath string, params map[string]any) (string, map[string]any, error) {
+	return CallIDEIPC(ctx, socketPath, "ide.human_usability_audit", params)
 }

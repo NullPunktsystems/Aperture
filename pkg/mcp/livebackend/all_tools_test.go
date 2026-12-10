@@ -21,22 +21,22 @@ import (
 	"github.com/cinderflaer/aperture/pkg/mcp/livebackend"
 )
 
-// TestAll88MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 88 registered
+// TestAll90MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 90 registered
 // Aperture MCP tools over real JSON-RPC 2.0 requests against LiveBackend,
 // asserting zero errors, zero "backend_wire_pending" stubs, valid physics/CAD
 // outputs, decoded PNG/SVG visuals with PBR livery & logos, coupled TDP ZIP,
-// SU2/OpenFOAM CFD case exports, all 6 radar/stealth tools, all 5
-// app-debugging tools, all 4 GPU evolution/SIMP tools, all 5
+// SU2/OpenFOAM CFD case exports, all 6 radar/stealth tools, all 7
+// app-debugging & human-interaction tools, all 4 GPU evolution/SIMP tools, all 5
 // competitor-parity tools, all 4 material & livery tools, all 8
 // blank-scratch modeling, kinematics, MMPDS allowables & PLM tools, and all 4
 // 3D hardware packaging & coupling tools.
-func TestAll88MCPToolsLiveBackend(t *testing.T) {
+func TestAll90MCPToolsLiveBackend(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 	srv := mcp.NewServer(mcp.ServerConfig{Backend: livebackend.New()})
 	defer srv.Shutdown()
 
-	// 0. Verify tools/list returns all 88 tools
+	// 0. Verify tools/list returns all 90 tools
 	listResp := srv.HandleRequest(ctx, &mcp.Request{
 		JSONRPC: "2.0",
 		ID:      json.RawMessage(`1`),
@@ -47,11 +47,11 @@ func TestAll88MCPToolsLiveBackend(t *testing.T) {
 	}
 	listMap := listResp.Result.(map[string]any)
 	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
-	if len(descriptors) != 88 {
-		t.Fatalf("expected 88 registered MCP tools, got %d", len(descriptors))
+	if len(descriptors) != 90 {
+		t.Fatalf("expected 90 registered MCP tools, got %d", len(descriptors))
 	}
 
-	called := make(map[string]bool, 88)
+	called := make(map[string]bool, 90)
 	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
 		t.Helper()
 		ctr := callMCPTool(t, srv, name, args)
@@ -561,7 +561,7 @@ func TestAll88MCPToolsLiveBackend(t *testing.T) {
 		_ = png.Encode(&pbuf, img)
 		b64 := base64.StdEncoding.EncodeToString(pbuf.Bytes())
 
-		for i := 0; i < 3; i++ {
+		for i := 0; i < 5; i++ {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
@@ -578,6 +578,10 @@ func TestAll88MCPToolsLiveBackend(t *testing.T) {
 				res = map[string]any{"ok": true, "mode": "radar"}
 			case "ide.debug_screenshot":
 				res = map[string]any{"mode": "radar", "png_base64": b64}
+			case "ide.human_interact":
+				res = map[string]any{"component_count": 4, "active_tab": "cad", "shading": "matte", "xray": false}
+			case "ide.human_usability_audit":
+				res = map[string]any{"overall_pass": true, "passed_checks": 7, "total_checks": 7}
 			}
 			raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": res})
 			_, _ = conn.Write(append(raw, '\n'))
@@ -596,6 +600,14 @@ func TestAll88MCPToolsLiveBackend(t *testing.T) {
 	ipcShot, ipcShotMeta := call("ide_debug_screenshot", map[string]any{"socket_path": mockSock, "target": "viewport"})
 	if ipcShotMeta["attached"] != true || len(ipcShot.Content) < 2 || ipcShot.Content[1].Type != "image" {
 		t.Fatalf("expected ide_debug_screenshot attached=true with image block, got %+v", ipcShotMeta)
+	}
+	_, ipcHuman := call("ide_human_interact", map[string]any{"socket_path": mockSock, "human_mode": true, "action": "scroll_zoom", "scroll_y": -120})
+	if ipcHuman["attached"] != true || ipcHuman["human_mode"] != true {
+		t.Fatalf("expected ide_human_interact attached=true human_mode=true, got %+v", ipcHuman)
+	}
+	_, ipcAudit := call("ide_human_usability_audit", map[string]any{"socket_path": mockSock, "human_mode": true})
+	if ipcAudit["attached"] != true || ipcAudit["overall_pass"] != true {
+		t.Fatalf("expected ide_human_usability_audit overall_pass=true, got %+v", ipcAudit)
 	}
 
 	// 11c. debug_physics_trace across key subsystems
@@ -903,7 +915,7 @@ func TestAll88MCPToolsLiveBackend(t *testing.T) {
 	}
 
 	// =========================================================================
-	// Final Completeness Gate: Assert ALL 88 registered tools were exercised!
+	// Final Completeness Gate: Assert ALL 90 registered tools were exercised!
 	// =========================================================================
 	var missing []string
 	for _, td := range descriptors {
@@ -912,10 +924,10 @@ func TestAll88MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("coverage gap: %d/88 registered tools were NOT tested: %v", len(missing), missing)
+		t.Fatalf("coverage gap: %d/90 registered tools were NOT tested: %v", len(missing), missing)
 	}
-	if len(called) != 88 {
-		t.Fatalf("expected exactly 88 unique tools called, got %d", len(called))
+	if len(called) != 90 {
+		t.Fatalf("expected exactly 90 unique tools called, got %d", len(called))
 	}
 }
 

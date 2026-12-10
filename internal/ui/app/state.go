@@ -238,9 +238,10 @@ type Controller struct {
 	// Active 3D viewport render backend label shown in the bottom status bar
 	RenderBackendLabel string
 
-	dirty        atomic.Uint32
-	sceneVersion atomic.Uint64
-	lastMetrics  atomic.Pointer[FrameMetrics]
+	dirty         atomic.Uint32
+	sceneVersion  atomic.Uint64
+	allowHumanMCP atomic.Bool
+	lastMetrics   atomic.Pointer[FrameMetrics]
 	sceneSnap    atomic.Pointer[scene.Scene]
 	onInvalidate func()
 
@@ -387,6 +388,16 @@ func (c *Controller) ConsumeDirty() DirtyFlags {
 // SceneVersion returns the monotonically increasing 3D scene version for viewport caching.
 func (c *Controller) SceneVersion() uint64 {
 	return c.sceneVersion.Load()
+}
+
+// SetAllowHumanMCP enables or disables external MCP human-interaction input injection.
+func (c *Controller) SetAllowHumanMCP(allow bool) {
+	c.allowHumanMCP.Store(allow)
+}
+
+// AllowHumanMCP reports whether external MCP human-interaction input injection is enabled.
+func (c *Controller) AllowHumanMCP() bool {
+	return c.allowHumanMCP.Load()
 }
 
 // RecordMetrics stores the latest frame timing snapshot.

@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sync"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
@@ -102,6 +103,7 @@ type viewportCacheKey struct {
 // controls live in the docked top tool ribbon and bottom status bar.
 type ViewportPanel struct {
 	ctrl       *app.Controller
+	renderMu   sync.Mutex
 	vk         *gpuvk.Renderer
 	vkTried    bool
 	vkImg      *image.RGBA
@@ -110,6 +112,8 @@ type ViewportPanel struct {
 	cacheKey   viewportCacheKey
 	cachedOp   paint.ImageOp
 	lastAspect float64
+	lastW      int
+	lastH      int
 
 	dragging      bool
 	panMode       bool
@@ -210,10 +214,28 @@ func ProjectGizmoAxisDelta(cam camera.State, origin math3d.Vec3, axis int, dxPx,
 	return deltaM
 }
 
+// NewViewportPanel constructs a 3D CAD/CAE viewport panel backed by Vulkan 4x MSAA
+// with automatic software rasterizer fallback.
+func NewViewportPanel(ctrl *app.Controller) *ViewportPanel {
+	return newViewportPanel(ctrl)
+}
+
 func newViewportPanel(ctrl *app.Controller) *ViewportPanel {
 	p := &ViewportPanel{ctrl: ctrl, gizmoAxis: -1}
 	p.ensureVulkan()
 	return p
+}
+
+// Close releases any GPU renderer resources owned by the ViewportPanel.
+func (p *ViewportPanel) Close() error {
+	p.renderMu.Lock()
+	defer p.renderMu.Unlock()
+	if p.vk != nil {
+		err := p.vk.Close()
+		p.vk = nil
+		return err
+	}
+	return nil
 }
 
 func (p *ViewportPanel) ensureVulkan() {
@@ -234,6 +256,12 @@ func (p *ViewportPanel) ensureVulkan() {
 }
 
 func (p *ViewportPanel) pickAt(x, y int) (uint32, uint32) {
+	p.renderMu.Lock()
+	defer p.renderMu.Unlock()
+	return p.pickAtLocked(x, y)
+}
+
+func (p *ViewportPanel) pickAtLocked(x, y int) (uint32, uint32) {
 	if p.vk != nil {
 		return p.vk.PickAt(x, y)
 	}
@@ -247,11 +275,16 @@ func (p *ViewportPanel) ID() dock.PanelID { return "viewport" }
 func (p *ViewportPanel) Title() string    { return "3D Viewport" }
 
 func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	p.renderMu.Lock()
 	p.ensureVulkan()
+	p.renderMu.Unlock()
 	physW, physH := gtx.Constraints.Max.X, gtx.Constraints.Max.Y
 	if physW < 8 || physH < 8 {
 		return layout.Dimensions{Size: gtx.Constraints.Max}
 	}
+	p.renderMu.Lock()
+	p.lastW, p.lastH = physW, physH
+	p.renderMu.Unlock()
 	aspect := float64(physW) / float64(physH)
 	if p.lastAspect == 0 {
 		if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
@@ -376,6 +409,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		}
 	}
 
+	p.renderMu.Lock()
 	interactive := p.dragging || p.gizmoAxis >= 0 || p.ctrl.Animating
 	useSSAA := p.vk == nil && !interactive
 	useFXAA := p.vk == nil && interactive
@@ -440,8 +474,10 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		p.cacheKey = key
 		p.cacheValid = true
 	}
+	cachedOp := p.cachedOp
+	p.renderMu.Unlock()
 
-	p.cachedOp.Add(gtx.Ops)
+	cachedOp.Add(gtx.Ops)
 	paint.PaintOp{}.Add(gtx.Ops)
 
 	// Draw translucent steel-blue 2D marquee selection box while Shift+Dragging
@@ -493,6 +529,7 @@ func (p *ViewportPanel) SelectInBox(start, end f32.Point, physW, physH int) bool
 
 	// 1. Sample the hardware (single-pass PickRect) or software pick buffer across the marquee box.
 	counts := make(map[uint32]int, 8)
+	p.renderMu.Lock()
 	if p.vk != nil {
 		ids, rw, rh := p.vk.PickRect(x0, y0, x1, y1)
 		if len(ids) == rw*rh && rw > 0 && rh > 0 {
@@ -532,6 +569,7 @@ func (p *ViewportPanel) SelectInBox(start, end f32.Point, physW, physH int) bool
 			}
 		}
 	}
+	p.renderMu.Unlock()
 	var bestComp uint32
 	bestHits := 0
 	for cid, hits := range counts {

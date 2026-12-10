@@ -31,6 +31,7 @@ func main() {
 		ideSocket = flag.String("socket", "", "Explicit IDE Unix socket path (auto-discovered if empty)")
 		project   = flag.String("project", "", "Optional .aperture project directory to open at startup")
 		maxJobs   = flag.Int("max-jobs", 4, "Maximum concurrent async compute jobs")
+		humanMode = flag.Bool("human-mode", false, "Enable Human-Interaction MCP Usability Testing Mode (ide_human_interact / ide_human_usability_audit)")
 	)
 	flag.Parse()
 
@@ -64,10 +65,11 @@ func main() {
 	budget.MaxConcurrentJobs = *maxJobs
 
 	srv := mcp.NewServer(mcp.ServerConfig{
-		Name:    "aperture-mcp",
-		Version: "1.0.0",
-		Backend: backend,
-		Budget:  budget,
+		Name:      "aperture-mcp",
+		Version:   "1.0.0",
+		Backend:   backend,
+		Budget:    budget,
+		HumanMode: *humanMode,
 	})
 	defer srv.Shutdown()
 

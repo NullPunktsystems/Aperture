@@ -118,7 +118,7 @@ func execOptsProp() map[string]any {
 }
 
 // ToolSchemaRegistry returns the complete, deterministically ordered registry of
-// all 88 Aperture MCP tools with full JSON Schemas and SI x-unit annotations.
+// all 90 Aperture MCP tools with full JSON Schemas and SI x-unit annotations.
 func ToolSchemaRegistry() []ToolDescriptor {
 	reg := []ToolDescriptor{
 		// --- 1. Workspace & Revision Tools (6) ---
@@ -871,6 +871,49 @@ func ToolSchemaRegistry() []ToolDescriptor {
 				"include_tdp":     boolProp("Include coupled MIL-DTL-31000B TDP export verification (default true)"),
 				"include_radar":   boolProp("Include PO+SBR Radar/RCS sweep verification (default true)"),
 				"aircraft_filter": strArrayProp("Optional subset of reference aircraft IDs (c172, b747, f16, hale, 5thgen)"),
+			}),
+		},
+		{
+			Name: "ide_human_interact", Category: "debug", Risk: RiskMutate,
+			Description: "Human-Interaction MCP Mode: inject real mouse/scroll/drag/marquee/gizmo/keyboard/tab/shading actions through Aperture's live desktop viewport input pipeline (requires aperture-mcp --human-mode or human_mode: true AND aperture --allow-human-mcp), returning camera/selection/geometry deltas, Vulkan frame timing, post-action screenshot, and full mechanical/specific/fuel/battery energies and physics telemetry.",
+			InputSchema: objSchema(nil, map[string]any{
+				"human_mode":         boolProp("Explicit opt-in flag when aperture-mcp was not launched with --human-mode"),
+				"socket_path":        strProp("Optional explicit Aperture IDE Unix socket path (auto-discovered if omitted)"),
+				"action":             enumProp([]string{"click", "orbit_drag", "pan_drag", "scroll_zoom", "marquee_select", "gizmo_drag", "key", "switch_tab", "set_shading", "set_ref"}, "Single human action to execute (alternative to actions array)"),
+				"actions":            map[string]any{"type": "array", "description": "Ordered batch of human actions (max 64 steps)", "items": map[string]any{"type": "object"}},
+				"x":                  numProp("px", "Click X coordinate (normalized [0..1] or viewport pixels)"),
+				"y":                  numProp("px", "Click Y coordinate (normalized [0..1] or viewport pixels)"),
+				"x0":                 numProp("px", "Drag/marquee start X coordinate"),
+				"y0":                 numProp("px", "Drag/marquee start Y coordinate"),
+				"x1":                 numProp("px", "Drag/marquee end X coordinate"),
+				"y1":                 numProp("px", "Drag/marquee end Y coordinate"),
+				"steps":              intProp("Number of incremental drag steps (default 10, max 200)"),
+				"normalized":         boolProp("Interpret x/y/x0/y0/x1/y1 as normalized [0..1] coordinates"),
+				"scroll_y":           numProp("px", "Mouse wheel scroll delta (negative zooms in, positive zooms out)"),
+				"axis":               enumProp([]string{"X", "Y", "Z"}, "3D gizmo drag axis"),
+				"dx_px":              numProp("px", "Gizmo drag horizontal pixel delta"),
+				"dy_px":              numProp("px", "Gizmo drag vertical pixel delta"),
+				"shift":              boolProp("Hold Shift for 0.2x fine gizmo precision"),
+				"key":                enumProp([]string{"Delete", "Backspace", "Ctrl+Z", "Ctrl+Y", "Esc", "F", "X", "W"}, "Keyboard shortcut to press"),
+				"tab":                strProp("Target workspace tab for switch_tab"),
+				"shading":            enumProp([]string{"matte", "solid", "wire", "cp", "rcs", "xray"}, "Target shading mode for set_shading"),
+				"ref":                enumProp([]string{"blank", "c172", "b747", "f16", "hale", "5thgen"}, "Target reference aircraft for set_ref"),
+				"capture_screenshot": boolProp("Capture and save a post-action PNG screenshot with non-blank pixel variance check"),
+				"screenshot_path":    strProp("Optional safe PNG output path (no '..' traversal)"),
+				"width":              intProp("Optional viewport width in pixels (max 2560)"),
+				"height":             intProp("Optional viewport height in pixels (max 2560)"),
+			}),
+		},
+		{
+			Name: "ide_human_usability_audit", Category: "debug", Risk: RiskMutate,
+			Description: "Human-Interaction MCP Usability Audit: runs a full 7-check scripted human playtest against the live Aperture desktop IDE (scroll zoom, orbit/pan ergonomic feel, single-click pick & gizmo drag ratio, marquee box select <200ms, Delete+Undo round-trip with mass/energies update, X-Ray/Fit/Esc shortcuts, and non-blank screenshot + finite energy sanity), returning a PASS/FAIL scorecard, energies & physics telemetry, and saved PNG paths.",
+			InputSchema: objSchema(nil, map[string]any{
+				"human_mode":  boolProp("Explicit opt-in flag when aperture-mcp was not launched with --human-mode"),
+				"socket_path": strProp("Optional explicit Aperture IDE Unix socket path (auto-discovered if omitted)"),
+				"output_dir":  strProp("Safe directory for audit PNG screenshots (default /tmp/aperture-human-audit)"),
+				"ref":         enumProp([]string{"blank", "c172", "b747", "f16", "hale", "5thgen"}, "Optional reference aircraft to load before running audit"),
+				"width":       intProp("Optional audit viewport width in pixels (max 2560)"),
+				"height":      intProp("Optional audit viewport height in pixels (max 2560)"),
 			}),
 		},
 

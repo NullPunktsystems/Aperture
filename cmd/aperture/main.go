@@ -40,15 +40,16 @@ import (
 )
 
 type launchOpts struct {
-	sockPath   string
-	mode       string
-	ref        string
-	shading    string
-	serverURL  string
-	token      string
-	user       string
-	schemaPath string
-	themeName  string
+	sockPath      string
+	mode          string
+	ref           string
+	shading       string
+	serverURL     string
+	token         string
+	user          string
+	schemaPath    string
+	themeName     string
+	allowHumanMCP bool
 }
 
 func main() {
@@ -62,6 +63,7 @@ func main() {
 	flag.StringVar(&opts.user, "user", "", "Username (or user:pass) for remote aperture-server login")
 	flag.StringVar(&opts.schemaPath, "ui-schema", "", "Optional path to UI schema JSON override")
 	flag.StringVar(&opts.themeName, "theme", "dark", "Initial UI theme: dark|light")
+	flag.BoolVar(&opts.allowHumanMCP, "allow-human-mcp", false, "Allow external MCP human-interaction usability testing input injection")
 	flag.Parse()
 
 	go func() {
@@ -202,6 +204,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		ctrl.Shading = swrast.ShadingMatte
 	}
 
+	ctrl.SetAllowHumanMCP(opts.allowHumanMCP)
 	ipcSrv, err := ipc.Start(ctrl, opts.sockPath)
 	if err != nil {
 		log.Printf("warning: IPC server disabled: %v", err)
@@ -216,6 +219,11 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	}
 	registry := panels.NewRegistry(ctrl)
 	panels.SetRegistrySchema(registry, uiSchema)
+	if ipcSrv != nil {
+		if vp, ok := registry["viewport"].(*panels.ViewportPanel); ok {
+			ipcSrv.SetViewport(vp)
+		}
+	}
 
 	layoutCache := map[string]*dock.WorkspaceLayout{
 		"cad_viewport_only": dock.DefaultLayout("cad_viewport_only"),
