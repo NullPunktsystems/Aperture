@@ -116,10 +116,14 @@ func BuildArticulatedMeshes(m *model.AircraftModel, rig *RigState) []Articulated
 			out = append(out, buildWeaponsBayDoorMeshes(p, angRad, compID)...)
 
 		case KindCanopy:
-			out = append(out, buildCanopyMeshes(p, angRad, compID)...)
+			if !modelHasExplicitCanopy(m) || math.Abs(angRad) >= 1e-4 {
+				out = append(out, buildCanopyMeshes(p, angRad, compID)...)
+			}
 
 		case KindTVCNozzle:
-			out = append(out, buildTVCNozzleMeshes(p, angRad, compID)...)
+			if !modelHasOpenAftShroud(m) || math.Abs(angRad) >= 1e-4 {
+				out = append(out, buildTVCNozzleMeshes(p, angRad, compID)...)
+			}
 
 		case KindSwingWing:
 			out = append(out, buildSwingWingMeshes(p, angRad, compID)...)
@@ -129,6 +133,30 @@ func BuildArticulatedMeshes(m *model.AircraftModel, rig *RigState) []Articulated
 		}
 	}
 	return out
+}
+
+func modelHasExplicitCanopy(m *model.AircraftModel) bool {
+	if m == nil {
+		return false
+	}
+	for _, f := range m.Geometry.Fuselages {
+		if f.IsCanopy() {
+			return true
+		}
+	}
+	return false
+}
+
+func modelHasOpenAftShroud(m *model.AircraftModel) bool {
+	if m == nil {
+		return false
+	}
+	for _, f := range m.Geometry.Fuselages {
+		if f.OpenAft {
+			return true
+		}
+	}
+	return false
 }
 
 // buildWingControlMeshes builds a watertight tapered airfoil-section wedge along
