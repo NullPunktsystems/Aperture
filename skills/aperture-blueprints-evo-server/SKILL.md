@@ -10,10 +10,20 @@ description: Use when editing Aperture MIL-DTL-31000B blueprint/CAD exporters, G
 | Package | Responsibility |
 | :--- | :--- |
 | `pkg/blueprint/cad/` | STEP AP242 (`step_ap242.go`) and IGES/DXF/SVG exporters (`exporters.go`). IGES global section uses exact Hollerith string `8HAperture` (length prefix MUST match character count); IGES, STEP, and DXF writers escape control characters and format delimiters on metadata/entity strings |
-| `pkg/blueprint/sheets/`, `layout/`, `hlr/`, `vector/`, `standards/` | Multi-sheet MIL-DTL-31000B title blocks, hidden-line removal, orthographic projections, dimensioning |
-| `pkg/blueprint/bom/`, `dfm/`, `flatpattern/`, `composite/`, `cmm/` | Indented Bills of Materials (CSV/JSON), DFM release gate checks with fail-closed `NaN`/`Inf` guards, Physical Buildability Gate (`dfm.EvaluateBuildability`, `BUILD-CONN-001` 3D structural connectivity & `>=40%` root-chord attachment coverage), 1:1 CNC flat patterns, composite ply-books, CMM inspection points |
+| `pkg/blueprint/sheets/`, `layout/`, `hlr/`, `vector/`, `standards/` | Multi-sheet MIL-DTL-31000B title blocks, hidden-line removal, orthographic projections, dimensioning, and lossless layered SVG (`pkg/blueprint/vector/svg.go`) emitting `<g id="outline">`, `<g id="stations">`, `<g id="dimensions">`, `<g id="titleblock">` plus `transform="rotate(...)"` on rotated `<text>` labels |
+| `pkg/blueprint/bom/`, `dfm/`, `flatpattern/`, `composite/`, `cmm/` | Indented Bills of Materials (CSV/JSON), DFM release gate checks with fail-closed `NaN`/`Inf` guards, Physical Buildability Gate (`dfm.EvaluateBuildability`, `BG-1..BG-8`), 1:1 CNC flat patterns, composite ply-books, CMM inspection points |
 | `pkg/blueprint/tdp/` | SHA-256-signed Technical Data Package `.zip` archive assembly with Zip-Slip path validation |
 | `pkg/plm/`, `pkg/allowables/` | Requirements verification (`VerifyRequirementsAtRevision` flags suspect links when `RevisionID` drifts from baseline), Engineering Change Notices (`ecn.go`), material allowables |
+
+**Physical Buildability Gate (`BG-1..BG-8` in `pkg/blueprint/dfm/`):**
+- `BG-1` (`BUILD-GEOM-001`): rejects out-of-order fuselage `StationX` axial sequences.
+- `BG-2` (`BUILD-GEOM-001`): rejects extreme wing sweep (`>= 85°`).
+- `BG-3` (`BUILD-GEOM-004`): rejects duplicate overlapping main wings.
+- `BG-4` (`BUILD-AERO-003`): rejects zero total aircraft mass (accepting positive mass from placed hardware items).
+- `BG-5` (`BUILD-CONN-001`): verifies true 3D strip attachment (`>= 40%` root-chord coverage), rejecting floating stabilizers inside a swept wing AABB while accepting symmetric twin-tail `-Y` attachments.
+- `BG-6`: scales minimum root spar depth to span so small tactical UAVs (for example `1.8m` span with `21.6mm` root spar) pass without false blockers.
+- `BG-7` (`BUILD-GEOM-002`): defaults unrecognized custom airfoil names to a safe thickness-to-chord ratio while still flagging thin recognized NACA profiles (for example `NACA 0001`).
+- `BG-8`: accepts wing-mounted V-tails and unpowered gliders without spurious propulsion or connectivity blockers.
 
 **Common mistake:** Changing the IGES producer string without updating its Hollerith byte count (`8HAperture`) corrupts downstream CAD parsers.
 
@@ -21,7 +31,7 @@ description: Use when editing Aperture MIL-DTL-31000B blueprint/CAD exporters, G
 
 | Path | Responsibility |
 | :--- | :--- |
-| `pkg/evo/engine.go`, `types.go` | Multi-objective NSGA-style part evolution including `PartWingPlanform` (sweep propagation across wing geometry), structural wingbox coupling, and candidate application |
+| `pkg/evo/engine.go`, `types.go` | Multi-objective NSGA-style part evolution including `PartWingPlanform` (sweep propagation across wing geometry), structural wingbox coupling, `verifyBestWithRealPhysics` gate (validates top Pareto candidates on the coupled L0 + L2 VLM + wave-drag physics solver and keeps baseline if every candidate regresses), and candidate application |
 | `pkg/evo/neural/`, `pkg/evo/neural/weights/` | Embedded pretrained L4 ResNet-MLP neural surrogates (`airfoil_surrogate_v1.json.gz`, `fighter_wing_surrogate_v1.json.gz`) for rapid fitness screening |
 | `pkg/evo/colab/client.go` | Safe non-interactive wrapper for `google-colab-cli`; `ValidateSessionName` rejects flag injection (leading `-`) and unsafe characters |
 | `pkg/evo/topology/`, `compute/`, `datagen/` | Rib topology optimization, local GPU probe, parallel Latin Hypercube exact-physics dataset generation |

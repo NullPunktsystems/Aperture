@@ -23,6 +23,7 @@ Aperture (`github.com/cinderflaer/aperture`) is a pure-Go aerospace engineering 
 | `pkg/` | Pure-Go headless engineering kernel, renderers, MCP server, blueprints, evo, storage, and V&V |
 | `assets/icon/` | Application icons (`icon.png`, `aperture_64.png`, `aperture_256.png`) |
 | `docs/plan/` | Detailed technical architecture plans (`00-MASTER-PLAN.md` through `13-enterprise-feature-roadmap.md`) |
+| `docs/reference/editor-visuals/` | Local 13-image UI and shading reference pack (`INDEX.md`) for 3D editor ergonomics, fuselage/wing sculpting, turbine/gear inspectors, and studio lighting |
 | `skills/` | Zero-context agent reference skills |
 
 ## Package DAG Invariants
@@ -84,9 +85,11 @@ Keep this host-hardening baseline in `skills/` (do not copy it into `README.md`)
 - Isolate multi-tenant or high-assurance workloads inside AMD SEV-SNP or Intel TDX confidential VMs when available.
 - Separate rendering and storage via thin-client or VDI server isolation (Waypipe, VNC, or Moonlight) so classified geometry never leaves the controlled workstation or enclave.
 
-## Clean-Room Open-Source Inspiration Rule
+## Clean-Room Open-Source Design Policy
 
-Study mathematical formulations, UI ergonomics, and file formats from NASA OpenVSP (NOSA), FreeCAD/OpenCASCADE (LGPL), XFLR5/XFOIL/AVL, OpenAeroStruct (BSD-3), SUAVE (LGPL), JSBSim (LGPL), Blender (GPL), and OpenRocket (GPL). Implement every solver, geometry kernel, UI widget, and shader as 100% pure clean-room Go/GLSL inside Aperture with zero copied GPL or copyleft code.
+Study public aerodynamic formulations, UI ergonomics, and file formats from NASA OpenVSP (NOSA), FreeCAD/OpenCASCADE (LGPL), XFLR5/XFOIL/AVL, OpenAeroStruct (BSD-3), SUAVE (LGPL), JSBSim (LGPL), Blender (GPL), and OpenRocket (GPL). Implement every solver, geometry kernel, UI widget, and shader as pure clean-room Go and GLSL inside Aperture with zero copied GPL or copyleft source code.
+
+Aperture ships a 93-item public OEM/ATA hardware catalog (`pkg/hardware/defaults/hardware_catalog.json`), 26 procedural 3D mesh builders across `pkg/render/scene/{engine_mesh,hardware_mesh}.go` (8 engine nozzle styles + 18 airframe/store/subsystem archetypes), and a bounded pure-Go STL/OBJ mesh importer (`pkg/render/scene/mesh_import.go`). Visual ergonomics follow the 13 local reference plates cataloged in `docs/reference/editor-visuals/INDEX.md`.
 
 ## Deferred Roadmap Notes
 
