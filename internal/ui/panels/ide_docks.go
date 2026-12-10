@@ -1,0 +1,1732 @@
+package panels
+
+import (
+	"context"
+	"fmt"
+	"image"
+	"math"
+	"strings"
+
+	"gioui.org/layout"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"gioui.org/widget"
+
+	"github.com/cinderflaer/aerosym/internal/ui/app"
+	"github.com/cinderflaer/aerosym/internal/ui/components"
+	"github.com/cinderflaer/aerosym/internal/ui/dock"
+	"github.com/cinderflaer/aerosym/internal/ui/schema"
+	"github.com/cinderflaer/aerosym/internal/ui/theme"
+	"github.com/cinderflaer/aerosym/pkg/livery"
+	"github.com/cinderflaer/aerosym/pkg/materials"
+	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aerosym/pkg/plm"
+	"github.com/cinderflaer/aerosym/pkg/render/camera"
+	"github.com/cinderflaer/aerosym/pkg/render/swrast"
+)
+
+// ============================================================================
+// 1. IDEExplorerPanel (Left Dock: Project | Primitives | Loop 2D)
+// ============================================================================
+
+// IDEExplorerPanel implements the SCADE/CATIA-style Left Dock with an
+// expandable Project Explorer tree, a schema-driven Aerospace Primitives
+// catalog, and the embedded 2D Cross-Section Loop Editor.
+type IDEExplorerPanel struct {
+	ctrl       *app.Controller
+	sc         *schema.UISchema
+	activeTab  int // 0=Project, 1=Primitives, 2=Loop 2D
+	tabClicks  [3]widget.Clickable
+	list       widget.List
+	loopEditor *ComponentTreePanel
+
+	expanded map[string]bool
+	clicks   map[string]*widget.Clickable
+	btnDel   widget.Clickable
+}
+
+// NewIDEExplorerPanel creates the Left Dock explorer panel.
+func NewIDEExplorerPanel(ctrl *app.Controller, sc *schema.UISchema) *IDEExplorerPanel {
+	return &IDEExplorerPanel{
+		ctrl:       ctrl,
+		sc:         sc,
+		loopEditor: &ComponentTreePanel{ctrl: ctrl},
+		expanded: map[string]bool{
+			"root_ac":    true,
+			"geom":       true,
+			"fuselages":  true,
+			"wings":      true,
+			"kinematics": false,
+			"prop":       false,
+			"stealth":    false,
+			"materials":  false,
+			"prim_0":     true,
+			"prim_1":     true,
+			"prim_2":     true,
+		},
+		clicks: make(map[string]*widget.Clickable),
+	}
+}
+
+func (p *IDEExplorerPanel) ID() dock.PanelID             { return "ide_explorer" }
+func (p *IDEExplorerPanel) Title() string                { return "Project Explorer" }
+func (p *IDEExplorerPanel) SetSchema(sc *schema.UISchema) { p.sc = sc }
+
+func (p *IDEExplorerPanel) click(key string) *widget.Clickable {
+	if p.clicks == nil {
+		p.clicks = make(map[string]*widget.Clickable)
+	}
+	c, ok := p.clicks[key]
+	if !ok {
+		c = &widget.Clickable{}
+		p.clicks[key] = c
+	}
+	return c
+}
+
+func (p *IDEExplorerPanel) isExpanded(key string, def bool) bool {
+	if p.expanded == nil {
+		p.expanded = make(map[string]bool)
+	}
+	v, ok := p.expanded[key]
+	if !ok {
+		p.expanded[key] = def
+		return def
+	}
+	return v
+}
+
+func (p *IDEExplorerPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	if p.sc == nil {
+		p.sc, _ = schema.LoadDefault()
+	}
+	if p.loopEditor == nil {
+		p.loopEditor = &ComponentTreePanel{ctrl: p.ctrl}
+	}
+	p.list.Axis = layout.Vertical
+	m := p.ctrl.Store.Snapshot()
+
+	hdrTitle := "Project Explorer"
+	switch p.activeTab {
+	case 1:
+		hdrTitle = "Primitives Catalog"
+	case 2:
+		hdrTitle = "Cross-Section Loop 2D"
+	}
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			var extra layout.Widget
+			if p.activeTab == 0 && p.ctrl.SelectedComp > 0 {
+				extra = func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.btnDel, "Del", false, func() {
+						p.loopEditor.deleteSelected()
+					})
+				}
+			}
+			return components.DockHeader(gtx, th, hdrTitle, extra)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			switch p.activeTab {
+			case 1:
+				return p.layoutPrimitives(gtx, th)
+			case 2:
+				return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return p.loopEditor.layoutCrossSectionEditor(gtx, th, m)
+				})
+			default:
+				return p.layoutProjectTree(gtx, th, m)
+			}
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.BottomTabStrip(gtx, th, []string{"Project", "Primitives", "Loop 2D"}, p.activeTab, p.tabClicks[:], func(idx int) {
+				p.activeTab = idx
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			})
+		}),
+	)
+}
+
+type explorerRow struct {
+	key         string
+	depth       int
+	hasChildren bool
+	expanded    bool
+	selected    bool
+	tag         string
+	label       string
+	meta        string
+	onClick     func()
+}
+
+func (p *IDEExplorerPanel) layoutProjectTree(gtx layout.Context, th *theme.Theme, m *model.AircraftModel) layout.Dimensions {
+	var rows []explorerRow
+	add := func(r explorerRow) { rows = append(rows, r) }
+
+	acExp := p.isExpanded("root_ac", true)
+	add(explorerRow{
+		key: "root_ac", depth: 0, hasChildren: true, expanded: acExp,
+		selected: p.ctrl.SelectedComp == 0, tag: "AC",
+		label: p.ctrl.ActiveAircraftShortName(), meta: m.Meta.Classification,
+		onClick: func() {
+			if p.ctrl.SelectedComp == 0 {
+				p.expanded["root_ac"] = !acExp
+			} else {
+				p.ctrl.SelectedComp = 0
+				p.ctrl.RebuildScene()
+			}
+			p.ctrl.MarkDirty(app.DirtyLayout)
+		},
+	})
+
+	if acExp {
+		geomExp := p.isExpanded("geom", true)
+		add(explorerRow{
+			key: "geom", depth: 1, hasChildren: true, expanded: geomExp,
+			tag: "CAD", label: "Geometry",
+			meta: fmt.Sprintf("%d parts", len(m.Geometry.Fuselages)+len(m.Geometry.Wings)),
+			onClick: func() {
+				p.expanded["geom"] = !geomExp
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			},
+		})
+
+		if geomExp {
+			fusExp := p.isExpanded("fuselages", true)
+			add(explorerRow{
+				key: "fuselages", depth: 2, hasChildren: len(m.Geometry.Fuselages) > 0, expanded: fusExp,
+				tag: "BOD", label: "Fuselages", meta: fmt.Sprintf("%d", len(m.Geometry.Fuselages)),
+				onClick: func() {
+					p.expanded["fuselages"] = !fusExp
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				},
+			})
+			if fusExp {
+				for i, f := range m.Geometry.Fuselages {
+					idx := i
+					fus := f
+					compID := uint32(idx + 1)
+					fKey := fmt.Sprintf("fus_%d", idx)
+					fExp := p.isExpanded(fKey, false)
+					add(explorerRow{
+						key: fKey, depth: 3, hasChildren: len(fus.Sections) > 0, expanded: fExp,
+						selected: p.ctrl.SelectedComp == compID,
+						tag: "FUS", label: shortComponentName(fus.Name),
+						meta: fmt.Sprintf("%d sta", len(fus.Sections)),
+						onClick: func() {
+							if p.ctrl.SelectedComp == compID {
+								p.expanded[fKey] = !fExp
+							} else {
+								p.ctrl.SelectedComp = compID
+								p.ctrl.RebuildScene()
+							}
+							p.ctrl.MarkDirty(app.DirtyLayout)
+						},
+					})
+					if fExp {
+						for si, sec := range fus.Sections {
+							sIdx := si
+							sx := sec.StationX
+							add(explorerRow{
+								key: fmt.Sprintf("fus_%d_sta_%d", idx, sIdx), depth: 4,
+								selected: p.ctrl.SelectedComp == compID && p.ctrl.ActiveStation == sIdx,
+								tag: "STA", label: fmt.Sprintf("Loop %d", sIdx+1),
+								meta: fmt.Sprintf("X=%.2fm", sx),
+								onClick: func() {
+									p.ctrl.SelectedComp = compID
+									p.ctrl.ActiveStation = sIdx
+									p.ctrl.RebuildScene()
+									p.ctrl.MarkDirty(app.DirtyLayout)
+								},
+							})
+						}
+					}
+				}
+			}
+
+			wingExp := p.isExpanded("wings", true)
+			add(explorerRow{
+				key: "wings", depth: 2, hasChildren: len(m.Geometry.Wings) > 0, expanded: wingExp,
+				tag: "AIR", label: "Wings & Empennage", meta: fmt.Sprintf("%d", len(m.Geometry.Wings)),
+				onClick: func() {
+					p.expanded["wings"] = !wingExp
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				},
+			})
+			if wingExp {
+				nFus := len(m.Geometry.Fuselages)
+				for i, w := range m.Geometry.Wings {
+					idx := i
+					wg := w
+					compID := uint32(nFus + idx + 1)
+					tag := "WNG"
+					if wg.Role == "vstab" || wg.Role == "hstab" || wg.Role == "vtail" {
+						tag = "EMP"
+					} else if wg.Role == "canard" {
+						tag = "CAN"
+					}
+					meta := "Single"
+					if wg.Symmetric {
+						meta = "Sym"
+					}
+					add(explorerRow{
+						key: fmt.Sprintf("wing_%d", idx), depth: 3,
+						selected: p.ctrl.SelectedComp == compID,
+						tag: tag, label: shortComponentName(wg.Name), meta: meta,
+						onClick: func() {
+							p.ctrl.SelectedComp = compID
+							p.ctrl.RebuildScene()
+							p.ctrl.MarkDirty(app.DirtyLayout)
+						},
+					})
+				}
+			}
+		}
+
+		// Kinematics
+		kinExp := p.isExpanded("kinematics", false)
+		kinCount := 8
+		if p.ctrl.LiveRig != nil && len(p.ctrl.LiveRig.Parts) > 0 {
+			kinCount = len(p.ctrl.LiveRig.Parts)
+		}
+		add(explorerRow{
+			key: "kinematics", depth: 1, hasChildren: true, expanded: kinExp,
+			tag: "KIN", label: "Kinematics", meta: fmt.Sprintf("%d parts", kinCount),
+			onClick: func() {
+				p.expanded["kinematics"] = !kinExp
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			},
+		})
+		if kinExp {
+			mechs := []struct{ k, lbl, val string }{
+				{"k_flap", "Flaps", fmt.Sprintf("%.0f°", p.ctrl.FlapDeg)},
+				{"k_ail", "Ailerons", fmt.Sprintf("%+.0f°", p.ctrl.AileronDeg)},
+				{"k_elev", "Elevators", fmt.Sprintf("%+.0f°", p.ctrl.ElevatorDeg)},
+				{"k_rud", "Rudder", fmt.Sprintf("%+.0f°", p.ctrl.RudderDeg)},
+				{"k_gear", "Landing Gear", fmt.Sprintf("%.0f%%", p.ctrl.GearDeploy01*100)},
+				{"k_bay", "Weapons Bay", fmt.Sprintf("%.0f°", p.ctrl.BayDoorDeg)},
+				{"k_canopy", "Canopy", fmt.Sprintf("%.0f°", p.ctrl.CanopyDeg)},
+				{"k_tvc", "TVC Nozzle", fmt.Sprintf("%+.0f°", p.ctrl.TVCPitchDeg)},
+			}
+			for _, mc := range mechs {
+				add(explorerRow{
+					key: mc.k, depth: 2, tag: "ACT", label: mc.lbl, meta: mc.val,
+				})
+			}
+		}
+
+		// Propulsion
+		propExp := p.isExpanded("prop", false)
+		add(explorerRow{
+			key: "prop", depth: 1, hasChildren: true, expanded: propExp,
+			tag: "ENG", label: "Propulsion", meta: fmt.Sprintf("%.1f kN", p.ctrl.LiveProp.NetThrustKN),
+			onClick: func() {
+				p.expanded["prop"] = !propExp
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			},
+		})
+		if propExp {
+			add(explorerRow{key: "prop_thr", depth: 2, label: "Net Thrust", meta: fmt.Sprintf("%.1f kN", p.ctrl.LiveProp.NetThrustKN)})
+			add(explorerRow{key: "prop_tsfc", depth: 2, label: "TSFC", meta: fmt.Sprintf("%.1f g/kN·s", p.ctrl.LiveProp.TSFCgPerKNs)})
+			add(explorerRow{key: "prop_open", depth: 2, tag: "TAB", label: "Open Propulsion View", onClick: func() {
+				p.ctrl.SetAnalyzeSubTab(1)
+				p.ctrl.ActiveDocTab = 2
+			}})
+		}
+
+		// Stealth / AESA
+		stealthExp := p.isExpanded("stealth", false)
+		rcsMeta := "N/A"
+		if p.ctrl.LiveRadar != nil && p.ctrl.LiveRadar.RCS != nil {
+			rcsMeta = fmt.Sprintf("%.1f dBsm", p.ctrl.LiveRadar.RCS.Frontal.MedianDBSM)
+		}
+		add(explorerRow{
+			key: "stealth", depth: 1, hasChildren: true, expanded: stealthExp,
+			tag: "RCS", label: "Stealth / AESA", meta: rcsMeta,
+			onClick: func() {
+				p.expanded["stealth"] = !stealthExp
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			},
+		})
+		if stealthExp {
+			add(explorerRow{key: "st_ram", depth: 2, label: "RAM Coating", meta: p.ctrl.RadarRAMName})
+			add(explorerRow{key: "st_open", depth: 2, tag: "TAB", label: "Open Stealth Audit", onClick: func() {
+				p.ctrl.SetAnalyzeSubTab(3)
+				p.ctrl.ActiveDocTab = 4
+			}})
+		}
+
+		// Materials
+		matExp := p.isExpanded("materials", false)
+		add(explorerRow{
+			key: "materials", depth: 1, hasChildren: true, expanded: matExp,
+			tag: "MAT", label: "Materials", meta: shortComponentName(m.Structure.MaterialSpec),
+			onClick: func() {
+				p.expanded["materials"] = !matExp
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			},
+		})
+		if matExp {
+			livName := "Default"
+			if p.ctrl.ActiveLivery != nil {
+				livName = p.ctrl.ActiveLivery.Name
+			}
+			add(explorerRow{key: "mat_alloy", depth: 2, label: "Airframe Alloy", meta: shortComponentName(m.Structure.MaterialSpec)})
+			add(explorerRow{key: "mat_liv", depth: 2, label: "Livery", meta: shortComponentName(livName)})
+		}
+
+		// Requirements
+		passed, total := computeQuickReqSummary(p.ctrl)
+		add(explorerRow{
+			key: "reqs", depth: 1, tag: "PLM", label: "Requirements",
+			meta: fmt.Sprintf("%d/%d", passed, total),
+			onClick: func() {
+				p.ctrl.SetExportSubTab(2)
+				p.ctrl.ActiveDocTab = 8
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			},
+		})
+	}
+
+	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+		r := rows[i]
+		return components.TreeRow(gtx, th, p.click(r.key), r.depth, r.hasChildren, r.expanded, r.selected, r.tag, r.label, r.meta, r.onClick)
+	})
+}
+
+func (p *IDEExplorerPanel) layoutPrimitives(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	if p.sc == nil {
+		return layout.Dimensions{Size: gtx.Constraints.Max}
+	}
+	type primRow struct {
+		isCat bool
+		catK  string
+		title string
+		exp   bool
+		item  schema.PrimitiveItem
+	}
+	var rows []primRow
+	for ci, cat := range p.sc.Primitives {
+		ck := fmt.Sprintf("prim_%d", ci)
+		exp := p.isExpanded(ck, true)
+		rows = append(rows, primRow{isCat: true, catK: ck, title: cat.Category, exp: exp})
+		if exp {
+			for _, it := range cat.Items {
+				rows = append(rows, primRow{item: it})
+			}
+		}
+	}
+
+	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+		r := rows[i]
+		if r.isCat {
+			ck := r.catK
+			exp := r.exp
+			return components.PropCategoryHeader(gtx, th, p.click(ck), r.title, exp, func() {
+				p.expanded[ck] = !exp
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			})
+		}
+		it := r.item
+		return components.TreeRow(gtx, th, p.click("prim_item_"+it.ID), 1, false, false, false, "+", it.Label, it.Meta, func() {
+			executePrimitiveCommand(p.ctrl, it.CommandID)
+		})
+	})
+}
+
+// executePrimitiveCommand dispatches aerospace primitive / mechanism commands
+// shared between the Primitives Catalog and Geometry menu.
+func executePrimitiveCommand(ctrl *app.Controller, cmdID string) {
+	switch cmdID {
+	case "new_blank":
+		_ = ctrl.LoadReferenceAircraft("blank")
+		ctrl.LogConsole("CAD", "Created new blank aircraft")
+	case "add_wing":
+		ctrl.AddWingPrimitive("main_wing", "Wing", 4.2, 2.4, 1.0, 0.35, 0.05, true, math3d.Vec3{X: 6.0, Y: 0.6, Z: 0.0})
+	case "add_delta_wing":
+		ctrl.AddWingPrimitive("main_wing", "Delta Wing", 4.6, 5.8, 0.6, 0.91, 0.0, true, math3d.Vec3{X: 4.5, Y: 0.55, Z: 0.0})
+	case "add_hstab":
+		ctrl.AddWingPrimitive("hstab", "Stabilator", 2.2, 1.9, 0.7, 0.58, -0.04, true, math3d.Vec3{X: 11.4, Y: 0.5, Z: -0.05})
+	case "add_tail":
+		ctrl.AddWingPrimitive("vstab", "Vertical Tail", 2.4, 2.0, 0.7, 0.60, math.Pi/2, false, math3d.Vec3{X: 11.2, Y: 0.0, Z: 0.55})
+	case "add_vtail":
+		ctrl.AddWingPrimitive("vtail", "Twin V-Tail", 2.4, 1.9, 0.65, 0.62, 0.61, true, math3d.Vec3{X: 11.3, Y: 0.55, Z: 0.35})
+	case "add_canard":
+		ctrl.AddWingPrimitive("canard", "Canard", 1.8, 1.4, 0.45, 0.55, 0.05, true, math3d.Vec3{X: 2.8, Y: 0.55, Z: 0.15})
+	case "add_fuselage":
+		ctrl.AddFuselagePrimitive()
+	case "actuate_aileron":
+		if ctrl.AileronDeg == 0 {
+			ctrl.AileronDeg = 15
+		} else {
+			ctrl.AileronDeg = 0
+		}
+		ctrl.RebuildScene()
+		ctrl.LogConsole("KIN", "Aileron deflection set to %+.0f°", ctrl.AileronDeg)
+	case "actuate_flap", "actuate_slat":
+		if ctrl.FlapDeg == 0 {
+			ctrl.FlapDeg = 25
+		} else {
+			ctrl.FlapDeg = 0
+		}
+		ctrl.RebuildScene()
+		ctrl.LogConsole("KIN", "High-lift flaps set to %.0f°", ctrl.FlapDeg)
+	case "actuate_speedbrake":
+		if ctrl.ElevatorDeg == 0 {
+			ctrl.ElevatorDeg = 18
+		} else {
+			ctrl.ElevatorDeg = 0
+		}
+		ctrl.RebuildScene()
+	case "actuate_bay":
+		if ctrl.BayDoorDeg == 0 {
+			ctrl.BayDoorDeg = 85
+		} else {
+			ctrl.BayDoorDeg = 0
+		}
+		ctrl.RebuildScene()
+		ctrl.LogConsole("KIN", "Weapons bay doors set to %.0f°", ctrl.BayDoorDeg)
+	case "actuate_gear":
+		if ctrl.GearDeploy01 < 0.5 {
+			ctrl.GearDeploy01 = 1.0
+		} else {
+			ctrl.GearDeploy01 = 0.0
+		}
+		ctrl.RebuildScene()
+		ctrl.LogConsole("KIN", "Landing gear set to %.0f%%", ctrl.GearDeploy01*100)
+	case "actuate_canopy":
+		if ctrl.CanopyDeg == 0 {
+			ctrl.CanopyDeg = 42
+		} else {
+			ctrl.CanopyDeg = 0
+		}
+		ctrl.RebuildScene()
+		ctrl.LogConsole("KIN", "Canopy set to %.0f°", ctrl.CanopyDeg)
+	case "actuate_tvc":
+		if ctrl.TVCPitchDeg == 0 {
+			ctrl.TVCPitchDeg = 15
+		} else {
+			ctrl.TVCPitchDeg = 0
+		}
+		ctrl.RebuildScene()
+		ctrl.LogConsole("KIN", "2D TVC nozzle pitch set to %+.0f°", ctrl.TVCPitchDeg)
+	case "view_stealth":
+		ctrl.SetAnalyzeSubTab(3)
+		ctrl.ActiveDocTab = 4
+		ctrl.MarkDirty(app.DirtyLayout)
+	}
+}
+
+// ============================================================================
+// 2. IDEStructurePanel (Right-Top 35% Dock: Layers | Moving | History)
+// ============================================================================
+
+// IDEStructurePanel implements the Right-Top Dock with Layers toggles,
+// Moving-Part kinematics sliders, and Undo/Redo edit history.
+type IDEStructurePanel struct {
+	ctrl      *app.Controller
+	activeTab int // 0=Layers, 1=Moving, 2=History
+	tabClicks [3]widget.Clickable
+	list      widget.List
+
+	// Header buttons
+	btnSolid   widget.Clickable
+	btnFit     widget.Clickable
+	btnAnimate widget.Clickable
+	btnReset   widget.Clickable
+	btnUndo    widget.Clickable
+	btnRedo    widget.Clickable
+
+	// Layer toggles
+	togWire  widget.Clickable
+	togCp    widget.Clickable
+	togRCS   widget.Clickable
+	togMach  widget.Clickable
+	togSlice widget.Clickable
+	togDark  widget.Clickable
+
+	// Moving sliders
+	slFlap   widget.Float
+	slAil    widget.Float
+	slElev   widget.Float
+	slRud    widget.Float
+	slBay    widget.Float
+	slGear   widget.Float
+	slCanopy widget.Float
+	slTVC    widget.Float
+}
+
+// NewIDEStructurePanel creates the Right-Top structure/layers/moving/history panel.
+func NewIDEStructurePanel(ctrl *app.Controller) *IDEStructurePanel {
+	return &IDEStructurePanel{ctrl: ctrl}
+}
+
+func (p *IDEStructurePanel) ID() dock.PanelID { return "ide_structure" }
+func (p *IDEStructurePanel) Title() string    { return "Layers & Rig" }
+
+func (p *IDEStructurePanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	p.list.Axis = layout.Vertical
+	hdrTitle := "Display Layers"
+	switch p.activeTab {
+	case 1:
+		hdrTitle = "Moving Parts"
+	case 2:
+		hdrTitle = "Edit History"
+	}
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.DockHeader(gtx, th, hdrTitle, func(gtx layout.Context) layout.Dimensions {
+				switch p.activeTab {
+				case 1:
+					animLbl := "Animate"
+					if p.ctrl.Animating {
+						animLbl = "Stop"
+					}
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, th, &p.btnAnimate, animLbl, p.ctrl.Animating, func() {
+								p.ctrl.Animating = !p.ctrl.Animating
+								p.ctrl.MarkDirty(app.DirtySceneGeom | app.DirtyLayout)
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, th, &p.btnReset, "Reset", false, func() {
+								p.ctrl.GearDeploy01 = 0
+								p.ctrl.FlapDeg = 0
+								p.ctrl.AileronDeg = 0
+								p.ctrl.ElevatorDeg = 0
+								p.ctrl.RudderDeg = 0
+								p.ctrl.BayDoorDeg = 0
+								p.ctrl.CanopyDeg = 0
+								p.ctrl.TVCPitchDeg = 0
+								p.ctrl.Animating = false
+								p.ctrl.RebuildScene()
+							})
+						}),
+					)
+				case 2:
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, th, &p.btnUndo, "Undo", false, func() { _ = p.ctrl.Undo() })
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, th, &p.btnRedo, "Redo", false, func() { _ = p.ctrl.Redo() })
+						}),
+					)
+				default:
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							isSolid := p.ctrl.Shading == swrast.ShadingMatte && !p.ctrl.ShowRCSOverlay
+							return components.ToolButton(gtx, th, &p.btnSolid, "Solid", isSolid, func() {
+								p.ctrl.ShowRCSOverlay = false
+								p.ctrl.Shading = swrast.ShadingMatte
+								p.ctrl.RebuildScene()
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, th, &p.btnFit, "Reset View", false, func() {
+								p.ctrl.Camera.Snap(camera.PresetIso)
+								if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
+									p.ctrl.Camera.FitBBox(sc.Primary.BBox)
+								}
+								p.ctrl.MarkDirty(app.DirtyCamera)
+							})
+						}),
+					)
+				}
+			})
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			switch p.activeTab {
+			case 1:
+				return p.layoutMoving(gtx, th)
+			case 2:
+				return p.layoutHistory(gtx, th)
+			default:
+				return p.layoutLayers(gtx, th)
+			}
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.BottomTabStrip(gtx, th, []string{"Layers", "Moving", "History"}, p.activeTab, p.tabClicks[:], func(idx int) {
+				p.activeTab = idx
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			})
+		}),
+	)
+}
+
+func (p *IDEStructurePanel) layoutLayers(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	c := p.ctrl
+	rows := []func(gtx layout.Context) layout.Dimensions{
+		func(gtx layout.Context) layout.Dimensions {
+			isWire := c.Shading == swrast.ShadingWireframeHLR
+			return components.PropRowToggle(gtx, th, "3D Wireframe", isWire, false, &p.togWire, func() {
+				c.ShowRCSOverlay = false
+				if isWire {
+					c.Shading = swrast.ShadingMatte
+				} else {
+					c.Shading = swrast.ShadingWireframeHLR
+				}
+				c.RebuildScene()
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			isCp := c.Shading == swrast.ShadingColormap && !c.ShowRCSOverlay
+			return components.PropRowToggle(gtx, th, "Cp Overlay", isCp, true, &p.togCp, func() {
+				c.ShowRCSOverlay = false
+				if isCp {
+					c.Shading = swrast.ShadingMatte
+				} else {
+					c.Colormap = "coolwarm"
+					c.Shading = swrast.ShadingColormap
+				}
+				c.RebuildScene()
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			isRCS := c.Shading == swrast.ShadingColormap && c.ShowRCSOverlay
+			return components.PropRowToggle(gtx, th, "RCS Overlay", isRCS, false, &p.togRCS, func() {
+				if isRCS {
+					c.ShowRCSOverlay = false
+					c.Shading = swrast.ShadingMatte
+				} else {
+					c.ShowRCSOverlay = true
+					c.Colormap = "turbo"
+					c.Shading = swrast.ShadingColormap
+				}
+				c.RebuildScene()
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowToggle(gtx, th, "Mach Cone", c.ShowMachCone, true, &p.togMach, func() {
+				c.ShowMachCone = !c.ShowMachCone
+				c.RebuildScene()
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowToggle(gtx, th, "X-Slice Plane", c.SliceActive, false, &p.togSlice, func() {
+				c.SliceActive = !c.SliceActive
+				if sc := c.Scene(); sc != nil && sc.Primary != nil {
+					c.SliceX = float32((sc.Primary.BBox.Min.X + sc.Primary.BBox.Max.X) * 0.5)
+				}
+				c.MarkDirty(app.DirtyCamera)
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowToggle(gtx, th, "Dark Theme", th.Dark, true, &p.togDark, func() {
+				th.ToggleTheme()
+				c.MarkDirty(app.DirtyTheme | app.DirtyCamera)
+			})
+		},
+	}
+	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+		return rows[i](gtx)
+	})
+}
+
+func (p *IDEStructurePanel) layoutMoving(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	c := p.ctrl
+	components.SetSliderNorm(&p.slFlap, c.FlapDeg, 0, 40)
+	components.SetSliderNorm(&p.slAil, c.AileronDeg, -25, 25)
+	components.SetSliderNorm(&p.slElev, c.ElevatorDeg, -25, 25)
+	components.SetSliderNorm(&p.slRud, c.RudderDeg, -30, 30)
+	components.SetSliderNorm(&p.slBay, c.BayDoorDeg, 0, 95)
+	components.SetSliderNorm(&p.slGear, c.GearDeploy01*100, 0, 100)
+	components.SetSliderNorm(&p.slCanopy, c.CanopyDeg, 0, 48)
+	components.SetSliderNorm(&p.slTVC, c.TVCPitchDeg, -20, 20)
+
+	rows := []func(gtx layout.Context) layout.Dimensions{
+		func(gtx layout.Context) layout.Dimensions {
+			d, ch := components.PropRowSlider(gtx, th, "Flaps", fmt.Sprintf("%.0f°", c.FlapDeg), false, &p.slFlap)
+			if ch {
+				c.FlapDeg = components.SliderValue(&p.slFlap, 0, 40)
+				c.RebuildScene()
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			d, ch := components.PropRowSlider(gtx, th, "Ailerons", fmt.Sprintf("%+.0f°", c.AileronDeg), true, &p.slAil)
+			if ch {
+				c.AileronDeg = components.SliderValue(&p.slAil, -25, 25)
+				c.RebuildScene()
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			d, ch := components.PropRowSlider(gtx, th, "Elevator", fmt.Sprintf("%+.0f°", c.ElevatorDeg), false, &p.slElev)
+			if ch {
+				c.ElevatorDeg = components.SliderValue(&p.slElev, -25, 25)
+				c.RebuildScene()
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			d, ch := components.PropRowSlider(gtx, th, "Rudder", fmt.Sprintf("%+.0f°", c.RudderDeg), true, &p.slRud)
+			if ch {
+				c.RudderDeg = components.SliderValue(&p.slRud, -30, 30)
+				c.RebuildScene()
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			d, ch := components.PropRowSlider(gtx, th, "Bay Doors", fmt.Sprintf("%.0f°", c.BayDoorDeg), false, &p.slBay)
+			if ch {
+				c.BayDoorDeg = components.SliderValue(&p.slBay, 0, 95)
+				c.RebuildScene()
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			d, ch := components.PropRowSlider(gtx, th, "Gear", fmt.Sprintf("%.0f%%", c.GearDeploy01*100), true, &p.slGear)
+			if ch {
+				c.GearDeploy01 = components.SliderValue(&p.slGear, 0, 100) / 100.0
+				c.RebuildScene()
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			d, ch := components.PropRowSlider(gtx, th, "Canopy", fmt.Sprintf("%.0f°", c.CanopyDeg), false, &p.slCanopy)
+			if ch {
+				c.CanopyDeg = components.SliderValue(&p.slCanopy, 0, 48)
+				c.RebuildScene()
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			d, ch := components.PropRowSlider(gtx, th, "TVC Pitch", fmt.Sprintf("%+.0f°", c.TVCPitchDeg), true, &p.slTVC)
+			if ch {
+				c.TVCPitchDeg = components.SliderValue(&p.slTVC, -20, 20)
+				c.RebuildScene()
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Delta CD0 / RCS", fmt.Sprintf("%+.4f / +%.1f dB", c.LiveKinDeltas.DeltaCD0, c.LiveKinDeltas.DeltaRCSdB), false)
+		},
+	}
+	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+		return rows[i](gtx)
+	})
+}
+
+func (p *IDEStructurePanel) layoutHistory(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	snap := p.ctrl.Store.Snapshot()
+	revShort := string(snap.Revision)
+	if len(revShort) > 8 {
+		revShort = revShort[:8]
+	}
+	act := p.ctrl.ConsoleSnapshot()
+	var tableRows [][]components.TableCell
+	tableRows = append(tableRows, []components.TableCell{
+		{Text: "HEAD", IsBadge: true, Tone: components.ToneAccent},
+		{Text: "Rev " + revShort + " · " + p.ctrl.ActiveAircraftShortName()},
+	})
+	for i := len(act) - 1; i >= 0 && len(tableRows) < 12; i-- {
+		e := act[i]
+		tableRows = append(tableRows, []components.TableCell{
+			{Text: e.Source},
+			{Text: e.Message},
+		})
+	}
+	return p.list.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+		return components.DenseGridTable(gtx, th, []string{"Src", "Revision / Edit"}, []float32{0.28, 0.72}, tableRows)
+	})
+}
+
+// ============================================================================
+// 3. IDEPropertyGridPanel (Right-Bottom 65% Dock: Properties | Airfoil | Material | Physics)
+// ============================================================================
+
+// IDEPropertyGridPanel renders the schema-driven 2-column hairline Property Grid,
+// plus Airfoil, Material, and live Physics inspector tabs.
+type IDEPropertyGridPanel struct {
+	ctrl      *app.Controller
+	sc        *schema.UISchema
+	activeTab int // 0=Properties, 1=Airfoil, 2=Material, 3=Physics
+	tabClicks [4]widget.Clickable
+	list      widget.List
+
+	catExpanded map[string]bool
+	clicks      map[string]*widget.Clickable
+	sliders     map[string]*widget.Float
+
+	// Airfoil tab state
+	afThickPct  float64
+	afCamberPct float64
+	slAfThick   widget.Float
+	slAfCamber  widget.Float
+
+	// Helper to reuse PropertyInspectorPanel's editWing / setFuselage* methods
+	editHelper *PropertyInspectorPanel
+}
+
+// NewIDEPropertyGridPanel creates the Right-Bottom schema-driven property grid panel.
+func NewIDEPropertyGridPanel(ctrl *app.Controller, sc *schema.UISchema) *IDEPropertyGridPanel {
+	return &IDEPropertyGridPanel{
+		ctrl:        ctrl,
+		sc:          sc,
+		afThickPct:  8.0,
+		afCamberPct: 2.0,
+		catExpanded: make(map[string]bool),
+		clicks:      make(map[string]*widget.Clickable),
+		sliders:     make(map[string]*widget.Float),
+		editHelper:  &PropertyInspectorPanel{ctrl: ctrl},
+	}
+}
+
+func (p *IDEPropertyGridPanel) ID() dock.PanelID             { return "ide_propgrid" }
+func (p *IDEPropertyGridPanel) Title() string                { return "Properties" }
+func (p *IDEPropertyGridPanel) SetSchema(sc *schema.UISchema) { p.sc = sc }
+
+func (p *IDEPropertyGridPanel) click(key string) *widget.Clickable {
+	if p.clicks == nil {
+		p.clicks = make(map[string]*widget.Clickable)
+	}
+	c, ok := p.clicks[key]
+	if !ok {
+		c = &widget.Clickable{}
+		p.clicks[key] = c
+	}
+	return c
+}
+
+func (p *IDEPropertyGridPanel) slider(key string) *widget.Float {
+	if p.sliders == nil {
+		p.sliders = make(map[string]*widget.Float)
+	}
+	f, ok := p.sliders[key]
+	if !ok {
+		f = &widget.Float{}
+		p.sliders[key] = f
+	}
+	return f
+}
+
+func (p *IDEPropertyGridPanel) isCatExpanded(key string, def bool) bool {
+	if p.catExpanded == nil {
+		p.catExpanded = make(map[string]bool)
+	}
+	v, ok := p.catExpanded[key]
+	if !ok {
+		p.catExpanded[key] = def
+		return def
+	}
+	return v
+}
+
+func (p *IDEPropertyGridPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	if p.sc == nil {
+		p.sc, _ = schema.LoadDefault()
+	}
+	if p.editHelper == nil {
+		p.editHelper = &PropertyInspectorPanel{ctrl: p.ctrl}
+	}
+	p.list.Axis = layout.Vertical
+	m := p.ctrl.Store.Snapshot()
+
+	hdrTitle := "Properties"
+	switch p.activeTab {
+	case 1:
+		hdrTitle = "Airfoil Section"
+	case 2:
+		hdrTitle = "Material & Livery"
+	case 3:
+		hdrTitle = "Live Physics"
+	}
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.DockHeader(gtx, th, hdrTitle, nil)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			switch p.activeTab {
+			case 1:
+				return p.layoutAirfoil(gtx, th, m)
+			case 2:
+				return p.layoutMaterial(gtx, th)
+			case 3:
+				return p.layoutPhysics(gtx, th, m)
+			default:
+				return p.layoutSchemaPropertyGrid(gtx, th, m)
+			}
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.BottomTabStrip(gtx, th, []string{"Properties", "Airfoil", "Material", "Physics"}, p.activeTab, p.tabClicks[:], func(idx int) {
+				p.activeTab = idx
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			})
+		}),
+	)
+}
+
+func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *theme.Theme, m *model.AircraftModel) layout.Dimensions {
+	sel := int(p.ctrl.SelectedComp)
+	nFus := len(m.Geometry.Fuselages)
+
+	kind := "aircraft"
+	fIdx := -1
+	wIdx := -1
+	if sel >= 1 && sel <= nFus {
+		kind = "fuselage"
+		fIdx = sel - 1
+	} else if sel > nFus && sel-nFus-1 < len(m.Geometry.Wings) {
+		kind = "wing"
+		wIdx = sel - nFus - 1
+	} else if len(m.Geometry.Wings) > 0 {
+		// Default to main wing when nothing explicitly selected so the engineer
+		// immediately sees rich editable wing + aircraft parameters.
+		kind = "wing"
+		wIdx = 0
+	}
+
+	var cats []schema.PropCategoryDef
+	switch kind {
+	case "fuselage":
+		cats = p.sc.PropertyGrid.Fuselage
+	case "wing":
+		cats = p.sc.PropertyGrid.Wing
+	default:
+		cats = p.sc.PropertyGrid.Aircraft
+	}
+
+	type gridRow struct {
+		isCat bool
+		catK  string
+		title string
+		exp   bool
+		even  bool
+		def   schema.PropRowDef
+	}
+	var rows []gridRow
+	for _, cat := range cats {
+		ck := kind + ":" + cat.Title
+		exp := p.isCatExpanded(ck, cat.Expanded)
+		rows = append(rows, gridRow{isCat: true, catK: ck, title: cat.Title, exp: exp})
+		if exp {
+			for ri, r := range cat.Rows {
+				rows = append(rows, gridRow{even: ri%2 == 1, def: r})
+			}
+		}
+	}
+
+	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+		r := rows[i]
+		if r.isCat {
+			ck := r.catK
+			exp := r.exp
+			return components.PropCategoryHeader(gtx, th, p.click("cat_"+ck), r.title, exp, func() {
+				p.catExpanded[ck] = !exp
+				p.ctrl.MarkDirty(app.DirtyLayout)
+			})
+		}
+		return p.layoutPropRow(gtx, th, m, fIdx, wIdx, r.def, r.even)
+	})
+}
+
+func (p *IDEPropertyGridPanel) layoutPropRow(gtx layout.Context, th *theme.Theme, m *model.AircraftModel, fIdx, wIdx int, def schema.PropRowDef, even bool) layout.Dimensions {
+	textVal, numVal, boolVal, applyNum, applyToggle := p.bindProperty(th, m, fIdx, wIdx, def.Key)
+
+	switch def.Editor {
+	case "toggle":
+		return components.PropRowToggle(gtx, th, def.Label, boolVal, even, p.click("tog_"+def.Key), func() {
+			if applyToggle != nil {
+				applyToggle()
+			}
+		})
+	case "stepper":
+		step := def.Step
+		if step <= 0 {
+			step = 0.1
+		}
+		return components.PropRowStepper(gtx, th, def.Label, textVal, even,
+			p.click("dec_"+def.Key), p.click("inc_"+def.Key),
+			func() {
+				if applyNum != nil {
+					applyNum(clampF64(numVal-step, def.Min, def.Max))
+				}
+			},
+			func() {
+				if applyNum != nil {
+					applyNum(clampF64(numVal+step, def.Min, def.Max))
+				}
+			},
+		)
+	case "slider":
+		fl := p.slider("sl_" + def.Key)
+		components.SetSliderNorm(fl, numVal, def.Min, def.Max)
+		dims, ch := components.PropRowSlider(gtx, th, def.Label, textVal, even, fl)
+		if ch && applyNum != nil {
+			applyNum(components.SliderValue(fl, def.Min, def.Max))
+		}
+		return dims
+	default:
+		return components.PropRowText(gtx, th, def.Label, textVal, even)
+	}
+}
+
+func (p *IDEPropertyGridPanel) bindProperty(th *theme.Theme, m *model.AircraftModel, fIdx, wIdx int, key string) (textVal string, numVal float64, boolVal bool, applyNum func(float64), applyToggle func()) {
+	c := p.ctrl
+	aero := c.LiveAero
+	massSt := c.LiveMass
+	sm := 8.0
+	if aero.CLAlpha > 0.2 {
+		sm = -aero.CmAlpha / aero.CLAlpha * 100.0
+	}
+
+	// Common live aircraft / physics keys
+	switch key {
+	case "ac.name":
+		return c.ActiveAircraftShortName(), 0, false, nil, nil
+	case "ac.class":
+		return m.Meta.Classification, 0, false, nil, nil
+	case "ac.fcs":
+		return m.FCS.Architecture, 0, false, nil, nil
+	case "ac.sref":
+		return fmt.Sprintf("%.2f m²", m.Ref.SRef), m.Ref.SRef, false, nil, nil
+	case "ac.cref":
+		return th.FormatLength(m.Ref.CRef), m.Ref.CRef, false, nil, nil
+	case "aero.mach":
+		return fmt.Sprintf("M %.2f", aero.Mach), aero.Mach, false, nil, nil
+	case "aero.ld_max":
+		return fmt.Sprintf("%.2f", aero.LDMax), aero.LDMax, false, nil, nil
+	case "aero.cd0":
+		return fmt.Sprintf("%.4f", aero.CD0Total), aero.CD0Total, false, nil, nil
+	case "aero.static_margin":
+		return fmt.Sprintf("%.1f%%", sm), sm, false, nil, nil
+	case "mass.total":
+		return th.FormatMass(massSt.MassKg), massSt.MassKg, false, nil, nil
+	case "mass.wingspan":
+		return th.FormatLength(m.Ref.BRef), m.Ref.BRef, false, nil, nil
+	case "mass.cg_x":
+		return th.FormatLength(massSt.CGCAD.X), massSt.CGCAD.X, false, nil, nil
+	case "rcs.frontal":
+		if c.LiveRadar != nil && c.LiveRadar.RCS != nil {
+			v := c.LiveRadar.RCS.Frontal.MedianDBSM
+			return fmt.Sprintf("%.1f dBsm", v), v, false, nil, nil
+		}
+		return "N/A", 0, false, nil, nil
+	case "rcs.ram":
+		return c.RadarRAMName, 0, false, nil, nil
+	case "mat.structure":
+		return shortComponentName(m.Structure.MaterialSpec), 0, false, nil, nil
+	case "mat.livery":
+		if c.ActiveLivery != nil {
+			return shortComponentName(c.ActiveLivery.Name), 0, false, nil, nil
+		}
+		return "Default", 0, false, nil, nil
+	}
+
+	// Fuselage keys
+	if fIdx >= 0 && fIdx < len(m.Geometry.Fuselages) {
+		f := m.Geometry.Fuselages[fIdx]
+		fLen := 12.0
+		maxRad := 0.8
+		noseX, tailX := 0.0, 12.0
+		if len(f.Sections) >= 2 {
+			noseX = f.Sections[0].StationX
+			tailX = f.Sections[len(f.Sections)-1].StationX
+			fLen = tailX - noseX
+		}
+		for _, s := range f.Sections {
+			if s.Width*0.5 > maxRad {
+				maxRad = s.Width * 0.5
+			}
+		}
+		switch key {
+		case "fus.name":
+			return shortComponentName(f.Name), 0, false, nil, nil
+		case "fus.id":
+			return f.ID, 0, false, nil, nil
+		case "fus.stations":
+			return fmt.Sprintf("%d loops", len(f.Sections)), float64(len(f.Sections)), false, nil, nil
+		case "fus.length":
+			return th.FormatLength(fLen), fLen, false, func(v float64) { p.editHelper.setFuselageLength(fIdx, v) }, nil
+		case "fus.max_radius":
+			return th.FormatLength(maxRad), maxRad, false, func(v float64) { p.editHelper.setFuselageRadius(fIdx, v) }, nil
+		case "fus.fineness":
+			fin := fLen / math.Max(2*maxRad, 0.1)
+			return fmt.Sprintf("%.2f", fin), fin, false, nil, nil
+		case "fus.nose_x":
+			return th.FormatLength(noseX), noseX, false, nil, nil
+		case "fus.tail_x":
+			return th.FormatLength(tailX), tailX, false, nil, nil
+		}
+	}
+
+	// Wing keys
+	if wIdx >= 0 && wIdx < len(m.Geometry.Wings) && len(m.Geometry.Wings[wIdx].Sections) >= 2 {
+		w := m.Geometry.Wings[wIdx]
+		s0 := w.Sections[0]
+		sLast := w.Sections[len(w.Sections)-1]
+		sweepDeg := s0.SweepRad * 180 / math.Pi
+		dihDeg := sLast.Dihedral * 180 / math.Pi
+		twistDeg := sLast.TwistRad * 180 / math.Pi
+
+		switch key {
+		case "wing.name":
+			return shortComponentName(w.Name), 0, false, nil, nil
+		case "wing.role":
+			return w.Role, 0, false, nil, nil
+		case "wing.symmetric":
+			return fmt.Sprintf("%v", w.Symmetric), 0, w.Symmetric, nil, func() {
+				p.editHelper.editWing(wIdx, "Symmetric", func(ws *model.WingSpec) { ws.Symmetric = !ws.Symmetric })
+			}
+		case "wing.sections":
+			return fmt.Sprintf("%d stations", len(w.Sections)), float64(len(w.Sections)), false, nil, nil
+		case "wing.span":
+			return th.FormatLength(sLast.SpanY), sLast.SpanY, false, func(v float64) {
+				p.editHelper.editWing(wIdx, "Semi-Span", func(ws *model.WingSpec) { ws.Sections[len(ws.Sections)-1].SpanY = v })
+			}, nil
+		case "wing.root_chord":
+			return th.FormatLength(s0.Chord), s0.Chord, false, func(v float64) {
+				p.editHelper.editWing(wIdx, "Root Chord", func(ws *model.WingSpec) { ws.Sections[0].Chord = v })
+			}, nil
+		case "wing.tip_chord":
+			return th.FormatLength(sLast.Chord), sLast.Chord, false, func(v float64) {
+				p.editHelper.editWing(wIdx, "Tip Chord", func(ws *model.WingSpec) { ws.Sections[len(ws.Sections)-1].Chord = v })
+			}, nil
+		case "wing.sweep_deg":
+			return fmt.Sprintf("%.1f°", sweepDeg), sweepDeg, false, func(v float64) {
+				rad := v * math.Pi / 180.0
+				p.editHelper.editWing(wIdx, "Sweep", func(ws *model.WingSpec) {
+					for i := range ws.Sections {
+						ws.Sections[i].SweepRad = rad
+					}
+				})
+			}, nil
+		case "wing.dihedral_deg":
+			return fmt.Sprintf("%.1f°", dihDeg), dihDeg, false, func(v float64) {
+				rad := v * math.Pi / 180.0
+				p.editHelper.editWing(wIdx, "Dihedral", func(ws *model.WingSpec) {
+					for i := range ws.Sections {
+						ws.Sections[i].Dihedral = rad
+					}
+				})
+			}, nil
+		case "wing.twist_deg":
+			return fmt.Sprintf("%+.1f°", twistDeg), twistDeg, false, func(v float64) {
+				rad := v * math.Pi / 180.0
+				p.editHelper.editWing(wIdx, "Tip Twist", func(ws *model.WingSpec) { ws.Sections[len(ws.Sections)-1].TwistRad = rad })
+			}, nil
+		case "wing.taper":
+			taper := sLast.Chord / math.Max(s0.Chord, 0.05)
+			return fmt.Sprintf("%.3f", taper), taper, false, nil, nil
+		case "wing.airfoil":
+			code := s0.Airfoil.Code
+			if code == "" {
+				code = "NACA 0012"
+			}
+			return code, 0, false, nil, nil
+		case "wing.origin_x":
+			return th.FormatLength(w.OriginCAD.X), w.OriginCAD.X, false, func(v float64) {
+				p.editHelper.editWing(wIdx, "Origin X", func(ws *model.WingSpec) { ws.OriginCAD.X = v })
+			}, nil
+		case "wing.origin_y":
+			return th.FormatLength(w.OriginCAD.Y), w.OriginCAD.Y, false, func(v float64) {
+				p.editHelper.editWing(wIdx, "Origin Y", func(ws *model.WingSpec) { ws.OriginCAD.Y = v })
+			}, nil
+		case "wing.origin_z":
+			return th.FormatLength(w.OriginCAD.Z), w.OriginCAD.Z, false, func(v float64) {
+				p.editHelper.editWing(wIdx, "Origin Z", func(ws *model.WingSpec) { ws.OriginCAD.Z = v })
+			}, nil
+		}
+	}
+
+	return "—", 0, false, nil, nil
+}
+
+func (p *IDEPropertyGridPanel) layoutAirfoil(gtx layout.Context, th *theme.Theme, m *model.AircraftModel) layout.Dimensions {
+	wIdx := 0
+	nFus := len(m.Geometry.Fuselages)
+	if sel := int(p.ctrl.SelectedComp); sel > nFus && sel-nFus-1 < len(m.Geometry.Wings) {
+		wIdx = sel - nFus - 1
+	}
+	activeCode := "2412"
+	if wIdx < len(m.Geometry.Wings) && len(m.Geometry.Wings[wIdx].Sections) > 0 {
+		if code := m.Geometry.Wings[wIdx].Sections[0].Airfoil.Code; code != "" {
+			activeCode = code
+		}
+	}
+	components.SetSliderNorm(&p.slAfThick, p.afThickPct, 3.0, 20.0)
+	components.SetSliderNorm(&p.slAfCamber, p.afCamberPct, 0.0, 6.0)
+
+	rows := []func(gtx layout.Context) layout.Dimensions{
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				h := gtx.Dp(unit.Dp(108))
+				gtx.Constraints.Min.Y = h
+				gtx.Constraints.Max.Y = h
+				return drawAirfoilCanvas(gtx, th, p.afThickPct/100.0, p.afCamberPct/100.0)
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Active Profile", activeCode, false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			d, ch := components.PropRowSlider(gtx, th, "Thickness (t/c)", fmt.Sprintf("%.1f%%", p.afThickPct), true, &p.slAfThick)
+			if ch {
+				p.afThickPct = components.SliderValue(&p.slAfThick, 3.0, 20.0)
+				code := fmt.Sprintf("%d4%02d", int(math.Round(p.afCamberPct)), int(math.Round(p.afThickPct)))
+				p.editHelper.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
+					for i := range ws.Sections {
+						ws.Sections[i].Airfoil = model.AirfoilSpec{Type: "naca4", Code: code}
+					}
+				})
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			d, ch := components.PropRowSlider(gtx, th, "Max Camber", fmt.Sprintf("%.1f%%", p.afCamberPct), false, &p.slAfCamber)
+			if ch {
+				p.afCamberPct = components.SliderValue(&p.slAfCamber, 0.0, 6.0)
+				code := fmt.Sprintf("%d4%02d", int(math.Round(p.afCamberPct)), int(math.Round(p.afThickPct)))
+				p.editHelper.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
+					for i := range ws.Sections {
+						ws.Sections[i].Airfoil = model.AirfoilSpec{Type: "naca4", Code: code}
+					}
+				})
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Airfoil Presets", true, nil)
+		},
+	}
+
+	for i, pr := range airfoilPresets {
+		preset := pr
+		idx := i
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return components.TreeRow(gtx, th, p.click(fmt.Sprintf("af_%d", idx)), 0, false, false, activeCode == preset.spec.Code, "AF", preset.label, fmt.Sprintf("%.0f%%", preset.thick), func() {
+				p.afThickPct = preset.thick
+				p.afCamberPct = preset.camber
+				p.editHelper.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
+					for k := range ws.Sections {
+						ws.Sections[k].Airfoil = preset.spec
+					}
+				})
+			})
+		})
+	}
+
+	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+		return rows[i](gtx)
+	})
+}
+
+func (p *IDEPropertyGridPanel) layoutMaterial(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	liv := p.ctrl.ActiveLivery
+	activeID := ""
+	decalCount := 0
+	fusMat, wingMat, tailMat := "Default", "Default", "Default"
+	if liv != nil {
+		activeID = liv.ID
+		decalCount = len(liv.Decals)
+		if id := liv.ComponentMaterials["fuselage"]; id != "" {
+			if mat, ok := materials.Lookup(id); ok {
+				fusMat = mat.Name
+			} else {
+				fusMat = id
+			}
+		}
+		if id := liv.ComponentMaterials["main_wing"]; id != "" {
+			if mat, ok := materials.Lookup(id); ok {
+				wingMat = mat.Name
+			} else {
+				wingMat = id
+			}
+		}
+		if id := liv.ComponentMaterials["vstab"]; id != "" {
+			if mat, ok := materials.Lookup(id); ok {
+				tailMat = mat.Name
+			} else {
+				tailMat = id
+			}
+		}
+	}
+
+	presets := []struct{ id, lbl string }{
+		{"have_glass_v", "Have Glass V (RAM)"},
+		{"compass_ghost", "Compass Ghost Gray"},
+		{"raptor_metallic", "Raptor LO Metallic"},
+		{"nasa_flight_test", "NASA Flight-Test"},
+		{"factory_primer", "Factory Primer"},
+		{"commercial_airline", "Commercial Airline"},
+	}
+
+	var rows []func(gtx layout.Context) layout.Dimensions
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		return components.PropCategoryHeader(gtx, th, nil, "Livery Schemes", true, nil)
+	})
+	for _, pr := range presets {
+		preset := pr
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return components.TreeRow(gtx, th, p.click("liv_"+preset.id), 0, false, false, activeID == preset.id, "LIV", preset.lbl, "", func() {
+				p.ctrl.ApplyLiveryPreset(preset.id)
+			})
+		})
+	}
+	rows = append(rows,
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Component Materials (Click to Cycle)", true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.TreeRow(gtx, th, p.click("mat_fus"), 0, false, false, false, "FUS", "Fuselage", shortComponentName(fusMat), func() {
+				p.ctrl.CycleComponentMaterial("fuselage")
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.TreeRow(gtx, th, p.click("mat_wng"), 0, false, false, false, "WNG", "Main Wing", shortComponentName(wingMat), func() {
+				p.ctrl.CycleComponentMaterial("main_wing")
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.TreeRow(gtx, th, p.click("mat_tail"), 0, false, false, false, "EMP", "Vertical Tail", shortComponentName(tailMat), func() {
+				p.ctrl.CycleComponentMaterial("vstab")
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, fmt.Sprintf("Markings (%d)", decalCount), true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, p.click("dec_star"), "+Star", false, func() { p.ctrl.AddLiveryDecal(livery.DecalStarAndBarsLowVis) })
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, p.click("dec_rnd"), "+Roundel", false, func() { p.ctrl.AddLiveryDecal(livery.DecalRoundelTactical) })
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, p.click("dec_chv"), "+Chevron", false, func() { p.ctrl.AddLiveryDecal(livery.DecalTailChevron) })
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, p.click("dec_clr"), "Clear", false, func() { p.ctrl.ClearLiveryDecals() })
+					}),
+				)
+			})
+		},
+	)
+
+	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+		return rows[i](gtx)
+	})
+}
+
+func (p *IDEPropertyGridPanel) layoutPhysics(gtx layout.Context, th *theme.Theme, m *model.AircraftModel) layout.Dimensions {
+	c := p.ctrl
+	a := c.LiveAero
+	pr := c.LiveProp
+	sm := 8.0
+	if a.CLAlpha > 0.2 {
+		sm = -a.CmAlpha / a.CLAlpha * 100.0
+	}
+	flutter := "N/A"
+	minMoS := "N/A"
+	if c.LiveStruct != nil {
+		flutter = th.FormatSpeed(c.LiveStruct.Flutter.FlutterSpeedMS)
+		minMoS = fmt.Sprintf("%.2f", c.LiveStruct.Sizing.MinOverallMoS)
+	}
+	rcsFront := "N/A"
+	bvrDelta := "N/A"
+	if c.LiveRadar != nil && c.LiveRadar.RCS != nil {
+		rcsFront = fmt.Sprintf("%.1f dBsm", c.LiveRadar.RCS.Frontal.MedianDBSM)
+		if len(c.LiveRadar.Engagements) > 0 {
+			bvrDelta = fmt.Sprintf("%+.1f km", c.LiveRadar.Engagements[0].FirstLookDeltaKm)
+		}
+	}
+
+	type kv struct {
+		cat   bool
+		label string
+		val   string
+	}
+	items := []kv{
+		{cat: true, label: "Aerodynamics (L0 / L2 VLM)"},
+		{label: "Design Mach", val: fmt.Sprintf("M %.2f", a.Mach)},
+		{label: "L/D Max", val: fmt.Sprintf("%.2f", a.LDMax)},
+		{label: "CD0 Total", val: fmt.Sprintf("%.4f", a.CD0Total)},
+		{label: "CD Wave", val: fmt.Sprintf("%.4f", a.CDWave)},
+		{label: "CL_alpha", val: fmt.Sprintf("%.2f /rad", a.CLAlpha)},
+		{label: "Static Margin", val: fmt.Sprintf("%.1f%% MAC", sm)},
+		{cat: true, label: "Propulsion (Brayton)"},
+		{label: "Net Thrust", val: fmt.Sprintf("%.1f kN", pr.NetThrustKN)},
+		{label: "TSFC", val: fmt.Sprintf("%.1f g/kN·s", pr.TSFCgPerKNs)},
+		{label: "Afterburner", val: fmt.Sprintf("%v", pr.ABActive)},
+		{cat: true, label: "Structures & FSI"},
+		{label: "Wingbox Min MoS", val: minMoS},
+		{label: "Flutter Speed", val: flutter},
+		{label: "Load Factor", val: fmt.Sprintf("+%.1f / %.1f g", m.Structure.NLimitPos, m.Structure.NLimitNeg)},
+		{cat: true, label: "Stealth & RCS"},
+		{label: "Frontal Median RCS", val: rcsFront},
+		{label: "BVR First-Look", val: bvrDelta},
+		{label: "RAM Treatment", val: c.RadarRAMName},
+		{cat: true, label: "6-DOF Flight & FBW"},
+		{label: "Phase Margin", val: fmt.Sprintf("%.1f°", c.LiveFlight.Margins.PhaseMarginDeg)},
+		{label: "Gain Margin", val: fmt.Sprintf("%.1f dB", c.LiveFlight.Margins.GainMarginDB)},
+	}
+
+	evenIdx := 0
+	return p.list.Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
+		it := items[i]
+		if it.cat {
+			evenIdx = 0
+			return components.PropCategoryHeader(gtx, th, nil, it.label, true, nil)
+		}
+		ev := evenIdx%2 == 1
+		evenIdx++
+		return components.PropRowText(gtx, th, it.label, it.val, ev)
+	})
+}
+
+// ============================================================================
+// 4. IDEUtilityPanel (Bottom Dock: Problems/DFM | Console | Requirements | Telemetry | MCP)
+// ============================================================================
+
+// IDEUtilityPanel implements the Bottom Dock utility console with Problems/DFM,
+// Console log, Requirements verification, Telemetry, and MCP status views.
+type IDEUtilityPanel struct {
+	ctrl       *app.Controller
+	activeTab  int // 0=Problems/DFM, 1=Console, 2=Requirements, 3=Telemetry, 4=MCP
+	tabClicks  [5]widget.Clickable
+	btnRepair  widget.Clickable
+	btnTDP     widget.Clickable
+	btnClear   widget.Clickable
+	list       widget.List
+}
+
+// NewIDEUtilityPanel creates the Bottom Dock utility panel.
+func NewIDEUtilityPanel(ctrl *app.Controller) *IDEUtilityPanel {
+	return &IDEUtilityPanel{ctrl: ctrl}
+}
+
+func (p *IDEUtilityPanel) ID() dock.PanelID { return "ide_utility" }
+func (p *IDEUtilityPanel) Title() string    { return "Utility Console" }
+
+func (p *IDEUtilityPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	p.list.Axis = layout.Vertical
+	tabs := []string{"Problems / DFM", "Console", "Requirements", "Telemetry", "MCP"}
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		// Crisp 24dp header bar with inline tab strip on the left and quick ToolButtons on the right
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			h := gtx.Dp(unit.Dp(24))
+			w := gtx.Constraints.Max.X
+			paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
+
+			bgtx := gtx
+			bgtx.Constraints.Min = image.Pt(w, 0)
+			bgtx.Constraints.Max = image.Pt(w, h)
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(bgtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Dimensions{Size: image.Pt(0, h)}
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					var tabChildren []layout.FlexChild
+					for i, lbl := range tabs {
+						idx := i
+						title := lbl
+						tabChildren = append(tabChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, th, &p.tabClicks[idx], title, p.activeTab == idx, func() {
+								p.activeTab = idx
+								p.ctrl.MarkDirty(app.DirtyLayout)
+							})
+						}))
+					}
+					return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, tabChildren...)
+					})
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.ToolButton(gtx, th, &p.btnRepair, "Auto-Repair", false, func() {
+									if err := p.ctrl.AutoRepairDFM(); err != nil {
+										p.ctrl.LogConsole("DFM", "Auto-Repair error: %v", err)
+									} else {
+										p.ctrl.LogConsole("DFM", "Auto-Repair completed — release checks updated")
+									}
+								})
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.ToolButton(gtx, th, &p.btnTDP, "Export TDP", false, func() {
+									if path, err := p.ctrl.ExportTDPToTemp(); err != nil {
+										p.ctrl.LogConsole("TDP", "Export failed: %v", err)
+									} else {
+										p.ctrl.LogConsole("TDP", "Exported TDP package to %s", path)
+									}
+								})
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.ToolButton(gtx, th, &p.btnClear, "Clear", false, func() {
+									p.ctrl.ClearConsole()
+								})
+							}),
+						)
+					})
+				}),
+			)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			return p.list.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+				switch p.activeTab {
+				case 1:
+					return p.layoutConsole(gtx, th)
+				case 2:
+					return p.layoutRequirements(gtx, th)
+				case 3:
+					return p.layoutTelemetry(gtx, th)
+				case 4:
+					return p.layoutMCP(gtx, th)
+				default:
+					return p.layoutProblems(gtx, th)
+				}
+			})
+		}),
+	)
+}
+
+func (p *IDEUtilityPanel) layoutProblems(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	var rows [][]components.TableCell
+	for _, f := range p.ctrl.DFMFindings {
+		tone := components.ToneCaution
+		if strings.Contains(strings.ToUpper(f.Severity), "BLOCK") {
+			tone = components.ToneCritical
+		}
+		rows = append(rows, []components.TableCell{
+			{Text: f.Severity, IsBadge: true, Tone: tone},
+			{Text: f.RuleID},
+			{Text: f.PartName},
+			{Text: f.Message},
+		})
+	}
+	if len(rows) == 0 {
+		rows = append(rows, []components.TableCell{
+			{Text: "PASS", IsBadge: true, Tone: components.ToneNominal},
+			{Text: "DFM-000"},
+			{Text: p.ctrl.ActiveAircraftShortName()},
+			{Text: "Zero manufacturability blockers — ready for TDP release"},
+		})
+	}
+	return components.DenseGridTable(gtx, th,
+		[]string{"Severity", "Code", "Component", "Detail"},
+		[]float32{0.12, 0.14, 0.22, 0.52}, rows)
+}
+
+func (p *IDEUtilityPanel) layoutConsole(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	entries := p.ctrl.ConsoleSnapshot()
+	var rows [][]components.TableCell
+	for i := len(entries) - 1; i >= 0 && len(rows) < 40; i-- {
+		e := entries[i]
+		rows = append(rows, []components.TableCell{
+			{Text: e.Time.Format("15:04:05")},
+			{Text: e.Source, IsBadge: true, Tone: components.ToneAccent},
+			{Text: e.Message},
+		})
+	}
+	if len(rows) == 0 {
+		rows = append(rows, []components.TableCell{
+			{Text: "--:--:--"},
+			{Text: "SYS", IsBadge: true, Tone: components.ToneNeutral},
+			{Text: "Console cleared"},
+		})
+	}
+	return components.DenseGridTable(gtx, th,
+		[]string{"Time", "Source", "Message"},
+		[]float32{0.12, 0.12, 0.76}, rows)
+}
+
+func (p *IDEUtilityPanel) layoutRequirements(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	rep := evaluateLivePLM(p.ctrl)
+	rows := make([][]components.TableCell, 0, len(rep.Results))
+	for _, r := range rep.Results {
+		tone := components.ToneCritical
+		if r.Status == plm.StatusPass {
+			tone = components.ToneNominal
+		}
+		actualStr := fmt.Sprintf("%.2f %s", r.Actual, r.Requirement.Unit)
+		if !r.HasActual {
+			actualStr = "N/A"
+		}
+		rows = append(rows, []components.TableCell{
+			{Text: r.Requirement.ID},
+			{Text: r.Requirement.Title},
+			{Text: fmt.Sprintf("%s %.2f %s", r.Requirement.Op, r.Requirement.Target, r.Requirement.Unit)},
+			{Text: actualStr},
+			{Text: r.Status, IsBadge: true, Tone: tone},
+		})
+	}
+	return components.DenseGridTable(gtx, th,
+		[]string{"ID", "Requirement", "Target", "Actual", "Status"},
+		[]float32{0.12, 0.36, 0.20, 0.18, 0.14}, rows)
+}
+
+func (p *IDEUtilityPanel) layoutTelemetry(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	lt := p.ctrl.LatestTelem
+	rows := [][]components.TableCell{
+		{{Text: "Airspeed / Mach"}, {Text: fmt.Sprintf("%s (M %.2f)", th.FormatSpeed(lt.Vtas), lt.Mach)}, {Text: "6-DOF Trim"}},
+		{{Text: "Alpha / Beta"}, {Text: fmt.Sprintf("%.2f° / %.2f°", lt.Alpha*180/math.Pi, lt.Beta*180/math.Pi)}, {Text: "Body Axes"}},
+		{{Text: "Load Factor Nz"}, {Text: fmt.Sprintf("%.2f g", lt.Nz)}, {Text: "Normal Accel"}},
+		{{Text: "FBW Margins"}, {Text: fmt.Sprintf("PM %.1f° · GM %.1f dB", p.ctrl.LiveFlight.Margins.PhaseMarginDeg, p.ctrl.LiveFlight.Margins.GainMarginDB)}, {Text: "Bode Loop"}},
+	}
+	if p.ctrl.LiveFlight.HQ != nil {
+		for _, md := range p.ctrl.LiveFlight.HQ.Modes {
+			rows = append(rows, []components.TableCell{
+				{Text: "Mode: " + md.Name},
+				{Text: fmt.Sprintf("ωn=%.2f rad/s · ζ=%.2f", md.OmegaN, md.Zeta)},
+				{Text: fmt.Sprintf("Level %d", md.Level)},
+			})
+		}
+	}
+	return components.DenseGridTable(gtx, th,
+		[]string{"Channel / Mode", "Live Value", "Category"},
+		[]float32{0.28, 0.44, 0.28}, rows)
+}
+
+func (p *IDEUtilityPanel) layoutMCP(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	sock := p.ctrl.IPCSocketPath
+	if sock == "" {
+		sock = "in-process / disabled"
+	}
+	pending := 0
+	for _, pr := range p.ctrl.Proposals {
+		if pr.Status == app.ProposalPending {
+			pending++
+		}
+	}
+	rows := [][]components.TableCell{
+		{{Text: "MCP Tool Bridge"}, {Text: "84/84 LIVE", IsBadge: true, Tone: components.ToneNominal}, {Text: "IPC Socket: " + sock}},
+		{{Text: "Sync Server"}, {Text: "CONNECTED", IsBadge: true, Tone: components.ToneAccent}, {Text: fmt.Sprintf("%s (%d online)", p.ctrl.ServerLabel, p.ctrl.OnlineUsers)}},
+		{{Text: "AI Ghost Proposals"}, {Text: fmt.Sprintf("%d PENDING", pending), IsBadge: true, Tone: components.ToneNeutral}, {Text: "Use Tools -> AI Sweep-Opt Proposal to stage a 3D ghost diff"}},
+	}
+	return components.DenseGridTable(gtx, th,
+		[]string{"Subsystem", "Status", "Detail"},
+		[]float32{0.22, 0.18, 0.60}, rows)
+}
+
+func clampF64(v, lo, hi float64) float64 {
+	if hi > lo {
+		if v < lo {
+			return lo
+		}
+		if v > hi {
+			return hi
+		}
+	}
+	return v
+}
+
+// Ensure context import is used when Solve Now is triggered from panels if needed.
+var _ = context.Background

@@ -278,6 +278,12 @@ type Controller struct {
 	CompactModel   bool // Auto-enabled when window width < 1240dp (2-column Flyout layout)
 	HideSidePanels bool // Optional user toggle to expand 3D viewport to 100% canvas
 
+	// Desktop IDE 4-zone dock visibility & active center document tab
+	ShowLeftDock   bool
+	ShowBottomDock bool
+	ShowRightDock  bool
+	ActiveDocTab   int
+
 	// Live Moving-Part deflection state (wired directly to pkg/kinematics)
 	LiveRig         *kinematics.RigState
 	LiveKinDeltas   kinematics.PhysicsDeltas
@@ -333,8 +339,12 @@ func NewController(onInvalidate func()) (*Controller, error) {
 		ActiveLivery:    defaultLiveryForRef("ref3_f16", initial),
 		LiveRig:         kinematics.DefaultRigForModel(initial),
 		ActiveGizmoAxis: -1,
+		ShowLeftDock:    true,
+		ShowBottomDock:  true,
+		ShowRightDock:   true,
 		onInvalidate:    onInvalidate,
 	}
+	c.LogConsole("SYS", "AeroSym IDE initialized (%s)", initial.Meta.Name)
 	c.InitEvoDefaults()
 	c.RefreshLivePhysics(context.Background())
 	c.Camera.FitBBox(c.Scene().Primary.BBox)
@@ -648,6 +658,131 @@ func (c *Controller) FocusPoint(pt math3d.Vec3) {
 	c.Camera.Target = pt
 	c.Camera.Distance = 4.5
 	c.MarkDirty(DirtyCamera)
+}
+
+// LogConsole appends a timestamped line to the IDE console ring buffer (max 200 entries).
+func (c *Controller) LogConsole(source, format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	c.mu.Lock()
+	c.Activity = append(c.Activity, ActivityEntry{
+		Time:    time.Now(),
+		Source:  source,
+		Message: msg,
+	})
+	if len(c.Activity) > 200 {
+		c.Activity = c.Activity[len(c.Activity)-200:]
+	}
+	c.mu.Unlock()
+	c.MarkDirty(DirtyLayout)
+}
+
+// ClearConsole clears all lines from the IDE console ring buffer.
+func (c *Controller) ClearConsole() {
+	c.mu.Lock()
+	c.Activity = nil
+	c.mu.Unlock()
+	c.MarkDirty(DirtyLayout)
+}
+
+// ConsoleSnapshot returns a thread-safe copy of the IDE console ring buffer.
+func (c *Controller) ConsoleSnapshot() []ActivityEntry {
+	c.mu.RLock()
+	out := append([]ActivityEntry(nil), c.Activity...)
+	c.mu.RUnlock()
+	return out
+}
+
+// SelectedComponentLabel returns a concise label for the currently selected 3D component.
+func (c *Controller) SelectedComponentLabel() string {
+	m := c.Store.Snapshot()
+	sel := int(c.SelectedComp)
+	if sel <= 0 {
+		return "Aircraft: " + c.ActiveAircraftShortName()
+	}
+	nFus := len(m.Geometry.Fuselages)
+	if sel <= nFus {
+		return "Fuselage: " + m.Geometry.Fuselages[sel-1].Name
+	}
+	wIdx := sel - nFus - 1
+	if wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
+		return "Wing: " + m.Geometry.Wings[wIdx].Name
+	}
+	return "Aircraft: " + c.ActiveAircraftShortName()
+}
+
+// AddWingPrimitive appends a new wing/tail/canard primitive with full undo support.
+func (c *Controller) AddWingPrimitive(role, name string, span, cRoot, cTip, sweepRad, dihedralRad float64, sym bool, orig math3d.Vec3) {
+	cur := c.Store.Snapshot()
+	idx := len(cur.Geometry.Wings) + 1
+	newWing := model.WingSpec{
+		ID:        fmt.Sprintf("%s-%d", role, idx),
+		Name:      fmt.Sprintf("%s %d", name, idx),
+		Role:      role,
+		Symmetric: sym,
+		OriginCAD: orig,
+		Sections: []model.WingSection{
+			{SpanY: 0.0, Chord: cRoot, SweepRad: sweepRad, Dihedral: dihedralRad, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0012"}},
+			{SpanY: span, Chord: cTip, SweepRad: sweepRad, Dihedral: dihedralRad, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0012"}},
+		},
+	}
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("add-wing-%d", idx),
+		Desc:  "Add " + newWing.Name,
+		Paths: []string{"geometry.wings"},
+		DoFn: func(m *model.AircraftModel) error {
+			m.Geometry.Wings = append(m.Geometry.Wings, newWing)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if len(m.Geometry.Wings) > 0 {
+				m.Geometry.Wings = m.Geometry.Wings[:len(m.Geometry.Wings)-1]
+			}
+			return nil
+		},
+	}
+	if err := c.CommitEditInteractive(cmd); err == nil {
+		m := c.Store.Snapshot()
+		c.SelectedComp = uint32(len(m.Geometry.Fuselages) + len(m.Geometry.Wings))
+		c.RebuildScene()
+		c.LogConsole("CAD", "Added %s (%s)", newWing.Name, role)
+	}
+}
+
+// AddFuselagePrimitive appends a new fuselage pod primitive with full undo support.
+func (c *Controller) AddFuselagePrimitive() {
+	cur := c.Store.Snapshot()
+	idx := len(cur.Geometry.Fuselages) + 1
+	newFus := model.FuselageSpec{
+		ID:   fmt.Sprintf("pod-%d", idx),
+		Name: fmt.Sprintf("Body %d", idx),
+		Sections: []model.FuselageSection{
+			{StationX: 4.0, Width: 0.06, Height: 0.06, CenterZ: -0.65, Shape: "point"},
+			{StationX: 5.2, Width: 0.55, Height: 0.55, CenterZ: -0.65, Shape: "ellipse"},
+			{StationX: 8.5, Width: 0.55, Height: 0.55, CenterZ: -0.65, Shape: "ellipse"},
+			{StationX: 10.0, Width: 0.06, Height: 0.06, CenterZ: -0.65, Shape: "point"},
+		},
+	}
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("add-fus-%d", idx),
+		Desc:  "Add " + newFus.Name,
+		Paths: []string{"geometry.fuselages"},
+		DoFn: func(m *model.AircraftModel) error {
+			m.Geometry.Fuselages = append(m.Geometry.Fuselages, newFus)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if len(m.Geometry.Fuselages) > 0 {
+				m.Geometry.Fuselages = m.Geometry.Fuselages[:len(m.Geometry.Fuselages)-1]
+			}
+			return nil
+		},
+	}
+	if err := c.CommitEditInteractive(cmd); err == nil {
+		m := c.Store.Snapshot()
+		c.SelectedComp = uint32(len(m.Geometry.Fuselages))
+		c.RebuildScene()
+		c.LogConsole("CAD", "Added %s", newFus.Name)
+	}
 }
 
 func defaultDemoAircraft() *model.AircraftModel {
