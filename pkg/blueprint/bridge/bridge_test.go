@@ -9,6 +9,7 @@ import (
 
 	"github.com/cinderflaer/aerosym/pkg/blueprint/standards"
 	"github.com/cinderflaer/aerosym/pkg/model"
+	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
 	"github.com/cinderflaer/aerosym/pkg/refdata"
 )
 
@@ -21,13 +22,19 @@ func TestExportModelTDP_Ref1C172_And_Ref3F16_CoupledE2E(t *testing.T) {
 	if err != nil {
 		t.Fatalf("refdata.Ref3F16: %v", err)
 	}
+	stealth, err := radarbridge.Build5thGenStealthFighter()
+	if err != nil {
+		t.Fatalf("radarbridge.Build5thGenStealthFighter: %v", err)
+	}
 
 	models := []struct {
-		name string
-		m    *model.AircraftModel
+		name        string
+		m           *model.AircraftModel
+		expectLOBOM bool
 	}{
-		{"Ref1C172", c172},
-		{"Ref3F16", f16},
+		{"Ref1C172", c172, false},
+		{"Ref3F16", f16, true},
+		{"Stealth5thGen", stealth, true},
 	}
 
 	for _, tc := range models {
@@ -101,6 +108,26 @@ func TestExportModelTDP_Ref1C172_And_Ref3F16_CoupledE2E(t *testing.T) {
 			if !foundSTEP || !foundPDF || !foundDXF || !foundQIF || !foundDFM {
 				t.Fatalf("%s TDP missing core artifacts: step=%v pdf=%v dxf=%v qif=%v dfm=%v",
 					tc.name, foundSTEP, foundPDF, foundDXF, foundQIF, foundDFM)
+			}
+
+			// 5. Verify military fighter LO/RF BOM line items (Radome, RAM, AESA bulkhead).
+			hasRadome, hasRAM, hasAESA := false, false, false
+			for _, it := range res1.Package.BOM.Items {
+				if strings.Contains(it.Description, "RADOME") {
+					hasRadome = true
+				}
+				if strings.Contains(it.Description, "RAM COATING") {
+					hasRAM = true
+				}
+				if strings.Contains(it.Description, "AESA RADAR BULKHEAD") {
+					hasAESA = true
+				}
+			}
+			if tc.expectLOBOM && (!hasRadome || !hasRAM || !hasAESA) {
+				t.Errorf("%s expected military LO/RF BOM items (radome=%v ram=%v aesa=%v)", tc.name, hasRadome, hasRAM, hasAESA)
+			}
+			if !tc.expectLOBOM && (hasRadome || hasRAM || hasAESA) {
+				t.Errorf("%s civil model should not include military LO/RF BOM items", tc.name)
 			}
 		})
 	}

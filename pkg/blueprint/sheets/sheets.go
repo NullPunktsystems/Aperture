@@ -369,6 +369,14 @@ func buildSet5CompositePlyBook(m *model.AircraftModel, cfg Config, tb standards.
 			fmt.Sprintf("CURE %-15s | T=%.0f C | RAMP=%.1f C/MIN | DWELL=%.0f MIN | P=%.0f KPA", st.StepName, st.TargetTempC, st.RampRateCMin, st.DwellMin, st.AutoclaveKPa))
 		rowY -= 6.5
 	}
+	if isMilitaryFighterModel(m) {
+		rowY -= 8.0
+		occ.PlaceTextCollisionFree(doc, standards.LayerPlyBoundary, math3d.Vec2{X: x0 + 15, Y: rowY}, 2.3, vector.AlignLeft,
+			"RADOME EM TRANSPARENCY: QUARTZ-CYANATE ESTER A-SANDWICH (EPS_R=3.8, TAN_D=0.004) >= 92% X-BAND ONE-WAY")
+		rowY -= 6.5
+		occ.PlaceTextCollisionFree(doc, standards.LayerPlyBoundary, math3d.Vec2{X: x0 + 15, Y: rowY}, 2.3, vector.AlignLeft,
+			"RAM COATING ZONES: LE/CHINE/INLET 1.8MM MAGNETIC FERRITE RAM (3.6 KG/M2); SAWTOOTH SEAM GAP <= 0.15MM")
+	}
 	return doc
 }
 
@@ -394,6 +402,11 @@ func buildSet6KinematicsICD(m *model.AircraftModel, cfg Config, tb standards.Tit
 	}
 	if len(m.Geometry.Stores) > 0 {
 		occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: x0 + 15, Y: rowY - 6}, 2.4, vector.AlignLeft, "HARDPOINT LUG ICD: MIL-STD-8591 14-INCH / 30-INCH SUSPENSION LUGS & SWAYBRACE PADS")
+		rowY -= 12
+	}
+	if isMilitaryFighterModel(m) {
+		occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: x0 + 15, Y: rowY - 6}, 2.4, vector.AlignLeft,
+			"AESA RADAR BULKHEAD ICD: 18 DEG LO CANT, FLATNESS 0.10MM, EMI GASKET MIL-DTL-83528, PAO COOLING 12 KW")
 	}
 	return doc
 }
@@ -442,4 +455,19 @@ func nonEmpty(s, fallback string) string {
 		return s
 	}
 	return fallback
+}
+
+func isMilitaryFighterModel(m *model.AircraftModel) bool {
+	if m == nil {
+		return false
+	}
+	if m.Meta.Classification == "fighter" || m.Meta.Classification == "FIGHTER" {
+		return true
+	}
+	for _, tag := range m.Meta.Tags {
+		if tag == "stealth" || tag == "fighter" || tag == "military" {
+			return true
+		}
+	}
+	return false
 }

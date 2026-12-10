@@ -125,12 +125,19 @@ func ExportModelTDP(ctx context.Context, m *model.AircraftModel, opts ExportOpti
 		LEMACXCAD: m.Ref.MRCCAD.X - 0.25*math.Max(m.Ref.CRef, 0.1),
 	}
 	for _, it := range m.MassItems {
+		locI := it.InertiaKgM2
+		if locI[0] == 0 && locI[4] == 0 && locI[8] == 0 && it.MassKg > 0 {
+			// Fallback radius-of-gyration diagonal inertia when a lumped MassItem omits LocalI.
+			rg := math.Max(0.25, 0.15*math.Max(m.Ref.BRef, 2.0))
+			iDiag := it.MassKg * rg * rg
+			locI[0], locI[4], locI[8] = iDiag, iDiag, iDiag
+		}
 		mm.Items = append(mm.Items, mass.MassItem{
 			ID:       it.ID,
 			Category: it.Category,
 			MassKg:   it.MassKg,
 			PosCAD:   it.CGCAD,
-			LocalI:   it.InertiaKgM2,
+			LocalI:   locI,
 			Active:   true,
 		})
 	}

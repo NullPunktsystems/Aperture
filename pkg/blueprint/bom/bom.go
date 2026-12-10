@@ -239,6 +239,52 @@ func Generate(m *model.AircraftModel, joints []FastenerJointInput) ProductionBOM
 		idx++
 	}
 
+	if isMilitaryFighter(m) {
+		radomeMass, radomeRaw := 28.0, 42.0
+		ramMass, ramRaw := 95.0, 114.0
+		bhMass, bhRaw := 34.0, 136.0
+		items = append(items,
+			BOMItem{
+				Level: 1, ItemNumber: fmt.Sprintf("1.%d", idx), PartNumber: fmt.Sprintf("%s-53-801", prefix),
+				Revision: "A", Description: "RADOME ASSY - X-BAND EM TRANSPARENT QUARTZ-CERAMIC",
+				QuantityPerAssy: 1, TotalQuantity: 1, MakeOrBuy: "MAKE",
+				MaterialSpec:   "QUARTZ/CYANATE-ESTER A-SANDWICH (EPS_R=3.8, TAN_D=0.004)",
+				RawStockForm:   "PREPREG + QUARTZ HONEYCOMB CORE",
+				FinishedMassKg: radomeMass, RawStockMassKg: radomeRaw, BuyToFlyRatio: radomeRaw / radomeMass,
+				FinishSpec:     "MIL-C-83231 ANTI-STATIC FLUOROELASTOMER RAIN EROSION COAT",
+				ProcessRouting: []string{"AUTOCLAVE", "CNC TRIM", "RF RANGE TEST (>=92% X-BAND)", "RAIN COAT"},
+				DrawingRef:     prefix + "-57-05-001",
+				StructuralMoS:  &mos,
+			},
+			BOMItem{
+				Level: 1, ItemNumber: fmt.Sprintf("1.%d", idx+1), PartNumber: fmt.Sprintf("%s-51-802", prefix),
+				Revision: "A", Description: "RAM COATING SYSTEM - MAGNETIC FERRITE LO ZONES (LE/CHINE/INLET)",
+				QuantityPerAssy: 1, TotalQuantity: 1, MakeOrBuy: "BUY",
+				MaterialSpec:   "CARBONYL-IRON / FERRITE ELASTOMERIC RAM (1.8MM, 3.6 KG/M2)",
+				RawStockForm:   "TWO-PART SPRAY RAM + CONDUCTIVE SEAM FILLER",
+				FinishedMassKg: ramMass, RawStockMassKg: ramRaw, BuyToFlyRatio: ramRaw / ramMass,
+				FinishSpec:     "LO TOPCOAT AMS-STD-595 36118 (X-BAND ATTEN >= 15 DB)",
+				ProcessRouting: []string{"SURFACE PREP", "ROBOTIC RAM SPRAY", "SAWTOOTH GAP FILL", "RF REFLECTIVITY QA"},
+				DrawingRef:     prefix + "-57-05-001",
+			},
+			BOMItem{
+				Level: 1, ItemNumber: fmt.Sprintf("1.%d", idx+2), PartNumber: fmt.Sprintf("%s-53-803", prefix),
+				Revision: "A", Description: "AESA RADAR BULKHEAD & LIQUID-COOLED MOUNT (18 DEG LO CANT)",
+				QuantityPerAssy: 1, TotalQuantity: 1, MakeOrBuy: "MAKE",
+				MaterialSpec:   matl + " + PAO COOLANT MANIFOLD",
+				RawStockForm:   "PLATE 50.8 X 950 X 950 MM",
+				FinishedMassKg: bhMass, RawStockMassKg: bhRaw, BuyToFlyRatio: bhRaw / bhMass,
+				FinishSpec:     "MIL-DTL-5541 CL 3 (BONDING <= 2.5 MOHM) + MIL-DTL-83528 EMI GASKET",
+				ProcessRouting: []string{"5-AXIS CNC", "CMM FLATNESS 0.10MM", "CHEM FILM", "PRESSURE TEST"},
+				DrawingRef:     prefix + "-27-06-001",
+				StructuralMoS:  &mos,
+			},
+		)
+		totalMass += radomeMass + ramMass + bhMass
+		totalRaw += radomeRaw + ramRaw + bhRaw
+		idx += 3
+	}
+
 	if len(joints) == 0 {
 		joints = []FastenerJointInput{
 			{JointID: "FJ-WING-ROOT", Location: "WING ROOT SPAR CAP", ShearLoadN: 18000, TensionLoadN: 2000, StackupThickM: 0.012, MinSheetThickM: 0.004, SheetMaterial: matl, FuelWetZone: true, Quantity: 48},
@@ -309,4 +355,19 @@ func (b ProductionBOM) ExportFastenersCSV() ([]byte, error) {
 // ExportJSON serializes the complete ProductionBOM to indented deterministic JSON.
 func (b ProductionBOM) ExportJSON() ([]byte, error) {
 	return json.MarshalIndent(b, "", "  ")
+}
+
+func isMilitaryFighter(m *model.AircraftModel) bool {
+	if m == nil {
+		return false
+	}
+	if strings.EqualFold(m.Meta.Classification, "fighter") {
+		return true
+	}
+	for _, tag := range m.Meta.Tags {
+		if strings.EqualFold(tag, "stealth") || strings.EqualFold(tag, "fighter") || strings.EqualFold(tag, "military") {
+			return true
+		}
+	}
+	return false
 }
