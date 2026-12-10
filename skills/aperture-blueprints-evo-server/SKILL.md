@@ -9,9 +9,9 @@ description: Use when editing Aperture MIL-DTL-31000B blueprint/CAD exporters, G
 
 | Package | Responsibility |
 | :--- | :--- |
-| `pkg/blueprint/cad/` | STEP AP242 (`step_ap242.go`) and IGES/DXF/SVG exporters (`exporters.go`). IGES global section uses exact Hollerith string `8HAperture` (length prefix MUST match character count) |
+| `pkg/blueprint/cad/` | STEP AP242 (`step_ap242.go`) and IGES/DXF/SVG exporters (`exporters.go`). IGES global section uses exact Hollerith string `8HAperture` (length prefix MUST match character count); IGES, STEP, and DXF writers escape control characters and format delimiters on metadata/entity strings |
 | `pkg/blueprint/sheets/`, `layout/`, `hlr/`, `vector/`, `standards/` | Multi-sheet MIL-DTL-31000B title blocks, hidden-line removal, orthographic projections, dimensioning |
-| `pkg/blueprint/bom/`, `dfm/`, `flatpattern/`, `composite/`, `cmm/` | Indented Bills of Materials (CSV/JSON), DFM release gate checks, 1:1 CNC flat patterns, composite ply-books, CMM inspection points |
+| `pkg/blueprint/bom/`, `dfm/`, `flatpattern/`, `composite/`, `cmm/` | Indented Bills of Materials (CSV/JSON), DFM release gate checks with fail-closed `NaN`/`Inf` guards, Physical Buildability Gate (`dfm.EvaluateBuildability`, `BUILD-CONN-001` 3D structural connectivity & `>=40%` root-chord attachment coverage), 1:1 CNC flat patterns, composite ply-books, CMM inspection points |
 | `pkg/blueprint/tdp/` | SHA-256-signed Technical Data Package `.zip` archive assembly with Zip-Slip path validation |
 | `pkg/plm/`, `pkg/allowables/` | Requirements verification (`VerifyRequirementsAtRevision` flags suspect links when `RevisionID` drifts from baseline), Engineering Change Notices (`ecn.go`), material allowables |
 
@@ -48,7 +48,7 @@ Implemented across `pkg/server/{vault,vcs,merge,vault_vcs,client}.go`:
 - **Project VCS:** SHA-256 Commit DAG with named branches (`main` protected from deletion) exposed on `/api/v1/projects/{id}/commits`, `/api/v1/projects/{id}/commits/{commit_id}`, `/api/v1/projects/{id}/branches`, `/api/v1/projects/{id}/branches/{branch...}`, `/api/v1/projects/{id}/diff`, and `/api/v1/projects/{id}/merge`. Divergent edits run automatic 3-way structural JSON/component merge (`Merge3Way` in `pkg/server/merge.go`) into 2-parent merge commits; overlapping field edits return `409 Conflict` with structured conflict paths for explicit resolution.
 - **Blind Vault Endpoints & Encrypted DAG:** Stores opaque encrypted commit blobs under `<DataDir>/vaults/<id>.commits/`. Access control enforces `OwnerID` plus owner-managed `PUT /api/v1/vaults/{id}/collaborators` and returns `404` for non-members. Exposes `GET`/`POST /api/v1/vaults`, `GET`/`PUT`/`DELETE /api/v1/vaults/{id}`, `GET /api/v1/vaults/{id}/branches`, and `GET`/`POST /api/v1/vaults/{id}/commits`.
 - **Zero-Knowledge Auto-Merge (`Client.PushEncryptedVaultWithAutoMerge`):** On branch divergence, the client fetches the encrypted LCA and remote head, decrypts both in local RAM using `SecretBuf`, runs `Merge3Way`, re-seals with fresh salt/nonce/padding, and pushes a 2-parent encrypted merge commit with zero server plaintext exposure.
-- **DoS Quotas (`pkg/server/server.go`):** Configurable caps default to `MaxVaultsPerUser = 64`, `MaxTotalVaultBytes = 512 MiB`, `MaxCommitsPerVault = 256`, and `MaxCommitsPerProject = 1000`.
+- **DoS Quotas (`pkg/server/server.go`, `pkg/server/vault.go`):** Configurable caps default to `MaxVaultsPerUser = 64`, `MaxTotalVaultBytes = 512 MiB`, `MaxCommitsPerVault = 256`, `MaxCommitsPerProject = 1000`, and a `96 MiB` HTTP request body cap on encrypted vault uploads.
 
 ## Verification Commands
 

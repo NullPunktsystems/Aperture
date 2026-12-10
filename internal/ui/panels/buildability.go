@@ -2,10 +2,16 @@ package panels
 
 import (
 	"fmt"
+	"image"
+	"image/color"
 	"strings"
 
 	"gioui.org/layout"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
 	"gioui.org/widget"
+	"gioui.org/widget/material"
 
 	"github.com/cinderflaer/aperture/internal/ui/app"
 	"github.com/cinderflaer/aperture/internal/ui/components"
@@ -34,6 +40,99 @@ func LayoutBuildabilityBadge(gtx layout.Context, th *theme.Theme, s app.Buildabi
 		label = string(s.Status)
 	}
 	return components.Badge(gtx, th, label, BuildabilityBadgeTone(s))
+}
+
+// LayoutBuildabilityBanner renders a compact hairline buildability gate banner at
+// the top of the DFM dock, showing the live buildability badge, failing component
+// summary, and a 3D crimson failing-part highlight checkbox.
+func LayoutBuildabilityBanner(
+	gtx layout.Context,
+	th *theme.Theme,
+	ctrl *app.Controller,
+	highlightClk *widget.Clickable,
+) layout.Dimensions {
+	sum := ctrl.BuildabilitySummary()
+	highlightOn := ctrl != nil && ctrl.ShowBuildabilityHighlight.Load()
+	if highlightClk != nil {
+		for highlightClk.Clicked(gtx) {
+			if ctrl != nil {
+				ctrl.SetShowBuildabilityHighlight(!highlightOn)
+				highlightOn = !highlightOn
+			}
+		}
+	}
+
+	barH := gtx.Dp(unit.Dp(26))
+	totalW := gtx.Constraints.Max.X
+	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barH-1), Max: image.Pt(totalW, barH)}.Op())
+
+	detail := "Connectivity, spar depth, packaging & airworthiness verified"
+	detailCol := th.Pal.TextSecondary
+	if len(sum.FailingComponentIDs) > 0 {
+		detail = "Failing parts: " + strings.Join(sum.FailingComponentIDs, ", ")
+		detailCol = th.Pal.StatusCritical
+	} else if sum.Status == dfm.StatusWarnings {
+		detail = fmt.Sprintf("%d physical buildability advisory warning(s)", sum.WarningCount)
+		detailCol = th.Pal.StatusCaution
+	}
+
+	bgtx := gtx
+	bgtx.Constraints.Min = image.Pt(totalW, 0)
+	bgtx.Constraints.Max = image.Pt(totalW, barH)
+
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(bgtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: image.Pt(0, barH)}
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return LayoutBuildabilityBadge(gtx, th, sum)
+			})
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, detail)
+			lbl.TextSize = unit.Sp(10.5)
+			lbl.MaxLines = 1
+			lbl.Color = detailCol
+			return lbl.Layout(gtx)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			drawToggle := func(gtx layout.Context) layout.Dimensions {
+				boxSz := gtx.Dp(unit.Dp(12))
+				return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							rect := image.Rect(0, 0, boxSz, boxSz)
+							if highlightOn {
+								paint.FillShape(gtx.Ops, th.Pal.StatusCritical, clip.Rect(rect).Op())
+								paint.FillShape(gtx.Ops, th.Pal.StatusCritical, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+								inner := image.Rect(3, 3, max(boxSz-3, 4), max(boxSz-3, 4))
+								paint.FillShape(gtx.Ops, color.NRGBA{R: 255, G: 255, B: 255, A: 255}, clip.Rect(inner).Op())
+							} else {
+								paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(rect).Op())
+								paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+							}
+							return layout.Dimensions{Size: rect.Max}
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Left: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								lbl := material.Body2(th.Mat, "Highlight Failing Parts in 3D")
+								lbl.TextSize = unit.Sp(10.5)
+								lbl.MaxLines = 1
+								lbl.Color = th.Pal.TextPrimary
+								return lbl.Layout(gtx)
+							})
+						}),
+					)
+				})
+			}
+			if highlightClk == nil {
+				return drawToggle(gtx)
+			}
+			return highlightClk.Layout(gtx, drawToggle)
+		}),
+	)
 }
 
 // LayoutBuildabilityTable renders a hairline DenseGridTable of buildability findings.

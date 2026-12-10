@@ -64,6 +64,23 @@ type Renderer struct {
 	lastParams     C.VkFrameParams
 }
 
+var (
+	availOnce sync.Once
+	availOK   bool
+)
+
+// Available reports whether a hardware Vulkan 1.2+ device can be initialized on this host.
+func Available() bool {
+	availOnce.Do(func() {
+		r, err := New()
+		if err == nil && r != nil {
+			availOK = true
+			_ = r.Close()
+		}
+	})
+	return availOK
+}
+
 // New initializes a pure Hardware Vulkan renderer, preferring discrete GPUs
 // (e.g. AMD Radeon RX 9060 XT / RADV) over integrated or software devices.
 func New() (*Renderer, error) {

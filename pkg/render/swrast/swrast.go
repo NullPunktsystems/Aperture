@@ -134,6 +134,7 @@ type projTri struct {
 	compName            string
 	useLivery           bool
 	selected            bool
+	failing             bool
 	smoothScalar        bool
 	smoothPhong         bool
 	hasClip             bool
@@ -280,6 +281,7 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool,
 		sctx.bbox = s.Primary.BBox
 	}
 
+	failingComps := s.ResolvedFailingComps()
 	if opts.Shading == ShadingXRay {
 		// 1a. In X-Ray Cutaway mode, render ALL hardware parts OPAQUE FIRST (full depth-write
 		// & Phong lighting) so engines, S-ducts, fuel tanks, radar, cockpit, gear & weapons bays
@@ -292,7 +294,7 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool,
 		}
 		// 1b. Render translucent outer OML shell AFTER opaque hardware (depth-test ON, depth-write OFF).
 		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
-			tris = projectMesh(tris, s.Primary, s.Aero, s.SelectedComp, s.Livery, s.CompNames, vp, w, h, opts, lut, false)
+			tris = projectMesh(tris, s.Primary, s.Aero, s.SelectedComp, failingComps, s.Livery, s.CompNames, vp, w, h, opts, lut, false)
 		}
 		for _, mp := range s.MovingParts {
 			if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
@@ -303,7 +305,7 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool,
 	} else {
 		// 1a. Standard opaque outer OML skin
 		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
-			tris = projectMesh(tris, s.Primary, s.Aero, s.SelectedComp, s.Livery, s.CompNames, vp, w, h, opts, lut, false)
+			tris = projectMesh(tris, s.Primary, s.Aero, s.SelectedComp, failingComps, s.Livery, s.CompNames, vp, w, h, opts, lut, false)
 		}
 
 		// 1b. External-only hardware parts (pylons, drop tanks, underwing engines); skip internal-only parts.
@@ -355,7 +357,7 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool,
 
 	// 4. Project AI-proposed Ghost Diff mesh (translucent violet wireframe)
 	if s.Ghost != nil && s.Ghost.TriangleCount() > 0 {
-		tris = projectMesh(tris, s.Ghost, nil, 0, nil, nil, vp, w, h, opts, lut, true)
+		tris = projectMesh(tris, s.Ghost, nil, 0, nil, nil, nil, vp, w, h, opts, lut, true)
 	}
 
 	fb.triBuf = tris
@@ -503,6 +505,7 @@ func projectMesh(
 	m *scene.MeshBuffer,
 	aero *scene.AeroOverlay,
 	selectedComp uint32,
+	failingComps map[uint32]bool,
 	liv *livery.LiverySpec,
 	compNames map[uint32]string,
 	vp camera.Mat4,
@@ -714,6 +717,7 @@ func projectMesh(
 			}
 		}
 		isSelected := !isGhost && selectedComp != 0 && compID == selectedComp
+		isFailing := !isGhost && len(failingComps) > 0 && failingComps[compID]
 		isColormap := !isGhost && opts.Shading == ShadingColormap && aero != nil && len(aero.Values) > 0
 		if !isGhost && !isColormap {
 			if opts.Shading == ShadingXRay {
@@ -730,6 +734,15 @@ func projectMesh(
 				bBase = bBase*0.82 + 249.0*0.18
 				rimR, rimG, rimB, rimStrength = 89, 173, 255, 0.72
 			}
+			if isFailing {
+				// Strong 72% crimson buildability warning tint (#DC2626) + crimson rim
+				rBase = rBase*0.28 + 220.0*0.72
+				gBase = gBase*0.28 + 38.0*0.72
+				bBase = bBase*0.28 + 38.0*0.72
+				rimR, rimG, rimB, rimStrength = 220, 38, 38, 0.92
+			}
+		} else if isFailing {
+			rimR, rimG, rimB, rimStrength = 220, 38, 38, 0.92
 		} else if isSelected {
 			rimR, rimG, rimB, rimStrength = 89, 173, 255, 0.72
 		}
@@ -772,6 +785,7 @@ func projectMesh(
 			compName:     compName,
 			useLivery:    useLiv,
 			selected:     isSelected,
+			failing:      isFailing,
 			smoothScalar: smoothScalar,
 			smoothPhong:  smoothPhong,
 			hasClip:      hasClip,
@@ -1262,6 +1276,11 @@ func shadeSmoothPixel(tr *projTri, w0, w1, w2 float32, sctx shadeRenderCtx) (col
 			ag = ag*0.82 + 156.0*0.18
 			ab = ab*0.82 + 249.0*0.18
 		}
+		if tr.failing {
+			ar = ar*0.28 + 220.0*0.72
+			ag = ag*0.28 + 38.0*0.72
+			ab = ab*0.28 + 38.0*0.72
+		}
 		specR := 255.0*(1.0-metalFactor) + ar*metalFactor
 		specG := 255.0*(1.0-metalFactor) + ag*metalFactor
 		specB := 255.0*(1.0-metalFactor) + ab*metalFactor
@@ -1285,7 +1304,7 @@ func shadeSmoothPixel(tr *projTri, w0, w1, w2 float32, sctx shadeRenderCtx) (col
 		outR := ar*(diffTerm+nbR) + specR*spec*specStrength + 255.0*dielecFresnel*0.25 + (255.0*envR*0.35+ar*envR*0.65)*metalFresnel
 		outG := ag*(diffTerm+nbG) + specG*spec*specStrength + 255.0*dielecFresnel*0.25 + (255.0*envG*0.35+ag*envG*0.65)*metalFresnel
 		outB := ab*(diffTerm+nbB) + specB*spec*specStrength + 255.0*dielecFresnel*0.25 + (255.0*envB*0.35+ab*envB*0.65)*metalFresnel
-		if tr.selected {
+		if tr.selected || tr.failing {
 			selRim := oneMinusV * oneMinusV * float32(math.Sqrt(float64(oneMinusV)))
 			outR += tr.rimR * tr.rimStrength * selRim
 			outG += tr.rimG * tr.rimStrength * selRim

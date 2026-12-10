@@ -12,7 +12,7 @@ Aperture ships a pure-Go Model Context Protocol (`2025-03-26`) server with **90 
 | Mode / Transport | Command / Flag | Notes |
 | :--- | :--- | :--- |
 | Headless stdio (default) | `go run ./cmd/aperture-mcp --stdio [--project dir]` | Logs strictly to `os.Stderr` so NDJSON stdout stays clean |
-| Streamable HTTP/SSE | `go run ./cmd/aperture-mcp --http 127.0.0.1:8765 --auth-token "$APERTURE_MCP_TOKEN"` | Serves `/mcp`; reads `APERTURE_MCP_TOKEN` env var by default |
+| Streamable HTTP/SSE | `go run ./cmd/aperture-mcp --http 127.0.0.1:8765 --auth-token "$APERTURE_MCP_TOKEN"` | Serves `/mcp`; reads `APERTURE_MCP_TOKEN` env var by default; enforces strict exact-host `Origin` validation |
 | Live IDE Attached Mode | `go run ./cmd/aperture-mcp --stdio --attach-ide [--socket path]` | Auto-discovers `$XDG_RUNTIME_DIR/aperture/ide-*.sock` via `mcp.DiscoverIDESocket()`; wraps `livebackend.New()` inside `IDEAttachedBackend` via `NewIDEAttachedBackendWithBase` |
 | Human-Interaction QA | `--human-mode` on `aperture-mcp` (or per-call `"human_mode": true`) AND `-allow-human-mcp` on `aperture` | Missing MCP opt-in fails locally with `ErrInvalidParameter` (`pkg/mcp/human_mode.go`); missing IDE `-allow-human-mcp` returns IPC `-32010` (`rpcErrHumanDisabled`) |
 
@@ -23,6 +23,7 @@ Headless execution runs through `pkg/mcp/livebackend`. In Live IDE Attached Mode
 - `aircraft_new_blank` initializes a clean model with empty hardware (`hardware_count: 0`).
 - `hardware_place_or_move` supports `action="clear_all"` alongside `add`, `move`, `remove`, `set_fuel`, and `set_symmetric`.
 - `aircraft_inspect` reports `hardware_count` alongside component and reference geometry summaries.
+- **Parameter & IPC Hardening:** `comp_isar_image` and `evo_*` enforce strict numeric/iteration bounds; `airfoil_id` inputs are validated against traversal/invalid characters; `ipc.Server.Close()` actively closes tracked client connections so shutdown never hangs.
 
 ## Human-Interaction Usability Mode (`--human-mode` / `-allow-human-mcp`)
 
@@ -31,9 +32,9 @@ Implemented across `pkg/mcp/human_mode.go`, `internal/ui/ipc/human.go`, and `int
 ### 1. `ide_human_interact`
 Injects real pointer, scroll, keyboard, and tab actions (single action or batch up to 64 steps, max 200 drag interpolation steps) and returns `HumanTelemetryReport`.
 
-- **Supported actions:** `click`, `orbit_drag`, `pan_drag`, `scroll_zoom`, `marquee_select` (multi-select box), `gizmo_drag` (emits a warning when called with an empty selection), `key` (`delete`/`backspace`, `ctrl+z`, `ctrl+y`, `esc`, `f`, `x`, `w`), `switch_tab` (`tab` enum: `cad`, `aero`, `prop`, `struct`, `radar`, `fly`, `evo`, `blueprint`, `plm`), `set_shading`, `set_ref`.
+- **Supported actions:** `click`, `orbit_drag`, `pan_drag`, `scroll_zoom`, `marquee_select` (multi-select box), `gizmo_drag` (emits a warning when called with an empty selection), `key` (case-insensitive: `delete`/`backspace`, `ctrl+z`, `ctrl+y`, `esc`, `f`, `x`, `w`), `switch_tab` (`tab` enum: `cad`, `aero`, `prop`, `struct`, `radar`, `fly`, `evo`, `blueprint`, `plm`), `set_shading`, `set_ref`.
 - **Telemetry returned (`HumanTelemetryReport`):**
-  - Camera pose `before` and `after` (`distance`, `yaw_deg`, `pitch_deg`, `target`), `viewport_width`, `viewport_height` (persisted across calls, with a mismatch warning from `resolveHumanViewportDims` when requested dimensions differ), `selected_ids`, `component_count`, `active_tab`, `shading`, `xray`, `renderer_backend`, `frame_time_ms`, `action_latency_ms`, `screen_bboxes`, and `warnings`.
+  - Camera pose `before` and `after` (`distance`, `yaw_deg`, `pitch_deg`, `target`), `viewport_width`, `viewport_height` (persisted across calls, with a mismatch warning from `resolveHumanViewportDims` when requested dimensions differ), `selected_ids`, `component_count`, `active_tab`, `shading`, `xray`, `renderer_backend`, `frame_time_ms`, `action_latency_ms`, `screen_bboxes`, `warnings`, `buildability_status` (`BUILDABLE`/`WARNINGS`/`UNBUILDABLE`), and `buildability_blockers`.
   - `energies` (`HumanEnergiesTelemetry`): `kinetic_energy_mj`, `potential_energy_mj`, `total_mechanical_energy_mj`, `specific_energy_m`, `specific_excess_power_mps`, `battery_energy_kwh`, `fuel_energy_mj`.
   - `physics` (`HumanPhysicsTelemetry`): `mass_kg`, `cg_x_m`, `static_margin_pct`, `lift_to_drag`, `cl`, `cd`, `frontal_rcs_dbsm`, `thrust_kn`, `tw_ratio`, `power_margin_kw`, `thermal_margin_kw`, `packaging_clashes`, `dfm_blockers`.
   - Optional `screenshot` (`HumanScreenshotInfo`) with `non_blank`, `pixel_stddev`, and `distinct_colors`.
@@ -51,7 +52,7 @@ Runs 7 automated PASS/FAIL usability checks against the live IDE and captures ve
 
 ### Security Guardrails for Human Mode
 - **Dual opt-in:** Disabled by default on both IDE (`-allow-human-mcp`) and MCP (`--human-mode` CLI flag or per-call `"human_mode": true`). Missing MCP opt-in returns `ErrInvalidParameter` locally before touching IPC; missing IDE `-allow-human-mcp` returns IPC `-32010` (`rpcErrHumanDisabled`).
-- **Temp-dir symlink containment:** `verifyTempContainedPath` in `internal/ui/ipc/human.go` resolves existing path ancestors with `filepath.EvalSymlinks` and rejects any screenshot path or `output_dir` escaping `os.TempDir()` (default directory: `<TempDir>/aperture-human-audit`).
+- **Temp-dir symlink containment:** `verifyTempContainedPath` in `internal/ui/ipc/human.go` resolves existing path ancestors with `filepath.EvalSymlinks` and rejects any screenshot path or `output_dir` escaping `/tmp` or `os.TempDir()` (default directory: `<TempDir>/aperture-human-audit`).
 - **Lock hygiene:** GPU picks and renders execute outside `ipcMu`. Screenshot dimensions cap at `2560x1440` (`maxHumanScreenshotDim = 2560`, `maxHumanScreenshotPx = 2560*1440`).
 
 ## Verification and Validation Suite (`pkg/vv`)

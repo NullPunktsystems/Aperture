@@ -108,9 +108,11 @@ type HumanTelemetryReport struct {
 	ActionLatencyMs float64                `json:"action_latency_ms"`
 	ScreenBBoxes    []panels.ScreenBBox    `json:"screen_bboxes,omitempty"`
 	Warnings        []string               `json:"warnings,omitempty"`
-	Energies        HumanEnergiesTelemetry `json:"energies"`
-	Physics         HumanPhysicsTelemetry  `json:"physics"`
-	Screenshot      *HumanScreenshotInfo   `json:"screenshot,omitempty"`
+	Energies             HumanEnergiesTelemetry `json:"energies"`
+	Physics              HumanPhysicsTelemetry  `json:"physics"`
+	BuildabilityStatus   string                 `json:"buildability_status"`
+	BuildabilityBlockers int                    `json:"buildability_blockers"`
+	Screenshot           *HumanScreenshotInfo   `json:"screenshot,omitempty"`
 	ActionResults   []HumanActionResult    `json:"action_results"`
 }
 
@@ -972,26 +974,29 @@ func (s *Server) buildTelemetryReport(
 	cam := s.ctrl.Camera
 	s.ipcMu.Unlock()
 	bboxes := vp.ProjectComponentScreenBBoxes(physW, physH, cam)
+	bRep := s.ctrl.BuildabilitySnapshot()
 	return HumanTelemetryReport{
-		Before:          camBefore,
-		After:           s.snapshotCamera(),
-		ViewportWidth:   physW,
-		ViewportHeight:  physH,
-		SelectedIDs:     selectedIDs,
-		SelectedComp:    selComp,
-		ComponentCount:  s.componentCount(),
-		ActiveTab:       activeTab,
-		Shading:         shading,
-		XRay:            xray,
-		RendererBackend: backend,
-		FrameTimeMs:     frameMs,
-		ActionLatencyMs: actionLatencyMs,
-		ScreenBBoxes:    bboxes,
-		Warnings:        warnings,
-		Energies:        energies,
-		Physics:         physics,
-		Screenshot:      shot,
-		ActionResults:   results,
+		Before:               camBefore,
+		After:                s.snapshotCamera(),
+		ViewportWidth:        physW,
+		ViewportHeight:       physH,
+		SelectedIDs:          selectedIDs,
+		SelectedComp:         selComp,
+		ComponentCount:       s.componentCount(),
+		ActiveTab:            activeTab,
+		Shading:              shading,
+		XRay:                 xray,
+		RendererBackend:      backend,
+		FrameTimeMs:          frameMs,
+		ActionLatencyMs:      actionLatencyMs,
+		ScreenBBoxes:         bboxes,
+		Warnings:             warnings,
+		Energies:             energies,
+		Physics:              physics,
+		BuildabilityStatus:   string(bRep.Status),
+		BuildabilityBlockers: bRep.BlockerCount,
+		Screenshot:           shot,
+		ActionResults:        results,
 	}
 }
 

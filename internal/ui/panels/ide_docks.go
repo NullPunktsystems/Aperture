@@ -18,6 +18,7 @@ import (
 	"github.com/cinderflaer/aperture/internal/ui/dock"
 	"github.com/cinderflaer/aperture/internal/ui/schema"
 	"github.com/cinderflaer/aperture/internal/ui/theme"
+	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
 	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/livery"
 	"github.com/cinderflaer/aperture/pkg/materials"
@@ -1794,13 +1795,14 @@ func (p *IDEPropertyGridPanel) layoutPhysics(gtx layout.Context, th *theme.Theme
 // IDEUtilityPanel implements the Bottom Dock utility console with Problems/DFM,
 // Console log, Requirements verification, Telemetry, and MCP status views.
 type IDEUtilityPanel struct {
-	ctrl       *app.Controller
-	activeTab  int // 0=Problems/DFM, 1=Console, 2=Requirements, 3=Telemetry, 4=MCP
-	tabClicks  [5]widget.Clickable
-	btnRepair  widget.Clickable
-	btnTDP     widget.Clickable
-	btnClear   widget.Clickable
-	list       widget.List
+	ctrl              *app.Controller
+	activeTab         int // 0=Problems/DFM, 1=Console, 2=Requirements, 3=Telemetry, 4=MCP
+	tabClicks         [5]widget.Clickable
+	btnRepair         widget.Clickable
+	btnTDP            widget.Clickable
+	btnClear          widget.Clickable
+	chkBuildHighlight widget.Clickable
+	list              widget.List
 }
 
 // NewIDEUtilityPanel creates the Bottom Dock utility panel.
@@ -1899,8 +1901,34 @@ func (p *IDEUtilityPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 }
 
 func (p *IDEUtilityPanel) layoutProblems(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	bRep := p.ctrl.BuildabilitySnapshot()
+	seen := make(map[string]struct{}, len(bRep.Findings)+len(p.ctrl.DFMFindings))
 	var rows [][]components.TableCell
+	for _, f := range bRep.Findings {
+		tone := components.ToneCaution
+		sev := "WARN"
+		if f.Severity == dfm.SeverityBlock {
+			tone = components.ToneCritical
+			sev = "BLOCK"
+		}
+		part := f.PartNumber
+		if part == "" {
+			part = f.Category
+		}
+		key := f.RuleID + "|" + part + "|" + f.Message
+		seen[key] = struct{}{}
+		rows = append(rows, []components.TableCell{
+			{Text: sev, IsBadge: true, Tone: tone},
+			{Text: f.RuleID},
+			{Text: part},
+			{Text: f.Message},
+		})
+	}
 	for _, f := range p.ctrl.DFMFindings {
+		key := f.RuleID + "|" + f.PartName + "|" + f.Message
+		if _, dup := seen[key]; dup {
+			continue
+		}
 		tone := components.ToneCaution
 		sev := strings.ToUpper(strings.TrimSpace(f.Severity))
 		if strings.Contains(sev, "BLOCK") || strings.Contains(sev, "FAIL") {
@@ -1939,9 +1967,16 @@ func (p *IDEUtilityPanel) layoutProblems(gtx layout.Context, th *theme.Theme) la
 			{Text: "Zero manufacturability blockers — ready for TDP release"},
 		})
 	}
-	return components.DenseGridTable(gtx, th,
-		[]string{"Severity", "Code", "Component", "Detail"},
-		[]float32{0.15, 0.16, 0.21, 0.48}, rows)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return LayoutBuildabilityBanner(gtx, th, p.ctrl, &p.chkBuildHighlight)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.DenseGridTable(gtx, th,
+				[]string{"Severity", "Code", "Component", "Detail"},
+				[]float32{0.15, 0.16, 0.21, 0.48}, rows)
+		}),
+	)
 }
 
 func (p *IDEUtilityPanel) layoutConsole(gtx layout.Context, th *theme.Theme) layout.Dimensions {

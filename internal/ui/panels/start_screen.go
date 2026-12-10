@@ -27,6 +27,7 @@ import (
 	"github.com/cinderflaer/aperture/internal/ui/assets"
 	"github.com/cinderflaer/aperture/internal/ui/components"
 	"github.com/cinderflaer/aperture/internal/ui/theme"
+	"github.com/cinderflaer/aperture/pkg/render/gpuvk"
 	"github.com/cinderflaer/aperture/pkg/server"
 	"github.com/cinderflaer/aperture/pkg/storage"
 	"github.com/cinderflaer/aperture/pkg/units"
@@ -327,7 +328,7 @@ func (s *StartScreen) Layout(gtx layout.Context, th *theme.Theme, ctrl *app.Cont
 			return s.layoutSplitBody(gtx, th, ctrl)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutStatusBar(gtx, th)
+			return s.layoutStatusBar(gtx, th, ctrl)
 		}),
 	)
 }
@@ -1749,7 +1750,7 @@ func (s *StartScreen) layoutInspectorActionBlock(gtx layout.Context, th *theme.T
 	return layout.Dimensions{Size: image.Pt(w, dims.Size.Y)}
 }
 
-func (s *StartScreen) layoutStatusBar(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+func (s *StartScreen) layoutStatusBar(gtx layout.Context, th *theme.Theme, ctrl *app.Controller) layout.Dimensions {
 	barH := gtx.Dp(unit.Dp(22))
 	totalW := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
@@ -1786,7 +1787,19 @@ func (s *StartScreen) layoutStatusBar(gtx layout.Context, th *theme.Theme) layou
 			return components.StatusCell(gtx, th, "Units: "+th.Units.String(), color.NRGBA{})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.StatusCell(gtx, th, "Vulkan Ready", th.Pal.AccentPrimary)
+			vkReady := false
+			if ctrl != nil && ctrl.RenderBackendLabel != "" {
+				vkReady = strings.HasPrefix(ctrl.RenderBackendLabel, "Vulkan:")
+			} else {
+				vkReady = gpuvk.Available()
+			}
+			vkLabel := "CPU Renderer"
+			vkCol := th.Pal.TextSecondary
+			if vkReady {
+				vkLabel = "Vulkan Ready"
+				vkCol = th.Pal.AccentPrimary
+			}
+			return components.StatusCell(gtx, th, vkLabel, vkCol)
 		}),
 	)
 }

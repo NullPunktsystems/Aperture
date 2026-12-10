@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
 	"github.com/cinderflaer/aperture/pkg/geom/component"
 	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/kinematics"
@@ -227,9 +228,10 @@ type Controller struct {
 	QuadView       bool
 	SliceActive    bool
 	SliceX         float32
-	ShowRCSOverlay bool
-	ShowMachCone   bool
-	IPCSocketPath  string
+	ShowRCSOverlay            bool
+	ShowMachCone              bool
+	ShowBuildabilityHighlight atomic.Bool
+	IPCSocketPath             string
 
 	// Minecraft-style decoupled client-server session (integrated localhost or remote enterprise)
 	ServerClient *server.Client
@@ -260,8 +262,9 @@ type Controller struct {
 	LiveVn         structures.VnEnvelope
 	LiveStruct     *structbridge.AircraftStructuresReport
 	LiveFlight     LiveFlightState
-	LiveBlueprint  LiveBlueprintState
-	LiveRadar      *radarbridge.FighterEvalReport
+	LiveBlueprint    LiveBlueprintState
+	LiveBuildability dfm.BuildabilityReport
+	LiveRadar        *radarbridge.FighterEvalReport
 	ActiveLivery   *livery.LiverySpec
 	LiveEvo        LiveEvoState
 	LiveCompete    LiveCompeteState
@@ -373,6 +376,7 @@ func NewController(onInvalidate func()) (*Controller, error) {
 		ShowRightDock:   true,
 		onInvalidate:    onInvalidate,
 	}
+	c.ShowBuildabilityHighlight.Store(true)
 	c.LogConsole("SYS", "Aperture IDE initialized (%s)", initial.Meta.Name)
 	c.InitEvoDefaults()
 	c.RefreshLivePhysics(context.Background())
@@ -516,6 +520,10 @@ func (c *Controller) RebuildScene() {
 	radarRep := c.LiveRadar
 	showRCS := c.ShowRCSOverlay
 	showCone := c.ShowMachCone
+	var failingIDs []string
+	if c.ShowBuildabilityHighlight.Load() && len(c.LiveBuildability.FailingComponentIDs) > 0 {
+		failingIDs = append([]string(nil), c.LiveBuildability.FailingComponentIDs...)
+	}
 	var liv *livery.LiverySpec
 	if c.ActiveLivery != nil {
 		cp := c.ActiveLivery.Clone()
@@ -600,19 +608,21 @@ func (c *Controller) RebuildScene() {
 	}
 
 	sc := &scene.Scene{
-		Primary:       meshBuf,
-		Ghost:         ghost,
-		MovingParts:   movingMeshes,
-		HardwareParts: hwMeshes,
-		Gizmo:         gizmo,
-		ActiveLoop:    activeLoop,
-		ControlPoints: ctrlPts,
-		Aero:          overlay,
-		MachCones:     cones,
-		Markers:       buildLiveMarkers(cur, massSt, hwMass, aeroSt),
-		Livery:        liv,
-		CompNames:     scene.BuildComponentNames(cur),
-		SelectedComp:  sel,
+		Primary:             meshBuf,
+		Ghost:               ghost,
+		MovingParts:         movingMeshes,
+		HardwareParts:       hwMeshes,
+		Gizmo:               gizmo,
+		ActiveLoop:          activeLoop,
+		ControlPoints:       ctrlPts,
+		Aero:                overlay,
+		MachCones:           cones,
+		Markers:             buildLiveMarkers(cur, massSt, hwMass, aeroSt),
+		Livery:              liv,
+		CompNames:           scene.BuildComponentNames(cur),
+		FailingComponentIDs: failingIDs,
+		FailingComps:        scene.BuildFailingCompMap(cur, failingIDs),
+		SelectedComp:        sel,
 	}
 	c.sceneSnap.Store(sc)
 	c.sceneVersion.Add(1)
