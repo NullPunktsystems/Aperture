@@ -4,6 +4,11 @@
 // Usage:
 //   aperture-datagen --task=airfoil --samples=12000 --out=airfoil_data.csv
 //   aperture-datagen --task=fighter_wing --samples=8000 --out=fighter_wing_data.csv
+//   aperture-datagen --task=stealth_rcs --samples=15000 --format=jsonl --out=stealth_rcs.jsonl
+//   aperture-datagen --task=propulsion_cycle --samples=15000 --format=jsonl --out=propulsion_cycle.jsonl
+//   aperture-datagen --task=fbw_autotuner --samples=12000 --format=jsonl --out=fbw_autotuner.jsonl
+//   aperture-datagen --task=structures_flutter --samples=12000 --format=jsonl --out=structures_flutter.jsonl
+//   aperture-datagen --task=inverse_designer --samples=15000 --format=jsonl --out=inverse_designer.jsonl
 package main
 
 import (
@@ -18,7 +23,7 @@ import (
 )
 
 func main() {
-	task := flag.String("task", "airfoil", "dataset task: airfoil | fighter_wing")
+	task := flag.String("task", "airfoil", "dataset task: airfoil | fighter_wing | stealth_rcs | propulsion_cycle | fbw_autotuner | structures_flutter | inverse_designer")
 	samples := flag.Int("samples", 12000, "number of Latin Hypercube samples to evaluate")
 	seed := flag.Int64("seed", 42, "deterministic PRNG seed")
 	workers := flag.Int("workers", 0, "number of parallel workers (0 = NumCPU)")
@@ -56,8 +61,18 @@ func main() {
 		n, err = datagen.GenerateAirfoilDataset(ctx, *samples, *seed, *workers, *format, out)
 	case "fighter_wing":
 		n, err = datagen.GenerateFighterWingStealthDataset(ctx, *samples, *seed, *workers, *format, out)
+	case "stealth_rcs":
+		n, err = datagen.GenerateStealthRCSDataset(ctx, *samples, *seed, *workers, *format, out)
+	case "propulsion_cycle":
+		n, err = datagen.GeneratePropulsionCycleDataset(ctx, *samples, *seed, *workers, *format, out)
+	case "fbw_autotuner":
+		n, err = datagen.GenerateFBWAutotunerDataset(ctx, *samples, *seed, *workers, *format, out)
+	case "structures_flutter":
+		n, err = datagen.GenerateStructuresFlutterDataset(ctx, *samples, *seed, *workers, *format, out)
+	case "inverse_designer":
+		n, err = datagen.GenerateInverseDesignerDataset(ctx, *samples, *seed, *workers, *format, out)
 	default:
-		fmt.Fprintf(os.Stderr, "aperture-datagen: unknown task %q (expected airfoil or fighter_wing)\n", *task)
+		fmt.Fprintf(os.Stderr, "aperture-datagen: unknown task %q (expected airfoil, fighter_wing, stealth_rcs, propulsion_cycle, fbw_autotuner, structures_flutter, or inverse_designer)\n", *task)
 		os.Exit(2)
 	}
 	if err != nil {

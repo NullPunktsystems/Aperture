@@ -24,6 +24,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/geom/mesh"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/prop"
 	"github.com/cinderflaer/aperture/pkg/radar/ir"
 	"github.com/cinderflaer/aperture/pkg/radar/rcs"
 	"github.com/cinderflaer/aperture/pkg/structures"
@@ -80,6 +81,15 @@ func RunEvolution(ctx context.Context, baseModel *model.AircraftModel, cfg Evolu
 	// 2. Wingbox Rib SIMP Structural Topology Optimization path
 	if cfg.Part == PartWingboxRibTopology {
 		return runWingboxRibTopology(ctx, baseModel, cfg, res, t0, onProgress)
+	}
+
+	// 2b. Differentiable Gradient-Guided MAP-Elites + Active Learning path
+	if cfg.UseMAPElites {
+		var meCfg MAPElitesConfig
+		if cfg.MAPElitesConfig != nil {
+			meCfg = *cfg.MAPElitesConfig
+		}
+		return RunMAPElites(ctx, baseModel, cfg, meCfg, onProgress)
 	}
 
 	// 3. Build part-specific problem specification wired to real Aperture physics
@@ -460,8 +470,8 @@ func runLocalNSGA2(
 			p1 := tournamentSelect(pop, rng)
 			p2 := tournamentSelect(pop, rng)
 			c1, c2 := sbxCrossover(p1.Genome, p2.Genome, prob.lo, prob.hi, cfg.CrossoverProb, cfg.EtaC, rng)
-			polyMutate(c1, prob.lo, prob.hi, mutProb, cfg.EtaM, rng)
-			polyMutate(c2, prob.lo, prob.hi, mutProb, cfg.EtaM, rng)
+			polyMutateScaled(c1, prob.lo, prob.hi, mutProb, cfg.EtaM, cfg.MutationSigma, rng)
+			polyMutateScaled(c2, prob.lo, prob.hi, mutProb, cfg.EtaM, cfg.MutationSigma, rng)
 			childGenomes = append(childGenomes, c1)
 			if len(childGenomes) < poolSize {
 				childGenomes = append(childGenomes, c2)
@@ -581,6 +591,8 @@ func buildProblemSpec(baseModel *model.AircraftModel, cfg EvolutionConfig) (*pro
 		return buildStealthTailProblem(baseModel, cfg), nil
 	case PartSDuctNozzle:
 		return buildSDuctNozzleProblem(baseModel, cfg), nil
+	case PartFullAircraft:
+		return buildFullAircraftProblem(baseModel, cfg), nil
 	default:
 		return nil, fmt.Errorf("evo: unsupported PartKind %q", cfg.Part)
 	}
@@ -991,6 +1003,214 @@ func buildSDuctNozzleProblem(baseModel *model.AircraftModel, cfg EvolutionConfig
 	}
 }
 
+func buildFullAircraftProblem(baseModel *model.AircraftModel, cfg EvolutionConfig) *problemSpec {
+	// 11-gene full-aircraft genome:
+	// [0] wingSweepDeg (-35..+55), [1] halfSpanM, [2] taper, [3] tcRatio,
+	// [4] tailAreaFrac, [5] tailArmFrac, [6] vtailCantDeg, [7] fuseFineness,
+	// [8] engineOPR, [9] engineBPR, [10] cgFracMAC
+	halfSpan0 := 5.0
+	sweep0Deg := 32.0
+	taper0 := 0.28
+	tc0 := 0.055
+	if idx := findWingByRoles(baseModel, "main_wing", "wing"); idx >= 0 {
+		w := baseModel.Geometry.Wings[idx]
+		if len(w.Sections) >= 2 {
+			last := w.Sections[len(w.Sections)-1]
+			if last.SpanY > 0.5 {
+				halfSpan0 = last.SpanY
+			}
+			sweep0Deg = last.SweepRad * 180.0 / math.Pi
+			if w.Sections[0].Chord > 0 {
+				taper0 = clamp(last.Chord/w.Sections[0].Chord, 0.18, 0.65)
+			}
+			if w.Sections[0].Airfoil.ThickMax > 0.02 {
+				tc0 = clamp(w.Sections[0].Airfoil.ThickMax, 0.035, 0.12)
+			}
+		}
+	}
+	opr0, bpr0 := 28.0, 0.45
+	if len(baseModel.Propulsion) > 0 {
+		if baseModel.Propulsion[0].OPR > 10 {
+			opr0 = clamp(baseModel.Propulsion[0].OPR, 18.0, 42.0)
+		}
+		if baseModel.Propulsion[0].BypassRatio > 0.05 {
+			bpr0 = clamp(baseModel.Propulsion[0].BypassRatio, 0.20, 2.50)
+		}
+	}
+
+	lo := []float64{-35.0, halfSpan0 * 0.75, 0.18, 0.035, 0.12, 0.25, 15.0, 6.0, 18.0, 0.20, 0.20}
+	hi := []float64{55.0, halfSpan0 * 1.30, 0.65, 0.12, 0.35, 0.55, 42.0, 14.0, 42.0, 2.50, 0.40}
+	base := clampGenome([]float64{sweep0Deg, halfSpan0, taper0, tc0, 0.22, 0.38, 28.0, 9.5, opr0, bpr0, 0.28}, lo, hi)
+
+	alphaRad := cfg.AlphaDeg * math.Pi / 180.0
+	st := atmo.DefaultISA().Sample(cfg.AltitudeM)
+	_, baseFuses, _ := geombridge.BuildEvaluatedGeometry(baseModel)
+	baseSRef := baseModel.Ref.SRef
+	rcsCfg := rcs.DefaultConfig()
+	rcsCfg.EnableSBR = false
+	rcsCfg.EnableShadowing = false
+
+	return &problemSpec{
+		part:           PartFullAircraft,
+		lo:             lo,
+		hi:             hi,
+		baseline:       base,
+		objectiveNames: []string{"neg_L_over_D", "frontal_rcs_dbsm", "tsfc_dry", "wing_mass_kg"},
+		eval: func(ctx context.Context, g []float64, id string, gen int) Candidate {
+			cp, err := baseModel.Clone()
+			if err != nil {
+				return invalidCandidate(id, PartFullAircraft, gen, g, 4)
+			}
+			if err := mutateModelForCandidate(cp, Candidate{ID: id, Part: PartFullAircraft, Genome: g}); err != nil {
+				return invalidCandidate(id, PartFullAircraft, gen, g, 4)
+			}
+			wIdx := findWingByRoles(cp, "main_wing", "wing")
+			if wIdx < 0 {
+				return invalidCandidate(id, PartFullAircraft, gen, g, 4)
+			}
+			ew, err := component.EvaluateWing(cp.Geometry.Wings[wIdx], 15)
+			if err != nil {
+				return invalidCandidate(id, PartFullAircraft, gen, g, 4)
+			}
+
+			l0Cfg := geombridge.BuildL0Config(cp, []*component.EvaluatedWing{ew}, baseFuses)
+			l0Res := l0.Compute(l0Cfg, cfg.FlightMach, st)
+			gmVLM := mesh.BuildVLMMesh([]*component.EvaluatedWing{ew}, mesh.VLMConfig{NChord: 2, NSpanPerSeg: 5, CosineChord: true})
+			aeroVLM := geombridge.ConvertVLMMesh(cp, gmVLM)
+			l2Sol, err := l2.Solve(ctx, aeroVLM, l2.Config{
+				Mach:  math.Min(0.80, cfg.FlightMach),
+				Alpha: alphaRad,
+			})
+			if err != nil {
+				return invalidCandidate(id, PartFullAircraft, gen, g, 4)
+			}
+
+			sweepRad := g[0] * math.Pi / 180.0
+			tc := g[3]
+			tr := highspeed.EvaluateTransonic(math.Max(0.85, cfg.FlightMach), l2Sol.CL, tc, math.Abs(sweepRad), false)
+			// Slender-body fineness wave-drag modulation
+			finenessMod := math.Pow(9.5/math.Max(5.0, g[7]), 1.35)
+			cdWave := tr.CDWave * clamp(finenessMod, 0.55, 1.8)
+			cdTot := math.Max(0.008, l0Res.CD0Total+math.Max(0, l2Sol.CDiTrefftz)+cdWave)
+			ld := l2Sol.CL / cdTot
+
+			// Frontal sector RCS across wing + canted V-tail
+			var rcsParts []*mesh.PanelMesh
+			rcsParts = append(rcsParts, mesh.BuildFullWingMeshes(ew, 1, 1)...)
+			if tIdx := findWingByRoles(cp, "vtail", "vstab"); tIdx >= 0 {
+				if tw, err := component.EvaluateWing(cp.Geometry.Wings[tIdx], 9); err == nil {
+					rcsParts = append(rcsParts, mesh.BuildFullWingMeshes(tw, 2, 2)...)
+				}
+			}
+			pm := mergeEvoPanelMeshes(rcsParts)
+			frontalDBSM := evalFrontalSectorDBSM(pm, rcsCfg)
+			// Cant angle corner-reflector penalty
+			if g[6] < 20.0 {
+				frontalDBSM += (20.0 - g[6]) * 0.8
+			}
+
+			// Coupled Brayton propulsion cycle evaluation
+			propCfg := prop.CycleConfig{
+				Name:              "EvoCycle",
+				Arch:              prop.ArchMixedTurbofanAB,
+				Fuel:              prop.FuelJetA,
+				Inlet:             prop.InletSpec{Type: prop.InletDSI, PiDMax: 0.97},
+				Nozzle:            prop.NozzleSpec{Cfg: 0.98, PiN: 0.98},
+				DesignMassFlowKgS: 95.0,
+				BPR:               g[9],
+				FPR:               clamp(1.6+0.06*(g[8]-18.0), 1.5, 3.8),
+				OPR:               g[8],
+				Tt4MaxK:           1760.0,
+				Tt7MaxK:           2100.0,
+				HasAfterburner:    true,
+			}
+			dryRes, perr := prop.SolveBraytonPoint(propCfg, cfg.FlightMach, st.T, st.P, 1.0, 0, 0)
+			tsfcDry := 2.4e-5
+			dryThrustKN := 65.0
+			if perr == nil && dryRes != nil && dryRes.TSFC > 0 && !math.IsNaN(dryRes.TSFC) {
+				tsfcDry = dryRes.TSFC
+				dryThrustKN = math.Max(1.0, dryRes.InstalledN*1e-3)
+			}
+
+			// Structural mass & forward-sweep divergence penalty
+			cosSweep := math.Max(0.45, math.Cos(sweepRad))
+			wingMassKg := 12.5 * math.Pow(math.Max(5.0, cp.Ref.SRef), 0.65) * math.Pow(math.Max(4.0, cp.Ref.BRef), 0.75) / (cosSweep * math.Sqrt(math.Max(0.035, tc)))
+			if g[0] < -5.0 {
+				// Forward-swept composite aeroelastic tailoring mass penalty
+				wingMassKg *= 1.0 + 0.004*math.Abs(g[0]+5.0)
+			}
+
+			// Stability, RCS ceiling, & wing-loading constraints
+			viol := 0.0
+			if baseSRef > 0 && cp.Ref.SRef < 0.88*baseSRef {
+				viol += ((0.88*baseSRef - cp.Ref.SRef) / baseSRef) * 120.0
+			}
+			// Static margin proxy: CG vs neutral point shift from tail volume
+			tailVol := g[4] * g[5]
+			npFrac := 0.25 + 0.55*tailVol
+			staticMargin := npFrac - g[10]
+			minSM := -0.06
+			if cfg.MinStaticMarginPct != 0 {
+				minSM = cfg.MinStaticMarginPct / 100.0
+			}
+			if staticMargin < minSM {
+				viol += (minSM - staticMargin) * 200.0
+			}
+			if staticMargin > 0.22 {
+				viol += (staticMargin - 0.22) * 100.0
+			}
+			if cfg.MaxRCSdBsm != 0 && frontalDBSM > cfg.MaxRCSdBsm {
+				viol += (frontalDBSM - cfg.MaxRCSdBsm) * 15.0
+			}
+
+			// Agility index: higher wing area, lower static margin, forward/moderate sweep, high thrust/mass
+			agilityIdx := clamp(
+				10.0*(dryThrustKN/math.Max(30.0, wingMassKg*0.045))+
+					12.0*(0.15-math.Abs(staticMargin-0.02))+
+					0.08*(25.0-g[0]),
+				0.0, 100.0,
+			)
+			// Range efficiency index: Breguet L/D / TSFC
+			rangeIdx := ld / math.Max(1e-5, tsfcDry*1e5)
+
+			tsfcScaled := tsfcDry * 1e5
+			obj := []float64{-ld + viol, frontalDBSM + viol, tsfcScaled + viol*0.1, wingMassKg + viol*10.0}
+			score := ld*1.6 - cdWave*180.0 - frontalDBSM*0.40 - tsfcScaled*2.2 - wingMassKg*0.006 + agilityIdx*0.12 - viol
+			switch cfg.Objective {
+			case ObjectiveMaxRange:
+				score = rangeIdx*2.5 + ld*1.8 - frontalDBSM*0.10 - tsfcScaled*4.0 - wingMassKg*0.004 - viol
+			case ObjectiveMinRCS:
+				score = ld*0.9 - frontalDBSM*1.10 - tsfcScaled*1.5 - wingMassKg*0.004 - viol
+			case ObjectiveLightWeight:
+				score = ld*1.0 - frontalDBSM*0.25 - tsfcScaled*1.5 - wingMassKg*0.022 - viol
+			}
+			return Candidate{
+				ID:             id,
+				Part:           PartFullAircraft,
+				Generation:     gen,
+				Genome:         append([]float64(nil), g...),
+				Objectives:     obj,
+				ObjectiveNames: []string{"neg_L_over_D", "frontal_rcs_dbsm", "tsfc_dry", "wing_mass_kg"},
+				Metrics: map[string]float64{
+					"L_D":              ld,
+					"CL":               l2Sol.CL,
+					"CD_wave":          cdWave,
+					"frontal_rcs_dbsm": frontalDBSM,
+					"tsfc_dry":         tsfcDry,
+					"dry_thrust_kn":    dryThrustKN,
+					"wing_mass_kg":     wingMassKg,
+					"sweep_deg":        g[0],
+					"static_margin":    staticMargin,
+					"agility_index":    agilityIdx,
+					"range_index":      rangeIdx,
+				},
+				ConstraintViol: viol,
+				ScalarScore:    score,
+			}
+		},
+	}
+}
+
 // =============================================================================
 // NSGA-II Multi-Objective Operators (Deterministic)
 // =============================================================================
@@ -1145,6 +1365,13 @@ func sbxCrossover(p1, p2, lo, hi []float64, prob, etaC float64, rng *rand.Rand) 
 }
 
 func polyMutate(g, lo, hi []float64, prob, etaM float64, rng *rand.Rand) {
+	polyMutateScaled(g, lo, hi, prob, etaM, 0.25, rng)
+}
+
+func polyMutateScaled(g, lo, hi []float64, prob, etaM, sigma float64, rng *rand.Rand) {
+	if sigma <= 0 {
+		sigma = 0.25
+	}
 	for i := range g {
 		if rng.Float64() > prob {
 			continue
@@ -1156,7 +1383,7 @@ func polyMutate(g, lo, hi []float64, prob, etaM float64, rng *rand.Rand) {
 		} else {
 			delta = 1.0 - math.Pow(2.0*(1.0-u), 1.0/(etaM+1.0))
 		}
-		g[i] = clamp(g[i]+delta*(hi[i]-lo[i])*0.25, lo[i], hi[i])
+		g[i] = clamp(g[i]+delta*(hi[i]-lo[i])*sigma, lo[i], hi[i])
 	}
 }
 

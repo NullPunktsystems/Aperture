@@ -132,34 +132,54 @@ func newMLP(dims []int, activation string, seed int64) *MLP {
 }
 
 func actForward(z float64, act string) float64 {
-	if act == "tanh" {
+	switch act {
+	case "tanh":
 		return math.Tanh(z)
-	}
-	// SiLU: z * sigmoid(z)
-	if z < -30 {
+	case "gelu":
+		return 0.5 * z * (1.0 + math.Erf(z/math.Sqrt2))
+	case "relu":
+		if z > 0 {
+			return z
+		}
 		return 0
+	default:
+		// SiLU: z * sigmoid(z)
+		if z < -30 {
+			return 0
+		}
+		if z > 30 {
+			return z
+		}
+		sig := 1.0 / (1.0 + math.Exp(-z))
+		return z * sig
 	}
-	if z > 30 {
-		return z
-	}
-	sig := 1.0 / (1.0 + math.Exp(-z))
-	return z * sig
 }
 
 func actDeriv(z float64, act string) float64 {
-	if act == "tanh" {
+	switch act {
+	case "tanh":
 		t := math.Tanh(z)
 		return 1.0 - t*t
+	case "gelu":
+		cdf := 0.5 * (1.0 + math.Erf(z/math.Sqrt2))
+		pdf := math.Exp(-0.5*z*z) / math.Sqrt(2.0*math.Pi)
+		return cdf + z*pdf
+	case "relu":
+		if z > 0 {
+			return 1.0
+		}
+		return 0.0
+	default:
+		// d/dz [z * sig(z)] = sig(z) * (1 + z * (1 - sig(z)))
+		if z < -30 {
+			return 0
+		}
+		if z > 30 {
+			return 1
+		}
+		sig := 1.0 / (1.0 + math.Exp(-z))
+		return sig * (1.0 + z*(1.0-sig))
 	}
-	// d/dz [z * sig(z)] = sig(z) * (1 + z * (1 - sig(z)))
-	if z < -30 {
-		return 0
-	}
-	if z > 30 {
-		return 1
-	}
-	sig := 1.0 / (1.0 + math.Exp(-z))
-	return sig * (1.0 + z*(1.0-sig))
 }
 
 func (m *MLP) forward(x []float64) (preActs [][]float64, acts [][]float64) {
@@ -197,6 +217,35 @@ func (m *MLP) forward(x []float64) (preActs [][]float64, acts [][]float64) {
 func (m *MLP) predictNorm(x []float64) []float64 {
 	_, acts := m.forward(x)
 	return acts[len(acts)-1]
+}
+
+// backwardInput propagates an upstream gradient dOutNorm (len == outputDim)
+// back to the normalized input dXNorm (len == inputDim).
+func (m *MLP) backwardInput(preActs [][]float64, dOutNorm []float64) []float64 {
+	nL := len(m.Layers)
+	delta := append([]float64(nil), dOutNorm...)
+	for li := nL - 1; li >= 0; li-- {
+		l := &m.Layers[li]
+		prevDelta := make([]float64, l.InDim)
+		for o := 0; o < l.OutDim; o++ {
+			d := delta[o]
+			if d == 0 {
+				continue
+			}
+			rowOff := o * l.InDim
+			for i := 0; i < l.InDim; i++ {
+				prevDelta[i] += l.W[rowOff+i] * d
+			}
+		}
+		if li > 0 {
+			prevZ := preActs[li-1]
+			for i := range prevDelta {
+				prevDelta[i] *= actDeriv(prevZ[i], m.Activation)
+			}
+		}
+		delta = prevDelta
+	}
+	return delta
 }
 
 // trainBatch performs one Adam update step on a batch of normalized (x, y) pairs.
@@ -518,6 +567,151 @@ func (e *Ensemble) Predict(x []float64) (mean []float64, std []float64) {
 		}
 	}
 	return mean, std
+}
+
+// ForwardWithGrad computes the ensemble mean, epistemic std, exact analytical
+// input Jacobian J[OutDim][InDim] (d(mean[d])/d(x[i])), and—when len(dLossDOut)
+// equals OutDim—the exact scalar objective gradient dL/dx = J^T * dLossDOut.
+func (e *Ensemble) ForwardWithGrad(x []float64, dLossDOut []float64) (mean []float64, std []float64, jacobian [][]float64, gradX []float64) {
+	inDim := e.Cfg.InputDim
+	outDim := e.Cfg.OutputDim
+	xn := make([]float64, inDim)
+	invInStd := make([]float64, inDim)
+	for d := 0; d < inDim; d++ {
+		s := e.InStd[d]
+		if s < 1e-8 {
+			s = 1.0
+		}
+		invInStd[d] = 1.0 / s
+		if d < len(x) {
+			xn[d] = (x[d] - e.InMean[d]) * invInStd[d]
+		}
+	}
+
+	mCount := len(e.Models)
+	invM := 1.0 / float64(mCount)
+	preds := make([][]float64, mCount)
+	mean = make([]float64, outDim)
+	jacobian = make([][]float64, outDim)
+	for d := 0; d < outDim; d++ {
+		jacobian[d] = make([]float64, inDim)
+	}
+
+	dOutNorm := make([]float64, outDim)
+	for mi, model := range e.Models {
+		preActs, acts := model.forward(xn)
+		yn := acts[len(acts)-1]
+		p := make([]float64, outDim)
+		for d := 0; d < outDim; d++ {
+			v := yn[d]*e.OutStd[d] + e.OutMean[d]
+			p[d] = v
+			mean[d] += v
+		}
+		preds[mi] = p
+
+		for d := 0; d < outDim; d++ {
+			for k := range dOutNorm {
+				dOutNorm[k] = 0
+			}
+			dOutNorm[d] = e.OutStd[d] * invM
+			dxn := model.backwardInput(preActs, dOutNorm)
+			for i := 0; i < inDim; i++ {
+				jacobian[d][i] += dxn[i] * invInStd[i]
+			}
+		}
+	}
+	for d := range mean {
+		mean[d] *= invM
+	}
+	std = make([]float64, outDim)
+	if mCount > 1 {
+		for _, p := range preds {
+			for d := 0; d < outDim; d++ {
+				diff := p[d] - mean[d]
+				std[d] += diff * diff
+			}
+		}
+		for d := range std {
+			std[d] = math.Sqrt(std[d] / float64(mCount))
+		}
+	}
+
+	if len(dLossDOut) == outDim {
+		gradX = make([]float64, inDim)
+		for d := 0; d < outDim; d++ {
+			w := dLossDOut[d]
+			if w == 0 {
+				continue
+			}
+			for i := 0; i < inDim; i++ {
+				gradX[i] += w * jacobian[d][i]
+			}
+		}
+	}
+	return mean, std, jacobian, gradX
+}
+
+// ScalarGrad computes mean, epistemic std, and exact scalar objective gradient
+// dL/dx in a single backward pass per ensemble member.
+func (e *Ensemble) ScalarGrad(x []float64, dLossDOut []float64) (mean []float64, std []float64, gradX []float64) {
+	inDim := e.Cfg.InputDim
+	outDim := e.Cfg.OutputDim
+	xn := make([]float64, inDim)
+	invInStd := make([]float64, inDim)
+	for d := 0; d < inDim; d++ {
+		s := e.InStd[d]
+		if s < 1e-8 {
+			s = 1.0
+		}
+		invInStd[d] = 1.0 / s
+		if d < len(x) {
+			xn[d] = (x[d] - e.InMean[d]) * invInStd[d]
+		}
+	}
+
+	mCount := len(e.Models)
+	invM := 1.0 / float64(mCount)
+	preds := make([][]float64, mCount)
+	mean = make([]float64, outDim)
+	gradX = make([]float64, inDim)
+
+	dOutNorm := make([]float64, outDim)
+	for d := 0; d < outDim && d < len(dLossDOut); d++ {
+		dOutNorm[d] = dLossDOut[d] * e.OutStd[d] * invM
+	}
+
+	for mi, model := range e.Models {
+		preActs, acts := model.forward(xn)
+		yn := acts[len(acts)-1]
+		p := make([]float64, outDim)
+		for d := 0; d < outDim; d++ {
+			v := yn[d]*e.OutStd[d] + e.OutMean[d]
+			p[d] = v
+			mean[d] += v
+		}
+		preds[mi] = p
+
+		dxn := model.backwardInput(preActs, dOutNorm)
+		for i := 0; i < inDim; i++ {
+			gradX[i] += dxn[i] * invInStd[i]
+		}
+	}
+	for d := range mean {
+		mean[d] *= invM
+	}
+	std = make([]float64, outDim)
+	if mCount > 1 {
+		for _, p := range preds {
+			for d := 0; d < outDim; d++ {
+				diff := p[d] - mean[d]
+				std[d] += diff * diff
+			}
+		}
+		for d := range std {
+			std[d] = math.Sqrt(std[d] / float64(mCount))
+		}
+	}
+	return mean, std, gradX
 }
 
 // AcquisitionLCB returns the Lower Confidence Bound (mu - beta * sigma) summed across
