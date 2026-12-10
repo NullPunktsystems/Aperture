@@ -418,6 +418,15 @@ func (b *IDEAttachedBackend) ListRevisions(ctx context.Context) []SnapshotTag {
 	return b.base.ListRevisions(ctx)
 }
 
+// AttachSpatialFeedback forwards spatial feedback attachment to the wrapped base backend when supported.
+func (b *IDEAttachedBackend) AttachSpatialFeedback(out map[string]any, m *model.AircraftModel, targetCompID string) {
+	if sfp, ok := b.base.(interface {
+		AttachSpatialFeedback(out map[string]any, m *model.AircraftModel, targetCompID string)
+	}); ok {
+		sfp.AttachSpatialFeedback(out, m, targetCompID)
+	}
+}
+
 func (b *IDEAttachedBackend) ExecuteTool(ctx context.Context, name string, args map[string]any, m *model.AircraftModel) (any, error) {
 	if _, syncErr := b.syncFromIDE(ctx); syncErr != nil {
 		return nil, syncErr

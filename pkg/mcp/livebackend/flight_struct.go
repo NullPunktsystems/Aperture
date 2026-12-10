@@ -149,6 +149,7 @@ func (lb *LiveBackend) handleEngineConfigure(ctx context.Context, m *model.Aircr
 	if maxABThrustN > 0 {
 		out["sls_ab_thrust_n"] = maxABThrustN
 	}
+	lb.AttachSpatialFeedback(out, next, id)
 	return out, nil
 }
 

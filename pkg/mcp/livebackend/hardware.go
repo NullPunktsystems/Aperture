@@ -199,7 +199,11 @@ func (lb *LiveBackend) handleHardwarePlaceOrMove(_ context.Context, m *model.Air
 	massRep := hardware.ComputeBuiltUpMass(m, layout, "")
 	deltas := hardware.ComputeCoupledDeltas(m, layout, mach)
 
-	return map[string]any{
+	targetID := id
+	if action == "add" && targetID == "" && len(layout.Items) > 0 {
+		targetID = layout.Items[len(layout.Items)-1].ID
+	}
+	out := map[string]any{
 		"revision_id":    m.Revision,
 		"action":         action,
 		"item_count":     len(layout.Items),
@@ -208,7 +212,9 @@ func (lb *LiveBackend) handleHardwarePlaceOrMove(_ context.Context, m *model.Air
 		"packaging":      packRep,
 		"built_up_mass":  massRep,
 		"coupled_deltas": deltas,
-	}, nil
+	}
+	attachSpatialFeedback(out, buildSpatialFeedback(m, layout, targetID))
+	return out, nil
 }
 
 func (lb *LiveBackend) handleHardwareAuditPackaging(_ context.Context, m *model.AircraftModel, args map[string]any) (any, error) {

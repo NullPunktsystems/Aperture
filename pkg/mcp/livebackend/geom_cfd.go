@@ -229,7 +229,7 @@ func (lb *LiveBackend) handleFuselageUpsert(ctx context.Context, m *model.Aircra
 		return nil, err
 	}
 	lb.recordRevisionModel(next)
-	return map[string]any{
+	out := map[string]any{
 		"revision_id":   next.Revision,
 		"component_id":  id,
 		"station_count": len(secs),
@@ -239,7 +239,9 @@ func (lb *LiveBackend) handleFuselageUpsert(ctx context.Context, m *model.Aircra
 			"mac_m":          next.Ref.CRef,
 			"moment_ref_cad": []float64{next.Ref.MRCCAD.X, next.Ref.MRCCAD.Y, next.Ref.MRCCAD.Z},
 		},
-	}, nil
+	}
+	lb.AttachSpatialFeedback(out, next, id)
+	return out, nil
 }
 
 func defaultControlSlotForType(surfType string) model.ControlSlot {
@@ -328,13 +330,15 @@ func (lb *LiveBackend) handleControlSurfaceUpsert(ctx context.Context, m *model.
 		return nil, err
 	}
 	lb.recordRevisionModel(next)
-	return map[string]any{
+	out := map[string]any{
 		"revision_id":    next.Revision,
 		"component_id":   id,
 		"parent_wing_id": parentID,
 		"type":           cType,
 		"control_slot":   int(slot),
-	}, nil
+	}
+	lb.AttachSpatialFeedback(out, next, id)
+	return out, nil
 }
 
 func (lb *LiveBackend) handleStoreUpsert(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
