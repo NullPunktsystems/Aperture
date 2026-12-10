@@ -1,0 +1,209 @@
+// Package theme implements AeroSym's Precision Dark & Technical Daylight
+// engineering themes, embedded typography, and live SI/Aviation/Imperial unit
+// formatting and expression parsing.
+package theme
+
+import (
+	"fmt"
+	"image/color"
+	"strconv"
+	"strings"
+
+	"gioui.org/font/gofont"
+	"gioui.org/text"
+	"gioui.org/widget/material"
+
+	"github.com/cinderflaer/aerosym/pkg/units"
+)
+
+// Palette holds exact industrial CAD/CAE color tokens (WCAG AA+ contrast).
+type Palette struct {
+	BgCanvas       color.NRGBA
+	BgPanel        color.NRGBA
+	BgElevated     color.NRGBA
+	BgHeader       color.NRGBA
+	BorderSubtle   color.NRGBA
+	BorderStrong   color.NRGBA
+	TextPrimary    color.NRGBA
+	TextSecondary  color.NRGBA
+	TextMuted      color.NRGBA
+	AccentPrimary  color.NRGBA
+	SelectionCAD   color.NRGBA
+	StatusNominal  color.NRGBA
+	StatusCaution  color.NRGBA
+	StatusCritical color.NRGBA
+	AIGhostAccent  color.NRGBA
+	AxisX          color.NRGBA
+	AxisY          color.NRGBA
+	AxisZ          color.NRGBA
+}
+
+// PrecisionDark returns the default dark aerospace workbench palette.
+func PrecisionDark() Palette {
+	return Palette{
+		BgCanvas:       hex(0x0F1216),
+		BgPanel:        hex(0x161A20),
+		BgElevated:     hex(0x1E242D),
+		BgHeader:       hex(0x1A1F27),
+		BorderSubtle:   hex(0x262D38),
+		BorderStrong:   hex(0x3A4556),
+		TextPrimary:    hex(0xE6EDF3),
+		TextSecondary:  hex(0x94A3B8),
+		TextMuted:      hex(0x64748B),
+		AccentPrimary:  hex(0x3B82F6),
+		SelectionCAD:   hex(0xF59E0B),
+		StatusNominal:  hex(0x22C55E),
+		StatusCaution:  hex(0xEAB308),
+		StatusCritical: hex(0xEF4444),
+		AIGhostAccent:  hex(0xA855F7),
+		AxisX:          hex(0xE05252),
+		AxisY:          hex(0x4CB963),
+		AxisZ:          hex(0x4A90E2),
+	}
+}
+
+// TechnicalDaylight returns the high-contrast light engineering palette.
+func TechnicalDaylight() Palette {
+	return Palette{
+		BgCanvas:       hex(0xE8ECF1),
+		BgPanel:        hex(0xF4F6F9),
+		BgElevated:     hex(0xFFFFFF),
+		BgHeader:       hex(0xE2E7EE),
+		BorderSubtle:   hex(0xCDD5E0),
+		BorderStrong:   hex(0x94A3B8),
+		TextPrimary:    hex(0x0F172A),
+		TextSecondary:  hex(0x475569),
+		TextMuted:      hex(0x64748B),
+		AccentPrimary:  hex(0x1D4ED8),
+		SelectionCAD:   hex(0xD97706),
+		StatusNominal:  hex(0x15803D),
+		StatusCaution:  hex(0xB45309),
+		StatusCritical: hex(0xDC2626),
+		AIGhostAccent:  hex(0x7E22CE),
+		AxisX:          hex(0xDC2626),
+		AxisY:          hex(0x16A34A),
+		AxisZ:          hex(0x2563EB),
+	}
+}
+
+func hex(v uint32) color.NRGBA {
+	return color.NRGBA{
+		R: uint8((v >> 16) & 0xFF),
+		G: uint8((v >> 8) & 0xFF),
+		B: uint8(v & 0xFF),
+		A: 0xFF,
+	}
+}
+
+// Theme wraps Gio's material.Theme with AeroSym's palette and unit profile.
+type Theme struct {
+	Mat   *material.Theme
+	Pal   Palette
+	Dark  bool
+	Units units.UnitSystem
+}
+
+// New constructs the default Precision Dark SI engineering theme.
+func New() *Theme {
+	mt := material.NewTheme()
+	mt.Shaper = text.NewShaper(text.WithCollection(gofont.Collection()))
+	t := &Theme{
+		Mat:   mt,
+		Pal:   PrecisionDark(),
+		Dark:  true,
+		Units: units.SystemSI,
+	}
+	t.syncMaterial()
+	return t
+}
+
+// ToggleTheme switches between Precision Dark and Technical Daylight.
+func (t *Theme) ToggleTheme() {
+	t.Dark = !t.Dark
+	if t.Dark {
+		t.Pal = PrecisionDark()
+	} else {
+		t.Pal = TechnicalDaylight()
+	}
+	t.syncMaterial()
+}
+
+// CycleUnits cycles SI -> Aviation -> Imperial.
+func (t *Theme) CycleUnits() {
+	switch t.Units {
+	case units.SystemSI:
+		t.Units = units.SystemAviation
+	case units.SystemAviation:
+		t.Units = units.SystemImperial
+	default:
+		t.Units = units.SystemSI
+	}
+}
+
+func (t *Theme) syncMaterial() {
+	t.Mat.Bg = t.Pal.BgPanel
+	t.Mat.Fg = t.Pal.TextPrimary
+	t.Mat.ContrastBg = t.Pal.AccentPrimary
+	t.Mat.ContrastFg = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+}
+
+// FormatLength formats an SI meter value in the active display unit system.
+func (t *Theme) FormatLength(meters float64) string {
+	switch t.Units {
+	case units.SystemAviation, units.SystemImperial:
+		return fmt.Sprintf("%.3f ft", units.MetersToFeet(meters))
+	default:
+		return fmt.Sprintf("%.3f m", meters)
+	}
+}
+
+// FormatSpeed formats an SI m/s value in the active display unit system.
+func (t *Theme) FormatSpeed(mps float64) string {
+	switch t.Units {
+	case units.SystemAviation:
+		return fmt.Sprintf("%.1f kt", units.MPSToKnots(mps))
+	case units.SystemImperial:
+		return fmt.Sprintf("%.1f ft/s", units.MPSToFPS(mps))
+	default:
+		return fmt.Sprintf("%.1f m/s", mps)
+	}
+}
+
+// FormatMass formats an SI kilogram value in the active display unit system.
+func (t *Theme) FormatMass(kg float64) string {
+	switch t.Units {
+	case units.SystemAviation, units.SystemImperial:
+		return fmt.Sprintf("%.1f lbm", kg/units.KilogramsPerPoundMass)
+	default:
+		return fmt.Sprintf("%.1f kg", kg)
+	}
+}
+
+// ParseLengthSI parses a unit-annotated length string (e.g. "12.5 ft", "420 mm", "3.2 m") into SI meters.
+func ParseLengthSI(expr string) (float64, error) {
+	fields := strings.Fields(strings.TrimSpace(expr))
+	if len(fields) == 0 {
+		return 0, fmt.Errorf("empty length expression")
+	}
+	val, err := strconv.ParseFloat(fields[0], 64)
+	if err != nil {
+		return 0, err
+	}
+	if len(fields) == 1 {
+		return val, nil
+	}
+	switch strings.ToLower(fields[1]) {
+	case "m", "meter", "meters":
+		return val, nil
+	case "mm":
+		return units.MillimetersToMeters(val), nil
+	case "ft", "feet":
+		return units.FeetToMeters(val), nil
+	case "in", "inch", "inches":
+		return units.InchesToMeters(val), nil
+	case "nm":
+		return units.NauticalMilesToMeters(val), nil
+	default:
+		return 0, fmt.Errorf("unknown length unit %q", fields[1])
+	}
+}

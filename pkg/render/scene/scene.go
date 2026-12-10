@@ -1,0 +1,245 @@
+// Package scene defines the immutable Structure-of-Arrays (SoA) 3D scene graph
+// shared between GPU renderers, the deterministic pure-Go software rasterizer,
+// aerodynamic overlays, and the Native Gio IDE.
+package scene
+
+import (
+	"image/color"
+	"math"
+
+	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aerosym/pkg/model"
+)
+
+// ScalarChannel identifies an aerodynamic or structural scalar field overlay.
+type ScalarChannel uint8
+
+const (
+	ChannelNone ScalarChannel = iota
+	ChannelCp
+	ChannelCf
+	ChannelGamma
+	ChannelMachLocal
+	ChannelVorticity
+	ChannelStressVM
+)
+
+// MeshBuffer holds watertight CAD surface or VLM camber geometry in CAD meters
+// (+X aft, +Y right, +Z up) using flat SoA slices for zero-copy GPU upload.
+type MeshBuffer struct {
+	RevisionID  string
+	Positions   []float32 // 3*N: [x0,y0,z0, ...]
+	Normals     []float32 // 3*N: outward unit normals
+	Indices     []uint32  // 3*T: CCW triangle indices
+	ComponentID []uint32  // T: per-triangle component ID for picking
+	PanelID     []uint32  // T: per-triangle aero panel ID
+	BBox        math3d.BBox3
+}
+
+// TriangleCount returns the number of triangles in the mesh.
+func (m *MeshBuffer) TriangleCount() int {
+	if m == nil {
+		return 0
+	}
+	return len(m.Indices) / 3
+}
+
+// ComputeBBox recomputes the axis-aligned bounding box from Positions.
+func (m *MeshBuffer) ComputeBBox() {
+	b := math3d.EmptyBBox3()
+	for i := 0; i+2 < len(m.Positions); i += 3 {
+		b.Expand(math3d.Vec3{
+			X: float64(m.Positions[i]),
+			Y: float64(m.Positions[i+1]),
+			Z: float64(m.Positions[i+2]),
+		})
+	}
+	m.BBox = b
+}
+
+// AeroOverlay holds per-vertex or per-panel scalar values mapped via a colormap.
+type AeroOverlay struct {
+	ProvenanceHash string
+	Channel        ScalarChannel
+	Values         []float32 // len == N (vertex) or T (triangle)
+	PerPanel       bool
+	MinVal, MaxVal float32
+	VulkanSSBO     uintptr // Optional zero-readback GPU compute SSBO handle
+}
+
+// StreamlineSet stores 3D streamlines or vortex wake filaments in CSR layout.
+type StreamlineSet struct {
+	Points  []float32 // 3*P
+	Scalars []float32 // P
+	Offsets []uint32  // L+1
+}
+
+// VortexSheet stores trailing wake quads and 3D spanwise lift curtains.
+type VortexSheet struct {
+	Positions []float32 // 3*N
+	Gamma     []float32 // N
+	Quads     []uint32  // 4*Q
+}
+
+// MachCone represents an analytical supersonic Mach cone (mu = asin(1/M)).
+type MachCone struct {
+	Apex      [3]float32 // CAD frame meters
+	Axis      [3]float32 // Unit downstream direction (+X aft in zero-alpha cruise)
+	HalfAngle float32    // radians: asin(1/M)
+	Length    float32    // meters
+}
+
+// MarkerKind classifies engineering reference markers rendered in the 3D viewport.
+type MarkerKind uint8
+
+const (
+	MarkerCG MarkerKind = iota
+	MarkerNP
+	MarkerAC
+	MarkerCP
+	MarkerDFMViolation
+)
+
+// Marker represents an annotated 3D aerospace reference point (CG, NP, AC, DFM).
+type Marker struct {
+	Kind     MarkerKind
+	Label    string
+	Position math3d.Vec3
+	Color    color.RGBA
+}
+
+// Scene is an immutable snapshot passed to any 3D renderer backend.
+type Scene struct {
+	Primary      *MeshBuffer
+	Ghost        *MeshBuffer // Optional AI-proposed revision overlay
+	Aero         *AeroOverlay
+	Streamlines  *StreamlineSet
+	VortexSheet  *VortexSheet
+	MachCones    []MachCone
+	Markers      []Marker
+	SelectedComp uint32
+}
+
+// BuildAircraftPreviewMesh constructs a clean, watertight 3D CAD preview mesh
+// directly from a pkg/model.AircraftModel (fuselage lofts + multi-section wings)
+// so the Native UI, MCP render_viewport, and V&V tests work immediately.
+func BuildAircraftPreviewMesh(m *model.AircraftModel) *MeshBuffer {
+	mb := &MeshBuffer{BBox: math3d.EmptyBBox3()}
+	if m == nil {
+		return mb
+	}
+	mb.RevisionID = string(m.Revision)
+	compID := uint32(1)
+	panelID := uint32(1)
+
+	for _, f := range m.Geometry.Fuselages {
+		appendFuselage(mb, f, compID, &panelID)
+		compID++
+	}
+	for _, w := range m.Geometry.Wings {
+		appendWing(mb, w, compID, &panelID)
+		compID++
+	}
+	mb.ComputeBBox()
+	return mb
+}
+
+func appendTri(mb *MeshBuffer, p0, p1, p2 math3d.Vec3, compID, panelID uint32) {
+	n := p1.Sub(p0).Cross(p2.Sub(p0)).Normalized()
+	base := uint32(len(mb.Positions) / 3)
+	for _, p := range [3]math3d.Vec3{p0, p1, p2} {
+		mb.Positions = append(mb.Positions, float32(p.X), float32(p.Y), float32(p.Z))
+		mb.Normals = append(mb.Normals, float32(n.X), float32(n.Y), float32(n.Z))
+	}
+	mb.Indices = append(mb.Indices, base, base+1, base+2)
+	mb.ComponentID = append(mb.ComponentID, compID)
+	mb.PanelID = append(mb.PanelID, panelID)
+}
+
+func appendQuad(mb *MeshBuffer, p0, p1, p2, p3 math3d.Vec3, compID uint32, panelID *uint32) {
+	pid := *panelID
+	appendTri(mb, p0, p1, p2, compID, pid)
+	appendTri(mb, p0, p2, p3, compID, pid)
+	*panelID++
+}
+
+func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID *uint32) {
+	if len(f.Sections) < 2 {
+		return
+	}
+	const nSeg = 16
+	ring := func(s model.FuselageSection) [nSeg]math3d.Vec3 {
+		var pts [nSeg]math3d.Vec3
+		rx := math.Max(s.Width*0.5, 0.005)
+		rz := math.Max(s.Height*0.5, 0.005)
+		for k := 0; k < nSeg; k++ {
+			th := 2.0 * math.Pi * float64(k) / float64(nSeg)
+			pts[k] = math3d.Vec3{
+				X: s.StationX,
+				Y: rx * math.Cos(th),
+				Z: s.CenterZ + rz*math.Sin(th),
+			}
+		}
+		return pts
+	}
+	prev := ring(f.Sections[0])
+	for i := 1; i < len(f.Sections); i++ {
+		cur := ring(f.Sections[i])
+		for k := 0; k < nSeg; k++ {
+			kn := (k + 1) % nSeg
+			appendQuad(mb, prev[k], cur[k], cur[kn], prev[kn], compID, panelID)
+		}
+		prev = cur
+	}
+}
+
+func appendWing(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32) {
+	if len(w.Sections) < 2 {
+		return
+	}
+	sides := []float64{1.0}
+	if w.Symmetric {
+		sides = []float64{1.0, -1.0}
+	}
+	for _, sign := range sides {
+		xLE := w.OriginCAD.X
+		zLE := w.OriginCAD.Z
+		for i := 0; i < len(w.Sections)-1; i++ {
+			s0 := w.Sections[i]
+			s1 := w.Sections[i+1]
+			dy := s1.SpanY - s0.SpanY
+			dx := dy * math.Tan(s0.SweepRad)
+			dz := dy * math.Tan(s0.Dihedral)
+
+			y0 := w.OriginCAD.Y + sign*s0.SpanY
+			y1 := w.OriginCAD.Y + sign*s1.SpanY
+			x0, z0 := xLE, zLE
+			x1, z1 := xLE+dx, zLE+dz
+
+			t0 := math.Max(s0.Chord*0.10, 0.04) * 0.5
+			t1 := math.Max(s1.Chord*0.10, 0.04) * 0.5
+
+			le0 := math3d.Vec3{X: x0, Y: y0, Z: z0}
+			le1 := math3d.Vec3{X: x1, Y: y1, Z: z1}
+			mid0U := math3d.Vec3{X: x0 + 0.3*s0.Chord, Y: y0, Z: z0 + t0}
+			mid1U := math3d.Vec3{X: x1 + 0.3*s1.Chord, Y: y1, Z: z1 + t1}
+			mid0L := math3d.Vec3{X: x0 + 0.3*s0.Chord, Y: y0, Z: z0 - t0}
+			mid1L := math3d.Vec3{X: x1 + 0.3*s1.Chord, Y: y1, Z: z1 - t1}
+			te0 := math3d.Vec3{X: x0 + s0.Chord, Y: y0, Z: z0}
+			te1 := math3d.Vec3{X: x1 + s1.Chord, Y: y1, Z: z1}
+
+			if sign > 0 {
+				appendQuad(mb, le0, mid0U, mid1U, le1, compID, panelID)
+				appendQuad(mb, mid0U, te0, te1, mid1U, compID, panelID)
+				appendQuad(mb, le1, mid1L, mid0L, le0, compID, panelID)
+				appendQuad(mb, mid1L, te1, te0, mid0L, compID, panelID)
+			} else {
+				appendQuad(mb, le1, mid1U, mid0U, le0, compID, panelID)
+				appendQuad(mb, mid1U, te1, te0, mid0U, compID, panelID)
+				appendQuad(mb, le0, mid0L, mid1L, le1, compID, panelID)
+				appendQuad(mb, mid0L, te0, te1, mid1L, compID, panelID)
+			}
+			xLE, zLE = x1, z1
+		}
+	}
+}

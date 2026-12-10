@@ -1,0 +1,498 @@
+// Package app manages AeroSym's decoupled UI application state, dirty-flag
+// reactive invalidation, FrameMetrics performance telemetry, lock-free SPSC
+// 6-DOF telemetry ring buffer, and AI/MCP ghost-diff approval workflow.
+package app
+
+import (
+	"fmt"
+	"image/color"
+	"math"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aerosym/pkg/model"
+	"github.com/cinderflaer/aerosym/pkg/render/camera"
+	"github.com/cinderflaer/aerosym/pkg/render/scene"
+	"github.com/cinderflaer/aerosym/pkg/render/swrast"
+)
+
+// EngineeringMode selects one of the 6 first-class aerospace workbench modes.
+type EngineeringMode uint8
+
+const (
+	ModeCAD EngineeringMode = iota
+	ModeAero
+	ModeStructProp
+	ModeFlightFBW
+	ModeBlueprint
+	ModeAIMCP
+)
+
+func (m EngineeringMode) Key() string {
+	switch m {
+	case ModeAero:
+		return "aero"
+	case ModeStructProp:
+		return "struct_prop"
+	case ModeFlightFBW:
+		return "flight_fbw"
+	case ModeBlueprint:
+		return "blueprint"
+	case ModeAIMCP:
+		return "ai_mcp"
+	default:
+		return "cad"
+	}
+}
+
+func (m EngineeringMode) Label() string {
+	switch m {
+	case ModeAero:
+		return "2:Aero"
+	case ModeStructProp:
+		return "3:Struct/Prop"
+	case ModeFlightFBW:
+		return "4:6-DOF/FBW"
+	case ModeBlueprint:
+		return "5:Blueprint"
+	case ModeAIMCP:
+		return "6:AI/MCP"
+	default:
+		return "1:CAD"
+	}
+}
+
+// DirtyFlags controls zero-idle reactive frame invalidation.
+type DirtyFlags uint32
+
+const (
+	DirtyNone      DirtyFlags = 0
+	DirtyLayout    DirtyFlags = 1 << iota
+	DirtySceneGeom
+	DirtySceneAero
+	DirtyCamera
+	DirtyCharts
+	DirtyTelemetry
+	DirtyMCP
+	DirtyTheme
+)
+
+// FrameMetrics records per-frame UI timing & allocation telemetry for the <4ms CI gate.
+type FrameMetrics struct {
+	FrameID        uint64
+	LayoutNs       int64
+	ChartNs        int64
+	ViewportBlitNs int64
+	TotalNs        int64
+	DirtyFlags     DirtyFlags
+	HeapAllocs     uint64
+}
+
+// TelemetryFrame is a fixed-size, pointer-free 6-DOF telemetry sample (aligned with @lead-flight #21).
+type TelemetryFrame struct {
+	TimeSec  float64
+	Quat     [4]float64
+	PosLLA   [3]float64
+	VelNED   [3]float64
+	Vtas     float64
+	Vcas     float64
+	Mach     float64
+	Alpha    float64
+	Beta     float64
+	Nz, Ny   float64
+	P, Q, R  float64
+	Controls [model.NumControlSlots]float64
+	Thrust   float64
+	Mass     float64
+	CG       [3]float64
+	Flags    uint32
+}
+
+// TelemetryRing is a wait-free Single-Producer Single-Consumer circular buffer.
+type TelemetryRing struct {
+	buf   []TelemetryFrame
+	mask  uint64
+	_pad0 [56]byte
+	head  atomic.Uint64
+	_pad1 [56]byte
+	tail  atomic.Uint64
+}
+
+// NewTelemetryRing allocates a ring buffer with power-of-two capacity (default 4096).
+func NewTelemetryRing(pow2Cap int) *TelemetryRing {
+	capN := 4096
+	if pow2Cap >= 16 && (pow2Cap&(pow2Cap-1)) == 0 {
+		capN = pow2Cap
+	}
+	return &TelemetryRing{
+		buf:  make([]TelemetryFrame, capN),
+		mask: uint64(capN - 1),
+	}
+}
+
+// Push writes a frame from the 6-DOF producer goroutine without blocking.
+// Returns false if the ring is full (oldest unread frames preserved).
+func (r *TelemetryRing) Push(f TelemetryFrame) bool {
+	h := r.head.Load()
+	t := r.tail.Load()
+	if h-t > r.mask {
+		return false
+	}
+	r.buf[h&r.mask] = f
+	r.head.Store(h + 1)
+	return true
+}
+
+// Pop reads the next available frame from the UI consumer goroutine.
+func (r *TelemetryRing) Pop() (TelemetryFrame, bool) {
+	t := r.tail.Load()
+	h := r.head.Load()
+	if t == h {
+		return TelemetryFrame{}, false
+	}
+	f := r.buf[t&r.mask]
+	r.tail.Store(t + 1)
+	return f, true
+}
+
+// ProposalStatus tracks an AI/MCP proposed parameter diff.
+type ProposalStatus string
+
+const (
+	ProposalPending  ProposalStatus = "pending"
+	ProposalAccepted ProposalStatus = "accepted"
+	ProposalRejected ProposalStatus = "rejected"
+)
+
+// Proposal represents an AI-proposed change rendered as a 3D ghost diff until approved.
+type Proposal struct {
+	ID        string
+	BaseRev   model.RevisionID
+	Rationale string
+	DeltaNote string
+	Cmd       model.Command
+	Candidate *model.AircraftModel
+	Status    ProposalStatus
+	CreatedAt time.Time
+}
+
+// ActivityEntry logs MCP / Solver / Blueprint events for the IDE feed.
+type ActivityEntry struct {
+	Time    time.Time
+	Source  string
+	Message string
+}
+
+// DFMFinding represents one manufacturing rule finding for Blueprint Studio 2D<->3D sync.
+type DFMFinding struct {
+	RuleID   string
+	Severity string // "BLOCK" | "WARN"
+	PartName string
+	Message  string
+	Anchor3D math3d.Vec3
+}
+
+// Controller owns AeroSym's immutable model store, scene snapshot, and UI state.
+type Controller struct {
+	Store       *model.Store
+	Ring        *TelemetryRing
+	Mode        EngineeringMode
+	Camera      camera.State
+	Shading     swrast.ShadingMode
+	Colormap    string
+	QuadView    bool
+	SliceActive bool
+	SliceX      float32
+
+	dirty       atomic.Uint32
+	lastMetrics atomic.Pointer[FrameMetrics]
+	sceneSnap   atomic.Pointer[scene.Scene]
+	onInvalidate func()
+
+	mu             sync.RWMutex
+	LatestTelem    TelemetryFrame
+	TelemHistory   []TelemetryFrame
+	Proposals      []*Proposal
+	Activity       []ActivityEntry
+	DFMFindings    []DFMFinding
+	AutoApproveMCP bool
+	SelectedComp   uint32
+}
+
+// NewController initializes the IDE controller with a default supersonic fighter baseline.
+func NewController(onInvalidate func()) (*Controller, error) {
+	initial := defaultDemoAircraft()
+	store, err := model.NewStore(initial)
+	if err != nil {
+		return nil, err
+	}
+	c := &Controller{
+		Store:        store,
+		Ring:         NewTelemetryRing(4096),
+		Mode:         ModeCAD,
+		Camera:       camera.DefaultIso(),
+		Shading:      swrast.ShadingMatte,
+		Colormap:     "coolwarm",
+		SliceX:       6.0,
+		onInvalidate: onInvalidate,
+		LatestTelem: TelemetryFrame{
+			Vtas: 265.0, Vcas: 220.0, Mach: 0.85,
+			Alpha: 3.2 * math.Pi / 180.0, Beta: 0.0, Nz: 1.0,
+			PosLLA: [3]float64{0.61, -2.05, 9144.0},
+			Mass:   11200.0, Thrust: 38500.0,
+		},
+		DFMFindings: []DFMFinding{
+			{RuleID: "DFM-003", Severity: "WARN", PartName: "WING-RIB-04", Message: "Fastener edge distance 2.05D near front spar flange (min 2.0D)", Anchor3D: math3d.Vec3{X: 6.2, Y: 2.4, Z: 0.05}},
+			{RuleID: "DFM-011", Severity: "BLOCK", PartName: "SKIN-UPR-OB", Message: "Composite ply drop-off slope 1:16 exceeds 1:20 limit at BL 3.6m", Anchor3D: math3d.Vec3{X: 7.4, Y: 3.6, Z: 0.08}},
+		},
+	}
+	c.RebuildScene()
+	c.Camera.FitBBox(c.Scene().Primary.BBox)
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCamera)
+	return c, nil
+}
+
+// MarkDirty sets dirty bits and notifies Gio to schedule a frame.
+func (c *Controller) MarkDirty(flags DirtyFlags) {
+	if flags == DirtyNone {
+		return
+	}
+	c.dirty.Or(uint32(flags))
+	if c.onInvalidate != nil {
+		c.onInvalidate()
+	}
+}
+
+// ConsumeDirty atomically reads and clears the dirty bitmask.
+func (c *Controller) ConsumeDirty() DirtyFlags {
+	return DirtyFlags(c.dirty.Swap(0))
+}
+
+// RecordMetrics stores the latest frame timing snapshot.
+func (c *Controller) RecordMetrics(m FrameMetrics) {
+	cp := m
+	c.lastMetrics.Store(&cp)
+}
+
+// LastMetrics returns the most recent FrameMetrics snapshot.
+func (c *Controller) LastMetrics() FrameMetrics {
+	if p := c.lastMetrics.Load(); p != nil {
+		return *p
+	}
+	return FrameMetrics{}
+}
+
+// Scene returns the latest immutable 3D scene snapshot.
+func (c *Controller) Scene() *scene.Scene {
+	return c.sceneSnap.Load()
+}
+
+// RebuildScene constructs a fresh immutable 3D Scene from the active AircraftModel
+// and any pending AI ghost proposal.
+func (c *Controller) RebuildScene() {
+	cur := c.Store.Snapshot()
+	mesh := scene.BuildAircraftPreviewMesh(cur)
+	nTris := mesh.TriangleCount()
+	cp := make([]float32, nTris)
+	for i := range cp {
+		cp[i] = -1.1 + 2.1*float32(i)/float32(max(nTris-1, 1))
+	}
+
+	c.mu.RLock()
+	var ghost *scene.MeshBuffer
+	for i := len(c.Proposals) - 1; i >= 0; i-- {
+		if c.Proposals[i].Status == ProposalPending && c.Proposals[i].Candidate != nil {
+			ghost = scene.BuildAircraftPreviewMesh(c.Proposals[i].Candidate)
+			break
+		}
+	}
+	sel := c.SelectedComp
+	c.mu.RUnlock()
+
+	sc := &scene.Scene{
+		Primary: mesh,
+		Ghost:   ghost,
+		Aero: &scene.AeroOverlay{
+			Channel:  scene.ChannelCp,
+			Values:   cp,
+			PerPanel: true,
+			MinVal:   -1.1,
+			MaxVal:   1.0,
+		},
+		MachCones: []scene.MachCone{{
+			Apex:      [3]float32{0, 0, 0},
+			Axis:      [3]float32{1, 0, 0},
+			HalfAngle: float32(math.Asin(1.0 / 1.6)),
+			Length:    15.0,
+		}},
+		Markers: []scene.Marker{
+			{Kind: scene.MarkerCG, Label: "CG", Position: cur.Ref.MRCCAD, Color: color.RGBA{R: 234, G: 179, B: 8, A: 255}},
+			{Kind: scene.MarkerNP, Label: "NP", Position: cur.Ref.MRCCAD.Add(math3d.Vec3{X: 0.35}), Color: color.RGBA{R: 59, G: 130, B: 246, A: 255}},
+		},
+		SelectedComp: sel,
+	}
+	c.sceneSnap.Store(sc)
+	c.MarkDirty(DirtySceneGeom | DirtySceneAero)
+}
+
+// ProposeDiff queues an AI/MCP diff for ghost-preview approval (or commits if AutoApproveMCP).
+func (c *Controller) ProposeDiff(id, rationale, deltaNote string, cmd model.Command) (*Proposal, error) {
+	cur := c.Store.Snapshot()
+	cand, _, err := cmd.Apply(cur)
+	if err != nil {
+		return nil, err
+	}
+	prop := &Proposal{
+		ID:        id,
+		BaseRev:   cur.Revision,
+		Rationale: rationale,
+		DeltaNote: deltaNote,
+		Cmd:       cmd,
+		Candidate: cand,
+		Status:    ProposalPending,
+		CreatedAt: time.Now(),
+	}
+	c.mu.Lock()
+	c.Proposals = append(c.Proposals, prop)
+	c.Activity = append(c.Activity, ActivityEntry{
+		Time:    time.Now(),
+		Source:  "MCP",
+		Message: fmt.Sprintf("Proposed %s: %s", id, rationale),
+	})
+	auto := c.AutoApproveMCP
+	c.mu.Unlock()
+
+	if auto {
+		if err := c.DecideProposal(id, true); err != nil {
+			return prop, err
+		}
+		return prop, nil
+	}
+	c.RebuildScene()
+	c.MarkDirty(DirtyMCP)
+	return prop, nil
+}
+
+// DecideProposal accepts (atomic undo checkpoint) or rejects a pending MCP proposal.
+func (c *Controller) DecideProposal(id string, accept bool) error {
+	c.mu.Lock()
+	var target *Proposal
+	for _, p := range c.Proposals {
+		if p.ID == id && p.Status == ProposalPending {
+			target = p
+			break
+		}
+	}
+	c.mu.Unlock()
+	if target == nil {
+		return fmt.Errorf("proposal %q not found or already decided", id)
+	}
+	if accept {
+		if _, _, err := c.Store.Commit(target.Cmd); err != nil {
+			return err
+		}
+		c.mu.Lock()
+		target.Status = ProposalAccepted
+		c.Activity = append(c.Activity, ActivityEntry{
+			Time: time.Now(), Source: "USER",
+			Message: fmt.Sprintf("Accepted %s -> %s", id, c.Store.Snapshot().Revision),
+		})
+		c.mu.Unlock()
+	} else {
+		c.mu.Lock()
+		target.Status = ProposalRejected
+		c.Activity = append(c.Activity, ActivityEntry{
+			Time: time.Now(), Source: "USER",
+			Message: fmt.Sprintf("Rejected %s", id),
+		})
+		c.mu.Unlock()
+	}
+	c.RebuildScene()
+	c.MarkDirty(DirtyMCP | DirtySceneGeom)
+	return nil
+}
+
+// DrainTelemetry drains new 6-DOF frames from the lock-free ring buffer.
+func (c *Controller) DrainTelemetry() int {
+	count := 0
+	for {
+		f, ok := c.Ring.Pop()
+		if !ok {
+			break
+		}
+		c.mu.Lock()
+		c.LatestTelem = f
+		c.TelemHistory = append(c.TelemHistory, f)
+		if len(c.TelemHistory) > 2000 {
+			c.TelemHistory = c.TelemHistory[len(c.TelemHistory)-2000:]
+		}
+		c.mu.Unlock()
+		count++
+	}
+	if count > 0 {
+		c.MarkDirty(DirtyTelemetry | DirtyCharts)
+	}
+	return count
+}
+
+// FocusPoint aims the 3D CAD camera at a 3D point (e.g. from a Blueprint Studio DFM finding).
+func (c *Controller) FocusPoint(pt math3d.Vec3) {
+	c.Camera.Target = pt
+	c.Camera.Distance = 4.5
+	c.MarkDirty(DirtyCamera)
+}
+
+func defaultDemoAircraft() *model.AircraftModel {
+	m := &model.AircraftModel{
+		Meta: model.AircraftMetadata{
+			ID:             "aerosym-ref3-f16",
+			Name:           "AeroSym Ref-3 Supersonic Fighter",
+			Classification: "fighter",
+		},
+		Ref: model.ReferenceGeom{
+			SRef:   27.87,
+			BRef:   9.45,
+			CRef:   3.45,
+			MRCCAD: math3d.Vec3{X: 7.2, Y: 0, Z: 0},
+		},
+		Geometry: model.GeometryTree{
+			Fuselages: []model.FuselageSpec{{
+				ID: "fuse-main", Name: "Main Fuselage",
+				Sections: []model.FuselageSection{
+					{StationX: 0.0, Width: 0.08, Height: 0.08, Shape: "point"},
+					{StationX: 2.4, Width: 1.15, Height: 1.05, Shape: "ellipse"},
+					{StationX: 5.5, Width: 1.55, Height: 1.45, Shape: "superellipse"},
+					{StationX: 11.2, Width: 1.50, Height: 1.35, Shape: "ellipse"},
+					{StationX: 14.8, Width: 0.95, Height: 0.95, Shape: "ellipse"},
+				},
+			}},
+			Wings: []model.WingSpec{
+				{
+					ID: "wing-main", Name: "Main Wing", Role: "main_wing", Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 5.4, Y: 0.65, Z: 0.0},
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 4.95, SweepRad: 0.698, Airfoil: model.AirfoilSpec{Type: "naca6", Code: "64A204"}},
+						{SpanY: 4.10, Chord: 1.15, SweepRad: 0.698, Airfoil: model.AirfoilSpec{Type: "naca6", Code: "64A204"}},
+					},
+				},
+				{
+					ID: "hstab", Name: "All-Moving Stabilator", Role: "hstab", Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 11.4, Y: 0.60, Z: -0.05},
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 2.25, SweepRad: 0.698},
+						{SpanY: 2.20, Chord: 0.85, SweepRad: 0.698},
+					},
+				},
+			},
+		},
+		Structure: model.StructureSpec{
+			NLimitPos: 9.0, NLimitNeg: -3.0, SafetyFactor: 1.5,
+			FrontSparFrac: 0.15, RearSparFrac: 0.65, MaterialSpec: "AMS-4045 (7075-T6)",
+		},
+		FCS: model.FCSSpec{Architecture: "fbw_ndi"},
+	}
+	_ = m.Finalize()
+	return m
+}
