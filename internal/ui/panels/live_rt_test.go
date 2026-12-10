@@ -30,7 +30,8 @@ func TestViewportPanel_LiveRTAndNarrowCyclesOverlayLayout(t *testing.T) {
 	ctrl.RebuildScene()
 
 	// Render wide (1280x720) and narrow half-screen tile (600x480) with Live RT active.
-	for _, sz := range []image.Point{{1280, 720}, {600, 480}} {
+	renderFrame := func(sz image.Point) {
+		t.Helper()
 		var ops op.Ops
 		var q input.Router
 		gtx := layout.Context{
@@ -45,24 +46,31 @@ func TestViewportPanel_LiveRTAndNarrowCyclesOverlayLayout(t *testing.T) {
 		}
 	}
 
-	// Verify narrow Cycles overlay (< 560dp) wraps cleanly without panic or bad dimensions.
+	renderFrame(image.Pt(1280, 720))
+	if vp.vk != nil {
+		s1 := vp.vk.PathTraceSampleCount()
+		if s1 < 1 {
+			t.Fatalf("expected PathTraceSampleCount() >= 1 after first Live RT frame, got %d", s1)
+		}
+		renderFrame(image.Pt(1280, 720))
+		s2 := vp.vk.PathTraceSampleCount()
+		if s2 <= s1 {
+			t.Fatalf("expected PathTraceSampleCount() to advance on second Live RT frame (%d -> %d)", s1, s2)
+		}
+	}
+	renderFrame(image.Pt(600, 480))
+
+	// Verify narrow Cycles overlay (< 560dp) wraps cleanly and pauses Live RT accumulation.
 	ctrl.OpenCyclesOverlay()
 	if !ctrl.IsCyclesOverlayOpen() {
 		t.Fatalf("expected OpenCyclesOverlay to mark overlay open")
 	}
-	{
-		var ops op.Ops
-		var q input.Router
-		sz := image.Pt(480, 360)
-		gtx := layout.Context{
-			Ops:         &ops,
-			Source:      q.Source(),
-			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
-			Constraints: layout.Exact(sz),
-		}
-		dims := vp.Layout(gtx, th)
-		if dims.Size != sz {
-			t.Fatalf("narrow Cycles overlay Layout dims = %v, want %v", dims.Size, sz)
+	renderFrame(image.Pt(480, 360))
+	if vp.vk != nil {
+		pausedAt := vp.vk.PathTraceSampleCount()
+		renderFrame(image.Pt(480, 360))
+		if after := vp.vk.PathTraceSampleCount(); after != pausedAt {
+			t.Fatalf("expected Live RT accumulation to pause while CyclesOverlayOpen is true (%d -> %d)", pausedAt, after)
 		}
 	}
 	ctrl.CloseCyclesOverlay()

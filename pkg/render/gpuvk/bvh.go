@@ -532,15 +532,10 @@ func appendPrimaryPTTris(
 			albR, albG, albB = 0.16, 0.15, 0.15
 			met, rough, coat = 0.90, 0.28, 0.10
 		case liv != nil:
-			albedo, mVal, rVal, _ := livery.SampleLiveryAt(liv, compName, cent, fn, bbox)
-			albR = srgbToLin32(float32(albedo.R) / 255.0)
-			albG = srgbToLin32(float32(albedo.G) / 255.0)
-			albB = srgbToLin32(float32(albedo.B) / 255.0)
-			met = clamp01(mVal)
-			rough = clamp01(rVal)
-			if rough < 0.08 {
-				rough = 0.08
-			}
+			p0 := math3d.Vec3{X: float64(p0x), Y: float64(p0y), Z: float64(p0z)}
+			p1 := math3d.Vec3{X: float64(p1x), Y: float64(p1y), Z: float64(p1z)}
+			p2 := math3d.Vec3{X: float64(p2x), Y: float64(p2y), Z: float64(p2z)}
+			albR, albG, albB, met, rough = sampleLiveryTriangle(liv, compName, p0, p1, p2, cent, fn, bbox)
 			coat = 0.16
 		}
 
@@ -633,21 +628,19 @@ func appendMovingPartPTTris(
 
 		r, g, b, mVal, rVal := albR, albG, albB, met, rough
 		if useLiv {
+			p0 := math3d.Vec3{X: float64(p0x), Y: float64(p0y), Z: float64(p0z)}
+			p1 := math3d.Vec3{X: float64(p1x), Y: float64(p1y), Z: float64(p1z)}
+			p2 := math3d.Vec3{X: float64(p2x), Y: float64(p2y), Z: float64(p2z)}
 			cent := math3d.Vec3{
 				X: float64(p0x+p1x+p2x) / 3.0,
 				Y: float64(p0y+p1y+p2y) / 3.0,
 				Z: float64(p0z+p1z+p2z) / 3.0,
 			}
 			fn := math3d.Vec3{X: float64(cx), Y: float64(cy), Z: float64(cz)}.Normalized()
-			albedo, lm, lr, _ := livery.SampleLiveryAt(liv, mp.Role, cent, fn, aircraftBBox)
-			r = srgbToLin32(float32(albedo.R)/255.0) * 0.94
-			g = srgbToLin32(float32(albedo.G)/255.0) * 0.94
-			b = srgbToLin32(float32(albedo.B)/255.0) * 0.94
-			mVal = clamp01(lm)
-			rVal = clamp01(lr)
-			if rVal < 0.08 {
-				rVal = 0.08
-			}
+			sr, sg, sb, sm, srgh := sampleLiveryTriangle(liv, mp.Role, p0, p1, p2, cent, fn, aircraftBBox)
+			r, g, b = sr*0.94, sg*0.94, sb*0.94
+			mVal = sm
+			rVal = srgh
 		}
 
 		dst = append(dst, PTTri{
@@ -662,4 +655,34 @@ func appendMovingPartPTTris(
 		})
 	}
 	return dst
+}
+
+// sampleLiveryTriangle averages livery.SampleLiveryAt across the 3 triangle
+// vertices and centroid in linear RGB space so high-contrast livery bands and
+// markings blend smoothly without single-triangle sawtooth aliasing.
+func sampleLiveryTriangle(
+	liv *livery.LiverySpec,
+	compName string,
+	p0, p1, p2, cent, fn math3d.Vec3,
+	bbox math3d.BBox3,
+) (r, g, b, met, rough float32) {
+	pts := [4]math3d.Vec3{p0, p1, p2, cent}
+	for _, pt := range pts {
+		albedo, mVal, rVal, _ := livery.SampleLiveryAt(liv, compName, pt, fn, bbox)
+		r += srgbToLin32(float32(albedo.R) / 255.0)
+		g += srgbToLin32(float32(albedo.G) / 255.0)
+		b += srgbToLin32(float32(albedo.B) / 255.0)
+		met += clamp01(mVal)
+		rough += clamp01(rVal)
+	}
+	const inv = 0.25
+	r *= inv
+	g *= inv
+	b *= inv
+	met *= inv
+	rough *= inv
+	if rough < 0.08 {
+		rough = 0.08
+	}
+	return r, g, b, met, rough
 }
