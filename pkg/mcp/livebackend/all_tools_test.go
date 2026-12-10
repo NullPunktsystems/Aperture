@@ -889,8 +889,8 @@ func TestAll90MCPToolsLiveBackend(t *testing.T) {
 	_, hwLayOut := call("hardware_layout", map[string]any{
 		"mach": 0.90,
 	})
-	if hwLayOut["item_count"].(float64) < 3 {
-		t.Fatalf("hardware_layout expected >=3 default hardware items, got %+v", hwLayOut)
+	if hwLayOut["item_count"].(float64) != 0 {
+		t.Fatalf("hardware_layout expected 0 hardware items on blank aircraft, got %+v", hwLayOut)
 	}
 
 	_, hwAddOut := call("hardware_place_or_move", map[string]any{

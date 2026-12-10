@@ -47,9 +47,9 @@ type EvaluatedWing struct {
 }
 
 // effectiveWingDihedrals resolves per-section dihedral angles (rad), handling
-// vertical stabilizers (Role == "vstab" with omitted dihedral -> +pi/2) and
-// propagating section 1's dihedral to section 0 when section 0 has Dihedral == 0
-// so root and tip airfoil cross-sections remain co-planar without twisting.
+// vertical stabilizers and V-tails (Role == "vstab" or "vtail" with omitted
+// dihedral) and propagating root/tip dihedral when one end is zero so root and
+// tip airfoil cross-sections remain co-planar without twisting.
 func effectiveWingDihedrals(spec model.WingSpec) []float64 {
 	dih := make([]float64, len(spec.Sections))
 	allZero := true
@@ -59,14 +59,25 @@ func effectiveWingDihedrals(spec model.WingSpec) []float64 {
 			allZero = false
 		}
 	}
-	if spec.Role == "vstab" && allZero {
-		for i := range dih {
-			dih[i] = math.Pi * 0.5
+	if allZero {
+		if spec.Role == "vstab" || (spec.Role == "vtail" && !spec.Symmetric) {
+			for i := range dih {
+				dih[i] = math.Pi * 0.5
+			}
+			return dih
 		}
-		return dih
+		if spec.Role == "vtail" && spec.Symmetric {
+			for i := range dih {
+				dih[i] = math.Pi * 0.25
+			}
+			return dih
+		}
 	}
 	if len(dih) >= 2 && math.Abs(dih[0]) < 1e-9 && math.Abs(dih[1]) >= 1e-9 {
 		dih[0] = dih[1]
+	}
+	if len(dih) == 2 && math.Abs(dih[1]) < 1e-9 && math.Abs(dih[0]) >= 1e-9 {
+		dih[1] = dih[0]
 	}
 	return dih
 }

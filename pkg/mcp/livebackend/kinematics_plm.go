@@ -8,6 +8,7 @@ import (
 
 	"github.com/cinderflaer/aperture/pkg/allowables"
 	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
+	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/kinematics"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/mcp"
@@ -66,7 +67,10 @@ func (lb *LiveBackend) handleAircraftNewBlank(ctx context.Context, _ *model.Airc
 	lb.setActiveLivery(nil)
 	rig := kinematics.DefaultRigForModel(updated)
 	lb.setActiveRig(rig)
-	lb.setActiveHardware(nil)
+	lb.setActiveHardware(&hardware.HardwareLayout{
+		Items:        []hardware.HardwareItem{},
+		FuelFraction: 1.0,
+	})
 
 	return map[string]any{
 		"revision_id":       updated.Revision,
@@ -75,6 +79,7 @@ func (lb *LiveBackend) handleAircraftNewBlank(ctx context.Context, _ *model.Airc
 		"wing_count":        len(updated.Geometry.Wings),
 		"fuselage_count":    len(updated.Geometry.Fuselages),
 		"moving_part_count": len(rig.Parts),
+		"hardware_count":    0,
 		"ref":               updated.Ref,
 		"diff":              diff,
 	}, nil

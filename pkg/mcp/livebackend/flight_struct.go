@@ -3,10 +3,12 @@ package livebackend
 import (
 	"context"
 	"math"
+	"strings"
 
 	"github.com/cinderflaer/aperture/pkg/atmo"
 	"github.com/cinderflaer/aperture/pkg/fcs"
 	"github.com/cinderflaer/aperture/pkg/flight"
+	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/mass"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/mission"
@@ -18,20 +20,136 @@ import (
 func (lb *LiveBackend) handleEngineConfigure(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
 	id, _ := args["id"].(string)
 	cycleType, _ := args["cycle_type"].(string)
+	count := intArg(args, "count", 1)
+	if count < 1 {
+		count = 1
+	}
+	station := vec3Arg(args, "station_cad_m")
 	cfg := defaultCycleConfig(cycleType)
+	if id != "" {
+		cfg.Name = id
+	}
+
+	if dp, ok := args["design_point"].(map[string]any); ok {
+		if v, ok := toFloat(dp["mass_flow_kg_s"]); ok && v > 0 {
+			cfg.DesignMassFlowKgS = v
+		}
+		if v, ok := toFloat(dp["tit_k"]); ok && v > 0 {
+			cfg.Tt4MaxK = v
+		}
+		if v, ok := toFloat(dp["opr"]); ok && v > 1.0 {
+			cfg.OPR = v
+		}
+		if v, ok := toFloat(dp["bpr"]); ok && v >= 0 {
+			cfg.BPR = v
+		}
+		if v, ok := toFloat(dp["fpr"]); ok && v > 1.0 {
+			cfg.FPR = v
+		}
+		if v, ok := toFloat(dp["ab_temp_k"]); ok && v > 0 {
+			cfg.Tt7MaxK = v
+			cfg.HasAfterburner = true
+		}
+		if ab, ok := dp["afterburner"].(bool); ok {
+			cfg.HasAfterburner = ab
+			if ab && cfg.Tt7MaxK <= cfg.Tt4MaxK {
+				cfg.Tt7MaxK = math.Max(2050.0, cfg.Tt4MaxK+200.0)
+			}
+		}
+		if inletStr, ok := dp["inlet_type"].(string); ok {
+			switch strings.ToLower(strings.TrimSpace(inletStr)) {
+			case "subsonic":
+				cfg.Inlet.Type = prop.InletSubsonic
+			case "dsi":
+				cfg.Inlet.Type = prop.InletDSI
+			case "multi_shock", "caret", "ramp":
+				cfg.Inlet.Type = prop.InletMultiShock
+			case "mil_e_5008b", "mil5008b":
+				cfg.Inlet.Type = prop.InletMIL5008B
+			}
+		}
+		if nozStr, ok := dp["nozzle_type"].(string); ok {
+			switch strings.ToLower(strings.TrimSpace(nozStr)) {
+			case "convergent":
+				cfg.Nozzle.Type = prop.NozzleConvergent
+			case "cd_fixed":
+				cfg.Nozzle.Type = prop.NozzleCDFixed
+			case "cd_variable", "condi", "tvc_2d":
+				cfg.Nozzle.Type = prop.NozzleCD
+			}
+		}
+		if tvcDeg, ok := toFloat(dp["tvc_max_deg"]); ok && tvcDeg >= 0 {
+			cfg.Nozzle.TVCPitchMaxRad = tvcDeg * math.Pi / 180.0
+		}
+	}
+
 	state := (atmo.ISA1976{}).Sample(0)
 	pt, err := prop.SolveBraytonPoint(cfg, 0.0, state.T, state.P, 1.0, 0, 0)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
-		"revision_id":      m.Revision,
+	maxABThrustN := 0.0
+	if cfg.HasAfterburner {
+		if ptAB, abErr := prop.SolveBraytonPoint(cfg, 0.0, state.T, state.P, 1.2, 0, 0); abErr == nil && ptAB.InstalledN > pt.InstalledN {
+			maxABThrustN = ptAB.InstalledN
+		}
+	}
+
+	spec := model.PropulsionSpec{
+		ID:             id,
+		Name:           cfg.Name,
+		Type:           cycleType,
+		Count:          count,
+		ThrustPointCAD: station,
+		MaxThrustN:     pt.InstalledN,
+		MaxABThrustN:   maxABThrustN,
+		BypassRatio:    cfg.BPR,
+		OPR:            cfg.OPR,
+		TITMaxK:        cfg.Tt4MaxK,
+	}
+	next, _, err := lb.CommitCommand(ctx, &model.FuncCommand{
+		CmdID: "engine_configure_cycle:" + id,
+		Desc:  "Configure propulsion cycle " + id,
+		Paths: []string{"propulsion[" + id + "]"},
+		DoFn: func(dst *model.AircraftModel) error {
+			for i := range dst.Propulsion {
+				if dst.Propulsion[i].ID == id {
+					dst.Propulsion[i] = spec
+					return nil
+				}
+			}
+			// Replace the blank starter placeholder in place so propulsion[0] reflects the configured engine.
+			if len(dst.Propulsion) == 1 && dst.Propulsion[0].ID == "starter_engine" {
+				dst.Propulsion[0] = spec
+				return nil
+			}
+			dst.Propulsion = append(dst.Propulsion, spec)
+			return nil
+		},
+	}, "configure engine cycle "+id)
+	if err != nil {
+		return nil, err
+	}
+	lb.recordRevisionModel(next)
+
+	out := map[string]any{
+		"revision_id":      next.Revision,
 		"engine_id":        id,
 		"cycle_type":       cycleType,
+		"count":            count,
+		"station_cad_m":    []float64{station.X, station.Y, station.Z},
+		"mass_flow_kg_s":   cfg.DesignMassFlowKgS,
+		"tit_k":            cfg.Tt4MaxK,
+		"opr":              cfg.OPR,
+		"bpr":              cfg.BPR,
 		"sls_dry_thrust_n": pt.InstalledN,
 		"sls_tsfc_kg_n_s":  pt.TSFC,
 		"stations":         pt.Stations,
-	}, nil
+	}
+	if maxABThrustN > 0 {
+		out["sls_ab_thrust_n"] = maxABThrustN
+	}
+	return out, nil
 }
 
 func (lb *LiveBackend) handleEngineDeck(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
@@ -305,26 +423,78 @@ func (p simpleProp) Evaluate(in *prop.PropQuery, out *prop.PropState) error {
 func (p simpleProp) Reset(*prop.PropQuery) error { return nil }
 func (p simpleProp) Clone() prop.PropulsionModel { return p }
 
-func buildAircraft6DOF(m *model.AircraftModel) *flight.Aircraft6DOF {
+func (lb *LiveBackend) buildAircraft6DOF(m *model.AircraftModel) *flight.Aircraft6DOF {
 	mm := buildMassModel(m)
-	ms, _ := mm.Compute()
-	maxT := 4500.0
-	if len(m.Propulsion) > 0 && m.Propulsion[0].MaxThrustN > 0 {
-		maxT = m.Propulsion[0].MaxThrustN * float64(max(1, m.Propulsion[0].Count))
+	ms, err := mm.Compute()
+	massKg := ms.MassKg
+	cgCAD := ms.CGCAD
+	iBody := ms.I
+	iInv := ms.IInv
+
+	maxT := 0.0
+	for _, p := range m.Propulsion {
+		if p.MaxThrustN > 0 {
+			maxT += p.MaxThrustN * float64(max(1, p.Count))
+		}
+	}
+	lb.mu.RLock()
+	hw := lb.activeHardware
+	lb.mu.RUnlock()
+	if hw != nil {
+		if hwThrustN := hw.TotalThrustN(); hwThrustN > maxT {
+			maxT = hwThrustN
+		}
+		if len(hw.Items) > 0 {
+			hwMass := hardware.ComputeBuiltUpMass(m, hw, "")
+			if hwMass.TotalMassKg > 1.0 && hwMass.Ixx > 1.0 && hwMass.Iyy > 1.0 && hwMass.Izz > 1.0 {
+				candI := math3d.Mat3{
+					hwMass.Ixx, 0, -hwMass.Ixz,
+					0, hwMass.Iyy, 0,
+					-hwMass.Ixz, 0, hwMass.Izz,
+				}
+				if inv, invErr := candI.Inv(); invErr == nil {
+					massKg = hwMass.TotalMassKg
+					cgCAD = hwMass.CG
+					iBody = candI
+					iInv = inv
+					err = nil
+				}
+			}
+		}
+	}
+	if maxT <= 0 {
+		maxT = 4500.0
+	}
+	if massKg <= 1.0 {
+		massKg = 1500.0
+	}
+	// Ensure inertia tensor is positive-definite so 6-DOF trim Jacobian is well-conditioned
+	// even when starter MassItems omit local inertia tensors.
+	if err != nil || iBody.At(0, 0) <= 1.0 || iBody.At(1, 1) <= 1.0 || iBody.At(2, 2) <= 1.0 {
+		span := math.Max(4.0, m.Ref.BRef)
+		ixx := massKg * math.Pow(0.18*span, 2)
+		iyy := massKg * math.Pow(0.25*span, 2)
+		izz := massKg * math.Pow(0.30*span, 2)
+		iBody = math3d.Mat3{
+			ixx, 0, 0,
+			0, iyy, 0,
+			0, 0, izz,
+		}
+		iInv, _ = iBody.Inv()
 	}
 	return &flight.Aircraft6DOF{
-		Aero:     simpleAeroProvider{ref: model.ReferenceGeom{SRef: math.Max(1.0, m.Ref.SRef), BRef: math.Max(2.0, m.Ref.BRef), CRef: math.Max(0.5, m.Ref.CRef), MRCCAD: ms.CGCAD}},
+		Aero:     simpleAeroProvider{ref: model.ReferenceGeom{SRef: math.Max(1.0, m.Ref.SRef), BRef: math.Max(2.0, m.Ref.BRef), CRef: math.Max(0.5, m.Ref.CRef), MRCCAD: cgCAD}},
 		Atmo:     flight.StandardAtmo{},
 		Prop:     simpleProp{maxThrustN: maxT},
-		MassKg:   ms.MassKg,
-		CGCAD:    ms.CGCAD,
-		IBody:    ms.I,
-		IInvBody: ms.IInv,
+		MassKg:   massKg,
+		CGCAD:    cgCAD,
+		IBody:    iBody,
+		IInvBody: iInv,
 	}
 }
 
 func (lb *LiveBackend) handleFlightTrim(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
-	ac := buildAircraft6DOF(m)
+	ac := lb.buildAircraft6DOF(m)
 	alt := floatArg(args, "altitude_m", 1500.0)
 	st := (atmo.ISA1976{}).Sample(alt)
 	tas := floatArg(args, "eas_m_s", 55.0)
@@ -365,7 +535,7 @@ func (lb *LiveBackend) handleFlightTrim(ctx context.Context, m *model.AircraftMo
 }
 
 func (lb *LiveBackend) handleFlightLinearize(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
-	ac := buildAircraft6DOF(m)
+	ac := lb.buildAircraft6DOF(m)
 	trimRes, err := flight.SolveTrim(ac, flight.TrimRequest{Mode: flight.TrimLevelCruise, TAS: 55.0, AltM: 1500.0})
 	if err != nil {
 		return nil, err
@@ -437,7 +607,7 @@ func (lb *LiveBackend) handleFCSMargins(ctx context.Context, m *model.AircraftMo
 }
 
 func (lb *LiveBackend) handleFlightSimulate(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
-	ac := buildAircraft6DOF(m)
+	ac := lb.buildAircraft6DOF(m)
 	trimRes, err := flight.SolveTrim(ac, flight.TrimRequest{Mode: flight.TrimLevelCruise, TAS: 55.0, AltM: 1500.0})
 	if err != nil {
 		return nil, err

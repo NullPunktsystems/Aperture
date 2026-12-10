@@ -221,6 +221,13 @@ func appendQuad(mb *MeshBuffer, p0, p1, p2, p3 math3d.Vec3, compID uint32, panel
 	*panelID++
 }
 
+func signPow(x, p float64) float64 {
+	if x < 0 {
+		return -math.Pow(-x, p)
+	}
+	return math.Pow(x, p)
+}
+
 func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID *uint32) {
 	if len(f.Sections) < 2 {
 		return
@@ -232,10 +239,33 @@ func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID
 		rz := math.Max(s.Height*0.5, 0.005)
 		for k := 0; k < nSeg; k++ {
 			th := 2.0 * math.Pi * float64(k) / float64(nSeg)
+			ct, st := math.Cos(th), math.Sin(th)
+			exp := s.ExpTop
+			if st < 0 {
+				exp = s.ExpBot
+			}
+			if exp <= 0 {
+				exp = 2.0
+			}
+			var y, z float64
+			if s.Shape == "chine" {
+				exp = math.Max(1.0, exp)
+				y = rx * ct
+				mag := math.Max(0, 1.0-math.Pow(math.Abs(ct), exp))
+				if st < 0 {
+					z = -rz * mag
+				} else {
+					z = rz * mag
+				}
+			} else {
+				inv := 2.0 / exp
+				y = rx * signPow(ct, inv)
+				z = rz * signPow(st, inv)
+			}
 			pts[k] = math3d.Vec3{
-				X: s.StationX,
-				Y: rx * math.Cos(th),
-				Z: s.CenterZ + rz*math.Sin(th),
+				X: f.OriginCAD.X + s.StationX,
+				Y: f.OriginCAD.Y + y,
+				Z: f.OriginCAD.Z + s.CenterZ + z,
 			}
 		}
 		return pts
@@ -251,38 +281,87 @@ func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID
 	}
 }
 
+func effectiveWingDihedrals(w model.WingSpec) []float64 {
+	dih := make([]float64, len(w.Sections))
+	allZero := true
+	for i, sec := range w.Sections {
+		dih[i] = sec.Dihedral
+		if math.Abs(sec.Dihedral) >= 1e-9 {
+			allZero = false
+		}
+	}
+	if allZero {
+		if w.Role == "vstab" || (w.Role == "vtail" && !w.Symmetric) {
+			for i := range dih {
+				dih[i] = math.Pi * 0.5
+			}
+			return dih
+		}
+		if w.Role == "vtail" && w.Symmetric {
+			for i := range dih {
+				dih[i] = math.Pi * 0.25
+			}
+			return dih
+		}
+	}
+	if len(dih) >= 2 && math.Abs(dih[0]) < 1e-9 && math.Abs(dih[1]) >= 1e-9 {
+		dih[0] = dih[1]
+	}
+	if len(dih) == 2 && math.Abs(dih[1]) < 1e-9 && math.Abs(dih[0]) >= 1e-9 {
+		dih[1] = dih[0]
+	}
+	return dih
+}
+
 func appendWing(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32) {
 	if len(w.Sections) < 2 {
 		return
 	}
+	dihedrals := effectiveWingDihedrals(w)
 	sides := []float64{1.0}
 	if w.Symmetric {
 		sides = []float64{1.0, -1.0}
 	}
 	for _, sign := range sides {
+		sinD0, cosD0 := math.Sincos(dihedrals[0])
 		xLE := w.OriginCAD.X
-		zLE := w.OriginCAD.Z
+		yLE := sign * (w.OriginCAD.Y + w.Sections[0].SpanY*cosD0)
+		zLE := w.OriginCAD.Z + w.Sections[0].SpanY*sinD0
 		for i := 0; i < len(w.Sections)-1; i++ {
 			s0 := w.Sections[i]
 			s1 := w.Sections[i+1]
-			dy := s1.SpanY - s0.SpanY
-			dx := dy * math.Tan(s0.SweepRad)
-			dz := dy * math.Tan(s0.Dihedral)
+			ds := s1.SpanY - s0.SpanY
+			sweep := s1.SweepRad
+			if math.Abs(sweep) < 1e-12 && math.Abs(s0.SweepRad) >= 1e-12 {
+				sweep = s0.SweepRad
+			}
+			sweepFrac := s1.SweepFrac
+			if sweepFrac == 0 {
+				sweepFrac = 0.25
+			}
+			dx := ds*math.Tan(sweep) + sweepFrac*(s0.Chord-s1.Chord)
+			sinD, cosD := math.Sincos(dihedrals[i+1])
+			dy := ds * cosD
+			dz := ds * sinD
 
-			y0 := w.OriginCAD.Y + sign*s0.SpanY
-			y1 := w.OriginCAD.Y + sign*s1.SpanY
-			x0, z0 := xLE, zLE
-			x1, z1 := xLE+dx, zLE+dz
+			x0, y0, z0 := xLE, yLE, zLE
+			x1, y1, z1 := xLE+dx, yLE+sign*dy, zLE+dz
 
 			t0 := math.Max(s0.Chord*0.10, 0.04) * 0.5
 			t1 := math.Max(s1.Chord*0.10, 0.04) * 0.5
 
+			// Rotate thickness normal around +X by dihedral angle, mirrored on left side.
+			sinN0, cosN0 := math.Sincos(dihedrals[i])
+			sinN1, cosN1 := math.Sincos(dihedrals[i+1])
+			ny0, nz0 := -sign*sinN0, cosN0
+			ny1, nz1 := -sign*sinN1, cosN1
+
 			le0 := math3d.Vec3{X: x0, Y: y0, Z: z0}
 			le1 := math3d.Vec3{X: x1, Y: y1, Z: z1}
-			mid0U := math3d.Vec3{X: x0 + 0.3*s0.Chord, Y: y0, Z: z0 + t0}
-			mid1U := math3d.Vec3{X: x1 + 0.3*s1.Chord, Y: y1, Z: z1 + t1}
-			mid0L := math3d.Vec3{X: x0 + 0.3*s0.Chord, Y: y0, Z: z0 - t0}
-			mid1L := math3d.Vec3{X: x1 + 0.3*s1.Chord, Y: y1, Z: z1 - t1}
+			mid0U := math3d.Vec3{X: x0 + 0.3*s0.Chord, Y: y0 + ny0*t0, Z: z0 + nz0*t0}
+			mid1U := math3d.Vec3{X: x1 + 0.3*s1.Chord, Y: y1 + ny1*t1, Z: z1 + nz1*t1}
+			mid0L := math3d.Vec3{X: x0 + 0.3*s0.Chord, Y: y0 - ny0*t0, Z: z0 - nz0*t0}
+			mid1L := math3d.Vec3{X: x1 + 0.3*s1.Chord, Y: y1 - ny1*t1, Z: z1 - nz1*t1}
 			te0 := math3d.Vec3{X: x0 + s0.Chord, Y: y0, Z: z0}
 			te1 := math3d.Vec3{X: x1 + s1.Chord, Y: y1, Z: z1}
 
@@ -297,7 +376,7 @@ func appendWing(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32
 				appendQuad(mb, le0, mid0L, mid1L, le1, compID, panelID)
 				appendQuad(mb, mid0L, te0, te1, mid1L, compID, panelID)
 			}
-			xLE, zLE = x1, z1
+			xLE, yLE, zLE = x1, y1, z1
 		}
 	}
 }

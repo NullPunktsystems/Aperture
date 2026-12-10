@@ -115,10 +115,17 @@ func BuildL0Config(m *model.AircraftModel, wings []*component.EvaluatedWing, fus
 		fineness := ef.Length / math.Max(0.1, dEq)
 		cfg.FuseMaxArea = math.Max(cfg.FuseMaxArea, ef.MaxArea)
 		if m.Ref.BRef > 0 {
-			cfg.FuseDiamToSpan = dEq / m.Ref.BRef
+			cfg.FuseDiamToSpan = math.Max(cfg.FuseDiamToSpan, dEq/m.Ref.BRef)
+		}
+		name := ef.Spec.ID
+		if name == "" {
+			name = ef.Spec.Name
+		}
+		if name == "" {
+			name = "fuselage"
 		}
 		cfg.Components = append(cfg.Components, l0.ComponentSpec{
-			Name:          ef.Spec.ID,
+			Name:          name,
 			Kind:          l0.CompFuselage,
 			WetArea:       ef.WetArea,
 			CharLength:    math.Max(0.5, ef.Length),
@@ -136,19 +143,24 @@ func ConvertVLMMesh(m *model.AircraftModel, gm *mesh.VLMMesh) *aero.VLMMesh {
 		Ref:    m.Ref,
 		Panels: make([]aero.VLMPanel, len(gm.Panels)),
 	}
-	// Map ControlSurfaceID -> ControlSlot
-	slotByID := make(map[string]int)
+	// Map ControlSurfaceID -> ControlSurfaceSpec
+	ctrlByID := make(map[string]model.ControlSurfaceSpec, len(m.Geometry.Controls))
 	for _, c := range m.Geometry.Controls {
-		slotByID[c.ID] = int(c.Slot)
+		ctrlByID[c.ID] = c
 	}
 
-	// Track unique (SurfaceID, spanBin) for Strip indexing
-	stripIDs := make(map[[2]int]int)
+	// Track unique spanwise strips (collision-free for vertical/canted tails at constant Y).
+	stripIDs := make(map[[3]int]int)
 	nextStrip := 0
 	for i, p := range gm.Panels {
 		yMid := 0.5 * (p.BoundA.Y + p.BoundB.Y)
-		yBin := int(math.Round(yMid * 100.0))
-		key := [2]int{int(p.SurfaceID), yBin}
+		var key [3]int
+		if p.SpanStripIdx > 0 {
+			key = [3]int{int(p.SurfaceID), p.SpanStripIdx, 0}
+		} else {
+			zMid := 0.5 * (p.BoundA.Z + p.BoundB.Z)
+			key = [3]int{int(p.SurfaceID), int(math.Round(yMid * 100.0)), int(math.Round(zMid * 100.0))}
+		}
 		sIdx, ok := stripIDs[key]
 		if !ok {
 			sIdx = nextStrip
@@ -157,10 +169,21 @@ func ConvertVLMMesh(m *model.AircraftModel, gm *mesh.VLMMesh) *aero.VLMMesh {
 		}
 		slot := -1
 		gain := 1.0
-		if s, ok := slotByID[p.ControlSurfaceID]; ok {
-			slot = s
-			if slot == int(model.SlotAileron) && yMid < 0 {
-				gain = -1.0
+		if ctrl, ok := ctrlByID[p.ControlSurfaceID]; ok {
+			slot = int(ctrl.Slot)
+			switch {
+			case ctrl.Slot == model.SlotRudder:
+				// +delta_r = TE left (Cn_dr < 0): right/centerline fin uses -1, left V-tail fin uses +1.
+				if yMid < -1e-3 {
+					gain = 1.0
+				} else {
+					gain = -1.0
+				}
+			case ctrl.AntiSym || ctrl.Slot == model.SlotAileron:
+				// +delta_a = right TE down / left TE up (Cl_da < 0).
+				if yMid < 0 {
+					gain = -1.0
+				}
 			}
 		}
 		hAxis := p.HingeLine[1].Sub(p.HingeLine[0]).Normalized()
@@ -203,8 +226,13 @@ func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow Flow
 	l0Cfg := BuildL0Config(m, wings, fuses)
 	l0Res := l0.Compute(l0Cfg, flow.Mach, st)
 
-	// Build & solve L2 VLM on horizontal/main lifting surfaces
-	gmVLM := mesh.BuildVLMMesh(wings, mesh.VLMConfig{NChord: 4, NSpanPerSeg: 8, CosineChord: true})
+	// Build & solve L2 VLM on all lifting surfaces (main wing, hstab, vstab/vtail) with controls
+	gmVLM := mesh.BuildVLMMesh(wings, mesh.VLMConfig{
+		NChord:      4,
+		NSpanPerSeg: 8,
+		CosineChord: true,
+		Controls:    m.Geometry.Controls,
+	})
 	aeroVLM := ConvertVLMMesh(m, gmVLM)
 	l2Sol, err := l2.Solve(ctx, aeroVLM, l2.Config{
 		Mach:          math.Min(0.82, flow.Mach),
@@ -319,7 +347,12 @@ func BuildAircraftAeroDB(ctx context.Context, m *model.AircraftModel, altitudeM 
 	}
 	st := atmo.DefaultISA().Sample(altitudeM)
 	l0Cfg := BuildL0Config(m, wings, fuses)
-	gmVLM := mesh.BuildVLMMesh(wings, mesh.VLMConfig{NChord: 3, NSpanPerSeg: 6, CosineChord: true})
+	gmVLM := mesh.BuildVLMMesh(wings, mesh.VLMConfig{
+		NChord:      3,
+		NSpanPerSeg: 6,
+		CosineChord: true,
+		Controls:    m.Geometry.Controls,
+	})
 	aeroVLM := ConvertVLMMesh(m, gmVLM)
 
 	nM, nA, nB := len(machs), len(alphas), len(betas)

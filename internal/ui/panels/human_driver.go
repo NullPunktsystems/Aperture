@@ -3,6 +3,7 @@ package panels
 import (
 	"image"
 	"math"
+	"sort"
 	"time"
 
 	"gioui.org/f32"
@@ -13,6 +14,23 @@ import (
 	"github.com/cinderflaer/aperture/pkg/render/pick"
 	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
+
+// ScreenBBox holds the projected 2D screen-space bounding box of a 3D component
+// in both physical pixels and normalized [0,1] viewport coordinates.
+type ScreenBBox struct {
+	CompID  uint32  `json:"comp_id"`
+	ID      string  `json:"id"`
+	Kind    string  `json:"kind"` // "fuselage", "wing", or "hardware"
+	MinX    float64 `json:"min_x_px"`
+	MinY    float64 `json:"min_y_px"`
+	MaxX    float64 `json:"max_x_px"`
+	MaxY    float64 `json:"max_y_px"`
+	CenterX float64 `json:"center_x_px"`
+	CenterY float64 `json:"center_y_px"`
+	NormCX  float64 `json:"norm_cx"`
+	NormCY  float64 `json:"norm_cy"`
+	Visible bool    `json:"visible"`
+}
 
 const humanOrbitRadPerPx = 0.0042
 
@@ -138,23 +156,20 @@ func (p *ViewportPanel) PickAtPixel(x, y int) uint32 {
 // ApplyPickSelection applies a previously picked component or gizmo ID to the
 // controller's selection state identically to pointer.Press.
 func (p *ViewportPanel) ApplyPickSelection(compID uint32) (isGizmo bool, gizmoAxis int) {
-	if axis, gizmo := pick.IsGizmoComp(compID); gizmo && p.ctrl.SelectedComp > 0 {
+	selComp, selHW := p.ctrl.GetSelection()
+	if axis, gizmo := pick.IsGizmoComp(compID); gizmo && selComp > 0 {
 		p.ctrl.ActiveGizmoAxis = axis
 		p.ctrl.RebuildScene()
 		return true, axis
 	}
 	if compID != 0 {
-		p.ctrl.SelectedComp = compID
-		p.ctrl.SelectedHardwareID = ""
 		p.ctrl.ActiveGizmoAxis = -1
-		p.ctrl.RebuildScene()
+		p.ctrl.SetSelection(compID, "", true)
 		return false, -1
 	}
-	if p.ctrl.SelectedComp != 0 || p.ctrl.SelectedHardwareID != "" {
-		p.ctrl.SelectedComp = 0
-		p.ctrl.SelectedHardwareID = ""
+	if selComp != 0 || selHW != "" {
 		p.ctrl.ActiveGizmoAxis = -1
-		p.ctrl.RebuildScene()
+		p.ctrl.SetSelection(0, "", true)
 	}
 	return false, -1
 }
@@ -217,8 +232,25 @@ func (p *ViewportPanel) PickMarquee(
 	physW, physH int,
 	cam camera.State,
 ) (compID uint32, hwID string, latencyMs float64) {
+	comps, hws, ms := p.PickMarqueeMulti(x0f, y0f, x1f, y1f, physW, physH, cam)
+	if len(comps) > 0 {
+		return comps[0], "", ms
+	}
+	if len(hws) > 0 {
+		return 0, hws[0], ms
+	}
+	return 0, "", ms
+}
+
+// PickMarqueeMulti returns all components and hardware items whose pixels or
+// projected 2D screen bounding boxes fall inside the marquee rectangle.
+func (p *ViewportPanel) PickMarqueeMulti(
+	x0f, y0f, x1f, y1f float32,
+	physW, physH int,
+	cam camera.State,
+) (compIDs []uint32, hwIDs []string, latencyMs float64) {
 	if p.ctrl == nil || physW < 2 || physH < 2 {
-		return 0, "", 0
+		return nil, nil, 0
 	}
 	t0 := time.Now()
 	x0 := max(0, int(math.Floor(float64(min(x0f, x1f)))))
@@ -226,7 +258,7 @@ func (p *ViewportPanel) PickMarquee(
 	x1 := min(physW-1, int(math.Ceil(float64(max(x0f, x1f)))))
 	y1 := min(physH-1, int(math.Ceil(float64(max(y0f, y1f)))))
 	if x1 <= x0 || y1 <= y0 {
-		return 0, "", 0
+		return nil, nil, 0
 	}
 
 	counts := make(map[uint32]int, 8)
@@ -272,72 +304,191 @@ func (p *ViewportPanel) PickMarquee(
 	}
 	p.renderMu.Unlock()
 
-	var bestComp uint32
-	bestHits := 0
-	for cid, hits := range counts {
-		if hits > bestHits || (hits == bestHits && cid < bestComp) {
-			bestHits = hits
-			bestComp = cid
+	// Union with projected 2D component and hardware bounding boxes whose
+	// center or bounding box falls within the marquee rectangle.
+	fx0, fy0, fx1, fy1 := float64(x0), float64(y0), float64(x1), float64(y1)
+	seenHW := make(map[string]bool)
+	for _, bb := range p.ProjectComponentScreenBBoxes(physW, physH, cam) {
+		centerInside := bb.CenterX >= fx0 && bb.CenterX <= fx1 && bb.CenterY >= fy0 && bb.CenterY <= fy1
+		boxContained := bb.MinX >= fx0 && bb.MaxX <= fx1 && bb.MinY >= fy0 && bb.MaxY <= fy1
+		if !centerInside && !boxContained {
+			continue
 		}
-	}
-	if bestComp != 0 {
-		return bestComp, "", float64(time.Since(t0).Microseconds()) / 1000.0
-	}
-
-	// Screen-space fallback matching ViewportPanel.SelectInBox.
-	aspect := float64(physW) / float64(physH)
-	vpMat := cam.ViewProj(aspect)
-	halfW, halfH := float64(physW)*0.5, float64(physH)*0.5
-	inBox := func(pt math3d.Vec3) bool {
-		cx, cy, _, cw := vpMat.TransformPoint(float32(pt.X), float32(pt.Y), float32(pt.Z))
-		if cw <= 1e-4 {
-			return false
+		if bb.Kind == "hardware" {
+			if !seenHW[bb.ID] {
+				seenHW[bb.ID] = true
+				hwIDs = append(hwIDs, bb.ID)
+			}
+			continue
 		}
-		sx := (float64(cx)/float64(cw) + 1.0) * halfW
-		sy := (1.0 - float64(cy)/float64(cw)) * halfH
-		return sx >= float64(x0) && sx <= float64(x1) && sy >= float64(y0) && sy <= float64(y1)
-	}
-
-	cur := p.ctrl.Store.Snapshot()
-	for i, f := range cur.Geometry.Fuselages {
-		pt := f.OriginCAD
-		if len(f.Sections) > 0 {
-			mid := f.Sections[len(f.Sections)/2]
-			pt = math3d.Vec3{X: mid.StationX, Y: 0, Z: mid.CenterZ}
-		}
-		if inBox(pt) {
-			return uint32(i + 1), "", float64(time.Since(t0).Microseconds()) / 1000.0
-		}
-	}
-	nFus := len(cur.Geometry.Fuselages)
-	for i, w := range cur.Geometry.Wings {
-		pt := w.OriginCAD
-		if inBox(pt) || (w.Symmetric && inBox(math3d.Vec3{X: pt.X, Y: -pt.Y, Z: pt.Z})) {
-			return uint32(nFus + i + 1), "", float64(time.Since(t0).Microseconds()) / 1000.0
-		}
-	}
-	if hw := p.ctrl.LiveHardware; hw != nil {
-		for _, it := range hw.Items {
-			if inBox(it.PositionCAD) {
-				return 0, it.ID, float64(time.Since(t0).Microseconds()) / 1000.0
+		if bb.CompID != 0 {
+			if _, ok := counts[bb.CompID]; !ok {
+				counts[bb.CompID] = 0
 			}
 		}
 	}
-	return 0, "", float64(time.Since(t0).Microseconds()) / 1000.0
+
+	if len(counts) > 0 {
+		compIDs = make([]uint32, 0, len(counts))
+		for cid := range counts {
+			compIDs = append(compIDs, cid)
+		}
+		sort.Slice(compIDs, func(i, j int) bool {
+			hi, hj := counts[compIDs[i]], counts[compIDs[j]]
+			if hi != hj {
+				return hi > hj
+			}
+			return compIDs[i] < compIDs[j]
+		})
+	}
+	return compIDs, hwIDs, float64(time.Since(t0).Microseconds()) / 1000.0
+}
+
+// ProjectComponentScreenBBoxes projects every fuselage, wing, and hardware item
+// into 2D screen-space bounding boxes for deterministic picking and marquee selection.
+func (p *ViewportPanel) ProjectComponentScreenBBoxes(physW, physH int, cam camera.State) []ScreenBBox {
+	if p.ctrl == nil || physW < 2 || physH < 2 {
+		return nil
+	}
+	aspect := float64(physW) / float64(physH)
+	vpMat := cam.ViewProj(aspect)
+	halfW, halfH := float64(physW)*0.5, float64(physH)*0.5
+	projectPt := func(pt math3d.Vec3) (float64, float64, bool) {
+		cx, cy, _, cw := vpMat.TransformPoint(float32(pt.X), float32(pt.Y), float32(pt.Z))
+		if cw <= 1e-4 {
+			return 0, 0, false
+		}
+		sx := (float64(cx)/float64(cw) + 1.0) * halfW
+		sy := (1.0 - float64(cy)/float64(cw)) * halfH
+		return sx, sy, true
+	}
+
+	type acc struct {
+		minX, minY, maxX, maxY float64
+		count                  int
+	}
+	byComp := make(map[uint32]*acc, 8)
+	addCompPt := func(cid uint32, pt math3d.Vec3) {
+		sx, sy, ok := projectPt(pt)
+		if !ok {
+			return
+		}
+		a := byComp[cid]
+		if a == nil {
+			byComp[cid] = &acc{minX: sx, minY: sy, maxX: sx, maxY: sy, count: 1}
+			return
+		}
+		if sx < a.minX {
+			a.minX = sx
+		}
+		if sy < a.minY {
+			a.minY = sy
+		}
+		if sx > a.maxX {
+			a.maxX = sx
+		}
+		if sy > a.maxY {
+			a.maxY = sy
+		}
+		a.count++
+	}
+
+	if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
+		mb := sc.Primary
+		nTris := len(mb.Indices) / 3
+		step := max(1, nTris/2048)
+		for t := 0; t < nTris; t += step {
+			if t >= len(mb.ComponentID) {
+				break
+			}
+			cid := mb.ComponentID[t]
+			if cid == 0 {
+				continue
+			}
+			for k := range 3 {
+				vi := int(mb.Indices[3*t+k]) * 3
+				if vi+2 >= len(mb.Positions) {
+					continue
+				}
+				addCompPt(cid, math3d.Vec3{
+					X: float64(mb.Positions[vi]),
+					Y: float64(mb.Positions[vi+1]),
+					Z: float64(mb.Positions[vi+2]),
+				})
+			}
+		}
+	}
+
+	cur := p.ctrl.Store.Snapshot()
+	nFus := len(cur.Geometry.Fuselages)
+	out := make([]ScreenBBox, 0, nFus+len(cur.Geometry.Wings))
+	makeBBox := func(cid uint32, id, kind string, a *acc) ScreenBBox {
+		cx := 0.5 * (a.minX + a.maxX)
+		cy := 0.5 * (a.minY + a.maxY)
+		vis := a.maxX >= 0 && a.minX <= float64(physW) && a.maxY >= 0 && a.minY <= float64(physH)
+		return ScreenBBox{
+			CompID:  cid,
+			ID:      id,
+			Kind:    kind,
+			MinX:    a.minX,
+			MinY:    a.minY,
+			MaxX:    a.maxX,
+			MaxY:    a.maxY,
+			CenterX: cx,
+			CenterY: cy,
+			NormCX:  cx / float64(physW),
+			NormCY:  cy / float64(physH),
+			Visible: vis,
+		}
+	}
+
+	for i, f := range cur.Geometry.Fuselages {
+		cid := uint32(i + 1)
+		a := byComp[cid]
+		if a == nil {
+			if pt, ok := p.compOriginByID(cid); ok {
+				addCompPt(cid, pt)
+				a = byComp[cid]
+			}
+		}
+		if a != nil {
+			out = append(out, makeBBox(cid, f.ID, "fuselage", a))
+		}
+	}
+	for i, w := range cur.Geometry.Wings {
+		cid := uint32(nFus + i + 1)
+		a := byComp[cid]
+		if a == nil {
+			if pt, ok := p.compOriginByID(cid); ok {
+				addCompPt(cid, pt)
+				a = byComp[cid]
+			}
+		}
+		if a != nil {
+			out = append(out, makeBBox(cid, w.ID, "wing", a))
+		}
+	}
+	if _, hw := p.ctrl.ModelAndHardwareSnapshot(); hw != nil {
+		for _, it := range hw.Items {
+			sx, sy, ok := projectPt(it.PositionCAD)
+			if !ok {
+				continue
+			}
+			a := &acc{minX: sx, minY: sy, maxX: sx, maxY: sy, count: 1}
+			out = append(out, makeBBox(0, it.ID, "hardware", a))
+		}
+	}
+	return out
 }
 
 // ApplyMarqueeSelection commits a PickMarquee result to controller selection state.
 func (p *ViewportPanel) ApplyMarqueeSelection(compID uint32, hwID string) bool {
 	if compID != 0 {
-		p.ctrl.SelectedComp = compID
-		p.ctrl.SelectedHardwareID = ""
-		p.ctrl.RebuildScene()
+		p.ctrl.SetSelection(compID, "", true)
 		return true
 	}
 	if hwID != "" {
-		p.ctrl.SelectedComp = 0
-		p.ctrl.SelectedHardwareID = hwID
-		p.ctrl.RebuildScene()
+		p.ctrl.SetSelection(0, hwID, true)
 		return true
 	}
 	return false
@@ -353,7 +504,8 @@ func (p *ViewportPanel) HumanMarqueeSelect(
 	t0 := time.Now()
 	selected = p.SelectInBox(f32.Pt(x0, y0), f32.Pt(x1, y1), physW, physH)
 	latencyMs = float64(time.Since(t0).Microseconds()) / 1000.0
-	return selected, p.ctrl.SelectedComp, p.ctrl.SelectedHardwareID, latencyMs
+	compID, hwID = p.ctrl.GetSelection()
+	return selected, compID, hwID, latencyMs
 }
 
 // HumanGizmoDrag executes ProjectGizmoAxisDelta + applyGizmoDrag on the active

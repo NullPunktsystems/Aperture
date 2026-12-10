@@ -231,6 +231,33 @@ func (h *HeadlessBackend) ListRevisions(ctx context.Context) []SnapshotTag {
 	return out
 }
 
+// ReplaceModel replaces the active model store with a clone of m, preserving projectPath.
+func (h *HeadlessBackend) ReplaceModel(m *model.AircraftModel) error {
+	if m == nil {
+		return &DomainError{Code: ErrInvalidParameter, Message: "cannot replace model with nil"}
+	}
+	cp, err := m.Clone()
+	if err != nil {
+		return fmt.Errorf("clone model: %w", err)
+	}
+	if err := cp.Finalize(); err != nil {
+		return fmt.Errorf("finalize model: %w", err)
+	}
+	st, err := model.NewStore(cp)
+	if err != nil {
+		return fmt.Errorf("create store: %w", err)
+	}
+	h.mu.Lock()
+	h.store = st
+	h.revisions = append(h.revisions, SnapshotTag{
+		Label:     "ide_sync",
+		Revision:  cp.Revision,
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+	})
+	h.mu.Unlock()
+	return nil
+}
+
 func (h *HeadlessBackend) ExecuteTool(ctx context.Context, name string, args map[string]any, m *model.AircraftModel) (any, error) {
 	h.mu.RLock()
 	fn := h.extHandler
@@ -284,21 +311,38 @@ func defaultBlankAircraft(name, class string) *model.AircraftModel {
 	return ac
 }
 
-// IDEAttachedBackend connects over a local Unix domain socket
-// ($XDG_RUNTIME_DIR/aperture/ide-<pid>.sock) using NDJSON JSON-RPC 2.0 so AI
-// mutations trigger 3D ghost overlays & approve/reject checkpoints in cmd/aperture.
-type IDEAttachedBackend struct {
-	*HeadlessBackend
-	socketPath string
-	mu         sync.Mutex
-	reqSeq     int64
+type modelReplacer interface {
+	ReplaceModel(m *model.AircraftModel) error
 }
 
-// NewIDEAttachedBackend creates an IDE-attached backend targeting socketPath.
+// IDEAttachedBackend connects over a local Unix domain socket
+// ($XDG_RUNTIME_DIR/aperture/ide-<pid>.sock) using NDJSON JSON-RPC 2.0 so AI
+// tools execute on a full EngineBackend while syncing models bidirectionally
+// with the running cmd/aperture desktop IDE.
+type IDEAttachedBackend struct {
+	base          EngineBackend
+	socketPath    string
+	mu            sync.Mutex
+	reqSeq        int64
+	lastSyncedRev model.RevisionID
+	syncProbed    bool
+	syncSupported bool
+}
+
+// NewIDEAttachedBackend creates an IDE-attached backend backed by HeadlessBackend.
 func NewIDEAttachedBackend(socketPath string) *IDEAttachedBackend {
+	return NewIDEAttachedBackendWithBase(socketPath, NewHeadlessBackend())
+}
+
+// NewIDEAttachedBackendWithBase creates an IDE-attached backend delegating tool
+// execution to base (e.g. livebackend.New()) and syncing mutations to socketPath.
+func NewIDEAttachedBackendWithBase(socketPath string, base EngineBackend) *IDEAttachedBackend {
+	if base == nil {
+		base = NewHeadlessBackend()
+	}
 	return &IDEAttachedBackend{
-		HeadlessBackend: NewHeadlessBackend(),
-		socketPath:      socketPath,
+		base:       base,
+		socketPath: socketPath,
 	}
 }
 
@@ -320,10 +364,102 @@ func (b *IDEAttachedBackend) Mode() BackendMode { return ModeIDEAttached }
 // SocketPath returns the configured Aperture IDE Unix domain socket path.
 func (b *IDEAttachedBackend) SocketPath() string { return b.socketPath }
 
-// CommitCommand sends ide.propose_diff over the Unix socket to render a 3D ghost
-// overlay in the running IDE and awaits approve/reject before committing locally.
+func (b *IDEAttachedBackend) ProjectPath() string { return b.base.ProjectPath() }
+
+func (b *IDEAttachedBackend) CreateProject(ctx context.Context, path, name, template, class, desc string) (*model.AircraftModel, error) {
+	ac, err := b.base.CreateProject(ctx, path, name, template, class, desc)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.pushToIDE(ctx, ac, nil, "project_create"); err != nil {
+		return nil, err
+	}
+	return ac, nil
+}
+
+func (b *IDEAttachedBackend) OpenProject(ctx context.Context, path string) (*model.AircraftModel, error) {
+	ac, err := b.base.OpenProject(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.pushToIDE(ctx, ac, nil, "project_open"); err != nil {
+		return nil, err
+	}
+	return ac, nil
+}
+
+func (b *IDEAttachedBackend) CurrentModel(ctx context.Context) (*model.AircraftModel, model.RevisionID, error) {
+	b.syncFromIDE(ctx)
+	return b.base.CurrentModel(ctx)
+}
+
+func (b *IDEAttachedBackend) Rollback(ctx context.Context, target model.RevisionID) (*model.AircraftModel, error) {
+	ac, err := b.base.Rollback(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.pushToIDE(ctx, ac, nil, "project_rollback"); err != nil {
+		return nil, err
+	}
+	return ac, nil
+}
+
+func (b *IDEAttachedBackend) TagSnapshot(ctx context.Context, label, notes string) (SnapshotTag, error) {
+	return b.base.TagSnapshot(ctx, label, notes)
+}
+
+func (b *IDEAttachedBackend) ListRevisions(ctx context.Context) []SnapshotTag {
+	return b.base.ListRevisions(ctx)
+}
+
+func (b *IDEAttachedBackend) ExecuteTool(ctx context.Context, name string, args map[string]any, m *model.AircraftModel) (any, error) {
+	b.syncFromIDE(ctx)
+	cur, revBefore, err := b.base.CurrentModel(ctx)
+	if err != nil || cur == nil {
+		cur = m
+		if cur != nil {
+			revBefore = cur.Revision
+		}
+	}
+
+	res, err := b.base.ExecuteTool(ctx, name, args, cur)
+	if err != nil {
+		return res, err
+	}
+
+	afterModel, revAfter, _ := b.base.CurrentModel(ctx)
+	var hwPayload any
+	if name == "hardware_place_or_move" {
+		if resMap, ok := res.(map[string]any); ok && resMap["items"] != nil {
+			hwPayload = map[string]any{
+				"items":         resMap["items"],
+				"fuel_fraction": resMap["fuel_fraction"],
+			}
+		}
+	}
+	if revAfter != revBefore || hwPayload != nil {
+		if syncErr := b.pushToIDE(ctx, afterModel, hwPayload, name); syncErr != nil {
+			return nil, syncErr
+		}
+	}
+	return res, nil
+}
+
+// CommitCommand syncs edits directly into the running IDE when ide.sync_model is
+// supported, or falls back to ide.propose_diff on legacy proposal-only servers.
 func (b *IDEAttachedBackend) CommitCommand(ctx context.Context, cmd model.Command, rationale string) (*model.AircraftModel, model.DiffSummary, error) {
-	cur, rev, err := b.CurrentModel(ctx)
+	if b.syncFromIDE(ctx) {
+		next, diff, err := b.base.CommitCommand(ctx, cmd, rationale)
+		if err != nil {
+			return nil, model.DiffSummary{}, err
+		}
+		if err := b.pushToIDE(ctx, next, nil, rationale); err != nil {
+			return nil, model.DiffSummary{}, err
+		}
+		return next, diff, nil
+	}
+
+	cur, rev, err := b.base.CurrentModel(ctx)
 	if err != nil {
 		return nil, model.DiffSummary{}, err
 	}
@@ -344,7 +480,78 @@ func (b *IDEAttachedBackend) CommitCommand(ctx context.Context, cmd model.Comman
 			Remediation: "Revise parameters according to engineer feedback and re-propose.",
 		}
 	}
-	return b.HeadlessBackend.CommitCommand(ctx, cmd, rationale)
+	return b.base.CommitCommand(ctx, cmd, rationale)
+}
+
+func isRPCMethodNotFound(err error) bool {
+	var rpcErr *RPCError
+	return errors.As(err, &rpcErr) && rpcErr.Code == CodeMethodNotFound
+}
+
+func (b *IDEAttachedBackend) syncFromIDE(ctx context.Context) bool {
+	b.mu.Lock()
+	if b.syncProbed && !b.syncSupported {
+		b.mu.Unlock()
+		return false
+	}
+	b.mu.Unlock()
+
+	m, rev, err := GetIDEModel(ctx, b.socketPath)
+	if err != nil {
+		if isRPCMethodNotFound(err) {
+			b.mu.Lock()
+			b.syncProbed = true
+			b.syncSupported = false
+			b.mu.Unlock()
+		}
+		return false
+	}
+
+	b.mu.Lock()
+	b.syncProbed = true
+	b.syncSupported = true
+	needReplace := rev != b.lastSyncedRev
+	b.mu.Unlock()
+
+	if needReplace {
+		if replacer, ok := b.base.(modelReplacer); ok {
+			if err := replacer.ReplaceModel(m); err == nil {
+				b.mu.Lock()
+				b.lastSyncedRev = rev
+				b.mu.Unlock()
+			}
+		}
+	}
+	return true
+}
+
+func (b *IDEAttachedBackend) pushToIDE(ctx context.Context, m *model.AircraftModel, hardwarePayload any, rationale string) error {
+	b.mu.Lock()
+	if b.syncProbed && !b.syncSupported {
+		b.mu.Unlock()
+		return nil
+	}
+	b.mu.Unlock()
+
+	if err := SyncIDEModel(ctx, b.socketPath, m, hardwarePayload, rationale); err != nil {
+		if isRPCMethodNotFound(err) {
+			b.mu.Lock()
+			b.syncProbed = true
+			b.syncSupported = false
+			b.mu.Unlock()
+			return nil
+		}
+		return err
+	}
+
+	b.mu.Lock()
+	b.syncProbed = true
+	b.syncSupported = true
+	if m != nil {
+		b.lastSyncedRev = m.Revision
+	}
+	b.mu.Unlock()
+	return nil
 }
 
 func (b *IDEAttachedBackend) proposeDiffRPC(ctx context.Context, baseRev, proposedRev model.RevisionID, label, rationale string, diff model.DiffSummary) (string, string, error) {

@@ -154,19 +154,35 @@ func (lb *LiveBackend) handleProjectDiff(ctx context.Context, m *model.AircraftM
 
 func (lb *LiveBackend) handleFuselageUpsert(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
 	id, _ := args["id"].(string)
+	role, _ := args["role"].(string)
 	rationale, _ := args["rationale"].(string)
 	orig := vec3Arg(args, "origin_cad_m")
+	recomputeRef := boolArg(args, "recompute_ref", true)
+
+	name := id
+	if trimmedRole := strings.TrimSpace(role); trimmedRole != "" {
+		name = trimmedRole
+	}
+
 	var secs []model.FuselageSection
 	if rawSecs, ok := args["stations"].([]any); ok {
 		for _, item := range rawSecs {
 			sm, _ := item.(map[string]any)
-			xM, _ := sm["x_m"].(float64)
-			zM, _ := sm["z_center_m"].(float64)
-			wM, _ := sm["width_m"].(float64)
-			hM, _ := sm["height_m"].(float64)
-			exp, _ := sm["superellipse_n"].(float64)
+			xM, _ := toFloat(sm["x_m"])
+			zM, _ := toFloat(sm["z_center_m"])
+			wM, _ := toFloat(sm["width_m"])
+			hM, _ := toFloat(sm["height_m"])
+			exp, _ := toFloat(sm["superellipse_n"])
+			chineDeg, _ := toFloat(sm["chine_angle_deg"])
 			shape := "ellipse"
-			if exp > 0 && math.Abs(exp-2.0) > 1e-3 {
+			expTop, expBot := exp, exp
+			if chineDeg > 0 {
+				shape = "chine"
+				// Steeper chine angle yields sharper lateral crease exponents in [1.20, 1.85].
+				frac := math.Min(1.0, chineDeg/60.0)
+				expTop = 1.85 - 0.55*frac
+				expBot = 1.75 - 0.55*frac
+			} else if exp > 0 && math.Abs(exp-2.0) > 1e-3 {
 				shape = "superellipse"
 			}
 			secs = append(secs, model.FuselageSection{
@@ -175,14 +191,14 @@ func (lb *LiveBackend) handleFuselageUpsert(ctx context.Context, m *model.Aircra
 				Width:    wM,
 				Height:   hM,
 				Shape:    shape,
-				ExpTop:   exp,
-				ExpBot:   exp,
+				ExpTop:   expTop,
+				ExpBot:   expBot,
 			})
 		}
 	}
 	spec := model.FuselageSpec{
 		ID:        id,
-		Name:      id,
+		Name:      name,
 		OriginCAD: orig,
 		Sections:  secs,
 	}
@@ -191,13 +207,20 @@ func (lb *LiveBackend) handleFuselageUpsert(ctx context.Context, m *model.Aircra
 		Desc:  "Upsert fuselage " + id,
 		Paths: []string{"geometry.fuselages[" + id + "]"},
 		DoFn: func(dst *model.AircraftModel) error {
+			replaced := false
 			for i := range dst.Geometry.Fuselages {
 				if dst.Geometry.Fuselages[i].ID == id {
 					dst.Geometry.Fuselages[i] = spec
-					return nil
+					replaced = true
+					break
 				}
 			}
-			dst.Geometry.Fuselages = append(dst.Geometry.Fuselages, spec)
+			if !replaced {
+				dst.Geometry.Fuselages = append(dst.Geometry.Fuselages, spec)
+			}
+			if recomputeRef {
+				mcp.RecomputeReferenceGeom(dst)
+			}
 			return nil
 		},
 	}
@@ -210,7 +233,48 @@ func (lb *LiveBackend) handleFuselageUpsert(ctx context.Context, m *model.Aircra
 		"revision_id":   next.Revision,
 		"component_id":  id,
 		"station_count": len(secs),
+		"reference": map[string]any{
+			"s_ref_m2":       next.Ref.SRef,
+			"b_ref_m":        next.Ref.BRef,
+			"mac_m":          next.Ref.CRef,
+			"moment_ref_cad": []float64{next.Ref.MRCCAD.X, next.Ref.MRCCAD.Y, next.Ref.MRCCAD.Z},
+		},
 	}, nil
+}
+
+func defaultControlSlotForType(surfType string) model.ControlSlot {
+	switch strings.ToLower(strings.TrimSpace(surfType)) {
+	case "elevator", "stabilator":
+		return model.SlotElevator
+	case "aileron", "flaperon":
+		return model.SlotAileron
+	case "rudder", "ruddervator":
+		return model.SlotRudder
+	case "flap", "plain_flap", "slotted_flap", "fowler_flap":
+		return model.SlotFlap
+	case "slat", "leading_edge_flap":
+		return model.SlotSlat
+	case "speedbrake", "airbrake":
+		return model.SlotSpeedbrake
+	case "canard":
+		return model.SlotCanard
+	case "elevon", "left_elevon":
+		return model.SlotLeftElevon
+	case "right_elevon":
+		return model.SlotRightElevon
+	case "spoiler", "left_spoiler":
+		return model.SlotLeftSpoiler
+	case "right_spoiler":
+		return model.SlotRightSpoiler
+	case "tvc_pitch":
+		return model.SlotTVCPitch
+	case "tvc_yaw":
+		return model.SlotTVCYaw
+	case "gear":
+		return model.SlotGear
+	default:
+		return model.SlotElevator
+	}
 }
 
 func (lb *LiveBackend) handleControlSurfaceUpsert(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
@@ -223,7 +287,11 @@ func (lb *LiveBackend) handleControlSurfaceUpsert(ctx context.Context, m *model.
 	chordFrac := floatArg(args, "chord_fraction", 0.25)
 	minDeg := floatArg(args, "min_deflection_deg", -25.0)
 	maxDeg := floatArg(args, "max_deflection_deg", 25.0)
-	slot := model.ControlSlot(intArg(args, "control_slot", 0))
+
+	slot := defaultControlSlotForType(cType)
+	if _, hasSlot := args["control_slot"]; hasSlot {
+		slot = model.ControlSlot(intArg(args, "control_slot", int(slot)))
+	}
 
 	hinge := math.Max(0.05, math.Min(0.95, 1.0-chordFrac))
 	spec := model.ControlSurfaceSpec{
@@ -265,6 +333,7 @@ func (lb *LiveBackend) handleControlSurfaceUpsert(ctx context.Context, m *model.
 		"component_id":   id,
 		"parent_wing_id": parentID,
 		"type":           cType,
+		"control_slot":   int(slot),
 	}, nil
 }
 

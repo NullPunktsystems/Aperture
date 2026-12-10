@@ -19,6 +19,17 @@ func (lb *LiveBackend) getOrInitHardware(m *model.AircraftModel) *hardware.Hardw
 	return lb.activeHardware.Clone()
 }
 
+// HardwareCount returns the number of placed hardware items without triggering
+// lazy default layout initialization.
+func (lb *LiveBackend) HardwareCount() int {
+	lb.mu.RLock()
+	defer lb.mu.RUnlock()
+	if lb.activeHardware == nil {
+		return 0
+	}
+	return len(lb.activeHardware.Items)
+}
+
 func (lb *LiveBackend) setActiveHardware(layout *hardware.HardwareLayout) {
 	lb.mu.Lock()
 	defer lb.mu.Unlock()
@@ -131,6 +142,9 @@ func (lb *LiveBackend) handleHardwarePlaceOrMove(_ context.Context, m *model.Air
 		if !layout.Remove(id) {
 			return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: fmt.Sprintf("hardware item %q not found", id)}
 		}
+
+	case "clear_all":
+		layout.Clear()
 
 	case "set_fuel":
 		ff := floatArg(args, "fuel_fraction", 1.0)

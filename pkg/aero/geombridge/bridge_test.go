@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/cinderflaer/aperture/pkg/aero/db"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/refdata"
 )
 
@@ -64,5 +66,191 @@ func TestRef3F16SubsonicTransonicSupersonicPipeline(t *testing.T) {
 		repSup.CL, repSup.CD, repSup.CD0, repSup.CDi, repSup.CDWave)
 	if repSup.CDWave <= 0.001 || repSup.FieldMesh == nil {
 		t.Fatalf("expected positive supersonic wave drag on F-16, got CDw=%.6f", repSup.CDWave)
+	}
+}
+
+func TestVTailYawDerivativesControlsAndL0FuselageCanopyDrag(t *testing.T) {
+	deg2Rad := math.Pi / 180.0
+	m := &model.AircraftModel{
+		Meta: model.AircraftMetadata{ID: "yf29", Name: "YF-29 Test", Classification: "fighter"},
+		Ref: model.ReferenceGeom{
+			SRef:   44.0,
+			BRef:   12.4,
+			CRef:   3.8,
+			MRCCAD: math3d.Vec3{X: 9.0, Y: 0, Z: 0},
+		},
+		Geometry: model.GeometryTree{
+			Fuselages: []model.FuselageSpec{
+				{
+					ID: "fuselage",
+					Sections: []model.FuselageSection{
+						{StationX: 0.0, Width: 0.1, Height: 0.1, Shape: "point"},
+						{StationX: 4.0, Width: 1.8, Height: 1.4, Shape: "chine", ExpTop: 2.0, ExpBot: 2.0},
+						{StationX: 12.0, Width: 2.0, Height: 1.5, Shape: "chine", ExpTop: 2.0, ExpBot: 2.0},
+						{StationX: 17.5, Width: 1.1, Height: 1.0, Shape: "ellipse"},
+					},
+				},
+				{
+					ID:        "canopy",
+					Name:      "canopy",
+					OriginCAD: math3d.Vec3{X: 2.8, Y: 0.0, Z: 0.65},
+					Sections: []model.FuselageSection{
+						{StationX: 0.0, Width: 0.2, Height: 0.1, Shape: "ellipse"},
+						{StationX: 1.5, Width: 1.0, Height: 0.6, Shape: "ellipse"},
+						{StationX: 3.0, Width: 0.2, Height: 0.1, Shape: "ellipse"},
+					},
+				},
+			},
+			Wings: []model.WingSpec{
+				{
+					ID:        "main_wing",
+					Role:      "main_wing",
+					Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 7.0, Y: 0.0, Z: 0.0},
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 5.0, SweepRad: 36 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0006"}},
+						{SpanY: 6.2, Chord: 1.6, SweepRad: 36 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0006"}},
+					},
+				},
+				{
+					ID:        "hstab",
+					Role:      "hstab",
+					Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 13.8, Y: 0.8, Z: 0.0},
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 2.2, SweepRad: 35 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0006"}},
+						{SpanY: 2.6, Chord: 0.9, SweepRad: 35 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0006"}},
+					},
+				},
+				{
+					ID:        "vtail",
+					Role:      "vtail",
+					Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 13.4, Y: 0.75, Z: 0.45},
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 3.0, SweepRad: 40 * deg2Rad, Dihedral: 62 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0006"}, SweepFrac: 0.0},
+						{SpanY: 2.4, Chord: 1.1, SweepRad: 40 * deg2Rad, Dihedral: 62 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0006"}, SweepFrac: 0.0},
+					},
+				},
+			},
+			Controls: []model.ControlSurfaceSpec{
+				{ID: "aileron", ParentID: "main_wing", Type: "aileron", Slot: model.SlotAileron, EtaIn: 0.55, EtaOut: 0.95, HingeFracIn: 0.75, HingeFracOut: 0.75, Symmetric: true, AntiSym: true},
+				{ID: "flap", ParentID: "main_wing", Type: "flap", Slot: model.SlotFlap, EtaIn: 0.10, EtaOut: 0.50, HingeFracIn: 0.75, HingeFracOut: 0.75, Symmetric: true},
+				{ID: "stabilator", ParentID: "hstab", Type: "elevator", Slot: model.SlotElevator, EtaIn: 0.0, EtaOut: 1.0, HingeFracIn: 0.0, HingeFracOut: 0.0, Symmetric: true},
+				{ID: "rudder", ParentID: "vtail", Type: "rudder", Slot: model.SlotRudder, EtaIn: 0.05, EtaOut: 0.95, HingeFracIn: 0.70, HingeFracOut: 0.70, Symmetric: true, AntiSym: true},
+			},
+		},
+	}
+
+	rep, err := EvaluateAircraftAero(context.Background(), m, FlowCondition{
+		Mach:      0.50,
+		AltitudeM: 5000.0,
+		AlphaRad:  4.0 * deg2Rad,
+	})
+	if err != nil {
+		t.Fatalf("EvaluateAircraftAero: %v", err)
+	}
+	d := rep.L2.Derivs
+	t.Logf("V-tail derivs: CYBeta=%.4f CnBeta=%.4f Cnr=%.4f | CL_df=%.4f Cm_de=%.4f Cl_da=%.4f Cn_dr=%.4f",
+		d.CYBeta, d.CnBeta, d.Cnr,
+		d.CLDelta[model.SlotFlap], d.CmDelta[model.SlotElevator], d.ClDelta[model.SlotAileron], d.CnDelta[model.SlotRudder])
+
+	// Canted twin V-tail lateral-directional stability & damping
+	if !(d.CYBeta < -0.05) {
+		t.Errorf("expected CYBeta < -0.05 for canted twin V-tail, got %.4f", d.CYBeta)
+	}
+	if !(d.CnBeta > 0.02) {
+		t.Errorf("expected positive weathercock stability CnBeta > 0.02, got %.4f", d.CnBeta)
+	}
+	if !(d.Cnr < -0.02) {
+		t.Errorf("expected negative yaw damping Cnr < -0.02, got %.4f", d.Cnr)
+	}
+
+	// Control effectiveness across all 4 defined control surfaces
+	if !(d.CLDelta[model.SlotFlap] > 0.05) {
+		t.Errorf("expected CLDelta[flap] > 0.05, got %.4f", d.CLDelta[model.SlotFlap])
+	}
+	if !(d.CmDelta[model.SlotElevator] < -0.05) {
+		t.Errorf("expected CmDelta[elevator] < -0.05, got %.4f", d.CmDelta[model.SlotElevator])
+	}
+	if !(d.ClDelta[model.SlotAileron] < -0.02) {
+		t.Errorf("expected ClDelta[aileron] < -0.02, got %.4f", d.ClDelta[model.SlotAileron])
+	}
+	if !(d.CnDelta[model.SlotRudder] < -0.01) {
+		t.Errorf("expected CnDelta[rudder] < -0.01, got %.4f", d.CnDelta[model.SlotRudder])
+	}
+
+	// L0 drag buildup must include both fuselage and canopy components with positive wetted area & CD0
+	foundFuse, foundCanopy := false, false
+	for _, c := range rep.L0.Breakout {
+		if c.Name == "fuselage" && c.SWet > 10.0 && c.CD0 > 0 {
+			foundFuse = true
+		}
+		if c.Name == "canopy" && c.SWet > 1.0 && c.CD0 > 0 {
+			foundCanopy = true
+		}
+	}
+	if !foundFuse || !foundCanopy {
+		t.Errorf("expected both fuselage and canopy in L0 Breakout, got %+v", rep.L0.Breakout)
+	}
+}
+
+func TestVerticalFinSingleVStabYawAndRudder(t *testing.T) {
+	deg2Rad := math.Pi / 180.0
+	m := &model.AircraftModel{
+		Meta: model.AircraftMetadata{ID: "vstab_test", Name: "VStab Test", Classification: "ga"},
+		Ref: model.ReferenceGeom{
+			SRef:   16.0,
+			BRef:   10.0,
+			CRef:   1.6,
+			MRCCAD: math3d.Vec3{X: 3.0, Y: 0, Z: 0},
+		},
+		Geometry: model.GeometryTree{
+			Wings: []model.WingSpec{
+				{
+					ID:        "main_wing",
+					Role:      "main_wing",
+					Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 2.5, Y: 0, Z: 0},
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 1.6, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "2412"}},
+						{SpanY: 5.0, Chord: 1.6, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "2412"}},
+					},
+				},
+				{
+					ID:        "vstab",
+					Role:      "vstab",
+					Symmetric: false,
+					OriginCAD: math3d.Vec3{X: 7.0, Y: 0, Z: 0.3},
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 1.4, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0009"}},
+						{SpanY: 1.8, Chord: 0.7, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0009"}},
+					},
+				},
+			},
+			Controls: []model.ControlSurfaceSpec{
+				{ID: "rudder", ParentID: "vstab", Type: "rudder", Slot: model.SlotRudder, EtaIn: 0.1, EtaOut: 0.9, HingeFracIn: 0.70, HingeFracOut: 0.70, Symmetric: false},
+			},
+		},
+	}
+
+	rep, err := EvaluateAircraftAero(context.Background(), m, FlowCondition{
+		Mach:      0.20,
+		AltitudeM: 1000.0,
+		AlphaRad:  3.0 * deg2Rad,
+	})
+	if err != nil {
+		t.Fatalf("EvaluateAircraftAero(vstab): %v", err)
+	}
+	d := rep.L2.Derivs
+	t.Logf("VStab derivs: CYBeta=%.4f CnBeta=%.4f Cnr=%.4f Cn_dr=%.4f", d.CYBeta, d.CnBeta, d.Cnr, d.CnDelta[model.SlotRudder])
+	if !(d.CnBeta > 0.02) {
+		t.Errorf("expected CnBeta > 0.02 for vstab, got %.4f", d.CnBeta)
+	}
+	if !(d.Cnr < -0.02) {
+		t.Errorf("expected Cnr < -0.02 for vstab, got %.4f", d.Cnr)
+	}
+	if !(d.CnDelta[model.SlotRudder] < -0.01) {
+		t.Errorf("expected CnDelta[rudder] < -0.01 for vstab, got %.4f", d.CnDelta[model.SlotRudder])
 	}
 }

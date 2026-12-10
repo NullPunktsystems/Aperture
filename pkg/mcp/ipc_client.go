@@ -8,6 +8,8 @@ import (
 	"net"
 	"sync/atomic"
 	"time"
+
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 var ipcReqSeq atomic.Int64
@@ -106,4 +108,49 @@ func SendIDEHumanInteract(ctx context.Context, socketPath string, params map[str
 // RunIDEHumanUsabilityAudit calls ide.human_usability_audit over the live IDE Unix socket.
 func RunIDEHumanUsabilityAudit(ctx context.Context, socketPath string, params map[string]any) (string, map[string]any, error) {
 	return CallIDEIPC(ctx, socketPath, "ide.human_usability_audit", params)
+}
+
+// GetIDEModel fetches the active AircraftModel snapshot from the running IDE via ide.get_model.
+func GetIDEModel(ctx context.Context, socketPath string) (*model.AircraftModel, model.RevisionID, error) {
+	_, res, err := CallIDEIPC(ctx, socketPath, "ide.get_model", nil)
+	if err != nil {
+		return nil, "", err
+	}
+	rawModel, ok := res["model"]
+	if !ok || rawModel == nil {
+		return nil, "", fmt.Errorf("mcp ipc: ide.get_model returned empty model")
+	}
+	b, err := json.Marshal(rawModel)
+	if err != nil {
+		return nil, "", fmt.Errorf("mcp ipc: re-encode ide.get_model payload: %w", err)
+	}
+	var m model.AircraftModel
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, "", fmt.Errorf("mcp ipc: decode ide.get_model payload: %w", err)
+	}
+	if err := m.Finalize(); err != nil {
+		return nil, "", fmt.Errorf("mcp ipc: finalize ide.get_model payload: %w", err)
+	}
+	rev := m.Revision
+	if s, ok := res["revision_id"].(string); ok && s != "" {
+		rev = model.RevisionID(s)
+	}
+	return &m, rev, nil
+}
+
+// SyncIDEModel pushes an updated AircraftModel (and optional hardware layout payload)
+// to the running IDE via ide.sync_model so the live viewport updates immediately.
+func SyncIDEModel(ctx context.Context, socketPath string, m *model.AircraftModel, hardwarePayload any, rationale string) error {
+	params := map[string]any{}
+	if m != nil {
+		params["model"] = m
+	}
+	if hardwarePayload != nil {
+		params["hardware"] = hardwarePayload
+	}
+	if rationale != "" {
+		params["rationale"] = rationale
+	}
+	_, _, err := CallIDEIPC(ctx, socketPath, "ide.sync_model", params)
+	return err
 }

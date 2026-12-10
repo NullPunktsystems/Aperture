@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/aero/geombridge"
 	"github.com/cinderflaer/aperture/pkg/aero/highspeed"
 	"github.com/cinderflaer/aperture/pkg/aero/l0"
 	"github.com/cinderflaer/aperture/pkg/aero/l1"
@@ -582,46 +583,32 @@ func (lb *LiveBackend) handleAeroDragBuildup(ctx context.Context, m *model.Aircr
 	state := (atmo.ISA1976{}).Sample(alt)
 	sRef := math.Max(1.0, m.Ref.SRef)
 
-	var comps []l0.ComponentSpec
-	for _, w := range m.Geometry.Wings {
-		span := m.Ref.BRef
-		chord := m.Ref.CRef
-		if len(w.Sections) >= 2 {
-			span = w.Sections[len(w.Sections)-1].SpanY
-			if w.Symmetric {
-				span *= 2
+	var cfg l0.Config
+	if wings, fuses, err := geombridge.BuildEvaluatedGeometry(m); err == nil && (len(wings) > 0 || len(fuses) > 0) {
+		cfg = geombridge.BuildL0Config(m, wings, fuses)
+		cfg.SRef = sRef
+		lamWing := floatArg(args, "laminar_fraction_wing", 0.10)
+		for i := range cfg.Components {
+			if cfg.Components[i].Kind == l0.CompWing {
+				cfg.Components[i].LaminarFrac = lamWing
 			}
-			chord = 0.5 * (w.Sections[0].Chord + w.Sections[len(w.Sections)-1].Chord)
 		}
-		comps = append(comps, l0.ComponentSpec{
-			Name:          w.ID,
-			Kind:          l0.CompWing,
-			WetArea:       2.05 * span * chord,
-			CharLength:    math.Max(0.2, chord),
-			ThickRatio:    0.12,
-			MaxThickXC:    0.30,
-			InterferenceQ: 1.0,
-			LaminarFrac:   floatArg(args, "laminar_fraction_wing", 0.10),
-		})
+	} else {
+		cfg = l0.Config{
+			SRef:        sRef,
+			AspectRatio: (m.Ref.BRef * m.Ref.BRef) / sRef,
+			Components: []l0.ComponentSpec{{
+				Name: "main_wing", Kind: l0.CompWing, WetArea: 2.05 * sRef, CharLength: math.Max(0.5, m.Ref.CRef),
+				ThickRatio: 0.12, MaxThickXC: 0.30, InterferenceQ: 1.0, LaminarFrac: 0.10,
+			}},
+		}
 	}
-	if len(comps) == 0 {
-		comps = append(comps, l0.ComponentSpec{
-			Name: "main_wing", Kind: l0.CompWing, WetArea: 2.05 * sRef, CharLength: math.Max(0.5, m.Ref.CRef),
-			ThickRatio: 0.12, MaxThickXC: 0.30, InterferenceQ: 1.0, LaminarFrac: 0.10,
-		})
-	}
-	gearDep := 0.0
+	cfg.LeakProtFrac = floatArg(args, "excrescence_factor", 0.06)
 	if boolArg(args, "gear_deployed", false) {
-		gearDep = 1.0
+		cfg.GearDeployed = 1.0
 	}
-	res := l0.Compute(l0.Config{
-		SRef:          sRef,
-		AspectRatio:   (m.Ref.BRef * m.Ref.BRef) / sRef,
-		Components:    comps,
-		LeakProtFrac:  floatArg(args, "excrescence_factor", 0.06),
-		GearDeployed:  gearDep,
-		SpeedbrakePos: floatArg(args, "speedbrake_fraction", 0),
-	}, mach, state)
+	cfg.SpeedbrakePos = floatArg(args, "speedbrake_fraction", 0)
+	res := l0.Compute(cfg, mach, state)
 	return map[string]any{
 		"revision_id": m.Revision,
 		"mach":        mach,
@@ -637,33 +624,47 @@ func (lb *LiveBackend) handleAeroVLM(ctx context.Context, m *model.AircraftModel
 	betaDeg := floatArg(args, "beta_deg", 0.0)
 	computeDerivs := boolArg(args, "compute_derivatives", true)
 
-	span := math.Max(2.0, m.Ref.BRef)
-	cRoot, cTip := m.Ref.CRef*1.15, m.Ref.CRef*0.85
-	sweep := 0.0
-	if len(m.Geometry.Wings) > 0 && len(m.Geometry.Wings[0].Sections) >= 2 {
-		w := m.Geometry.Wings[0]
-		s0, s1 := w.Sections[0], w.Sections[len(w.Sections)-1]
-		cRoot, cTip = s0.Chord, s1.Chord
-		sweep = s1.SweepRad
-		if w.Symmetric {
-			span = 2.0 * s1.SpanY
-		} else {
-			span = s1.SpanY
+	var sol *l2.Solution
+	if len(m.Geometry.Wings) > 0 {
+		if rep, repErr := geombridge.EvaluateAircraftAero(ctx, m, geombridge.FlowCondition{
+			Mach:      math.Min(0.84, mach),
+			AltitudeM: floatArg(args, "altitude_m", 0),
+			AlphaRad:  alphaDeg * math.Pi / 180.0,
+			BetaRad:   betaDeg * math.Pi / 180.0,
+		}); repErr == nil && rep != nil && rep.L2 != nil {
+			sol = rep.L2
 		}
 	}
-	vlmMesh := l2.BuildPlanformMesh("main_wing", span, 10, 4,
-		func(eta float64) float64 { return cRoot + eta*(cTip-cRoot) },
-		func(eta float64) float64 { return eta * (0.5 * span) * math.Tan(sweep) },
-	)
-	sol, err := l2.Solve(ctx, vlmMesh, l2.Config{
-		Formulation:   l2.FormHorseshoe,
-		Mach:          math.Min(0.84, mach),
-		Alpha:         alphaDeg * math.Pi / 180.0,
-		Beta:          betaDeg * math.Pi / 180.0,
-		ComputeDerivs: computeDerivs,
-	})
-	if err != nil {
-		return nil, err
+	if sol == nil {
+		span := math.Max(2.0, m.Ref.BRef)
+		cRoot, cTip := m.Ref.CRef*1.15, m.Ref.CRef*0.85
+		sweep := 0.0
+		if len(m.Geometry.Wings) > 0 && len(m.Geometry.Wings[0].Sections) >= 2 {
+			w := m.Geometry.Wings[0]
+			s0, s1 := w.Sections[0], w.Sections[len(w.Sections)-1]
+			cRoot, cTip = s0.Chord, s1.Chord
+			sweep = s1.SweepRad
+			if w.Symmetric {
+				span = 2.0 * s1.SpanY
+			} else {
+				span = s1.SpanY
+			}
+		}
+		vlmMesh := l2.BuildPlanformMesh("main_wing", span, 10, 4,
+			func(eta float64) float64 { return cRoot + eta*(cTip-cRoot) },
+			func(eta float64) float64 { return eta * (0.5 * span) * math.Tan(sweep) },
+		)
+		var err error
+		sol, err = l2.Solve(ctx, vlmMesh, l2.Config{
+			Formulation:   l2.FormHorseshoe,
+			Mach:          math.Min(0.84, mach),
+			Alpha:         alphaDeg * math.Pi / 180.0,
+			Beta:          betaDeg * math.Pi / 180.0,
+			ComputeDerivs: computeDerivs,
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
 	lb.mu.Lock()
 	lb.lastVLM = sol

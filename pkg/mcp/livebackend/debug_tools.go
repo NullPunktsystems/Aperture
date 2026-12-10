@@ -503,7 +503,7 @@ func (lb *LiveBackend) handleDebugPhysicsTrace(ctx context.Context, m *model.Air
 		metrics["n_max"] = env.NMax
 
 	case "flight_6dof":
-		ac := buildAircraft6DOF(m)
+		ac := lb.buildAircraft6DOF(m)
 		trimRes, err := flight.SolveTrim(ac, flight.TrimRequest{Mode: flight.TrimLevelCruise, TAS: 55.0, AltM: altM})
 		if err != nil {
 			return nil, err

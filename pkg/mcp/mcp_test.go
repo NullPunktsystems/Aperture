@@ -260,7 +260,8 @@ func TestIDEAttachedUnixSocketProposalFlow(t *testing.T) {
 
 	decisions := []string{"accepted", "rejected"}
 	go func() {
-		for _, dec := range decisions {
+		idx := 0
+		for {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
@@ -268,10 +269,22 @@ func TestIDEAttachedUnixSocketProposalFlow(t *testing.T) {
 			line, _ := bufio.NewReader(conn).ReadBytes('\n')
 			var req map[string]any
 			_ = json.Unmarshal(line, &req)
-			resp := map[string]any{
-				"jsonrpc": "2.0",
-				"id":      req["id"],
-				"result":  map[string]any{"decision": dec, "feedback": "engineer review: " + dec},
+			method, _ := req["method"].(string)
+			var resp map[string]any
+			if method == "ide.propose_diff" && idx < len(decisions) {
+				dec := decisions[idx]
+				idx++
+				resp = map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req["id"],
+					"result":  map[string]any{"decision": dec, "feedback": "engineer review: " + dec},
+				}
+			} else {
+				resp = map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req["id"],
+					"error":   map[string]any{"code": CodeMethodNotFound, "message": "method not found: " + method},
+				}
 			}
 			b, _ := json.Marshal(resp)
 			_, _ = conn.Write(append(b, '\n'))

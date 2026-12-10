@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"github.com/cinderflaer/aperture/pkg/aero/db"
 	"github.com/cinderflaer/aperture/pkg/aero/highspeed"
@@ -128,8 +129,8 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	switch refID {
 	case "blank", "new_blank":
 		refID = "blank"
-		defaultMach = 0.65
-		m = buildBlankStarterAircraft()
+		defaultMach = 0.55
+		m = buildCleanBlankStarterAircraft()
 	case "ref1_c172", "c172":
 		refID = "ref1_c172"
 		defaultMach = 0.25
@@ -188,6 +189,94 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	c.Camera.FitBBox(c.Scene().Primary.BBox)
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCamera | DirtyCharts)
 	return nil
+}
+
+// buildCleanBlankStarterAircraft returns a well-proportioned trainer starter airframe
+// without fighter TVC nozzle paddles or supersonic afterburning propulsion defaults.
+func buildCleanBlankStarterAircraft() *model.AircraftModel {
+	return kinematics.NewBlankAircraft("New Custom Aircraft", "trainer")
+}
+
+// SetModel replaces the active aircraft model in-place (preserving camera and UI mode),
+// rebuilds the 3D scene immediately, and schedules an asynchronous physics refresh.
+func (c *Controller) SetModel(m *model.AircraftModel) error {
+	if m == nil {
+		return fmt.Errorf("app: cannot set nil aircraft model")
+	}
+	cp, err := m.Clone()
+	if err != nil {
+		return fmt.Errorf("app: clone aircraft model: %w", err)
+	}
+	if err := cp.Finalize(); err != nil {
+		return fmt.Errorf("app: finalize aircraft model: %w", err)
+	}
+	store, err := model.NewStore(cp)
+	if err != nil {
+		return fmt.Errorf("app: create model store: %w", err)
+	}
+	c.mu.Lock()
+	c.Store = store
+	c.LiveRig = kinematics.DefaultRigForModel(cp)
+	c.LiveKinDeltas = kinematics.ComputePhysicsDeltas(cp, c.LiveRig)
+	c.Proposals = nil
+	c.mu.Unlock()
+
+	c.RebuildScene()
+	c.MarkDirty(DirtySceneGeom | DirtySceneAero | DirtyLayout | DirtyCharts)
+	c.ScheduleBackgroundRefresh(50 * time.Millisecond)
+	return nil
+}
+
+// SetHardwareLayout updates the live hardware packaging layout, rebuilds the 3D scene,
+// and schedules an asynchronous physics refresh.
+func (c *Controller) SetHardwareLayout(hw *hardware.HardwareLayout) {
+	if hw == nil {
+		return
+	}
+	cloned := hw.Clone()
+	c.mu.Lock()
+	c.LiveHardware = cloned
+	c.FuelFraction = cloned.FuelFraction
+	c.mu.Unlock()
+
+	c.RebuildScene()
+	c.MarkDirty(DirtySceneGeom | DirtySceneAero | DirtyLayout | DirtyCharts)
+	c.ScheduleBackgroundRefresh(50 * time.Millisecond)
+}
+
+// ModelAndHardwareSnapshot returns a race-free snapshot of the current model and hardware layout.
+func (c *Controller) ModelAndHardwareSnapshot() (*model.AircraftModel, *hardware.HardwareLayout) {
+	c.mu.RLock()
+	st := c.Store
+	var hw *hardware.HardwareLayout
+	if c.LiveHardware != nil {
+		hw = c.LiveHardware.Clone()
+	}
+	c.mu.RUnlock()
+	var m *model.AircraftModel
+	if st != nil {
+		m = st.Snapshot()
+	}
+	return m, hw
+}
+
+// GetSelection returns the currently selected component and hardware IDs under c.mu.
+func (c *Controller) GetSelection() (uint32, string) {
+	c.mu.RLock()
+	compID, hwID := c.SelectedComp, c.SelectedHardwareID
+	c.mu.RUnlock()
+	return compID, hwID
+}
+
+// SetSelection updates the active selection under c.mu and optionally rebuilds the 3D scene.
+func (c *Controller) SetSelection(compID uint32, hwID string, rebuild bool) {
+	c.mu.Lock()
+	c.SelectedComp = compID
+	c.SelectedHardwareID = hwID
+	c.mu.Unlock()
+	if rebuild {
+		c.RebuildScene()
+	}
 }
 
 // RefreshLivePhysics runs live pkg/mass, pkg/geom, pkg/aero (L0+L2+HighSpeed),
@@ -701,6 +790,15 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64, 
 }
 
 func engineCycleForAircraft(m *model.AircraftModel, refID string) (prop.CycleConfig, bool) {
+	if refID == "blank" || m.Meta.Classification == "trainer" || m.Meta.Classification == "custom" {
+		return prop.CycleConfig{
+			Name: "FJ44-Class Light Trainer Turbofan", Arch: prop.ArchSeparateTurbofan, Fuel: prop.FuelJetA,
+			Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.985},
+			Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.98, PiN: 0.985},
+			BypassNozzle:      prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.98, PiN: 0.985},
+			DesignMassFlowKgS: 28.0, BPR: 3.3, FPR: 1.65, OPR: 16.0, Tt4MaxK: 1380.0,
+		}, false
+	}
 	if refID == "ref1_c172" || m.Meta.Classification == "ga" {
 		return prop.CycleConfig{Name: "Lycoming O-320 + McCauley BEMT Prop"}, true
 	}
@@ -908,6 +1006,8 @@ func computeLiveFlight(ctx context.Context, m *model.AircraftModel, refID string
 		trimReq = flight.TrimRequest{Mode: flight.TrimLevelCruise, TAS: 235.0, AltM: 10000.0}
 	case "uav":
 		trimReq = flight.TrimRequest{Mode: flight.TrimLevelCruise, TAS: 120.0, AltM: 12000.0}
+	case "trainer", "custom":
+		trimReq = flight.TrimRequest{Mode: flight.TrimLevelCruise, TAS: 140.0, AltM: 3000.0}
 	}
 
 	trimRes, _, hq, err := coupled.TrimAndAudit(trimReq)
