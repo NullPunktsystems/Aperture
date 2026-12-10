@@ -20,18 +20,27 @@ Headless execution runs through `pkg/mcp/livebackend`. In Live IDE Attached Mode
 
 ## Spatial Feedback & Closed-Loop Plane-Building Contract
 
-### Automatic Spatial Feedback (`pkg/mcp/livebackend/spatial_feedback.go`)
+### Automatic Spatial Feedback (`pkg/mcp/livebackend/spatial_feedback.go`, `rich_telemetry.go`)
 
-Five geometry and packaging mutation tools attach a `SpatialFeedback` payload (`LiveBackend.AttachSpatialFeedback`, forwarded by `IDEAttachedBackend.AttachSpatialFeedback`): `wing_upsert`, `fuselage_upsert`, `hardware_place_or_move`, `engine_configure_cycle`, and `control_surface_upsert`. Every response includes:
+Five geometry and packaging mutation tools attach a rich `SpatialFeedback` payload (`LiveBackend.AttachSpatialFeedback`, forwarded by `IDEAttachedBackend.AttachSpatialFeedback`): `wing_upsert`, `fuselage_upsert`, `hardware_place_or_move`, `engine_configure_cycle`, and `control_surface_upsert` (and `aircraft_inspect` exposes the same deep geometric/balance/clearance tables in `summary`/`full` modes). Every response includes:
 
 - `part_bbox_m`: exact CAD-frame axis-aligned bounding box (`min`, `max` in meters) of the mutated part.
-- `fuselage_envelope_at_x`: primary fuselage cross-section samples (`station`, `x_m`, `half_width_y_m`, `top_z_m`, `bottom_z_m`, `inside_x_range`) at the target axial stations.
-- `buildability`: DFM physical buildability summary (`status`, `buildable`, `blocker_count`, `failing_component_ids`, and `blockers` with numeric `fix_hint` coordinate guidance).
+- `fuselage_envelope_at_x` & `fuselage_station_profile`: primary fuselage cross-section samples (`station`, `x_m`, `half_width_y_m`, `top_z_m`, `bottom_z_m`, `inside_x_range`) plus 10% axial envelope station profile.
+- `wing_station_coords`: exact 3D `(X_LE, Y, Z)` and `(X_TE, Y, Z)` spanwise coordinates, sweep, dihedral, and airfoil thickness per wing station.
+- `balance_and_performance`: CG X, AC X, Neutral Point X, static margin %, wing loading `W/S`, `T/W` (dry & afterburner), wetted area, fineness ratio, aspect ratio, inlet recovery / thrust scale / TSFC factor, power & thermal margins, fuel-burn CG shift, plus an actionable `flyable_verdict` with numeric cm `fix_hint`.
+- `hardware_clearances` & `plumbing_summary`: millimeter skin clearance and nearest-item gap for every placed hardware item plus intake/exhaust/fuel routing summary.
+- `buildability`: DFM physical buildability summary (`status`, `buildable`, `blocker_count`, `failing_component_ids`, and `blockers` — including `BUILD-GEOM-005` unsealed hole / floating canopy / interior pinch — with numeric `fix_hint` coordinate guidance).
 - `physics_pulse`: instant mass, CG X, static margin %, T/W ratio, and `hardware_clashes` count.
 
 ### Certification Gate (`aircraft_certify_build`, `pkg/mcp/livebackend/certify.go`)
 
-`aircraft_certify_build` evaluates three gates (`buildability`, `aero_stability`, and 6-DOF cruise `flight_trim`), renders a `1280x720` 2×2 4-view visual contact sheet PNG (`contact_sheet.png`, plus optional inline base64 via `return_inline_base64`), and returns `certifiable`, `checks`, `buildability`, `physics_pulse`, `contact_sheet_png`, `png_sha256`, and actionable `fix_hints`.
+`aircraft_certify_build` evaluates three gates (`buildability`, `aero_stability`, and 6-DOF cruise `flight_trim`), runs linearized 6-DOF stability & MIL-STD-1797 flying-qualities evaluation (`flying_qualities`: `short_period_zeta`, `phugoid_zeta`, `static_margin_pct`, `mil1797_overall_level`, `modes`), renders a `1280x720` 2×2 4-view visual contact sheet PNG (`contact_sheet.png`, plus optional inline base64 via `return_inline_base64`), and returns `certifiable`, `checks`, `buildability`, `physics_pulse`, `flying_qualities`, `contact_sheet_png`, `png_sha256`, and actionable `fix_hints`.
+
+### Complex Multi-Body Fighter Geometry Over MCP
+
+- `fuselage_upsert`: supports `symmetry: "xz_mirror"` (atomically creates/updates `<id>` and `<id>_mirror` for twin dorsal/cheek engine nacelles), freeform `contour_yz` cross-section vertex arrays, `open_loop` / `open_arc_start_deg` / `open_arc_end_deg`, and `open_nose` / `open_aft` shrouds.
+- `wing_upsert`: supports negative forward sweep down to `-45°`, close-coupled canards (`role: "canard"`), and outward-canted twin vertical tails (`role: "vtail"` with `dihedral_deg` and `symmetry: "xz_mirror"`).
+- `ide_debug_control`: supports `shading` enum `["matte", "wire", "cp", "rcs", "xray", "pathtrace"]` to switch the live IDE viewport directly into X-Ray or Live Vulkan Compute GPU Path Tracing.
 
 ### Mandatory Closed-Loop MCP Plane-Building Contract
 
