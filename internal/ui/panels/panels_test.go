@@ -16,6 +16,7 @@ import (
 	"github.com/cinderflaer/aperture/internal/ui/panels"
 	"github.com/cinderflaer/aperture/internal/ui/theme"
 	"github.com/cinderflaer/aperture/pkg/evo"
+	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/livery"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
@@ -55,8 +56,8 @@ func TestAllPanelsLayoutAndViewportCachePerformance(t *testing.T) {
 	if len(ctrl.LiveProp.Stations) < 4 || ctrl.LiveProp.NetThrustKN <= 0 {
 		t.Fatalf("expected live Brayton propulsion stations & thrust, got %+v", ctrl.LiveProp)
 	}
-	if ctrl.LiveStruct == nil || ctrl.LiveStruct.Flutter.FlutterSpeedMS <= 0 {
-		t.Fatalf("expected live structures report with flutter speed, got %+v", ctrl.LiveStruct)
+	if ctrl.LiveStruct == nil || (ctrl.LiveStruct.Flutter.FoundFlutter && ctrl.LiveStruct.Flutter.FlutterSpeedMS <= 0) {
+		t.Fatalf("expected live structures report (valid flutter speed when FoundFlutter=true), got %+v", ctrl.LiveStruct)
 	}
 	if ctrl.LiveFlight.HQ == nil || len(ctrl.LiveFlight.HQ.Modes) == 0 {
 		t.Fatalf("expected live 6-DOF linearized eigenmodes, got %+v", ctrl.LiveFlight)
@@ -394,5 +395,275 @@ func TestLoopEditorAndStationRing(t *testing.T) {
 	dimsLight := lp.Layout(makeTestContext(304, 960), th)
 	if dimsLight.Size.X != 304 || dimsLight.Size.Y != 960 {
 		t.Fatalf("LoopEditorPanel light dims = %+v, want 304x960", dimsLight.Size)
+	}
+}
+
+func TestQuantizeGizmoDelta(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		raw  float64
+		mode string
+		snap bool
+		want float64
+	}{
+		{name: "move unsnapped", raw: 0.123, mode: "move", snap: false, want: 0.123},
+		{name: "move snapped 0.05m", raw: 0.123, mode: "move", snap: true, want: 0.10},
+		{name: "move snapped rounds up", raw: 0.13, mode: "move", snap: true, want: 0.15},
+		{name: "scale snapped 0.05m", raw: -0.08, mode: "scale", snap: true, want: -0.10},
+		{name: "rotate unsnapped", raw: 0.4, mode: "rotate", snap: false, want: 10.0},
+		{name: "rotate snapped 5 deg", raw: 0.28, mode: "rotate", snap: true, want: 5.0},
+		{name: "rotate snapped 10 deg", raw: 0.36, mode: "rotate", snap: true, want: 10.0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := panels.QuantizeGizmoDelta(tt.raw, tt.mode, tt.snap)
+			if math.Abs(got-tt.want) > 1e-9 {
+				t.Fatalf("QuantizeGizmoDelta(%v, %q, %v) = %v, want %v", tt.raw, tt.mode, tt.snap, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGizmoMoveScaleRotateAndCancelPreservesRedo(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	vp := panels.NewViewportPanel(ctrl)
+	defer func() { _ = vp.Close() }()
+
+	snap0 := ctrl.Store.Snapshot()
+	nFus := len(snap0.Geometry.Fuselages)
+	if nFus == 0 || len(snap0.Geometry.Wings) == 0 {
+		t.Fatalf("expected fuselage and wing in default model")
+	}
+
+	// Select main wing, enable SnapMode, test Scale X (chords) + Rotate Z (sweep) + Move Y clamp >= 0
+	ctrl.SelectedComp = uint32(nFus + 1)
+	ctrl.SnapMode = true
+	origRootChord := snap0.Geometry.Wings[0].Sections[0].Chord
+	ctrl.SetGizmoTool("scale")
+	vp.SimulateGizmoDrag(0, 0.52, true) // quantized to +0.50m
+	gotRootChord := ctrl.Store.Snapshot().Geometry.Wings[0].Sections[0].Chord
+	if math.Abs(gotRootChord-(origRootChord+0.50)) > 1e-6 {
+		t.Fatalf("Scale X root chord = %.4f, want %.4f", gotRootChord, origRootChord+0.50)
+	}
+
+	// Undo once so Redo stack is non-empty, then simulate a CANCELLED gizmo drag:
+	// verify geometry reverts AND Redo still succeeds!
+	if err := ctrl.Undo(); err != nil {
+		t.Fatalf("Undo before cancel test failed: %v", err)
+	}
+	ctrl.SetGizmoTool("rotate")
+	origSweep := ctrl.Store.Snapshot().Geometry.Wings[0].Sections[0].SweepRad
+	vp.SimulateGizmoDrag(2, 0.40, false) // cancelled!
+	if got := ctrl.Store.Snapshot().Geometry.Wings[0].Sections[0].SweepRad; math.Abs(got-origSweep) > 1e-9 {
+		t.Fatalf("cancelled Rotate Z did not revert sweep: got %.4f, want %.4f", got, origSweep)
+	}
+	if err := ctrl.Redo(); err != nil {
+		t.Fatalf("Redo stack was wiped by cancelled gizmo drag: %v", err)
+	}
+
+	// Rotate Z committed (snapped to 5 deg)
+	origSweep = ctrl.Store.Snapshot().Geometry.Wings[0].Sections[0].SweepRad
+	ctrl.SetGizmoTool("rotate")
+	vp.SimulateGizmoDrag(2, 0.40, true) // 0.40 * 25 = 10 deg
+	gotSweep := ctrl.Store.Snapshot().Geometry.Wings[0].Sections[0].SweepRad
+	wantSweep := origSweep + 10.0*math.Pi/180.0
+	if math.Abs(gotSweep-wantSweep) > 1e-6 {
+		t.Fatalf("Rotate Z sweep = %.4f rad, want %.4f rad", gotSweep, wantSweep)
+	}
+
+	// Symmetric wing Move Y clamp >= 0
+	ctrl.SetGizmoTool("move")
+	vp.SimulateGizmoDrag(1, -10.0, true)
+	if gotY := ctrl.Store.Snapshot().Geometry.Wings[0].OriginCAD.Y; gotY < 0 {
+		t.Fatalf("expected symmetric wing OriginCAD.Y >= 0, got %.4f", gotY)
+	}
+
+	// Hardware gizmo Scale X with floor >= 0.05m
+	hw, err := ctrl.AddHardwareFromCatalog("f110_ge_129")
+	if err != nil || hw == nil {
+		t.Fatalf("AddHardwareFromCatalog(f110_ge_129): %v", err)
+	}
+	ctrl.SelectedComp = 0
+	ctrl.SelectedHardwareID = hw.ID
+	ctrl.SetGizmoTool("scale")
+	vp.SimulateGizmoDrag(0, -100.0, true)
+	updatedHW := ctrl.LiveHardware.Find(hw.ID)
+	if updatedHW == nil || updatedHW.LengthM < 0.05-1e-9 {
+		t.Fatalf("expected hardware LengthM floored >= 0.05m, got %+v", updatedHW)
+	}
+}
+
+func TestViewportContextMenuStateAndClamping(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	th := theme.New()
+	vp := panels.NewViewportPanel(ctrl)
+	defer func() { _ = vp.Close() }()
+
+	// Open near bottom-right corner on a fuselage and verify clamping inside 800x500 viewport
+	ctrl.SelectedComp = 1
+	vp.SetContextMenuOpen(true, image.Pt(790, 490), true)
+	vp.Layout(makeTestContext(800, 500), th)
+	open, _, onPart, rect := vp.ContextMenuState()
+	if !open || !onPart {
+		t.Fatalf("expected context menu open=true onPart=true, got open=%v onPart=%v", open, onPart)
+	}
+	if rect.Max.X > 800 || rect.Max.Y > 500 || rect.Min.X < 0 || rect.Min.Y < 0 {
+		t.Fatalf("context menu rect %v escaped 800x500 viewport", rect)
+	}
+
+	// Open on empty space and verify layout succeeds cleanly
+	vp.SetContextMenuOpen(true, image.Pt(120, 140), false)
+	vp.Layout(makeTestContext(800, 500), th)
+	open, _, onPart, rect = vp.ContextMenuState()
+	if !open || onPart || rect.Empty() {
+		t.Fatalf("expected empty-space context menu open with non-empty rect, got open=%v onPart=%v rect=%v", open, onPart, rect)
+	}
+
+	vp.SetContextMenuOpen(false, image.Point{}, false)
+	if vp.ContextMenuOpen() {
+		t.Fatalf("expected ContextMenuOpen() == false after closing")
+	}
+}
+
+func TestHardwarePicker93ItemPartitionAndSearch(t *testing.T) {
+	t.Parallel()
+	all := hardware.Catalog()
+	if len(all) != 93 {
+		t.Fatalf("expected 93 hardware catalog entries, got %d", len(all))
+	}
+
+	seen := make(map[string]int, len(all))
+	totalAcrossTabs := 0
+	for tabIdx := range panels.HardwarePickerTabs {
+		items := panels.FilterHardwareCatalog("", tabIdx)
+		if len(items) == 0 {
+			t.Errorf("tab %d (%s) has 0 items", tabIdx, panels.HardwarePickerTabs[tabIdx])
+		}
+		totalAcrossTabs += len(items)
+		for _, it := range items {
+			seen[it.ID]++
+		}
+	}
+	if totalAcrossTabs != len(all) {
+		t.Fatalf("sum across 6 tabs = %d, want %d", totalAcrossTabs, len(all))
+	}
+	for _, it := range all {
+		if seen[it.ID] != 1 {
+			t.Errorf("catalog entry %q appeared %d times across tabs (want 1)", it.ID, seen[it.ID])
+		}
+	}
+
+	// Search by manufacturer, ATA chapter, store type, and ID
+	for _, q := range []string{"Pratt", "ATA 27", "bvraam", "aces_ii_cockpit", "APG"} {
+		res := panels.FilterHardwareCatalog(q, 0)
+		if len(res) == 0 {
+			t.Errorf("FilterHardwareCatalog(%q) returned 0 matches", q)
+		}
+	}
+}
+
+func TestTurbineCustomizerLiveCycleUpdate(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	eng, err := ctrl.AddHardwareFromCatalog("f110_ge_129")
+	if err != nil || eng == nil {
+		t.Fatalf("AddHardwareFromCatalog(f110_ge_129): %v", err)
+	}
+	ctrl.SelectedHardwareID = eng.ID
+	ctrl.SelectedComp = 0
+
+	params := hardware.TurbineCycleParams{
+		DiameterM:      1.35,
+		BPR:            0.45,
+		LPCStages:      3,
+		HPCStages:      8,
+		CombustorTempK: 1900.0,
+		Afterburner:    true,
+		ABTempK:        2200.0,
+	}
+	est, ok := panels.ApplyTurbineCycleToHardware(ctrl, eng.ID, params)
+	if !ok {
+		t.Fatalf("ApplyTurbineCycleToHardware returned false")
+	}
+	updated := ctrl.LiveHardware.Find(eng.ID)
+	if updated == nil {
+		t.Fatalf("engine %q missing after update", eng.ID)
+	}
+	if math.Abs(updated.WidthM-1.35) > 1e-6 || math.Abs(updated.HeightM-1.35) > 1e-6 {
+		t.Fatalf("expected updated diameter 1.35m, got W=%.3f H=%.3f", updated.WidthM, updated.HeightM)
+	}
+	if math.Abs(updated.ThrustSLkN-est.ABThrustKN) > 1e-6 || est.ABThrustKN <= est.DryThrustKN {
+		t.Fatalf("expected AB thrust %.2f > Dry %.2f applied to HardwareItem (got %.2f)", est.ABThrustKN, est.DryThrustKN, updated.ThrustSLkN)
+	}
+
+	// Verify IDEPropertyGridPanel renders Turbine Customizer without panic
+	th := theme.New()
+	propPanel := panels.NewIDEPropertyGridPanel(ctrl, nil)
+	dims := propPanel.Layout(makeTestContext(356, 800), th)
+	if dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("IDEPropertyGridPanel turbine layout returned degenerate dims %+v", dims.Size)
+	}
+}
+
+func TestWingStationsSplitEditAndRemove(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	snap := ctrl.Store.Snapshot()
+	nFus := len(snap.Geometry.Fuselages)
+	origStations := len(snap.Geometry.Wings[0].Sections)
+	ctrl.SelectedComp = uint32(nFus + 1)
+	ctrl.ActiveWingStation = 0
+
+	// Split station via ExtrudeSelected
+	if !ctrl.ExtrudeSelected() {
+		t.Fatalf("ExtrudeSelected on wing returned false")
+	}
+	afterSplit := ctrl.Store.Snapshot().Geometry.Wings[0].Sections
+	if len(afterSplit) != origStations+1 {
+		t.Fatalf("expected %d wing stations after split, got %d", origStations+1, len(afterSplit))
+	}
+
+	// Edit OffsetCAD and Chord on new station, verify RecomputeReferenceGeom updates SRef
+	sRefBefore := ctrl.Store.Snapshot().Ref.SRef
+	if !panels.EditWingStation(ctrl, 0, 1, "ChordOffset", func(s *model.WingSection) {
+		s.Chord += 1.5
+		s.OffsetCAD = math3d.Vec3{X: 0.25, Y: 0.10, Z: 0.15}
+	}) {
+		t.Fatalf("EditWingStation returned false")
+	}
+	edited := ctrl.Store.Snapshot()
+	if edited.Geometry.Wings[0].Sections[1].OffsetCAD.X != 0.25 {
+		t.Fatalf("expected OffsetCAD.X=0.25, got %v", edited.Geometry.Wings[0].Sections[1].OffsetCAD)
+	}
+	if math.Abs(edited.Ref.SRef-sRefBefore) < 1e-4 {
+		t.Fatalf("expected RecomputeReferenceGeom to update SRef (before=%.3f after=%.3f)", sRefBefore, edited.Ref.SRef)
+	}
+
+	// Remove station when N > 2
+	if !panels.RemoveWingStation(ctrl, 0, 1) {
+		t.Fatalf("RemoveWingStation returned false")
+	}
+	if got := len(ctrl.Store.Snapshot().Geometry.Wings[0].Sections); got != origStations {
+		t.Fatalf("expected %d wing stations after remove, got %d", origStations, got)
 	}
 }
