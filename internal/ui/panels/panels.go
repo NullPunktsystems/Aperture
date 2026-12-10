@@ -84,12 +84,13 @@ type ViewportPanel struct {
 	lastPos       f32.Point
 	viewPresetIdx int // 0=Iso, 1=Top, 2=Front, 3=Side
 
-	shadeClicks [4]widget.Clickable
-	btnView     widget.Clickable
-	btnFit      widget.Clickable
-	btnSlice    widget.Clickable
-	btnMachCn   widget.Clickable
-	btnUndo     widget.Clickable
+	shadeClicks    [4]widget.Clickable
+	btnView        widget.Clickable
+	btnFit         widget.Clickable
+	btnSlice       widget.Clickable
+	btnMachCn      widget.Clickable
+	btnUndo        widget.Clickable
+	btnTogglePanel widget.Clickable
 }
 
 func (p *ViewportPanel) ID() dock.PanelID { return "viewport" }
@@ -248,25 +249,45 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			return layout.Dimensions{Size: image.Pt(physW, physH)}
 		}),
 
-		// Layer 2: Calm Floating Bottom-Center Studio Dock (never wraps, pinned to bottom-center!)
+		// Layer 2: Calm Floating Bottom-Center Studio Dock (14dp bottom inset, never wraps!)
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			return layout.S.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Bottom: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return p.layoutFloatingDock(gtx, th)
 				})
 			})
 		}),
 
-		// Layer 3: Subtle Contextual Shortcut Hint (pinned to bottom-right, zero overlap!)
+		// Layer 3: Top-Left Subtle Panel Collapse Toggle (Model workspace only)
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-			if physW < 760 {
+			if p.ctrl.ActiveWorkspace() != app.WorkspaceModel {
 				return layout.Dimensions{}
 			}
-			return layout.SE.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Right: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.NW.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: unit.Dp(10), Left: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := "Hide Panels"
+					if p.ctrl.HideSidePanels {
+						lbl = "Show Panels"
+					}
+					return components.ActionButton(gtx, th, &p.btnTogglePanel, lbl, false, color.NRGBA{R: 0x1E, G: 0x22, B: 0x28, A: 0xD8}, func() {
+						p.ctrl.HideSidePanels = !p.ctrl.HideSidePanels
+						p.ctrl.MarkDirty(app.DirtyLayout)
+					})
+				})
+			})
+		}),
+
+		// Layer 4: Subtle Contextual Shortcut Hint pinned to Top-Right (NEVER collides with bottom dock!)
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			if physW < 420 {
+				return layout.Dimensions{}
+			}
+			return layout.NE.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, "Drag: Orbit · R-Drag: Pan · Scroll: Zoom")
-					lbl.TextSize = unit.Sp(9)
-					lbl.Color = color.NRGBA{R: 0xC8, G: 0xD0, B: 0xDC, A: 0xB8}
+					lbl.TextSize = unit.Sp(9.5)
+					lbl.MaxLines = 1
+					lbl.Color = color.NRGBA{R: 0xD4, G: 0xDC, B: 0xE6, A: 0xC4}
 					return lbl.Layout(gtx)
 				})
 			})
@@ -387,6 +408,13 @@ func (p *ViewportPanel) layoutFloatingDock(gtx layout.Context, th *theme.Theme) 
 					})
 				})
 			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					h := gtx.Dp(unit.Dp(18))
+					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, h)}.Op())
+					return layout.Dimensions{Size: image.Pt(1, h)}
+				})
+			}),
 			toolBtn(gtx, th, &p.btnView, viewLabels[p.viewPresetIdx], func() {
 				p.viewPresetIdx = (p.viewPresetIdx + 1) % len(viewPresets)
 				p.ctrl.Camera.Snap(viewPresets[p.viewPresetIdx])
@@ -439,39 +467,16 @@ func toolBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label s
 
 func toggleBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, fn func()) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		for clk.Clicked(gtx) {
-			fn()
-		}
 		return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			btn := material.Button(th.Mat, clk, label)
-			btn.TextSize = unit.Sp(10)
-			btn.CornerRadius = unit.Dp(5)
-			btn.Inset = layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(4)}
-			if active {
-				btn.Background = th.Pal.AccentPrimary
-				btn.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
-			} else {
-				btn.Background = th.Pal.BgElevated
-				btn.Color = th.Pal.TextPrimary
-			}
-			return btn.Layout(gtx)
+			return components.ActionButton(gtx, th, clk, label, active, color.NRGBA{}, fn)
 		})
 	})
 }
 
 func accentBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, bg color.NRGBA, fn func()) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		for clk.Clicked(gtx) {
-			fn()
-		}
 		return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			btn := material.Button(th.Mat, clk, label)
-			btn.TextSize = unit.Sp(10)
-			btn.CornerRadius = unit.Dp(5)
-			btn.Inset = layout.Inset{Left: unit.Dp(9), Right: unit.Dp(9), Top: unit.Dp(5), Bottom: unit.Dp(5)}
-			btn.Background = bg
-			btn.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
-			return btn.Layout(gtx)
+			return components.ActionButton(gtx, th, clk, label, true, bg, fn)
 		})
 	})
 }

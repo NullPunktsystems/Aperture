@@ -73,29 +73,40 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 	bp := &p.ctrl.LiveBlueprint
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				sheetLabel := "0/0"
+				if len(bp.Sheets) > 0 && bp.ActiveSheet < len(bp.Sheets) {
+					sheetLabel = fmt.Sprintf("%d/%d", bp.ActiveSheet+1, len(bp.Sheets))
+				}
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					toolBtn(gtx, th, &p.btnPrev, "< Prev", func() {
+					toolBtn(gtx, th, &p.btnPrev, "<", func() {
 						if bp.ActiveSheet > 0 {
 							bp.ActiveSheet--
 							p.ctrl.MarkDirty(app.DirtyLayout)
 						}
 					}),
-					toolBtn(gtx, th, &p.btnNext, "Next >", func() {
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, sheetLabel)
+						lbl.TextSize = unit.Sp(10.5)
+						lbl.MaxLines = 1
+						lbl.Color = th.Pal.TextPrimary
+						return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(8)}.Layout(gtx, lbl.Layout)
+					}),
+					toolBtn(gtx, th, &p.btnNext, ">", func() {
 						if bp.ActiveSheet+1 < len(bp.Sheets) {
 							bp.ActiveSheet++
 							p.ctrl.MarkDirty(app.DirtyLayout)
 						}
 					}),
-					toolBtn(gtx, th, &p.btnZoomOut, "Zoom -", func() {
+					toolBtn(gtx, th, &p.btnZoomOut, "-", func() {
 						p.zoom = math.Max(0.5, p.zoom*0.8)
 						p.ctrl.MarkDirty(app.DirtyLayout)
 					}),
-					toolBtn(gtx, th, &p.btnZoomFit, "Fit", func() {
+					toolBtn(gtx, th, &p.btnZoomFit, fmt.Sprintf("%.0f%%", p.zoom*100), func() {
 						p.zoom = 1.0
 						p.ctrl.MarkDirty(app.DirtyLayout)
 					}),
-					toolBtn(gtx, th, &p.btnZoomIn, "Zoom +", func() {
+					toolBtn(gtx, th, &p.btnZoomIn, "+", func() {
 						p.zoom = math.Min(4.0, p.zoom*1.25)
 						p.ctrl.MarkDirty(app.DirtyLayout)
 					}),
@@ -103,17 +114,6 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 					toggleBtn(gtx, th, &p.btnDims, "Dims", p.showDims, func() { p.showDims = !p.showDims; p.ctrl.MarkDirty(app.DirtyLayout) }),
 					toggleBtn(gtx, th, &p.btnChrome, "Title", p.showChrome, func() { p.showChrome = !p.showChrome; p.ctrl.MarkDirty(app.DirtyLayout) }),
 					toggleBtn(gtx, th, &p.btnStruct, "Struct", p.showStruct, func() { p.showStruct = !p.showStruct; p.ctrl.MarkDirty(app.DirtyLayout) }),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						title := "No sheets"
-						if len(bp.Sheets) > 0 && bp.ActiveSheet < len(bp.Sheets) {
-							sh := bp.Sheets[bp.ActiveSheet]
-							title = fmt.Sprintf("Sheet %d/%d: %s (%.0f%%)", bp.ActiveSheet+1, len(bp.Sheets), sh.SheetID, p.zoom*100)
-						}
-						lbl := material.Body2(th.Mat, title)
-						lbl.TextSize = unit.Sp(10)
-						lbl.Color = th.Pal.TextPrimary
-						return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, lbl.Layout)
-					}),
 				)
 			})
 		}),

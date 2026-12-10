@@ -272,9 +272,11 @@ type Controller struct {
 	PendingUnits bool
 
 	// Modern 5-workspace sub-tab & interactive animation state
-	AnalyzeSubTab int // 0=Aerodynamics, 1=Propulsion, 2=Structures & FSI, 3=Stealth & Radar
-	ExportSubTab  int // 0=Blueprints, 1=DFM & TDP, 2=Requirements & PLM, 3=AI / MCP
-	Animating     bool
+	AnalyzeSubTab  int // 0=Aerodynamics, 1=Propulsion, 2=Structures & FSI, 3=Stealth & Radar
+	ExportSubTab   int // 0=Blueprints, 1=DFM & TDP, 2=Requirements & PLM, 3=AI / MCP
+	Animating      bool
+	CompactModel   bool // Auto-enabled when window width < 1240dp (2-column Flyout layout)
+	HideSidePanels bool // Optional user toggle to expand 3D viewport to 100% canvas
 
 	// Live Moving-Part deflection state (wired directly to pkg/kinematics)
 	LiveRig         *kinematics.RigState

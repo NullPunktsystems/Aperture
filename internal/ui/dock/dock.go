@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"image"
 
+	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
@@ -36,14 +37,16 @@ type Panel interface {
 
 // Node is either a binary split branch or a leaf tab group.
 type Node struct {
-	ID      string    `json:"id"`
-	IsSplit bool      `json:"is_split"`
-	Axis    Axis      `json:"axis,omitempty"`
-	Ratio   float32   `json:"ratio,omitempty"`
-	First   *Node     `json:"first,omitempty"`
-	Second  *Node     `json:"second,omitempty"`
-	Tabs    []PanelID `json:"tabs,omitempty"`
-	Active  int       `json:"active_tab,omitempty"`
+	ID            string    `json:"id"`
+	IsSplit       bool      `json:"is_split"`
+	Axis          Axis      `json:"axis,omitempty"`
+	Ratio         float32   `json:"ratio,omitempty"`
+	FixedFirstDp  float32   `json:"fixed_first_dp,omitempty"`
+	FixedSecondDp float32   `json:"fixed_second_dp,omitempty"`
+	First         *Node     `json:"first,omitempty"`
+	Second        *Node     `json:"second,omitempty"`
+	Tabs          []PanelID `json:"tabs,omitempty"`
+	Active        int       `json:"active_tab,omitempty"`
 
 	tabClicks []widget.Clickable `json:"-"`
 }
@@ -182,14 +185,28 @@ func DefaultLayout(mode string) *WorkspaceLayout {
 				Second: &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
 			},
 		}
-	default: // "cad" -> Hero 3D Viewport (Left 17% Airframe | Center 61% Viewport | Right 22% Properties)
+	case "cad_compact":
+		return &WorkspaceLayout{
+			Mode: "cad_compact",
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, FixedSecondDp: 300,
+				First:  &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+				Second: &Node{ID: "insp", Tabs: []PanelID{"property_inspector"}},
+			},
+		}
+	case "cad_viewport_only":
+		return &WorkspaceLayout{
+			Mode: "cad_viewport_only",
+			Root: &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+		}
+	default: // "cad" -> Hero 3D Viewport with generous fixed-dp sidebars (236dp | Hero | 296dp)
 		return &WorkspaceLayout{
 			Mode: "cad",
 			Root: &Node{
-				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.17,
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, FixedFirstDp: 236,
 				First: &Node{ID: "left", Tabs: []PanelID{"component_tree"}},
 				Second: &Node{
-					ID: "mid_right", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.72,
+					ID: "mid_right", IsSplit: true, Axis: AxisHorizontal, FixedSecondDp: 296,
 					First:  &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
 					Second: &Node{ID: "insp", Tabs: []PanelID{"property_inspector"}},
 				},
@@ -204,6 +221,48 @@ func (n *Node) Layout(gtx layout.Context, th *theme.Theme, registry map[PanelID]
 		return layout.Dimensions{Size: gtx.Constraints.Max}
 	}
 	if n.IsSplit && n.First != nil && n.Second != nil {
+		flexAxis := layout.Horizontal
+		if n.Axis == AxisVertical {
+			flexAxis = layout.Vertical
+		}
+		divider := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			sz := image.Pt(1, gtx.Constraints.Max.Y)
+			if n.Axis == AxisVertical {
+				sz = image.Pt(gtx.Constraints.Max.X, 1)
+			}
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
+			return layout.Dimensions{Size: sz}
+		})
+		if n.Axis == AxisHorizontal && n.FixedFirstDp > 0 {
+			maxFixed := int(float32(gtx.Constraints.Max.X) * 0.45)
+			wPx := min(gtx.Dp(unit.Dp(n.FixedFirstDp)), max(120, maxFixed))
+			return layout.Flex{Axis: flexAxis}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = wPx
+					gtx.Constraints.Max.X = wPx
+					return n.First.Layout(gtx, th, registry)
+				}),
+				divider,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return n.Second.Layout(gtx, th, registry)
+				}),
+			)
+		}
+		if n.Axis == AxisHorizontal && n.FixedSecondDp > 0 {
+			maxFixed := int(float32(gtx.Constraints.Max.X) * 0.45)
+			wPx := min(gtx.Dp(unit.Dp(n.FixedSecondDp)), max(140, maxFixed))
+			return layout.Flex{Axis: flexAxis}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return n.First.Layout(gtx, th, registry)
+				}),
+				divider,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = wPx
+					gtx.Constraints.Max.X = wPx
+					return n.Second.Layout(gtx, th, registry)
+				}),
+			)
+		}
 		ratio := n.Ratio
 		if ratio < 0.08 {
 			ratio = 0.08
@@ -211,22 +270,11 @@ func (n *Node) Layout(gtx layout.Context, th *theme.Theme, registry map[PanelID]
 		if ratio > 0.92 {
 			ratio = 0.92
 		}
-		flexAxis := layout.Horizontal
-		if n.Axis == AxisVertical {
-			flexAxis = layout.Vertical
-		}
 		return layout.Flex{Axis: flexAxis}.Layout(gtx,
 			layout.Flexed(ratio, func(gtx layout.Context) layout.Dimensions {
 				return n.First.Layout(gtx, th, registry)
 			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				sz := image.Pt(1, gtx.Constraints.Max.Y)
-				if n.Axis == AxisVertical {
-					sz = image.Pt(gtx.Constraints.Max.X, 1)
-				}
-				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
-				return layout.Dimensions{Size: sz}
-			}),
+			divider,
 			layout.Flexed(1.0-ratio, func(gtx layout.Context) layout.Dimensions {
 				return n.Second.Layout(gtx, th, registry)
 			}),
@@ -239,6 +287,14 @@ func (n *Node) Layout(gtx layout.Context, th *theme.Theme, registry map[PanelID]
 	}
 	if n.Active < 0 || n.Active >= len(n.Tabs) {
 		n.Active = 0
+	}
+	// Edge-to-edge pure 3D studio canvas when the leaf is a standalone viewport
+	if len(n.Tabs) == 1 && n.Tabs[0] == "viewport" {
+		paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: gtx.Constraints.Max}.Op())
+		if p, ok := registry["viewport"]; ok && p != nil {
+			return p.Layout(gtx, th)
+		}
+		return layout.Dimensions{Size: gtx.Constraints.Max}
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -258,11 +314,41 @@ func (n *Node) Layout(gtx layout.Context, th *theme.Theme, registry map[PanelID]
 }
 
 func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[PanelID]Panel) layout.Dimensions {
-	barH := gtx.Dp(unit.Dp(26))
+	barH := gtx.Dp(unit.Dp(30))
+	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, barH)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
+		Min: image.Pt(0, barH-1),
+		Max: image.Pt(gtx.Constraints.Max.X, barH),
+	}.Op())
+
+	// Single-tab non-viewport leaf: quiet refined header (no blue tab stripe)
+	if len(n.Tabs) == 1 {
+		title := string(n.Tabs[0])
+		if p, ok := registry[n.Tabs[0]]; ok && p != nil {
+			title = p.Title()
+		}
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		gtx.Constraints.Min.Y = 0
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(0, barH)}
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, title)
+					lbl.TextSize = unit.Sp(11)
+					lbl.Font.Weight = font.SemiBold
+					lbl.MaxLines = 1
+					lbl.Color = th.Pal.TextPrimary
+					return lbl.Layout(gtx)
+				})
+			}),
+		)
+	}
+
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
 	gtx.Constraints.Min.Y = barH
 	gtx.Constraints.Max.Y = barH
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, barH)}.Op())
-
 	children := make([]layout.FlexChild, 0, len(n.Tabs))
 	for i, pid := range n.Tabs {
 		idx := i
@@ -276,12 +362,14 @@ func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[Pa
 				title = p.Title()
 			}
 			return n.tabClicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Stack{}.Layout(gtx,
+				return layout.Stack{Alignment: layout.S}.Layout(gtx,
 					layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(5), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(7), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							lbl := material.Body2(th.Mat, title)
 							lbl.TextSize = unit.Sp(11)
+							lbl.MaxLines = 1
 							if idx == n.Active {
+								lbl.Font.Weight = font.SemiBold
 								lbl.Color = th.Pal.TextPrimary
 							} else {
 								lbl.Color = th.Pal.TextSecondary
@@ -291,7 +379,10 @@ func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[Pa
 					}),
 					layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 						if idx == n.Active {
-							paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(gtx.Constraints.Min.X, 2)}.Op())
+							paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
+								Min: image.Pt(0, gtx.Constraints.Min.Y-2),
+								Max: image.Pt(gtx.Constraints.Min.X, gtx.Constraints.Min.Y),
+							}.Op())
 						}
 						return layout.Dimensions{Size: gtx.Constraints.Min}
 					}),

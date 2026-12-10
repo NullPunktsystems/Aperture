@@ -126,11 +126,17 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 		surrVal = "Off"
 	}
 
-	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	panelWidthDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
+	kpiCols := 3
+	if panelWidthDp < 540 {
+		kpiCols = 2
+	}
+
+	return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(12), Bottom: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.KPIGrid(gtx, th, 3, []components.KPI{
+				return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.KPIGrid(gtx, th, kpiCols, []components.KPI{
 						{Label: "Compute", Value: gpuVal, Badge: gpuBadge, Tone: components.ToneNeutral},
 						{Label: "Fitness", Value: fitVal, Badge: fitBadge, Tone: fitTone},
 						{Label: "Neural Surrogate", Value: surrVal, Badge: "RESNET", Tone: components.ToneAccent},
@@ -138,12 +144,12 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return components.Card(gtx, th, "Optional Part Optimization", func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return components.SegmentedControl(gtx, th, partLabels, activePart, p.partClicks[:], func(idx int) {
+								return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return components.SegmentedControlFull(gtx, th, partLabels, activePart, p.partClicks[:], func(idx int) {
 										st.Part = partKinds[idx]
 										p.ctrl.MarkDirty(app.DirtyLayout)
 									})
@@ -152,16 +158,16 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-												return components.SegmentedControl(gtx, th, backendLabels, activeBackend, p.backendClicks[:], func(idx int) {
+										layout.Flexed(1.3, func(gtx layout.Context) layout.Dimensions {
+											return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+												return components.SegmentedControlFull(gtx, th, backendLabels, activeBackend, p.backendClicks[:], func(idx int) {
 													st.Backend = backendKinds[idx]
 													p.ctrl.MarkDirty(app.DirtyLayout)
 												})
 											})
 										}),
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return components.SegmentedControl(gtx, th, gpuLabels, activeGPU, p.gpuClicks[:], func(idx int) {
+										layout.Flexed(1.0, func(gtx layout.Context) layout.Dimensions {
+											return components.SegmentedControlFull(gtx, th, gpuLabels, activeGPU, p.gpuClicks[:], func(idx int) {
 												st.ColabGPU = gpus[idx]
 												p.ctrl.MarkDirty(app.DirtyLayout)
 											})

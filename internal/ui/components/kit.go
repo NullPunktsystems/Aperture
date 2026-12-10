@@ -62,20 +62,21 @@ func Card(gtx layout.Context, th *theme.Theme, title string, body layout.Widget)
 	if !th.Dark {
 		bg = th.Pal.BgElevated
 	}
-	r := gtx.Dp(unit.Dp(6))
+	r := gtx.Dp(unit.Dp(8))
 
 	macro := op.Record(gtx.Ops)
-	dims := layout.UniformInset(unit.Dp(10)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.UniformInset(unit.Dp(12)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		if title == "" {
 			return body(gtx)
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, title)
-				lbl.TextSize = unit.Sp(11)
+				lbl.TextSize = unit.Sp(11.5)
 				lbl.Font.Weight = font.SemiBold
+				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextPrimary
-				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, lbl.Layout)
+				return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, lbl.Layout)
 			}),
 			layout.Rigid(body),
 		)
@@ -174,13 +175,14 @@ func kpiTile(gtx layout.Context, th *theme.Theme, m KPI) layout.Dimensions {
 	r := gtx.Dp(unit.Dp(6))
 
 	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(7), Bottom: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, m.Label)
 						lbl.TextSize = unit.Sp(10)
+						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextSecondary
 						return lbl.Layout(gtx)
 					}),
@@ -194,7 +196,7 @@ func kpiTile(gtx layout.Context, th *theme.Theme, m KPI) layout.Dimensions {
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				val := material.Body1(th.Mat, m.Value)
-				val.TextSize = unit.Sp(14)
+				val.TextSize = unit.Sp(12.5)
 				val.Font.Weight = font.Bold
 				val.MaxLines = 1
 				val.Color = th.Pal.TextPrimary
@@ -242,9 +244,10 @@ func SegmentedControl(gtx layout.Context, th *theme.Theme, labels []string, acti
 				return clicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					isActive := idx == activeIdx
 					innerMacro := op.Record(gtx.Ops)
-					innerDims := layout.Inset{Left: unit.Dp(9), Right: unit.Dp(9), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					innerDims := layout.Inset{Left: unit.Dp(9), Right: unit.Dp(9), Top: unit.Dp(5), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, lblText)
-						lbl.TextSize = unit.Sp(10)
+						lbl.TextSize = unit.Sp(10.5)
+						lbl.MaxLines = 1
 						if isActive {
 							lbl.Font.Weight = font.SemiBold
 							lbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
@@ -275,24 +278,94 @@ func SegmentedControl(gtx layout.Context, th *theme.Theme, labels []string, acti
 	return dims
 }
 
+// SegmentedControlFull renders a full-width cohesive rounded pill track with
+// equal-width Flexed(1) segments so panel tab switchers align edge-to-edge.
+func SegmentedControlFull(gtx layout.Context, th *theme.Theme, labels []string, activeIdx int, clicks []widget.Clickable, onSelect func(int)) layout.Dimensions {
+	trackBg := color.NRGBA{R: 0x1B, G: 0x1F, B: 0x25, A: 0xFF}
+	thumbBg := color.NRGBA{R: 0x3A, G: 0x41, B: 0x4E, A: 0xFF}
+	border := th.Pal.BorderSubtle
+	if !th.Dark {
+		trackBg = th.Pal.BgHeader
+		thumbBg = th.Pal.AccentPrimary
+	}
+	r := gtx.Dp(unit.Dp(6))
+
+	macro := op.Record(gtx.Ops)
+	dims := layout.UniformInset(unit.Dp(2)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		children := make([]layout.FlexChild, 0, len(labels))
+		for i, text := range labels {
+			idx := i
+			lblText := text
+			if idx >= len(clicks) {
+				break
+			}
+			children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				for clicks[idx].Clicked(gtx) {
+					if onSelect != nil {
+						onSelect(idx)
+					}
+				}
+				return clicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					isActive := idx == activeIdx
+					innerMacro := op.Record(gtx.Ops)
+					innerDims := layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(5), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, lblText)
+							lbl.TextSize = unit.Sp(10.5)
+							lbl.MaxLines = 1
+							if isActive {
+								lbl.Font.Weight = font.SemiBold
+								lbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+							} else {
+								lbl.Color = th.Pal.TextSecondary
+							}
+							return lbl.Layout(gtx)
+						})
+					})
+					innerCall := innerMacro.Stop()
+					segW := max(innerDims.Size.X, gtx.Constraints.Max.X)
+					if isActive {
+						thumbRect := image.Rect(0, 0, segW, innerDims.Size.Y)
+						paint.FillShape(gtx.Ops, thumbBg, clip.UniformRRect(thumbRect, gtx.Dp(unit.Dp(4))).Op(gtx.Ops))
+					}
+					innerCall.Add(gtx.Ops)
+					return layout.Dimensions{Size: image.Pt(segW, innerDims.Size.Y)}
+				})
+			}))
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+	})
+	call := macro.Stop()
+
+	rect := image.Rect(0, 0, max(dims.Size.X, gtx.Constraints.Max.X), dims.Size.Y)
+	rr := clip.UniformRRect(rect, r)
+	paint.FillShape(gtx.Ops, trackBg, rr.Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	call.Add(gtx.Ops)
+	return layout.Dimensions{Size: rect.Max}
+}
+
 // SliderRow renders a smooth draggable material.Slider with a crisp label on the
 // left and a formatted numeric value on the right. Returns true when value changed.
 func SliderRow(gtx layout.Context, th *theme.Theme, label, valueText string, fl *widget.Float, minVal, maxVal float32) (layout.Dimensions, bool) {
 	changed := fl.Update(gtx)
-	dims := layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, label)
-						lbl.TextSize = unit.Sp(10)
+						lbl.TextSize = unit.Sp(10.5)
+						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextSecondary
 						return lbl.Layout(gtx)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						val := material.Body2(th.Mat, valueText)
-						val.TextSize = unit.Sp(10)
+						val.TextSize = unit.Sp(10.5)
 						val.Font.Weight = font.SemiBold
+						val.MaxLines = 1
 						val.Color = th.Pal.TextPrimary
 						return val.Layout(gtx)
 					}),
@@ -426,28 +499,46 @@ func DataTable(gtx layout.Context, th *theme.Theme, headers []string, weights []
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, flexRows...)
 }
 
-// ActionButton renders a clean rounded modern button.
+// ActionButton renders a crisp single-line rounded modern button pill that NEVER wraps.
 func ActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, primary bool, bgOverride color.NRGBA, onClick func()) layout.Dimensions {
 	for clk.Clicked(gtx) {
 		if onClick != nil {
 			onClick()
 		}
 	}
-	btn := material.Button(th.Mat, clk, label)
-	btn.TextSize = unit.Sp(10)
-	btn.CornerRadius = unit.Dp(5)
-	btn.Inset = layout.Inset{Left: unit.Dp(9), Right: unit.Dp(9), Top: unit.Dp(5), Bottom: unit.Dp(5)}
+	bg := th.Pal.BgElevated
+	fg := th.Pal.TextPrimary
+	border := th.Pal.BorderSubtle
 	if bgOverride.A > 0 {
-		btn.Background = bgOverride
-		btn.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+		bg = bgOverride
+		fg = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+		border = bgOverride
 	} else if primary {
-		btn.Background = th.Pal.AccentPrimary
-		btn.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
-	} else {
-		btn.Background = th.Pal.BgElevated
-		btn.Color = th.Pal.TextPrimary
+		bg = th.Pal.AccentPrimary
+		fg = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+		border = th.Pal.AccentPrimary
 	}
-	return btn.Layout(gtx)
+	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		macro := op.Record(gtx.Ops)
+		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, label)
+				lbl.TextSize = unit.Sp(11)
+				lbl.Font.Weight = font.Medium
+				lbl.MaxLines = 1
+				lbl.Color = fg
+				return lbl.Layout(gtx)
+			})
+		})
+		call := macro.Stop()
+		w := max(dims.Size.X, gtx.Constraints.Min.X)
+		r := image.Rect(0, 0, w, dims.Size.Y)
+		rr := clip.UniformRRect(r, gtx.Dp(unit.Dp(6)))
+		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		call.Add(gtx.Ops)
+		return layout.Dimensions{Size: r.Max}
+	})
 }
 
 // Divider renders a subtle 1px horizontal separator line with vertical breathing room.

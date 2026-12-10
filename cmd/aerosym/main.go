@@ -179,17 +179,19 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	th := theme.New()
 	registry := panels.NewRegistry(ctrl)
 	layoutCache := map[string]*dock.WorkspaceLayout{
-		"cad":           dock.DefaultLayout("cad"),
-		"aero":          dock.DefaultLayout("aero"),
-		"prop":          dock.DefaultLayout("prop"),
-		"struct_only":   dock.DefaultLayout("struct_only"),
-		"stealth_radar": dock.DefaultLayout("stealth_radar"),
-		"flight_fbw":    dock.DefaultLayout("flight_fbw"),
-		"evo":           dock.DefaultLayout("evo"),
-		"blueprint":     dock.DefaultLayout("blueprint"),
-		"export_dfm":    dock.DefaultLayout("export_dfm"),
-		"export_plm":    dock.DefaultLayout("export_plm"),
-		"ai_mcp":        dock.DefaultLayout("ai_mcp"),
+		"cad":               dock.DefaultLayout("cad"),
+		"cad_compact":       dock.DefaultLayout("cad_compact"),
+		"cad_viewport_only": dock.DefaultLayout("cad_viewport_only"),
+		"aero":              dock.DefaultLayout("aero"),
+		"prop":              dock.DefaultLayout("prop"),
+		"struct_only":       dock.DefaultLayout("struct_only"),
+		"stealth_radar":     dock.DefaultLayout("stealth_radar"),
+		"flight_fbw":        dock.DefaultLayout("flight_fbw"),
+		"evo":               dock.DefaultLayout("evo"),
+		"blueprint":         dock.DefaultLayout("blueprint"),
+		"export_dfm":        dock.DefaultLayout("export_dfm"),
+		"export_plm":        dock.DefaultLayout("export_plm"),
+		"ai_mcp":            dock.DefaultLayout("ai_mcp"),
 	}
 
 	var wsClicks [5]widget.Clickable
@@ -295,6 +297,18 @@ func run(w *gioapp.Window, opts launchOpts) error {
 
 			activeWS := ctrl.ActiveWorkspace()
 			activeLayoutKey := ctrl.ActiveLayoutKey()
+			// Responsive Flyout-style Model workspace:
+			// < 1240dp -> spacious 2-col (Hero Viewport + 300dp 5-tab Inspector)
+			// >= 1240dp -> full 3-col (236dp Airframe + Hero Viewport + 296dp Properties)
+			winWidthDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
+			ctrl.CompactModel = winWidthDp < 1240
+			if activeLayoutKey == "cad" {
+				if ctrl.HideSidePanels {
+					activeLayoutKey = "cad_viewport_only"
+				} else if ctrl.CompactModel {
+					activeLayoutKey = "cad_compact"
+				}
+			}
 			activeLayout := layoutCache[activeLayoutKey]
 			if activeLayout == nil {
 				activeLayout = layoutCache["cad"]
@@ -305,20 +319,23 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 					var shellRows []layout.FlexChild
 
-					// 1. Clean 38dp Top Header Bar
+					// 1. Clean 44dp Top Header Bar (proper Min.X=Max.X, Min.Y=0 + strut + full spacer)
 					shellRows = append(shellRows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						barH := gtx.Dp(unit.Dp(38))
-						gtx.Constraints.Min.Y = barH
-						gtx.Constraints.Max.Y = barH
+						barH := gtx.Dp(unit.Dp(44))
 						paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, barH)}.Op())
-						// Bottom 1px hairline
 						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
 							Min: image.Pt(0, barH-1),
 							Max: image.Pt(gtx.Constraints.Max.X, barH),
 						}.Op())
 
 						return layout.Inset{Left: unit.Dp(14), Right: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							gtx.Constraints.Min.Y = 0
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								// Vertical strut for crisp centering without stretching pills
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Dimensions{Size: image.Pt(0, barH)}
+								}),
 								// Left: Brand mark + subtle blue accent dot + 1px divider
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -332,13 +349,14 @@ func run(w *gioapp.Window, opts launchOpts) error {
 											lbl := material.Body1(th.Mat, "AEROSYM")
 											lbl.TextSize = unit.Sp(13)
 											lbl.Font.Weight = font.Bold
+											lbl.MaxLines = 1
 											lbl.Color = th.Pal.TextPrimary
 											return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(14)}.Layout(gtx, lbl.Layout)
 										}),
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 											h := gtx.Dp(unit.Dp(18))
 											paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, h)}.Op())
-											return layout.Inset{Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 												return layout.Dimensions{Size: image.Pt(1, h)}
 											})
 										}),
@@ -359,9 +377,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 											return wsClicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 												return layout.Stack{Alignment: layout.S}.Layout(gtx,
 													layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-														return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(12), Bottom: unit.Dp(11)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+														return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(13), Bottom: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 															lbl := material.Body2(th.Mat, wKind.Label())
 															lbl.TextSize = unit.Sp(12)
+															lbl.MaxLines = 1
 															if isAct {
 																lbl.Font.Weight = font.SemiBold
 																lbl.Color = th.Pal.TextPrimary
@@ -388,8 +407,11 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									}
 									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, wsChildren...)
 								}),
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
-								// Right: ONLY 2 clean pills (Aircraft Dropdown + Settings Popover)
+								// Real Flexed(1) spacer returning full Max.X so right pills pin cleanly to far right!
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
+								}),
+								// Right: ONLY 2 sleek compact pills (Aircraft Dropdown + Settings Popover)
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									for aircraftBtn.Clicked(gtx) {
 										aircraftMenuOpen = !aircraftMenuOpen
@@ -436,11 +458,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						return activeLayout.Root.Layout(gtx, th, registry)
 					}))
 
-					// 4. Clean 24dp Bottom Status Bar
+					// 4. Clean 28dp Bottom Status Bar (proper Min.X=Max.X, Min.Y=0 + strut + full spacer)
 					shellRows = append(shellRows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						barH := gtx.Dp(unit.Dp(24))
-						gtx.Constraints.Min.Y = barH
-						gtx.Constraints.Max.Y = barH
+						barH := gtx.Dp(unit.Dp(28))
 						paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, barH)}.Op())
 						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, 1)}.Op())
 
@@ -457,7 +477,12 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						}
 
 						return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							gtx.Constraints.Min.Y = 0
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Dimensions{Size: image.Pt(0, barH)}
+								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									d := gtx.Dp(unit.Dp(6))
 									r := image.Rect(0, 0, d, d)
@@ -471,10 +496,13 @@ func run(w *gioapp.Window, opts launchOpts) error {
 										ctrl.ServerLabel, snap.Meta.Name, revShort, fps, ms)
 									lbl := material.Body2(th.Mat, txt)
 									lbl.TextSize = unit.Sp(10)
+									lbl.MaxLines = 1
 									lbl.Color = th.Pal.TextSecondary
 									return lbl.Layout(gtx)
 								}),
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
+								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									if ctrl.IsComputing() {
 										return components.Badge(gtx, th, "Updating...", components.ToneAccent)
@@ -638,16 +666,19 @@ func headerPill(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, text
 }
 
 func subTabBar(gtx layout.Context, th *theme.Theme, labels []string, activeIdx int, clicks []widget.Clickable, onSelect func(int)) layout.Dimensions {
-	barH := gtx.Dp(unit.Dp(34))
-	gtx.Constraints.Min.Y = barH
-	gtx.Constraints.Max.Y = barH
+	barH := gtx.Dp(unit.Dp(38))
 	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, barH)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
 		Min: image.Pt(0, barH-1),
 		Max: image.Pt(gtx.Constraints.Max.X, barH),
 	}.Op())
-	return layout.Inset{Left: unit.Dp(14), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: unit.Dp(14), Right: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		gtx.Constraints.Min.Y = 0
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(0, barH)}
+			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return components.SegmentedControl(gtx, th, labels, activeIdx, clicks, onSelect)
 			}),

@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"strings"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -56,12 +57,12 @@ func (p *ComponentTreePanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 	m := p.ctrl.Store.Snapshot()
 	p.list.Axis = layout.Vertical
 
-	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			// Top Segmented Switcher: Outline | Loop 2D
+			// Top Full-Width Segmented Switcher: Outline | Loop 2D
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.SegmentedControl(gtx, th, []string{"Outline", "Loop 2D"}, p.mode, p.modeClicks[:], func(idx int) {
+				return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.SegmentedControlFull(gtx, th, []string{"Outline", "Loop 2D"}, p.mode, p.modeClicks[:], func(idx int) {
 						p.mode = idx
 						p.ctrl.MarkDirty(app.DirtyLayout)
 					})
@@ -84,66 +85,52 @@ func (p *ComponentTreePanel) layoutOutline(gtx layout.Context, th *theme.Theme, 
 	}
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		// Creation toolbar: 2 equal buttons per row so labels NEVER wrap
+		// Single clean horizontal row of 4 compact non-wrapping action buttons
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return components.ActionButton(gtx, th, &p.btnNewBlank, "+ Blank", false, color.NRGBA{}, func() { _ = p.ctrl.LoadReferenceAircraft("blank") })
+							return components.ActionButton(gtx, th, &p.btnAddWing, "+ Wing", false, color.NRGBA{}, func() { p.addWing("main_wing", "Wing", 4.0, 2.2, 1.0, 0.35, 0.05, true, math3d.Vec3{X: 6.0, Y: 0.6, Z: 0.0}) })
 						})
 					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return components.ActionButton(gtx, th, &p.btnAddWing, "+ Wing", false, color.NRGBA{}, func() { p.addWing("main_wing", "Wing", 4.0, 2.2, 1.0, 0.35, 0.05, true, math3d.Vec3{X: 6.0, Y: 0.6, Z: 0.0}) })
-					}),
-				)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return components.ActionButton(gtx, th, &p.btnAddTail, "+ Tail", false, color.NRGBA{}, func() { p.addWing("vstab", "Tail", 2.4, 2.0, 0.7, 0.60, math.Pi/2, false, math3d.Vec3{X: 11.2, Y: 0.0, Z: 0.55}) })
 						})
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return components.ActionButton(gtx, th, &p.btnAddFus, "+ Body", false, color.NRGBA{}, func() { p.addFuselage() })
+						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.ActionButton(gtx, th, &p.btnAddFus, "+ Body", false, color.NRGBA{}, func() { p.addFuselage() })
+						})
+					}),
+					layout.Flexed(0.75, func(gtx layout.Context) layout.Dimensions {
+						return components.ActionButton(gtx, th, &p.btnDelete, "Del", false, color.NRGBA{}, func() { p.deleteSelected() })
 					}),
 				)
 			})
 		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return components.ActionButton(gtx, th, &p.btnDelete, "Delete Selected", false, color.NRGBA{}, func() { p.deleteSelected() })
-					}),
-				)
-			})
-		}),
-		// Scrollable Airframe Tree
+		// Scrollable Airframe Tree (clean single-line names + quiet metadata subtitle)
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return p.list.Layout(gtx, totalItems, func(gtx layout.Context, i int) layout.Dimensions {
 				compID := uint32(i + 1)
 				isSelected := p.ctrl.SelectedComp == compID
-				var kindTag, title, meta string
+				var title, meta string
 				if i < len(m.Geometry.Fuselages) {
 					f := m.Geometry.Fuselages[i]
-					kindTag = "BODY"
-					title = f.Name
-					meta = fmt.Sprintf("%d stations", len(f.Sections))
+					title = shortComponentName(f.Name)
+					meta = fmt.Sprintf("BODY · %d stations", len(f.Sections))
 				} else {
 					w := m.Geometry.Wings[i-len(m.Geometry.Fuselages)]
-					kindTag = "WING"
+					kind := "WING"
 					if w.Role == "vstab" || w.Role == "hstab" || w.Role == "vtail" {
-						kindTag = "TAIL"
+						kind = "TAIL"
 					}
-					title = w.Name
+					title = shortComponentName(w.Name)
 					if w.Symmetric {
-						meta = "symmetric"
+						meta = kind + " · Symmetric"
 					} else {
-						meta = "single"
+						meta = kind + " · Single"
 					}
 				}
 
@@ -154,48 +141,35 @@ func (p *ComponentTreePanel) layoutOutline(gtx layout.Context, th *theme.Theme, 
 				}
 
 				return p.itemClicks[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						bg := th.Pal.BgPanel
+					return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						if isSelected {
-							bg = th.Pal.AccentPrimary
+							r := image.Rect(0, 0, gtx.Constraints.Max.X, gtx.Dp(unit.Dp(40)))
+							paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.UniformRRect(r, gtx.Dp(unit.Dp(6))).Op(gtx.Ops))
 						}
-						r := image.Rect(0, 0, gtx.Constraints.Max.X, gtx.Dp(unit.Dp(34)))
-						if isSelected {
-							paint.FillShape(gtx.Ops, bg, clip.UniformRRect(r, gtx.Dp(unit.Dp(5))).Op(gtx.Ops))
-						}
-						return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(5), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-									return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											lbl := material.Body2(th.Mat, title)
-											lbl.TextSize = unit.Sp(11)
-											if isSelected {
-												lbl.Font.Weight = font.SemiBold
-												lbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
-											} else {
-												lbl.Color = th.Pal.TextPrimary
-											}
-											return lbl.Layout(gtx)
-										}),
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											sub := material.Body2(th.Mat, meta)
-											sub.TextSize = unit.Sp(9)
-											if isSelected {
-												sub.Color = color.NRGBA{R: 230, G: 238, B: 250, A: 220}
-											} else {
-												sub.Color = th.Pal.TextSecondary
-											}
-											return sub.Layout(gtx)
-										}),
-									)
+						return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									lbl := material.Body2(th.Mat, title)
+									lbl.TextSize = unit.Sp(11.5)
+									lbl.MaxLines = 1
+									if isSelected {
+										lbl.Font.Weight = font.SemiBold
+										lbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+									} else {
+										lbl.Color = th.Pal.TextPrimary
+									}
+									return lbl.Layout(gtx)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									tone := components.ToneNeutral
+									sub := material.Body2(th.Mat, meta)
+									sub.TextSize = unit.Sp(9.5)
+									sub.MaxLines = 1
 									if isSelected {
-										tone = components.ToneAccent
+										sub.Color = color.NRGBA{R: 230, G: 238, B: 250, A: 225}
+									} else {
+										sub.Color = th.Pal.TextSecondary
 									}
-									return components.Badge(gtx, th, kindTag, tone)
+									return layout.Inset{Top: unit.Dp(2)}.Layout(gtx, sub.Layout)
 								}),
 							)
 						})
@@ -569,13 +543,16 @@ func (p *ComponentTreePanel) deleteSelected() {
 	}
 }
 
-// PropertyInspectorPanel is the modern card-based right inspector with 4 cohesive tabs:
-// Shape | Airfoil | Moving | Paint, driven by smooth monochrome sliders.
+// PropertyInspectorPanel is the modern card-based right inspector with full-width
+// segmented tabs: [Shape | Airfoil | Moving | Paint] (or [Parts | Shape | Airfoil | Moving | Paint]
+// in responsive compact 2-column mode < 1240dp).
 type PropertyInspectorPanel struct {
-	ctrl      *app.Controller
-	tab       int // 0=Shape, 1=Airfoil, 2=Moving, 3=Paint
-	tabClicks [4]widget.Clickable
-	list      widget.List
+	ctrl           *app.Controller
+	tab            int // 0=Shape, 1=Airfoil, 2=Moving, 3=Paint, -1=Parts (compact mode only)
+	tabClicks      [4]widget.Clickable
+	compactClicks  [5]widget.Clickable
+	embeddedTree   *ComponentTreePanel
+	list           widget.List
 
 	// Shape sliders (Wing & Fuselage)
 	slSpan    widget.Float
@@ -641,34 +618,49 @@ func (p *PropertyInspectorPanel) Layout(gtx layout.Context, th *theme.Theme) lay
 	if p.afThickPct == 0 {
 		p.afThickPct = 8.0
 	}
+	if p.embeddedTree == nil {
+		p.embeddedTree = &ComponentTreePanel{ctrl: p.ctrl}
+	}
+	if !p.ctrl.CompactModel && p.tab < 0 {
+		p.tab = 0
+	}
 	m := p.ctrl.Store.Snapshot()
 	p.list.Axis = layout.Vertical
 
-	var rows []layout.FlexChild
-	switch p.tab {
-	case 1:
-		rows = p.airfoilTabRows(gtx, th, m)
-	case 2:
-		rows = p.movingTabRows(gtx, th)
-	case 3:
-		rows = p.paintTabRows(gtx, th)
-	default:
-		rows = p.shapeTabRows(gtx, th, m)
-	}
-
-	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.SegmentedControl(gtx, th, []string{"Shape", "Airfoil", "Moving", "Paint"}, p.tab, p.tabClicks[:], func(idx int) {
+				return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					if p.ctrl.CompactModel {
+						activeIdx := p.tab + 1 // -1->0(Parts), 0->1(Shape), 1->2(Airfoil), 2->3(Moving), 3->4(Paint)
+						return components.SegmentedControlFull(gtx, th, []string{"Parts", "Shape", "Airfoil", "Moving", "Paint"}, activeIdx, p.compactClicks[:], func(idx int) {
+							p.tab = idx - 1
+							p.ctrl.MarkDirty(app.DirtyLayout)
+						})
+					}
+					return components.SegmentedControlFull(gtx, th, []string{"Shape", "Airfoil", "Moving", "Paint"}, p.tab, p.tabClicks[:], func(idx int) {
 						p.tab = idx
 						p.ctrl.MarkDirty(app.DirtyLayout)
 					})
 				})
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if p.ctrl.CompactModel && p.tab == -1 {
+					return p.embeddedTree.Layout(gtx, th)
+				}
+				var rows []layout.FlexChild
+				switch p.tab {
+				case 1:
+					rows = p.airfoilTabRows(gtx, th, m)
+				case 2:
+					rows = p.movingTabRows(gtx, th)
+				case 3:
+					rows = p.paintTabRows(gtx, th)
+				default:
+					rows = p.shapeTabRows(gtx, th, m)
+				}
 				return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
-					return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows[i])
 					})
 				})
@@ -715,7 +707,7 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 		components.SetSliderNorm(&p.slFusRad, maxRad, 0.2, 4.0)
 
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Card(gtx, th, "Fuselage: "+f.Name, func(gtx layout.Context) layout.Dimensions {
+			return components.Card(gtx, th, shortComponentName(f.Name), func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						dims, ch := components.SliderRow(gtx, th, "Length", th.FormatLength(fLen), &p.slFusLen, 3.0, 40.0)
@@ -760,7 +752,7 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 		components.SetSliderNorm(&p.slOrigZ, w.OriginCAD.Z, -3.0, 3.0)
 
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Card(gtx, th, "Wing: "+w.Name, func(gtx layout.Context) layout.Dimensions {
+			return components.Card(gtx, th, shortComponentName(w.Name), func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						dims, ch := components.SliderRow(gtx, th, "Semi-Span", th.FormatLength(sLast.SpanY), &p.slSpan, 0.6, 25.0)
@@ -835,25 +827,31 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Top: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							symLbl := "Symmetric: Off"
 							if w.Symmetric {
 								symLbl = "Symmetric: On"
 							}
 							return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-								toggleBtn(gtx, th, &p.wSymBtn, symLbl, w.Symmetric, func() {
-									p.editWing(wIdx, "Symmetric", func(ws *model.WingSpec) { ws.Symmetric = !ws.Symmetric })
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return components.ActionButton(gtx, th, &p.wSymBtn, symLbl, w.Symmetric, color.NRGBA{}, func() {
+											p.editWing(wIdx, "Symmetric", func(ws *model.WingSpec) { ws.Symmetric = !ws.Symmetric })
+										})
+									})
 								}),
-								toolBtn(gtx, th, &p.btnAddSec, "+ Split Section", func() {
-									p.editWing(wIdx, "Split Section", func(ws *model.WingSpec) {
-										n := len(ws.Sections)
-										if n >= 2 {
-											a, b := ws.Sections[n-2], ws.Sections[n-1]
-											mid := a
-											mid.SpanY = 0.5 * (a.SpanY + b.SpanY)
-											mid.Chord = 0.5 * (a.Chord + b.Chord)
-											ws.Sections = append(ws.Sections[:n-1], mid, b)
-										}
+								layout.Flexed(0.85, func(gtx layout.Context) layout.Dimensions {
+									return components.ActionButton(gtx, th, &p.btnAddSec, "+ Split", false, color.NRGBA{}, func() {
+										p.editWing(wIdx, "Split Section", func(ws *model.WingSpec) {
+											n := len(ws.Sections)
+											if n >= 2 {
+												a, b := ws.Sections[n-2], ws.Sections[n-1]
+												mid := a
+												mid.SpanY = 0.5 * (a.SpanY + b.SpanY)
+												mid.Chord = 0.5 * (a.Chord + b.Chord)
+												ws.Sections = append(ws.Sections[:n-1], mid, b)
+											}
+										})
 									})
 								}),
 							)
@@ -1519,4 +1517,15 @@ func cloneFuselageSpec(f model.FuselageSpec) model.FuselageSpec {
 func computeQuickReqSummary(ctrl *app.Controller) (passed, total int) {
 	rep := evaluateLivePLM(ctrl)
 	return rep.PassedCount, rep.TotalCount
+}
+
+func shortComponentName(name string) string {
+	s := strings.TrimSpace(name)
+	if idx := strings.Index(s, " ("); idx > 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	if len(s) > 24 {
+		s = strings.TrimSpace(s[:22]) + "…"
+	}
+	return s
 }

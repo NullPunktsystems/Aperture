@@ -305,11 +305,35 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 	c.mu.Unlock()
 
 	artMeshes := kinematics.BuildArticulatedMeshes(cur, rigSnap)
+	partByID := make(map[string]kinematics.MovingPart, len(rigSnap.Parts))
+	for _, p := range rigSnap.Parts {
+		partByID[p.ID] = p
+	}
+	animating := c.Animating
 	out := make([]scene.MovingPartMesh, 0, len(artMeshes))
 	for _, am := range artMeshes {
 		if am.Mesh == nil {
 			continue
 		}
+		part, hasPart := partByID[am.PartID]
+		deflected := false
+		if hasPart {
+			deflected = math.Abs(rigSnap.EffectiveAngleDeg(part)-part.DefaultDeg) > 0.25
+		}
+		// Avoid Z-fighting on flush neutral control surfaces & bay doors; skip fully retracted gear.
+		switch am.Kind {
+		case kinematics.KindCanopy, kinematics.KindTVCNozzle, kinematics.KindPropRotor:
+			// Always render distinct 3D mechanisms.
+		case kinematics.KindLandingGear:
+			if hasPart && rigSnap.DeployFraction(part) < 0.02 && !animating {
+				continue
+			}
+		default:
+			if !deflected && !animating {
+				continue
+			}
+		}
+
 		rb := am.Mesh.ToRenderBuffers()
 		if rb == nil || len(rb.Positions) == 0 || len(rb.Indices) == 0 {
 			continue
@@ -323,15 +347,9 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 			BBox:        math3d.EmptyBBox3(),
 		}
 		mb.ComputeBBox()
-		deflected := false
-		for _, p := range rigSnap.Parts {
-			if p.ID == am.PartID && math.Abs(rigSnap.EffectiveAngleDeg(p)-p.DefaultDeg) > 0.5 {
-				deflected = true
-				break
-			}
-		}
 		var col color.RGBA
-		if am.Role == "control_surface" && wingAlbedo.A > 0 {
+		if am.Kind != kinematics.KindCanopy && am.Kind != kinematics.KindLandingGear &&
+			am.Kind != kinematics.KindTVCNozzle && am.Kind != kinematics.KindPropRotor && wingAlbedo.A > 0 {
 			col = wingAlbedo
 		}
 		out = append(out, scene.MovingPartMesh{
