@@ -17,6 +17,14 @@ Aperture renders its 3D CAD viewport with a pure C/CGO Hardware Vulkan offscreen
 | Software fallback | `pkg/render/swrast/` | Parallel band rasterizer with 2x2 SSAA, FXAA, Wu AA lines, and X-Ray cutaway when Vulkan ICD is absent |
 | Camera, Scene, Pick, Colormap | `pkg/render/{camera,scene,pick,colormap}` | Orbit/pan/zoom camera, scene graph, ID picking, viridis/turbo/coolwarm/inferno colormaps (`pkg/geom/mesh` owns meshes) |
 
+### Vulkan 1.4 4× MSAA PBR Visuals (`pkg/render/gpuvk/shaders/{mesh.frag,bg.vert,bg.frag,line.frag}`)
+
+Hardware rendering runs at `~0.43 ms/frame` on an RX 9060 XT and includes:
+
+- **Aerospace surface detail (`mesh.frag`):** Tri-planar `fwidth()`-filtered panel seams and close-range recessed rivet rows, longitudinal brushed bare-metal grain with deterministic per-panel tonal hash, matte RAM micro-roughness (metallic-gated so dielectrics show zero chrome stripes), Gold-ITO Schlick Fresnel canopy glass, contact ambient occlusion with an elliptical ground shadow quad, and Narkowicz ACES filmic tone mapping.
+- **Selection & buildability highlights (`mesh.frag`, `pkg/render/scene/scene.go`):** Selected components render a post-tonemap warm amber-gold (`#FACC15` / `#F59E0B`) Fresnel silhouette rim and `fwidth(N)` crease lines, while detached or failing parts retain the `#DC2626` crimson warning tint and rim.
+- **Studio & daylight backdrops (`bg.vert`, `bg.frag`, `line.frag`):** Precision Dark renders a deep charcoal studio backdrop with horizon glow and radial key vignette; Technical Daylight renders a Rayleigh/Mie atmospheric sky-to-tarmac horizon; `line.frag` applies radial and `fwidth()` grazing-angle fade to the ground grid.
+
 ### Recompiling GLSL 450 Shaders
 
 Shaders live in `pkg/render/gpuvk/shaders/` (`bg`, `mesh`, `line`, `pick`, each `.vert` and `.frag`). After editing any `.vert` or `.frag` file, recompile `.spv` binaries inside the Nix devShell:
@@ -32,8 +40,18 @@ nix develop --command bash -c 'for f in pkg/render/gpuvk/shaders/*.{vert,frag}; 
 | `cmd/aperture/` | Window bootstrap, CLI flags (`-mode`, `-ref`, `-open`, `-start`, `-shading`, `-theme`, `-ui-schema`, `-ipc-socket`, `-server`, `-token`, `-user`, `-allow-human-mcp`), `HardenProcessMemory()`, Lock modal shortcut guard |
 | `internal/ui/app/` | `Controller` state, reactive background solver refresh (`live.go`), Start Screen and vault project lifecycle (`project.go`), async evolution (`evo_compete.go`), undo/redo store |
 | `internal/ui/dock/` | 4-zone collapsible docking layout (left outline, center viewport/tabs, right inspector, bottom console/telemetry) |
-| `internal/ui/panels/` | Start Screen & Lock modal (`start_screen.go`), Viewport (`panels.go`), CAD (`cad.go`), docks (`ide_docks.go`), Aero/Prop/Struct (`aero_struct.go`), Flight/FBW (`flight_fbw.go`), 3-step guided Evo (`evo_studio.go`), Blueprint/MCP/Radar (`blueprint_mcp_radar.go`), PLM (`plm.go`), Human-mode driver (`human_driver.go`) |
+| `internal/ui/panels/` | Start Screen & Lock modal (`start_screen.go`), Viewport & floating HUD (`panels.go`), 2D Cross-Section Loop Editor (`loop_editor.go`), CAD (`cad.go`), docks & slider inspector (`ide_docks.go`), Aero/Prop/Struct (`aero_struct.go`), Flight/FBW (`flight_fbw.go`), 3-step guided Evo (`evo_studio.go`), Blueprint/MCP/Radar (`blueprint_mcp_radar.go`), PLM (`plm.go`), Human-mode driver (`human_driver.go`) |
 | `internal/ui/theme/`, `components/`, `assets/` | Precision Dark and Technical Daylight CAD themes, dense flat widgets, embedded icon/font assets |
+
+## Flyout-Inspired Viewport-First 3D Editor UI
+
+Implemented across `cmd/aperture/main.go`, `internal/ui/components/ide.go`, and `internal/ui/panels/{panels,ide_docks,loop_editor}.go`:
+
+- **Viewport-first CAD canvas:** CAD mode dedicates `80%+` of the window to the 3D viewport by starting the Left Explorer and Bottom Utility docks closed while keeping the right inspector open.
+- **Unified `24dp` top bar (`cmd/aperture/main.go`):** Houses all 9 workspace tabs (`3D`, `Aero`, `Prop`, `Struct`, `Stealth`, `Flight`, `Optimize`, `Blueprints`, `PLM`), the aircraft switcher, and right-aligned dock/theme toggles (`Explorer | Loop 2D | DFM/Console | Inspector | Light/Dark`).
+- **Floating HUD plates (`internal/ui/panels/panels.go`, `internal/ui/components/ide.go`):** Bottom-center action plate (`Select | + Add Part | Loop 2D | Undo | Redo`) and bottom-right mode/snapping strip (`Mirror | Snap | Wire | X-Ray | Fit | Cp | RCS`) float over the canvas via `components.FloatingHUDPlate` and `components.HUDActionButton`.
+- **Right slider inspector (`internal/ui/panels/ide_docks.go`, `internal/ui/components/ide.go`):** Full-height `~300dp` scrollable inspector built from `components.FlyoutSliderRow` (38dp industrial slider with inline label and formatted readout).
+- **Interactive 2D Cross-Section Loop Editor (`internal/ui/panels/loop_editor.go`, `pkg/render/scene/scene.go`):** Left-docked fuselage cross-section editor (`ID: "loop_editor"`) featuring 16 draggable numbered vertices, station stepper (`Prev`/`Next`), `X Mirror` and `Y Mirror` toggles, topology actions (`Delete`, `Split`, `Extrude`, `Add Loop`), `Copy`/`Paste`/`Apply`/`Auto`, and live synchronization with a glowing `#E879F9` magenta 3D station ring in the viewport.
 
 ## Start GUI, Vault Modals, and Async Optimize UI
 

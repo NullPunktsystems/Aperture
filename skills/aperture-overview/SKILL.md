@@ -15,7 +15,7 @@ Aperture (`github.com/cinderflaer/aperture`) is a pure-Go aerospace engineering 
 | :--- | :--- |
 | `cmd/aperture/` | Native Gio + Hardware Vulkan 4x MSAA desktop IDE (CGO on Linux) |
 | `cmd/aperture-cli/` | Headless batch/CI CLI (`CGO_ENABLED=0`) |
-| `cmd/aperture-mcp/` | 90-tool Model Context Protocol server over stdio or HTTP/SSE (`CGO_ENABLED=0`) |
+| `cmd/aperture-mcp/` | 91-tool Model Context Protocol server over stdio or HTTP/SSE (`CGO_ENABLED=0`) |
 | `cmd/aperture-server/` | Multi-user enterprise HTTP + SSE backend server (`CGO_ENABLED=0`) |
 | `cmd/aperture-datagen/` | Parallel physics dataset generator for Colab L4 ResNet-MLP surrogates (`CGO_ENABLED=0`) |
 | `internal/archcheck/` | Static AST package DAG and headless-isolation verifier (`dag_test.go`) |
@@ -84,6 +84,10 @@ Keep this host-hardening baseline in `skills/` (do not copy it into `README.md`)
 - Isolate multi-tenant or high-assurance workloads inside AMD SEV-SNP or Intel TDX confidential VMs when available.
 - Separate rendering and storage via thin-client or VDI server isolation (Waypipe, VNC, or Moonlight) so classified geometry never leaves the controlled workstation or enclave.
 
+## Clean-Room Open-Source Inspiration Rule
+
+Study mathematical formulations, UI ergonomics, and file formats from NASA OpenVSP (NOSA), FreeCAD/OpenCASCADE (LGPL), XFLR5/XFOIL/AVL, OpenAeroStruct (BSD-3), SUAVE (LGPL), JSBSim (LGPL), Blender (GPL), and OpenRocket (GPL). Implement every solver, geometry kernel, UI widget, and shader as 100% pure clean-room Go/GLSL inside Aperture with zero copied GPL or copyleft code.
+
 ## Deferred Roadmap Notes
 
 Do not start implementing these unless requested:
@@ -99,5 +103,5 @@ Every code change that alters packages, CLI flags, MCP tools, UI schemas, shader
 
 - `aperture-cad-physics`: `pkg/` physics solvers, CAD geometry, hardware packaging, and invariants
 - `aperture-vulkan-ui`: Hardware Vulkan 4x MSAA renderer, Gio 4-zone IDE, JSON schemas, and interactive charts
-- `aperture-mcp-qa`: 90-tool MCP server, live IDE IPC, `--human-mode` usability testing, and V&V suite
+- `aperture-mcp-qa`: 91-tool MCP server, live IDE IPC, `--human-mode` usability testing, and V&V suite
 - `aperture-blueprints-evo-server`: MIL-DTL-31000B blueprints, GPU/Colab evolution, and client/server storage

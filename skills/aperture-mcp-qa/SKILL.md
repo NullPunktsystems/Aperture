@@ -1,13 +1,13 @@
 ---
 name: aperture-mcp-qa
-description: Use when working on Aperture's 90-tool MCP server, live IDE Unix socket IPC, --human-mode usability testing, or the pkg/vv aerospace verification suite.
+description: Use when working on Aperture's 91-tool MCP server, live IDE Unix socket IPC, --human-mode usability testing, or the pkg/vv aerospace verification suite.
 ---
 
 # Aperture MCP Server, Human-Mode QA, and V&V
 
-## 90-Tool MCP Server (`cmd/aperture-mcp`, `pkg/mcp`)
+## 91-Tool MCP Server (`cmd/aperture-mcp`, `pkg/mcp`)
 
-Aperture ships a pure-Go Model Context Protocol (`2025-03-26`) server with **90 registered tools** in `pkg/mcp/registry.go` across 20 categories (`geometry` 8, `flight` 8, `blueprint` 8, `aero` 8, `debug` 7, `workspace` 6, `radar` 6, `aerocomp` 5, `structures` 4, `mdao` 4, `livery` 4, `kinematics` 4, `hardware` 4, `evo` 4, `visual` 2, `propulsion` 2, `plm` 2, `jobs` 2, `modeling` 1, `allowables` 1).
+Aperture ships a pure-Go Model Context Protocol (`2025-03-26`) server with **91 registered tools** in `pkg/mcp/registry.go` across 20 categories (`geometry` 8, `flight` 8, `blueprint` 8, `aero` 8, `debug` 7, `workspace` 6, `radar` 6, `aerocomp` 5, `structures` 4, `mdao` 4, `livery` 4, `kinematics` 4, `hardware` 4, `evo` 4, `visual` 2, `propulsion` 2, `plm` 2, `jobs` 2, `modeling` 2, `allowables` 1). The `modeling` category includes `aircraft_new_blank` and `aircraft_certify_build` (`pkg/mcp/livebackend/certify.go`).
 
 | Mode / Transport | Command / Flag | Notes |
 | :--- | :--- | :--- |
@@ -17,6 +17,31 @@ Aperture ships a pure-Go Model Context Protocol (`2025-03-26`) server with **90 
 | Human-Interaction QA | `--human-mode` on `aperture-mcp` (or per-call `"human_mode": true`) AND `-allow-human-mcp` on `aperture` | Missing MCP opt-in fails locally with `ErrInvalidParameter` (`pkg/mcp/human_mode.go`); missing IDE `-allow-human-mcp` returns IPC `-32010` (`rpcErrHumanDisabled`) |
 
 Headless execution runs through `pkg/mcp/livebackend`. In Live IDE Attached Mode (`cmd/aperture-mcp/main.go`), `IDEAttachedBackend` wraps `livebackend.New()` via `NewIDEAttachedBackendWithBase` and syncs bidirectionally with `internal/ui/ipc/server.go` over NDJSON JSON-RPC 2.0 (`ide.get_model` / `ide.sync_model` in `pkg/mcp/ipc_client.go`), updating `app.Controller.SetModel` and `SetHardwareLayout` on every mutation (fallback socket path when `XDG_RUNTIME_DIR` is unset: `<TempDir>/aperture-<uid>/ide-<pid>.sock`).
+
+## Spatial Feedback & Closed-Loop Plane-Building Contract
+
+### Automatic Spatial Feedback (`pkg/mcp/livebackend/spatial_feedback.go`)
+
+Five geometry and packaging mutation tools attach a `SpatialFeedback` payload (`LiveBackend.AttachSpatialFeedback`, forwarded by `IDEAttachedBackend.AttachSpatialFeedback`): `wing_upsert`, `fuselage_upsert`, `hardware_place_or_move`, `engine_configure_cycle`, and `control_surface_upsert`. Every response includes:
+
+- `part_bbox_m`: exact CAD-frame axis-aligned bounding box (`min`, `max` in meters) of the mutated part.
+- `fuselage_envelope_at_x`: primary fuselage cross-section samples (`station`, `x_m`, `half_width_y_m`, `top_z_m`, `bottom_z_m`, `inside_x_range`) at the target axial stations.
+- `buildability`: DFM physical buildability summary (`status`, `buildable`, `blocker_count`, `failing_component_ids`, and `blockers` with numeric `fix_hint` coordinate guidance).
+- `physics_pulse`: instant mass, CG X, static margin %, T/W ratio, and `hardware_clashes` count.
+
+### Certification Gate (`aircraft_certify_build`, `pkg/mcp/livebackend/certify.go`)
+
+`aircraft_certify_build` evaluates three gates (`buildability`, `aero_stability`, and 6-DOF cruise `flight_trim`), renders a `1280x720` 2×2 4-view visual contact sheet PNG (`contact_sheet.png`, plus optional inline base64 via `return_inline_base64`), and returns `certifiable`, `checks`, `buildability`, `physics_pulse`, `contact_sheet_png`, `png_sha256`, and actionable `fix_hints`.
+
+### Mandatory Closed-Loop MCP Plane-Building Contract
+
+Follow this loop whenever building or modifying an aircraft over MCP:
+
+1. **Mutate:** Upsert fuselage, wings, control surfaces, engines, or hardware (`fuselage_upsert`, `wing_upsert`, `control_surface_upsert`, `engine_configure_cycle`, `hardware_place_or_move`).
+2. **Read spatial feedback:** Inspect `fuselage_envelope_at_x` and `buildability` returned on the mutation response before placing the next part; apply any `fix_hint` coordinate adjustment before continuing.
+3. **Certify:** Call `aircraft_certify_build` once airframe, propulsion, and hardware are in place.
+4. **Inspect visually:** Open the `1280x720` 2×2 4-view `contact_sheet_png` and check for detached surfaces, clipping, or inverted geometry.
+5. **Loop until green:** Apply `fix_hints` and repeat steps 1–4 until `aircraft_certify_build` reports `certifiable: true` with zero blockers.
 
 ## Blank Starter and Hardware Tool Guarantees
 
