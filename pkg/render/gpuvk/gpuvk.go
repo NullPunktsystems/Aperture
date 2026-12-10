@@ -141,7 +141,7 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 			if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {
 				continue
 			}
-			if !emptyPrimary && !hp.External && !isExternalHardwareRole(hp.Role) {
+			if !emptyPrimary && !hp.External && !isAlwaysVisibleHardwareRole(hp.Role) {
 				continue
 			}
 			start := len(out.opaqueVerts)
@@ -1094,11 +1094,14 @@ func buildGizmoVerts(g *scene.GizmoState, cam camera.State, forPick bool) []gpuV
 	return verts
 }
 
-func isExternalHardwareRole(role string) bool {
+func isAlwaysVisibleHardwareRole(role string) bool {
 	r := strings.ToLower(role)
-	return strings.Contains(r, "hw_pylon") || strings.Contains(r, "external") ||
-		strings.Contains(r, "hw_engine_nozzle") || strings.Contains(r, "hw_exhaust_shroud") ||
-		strings.Contains(r, "hw_engine_prop") || strings.Contains(r, "hw_engine_spinner")
+	isExternal := strings.Contains(r, "hw_pylon") || strings.Contains(r, "external")
+	isPropulsion := strings.Contains(r, "hw_engine") || strings.Contains(r, "hw_exhaust") ||
+		strings.Contains(r, "hw_intake") || strings.Contains(r, "hw_inlet_duct")
+	isCockpit := strings.Contains(r, "hw_cockpit") || strings.Contains(r, "cockpit") ||
+		strings.Contains(r, "ejection_seat") || strings.Contains(r, "seat") || strings.Contains(r, "hud")
+	return isExternal || isPropulsion || isCockpit
 }
 
 func movingPartStyle(role string, col color.RGBA, deflected bool) (rBase, gBase, bBase, alpha, specBoost, rimR, rimG, rimB, rimStrength float32) {

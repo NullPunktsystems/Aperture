@@ -25,7 +25,7 @@ description: Use when editing Aperture MIL-DTL-31000B blueprint/CAD exporters, G
 - `BG-7` (`BUILD-GEOM-002`): defaults unrecognized custom airfoil names to a safe thickness-to-chord ratio while still flagging thin recognized NACA profiles (for example `NACA 0001`).
 - `BG-8`: accepts wing-mounted V-tails and unpowered gliders without spurious propulsion or connectivity blockers.
 - `BUILD-GEOM-005`: rejects unsealed `OpenLoop` fuselage cutouts (cheek/sill openings not sealed by a canopy within width/sill tolerances), floating/sunk cockpit canopies outside `[-0.35m, +0.10m]` of the primary fuselage spine, and collapsed interior fuselage stations (`<= 5mm`, `ContourYZ`-aware).
-- **Propulsion, Fuel & Systems Realism Rules (`BUILD-PROP-001..004`, `BUILD-FUEL-001`, `BUILD-SYS-002`):** Audit engine intake/exhaust ducting and MIL-E-5008B breathing clearance, fuel tank-to-engine plumbing connectivity, and required flight-control/avionics subsystems against `pkg/hardware/plumbing.go`.
+- **Propulsion, Fuel, Weapons & Systems Realism Rules (`BUILD-PROP-001..004`, `BUILD-FUEL-001`, `BUILD-SYS-002`, `BUILD-HW-004`):** Audit engine intake/exhaust ducting and MIL-E-5008B breathing clearance, fuel tank-to-engine plumbing connectivity, required flight-control/avionics subsystems against `pkg/hardware/plumbing.go`, and advisory `BUILD-HW-004` warnings when external weapons/pods/drop-tanks float `> 0.14m` below wing/fuselage OML without a supporting pylon/rail/rack (`wing_pylon_launcher`, `lau128_rail`, `bru61_rack`) within `0.35m`.
 
 **Common mistake:** Changing the IGES producer string without updating its Hollerith byte count (`8HAperture`) corrupts downstream CAD parsers.
 

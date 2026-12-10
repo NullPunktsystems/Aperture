@@ -88,7 +88,7 @@ func BuildSceneBVH(s *scene.Scene, opts swrast.Options) SceneBVH {
 		if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {
 			continue
 		}
-		if !emptyPrimary && !hp.External && !isExternalHardwareRole(hp.Role) && !isCockpitHardwareRole(hp.Role) {
+		if !emptyPrimary && !hp.External && !isAlwaysVisibleHardwareRole(hp.Role) {
 			continue
 		}
 		tris = appendMovingPartPTTris(tris, hp, nil, primaryBBox)
@@ -402,11 +402,6 @@ func hasDedicatedCanopyComp(compNames map[uint32]string, moving []scene.MovingPa
 		}
 	}
 	return false
-}
-
-func isCockpitHardwareRole(role string) bool {
-	r := strings.ToLower(role)
-	return strings.Contains(r, "cockpit") || strings.Contains(r, "seat") || strings.Contains(r, "hud")
 }
 
 func computeMeshBBox32(m *scene.MeshBuffer) math3d.BBox3 {

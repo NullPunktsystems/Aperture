@@ -154,3 +154,56 @@ func TestEmptySceneGridInternalHardwareBlankLiveryAndScaleGizmo(t *testing.T) {
 		t.Fatalf("expected distinct non-empty translate (%d) vs scale (%d) gizmo geometry", len(vTrans), len(vScale))
 	}
 }
+
+func TestOpenNacelleAndCockpitHardwareVisibleWithPrimary(t *testing.T) {
+	t.Parallel()
+
+	primary := &scene.MeshBuffer{
+		Positions:   []float32{0, 0, 0, 1, 0, 0, 0, 1, 0},
+		Normals:     []float32{0, 0, 1, 0, 0, 1, 0, 0, 1},
+		Indices:     []uint32{0, 1, 2},
+		ComponentID: []uint32{1},
+		PanelID:     []uint32{1},
+		BBox:        math3d.BBox3{Min: math3d.Vec3{X: 0, Y: 0, Z: 0}, Max: math3d.Vec3{X: 1, Y: 1, Z: 1}},
+	}
+	unitTri := func(compID uint32) *scene.MeshBuffer {
+		return &scene.MeshBuffer{
+			Positions:   []float32{2, 0, 0, 3, 0, 0, 2, 1, 0},
+			Normals:     []float32{0, 0, 1, 0, 0, 1, 0, 0, 1},
+			Indices:     []uint32{0, 1, 2},
+			ComponentID: []uint32{compID},
+			PanelID:     []uint32{1},
+			BBox:        math3d.BBox3{Min: math3d.Vec3{X: 2, Y: 0, Z: 0}, Max: math3d.Vec3{X: 3, Y: 1, Z: 1}},
+		}
+	}
+
+	sc := &scene.Scene{
+		Primary: primary,
+		HardwareParts: []scene.MovingPartMesh{
+			{Mesh: unitTri(101), Role: "hw_engine_core", External: false},
+			{Mesh: unitTri(102), Role: "hw_exhaust_shroud", External: false},
+			{Mesh: unitTri(103), Role: "hw_cockpit", External: false},
+			{Mesh: unitTri(104), Role: "hw_inlet_duct", External: false},
+			{Mesh: unitTri(105), Role: "hw_avionics", External: false},
+		},
+	}
+
+	// Matte mode must include Primary (1 tri) + 4 always-visible hardware roles (4 tris) = 5 tris (15 verts),
+	// while excluding internal hw_avionics.
+	matteOpts := swrast.Options{
+		Camera:    camera.DefaultIso(),
+		Shading:   swrast.ShadingMatte,
+		DarkTheme: true,
+	}
+	geo := buildSceneGeometry(sc, matteOpts)
+	const wantTris = 5
+	if gotVerts := len(geo.opaqueVerts); gotVerts != wantTris*3 {
+		t.Fatalf("matte opaqueVerts = %d (%d tris), want %d (%d tris)", gotVerts, gotVerts/3, wantTris*3, wantTris)
+	}
+
+	// Live GPU RT BVH must include the exact same 5 triangles.
+	bvh := BuildSceneBVH(sc, matteOpts)
+	if len(bvh.Tris) != wantTris {
+		t.Fatalf("live RT BVH tris = %d, want %d", len(bvh.Tris), wantTris)
+	}
+}
