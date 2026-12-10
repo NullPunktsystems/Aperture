@@ -9,6 +9,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -97,6 +98,9 @@ type viewportCacheKey struct {
 	showRCSOverlay bool
 	sliceActive    bool
 	sliceX         float32
+	focusCompID    uint32
+	focusSymCompID uint32
+	focusDimQuant  uint16
 	physW          int
 	physH          int
 	darkTheme      bool
@@ -173,6 +177,7 @@ type ViewportPanel struct {
 	hudCp          widget.Clickable
 	hudRCS         widget.Clickable
 	hudLiveRT      widget.Clickable
+	focusUnfocus   widget.Clickable
 	cyclesPresets  [4]widget.Clickable
 	cyclesRerender widget.Clickable
 	cyclesCancel   widget.Clickable
@@ -417,18 +422,50 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 
 	area := clip.Rect{Max: image.Pt(physW, physH)}.Push(gtx.Ops)
 	event.Op(gtx.Ops, p)
-	if p.ctxMenuOpen || p.addMenuOpen || p.hwMenuOpen || p.ctrl.IsCyclesOverlayOpen() {
+	now := gtx.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	focusGliding := p.ctrl.StepCameraGlide(now)
+
+	if p.ctxMenuOpen || p.addMenuOpen || p.hwMenuOpen || p.ctrl.IsCyclesOverlayOpen() || p.ctrl.IsFocusActive() {
 		for {
 			ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
 			if !ok {
 				break
 			}
 			if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
-				p.ctxMenuOpen = false
-				p.addMenuOpen = false
-				p.SetHardwareMenuOpen(false)
-				p.ctrl.CloseCyclesOverlay()
-				p.ctrl.MarkDirty(app.DirtyLayout)
+				if p.ctxMenuOpen || p.addMenuOpen || p.hwMenuOpen || p.ctrl.IsCyclesOverlayOpen() {
+					p.ctxMenuOpen = false
+					p.addMenuOpen = false
+					p.SetHardwareMenuOpen(false)
+					p.ctrl.CloseCyclesOverlay()
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				} else if p.ctrl.UnfocusPart() {
+					focusGliding = true
+				}
+			}
+		}
+	}
+	if !p.ctrl.IsTextInputFocused() && !p.ctrl.IsLockModalOpen() {
+		for {
+			ev, ok := gtx.Event(key.Filter{Name: "F"})
+			if !ok {
+				break
+			}
+			if ke, ok := ev.(key.Event); ok && ke.State == key.Press && ke.Modifiers == 0 {
+				if p.ctrl.IsFocusActive() {
+					if p.ctrl.UnfocusPart() {
+						focusGliding = true
+					}
+				} else if p.ctrl.SelectedComp > 0 || p.ctrl.SelectedHardwareID != "" {
+					if p.ctrl.FocusSelectedPart() {
+						focusGliding = true
+					}
+				} else if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil && !sc.Primary.BBox.IsEmpty() {
+					p.ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
+					p.ctrl.MarkDirty(app.DirtyCamera)
+				}
 			}
 		}
 	}
@@ -498,6 +535,8 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 					p.lastPos = pe.Position
 					p.previewGizmoDrag()
 				} else if p.dragging {
+					p.ctrl.StopCameraGlide()
+					focusGliding = false
 					if p.panMode {
 						wpp := p.ctrl.Camera.WorldPerPixel(physH, p.ctrl.Camera.Distance)
 						p.ctrl.Camera.PanWorld(dxPx*wpp, dyPx*wpp)
@@ -555,6 +594,8 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				p.ctrl.MarkDirty(app.DirtyCamera)
 			case pointer.Scroll:
 				if pe.Scroll.Y != 0 {
+					p.ctrl.StopCameraGlide()
+					focusGliding = false
 					p.ctrl.Camera.Zoom(ViewportScrollZoomFactor(pe.Scroll.Y))
 					p.ctrl.MarkDirty(app.DirtyCamera)
 				}
@@ -563,7 +604,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	}
 
 	p.renderMu.Lock()
-	interactive := p.dragging || p.panMode || p.gizmoAxis >= 0 || p.marqueeActive || p.ctrl.Animating || p.ctrl.HasPreviewModel()
+	interactive := p.dragging || p.panMode || p.gizmoAxis >= 0 || p.marqueeActive || p.ctrl.Animating || p.ctrl.HasPreviewModel() || focusGliding
 	isPathTrace := p.ctrl.Shading == swrast.ShadingPathTrace
 	effectiveShading := p.ctrl.Shading
 	if isPathTrace && interactive {
@@ -574,6 +615,20 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	}
 	useSSAA := p.vk == nil && !interactive
 	useFXAA := p.vk == nil && interactive
+	renderScene := p.ctrl.SceneWithFocus(p.ctrl.Scene())
+	var fComp, fSym uint32
+	fDimQ := uint16(1000)
+	if renderScene != nil && (renderScene.FocusCompID != 0 || renderScene.FocusHardwareID != "") && renderScene.FocusDimAlpha > 0 && renderScene.FocusDimAlpha < 0.99 {
+		fComp = renderScene.FocusCompID
+		fSym = renderScene.FocusSymCompID
+		q := int(math.Round(float64(renderScene.FocusDimAlpha) * 1000.0))
+		if q < 0 {
+			q = 0
+		} else if q > 1000 {
+			q = 1000
+		}
+		fDimQ = uint16(q)
+	}
 	key := viewportCacheKey{
 		sceneVersion:   p.ctrl.SceneVersion(),
 		camera:         p.ctrl.Camera,
@@ -583,6 +638,9 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		showRCSOverlay: p.ctrl.ShowRCSOverlay,
 		sliceActive:    p.ctrl.SliceActive,
 		sliceX:         p.ctrl.SliceX,
+		focusCompID:    fComp,
+		focusSymCompID: fSym,
+		focusDimQuant:  fDimQ,
 		physW:          physW,
 		physH:          physH,
 		darkTheme:      th.Dark,
@@ -624,7 +682,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		}
 		var outImg *image.RGBA
 		if p.vk != nil {
-			if img, err := p.vk.Render(p.vkImg, p.ctrl.Scene(), opts, p.ctrl.SceneVersion()); err == nil {
+			if img, err := p.vk.Render(p.vkImg, renderScene, opts, p.ctrl.SceneVersion()); err == nil {
 				p.vkImg = img
 				outImg = img
 				if usePathTracePass {
@@ -642,7 +700,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			if p.fb == nil || p.fb.Width != physW || p.fb.Height != physH {
 				p.fb = swrast.NewFramebuffer(physW, physH)
 			}
-			swrast.Render(p.fb, p.ctrl.Scene(), opts)
+			swrast.Render(p.fb, renderScene, opts)
 			outImg = p.fb.Image
 		}
 		p.cachedOp = paint.NewImageOp(outImg)
@@ -653,7 +711,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	liveRTHasGPU := p.vk != nil
 	p.renderMu.Unlock()
 
-	if usePathTracePass && liveRTHasGPU && !cyclesModalOpen && ptSamples > 0 && ptSamples < LiveRTMaxSamples {
+	if focusGliding || (usePathTracePass && liveRTHasGPU && !cyclesModalOpen && ptSamples > 0 && ptSamples < LiveRTMaxSamples) {
 		gtx.Execute(op.InvalidateCmd{})
 	}
 
@@ -697,6 +755,9 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	}
 	if isPathTrace && physW >= 320 && physH >= 160 {
 		p.layoutLiveRTStatusPill(gtx, th, physW, physH, ptSamples, liveRTHasGPU)
+	}
+	if p.ctrl.IsFocusActive() && physW >= 360 && physH >= 180 {
+		p.layoutFocusPill(gtx, th, physW, physH)
 	}
 	if cyclesModalOpen && physW >= 360 && physH >= 240 {
 		p.layoutCyclesOverlay(gtx, th, physW, physH)
@@ -908,6 +969,10 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return components.HUDActionButton(gtx, th, &p.hudFit, "Fit", false, color.NRGBA{}, func() {
+						if c.IsFocusActive() {
+							c.UnfocusPart()
+							return
+						}
 						if sc := c.Scene(); sc != nil && sc.Primary != nil {
 							c.Camera.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
 							c.MarkDirty(app.DirtyCamera)
@@ -1160,6 +1225,63 @@ func (p *ViewportPanel) layoutLiveRTStatusPill(gtx layout.Context, th *theme.The
 	off.Pop()
 }
 
+func (p *ViewportPanel) layoutFocusPill(gtx layout.Context, th *theme.Theme, physW, physH int) {
+	c := p.ctrl
+	snap := c.FocusSnapshot()
+	if !snap.Active || snap.Exiting {
+		return
+	}
+	partName := strings.TrimSpace(snap.Label)
+	if partName == "" {
+		partName = "Selected Part"
+	}
+	msg := "Focused: " + partName
+	amber := color.NRGBA{R: 0xFA, G: 0xCC, B: 0x15, A: 0xFF}
+
+	macro := op.Record(gtx.Ops)
+	pgtx := gtx
+	pgtx.Constraints.Min = image.Point{}
+	pgtx.Constraints.Max = image.Pt(max(160, physW-32), gtx.Dp(unit.Dp(40)))
+	dims := components.FloatingHUDPlate(pgtx, th, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					d := gtx.Dp(unit.Dp(7))
+					rr := clip.Ellipse{Max: image.Pt(d, d)}.Op(gtx.Ops)
+					paint.FillShape(gtx.Ops, amber, rr)
+					return layout.Dimensions{Size: image.Pt(d, d)}
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: unit.Dp(7), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, msg)
+						lbl.TextSize = unit.Sp(12.5)
+						lbl.Font.Weight = font.SemiBold
+						lbl.MaxLines = 1
+						lbl.Color = th.Pal.TextPrimary
+						return lbl.Layout(gtx)
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.focusUnfocus, "Unfocus (Esc)", false, func() {
+						c.UnfocusPart()
+					})
+				}),
+			)
+		})
+	})
+	call := macro.Stop()
+
+	topY := gtx.Dp(unit.Dp(12))
+	if c.ShowLoopEditor {
+		topY = gtx.Dp(unit.Dp(54))
+	}
+	pillX := max(8, (physW-dims.Size.X)/2)
+	pillY := min(topY, max(8, physH-dims.Size.Y-8))
+	off := op.Offset(image.Pt(pillX, pillY)).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	off.Pop()
+}
+
 func (p *ViewportPanel) layoutCyclesOverlay(gtx layout.Context, th *theme.Theme, physW, physH int) {
 	c := p.ctrl
 	snap := c.CyclesSnapshot()
@@ -1405,15 +1527,16 @@ func (p *ViewportPanel) layoutContextMenu(gtx layout.Context, th *theme.Theme, p
 				},
 			})
 		}
+		focusLabel := "Focus Part (F)"
+		focusFn := func() { c.FocusSelectedPart() }
+		if c.IsFocusActive() {
+			focusLabel = "Unfocus (Esc)"
+			focusFn = func() { c.UnfocusPart() }
+		}
 		entries = append(entries,
 			menuEntry{label: "Duplicate", onClick: func() { c.DuplicateSelectedComponent() }},
 			menuEntry{label: "Toggle Mirror", onClick: func() { c.ToggleMirrorSelected() }},
-			menuEntry{label: "Focus (F)", onClick: func() {
-				if sc := c.Scene(); sc != nil && sc.Primary != nil && !sc.Primary.BBox.IsEmpty() {
-					c.Camera.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
-					c.MarkDirty(app.DirtyCamera)
-				}
-			}},
+			menuEntry{label: focusLabel, onClick: focusFn},
 			menuEntry{label: "Delete (Del)", danger: true, onClick: func() {
 				if c.SelectedHardwareID != "" {
 					c.RemoveHardware(c.SelectedHardwareID)
@@ -1423,6 +1546,9 @@ func (p *ViewportPanel) layoutContextMenu(gtx layout.Context, th *theme.Theme, p
 			}},
 		)
 	} else {
+		if c.IsFocusActive() {
+			entries = append(entries, menuEntry{label: "Unfocus (Esc)", onClick: func() { c.UnfocusPart() }})
+		}
 		entries = append(entries,
 			menuEntry{label: "+ Add Fuselage", onClick: func() { c.AddFuselagePrimitive() }},
 			menuEntry{label: "+ Add Wing / Surface", onClick: func() {

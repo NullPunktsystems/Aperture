@@ -1733,8 +1733,8 @@ func buildLiveRCSOverlay(meshBuf *scene.MeshBuffer, hotspotDBSM []float32) *scen
 
 func defaultLiveryForRef(refID string, m *model.AircraftModel) *livery.LiverySpec {
 	var presetID string
-	switch refID {
-	case "blank":
+	switch strings.ToLower(strings.TrimSpace(refID)) {
+	case "", "blank", "new_blank", "custom":
 		return &livery.LiverySpec{
 			ID:         "blank",
 			Name:       "Bare Aerospace Alloy",
@@ -1752,11 +1752,17 @@ func defaultLiveryForRef(refID string, m *model.AircraftModel) *livery.LiverySpe
 	if presetID != "" {
 		if liv, ok := livery.PresetByID(presetID); ok {
 			cp := liv.Clone()
+			// Strip low-res per-vertex decals on default presets so wing/tail/nacelle
+			// skins stay crisp; users can still add explicit decals in the Paint tab.
+			cp.Decals = nil
 			return &cp
 		}
 	}
-	liv := livery.DefaultForAircraft(m)
-	return &liv
+	return &livery.LiverySpec{
+		ID:         "blank",
+		Name:       "Bare Aerospace Alloy",
+		BaseScheme: "bare_metal",
+	}
 }
 
 // ApplyLiveryPreset switches the active aircraft's exterior PBR material & decal preset live.

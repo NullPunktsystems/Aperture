@@ -116,4 +116,15 @@ func TestViewportPanel_LiveRTAndNarrowCyclesOverlayLayout(t *testing.T) {
 	if ctrl.IsCyclesOverlayOpen() {
 		t.Fatalf("expected CloseCyclesOverlay to mark overlay closed")
 	}
+
+	// Verify Part Focus Isolation renders Focus pill and unfocuses cleanly without panics.
+	ctrl.SetSelection(2, "", true)
+	if !ctrl.FocusSelectedPart() {
+		t.Fatalf("expected FocusSelectedPart to succeed for selected component 2")
+	}
+	renderFrame(image.Pt(1280, 720))
+	if !ctrl.UnfocusPart() {
+		t.Fatalf("expected UnfocusPart to succeed while focused")
+	}
+	renderFrame(image.Pt(1280, 720))
 }

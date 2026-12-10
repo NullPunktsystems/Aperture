@@ -53,9 +53,25 @@ var spvPickFrag []byte
 var spvPTComp []byte
 
 type ptBVHCacheKey struct {
-	sceneVersion uint64
-	hasLivery    bool
-	failingHash  uint64
+	sceneVersion   uint64
+	hasLivery      bool
+	failingHash    uint64
+	focusCompID    uint32
+	focusSymCompID uint32
+	focusGhostRT   bool
+}
+
+func focusCacheFields(s *scene.Scene) (compID, symCompID uint32, dimQuant uint16) {
+	if !isFocusActive(s) {
+		return 0, 0, 1000
+	}
+	q := int(math.Round(float64(s.FocusDimAlpha) * 1000.0))
+	if q < 0 {
+		q = 0
+	} else if q > 1000 {
+		q = 1000
+	}
+	return s.FocusCompID, s.FocusSymCompID, uint16(q)
 }
 
 func hashFailingComps(failing map[uint32]bool) uint64 {
@@ -260,14 +276,18 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 		hasLiv = s.Livery != nil
 		hasAero = s.Aero != nil && len(s.Aero.Values) > 0
 	}
+	fComp, fSym, fDimQ := focusCacheFields(s)
 	key := meshCacheKey{
-		sceneVersion: sceneVersion,
-		shading:      opts.Shading,
-		selectedComp: selComp,
-		darkTheme:    opts.DarkTheme,
-		hasLivery:    hasLiv,
-		hasAero:      hasAero,
-		colormapName: opts.ColormapName,
+		sceneVersion:   sceneVersion,
+		shading:        opts.Shading,
+		selectedComp:   selComp,
+		focusCompID:    fComp,
+		focusSymCompID: fSym,
+		focusDimQuant:  fDimQ,
+		darkTheme:      opts.DarkTheme,
+		hasLivery:      hasLiv,
+		hasAero:        hasAero,
+		colormapName:   opts.ColormapName,
 	}
 	if !r.meshCacheValid || r.meshKey != key || sceneVersion == 0 {
 		geom := buildSceneGeometry(s, opts)
@@ -537,10 +557,15 @@ func (r *Renderer) renderPathTraceLocked(
 	if s != nil {
 		failHash = hashFailingComps(s.ResolvedFailingComps())
 	}
+	fComp, fSym, _ := focusCacheFields(s)
+	focusGhostRT := isFocusActive(s) && s.FocusDimAlpha < 0.25
 	bvhKey := ptBVHCacheKey{
-		sceneVersion: sceneVersion,
-		hasLivery:    hasLiv,
-		failingHash:  failHash,
+		sceneVersion:   sceneVersion,
+		hasLivery:      hasLiv,
+		failingHash:    failHash,
+		focusCompID:    fComp,
+		focusSymCompID: fSym,
+		focusGhostRT:   focusGhostRT,
 	}
 	if !r.ptBVHValid || r.ptBVHKey != bvhKey || sceneVersion == 0 {
 		bvh := BuildSceneBVH(s, opts)
@@ -667,14 +692,18 @@ func (r *Renderer) syncPickStateForPathTraceLocked(
 	}
 	pickOpts := opts
 	pickOpts.Shading = swrast.ShadingMatte
+	fComp, fSym, fDimQ := focusCacheFields(s)
 	key := meshCacheKey{
-		sceneVersion: sceneVersion,
-		shading:      swrast.ShadingMatte,
-		selectedComp: selComp,
-		darkTheme:    opts.DarkTheme,
-		hasLivery:    hasLiv,
-		hasAero:      hasAero,
-		colormapName: opts.ColormapName,
+		sceneVersion:   sceneVersion,
+		shading:        swrast.ShadingMatte,
+		selectedComp:   selComp,
+		focusCompID:    fComp,
+		focusSymCompID: fSym,
+		focusDimQuant:  fDimQ,
+		darkTheme:      opts.DarkTheme,
+		hasLivery:      hasLiv,
+		hasAero:        hasAero,
+		colormapName:   opts.ColormapName,
 	}
 	if !r.meshCacheValid || r.meshKey != key || sceneVersion == 0 {
 		geom := buildSceneGeometry(s, pickOpts)

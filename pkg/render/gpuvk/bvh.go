@@ -58,6 +58,7 @@ func BuildSceneBVH(s *scene.Scene, opts swrast.Options) SceneBVH {
 	var tris []PTTri
 	bbox := math3d.EmptyBBox3()
 	failingComps := s.ResolvedFailingComps()
+	focusGhostRT := isFocusActive(s) && s.FocusDimAlpha < 0.25
 
 	var liv *livery.LiverySpec
 	if !isBlankLivery(s.Livery) {
@@ -72,7 +73,7 @@ func BuildSceneBVH(s *scene.Scene, opts swrast.Options) SceneBVH {
 		if primaryBBox.IsEmpty() {
 			primaryBBox = computeMeshBBox32(s.Primary)
 		}
-		tris = appendPrimaryPTTris(tris, s.Primary, failingComps, liv, s.CompNames, primaryBBox, hasDedicatedCanopy)
+		tris = appendPrimaryPTTris(tris, s.Primary, failingComps, liv, s.CompNames, primaryBBox, hasDedicatedCanopy, s, focusGhostRT)
 		expandBBox(&bbox, primaryBBox)
 	}
 
@@ -80,7 +81,8 @@ func BuildSceneBVH(s *scene.Scene, opts swrast.Options) SceneBVH {
 		if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
 			continue
 		}
-		tris = appendMovingPartPTTris(tris, mp, liv, primaryBBox)
+		ghostPart := focusGhostRT && !isFocusedComp(s, meshFirstCompID(mp.Mesh))
+		tris = appendMovingPartPTTris(tris, mp, liv, primaryBBox, ghostPart, s.FocusDimAlpha)
 		expandBBox(&bbox, computeMeshBBox32(mp.Mesh))
 	}
 
@@ -88,10 +90,13 @@ func BuildSceneBVH(s *scene.Scene, opts swrast.Options) SceneBVH {
 		if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {
 			continue
 		}
-		if !emptyPrimary && !hp.External && !isAlwaysVisibleHardwareRole(hp.Role) {
+		hwComp := meshFirstCompID(hp.Mesh)
+		isFocusedHW := focusGhostRT && isFocusedComp(s, hwComp)
+		if !emptyPrimary && !isFocusedHW && !hp.External && !isAlwaysVisibleHardwareRole(hp.Role) {
 			continue
 		}
-		tris = appendMovingPartPTTris(tris, hp, nil, primaryBBox)
+		ghostPart := focusGhostRT && !isFocusedHW
+		tris = appendMovingPartPTTris(tris, hp, nil, primaryBBox, ghostPart, s.FocusDimAlpha)
 		expandBBox(&bbox, computeMeshBBox32(hp.Mesh))
 	}
 
@@ -438,6 +443,8 @@ func appendPrimaryPTTris(
 	compNames map[uint32]string,
 	bbox math3d.BBox3,
 	hasDedicatedCanopy bool,
+	sc *scene.Scene,
+	focusGhostRT bool,
 ) []PTTri {
 	nTris := m.TriangleCount()
 	if nTris == 0 {
@@ -511,27 +518,34 @@ func appendPrimaryPTTris(
 			}
 		}
 
-		switch {
-		case failingComps != nil && failingComps[compID]:
-			albR, albG, albB = 0.75, 0.04, 0.04
-			met, rough, coat = 0.15, 0.30, 0.10
-			emR, emG, emB = 0.45, 0.04, 0.04
-		case role == "canopy":
-			// Physical Fresnel Gold-ITO canopy dielectric glass (IOR 1.52)
-			albR, albG, albB = 0.90, 0.64, 0.18
-			met, rough, trans, ior, coat = 0.04, 0.03, 0.88, 1.52, 0.65
-		case role == "radome":
-			albR, albG, albB = 0.10, 0.11, 0.13
-			met, rough, coat = 0.05, 0.36, 0.15
-		case role == "aft_deck":
-			albR, albG, albB = 0.16, 0.15, 0.15
-			met, rough, coat = 0.90, 0.28, 0.10
-		case liv != nil:
-			p0 := math3d.Vec3{X: float64(p0x), Y: float64(p0y), Z: float64(p0z)}
-			p1 := math3d.Vec3{X: float64(p1x), Y: float64(p1y), Z: float64(p1z)}
-			p2 := math3d.Vec3{X: float64(p2x), Y: float64(p2y), Z: float64(p2z)}
-			albR, albG, albB, met, rough = sampleLiveryTriangle(liv, compName, p0, p1, p2, cent, fn, bbox)
-			coat = 0.16
+		if focusGhostRT && !isFocusedComp(sc, compID) {
+			// Ultra-subtle studio ghost glass so Live GPU RT showcases the focused hero part.
+			albR, albG, albB, albA = 0.72, 0.76, 0.82, sc.FocusDimAlpha
+			met, rough, trans, ior, coat = 0.02, 0.14, 0.94, 1.02, 0.0
+			emR, emG, emB = 0, 0, 0
+		} else {
+			switch {
+			case failingComps != nil && failingComps[compID]:
+				albR, albG, albB = 0.75, 0.04, 0.04
+				met, rough, coat = 0.15, 0.30, 0.10
+				emR, emG, emB = 0.45, 0.04, 0.04
+			case role == "canopy":
+				// Physical Fresnel Gold-ITO canopy dielectric glass (IOR 1.52)
+				albR, albG, albB = 0.90, 0.64, 0.18
+				met, rough, trans, ior, coat = 0.04, 0.03, 0.88, 1.52, 0.65
+			case role == "radome":
+				albR, albG, albB = 0.10, 0.11, 0.13
+				met, rough, coat = 0.05, 0.36, 0.15
+			case role == "aft_deck":
+				albR, albG, albB = 0.16, 0.15, 0.15
+				met, rough, coat = 0.90, 0.28, 0.10
+			case liv != nil:
+				p0 := math3d.Vec3{X: float64(p0x), Y: float64(p0y), Z: float64(p0z)}
+				p1 := math3d.Vec3{X: float64(p1x), Y: float64(p1y), Z: float64(p1z)}
+				p2 := math3d.Vec3{X: float64(p2x), Y: float64(p2y), Z: float64(p2z)}
+				albR, albG, albB, met, rough = sampleLiveryTriangle(liv, compName, p0, p1, p2, cent, fn, bbox)
+				coat = 0.16
+			}
 		}
 
 		dst = append(dst, PTTri{
@@ -553,6 +567,8 @@ func appendMovingPartPTTris(
 	mp scene.MovingPartMesh,
 	liv *livery.LiverySpec,
 	aircraftBBox math3d.BBox3,
+	focusGhost bool,
+	focusDimAlpha float32,
 ) []PTTri {
 	m := mp.Mesh
 	if m == nil || m.TriangleCount() == 0 {
@@ -598,7 +614,12 @@ func appendMovingPartPTTris(
 		met, rough, ior = 0.04, 0.04, 1.50
 	}
 
-	useLiv := liv != nil && mp.Color.A == 0 && isLiveryControlSurfaceRole(mp.Role)
+	if focusGhost {
+		albR, albG, albB, alpha = 0.72, 0.76, 0.82, focusDimAlpha
+		met, rough, trans, ior, coat = 0.02, 0.14, 0.94, 1.02, 0.0
+		emR, emG, emB = 0, 0, 0
+	}
+	useLiv := !focusGhost && liv != nil && mp.Color.A == 0 && isLiveryControlSurfaceRole(mp.Role)
 
 	for t := 0; t < nTris; t++ {
 		vi0 := int(m.Indices[t*3])
@@ -661,12 +682,30 @@ func sampleLiveryTriangle(
 	p0, p1, p2, cent, fn math3d.Vec3,
 	bbox math3d.BBox3,
 ) (r, g, b, met, rough float32) {
+	if liv != nil && len(liv.Decals) == 0 {
+		mat := livery.ResolveMaterial(liv, compName, cent, fn, bbox)
+		r = srgbToLin32(float32(mat.Albedo.R) / 255.0)
+		g = srgbToLin32(float32(mat.Albedo.G) / 255.0)
+		b = srgbToLin32(float32(mat.Albedo.B) / 255.0)
+		met = clamp01(mat.Metallic)
+		rough = clamp01(mat.Roughness)
+		if rough < 0.08 {
+			rough = 0.08
+		}
+		return r, g, b, met, rough
+	}
+
+	coarse := isCoarseTriangle(
+		float32(p0.X), float32(p0.Y), float32(p0.Z),
+		float32(p1.X), float32(p1.Y), float32(p1.Z),
+		float32(p2.X), float32(p2.Y), float32(p2.Z),
+	)
 	pts := [4]math3d.Vec3{p0, p1, p2, cent}
 	for _, pt := range pts {
-		albedo, mVal, rVal, _ := livery.SampleLiveryAt(liv, compName, pt, fn, bbox)
-		r += srgbToLin32(float32(albedo.R) / 255.0)
-		g += srgbToLin32(float32(albedo.G) / 255.0)
-		b += srgbToLin32(float32(albedo.B) / 255.0)
+		sr, sg, sb, mVal, rVal := sampleCrispSurfaceMaterial(liv, compName, pt, fn, bbox, coarse)
+		r += srgbToLin32(sr)
+		g += srgbToLin32(sg)
+		b += srgbToLin32(sb)
 		met += clamp01(mVal)
 		rough += clamp01(rVal)
 	}
