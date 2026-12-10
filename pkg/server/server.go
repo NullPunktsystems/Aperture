@@ -36,12 +36,14 @@ type UserSeed struct {
 
 // Config configures a Server instance for either Integrated Singleplayer or Enterprise Hosted mode.
 type Config struct {
-	ListenAddr string        // e.g. "127.0.0.1:0" or ":8443"
-	DataDir    string        // Optional persistent directory for .aperture projects
-	Users      []UserSeed    // Pre-seeded user accounts
-	SeedRefs   bool          // Seed built-in reference aircraft (c172, b747, f16, hale, 5thgen)
-	Integrated bool          // Singleplayer integrated localhost server mode
-	SessionTTL time.Duration // Defaults to 24h
+	ListenAddr         string        // e.g. "127.0.0.1:0" or ":8443"
+	DataDir            string        // Optional persistent directory for .aperture projects
+	Users              []UserSeed    // Pre-seeded user accounts
+	SeedRefs           bool          // Seed built-in reference aircraft (c172, b747, f16, hale, 5thgen)
+	Integrated         bool          // Singleplayer integrated localhost server mode
+	SessionTTL         time.Duration // Defaults to 24h
+	MaxVaultsPerUser   int           // Optional per-user blind vault count cap (defaults to 64)
+	MaxTotalVaultBytes int64         // Optional global blind vault byte cap (defaults to 512 MiB)
 }
 
 type storedUser struct {
@@ -153,6 +155,9 @@ type Server struct {
 	roomsMu sync.RWMutex
 	rooms   map[string]*projectRoom
 
+	vaultsMu sync.RWMutex
+	vaults   map[string]*BlindVaultRecord
+
 	integratedToken string
 	integratedUser  User
 
@@ -191,6 +196,7 @@ func New(cfg Config) (*Server, error) {
 		users:          make(map[string]*storedUser),
 		sessions:       make(map[string]*Session),
 		rooms:          make(map[string]*projectRoom),
+		vaults:         make(map[string]*BlindVaultRecord),
 		mux:            http.NewServeMux(),
 		shutdownCtx:    sctx,
 		shutdownCancel: scancel,
@@ -238,6 +244,10 @@ func New(cfg Config) (*Server, error) {
 			return nil, fmt.Errorf("server: create data dir: %w", err)
 		}
 		if err := s.loadPersistedProjects(); err != nil {
+			scancel()
+			return nil, err
+		}
+		if err := s.loadPersistedVaults(); err != nil {
 			scancel()
 			return nil, err
 		}
@@ -522,6 +532,12 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/projects/{id}/presence", s.withAuth(s.handleUpdatePresence))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/events", s.withAuthOptions(s.handleEvents, true))
 	s.mux.HandleFunc("POST /api/v1/projects/{id}/compute/{domain}", s.withAuth(s.handleCompute))
+
+	s.mux.HandleFunc("POST /api/v1/vaults", s.withAuth(s.handleCreateVault))
+	s.mux.HandleFunc("GET /api/v1/vaults", s.withAuth(s.handleListVaults))
+	s.mux.HandleFunc("GET /api/v1/vaults/{id}", s.withAuth(s.handleGetVault))
+	s.mux.HandleFunc("PUT /api/v1/vaults/{id}", s.withAuth(s.handleUpdateVault))
+	s.mux.HandleFunc("DELETE /api/v1/vaults/{id}", s.withAuth(s.handleDeleteVault))
 }
 
 type authedHandler func(w http.ResponseWriter, r *http.Request, sess *Session)

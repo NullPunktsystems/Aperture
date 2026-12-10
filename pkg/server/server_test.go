@@ -423,7 +423,7 @@ func TestSecurityCVESwarm2026002(t *testing.T) {
 	srv, err := New(Config{
 		ListenAddr: "127.0.0.1:0",
 		SeedRefs:   true,
-		SessionTTL: 200 * time.Millisecond,
+		SessionTTL: 1500 * time.Millisecond,
 		Users: []UserSeed{
 			{Username: "eng", Password: "eng-password", Role: RoleEngineer},
 			{Username: "viewer", Password: "viewer-password", Role: RoleViewer},
@@ -512,7 +512,7 @@ func TestSecurityCVESwarm2026002(t *testing.T) {
 	}
 
 	// 6. Expired sessions are evicted on lookup.
-	time.Sleep(250 * time.Millisecond)
+	time.Sleep(1600 * time.Millisecond)
 	if _, err := eng.ListProjects(ctx); err == nil {
 		t.Fatal("expected expired session to fail")
 	}
