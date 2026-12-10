@@ -256,3 +256,35 @@ func TestColabOffloadIntegrationWithExactPhysicsVerification(t *testing.T) {
 		t.Fatalf("expected exact local L1 physics verification on Colab winner, got metrics=%+v", res.Best.Metrics)
 	}
 }
+
+func TestPretrainedColabL4WarmStartScreening(t *testing.T) {
+	f16, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatalf("Ref3F16 failed: %v", err)
+	}
+
+	// Set SurrogateWarmup=9999 so ONLY the embedded Colab L4 pretrained ResNet surrogate can activate!
+	for _, part := range []PartKind{PartAirfoilCST, PartWingPlanform} {
+		var events []GenerationEvent
+		res, err := RunEvolution(context.Background(), f16, EvolutionConfig{
+			Part:                part,
+			Backend:             BackendCPU,
+			PopSize:             6,
+			Generations:         2,
+			Seed:                55,
+			UseNeuralSurrogate:  true,
+			SurrogateOversample: 5,
+			SurrogateWarmup:     9999,
+		}, func(ev GenerationEvent) {
+			events = append(events, ev)
+		})
+		if err != nil {
+			t.Fatalf("RunEvolution(%s) with Colab L4 pretrained warm-start failed: %v", part, err)
+		}
+		if len(events) != 2 || !events[0].SurrogateEnabled || events[0].ExactEvalsSaved <= 0 || events[0].SurrogateR2 < 0.80 {
+			t.Fatalf("expected Generation-0 Colab L4 pretrained warm-start for %s, got gen1=%+v", part, events[0])
+		}
+		t.Logf("Pretrained Colab L4 warm-start (%s): gen1 R2=%.4f savedEvals=%d bestScore=%.2f",
+			part, events[0].SurrogateR2, events[len(events)-1].ExactEvalsSaved, res.Best.ScalarScore)
+	}
+}

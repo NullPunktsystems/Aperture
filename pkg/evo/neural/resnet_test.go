@@ -1,9 +1,11 @@
 package neural
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
 	"math/rand"
+	"os"
 	"testing"
 	"time"
 )
@@ -76,4 +78,94 @@ func TestResNetEnsembleCheckpointGZParityAndPretrainedLoader(t *testing.T) {
 		_ = loaded.Predict(probe)
 	}
 	t.Logf("Pre-Norm ResNet-MLP 5-member inference: %v / candidate (under -race)", time.Since(t0)/nBench)
+}
+
+type parityFixture struct {
+	Name    string `json:"name"`
+	Samples []struct {
+		X        []float64 `json:"x"`
+		Mean     []float64 `json:"mean"`
+		TotalStd []float64 `json:"total_std"`
+	} `json:"samples"`
+}
+
+func TestColabL4PretrainedGoVsPyTorchParity(t *testing.T) {
+	cases := []struct {
+		name        string
+		loadFn      func() (*ResNetEnsemble, error)
+		fixturePath string
+		minValR2    float64
+	}{
+		{
+			name:        "AirfoilSurrogate-v1",
+			loadFn:      LoadPretrainedAirfoil,
+			fixturePath: "testdata/airfoil_surrogate_v1_parity.json",
+			minValR2:    0.95,
+		},
+		{
+			name:        "FighterWingStealthSurrogate-v1",
+			loadFn:      LoadPretrainedFighterWing,
+			fixturePath: "testdata/fighter_wing_surrogate_v1_parity.json",
+			minValR2:    0.80,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ens, err := tc.loadFn()
+			if err != nil {
+				t.Fatalf("load pretrained %s failed: %v", tc.name, err)
+			}
+			if ens.Checkpoint.ValR2 < tc.minValR2 {
+				t.Fatalf("expected ValR2 >= %.2f, got %.4f", tc.minValR2, ens.Checkpoint.ValR2)
+			}
+
+			raw, err := os.ReadFile(tc.fixturePath)
+			if err != nil {
+				t.Fatalf("read parity fixture %s: %v", tc.fixturePath, err)
+			}
+			var fix parityFixture
+			if err := json.Unmarshal(raw, &fix); err != nil {
+				t.Fatalf("parse parity fixture: %v", err)
+			}
+			if len(fix.Samples) != 10 {
+				t.Fatalf("expected 10 parity samples, got %d", len(fix.Samples))
+			}
+
+			maxMeanErr := 0.0
+			maxStdErr := 0.0
+			for si, s := range fix.Samples {
+				pred := ens.Predict(s.X)
+				if len(pred.Mean) != len(s.Mean) || len(pred.TotalStd) != len(s.TotalStd) {
+					t.Fatalf("sample %d output dim mismatch: got %d, want %d", si, len(pred.Mean), len(s.Mean))
+				}
+				for d := range s.Mean {
+					mAbs := math.Abs(pred.Mean[d] - s.Mean[d])
+					mRel := mAbs / math.Max(1.0, math.Abs(s.Mean[d]))
+					if mRel > maxMeanErr {
+						maxMeanErr = mRel
+					}
+					if mRel > 2e-4 {
+						t.Fatalf("sample %d dim %d mean parity mismatch: go=%.8g pytorch=%.8g (rel=%.3e)",
+							si, d, pred.Mean[d], s.Mean[d], mRel)
+					}
+
+					sAbs := math.Abs(pred.TotalStd[d] - s.TotalStd[d])
+					sRel := sAbs / math.Max(1.0, math.Abs(s.TotalStd[d]))
+					if sRel > maxStdErr {
+						maxStdErr = sRel
+					}
+					// Note: NVIDIA L4 CUDA uses TF32/FP32 matmuls while Go uses FP64, so
+					// mixture variance sqrt(mean(exp(lv)+mu^2)-mu_ens^2) has ~2e-3 TF32 rounding.
+					if sRel > 5e-3 {
+						t.Fatalf("sample %d dim %d std parity mismatch: go=%.8g pytorch=%.8g (rel=%.3e)",
+							si, d, pred.TotalStd[d], s.TotalStd[d], sRel)
+					}
+				}
+			}
+			t.Logf("%s (GPU=%s, N=%d, ValR2=%.4f, Cov95=%.1f%%): 10/10 Go-vs-PyTorch parity PASS (maxMeanRel=%.3e, maxStdRel=%.3e)",
+				tc.name, ens.Checkpoint.TrainedOnGPU, ens.Checkpoint.NumSamples,
+				ens.Checkpoint.ValR2, ens.Checkpoint.Coverage95*100.0, maxMeanErr, maxStdErr)
+		})
+	}
 }
