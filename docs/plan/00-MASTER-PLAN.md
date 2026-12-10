@@ -6,7 +6,7 @@
 
 ---
 
-## 1. Specification Index (`docs/plan/01`–`09`)
+## 1. Specification Index (`docs/plan/01`–`10`)
 
 | Doc | Domain | Primary Packages |
 | :--- | :--- | :--- |
@@ -19,6 +19,7 @@
 | [07-mcp-ai-automation-mdao.md](07-mcp-ai-automation-mdao.md) | Pure-Go MCP `2025-03-26` server (`stdio` + Streamable HTTP), 52 typed engineering tools, `aerosym://` resources, Headless & Live IDE Attached Mode (3D ghost-preview + approve/reject undo transactions), pure-Go MDAO (LHS/Sobol, Nelder-Mead, DE/JADE, NSGA-II, Kriging EGO), declarative CLI pipelines | `pkg/mcp`, `pkg/mdao`, `cmd/aerosym-mcp` |
 | [08-vv-benchmarks-testing.md](08-vv-benchmarks-testing.md) | AIAA G-077-1998 & NASA-STD-7009B V&V suite: exact analytical truth tests, published wind-tunnel/flight-test benchmarks, 4 embedded reference aircraft (C172/Navion, B747-100/CRM, F-16 TP-1538, HALE UAV), fuzzing, headless NixOS visual regression, Blueprint/DFM gates & certification dossier | `pkg/vv`, `pkg/refdata` |
 | [09-production-blueprints-tdp.md](09-production-blueprints-tdp.md) | Zero-cleanup shop-floor Production Blueprint & MIL-DTL-31000B TDP engine: ASME Y14.5-2018 GD&T, NURBS HLR, PDF/A-1b + DXF R2018 + SVG, Sheet Sets 1–7, 1:1 CNC flat-pattern nesting, composite ply-books, exact STEP AP242 Ed.3 NURBS B-Rep + PMI, BOM/fastener schedule, 24-rule DFM gate, QIF/DMIS CMM points | `pkg/blueprint/{standards,hlr,layout,vector,sheets,flatpattern,composite,cad,bom,dfm,cmm,tdp}` |
+| [10-radar-stealth-military.md](10-radar-stealth-military.md) | Military 4th/5th/6th-gen fighter electromagnetic stealth & radar suite: multilayer RAM transfer-matrix (Salisbury/Jaumann/radome), 3D PO/SBR/PTD RCS solver + per-facet hot-spot overlays, planform edge alignment & S-duct LOS audit, Planck MWIR/LWIR IR & IRST range, airborne AESA fire-control radar & LPI/RWR, Internal Weapons Bay (IWB) ordnance packaging, and BVR First-Look / First-Shot engagement analyzer | `pkg/radar/{ram,rcs,ir,aesa,iwb,engagement,bridge}` |
 
 ---
 
@@ -39,12 +40,12 @@
 
 ## 3. Phased Execution Checklist
 
-- [ ] **Phase 0**: `flake.nix`, `go.mod`, `pkg/units`, `pkg/math3d`, `pkg/coord`, `pkg/model`, `pkg/storage`, `cmd/aerosym-cli` + `pkg/refdata/data/` datasets.
-- [ ] **Phase 1**: `pkg/geom` (airfoils, NURBS/CST, components, control kinematics, wingbox/fuel CG, VLM/watertight-3D/Mach-plane meshers, B-Rep, CAD I/O).
-- [ ] **Phase 2**: `pkg/atmo` (ISA 1976, turbulence) + `pkg/aero/{l0,l1,l2,db,linalg}` + `pkg/sim` scheduler.
-- [ ] **Phase 3**: `pkg/prop`, `pkg/mass`, `pkg/flight` (6-DOF EOM, trim, linearization, eigenmodes) + Ref-1/Ref-2 V&V.
-- [ ] **Phase 4**: `pkg/render/{scene,gpu,swrast,colormap,camera,pick,plot}`, `internal/ui/...`, `cmd/aerosym` (Native Gio IDE).
-- [ ] **Phase 5**: `pkg/aero/{l3,highspeed,surrogate}` (3D panel, transonic/supersonic, Eminton-Lord area rule, Polhamus vortex lift).
-- [ ] **Phase 6**: `pkg/fcs`, `pkg/structures`, `pkg/systems`, `pkg/mission` (FBW, V-n, wingbox sizing, flutter, $P_s$ E-M, Ref-3/Ref-4 V&V).
-- [ ] **Phase 7**: `pkg/mcp`, `pkg/mdao`, `pkg/blueprint/...`, `internal/ui/ipc`, `cmd/aerosym-mcp` (AI MCP + MDAO + Production Blueprints/TDP).
-- [ ] **Phase 8**: `internal/cfd/{su2,openfoam}`, full `pkg/vv` certification suite, cross-platform release packaging.
+- [x] **Phase 0**: `flake.nix`, `go.mod`, `pkg/units`, `pkg/math3d`, `pkg/coord`, `pkg/model`, `pkg/storage`, `cmd/aerosym-cli` + `pkg/refdata/data/` datasets.
+- [x] **Phase 1**: `pkg/geom` (airfoils, NURBS/CST, components, control kinematics, wingbox/fuel CG, VLM/watertight-3D/Mach-plane meshers, B-Rep, CAD I/O).
+- [x] **Phase 2**: `pkg/atmo` (ISA 1976, turbulence) + `pkg/aero/{l0,l1,l2,db,linalg}` + `pkg/sim` scheduler.
+- [x] **Phase 3**: `pkg/prop`, `pkg/mass`, `pkg/flight` (6-DOF EOM, trim, linearization, eigenmodes) + Ref-1/Ref-2 V&V.
+- [x] **Phase 4**: `pkg/render/{scene,gpu,swrast,colormap,camera,pick}`, `pkg/plot`, `internal/ui/...`, `cmd/aerosym` (Native Gio IDE, Modes 1–7).
+- [x] **Phase 5**: `pkg/aero/{l3,highspeed,surrogate,geombridge}` (3D panel, transonic/supersonic, Eminton-Lord area rule, Polhamus vortex lift).
+- [x] **Phase 6**: `pkg/fcs`, `pkg/structures`, `pkg/systems`, `pkg/mission`, `pkg/radar/...` (FBW, V-n, wingbox sizing, flutter, $P_s$ E-M, LO stealth RCS/RAM/IR/AESA/IWB/BVR).
+- [x] **Phase 7**: `pkg/mcp` (58 tools), `pkg/mdao`, `pkg/blueprint/...`, `internal/ui/ipc`, `cmd/aerosym-mcp` (AI MCP + MDAO + Production Blueprints/TDP).
+- [x] **Phase 8**: `pkg/aero/cfd` (SU2/OpenFOAM), full `pkg/vv` AIAA G-077 / NASA-STD-7009B certification suite & `internal/archcheck` DAG gate.

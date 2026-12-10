@@ -10,7 +10,8 @@
 - **Deterministic, Content-Addressed Provenance (`pkg/model`, `pkg/sim`)**: Immutable Copy-on-Write `AircraftModel` snapshots with SHA-256 `RevisionID`, deterministic `ProvenanceHash` caching, explicit PRNG seeding, and atomic branching undo/redo command history.
 - **Headless-First Core, Native-First UI**: Every solver, mesher, 6-DOF simulator, 3D software rasterizer (`pkg/render`), 2D scientific plotter (`pkg/plot`), MDAO optimizer (`pkg/mdao`), and blueprint/TDP generator (`pkg/blueprint`) compiles with `CGO_ENABLED=0` and zero UI dependencies.
 - **Production-Ready Manufacturing Export (`pkg/blueprint`)**: Generates ASME Y14.5-2018 GD&T multi-sheet PDF/A-1b + DXF R2018 + SVG drawings, exact trimmed NURBS STEP AP242 Ed.3 + semantic PMI, 1:1 CNC flat-pattern nesting, composite ply-books, indented BOM/fastener schedules, 24-rule DFM gating, QIF/DMIS CMM inspection clouds, and SHA-256-signed MIL-DTL-31000B TDP `.zip` bundles.
-- **AI-First Engineering via MCP (`cmd/aerosym-mcp`, `pkg/mcp`)**: 52 typed engineering tools over MCP `2025-03-26` (`stdio` & Streamable HTTP/SSE), multimodal 3D/2D PNG inspection, and Live IDE Attached Mode with 3D ghost-diff approve/reject transactions.
+- **Military Fighter Radar, LO Stealth RCS, IR & BVR Suite (`pkg/radar`)**: Multilayer RAM transfer-matrix (Salisbury/Jaumann/radome), 3D PO/SBR/PTD RCS solver with per-facet hot-spot overlays, planform edge-alignment & S-duct compressor-face LOS audits, Planck MWIR/LWIR IR & IRST range, airborne AESA fire-control radar & LPI/RWR, Internal Weapons Bay (IWB) packaging (AIM-120D/AIM-260/SDB/JDAM/JASSM), and BVR First-Look / First-Shot engagement analysis.
+- **AI-First Engineering via MCP (`cmd/aerosym-mcp`, `pkg/mcp`)**: **58 typed engineering tools** over MCP `2025-03-26` (`stdio` & Streamable HTTP/SSE), multimodal 3D/2D PNG inspection, and Live IDE Attached Mode with 3D ghost-diff approve/reject transactions.
 
 ---
 
@@ -20,7 +21,7 @@
 flowchart TD
     L0["Layer 0: Foundations<br/>pkg/units · pkg/math3d · pkg/coord"]
     L1["Layer 1: Model, CAD & Atmosphere<br/>pkg/model · pkg/geom/... · pkg/atmo"]
-    L2["Layer 2: Multi-Fidelity Physics<br/>pkg/aero/{l0,l1,l2,l3,highspeed,db,surrogate,cfd}<br/>pkg/prop · pkg/mass · pkg/structures · pkg/systems"]
+    L2["Layer 2: Multi-Fidelity Physics & Stealth<br/>pkg/aero/{l0,l1,l2,l3,highspeed,db,surrogate,cfd}<br/>pkg/prop · pkg/mass · pkg/structures · pkg/systems · pkg/radar/..."]
     L3["Layer 3: Flight Dynamics, Control & Mission<br/>pkg/flight · pkg/fcs · pkg/mission"]
     L4["Layer 4: Orchestration, Viz, Blueprints & MDAO<br/>pkg/sim · pkg/storage · pkg/mdao<br/>pkg/render/... · pkg/plot · pkg/blueprint/..."]
     L5["Layer 5: Protocols, Reference Data & V&V<br/>pkg/mcp · pkg/refdata · pkg/vv"]
@@ -59,20 +60,21 @@ nix develop --command go build ./cmd/aerosym
 nix develop --command go run ./cmd/aerosym
 ```
 
-`cmd/aerosym` opens a native, high-DPI (`165–240 Hz`, `<4 ms` frame budget, `0%` idle CPU) engineering IDE with Precision Dark & Technical Daylight themes, live SI/Aviation/Imperial unit toggling, and **6 integrated engineering workspaces**:
+`cmd/aerosym` opens a native, high-DPI (`165–240 Hz`, `<4 ms` frame budget, `0%` idle CPU) engineering IDE with Precision Dark & Technical Daylight themes, live SI/Aviation/Imperial unit toggling, `[C172] [B747] [F-16] [HALE] [5th-Gen]` preset switcher, and **7 integrated engineering workspaces**:
 
-1. **CAD Modeler**: Parametric wing/LERX/winglet, fuselage, nacelle, control-surface, and wingbox tree with interactive 3D viewport (MatCap shading, hidden-line wireframe, quad-view, cross-section slicer, `R32_UINT` picking).
-2. **Wind Tunnel & Aerodynamics**: Level 0–3 aero solvers, 2D airfoil polars, 3D VLM/panel $C_p/C_f$ colormaps, streamlines, vortex wake sheets, supersonic Mach cones, and `AeroDB` builder.
-3. **Propulsion & Structures**: SAE ARP755A Station `0..9` Brayton cycle schematic, FAR 23/25 & MIL-A-8861 V-n envelopes, spanwise $V(y)/M(y)/T(y)$ & wingbox stress/MoS, and $p$-$k$ flutter screening.
-4. **6-DOF Flight & FBW**: Real-time rotating WGS-84 6-DOF simulator with vector PFD/HUD, lock-free SPSC telemetry strip charts, `FCSGraph` block-diagram editor, MIL-STD-1797A s-plane & Bode/Nichols margins, and fighter $P_s$ energy-maneuverability doghouse contours.
-5. **Blueprint Studio & TDP Inspector**: Live ASME Y14.5-2018 vector sheet viewer (Sets 1–7), 2D↔3D DFM violation highlighting, and one-click MIL-DTL-31000B TDP `.zip` export.
-6. **AI / MCP Co-Engineer**: Live Unix-domain socket IPC (`$XDG_RUNTIME_DIR/aerosym/ide-<pid>.sock`) rendering AI-proposed geometry diffs as 3D ghost overlays with atomic Accept/Reject undo checkpoints.
+1. **CAD Modeler** (`Ctrl+1`): Parametric wing/LERX/winglet, fuselage, nacelle, control-surface, and wingbox tree with interactive 3D viewport (MatCap shading, hidden-line wireframe, quad-view, cross-section slicer, `R32_UINT` picking).
+2. **Wind Tunnel & Aerodynamics** (`Ctrl+2`): Level 0–3 aero solvers, 2D airfoil polars, 3D VLM/panel $C_p/C_f$ colormaps, streamlines, vortex wake sheets, supersonic Mach cones, and `AeroDB` builder.
+3. **Propulsion & Structures** (`Ctrl+3`): SAE ARP755A Station `0..9` Brayton cycle schematic, FAR 23/25 & MIL-A-8861 V-n envelopes, spanwise $V(y)/M(y)/T(y)$ & wingbox stress/MoS, and $p$-$k$ flutter screening.
+4. **6-DOF Flight & FBW** (`Ctrl+4`): Real-time rotating WGS-84 6-DOF simulator with vector PFD/HUD, lock-free SPSC telemetry strip charts, `FCSGraph` block-diagram editor, MIL-STD-1797A s-plane & Bode/Nichols margins, and fighter $P_s$ energy-maneuverability doghouse contours.
+5. **Blueprint Studio & TDP Inspector** (`Ctrl+5`): Live ASME Y14.5-2018 vector sheet viewer (Sets 1–7), 2D↔3D DFM violation highlighting, radome/RAM callouts, and one-click MIL-DTL-31000B TDP `.zip` export.
+6. **AI / MCP Co-Engineer** (`Ctrl+6`): Live Unix-domain socket IPC (`$XDG_RUNTIME_DIR/aerosym/ide-<pid>.sock`) rendering AI-proposed geometry diffs as 3D ghost overlays with atomic Accept/Reject undo checkpoints.
+7. **Stealth & Radar Studio** (`Ctrl+7`): Live 360° azimuth dBsm RCS polar, 3D per-facet RCS hot-spot overlay, planform edge-alignment & S-duct LOS audit, MWIR/LWIR IR & IRST range, airborne AESA fire-control detection & BVR First-Look vs threat comparison, and Internal Weapons Bay (IWB) ordnance packaging.
 
 ---
 
 ## Configuring the AI-Native MCP Server (`cmd/aerosym-mcp`)
 
-AeroSym ships a pure-Go MCP `2025-03-26` server exposing **52 typed engineering tools**, `aerosym://` resources, and 5 industrial aerospace prompts over both `stdio` and Streamable HTTP/SSE.
+AeroSym ships a pure-Go MCP `2025-03-26` server exposing **58 typed engineering tools** (including `stealth_rcs_sweep`, `stealth_planform_audit`, `stealth_ir_signature`, `radar_aesa_configure`, `radar_detection_envelope`, and `radar_bvr_engagement`), `aerosym://` resources, and 5 industrial aerospace prompts over both `stdio` and Streamable HTTP/SSE.
 
 ### Claude Desktop / Cursor / Antigravity / MCP Client (`stdio`)
 
@@ -108,6 +110,7 @@ aerosym-cli info <project-or-aircraft.json>          # Display metrics & compone
 aerosym-cli aero ...                                 # Run L0/L1/L2/L3/High-Speed sweeps & AeroDB
 aerosym-cli trim ...                                 # Solve 6-DOF trim & 12-state eigenmodes
 aerosym-cli mission ...                              # Run mission profile & Ps E-M envelopes
+aerosym-cli radar --ref=5thgen|f16 --band=X          # Run PO/SBR/PTD RCS, IR, AESA & BVR engagement analysis
 aerosym-cli render ...                               # Headless deterministic 3D PNG viewport export
 aerosym-cli blueprint ...                            # Validate 24-rule DFM & export PDF/A-1b/DXF/STEP
 aerosym-cli tdp ...                                  # Generate SHA-256-signed MIL-DTL-31000B TDP .zip
@@ -137,8 +140,9 @@ AeroSym ships **4 built-in validated reference aircraft** and published analytic
 | **Ref-2: Boeing 747-100 / NASA CRM** | Transonic Airliner (NASA CR-2144) | Transonic drag polar, high-BPR turbofan deck (CFM56-class), full longitudinal & lateral-directional eigenmodes |
 | **Ref-3: F-16 Fighting Falcon** | Supersonic Fighter (NASA TP-1538) | Relaxed static stability, Polhamus vortex lift, LQR/FBW stabilization, low-BPR AB turbofan (F100-class), $P_s$ E-M envelopes |
 | **Ref-4: Tactical HALE UAV** | High-Aspect-Ratio / Aeroelasticity | Low-$Re$ viscous airfoils, wingbox structural sizing, Goland wing $p$-$k$ flutter & divergence screening |
+| **Ref-5: 5th-Gen Stealth Fighter** | Military LO Stealth / AESA / BVR (`pkg/radar/bridge`) | Diamond aligned planform (100/100 alignment), canted twin tails, S-duct, 4× AIM-120D IWB, `-58.65 dBsm` frontal X-band RCS (`57.52 dB` below F-16), `+208.3 km` (`3.65×`) BVR First-Look advantage |
 
-Additional analytical truth gates include: 9-checkpoint ISA 1976 (`<1e-5`), thin-airfoil $2\pi$, Prandtl elliptic wing ($e \approx 1.000$), exact oblique shock & Prandtl-Meyer (`<1e-10`), exact Sears-Haack $A(x)$ (`<1e-3`) & Eminton-Lord wave drag $D_w/q$ (`0.0003%`), Poinsot 6-DOF energy/angular-momentum conservation (`<1e-10`), quaternion norm drift (`<1e-12`), zero-alloc `AeroDB.Lookup` (`~73 ns/op`), and bit-exact deterministic software rendering & TDP SHA-256 hashes.
+Additional analytical truth gates include: 9-checkpoint ISA 1976 (`<1e-5`), thin-airfoil $2\pi$, Prandtl elliptic wing ($e \approx 1.000$), exact oblique shock & Prandtl-Meyer (`<1e-10`), exact Sears-Haack $A(x)$ (`<1e-3`) & Eminton-Lord wave drag $D_w/q$ (`0.0003%`), PEC 1 m² plate PO (`0.0000%`), PEC sphere PO (`0.16%`), 90° dihedral SBR (`32.40` vs `32.42 dBsm`), Salisbury RAM null (`<-40 dB`), closed-form Radar Range Equation (`0.000e+00`), Planck blackbody integral (`0.014%`), Poinsot 6-DOF energy/angular-momentum conservation (`<1e-10`), quaternion norm drift (`<1e-12`), zero-alloc `AeroDB.Lookup` (`~73 ns/op`), and bit-exact deterministic software rendering & TDP SHA-256 hashes.
 
 ---
 
@@ -154,3 +158,4 @@ Additional analytical truth gates include: 9-checkpoint ISA 1976 (`<1e-5`), thin
 - [07 — AI-Native MCP Server, Live IPC, MDAO & CLI (`pkg/mcp`, `pkg/mdao`, `cmd/aerosym-mcp`)](docs/plan/07-mcp-ai-automation-mdao.md)
 - [08 — Verification, Validation, Aerospace Benchmarks & QA (`pkg/refdata`, `pkg/vv`)](docs/plan/08-vv-benchmarks-testing.md)
 - [09 — Production Blueprints, STEP AP242+PMI, DFM & MIL-DTL-31000B TDP (`pkg/blueprint`)](docs/plan/09-production-blueprints-tdp.md)
+- [10 — Military Radar, LO Stealth RCS, RAM, IR, AESA, IWB & BVR Engagement (`pkg/radar`)](docs/plan/10-radar-stealth-military.md)
