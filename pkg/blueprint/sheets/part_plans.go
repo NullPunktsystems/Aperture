@@ -170,7 +170,8 @@ func buildFuselagePartSheet(
 	if isFinite(f.ShellThicknessM) && f.ShellThicknessM > 0 {
 		wallGaugeMM = f.ShellThicknessM * 1000.0
 	}
-	rivetPitchMM := math.Max(16.0, math.Round(wallGaugeMM*12.5))
+	rivetDiaMM := clampFloat(wallGaugeMM*2.5, 4.0, 8.0)
+	rivetPitchMM := math.Round(clampFloat(4.5*rivetDiaMM, 24.0, 40.0))
 
 	minXMM, maxXMM := math.Inf(1), math.Inf(-1)
 	minZMM, maxZMM := math.Inf(1), math.Inf(-1)
@@ -392,7 +393,7 @@ func buildFuselagePartSheet(
 	doc.AddLine(standards.LayerDatumGrid, tblX, tblY-1.5, x0+leftW, tblY-1.5)
 
 	tableRows := selectEvenlySpacedIndices(len(metrics), 16)
-	matShort := truncateASCII(strings.ToUpper(defaultMatl), 14)
+	matShort := abbreviateMaterialSpec(defaultMatl, 18)
 	for _, idx := range tableRows {
 		tblY -= 4.8
 		if tblY < y0+10.0 {
@@ -566,8 +567,8 @@ func buildWingPartSheet(
 	planScale := layout.SelectPreferredScale(
 		semiSpanMM/1000.0,
 		planXSpanMM/1000.0,
-		leftW-42.0,
-		drawH*0.36,
+		leftW-56.0,
+		drawH*0.34,
 	)
 	tb.ScaleLabel = standards.FormatScale(planScale)
 
@@ -575,7 +576,7 @@ func buildWingPartSheet(
 	occ := &layout.OccupancyIndex{}
 
 	header := fmt.Sprintf(
-		"PART PLAN - WING/TAIL: %s | SEMI-SPAN=%.1f mm | ROOT=%.1f mm | TIP=%.1f mm | SWEEP=%.1f DEG | DIHEDRAL=%.1f DEG | TWIST=%.1f DEG",
+		"PART PLAN - WING/TAIL: %s | SEMI-SPAN=%.1f mm | ROOT=%.1f mm | TIP=%.1f mm | LE SWEEP=%.1f DEG | DIHEDRAL=%.1f DEG | TWIST=%.1f DEG",
 		strings.ToUpper(nonEmpty(w.Name, w.ID)),
 		semiSpanMM,
 		rootChordMM,
@@ -595,7 +596,7 @@ func buildWingPartSheet(
 
 	// True-scale dimensioned planform (top-left).
 	// Planform axes: horizontal = Span Y (root left -> tip right), vertical = -X (LE at top, TE at bottom).
-	planX0 := x0 + 24.0
+	planX0 := x0 + 30.0
 	planTopY := y1 - 28.0
 	baseYMM := 0.0
 	if len(stations) > 0 {
@@ -695,13 +696,15 @@ func buildWingPartSheet(
 			7.0,
 			fmt.Sprintf("SEMI-SPAN = %.1f mm", semiSpanMM),
 		)
-		occ.AddLinearDim(
+		// Place C_ROOT cleanly to the LEFT outside the wing root with rotated vertical text
+		// so it never overlaps root ribs or spars.
+		drawGALinearDimV(
 			doc,
-			rootLE.X,
+			rootLE.X-12.0,
 			rootTE.Y,
-			rootLE.X,
 			rootLE.Y,
-			-10.0,
+			rootLE.X-2.0,
+			2.8,
 			fmt.Sprintf("C_ROOT = %.1f mm", rootChordMM),
 		)
 		occ.AddLinearDim(
@@ -714,21 +717,25 @@ func buildWingPartSheet(
 			fmt.Sprintf("C_TIP = %.1f mm", tipChordMM),
 		)
 
-		// Kink chord callouts for multi-section wings.
+		// Kink chord callouts for multi-section wings using clean outside leader arrows
+		// routed into whitespace strictly below the wing planform envelope.
+		planBotY := planTopY - planXSpanMM*planScale
+		kinkCount := 0
 		for k := 1; k < len(stations)-1; k++ {
 			st := stations[k]
 			pK := mapPlan(st.spanYMM, st.xTEMM)
-			occ.PlaceTextCollisionFree(
-				doc,
-				standards.LayerDimGDT,
-				math3d.Vec2{X: pK.X, Y: pK.Y - 6.0},
-				2.0,
-				vector.AlignCenter,
-				fmt.Sprintf("KINK %d: C=%.1f mm @ Y=%.1f mm", k, st.chordMM, st.spanYMM),
-			)
+			calloutY := planBotY - 8.5 - float64(kinkCount)*6.5
+			anchorX := math.Max(x0+10.0, pK.X+4.0)
+			kinkLbl := fmt.Sprintf("KINK %d: C=%.1f mm @ Y=%.1f mm", k, st.chordMM, st.spanYMM)
+			drawGALeaderCallout(doc, occ, pK, math3d.Vec2{X: anchorX, Y: calloutY}, 2.1, kinkLbl)
+			kinkCount++
 		}
 
-		sparNoteY := planTopY - planXSpanMM*planScale - 14.0
+		sparNoteY := planBotY - 12.0 - float64(kinkCount)*6.5
+		minSparNoteY := y0 + drawH*0.36 + 7.0
+		if sparNoteY < minSparNoteY {
+			sparNoteY = minSparNoteY
+		}
 		sparNote := fmt.Sprintf(
 			"SPARS: FRONT=%.0f%%c (ROOT %.1f mm / TIP %.1f mm) | REAR=%.0f%%c (ROOT %.1f mm / TIP %.1f mm) | CONTROLS=%d",
 			frontSparFrac*100.0,
@@ -1306,20 +1313,21 @@ func buildNacellePartSheet(
 
 	tb.MaterialSpec = nonEmpty(matl, "TI-6AL-4V AMS 4911 / INCONEL 718")
 	return buildISOMechanicalPartSheet(isoPartGeom{
-		sheetID:     sheetID,
-		sheetNum:    sheetNum,
-		cfg:         cfg,
-		tb:          tb,
-		partTitle:   strings.ToUpper(nonEmpty(nac.Name, nac.ID)),
-		category:    "NACELLE / DUCT",
-		lengthMM:    lenMM,
-		widthMM:     maxMM,
-		heightMM:    maxMM,
-		inletDiaMM:  inletMM,
-		exitDiaMM:   exitMM,
-		wallThickMM: wallMM,
-		cylindrical: true,
-		datumCAD:    nac.OriginCAD,
+		sheetID:        sheetID,
+		sheetNum:       sheetNum,
+		cfg:            cfg,
+		tb:             tb,
+		partTitle:      strings.ToUpper(nonEmpty(nac.Name, nac.ID)),
+		category:       "NACELLE / DUCT",
+		silhouetteKind: "inlet_nozzle",
+		lengthMM:       lenMM,
+		widthMM:        maxMM,
+		heightMM:       maxMM,
+		inletDiaMM:     inletMM,
+		exitDiaMM:      exitMM,
+		wallThickMM:    wallMM,
+		cylindrical:    true,
+		datumCAD:       nac.OriginCAD,
 		specs: [][2]string{
 			{"INLET TYPE", strings.ToUpper(nonEmpty(nac.InletType, "PITOT"))},
 			{"NOZZLE TYPE", strings.ToUpper(nonEmpty(nac.NozzleType, "CONVERGENT"))},
@@ -1343,8 +1351,50 @@ func buildHardwarePartSheet(
 	lenMM := math.Max(80.0, math.Abs(finiteOr(it.LengthM, 0.8))*1000.0)
 	widMM := math.Max(60.0, math.Abs(finiteOr(it.WidthM, 0.4))*1000.0)
 	hgtMM := math.Max(60.0, math.Abs(finiteOr(it.HeightM, 0.4))*1000.0)
+
+	lowerMeta := strings.ToLower(string(it.Category) + " " + it.Name + " " + it.ID + " " + it.CatalogID)
+	isEngine := it.Category == hardware.CategoryEngine
+	isInletNozzle := it.Category == hardware.CategoryInletNozzle
+	isWeaponOrPod := it.Category == hardware.CategoryWeapons ||
+		strings.Contains(lowerMeta, "pod") ||
+		strings.Contains(lowerMeta, "missile") ||
+		strings.Contains(lowerMeta, "bomb")
+	isRadar := strings.Contains(lowerMeta, "radar") ||
+		strings.Contains(lowerMeta, "aesa") ||
+		strings.Contains(lowerMeta, "radome")
+	isFuel := it.Category == hardware.CategoryFuel
+
+	cyl := isEngine || isInletNozzle || isWeaponOrPod || isRadar ||
+		(isFuel && (it.Mount == hardware.MountExternal || strings.Contains(lowerMeta, "drop") || strings.Contains(lowerMeta, "pod")))
+
+	silhouette := ""
+	switch {
+	case isEngine:
+		silhouette = "engine"
+	case isInletNozzle:
+		silhouette = "inlet_nozzle"
+	case isWeaponOrPod:
+		silhouette = "weapon"
+	case isRadar:
+		silhouette = "radar"
+	case isFuel:
+		silhouette = "fuel"
+	}
+
+	// For cylindrical propulsion/radar/store items, use realistic circular outer diameter
+	// (max(Y, Z) or catalog diameter when available) so section cuts never flatten into a pancake.
+	outerDiaMM := math.Max(widMM, hgtMM)
+	if cyl {
+		if entry, ok := hardware.Lookup(it.CatalogID); ok {
+			catDiaMM := math.Max(entry.WidthM, entry.HeightM) * 1000.0
+			if catDiaMM > 0 && math.Min(widMM, hgtMM) < 0.65*catDiaMM {
+				outerDiaMM = math.Max(outerDiaMM, catDiaMM)
+			}
+		}
+		widMM = outerDiaMM
+		hgtMM = outerDiaMM
+	}
 	wallMM := math.Max(2.5, math.Min(22.0, math.Min(widMM, hgtMM)*0.06))
-	cyl := it.Category == hardware.CategoryEngine || it.Category == hardware.CategoryInletNozzle || it.Category == hardware.CategoryWeapons
 
 	matSpec := "AL 7075-T651 AMS 4078"
 	switch it.Category {
@@ -1370,40 +1420,42 @@ func buildHardwarePartSheet(
 		specs = append(specs, [2]string{"RATED THRUST (SL)", fmt.Sprintf("%.1f kN", it.ThrustSLkN)})
 	}
 	return buildISOMechanicalPartSheet(isoPartGeom{
-		sheetID:     sheetID,
-		sheetNum:    sheetNum,
-		cfg:         cfg,
-		tb:          tb,
-		partTitle:   strings.ToUpper(nonEmpty(it.Name, it.ID)),
-		category:    strings.ToUpper(string(it.Category)),
-		lengthMM:    lenMM,
-		widthMM:     widMM,
-		heightMM:    hgtMM,
-		inletDiaMM:  math.Min(widMM, hgtMM),
-		exitDiaMM:   math.Min(widMM, hgtMM) * 0.90,
-		wallThickMM: wallMM,
-		cylindrical: cyl,
-		datumCAD:    it.PositionCAD,
-		specs:       specs,
+		sheetID:        sheetID,
+		sheetNum:       sheetNum,
+		cfg:            cfg,
+		tb:             tb,
+		partTitle:      strings.ToUpper(nonEmpty(it.Name, it.ID)),
+		category:       strings.ToUpper(string(it.Category)),
+		silhouetteKind: silhouette,
+		lengthMM:       lenMM,
+		widthMM:        widMM,
+		heightMM:       hgtMM,
+		inletDiaMM:     outerDiaMM,
+		exitDiaMM:      outerDiaMM * 0.86,
+		wallThickMM:    wallMM,
+		cylindrical:    cyl,
+		datumCAD:       it.PositionCAD,
+		specs:          specs,
 	})
 }
 
 type isoPartGeom struct {
-	sheetID     string
-	sheetNum    int
-	cfg         Config
-	tb          standards.TitleBlockData
-	partTitle   string
-	category    string
-	lengthMM    float64
-	widthMM     float64
-	heightMM    float64
-	inletDiaMM  float64
-	exitDiaMM   float64
-	wallThickMM float64
-	cylindrical bool
-	datumCAD    math3d.Vec3
-	specs       [][2]string
+	sheetID        string
+	sheetNum       int
+	cfg            Config
+	tb             standards.TitleBlockData
+	partTitle      string
+	category       string
+	silhouetteKind string
+	lengthMM       float64
+	widthMM        float64
+	heightMM       float64
+	inletDiaMM     float64
+	exitDiaMM      float64
+	wallThickMM    float64
+	cylindrical    bool
+	datumCAD       math3d.Vec3
+	specs          [][2]string
 }
 
 func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
@@ -1414,7 +1466,7 @@ func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
 	tScale := clampFloat(spec.WidthMM/841.0, 0.55, 1.35)
 
 	availW := drawW*0.44 - 36.0*tScale
-	availH := drawH*0.34 - 34.0*tScale
+	availH := drawH*0.30 - 34.0*tScale
 	viewScale := selectGAScale(g.lengthMM/1000.0, g.widthMM/1000.0, g.heightMM/1000.0, availW, availH, availH)
 	g.tb.ScaleLabel = formatGAScale(viewScale)
 
@@ -1435,21 +1487,15 @@ func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
 
 	// 1. SIDE ELEVATION (Top-Left) with cutting plane A-A.
 	sideCX := x0 + drawW*0.26
-	sideCY := y0 + drawH*0.72
+	sideCY := y0 + drawH*0.74
 	sx0, sy0 := sideCX-0.5*lS, sideCY-0.5*hS
 	doc.AddText(standards.LayerDimGDT, x0+10.0*tScale, y1-14.0*tScale, 4.8*tScale, vector.AlignLeft,
 		fmt.Sprintf("ISO 128 PART BLUEPRINT: %s (%s)", g.partTitle, g.category), true)
-	doc.AddText(standards.LayerDimGDT, sx0, sideCY+0.5*hS+16.0*tScale, 4.2*tScale, vector.AlignLeft, "SIDE ELEVATION (FS / WL)", true)
+	sideTitleY := math.Min(y1-22.0*tScale, sy0+hS+21.0*tScale)
+	doc.AddText(standards.LayerDimGDT, sx0, sideTitleY, 4.2*tScale, vector.AlignLeft, "SIDE ELEVATION (FS / WL)", true)
 
 	doc.AddLine(standards.LayerCenterline, sx0-8.0*tScale, sideCY, sx0+lS+8.0*tScale, sideCY)
-	doc.AddRect(standards.LayerOMLVisible, sx0, sy0, lS, hS)
-	// Mounting flanges at forward & aft bulkheads (0.35mm medium solid).
-	flangeW := math.Min(8.0*tScale, lS*0.08)
-	doc.AddRect(standards.LayerIMLVisible, sx0+lS*0.12, sy0-2.0*tScale, flangeW, hS+4.0*tScale)
-	doc.AddRect(standards.LayerIMLVisible, sx0+lS*0.82, sy0-2.0*tScale, flangeW, hS+4.0*tScale)
-	// Hidden inner bore / cavity walls.
-	doc.AddLine(standards.LayerHidden, sx0, sy0+tS, sx0+lS, sy0+tS)
-	doc.AddLine(standards.LayerHidden, sx0, sy0+hS-tS, sx0+lS, sy0+hS-tS)
+	drawISOPartSilhouette(doc, g.silhouetteKind, sx0, sy0, lS, hS, tS, tScale)
 
 	// Section cut plane A-A vertical line across Side Elevation.
 	doc.AddLine(standards.LayerSectionCut, sideCX, sy0-10.0*tScale, sideCX, sy0+hS+10.0*tScale)
@@ -1458,18 +1504,18 @@ func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
 	doc.AddText(standards.LayerSectionCut, sideCX, sy0+hS+12.0*tScale, 4.4*tScale, vector.AlignCenter, "A", true)
 	doc.AddText(standards.LayerSectionCut, sideCX, sy0-15.5*tScale, 4.4*tScale, vector.AlignCenter, "A", true)
 
-	// Millimeter linear dimensions with +/- tolerances.
-	drawGALinearDimH(doc, sx0, sx0+lS, sy0+hS+2.0*tScale, sy0+hS+9.0*tScale, 4.4*tScale, fmt.Sprintf("%.1f +/-0.25 mm", g.lengthMM))
+	// Place length dimension cleanly BELOW Side Elevation with generous clearance below
+	// the bottom section arrow A so text never collides.
+	lenDimY := sy0 - 30.0*tScale
+	drawGALinearDimH(doc, sx0, sx0+lS, sy0-2.0*tScale, lenDimY, 4.4*tScale, fmt.Sprintf("%.1f +/-0.25 mm", g.lengthMM))
 	drawGALinearDimV(doc, sx0-12.0*tScale, sy0, sy0+hS, sx0-2.0*tScale, 4.4*tScale, fmt.Sprintf("%.1f +/-0.20", g.heightMM))
 
 	// 2. TOP PLANFORM (Bottom-Left, X-aligned under Side Elevation).
-	topCY := y0 + drawH*0.28
+	topCY := y0 + drawH*0.26
 	ty0 := topCY - 0.5*wS
 	doc.AddText(standards.LayerDimGDT, sx0, topCY+0.5*wS+12.0*tScale, 4.2*tScale, vector.AlignLeft, "TOP PLANFORM (FS / BL)", true)
 	doc.AddLine(standards.LayerCenterline, sx0-8.0*tScale, topCY, sx0+lS+8.0*tScale, topCY)
-	doc.AddRect(standards.LayerOMLVisible, sx0, ty0, lS, wS)
-	doc.AddLine(standards.LayerHidden, sx0, ty0+tS, sx0+lS, ty0+tS)
-	doc.AddLine(standards.LayerHidden, sx0, ty0+wS-tS, sx0+lS, ty0+wS-tS)
+	drawISOPartSilhouette(doc, g.silhouetteKind, sx0, ty0, lS, wS, tS, tScale)
 	drawGALinearDimV(doc, sx0-12.0*tScale, ty0, ty0+wS, sx0-2.0*tScale, 4.4*tScale, fmt.Sprintf("%.1f +/-0.20", g.widthMM))
 
 	// 3. SECTION A-A (45-DEGREE CROSS-HATCHED CUT, Top-Right) — ISO 128 flange/housing cut!
@@ -1550,6 +1596,190 @@ func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
 	}
 
 	return doc
+}
+
+// drawISOPartSilhouette renders a multi-stage aerospace orthographic silhouette
+// inside [x0, x0+lS] x [y0, y0+hS] for engines, inlet/nozzle ducts, weapons/pods,
+// AESA radars, and fuel tanks instead of a plain blank rectangle.
+func drawISOPartSilhouette(doc *vector.SheetDocument, kind string, x0, y0, lS, hS, tS, tScale float64) {
+	cy := y0 + 0.5*hS
+	halfH := 0.5 * hS
+	flangeW := math.Min(6.0*tScale, lS*0.06)
+
+	switch kind {
+	case "engine":
+		// Multi-stage turbofan/jet engine: tapered inlet lip, fan/LPC case, waisted HPC/combustor,
+		// afterburner/turbine case, and convergent-divergent exhaust nozzle petals.
+		rIn := halfH * 0.92
+		rFan := halfH
+		rCore := halfH * 0.88
+		rAB := halfH * 0.92
+		rThroat := halfH * 0.76
+		rExit := halfH * 0.84
+		profile := []math3d.Vec2{
+			{X: x0, Y: cy + rIn},
+			{X: x0 + lS*0.07, Y: cy + rFan},
+			{X: x0 + lS*0.32, Y: cy + rFan},
+			{X: x0 + lS*0.38, Y: cy + rCore},
+			{X: x0 + lS*0.66, Y: cy + rCore},
+			{X: x0 + lS*0.70, Y: cy + rAB},
+			{X: x0 + lS*0.84, Y: cy + rAB},
+			{X: x0 + lS*0.92, Y: cy + rThroat},
+			{X: x0 + lS, Y: cy + rExit},
+			{X: x0 + lS, Y: cy - rExit},
+			{X: x0 + lS*0.92, Y: cy - rThroat},
+			{X: x0 + lS*0.84, Y: cy - rAB},
+			{X: x0 + lS*0.70, Y: cy - rAB},
+			{X: x0 + lS*0.66, Y: cy - rCore},
+			{X: x0 + lS*0.38, Y: cy - rCore},
+			{X: x0 + lS*0.32, Y: cy - rFan},
+			{X: x0 + lS*0.07, Y: cy - rFan},
+			{X: x0, Y: cy - rIn},
+		}
+		doc.AddPolyline(standards.LayerOMLVisible, profile, true)
+		// Forward nose spinner cone inside inlet.
+		doc.AddPolyline(standards.LayerIMLVisible, []math3d.Vec2{
+			{X: x0 + lS*0.02, Y: cy},
+			{X: x0 + lS*0.11, Y: cy + halfH*0.24},
+			{X: x0 + lS*0.11, Y: cy - halfH*0.24},
+		}, true)
+		// Fan / LPC stage rings & combustor band ribs.
+		for _, frac := range []float64{0.14, 0.20, 0.26} {
+			sx := x0 + lS*frac
+			doc.AddLine(standards.LayerIMLVisible, sx, cy-rFan, sx, cy+rFan)
+		}
+		for _, frac := range []float64{0.44, 0.52, 0.60} {
+			sx := x0 + lS*frac
+			doc.AddLine(standards.LayerIMLVisible, sx, cy-rCore, sx, cy+rCore)
+		}
+		// Forward & aft mounting flange rings.
+		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.30, cy-rFan-1.8*tScale, flangeW, 2*rFan+3.6*tScale)
+		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.76, cy-rAB-1.8*tScale, flangeW, 2*rAB+3.6*tScale)
+		// Convergent-divergent nozzle throat ring & petal striations.
+		doc.AddLine(standards.LayerIMLVisible, x0+lS*0.84, cy-rAB, x0+lS*0.84, cy+rAB)
+		doc.AddLine(standards.LayerIMLVisible, x0+lS*0.92, cy-rThroat, x0+lS*0.92, cy+rThroat)
+		for _, f := range []float64{-0.55, -0.20, 0.20, 0.55} {
+			doc.AddLine(standards.LayerIMLVisible, x0+lS*0.84, cy+f*rAB, x0+lS, cy+f*rExit)
+		}
+		// Hidden inner gas-path bore walls.
+		doc.AddLine(standards.LayerHidden, x0+lS*0.07, cy+math.Max(rCore-tS, halfH*0.45), x0+lS*0.84, cy+math.Max(rCore-tS, halfH*0.45))
+		doc.AddLine(standards.LayerHidden, x0+lS*0.07, cy-math.Max(rCore-tS, halfH*0.45), x0+lS*0.84, cy-math.Max(rCore-tS, halfH*0.45))
+
+	case "inlet_nozzle":
+		// Aerodynamic duct / nacelle: beveled inlet lip, stiffening rings, slightly tapered exit.
+		rIn := halfH * 0.94
+		rMid := halfH
+		rOut := halfH * 0.88
+		profile := []math3d.Vec2{
+			{X: x0, Y: cy + rIn},
+			{X: x0 + lS*0.09, Y: cy + rMid},
+			{X: x0 + lS*0.82, Y: cy + rMid},
+			{X: x0 + lS, Y: cy + rOut},
+			{X: x0 + lS, Y: cy - rOut},
+			{X: x0 + lS*0.82, Y: cy - rMid},
+			{X: x0 + lS*0.09, Y: cy - rMid},
+			{X: x0, Y: cy - rIn},
+		}
+		doc.AddPolyline(standards.LayerOMLVisible, profile, true)
+		for _, frac := range []float64{0.25, 0.50, 0.75} {
+			sx := x0 + lS*frac
+			doc.AddLine(standards.LayerIMLVisible, sx, cy-rMid, sx, cy+rMid)
+		}
+		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.14, cy-rMid-1.6*tScale, flangeW, 2*rMid+3.2*tScale)
+		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.80, cy-rMid-1.6*tScale, flangeW, 2*rMid+3.2*tScale)
+		doc.AddLine(standards.LayerHidden, x0+lS*0.06, cy+rMid-tS, x0+lS*0.96, cy+rOut-tS*0.8)
+		doc.AddLine(standards.LayerHidden, x0+lS*0.06, cy-rMid+tS, x0+lS*0.96, cy-rOut+tS*0.8)
+
+	case "weapon":
+		// Missile / external store / pod: ogive nose cone, cylindrical body, mid-body strakes, tail fins.
+		rBody := halfH * 0.58
+		rTail := halfH * 0.46
+		body := []math3d.Vec2{
+			{X: x0, Y: cy},
+			{X: x0 + lS*0.08, Y: cy + rBody*0.65},
+			{X: x0 + lS*0.18, Y: cy + rBody},
+			{X: x0 + lS*0.92, Y: cy + rBody},
+			{X: x0 + lS, Y: cy + rTail},
+			{X: x0 + lS, Y: cy - rTail},
+			{X: x0 + lS*0.92, Y: cy - rBody},
+			{X: x0 + lS*0.18, Y: cy - rBody},
+			{X: x0 + lS*0.08, Y: cy - rBody*0.65},
+		}
+		doc.AddPolyline(standards.LayerOMLVisible, body, true)
+		// Mid-body strakes & aft control fins within [y0, y0+hS].
+		for _, sign := range []float64{1, -1} {
+			doc.AddPolyline(standards.LayerIMLVisible, []math3d.Vec2{
+				{X: x0 + lS*0.42, Y: cy + sign*rBody},
+				{X: x0 + lS*0.54, Y: cy + sign*halfH},
+				{X: x0 + lS*0.62, Y: cy + sign*halfH},
+				{X: x0 + lS*0.62, Y: cy + sign*rBody},
+			}, false)
+			doc.AddPolyline(standards.LayerIMLVisible, []math3d.Vec2{
+				{X: x0 + lS*0.80, Y: cy + sign*rBody},
+				{X: x0 + lS*0.88, Y: cy + sign*halfH},
+				{X: x0 + lS*0.96, Y: cy + sign*halfH},
+				{X: x0 + lS*0.96, Y: cy + sign*rTail},
+			}, false)
+		}
+		doc.AddLine(standards.LayerIMLVisible, x0+lS*0.18, cy-rBody, x0+lS*0.18, cy+rBody)
+		doc.AddLine(standards.LayerHidden, x0+lS*0.20, cy+rBody*0.7, x0+lS*0.90, cy+rBody*0.7)
+		doc.AddLine(standards.LayerHidden, x0+lS*0.20, cy-rBody*0.7, x0+lS*0.90, cy-rBody*0.7)
+
+	case "radar":
+		// AESA radar & radome nose assembly: ogive radome dome, canted planar array bulkhead, cooling chassis.
+		rBody := halfH
+		profile := []math3d.Vec2{
+			{X: x0, Y: cy},
+			{X: x0 + lS*0.12, Y: cy + rBody*0.68},
+			{X: x0 + lS*0.28, Y: cy + rBody},
+			{X: x0 + lS, Y: cy + rBody},
+			{X: x0 + lS, Y: cy - rBody},
+			{X: x0 + lS*0.28, Y: cy - rBody},
+			{X: x0 + lS*0.12, Y: cy - rBody*0.68},
+		}
+		doc.AddPolyline(standards.LayerOMLVisible, profile, true)
+		// Canted AESA antenna face & T/R module bulkhead.
+		doc.AddLine(standards.LayerIMLVisible, x0+lS*0.30, cy-rBody, x0+lS*0.24, cy+rBody)
+		doc.AddLine(standards.LayerIMLVisible, x0+lS*0.38, cy-rBody, x0+lS*0.38, cy+rBody)
+		for _, frac := range []float64{0.55, 0.70, 0.85} {
+			sx := x0 + lS*frac
+			doc.AddLine(standards.LayerIMLVisible, sx, cy-rBody*0.85, sx, cy+rBody*0.85)
+		}
+		doc.AddLine(standards.LayerHidden, x0+lS*0.38, cy+rBody-tS, x0+lS, cy+rBody-tS)
+		doc.AddLine(standards.LayerHidden, x0+lS*0.38, cy-rBody+tS, x0+lS, cy-rBody+tS)
+
+	case "fuel":
+		// Aerospace fuel tank / bladder: chamfered end caps, internal slosh baffles, top filler boss.
+		ch := math.Min(lS*0.08, halfH*0.35)
+		profile := []math3d.Vec2{
+			{X: x0 + ch, Y: y0 + hS},
+			{X: x0 + lS - ch, Y: y0 + hS},
+			{X: x0 + lS, Y: y0 + hS - ch},
+			{X: x0 + lS, Y: y0 + ch},
+			{X: x0 + lS - ch, Y: y0},
+			{X: x0 + ch, Y: y0},
+			{X: x0, Y: y0 + ch},
+			{X: x0, Y: y0 + hS - ch},
+		}
+		doc.AddPolyline(standards.LayerOMLVisible, profile, true)
+		// Internal slosh baffles (dashed) & mounting straps.
+		for _, frac := range []float64{0.25, 0.50, 0.75} {
+			sx := x0 + lS*frac
+			doc.AddLine(standards.LayerHidden, sx, y0+tS, sx, y0+hS-tS)
+		}
+		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.18, y0-1.5*tScale, flangeW, hS+3.0*tScale)
+		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.78, y0-1.5*tScale, flangeW, hS+3.0*tScale)
+		doc.AddLine(standards.LayerHidden, x0+ch, y0+tS, x0+lS-ch, y0+tS)
+		doc.AddLine(standards.LayerHidden, x0+ch, y0+hS-tS, x0+lS-ch, y0+hS-tS)
+
+	default:
+		// General rectangular aerospace chassis with mounting flanges and hidden inner walls.
+		doc.AddRect(standards.LayerOMLVisible, x0, y0, lS, hS)
+		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.12, y0-2.0*tScale, flangeW, hS+4.0*tScale)
+		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.82, y0-2.0*tScale, flangeW, hS+4.0*tScale)
+		doc.AddLine(standards.LayerHidden, x0, y0+tS, x0+lS, y0+tS)
+		doc.AddLine(standards.LayerHidden, x0, y0+hS-tS, x0+lS, y0+hS-tS)
+	}
 }
 
 func sortedFuselageSections(in []model.FuselageSection) []model.FuselageSection {
@@ -1634,9 +1864,11 @@ func polylinePerimeterAndArea(pts []math3d.Vec2, closed bool) (float64, float64)
 		perim += math.Hypot(b.X-a.X, b.Y-a.Y)
 		area2 += a.X*b.Y - b.X*a.Y
 	}
-	if closed {
+	if len(pts) >= 3 {
 		a, b := pts[len(pts)-1], pts[0]
-		perim += math.Hypot(b.X-a.X, b.Y-a.Y)
+		if closed {
+			perim += math.Hypot(b.X-a.X, b.Y-a.Y)
+		}
 		area2 += a.X*b.Y - b.X*a.Y
 		return perim, 0.5 * math.Abs(area2)
 	}
@@ -1654,10 +1886,7 @@ func evaluateWingStations(w model.WingSpec, frontSparFrac, rearSparFrac float64)
 		if i > 0 {
 			prev := w.Sections[i-1]
 			ds := finiteOr(sec.SpanY, 0) - finiteOr(prev.SpanY, 0)
-			sweepFrac := finiteOr(sec.SweepFrac, 0.25)
-			if sweepFrac == 0 {
-				sweepFrac = 0.25
-			}
+			sweepFrac := clampFloat(finiteOr(sec.SweepFrac, 0.0), 0.0, 1.0)
 			sweepRad := clampFloat(finiteOr(sec.SweepRad, 0), -1.45, 1.45)
 			dxRef := ds * math.Tan(sweepRad)
 			prevChord := math.Max(0.01, finiteOr(prev.Chord, 1.0))
@@ -2069,6 +2298,41 @@ func truncateASCII(s string, maxLen int) string {
 		return s
 	}
 	return string(runes[:maxLen])
+}
+
+// abbreviateMaterialSpec formats aerospace material specs cleanly into maxLen
+// characters without awkward mid-word truncation (e.g. "IM7/8552 CF-EP").
+func abbreviateMaterialSpec(matl string, maxLen int) string {
+	up := strings.ToUpper(strings.TrimSpace(matl))
+	if up == "" {
+		return "AL 7075-T651"
+	}
+	if len(up) <= maxLen {
+		return up
+	}
+	// Replace verbose composite / alloy phrases with standard aerospace abbreviations.
+	repl := []struct{ old, nw string }{
+		{"AEROSPACE CARBON/EPOXY", "CF-EP"},
+		{"CARBON/EPOXY", "CF-EP"},
+		{"CARBON EPOXY", "CF-EP"},
+		{"CARBON FIBER", "CF"},
+		{"COMPOSITE", "COMP"},
+		{"ALUMINUM ", "AL "},
+		{"TITANIUM ", "TI "},
+	}
+	s := up
+	for _, r := range repl {
+		s = strings.ReplaceAll(s, r.old, r.nw)
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= maxLen {
+		return s
+	}
+	// Trim cleanly at word boundary rather than slicing mid-word.
+	if idx := strings.LastIndexByte(s[:maxLen], ' '); idx >= maxLen/2 {
+		return strings.TrimSpace(s[:idx])
+	}
+	return truncateASCII(s, maxLen)
 }
 
 func isFinite(v float64) bool {

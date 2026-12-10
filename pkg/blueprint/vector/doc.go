@@ -6,6 +6,7 @@ package vector
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
 	"github.com/cinderflaer/aperture/pkg/math3d"
@@ -439,18 +440,21 @@ func (d *SheetDocument) BuildChrome() {
 	d.AddLine(standards.LayerTitleBlock, tx0+tw*0.65, ty0, tx0+tw*0.65, ty0+th)
 	d.AddLine(standards.LayerTitleBlock, tx0+tw*0.35, ty0, tx0+tw*0.35, ty0+rowH*2)
 
+	leftCellW := tw*0.65 - 5.0
+	rightCellW := tw*0.35 - 5.0
+
 	// Row 5 (top): Organization + CAGE | Release Status.
-	d.AddText(standards.LayerTitleBlock, tx0+2.5, ty0+rowH*4+3.5, 3.0, AlignLeft, fmt.Sprintf("%s  [CAGE: %s]", tb.Organization, tb.CageCode), true)
-	d.AddText(standards.LayerTitleBlock, tx0+tw*0.65+2.5, ty0+rowH*4+3.5, 2.5, AlignLeft, string(tb.ReleaseStatus), true)
+	d.addFittedCellText(tx0+2.5, ty0+rowH*4+3.5, leftCellW, 3.0, 2.0, fmt.Sprintf("%s  [CAGE: %s]", tb.Organization, tb.CageCode))
+	d.addFittedCellText(tx0+tw*0.65+2.5, ty0+rowH*4+3.5, rightCellW, 2.5, 1.8, string(tb.ReleaseStatus))
 
 	// Row 4: Drawing Title | DWG No.
-	d.AddText(standards.LayerTitleBlock, tx0+2.5, ty0+rowH*3+3.5, 3.2, AlignLeft, tb.DrawingTitle, true)
-	d.AddText(standards.LayerTitleBlock, tx0+tw*0.65+2.5, ty0+rowH*3+3.5, 2.6, AlignLeft, "DWG: "+tb.DrawingNumber, true)
+	d.addBoundedTitleText(tx0+2.5, ty0+rowH*3, leftCellW, rowH, tb.DrawingTitle)
+	d.addFittedCellText(tx0+tw*0.65+2.5, ty0+rowH*3+3.5, rightCellW, 2.6, 1.8, "DWG: "+tb.DrawingNumber)
 
 	// Row 3: Material & Finish | Part No & Rev.
-	d.AddText(standards.LayerTitleBlock, tx0+2.5, ty0+rowH*2+5.5, 2.2, AlignLeft, "MATL: "+tb.MaterialSpec, true)
-	d.AddText(standards.LayerTitleBlock, tx0+2.5, ty0+rowH*2+1.8, 2.0, AlignLeft, "FINISH: "+tb.FinishSpec, true)
-	d.AddText(standards.LayerTitleBlock, tx0+tw*0.65+2.5, ty0+rowH*2+3.5, 2.4, AlignLeft, fmt.Sprintf("P/N: %s  REV %s", tb.PartNumber, tb.Revision), true)
+	d.addFittedCellText(tx0+2.5, ty0+rowH*2+5.5, leftCellW, 2.2, 1.7, "MATL: "+tb.MaterialSpec)
+	d.addFittedCellText(tx0+2.5, ty0+rowH*2+1.8, leftCellW, 2.0, 1.6, "FINISH: "+tb.FinishSpec)
+	d.addFittedCellText(tx0+tw*0.65+2.5, ty0+rowH*2+3.5, rightCellW, 2.4, 1.7, fmt.Sprintf("P/N: %s  REV %s", tb.PartNumber, tb.Revision))
 
 	// Row 2: Scale / Units | Mass / Projection | Sheet X of Y.
 	d.AddText(standards.LayerTitleBlock, tx0+2.5, ty0+rowH+3.5, 2.4, AlignLeft, fmt.Sprintf("SCALE: %s  UNITS: %s", tb.ScaleLabel, tb.Units), true)
@@ -484,7 +488,7 @@ func (d *SheetDocument) BuildChrome() {
 	}
 	d.AddText(standards.LayerTitleBlock, tx0+2.5, ty0+3.5, 2.0, AlignLeft, "REV_ID: "+revShort, true)
 	d.AddText(standards.LayerTitleBlock, tx0+tw*0.35+2.5, ty0+3.5, 2.0, AlignLeft, "PROV: "+provShort, true)
-	d.AddText(standards.LayerTitleBlock, tx0+tw*0.65+2.5, ty0+3.5, 2.0, AlignLeft, "DFM: "+tb.DFMSummary, true)
+	d.addFittedCellText(tx0+tw*0.65+2.5, ty0+3.5, rightCellW, 2.0, 1.6, "DFM: "+tb.DFMSummary)
 
 	// General Tolerance banner directly left of title block.
 	d.AddText(standards.LayerTitleBlock, bx0+4.0, by0+2.5, 2.2, AlignLeft, tb.GeneralTolNote, true)
@@ -496,6 +500,119 @@ func (d *SheetDocument) BuildChrome() {
 	d.AddLine(standards.LayerTitleBlock, rx0, ry0+7.0, rx0+rw, ry0+7.0)
 	d.AddText(standards.LayerTitleBlock, rx0+2.0, ry0+8.8, 2.2, AlignLeft, "REV  |  ZONE  |  DESCRIPTION  |  PROVENANCE", true)
 	d.AddText(standards.LayerTitleBlock, rx0+2.0, ry0+2.0, 2.0, AlignLeft, fmt.Sprintf("%-4s |  ALL   |  INITIAL RELEASE (%s)", tb.Revision, revShort), true)
+}
+
+// StampSheetNumber updates SheetSet, TitleBlock sheet numbering, and the rendered
+// "SHEET K OF N" title-block text entity in place so every sheet in an assembled
+// drawing set or ZIP archive carries a unique sequential sheet number.
+func (d *SheetDocument) StampSheetNumber(sheetNum, totalSheets int) {
+	if d == nil {
+		return
+	}
+	d.SheetSet = sheetNum
+	d.TitleBlock.SheetNumber = sheetNum
+	d.TitleBlock.TotalSheets = totalSheets
+	wantLabel := fmt.Sprintf("SHEET %d OF %d", sheetNum, totalSheets)
+	updated := false
+	for i := range d.Texts {
+		if d.Texts[i].Layer == standards.LayerTitleBlock &&
+			strings.HasPrefix(d.Texts[i].Content, "SHEET ") &&
+			strings.Contains(d.Texts[i].Content, " OF ") {
+			d.Texts[i].Content = wantLabel
+			updated = true
+		}
+	}
+	if !updated {
+		s := d.Spec
+		bx1, by0 := s.WidthMM-s.MarginRight, s.MarginBot
+		tx0 := bx1 - s.TitleBlockW
+		rowH := s.TitleBlockH / 5.0
+		d.AddText(standards.LayerTitleBlock, tx0+s.TitleBlockW*0.65+2.5, by0+rowH+3.5, 2.4, AlignLeft, wantLabel, true)
+	}
+}
+
+// addBoundedTitleText renders the drawing title strictly within [x, x+availW] and
+// [rowBotY, rowBotY+rowH]. Short titles stay single-line at 3.2mm; medium titles
+// shrink slightly to 2.6mm; long titles wrap cleanly across 2 lines (truncating line 2
+// with "..." only if needed) so title text never crosses into the DWG: column.
+func (d *SheetDocument) addBoundedTitleText(x, rowBotY, availW, rowH float64, title string) {
+	title = strings.TrimSpace(title)
+	if title == "" || availW <= 0 {
+		return
+	}
+	const charFactor = 0.65
+	if float64(len(title))*3.2*charFactor <= availW {
+		d.AddText(standards.LayerTitleBlock, x, rowBotY+3.5, 3.2, AlignLeft, title, true)
+		return
+	}
+	if float64(len(title))*2.6*charFactor <= availW {
+		d.AddText(standards.LayerTitleBlock, x, rowBotY+3.8, 2.6, AlignLeft, title, true)
+		return
+	}
+
+	lineH := math.Min(2.3, rowH*0.24)
+	maxChars := int(math.Floor(availW / (lineH * charFactor)))
+	if maxChars < 8 {
+		maxChars = 8
+	}
+	line1, line2 := wrapTwoLines(title, maxChars)
+	if line2 == "" {
+		d.AddText(standards.LayerTitleBlock, x, rowBotY+3.8, lineH, AlignLeft, line1, true)
+		return
+	}
+	d.AddText(standards.LayerTitleBlock, x, rowBotY+rowH*0.56, lineH, AlignLeft, line1, true)
+	d.AddText(standards.LayerTitleBlock, x, rowBotY+rowH*0.18, lineH, AlignLeft, line2, true)
+}
+
+func (d *SheetDocument) addFittedCellText(x, y, availW, maxH, minH float64, content string) {
+	if content == "" || availW <= 0 {
+		return
+	}
+	const charFactor = 0.65
+	h := maxH
+	if estW := float64(len(content)) * h * charFactor; estW > availW {
+		h = math.Max(minH, availW/(float64(len(content))*charFactor))
+	}
+	maxChars := int(math.Floor(availW / (h * charFactor)))
+	if maxChars < 4 {
+		maxChars = 4
+	}
+	content = truncateWithEllipsis(content, maxChars)
+	d.AddText(standards.LayerTitleBlock, x, y, h, AlignLeft, content, true)
+}
+
+func wrapTwoLines(s string, maxChars int) (string, string) {
+	if len(s) <= maxChars {
+		return s, ""
+	}
+	// Find best word break at or before maxChars.
+	split := -1
+	for i := maxChars; i >= maxChars/2; i-- {
+		if i < len(s) && s[i] == ' ' {
+			split = i
+			break
+		}
+	}
+	var l1, rest string
+	if split > 0 {
+		l1 = strings.TrimSpace(s[:split])
+		rest = strings.TrimSpace(s[split+1:])
+	} else {
+		l1 = strings.TrimSpace(s[:maxChars])
+		rest = strings.TrimSpace(s[maxChars:])
+	}
+	l2 := truncateWithEllipsis(rest, maxChars)
+	return l1, l2
+}
+
+func truncateWithEllipsis(s string, maxChars int) string {
+	if len(s) <= maxChars {
+		return s
+	}
+	if maxChars <= 3 {
+		return s[:maxChars]
+	}
+	return strings.TrimRight(s[:maxChars-3], " ") + "..."
 }
 
 // CountTextOverlaps returns the number of overlapping non-chrome text pairs (VV-BP-04 invariant).

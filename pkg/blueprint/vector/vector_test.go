@@ -223,3 +223,62 @@ func TestExportSVG_ASMEHierarchyHatchingAndHitRegions(t *testing.T) {
 		}
 	}
 }
+
+func TestTitleBlock_LongDrawingTitleBoundedAndStampSheetNumber(t *testing.T) {
+	t.Parallel()
+	longTitles := []string{
+		"PART PLAN - WING/TAIL: FORWARD-SWEPT AEROELASTIC STEALTH WING (-26 DEG)",
+		"ISO PART BLUEPRINT - ENGINE: PRATT & WHITNEY F119-PW-100 TURBOFAN",
+		"EXTREMELY LONG CUSTOM AEROSPACE STRUCTURAL ASSEMBLY DRAWING TITLE EXCEEDING TWO FULL TITLE BLOCK ROWS BY A VERY WIDE MARGIN",
+	}
+	for _, title := range longTitles {
+		tb := standards.TitleBlockData{
+			DrawingTitle:  title,
+			DrawingNumber: "AS-X47S-57-P05",
+			PartNumber:    "AS-X47S-WNG01",
+			Revision:      "A",
+			ReleaseStatus: standards.ReleaseProduction,
+			MaterialSpec:  "IM7/8552 AEROSPACE CARBON/EPOXY PREPREG",
+			FinishSpec:    "MIL-A-8625 TYPE II + MIL-PRF-23377 LOW-OBSERVABLE RAM COATING",
+			SheetNumber:   1,
+			TotalSheets:   8,
+		}
+		doc := NewSheetDocument("TEST-TB-01", 1, standards.FormatISOA1, tb)
+		bx1 := doc.Spec.WidthMM - doc.Spec.MarginRight
+		by0 := doc.Spec.MarginBot
+		tx0 := bx1 - doc.Spec.TitleBlockW
+		dwgColX := tx0 + doc.Spec.TitleBlockW*0.65
+
+		for _, txt := range doc.Texts {
+			if txt.Layer != standards.LayerTitleBlock {
+				continue
+			}
+			// Any text inside the bottom-right title block's left column must never cross into the DWG: column.
+			if txt.Pos.Y >= by0 && txt.Pos.Y <= by0+doc.Spec.TitleBlockH && txt.Pos.X >= tx0 && txt.Pos.X < dwgColX {
+				bb := EstimateTextBBox(txt)
+				if bb.MaxX > dwgColX-0.5 {
+					t.Errorf("title-block text %q (pos.x=%.2f, h=%.2f) overflows DWG divider %.2f (maxX=%.2f)",
+						txt.Content, txt.Pos.X, txt.HeightMM, dwgColX, bb.MaxX)
+				}
+			}
+		}
+
+		doc.StampSheetNumber(7, 21)
+		if doc.SheetSet != 7 || doc.TitleBlock.SheetNumber != 7 || doc.TitleBlock.TotalSheets != 21 {
+			t.Fatalf("StampSheetNumber did not update metadata: set=%d num=%d/%d",
+				doc.SheetSet, doc.TitleBlock.SheetNumber, doc.TitleBlock.TotalSheets)
+		}
+		foundStamped := false
+		for _, txt := range doc.Texts {
+			if txt.Content == "SHEET 7 OF 21" {
+				foundStamped = true
+			}
+			if txt.Content == "SHEET 1 OF 8" {
+				t.Errorf("stale SHEET 1 OF 8 label remained after StampSheetNumber")
+			}
+		}
+		if !foundStamped {
+			t.Errorf("expected SHEET 7 OF 21 in title block texts after StampSheetNumber")
+		}
+	}
+}
