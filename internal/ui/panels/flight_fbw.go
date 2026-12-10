@@ -155,17 +155,17 @@ func (p *FlightPFDPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 			spdBox := image.Rect(4, 8, tapeW+2, sz.Y-8)
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect(spdBox).Op())
 			drawBoxOutline(gtx.Ops, spdBox, th.Pal.BorderSubtle)
-			drawOverlayText(gtx, th, "VCAS", spdBox.Min.X+4, spdBox.Min.Y+4, unit.Sp(9), th.Pal.TextSecondary)
+			drawOverlayText(gtx, th, "VCAS", spdBox.Min.X+4, spdBox.Min.Y+4, unit.Sp(12), th.Pal.TextSecondary)
 			drawOverlayText(gtx, th, fmt.Sprintf("%.0f", t.Vcas), spdBox.Min.X+4, int(cy)-8, unit.Sp(12), th.Pal.StatusNominal)
-			drawOverlayText(gtx, th, fmt.Sprintf("M %.2f", t.Mach), spdBox.Min.X+4, spdBox.Max.Y-18, unit.Sp(10), th.Pal.AccentPrimary)
+			drawOverlayText(gtx, th, fmt.Sprintf("M %.2f", t.Mach), spdBox.Min.X+4, spdBox.Max.Y-20, unit.Sp(12), th.Pal.AccentPrimary)
 
 			// Right Altitude Tape
 			altBox := image.Rect(sz.X-tapeW-2, 8, sz.X-4, sz.Y-8)
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect(altBox).Op())
 			drawBoxOutline(gtx.Ops, altBox, th.Pal.BorderSubtle)
-			drawOverlayText(gtx, th, "ALT m", altBox.Min.X+4, altBox.Min.Y+4, unit.Sp(9), th.Pal.TextSecondary)
+			drawOverlayText(gtx, th, "ALT m", altBox.Min.X+4, altBox.Min.Y+4, unit.Sp(12), th.Pal.TextSecondary)
 			drawOverlayText(gtx, th, fmt.Sprintf("%.0f", t.PosLLA[2]), altBox.Min.X+4, int(cy)-8, unit.Sp(12), th.Pal.StatusNominal)
-			drawOverlayText(gtx, th, fmt.Sprintf("Nz %.2fg", t.Nz), altBox.Min.X+4, altBox.Max.Y-18, unit.Sp(10), th.Pal.SelectionCAD)
+			drawOverlayText(gtx, th, fmt.Sprintf("Nz %.2fg", t.Nz), altBox.Min.X+4, altBox.Max.Y-20, unit.Sp(12), th.Pal.SelectionCAD)
 
 			return layout.Dimensions{Size: sz}
 		}),
@@ -277,15 +277,15 @@ func (p *FCSGraphPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				box := image.Rect(x0, topY, x0+blockW, topY+blockH)
 				paint.FillShape(gtx.Ops, colors[i], clip.Rect(box).Op())
 				drawBoxOutline(gtx.Ops, box, th.Pal.AccentPrimary)
-				drawOverlayText(gtx, th, labels[i], x0+5, topY+9, unit.Sp(9), th.Pal.TextPrimary)
+				drawOverlayText(gtx, th, labels[i], x0+5, topY+8, unit.Sp(12), th.Pal.TextPrimary)
 			}
 
 			// Draw feedback block
 			fbY := topY + blockH + 30
-			fbBox := image.Rect(sz.X/2-85, fbY-14, sz.X/2+85, fbY+14)
+			fbBox := image.Rect(sz.X/2-115, fbY-16, sz.X/2+115, fbY+16)
 			paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(fbBox).Op())
 			drawBoxOutline(gtx.Ops, fbBox, th.Pal.SelectionCAD)
-			drawOverlayText(gtx, th, "IMU (p,q,r,Nz,Alpha) + EnvProtect", fbBox.Min.X+6, fbBox.Min.Y+7, unit.Sp(9), th.Pal.SelectionCAD)
+			drawOverlayText(gtx, th, "IMU (p,q,r,Nz,Alpha) + EnvProtect", fbBox.Min.X+6, fbBox.Min.Y+8, unit.Sp(12), th.Pal.SelectionCAD)
 
 			// Record all directional signal arrows in a single clean clip.Path
 			var arrows clip.Path
@@ -333,14 +333,14 @@ func (p *FCSGraphPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 // TelemetryStripPanel renders live 6-DOF RK4 strip charts from TelemetryRing with
 // a flat 26dp desktop Flight Test maneuver toolbar.
 type TelemetryStripPanel struct {
-	ctrl       *app.Controller
-	btnPlay    widget.Clickable
-	btnReset   widget.Clickable
-	btnDoublet widget.Clickable
-	btnPullUp  widget.Clickable
-	btnRoll    widget.Clickable
-	btnChNz    widget.Clickable
-	btnChAlpha widget.Clickable
+	ctrl        *app.Controller
+	btnPlay     widget.Clickable
+	btnReset    widget.Clickable
+	btnDoublet  widget.Clickable
+	btnPullUp   widget.Clickable
+	btnRoll     widget.Clickable
+	btnChNz     widget.Clickable
+	btnChAlpha  widget.Clickable
 	btnChMach   widget.Clickable
 	channel     int // 0=Nz, 1=Alpha, 2=Mach
 	chartStates [3]charts.State

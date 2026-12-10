@@ -44,11 +44,11 @@ func flatToolbar(gtx layout.Context, th *theme.Theme, heightDp int, children ...
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }
 
-// toolbarLabel renders a compact 10sp muted toolbar prefix label.
+// toolbarLabel renders a compact 12sp muted toolbar prefix label.
 func toolbarLabel(gtx layout.Context, th *theme.Theme, text string) layout.Dimensions {
 	return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		lbl := material.Body2(th.Mat, text)
-		lbl.TextSize = unit.Sp(10)
+		lbl.TextSize = unit.Sp(12)
 		lbl.MaxLines = 1
 		lbl.Color = th.Pal.TextMuted
 		return lbl.Layout(gtx)
