@@ -71,7 +71,7 @@ func BuildBVH(pm *mesh.PanelMesh) *BVH {
 	if pm == nil || len(pm.Faces) == 0 {
 		return &BVH{}
 	}
-	tris := make([]Tri, 0, len(pm.Faces)*2)
+	tris := make([]Tri, 0, len(pm.Faces)*4)
 	rootBB := math3d.EmptyBBox3()
 
 	addTri := func(v0, v1, v2 math3d.Vec3, faceID, compID, surfID uint32) {
@@ -112,11 +112,17 @@ func BuildBVH(pm *mesh.PanelMesh) *BVH {
 		if i < len(pm.SurfaceID) {
 			surfID = pm.SurfaceID[i]
 		}
+		isTri := i < len(pm.FaceIsTri) && pm.FaceIsTri[i]
 		v0, v1, v2 := pm.Vertices[f[0]], pm.Vertices[f[1]], pm.Vertices[f[2]]
-		addTri(v0, v1, v2, uint32(i), compID, surfID)
-		if i < len(pm.FaceIsTri) && !pm.FaceIsTri[i] {
+		if isTri {
+			addTri(v0, v1, v2, uint32(i), compID, surfID)
+		} else {
 			v3 := pm.Vertices[f[3]]
-			addTri(v0, v2, v3, uint32(i), compID, surfID)
+			c := v0.Add(v1).Add(v2).Add(v3).Scale(0.25)
+			addTri(v0, v1, c, uint32(i), compID, surfID)
+			addTri(v1, v2, c, uint32(i), compID, surfID)
+			addTri(v2, v3, c, uint32(i), compID, surfID)
+			addTri(v3, v0, c, uint32(i), compID, surfID)
 		}
 	}
 

@@ -145,10 +145,11 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 
 			// Morino Kutta wake sheets from sharp TEEdges: mu_W = mu_upper - mu_lower
 			for _, te := range pm.TEEdges {
-				if int(te.FaceUpper) >= n || int(te.FaceLower) >= n {
+				if int(te.FaceUpper) >= n || int(te.FaceLower) >= n || te.FaceUpper == te.FaceLower {
 					continue
 				}
-				wInf := wakeStripDoubletInfluence(pi, pm.Vertices[te.V0], pm.Vertices[te.V1], vInf)
+				upDir := pm.Normals[te.FaceUpper].Sub(pm.Normals[te.FaceLower])
+				wInf := wakeStripDoubletInfluence(pi, pm.Vertices[te.V0], pm.Vertices[te.V1], vInf, upDir)
 				row[te.FaceUpper] += wInf
 				row[te.FaceLower] -= wInf
 			}
@@ -264,9 +265,15 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 		}
 		var g1, g2 float64
 		det := s11*s22 - s12*s12
-		if math.Abs(det) > 1e-18 {
+		tr := s11 + s22
+		if det > 0.02*tr*tr && tr > 1e-12 {
 			g1 = (s22*b1 - s12*b2) / det
 			g2 = (s11*b2 - s12*b1) / det
+		} else if tr > 1e-12 {
+			// Rank-1 pseudoinverse fallback when 1-ring smooth neighbors are collinear.
+			invTr2 := 1.0 / (tr * tr)
+			g1 = (s11*b1 + s12*b2) * invTr2
+			g2 = (s12*b1 + s22*b2) * invTr2
 		}
 		// Total exterior surface potential Phi = Phi_inf + (-mu) or +mu depending on jump sign:
 		// Since external limit minus internal limit (0) = +mu (with C_ii = -0.5 for internal limit),
@@ -375,29 +382,38 @@ func nearFieldInfluence(pi math3d.Vec3, pm *mesh.PanelMesh, j int) (cij, bij flo
 	return cij, bij
 }
 
-func wakeStripDoubletInfluence(pi, v0, v1, vInf math3d.Vec3) float64 {
-	// Semi-infinite wake strip extending from TE edge (v0->v1) along vInf by 20x span
-	edge := v1.Sub(v0)
-	wn := edge.Cross(vInf).Normalized()
-	if wn.NormSq() == 0 {
+func triSolidAngle(pi, a, b, c math3d.Vec3) float64 {
+	r0 := a.Sub(pi)
+	r1 := b.Sub(pi)
+	r2 := c.Sub(pi)
+	l0 := r0.Norm()
+	l1 := r1.Norm()
+	l2 := r2.Norm()
+	if l0 < 1e-12 || l1 < 1e-12 || l2 < 1e-12 {
 		return 0
 	}
-	// 3-station geometric quadrature along wake length
-	var sum float64
-	const inv4Pi = 1.0 / (4.0 * math.Pi)
-	starts := [3]float64{0.0, 1.0, 4.0}
-	ends := [3]float64{1.0, 4.0, 16.0}
-	midTE := v0.Lerp(v1, 0.5)
-	wSpan := edge.Norm()
-	for k := 0; k < 3; k++ {
-		ds := ends[k] - starts[k]
-		q := midTE.Add(vInf.Scale(0.5 * (starts[k] + ends[k])))
-		rVec := pi.Sub(q)
-		r2 := rVec.NormSq() + 1e-6
-		r := math.Sqrt(r2)
-		sum += inv4Pi * (wSpan * ds) * rVec.Dot(wn) / (r2 * r)
+	num := r0.Dot(r1.Cross(r2))
+	den := l0*l1*l2 + r0.Dot(r1)*l2 + r1.Dot(r2)*l0 + r2.Dot(r0)*l1
+	return 2.0 * math.Atan2(num, den)
+}
+
+func wakeStripDoubletInfluence(pi, v0, v1, vInf, upDir math3d.Vec3) float64 {
+	// Exact analytical solid angle of a semi-infinite flat wake strip extending from (v0, v1) along vInf,
+	// oriented with normal pointing from lower to upper surface (+upDir).
+	edge := v1.Sub(v0)
+	wn := edge.Cross(vInf)
+	if wn.NormSq() < 1e-24 {
+		return 0
 	}
-	return sum
+	if upDir.NormSq() > 0 && wn.Dot(upDir) < 0 {
+		v0, v1 = v1, v0
+	}
+	wakeLen := math.Max(100.0, 50.0*edge.Norm())
+	dWake := vInf.Normalized().Scale(wakeLen)
+	p2 := v1.Add(dWake)
+	p3 := v0.Add(dWake)
+	omega := triSolidAngle(pi, v0, v1, p2) + triSolidAngle(pi, v0, p2, p3)
+	return -omega / (4.0 * math.Pi)
 }
 
 func buildFaceAdjacency(pm *mesh.PanelMesh) [][]int {

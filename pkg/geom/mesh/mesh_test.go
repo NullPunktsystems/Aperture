@@ -250,3 +250,48 @@ func TestCreaseAngleNormalSplitting(t *testing.T) {
 		}
 	}
 }
+
+func TestWingTEEdgesPopulateUpperLowerFaces(t *testing.T) {
+	builders := []struct {
+		name string
+		fn   func() (*model.AircraftModel, error)
+	}{
+		{"c172", refdata.Ref1C172},
+		{"b747", refdata.Ref2B747},
+		{"f16", refdata.Ref3F16},
+		{"hale", refdata.Ref4HALE},
+	}
+	for _, b := range builders {
+		ac, err := b.fn()
+		if err != nil {
+			t.Fatalf("%s: %v", b.name, err)
+		}
+		ew, err := component.EvaluateWing(ac.Geometry.Wings[0], 33)
+		if err != nil {
+			t.Fatalf("%s EvaluateWing: %v", b.name, err)
+		}
+		shells := BuildFullWingMeshes(ew, 1, 1)
+		if len(shells) != 2 {
+			t.Fatalf("%s: got %d shells, want 2", b.name, len(shells))
+		}
+		for sIdx, pm := range shells {
+			if len(pm.TEEdges) == 0 {
+				t.Fatalf("%s shell %d: empty TEEdges", b.name, sIdx)
+			}
+			for ei, te := range pm.TEEdges {
+				if te.FaceUpper == te.FaceLower {
+					t.Fatalf("%s shell %d TEEdge[%d]: FaceUpper == FaceLower (%d)", b.name, sIdx, ei, te.FaceUpper)
+				}
+				if int(te.FaceUpper) >= len(pm.Faces) || int(te.FaceLower) >= len(pm.Faces) {
+					t.Fatalf("%s shell %d TEEdge[%d]: face index out of range (%d, %d >= %d)",
+						b.name, sIdx, ei, te.FaceUpper, te.FaceLower, len(pm.Faces))
+				}
+				nu := pm.Normals[te.FaceUpper]
+				nl := pm.Normals[te.FaceLower]
+				if nu.Z <= 0 || nl.Z >= 0 {
+					t.Fatalf("%s shell %d TEEdge[%d]: unexpected normals upper=%+v lower=%+v", b.name, sIdx, ei, nu, nl)
+				}
+			}
+		}
+	}
+}

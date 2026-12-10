@@ -5,9 +5,12 @@ import (
 	"math"
 	"testing"
 
+	"github.com/cinderflaer/aperture/pkg/geom/component"
 	"github.com/cinderflaer/aperture/pkg/geom/mesh"
 	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/radar/ram"
+	"github.com/cinderflaer/aperture/pkg/refdata"
 )
 
 // buildSquarePlateYZ builds a flat square plate of side a in the Y-Z plane (x=0),
@@ -198,5 +201,143 @@ func TestSweep360AndHotspots(t *testing.T) {
 	biSpec := solver.SolveBistatic(30*math.Pi/180, 0, -30*math.Pi/180, 0)
 	if biSpec.TotalM2 <= mono30.TotalM2 {
 		t.Fatalf("expected specular bistatic RCS (%.4f) > off-broadside monostatic (%.4f)", biSpec.TotalM2, mono30.TotalM2)
+	}
+}
+
+func buildTestAircraftPanelMesh(t *testing.T, m *model.AircraftModel) *mesh.PanelMesh {
+	t.Helper()
+	combined := &mesh.PanelMesh{}
+	appendMesh := func(sub *mesh.PanelMesh) {
+		if sub == nil || len(sub.Faces) == 0 {
+			return
+		}
+		vOff := uint32(len(combined.Vertices))
+		combined.Vertices = append(combined.Vertices, sub.Vertices...)
+		for i, f := range sub.Faces {
+			combined.Faces = append(combined.Faces, [4]uint32{f[0] + vOff, f[1] + vOff, f[2] + vOff, f[3] + vOff})
+			combined.FaceIsTri = append(combined.FaceIsTri, sub.FaceIsTri[i])
+			combined.Normals = append(combined.Normals, sub.Normals[i])
+			combined.Areas = append(combined.Areas, sub.Areas[i])
+			combined.ComponentID = append(combined.ComponentID, sub.ComponentID[i])
+			combined.SurfaceID = append(combined.SurfaceID, sub.SurfaceID[i])
+		}
+	}
+	var compID uint32 = 1
+	for _, fus := range m.Geometry.Fuselages {
+		ef, err := component.EvaluateFuselage(fus, 24)
+		if err != nil {
+			t.Fatalf("EvaluateFuselage %q: %v", fus.ID, err)
+		}
+		rings := make([][]math3d.Vec3, len(ef.Rings))
+		for i, r := range ef.Rings {
+			if len(r.Ring3D) > 1 {
+				rings[i] = r.Ring3D[:len(r.Ring3D)-1]
+			} else {
+				rings[i] = r.Ring3D
+			}
+		}
+		appendMesh(mesh.BuildClosedLoftMesh(rings, compID, 1))
+		compID++
+	}
+	for _, w := range m.Geometry.Wings {
+		ew, err := component.EvaluateWing(w, 19)
+		if err != nil {
+			t.Fatalf("EvaluateWing %q: %v", w.ID, err)
+		}
+		for _, wm := range mesh.BuildFullWingMeshes(ew, compID, 2) {
+			appendMesh(wm)
+			compID++
+		}
+	}
+	return combined
+}
+
+func buildTest5thGenModel() *model.AircraftModel {
+	const d2r = math.Pi / 180.0
+	return &model.AircraftModel{
+		Geometry: model.GeometryTree{
+			Wings: []model.WingSpec{
+				{
+					ID: "main_wing", Role: "main_wing", Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 6.40, Y: 0.0, Z: 0.05},
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 9.60, SweepRad: 42.0 * d2r, Dihedral: -1.5 * d2r, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.042}, SweepFrac: 0.0},
+						{SpanY: 6.78, Chord: 1.42, SweepRad: 42.0 * d2r, Dihedral: -1.5 * d2r, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.038}, SweepFrac: 0.0},
+					},
+				},
+				{
+					ID: "hstab", Role: "hstab", Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 14.3, Y: 1.25, Z: -0.05},
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 4.80, SweepRad: 42.0 * d2r, Dihedral: -3.0 * d2r, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.04}, SweepFrac: 0.0},
+						{SpanY: 3.15, Chord: 1.00, SweepRad: 42.0 * d2r, Dihedral: -3.0 * d2r, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.035}, SweepFrac: 0.0},
+					},
+				},
+				{
+					ID: "vtail", Role: "vtail", Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 13.4, Y: 1.15, Z: 0.45},
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 3.40, SweepRad: 42.0 * d2r, Dihedral: 62.0 * d2r, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.04}, SweepFrac: 0.0},
+						{SpanY: 1.65, Chord: 1.41, SweepRad: 42.0 * d2r, Dihedral: 62.0 * d2r, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.035}, SweepFrac: 0.0},
+					},
+				},
+			},
+			Fuselages: []model.FuselageSpec{
+				{
+					ID: "chined_fuselage",
+					Sections: []model.FuselageSection{
+						{StationX: 0.0, CenterZ: 0.0, Width: 0.02, Height: 0.02, Shape: "point"},
+						{StationX: 2.6, CenterZ: 0.05, Width: 1.18, Height: 0.96, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
+						{StationX: 6.2, CenterZ: 0.15, Width: 2.85, Height: 1.55, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
+						{StationX: 10.5, CenterZ: 0.12, Width: 3.60, Height: 1.72, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
+						{StationX: 15.5, CenterZ: 0.05, Width: 3.10, Height: 1.40, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
+						{StationX: 18.9, CenterZ: 0.0, Width: 2.40, Height: 0.65, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
+					},
+				},
+			},
+		},
+	}
+}
+
+func TestRCSSymmetryAcrossSymmetricAircraft(t *testing.T) {
+	aircraft := []struct {
+		name string
+		fn   func() (*model.AircraftModel, error)
+	}{
+		{"5thgen", func() (*model.AircraftModel, error) { return buildTest5thGenModel(), nil }},
+		{"b747", refdata.Ref2B747},
+		{"f16", refdata.Ref3F16},
+	}
+	azimuthsDeg := []float64{15, 30, 45, 60, 80, 100, 125, 155}
+
+	for _, acDef := range aircraft {
+		ac, err := acDef.fn()
+		if err != nil {
+			t.Fatalf("%s: %v", acDef.name, err)
+		}
+		pm := buildTestAircraftPanelMesh(t, ac)
+		cfg := DefaultConfig()
+		cfg.FreqHz = 10e9
+		cfg.Pol = PolHH
+		solver := NewSolver(pm, cfg)
+
+		maxErrDB := 0.0
+		maxAz := 0.0
+		for _, azDeg := range azimuthsDeg {
+			azPos := azDeg * math.Pi / 180.0
+			azMir := (360.0 - azDeg) * math.Pi / 180.0
+			rPos := solver.SolveAspect(azPos, 0, nil)
+			rMir := solver.SolveAspect(azMir, 0, nil)
+			errDB := math.Abs(rPos.TotalDBSM - rMir.TotalDBSM)
+			if errDB > maxErrDB {
+				maxErrDB = errDB
+				maxAz = azDeg
+			}
+			if errDB >= 0.05 {
+				t.Errorf("%s az=%.0f° vs %.0f°: %.3f dBsm vs %.3f dBsm (diff=%.4f dB >= 0.05 dB)",
+					acDef.name, azDeg, 360.0-azDeg, rPos.TotalDBSM, rMir.TotalDBSM, errDB)
+			}
+		}
+		t.Logf("%s: tris=%d maxSymErr=%.6f dB @ az=%.0f°", acDef.name, len(solver.BVH.Tris), maxErrDB, maxAz)
 	}
 }
