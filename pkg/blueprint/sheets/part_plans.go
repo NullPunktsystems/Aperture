@@ -236,12 +236,13 @@ func buildFuselagePartSheet(
 	x0, y0, x1, y1 := spec.PrintableRect()
 	drawW := x1 - x0
 	drawH := y1 - y0
-	leftW := drawW * 0.47
+	tScale := clampFloat(spec.WidthMM/841.0, 0.55, 1.35)
+	leftW := drawW * 0.49
 
-	scaleSide := layout.SelectPreferredScale(lengthMM/1000.0, bodyHMM/1000.0, leftW-36.0, drawH*0.24)
-	scaleTop := layout.SelectPreferredScale(lengthMM/1000.0, bodyWMM/1000.0, leftW-36.0, drawH*0.22)
+	scaleSide := selectDensePartScale(lengthMM, bodyHMM, leftW-34.0*tScale, drawH*0.28)
+	scaleTop := selectDensePartScale(lengthMM, bodyWMM, leftW-34.0*tScale, drawH*0.26)
 	viewScale := math.Min(scaleSide, scaleTop)
-	tb.ScaleLabel = standards.FormatScale(viewScale)
+	tb.ScaleLabel = formatGAScale(viewScale)
 
 	doc := vector.NewSheetDocument(sheetID, sheetNum, cfg.Format, tb)
 	occ := &layout.OccupancyIndex{}
@@ -257,14 +258,14 @@ func buildFuselagePartSheet(
 	occ.PlaceTextCollisionFree(
 		doc,
 		standards.LayerDimGDT,
-		math3d.Vec2{X: x0 + 6, Y: y1 - 8},
-		3.0,
+		math3d.Vec2{X: x0 + 6, Y: y1 - 9.0*tScale},
+		4.2*tScale,
 		vector.AlignLeft,
 		header,
 	)
 
-	// Side profile (FS / WL).
-	sideBaseX := x0 + 22.0
+	// Side profile (FS / WL) — enlarged with numbered station bulkheads F01..F12, longerons & hatches.
+	sideBaseX := x0 + 20.0*tScale
 	sideMidY := y0 + drawH*0.76
 	midZMM := 0.5 * (minZMM + maxZMM)
 	mapSide := func(xMM, zMM float64) math3d.Vec2 {
@@ -277,54 +278,92 @@ func buildFuselagePartSheet(
 	if len(metrics) >= 2 {
 		topPts := make([]math3d.Vec2, 0, len(metrics))
 		botPts := make([]math3d.Vec2, 0, len(metrics))
+		topLong := make([]math3d.Vec2, 0, len(metrics))
+		botLong := make([]math3d.Vec2, 0, len(metrics))
 		for _, bm := range metrics {
 			pTop := mapSide(bm.stationXMM, bm.zMaxMM)
 			pBot := mapSide(bm.stationXMM, bm.zMinMM)
 			topPts = append(topPts, pTop)
 			botPts = append(botPts, pBot)
+			topLong = append(topLong, mapSide(bm.stationXMM, bm.zMaxMM-0.14*bm.heightMM))
+			botLong = append(botLong, mapSide(bm.stationXMM, bm.zMinMM+0.14*bm.heightMM))
 			if bm.heightMM > 1.0 {
-				doc.AddLine(standards.LayerSectionCut, pBot.X, pBot.Y, pTop.X, pTop.Y)
+				doc.AddLine(standards.LayerIMLVisible, pBot.X, pBot.Y, pTop.X, pTop.Y)
 			}
 		}
 		doc.AddPolyline(standards.LayerOMLVisible, topPts, false)
 		doc.AddPolyline(standards.LayerOMLVisible, botPts, false)
+		doc.AddPolyline(standards.LayerHidden, topLong, false)
+		doc.AddPolyline(standards.LayerHidden, botLong, false)
 		doc.AddLine(standards.LayerOMLVisible, topPts[0].X, topPts[0].Y, botPts[0].X, botPts[0].Y)
 		last := len(topPts) - 1
 		doc.AddLine(standards.LayerOMLVisible, topPts[last].X, topPts[last].Y, botPts[last].X, botPts[last].Y)
+
+		// Numbered vertical station bulkheads F01..F12 + chamfered access hatches along fuselage.
+		nFrames := 12
+		if lengthMM < 3000 {
+			nFrames = 8
+		}
+		for k := 1; k <= nFrames; k++ {
+			frac := float64(k) / float64(nFrames+1)
+			xF := minXMM + frac*lengthMM
+			zLo, zHi := evalBulkheadZAtX(metrics, xF)
+			pB := mapSide(xF, zLo)
+			pT := mapSide(xF, zHi)
+			if pT.Y-pB.Y > 3.0*tScale {
+				doc.AddLine(standards.LayerSectionCut, pB.X, pB.Y, pT.X, pT.Y)
+				if k%2 == 1 || nFrames <= 8 {
+					doc.AddText(standards.LayerDimGDT, pB.X, pB.Y-4.2*tScale, 2.6*tScale, vector.AlignCenter, fmt.Sprintf("F%02d", k), true)
+				}
+			}
+		}
+		// Clean chamfered side access hatches + cockpit sill coaming when open-loop / canopy.
+		for _, frac := range []float64{0.34, 0.56, 0.76} {
+			xH0 := minXMM + frac*lengthMM
+			xH1 := xH0 + 0.065*lengthMM
+			zLo, zHi := evalBulkheadZAtX(metrics, 0.5*(xH0+xH1))
+			if zHi-zLo > 120.0 {
+				zc := 0.5 * (zLo + zHi)
+				hh := 0.22 * (zHi - zLo)
+				pA := mapSide(xH0, zc-hh)
+				pB := mapSide(xH1, zc+hh)
+				drawChamferedHatch(doc, standards.LayerIMLVisible, pA.X, pA.Y, pB.X-pA.X, pB.Y-pA.Y, 1.0*tScale)
+			}
+		}
 	}
 	sideEndX := sideBaseX + lengthMM*viewScale
-	doc.AddLine(standards.LayerCenterline, sideBaseX-8, sideMidY, sideEndX+8, sideMidY)
-	doc.AddDatumSymbol(sideBaseX, sideMidY-bodyHMM*0.5*viewScale-2.0, "0")
+	doc.AddLine(standards.LayerCenterline, sideBaseX-8*tScale, sideMidY, sideEndX+8*tScale, sideMidY)
+	doc.AddDatumSymbol(sideBaseX, sideMidY-bodyHMM*0.5*viewScale-2.0*tScale, "0")
 
 	occ.PlaceTextCollisionFree(
 		doc,
 		standards.LayerDimGDT,
-		math3d.Vec2{X: sideBaseX, Y: sideMidY + bodyHMM*0.5*viewScale + 14.0},
-		2.5,
+		math3d.Vec2{X: sideBaseX, Y: sideMidY + bodyHMM*0.5*viewScale + 16.0*tScale},
+		3.8*tScale,
 		vector.AlignLeft,
 		fmt.Sprintf("SIDE PROFILE (FS/WL) - SCALE %s | STA 0 = %.1f mm", tb.ScaleLabel, originXMM),
 	)
-	occ.AddLinearDim(
+	drawGALinearDimH(
 		doc,
 		sideBaseX,
-		sideMidY+bodyHMM*0.5*viewScale,
 		sideEndX,
-		sideMidY+bodyHMM*0.5*viewScale,
-		7.0,
+		sideMidY+bodyHMM*0.5*viewScale+1.5*tScale,
+		sideMidY+bodyHMM*0.5*viewScale+8.5*tScale,
+		3.8*tScale,
 		fmt.Sprintf("L = %.1f mm", lengthMM),
 	)
-	occ.AddLinearDim(
+	drawGALinearDimV(
 		doc,
-		sideEndX,
+		sideEndX+10.0*tScale,
 		sideMidY-bodyHMM*0.5*viewScale,
-		sideEndX,
 		sideMidY+bodyHMM*0.5*viewScale,
-		8.0,
+		sideEndX+2.0*tScale,
+		3.8*tScale,
 		fmt.Sprintf("H = %.1f mm", maxHMM),
 	)
 
-	// Top planform (FS / BL).
-	topMidY := y0 + drawH*0.46
+	// Top planform (FS / BL) — enlarged with longerons, station bulkheads & dorsal access hatches.
+	topMidY := y0 + drawH*0.47
 	mapTop := func(xMM, yMM float64) math3d.Vec2 {
 		return math3d.Vec2{
 			X: sideBaseX + (xMM-minXMM)*viewScale,
@@ -334,37 +373,55 @@ func buildFuselagePartSheet(
 	if len(metrics) >= 2 {
 		portPts := make([]math3d.Vec2, 0, len(metrics))
 		stbdPts := make([]math3d.Vec2, 0, len(metrics))
+		portLong := make([]math3d.Vec2, 0, len(metrics))
+		stbdLong := make([]math3d.Vec2, 0, len(metrics))
 		for _, bm := range metrics {
 			pPort := mapTop(bm.stationXMM, 0.5*bm.widthMM)
 			pStbd := mapTop(bm.stationXMM, -0.5*bm.widthMM)
 			portPts = append(portPts, pPort)
 			stbdPts = append(stbdPts, pStbd)
+			portLong = append(portLong, mapTop(bm.stationXMM, 0.36*bm.widthMM))
+			stbdLong = append(stbdLong, mapTop(bm.stationXMM, -0.36*bm.widthMM))
 			if bm.widthMM > 1.0 {
-				doc.AddLine(standards.LayerDatumGrid, pStbd.X, pStbd.Y, pPort.X, pPort.Y)
+				doc.AddLine(standards.LayerIMLVisible, pStbd.X, pStbd.Y, pPort.X, pPort.Y)
 			}
 		}
 		doc.AddPolyline(standards.LayerOMLVisible, portPts, false)
 		doc.AddPolyline(standards.LayerOMLVisible, stbdPts, false)
+		doc.AddPolyline(standards.LayerHidden, portLong, false)
+		doc.AddPolyline(standards.LayerHidden, stbdLong, false)
 		doc.AddLine(standards.LayerOMLVisible, portPts[0].X, portPts[0].Y, stbdPts[0].X, stbdPts[0].Y)
 		last := len(portPts) - 1
 		doc.AddLine(standards.LayerOMLVisible, portPts[last].X, portPts[last].Y, stbdPts[last].X, stbdPts[last].Y)
+
+		// Dorsal spine access hatches in Top Planform.
+		for _, frac := range []float64{0.38, 0.58, 0.76} {
+			xH0 := minXMM + frac*lengthMM
+			xH1 := xH0 + 0.065*lengthMM
+			wLoc := evalBulkheadWAtX(metrics, 0.5*(xH0+xH1))
+			if wLoc > 120.0 {
+				pA := mapTop(xH0, -0.22*wLoc)
+				pB := mapTop(xH1, 0.22*wLoc)
+				drawChamferedHatch(doc, standards.LayerIMLVisible, pA.X, pA.Y, pB.X-pA.X, pB.Y-pA.Y, 1.0*tScale)
+			}
+		}
 	}
-	doc.AddLine(standards.LayerCenterline, sideBaseX-8, topMidY, sideEndX+8, topMidY)
+	doc.AddLine(standards.LayerCenterline, sideBaseX-8*tScale, topMidY, sideEndX+8*tScale, topMidY)
 	occ.PlaceTextCollisionFree(
 		doc,
 		standards.LayerDimGDT,
-		math3d.Vec2{X: sideBaseX, Y: topMidY + bodyWMM*0.5*viewScale + 12.0},
-		2.5,
+		math3d.Vec2{X: sideBaseX, Y: topMidY + bodyWMM*0.5*viewScale + 12.0*tScale},
+		3.8*tScale,
 		vector.AlignLeft,
 		fmt.Sprintf("TOP PLANFORM (FS/BL) - OVERALL W_MAX = %.1f mm", maxWMM),
 	)
-	occ.AddLinearDim(
+	drawGALinearDimV(
 		doc,
-		sideEndX,
+		sideEndX+10.0*tScale,
 		topMidY-bodyWMM*0.5*viewScale,
-		sideEndX,
 		topMidY+bodyWMM*0.5*viewScale,
-		8.0,
+		sideEndX+2.0*tScale,
+		3.8*tScale,
 		fmt.Sprintf("W = %.1f mm", maxWMM),
 	)
 
@@ -562,15 +619,16 @@ func buildWingPartSheet(
 	x0, y0, x1, y1 := spec.PrintableRect()
 	drawW := x1 - x0
 	drawH := y1 - y0
-	leftW := drawW * 0.50
+	tScale := clampFloat(spec.WidthMM/841.0, 0.55, 1.35)
+	leftW := drawW * 0.51
 
-	planScale := layout.SelectPreferredScale(
-		semiSpanMM/1000.0,
-		planXSpanMM/1000.0,
-		leftW-56.0,
-		drawH*0.34,
+	planScale := selectDensePartScale(
+		semiSpanMM,
+		planXSpanMM,
+		leftW-50.0*tScale,
+		drawH*0.40,
 	)
-	tb.ScaleLabel = standards.FormatScale(planScale)
+	tb.ScaleLabel = formatGAScale(planScale)
 
 	doc := vector.NewSheetDocument(sheetID, sheetNum, cfg.Format, tb)
 	occ := &layout.OccupancyIndex{}
@@ -588,16 +646,16 @@ func buildWingPartSheet(
 	occ.PlaceTextCollisionFree(
 		doc,
 		standards.LayerDimGDT,
-		math3d.Vec2{X: x0 + 6, Y: y1 - 8},
-		2.8,
+		math3d.Vec2{X: x0 + 6, Y: y1 - 9.0*tScale},
+		4.0*tScale,
 		vector.AlignLeft,
 		header,
 	)
 
-	// True-scale dimensioned planform (top-left).
+	// True-scale dimensioned planform (top-left, enlarged ~2.2x with spar I-beams, R01..R08 ribs, slats, flaperons & actuator fairings).
 	// Planform axes: horizontal = Span Y (root left -> tip right), vertical = -X (LE at top, TE at bottom).
 	planX0 := x0 + 30.0
-	planTopY := y1 - 28.0
+	planTopY := y1 - 28.0*tScale
 	baseYMM := 0.0
 	if len(stations) > 0 {
 		baseYMM = stations[0].spanYMM
@@ -610,11 +668,15 @@ func buildWingPartSheet(
 	}
 
 	ribPitchMM := computeRibPitchMM(semiSpanMM)
+	planBotY := planTopY - planXSpanMM*planScale
 	if len(stations) >= 2 {
 		lePts := make([]math3d.Vec2, 0, len(stations))
 		tePts := make([]math3d.Vec2, 0, len(stations))
 		fsPts := make([]math3d.Vec2, 0, len(stations))
 		rsPts := make([]math3d.Vec2, 0, len(stations))
+		fsUp, fsDn := make([]math3d.Vec2, 0, len(stations)), make([]math3d.Vec2, 0, len(stations))
+		rsUp, rsDn := make([]math3d.Vec2, 0, len(stations)), make([]math3d.Vec2, 0, len(stations))
+		flangeOff := 1.1 * tScale
 		for _, st := range stations {
 			pLE := mapPlan(st.spanYMM, st.xLEMM)
 			pTE := mapPlan(st.spanYMM, st.xTEMM)
@@ -624,17 +686,29 @@ func buildWingPartSheet(
 			tePts = append(tePts, pTE)
 			fsPts = append(fsPts, pFS)
 			rsPts = append(rsPts, pRS)
+			// Double-line I-beam spar flanges flanking front & rear spar centerlines.
+			fsUp = append(fsUp, math3d.Vec2{X: pFS.X, Y: pFS.Y + flangeOff})
+			fsDn = append(fsDn, math3d.Vec2{X: pFS.X, Y: pFS.Y - flangeOff})
+			rsUp = append(rsUp, math3d.Vec2{X: pRS.X, Y: pRS.Y + flangeOff})
+			rsDn = append(rsDn, math3d.Vec2{X: pRS.X, Y: pRS.Y - flangeOff})
 			doc.AddLine(standards.LayerOMLVisible, pLE.X, pLE.Y, pTE.X, pTE.Y)
 		}
 		doc.AddPolyline(standards.LayerOMLVisible, lePts, false)
 		doc.AddPolyline(standards.LayerOMLVisible, tePts, false)
 		doc.AddPolyline(standards.LayerSectionCut, fsPts, false)
 		doc.AddPolyline(standards.LayerSectionCut, rsPts, false)
+		doc.AddPolyline(standards.LayerIMLVisible, fsUp, false)
+		doc.AddPolyline(standards.LayerIMLVisible, fsDn, false)
+		doc.AddPolyline(standards.LayerIMLVisible, rsUp, false)
+		doc.AddPolyline(standards.LayerIMLVisible, rsDn, false)
 
-		// Draw intermediate rib lines at ribPitchMM.
+		// Draw intermediate rib stations R01..R08 (or up to 16) with crisp labels along LE.
 		nRibs := int(math.Floor(semiSpanMM / ribPitchMM))
-		if nRibs > 24 {
-			nRibs = 24
+		if nRibs < 8 {
+			nRibs = 8
+		}
+		if nRibs > 18 {
+			nRibs = 18
 		}
 		for r := 1; r < nRibs; r++ {
 			eta := float64(r) / float64(nRibs)
@@ -642,9 +716,12 @@ func buildWingPartSheet(
 			pLE := mapPlan(st.spanYMM, st.xLEMM)
 			pTE := mapPlan(st.spanYMM, st.xTEMM)
 			doc.AddLine(standards.LayerIMLVisible, pLE.X, pLE.Y, pTE.X, pTE.Y)
+			if r <= 8 && (r%2 == 1 || nRibs <= 10) {
+				doc.AddText(standards.LayerDimGDT, pLE.X, pLE.Y+2.2*tScale, 2.4*tScale, vector.AlignCenter, fmt.Sprintf("R%02d", r), true)
+			}
 		}
 
-		// Control surface hinge lines & span fraction callouts.
+		// Control surface hinge lines, LE slat, TE flaperon & actuator fairing teardrops.
 		ctrlCount := 0
 		for _, cs := range m.Geometry.Controls {
 			if cs.ParentID != w.ID {
@@ -675,10 +752,34 @@ func buildWingPartSheet(
 				[]math3d.Vec2{pHIn, pHOut, pTEOut, pTEIn},
 				true,
 			)
-			midP := math3d.Vec2{X: 0.5 * (pHIn.X + pHOut.X), Y: 0.5*(pHIn.Y+pHOut.Y) - 4.0}
+			midP := math3d.Vec2{X: 0.5 * (pHIn.X + pHOut.X), Y: 0.5*(pHIn.Y+pHOut.Y) - 4.5*tScale}
 			ctrlLabel := fmt.Sprintf("%s (%s) ETA %.2f-%.2f HINGE %.0f%%", strings.ToUpper(cs.ID), strings.ToUpper(cs.Type), etaIn, etaOut, hIn*100)
-			occ.PlaceTextCollisionFree(doc, standards.LayerFastenerCallout, midP, 1.9, vector.AlignCenter, ctrlLabel)
+			occ.PlaceTextCollisionFree(doc, standards.LayerFastenerCallout, midP, 2.6*tScale, vector.AlignCenter, ctrlLabel)
 			ctrlCount++
+		}
+		// Always draw LE maneuver slat & TE actuator fairing teardrops on main wings.
+		if w.Role == "main_wing" {
+			stS0, stS1 := interpolateWingStation(stations, 0.12), interpolateWingStation(stations, 0.92)
+			pS0 := mapPlan(stS0.spanYMM, stS0.xLEMM+0.13*stS0.chordMM)
+			pS1 := mapPlan(stS1.spanYMM, stS1.xLEMM+0.13*stS1.chordMM)
+			doc.AddLine(standards.LayerIMLVisible, pS0.X, pS0.Y, pS1.X, pS1.Y)
+			if ctrlCount == 0 {
+				pF0 := mapPlan(stS0.spanYMM, stS0.xLEMM+0.74*stS0.chordMM)
+				pF1 := mapPlan(stS1.spanYMM, stS1.xLEMM+0.74*stS1.chordMM)
+				doc.AddLine(standards.LayerIMLVisible, pF0.X, pF0.Y, pF1.X, pF1.Y)
+			}
+			for _, etaA := range []float64{0.26, 0.52, 0.78} {
+				stA := interpolateWingStation(stations, etaA)
+				pA := mapPlan(stA.spanYMM, stA.xLEMM+0.74*stA.chordMM)
+				fLen := math.Max(4.0*tScale, stA.chordMM*0.09*planScale)
+				fWid := math.Max(1.2*tScale, fLen*0.26)
+				doc.AddPolyline(standards.LayerIMLVisible, []math3d.Vec2{
+					{X: pA.X, Y: pA.Y + fLen*0.35},
+					{X: pA.X + fWid, Y: pA.Y - fLen*0.10},
+					{X: pA.X, Y: pA.Y - fLen*0.75},
+					{X: pA.X - fWid, Y: pA.Y - fLen*0.10},
+				}, true)
+			}
 		}
 
 		// Principal planform linear dimensions (mm).
@@ -687,95 +788,119 @@ func buildWingPartSheet(
 		tipLE := lePts[len(lePts)-1]
 		tipTE := tePts[len(tePts)-1]
 
-		occ.AddLinearDim(
+		drawGALinearDimH(
 			doc,
 			rootLE.X,
-			planTopY,
 			tipLE.X,
-			planTopY,
-			7.0,
+			planTopY+1.5*tScale,
+			planTopY+9.5*tScale,
+			4.0*tScale,
 			fmt.Sprintf("SEMI-SPAN = %.1f mm", semiSpanMM),
 		)
-		// Place C_ROOT cleanly to the LEFT outside the wing root with rotated vertical text
-		// so it never overlaps root ribs or spars.
+		// Place C_ROOT cleanly to the LEFT outside the wing root (planX0 = x0 + 30)
+		// with rotated vertical text so it never overlaps root ribs or spars.
 		drawGALinearDimV(
 			doc,
 			rootLE.X-12.0,
 			rootTE.Y,
 			rootLE.Y,
 			rootLE.X-2.0,
-			2.8,
+			3.8*tScale,
 			fmt.Sprintf("C_ROOT = %.1f mm", rootChordMM),
 		)
-		occ.AddLinearDim(
+		drawGALinearDimV(
 			doc,
-			tipLE.X,
+			tipLE.X+10.0*tScale,
 			tipTE.Y,
-			tipLE.X,
 			tipLE.Y,
-			8.0,
+			tipLE.X+2.0*tScale,
+			3.8*tScale,
 			fmt.Sprintf("C_TIP = %.1f mm", tipChordMM),
 		)
 
-		// Kink chord callouts for multi-section wings using clean outside leader arrows
-		// routed into whitespace strictly below the wing planform envelope.
-		planBotY := planTopY - planXSpanMM*planScale
+		// Kink chord callouts for multi-section wings using clean outside leader arrows.
 		kinkCount := 0
 		for k := 1; k < len(stations)-1; k++ {
 			st := stations[k]
 			pK := mapPlan(st.spanYMM, st.xTEMM)
-			calloutY := planBotY - 8.5 - float64(kinkCount)*6.5
+			calloutY := planBotY - 7.5*tScale - float64(kinkCount)*6.5*tScale
 			anchorX := math.Max(x0+10.0, pK.X+4.0)
 			kinkLbl := fmt.Sprintf("KINK %d: C=%.1f mm @ Y=%.1f mm", k, st.chordMM, st.spanYMM)
-			drawGALeaderCallout(doc, occ, pK, math3d.Vec2{X: anchorX, Y: calloutY}, 2.1, kinkLbl)
+			drawGALeaderCallout(doc, occ, pK, math3d.Vec2{X: anchorX, Y: calloutY}, 2.6*tScale, kinkLbl)
 			kinkCount++
 		}
 
-		sparNoteY := planBotY - 12.0 - float64(kinkCount)*6.5
-		minSparNoteY := y0 + drawH*0.36 + 7.0
-		if sparNoteY < minSparNoteY {
-			sparNoteY = minSparNoteY
+		// FRONT SPANWISE WING-BOX SECTION VIEW (between Planform and Rib Schedule Table)
+		// showing root-to-tip dihedral angle, front/rear spar web taper & thickness dimensions.
+		secTopY := y0 + drawH*0.44
+		secBotY := y0 + drawH*0.31
+		secH := secTopY - secBotY
+		if secH > 26.0*tScale && len(stations) >= 2 {
+			doc.AddText(standards.LayerDimGDT, x0+6.0, secTopY-2.0*tScale, 3.6*tScale, vector.AlignLeft,
+				fmt.Sprintf("FRONT SPANWISE WING-BOX SECTION (DIHEDRAL = %.1f DEG | T_ROOT = %.0f mm -> T_TIP = %.0f mm)",
+					dihedralDeg, stations[0].tMaxMM, stations[len(stations)-1].tMaxMM), true)
+			wbX0 := planX0
+			wbW := math.Min(leftW-60.0*tScale, semiSpanMM*planScale)
+			if wbW < 80.0*tScale {
+				wbW = leftW - 60.0*tScale
+			}
+			wbBaseY := secBotY + secH*0.38
+			dihRad := clampFloat(dihedralDeg*math.Pi/180.0, -0.35, 0.35)
+			dyTip := clampFloat(wbW*math.Tan(dihRad), -secH*0.26, secH*0.26)
+			tRootS := clampFloat(stations[0].tMaxMM*planScale*1.8, 5.0*tScale, secH*0.36)
+			tTipS := clampFloat(stations[len(stations)-1].tMaxMM*planScale*1.8, 2.2*tScale, tRootS*0.75)
+			// Horizontal datum reference line + dihedral centerline.
+			doc.AddLine(standards.LayerCenterline, wbX0-6.0*tScale, wbBaseY, wbX0+wbW+10.0*tScale, wbBaseY)
+			doc.AddLine(standards.LayerCenterline, wbX0, wbBaseY, wbX0+wbW, wbBaseY+dyTip)
+			// Tapered wing-box OML envelope.
+			wbPoly := []math3d.Vec2{
+				{X: wbX0, Y: wbBaseY + 0.5*tRootS},
+				{X: wbX0 + wbW, Y: wbBaseY + dyTip + 0.5*tTipS},
+				{X: wbX0 + wbW, Y: wbBaseY + dyTip - 0.5*tTipS},
+				{X: wbX0, Y: wbBaseY - 0.5*tRootS},
+			}
+			doc.AddPolyline(standards.LayerOMLVisible, wbPoly, true)
+			// Internal vertical rib bulkheads inside spanwise wing-box.
+			for r := 1; r < 8; r++ {
+				fr := float64(r) / 8.0
+				rx := wbX0 + fr*wbW
+				ryC := wbBaseY + fr*dyTip
+				rt := lerp(tRootS, tTipS, fr)
+				doc.AddLine(standards.LayerIMLVisible, rx, ryC-0.5*rt, rx, ryC+0.5*rt)
+			}
+			// Root & tip thickness dimensions.
+			drawGALinearDimV(doc, wbX0-9.0*tScale, wbBaseY-0.5*tRootS, wbBaseY+0.5*tRootS, wbX0-1.5*tScale, 3.0*tScale, fmt.Sprintf("%.0f", stations[0].tMaxMM))
+			drawGALinearDimV(doc, wbX0+wbW+9.0*tScale, wbBaseY+dyTip-0.5*tTipS, wbBaseY+dyTip+0.5*tTipS, wbX0+wbW+1.5*tScale, 3.0*tScale, fmt.Sprintf("%.0f", stations[len(stations)-1].tMaxMM))
 		}
-		sparNote := fmt.Sprintf(
-			"SPARS: FRONT=%.0f%%c (ROOT %.1f mm / TIP %.1f mm) | REAR=%.0f%%c (ROOT %.1f mm / TIP %.1f mm) | CONTROLS=%d",
-			frontSparFrac*100.0,
-			frontSparFrac*rootChordMM,
-			frontSparFrac*tipChordMM,
-			rearSparFrac*100.0,
-			rearSparFrac*rootChordMM,
-			rearSparFrac*tipChordMM,
-			ctrlCount,
-		)
-		doc.AddText(standards.LayerDimGDT, x0+6.0, sparNoteY, 2.0, vector.AlignLeft, sparNote, true)
 	}
 
 	// Station and rib manufacturing schedule table (bottom-left).
 	tblX := x0 + 6.0
-	tblTopY := y0 + drawH*0.36
+	tblTopY := y0 + drawH*0.28
 	doc.AddText(
 		standards.LayerDimGDT,
 		tblX,
 		tblTopY,
-		2.4,
+		3.4*tScale,
 		vector.AlignLeft,
 		fmt.Sprintf("STATION & RIB MANUFACTURING SCHEDULE (RIB PITCH = %.1f mm):", ribPitchMM),
 		true,
 	)
-	tblY := tblTopY - 5.5
+	tblY := tblTopY - 6.0*tScale
 	doc.AddText(
 		standards.LayerDimGDT,
 		tblX,
 		tblY,
-		2.0,
+		2.3*tScale,
 		vector.AlignLeft,
 		"STA  | Y (mm)  | X_LE (mm) | CHORD (mm) | T_MAX (mm) | F_SPAR (mm) | R_SPAR (mm) | PITCH (mm)",
 		true,
 	)
-	doc.AddLine(standards.LayerDatumGrid, tblX, tblY-1.5, x0+leftW+10.0, tblY-1.5)
+	doc.AddLine(standards.LayerDatumGrid, tblX, tblY-1.5*tScale, x0+leftW+4.0*tScale, tblY-1.5*tScale)
 
-	schedEtas := buildScheduleEtas(stations, 12)
+	schedEtas := buildScheduleEtas(stations, 10)
 	for i, eta := range schedEtas {
-		tblY -= 5.0
+		tblY -= 5.2 * tScale
 		if tblY < y0+12.0 {
 			break
 		}
@@ -791,10 +916,10 @@ func buildWingPartSheet(
 			st.rearSparDepthMM,
 			ribPitchMM,
 		)
-		doc.AddText(standards.LayerDimGDT, tblX, tblY, 1.9, vector.AlignLeft, row, true)
+		doc.AddText(standards.LayerDimGDT, tblX, tblY, 2.2*tScale, vector.AlignLeft, row, true)
 	}
 
-	// Right column: true-scale airfoil rib templates (root, mid, tip).
+	// Right column: true-scale CNC airfoil rib templates (root, mid, tip) with lightening holes & 45-deg hatched spar caps.
 	ribX0 := x0 + drawW*0.53
 	ribX1 := x1 - 4.0
 	ribY0 := y0 + spec.TitleBlockH + 10.0
@@ -803,7 +928,7 @@ func buildWingPartSheet(
 		standards.LayerDimGDT,
 		ribX0,
 		ribY1+2.5,
-		2.6,
+		3.6*tScale,
 		vector.AlignLeft,
 		"TRUE-SCALE AIRFOIL RIB TEMPLATES (ROOT / MID / TIP - CNC CUT READY)",
 		true,
@@ -827,14 +952,14 @@ func buildWingPartSheet(
 		doc.AddRect(standards.LayerDatumGrid, ribX0+1.5, by0+1.5, bayW-3.0, bayH-3.0)
 
 		afSec := sampleAirfoilSection(st.airfoilSpec)
-		ribScale := layout.SelectPreferredScale(
-			math.Max(1.0, st.chordMM)/1000.0,
-			math.Max(1.0, st.tMaxMM)/1000.0,
-			math.Max(20.0, bayW-26.0),
-			math.Max(14.0, bayH-30.0),
+		ribScale := selectDensePartScale(
+			math.Max(1.0, st.chordMM),
+			math.Max(1.0, st.tMaxMM),
+			math.Max(20.0, bayW-24.0*tScale),
+			math.Max(14.0, bayH-30.0*tScale),
 		)
 
-		ox := ribX0 + 12.0
+		ox := ribX0 + 12.0*tScale
 		oy := by0 + bayH*0.50
 		chordSheet := st.chordMM * ribScale
 
@@ -849,37 +974,62 @@ func buildWingPartSheet(
 			lowerPts = append(lowerPts, math3d.Vec2{X: ox + p.X*chordSheet, Y: oy + p.Y*chordSheet})
 		}
 		profile := append(upperPts, lowerPts...)
-		doc.AddHatch45Polygon(standards.LayerHatch, profile, 3.0)
 		doc.AddPolyline(standards.LayerCutProfile1To1, profile, true)
-		doc.AddLine(standards.LayerCenterline, ox-4.0, oy, ox+chordSheet+4.0, oy)
+		doc.AddLine(standards.LayerCenterline, ox-4.0*tScale, oy, ox+chordSheet+4.0*tScale, oy)
 
-		// Front and rear spar web verticals.
-		drawSparWeb := func(frac float64) {
+		// Front and rear spar web cutouts with 45-degree hatched spar caps!
+		drawSparCapCutout := func(frac float64) {
 			uY, lY := airfoilThicknessAtX(afSec, frac)
 			sx := ox + frac*chordSheet
-			doc.AddLine(standards.LayerIMLVisible, sx, oy+lY*chordSheet, sx, oy+uY*chordSheet)
+			topY := oy + uY*chordSheet
+			botY := oy + lY*chordSheet
+			webH := topY - botY
+			capW := math.Max(3.0*tScale, chordSheet*0.032)
+			capH := math.Max(1.6*tScale, webH*0.18)
+			// Spar web vertical line.
+			doc.AddLine(standards.LayerIMLVisible, sx, botY, sx, topY)
+			// Upper & lower spar cap blocks with 45-deg cross-hatching.
+			doc.AddRect(standards.LayerIMLVisible, sx-0.5*capW, topY-capH, capW, capH)
+			doc.AddHatch45Rect(standards.LayerHatch, sx-0.5*capW, topY-capH, capW, capH, 1.4*tScale)
+			doc.AddRect(standards.LayerIMLVisible, sx-0.5*capW, botY, capW, capH)
+			doc.AddHatch45Rect(standards.LayerHatch, sx-0.5*capW, botY, capW, capH, 1.4*tScale)
 		}
-		drawSparWeb(frontSparFrac)
-		drawSparWeb(rearSparFrac)
+		drawSparCapCutout(frontSparFrac)
+		drawSparCapCutout(rearSparFrac)
+
+		// 3 circular CNC lightening holes between front & rear spars along camber line.
+		for hIdx := 1; hIdx <= 3; hIdx++ {
+			hxFrac := lerp(frontSparFrac+0.05, rearSparFrac-0.05, float64(hIdx)/4.0)
+			uY, lY := airfoilThicknessAtX(afSec, hxFrac)
+			locH := (uY - lY) * chordSheet
+			hr := math.Min(locH*0.28, chordSheet*0.042)
+			if hr >= 1.2*tScale {
+				hcx := ox + hxFrac*chordSheet
+				hcy := oy + 0.5*(uY+lY)*chordSheet
+				doc.AddCircle(standards.LayerIMLVisible, hcx, hcy, hr)
+				doc.AddLine(standards.LayerCenterline, hcx-hr*1.25, hcy, hcx+hr*1.25, hcy)
+				doc.AddLine(standards.LayerCenterline, hcx, hcy-hr*1.25, hcx, hcy+hr*1.25)
+			}
+		}
 
 		titleLine := fmt.Sprintf(
 			"%s (ETA=%.2f, Y=%.1f mm) | SCALE %s | AIRFOIL=%s",
 			rd.name,
 			rd.eta,
 			st.spanYMM,
-			standards.FormatScale(ribScale),
+			formatGAScale(ribScale),
 			st.airfoilCode,
 		)
 		dimLine := fmt.Sprintf(
-			"CHORD=%.1f mm | T_MAX=%.1f mm (%.1f%%) | F_SPAR WEB=%.1f mm | R_SPAR WEB=%.1f mm",
+			"CHORD=%.1f mm | T_MAX=%.1f mm (%.1f%%) | F_SPAR=%.1f mm | R_SPAR=%.1f mm",
 			st.chordMM,
 			st.tMaxMM,
 			st.thickRatio*100.0,
 			st.frontSparDepthMM,
 			st.rearSparDepthMM,
 		)
-		doc.AddText(standards.LayerDimGDT, ribX0+4.0, by1-6.5, 2.0, vector.AlignLeft, titleLine, true)
-		doc.AddText(standards.LayerDimGDT, ribX0+4.0, by0+4.0, 1.9, vector.AlignLeft, dimLine, true)
+		doc.AddText(standards.LayerDimGDT, ribX0+4.0*tScale, by1-7.0*tScale, 3.0*tScale, vector.AlignLeft, titleLine, true)
+		doc.AddText(standards.LayerDimGDT, ribX0+4.0*tScale, by0+4.0*tScale, 2.7*tScale, vector.AlignLeft, dimLine, true)
 	}
 
 	return doc
@@ -1355,14 +1505,21 @@ func buildHardwarePartSheet(
 	lowerMeta := strings.ToLower(string(it.Category) + " " + it.Name + " " + it.ID + " " + it.CatalogID)
 	isEngine := it.Category == hardware.CategoryEngine
 	isInletNozzle := it.Category == hardware.CategoryInletNozzle
-	isWeaponOrPod := it.Category == hardware.CategoryWeapons ||
+	isWeaponsBay := strings.Contains(lowerMeta, "bay") || strings.Contains(lowerMeta, "iwb")
+	isWeaponOrPod := !isWeaponsBay && (it.Category == hardware.CategoryWeapons ||
 		strings.Contains(lowerMeta, "pod") ||
 		strings.Contains(lowerMeta, "missile") ||
-		strings.Contains(lowerMeta, "bomb")
+		strings.Contains(lowerMeta, "bomb"))
 	isRadar := strings.Contains(lowerMeta, "radar") ||
 		strings.Contains(lowerMeta, "aesa") ||
 		strings.Contains(lowerMeta, "radome")
 	isFuel := it.Category == hardware.CategoryFuel
+	isGear := it.Category == hardware.CategoryGear ||
+		strings.Contains(lowerMeta, "gear") ||
+		strings.Contains(lowerMeta, "strut")
+	isActuator := strings.Contains(lowerMeta, "actuator") ||
+		strings.Contains(lowerMeta, "eha") ||
+		strings.Contains(lowerMeta, "servo")
 
 	cyl := isEngine || isInletNozzle || isWeaponOrPod || isRadar ||
 		(isFuel && (it.Mount == hardware.MountExternal || strings.Contains(lowerMeta, "drop") || strings.Contains(lowerMeta, "pod")))
@@ -1373,12 +1530,18 @@ func buildHardwarePartSheet(
 		silhouette = "engine"
 	case isInletNozzle:
 		silhouette = "inlet_nozzle"
+	case isWeaponsBay:
+		silhouette = "weapons_bay"
 	case isWeaponOrPod:
 		silhouette = "weapon"
 	case isRadar:
 		silhouette = "radar"
 	case isFuel:
 		silhouette = "fuel"
+	case isGear:
+		silhouette = "gear"
+	case isActuator:
+		silhouette = "actuator"
 	}
 
 	// For cylindrical propulsion/radar/store items, use realistic circular outer diameter
@@ -1465,9 +1628,12 @@ func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
 	drawH := y1 - y0
 	tScale := clampFloat(spec.WidthMM/841.0, 0.55, 1.35)
 
-	availW := drawW*0.44 - 36.0*tScale
-	availH := drawH*0.30 - 34.0*tScale
-	viewScale := selectGAScale(g.lengthMM/1000.0, g.widthMM/1000.0, g.heightMM/1000.0, availW, availH, availH)
+	availW := drawW*0.46 - 30.0*tScale
+	availH := drawH*0.33 - 26.0*tScale
+	viewScale := math.Min(
+		selectDensePartScale(g.lengthMM, g.heightMM, availW, availH),
+		selectDensePartScale(g.lengthMM, g.widthMM, availW, availH),
+	)
 	g.tb.ScaleLabel = formatGAScale(viewScale)
 
 	doc := vector.NewSheetDocument(g.sheetID, g.sheetNum, g.cfg.Format, g.tb)
@@ -1489,10 +1655,10 @@ func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
 	sideCX := x0 + drawW*0.26
 	sideCY := y0 + drawH*0.74
 	sx0, sy0 := sideCX-0.5*lS, sideCY-0.5*hS
-	doc.AddText(standards.LayerDimGDT, x0+10.0*tScale, y1-14.0*tScale, 4.8*tScale, vector.AlignLeft,
+	doc.AddText(standards.LayerDimGDT, x0+10.0*tScale, y1-14.0*tScale, 5.2*tScale, vector.AlignLeft,
 		fmt.Sprintf("ISO 128 PART BLUEPRINT: %s (%s)", g.partTitle, g.category), true)
 	sideTitleY := math.Min(y1-22.0*tScale, sy0+hS+21.0*tScale)
-	doc.AddText(standards.LayerDimGDT, sx0, sideTitleY, 4.2*tScale, vector.AlignLeft, "SIDE ELEVATION (FS / WL)", true)
+	doc.AddText(standards.LayerDimGDT, sx0, sideTitleY, 5.0*tScale, vector.AlignLeft, "SIDE ELEVATION (FS / WL)", true)
 
 	doc.AddLine(standards.LayerCenterline, sx0-8.0*tScale, sideCY, sx0+lS+8.0*tScale, sideCY)
 	drawISOPartSilhouette(doc, g.silhouetteKind, sx0, sy0, lS, hS, tS, tScale)
@@ -1501,41 +1667,41 @@ func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
 	doc.AddLine(standards.LayerSectionCut, sideCX, sy0-10.0*tScale, sideCX, sy0+hS+10.0*tScale)
 	doc.AddArrowhead(standards.LayerSectionCut, sideCX+5.0*tScale, sy0+hS+10.0*tScale, -1, 0, 3.0*tScale, 1.0*tScale)
 	doc.AddArrowhead(standards.LayerSectionCut, sideCX+5.0*tScale, sy0-10.0*tScale, -1, 0, 3.0*tScale, 1.0*tScale)
-	doc.AddText(standards.LayerSectionCut, sideCX, sy0+hS+12.0*tScale, 4.4*tScale, vector.AlignCenter, "A", true)
-	doc.AddText(standards.LayerSectionCut, sideCX, sy0-15.5*tScale, 4.4*tScale, vector.AlignCenter, "A", true)
+	doc.AddText(standards.LayerSectionCut, sideCX, sy0+hS+12.0*tScale, 4.6*tScale, vector.AlignCenter, "A", true)
+	doc.AddText(standards.LayerSectionCut, sideCX, sy0-15.5*tScale, 4.6*tScale, vector.AlignCenter, "A", true)
 
 	// Place length dimension cleanly BELOW Side Elevation with generous clearance below
 	// the bottom section arrow A so text never collides.
 	lenDimY := sy0 - 30.0*tScale
-	drawGALinearDimH(doc, sx0, sx0+lS, sy0-2.0*tScale, lenDimY, 4.4*tScale, fmt.Sprintf("%.1f +/-0.25 mm", g.lengthMM))
-	drawGALinearDimV(doc, sx0-12.0*tScale, sy0, sy0+hS, sx0-2.0*tScale, 4.4*tScale, fmt.Sprintf("%.1f +/-0.20", g.heightMM))
+	drawGALinearDimH(doc, sx0, sx0+lS, sy0-2.0*tScale, lenDimY, 5.0*tScale, fmt.Sprintf("%.1f +/-0.25 mm", g.lengthMM))
+	drawGALinearDimV(doc, sx0-12.0*tScale, sy0, sy0+hS, sx0-2.0*tScale, 5.0*tScale, fmt.Sprintf("%.1f +/-0.20", g.heightMM))
 
 	// 2. TOP PLANFORM (Bottom-Left, X-aligned under Side Elevation).
 	topCY := y0 + drawH*0.26
 	ty0 := topCY - 0.5*wS
-	doc.AddText(standards.LayerDimGDT, sx0, topCY+0.5*wS+12.0*tScale, 4.2*tScale, vector.AlignLeft, "TOP PLANFORM (FS / BL)", true)
+	doc.AddText(standards.LayerDimGDT, sx0, topCY+0.5*wS+12.0*tScale, 5.0*tScale, vector.AlignLeft, "TOP PLANFORM (FS / BL)", true)
 	doc.AddLine(standards.LayerCenterline, sx0-8.0*tScale, topCY, sx0+lS+8.0*tScale, topCY)
 	drawISOPartSilhouette(doc, g.silhouetteKind, sx0, ty0, lS, wS, tS, tScale)
-	drawGALinearDimV(doc, sx0-12.0*tScale, ty0, ty0+wS, sx0-2.0*tScale, 4.4*tScale, fmt.Sprintf("%.1f +/-0.20", g.widthMM))
+	drawGALinearDimV(doc, sx0-12.0*tScale, ty0, ty0+wS, sx0-2.0*tScale, 5.0*tScale, fmt.Sprintf("%.1f +/-0.20", g.widthMM))
 
-	// 3. SECTION A-A (45-DEGREE CROSS-HATCHED CUT, Top-Right) — ISO 128 flange/housing cut!
-	secCX := midX + (x1-midX)*0.50
+	// 3. SECTION A-A (45-DEGREE CROSS-HATCHED CUT, Top-Right) — full ISO 128 flange bolt-circle cut!
+	secCX := midX + (x1-midX)*0.48
 	secCY := y0 + drawH*0.66
 	secMaxMM := math.Max(g.widthMM, g.heightMM)
-	secAvail := math.Min((x1-midX)*0.68, drawH*0.36)
-	secScale := (secAvail * 0.72) / math.Max(50.0, secMaxMM)
+	secAvail := math.Min((x1-midX)*0.66, drawH*0.38)
+	secScale := (secAvail * 0.76) / math.Max(50.0, secMaxMM)
 	swS := g.widthMM * secScale
 	shS := g.heightMM * secScale
-	stS := math.Max(4.0*tScale, math.Min(swS, shS)*0.16)
+	stS := math.Max(5.0*tScale, math.Min(swS, shS)*0.18)
 
-	doc.AddText(standards.LayerDimGDT, midX+10.0*tScale, y1-22.0*tScale, 4.6*tScale, vector.AlignLeft, "SECTION A-A (ISO 128 45 DEG HATCH)", true)
-	doc.AddLine(standards.LayerCenterline, secCX-0.65*swS, secCY, secCX+0.65*swS, secCY)
-	doc.AddLine(standards.LayerCenterline, secCX, secCY-0.65*shS, secCX, secCY+0.65*shS)
+	doc.AddText(standards.LayerDimGDT, midX+10.0*tScale, y1-22.0*tScale, 5.0*tScale, vector.AlignLeft, "SECTION A-A (ISO 128 45 DEG HATCH)", true)
+	doc.AddLine(standards.LayerCenterline, secCX-0.68*swS, secCY, secCX+0.68*swS, secCY)
+	doc.AddLine(standards.LayerCenterline, secCX, secCY-0.68*shS, secCX, secCY+0.68*shS)
 
 	if g.cylindrical {
 		rOut := 0.5 * math.Min(swS, shS)
-		rIn := math.Max(rOut*0.45, rOut-stS)
-		// Build annular ring polygon (outer CCW -> slit -> inner CW) and hatch with 45-degree lines!
+		rIn := math.Max(rOut*0.42, rOut-stS)
+		// Build annular ring polygon (outer CCW -> slit -> inner CW) and hatch with 45-degree lines.
 		const nSeg = 48
 		ring := make([]math3d.Vec2, 0, nSeg*2+2)
 		for i := 0; i <= nSeg; i++ {
@@ -1546,31 +1712,81 @@ func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
 			a := float64(i) * 2.0 * math.Pi / float64(nSeg)
 			ring = append(ring, math3d.Vec2{X: secCX + rIn*math.Cos(a), Y: secCY + rIn*math.Sin(a)})
 		}
-		doc.AddHatch45Polygon(standards.LayerHatch, ring, 2.8*tScale)
+		doc.AddHatch45Polygon(standards.LayerHatch, ring, 2.6*tScale)
 		doc.AddCircle(standards.LayerOMLVisible, secCX, secCY, rOut)
 		doc.AddCircle(standards.LayerOMLVisible, secCX, secCY, rIn)
-		// Bolt-circle pitch ring + 6 mounting lug holes.
+
+		// PCD pitch-circle-diameter dash-dot ring + 4/8 counterbored mounting bolt holes at 45 deg spacing!
 		rBolt := 0.5 * (rOut + rIn)
 		doc.AddCircle(standards.LayerCenterline, secCX, secCY, rBolt)
-		for k := 0; k < 6; k++ {
-			ang := float64(k) * math.Pi / 3.0
+		holeR := math.Max(1.8*tScale, stS*0.21)
+		cbR := holeR * 1.48
+		for k := 0; k < 4; k++ {
+			ang := (float64(k)*90.0 + 45.0) * math.Pi / 180.0
 			bx, by := secCX+rBolt*math.Cos(ang), secCY+rBolt*math.Sin(ang)
-			doc.AddCircle(standards.LayerIMLVisible, bx, by, math.Max(1.6*tScale, stS*0.22))
+			doc.AddCircle(standards.LayerOMLVisible, bx, by, holeR)
+			doc.AddCircle(standards.LayerIMLVisible, bx, by, cbR)
+			// Radial bolt-axis centerline passing through each mounting hole.
+			doc.AddLine(standards.LayerCenterline,
+				secCX+(rBolt-cbR*1.4)*math.Cos(ang), secCY+(rBolt-cbR*1.4)*math.Sin(ang),
+				secCX+(rOut+7.0*tScale)*math.Cos(ang), secCY+(rOut+7.0*tScale)*math.Sin(ang))
 		}
+		// ISO 45 DEG angular bolt-spacing dimension arcs on the left side (matching 05_iso_part_flange_hatched_section).
+		angArcR := rOut + 5.5*tScale
+		doc.AddArc(standards.LayerDimGDT, secCX, secCY, angArcR, 0.75*math.Pi, math.Pi)
+		doc.AddArc(standards.LayerDimGDT, secCX, secCY, angArcR, math.Pi, 1.25*math.Pi)
+		doc.AddText(standards.LayerDimGDT, secCX-angArcR-3.0*tScale, secCY+angArcR*0.36, 3.4*tScale, vector.AlignRight, "45 DEG", true)
+		doc.AddText(standards.LayerDimGDT, secCX-angArcR-3.0*tScale, secCY-angArcR*0.44, 3.4*tScale, vector.AlignRight, "45 DEG", true)
+
+		// Internal detail inside bore: AESA TRM grid array for radar, or hub/rotor/flameholder for engine!
+		if g.silhouetteKind == "radar" {
+			step := math.Max(3.5*tScale, rIn*0.28)
+			for gx := -rIn + step; gx < rIn-step*0.4; gx += step {
+				dy := math.Sqrt(math.Max(0, rIn*rIn-gx*gx))
+				doc.AddLine(standards.LayerIMLVisible, secCX+gx, secCY-dy*0.92, secCX+gx, secCY+dy*0.92)
+				doc.AddLine(standards.LayerIMLVisible, secCX-dy*0.92, secCY+gx, secCX+dy*0.92, secCY+gx)
+			}
+		} else {
+			rHub := rIn * 0.34
+			doc.AddCircle(standards.LayerIMLVisible, secCX, secCY, rHub)
+			doc.AddCircle(standards.LayerIMLVisible, secCX, secCY, rIn*0.68)
+			// Keyway notch at top of inner hub bore + 8 radial stator/rotor vanes.
+			kwW := math.Max(1.8*tScale, rHub*0.32)
+			doc.AddRect(standards.LayerIMLVisible, secCX-0.5*kwW, secCY+rHub*0.85, kwW, kwW*0.75)
+			for k := 0; k < 8; k++ {
+				ang := float64(k) * math.Pi / 4.0
+				doc.AddLine(standards.LayerIMLVisible,
+					secCX+rHub*math.Cos(ang), secCY+rHub*math.Sin(ang),
+					secCX+rIn*math.Cos(ang), secCY+rIn*math.Sin(ang))
+			}
+		}
+
+		pcdMM := g.inletDiaMM - g.wallThickMM
+		idMM := math.Max(10.0, g.inletDiaMM-2.0*g.wallThickMM)
 		drawGALeaderCallout(doc, occ, math3d.Vec2{X: secCX + rOut*0.707, Y: secCY + rOut*0.707},
-			math3d.Vec2{X: secCX + rOut + 12.0*tScale, Y: secCY + rOut*0.85}, 4.0*tScale,
-			fmt.Sprintf("OD %.1f / ID %.1f mm", g.inletDiaMM, math.Max(10.0, g.inletDiaMM-2.0*g.wallThickMM)))
+			math3d.Vec2{X: secCX + rOut + 10.0*tScale, Y: secCY + rOut*0.88}, 3.6*tScale,
+			fmt.Sprintf("OD %.1f / ID %.1f mm", g.inletDiaMM, idMM))
+		drawGALeaderCallout(doc, occ, math3d.Vec2{X: secCX + rBolt*0.707, Y: secCY - rBolt*0.707},
+			math3d.Vec2{X: secCX + rOut + 10.0*tScale, Y: secCY - rOut*0.78}, 3.4*tScale,
+			fmt.Sprintf("4x M10 MOUNT HOLES / PCD %.0f mm", pcdMM))
 	} else {
 		rx0, ry0 := secCX-0.5*swS, secCY-0.5*shS
-		// Hatch the 4 structural walls (leaving interior cavity unhatched!).
-		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0, swS, stS, 2.8*tScale)
-		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0+shS-stS, swS, stS, 2.8*tScale)
-		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0+stS, stS, shS-2*stS, 2.8*tScale)
-		doc.AddHatch45Rect(standards.LayerHatch, rx0+swS-stS, ry0+stS, stS, shS-2*stS, 2.8*tScale)
+		// Hatch the 4 structural walls (leaving interior cavity unhatched).
+		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0, swS, stS, 2.6*tScale)
+		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0+shS-stS, swS, stS, 2.6*tScale)
+		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0+stS, stS, shS-2*stS, 2.6*tScale)
+		doc.AddHatch45Rect(standards.LayerHatch, rx0+swS-stS, ry0+stS, stS, shS-2*stS, 2.6*tScale)
 		doc.AddRect(standards.LayerOMLVisible, rx0, ry0, swS, shS)
 		doc.AddRect(standards.LayerOMLVisible, rx0+stS, ry0+stS, swS-2*stS, shS-2*stS)
+		// Internal structural stiffening web & 4 corner mounting bolt holes.
+		doc.AddLine(standards.LayerIMLVisible, secCX, ry0+stS, secCX, ry0+shS-stS)
+		for _, sx := range []float64{rx0 + 0.5*stS, rx0 + swS - 0.5*stS} {
+			for _, sy := range []float64{ry0 + 0.5*stS, ry0 + shS - 0.5*stS} {
+				doc.AddCircle(standards.LayerIMLVisible, sx, sy, math.Max(1.3*tScale, stS*0.24))
+			}
+		}
 		drawGALeaderCallout(doc, occ, math3d.Vec2{X: rx0 + swS, Y: ry0 + shS - stS*0.5},
-			math3d.Vec2{X: rx0 + swS + 10.0*tScale, Y: ry0 + shS + 4.0*tScale}, 4.0*tScale,
+			math3d.Vec2{X: rx0 + swS + 10.0*tScale, Y: ry0 + shS + 4.0*tScale}, 3.6*tScale,
 			fmt.Sprintf("WALL T = %.2f +/-0.10 mm", g.wallThickMM))
 	}
 
@@ -1578,11 +1794,11 @@ func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
 	tblX := midX + 10.0*tScale
 	tblY := y0 + 72.0*tScale
 	tblW := (x1 - 6.0*tScale) - tblX
-	tblH := math.Max(56.0*tScale, float64(len(g.specs)+1)*10.0*tScale)
+	tblH := math.Max(58.0*tScale, float64(len(g.specs)+1)*10.5*tScale)
 	doc.AddRect(standards.LayerTitleBlock, tblX, tblY, tblW, tblH)
-	hdrH := 9.0 * tScale
+	hdrH := 9.5 * tScale
 	doc.AddLine(standards.LayerTitleBlock, tblX, tblY+tblH-hdrH, tblX+tblW, tblY+tblH-hdrH)
-	doc.AddText(standards.LayerTitleBlock, tblX+3.0*tScale, tblY+tblH-hdrH+2.5*tScale, 3.8*tScale, vector.AlignLeft, "PART SPECIFICATIONS & ISO 2768-mK TOLERANCES", true)
+	doc.AddText(standards.LayerTitleBlock, tblX+3.0*tScale, tblY+tblH-hdrH+2.6*tScale, 4.0*tScale, vector.AlignLeft, "PART SPECIFICATIONS & ISO 2768-mK TOLERANCES", true)
 	colDiv := tblX + tblW*0.38
 	doc.AddLine(standards.LayerTitleBlock, colDiv, tblY, colDiv, tblY+tblH-hdrH)
 	rowH := (tblH - hdrH) / float64(len(g.specs))
@@ -1591,8 +1807,8 @@ func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
 		if i < len(g.specs)-1 {
 			doc.AddLine(standards.LayerTitleBlock, tblX, ry, tblX+tblW, ry)
 		}
-		doc.AddText(standards.LayerTitleBlock, tblX+2.5*tScale, ry+rowH*0.28, 3.1*tScale, vector.AlignLeft, sp[0], true)
-		doc.AddText(standards.LayerTitleBlock, colDiv+2.5*tScale, ry+rowH*0.28, 3.1*tScale, vector.AlignLeft, sp[1], true)
+		doc.AddText(standards.LayerTitleBlock, tblX+2.5*tScale, ry+rowH*0.28, 3.3*tScale, vector.AlignLeft, sp[0], true)
+		doc.AddText(standards.LayerTitleBlock, colDiv+2.5*tScale, ry+rowH*0.28, 3.3*tScale, vector.AlignLeft, sp[1], true)
 	}
 
 	return doc
@@ -1608,13 +1824,14 @@ func drawISOPartSilhouette(doc *vector.SheetDocument, kind string, x0, y0, lS, h
 
 	switch kind {
 	case "engine":
-		// Multi-stage turbofan/jet engine: tapered inlet lip, fan/LPC case, waisted HPC/combustor,
-		// afterburner/turbine case, and convergent-divergent exhaust nozzle petals.
+		// Multi-stage turbofan/jet engine: tapered inlet lip, spinner cone, multi-stage fan/LPC/HPC
+		// rotor blade rows, annular combustor liner, HPT/LPT stages, afterburner flameholder rings,
+		// external accessory gearbox, mounting trunnion bosses & C-D nozzle actuator links + petals.
 		rIn := halfH * 0.92
 		rFan := halfH
-		rCore := halfH * 0.88
+		rCore := halfH * 0.86
 		rAB := halfH * 0.92
-		rThroat := halfH * 0.76
+		rThroat := halfH * 0.74
 		rExit := halfH * 0.84
 		profile := []math3d.Vec2{
 			{X: x0, Y: cy + rIn},
@@ -1637,33 +1854,58 @@ func drawISOPartSilhouette(doc *vector.SheetDocument, kind string, x0, y0, lS, h
 			{X: x0, Y: cy - rIn},
 		}
 		doc.AddPolyline(standards.LayerOMLVisible, profile, true)
-		// Forward nose spinner cone inside inlet.
+		// Forward nose spinner cone & central main shaft inside inlet.
 		doc.AddPolyline(standards.LayerIMLVisible, []math3d.Vec2{
-			{X: x0 + lS*0.02, Y: cy},
+			{X: x0 + lS*0.015, Y: cy},
 			{X: x0 + lS*0.11, Y: cy + halfH*0.24},
 			{X: x0 + lS*0.11, Y: cy - halfH*0.24},
 		}, true)
-		// Fan / LPC stage rings & combustor band ribs.
-		for _, frac := range []float64{0.14, 0.20, 0.26} {
+		doc.AddLine(standards.LayerHidden, x0+lS*0.11, cy+halfH*0.14, x0+lS*0.74, cy+halfH*0.14)
+		doc.AddLine(standards.LayerHidden, x0+lS*0.11, cy-halfH*0.14, x0+lS*0.74, cy-halfH*0.14)
+		// 3-stage Fan / LPC rotor blade rows.
+		for _, frac := range []float64{0.13, 0.19, 0.25} {
 			sx := x0 + lS*frac
 			doc.AddLine(standards.LayerIMLVisible, sx, cy-rFan, sx, cy+rFan)
+			doc.AddLine(standards.LayerHidden, sx+lS*0.018, cy-rFan*0.86, sx+lS*0.018, cy+rFan*0.86)
 		}
-		for _, frac := range []float64{0.44, 0.52, 0.60} {
+		// 5-stage HPC compressor discs (dashed internal rotor stages).
+		for _, frac := range []float64{0.39, 0.43, 0.47, 0.51, 0.55} {
+			sx := x0 + lS*frac
+			doc.AddLine(standards.LayerHidden, sx, cy-rCore*0.82, sx, cy+rCore*0.82)
+		}
+		// Annular combustor liner & HPT/LPT turbine stages.
+		doc.AddRect(standards.LayerHidden, x0+lS*0.56, cy+halfH*0.28, lS*0.08, halfH*0.42)
+		doc.AddRect(standards.LayerHidden, x0+lS*0.56, cy-halfH*0.70, lS*0.08, halfH*0.42)
+		for _, frac := range []float64{0.66, 0.70} {
 			sx := x0 + lS*frac
 			doc.AddLine(standards.LayerIMLVisible, sx, cy-rCore, sx, cy+rCore)
 		}
-		// Forward & aft mounting flange rings.
-		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.30, cy-rFan-1.8*tScale, flangeW, 2*rFan+3.6*tScale)
-		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.76, cy-rAB-1.8*tScale, flangeW, 2*rAB+3.6*tScale)
-		// Convergent-divergent nozzle throat ring & petal striations.
+		// Afterburner flameholder V-gutter rings & spray bars.
+		doc.AddPolyline(standards.LayerHidden, []math3d.Vec2{
+			{X: x0 + lS*0.74, Y: cy + rAB*0.58},
+			{X: x0 + lS*0.77, Y: cy + rAB*0.36},
+			{X: x0 + lS*0.74, Y: cy},
+			{X: x0 + lS*0.77, Y: cy - rAB*0.36},
+			{X: x0 + lS*0.74, Y: cy - rAB*0.58},
+		}, false)
+		// External accessory gearbox housing (ventral) & forward/aft mounting trunnion bosses.
+		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.38, cy-rCore-halfH*0.18, lS*0.18, halfH*0.18)
+		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.29, cy-rFan-2.2*tScale, flangeW, 2*rFan+4.4*tScale)
+		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.75, cy-rAB-2.2*tScale, flangeW, 2*rAB+4.4*tScale)
+		// Mounting trunnion lug circles on forward & aft flanges.
+		doc.AddCircle(standards.LayerIMLVisible, x0+lS*0.29+0.5*flangeW, cy+rFan+0.5*tScale, math.Max(1.4*tScale, flangeW*0.32))
+		doc.AddCircle(standards.LayerIMLVisible, x0+lS*0.75+0.5*flangeW, cy+rAB+0.5*tScale, math.Max(1.4*tScale, flangeW*0.32))
+		// Convergent-divergent nozzle actuator links, throat ring & turkey-feather petal striations.
 		doc.AddLine(standards.LayerIMLVisible, x0+lS*0.84, cy-rAB, x0+lS*0.84, cy+rAB)
 		doc.AddLine(standards.LayerIMLVisible, x0+lS*0.92, cy-rThroat, x0+lS*0.92, cy+rThroat)
-		for _, f := range []float64{-0.55, -0.20, 0.20, 0.55} {
+		doc.AddLine(standards.LayerIMLVisible, x0+lS*0.80, cy+rAB*0.96, x0+lS*0.92, cy+rThroat*1.04)
+		doc.AddLine(standards.LayerIMLVisible, x0+lS*0.80, cy-rAB*0.96, x0+lS*0.92, cy-rThroat*1.04)
+		for _, f := range []float64{-0.65, -0.35, 0.0, 0.35, 0.65} {
 			doc.AddLine(standards.LayerIMLVisible, x0+lS*0.84, cy+f*rAB, x0+lS, cy+f*rExit)
 		}
 		// Hidden inner gas-path bore walls.
-		doc.AddLine(standards.LayerHidden, x0+lS*0.07, cy+math.Max(rCore-tS, halfH*0.45), x0+lS*0.84, cy+math.Max(rCore-tS, halfH*0.45))
-		doc.AddLine(standards.LayerHidden, x0+lS*0.07, cy-math.Max(rCore-tS, halfH*0.45), x0+lS*0.84, cy-math.Max(rCore-tS, halfH*0.45))
+		doc.AddLine(standards.LayerHidden, x0+lS*0.07, cy+math.Max(rCore-tS, halfH*0.48), x0+lS*0.84, cy+math.Max(rCore-tS, halfH*0.48))
+		doc.AddLine(standards.LayerHidden, x0+lS*0.07, cy-math.Max(rCore-tS, halfH*0.48), x0+lS*0.84, cy-math.Max(rCore-tS, halfH*0.48))
 
 	case "inlet_nozzle":
 		// Aerodynamic duct / nacelle: beveled inlet lip, stiffening rings, slightly tapered exit.
@@ -1690,6 +1932,19 @@ func drawISOPartSilhouette(doc *vector.SheetDocument, kind string, x0, y0, lS, h
 		doc.AddLine(standards.LayerHidden, x0+lS*0.06, cy+rMid-tS, x0+lS*0.96, cy+rOut-tS*0.8)
 		doc.AddLine(standards.LayerHidden, x0+lS*0.06, cy-rMid+tS, x0+lS*0.96, cy-rOut+tS*0.8)
 
+	case "weapons_bay":
+		// Internal weapons bay: structural bay frame, twin piano-hinged doors, launcher rails & sway braces.
+		doc.AddRect(standards.LayerOMLVisible, x0, y0, lS, hS)
+		doc.AddRect(standards.LayerIMLVisible, x0+tS, y0+tS, lS-2*tS, hS-2*tS)
+		// Twin bay door centerline seam + 2 internal launcher rails with sway-brace lugs.
+		doc.AddLine(standards.LayerIMLVisible, x0+tS, cy, x0+lS-tS, cy)
+		for _, yOff := range []float64{-0.26 * hS, 0.26 * hS} {
+			doc.AddLine(standards.LayerHidden, x0+lS*0.12, cy+yOff, x0+lS*0.88, cy+yOff)
+			for _, xf := range []float64{0.24, 0.50, 0.76} {
+				doc.AddRect(standards.LayerIMLVisible, x0+lS*xf-2.0*tScale, cy+yOff-2.0*tScale, 4.0*tScale, 4.0*tScale)
+			}
+		}
+
 	case "weapon":
 		// Missile / external store / pod: ogive nose cone, cylindrical body, mid-body strakes, tail fins.
 		rBody := halfH * 0.58
@@ -1706,7 +1961,6 @@ func drawISOPartSilhouette(doc *vector.SheetDocument, kind string, x0, y0, lS, h
 			{X: x0 + lS*0.08, Y: cy - rBody*0.65},
 		}
 		doc.AddPolyline(standards.LayerOMLVisible, body, true)
-		// Mid-body strakes & aft control fins within [y0, y0+hS].
 		for _, sign := range []float64{1, -1} {
 			doc.AddPolyline(standards.LayerIMLVisible, []math3d.Vec2{
 				{X: x0 + lS*0.42, Y: cy + sign*rBody},
@@ -1721,12 +1975,16 @@ func drawISOPartSilhouette(doc *vector.SheetDocument, kind string, x0, y0, lS, h
 				{X: x0 + lS*0.96, Y: cy + sign*rTail},
 			}, false)
 		}
-		doc.AddLine(standards.LayerIMLVisible, x0+lS*0.18, cy-rBody, x0+lS*0.18, cy+rBody)
+		// Seeker, warhead, and rocket-motor section seams + sway-brace lugs.
+		for _, fr := range []float64{0.18, 0.36, 0.68} {
+			doc.AddLine(standards.LayerIMLVisible, x0+lS*fr, cy-rBody, x0+lS*fr, cy+rBody)
+		}
 		doc.AddLine(standards.LayerHidden, x0+lS*0.20, cy+rBody*0.7, x0+lS*0.90, cy+rBody*0.7)
 		doc.AddLine(standards.LayerHidden, x0+lS*0.20, cy-rBody*0.7, x0+lS*0.90, cy-rBody*0.7)
 
 	case "radar":
-		// AESA radar & radome nose assembly: ogive radome dome, canted planar array bulkhead, cooling chassis.
+		// AESA radar & radome nose assembly: ogive radome dome, canted planar TRM array, gimbal ring,
+		// mounting flange, and liquid-cooling manifold chassis.
 		rBody := halfH
 		profile := []math3d.Vec2{
 			{X: x0, Y: cy},
@@ -1738,10 +1996,12 @@ func drawISOPartSilhouette(doc *vector.SheetDocument, kind string, x0, y0, lS, h
 			{X: x0 + lS*0.12, Y: cy - rBody*0.68},
 		}
 		doc.AddPolyline(standards.LayerOMLVisible, profile, true)
-		// Canted AESA antenna face & T/R module bulkhead.
+		// Canted AESA antenna face + T/R module rows + gimbal ring + mounting flange.
 		doc.AddLine(standards.LayerIMLVisible, x0+lS*0.30, cy-rBody, x0+lS*0.24, cy+rBody)
-		doc.AddLine(standards.LayerIMLVisible, x0+lS*0.38, cy-rBody, x0+lS*0.38, cy+rBody)
-		for _, frac := range []float64{0.55, 0.70, 0.85} {
+		doc.AddLine(standards.LayerIMLVisible, x0+lS*0.35, cy-rBody*0.92, x0+lS*0.29, cy+rBody*0.92)
+		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.38, cy-rBody-1.6*tScale, flangeW, 2*rBody+3.2*tScale)
+		doc.AddCircle(standards.LayerIMLVisible, x0+lS*0.48, cy, math.Min(lS*0.09, rBody*0.36))
+		for _, frac := range []float64{0.62, 0.74, 0.86} {
 			sx := x0 + lS*frac
 			doc.AddLine(standards.LayerIMLVisible, sx, cy-rBody*0.85, sx, cy+rBody*0.85)
 		}
@@ -1749,7 +2009,8 @@ func drawISOPartSilhouette(doc *vector.SheetDocument, kind string, x0, y0, lS, h
 		doc.AddLine(standards.LayerHidden, x0+lS*0.38, cy-rBody+tS, x0+lS, cy-rBody+tS)
 
 	case "fuel":
-		// Aerospace fuel tank / bladder: chamfered end caps, internal slosh baffles, top filler boss.
+		// Aerospace fuel tank / bladder: chamfered end caps, internal anti-slosh baffles with
+		// circular transfer holes, submerged boost pump canister & top gravity fill port boss.
 		ch := math.Min(lS*0.08, halfH*0.35)
 		profile := []math3d.Vec2{
 			{X: x0 + ch, Y: y0 + hS},
@@ -1762,24 +2023,124 @@ func drawISOPartSilhouette(doc *vector.SheetDocument, kind string, x0, y0, lS, h
 			{X: x0, Y: y0 + hS - ch},
 		}
 		doc.AddPolyline(standards.LayerOMLVisible, profile, true)
-		// Internal slosh baffles (dashed) & mounting straps.
+		// Top gravity fill port boss + submerged boost pump canister.
+		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.32, y0+hS, lS*0.09, math.Max(2.2*tScale, hS*0.10))
+		doc.AddRect(standards.LayerHidden, x0+lS*0.56, y0+tS, lS*0.12, hS*0.42)
+		// Internal anti-slosh baffles (dashed) with circular fuel transfer holes.
 		for _, frac := range []float64{0.25, 0.50, 0.75} {
 			sx := x0 + lS*frac
 			doc.AddLine(standards.LayerHidden, sx, y0+tS, sx, y0+hS-tS)
+			doc.AddCircle(standards.LayerHidden, sx, cy, math.Max(1.6*tScale, halfH*0.18))
 		}
 		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.18, y0-1.5*tScale, flangeW, hS+3.0*tScale)
 		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.78, y0-1.5*tScale, flangeW, hS+3.0*tScale)
 		doc.AddLine(standards.LayerHidden, x0+ch, y0+tS, x0+lS-ch, y0+tS)
 		doc.AddLine(standards.LayerHidden, x0+ch, y0+hS-tS, x0+lS-ch, y0+hS-tS)
 
+	case "gear":
+		// Landing gear assembly: oleo-pneumatic shock strut, telescoping chrome piston,
+		// scissor torque link, diagonal drag brace, axle & twin wheels/tires.
+		strutX := x0 + lS*0.50
+		strutW := math.Max(4.0*tScale, lS*0.14)
+		// Upper trunnion & outer oleo cylinder.
+		doc.AddRect(standards.LayerOMLVisible, strutX-0.5*strutW, cy, strutW, halfH*0.95)
+		// Lower chrome piston rod.
+		doc.AddRect(standards.LayerOMLVisible, strutX-0.30*strutW, y0+halfH*0.36, 0.60*strutW, halfH*0.64)
+		// Scissor torque link.
+		doc.AddPolyline(standards.LayerIMLVisible, []math3d.Vec2{
+			{X: strutX + 0.5*strutW, Y: cy + halfH*0.12},
+			{X: strutX + strutW*1.25, Y: cy - halfH*0.18},
+			{X: strutX + 0.30*strutW, Y: cy - halfH*0.48},
+		}, false)
+		// Diagonal drag brace.
+		doc.AddLine(standards.LayerIMLVisible, strutX-0.5*strutW, cy+halfH*0.25, x0+lS*0.15, y0+hS*0.92)
+		// Twin wheel/tire circles & axle at bottom.
+		wheelR := math.Min(halfH*0.42, lS*0.22)
+		doc.AddCircle(standards.LayerOMLVisible, strutX, y0+wheelR, wheelR)
+		doc.AddCircle(standards.LayerIMLVisible, strutX, y0+wheelR, wheelR*0.52)
+		doc.AddCircle(standards.LayerIMLVisible, strutX, y0+wheelR, wheelR*0.20)
+
+	case "actuator":
+		// EHA flight-control actuator: hydraulic cylinder body, telescoping piston rod,
+		// clevis mounting eyes at both ends, servo valve block & hydraulic ports.
+		eyeR := math.Min(halfH*0.42, lS*0.09)
+		// Left & right clevis eyes with pin bores.
+		doc.AddCircle(standards.LayerOMLVisible, x0+eyeR, cy, eyeR)
+		doc.AddCircle(standards.LayerIMLVisible, x0+eyeR, cy, eyeR*0.46)
+		doc.AddCircle(standards.LayerOMLVisible, x0+lS-eyeR, cy, eyeR)
+		doc.AddCircle(standards.LayerIMLVisible, x0+lS-eyeR, cy, eyeR*0.46)
+		// Cylinder housing + servo manifold block.
+		doc.AddRect(standards.LayerOMLVisible, x0+eyeR*2.0, cy-halfH*0.62, lS*0.52, halfH*1.24)
+		doc.AddRect(standards.LayerIMLVisible, x0+eyeR*2.0+lS*0.12, cy+halfH*0.62, lS*0.26, halfH*0.32)
+		// Telescoping piston rod.
+		doc.AddRect(standards.LayerOMLVisible, x0+eyeR*2.0+lS*0.52, cy-halfH*0.22, lS-eyeR*4.0-lS*0.52, halfH*0.44)
+		doc.AddLine(standards.LayerHidden, x0+eyeR*2.0+lS*0.08, cy+halfH*0.44, x0+eyeR*2.0+lS*0.48, cy+halfH*0.44)
+		doc.AddLine(standards.LayerHidden, x0+eyeR*2.0+lS*0.08, cy-halfH*0.44, x0+eyeR*2.0+lS*0.48, cy-halfH*0.44)
+
 	default:
-		// General rectangular aerospace chassis with mounting flanges and hidden inner walls.
+		// General rectangular aerospace chassis with mounting flanges, stiffening ribs & hidden inner walls.
 		doc.AddRect(standards.LayerOMLVisible, x0, y0, lS, hS)
 		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.12, y0-2.0*tScale, flangeW, hS+4.0*tScale)
 		doc.AddRect(standards.LayerIMLVisible, x0+lS*0.82, y0-2.0*tScale, flangeW, hS+4.0*tScale)
+		doc.AddLine(standards.LayerIMLVisible, x0+lS*0.35, y0, x0+lS*0.35, y0+hS)
+		doc.AddLine(standards.LayerIMLVisible, x0+lS*0.65, y0, x0+lS*0.65, y0+hS)
 		doc.AddLine(standards.LayerHidden, x0, y0+tS, x0+lS, y0+tS)
 		doc.AddLine(standards.LayerHidden, x0, y0+hS-tS, x0+lS, y0+hS-tS)
 	}
+}
+
+// selectDensePartScale chooses a fine ISO engineering scale so per-part orthographic
+// views fill ~90% of their allocated sheet box without huge empty margins.
+func selectDensePartScale(dimXMM, dimYMM, availWMM, availHMM float64) float64 {
+	scales := []float64{
+		2.0, 1.5, 1.0, 0.8, 0.6, 0.5, 0.4, 1.0 / 3.0, 0.25, 0.2,
+		1.0 / 6.0, 0.125, 0.1, 1.0 / 12.0, 1.0 / 15.0, 0.05, 0.04,
+		1.0 / 30.0, 0.025, 0.02, 1.0 / 60.0, 1.0 / 75.0, 0.01, 0.005,
+	}
+	req := math.Min(availWMM/math.Max(10.0, dimXMM), availHMM/math.Max(10.0, dimYMM)) * 0.92
+	for _, s := range scales {
+		if s <= req {
+			return s
+		}
+	}
+	return scales[len(scales)-1]
+}
+
+func evalBulkheadZAtX(metrics []bulkheadMetrics, xMM float64) (float64, float64) {
+	if len(metrics) == 0 {
+		return -200, 200
+	}
+	for i := 0; i < len(metrics)-1; i++ {
+		a, b := metrics[i], metrics[i+1]
+		if xMM >= a.stationXMM-1e-3 && xMM <= b.stationXMM+1e-3 {
+			dx := b.stationXMM - a.stationXMM
+			t := 0.0
+			if math.Abs(dx) > 1e-6 {
+				t = clampFloat((xMM-a.stationXMM)/dx, 0, 1)
+			}
+			return lerp(a.zMinMM, b.zMinMM, t), lerp(a.zMaxMM, b.zMaxMM, t)
+		}
+	}
+	last := metrics[len(metrics)-1]
+	return last.zMinMM, last.zMaxMM
+}
+
+func evalBulkheadWAtX(metrics []bulkheadMetrics, xMM float64) float64 {
+	if len(metrics) == 0 {
+		return 400
+	}
+	for i := 0; i < len(metrics)-1; i++ {
+		a, b := metrics[i], metrics[i+1]
+		if xMM >= a.stationXMM-1e-3 && xMM <= b.stationXMM+1e-3 {
+			dx := b.stationXMM - a.stationXMM
+			t := 0.0
+			if math.Abs(dx) > 1e-6 {
+				t = clampFloat((xMM-a.stationXMM)/dx, 0, 1)
+			}
+			return lerp(a.widthMM, b.widthMM, t)
+		}
+	}
+	return metrics[len(metrics)-1].widthMM
 }
 
 func sortedFuselageSections(in []model.FuselageSection) []model.FuselageSection {

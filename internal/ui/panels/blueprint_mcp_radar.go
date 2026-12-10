@@ -11,10 +11,12 @@ import (
 	"strings"
 
 	"gioui.org/f32"
+	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -720,22 +722,6 @@ func (p *BlueprintSheetPanel) layoutBlueprintCanvas(gtx layout.Context, th *them
 			cp.CubeTo(toPt(bz.P1.X, bz.P1.Y), toPt(bz.P2.X, bz.P2.Y), toPt(bz.P3.X, bz.P3.Y))
 			hasSeg = true
 		}
-		// Render sheet Texts via exact ISO-3098-B CAD vector strokes (always solid, never dashed).
-		for _, tx := range sh.Texts {
-			if tx.Layer != lid || tx.Content == "" {
-				continue
-			}
-			for _, poly := range vector.StrokeText(tx) {
-				if len(poly) < 2 {
-					continue
-				}
-				cp.MoveTo(toPt(poly[0].X, poly[0].Y))
-				for _, pt := range poly[1:] {
-					cp.LineTo(toPt(pt.X, pt.Y))
-				}
-				hasSeg = true
-			}
-		}
 		if hasSeg {
 			wPx := float32(clampF64(widthMM*scale*1.55, 0.80, 4.8))
 			if lid == standards.LayerOMLVisible {
@@ -746,6 +732,77 @@ func (p *BlueprintSheetPanel) layoutBlueprintCanvas(gtx layout.Context, th *them
 			paint.FillShape(gtx.Ops, col, clip.Stroke{Path: cp.End(), Width: wPx}.Op())
 		} else {
 			_ = cp.End()
+		}
+
+		// 3. Render sheet Texts crisply: use native antialiased Gio typography for horizontal
+		// legible labels (>= 5.5 px) and a dedicated proportional thin-stroke pass for rotated
+		// or tiny annotations so text never blurs or blobs at Fit (100%) or zoomed (200-800%).
+		for _, tx := range sh.Texts {
+			if tx.Layer != lid || tx.Content == "" {
+				continue
+			}
+			hPx := tx.HeightMM * scale
+			if hPx < 1.5 {
+				continue
+			}
+			if math.Abs(tx.AngleRad) < 1e-4 && hPx >= 5.5 && th != nil && th.Mat != nil && th.Mat.Shaper != nil {
+				pt := toPt(tx.Pos.X, tx.Pos.Y)
+				pxPerSp := float64(gtx.Metric.PxPerSp)
+				if pxPerSp <= 0 {
+					pxPerSp = 1.0
+				}
+				spSize := float32(clampF64((hPx*1.16)/pxPerSp, 4.5, 96.0))
+				macro := op.Record(gtx.Ops)
+				tgtx := gtx
+				tgtx.Constraints.Min = image.Pt(0, 0)
+				tgtx.Constraints.Max = image.Pt(10000, int(math.Ceil(hPx*2.4))+6)
+				lbl := material.Body2(th.Mat, tx.Content)
+				lbl.Font.Typeface = "monospace"
+				lbl.Font.Weight = font.Medium
+				lbl.TextSize = unit.Sp(spSize)
+				lbl.MaxLines = 1
+				lbl.Color = col
+				dims := lbl.Layout(tgtx)
+				call := macro.Stop()
+
+				drawX := pt.X
+				switch tx.Align {
+				case vector.AlignCenter:
+					drawX -= float32(dims.Size.X) * 0.5
+				case vector.AlignRight:
+					drawX -= float32(dims.Size.X)
+				}
+				drawY := pt.Y - float32(dims.Size.Y-dims.Baseline)
+				if drawX+float32(dims.Size.X) < -8 || drawX > float32(sz.X)+8 ||
+					drawY+float32(dims.Size.Y) < -8 || drawY > float32(sz.Y)+8 {
+					continue
+				}
+				off := op.Offset(image.Pt(int(math.Round(float64(drawX))), int(math.Round(float64(drawY))))).Push(gtx.Ops)
+				call.Add(gtx.Ops)
+				off.Pop()
+				continue
+			}
+
+			// Dedicated crisp thin vector-stroke pass for rotated dimensions & tiny text.
+			var tp clip.Path
+			tp.Begin(gtx.Ops)
+			hasTxtSeg := false
+			for _, poly := range vector.StrokeText(tx) {
+				if len(poly) < 2 {
+					continue
+				}
+				tp.MoveTo(toPt(poly[0].X, poly[0].Y))
+				for _, pt := range poly[1:] {
+					tp.LineTo(toPt(pt.X, pt.Y))
+				}
+				hasTxtSeg = true
+			}
+			if hasTxtSeg {
+				twPx := float32(clampF64(hPx*0.11, 0.72, 2.1))
+				paint.FillShape(gtx.Ops, col, clip.Stroke{Path: tp.End(), Width: twPx}.Op())
+			} else {
+				_ = tp.End()
+			}
 		}
 	}
 
