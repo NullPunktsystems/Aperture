@@ -238,9 +238,17 @@ func TestBuildHardwarePartsSymmetricAndClash(t *testing.T) {
 	if !parts[0].External || !parts[1].External {
 		t.Fatalf("expected external missile twins to have External=true")
 	}
+	foundPlume := false
 	for i := 2; i < len(parts); i++ {
 		if parts[i].External {
 			t.Fatalf("expected internal engine part %d to have External=false", i)
+		}
+		if parts[i].Role == "hw_exhaust_plume" {
+			foundPlume = true
+			if !parts[i].Deflected {
+				t.Fatalf("clashing engine plume part %d expected Deflected=true for hazard crimson tint", i)
+			}
+			continue
 		}
 		if parts[i].Role != "hw_clash" {
 			t.Fatalf("clashing engine part %d role = %q, want hw_clash", i, parts[i].Role)
@@ -248,6 +256,9 @@ func TestBuildHardwarePartsSymmetricAndClash(t *testing.T) {
 		if parts[i].Color.A != 0 {
 			t.Fatalf("clashing engine part %d should clear Color override, got %+v", i, parts[i].Color)
 		}
+	}
+	if !foundPlume {
+		t.Fatalf("expected hw_exhaust_plume part for jet engine eng_1")
 	}
 	// Mirrored missile should sit on -Y
 	if parts[1].Mesh.BBox.Max.Y >= 0 {
@@ -499,5 +510,64 @@ f 1//2 2//2 5//2
 	}
 	if _, err := parseOBJ(objBuf.Bytes()); !errors.Is(err, errVertexCap) {
 		t.Fatalf("expected errVertexCap for > %d OBJ vertices, got %v", maxImportedVertices, err)
+	}
+}
+
+func TestBuildHardwarePartsExhaustPlumeMesh(t *testing.T) {
+	t.Parallel()
+
+	layout := &hardware.HardwareLayout{
+		Items: []hardware.HardwareItem{
+			{
+				ID:          "twin_jet",
+				CatalogID:   "f119_pw_100",
+				Category:    hardware.CategoryEngine,
+				Mount:       hardware.MountInternal,
+				Symmetric:   true,
+				PositionCAD: math3d.Vec3{X: 12.0, Y: 0.75, Z: 0.0},
+				LengthM:     5.16,
+				WidthM:      1.17,
+				HeightM:     1.17,
+			},
+			{
+				ID:          "prop_engine",
+				CatalogID:   "pt6a_67",
+				Category:    hardware.CategoryEngine,
+				Mount:       hardware.MountInternal,
+				PositionCAD: math3d.Vec3{X: 2.0, Y: 0.0, Z: 0.0},
+				LengthM:     1.80,
+				WidthM:      0.55,
+				HeightM:     0.55,
+			},
+		},
+	}
+
+	parts := BuildHardwareParts(layout, nil)
+	var plumes []MovingPartMesh
+	for _, p := range parts {
+		if p.Role == "hw_exhaust_plume" {
+			plumes = append(plumes, p)
+		}
+	}
+	if len(plumes) != 2 {
+		t.Fatalf("expected 2 hw_exhaust_plume parts for symmetric twin_jet (and 0 for turboprop), got %d", len(plumes))
+	}
+	wantXExit := 12.0 + 0.5*5.16
+	for idx, pl := range plumes {
+		if pl.External {
+			t.Errorf("plume %d expected External=false for X-Ray visibility", idx)
+		}
+		if pl.Deflected {
+			t.Errorf("non-clashing plume %d expected Deflected=false", idx)
+		}
+		if pl.Mesh == nil || pl.Mesh.TriangleCount() < 100 {
+			t.Fatalf("plume %d expected 2-stage cone mesh (>= 100 tris), got %v", idx, pl.Mesh)
+		}
+		if math.Abs(pl.Mesh.BBox.Min.X-wantXExit) > 0.05 {
+			t.Errorf("plume %d Min.X = %.2f, want ~%.2f", idx, pl.Mesh.BBox.Min.X, wantXExit)
+		}
+		if math.Abs((pl.Mesh.BBox.Max.X-pl.Mesh.BBox.Min.X)-3.5) > 0.05 {
+			t.Errorf("plume %d length = %.2f m, want 3.50 m", idx, pl.Mesh.BBox.Max.X-pl.Mesh.BBox.Min.X)
+		}
 	}
 }

@@ -1164,6 +1164,59 @@ func evaluateHardwarePlumbingRules(
 		}
 	}
 
+	// BUILD-PROP-005: Exhaust heatbeam thermal impingement on downstream structure or hardware.
+	// BUILD-PROP-006: Engine-to-exhaust-shroud seal gap > 120 mm leaking hot gas into bay.
+	for _, h := range plumb.PlumeHazards {
+		if h.Kind == "shroud_gap" {
+			add(
+				"BUILD-PROP-006",
+				"PROPULSION",
+				SeverityWarning,
+				componentLabel(h.EngineID, "engine"),
+				h.GapM*1000.0,
+				120.0,
+				"mm",
+				fmt.Sprintf(
+					"%.0f mm gap between %s nozzle and exhaust shroud %s leaks %.0f K gas into bay; mate engine directly into shroud",
+					h.GapM*1000.0,
+					h.EngineID,
+					h.TargetID,
+					h.PlumeTempK,
+				),
+				h.FixHint,
+			)
+			continue
+		}
+
+		sev := SeverityWarning
+		impactLabel := "thermal wash"
+		if h.MeltsMetal || h.PlumeTempK > h.MaterialLimitK*1.25 {
+			sev = SeverityBlock
+			impactLabel = "MELTS METAL / structural failure"
+		}
+		compID := componentLabel(h.TargetID, componentLabel(h.EngineID, "propulsion"))
+		add(
+			"BUILD-PROP-005",
+			"PROPULSION",
+			sev,
+			compID,
+			h.PlumeTempK,
+			h.MaterialLimitK,
+			"K",
+			fmt.Sprintf(
+				"Exhaust heatbeam from %s impinges on %s (%s) at impingement_x_m=%.2f m: plume_temp_k=%.0f K > material_limit_k=%.0f K (%s)",
+				h.EngineID,
+				h.TargetID,
+				h.TargetKind,
+				h.ImpingementX,
+				h.PlumeTempK,
+				h.MaterialLimitK,
+				impactLabel,
+			),
+			h.FixHint,
+		)
+	}
+
 	// BUILD-PROP-003: Non-electric engine installed with zero fuel capacity.
 	if plumb.AirBreathingCount > 0 && plumb.TotalFuelCapacityKg <= 0 {
 		add(

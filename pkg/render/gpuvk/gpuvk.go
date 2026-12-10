@@ -110,6 +110,10 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 			if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {
 				continue
 			}
+			if strings.EqualFold(hp.Role, "hw_exhaust_plume") {
+				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s.SelectedComp, nil, math3d.BBox3{}, opts, false)
+				continue
+			}
 			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s.SelectedComp, nil, math3d.BBox3{}, opts, true)
 		}
 		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
@@ -446,7 +450,7 @@ func appendMovingPartVerts(
 	rStyle, gStyle, bStyle, alpha, specBoost, rimR, rimG, rimB, rimStr := movingPartStyle(mp.Role, mp.Color, mp.Deflected)
 	if forceOpaque {
 		alpha = 1.0
-	} else if opts.Shading == swrast.ShadingXRay {
+	} else if opts.Shading == swrast.ShadingXRay && !strings.EqualFold(mp.Role, "hw_exhaust_plume") {
 		if alpha > 0.22 {
 			alpha = 0.22
 		}
@@ -1096,6 +1100,9 @@ func buildGizmoVerts(g *scene.GizmoState, cam camera.State, forPick bool) []gpuV
 
 func isAlwaysVisibleHardwareRole(role string) bool {
 	r := strings.ToLower(role)
+	if r == "hw_exhaust_plume" {
+		return false
+	}
 	isExternal := strings.Contains(r, "hw_pylon") || strings.Contains(r, "external")
 	isPropulsion := strings.Contains(r, "hw_engine") || strings.Contains(r, "hw_exhaust") ||
 		strings.Contains(r, "hw_intake") || strings.Contains(r, "hw_inlet_duct")
@@ -1123,6 +1130,20 @@ func movingPartStyle(role string, col color.RGBA, deflected bool) (rBase, gBase,
 		rBase, gBase, bBase = 76, 94, 114
 		specBoost = 1.40
 		rimR, rimG, rimB, rimStrength = 132, 168, 206, 0.38
+	case r == "hw_exhaust_plume":
+		if deflected {
+			// Bright warning red-orange crimson glow for clashing/impinging heatbeam
+			rBase, gBase, bBase = 255, 52, 38
+			alpha = 165.0 / 255.0
+			specBoost = 1.45
+			rimR, rimG, rimB, rimStrength = 255, 118, 92, 0.95
+		} else {
+			// Crisp translucent amber-orange thermal jet glow in X-Ray mode
+			rBase, gBase, bBase = 255, 132, 32
+			alpha = 115.0 / 255.0
+			specBoost = 1.35
+			rimR, rimG, rimB, rimStrength = 255, 188, 96, 0.72
+		}
 	case r == "hw_exhaust_shroud":
 		rBase, gBase, bBase = 58, 66, 77
 		specBoost = 1.50
