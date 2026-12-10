@@ -167,3 +167,44 @@ func TestLiveBackendEndToEndAerospacePipeline(t *testing.T) {
 		t.Fatalf("expected valid MATLAB .mat file, err=%v", err)
 	}
 }
+
+func TestLiveBackendRadarStealthEndToEnd(t *testing.T) {
+	srv := mcp.NewServer(mcp.ServerConfig{Backend: livebackend.New()})
+
+	// 1. Load 5th-Gen Stealth Fighter via MCP project_create
+	callMCPTool(t, srv, "project_create", map[string]any{
+		"path":     filepath.Join(t.TempDir(), "5thgen.aerosym"),
+		"name":     "5th-Gen Stealth Fighter",
+		"template": "5thgen_stealth",
+	})
+
+	// 2. Run all 6 military radar & stealth MCP tools
+	rcsRes := callMCPTool(t, srv, "stealth_rcs_sweep", map[string]any{
+		"band":           "X",
+		"sweep_step_deg": 15.0,
+		"apply_ram":      true,
+	})
+	var rcsOut map[string]any
+	_ = json.Unmarshal([]byte(rcsRes.Content[0].Text), &rcsOut)
+	if rcsOut["panel_count"].(float64) < 10 {
+		t.Fatalf("expected positive panel count, got %v", rcsOut["panel_count"])
+	}
+
+	callMCPTool(t, srv, "stealth_planform_audit", map[string]any{"freq_hz": 10e9})
+	callMCPTool(t, srv, "stealth_ir_signature", map[string]any{"mach": 0.9, "altitude_m": 10000.0, "pla": 1.0})
+	callMCPTool(t, srv, "radar_aesa_configure", map[string]any{"generation": "5th_gen_aesa"})
+	callMCPTool(t, srv, "radar_detection_envelope", map[string]any{"target_rcs_dbsm": 0.0, "altitude_m": 10000.0})
+
+	bvrRes := callMCPTool(t, srv, "radar_bvr_engagement", map[string]any{
+		"band":       "X",
+		"altitude_m": 10000.0,
+		"mach":       0.90,
+		"apply_ram":  true,
+	})
+	var bvrOut map[string]any
+	_ = json.Unmarshal([]byte(bvrRes.Content[0].Text), &bvrOut)
+	engs, ok := bvrOut["engagements"].([]any)
+	if !ok || len(engs) == 0 {
+		t.Fatalf("expected BVR engagement duel results, got %v", bvrOut["engagements"])
+	}
+}

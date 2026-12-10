@@ -27,6 +27,7 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
 	"github.com/cinderflaer/aerosym/pkg/mcp"
 	"github.com/cinderflaer/aerosym/pkg/model"
+	radarbridge "github.com/cinderflaer/aerosym/pkg/radar/bridge"
 	"github.com/cinderflaer/aerosym/pkg/refdata"
 	"github.com/cinderflaer/aerosym/pkg/storage"
 )
@@ -64,6 +65,8 @@ func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, 
 		refAc, _ = refdata.Ref3F16()
 	case "hale_uav":
 		refAc, _ = refdata.Ref4HALE()
+	case "5thgen", "5thgen_stealth":
+		refAc, _ = radarbridge.Build5thGenStealthFighter()
 	}
 	if refAc == nil {
 		return lb.HeadlessBackend.CreateProject(ctx, path, name, template, class, desc)
@@ -183,6 +186,20 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 		return lb.handleBlueprintExportCMM(ctx, m, args)
 	case "data_export_dataset":
 		return lb.handleDataExport(ctx, m, args)
+
+	// Military Radar, LO Stealth RCS, IR & BVR Engagement
+	case "stealth_rcs_sweep":
+		return lb.handleStealthRCSSweep(ctx, m, args)
+	case "stealth_planform_audit":
+		return lb.handleStealthPlanformAudit(ctx, m, args)
+	case "stealth_ir_signature":
+		return lb.handleStealthIRSignature(ctx, m, args)
+	case "radar_aesa_configure":
+		return lb.handleRadarAESAConfigure(ctx, m, args)
+	case "radar_detection_envelope":
+		return lb.handleRadarDetectionEnvelope(ctx, m, args)
+	case "radar_bvr_engagement":
+		return lb.handleRadarBVREngagement(ctx, m, args)
 	}
 	return nil, nil
 }

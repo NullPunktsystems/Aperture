@@ -118,7 +118,7 @@ func execOptsProp() map[string]any {
 }
 
 // ToolSchemaRegistry returns the complete, deterministically ordered registry of
-// all 52 AeroSym MCP tools with full JSON Schemas and SI x-unit annotations.
+// all 58 AeroSym MCP tools with full JSON Schemas and SI x-unit annotations.
 func ToolSchemaRegistry() []ToolDescriptor {
 	reg := []ToolDescriptor{
 		// --- 1. Workspace & Revision Tools (6) ---
@@ -128,7 +128,7 @@ func ToolSchemaRegistry() []ToolDescriptor {
 			InputSchema: objSchema([]string{"path", "name"}, map[string]any{
 				"path":           strProp("Target directory for the new .aerosym workspace"),
 				"name":           strProp("Human-readable aircraft project name"),
-				"template":       enumProp([]string{"blank", "c172", "b747_100", "nasa_crm", "f16_tp1538", "hale_uav"}, "Reference aircraft template"),
+				"template":       enumProp([]string{"blank", "c172", "b747_100", "nasa_crm", "f16_tp1538", "hale_uav", "5thgen_stealth"}, "Reference aircraft template"),
 				"aircraft_class": enumProp([]string{"ga", "transport", "fighter", "uav", "supersonic_business", "experimental"}, "Aircraft classification"),
 				"description":    strProp("Optional project description"),
 			}),
@@ -755,6 +755,63 @@ func ToolSchemaRegistry() []ToolDescriptor {
 				"dataset":     enumProp([]string{"surface_field", "spanload", "aerodb_tensor", "state_space_abcd", "propulsion_stations", "wingbox_mos", "flutter_vgw", "trajectory", "pareto_archive", "all_run_data"}, "Dataset slice"),
 				"format":      enumProp([]string{"parquet", "csv", "json", "matlab_mat", "vtk_vtu", "aerodb_bin", "jsbsim_xml", "datcom"}, "Export file format"),
 				"output_path": strProp("Destination file path"),
+			}),
+		},
+
+		// --- 10. Military Radar, LO Stealth RCS, IR & BVR Engagement Tools (6) ---
+		{
+			Name: "stealth_rcs_sweep", Category: "radar", Risk: RiskCompute,
+			Description: "Run Physical Optics + Shooting-and-Bouncing-Rays (PO+SBR) 360-deg azimuth monostatic RCS sweep with RAM coating and sector dBsm budgets.",
+			InputSchema: objSchema(nil, map[string]any{
+				"band":           enumProp([]string{"VHF", "UHF", "L", "S", "C", "X", "Ku", "Ka"}, "Radar frequency band (default X = 10 GHz)"),
+				"freq_hz":        numProp("Hz", "Explicit radar frequency override"),
+				"sweep_step_deg": numProp("deg", "Azimuth sweep resolution (default 5 deg)"),
+				"apply_ram":      boolProp("Apply multi-layer magnetic RAM stack (default true for stealth fighters)"),
+			}),
+		},
+		{
+			Name: "stealth_planform_audit", Category: "radar", Risk: RiskCompute,
+			Description: "Audit low-observable planform edge alignment, canted twin-tail corner-reflector risk, and serpentine S-duct intake compressor LOS blockage.",
+			InputSchema: objSchema(nil, map[string]any{
+				"freq_hz": numProp("Hz", "Reference radar frequency (default 10 GHz)"),
+			}),
+		},
+		{
+			Name: "stealth_ir_signature", Category: "radar", Risk: RiskCompute,
+			Description: "Compute MWIR (3-5 um) and LWIR (8-12 um) infrared radiant intensity (aerodynamic skin heating + nozzle plume) and IRST detection range.",
+			InputSchema: objSchema(nil, map[string]any{
+				"mach":       numProp("1", "Flight Mach number (default 0.90)"),
+				"altitude_m": numProp("m", "Flight altitude (default 10000 m)"),
+				"pla":        numProp("1", "Throttle PLA (1.0=Mil, 1.2=Max AB)"),
+			}),
+		},
+		{
+			Name: "radar_aesa_configure", Category: "radar", Risk: RiskCompute,
+			Description: "Size nose radome aperture and compute AESA fire-control radar derived metrics (T/R modules, aperture gain, beamwidth, LPI ERP).",
+			InputSchema: objSchema(nil, map[string]any{
+				"generation":       enumProp([]string{"5th_gen_aesa", "4th_gen_msa"}, "Fire-control radar class"),
+				"freq_hz":          numProp("Hz", "Operating center frequency (default 10 GHz)"),
+				"bulkhead_frac":    numProp("1", "Nose radome bulkhead length fraction"),
+				"wall_clearance_m": numProp("m", "Radome wall clearance"),
+			}),
+		},
+		{
+			Name: "radar_detection_envelope", Category: "radar", Risk: RiskCompute,
+			Description: "Compute AESA radar detection range envelope and RWR intercept distance vs target RCS, altitude, and Swerling fluctuation model.",
+			InputSchema: objSchema(nil, map[string]any{
+				"target_rcs_dbsm": numProp("dBsm", "Target radar cross-section in dBsm (default 0 dBsm = 1 m^2)"),
+				"altitude_m":      numProp("m", "Engagement altitude (default 10000 m)"),
+				"generation":      enumProp([]string{"5th_gen_aesa", "4th_gen_msa"}, "Ownship radar class"),
+			}),
+		},
+		{
+			Name: "radar_bvr_engagement", Category: "radar", Risk: RiskCompute,
+			Description: "Simulate BVR First-Look / First-Shot engagement duels against reference 4th-gen/5th-gen/SAM threat library including self-screen ECM burn-through.",
+			InputSchema: objSchema(nil, map[string]any{
+				"band":       enumProp([]string{"L", "S", "C", "X", "Ku"}, "Engagement radar band (default X)"),
+				"altitude_m": numProp("m", "Combat altitude (default 10000 m)"),
+				"mach":       numProp("1", "Combat Mach (default 0.90)"),
+				"apply_ram":  boolProp("Apply LO RAM coating stack on ownship"),
 			}),
 		},
 	}

@@ -159,6 +159,27 @@ func main() {
 			execAndPrint(ctx, *proj, *ref, "project_export", map[string]any{"format": *format, "output_path": *out})
 		}
 
+	case "radar":
+		fs := flag.NewFlagSet("radar", flag.ExitOnError)
+		proj := fs.String("project", "", "Path to .aerosym project directory")
+		ref := fs.String("ref", "5thgen", "Reference fighter if --project omitted (5thgen|f16)")
+		band := fs.String("band", "X", "Radar band (L|S|C|X|Ku|Ka)")
+		alt := fs.Float64("alt", 10000.0, "Combat altitude (m)")
+		mach := fs.Float64("mach", 0.90, "Combat Mach number")
+		_ = fs.Parse(args)
+		refKey := *ref
+		if refKey == "f16" {
+			refKey = "f16_tp1538"
+		} else if refKey == "5thgen" {
+			refKey = "5thgen_stealth"
+		}
+		execAndPrint(ctx, *proj, refKey, "radar_bvr_engagement", map[string]any{
+			"band":       *band,
+			"altitude_m": *alt,
+			"mach":       *mach,
+			"apply_ram":  refKey == "5thgen_stealth",
+		})
+
 	case "vv":
 		fmt.Println("aerosym-cli vv: running deterministic Ref-1 MDAO + DFM + geometry smoke verification...")
 		execAndPrint(ctx, "", "c172", "blueprint_validate_dfm", map[string]any{"strict_release_gate": true})
@@ -246,6 +267,7 @@ Commands:
   tdp        Export signed MIL-DTL-31000B Technical Data Package .zip (--out)
   optimize   Run pure-Go MDAO optimization (--alg, --evals, --seed)
   export     Export STEP AP242+PMI, STL, OBJ, glTF, VSP3, AVL, JSBSim, CSV, MATLAB .mat
+  radar      Run military LO Stealth RCS, IR, AESA & BVR engagement analysis (--ref=5thgen|f16 --band=X)
   vv         Run V&V smoke verification check
 `, cliVersion)
 }
