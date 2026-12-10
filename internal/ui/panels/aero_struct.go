@@ -182,8 +182,9 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 
 // AeroPolarPanel renders synchronized 2D CL-alpha, Drag Polar, Spanload Cl(y), and Airfoil Lab charts.
 type AeroPolarPanel struct {
-	ctrl      *app.Controller
-	tabClicks [4]widget.Clickable
+	ctrl        *app.Controller
+	tabClicks   [4]widget.Clickable
+	chartStates [4]charts.State
 }
 
 func (p *AeroPolarPanel) ID() dock.PanelID { return "aero_polars" }
@@ -236,7 +237,7 @@ func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 						Y:    ys,
 					})
 				}
-				return charts.Layout(gtx, th, plot.PlotSpec{
+				return charts.LayoutInteractive(gtx, th, &p.chartStates[3], plot.PlotSpec{
 					Kind:   plot.KindLine,
 					Title:  fmt.Sprintf("Airfoil Polar Lab (Re=3e6, M=%.2f | Best: %s)", lab.Mach, lab.Curves[lab.BestLDIndex].AirfoilName),
 					XAxis:  plot.AxisSpec{Label: "Alpha", Unit: "deg"},
@@ -244,7 +245,7 @@ func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 					Series: series,
 				})
 			case 1:
-				return charts.Layout(gtx, th, plot.PlotSpec{
+				return charts.LayoutInteractive(gtx, th, &p.chartStates[1], plot.PlotSpec{
 					Kind:  plot.KindLine,
 					Title: fmt.Sprintf("Total Drag Polar CL vs CD (M=%.2f, CD0=%.4f)", a.Mach, a.CD0Total),
 					XAxis: plot.AxisSpec{Label: "CD"},
@@ -255,7 +256,7 @@ func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 					},
 				})
 			case 2:
-				return charts.Layout(gtx, th, plot.PlotSpec{
+				return charts.LayoutInteractive(gtx, th, &p.chartStates[2], plot.PlotSpec{
 					Kind:  plot.KindLine,
 					Title: fmt.Sprintf("Spanwise Lift Distribution Cl(y) (M=%.2f, e=%.3f)", a.Mach, a.OswaldE),
 					XAxis: plot.AxisSpec{Label: "Spanwise Y", Unit: "m"},
@@ -265,7 +266,7 @@ func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 					},
 				})
 			default:
-				return charts.Layout(gtx, th, plot.PlotSpec{
+				return charts.LayoutInteractive(gtx, th, &p.chartStates[0], plot.PlotSpec{
 					Kind:  plot.KindLine,
 					Title: fmt.Sprintf("L2 VLM CL vs Alpha (M=%.2f, e=%.3f)", a.Mach, a.OswaldE),
 					XAxis: plot.AxisSpec{Label: "Alpha", Unit: "deg"},
@@ -291,6 +292,8 @@ type PropSchematicPanel struct {
 	staOn      bool
 	inited     bool
 	list       widget.List
+	chartTt    charts.State
+	chartPt    charts.State
 }
 
 func (p *PropSchematicPanel) ID() dock.PanelID { return "prop_schematic" }
@@ -466,7 +469,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 			}
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 				layout.Flexed(0.5, func(gtx layout.Context) layout.Dimensions {
-					return charts.Layout(gtx, th, plot.PlotSpec{
+					return charts.LayoutInteractive(gtx, th, &p.chartTt, plot.PlotSpec{
 						Kind:   plot.KindLine,
 						Title:  "SAE Station Total Temperature",
 						XAxis:  plot.AxisSpec{Label: "SAE Station", TickLabels: staLabels},
@@ -480,7 +483,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 					return layout.Dimensions{Size: sz}
 				}),
 				layout.Flexed(0.5, func(gtx layout.Context) layout.Dimensions {
-					return charts.Layout(gtx, th, plot.PlotSpec{
+					return charts.LayoutInteractive(gtx, th, &p.chartPt, plot.PlotSpec{
 						Kind:   plot.KindLine,
 						Title:  "SAE Station Total Pressure",
 						XAxis:  plot.AxisSpec{Label: "SAE Station", TickLabels: staLabels},
@@ -496,10 +499,12 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 // StructVnPanel renders a flat desktop engineering view strip for V-n Envelope,
 // Wingbox & Allowables, Aeroelastic FSI, Thermal Soak, and Constraint Sizing.
 type StructVnPanel struct {
-	ctrl      *app.Controller
-	tab       int // 0=V-n, 1=Wingbox, 2=FSI, 3=Thermal, 4=Sizing
-	tabClicks [5]widget.Clickable
-	list      widget.List
+	ctrl        *app.Controller
+	tab         int // 0=V-n, 1=Wingbox, 2=FSI, 3=Thermal, 4=Sizing
+	tabClicks   [5]widget.Clickable
+	list        widget.List
+	chartVn     charts.State
+	chartSizing charts.State
 }
 
 func (p *StructVnPanel) ID() dock.PanelID { return "struct_vn" }
@@ -599,7 +604,7 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 						Y:    []float64{yPos[len(yPos)-1], yNeg[len(yNeg)-1]},
 					})
 				}
-				return charts.Layout(gtx, th, plot.PlotSpec{
+				return charts.LayoutInteractive(gtx, th, &p.chartVn, plot.PlotSpec{
 					Kind:   plot.KindVn,
 					Title:  fmt.Sprintf("%s V-n Envelope (+%.1fg / %.1fg Limit)", vn.Standard, vn.NMax, vn.NMin),
 					XAxis:  xAxis,
@@ -812,7 +817,7 @@ func (p *StructVnPanel) layoutSizing(gtx layout.Context, th *theme.Theme) layout
 			Points: true,
 		})
 	}
-	return charts.Layout(gtx, th, plot.PlotSpec{
+	return charts.LayoutInteractive(gtx, th, &p.chartSizing, plot.PlotSpec{
 		Kind: plot.KindLine,
 		Title: fmt.Sprintf("Constraint Diagram T/W vs W/S (Opt W/S=%.0f Pa, T/W=%.2f)",
 			diag.OptimalPoint.WSPa, diag.OptimalPoint.TWSL),

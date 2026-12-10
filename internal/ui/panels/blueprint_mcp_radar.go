@@ -634,6 +634,7 @@ type RadarRCSPolarPanel struct {
 	showISAR      bool
 	cachedISARPtr *isar.Image
 	cachedISAROp  paint.ImageOp
+	chartRCS      charts.State
 }
 
 func (p *RadarRCSPolarPanel) ID() dock.PanelID { return "radar_rcs_polar" }
@@ -733,7 +734,7 @@ func (p *RadarRCSPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 			if panelW < 360 {
 				title = fmt.Sprintf("%s-Band [%s] · Fr %.1f dBsm", string(curBand), curRAM, rep.RCS.Frontal.MedianDBSM)
 			}
-			return charts.Layout(gtx, th, plot.PlotSpec{
+			return charts.LayoutInteractive(gtx, th, &p.chartRCS, plot.PlotSpec{
 				Kind:  plot.KindLine,
 				Title: title,
 				XAxis: plot.AxisSpec{Label: "Azimuth", Unit: "deg"},
