@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"image/png"
+	"math"
 	"os"
 	"testing"
 
 	"github.com/cinderflaer/aperture/internal/ui/app"
+	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/refdata"
 	"github.com/cinderflaer/aperture/pkg/render"
 	"github.com/cinderflaer/aperture/pkg/render/swrast"
 )
@@ -253,5 +256,43 @@ func TestLiveHardwareCouplingAndXRayScene(t *testing.T) {
 	}
 	if img, err := png.Decode(bytes.NewReader(res.PNG)); err != nil || img.Bounds().Dx() != 480 {
 		t.Fatalf("invalid XRay PNG: err=%v", err)
+	}
+}
+
+func TestRefreshLivePhysicsSyncsBuiltUpHardwareMassToInspectorAndBlueprints(t *testing.T) {
+	m, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatalf("Ref3F16: %v", err)
+	}
+	// Simulate an MCP/blank-built aircraft with zero explicit MassItems and stale MRC=0.
+	m.MassItems = nil
+	m.Ref.MRCCAD = math3d.Vec3{}
+
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+	if err := ctrl.SetModel(m); err != nil {
+		t.Fatalf("SetModel: %v", err)
+	}
+	hw := hardware.DefaultLayoutForModel(m)
+	ctrl.SetHardwareLayout(hw)
+	ctrl.CancelBackgroundRefresh()
+	ctrl.RefreshLivePhysics(context.Background())
+
+	if ctrl.LiveHWMass.TotalMassKg <= 2000 {
+		t.Fatalf("expected realistic built-up hardware mass > 2000 kg, got %.1f", ctrl.LiveHWMass.TotalMassKg)
+	}
+	if math.Abs(ctrl.LiveMass.MassKg-ctrl.LiveHWMass.TotalMassKg) > 50.0 {
+		t.Fatalf("LiveMass (%.1f kg) did not sync with LiveHWMass (%.1f kg)", ctrl.LiveMass.MassKg, ctrl.LiveHWMass.TotalMassKg)
+	}
+	if math.Abs(ctrl.LiveMass.CGCAD.X-ctrl.LiveHWMass.CG.X) > 0.25 {
+		t.Fatalf("LiveMass CG X (%.2f m) did not sync with LiveHWMass CG X (%.2f m)", ctrl.LiveMass.CGCAD.X, ctrl.LiveHWMass.CG.X)
+	}
+	for _, f := range ctrl.DFMFindings {
+		if f.RuleID == "BUILD-AERO-003" {
+			t.Fatalf("unexpected BUILD-AERO-003 zero-mass blocker when hardware is installed: %+v", f)
+		}
 	}
 }
