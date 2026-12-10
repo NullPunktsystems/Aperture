@@ -34,6 +34,7 @@ import (
 	"github.com/cinderflaer/aperture/internal/ui/panels"
 	"github.com/cinderflaer/aperture/internal/ui/schema"
 	"github.com/cinderflaer/aperture/internal/ui/theme"
+	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/render/camera"
 	"github.com/cinderflaer/aperture/pkg/render/swrast"
@@ -1143,6 +1144,20 @@ func run(w *gioapp.Window, opts launchOpts) error {
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return components.StatusCell(gtx, th, ctrl.SelectedComponentLabel(), th.Pal.AccentPrimary)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									bRep := ctrl.BuildabilitySnapshot()
+									bLabel := "BUILDABLE"
+									bCol := th.Pal.StatusNominal
+									switch bRep.Status {
+									case dfm.StatusUnbuildable:
+										bLabel = fmt.Sprintf("UNBUILDABLE (%d)", bRep.BlockerCount)
+										bCol = th.Pal.StatusCritical
+									case dfm.StatusWarnings:
+										bLabel = fmt.Sprintf("WARNINGS (%d)", bRep.WarningCount)
+										bCol = th.Pal.StatusCaution
+									}
+									return components.StatusCell(gtx, th, bLabel, bCol)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return components.StatusCell(gtx, th, "Drag: Orbit · R-Drag: Pan · Shift+Drag: Box Select · Scroll: Zoom · Del: Delete", color.NRGBA{})

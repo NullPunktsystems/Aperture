@@ -4,8 +4,10 @@
 package scene
 
 import (
+	"fmt"
 	"image/color"
 	"math"
+	"strings"
 
 	"github.com/cinderflaer/aperture/pkg/livery"
 	"github.com/cinderflaer/aperture/pkg/math3d"
@@ -143,9 +145,96 @@ type Scene struct {
 	VortexSheet   *VortexSheet
 	MachCones     []MachCone
 	Markers       []Marker
-	SelectedComp  uint32
-	Livery        *livery.LiverySpec // Optional exterior materials, paint scheme & decals
-	CompNames     map[uint32]string  // Optional componentID -> role/name map for livery lookup
+	SelectedComp        uint32
+	Livery              *livery.LiverySpec // Optional exterior materials, paint scheme & decals
+	CompNames           map[uint32]string  // Optional componentID -> role/name map for livery lookup
+	FailingComponentIDs []string           // Optional buildability-failing component IDs to tint crimson (#DC2626)
+	FailingComps        map[uint32]bool    // Optional pre-resolved 1-based ComponentID set for failing parts
+}
+
+// BuildFailingCompMap resolves string component IDs (from dfm.BuildabilityReport.FailingComponentIDs)
+// to 1-based scene MeshBuffer ComponentIDs matching BuildAircraftPreviewMesh / BuildLiveGeomMesh.
+func BuildFailingCompMap(m *model.AircraftModel, failingIDs []string) map[uint32]bool {
+	if m == nil || len(failingIDs) == 0 {
+		return nil
+	}
+	want := make(map[string]struct{}, len(failingIDs))
+	for _, id := range failingIDs {
+		norm := strings.ToLower(strings.TrimSpace(id))
+		if norm != "" {
+			want[norm] = struct{}{}
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	out := make(map[uint32]bool)
+	compID := uint32(1)
+	for i, f := range m.Geometry.Fuselages {
+		fid := strings.ToLower(strings.TrimSpace(f.ID))
+		fallback := fmt.Sprintf("fuselage_%d", i)
+		if _, ok := want[fid]; ok && fid != "" {
+			out[compID] = true
+		} else if _, ok := want[fallback]; ok {
+			out[compID] = true
+		} else if i == 0 {
+			if _, ok := want["fuselage"]; ok {
+				out[compID] = true
+			}
+		}
+		compID++
+	}
+	for i, w := range m.Geometry.Wings {
+		wid := strings.ToLower(strings.TrimSpace(w.ID))
+		role := strings.ToLower(strings.TrimSpace(w.Role))
+		fallback := fmt.Sprintf("wing_%d", i)
+		if _, ok := want[wid]; ok && wid != "" {
+			out[compID] = true
+		} else if _, ok := want[role]; ok && role != "" {
+			out[compID] = true
+		} else if _, ok := want[fallback]; ok {
+			out[compID] = true
+		}
+		compID++
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// ResolvedFailingComps returns the 1-based ComponentID set that should receive
+// the buildability crimson warning tint (#DC2626), combining pre-resolved
+// FailingComps with FailingComponentIDs matched against CompNames.
+func (s *Scene) ResolvedFailingComps() map[uint32]bool {
+	if s == nil || (len(s.FailingComps) == 0 && len(s.FailingComponentIDs) == 0) {
+		return nil
+	}
+	out := make(map[uint32]bool, len(s.FailingComps)+len(s.FailingComponentIDs))
+	for id, ok := range s.FailingComps {
+		if ok {
+			out[id] = true
+		}
+	}
+	if len(s.FailingComponentIDs) > 0 && len(s.CompNames) > 0 {
+		want := make(map[string]struct{}, len(s.FailingComponentIDs))
+		for _, id := range s.FailingComponentIDs {
+			norm := strings.ToLower(strings.TrimSpace(id))
+			if norm != "" {
+				want[norm] = struct{}{}
+			}
+		}
+		for compID, name := range s.CompNames {
+			norm := strings.ToLower(strings.TrimSpace(name))
+			if _, ok := want[norm]; ok {
+				out[compID] = true
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // BuildComponentNames returns the componentID -> role/name mapping matching

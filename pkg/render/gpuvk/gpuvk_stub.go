@@ -12,6 +12,9 @@ import (
 // Renderer is a stub when built without Linux CGo support (e.g. CGO_ENABLED=0).
 type Renderer struct{}
 
+// Available always returns false on non-Linux or CGO_ENABLED=0 builds.
+func Available() bool { return false }
+
 // New always returns ErrUnavailable on non-Linux or CGO_ENABLED=0 builds.
 func New() (*Renderer, error) {
 	return nil, ErrUnavailable

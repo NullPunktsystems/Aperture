@@ -86,6 +86,7 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 		out.wireColor = [4]float32{35.0 / 255.0, 44.0 / 255.0, 56.0 / 255.0, 0.85}
 	}
 
+	failingComps := s.ResolvedFailingComps()
 	if opts.Shading == swrast.ShadingXRay {
 		for _, hp := range s.HardwareParts {
 			if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {
@@ -94,7 +95,7 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s.SelectedComp, opts, true)
 		}
 		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
-			out.translucentVerts = appendPrimaryVerts(out.translucentVerts, s.Primary, s.Aero, s.SelectedComp, nil, nil, opts, false)
+			out.translucentVerts = appendPrimaryVerts(out.translucentVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, nil, nil, opts, false)
 		}
 		for _, mp := range s.MovingParts {
 			if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
@@ -109,7 +110,7 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 				liv = s.Livery
 			}
 			start := len(out.opaqueVerts)
-			out.opaqueVerts = appendPrimaryVerts(out.opaqueVerts, s.Primary, s.Aero, s.SelectedComp, liv, s.CompNames, opts, false)
+			out.opaqueVerts = appendPrimaryVerts(out.opaqueVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, liv, s.CompNames, opts, false)
 			if opts.Shading == swrast.ShadingWireframeHLR {
 				out.wireVerts = append(out.wireVerts, out.opaqueVerts[start:]...)
 			}
@@ -163,7 +164,7 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 	}
 
 	if s.Ghost != nil && s.Ghost.TriangleCount() > 0 {
-		out.translucentVerts = appendPrimaryVerts(out.translucentVerts, s.Ghost, nil, 0, nil, nil, opts, true)
+		out.translucentVerts = appendPrimaryVerts(out.translucentVerts, s.Ghost, nil, 0, nil, nil, nil, opts, true)
 	}
 
 	if s.Primary != nil && !s.Primary.BBox.IsEmpty() {
@@ -187,6 +188,7 @@ func appendPrimaryVerts(
 	m *scene.MeshBuffer,
 	aero *scene.AeroOverlay,
 	selectedComp uint32,
+	failingComps map[uint32]bool,
 	liv *livery.LiverySpec,
 	compNames map[uint32]string,
 	opts swrast.Options,
@@ -327,13 +329,18 @@ func appendPrimaryVerts(
 		}
 
 		isSelected := !isGhost && selectedComp != 0 && compID == selectedComp
+		isFailing := !isGhost && len(failingComps) > 0 && failingComps[compID]
 		useLiv := !isGhost && liv != nil && opts.Shading == swrast.ShadingMatte
-		if (useLiv || opts.Shading == swrast.ShadingColormap) && !isSelected {
+		if (useLiv || opts.Shading == swrast.ShadingColormap) && !isSelected && !isFailing {
 			rimStr = 0.0
 		}
 		if isSelected {
 			// Crisp steel-blue Fresnel silhouette rim while preserving underlying material/shading
 			rimR, rimG, rimB, rimStr = 0.35, 0.68, 1.0, 0.72
+		}
+		if isFailing {
+			// Unmistakable crimson warning rim (#DC2626) for detached or unbuildable parts
+			rimR, rimG, rimB, rimStr = 220.0/255.0, 38.0/255.0, 38.0/255.0, 0.92
 		}
 		var compName string
 		if useLiv && compNames != nil {
@@ -373,6 +380,13 @@ func appendPrimaryVerts(
 				cr = cr*0.82 + tintR*0.18
 				cg = cg*0.82 + tintG*0.18
 				cb = cb*0.82 + tintB*0.18
+			}
+			if isFailing {
+				// Strong 72% crimson buildability warning tint (#DC2626)
+				const failR, failG, failB = float32(220.0 / 255.0), float32(38.0 / 255.0), float32(38.0 / 255.0)
+				cr = cr*0.28 + failR*0.72
+				cg = cg*0.28 + failG*0.72
+				cb = cb*0.28 + failB*0.72
 			}
 			dst = append(dst, gpuVertex{
 				px: v.px, py: v.py, pz: v.pz,

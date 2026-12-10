@@ -21,6 +21,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/atmo"
 	"github.com/cinderflaer/aperture/pkg/blueprint"
 	bpbridge "github.com/cinderflaer/aperture/pkg/blueprint/bridge"
+	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
 	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
 	"github.com/cinderflaer/aperture/pkg/blueprint/vector"
 	"github.com/cinderflaer/aperture/pkg/fcs"
@@ -220,6 +221,15 @@ func (c *Controller) SetModel(m *model.AircraftModel) error {
 	c.LiveRig = kinematics.DefaultRigForModel(cp)
 	c.LiveKinDeltas = kinematics.ComputePhysicsDeltas(cp, c.LiveRig)
 	c.Proposals = nil
+	var hwSnap *hardware.HardwareLayout
+	if c.LiveHardware != nil {
+		hwSnap = c.LiveHardware.Clone()
+	}
+	c.mu.Unlock()
+
+	buildRep := dfm.EvaluateBuildability(cp, hwSnap)
+	c.mu.Lock()
+	c.LiveBuildability = buildRep
 	c.mu.Unlock()
 
 	c.RebuildScene()
@@ -238,7 +248,15 @@ func (c *Controller) SetHardwareLayout(hw *hardware.HardwareLayout) {
 	c.mu.Lock()
 	c.LiveHardware = cloned
 	c.FuelFraction = cloned.FuelFraction
+	st := c.Store
 	c.mu.Unlock()
+
+	if st != nil {
+		buildRep := dfm.EvaluateBuildability(st.Snapshot(), cloned)
+		c.mu.Lock()
+		c.LiveBuildability = buildRep
+		c.mu.Unlock()
+	}
 
 	c.RebuildScene()
 	c.MarkDirty(DirtySceneGeom | DirtySceneAero | DirtyLayout | DirtyCharts)
@@ -339,6 +357,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 
 	flightRes, initTelem := computeLiveFlight(ctx, m, refID, hwSnap, adb)
 	bpRes, dfmFindings := computeLiveBlueprint(ctx, m)
+	buildabilityRes := dfm.EvaluateBuildability(m, hwSnap)
 	radarRes := computeLiveRadar(ctx, m, refID, band, ramName, hwDeltas.DeltaRCSdB)
 
 	c.mu.Lock()
@@ -361,6 +380,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	c.LatestTelem = initTelem
 	c.TelemHistory = seedTrimTelemetryHistory(&c.LiveFlight, initTelem)
 	c.LiveBlueprint = bpRes
+	c.LiveBuildability = buildabilityRes
 	c.LiveRadar = radarRes
 	c.DFMFindings = dfmFindings
 	c.mu.Unlock()

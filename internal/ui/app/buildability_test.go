@@ -37,4 +37,30 @@ func TestBuildabilitySummaryReferenceAircraftAndDetachedWing(t *testing.T) {
 	if sum.Headline == "" {
 		t.Fatal("expected non-empty headline")
 	}
+
+	// Verify cached BuildabilitySnapshot + ShowBuildabilityHighlight scene wiring.
+	ctrl, err := NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	if !ctrl.ShowBuildabilityHighlight.Load() {
+		t.Fatal("expected ShowBuildabilityHighlight to default to true")
+	}
+	if err := ctrl.SetModel(m); err != nil {
+		t.Fatalf("SetModel(detached): %v", err)
+	}
+	rep := ctrl.BuildabilitySnapshot()
+	if rep.Buildable || rep.Status != dfm.StatusUnbuildable || len(rep.FailingComponentIDs) == 0 {
+		t.Fatalf("expected cached UNBUILDABLE snapshot after SetModel, got %+v", rep)
+	}
+	sc := ctrl.Scene()
+	if sc == nil || len(sc.FailingComponentIDs) == 0 || len(sc.FailingComps) == 0 {
+		t.Fatalf("expected Scene.FailingComponentIDs & FailingComps populated when highlight=true, got %+v", sc)
+	}
+	ctrl.SetShowBuildabilityHighlight(false)
+	scOff := ctrl.Scene()
+	if len(scOff.FailingComponentIDs) != 0 || len(scOff.FailingComps) != 0 {
+		t.Fatalf("expected Scene failing highlights cleared when highlight=false, got ids=%v comps=%v",
+			scOff.FailingComponentIDs, scOff.FailingComps)
+	}
 }
