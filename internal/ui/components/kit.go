@@ -1,6 +1,6 @@
-// Package components provides Aperture's modern industrial CAD/CAE UI component kit:
-// elevated rounded cards, KPI metric tile grids, cohesive segmented controls,
-// smooth draggable sliders, aligned multi-column data tables, and semantic badges.
+// Package components provides Aperture's industrial aerospace CAD/CAE UI component kit:
+// flat 1-2dp beveled containers, KPI readout grids, machined segmented controls,
+// rectangular engineering sliders, aligned data tables, and hairline status badges.
 package components
 
 import (
@@ -54,29 +54,66 @@ func withAlpha(c color.NRGBA, a uint8) color.NRGBA {
 	return c
 }
 
-// Card renders an elevated rounded container with a subtle 1px border, generous
-// internal padding, and an optional crisp bold section title.
+// IndustrialToneStyle returns (surface, border, accentBar, foreground) colors for a
+// semantic industrial CAD badge or banner with WCAG AA+ contrast in Dark and Light themes.
+func IndustrialToneStyle(th *theme.Theme, tone Tone) (bg, border, accent, fg color.NRGBA) {
+	if th.Dark {
+		bg = color.NRGBA{R: 0x22, G: 0x27, B: 0x2F, A: 0xFF}
+		switch tone {
+		case ToneAccent:
+			return bg, color.NRGBA{R: 0x31, G: 0x5C, B: 0x96, A: 0xFF}, th.Pal.AccentPrimary, color.NRGBA{R: 0x9C, G: 0xC8, B: 0xFF, A: 0xFF}
+		case ToneNominal:
+			return bg, color.NRGBA{R: 0x3A, G: 0x6E, B: 0x4E, A: 0xFF}, th.Pal.StatusNominal, color.NRGBA{R: 0x9F, G: 0xE3, B: 0xB8, A: 0xFF}
+		case ToneCaution:
+			return bg, color.NRGBA{R: 0x7D, G: 0x63, B: 0x2A, A: 0xFF}, th.Pal.StatusCaution, color.NRGBA{R: 0xF2, G: 0xD2, B: 0x8B, A: 0xFF}
+		case ToneCritical:
+			return bg, color.NRGBA{R: 0x8A, G: 0x3D, B: 0x3D, A: 0xFF}, th.Pal.StatusCritical, color.NRGBA{R: 0xF5, G: 0xA6, B: 0xA6, A: 0xFF}
+		case TonePurple:
+			return bg, color.NRGBA{R: 0x63, G: 0x4F, B: 0x8C, A: 0xFF}, th.Pal.AIGhostAccent, color.NRGBA{R: 0xCE, G: 0xBF, B: 0xF2, A: 0xFF}
+		default:
+			return th.Pal.BgElevated, th.Pal.BorderSubtle, color.NRGBA{}, th.Pal.TextSecondary
+		}
+	}
+	bg = color.NRGBA{R: 0xEC, G: 0xEF, B: 0xF3, A: 0xFF}
+	switch tone {
+	case ToneAccent:
+		return bg, color.NRGBA{R: 0x2B, G: 0x6C, B: 0xB0, A: 0xFF}, th.Pal.AccentPrimary, color.NRGBA{R: 0x1A, G: 0x44, B: 0x80, A: 0xFF}
+	case ToneNominal:
+		return bg, color.NRGBA{R: 0x2F, G: 0x85, B: 0x50, A: 0xFF}, th.Pal.StatusNominal, color.NRGBA{R: 0x14, G: 0x53, B: 0x2D, A: 0xFF}
+	case ToneCaution:
+		return bg, color.NRGBA{R: 0xB4, G: 0x69, B: 0x0E, A: 0xFF}, th.Pal.StatusCaution, color.NRGBA{R: 0x78, G: 0x35, B: 0x0F, A: 0xFF}
+	case ToneCritical:
+		return bg, color.NRGBA{R: 0xC5, G: 0x30, B: 0x30, A: 0xFF}, th.Pal.StatusCritical, color.NRGBA{R: 0x8B, G: 0x1A, B: 0x1A, A: 0xFF}
+	case TonePurple:
+		return bg, color.NRGBA{R: 0x6B, G: 0x46, B: 0xC1, A: 0xFF}, th.Pal.AIGhostAccent, color.NRGBA{R: 0x55, G: 0x21, B: 0x96, A: 0xFF}
+	default:
+		return th.Pal.BgHeader, th.Pal.BorderSubtle, color.NRGBA{}, th.Pal.TextSecondary
+	}
+}
+
+// Card renders a flat industrial CAD container with a 2dp bevel, 1px hairline
+// border, and an optional crisp bold section title.
 func Card(gtx layout.Context, th *theme.Theme, title string, body layout.Widget) layout.Dimensions {
-	bg := color.NRGBA{R: 0x2A, G: 0x2F, B: 0x37, A: 0xFF}
+	bg := color.NRGBA{R: 0x24, G: 0x29, B: 0x30, A: 0xFF}
 	border := th.Pal.BorderSubtle
 	if !th.Dark {
 		bg = th.Pal.BgElevated
 	}
-	r := gtx.Dp(unit.Dp(8))
+	r := gtx.Dp(unit.Dp(2))
 
 	macro := op.Record(gtx.Ops)
-	dims := layout.UniformInset(unit.Dp(12)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.UniformInset(unit.Dp(10)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		if title == "" {
 			return body(gtx)
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, title)
-				lbl.TextSize = unit.Sp(13.5)
+				lbl.TextSize = unit.Sp(13)
 				lbl.Font.Weight = font.SemiBold
 				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextPrimary
-				return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, lbl.Layout)
+				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, lbl.Layout)
 			}),
 			layout.Rigid(body),
 		)
@@ -91,23 +128,35 @@ func Card(gtx layout.Context, th *theme.Theme, title string, body layout.Widget)
 	return layout.Dimensions{Size: rect.Max}
 }
 
-// Badge renders a compact semantic pill tag (e.g. PASS, STEALTH, 1ST-SHOT, BLOCK).
+// Badge renders a crisp industrial CAD status tag (2dp bevel, muted slate surface,
+// 1px semantic hairline border, and 2px left accent bar for non-neutral tones).
 func Badge(gtx layout.Context, th *theme.Theme, text string, tone Tone) layout.Dimensions {
-	bg, fg := ToneColors(th, tone)
-	r := gtx.Dp(unit.Dp(4))
+	bg, border, accent, fg := IndustrialToneStyle(th, tone)
+	r := gtx.Dp(unit.Dp(2))
+	leftPad := unit.Dp(6)
+	if accent.A > 0 {
+		leftPad = unit.Dp(8)
+	}
 
 	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.Inset{Left: leftPad, Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		lbl := material.Body2(th.Mat, text)
 		lbl.TextSize = unit.Sp(12)
 		lbl.Font.Weight = font.SemiBold
+		lbl.MaxLines = 1
 		lbl.Color = fg
 		return lbl.Layout(gtx)
 	})
 	call := macro.Stop()
 
 	rect := image.Rect(0, 0, dims.Size.X, dims.Size.Y)
-	paint.FillShape(gtx.Ops, bg, clip.UniformRRect(rect, r).Op(gtx.Ops))
+	rr := clip.UniformRRect(rect, r)
+	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+	if accent.A > 0 && rect.Dy() > 2 {
+		barW := max(2, gtx.Dp(unit.Dp(2)))
+		paint.FillShape(gtx.Ops, accent, clip.Rect{Min: image.Pt(1, 1), Max: image.Pt(1+barW, rect.Max.Y-1)}.Op())
+	}
+	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 	call.Add(gtx.Ops)
 	return dims
 }
@@ -167,15 +216,15 @@ func KPIGrid(gtx layout.Context, th *theme.Theme, cols int, metrics []KPI) layou
 }
 
 func kpiTile(gtx layout.Context, th *theme.Theme, m KPI) layout.Dimensions {
-	bg := color.NRGBA{R: 0x20, G: 0x24, B: 0x2B, A: 0xFF}
+	bg := color.NRGBA{R: 0x1D, G: 0x21, B: 0x27, A: 0xFF}
 	border := th.Pal.BorderSubtle
 	if !th.Dark {
 		bg = th.Pal.BgPanel
 	}
-	r := gtx.Dp(unit.Dp(6))
+	r := gtx.Dp(unit.Dp(2))
 
 	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(7), Bottom: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -214,20 +263,19 @@ func kpiTile(gtx layout.Context, th *theme.Theme, m KPI) layout.Dimensions {
 	return layout.Dimensions{Size: rect.Max}
 }
 
-// SegmentedControl renders a single cohesive rounded pill track containing
-// mutually-exclusive options with an elevated active thumb.
+// SegmentedControl renders a crisp machined CAD segmented bar (2dp bevel,
+// 1px hairline border, flat active segment with 2px bottom accent bar).
 func SegmentedControl(gtx layout.Context, th *theme.Theme, labels []string, activeIdx int, clicks []widget.Clickable, onSelect func(int)) layout.Dimensions {
-	trackBg := color.NRGBA{R: 0x1B, G: 0x1F, B: 0x25, A: 0xFF}
-	thumbBg := color.NRGBA{R: 0x3A, G: 0x41, B: 0x4E, A: 0xFF}
+	trackBg := th.Pal.BgHeader
+	thumbBg := th.Pal.BgSelection
 	border := th.Pal.BorderSubtle
 	if !th.Dark {
-		trackBg = th.Pal.BgHeader
-		thumbBg = th.Pal.AccentPrimary
+		thumbBg = th.Pal.BgElevated
 	}
-	r := gtx.Dp(unit.Dp(6))
+	r := gtx.Dp(unit.Dp(2))
 
 	macro := op.Record(gtx.Ops)
-	dims := layout.UniformInset(unit.Dp(2)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.UniformInset(unit.Dp(1)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		children := make([]layout.FlexChild, 0, len(labels))
 		for i, text := range labels {
 			idx := i
@@ -243,23 +291,30 @@ func SegmentedControl(gtx layout.Context, th *theme.Theme, labels []string, acti
 				}
 				return clicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					isActive := idx == activeIdx
+					hovered := clicks[idx].Hovered()
 					innerMacro := op.Record(gtx.Ops)
-					innerDims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					innerDims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(5), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, lblText)
 						lbl.TextSize = unit.Sp(12.5)
 						lbl.MaxLines = 1
 						if isActive {
 							lbl.Font.Weight = font.SemiBold
-							lbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+							lbl.Color = th.Pal.TextPrimary
 						} else {
 							lbl.Color = th.Pal.TextSecondary
 						}
 						return lbl.Layout(gtx)
 					})
 					innerCall := innerMacro.Stop()
+					thumbRect := image.Rect(0, 0, innerDims.Size.X, innerDims.Size.Y)
 					if isActive {
-						thumbRect := image.Rect(0, 0, innerDims.Size.X, innerDims.Size.Y)
-						paint.FillShape(gtx.Ops, thumbBg, clip.UniformRRect(thumbRect, gtx.Dp(unit.Dp(4))).Op(gtx.Ops))
+						paint.FillShape(gtx.Ops, thumbBg, clip.UniformRRect(thumbRect, gtx.Dp(unit.Dp(1))).Op(gtx.Ops))
+						paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, max(0, thumbRect.Max.Y-2)), Max: thumbRect.Max}.Op())
+					} else if hovered {
+						paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(thumbRect).Op())
+					}
+					if idx > 0 {
+						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, innerDims.Size.Y)}.Op())
 					}
 					innerCall.Add(gtx.Ops)
 					return innerDims
@@ -278,20 +333,19 @@ func SegmentedControl(gtx layout.Context, th *theme.Theme, labels []string, acti
 	return dims
 }
 
-// SegmentedControlFull renders a full-width cohesive rounded pill track with
-// equal-width Flexed(1) segments so panel tab switchers align edge-to-edge.
+// SegmentedControlFull renders a full-width machined CAD segmented strip with
+// equal-width Flexed(1) segments aligned edge-to-edge.
 func SegmentedControlFull(gtx layout.Context, th *theme.Theme, labels []string, activeIdx int, clicks []widget.Clickable, onSelect func(int)) layout.Dimensions {
-	trackBg := color.NRGBA{R: 0x1B, G: 0x1F, B: 0x25, A: 0xFF}
-	thumbBg := color.NRGBA{R: 0x3A, G: 0x41, B: 0x4E, A: 0xFF}
+	trackBg := th.Pal.BgHeader
+	thumbBg := th.Pal.BgSelection
 	border := th.Pal.BorderSubtle
 	if !th.Dark {
-		trackBg = th.Pal.BgHeader
-		thumbBg = th.Pal.AccentPrimary
+		thumbBg = th.Pal.BgElevated
 	}
-	r := gtx.Dp(unit.Dp(6))
+	r := gtx.Dp(unit.Dp(2))
 
 	macro := op.Record(gtx.Ops)
-	dims := layout.UniformInset(unit.Dp(2)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.UniformInset(unit.Dp(1)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		children := make([]layout.FlexChild, 0, len(labels))
 		for i, text := range labels {
@@ -308,15 +362,16 @@ func SegmentedControlFull(gtx layout.Context, th *theme.Theme, labels []string, 
 				}
 				return clicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					isActive := idx == activeIdx
+					hovered := clicks[idx].Hovered()
 					innerMacro := op.Record(gtx.Ops)
-					innerDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(7), Bottom: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					innerDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							lbl := material.Body2(th.Mat, lblText)
 							lbl.TextSize = unit.Sp(12.5)
 							lbl.MaxLines = 1
 							if isActive {
 								lbl.Font.Weight = font.SemiBold
-								lbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+								lbl.Color = th.Pal.TextPrimary
 							} else {
 								lbl.Color = th.Pal.TextSecondary
 							}
@@ -325,9 +380,15 @@ func SegmentedControlFull(gtx layout.Context, th *theme.Theme, labels []string, 
 					})
 					innerCall := innerMacro.Stop()
 					segW := max(innerDims.Size.X, gtx.Constraints.Max.X)
+					thumbRect := image.Rect(0, 0, segW, innerDims.Size.Y)
 					if isActive {
-						thumbRect := image.Rect(0, 0, segW, innerDims.Size.Y)
-						paint.FillShape(gtx.Ops, thumbBg, clip.UniformRRect(thumbRect, gtx.Dp(unit.Dp(4))).Op(gtx.Ops))
+						paint.FillShape(gtx.Ops, thumbBg, clip.UniformRRect(thumbRect, gtx.Dp(unit.Dp(1))).Op(gtx.Ops))
+						paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, max(0, thumbRect.Max.Y-2)), Max: thumbRect.Max}.Op())
+					} else if hovered {
+						paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(thumbRect).Op())
+					}
+					if idx > 0 {
+						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, innerDims.Size.Y)}.Op())
 					}
 					innerCall.Add(gtx.Ops)
 					return layout.Dimensions{Size: image.Pt(segW, innerDims.Size.Y)}
@@ -346,8 +407,9 @@ func SegmentedControlFull(gtx layout.Context, th *theme.Theme, labels []string, 
 	return layout.Dimensions{Size: rect.Max}
 }
 
-// SliderRow renders a smooth draggable material.Slider with a crisp label on the
-// left and a formatted numeric value on the right. Returns true when value changed.
+// SliderRow renders a machined CAD engineering slider with a thin rectangular track,
+// sharp rectangular thumb (zero Material circle thumb), label on left, and readout on right.
+// Returns true when value changed.
 func SliderRow(gtx layout.Context, th *theme.Theme, label, valueText string, fl *widget.Float, minVal, maxVal float32) (layout.Dimensions, bool) {
 	changed := fl.Update(gtx)
 	dims := layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -372,17 +434,59 @@ func SliderRow(gtx layout.Context, th *theme.Theme, label, valueText string, fl 
 				)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				sl := material.Slider(th.Mat, fl)
-				if th.Dark {
-					sl.Color = color.NRGBA{R: 0xD8, G: 0xDF, B: 0xE9, A: 0xFF}
-				} else {
-					sl.Color = th.Pal.AccentPrimary
+				trackW := gtx.Constraints.Max.X
+				trackH := gtx.Dp(unit.Dp(24))
+				if trackW < 8 {
+					return layout.Dimensions{Size: image.Pt(trackW, trackH)}
 				}
-				return sl.Layout(gtx)
+				barH := max(3, gtx.Dp(unit.Dp(4)))
+				thumbW := max(7, gtx.Dp(unit.Dp(8)))
+				thumbH := max(13, gtx.Dp(unit.Dp(14)))
+				midY := trackH / 2
+
+				val := fl.Value
+				if val < 0 {
+					val = 0
+				} else if val > 1 {
+					val = 1
+				}
+
+				trackCol := color.NRGBA{R: 0x32, G: 0x38, B: 0x42, A: 0xFF}
+				if !th.Dark {
+					trackCol = th.Pal.BorderSubtle
+				}
+				trackRect := image.Rect(0, midY-barH/2, trackW, midY-barH/2+barH)
+				paint.FillShape(gtx.Ops, trackCol, clip.Rect(trackRect).Op())
+
+				usableW := max(0, trackW-thumbW)
+				thumbX := int(val * float32(usableW))
+				fillEnd := min(trackW, thumbX+thumbW/2)
+				if fillEnd > 0 {
+					fillCol := th.Pal.AccentPrimary
+					if th.Dark {
+						fillCol = color.NRGBA{R: 0xE2, G: 0xA8, B: 0x2B, A: 0xFF}
+					}
+					paint.FillShape(gtx.Ops, fillCol, clip.Rect(image.Rect(0, trackRect.Min.Y, fillEnd, trackRect.Max.Y)).Op())
+				}
+
+				thumbRect := image.Rect(thumbX, midY-thumbH/2, thumbX+thumbW, midY-thumbH/2+thumbH)
+				thumbCol := color.NRGBA{R: 0xE8, G: 0xEE, B: 0xF5, A: 0xFF}
+				if !th.Dark {
+					thumbCol = th.Pal.TextPrimary
+				}
+				if fl.Dragging() {
+					thumbCol = th.Pal.AccentPrimary
+				}
+				paint.FillShape(gtx.Ops, thumbCol, clip.Rect(thumbRect).Op())
+				paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(thumbRect).Path(), Width: 1}.Op())
+
+				fgtx := gtx
+				fgtx.Constraints = layout.Exact(image.Pt(trackW, trackH))
+				fl.Layout(fgtx, layout.Horizontal, unit.Dp(4))
+				return layout.Dimensions{Size: image.Pt(trackW, trackH)}
 			}),
 		)
 	})
-	// Normalize helper: caller maps fl.Value in [0..1] to [minVal..maxVal] via LerpSlider/UnlerpSlider
 	_ = minVal
 	_ = maxVal
 	return dims, changed
@@ -499,32 +603,34 @@ func DataTable(gtx layout.Context, th *theme.Theme, headers []string, weights []
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, flexRows...)
 }
 
-// ActionButton renders a crisp single-line rounded modern button pill that NEVER wraps.
+// ActionButton renders a crisp single-line machined CAD button (2dp bevel, 1px hairline border).
 func ActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, primary bool, bgOverride color.NRGBA, onClick func()) layout.Dimensions {
 	for clk.Clicked(gtx) {
 		if onClick != nil {
 			onClick()
 		}
 	}
-	bg := th.Pal.BgElevated
-	fg := th.Pal.TextPrimary
-	border := th.Pal.BorderSubtle
-	if bgOverride.A > 0 {
-		bg = bgOverride
-		fg = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
-		border = bgOverride
-	} else if primary {
-		bg = th.Pal.AccentPrimary
-		fg = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
-		border = th.Pal.AccentPrimary
-	}
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		bg := th.Pal.BgElevated
+		fg := th.Pal.TextPrimary
+		border := th.Pal.BorderStrong
+		if bgOverride.A > 0 {
+			bg = bgOverride
+			fg = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+			border = bgOverride
+		} else if primary {
+			bg = th.Pal.AccentPrimary
+			fg = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+			border = th.Pal.AccentPrimary
+		} else if clk.Hovered() {
+			bg = th.Pal.BgHover
+		}
 		macro := op.Record(gtx.Ops)
-		dims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(7), Bottom: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, label)
 				lbl.TextSize = unit.Sp(12.5)
-				lbl.Font.Weight = font.Medium
+				lbl.Font.Weight = font.SemiBold
 				lbl.MaxLines = 1
 				lbl.Color = fg
 				return lbl.Layout(gtx)
@@ -533,7 +639,7 @@ func ActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, la
 		call := macro.Stop()
 		w := max(dims.Size.X, gtx.Constraints.Min.X)
 		r := image.Rect(0, 0, w, dims.Size.Y)
-		rr := clip.UniformRRect(r, gtx.Dp(unit.Dp(6)))
+		rr := clip.UniformRRect(r, gtx.Dp(unit.Dp(2)))
 		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 		call.Add(gtx.Ops)

@@ -145,15 +145,16 @@ func (p *EvoStudioPanel) layoutStepHeader(gtx layout.Context, th *theme.Theme, s
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				sz := gtx.Dp(unit.Dp(20))
 				rect := image.Rect(0, 0, sz, sz)
-				rr := clip.UniformRRect(rect, sz/2)
-				paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, rr.Op(gtx.Ops))
+				rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
+				paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
+				paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 				cgtx := gtx
 				cgtx.Constraints = layout.Exact(image.Pt(sz, sz))
 				return layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, stepNum)
 					lbl.TextSize = unit.Sp(12)
 					lbl.Font.Weight = font.Bold
-					lbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+					lbl.Color = th.Pal.TextPrimary
 					return lbl.Layout(gtx)
 				})
 			}),
@@ -268,17 +269,16 @@ func (p *EvoStudioPanel) layoutPartCard(gtx layout.Context, th *theme.Theme, idx
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						sz := gtx.Dp(unit.Dp(14))
-						outer := clip.UniformRRect(image.Rect(0, 0, sz, sz), sz/2)
+						sz := gtx.Dp(unit.Dp(13))
+						outer := clip.UniformRRect(image.Rect(0, 0, sz, sz), gtx.Dp(unit.Dp(1)))
 						ringCol := th.Pal.BorderStrong
 						if selected {
 							ringCol = th.Pal.AccentPrimary
 						}
-						paint.FillShape(gtx.Ops, ringCol, clip.Stroke{Path: outer.Path(gtx.Ops), Width: 1.5}.Op())
+						paint.FillShape(gtx.Ops, ringCol, clip.Stroke{Path: outer.Path(gtx.Ops), Width: 1}.Op())
 						if selected {
 							pad := gtx.Dp(unit.Dp(3))
-							inner := clip.UniformRRect(image.Rect(pad, pad, sz-pad, sz-pad), (sz-2*pad)/2)
-							paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, inner.Op(gtx.Ops))
+							paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect(image.Rect(pad, pad, sz-pad, sz-pad)).Op())
 						}
 						return layout.Dimensions{Size: image.Pt(sz, sz)}
 					})
@@ -308,8 +308,11 @@ func (p *EvoStudioPanel) layoutPartCard(gtx layout.Context, th *theme.Theme, idx
 
 		w := max(dims.Size.X, gtx.Constraints.Max.X)
 		rect := image.Rect(0, 0, w, dims.Size.Y)
-		rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(6)))
+		rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(2)))
 		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+		if selected && rect.Dy() > 2 {
+			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(1, 1), Max: image.Pt(3, rect.Max.Y-1)}.Op())
+		}
 		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: borderW}.Op())
 		call.Add(gtx.Ops)
 		return layout.Dimensions{Size: rect.Max}
@@ -477,9 +480,11 @@ func (p *EvoStudioPanel) layoutObjectivePill(gtx layout.Context, th *theme.Theme
 	border := th.Pal.BorderSubtle
 	fg := th.Pal.TextSecondary
 	if active {
-		bg = th.Pal.AccentPrimary
+		bg = th.Pal.BgSelection
 		border = th.Pal.AccentPrimary
-		fg = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+		fg = th.Pal.TextPrimary
+	} else if clk.Hovered() && !disabled {
+		bg = th.Pal.BgHover
 	}
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		macro := op.Record(gtx.Ops)
@@ -498,8 +503,11 @@ func (p *EvoStudioPanel) layoutObjectivePill(gtx layout.Context, th *theme.Theme
 		call := macro.Stop()
 		w := max(dims.Size.X, gtx.Constraints.Max.X)
 		rect := image.Rect(0, 0, w, dims.Size.Y)
-		rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(5)))
+		rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(2)))
 		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+		if active && rect.Dy() > 2 {
+			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(1, rect.Max.Y-2), Max: image.Pt(max(1, w-1), rect.Max.Y)}.Op())
+		}
 		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 		call.Add(gtx.Ops)
 		return layout.Dimensions{Size: rect.Max}
@@ -520,7 +528,7 @@ func (p *EvoStudioPanel) layoutSurrogateToggle(gtx layout.Context, th *theme.The
 					return layout.Inset{Right: unit.Dp(9)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						sz := gtx.Dp(unit.Dp(16))
 						rect := image.Rect(0, 0, sz, sz)
-						rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(4)))
+						rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
 						if enabled {
 							paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, rr.Op(gtx.Ops))
 							cgtx := gtx
@@ -562,7 +570,7 @@ func (p *EvoStudioPanel) layoutSurrogateToggle(gtx layout.Context, th *theme.The
 		call := macro.Stop()
 		w := max(dims.Size.X, gtx.Constraints.Max.X)
 		rect := image.Rect(0, 0, w, dims.Size.Y)
-		rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(6)))
+		rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(2)))
 		bg := th.Pal.BgPanel
 		if p.btnSurrogate.Hovered() && !disabled {
 			bg = th.Pal.BgHover
@@ -627,8 +635,9 @@ func (p *EvoStudioPanel) layoutRunOrProgress(gtx layout.Context, th *theme.Theme
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			w := gtx.Constraints.Max.X
 			h := gtx.Dp(unit.Dp(8))
-			r := h / 2
-			track := clip.UniformRRect(image.Rect(0, 0, w, h), r)
+			r := gtx.Dp(unit.Dp(1))
+			trackRect := image.Rect(0, 0, w, h)
+			track := clip.UniformRRect(trackRect, r)
 			paint.FillShape(gtx.Ops, th.Pal.BgHeader, track.Op(gtx.Ops))
 			fillW := max(h, int(float64(w)*frac))
 			if fillW > w {
@@ -636,6 +645,7 @@ func (p *EvoStudioPanel) layoutRunOrProgress(gtx layout.Context, th *theme.Theme
 			}
 			bar := clip.UniformRRect(image.Rect(0, 0, fillW, h), r)
 			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, bar.Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: track.Path(gtx.Ops), Width: 1}.Op())
 			return layout.Dimensions{Size: image.Pt(w, h)}
 		}),
 	)
@@ -757,16 +767,16 @@ func (p *EvoStudioPanel) layoutStep3Results(gtx layout.Context, th *theme.Theme,
 		// Apply to Aircraft + Reset / Discard
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			applyLabel := "Apply to Aircraft"
-			applyBg := th.Pal.StatusNominal
+			applyPrimary := true
 			if st.AppliedNote != "" {
 				applyLabel = "Apply Again"
-				applyBg = th.Pal.AccentPrimary
+				applyPrimary = false
 			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1.4, func(gtx layout.Context) layout.Dimensions {
 					gtxA := gtx
 					gtxA.Constraints.Min.X = gtx.Constraints.Max.X
-					return components.ActionButton(gtxA, th, &p.btnApply, applyLabel, true, applyBg, func() {
+					return components.ActionButton(gtxA, th, &p.btnApply, applyLabel, applyPrimary, color.NRGBA{}, func() {
 						_ = p.ctrl.ApplyBestEvoCandidate()
 					})
 				}),
@@ -795,7 +805,7 @@ func (p *EvoStudioPanel) fieldLabel(gtx layout.Context, th *theme.Theme, text st
 }
 
 func (p *EvoStudioPanel) layoutInlineBanner(gtx layout.Context, th *theme.Theme, msg string, tone components.Tone) layout.Dimensions {
-	bg, fg := components.ToneColors(th, tone)
+	bg, border, accent, fg := components.IndustrialToneStyle(th, tone)
 	return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		macro := op.Record(gtx.Ops)
 		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -806,8 +816,13 @@ func (p *EvoStudioPanel) layoutInlineBanner(gtx layout.Context, th *theme.Theme,
 		})
 		call := macro.Stop()
 		w := max(dims.Size.X, gtx.Constraints.Max.X)
-		rr := clip.UniformRRect(image.Rect(0, 0, w, dims.Size.Y), gtx.Dp(unit.Dp(5)))
+		rect := image.Rect(0, 0, w, dims.Size.Y)
+		rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(2)))
 		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+		if accent.A > 0 && rect.Dy() > 2 {
+			paint.FillShape(gtx.Ops, accent, clip.Rect{Min: image.Pt(1, 1), Max: image.Pt(3, rect.Max.Y-1)}.Op())
+		}
+		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 		call.Add(gtx.Ops)
 		return layout.Dimensions{Size: image.Pt(w, dims.Size.Y)}
 	})
