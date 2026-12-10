@@ -4,10 +4,14 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/hardware"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
 	"github.com/cinderflaer/aperture/pkg/refdata"
@@ -82,9 +86,20 @@ func TestExportModelTDP_Ref1C172_And_Ref3F16_CoupledE2E(t *testing.T) {
 					tc.name, len(res1.Sizing.Spars), len(res1.Sizing.FastenerJoints))
 			}
 
-			// 4. Verify all 8 production sheet sets and MIL-DTL-31000B archive contents.
-			if len(res1.Package.Sheets) != 8 {
-				t.Fatalf("%s expected 8 sheet sets, got %d", tc.name, len(res1.Package.Sheets))
+			// 4. Verify all 8 master production sheet sets plus per-part manufacturing plans and MIL-DTL-31000B archive contents.
+			wantSheets := 8 + len(tc.m.Geometry.Fuselages) + len(tc.m.Geometry.Wings) + 1
+			if len(res1.Package.Sheets) != wantSheets {
+				t.Fatalf("%s expected %d sheets (8 master + %d part plans), got %d",
+					tc.name, wantSheets, wantSheets-8, len(res1.Package.Sheets))
+			}
+			if len(res1.PartPlanSheets) != wantSheets-8 {
+				t.Fatalf("%s expected %d PartPlanSheets, got %d", tc.name, wantSheets-8, len(res1.PartPlanSheets))
+			}
+			for i, sh := range res1.Package.Sheets {
+				if sh.SheetSet != i+1 || sh.TitleBlock.SheetNumber != i+1 || sh.TitleBlock.TotalSheets != wantSheets {
+					t.Errorf("%s sheet %d numbering mismatch: set=%d num=%d/%d want %d/%d",
+						tc.name, i, sh.SheetSet, sh.TitleBlock.SheetNumber, sh.TitleBlock.TotalSheets, i+1, wantSheets)
+				}
 			}
 			zr, err := zip.NewReader(bytes.NewReader(res1.Bundle.ArchiveBytes), int64(len(res1.Bundle.ArchiveBytes)))
 			if err != nil {
@@ -131,4 +146,110 @@ func TestExportModelTDP_Ref1C172_And_Ref3F16_CoupledE2E(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExportPartPlanSVGs_And_BuildCompleteDrawingSet(t *testing.T) {
+	t.Parallel()
+
+	f16, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatalf("refdata.Ref3F16: %v", err)
+	}
+	hw := &hardware.HardwareLayout{
+		FuelFraction: 1.0,
+		Items: []hardware.HardwareItem{
+			{
+				ID:             "FUEL_MAIN",
+				Name:           "Main Fuselage Fuel Tank",
+				Category:       hardware.CategoryFuel,
+				Mount:          hardware.MountInternal,
+				PositionCAD:    math3d.Vec3{X: 6.2, Y: 0, Z: 0},
+				LengthM:        2.4,
+				WidthM:         1.1,
+				HeightM:        0.8,
+				DryMassKg:      80,
+				FuelCapacityKg: 2100,
+				FuelFraction:   1.0,
+			},
+			{
+				ID:          "ENG_F110",
+				Name:        "F110 Turbofan",
+				Category:    hardware.CategoryEngine,
+				Mount:       hardware.MountInternal,
+				PositionCAD: math3d.Vec3{X: 12.2, Y: 0, Z: 0},
+				LengthM:     4.5,
+				WidthM:      1.15,
+				HeightM:     1.15,
+				DryMassKg:   1780,
+				ThrustSLkN:  129.0,
+			},
+		},
+	}
+
+	t.Run("BuildCompleteDrawingSet includes master and per-part sheets", func(t *testing.T) {
+		t.Parallel()
+		all, err := BuildCompleteDrawingSet(f16, hw)
+		if err != nil {
+			t.Fatalf("BuildCompleteDrawingSet: %v", err)
+		}
+		want := 8 + len(f16.Geometry.Fuselages) + len(f16.Geometry.Wings) + 1
+		if len(all) != want {
+			t.Fatalf("got %d sheets, want %d", len(all), want)
+		}
+		for i, doc := range all {
+			if doc.TitleBlock.SheetNumber != i+1 || doc.TitleBlock.TotalSheets != want {
+				t.Errorf("sheet %d numbering mismatch: got %d/%d, want %d/%d",
+					i, doc.TitleBlock.SheetNumber, doc.TitleBlock.TotalSheets, i+1, want)
+			}
+		}
+	})
+
+	t.Run("ExportPartPlanSVGs writes valid layered SVGs", func(t *testing.T) {
+		t.Parallel()
+		outDir := t.TempDir()
+		paths, err := ExportPartPlanSVGs(outDir, f16, hw)
+		if err != nil {
+			t.Fatalf("ExportPartPlanSVGs: %v", err)
+		}
+		wantFiles := 1 + len(f16.Geometry.Fuselages) + len(f16.Geometry.Wings) + 1
+		if len(paths) != wantFiles {
+			t.Fatalf("got %d SVG files, want %d", len(paths), wantFiles)
+		}
+		if filepath.Base(paths[0]) != "01_master_ga.svg" {
+			t.Errorf("first file = %q, want 01_master_ga.svg", filepath.Base(paths[0]))
+		}
+		if filepath.Base(paths[len(paths)-1]) != "99_systems_plumbing_bom.svg" {
+			t.Errorf("last file = %q, want 99_systems_plumbing_bom.svg", filepath.Base(paths[len(paths)-1]))
+		}
+
+		for _, p := range paths {
+			data, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatalf("read exported SVG %s: %v", p, err)
+			}
+			if !bytes.Contains(data, []byte("<svg")) {
+				t.Errorf("%s missing <svg root", p)
+			}
+			for _, grp := range []string{`<g id="outline">`, `<g id="stations">`, `<g id="dimensions">`, `<g id="titleblock">`} {
+				if !bytes.Contains(data, []byte(grp)) {
+					t.Errorf("%s missing semantic group %s", p, grp)
+				}
+			}
+			for _, bad := range []string{"NaN", "+Inf", "-Inf"} {
+				if bytes.Contains(data, []byte(bad)) {
+					t.Errorf("%s contains non-finite token %s", p, bad)
+				}
+			}
+		}
+	})
+
+	t.Run("ExportPartPlanSVGs rejects nil model and empty dir", func(t *testing.T) {
+		t.Parallel()
+		if _, err := ExportPartPlanSVGs(t.TempDir(), nil, hw); err == nil {
+			t.Error("expected error for nil AircraftModel")
+		}
+		if _, err := ExportPartPlanSVGs("   ", f16, hw); err == nil {
+			t.Error("expected error for empty dir")
+		}
+	})
 }
