@@ -1182,6 +1182,17 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		custom func(gtx layout.Context) layout.Dimensions
 	}
 	var rows []gridRow
+	// Dedicated Scale & Dimensions section for any selected fuselage, canopy, or nacelle
+	if kind == "fuselage" && fIdx >= 0 && fIdx < len(m.Geometry.Fuselages) && len(m.Geometry.Fuselages[fIdx].Sections) > 0 {
+		fsKey := "fus_scale_dims"
+		fsExp := p.isCatExpanded(fsKey, true)
+		rows = append(rows, gridRow{isCat: true, catK: fsKey, title: "Scale & Dimensions", exp: fsExp})
+		if fsExp {
+			for _, fn := range p.fuselageScaleRows(th, m, fIdx) {
+				rows = append(rows, gridRow{custom: fn})
+			}
+		}
+	}
 	for _, cat := range cats {
 		ck := kind + ":" + cat.Title
 		exp := p.isCatExpanded(ck, cat.Expanded)
@@ -1288,6 +1299,79 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 				func() { c.MoveHardware(itemID, math3d.Vec3{Z: -0.10}) },
 				func() { c.MoveHardware(itemID, math3d.Vec3{Z: 0.10}) },
 			)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Scale & Dimensions", true, nil)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			maxLen := 12.0
+			if it.LengthM > 12.0 {
+				maxLen = 24.0
+			}
+			fl := p.slider("sl_hw_len_" + itemID)
+			components.SetSliderNorm(fl, it.LengthM, 0.05, maxLen)
+			dims, ch := components.FlyoutSliderRow(gtx, th, "Length (X)", th.FormatLength(it.LengthM), fl)
+			if ch {
+				v := math.Max(0.05, components.SliderValue(fl, 0.05, maxLen))
+				if math.Abs(v-it.LengthM) > 1e-4 {
+					c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) { h.LengthM = v })
+				}
+			}
+			return dims
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			maxWid := 6.0
+			if it.WidthM > 6.0 {
+				maxWid = 12.0
+			}
+			fl := p.slider("sl_hw_wid_" + itemID)
+			components.SetSliderNorm(fl, it.WidthM, 0.05, maxWid)
+			dims, ch := components.FlyoutSliderRow(gtx, th, "Width (Y)", th.FormatLength(it.WidthM), fl)
+			if ch {
+				v := math.Max(0.05, components.SliderValue(fl, 0.05, maxWid))
+				if math.Abs(v-it.WidthM) > 1e-4 {
+					c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) { h.WidthM = v })
+				}
+			}
+			return dims
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			maxHgt := 6.0
+			if it.HeightM > 6.0 {
+				maxHgt = 12.0
+			}
+			fl := p.slider("sl_hw_hgt_" + itemID)
+			components.SetSliderNorm(fl, it.HeightM, 0.05, maxHgt)
+			dims, ch := components.FlyoutSliderRow(gtx, th, "Height (Z)", th.FormatLength(it.HeightM), fl)
+			if ch {
+				v := math.Max(0.05, components.SliderValue(fl, 0.05, maxHgt))
+				if math.Abs(v-it.HeightM) > 1e-4 {
+					c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) { h.HeightM = v })
+				}
+			}
+			return dims
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			baseLen := 1.0
+			if ent, ok := hardware.Lookup(it.CatalogID); ok && ent.LengthM > 0.05 {
+				baseLen = ent.LengthM
+			}
+			curScale := clampF64(it.LengthM/baseLen, 0.25, 3.0)
+			fl := p.slider("sl_hw_scale_" + itemID)
+			components.SetSliderNorm(fl, curScale*100.0, 25.0, 300.0)
+			dims, ch := components.FlyoutSliderRow(gtx, th, "Scale All", fmt.Sprintf("%.0f%%", curScale*100.0), fl)
+			if ch {
+				newScale := components.SliderValue(fl, 25.0, 300.0) / 100.0
+				ratio := newScale / math.Max(curScale, 1e-3)
+				if math.Abs(ratio-1.0) > 1e-3 {
+					c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) {
+						h.LengthM = math.Max(0.05, h.LengthM*ratio)
+						h.WidthM = math.Max(0.05, h.WidthM*ratio)
+						h.HeightM = math.Max(0.05, h.HeightM*ratio)
+					})
+				}
+			}
+			return dims
 		},
 	)
 	if it.FuelCapacityKg > 0 {
@@ -2105,6 +2189,130 @@ func (p *IDEPropertyGridPanel) wingStationsRows(th *theme.Theme, m *model.Aircra
 		},
 	)
 	return rows
+}
+
+func (p *IDEPropertyGridPanel) fuselageScaleRows(th *theme.Theme, m *model.AircraftModel, fIdx int) []func(gtx layout.Context) layout.Dimensions {
+	c := p.ctrl
+	f := m.Geometry.Fuselages[fIdx]
+	fLen := 0.20
+	if len(f.Sections) >= 2 {
+		fLen = math.Max(0.15, f.Sections[len(f.Sections)-1].StationX-f.Sections[0].StationX)
+	}
+	maxW, maxH := 0.10, 0.10
+	for _, s := range f.Sections {
+		if s.Width > maxW {
+			maxW = s.Width
+		}
+		if s.Height > maxH {
+			maxH = s.Height
+		}
+	}
+	orig := f.OriginCAD
+	idTag := fmt.Sprintf("%d_%s", fIdx, f.ID)
+
+	lenMax := 30.0
+	if fLen > 30.0 {
+		lenMax = 60.0
+	}
+	widMax := 8.0
+	if maxW > 8.0 {
+		widMax = 16.0
+	}
+	hgtMax := 8.0
+	if maxH > 8.0 {
+		hgtMax = 16.0
+	}
+	origXLo, origXHi := -15.0, 25.0
+	if orig.X < origXLo {
+		origXLo = math.Floor(orig.X - 5.0)
+	}
+	if orig.X > origXHi {
+		origXHi = math.Ceil(orig.X + 5.0)
+	}
+	origYLo, origYHi := -10.0, 10.0
+	if orig.Y < origYLo {
+		origYLo = math.Floor(orig.Y - 2.0)
+	}
+	if orig.Y > origYHi {
+		origYHi = math.Ceil(orig.Y + 2.0)
+	}
+	origZLo, origZHi := -5.0, 5.0
+	if orig.Z < origZLo {
+		origZLo = math.Floor(orig.Z - 2.0)
+	}
+	if orig.Z > origZHi {
+		origZHi = math.Ceil(orig.Z + 2.0)
+	}
+
+	return []func(gtx layout.Context) layout.Dimensions{
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("fus_len_" + idTag)
+			components.SetSliderNorm(fl, fLen, 0.20, lenMax)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Length (X)", th.FormatLength(fLen), fl)
+			if ch {
+				c.SetFuselageAxisDimension(fIdx, 0, components.SliderValue(fl, 0.20, lenMax))
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("fus_wid_" + idTag)
+			components.SetSliderNorm(fl, maxW, 0.10, widMax)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Width (Y)", th.FormatLength(maxW), fl)
+			if ch {
+				c.SetFuselageAxisDimension(fIdx, 1, components.SliderValue(fl, 0.10, widMax))
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("fus_hgt_" + idTag)
+			components.SetSliderNorm(fl, maxH, 0.10, hgtMax)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Height (Z)", th.FormatLength(maxH), fl)
+			if ch {
+				c.SetFuselageAxisDimension(fIdx, 2, components.SliderValue(fl, 0.10, hgtMax))
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowStepper(gtx, th, "Uniform Scale", "−10% / +10%", false,
+				p.click("fus_usc_dec_"+idTag), p.click("fus_usc_inc_"+idTag),
+				func() { c.ScaleFuselageUniform(fIdx, 0.90) },
+				func() { c.ScaleFuselageUniform(fIdx, 1.10) },
+			)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("fus_ox_" + idTag)
+			components.SetSliderNorm(fl, orig.X, origXLo, origXHi)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Origin X", fmt.Sprintf("%+.2f m", orig.X), fl)
+			if ch {
+				next := orig
+				next.X = components.SliderValue(fl, origXLo, origXHi)
+				c.SetFuselageOrigin(fIdx, next)
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("fus_oy_" + idTag)
+			components.SetSliderNorm(fl, orig.Y, origYLo, origYHi)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Origin Y", fmt.Sprintf("%+.2f m", orig.Y), fl)
+			if ch {
+				next := orig
+				next.Y = components.SliderValue(fl, origYLo, origYHi)
+				c.SetFuselageOrigin(fIdx, next)
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("fus_oz_" + idTag)
+			components.SetSliderNorm(fl, orig.Z, origZLo, origZHi)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Origin Z", fmt.Sprintf("%+.2f m", orig.Z), fl)
+			if ch {
+				next := orig
+				next.Z = components.SliderValue(fl, origZLo, origZHi)
+				c.SetFuselageOrigin(fIdx, next)
+			}
+			return d
+		},
+	}
 }
 
 func (p *IDEPropertyGridPanel) layoutPropRow(gtx layout.Context, th *theme.Theme, m *model.AircraftModel, fIdx, wIdx int, def schema.PropRowDef, even bool) layout.Dimensions {

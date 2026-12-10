@@ -299,6 +299,195 @@ func (c *Controller) SetSelection(compID uint32, hwID string, rebuild bool) {
 	}
 }
 
+// SetFuselageAxisDimension resizes a fuselage, canopy, or nacelle along a single
+// axis (0 = Length X, 1 = Width Y, 2 = Height Z) to targetM meters with single-Undo
+// support, scaling custom ContourYZ vertices proportionally.
+func (c *Controller) SetFuselageAxisDimension(fIdx, axis int, targetM float64) bool {
+	if axis < 0 || axis > 2 || math.IsNaN(targetM) || math.IsInf(targetM, 0) {
+		return false
+	}
+	cur := c.Store.Snapshot()
+	if cur == nil || fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
+		return false
+	}
+	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
+	if len(orig.Sections) == 0 {
+		return false
+	}
+	next := cloneFuselageSpec(orig)
+	var axisLabel string
+	switch axis {
+	case 0:
+		if len(orig.Sections) < 2 {
+			return false
+		}
+		axisLabel = "length"
+		minX, maxX := orig.Sections[0].StationX, orig.Sections[len(orig.Sections)-1].StationX
+		cx := 0.5 * (minX + maxX)
+		origLen := math.Max(maxX-minX, 0.08)
+		newLen := math.Max(0.15, targetM)
+		if math.Abs(newLen-origLen) < 1e-4 {
+			return false
+		}
+		factor := newLen / origLen
+		for i := range next.Sections {
+			next.Sections[i].StationX = cx + (orig.Sections[i].StationX-cx)*factor
+		}
+	case 1:
+		axisLabel = "width"
+		maxW := 0.08
+		for _, s := range orig.Sections {
+			if s.Width > maxW {
+				maxW = s.Width
+			}
+		}
+		newW := math.Max(0.08, targetM)
+		if math.Abs(newW-maxW) < 1e-4 {
+			return false
+		}
+		factor := newW / maxW
+		for i := range next.Sections {
+			next.Sections[i].Width = math.Max(0.05, orig.Sections[i].Width*factor)
+			for k := range next.Sections[i].ContourYZ {
+				next.Sections[i].ContourYZ[k][0] *= factor
+			}
+		}
+	case 2:
+		axisLabel = "height"
+		maxH := 0.08
+		for _, s := range orig.Sections {
+			if s.Height > maxH {
+				maxH = s.Height
+			}
+		}
+		newH := math.Max(0.08, targetM)
+		if math.Abs(newH-maxH) < 1e-4 {
+			return false
+		}
+		factor := newH / maxH
+		for i := range next.Sections {
+			next.Sections[i].Height = math.Max(0.05, orig.Sections[i].Height*factor)
+			for k := range next.Sections[i].ContourYZ {
+				next.Sections[i].ContourYZ[k][1] *= factor
+			}
+		}
+	}
+
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("resize-fus-%d-%s", fIdx, axisLabel),
+		Desc:  fmt.Sprintf("Set %s %s to %.2fm", orig.Name, axisLabel, targetM),
+		Paths: []string{"geometry.fuselages", "ref"},
+		DoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(next)
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+	}
+	return c.CommitEditInteractive(cmd) == nil
+}
+
+// ScaleFuselageUniform scales a fuselage, canopy, or nacelle uniformly across
+// X, Y, and Z by factor with single-Undo support.
+func (c *Controller) ScaleFuselageUniform(fIdx int, factor float64) bool {
+	if math.IsNaN(factor) || math.IsInf(factor, 0) || factor <= 0 || math.Abs(factor-1.0) < 1e-4 {
+		return false
+	}
+	if factor < 0.1 {
+		factor = 0.1
+	} else if factor > 10.0 {
+		factor = 10.0
+	}
+	cur := c.Store.Snapshot()
+	if cur == nil || fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
+		return false
+	}
+	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
+	if len(orig.Sections) == 0 {
+		return false
+	}
+	next := cloneFuselageSpec(orig)
+	cx := 0.5 * (orig.Sections[0].StationX + orig.Sections[len(orig.Sections)-1].StationX)
+	meanZ := 0.0
+	for _, s := range orig.Sections {
+		meanZ += s.CenterZ
+	}
+	meanZ /= float64(len(orig.Sections))
+	for i := range next.Sections {
+		next.Sections[i].StationX = cx + (orig.Sections[i].StationX-cx)*factor
+		next.Sections[i].Width = math.Max(0.05, orig.Sections[i].Width*factor)
+		next.Sections[i].Height = math.Max(0.05, orig.Sections[i].Height*factor)
+		next.Sections[i].CenterZ = meanZ + (orig.Sections[i].CenterZ-meanZ)*factor
+		for k := range next.Sections[i].ContourYZ {
+			next.Sections[i].ContourYZ[k][0] *= factor
+			next.Sections[i].ContourYZ[k][1] *= factor
+		}
+	}
+
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("scale-fus-uniform-%d", fIdx),
+		Desc:  fmt.Sprintf("Scale %s ×%.2f", orig.Name, factor),
+		Paths: []string{"geometry.fuselages", "ref"},
+		DoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(next)
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+	}
+	return c.CommitEditInteractive(cmd) == nil
+}
+
+// SetFuselageOrigin updates a fuselage, canopy, or nacelle's OriginCAD position
+// with single-Undo support.
+func (c *Controller) SetFuselageOrigin(fIdx int, origin math3d.Vec3) bool {
+	cur := c.Store.Snapshot()
+	if cur == nil || fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
+		return false
+	}
+	orig := cur.Geometry.Fuselages[fIdx].OriginCAD
+	if math.Abs(origin.X-orig.X) < 1e-4 && math.Abs(origin.Y-orig.Y) < 1e-4 && math.Abs(origin.Z-orig.Z) < 1e-4 {
+		return false
+	}
+	name := cur.Geometry.Fuselages[fIdx].Name
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("move-fus-origin-%d", fIdx),
+		Desc:  fmt.Sprintf("Move %s origin", name),
+		Paths: []string{"geometry.fuselages", "ref"},
+		DoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx].OriginCAD = origin
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx].OriginCAD = orig
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+	}
+	return c.CommitEditInteractive(cmd) == nil
+}
+
 // RefreshLivePhysics runs live pkg/mass, pkg/geom, pkg/aero (L0+L2+HighSpeed),
 // pkg/prop, pkg/structures/bridge, pkg/flight/bridge, pkg/blueprint/bridge, and pkg/radar/bridge.
 func (c *Controller) RefreshLivePhysics(ctx context.Context) {

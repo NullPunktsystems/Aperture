@@ -836,9 +836,24 @@ func (c *Controller) RebuildScene() {
 	var stationLoops [][]math3d.Vec3
 	var activeLoop []math3d.Vec3
 	var ctrlPts []math3d.Vec3
+	sceneSel := sel
+	if sel == 0 && selHWID != "" && hwLayout != nil {
+		if cid := resolveCompIDInHardwareLayout(hwLayout, selHWID); cid != 0 {
+			sceneSel = cid
+		}
+	}
 	if c.ActiveWorkspace() == WorkspaceModel {
 		nFus := len(cur.Geometry.Fuselages)
-		if c.ShowLoopEditor && nFus > 0 {
+		if sel == 0 && selHWID != "" && hwLayout != nil {
+			if it := hwLayout.Find(selHWID); it != nil {
+				gizmo = &scene.GizmoState{
+					Visible:    true,
+					Origin:     it.PositionCAD,
+					ActiveAxis: c.ActiveGizmoAxis,
+					Mode:       gizmoMode,
+				}
+			}
+		} else if c.ShowLoopEditor && nFus > 0 {
 			fIdx := c.ActiveFuselageIndex(cur)
 			f := cur.Geometry.Fuselages[fIdx]
 			if len(f.Sections) > 0 {
@@ -932,15 +947,6 @@ func (c *Controller) RebuildScene() {
 					}
 				}
 			}
-		} else if sel == 0 && selHWID != "" && hwLayout != nil {
-			if it := hwLayout.Find(selHWID); it != nil {
-				gizmo = &scene.GizmoState{
-					Visible:    true,
-					Origin:     it.PositionCAD,
-					ActiveAxis: c.ActiveGizmoAxis,
-					Mode:       gizmoMode,
-				}
-			}
 		}
 	}
 
@@ -960,11 +966,80 @@ func (c *Controller) RebuildScene() {
 		CompNames:           scene.BuildComponentNames(cur),
 		FailingComponentIDs: failingIDs,
 		FailingComps:        scene.BuildFailingCompMap(cur, failingIDs),
-		SelectedComp:        sel,
+		SelectedComp:        sceneSel,
 	}
 	c.sceneSnap.Store(sc)
 	c.sceneVersion.Add(1)
 	c.MarkDirty(DirtySceneGeom | DirtySceneAero)
+}
+
+const hwCompIDBase uint32 = 1000
+
+func resolveCompIDInHardwareLayout(layout *hardware.HardwareLayout, hwID string) uint32 {
+	if layout == nil || hwID == "" {
+		return 0
+	}
+	nextID := hwCompIDBase
+	for _, it := range layout.Items {
+		count := uint32(len(it.InstanceCenters()))
+		if count == 0 {
+			count = 1
+		}
+		if it.ID == hwID {
+			return nextID
+		}
+		nextID += count
+	}
+	return 0
+}
+
+// ResolveHardwareIDByCompID maps a 3D picked hardware ComponentID (>= 1000,
+// matching scene.BuildHardwareParts numbering) back to its HardwareItem.ID.
+// Returns "" if compID is not an editable hardware item.
+func (c *Controller) ResolveHardwareIDByCompID(compID uint32) string {
+	if compID < hwCompIDBase {
+		return ""
+	}
+	c.mu.RLock()
+	hwLayout := c.previewHardware
+	if hwLayout == nil {
+		hwLayout = c.LiveHardware
+	}
+	if hwLayout == nil {
+		c.mu.RUnlock()
+		return ""
+	}
+	nextID := hwCompIDBase
+	for _, it := range hwLayout.Items {
+		count := uint32(len(it.InstanceCenters()))
+		if count == 0 {
+			count = 1
+		}
+		if compID >= nextID && compID < nextID+count {
+			id := it.ID
+			c.mu.RUnlock()
+			return id
+		}
+		nextID += count
+	}
+	c.mu.RUnlock()
+	return ""
+}
+
+// ResolveCompIDByHardwareID returns the primary 3D scene ComponentID (>= 1000)
+// for a placed hardware item ID, or 0 if not found.
+func (c *Controller) ResolveCompIDByHardwareID(hwID string) uint32 {
+	if hwID == "" {
+		return 0
+	}
+	c.mu.RLock()
+	hwLayout := c.previewHardware
+	if hwLayout == nil {
+		hwLayout = c.LiveHardware
+	}
+	cid := resolveCompIDInHardwareLayout(hwLayout, hwID)
+	c.mu.RUnlock()
+	return cid
 }
 
 func hardwareCacheKey(layout *hardware.HardwareLayout, clashSet map[string]bool) uint64 {
