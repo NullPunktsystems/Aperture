@@ -59,6 +59,12 @@ func (s *Server) handleHumanModeTool(ctx context.Context, ipcMethod string, args
 	out["attached"] = true
 	out["human_mode"] = true
 	out["socket_path"] = resolvedSock
-	res, _ := TextResult(out)
+	res, err := TextResult(out)
+	if err != nil {
+		return ErrorResult(&DomainError{
+			Code:    ErrBackendUnavailable,
+			Message: fmt.Sprintf("encode %s response: %v", ipcMethod, err),
+		})
+	}
 	return res
 }

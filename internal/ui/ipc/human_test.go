@@ -93,6 +93,18 @@ func TestHumanInteractSecurityValidation(t *testing.T) {
 		tooMany[i] = map[string]any{"action": "scroll_zoom", "scroll_y": -10}
 	}
 
+	// Set up a symlink parent inside temp pointing to another directory to verify
+	// symlink-parent escape is rejected before os.MkdirAll can create subdirectories.
+	tmp := t.TempDir()
+	symlinkTarget := filepath.Join(tmp, "target")
+	if err := os.Mkdir(symlinkTarget, 0o700); err != nil {
+		t.Fatalf("mkdir target: %v", err)
+	}
+	symParent := filepath.Join(tmp, "sym_parent")
+	if err := os.Symlink(symlinkTarget, symParent); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
 	tests := []struct {
 		name   string
 		method string
@@ -124,9 +136,29 @@ func TestHumanInteractSecurityValidation(t *testing.T) {
 			params: map[string]any{"action": "scroll_zoom", "scroll_y": -60, "capture_screenshot": true, "screenshot_path": "/tmp/../etc/evil.png"},
 		},
 		{
+			name:   "screenshot_abs_outside_tmp",
+			method: "ide.human_interact",
+			params: map[string]any{"action": "scroll_zoom", "scroll_y": -60, "capture_screenshot": true, "screenshot_path": "/var/tmp/aperture-outside.png"},
+		},
+		{
+			name:   "screenshot_parent_symlink_escape",
+			method: "ide.human_interact",
+			params: map[string]any{"action": "scroll_zoom", "scroll_y": -60, "capture_screenshot": true, "screenshot_path": filepath.Join(symParent, "sub", "shot.png")},
+		},
+		{
 			name:   "audit_output_dir_traversal",
 			method: "ide.human_usability_audit",
 			params: map[string]any{"output_dir": "../../etc"},
+		},
+		{
+			name:   "audit_output_dir_abs_outside_tmp",
+			method: "ide.human_usability_audit",
+			params: map[string]any{"output_dir": "/var/tmp/aperture-audit-outside"},
+		},
+		{
+			name:   "audit_output_dir_parent_symlink_escape",
+			method: "ide.human_usability_audit",
+			params: map[string]any{"output_dir": filepath.Join(symParent, "nested_sub")},
 		},
 		{
 			name:   "invalid_gizmo_axis",
@@ -147,6 +179,16 @@ func TestHumanInteractSecurityValidation(t *testing.T) {
 				t.Fatalf("%s: expected RPC -32602, got %+v", tc.name, resp)
 			}
 		})
+	}
+
+	// Confirm symlink-parent rejection happened BEFORE os.MkdirAll created any subdirectory.
+	for _, unexpected := range []string{
+		filepath.Join(symlinkTarget, "sub"),
+		filepath.Join(symlinkTarget, "nested_sub"),
+	} {
+		if _, err := os.Lstat(unexpected); !os.IsNotExist(err) {
+			t.Fatalf("expected symlink escape subdir %q not to exist, lstat err=%v", unexpected, err)
+		}
 	}
 }
 

@@ -30,10 +30,9 @@ const (
 	maxHumanScreenshotDim = 2560
 	maxHumanScreenshotPx  = 2560 * 1440
 
-	stdGravityMPS2        = 9.80665
-	jetAFuelLHV_MJPerKg   = 43.15
-	batterySpecKWhPerKg   = 0.40
-	defaultAuditOutputDir = "/tmp/aperture-human-audit"
+	stdGravityMPS2      = 9.80665
+	jetAFuelLHV_MJPerKg = 43.15
+	batterySpecKWhPerKg = 0.40
 )
 
 // HumanCameraSnapshot captures camera pose in human-readable degrees and meters.
@@ -315,6 +314,15 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 
 	auditStart := time.Now()
 	screenshots := make([]HumanScreenshotInfo, 0, 4)
+	screenshotErrors := []string{}
+	recordScreenshot := func(img *image.RGBA, path, step string) {
+		info, saveErr := saveAndAnalyzePNG(img, path, step)
+		if saveErr != nil {
+			screenshotErrors = append(screenshotErrors, fmt.Sprintf("%s: %v", step, saveErr))
+			return
+		}
+		screenshots = append(screenshots, info)
+	}
 	checks := make([]UsabilityAuditCheck, 0, 7)
 
 	// Start in clean 3D Model view with Matte shading and fitted camera.
@@ -331,9 +339,7 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	s.ipcMu.Unlock()
 
 	img0, frameMs, backend := s.renderViewportFrame(vp, physW, physH)
-	if info, err := saveAndAnalyzePNG(img0, filepath.Join(outDir, "01_initial.png"), "initial"); err == nil {
-		screenshots = append(screenshots, info)
-	}
+	recordScreenshot(img0, filepath.Join(outDir, "01_initial.png"), "initial")
 
 	// 1. Zoom check: scroll in & out -> monotonic proportional camera distance change.
 	d0 := s.snapshotCamera().Distance
@@ -401,15 +407,14 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	s.ipcMu.Unlock()
 	_, _, _ = s.renderViewportFrame(vp, physW, physH)
 
-	// 3. Single-click pick & Gizmo drag ratio check.
+	// 3. Single-click pick & Gizmo drag ratio check (GPU pick outside ipcMu).
 	pickX, pickY, targetComp := s.findPickablePixel(vp, physW, physH)
+	pickedComp := vp.PickAtPixel(pickX, pickY)
 	s.ipcMu.Lock()
-	pickedComp, _, _ := vp.HumanClick(pickX, pickY, physW, physH)
+	_, _ = vp.ApplyPickSelection(pickedComp)
 	s.ipcMu.Unlock()
 	imgGizmo, _, _ := s.renderViewportFrame(vp, physW, physH)
-	if info, err := saveAndAnalyzePNG(imgGizmo, filepath.Join(outDir, "02_gizmo_selected.png"), "gizmo_selected"); err == nil {
-		screenshots = append(screenshots, info)
-	}
+	recordScreenshot(imgGizmo, filepath.Join(outDir, "02_gizmo_selected.png"), "gizmo_selected")
 
 	camForGizmo := s.snapshotCamera()
 	s.ipcMu.Lock()
@@ -442,23 +447,26 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 		},
 	})
 
-	// 4. Marquee box selection check (< 200ms).
+	// 4. Marquee box selection check (< 200ms, GPU PickRect outside ipcMu).
 	s.ipcMu.Lock()
 	s.ctrl.SelectedComp = 0
 	s.ctrl.SelectedHardwareID = ""
 	s.ctrl.RebuildScene()
+	camMarquee := s.ctrl.Camera
 	s.ipcMu.Unlock()
 	_, _, _ = s.renderViewportFrame(vp, physW, physH)
 
-	s.ipcMu.Lock()
-	marqueeOK, marqueeComp, marqueeHW, marqueeMs := vp.HumanMarqueeSelect(
+	marqueeComp, marqueeHW, marqueeMs := vp.PickMarquee(
 		float32(physW)*0.15,
 		float32(physH)*0.15,
 		float32(physW)*0.85,
 		float32(physH)*0.85,
 		physW,
 		physH,
+		camMarquee,
 	)
+	s.ipcMu.Lock()
+	marqueeOK := vp.ApplyMarqueeSelection(marqueeComp, marqueeHW)
 	s.ipcMu.Unlock()
 	marqueePass := marqueeOK && (marqueeComp > 0 || marqueeHW != "") && marqueeMs < 200.0
 	checks = append(checks, UsabilityAuditCheck{
@@ -541,9 +549,7 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	xrayEnabled := s.ctrl.Shading == swrast.ShadingXRay
 	s.ipcMu.Unlock()
 	imgXRay, _, _ := s.renderViewportFrame(vp, physW, physH)
-	if info, err := saveAndAnalyzePNG(imgXRay, filepath.Join(outDir, "03_xray.png"), "xray"); err == nil {
-		screenshots = append(screenshots, info)
-	}
+	recordScreenshot(imgXRay, filepath.Join(outDir, "03_xray.png"), "xray")
 	_, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "X"}, physW, physH)
 	s.ipcMu.Lock()
 	xrayRestored := s.ctrl.Shading == swrast.ShadingMatte
@@ -581,12 +587,10 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	if finalFrameMs > 0 {
 		frameMs = finalFrameMs
 	}
-	if info, err := saveAndAnalyzePNG(imgFinal, filepath.Join(outDir, "04_final.png"), "final"); err == nil {
-		screenshots = append(screenshots, info)
-	}
+	recordScreenshot(imgFinal, filepath.Join(outDir, "04_final.png"), "final")
 
 	energies, physics := s.computeEnergiesAndPhysics()
-	allNonBlank := len(screenshots) >= 4
+	allNonBlank := len(screenshots) >= 4 && len(screenshotErrors) == 0
 	minStdDev := math.Inf(1)
 	for _, sc := range screenshots {
 		if !sc.NonBlank || sc.PixelStdDev <= 2.0 {
@@ -623,12 +627,17 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	)
 	physSensible := physics.MassKg > 0 && energies.KineticEnergyMJ >= 0 && energies.TotalMechanicalEnergyMJ >= 0
 	visualEnergyPass := allNonBlank && energiesFinite && physicsFinite && physSensible
+	visSummary := fmt.Sprintf("screenshots=%d non_blank=%v min_stddev=%.2f, mass=%.1fkg, Ek=%.2fMJ, Etot=%.2fMJ, He=%.0fm, Ps=%.1fm/s, fuel=%.1fMJ", len(screenshots), allNonBlank, minStdDev, physics.MassKg, energies.KineticEnergyMJ, energies.TotalMechanicalEnergyMJ, energies.SpecificEnergyM, energies.SpecificExcessPowerMPS, energies.FuelEnergyMJ)
+	if len(screenshotErrors) > 0 {
+		visSummary += " errors=[" + strings.Join(screenshotErrors, "; ") + "]"
+	}
 	checks = append(checks, UsabilityAuditCheck{
 		Name:    "visual_and_energy_sanity",
 		Status:  passFail(visualEnergyPass),
-		Summary: fmt.Sprintf("screenshots=%d non_blank=%v min_stddev=%.2f, mass=%.1fkg, Ek=%.2fMJ, Etot=%.2fMJ, He=%.0fm, Ps=%.1fm/s, fuel=%.1fMJ", len(screenshots), allNonBlank, minStdDev, physics.MassKg, energies.KineticEnergyMJ, energies.TotalMechanicalEnergyMJ, energies.SpecificEnergyM, energies.SpecificExcessPowerMPS, energies.FuelEnergyMJ),
+		Summary: visSummary,
 		Measured: map[string]any{
 			"screenshot_count":  len(screenshots),
+			"screenshot_errors": screenshotErrors,
 			"all_non_blank":     allNonBlank,
 			"min_pixel_stddev":  minStdDev,
 			"energies_finite":   energiesFinite,
@@ -679,8 +688,9 @@ func (s *Server) executeHumanAction(
 	case "click":
 		px, py := resolvePixelCoord(act.X, act.Y, act.Normalized, physW, physH)
 		_, _, _ = s.renderViewportFrame(vp, physW, physH)
+		compID := vp.PickAtPixel(px, py)
 		s.ipcMu.Lock()
-		compID, isGizmo, axis := vp.HumanClick(px, py, physW, physH)
+		isGizmo, axis := vp.ApplyPickSelection(compID)
 		s.ipcMu.Unlock()
 		details["x_px"] = px
 		details["y_px"] = py
@@ -722,7 +732,11 @@ func (s *Server) executeHumanAction(
 		x1, y1 := resolveFloatCoord(act.X1, act.Y1, act.Normalized, physW, physH)
 		_, _, _ = s.renderViewportFrame(vp, physW, physH)
 		s.ipcMu.Lock()
-		sel, compID, hwID, ms := vp.HumanMarqueeSelect(float32(x0), float32(y0), float32(x1), float32(y1), physW, physH)
+		cam := s.ctrl.Camera
+		s.ipcMu.Unlock()
+		compID, hwID, ms := vp.PickMarquee(float32(x0), float32(y0), float32(x1), float32(y1), physW, physH, cam)
+		s.ipcMu.Lock()
+		sel := vp.ApplyMarqueeSelection(compID, hwID)
 		s.ipcMu.Unlock()
 		details["selected"] = sel
 		details["comp_id"] = compID
@@ -1128,31 +1142,127 @@ func resolveScreenshotDims(w, h int, vp *panels.ViewportPanel) (int, int, error)
 	return w, h, nil
 }
 
+func resolvedTempRoot() (string, error) {
+	tmp := filepath.Clean(os.TempDir())
+	resolved, err := filepath.EvalSymlinks(tmp)
+	if err != nil {
+		return "", fmt.Errorf("resolve temp root %q: %w", tmp, err)
+	}
+	return filepath.Clean(resolved), nil
+}
+
+func isWithinRoot(path, root string) bool {
+	if path == root {
+		return true
+	}
+	sep := string(filepath.Separator)
+	if !strings.HasSuffix(root, sep) {
+		root += sep
+	}
+	return strings.HasPrefix(path, root)
+}
+
+// verifyTempContainedPath checks that target is confined inside os.TempDir()
+// and that no existing path component between tempRoot and target is a symlink
+// or resolves outside tempRoot. Must run BEFORE os.MkdirAll.
+func verifyTempContainedPath(target string) (string, error) {
+	tmpRoot, err := resolvedTempRoot()
+	if err != nil {
+		return "", err
+	}
+	clean := filepath.Clean(target)
+	if !filepath.IsAbs(clean) {
+		return "", fmt.Errorf("expected absolute path, got %q", target)
+	}
+	if !isWithinRoot(clean, tmpRoot) {
+		// Also accept the unresolved os.TempDir() prefix (e.g. /tmp -> /private/tmp on macOS)
+		// by rebasing onto resolved tmpRoot.
+		rawTmp := filepath.Clean(os.TempDir())
+		if !isWithinRoot(clean, rawTmp) {
+			return "", fmt.Errorf("path %q escapes allowed temp root %q", target, tmpRoot)
+		}
+		rel, relErr := filepath.Rel(rawTmp, clean)
+		if relErr != nil || hasPathTraversal(rel) {
+			return "", fmt.Errorf("path %q escapes allowed temp root %q", target, tmpRoot)
+		}
+		clean = filepath.Join(tmpRoot, rel)
+	}
+
+	rel, err := filepath.Rel(tmpRoot, clean)
+	if err != nil || hasPathTraversal(rel) {
+		return "", fmt.Errorf("path %q escapes allowed temp root %q", target, tmpRoot)
+	}
+
+	// Walk every existing component from tmpRoot downward and reject symlinks before any mkdir.
+	cur := tmpRoot
+	if rel != "." {
+		for _, part := range strings.Split(rel, string(filepath.Separator)) {
+			cur = filepath.Join(cur, part)
+			fi, lErr := os.Lstat(cur)
+			if lErr != nil {
+				if os.IsNotExist(lErr) {
+					break
+				}
+				return "", fmt.Errorf("stat %q: %w", cur, lErr)
+			}
+			if fi.Mode()&os.ModeSymlink != 0 {
+				return "", fmt.Errorf("refusing symlink component %q", cur)
+			}
+		}
+	}
+
+	// Verify deepest existing ancestor resolves inside tmpRoot.
+	anc := clean
+	for {
+		if _, statErr := os.Lstat(anc); statErr == nil {
+			resolvedAnc, evalErr := filepath.EvalSymlinks(anc)
+			if evalErr != nil {
+				return "", fmt.Errorf("resolve ancestor %q: %w", anc, evalErr)
+			}
+			if !isWithinRoot(filepath.Clean(resolvedAnc), tmpRoot) {
+				return "", fmt.Errorf("resolved ancestor %q escapes temp root %q", resolvedAnc, tmpRoot)
+			}
+			break
+		}
+		parent := filepath.Dir(anc)
+		if parent == anc {
+			return "", fmt.Errorf("path %q has no existing ancestor inside temp root %q", target, tmpRoot)
+		}
+		anc = parent
+	}
+	return clean, nil
+}
+
 func sanitizeOutputDir(raw string) (string, error) {
 	dir := strings.TrimSpace(raw)
 	if dir == "" {
-		dir = defaultAuditOutputDir
+		dir = filepath.Join(os.TempDir(), "aperture-human-audit")
 	}
 	if hasPathTraversal(dir) {
 		return "", fmt.Errorf("unsafe output_dir %q: path traversal rejected", raw)
 	}
 	clean := filepath.Clean(dir)
 	if !filepath.IsAbs(clean) {
-		clean = filepath.Join(defaultAuditOutputDir, clean)
+		clean = filepath.Join(os.TempDir(), "aperture-human-audit", clean)
 	}
-	if err := os.MkdirAll(clean, 0o755); err != nil {
-		return "", fmt.Errorf("create output_dir %q: %w", clean, err)
+	safeDir, err := verifyTempContainedPath(clean)
+	if err != nil {
+		return "", fmt.Errorf("unsafe output_dir %q: %w", raw, err)
 	}
-	if fi, err := os.Lstat(clean); err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-		return "", fmt.Errorf("output_dir %q is not a regular directory", clean)
+	if err := os.MkdirAll(safeDir, 0o755); err != nil {
+		return "", fmt.Errorf("create output_dir %q: %w", safeDir, err)
 	}
-	return clean, nil
+	fi, err := os.Lstat(safeDir)
+	if err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return "", fmt.Errorf("output_dir %q is not a regular directory", safeDir)
+	}
+	return safeDir, nil
 }
 
 func sanitizeScreenshotPath(raw, prefix string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		dir, err := sanitizeOutputDir(defaultAuditOutputDir)
+		dir, err := sanitizeOutputDir("")
 		if err != nil {
 			return "", err
 		}
@@ -1163,18 +1273,22 @@ func sanitizeScreenshotPath(raw, prefix string) (string, error) {
 	}
 	clean := filepath.Clean(trimmed)
 	if !filepath.IsAbs(clean) {
-		clean = filepath.Join(defaultAuditOutputDir, clean)
+		clean = filepath.Join(os.TempDir(), "aperture-human-audit", clean)
 	}
 	if !strings.HasSuffix(strings.ToLower(clean), ".png") {
 		clean += ".png"
 	}
-	if _, err := sanitizeOutputDir(filepath.Dir(clean)); err != nil {
+	safeFile, err := verifyTempContainedPath(clean)
+	if err != nil {
+		return "", fmt.Errorf("unsafe screenshot_path %q: %w", raw, err)
+	}
+	if _, err := sanitizeOutputDir(filepath.Dir(safeFile)); err != nil {
 		return "", err
 	}
-	if fi, err := os.Lstat(clean); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		return "", fmt.Errorf("refusing to overwrite symlink %q", clean)
+	if fi, err := os.Lstat(safeFile); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("refusing to overwrite symlink %q", safeFile)
 	}
-	return clean, nil
+	return safeFile, nil
 }
 
 func hasPathTraversal(p string) bool {

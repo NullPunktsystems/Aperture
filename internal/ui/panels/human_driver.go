@@ -128,22 +128,27 @@ func (p *ViewportPanel) RenderFrameWithParams(rp ViewportRenderParams) (*image.R
 	return cloned, elapsedMs, backend
 }
 
-// HumanClick injects a real primary click at physical pixel (x, y) using the
-// live GPU/CPU pick buffer (PickAt) and updates selection state identically to pointer.Press.
-func (p *ViewportPanel) HumanClick(x, y, physW, physH int) (compID uint32, isGizmo bool, gizmoAxis int) {
-	p.ensurePickBuffer(physW, physH)
-	compID, _ = p.pickAt(x, y)
+// PickAtPixel queries the already-populated GPU/CPU pick buffer at physical
+// pixel (x, y) without mutating controller state or triggering a render.
+func (p *ViewportPanel) PickAtPixel(x, y int) uint32 {
+	compID, _ := p.pickAt(x, y)
+	return compID
+}
+
+// ApplyPickSelection applies a previously picked component or gizmo ID to the
+// controller's selection state identically to pointer.Press.
+func (p *ViewportPanel) ApplyPickSelection(compID uint32) (isGizmo bool, gizmoAxis int) {
 	if axis, gizmo := pick.IsGizmoComp(compID); gizmo && p.ctrl.SelectedComp > 0 {
 		p.ctrl.ActiveGizmoAxis = axis
 		p.ctrl.RebuildScene()
-		return compID, true, axis
+		return true, axis
 	}
 	if compID != 0 {
 		p.ctrl.SelectedComp = compID
 		p.ctrl.SelectedHardwareID = ""
 		p.ctrl.ActiveGizmoAxis = -1
 		p.ctrl.RebuildScene()
-		return compID, false, -1
+		return false, -1
 	}
 	if p.ctrl.SelectedComp != 0 || p.ctrl.SelectedHardwareID != "" {
 		p.ctrl.SelectedComp = 0
@@ -151,7 +156,16 @@ func (p *ViewportPanel) HumanClick(x, y, physW, physH int) (compID uint32, isGiz
 		p.ctrl.ActiveGizmoAxis = -1
 		p.ctrl.RebuildScene()
 	}
-	return 0, false, -1
+	return false, -1
+}
+
+// HumanClick injects a real primary click at physical pixel (x, y) using the
+// live GPU/CPU pick buffer (PickAt) and updates selection state identically to pointer.Press.
+func (p *ViewportPanel) HumanClick(x, y, physW, physH int) (compID uint32, isGizmo bool, gizmoAxis int) {
+	p.ensurePickBuffer(physW, physH)
+	compID = p.PickAtPixel(x, y)
+	isGizmo, gizmoAxis = p.ApplyPickSelection(compID)
+	return compID, isGizmo, gizmoAxis
 }
 
 // HumanOrbitDrag drives the real camera orbit math across steps increments.
@@ -196,6 +210,139 @@ func (p *ViewportPanel) HumanScrollZoom(scrollY float32) bool {
 	return rangeOK
 }
 
+// PickMarquee executes the single-pass GPU PickRect (or swrast pick buffer)
+// marquee query and screen-space fallback without mutating controller state.
+func (p *ViewportPanel) PickMarquee(
+	x0f, y0f, x1f, y1f float32,
+	physW, physH int,
+	cam camera.State,
+) (compID uint32, hwID string, latencyMs float64) {
+	if p.ctrl == nil || physW < 2 || physH < 2 {
+		return 0, "", 0
+	}
+	t0 := time.Now()
+	x0 := max(0, int(math.Floor(float64(min(x0f, x1f)))))
+	y0 := max(0, int(math.Floor(float64(min(y0f, y1f)))))
+	x1 := min(physW-1, int(math.Ceil(float64(max(x0f, x1f)))))
+	y1 := min(physH-1, int(math.Ceil(float64(max(y0f, y1f)))))
+	if x1 <= x0 || y1 <= y0 {
+		return 0, "", 0
+	}
+
+	counts := make(map[uint32]int, 8)
+	p.renderMu.Lock()
+	if p.vk != nil {
+		ids, rw, rh := p.vk.PickRect(x0, y0, x1, y1)
+		if len(ids) == rw*rh && rw > 0 && rh > 0 {
+			stepX := max(1, rw/64)
+			stepY := max(1, rh/64)
+			for dy := 0; dy < rh; dy += stepY {
+				rowOff := dy * rw
+				for dx := 0; dx < rw; dx += stepX {
+					raw := ids[rowOff+dx]
+					if raw == 0 {
+						continue
+					}
+					cid, _ := pick.DecodePickID(raw)
+					if cid == 0 {
+						continue
+					}
+					if _, isGizmo := pick.IsGizmoComp(cid); isGizmo {
+						continue
+					}
+					counts[cid]++
+				}
+			}
+		}
+	} else if p.fb != nil {
+		stepX := max(1, (x1-x0)/64)
+		stepY := max(1, (y1-y0)/64)
+		for y := y0; y <= y1; y += stepY {
+			for x := x0; x <= x1; x += stepX {
+				cid, _ := p.fb.PickAt(x, y)
+				if cid == 0 {
+					continue
+				}
+				if _, isGizmo := pick.IsGizmoComp(cid); isGizmo {
+					continue
+				}
+				counts[cid]++
+			}
+		}
+	}
+	p.renderMu.Unlock()
+
+	var bestComp uint32
+	bestHits := 0
+	for cid, hits := range counts {
+		if hits > bestHits || (hits == bestHits && cid < bestComp) {
+			bestHits = hits
+			bestComp = cid
+		}
+	}
+	if bestComp != 0 {
+		return bestComp, "", float64(time.Since(t0).Microseconds()) / 1000.0
+	}
+
+	// Screen-space fallback matching ViewportPanel.SelectInBox.
+	aspect := float64(physW) / float64(physH)
+	vpMat := cam.ViewProj(aspect)
+	halfW, halfH := float64(physW)*0.5, float64(physH)*0.5
+	inBox := func(pt math3d.Vec3) bool {
+		cx, cy, _, cw := vpMat.TransformPoint(float32(pt.X), float32(pt.Y), float32(pt.Z))
+		if cw <= 1e-4 {
+			return false
+		}
+		sx := (float64(cx)/float64(cw) + 1.0) * halfW
+		sy := (1.0 - float64(cy)/float64(cw)) * halfH
+		return sx >= float64(x0) && sx <= float64(x1) && sy >= float64(y0) && sy <= float64(y1)
+	}
+
+	cur := p.ctrl.Store.Snapshot()
+	for i, f := range cur.Geometry.Fuselages {
+		pt := f.OriginCAD
+		if len(f.Sections) > 0 {
+			mid := f.Sections[len(f.Sections)/2]
+			pt = math3d.Vec3{X: mid.StationX, Y: 0, Z: mid.CenterZ}
+		}
+		if inBox(pt) {
+			return uint32(i + 1), "", float64(time.Since(t0).Microseconds()) / 1000.0
+		}
+	}
+	nFus := len(cur.Geometry.Fuselages)
+	for i, w := range cur.Geometry.Wings {
+		pt := w.OriginCAD
+		if inBox(pt) || (w.Symmetric && inBox(math3d.Vec3{X: pt.X, Y: -pt.Y, Z: pt.Z})) {
+			return uint32(nFus + i + 1), "", float64(time.Since(t0).Microseconds()) / 1000.0
+		}
+	}
+	if hw := p.ctrl.LiveHardware; hw != nil {
+		for _, it := range hw.Items {
+			if inBox(it.PositionCAD) {
+				return 0, it.ID, float64(time.Since(t0).Microseconds()) / 1000.0
+			}
+		}
+	}
+	return 0, "", float64(time.Since(t0).Microseconds()) / 1000.0
+}
+
+// ApplyMarqueeSelection commits a PickMarquee result to controller selection state.
+func (p *ViewportPanel) ApplyMarqueeSelection(compID uint32, hwID string) bool {
+	if compID != 0 {
+		p.ctrl.SelectedComp = compID
+		p.ctrl.SelectedHardwareID = ""
+		p.ctrl.RebuildScene()
+		return true
+	}
+	if hwID != "" {
+		p.ctrl.SelectedComp = 0
+		p.ctrl.SelectedHardwareID = hwID
+		p.ctrl.RebuildScene()
+		return true
+	}
+	return false
+}
+
 // HumanMarqueeSelect runs single-pass SelectInBox (PickRect on Vulkan or swrast
 // pick buffer) and reports selection outcome and elapsed latency in milliseconds.
 func (p *ViewportPanel) HumanMarqueeSelect(
@@ -227,7 +374,8 @@ func (p *ViewportPanel) HumanGizmoDrag(
 		gizmoScaleM = sc.Gizmo.Scale
 	}
 	if gizmoScaleM <= 0 {
-		gizmoScaleM = math.Max(0.4, p.ctrl.Camera.Distance*0.14)
+		// Match renderer gizmo scale formula: clamp(cam.Distance*0.10, 0.55, 2.0).
+		gizmoScaleM = math.Max(0.55, math.Min(2.0, p.ctrl.Camera.Distance*0.10))
 	}
 
 	p.ctrl.ActiveGizmoAxis = axis
