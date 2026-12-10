@@ -120,6 +120,7 @@ struct VkEngine {
     GpuBuffer ssboPTAccum;
     GpuBuffer ssboPTGuide;
     GpuBuffer ssboPTOut;
+    GpuBuffer ssboPTDenoise;
     GpuBuffer uboPTParams;
     int       ptWidth;
     int       ptHeight;
@@ -315,6 +316,7 @@ static void destroy_pt_targets(VkEngine *eng) {
     destroy_buffer(eng->device, &eng->ssboPTAccum);
     destroy_buffer(eng->device, &eng->ssboPTGuide);
     destroy_buffer(eng->device, &eng->ssboPTOut);
+    destroy_buffer(eng->device, &eng->ssboPTDenoise);
     eng->ptWidth = 0;
     eng->ptHeight = 0;
     eng->ptDescDirty = 1;
@@ -340,6 +342,9 @@ static int ensure_pt_targets(VkEngine *eng, int w, int h) {
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != 0) {
         goto fail;
     }
+    if (ensure_device_buffer(eng, &eng->ssboPTDenoise, pixCount * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) != 0) {
+        goto fail;
+    }
     if (ensure_host_buffer(eng, &eng->readbackBuf, pixCount * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT) != 0) {
         goto fail;
     }
@@ -354,24 +359,25 @@ fail:
 }
 
 static void update_pt_descriptors(VkEngine *eng) {
-    VkDescriptorBufferInfo infos[6] = {
-        {eng->ssboBVHNodes.buf, 0, VK_WHOLE_SIZE},
-        {eng->ssboPTTris.buf,   0, VK_WHOLE_SIZE},
-        {eng->ssboPTAccum.buf,  0, VK_WHOLE_SIZE},
-        {eng->ssboPTGuide.buf,  0, VK_WHOLE_SIZE},
-        {eng->ssboPTOut.buf,    0, VK_WHOLE_SIZE},
-        {eng->uboPTParams.buf,  0, sizeof(VkPTParams)},
+    VkDescriptorBufferInfo infos[7] = {
+        {eng->ssboBVHNodes.buf,  0, VK_WHOLE_SIZE},
+        {eng->ssboPTTris.buf,    0, VK_WHOLE_SIZE},
+        {eng->ssboPTAccum.buf,   0, VK_WHOLE_SIZE},
+        {eng->ssboPTGuide.buf,   0, VK_WHOLE_SIZE},
+        {eng->ssboPTOut.buf,     0, VK_WHOLE_SIZE},
+        {eng->uboPTParams.buf,   0, sizeof(VkPTParams)},
+        {eng->ssboPTDenoise.buf, 0, VK_WHOLE_SIZE},
     };
-    VkWriteDescriptorSet writes[6] = {0};
-    for (uint32_t i = 0; i < 6; i++) {
+    VkWriteDescriptorSet writes[7] = {0};
+    for (uint32_t i = 0; i < 7; i++) {
         writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[i].dstSet = eng->ptDescSet;
         writes[i].dstBinding = i;
         writes[i].descriptorCount = 1;
-        writes[i].descriptorType = (i < 5) ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        writes[i].descriptorType = (i == 5) ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         writes[i].pBufferInfo = &infos[i];
     }
-    vkUpdateDescriptorSets(eng->device, 6, writes, 0, NULL);
+    vkUpdateDescriptorSets(eng->device, 7, writes, 0, NULL);
     eng->ptDescDirty = 0;
 }
 
@@ -383,23 +389,23 @@ static int create_pt_pipeline(VkEngine *eng, const VkShaderBlobs *sh) {
     }
     VkDevice dev = eng->device;
 
-    VkDescriptorSetLayoutBinding bindings[6] = {0};
-    for (uint32_t i = 0; i < 6; i++) {
+    VkDescriptorSetLayoutBinding bindings[7] = {0};
+    for (uint32_t i = 0; i < 7; i++) {
         bindings[i].binding = i;
-        bindings[i].descriptorType = (i < 5) ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        bindings[i].descriptorType = (i == 5) ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         bindings[i].descriptorCount = 1;
         bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo dslci = {0};
     dslci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    dslci.bindingCount = 6;
+    dslci.bindingCount = 7;
     dslci.pBindings = bindings;
     if (vkCreateDescriptorSetLayout(dev, &dslci, NULL, &eng->ptDescLayout) != VK_SUCCESS) {
         return -1;
     }
 
     VkDescriptorPoolSize poolSizes[2] = {
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 6},
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
     };
     VkDescriptorPoolCreateInfo dpci = {0};
@@ -1926,9 +1932,18 @@ int vk_engine_pathtrace(VkEngine *eng, const VkPTParams *p, uint8_t *dstRGBA) {
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
         0, 1, &compBarrier, 0, NULL, 0, NULL);
 
-    // Pass 1: Edge-Preserving Bilateral Denoise + AgX Filmic Tone Mapping
+    // Pass 1: Edge-Preserving À-Trous Denoise Step 1 (accum -> denoiseBuf)
     int32_t pass1 = 1;
     vkCmdPushConstants(eng->cmdBuf, eng->ptPipeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(int32_t), &pass1);
+    vkCmdDispatch(eng->cmdBuf, gx, gy, 1);
+
+    vkCmdPipelineBarrier(eng->cmdBuf,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        0, 1, &compBarrier, 0, NULL, 0, NULL);
+
+    // Pass 2: Edge-Preserving À-Trous Denoise Step 2 + AgX Filmic Tone Mapping (denoiseBuf -> outPixels)
+    int32_t pass2 = 2;
+    vkCmdPushConstants(eng->cmdBuf, eng->ptPipeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(int32_t), &pass2);
     vkCmdDispatch(eng->cmdBuf, gx, gy, 1);
 
     VkMemoryBarrier xferBarrier = {0};
