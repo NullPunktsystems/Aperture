@@ -25,6 +25,41 @@ typedef struct VkLineVertex {
     float fadeRadius;
 } VkLineVertex;
 
+typedef struct VkBVHNode {
+    float    minX, minY, minZ;
+    uint32_t leftFirst;
+    float    maxX, maxY, maxZ;
+    uint32_t triCount;
+} VkBVHNode;
+
+typedef struct VkPTTri {
+    float v0x, v0y, v0z, metallic;
+    float e1x, e1y, e1z, roughness;
+    float e2x, e2y, e2z, transmission;
+    float n0x, n0y, n0z, ior;
+    float n1x, n1y, n1z, emissR;
+    float n2x, n2y, n2z, emissG;
+    float albR, albG, albB, albA;
+    float emissB, coatWeight, flags, pad;
+} VkPTTri;
+
+typedef struct VkPTParams {
+    float    eye[4];
+    float    right[4];
+    float    up[4];
+    float    fwd[4];
+    float    sceneCenter[4];
+    float    slicePlane[4];
+    int32_t  width;
+    int32_t  height;
+    int32_t  sampleIndex;
+    int32_t  sampleCount;
+    uint32_t nodeCount;
+    uint32_t triCount;
+    int32_t  darkTheme;
+    int32_t  sliceEnabled;
+} VkPTParams;
+
 typedef struct VkShaderBlobs {
     const uint32_t *bgVert;   size_t bgVertSize;
     const uint32_t *bgFrag;   size_t bgFragSize;
@@ -34,6 +69,7 @@ typedef struct VkShaderBlobs {
     const uint32_t *lineFrag; size_t lineFragSize;
     const uint32_t *pickVert; size_t pickVertSize;
     const uint32_t *pickFrag; size_t pickFragSize;
+    const uint32_t *ptComp;   size_t ptCompSize;
 } VkShaderBlobs;
 
 typedef struct VkFrameParams {
@@ -87,6 +123,16 @@ int vk_engine_pick(VkEngine *eng, const VkFrameParams *params, int x, int y, uin
 
 // Single-pass hardware R32_UINT pick pass + sub-rectangle readback (size >= rw*rh uint32_t)
 int vk_engine_pick_rect(VkEngine *eng, const VkFrameParams *params, int x0, int y0, int rw, int rh, uint32_t *outPickIDs);
+
+// Upload flat SAH-binned BVH and PBR triangles for Vulkan Compute path tracing
+int vk_engine_upload_bvh(
+    VkEngine *eng,
+    const VkBVHNode *nodes, size_t nodeCount,
+    const VkPTTri *tris, size_t triCount
+);
+
+// Dispatch one progressive GPU path-trace sample + bilateral denoise + AgX tone map
+int vk_engine_pathtrace(VkEngine *eng, const VkPTParams *params, uint8_t *dstRGBA);
 
 #ifdef __cplusplus
 }

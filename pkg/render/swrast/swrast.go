@@ -34,6 +34,7 @@ const (
 	ShadingWireframeHLR
 	ShadingColormap
 	ShadingXRay
+	ShadingPathTrace
 )
 
 // Options controls a single deterministic software render pass.
@@ -285,7 +286,7 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool,
 		eyeY: float32(eye.Y),
 		eyeZ: float32(eye.Z),
 	}
-	if opts.Shading == ShadingMatte && !isBlankLivery(s.Livery) {
+	if (opts.Shading == ShadingMatte || opts.Shading == ShadingPathTrace) && !isBlankLivery(s.Livery) {
 		sctx.liv = s.Livery
 	}
 	if s.Primary != nil {
@@ -799,7 +800,7 @@ func projectMesh(
 			pid = pick.EncodePickID(compID, panelID)
 		}
 
-		useLiv := !isGhost && liv != nil && opts.Shading == ShadingMatte
+		useLiv := !isGhost && liv != nil && (opts.Shading == ShadingMatte || opts.Shading == ShadingPathTrace)
 		var compName string
 		if useLiv && compNames != nil {
 			compName = compNames[compID]

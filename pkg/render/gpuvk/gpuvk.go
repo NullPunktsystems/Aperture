@@ -272,6 +272,8 @@ func appendPrimaryVerts(
 		}
 	}
 
+	smoothN := computeAutoSplitSmoothNormals(m, defaultCreaseAngleDeg)
+
 	for t := 0; t < nTris; t++ {
 		vi0 := m.Indices[t*3]
 		vi1 := m.Indices[t*3+1]
@@ -281,44 +283,9 @@ func appendPrimaryVerts(
 		p1x, p1y, p1z := m.Positions[vi1*3], m.Positions[vi1*3+1], m.Positions[vi1*3+2]
 		p2x, p2y, p2z := m.Positions[vi2*3], m.Positions[vi2*3+1], m.Positions[vi2*3+2]
 
-		e1x, e1y, e1z := p1x-p0x, p1y-p0y, p1z-p0z
-		e2x, e2y, e2z := p2x-p0x, p2y-p0y, p2z-p0z
-		fnx := e1y*e2z - e1z*e2y
-		fny := e1z*e2x - e1x*e2z
-		fnz := e1x*e2y - e1y*e2x
-		fnLen := float32(math.Sqrt(float64(fnx*fnx + fny*fny + fnz*fnz)))
-		if fnLen > 1e-6 && !math.IsInf(float64(fnLen), 0) {
-			inv := 1.0 / fnLen
-			fnx, fny, fnz = fnx*inv, fny*inv, fnz*inv
-		} else {
-			fnx, fny, fnz = 0, 0, 1
-		}
-
-		resolveN := func(vi uint32) (float32, float32, float32) {
-			if int(vi*3+2) >= len(m.Normals) {
-				return fnx, fny, fnz
-			}
-			vnx, vny, vnz := m.Normals[vi*3], m.Normals[vi*3+1], m.Normals[vi*3+2]
-			vl := float32(math.Sqrt(float64(vnx*vnx + vny*vny + vnz*vnz)))
-			if !(vl > 1e-6) || math.IsInf(float64(vl), 0) {
-				return fnx, fny, fnz
-			}
-			inv := 1.0 / vl
-			vnx, vny, vnz = vnx*inv, vny*inv, vnz*inv
-			dot := vnx*fnx + vny*fny + vnz*fnz
-			if dot < 0 {
-				vnx, vny, vnz = -vnx, -vny, -vnz
-				dot = -dot
-			}
-			if dot < 0.74314 {
-				return fnx, fny, fnz
-			}
-			return vnx, vny, vnz
-		}
-
-		n0x, n0y, n0z := resolveN(vi0)
-		n1x, n1y, n1z := resolveN(vi1)
-		n2x, n2y, n2z := resolveN(vi2)
+		n0x, n0y, n0z := smoothN[t][0][0], smoothN[t][0][1], smoothN[t][0][2]
+		n1x, n1y, n1z := smoothN[t][1][0], smoothN[t][1][1], smoothN[t][1][2]
+		n2x, n2y, n2z := smoothN[t][2][0], smoothN[t][2][1], smoothN[t][2][2]
 
 		var compID, panelID uint32
 		if t < len(m.ComponentID) {
@@ -478,6 +445,7 @@ func appendMovingPartVerts(
 	useLiveryMat := !forceOpaque && liv != nil && mp.Color.A == 0 && opts.Shading == swrast.ShadingMatte && isLiveryControlSurfaceRole(mp.Role)
 
 	nTris := m.TriangleCount()
+	smoothN := computeAutoSplitSmoothNormals(m, defaultCreaseAngleDeg)
 	for t := 0; t < nTris; t++ {
 		vi0 := m.Indices[t*3]
 		vi1 := m.Indices[t*3+1]
@@ -487,44 +455,17 @@ func appendMovingPartVerts(
 		p1x, p1y, p1z := m.Positions[vi1*3], m.Positions[vi1*3+1], m.Positions[vi1*3+2]
 		p2x, p2y, p2z := m.Positions[vi2*3], m.Positions[vi2*3+1], m.Positions[vi2*3+2]
 
-		e1x, e1y, e1z := p1x-p0x, p1y-p0y, p1z-p0z
-		e2x, e2y, e2z := p2x-p0x, p2y-p0y, p2z-p0z
-		fnx := e1y*e2z - e1z*e2y
-		fny := e1z*e2x - e1x*e2z
-		fnz := e1x*e2y - e1y*e2x
-		fnLen := float32(math.Sqrt(float64(fnx*fnx + fny*fny + fnz*fnz)))
-		if fnLen > 1e-6 && !math.IsInf(float64(fnLen), 0) {
-			inv := 1.0 / fnLen
-			fnx, fny, fnz = fnx*inv, fny*inv, fnz*inv
+		n0x, n0y, n0z := smoothN[t][0][0], smoothN[t][0][1], smoothN[t][0][2]
+		n1x, n1y, n1z := smoothN[t][1][0], smoothN[t][1][1], smoothN[t][1][2]
+		n2x, n2y, n2z := smoothN[t][2][0], smoothN[t][2][1], smoothN[t][2][2]
+		fnx := n0x + n1x + n2x
+		fny := n0y + n1y + n2y
+		fnz := n0z + n1z + n2z
+		if fl := float32(math.Sqrt(float64(fnx*fnx + fny*fny + fnz*fnz))); fl > 1e-6 {
+			fnx, fny, fnz = fnx/fl, fny/fl, fnz/fl
 		} else {
 			fnx, fny, fnz = 0, 0, 1
 		}
-
-		resolveN := func(vi uint32) (float32, float32, float32) {
-			if int(vi*3+2) >= len(m.Normals) {
-				return fnx, fny, fnz
-			}
-			vnx, vny, vnz := m.Normals[vi*3], m.Normals[vi*3+1], m.Normals[vi*3+2]
-			vl := float32(math.Sqrt(float64(vnx*vnx + vny*vny + vnz*vnz)))
-			if !(vl > 1e-6) || math.IsInf(float64(vl), 0) {
-				return fnx, fny, fnz
-			}
-			inv := 1.0 / vl
-			vnx, vny, vnz = vnx*inv, vny*inv, vnz*inv
-			dot := vnx*fnx + vny*fny + vnz*fnz
-			if dot < 0 {
-				vnx, vny, vnz = -vnx, -vny, -vnz
-				dot = -dot
-			}
-			if dot < 0.74314 {
-				return fnx, fny, fnz
-			}
-			return vnx, vny, vnz
-		}
-
-		n0x, n0y, n0z := resolveN(vi0)
-		n1x, n1y, n1z := resolveN(vi1)
-		n2x, n2y, n2z := resolveN(vi2)
 
 		var compID, panelID uint32
 		if t < len(m.ComponentID) {
