@@ -484,7 +484,7 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 		dot := image.Rect(int(pt.X)-r, int(pt.Y)-r, int(pt.X)+r, int(pt.Y)+r)
 		paint.FillShape(gtx.Ops, dotCol, clip.UniformRRect(dot, r).Op(gtx.Ops))
 
-		// Draw crisp vertex index radially outward with generous clearance from contour
+		// Draw crisp vertex index radially outward with bgCol backing so axes never strike through digits
 		dx := pt.X - cx
 		dy := pt.Y - cy
 		dist := float32(math.Hypot(float64(dx), float64(dy)))
@@ -492,40 +492,51 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 			dist = 1
 		}
 		radOff := float32(gtx.Dp(unit.Dp(18)))
-		halfW := float32(gtx.Dp(unit.Dp(7)))
-		halfH := float32(gtx.Dp(unit.Dp(8)))
-		lx := int(pt.X + dx/dist*radOff - halfW)
-		ly := int(pt.Y + dy/dist*radOff - halfH)
-		lx = clampInt(lx, 4, sz.X-gtx.Dp(unit.Dp(22)))
-		ly = clampInt(ly, 4, sz.Y-gtx.Dp(unit.Dp(28)))
-		off := op.Offset(image.Pt(lx, ly)).Push(gtx.Ops)
+		numMacro := op.Record(gtx.Ops)
 		lgtx := gtx
 		lgtx.Constraints.Min = image.Point{}
-		lgtx.Constraints.Max = image.Pt(gtx.Dp(unit.Dp(24)), gtx.Dp(unit.Dp(18)))
-		numLbl := material.Body2(th.Mat, fmt.Sprintf("%d", i))
-		numLbl.TextSize = unit.Sp(12)
-		numLbl.Color = th.Pal.TextSecondary
-		if i == p.dragVert || i == p.hoverVert {
-			numLbl.Color = magenta
-			numLbl.Font.Weight = font.Bold
-		}
-		numLbl.Layout(lgtx)
+		lgtx.Constraints.Max = image.Pt(gtx.Dp(unit.Dp(26)), gtx.Dp(unit.Dp(18)))
+		numDims := layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2), Top: unit.Dp(1), Bottom: unit.Dp(1)}.Layout(lgtx, func(gtx layout.Context) layout.Dimensions {
+			numLbl := material.Body2(th.Mat, fmt.Sprintf("%d", i))
+			numLbl.TextSize = unit.Sp(12)
+			numLbl.Color = th.Pal.TextSecondary
+			if i == p.dragVert || i == p.hoverVert {
+				numLbl.Color = magenta
+				numLbl.Font.Weight = font.Bold
+			}
+			return numLbl.Layout(gtx)
+		})
+		numCall := numMacro.Stop()
+		lx := int(pt.X+dx/dist*radOff) - numDims.Size.X/2
+		ly := int(pt.Y+dy/dist*radOff) - numDims.Size.Y/2
+		lx = clampInt(lx, 4, max(4, sz.X-numDims.Size.X-4))
+		ly = clampInt(ly, 4, max(4, sz.Y-numDims.Size.Y-gtx.Dp(unit.Dp(26))))
+		off := op.Offset(image.Pt(lx, ly)).Push(gtx.Ops)
+		paint.FillShape(gtx.Ops, bgCol, clip.UniformRRect(image.Rect(0, 0, numDims.Size.X, numDims.Size.Y), gtx.Dp(unit.Dp(2))).Op(gtx.Ops))
+		numCall.Add(gtx.Ops)
 		off.Pop()
 	}
 
-	// Bottom-left coordinate readout (e.g. "Y: 0.42  Z: -0.18")
+	// Bottom-left coordinate readout with subtle backing pill so the Y-axis never strikes through it
 	coordTxt := fmt.Sprintf("W: %.2fm  H: %.2fm  X: %.2fm", sec.Width, sec.Height, sec.StationX)
 	if p.cursorValid {
 		coordTxt = fmt.Sprintf("Y: %+.2f  Z: %+.2f", p.cursorYM, p.cursorZM)
 	}
-	off := op.Offset(image.Pt(8, sz.Y-gtx.Dp(unit.Dp(20)))).Push(gtx.Ops)
+	cMacro := op.Record(gtx.Ops)
 	cgtx := gtx
 	cgtx.Constraints.Min = image.Point{}
-	cgtx.Constraints.Max = image.Pt(sz.X-16, gtx.Dp(unit.Dp(18)))
-	cLbl := material.Body2(th.Mat, coordTxt)
-	cLbl.TextSize = unit.Sp(12)
-	cLbl.Color = th.Pal.TextSecondary
-	cLbl.Layout(cgtx)
+	cgtx.Constraints.Max = image.Pt(sz.X-16, gtx.Dp(unit.Dp(22)))
+	cDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+		cLbl := material.Body2(th.Mat, coordTxt)
+		cLbl.TextSize = unit.Sp(12)
+		cLbl.Color = th.Pal.TextSecondary
+		return cLbl.Layout(gtx)
+	})
+	cCall := cMacro.Stop()
+	off := op.Offset(image.Pt(6, sz.Y-cDims.Size.Y-4)).Push(gtx.Ops)
+	cRect := image.Rect(0, 0, cDims.Size.X, cDims.Size.Y)
+	paint.FillShape(gtx.Ops, bgCol, clip.UniformRRect(cRect, gtx.Dp(unit.Dp(2))).Op(gtx.Ops))
+	cCall.Add(gtx.Ops)
 	off.Pop()
 
 	// Outer 1px border

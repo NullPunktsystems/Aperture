@@ -72,7 +72,7 @@ func Card(gtx layout.Context, th *theme.Theme, title string, body layout.Widget)
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, title)
-				lbl.TextSize = unit.Sp(11.5)
+				lbl.TextSize = unit.Sp(13.5)
 				lbl.Font.Weight = font.SemiBold
 				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextPrimary
@@ -97,9 +97,9 @@ func Badge(gtx layout.Context, th *theme.Theme, text string, tone Tone) layout.D
 	r := gtx.Dp(unit.Dp(4))
 
 	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		lbl := material.Body2(th.Mat, text)
-		lbl.TextSize = unit.Sp(9)
+		lbl.TextSize = unit.Sp(12)
 		lbl.Font.Weight = font.SemiBold
 		lbl.Color = fg
 		return lbl.Layout(gtx)
@@ -181,7 +181,7 @@ func kpiTile(gtx layout.Context, th *theme.Theme, m KPI) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, m.Label)
-						lbl.TextSize = unit.Sp(10)
+						lbl.TextSize = unit.Sp(12)
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextSecondary
 						return lbl.Layout(gtx)
@@ -196,7 +196,7 @@ func kpiTile(gtx layout.Context, th *theme.Theme, m KPI) layout.Dimensions {
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				val := material.Body1(th.Mat, m.Value)
-				val.TextSize = unit.Sp(12.5)
+				val.TextSize = unit.Sp(14)
 				val.Font.Weight = font.Bold
 				val.MaxLines = 1
 				val.Color = th.Pal.TextPrimary
@@ -356,14 +356,14 @@ func SliderRow(gtx layout.Context, th *theme.Theme, label, valueText string, fl 
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, label)
-						lbl.TextSize = unit.Sp(10.5)
+						lbl.TextSize = unit.Sp(12.5)
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextSecondary
 						return lbl.Layout(gtx)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						val := material.Body2(th.Mat, valueText)
-						val.TextSize = unit.Sp(10.5)
+						val.TextSize = unit.Sp(12.5)
 						val.Font.Weight = font.SemiBold
 						val.MaxLines = 1
 						val.Color = th.Pal.TextPrimary
@@ -442,13 +442,13 @@ func DataTable(gtx layout.Context, th *theme.Theme, headers []string, weights []
 	// Header row
 	flexRows = append(flexRows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		macro := op.Record(gtx.Ops)
-		dims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(5), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			cols := make([]layout.FlexChild, len(headers))
 			for i, h := range headers {
 				txt := h
 				cols[i] = layout.Flexed(weights[i], func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, txt)
-					lbl.TextSize = unit.Sp(10)
+					lbl.TextSize = unit.Sp(12)
 					lbl.Font.Weight = font.SemiBold
 					lbl.Color = th.Pal.TextSecondary
 					return lbl.Layout(gtx)
@@ -468,7 +468,7 @@ func DataTable(gtx layout.Context, th *theme.Theme, headers []string, weights []
 		even := rIdx%2 == 1
 		flexRows = append(flexRows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			macro := op.Record(gtx.Ops)
-			dims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				cols := make([]layout.FlexChild, len(headers))
 				for cIdx := range headers {
 					var cell TableCell
@@ -480,7 +480,7 @@ func DataTable(gtx layout.Context, th *theme.Theme, headers []string, weights []
 							return Badge(gtx, th, cell.Text, cell.Tone)
 						}
 						lbl := material.Body2(th.Mat, cell.Text)
-						lbl.TextSize = unit.Sp(10)
+						lbl.TextSize = unit.Sp(12.5)
 						lbl.Color = th.Pal.TextPrimary
 						return lbl.Layout(gtx)
 					})
@@ -520,10 +520,10 @@ func ActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, la
 	}
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		macro := op.Record(gtx.Ops)
-		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		dims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(7), Bottom: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, label)
-				lbl.TextSize = unit.Sp(11)
+				lbl.TextSize = unit.Sp(12.5)
 				lbl.Font.Weight = font.Medium
 				lbl.MaxLines = 1
 				lbl.Color = fg

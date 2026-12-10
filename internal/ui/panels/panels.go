@@ -905,64 +905,68 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 			return layout.Dimensions{Size: sz}
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return p.hwMenuList.Layout(gtx, len(entries), func(gtx layout.Context, idx int) layout.Dimensions {
-				ent := entries[idx]
-				clk := p.hwItemClick(ent.ID)
-				for clk.Clicked(gtx) {
-					if _, err := c.AddHardwareFromCatalog(ent.ID); err == nil {
-						if ent.Mount == hardware.MountInternal && c.Shading == swrast.ShadingMatte {
-							c.ShowRCSOverlay = false
-							c.Shading = swrast.ShadingXRay
+			return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return p.hwMenuList.Layout(gtx, len(entries), func(gtx layout.Context, idx int) layout.Dimensions {
+					ent := entries[idx]
+					clk := p.hwItemClick(ent.ID)
+					for clk.Clicked(gtx) {
+						if _, err := c.AddHardwareFromCatalog(ent.ID); err == nil {
+							if ent.Mount == hardware.MountInternal && c.Shading == swrast.ShadingMatte {
+								c.ShowRCSOverlay = false
+								c.Shading = swrast.ShadingXRay
+							}
+							c.RebuildScene()
+							c.LogConsole("HW", "Added hardware %s", ent.Name)
 						}
-						c.RebuildScene()
-						c.LogConsole("HW", "Added hardware %s", ent.Name)
+						p.hwMenuOpen = false
+						c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
 					}
-					p.hwMenuOpen = false
-					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
-				}
-				rowH := gtx.Dp(unit.Dp(36))
-				return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					rect := image.Rect(0, 0, popW, rowH)
-					if clk.Hovered() {
-						paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
-					} else if idx%2 == 1 {
-						paint.FillShape(gtx.Ops, th.Pal.BgRowAlt, clip.Rect(rect).Op())
-					}
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(popW, rowH)}.Op())
+					rowH := gtx.Dp(unit.Dp(36))
+					return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						rect := image.Rect(0, 0, popW, rowH)
+						if clk.Hovered() {
+							paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
+						} else if idx%2 == 1 {
+							paint.FillShape(gtx.Ops, th.Pal.BgRowAlt, clip.Rect(rect).Op())
+						}
+						if idx < len(entries)-1 {
+							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(popW, rowH)}.Op())
+						}
 
-					spec := fmt.Sprintf("%.0f kg · %.1fm", ent.DryMassKg, ent.LengthM)
-					if ent.ThrustSLkN > 0 {
-						spec = fmt.Sprintf("%.0f kN · %.0f kg", ent.ThrustSLkN, ent.DryMassKg)
-					} else if ent.FuelCapacityKg > 0 {
-						spec = fmt.Sprintf("%.0f kg fuel · %.1fm", ent.FuelCapacityKg, ent.LengthM)
-					}
+						spec := fmt.Sprintf("%.0f kg · %.1fm", ent.DryMassKg, ent.LengthM)
+						if ent.ThrustSLkN > 0 {
+							spec = fmt.Sprintf("%.0f kN · %.0f kg", ent.ThrustSLkN, ent.DryMassKg)
+						} else if ent.FuelCapacityKg > 0 {
+							spec = fmt.Sprintf("%.0f kg fuel · %.1fm", ent.FuelCapacityKg, ent.LengthM)
+						}
 
-					rgtx := gtx
-					rgtx.Constraints = layout.Exact(rect.Max)
-					layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-									lbl := material.Body2(th.Mat, ent.Name)
-									lbl.TextSize = unit.Sp(13)
-									lbl.MaxLines = 1
-									lbl.Color = th.Pal.TextPrimary
-									return lbl.Layout(gtx)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return layout.Inset{Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										lbl := material.Body2(th.Mat, spec)
-										lbl.TextSize = unit.Sp(12)
+						rgtx := gtx
+						rgtx.Constraints = layout.Exact(rect.Max)
+						layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+										lbl := material.Body2(th.Mat, ent.Name)
+										lbl.TextSize = unit.Sp(13)
 										lbl.MaxLines = 1
-										lbl.Color = th.Pal.TextSecondary
+										lbl.Color = th.Pal.TextPrimary
 										return lbl.Layout(gtx)
-									})
-								}),
-							)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return layout.Inset{Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											lbl := material.Body2(th.Mat, spec)
+											lbl.TextSize = unit.Sp(12)
+											lbl.MaxLines = 1
+											lbl.Color = th.Pal.TextSecondary
+											return lbl.Layout(gtx)
+										})
+									}),
+								)
+							})
 						})
+						return layout.Dimensions{Size: rect.Max}
 					})
-					return layout.Dimensions{Size: rect.Max}
 				})
 			})
 		}),
@@ -1255,11 +1259,11 @@ func accentBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label
 
 func stepperRow(gtx layout.Context, th *theme.Theme, label, value string, decClk, incClk *widget.Clickable, onDec, onInc func()) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, label+": "+value)
-					lbl.TextSize = unit.Sp(10)
+					lbl.TextSize = unit.Sp(12.5)
 					lbl.Color = th.Pal.TextPrimary
 					return lbl.Layout(gtx)
 				}),
@@ -1272,9 +1276,10 @@ func stepperRow(gtx layout.Context, th *theme.Theme, label, value string, decClk
 
 func sectionHeader(gtx layout.Context, th *theme.Theme, title string) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(10), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, title)
-			lbl.TextSize = unit.Sp(10)
+			lbl.TextSize = unit.Sp(12)
+			lbl.Font.Weight = font.SemiBold
 			lbl.Color = th.Pal.TextSecondary
 			return lbl.Layout(gtx)
 		})
@@ -1287,9 +1292,9 @@ func textLinesPanel(gtx layout.Context, th *theme.Theme, lines []string) layout.
 		txt := line
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, txt)
-			lbl.TextSize = unit.Sp(11)
+			lbl.TextSize = unit.Sp(12.5)
 			lbl.Color = th.Pal.TextPrimary
-			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(1)}.Layout(gtx, lbl.Layout)
+			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(3), Bottom: unit.Dp(2)}.Layout(gtx, lbl.Layout)
 		}))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)

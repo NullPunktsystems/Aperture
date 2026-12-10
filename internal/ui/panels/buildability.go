@@ -62,7 +62,7 @@ func LayoutBuildabilityBanner(
 		}
 	}
 
-	barH := gtx.Dp(unit.Dp(26))
+	barH := gtx.Dp(unit.Dp(34))
 	totalW := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barH-1), Max: image.Pt(totalW, barH)}.Op())
@@ -78,61 +78,60 @@ func LayoutBuildabilityBanner(
 	}
 
 	bgtx := gtx
-	bgtx.Constraints.Min = image.Pt(totalW, 0)
-	bgtx.Constraints.Max = image.Pt(totalW, barH)
+	bgtx.Constraints = layout.Exact(image.Pt(totalW, barH))
 
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(bgtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Dimensions{Size: image.Pt(0, barH)}
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return LayoutBuildabilityBadge(gtx, th, sum)
-			})
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, detail)
-			lbl.TextSize = unit.Sp(10.5)
-			lbl.MaxLines = 1
-			lbl.Color = detailCol
-			return lbl.Layout(gtx)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			drawToggle := func(gtx layout.Context) layout.Dimensions {
-				boxSz := gtx.Dp(unit.Dp(12))
-				return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							rect := image.Rect(0, 0, boxSz, boxSz)
-							if highlightOn {
-								paint.FillShape(gtx.Ops, th.Pal.StatusCritical, clip.Rect(rect).Op())
-								paint.FillShape(gtx.Ops, th.Pal.StatusCritical, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
-								inner := image.Rect(3, 3, max(boxSz-3, 4), max(boxSz-3, 4))
-								paint.FillShape(gtx.Ops, color.NRGBA{R: 255, G: 255, B: 255, A: 255}, clip.Rect(inner).Op())
-							} else {
-								paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(rect).Op())
-								paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
-							}
-							return layout.Dimensions{Size: rect.Max}
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Left: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								lbl := material.Body2(th.Mat, "Highlight Failing Parts in 3D")
-								lbl.TextSize = unit.Sp(10.5)
-								lbl.MaxLines = 1
-								lbl.Color = th.Pal.TextPrimary
-								return lbl.Layout(gtx)
-							})
-						}),
-					)
+	return layout.W.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min = image.Pt(totalW, 0)
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return LayoutBuildabilityBadge(gtx, th, sum)
 				})
-			}
-			if highlightClk == nil {
-				return drawToggle(gtx)
-			}
-			return highlightClk.Layout(gtx, drawToggle)
-		}),
-	)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, detail)
+				lbl.TextSize = unit.Sp(12.5)
+				lbl.MaxLines = 1
+				lbl.Color = detailCol
+				return lbl.Layout(gtx)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				drawToggle := func(gtx layout.Context) layout.Dimensions {
+					boxSz := gtx.Dp(unit.Dp(15))
+					return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								rect := image.Rect(0, 0, boxSz, boxSz)
+								if highlightOn {
+									paint.FillShape(gtx.Ops, th.Pal.StatusCritical, clip.Rect(rect).Op())
+									paint.FillShape(gtx.Ops, th.Pal.StatusCritical, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+									inner := image.Rect(3, 3, max(boxSz-3, 4), max(boxSz-3, 4))
+									paint.FillShape(gtx.Ops, color.NRGBA{R: 255, G: 255, B: 255, A: 255}, clip.Rect(inner).Op())
+								} else {
+									paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(rect).Op())
+									paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+								}
+								return layout.Dimensions{Size: rect.Max}
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									lbl := material.Body2(th.Mat, "Highlight Failing Parts in 3D")
+									lbl.TextSize = unit.Sp(12.5)
+									lbl.MaxLines = 1
+									lbl.Color = th.Pal.TextPrimary
+									return lbl.Layout(gtx)
+								})
+							}),
+						)
+					})
+				}
+				if highlightClk == nil {
+					return drawToggle(gtx)
+				}
+				return highlightClk.Layout(gtx, drawToggle)
+			}),
+		)
+	})
 }
 
 // LayoutBuildabilityTable renders a hairline DenseGridTable of buildability findings.
