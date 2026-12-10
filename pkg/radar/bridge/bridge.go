@@ -120,11 +120,12 @@ func Build5thGenStealthFighter() (*model.AircraftModel, error) {
 		},
 		MassItems: []model.MassItem{
 			{
-				ID:       "stealth_5g_combat",
-				Name:     "5th-Gen Combat Weight (50% Internal Fuel + 6x Internal AAM)",
-				Category: "structure",
-				MassKg:   24500.0,
-				CGCAD:    math3d.Vec3{X: 10.1, Y: 0, Z: 0.0},
+				ID:          "stealth_5g_combat",
+				Name:        "5th-Gen Combat Weight (50% Internal Fuel + 6x Internal AAM)",
+				Category:    "structure",
+				MassKg:      24500.0,
+				CGCAD:       math3d.Vec3{X: 10.1, Y: 0, Z: 0.0},
+				InertiaKgM2: math3d.Mat3{45000, 0, -2400, 0, 220000, 0, -2400, 0, 255000},
 			},
 		},
 		Propulsion: []model.PropulsionSpec{

@@ -237,3 +237,57 @@ func TestSixDOFZeroAllocAndLatencyBudget(t *testing.T) {
 		t.Fatalf("StepRK4 latency %v exceeded 50us budget", perStep)
 	}
 }
+
+func TestTrimSteadyTurnSideslipAndOEI(t *testing.T) {
+	ac := makeTestAircraft()
+
+	// Level steady turn at 30 deg bank: AltDot must be ~0.
+	turnRes, err := SolveTrim(ac, TrimRequest{
+		Mode:       TrimSteadyTurn,
+		TAS:        60.0,
+		AltM:       1500.0,
+		BankPhiRad: 30.0 * math.Pi / 180.0,
+	})
+	if err != nil {
+		t.Fatalf("SolveTrim(TrimSteadyTurn): %v", err)
+	}
+	dTurn := ac.EvaluateDeriv(&turnRes.State, &turnRes.Input, 0)
+	if math.Abs(dTurn.AltDot) > 1e-4 {
+		t.Fatalf("steady level turn violated AltDot == 0: got AltDot = %.6f m/s", dTurn.AltDot)
+	}
+
+	// Steady sideslip at target beta = 5 deg: BetaRad must match target and solve for bank phi.
+	targetBeta := 5.0 * math.Pi / 180.0
+	slipRes, err := SolveTrim(ac, TrimRequest{
+		Mode:    TrimSteadySideslip,
+		TAS:     60.0,
+		AltM:    1500.0,
+		BetaRad: targetBeta,
+	})
+	if err != nil {
+		t.Fatalf("SolveTrim(TrimSteadySideslip): %v", err)
+	}
+	if math.Abs(slipRes.BetaRad-targetBeta) > 1e-9 {
+		t.Fatalf("TrimSteadySideslip BetaRad = %.6f, want %.6f", slipRes.BetaRad, targetBeta)
+	}
+
+	// TrimOEI must return an explicit unsupported error.
+	if _, err := SolveTrim(ac, TrimRequest{Mode: TrimOEI, TAS: 60.0, AltM: 1500.0}); err == nil {
+		t.Fatal("expected TrimOEI to return an explicit unsupported error")
+	}
+}
+
+func TestEvaluateDerivPopulatesAlphaDotHat(t *testing.T) {
+	ac := makeTestAircraft()
+	// Non-trimmed high-alpha state so wDot != 0 -> alphaDot != 0.
+	st := State6DOF{
+		AltM:    1500,
+		VelBody: math3d.Vec3{X: 55, Y: 0, Z: 12},
+		Quat:    math3d.IdentityQuat(),
+	}
+	u := ControlInput{PLA: 0.5}
+	ac.EvaluateDeriv(&st, &u, 0)
+	if math.Abs(ac.aeroQ.AlphaDotHat) < 1e-9 {
+		t.Fatalf("expected non-zero AlphaDotHat during pitch/heave acceleration, got %g", ac.aeroQ.AlphaDotHat)
+	}
+}

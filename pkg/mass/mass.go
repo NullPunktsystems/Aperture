@@ -302,8 +302,22 @@ func (m *MassModel) Compute() (InertiaState, error) {
 
 	iInv, err := iTot.Inv()
 	if err != nil {
-		// Add small floor inertia on degenerate point-mass test cases only if singular.
-		return InertiaState{MassKg: totalM, CGCAD: cgCAD, I: iTot, FuelKg: fuelM, PayloadKg: payM}, err
+		// Synthesize a positive-definite radius-of-gyration floor inertia for degenerate point-mass models.
+		refLen := math.Max(m.MAC, 1.0)
+		floorI := 0.05 * totalM * refLen * refLen
+		if iTot[0] < floorI {
+			iTot[0] = floorI
+		}
+		if iTot[4] < floorI {
+			iTot[4] = floorI
+		}
+		if iTot[8] < floorI {
+			iTot[8] = floorI
+		}
+		iInv, err = iTot.Inv()
+		if err != nil {
+			return InertiaState{MassKg: totalM, CGCAD: cgCAD, I: iTot, FuelKg: fuelM, PayloadKg: payM}, err
+		}
 	}
 	pctMAC := 0.0
 	if m.MAC > 1e-6 {

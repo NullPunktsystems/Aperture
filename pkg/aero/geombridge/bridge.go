@@ -83,6 +83,10 @@ func BuildL0Config(m *model.AircraftModel, wings []*component.EvaluatedWing, fus
 	for _, ew := range wings {
 		kind := l0.CompTail
 		q := 1.04
+		surfSweep := 0.0
+		if len(ew.Spec.Sections) > 1 {
+			surfSweep = ew.Spec.Sections[1].SweepRad
+		}
 		if ew.Spec.Role == "main_wing" || ew.Spec.Role == "wing" {
 			kind = l0.CompWing
 			q = 1.0
@@ -90,8 +94,8 @@ func BuildL0Config(m *model.AircraftModel, wings []*component.EvaluatedWing, fus
 				cfg.AspectRatio = ew.Metrics.AspectRatio
 			}
 			if len(ew.Spec.Sections) > 1 {
-				cfg.SweepQuarterC = ew.Spec.Sections[1].SweepRad
-				cfg.SweepLE = ew.Spec.Sections[1].SweepRad
+				cfg.SweepQuarterC = surfSweep
+				cfg.SweepLE = surfSweep
 			}
 		}
 		tc := 0.12
@@ -105,7 +109,7 @@ func BuildL0Config(m *model.AircraftModel, wings []*component.EvaluatedWing, fus
 			CharLength:    math.Max(0.2, ew.Metrics.MAC),
 			ThickRatio:    tc,
 			MaxThickXC:    0.30,
-			SweepMaxThick: cfg.SweepQuarterC,
+			SweepMaxThick: surfSweep,
 			LaminarFrac:   0.15,
 			InterferenceQ: q,
 		})
@@ -134,6 +138,17 @@ func BuildL0Config(m *model.AircraftModel, wings []*component.EvaluatedWing, fus
 		})
 	}
 	return cfg
+}
+
+func mainWingThickRatio(wings []*component.EvaluatedWing) float64 {
+	for _, ew := range wings {
+		if ew.Spec.Role == "main_wing" || ew.Spec.Role == "wing" {
+			if len(ew.Stations) > 0 && ew.Stations[0].Airfoil != nil && ew.Stations[0].Airfoil.ThicknessRatio > 0 {
+				return ew.Stations[0].Airfoil.ThicknessRatio
+			}
+		}
+	}
+	return 0.09
 }
 
 // ConvertVLMMesh converts pkg/geom/mesh.VLMMesh into pkg/aero.VLMMesh with ControlSlot tagging.
@@ -252,9 +267,10 @@ func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow Flow
 	cm := l2Sol.Cm
 
 	// High-speed transonic / supersonic augmentation
+	mainTC := mainWingThickRatio(wings)
 	var trPtr *highspeed.TransonicResult
 	if flow.Mach >= 0.65 {
-		tr := highspeed.EvaluateTransonic(flow.Mach, cl, 0.09, l0Cfg.SweepQuarterC, m.Meta.Classification == "airliner")
+		tr := highspeed.EvaluateTransonic(flow.Mach, cl, mainTC, l0Cfg.SweepQuarterC, m.Meta.Classification == "airliner")
 		trPtr = &tr
 		cdWave = tr.CDWave
 		cm += tr.DeltaCmTuck
@@ -400,10 +416,11 @@ func BuildAircraftAeroDB(ctx context.Context, m *model.AircraftModel, altitudeM 
 			ctrls.ChDelta[s][iM] = d.ChDelta[s]
 		}
 
+		mainTC := mainWingThickRatio(wings)
 		for iA, a := range alphas {
 			cl := baseSol.CL + d.CLAlpha*a
 			cdi := cl * cl * l0Res.KInduced
-			tr := highspeed.EvaluateTransonic(mach, cl, 0.09, l0Cfg.SweepQuarterC, m.Meta.Classification == "airliner")
+			tr := highspeed.EvaluateTransonic(mach, cl, mainTC, l0Cfg.SweepQuarterC, m.Meta.Classification == "airliner")
 			cd := l0Res.CD0Total + cdi + tr.CDWave
 			cm := baseSol.Cm + d.CmAlpha*a + tr.DeltaCmTuck
 			if math.Abs(a) > 15.0*math.Pi/180.0 {

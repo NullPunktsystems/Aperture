@@ -38,6 +38,24 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 	if len(spec.Sections) < 2 {
 		return nil, fmt.Errorf("component: fuselage %q requires at least 2 sections", spec.ID)
 	}
+	if !isFinite(spec.OriginCAD.X) || !isFinite(spec.OriginCAD.Y) || !isFinite(spec.OriginCAD.Z) {
+		return nil, fmt.Errorf("component: fuselage %q has non-finite origin", spec.ID)
+	}
+	for i, sec := range spec.Sections {
+		if !isFinite(sec.StationX) || !isFinite(sec.CenterZ) || !isFinite(sec.Width) ||
+			!isFinite(sec.Height) || !isFinite(sec.ExpTop) || !isFinite(sec.ExpBot) {
+			return nil, fmt.Errorf("component: fuselage %q section %d has non-finite parameter", spec.ID, i)
+		}
+		if sec.Width < 0 || sec.Height < 0 {
+			return nil, fmt.Errorf("component: fuselage %q section %d width/height must be >= 0 (got %g, %g)", spec.ID, i, sec.Width, sec.Height)
+		}
+		if i > 0 && sec.StationX < spec.Sections[i-1].StationX {
+			return nil, fmt.Errorf("component: fuselage %q section %d station_x must be non-decreasing (%g < %g)", spec.ID, i, sec.StationX, spec.Sections[i-1].StationX)
+		}
+	}
+	if spec.Sections[len(spec.Sections)-1].StationX <= spec.Sections[0].StationX {
+		return nil, fmt.Errorf("component: fuselage %q length must be > 0", spec.ID)
+	}
 	if nCirc < 12 {
 		nCirc = 32
 	}

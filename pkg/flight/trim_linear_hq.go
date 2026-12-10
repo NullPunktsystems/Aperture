@@ -41,10 +41,35 @@ type TrimResult struct {
 	Diagnostics model.SolverDiagnostics `json:"diagnostics"`
 }
 
+// solveBankedTheta solves the exact banked flight-path kinematic constraint
+// sin(gamma) = cos(alpha)*cos(beta)*sin(theta) - (sin(beta)*sin(phi) + sin(alpha)*cos(beta)*cos(phi))*cos(theta)
+// (Stevens & Lewis Eq. 3.6-8) for pitch attitude theta.
+func solveBankedTheta(alpha, beta, phi, gamma float64) float64 {
+	ca, sa := math.Cos(alpha), math.Sin(alpha)
+	cb, sb := math.Cos(beta), math.Sin(beta)
+	sp, cp := math.Sin(phi), math.Cos(phi)
+	a := ca * cb
+	b := sb*sp + sa*cb*cp
+	r := math.Hypot(a, b)
+	if r < 1e-12 {
+		return alpha + gamma
+	}
+	arg := math.Sin(gamma) / r
+	if arg > 1.0 {
+		arg = 1.0
+	} else if arg < -1.0 {
+		arg = -1.0
+	}
+	return math.Atan2(b, a) + math.Asin(arg)
+}
+
 // SolveTrim solves for steady-state 6-DOF trim via damped Levenberg-Marquardt
-// over free vector z = [alpha, beta, de, da, dr, PLA] (6 equations: uDot, vDot, wDot, pDot, qDot, rDot = 0).
+// over free vector z = [alpha, beta|phi, de, da, dr, PLA] (6 equations: uDot, vDot, wDot, pDot, qDot, rDot = 0).
 func SolveTrim(ac *Aircraft6DOF, req TrimRequest) (*TrimResult, error) {
 	tStart := time.Now()
+	if req.Mode == TrimOEI {
+		return nil, errors.New("flight: TrimOEI is unsupported with single-deck symmetric propulsion")
+	}
 	if math.IsNaN(req.TAS) || math.IsInf(req.TAS, 0) || req.TAS <= 1.0 {
 		return nil, errors.New("flight: trim TAS must be finite and > 1 m/s")
 	}
@@ -53,18 +78,24 @@ func SolveTrim(ac *Aircraft6DOF, req TrimRequest) (*TrimResult, error) {
 			return nil, errors.New("flight: trim request contains non-finite parameter")
 		}
 	}
-	// Free vector z = [alpha, beta, de, da, dr, pla]
+	// Free vector z = [alpha, beta (or phi in TrimSteadySideslip), de, da, dr, pla]
 	z := [6]float64{0.05, req.BetaRad, -0.02, 0.0, 0.0, 0.5}
 	lo := [6]float64{-0.35, -0.35, -0.5, -0.5, -0.5, 0.05}
 	hi := [6]float64{0.50, 0.35, 0.5, 0.5, 0.5, 2.0}
-	if req.Mode == TrimLevelCruise || req.Mode == TrimClimbDescent || req.Mode == TrimSteadyTurn {
+	if req.Mode == TrimSteadySideslip {
+		z[1] = req.BankPhiRad
+		lo[1], hi[1] = -0.50, 0.50
+	} else if req.Mode == TrimLevelCruise || req.Mode == TrimClimbDescent || req.Mode == TrimSteadyTurn {
 		z[1] = 0
 	}
 
 	buildStateInput := func(v [6]float64) (State6DOF, ControlInput) {
-		alpha, beta := v[0], v[1]
-		phi := req.BankPhiRad
-		theta := alpha + req.GammaRad
+		alpha := v[0]
+		beta, phi := v[1], req.BankPhiRad
+		if req.Mode == TrimSteadySideslip {
+			beta, phi = req.BetaRad, v[1]
+		}
+		theta := solveBankedTheta(alpha, beta, phi, req.GammaRad)
 		ca, sa := math.Cos(alpha), math.Sin(alpha)
 		cb, sb := math.Cos(beta), math.Sin(beta)
 		velB := math3d.Vec3{X: req.TAS * ca * cb, Y: req.TAS * sb, Z: req.TAS * sa * cb}
@@ -181,8 +212,12 @@ func SolveTrim(ac *Aircraft6DOF, req TrimRequest) (*TrimResult, error) {
 
 	st, inp := buildStateInput(z)
 	phi, theta, _ := st.Quat.ToEulerZYX()
+	betaOut := z[1]
+	if req.Mode == TrimSteadySideslip {
+		betaOut = req.BetaRad
+	}
 	return &TrimResult{
-		State: st, Input: inp, AlphaRad: z[0], BetaRad: z[1], ThetaRad: theta, PhiRad: phi,
+		State: st, Input: inp, AlphaRad: z[0], BetaRad: betaOut, ThetaRad: theta, PhiRad: phi,
 		Diagnostics: model.SolverDiagnostics{
 			Converged:     converged,
 			Iterations:    iters,

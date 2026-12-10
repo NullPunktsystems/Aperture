@@ -48,3 +48,19 @@ func TestLevel0DragBuildupC172Class(t *testing.T) {
 		t.Fatalf("unexpected Eckert Cf ratio: sub=%.5f sup=%.5f", cfSub, cfSup)
 	}
 }
+
+func TestSupersonicWingFormFactorTapersToOne(t *testing.T) {
+	c := ComponentSpec{Name: "wing", Kind: CompWing, ThickRatio: 0.04, MaxThickXC: 0.30, SweepMaxThick: 0.6}
+	ffSub := componentFormFactor(c, 0.8)
+	ffTrans := componentFormFactor(c, 1.05)
+	ffSup := componentFormFactor(c, 3.5)
+	if ffSub <= 1.0 {
+		t.Fatalf("expected subsonic FF > 1.0, got %.4f", ffSub)
+	}
+	if !(ffTrans < ffSub && ffTrans > 1.0) {
+		t.Fatalf("expected transonic FF between 1.0 and ffSub (%.4f), got %.4f", ffSub, ffTrans)
+	}
+	if math.Abs(ffSup-1.0) > 1e-12 {
+		t.Fatalf("expected supersonic FF == 1.0 at M=3.5, got %.4f", ffSup)
+	}
+}

@@ -67,22 +67,43 @@ type VnEnvelope struct {
 	Provenance  model.RunProvenance `json:"provenance"`
 }
 
+func finiteOr(v, fallback float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return fallback
+	}
+	return v
+}
+
 // GenerateVnEnvelope computes the FAR 23/25 or MIL-A-8861 V-n maneuver & Pratt gust envelope.
 func GenerateVnEnvelope(in VnInput) VnEnvelope {
 	const (
 		g0   = 9.80665
 		rho0 = 1.225
 	)
-	wN := in.MassKg * g0
-	wLb := in.MassKg * 2.20462262185
-	ws := wN / math.Max(in.WingAreaM2, 0.1)
-	rho := in.RhoKgM3
+	massKg := finiteOr(in.MassKg, 1500.0)
+	if massKg <= 0 {
+		massKg = 1.0
+	}
+	wingArea := finiteOr(in.WingAreaM2, 0.1)
+	if wingArea < 0.1 {
+		wingArea = 0.1
+	}
+	mac := finiteOr(in.MAC, 0.2)
+	if mac < 0.2 {
+		mac = 0.2
+	}
+	altGeom := finiteOr(in.AltGeomM, 0)
+
+	wN := massKg * g0
+	wLb := massKg * 2.20462262185
+	ws := wN / wingArea
+	rho := finiteOr(in.RhoKgM3, rho0)
 	if rho <= 0 {
 		rho = rho0
 	}
-	clMaxPos := math.Max(in.CLMaxPos, 0.8)
-	clMaxNeg := math.Max(math.Abs(in.CLMaxNeg), 0.5)
-	clAlpha := math.Max(in.CLAlpha, 2.5)
+	clMaxPos := math.Max(finiteOr(in.CLMaxPos, 0.8), 0.8)
+	clMaxNeg := math.Max(math.Abs(finiteOr(in.CLMaxNeg, 0.5)), 0.5)
+	clAlpha := math.Max(finiteOr(in.CLAlpha, 2.5), 2.5)
 
 	var nMax, nMin float64
 	switch in.Standard {
@@ -99,26 +120,26 @@ func GenerateVnEnvelope(in VnInput) VnEnvelope {
 		nMax = math.Max(2.5, math.Min(3.8, 2.1+24000.0/(wLb+10000.0)))
 		nMin = -1.0
 	}
-	if in.CustomNMax > 0 {
-		nMax = in.CustomNMax
+	if customPos := finiteOr(in.CustomNMax, 0); customPos > 0 {
+		nMax = customPos
 	}
-	if in.CustomNMin < 0 {
-		nMin = in.CustomNMin
+	if customNeg := finiteOr(in.CustomNMin, 0); customNeg < 0 {
+		nMin = customNeg
 	}
 
 	vs1 := math.Sqrt(2.0 * ws / (rho0 * clMaxPos))
 	va := vs1 * math.Sqrt(nMax)
-	vc := math.Max(in.VCEAS, va*1.25)
-	vd := math.Max(in.VDEAS, vc*1.25)
+	vc := math.Max(finiteOr(in.VCEAS, 0), va*1.25)
+	vd := math.Max(finiteOr(in.VDEAS, 0), vc*1.25)
 
 	// Pratt discrete gust alleviation factor.
-	muG := 2.0 * ws / (rho * math.Max(in.MAC, 0.2) * clAlpha * g0)
+	muG := 2.0 * ws / (rho * mac * clAlpha * g0)
 	kg := 0.88 * muG / (5.3 + muG)
 
 	// FAR 25.341 altitude-scheduled U_de [m/s] (SL: 20.12@VB, 15.24@VC, 7.62@VD).
 	altScale := 1.0
-	if in.AltGeomM > 6096.0 {
-		altScale = math.Max(0.5, 1.0-0.5*(in.AltGeomM-6096.0)/9144.0)
+	if altGeom > 6096.0 {
+		altScale = math.Max(0.5, 1.0-0.5*(altGeom-6096.0)/9144.0)
 	}
 	udeC := 15.24 * altScale
 	udeD := 7.62 * altScale
@@ -129,7 +150,7 @@ func GenerateVnEnvelope(in VnInput) VnEnvelope {
 	}
 	vb := math.Max(vs1*math.Sqrt(1.0+dnGust(vc*0.8, udeB)), vs1*1.3)
 
-	// Sample maneuver curves.
+	// Sample maneuver curves and close the right boundary at V_D.
 	manPos := make([][2]float64, 0, 32)
 	manNeg := make([][2]float64, 0, 32)
 	for i := 0; i <= 20; i++ {
@@ -142,6 +163,9 @@ func GenerateVnEnvelope(in VnInput) VnEnvelope {
 			nLimNeg = nMin * (vd - v) / math.Max(vd-vc, 1.0)
 		}
 		manNeg = append(manNeg, [2]float64{v, math.Max(nLimNeg, nStallNeg)})
+	}
+	if len(manNeg) > 0 {
+		manPos = append(manPos, [2]float64{vd, manNeg[len(manNeg)-1][1]})
 	}
 
 	gPosC := 1.0 + dnGust(vc, udeC)
@@ -160,9 +184,9 @@ func GenerateVnEnvelope(in VnInput) VnEnvelope {
 	}
 
 	return VnEnvelope{
-		Standard:   in.Standard,
-		MassKg:     in.MassKg,
-		AltGeomM:   in.AltGeomM,
+		Standard:    in.Standard,
+		MassKg:      massKg,
+		AltGeomM:    altGeom,
 		VS1:        vs1, VA: va, VB: vb, VC: vc, VD: vd,
 		NMax:       nMax, NMin: nMin, UltimateFS: fs, KgGust: kg,
 		ManeuverPos: manPos,

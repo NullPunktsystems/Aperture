@@ -443,3 +443,35 @@ func TestHardwareLayoutClearAndTotalThrustN(t *testing.T) {
 		t.Errorf("symmetric twin F119 TotalThrustN = %.1f, want ~312000 N", twinN)
 	}
 }
+
+func TestSymmetricWingOriginYContainment(t *testing.T) {
+	t.Parallel()
+
+	m, err := bridge.Build5thGenStealthFighter()
+	if err != nil {
+		t.Fatalf("Build5thGenStealthFighter: %v", err)
+	}
+	// Place a compact internal item inside the left half of Ref-5's symmetric hstab (OriginCAD.Y = +1.25).
+	layout := &hardware.HardwareLayout{
+		Items: []hardware.HardwareItem{
+			{
+				ID:          "left_hstab_actuator",
+				CatalogID:   "test_actuator",
+				Name:        "Left Stabilator Actuator",
+				Category:    hardware.Category("avionics"),
+				Mount:       hardware.MountInternal,
+				PositionCAD: math3d.Vec3{X: 16.5, Y: -2.2, Z: -0.10},
+				LengthM:     0.12,
+				WidthM:      0.08,
+				HeightM:     0.02,
+				DryMassKg:   4.0,
+			},
+		},
+	}
+	report := hardware.AuditPackaging(m, layout)
+	for _, iss := range report.Issues {
+		if iss.Kind == hardware.IssueProtrusion && iss.ItemID == "left_hstab_actuator" {
+			t.Fatalf("expected left_hstab_actuator to be contained in left hstab, got protrusion: %+v", iss)
+		}
+	}
+}

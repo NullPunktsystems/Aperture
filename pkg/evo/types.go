@@ -10,6 +10,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/evo/colab"
 	"github.com/cinderflaer/aperture/pkg/evo/compute"
 	"github.com/cinderflaer/aperture/pkg/evo/topology"
+	"github.com/cinderflaer/aperture/pkg/geom/component"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 )
@@ -337,7 +338,18 @@ func mutateModelForCandidate(m *model.AircraftModel, cand Candidate) error {
 		w.Sections[0].SweepRad = sweepRad
 		w.Sections[0].Dihedral = dihedral
 
-		// Recompute ReferenceGeom SRef, BRef, CRef
+		// Recompute ReferenceGeom SRef, BRef, CRef, and MRCCAD (25% MAC) from evaluated wing.
+		if ew, err := component.EvaluateWing(*w, 17); err == nil && ew.Metrics.PlanformArea > 0 {
+			m.Ref.SRef = ew.Metrics.PlanformArea
+			m.Ref.BRef = ew.Metrics.Span
+			m.Ref.CRef = ew.Metrics.MAC
+			m.Ref.MRCCAD = math3d.Vec3{
+				X: ew.Metrics.MACLE.X + 0.25*ew.Metrics.MAC,
+				Y: ew.Metrics.MACLE.Y,
+				Z: ew.Metrics.MACLE.Z,
+			}
+			return nil
+		}
 		sHalf := 0.5 * (rootChord + tipChord) * halfSpan
 		if w.Symmetric {
 			m.Ref.SRef = 2.0 * sHalf
@@ -408,16 +420,21 @@ func mutateModelForCandidate(m *model.AircraftModel, cand Candidate) error {
 		if len(cand.Genome) < 3 {
 			return fmt.Errorf("evo: invalid sduct/nozzle genome length %d", len(cand.Genome))
 		}
-		lengthRatio := cand.Genome[1]
+		offsetRatio := math.Max(0.0, cand.Genome[0])
+		lengthRatio := math.Max(1.0, cand.Genome[1])
+		nozzleAR := math.Max(1.0, cand.Genome[2])
+		exitScale := math.Max(0.55, math.Min(1.15, math.Sqrt(2.0/nozzleAR)))
+		maxDiaScale := 1.0 + 0.35*offsetRatio
 		if len(m.Geometry.Nacelles) == 0 {
+			d := 0.85
 			m.Geometry.Nacelles = append(m.Geometry.Nacelles, model.NacelleSpec{
 				ID:         "evo_nacelle",
 				Name:       "Evolved S-Duct & 2D Stealth Nozzle",
 				OriginCAD:  math3d.Vec3{X: 4.5, Y: 0.7, Z: -0.1},
-				Length:     lengthRatio * 0.9,
-				InletDia:   0.85,
-				MaxDia:     1.05,
-				ExitDia:    0.78,
+				Length:     lengthRatio * d,
+				InletDia:   d,
+				MaxDia:     d * maxDiaScale,
+				ExitDia:    d * exitScale,
 				InletType:  "dsi",
 				NozzleType: "tvc_2d",
 				Symmetric:  true,
@@ -428,8 +445,12 @@ func mutateModelForCandidate(m *model.AircraftModel, cand Candidate) error {
 				m.Geometry.Nacelles[i].NozzleType = "tvc_2d"
 				d := math.Max(0.5, m.Geometry.Nacelles[i].InletDia)
 				m.Geometry.Nacelles[i].Length = lengthRatio * d
+				m.Geometry.Nacelles[i].MaxDia = d * maxDiaScale
+				m.Geometry.Nacelles[i].ExitDia = d * exitScale
 			}
 		}
+		m.Meta.Tags = appendUniqueTag(m.Meta.Tags, fmt.Sprintf("evo_sduct_offset_%.2f", offsetRatio))
+		m.Meta.Tags = appendUniqueTag(m.Meta.Tags, fmt.Sprintf("evo_nozzle_ar_%.2f", nozzleAR))
 		return nil
 	}
 	return fmt.Errorf("evo: unsupported PartKind %q", cand.Part)
@@ -443,8 +464,10 @@ func findWingByRoles(m *model.AircraftModel, roles ...string) int {
 			}
 		}
 	}
-	if len(m.Geometry.Wings) > 0 {
-		return 0
+	for _, role := range roles {
+		if (role == "main_wing" || role == "wing") && len(m.Geometry.Wings) > 0 {
+			return 0
+		}
 	}
 	return -1
 }

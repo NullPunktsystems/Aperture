@@ -58,4 +58,9 @@ func TestSphereAnalyticalCpDistribution(t *testing.T) {
 	if sol.FieldMesh == nil || len(sol.FieldMesh.Cp) != len(pm.Vertices) {
 		t.Fatalf("invalid AeroFieldMesh output")
 	}
+	for _, cfg := range []Config{{Mach: math.NaN()}, {Alpha: math.Inf(1)}, {Beta: math.NaN()}} {
+		if _, err := Solve(context.Background(), pm, cfg); err == nil {
+			t.Fatalf("expected l3.Solve to reject non-finite config %+v", cfg)
+		}
+	}
 }

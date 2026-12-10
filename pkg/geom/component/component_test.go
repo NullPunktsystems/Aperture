@@ -291,3 +291,92 @@ func TestEvaluateWingVTailOmittedDihedralAndOriginYMirror(t *testing.T) {
 		t.Fatalf("expected mirrored left vtail Max.Y <= -0.60, got %.4f", bbL.Max.Y)
 	}
 }
+
+func TestEvaluateWingSweepFracZeroIsTrueLeadingEdge(t *testing.T) {
+	deg2Rad := math.Pi / 180.0
+	// Ref-5 main wing: LE = +42 deg, TE = -17 deg when SweepFrac = 0.0.
+	wing := model.WingSpec{
+		ID:        "ref5_main",
+		Role:      "main_wing",
+		Symmetric: true,
+		OriginCAD: math3d.Vec3{X: 6.40, Y: 0.0, Z: 0.05},
+		Sections: []model.WingSection{
+			{SpanY: 0.0, Chord: 9.60, SweepRad: 42.0 * deg2Rad, Dihedral: -1.5 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.042}, SweepFrac: 0.0},
+			{SpanY: 6.78, Chord: 1.42, SweepRad: 42.0 * deg2Rad, Dihedral: -1.5 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.038}, SweepFrac: 0.0},
+		},
+	}
+	ew, err := EvaluateWing(wing, 21)
+	if err != nil {
+		t.Fatalf("EvaluateWing: %v", err)
+	}
+	ds := 6.78
+	leAngDeg := math.Atan2(ew.Stations[1].LE.X-ew.Stations[0].LE.X, ds) * 180.0 / math.Pi
+	teAngDeg := math.Atan2(ew.Stations[1].TE.X-ew.Stations[0].TE.X, ds) * 180.0 / math.Pi
+	if math.Abs(leAngDeg-42.0) > 0.05 {
+		t.Fatalf("LE sweep = %.3f deg, want 42.0 deg", leAngDeg)
+	}
+	if math.Abs(teAngDeg-(-17.0)) > 0.15 {
+		t.Fatalf("TE sweep = %.3f deg, want -17.0 deg", teAngDeg)
+	}
+}
+
+func TestEvaluateWingAndFuselageValidation(t *testing.T) {
+	af := model.AirfoilSpec{Type: "naca4", Code: "0012"}
+	wingCases := []struct {
+		name string
+		spec model.WingSpec
+	}{
+		{
+			name: "zero_root_chord",
+			spec: model.WingSpec{ID: "w", Sections: []model.WingSection{{SpanY: 0, Chord: 0, Airfoil: af}, {SpanY: 5, Chord: 1, Airfoil: af}}},
+		},
+		{
+			name: "nan_chord",
+			spec: model.WingSpec{ID: "w", Sections: []model.WingSection{{SpanY: 0, Chord: math.NaN(), Airfoil: af}, {SpanY: 5, Chord: 1, Airfoil: af}}},
+		},
+		{
+			name: "neg_chord",
+			spec: model.WingSpec{ID: "w", Sections: []model.WingSection{{SpanY: 0, Chord: -2, Airfoil: af}, {SpanY: 5, Chord: 2, Airfoil: af}}},
+		},
+		{
+			name: "neg_span",
+			spec: model.WingSpec{ID: "w", Sections: []model.WingSection{{SpanY: 5, Chord: 2, Airfoil: af}, {SpanY: 0, Chord: 1, Airfoil: af}}},
+		},
+		{
+			name: "sweep_90deg",
+			spec: model.WingSpec{ID: "w", Sections: []model.WingSection{{SpanY: 0, Chord: 2, Airfoil: af}, {SpanY: 5, Chord: 1, SweepRad: math.Pi / 2, Airfoil: af}}},
+		},
+	}
+	for _, tc := range wingCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := EvaluateWing(tc.spec, 21); err == nil {
+				t.Fatalf("EvaluateWing(%s) unexpectedly succeeded", tc.name)
+			}
+		})
+	}
+
+	fuseCases := []struct {
+		name string
+		spec model.FuselageSpec
+	}{
+		{
+			name: "nan_station",
+			spec: model.FuselageSpec{ID: "f", Sections: []model.FuselageSection{{StationX: math.NaN(), Width: 1, Height: 1}, {StationX: 5, Width: 1, Height: 1}}},
+		},
+		{
+			name: "neg_width",
+			spec: model.FuselageSpec{ID: "f", Sections: []model.FuselageSection{{StationX: 0, Width: -1, Height: 1}, {StationX: 5, Width: 1, Height: 1}}},
+		},
+		{
+			name: "decreasing_station",
+			spec: model.FuselageSpec{ID: "f", Sections: []model.FuselageSection{{StationX: 5, Width: 1, Height: 1}, {StationX: 2, Width: 1, Height: 1}}},
+		},
+	}
+	for _, tc := range fuseCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := EvaluateFuselage(tc.spec, 16); err == nil {
+				t.Fatalf("EvaluateFuselage(%s) unexpectedly succeeded", tc.name)
+			}
+		})
+	}
+}

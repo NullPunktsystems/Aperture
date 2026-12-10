@@ -90,3 +90,44 @@ func TestStaticDivergenceAndGolandPKFlutter(t *testing.T) {
 			fl.FlutterSpeedMS, fl.FlutterFreqRadS)
 	}
 }
+
+func TestVnEnvelopeGuardsAndRightBoundaryClosure(t *testing.T) {
+	cases := []struct {
+		name string
+		in   VnInput
+	}{
+		{name: "zero_mass_fighter", in: VnInput{Standard: StdMILA8861Fighter, MassKg: 0, WingAreaM2: 28}},
+		{name: "negative_mass_transport", in: VnInput{Standard: StdFAR25Transport, MassKg: -100, WingAreaM2: 28}},
+		{name: "nan_inputs", in: VnInput{Standard: StdFAR23Normal, MassKg: math.NaN(), WingAreaM2: math.Inf(1), MAC: math.NaN()}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			vn := GenerateVnEnvelope(tc.in)
+			for _, v := range []float64{vn.MassKg, vn.VS1, vn.VA, vn.VB, vn.VC, vn.VD, vn.NMax, vn.NMin, vn.KgGust} {
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					t.Fatalf("non-finite scalar in VnEnvelope: %+v", vn)
+				}
+			}
+			for _, pt := range vn.ManeuverPos {
+				if math.IsNaN(pt[0]) || math.IsNaN(pt[1]) || math.IsInf(pt[0], 0) || math.IsInf(pt[1], 0) {
+					t.Fatalf("non-finite ManeuverPos point: %+v", pt)
+				}
+			}
+			for _, pt := range vn.ManeuverNeg {
+				if math.IsNaN(pt[0]) || math.IsNaN(pt[1]) || math.IsInf(pt[0], 0) || math.IsInf(pt[1], 0) {
+					t.Fatalf("non-finite ManeuverNeg point: %+v", pt)
+				}
+			}
+		})
+	}
+
+	fighter := GenerateVnEnvelope(VnInput{
+		Standard: StdMILA8861Fighter, MassKg: 10000, WingAreaM2: 27.87, MAC: 3.45,
+		RhoKgM3: 1.225, CLAlpha: 3.8, CLMaxPos: 1.6, CLMaxNeg: 1.0, VCEAS: 280, VDEAS: 360,
+	})
+	lastPos := fighter.ManeuverPos[len(fighter.ManeuverPos)-1]
+	lastNeg := fighter.ManeuverNeg[len(fighter.ManeuverNeg)-1]
+	if math.Abs(lastPos[0]-fighter.VD) > 1e-9 || math.Abs(lastPos[1]-lastNeg[1]) > 1e-9 {
+		t.Fatalf("MIL-A-8861 right boundary not closed at V_D: lastPos=%v lastNeg=%v VD=%g", lastPos, lastNeg, fighter.VD)
+	}
+}

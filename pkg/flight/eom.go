@@ -186,10 +186,14 @@ func (a *Aircraft6DOF) EvaluateDeriv(s *State6DOF, u *ControlInput, dtProp float
 	a.LastTas, a.LastAoA, a.LastBet, a.LastM = va, alpha, beta, mach
 
 	var fTotal, mTotal math3d.Vec3
+	var fAero, mAeroCG math3d.Vec3
+	var qS, inv2V float64
+	var rMRCBody math3d.Vec3
+	hasAero := !a.Flags.DisableAero && a.Aero != nil && va > 0.05
 
 	// 1. Aerodynamic forces & moments (transferred from MRC to instantaneous CG).
-	if !a.Flags.DisableAero && a.Aero != nil && va > 0.05 {
-		inv2V := 0.5 / va
+	if hasAero {
+		inv2V = 0.5 / va
 		a.aeroQ.Mach = mach
 		a.aeroQ.Alpha = alpha
 		a.aeroQ.Beta = beta
@@ -197,20 +201,22 @@ func (a *Aircraft6DOF) EvaluateDeriv(s *State6DOF, u *ControlInput, dtProp float
 		a.aeroQ.PHat = omegaAir.X * ref.BRef * inv2V
 		a.aeroQ.QHat = omegaAir.Y * ref.CRef * inv2V
 		a.aeroQ.RHat = omegaAir.Z * ref.BRef * inv2V
+		a.aeroQ.AlphaDotHat = 0
+		a.aeroQ.BetaDotHat = 0
 		a.aeroQ.Controls = u.Controls
 		a.aeroQ.HeightAGL = s.AltM
 		_ = a.Aero.Lookup(&a.aeroQ, &a.aeroC)
 
 		qbar := 0.5 * atmo.Rho * va * va
-		qS := qbar * ref.SRef
-		fAero := math3d.Vec3{X: qS * a.aeroC.CX, Y: qS * a.aeroC.CYBody, Z: qS * a.aeroC.CZ}
+		qS = qbar * ref.SRef
+		fAero = math3d.Vec3{X: qS * a.aeroC.CX, Y: qS * a.aeroC.CYBody, Z: qS * a.aeroC.CZ}
 		mAeroMRC := math3d.Vec3{
 			X: qS * ref.BRef * a.aeroC.Cl,
 			Y: qS * ref.CRef * a.aeroC.Cm,
 			Z: qS * ref.BRef * a.aeroC.Cn,
 		}
-		rMRCBody := coord.CADToBodyPoint(ref.MRCCAD, a.CGCAD)
-		mAeroCG := mAeroMRC.Add(rMRCBody.Cross(fAero))
+		rMRCBody = coord.CADToBodyPoint(ref.MRCCAD, a.CGCAD)
+		mAeroCG = mAeroMRC.Add(rMRCBody.Cross(fAero))
 		fTotal = fTotal.Add(fAero)
 		mTotal = mTotal.Add(mAeroCG)
 	}
@@ -291,6 +297,34 @@ func (a *Aircraft6DOF) EvaluateDeriv(s *State6DOF, u *ControlInput, dtProp float
 	// Translational EOM: V_dot = F/m + g_b - (omega_b/i + omega_e) x V_b
 	// Note: omega_b/i = omega_b/e + omega_e -> (omega_b/e + 2*omega_e) x V_b = (omega_b/i + omega_e) x V_b.
 	velDot := fTotal.Scale(invM).Add(gBody).Sub(s.OmegaBody.Add(omegaEBody).Cross(s.VelBody))
+
+	// 1-pass fixed-point update for unsteady AlphaDotHat / BetaDotHat damping derivatives.
+	if hasAero {
+		uw2 := vAirBody.X*vAirBody.X + vAirBody.Z*vAirBody.Z
+		if uw2 > 1e-6 {
+			alphaDot := (vAirBody.X*velDot.Z - vAirBody.Z*velDot.X) / uw2
+			vDot := (vAirBody.X*velDot.X + vAirBody.Y*velDot.Y + vAirBody.Z*velDot.Z) / va
+			betaDot := (velDot.Y*va - vAirBody.Y*vDot) / (va * math.Sqrt(uw2))
+			if math.Abs(alphaDot) > 1e-12 || math.Abs(betaDot) > 1e-12 {
+				a.aeroQ.AlphaDotHat = alphaDot * ref.CRef * inv2V
+				a.aeroQ.BetaDotHat = betaDot * ref.BRef * inv2V
+				_ = a.Aero.Lookup(&a.aeroQ, &a.aeroC)
+				fAero2 := math3d.Vec3{X: qS * a.aeroC.CX, Y: qS * a.aeroC.CYBody, Z: qS * a.aeroC.CZ}
+				mAeroMRC2 := math3d.Vec3{
+					X: qS * ref.BRef * a.aeroC.Cl,
+					Y: qS * ref.CRef * a.aeroC.Cm,
+					Z: qS * ref.BRef * a.aeroC.Cn,
+				}
+				mAeroCG2 := mAeroMRC2.Add(rMRCBody.Cross(fAero2))
+				fTotal = fTotal.Sub(fAero).Add(fAero2)
+				mTotal = mTotal.Sub(mAeroCG).Add(mAeroCG2)
+				a.LastNx = (fTotal.X * invM) / gRef
+				a.LastNy = (fTotal.Y * invM) / gRef
+				a.LastNz = -(fTotal.Z * invM) / gRef
+				velDot = fTotal.Scale(invM).Add(gBody).Sub(s.OmegaBody.Add(omegaEBody).Cross(s.VelBody))
+			}
+		}
+	}
 
 	// Rotational EOM: omega_dot = I^-1 * (M - omega x (I * omega))
 	iOmega := a.IBody.MulVec(s.OmegaBody)

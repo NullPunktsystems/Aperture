@@ -142,12 +142,15 @@ func ObliqueShock(m1, theta float64) (ObliqueShockResult, error) {
 		m12 := m1 * m1
 		p2p1 := 1.0 + (2.0*gamma/(gamma+1.0))*(m12-1.0)
 		m2 := math.Sqrt((1.0 + 0.5*(gamma-1.0)*m12) / (gamma*m12 - 0.5*(gamma-1.0)))
-		t2t1 := p2p1 * ((2.0 + (gamma-1.0)*m12) / ((gamma + 1.0) * m12))
+		rho2rho1 := ((gamma + 1.0) * m12) / (2.0 + (gamma-1.0)*m12)
+		t2t1 := p2p1 / rho2rho1
+		pt2pt1 := math.Pow(rho2rho1, gamma/(gamma-1.0)) * math.Pow(1.0/p2p1, 1.0/(gamma-1.0))
 		return ObliqueShockResult{
 			BetaRad:  0.5 * math.Pi,
 			M2:       m2,
 			P2OverP1: p2p1,
 			T2OverT1: t2t1,
+			Pt2Over1: pt2pt1,
 			Detached: true,
 		}, nil
 	}

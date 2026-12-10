@@ -88,3 +88,25 @@ func TestFuelBurnAndCGEnvelope(t *testing.T) {
 		t.Fatalf("unexpected CG envelope: %+v", env)
 	}
 }
+
+func TestPointMassFloorInertia(t *testing.T) {
+	mm := &MassModel{
+		MAC: 6.20, LEMACXCAD: 8.65,
+		Items: []MassItem{
+			{ID: "single_point", MassKg: 24500.0, PosCAD: math3d.Vec3{X: 10.1, Y: 0, Z: 0}, Active: true},
+		},
+	}
+	st, err := mm.Compute()
+	if err != nil {
+		t.Fatalf("expected floor inertia on single point-mass, got err: %v", err)
+	}
+	if math.Abs(st.MassKg-24500.0) > 1e-9 {
+		t.Fatalf("MassKg = %g, want 24500", st.MassKg)
+	}
+	if st.I.At(0, 0) <= 0 || st.I.At(1, 1) <= 0 || st.I.At(2, 2) <= 0 {
+		t.Fatalf("expected positive diagonal inertia, got %+v", st.I)
+	}
+	if st.IInv.At(0, 0) <= 0 || st.IInv.At(1, 1) <= 0 || st.IInv.At(2, 2) <= 0 {
+		t.Fatalf("expected invertible positive-definite IInv, got %+v", st.IInv)
+	}
+}
