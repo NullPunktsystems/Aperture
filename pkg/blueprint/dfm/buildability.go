@@ -22,11 +22,13 @@ const (
 )
 
 const (
-	structuralAttachTolM = 0.05  // 50 mm structural attachment tolerance
-	pylonVerticalTolM    = 1.80  // max underwing/overwing nacelle pylon clearance
+	structuralAttachTolM  = 0.05  // 50 mm structural attachment tolerance
+	pylonVerticalTolM     = 1.80  // max underwing/overwing nacelle pylon clearance
 	minRootThicknessRatio = 0.025 // minimum buildable airfoil t/c
-	minRootThicknessM    = 0.025 // 25 mm minimum physical root spar depth
-	maxBuildableAR       = 45.0  // extreme unbuildable aspect ratio limit
+	maxRootThicknessFloor = 0.025 // 25 mm upper cap for span-scaled minimum root spar depth
+	minRootThicknessFloor = 0.006 // 6 mm lower floor for small tactical UAVs
+	maxBuildableAR        = 45.0  // extreme unbuildable aspect ratio limit
+	maxWingSweepRad       = 85.0 * math.Pi / 180.0
 )
 
 // BuildabilityReport summarizes the physical buildability & structural feasibility gate.
@@ -145,11 +147,19 @@ func EvaluateBuildability(m *model.AircraftModel, hw *hardware.HardwareLayout) B
 			continue
 		}
 		fusValid := true
+		stationOrderErr := false
+		badSecIdx := -1
 		minX, maxX := math.Inf(1), math.Inf(-1)
-		for _, sec := range f.Sections {
+		for k, sec := range f.Sections {
 			if !isFinite(sec.StationX) || !isFinite(sec.CenterZ) || !isFinite(sec.Width) || !isFinite(sec.Height) ||
 				sec.Width < 0 || sec.Height < 0 {
 				fusValid = false
+				break
+			}
+			if k > 0 && sec.StationX < f.Sections[k-1].StationX {
+				fusValid = false
+				stationOrderErr = true
+				badSecIdx = k
 				break
 			}
 			x := f.OriginCAD.X + sec.StationX
@@ -159,6 +169,14 @@ func EvaluateBuildability(m *model.AircraftModel, hw *hardware.HardwareLayout) B
 			if x > maxX {
 				maxX = x
 			}
+		}
+		if stationOrderErr {
+			add("BUILD-GEOM-001", "GEOMETRY", SeverityBlock, fid,
+				f.Sections[badSecIdx].StationX, f.Sections[badSecIdx-1].StationX, "m",
+				fmt.Sprintf("Fuselage %s has out-of-order StationX at section %d (%.3f m < %.3f m)",
+					fid, badSecIdx, f.Sections[badSecIdx].StationX, f.Sections[badSecIdx-1].StationX),
+				"Ensure fuselage section StationX values are non-decreasing from nose to tail")
+			continue
 		}
 		if !fusValid || maxX <= minX {
 			add("BUILD-GEOM-001", "GEOMETRY", SeverityBlock, fid, 0, 1, "m",
@@ -208,11 +226,13 @@ func EvaluateBuildability(m *model.AircraftModel, hw *hardware.HardwareLayout) B
 	}
 
 	// Rule 1 & Rule 2 on every wing / tail / stabilizer / canard / winglet.
+	validWings := make([]bool, len(m.Geometry.Wings))
 	for i, w := range m.Geometry.Wings {
 		wid := componentLabel(w.ID, fmt.Sprintf("wing_%d", i))
 		if !validateWingGeometry(w, wid, add) {
 			continue
 		}
+		validWings[i] = true
 
 		// Rule 1: Structural connectivity & root-chord attachment coverage.
 		if len(m.Geometry.Fuselages) > 0 {
@@ -225,6 +245,27 @@ func EvaluateBuildability(m *model.AircraftModel, hw *hardware.HardwareLayout) B
 				add("BUILD-CONN-001", "CONNECTIVITY", SeverityBlock, wid, cov*100.0, 40.0, "%",
 					fmt.Sprintf("Insufficient structural root attachment (%s: only %.0f%% of root chord supported by fuselage)", wid, cov*100.0),
 					"Adjust wing/tail root X/Y/Z so at least 40% of the root chord embeds into the fuselage structure")
+			}
+		}
+	}
+
+	// Rule 2b: Pairwise wing overlap detection (excluding valid parent-child attachments).
+	for i := 0; i < len(m.Geometry.Wings); i++ {
+		if !validWings[i] {
+			continue
+		}
+		for j := i + 1; j < len(m.Geometry.Wings); j++ {
+			if !validWings[j] {
+				continue
+			}
+			wi, wj := m.Geometry.Wings[i], m.Geometry.Wings[j]
+			if wingsOverlap(wi, wj) {
+				widI := componentLabel(wi.ID, fmt.Sprintf("wing_%d", i))
+				widJ := componentLabel(wj.ID, fmt.Sprintf("wing_%d", j))
+				add("BUILD-GEOM-004", "GEOMETRY", SeverityBlock, widJ, 1, 0, "overlap",
+					fmt.Sprintf("Duplicate/overlapping lifting surfaces %s and %s intersect in 3D", widI, widJ),
+					"Separate overlapping wings/tails or remove duplicate lifting surfaces")
+				failingSet[widI] = struct{}{}
 			}
 		}
 	}
@@ -293,6 +334,13 @@ func EvaluateBuildability(m *model.AircraftModel, hw *hardware.HardwareLayout) B
 		totalMass += item.MassKg
 		weightedX += item.MassKg * item.CGCAD.X
 	}
+	hwMass := hardwareLayoutMassKg(hw)
+	combinedMass := totalMass + hwMass
+	if !massInvalid && (!isFinite(combinedMass) || combinedMass <= 0) {
+		add("BUILD-AERO-003", "AIRWORTHINESS", SeverityBlock, "mass_budget", combinedMass, 0.1, "kg",
+			"Aircraft has zero or non-finite total mass (no positive mass items or hardware)",
+			"Define at least one positive mass item or installed hardware item")
+	}
 	if !massInvalid && totalMass > 0 && primaryFus != nil {
 		cgX := weightedX / totalMass
 		if !isFinite(cgX) || cgX < primaryMinX-0.5 || cgX > primaryMaxX+0.5 {
@@ -327,6 +375,18 @@ func validateWingGeometry(
 				"Ensure all wing sections have positive finite chord and non-negative finite span")
 			return false
 		}
+		if sec.SweepFrac < 0 || sec.SweepFrac > 1 {
+			add("BUILD-GEOM-001", "GEOMETRY", SeverityBlock, wid, sec.SweepFrac, 1.0, "frac",
+				fmt.Sprintf("Wing/tail %s section %d has SweepFrac=%.3f outside [0, 1]", wid, idx, sec.SweepFrac),
+				"Set section SweepFrac within [0, 1] (0.0 = LE, 0.25 = c/4)")
+			return false
+		}
+		if math.Abs(sec.SweepRad) >= maxWingSweepRad {
+			add("BUILD-GEOM-001", "GEOMETRY", SeverityBlock, wid, math.Abs(sec.SweepRad)*180.0/math.Pi, 85.0, "deg",
+				fmt.Sprintf("Wing/tail %s section %d has extreme sweep %.1f deg (must be < 85 deg)", wid, idx, sec.SweepRad*180.0/math.Pi),
+				"Keep wing section sweep angle strictly below 85 degrees")
+			return false
+		}
 		if idx > 0 {
 			ds := sec.SpanY - w.Sections[idx-1].SpanY
 			if ds <= 1e-6 {
@@ -359,17 +419,7 @@ func validateWingGeometry(
 		}
 	}
 
-	// Rule 2: Root spar depth & thickness-to-chord sanity.
-	rootSec := w.Sections[0]
-	tc := wingAirfoilThicknessRatio(rootSec.Airfoil)
-	rootThickM := tc * rootSec.Chord
-	if !isFinite(tc) || tc < minRootThicknessRatio || rootThickM < minRootThicknessM {
-		add("BUILD-GEOM-002", "STRUCTURES", SeverityBlock, wid, rootThickM*1000.0, minRootThicknessM*1000.0, "mm",
-			fmt.Sprintf("Impossibly thin root spar on %s: t/c=%.3f, root thickness=%.1f mm (min %.1f mm)", wid, tc, rootThickM*1000.0, minRootThicknessM*1000.0),
-			"Increase airfoil thickness ratio (>= 2.5%) and root chord so spar depth >= 25 mm")
-	}
-
-	// Rule 2: Extreme unbuildable aspect ratio.
+	// Compute full span & area for span-scaled spar depth and aspect ratio checks.
 	semiSpan := w.Sections[len(w.Sections)-1].SpanY - w.Sections[0].SpanY
 	fullSpan := semiSpan
 	fullArea := spanArea
@@ -377,6 +427,19 @@ func validateWingGeometry(
 		fullSpan = 2.0 * semiSpan
 		fullArea = 2.0 * spanArea
 	}
+
+	// Rule 2: Root spar depth & thickness-to-chord sanity (span-scaled minimum spar depth).
+	rootSec := w.Sections[0]
+	tc := wingAirfoilThicknessRatio(rootSec.Airfoil)
+	rootThickM := tc * rootSec.Chord
+	minThickM := math.Min(maxRootThicknessFloor, math.Max(minRootThicknessFloor, 0.004*fullSpan))
+	if !isFinite(tc) || tc < minRootThicknessRatio || rootThickM < minThickM {
+		add("BUILD-GEOM-002", "STRUCTURES", SeverityBlock, wid, rootThickM*1000.0, minThickM*1000.0, "mm",
+			fmt.Sprintf("Impossibly thin root spar on %s: t/c=%.3f, root thickness=%.1f mm (min %.1f mm)", wid, tc, rootThickM*1000.0, minThickM*1000.0),
+			fmt.Sprintf("Increase airfoil thickness ratio (>= 2.5%%) and root chord so spar depth >= %.1f mm", minThickM*1000.0))
+	}
+
+	// Rule 2: Extreme unbuildable aspect ratio.
 	if fullArea > 1e-6 {
 		ar := (fullSpan * fullSpan) / fullArea
 		if !isFinite(ar) || ar > maxBuildableAR {
@@ -492,6 +555,240 @@ func pointToFuselageGap(f model.FuselageSpec, pt math3d.Vec3) float64 {
 	return math.Hypot(dx, dyz)
 }
 
+type wingStrip struct {
+	le0, le1 math3d.Vec3
+	c0, c1   float64
+	ht0, ht1 float64
+	ny, nz   float64 // unit thickness normal perpendicular to spanwise axis in YZ
+}
+
+func effectiveWingDihedrals(spec model.WingSpec) []float64 {
+	dih := make([]float64, len(spec.Sections))
+	allZero := true
+	for i, sec := range spec.Sections {
+		dih[i] = sec.Dihedral
+		if math.Abs(sec.Dihedral) >= 1e-9 {
+			allZero = false
+		}
+	}
+	role := strings.ToLower(strings.TrimSpace(spec.Role))
+	if allZero {
+		if role == "vstab" || (role == "vtail" && !spec.Symmetric) {
+			for i := range dih {
+				dih[i] = math.Pi * 0.5
+			}
+			return dih
+		}
+		if role == "vtail" && spec.Symmetric {
+			for i := range dih {
+				dih[i] = math.Pi * 0.25
+			}
+			return dih
+		}
+	}
+	if len(dih) >= 2 && math.Abs(dih[0]) < 1e-9 && math.Abs(dih[1]) >= 1e-9 {
+		dih[0] = dih[1]
+	}
+	if len(dih) == 2 && math.Abs(dih[1]) < 1e-9 && math.Abs(dih[0]) >= 1e-9 {
+		dih[1] = dih[0]
+	}
+	return dih
+}
+
+func wingStrips(w model.WingSpec) []wingStrip {
+	if len(w.Sections) < 2 {
+		return nil
+	}
+	dihedrals := effectiveWingDihedrals(w)
+	n := len(w.Sections)
+	les := make([]math3d.Vec3, n)
+	hts := make([]float64, n)
+	for i, sec := range w.Sections {
+		sinD, cosD := math.Sincos(dihedrals[i])
+		if i == 0 {
+			les[0] = math3d.Vec3{
+				X: w.OriginCAD.X,
+				Y: w.OriginCAD.Y + sec.SpanY*cosD,
+				Z: w.OriginCAD.Z + sec.SpanY*sinD,
+			}
+		} else {
+			prev := w.Sections[i-1]
+			ds := sec.SpanY - prev.SpanY
+			dxLE := ds*math.Tan(sec.SweepRad) + sec.SweepFrac*(prev.Chord-sec.Chord)
+			les[i] = math3d.Vec3{
+				X: les[i-1].X + dxLE,
+				Y: les[i-1].Y + ds*cosD,
+				Z: les[i-1].Z + ds*sinD,
+			}
+		}
+		hts[i] = 0.5 * wingAirfoilThicknessRatio(sec.Airfoil) * sec.Chord
+	}
+
+	capCount := n - 1
+	if w.Symmetric {
+		capCount *= 2
+	}
+	strips := make([]wingStrip, 0, capCount)
+	for i := 1; i < n; i++ {
+		sinD, cosD := math.Sincos(dihedrals[i])
+		st := wingStrip{
+			le0: les[i-1],
+			le1: les[i],
+			c0:  w.Sections[i-1].Chord,
+			c1:  w.Sections[i].Chord,
+			ht0: hts[i-1],
+			ht1: hts[i],
+			ny:  -sinD,
+			nz:  cosD,
+		}
+		strips = append(strips, st)
+		if w.Symmetric {
+			mLE0 := st.le0
+			mLE0.Y = -mLE0.Y
+			mLE1 := st.le1
+			mLE1.Y = -mLE1.Y
+			strips = append(strips, wingStrip{
+				le0: mLE0,
+				le1: mLE1,
+				c0:  st.c0,
+				c1:  st.c1,
+				ht0: st.ht0,
+				ht1: st.ht1,
+				ny:  sinD,
+				nz:  cosD,
+			})
+		}
+	}
+	return strips
+}
+
+func pointToWingStripGap(st wingStrip, pt math3d.Vec3) float64 {
+	dY := st.le1.Y - st.le0.Y
+	dZ := st.le1.Z - st.le0.Z
+	len2 := dY*dY + dZ*dZ
+	t := 0.0
+	if len2 > 1e-12 {
+		t = ((pt.Y-st.le0.Y)*dY + (pt.Z-st.le0.Z)*dZ) / len2
+		if t < 0 {
+			t = 0
+		} else if t > 1 {
+			t = 1
+		}
+	}
+	xLE := st.le0.X + t*(st.le1.X-st.le0.X)
+	yC := st.le0.Y + t*(st.le1.Y-st.le0.Y)
+	zC := st.le0.Z + t*(st.le1.Z-st.le0.Z)
+	chord := st.c0 + t*(st.c1-st.c0)
+	halfT := st.ht0 + t*(st.ht1-st.ht0)
+
+	var dx float64
+	if pt.X < xLE {
+		dx = xLE - pt.X
+	} else if pt.X > xLE+chord {
+		dx = pt.X - (xLE + chord)
+	}
+
+	ry := pt.Y - yC
+	rz := pt.Z - zC
+	dn := math.Abs(ry*st.ny + rz*st.nz)
+	dnExcess := math.Max(0, dn-halfT)
+	ds := math.Abs(ry*st.nz - rz*st.ny)
+	return math.Sqrt(dx*dx + dnExcess*dnExcess + ds*ds)
+}
+
+func pointToWingGap(w model.WingSpec, pt math3d.Vec3) float64 {
+	minGap := math.Inf(1)
+	for _, st := range wingStrips(w) {
+		if g := pointToWingStripGap(st, pt); g < minGap {
+			minGap = g
+		}
+	}
+	return minGap
+}
+
+func wingsOverlap(a, b model.WingSpec) bool {
+	roleA := strings.ToLower(strings.TrimSpace(a.Role))
+	roleB := strings.ToLower(strings.TrimSpace(b.Role))
+	// Exclude valid parent-child attachments (winglet/lerx) and orthogonal fin/tail intersections.
+	if roleA == "winglet" || roleB == "winglet" || roleA == "lerx" || roleB == "lerx" {
+		return false
+	}
+	if (roleA == "vstab") != (roleB == "vstab") {
+		return false
+	}
+
+	bbA, bbB := wingBBox(a), wingBBox(b)
+	if bbA.Max.X < bbB.Min.X || bbB.Max.X < bbA.Min.X ||
+		bbA.Max.Y < bbB.Min.Y || bbB.Max.Y < bbA.Min.Y ||
+		bbA.Max.Z < bbB.Min.Z || bbB.Max.Z < bbA.Min.Z {
+		return false
+	}
+
+	stripsA := wingStrips(a)
+	stripsB := wingStrips(b)
+	for _, sa := range stripsA {
+		for _, sb := range stripsB {
+			if wingStripsOverlap(sa, sb) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func wingStripsOverlap(a, b wingStrip) bool {
+	// Require approximately co-planar / parallel strip orientation (|nA . nB| > 0.7).
+	if math.Abs(a.ny*b.ny+a.nz*b.nz) < 0.7 {
+		return false
+	}
+	// Project along the dominant spanwise axis (Y for horizontal/dihedral wings, Z for vertical fins).
+	useZ := math.Abs(a.le1.Z-a.le0.Z) > math.Abs(a.le1.Y-a.le0.Y)
+	var a0, a1, b0, b1 float64
+	if useZ {
+		a0, a1 = a.le0.Z, a.le1.Z
+		b0, b1 = b.le0.Z, b.le1.Z
+	} else {
+		a0, a1 = a.le0.Y, a.le1.Y
+		b0, b1 = b.le0.Y, b.le1.Y
+	}
+	aMin, aMax := math.Min(a0, a1), math.Max(a0, a1)
+	bMin, bMax := math.Min(b0, b1), math.Max(b0, b1)
+	spanOverlap := math.Min(aMax, bMax) - math.Max(aMin, bMin)
+	minSpan := math.Min(aMax-aMin, bMax-bMin)
+	if spanOverlap <= 0.05 || (minSpan > 1e-6 && spanOverlap < 0.10*minSpan) {
+		return false
+	}
+
+	midS := 0.5 * (math.Max(aMin, bMin) + math.Min(aMax, bMax))
+	ta := 0.0
+	if math.Abs(a1-a0) > 1e-9 {
+		ta = math.Max(0, math.Min(1, (midS-a0)/(a1-a0)))
+	}
+	tb := 0.0
+	if math.Abs(b1-b0) > 1e-9 {
+		tb = math.Max(0, math.Min(1, (midS-b0)/(b1-b0)))
+	}
+
+	axLE := a.le0.X + ta*(a.le1.X-a.le0.X)
+	ac := a.c0 + ta*(a.c1-a.c0)
+	bxLE := b.le0.X + tb*(b.le1.X-b.le0.X)
+	bc := b.c0 + tb*(b.c1-b.c0)
+	chordOverlap := math.Min(axLE+ac, bxLE+bc) - math.Max(axLE, bxLE)
+	minChord := math.Min(ac, bc)
+	if chordOverlap <= 0.02 || (minChord > 1e-6 && chordOverlap < 0.10*minChord) {
+		return false
+	}
+
+	ay := a.le0.Y + ta*(a.le1.Y-a.le0.Y)
+	az := a.le0.Z + ta*(a.le1.Z-a.le0.Z)
+	by := b.le0.Y + tb*(b.le1.Y-b.le0.Y)
+	bz := b.le0.Z + tb*(b.le1.Z-b.le0.Z)
+	aHT := a.ht0 + ta*(a.ht1-a.ht0)
+	bHT := b.ht0 + tb*(b.ht1-b.ht0)
+	normDist := math.Abs((by-ay)*a.ny + (bz-az)*a.nz)
+	return normDist <= aHT+bHT+0.01
+}
+
 func wingBBox(w model.WingSpec) math3d.BBox3 {
 	minV := math3d.Vec3{X: math.Inf(1), Y: math.Inf(1), Z: math.Inf(1)}
 	maxV := math3d.Vec3{X: math.Inf(-1), Y: math.Inf(-1), Z: math.Inf(-1)}
@@ -516,35 +813,17 @@ func wingBBox(w model.WingSpec) math3d.BBox3 {
 		}
 	}
 
-	isVStab := strings.EqualFold(w.Role, "vstab")
-	xLE := w.OriginCAD.X
-	yLE := w.OriginCAD.Y + w.Sections[0].SpanY
-	zLE := w.OriginCAD.Z
-	for i, sec := range w.Sections {
-		if i > 0 {
-			prev := w.Sections[i-1]
-			ds := sec.SpanY - prev.SpanY
-			sf := sec.SweepFrac
-			xLE += ds*math.Tan(sec.SweepRad) + sf*(prev.Chord-sec.Chord)
-			if isVStab {
-				zLE += ds
-			} else {
-				yLE += ds * math.Cos(sec.Dihedral)
-				zLE += ds * math.Sin(sec.Dihedral)
-			}
-		}
-		halfT := 0.5 * wingAirfoilThicknessRatio(sec.Airfoil) * sec.Chord
-		if isVStab {
-			expand(xLE, w.OriginCAD.Y-halfT, zLE)
-			expand(xLE+sec.Chord, w.OriginCAD.Y+halfT, zLE)
-		} else {
-			expand(xLE, yLE, zLE-halfT)
-			expand(xLE+sec.Chord, yLE, zLE+halfT)
-			if w.Symmetric {
-				expand(xLE, -yLE, zLE-halfT)
-				expand(xLE+sec.Chord, -yLE, zLE+halfT)
-			}
-		}
+	for _, st := range wingStrips(w) {
+		dy0, dz0 := st.ht0*st.ny, st.ht0*st.nz
+		dy1, dz1 := st.ht1*st.ny, st.ht1*st.nz
+		expand(st.le0.X, st.le0.Y-dy0, st.le0.Z-dz0)
+		expand(st.le0.X+st.c0, st.le0.Y+dy0, st.le0.Z+dz0)
+		expand(st.le0.X, st.le0.Y+dy0, st.le0.Z+dz0)
+		expand(st.le0.X+st.c0, st.le0.Y-dy0, st.le0.Z-dz0)
+		expand(st.le1.X, st.le1.Y-dy1, st.le1.Z-dz1)
+		expand(st.le1.X+st.c1, st.le1.Y+dy1, st.le1.Z+dz1)
+		expand(st.le1.X, st.le1.Y+dy1, st.le1.Z+dz1)
+		expand(st.le1.X+st.c1, st.le1.Y-dy1, st.le1.Z-dz1)
 	}
 	return math3d.BBox3{Min: minV, Max: maxV}
 }
@@ -572,14 +851,14 @@ func pointToBBoxGap(bb math3d.BBox3, pt math3d.Vec3) float64 {
 func wingAttachmentMetrics(w model.WingSpec, selfIdx int, fuselages []model.FuselageSpec, wings []model.WingSpec) (minGap float64, coverage float64) {
 	root := w.Sections[0]
 	halfT := 0.5 * wingAirfoilThicknessRatio(root.Airfoil) * root.Chord
-	isVStab := strings.EqualFold(w.Role, "vstab")
 	role := strings.ToLower(strings.TrimSpace(w.Role))
-	allowWingParent := role == "winglet" || role == "lerx" || role == "hstab" || role == "vstab"
+	allowWingParent := role == "winglet" || role == "lerx" || role == "hstab" || role == "vstab" || role == "vtail"
 
-	rootY := w.OriginCAD.Y + root.SpanY
-	if isVStab {
-		rootY = w.OriginCAD.Y
-	}
+	dihedrals := effectiveWingDihedrals(w)
+	sinD, cosD := math.Sincos(dihedrals[0])
+	rootY := w.OriginCAD.Y + root.SpanY*cosD
+	rootZ := w.OriginCAD.Z + root.SpanY*sinD
+	ny, nz := -sinD, cosD
 
 	const nStations = 9
 	minGap = math.Inf(1)
@@ -587,14 +866,10 @@ func wingAttachmentMetrics(w model.WingSpec, selfIdx int, fuselages []model.Fuse
 	for s := 0; s < nStations; s++ {
 		u := float64(s) / float64(nStations-1)
 		x := w.OriginCAD.X + u*root.Chord
-		var pts [3]math3d.Vec3
-		pts[0] = math3d.Vec3{X: x, Y: rootY, Z: w.OriginCAD.Z}
-		if isVStab {
-			pts[1] = math3d.Vec3{X: x, Y: rootY - halfT, Z: w.OriginCAD.Z}
-			pts[2] = math3d.Vec3{X: x, Y: rootY + halfT, Z: w.OriginCAD.Z}
-		} else {
-			pts[1] = math3d.Vec3{X: x, Y: rootY, Z: w.OriginCAD.Z - halfT}
-			pts[2] = math3d.Vec3{X: x, Y: rootY, Z: w.OriginCAD.Z + halfT}
+		pts := [3]math3d.Vec3{
+			{X: x, Y: rootY, Z: rootZ},
+			{X: x, Y: rootY - halfT*ny, Z: rootZ - halfT*nz},
+			{X: x, Y: rootY + halfT*ny, Z: rootZ + halfT*nz},
 		}
 
 		stationGap := math.Inf(1)
@@ -623,9 +898,8 @@ func wingAttachmentMetrics(w model.WingSpec, selfIdx int, fuselages []model.Fuse
 				if j == selfIdx || len(other.Sections) < 2 {
 					continue
 				}
-				bb := wingBBox(other)
 				for _, pt := range pts {
-					if g := pointToBBoxGap(bb, pt); g < stationGap {
+					if g := pointToWingGap(other, pt); g < stationGap {
 						stationGap = g
 					}
 				}
@@ -667,7 +941,7 @@ func secondaryFuselageAttachment(f model.FuselageSpec, primary model.FuselageSpe
 				if len(w.Sections) < 2 {
 					continue
 				}
-				if g := pointToBBoxGap(wingBBox(w), pt); g < stationGap {
+				if g := pointToWingGap(w, pt); g < stationGap {
 					stationGap = g
 				}
 			}
@@ -747,8 +1021,22 @@ func wingAirfoilThicknessRatio(af model.AirfoilSpec) float64 {
 	if af.ThickMax > 0 {
 		return af.ThickMax
 	}
+	afType := strings.ToLower(strings.TrimSpace(af.Type))
 	code := strings.TrimSpace(af.Code)
-	if len(code) >= 2 {
+	codeLower := strings.ToLower(code)
+	recognized := false
+	switch afType {
+	case "naca4", "naca5", "naca6", "sc2", "biconvex", "diamond":
+		recognized = true
+	case "":
+		for _, prefix := range []string{"naca", "sc(2)", "sc2", "biconvex", "diamond"} {
+			if strings.HasPrefix(codeLower, prefix) {
+				recognized = true
+				break
+			}
+		}
+	}
+	if recognized && len(code) >= 2 {
 		tail := code[len(code)-2:]
 		if n, err := strconv.Atoi(tail); err == nil && n > 0 && n <= 40 {
 			return float64(n) / 100.0
@@ -757,14 +1045,22 @@ func wingAirfoilThicknessRatio(af model.AirfoilSpec) float64 {
 	return 0.12
 }
 
+func normalizeTagToken(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.ReplaceAll(s, "-", "_")
+	s = strings.ReplaceAll(s, " ", "_")
+	return s
+}
+
 func hasAnyTag(meta model.AircraftMetadata, needles ...string) bool {
-	cls := strings.ToLower(strings.TrimSpace(meta.Classification))
+	cls := normalizeTagToken(meta.Classification)
 	for _, needle := range needles {
-		if strings.Contains(cls, needle) {
+		n := normalizeTagToken(needle)
+		if strings.Contains(cls, n) {
 			return true
 		}
 		for _, tag := range meta.Tags {
-			if strings.EqualFold(strings.TrimSpace(tag), needle) {
+			if normalizeTagToken(tag) == n {
 				return true
 			}
 		}
@@ -777,6 +1073,29 @@ func componentLabel(id, fallback string) string {
 		return s
 	}
 	return fallback
+}
+
+func hardwareLayoutMassKg(hw *hardware.HardwareLayout) float64 {
+	if hw == nil {
+		return 0
+	}
+	fuelFrac := hw.FuelFraction
+	if !isFinite(fuelFrac) || fuelFrac < 0 {
+		fuelFrac = 0
+	} else if fuelFrac > 1 {
+		fuelFrac = 1
+	}
+	var total float64
+	for _, it := range hw.Items {
+		mult := float64(it.InstanceCount())
+		if isFinite(it.DryMassKg) && it.DryMassKg > 0 {
+			total += it.DryMassKg * mult
+		}
+		if isFinite(it.FuelCapacityKg) && it.FuelCapacityKg > 0 {
+			total += it.FuelCapacityKg * fuelFrac * mult
+		}
+	}
+	return total
 }
 
 func vec3Finite(v math3d.Vec3) bool {
