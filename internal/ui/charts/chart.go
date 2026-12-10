@@ -20,10 +20,16 @@ import (
 	"github.com/cinderflaer/aperture/pkg/plot"
 )
 
-// Layout renders spec into the available Gio constraints using GPU vector paths,
-// with numeric X/Y tick labels, axis titles with units, subtle plot border,
-// series legend, and strict clip.Rect around curves and points.
+// Layout renders spec into the available Gio constraints without interactive state.
+// Use LayoutInteractive with a retained *State for hover crosshairs, tooltips, and click-to-pin.
 func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dimensions {
+	return LayoutInteractive(gtx, th, nil, spec)
+}
+
+// LayoutInteractive renders spec into the available Gio constraints using GPU vector paths,
+// with numeric X/Y tick labels, axis titles with units, subtle plot border, series legend,
+// strict clip.Rect around curves/points, and hover/click-to-pin inspection when state != nil.
+func LayoutInteractive(gtx layout.Context, th *theme.Theme, state *State, spec plot.PlotSpec) layout.Dimensions {
 	sz := gtx.Constraints.Max
 	if sz.X < 60 || sz.Y < 70 {
 		return layout.Dimensions{Size: sz}
@@ -148,17 +154,32 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 		if !s.Points && n >= 2 {
 			var p clip.Path
 			p.Begin(gtx.Ops)
+			started := false
+			hasSeg := false
 			for i := 0; i < n; i++ {
+				if !isFinite(s.X[i]) || !isFinite(s.Y[i]) {
+					started = false
+					continue
+				}
 				pt := f32.Pt(float32(lay.MapX(s.X[i], spec.XAxis)), float32(mapY(s.Y[i])))
-				if i == 0 {
+				if !started {
 					p.MoveTo(pt)
+					started = true
 				} else {
 					p.LineTo(pt)
+					hasSeg = true
 				}
 			}
-			paint.FillShape(gtx.Ops, col, clip.Stroke{Path: p.End(), Width: 1.8}.Op())
+			if hasSeg {
+				paint.FillShape(gtx.Ops, col, clip.Stroke{Path: p.End(), Width: 1.8}.Op())
+			} else {
+				_ = p.End()
+			}
 		} else {
 			for i := 0; i < n; i++ {
+				if !isFinite(s.X[i]) || !isFinite(s.Y[i]) {
+					continue
+				}
 				cx := int(lay.MapX(s.X[i], spec.XAxis))
 				cy := int(mapY(s.Y[i]))
 				if spec.Kind == plot.KindSPlane {
@@ -307,6 +328,14 @@ func Layout(gtx layout.Context, th *theme.Theme, spec plot.PlotSpec) layout.Dime
 			drawTextAt(gtx, th, it.name, xStart+13, legY, unit.Sp(9), th.Pal.TextPrimary)
 			curX = xStart - 10
 		}
+	}
+
+	// Interactive hover crosshair, snapped markers, click-to-pin reticle, and tooltip card
+	if state != nil {
+		hoverSnap, pinSnap, hovering, pinned := processChartPointerEvents(
+			gtx, state, spec, lay, headerH, plotBox, palette,
+		)
+		drawInteractiveOverlay(gtx, th, spec, plotBox, hoverSnap, pinSnap, hovering, pinned)
 	}
 
 	return layout.Dimensions{Size: sz}

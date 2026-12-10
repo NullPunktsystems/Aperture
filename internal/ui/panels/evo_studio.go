@@ -41,6 +41,7 @@ type EvoStudioPanel struct {
 	cachedSimpW   int
 	cachedSimpOp  paint.ImageOp
 	baselineSimp  *topology.SIMPResult
+	chartConv     charts.State
 }
 
 func (p *EvoStudioPanel) ID() dock.PanelID { return "evo_studio" }
@@ -330,7 +331,7 @@ func (p *EvoStudioPanel) layoutConvergenceChart(gtx layout.Context, th *theme.Th
 		scores = append(scores, ev.BestScore)
 		base = append(base, ev.BaselineScore)
 	}
-	return charts.Layout(gtx, th, plot.PlotSpec{
+	return charts.LayoutInteractive(gtx, th, &p.chartConv, plot.PlotSpec{
 		Kind:  plot.KindLine,
 		Title: fmt.Sprintf("Convergence: %s (%s)", res.Part, res.BackendUsed),
 		XAxis: plot.AxisSpec{Label: "Gen"},

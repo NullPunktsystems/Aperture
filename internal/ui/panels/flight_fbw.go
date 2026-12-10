@@ -339,8 +339,9 @@ type TelemetryStripPanel struct {
 	btnRoll    widget.Clickable
 	btnChNz    widget.Clickable
 	btnChAlpha widget.Clickable
-	btnChMach  widget.Clickable
-	channel    int // 0=Nz, 1=Alpha, 2=Mach
+	btnChMach   widget.Clickable
+	channel     int // 0=Nz, 1=Alpha, 2=Mach
+	chartStates [3]charts.State
 }
 
 func (p *TelemetryStripPanel) ID() dock.PanelID { return "flight_telemetry" }
@@ -449,7 +450,11 @@ func (p *TelemetryStripPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 			if len(hist) == 1 {
 				sampleWord = "sample"
 			}
-			return charts.Layout(gtx, th, plot.PlotSpec{
+			chIdx := p.channel
+			if chIdx < 0 || chIdx >= len(p.chartStates) {
+				chIdx = 0
+			}
+			return charts.LayoutInteractive(gtx, th, &p.chartStates[chIdx], plot.PlotSpec{
 				Kind:   plot.KindLine,
 				Title:  fmt.Sprintf("Live 6-DOF RK4 %s (%s, %d %s)", sName, p.ctrl.LiveFlight.ActiveManeuver, len(hist), sampleWord),
 				XAxis:  plot.AxisSpec{Label: "Time", Unit: "s"},
@@ -462,7 +467,10 @@ func (p *TelemetryStripPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 
 // SPlanePanel renders live MIL-STD-1797A linearized eigenvalues from pkg/flight/bridge TrimAndAudit
 // with a flat hairline header and dense eigenmode table.
-type SPlanePanel struct{ ctrl *app.Controller }
+type SPlanePanel struct {
+	ctrl       *app.Controller
+	chartState charts.State
+}
 
 func (p *SPlanePanel) ID() dock.PanelID { return "flight_splane" }
 func (p *SPlanePanel) Title() string    { return "s-Plane Eigenmodes (Live)" }
@@ -511,7 +519,7 @@ func (p *SPlanePanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensi
 				})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return charts.Layout(gtx, th, plot.PlotSpec{
+			return charts.LayoutInteractive(gtx, th, &p.chartState, plot.PlotSpec{
 				Kind:  plot.KindSPlane,
 				Title: fmt.Sprintf("Linearized 12-State s-Plane Eigenmodes (Level %d)", hq.OverallLevel),
 				XAxis: plot.AxisSpec{Label: "Real (sigma)", Unit: "1/s"},
