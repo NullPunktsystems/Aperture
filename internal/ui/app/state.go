@@ -792,6 +792,7 @@ func (c *Controller) AddWingPrimitive(role, name string, span, cRoot, cTip, swee
 	}
 	if err := c.CommitEditInteractive(cmd); err == nil {
 		m := c.Store.Snapshot()
+		c.SelectedHardwareID = ""
 		c.SelectedComp = uint32(len(m.Geometry.Fuselages) + len(m.Geometry.Wings))
 		c.RebuildScene()
 		c.LogConsole("CAD", "Added %s (%s)", newWing.Name, role)
@@ -829,10 +830,102 @@ func (c *Controller) AddFuselagePrimitive() {
 	}
 	if err := c.CommitEditInteractive(cmd); err == nil {
 		m := c.Store.Snapshot()
+		c.SelectedHardwareID = ""
 		c.SelectedComp = uint32(len(m.Geometry.Fuselages))
 		c.RebuildScene()
 		c.LogConsole("CAD", "Added %s", newFus.Name)
 	}
+}
+
+// DeleteSelectedComponent removes the currently selected fuselage or wing via an
+// undoable FuncCommand (supporting Ctrl+Z), clears SelectedComp, and rebuilds the scene.
+func (c *Controller) DeleteSelectedComponent() bool {
+	sel := int(c.SelectedComp)
+	if sel <= 0 {
+		return false
+	}
+	cur := c.Store.Snapshot()
+	nFus := len(cur.Geometry.Fuselages)
+	if sel <= nFus {
+		fIdx := sel - 1
+		removed := cur.Geometry.Fuselages[fIdx]
+		removed.Sections = append([]model.FuselageSection(nil), removed.Sections...)
+		cmd := &model.FuncCommand{
+			CmdID: fmt.Sprintf("del-fus-%s-%d", removed.ID, fIdx),
+			Desc:  "Delete " + removed.Name,
+			Paths: []string{"geometry.fuselages"},
+			DoFn: func(m *model.AircraftModel) error {
+				if fIdx >= 0 && fIdx < len(m.Geometry.Fuselages) {
+					m.Geometry.Fuselages = append(m.Geometry.Fuselages[:fIdx], m.Geometry.Fuselages[fIdx+1:]...)
+				}
+				return nil
+			},
+			UndoFn: func(m *model.AircraftModel) error {
+				restored := removed
+				restored.Sections = append([]model.FuselageSection(nil), removed.Sections...)
+				idx := fIdx
+				if idx < 0 {
+					idx = 0
+				}
+				if idx > len(m.Geometry.Fuselages) {
+					idx = len(m.Geometry.Fuselages)
+				}
+				m.Geometry.Fuselages = append(m.Geometry.Fuselages, model.FuselageSpec{})
+				copy(m.Geometry.Fuselages[idx+1:], m.Geometry.Fuselages[idx:])
+				m.Geometry.Fuselages[idx] = restored
+				return nil
+			},
+		}
+		if err := c.CommitEditInteractive(cmd); err == nil {
+			c.SelectedComp = 0
+			c.ActiveGizmoAxis = -1
+			c.RebuildScene()
+			c.LogConsole("CAD", "Deleted %s", removed.Name)
+			return true
+		}
+		return false
+	}
+
+	wIdx := sel - nFus - 1
+	if wIdx < 0 || wIdx >= len(cur.Geometry.Wings) {
+		return false
+	}
+	removed := cur.Geometry.Wings[wIdx]
+	removed.Sections = append([]model.WingSection(nil), removed.Sections...)
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("del-wing-%s-%d", removed.ID, wIdx),
+		Desc:  "Delete " + removed.Name,
+		Paths: []string{"geometry.wings"},
+		DoFn: func(m *model.AircraftModel) error {
+			if wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
+				m.Geometry.Wings = append(m.Geometry.Wings[:wIdx], m.Geometry.Wings[wIdx+1:]...)
+			}
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			restored := removed
+			restored.Sections = append([]model.WingSection(nil), removed.Sections...)
+			idx := wIdx
+			if idx < 0 {
+				idx = 0
+			}
+			if idx > len(m.Geometry.Wings) {
+				idx = len(m.Geometry.Wings)
+			}
+			m.Geometry.Wings = append(m.Geometry.Wings, model.WingSpec{})
+			copy(m.Geometry.Wings[idx+1:], m.Geometry.Wings[idx:])
+			m.Geometry.Wings[idx] = restored
+			return nil
+		},
+	}
+	if err := c.CommitEditInteractive(cmd); err == nil {
+		c.SelectedComp = 0
+		c.ActiveGizmoAxis = -1
+		c.RebuildScene()
+		c.LogConsole("CAD", "Deleted %s", removed.Name)
+		return true
+	}
+	return false
 }
 
 func defaultDemoAircraft() *model.AircraftModel {

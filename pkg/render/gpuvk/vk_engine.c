@@ -1441,3 +1441,95 @@ int vk_engine_pick(VkEngine *eng, const VkFrameParams *p, int x, int y, uint32_t
     *outPickID = *(const uint32_t *)eng->pickReadbackBuf.mapped;
     return 0;
 }
+
+int vk_engine_pick_rect(VkEngine *eng, const VkFrameParams *p, int x0, int y0, int rw, int rh, uint32_t *outPickIDs) {
+    if (!eng || !p || !outPickIDs) return -1;
+    if (rw <= 0 || rh <= 0) return 0;
+    if (x0 < 0 || y0 < 0 || x0 + rw > p->width || y0 + rh > p->height) return -1;
+    if (ensure_targets(eng, p->width, p->height) != 0) return -1;
+
+    vkResetFences(eng->device, 1, &eng->fence);
+    vkResetCommandBuffer(eng->cmdBuf, 0);
+
+    VkCommandBufferBeginInfo bi = {0};
+    bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if (vkBeginCommandBuffer(eng->cmdBuf, &bi) != VK_SUCCESS) return -1;
+
+    VkClearValue clears[2] = {0};
+    clears[0].color.uint32[0] = 0;
+    clears[1].depthStencil.depth = 1.0f;
+
+    VkRenderPassBeginInfo rpbi = {0};
+    rpbi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    rpbi.renderPass = eng->pickRenderPass;
+    rpbi.framebuffer = eng->pickFB;
+    rpbi.renderArea.extent.width = (uint32_t)eng->width;
+    rpbi.renderArea.extent.height = (uint32_t)eng->height;
+    rpbi.clearValueCount = 2;
+    rpbi.pClearValues = clears;
+
+    vkCmdBeginRenderPass(eng->cmdBuf, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
+
+    VkViewport vp = {0.0f, 0.0f, (float)eng->width, (float)eng->height, 0.0f, 1.0f};
+    VkRect2D   sc = {{0, 0}, {(uint32_t)eng->width, (uint32_t)eng->height}};
+    vkCmdSetViewport(eng->cmdBuf, 0, 1, &vp);
+    vkCmdSetScissor(eng->cmdBuf, 0, 1, &sc);
+
+    MeshPushConst mpc = {0};
+    memcpy(mpc.mvp, p->mvp, sizeof(mpc.mvp));
+    memcpy(mpc.slicePlane, p->slicePlane, sizeof(mpc.slicePlane));
+    mpc.flags[0] = p->sliceEnabled;
+
+    VkDeviceSize zeroOff = 0;
+    vkCmdBindPipeline(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipePick);
+    vkCmdPushConstants(eng->cmdBuf, eng->meshLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(mpc), &mpc);
+
+    if (eng->vbOpaque.count > 0) {
+        vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbOpaque.buf, &zeroOff);
+        vkCmdDraw(eng->cmdBuf, eng->vbOpaque.count, 1, 0, 0);
+    }
+    if (eng->vbTranslucent.count > 0) {
+        vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbTranslucent.buf, &zeroOff);
+        vkCmdDraw(eng->cmdBuf, eng->vbTranslucent.count, 1, 0, 0);
+    }
+
+    if (eng->vbGizmoPick.count > 0) {
+        VkClearAttachment ca = {0};
+        ca.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+        ca.clearValue.depthStencil.depth = 1.0f;
+        VkClearRect cr = {{{0, 0}, {(uint32_t)eng->width, (uint32_t)eng->height}}, 0, 1};
+        vkCmdClearAttachments(eng->cmdBuf, 1, &ca, 1, &cr);
+
+        MeshPushConst gpc = mpc;
+        gpc.flags[0] = 0;
+        vkCmdPushConstants(eng->cmdBuf, eng->meshLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(gpc), &gpc);
+        vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbGizmoPick.buf, &zeroOff);
+        vkCmdDraw(eng->cmdBuf, eng->vbGizmoPick.count, 1, 0, 0);
+    }
+
+    vkCmdEndRenderPass(eng->cmdBuf);
+
+    VkBufferImageCopy region = {0};
+    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    region.imageSubresource.layerCount = 1;
+    region.imageOffset.x = x0;
+    region.imageOffset.y = y0;
+    region.imageExtent.width = (uint32_t)rw;
+    region.imageExtent.height = (uint32_t)rh;
+    region.imageExtent.depth = 1;
+    vkCmdCopyImageToBuffer(eng->cmdBuf, eng->pickImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        eng->readbackBuf.buf, 1, &region);
+
+    if (vkEndCommandBuffer(eng->cmdBuf) != VK_SUCCESS) return -1;
+
+    VkSubmitInfo si = {0};
+    si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    si.commandBufferCount = 1;
+    si.pCommandBuffers = &eng->cmdBuf;
+    if (vkQueueSubmit(eng->queue, 1, &si, eng->fence) != VK_SUCCESS) return -1;
+    if (vkWaitForFences(eng->device, 1, &eng->fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return -1;
+
+    memcpy(outPickIDs, eng->readbackBuf.mapped, (size_t)rw * (size_t)rh * sizeof(uint32_t));
+    return 0;
+}

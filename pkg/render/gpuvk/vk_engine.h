@@ -82,6 +82,9 @@ int vk_engine_render(VkEngine *eng, const VkFrameParams *params, uint8_t *dstRGB
 // Lazy hardware R32_UINT pick pass + single-pixel readback at (x, y)
 int vk_engine_pick(VkEngine *eng, const VkFrameParams *params, int x, int y, uint32_t *outPickID);
 
+// Single-pass hardware R32_UINT pick pass + sub-rectangle readback (size >= rw*rh uint32_t)
+int vk_engine_pick_rect(VkEngine *eng, const VkFrameParams *params, int x0, int y0, int rw, int rh, uint32_t *outPickIDs);
+
 #ifdef __cplusplus
 }
 #endif

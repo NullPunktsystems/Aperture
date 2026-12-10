@@ -4,6 +4,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"math"
 	"strings"
 	"testing"
 
@@ -220,6 +221,50 @@ func TestVulkanInitAndShadingModes(t *testing.T) {
 		t.Fatalf("PickAt did not hit any aircraft component near viewport center")
 	}
 	t.Logf("Hardware R32_UINT PickAt hit component ID=%d", hitComp)
+}
+
+func TestVulkanZeroNormalGuardAndSleekSelectedGizmo(t *testing.T) {
+	r, err := gpuvk.New()
+	if errors.Is(err, gpuvk.ErrUnavailable) {
+		t.Skipf("Vulkan unavailable in this environment: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("gpuvk.New failed: %v", err)
+	}
+	defer r.Close()
+
+	sc, cam := testAircraftScene()
+	// Inject zero and NaN normals to verify mesh.frag + resolveN guard prevents pitch-black NaN collapse
+	nan32 := float32(math.NaN())
+	for i := 0; i < len(sc.Primary.Normals); i += 3 {
+		if (i/3)%2 == 0 {
+			sc.Primary.Normals[i], sc.Primary.Normals[i+1], sc.Primary.Normals[i+2] = 0, 0, 0
+		} else {
+			sc.Primary.Normals[i], sc.Primary.Normals[i+1], sc.Primary.Normals[i+2] = nan32, nan32, nan32
+		}
+	}
+	sc.SelectedComp = 2
+	sc.Gizmo = &scene.GizmoState{
+		Visible:    true,
+		Origin:     math3d.Vec3{X: 5.5, Y: 0, Z: 0},
+		ActiveAxis: -1,
+	}
+
+	img, err := r.Render(nil, sc, swrast.Options{
+		Width:       640,
+		Height:      360,
+		Camera:      cam,
+		Shading:     swrast.ShadingMatte,
+		ShowMarkers: true,
+		ShowTriad:   true,
+		DarkTheme:   true,
+	}, 777)
+	if err != nil {
+		t.Fatalf("Render with zero/NaN normals + selected gizmo failed: %v", err)
+	}
+	if hits := countDistinctNonBgPixels(img); hits < 500 {
+		t.Fatalf("expected lit aircraft pixels with zero/NaN normal guard, got %d", hits)
+	}
 }
 
 func BenchmarkVulkanRender1280x720(b *testing.B) {

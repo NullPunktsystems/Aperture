@@ -99,7 +99,7 @@ func (c *State) Orbit(dYaw, dPitch float64) {
 	}
 }
 
-// Pan translates Target in the camera image plane.
+// Pan translates Target in the camera image plane using normalized viewport deltas.
 func (c *State) Pan(dxNorm, dyNorm float64) {
 	right, up, _ := c.Basis()
 	scale := c.Distance * 0.8
@@ -109,24 +109,51 @@ func (c *State) Pan(dxNorm, dyNorm float64) {
 	c.Target = c.Target.Add(right.Scale(-dxNorm * scale)).Add(up.Scale(dyNorm * scale))
 }
 
+// PanWorld translates Target in the camera image plane by exact world-meter deltas
+// (1:1 cursor-locked CAD pan).
+func (c *State) PanWorld(dxWorld, dyWorld float64) {
+	right, up, _ := c.Basis()
+	c.Target = c.Target.Add(right.Scale(-dxWorld)).Add(up.Scale(dyWorld))
+}
+
+// WorldPerPixel returns the exact world-meters per viewport pixel at depth dist
+// (using c.Distance when dist <= 0) for perspective or orthographic projection.
+func (c State) WorldPerPixel(viewH int, dist float64) float64 {
+	if viewH < 1 {
+		viewH = 1
+	}
+	if c.Proj == Orthographic {
+		return (2.0 * c.OrthoHalfH) / float64(viewH)
+	}
+	if dist <= 0 {
+		dist = c.Distance
+	}
+	fovDeg := c.FOVDeg
+	if fovDeg <= 1.0 {
+		fovDeg = 38.0
+	}
+	fovRad := fovDeg * math.Pi / 180.0
+	return (2.0 * dist * math.Tan(fovRad*0.5)) / float64(viewH)
+}
+
 // Zoom scales distance / ortho half-height multiplicatively (factor < 1 zooms in).
 func (c *State) Zoom(factor float64) {
 	if factor <= 0 {
 		return
 	}
 	c.Distance *= factor
-	if c.Distance < 0.2 {
-		c.Distance = 0.2
+	if c.Distance < 1.5 {
+		c.Distance = 1.5
 	}
-	if c.Distance > 2000.0 {
-		c.Distance = 2000.0
+	if c.Distance > 250.0 {
+		c.Distance = 250.0
 	}
 	c.OrthoHalfH *= factor
-	if c.OrthoHalfH < 0.05 {
-		c.OrthoHalfH = 0.05
+	if c.OrthoHalfH < 0.4 {
+		c.OrthoHalfH = 0.4
 	}
-	if c.OrthoHalfH > 1000.0 {
-		c.OrthoHalfH = 1000.0
+	if c.OrthoHalfH > 150.0 {
+		c.OrthoHalfH = 150.0
 	}
 }
 

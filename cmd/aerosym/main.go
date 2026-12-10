@@ -454,6 +454,16 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			if err := ctrl.Redo(); err == nil {
 				ctrl.LogConsole("EDIT", "Redo applied")
 			}
+		case "delete_selected":
+			if ctrl.SelectedHardwareID != "" {
+				id := ctrl.SelectedHardwareID
+				if ctrl.RemoveHardware(id) {
+					ctrl.SelectedHardwareID = ""
+					ctrl.LogConsole("EDIT", "Deleted hardware %s", id)
+				}
+			} else if ctrl.SelectedComp > 0 {
+				ctrl.DeleteSelectedComponent()
+			}
 		case "auto_repair_dfm":
 			if err := ctrl.AutoRepairDFM(); err != nil {
 				ctrl.LogConsole("DFM", "Auto-Repair error: %v", err)
@@ -642,6 +652,11 @@ func run(w *gioapp.Window, opts launchOpts) error {
 					key.Filter{Name: "Y", Required: key.ModShortcut},
 					key.Filter{Name: "N", Required: key.ModShortcut},
 					key.Filter{Name: "E", Required: key.ModShortcut},
+					key.Filter{Name: key.NameDeleteForward},
+					key.Filter{Name: key.NameDeleteBackward},
+					key.Filter{Name: "F"},
+					key.Filter{Name: "X"},
+					key.Filter{Name: "W"},
 					key.Filter{Name: key.NameF5},
 					key.Filter{Name: key.NameEscape},
 				)
@@ -668,11 +683,40 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						dispatchCommand("new_blank")
 					case "E":
 						dispatchCommand("export_tdp")
+					case key.NameDeleteForward, key.NameDeleteBackward:
+						dispatchCommand("delete_selected")
+					case "F":
+						if ke.Modifiers == 0 {
+							dispatchCommand("cam_fit")
+						}
+					case "X":
+						if ke.Modifiers == 0 {
+							if ctrl.Shading == swrast.ShadingXRay {
+								dispatchCommand("shade_solid")
+							} else {
+								dispatchCommand("shade_xray")
+							}
+						}
+					case "W":
+						if ke.Modifiers == 0 {
+							if ctrl.Shading == swrast.ShadingWireframeHLR {
+								dispatchCommand("shade_solid")
+							} else {
+								dispatchCommand("shade_wire")
+							}
+						}
 					case key.NameF5:
 						dispatchCommand("solve_now")
 					case key.NameEscape:
-						openMenuIdx = -1
-						aircraftPickerOpen = false
+						if openMenuIdx >= 0 || aircraftPickerOpen {
+							openMenuIdx = -1
+							aircraftPickerOpen = false
+						} else if ctrl.SelectedComp != 0 || ctrl.SelectedHardwareID != "" {
+							ctrl.SelectedComp = 0
+							ctrl.SelectedHardwareID = ""
+							ctrl.ActiveGizmoAxis = -1
+							ctrl.RebuildScene()
+						}
 					}
 				}
 			}
@@ -918,7 +962,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 							// Zone D: Right Dock (Compact Top: Layers/Moving/History | Flex Bottom: Property Grid)
 							if ctrl.ShowRightDock {
 								wPx := gtx.Dp(unit.Dp(rightW))
-								topH := gtx.Dp(unit.Dp(188))
+								topH := gtx.Dp(unit.Dp(218))
 								cols = append(cols,
 									vHairline(th),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -985,7 +1029,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									return components.StatusCell(gtx, th, ctrl.SelectedComponentLabel(), th.Pal.AccentPrimary)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.StatusCell(gtx, th, "Drag: Orbit · R-Drag: Pan · Scroll: Zoom · Ctrl+Z: Undo", color.NRGBA{})
+									return components.StatusCell(gtx, th, "Drag: Orbit · R-Drag: Pan · Shift+Drag: Box Select · Scroll: Zoom · Del: Delete", color.NRGBA{})
 								}),
 								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 									return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}

@@ -92,8 +92,11 @@ void main() {
         return;
     }
 
-    vec3 N = normalize(vNormal);
-    vec3 V = normalize(pc.eyePos.xyz - vWorldPos);
+    float nLen = length(vNormal);
+    vec3 N = (nLen > 1e-5) ? (vNormal / nLen) : vec3(0.0, 0.0, 1.0);
+    vec3 toEye = pc.eyePos.xyz - vWorldPos;
+    float vLen = length(toEye);
+    vec3 V = (vLen > 1e-5) ? (toEye / vLen) : vec3(0.0, 0.0, 1.0);
     float ndotv = dot(N, V);
     if (ndotv < 0.0) {
         N = -N;
@@ -111,7 +114,9 @@ void main() {
     float diff2 = max(0.0, dot(N, L2));
     float hemi  = 0.5 + 0.5 * N.z;
 
-    vec3 H = normalize(L0 + V);
+    vec3 hRaw = L0 + V;
+    float hLen = length(hRaw);
+    vec3 H = (hLen > 1e-5) ? (hRaw / hLen) : N;
     float ndoth = max(0.0, dot(N, H));
 
     // Case 1: Smooth continuous Cp / RCS colormap
@@ -130,8 +135,9 @@ void main() {
     if (vMat.x >= 0.0) {
         float metallic  = clamp(vMat.x, 0.0, 1.0);
         float roughness = clamp(vMat.y, 0.10, 0.96);
-        float kd = 1.0 - 0.58 * metallic;
-        float diffTerm = clamp(0.18 + 0.14 * hemi + 0.58 * diff0 + 0.16 * diff1 + 0.12 * diff2, 0.0, 1.0) * kd;
+        float kd = 1.0 - 0.50 * metallic;
+        float camFill = 0.18 * ndotv;
+        float diffTerm = clamp(0.24 + 0.16 * hemi + 0.52 * diff0 + 0.22 * diff1 + 0.14 * diff2 + camFill, 0.0, 1.15) * kd;
         float shininess = min(128.0, 2.0 / (roughness * roughness) - 2.0);
         float spec = (ndoth > 1e-4) ? pow(ndoth, shininess) : 0.0;
         float specStrength = (0.28 + 0.72 * (1.0 - roughness)) * (0.45 + 0.85 * metallic);
@@ -142,7 +148,13 @@ void main() {
         vec3 albedo = vColor.rgb;
         vec3 specCol = mix(vec3(1.0), albedo, metallic);
         vec3 rimCol  = mix(vec3(170.0, 185.0, 205.0) / 255.0, albedo, metallic);
-        vec3 col = albedo * diffTerm + specCol * spec * specStrength + rimCol * fresnel * 0.35;
+        // Studio sky/horizon IBL bounce so dark metallic vertical/canted fins retain clear 3D form
+        vec3 envBounce = mix(vec3(0.18, 0.21, 0.26), vec3(0.46, 0.52, 0.60), hemi) * (0.22 + 0.42 * metallic);
+        vec3 col = albedo * (diffTerm + envBounce) + specCol * spec * specStrength + rimCol * fresnel * 0.38;
+        if (vRim.a > 0.001) {
+            float selRim = pow(1.0 - ndotv, 2.6);
+            col += (vRim.rgb * vRim.a) * selRim;
+        }
         outColor = vec4(clamp(col, 0.0, 1.0), vColor.a);
         return;
     }

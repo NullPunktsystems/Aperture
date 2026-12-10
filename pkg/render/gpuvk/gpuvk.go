@@ -245,7 +245,7 @@ func appendPrimaryVerts(
 		fny := e1z*e2x - e1x*e2z
 		fnz := e1x*e2y - e1y*e2x
 		fnLen := float32(math.Sqrt(float64(fnx*fnx + fny*fny + fnz*fnz)))
-		if fnLen > 1e-6 {
+		if fnLen > 1e-6 && !math.IsInf(float64(fnLen), 0) {
 			inv := 1.0 / fnLen
 			fnx, fny, fnz = fnx*inv, fny*inv, fnz*inv
 		} else {
@@ -258,7 +258,7 @@ func appendPrimaryVerts(
 			}
 			vnx, vny, vnz := m.Normals[vi*3], m.Normals[vi*3+1], m.Normals[vi*3+2]
 			vl := float32(math.Sqrt(float64(vnx*vnx + vny*vny + vnz*vnz)))
-			if vl <= 1e-6 {
+			if !(vl > 1e-6) || math.IsInf(float64(vl), 0) {
 				return fnx, fny, fnz
 			}
 			inv := 1.0 / vl
@@ -324,11 +324,17 @@ func appendPrimaryVerts(
 			rBase, gBase, bBase = 168.0/255.0, 178.0/255.0, 192.0/255.0
 			rimR, rimG, rimB, rimStr = 195.0/255.0, 212.0/255.0, 232.0/255.0, 0.85
 			alpha = 0.22
-		} else if selectedComp != 0 && compID == selectedComp {
-			rBase, gBase, bBase = 245.0/255.0, 158.0/255.0, 11.0/255.0
 		}
 
-		useLiv := !isGhost && liv != nil && opts.Shading == swrast.ShadingMatte && !(selectedComp != 0 && compID == selectedComp)
+		isSelected := !isGhost && selectedComp != 0 && compID == selectedComp
+		useLiv := !isGhost && liv != nil && opts.Shading == swrast.ShadingMatte
+		if useLiv && !isSelected {
+			rimStr = 0.0
+		}
+		if isSelected {
+			// Crisp steel-blue Fresnel silhouette rim while preserving underlying material/shading
+			rimR, rimG, rimB, rimStr = 0.35, 0.68, 1.0, 0.72
+		}
 		var compName string
 		if useLiv && compNames != nil {
 			compName = compNames[compID]
@@ -360,6 +366,13 @@ func appendPrimaryVerts(
 				cb = float32(albedo.B) / 255.0
 				vMet = mVal
 				vRough = rVal
+			}
+			if isSelected {
+				// Subtle 18% steel-blue CAD selection tint (#4F9CF9)
+				const tintR, tintG, tintB = float32(79.0 / 255.0), float32(156.0 / 255.0), float32(249.0 / 255.0)
+				cr = cr*0.82 + tintR*0.18
+				cg = cg*0.82 + tintG*0.18
+				cb = cb*0.82 + tintB*0.18
 			}
 			dst = append(dst, gpuVertex{
 				px: v.px, py: v.py, pz: v.pz,
@@ -413,7 +426,7 @@ func appendMovingPartVerts(
 		fny := e1z*e2x - e1x*e2z
 		fnz := e1x*e2y - e1y*e2x
 		fnLen := float32(math.Sqrt(float64(fnx*fnx + fny*fny + fnz*fnz)))
-		if fnLen > 1e-6 {
+		if fnLen > 1e-6 && !math.IsInf(float64(fnLen), 0) {
 			inv := 1.0 / fnLen
 			fnx, fny, fnz = fnx*inv, fny*inv, fnz*inv
 		} else {
@@ -426,7 +439,7 @@ func appendMovingPartVerts(
 			}
 			vnx, vny, vnz := m.Normals[vi*3], m.Normals[vi*3+1], m.Normals[vi*3+2]
 			vl := float32(math.Sqrt(float64(vnx*vnx + vny*vny + vnz*vnz)))
-			if vl <= 1e-6 {
+			if !(vl > 1e-6) || math.IsInf(float64(vl), 0) {
 				return fnx, fny, fnz
 			}
 			inv := 1.0 / vl
@@ -454,8 +467,13 @@ func appendMovingPartVerts(
 			panelID = m.PanelID[t]
 		}
 		rB, gB, bB := rStyle/255.0, gStyle/255.0, bStyle/255.0
+		rr, rg, rb, rs := rimR/255.0, rimG/255.0, rimB/255.0, rimStr
 		if selectedComp != 0 && compID == selectedComp {
-			rB, gB, bB = 245.0/255.0, 158.0/255.0, 11.0/255.0
+			const tintR, tintG, tintB = float32(79.0 / 255.0), float32(156.0 / 255.0), float32(249.0 / 255.0)
+			rB = rB*0.82 + tintR*0.18
+			gB = gB*0.82 + tintG*0.18
+			bB = bB*0.82 + tintB*0.18
+			rr, rg, rb, rs = 0.35, 0.68, 1.0, 0.72
 		}
 		var pid uint32
 		if compID != 0 || panelID != 0 {
@@ -463,9 +481,9 @@ func appendMovingPartVerts(
 		}
 
 		dst = append(dst,
-			gpuVertex{p0x, p0y, p0z, n0x, n0y, n0z, rB, gB, bB, alpha, -1.0, 0.42, specBoost, 0, rimR / 255.0, rimG / 255.0, rimB / 255.0, rimStr, pid},
-			gpuVertex{p1x, p1y, p1z, n1x, n1y, n1z, rB, gB, bB, alpha, -1.0, 0.42, specBoost, 0, rimR / 255.0, rimG / 255.0, rimB / 255.0, rimStr, pid},
-			gpuVertex{p2x, p2y, p2z, n2x, n2y, n2z, rB, gB, bB, alpha, -1.0, 0.42, specBoost, 0, rimR / 255.0, rimG / 255.0, rimB / 255.0, rimStr, pid},
+			gpuVertex{p0x, p0y, p0z, n0x, n0y, n0z, rB, gB, bB, alpha, -1.0, 0.42, specBoost, 0, rr, rg, rb, rs, pid},
+			gpuVertex{p1x, p1y, p1z, n1x, n1y, n1z, rB, gB, bB, alpha, -1.0, 0.42, specBoost, 0, rr, rg, rb, rs, pid},
+			gpuVertex{p2x, p2y, p2z, n2x, n2y, n2z, rB, gB, bB, alpha, -1.0, 0.42, specBoost, 0, rr, rg, rb, rs, pid},
 		)
 	}
 	return dst
@@ -700,14 +718,25 @@ func appendActiveLoopLines(dst []lineVertex, loop []math3d.Vec3) []lineVertex {
 	return dst
 }
 
+func gizmoScaleForCamera(g *scene.GizmoState, cam camera.State) float32 {
+	if g != nil && g.Scale > 0 {
+		return float32(g.Scale)
+	}
+	d := cam.Distance * 0.10
+	if d < 0.55 {
+		d = 0.55
+	}
+	if d > 2.0 {
+		d = 2.0
+	}
+	return float32(d)
+}
+
 func buildGizmoVerts(g *scene.GizmoState, cam camera.State, forPick bool) []gpuVertex {
 	if g == nil || !g.Visible {
 		return nil
 	}
-	scale := float32(g.Scale)
-	if scale <= 0 {
-		scale = float32(math.Max(0.5, cam.Distance*0.18))
-	}
+	scale := gizmoScaleForCamera(g, cam)
 	ox, oy, oz := float32(g.Origin.X), float32(g.Origin.Y), float32(g.Origin.Z)
 
 	type axisSpec struct {
@@ -717,22 +746,24 @@ func buildGizmoVerts(g *scene.GizmoState, cam camera.State, forPick bool) []gpuV
 		rB, gB, bB float32
 		compID     uint32
 	}
+	// Desaturated industrial CAD RGB axis palette (X: #D94A4A, Y: #3CA85C, Z: #3B82F6)
 	axes := [3]axisSpec{
-		{1, 0, 0, 0, 1, 0, 0, 0, 1, 239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0, pick.CompGizmoX},
-		{0, 1, 0, 0, 0, 1, 1, 0, 0, 34.0 / 255.0, 197.0 / 255.0, 94.0 / 255.0, pick.CompGizmoY},
+		{1, 0, 0, 0, 1, 0, 0, 0, 1, 217.0 / 255.0, 74.0 / 255.0, 74.0 / 255.0, pick.CompGizmoX},
+		{0, 1, 0, 0, 0, 1, 1, 0, 0, 60.0 / 255.0, 168.0 / 255.0, 92.0 / 255.0, pick.CompGizmoY},
 		{0, 0, 1, 1, 0, 0, 0, 1, 0, 59.0 / 255.0, 130.0 / 255.0, 246.0 / 255.0, pick.CompGizmoZ},
 	}
 
 	const segs = 16
-	shaftR := 0.032 * scale
-	coneR := 0.095 * scale
+	shaftR := 0.018 * scale
+	headLen := 0.22 * scale
+	coneR := 0.055 * scale
 	if forPick {
-		shaftR *= 2.2
-		coneR *= 1.5
+		shaftR *= 2.8
+		coneR *= 1.8
 	}
-	shaftStart := 0.06 * scale
-	shaftEnd := 0.78 * scale
-	coneBase := 0.75 * scale
+	shaftStart := 0.04 * scale
+	coneBase := scale - headLen
+	shaftEnd := coneBase + 0.02*scale
 	coneTip := 1.0 * scale
 
 	verts := make([]gpuVertex, 0, 3*segs*12+8*16*6)
@@ -782,7 +813,7 @@ func buildGizmoVerts(g *scene.GizmoState, cam camera.State, forPick bool) []gpuV
 
 	if !forPick {
 		const stacks, slices = 8, 16
-		sphR := 0.08 * scale
+		sphR := 0.038 * scale
 		for st := 0; st < stacks; st++ {
 			phi0 := -math.Pi*0.5 + math.Pi*float64(st)/float64(stacks)
 			phi1 := -math.Pi*0.5 + math.Pi*float64(st+1)/float64(stacks)
