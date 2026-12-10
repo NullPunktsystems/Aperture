@@ -41,6 +41,27 @@ type CertifyCheck struct {
 	Metrics map[string]any `json:"metrics,omitempty"`
 }
 
+// FlyingQualitiesSummary reports 6-DOF linearized dynamic stability modes and
+// MIL-STD-1797 flying-qualities compliance at the cruise trim point.
+type FlyingQualitiesSummary struct {
+	Available             bool               `json:"available"`
+	StaticMarginPct       float64            `json:"static_margin_pct"`
+	ShortPeriodZeta       float64            `json:"short_period_zeta"`
+	ShortPeriodOmegaNRadS float64            `json:"short_period_omega_n_rad_s"`
+	ShortPeriodLevel      int                `json:"short_period_level"`
+	PhugoidZeta           float64            `json:"phugoid_zeta"`
+	PhugoidPeriodS        float64            `json:"phugoid_period_s"`
+	PhugoidLevel          int                `json:"phugoid_level"`
+	DutchRollZeta         float64            `json:"dutch_roll_zeta"`
+	DutchRollOmegaNRadS   float64            `json:"dutch_roll_omega_n_rad_s"`
+	CAP                   float64            `json:"cap"`
+	OverallLevel          int                `json:"mil1797_overall_level"`
+	CooperHarperEst       int                `json:"cooper_harper_est"`
+	PassedLevel1          bool               `json:"passed_level1"`
+	Modes                 []flight.EigenMode `json:"modes"`
+	Note                  string             `json:"note,omitempty"`
+}
+
 func (lb *LiveBackend) handleAircraftCertifyBuild(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -71,6 +92,7 @@ func (lb *LiveBackend) handleAircraftCertifyBuild(ctx context.Context, m *model.
 	// Gate 1: Physical buildability (DFM connectivity, attachment, spar depth, OML packaging, airworthiness).
 	buildSummary := evaluateBuildabilitySummary(m, hw)
 	pulse := computePhysicsPulse(m, hw)
+	rich := computeRichTelemetry(m, hw)
 
 	fixHints := make([]string, 0, len(buildSummary.Blockers))
 	for _, b := range buildSummary.Blockers {
@@ -100,8 +122,8 @@ func (lb *LiveBackend) handleAircraftCertifyBuild(ctx context.Context, m *model.
 		fixHints = append(fixHints, aeroHint)
 	}
 
-	// Gate 3: 6-DOF cruise flight trim convergence.
-	trimCheck, trimHint := lb.evaluateCertifyFlightTrim(m, cruiseMach, cruiseAltM)
+	// Gate 3: 6-DOF cruise flight trim convergence & MIL-STD-1797 flying qualities.
+	trimCheck, trimHint, fqSummary := lb.evaluateCertifyFlightTrim(m, cruiseMach, cruiseAltM, rich.BalanceAndPerformance.StaticMarginPct)
 	if trimHint != "" {
 		fixHints = append(fixHints, trimHint)
 	}
@@ -140,11 +162,13 @@ func (lb *LiveBackend) handleAircraftCertifyBuild(ctx context.Context, m *model.
 		"checks":            checks,
 		"buildability":      buildSummary,
 		"physics_pulse":     pulse,
+		"flying_qualities":  fqSummary,
 		"contact_sheet_png": pngPath,
 		"png_bytes":         len(pngBytes),
 		"png_sha256":        hex.EncodeToString(sum[:]),
 		"fix_hints":         fixHints,
 	}
+	attachRichTelemetry(payload, rich)
 
 	if boolArg(args, "return_inline_base64", false) {
 		metaJSON, err := model.CanonicalJSON(payload)
@@ -258,7 +282,14 @@ func evaluateCertifyAeroStability(ctx context.Context, m *model.AircraftModel, c
 	}, hint
 }
 
-func (lb *LiveBackend) evaluateCertifyFlightTrim(m *model.AircraftModel, cruiseMach, cruiseAltM float64) (CertifyCheck, string) {
+func (lb *LiveBackend) evaluateCertifyFlightTrim(
+	m *model.AircraftModel,
+	cruiseMach, cruiseAltM, staticMarginPct float64,
+) (CertifyCheck, string, FlyingQualitiesSummary) {
+	fq := FlyingQualitiesSummary{
+		StaticMarginPct: sanitizeFinite(staticMarginPct, 0),
+		Modes:           []flight.EigenMode{},
+	}
 	ac := lb.buildAircraft6DOF(m)
 	st := (atmo.ISA1976{}).Sample(cruiseAltM)
 	tas := atmo.TASFromMach(cruiseMach, st)
@@ -268,11 +299,49 @@ func (lb *LiveBackend) evaluateCertifyFlightTrim(m *model.AircraftModel, cruiseM
 		AltM: cruiseAltM,
 	})
 	if err != nil {
+		fq.Note = fmt.Sprintf("6-DOF trim failed: %v", err)
 		return CertifyCheck{
 			ID:      "flight_trim",
 			Passed:  false,
 			Summary: fmt.Sprintf("trim solver error: %v", err),
-		}, "[FLIGHT-TRIM] Check mass/thrust/reference geometry so level cruise trim converges"
+		}, "[FLIGHT-TRIM] Check mass/thrust/reference geometry so level cruise trim converges", fq
+	}
+
+	lm := flight.Linearize12(ac, res.State, res.Input)
+	qBar := 0.5 * st.Rho * tas * tas
+	nOverAlpha := 8.0
+	if ac.MassKg > 1.0 && m.Ref.SRef > 0.1 {
+		est := (qBar * m.Ref.SRef * 4.8) / (ac.MassKg * stdGravityMPS2)
+		if isFiniteNum(est) && est > 1.0 && est < 200.0 {
+			nOverAlpha = est
+		}
+	}
+	if hq, hqErr := flight.EvaluateFlyingQualities(lm, nOverAlpha); hqErr == nil && hq != nil {
+		fq.Available = true
+		fq.CAP = sanitizeFinite(hq.CAP, 0)
+		fq.OverallLevel = hq.OverallLevel
+		fq.CooperHarperEst = hq.CooperHarperEst
+		fq.PassedLevel1 = hq.PassedLevel1
+		if hq.Modes != nil {
+			fq.Modes = hq.Modes
+		}
+		for _, mode := range hq.Modes {
+			switch mode.Name {
+			case "ShortPeriod":
+				fq.ShortPeriodZeta = sanitizeFinite(mode.Zeta, 0)
+				fq.ShortPeriodOmegaNRadS = sanitizeFinite(mode.OmegaN, 0)
+				fq.ShortPeriodLevel = mode.Level
+			case "Phugoid":
+				fq.PhugoidZeta = sanitizeFinite(mode.Zeta, 0)
+				fq.PhugoidPeriodS = sanitizeFinite(mode.PeriodS, 0)
+				fq.PhugoidLevel = mode.Level
+			case "DutchRoll":
+				fq.DutchRollZeta = sanitizeFinite(mode.Zeta, 0)
+				fq.DutchRollOmegaNRadS = sanitizeFinite(mode.OmegaN, 0)
+			}
+		}
+	} else if hqErr != nil {
+		fq.Note = fmt.Sprintf("linearized eigenmodes unavailable: %v", hqErr)
 	}
 
 	alphaDeg := res.AlphaRad * 180.0 / math.Pi
@@ -326,14 +395,17 @@ func (lb *LiveBackend) evaluateCertifyFlightTrim(m *model.AircraftModel, cruiseM
 		Passed:  passed,
 		Summary: summary,
 		Metrics: map[string]any{
-			"converged":    convergedOK,
-			"alpha_deg":    sanitizeFinite(alphaDeg, 0),
-			"beta_deg":     sanitizeFinite(betaDeg, 0),
-			"elevator_deg": sanitizeFinite(elevDeg, 0),
-			"throttle":     sanitizeFinite(throttle, 0),
-			"tas_m_s":      sanitizeFinite(tas, 0),
+			"converged":             convergedOK,
+			"alpha_deg":             sanitizeFinite(alphaDeg, 0),
+			"beta_deg":              sanitizeFinite(betaDeg, 0),
+			"elevator_deg":          sanitizeFinite(elevDeg, 0),
+			"throttle":              sanitizeFinite(throttle, 0),
+			"tas_m_s":               sanitizeFinite(tas, 0),
+			"short_period_zeta":     fq.ShortPeriodZeta,
+			"phugoid_zeta":          fq.PhugoidZeta,
+			"mil1797_overall_level": fq.OverallLevel,
 		},
-	}, hint
+	}, hint, fq
 }
 
 func (lb *LiveBackend) renderCertifyContactSheet(

@@ -614,25 +614,44 @@ func (s *Server) handleWingUpsert(ctx context.Context, cur *model.AircraftModel,
 	}
 	var secs []model.WingSection
 	if rawSecs, ok := args["sections"].([]any); ok {
-		for _, item := range rawSecs {
+		for idx, item := range rawSecs {
 			sm, _ := item.(map[string]any)
 			spanM := extractFloat(sm["span_m"])
 			chordM := extractFloat(sm["chord_m"])
 			sweepDeg := extractFloat(sm["sweep_le_deg"])
 			dihDeg := extractFloat(sm["dihedral_deg"])
 			twistDeg := extractFloat(sm["twist_deg"])
+			if math.IsNaN(sweepDeg) || math.IsInf(sweepDeg, 0) || sweepDeg < -84.0 || sweepDeg > 84.0 {
+				return toDomainResult(&DomainError{
+					Code:    ErrInvalidParameter,
+					Message: fmt.Sprintf("wing_upsert: section %d sweep_le_deg=%.2f out of supported range [-84, 84]", idx, sweepDeg),
+				})
+			}
+			if math.IsNaN(chordM) || math.IsInf(chordM, 0) || chordM <= 0 {
+				return toDomainResult(&DomainError{
+					Code:    ErrInvalidParameter,
+					Message: fmt.Sprintf("wing_upsert: section %d chord_m=%.3f must be positive", idx, chordM),
+				})
+			}
+			if idx > 0 && spanM <= secs[idx-1].SpanY {
+				return toDomainResult(&DomainError{
+					Code:    ErrInvalidParameter,
+					Message: fmt.Sprintf("wing_upsert: section %d span_m=%.3f must strictly exceed previous %.3f", idx, spanM, secs[idx-1].SpanY),
+				})
+			}
 			afID, _ := sm["airfoil_id"].(string)
 			afSpec, afErr := parseAirfoilID(afID)
 			if afErr != nil {
 				return toDomainResult(afErr)
 			}
 			secs = append(secs, model.WingSection{
-				SpanY:    spanM,
-				Chord:    chordM,
-				SweepRad: sweepDeg * math.Pi / 180.0,
-				Dihedral: dihDeg * math.Pi / 180.0,
-				TwistRad: twistDeg * math.Pi / 180.0,
-				Airfoil:  afSpec,
+				SpanY:     spanM,
+				Chord:     chordM,
+				SweepRad:  sweepDeg * math.Pi / 180.0,
+				SweepFrac: 0.0,
+				Dihedral:  dihDeg * math.Pi / 180.0,
+				TwistRad:  twistDeg * math.Pi / 180.0,
+				Airfoil:   afSpec,
 			})
 		}
 	}
@@ -872,7 +891,7 @@ func RecomputeReferenceGeom(m *model.AircraftModel) {
 			mac:     macNum / halfArea,
 			macLE:   macLE,
 			isMain:  roleLower == "main_wing",
-			isVStab: roleLower == "vstab",
+			isVStab: roleLower == "vstab" || roleLower == "vtail",
 		}, true
 	}
 

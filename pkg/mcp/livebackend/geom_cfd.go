@@ -152,9 +152,103 @@ func (lb *LiveBackend) handleProjectDiff(ctx context.Context, m *model.AircraftM
 	return res, nil
 }
 
+func parseContourYZ(raw any) ([][2]float64, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	if typed, ok := raw.([][2]float64); ok {
+		if len(typed) < 3 {
+			return nil, &mcp.DomainError{
+				Code:    mcp.ErrInvalidParameter,
+				Message: fmt.Sprintf("fuselage_upsert: contour_yz requires at least 3 [y, z] vertices (got %d)", len(typed)),
+			}
+		}
+		out := make([][2]float64, len(typed))
+		for i, pt := range typed {
+			if !isFiniteNum(pt[0]) || !isFiniteNum(pt[1]) {
+				return nil, &mcp.DomainError{
+					Code:    mcp.ErrInvalidParameter,
+					Message: fmt.Sprintf("fuselage_upsert: contour_yz vertex %d has non-finite coordinate", i),
+				}
+			}
+			out[i] = pt
+		}
+		return out, nil
+	}
+	arr, ok := raw.([]any)
+	if !ok {
+		return nil, &mcp.DomainError{
+			Code:    mcp.ErrInvalidParameter,
+			Message: "fuselage_upsert: contour_yz must be an array of [y, z] pairs",
+		}
+	}
+	if len(arr) < 3 {
+		return nil, &mcp.DomainError{
+			Code:    mcp.ErrInvalidParameter,
+			Message: fmt.Sprintf("fuselage_upsert: contour_yz requires at least 3 [y, z] vertices (got %d)", len(arr)),
+		}
+	}
+	out := make([][2]float64, 0, len(arr))
+	for i, elem := range arr {
+		var y, z float64
+		var okY, okZ bool
+		switch pt := elem.(type) {
+		case []any:
+			if len(pt) == 2 {
+				y, okY = toFloat(pt[0])
+				z, okZ = toFloat(pt[1])
+			}
+		case []float64:
+			if len(pt) == 2 {
+				y, z, okY, okZ = pt[0], pt[1], true, true
+			}
+		case [2]float64:
+			y, z, okY, okZ = pt[0], pt[1], true, true
+		}
+		if !okY || !okZ || !isFiniteNum(y) || !isFiniteNum(z) {
+			return nil, &mcp.DomainError{
+				Code:    mcp.ErrInvalidParameter,
+				Message: fmt.Sprintf("fuselage_upsert: contour_yz vertex %d must be a finite [y, z] pair", i),
+			}
+		}
+		out = append(out, [2]float64{y, z})
+	}
+	return out, nil
+}
+
+func mirrorFuselageSpec(src model.FuselageSpec, mirrorID string) model.FuselageSpec {
+	dst := src
+	dst.ID = mirrorID
+	dst.OriginCAD.Y = -src.OriginCAD.Y
+	dst.Sections = make([]model.FuselageSection, len(src.Sections))
+	for i, s := range src.Sections {
+		ms := s
+		if len(s.ContourYZ) > 0 {
+			mc := make([][2]float64, len(s.ContourYZ))
+			for j, pt := range s.ContourYZ {
+				mc[len(s.ContourYZ)-1-j] = [2]float64{-pt[0], pt[1]}
+			}
+			ms.ContourYZ = mc
+		}
+		dst.Sections[i] = ms
+	}
+	return dst
+}
+
+func upsertFuselageByID(dst *model.AircraftModel, spec model.FuselageSpec) {
+	for i := range dst.Geometry.Fuselages {
+		if dst.Geometry.Fuselages[i].ID == spec.ID {
+			dst.Geometry.Fuselages[i] = spec
+			return
+		}
+	}
+	dst.Geometry.Fuselages = append(dst.Geometry.Fuselages, spec)
+}
+
 func (lb *LiveBackend) handleFuselageUpsert(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
 	id, _ := args["id"].(string)
 	role, _ := args["role"].(string)
+	symStr := strings.ToLower(strings.TrimSpace(stringArg(args, "symmetry")))
 	rationale, _ := args["rationale"].(string)
 	orig := vec3Arg(args, "origin_cad_m")
 	recomputeRef := boolArg(args, "recompute_ref", true)
@@ -174,6 +268,24 @@ func (lb *LiveBackend) handleFuselageUpsert(ctx context.Context, m *model.Aircra
 			hM, _ := toFloat(sm["height_m"])
 			exp, _ := toFloat(sm["superellipse_n"])
 			chineDeg, _ := toFloat(sm["chine_angle_deg"])
+			contourYZ, err := parseContourYZ(sm["contour_yz"])
+			if err != nil {
+				return nil, err
+			}
+			if len(contourYZ) >= 3 && (wM <= 0 || hM <= 0) {
+				minY, maxY := math.Inf(1), math.Inf(-1)
+				minZ, maxZ := math.Inf(1), math.Inf(-1)
+				for _, pt := range contourYZ {
+					minY, maxY = math.Min(minY, pt[0]), math.Max(maxY, pt[0])
+					minZ, maxZ = math.Min(minZ, pt[1]), math.Max(maxZ, pt[1])
+				}
+				if wM <= 0 && maxY > minY {
+					wM = maxY - minY
+				}
+				if hM <= 0 && maxZ > minZ {
+					hM = maxZ - minZ
+				}
+			}
 			shape := "ellipse"
 			expTop, expBot := exp, exp
 			if chineDeg > 0 {
@@ -196,6 +308,7 @@ func (lb *LiveBackend) handleFuselageUpsert(ctx context.Context, m *model.Aircra
 				Shape:           shape,
 				ExpTop:          expTop,
 				ExpBot:          expBot,
+				ContourYZ:       contourYZ,
 				OpenLoop:        openLoopSec,
 				OpenArcStartDeg: openStartDeg,
 				OpenArcEndDeg:   openEndDeg,
@@ -222,21 +335,23 @@ func (lb *LiveBackend) handleFuselageUpsert(ctx context.Context, m *model.Aircra
 			spec.ShellThicknessM = 0.03
 		}
 	}
+
+	var mirrorSpec *model.FuselageSpec
+	paths := []string{"geometry.fuselages[" + id + "]"}
+	if symStr == "xz_mirror" && math.Abs(orig.Y) > 0.01 {
+		ms := mirrorFuselageSpec(spec, id+"_mirror")
+		mirrorSpec = &ms
+		paths = append(paths, "geometry.fuselages["+ms.ID+"]")
+	}
+
 	cmd := &model.FuncCommand{
 		CmdID: "fuselage_upsert:" + id,
 		Desc:  "Upsert fuselage " + id,
-		Paths: []string{"geometry.fuselages[" + id + "]"},
+		Paths: paths,
 		DoFn: func(dst *model.AircraftModel) error {
-			replaced := false
-			for i := range dst.Geometry.Fuselages {
-				if dst.Geometry.Fuselages[i].ID == id {
-					dst.Geometry.Fuselages[i] = spec
-					replaced = true
-					break
-				}
-			}
-			if !replaced {
-				dst.Geometry.Fuselages = append(dst.Geometry.Fuselages, spec)
+			upsertFuselageByID(dst, spec)
+			if mirrorSpec != nil {
+				upsertFuselageByID(dst, *mirrorSpec)
 			}
 			if recomputeRef {
 				mcp.RecomputeReferenceGeom(dst)
@@ -259,6 +374,10 @@ func (lb *LiveBackend) handleFuselageUpsert(ctx context.Context, m *model.Aircra
 			"mac_m":          next.Ref.CRef,
 			"moment_ref_cad": []float64{next.Ref.MRCCAD.X, next.Ref.MRCCAD.Y, next.Ref.MRCCAD.Z},
 		},
+	}
+	if mirrorSpec != nil {
+		out["symmetry"] = "xz_mirror"
+		out["mirrored_component_id"] = mirrorSpec.ID
 	}
 	lb.AttachSpatialFeedback(out, next, id)
 	return out, nil
