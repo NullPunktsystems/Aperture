@@ -17,6 +17,7 @@ import (
 
 	"github.com/cinderflaer/aerosym/internal/ui/app"
 	"github.com/cinderflaer/aerosym/internal/ui/charts"
+	"github.com/cinderflaer/aerosym/internal/ui/components"
 	"github.com/cinderflaer/aerosym/internal/ui/dock"
 	"github.com/cinderflaer/aerosym/internal/ui/theme"
 	"github.com/cinderflaer/aerosym/pkg/plot"
@@ -169,15 +170,14 @@ func (p *FlightPFDPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 			return layout.Dimensions{Size: sz}
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lines := []string{
-				fmt.Sprintf("MACH %.2f | VCAS %s | VTAS %s | ALT %s",
-					t.Mach, th.FormatSpeed(t.Vcas), th.FormatSpeed(t.Vtas), th.FormatLength(t.PosLLA[2])),
-				fmt.Sprintf("ALPHA %+.2f deg | BETA %+.2f deg | PITCH %+.1f deg | ROLL %+.1f deg | NZ %.2f g",
-					alphaDeg, betaDeg, thetaDeg, phiDeg, t.Nz),
-				fmt.Sprintf("THRUST %.1f kN | MASS %s | t = %.2f s",
-					t.Thrust/1000.0, th.FormatMass(t.Mass), t.TimeSec),
-			}
-			return textLinesPanel(gtx, th, lines)
+			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.KPIGrid(gtx, th, 4, []components.KPI{
+					{Label: "Mach / VCAS", Value: fmt.Sprintf("M%.2f", t.Mach), Badge: fmt.Sprintf("%.0f m/s", t.Vcas), Tone: components.ToneNeutral},
+					{Label: "Altitude", Value: th.FormatLength(t.PosLLA[2])},
+					{Label: "Alpha / Load", Value: fmt.Sprintf("%+.1f° · %.2fg", alphaDeg, t.Nz)},
+					{Label: "Thrust", Value: fmt.Sprintf("%.1f kN", t.Thrust/1000.0)},
+				})
+			})
 		}),
 	)
 }

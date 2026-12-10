@@ -75,13 +75,31 @@ func DefaultLayout(mode string) *WorkspaceLayout {
 		return &WorkspaceLayout{
 			Mode: mode,
 			Root: &Node{
-				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.22,
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.27,
 				First: &Node{ID: "left", Tabs: []PanelID{"aero_deck"}},
 				Second: &Node{
-					ID: "center_right", IsSplit: true, Axis: AxisVertical, Ratio: 0.62,
+					ID: "center_right", IsSplit: true, Axis: AxisVertical, Ratio: 0.58,
 					First:  &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
 					Second: &Node{ID: "bottom", Tabs: []PanelID{"aero_polars"}},
 				},
+			},
+		}
+	case "prop":
+		return &WorkspaceLayout{
+			Mode: mode,
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.50,
+				First:  &Node{ID: "prop", Tabs: []PanelID{"prop_schematic"}},
+				Second: &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+			},
+		}
+	case "struct_only":
+		return &WorkspaceLayout{
+			Mode: mode,
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.56,
+				First:  &Node{ID: "struct", Tabs: []PanelID{"struct_vn"}},
+				Second: &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
 			},
 		}
 	case "struct_prop":
@@ -99,7 +117,7 @@ func DefaultLayout(mode string) *WorkspaceLayout {
 			Root: &Node{
 				ID: "root", IsSplit: true, Axis: AxisVertical, Ratio: 0.58,
 				First: &Node{
-					ID: "top", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.50,
+					ID: "top", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.48,
 					First:  &Node{ID: "pfd", Tabs: []PanelID{"flight_pfd", "fcs_graph"}},
 					Second: &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
 				},
@@ -110,16 +128,34 @@ func DefaultLayout(mode string) *WorkspaceLayout {
 		return &WorkspaceLayout{
 			Mode: mode,
 			Root: &Node{
-				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.68,
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.70,
 				First:  &Node{ID: "sheet", Tabs: []PanelID{"blueprint_sheet"}},
 				Second: &Node{ID: "dfm", Tabs: []PanelID{"blueprint_dfm", "viewport"}},
+			},
+		}
+	case "export_dfm":
+		return &WorkspaceLayout{
+			Mode: mode,
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.52,
+				First:  &Node{ID: "dfm", Tabs: []PanelID{"blueprint_dfm"}},
+				Second: &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+			},
+		}
+	case "export_plm":
+		return &WorkspaceLayout{
+			Mode: mode,
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.60,
+				First:  &Node{ID: "plm", Tabs: []PanelID{"plm_requirements"}},
+				Second: &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
 			},
 		}
 	case "ai_mcp":
 		return &WorkspaceLayout{
 			Mode: mode,
 			Root: &Node{
-				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.62,
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.58,
 				First:  &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
 				Second: &Node{ID: "mcp", Tabs: []PanelID{"mcp_review"}},
 			},
@@ -128,7 +164,7 @@ func DefaultLayout(mode string) *WorkspaceLayout {
 		return &WorkspaceLayout{
 			Mode: mode,
 			Root: &Node{
-				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.58,
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.56,
 				First: &Node{
 					ID: "left_vp_rcs", IsSplit: true, Axis: AxisVertical, Ratio: 0.56,
 					First:  &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
@@ -141,16 +177,16 @@ func DefaultLayout(mode string) *WorkspaceLayout {
 		return &WorkspaceLayout{
 			Mode: mode,
 			Root: &Node{
-				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.56,
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.54,
 				First:  &Node{ID: "evo", Tabs: []PanelID{"evo_studio"}},
 				Second: &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
 			},
 		}
-	default: // "cad"
+	default: // "cad" -> Hero 3D Viewport (Left 17% Airframe | Center 61% Viewport | Right 22% Properties)
 		return &WorkspaceLayout{
 			Mode: "cad",
 			Root: &Node{
-				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.20,
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.17,
 				First: &Node{ID: "left", Tabs: []PanelID{"component_tree"}},
 				Second: &Node{
 					ID: "mid_right", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.72,

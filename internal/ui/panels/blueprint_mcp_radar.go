@@ -18,6 +18,7 @@ import (
 
 	"github.com/cinderflaer/aerosym/internal/ui/app"
 	"github.com/cinderflaer/aerosym/internal/ui/charts"
+	"github.com/cinderflaer/aerosym/internal/ui/components"
 	"github.com/cinderflaer/aerosym/internal/ui/dock"
 	"github.com/cinderflaer/aerosym/internal/ui/theme"
 	"github.com/cinderflaer/aerosym/pkg/aerocomp/isar"
@@ -294,49 +295,81 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 		p.clicks = make([]widget.Clickable, len(p.ctrl.DFMFindings))
 	}
 	bp := p.ctrl.LiveBlueprint
-	summaryLines := []string{
-		"DFM Gate: " + bp.DFMSummary,
-		fmt.Sprintf("TDP SHA-256: %.16s... (%d KB)", bp.TDPSHA256, len(bp.TDPArchive)/1024),
+	hardBlocks, warns := 0, 0
+	for _, f := range p.ctrl.DFMFindings {
+		if f.Severity == "BLOCK" || f.Severity == "HARD_BLOCK" {
+			hardBlocks++
+		} else {
+			warns++
+		}
 	}
-	if bp.LastExported != "" {
-		summaryLines = append(summaryLines, "Exported: "+bp.LastExported)
+	gateVal, gateTone := "READY", components.ToneNominal
+	if hardBlocks > 0 {
+		gateVal, gateTone = "BLOCKED", components.ToneCritical
+	} else if warns > 0 {
+		gateVal, gateTone = "WARN", components.ToneCaution
 	}
+
 	p.list.Axis = layout.Vertical
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					toolBtn(gtx, th, &p.btnExport, "Export MIL-DTL-31000B TDP .zip", func() {
-						_, _ = p.ctrl.ExportTDPToTemp()
-					}),
-					accentBtn(gtx, th, &p.btnRepair, "Auto-Repair DFM", th.Pal.StatusNominal, func() {
-						_ = p.ctrl.AutoRepairDFM()
-					}),
-				)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return textLinesPanel(gtx, th, summaryLines)
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return p.list.Layout(gtx, len(p.ctrl.DFMFindings), func(gtx layout.Context, i int) layout.Dimensions {
-				finding := p.ctrl.DFMFindings[i]
-				for p.clicks[i].Clicked(gtx) {
-					p.ctrl.FocusPoint(finding.Anchor3D)
-				}
-				return p.clicks[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, fmt.Sprintf("[%s] %s (%s): %s", finding.Severity, finding.RuleID, finding.PartName, finding.Message))
-					lbl.TextSize = unit.Sp(10)
-					if finding.Severity == "BLOCK" || finding.Severity == "HARD_BLOCK" {
-						lbl.Color = th.Pal.StatusCritical
-					} else {
-						lbl.Color = th.Pal.StatusCaution
-					}
-					return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(3)}.Layout(gtx, lbl.Layout)
+	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.KPIGrid(gtx, th, 3, []components.KPI{
+						{Label: "DFM Gate", Value: gateVal, Badge: fmt.Sprintf("%d blk", hardBlocks), Tone: gateTone},
+						{Label: "Warnings", Value: fmt.Sprintf("%d", warns)},
+						{Label: "TDP Package", Value: fmt.Sprintf("%d KB", len(bp.TDPArchive)/1024)},
+					})
 				})
-			})
-		}),
-	)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						accentBtn(gtx, th, &p.btnExport, "Export TDP .zip", th.Pal.AccentPrimary, func() {
+							_, _ = p.ctrl.ExportTDPToTemp()
+						}),
+						toolBtn(gtx, th, &p.btnRepair, "Auto-Repair DFM", func() {
+							_ = p.ctrl.AutoRepairDFM()
+						}),
+					)
+				})
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return components.Card(gtx, th, "Manufacturing Findings (Click to Focus 3D)", func(gtx layout.Context) layout.Dimensions {
+					if len(p.ctrl.DFMFindings) == 0 {
+						return textLinesPanel(gtx, th, []string{"Zero manufacturing blockers — ready for MIL-DTL-31000B TDP release."})
+					}
+					return p.list.Layout(gtx, len(p.ctrl.DFMFindings), func(gtx layout.Context, i int) layout.Dimensions {
+						finding := p.ctrl.DFMFindings[i]
+						for p.clicks[i].Clicked(gtx) {
+							p.ctrl.FocusPoint(finding.Anchor3D)
+						}
+						tone := components.ToneCaution
+						if finding.Severity == "BLOCK" || finding.Severity == "HARD_BLOCK" {
+							tone = components.ToneCritical
+						}
+						return p.clicks[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											return components.Badge(gtx, th, finding.Severity, tone)
+										})
+									}),
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+										lbl := material.Body2(th.Mat, fmt.Sprintf("%s (%s): %s", finding.RuleID, finding.PartName, finding.Message))
+										lbl.TextSize = unit.Sp(10)
+										lbl.Color = th.Pal.TextPrimary
+										return lbl.Layout(gtx)
+									}),
+								)
+							})
+						})
+					})
+				})
+			}),
+		)
+	})
 }
 
 // MCPReviewPanel renders Mode 6 AI/MCP live IPC status, sweep-opt ghost preview generator,
@@ -392,9 +425,9 @@ func (p *MCPReviewPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		children := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return textLinesPanel(gtx, th, []string{
-					"MCP Server: 72 Aerospace/Evo/Debug Tools Registered (JSON-RPC 2.0 NDJSON)",
-					"IPC Socket: " + sockDisplay,
+				return components.KPIGrid(gtx, th, 2, []components.KPI{
+					{Label: "MCP Tools", Value: "84 Tools", Badge: "JSON-RPC 2.0", Tone: components.ToneNominal},
+					{Label: "IPC Socket", Value: sockDisplay},
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -594,43 +627,86 @@ func (p *RadarBVRAuditPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 	if rep == nil {
 		return textLinesPanel(gtx, th, []string{"Evaluating radar/stealth suite..."})
 	}
-	lines := []string{
-		fmt.Sprintf("AIRCRAFT: %s (%d facets | %s-Band | RAM: %s)", rep.AircraftName, rep.PanelCount, string(p.ctrl.RadarBand), p.ctrl.RadarRAMName),
-		fmt.Sprintf("LO PLANFORM ALIGNMENT: %.1f/100 (%d unique spike dirs)",
-			rep.StealthAudit.PlanformAlignmentScore, rep.StealthAudit.UniqueSpikeDirections),
-		fmt.Sprintf("IWB DOOR SPIKE: closed %.1f dBsm -> open %.1f dBsm (+%.1f dB)",
-			rep.StealthAudit.IWBDoorClosedDBSM, rep.StealthAudit.IWBDoorOpenDBSM, rep.StealthAudit.IWBDoorSpikeDeltaDB),
+
+	frontalRCS := 0.0
+	if rep.RCS != nil {
+		frontalRCS = rep.RCS.Frontal.MedianDBSM
 	}
-	for _, in := range rep.StealthAudit.IntakeLOSChecks {
-		lines = append(lines, fmt.Sprintf("  S-DUCT LOS [%s]: obscured %.0f%% | directLOS=%v | cavity %.1f dBsm",
-			in.InletType, in.ObscuredFraction*100, in.HasDirectLOS, in.EstCavityDBSM))
+	rcsBadge, rcsTone := "CONV", components.ToneNeutral
+	if frontalRCS < -20 {
+		rcsBadge, rcsTone = "STEALTH", components.ToneNominal
+	} else if frontalRCS < 0 {
+		rcsBadge, rcsTone = "LO", components.ToneAccent
 	}
-	lines = append(lines,
-		fmt.Sprintf("IR SIGNATURE (Texh=%.0f K): MWIR nose %.1f / tail %.1f W/sr (IRST nose %.1f km)",
-			rep.ExhaustTempK, rep.IRMWIR.NoseOn.TotalIntWsr, rep.IRMWIR.TailOn.TotalIntWsr, rep.IRMWIR.NoseOn.IRSTDetectRangeM/1000.0),
-		fmt.Sprintf("  LWIR nose %.1f / tail %.1f W/sr (IRST nose %.1f km)",
-			rep.IRLWIR.NoseOn.TotalIntWsr, rep.IRLWIR.TailOn.TotalIntWsr, rep.IRLWIR.NoseOn.IRSTDetectRangeM/1000.0),
-		fmt.Sprintf("AESA RADAR: %s (%d TRMs, peak %.1f kW, gain %.1f dBi)",
-			rep.Radar.Name, rep.RadarMetrics.NumTRModules, rep.RadarMetrics.PeakPowerW/1000.0, rep.RadarMetrics.GainTxDB),
-	)
-	if rep.IWBReport != nil {
-		lines = append(lines, fmt.Sprintf("IWB PACKAGING [%s]: fits=%v | fill=%.0f%% | mass=%.0f kg | ext RCS saved +%.1f dB",
-			rep.IWBReport.BayID, rep.IWBReport.FitsInBay, rep.IWBReport.PackingFillFraction*100,
-			rep.IWBReport.TotalOrdnanceMassKg, rep.IWBReport.ExternalRCSPenaltyDB))
+	alignTone := components.ToneNominal
+	if rep.StealthAudit.PlanformAlignmentScore < 70 {
+		alignTone = components.ToneCaution
 	}
-	lines = append(lines, "BVR FIRST-LOOK ENGAGEMENT VS THREATS:")
-	for _, d := range rep.Engagements {
-		tag := "DISADV"
-		if d.OwnFirstShot {
-			tag = "1ST-SHOT"
-		} else if d.OwnFirstLook {
-			tag = "1ST-LOOK"
+
+	bestBVR := 0.0
+	bvrBadge, bvrTone := "NEUTRAL", components.ToneNeutral
+	bvrRows := make([][]components.TableCell, 0, len(rep.Engagements))
+	for i, d := range rep.Engagements {
+		if i == 0 || d.FirstLookDeltaKm > bestBVR {
+			bestBVR = d.FirstLookDeltaKm
 		}
-		lines = append(lines, fmt.Sprintf("  [%s] %-16s | Own %.0f km vs Threat %.0f km (Delta %+.0f km)",
-			tag, d.ThreatName, d.OwnDetectThreatKm, d.ThreatEffectiveKm, d.FirstLookDeltaKm))
+		tag, tone := "DISADV", components.ToneCritical
+		if d.OwnFirstShot {
+			tag, tone = "1ST-SHOT", components.ToneNominal
+			if i == 0 {
+				bvrBadge, bvrTone = "1ST-SHOT", components.ToneNominal
+			}
+		} else if d.OwnFirstLook {
+			tag, tone = "1ST-LOOK", components.ToneAccent
+			if i == 0 {
+				bvrBadge, bvrTone = "1ST-LOOK", components.ToneAccent
+			}
+		}
+		bvrRows = append(bvrRows, []components.TableCell{
+			{Text: d.ThreatName},
+			{Text: fmt.Sprintf("%.0f km", d.OwnDetectThreatKm)},
+			{Text: fmt.Sprintf("%.0f km", d.ThreatEffectiveKm)},
+			{Text: fmt.Sprintf("%+.0f km", d.FirstLookDeltaKm)},
+			{Text: tag, IsBadge: true, Tone: tone},
+		})
 	}
+
+	items := []layout.FlexChild{
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.KPIGrid(gtx, th, 2, []components.KPI{
+				{Label: "Frontal RCS", Value: fmt.Sprintf("%.1f dBsm", frontalRCS), Badge: rcsBadge, Tone: rcsTone},
+				{Label: "Planform Align", Value: fmt.Sprintf("%.0f / 100", rep.StealthAudit.PlanformAlignmentScore), Badge: fmt.Sprintf("%d spikes", rep.StealthAudit.UniqueSpikeDirections), Tone: alignTone},
+				{Label: "BVR Advantage", Value: fmt.Sprintf("%+.0f km", bestBVR), Badge: bvrBadge, Tone: bvrTone},
+				{Label: "AESA Radar", Value: fmt.Sprintf("%.1f dBi", rep.RadarMetrics.GainTxDB), Badge: fmt.Sprintf("%d TRM", rep.RadarMetrics.NumTRModules), Tone: components.ToneNeutral},
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Card(gtx, th, "BVR First-Look Engagements", func(gtx layout.Context) layout.Dimensions {
+				return components.DataTable(gtx, th,
+					[]string{"Threat", "Own Det", "Threat Det", "Delta", "Outcome"},
+					[]float32{1.4, 0.75, 0.8, 0.75, 0.85},
+					bvrRows,
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Card(gtx, th, "Signatures & Weapons Bay", func(gtx layout.Context) layout.Dimensions {
+				sigRows := [][]components.TableCell{
+					{{Text: "IWB Door Spike"}, {Text: fmt.Sprintf("%.1f -> %.1f dBsm", rep.StealthAudit.IWBDoorClosedDBSM, rep.StealthAudit.IWBDoorOpenDBSM)}, {Text: fmt.Sprintf("+%.1f dB", rep.StealthAudit.IWBDoorSpikeDeltaDB), IsBadge: true, Tone: components.ToneCaution}},
+					{{Text: "MWIR Nose / Tail"}, {Text: fmt.Sprintf("%.1f / %.1f W/sr", rep.IRMWIR.NoseOn.TotalIntWsr, rep.IRMWIR.TailOn.TotalIntWsr)}, {Text: fmt.Sprintf("IRST %.0fkm", rep.IRMWIR.NoseOn.IRSTDetectRangeM/1000.0), IsBadge: true, Tone: components.ToneNeutral}},
+					{{Text: "LWIR Nose / Tail"}, {Text: fmt.Sprintf("%.1f / %.1f W/sr", rep.IRLWIR.NoseOn.TotalIntWsr, rep.IRLWIR.TailOn.TotalIntWsr)}, {Text: fmt.Sprintf("IRST %.0fkm", rep.IRLWIR.NoseOn.IRSTDetectRangeM/1000.0), IsBadge: true, Tone: components.ToneNeutral}},
+				}
+				return components.DataTable(gtx, th, []string{"Signature", "Value", "Metric"}, []float32{1.2, 1.3, 0.9}, sigRows)
+			})
+		}),
+	}
+
 	p.list.Axis = layout.Vertical
-	return p.list.Layout(gtx, len(lines), func(gtx layout.Context, i int) layout.Dimensions {
-		return textLinesPanel(gtx, th, []string{lines[i]})
+	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return p.list.Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, items[i])
+			})
+		})
 	})
 }

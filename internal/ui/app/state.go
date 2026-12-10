@@ -266,8 +266,31 @@ type Controller struct {
 	SelectedComp   uint32
 
 	// Optional IPC-triggered UI actions applied on the next Gio frame
-	PendingTheme   string // "dark" | "light" | ""
-	PendingUnits   bool
+	PendingTheme string // "dark" | "light" | ""
+	PendingUnits bool
+
+	// Modern 5-workspace sub-tab & interactive animation state
+	AnalyzeSubTab int // 0=Aerodynamics, 1=Propulsion, 2=Structures & FSI, 3=Stealth & Radar
+	ExportSubTab  int // 0=Blueprints, 1=DFM & TDP, 2=Requirements & PLM, 3=AI / MCP
+	Animating     bool
+
+	// Live Moving-Part deflection state (wired directly to pkg/kinematics on rebase)
+	GearDeploy01  float64 // 0=retracted, 1=deployed
+	FlapDeg       float64 // 0..40 deg
+	AileronDeg    float64 // -25..+25 deg
+	ElevatorDeg   float64 // -25..+25 deg
+	RudderDeg     float64 // -30..+30 deg
+	BayDoorDeg    float64 // 0..95 deg
+	CanopyDeg     float64 // 0..48 deg
+	TVCPitchDeg   float64 // -20..+20 deg
+	ActiveStation int     // Selected fuselage station index for 2D/3D cross-section loop
+
+	// Non-blocking debounced background physics solver state (async.go)
+	bgMu        sync.Mutex
+	bgTimer     *time.Timer
+	bgCancel    context.CancelFunc
+	bgSeq       atomic.Uint64
+	bgComputing atomic.Bool
 }
 
 // NewController initializes the IDE controller with Ref-3 F-16 loaded from pkg/refdata

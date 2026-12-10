@@ -38,27 +38,27 @@ type Palette struct {
 	AxisZ          color.NRGBA
 }
 
-// PrecisionDark returns the default dark aerospace workbench palette.
+// PrecisionDark returns the default calm matte charcoal studio aerospace palette.
 func PrecisionDark() Palette {
 	return Palette{
-		BgCanvas:       hex(0x0B0F14),
-		BgPanel:        hex(0x12171F),
-		BgElevated:     hex(0x1B2430),
-		BgHeader:       hex(0x19212C),
-		BorderSubtle:   hex(0x253040),
-		BorderStrong:   hex(0x3B4B61),
-		TextPrimary:    hex(0xE6EDF3),
-		TextSecondary:  hex(0x94A3B8),
-		TextMuted:      hex(0x64748B),
-		AccentPrimary:  hex(0x2F81F7),
-		SelectionCAD:   hex(0xF59E0B),
-		StatusNominal:  hex(0x22C55E),
-		StatusCaution:  hex(0xEAB308),
-		StatusCritical: hex(0xEF4444),
-		AIGhostAccent:  hex(0xA855F7),
-		AxisX:          hex(0xE05252),
-		AxisY:          hex(0x4CB963),
-		AxisZ:          hex(0x4A90E2),
+		BgCanvas:       hex(0x20242A),
+		BgPanel:        hex(0x252930),
+		BgElevated:     hex(0x2E333C),
+		BgHeader:       hex(0x1E2228),
+		BorderSubtle:   hex(0x363C47),
+		BorderStrong:   hex(0x4B5362),
+		TextPrimary:    hex(0xE8ECF2),
+		TextSecondary:  hex(0x9AA3B0),
+		TextMuted:      hex(0x6D7582),
+		AccentPrimary:  hex(0x4A78C2),
+		SelectionCAD:   hex(0x5D8AD4),
+		StatusNominal:  hex(0x3DA86A),
+		StatusCaution:  hex(0xC89B3C),
+		StatusCritical: hex(0xC95B5B),
+		AIGhostAccent:  hex(0x8B6FC2),
+		AxisX:          hex(0xCC5A5A),
+		AxisY:          hex(0x52A86B),
+		AxisZ:          hex(0x5688CC),
 	}
 }
 

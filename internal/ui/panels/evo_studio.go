@@ -14,6 +14,7 @@ import (
 
 	"github.com/cinderflaer/aerosym/internal/ui/app"
 	"github.com/cinderflaer/aerosym/internal/ui/charts"
+	"github.com/cinderflaer/aerosym/internal/ui/components"
 	"github.com/cinderflaer/aerosym/internal/ui/dock"
 	"github.com/cinderflaer/aerosym/internal/ui/theme"
 	"github.com/cinderflaer/aerosym/pkg/evo"
@@ -22,7 +23,8 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/plot"
 )
 
-// EvoStudioPanel implements Mode 8: GPU-Accelerated Part Evolution & Automatic Colab-CLI Cloud Offload Studio.
+// EvoStudioPanel implements the Optimize workspace: optional AI/GPU/Colab part optimization
+// and 2D SIMP structural topology with immediate baseline KPIs and preview (zero empty void).
 type EvoStudioPanel struct {
 	ctrl          *app.Controller
 	partClicks    [5]widget.Clickable
@@ -31,163 +33,170 @@ type EvoStudioPanel struct {
 	btnSurrogate  widget.Clickable
 	btnRun        widget.Clickable
 	btnApply      widget.Clickable
+	list          widget.List
 
 	cachedSimpPtr *topology.SIMPResult
 	cachedSimpOp  paint.ImageOp
+	baselineSimp  *topology.SIMPResult
 }
 
 func (p *EvoStudioPanel) ID() dock.PanelID { return "evo_studio" }
-func (p *EvoStudioPanel) Title() string    { return "GPU / Colab Part Evolution Studio (pkg/evo)" }
+func (p *EvoStudioPanel) Title() string    { return "Optimization Studio" }
+
+func (p *EvoStudioPanel) ensureBaselinePreview() *topology.SIMPResult {
+	if p.baselineSimp != nil {
+		return p.baselineSimp
+	}
+	// Fast lightweight baseline preview (16x8, 6 iters) so the workspace immediately
+	// shows a real structural rib density map on open with zero empty black void.
+	cfg := topology.DefaultWingRibConfig()
+	cfg.Nx = 16
+	cfg.Ny = 8
+	cfg.MaxIters = 6
+	res := topology.OptimizeSIMP2D(cfg)
+	p.baselineSimp = &res
+	return p.baselineSimp
+}
 
 func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	st := &p.ctrl.LiveEvo
-	parts := [5]struct {
-		kind  evo.PartKind
-		label string
-	}{
-		{evo.PartAirfoilCST, "Airfoil CST"},
-		{evo.PartWingPlanform, "Wing+Stealth"},
-		{evo.PartWingboxRibTopology, "Rib Topology (SIMP)"},
-		{evo.PartStealthChineTail, "Stealth Tail"},
-		{evo.PartSDuctNozzle, "S-Duct/Nozzle"},
+	partKinds := [5]evo.PartKind{
+		evo.PartAirfoilCST,
+		evo.PartWingPlanform,
+		evo.PartWingboxRibTopology,
+		evo.PartStealthChineTail,
+		evo.PartSDuctNozzle,
 	}
-	backends := [4]struct {
-		kind  evo.ComputeBackendKind
-		label string
-	}{
-		{evo.BackendAuto, "Auto"},
-		{evo.BackendCPU, "Local CPU"},
-		{evo.BackendLocalGPU, "Local GPU"},
-		{evo.BackendColabGPU, "Colab GPU"},
-	}
-	gpus := [4]evo.ColabGPU{colab.GPUT4, colab.GPUL4, colab.GPUA100, colab.GPUH100}
-
-	gpuDesc := "No local Vulkan/ROCm GPU detected (CPU fallback)"
-	if st.GPUProbe.Available {
-		api := "Vulkan"
-		if st.GPUProbe.ROCm {
-			api = "ROCm+Vulkan"
-		} else if st.GPUProbe.CUDA {
-			api = "CUDA+Vulkan"
-		} else if st.GPUProbe.Metal {
-			api = "Metal"
+	partLabels := []string{"Airfoil", "Wing+LO", "Rib SIMP", "Tail", "Nozzle"}
+	activePart := 0
+	for i, pk := range partKinds {
+		if st.Part == pk {
+			activePart = i
+			break
 		}
-		gpuDesc = fmt.Sprintf("%s (%s, %d MB VRAM)", st.GPUProbe.DeviceName, api, st.GPUProbe.VRAMBytes/(1024*1024))
-	}
-	surrLbl := "AI Neural Surrogate: OFF"
-	if st.UseSurrogate {
-		surrLbl = "AI Neural Surrogate: ON"
 	}
 
-	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	backendKinds := [4]evo.ComputeBackendKind{
+		evo.BackendAuto,
+		evo.BackendCPU,
+		evo.BackendLocalGPU,
+		evo.BackendColabGPU,
+	}
+	backendLabels := []string{"Auto", "CPU", "Local GPU", "Colab"}
+	activeBackend := 0
+	for i, bk := range backendKinds {
+		if st.Backend == bk {
+			activeBackend = i
+			break
+		}
+	}
+
+	gpus := [4]evo.ColabGPU{colab.GPUT4, colab.GPUL4, colab.GPUA100, colab.GPUH100}
+	gpuLabels := []string{"T4", "L4", "A100", "H100"}
+	activeGPU := 1
+	for i, g := range gpus {
+		if st.ColabGPU == g {
+			activeGPU = i
+			break
+		}
+	}
+
+	gpuVal := "CPU Fallback"
+	gpuBadge := "LOCAL"
+	if st.GPUProbe.Available {
+		gpuVal = st.GPUProbe.DeviceName
+		gpuBadge = fmt.Sprintf("%d GB", st.GPUProbe.VRAMBytes/(1024*1024*1024))
+	}
+	fitVal := fmt.Sprintf("L/D %.1f", p.ctrl.LiveAero.LDMax)
+	fitBadge := "BASELINE"
+	fitTone := components.ToneNeutral
+	if st.Result != nil {
+		fitVal = fmt.Sprintf("%.3f -> %.3f", st.Result.Baseline.ScalarScore, st.Result.Best.ScalarScore)
+		fitBadge = fmt.Sprintf("%d ms", st.Result.ElapsedMS)
+		fitTone = components.ToneNominal
+	}
+	surrVal := "Active"
+	if !st.UseSurrogate {
+		surrVal = "Off"
+	}
+
+	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			// Hardware probe & pretrained L4 ResNet-MLP surrogate badge
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return textLinesPanel(gtx, th, []string{
-					"Local GPU Probe: " + gpuDesc,
-					"Cloud Offload:   " + st.ColabStatus,
-					st.PretrainedBadge,
-				})
-			}),
-			sectionHeader(gtx, th, "PART TARGET"),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				children := make([]layout.FlexChild, 0, len(parts))
-				for i, pt := range parts {
-					idx, pk, lbl := i, pt.kind, pt.label
-					children = append(children, toggleBtn(gtx, th, &p.partClicks[idx], lbl, st.Part == pk, func() {
-						st.Part = pk
-						p.ctrl.MarkDirty(app.DirtyLayout)
-					}))
-				}
-				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, children...)
-			}),
-			sectionHeader(gtx, th, "COMPUTE BACKEND & COLAB GPU"),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				children := make([]layout.FlexChild, 0, len(backends)+len(gpus))
-				for i, bk := range backends {
-					idx, bKind, lbl := i, bk.kind, bk.label
-					children = append(children, toggleBtn(gtx, th, &p.backendClicks[idx], lbl, st.Backend == bKind, func() {
-						st.Backend = bKind
-						p.ctrl.MarkDirty(app.DirtyLayout)
-					}))
-				}
-				for i, g := range gpus {
-					idx, gpu := i, g
-					children = append(children, toggleBtn(gtx, th, &p.gpuClicks[idx], string(gpu), st.ColabGPU == gpu, func() {
-						st.ColabGPU = gpu
-						p.ctrl.MarkDirty(app.DirtyLayout)
-					}))
-				}
-				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, children...)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						toggleBtn(gtx, th, &p.btnSurrogate, surrLbl, st.UseSurrogate, func() {
-							st.UseSurrogate = !st.UseSurrogate
-							p.ctrl.MarkDirty(app.DirtyLayout)
-						}),
-						accentBtn(gtx, th, &p.btnRun, "Run Evolution", th.Pal.AIGhostAccent, func() {
-							_, _ = p.ctrl.RunEvolutionNow()
-						}),
-						accentBtn(gtx, th, &p.btnApply, "Apply Best Candidate", th.Pal.StatusNominal, func() {
-							_ = p.ctrl.ApplyBestEvoCandidate()
-						}),
-					)
-				})
-			}),
-			// Status / Result summary
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lines := p.resultSummaryLines(st)
-				return textLinesPanel(gtx, th, lines)
-			}),
-			// Visualization: SIMP Topology Density Heatmap OR Generation Convergence Chart
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				if st.Result == nil {
-					return textLinesPanel(gtx, th, []string{
-						"Click [Run Evolution] to launch multi-objective NSGA-II / 2D SIMP Topology optimization.",
-						"Neural-Ensemble UCB Surrogate screens candidate generations 10x faster with uncertainty bounds.",
+				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.KPIGrid(gtx, th, 3, []components.KPI{
+						{Label: "Compute", Value: gpuVal, Badge: gpuBadge, Tone: components.ToneNeutral},
+						{Label: "Fitness", Value: fitVal, Badge: fitBadge, Tone: fitTone},
+						{Label: "Neural Surrogate", Value: surrVal, Badge: "RESNET", Tone: components.ToneAccent},
 					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.Card(gtx, th, "Optional Part Optimization", func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return components.SegmentedControl(gtx, th, partLabels, activePart, p.partClicks[:], func(idx int) {
+										st.Part = partKinds[idx]
+										p.ctrl.MarkDirty(app.DirtyLayout)
+									})
+								})
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+												return components.SegmentedControl(gtx, th, backendLabels, activeBackend, p.backendClicks[:], func(idx int) {
+													st.Backend = backendKinds[idx]
+													p.ctrl.MarkDirty(app.DirtyLayout)
+												})
+											})
+										}),
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return components.SegmentedControl(gtx, th, gpuLabels, activeGPU, p.gpuClicks[:], func(idx int) {
+												st.ColabGPU = gpus[idx]
+												p.ctrl.MarkDirty(app.DirtyLayout)
+											})
+										}),
+									)
+								})
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								surrLbl := "Surrogate: Off"
+								if st.UseSurrogate {
+									surrLbl = "Surrogate: On"
+								}
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									accentBtn(gtx, th, &p.btnRun, "Run Part Optimization", th.Pal.AccentPrimary, func() {
+										_, _ = p.ctrl.RunEvolutionNow()
+									}),
+									toolBtn(gtx, th, &p.btnApply, "Apply Best", func() {
+										_ = p.ctrl.ApplyBestEvoCandidate()
+									}),
+									toggleBtn(gtx, th, &p.btnSurrogate, surrLbl, st.UseSurrogate, func() {
+										st.UseSurrogate = !st.UseSurrogate
+										p.ctrl.MarkDirty(app.DirtyLayout)
+									}),
+								)
+							}),
+						)
+					})
+				})
+			}),
+			// Visualization: live SIMP Topology Density Heatmap OR Convergence Chart (never an empty black void!)
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if st.Result != nil && st.Result.TopologyResult != nil && len(st.Result.TopologyResult.Densities) > 0 {
+					return p.layoutSIMPHeatmap(gtx, th, st.Result.TopologyResult, "Optimized Wing-Rib SIMP Topology")
 				}
-				if st.Result.TopologyResult != nil && len(st.Result.TopologyResult.Densities) > 0 {
-					return p.layoutSIMPHeatmap(gtx, th, st.Result.TopologyResult)
+				if st.Result != nil {
+					return p.layoutConvergenceChart(gtx, th, st.Result)
 				}
-				return p.layoutConvergenceChart(gtx, th, st.Result)
+				return p.layoutSIMPHeatmap(gtx, th, p.ensureBaselinePreview(), "Baseline Wing-Rib SIMP Preview (Click Run to Optimize)")
 			}),
 		)
 	})
-}
-
-func (p *EvoStudioPanel) resultSummaryLines(st *app.LiveEvoState) []string {
-	var lines []string
-	if st.LastError != "" {
-		lines = append(lines, "Error: "+st.LastError)
-	}
-	if st.Result != nil {
-		res := st.Result
-		lines = append(lines, fmt.Sprintf("Backend Used: %s (%d ms) | %s", res.BackendUsed, res.ElapsedMS, res.RoutingReason))
-		lines = append(lines, fmt.Sprintf("Fitness: Baseline %.3f -> Best %.3f | Pareto Front: %d candidates",
-			res.Baseline.ScalarScore, res.Best.ScalarScore, len(res.ParetoFront)))
-		if len(res.History) > 0 {
-			last := res.History[len(res.History)-1]
-			if last.SurrogateEnabled {
-				lines = append(lines, fmt.Sprintf("AI Neural Surrogate: R^2 = %.3f | MAE = %.4f | Exact Evals Saved = %d",
-					last.SurrogateR2, last.SurrogateMAE, last.ExactEvalsSaved))
-			}
-		}
-		if res.TopologyResult != nil {
-			tr := res.TopologyResult
-			lines = append(lines, fmt.Sprintf("SIMP Rib Topology: Compliance %.2f -> %.2f | VolFrac %.2f | Mass Reduction %.1f%% | %d CNC cutouts",
-				tr.InitialCompliance, tr.FinalCompliance, tr.VolumeFraction, tr.MassReductionPct, len(tr.CutoutContours)))
-		}
-		if res.FallbackWarning != "" {
-			lines = append(lines, "Note: "+res.FallbackWarning)
-		}
-	}
-	if st.AppliedNote != "" {
-		lines = append(lines, st.AppliedNote)
-	}
-	return lines
 }
 
 func (p *EvoStudioPanel) layoutConvergenceChart(gtx layout.Context, th *theme.Theme, res *evo.EvolutionResult) layout.Dimensions {
@@ -211,48 +220,42 @@ func (p *EvoStudioPanel) layoutConvergenceChart(gtx layout.Context, th *theme.Th
 	})
 }
 
-func (p *EvoStudioPanel) layoutSIMPHeatmap(gtx layout.Context, th *theme.Theme, tr *topology.SIMPResult) layout.Dimensions {
-	sz := gtx.Constraints.Max
-	if sz.X < 40 || sz.Y < 40 || tr.Config.Nx <= 0 || tr.Config.Ny <= 0 {
-		return layout.Dimensions{Size: sz}
-	}
-	paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: sz}.Op())
+func (p *EvoStudioPanel) layoutSIMPHeatmap(gtx layout.Context, th *theme.Theme, tr *topology.SIMPResult, title string) layout.Dimensions {
+	return components.Card(gtx, th, fmt.Sprintf("%s (VolFrac %.2f · Mass -%.1f%%)", title, tr.VolumeFraction, tr.MassReductionPct), func(gtx layout.Context) layout.Dimensions {
+		sz := gtx.Constraints.Max
+		if sz.X < 40 || sz.Y < 40 || tr.Config.Nx <= 0 || tr.Config.Ny <= 0 {
+			return layout.Dimensions{Size: sz}
+		}
+		paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: sz}.Op())
 
-	if p.cachedSimpPtr != tr {
-		nx, ny := tr.Config.Nx, tr.Config.Ny
-		scale := max(4, min(sz.X/nx, (sz.Y-24)/ny))
-		imgW, imgH := nx*scale, ny*scale
-		img := image.NewRGBA(image.Rect(0, 0, imgW, imgH))
-		for iy := 0; iy < ny; iy++ {
-			for ix := 0; ix < nx; ix++ {
-				rho := tr.Densities[iy*nx+ix]
-				if rho < 0 {
-					rho = 0
-				} else if rho > 1 {
-					rho = 1
-				}
-				// High-contrast industrial cyan-steel density ramp on deep dark canvas
-				col := color.RGBA{
-					R: uint8(11 + rho*70),
-					G: uint8(15 + rho*185),
-					B: uint8(20 + rho*225),
-					A: 255,
-				}
-				// Flip Y so top of rib is at top of image
-				py0 := (ny - 1 - iy) * scale
-				px0 := ix * scale
-				for dy := 0; dy < scale; dy++ {
-					for dx := 0; dx < scale; dx++ {
-						img.SetRGBA(px0+dx, py0+dy, col)
+		if p.cachedSimpPtr != tr {
+			nx, ny := tr.Config.Nx, tr.Config.Ny
+			scale := max(6, min(sz.X/nx, max(120, sz.Y)/ny))
+			imgW, imgH := nx*scale, ny*scale
+			img := image.NewRGBA(image.Rect(0, 0, imgW, imgH))
+			for iy := 0; iy < ny; iy++ {
+				for ix := 0; ix < nx; ix++ {
+					rho := math.Max(0, math.Min(1, tr.Densities[iy*nx+ix]))
+					// Calm studio steel-blue density ramp
+					col := color.RGBA{
+						R: uint8(32 + rho*155),
+						G: uint8(36 + rho*170),
+						B: uint8(44 + rho*190),
+						A: 255,
+					}
+					py0 := (ny - 1 - iy) * scale
+					px0 := ix * scale
+					for dy := 0; dy < scale; dy++ {
+						for dx := 0; dx < scale; dx++ {
+							img.SetRGBA(px0+dx, py0+dy, col)
+						}
 					}
 				}
 			}
+			p.cachedSimpOp = paint.NewImageOp(img)
+			p.cachedSimpPtr = tr
 		}
-		p.cachedSimpOp = paint.NewImageOp(img)
-		p.cachedSimpPtr = tr
-	}
 
-	return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		area := clip.Rect{Max: sz}.Push(gtx.Ops)
 		p.cachedSimpOp.Add(gtx.Ops)
 		paint.PaintOp{}.Add(gtx.Ops)
@@ -269,7 +272,6 @@ func turboColor(t float64) color.RGBA {
 	if t > 1 {
 		t = 1
 	}
-	// Smooth Turbo-like polynomial approximation
 	r := math.Max(0, math.Min(1, 0.1357+t*(4.6153+t*(-42.6603+t*(132.1310+t*(-152.9423+t*59.2863))))))
 	g := math.Max(0, math.Min(1, 0.0914+t*(2.2641+t*(1.4022+t*(-14.8726+t*(18.4264-t*6.8902))))))
 	b := math.Max(0, math.Min(1, 0.1066+t*(12.7419+t*(-60.5820+t*(110.3627+t*(-89.9031+t*27.3482))))))

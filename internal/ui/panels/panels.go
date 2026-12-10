@@ -1,6 +1,5 @@
 // Package panels implements all interactive engineering workbench panels for
-// AeroSym's 7 Native UI IDE modes (CAD, Aero, Struct/Prop, 6-DOF/FBW,
-// Blueprint Studio, AI/MCP Co-Engineer, and Stealth & Radar).
+// AeroSym's 5 modern workspaces (Model, Analyze, Fly, Optimize, Export).
 package panels
 
 import (
@@ -11,6 +10,7 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -18,6 +18,7 @@ import (
 	"gioui.org/widget/material"
 
 	"github.com/cinderflaer/aerosym/internal/ui/app"
+	"github.com/cinderflaer/aerosym/internal/ui/components"
 	"github.com/cinderflaer/aerosym/internal/ui/dock"
 	"github.com/cinderflaer/aerosym/internal/ui/theme"
 	"github.com/cinderflaer/aerosym/pkg/render/camera"
@@ -40,6 +41,7 @@ func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 		"flight_splane":      &SPlanePanel{ctrl: ctrl},
 		"blueprint_sheet":    &BlueprintSheetPanel{ctrl: ctrl, zoom: 1.0, showOML: true, showDims: true, showChrome: true, showStruct: true},
 		"blueprint_dfm":      &BlueprintDFMPanel{ctrl: ctrl},
+		"plm_requirements":   &PLMRequirementsPanel{ctrl: ctrl},
 		"mcp_review":         &MCPReviewPanel{ctrl: ctrl},
 		"radar_rcs_polar":    &RadarRCSPolarPanel{ctrl: ctrl},
 		"radar_bvr_audit":    &RadarBVRAuditPanel{ctrl: ctrl},
@@ -59,10 +61,11 @@ type viewportCacheKey struct {
 	physW          int
 	physH          int
 	darkTheme      bool
+	halfRes        bool
 }
 
-// ViewportPanel renders the physical-pixel 1:1 3D CAD/Aero viewport with cached
-// software rasterization (<1ms static frames), orbit, pan, zoom, slice & picking.
+// ViewportPanel renders the physical-pixel 1:1 3D Studio CAD/Aero viewport with cached
+// software rasterization (<1ms static frames), calm floating toolbar, orbit, pan, zoom & picking.
 type ViewportPanel struct {
 	ctrl       *app.Controller
 	fb         *swrast.Framebuffer
@@ -71,104 +74,52 @@ type ViewportPanel struct {
 	cachedOp   paint.ImageOp
 	lastAspect float64
 
-	dragging  bool
-	panMode   bool
-	lastPos   f32.Point
-	btnMatte  widget.Clickable
-	btnWire   widget.Clickable
-	btnCp     widget.Clickable
-	btnRCS    widget.Clickable
-	btnFront  widget.Clickable
-	btnSide   widget.Clickable
-	btnTop    widget.Clickable
-	btnIso    widget.Clickable
-	btnFit    widget.Clickable
-	btnSlice  widget.Clickable
-	btnMachCn widget.Clickable
+	dragging      bool
+	panMode       bool
+	lastPos       f32.Point
+	viewPresetIdx int // 0=Iso, 1=Top, 2=Front, 3=Side
+
+	shadeClicks [4]widget.Clickable
+	btnView     widget.Clickable
+	btnFit      widget.Clickable
+	btnSlice    widget.Clickable
+	btnMachCn   widget.Clickable
+	btnUndo     widget.Clickable
 }
 
 func (p *ViewportPanel) ID() dock.PanelID { return "viewport" }
-func (p *ViewportPanel) Title() string    { return "3D CAD / Aero Viewport" }
+func (p *ViewportPanel) Title() string    { return "3D Studio Viewport" }
+
+func (p *ViewportPanel) activeShadingIdx() int {
+	if p.ctrl.ShowRCSOverlay && p.ctrl.Shading == swrast.ShadingColormap {
+		return 3
+	}
+	switch p.ctrl.Shading {
+	case swrast.ShadingWireframeHLR:
+		return 1
+	case swrast.ShadingColormap:
+		return 2
+	default:
+		return 0
+	}
+}
 
 func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					toggleBtn(gtx, th, &p.btnMatte, "Matte", !p.ctrl.ShowRCSOverlay && p.ctrl.Shading == swrast.ShadingMatte, func() {
-						p.ctrl.ShowRCSOverlay = false
-						p.ctrl.Shading = swrast.ShadingMatte
-						p.ctrl.RebuildScene()
-					}),
-					toggleBtn(gtx, th, &p.btnWire, "Wire", !p.ctrl.ShowRCSOverlay && p.ctrl.Shading == swrast.ShadingWireframeHLR, func() {
-						p.ctrl.ShowRCSOverlay = false
-						p.ctrl.Shading = swrast.ShadingWireframeHLR
-						p.ctrl.RebuildScene()
-					}),
-					toggleBtn(gtx, th, &p.btnCp, "Cp", !p.ctrl.ShowRCSOverlay && p.ctrl.Shading == swrast.ShadingColormap, func() {
-						p.ctrl.ShowRCSOverlay = false
-						p.ctrl.Colormap = "coolwarm"
-						p.ctrl.Shading = swrast.ShadingColormap
-						p.ctrl.RebuildScene()
-					}),
-					toggleBtn(gtx, th, &p.btnRCS, "RCS", p.ctrl.ShowRCSOverlay && p.ctrl.Shading == swrast.ShadingColormap, func() {
-						p.ctrl.ShowRCSOverlay = true
-						p.ctrl.Colormap = "turbo"
-						p.ctrl.Shading = swrast.ShadingColormap
-						p.ctrl.RebuildScene()
-					}),
-					toolBtn(gtx, th, &p.btnFront, "Front", func() {
-						p.ctrl.Camera.Snap(camera.PresetFront)
-						p.ctrl.MarkDirty(app.DirtyCamera)
-					}),
-					toolBtn(gtx, th, &p.btnSide, "Side", func() {
-						p.ctrl.Camera.Snap(camera.PresetRight)
-						p.ctrl.MarkDirty(app.DirtyCamera)
-					}),
-					toolBtn(gtx, th, &p.btnTop, "Top", func() {
-						p.ctrl.Camera.Snap(camera.PresetTop)
-						p.ctrl.MarkDirty(app.DirtyCamera)
-					}),
-					toolBtn(gtx, th, &p.btnIso, "Iso", func() {
-						p.ctrl.Camera.Snap(camera.PresetIso)
-						p.ctrl.MarkDirty(app.DirtyCamera)
-					}),
-					toolBtn(gtx, th, &p.btnFit, "Fit", func() {
-						if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
-							asp := p.lastAspect
-							if asp <= 0 {
-								asp = 1.5
-							}
-							p.ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, asp)
-							p.ctrl.MarkDirty(app.DirtyCamera)
-						}
-					}),
-					toggleBtn(gtx, th, &p.btnSlice, "Slice", p.ctrl.SliceActive, func() {
-						p.ctrl.SliceActive = !p.ctrl.SliceActive
-						if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
-							p.ctrl.SliceX = float32((sc.Primary.BBox.Min.X + sc.Primary.BBox.Max.X) * 0.5)
-						}
-						p.ctrl.MarkDirty(app.DirtyCamera)
-					}),
-					toggleBtn(gtx, th, &p.btnMachCn, "Mach", p.ctrl.ShowMachCone, func() {
-						p.ctrl.ShowMachCone = !p.ctrl.ShowMachCone
-						p.ctrl.RebuildScene()
-					}),
-				)
-			})
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			physW, physH := gtx.Constraints.Max.X, gtx.Constraints.Max.Y
-			if physW < 8 || physH < 8 {
-				return layout.Dimensions{Size: gtx.Constraints.Max}
-			}
-			aspect := float64(physW) / float64(physH)
-			if p.lastAspect == 0 {
-				if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
-					p.ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, aspect)
-				}
-			}
-			p.lastAspect = aspect
+	physW, physH := gtx.Constraints.Max.X, gtx.Constraints.Max.Y
+	if physW < 8 || physH < 8 {
+		return layout.Dimensions{Size: gtx.Constraints.Max}
+	}
+	aspect := float64(physW) / float64(physH)
+	if p.lastAspect == 0 {
+		if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
+			p.ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, aspect)
+		}
+	}
+	p.lastAspect = aspect
+
+	return layout.Stack{}.Layout(gtx,
+		// Layer 1: Full-canvas 3D Studio Viewport
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			area := clip.Rect{Max: image.Pt(physW, physH)}.Push(gtx.Ops)
 			event.Op(gtx.Ops, p)
 			for {
@@ -209,6 +160,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 					case pointer.Release:
 						p.dragging = false
 						p.panMode = false
+						p.ctrl.MarkDirty(app.DirtyCamera)
 					case pointer.Scroll:
 						if pe.Scroll.Y > 0 {
 							p.ctrl.Camera.Zoom(1.12)
@@ -220,6 +172,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				}
 			}
 
+			useHalfRes := p.dragging || p.ctrl.Animating
 			key := viewportCacheKey{
 				sceneVersion:   p.ctrl.SceneVersion(),
 				camera:         p.ctrl.Camera,
@@ -232,6 +185,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				physW:          physW,
 				physH:          physH,
 				darkTheme:      th.Dark,
+				halfRes:        useHalfRes,
 			}
 
 			if !p.cacheValid || p.cacheKey != key || p.fb == nil {
@@ -265,7 +219,107 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			area.Pop()
 			return layout.Dimensions{Size: image.Pt(physW, physH)}
 		}),
+
+		// Layer 2: Calm Floating Bottom-Center Studio Dock (never wraps!)
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			return layout.S.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Bottom: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return p.layoutFloatingDock(gtx, th)
+				})
+			})
+		}),
+
+		// Layer 3: Subtle Contextual Shortcut Hint (bottom-right when wide enough)
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			if physW < 640 {
+				return layout.Dimensions{}
+			}
+			return layout.SE.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(10), Bottom: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, "Drag: Orbit · R-Drag: Pan · Scroll: Zoom")
+					lbl.TextSize = unit.Sp(9)
+					lbl.Color = color.NRGBA{R: 0xC8, G: 0xD0, B: 0xDC, A: 0xB8}
+					return lbl.Layout(gtx)
+				})
+			})
+		}),
 	)
+}
+
+func (p *ViewportPanel) layoutFloatingDock(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	viewLabels := [4]string{"Iso v", "Top v", "Front v", "Side v"}
+	viewPresets := [4]camera.Preset{camera.PresetIso, camera.PresetTop, camera.PresetFront, camera.PresetRight}
+
+	macro := op.Record(gtx.Ops)
+	dims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.SegmentedControl(gtx, th, []string{"Solid", "Wire", "Cp", "RCS"}, p.activeShadingIdx(), p.shadeClicks[:], func(idx int) {
+						switch idx {
+						case 0:
+							p.ctrl.ShowRCSOverlay = false
+							p.ctrl.Shading = swrast.ShadingMatte
+						case 1:
+							p.ctrl.ShowRCSOverlay = false
+							p.ctrl.Shading = swrast.ShadingWireframeHLR
+						case 2:
+							p.ctrl.ShowRCSOverlay = false
+							p.ctrl.Colormap = "coolwarm"
+							p.ctrl.Shading = swrast.ShadingColormap
+						case 3:
+							p.ctrl.ShowRCSOverlay = true
+							p.ctrl.Colormap = "turbo"
+							p.ctrl.Shading = swrast.ShadingColormap
+						}
+						p.ctrl.RebuildScene()
+					})
+				})
+			}),
+			toolBtn(gtx, th, &p.btnView, viewLabels[p.viewPresetIdx], func() {
+				p.viewPresetIdx = (p.viewPresetIdx + 1) % len(viewPresets)
+				p.ctrl.Camera.Snap(viewPresets[p.viewPresetIdx])
+				p.ctrl.MarkDirty(app.DirtyCamera)
+			}),
+			toolBtn(gtx, th, &p.btnFit, "Fit", func() {
+				if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
+					asp := p.lastAspect
+					if asp <= 0 {
+						asp = 1.5
+					}
+					p.ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, asp)
+					p.ctrl.MarkDirty(app.DirtyCamera)
+				}
+			}),
+			toggleBtn(gtx, th, &p.btnSlice, "Slice", p.ctrl.SliceActive, func() {
+				p.ctrl.SliceActive = !p.ctrl.SliceActive
+				if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
+					p.ctrl.SliceX = float32((sc.Primary.BBox.Min.X + sc.Primary.BBox.Max.X) * 0.5)
+				}
+				p.ctrl.MarkDirty(app.DirtyCamera)
+			}),
+			toggleBtn(gtx, th, &p.btnMachCn, "Mach", p.ctrl.ShowMachCone, func() {
+				p.ctrl.ShowMachCone = !p.ctrl.ShowMachCone
+				p.ctrl.RebuildScene()
+			}),
+			toolBtn(gtx, th, &p.btnUndo, "Undo", func() {
+				_ = p.ctrl.Undo()
+			}),
+		)
+	})
+	call := macro.Stop()
+
+	bg := color.NRGBA{R: 0x1E, G: 0x22, B: 0x28, A: 0xEB}
+	border := th.Pal.BorderSubtle
+	if !th.Dark {
+		bg = color.NRGBA{R: 0xF4, G: 0xF6, B: 0xF9, A: 0xEB}
+	}
+	r := image.Rect(0, 0, dims.Size.X, dims.Size.Y)
+	rr := clip.UniformRRect(r, gtx.Dp(unit.Dp(8)))
+	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	call.Add(gtx.Ops)
+	return dims
 }
 
 func toolBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, fn func()) layout.FlexChild {
@@ -280,8 +334,8 @@ func toggleBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label
 		return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			btn := material.Button(th.Mat, clk, label)
 			btn.TextSize = unit.Sp(10)
-			btn.CornerRadius = unit.Dp(4)
-			btn.Inset = layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7), Top: unit.Dp(3), Bottom: unit.Dp(3)}
+			btn.CornerRadius = unit.Dp(5)
+			btn.Inset = layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(4)}
 			if active {
 				btn.Background = th.Pal.AccentPrimary
 				btn.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
@@ -302,8 +356,8 @@ func accentBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label
 		return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			btn := material.Button(th.Mat, clk, label)
 			btn.TextSize = unit.Sp(10)
-			btn.CornerRadius = unit.Dp(4)
-			btn.Inset = layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7), Top: unit.Dp(3), Bottom: unit.Dp(3)}
+			btn.CornerRadius = unit.Dp(5)
+			btn.Inset = layout.Inset{Left: unit.Dp(9), Right: unit.Dp(9), Top: unit.Dp(5), Bottom: unit.Dp(5)}
 			btn.Background = bg
 			btn.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 			return btn.Layout(gtx)
@@ -330,10 +384,10 @@ func stepperRow(gtx layout.Context, th *theme.Theme, label, value string, decClk
 
 func sectionHeader(gtx layout.Context, th *theme.Theme, title string) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, title)
 			lbl.TextSize = unit.Sp(10)
-			lbl.Color = th.Pal.SelectionCAD
+			lbl.Color = th.Pal.TextSecondary
 			return lbl.Layout(gtx)
 		})
 	})
@@ -347,7 +401,7 @@ func textLinesPanel(gtx layout.Context, th *theme.Theme, lines []string) layout.
 			lbl := material.Body2(th.Mat, txt)
 			lbl.TextSize = unit.Sp(11)
 			lbl.Color = th.Pal.TextPrimary
-			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(2)}.Layout(gtx, lbl.Layout)
+			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(1)}.Layout(gtx, lbl.Layout)
 		}))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)

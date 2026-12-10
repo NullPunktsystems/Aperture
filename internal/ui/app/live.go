@@ -123,6 +123,10 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	defaultMach := 0.85
 	defaultRAM := "PEC"
 	switch refID {
+	case "blank", "new_blank":
+		refID = "blank"
+		defaultMach = 0.65
+		m = buildBlankStarterAircraft()
 	case "ref1_c172", "c172":
 		refID = "ref1_c172"
 		defaultMach = 0.25
