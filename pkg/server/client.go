@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -403,6 +405,311 @@ func (c *Client) DeleteEncryptedVault(ctx context.Context, vaultID string) error
 	return c.doJSON(ctx, http.MethodDelete, path, nil, nil, true)
 }
 
+// ListBranches lists all VCS branches for projectID.
+func (c *Client) ListBranches(ctx context.Context, projectID string) ([]VCSBranchInfo, error) {
+	var resp struct {
+		Branches []VCSBranchInfo `json:"branches"`
+	}
+	path := fmt.Sprintf("/api/v1/projects/%s/branches", url.PathEscape(projectID))
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &resp, true); err != nil {
+		return nil, err
+	}
+	if resp.Branches == nil {
+		return []VCSBranchInfo{}, nil
+	}
+	return resp.Branches, nil
+}
+
+// CreateBranch creates a new named VCS branch on projectID.
+func (c *Client) CreateBranch(ctx context.Context, projectID string, req CreateBranchRequest) (*VCSBranchInfo, error) {
+	var out VCSBranchInfo
+	path := fmt.Sprintf("/api/v1/projects/%s/branches", url.PathEscape(projectID))
+	if err := c.doJSON(ctx, http.MethodPost, path, req, &out, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// DeleteBranch removes a non-main branch from projectID.
+func (c *Client) DeleteBranch(ctx context.Context, projectID, branch string) error {
+	path := fmt.Sprintf("/api/v1/projects/%s/branches/%s", url.PathEscape(projectID), branch)
+	return c.doJSON(ctx, http.MethodDelete, path, nil, nil, true)
+}
+
+// ListCommits returns the reverse-chronological commit log and head commit ID for a project branch.
+func (c *Client) ListCommits(
+	ctx context.Context,
+	projectID string,
+	branch string,
+	limit int,
+) ([]VCSCommit, string, error) {
+	q := url.Values{}
+	if branch != "" {
+		q.Set("branch", branch)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := fmt.Sprintf("/api/v1/projects/%s/commits", url.PathEscape(projectID))
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	var resp struct {
+		HeadCommitID string      `json:"head_commit_id"`
+		Commits      []VCSCommit `json:"commits"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &resp, true); err != nil {
+		return nil, "", err
+	}
+	if resp.Commits == nil {
+		resp.Commits = []VCSCommit{}
+	}
+	return resp.Commits, resp.HeadCommitID, nil
+}
+
+// GetCommit retrieves a single VCSCommit by ID.
+func (c *Client) GetCommit(ctx context.Context, projectID, commitID string) (*VCSCommit, error) {
+	var out VCSCommit
+	path := fmt.Sprintf("/api/v1/projects/%s/commits/%s", url.PathEscape(projectID), url.PathEscape(commitID))
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// DiffCommits returns the structured JSON-path diff between two commits or branch refs.
+func (c *Client) DiffCommits(ctx context.Context, projectID, fromRef, toRef string) (*VCSDiffResponse, error) {
+	q := url.Values{}
+	q.Set("from", fromRef)
+	q.Set("to", toRef)
+	path := fmt.Sprintf("/api/v1/projects/%s/diff?%s", url.PathEscape(projectID), q.Encode())
+	var out VCSDiffResponse
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// PushCommit pushes a commit to a project branch, auto-merging non-conflicting concurrent edits.
+// On field-level conflicts, the returned error is a *MergeConflictError.
+func (c *Client) PushCommit(
+	ctx context.Context,
+	projectID string,
+	req CreateCommitRequest,
+) (*CreateCommitResponse, error) {
+	var out CreateCommitResponse
+	path := fmt.Sprintf("/api/v1/projects/%s/commits", url.PathEscape(projectID))
+	if err := c.doJSON(ctx, http.MethodPost, path, req, &out, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// MergeBranch merges source_branch or source_commit into target_branch with optional conflict resolutions.
+func (c *Client) MergeBranch(
+	ctx context.Context,
+	projectID string,
+	req MergeBranchRequest,
+) (*CreateCommitResponse, error) {
+	var out CreateCommitResponse
+	path := fmt.Sprintf("/api/v1/projects/%s/merge", url.PathEscape(projectID))
+	if err := c.doJSON(ctx, http.MethodPost, path, req, &out, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// SetVaultCollaborators replaces the authorized collaborator user ID allowlist on a blind vault (owner-only).
+func (c *Client) SetVaultCollaborators(
+	ctx context.Context,
+	vaultID string,
+	collaborators []string,
+) ([]string, error) {
+	var resp struct {
+		Collaborators []string `json:"collaborators"`
+	}
+	path := fmt.Sprintf("/api/v1/vaults/%s/collaborators", url.PathEscape(vaultID))
+	req := SetVaultCollaboratorsRequest{Collaborators: collaborators}
+	if err := c.doJSON(ctx, http.MethodPut, path, req, &resp, true); err != nil {
+		return nil, err
+	}
+	if resp.Collaborators == nil {
+		return []string{}, nil
+	}
+	return resp.Collaborators, nil
+}
+
+// ListVaultBranches lists opaque commit branches for a blind vault.
+func (c *Client) ListVaultBranches(ctx context.Context, vaultID string) ([]VCSBranchInfo, error) {
+	var resp struct {
+		Branches []VCSBranchInfo `json:"branches"`
+	}
+	path := fmt.Sprintf("/api/v1/vaults/%s/branches", url.PathEscape(vaultID))
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &resp, true); err != nil {
+		return nil, err
+	}
+	if resp.Branches == nil {
+		return []VCSBranchInfo{}, nil
+	}
+	return resp.Branches, nil
+}
+
+// ListVaultCommits lists opaque commit summaries for a blind vault branch.
+func (c *Client) ListVaultCommits(
+	ctx context.Context,
+	vaultID string,
+	branch string,
+	limit int,
+) ([]EncryptedVaultCommit, string, error) {
+	q := url.Values{}
+	if branch != "" {
+		q.Set("branch", branch)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := fmt.Sprintf("/api/v1/vaults/%s/commits", url.PathEscape(vaultID))
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	var resp struct {
+		HeadCommitID string                 `json:"head_commit_id"`
+		Commits      []EncryptedVaultCommit `json:"commits"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &resp, true); err != nil {
+		return nil, "", err
+	}
+	if resp.Commits == nil {
+		resp.Commits = []EncryptedVaultCommit{}
+	}
+	return resp.Commits, resp.HeadCommitID, nil
+}
+
+// PushVaultCommit uploads a single pre-encrypted commit blob to a blind vault branch.
+func (c *Client) PushVaultCommit(
+	ctx context.Context,
+	vaultID string,
+	req PushVaultCommitRequest,
+) (*PushVaultCommitResponse, error) {
+	var out PushVaultCommitResponse
+	path := fmt.Sprintf("/api/v1/vaults/%s/commits", url.PathEscape(vaultID))
+	if err := c.doJSON(ctx, http.MethodPost, path, req, &out, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// PushEncryptedVaultWithAutoMerge encrypts localProj client-side and pushes it to a blind vault branch.
+// If the server returns 409 Conflict because another collaborator pushed concurrently, the client
+// decrypts the LCA and remote head locally in RAM using secret, runs Merge3Way(lca, local, remote),
+// re-encrypts the merged ProjectBundle with a fresh salt and nonce, and pushes a 2-parent merge commit.
+// True field-level conflicts return a structured *MergeConflictError without exposing any plaintext to the server.
+func (c *Client) PushEncryptedVaultWithAutoMerge(
+	ctx context.Context,
+	vaultID string,
+	branch string,
+	baseCommitID string,
+	localProj *storage.ProjectBundle,
+	secret *storage.SecretBuf,
+) (*PushVaultCommitResponse, error) {
+	if branch == "" {
+		branch = "main"
+	}
+	if localProj == nil {
+		return nil, errors.New("client: nil local project bundle")
+	}
+
+	blob, err := storage.SealProjectBundleWithSecret(localProj, secret)
+	if err != nil {
+		return nil, fmt.Errorf("client: seal local vault bundle: %w", err)
+	}
+
+	resp, err := c.PushVaultCommit(ctx, vaultID, PushVaultCommitRequest{
+		Branch:     branch,
+		ParentID:   baseCommitID,
+		Ciphertext: blob,
+	})
+	if err == nil {
+		return resp, nil
+	}
+
+	localJSON, marshalErr := json.Marshal(localProj)
+	if marshalErr != nil {
+		return nil, fmt.Errorf("client: marshal local bundle for merge: %w", marshalErr)
+	}
+
+	const maxMergeAttempts = 3
+	for range maxMergeAttempts {
+		var vce *VaultCommitConflictError
+		if !errors.As(err, &vce) {
+			return nil, err
+		}
+
+		lcaBundle, lcaErr := storage.OpenProjectBundleWithSecret(vce.LCACiphertext, secret)
+		if lcaErr != nil {
+			return nil, fmt.Errorf("client: decrypt vault LCA commit %s: %w", vce.LCACommitID, lcaErr)
+		}
+		remoteBundle, headErr := storage.OpenProjectBundleWithSecret(vce.HeadCiphertext, secret)
+		if headErr != nil {
+			return nil, fmt.Errorf("client: decrypt vault head commit %s: %w", vce.HeadCommitID, headErr)
+		}
+
+		lcaJSON, err := json.Marshal(lcaBundle)
+		if err != nil {
+			return nil, fmt.Errorf("client: marshal LCA bundle: %w", err)
+		}
+		remoteJSON, err := json.Marshal(remoteBundle)
+		if err != nil {
+			return nil, fmt.Errorf("client: marshal remote head bundle: %w", err)
+		}
+
+		mergeRes, err := Merge3Way(lcaJSON, localJSON, remoteJSON)
+		if err != nil {
+			return nil, fmt.Errorf("client: local 3-way merge: %w", err)
+		}
+		if len(mergeRes.Conflicts) > 0 {
+			return nil, &MergeConflictError{
+				Code:           "merge_conflict",
+				Message:        fmt.Sprintf("local encrypted vault merge found %d conflict(s)", len(mergeRes.Conflicts)),
+				Branch:         branch,
+				BaseCommitID:   vce.LCACommitID,
+				OursCommitID:   baseCommitID,
+				TheirsCommitID: vce.HeadCommitID,
+				Conflicts:      mergeRes.Conflicts,
+			}
+		}
+
+		var mergedBundle storage.ProjectBundle
+		if err := json.Unmarshal(mergeRes.Merged, &mergedBundle); err != nil {
+			return nil, fmt.Errorf("client: unmarshal merged bundle: %w", err)
+		}
+		if mergedBundle.Aircraft != nil {
+			if err := mergedBundle.Aircraft.Finalize(); err != nil {
+				return nil, fmt.Errorf("client: finalize merged aircraft: %w", err)
+			}
+			mergedBundle.Manifest.ActiveRev = mergedBundle.Aircraft.Revision
+		}
+
+		mergedBlob, err := storage.SealProjectBundleWithSecret(&mergedBundle, secret)
+		if err != nil {
+			return nil, fmt.Errorf("client: re-seal merged vault bundle: %w", err)
+		}
+
+		pushResp, pushErr := c.PushVaultCommit(ctx, vaultID, PushVaultCommitRequest{
+			Branch:     branch,
+			ParentID:   vce.HeadCommitID,
+			ParentID2:  baseCommitID,
+			Ciphertext: mergedBlob,
+		})
+		if pushErr == nil {
+			pushResp.AutoMerged = true
+			return pushResp, nil
+		}
+		err = pushErr
+	}
+	return nil, err
+}
+
 // SubscribeEvents connects to GET /api/v1/projects/{id}/events and streams live SSE
 // events into handler until ctx is cancelled or the server closes the connection.
 // An optional readyCh (if non-nil in SubscribeEventsReady) is not needed here;
@@ -528,8 +835,21 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 }
 
 func parseErrorResponse(resp *http.Response) error {
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	limit := int64(1 << 20)
 	if resp.StatusCode == http.StatusConflict {
+		// VaultCommitConflictError carries both LCA and remote head encrypted blobs.
+		limit = maxVaultBodyBytes * 2
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
+	if resp.StatusCode == http.StatusConflict {
+		var vce VaultCommitConflictError
+		if err := json.Unmarshal(raw, &vce); err == nil && vce.Code == "vault_commit_conflict" {
+			return &vce
+		}
+		var mce MergeConflictError
+		if err := json.Unmarshal(raw, &mce); err == nil && mce.Code == "merge_conflict" {
+			return &mce
+		}
 		var ce ConflictError
 		if err := json.Unmarshal(raw, &ce); err == nil && ce.CurrentRevision != "" {
 			return &ce
