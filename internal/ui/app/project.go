@@ -136,6 +136,31 @@ func (c *Controller) BuildProjectBundle() *storage.ProjectBundle {
 	}
 }
 
+// IsStartScreenOpen reports whether the Start Screen is currently active.
+func (c *Controller) IsStartScreenOpen() bool {
+	return c.showStartScreen.Load()
+}
+
+// SetStartScreenOpen updates whether the Start Screen is active (thread-safe).
+func (c *Controller) SetStartScreenOpen(open bool) {
+	c.showStartScreen.Store(open)
+}
+
+// IsLockModalOpen reports whether the in-IDE Lock / Change Password modal is open.
+func (c *Controller) IsLockModalOpen() bool {
+	return c.showLockModal.Load()
+}
+
+// SetLockModalOpen updates whether the Lock / Change Password modal is open (thread-safe).
+func (c *Controller) SetLockModalOpen(open bool) {
+	c.showLockModal.Store(open)
+}
+
+// IsProjectEncrypted reports whether the active project is vault-encrypted (thread-safe).
+func (c *Controller) IsProjectEncrypted() bool {
+	return c.projectEncrypted.Load()
+}
+
 func (c *Controller) replaceVaultSecretLocked(next *storage.SecretBuf) {
 	if c.vaultSecret != nil && c.vaultSecret != next {
 		c.vaultSecret.Destroy()
@@ -167,7 +192,7 @@ func (c *Controller) ApplyProjectBundle(
 	if c.ProjectName == "" {
 		c.ProjectName = bundle.Aircraft.Meta.Name
 	}
-	c.ProjectEncrypted = encrypted
+	c.projectEncrypted.Store(encrypted)
 	c.RemoteVaultID = remoteVaultID
 	c.RemoteVaultRev = remoteVaultRev
 	c.replaceVaultSecretLocked(secret)
@@ -185,8 +210,8 @@ func (c *Controller) ApplyProjectBundle(
 	c.LiveRig = kinematics.DefaultRigForModel(bundle.Aircraft)
 	c.SelectedComp = 0
 	c.SelectedHardwareID = ""
-	c.ShowStartScreen = false
-	c.ShowLockModal = false
+	c.showStartScreen.Store(false)
+	c.showLockModal.Store(false)
 	c.mu.Unlock()
 
 	c.RebuildScene()
@@ -243,8 +268,8 @@ func (c *Controller) CreateNewProjectLocal(
 		}
 		c.mu.Lock()
 		c.replaceVaultSecretLocked(sb)
-		c.ProjectEncrypted = true
-		c.ShowStartScreen = false
+		c.projectEncrypted.Store(true)
+		c.showStartScreen.Store(false)
 		c.mu.Unlock()
 		c.LogConsole("VAULT", "Created encrypted project vault: %s", targetPath)
 	} else {
@@ -253,8 +278,8 @@ func (c *Controller) CreateNewProjectLocal(
 		}
 		c.mu.Lock()
 		c.replaceVaultSecretLocked(nil)
-		c.ProjectEncrypted = false
-		c.ShowStartScreen = false
+		c.projectEncrypted.Store(false)
+		c.showStartScreen.Store(false)
 		c.mu.Unlock()
 		c.LogConsole("FILE", "Created project: %s", targetPath)
 	}
@@ -311,10 +336,10 @@ func (c *Controller) CreateNewProjectRemote(
 		}
 		c.mu.Lock()
 		c.replaceVaultSecretLocked(sb)
-		c.ProjectEncrypted = true
+		c.projectEncrypted.Store(true)
 		c.RemoteVaultID = sum.VaultID
 		c.RemoteVaultRev = sum.Revision
-		c.ShowStartScreen = false
+		c.showStartScreen.Store(false)
 		c.mu.Unlock()
 		c.LogConsole("VAULT", "Created remote blind vault %s (rev %d)", sum.VaultID, sum.Revision)
 		c.MarkDirty(DirtyLayout | DirtySceneGeom)
@@ -330,10 +355,10 @@ func (c *Controller) CreateNewProjectRemote(
 	}
 	c.mu.Lock()
 	c.replaceVaultSecretLocked(nil)
-	c.ProjectEncrypted = false
+	c.projectEncrypted.Store(false)
 	c.RemoteVaultID = ""
 	c.RemoteVaultRev = 0
-	c.ShowStartScreen = false
+	c.showStartScreen.Store(false)
 	c.mu.Unlock()
 	c.LogConsole("SERVER", "Created remote project %s (%s)", projSnap.Name, projSnap.ID)
 	c.MarkDirty(DirtyLayout | DirtySceneGeom)
@@ -354,12 +379,7 @@ func (c *Controller) OpenLocalProject(path string, password string) error {
 		if err != nil {
 			return err
 		}
-		blob, err := os.ReadFile(path)
-		if err != nil {
-			sb.Destroy()
-			return err
-		}
-		bundle, err := storage.OpenProjectBundleWithSecret(blob, sb)
+		bundle, err := storage.LoadProjectEncryptedWithSecret(path, sb)
 		if err != nil {
 			sb.Destroy()
 			return err
@@ -432,7 +452,7 @@ func (c *Controller) SaveActiveProject(ctx context.Context) (string, error) {
 	bundle := c.BuildProjectBundle()
 
 	c.mu.RLock()
-	enc := c.ProjectEncrypted
+	enc := c.projectEncrypted.Load()
 	localPath := c.ProjectPath
 	remoteID := c.RemoteVaultID
 	remoteRev := c.RemoteVaultRev
@@ -510,9 +530,9 @@ func (c *Controller) SetOrChangeVaultPassword(ctx context.Context, newPassword s
 		}
 		c.mu.Lock()
 		c.replaceVaultSecretLocked(newSB)
-		c.ProjectEncrypted = true
+		c.projectEncrypted.Store(true)
 		c.RemoteVaultRev = sum.Revision
-		c.ShowLockModal = false
+		c.showLockModal.Store(false)
 		c.mu.Unlock()
 		c.LogConsole("VAULT", "Rotated password on remote blind vault %s (rev %d)", sum.VaultID, sum.Revision)
 		return nil
@@ -532,8 +552,8 @@ func (c *Controller) SetOrChangeVaultPassword(ctx context.Context, newPassword s
 	c.mu.Lock()
 	c.replaceVaultSecretLocked(newSB)
 	c.ProjectPath = localPath
-	c.ProjectEncrypted = true
-	c.ShowLockModal = false
+	c.projectEncrypted.Store(true)
+	c.showLockModal.Store(false)
 	c.mu.Unlock()
 	c.LogConsole("VAULT", "Locked & encrypted project vault: %s", localPath)
 	c.MarkDirty(DirtyLayout)
@@ -548,13 +568,13 @@ func (c *Controller) LockVaultAndReturnToStart() {
 	c.replaceVaultSecretLocked(nil)
 	c.ProjectPath = ""
 	c.ProjectName = ""
-	c.ProjectEncrypted = false
+	c.projectEncrypted.Store(false)
 	c.RemoteVaultID = ""
 	c.RemoteVaultRev = 0
 	c.TelemHistory = nil
 	c.Proposals = nil
-	c.ShowLockModal = false
-	c.ShowStartScreen = true
+	c.showLockModal.Store(false)
+	c.showStartScreen.Store(true)
 	c.mu.Unlock()
 
 	_ = c.LoadReferenceAircraft("blank")

@@ -495,6 +495,19 @@ func OpenProjectBundleWithSecret(blob []byte, secret *SecretBuf) (*ProjectBundle
 	return UnmarshalProjectBundle(plain)
 }
 
+// LoadProjectEncryptedWithSecret reads an encrypted .aperture vault file with strict
+// size bounds (VaultMaxFileSize) and decrypts it using a guarded off-heap SecretBuf.
+func LoadProjectEncryptedWithSecret(path string, secret *SecretBuf) (*ProjectBundle, error) {
+	if secret == nil || secret.Destroyed() || secret.Len() == 0 {
+		return nil, ErrEmptyPassword
+	}
+	blob, err := readBoundedFile(path, VaultMaxFileSize)
+	if err != nil {
+		return nil, err
+	}
+	return OpenProjectBundleWithSecret(blob, secret)
+}
+
 // SaveProjectEncrypted seals proj with password and atomically writes it to path with 0600 permissions.
 func SaveProjectEncrypted(path string, proj *ProjectBundle, password string) error {
 	blob, err := SealProjectBundle(proj, password)

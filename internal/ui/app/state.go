@@ -319,11 +319,11 @@ type Controller struct {
 	// Raw passwords are NEVER stored as Go heap strings — only inside off-heap PROT_NONE SecretBuf.
 	ProjectPath      string
 	ProjectName      string
-	ProjectEncrypted bool
 	RemoteVaultID    string
 	RemoteVaultRev   int64
-	ShowStartScreen  bool
-	ShowLockModal    bool
+	projectEncrypted atomic.Bool
+	showStartScreen  atomic.Bool
+	showLockModal    atomic.Bool
 	vaultSecret      *storage.SecretBuf
 
 	// Non-blocking debounced background physics solver state (async.go)

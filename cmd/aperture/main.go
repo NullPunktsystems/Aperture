@@ -146,7 +146,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	startScreen := panels.NewStartScreen("")
 	// Launch Start Screen when invoked bare (no explicit -ref/-open and no -ipc-socket) or with -start=true.
 	if opts.startScreen || (!opts.refExplicit && !opts.openExplicit && strings.TrimSpace(opts.sockPath) == "") {
-		ctrl.ShowStartScreen = true
+		ctrl.SetStartScreenOpen(true)
 	}
 
 	// Load declarative UI schema (embedded defaults + optional user override)
@@ -206,7 +206,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	if strings.TrimSpace(opts.openPath) != "" {
 		if err := ctrl.OpenLocalProject(opts.openPath, ""); err != nil {
 			if errors.Is(err, storage.ErrVaultLocked) {
-				ctrl.ShowStartScreen = true
+				ctrl.SetStartScreenOpen(true)
 				startScreen.SelectUnlockTarget(uiapp.LocalProjectEntry{
 					Name:      strings.TrimSuffix(filepath.Base(opts.openPath), filepath.Ext(opts.openPath)),
 					Path:      opts.openPath,
@@ -216,7 +216,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				log.Printf("warning: failed opening -open=%s: %v", opts.openPath, err)
 			}
 		} else {
-			ctrl.ShowStartScreen = false
+			ctrl.SetStartScreenOpen(false)
 		}
 	} else if opts.ref != "" && strings.ToLower(opts.ref) != "f16" && strings.ToLower(opts.ref) != "ref3_f16" {
 		if err := ctrl.LoadReferenceAircraft(strings.ToLower(opts.ref)); err != nil {
@@ -477,7 +477,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			return
 		case "start_screen":
 			startScreen.RefreshProjects()
-			ctrl.ShowStartScreen = true
+			ctrl.SetStartScreenOpen(true)
 			ctrl.MarkDirty(uiapp.DirtyLayout)
 		case "save_project":
 			go func() {
@@ -490,7 +490,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				ctrl.MarkDirty(uiapp.DirtyLayout)
 			}()
 		case "lock_vault_password":
-			ctrl.ShowLockModal = true
+			ctrl.SetLockModalOpen(true)
 			ctrl.MarkDirty(uiapp.DirtyLayout)
 		case "lock_and_return_start":
 			startScreen.ClearPasswordEditors()
@@ -715,7 +715,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			}
 
 			// Render Start Screen when active (bypasses 4-zone IDE workbench).
-			if ctrl.ShowStartScreen {
+			if ctrl.IsStartScreenOpen() {
 				startScreen.Layout(gtx, th, ctrl)
 				frameID++
 				ctrl.RecordMetrics(uiapp.FrameMetrics{
@@ -727,85 +727,101 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				continue
 			}
 
-			// Global keyboard shortcuts
-			for {
-				ev, ok := gtx.Event(
-					key.Filter{Name: "1", Required: key.ModShortcut},
-					key.Filter{Name: "2", Required: key.ModShortcut},
-					key.Filter{Name: "3", Required: key.ModShortcut},
-					key.Filter{Name: "4", Required: key.ModShortcut},
-					key.Filter{Name: "5", Required: key.ModShortcut},
-					key.Filter{Name: "Z", Required: key.ModShortcut},
-					key.Filter{Name: "Y", Required: key.ModShortcut},
-					key.Filter{Name: "N", Required: key.ModShortcut},
-					key.Filter{Name: "S", Required: key.ModShortcut},
-					key.Filter{Name: "E", Required: key.ModShortcut},
-					key.Filter{Name: key.NameDeleteForward},
-					key.Filter{Name: key.NameDeleteBackward},
-					key.Filter{Name: "F"},
-					key.Filter{Name: "X"},
-					key.Filter{Name: "W"},
-					key.Filter{Name: key.NameF5},
-					key.Filter{Name: key.NameEscape},
-				)
-				if !ok {
-					break
+			// Global keyboard shortcuts: when the Lock/Change Password modal is open,
+			// bypass all IDE shortcuts except Escape so typing passphrases never triggers
+			// Delete/Backspace/F/X/W/Ctrl+Z/Ctrl+S in the background workbench.
+			if ctrl.IsLockModalOpen() {
+				for {
+					ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+					if !ok {
+						break
+					}
+					if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+						startScreen.ClearPasswordEditors()
+						ctrl.SetLockModalOpen(false)
+						ctrl.MarkDirty(uiapp.DirtyLayout)
+					}
 				}
-				if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
-					switch ke.Name {
-					case "1":
-						dispatchCommand("view_3d")
-					case "2":
-						dispatchCommand("view_aero")
-					case "3":
-						dispatchCommand("view_fly")
-					case "4":
-						dispatchCommand("view_optimize")
-					case "5":
-						dispatchCommand("view_blueprint")
-					case "Z":
-						dispatchCommand("undo")
-					case "Y":
-						dispatchCommand("redo")
-					case "N":
-						dispatchCommand("new_blank")
-					case "S":
-						dispatchCommand("save_project")
-					case "E":
-						dispatchCommand("export_tdp")
-					case key.NameDeleteForward, key.NameDeleteBackward:
-						dispatchCommand("delete_selected")
-					case "F":
-						if ke.Modifiers == 0 {
-							dispatchCommand("cam_fit")
-						}
-					case "X":
-						if ke.Modifiers == 0 {
-							if ctrl.Shading == swrast.ShadingXRay {
-								dispatchCommand("shade_solid")
-							} else {
-								dispatchCommand("shade_xray")
+			} else {
+				for {
+					ev, ok := gtx.Event(
+						key.Filter{Name: "1", Required: key.ModShortcut},
+						key.Filter{Name: "2", Required: key.ModShortcut},
+						key.Filter{Name: "3", Required: key.ModShortcut},
+						key.Filter{Name: "4", Required: key.ModShortcut},
+						key.Filter{Name: "5", Required: key.ModShortcut},
+						key.Filter{Name: "Z", Required: key.ModShortcut},
+						key.Filter{Name: "Y", Required: key.ModShortcut},
+						key.Filter{Name: "N", Required: key.ModShortcut},
+						key.Filter{Name: "S", Required: key.ModShortcut},
+						key.Filter{Name: "E", Required: key.ModShortcut},
+						key.Filter{Name: key.NameDeleteForward},
+						key.Filter{Name: key.NameDeleteBackward},
+						key.Filter{Name: "F"},
+						key.Filter{Name: "X"},
+						key.Filter{Name: "W"},
+						key.Filter{Name: key.NameF5},
+						key.Filter{Name: key.NameEscape},
+					)
+					if !ok {
+						break
+					}
+					if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+						switch ke.Name {
+						case "1":
+							dispatchCommand("view_3d")
+						case "2":
+							dispatchCommand("view_aero")
+						case "3":
+							dispatchCommand("view_fly")
+						case "4":
+							dispatchCommand("view_optimize")
+						case "5":
+							dispatchCommand("view_blueprint")
+						case "Z":
+							dispatchCommand("undo")
+						case "Y":
+							dispatchCommand("redo")
+						case "N":
+							dispatchCommand("new_blank")
+						case "S":
+							dispatchCommand("save_project")
+						case "E":
+							dispatchCommand("export_tdp")
+						case key.NameDeleteForward, key.NameDeleteBackward:
+							dispatchCommand("delete_selected")
+						case "F":
+							if ke.Modifiers == 0 {
+								dispatchCommand("cam_fit")
 							}
-						}
-					case "W":
-						if ke.Modifiers == 0 {
-							if ctrl.Shading == swrast.ShadingWireframeHLR {
-								dispatchCommand("shade_solid")
-							} else {
-								dispatchCommand("shade_wire")
+						case "X":
+							if ke.Modifiers == 0 {
+								if ctrl.Shading == swrast.ShadingXRay {
+									dispatchCommand("shade_solid")
+								} else {
+									dispatchCommand("shade_xray")
+								}
 							}
-						}
-					case key.NameF5:
-						dispatchCommand("solve_now")
-					case key.NameEscape:
-						if openMenuIdx >= 0 || aircraftPickerOpen {
-							openMenuIdx = -1
-							aircraftPickerOpen = false
-						} else if ctrl.SelectedComp != 0 || ctrl.SelectedHardwareID != "" {
-							ctrl.SelectedComp = 0
-							ctrl.SelectedHardwareID = ""
-							ctrl.ActiveGizmoAxis = -1
-							ctrl.RebuildScene()
+						case "W":
+							if ke.Modifiers == 0 {
+								if ctrl.Shading == swrast.ShadingWireframeHLR {
+									dispatchCommand("shade_solid")
+								} else {
+									dispatchCommand("shade_wire")
+								}
+							}
+						case key.NameF5:
+							dispatchCommand("solve_now")
+						case key.NameEscape:
+							if openMenuIdx >= 0 || aircraftPickerOpen {
+								openMenuIdx = -1
+								aircraftPickerOpen = false
+							} else if ctrl.SelectedComp != 0 || ctrl.SelectedHardwareID != "" {
+								ctrl.SelectedComp = 0
+								ctrl.SelectedHardwareID = ""
+								ctrl.ActiveGizmoAxis = -1
+								ctrl.RebuildScene()
+							}
 						}
 					}
 				}

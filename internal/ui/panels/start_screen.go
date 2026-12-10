@@ -247,7 +247,7 @@ func (s *StartScreen) Layout(gtx layout.Context, th *theme.Theme, ctrl *app.Cont
 	}
 	for s.skipBtn.Clicked(gtx) {
 		s.ClearPasswordEditors()
-		ctrl.ShowStartScreen = false
+		ctrl.SetStartScreenOpen(false)
 		ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
 	}
 	for s.refreshBtn.Clicked(gtx) {
@@ -626,16 +626,41 @@ func (s *StartScreen) layoutEncryptionBox(gtx layout.Context, th *theme.Theme, p
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						cb := material.CheckBox(th.Mat, &s.encryptCheck, "Lock & Encrypt Project")
-						cb.Size = unit.Dp(18)
-						cb.TextSize = unit.Sp(11.5)
-						cb.Color = th.Pal.TextPrimary
-						if s.encryptCheck.Value {
-							cb.IconColor = th.Pal.StatusNominal
-						} else {
-							cb.IconColor = th.Pal.TextSecondary
-						}
-						return cb.Layout(gtx)
+						return s.encryptCheck.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							boxPx := gtx.Dp(unit.Dp(18))
+							rad := gtx.Dp(unit.Dp(4))
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									rect := image.Rect(0, 0, boxPx, boxPx)
+									rr := clip.UniformRRect(rect, rad)
+									if s.encryptCheck.Value {
+										paint.FillShape(gtx.Ops, th.Pal.StatusNominal, rr.Op(gtx.Ops))
+										var p clip.Path
+										p.Begin(gtx.Ops)
+										p.MoveTo(f32.Pt(float32(boxPx)*0.22, float32(boxPx)*0.52))
+										p.LineTo(f32.Pt(float32(boxPx)*0.43, float32(boxPx)*0.73))
+										p.LineTo(f32.Pt(float32(boxPx)*0.78, float32(boxPx)*0.28))
+										paint.FillShape(
+											gtx.Ops,
+											color.NRGBA{R: 255, G: 255, B: 255, A: 255},
+											clip.Stroke{Path: p.End(), Width: 2.2}.Op(),
+										)
+									} else {
+										paint.FillShape(gtx.Ops, th.Pal.BgCanvas, rr.Op(gtx.Ops))
+										paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1.5}.Op())
+									}
+									return layout.Dimensions{Size: image.Pt(boxPx, boxPx)}
+								}),
+								layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									lbl := material.Body2(th.Mat, "Lock & Encrypt Project")
+									lbl.TextSize = unit.Sp(11.5)
+									lbl.Font.Weight = font.SemiBold
+									lbl.Color = th.Pal.TextPrimary
+									return lbl.Layout(gtx)
+								}),
+							)
+						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if s.encryptCheck.Value {
@@ -995,16 +1020,16 @@ func (s *StartScreen) layoutUnlockDialog(gtx layout.Context, th *theme.Theme, ta
 
 // LayoutLockModal renders the in-IDE modal dialog for File -> Lock / Change Password.
 func (s *StartScreen) LayoutLockModal(gtx layout.Context, th *theme.Theme, ctrl *app.Controller) layout.Dimensions {
-	if !ctrl.ShowLockModal {
+	if !ctrl.IsLockModalOpen() {
 		return layout.Dimensions{}
 	}
 	for s.modalBackdropBtn.Clicked(gtx) {
 		s.ClearPasswordEditors()
-		ctrl.ShowLockModal = false
+		ctrl.SetLockModalOpen(false)
 	}
 	for s.modalCancelBtn.Clicked(gtx) {
 		s.ClearPasswordEditors()
-		ctrl.ShowLockModal = false
+		ctrl.SetLockModalOpen(false)
 	}
 	for s.showModalPassBtn.Clicked(gtx) {
 		s.showModalPassword = !s.showModalPassword
@@ -1070,7 +1095,7 @@ func (s *StartScreen) LayoutLockModal(gtx layout.Context, th *theme.Theme, ctrl 
 			mgtx.Constraints.Max.X = modalW
 
 			title := "Lock & Encrypt Active Project"
-			if ctrl.ProjectEncrypted {
+			if ctrl.IsProjectEncrypted() {
 				title = "Change Project Vault Passphrase"
 			}
 			showLbl := "Show"
@@ -1388,12 +1413,30 @@ func layoutStrengthBar(gtx layout.Context, th *theme.Theme, score int, label str
 
 func statusBanner(gtx layout.Context, th *theme.Theme, text string, tone components.Tone) layout.Dimensions {
 	bg, fg := components.ToneColors(th, tone)
+	borderCol := fg
+	if th.Dark {
+		switch tone {
+		case components.ToneCritical:
+			bg = color.NRGBA{R: 0x52, G: 0x1B, B: 0x1B, A: 0xFF}
+			fg = color.NRGBA{R: 0xFE, G: 0xCA, B: 0xCA, A: 0xFF}
+			borderCol = color.NRGBA{R: 0xDC, G: 0x52, B: 0x52, A: 0xFF}
+		case components.ToneAccent:
+			bg = color.NRGBA{R: 0x1D, G: 0x35, B: 0x57, A: 0xFF}
+			fg = color.NRGBA{R: 0xBF, G: 0xDB, B: 0xFE, A: 0xFF}
+			borderCol = th.Pal.AccentPrimary
+		case components.ToneNominal:
+			bg = color.NRGBA{R: 0x16, G: 0x3B, B: 0x26, A: 0xFF}
+			fg = color.NRGBA{R: 0xBB, G: 0xF7, B: 0xD0, A: 0xFF}
+			borderCol = th.Pal.StatusNominal
+		}
+	}
 	rad := gtx.Dp(unit.Dp(5))
 	return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		macro := op.Record(gtx.Ops)
 		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(7), Bottom: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, text)
 			lbl.TextSize = unit.Sp(10.5)
+			lbl.Font.Weight = font.Medium
 			lbl.Color = fg
 			return lbl.Layout(gtx)
 		})
@@ -1402,7 +1445,7 @@ func statusBanner(gtx layout.Context, th *theme.Theme, text string, tone compone
 		rect := image.Rect(0, 0, max(dims.Size.X, gtx.Constraints.Max.X), dims.Size.Y)
 		rr := clip.UniformRRect(rect, rad)
 		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, fg, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 		call.Add(gtx.Ops)
 		return layout.Dimensions{Size: rect.Max}
 	})

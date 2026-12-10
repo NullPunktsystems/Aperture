@@ -96,7 +96,7 @@ func TestStartScreenLayoutResponsiveAndThemes(t *testing.T) {
 		t.Fatalf("StartScreen.Layout with unlock dialog returned zero dims")
 	}
 
-	ctrl.ShowLockModal = true
+	ctrl.SetLockModalOpen(true)
 	gtxModal := makeTestContext(1440, 900)
 	if dims := scr.LayoutLockModal(gtxModal, th, ctrl); dims.Size.X <= 0 {
 		t.Fatalf("LayoutLockModal returned zero dims")

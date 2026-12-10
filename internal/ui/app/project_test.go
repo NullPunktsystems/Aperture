@@ -26,8 +26,8 @@ func TestControllerEncryptedProjectLifecycleAndLockWipe(t *testing.T) {
 	if err := ctrl.CreateNewProjectLocal("Classified Jet", "5thgen", vaultPath, true, pass); err != nil {
 		t.Fatalf("CreateNewProjectLocal: %v", err)
 	}
-	if !ctrl.ProjectEncrypted || ctrl.ProjectPath != vaultPath || ctrl.ShowStartScreen {
-		t.Fatalf("unexpected controller state after create: enc=%v path=%q start=%v", ctrl.ProjectEncrypted, ctrl.ProjectPath, ctrl.ShowStartScreen)
+	if !ctrl.IsProjectEncrypted() || ctrl.ProjectPath != vaultPath || ctrl.IsStartScreenOpen() {
+		t.Fatalf("unexpected controller state after create: enc=%v path=%q start=%v", ctrl.IsProjectEncrypted(), ctrl.ProjectPath, ctrl.IsStartScreenOpen())
 	}
 
 	// Re-save active project must produce fresh ciphertext (different salt+nonce).
@@ -54,7 +54,7 @@ func TestControllerEncryptedProjectLifecycleAndLockWipe(t *testing.T) {
 
 	// Lock & return to start must wipe secret and reset to blank stub.
 	ctrl.LockVaultAndReturnToStart()
-	if !ctrl.ShowStartScreen || ctrl.ProjectEncrypted || ctrl.ProjectPath != "" {
+	if !ctrl.IsStartScreenOpen() || ctrl.IsProjectEncrypted() || ctrl.ProjectPath != "" {
 		t.Fatalf("expected locked/wiped state after LockVaultAndReturnToStart")
 	}
 
@@ -65,7 +65,7 @@ func TestControllerEncryptedProjectLifecycleAndLockWipe(t *testing.T) {
 	if err := ctrl.OpenLocalProject(vaultPath, newPass); err != nil {
 		t.Fatalf("OpenLocalProject with rotated password failed: %v", err)
 	}
-	if !ctrl.ProjectEncrypted || ctrl.ProjectName != "Classified Jet" {
-		t.Fatalf("unexpected unlocked state: enc=%v name=%q", ctrl.ProjectEncrypted, ctrl.ProjectName)
+	if !ctrl.IsProjectEncrypted() || ctrl.ProjectName != "Classified Jet" {
+		t.Fatalf("unexpected unlocked state: enc=%v name=%q", ctrl.IsProjectEncrypted(), ctrl.ProjectName)
 	}
 }
