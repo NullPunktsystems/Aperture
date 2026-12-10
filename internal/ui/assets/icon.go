@@ -17,7 +17,7 @@ var (
 	iconImg  image.Image
 )
 
-// AppIconImage returns the decoded 64x64 Aperture monochrome icon.
+// AppIconImage returns the decoded 64x64 Aperture app icon.
 // It decodes the embedded PNG once via sync.Once and is safe for concurrent use.
 func AppIconImage() image.Image {
 	iconOnce.Do(func() {
