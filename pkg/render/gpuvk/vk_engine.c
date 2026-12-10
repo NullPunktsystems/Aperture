@@ -62,7 +62,8 @@ struct VkEngine {
     VkPipeline pipeBg;
     VkPipeline pipeMeshOpaque;
     VkPipeline pipeMeshWire;
-    VkPipeline pipeMeshTranslucent;
+    VkPipeline pipeMeshTranslucentBack;
+    VkPipeline pipeMeshTranslucentFront;
     VkPipeline pipeLine;
     VkPipeline pipeLineNoDepth;
     VkPipeline pipePick;
@@ -785,12 +786,20 @@ static int create_pipelines(VkEngine *eng, const VkShaderBlobs *sh) {
             goto fail_shaders;
         }
 
-        // Translucent mesh (depth test ON, depth write OFF, alpha blend ON)
+        // Translucent mesh two-pass (depth test ON, depth write OFF, alpha blend ON):
+        // Pass 1 renders back faces (cull front), Pass 2 renders front faces (cull back)
+        // to eliminate self-interleaving zebra artifacts on translucent canopies.
         ds.depthWriteEnable = VK_FALSE;
         gpci.pColorBlendState = &cbAlpha;
-        if (vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gpci, NULL, &eng->pipeMeshTranslucent) != VK_SUCCESS) {
+        rs.cullMode = VK_CULL_MODE_FRONT_BIT;
+        if (vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gpci, NULL, &eng->pipeMeshTranslucentBack) != VK_SUCCESS) {
             goto fail_shaders;
         }
+        rs.cullMode = VK_CULL_MODE_BACK_BIT;
+        if (vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gpci, NULL, &eng->pipeMeshTranslucentFront) != VK_SUCCESS) {
+            goto fail_shaders;
+        }
+        rs.cullMode = VK_CULL_MODE_NONE;
 
         // Wireframe HLR overlay (if fillModeNonSolid supported)
         if (eng->hasWireMode) {
@@ -1143,8 +1152,9 @@ void vk_engine_destroy(VkEngine *eng) {
 
         if (eng->pipeBg)              vkDestroyPipeline(eng->device, eng->pipeBg, NULL);
         if (eng->pipeMeshOpaque)      vkDestroyPipeline(eng->device, eng->pipeMeshOpaque, NULL);
-        if (eng->pipeMeshWire)        vkDestroyPipeline(eng->device, eng->pipeMeshWire, NULL);
-        if (eng->pipeMeshTranslucent) vkDestroyPipeline(eng->device, eng->pipeMeshTranslucent, NULL);
+        if (eng->pipeMeshWire)             vkDestroyPipeline(eng->device, eng->pipeMeshWire, NULL);
+        if (eng->pipeMeshTranslucentBack)  vkDestroyPipeline(eng->device, eng->pipeMeshTranslucentBack, NULL);
+        if (eng->pipeMeshTranslucentFront) vkDestroyPipeline(eng->device, eng->pipeMeshTranslucentFront, NULL);
         if (eng->pipeLine)            vkDestroyPipeline(eng->device, eng->pipeLine, NULL);
         if (eng->pipeLineNoDepth)     vkDestroyPipeline(eng->device, eng->pipeLineNoDepth, NULL);
         if (eng->pipePick)            vkDestroyPipeline(eng->device, eng->pipePick, NULL);
@@ -1306,14 +1316,18 @@ int vk_engine_render(VkEngine *eng, const VkFrameParams *p, uint8_t *dstRGBA) {
         vkCmdDraw(eng->cmdBuf, eng->vbGridLines.count, 1, 0, 0);
     }
 
-    // 5. Translucent meshes (X-Ray Fresnel ghost skin, golden canopy, vortex sheet, Mach cones, Ghost diff)
+    // 5. Translucent meshes: two-pass back-then-front culling (zero canopy zebra artifacts)
     if (eng->vbTranslucent.count > 0) {
         MeshPushConst tpc = mpc;
         tpc.flags[1] = 0;
         tpc.flags[2] = 0;
-        vkCmdBindPipeline(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeMeshTranslucent);
         vkCmdPushConstants(eng->cmdBuf, eng->meshLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(tpc), &tpc);
         vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbTranslucent.buf, &zeroOff);
+
+        vkCmdBindPipeline(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeMeshTranslucentBack);
+        vkCmdDraw(eng->cmdBuf, eng->vbTranslucent.count, 1, 0, 0);
+
+        vkCmdBindPipeline(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeMeshTranslucentFront);
         vkCmdDraw(eng->cmdBuf, eng->vbTranslucent.count, 1, 0, 0);
     }
 

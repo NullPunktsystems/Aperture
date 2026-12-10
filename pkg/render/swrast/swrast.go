@@ -254,6 +254,17 @@ func Render(fb *Framebuffer, s *scene.Scene, opts Options) {
 	}
 }
 
+func isBlankLivery(liv *livery.LiverySpec) bool {
+	if liv == nil {
+		return true
+	}
+	id := strings.ToLower(strings.TrimSpace(liv.ID))
+	if id == "blank" || id == "primer" || id == "bare" {
+		return true
+	}
+	return id == "" && len(liv.Decals) == 0
+}
+
 func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool, hitScale float32) {
 	w, h := fb.Width, fb.Height
 	clearBackgroundWithPitch(fb, opts.DarkTheme, opts.Camera.PitchRad)
@@ -274,7 +285,7 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool,
 		eyeY: float32(eye.Y),
 		eyeZ: float32(eye.Z),
 	}
-	if s.Livery != nil && opts.Shading == ShadingMatte {
+	if opts.Shading == ShadingMatte && !isBlankLivery(s.Livery) {
 		sctx.liv = s.Livery
 	}
 	if s.Primary != nil {
@@ -304,16 +315,17 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool,
 		}
 	} else {
 		// 1a. Standard opaque outer OML skin
-		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
-			tris = projectMesh(tris, s.Primary, s.Aero, s.SelectedComp, failingComps, s.Livery, s.CompNames, vp, w, h, opts, lut, false)
+		emptyPrimary := s.Primary == nil || s.Primary.TriangleCount() == 0
+		if !emptyPrimary {
+			tris = projectMesh(tris, s.Primary, s.Aero, s.SelectedComp, failingComps, sctx.liv, s.CompNames, vp, w, h, opts, lut, false)
 		}
 
-		// 1b. External-only hardware parts (pylons, drop tanks, underwing engines); skip internal-only parts.
+		// 1b. External-only hardware parts (or all hardware when canvas is empty).
 		for _, hp := range s.HardwareParts {
 			if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {
 				continue
 			}
-			if !hp.External && !isExternalHardwareRole(hp.Role) {
+			if !emptyPrimary && !hp.External && !isExternalHardwareRole(hp.Role) {
 				continue
 			}
 			tris = projectMovingPart(tris, hp, s.SelectedComp, vp, w, h, opts, false)
@@ -365,9 +377,14 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool,
 	// 5. Horizontal scanline-band parallel deterministic rasterization
 	rasterizeTiles(fb, tris, sctx)
 
-	// 5a. Subtle 3D CAD Ground Reference Grid below aircraft (depth-tested against mesh)
+	// 5a. Subtle 3D CAD Ground Reference Grid below aircraft (always rendered, even on empty canvas)
 	if s.Primary != nil && !s.Primary.BBox.IsEmpty() {
 		drawGroundGrid(fb, s.Primary.BBox, vp, opts.DarkTheme)
+	} else {
+		drawGroundGrid(fb, math3d.BBox3{
+			Min: math3d.Vec3{X: -6, Y: -6, Z: 0},
+			Max: math3d.Vec3{X: 6, Y: 6, Z: 0},
+		}, vp, opts.DarkTheme)
 	}
 
 	// 5b. Overlay crisp thin cyan Mach cone wireframe generators and rings
@@ -380,8 +397,13 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool,
 		drawStreamlines(fb, s.Streamlines, vp, lut)
 	}
 
-	// 6a. 3D active cross-section loop & wing control-point handles
+	// 6a. 3D all-station purple rings, active cross-section loop & wing control-point handles
 	if renderGizmo {
+		for _, loop := range s.StationLoops {
+			if len(loop) >= 2 {
+				drawStationLoop(fb, loop, vp)
+			}
+		}
 		if len(s.ActiveLoop) >= 2 {
 			drawActiveLoop(fb, s.ActiveLoop, vp)
 		}
@@ -788,13 +810,13 @@ func projectMesh(
 			sx1: sx1, sy1: sy1, sz1: sz1,
 			sx2: sx2, sy2: sy2, sz2: sz2,
 			c0: baseCol, c1: baseCol, c2: baseCol,
-			pickID:    pid,
-			minX:      minX, minY: minY,
-			maxX:      maxX, maxY: maxY,
+			pickID: pid,
+			minX:   minX, minY: minY,
+			maxX: maxX, maxY: maxY,
 			wireframe: wire,
 			alpha:     alpha,
 			wireColor: wireCol,
-			p0x: p0x, p0y: p0y, p0z: p0z,
+			p0x:       p0x, p0y: p0y, p0z: p0z,
 			p1x: p1x, p1y: p1y, p1z: p1z,
 			p2x: p2x, p2y: p2y, p2z: p2z,
 			n0x: n0x, n0y: n0y, n0z: n0z,
@@ -1648,13 +1670,13 @@ func projectMovingPart(
 			sx0: sx0, sy0: sy0, sz0: sz0,
 			sx1: sx1, sy1: sy1, sz1: sz1,
 			sx2: sx2, sy2: sy2, sz2: sz2,
-			pickID:    pid,
-			minX:      minX, minY: minY,
-			maxX:      maxX, maxY: maxY,
+			pickID: pid,
+			minX:   minX, minY: minY,
+			maxX: maxX, maxY: maxY,
 			wireframe: wire,
 			alpha:     alpha,
 			wireColor: wireCol,
-			p0x: p0x, p0y: p0y, p0z: p0z,
+			p0x:       p0x, p0y: p0y, p0z: p0z,
 			p1x: p1x, p1y: p1y, p1z: p1z,
 			p2x: p2x, p2y: p2y, p2z: p2z,
 			n0x: n0x, n0y: n0y, n0z: n0z,
@@ -1731,9 +1753,9 @@ func drawGizmo(fb *Framebuffer, g *scene.GizmoState, vp camera.Mat4, cam camera.
 			sx2: sx2, sy2: sy2, sz2: sz2,
 			pickID: pidOrZero(pickID),
 			minX:   minX, minY: minY,
-			maxX:   maxX, maxY: maxY,
-			alpha:  1.0,
-			p0x: p0x, p0y: p0y, p0z: p0z,
+			maxX: maxX, maxY: maxY,
+			alpha: 1.0,
+			p0x:   p0x, p0y: p0y, p0z: p0z,
 			p1x: p1x, p1y: p1y, p1z: p1z,
 			p2x: p2x, p2y: p2y, p2z: p2z,
 			n0x: n0x, n0y: n0y, n0z: n0z,
@@ -1802,13 +1824,46 @@ func drawGizmo(fb *Framebuffer, g *scene.GizmoState, vp camera.Mat4, cam camera.
 			appendGizmoTri(b0x, b0y, b0z, n0x, n0y, n0z, t0x, t0y, t0z, n0x, n0y, n0z, t1x, t1y, t1z, n1x, n1y, n1z, rB, gB, bB, pid)
 			appendGizmoTri(b0x, b0y, b0z, n0x, n0y, n0z, t1x, t1y, t1z, n1x, n1y, n1z, b1x, b1y, b1z, n1x, n1y, n1z, rB, gB, bB, pid)
 
-			// Conical arrowhead side + base cap
-			cb0x, cb0y, cb0z := baseCX+n0x*coneR, baseCY+n0y*coneR, baseCZ+n0z*coneR
-			cb1x, cb1y, cb1z := baseCX+n1x*coneR, baseCY+n1y*coneR, baseCZ+n1z*coneR
-			cn0x, cn0y, cn0z := n0x*0.92+a.ax*0.39, n0y*0.92+a.ay*0.39, n0z*0.92+a.az*0.39
-			cn1x, cn1y, cn1z := n1x*0.92+a.ax*0.39, n1y*0.92+a.ay*0.39, n1z*0.92+a.az*0.39
-			appendGizmoTri(cb0x, cb0y, cb0z, cn0x, cn0y, cn0z, tipX, tipY, tipZ, a.ax, a.ay, a.az, cb1x, cb1y, cb1z, cn1x, cn1y, cn1z, rB, gB, bB, pid)
-			appendGizmoTri(baseCX, baseCY, baseCZ, -a.ax, -a.ay, -a.az, cb1x, cb1y, cb1z, -a.ax, -a.ay, -a.az, cb0x, cb0y, cb0z, -a.ax, -a.ay, -a.az, rB, gB, bB, pid)
+			if g.Mode != scene.GizmoScale {
+				// Conical arrowhead side + base cap
+				cb0x, cb0y, cb0z := baseCX+n0x*coneR, baseCY+n0y*coneR, baseCZ+n0z*coneR
+				cb1x, cb1y, cb1z := baseCX+n1x*coneR, baseCY+n1y*coneR, baseCZ+n1z*coneR
+				cn0x, cn0y, cn0z := n0x*0.92+a.ax*0.39, n0y*0.92+a.ay*0.39, n0z*0.92+a.az*0.39
+				cn1x, cn1y, cn1z := n1x*0.92+a.ax*0.39, n1y*0.92+a.ay*0.39, n1z*0.92+a.az*0.39
+				appendGizmoTri(cb0x, cb0y, cb0z, cn0x, cn0y, cn0z, tipX, tipY, tipZ, a.ax, a.ay, a.az, cb1x, cb1y, cb1z, cn1x, cn1y, cn1z, rB, gB, bB, pid)
+				appendGizmoTri(baseCX, baseCY, baseCZ, -a.ax, -a.ay, -a.az, cb1x, cb1y, cb1z, -a.ax, -a.ay, -a.az, cb0x, cb0y, cb0z, -a.ax, -a.ay, -a.az, rB, gB, bB, pid)
+			}
+		}
+
+		if g.Mode == scene.GizmoScale {
+			halfC := float32(0.055) * scale
+			ccx := baseCX + a.ax*halfC
+			ccy := baseCY + a.ay*halfC
+			ccz := baseCZ + a.az*halfC
+			pt := func(da, du, dv float32) (float32, float32, float32) {
+				return ccx + a.ax*da + a.ux*du + a.vx*dv,
+					ccy + a.ay*da + a.uy*du + a.vy*dv,
+					ccz + a.az*da + a.uz*du + a.vz*dv
+			}
+			addCubeQuad := func(p0x, p0y, p0z, p1x, p1y, p1z, p2x, p2y, p2z, p3x, p3y, p3z, nx, ny, nz float32) {
+				appendGizmoTri(p0x, p0y, p0z, nx, ny, nz, p1x, p1y, p1z, nx, ny, nz, p2x, p2y, p2z, nx, ny, nz, rB, gB, bB, pid)
+				appendGizmoTri(p0x, p0y, p0z, nx, ny, nz, p2x, p2y, p2z, nx, ny, nz, p3x, p3y, p3z, nx, ny, nz, rB, gB, bB, pid)
+			}
+			c000x, c000y, c000z := pt(-halfC, -halfC, -halfC)
+			c100x, c100y, c100z := pt(halfC, -halfC, -halfC)
+			c110x, c110y, c110z := pt(halfC, halfC, -halfC)
+			c010x, c010y, c010z := pt(-halfC, halfC, -halfC)
+			c001x, c001y, c001z := pt(-halfC, -halfC, halfC)
+			c101x, c101y, c101z := pt(halfC, -halfC, halfC)
+			c111x, c111y, c111z := pt(halfC, halfC, halfC)
+			c011x, c011y, c011z := pt(-halfC, halfC, halfC)
+
+			addCubeQuad(c100x, c100y, c100z, c110x, c110y, c110z, c111x, c111y, c111z, c101x, c101y, c101z, a.ax, a.ay, a.az)
+			addCubeQuad(c010x, c010y, c010z, c000x, c000y, c000z, c001x, c001y, c001z, c011x, c011y, c011z, -a.ax, -a.ay, -a.az)
+			addCubeQuad(c010x, c010y, c010z, c011x, c011y, c011z, c111x, c111y, c111z, c110x, c110y, c110z, a.ux, a.uy, a.uz)
+			addCubeQuad(c000x, c000y, c000z, c100x, c100y, c100z, c101x, c101y, c101z, c001x, c001y, c001z, -a.ux, -a.uy, -a.uz)
+			addCubeQuad(c001x, c001y, c001z, c101x, c101y, c101z, c111x, c111y, c111z, c011x, c011y, c011z, a.vx, a.vy, a.vz)
+			addCubeQuad(c000x, c000y, c000z, c010x, c010y, c010z, c110x, c110y, c110z, c100x, c100y, c100z, -a.vx, -a.vy, -a.vz)
 		}
 	}
 
@@ -2026,6 +2081,34 @@ func drawStreamlines(fb *Framebuffer, sl *scene.StreamlineSet, vp camera.Mat4, l
 	}
 }
 
+func drawStationLoop(fb *Framebuffer, loop []math3d.Vec3, vp camera.Mat4) {
+	n := len(loop)
+	if n < 2 {
+		return
+	}
+	halfW, halfH := float32(fb.Width)*0.5, float32(fb.Height)*0.5
+	loopCol := color.RGBA{R: 168, G: 85, B: 247, A: 255}
+	projectPt := func(p math3d.Vec3) (float32, float32, float32, bool) {
+		cx, cy, cz, cw := vp.TransformPoint(float32(p.X), float32(p.Y), float32(p.Z))
+		if cw <= 1e-4 {
+			return 0, 0, 0, false
+		}
+		return (cx/cw + 1) * halfW, (1 - cy/cw) * halfH, cz / cw, true
+	}
+	segCount := n - 1
+	if n >= 3 {
+		segCount = n
+	}
+	for i := 0; i < segCount; i++ {
+		x0, y0, z0, ok0 := projectPt(loop[i])
+		x1, y1, z1, ok1 := projectPt(loop[(i+1)%n])
+		if !ok0 || !ok1 {
+			continue
+		}
+		drawLineAA(fb, x0, y0, z0, x1, y1, z1, loopCol, 0.35, true)
+	}
+}
+
 func drawActiveLoop(fb *Framebuffer, loop []math3d.Vec3, vp camera.Mat4) {
 	n := len(loop)
 	if n < 2 {
@@ -2125,8 +2208,8 @@ func drawMarkers(fb *Framebuffer, markers []scene.Marker, vp camera.Mat4) {
 			// Classic aerospace black-and-yellow quartered CG sphere (9px radius, AA edge + 1px outline)
 			const r = float32(9.0)
 			const ir = 10
-			blackQ := color.RGBA{R: 24, G: 27, B: 32, A: 255}    // #181B20
-			yellowQ := color.RGBA{R: 234, G: 179, B: 8, A: 255}  // #EAB308
+			blackQ := color.RGBA{R: 24, G: 27, B: 32, A: 255}   // #181B20
+			yellowQ := color.RGBA{R: 234, G: 179, B: 8, A: 255} // #EAB308
 			outline := color.RGBA{R: 17, G: 20, B: 24, A: 255}
 			for dy := -ir; dy <= ir; dy++ {
 				y := py + dy

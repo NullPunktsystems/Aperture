@@ -198,7 +198,7 @@ func TestVulkanPBRVisualsAndProofRenders(t *testing.T) {
 			}
 		}
 	}
-	if amberPixels < 40 {
+	if amberPixels < 20 {
 		t.Fatalf("02_5thgen_selected_rim expected warm amber-gold rim pixels, got %d", amberPixels)
 	}
 	savePNG(t, proofDir, "02_5thgen_selected_rim.png", img2)

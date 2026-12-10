@@ -1,0 +1,790 @@
+package scene
+
+import (
+	"math"
+	"strings"
+
+	"github.com/cinderflaer/aperture/pkg/hardware"
+	"github.com/cinderflaer/aperture/pkg/math3d"
+)
+
+// BuildHardwareMesh constructs a millimeter-accurate, outward-CCW-wound multi-part
+// 3D MeshBuffer for a single hardware item centered at center (CAD meters: +X aft,
+// +Y right, +Z up).
+func BuildHardwareMesh(item hardware.HardwareItem, center math3d.Vec3, compID uint32) *MeshBuffer {
+	mb := &MeshBuffer{BBox: math3d.EmptyBBox3()}
+	L := math.Max(item.LengthM, 0.05)
+	W := math.Max(item.WidthM, 0.05)
+	H := math.Max(item.HeightM, 0.05)
+	panelID := uint32(1)
+
+	catID := strings.ToLower(strings.TrimSpace(item.CatalogID))
+	switch {
+	case isStealthCruiseID(catID):
+		appendStealthCruiseMissile(mb, center, L, W, H, compID, &panelID)
+	case isAAMOrTacticalMissileID(catID):
+		hasRamjet := strings.Contains(catID, "meteor")
+		hasPylon := strings.Contains(catID, "pylon")
+		appendTacticalMissile(mb, center, L, W, H, hasRamjet, hasPylon, compID, &panelID)
+	case strings.Contains(catID, "gbu39") || strings.Contains(catID, "sdb"):
+		appendSDBBomb(mb, center, L, W, H, compID, &panelID)
+	case strings.Contains(catID, "bru61") || strings.Contains(catID, "rack"):
+		appendBRU61Rack(mb, center, L, W, H, compID, &panelID)
+	case strings.Contains(catID, "jdam") || strings.Contains(catID, "gbu31") || strings.Contains(catID, "gbu32") || strings.Contains(catID, "gbu38"):
+		appendJDAMBomb(mb, center, L, W, H, compID, &panelID)
+	case strings.Contains(catID, "drop_tank") || strings.Contains(catID, "370gal") || strings.Contains(catID, "600gal"):
+		appendDropTank(mb, center, L, W, H, compID, &panelID)
+	case strings.Contains(catID, "lau128") || strings.Contains(catID, "lau129") || strings.Contains(catID, "rail"):
+		appendLaunchRail(mb, center, L, W, H, compID, &panelID)
+	case isTargetingPodID(catID):
+		appendTargetingPod(mb, center, L, W, H, compID, &panelID)
+	case isEjectionSeatID(catID) || item.Category == hardware.CategoryCockpit:
+		appendEjectionSeat(mb, center, L, W, H, compID, &panelID)
+	case isAESARadarID(catID):
+		appendAESARadar(mb, center, L, W, H, compID, &panelID)
+	case item.Category == hardware.CategoryGear || strings.Contains(catID, "gear"):
+		twinWheel := strings.Contains(catID, "nose")
+		appendLandingGear(mb, center, L, W, H, twinWheel, compID, &panelID)
+	case item.Category == hardware.CategoryEngine:
+		// HOOK: plug in BuildEngineMesh(item, spec, ...) once lead-oem-engines merges
+		appendTurbofanFallback(mb, center, L, W, H, compID, &panelID)
+	case item.Category == hardware.CategoryInletNozzle:
+		appendInletOrNozzle(mb, center, L, W, H, strings.Contains(catID, "nozzle"), strings.Contains(catID, "2d"), compID, &panelID)
+	case item.Category == hardware.CategoryWeapons:
+		appendWeaponsBay(mb, center, L, W, H, compID, &panelID)
+	default:
+		appendChamferedModule(mb, center, L, W, H, compID, &panelID)
+	}
+
+	mb.ComputeBBox()
+	return mb
+}
+
+// BuildHardwareParts builds renderable MovingPartMesh slices for every item in
+// layout (accounting for symmetric twins and clash highlighting).
+func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]bool) []MovingPartMesh {
+	if layout == nil || len(layout.Items) == 0 {
+		return nil
+	}
+	parts := make([]MovingPartMesh, 0, len(layout.Items)*2)
+	compID := uint32(1000)
+
+	for _, it := range layout.Items {
+		isClash := clashIDs != nil && clashIDs[it.ID]
+		role := hardware.RoleForItem(it, isClash)
+		for _, c := range it.InstanceCenters() {
+			mb := BuildHardwareMesh(it, c, compID)
+			if mb == nil || mb.TriangleCount() == 0 {
+				continue
+			}
+			parts = append(parts, MovingPartMesh{
+				Mesh:     mb,
+				Role:     role,
+				External: it.Mount == hardware.MountExternal,
+			})
+			compID++
+		}
+	}
+	return parts
+}
+
+func isStealthCruiseID(id string) bool {
+	return strings.Contains(id, "jassm") || strings.Contains(id, "lrasm") ||
+		strings.Contains(id, "storm_shadow") || strings.Contains(id, "jsow")
+}
+
+func isAAMOrTacticalMissileID(id string) bool {
+	return strings.Contains(id, "aim120") || strings.Contains(id, "amraam") ||
+		strings.Contains(id, "aim9") || strings.Contains(id, "sidewinder") ||
+		strings.Contains(id, "meteor") || strings.Contains(id, "iris_t") ||
+		strings.Contains(id, "hellfire") || strings.Contains(id, "brimstone")
+}
+
+func isTargetingPodID(id string) bool {
+	return strings.Contains(id, "sniper") || strings.Contains(id, "legion") ||
+		strings.Contains(id, "eots") || strings.Contains(id, "irst") ||
+		strings.Contains(id, "litening")
+}
+
+func isEjectionSeatID(id string) bool {
+	return strings.Contains(id, "martin_baker") || strings.Contains(id, "us16e") ||
+		strings.Contains(id, "aces_") || strings.Contains(id, "k36d")
+}
+
+func isAESARadarID(id string) bool {
+	return strings.Contains(id, "apg77") || strings.Contains(id, "apg_77") ||
+		strings.Contains(id, "apg81") || strings.Contains(id, "apg83") ||
+		strings.Contains(id, "captor_e") || strings.Contains(id, "rbe2") ||
+		strings.Contains(id, "aesa") || strings.Contains(id, "radar")
+}
+
+func hwEllipseRing(x, cy, cz, ry, rz float64, nSeg int) []math3d.Vec3 {
+	ring := make([]math3d.Vec3, nSeg)
+	for k := 0; k < nSeg; k++ {
+		th := 2.0 * math.Pi * float64(k) / float64(nSeg)
+		ring[k] = math3d.Vec3{X: x, Y: cy + ry*math.Cos(th), Z: cz + rz*math.Sin(th)}
+	}
+	return ring
+}
+
+func hwSuperEllipseRing(x, cy, cz, ry, rz, exp float64, nSeg int) []math3d.Vec3 {
+	ring := make([]math3d.Vec3, nSeg)
+	inv := 2.0 / exp
+	for k := 0; k < nSeg; k++ {
+		th := 2.0 * math.Pi * float64(k) / float64(nSeg)
+		ring[k] = math3d.Vec3{
+			X: x,
+			Y: cy + ry*signPow(math.Cos(th), inv),
+			Z: cz + rz*signPow(math.Sin(th), inv),
+		}
+	}
+	return ring
+}
+
+func hwChinedRing(x, cy, cz, ry, rz float64) []math3d.Vec3 {
+	// 8-point stealth faceted trapezoidal cross-section ordered CCW in (+Y, +Z) plane.
+	return []math3d.Vec3{
+		{X: x, Y: cy + ry, Z: cz - rz*0.15},
+		{X: x, Y: cy + ry*0.72, Z: cz + rz*0.78},
+		{X: x, Y: cy + ry*0.25, Z: cz + rz},
+		{X: x, Y: cy - ry*0.25, Z: cz + rz},
+		{X: x, Y: cy - ry*0.72, Z: cz + rz*0.78},
+		{X: x, Y: cy - ry, Z: cz - rz*0.15},
+		{X: x, Y: cy - ry*0.80, Z: cz - rz},
+		{X: x, Y: cy + ry*0.80, Z: cz - rz},
+	}
+}
+
+func appendLoftedRings(mb *MeshBuffer, rings [][]math3d.Vec3, compID uint32, panelID *uint32, capFront, capBack bool) {
+	if len(rings) < 2 || len(rings[0]) < 3 {
+		return
+	}
+	nSeg := len(rings[0])
+	for i := 1; i < len(rings); i++ {
+		prev, cur := rings[i-1], rings[i]
+		for k := 0; k < nSeg; k++ {
+			kn := (k + 1) % nSeg
+			appendQuad(mb, prev[k], prev[kn], cur[kn], cur[k], compID, panelID)
+		}
+	}
+	if capFront {
+		r0 := rings[0]
+		var c math3d.Vec3
+		for _, p := range r0 {
+			c = c.Add(p)
+		}
+		c = c.Scale(1.0 / float64(nSeg))
+		pid := *panelID
+		for k := 0; k < nSeg; k++ {
+			kn := (k + 1) % nSeg
+			// Front cap faces -X: (c, r0[kn], r0[k])
+			appendTri(mb, c, r0[kn], r0[k], compID, pid)
+		}
+		*panelID++
+	}
+	if capBack {
+		rN := rings[len(rings)-1]
+		var c math3d.Vec3
+		for _, p := range rN {
+			c = c.Add(p)
+		}
+		c = c.Scale(1.0 / float64(nSeg))
+		pid := *panelID
+		for k := 0; k < nSeg; k++ {
+			kn := (k + 1) % nSeg
+			// Aft cap faces +X: (c, rN[k], rN[kn])
+			appendTri(mb, c, rN[k], rN[kn], compID, pid)
+		}
+		*panelID++
+	}
+}
+
+func appendHWBox(mb *MeshBuffer, center, size math3d.Vec3, compID uint32, panelID *uint32) {
+	appendCanopyBox(mb, center, size, compID, panelID)
+}
+
+func appendOrientedCylinder(mb *MeshBuffer, p0, p1 math3d.Vec3, r0, r1 float64, nSeg int, compID uint32, panelID *uint32) {
+	axis := p1.Sub(p0)
+	length := axis.Norm()
+	if length < 1e-6 {
+		return
+	}
+	ax := axis.Scale(1.0 / length)
+	ref := math3d.Vec3{X: 0, Y: 0, Z: 1}
+	if math.Abs(ax.Z) > 0.9 {
+		ref = math3d.Vec3{X: 1, Y: 0, Z: 0}
+	}
+	u := ref.Cross(ax).Normalized()
+	v := ax.Cross(u).Normalized()
+
+	ring0 := make([]math3d.Vec3, nSeg)
+	ring1 := make([]math3d.Vec3, nSeg)
+	for k := 0; k < nSeg; k++ {
+		th := 2.0 * math.Pi * float64(k) / float64(nSeg)
+		ct, st := math.Cos(th), math.Sin(th)
+		dir := u.Scale(ct).Add(v.Scale(st))
+		ring0[k] = p0.Add(dir.Scale(r0))
+		ring1[k] = p1.Add(dir.Scale(r1))
+	}
+	appendLoftedRings(mb, [][]math3d.Vec3{ring0, ring1}, compID, panelID, true, true)
+}
+
+func appendOrientedStrut(mb *MeshBuffer, p0, p1 math3d.Vec3, halfW, halfT float64, compID uint32, panelID *uint32) {
+	axis := p1.Sub(p0)
+	length := axis.Norm()
+	if length < 1e-6 {
+		return
+	}
+	ax := axis.Scale(1.0 / length)
+	ref := math3d.Vec3{X: 0, Y: 1, Z: 0}
+	if math.Abs(ax.Y) > 0.9 {
+		ref = math3d.Vec3{X: 0, Y: 0, Z: 1}
+	}
+	u := ref.Cross(ax).Normalized()
+	v := ax.Cross(u).Normalized()
+
+	mkRing := func(p math3d.Vec3) []math3d.Vec3 {
+		return []math3d.Vec3{
+			p.Add(u.Scale(halfW)).Add(v.Scale(halfT)),
+			p.Add(u.Scale(-halfW)).Add(v.Scale(halfT)),
+			p.Add(u.Scale(-halfW)).Add(v.Scale(-halfT)),
+			p.Add(u.Scale(halfW)).Add(v.Scale(-halfT)),
+		}
+	}
+	appendLoftedRings(mb, [][]math3d.Vec3{mkRing(p0), mkRing(p1)}, compID, panelID, true, true)
+}
+
+// appendAerodynamicFin appends a double-wedge / diamond-profiled fin or wing surface.
+func appendAerodynamicFin(mb *MeshBuffer, rootLE, rootTE, tipLE, tipTE math3d.Vec3, halfThick float64, compID uint32, panelID *uint32) {
+	chordRoot := rootTE.Sub(rootLE)
+	spanVec := tipLE.Sub(rootLE)
+	normal := chordRoot.Cross(spanVec).Normalized()
+	if normal.Norm() < 1e-6 {
+		return
+	}
+	rootMid := rootLE.Add(chordRoot.Scale(0.35))
+	tipMid := tipLE.Add(tipTE.Sub(tipLE).Scale(0.35))
+	tVec := normal.Scale(halfThick)
+
+	rMidU, rMidL := rootMid.Add(tVec), rootMid.Sub(tVec)
+	tMidU, tMidL := tipMid.Add(tVec), tipMid.Sub(tVec)
+
+	// Upper surface (+normal)
+	appendQuad(mb, rootLE, rMidU, tMidU, tipLE, compID, panelID)
+	appendQuad(mb, rMidU, rootTE, tipTE, tMidU, compID, panelID)
+	// Lower surface (-normal)
+	appendQuad(mb, tipLE, tMidL, rMidL, rootLE, compID, panelID)
+	appendQuad(mb, tMidL, tipTE, rootTE, rMidL, compID, panelID)
+	// Tip cap
+	pid := *panelID
+	appendTri(mb, tipLE, tMidU, tMidL, compID, pid)
+	appendTri(mb, tMidU, tipTE, tMidL, compID, pid)
+	*panelID++
+}
+
+func appendGroovedTire(mb *MeshBuffer, center math3d.Vec3, outerR, innerR, width float64, nSeg int, compID uint32, panelID *uint32) {
+	halfW := width * 0.5
+	midR := 0.5 * (outerR + innerR)
+	// 5 rings across tire width Y: left sidewall, left shoulder, tread center groove, right shoulder, right sidewall
+	profile := []struct {
+		dy, r float64
+	}{
+		{-halfW, innerR},
+		{-halfW * 0.92, outerR * 0.94},
+		{-halfW * 0.35, outerR},
+		{0.0, outerR * 0.97}, // center tread groove
+		{halfW * 0.35, outerR},
+		{halfW * 0.92, outerR * 0.94},
+		{halfW, innerR},
+	}
+	rings := make([][]math3d.Vec3, len(profile))
+	for i, pr := range profile {
+		ring := make([]math3d.Vec3, nSeg)
+		for k := 0; k < nSeg; k++ {
+			th := 2.0 * math.Pi * float64(k) / float64(nSeg)
+			// Wheel rotates around Y axis (X-Z circle)
+			ring[k] = math3d.Vec3{
+				X: center.X + pr.r*math.Cos(th),
+				Y: center.Y + pr.dy,
+				Z: center.Z + pr.r*math.Sin(th),
+			}
+		}
+		rings[i] = ring
+	}
+	appendLoftedRings(mb, rings, compID, panelID, true, true)
+	// Hub cylinder
+	appendOrientedCylinder(
+		mb,
+		math3d.Vec3{X: center.X, Y: center.Y - halfW*0.75, Z: center.Z},
+		math3d.Vec3{X: center.X, Y: center.Y + halfW*0.75, Z: center.Z},
+		midR*0.48,
+		midR*0.48,
+		10,
+		compID,
+		panelID,
+	)
+}
+
+// Stealth cruise / standoff missiles (JASSM, LRASM, Storm Shadow, JSOW).
+func appendStealthCruiseMissile(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	x0 := c.X - 0.5*L
+	ry, rz := 0.5*W, 0.5*H
+	stations := []struct {
+		frac, sy, sz float64
+	}{
+		{0.00, 0.06, 0.06},
+		{0.10, 0.62, 0.58},
+		{0.22, 0.96, 0.94},
+		{0.35, 1.00, 1.00},
+		{0.78, 0.98, 0.95},
+		{0.92, 0.68, 0.64},
+		{1.00, 0.32, 0.30},
+	}
+	rings := make([][]math3d.Vec3, len(stations))
+	for i, st := range stations {
+		rings[i] = hwChinedRing(x0+st.frac*L, c.Y, c.Z, ry*st.sy, rz*st.sz)
+	}
+	appendLoftedRings(mb, rings, compID, panelID, true, true)
+
+	// Swept folding main wings (stowed-compact or semi-deployed stealth planform)
+	wingSpan := math.Max(W*1.85, L*0.28)
+	for _, side := range [2]float64{-1, 1} {
+		rootLE := math3d.Vec3{X: x0 + 0.36*L, Y: c.Y + side*ry*0.85, Z: c.Z - rz*0.45}
+		rootTE := math3d.Vec3{X: x0 + 0.58*L, Y: c.Y + side*ry*0.85, Z: c.Z - rz*0.45}
+		tipLE := math3d.Vec3{X: x0 + 0.56*L, Y: c.Y + side*(ry*0.85+wingSpan), Z: c.Z - rz*0.45}
+		tipTE := math3d.Vec3{X: x0 + 0.68*L, Y: c.Y + side*(ry*0.85+wingSpan), Z: c.Z - rz*0.45}
+		appendAerodynamicFin(mb, rootLE, rootTE, tipLE, tipTE, math.Max(0.012, H*0.04), compID, panelID)
+	}
+	// Vertical dorsal tail fin + horizontal tail stabilizers
+	appendAerodynamicFin(
+		mb,
+		math3d.Vec3{X: x0 + 0.80*L, Y: c.Y, Z: c.Z + rz*0.80},
+		math3d.Vec3{X: x0 + 0.96*L, Y: c.Y, Z: c.Z + rz*0.65},
+		math3d.Vec3{X: x0 + 0.91*L, Y: c.Y, Z: c.Z + rz*0.80 + H*0.95},
+		math3d.Vec3{X: x0 + 0.99*L, Y: c.Y, Z: c.Z + rz*0.80 + H*0.95},
+		math.Max(0.008, W*0.03),
+		compID,
+		panelID,
+	)
+	for _, side := range [2]float64{-1, 1} {
+		appendAerodynamicFin(
+			mb,
+			math3d.Vec3{X: x0 + 0.82*L, Y: c.Y + side*ry*0.65, Z: c.Z},
+			math3d.Vec3{X: x0 + 0.96*L, Y: c.Y + side*ry*0.50, Z: c.Z},
+			math3d.Vec3{X: x0 + 0.91*L, Y: c.Y + side*(ry*0.65+W*0.65), Z: c.Z - H*0.18},
+			math3d.Vec3{X: x0 + 0.98*L, Y: c.Y + side*(ry*0.65+W*0.65), Z: c.Z - H*0.18},
+			math.Max(0.007, H*0.03),
+			compID,
+			panelID,
+		)
+	}
+}
+
+// 2. AAMs & Tactical Missiles (AMRAAM, Sidewinder, Meteor, IRIS-T, Hellfire, Brimstone)
+func appendTacticalMissile(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, hasRamjet, hasPylon bool, compID uint32, panelID *uint32) {
+	x0 := c.X - 0.5*L
+	bodyR := math.Min(W, H) * 0.44
+	bodyZ := c.Z
+	if hasPylon {
+		bodyR = math.Min(W, H) * 0.28
+		bodyZ = c.Z - H*0.20
+		// Dorsal pylon + launch rail above missile
+		appendHWBox(mb, math3d.Vec3{X: c.X - 0.04*L, Y: c.Y, Z: c.Z + H*0.24}, math3d.Vec3{X: L * 0.72, Y: W * 0.26, Z: H * 0.32}, compID, panelID)
+	}
+	const nSeg = 14
+	stations := []struct {
+		frac, s float64
+	}{
+		{0.00, 0.04},
+		{0.05, 0.46},
+		{0.11, 0.82},
+		{0.17, 1.00},
+		{0.93, 1.00},
+		{1.00, 0.78},
+	}
+	rings := make([][]math3d.Vec3, len(stations))
+	for i, st := range stations {
+		rings[i] = hwEllipseRing(x0+st.frac*L, c.Y, bodyZ, bodyR*st.s, bodyR*st.s, nSeg)
+	}
+	appendLoftedRings(mb, rings, compID, panelID, true, true)
+
+	// Cruciform mid-body clipped-delta fins (at 45, 135, 225, 315 deg)
+	finSpan := bodyR * 2.15
+	finThick := math.Max(0.004, bodyR*0.07)
+	for _, deg := range [4]float64{45, 135, 225, 315} {
+		rad := deg * math.Pi / 180.0
+		dy, dz := math.Cos(rad), math.Sin(rad)
+		rootLE := math3d.Vec3{X: x0 + 0.44*L, Y: c.Y + dy*bodyR*0.92, Z: bodyZ + dz*bodyR*0.92}
+		rootTE := math3d.Vec3{X: x0 + 0.56*L, Y: c.Y + dy*bodyR*0.92, Z: bodyZ + dz*bodyR*0.92}
+		tipLE := math3d.Vec3{X: x0 + 0.50*L, Y: c.Y + dy*(bodyR+finSpan), Z: bodyZ + dz*(bodyR+finSpan)}
+		tipTE := math3d.Vec3{X: x0 + 0.57*L, Y: c.Y + dy*(bodyR+finSpan), Z: bodyZ + dz*(bodyR+finSpan)}
+		appendAerodynamicFin(mb, rootLE, rootTE, tipLE, tipTE, finThick, compID, panelID)
+
+		// Cruciform tail control fins
+		tRootLE := math3d.Vec3{X: x0 + 0.87*L, Y: c.Y + dy*bodyR*0.92, Z: bodyZ + dz*bodyR*0.92}
+		tRootTE := math3d.Vec3{X: x0 + 0.97*L, Y: c.Y + dy*bodyR*0.92, Z: bodyZ + dz*bodyR*0.92}
+		tTipLE := math3d.Vec3{X: x0 + 0.92*L, Y: c.Y + dy*(bodyR+finSpan*0.95), Z: bodyZ + dz*(bodyR+finSpan*0.95)}
+		tTipTE := math3d.Vec3{X: x0 + 0.98*L, Y: c.Y + dy*(bodyR+finSpan*0.95), Z: bodyZ + dz*(bodyR+finSpan*0.95)}
+		appendAerodynamicFin(mb, tRootLE, tRootTE, tTipLE, tTipTE, finThick, compID, panelID)
+	}
+
+	// Twin ventral chin ramjet intakes for MBDA Meteor
+	if hasRamjet {
+		for _, side := range [2]float64{-1, 1} {
+			appendHWBox(
+				mb,
+				math3d.Vec3{X: x0 + 0.62*L, Y: c.Y + side*bodyR*0.72, Z: bodyZ - bodyR*0.78},
+				math3d.Vec3{X: L * 0.44, Y: bodyR * 0.62, Z: bodyR * 0.54},
+				compID,
+				panelID,
+			)
+		}
+	}
+}
+
+// 3a. GBU-39 Small Diameter Bomb (diamond-back folding wings)
+func appendSDBBomb(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	x0 := c.X - 0.5*L
+	r := math.Min(W, H) * 0.48
+	stations := []struct{ frac, s float64 }{
+		{0.00, 0.08}, {0.10, 0.72}, {0.22, 1.00}, {0.82, 1.00}, {0.95, 0.72}, {1.00, 0.45},
+	}
+	rings := make([][]math3d.Vec3, len(stations))
+	for i, st := range stations {
+		rings[i] = hwEllipseRing(x0+st.frac*L, c.Y, c.Z, r*st.s, r*st.s, 14)
+	}
+	appendLoftedRings(mb, rings, compID, panelID, true, true)
+	// Dorsal diamond-back wing fairing + swept glide wings
+	appendHWBox(mb, math3d.Vec3{X: x0 + 0.48*L, Y: c.Y, Z: c.Z + r*0.92}, math3d.Vec3{X: L * 0.56, Y: r * 0.9, Z: r * 0.45}, compID, panelID)
+	for _, side := range [2]float64{-1, 1} {
+		appendAerodynamicFin(
+			mb,
+			math3d.Vec3{X: x0 + 0.34*L, Y: c.Y + side*r*0.5, Z: c.Z + r*0.95},
+			math3d.Vec3{X: x0 + 0.50*L, Y: c.Y + side*r*0.5, Z: c.Z + r*0.95},
+			math3d.Vec3{X: x0 + 0.56*L, Y: c.Y + side*(r*0.5+L*0.36), Z: c.Z + r*0.95},
+			math3d.Vec3{X: x0 + 0.65*L, Y: c.Y + side*(r*0.5+L*0.36), Z: c.Z + r*0.95},
+			math.Max(0.005, r*0.08),
+			compID,
+			panelID,
+		)
+	}
+	// 4 tail fins
+	for _, deg := range [4]float64{45, 135, 225, 315} {
+		rad := deg * math.Pi / 180.0
+		dy, dz := math.Cos(rad), math.Sin(rad)
+		appendAerodynamicFin(
+			mb,
+			math3d.Vec3{X: x0 + 0.84*L, Y: c.Y + dy*r*0.85, Z: c.Z + dz*r*0.85},
+			math3d.Vec3{X: x0 + 0.98*L, Y: c.Y + dy*r*0.60, Z: c.Z + dz*r*0.60},
+			math3d.Vec3{X: x0 + 0.91*L, Y: c.Y + dy*r*2.2, Z: c.Z + dz*r*2.2},
+			math3d.Vec3{X: x0 + 0.99*L, Y: c.Y + dy*r*2.2, Z: c.Z + dz*r*2.2},
+			math.Max(0.004, r*0.06),
+			compID,
+			panelID,
+		)
+	}
+}
+
+// 3b. BRU-61 4-place SDB pneumatic carriage rack
+func appendBRU61Rack(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	// Main tapered aerodynamic spine
+	appendHWBox(mb, math3d.Vec3{X: c.X, Y: c.Y, Z: c.Z + H*0.18}, math3d.Vec3{X: L * 0.92, Y: W * 0.42, Z: H * 0.42}, compID, panelID)
+	// Forward & aft nose/tail fairings
+	appendOrientedCylinder(mb, math3d.Vec3{X: c.X - 0.5*L, Y: c.Y, Z: c.Z + H*0.18}, math3d.Vec3{X: c.X - 0.44*L, Y: c.Y, Z: c.Z + H*0.18}, W*0.08, W*0.21, 10, compID, panelID)
+	appendOrientedCylinder(mb, math3d.Vec3{X: c.X + 0.44*L, Y: c.Y, Z: c.Z + H*0.18}, math3d.Vec3{X: c.X + 0.5*L, Y: c.Y, Z: c.Z + H*0.18}, W*0.21, W*0.08, 10, compID, panelID)
+	// 4 ejector carriage stations (2 forward left/right, 2 aft left/right)
+	for _, xf := range [2]float64{-0.22, 0.22} {
+		for _, side := range [2]float64{-1, 1} {
+			appendHWBox(
+				mb,
+				math3d.Vec3{X: c.X + xf*L, Y: c.Y + side*W*0.30, Z: c.Z - H*0.18},
+				math3d.Vec3{X: L * 0.36, Y: W * 0.26, Z: H * 0.32},
+				compID,
+				panelID,
+			)
+		}
+	}
+}
+
+// 3c. JDAM Guided Bombs (GBU-31/32/38 with strakes + tail kit)
+func appendJDAMBomb(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	x0 := c.X - 0.5*L
+	r := math.Min(W, H) * 0.48
+	stations := []struct{ frac, s float64 }{
+		{0.00, 0.10}, {0.08, 0.58}, {0.20, 0.94}, {0.34, 1.00},
+		{0.62, 0.96}, {0.74, 0.72}, {0.94, 0.64}, {1.00, 0.48},
+	}
+	rings := make([][]math3d.Vec3, len(stations))
+	for i, st := range stations {
+		rings[i] = hwEllipseRing(x0+st.frac*L, c.Y, c.Z, r*st.s, r*st.s, 16)
+	}
+	appendLoftedRings(mb, rings, compID, panelID, true, true)
+	// 4 longitudinal JDAM strakes + 4 tail guidance fins
+	for _, deg := range [4]float64{45, 135, 225, 315} {
+		rad := deg * math.Pi / 180.0
+		dy, dz := math.Cos(rad), math.Sin(rad)
+		appendAerodynamicFin(
+			mb,
+			math3d.Vec3{X: x0 + 0.36*L, Y: c.Y + dy*r*0.92, Z: c.Z + dz*r*0.92},
+			math3d.Vec3{X: x0 + 0.64*L, Y: c.Y + dy*r*0.86, Z: c.Z + dz*r*0.86},
+			math3d.Vec3{X: x0 + 0.46*L, Y: c.Y + dy*r*1.38, Z: c.Z + dz*r*1.38},
+			math3d.Vec3{X: x0 + 0.64*L, Y: c.Y + dy*r*1.38, Z: c.Z + dz*r*1.38},
+			math.Max(0.006, r*0.05),
+			compID,
+			panelID,
+		)
+		appendAerodynamicFin(
+			mb,
+			math3d.Vec3{X: x0 + 0.80*L, Y: c.Y + dy*r*0.66, Z: c.Z + dz*r*0.66},
+			math3d.Vec3{X: x0 + 0.98*L, Y: c.Y + dy*r*0.52, Z: c.Z + dz*r*0.52},
+			math3d.Vec3{X: x0 + 0.89*L, Y: c.Y + dy*r*1.95, Z: c.Z + dz*r*1.95},
+			math3d.Vec3{X: x0 + 0.99*L, Y: c.Y + dy*r*1.95, Z: c.Z + dz*r*1.95},
+			math.Max(0.006, r*0.05),
+			compID,
+			panelID,
+		)
+	}
+}
+
+// 3d. Supersonic Drop Tanks (370-gal, 600-gal)
+func appendDropTank(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	x0 := c.X - 0.5*L
+	ry, rz := 0.5*W, 0.5*H
+	stations := []struct{ frac, s float64 }{
+		{0.00, 0.04}, {0.08, 0.44}, {0.18, 0.82}, {0.30, 1.00},
+		{0.68, 1.00}, {0.82, 0.80}, {0.93, 0.42}, {1.00, 0.06},
+	}
+	rings := make([][]math3d.Vec3, len(stations))
+	for i, st := range stations {
+		rings[i] = hwEllipseRing(x0+st.frac*L, c.Y, c.Z, ry*st.s, rz*st.s, 18)
+	}
+	appendLoftedRings(mb, rings, compID, panelID, true, true)
+	// Dorsal pylon fairings + aft stabilizing fins
+	appendHWBox(mb, math3d.Vec3{X: x0 + 0.48*L, Y: c.Y, Z: c.Z + rz*1.08}, math3d.Vec3{X: L * 0.34, Y: ry * 0.32, Z: rz * 0.42}, compID, panelID)
+	for _, side := range [2]float64{-1, 1} {
+		appendAerodynamicFin(
+			mb,
+			math3d.Vec3{X: x0 + 0.80*L, Y: c.Y + side*ry*0.72, Z: c.Z},
+			math3d.Vec3{X: x0 + 0.95*L, Y: c.Y + side*ry*0.32, Z: c.Z},
+			math3d.Vec3{X: x0 + 0.88*L, Y: c.Y + side*ry*1.45, Z: c.Z - rz*0.20},
+			math3d.Vec3{X: x0 + 0.96*L, Y: c.Y + side*ry*1.45, Z: c.Z - rz*0.20},
+			math.Max(0.006, rz*0.04),
+			compID,
+			panelID,
+		)
+	}
+}
+
+// 3e. LAU-128 / LAU-129 Guided Missile Launch Rail
+func appendLaunchRail(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	x0 := c.X - 0.5*L
+	appendHWBox(mb, c, math3d.Vec3{X: L * 0.88, Y: W * 0.72, Z: H * 0.65}, compID, panelID)
+	// Forward sloped detent fairing
+	appendOrientedCylinder(mb, math3d.Vec3{X: x0, Y: c.Y, Z: c.Z}, math3d.Vec3{X: x0 + 0.08*L, Y: c.Y, Z: c.Z}, W*0.12, W*0.38, 8, compID, panelID)
+	// Lower T-slot rail flange
+	appendHWBox(mb, math3d.Vec3{X: c.X, Y: c.Y, Z: c.Z - H*0.40}, math3d.Vec3{X: L * 0.92, Y: W, Z: H * 0.18}, compID, panelID)
+}
+
+// 4. Targeting & EW Pods (Sniper ATP, Legion IRST, AN/AAQ-40 EOTS, LITENING G4)
+func appendTargetingPod(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	x0 := c.X - 0.5*L
+	ry, rz := 0.5*W, 0.5*H
+	// Faceted 6-sided sapphire-window electro-optical nose turret
+	turretRings := [][]math3d.Vec3{
+		hwEllipseRing(x0, c.Y, c.Z, ry*0.18, rz*0.18, 6),
+		hwEllipseRing(x0+0.12*L, c.Y, c.Z, ry*0.84, rz*0.84, 6),
+		hwEllipseRing(x0+0.24*L, c.Y, c.Z, ry*0.96, rz*0.96, 6),
+	}
+	appendLoftedRings(mb, turretRings, compID, panelID, true, false)
+
+	// Main cylindrical/chined electronics pod body
+	bodyStations := []struct{ frac, s float64 }{
+		{0.22, 0.96}, {0.32, 1.00}, {0.80, 1.00}, {0.92, 0.78}, {1.00, 0.25},
+	}
+	bodyRings := make([][]math3d.Vec3, len(bodyStations))
+	for i, st := range bodyStations {
+		bodyRings[i] = hwSuperEllipseRing(x0+st.frac*L, c.Y, c.Z, ry*st.s, rz*st.s, 2.8, 16)
+	}
+	appendLoftedRings(mb, bodyRings, compID, panelID, false, true)
+
+	// Dorsal pylon adapter + cooling intake scoop
+	appendHWBox(mb, math3d.Vec3{X: x0 + 0.55*L, Y: c.Y, Z: c.Z + rz*1.05}, math3d.Vec3{X: L * 0.42, Y: ry * 0.45, Z: rz * 0.35}, compID, panelID)
+	appendHWBox(mb, math3d.Vec3{X: x0 + 0.65*L, Y: c.Y + ry*0.95, Z: c.Z}, math3d.Vec3{X: L * 0.24, Y: ry * 0.22, Z: rz * 0.48}, compID, panelID)
+}
+
+// 5. Ejection Seats & Cockpit Interiors (Martin-Baker US16E, ACES II, ACES 5, K-36D-3.5)
+func appendEjectionSeat(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	// Reclined ejection seat back frame (tilted ~18 deg aft)
+	pBot := math3d.Vec3{X: c.X + 0.08*L, Y: c.Y, Z: c.Z - 0.42*H}
+	pTop := math3d.Vec3{X: c.X + 0.28*L, Y: c.Y, Z: c.Z + 0.34*H}
+	appendOrientedStrut(mb, pBot, pTop, W*0.36, L*0.08, compID, panelID)
+
+	// Angled parachute headbox + dual pitot horns
+	headC := math3d.Vec3{X: c.X + 0.30*L, Y: c.Y, Z: c.Z + 0.40*H}
+	appendHWBox(mb, headC, math3d.Vec3{X: L * 0.22, Y: W * 0.46, Z: H * 0.18}, compID, panelID)
+	for _, side := range [2]float64{-1, 1} {
+		appendHWBox(mb, math3d.Vec3{X: headC.X + 0.04*L, Y: c.Y + side*W*0.20, Z: headC.Z + 0.11*H}, math3d.Vec3{X: L * 0.06, Y: W * 0.06, Z: H * 0.08}, compID, panelID)
+	}
+
+	// Seat pan + side bolsters + ejection handle
+	panC := math3d.Vec3{X: c.X - 0.08*L, Y: c.Y, Z: c.Z - 0.36*H}
+	appendHWBox(mb, panC, math3d.Vec3{X: L * 0.48, Y: W * 0.72, Z: H * 0.14}, compID, panelID)
+	for _, side := range [2]float64{-1, 1} {
+		appendHWBox(mb, math3d.Vec3{X: c.X - 0.02*L, Y: c.Y + side*W*0.38, Z: c.Z - 0.20*H}, math3d.Vec3{X: L * 0.44, Y: W * 0.10, Z: H * 0.28}, compID, panelID)
+	}
+	// Yellow/black center ejection pull handle at front of seat pan
+	appendHWBox(mb, math3d.Vec3{X: c.X - 0.34*L, Y: c.Y, Z: c.Z - 0.34*H}, math3d.Vec3{X: L * 0.06, Y: W * 0.18, Z: H * 0.06}, compID, panelID)
+
+	// Seated pilot torso & helmet silhouette
+	appendHWBox(mb, math3d.Vec3{X: c.X + 0.02*L, Y: c.Y, Z: c.Z - 0.06*H}, math3d.Vec3{X: L * 0.22, Y: W * 0.48, Z: H * 0.42}, compID, panelID)
+	appendOrientedCylinder(
+		mb,
+		math3d.Vec3{X: c.X + 0.08*L, Y: c.Y, Z: c.Z + 0.18*H},
+		math3d.Vec3{X: c.X + 0.12*L, Y: c.Y, Z: c.Z + 0.38*H},
+		math.Min(W, H)*0.16,
+		math.Min(W, H)*0.14,
+		12,
+		compID,
+		panelID,
+	)
+}
+
+// 6. AESA Radars (AN/APG-77, AN/APG-81, AN/APG-83, CAPTOR-E, RBE2-AA)
+func appendAESARadar(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	x0 := c.X - 0.5*L
+	ry, rz := 0.5*W, 0.5*H
+	const nSeg = 20
+	tiltSin := math.Sin(15.0 * math.Pi / 180.0) // 15-deg upward stealth RCS tilt
+
+	tiltedRing := func(xBase, sy, sz float64) []math3d.Vec3 {
+		ring := make([]math3d.Vec3, nSeg)
+		for k := 0; k < nSeg; k++ {
+			th := 2.0 * math.Pi * float64(k) / float64(nSeg)
+			y := ry * sy * math.Cos(th)
+			z := rz * sz * math.Sin(th)
+			ring[k] = math3d.Vec3{
+				X: xBase + z*tiltSin,
+				Y: c.Y + y,
+				Z: c.Z + z,
+			}
+		}
+		return ring
+	}
+
+	rings := [][]math3d.Vec3{
+		tiltedRing(x0+0.12*L, 0.90, 0.90), // Flat T/R module phased array face
+		tiltedRing(x0+0.20*L, 1.00, 1.00), // Aperture rim ring
+		tiltedRing(x0+0.36*L, 0.96, 0.96), // Liquid-cooled PAO cold-plate backplane
+		hwEllipseRing(x0+0.62*L, c.Y, c.Z, ry*0.76, rz*0.76, nSeg),
+		hwEllipseRing(x0+1.00*L, c.Y, c.Z, ry*0.52, rz*0.52, nSeg),
+	}
+	appendLoftedRings(mb, rings, compID, panelID, true, true)
+}
+
+// 7. Landing Gear (telescoping oleo strut, drag brace, torque scissor link, grooved tire(s))
+func appendLandingGear(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, twinWheel bool, compID uint32, panelID *uint32) {
+	topZ := c.Z + 0.46*H
+	botZ := c.Z - 0.46*H
+	tireR := math.Min(0.24*H, 0.42*L)
+	axleZ := botZ + tireR
+	strutR := math.Max(0.025, math.Min(W, L)*0.11)
+
+	// Upper outer oleo barrel + lower chrome piston
+	midZ := 0.5*(topZ+axleZ) - 0.05*H
+	appendOrientedCylinder(mb, math3d.Vec3{X: c.X, Y: c.Y, Z: topZ}, math3d.Vec3{X: c.X, Y: c.Y, Z: midZ}, strutR*1.25, strutR*1.15, 12, compID, panelID)
+	appendOrientedCylinder(mb, math3d.Vec3{X: c.X, Y: c.Y, Z: midZ}, math3d.Vec3{X: c.X, Y: c.Y, Z: axleZ}, strutR*0.85, strutR*0.85, 12, compID, panelID)
+
+	// Diagonal folding drag brace strut
+	appendOrientedCylinder(
+		mb,
+		math3d.Vec3{X: c.X - 0.32*L, Y: c.Y, Z: topZ},
+		math3d.Vec3{X: c.X, Y: c.Y, Z: midZ + 0.08*H},
+		strutR*0.55,
+		strutR*0.55,
+		8,
+		compID,
+		panelID,
+	)
+
+	// V-shaped torque scissor link on aft face of oleo
+	knee := math3d.Vec3{X: c.X + strutR*3.2, Y: c.Y, Z: 0.5 * (midZ + axleZ)}
+	appendOrientedStrut(mb, math3d.Vec3{X: c.X + strutR, Y: c.Y, Z: midZ + 0.04*H}, knee, strutR*0.32, strutR*0.25, compID, panelID)
+	appendOrientedStrut(mb, knee, math3d.Vec3{X: c.X + strutR, Y: c.Y, Z: axleZ + 0.03*H}, strutR*0.32, strutR*0.25, compID, panelID)
+
+	// Axle + grooved tire(s)
+	if twinWheel {
+		tireW := math.Min(0.32*W, tireR*0.62)
+		offsetY := tireW*0.75 + strutR
+		appendOrientedCylinder(mb, math3d.Vec3{X: c.X, Y: c.Y - offsetY, Z: axleZ}, math3d.Vec3{X: c.X, Y: c.Y + offsetY, Z: axleZ}, strutR*0.65, strutR*0.65, 10, compID, panelID)
+		appendGroovedTire(mb, math3d.Vec3{X: c.X, Y: c.Y - offsetY, Z: axleZ}, tireR, tireR*0.48, tireW, 18, compID, panelID)
+		appendGroovedTire(mb, math3d.Vec3{X: c.X, Y: c.Y + offsetY, Z: axleZ}, tireR, tireR*0.48, tireW, 18, compID, panelID)
+	} else {
+		tireW := math.Min(0.55*W, tireR*0.78)
+		appendGroovedTire(mb, math3d.Vec3{X: c.X, Y: c.Y, Z: axleZ}, tireR, tireR*0.48, tireW, 18, compID, panelID)
+	}
+}
+
+// 8. Multi-stage turbofan fallback
+func appendTurbofanFallback(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	x0 := c.X - 0.5*L
+	ry, rz := 0.5*W, 0.5*H
+	stations := []struct{ frac, s float64 }{
+		{0.00, 0.88}, {0.08, 1.00}, {0.30, 0.96}, {0.40, 0.84},
+		{0.58, 0.90}, {0.78, 0.88}, {0.88, 0.84}, {1.00, 0.66},
+	}
+	rings := make([][]math3d.Vec3, len(stations))
+	for i, st := range stations {
+		rings[i] = hwEllipseRing(x0+st.frac*L, c.Y, c.Z, ry*st.s, rz*st.s, 20)
+	}
+	appendLoftedRings(mb, rings, compID, panelID, true, true)
+	// Forward nose spinner cone
+	appendOrientedCylinder(mb, math3d.Vec3{X: x0 - 0.08*L, Y: c.Y, Z: c.Z}, math3d.Vec3{X: x0 + 0.02*L, Y: c.Y, Z: c.Z}, ry*0.04, ry*0.26, 12, compID, panelID)
+}
+
+func appendInletOrNozzle(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, isNozzle, is2D bool, compID uint32, panelID *uint32) {
+	x0 := c.X - 0.5*L
+	ry, rz := 0.5*W, 0.5*H
+	exp := 2.0
+	if is2D {
+		exp = 6.0
+	}
+	if isNozzle {
+		rings := [][]math3d.Vec3{
+			hwSuperEllipseRing(x0, c.Y, c.Z, ry, rz, exp, 16),
+			hwSuperEllipseRing(x0+0.45*L, c.Y, c.Z, ry*0.92, rz*0.82, exp, 16),
+			hwSuperEllipseRing(x0+L, c.Y, c.Z, ry*0.86, rz*0.58, exp, 16),
+		}
+		appendLoftedRings(mb, rings, compID, panelID, true, true)
+		return
+	}
+	const nStations = 8
+	rings := make([][]math3d.Vec3, nStations)
+	for i := 0; i < nStations; i++ {
+		u := float64(i) / float64(nStations-1)
+		cy := c.Y + 0.14*W*math.Cos(u*math.Pi)
+		cz := c.Z - 0.08*H*math.Sin(u*math.Pi)
+		rings[i] = hwSuperEllipseRing(x0+u*L, cy, cz, 0.42*W, 0.44*H, 4.0-2.0*u, 16)
+	}
+	appendLoftedRings(mb, rings, compID, panelID, true, true)
+}
+
+func appendWeaponsBay(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	appendChamferedModule(mb, c, L, W, H, compID, panelID)
+	// Twin internal rail ribs inside bay
+	for _, side := range [2]float64{-1, 1} {
+		appendHWBox(mb, math3d.Vec3{X: c.X, Y: c.Y + side*W*0.24, Z: c.Z - H*0.42}, math3d.Vec3{X: L * 0.82, Y: W * 0.10, Z: H * 0.14}, compID, panelID)
+	}
+}
+
+func appendChamferedModule(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
+	x0 := c.X - 0.5*L
+	ry, rz := 0.5*W, 0.5*H
+	const b = 0.08
+	rings := [][]math3d.Vec3{
+		hwSuperEllipseRing(x0, c.Y, c.Z, ry*(1-b), rz*(1-b), 6.0, 16),
+		hwSuperEllipseRing(x0+b*L, c.Y, c.Z, ry, rz, 6.0, 16),
+		hwSuperEllipseRing(x0+(1-b)*L, c.Y, c.Z, ry, rz, 6.0, 16),
+		hwSuperEllipseRing(x0+L, c.Y, c.Z, ry*(1-b), rz*(1-b), 6.0, 16),
+	}
+	appendLoftedRings(mb, rings, compID, panelID, true, true)
+}
