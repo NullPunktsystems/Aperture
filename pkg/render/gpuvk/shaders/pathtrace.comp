@@ -172,7 +172,7 @@ HitInfo traceScene(vec3 ro, vec3 rd) {
         );
         vec3 invDir = 1.0 / safeRd;
 
-        uint stack[32];
+        uint stack[64];
         int sp = 0;
         if (intersectAABB(ro, invDir, nodes[0].bminLeft.xyz, nodes[0].bmaxCount.xyz, hit.t) < FAR_T) {
             stack[sp++] = 0u;
@@ -180,15 +180,22 @@ HitInfo traceScene(vec3 ro, vec3 rd) {
 
         while (sp > 0) {
             uint idx = stack[--sp];
+            if (idx >= u.nodeCount) {
+                continue;
+            }
             BVHNode node = nodes[idx];
             uint triCnt = floatBitsToUint(node.bmaxCount.w);
             uint leftFirst = floatBitsToUint(node.bminLeft.w);
 
             if (triCnt > 0u) {
                 for (uint i = 0u; i < triCnt; i++) {
+                    uint ti = leftFirst + i;
+                    if (ti >= u.triCount) {
+                        break;
+                    }
                     float tu, tv;
-                    if (intersectTri(ro, rd, leftFirst + i, hit.t, tu, tv)) {
-                        hitTri = leftFirst + i;
+                    if (intersectTri(ro, rd, ti, hit.t, tu, tv)) {
+                        hitTri = ti;
                         hitU = tu;
                         hitV = tv;
                     }
@@ -196,18 +203,21 @@ HitInfo traceScene(vec3 ro, vec3 rd) {
             } else {
                 uint cL = leftFirst;
                 uint cR = leftFirst + 1u;
+                if (cR >= u.nodeCount) {
+                    continue;
+                }
                 float tL = intersectAABB(ro, invDir, nodes[cL].bminLeft.xyz, nodes[cL].bmaxCount.xyz, hit.t);
                 float tR = intersectAABB(ro, invDir, nodes[cR].bminLeft.xyz, nodes[cR].bmaxCount.xyz, hit.t);
                 if (tL < FAR_T && tR < FAR_T) {
                     if (tL < tR) {
-                        if (sp < 31) { stack[sp++] = cR; stack[sp++] = cL; }
+                        if (sp < 62) { stack[sp++] = cR; stack[sp++] = cL; }
                     } else {
-                        if (sp < 31) { stack[sp++] = cL; stack[sp++] = cR; }
+                        if (sp < 62) { stack[sp++] = cL; stack[sp++] = cR; }
                     }
                 } else if (tL < FAR_T) {
-                    if (sp < 32) { stack[sp++] = cL; }
+                    if (sp < 63) { stack[sp++] = cL; }
                 } else if (tR < FAR_T) {
-                    if (sp < 32) { stack[sp++] = cR; }
+                    if (sp < 63) { stack[sp++] = cR; }
                 }
             }
         }
@@ -288,7 +298,7 @@ float traceShadow(vec3 ro, vec3 rd, float maxT) {
     );
     vec3 invDir = 1.0 / safeRd;
 
-    uint stack[32];
+    uint stack[64];
     int sp = 0;
     if (intersectAABB(ro, invDir, nodes[0].bminLeft.xyz, nodes[0].bmaxCount.xyz, maxT) < FAR_T) {
         stack[sp++] = 0u;
@@ -297,16 +307,23 @@ float traceShadow(vec3 ro, vec3 rd, float maxT) {
     float transmittance = 1.0;
     while (sp > 0) {
         uint idx = stack[--sp];
+        if (idx >= u.nodeCount) {
+            continue;
+        }
         BVHNode node = nodes[idx];
         uint triCnt = floatBitsToUint(node.bmaxCount.w);
         uint leftFirst = floatBitsToUint(node.bminLeft.w);
 
         if (triCnt > 0u) {
             for (uint i = 0u; i < triCnt; i++) {
+                uint ti = leftFirst + i;
+                if (ti >= u.triCount) {
+                    break;
+                }
                 float tTest = maxT;
                 float tu, tv;
-                if (intersectTri(ro, rd, leftFirst + i, tTest, tu, tv)) {
-                    float tr = tris[leftFirst + i].e2Trans.w;
+                if (intersectTri(ro, rd, ti, tTest, tu, tv)) {
+                    float tr = tris[ti].e2Trans.w;
                     if (tr < 0.15) {
                         return 0.0;
                     }
@@ -319,10 +336,13 @@ float traceShadow(vec3 ro, vec3 rd, float maxT) {
         } else {
             uint cL = leftFirst;
             uint cR = leftFirst + 1u;
+            if (cR >= u.nodeCount) {
+                continue;
+            }
             float tL = intersectAABB(ro, invDir, nodes[cL].bminLeft.xyz, nodes[cL].bmaxCount.xyz, maxT);
             float tR = intersectAABB(ro, invDir, nodes[cR].bminLeft.xyz, nodes[cR].bmaxCount.xyz, maxT);
-            if (tL < FAR_T && sp < 32) { stack[sp++] = cL; }
-            if (tR < FAR_T && sp < 32) { stack[sp++] = cR; }
+            if (tL < FAR_T && sp < 63) { stack[sp++] = cL; }
+            if (tR < FAR_T && sp < 63) { stack[sp++] = cR; }
         }
     }
     return transmittance;

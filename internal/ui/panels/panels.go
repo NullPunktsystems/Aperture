@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -711,6 +712,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				}
 			} else {
 				// Graceful runtime fallback to software rasterizer
+				fmt.Fprintf(os.Stderr, "[aperture/gpuvk] runtime fallback to CPU swrast: %v\n", err)
 				_ = p.vk.Close()
 				p.vk = nil
 				ptSamples = 0

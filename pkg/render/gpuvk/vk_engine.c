@@ -1870,9 +1870,6 @@ int vk_engine_upload_bvh(
     VkDeviceSize nodeBytes = (VkDeviceSize)nodeCount * sizeof(VkBVHNode);
     VkDeviceSize triBytes  = (VkDeviceSize)triCount * sizeof(VkPTTri);
 
-    VkBuffer prevNodes = eng->ssboBVHNodes.buf;
-    VkBuffer prevTris  = eng->ssboPTTris.buf;
-
     if (ensure_ssbo_host_buffer(eng, &eng->ssboBVHNodes, nodeBytes) != 0) return -1;
     if (ensure_ssbo_host_buffer(eng, &eng->ssboPTTris, triBytes) != 0) return -1;
 
@@ -1885,9 +1882,10 @@ int vk_engine_upload_bvh(
     eng->ssboBVHNodes.count = (uint32_t)nodeCount;
     eng->ssboPTTris.count   = (uint32_t)triCount;
 
-    if (eng->ssboBVHNodes.buf != prevNodes || eng->ssboPTTris.buf != prevTris) {
-        eng->ptDescDirty = 1;
-    }
+    // Always mark compute descriptors dirty after BVH upload: Vulkan drivers (e.g. RADV)
+    // frequently reuse the numeric VkBuffer handle after vkDestroyBuffer + vkCreateBuffer,
+    // so comparing handle values misses reallocated GPUVM mappings and causes page faults.
+    eng->ptDescDirty = 1;
     return 0;
 }
 
