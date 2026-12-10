@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 
+	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -15,6 +16,36 @@ import (
 
 	"github.com/cinderflaer/aerosym/internal/ui/theme"
 )
+
+// drawDisclosureTriangle draws a crisp filled vector disclosure triangle
+// (pointing down when expanded, right when collapsed) so zero font-glyph tofu
+// can ever appear regardless of font weight or platform font coverage.
+func drawDisclosureTriangle(ops *op.Ops, cx, cy, sz float32, expanded bool, col color.NRGBA) {
+	var p clip.Path
+	p.Begin(ops)
+	r := sz * 0.5
+	if expanded {
+		p.MoveTo(f32.Pt(cx-r, cy-r*0.55))
+		p.LineTo(f32.Pt(cx+r, cy-r*0.55))
+		p.LineTo(f32.Pt(cx, cy+r*0.75))
+	} else {
+		p.MoveTo(f32.Pt(cx-r*0.55, cy-r))
+		p.LineTo(f32.Pt(cx+r*0.75, cy))
+		p.LineTo(f32.Pt(cx-r*0.55, cy+r))
+	}
+	p.Close()
+	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+}
+
+// drawVectorCheck draws a crisp stroked vector checkmark inside a box of size sz.
+func drawVectorCheck(ops *op.Ops, x, y, sz float32, col color.NRGBA) {
+	var p clip.Path
+	p.Begin(ops)
+	p.MoveTo(f32.Pt(x+sz*0.18, y+sz*0.52))
+	p.LineTo(f32.Pt(x+sz*0.42, y+sz*0.76))
+	p.LineTo(f32.Pt(x+sz*0.84, y+sz*0.26))
+	paint.FillShape(ops, col, clip.Stroke{Path: p.End(), Width: max(1.5, sz*0.15)}.Op())
+}
 
 // MenuItem defines a single entry or divider inside a desktop IDE MenuDropdown.
 type MenuItem struct {
@@ -42,9 +73,6 @@ func ToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, labe
 	draw := func(gtx layout.Context) layout.Dimensions {
 		hovered := clk != nil && clk.Hovered()
 		fg := th.Pal.TextPrimary
-		if !active && !hovered {
-			fg = th.Pal.TextSecondary
-		}
 
 		macro := op.Record(gtx.Ops)
 		innerGtx := gtx
@@ -190,19 +218,11 @@ func MenuDropdown(gtx layout.Context, th *theme.Theme, widthDp int, items []Menu
 					layout.Inset{Left: unit.Dp(6), Right: unit.Dp(8)}.Layout(rowGtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								cgtx := gtx
-								cgtx.Constraints = layout.Exact(image.Pt(checkW, rowH))
-								if !it.Checked {
-									return layout.Dimensions{Size: image.Pt(checkW, rowH)}
+								if it.Checked {
+									sz := float32(gtx.Dp(unit.Dp(10)))
+									drawVectorCheck(gtx.Ops, float32(checkW-int(sz))/2, float32(rowH-int(sz))/2, sz, th.Pal.AccentPrimary)
 								}
-								return layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-									lbl := material.Body2(th.Mat, "✓")
-									lbl.TextSize = unit.Sp(10)
-									lbl.Font.Weight = font.Bold
-									lbl.MaxLines = 1
-									lbl.Color = th.Pal.AccentPrimary
-									return lbl.Layout(gtx)
-								})
+								return layout.Dimensions{Size: image.Pt(checkW, rowH)}
 							}),
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								lbl := material.Body2(th.Mat, it.Label)
@@ -247,6 +267,8 @@ func MenuDropdown(gtx layout.Context, th *theme.Theme, widthDp int, items []Menu
 // DocTabBar renders a classic 25dp desktop IDE document tab strip. The active
 // tab has a 2px steel-blue top accent bar and 1px side borders seamlessly
 // joining the canvas below; inactive tabs sit above a crisp 1px baseline.
+// When tabs exceed available width, DocTabBar automatically windows around
+// activeIdx so the active tab is ALWAYS visible and never clipped off-screen.
 func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int, clicks []widget.Clickable, onSelect func(int)) layout.Dimensions {
 	h := gtx.Dp(unit.Dp(25))
 	totalW := gtx.Constraints.Max.X
@@ -257,14 +279,69 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 		Max: image.Pt(totalW, h),
 	}.Op())
 
+	if len(tabs) == 0 || totalW <= 0 {
+		return layout.Dimensions{Size: image.Pt(totalW, h)}
+	}
+	if activeIdx < 0 || activeIdx >= len(tabs) {
+		activeIdx = 0
+	}
+
+	// Measure each tab's natural width using a scratch ops buffer
+	padX := gtx.Dp(unit.Dp(7))
+	tabWidths := make([]int, len(tabs))
+	sumW := 0
+	var scratch op.Ops
+	for i, title := range tabs {
+		sgtx := gtx
+		sgtx.Ops = &scratch
+		sgtx.Constraints.Min = image.Pt(0, 0)
+		sgtx.Constraints.Max = image.Pt(totalW, h)
+		lbl := material.Body2(th.Mat, title)
+		lbl.TextSize = unit.Sp(10.5)
+		lbl.MaxLines = 1
+		if i == activeIdx {
+			lbl.Font.Weight = font.SemiBold
+		}
+		d := lbl.Layout(sgtx)
+		tw := d.Size.X + padX*2
+		tabWidths[i] = tw
+		sumW += tw
+	}
+
+	// Determine visible range [startIdx..endIdx) ensuring activeIdx is ALWAYS inside
+	startIdx := 0
+	endIdx := len(tabs)
+	if sumW > totalW {
+		// Expand outward from activeIdx until we fill totalW
+		startIdx = activeIdx
+		endIdx = activeIdx + 1
+		used := tabWidths[activeIdx]
+		for {
+			progressed := false
+			if endIdx < len(tabs) && used+tabWidths[endIdx] <= totalW {
+				used += tabWidths[endIdx]
+				endIdx++
+				progressed = true
+			}
+			if startIdx > 0 && used+tabWidths[startIdx-1] <= totalW {
+				startIdx--
+				used += tabWidths[startIdx]
+				progressed = true
+			}
+			if !progressed {
+				break
+			}
+		}
+	}
+
 	barGtx := gtx
 	barGtx.Constraints.Min = image.Pt(totalW, h)
 	barGtx.Constraints.Max = image.Pt(totalW, h)
 
-	children := make([]layout.FlexChild, 0, len(tabs))
-	for i, title := range tabs {
+	children := make([]layout.FlexChild, 0, endIdx-startIdx)
+	for i := startIdx; i < endIdx; i++ {
 		idx := i
-		txt := title
+		txt := tabs[i]
 		var clk *widget.Clickable
 		if idx < len(clicks) {
 			clk = &clicks[idx]
@@ -284,7 +361,7 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 				tgtx := gtx
 				tgtx.Constraints.Min = image.Pt(0, h)
 				tgtx.Constraints.Max.Y = h
-				dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(tgtx, func(gtx layout.Context) layout.Dimensions {
+				dims := layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7)}.Layout(tgtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, txt)
 						lbl.TextSize = unit.Sp(10.5)
@@ -495,22 +572,10 @@ func TreeRow(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, depth i
 		layout.Inset{Left: leftIndentDp, Right: unit.Dp(6)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					cgtx := gtx
-					cgtx.Constraints = layout.Exact(image.Pt(caretW, h))
-					if !hasChildren {
-						return layout.Dimensions{Size: image.Pt(caretW, h)}
+					if hasChildren {
+						drawDisclosureTriangle(gtx.Ops, float32(caretW)*0.5, float32(h)*0.5, float32(gtx.Dp(unit.Dp(6))), expanded, th.Pal.TextSecondary)
 					}
-					glyph := "▸"
-					if expanded {
-						glyph = "▾"
-					}
-					return layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, glyph)
-						lbl.TextSize = unit.Sp(9.5)
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextSecondary
-						return lbl.Layout(gtx)
-					})
+					return layout.Dimensions{Size: image.Pt(caretW, h)}
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if tag == "" {
@@ -548,6 +613,11 @@ func TreeRow(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, depth i
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if meta == "" {
 						return layout.Dimensions{}
+					}
+					// Cap right-aligned metadata to at most 36% of row width so primary labels NEVER crush to ".."
+					metaCap := max(gtx.Dp(unit.Dp(28)), (w*36)/100)
+					if gtx.Constraints.Max.X > metaCap {
+						gtx.Constraints.Max.X = metaCap
 					}
 					return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, meta)
@@ -592,16 +662,17 @@ func PropCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickab
 		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(w, 1)}.Op())
 		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
 
-		glyph := "▸ "
-		if expanded {
-			glyph = "▾ "
-		}
 		rgtx := gtx
 		rgtx.Constraints = layout.Exact(rect.Max)
-		layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
+		triW := gtx.Dp(unit.Dp(12))
+		layout.Inset{Left: unit.Dp(5), Right: unit.Dp(6)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					drawDisclosureTriangle(gtx.Ops, float32(triW)*0.45, float32(h)*0.5, float32(gtx.Dp(unit.Dp(6))), expanded, th.Pal.TextSecondary)
+					return layout.Dimensions{Size: image.Pt(triW, h)}
+				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, glyph+title)
+					lbl := material.Body2(th.Mat, title)
 					lbl.TextSize = unit.Sp(10.5)
 					lbl.Font.Weight = font.SemiBold
 					lbl.MaxLines = 1
@@ -854,16 +925,7 @@ func PropRowToggle(gtx layout.Context, th *theme.Theme, label string, value bool
 						if value {
 							paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect(rect).Op())
 							paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
-							cgtx := gtx
-							cgtx.Constraints = layout.Exact(rect.Max)
-							layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-								lbl := material.Body2(th.Mat, "✓")
-								lbl.TextSize = unit.Sp(9)
-								lbl.Font.Weight = font.Bold
-								lbl.MaxLines = 1
-								lbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
-								return lbl.Layout(gtx)
-							})
+							drawVectorCheck(gtx.Ops, 0, 0, float32(boxSz), color.NRGBA{R: 255, G: 255, B: 255, A: 255})
 						} else {
 							paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(rect).Op())
 							paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
@@ -997,6 +1059,32 @@ func DenseGridTable(gtx layout.Context, th *theme.Theme, headers []string, weigh
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						if cell.IsBadge {
 							bgCol, fgCol := ToneColors(th, cell.Tone)
+							if th.Dark {
+								// Raise dark-mode badge text luminance for crisp WCAG AA+ legibility
+								switch cell.Tone {
+								case ToneCritical:
+									bgCol = color.NRGBA{R: 0x5C, G: 0x1D, B: 0x1D, A: 0xFF}
+									fgCol = color.NRGBA{R: 0xFC, G: 0xA5, B: 0xA5, A: 0xFF}
+								case ToneCaution:
+									bgCol = color.NRGBA{R: 0x52, G: 0x3D, B: 0x16, A: 0xFF}
+									fgCol = color.NRGBA{R: 0xFA, G: 0xD8, B: 0x82, A: 0xFF}
+								case ToneNominal:
+									bgCol = color.NRGBA{R: 0x1A, G: 0x45, B: 0x2D, A: 0xFF}
+									fgCol = color.NRGBA{R: 0x86, G: 0xE6, B: 0xAD, A: 0xFF}
+								case ToneAccent:
+									bgCol = color.NRGBA{R: 0x1D, G: 0x3A, B: 0x62, A: 0xFF}
+									fgCol = color.NRGBA{R: 0x9C, G: 0xC8, B: 0xFF, A: 0xFF}
+								}
+							} else {
+								switch cell.Tone {
+								case ToneCritical:
+									bgCol = color.NRGBA{R: 0xFE, G: 0xE2, B: 0xE2, A: 0xFF}
+									fgCol = color.NRGBA{R: 0x99, G: 0x1B, B: 0x1B, A: 0xFF}
+								case ToneNominal:
+									bgCol = color.NRGBA{R: 0xDC, G: 0xFC, B: 0xE7, A: 0xFF}
+									fgCol = color.NRGBA{R: 0x16, G: 0x65, B: 0x34, A: 0xFF}
+								}
+							}
 							macro := op.Record(gtx.Ops)
 							bdims := layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(1), Bottom: unit.Dp(1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								lbl := material.Body2(th.Mat, cell.Text)

@@ -48,6 +48,7 @@ type launchOpts struct {
 	token      string
 	user       string
 	schemaPath string
+	themeName  string
 }
 
 func main() {
@@ -60,6 +61,7 @@ func main() {
 	flag.StringVar(&opts.token, "token", "", "Bearer session token for remote aerosym-server")
 	flag.StringVar(&opts.user, "user", "", "Username (or user:pass) for remote aerosym-server login")
 	flag.StringVar(&opts.schemaPath, "ui-schema", "", "Optional path to UI schema JSON override")
+	flag.StringVar(&opts.themeName, "theme", "dark", "Initial UI theme: dark|light")
 	flag.Parse()
 
 	go func() {
@@ -205,6 +207,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	}
 
 	th := theme.New()
+	if strings.EqualFold(strings.TrimSpace(opts.themeName), "light") && th.Dark {
+		th.ToggleTheme()
+	}
 	registry := panels.NewRegistry(ctrl)
 	panels.SetRegistrySchema(registry, uiSchema)
 
@@ -218,6 +223,58 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		"evo":               dock.DefaultLayout("evo"),
 		"blueprint":         dock.DefaultLayout("blueprint"),
 		"export_plm":        dock.DefaultLayout("export_plm"),
+	}
+	// Responsive vertical-stack layouts for narrow tiled center panes (< 680dp)
+	narrowLayoutCache := map[string]*dock.WorkspaceLayout{
+		"cad_viewport_only": dock.DefaultLayout("cad_viewport_only"),
+		"aero": {
+			Mode: "aero_narrow",
+			Root: &dock.Node{
+				ID: "root", IsSplit: true, Axis: dock.AxisVertical, Ratio: 0.48,
+				First:  &dock.Node{ID: "top", Tabs: []dock.PanelID{"aero_deck"}},
+				Second: &dock.Node{ID: "bot", Tabs: []dock.PanelID{"aero_polars"}},
+			},
+		},
+		"prop": {
+			Mode: "prop_narrow",
+			Root: &dock.Node{ID: "prop", Tabs: []dock.PanelID{"prop_schematic"}},
+		},
+		"struct_only": {
+			Mode: "struct_narrow",
+			Root: &dock.Node{ID: "struct", Tabs: []dock.PanelID{"struct_vn"}},
+		},
+		"stealth_radar": {
+			Mode: "stealth_narrow",
+			Root: &dock.Node{
+				ID: "root", IsSplit: true, Axis: dock.AxisVertical, Ratio: 0.48,
+				First:  &dock.Node{ID: "rcs_polar", Tabs: []dock.PanelID{"radar_rcs_polar"}},
+				Second: &dock.Node{ID: "bvr_audit", Tabs: []dock.PanelID{"radar_bvr_audit"}},
+			},
+		},
+		"flight_fbw": {
+			Mode: "flight_narrow",
+			Root: &dock.Node{
+				ID: "root", IsSplit: true, Axis: dock.AxisVertical, Ratio: 0.56,
+				First:  &dock.Node{ID: "pfd", Tabs: []dock.PanelID{"flight_pfd", "fcs_graph"}},
+				Second: &dock.Node{ID: "bot", Tabs: []dock.PanelID{"flight_telemetry", "flight_splane"}},
+			},
+		},
+		"evo": {
+			Mode: "evo_narrow",
+			Root: &dock.Node{ID: "evo", Tabs: []dock.PanelID{"evo_studio"}},
+		},
+		"blueprint": {
+			Mode: "blueprint_narrow",
+			Root: &dock.Node{
+				ID: "root", IsSplit: true, Axis: dock.AxisVertical, Ratio: 0.62,
+				First:  &dock.Node{ID: "sheet", Tabs: []dock.PanelID{"blueprint_sheet"}},
+				Second: &dock.Node{ID: "dfm", Tabs: []dock.PanelID{"blueprint_dfm"}},
+			},
+		},
+		"export_plm": {
+			Mode: "plm_narrow",
+			Root: &dock.Node{ID: "plm", Tabs: []dock.PanelID{"plm_requirements"}},
+		},
 	}
 
 	// Pre-decode embedded 64x64 AeroSym monochrome icon
@@ -749,7 +806,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 										label := it.Label
 										active := false
 										if it.Kind == "aircraft_picker" {
-											label = ctrl.ActiveAircraftShortName() + " ▾"
+											label = ctrl.ActiveAircraftShortName() + " v"
 											active = aircraftPickerOpen
 										} else if it.Kind == "toggle" {
 											active = isCommandChecked(it.CommandID)
@@ -807,12 +864,19 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									})
 								}))
 
-								// Center Active Document View
+								// Center Active Document View (switches to clean vertical stack when center width < 680dp)
 								activeKey := "cad_viewport_only"
 								if ctrl.ActiveDocTab >= 0 && ctrl.ActiveDocTab < len(uiSchema.Workspaces.DocTabs) {
 									activeKey = uiSchema.Workspaces.DocTabs[ctrl.ActiveDocTab].LayoutKey
 								}
-								activeLayout := layoutCache[activeKey]
+								centerWidthDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
+								var activeLayout *dock.WorkspaceLayout
+								if centerWidthDp < 680 {
+									activeLayout = narrowLayoutCache[activeKey]
+								}
+								if activeLayout == nil {
+									activeLayout = layoutCache[activeKey]
+								}
 								if activeLayout == nil {
 									activeLayout = layoutCache["cad_viewport_only"]
 								}
@@ -839,9 +903,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 								return layout.Flex{Axis: layout.Vertical}.Layout(gtx, centerRows...)
 							}))
 
-							// Zone D: Right Dock (35% Top: Layers/Moving/History | 65% Bottom: Property Grid)
+							// Zone D: Right Dock (Compact Top: Layers/Moving/History | Flex Bottom: Property Grid)
 							if ctrl.ShowRightDock {
 								wPx := gtx.Dp(unit.Dp(rightW))
+								topH := gtx.Dp(unit.Dp(188))
 								cols = append(cols,
 									vHairline(th),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -849,14 +914,17 @@ func run(w *gioapp.Window, opts launchOpts) error {
 										rgtx.Constraints.Min.X = wPx
 										rgtx.Constraints.Max.X = wPx
 										return layout.Flex{Axis: layout.Vertical}.Layout(rgtx,
-											layout.Flexed(0.35, func(gtx layout.Context) layout.Dimensions {
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												sgtx := gtx
+												sgtx.Constraints.Min.Y = topH
+												sgtx.Constraints.Max.Y = topH
 												if p, ok := registry["ide_structure"]; ok && p != nil {
-													return p.Layout(gtx, th)
+													return p.Layout(sgtx, th)
 												}
-												return layout.Dimensions{Size: gtx.Constraints.Max}
+												return layout.Dimensions{Size: image.Pt(wPx, topH)}
 											}),
 											hHairline(th),
-											layout.Flexed(0.65, func(gtx layout.Context) layout.Dimensions {
+											layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 												if p, ok := registry["ide_propgrid"]; ok && p != nil {
 													return p.Layout(gtx, th)
 												}

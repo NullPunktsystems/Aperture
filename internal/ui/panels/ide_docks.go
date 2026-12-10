@@ -361,9 +361,13 @@ func (p *IDEExplorerPanel) layoutProjectTree(gtx layout.Context, th *theme.Theme
 
 		// Materials
 		matExp := p.isExpanded("materials", false)
+		matMeta := shortComponentName(m.Structure.MaterialSpec)
+		if idx := strings.Index(matMeta, " "); idx > 0 {
+			matMeta = matMeta[:idx]
+		}
 		add(explorerRow{
 			key: "materials", depth: 1, hasChildren: true, expanded: matExp,
-			tag: "MAT", label: "Materials", meta: shortComponentName(m.Structure.MaterialSpec),
+			tag: "MAT", label: "Materials", meta: matMeta,
 			onClick: func() {
 				p.expanded["materials"] = !matExp
 				p.ctrl.MarkDirty(app.DirtyLayout)
@@ -391,10 +395,12 @@ func (p *IDEExplorerPanel) layoutProjectTree(gtx layout.Context, th *theme.Theme
 		})
 	}
 
-	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+	dims := p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		r := rows[i]
 		return components.TreeRow(gtx, th, p.click(r.key), r.depth, r.hasChildren, r.expanded, r.selected, r.tag, r.label, r.meta, r.onClick)
 	})
+	drawThinScrollbar(gtx, th, &p.list, len(rows), dims)
+	return dims
 }
 
 func (p *IDEExplorerPanel) layoutPrimitives(gtx layout.Context, th *theme.Theme) layout.Dimensions {
@@ -619,14 +625,6 @@ func (p *IDEStructurePanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 					)
 				default:
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							isSolid := p.ctrl.Shading == swrast.ShadingMatte && !p.ctrl.ShowRCSOverlay
-							return components.ToolButton(gtx, th, &p.btnSolid, "Solid", isSolid, func() {
-								p.ctrl.ShowRCSOverlay = false
-								p.ctrl.Shading = swrast.ShadingMatte
-								p.ctrl.RebuildScene()
-							})
-						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return components.ToolButton(gtx, th, &p.btnFit, "Reset View", false, func() {
 								p.ctrl.Camera.Snap(camera.PresetIso)
@@ -1015,7 +1013,7 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		}
 	}
 
-	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+	dims := p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		r := rows[i]
 		if r.isCat {
 			ck := r.catK
@@ -1027,6 +1025,8 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		}
 		return p.layoutPropRow(gtx, th, m, fIdx, wIdx, r.def, r.even)
 	})
+	drawThinScrollbar(gtx, th, &p.list, len(rows), dims)
+	return dims
 }
 
 func (p *IDEPropertyGridPanel) layoutPropRow(gtx layout.Context, th *theme.Theme, m *model.AircraftModel, fIdx, wIdx int, def schema.PropRowDef, even bool) layout.Dimensions {
@@ -1511,10 +1511,10 @@ func (p *IDEUtilityPanel) Title() string    { return "Utility Console" }
 
 func (p *IDEUtilityPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	p.list.Axis = layout.Vertical
-	tabs := []string{"Problems / DFM", "Console", "Requirements", "Telemetry", "MCP"}
+	tabs := []string{fmt.Sprintf("DFM (%d)", len(p.ctrl.DFMFindings)), "Console", "Req", "Telemetry", "MCP"}
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		// Crisp 24dp header bar with inline tab strip on the left and quick ToolButtons on the right
+		// Unified 24dp flat IDE tab strip on the left + contextual actions on the right (never clips!)
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			h := gtx.Dp(unit.Dp(24))
 			w := gtx.Constraints.Max.X
@@ -1528,52 +1528,49 @@ func (p *IDEUtilityPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Dimensions{Size: image.Pt(0, h)}
 				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					var tabChildren []layout.FlexChild
-					for i, lbl := range tabs {
-						idx := i
-						title := lbl
-						tabChildren = append(tabChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.ToolButton(gtx, th, &p.tabClicks[idx], title, p.activeTab == idx, func() {
-								p.activeTab = idx
-								p.ctrl.MarkDirty(app.DirtyLayout)
-							})
-						}))
-					}
-					return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, tabChildren...)
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return components.DocTabBar(gtx, th, tabs, p.activeTab, p.tabClicks[:], func(idx int) {
+						p.activeTab = idx
+						p.ctrl.MarkDirty(app.DirtyLayout)
 					})
 				}),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
-				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.ToolButton(gtx, th, &p.btnRepair, "Auto-Repair", false, func() {
-									if err := p.ctrl.AutoRepairDFM(); err != nil {
-										p.ctrl.LogConsole("DFM", "Auto-Repair error: %v", err)
-									} else {
-										p.ctrl.LogConsole("DFM", "Auto-Repair completed — release checks updated")
-									}
-								})
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.ToolButton(gtx, th, &p.btnTDP, "Export TDP", false, func() {
-									if path, err := p.ctrl.ExportTDPToTemp(); err != nil {
-										p.ctrl.LogConsole("TDP", "Export failed: %v", err)
-									} else {
-										p.ctrl.LogConsole("TDP", "Exported TDP package to %s", path)
-									}
-								})
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.ToolButton(gtx, th, &p.btnClear, "Clear", false, func() {
-									p.ctrl.ClearConsole()
-								})
-							}),
-						)
+					return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						switch p.activeTab {
+						case 1:
+							return components.ToolButton(gtx, th, &p.btnClear, "Clear", false, func() {
+								p.ctrl.ClearConsole()
+							})
+						case 0:
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return components.ToolButton(gtx, th, &p.btnRepair, "Repair", false, func() {
+										if err := p.ctrl.AutoRepairDFM(); err != nil {
+											p.ctrl.LogConsole("DFM", "Auto-Repair error: %v", err)
+										} else {
+											p.ctrl.LogConsole("DFM", "Auto-Repair completed — release checks updated")
+										}
+									})
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return components.ToolButton(gtx, th, &p.btnTDP, "TDP", false, func() {
+										if path, err := p.ctrl.ExportTDPToTemp(); err != nil {
+											p.ctrl.LogConsole("TDP", "Export failed: %v", err)
+										} else {
+											p.ctrl.LogConsole("TDP", "Exported TDP package to %s", path)
+										}
+									})
+								}),
+							)
+						default:
+							return components.ToolButton(gtx, th, &p.btnTDP, "TDP", false, func() {
+								if path, err := p.ctrl.ExportTDPToTemp(); err != nil {
+									p.ctrl.LogConsole("TDP", "Export failed: %v", err)
+								} else {
+									p.ctrl.LogConsole("TDP", "Exported TDP package to %s", path)
+								}
+							})
+						}
 					})
 				}),
 			)
@@ -1602,11 +1599,15 @@ func (p *IDEUtilityPanel) layoutProblems(gtx layout.Context, th *theme.Theme) la
 	var rows [][]components.TableCell
 	for _, f := range p.ctrl.DFMFindings {
 		tone := components.ToneCaution
-		if strings.Contains(strings.ToUpper(f.Severity), "BLOCK") {
+		sev := strings.ToUpper(strings.TrimSpace(f.Severity))
+		if strings.Contains(sev, "BLOCK") || strings.Contains(sev, "FAIL") {
 			tone = components.ToneCritical
+			sev = "BLOCK"
+		} else if sev == "" {
+			sev = "WARN"
 		}
 		rows = append(rows, []components.TableCell{
-			{Text: f.Severity, IsBadge: true, Tone: tone},
+			{Text: sev, IsBadge: true, Tone: tone},
 			{Text: f.RuleID},
 			{Text: f.PartName},
 			{Text: f.Message},
@@ -1622,7 +1623,7 @@ func (p *IDEUtilityPanel) layoutProblems(gtx layout.Context, th *theme.Theme) la
 	}
 	return components.DenseGridTable(gtx, th,
 		[]string{"Severity", "Code", "Component", "Detail"},
-		[]float32{0.12, 0.14, 0.22, 0.52}, rows)
+		[]float32{0.15, 0.16, 0.21, 0.48}, rows)
 }
 
 func (p *IDEUtilityPanel) layoutConsole(gtx layout.Context, th *theme.Theme) layout.Dimensions {
@@ -1714,6 +1715,23 @@ func (p *IDEUtilityPanel) layoutMCP(gtx layout.Context, th *theme.Theme) layout.
 	return components.DenseGridTable(gtx, th,
 		[]string{"Subsystem", "Status", "Detail"},
 		[]float32{0.22, 0.18, 0.60}, rows)
+}
+
+func drawThinScrollbar(gtx layout.Context, th *theme.Theme, list *widget.List, total int, dims layout.Dimensions) {
+	if list == nil || total <= 0 || list.Position.Count >= total || dims.Size.Y <= 24 {
+		return
+	}
+	trackH := dims.Size.Y
+	visFrac := float32(max(1, list.Position.Count)) / float32(total)
+	thumbH := max(gtx.Dp(unit.Dp(18)), int(float32(trackH)*visFrac))
+	topFrac := float32(list.Position.First) / float32(max(1, total-list.Position.Count))
+	if topFrac > 1 {
+		topFrac = 1
+	}
+	thumbY := int(float32(trackH-thumbH) * topFrac)
+	sbW := gtx.Dp(unit.Dp(4))
+	sbRect := image.Rect(dims.Size.X-sbW-1, thumbY, dims.Size.X-1, thumbY+thumbH)
+	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect(sbRect).Op())
 }
 
 func clampF64(v, lo, hi float64) float64 {
