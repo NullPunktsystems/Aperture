@@ -129,7 +129,7 @@ type ViewportPanel struct {
 func ViewportPointerFilter(target event.Tag) pointer.Filter {
 	return pointer.Filter{
 		Target:  target,
-		Kinds:   pointer.Press | pointer.Drag | pointer.Release | pointer.Scroll,
+		Kinds:   pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Scroll,
 		ScrollY: pointer.ScrollRange{Min: -10000, Max: 10000},
 		ScrollX: pointer.ScrollRange{Min: -10000, Max: 10000},
 	}
@@ -197,7 +197,13 @@ func ProjectGizmoAxisDelta(cam camera.State, origin math3d.Vec3, axis int, dxPx,
 		dist = cam.Distance
 	}
 	wpp := cam.WorldPerPixel(physH, dist)
-	deltaM := projPx * wpp
+	// True 1:1 cursor-locked movement along the projected unit-meter axis,
+	// with a grazing-angle floor (0.25/wpp) to prevent blowup when looking nearly down the axis.
+	denom := axLen
+	if minDenom := 0.25 / wpp; denom < minDenom {
+		denom = minDenom
+	}
+	deltaM := projPx / denom
 	if finePrecision {
 		deltaM *= 0.2
 	}
@@ -350,6 +356,17 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				p.panMode = false
 				p.pressOnEmpty = false
 				p.ctrl.MarkDirty(app.DirtyCamera)
+			case pointer.Cancel:
+				if p.gizmoAxis >= 0 {
+					p.gizmoAxis = -1
+					p.ctrl.ActiveGizmoAxis = -1
+					p.ctrl.RebuildScene()
+				}
+				p.dragging = false
+				p.panMode = false
+				p.pressOnEmpty = false
+				p.marqueeActive = false
+				p.ctrl.MarkDirty(app.DirtyCamera)
 			case pointer.Scroll:
 				if pe.Scroll.Y != 0 {
 					p.ctrl.Camera.Zoom(ViewportScrollZoomFactor(pe.Scroll.Y))
@@ -474,26 +491,45 @@ func (p *ViewportPanel) SelectInBox(start, end f32.Point, physW, physH int) bool
 		return false
 	}
 
-	// 1. Sample the hardware/software pick buffer across the marquee box.
-	stepX := max(1, (x1-x0)/24)
-	stepY := max(1, (y1-y0)/24)
-	if stepX > 6 {
-		stepX = 6
-	}
-	if stepY > 6 {
-		stepY = 6
-	}
+	// 1. Sample the hardware (single-pass PickRect) or software pick buffer across the marquee box.
 	counts := make(map[uint32]int, 8)
-	for y := y0; y <= y1; y += stepY {
-		for x := x0; x <= x1; x += stepX {
-			cid, _ := p.pickAt(x, y)
-			if cid == 0 {
-				continue
+	if p.vk != nil {
+		ids, rw, rh := p.vk.PickRect(x0, y0, x1, y1)
+		if len(ids) == rw*rh && rw > 0 && rh > 0 {
+			stepX := max(1, rw/64)
+			stepY := max(1, rh/64)
+			for dy := 0; dy < rh; dy += stepY {
+				rowOff := dy * rw
+				for dx := 0; dx < rw; dx += stepX {
+					raw := ids[rowOff+dx]
+					if raw == 0 {
+						continue
+					}
+					cid, _ := pick.DecodePickID(raw)
+					if cid == 0 {
+						continue
+					}
+					if _, isGizmo := pick.IsGizmoComp(cid); isGizmo {
+						continue
+					}
+					counts[cid]++
+				}
 			}
-			if _, isGizmo := pick.IsGizmoComp(cid); isGizmo {
-				continue
+		}
+	} else if p.fb != nil {
+		stepX := max(1, (x1-x0)/64)
+		stepY := max(1, (y1-y0)/64)
+		for y := y0; y <= y1; y += stepY {
+			for x := x0; x <= x1; x += stepX {
+				cid, _ := p.fb.PickAt(x, y)
+				if cid == 0 {
+					continue
+				}
+				if _, isGizmo := pick.IsGizmoComp(cid); isGizmo {
+					continue
+				}
+				counts[cid]++
 			}
-			counts[cid]++
 		}
 	}
 	var bestComp uint32

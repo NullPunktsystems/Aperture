@@ -162,6 +162,9 @@ func TestViewportScrollRangeZoomAndGizmoProjection(t *testing.T) {
 	if f.Kinds&pointer.Scroll == 0 {
 		t.Fatalf("ViewportPointerFilter missing pointer.Scroll kind")
 	}
+	if f.Kinds&pointer.Cancel == 0 {
+		t.Fatalf("ViewportPointerFilter missing pointer.Cancel kind")
+	}
 	if f.ScrollY.Min >= 0 || f.ScrollY.Max <= 0 {
 		t.Fatalf("ViewportPointerFilter must set non-zero ScrollY range, got %+v", f.ScrollY)
 	}
@@ -226,8 +229,12 @@ func TestViewportMarqueeSelectAndDeleteUndo(t *testing.T) {
 
 	ctrl.SelectedComp = 0
 	ctrl.SelectedHardwareID = "dummy-hw"
+	tStart := time.Now()
 	if !vp.SelectInBox(f32.Pt(40, 40), f32.Pt(600, 320), 640, 360) {
 		t.Fatalf("expected marquee SelectInBox over aircraft to select a component")
+	}
+	if elapsed := time.Since(tStart); elapsed > 200*time.Millisecond {
+		t.Fatalf("SelectInBox took %v (must be < 200ms single-pass)", elapsed)
 	}
 	if ctrl.SelectedComp == 0 {
 		t.Fatalf("expected SelectedComp > 0 after marquee selection")

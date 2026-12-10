@@ -36,5 +36,10 @@ func (r *Renderer) PickAt(x, y int) (uint32, uint32) {
 	return 0, 0
 }
 
+// PickRect returns nil on stub builds.
+func (r *Renderer) PickRect(x0, y0, x1, y1 int) ([]uint32, int, int) {
+	return nil, 0, 0
+}
+
 // Close is a no-op on stub builds.
 func (r *Renderer) Close() error { return nil }
