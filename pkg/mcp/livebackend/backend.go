@@ -1,7 +1,7 @@
 // Package livebackend wires all real AeroSym engineering kernels (pkg/geom,
 // pkg/atmo, pkg/aero, pkg/prop, pkg/mass, pkg/structures, pkg/flight, pkg/fcs,
 // pkg/mission, pkg/render, pkg/plot, pkg/blueprint, pkg/mdao, pkg/refdata,
-// pkg/storage) into mcp.EngineBackend so all 58 MCP tools and aerosym-cli
+// pkg/storage) into mcp.EngineBackend so all 63 MCP tools and aerosym-cli
 // execute real aerospace engineering physics and production TDP exports.
 package livebackend
 
@@ -232,6 +232,18 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 		return lb.handleRadarDetectionEnvelope(ctx, m, args)
 	case "radar_bvr_engagement":
 		return lb.handleRadarBVREngagement(ctx, m, args)
+
+	// App-Debugging & Deep Introspection
+	case "ide_debug_state":
+		return lb.handleIDEDebugState(ctx, m, args)
+	case "ide_debug_control":
+		return lb.handleIDEDebugControl(ctx, m, args)
+	case "ide_debug_screenshot":
+		return lb.handleIDEDebugScreenshot(ctx, m, args)
+	case "debug_physics_trace":
+		return lb.handleDebugPhysicsTrace(ctx, m, args)
+	case "debug_self_check":
+		return lb.handleDebugSelfCheck(ctx, m, args)
 	}
 	return nil, nil
 }

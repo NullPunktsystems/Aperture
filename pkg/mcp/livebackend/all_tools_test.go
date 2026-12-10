@@ -2,12 +2,16 @@ package livebackend_test
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/color"
 	"image/png"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,18 +21,19 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/mcp/livebackend"
 )
 
-// TestAll58MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 58 registered
+// TestAll63MCPToolsLiveBackend exercises EVERY SINGLE ONE of the 63 registered
 // AeroSym MCP tools over real JSON-RPC 2.0 requests against LiveBackend,
 // asserting zero errors, zero "backend_wire_pending" stubs, valid physics/CAD
 // outputs, decoded PNG/SVG visuals, coupled MIL-DTL-31000B TDP ZIP contents,
-// SU2/OpenFOAM CFD case exports, and all 6 radar/stealth tools.
-func TestAll58MCPToolsLiveBackend(t *testing.T) {
+// SU2/OpenFOAM CFD case exports, all 6 radar/stealth tools, and all 5
+// app-debugging & deep introspection tools (both live IPC and headless).
+func TestAll63MCPToolsLiveBackend(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 	srv := mcp.NewServer(mcp.ServerConfig{Backend: livebackend.New()})
 	defer srv.Shutdown()
 
-	// 0. Verify tools/list returns all 58 tools
+	// 0. Verify tools/list returns all 63 tools
 	listResp := srv.HandleRequest(ctx, &mcp.Request{
 		JSONRPC: "2.0",
 		ID:      json.RawMessage(`1`),
@@ -39,11 +44,11 @@ func TestAll58MCPToolsLiveBackend(t *testing.T) {
 	}
 	listMap := listResp.Result.(map[string]any)
 	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
-	if len(descriptors) != 58 {
-		t.Fatalf("expected 58 registered MCP tools, got %d", len(descriptors))
+	if len(descriptors) != 63 {
+		t.Fatalf("expected 63 registered MCP tools, got %d", len(descriptors))
 	}
 
-	called := make(map[string]bool, 58)
+	called := make(map[string]bool, 63)
 	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
 		t.Helper()
 		ctr := callMCPTool(t, srv, name, args)
@@ -505,7 +510,114 @@ func TestAll58MCPToolsLiveBackend(t *testing.T) {
 	}
 
 	// =========================================================================
-	// Final Completeness Gate: Assert ALL 58 registered tools were exercised!
+	// 11. App-Debugging & Deep Introspection Tools (5)
+	// =========================================================================
+	// 11a. Headless fallback path (explicitly pass nonexistent socket so test is deterministic even if live IDE is running)
+	noSock := filepath.Join(tmp, "no-such-ide.sock")
+	_, dbgStateHeadless := call("ide_debug_state", map[string]any{"socket_path": noSock, "include_runtime": true})
+	if dbgStateHeadless["mode"] != "headless" {
+		t.Fatalf("expected headless fallback mode when no IDE attached, got %+v", dbgStateHeadless)
+	}
+
+	_, dbgCtrlHeadless := call("ide_debug_control", map[string]any{"socket_path": noSock, "aircraft": "c172", "mode": "aero"})
+	if dbgCtrlHeadless["mode"] != "headless" {
+		t.Fatalf("expected headless fallback on ide_debug_control, got %+v", dbgCtrlHeadless)
+	}
+
+	shotCtrHeadless, _ := call("ide_debug_screenshot", map[string]any{
+		"socket_path":          noSock,
+		"target":               "viewport",
+		"view":                 "iso",
+		"width_px":             256.0,
+		"height_px":            160.0,
+		"return_inline_base64": true,
+	})
+	if len(shotCtrHeadless.Content) < 2 || shotCtrHeadless.Content[1].Type != "image" {
+		t.Fatalf("ide_debug_screenshot headless fallback missing image block")
+	}
+	shotPng, err := base64.StdEncoding.DecodeString(shotCtrHeadless.Content[1].Data)
+	if err != nil {
+		t.Fatalf("ide_debug_screenshot base64 decode: %v", err)
+	}
+	if _, err := png.Decode(bytes.NewReader(shotPng)); err != nil {
+		t.Fatalf("ide_debug_screenshot PNG decode failed: %v", err)
+	}
+
+	// 11b. Live Unix socket IPC path for ide_debug_state / ide_debug_control / ide_debug_screenshot
+	mockSock := filepath.Join(tmp, "ide-mock.sock")
+	ln, err := net.Listen("unix", mockSock)
+	if err != nil {
+		t.Fatalf("listen mock IDE socket: %v", err)
+	}
+	defer ln.Close()
+	go func() {
+		// Pre-encode a tiny valid 4x4 PNG for ide.debug_screenshot
+		img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+		img.Set(0, 0, color.RGBA{R: 255, G: 128, B: 64, A: 255})
+		var pbuf bytes.Buffer
+		_ = png.Encode(&pbuf, img)
+		b64 := base64.StdEncoding.EncodeToString(pbuf.Bytes())
+
+		for i := 0; i < 3; i++ {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			line, _ := bufio.NewReader(conn).ReadBytes('\n')
+			var req map[string]any
+			_ = json.Unmarshal(line, &req)
+			method, _ := req["method"].(string)
+			var res map[string]any
+			switch method {
+			case "ide.debug_state":
+				res = map[string]any{"active_mode": "cad", "fps": 60.0, "active_aircraft": "C172"}
+			case "ide.debug_control":
+				res = map[string]any{"ok": true, "mode": "radar"}
+			case "ide.debug_screenshot":
+				res = map[string]any{"mode": "radar", "png_base64": b64}
+			}
+			raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": res})
+			_, _ = conn.Write(append(raw, '\n'))
+			_ = conn.Close()
+		}
+	}()
+
+	_, ipcState := call("ide_debug_state", map[string]any{"socket_path": mockSock})
+	if ipcState["attached"] != true {
+		t.Fatalf("expected ide_debug_state attached=true via mock IPC, got %+v", ipcState)
+	}
+	_, ipcCtrl := call("ide_debug_control", map[string]any{"socket_path": mockSock, "mode": "radar", "shading": "rcs"})
+	if ipcCtrl["attached"] != true || ipcCtrl["applied"] != true {
+		t.Fatalf("expected ide_debug_control attached=true applied=true via mock IPC, got %+v", ipcCtrl)
+	}
+	ipcShot, ipcShotMeta := call("ide_debug_screenshot", map[string]any{"socket_path": mockSock, "target": "viewport"})
+	if ipcShotMeta["attached"] != true || len(ipcShot.Content) < 2 || ipcShot.Content[1].Type != "image" {
+		t.Fatalf("expected ide_debug_screenshot attached=true with image block, got %+v", ipcShotMeta)
+	}
+
+	// 11c. debug_physics_trace across key subsystems
+	for _, sub := range []string{"geom", "aero_l0", "aero_l2", "aero_l3", "flight_6dof", "radar_rcs", "blueprint_dfm"} {
+		_, traceOut := call("debug_physics_trace", map[string]any{"subsystem": sub})
+		if traceOut["pass"] != true || traceOut["nan_count"].(float64) != 0 || traceOut["inf_count"].(float64) != 0 {
+			t.Fatalf("debug_physics_trace(%s) failed: %+v", sub, traceOut)
+		}
+	}
+
+	// 11d. debug_self_check across all 5 reference aircraft
+	_, selfOut := call("debug_self_check", map[string]any{
+		"include_tdp":   true,
+		"include_radar": true,
+	})
+	if selfOut["overall_pass"] != true {
+		t.Fatalf("debug_self_check failed: %+v", selfOut)
+	}
+	acChecks, ok := selfOut["aircraft_checks"].([]any)
+	if !ok || len(acChecks) != 5 {
+		t.Fatalf("expected 5 reference aircraft in debug_self_check, got %d", len(acChecks))
+	}
+
+	// =========================================================================
+	// Final Completeness Gate: Assert ALL 63 registered tools were exercised!
 	// =========================================================================
 	var missing []string
 	for _, td := range descriptors {
@@ -514,10 +626,10 @@ func TestAll58MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("coverage gap: %d/58 registered tools were NOT tested: %v", len(missing), missing)
+		t.Fatalf("coverage gap: %d/63 registered tools were NOT tested: %v", len(missing), missing)
 	}
-	if len(called) != 58 {
-		t.Fatalf("expected exactly 58 unique tools called, got %d", len(called))
+	if len(called) != 63 {
+		t.Fatalf("expected exactly 63 unique tools called, got %d", len(called))
 	}
 }
 

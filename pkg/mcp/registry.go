@@ -118,7 +118,7 @@ func execOptsProp() map[string]any {
 }
 
 // ToolSchemaRegistry returns the complete, deterministically ordered registry of
-// all 58 AeroSym MCP tools with full JSON Schemas and SI x-unit annotations.
+// all 63 AeroSym MCP tools with full JSON Schemas and SI x-unit annotations.
 func ToolSchemaRegistry() []ToolDescriptor {
 	reg := []ToolDescriptor{
 		// --- 1. Workspace & Revision Tools (6) ---
@@ -812,6 +812,65 @@ func ToolSchemaRegistry() []ToolDescriptor {
 				"altitude_m": numProp("m", "Combat altitude (default 10000 m)"),
 				"mach":       numProp("1", "Combat Mach (default 0.90)"),
 				"apply_ram":  boolProp("Apply LO RAM coating stack on ownship"),
+			}),
+		},
+
+		// --- 11. App-Debugging & Deep Introspection Tools (5) ---
+		{
+			Name: "ide_debug_state", Category: "debug", Risk: RiskRead,
+			Description: "Query live running AeroSym Gio IDE state over Unix socket IPC (mode, aircraft, revision, camera, FrameMetrics, open panels, runtime memory, goroutines, recent errors), falling back gracefully to headless state.",
+			InputSchema: objSchema(nil, map[string]any{
+				"socket_path":           strProp("Optional explicit AeroSym IDE Unix socket path (auto-discovered if omitted)"),
+				"include_runtime":       boolProp("Include Go runtime memory and goroutine telemetry (default true)"),
+				"include_recent_errors": boolProp("Include recent IDE error log entries (default true)"),
+			}),
+		},
+		{
+			Name: "ide_debug_control", Category: "debug", Risk: RiskMutate,
+			Description: "Drive the live running AeroSym Gio IDE over IPC (switch mode/aircraft, select component, set shading/camera preset, toggle theme/units/mach-cone/slice, trigger 6-DOF maneuver).",
+			InputSchema: objSchema(nil, map[string]any{
+				"socket_path":      strProp("Optional explicit AeroSym IDE Unix socket path"),
+				"mode":             enumProp([]string{"cad", "aero", "struct", "flight", "blueprint", "mcp", "radar", "evo"}, "Target IDE workspace mode"),
+				"aircraft":         enumProp([]string{"c172", "b747", "f16", "hale", "5thgen"}, "Reference aircraft to load"),
+				"select_component": strProp("Component ID to select in the scene tree"),
+				"shading":          enumProp([]string{"matte", "wire", "cp", "rcs"}, "3D viewport shading mode"),
+				"camera_preset":    enumProp([]string{"iso", "top", "front", "side", "fit"}, "3D viewport camera preset"),
+				"toggle_theme":     boolProp("Toggle dark/light IDE theme"),
+				"cycle_units":      boolProp("Cycle display units (SI/imperial)"),
+				"trigger_maneuver": enumProp([]string{"reset", "doublet", "pullup", "roll"}, "Trigger live 6-DOF flight maneuver"),
+				"toggle_mach_cone": boolProp("Toggle supersonic Mach cone overlay"),
+				"toggle_slice":     boolProp("Toggle axial cross-section slice overlay"),
+			}),
+		},
+		{
+			Name: "ide_debug_screenshot", Category: "debug", Risk: RiskRead,
+			Description: "Capture a live PNG screenshot of the running AeroSym IDE viewport/window/sheet/plot over IPC (or headless software render fallback), returning multimodal image/png base64 and SHA-256 metadata.",
+			InputSchema: objSchema(nil, map[string]any{
+				"socket_path":          strProp("Optional explicit AeroSym IDE Unix socket path"),
+				"target":               enumProp([]string{"viewport", "window", "sheet", "plot"}, "Capture target (default viewport)"),
+				"view":                 enumProp([]string{"iso", "top", "front", "side", "3view_ortho"}, "Camera preset for headless fallback"),
+				"width_px":             intProp("Image width in pixels (default 640)"),
+				"height_px":            intProp("Image height in pixels (default 400)"),
+				"return_inline_base64": boolProp("Return inline image/png content block (default true)"),
+			}),
+		},
+		{
+			Name: "debug_physics_trace", Category: "debug", Risk: RiskCompute,
+			Description: "Run a deep diagnostic trace on any AeroSym physics/CAD/manufacturing subsystem, scanning outputs for NaN/Inf, checking mesh watertightness, Euler characteristic, solver residuals, condition numbers, and elapsed microseconds.",
+			InputSchema: objSchema([]string{"subsystem"}, map[string]any{
+				"subsystem":  enumProp([]string{"geom", "aero_l0", "aero_l1", "aero_l2", "aero_l3", "highspeed", "prop", "structures", "flight_6dof", "radar_rcs", "blueprint_dfm"}, "Target AeroSym subsystem to trace"),
+				"mach":       numProp("1", "Optional evaluation Mach number"),
+				"alpha_deg":  numProp("deg", "Optional evaluation angle of attack"),
+				"altitude_m": numProp("m", "Optional evaluation geometric altitude"),
+			}),
+		},
+		{
+			Name: "debug_self_check", Category: "debug", Risk: RiskCompute,
+			Description: "Run a fast end-to-end health diagnostic across all 5 reference aircraft (C172, B747, F-16, HALE, 5th-Gen) and runtime environment (colab CLI, IDE IPC socket), returning a structured pass/fail health matrix.",
+			InputSchema: objSchema(nil, map[string]any{
+				"include_tdp":     boolProp("Include coupled MIL-DTL-31000B TDP export verification (default true)"),
+				"include_radar":   boolProp("Include PO+SBR Radar/RCS sweep verification (default true)"),
+				"aircraft_filter": strArrayProp("Optional subset of reference aircraft IDs (c172, b747, f16, hale, 5thgen)"),
 			}),
 		},
 	}

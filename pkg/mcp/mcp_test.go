@@ -15,10 +15,10 @@ import (
 	"time"
 )
 
-func TestToolSchemaRegistry58ToolsAndSIUnits(t *testing.T) {
+func TestToolSchemaRegistry63ToolsAndSIUnits(t *testing.T) {
 	reg := ToolSchemaRegistry()
-	if len(reg) != 58 {
-		t.Fatalf("expected exactly 58 registered MCP tools, got %d", len(reg))
+	if len(reg) != 63 {
+		t.Fatalf("expected exactly 63 registered MCP tools, got %d", len(reg))
 	}
 	seen := make(map[string]bool, len(reg))
 	for _, td := range reg {
@@ -97,8 +97,8 @@ func TestStdioTransportEndToEnd(t *testing.T) {
 	// 2. List tools
 	listResp := rpcCall(2, "tools/list", nil)
 	tools := listResp.Result.(map[string]any)["tools"].([]any)
-	if len(tools) != 58 {
-		t.Fatalf("expected 58 tools via tools/list, got %d", len(tools))
+	if len(tools) != 63 {
+		t.Fatalf("expected 63 tools via tools/list, got %d", len(tools))
 	}
 
 	// 3. Create project in temp dir + upsert wing + inspect
@@ -308,6 +308,45 @@ func TestIDEAttachedUnixSocketProposalFlow(t *testing.T) {
 	res2 := r2.Result.(*CallToolResult)
 	if !res2.IsError || !strings.Contains(res2.Content[0].Text, ErrProposalRejected) {
 		t.Fatalf("expected PROPOSAL_REJECTED, got: %s", res2.Content[0].Text)
+	}
+}
+
+func TestIDEIPCDebugClient(t *testing.T) {
+	sockPath := filepath.Join(t.TempDir(), "ide-debug.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	defer ln.Close()
+
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		line, _ := bufio.NewReader(conn).ReadBytes('\n')
+		var req map[string]any
+		_ = json.Unmarshal(line, &req)
+		resp := map[string]any{
+			"jsonrpc": "2.0",
+			"id":      req["id"],
+			"result": map[string]any{
+				"active_mode":     "aero",
+				"active_aircraft": "F-16",
+				"fps":             60.0,
+			},
+		}
+		b, _ := json.Marshal(resp)
+		_, _ = conn.Write(append(b, '\n'))
+	}()
+
+	sock, res, err := QueryIDEDebugState(context.Background(), sockPath, map[string]any{"include_runtime": true})
+	if err != nil {
+		t.Fatalf("QueryIDEDebugState failed: %v", err)
+	}
+	if sock != sockPath || res["active_mode"] != "aero" {
+		t.Fatalf("unexpected IPC debug state: sock=%s res=%+v", sock, res)
 	}
 }
 
