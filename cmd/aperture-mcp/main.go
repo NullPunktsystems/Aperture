@@ -49,7 +49,7 @@ func main() {
 			}
 		}
 		log.Printf("aperture-mcp: attaching to Aperture IDE at %s", sock)
-		backend = mcp.NewIDEAttachedBackend(sock)
+		backend = mcp.NewIDEAttachedBackendWithBase(sock, livebackend.New())
 	} else {
 		hb := livebackend.New()
 		if *project != "" {

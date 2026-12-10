@@ -95,6 +95,8 @@ type HumanActionResult struct {
 type HumanTelemetryReport struct {
 	Before          HumanCameraSnapshot    `json:"before"`
 	After           HumanCameraSnapshot    `json:"after"`
+	ViewportWidth   int                    `json:"viewport_width"`
+	ViewportHeight  int                    `json:"viewport_height"`
 	SelectedIDs     []string               `json:"selected_ids"`
 	SelectedComp    uint32                 `json:"selected_comp"`
 	ComponentCount  int                    `json:"component_count"`
@@ -104,6 +106,8 @@ type HumanTelemetryReport struct {
 	RendererBackend string                 `json:"renderer_backend"`
 	FrameTimeMs     float64                `json:"frame_time_ms"`
 	ActionLatencyMs float64                `json:"action_latency_ms"`
+	ScreenBBoxes    []panels.ScreenBBox    `json:"screen_bboxes,omitempty"`
+	Warnings        []string               `json:"warnings,omitempty"`
 	Energies        HumanEnergiesTelemetry `json:"energies"`
 	Physics         HumanPhysicsTelemetry  `json:"physics"`
 	Screenshot      *HumanScreenshotInfo   `json:"screenshot,omitempty"`
@@ -213,10 +217,14 @@ func (s *Server) handleHumanInteract(req RPCRequest) RPCResponse {
 	}
 
 	vp := s.ensureViewport()
-	physW, physH, err := resolveScreenshotDims(p.Width, p.Height, vp)
+	physW, physH, dimWarn, err := s.resolveHumanViewportDims(p.Width, p.Height, vp)
 	if err != nil {
 		resp.Error = &RPCError{Code: -32602, Message: err.Error()}
 		return resp
+	}
+	warnings := []string{}
+	if dimWarn != "" {
+		warnings = append(warnings, dimWarn)
 	}
 
 	var shotPath string
@@ -234,12 +242,15 @@ func (s *Server) handleHumanInteract(req RPCRequest) RPCResponse {
 	geomMutated := false
 
 	for _, act := range actions {
-		res, mutated, err := s.executeHumanAction(vp, act, physW, physH)
+		res, mutated, actWarn, err := s.executeHumanAction(vp, act, physW, physH)
 		if err != nil {
 			resp.Error = &RPCError{Code: -32602, Message: err.Error()}
 			return resp
 		}
 		results = append(results, res)
+		if actWarn != "" {
+			warnings = append(warnings, actWarn)
+		}
 		if mutated {
 			geomMutated = true
 		}
@@ -263,11 +274,15 @@ func (s *Server) handleHumanInteract(req RPCRequest) RPCResponse {
 	}
 
 	report := s.buildTelemetryReport(
+		vp,
+		physW,
+		physH,
 		camBefore,
 		backend,
 		frameMs,
 		actionLatencyMs,
 		results,
+		warnings,
 		shotInfo,
 	)
 	resp.Result = report
@@ -299,7 +314,7 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	}
 
 	vp := s.ensureViewport()
-	physW, physH, err := resolveScreenshotDims(p.Width, p.Height, vp)
+	physW, physH, _, err := s.resolveHumanViewportDims(p.Width, p.Height, vp)
 	if err != nil {
 		resp.Error = &RPCError{Code: -32602, Message: err.Error()}
 		return resp
@@ -390,9 +405,9 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 		Status:  passFail(orbitOK && panOK),
 		Summary: fmt.Sprintf("|dYaw|=%.1f deg, |dPitch|=%.1f deg, |dTarget|=%.2fm", dYaw, dPitch, dTarget),
 		Measured: map[string]any{
-			"delta_yaw_deg":    dYaw,
-			"delta_pitch_deg":  dPitch,
-			"delta_target_m":   dTarget,
+			"delta_yaw_deg":   dYaw,
+			"delta_pitch_deg": dPitch,
+			"delta_target_m":  dTarget,
 		},
 		Thresholds: map[string]any{
 			"delta_yaw_deg":   []float64{5.0, 60.0},
@@ -432,13 +447,13 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 		Status:  passFail(gizmoPass),
 		Summary: fmt.Sprintf("pick(%d,%d)->comp=%d (target=%d), drag 40px->disp=%.3fm (delta=%.3fm), scale/dist=%.3f", pickX, pickY, pickedComp, targetComp, worldDispM, deltaM, scaleRatio),
 		Measured: map[string]any{
-			"pick_x_px":          pickX,
-			"pick_y_px":          pickY,
-			"picked_comp":        pickedComp,
-			"gizmo_delta_m":      deltaM,
-			"world_disp_m":       worldDispM,
-			"gizmo_scale_m":      gizmoScaleM,
-			"gizmo_scale_ratio":  scaleRatio,
+			"pick_x_px":         pickX,
+			"pick_y_px":         pickY,
+			"picked_comp":       pickedComp,
+			"gizmo_delta_m":     deltaM,
+			"world_disp_m":      worldDispM,
+			"gizmo_scale_m":     gizmoScaleM,
+			"gizmo_scale_ratio": scaleRatio,
 		},
 		Thresholds: map[string]any{
 			"picked_comp_gt":    0,
@@ -502,12 +517,12 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	}
 	s.ipcMu.Unlock()
 
-	_, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "Delete"}, physW, physH)
+	_, _, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "Delete"}, physW, physH)
 	s.ctrl.RefreshLivePhysics(context.Background())
 	compAfterDel := s.componentCount()
 	enAfterDel, physAfterDel := s.computeEnergiesAndPhysics()
 
-	_, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "Ctrl+Z"}, physW, physH)
+	_, _, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "Ctrl+Z"}, physW, physH)
 	s.ctrl.RefreshLivePhysics(context.Background())
 	compAfterUndo := s.componentCount()
 	enAfterUndo, physAfterUndo := s.computeEnergiesAndPhysics()
@@ -532,9 +547,9 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 			"energy_undone_mj":   enAfterUndo.TotalMechanicalEnergyMJ,
 		},
 		Thresholds: map[string]any{
-			"decrement_by":         1,
-			"restore_exact_count":  true,
-			"mass_restore_tol_kg":  1e-3,
+			"decrement_by":        1,
+			"restore_exact_count": true,
+			"mass_restore_tol_kg": 1e-3,
 		},
 	})
 
@@ -544,19 +559,19 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	s.ctrl.Shading = swrast.ShadingMatte
 	s.ipcMu.Unlock()
 
-	_, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "X"}, physW, physH)
+	_, _, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "X"}, physW, physH)
 	s.ipcMu.Lock()
 	xrayEnabled := s.ctrl.Shading == swrast.ShadingXRay
 	s.ipcMu.Unlock()
 	imgXRay, _, _ := s.renderViewportFrame(vp, physW, physH)
 	recordScreenshot(imgXRay, filepath.Join(outDir, "03_xray.png"), "xray")
-	_, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "X"}, physW, physH)
+	_, _, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "X"}, physW, physH)
 	s.ipcMu.Lock()
 	xrayRestored := s.ctrl.Shading == swrast.ShadingMatte
 	s.ipcMu.Unlock()
-	_, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "F"}, physW, physH)
+	_, _, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "F"}, physW, physH)
 	camFit := s.snapshotCamera()
-	_, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "Esc"}, physW, physH)
+	_, _, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "Esc"}, physW, physH)
 	s.ipcMu.Lock()
 	escCleared := s.ctrl.SelectedComp == 0 && s.ctrl.SelectedHardwareID == ""
 	s.ipcMu.Unlock()
@@ -678,11 +693,12 @@ func (s *Server) executeHumanAction(
 	vp *panels.ViewportPanel,
 	act humanActionSpec,
 	physW, physH int,
-) (HumanActionResult, bool, error) {
+) (HumanActionResult, bool, string, error) {
 	t0 := time.Now()
 	kind := strings.ToLower(strings.TrimSpace(act.Action))
 	details := map[string]any{}
 	geomMutated := false
+	var warn string
 
 	switch kind {
 	case "click":
@@ -691,6 +707,7 @@ func (s *Server) executeHumanAction(
 		compID := vp.PickAtPixel(px, py)
 		s.ipcMu.Lock()
 		isGizmo, axis := vp.ApplyPickSelection(compID)
+		s.multiSelectedIDs = nil
 		s.ipcMu.Unlock()
 		details["x_px"] = px
 		details["y_px"] = py
@@ -734,23 +751,40 @@ func (s *Server) executeHumanAction(
 		s.ipcMu.Lock()
 		cam := s.ctrl.Camera
 		s.ipcMu.Unlock()
-		compID, hwID, ms := vp.PickMarquee(float32(x0), float32(y0), float32(x1), float32(y1), physW, physH, cam)
+		compIDs, hwIDs, ms := vp.PickMarqueeMulti(float32(x0), float32(y0), float32(x1), float32(y1), physW, physH, cam)
+		var primaryComp uint32
+		var primaryHW string
+		if len(compIDs) > 0 {
+			primaryComp = compIDs[0]
+		} else if len(hwIDs) > 0 {
+			primaryHW = hwIDs[0]
+		}
+		resolvedIDs := s.resolveSelectionIDs(compIDs, hwIDs)
 		s.ipcMu.Lock()
-		sel := vp.ApplyMarqueeSelection(compID, hwID)
+		sel := vp.ApplyMarqueeSelection(primaryComp, primaryHW)
+		s.multiSelectedIDs = resolvedIDs
 		s.ipcMu.Unlock()
 		details["selected"] = sel
-		details["comp_id"] = compID
-		details["hw_id"] = hwID
+		details["comp_id"] = primaryComp
+		details["hw_id"] = primaryHW
+		details["selected_comps"] = compIDs
+		details["selected_ids"] = resolvedIDs
+		details["selected_count"] = len(resolvedIDs)
 		details["pick_rect_ms"] = ms
 
 	case "gizmo_drag":
 		axis, err := parseGizmoAxis(act.Axis)
 		if err != nil {
-			return HumanActionResult{}, false, err
+			return HumanActionResult{}, false, "", err
 		}
 		s.ipcMu.Lock()
+		noSelection := s.ctrl.SelectedComp == 0 && s.ctrl.SelectedHardwareID == ""
 		deltaM, worldDispM, scaleM := vp.HumanGizmoDrag(axis, act.DxPx, act.DyPx, physW, physH, act.Shift)
 		s.ipcMu.Unlock()
+		if noSelection {
+			warn = "gizmo_drag called with empty selection; select a component first via click or marquee_select"
+			details["warning"] = warn
+		}
 		geomMutated = deltaM != 0
 		details["axis"] = strings.ToUpper(strings.TrimSpace(act.Axis))
 		details["dx_px"] = act.DxPx
@@ -763,7 +797,7 @@ func (s *Server) executeHumanAction(
 	case "key":
 		mut, err := s.executeHumanKey(act.Key, details)
 		if err != nil {
-			return HumanActionResult{}, false, err
+			return HumanActionResult{}, false, "", err
 		}
 		geomMutated = mut
 
@@ -782,19 +816,22 @@ func (s *Server) executeHumanAction(
 
 	case "set_ref":
 		if err := s.ctrl.LoadReferenceAircraft(strings.ToLower(strings.TrimSpace(act.Ref))); err != nil {
-			return HumanActionResult{}, false, fmt.Errorf("set_ref %q: %w", act.Ref, err)
+			return HumanActionResult{}, false, "", fmt.Errorf("set_ref %q: %w", act.Ref, err)
 		}
+		s.ipcMu.Lock()
+		s.multiSelectedIDs = nil
+		s.ipcMu.Unlock()
 		details["ref"] = s.ctrl.ActiveRefID
 
 	default:
-		return HumanActionResult{}, false, fmt.Errorf("unsupported human action %q", act.Action)
+		return HumanActionResult{}, false, "", fmt.Errorf("unsupported human action %q", act.Action)
 	}
 
 	return HumanActionResult{
 		Action:    kind,
 		LatencyMs: float64(time.Since(t0).Microseconds()) / 1000.0,
 		Details:   details,
-	}, geomMutated, nil
+	}, geomMutated, warn, nil
 }
 
 func (s *Server) executeHumanKey(rawKey string, details map[string]any) (bool, error) {
@@ -833,6 +870,7 @@ func (s *Server) executeHumanKey(rawKey string, details map[string]any) (bool, e
 		s.ctrl.SelectedComp = 0
 		s.ctrl.SelectedHardwareID = ""
 		s.ctrl.ActiveGizmoAxis = -1
+		s.multiSelectedIDs = nil
 		s.ctrl.RebuildScene()
 		details["cleared_selection"] = true
 		return false, nil
@@ -899,11 +937,14 @@ func (s *Server) renderViewportFrame(vp *panels.ViewportPanel, physW, physH int)
 }
 
 func (s *Server) buildTelemetryReport(
+	vp *panels.ViewportPanel,
+	physW, physH int,
 	camBefore HumanCameraSnapshot,
 	backend string,
 	frameMs float64,
 	actionLatencyMs float64,
 	results []HumanActionResult,
+	warnings []string,
 	shot *HumanScreenshotInfo,
 ) HumanTelemetryReport {
 	energies, physics := s.computeEnergiesAndPhysics()
@@ -913,10 +954,14 @@ func (s *Server) buildTelemetryReport(
 	activeTab := s.ctrl.Mode.Key()
 	shading := shadingName(s.ctrl.Shading, s.ctrl.ShowRCSOverlay)
 	xray := s.ctrl.Shading == swrast.ShadingXRay
+	cam := s.ctrl.Camera
 	s.ipcMu.Unlock()
+	bboxes := vp.ProjectComponentScreenBBoxes(physW, physH, cam)
 	return HumanTelemetryReport{
 		Before:          camBefore,
 		After:           s.snapshotCamera(),
+		ViewportWidth:   physW,
+		ViewportHeight:  physH,
 		SelectedIDs:     selectedIDs,
 		SelectedComp:    selComp,
 		ComponentCount:  s.componentCount(),
@@ -926,6 +971,8 @@ func (s *Server) buildTelemetryReport(
 		RendererBackend: backend,
 		FrameTimeMs:     frameMs,
 		ActionLatencyMs: actionLatencyMs,
+		ScreenBBoxes:    bboxes,
+		Warnings:        warnings,
 		Energies:        energies,
 		Physics:         physics,
 		Screenshot:      shot,
@@ -1081,27 +1128,60 @@ func (s *Server) componentCount() int {
 }
 
 func (s *Server) selectedIDs() []string {
-	ids := []string{}
 	s.ipcMu.Lock()
+	if len(s.multiSelectedIDs) > 0 {
+		out := make([]string, len(s.multiSelectedIDs))
+		copy(out, s.multiSelectedIDs)
+		s.ipcMu.Unlock()
+		return out
+	}
 	hwID := s.ctrl.SelectedHardwareID
 	sel := int(s.ctrl.SelectedComp)
 	s.ipcMu.Unlock()
 	if hwID != "" {
-		return append(ids, "hw:"+hwID)
+		return []string{"hw:" + hwID}
 	}
 	if sel <= 0 {
-		return ids
+		return []string{}
 	}
+	return s.resolveSelectionIDs([]uint32{uint32(sel)}, nil)
+}
+
+func (s *Server) resolveSelectionIDs(compIDs []uint32, hwIDs []string) []string {
+	ids := make([]string, 0, len(compIDs)+len(hwIDs))
+	seen := make(map[string]bool, len(compIDs)+len(hwIDs))
 	cur := s.ctrl.Store.Snapshot()
 	nFus := len(cur.Geometry.Fuselages)
-	if sel <= nFus {
-		return append(ids, cur.Geometry.Fuselages[sel-1].ID)
+	for _, cid := range compIDs {
+		sel := int(cid)
+		if sel <= 0 {
+			continue
+		}
+		var label string
+		switch {
+		case sel <= nFus:
+			label = cur.Geometry.Fuselages[sel-1].ID
+		case sel-nFus-1 >= 0 && sel-nFus-1 < len(cur.Geometry.Wings):
+			label = cur.Geometry.Wings[sel-nFus-1].ID
+		default:
+			label = fmt.Sprintf("comp:%d", sel)
+		}
+		if !seen[label] {
+			seen[label] = true
+			ids = append(ids, label)
+		}
 	}
-	wIdx := sel - nFus - 1
-	if wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
-		return append(ids, cur.Geometry.Wings[wIdx].ID)
+	for _, hwID := range hwIDs {
+		if hwID == "" {
+			continue
+		}
+		label := "hw:" + hwID
+		if !seen[label] {
+			seen[label] = true
+			ids = append(ids, label)
+		}
 	}
-	return append(ids, fmt.Sprintf("comp:%d", sel))
+	return ids
 }
 
 func validateHumanAction(act humanActionSpec) error {
@@ -1118,12 +1198,20 @@ func validateHumanAction(act humanActionSpec) error {
 	return nil
 }
 
-func resolveScreenshotDims(w, h int, vp *panels.ViewportPanel) (int, int, error) {
+func (s *Server) resolveHumanViewportDims(w, h int, vp *panels.ViewportPanel) (int, int, string, error) {
 	if w < 0 || h < 0 {
-		return 0, 0, fmt.Errorf("negative viewport dimensions %dx%d", w, h)
+		return 0, 0, "", fmt.Errorf("negative viewport dimensions %dx%d", w, h)
 	}
+	s.vpMu.Lock()
+	prevW, prevH := s.humanViewportW, s.humanViewportH
+	s.vpMu.Unlock()
+
+	explicit := w > 0 || h > 0
 	if w == 0 || h == 0 {
-		dw, dh := vp.ViewportSize()
+		dw, dh := prevW, prevH
+		if dw < 16 || dh < 16 {
+			dw, dh = vp.ViewportSize()
+		}
 		if w == 0 {
 			w = dw
 		}
@@ -1134,12 +1222,26 @@ func resolveScreenshotDims(w, h int, vp *panels.ViewportPanel) (int, int, error)
 	if w > maxHumanScreenshotDim || h > maxHumanScreenshotDim ||
 		int64(w)*int64(h) > maxHumanScreenshotPx ||
 		w > render.MaxRenderDim || h > render.MaxRenderDim {
-		return 0, 0, fmt.Errorf(
+		return 0, 0, "", fmt.Errorf(
 			"screenshot dimensions %dx%d exceed max %d or %d pixels",
 			w, h, maxHumanScreenshotDim, maxHumanScreenshotPx,
 		)
 	}
-	return w, h, nil
+
+	var warn string
+	if explicit {
+		if prevW > 0 && prevH > 0 && (w != prevW || h != prevH) {
+			warn = fmt.Sprintf(
+				"viewport dimensions changed from %dx%d to %dx%d; coordinates are evaluated against %dx%d",
+				prevW, prevH, w, h, w, h,
+			)
+		}
+		s.vpMu.Lock()
+		s.humanViewportW = w
+		s.humanViewportH = h
+		s.vpMu.Unlock()
+	}
+	return w, h, warn, nil
 }
 
 func resolvedTempRoot() (string, error) {
