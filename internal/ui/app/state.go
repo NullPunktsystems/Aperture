@@ -415,7 +415,7 @@ func NewController(onInvalidate func()) (*Controller, error) {
 		Ring:            NewTelemetryRing(4096),
 		Mode:            ModeCAD,
 		Camera:          camera.DefaultIso(),
-		Shading:         swrast.ShadingPathTrace,
+		Shading:         swrast.ShadingMatte,
 		Colormap:        "coolwarm",
 		SliceX:          6.0,
 		ShowMachCone:    false,
@@ -1817,8 +1817,10 @@ func (c *Controller) DuplicateSelectedComponent() bool {
 		}
 		if err := c.CommitEditInteractive(cmd); err == nil {
 			m := c.Store.Snapshot()
+			c.mu.Lock()
 			c.SelectedHardwareID = ""
 			c.SelectedComp = uint32(len(m.Geometry.Fuselages))
+			c.mu.Unlock()
 			c.RebuildScene()
 			c.LogConsole("CAD", "Duplicated %s", src.Name)
 			return true
@@ -1856,8 +1858,10 @@ func (c *Controller) DuplicateSelectedComponent() bool {
 	}
 	if err := c.CommitEditInteractive(cmd); err == nil {
 		m := c.Store.Snapshot()
+		c.mu.Lock()
 		c.SelectedHardwareID = ""
 		c.SelectedComp = uint32(len(m.Geometry.Fuselages) + len(m.Geometry.Wings))
+		c.mu.Unlock()
 		c.RebuildScene()
 		c.LogConsole("CAD", "Duplicated %s", src.Name)
 		return true

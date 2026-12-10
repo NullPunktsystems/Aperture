@@ -73,7 +73,7 @@ func main() {
 	flag.StringVar(&opts.ref, "ref", "f16", "Initial reference aircraft: blank|c172|b747|f16|hale|5thgen")
 	flag.StringVar(&opts.openPath, "open", "", "Open a local .aperture project file or workspace directory")
 	flag.BoolVar(&opts.startScreen, "start", false, "Launch directly into the Aperture Start Screen")
-	flag.StringVar(&opts.shading, "shading", "pathtrace", "Initial 3D shading: pathtrace|matte|wire|cp|rcs|xray")
+	flag.StringVar(&opts.shading, "shading", "matte", "Initial 3D shading: matte|pathtrace|wire|cp|rcs|xray")
 	flag.StringVar(&opts.serverURL, "server", "", "Remote enterprise aperture-server URL (empty = Minecraft-style local integrated server)")
 	flag.StringVar(&opts.token, "token", "", "Bearer session token for remote aperture-server")
 	flag.StringVar(&opts.user, "user", "", "Username (or user:pass) for remote aperture-server login")
@@ -248,13 +248,13 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		ctrl.ShowRCSOverlay = false
 		ctrl.Shading = swrast.ShadingXRay
 		ctrl.RebuildScene()
-	case "matte", "solid", "pbr":
+	case "pathtrace", "raytrace", "rt":
 		ctrl.ShowRCSOverlay = false
-		ctrl.Shading = swrast.ShadingMatte
+		ctrl.Shading = swrast.ShadingPathTrace
 		ctrl.RebuildScene()
 	default:
 		ctrl.ShowRCSOverlay = false
-		ctrl.Shading = swrast.ShadingPathTrace
+		ctrl.Shading = swrast.ShadingMatte
 	}
 
 	ctrl.SetAllowHumanMCP(opts.allowHumanMCP)
@@ -367,6 +367,8 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	var backdropClk widget.Clickable
 	var ops op.Ops
 	var frameID uint64
+	var lastFrameAt time.Time
+	var smoothedFPS float64
 
 	getClick := func(id string) *widget.Clickable {
 		c, ok := cmdClicks[id]
@@ -718,6 +720,20 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			return e.Err
 		case gioapp.FrameEvent:
 			start := time.Now()
+			if !lastFrameAt.IsZero() {
+				dt := start.Sub(lastFrameAt).Seconds()
+				if dt > 1e-4 && dt < 0.25 {
+					instFPS := 1.0 / dt
+					if smoothedFPS <= 0 {
+						smoothedFPS = instFPS
+					} else {
+						smoothedFPS = smoothedFPS*0.85 + instFPS*0.15
+					}
+				} else {
+					smoothedFPS = 0
+				}
+			}
+			lastFrameAt = start
 			gtx := gioapp.NewContext(&ops, e)
 			dirty := ctrl.ConsumeDirty()
 
@@ -1211,9 +1227,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 
 							fm := ctrl.LastMetrics()
 							ms := float64(fm.TotalNs) / 1e6
-							fps := 120
-							if ms > 8.3 {
-								fps = max(1, int(1000.0/ms))
+							perfLabel := fmt.Sprintf("VSync • %.1f ms", ms)
+							if smoothedFPS >= 1.0 {
+								perfLabel = fmt.Sprintf("%.0f FPS (%.1f ms)", math.Round(smoothedFPS), ms)
 							}
 
 							sgtx := gtx
@@ -1268,7 +1284,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									return components.StatusCell(gtx, th, "Units: "+th.Units.String(), color.NRGBA{})
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.StatusCell(gtx, th, fmt.Sprintf("%d FPS (%.1f ms)", fps, ms), color.NRGBA{})
+									return components.StatusCell(gtx, th, perfLabel, color.NRGBA{})
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return components.StatusCell(gtx, th, syncText, syncCol)

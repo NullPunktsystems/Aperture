@@ -901,7 +901,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			tgtx := gtx
 			tgtx.Constraints.Min = image.Point{}
 			tgtx.Constraints.Max = image.Pt(physW-32, gtx.Dp(unit.Dp(36)))
-			dims := components.FloatingHUDPlate(tgtx, th, func(gtx layout.Context) layout.Dimensions {
+			dims := layoutIndustrialHUDPlate(tgtx, th, func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, msg)
 					lbl.TextSize = unit.Sp(12.5)
@@ -939,7 +939,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	isMove := c.ActiveTool == "" || c.ActiveTool == "select" || c.ActiveTool == "move"
 	isScale := c.ActiveTool == "scale" || c.GizmoMode == scene.GizmoScale
 	isRotate := c.ActiveTool == "rotate"
-	centerDims := components.FloatingHUDPlate(cgtx, th, func(gtx layout.Context) layout.Dimensions {
+	centerDims := layoutIndustrialHUDPlate(cgtx, th, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return components.HUDActionButton(gtx, th, &p.hudMove, lblMove, isMove && !isScale && !isRotate, color.NRGBA{}, func() {
@@ -1034,13 +1034,12 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	rgtx := gtx
 	rgtx.Constraints.Min = image.Point{}
 	rgtx.Constraints.Max = image.Pt(max(120, physW-24), gtx.Dp(unit.Dp(48)))
-	rightDims := components.FloatingHUDPlate(rgtx, th, func(gtx layout.Context) layout.Dimensions {
+	rightDims := layoutIndustrialHUDPlate(rgtx, th, func(gtx layout.Context) layout.Dimensions {
 		isWire := c.Shading == swrast.ShadingWireframeHLR
 		isXRay := c.Shading == swrast.ShadingXRay
 		isCp := c.Shading == swrast.ShadingColormap && !c.ShowRCSOverlay
 		isRCS := c.Shading == swrast.ShadingColormap && c.ShowRCSOverlay
 		isLiveRT := c.Shading == swrast.ShadingPathTrace
-		emerald := color.NRGBA{R: 0x10, G: 0xB9, B: 0x81, A: 0xFF}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return components.HUDActionButton(gtx, th, &p.hudMirror, "Mirror", c.MirrorMode, color.NRGBA{}, func() {
@@ -1063,7 +1062,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 				return components.HUDActionButton(gtx, th, &p.hudWire, "Wire", isWire, color.NRGBA{}, func() {
 					c.ShowRCSOverlay = false
 					if isWire {
-						c.Shading = swrast.ShadingPathTrace
+						c.Shading = swrast.ShadingMatte
 					} else {
 						c.Shading = swrast.ShadingWireframeHLR
 					}
@@ -1075,7 +1074,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 					return components.HUDActionButton(gtx, th, &p.hudXRay, "X-Ray", isXRay, color.NRGBA{}, func() {
 						c.ShowRCSOverlay = false
 						if isXRay {
-							c.Shading = swrast.ShadingPathTrace
+							c.Shading = swrast.ShadingMatte
 						} else {
 							c.Shading = swrast.ShadingXRay
 						}
@@ -1102,7 +1101,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 					return components.HUDActionButton(gtx, th, &p.hudCp, "Cp", isCp, color.NRGBA{}, func() {
 						c.ShowRCSOverlay = false
 						if isCp {
-							c.Shading = swrast.ShadingPathTrace
+							c.Shading = swrast.ShadingMatte
 						} else {
 							c.Colormap = "coolwarm"
 							c.Shading = swrast.ShadingColormap
@@ -1116,7 +1115,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 					return components.HUDActionButton(gtx, th, &p.hudRCS, "RCS", isRCS, color.NRGBA{}, func() {
 						if isRCS {
 							c.ShowRCSOverlay = false
-							c.Shading = swrast.ShadingPathTrace
+							c.Shading = swrast.ShadingMatte
 						} else {
 							c.ShowRCSOverlay = true
 							c.Colormap = "turbo"
@@ -1128,7 +1127,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.HUDActionButton(gtx, th, &p.hudLiveRT, "Live RT", isLiveRT, emerald, func() {
+					return components.HUDActionButton(gtx, th, &p.hudLiveRT, "Live RT", isLiveRT, color.NRGBA{}, func() {
 						c.ShowRCSOverlay = false
 						if isLiveRT {
 							c.Shading = swrast.ShadingMatte
@@ -1259,6 +1258,27 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	}
 }
 
+// layoutIndustrialHUDPlate renders a crisp 1dp-radius machined industrial CAD bar
+// with a flat dark graphite surface and 1px steel border (zero rounded SaaS pills).
+func layoutIndustrialHUDPlate(gtx layout.Context, th *theme.Theme, content layout.Widget) layout.Dimensions {
+	macro := op.Record(gtx.Ops)
+	dims := layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, content)
+	call := macro.Stop()
+
+	bg := color.NRGBA{R: 0x16, G: 0x1A, B: 0x20, A: 0xF0}
+	border := color.NRGBA{R: 0x36, G: 0x40, B: 0x4D, A: 0xFF}
+	if !th.Dark {
+		bg = color.NRGBA{R: 0xF1, G: 0xF4, B: 0xF8, A: 0xF5}
+		border = color.NRGBA{R: 0xB6, G: 0xC1, B: 0xCE, A: 0xFF}
+	}
+	rad := gtx.Dp(unit.Dp(1))
+	rr := clip.UniformRRect(image.Rectangle{Max: dims.Size}, rad)
+	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	call.Add(gtx.Ops)
+	return dims
+}
+
 func (p *ViewportPanel) layoutLiveRTStatusPill(gtx layout.Context, th *theme.Theme, physW, physH, samples int, hasGPU bool) {
 	if samples < 0 {
 		samples = 0
@@ -1267,14 +1287,14 @@ func (p *ViewportPanel) layoutLiveRTStatusPill(gtx layout.Context, th *theme.The
 		samples = LiveRTMaxSamples
 	}
 	converged := hasGPU && samples >= LiveRTMaxSamples
-	dotCol := color.NRGBA{R: 0x10, G: 0xB9, B: 0x81, A: 0xFF}
-	msg := fmt.Sprintf("Live GPU RT • %d/%d spp", samples, LiveRTMaxSamples)
+	barCol := th.Pal.AccentPrimary
+	msg := fmt.Sprintf("LIVE RT  %d/%d SPP", samples, LiveRTMaxSamples)
 	if !hasGPU {
-		dotCol = color.NRGBA{R: 0x94, G: 0xA3, B: 0xB8, A: 0xFF}
-		msg = "Live RT • CPU fallback"
+		barCol = th.Pal.TextMuted
+		msg = "LIVE RT  CPU FALLBACK"
 	} else if converged {
-		dotCol = color.NRGBA{R: 0x34, G: 0xD3, B: 0x99, A: 0xFF}
-		msg = fmt.Sprintf("Converged • %d spp", LiveRTMaxSamples)
+		barCol = th.Pal.StatusNominal
+		msg = fmt.Sprintf("LIVE RT  %d SPP", LiveRTMaxSamples)
 	}
 	progress := float32(0)
 	if hasGPU && LiveRTMaxSamples > 0 {
@@ -1288,15 +1308,15 @@ func (p *ViewportPanel) layoutLiveRTStatusPill(gtx layout.Context, th *theme.The
 	pgtx := gtx
 	pgtx.Constraints.Min = image.Point{}
 	pgtx.Constraints.Max = image.Pt(max(120, physW-28), gtx.Dp(unit.Dp(42)))
-	dims := components.FloatingHUDPlate(pgtx, th, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(5), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layoutIndustrialHUDPlate(pgtx, th, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(10), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			rowMacro := op.Record(gtx.Ops)
 			rowDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					d := gtx.Dp(unit.Dp(7))
-					rr := clip.Ellipse{Max: image.Pt(d, d)}.Op(gtx.Ops)
-					paint.FillShape(gtx.Ops, dotCol, rr)
-					return layout.Dimensions{Size: image.Pt(d, d)}
+					w := max(2, gtx.Dp(unit.Dp(2)))
+					h := gtx.Dp(unit.Dp(12))
+					paint.FillShape(gtx.Ops, barCol, clip.Rect{Max: image.Pt(w, h)}.Op())
+					return layout.Dimensions{Size: image.Pt(w, h)}
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -1316,14 +1336,14 @@ func (p *ViewportPanel) layoutLiveRTStatusPill(gtx layout.Context, th *theme.The
 				return rowDims
 			}
 			barTop := rowDims.Size.Y + gtx.Dp(unit.Dp(4))
-			barH := max(2, gtx.Dp(unit.Dp(2.5)))
+			barH := max(2, gtx.Dp(unit.Dp(2)))
 			barW := rowDims.Size.X
 			trackRect := image.Rect(0, barTop, barW, barTop+barH)
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.UniformRRect(trackRect, barH/2).Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect(trackRect).Op())
 			fillW := int(math.Round(float64(barW) * float64(progress)))
 			if fillW > 0 {
 				fillRect := image.Rect(0, barTop, min(barW, fillW), barTop+barH)
-				paint.FillShape(gtx.Ops, dotCol, clip.UniformRRect(fillRect, barH/2).Op(gtx.Ops))
+				paint.FillShape(gtx.Ops, barCol, clip.Rect(fillRect).Op())
 			}
 			return layout.Dimensions{Size: image.Pt(barW, barTop+barH)}
 		})
@@ -1352,26 +1372,26 @@ func (p *ViewportPanel) layoutFocusPill(gtx layout.Context, th *theme.Theme, phy
 	if partName == "" {
 		partName = "Selected Part"
 	}
-	msg := "Focused: " + partName
-	amber := color.NRGBA{R: 0xFA, G: 0xCC, B: 0x15, A: 0xFF}
+	msg := "FOCUSED: " + partName
+	amber := color.NRGBA{R: 0xD9, G: 0x9B, B: 0x16, A: 0xFF}
 
 	macro := op.Record(gtx.Ops)
 	pgtx := gtx
 	pgtx.Constraints.Min = image.Point{}
 	pgtx.Constraints.Max = image.Pt(max(160, physW-32), gtx.Dp(unit.Dp(40)))
-	dims := components.FloatingHUDPlate(pgtx, th, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layoutIndustrialHUDPlate(pgtx, th, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					d := gtx.Dp(unit.Dp(7))
-					rr := clip.Ellipse{Max: image.Pt(d, d)}.Op(gtx.Ops)
-					paint.FillShape(gtx.Ops, amber, rr)
-					return layout.Dimensions{Size: image.Pt(d, d)}
+					w := max(2, gtx.Dp(unit.Dp(2)))
+					h := gtx.Dp(unit.Dp(14))
+					paint.FillShape(gtx.Ops, amber, clip.Rect{Max: image.Pt(w, h)}.Op())
+					return layout.Dimensions{Size: image.Pt(w, h)}
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: unit.Dp(7), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, msg)
-						lbl.TextSize = unit.Sp(12.5)
+						lbl.TextSize = unit.Sp(12)
 						lbl.Font.Weight = font.SemiBold
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextPrimary
@@ -1416,10 +1436,10 @@ func (p *ViewportPanel) layoutCyclesOverlay(gtx layout.Context, th *theme.Theme,
 	defer cardOff.Pop()
 
 	cardSize := image.Pt(cardW, cardH)
-	rad := gtx.Dp(unit.Dp(8))
+	rad := gtx.Dp(unit.Dp(1))
 	rr := clip.RRect{Rect: image.Rectangle{Max: cardSize}, NE: rad, NW: rad, SE: rad, SW: rad}
 	paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 
 	cardClip := rr.Push(gtx.Ops)
 	defer cardClip.Pop()
@@ -1825,7 +1845,7 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 				boxH := gtx.Dp(unit.Dp(32))
 				boxW := gtx.Constraints.Max.X
 				rect := image.Rect(0, 0, boxW, boxH)
-				rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(3)))
+				rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
 				paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
 				borderCol := th.Pal.BorderSubtle
 				if gtx.Focused(&p.hwSearchEd) {
