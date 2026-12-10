@@ -150,6 +150,8 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 	lb.recordRevisionModel(m)
 	switch name {
 	// Geometry & Workspace exports
+	case "aircraft_inspect":
+		return lb.handleAircraftInspect(ctx, m, args)
 	case "project_diff":
 		return lb.handleProjectDiff(ctx, m, args)
 	case "fuselage_upsert":

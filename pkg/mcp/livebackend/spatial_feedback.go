@@ -57,12 +57,18 @@ type PhysicsPulse struct {
 }
 
 // SpatialFeedback bundles component bounds, fuselage skin envelope samples,
-// physical buildability blockers with concrete fix hints, and a physics pulse.
+// physical buildability blockers with concrete fix hints, a physics pulse,
+// and full geometric/balance/clearance/plumbing telemetry.
 type SpatialFeedback struct {
-	PartBBoxM           PartBBox                 `json:"part_bbox_m"`
-	FuselageEnvelopeAtX []FuselageEnvelopeSample `json:"fuselage_envelope_at_x"`
-	Buildability        BuildabilitySummary      `json:"buildability"`
-	PhysicsPulse        PhysicsPulse             `json:"physics_pulse"`
+	PartBBoxM              PartBBox                       `json:"part_bbox_m"`
+	FuselageEnvelopeAtX    []FuselageEnvelopeSample       `json:"fuselage_envelope_at_x"`
+	Buildability           BuildabilitySummary            `json:"buildability"`
+	PhysicsPulse           PhysicsPulse                   `json:"physics_pulse"`
+	FuselageStationProfile []FuselageStationProfileSample `json:"fuselage_station_profile"`
+	WingStationCoords      []WingStationsReport           `json:"wing_station_coords"`
+	BalanceAndPerformance  BalanceAndPerformance          `json:"balance_and_performance"`
+	HardwareClearances     []HardwareItemClearance        `json:"hardware_clearances"`
+	PlumbingSummary        PlumbingSummary                `json:"plumbing_summary"`
 }
 
 // AttachSpatialFeedback computes SpatialFeedback for targetCompID and attaches
@@ -91,22 +97,33 @@ func attachSpatialFeedback(out map[string]any, fb SpatialFeedback) {
 	out["fuselage_envelope_at_x"] = fb.FuselageEnvelopeAtX
 	out["buildability"] = fb.Buildability
 	out["physics_pulse"] = fb.PhysicsPulse
+	out["fuselage_station_profile"] = fb.FuselageStationProfile
+	out["wing_station_coords"] = fb.WingStationCoords
+	out["balance_and_performance"] = fb.BalanceAndPerformance
+	out["hardware_clearances"] = fb.HardwareClearances
+	out["plumbing_summary"] = fb.PlumbingSummary
 }
 
 // buildSpatialFeedback evaluates exact component bounds, fuselage attachment
 // envelope samples, physical buildability blockers with numeric fix hints,
-// and an instant physics pulse.
+// an instant physics pulse, and rich geometric/balance/clearance telemetry.
 func buildSpatialFeedback(m *model.AircraftModel, hw *hardware.HardwareLayout, targetCompID string) SpatialFeedback {
 	bb := computeTargetBBox(m, hw, targetCompID)
 	envSamples := sampleFuselageEnvelopeForTarget(m, hw, targetCompID)
 	buildSummary := evaluateBuildabilitySummary(m, hw)
 	pulse := computePhysicsPulse(m, hw)
+	rt := computeRichTelemetry(m, hw)
 
 	return SpatialFeedback{
-		PartBBoxM:           bboxToPartBBox(bb),
-		FuselageEnvelopeAtX: envSamples,
-		Buildability:        buildSummary,
-		PhysicsPulse:        pulse,
+		PartBBoxM:              bboxToPartBBox(bb),
+		FuselageEnvelopeAtX:    envSamples,
+		Buildability:           buildSummary,
+		PhysicsPulse:           pulse,
+		FuselageStationProfile: rt.FuselageStationProfile,
+		WingStationCoords:      rt.WingStationCoords,
+		BalanceAndPerformance:  rt.BalanceAndPerformance,
+		HardwareClearances:     rt.HardwareClearances,
+		PlumbingSummary:        rt.PlumbingSummary,
 	}
 }
 
@@ -546,33 +563,35 @@ func sfWingBBox(w model.WingSpec) math3d.BBox3 {
 	if len(w.Sections) == 0 {
 		return bb
 	}
-	isVStab := strings.EqualFold(w.Role, "vstab")
-	xLE := w.OriginCAD.X
-	yLE := w.OriginCAD.Y + w.Sections[0].SpanY
-	zLE := w.OriginCAD.Z
+	dihedrals := sfEffectiveWingDihedrals(w)
+	curLE := w.OriginCAD
 	for i, sec := range w.Sections {
+		sinD, cosD := math.Sincos(dihedrals[i])
 		if i > 0 {
 			prev := w.Sections[i-1]
 			ds := sec.SpanY - prev.SpanY
-			xLE += ds*math.Tan(sec.SweepRad) + sec.SweepFrac*(prev.Chord-sec.Chord)
-			if isVStab {
-				zLE += ds
-			} else {
-				yLE += ds * math.Cos(sec.Dihedral)
-				zLE += ds * math.Sin(sec.Dihedral)
+			dxLE := ds*sfSafeTanSweep(sec.SweepRad) + sec.SweepFrac*(prev.Chord-sec.Chord)
+			curLE = math3d.Vec3{
+				X: curLE.X + dxLE,
+				Y: curLE.Y + ds*cosD,
+				Z: curLE.Z + ds*sinD,
+			}
+		} else {
+			curLE = math3d.Vec3{
+				X: w.OriginCAD.X,
+				Y: w.OriginCAD.Y + sec.SpanY*cosD,
+				Z: w.OriginCAD.Z + sec.SpanY*sinD,
 			}
 		}
+		stLE := curLE.Add(sec.OffsetCAD)
 		halfT := 0.5 * sfAirfoilThicknessRatio(sec.Airfoil) * sec.Chord
-		if isVStab {
-			bb.Expand(math3d.Vec3{X: xLE, Y: w.OriginCAD.Y - halfT, Z: zLE})
-			bb.Expand(math3d.Vec3{X: xLE + sec.Chord, Y: w.OriginCAD.Y + halfT, Z: zLE})
-		} else {
-			bb.Expand(math3d.Vec3{X: xLE, Y: yLE, Z: zLE - halfT})
-			bb.Expand(math3d.Vec3{X: xLE + sec.Chord, Y: yLE, Z: zLE + halfT})
-			if w.Symmetric {
-				bb.Expand(math3d.Vec3{X: xLE, Y: -yLE, Z: zLE - halfT})
-				bb.Expand(math3d.Vec3{X: xLE + sec.Chord, Y: -yLE, Z: zLE + halfT})
-			}
+		offY := halfT * math.Abs(sinD)
+		offZ := halfT * math.Abs(cosD)
+		bb.Expand(math3d.Vec3{X: stLE.X, Y: stLE.Y - offY, Z: stLE.Z - offZ})
+		bb.Expand(math3d.Vec3{X: stLE.X + sec.Chord, Y: stLE.Y + offY, Z: stLE.Z + offZ})
+		if w.Symmetric {
+			bb.Expand(math3d.Vec3{X: stLE.X, Y: -stLE.Y - offY, Z: stLE.Z - offZ})
+			bb.Expand(math3d.Vec3{X: stLE.X + sec.Chord, Y: -stLE.Y + offY, Z: stLE.Z + offZ})
 		}
 	}
 	return bb
