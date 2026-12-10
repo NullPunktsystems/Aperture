@@ -61,13 +61,27 @@ func BuildCompleteDrawingSet(
 	combined := make([]*vector.SheetDocument, 0, len(master)+len(partPlans))
 	combined = append(combined, master...)
 	combined = append(combined, partPlans...)
-	total := len(combined)
-	for i, doc := range combined {
-		doc.SheetSet = i + 1
-		doc.TitleBlock.SheetNumber = i + 1
-		doc.TitleBlock.TotalSheets = total
-	}
+	renumberSheets(combined)
 	return combined, nil
+}
+
+func renumberSheets(docs []*vector.SheetDocument) {
+	total := len(docs)
+	for i, doc := range docs {
+		if doc == nil {
+			continue
+		}
+		num := i + 1
+		doc.SheetSet = num
+		doc.TitleBlock.SheetNumber = num
+		doc.TitleBlock.TotalSheets = total
+		wantLabel := fmt.Sprintf("SHEET %d OF %d", num, total)
+		for ti := range doc.Texts {
+			if doc.Texts[ti].Layer == standards.LayerTitleBlock && strings.HasPrefix(doc.Texts[ti].Content, "SHEET ") && strings.Contains(doc.Texts[ti].Content, " OF ") {
+				doc.Texts[ti].Content = wantLabel
+			}
+		}
+	}
 }
 
 // ExportPartPlanSVGs generates and writes editable layered SVG 1.1 manufacturing sheets
@@ -141,11 +155,12 @@ func ExportPartPlanSVGs(
 			}
 		}
 
-		fname := base + ".svg"
-		if count := usedNames[fname]; count > 0 {
+		baseKey := base + ".svg"
+		fname := baseKey
+		if count := usedNames[baseKey]; count > 0 {
 			fname = fmt.Sprintf("%s_%d.svg", base, count+1)
 		}
-		usedNames[fname]++
+		usedNames[baseKey]++
 		entries = append(entries, namedSheet{filename: fname, doc: doc})
 	}
 
@@ -214,6 +229,35 @@ func validateSheetFinite(doc *vector.SheetDocument) error {
 		}
 		if err := check(c.Radius, fmt.Sprintf("circle[%d].R", i)); err != nil {
 			return err
+		}
+	}
+	for i, a := range doc.Arcs {
+		if err := check(a.Center.X, fmt.Sprintf("arc[%d].X", i)); err != nil {
+			return err
+		}
+		if err := check(a.Center.Y, fmt.Sprintf("arc[%d].Y", i)); err != nil {
+			return err
+		}
+		if err := check(a.Radius, fmt.Sprintf("arc[%d].R", i)); err != nil {
+			return err
+		}
+		if err := check(a.StartRad, fmt.Sprintf("arc[%d].StartRad", i)); err != nil {
+			return err
+		}
+		if err := check(a.EndRad, fmt.Sprintf("arc[%d].EndRad", i)); err != nil {
+			return err
+		}
+	}
+	for i, bz := range doc.Beziers {
+		for pi, pt := range []struct {
+			x, y float64
+		}{{bz.P0.X, bz.P0.Y}, {bz.P1.X, bz.P1.Y}, {bz.P2.X, bz.P2.Y}, {bz.P3.X, bz.P3.Y}} {
+			if err := check(pt.x, fmt.Sprintf("bezier[%d].P%d.X", i, pi)); err != nil {
+				return err
+			}
+			if err := check(pt.y, fmt.Sprintf("bezier[%d].P%d.Y", i, pi)); err != nil {
+				return err
+			}
 		}
 	}
 	for i, t := range doc.Texts {

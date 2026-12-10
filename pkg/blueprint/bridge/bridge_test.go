@@ -95,6 +95,12 @@ func TestExportModelTDP_Ref1C172_And_Ref3F16_CoupledE2E(t *testing.T) {
 			if len(res1.PartPlanSheets) != wantSheets-8 {
 				t.Fatalf("%s expected %d PartPlanSheets, got %d", tc.name, wantSheets-8, len(res1.PartPlanSheets))
 			}
+			for i, sh := range res1.Package.Sheets {
+				if sh.SheetSet != i+1 || sh.TitleBlock.SheetNumber != i+1 || sh.TitleBlock.TotalSheets != wantSheets {
+					t.Errorf("%s sheet %d numbering mismatch: set=%d num=%d/%d want %d/%d",
+						tc.name, i, sh.SheetSet, sh.TitleBlock.SheetNumber, sh.TitleBlock.TotalSheets, i+1, wantSheets)
+				}
+			}
 			zr, err := zip.NewReader(bytes.NewReader(res1.Bundle.ArchiveBytes), int64(len(res1.Bundle.ArchiveBytes)))
 			if err != nil {
 				t.Fatalf("%s invalid zip: %v", tc.name, err)

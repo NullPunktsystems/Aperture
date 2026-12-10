@@ -114,6 +114,8 @@ type bulkheadMetrics struct {
 	index        int
 	stationXMM   float64
 	centerZMM    float64
+	zMinMM       float64
+	zMaxMM       float64
 	widthMM      float64
 	heightMM     float64
 	perimeterMM  float64
@@ -156,21 +158,35 @@ func buildFuselagePartSheet(
 		w := math.Max(0, finiteOr(s.Width, 0)*1000.0)
 		h := math.Max(0, finiteOr(s.Height, 0)*1000.0)
 
+		pts, closed := sampleFuselageCrossSectionMM(f, s, 40)
+		secZMin := zc - 0.5*h
+		secZMax := zc + 0.5*h
+		if len(pts) > 0 {
+			pMin, pMax := math.Inf(1), math.Inf(-1)
+			for _, p := range pts {
+				pMin = math.Min(pMin, zc+p.Y)
+				pMax = math.Max(pMax, zc+p.Y)
+			}
+			secZMin, secZMax = pMin, pMax
+		}
+		secH := math.Max(0, secZMax-secZMin)
+
 		minXMM = math.Min(minXMM, sx)
 		maxXMM = math.Max(maxXMM, sx)
-		minZMM = math.Min(minZMM, zc-0.5*h)
-		maxZMM = math.Max(maxZMM, zc+0.5*h)
+		minZMM = math.Min(minZMM, secZMin)
+		maxZMM = math.Max(maxZMM, secZMax)
 		maxWMM = math.Max(maxWMM, w)
-		maxHMM = math.Max(maxHMM, h)
+		maxHMM = math.Max(maxHMM, secH)
 
-		pts, closed := sampleFuselageCrossSectionMM(f, s, 40)
 		perimMM, areaMM2 := polylinePerimeterAndArea(pts, closed)
 		metrics = append(metrics, bulkheadMetrics{
 			index:        i + 1,
 			stationXMM:   sx,
 			centerZMM:    zc,
+			zMinMM:       secZMin,
+			zMaxMM:       secZMax,
 			widthMM:      w,
-			heightMM:     h,
+			heightMM:     secH,
 			perimeterMM:  perimMM,
 			areaCM2:      areaMM2 / 100.0,
 			contourYZMM:  pts,
@@ -236,8 +252,8 @@ func buildFuselagePartSheet(
 		topPts := make([]math3d.Vec2, 0, len(metrics))
 		botPts := make([]math3d.Vec2, 0, len(metrics))
 		for _, bm := range metrics {
-			pTop := mapSide(bm.stationXMM, bm.centerZMM+0.5*bm.heightMM)
-			pBot := mapSide(bm.stationXMM, bm.centerZMM-0.5*bm.heightMM)
+			pTop := mapSide(bm.stationXMM, bm.zMaxMM)
+			pBot := mapSide(bm.stationXMM, bm.zMinMM)
 			topPts = append(topPts, pTop)
 			botPts = append(botPts, pBot)
 			if bm.heightMM > 1.0 {
@@ -1215,8 +1231,8 @@ func buildSystemsPlumbingSheet(
 					break
 				}
 				row := fmt.Sprintf(
-					"%-12s | X=%.0f..%.0f mm | DIA=%.0f/%.0f mm | %s",
-					truncateASCII(strings.ToUpper(d.id), 12),
+					"%-16s | X=%.0f..%.0f mm | DIA=%.0f/%.0f mm | %s",
+					truncateASCII(strings.ToUpper(d.id), 16),
 					d.startXMM,
 					d.endXMM,
 					d.inletDia,
@@ -1557,9 +1573,13 @@ func routeFuelPipes(hw *hardware.HardwareLayout) []fuelPipeRun {
 			}
 			switch it.Category {
 			case hardware.CategoryFuel:
-				tanks = append(tanks, n)
+				if isFinite(it.FuelCapacityKg) && it.FuelCapacityKg > 0 {
+					tanks = append(tanks, n)
+				}
 			case hardware.CategoryEngine:
-				engines = append(engines, n)
+				if !isElectricEngine(it) {
+					engines = append(engines, n)
+				}
 			}
 		}
 	}
@@ -1603,21 +1623,47 @@ func routeFuelPipes(hw *hardware.HardwareLayout) []fuelPipeRun {
 	return runs
 }
 
+func isElectricEngine(it hardware.HardwareItem) bool {
+	s := strings.ToLower(it.ID + " " + it.CatalogID + " " + it.Name)
+	if strings.Contains(s, "electric") || strings.Contains(s, "edf") || strings.Contains(s, "brushless") || strings.Contains(s, "e_motor") {
+		return true
+	}
+	if entry, ok := hardware.Lookup(it.CatalogID); ok {
+		notes := strings.ToLower(entry.Name + " " + entry.Notes)
+		if entry.TSFCDry == 0 && entry.TSFCAB == 0 && strings.Contains(notes, "electric") {
+			return true
+		}
+	}
+	return false
+}
+
 func collectAirDucts(m *model.AircraftModel, hw *hardware.HardwareLayout) []airDuctRun {
 	ducts := []airDuctRun{}
 	for _, nac := range m.Geometry.Nacelles {
 		x0 := finiteOr(nac.OriginCAD.X, 0) * 1000.0
 		l := math.Max(100.0, finiteOr(nac.Length, 1.0)*1000.0)
-		ducts = append(ducts, airDuctRun{
-			id:        nonEmpty(nac.ID, nac.Name),
-			startXMM:  x0,
-			endXMM:    x0 + l,
-			centerYMM: finiteOr(nac.OriginCAD.Y, 0) * 1000.0,
-			centerZMM: finiteOr(nac.OriginCAD.Z, 0) * 1000.0,
-			inletDia:  math.Max(50.0, finiteOr(nac.InletDia, 0.5)*1000.0),
-			exitDia:   math.Max(50.0, finiteOr(nac.ExitDia, 0.45)*1000.0),
-			alignment: fmt.Sprintf("%s/%s", strings.ToUpper(nonEmpty(nac.InletType, "PITOT")), strings.ToUpper(nonEmpty(nac.NozzleType, "CONV"))),
-		})
+		inletDia := math.Max(50.0, finiteOr(nac.InletDia, 0.5)*1000.0)
+		exitDia := math.Max(50.0, finiteOr(nac.ExitDia, 0.45)*1000.0)
+		align := fmt.Sprintf("%s/%s", strings.ToUpper(nonEmpty(nac.InletType, "PITOT")), strings.ToUpper(nonEmpty(nac.NozzleType, "CONV")))
+		baseID := nonEmpty(nac.ID, nac.Name)
+		ys := []float64{finiteOr(nac.OriginCAD.Y, 0)}
+		suffixes := []string{""}
+		if nac.Symmetric && math.Abs(ys[0]) > 1e-4 {
+			ys = append(ys, -ys[0])
+			suffixes = []string{"_R", "_L"}
+		}
+		for i, yM := range ys {
+			ducts = append(ducts, airDuctRun{
+				id:        baseID + suffixes[i],
+				startXMM:  x0,
+				endXMM:    x0 + l,
+				centerYMM: yM * 1000.0,
+				centerZMM: finiteOr(nac.OriginCAD.Z, 0) * 1000.0,
+				inletDia:  inletDia,
+				exitDia:   exitDia,
+				alignment: align,
+			})
+		}
 	}
 	if hw != nil {
 		for _, it := range hw.Items {
@@ -1626,21 +1672,32 @@ func collectAirDucts(m *model.AircraftModel, hw *hardware.HardwareLayout) []airD
 			}
 			l := math.Max(50.0, math.Abs(finiteOr(it.LengthM, 0.5))*1000.0)
 			dia := math.Max(50.0, 0.5*(math.Abs(finiteOr(it.WidthM, 0.4))+math.Abs(finiteOr(it.HeightM, 0.4)))*1000.0)
-			cx := finiteOr(it.PositionCAD.X, 0) * 1000.0
 			align := "ENGINE AXIS"
 			if it.Category == hardware.CategoryInletNozzle {
 				align = "INLET/EXHAUST DUCT"
 			}
-			ducts = append(ducts, airDuctRun{
-				id:        it.ID,
-				startXMM:  cx - 0.5*l,
-				endXMM:    cx + 0.5*l,
-				centerYMM: finiteOr(it.PositionCAD.Y, 0) * 1000.0,
-				centerZMM: finiteOr(it.PositionCAD.Z, 0) * 1000.0,
-				inletDia:  dia,
-				exitDia:   dia * 0.92,
-				alignment: align,
-			})
+			centers := it.InstanceCenters()
+			for i, c := range centers {
+				suffix := ""
+				if len(centers) == 2 {
+					if i == 0 {
+						suffix = "_R"
+					} else {
+						suffix = "_L"
+					}
+				}
+				cx := finiteOr(c.X, 0) * 1000.0
+				ducts = append(ducts, airDuctRun{
+					id:        it.ID + suffix,
+					startXMM:  cx - 0.5*l,
+					endXMM:    cx + 0.5*l,
+					centerYMM: finiteOr(c.Y, 0) * 1000.0,
+					centerZMM: finiteOr(c.Z, 0) * 1000.0,
+					inletDia:  dia,
+					exitDia:   dia * 0.92,
+					alignment: align,
+				})
+			}
 		}
 	}
 	return ducts
@@ -1710,10 +1767,14 @@ func selectEvenlySpacedIndices(n, maxCount int) []int {
 }
 
 func truncateASCII(s string, maxLen int) string {
-	if maxLen <= 0 || len(s) <= maxLen {
+	if maxLen <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxLen {
 		return s
 	}
-	return s[:maxLen]
+	return string(runes[:maxLen])
 }
 
 func isFinite(v float64) bool {

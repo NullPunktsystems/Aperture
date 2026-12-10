@@ -271,6 +271,9 @@ func ExportModelTDP(ctx context.Context, m *model.AircraftModel, opts ExportOpti
 		return nil, fmt.Errorf("blueprint/bridge: generate part plans: %w", err)
 	}
 	if len(partPlans) > 0 {
+		pkg.Sheets = append(pkg.Sheets, partPlans...)
+		renumberSheets(pkg.Sheets)
+
 		extraPayload := make(map[string][]byte, len(partPlans)*3)
 		for _, doc := range partPlans {
 			pdfBytes, err := vector.ExportPDFA(doc)
@@ -294,7 +297,6 @@ func ExportModelTDP(ctx context.Context, m *model.AircraftModel, opts ExportOpti
 			return nil, fmt.Errorf("blueprint/bridge: append part plans to TDP: %w", err)
 		}
 		pkg.Bundle = updatedBundle
-		pkg.Sheets = append(pkg.Sheets, partPlans...)
 	}
 
 	return &ModelTDPResult{

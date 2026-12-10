@@ -329,4 +329,83 @@ func TestGeneratePartPlans(t *testing.T) {
 			t.Errorf("expected airframe datum summary when hardware is nil")
 		}
 	})
+
+	t.Run("non-tank fuel hardware and electric engines do not route phantom fuel pipes", func(t *testing.T) {
+		t.Parallel()
+		m, _ := buildTestFighterAndHardware()
+		hw := &hardware.HardwareLayout{
+			FuelFraction: 1.0,
+			Items: []hardware.HardwareItem{
+				{
+					ID:             "FUEL_MANIFOLD",
+					CatalogID:      "fuel_pipe_manifold",
+					Name:           "Fuel Pipe Manifold",
+					Category:       hardware.CategoryFuel,
+					Mount:          hardware.MountInternal,
+					PositionCAD:    math3d.Vec3{X: 6.0, Y: 0, Z: 0},
+					LengthM:        0.8,
+					WidthM:         0.3,
+					HeightM:        0.2,
+					DryMassKg:      12,
+					FuelCapacityKg: 0,
+				},
+				{
+					ID:          "EDF_MAIN",
+					CatalogID:   "electric_edf_90",
+					Name:        "Electric Ducted Fan",
+					Category:    hardware.CategoryEngine,
+					Mount:       hardware.MountInternal,
+					PositionCAD: math3d.Vec3{X: 11.0, Y: 0, Z: 0},
+					LengthM:     1.2,
+					WidthM:      0.5,
+					HeightM:     0.5,
+					DryMassKg:   45,
+					ThrustSLkN:  8.0,
+				},
+			},
+		}
+		docs, err := sheets.GeneratePartPlans(m, hw, sheets.SheetConfig{})
+		if err != nil {
+			t.Fatalf("GeneratePartPlans: %v", err)
+		}
+		sysText := collectSheetText(docs[len(docs)-1])
+		if strings.Contains(sysText, "FP-01") {
+			t.Errorf("unexpected phantom fuel pipe routed for non-tank fuel hardware / electric engine")
+		}
+		if !strings.Contains(sysText, "NONE (NO FUEL TANK + ENGINE PAIR IN LAYOUT)") {
+			t.Errorf("expected empty fuel plumbing notice when no real tank + combustion engine pair exists")
+		}
+	})
+
+	t.Run("symmetric twin intake ducts emit both R and L entries and open-arc canopy uses true arc height", func(t *testing.T) {
+		t.Parallel()
+		m, hw := buildTestFighterAndHardware()
+		hw.Items = append(hw.Items, hardware.HardwareItem{
+			ID:          "CHEEK_INLET",
+			Name:        "Twin Cheek Intake",
+			Category:    hardware.CategoryInletNozzle,
+			Mount:       hardware.MountInternal,
+			Symmetric:   true,
+			PositionCAD: math3d.Vec3{X: 5.2, Y: 0.65, Z: -0.1},
+			LengthM:     3.2,
+			WidthM:      0.55,
+			HeightM:     0.45,
+			DryMassKg:   60,
+		})
+		docs, err := sheets.GeneratePartPlans(m, hw, sheets.SheetConfig{})
+		if err != nil {
+			t.Fatalf("GeneratePartPlans: %v", err)
+		}
+
+		// Canopy is Fuselages[1] (open arc 0..180 deg, max Height=0.75m -> upper arch height = 375.0 mm).
+		canopyText := collectSheetText(docs[1])
+		if !strings.Contains(canopyText, "H_MAX=375.0 mm") {
+			t.Errorf("open-arc bubble canopy should report true arch H_MAX=375.0 mm, got:\n%s", canopyText)
+		}
+
+		sysText := collectSheetText(docs[len(docs)-1])
+		if !strings.Contains(sysText, "CHEEK_INLET_R") || !strings.Contains(sysText, "CHEEK_INLET_L") {
+			t.Errorf("expected both CHEEK_INLET_R and CHEEK_INLET_L in air duct schedule, got:\n%s", sysText)
+		}
+	})
 }
