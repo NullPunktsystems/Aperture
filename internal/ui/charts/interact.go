@@ -913,10 +913,15 @@ func drawTooltipCard(
 		}
 	}
 
+	availW := plotBox.Dx() - 8
+	availH := plotBox.Dy() - 8
+	if availW < 40 || availH < 24 {
+		return
+	}
+
 	tipW := contentW + padX*2
-	maxTipW := max(gtx.Dp(unit.Dp(96)), plotBox.Dx()-8)
-	if tipW > maxTipW {
-		tipW = maxTipW
+	if tipW > availW {
+		tipW = availW
 	}
 
 	tipH := padY*2 + headerH + len(rows)*rowH
@@ -928,6 +933,9 @@ func drawTooltipCard(
 		if deltaLine2 != "" {
 			tipH += rowH
 		}
+	}
+	if tipH > availH {
+		tipH = availH
 	}
 
 	anchorPt := image.Pt(int(math.Round(float64(snap.ScreenX))), int(math.Round(float64(snap.ScreenY))))
@@ -948,12 +956,14 @@ func drawTooltipCard(
 	paint.FillShape(gtx.Ops, bgCol, rr.Op(gtx.Ops))
 	paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1.0}.Op())
 
-	// Accent left edge when pinned or showing delta.
+	// Accent left edge when pinned or showing delta, clipped strictly inside rounded card.
 	if isPinOnly || delta.Valid {
-		accentBar := image.Rect(rect.Min.X, rect.Min.Y+rad, rect.Min.X+2, rect.Max.Y-rad)
+		rrClip := rr.Push(gtx.Ops)
+		accentBar := image.Rect(rect.Min.X, rect.Min.Y, rect.Min.X+2, rect.Max.Y)
 		if accentBar.Dy() > 0 {
 			paint.FillShape(gtx.Ops, th.Pal.SelectionCAD, clip.Rect(accentBar).Op())
 		}
+		rrClip.Pop()
 	}
 
 	// Clip tooltip text strictly inside card rect.
@@ -978,9 +988,17 @@ func drawTooltipCard(
 			Min: image.Pt(xLeft, swY),
 			Max: image.Pt(xLeft+swSize, swY+swSize),
 		}.Op())
-		drawTextAt(gtx, th, r.label, xLeft+swatchW, curY, unit.Sp(9), th.Pal.TextSecondary)
 		vw := measureTextWidth(gtx, th, r.val, unit.Sp(9))
 		valX := max(xLeft+swatchW+4, xRight-vw)
+		labelMaxX := max(xLeft+swatchW, valX-4)
+		if labelMaxX > xLeft+swatchW {
+			lblClip := clip.Rect{
+				Min: image.Pt(xLeft+swatchW, curY),
+				Max: image.Pt(labelMaxX, curY+rowH),
+			}.Push(gtx.Ops)
+			drawTextAt(gtx, th, r.label, xLeft+swatchW, curY, unit.Sp(9), th.Pal.TextSecondary)
+			lblClip.Pop()
+		}
 		drawTextAt(gtx, th, r.val, valX, curY, unit.Sp(9), th.Pal.TextPrimary)
 		curY += rowH
 	}

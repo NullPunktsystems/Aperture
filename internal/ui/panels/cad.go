@@ -969,11 +969,17 @@ func drawAirfoilCanvas(gtx layout.Context, th *theme.Theme, tc, camber float64) 
 	r := image.Rect(0, 0, sz.X, sz.Y)
 	rr := clip.UniformRRect(r, gtx.Dp(unit.Dp(5)))
 	paint.FillShape(gtx.Ops, th.Pal.BgCanvas, rr.Op(gtx.Ops))
+	area := rr.Push(gtx.Ops)
+	defer area.Pop()
 
 	padX := float32(14)
 	chordPx := float32(sz.X) - 2*padX
 	cy := float32(sz.Y) * 0.54
 	scaleY := chordPx * 0.9
+	maxHalf := math.Max(tc*0.5+math.Abs(camber), 0.08)
+	if maxScaleY := float32(sz.Y) * 0.42 / float32(maxHalf); scaleY > maxScaleY {
+		scaleY = maxScaleY
+	}
 
 	// Chord line
 	var ch clip.Path

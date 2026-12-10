@@ -275,7 +275,7 @@ func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID
 		cur := ring(f.Sections[i])
 		for k := 0; k < nSeg; k++ {
 			kn := (k + 1) % nSeg
-			appendQuad(mb, prev[k], cur[k], cur[kn], prev[kn], compID, panelID)
+			appendQuad(mb, prev[k], prev[kn], cur[kn], cur[k], compID, panelID)
 		}
 		prev = cur
 	}

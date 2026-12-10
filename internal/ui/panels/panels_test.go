@@ -18,6 +18,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/evo"
 	"github.com/cinderflaer/aperture/pkg/livery"
 	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/radar/ram"
 	"github.com/cinderflaer/aperture/pkg/render/camera"
 )
@@ -279,5 +280,62 @@ func TestViewportMarqueeSelectAndDeleteUndo(t *testing.T) {
 	}
 	if ctrl.SelectedHardwareID != "" {
 		t.Fatalf("expected SelectedHardwareID cleared after RemoveHardware, got %q", ctrl.SelectedHardwareID)
+	}
+}
+
+func TestBlankRefPropulsionRespectsSpecsAndHardware(t *testing.T) {
+	// Reproduces E2E-002: -ref=blank must NOT short-circuit to 7.3 kN FJ44 trainer
+	// when explicit Propulsion specs or placed jet hardware engines exist.
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	if err := ctrl.LoadReferenceAircraft("blank"); err != nil {
+		t.Fatalf("LoadReferenceAircraft(blank): %v", err)
+	}
+
+	// 1. Add explicit fighter propulsion cycle to blank aircraft
+	cmd := &model.FuncCommand{
+		CmdID: "e2e-002-prop",
+		Desc:  "Configure twin fighter turbofans",
+		Paths: []string{"propulsion"},
+		DoFn: func(m *model.AircraftModel) error {
+			m.Meta.Classification = "fighter"
+			m.Propulsion = []model.PropulsionSpec{{
+				ID:           "main_eng",
+				Name:         "F119 Twin AB",
+				Type:         "turbofan_low_bpr_ab",
+				Count:        2,
+				MaxThrustN:   104000,
+				MaxABThrustN: 156000,
+				BypassRatio:  0.25,
+				OPR:          34.0,
+				TITMaxK:      1850.0,
+			}}
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			m.Propulsion = nil
+			return nil
+		},
+	}
+	if err := ctrl.CommitEdit(cmd); err != nil {
+		t.Fatalf("CommitEdit: %v", err)
+	}
+	ctrl.SetPropCondition(1.0, 0.0)
+	if ctrl.LiveProp.NetThrustKN < 80.0 {
+		t.Fatalf("blank ref with explicit twin fighter propulsion stuck at %.2f kN (want >= 80 kN)", ctrl.LiveProp.NetThrustKN)
+	}
+
+	// 2. Remove explicit Propulsion spec and place an F119 hardware engine
+	if err := ctrl.Undo(); err != nil {
+		t.Fatalf("Undo: %v", err)
+	}
+	if _, err := ctrl.AddHardwareFromCatalog("f119_pw_100"); err != nil {
+		t.Fatalf("AddHardwareFromCatalog(f119_pw_100): %v", err)
+	}
+	ctrl.SetPropCondition(1.8, 0.0)
+	if ctrl.LiveProp.NetThrustKN < 80.0 {
+		t.Fatalf("blank ref with placed f119_pw_100 hardware stuck at %.2f kN (want >= 80 kN)", ctrl.LiveProp.NetThrustKN)
 	}
 }

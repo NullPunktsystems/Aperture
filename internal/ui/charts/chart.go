@@ -271,8 +271,10 @@ func LayoutInteractive(gtx layout.Context, th *theme.Theme, state *State, spec p
 	}
 
 	// Y-axis title with units cleanly in row 2 of the top header band (left side)
+	yTitleEndX := plotBox.Min.X
 	if yTitle := formatAxisTitle(spec.YAxis); yTitle != "" {
 		drawTextAt(gtx, th, yTitle, 6, max(18, headerH-13), unit.Sp(9), th.Pal.TextSecondary)
+		yTitleEndX = max(yTitleEndX, 6+measureTextWidth(gtx, th, yTitle, unit.Sp(9))+10)
 	}
 
 	// Chart Title cleanly in row 1 of the top header band (aligned with plotBox left)
@@ -293,34 +295,21 @@ func LayoutInteractive(gtx layout.Context, th *theme.Theme, state *State, spec p
 			if s.Name == "" {
 				continue
 			}
-			// Measure exact text width via op.Record
-			mGtx := gtx
-			mGtx.Constraints.Min = image.Point{}
-			mGtx.Constraints.Max = image.Pt(400, 20)
-			rec := op.Record(mGtx.Ops)
-			lbl := material.Body2(th.Mat, s.Name)
-			lbl.TextSize = unit.Sp(9)
-			lbl.MaxLines = 1
-			dims := lbl.Layout(mGtx)
-			_ = rec.Stop()
 			items = append(items, legItem{
 				name: s.Name,
 				col:  seriesColor(s, si, palette),
-				w:    dims.Size.X + 18,
+				w:    measureTextWidth(gtx, th, s.Name, unit.Sp(9)) + 18,
 			})
 		}
 		// Place right-to-left on row 2 of header (y = headerH - 14) so it never collides with title or plot curves
 		curX := plotBox.Max.X
 		legY := max(18, headerH-14)
-		minX := plotBox.Min.X + 72
+		minX := yTitleEndX
 		for i := len(items) - 1; i >= 0; i-- {
 			it := items[i]
 			xStart := curX - it.w
-			if xStart < minX && i < len(items)-1 {
+			if xStart < minX {
 				break
-			}
-			if xStart < plotBox.Min.X {
-				xStart = plotBox.Min.X
 			}
 			paint.FillShape(gtx.Ops, it.col, clip.Rect{
 				Min: image.Pt(xStart, legY+4), Max: image.Pt(xStart+10, legY+7),

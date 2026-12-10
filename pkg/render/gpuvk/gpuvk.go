@@ -328,7 +328,7 @@ func appendPrimaryVerts(
 
 		isSelected := !isGhost && selectedComp != 0 && compID == selectedComp
 		useLiv := !isGhost && liv != nil && opts.Shading == swrast.ShadingMatte
-		if useLiv && !isSelected {
+		if (useLiv || opts.Shading == swrast.ShadingColormap) && !isSelected {
 			rimStr = 0.0
 		}
 		if isSelected {

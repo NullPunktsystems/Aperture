@@ -238,6 +238,9 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 	if opts.Shading == swrast.ShadingWireframeHLR {
 		params.hasWire = 1
 	}
+	if opts.Shading == swrast.ShadingXRay {
+		params.skipTranslucentPick = 1
+	}
 
 	var pinner runtime.Pinner
 	pinner.Pin(&out.Pix[0])
@@ -288,6 +291,12 @@ func (r *Renderer) PickRect(x0, y0, x1, y1 int) ([]uint32, int, int) {
 	h := int(r.lastParams.height)
 	if w < 1 || h < 1 {
 		return nil, 0, 0
+	}
+	if x0 > x1 {
+		x0, x1 = x1, x0
+	}
+	if y0 > y1 {
+		y0, y1 = y1, y0
 	}
 	if x0 < 0 {
 		x0 = 0

@@ -123,9 +123,11 @@ type ViewportPanel struct {
 	marqueeActive bool
 	marqueeStart  f32.Point
 	marqueeEnd    f32.Point
-	gizmoAxis     int // -1 = none, 0=X, 1=Y, 2=Z
-	gizmoAccumM   float64
-	lastPos       f32.Point
+	gizmoAxis       int // -1 = none, 0=X, 1=Y, 2=Z
+	gizmoComp       uint32
+	gizmoAccumM     float64
+	gizmoHasPreview bool
+	lastPos         f32.Point
 }
 
 // ViewportPointerFilter returns the Gio pointer event filter for the 3D viewport,
@@ -321,6 +323,9 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 						compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
 						if axis, isGizmo := pick.IsGizmoComp(compID); isGizmo && p.ctrl.SelectedComp > 0 {
 							p.gizmoAxis = axis
+							p.gizmoComp = p.ctrl.SelectedComp
+							p.gizmoAccumM = 0
+							p.gizmoHasPreview = false
 							p.ctrl.ActiveGizmoAxis = axis
 							p.ctrl.RebuildScene()
 						} else if compID != 0 {
@@ -355,7 +360,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 					)
 					p.gizmoAccumM += deltaM
 					p.lastPos = pe.Position
-					p.applyGizmoDrag(p.gizmoAxis, deltaM)
+					p.previewGizmoDrag()
 				} else if p.dragging {
 					if p.panMode {
 						wpp := p.ctrl.Camera.WorldPerPixel(physH, p.ctrl.Camera.Distance)
@@ -375,9 +380,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 						p.SelectInBox(p.marqueeStart, p.marqueeEnd, physW, physH)
 					}
 				} else if p.gizmoAxis >= 0 {
-					p.gizmoAxis = -1
-					p.ctrl.ActiveGizmoAxis = -1
-					p.ctrl.RebuildScene()
+					p.finishGizmoDrag(true)
 				} else if p.pressOnEmpty && p.dragMovedPx <= 4.0 {
 					if p.ctrl.SelectedComp != 0 || p.ctrl.SelectedHardwareID != "" {
 						p.ctrl.SelectedComp = 0
@@ -391,9 +394,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				p.ctrl.MarkDirty(app.DirtyCamera)
 			case pointer.Cancel:
 				if p.gizmoAxis >= 0 {
-					p.gizmoAxis = -1
-					p.ctrl.ActiveGizmoAxis = -1
-					p.ctrl.RebuildScene()
+					p.finishGizmoDrag(false)
 				}
 				p.dragging = false
 				p.panMode = false
@@ -636,20 +637,24 @@ func (p *ViewportPanel) SelectInBox(start, end f32.Point, physW, physH int) bool
 	return false
 }
 
-func (p *ViewportPanel) applyGizmoDrag(axis int, deltaM float64) {
-	if deltaM == 0 {
-		return
+func (p *ViewportPanel) buildGizmoDragCmd(comp uint32, axis int, deltaM float64) *model.FuncCommand {
+	if math.Abs(deltaM) < 1e-9 || axis < 0 || axis > 2 {
+		return nil
 	}
 	cur := p.ctrl.Store.Snapshot()
-	sel := int(p.ctrl.SelectedComp)
+	sel := int(comp)
 	if sel <= 0 {
-		return
+		return nil
 	}
 	nFus := len(cur.Geometry.Fuselages)
 	axisName := [3]string{"X", "Y", "Z"}[axis]
 	if sel <= nFus {
+		if axis == 1 {
+			// Fuselages are centerline-symmetric; skip no-op Y-axis commits.
+			return nil
+		}
 		fIdx := sel - 1
-		cmd := &model.FuncCommand{
+		return &model.FuncCommand{
 			CmdID: fmt.Sprintf("gizmo-fus-%d-%s", fIdx, axisName),
 			Desc:  fmt.Sprintf("Move %s %+.2fm along %s", cur.Geometry.Fuselages[fIdx].Name, deltaM, axisName),
 			Paths: []string{"geometry.fuselages"},
@@ -678,14 +683,12 @@ func (p *ViewportPanel) applyGizmoDrag(axis int, deltaM float64) {
 				return nil
 			},
 		}
-		_ = p.ctrl.CommitEditInteractive(cmd)
-		return
 	}
 	wIdx := sel - nFus - 1
 	if wIdx < 0 || wIdx >= len(cur.Geometry.Wings) {
-		return
+		return nil
 	}
-	cmd := &model.FuncCommand{
+	return &model.FuncCommand{
 		CmdID: fmt.Sprintf("gizmo-wing-%d-%s", wIdx, axisName),
 		Desc:  fmt.Sprintf("Move %s %+.2fm along %s", cur.Geometry.Wings[wIdx].Name, deltaM, axisName),
 		Paths: []string{"geometry.wings"},
@@ -716,7 +719,53 @@ func (p *ViewportPanel) applyGizmoDrag(axis int, deltaM float64) {
 			return nil
 		},
 	}
-	_ = p.ctrl.CommitEditInteractive(cmd)
+}
+
+func (p *ViewportPanel) applyGizmoDrag(axis int, deltaM float64) {
+	if cmd := p.buildGizmoDragCmd(p.ctrl.SelectedComp, axis, deltaM); cmd != nil {
+		_ = p.ctrl.CommitEditInteractive(cmd)
+	}
+}
+
+func (p *ViewportPanel) previewGizmoDrag() {
+	if p.gizmoHasPreview {
+		_, _ = p.ctrl.Store.Undo()
+		p.gizmoHasPreview = false
+	}
+	cmd := p.buildGizmoDragCmd(p.gizmoComp, p.gizmoAxis, p.gizmoAccumM)
+	if cmd == nil {
+		return
+	}
+	if _, _, err := p.ctrl.Store.Commit(cmd); err == nil {
+		p.gizmoHasPreview = true
+		p.ctrl.RebuildScene()
+		p.ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+	}
+}
+
+func (p *ViewportPanel) finishGizmoDrag(commit bool) {
+	axis := p.gizmoAxis
+	comp := p.gizmoComp
+	totalM := p.gizmoAccumM
+	hadPreview := p.gizmoHasPreview
+
+	p.gizmoAxis = -1
+	p.gizmoComp = 0
+	p.gizmoAccumM = 0
+	p.gizmoHasPreview = false
+	p.ctrl.ActiveGizmoAxis = -1
+
+	if hadPreview {
+		_, _ = p.ctrl.Store.Undo()
+	}
+	if commit {
+		if cmd := p.buildGizmoDragCmd(comp, axis, totalM); cmd != nil {
+			_ = p.ctrl.CommitEditInteractive(cmd)
+			return
+		}
+	}
+	p.ctrl.RebuildScene()
+	p.ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
 }
 
 func toolBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, fn func()) layout.FlexChild {

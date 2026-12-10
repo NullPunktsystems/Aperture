@@ -74,14 +74,10 @@ func (c State) Eye() math3d.Vec3 {
 
 // Basis returns the right-handed camera basis (right, up, forward-toward-target).
 func (c State) Basis() (right, up, fwd math3d.Vec3) {
-	eye := c.Eye()
-	fwd = c.Target.Sub(eye).Normalized()
-	worldUp := math3d.Vec3{X: 0, Y: 0, Z: 1}
-	if math.Abs(fwd.Dot(worldUp)) > 0.999 {
-		// Looking straight down/up +Z: orient +X aft to the right / down cleanly
-		worldUp = math3d.Vec3{X: -1, Y: 0, Z: 0}
-	}
-	right = fwd.Cross(worldUp).Normalized()
+	cp, sp := math.Cos(c.PitchRad), math.Sin(c.PitchRad)
+	cy, sy := math.Cos(c.YawRad), math.Sin(c.YawRad)
+	fwd = math3d.Vec3{X: -cp * cy, Y: -cp * sy, Z: -sp}.Normalized()
+	right = math3d.Vec3{X: -sy, Y: cy, Z: 0}
 	up = right.Cross(fwd).Normalized()
 	return right, up, fwd
 }

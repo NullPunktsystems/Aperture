@@ -127,6 +127,10 @@ void main() {
         float rim   = pow(1.0 - ndotv, 3.0);
         float lit   = 0.52 + 0.48 * shade;
         vec3 col    = raw * lit + vec3(0.188) * spec + vec3(0.071, 0.078, 0.094) * rim;
+        if (vRim.a > 0.001) {
+            float selRim = pow(1.0 - ndotv, 2.6);
+            col += (vRim.rgb * vRim.a) * selRim * 0.65;
+        }
         outColor = vec4(clamp(col, 0.0, 1.0), vColor.a);
         return;
     }
@@ -135,22 +139,36 @@ void main() {
     if (vMat.x >= 0.0) {
         float metallic  = clamp(vMat.x, 0.0, 1.0);
         float roughness = clamp(vMat.y, 0.10, 0.96);
-        float kd = 1.0 - 0.50 * metallic;
-        float camFill = 0.18 * ndotv;
-        float diffTerm = clamp(0.24 + 0.16 * hemi + 0.52 * diff0 + 0.22 * diff1 + 0.14 * diff2 + camFill, 0.0, 1.15) * kd;
-        float shininess = min(128.0, 2.0 / (roughness * roughness) - 2.0);
+        float smooth1   = 1.0 - roughness;
+        // Separate painted dielectrics (metallic <= 0.18) from bare metals so painted
+        // skins stay clean diffuse+dielectric and never show fake metallic chrome bands.
+        float metalFactor = smoothstep(0.18, 0.75, metallic);
+        float kd = 1.0 - 0.65 * metalFactor;
+        float diffTerm = clamp(0.22 + 0.14 * hemi + 0.46 * diff0 + 0.14 * diff1 + 0.08 * diff2 + 0.06 * ndotv, 0.0, 1.0) * kd;
+
+        float shininess = mix(16.0, 128.0, smooth1 * smooth1);
         float spec = (ndoth > 1e-4) ? pow(ndoth, shininess) : 0.0;
-        float specStrength = (0.28 + 0.72 * (1.0 - roughness)) * (0.45 + 0.85 * metallic);
-        float fresnelPow = pow(1.0 - ndotv, 4.0);
-        float f0 = 0.04 + 0.52 * metallic;
-        float fresnel = (f0 + (1.0 - f0) * fresnelPow) * (0.35 + 0.45 * (1.0 - roughness));
+        float specStrength = mix(0.06 + 0.16 * smooth1, 0.35 + 0.65 * smooth1, metalFactor);
 
         vec3 albedo = vColor.rgb;
-        vec3 specCol = mix(vec3(1.0), albedo, metallic);
-        vec3 rimCol  = mix(vec3(170.0, 185.0, 205.0) / 255.0, albedo, metallic);
-        // Studio sky/horizon IBL bounce so dark metallic vertical/canted fins retain clear 3D form
-        vec3 envBounce = mix(vec3(0.18, 0.21, 0.26), vec3(0.46, 0.52, 0.60), hemi) * (0.22 + 0.42 * metallic);
-        vec3 col = albedo * (diffTerm + envBounce) + specCol * spec * specStrength + rimCol * fresnel * 0.38;
+        vec3 specCol = mix(vec3(1.0), albedo, metalFactor);
+
+        // Dielectric grazing Fresnel is subtle neutral clearcoat; metallic reflection
+        // uses view-reflected studio sky/ground only in proportion to metalFactor.
+        float fresnelPow = pow(1.0 - ndotv, 5.0);
+        float dielecFresnel = (0.04 * (1.0 - fresnelPow) + 0.22 * fresnelPow) * smooth1 * (1.0 - metalFactor);
+
+        vec3 R = reflect(-V, N);
+        float reflHemi = 0.5 + 0.5 * R.z;
+        vec3 studioEnv = mix(vec3(0.16, 0.18, 0.21), vec3(0.52, 0.56, 0.62), reflHemi);
+        float metalReflWeight = metalFactor * (0.24 + 0.52 * smooth1);
+        float metalFresnel = (0.35 + 0.65 * fresnelPow) * metalReflWeight;
+
+        vec3 neutralBounce = vec3(0.04, 0.04, 0.045) * hemi * (1.0 - metalFactor);
+        vec3 col = albedo * (diffTerm + neutralBounce)
+                 + specCol * spec * specStrength
+                 + vec3(1.0) * dielecFresnel * 0.25
+                 + mix(studioEnv, studioEnv * albedo, 0.65) * metalFresnel;
         if (vRim.a > 0.001) {
             float selRim = pow(1.0 - ndotv, 2.6);
             col += (vRim.rgb * vRim.a) * selRim;

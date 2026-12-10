@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/cinderflaer/aperture/pkg/aero/db"
@@ -325,7 +326,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 
 	massSt := computeLiveMass(m)
 	aeroRes := computeLiveAero(ctx, m, mach, hwDeltas, cgShiftX)
-	propRes := computeLiveProp(m, refID, mach, altM, pla)
+	propRes := computeLiveProp(m, refID, hwSnap, mach, altM, pla)
 
 	adb, _ := flightbridge.BuildAeroDBForModel(m)
 	structRep := computeLiveStructures(ctx, m, adb)
@@ -336,7 +337,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 		vnRes = computeLiveVn(m, aeroRes.CLAlpha)
 	}
 
-	flightRes, initTelem := computeLiveFlight(ctx, m, refID, adb)
+	flightRes, initTelem := computeLiveFlight(ctx, m, refID, hwSnap, adb)
 	bpRes, dfmFindings := computeLiveBlueprint(ctx, m)
 	radarRes := computeLiveRadar(ctx, m, refID, band, ramName, hwDeltas.DeltaRCSdB)
 
@@ -388,7 +389,7 @@ func (c *Controller) SetAeroMach(mach float64) {
 
 	hwDeltas := hardware.ComputeCoupledDeltas(m, hwSnap, mach)
 	aeroRes := computeLiveAero(context.Background(), m, mach, hwDeltas, cgShiftX)
-	propRes := computeLiveProp(m, refID, mach, altM, pla)
+	propRes := computeLiveProp(m, refID, hwSnap, mach, altM, pla)
 
 	c.mu.Lock()
 	c.LiveHWDeltas = hwDeltas
@@ -408,9 +409,13 @@ func (c *Controller) SetPropCondition(pla, altM float64) {
 	c.PropAltM = altM
 	refID := c.ActiveRefID
 	mach := c.AeroMach
+	var hwSnap *hardware.HardwareLayout
+	if c.LiveHardware != nil {
+		hwSnap = c.LiveHardware.Clone()
+	}
 	c.mu.Unlock()
 
-	propRes := computeLiveProp(m, refID, mach, altM, pla)
+	propRes := computeLiveProp(m, refID, hwSnap, mach, altM, pla)
 	c.mu.Lock()
 	c.LiveProp = propRes
 	c.mu.Unlock()
@@ -789,8 +794,260 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64, 
 	return st
 }
 
-func engineCycleForAircraft(m *model.AircraftModel, refID string) (prop.CycleConfig, bool) {
-	if refID == "blank" || m.Meta.Classification == "trainer" || m.Meta.Classification == "custom" {
+func cycleFromPropulsionSpecs(specs []model.PropulsionSpec) (prop.CycleConfig, bool, bool) {
+	if len(specs) == 0 {
+		return prop.CycleConfig{}, false, false
+	}
+	primary := specs[0]
+	totalCount := 0
+	totalDryN := 0.0
+	totalABN := 0.0
+	for _, s := range specs {
+		cnt := s.Count
+		if cnt <= 0 {
+			cnt = 1
+		}
+		totalCount += cnt
+		if s.MaxThrustN > 0 {
+			totalDryN += s.MaxThrustN * float64(cnt)
+		}
+		if s.MaxABThrustN > 0 {
+			totalABN += s.MaxABThrustN * float64(cnt)
+		}
+	}
+	if totalCount <= 0 {
+		totalCount = 1
+	}
+
+	name := strings.TrimSpace(primary.Name)
+	if name == "" {
+		name = "Configured Propulsion Cycle"
+	}
+	if totalCount > 1 && !strings.Contains(strings.ToLower(name), fmt.Sprintf("x%d", totalCount)) {
+		name = fmt.Sprintf("%s (x%d)", name, totalCount)
+	}
+
+	typ := strings.ToLower(strings.TrimSpace(primary.Type))
+	switch {
+	case strings.Contains(typ, "piston"):
+		return prop.CycleConfig{Name: name}, true, true
+	case strings.Contains(typ, "turboprop"):
+		opr := primary.OPR
+		if opr <= 0 {
+			opr = 14.0
+		}
+		tit := primary.TITMaxK
+		if tit <= 0 {
+			tit = 1380.0
+		}
+		mdot := 4.5 * float64(totalCount)
+		if totalDryN > 0 {
+			mdot = math.Max(totalDryN/550.0, 2.0)
+		}
+		return prop.CycleConfig{
+			Name: name, Arch: prop.ArchTurboprop, Fuel: prop.FuelJetA,
+			Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.98},
+			Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.98, PiN: 0.98},
+			DesignMassFlowKgS: mdot, OPR: opr, Tt4MaxK: tit, PropEta: 0.82,
+		}, false, true
+	case strings.Contains(typ, "turbojet"):
+		opr := primary.OPR
+		if opr <= 0 {
+			opr = 16.0
+		}
+		tit := primary.TITMaxK
+		if tit <= 0 {
+			tit = 1520.0
+		}
+		hasAB := totalABN > totalDryN || strings.Contains(typ, "_ab")
+		mdot := 45.0 * float64(totalCount)
+		if totalDryN > 0 {
+			mdot = math.Max(totalDryN/680.0, 5.0)
+		}
+		return prop.CycleConfig{
+			Name: name, Arch: prop.ArchTurbojet, Fuel: prop.FuelJetA,
+			Inlet:             prop.InletSpec{Type: prop.InletMIL5008B, PiDMax: 0.97},
+			Nozzle:            prop.NozzleSpec{Type: prop.NozzleCD, Cfg: 0.98, PiN: 0.98, AreaRatioMax: 2.2},
+			DesignMassFlowKgS: mdot, OPR: opr, Tt4MaxK: tit, Tt7MaxK: 2100.0, HasAfterburner: hasAB,
+		}, false, true
+	case strings.Contains(typ, "low_bpr") || strings.Contains(typ, "_ab") || totalABN > totalDryN || (primary.BypassRatio > 0 && primary.BypassRatio < 1.2):
+		bpr := primary.BypassRatio
+		if bpr <= 0 {
+			bpr = 0.30
+		}
+		opr := primary.OPR
+		if opr <= 0 {
+			opr = 30.0
+		}
+		tit := primary.TITMaxK
+		if tit <= 0 {
+			tit = 1780.0
+		}
+		mdot := 112.0 * float64(totalCount)
+		if totalDryN > 0 {
+			mdot = math.Max(totalDryN/780.0, 15.0)
+		} else if totalABN > 0 {
+			mdot = math.Max(totalABN/1200.0, 15.0)
+		}
+		return prop.CycleConfig{
+			Name: name, Arch: prop.ArchMixedTurbofanAB, Fuel: prop.FuelJetA,
+			Inlet:             prop.InletSpec{Type: prop.InletMIL5008B, PiDMax: 0.97},
+			Nozzle:            prop.NozzleSpec{Type: prop.NozzleCD, Cfg: 0.985, PiN: 0.98, AreaRatioMax: 2.4},
+			DesignMassFlowKgS: mdot, BPR: bpr, FPR: 3.8, OPR: opr,
+			Tt4MaxK: tit, Tt7MaxK: 2150.0, HasAfterburner: true,
+		}, false, true
+	default:
+		bpr := primary.BypassRatio
+		if bpr <= 0 {
+			bpr = 3.5
+		}
+		opr := primary.OPR
+		if opr <= 0 {
+			opr = 24.0
+		}
+		tit := primary.TITMaxK
+		if tit <= 0 {
+			tit = 1550.0
+		}
+		mdot := 60.0 * float64(totalCount)
+		if totalDryN > 0 {
+			mdot = math.Max(totalDryN/320.0, 10.0)
+		}
+		return prop.CycleConfig{
+			Name: name, Arch: prop.ArchSeparateTurbofan, Fuel: prop.FuelJetA,
+			Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.99},
+			Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.985, PiN: 0.99},
+			BypassNozzle:      prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.985, PiN: 0.99},
+			DesignMassFlowKgS: mdot, BPR: bpr, FPR: 1.60, OPR: opr, Tt4MaxK: tit,
+		}, false, true
+	}
+}
+
+func cycleFromHardwareEngines(hw *hardware.HardwareLayout, classification string) (prop.CycleConfig, bool, bool) {
+	if hw == nil || len(hw.Items) == 0 {
+		return prop.CycleConfig{}, false, false
+	}
+	var totalThrustKN, bestThrustKN float64
+	var engineCount int
+	var primaryName, primaryCatID string
+	for _, it := range hw.Items {
+		if it.Category != hardware.CategoryEngine || it.ThrustSLkN <= 0 {
+			continue
+		}
+		cnt := it.InstanceCount()
+		totalThrustKN += it.ThrustSLkN * float64(cnt)
+		engineCount += cnt
+		if it.ThrustSLkN > bestThrustKN {
+			bestThrustKN = it.ThrustSLkN
+			primaryName = it.Name
+			primaryCatID = strings.ToLower(it.CatalogID)
+		}
+	}
+	if totalThrustKN <= 0 || engineCount == 0 {
+		return prop.CycleConfig{}, false, false
+	}
+	if primaryName == "" {
+		primaryName = "Installed Engine"
+	}
+	if engineCount > 1 {
+		primaryName = fmt.Sprintf("%s (x%d)", primaryName, engineCount)
+	}
+	isPiston := bestThrustKN < 5.0 && (strings.Contains(primaryCatID, "piston") || strings.Contains(primaryCatID, "lycoming") || strings.Contains(primaryCatID, "rotax"))
+	if isPiston {
+		return prop.CycleConfig{Name: primaryName}, true, true
+	}
+	isAfterburning := strings.EqualFold(classification, "fighter") ||
+		strings.Contains(primaryCatID, "f119") ||
+		strings.Contains(primaryCatID, "f100") ||
+		strings.Contains(primaryCatID, "f110") ||
+		strings.Contains(primaryCatID, "f414") ||
+		strings.Contains(primaryCatID, "ej200")
+	if isAfterburning {
+		mdot := math.Max(totalThrustKN*1000.0/1250.0, 20.0)
+		return prop.CycleConfig{
+			Name: primaryName, Arch: prop.ArchMixedTurbofanAB, Fuel: prop.FuelJetA,
+			Inlet:             prop.InletSpec{Type: prop.InletMIL5008B, PiDMax: 0.97},
+			Nozzle:            prop.NozzleSpec{Type: prop.NozzleCD, Cfg: 0.985, PiN: 0.98, AreaRatioMax: 2.5},
+			DesignMassFlowKgS: mdot, BPR: 0.25, FPR: 4.1, OPR: 34.0,
+			Tt4MaxK: 1850.0, Tt7MaxK: 2200.0, HasAfterburner: true,
+		}, false, true
+	}
+	mdot := math.Max(totalThrustKN*1000.0/320.0, 15.0)
+	return prop.CycleConfig{
+		Name: primaryName, Arch: prop.ArchSeparateTurbofan, Fuel: prop.FuelJetA,
+		Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.99},
+		Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.985, PiN: 0.99},
+		BypassNozzle:      prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.985, PiN: 0.99},
+		DesignMassFlowKgS: mdot, BPR: 4.5, FPR: 1.60, OPR: 24.0, Tt4MaxK: 1550.0,
+	}, false, true
+}
+
+func isStarterPlaceholderPropulsion(specs []model.PropulsionSpec) bool {
+	return len(specs) == 1 && specs[0].ID == "starter_engine" && specs[0].Count <= 1 && specs[0].MaxThrustN <= 15000.0 && specs[0].MaxABThrustN == 0
+}
+
+func engineCycleForAircraft(m *model.AircraftModel, refID string, hw *hardware.HardwareLayout) (prop.CycleConfig, bool) {
+	if m != nil {
+		if len(m.Propulsion) > 0 && !isStarterPlaceholderPropulsion(m.Propulsion) {
+			if cfg, isPiston, ok := cycleFromPropulsionSpecs(m.Propulsion); ok {
+				return cfg, isPiston
+			}
+		}
+		if cfg, isPiston, ok := cycleFromHardwareEngines(hw, m.Meta.Classification); ok {
+			return cfg, isPiston
+		}
+		if len(m.Propulsion) > 0 {
+			if cfg, isPiston, ok := cycleFromPropulsionSpecs(m.Propulsion); ok {
+				return cfg, isPiston
+			}
+		}
+		switch m.Meta.Classification {
+		case "ga":
+			return prop.CycleConfig{Name: "Lycoming O-320 + McCauley BEMT Prop"}, true
+		case "airliner":
+			return prop.CycleConfig{
+				Name: "JT9D-7A High-BPR Turbofan (x4)", Arch: prop.ArchSeparateTurbofan, Fuel: prop.FuelJetA,
+				Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.99},
+				Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.985, PiN: 0.99},
+				BypassNozzle:      prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.985, PiN: 0.99},
+				DesignMassFlowKgS: 680.0, BPR: 5.0, FPR: 1.58, OPR: 24.5, Tt4MaxK: 1580.0,
+			}, false
+		case "uav":
+			return prop.CycleConfig{
+				Name: "HALE High-Alt Turboprop", Arch: prop.ArchTurboprop, Fuel: prop.FuelJetA,
+				Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.98},
+				Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.98, PiN: 0.98},
+				DesignMassFlowKgS: 4.5, OPR: 14.0, Tt4MaxK: 1380.0, PropEta: 0.82,
+			}, false
+		case "fighter":
+			if refID == "5thgen" {
+				return prop.CycleConfig{
+					Name: "F119-Class Low-BPR Supercruise AB Turbofan", Arch: prop.ArchMixedTurbofanAB, Fuel: prop.FuelJetA,
+					Inlet:             prop.InletSpec{Type: prop.InletMIL5008B, PiDMax: 0.97},
+					Nozzle:            prop.NozzleSpec{Type: prop.NozzleCD, Cfg: 0.985, PiN: 0.98, AreaRatioMax: 2.5},
+					DesignMassFlowKgS: 122.0, BPR: 0.25, FPR: 4.1, OPR: 34.0,
+					Tt4MaxK: 1850.0, Tt7MaxK: 2200.0, HasAfterburner: true,
+				}, false
+			}
+			return prop.CycleConfig{
+				Name: "F100-PW-229 Low-BPR AB Fighter Turbofan", Arch: prop.ArchMixedTurbofanAB, Fuel: prop.FuelJetA,
+				Inlet:             prop.InletSpec{Type: prop.InletMIL5008B, PiDMax: 0.97},
+				Nozzle:            prop.NozzleSpec{Type: prop.NozzleCD, Cfg: 0.98, PiN: 0.98, AreaRatioMax: 2.3},
+				DesignMassFlowKgS: 112.0, BPR: 0.36, FPR: 3.8, OPR: 30.0,
+				Tt4MaxK: 1750.0, Tt7MaxK: 2150.0, HasAfterburner: true,
+			}, false
+		case "trainer":
+			return prop.CycleConfig{
+				Name: "FJ44-Class Light Trainer Turbofan", Arch: prop.ArchSeparateTurbofan, Fuel: prop.FuelJetA,
+				Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.985},
+				Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.98, PiN: 0.985},
+				BypassNozzle:      prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.98, PiN: 0.985},
+				DesignMassFlowKgS: 28.0, BPR: 3.3, FPR: 1.65, OPR: 16.0, Tt4MaxK: 1380.0,
+			}, false
+		}
+	}
+	switch refID {
+	case "blank":
 		return prop.CycleConfig{
 			Name: "FJ44-Class Light Trainer Turbofan", Arch: prop.ArchSeparateTurbofan, Fuel: prop.FuelJetA,
 			Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.985},
@@ -798,11 +1055,9 @@ func engineCycleForAircraft(m *model.AircraftModel, refID string) (prop.CycleCon
 			BypassNozzle:      prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.98, PiN: 0.985},
 			DesignMassFlowKgS: 28.0, BPR: 3.3, FPR: 1.65, OPR: 16.0, Tt4MaxK: 1380.0,
 		}, false
-	}
-	if refID == "ref1_c172" || m.Meta.Classification == "ga" {
+	case "ref1_c172":
 		return prop.CycleConfig{Name: "Lycoming O-320 + McCauley BEMT Prop"}, true
-	}
-	if refID == "ref2_b747" || m.Meta.Classification == "airliner" {
+	case "ref2_b747":
 		return prop.CycleConfig{
 			Name: "JT9D-7A High-BPR Turbofan (x4)", Arch: prop.ArchSeparateTurbofan, Fuel: prop.FuelJetA,
 			Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.99},
@@ -810,16 +1065,14 @@ func engineCycleForAircraft(m *model.AircraftModel, refID string) (prop.CycleCon
 			BypassNozzle:      prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.985, PiN: 0.99},
 			DesignMassFlowKgS: 680.0, BPR: 5.0, FPR: 1.58, OPR: 24.5, Tt4MaxK: 1580.0,
 		}, false
-	}
-	if refID == "ref4_hale" || m.Meta.Classification == "uav" {
+	case "ref4_hale":
 		return prop.CycleConfig{
 			Name: "HALE High-Alt Turboprop", Arch: prop.ArchTurboprop, Fuel: prop.FuelJetA,
 			Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.98},
 			Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.98, PiN: 0.98},
 			DesignMassFlowKgS: 4.5, OPR: 14.0, Tt4MaxK: 1380.0, PropEta: 0.82,
 		}, false
-	}
-	if refID == "5thgen" {
+	case "5thgen":
 		return prop.CycleConfig{
 			Name: "F119-Class Low-BPR Supercruise AB Turbofan", Arch: prop.ArchMixedTurbofanAB, Fuel: prop.FuelJetA,
 			Inlet:             prop.InletSpec{Type: prop.InletMIL5008B, PiDMax: 0.97},
@@ -827,21 +1080,22 @@ func engineCycleForAircraft(m *model.AircraftModel, refID string) (prop.CycleCon
 			DesignMassFlowKgS: 122.0, BPR: 0.25, FPR: 4.1, OPR: 34.0,
 			Tt4MaxK: 1850.0, Tt7MaxK: 2200.0, HasAfterburner: true,
 		}, false
+	default:
+		return prop.CycleConfig{
+			Name: "F100-PW-229 Low-BPR AB Fighter Turbofan", Arch: prop.ArchMixedTurbofanAB, Fuel: prop.FuelJetA,
+			Inlet:             prop.InletSpec{Type: prop.InletMIL5008B, PiDMax: 0.97},
+			Nozzle:            prop.NozzleSpec{Type: prop.NozzleCD, Cfg: 0.98, PiN: 0.98, AreaRatioMax: 2.3},
+			DesignMassFlowKgS: 112.0, BPR: 0.36, FPR: 3.8, OPR: 30.0,
+			Tt4MaxK: 1750.0, Tt7MaxK: 2150.0, HasAfterburner: true,
+		}, false
 	}
-	return prop.CycleConfig{
-		Name: "F100-PW-229 Low-BPR AB Fighter Turbofan", Arch: prop.ArchMixedTurbofanAB, Fuel: prop.FuelJetA,
-		Inlet:             prop.InletSpec{Type: prop.InletMIL5008B, PiDMax: 0.97},
-		Nozzle:            prop.NozzleSpec{Type: prop.NozzleCD, Cfg: 0.98, PiN: 0.98, AreaRatioMax: 2.3},
-		DesignMassFlowKgS: 112.0, BPR: 0.36, FPR: 3.8, OPR: 30.0,
-		Tt4MaxK: 1750.0, Tt7MaxK: 2150.0, HasAfterburner: true,
-	}, false
 }
 
-func computeLiveProp(m *model.AircraftModel, refID string, mach, altM, pla float64) LivePropState {
+func computeLiveProp(m *model.AircraftModel, refID string, hw *hardware.HardwareLayout, mach, altM, pla float64) LivePropState {
 	t0, p0, rho := prop.ISAQuick(altM)
 	a0 := math.Sqrt(1.4 * 287.05 * t0)
 	v0 := math.Max(mach*a0, 5.0)
-	cfg, isPiston := engineCycleForAircraft(m, refID)
+	cfg, isPiston := engineCycleForAircraft(m, refID, hw)
 	if isPiston {
 		piston := prop.PistonSpec{
 			RatedPowerW:  119312.0, // 160 hp
@@ -927,7 +1181,7 @@ func computeLiveStructures(ctx context.Context, m *model.AircraftModel, adb *db.
 	return rep
 }
 
-func computeLiveFlight(ctx context.Context, m *model.AircraftModel, refID string, adb *db.AeroDB) (LiveFlightState, TelemetryFrame) {
+func computeLiveFlight(ctx context.Context, m *model.AircraftModel, refID string, hw *hardware.HardwareLayout, adb *db.AeroDB) (LiveFlightState, TelemetryFrame) {
 	var lf LiveFlightState
 	lf.EnvLimits = fcs.EnvelopeLimits{
 		AlphaMaxRad: 25.0 * math.Pi / 180.0,
@@ -951,7 +1205,7 @@ func computeLiveFlight(ctx context.Context, m *model.AircraftModel, refID string
 		return lf, TelemetryFrame{}
 	}
 
-	cfg, isPiston := engineCycleForAircraft(m, refID)
+	cfg, isPiston := engineCycleForAircraft(m, refID, hw)
 	if isPiston {
 		cfg = prop.CycleConfig{
 			Name: "GA-Prop-Eq", Arch: prop.ArchTurboprop, Fuel: prop.FuelAvGas,

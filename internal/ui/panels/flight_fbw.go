@@ -257,6 +257,8 @@ func (p *FCSGraphPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			if sz.X < 120 || sz.Y < 90 {
 				return layout.Dimensions{Size: sz}
 			}
+			area := clip.Rect{Max: sz}.Push(gtx.Ops)
+			defer area.Pop()
 			paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: sz}.Op())
 
 			// Forward path blocks (5 blocks in a clean horizontal row)

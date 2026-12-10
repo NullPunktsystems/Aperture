@@ -49,6 +49,7 @@ typedef struct VkFrameParams {
     int   sliceEnabled;
     int   colormapID;
     int   hasWire;
+    int   skipTranslucentPick;
 } VkFrameParams;
 
 // Lifecycle
