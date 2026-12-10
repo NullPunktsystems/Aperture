@@ -4,13 +4,66 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/binary"
+	"encoding/xml"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 )
+
+func igesSanitize(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 0x20 && c <= 0x7E {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+func igesHollerith(s string) string {
+	clean := igesSanitize(s)
+	return fmt.Sprintf("%dH%s", len(clean), clean)
+}
+
+func igesLabel8(s string) string {
+	clean := igesSanitize(s)
+	if len(clean) > 8 {
+		clean = clean[:8]
+	}
+	return clean
+}
+
+func writeIGESWrapped(b *bytes.Buffer, section byte, width int, content string, dePtr int, seq *int) int {
+	lines := 0
+	for len(content) > 0 || lines == 0 {
+		chunk := content
+		if len(chunk) > width {
+			chunk = content[:width]
+			content = content[width:]
+		} else {
+			content = ""
+		}
+		if section == 'P' {
+			fmt.Fprintf(b, "%-*s%8d%c%07d\n", width, chunk, dePtr, section, *seq)
+		} else {
+			fmt.Fprintf(b, "%-*s%c%07d\n", width, chunk, section, *seq)
+		}
+		*seq++
+		lines++
+	}
+	return lines
+}
+
+func xmlEscapeString(s string) string {
+	var b bytes.Buffer
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
+}
 
 // ExportIGES writes an IGES 5.3 ASCII file containing Entity 128 Rational
 // B-Spline Surfaces for every lifting surface OML.
@@ -19,30 +72,67 @@ func ExportIGES(m *model.AircraftModel) ([]byte, error) {
 		return nil, fmt.Errorf("cad: nil AircraftModel")
 	}
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "%-72sS%07d\n", "Aperture IGES 5.3 Exact NURBS Export", 1)
-	fmt.Fprintf(&b, "%-72sG%07d\n", fmt.Sprintf("1H,,1H;,8HAperture,10H%s.igs,8HAperture,3H1.0,32,38,6,308,15,,1.0,2,2HMM;", m.Meta.ID), 1)
-	dirSeq := 1
-	paramSeq := 1
+	startSeq := 1
+	writeIGESWrapped(&b, 'S', 72, "Aperture IGES 5.3 Exact NURBS Export", 0, &startSeq)
+
+	globalSeq := 1
+	fileName := igesSanitize(m.Meta.ID)
+	if fileName == "" {
+		fileName = "aircraft"
+	}
+	globalData := fmt.Sprintf("1H,,1H;,8HAperture,%s,8HAperture,3H1.0,32,38,6,308,15,,1.0,2,2HMM;",
+		igesHollerith(fileName+".igs"))
+	writeIGESWrapped(&b, 'G', 72, globalData, 0, &globalSeq)
+
+	type emittedWing struct {
+		w          model.WingSpec
+		deSeq      int
+		paramStart int
+		paramLines []string
+	}
+	var emitted []emittedWing
+	nextDE := 1
+	nextParam := 1
 	for _, w := range m.Geometry.Wings {
 		if len(w.Sections) < 2 {
 			continue
 		}
-		fmt.Fprintf(&b, "%8d%8d%8d%8d%8d%8d%8d%8d%8sD%07d\n", 128, paramSeq, 0, 1, 0, 0, 0, 0, "00000001", dirSeq)
-		fmt.Fprintf(&b, "%8d%8d%8d%8d%8d%8d%8d%8s%8dD%07d\n", 128, 0, 0, 1, 0, 0, 0, w.ID, 0, dirSeq+1)
-		dirSeq += 2
-		paramSeq++
-	}
-	for i, w := range m.Geometry.Wings {
-		if len(w.Sections) < 2 {
-			continue
-		}
 		s0, s1 := w.Sections[0], w.Sections[len(w.Sections)-1]
-		line := fmt.Sprintf("128,1,1,1,1,0,0,1,0,0,0.,0.,1.,1.,0.,0.,1.,1.,1.,1.,1.,1.,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f;",
+		raw := fmt.Sprintf("128,1,1,1,1,0,0,1,0,0,0.,0.,1.,1.,0.,0.,1.,1.,1.,1.,1.,1.,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f;",
 			w.OriginCAD.X*1000, s0.SpanY*1000, w.OriginCAD.Z*1000,
 			(w.OriginCAD.X+s0.Chord)*1000, s1.SpanY*1000, w.OriginCAD.Z*1000)
-		fmt.Fprintf(&b, "%-64s%8dP%07d\n", line, 2*i+1, i+1)
+		var chunks []string
+		for rem := raw; len(rem) > 0; {
+			if len(rem) > 64 {
+				chunks = append(chunks, rem[:64])
+				rem = rem[64:]
+			} else {
+				chunks = append(chunks, rem)
+				rem = ""
+			}
+		}
+		emitted = append(emitted, emittedWing{
+			w:          w,
+			deSeq:      nextDE,
+			paramStart: nextParam,
+			paramLines: chunks,
+		})
+		nextDE += 2
+		nextParam += len(chunks)
 	}
-	fmt.Fprintf(&b, "S%07dG%07dD%07dP%07d%40sT%07d\n", 1, 1, dirSeq-1, paramSeq-1, "", 1)
+
+	for _, e := range emitted {
+		fmt.Fprintf(&b, "%8d%8d%8d%8d%8d%8d%8d%8d%8sD%07d\n", 128, e.paramStart, 0, 1, 0, 0, 0, 0, "00000001", e.deSeq)
+		fmt.Fprintf(&b, "%8d%8d%8d%8d%8d%8d%8d%8s%8dD%07d\n", 128, 0, 0, len(e.paramLines), 0, 0, 0, igesLabel8(e.w.ID), 0, e.deSeq+1)
+	}
+	paramSeq := 1
+	for _, e := range emitted {
+		for _, chunk := range e.paramLines {
+			fmt.Fprintf(&b, "%-64s%8dP%07d\n", chunk, e.deSeq, paramSeq)
+			paramSeq++
+		}
+	}
+	fmt.Fprintf(&b, "S%07dG%07dD%07dP%07d%40sT%07d\n", startSeq-1, globalSeq-1, nextDE-1, paramSeq-1, "", 1)
 	return b.Bytes(), nil
 }
 
@@ -157,7 +247,7 @@ func ExportWindTunnel3MF(m *model.AircraftModel, opts WindTunnelModelOptions) ([
 	var modelXML bytes.Buffer
 	modelXML.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
 	modelXML.WriteString(`<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">` + "\n")
-	fmt.Fprintf(&modelXML, `  <metadata name="Title">%s Wind-Tunnel Model</metadata>`+"\n", m.Meta.Name)
+	fmt.Fprintf(&modelXML, `  <metadata name="Title">%s Wind-Tunnel Model</metadata>`+"\n", xmlEscapeString(m.Meta.Name))
 	fmt.Fprintf(&modelXML, `  <metadata name="StingDiameterMM">%.2f</metadata>`+"\n", opts.StingDiameterMM)
 	modelXML.WriteString("  <resources><object id=\"1\" type=\"model\"><mesh><vertices>\n")
 	for _, tr := range tris {
@@ -182,9 +272,15 @@ func ExportWindTunnel3MF(m *model.AircraftModel, opts WindTunnelModelOptions) ([
 		_, err = w.Write(data)
 		return err
 	}
-	_ = writeEntry("[Content_Types].xml", []byte(`<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>`))
-	_ = writeEntry("_rels/.rels", []byte(`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>`))
-	_ = writeEntry("3D/3dmodel.model", modelXML.Bytes())
+	if err := writeEntry("[Content_Types].xml", []byte(`<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>`)); err != nil {
+		return nil, err
+	}
+	if err := writeEntry("_rels/.rels", []byte(`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>`)); err != nil {
+		return nil, err
+	}
+	if err := writeEntry("3D/3dmodel.model", modelXML.Bytes()); err != nil {
+		return nil, err
+	}
 	if err := zw.Close(); err != nil {
 		return nil, err
 	}
@@ -199,10 +295,10 @@ func ExportOpenVSP3(m *model.AircraftModel) ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteString(`<?xml version="1.0"?>` + "\n<Vsp_Geometry>\n  <Version>5</Version>\n  <Vehicle>\n")
 	for _, w := range m.Geometry.Wings {
-		fmt.Fprintf(&b, "    <Geom><ParmContainer><Name>%s</Name></ParmContainer><WingGeom><Sections>%d</Sections></WingGeom></Geom>\n", w.Name, len(w.Sections))
+		fmt.Fprintf(&b, "    <Geom><ParmContainer><Name>%s</Name></ParmContainer><WingGeom><Sections>%d</Sections></WingGeom></Geom>\n", xmlEscapeString(w.Name), len(w.Sections))
 	}
 	for _, f := range m.Geometry.Fuselages {
-		fmt.Fprintf(&b, "    <Geom><ParmContainer><Name>%s</Name></ParmContainer><FuselageGeom><Sections>%d</Sections></FuselageGeom></Geom>\n", f.Name, len(f.Sections))
+		fmt.Fprintf(&b, "    <Geom><ParmContainer><Name>%s</Name></ParmContainer><FuselageGeom><Sections>%d</Sections></FuselageGeom></Geom>\n", xmlEscapeString(f.Name), len(f.Sections))
 	}
 	b.WriteString("  </Vehicle>\n</Vsp_Geometry>\n")
 	return b.Bytes(), nil

@@ -21,7 +21,10 @@ var (
 	MagicTelemetry = [8]byte{'A', 'S', 'T', 'L', '0', '0', '0', '1'}
 )
 
-const colStoreHeaderSize = 64
+const (
+	colStoreHeaderSize = 64
+	maxColStoreBytes   = 256 << 20 // 256 MiB read cap to prevent OOM on malformed streams
+)
 
 var crc32cTable = crc32.MakeTable(crc32.Castagnoli)
 
@@ -78,19 +81,23 @@ func WriteColumnStore(w io.Writer, cs *ColumnStore) error {
 	for i, c := range cs.Columns {
 		offset := uint64(colStoreHeaderSize + dataBuf.Len())
 		minV, maxV := math.Inf(1), math.Inf(-1)
-		if rowCount == 0 {
-			minV, maxV = 0, 0
-		}
+		hasFinite := false
 		var raw8 [8]byte
 		for _, v := range c.Values {
-			if v < minV {
-				minV = v
-			}
-			if v > maxV {
-				maxV = v
+			if !math.IsNaN(v) && !math.IsInf(v, 0) {
+				hasFinite = true
+				if v < minV {
+					minV = v
+				}
+				if v > maxV {
+					maxV = v
+				}
 			}
 			binary.LittleEndian.PutUint64(raw8[:], math.Float64bits(v))
 			dataBuf.Write(raw8[:])
+		}
+		if !hasFinite {
+			minV, maxV = 0, 0
 		}
 		metas[i] = colMeta{
 			Name:   c.Name,
@@ -139,9 +146,12 @@ func WriteColumnStore(w io.Writer, cs *ColumnStore) error {
 
 // ReadColumnStore parses and cryptographically verifies a binary .aerodb or .astel stream.
 func ReadColumnStore(r io.Reader) (*ColumnStore, error) {
-	all, err := io.ReadAll(r)
+	all, err := io.ReadAll(io.LimitReader(r, maxColStoreBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(all) > maxColStoreBytes {
+		return nil, fmt.Errorf("storage: column store exceeds maximum size (%d bytes)", maxColStoreBytes)
 	}
 	if len(all) < colStoreHeaderSize {
 		return nil, errors.New("storage: truncated column store header")
@@ -163,7 +173,8 @@ func ReadColumnStore(r io.Reader) (*ColumnStore, error) {
 
 	footerOff := binary.LittleEndian.Uint64(hdr[16:24])
 	footerLen := binary.LittleEndian.Uint64(hdr[24:32])
-	if footerOff < colStoreHeaderSize || footerOff+footerLen > uint64(len(all)) {
+	totalLen := uint64(len(all))
+	if footerOff < colStoreHeaderSize || footerOff > totalLen || footerLen > totalLen-footerOff {
 		return nil, errors.New("storage: invalid footer bounds")
 	}
 
@@ -181,7 +192,7 @@ func ReadColumnStore(r io.Reader) (*ColumnStore, error) {
 
 	cols := make([]Column, len(footer.Columns))
 	for i, cm := range footer.Columns {
-		if cm.Offset < colStoreHeaderSize || cm.Offset+cm.Length > footerOff || cm.Length%8 != 0 {
+		if cm.Offset < colStoreHeaderSize || cm.Offset > footerOff || cm.Length > footerOff-cm.Offset || cm.Length%8 != 0 {
 			return nil, fmt.Errorf("storage: invalid column %q bounds", cm.Name)
 		}
 		n := int(cm.Length / 8)

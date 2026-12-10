@@ -4,9 +4,24 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
 )
+
+func sanitizeDXFText(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\r' || c == '\n' || c == 0 {
+			b.WriteByte(' ')
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
 
 // ExportDXF renders a SheetDocument to deterministic AutoCAD R2018 (AC1032)
 // ASCII DXF with the full canonical aerospace layer taxonomy.
@@ -93,7 +108,7 @@ func ExportDXF(doc *SheetDocument) ([]byte, error) {
 	for _, t := range doc.Texts {
 		rotDeg := t.AngleRad * 180.0 / math.Pi
 		fmt.Fprintf(&b, "0\nTEXT\n8\n%s\n10\n%.6f\n20\n%.6f\n30\n0.0\n40\n%.6f\n50\n%.6f\n1\n%s\n",
-			string(t.Layer), t.Pos.X, t.Pos.Y, t.HeightMM, rotDeg, t.Content)
+			string(t.Layer), t.Pos.X, t.Pos.Y, t.HeightMM, rotDeg, sanitizeDXFText(t.Content))
 	}
 
 	b.WriteString("0\nENDSEC\n0\nEOF\n")

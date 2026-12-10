@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/cinderflaer/aperture/pkg/blueprint/bom"
 	"github.com/cinderflaer/aperture/pkg/blueprint/cad"
@@ -91,6 +92,7 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 	}
 
 	// 1. Synthesize representative wingbox ribs & CNC flat patterns + nesting.
+	safeID := sanitizeFilenameSlug(m.Meta.ID)
 	matl := m.Structure.MaterialSpec
 	if matl == "" {
 		matl = "AL 7075-T6"
@@ -99,7 +101,7 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 	for i := 1; i <= 4; i++ {
 		chord := 0.60 - 0.08*float64(i-1)
 		part := flatpattern.PartSpec{
-			PartNumber:   fmt.Sprintf("AS-%s-RIB-%02d", m.Meta.ID, i),
+			PartNumber:   fmt.Sprintf("AS-%s-RIB-%02d", safeID, i),
 			Name:         fmt.Sprintf("WING RIB STA %d", i),
 			MaterialSpec: matl,
 			ThicknessM:   0.002,
@@ -130,14 +132,14 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 	// 3. Indented BOM & Fastener Schedule.
 	prodBOM := bom.Generate(m, cfg.FastenerJoints)
 
-	// 4. DFM Release Gate (24 rules).
-	auditIn := dfm.DefaultCleanAuditInput(fmt.Sprintf("AS-%s-00-000", m.Meta.ID), matl)
+	// 4. DFM Release Gate (24 manufacturing rules + physical buildability gate).
+	auditIn := dfm.DefaultCleanAuditInput(fmt.Sprintf("AS-%s-00-000", safeID), matl)
 	auditIn.PlyDropOffRatio = plyBook.MaxDropOffRatio
 	auditIn.MaxBuyToFlyRatio = prodBOM.AvgBuyToFly
 	if cfg.DFMOverride != nil {
 		auditIn = *cfg.DFMOverride
 	}
-	dfmReport := dfm.Validate(auditIn, cfg.AllowPrototypeWaiver)
+	dfmReport := dfm.Audit(m, nil, auditIn, cfg.AllowPrototypeWaiver)
 
 	// 5. Generate all 8 Production Sheet Sets (including Set 8 Exterior Finish & Livery).
 	sheetDocs := sheets.GenerateAllSets(m, sheets.Config{
@@ -195,11 +197,11 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 	if err != nil {
 		return nil, err
 	}
-	payload["03_CAD_STEP_AP242/"+m.Meta.ID+"_AP242_PMI.stp"] = stpBytes
-	payload["03_CAD_STEP_AP242/"+m.Meta.ID+".igs"] = igesBytes
-	payload["03_CAD_STEP_AP242/"+m.Meta.ID+"_windtunnel_sting.stl"] = stlBytes
-	payload["03_CAD_STEP_AP242/"+m.Meta.ID+"_windtunnel_sting.3mf"] = tmfBytes
-	payload["03_CAD_STEP_AP242/"+m.Meta.ID+".vsp3"] = vspBytes
+	payload["03_CAD_STEP_AP242/"+safeID+"_AP242_PMI.stp"] = stpBytes
+	payload["03_CAD_STEP_AP242/"+safeID+".igs"] = igesBytes
+	payload["03_CAD_STEP_AP242/"+safeID+"_windtunnel_sting.stl"] = stlBytes
+	payload["03_CAD_STEP_AP242/"+safeID+"_windtunnel_sting.3mf"] = tmfBytes
+	payload["03_CAD_STEP_AP242/"+safeID+".vsp3"] = vspBytes
 
 	// 1:1 CNC Flat-Pattern DXFs + Nesting JSON.
 	for _, fp := range flatParts {
@@ -207,43 +209,73 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 		if err != nil {
 			return nil, err
 		}
-		payload["04_CNC_FLAT_PATTERNS/"+fp.PartNumber+"_1to1.dxf"] = cncDXF
+		payload["04_CNC_FLAT_PATTERNS/"+sanitizeFilenameSlug(fp.PartNumber)+"_1to1.dxf"] = cncDXF
 	}
-	nestJSON, _ := json.MarshalIndent(nest, "", "  ")
+	nestJSON, err := json.MarshalIndent(nest, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("blueprint: marshal sheet nesting: %w", err)
+	}
 	payload["04_CNC_FLAT_PATTERNS/SHEET_NESTING.json"] = nestJSON
 
 	// Composite Ply-Book JSON.
-	plyJSON, _ := json.MarshalIndent(plyBook, "", "  ")
+	plyJSON, err := json.MarshalIndent(plyBook, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("blueprint: marshal ply book: %w", err)
+	}
 	payload["05_COMPOSITE_PLYBOOK/PLY_BOOK.json"] = plyJSON
 
 	// Indented BOM & Fastener Schedule.
-	bomCSV, _ := prodBOM.ExportCSV()
-	fastCSV, _ := prodBOM.ExportFastenersCSV()
-	bomJSON, _ := prodBOM.ExportJSON()
+	bomCSV, err := prodBOM.ExportCSV()
+	if err != nil {
+		return nil, fmt.Errorf("blueprint: export BOM CSV: %w", err)
+	}
+	fastCSV, err := prodBOM.ExportFastenersCSV()
+	if err != nil {
+		return nil, fmt.Errorf("blueprint: export fasteners CSV: %w", err)
+	}
+	bomJSON, err := prodBOM.ExportJSON()
+	if err != nil {
+		return nil, fmt.Errorf("blueprint: export BOM JSON: %w", err)
+	}
 	payload["06_BOM_AND_FASTENERS/BOM.csv"] = bomCSV
 	payload["06_BOM_AND_FASTENERS/FASTENERS.csv"] = fastCSV
 	payload["06_BOM_AND_FASTENERS/BOM.json"] = bomJSON
 
 	// DFM Audit Report.
-	dfmJSON, _ := json.MarshalIndent(dfmReport, "", "  ")
+	dfmJSON, err := json.MarshalIndent(dfmReport, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("blueprint: marshal DFM report: %w", err)
+	}
 	payload["07_DFM_AUDIT/DFM_REPORT.json"] = dfmJSON
 
 	// CMM QA Inspection Pack (QIF 3.0, DMIS 5.3, CSV).
-	cmmQIF, _ := cmmPkg.ExportQIF()
-	cmmDMIS, _ := cmmPkg.ExportDMIS()
-	cmmCSV, _ := cmmPkg.ExportCSV()
+	cmmQIF, err := cmmPkg.ExportQIF()
+	if err != nil {
+		return nil, fmt.Errorf("blueprint: export CMM QIF: %w", err)
+	}
+	cmmDMIS, err := cmmPkg.ExportDMIS()
+	if err != nil {
+		return nil, fmt.Errorf("blueprint: export CMM DMIS: %w", err)
+	}
+	cmmCSV, err := cmmPkg.ExportCSV()
+	if err != nil {
+		return nil, fmt.Errorf("blueprint: export CMM CSV: %w", err)
+	}
 	payload["08_CMM_QA_INSPECTION/INSPECTION_PLAN.qif"] = cmmQIF
 	payload["08_CMM_QA_INSPECTION/INSPECTION_PLAN.dmi"] = cmmDMIS
 	payload["08_CMM_QA_INSPECTION/INSPECTION_POINTS.csv"] = cmmCSV
 
 	// Certification Dossier summary stub linked to RevisionID & ProvenanceHash.
-	certJSON, _ := json.MarshalIndent(map[string]any{
+	certJSON, err := json.MarshalIndent(map[string]any{
 		"aircraft_id":     m.Meta.ID,
 		"revision_id":     m.Revision,
 		"provenance_hash": prov,
 		"dfm_status":      dfmReport.ReleaseStatus,
 		"sheet_sets":      len(sheetDocs),
 	}, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("blueprint: marshal certification summary: %w", err)
+	}
 	payload["09_CERTIFICATION_DOSSIER/PROVENANCE_SUMMARY.json"] = certJSON
 
 	bundle, err := tdp.BuildDeterministicZIP(
@@ -266,4 +298,28 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 		CMM:            cmmPkg,
 		Bundle:         bundle,
 	}, nil
+}
+
+// sanitizeFilenameSlug converts an arbitrary aircraft or part identifier into a
+// flat, deterministic, path-traversal-safe ZIP entry slug.
+func sanitizeFilenameSlug(id string) string {
+	trimmed := strings.TrimSpace(id)
+	if trimmed == "" {
+		return "aircraft"
+	}
+	var b strings.Builder
+	b.Grow(len(trimmed))
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	slug := strings.Trim(b.String(), "_")
+	if slug == "" || slug == "." || slug == ".." {
+		return "aircraft"
+	}
+	return slug
 }

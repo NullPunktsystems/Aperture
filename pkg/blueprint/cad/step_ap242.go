@@ -7,10 +7,32 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 )
+
+func stepString(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\r' || c == '\n' || c < 0x20 || c == 0x7f {
+			continue
+		}
+		if c == '\'' {
+			b.WriteString("''")
+			continue
+		}
+		if c == '\\' {
+			b.WriteString(`\\`)
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
 
 // STEPPMIOptions controls semantic PMI and structural assembly inclusion in STEP AP242.
 type STEPPMIOptions struct {
@@ -38,9 +60,9 @@ func ExportSTEPAP242(m *model.AircraftModel, opts STEPPMIOptions) ([]byte, error
 	// ISO 10303-21 HEADER.
 	b.WriteString("ISO-10303-21;\nHEADER;\n")
 	fmt.Fprintf(&b, "FILE_DESCRIPTION(('Aperture Production CAD + Semantic PMI','REV=%s','PROV=%s'),'2;1');\n",
-		string(m.Revision), opts.ProvenanceHash)
+		stepString(string(m.Revision)), stepString(opts.ProvenanceHash))
 	fmt.Fprintf(&b, "FILE_NAME('%s.stp','2026-01-01T00:00:00',('Aperture'),('Aperture Aerospace'),'pkg/blueprint/cad','Aperture','PRODUCTION');\n",
-		m.Meta.ID)
+		stepString(m.Meta.ID))
 	b.WriteString("FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }'));\n")
 	b.WriteString("ENDSEC;\nDATA;\n")
 
@@ -66,9 +88,9 @@ func ExportSTEPAP242(m *model.AircraftModel, opts STEPPMIOptions) ([]byte, error
 	prodCtx := alloc()
 	fmt.Fprintf(&b, "#%d=PRODUCT_CONTEXT('',#%d,'mechanical');\n", prodCtx, appCtx)
 	rootProd := alloc()
-	fmt.Fprintf(&b, "#%d=PRODUCT('%s','%s','Aperture Top Assembly',(#%d));\n", rootProd, m.Meta.ID, m.Meta.Name, prodCtx)
+	fmt.Fprintf(&b, "#%d=PRODUCT('%s','%s','Aperture Top Assembly',(#%d));\n", rootProd, stepString(m.Meta.ID), stepString(m.Meta.Name), prodCtx)
 	rootForm := alloc()
-	fmt.Fprintf(&b, "#%d=PRODUCT_DEFINITION_FORMATION('A','Rev %s',#%d);\n", rootForm, string(m.Revision), rootProd)
+	fmt.Fprintf(&b, "#%d=PRODUCT_DEFINITION_FORMATION('A','Rev %s',#%d);\n", rootForm, stepString(string(m.Revision)), rootProd)
 	defCtx := alloc()
 	fmt.Fprintf(&b, "#%d=PRODUCT_DEFINITION_CONTEXT('part definition',#%d,'design');\n", defCtx, appCtx)
 	rootDef := alloc()
@@ -94,13 +116,13 @@ func ExportSTEPAP242(m *model.AircraftModel, opts STEPPMIOptions) ([]byte, error
 			continue
 		}
 		subProd := alloc()
-		fmt.Fprintf(&b, "#%d=PRODUCT('%s','%s','Wing OML B-Rep',(#%d));\n", subProd, w.ID, w.Name, prodCtx)
+		fmt.Fprintf(&b, "#%d=PRODUCT('%s','%s','Wing OML B-Rep',(#%d));\n", subProd, stepString(w.ID), stepString(w.Name), prodCtx)
 		subForm := alloc()
 		fmt.Fprintf(&b, "#%d=PRODUCT_DEFINITION_FORMATION('A','',#%d);\n", subForm, subProd)
 		subDef := alloc()
 		fmt.Fprintf(&b, "#%d=PRODUCT_DEFINITION('design','',#%d,#%d);\n", subDef, subForm, defCtx)
 		nauo := alloc()
-		fmt.Fprintf(&b, "#%d=NEXT_ASSEMBLY_USAGE_OCCURRENCE('%s_INST','%s','',#%d,#%d,$);\n", nauo, w.ID, w.Name, rootDef, subDef)
+		fmt.Fprintf(&b, "#%d=NEXT_ASSEMBLY_USAGE_OCCURRENCE('%s_INST','%s','',#%d,#%d,$);\n", nauo, stepString(w.ID), stepString(w.Name), rootDef, subDef)
 
 		// Build 2x4 control net (degree 1 spanwise x degree 3 chordwise) in mm.
 		s0, s1 := w.Sections[0], w.Sections[len(w.Sections)-1]
@@ -134,7 +156,7 @@ func ExportSTEPAP242(m *model.AircraftModel, opts STEPPMIOptions) ([]byte, error
 
 		surfID := alloc()
 		fmt.Fprintf(&b, "#%d=B_SPLINE_SURFACE_WITH_KNOTS('%s_OML_UPPER',1,3,((#%d,#%d,#%d,#%d),(#%d,#%d,#%d,#%d)),.UNSPECIFIED.,.F.,.F.,.F.,(2,2),(4,4),(0.,1.),(0.,1.),.UNSPECIFIED.);\n",
-			surfID, w.ID,
+			surfID, stepString(w.ID),
 			ctrlIDs[0][0], ctrlIDs[0][1], ctrlIDs[0][2], ctrlIDs[0][3],
 			ctrlIDs[1][0], ctrlIDs[1][1], ctrlIDs[1][2], ctrlIDs[1][3])
 
@@ -162,7 +184,7 @@ func ExportSTEPAP242(m *model.AircraftModel, opts STEPPMIOptions) ([]byte, error
 		boundID := alloc()
 		fmt.Fprintf(&b, "#%d=FACE_OUTER_BOUND('',#%d,.T.);\n", boundID, loopID)
 		faceID := alloc()
-		fmt.Fprintf(&b, "#%d=ADVANCED_FACE('%s_FACE',(#%d),#%d,.T.);\n", faceID, w.ID, boundID, surfID)
+		fmt.Fprintf(&b, "#%d=ADVANCED_FACE('%s_FACE',(#%d),#%d,.T.);\n", faceID, stepString(w.ID), boundID, surfID)
 		shapeFaces = append(shapeFaces, faceID)
 	}
 
@@ -178,9 +200,9 @@ func ExportSTEPAP242(m *model.AircraftModel, opts STEPPMIOptions) ([]byte, error
 		}
 		b.WriteString("));\n")
 		solidID := alloc()
-		fmt.Fprintf(&b, "#%d=MANIFOLD_SOLID_BREP('%s_BREP',#%d);\n", solidID, m.Meta.ID, shellID)
+		fmt.Fprintf(&b, "#%d=MANIFOLD_SOLID_BREP('%s_BREP',#%d);\n", solidID, stepString(m.Meta.ID), shellID)
 		brepRep := alloc()
-		fmt.Fprintf(&b, "#%d=ADVANCED_BREP_SHAPE_REPRESENTATION('%s_STEP',(#%d,#%d),#%d);\n", brepRep, m.Meta.ID, worldAxis, solidID, geomCtx)
+		fmt.Fprintf(&b, "#%d=ADVANCED_BREP_SHAPE_REPRESENTATION('%s_STEP',(#%d,#%d),#%d);\n", brepRep, stepString(m.Meta.ID), worldAxis, solidID, geomCtx)
 		sdr := alloc()
 		fmt.Fprintf(&b, "#%d=SHAPE_DEFINITION_REPRESENTATION(#%d,#%d);\n", sdr, rootShape, brepRep)
 	}
@@ -214,7 +236,7 @@ func ExportSTEPAP242(m *model.AircraftModel, opts STEPPMIOptions) ([]byte, error
 			matSpec = "AL 7075-T651 AMS 4078"
 		}
 		matDes := alloc()
-		fmt.Fprintf(&b, "#%d=MATERIAL_DESIGNATION('%s',(#%d));\n", matDes, matSpec, rootShape)
+		fmt.Fprintf(&b, "#%d=MATERIAL_DESIGNATION('%s',(#%d));\n", matDes, stepString(matSpec), rootShape)
 	}
 
 	b.WriteString("ENDSEC;\nEND-ISO-10303-21;\n")

@@ -1185,8 +1185,10 @@ func (s *Server) handleCompute(w http.ResponseWriter, r *http.Request, sess *Ses
 	computeCtx, computeCancel := context.WithTimeout(r.Context(), computeTimeout)
 	defer computeCancel()
 
-	// Lock-free immutable snapshot read!
+	// Snapshot under rm.mu.RLock so concurrent VCS main-branch sync cannot race on rm.store.
+	rm.mu.RLock()
 	snap := rm.store.Snapshot()
+	rm.mu.RUnlock()
 	jobID := fmt.Sprintf("job_%s_%d", domain, s.jobCounter.Add(1))
 	start := time.Now()
 

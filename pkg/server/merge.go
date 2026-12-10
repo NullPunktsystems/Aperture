@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"math/big"
 	"sort"
 	"strconv"
 	"strings"
@@ -97,14 +99,14 @@ func ApplyResolutions(doc []byte, resolutions map[string]json.RawMessage) ([]byt
 		return nil, fmt.Errorf("apply resolutions: decode doc: %w", err)
 	}
 
-	paths := make([]string, 0, len(resolutions))
-	for p := range resolutions {
-		paths = append(paths, p)
+	type resOp struct {
+		path     string
+		segs     []pathSegment
+		val      any
+		isDelete bool
 	}
-	sort.Strings(paths)
-
-	for _, p := range paths {
-		rawVal := resolutions[p]
+	ops := make([]resOp, 0, len(resolutions))
+	for p, rawVal := range resolutions {
 		segs, err := parseJSONPath(p)
 		if err != nil {
 			return nil, fmt.Errorf("apply resolution %q: %w", p, err)
@@ -117,9 +119,43 @@ func ApplyResolutions(doc []byte, resolutions map[string]json.RawMessage) ([]byt
 				return nil, fmt.Errorf("apply resolution %q: invalid json value: %w", p, err)
 			}
 		}
-		root, err = setPathValue(root, segs, val, isDelete)
+		ops = append(ops, resOp{path: p, segs: segs, val: val, isDelete: isDelete})
+	}
+
+	// Apply non-delete mutations first (sorted deterministically), then apply deletions
+	// in descending depth and descending array-index order so multi-index deletes
+	// (e.g. arr[0] + arr[1]) never shift indices before higher elements are removed.
+	sort.Slice(ops, func(i, j int) bool {
+		a, b := ops[i], ops[j]
+		if a.isDelete != b.isDelete {
+			return !a.isDelete
+		}
+		if !a.isDelete {
+			return a.path < b.path
+		}
+		if len(a.segs) != len(b.segs) {
+			return len(a.segs) > len(b.segs)
+		}
+		for k := 0; k < len(a.segs); k++ {
+			sa, sb := a.segs[k], b.segs[k]
+			if sa.kind != sb.kind {
+				return sa.kind > sb.kind
+			}
+			if sa.kind == segIndex {
+				if sa.index != sb.index {
+					return sa.index > sb.index
+				}
+			} else if sa.key != sb.key {
+				return sa.key > sb.key
+			}
+		}
+		return a.path > b.path
+	})
+
+	for _, op := range ops {
+		root, err = setPathValue(root, op.segs, op.val, op.isDelete)
 		if err != nil {
-			return nil, fmt.Errorf("apply resolution %q: %w", p, err)
+			return nil, fmt.Errorf("apply resolution %q: %w", op.path, err)
 		}
 	}
 
@@ -135,6 +171,13 @@ func decodeCanonicalValue(raw []byte) (any, error) {
 	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return nil, errors.New("trailing data after JSON value")
+		}
 		return nil, err
 	}
 	return v, nil
@@ -314,7 +357,7 @@ func mergeKeyedArrays(
 
 	merged := make([]any, 0, len(orderedIDs))
 	for _, id := range orderedIDs {
-		elemPath := fmt.Sprintf("%s[id=%s]", prefix, id)
+		elemPath := fmt.Sprintf("%s[id=%s]", prefix, escapePathID(id))
 		bv, bOK := bByID[id]
 		ov, oOK := oByID[id]
 		tv, tOK := tByID[id]
@@ -497,7 +540,7 @@ func diffValue(path string, fromVal, toVal any, diffs *[]DiffEntry) {
 					continue
 				}
 				seen[id] = struct{}{}
-				elemPath := fmt.Sprintf("%s[id=%s]", path, id)
+				elemPath := fmt.Sprintf("%s[id=%s]", path, escapePathID(id))
 				fv, fOK := fByID[id]
 				tv, tOK := tByID[id]
 				switch {
@@ -549,6 +592,16 @@ func jsonEqual(a, b any) bool {
 		}
 		if av.String() == bv.String() {
 			return true
+		}
+		if ai, aErr := av.Int64(); aErr == nil {
+			if bi, bErr := bv.Int64(); bErr == nil {
+				return ai == bi
+			}
+		}
+		if ar, aOK := new(big.Rat).SetString(av.String()); aOK {
+			if br, bOK := new(big.Rat).SetString(bv.String()); bOK {
+				return ar.Cmp(br) == 0
+			}
 		}
 		af, aErr := av.Float64()
 		bf, bErr := bv.Float64()
@@ -619,7 +672,15 @@ type pathSegment struct {
 	index int
 }
 
+func escapePathID(id string) string {
+	id = strings.ReplaceAll(id, `\`, `\\`)
+	return strings.ReplaceAll(id, `]`, `\]`)
+}
+
 func parseJSONPath(path string) ([]pathSegment, error) {
+	if path == "" {
+		return []pathSegment{}, nil
+	}
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("empty path")
 	}
@@ -631,11 +692,27 @@ func parseJSONPath(path string) ([]pathSegment, error) {
 			i++
 			continue
 		case '[':
-			closeIdx := strings.IndexByte(path[i:], ']')
-			if closeIdx < 0 {
+			var innerBuf strings.Builder
+			foundClose := false
+			j := i + 1
+			for j < len(path) {
+				if path[j] == '\\' && j+1 < len(path) && (path[j+1] == ']' || path[j+1] == '\\') {
+					innerBuf.WriteByte(path[j+1])
+					j += 2
+					continue
+				}
+				if path[j] == ']' {
+					foundClose = true
+					j++
+					break
+				}
+				innerBuf.WriteByte(path[j])
+				j++
+			}
+			if !foundClose {
 				return nil, fmt.Errorf("unterminated '[' in path %q", path)
 			}
-			inner := path[i+1 : i+closeIdx]
+			inner := innerBuf.String()
 			if strings.HasPrefix(inner, "id=") {
 				id := strings.TrimPrefix(inner, "id=")
 				if id == "" {
@@ -649,7 +726,7 @@ func parseJSONPath(path string) ([]pathSegment, error) {
 				}
 				segs = append(segs, pathSegment{kind: segIndex, index: idx})
 			}
-			i += closeIdx + 1
+			i = j
 		default:
 			start := i
 			for i < len(path) && path[i] != '.' && path[i] != '[' {
@@ -666,6 +743,9 @@ func parseJSONPath(path string) ([]pathSegment, error) {
 
 func setPathValue(node any, segs []pathSegment, val any, isDelete bool) (any, error) {
 	if len(segs) == 0 {
+		if isDelete {
+			return nil, nil
+		}
 		return val, nil
 	}
 	seg := segs[0]

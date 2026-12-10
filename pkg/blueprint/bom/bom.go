@@ -172,6 +172,9 @@ func SizeFastener(j FastenerJointInput) FastenerEntry {
 
 // Generate builds a complete indented multi-level BOM & fastener schedule from an AircraftModel.
 func Generate(m *model.AircraftModel, joints []FastenerJointInput) ProductionBOM {
+	if m == nil {
+		return ProductionBOM{}
+	}
 	prefix := m.Manufacturing.PartNumberPrefix
 	if prefix == "" {
 		prefix = "AS-" + strings.ToUpper(m.Meta.ID)

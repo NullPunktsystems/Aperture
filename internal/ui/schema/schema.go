@@ -9,9 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 )
+
+const maxSchemaOverrideBytes = 4 << 20 // 4 MiB cap on user UI schema override files
 
 //go:embed defaults/*.json
 var defaultFS embed.FS
@@ -201,7 +205,7 @@ func LoadWithOverride(path string) (*UISchema, error) {
 	if resolved == "" {
 		return base, nil
 	}
-	raw, err := os.ReadFile(resolved)
+	raw, err := readBoundedSchemaFile(resolved, maxSchemaOverrideBytes)
 	if err != nil {
 		if path == "" && errors.Is(err, os.ErrNotExist) {
 			return base, nil
@@ -268,6 +272,9 @@ func mergeSchema(base, over *UISchema) {
 
 // Validate checks structural integrity and unique identifiers across all sections.
 func (s *UISchema) Validate() error {
+	if s == nil {
+		return errors.New("schema: nil UISchema")
+	}
 	if len(s.Menus) == 0 {
 		return errors.New("schema: menus must not be empty")
 	}
@@ -301,6 +308,11 @@ func (s *UISchema) Validate() error {
 			}
 			if tbIDs[it.ID] {
 				return fmt.Errorf("schema: duplicate toolbar item id %q", it.ID)
+			}
+			switch it.Kind {
+			case "button", "toggle", "aircraft_picker":
+			default:
+				return fmt.Errorf("schema: invalid toolbar item kind %q for %q", it.Kind, it.ID)
 			}
 			tbIDs[it.ID] = true
 		}
@@ -340,7 +352,24 @@ func (s *UISchema) Validate() error {
 				}
 				keys[r.Key] = true
 				switch r.Editor {
-				case "stepper", "slider", "toggle", "readonly":
+				case "stepper", "slider":
+					if math.IsNaN(r.Min) || math.IsInf(r.Min, 0) ||
+						math.IsNaN(r.Max) || math.IsInf(r.Max, 0) ||
+						math.IsNaN(r.Step) || math.IsInf(r.Step, 0) {
+						return fmt.Errorf("schema: non-finite range/step for %s", r.Key)
+					}
+					if r.Min > r.Max {
+						return fmt.Errorf("schema: min %.4g > max %.4g for %s", r.Min, r.Max, r.Key)
+					}
+					if r.Step <= 0 {
+						return fmt.Errorf("schema: step must be > 0 for %s", r.Key)
+					}
+				case "toggle", "readonly":
+					if math.IsNaN(r.Min) || math.IsInf(r.Min, 0) ||
+						math.IsNaN(r.Max) || math.IsInf(r.Max, 0) ||
+						math.IsNaN(r.Step) || math.IsInf(r.Step, 0) {
+						return fmt.Errorf("schema: non-finite numeric field for %s", r.Key)
+					}
 				default:
 					return fmt.Errorf("schema: invalid editor %q for %s", r.Editor, r.Key)
 				}
@@ -372,4 +401,20 @@ func (s *UISchema) Validate() error {
 		tabIDs[t.ID] = true
 	}
 	return nil
+}
+
+func readBoundedSchemaFile(path string, maxBytes int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("schema override exceeds %d bytes", maxBytes)
+	}
+	return data, nil
 }

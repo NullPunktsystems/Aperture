@@ -25,6 +25,22 @@ func testAircraftModel() *model.AircraftModel {
 						{SpanY: 4.0, Chord: 1.1, SweepRad: 0.698},
 					},
 				},
+				{
+					ID: "HSTAB", Name: "Horizontal Stabilizer", Role: "hstab", Symmetric: true,
+					OriginCAD: math3d.Vec3{X: 11.2, Y: 0.55, Z: 0.0},
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 2.2},
+						{SpanY: 1.8, Chord: 0.8, SweepRad: 0.52},
+					},
+				},
+				{
+					ID: "VSTAB", Name: "Vertical Stabilizer", Role: "vstab", Symmetric: false,
+					OriginCAD: math3d.Vec3{X: 10.8, Y: 0.0, Z: 0.45},
+					Sections: []model.WingSection{
+						{SpanY: 0.0, Chord: 2.8},
+						{SpanY: 2.4, Chord: 0.9, SweepRad: 0.70},
+					},
+				},
 			},
 			Fuselages: []model.FuselageSpec{
 				{
@@ -39,6 +55,9 @@ func testAircraftModel() *model.AircraftModel {
 			Controls: []model.ControlSurfaceSpec{
 				{ID: "FLAPERON", ParentID: "MAIN_WING", Type: "aileron", Slot: model.SlotAileron, EtaIn: 0.25, EtaOut: 0.85, MinDeflRad: -0.35, MaxDeflRad: 0.35},
 			},
+		},
+		Propulsion: []model.PropulsionSpec{
+			{ID: "TURBOFAN", Name: "Afterburning Turbofan", Type: "turbofan", Count: 1, ThrustPointCAD: math3d.Vec3{X: 14.4, Y: 0, Z: 0}, MaxThrustN: 80000},
 		},
 		MassItems: []model.MassItem{
 			{ID: "EMPTY", Name: "OEW", Category: "structure", MassKg: 8500, CGCAD: math3d.Vec3{X: 7.1, Y: 0, Z: 0}},
