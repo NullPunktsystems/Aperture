@@ -1,0 +1,301 @@
+// Package component evaluates parametric aircraft components (multi-section
+// wings/LERX/winglets, lofted fuselages/canopies, nacelles/inlets/nozzles,
+// articulated control surfaces, wingbox spars/ribs, and fuel tank volumes/CG)
+// in AeroSym's canonical CAD frame (+X aft, +Y right, +Z up, SI meters).
+package component
+
+import (
+	"errors"
+	"fmt"
+	"math"
+
+	"github.com/cinderflaer/aerosym/pkg/geom/airfoil"
+	"github.com/cinderflaer/aerosym/pkg/geom/nurbs"
+	"github.com/cinderflaer/aerosym/pkg/math3d"
+	"github.com/cinderflaer/aerosym/pkg/model"
+)
+
+// WingStation3D is an evaluated 3D wing cross-section in CAD coordinates.
+type WingStation3D struct {
+	LE      math3d.Vec3 // Leading-edge point (CAD frame, m)
+	TE      math3d.Vec3 // Trailing-edge point (CAD frame, m)
+	Chord   float64
+	Twist   float64 // rad
+	SpanY   float64 // m
+	Airfoil *airfoil.Section
+	Ring3D  []math3d.Vec3 // Closed airfoil loop (TE-upper -> LE -> TE-lower) in CAD frame
+}
+
+// WingMetrics holds exact analytical planform and reference metrics.
+type WingMetrics struct {
+	PlanformArea float64     // Total projected area S (m^2), doubled if Symmetric
+	Span         float64     // Total span b (m), doubled if Symmetric
+	AspectRatio  float64     // b^2 / S
+	MAC          float64     // Mean aerodynamic chord (m)
+	MACLE        math3d.Vec3 // Leading-edge position of MAC in CAD frame (m)
+	WetArea      float64     // Approximate wetted area (m^2)
+}
+
+// EvaluatedWing is the immutable evaluated geometry of a model.WingSpec.
+type EvaluatedWing struct {
+	Spec        model.WingSpec
+	Stations    []WingStation3D // Right (or single) side stations
+	Metrics     WingMetrics
+	SurfaceR    *nurbs.NURBSSurface
+	SurfaceL    *nurbs.NURBSSurface // Non-nil if Spec.Symmetric
+	BRep        nurbs.BRepSolid
+}
+
+// EvaluateWing evaluates a model.WingSpec into 3D stations, NURBS surfaces, B-Rep solid, and exact metrics.
+func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) {
+	if len(spec.Sections) < 2 {
+		return nil, fmt.Errorf("component: wing %q requires at least 2 sections", spec.ID)
+	}
+	if nAirfoilPts < 17 {
+		nAirfoilPts = 33
+	}
+
+	stations := make([]WingStation3D, len(spec.Sections))
+	curLE := spec.OriginCAD
+
+	for i, sec := range spec.Sections {
+		af, err := airfoil.FromSpec(sec.Airfoil, nAirfoilPts)
+		if err != nil {
+			return nil, fmt.Errorf("component: wing %q section %d airfoil: %w", spec.ID, i, err)
+		}
+		if i > 0 {
+			prev := spec.Sections[i-1]
+			dy := sec.SpanY - prev.SpanY
+			sweepFrac := sec.SweepFrac
+			if sweepFrac == 0 {
+				sweepFrac = 0.25
+			}
+			// Sweep referenced at sweepFrac chord: x_ref(i) = x_ref(i-1) + dy * tan(sweep)
+			dxRef := dy * math.Tan(sec.SweepRad)
+			dxLE := dxRef + sweepFrac*(prev.Chord-sec.Chord)
+			dzLE := dy * math.Tan(sec.Dihedral)
+			curLE = math3d.Vec3{
+				X: curLE.X + dxLE,
+				Y: spec.OriginCAD.Y + sec.SpanY,
+				Z: curLE.Z + dzLE,
+			}
+		} else {
+			curLE = math3d.Vec3{
+				X: spec.OriginCAD.X,
+				Y: spec.OriginCAD.Y + sec.SpanY,
+				Z: spec.OriginCAD.Z,
+			}
+		}
+
+		twist := spec.Incidence + sec.TwistRad
+		// Rotate chord about LE by +twist (nose up => +Z at LE, -Z at TE in CAD frame)
+		st, ct := math.Sincos(twist)
+		ring := make([]math3d.Vec3, len(af.Points))
+		for j, p := range af.Points {
+			xc := p.X * sec.Chord
+			zc := p.Y * sec.Chord
+			// Twist rotation in X-Z plane: nose up means positive x goes downward (-Z)
+			xr := xc*ct + zc*st
+			zr := -xc*st + zc*ct
+			ring[j] = math3d.Vec3{
+				X: curLE.X + xr,
+				Y: curLE.Y,
+				Z: curLE.Z + zr,
+			}
+		}
+		te := math3d.Vec3{
+			X: curLE.X + sec.Chord*ct,
+			Y: curLE.Y,
+			Z: curLE.Z - sec.Chord*st,
+		}
+		stations[i] = WingStation3D{
+			LE:      curLE,
+			TE:      te,
+			Chord:   sec.Chord,
+			Twist:   twist,
+			SpanY:   sec.SpanY,
+			Airfoil: af,
+			Ring3D:  ring,
+		}
+	}
+
+	// Compute exact analytical planform metrics across all trapezoidal segments.
+	var halfArea, macNum, macXNum, macYNum, macZNum, halfWet float64
+	for i := 0; i < len(stations)-1; i++ {
+		s0, s1 := stations[i], stations[i+1]
+		dy := math.Abs(s1.SpanY - s0.SpanY)
+		if dy <= 1e-12 {
+			continue
+		}
+		c0, c1 := s0.Chord, s1.Chord
+		segArea := 0.5 * (c0 + c1) * dy
+		lam := c1 / c0
+		segMAC := (2.0 / 3.0) * c0 * (1.0 + lam + lam*lam) / (1.0 + lam)
+		etaMAC := (1.0 + 2.0*lam) / (3.0 * (1.0 + lam))
+		leMAC := s0.LE.Lerp(s1.LE, etaMAC)
+
+		halfArea += segArea
+		macNum += segArea * segMAC
+		macXNum += segArea * leMAC.X
+		macYNum += segArea * leMAC.Y
+		macZNum += segArea * leMAC.Z
+
+		// Accurate wetted area approximation (Torenbeek / Raymer thickness factor)
+		tcAvg := 0.5 * (s0.Airfoil.ThicknessRatio + s1.Airfoil.ThicknessRatio)
+		halfWet += 2.0 * segArea * (1.0 + 0.25*tcAvg)
+	}
+
+	halfSpan := math.Abs(stations[len(stations)-1].SpanY - stations[0].SpanY)
+	mult := 1.0
+	if spec.Symmetric {
+		mult = 2.0
+	}
+	totalArea := halfArea * mult
+	totalSpan := halfSpan * mult
+	var ar, mac float64
+	var macLE math3d.Vec3
+	if totalArea > 1e-12 {
+		ar = (totalSpan * totalSpan) / totalArea
+	}
+	if halfArea > 1e-12 {
+		mac = macNum / halfArea
+		macLE = math3d.Vec3{X: macXNum / halfArea, Y: macYNum / halfArea, Z: macZNum / halfArea}
+		if spec.Symmetric {
+			macLE.Y = 0 // Symmetry plane for global MAC reference
+		}
+	}
+
+	// Build ruled NURBS surface (right side + optional mirrored left side).
+	ringsR := make([][]math3d.Vec3, len(stations))
+	for i, st := range stations {
+		ringsR[i] = st.Ring3D
+	}
+	surfR, err := nurbs.LoftSections(ringsR, 1, 3)
+	if err != nil {
+		return nil, err
+	}
+
+	faces := []nurbs.BRepFace{{
+		ID:          spec.ID + "_oml_right",
+		ComponentID: spec.ID,
+		Surface:     surfR,
+		OutwardSign: 1,
+		ProfileTol:  0.0005,
+		SurfaceRa:   1.6e-6,
+	}}
+	bbox := surfR.BBox()
+
+	var surfL *nurbs.NURBSSurface
+	if spec.Symmetric {
+		ringsL := make([][]math3d.Vec3, len(stations))
+		for i, st := range stations {
+			mir := make([]math3d.Vec3, len(st.Ring3D))
+			for j, p := range st.Ring3D {
+				mir[j] = math3d.Vec3{X: p.X, Y: -p.Y, Z: p.Z}
+			}
+			ringsL[i] = mir
+		}
+		surfL, err = nurbs.LoftSections(ringsL, 1, 3)
+		if err != nil {
+			return nil, err
+		}
+		faces = append(faces, nurbs.BRepFace{
+			ID:          spec.ID + "_oml_left",
+			ComponentID: spec.ID,
+			Surface:     surfL,
+			OutwardSign: -1,
+			ProfileTol:  0.0005,
+			SurfaceRa:   1.6e-6,
+		})
+		bbox = bbox.Union(surfL.BBox())
+	}
+
+	return &EvaluatedWing{
+		Spec:     spec,
+		Stations: stations,
+		Metrics: WingMetrics{
+			PlanformArea: totalArea,
+			Span:         totalSpan,
+			AspectRatio:  ar,
+			MAC:          mac,
+			MACLE:        macLE,
+			WetArea:      halfWet * mult,
+		},
+		SurfaceR: surfR,
+		SurfaceL: surfL,
+		BRep: nurbs.BRepSolid{
+			PartNumber:   "PN-" + spec.ID,
+			ComponentID:  spec.ID,
+			MaterialSpec: "AMS-4045 (7075-T6)",
+			Faces:        faces,
+			BBox:         bbox,
+		},
+	}, nil
+}
+
+// ArticulateControlPoint rotates point p by deflection deltaRad about hinge line
+// (hingeIn -> hingeOut) using Rodrigues' formula, plus optional Fowler track translation.
+func ArticulateControlPoint(p, hingeIn, hingeOut math3d.Vec3, deltaRad float64, fowlerTrack math3d.Vec3) math3d.Vec3 {
+	axis := hingeOut.Sub(hingeIn).Normalized()
+	if axis.NormSq() == 0 {
+		return p
+	}
+	r := p.Sub(hingeIn)
+	s, c := math.Sincos(deltaRad)
+	// Rodrigues: r' = r*cos(d) + (axis x r)*sin(d) + axis*(axis.r)*(1 - cos(d))
+	rot := r.Scale(c).
+		Add(axis.Cross(r).Scale(s)).
+		Add(axis.Scale(axis.Dot(r) * (1.0 - c)))
+	return hingeIn.Add(rot).Add(fowlerTrack.Scale(deltaRad))
+}
+
+// WingboxSection describes the internal structural wingbox cross-section at span station Y.
+type WingboxSection struct {
+	SpanY       float64
+	Chord       float64
+	FrontSparX  float64
+	RearSparX   float64
+	FrontSparH  float64 // Spar web height (m)
+	RearSparH   float64 // Spar web height (m)
+	BoxWidth    float64 // Distance between spars (m)
+	BoxArea     float64 // Enclosed structural cell area (m^2)
+	CentroidCAD math3d.Vec3
+}
+
+// ExtractWingbox computes structural wingbox sections at the wing's stations.
+func (w *EvaluatedWing) ExtractWingbox(frontSparFrac, rearSparFrac float64) ([]WingboxSection, error) {
+	if frontSparFrac <= 0 || rearSparFrac >= 1 || frontSparFrac >= rearSparFrac {
+		return nil, errors.New("component: invalid spar fractional chord bounds")
+	}
+	out := make([]WingboxSection, len(w.Stations))
+	for i, st := range w.Stations {
+		_, tFront := st.Airfoil.CamberAt(frontSparFrac)
+		_, tRear := st.Airfoil.CamberAt(rearSparFrac)
+		ycMid, _ := st.Airfoil.CamberAt(0.5 * (frontSparFrac + rearSparFrac))
+
+		hFront := tFront * st.Chord
+		hRear := tRear * st.Chord
+		width := (rearSparFrac - frontSparFrac) * st.Chord
+		// Trapezoidal enclosed structural box area
+		area := 0.5 * (hFront + hRear) * width
+		xFront := st.LE.X + frontSparFrac*st.Chord
+		xRear := st.LE.X + rearSparFrac*st.Chord
+
+		out[i] = WingboxSection{
+			SpanY:      st.SpanY,
+			Chord:      st.Chord,
+			FrontSparX: xFront,
+			RearSparX:  xRear,
+			FrontSparH: hFront,
+			RearSparH:  hRear,
+			BoxWidth:   width,
+			BoxArea:    area,
+			CentroidCAD: math3d.Vec3{
+				X: 0.5 * (xFront + xRear),
+				Y: st.LE.Y,
+				Z: st.LE.Z + ycMid*st.Chord,
+			},
+		}
+	}
+	return out, nil
+}
