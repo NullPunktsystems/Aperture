@@ -13,6 +13,7 @@ import (
 	_ "embed"
 	"fmt"
 	"image"
+	"math"
 	"runtime"
 	"sync"
 	"unsafe"
@@ -222,7 +223,7 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 	params.eyePos[0] = C.float(eye.X)
 	params.eyePos[1] = C.float(eye.Y)
 	params.eyePos[2] = C.float(eye.Z)
-	params.eyePos[3] = 1.0
+	params.eyePos[3] = C.float(r.gridCenter[2])
 
 	if opts.SlicePlane != nil {
 		params.sliceEnabled = 1
@@ -235,14 +236,26 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 	for i := 0; i < 4; i++ {
 		params.wireColor[i] = C.float(r.wireColor[i])
 	}
+
+	// Pitch-responsive aesthetic horizon position in normalized screen Y [0..1]
+	horizonY := float32(0.42 - 0.32*math.Sin(opts.Camera.PitchRad))
+	if horizonY < 0.16 {
+		horizonY = 0.16
+	} else if horizonY > 0.78 {
+		horizonY = 0.78
+	}
 	if opts.DarkTheme {
-		// Calm neutral mid-gray studio horizon (#5E6570 -> #3B4049)
-		params.bgTop = [4]C.float{94.0 / 255.0, 101.0 / 255.0, 112.0 / 255.0, 1.0}
-		params.bgBot = [4]C.float{59.0 / 255.0, 64.0 / 255.0, 73.0 / 255.0, 1.0}
+		params.darkTheme = 1
+		// Rich deep charcoal studio backdrop with subtle atmospheric slate horizon glow
+		params.bgTop = [4]C.float{28.0 / 255.0, 33.0 / 255.0, 42.0 / 255.0, C.float(horizonY)}
+		params.bgMid = [4]C.float{54.0 / 255.0, 63.0 / 255.0, 77.0 / 255.0, 1.0}
+		params.bgBot = [4]C.float{20.0 / 255.0, 24.0 / 255.0, 31.0 / 255.0, C.float(aspect)}
 	} else {
-		// Technical daylight studio (#DDE2EA -> #C6CDD8)
-		params.bgTop = [4]C.float{221.0 / 255.0, 226.0 / 255.0, 234.0 / 255.0, 1.0}
-		params.bgBot = [4]C.float{198.0 / 255.0, 205.0 / 255.0, 216.0 / 255.0, 1.0}
+		params.darkTheme = 0
+		// Daylight atmospheric blue sky -> pale horizon haze -> neutral studio tarmac
+		params.bgTop = [4]C.float{72.0 / 255.0, 128.0 / 255.0, 196.0 / 255.0, C.float(horizonY)}
+		params.bgMid = [4]C.float{222.0 / 255.0, 234.0 / 255.0, 246.0 / 255.0, 0.0}
+		params.bgBot = [4]C.float{148.0 / 255.0, 158.0 / 255.0, 170.0 / 255.0, C.float(aspect)}
 	}
 	params.gridCenter[0] = C.float(r.gridCenter[0])
 	params.gridCenter[1] = C.float(r.gridCenter[1])

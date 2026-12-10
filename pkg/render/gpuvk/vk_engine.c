@@ -17,6 +17,7 @@ typedef struct GpuBuffer {
 
 typedef struct BgPushConst {
     float topColor[4];
+    float midColor[4];
     float botColor[4];
 } BgPushConst;
 
@@ -1252,10 +1253,11 @@ int vk_engine_render(VkEngine *eng, const VkFrameParams *p, uint8_t *dstRGBA) {
     vkCmdSetViewport(eng->cmdBuf, 0, 1, &vp);
     vkCmdSetScissor(eng->cmdBuf, 0, 1, &sc);
 
-    // 1. Studio horizon background gradient
+    // 1. Studio horizon / atmospheric sky background
     {
         BgPushConst bgPC;
         memcpy(bgPC.topColor, p->bgTop, sizeof(bgPC.topColor));
+        memcpy(bgPC.midColor, p->bgMid, sizeof(bgPC.midColor));
         memcpy(bgPC.botColor, p->bgBot, sizeof(bgPC.botColor));
         vkCmdBindPipeline(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeBg);
         vkCmdPushConstants(eng->cmdBuf, eng->bgLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(bgPC), &bgPC);
@@ -1270,7 +1272,7 @@ int vk_engine_render(VkEngine *eng, const VkFrameParams *p, uint8_t *dstRGBA) {
     mpc.flags[0] = p->sliceEnabled;
     mpc.flags[1] = p->colormapID;
     mpc.flags[2] = 0;
-    mpc.flags[3] = 0;
+    mpc.flags[3] = p->darkTheme;
 
     VkDeviceSize zeroOff = 0;
 
