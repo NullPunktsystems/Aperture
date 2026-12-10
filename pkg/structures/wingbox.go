@@ -240,20 +240,32 @@ func EvaluateWingbox(rev model.RevisionID, boxes []WingboxStationSpec, loads Spa
 		})
 
 		// Fastener sizing (skin-to-spar Hi-Lok / NAS, 4D pitch, >= 2D edge distance).
+		qTot := qShear + qTors
 		dia := 0.00476 // 3/16" standard Hi-Lok
-		if qShear+qTors > 1.5e5 {
+		specName := "HL18PB-6"
+		rows := 1.0
+		if qTot > 6.0e5 {
+			dia = 0.01270 // 1/2" heavy transport wing-root Ti Hi-Lok (double-row)
+			specName = "HL18PB-16"
+			rows = 2.0
+		} else if qTot > 3.0e5 {
+			dia = 0.009525 // 3/8" Ti Hi-Lok
+			specName = "HL18PB-12"
+			rows = 2.0
+		} else if qTot > 1.5e5 {
 			dia = 0.00635 // 1/4"
+			specName = "HL18PB-8"
 		}
 		pitch := 4.5 * dia
 		edgeDist := 2.2 * dia // Strictly >= 2.0*D per DFM gate
-		loadPerFastener := (qShear + qTors) * pitch
+		loadPerFastener := (qTot * pitch) / rows
 		aFast := 0.25 * math.Pi * dia * dia
 		tauAllowFast := 655e6 // Ti/Alloy steel Hi-Lok shear allowable
 		mosFastShear := (tauAllowFast * aFast / math.Max(loadPerFastener, 1.0)) - 1.0
 		sigBearAllow := 1.6 * mat.SigmaUlt
 		mosFastBear := (sigBearAllow * dia * math.Min(tu, twf) / math.Max(loadPerFastener, 1.0)) - 1.0
 		res.FastenerJoints = append(res.FastenerJoints, FastenerJoint{
-			JointID: "skin_front_spar", Spec: "HL18PB-6", DiameterM: dia, PitchM: pitch,
+			JointID: "skin_front_spar", Spec: specName, DiameterM: dia, PitchM: pitch,
 			EdgeDistanceM: edgeDist, StackupGripM: tu + twf,
 			ShearLoadN: loadPerFastener, BearingLoadN: loadPerFastener,
 			MoSShear: mosFastShear, MoSBearing: mosFastBear,
