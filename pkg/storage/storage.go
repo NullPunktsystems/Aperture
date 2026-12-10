@@ -142,7 +142,7 @@ func LoadProject(dir string) (ProjectManifest, *model.AircraftModel, error) {
 		}
 		return bundle.Manifest, bundle.Aircraft, nil
 	}
-	mBytes, err := os.ReadFile(filepath.Join(dir, "project.json"))
+	mBytes, err := readBoundedFile(filepath.Join(dir, "project.json"), 16<<20)
 	if err != nil {
 		return ProjectManifest{}, nil, err
 	}
@@ -165,6 +165,9 @@ func LoadProject(dir string) (ProjectManifest, *model.AircraftModel, error) {
 	if err != nil {
 		return ProjectManifest{}, nil, err
 	}
+	if manifest.ActiveRev != "" && ac.Revision != "" && manifest.ActiveRev != ac.Revision {
+		return ProjectManifest{}, nil, fmt.Errorf("storage: manifest active_rev %s does not match aircraft revision %s", manifest.ActiveRev, ac.Revision)
+	}
 	return manifest, ac, nil
 }
 
@@ -175,7 +178,7 @@ func LoadAircraftFile(path string) (*model.AircraftModel, error) {
 	} else if locked {
 		return nil, ErrVaultLocked
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := readBoundedFile(path, 64<<20)
 	if err != nil {
 		return nil, err
 	}

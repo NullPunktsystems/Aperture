@@ -17,6 +17,12 @@ func ExportCSV(w io.Writer, cs *ColumnStore) error {
 	if cs == nil || len(cs.Columns) == 0 {
 		return errors.New("storage: empty ColumnStore")
 	}
+	rows := len(cs.Columns[0].Values)
+	for _, c := range cs.Columns[1:] {
+		if len(c.Values) != rows {
+			return fmt.Errorf("storage: column %q has %d rows, want %d", c.Name, len(c.Values), rows)
+		}
+	}
 	cw := csv.NewWriter(w)
 	hdr := make([]string, len(cs.Columns))
 	for i, c := range cs.Columns {
@@ -29,7 +35,6 @@ func ExportCSV(w io.Writer, cs *ColumnStore) error {
 	if err := cw.Write(hdr); err != nil {
 		return err
 	}
-	rows := len(cs.Columns[0].Values)
 	rec := make([]string, len(cs.Columns))
 	for r := 0; r < rows; r++ {
 		for i, c := range cs.Columns {

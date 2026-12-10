@@ -5,9 +5,12 @@ package dfm
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
+	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 // Severity classifies DFM findings as release-blocking or advisory.
@@ -15,8 +18,22 @@ type Severity string
 
 const (
 	SeverityHardBlock Severity = "HARD_BLOCK"
+	SeverityBlock     Severity = SeverityHardBlock
 	SeverityWarning   Severity = "WARNING"
 )
+
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func allFinite(vals ...float64) bool {
+	for _, v := range vals {
+		if !isFinite(v) {
+			return false
+		}
+	}
+	return true
+}
 
 // Finding records a single DFM violation with 2D sheet & 3D CAD anchors.
 type Finding struct {
@@ -79,14 +96,19 @@ func DefaultCleanAuditInput(partNumber, materialSpec string) AuditInput {
 	if materialSpec == "" {
 		materialSpec = "AL 7075-T6"
 	}
+	alloy := standards.LookupAlloy(materialSpec)
+	thicknessMM := 2.0
+	bendR := math.Max(8.5, alloy.MinBendRatio*thicknessMM+0.5)
+	flangeMM := math.Max(20.0, 4.0*thicknessMM+bendR+2.0)
+	h2bMM := math.Max(14.0, 2.0*thicknessMM+bendR+1.5)
 	return AuditInput{
 		PartNumber:           partNumber,
 		MaterialSpec:         materialSpec,
-		ThicknessMM:          2.0,
-		InsideBendRadiusMM:   8.5, // >= 4.0*2.0
-		FlangeLengthMM:       20.0,
+		ThicknessMM:          thicknessMM,
+		InsideBendRadiusMM:   bendR,
+		FlangeLengthMM:       flangeMM,
 		HasBendRelief:        true,
-		HoleToBendDistMM:     14.0,
+		HoleToBendDistMM:     h2bMM,
 		FastenerDiaMM:        4.7625,
 		FastenerEdgeDistMM:   10.5, // >= 2.0D
 		FastenerPitchMM:      24.0, // 5.0D in [4D, 8D]
@@ -115,7 +137,7 @@ func DefaultCleanAuditInput(partNumber, materialSpec string) AuditInput {
 	}
 }
 
-// Report summarizes the outcome of the 24-rule DFM Release Gate.
+// Report summarizes the outcome of the 24-rule DFM Release Gate and physical buildability checks.
 type Report struct {
 	Passed        bool                    `json:"passed"`
 	ReleaseStatus standards.ReleaseStatus `json:"release_status"`
@@ -123,6 +145,29 @@ type Report struct {
 	Warnings      int                     `json:"warnings"`
 	RulesChecked  int                     `json:"rules_checked"`
 	Findings      []Finding               `json:"findings,omitempty"`
+	Buildability  *BuildabilityReport     `json:"buildability,omitempty"`
+}
+
+// Audit runs both the 24-rule manufacturing DFM gate (Validate) and the physical
+// buildability & structural feasibility gate (EvaluateBuildability).
+func Audit(m *model.AircraftModel, hw *hardware.HardwareLayout, in AuditInput, allowPrototypeWaiver bool) Report {
+	rep := Validate(in, allowPrototypeWaiver)
+	bRep := EvaluateBuildability(m, hw)
+	rep.Buildability = &bRep
+	if len(bRep.Findings) > 0 {
+		rep.Findings = append(rep.Findings, bRep.Findings...)
+		rep.HardBlocks += bRep.BlockerCount
+		rep.Warnings += bRep.WarningCount
+	}
+	if rep.HardBlocks > 0 {
+		rep.Passed = false
+		if allowPrototypeWaiver {
+			rep.ReleaseStatus = standards.ReleasePrototypeWaiver
+		} else {
+			rep.ReleaseStatus = standards.ReleasePreliminary
+		}
+	}
+	return rep
 }
 
 // Validate evaluates all 24 DFM rules (DFM-001 through DFM-024) deterministically.
@@ -130,24 +175,43 @@ func Validate(in AuditInput, allowPrototypeWaiver bool) Report {
 	alloy := standards.LookupAlloy(in.MaterialSpec)
 	var findings []Finding
 	add := func(id, cat string, sev Severity, meas, lim float64, unit, msg, hint string) {
+		if !isFinite(meas) {
+			meas = 0
+		}
+		if !isFinite(lim) {
+			lim = 0
+		}
 		findings = append(findings, Finding{
 			RuleID: id, Category: cat, Severity: sev, PartNumber: in.PartNumber,
 			MeasuredValue: meas, LimitValue: lim, Units: unit, Message: msg, RemediationHint: hint,
 		})
 	}
+	addNonFinite := func(id, cat, metric string) {
+		add(id, cat, SeverityHardBlock, 0, 0, "invalid",
+			fmt.Sprintf("Non-finite (NaN/Inf) metric in %s (%s)", id, metric),
+			"Resolve upstream NaN/Inf calculation before release")
+	}
 
 	// DFM-001: Minimum inside bend radius.
-	minR := alloy.MinBendRatio * in.ThicknessMM
-	if in.InsideBendRadiusMM < minR-1e-6 {
-		add("DFM-001", "SHEET_METAL", SeverityHardBlock, in.InsideBendRadiusMM, minR, "mm",
-			fmt.Sprintf("Bend radius %.2fmm < min %.2fmm for %s", in.InsideBendRadiusMM, minR, alloy.Alloy),
-			"Increase inside bend radius or switch to a more formable temper")
+	if !allFinite(in.ThicknessMM, in.InsideBendRadiusMM) {
+		addNonFinite("DFM-001", "SHEET_METAL", "ThicknessMM/InsideBendRadiusMM")
+	} else {
+		minR := alloy.MinBendRatio * in.ThicknessMM
+		if in.InsideBendRadiusMM < minR-1e-6 {
+			add("DFM-001", "SHEET_METAL", SeverityHardBlock, in.InsideBendRadiusMM, minR, "mm",
+				fmt.Sprintf("Bend radius %.2fmm < min %.2fmm for %s", in.InsideBendRadiusMM, minR, alloy.Alloy),
+				"Increase inside bend radius or switch to a more formable temper")
+		}
 	}
 	// DFM-002: Minimum flange length >= 4t + R_in.
-	minFlange := 4.0*in.ThicknessMM + in.InsideBendRadiusMM
-	if in.FlangeLengthMM < minFlange-1e-6 {
-		add("DFM-002", "SHEET_METAL", SeverityHardBlock, in.FlangeLengthMM, minFlange, "mm",
-			"Flange length below press-brake minimum 4t + R_in", "Extend flange length")
+	if !allFinite(in.ThicknessMM, in.InsideBendRadiusMM, in.FlangeLengthMM) {
+		addNonFinite("DFM-002", "SHEET_METAL", "FlangeLengthMM")
+	} else {
+		minFlange := 4.0*in.ThicknessMM + in.InsideBendRadiusMM
+		if in.FlangeLengthMM < minFlange-1e-6 {
+			add("DFM-002", "SHEET_METAL", SeverityHardBlock, in.FlangeLengthMM, minFlange, "mm",
+				"Flange length below press-brake minimum 4t + R_in", "Extend flange length")
+		}
 	}
 	// DFM-003: Bend relief notch.
 	if !in.HasBendRelief {
@@ -155,24 +219,34 @@ func Validate(in AuditInput, allowPrototypeWaiver bool) Report {
 			"Missing bend relief notch at flange intersection", "Add rectangular/obround relief (w>=t, d>=R+t)")
 	}
 	// DFM-004: Hole-to-bend distance >= 2t + R_in.
-	minH2B := 2.0*in.ThicknessMM + in.InsideBendRadiusMM
-	if in.HoleToBendDistMM < minH2B-1e-6 {
-		add("DFM-004", "SHEET_METAL", SeverityHardBlock, in.HoleToBendDistMM, minH2B, "mm",
-			"Hole too close to bend tangent (distortion risk)", "Shift hole away from bend line")
+	if !allFinite(in.ThicknessMM, in.InsideBendRadiusMM, in.HoleToBendDistMM) {
+		addNonFinite("DFM-004", "SHEET_METAL", "HoleToBendDistMM")
+	} else {
+		minH2B := 2.0*in.ThicknessMM + in.InsideBendRadiusMM
+		if in.HoleToBendDistMM < minH2B-1e-6 {
+			add("DFM-004", "SHEET_METAL", SeverityHardBlock, in.HoleToBendDistMM, minH2B, "mm",
+				"Hole too close to bend tangent (distortion risk)", "Shift hole away from bend line")
+		}
 	}
 	// DFM-005: Fastener edge distance (>= 2.0D metal / >= 3.0D composite).
-	edgeMult := 2.0
-	if in.IsCompositeFastener {
-		edgeMult = 3.0
-	}
-	minEdge := edgeMult * in.FastenerDiaMM
-	if in.FastenerEdgeDistMM < minEdge-1e-6 {
-		add("DFM-005", "FASTENERS", SeverityHardBlock, in.FastenerEdgeDistMM, minEdge, "mm",
-			fmt.Sprintf("Fastener edge distance %.2fmm < %.1fD (%.2fmm)", in.FastenerEdgeDistMM, edgeMult, minEdge),
-			"Increase flange width or reduce fastener diameter")
+	if !allFinite(in.FastenerDiaMM, in.FastenerEdgeDistMM) {
+		addNonFinite("DFM-005", "FASTENERS", "FastenerDiaMM/FastenerEdgeDistMM")
+	} else {
+		edgeMult := 2.0
+		if in.IsCompositeFastener {
+			edgeMult = 3.0
+		}
+		minEdge := edgeMult * in.FastenerDiaMM
+		if in.FastenerEdgeDistMM < minEdge-1e-6 {
+			add("DFM-005", "FASTENERS", SeverityHardBlock, in.FastenerEdgeDistMM, minEdge, "mm",
+				fmt.Sprintf("Fastener edge distance %.2fmm < %.1fD (%.2fmm)", in.FastenerEdgeDistMM, edgeMult, minEdge),
+				"Increase flange width or reduce fastener diameter")
+		}
 	}
 	// DFM-006: Fastener pitch in [4.0D, 8.0D].
-	if in.FastenerPitchMM < 4.0*in.FastenerDiaMM-1e-6 || in.FastenerPitchMM > 8.0*in.FastenerDiaMM+1e-6 {
+	if !allFinite(in.FastenerDiaMM, in.FastenerPitchMM) {
+		addNonFinite("DFM-006", "FASTENERS", "FastenerPitchMM")
+	} else if in.FastenerPitchMM < 4.0*in.FastenerDiaMM-1e-6 || in.FastenerPitchMM > 8.0*in.FastenerDiaMM+1e-6 {
 		add("DFM-006", "FASTENERS", SeverityHardBlock, in.FastenerPitchMM, 4.0*in.FastenerDiaMM, "mm",
 			"Fastener pitch outside aerospace [4.0D, 8.0D] envelope", "Adjust fastener spacing")
 	}
@@ -182,24 +256,34 @@ func Validate(in AuditInput, allowPrototypeWaiver bool) Report {
 			"Wrench / bucking-bar tool-access clash detected", "Relocate fastener or switch to CherryMAX blind fastener")
 	}
 	// DFM-008: Countersink depth <= 0.70*t_skin.
-	maxCSK := 0.70 * in.SkinThicknessMM
-	if in.CountersinkDepthMM > maxCSK+1e-6 {
-		add("DFM-008", "FASTENERS", SeverityHardBlock, in.CountersinkDepthMM, maxCSK, "mm",
-			"Countersink knife-edge exceeds 70% of skin gauge", "Thicken skin, dimple, or use reduced-head flush fastener")
+	if !allFinite(in.CountersinkDepthMM, in.SkinThicknessMM) {
+		addNonFinite("DFM-008", "FASTENERS", "CountersinkDepthMM/SkinThicknessMM")
+	} else {
+		maxCSK := 0.70 * in.SkinThicknessMM
+		if in.CountersinkDepthMM > maxCSK+1e-6 {
+			add("DFM-008", "FASTENERS", SeverityHardBlock, in.CountersinkDepthMM, maxCSK, "mm",
+				"Countersink knife-edge exceeds 70% of skin gauge", "Thicken skin, dimple, or use reduced-head flush fastener")
+		}
 	}
 	// DFM-009: CNC pocket corner radius & aspect ratio.
-	if in.PocketCornerRadiusMM < in.MinCutterRadiusMM-1e-6 || in.PocketDepthRatio > 6.0+1e-6 {
+	if !allFinite(in.PocketCornerRadiusMM, in.MinCutterRadiusMM, in.PocketDepthRatio) {
+		addNonFinite("DFM-009", "CNC", "PocketCornerRadiusMM/MinCutterRadiusMM/PocketDepthRatio")
+	} else if in.PocketCornerRadiusMM < in.MinCutterRadiusMM-1e-6 || in.PocketDepthRatio > 6.0+1e-6 {
 		add("DFM-009", "CNC", SeverityHardBlock, in.PocketCornerRadiusMM, in.MinCutterRadiusMM, "mm",
 			"Pocket corner radius < cutter radius or depth/diameter > 6.0", "Increase internal fillet or reduce pocket depth")
 	}
 	// DFM-010: Minimum machined wall thickness (>= 0.8mm Al / 1.0mm Ti/Steel).
-	minWall := 0.80
-	if alloy.DensityKgM3 > 4000 {
-		minWall = 1.00
-	}
-	if in.MinWallThicknessMM < minWall-1e-6 {
-		add("DFM-010", "CNC", SeverityHardBlock, in.MinWallThicknessMM, minWall, "mm",
-			"Machined web/wall below chatter-free minimum thickness", "Increase web gauge")
+	if !isFinite(in.MinWallThicknessMM) {
+		addNonFinite("DFM-010", "CNC", "MinWallThicknessMM")
+	} else {
+		minWall := 0.80
+		if alloy.DensityKgM3 > 4000 {
+			minWall = 1.00
+		}
+		if in.MinWallThicknessMM < minWall-1e-6 {
+			add("DFM-010", "CNC", SeverityHardBlock, in.MinWallThicknessMM, minWall, "mm",
+				"Machined web/wall below chatter-free minimum thickness", "Increase web gauge")
+		}
 	}
 	// DFM-011: Impossible undercut.
 	if in.HasImpossibleUndercut {
@@ -207,57 +291,79 @@ func Validate(in AuditInput, allowPrototypeWaiver bool) Report {
 			"Impossible CNC undercut / 5-axis shank collision", "Split part or remove undercut")
 	}
 	// DFM-012: Composite ply drop-off ratio <= 1:20 (0.05).
-	if in.PlyDropOffRatio > 0.05+1e-6 {
+	if !isFinite(in.PlyDropOffRatio) {
+		addNonFinite("DFM-012", "COMPOSITE", "PlyDropOffRatio")
+	} else if in.PlyDropOffRatio > 0.05+1e-6 {
 		add("DFM-012", "COMPOSITE", SeverityHardBlock, in.PlyDropOffRatio, 0.05, "ratio",
 			"Composite ply drop-off steeper than 1:20 delamination limit", "Stagger ply terminations")
 	}
 	// DFM-013: Minimum ply area & draping shear.
-	if in.MinPlyAreaMM2 < 400.0 || in.DrapingShearDeg > 15.0 {
+	if !allFinite(in.MinPlyAreaMM2, in.DrapingShearDeg) {
+		addNonFinite("DFM-013", "COMPOSITE", "MinPlyAreaMM2/DrapingShearDeg")
+	} else if in.MinPlyAreaMM2 < 400.0 || in.DrapingShearDeg > 15.0 {
 		add("DFM-013", "COMPOSITE", SeverityWarning, in.DrapingShearDeg, 15.0, "deg",
 			"Small ply patch (<400mm2) or draping shear > 15 deg", "Insert ply dart or merge ply boundary")
 	}
 	// DFM-014: Core chamfer angle <= 30 deg.
-	if in.CoreChamferDeg > 30.0+1e-6 {
+	if !isFinite(in.CoreChamferDeg) {
+		addNonFinite("DFM-014", "COMPOSITE", "CoreChamferDeg")
+	} else if in.CoreChamferDeg > 30.0+1e-6 {
 		add("DFM-014", "COMPOSITE", SeverityHardBlock, in.CoreChamferDeg, 30.0, "deg",
 			"Sandwich core chamfer angle > 30 deg (crushing/bridging risk)", "Reduce core ramp angle to 20-30 deg")
 	}
 	// DFM-015: Machinable trailing-edge thickness.
-	minTE := 0.80
-	if in.IsCompositeTE {
-		minTE = 0.50
-	}
-	if in.TrailingEdgeThickMM < minTE-1e-6 {
-		add("DFM-015", "OML", SeverityHardBlock, in.TrailingEdgeThickMM, minTE, "mm",
-			"Trailing-edge thickness below machinable/molded minimum", "Blunt TE to >= 0.50mm (CFRP) or 0.80mm (Al)")
+	if !isFinite(in.TrailingEdgeThickMM) {
+		addNonFinite("DFM-015", "OML", "TrailingEdgeThickMM")
+	} else {
+		minTE := 0.80
+		if in.IsCompositeTE {
+			minTE = 0.50
+		}
+		if in.TrailingEdgeThickMM < minTE-1e-6 {
+			add("DFM-015", "OML", SeverityHardBlock, in.TrailingEdgeThickMM, minTE, "mm",
+				"Trailing-edge thickness below machinable/molded minimum", "Blunt TE to >= 0.50mm (CFRP) or 0.80mm (Al)")
+		}
 	}
 	// DFM-016: B-Rep watertight edge gap <= 1e-5 m.
-	if in.MaxBRepGapM > 1e-5 {
+	if !isFinite(in.MaxBRepGapM) {
+		addNonFinite("DFM-016", "OML", "MaxBRepGapM")
+	} else if in.MaxBRepGapM > 1e-5 {
 		add("DFM-016", "OML", SeverityHardBlock, in.MaxBRepGapM, 1e-5, "m",
 			"B-Rep surface seam gap exceeds 0.01mm watertight tolerance", "Re-stitch trimmed NURBS edges")
 	}
 	// DFM-017: Static 3D solid-solid clash (> 0.05mm).
-	if in.StaticClashMM > 0.05 {
+	if !isFinite(in.StaticClashMM) {
+		addNonFinite("DFM-017", "CLASH", "StaticClashMM")
+	} else if in.StaticClashMM > 0.05 {
 		add("DFM-017", "CLASH", SeverityHardBlock, in.StaticClashMM, 0.05, "mm",
 			"Unresolved static 3D interference/clash between internal parts", "Trim conflicting rib/spar/system geometry")
 	}
 	// DFM-018: Dynamic kinematic swept clash (> 0.05mm).
-	if in.KinematicClashMM > 0.05 {
+	if !isFinite(in.KinematicClashMM) {
+		addNonFinite("DFM-018", "KINEMATICS", "KinematicClashMM")
+	} else if in.KinematicClashMM > 0.05 {
 		add("DFM-018", "KINEMATICS", SeverityHardBlock, in.KinematicClashMM, 0.05, "mm",
 			"Control surface or landing gear clash across deflection + flexure envelope", "Increase cove/wheel-well clearance")
 	}
 	// DFM-019: Structural Margin of Safety >= 0.0.
-	if in.MinStructuralMoS < 0.0 {
+	if !isFinite(in.MinStructuralMoS) {
+		addNonFinite("DFM-019", "STRUCTURES", "MinStructuralMoS")
+	} else if in.MinStructuralMoS < 0.0 {
 		add("DFM-019", "STRUCTURES", SeverityHardBlock, in.MinStructuralMoS, 0.0, "MoS",
 			fmt.Sprintf("Negative structural Margin of Safety (MoS = %.3f < 0)", in.MinStructuralMoS),
 			"Increase spar cap/web/skin gauge in pkg/mass sizing")
 	}
 	// DFM-020: Systems routing bend radius >= 3D & fuel/elec separation >= 50mm.
-	if in.TubeBendRatioRD < 3.0-1e-6 || in.FuelElecSepMM < 50.0-1e-6 {
+	if !allFinite(in.TubeBendRatioRD, in.FuelElecSepMM) {
+		addNonFinite("DFM-020", "SYSTEMS", "TubeBendRatioRD/FuelElecSepMM")
+	} else if in.TubeBendRatioRD < 3.0-1e-6 || in.FuelElecSepMM < 50.0-1e-6 {
 		add("DFM-020", "SYSTEMS", SeverityHardBlock, in.FuelElecSepMM, 50.0, "mm",
 			"Plumbing bend radius < 3D or fuel-to-power separation < 50mm", "Reroute harness/tubing")
 	}
 	// DFM-021: Pitot-static smooth zone >= 150mm.
-	if in.PitotCleanRadiusMM < 150.0 {
+	if !isFinite(in.PitotCleanRadiusMM) {
+		addNonFinite("DFM-021", "SYSTEMS", "PitotCleanRadiusMM")
+	} else if in.PitotCleanRadiusMM < 150.0 {
 		add("DFM-021", "SYSTEMS", SeverityWarning, in.PitotCleanRadiusMM, 150.0, "mm",
 			"Fastener or step within 150mm of static port", "Clear static port flush zone")
 	}
@@ -272,7 +378,9 @@ func Validate(in AuditInput, allowPrototypeWaiver bool) Report {
 			"Overlapping text/dimension bounding boxes detected on sheet", "Re-run collision-free layout pagination")
 	}
 	// DFM-024: Excessive buy-to-fly ratio (> 15.0).
-	if in.MaxBuyToFlyRatio > 15.0 {
+	if !isFinite(in.MaxBuyToFlyRatio) {
+		addNonFinite("DFM-024", "COST", "MaxBuyToFlyRatio")
+	} else if in.MaxBuyToFlyRatio > 15.0 {
 		add("DFM-024", "COST", SeverityWarning, in.MaxBuyToFlyRatio, 15.0, "ratio",
 			"Buy-to-fly ratio exceeds 15:1 hog-out threshold", "Consider near-net forging or built-up assembly")
 	}

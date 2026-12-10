@@ -537,10 +537,13 @@ func (s *Server) handlePushVaultCommit(w http.ResponseWriter, r *http.Request, s
 
 	now := time.Now().UTC()
 	commit := newEncryptedVaultCommit(parentIDs, branch, hdr.BucketSize, req.Ciphertext, now)
-	if err := s.persistVaultCommitLocked(id, commit); err != nil {
-		s.vaultsMu.Unlock()
-		writeAPIError(w, http.StatusInternalServerError, "persist_failed", "failed to persist vault commit")
-		return
+	prevCommit, commitExisted := rec.Commits[commit.CommitID]
+	if !commitExisted {
+		if err := s.persistVaultCommitLocked(id, commit); err != nil {
+			s.vaultsMu.Unlock()
+			writeAPIError(w, http.StatusInternalServerError, "persist_failed", "failed to persist vault commit")
+			return
+		}
 	}
 
 	prevRev := rec.Revision
@@ -561,7 +564,12 @@ func (s *Server) handlePushVaultCommit(w http.ResponseWriter, r *http.Request, s
 		rec.Ciphertext = commit.Ciphertext
 	}
 	if err := s.persistVaultLocked(rec); err != nil {
-		delete(rec.Commits, commit.CommitID)
+		if commitExisted {
+			rec.Commits[commit.CommitID] = prevCommit
+		} else {
+			delete(rec.Commits, commit.CommitID)
+			s.removePersistedVaultCommitLocked(id, commit.CommitID)
+		}
 		if branchExists {
 			rec.Branches[branch] = branchHead
 		} else {
