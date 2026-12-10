@@ -29,11 +29,18 @@ nix develop --command bash -c 'for f in pkg/render/gpuvk/shaders/*.{vert,frag}; 
 
 | Package | Responsibility |
 | :--- | :--- |
-| `cmd/aperture/` | Window bootstrap, CLI flags (`-mode`, `-ref`, `-shading`, `-theme`, `-ui-schema`, `-ipc-socket`, `-server`, `-token`, `-user`, `-allow-human-mcp`) |
-| `internal/ui/app/` | `Controller` state, reactive background solver refresh (`live.go`), live evolution (`evo_compete.go`), undo/redo store |
+| `cmd/aperture/` | Window bootstrap, CLI flags (`-mode`, `-ref`, `-open`, `-start`, `-shading`, `-theme`, `-ui-schema`, `-ipc-socket`, `-server`, `-token`, `-user`, `-allow-human-mcp`), `HardenProcessMemory()`, Lock modal shortcut guard |
+| `internal/ui/app/` | `Controller` state, reactive background solver refresh (`live.go`), Start Screen and vault project lifecycle (`project.go`), async evolution (`evo_compete.go`), undo/redo store |
 | `internal/ui/dock/` | 4-zone collapsible docking layout (left outline, center viewport/tabs, right inspector, bottom console/telemetry) |
-| `internal/ui/panels/` | Viewport (`panels.go`), CAD (`cad.go`), docks (`ide_docks.go`), Aero/Prop/Struct (`aero_struct.go`), Flight/FBW (`flight_fbw.go`), Evo (`evo_studio.go`), Blueprint/MCP/Radar (`blueprint_mcp_radar.go`), PLM (`plm.go`), Human-mode driver (`human_driver.go`) |
+| `internal/ui/panels/` | Start Screen & Lock modal (`start_screen.go`), Viewport (`panels.go`), CAD (`cad.go`), docks (`ide_docks.go`), Aero/Prop/Struct (`aero_struct.go`), Flight/FBW (`flight_fbw.go`), 3-step guided Evo (`evo_studio.go`), Blueprint/MCP/Radar (`blueprint_mcp_radar.go`), PLM (`plm.go`), Human-mode driver (`human_driver.go`) |
 | `internal/ui/theme/`, `components/`, `assets/` | Precision Dark and Technical Daylight CAD themes, dense flat widgets, embedded icon/font assets |
+
+## Start GUI, Vault Modals, and Async Optimize UI
+
+- **Start Screen (`internal/ui/panels/start_screen.go`, `internal/ui/app/project.go`):** `cmd/aperture/main.go` inspects explicit flags via `flag.Visit`. Running bare `aperture` (no explicit `-ref`, `-open`, or `-ipc-socket`) or passing `-start` opens the Start Screen; passing `-ref`, `-open`, or `-ipc-socket` enters the 4-zone IDE directly for backward compatibility.
+- **Lock / Change Password Modal Guard (`cmd/aperture/main.go`):** While `ctrl.IsLockModalOpen()` is true, `cmd/aperture/main.go` suppresses all global workbench shortcuts except `Escape` so typing passphrases never triggers viewport hotkeys (`Delete`, `F`, `X`, `W`, `Ctrl+Z`, `Ctrl+S`). `Controller` exposes thread-safe `atomic.Bool` state via `IsStartScreenOpen`, `IsLockModalOpen`, and `IsProjectEncrypted`.
+- **Non-Blocking Async Optimize (`Evo`) UI (`internal/ui/app/evo_compete.go`, `internal/ui/panels/evo_studio.go`):** `Controller.StartEvo`, `CancelEvo`, and `EvoSnapshot` run optimization off the UI thread with `evo.ObjectivePreset` (`pkg/evo/types.go`) and `SIMPConfig.OnProgress` (`pkg/evo/topology/simp.go`) for live iteration feedback. `EvoStudioPanel` organizes controls into 3 guided steps: (1) What to Optimize, (2) Goal & Compute, (3) Results & Apply.
+- **Explicit `-ipc-socket` Fail-Fast (`cmd/aperture/main.go`):** When `-ipc-socket` is passed explicitly (`opts.sockExplicit`), startup fails fast with an error if the parent directory is not user-owned (`0700`) or socket binding fails, instead of silently disabling IPC.
 
 ## Data-Driven JSON UI Schemas (`internal/ui/schema/`)
 

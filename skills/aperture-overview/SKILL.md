@@ -21,7 +21,7 @@ Aperture (`github.com/cinderflaer/aperture`) is a pure-Go aerospace engineering 
 | `internal/archcheck/` | Static AST package DAG and headless-isolation verifier (`dag_test.go`) |
 | `internal/ui/` | Native desktop IDE: `app`, `assets`, `charts`, `components`, `dock`, `ipc`, `panels`, `schema`, `theme` |
 | `pkg/` | Pure-Go headless engineering kernel, renderers, MCP server, blueprints, evo, storage, and V&V |
-| `assets/icon/` | Application icons (`icon.png`) |
+| `assets/icon/` | Application icons (`icon.png`, `aperture_64.png`, `aperture_256.png`) |
 | `docs/plan/` | Detailed technical architecture plans (`00-MASTER-PLAN.md` through `13-enterprise-feature-roadmap.md`) |
 | `skills/` | Zero-context agent reference skills |
 
@@ -37,7 +37,7 @@ Aperture (`github.com/cinderflaer/aperture`) is a pure-Go aerospace engineering 
 
 ## Nix DevShell and Build/Test Commands
 
-`flake.nix` pins the reproducible devShell (`go` 1.27.4, `pkg-config`, `golangci-lint`, `gopls`, `glslang`, `git`, plus Wayland, X11, Vulkan loader/headers, fontconfig, and freetype on Linux). `go.mod` targets `go 1.26` with `gioui.org v0.10.3`.
+`flake.nix` pins the reproducible devShell (`go` from `nixpkgs/nixos-unstable`, `pkg-config`, `golangci-lint`, `gopls`, `glslang`, `git`, plus Wayland, X11, Vulkan loader/headers, fontconfig, and freetype on Linux). `go.mod` targets `go 1.26` with `gioui.org v0.10.3`.
 
 Run every Go command through `nix develop --command`:
 
@@ -60,20 +60,36 @@ nix develop --command go test -race -count=1 ./...
 
 ## Security Hardening Boundaries
 
-Aperture enforces six hardening boundaries (remediated in commit `7c7a2d3` for CVE-SWARM-2026-001 through CVE-SWARM-2026-006 and hardened further in `01984a3`):
+Aperture enforces nine hardening boundaries covering CVE-SWARM-2026-001 through CVE-SWARM-2026-009:
 
 | Boundary | Enforcement Point | Rule |
 | :--- | :--- | :--- |
 | Zip-Slip and path traversal | `pkg/storage/storage.go`, `pkg/blueprint/tdp/tdp.go` | Reject `..`, absolute paths, and paths escaping target root before extraction or archive write |
 | Auth, RBAC, and OCC | `pkg/server/server.go`, `pkg/server/protocol.go` | PBKDF2-HMAC-SHA256 (100,000 iterations, 32-byte key), 4 roles (`admin`, `lead`, `engineer`, `viewer`), mandatory `base_revision` optimistic concurrency checks |
-| IPC socket and render caps | `internal/ui/ipc/server.go`, `pkg/render/api.go` | Per-UID private socket path (`$XDG_RUNTIME_DIR/aperture/ide-<pid>.sock`), bounded render dimensions (`render.MaxRenderDim`, `render.MaxRenderPixels`) |
+| IPC socket and render caps | `internal/ui/ipc/server.go`, `cmd/aperture/main.go`, `pkg/render/api.go` | Per-UID private socket path (`$XDG_RUNTIME_DIR/aperture/ide-<pid>.sock`), explicit `-ipc-socket` fail-fast on non-user-owned dirs, bounded render dimensions (`render.MaxRenderDim`, `render.MaxRenderPixels`) |
 | Temp-dir symlink containment | `internal/ui/ipc/human.go` (`verifyTempContainedPath`) | Resolve symlinks via `filepath.EvalSymlinks` on existing ancestors and confine all `--human-mode` screenshots inside `os.TempDir()` |
 | Colab CLI flag validation | `pkg/evo/colab/client.go` (`ValidateSessionName`) | Reject leading `-` flags and unsafe characters before invoking `google-colab-cli` |
 | Finite-value physics guards | `pkg/aero/l2/vlm.go`, `pkg/aero/linalg/linalg.go`, `pkg/flight/eom.go`, `pkg/hardware/coupling.go`, `pkg/radar/rcs/solver.go` | Reject `NaN`, `Inf`, and non-positive physical geometry before solver execution |
+| Blind vault ACL (CVE-SWARM-2026-007) | `pkg/server/vault.go`, `pkg/server/vault_vcs.go` | Enforce `OwnerID` + owner-managed `PUT /api/v1/vaults/{id}/collaborators`; return `404` to non-members to avoid vault existence leaks |
+| Vault and VCS DoS quotas (CVE-SWARM-2026-008) | `pkg/server/server.go`, `vault.go`, `vault_vcs.go`, `vcs.go` | Cap per-user vaults (`MaxVaultsPerUser=64`), global vault bytes (`MaxTotalVaultBytes=512 MiB`), per-vault commits (`MaxCommitsPerVault=256`), and per-project commits (`MaxCommitsPerProject=1000`) |
+| Client RAM wipe and process guard (CVE-SWARM-2026-009) | `pkg/storage/memguard_linux.go`, `internal/ui/app/project.go` | Call `HardenProcessMemory()` (`PR_SET_DUMPABLE=0`, `RLIMIT_CORE=0`) at startup; store keys in off-heap `SecretBuf` (`mmap`, `mlock`, `MADV_DONTDUMP`, `MADV_WIPEONFORK`, `PROT_NONE` at rest); wipe active secrets on Lock/Close (`LockVaultAndReturnToStart`, `WipeSecretsOnShutdown`) |
+
+## Enterprise Defense-Workstation Linux Hardening Profile
+
+Keep this host-hardening baseline in `skills/` (do not copy it into `README.md`). For classified or defense-workstation Linux deployments running Aperture:
+
+- Set `kernel.yama.ptrace_scope = 3` to block `ptrace` attachment across all user processes.
+- Boot with Linux `lockdown=confidentiality` and UEFI Secure Boot to restrict `/dev/mem`, kexec, and unsigned kernel modules.
+- Enable encrypted swap (dm-crypt / LUKS with ephemeral keys) or disable swap so RAM pages never land on disk in plaintext.
+- Isolate multi-tenant or high-assurance workloads inside AMD SEV-SNP or Intel TDX confidential VMs when available.
+- Separate rendering and storage via thin-client or VDI server isolation (Waypipe, VNC, or Moonlight) so classified geometry never leaves the controlled workstation or enclave.
 
 ## Deferred Roadmap Notes
 
-- **Two-tier photorealistic rendering (deferred for later):** Combine a real-time Vulkan Studio PBR viewport tier with an optional on-demand Blender 5.1.1 Cycles path-traced render mode for studio stills. Do not start implementing this unless requested.
+Do not start implementing these unless requested:
+
+1. **Two-tier photorealistic rendering:** Combine a real-time Vulkan Studio PBR viewport tier with an optional on-demand Blender 5.1.1 Cycles raytraced render mode for studio stills.
+2. **Curated 250+ Aerospace/Engineering Material Catalog + Custom Importer:** Expand `pkg/materials` with 250+ verified aerospace materials (MIL-HDBK-5J, FAA/NIAR NCAMP/CMH-17, NIST MDR, NASA MAPTIS) plus a custom MatML, CSV, JSON, and `.FCMat` importer.
 
 ## Mandatory Skill Maintenance Rule
 
