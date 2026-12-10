@@ -1,0 +1,298 @@
+package main
+
+import (
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"gioui.org/f32"
+	"gioui.org/gpu/headless"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"gioui.org/widget"
+
+	uiapp "github.com/cinderflaer/aperture/internal/ui/app"
+	"github.com/cinderflaer/aperture/internal/ui/assets"
+	"github.com/cinderflaer/aperture/internal/ui/components"
+	"github.com/cinderflaer/aperture/internal/ui/panels"
+	"github.com/cinderflaer/aperture/internal/ui/schema"
+	"github.com/cinderflaer/aperture/internal/ui/theme"
+	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
+	"github.com/cinderflaer/aperture/pkg/render/camera"
+)
+
+func TestEditorV2ProofScreenshots(t *testing.T) {
+	outDir := "/tmp/aperture-editor-v2"
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll(%s): %v", outDir, err)
+	}
+
+	uiSchema, err := schema.LoadDefault()
+	if err != nil {
+		t.Fatalf("schema.LoadDefault: %v", err)
+	}
+	var appIconOp paint.ImageOp
+	var appIconSize image.Point
+	if img := assets.AppIconImage(); img != nil {
+		appIconOp = paint.NewImageOp(img)
+		appIconSize = img.Bounds().Size()
+	}
+
+	renderShot := func(name string, dark bool, openLoop bool, ref string) {
+		const w, h = 1920, 1080
+		win, err := headless.NewWindow(w, h)
+		if err != nil {
+			t.Skipf("headless GPU window unavailable: %v", err)
+			return
+		}
+		defer win.Release()
+
+		ctrl, err := uiapp.NewController(nil)
+		if err != nil {
+			t.Fatalf("NewController: %v", err)
+		}
+		defer ctrl.CancelBackgroundRefresh()
+		if ref != "" {
+			if err := ctrl.LoadReferenceAircraft(ref); err != nil {
+				t.Fatalf("LoadReferenceAircraft(%s): %v", ref, err)
+			}
+		}
+		ctrl.ShowLeftDock = false
+		ctrl.ShowBottomDock = false
+		ctrl.ShowRightDock = true
+		ctrl.SetLoopEditorOpen(openLoop)
+		if openLoop {
+			ctrl.Camera.Snap(camera.PresetRight)
+			ctrl.Camera.Orbit(-0.32, 0.16)
+		} else {
+			ctrl.Camera.Snap(camera.PresetIso)
+		}
+		if sc := ctrl.Scene(); sc != nil && sc.Primary != nil {
+			ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, float64(w-300)/float64(h-46))
+		}
+
+		th := theme.New()
+		if !dark {
+			th.ToggleTheme()
+		}
+		reg := panels.NewRegistry(ctrl)
+		panels.SetRegistrySchema(reg, uiSchema)
+		if vp, ok := reg["viewport"].(*panels.ViewportPanel); ok {
+			defer vp.Close()
+		}
+
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(w, h)),
+		}
+		var dummyClicks [24]widget.Clickable
+
+		// Render exact Viewport-First IDE shell frame
+		paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
+		var vpSize image.Point
+		layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			// 24dp Unified Top Menu, Workspace Tabs & Dock Bar
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				barH := gtx.Dp(unit.Dp(24))
+				totalW := gtx.Constraints.Max.X
+				paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
+				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barH-1), Max: image.Pt(totalW, barH)}.Op())
+				mgtx := gtx
+				mgtx.Constraints = layout.Exact(image.Pt(totalW, barH))
+
+				var children []layout.FlexChild
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					iconPx := gtx.Dp(unit.Dp(18))
+					return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						if appIconSize.X > 0 && appIconSize.Y > 0 {
+							sx := float32(iconPx) / float32(appIconSize.X)
+							sy := float32(iconPx) / float32(appIconSize.Y)
+							st := op.Affine(f32.Affine2D{}.Scale(f32.Pt(0, 0), f32.Pt(sx, sy))).Push(gtx.Ops)
+							appIconOp.Add(gtx.Ops)
+							paint.PaintOp{}.Add(gtx.Ops)
+							st.Pop()
+						}
+						return layout.Dimensions{Size: image.Pt(iconPx, iconPx)}
+					})
+				}))
+				for i, mDef := range uiSchema.Menus {
+					lbl := mDef.Label
+					clk := &dummyClicks[i%len(dummyClicks)]
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.MenuBarItem(gtx, th, clk, lbl, false, nil)
+					}))
+				}
+				children = append(children,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &dummyClicks[8], ctrl.ActiveAircraftShortName()+" v", false, nil)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
+				)
+				wsTabs := []string{"3D", "Aero", "Prop", "Struct", "Stealth", "Flight", "Optimize", "Blueprints", "PLM"}
+				for i, lbl := range wsTabs {
+					l := lbl
+					active := i == 0
+					clk := &dummyClicks[(9+i)%len(dummyClicks)]
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(1), Right: unit.Dp(1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, th, clk, l, active, nil)
+						})
+					}))
+				}
+				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
+				}))
+				docks := []struct {
+					label  string
+					active bool
+				}{
+					{"Explorer", ctrl.ShowLeftDock},
+					{"Loop 2D", ctrl.ShowLoopEditor},
+					{"DFM/Console", ctrl.ShowBottomDock},
+					{"Inspector", ctrl.ShowRightDock},
+				}
+				for i, db := range docks {
+					b := db
+					clk := &dummyClicks[(18+i)%len(dummyClicks)]
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(1), Right: unit.Dp(1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, th, clk, b.label, b.active, nil)
+						})
+					}))
+				}
+				themeLbl := "Light"
+				if !th.Dark {
+					themeLbl = "Dark"
+				}
+				children = append(children,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, th, &dummyClicks[23], themeLbl, false, nil)
+						})
+					}),
+				)
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(mgtx, children...)
+			}),
+			// Body
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				var cols []layout.FlexChild
+				if ctrl.ShowLoopEditor {
+					wPx := gtx.Dp(unit.Dp(304))
+					cols = append(cols,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							lgtx := gtx
+							lgtx.Constraints.Min.X = wPx
+							lgtx.Constraints.Max.X = wPx
+							return reg["loop_editor"].Layout(lgtx, th)
+						}),
+						vHairline(th),
+					)
+				}
+				cols = append(cols, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					dims := reg["viewport"].Layout(gtx, th)
+					vpSize = dims.Size
+					return dims
+				}))
+				if ctrl.ShowRightDock {
+					wPx := gtx.Dp(unit.Dp(300))
+					cols = append(cols,
+						vHairline(th),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							rgtx := gtx
+							rgtx.Constraints.Min.X = wPx
+							rgtx.Constraints.Max.X = wPx
+							return reg["ide_propgrid"].Layout(rgtx, th)
+						}),
+					)
+				}
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, cols...)
+			}),
+			// 22dp Status Bar
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				barH := gtx.Dp(unit.Dp(22))
+				totalW := gtx.Constraints.Max.X
+				paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
+				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(totalW, 1)}.Op())
+				sgtx := gtx
+				sgtx.Constraints = layout.Exact(image.Pt(totalW, barH))
+				bRep := ctrl.BuildabilitySnapshot()
+				bLabel := "BUILDABLE"
+				bCol := th.Pal.StatusNominal
+				switch bRep.Status {
+				case dfm.StatusUnbuildable:
+					bLabel = "UNBUILDABLE"
+					bCol = th.Pal.StatusCritical
+				case dfm.StatusWarnings:
+					bLabel = "WARNINGS"
+					bCol = th.Pal.StatusCaution
+				}
+				gpuLbl := ctrl.RenderBackendLabel
+				if gpuLbl == "" {
+					gpuLbl = "CPU: swrast (SSAA)"
+				}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(sgtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.StatusCell(gtx, th, ctrl.SelectedComponentLabel(), th.Pal.AccentPrimary)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.StatusCell(gtx, th, bLabel, bCol)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.StatusCell(gtx, th, "Drag: Orbit · R-Drag: Pan · Shift+Drag: Box Select · Scroll: Zoom · Del: Delete", color.NRGBA{})
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.StatusCell(gtx, th, gpuLbl, th.Pal.AccentPrimary)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.StatusCell(gtx, th, "Units: SI", color.NRGBA{})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.StatusCell(gtx, th, "Synced", th.Pal.StatusNominal)
+					}),
+				)
+			}),
+		)
+
+		if !openLoop {
+			areaRatio := float64(vpSize.X*vpSize.Y) / float64(w*h)
+			if areaRatio < 0.80 {
+				t.Fatalf("%s: expected 3D viewport >= 80%% of canvas, got %.1f%% (%dx%d)", name, areaRatio*100, vpSize.X, vpSize.Y)
+			}
+			t.Logf("%s: 3D viewport occupies %.1f%% of 1920x1080 canvas (%dx%d)", name, areaRatio*100, vpSize.X, vpSize.Y)
+		}
+
+		if err := win.Frame(gtx.Ops); err != nil {
+			t.Fatalf("win.Frame(%s): %v", name, err)
+		}
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		if err := win.Screenshot(img); err != nil {
+			t.Fatalf("win.Screenshot(%s): %v", name, err)
+		}
+		outPath := filepath.Join(outDir, name)
+		f, err := os.Create(outPath)
+		if err != nil {
+			t.Fatalf("Create(%s): %v", outPath, err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, img); err != nil {
+			t.Fatalf("png.Encode(%s): %v", outPath, err)
+		}
+	}
+
+	renderShot("01_editor_3d_viewport_first_dark.png", true, false, "5thgen")
+	renderShot("02_editor_cross_section_loop2d_dark.png", true, true, "ref3_f16")
+	renderShot("03_editor_3d_daylight.png", false, false, "5thgen")
+}

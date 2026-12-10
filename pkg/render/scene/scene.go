@@ -317,6 +317,68 @@ func signPow(x, p float64) float64 {
 	return math.Pow(x, p)
 }
 
+// EvaluateFuselageSectionPoint computes the local (Y, Z) coordinates on a fuselage
+// cross-section contour at polar angle theta (radians, 0 = +Y right, pi/2 = +Z top).
+func EvaluateFuselageSectionPoint(s model.FuselageSection, theta float64) (float64, float64) {
+	rx := math.Max(s.Width*0.5, 0.005)
+	rz := math.Max(s.Height*0.5, 0.005)
+	ct, st := math.Cos(theta), math.Sin(theta)
+	exp := s.ExpTop
+	if st < 0 {
+		exp = s.ExpBot
+	}
+	if exp <= 0 {
+		exp = 2.0
+	}
+	if s.Shape == "chine" {
+		exp = math.Max(1.0, exp)
+		y := rx * ct
+		mag := math.Max(0, 1.0-math.Pow(math.Abs(ct), exp))
+		if st < 0 {
+			return y, -rz * mag
+		}
+		return y, rz * mag
+	}
+	inv := 2.0 / exp
+	return rx * signPow(ct, inv), rz * signPow(st, inv)
+}
+
+// BuildFuselageStationLoop builds a closed 3D polyline around the specified fuselage
+// station index with a small outward offset so the glowing magenta (#E879F9) station
+// highlight ring renders crisply over the fuselage skin without z-fighting.
+func BuildFuselageStationLoop(f model.FuselageSpec, stationIdx, nSeg int) []math3d.Vec3 {
+	if len(f.Sections) == 0 {
+		return nil
+	}
+	if stationIdx < 0 {
+		stationIdx = 0
+	} else if stationIdx >= len(f.Sections) {
+		stationIdx = len(f.Sections) - 1
+	}
+	if nSeg < 8 {
+		nSeg = 32
+	}
+	s := f.Sections[stationIdx]
+	const outwardOffsetM = 0.014
+	pts := make([]math3d.Vec3, nSeg)
+	for k := 0; k < nSeg; k++ {
+		th := 2.0 * math.Pi * float64(k) / float64(nSeg)
+		y, z := EvaluateFuselageSectionPoint(s, th)
+		rad := math.Hypot(y, z)
+		if rad > 1e-6 {
+			scale := (rad + outwardOffsetM) / rad
+			y *= scale
+			z *= scale
+		}
+		pts[k] = math3d.Vec3{
+			X: f.OriginCAD.X + s.StationX,
+			Y: f.OriginCAD.Y + y,
+			Z: f.OriginCAD.Z + s.CenterZ + z,
+		}
+	}
+	return pts
+}
+
 func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID *uint32) {
 	if len(f.Sections) < 2 {
 		return

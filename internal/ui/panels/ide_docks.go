@@ -959,8 +959,8 @@ func (p *IDEStructurePanel) layoutHistory(gtx layout.Context, th *theme.Theme) l
 type IDEPropertyGridPanel struct {
 	ctrl      *app.Controller
 	sc        *schema.UISchema
-	activeTab int // 0=Properties, 1=Airfoil, 2=Material, 3=Physics
-	tabClicks [4]widget.Clickable
+	activeTab int // 0=Props, 1=Airfoil, 2=Paint, 3=Moving, 4=Phys
+	tabClicks [5]widget.Clickable
 	list      widget.List
 
 	catExpanded map[string]bool
@@ -974,10 +974,12 @@ type IDEPropertyGridPanel struct {
 	slAfCamber  widget.Float
 
 	// Helper to reuse PropertyInspectorPanel's editWing / setFuselage* methods
-	editHelper *PropertyInspectorPanel
+	editHelper  *PropertyInspectorPanel
+	movingPanel *IDEStructurePanel
+	btnLoop2D   widget.Clickable
 }
 
-// NewIDEPropertyGridPanel creates the Right-Bottom schema-driven property grid panel.
+// NewIDEPropertyGridPanel creates the Right-hand Flyout-style parameter inspector panel.
 func NewIDEPropertyGridPanel(ctrl *app.Controller, sc *schema.UISchema) *IDEPropertyGridPanel {
 	return &IDEPropertyGridPanel{
 		ctrl:        ctrl,
@@ -988,6 +990,7 @@ func NewIDEPropertyGridPanel(ctrl *app.Controller, sc *schema.UISchema) *IDEProp
 		clicks:      make(map[string]*widget.Clickable),
 		sliders:     make(map[string]*widget.Float),
 		editHelper:  &PropertyInspectorPanel{ctrl: ctrl},
+		movingPanel: NewIDEStructurePanel(ctrl),
 	}
 }
 
@@ -1038,22 +1041,35 @@ func (p *IDEPropertyGridPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 	if p.editHelper == nil {
 		p.editHelper = &PropertyInspectorPanel{ctrl: p.ctrl}
 	}
+	if p.movingPanel == nil {
+		p.movingPanel = NewIDEStructurePanel(p.ctrl)
+	}
 	p.list.Axis = layout.Vertical
 	m := p.ctrl.Store.Snapshot()
 
-	hdrTitle := "Properties"
+	hdrTitle := p.ctrl.SelectedComponentLabel()
 	switch p.activeTab {
 	case 1:
 		hdrTitle = "Airfoil Section"
 	case 2:
-		hdrTitle = "Material & Livery"
+		hdrTitle = "Material & Paint"
 	case 3:
+		hdrTitle = "Moving Surfaces"
+	case 4:
 		hdrTitle = "Live Physics"
 	}
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.DockHeader(gtx, th, hdrTitle, nil)
+			var extra layout.Widget
+			if p.activeTab == 0 && len(m.Geometry.Fuselages) > 0 {
+				extra = func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.btnLoop2D, "Loop 2D", p.ctrl.ShowLoopEditor, func() {
+						p.ctrl.ToggleLoopEditor()
+					})
+				}
+			}
+			return components.DockHeader(gtx, th, hdrTitle, extra)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
@@ -1063,13 +1079,15 @@ func (p *IDEPropertyGridPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 			case 2:
 				return p.layoutMaterial(gtx, th)
 			case 3:
+				return p.movingPanel.layoutMoving(gtx, th)
+			case 4:
 				return p.layoutPhysics(gtx, th, m)
 			default:
 				return p.layoutSchemaPropertyGrid(gtx, th, m)
 			}
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.BottomTabStrip(gtx, th, []string{"Properties", "Airfoil", "Material", "Physics"}, p.activeTab, p.tabClicks[:], func(idx int) {
+			return components.BottomTabStrip(gtx, th, []string{"Props", "Airfoil", "Paint", "Moving", "Phys"}, p.activeTab, p.tabClicks[:], func(idx int) {
 				p.activeTab = idx
 				p.ctrl.MarkDirty(app.DirtyLayout)
 			})
@@ -1149,7 +1167,7 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		if r.isCat {
 			ck := r.catK
 			exp := r.exp
-			return components.PropCategoryHeader(gtx, th, p.click("cat_"+ck), r.title, exp, func() {
+			return components.FlyoutCategoryHeader(gtx, th, p.click("cat_"+ck), r.title, exp, func() {
 				p.catExpanded[ck] = !exp
 				p.ctrl.MarkDirty(app.DirtyLayout)
 			})
@@ -1295,7 +1313,7 @@ func (p *IDEPropertyGridPanel) builtUpMassRows(th *theme.Theme) []func(gtx layou
 		func(gtx layout.Context) layout.Dimensions {
 			fl := p.slider("sl_global_fuel_frac")
 			components.SetSliderNorm(fl, c.FuelFraction*100.0, 0, 100)
-			dims, ch := components.PropRowSlider(gtx, th, "Fuel Fraction", fmt.Sprintf("%.0f%%", c.FuelFraction*100.0), true, fl)
+			dims, ch := components.FlyoutSliderRow(gtx, th, "Fuel Fraction", fmt.Sprintf("%.0f%%", c.FuelFraction*100.0), fl)
 			if ch {
 				c.SetHardwareFuelFraction(components.SliderValue(fl, 0, 100) / 100.0)
 			}
@@ -1333,6 +1351,15 @@ func (p *IDEPropertyGridPanel) layoutPropRow(gtx layout.Context, th *theme.Theme
 			}
 		})
 	case "stepper":
+		if def.Max > def.Min && applyNum != nil {
+			fl := p.slider("sl_" + def.Key)
+			components.SetSliderNorm(fl, numVal, def.Min, def.Max)
+			dims, ch := components.FlyoutSliderRow(gtx, th, def.Label, textVal, fl)
+			if ch {
+				applyNum(components.SliderValue(fl, def.Min, def.Max))
+			}
+			return dims
+		}
 		step := def.Step
 		if step <= 0 {
 			step = 0.1
@@ -1353,7 +1380,7 @@ func (p *IDEPropertyGridPanel) layoutPropRow(gtx layout.Context, th *theme.Theme
 	case "slider":
 		fl := p.slider("sl_" + def.Key)
 		components.SetSliderNorm(fl, numVal, def.Min, def.Max)
-		dims, ch := components.PropRowSlider(gtx, th, def.Label, textVal, even, fl)
+		dims, ch := components.FlyoutSliderRow(gtx, th, def.Label, textVal, fl)
 		if ch && applyNum != nil {
 			applyNum(components.SliderValue(fl, def.Min, def.Max))
 		}
