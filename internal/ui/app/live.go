@@ -1,9 +1,12 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
 	"image/color"
+	"image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -23,7 +26,9 @@ import (
 	flightbridge "github.com/cinderflaer/aerosym/pkg/flight/bridge"
 	"github.com/cinderflaer/aerosym/pkg/geom/component"
 	"github.com/cinderflaer/aerosym/pkg/geom/mesh"
+	"github.com/cinderflaer/aerosym/pkg/livery"
 	"github.com/cinderflaer/aerosym/pkg/mass"
+	"github.com/cinderflaer/aerosym/pkg/materials"
 	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
 	"github.com/cinderflaer/aerosym/pkg/prop"
@@ -152,6 +157,7 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	c.ActiveRefID = refID
 	c.AeroMach = defaultMach
 	c.RadarRAMName = defaultRAM
+	c.ActiveLivery = defaultLiveryForRef(refID, m)
 	c.SelectedComp = 0
 	c.Proposals = nil
 	c.mu.Unlock()
@@ -429,7 +435,7 @@ func BuildLiveGeomMesh(m *model.AircraftModel) *scene.MeshBuffer {
 	}
 
 	for _, f := range m.Geometry.Fuselages {
-		ef, err := component.EvaluateFuselage(f, 16)
+		ef, err := component.EvaluateFuselage(f, 32)
 		if err == nil && len(ef.Rings) >= 2 {
 			rings := make([][]math3d.Vec3, len(ef.Rings))
 			for i, r := range ef.Rings {
@@ -443,7 +449,7 @@ func BuildLiveGeomMesh(m *model.AircraftModel) *scene.MeshBuffer {
 	}
 
 	for _, w := range m.Geometry.Wings {
-		ew, err := component.EvaluateWing(w, 20)
+		ew, err := component.EvaluateWing(w, 40)
 		if err == nil && ew != nil {
 			for _, pm := range mesh.BuildFullWingMeshes(ew, compID, surfID) {
 				appendRB(pm.ToRenderBuffers())
@@ -1220,4 +1226,201 @@ func buildLiveRCSOverlay(meshBuf *scene.MeshBuffer, hotspotDBSM []float32) *scen
 		MinVal:   float32(p10),
 		MaxVal:   float32(p99),
 	}
+}
+
+func defaultLiveryForRef(refID string, m *model.AircraftModel) *livery.LiverySpec {
+	var presetID string
+	switch refID {
+	case "5thgen", "ref5_5thgen":
+		presetID = "have_glass_v"
+	case "ref3_f16", "f16":
+		presetID = "compass_ghost"
+	case "ref2_b747", "b747":
+		presetID = "commercial_airline"
+	case "ref1_c172", "c172", "ref4_hale", "hale":
+		presetID = "nasa_flight_test"
+	}
+	if presetID != "" {
+		if liv, ok := livery.PresetByID(presetID); ok {
+			cp := liv.Clone()
+			return &cp
+		}
+	}
+	liv := livery.DefaultForAircraft(m)
+	return &liv
+}
+
+// ApplyLiveryPreset switches the active aircraft's exterior PBR material & decal preset live.
+func (c *Controller) ApplyLiveryPreset(presetID string) {
+	liv, ok := livery.PresetByID(presetID)
+	if !ok {
+		return
+	}
+	cp := liv.Clone()
+	c.mu.Lock()
+	c.ActiveLivery = &cp
+	c.mu.Unlock()
+	c.RebuildScene()
+	c.MarkDirty(DirtySceneGeom | DirtyLayout)
+}
+
+// CycleComponentMaterial cycles a component role ("fuselage", "main_wing", "vstab", "hstab")
+// through all 12 aerospace materials in pkg/materials.Catalog().
+func (c *Controller) CycleComponentMaterial(role string) {
+	cat := materials.Catalog()
+	if len(cat) == 0 {
+		return
+	}
+	c.mu.Lock()
+	if c.ActiveLivery == nil {
+		liv := livery.DefaultForAircraft(c.Store.Snapshot())
+		c.ActiveLivery = &liv
+	}
+	if c.ActiveLivery.ComponentMaterials == nil {
+		c.ActiveLivery.ComponentMaterials = make(map[string]string)
+	}
+	curID := c.ActiveLivery.ComponentMaterials[role]
+	nextIdx := 0
+	for i, mat := range cat {
+		if mat.ID == curID {
+			nextIdx = (i + 1) % len(cat)
+			break
+		}
+	}
+	nextID := cat[nextIdx].ID
+	c.ActiveLivery.ComponentMaterials[role] = nextID
+	if role == "vstab" {
+		c.ActiveLivery.ComponentMaterials["hstab"] = nextID
+		c.ActiveLivery.ComponentMaterials["vtail"] = nextID
+	}
+	c.mu.Unlock()
+	c.RebuildScene()
+	c.MarkDirty(DirtySceneGeom | DirtyLayout)
+}
+
+// AddLiveryDecal projects a procedural marking or custom AeroSym PNG logo onto the active aircraft.
+func (c *Controller) AddLiveryDecal(kind string) {
+	m := c.Store.Snapshot()
+	bbox := math3d.EmptyBBox3()
+	if sc := c.Scene(); sc != nil && sc.Primary != nil {
+		bbox = sc.Primary.BBox
+	}
+	lenX := math.Max(bbox.Max.X-bbox.Min.X, 10.0)
+	midX := bbox.Min.X + 0.48*lenX
+	aftX := bbox.Min.X + 0.80*lenX
+	halfSpan := math.Max(m.Ref.BRef*0.5, 4.0)
+
+	var d livery.DecalSpec
+	switch kind {
+	case livery.DecalStarAndBarsLowVis:
+		d = livery.DecalSpec{
+			ID:        "decal-star-lowvis",
+			Kind:      livery.DecalStarAndBarsLowVis,
+			Surface:   livery.SurfaceWingUpper,
+			AnchorCAD: math3d.Vec3{X: midX + 0.6, Y: halfSpan * 0.55, Z: 0.2},
+			SizeM:     [2]float64{1.2, 0.7},
+			MirrorLR:  true,
+			Tint:      color.RGBA{R: 185, G: 192, B: 200, A: 255},
+			Opacity:   0.88,
+		}
+	case livery.DecalRoundelTactical:
+		d = livery.DecalSpec{
+			ID:        "decal-roundel",
+			Kind:      livery.DecalRoundelTactical,
+			Surface:   livery.SurfaceWingUpper,
+			AnchorCAD: math3d.Vec3{X: midX + 0.6, Y: halfSpan * 0.55, Z: 0.2},
+			SizeM:     [2]float64{1.1, 1.1},
+			MirrorLR:  true,
+			Tint:      color.RGBA{R: 70, G: 130, B: 220, A: 255},
+			Opacity:   0.92,
+		}
+	case livery.DecalTailChevron:
+		d = livery.DecalSpec{
+			ID:        "decal-tail-chevron",
+			Kind:      livery.DecalTailChevron,
+			Surface:   livery.SurfaceTailFin,
+			AnchorCAD: math3d.Vec3{X: aftX, Y: 0.0, Z: bbox.Max.Z * 0.55},
+			SizeM:     [2]float64{1.4, 0.9},
+			MirrorLR:  true,
+			Tint:      color.RGBA{R: 245, G: 158, B: 11, A: 255},
+			Opacity:   0.95,
+		}
+	case livery.DecalDangerIntake:
+		d = livery.DecalSpec{
+			ID:        "decal-danger-intake",
+			Kind:      livery.DecalDangerIntake,
+			Surface:   livery.SurfaceFuselageSide,
+			AnchorCAD: math3d.Vec3{X: bbox.Min.X + 0.30*lenX, Y: 0.7, Z: 0.0},
+			SizeM:     [2]float64{0.9, 0.45},
+			MirrorLR:  true,
+			Tint:      color.RGBA{R: 239, G: 68, B: 68, A: 255},
+			Opacity:   0.95,
+		}
+	case livery.DecalCustomPNGLogo:
+		d = livery.DecalSpec{
+			ID:        "decal-aerosym-logo",
+			Kind:      livery.DecalCustomPNGLogo,
+			Surface:   livery.SurfaceFuselageSide,
+			AnchorCAD: math3d.Vec3{X: bbox.Min.X + 0.24*lenX, Y: 0.7, Z: 0.1},
+			SizeM:     [2]float64{1.3, 0.8},
+			MirrorLR:  true,
+			Tint:      color.RGBA{R: 255, G: 255, B: 255, A: 255},
+			Opacity:   0.96,
+			CustomPNG: generateAeroSymLogoPNG(),
+		}
+	default:
+		return
+	}
+
+	c.mu.Lock()
+	if c.ActiveLivery == nil {
+		liv := livery.DefaultForAircraft(m)
+		c.ActiveLivery = &liv
+	}
+	c.ActiveLivery.Decals = append(c.ActiveLivery.Decals, d)
+	c.mu.Unlock()
+	c.RebuildScene()
+	c.MarkDirty(DirtySceneGeom | DirtyLayout)
+}
+
+// ClearLiveryDecals removes all exterior markings/logos from the active livery.
+func (c *Controller) ClearLiveryDecals() {
+	c.mu.Lock()
+	if c.ActiveLivery != nil {
+		c.ActiveLivery.Decals = nil
+	}
+	c.mu.Unlock()
+	c.RebuildScene()
+	c.MarkDirty(DirtySceneGeom | DirtyLayout)
+}
+
+// generateAeroSymLogoPNG creates a crisp 128x64 transparent-background aerospace delta-wing emblem PNG.
+func generateAeroSymLogoPNG() []byte {
+	const w, h = 128, 64
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	blue := color.RGBA{R: 47, G: 129, B: 247, A: 255}
+	amber := color.RGBA{R: 245, G: 158, B: 11, A: 255}
+	white := color.RGBA{R: 238, G: 244, B: 250, A: 255}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			nx := float64(x)/float64(w)*2.0 - 1.0
+			ny := float64(y)/float64(h)*2.0 - 1.0
+			// Sleek swept aerospace delta chevron + Mach ring
+			if nx > -0.85 && nx < 0.85 {
+				wingH := (0.85 - nx) * 0.45
+				if math.Abs(ny) < wingH && math.Abs(ny) > wingH-0.18 {
+					img.SetRGBA(x, y, blue)
+				} else if math.Abs(ny) < wingH-0.22 && nx > -0.25 {
+					img.SetRGBA(x, y, white)
+				}
+			}
+			// Accent Mach stripe
+			if math.Abs(ny) < 0.08 && nx > -0.75 && nx < 0.90 {
+				img.SetRGBA(x, y, amber)
+			}
+		}
+	}
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	return buf.Bytes()
 }

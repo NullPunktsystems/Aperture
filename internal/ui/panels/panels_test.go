@@ -13,6 +13,7 @@ import (
 	"github.com/cinderflaer/aerosym/internal/ui/panels"
 	"github.com/cinderflaer/aerosym/internal/ui/theme"
 	"github.com/cinderflaer/aerosym/pkg/evo"
+	"github.com/cinderflaer/aerosym/pkg/livery"
 	"github.com/cinderflaer/aerosym/pkg/radar/ram"
 )
 
@@ -101,6 +102,24 @@ func TestAllPanelsLayoutAndViewportCachePerformance(t *testing.T) {
 	// Verify Auto-Repair DFM flips to RELEASE READY
 	if err := ctrl.AutoRepairDFM(); err != nil {
 		t.Fatalf("AutoRepairDFM failed: %v", err)
+	}
+	// Verify smooth PBR Materials, Livery Presets & Custom PNG Logo Decals
+	if ctrl.ActiveLivery == nil || ctrl.Scene().Livery == nil || len(ctrl.Scene().CompNames) == 0 {
+		t.Fatalf("expected ActiveLivery and Scene.Livery + CompNames populated")
+	}
+	ctrl.ApplyLiveryPreset("have_glass_v")
+	ctrl.CycleComponentMaterial("fuselage")
+	ctrl.AddLiveryDecal(livery.DecalStarAndBarsLowVis)
+	ctrl.AddLiveryDecal(livery.DecalCustomPNGLogo)
+	if len(ctrl.ActiveLivery.Decals) < 2 {
+		t.Fatalf("expected added decals in ActiveLivery, got %d", len(ctrl.ActiveLivery.Decals))
+	}
+	ctrl.ClearLiveryDecals()
+	if len(ctrl.ActiveLivery.Decals) != 0 {
+		t.Fatalf("expected ClearLiveryDecals to clear decals")
+	}
+	if ctrl.LiveEvo.PretrainedBadge == "" {
+		t.Fatalf("expected non-empty PretrainedBadge in LiveEvo")
 	}
 
 	th := theme.New()

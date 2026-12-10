@@ -15,6 +15,8 @@ import (
 	"github.com/cinderflaer/aerosym/internal/ui/app"
 	"github.com/cinderflaer/aerosym/internal/ui/dock"
 	"github.com/cinderflaer/aerosym/internal/ui/theme"
+	"github.com/cinderflaer/aerosym/pkg/livery"
+	"github.com/cinderflaer/aerosym/pkg/materials"
 	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
 )
@@ -262,12 +264,23 @@ func (p *ComponentTreePanel) deleteSelected() {
 }
 
 // PropertyInspectorPanel displays live unit-formatted geometry, mass/CG/MAC, Undo/Redo,
-// and interactive precision engineering steppers for the selected CAD component.
+// interactive precision engineering steppers, AND the Materials & Livery Designer tab.
 type PropertyInspectorPanel struct {
-	ctrl    *app.Controller
-	btnUndo widget.Clickable
-	btnRedo widget.Clickable
-	list    widget.List
+	ctrl     *app.Controller
+	tab      int // 0=Inspector, 1=Materials & Livery
+	btnTab0  widget.Clickable
+	btnTab1  widget.Clickable
+	btnUndo  widget.Clickable
+	btnRedo  widget.Clickable
+	list     widget.List
+
+	// Livery & Material Designer controls
+	presetClicks [6]widget.Clickable
+	matFusBtn    widget.Clickable
+	matWingBtn   widget.Clickable
+	matTailBtn   widget.Clickable
+	decalClicks  [5]widget.Clickable
+	btnClrDecals widget.Clickable
 
 	// Wing steppers
 	wSpanDec, wSpanInc   widget.Clickable
@@ -316,6 +329,27 @@ func (p *PropertyInspectorPanel) Layout(gtx layout.Context, th *theme.Theme) lay
 
 	rows := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					toggleBtn(gtx, th, &p.btnTab0, "Inspector", p.tab == 0, func() { p.tab = 0; p.ctrl.MarkDirty(app.DirtyLayout) }),
+					toggleBtn(gtx, th, &p.btnTab1, "Materials & Livery", p.tab == 1, func() { p.tab = 1; p.ctrl.MarkDirty(app.DirtyLayout) }),
+				)
+			})
+		}),
+	}
+
+	if p.tab == 1 {
+		rows = append(rows, p.liveryRows(gtx, th)...)
+		p.list.Axis = layout.Vertical
+		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows[i])
+			})
+		})
+	}
+
+	rows = append(rows,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 				toolBtn(gtx, th, &p.btnUndo, "Undo", func() { _ = p.ctrl.Undo() }),
 				toolBtn(gtx, th, &p.btnRedo, "Redo", func() { _ = p.ctrl.Redo() }),
@@ -334,7 +368,7 @@ func (p *PropertyInspectorPanel) Layout(gtx layout.Context, th *theme.Theme) lay
 			func() { p.editLimitNz(-0.5) },
 			func() { p.editLimitNz(0.5) },
 		),
-	}
+	)
 
 	// Determine selected component (default to first wing if nothing selected)
 	sel := int(p.ctrl.SelectedComp)
@@ -616,4 +650,122 @@ func cloneFuselageSpec(f model.FuselageSpec) model.FuselageSpec {
 	cp := f
 	cp.Sections = append([]model.FuselageSection(nil), f.Sections...)
 	return cp
+}
+
+func (p *PropertyInspectorPanel) liveryRows(gtx layout.Context, th *theme.Theme) []layout.FlexChild {
+	liv := p.ctrl.ActiveLivery
+	activeID := ""
+	activeName := "Default"
+	decalCount := 0
+	fusMat, wingMat, tailMat := "default", "default", "default"
+	if liv != nil {
+		activeID = liv.ID
+		activeName = liv.Name
+		decalCount = len(liv.Decals)
+		if id := liv.ComponentMaterials["fuselage"]; id != "" {
+			if mat, ok := materials.Lookup(id); ok {
+				fusMat = mat.Name
+			} else {
+				fusMat = id
+			}
+		}
+		if id := liv.ComponentMaterials["main_wing"]; id != "" {
+			if mat, ok := materials.Lookup(id); ok {
+				wingMat = mat.Name
+			} else {
+				wingMat = id
+			}
+		}
+		if id := liv.ComponentMaterials["vstab"]; id != "" {
+			if mat, ok := materials.Lookup(id); ok {
+				tailMat = mat.Name
+			} else {
+				tailMat = id
+			}
+		}
+	}
+
+	presets := [6]struct{ id, lbl string }{
+		{"have_glass_v", "Have Glass V"},
+		{"compass_ghost", "Compass Ghost"},
+		{"raptor_metallic", "Raptor LO"},
+		{"nasa_flight_test", "Flight-Test"},
+		{"factory_primer", "Primer"},
+		{"commercial_airline", "Airline"},
+	}
+
+	return []layout.FlexChild{
+		sectionHeader(gtx, th, "LIVERY PRESETS ("+activeName+")"),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					toggleBtn(gtx, th, &p.presetClicks[0], presets[0].lbl, activeID == presets[0].id, func() { p.ctrl.ApplyLiveryPreset(presets[0].id) }),
+					toggleBtn(gtx, th, &p.presetClicks[1], presets[1].lbl, activeID == presets[1].id, func() { p.ctrl.ApplyLiveryPreset(presets[1].id) }),
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					toggleBtn(gtx, th, &p.presetClicks[2], presets[2].lbl, activeID == presets[2].id, func() { p.ctrl.ApplyLiveryPreset(presets[2].id) }),
+					toggleBtn(gtx, th, &p.presetClicks[3], presets[3].lbl, activeID == presets[3].id, func() { p.ctrl.ApplyLiveryPreset(presets[3].id) }),
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					toggleBtn(gtx, th, &p.presetClicks[4], presets[4].lbl, activeID == presets[4].id, func() { p.ctrl.ApplyLiveryPreset(presets[4].id) }),
+					toggleBtn(gtx, th, &p.presetClicks[5], presets[5].lbl, activeID == presets[5].id, func() { p.ctrl.ApplyLiveryPreset(presets[5].id) }),
+				)
+			})
+		}),
+		sectionHeader(gtx, th, "COMPONENT PBR MATERIALS (12 AMS SPECS)"),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					toolBtn(gtx, th, &p.matFusBtn, "Fuselage: "+fusMat, func() { p.ctrl.CycleComponentMaterial("fuselage") }),
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					toolBtn(gtx, th, &p.matWingBtn, "Wing: "+wingMat, func() { p.ctrl.CycleComponentMaterial("main_wing") }),
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					toolBtn(gtx, th, &p.matTailBtn, "Tail: "+tailMat, func() { p.ctrl.CycleComponentMaterial("vstab") }),
+				)
+			})
+		}),
+		sectionHeader(gtx, th, fmt.Sprintf("MARKINGS & LOGOS (%d ACTIVE)", decalCount)),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					toolBtn(gtx, th, &p.decalClicks[0], "+ Low-Vis Star", func() { p.ctrl.AddLiveryDecal(livery.DecalStarAndBarsLowVis) }),
+					toolBtn(gtx, th, &p.decalClicks[1], "+ Roundel", func() { p.ctrl.AddLiveryDecal(livery.DecalRoundelTactical) }),
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					toolBtn(gtx, th, &p.decalClicks[2], "+ Tail Chevron", func() { p.ctrl.AddLiveryDecal(livery.DecalTailChevron) }),
+					toolBtn(gtx, th, &p.decalClicks[3], "+ Intake Danger", func() { p.ctrl.AddLiveryDecal(livery.DecalDangerIntake) }),
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					accentBtn(gtx, th, &p.decalClicks[4], "+ AeroSym Custom Logo", th.Pal.AccentPrimary, func() { p.ctrl.AddLiveryDecal(livery.DecalCustomPNGLogo) }),
+					accentBtn(gtx, th, &p.btnClrDecals, "Clear Decals", th.Pal.StatusCritical, func() { p.ctrl.ClearLiveryDecals() }),
+				)
+			})
+		}),
+	}
 }

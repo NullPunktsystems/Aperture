@@ -81,11 +81,12 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 
 	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			// Hardware probe badge
+			// Hardware probe & pretrained L4 ResNet-MLP surrogate badge
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return textLinesPanel(gtx, th, []string{
 					"Local GPU Probe: " + gpuDesc,
 					"Cloud Offload:   " + st.ColabStatus,
+					st.PretrainedBadge,
 				})
 			}),
 			sectionHeader(gtx, th, "PART TARGET"),

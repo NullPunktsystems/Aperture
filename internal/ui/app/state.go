@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cinderflaer/aerosym/pkg/livery"
 	"github.com/cinderflaer/aerosym/pkg/mass"
 	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
@@ -20,6 +21,7 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/render/camera"
 	"github.com/cinderflaer/aerosym/pkg/render/scene"
 	"github.com/cinderflaer/aerosym/pkg/render/swrast"
+	"github.com/cinderflaer/aerosym/pkg/server"
 	"github.com/cinderflaer/aerosym/pkg/structures"
 	structbridge "github.com/cinderflaer/aerosym/pkg/structures/bridge"
 )
@@ -225,6 +227,11 @@ type Controller struct {
 	ShowMachCone   bool
 	IPCSocketPath  string
 
+	// Minecraft-style decoupled client-server session (integrated localhost or remote enterprise)
+	ServerClient *server.Client
+	ServerLabel  string
+	OnlineUsers  int
+
 	dirty        atomic.Uint32
 	sceneVersion atomic.Uint64
 	lastMetrics  atomic.Pointer[FrameMetrics]
@@ -247,6 +254,7 @@ type Controller struct {
 	LiveFlight     LiveFlightState
 	LiveBlueprint  LiveBlueprintState
 	LiveRadar      *radarbridge.FighterEvalReport
+	ActiveLivery   *livery.LiverySpec
 	LiveEvo        LiveEvoState
 	LiveCompete    LiveCompeteState
 	LatestTelem    TelemetryFrame
@@ -289,6 +297,9 @@ func NewController(onInvalidate func()) (*Controller, error) {
 		Colormap:     "coolwarm",
 		SliceX:       6.0,
 		ShowMachCone: false,
+		ServerLabel:  "Local Integrated",
+		OnlineUsers:  1,
+		ActiveLivery: defaultLiveryForRef("ref3_f16", initial),
 		onInvalidate: onInvalidate,
 	}
 	c.InitEvoDefaults()
@@ -398,6 +409,11 @@ func (c *Controller) RebuildScene() {
 	radarRep := c.LiveRadar
 	showRCS := c.ShowRCSOverlay
 	showCone := c.ShowMachCone
+	var liv *livery.LiverySpec
+	if c.ActiveLivery != nil {
+		cp := c.ActiveLivery.Clone()
+		liv = &cp
+	}
 	c.mu.RUnlock()
 
 	var overlay *scene.AeroOverlay
@@ -429,6 +445,8 @@ func (c *Controller) RebuildScene() {
 		Aero:         overlay,
 		MachCones:    cones,
 		Markers:      buildLiveMarkers(cur, massSt, aeroSt),
+		Livery:       liv,
+		CompNames:    scene.BuildComponentNames(cur),
 		SelectedComp: sel,
 	}
 	c.sceneSnap.Store(sc)

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"image"
@@ -27,13 +28,17 @@ import (
 	"github.com/cinderflaer/aerosym/internal/ui/panels"
 	"github.com/cinderflaer/aerosym/internal/ui/theme"
 	"github.com/cinderflaer/aerosym/pkg/render/swrast"
+	"github.com/cinderflaer/aerosym/pkg/server"
 )
 
 type launchOpts struct {
-	sockPath string
-	mode     string
-	ref      string
-	shading  string
+	sockPath  string
+	mode      string
+	ref       string
+	shading   string
+	serverURL string
+	token     string
+	user      string
 }
 
 func main() {
@@ -42,6 +47,9 @@ func main() {
 	flag.StringVar(&opts.mode, "mode", "cad", "Initial engineering mode: cad|aero|struct|flight|blueprint|mcp|radar|evo")
 	flag.StringVar(&opts.ref, "ref", "f16", "Initial reference aircraft: c172|b747|f16|hale|5thgen")
 	flag.StringVar(&opts.shading, "shading", "matte", "Initial 3D shading: matte|wire|cp|rcs")
+	flag.StringVar(&opts.serverURL, "server", "", "Remote enterprise aerosym-server URL (empty = Minecraft-style local integrated server)")
+	flag.StringVar(&opts.token, "token", "", "Bearer session token for remote aerosym-server")
+	flag.StringVar(&opts.user, "user", "", "Username (or user:pass) for remote aerosym-server login")
 	flag.Parse()
 
 	go func() {
@@ -83,6 +91,46 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	ctrl, err := uiapp.NewController(w.Invalidate)
 	if err != nil {
 		return err
+	}
+
+	// Minecraft-style decoupled client-server bootstrap:
+	// Singleplayer automatically boots an ephemeral 127.0.0.1:0 integrated server;
+	// Enterprise mode connects directly to --server <url>.
+	srvCtx, srvCancel := context.WithCancel(context.Background())
+	defer srvCancel()
+	if strings.TrimSpace(opts.serverURL) == "" {
+		intSrv, err := server.StartIntegrated(srvCtx)
+		if err != nil {
+			log.Printf("warning: integrated server failed: %v", err)
+		} else {
+			defer intSrv.Close()
+			ctrl.ServerClient = intSrv.NewIntegratedClient()
+			ctrl.ServerLabel = "Local Integrated"
+			ctrl.OnlineUsers = 1
+		}
+	} else {
+		client := server.NewClient(strings.TrimSpace(opts.serverURL))
+		if opts.token != "" {
+			client.SetToken(opts.token)
+		} else if opts.user != "" {
+			parts := strings.SplitN(opts.user, ":", 2)
+			pass := ""
+			if len(parts) == 2 {
+				pass = parts[1]
+			}
+			if _, err := client.Login(srvCtx, parts[0], pass); err != nil {
+				log.Printf("warning: remote server login failed: %v", err)
+			}
+		}
+		ctrl.ServerClient = client
+		ctrl.ServerLabel = strings.TrimSpace(opts.serverURL)
+		ctrl.OnlineUsers = 1
+		if projs, err := client.ListProjects(srvCtx); err == nil && len(projs) > 0 {
+			if pres, err := client.GetPresence(srvCtx, projs[0].ID); err == nil && len(pres) > 0 {
+				ctrl.OnlineUsers = len(pres)
+			}
+		}
+		defer client.Close()
 	}
 	if opts.ref != "" && strings.ToLower(opts.ref) != "f16" && strings.ToLower(opts.ref) != "ref3_f16" {
 		if err := ctrl.LoadReferenceAircraft(strings.ToLower(opts.ref)); err != nil {
@@ -316,8 +364,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 					barH := gtx.Dp(unit.Dp(22))
 					paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, barH)}.Op())
 					fm := ctrl.LastMetrics()
-					status := fmt.Sprintf("AeroSym | %s | Rev %.12s | CAD (+X aft,+Y right,+Z up) | Frame %.2f ms | Scale %.2fx | Ctrl+1..8 Modes, Ctrl+Z/Y Undo/Redo",
-						ctrl.Store.Snapshot().Meta.Name, string(ctrl.Store.Snapshot().Revision), float64(fm.TotalNs)/1e6, gtx.Metric.PxPerDp)
+					status := fmt.Sprintf("AeroSym | %s | Rev %.12s | Server: %s | Online: %d | Frame %.2f ms | Ctrl+1..8, Ctrl+Z/Y",
+						ctrl.Store.Snapshot().Meta.Name, string(ctrl.Store.Snapshot().Revision),
+						ctrl.ServerLabel, max(1, ctrl.OnlineUsers), float64(fm.TotalNs)/1e6)
 					lbl := material.Body2(th.Mat, status)
 					lbl.TextSize = unit.Sp(10)
 					lbl.Color = th.Pal.TextSecondary

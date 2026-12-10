@@ -16,6 +16,7 @@ import (
 	"github.com/cinderflaer/aerosym/pkg/evo"
 	"github.com/cinderflaer/aerosym/pkg/evo/colab"
 	"github.com/cinderflaer/aerosym/pkg/evo/compute"
+	"github.com/cinderflaer/aerosym/pkg/evo/neural"
 	"github.com/cinderflaer/aerosym/pkg/evo/topology"
 	"github.com/cinderflaer/aerosym/pkg/math3d"
 	"github.com/cinderflaer/aerosym/pkg/model"
@@ -30,10 +31,11 @@ type LiveEvoState struct {
 	Backend      evo.ComputeBackendKind
 	ColabGPU     evo.ColabGPU
 	UseSurrogate bool
-	GPUProbe     compute.GPUProbe
-	ColabAvail   bool
-	ColabStatus  string
-	Result       *evo.EvolutionResult
+	GPUProbe        compute.GPUProbe
+	ColabAvail      bool
+	ColabStatus     string
+	PretrainedBadge string
+	Result          *evo.EvolutionResult
 	LastError    string
 	AppliedNote  string
 }
@@ -67,15 +69,27 @@ func (c *Controller) InitEvoDefaults() {
 		colabAvail = true
 		colabStatus = "colab-cli: ready (" + p + ")"
 	}
+	pretrainedBadge := "Pretrained L4 ResNet-MLP: unavailable"
+	afEns, afErr := neural.LoadPretrainedAirfoil()
+	fwEns, fwErr := neural.LoadPretrainedFighterWing()
+	if afErr == nil && fwErr == nil && afEns != nil && fwEns != nil {
+		pretrainedBadge = fmt.Sprintf("Pretrained L4 ResNet-MLP: READY (Airfoil R2=%.3f | FighterWing R2=%.3f)",
+			afEns.Checkpoint.ValR2, fwEns.Checkpoint.ValR2)
+	} else if afErr == nil && afEns != nil {
+		pretrainedBadge = fmt.Sprintf("Pretrained L4 ResNet-MLP: READY (Airfoil R2=%.3f)", afEns.Checkpoint.ValR2)
+	} else if fwErr == nil && fwEns != nil {
+		pretrainedBadge = fmt.Sprintf("Pretrained L4 ResNet-MLP: READY (FighterWing R2=%.3f)", fwEns.Checkpoint.ValR2)
+	}
 	c.mu.Lock()
 	c.LiveEvo = LiveEvoState{
-		Part:         evo.PartAirfoilCST,
-		Backend:      evo.BackendAuto,
-		ColabGPU:     colab.GPUT4,
-		UseSurrogate: true,
-		GPUProbe:     probe,
-		ColabAvail:   colabAvail,
-		ColabStatus:  colabStatus,
+		Part:            evo.PartAirfoilCST,
+		Backend:         evo.BackendAuto,
+		ColabGPU:        colab.GPUT4,
+		UseSurrogate:    true,
+		GPUProbe:        probe,
+		ColabAvail:      colabAvail,
+		ColabStatus:     colabStatus,
+		PretrainedBadge: pretrainedBadge,
 	}
 	c.mu.Unlock()
 }

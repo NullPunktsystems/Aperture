@@ -150,7 +150,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 						}
 						p.ctrl.MarkDirty(app.DirtyCamera)
 					}),
-					toggleBtn(gtx, th, &p.btnMachCn, "Mach Cone", p.ctrl.ShowMachCone, func() {
+					toggleBtn(gtx, th, &p.btnMachCn, "Mach", p.ctrl.ShowMachCone, func() {
 						p.ctrl.ShowMachCone = !p.ctrl.ShowMachCone
 						p.ctrl.RebuildScene()
 					}),
