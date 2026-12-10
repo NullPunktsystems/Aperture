@@ -107,15 +107,21 @@ func (a *AeroDBAdapter) Lookup(in *flight.AeroQuery, out *flight.AeroCoeffs) err
 // CoupledAircraft integrates a full AircraftModel with real AeroDB, PropulsionModel,
 // MassModel, 6-DOF kernel, and optional compiled Fly-By-Wire FCS.
 type CoupledAircraft struct {
-	Model      *model.AircraftModel
-	AeroDB     *db.AeroDB
-	Atmo       *AtmoAdapter
-	Prop       prop.PropulsionModel
-	Mass       *mass.MassModel
-	Inertia    mass.InertiaState
-	Sim        *flight.Aircraft6DOF
-	FCS        *fcs.CompiledFCS
-	EnvLimits  fcs.EnvelopeLimits
+	Model        *model.AircraftModel
+	AeroDB       *db.AeroDB
+	Atmo         *AtmoAdapter
+	Prop         prop.PropulsionModel
+	Mass         *mass.MassModel
+	Inertia      mass.InertiaState
+	Sim          *flight.Aircraft6DOF
+	FCS          *fcs.CompiledFCS
+	EnvLimits    fcs.EnvelopeLimits
+	TrimControls [model.NumControlSlots]float64
+}
+
+// SetTrimControls sets the nominal trim control deflections added as bias in StepClosedLoop.
+func (c *CoupledAircraft) SetTrimControls(ctrls [model.NumControlSlots]float64) {
+	c.TrimControls = ctrls
 }
 
 // BuildMassModelFromAircraft converts model.AircraftModel.Mass into a runnable mass.MassModel.
@@ -211,6 +217,7 @@ func (c *CoupledAircraft) TrimAndAudit(req flight.TrimRequest) (*flight.TrimResu
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	c.TrimControls = tr.Input.Controls
 	lm := flight.Linearize12(c.Sim, tr.State, tr.Input)
 	atmoSt := c.Atmo.Sample(req.AltM)
 	qbar := 0.5 * atmoSt.Rho * req.TAS * req.TAS
@@ -230,24 +237,42 @@ func (c *CoupledAircraft) TrimAndAudit(req flight.TrimRequest) (*flight.TrimResu
 
 // StepClosedLoop advances the coupled 6-DOF aircraft by dt with optional compiled FBW FCS active.
 func (c *CoupledAircraft) StepClosedLoop(st *flight.State6DOF, stickPitch, stickRoll, pedalYaw, pla, dt float64) {
-	var u flight.ControlInput
-	u.PLA = pla
+	u := flight.ControlInput{
+		Controls: c.TrimControls,
+		PLA:      pla,
+	}
+	alpha := math.Atan2(st.VelBody.Z, math.Max(math.Abs(st.VelBody.X), 1.0))
+	atmoSt := c.Atmo.Sample(st.AltM)
+	vCAS := st.VelBody.Norm() * math.Sqrt(math.Max(atmoSt.Rho, 0.01)/1.225)
+
+	nzScale := math.Max(c.EnvLimits.NzMax-1.0, 1.0)
+	nzCmd := 1.0 - stickPitch*nzScale
+	pMax := c.EnvLimits.RollRateMax
+	if pMax <= 0 {
+		pMax = 3.5
+	}
+	pCmd := stickRoll * pMax
+
+	nzSafe, pSafe := fcs.ApplyEnvelopeProtections(c.EnvLimits, alpha, vCAS, nzCmd, pCmd)
+	stickPitchSafe := -(nzSafe - 1.0) / nzScale
+	stickRollSafe := pSafe / pMax
+
 	if c.FCS != nil {
 		c.FCS.SetInput("q", st.OmegaBody.Y)
 		c.FCS.SetInput("p", st.OmegaBody.X)
 		c.FCS.SetInput("r", st.OmegaBody.Z)
-		c.FCS.SetInput("alpha", c.Sim.LastAoA)
-		c.FCS.SetInput("stick_pitch", stickPitch)
-		c.FCS.SetInput("stick_roll", stickRoll)
+		c.FCS.SetInput("alpha", alpha)
+		c.FCS.SetInput("stick_pitch", stickPitchSafe)
+		c.FCS.SetInput("stick_roll", stickRollSafe)
 		c.FCS.SetInput("pedal_yaw", pedalYaw)
 		c.FCS.Step(dt)
-		u.Controls[model.SlotElevator] = c.FCS.Output("de_cmd")
-		u.Controls[model.SlotAileron] = c.FCS.Output("da_cmd")
-		u.Controls[model.SlotRudder] = c.FCS.Output("dr_cmd")
+		u.Controls[model.SlotElevator] += c.FCS.Output("de_cmd")
+		u.Controls[model.SlotAileron] += c.FCS.Output("da_cmd")
+		u.Controls[model.SlotRudder] += c.FCS.Output("dr_cmd")
 	} else {
-		u.Controls[model.SlotElevator] = stickPitch
-		u.Controls[model.SlotAileron] = stickRoll
-		u.Controls[model.SlotRudder] = pedalYaw
+		u.Controls[model.SlotElevator] += stickPitchSafe
+		u.Controls[model.SlotAileron] += stickRollSafe
+		u.Controls[model.SlotRudder] += pedalYaw
 	}
 	c.Sim.StepRK4(st, &u, dt)
 }
@@ -255,9 +280,20 @@ func (c *CoupledAircraft) StepClosedLoop(st *flight.State6DOF, stickPitch, stick
 // BuildPerfModel exposes the real coupled AeroDB + PropulsionModel as a mission.AircraftPerfModel
 // for field performance, time-marching missions, payload-range, and fighter E-M diagrams.
 func (c *CoupledAircraft) BuildPerfModel() mission.AircraftPerfModel {
-	nEng := 1
-	if len(c.Model.Propulsion) > 0 {
-		nEng = len(c.Model.Propulsion)
+	nEng := 0
+	for _, p := range c.Model.Propulsion {
+		cnt := p.Count
+		if cnt < 1 {
+			cnt = 1
+		}
+		nEng += cnt
+	}
+	if nEng < 1 {
+		nEng = 1
+	}
+	thrustScale := float64(nEng)
+	if deck, ok := c.Prop.(*prop.EngineDeck); ok && deck.TotalAircraft {
+		thrustScale = 1.0
 	}
 	return mission.AircraftPerfModel{
 		WingAreaM2: c.Model.Ref.SRef,
@@ -288,7 +324,7 @@ func (c *CoupledAircraft) BuildPerfModel() mission.AircraftPerfModel {
 		NumEngines: nEng,
 		ThrustTSFC: func(m, altM, pla float64) (float64, float64) {
 			if c.Prop == nil {
-				return 0, 2.0e-5
+				return 0, 0
 			}
 			atmoSt := c.Atmo.Sample(altM)
 			pq := prop.PropQuery{
@@ -297,7 +333,7 @@ func (c *CoupledAircraft) BuildPerfModel() mission.AircraftPerfModel {
 			}
 			var ps prop.PropState
 			_ = c.Prop.Evaluate(&pq, &ps)
-			return ps.NetThrustN * float64(nEng), ps.TSFC
+			return ps.NetThrustN * thrustScale, ps.TSFC
 		},
 	}
 }

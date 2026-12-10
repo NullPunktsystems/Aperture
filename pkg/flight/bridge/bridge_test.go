@@ -10,7 +10,9 @@ import (
 	"github.com/cinderflaer/aperture/pkg/flight"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/mission"
+	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/prop"
+	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
 	"github.com/cinderflaer/aperture/pkg/refdata"
 )
 
@@ -21,23 +23,24 @@ func makeDeckForClass(t *testing.T, class string) prop.PropulsionModel {
 	case "fighter":
 		cfg = prop.CycleConfig{
 			Name: "F100-PW-229", Arch: prop.ArchMixedTurbofanAB, Fuel: prop.FuelJetA,
-			Inlet: prop.InletSpec{Type: prop.InletMIL5008B, PiDMax: 0.97},
-			Nozzle: prop.NozzleSpec{Type: prop.NozzleCD, Cfg: 0.98, PiN: 0.98, AreaRatioMax: 2.3},
+			Inlet:             prop.InletSpec{Type: prop.InletMIL5008B, PiDMax: 0.97},
+			Nozzle:            prop.NozzleSpec{Type: prop.NozzleCD, Cfg: 0.98, PiN: 0.98, AreaRatioMax: 2.3},
 			DesignMassFlowKgS: 112.0, BPR: 0.36, FPR: 3.8, OPR: 30.0,
 			Tt4MaxK: 1750.0, Tt7MaxK: 2150.0, HasAfterburner: true,
 		}
 	case "airliner":
 		cfg = prop.CycleConfig{
 			Name: "4xJT9D-747", Arch: prop.ArchSeparateTurbofan, Fuel: prop.FuelJetA,
-			Inlet: prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.99},
-			Nozzle: prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.985, PiN: 0.99},
+			Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.99},
+			Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.985, PiN: 0.99},
 			DesignMassFlowKgS: 2720.0, BPR: 5.0, FPR: 1.6, OPR: 28.0, Tt4MaxK: 1600.0,
+			TotalAircraft: true,
 		}
 	default:
 		cfg = prop.CycleConfig{
 			Name: "GA-Prop-Eq", Arch: prop.ArchTurboprop, Fuel: prop.FuelAvGas,
-			Inlet: prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.98},
-			Nozzle: prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.98, PiN: 0.98},
+			Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.98},
+			Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.98, PiN: 0.98},
 			DesignMassFlowKgS: 1.8, OPR: 6.5, Tt4MaxK: 1180.0, PropEta: 0.80,
 		}
 	}
@@ -62,7 +65,7 @@ func makePitchDamperGraph() *fcs.FCSGraph {
 		Nodes: []fcs.BlockNode{
 			{ID: "q", Type: fcs.BlockInput, Signal: "q"},
 			{ID: "stick", Type: fcs.BlockInput, Signal: "stick_pitch"},
-			{ID: "kq", Type: fcs.BlockGain, Param0: -0.25},
+			{ID: "kq", Type: fcs.BlockGain, Param0: 0.25},
 			{ID: "sum", Type: fcs.BlockSum, Signs: []float64{1, 1}},
 			{ID: "de", Type: fcs.BlockOutput, Signal: "de_cmd"},
 		},
@@ -77,9 +80,9 @@ func makePitchDamperGraph() *fcs.FCSGraph {
 
 func TestCoupledRef1Ref2Ref3TrimEigenmodesMissionEM(t *testing.T) {
 	cases := []struct {
-		name      string
-		builder   func() (*flight.TrimRequest, func() (*CoupledAircraft, error))
-		checkEM   bool
+		name    string
+		builder func() (*flight.TrimRequest, func() (*CoupledAircraft, error))
+		checkEM bool
 	}{
 		{
 			name: "Ref1C172",
@@ -116,7 +119,7 @@ func TestCoupledRef1Ref2Ref3TrimEigenmodesMissionEM(t *testing.T) {
 			},
 		},
 		{
-			name: "Ref3F16",
+			name:    "Ref3F16",
 			checkEM: true,
 			builder: func() (*flight.TrimRequest, func() (*CoupledAircraft, error)) {
 				return &flight.TrimRequest{Mode: flight.TrimLevelCruise, TAS: 245.0, AltM: 6096.0},
@@ -158,7 +161,7 @@ func TestCoupledRef1Ref2Ref3TrimEigenmodesMissionEM(t *testing.T) {
 			ca.Atmo.Turb = atmo.NewTurbulence(atmo.TurbulenceConfig{Model: atmo.TurbDryden, Severity: 0, Seed: 77})
 			st := tr.State
 			for i := 0; i < 50; i++ {
-				ca.StepClosedLoop(&st, tr.Input.Controls[0], 0, 0, tr.Input.PLA, 0.01)
+				ca.StepClosedLoop(&st, 0, 0, 0, tr.Input.PLA, 0.01)
 			}
 			if math.IsNaN(st.AltM) || math.Abs(st.Quat.Norm()-1.0) > 1e-12 {
 				t.Fatalf("closed-loop state diverged: alt=%.2f qNorm=%.14f", st.AltM, st.Quat.Norm())
@@ -198,5 +201,217 @@ func TestCoupledHotPathZeroAlloc(t *testing.T) {
 	})
 	if allocs > 0 {
 		t.Fatalf("Coupled 6-DOF StepRK4 (real ISA + real AeroDB + real EngineDeck) allocated %.1f times/op, want 0", allocs)
+	}
+}
+
+func makeDeckForUAV(t *testing.T) prop.PropulsionModel {
+	t.Helper()
+	cfg := prop.CycleConfig{
+		Name: "HALE-Turbofan", Arch: prop.ArchSeparateTurbofan, Fuel: prop.FuelJetA,
+		Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.99},
+		Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.985, PiN: 0.99},
+		DesignMassFlowKgS: 95.0, BPR: 4.2, FPR: 1.55, OPR: 22.0, Tt4MaxK: 1480.0,
+	}
+	deck, err := prop.GenerateEngineDeck(context.Background(), cfg, prop.DeckGrid{
+		Machs: []float64{0.0, 0.3, 0.6, 0.9},
+		AltsM: []float64{0.0, 6000.0, 12000.0, 18000.0},
+		PLAs:  []float64{0.1, 0.5, 1.0},
+	})
+	if err != nil {
+		t.Fatalf("GenerateEngineDeck(uav): %v", err)
+	}
+	return deck
+}
+
+func TestStepClosedLoop30sTrimStability(t *testing.T) {
+	cases := []struct {
+		name  string
+		build func() (*model.AircraftModel, error)
+		deck  func(*testing.T) prop.PropulsionModel
+		req   flight.TrimRequest
+	}{
+		{
+			name:  "f16",
+			build: refdata.Ref3F16,
+			deck:  func(t *testing.T) prop.PropulsionModel { return makeDeckForClass(t, "fighter") },
+			req:   flight.TrimRequest{Mode: flight.TrimLevelCruise, TAS: 245.0, AltM: 6096.0},
+		},
+		{
+			name:  "5thgen",
+			build: radarbridge.Build5thGenStealthFighter,
+			deck:  func(t *testing.T) prop.PropulsionModel { return makeDeckForClass(t, "fighter") },
+			req:   flight.TrimRequest{Mode: flight.TrimLevelCruise, TAS: 250.0, AltM: 9000.0},
+		},
+		{
+			name:  "b747",
+			build: refdata.Ref2B747,
+			deck:  func(t *testing.T) prop.PropulsionModel { return makeDeckForClass(t, "airliner") },
+			req:   flight.TrimRequest{Mode: flight.TrimLevelCruise, TAS: 236.0, AltM: 10668.0},
+		},
+		{
+			name:  "hale",
+			build: refdata.Ref4HALE,
+			deck:  makeDeckForUAV,
+			req:   flight.TrimRequest{Mode: flight.TrimLevelCruise, TAS: 110.0, AltM: 12000.0},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := tc.build()
+			if err != nil {
+				t.Fatalf("build %s: %v", tc.name, err)
+			}
+			adb, err := BuildAeroDBForModel(m)
+			if err != nil {
+				t.Fatalf("BuildAeroDBForModel: %v", err)
+			}
+			ca, err := NewCoupledAircraft(m, adb, tc.deck(t), makePitchDamperGraph())
+			if err != nil {
+				t.Fatalf("NewCoupledAircraft: %v", err)
+			}
+			ca.Sim.Flags.FlatEarth = true
+			ca.Sim.Flags.DisableEarthRotation = true
+
+			tr, _, _, err := ca.TrimAndAudit(tc.req)
+			if err != nil {
+				t.Fatalf("TrimAndAudit: %v", err)
+			}
+			if !tr.Diagnostics.Converged {
+				t.Fatalf("trim did not converge: resid=%.2e", tr.Diagnostics.FinalResidual)
+			}
+
+			st := tr.State
+			initAlt := st.AltM
+			initTAS := st.VelBody.Norm()
+			var maxAbsAlphaDeg, maxAltDrift, maxTASDrift float64
+
+			const dt = 0.01
+			for i := 0; i < 3000; i++ {
+				ca.StepClosedLoop(&st, 0, 0, 0, tr.Input.PLA, dt)
+				alphaDeg := math.Abs(math.Atan2(st.VelBody.Z, math.Max(math.Abs(st.VelBody.X), 1.0))) * 180.0 / math.Pi
+				if alphaDeg > maxAbsAlphaDeg {
+					maxAbsAlphaDeg = alphaDeg
+				}
+				if d := math.Abs(st.AltM - initAlt); d > maxAltDrift {
+					maxAltDrift = d
+				}
+				if d := math.Abs(st.VelBody.Norm() - initTAS); d > maxTASDrift {
+					maxTASDrift = d
+				}
+			}
+
+			t.Logf("%s 30s closed-loop: max|alpha|=%.2f deg, max|dAlt|=%.2f m, max|dV|=%.2f m/s",
+				tc.name, maxAbsAlphaDeg, maxAltDrift, maxTASDrift)
+
+			if math.IsNaN(st.AltM) || math.Abs(st.Quat.Norm()-1.0) > 1e-9 {
+				t.Fatalf("%s diverged: alt=%.2f qNorm=%.12f", tc.name, st.AltM, st.Quat.Norm())
+			}
+			if maxAbsAlphaDeg > 15.0 {
+				t.Errorf("%s max|alpha| = %.2f deg > 15 deg", tc.name, maxAbsAlphaDeg)
+			}
+			if maxAltDrift > 50.0 {
+				t.Errorf("%s max|dAlt| = %.2f m > 50 m", tc.name, maxAltDrift)
+			}
+			if maxTASDrift > 10.0 {
+				t.Errorf("%s max|dV| = %.2f m/s > 10 m/s", tc.name, maxTASDrift)
+			}
+		})
+	}
+}
+
+func TestStepClosedLoopEnvelopeProtection(t *testing.T) {
+	m, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatalf("Ref3F16: %v", err)
+	}
+	adb, err := BuildAeroDBForModel(m)
+	if err != nil {
+		t.Fatalf("BuildAeroDBForModel: %v", err)
+	}
+	ca, err := NewCoupledAircraft(m, adb, makeDeckForClass(t, "fighter"), makePitchDamperGraph())
+	if err != nil {
+		t.Fatalf("NewCoupledAircraft: %v", err)
+	}
+	ca.Sim.Flags.FlatEarth = true
+	ca.Sim.Flags.DisableEarthRotation = true
+
+	// State already at AlphaMaxRad: full pull-back stickPitch=-1.0 must be clamped to 0 by envelope protection.
+	alphaMax := ca.EnvLimits.AlphaMaxRad
+	st := flight.State6DOF{
+		AltM:    3000.0,
+		VelBody: math3d.Vec3{X: 200.0 * math.Cos(alphaMax), Z: 200.0 * math.Sin(alphaMax)},
+		Quat:    math3d.IdentityQuat(),
+	}
+	ca.StepClosedLoop(&st, -1.0, 0, 0, 0.8, 0.01)
+	if deCmd := ca.FCS.Output("de_cmd"); math.Abs(deCmd) > 1e-6 {
+		t.Fatalf("expected alpha limiter to clamp pitch-up stick at AlphaMax, got de_cmd=%.4f", deCmd)
+	}
+}
+
+func TestBuildPerfModelMultiEngineAndNilProp(t *testing.T) {
+	b747, err := refdata.Ref2B747()
+	if err != nil {
+		t.Fatalf("Ref2B747: %v", err)
+	}
+	adb, err := BuildAeroDBForModel(b747)
+	if err != nil {
+		t.Fatalf("BuildAeroDBForModel: %v", err)
+	}
+
+	// 1. Total-aircraft 4xJT9D deck must NOT be multiplied by NumEngines=4.
+	totalDeck := makeDeckForClass(t, "airliner").(*prop.EngineDeck)
+	caTotal, err := NewCoupledAircraft(b747, adb, totalDeck, nil)
+	if err != nil {
+		t.Fatalf("NewCoupledAircraft(total): %v", err)
+	}
+	pmTotal := caTotal.BuildPerfModel()
+	if pmTotal.NumEngines != 4 {
+		t.Fatalf("b747 NumEngines = %d, want 4", pmTotal.NumEngines)
+	}
+	tTotal, _ := pmTotal.ThrustTSFC(0.80, 10668.0, 0.85)
+
+	// Query raw deck thrust at the same point.
+	atmoSt := caTotal.Atmo.Sample(10668.0)
+	var rawPS prop.PropState
+	_ = totalDeck.Evaluate(&prop.PropQuery{
+		Mach: 0.80, AltGeom: 10668.0, PLA: 0.85,
+		Atmo: prop.AtmoSample{T: atmoSt.T, P: atmoSt.P, Rho: atmoSt.Rho, SpeedOfSound: atmoSt.SpeedOfSound},
+	}, &rawPS)
+	if math.Abs(tTotal-rawPS.NetThrustN) > 1e-3 {
+		t.Fatalf("total-aircraft deck double-counted: ThrustTSFC=%.1f N, raw deck=%.1f N", tTotal, rawPS.NetThrustN)
+	}
+
+	// 2. Per-engine deck (TotalAircraft=false) MUST scale by NumEngines=4.
+	perEngDeck := totalDeck.Clone().(*prop.EngineDeck)
+	perEngDeck.TotalAircraft = false
+	caPerEng, err := NewCoupledAircraft(b747, adb, perEngDeck, nil)
+	if err != nil {
+		t.Fatalf("NewCoupledAircraft(per-engine): %v", err)
+	}
+	tPerEng, _ := caPerEng.BuildPerfModel().ThrustTSFC(0.80, 10668.0, 0.85)
+	if math.Abs(tPerEng-4.0*rawPS.NetThrustN) > 1e-2 {
+		t.Fatalf("per-engine deck scaling mismatch: got %.1f N, want %.1f N", tPerEng, 4.0*rawPS.NetThrustN)
+	}
+
+	// 3. Nil propulsion must yield zero thrust, infeasible mission, and zero fuel burn.
+	caNil, err := NewCoupledAircraft(b747, adb, nil, nil)
+	if err != nil {
+		t.Fatalf("NewCoupledAircraft(nil prop): %v", err)
+	}
+	pmNil := caNil.BuildPerfModel()
+	tNil, tsfcNil := pmNil.ThrustTSFC(0.80, 10668.0, 0.85)
+	if tNil != 0 || tsfcNil != 0 {
+		t.Fatalf("nil prop ThrustTSFC = (%.2f, %.2e), want (0, 0)", tNil, tsfcNil)
+	}
+	mrNil := mission.RunTimeMarchingMission(pmNil, caNil.Inertia.MassKg, []mission.MissionSegment{
+		{Name: "cruise", AltM: 10668.0, Mach: 0.80, RangeM: 200000.0, PLA: 0.85},
+	})
+	if !mrNil.Infeasible {
+		t.Fatalf("expected nil-prop mission to be flagged infeasible, got %+v", mrNil)
+	}
+	if mrNil.FuelBurnedKg != 0 || mrNil.TotalRangeM != 0 {
+		t.Fatalf("expected 0 fuel burn and 0 range on infeasible nil-prop mission, got fuel=%.2f range=%.1f",
+			mrNil.FuelBurnedKg, mrNil.TotalRangeM)
 	}
 }

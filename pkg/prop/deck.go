@@ -65,15 +65,16 @@ type DeckGrid struct {
 // EngineDeck is a precomputed, zero-allocation 3D installed thrust & fuel-flow table
 // with nonlinear asymmetric spool-lag dynamics and 2D/3D TVC resolution.
 type EngineDeck struct {
-	Name       string            `json:"name"`
-	Nozzle     NozzleSpec        `json:"nozzle"`
-	Grid       DeckGrid          `json:"grid"`
-	ThrustN    []float64         `json:"thrust_n"`    // Flat [iM * nA * nP + iA * nP + iP]
-	FuelFlow   []float64         `json:"fuel_flow"`   // Flat [kg/s]
-	GrossN     []float64         `json:"gross_n"`     // Flat [N]
-	TauAccelS  float64           `json:"tau_accel_s"` // Sea-level spool-up time constant [s]
-	TauDecelS  float64           `json:"tau_decel_s"` // Sea-level spool-down time constant [s]
-	Provenance model.RunProvenance `json:"provenance"`
+	Name          string              `json:"name"`
+	Nozzle        NozzleSpec          `json:"nozzle"`
+	Grid          DeckGrid            `json:"grid"`
+	ThrustN       []float64           `json:"thrust_n"`                 // Flat [iM * nA * nP + iA * nP + iP]
+	FuelFlow      []float64           `json:"fuel_flow"`                // Flat [kg/s]
+	GrossN        []float64           `json:"gross_n"`                  // Flat [N]
+	TauAccelS     float64             `json:"tau_accel_s"`              // Sea-level spool-up time constant [s]
+	TauDecelS     float64             `json:"tau_decel_s"`              // Sea-level spool-down time constant [s]
+	TotalAircraft bool                `json:"total_aircraft,omitempty"` // True when deck already aggregates all engines
+	Provenance    model.RunProvenance `json:"provenance"`
 
 	// Runtime spool state (per instance; Clone() copies cleanly for parallel workers).
 	plaActual float64
@@ -107,15 +108,16 @@ func GenerateEngineDeck(ctx context.Context, cfg CycleConfig, grid DeckGrid) (*E
 	}
 	tot := nM * nA * nP
 	deck := &EngineDeck{
-		Name:      cfg.Name,
-		Nozzle:    cfg.Nozzle,
-		Grid:      grid,
-		ThrustN:   make([]float64, tot),
-		FuelFlow:  make([]float64, tot),
-		GrossN:    make([]float64, tot),
-		TauAccelS: 1.5,
-		TauDecelS: 2.2,
-		plaActual: grid.PLAs[0],
+		Name:          cfg.Name,
+		Nozzle:        cfg.Nozzle,
+		Grid:          grid,
+		ThrustN:       make([]float64, tot),
+		FuelFlow:      make([]float64, tot),
+		GrossN:        make([]float64, tot),
+		TauAccelS:     1.5,
+		TauDecelS:     2.2,
+		TotalAircraft: cfg.TotalAircraft,
+		plaActual:     grid.PLAs[0],
 	}
 	for iM, m := range grid.Machs {
 		for iA, alt := range grid.AltsM {

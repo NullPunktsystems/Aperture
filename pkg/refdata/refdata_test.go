@@ -3,6 +3,8 @@ package refdata
 import (
 	"math"
 	"testing"
+
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 func TestEmbeddedDatasetsLoad(t *testing.T) {
@@ -102,5 +104,40 @@ func TestReferenceAircraftConstructorsDeterministic(t *testing.T) {
 		if m2.Revision != m.Revision {
 			t.Errorf("non-deterministic RevisionID for %s: %s vs %s", m.Meta.ID, m.Revision, m2.Revision)
 		}
+	}
+}
+
+func TestRef2B747AndRef4HALEAlignmentAndControls(t *testing.T) {
+	b747, err := Ref2B747()
+	if err != nil {
+		t.Fatalf("Ref2B747: %v", err)
+	}
+	if math.Abs(b747.Ref.MRCCAD.X-34.4) > 0.25 {
+		t.Errorf("b747 MRCCAD.X = %.2f, want ~34.4 (25%% MAC)", b747.Ref.MRCCAD.X)
+	}
+	if math.Abs(b747.MassItems[0].CGCAD.X-b747.Ref.MRCCAD.X) > 1e-6 {
+		t.Errorf("b747 MassItems[0].CGCAD.X = %.2f != MRCCAD.X %.2f", b747.MassItems[0].CGCAD.X, b747.Ref.MRCCAD.X)
+	}
+
+	hale, err := Ref4HALE()
+	if err != nil {
+		t.Fatalf("Ref4HALE: %v", err)
+	}
+	if math.Abs(hale.Ref.MRCCAD.X-7.0) > 0.25 {
+		t.Errorf("hale MRCCAD.X = %.2f, want ~7.0 (25%% MAC)", hale.Ref.MRCCAD.X)
+	}
+	if math.Abs(hale.MassItems[0].CGCAD.X-hale.Ref.MRCCAD.X) > 1e-6 {
+		t.Errorf("hale MassItems[0].CGCAD.X = %.2f != MRCCAD.X %.2f", hale.MassItems[0].CGCAD.X, hale.Ref.MRCCAD.X)
+	}
+
+	var hasRuddervatorYaw bool
+	for _, ctrl := range hale.Geometry.Controls {
+		if ctrl.ParentID == "vtail" && ctrl.Slot == model.SlotRudder && ctrl.AntiSym {
+			hasRuddervatorYaw = true
+			break
+		}
+	}
+	if !hasRuddervatorYaw {
+		t.Error("hale missing anti-symmetric SlotRudder control on vtail")
 	}
 }

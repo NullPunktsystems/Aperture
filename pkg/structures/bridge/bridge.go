@@ -30,11 +30,11 @@ type SizingOptions struct {
 // AircraftStructuresReport bundles V-n envelope, spanloads, static aeroelastics,
 // flutter screening, and the blueprint-ready StructuralSizingResult.
 type AircraftStructuresReport struct {
-	Vn          structures.VnEnvelope
-	SpanLoads   structures.SpanLoadDiag
-	StaticAero  structures.StaticAeroelasticResult
-	Flutter     structures.FlutterReport
-	Sizing      structures.StructuralSizingResult
+	Vn         structures.VnEnvelope
+	SpanLoads  structures.SpanLoadDiag
+	StaticAero structures.StaticAeroelasticResult
+	Flutter    structures.FlutterReport
+	Sizing     structures.StructuralSizingResult
 }
 
 // SizeAircraftStructures executes the full coupled pipeline:
@@ -160,12 +160,13 @@ func SizeAircraftStructures(
 	// Build wingbox station specs from real CAD WingboxSection dimensions, auto-sizing if requested.
 	gaugeScale := 1.0
 	var sizing structures.StructuralSizingResult
+	var boxes []structures.WingboxStationSpec
 	maxIter := 1
 	if opts.AutoSizeMoS {
 		maxIter = 16
 	}
 	for iter := 0; iter < maxIter; iter++ {
-		boxes := make([]structures.WingboxStationSpec, nBox)
+		boxes = make([]structures.WingboxStationSpec, nBox)
 		for i, sec := range wbSecs {
 			hBox := math.Max(0.5*(sec.FrontSparH+sec.RearSparH), 0.04)
 			tSkin := math.Max(0.0025, 0.015*hBox) * gaugeScale
@@ -185,20 +186,66 @@ func SizeAircraftStructures(
 		gaugeScale *= 1.45
 	}
 
-	// Static divergence & representative 2-DOF p-k flutter screening.
-	gjRoot := loadStations[0].GJ
+	// Static divergence & representative 2-DOF p-k flutter screening derived from the
+	// final sized wingbox (post-AutoSizeMoS).
+	eiRoot, gjRoot := wingboxSectionStiffness(boxes[0])
+	halfSpan := math.Max(0.5*ew.Metrics.Span, 0.5)
+	semiChordB := math.Max(0.5*ew.Metrics.MAC, 0.1)
+	massPerSpan := math.Max(15.0, 0.12*massKg/math.Max(ew.Metrics.Span, 1.0))
+	staticUnbal := massPerSpan * 0.10 * semiChordB
+	inertiaEA := massPerSpan * (0.45 * semiChordB) * (0.45 * semiChordB)
+	// Effective tapered-wing stiffness (~0.5x root) for fundamental cantilever modes.
+	eiEff := 0.5 * eiRoot
+	gjEff := 0.5 * gjRoot
+	omegaH := (3.516 / (halfSpan * halfSpan)) * math.Sqrt(eiEff/massPerSpan)
+	omegaTheta := (math.Pi / (2.0 * halfSpan)) * math.Sqrt(gjEff/inertiaEA)
+
 	sa := structures.ComputeStaticAeroelastic(structures.DivergenceSpec{
-		SpanHalfM: 0.5 * ew.Metrics.Span, ChordM: ew.Metrics.MAC, GJ: math.Max(gjRoot, 1e5),
+		SpanHalfM: halfSpan, ChordM: ew.Metrics.MAC, GJ: math.Max(gjRoot, 1e5),
 		CLAlpha: 5.2, EFrac: 0.10, CLDeltaA: 0.45, CMDeltaA: -0.14,
 	}, 1.225)
 	fl := structures.SolvePKFlutter2DOF(structures.TypicalSectionSpec{
-		SemiChordB: 0.5 * ew.Metrics.MAC, MassPerSpan: math.Max(15.0, 0.12*massKg/math.Max(ew.Metrics.Span, 1.0)),
-		StaticUnbal: 2.5, InertiaEA: 4.5, OmegaH: 35.0, OmegaTheta: 85.0, AH: -0.30, RhoKgM3: 1.225,
-	}, 30.0, vd*1.6, vd, 25)
+		SemiChordB:  semiChordB,
+		MassPerSpan: massPerSpan,
+		StaticUnbal: staticUnbal,
+		InertiaEA:   inertiaEA,
+		OmegaH:      omegaH,
+		OmegaTheta:  omegaTheta,
+		AH:          -0.30,
+		ZetaH:       0.02,
+		ZetaTheta:   0.02,
+		RhoKgM3:     1.225,
+	}, 30.0, vn.VD*2.5, vn.VD, 40)
 	sizing.FlutterTable = fl.Points
 	sizing.FlutterMarginPct = fl.MarginPct
 
 	return &AircraftStructuresReport{
 		Vn: vn, SpanLoads: spanDiag, StaticAero: sa, Flutter: fl, Sizing: sizing,
 	}, nil
+}
+
+// wingboxSectionStiffness computes single-cell wingbox bending (EI) and
+// Bredt-Batho torsional (GJ) stiffness [N*m^2] from a sized WingboxStationSpec.
+func wingboxSectionStiffness(bx structures.WingboxStationSpec) (ei, gj float64) {
+	mat := bx.Material
+	if mat.EModPa <= 0 {
+		mat = structures.MatAl7075T6
+	}
+	w := math.Max(bx.BoxWidthM, 0.05)
+	h := math.Max(bx.BoxHeightM, 0.02)
+	tu := math.Max(bx.SkinUpperM, 0.0008)
+	tl := math.Max(bx.SkinLowerM, 0.0008)
+	twf := math.Max(bx.SparWebFrontM, 0.001)
+	twr := math.Max(bx.SparWebRearM, 0.001)
+
+	aUpper := w*tu + bx.StringerArea
+	aLower := w*tl + bx.StringerArea
+	iTot := (aUpper+aLower)*(0.5*h)*(0.5*h) + (twf+twr)*h*h*h/12.0
+	ei = mat.EModPa * math.Max(iTot, 1e-12)
+
+	aCell := w * h
+	oint := w/tu + w/tl + h/twf + h/twr
+	jTors := 4.0 * aCell * aCell / math.Max(oint, 1e-9)
+	gj = mat.GModPa * jTors
+	return ei, gj
 }
