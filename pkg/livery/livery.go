@@ -527,24 +527,18 @@ func NormalizeComponentRole(compName string) string {
 
 // ResolveMaterial determines the MaterialSpec for a surface point given the
 // active LiverySpec, component name, and bounding-box-relative fuselage zones
-// (dielectric radome nose, gold/ITO cockpit canopy dome, and Ti-6Al-4V aft deck).
+// (dielectric radome nose and Ti-6Al-4V aft exhaust deck).
 func ResolveMaterial(liv *LiverySpec, compName string, posCAD, normalCAD math3d.Vec3, bbox math3d.BBox3) materials.MaterialSpec {
 	role := NormalizeComponentRole(compName)
 
-	// Sub-zone detection on fuselage: nose radome, dorsal canopy dome, aft exhaust deck.
+	// Sub-zone detection on fuselage: nose radome and aft exhaust deck.
+	// Canopy glazing is assigned solely to real canopy/cockpit components.
 	if role == "fuselage" && !bbox.IsEmpty() {
 		acLen := bbox.Max.X - bbox.Min.X
-		acH := bbox.Max.Z - bbox.Min.Z
 		if acLen > 1e-3 {
 			xFrac := (posCAD.X - bbox.Min.X) / acLen
-			zFrac := 0.5
-			if acH > 1e-3 {
-				zFrac = (posCAD.Z - bbox.Min.Z) / acH
-			}
 			if xFrac < 0.13 {
 				role = "radome"
-			} else if xFrac >= 0.18 && xFrac <= 0.36 && normalCAD.Z > 0.35 && zFrac > 0.52 && abs64(posCAD.Y) < 0.75 {
-				role = "canopy"
 			} else if xFrac > 0.88 {
 				role = "aft_deck"
 			}
@@ -569,11 +563,4 @@ func ResolveMaterial(liv *LiverySpec, compName string, posCAD, normalCAD math3d.
 		}
 	}
 	return materials.DefaultForComponent(role, "fighter")
-}
-
-func abs64(v float64) float64 {
-	if v < 0 {
-		return -v
-	}
-	return v
 }

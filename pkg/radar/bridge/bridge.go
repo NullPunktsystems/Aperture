@@ -24,13 +24,86 @@ import (
 
 const deg2Rad = math.Pi / 180.0
 
+// stealthTwinHumpContour generates a 32-point symmetric CCW (Y, Z) cross-section
+// for a 5th-gen blended stealth fuselage: sharp lateral radar-deflecting chines,
+// flat ventral IWB belly, and twin sculpted dorsal engine humps with a recessed spine.
+func stealthTwinHumpContour(halfW, humpZ, valleyZ, bellyZ, humpYFrac, chineZ float64) [][2]float64 {
+	// Upper half from +Y chine (0 deg) across right hump, dorsal valley, left hump to -Y chine (180 deg),
+	// then lower half across flat stealth belly back to +Y chine.
+	const nHalf = 16
+	pts := make([][2]float64, 0, 2*nHalf)
+
+	// Upper deck: 16 points from +halfW to -halfW (excluding -halfW which starts lower half)
+	for i := 0; i < nHalf; i++ {
+		u := float64(i) / float64(nHalf) // 0 .. 15/16
+		// Cosine spacing clusters points smoothly near chines
+		yFrac := math.Cos(u * math.Pi) // +1 -> ~-0.98
+		y := halfW * yFrac
+		ay := math.Abs(yFrac)
+
+		// Twin Gaussian-like dorsal humps centered at |yFrac| = humpYFrac,
+		// tapering cleanly to chineZ at |yFrac| = 1.0 and valleyZ at yFrac = 0.0.
+		edgeFalloff := math.Max(0, 1.0-math.Pow(ay, 2.2))
+		humpBell := math.Exp(-math.Pow((ay-humpYFrac)/0.28, 2.0))
+		baseZ := chineZ + (valleyZ-chineZ)*edgeFalloff
+		z := baseZ + (humpZ-valleyZ)*humpBell*edgeFalloff
+		if i == 0 {
+			y = halfW
+			z = chineZ
+		}
+		pts = append(pts, [2]float64{y, z})
+	}
+
+	// Lower belly: 16 points from -halfW to +halfW (excluding +halfW)
+	for i := 0; i < nHalf; i++ {
+		u := float64(i) / float64(nHalf)
+		yFrac := -math.Cos(u * math.Pi) // -1 -> ~+0.98
+		y := halfW * yFrac
+		ay := math.Abs(yFrac)
+		// Flat stealth belly across |yFrac| <= 0.62, canting cleanly up to chineZ at |yFrac| = 1
+		var z float64
+		if i == 0 {
+			y = -halfW
+			z = chineZ
+		} else if ay <= 0.62 {
+			z = -bellyZ
+		} else {
+			t := (ay - 0.62) / 0.38
+			// Smooth C1 bevel up to sharp chine
+			s := t * t * (3.0 - 2.0*t)
+			z = -bellyZ + s*(chineZ-(-bellyZ))
+		}
+		pts = append(pts, [2]float64{y, z})
+	}
+	return pts
+}
+
+func buildStealthNacelleSections() []model.FuselageSection {
+	return []model.FuselageSection{
+		// Caret/DSI canted stealth intake mouth (world X = 5.60 m)
+		{StationX: 0.00, CenterZ: 0.00, Width: 0.96, Height: 0.94, Shape: "superellipse", ExpTop: 2.8, ExpBot: 2.6},
+		// Diffuser throat (world X = 6.80 m)
+		{StationX: 1.20, CenterZ: 0.02, Width: 1.08, Height: 1.04, Shape: "superellipse", ExpTop: 2.5, ExpBot: 2.4},
+		// Serpentine S-duct mid-fairing (world X = 9.80 m)
+		{StationX: 4.20, CenterZ: 0.04, Width: 1.20, Height: 1.14, Shape: "superellipse", ExpTop: 2.2, ExpBot: 2.0},
+		// F119 engine bay shroud (world X = 14.20 m)
+		{StationX: 8.60, CenterZ: 0.04, Width: 1.18, Height: 1.10, Shape: "superellipse", ExpTop: 2.1, ExpBot: 2.0},
+		// 2D TVC nozzle transition (world X = 17.20 m)
+		{StationX: 11.60, CenterZ: 0.02, Width: 1.04, Height: 0.90, Shape: "superellipse", ExpTop: 2.6, ExpBot: 2.6},
+		// Beveled 2D stealth exhaust shroud exit (world X = 18.40 m)
+		{StationX: 12.80, CenterZ: 0.00, Width: 0.90, Height: 0.66, Shape: "superellipse", ExpTop: 3.0, ExpBot: 3.0},
+	}
+}
+
 // Build5thGenStealthFighter constructs Aperture's built-in parametric 5th-generation
 // air-superiority stealth fighter (F-22/NGAD-class) in SI CAD coordinates (+X aft, +Y right, +Z up):
-//   - Planform-aligned trapezoidal/diamond main wing (+42 deg LE, -17 deg TE)
-//   - Planform-aligned horizontal stabilators (+42 deg LE, -17 deg TE)
+//   - 3-section blended LERX + planform-aligned diamond main wing (+42 deg LE, -17 deg TE)
+//   - Planform-aligned horizontal stabilators (+42 deg LE, -17 deg TE) embedded in aft engine shoulders
 //   - Twin canted V-tails (28 deg outward cant from vertical, zero 90-deg dihedral!)
-//   - Chined blended stealth fuselage (diamond/low-exponent superellipse cross-sections)
-//   - Caret/DSI serpentine S-duct twin intakes & 2D serrated thrust-vectoring stealth nozzles
+//   - 12-station sculpted chined ContourYZ blended stealth fuselage with open-loop recessed cockpit bay
+//     and twin sculpted dorsal engine humps + flat ventral IWB belly
+//   - Twin visible Caret/DSI side air-intake & engine nacelles (OpenNose + OpenAft)
+//   - Frameless stealth bubble canopy seated cleanly on the recessed cockpit coaming sill
 //   - Twin F119-class supercruise turbofans.
 func Build5thGenStealthFighter() (*model.AircraftModel, error) {
 	m := &model.AircraftModel{
@@ -40,7 +113,7 @@ func Build5thGenStealthFighter() (*model.AircraftModel, error) {
 			Name:           "Ref-5: 5th-Gen Air Superiority Stealth Fighter (LO/Supercruise)",
 			Classification: "fighter",
 			Author:         "Aperture Military & LO Engineering Library",
-			Description:    "Planform-aligned diamond/trapezoidal 5th-gen fighter with chined fuselage, twin 28-deg canted V-tails, S-duct caret/DSI intakes, 2D serrated stealth nozzles, and internal weapons bays.",
+			Description:    "Planform-aligned diamond/trapezoidal 5th-gen fighter with sculpted 12-station chined fuselage, recessed open-loop cockpit bay, twin dorsal engine humps, visible Caret/DSI side intake nacelles, twin 28-deg canted V-tails, 2D serrated stealth nozzles, and internal weapons bays.",
 			Tags:           []string{"reference", "fighter", "stealth", "5th-gen", "supercruise", "lo", "aesa", "iwb"},
 		},
 		Ref: model.ReferenceGeom{
@@ -53,16 +126,19 @@ func Build5thGenStealthFighter() (*model.AircraftModel, error) {
 			Wings: []model.WingSpec{
 				{
 					ID:        "main_wing",
-					Name:      "Planform-Aligned Trapezoidal Stealth Wing",
+					Name:      "Blended LERX + Planform-Aligned Diamond Stealth Wing",
 					Role:      "main_wing",
 					Symmetric: true,
 					OriginCAD: math3d.Vec3{X: 6.40, Y: 0.0, Z: 0.05},
-					// LE sweep = +42 deg, TE sweep = -17 deg:
-					// dy = 6.78 m -> dxLE = 6.78*tan(42) = 6.105 m; dxTE = 6.78*tan(-17) = -2.073 m
-					// Root chord = 9.60 m -> Tip chord = 9.60 - (6.105 - (-2.073)) = 1.42 m
+					Incidence: 0.8 * deg2Rad,
+					// 3-section blended LERX + trapezoidal diamond wing:
+					// Keeps LE sweep = +42 deg and TE sweep = -17 deg across all spans for 100% planform alignment.
+					// Span 0.00 -> 1.75 m (blended chine/LERX root): chord 9.60 -> 7.49 m
+					// Span 1.75 -> 6.78 m (main diamond panel):      chord 7.49 -> 1.42 m
 					Sections: []model.WingSection{
-						{SpanY: 0.0, Chord: 9.60, SweepRad: 42.0 * deg2Rad, Dihedral: -1.5 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.042}, SweepFrac: 0.0},
-						{SpanY: 6.78, Chord: 1.42, SweepRad: 42.0 * deg2Rad, Dihedral: -1.5 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.038}, SweepFrac: 0.0},
+						{SpanY: 0.00, Chord: 9.60, SweepRad: 42.0 * deg2Rad, Dihedral: -1.5 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "3405", ThickMax: 0.052}, SweepFrac: 0.0},
+						{SpanY: 1.75, Chord: 7.49, SweepRad: 42.0 * deg2Rad, Dihedral: -1.5 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "3404", ThickMax: 0.044}, SweepFrac: 0.0},
+						{SpanY: 6.78, Chord: 1.42, SweepRad: 42.0 * deg2Rad, Dihedral: -1.5 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "3404", ThickMax: 0.038}, SweepFrac: 0.0},
 					},
 				},
 				{
@@ -70,7 +146,8 @@ func Build5thGenStealthFighter() (*model.AircraftModel, error) {
 					Name:      "Planform-Aligned All-Moving Stabilator",
 					Role:      "hstab",
 					Symmetric: true,
-					OriginCAD: math3d.Vec3{X: 14.3, Y: 1.25, Z: -0.05},
+					// Mounted cleanly into the outer sculpted aft engine shoulder (Y=1.62m), clear of OpenAft exhaust mouth.
+					OriginCAD: math3d.Vec3{X: 14.3, Y: 1.62, Z: -0.02},
 					// Parallel to main wing: LE = +42 deg, TE = -17 deg!
 					// dy = 3.15 m -> dxLE = 2.836 m, dxTE = -0.963 m -> chord drops by 3.80 m (4.80 -> 1.00 m)
 					Sections: []model.WingSection{
@@ -83,51 +160,82 @@ func Build5thGenStealthFighter() (*model.AircraftModel, error) {
 					Name:      "Twin Canted Stealth V-Tails (28 deg Cant)",
 					Role:      "vtail",
 					Symmetric: true,
-					OriginCAD: math3d.Vec3{X: 13.4, Y: 1.15, Z: 0.45},
+					// Seated directly onto the twin sculpted dorsal engine humps (Y=±1.18m).
+					OriginCAD: math3d.Vec3{X: 13.5, Y: 1.18, Z: 0.48},
 					// Dihedral = 62 deg from horizontal => 28 deg cant outward from vertical!
 					// Parallel LE = +42 deg, TE = -17 deg!
-					// dy = 1.65 m -> dxLE = 1.486 m, dxTE = -0.504 m -> chord 3.40 -> 1.41 m
+					// dy = 1.85 m -> dxLE = 1.666 m, dxTE = -0.566 m -> chord 3.60 -> 1.37 m
 					Sections: []model.WingSection{
-						{SpanY: 0.0, Chord: 3.40, SweepRad: 42.0 * deg2Rad, Dihedral: 62.0 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.04}, SweepFrac: 0.0},
-						{SpanY: 1.65, Chord: 1.41, SweepRad: 42.0 * deg2Rad, Dihedral: 62.0 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.035}, SweepFrac: 0.0},
+						{SpanY: 0.0, Chord: 3.60, SweepRad: 42.0 * deg2Rad, Dihedral: 62.0 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.04}, SweepFrac: 0.0},
+						{SpanY: 1.85, Chord: 1.37, SweepRad: 42.0 * deg2Rad, Dihedral: 62.0 * deg2Rad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.035}, SweepFrac: 0.0},
 					},
 				},
 			},
 			Fuselages: []model.FuselageSpec{
 				{
-					ID:   "chined_fuselage",
-					Name: "Chined Blended Stealth Fuselage",
-					Role: "fuselage",
-					// Sharp lateral chines modeled with diamond/low-exponent superellipse (ExpTop=1.35, ExpBot=1.15)
-					// deflecting frontal/oblique radar waves above and below the horizon!
+					ID:              "chined_fuselage",
+					Name:            "Chined Blended Stealth Fuselage",
+					Role:            "fuselage",
+					ShellThicknessM: 0.045,
+					// 12-station sculpted stealth airframe:
+					//   X=0.0..3.0m:  sharp chined radome nose
+					//   X=3.3..6.3m:  recessed open-loop cockpit bay (beveled coaming collar)
+					//   X=7.2..18.9m: chined ContourYZ mid-body with twin dorsal engine humps + flat stealth belly
 					Sections: []model.FuselageSection{
-						{StationX: 0.0, CenterZ: 0.0, Width: 0.02, Height: 0.02, Shape: "point"},
-						{StationX: 2.6, CenterZ: 0.05, Width: 1.18, Height: 0.96, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
-						{StationX: 6.2, CenterZ: 0.15, Width: 2.85, Height: 1.55, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
-						{StationX: 10.5, CenterZ: 0.12, Width: 3.60, Height: 1.72, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
-						{StationX: 15.5, CenterZ: 0.05, Width: 3.10, Height: 1.40, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
-						{StationX: 18.9, CenterZ: 0.0, Width: 2.40, Height: 0.65, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
+						{StationX: 0.00, CenterZ: -0.04, Width: 0.02, Height: 0.02, Shape: "point"},
+						{StationX: 1.40, CenterZ: -0.02, Width: 0.96, Height: 0.72, Shape: "chine", ExpTop: 1.60, ExpBot: 1.30},
+						{StationX: 3.00, CenterZ: 0.04, Width: 1.72, Height: 1.12, Shape: "chine", ExpTop: 1.70, ExpBot: 1.30},
+						{StationX: 3.30, CenterZ: 0.06, Width: 1.88, Height: 1.22, Shape: "chine", ExpTop: 1.70, ExpBot: 1.30, OpenLoop: true, OpenArcStartDeg: 128, OpenArcEndDeg: 412},
+						{StationX: 4.80, CenterZ: 0.08, Width: 2.16, Height: 1.36, Shape: "chine", ExpTop: 1.70, ExpBot: 1.30, OpenLoop: true, OpenArcStartDeg: 128, OpenArcEndDeg: 412},
+						{StationX: 6.30, CenterZ: 0.10, Width: 2.48, Height: 1.44, Shape: "chine", ExpTop: 1.70, ExpBot: 1.30, OpenLoop: true, OpenArcStartDeg: 120, OpenArcEndDeg: 420},
+						{StationX: 7.20, CenterZ: 0.12, Width: 2.84, Height: 1.54, Shape: "chine", ExpTop: 1.50, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.42, 0.77, 0.68, 0.77, 0.40, -0.04)},
+						{StationX: 9.40, CenterZ: 0.10, Width: 3.44, Height: 1.68, Shape: "chine", ExpTop: 1.45, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.72, 0.84, 0.62, 0.84, 0.44, -0.05)},
+						{StationX: 12.20, CenterZ: 0.08, Width: 3.60, Height: 1.70, Shape: "chine", ExpTop: 1.45, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.80, 0.85, 0.56, 0.85, 0.46, -0.05)},
+						{StationX: 15.00, CenterZ: 0.06, Width: 3.40, Height: 1.56, Shape: "chine", ExpTop: 1.45, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.70, 0.78, 0.44, 0.78, 0.48, -0.04)},
+						{StationX: 17.60, CenterZ: 0.02, Width: 3.16, Height: 1.24, Shape: "chine", ExpTop: 1.45, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.58, 0.62, 0.26, 0.62, 0.52, -0.02)},
+						{StationX: 18.90, CenterZ: 0.00, Width: 2.86, Height: 0.72, Shape: "chine", ExpTop: 1.45, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.43, 0.36, 0.14, 0.36, 0.54, 0.00)},
 					},
 				},
 				{
 					ID:        "canopy",
 					Name:      "Frameless Stealth Bubble Canopy",
 					Role:      "canopy",
-					OriginCAD: math3d.Vec3{X: 2.8, Y: 0.0, Z: 0.0},
+					OriginCAD: math3d.Vec3{X: 2.85, Y: 0.0, Z: 0.0},
 					Sections: []model.FuselageSection{
-						{StationX: 0.0, CenterZ: 0.50, Width: 0.12, Height: 0.08, Shape: "ellipse"},
-						{StationX: 0.9, CenterZ: 0.60, Width: 0.92, Height: 0.90, Shape: "superellipse", ExpTop: 2.2, ExpBot: 2.0},
-						{StationX: 2.1, CenterZ: 0.70, Width: 1.14, Height: 1.24, Shape: "superellipse", ExpTop: 2.1, ExpBot: 2.0},
-						{StationX: 3.3, CenterZ: 0.80, Width: 0.96, Height: 0.96, Shape: "superellipse", ExpTop: 2.1, ExpBot: 2.0},
-						{StationX: 4.2, CenterZ: 0.88, Width: 0.14, Height: 0.10, Shape: "ellipse"},
+						{StationX: 0.00, CenterZ: 0.46, Width: 0.24, Height: 0.14, Shape: "ellipse"},
+						{StationX: 0.45, CenterZ: 0.46, Width: 1.04, Height: 0.78, Shape: "superellipse", ExpTop: 2.2, ExpBot: 2.0},
+						{StationX: 1.25, CenterZ: 0.50, Width: 1.24, Height: 1.16, Shape: "superellipse", ExpTop: 2.1, ExpBot: 2.0},
+						{StationX: 2.15, CenterZ: 0.52, Width: 1.28, Height: 1.22, Shape: "superellipse", ExpTop: 2.1, ExpBot: 2.0},
+						{StationX: 3.45, CenterZ: 0.56, Width: 1.14, Height: 0.90, Shape: "superellipse", ExpTop: 2.1, ExpBot: 2.0},
+						{StationX: 4.10, CenterZ: 0.62, Width: 0.20, Height: 0.12, Shape: "ellipse"},
 					},
+				},
+				{
+					ID:              "nacelle_right",
+					Name:            "Right Caret/DSI Stealth Intake & Engine Nacelle",
+					Role:            "nacelle",
+					OriginCAD:       math3d.Vec3{X: 5.60, Y: 1.18, Z: 0.02},
+					OpenNose:        true,
+					OpenAft:         true,
+					ShellThicknessM: 0.045,
+					Sections:        buildStealthNacelleSections(),
+				},
+				{
+					ID:              "nacelle_left",
+					Name:            "Left Caret/DSI Stealth Intake & Engine Nacelle",
+					Role:            "nacelle",
+					OriginCAD:       math3d.Vec3{X: 5.60, Y: -1.18, Z: 0.02},
+					OpenNose:        true,
+					OpenAft:         true,
+					ShellThicknessM: 0.045,
+					Sections:        buildStealthNacelleSections(),
 				},
 			},
 			Nacelles: []model.NacelleSpec{
 				{
 					ID: "sduct_nacelle", Name: "Twin S-Duct Caret/DSI Stealth Nacelles",
-					OriginCAD: math3d.Vec3{X: 5.8, Y: 0.92, Z: 0.0},
-					Length:    12.8, InletDia: 0.92, MaxDia: 1.18, ExitDia: 0.95,
+					OriginCAD: math3d.Vec3{X: 5.6, Y: 1.18, Z: 0.02},
+					Length:    12.8, InletDia: 0.94, MaxDia: 1.18, ExitDia: 0.90,
 					InletType: "caret", NozzleType: "tvc_2d", Symmetric: true,
 				},
 			},
@@ -209,7 +317,29 @@ func BuildAircraftPanelMesh(m *model.AircraftModel) (*mesh.PanelMesh, error) {
 
 	// 1. Fuselages
 	for _, fus := range m.Geometry.Fuselages {
-		ef, err := component.EvaluateFuselage(fus, 24)
+		// For exterior OML RCS meshing, evaluate recessed cockpit open-loop cutouts
+		// as closed exterior skins (sealed by the ITO canopy) so double-sided inner
+		// shell walls do not produce artificial internal specular reflections.
+		evalSpec := fus
+		if evalSpec.OpenLoop {
+			evalSpec.OpenLoop = false
+		}
+		hasOpenSec := false
+		for _, s := range evalSpec.Sections {
+			if s.OpenLoop {
+				hasOpenSec = true
+				break
+			}
+		}
+		if hasOpenSec {
+			secs := make([]model.FuselageSection, len(evalSpec.Sections))
+			copy(secs, evalSpec.Sections)
+			for i := range secs {
+				secs[i].OpenLoop = false
+			}
+			evalSpec.Sections = secs
+		}
+		ef, err := component.EvaluateFuselage(evalSpec, 24)
 		if err != nil {
 			return nil, fmt.Errorf("bridge: fuselage %q: %w", fus.ID, err)
 		}
@@ -223,6 +353,39 @@ func BuildAircraftPanelMesh(m *model.AircraftModel) (*mesh.PanelMesh, error) {
 			}
 		}
 		fm := mesh.BuildClosedLoftMesh(rings, compID, 1)
+		if (fus.OpenNose || fus.OpenAft) && len(rings) >= 2 && len(rings[0]) >= 3 {
+			nLoop := len(rings[0])
+			nSide := (len(rings) - 1) * nLoop
+			// BuildClosedLoftMesh appends nSide side quads, then nLoop start-cap tris, then nLoop end-cap tris.
+			// Strip open intake/exhaust end-caps so open serpentine S-ducts do not act as flat frontal PEC mirrors.
+			keep := make([]int, 0, len(fm.Faces))
+			for fi := range fm.Faces {
+				isNoseCap := fi >= nSide && fi < nSide+nLoop
+				isAftCap := fi >= nSide+nLoop && fi < nSide+2*nLoop
+				if (fus.OpenNose && isNoseCap) || (fus.OpenAft && isAftCap) {
+					continue
+				}
+				keep = append(keep, fi)
+			}
+			filtered := &mesh.PanelMesh{
+				Vertices:    fm.Vertices,
+				Faces:       make([][4]uint32, len(keep)),
+				FaceIsTri:   make([]bool, len(keep)),
+				Normals:     make([]math3d.Vec3, len(keep)),
+				Areas:       make([]float64, len(keep)),
+				ComponentID: make([]uint32, len(keep)),
+				SurfaceID:   make([]uint32, len(keep)),
+			}
+			for dst, src := range keep {
+				filtered.Faces[dst] = fm.Faces[src]
+				filtered.FaceIsTri[dst] = fm.FaceIsTri[src]
+				filtered.Normals[dst] = fm.Normals[src]
+				filtered.Areas[dst] = fm.Areas[src]
+				filtered.ComponentID[dst] = fm.ComponentID[src]
+				filtered.SurfaceID[dst] = fm.SurfaceID[src]
+			}
+			fm = filtered
+		}
 		appendMesh(fm)
 		compID++
 	}

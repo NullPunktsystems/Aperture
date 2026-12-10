@@ -75,4 +75,56 @@ func TestComparativeFighter5thGenVsF16(t *testing.T) {
 	if len(rep5G.RCS.FacetHotspotDBSM) != rep5G.PanelCount {
 		t.Fatalf("facet hotspot length %d != panel count %d", len(rep5G.RCS.FacetHotspotDBSM), rep5G.PanelCount)
 	}
+	if rep5G.RCS.Frontal.MedianDBSM >= -30.0 {
+		t.Fatalf("5th-gen frontal median RCS = %.2f dBsm, want < -30 dBsm", rep5G.RCS.Frontal.MedianDBSM)
+	}
+}
+
+func TestBuild5thGenStealthFighterSculptedAirframeGeometry(t *testing.T) {
+	m, err := Build5thGenStealthFighter()
+	if err != nil {
+		t.Fatalf("Build5thGenStealthFighter: %v", err)
+	}
+	if len(m.Geometry.Wings) < 3 {
+		t.Fatalf("expected >= 3 wings, got %d", len(m.Geometry.Wings))
+	}
+	if len(m.Geometry.Wings[0].Sections) != 3 {
+		t.Fatalf("expected 3-section blended LERX main_wing, got %d sections", len(m.Geometry.Wings[0].Sections))
+	}
+
+	var hasPrimary, hasCanopy, hasNacRight, hasNacLeft bool
+	var openLoopStations, contourStations int
+	for _, f := range m.Geometry.Fuselages {
+		switch f.ID {
+		case "chined_fuselage":
+			hasPrimary = true
+			if len(f.Sections) != 12 {
+				t.Errorf("chined_fuselage stations = %d, want 12", len(f.Sections))
+			}
+			for _, s := range f.Sections {
+				if s.OpenLoop {
+					openLoopStations++
+				}
+				if len(s.ContourYZ) >= 16 {
+					contourStations++
+				}
+			}
+		case "canopy":
+			hasCanopy = f.IsCanopy() && len(f.Sections) >= 5
+		case "nacelle_right":
+			hasNacRight = f.OpenNose && f.OpenAft && f.OriginCAD.Y > 0.5
+		case "nacelle_left":
+			hasNacLeft = f.OpenNose && f.OpenAft && f.OriginCAD.Y < -0.5
+		}
+	}
+	if !hasPrimary || openLoopStations < 3 || contourStations < 5 {
+		t.Fatalf("sculpted chined_fuselage incomplete: hasPrimary=%v openLoop=%d contour=%d",
+			hasPrimary, openLoopStations, contourStations)
+	}
+	if !hasCanopy {
+		t.Fatal("missing multi-station frameless bubble canopy")
+	}
+	if !hasNacRight || !hasNacLeft {
+		t.Fatalf("missing symmetric open-nose/open-aft intake nacelles: right=%v left=%v", hasNacRight, hasNacLeft)
+	}
 }
