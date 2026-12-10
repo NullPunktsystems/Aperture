@@ -254,3 +254,72 @@ func TestVerticalFinSingleVStabYawAndRudder(t *testing.T) {
 		t.Errorf("expected CnDelta[rudder] < -0.01 for vstab, got %.4f", d.CnDelta[model.SlotRudder])
 	}
 }
+
+func TestOswaldBoundedAcrossReferenceAircraft(t *testing.T) {
+	cases := []struct {
+		name  string
+		build func() (*model.AircraftModel, error)
+	}{
+		{name: "c172", build: refdata.Ref1C172},
+		{name: "b747", build: refdata.Ref2B747},
+		{name: "f16", build: refdata.Ref3F16},
+		{name: "hale", build: refdata.Ref4HALE},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := tc.build()
+			if err != nil {
+				t.Fatalf("build(%s): %v", tc.name, err)
+			}
+			rep, err := EvaluateAircraftAero(context.Background(), m, FlowCondition{
+				Mach:      0.30,
+				AltitudeM: 3000,
+				AlphaRad:  4.0 * math.Pi / 180.0,
+			})
+			if err != nil {
+				t.Fatalf("EvaluateAircraftAero(%s): %v", tc.name, err)
+			}
+			t.Logf("%s: CL=%.4f CDi=%.5f OswaldE=%.4f", tc.name, rep.CL, rep.CDi, rep.OswaldE)
+			if rep.OswaldE > 1.0+1e-9 || rep.OswaldE < 0.4 {
+				t.Errorf("%s OswaldE=%.4f out of physical bounds [0.4, 1.0]", tc.name, rep.OswaldE)
+			}
+		})
+	}
+}
+
+func TestF16TransonicSupersonicSmoothWaveDragAndCL(t *testing.T) {
+	m, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatalf("Ref3F16: %v", err)
+	}
+	machs := []float64{0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15, 1.20, 1.25, 1.60, 2.00, 2.40}
+	var prevCDW float64
+	var cl120, cl240 float64
+	for i, mach := range machs {
+		rep, err := EvaluateAircraftAero(context.Background(), m, FlowCondition{
+			Mach:      mach,
+			AltitudeM: 5000,
+			AlphaRad:  2.0 * math.Pi / 180.0,
+		})
+		if err != nil {
+			t.Fatalf("M=%.2f: %v", mach, err)
+		}
+		t.Logf("F-16 M=%.2f: CL=%.4f CD=%.5f CDWave=%.5f", mach, rep.CL, rep.CD, rep.CDWave)
+		if i > 0 && mach <= 1.25 {
+			step := math.Abs(rep.CDWave - prevCDW)
+			if step > 0.025 {
+				t.Errorf("CDWave jump too steep at M=%.2f->%.2f: dCDWave=%.5f", machs[i-1], mach, step)
+			}
+		}
+		if mach == 1.20 {
+			cl120 = rep.CL
+		}
+		if mach == 2.40 {
+			cl240 = rep.CL
+		}
+		prevCDW = rep.CDWave
+	}
+	if !(cl240 < cl120*0.85) {
+		t.Errorf("supersonic CL should decrease with Mach: CL(1.20)=%.4f, CL(2.40)=%.4f", cl120, cl240)
+	}
+}

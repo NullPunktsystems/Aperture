@@ -6,9 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cinderflaer/aperture/pkg/aero/geombridge"
 	"github.com/cinderflaer/aperture/pkg/evo/colab"
 	"github.com/cinderflaer/aperture/pkg/evo/compute"
 	"github.com/cinderflaer/aperture/pkg/model"
+	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
+	"github.com/cinderflaer/aperture/pkg/radar/rcs"
 	"github.com/cinderflaer/aperture/pkg/refdata"
 )
 
@@ -385,5 +388,70 @@ func TestSDuctNozzlePropagatesAllThreeGenomeVariables(t *testing.T) {
 	}
 	if m1.Geometry.Nacelles[0].ExitDia == m2.Geometry.Nacelles[0].ExitDia {
 		t.Fatalf("nozzleAspectRatio did not affect ExitDia: both %.4f", m1.Geometry.Nacelles[0].ExitDia)
+	}
+}
+
+func Test5thGenEvoNeverDegradesRealPhysics(t *testing.T) {
+	base, err := radarbridge.Build5thGenStealthFighter()
+	if err != nil {
+		t.Fatalf("Build5thGenStealthFighter: %v", err)
+	}
+	flow := geombridge.FlowCondition{
+		Mach:      0.85,
+		AltitudeM: 10000.0,
+		AlphaRad:  2.0 * math.Pi / 180.0,
+	}
+	rcsCfg := rcs.DefaultConfig()
+	rcsCfg.EnableSBR = true
+	rcsCfg.EnableShadowing = true
+
+	baseAero, err := geombridge.EvaluateAircraftAero(context.Background(), base, flow)
+	if err != nil {
+		t.Fatalf("base aero: %v", err)
+	}
+	baseLD := baseAero.CL / baseAero.CD
+	baseRCS := evalFrontalSectorDBSM(buildAircraftRCSMesh(base), rcsCfg)
+	t.Logf("5thgen baseline real: L/D=%.3f, frontalRCS=%.2f dBsm", baseLD, baseRCS)
+
+	for _, part := range []PartKind{PartWingPlanform, PartStealthChineTail, PartAirfoilCST} {
+		t.Run(string(part), func(t *testing.T) {
+			res, err := RunEvolution(context.Background(), base, EvolutionConfig{
+				Part:        part,
+				Backend:     BackendCPU,
+				PopSize:     8,
+				Generations: 3,
+				Seed:        77,
+				FlightMach:  0.85,
+				AltitudeM:   10000.0,
+				AlphaDeg:    2.0,
+			}, nil)
+			if err != nil {
+				t.Fatalf("RunEvolution(%s): %v", part, err)
+			}
+			applied, err := base.Clone()
+			if err != nil {
+				t.Fatalf("Clone: %v", err)
+			}
+			if res.Best.ID != res.Baseline.ID {
+				if err := mutateModelForCandidate(applied, res.Best); err != nil {
+					t.Fatalf("mutate: %v", err)
+				}
+			}
+			gotAero, err := geombridge.EvaluateAircraftAero(context.Background(), applied, flow)
+			if err != nil {
+				t.Fatalf("applied aero: %v", err)
+			}
+			gotLD := gotAero.CL / gotAero.CD
+			gotRCS := evalFrontalSectorDBSM(buildAircraftRCSMesh(applied), rcsCfg)
+			t.Logf("5thgen %s Apply Best (%s): real L/D %.3f->%.3f, real frontal RCS %.2f->%.2f dBsm",
+				part, res.Best.ID, baseLD, gotLD, baseRCS, gotRCS)
+
+			if gotLD < baseLD*0.97 {
+				t.Errorf("%s degraded real L/D: %.3f -> %.3f", part, baseLD, gotLD)
+			}
+			if gotRCS > baseRCS+0.6 {
+				t.Errorf("%s worsened real frontal RCS: %.2f -> %.2f dBsm", part, baseRCS, gotRCS)
+			}
+		})
 	}
 }

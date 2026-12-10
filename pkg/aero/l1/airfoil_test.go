@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cinderflaer/aperture/pkg/aero"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
 func TestThinAirfoilInviscidTwoPi(t *testing.T) {
@@ -84,5 +85,66 @@ func TestNACA2412Cambered(t *testing.T) {
 	}
 	if res.Points[2].CmC4 > -0.02 || res.Points[2].CmC4 < -0.09 {
 		t.Errorf("NACA 2412 Cm0=%.4f, expected ~-0.05", res.Points[2].CmC4)
+	}
+}
+
+func TestSC20714DragFloorAndTransonicClmax(t *testing.T) {
+	// Approximate supercritical SC(2)-0714 section with linearly tapered blunt TE (TEgap=0.004)
+	naca := aero.GenerateNACA4(0.02, 0.4, 0.14, 64)
+	sc2 := &aero.AirfoilSection{
+		ID:     "SC2-0714-blunt",
+		Points: make([]math3d.Vec2, len(naca.Points)),
+	}
+	mid := len(naca.Points) / 2
+	for i, pt := range naca.Points {
+		if i <= mid {
+			pt.Y += 0.002 * pt.X
+		} else {
+			pt.Y -= 0.002 * pt.X
+		}
+		sc2.Points[i] = pt
+	}
+
+	cfg := DefaultConfig()
+	alphas := make([]float64, 0, 21)
+	for deg := -4.0; deg <= 16.0; deg += 1.0 {
+		alphas = append(alphas, deg*math.Pi/180.0)
+	}
+
+	airfoils := []struct {
+		name string
+		sec  *aero.AirfoilSection
+	}{
+		{name: "NACA0012", sec: aero.GenerateNACA4(0, 0, 0.12, 64)},
+		{name: "SC2-0714", sec: sc2},
+	}
+
+	for _, af := range airfoils {
+		lowM, err := SolvePolar(context.Background(), af.sec, 0.15, 3e6, alphas, cfg)
+		if err != nil {
+			t.Fatalf("SolvePolar(%s lowM): %v", af.name, err)
+		}
+		p0Low := lowM.Points[4] // alpha=0
+		t.Logf("%s M=0.15 a=0: Cd=%.5f Cdf=%.5f Cdp=%.5f ClMax=%.3f", af.name, p0Low.Cd, p0Low.Cdf, p0Low.Cdp, lowM.ClMax)
+		if p0Low.Cd < p0Low.Cdf {
+			t.Errorf("%s Cd=%.6f < Cdf=%.6f", af.name, p0Low.Cd, p0Low.Cdf)
+		}
+		if p0Low.Cd < 0.003 {
+			t.Errorf("%s Cd=%.6f collapsed below physical floor", af.name, p0Low.Cd)
+		}
+
+		for _, mach := range []float64{0.70, 0.85} {
+			res, err := SolvePolar(context.Background(), af.sec, mach, 3e6, alphas, cfg)
+			if err != nil {
+				t.Fatalf("SolvePolar(%s, M=%.2f): %v", af.name, mach, err)
+			}
+			t.Logf("%s M=%.2f: ClMax=%.3f Cd(0)=%.5f", af.name, mach, res.ClMax, res.Points[4].Cd)
+			if res.ClMax > 2.5 {
+				t.Errorf("%s M=%.2f ClMax=%.3f exceeds physical transonic bound (2.5)", af.name, mach, res.ClMax)
+			}
+			if mach >= 0.80 && res.Points[4].Cd <= p0Low.Cd {
+				t.Errorf("%s M=%.2f Cd(0)=%.5f did not rise above low-Mach Cd=%.5f", af.name, mach, res.Points[4].Cd, p0Low.Cd)
+			}
+		}
 	}
 }

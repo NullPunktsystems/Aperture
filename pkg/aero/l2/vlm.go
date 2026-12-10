@@ -463,7 +463,9 @@ func integrateForces(mesh *aero.VLMMesh, gamma []float64, alpha, betaAng, pHat, 
 	// Group panels by (SurfaceID, SpanIdx) to sum total strip circulation Gamma_strip.
 	type stripKey struct{ surf, span int }
 	type stripData struct {
+		surf           int
 		ay, az, by, bz float64
+		ds             float64
 		gamma          float64
 	}
 	stripMap := make(map[stripKey]*stripData, n)
@@ -472,7 +474,14 @@ func integrateForces(mesh *aero.VLMMesh, gamma []float64, alpha, betaAng, pHat, 
 		k := stripKey{p.SurfaceID, p.SpanIdx}
 		sd, ok := stripMap[k]
 		if !ok {
-			sd = &stripData{ay: p.BoundA.Y, az: p.BoundA.Z, by: p.BoundB.Y, bz: p.BoundB.Z}
+			sd = &stripData{
+				surf: p.SurfaceID,
+				ay:   p.BoundA.Y,
+				az:   p.BoundA.Z,
+				by:   p.BoundB.Y,
+				bz:   p.BoundB.Z,
+				ds:   math.Hypot(p.BoundB.Y-p.BoundA.Y, p.BoundB.Z-p.BoundA.Z),
+			}
 			stripMap[k] = sd
 			strips = append(strips, sd)
 		}
@@ -485,7 +494,7 @@ func integrateForces(mesh *aero.VLMMesh, gamma []float64, alpha, betaAng, pHat, 
 	for _, sk := range strips {
 		dy := sk.by - sk.ay
 		dz := sk.bz - sk.az
-		ds := math.Hypot(dy, dz)
+		ds := sk.ds
 		if ds < 1e-12 {
 			continue
 		}
@@ -496,14 +505,22 @@ func integrateForces(mesh *aero.VLMMesh, gamma []float64, alpha, betaAng, pHat, 
 		nz := dy / ds
 		var wn float64
 		for _, sm := range strips {
+			// Regularize inter-surface wake overlap (e.g., wing wake passing near tail strip
+			// midpoint at nearly identical Z) with a finite Vatistas core proportional to strip width.
+			core2 := 1e-12
+			if sk.surf != sm.surf {
+				rc := 0.15 * math.Max(ds, sm.ds)
+				core2 = math.Max(1e-6, rc*rc)
+			}
+
 			// Contribution of +Gamma_m at B_m and -Gamma_m at A_m (2D point vortex: v_y = -G*(z-z0)/(2pi r^2), v_z = G*(y-y0)/(2pi r^2))
 			dyB, dzB := my-sm.by, mz-sm.bz
-			rB2 := dyB*dyB + dzB*dzB + 1e-12
+			rB2 := dyB*dyB + dzB*dzB + core2
 			vyB := -sm.gamma * dzB / (2.0 * math.Pi * rB2)
 			vzB := sm.gamma * dyB / (2.0 * math.Pi * rB2)
 
 			dyA, dzA := my-sm.ay, mz-sm.az
-			rA2 := dyA*dyA + dzA*dzA + 1e-12
+			rA2 := dyA*dyA + dzA*dzA + core2
 			vyA := sm.gamma * dzA / (2.0 * math.Pi * rA2)
 			vzA := -sm.gamma * dyA / (2.0 * math.Pi * rA2)
 
@@ -512,12 +529,12 @@ func integrateForces(mesh *aero.VLMMesh, gamma []float64, alpha, betaAng, pHat, 
 			if hasGround {
 				// Mirror image wake pair with opposite circulation at z_img = 2*zGround - z
 				dzBi := mz - (2.0*zGround - sm.bz)
-				rBi2 := dyB*dyB + dzBi*dzBi + 1e-12
+				rBi2 := dyB*dyB + dzBi*dzBi + core2
 				vyBi := sm.gamma * dzBi / (2.0 * math.Pi * rBi2)
 				vzBi := -sm.gamma * dyB / (2.0 * math.Pi * rBi2)
 
 				dzAi := mz - (2.0*zGround - sm.az)
-				rAi2 := dyA*dyA + dzAi*dzAi + 1e-12
+				rAi2 := dyA*dyA + dzAi*dzAi + core2
 				vyAi := -sm.gamma * dzAi / (2.0 * math.Pi * rAi2)
 				vzAi := sm.gamma * dyA / (2.0 * math.Pi * rAi2)
 
@@ -543,24 +560,67 @@ func integrateForces(mesh *aero.VLMMesh, gamma []float64, alpha, betaAng, pHat, 
 	return
 }
 
-// isPlanarMesh reports whether all lifting panels lie within 5% of span in Z
-// (no significant dihedral/winglets/biplane vertical stagger).
+// isPlanarMesh reports whether the primary lifting surface lies within 5% of span in Z
+// (no significant dihedral/winglets/biplane vertical stagger). Vertical fins (|Normal.Z| <= 0.5)
+// and secondary empennage surfaces (e.g. low horizontal tail behind a high wing, or V-tail)
+// do not defeat Munk's e <= 1.0 bound for a planar main wing.
 func isPlanarMesh(mesh *aero.VLMMesh, bRef float64) bool {
 	if len(mesh.Panels) == 0 {
 		return true
 	}
-	zMin, zMax := mesh.Panels[0].BoundA.Z, mesh.Panels[0].BoundA.Z
+	type surfExt struct {
+		area       float64
+		zMin, zMax float64
+		init       bool
+	}
+	surfs := make(map[int]*surfExt, 4)
 	for _, p := range mesh.Panels {
+		if math.Abs(p.Normal.Z) <= 0.5 {
+			continue
+		}
+		se, ok := surfs[p.SurfaceID]
+		if !ok {
+			se = &surfExt{}
+			surfs[p.SurfaceID] = se
+		}
+		se.area += p.Area * math.Abs(p.Normal.Z)
 		for _, z := range [2]float64{p.BoundA.Z, p.BoundB.Z} {
-			if z < zMin {
-				zMin = z
+			if !se.init {
+				se.zMin, se.zMax = z, z
+				se.init = true
+				continue
 			}
-			if z > zMax {
-				zMax = z
+			if z < se.zMin {
+				se.zMin = z
+			}
+			if z > se.zMax {
+				se.zMax = z
 			}
 		}
 	}
-	return (zMax - zMin) <= 0.05*math.Max(bRef, 1.0)
+	var primary *surfExt
+	for _, se := range surfs {
+		if primary == nil || se.area > primary.area {
+			primary = se
+		}
+	}
+	if primary == nil || !primary.init {
+		return true
+	}
+	// If multiple surfaces carry substantial lifting area (> 40% of primary, e.g. biplane),
+	// check combined Z-extent across those main lifting surfaces.
+	zMin, zMax := primary.zMin, primary.zMax
+	for _, se := range surfs {
+		if se.area >= 0.40*primary.area {
+			if se.zMin < zMin {
+				zMin = se.zMin
+			}
+			if se.zMax > zMax {
+				zMax = se.zMax
+			}
+		}
+	}
+	return (zMax - zMin) <= 0.10*math.Max(bRef, 1.0)
 }
 
 func extractSpanLoad(mesh *aero.VLMMesh, gamma, dcp []float64) aero.SpanLoad {

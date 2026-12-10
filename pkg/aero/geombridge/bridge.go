@@ -266,6 +266,14 @@ func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow Flow
 	cdWave := 0.0
 	cm := l2Sol.Cm
 
+	// Smooth supersonic lift-slope scaling above M > 1.02 using linear supersonic theory
+	// (4/beta_sup with finite-aspect-ratio tip correction) blended via C1 smoothstep.
+	if flow.Mach > 1.02 {
+		scale := supersonicCLScale(flow.Mach, l0Cfg.AspectRatio, l2Sol.Derivs.CLAlpha)
+		cl *= scale
+		cdi *= scale * scale
+	}
+
 	// High-speed transonic / supersonic augmentation
 	mainTC := mainWingThickRatio(wings)
 	var trPtr *highspeed.TransonicResult
@@ -275,8 +283,9 @@ func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow Flow
 		cdWave = tr.CDWave
 		cm += tr.DeltaCmTuck
 	}
-	if flow.Mach >= 1.1 && len(fuses) > 0 {
-		// Build fuselage watertight mesh and compute Eminton-Lord Area Rule wave drag
+	if flow.Mach >= 1.02 && len(fuses) > 0 {
+		// Build fuselage watertight mesh and compute Eminton-Lord Area Rule wave drag,
+		// smoothly blended from transonic Lock wave drag across M in [1.02, 1.18].
 		rings := make([][]math3d.Vec3, len(fuses[0].Rings))
 		for i, r := range fuses[0].Rings {
 			rings[i] = r.Ring3D
@@ -288,7 +297,8 @@ func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow Flow
 		for i := 0; i < nX; i++ {
 			xs[i] = x0 + fuses[0].Length*float64(i)/float64(nX-1)
 		}
-		gDist := mesh.ComputeAreaDistribution(fusePM, flow.Mach, []float64{0, math.Pi / 2}, xs)
+		evalMach := math.Max(1.05, flow.Mach)
+		gDist := mesh.ComputeAreaDistribution(fusePM, evalMach, []float64{0, math.Pi / 2}, xs)
 		aDist := aero.AreaDistribution{
 			Mach:       gDist.Mach,
 			RollAngles: gDist.RollAngles,
@@ -299,7 +309,9 @@ func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow Flow
 			Volume:     gDist.Volume,
 		}
 		if _, cdwSup, er := highspeed.EmintonLordWaveDrag(aDist, m.Ref.SRef); er == nil && cdwSup > 0 {
-			cdWave = math.Max(cdWave, cdwSup)
+			u := math.Max(0.0, math.Min(1.0, (flow.Mach-1.02)/0.16))
+			blend := u * u * (3.0 - 2.0*u)
+			cdWave = (1.0-blend)*cdWave + blend*math.Max(cdWave, cdwSup)
 		}
 	}
 
@@ -417,8 +429,12 @@ func BuildAircraftAeroDB(ctx context.Context, m *model.AircraftModel, altitudeM 
 		}
 
 		mainTC := mainWingThickRatio(wings)
+		clScale := 1.0
+		if mach > 1.02 {
+			clScale = supersonicCLScale(mach, l0Cfg.AspectRatio, d.CLAlpha)
+		}
 		for iA, a := range alphas {
-			cl := baseSol.CL + d.CLAlpha*a
+			cl := (baseSol.CL + d.CLAlpha*a) * clScale
 			cdi := cl * cl * l0Res.KInduced
 			tr := highspeed.EvaluateTransonic(mach, cl, mainTC, l0Cfg.SweepQuarterC, m.Meta.Classification == "airliner")
 			cd := l0Res.CD0Total + cdi + tr.CDWave
@@ -505,4 +521,30 @@ func vlmToAeroFieldMesh(vlm *aero.VLMMesh, sol *l2.Solution) *aero.AeroFieldMesh
 		fm.PanelID = append(fm.PanelID, uint32(i), uint32(i))
 	}
 	return fm
+}
+
+// supersonicCLScale returns a C1-smooth lift-slope scale factor above M > 1.02
+// transitioning from the subsonic M=0.82 VLM slope to linear supersonic lifting-surface
+// theory (CL_alpha_sup = (4/beta) * (1 - 1/(2*AR*beta))).
+func supersonicCLScale(mach, ar, clAlphaSub float64) float64 {
+	if mach <= 1.02 {
+		return 1.0
+	}
+	if ar < 1.0 {
+		ar = 1.0
+	}
+	if clAlphaSub < 1.0 {
+		clAlphaSub = 2.0 * math.Pi * ar / (2.0 + math.Sqrt(4.0+ar*ar*0.3276))
+	}
+	betaSup := math.Sqrt(math.Max(0.20, mach*mach-1.0))
+	var clAlphaSup float64
+	if ar*betaSup >= 1.0 {
+		clAlphaSup = (4.0 / betaSup) * (1.0 - 1.0/(2.0*ar*betaSup))
+	} else {
+		clAlphaSup = 0.5 * math.Pi * ar
+	}
+	rSup := math.Max(0.25, math.Min(1.35, clAlphaSup/clAlphaSub))
+	u := math.Max(0.0, math.Min(1.0, (mach-1.02)/0.23))
+	s := u * u * (3.0 - 2.0*u)
+	return (1.0 - s) + s*rSup
 }

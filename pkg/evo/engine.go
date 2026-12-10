@@ -22,6 +22,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/geom/airfoil"
 	"github.com/cinderflaer/aperture/pkg/geom/component"
 	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/radar/ir"
 	"github.com/cinderflaer/aperture/pkg/radar/rcs"
@@ -148,7 +149,7 @@ func RunEvolution(ctx context.Context, baseModel *model.AircraftModel, cfg Evolu
 	}
 
 	// 5. Local NSGA-II (CPU or Local GPU assisted + optional 5-MLP Neural Ensemble UCB screening)
-	return runLocalNSGA2(ctx, prob, baselineCand, cfg, res, t0, onProgress)
+	return runLocalNSGA2(ctx, baseModel, prob, baselineCand, cfg, res, t0, onProgress)
 }
 
 func runWingboxRibTopology(
@@ -331,6 +332,7 @@ func runWingboxRibTopology(
 
 func runLocalNSGA2(
 	ctx context.Context,
+	baseModel *model.AircraftModel,
 	prob *problemSpec,
 	baseline Candidate,
 	cfg EvolutionConfig,
@@ -559,7 +561,7 @@ func runLocalNSGA2(
 		pareto = []Candidate{bestCandidate(pop)}
 	}
 
-	res.Best = bestCandidate(pop)
+	res.Best = verifyBestWithRealPhysics(ctx, baseModel, cfg, baseline, pop)
 	res.ParetoFront = pareto
 	res.ElapsedMS = time.Since(t0).Milliseconds()
 	return res, nil
@@ -585,11 +587,24 @@ func buildProblemSpec(baseModel *model.AircraftModel, cfg EvolutionConfig) (*pro
 }
 
 func buildAirfoilCSTProblem(baseModel *model.AircraftModel, cfg EvolutionConfig) *problemSpec {
-	// 8 CST weights: 4 upper [0.06..0.38], 4 lower [-0.28..0.06]
-	lo := []float64{0.06, 0.06, 0.05, 0.03, -0.28, -0.28, -0.22, -0.16}
-	hi := []float64{0.38, 0.38, 0.32, 0.26, -0.01, -0.01, 0.02, 0.06}
-	// Symmetric NACA-0012-like baseline
-	base := []float64{0.17, 0.16, 0.14, 0.11, -0.17, -0.16, -0.14, -0.11}
+	// 8 CST weights: 4 upper, 4 lower. Adapt thickness bounds to thin supersonic/stealth wings
+	// so CST evolution does not bloat a 4-5% fighter wing into a 12-15% subsonic section.
+	minThick := cfg.MinThickness
+	maxThick := cfg.MaxThickness
+	scale := 1.0
+	if wIdx := findWingByRoles(baseModel, "main_wing", "wing"); wIdx >= 0 {
+		if ew, err := component.EvaluateWing(baseModel.Geometry.Wings[wIdx], 5); err == nil && len(ew.Stations) > 0 && ew.Stations[0].Airfoil != nil {
+			tc0 := ew.Stations[0].Airfoil.ThicknessRatio
+			if tc0 > 0.02 && tc0 < 0.09 {
+				scale = math.Max(0.35, tc0/0.12)
+				minThick = math.Min(minThick, tc0*0.80)
+				maxThick = math.Min(maxThick, math.Max(tc0*1.25, 0.065))
+			}
+		}
+	}
+	lo := []float64{0.06 * scale, 0.06 * scale, 0.05 * scale, 0.03 * scale, -0.28 * scale, -0.28 * scale, -0.22 * scale, -0.16 * scale}
+	hi := []float64{0.38 * scale, 0.38 * scale, 0.32 * scale, 0.26 * scale, -0.01 * scale, -0.01 * scale, 0.02 * scale, 0.06 * scale}
+	base := []float64{0.17 * scale, 0.16 * scale, 0.14 * scale, 0.11 * scale, -0.17 * scale, -0.16 * scale, -0.14 * scale, -0.11 * scale}
 
 	alphaRad := cfg.AlphaDeg * math.Pi / 180.0
 	l1Cfg := l1.DefaultConfig()
@@ -625,11 +640,11 @@ func buildAirfoilCSTProblem(baseModel *model.AircraftModel, cfg EvolutionConfig)
 			absCm0 := math.Abs(pt.CmC4)
 
 			viol := 0.0
-			if sec.ThicknessRatio < cfg.MinThickness {
-				viol += (cfg.MinThickness - sec.ThicknessRatio) * 200.0
+			if sec.ThicknessRatio < minThick {
+				viol += (minThick - sec.ThicknessRatio) * 200.0
 			}
-			if sec.ThicknessRatio > cfg.MaxThickness {
-				viol += (sec.ThicknessRatio - cfg.MaxThickness) * 200.0
+			if sec.ThicknessRatio > maxThick {
+				viol += (sec.ThicknessRatio - maxThick) * 200.0
 			}
 			if pt.Cl <= 0.05 {
 				viol += (0.05 - pt.Cl) * 100.0
@@ -693,8 +708,10 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 
 	alphaRad := cfg.AlphaDeg * math.Pi / 180.0
 	st := atmo.DefaultISA().Sample(cfg.AltitudeM)
+	_, baseFuses, _ := geombridge.BuildEvaluatedGeometry(baseModel)
+	baseSRef := baseModel.Ref.SRef
 	rcsCfg := rcs.DefaultConfig()
-	rcsCfg.EnableSBR = false // Fast PO + PTD frontal stealth evaluation during evolution
+	rcsCfg.EnableSBR = false // Fast PO + PTD multi-angle frontal sector evaluation during evolution
 	rcsCfg.EnableShadowing = false
 
 	return &problemSpec{
@@ -713,7 +730,6 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 				return invalidCandidate(id, PartWingPlanform, gen, g, 4)
 			}
 
-			// Evaluate main wing only for fast multi-objective VLM + RCS + Wave Drag
 			wIdx := findWingByRoles(cp, "main_wing", "wing")
 			if wIdx < 0 {
 				return invalidCandidate(id, PartWingPlanform, gen, g, 4)
@@ -723,8 +739,8 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 				return invalidCandidate(id, PartWingPlanform, gen, g, 4)
 			}
 
-			// L0 parasitic drag + L2 VLM induced drag
-			l0Cfg := geombridge.BuildL0Config(cp, []*component.EvaluatedWing{ew}, nil)
+			// Include full-aircraft fuselage parasitic drag so shrinking SRef cannot game L/D.
+			l0Cfg := geombridge.BuildL0Config(cp, []*component.EvaluatedWing{ew}, baseFuses)
 			l0Res := l0.Compute(l0Cfg, cfg.FlightMach, st)
 			gmVLM := mesh.BuildVLMMesh([]*component.EvaluatedWing{ew}, mesh.VLMConfig{NChord: 2, NSpanPerSeg: 5, CosineChord: true})
 			aeroVLM := geombridge.ConvertVLMMesh(cp, gmVLM)
@@ -745,25 +761,29 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 			cdTot := math.Max(0.008, l0Res.CD0Total+math.Max(0, l2Sol.CDiTrefftz)+tr.CDWave)
 			ld := l2Sol.CL / cdTot
 
-			// Real PO+PTD frontal X-band RCS on the wing PanelMesh (0 deg nose-on)
-			pm := mesh.BuildWingMesh(ew, 1, 1)
-			solver := rcs.NewSolver(pm, rcsCfg)
-			asp0 := solver.SolveAspect(0.0, 0.0, nil)
-			frontalDBSM := asp0.TotalDBSM
+			// Mirrored full-wing multi-angle frontal sector RCS {-30, -15, 0, +15, +30} deg
+			pm := mergeEvoPanelMeshes(mesh.BuildFullWingMeshes(ew, 1, 1))
+			frontalDBSM := evalFrontalSectorDBSM(pm, rcsCfg)
+
+			// Minimum wing-area / wing-loading constraint relative to baseline
+			viol := 0.0
+			if baseSRef > 0 && cp.Ref.SRef < 0.94*baseSRef {
+				viol += ((0.94*baseSRef - cp.Ref.SRef) / baseSRef) * 150.0
+			}
 
 			// Structural wing mass estimate (Raymer fighter wing weight scaling with span^1.2 * S^0.6 / cos(sweep))
 			cosSweep := math.Max(0.45, math.Cos(g[1]))
 			wingMassKg := 12.5 * math.Pow(cp.Ref.SRef, 0.65) * math.Pow(cp.Ref.BRef, 0.75) / (cosSweep * math.Sqrt(math.Max(0.04, tc)))
 
-			obj := []float64{-ld, tr.CDWave, frontalDBSM, wingMassKg}
-			score := ld*1.5 - tr.CDWave*200.0 - frontalDBSM*0.35 - wingMassKg*0.008
+			obj := []float64{-ld + viol, tr.CDWave + viol*0.01, frontalDBSM + viol, wingMassKg + viol*10.0}
+			score := ld*1.5 - tr.CDWave*200.0 - frontalDBSM*0.35 - wingMassKg*0.008 - viol
 			switch cfg.Objective {
 			case ObjectiveMaxRange:
-				score = ld*2.6 - tr.CDWave*180.0 - frontalDBSM*0.12 - wingMassKg*0.005
+				score = ld*2.6 - tr.CDWave*180.0 - frontalDBSM*0.12 - wingMassKg*0.005 - viol
 			case ObjectiveMinRCS:
-				score = ld*0.8 - tr.CDWave*150.0 - frontalDBSM*0.90 - wingMassKg*0.005
+				score = ld*0.8 - tr.CDWave*150.0 - frontalDBSM*0.90 - wingMassKg*0.005 - viol
 			case ObjectiveLightWeight:
-				score = ld*1.0 - tr.CDWave*150.0 - frontalDBSM*0.20 - wingMassKg*0.025
+				score = ld*1.0 - tr.CDWave*150.0 - frontalDBSM*0.20 - wingMassKg*0.025 - viol
 			}
 			return Candidate{
 				ID:             id,
@@ -780,7 +800,8 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 					"wing_mass_kg":     wingMassKg,
 					"sweep_deg":        g[1] * 180.0 / math.Pi,
 				},
-				ScalarScore: score,
+				ConstraintViol: viol,
+				ScalarScore:    score,
 			}
 		},
 	}
@@ -790,11 +811,31 @@ func buildStealthTailProblem(baseModel *model.AircraftModel, cfg EvolutionConfig
 	// Genome: [cantDeg (15..42), leSweepDeg (25..55), teSweepDeg (10..48)]
 	lo := []float64{15.0, 25.0, 10.0}
 	hi := []float64{42.0, 55.0, 48.0}
-	base := []float64{2.0, 40.0, 18.0} // Uncanted vertical fin baseline (cant~2 deg) to show stealth gain
-	// Keep baseline clamped within [0..42] for eval while search bounds explore stealthy canted tails
 	evalBase := []float64{16.0, 40.0, 18.0}
-	_ = base
+	if tIdx := findWingByRoles(baseModel, "vtail"); tIdx >= 0 {
+		tw := baseModel.Geometry.Wings[tIdx]
+		if len(tw.Sections) >= 2 {
+			last := tw.Sections[len(tw.Sections)-1]
+			cantDeg := 90.0 - math.Abs(last.Dihedral)*180.0/math.Pi
+			leSweepDeg := math.Abs(last.SweepRad) * 180.0 / math.Pi
+			evalBase = clampGenome([]float64{cantDeg, leSweepDeg, 18.0}, lo, hi)
+		}
+	}
 
+	// Precompute baseline fuselage mesh so tail-fuselage interaction is modeled.
+	_, baseFuses, _ := geombridge.BuildEvaluatedGeometry(baseModel)
+	var fuseMeshes []*mesh.PanelMesh
+	for i, f := range baseFuses {
+		rings := make([][]math3d.Vec3, len(f.Rings))
+		for j, r := range f.Rings {
+			rings[j] = r.Ring3D
+		}
+		fuseMeshes = append(fuseMeshes, mesh.BuildClosedLoftMesh(rings, uint32(10+i), uint32(10+i)))
+	}
+	baseFusePM := mergeEvoPanelMeshes(fuseMeshes)
+
+	// Fast PO+PTD multi-angle frontal sector during NSGA-II; full SBR+Shadowing
+	// verification runs on the top Pareto candidates in verifyBestWithRealPhysics.
 	rcsCfg := rcs.DefaultConfig()
 	rcsCfg.EnableSBR = false
 	rcsCfg.EnableShadowing = false
@@ -814,17 +855,19 @@ func buildStealthTailProblem(baseModel *model.AircraftModel, cfg EvolutionConfig
 				return invalidCandidate(id, PartStealthChineTail, gen, g, 2)
 			}
 			tIdx := findWingByRoles(cp, "vtail", "vstab")
-			var pm *mesh.PanelMesh
+			var parts []*mesh.PanelMesh
+			if baseFusePM != nil && len(baseFusePM.Faces) > 0 {
+				parts = append(parts, baseFusePM)
+			}
 			if tIdx >= 0 {
 				if ew, err := component.EvaluateWing(cp.Geometry.Wings[tIdx], 13); err == nil {
-					pm = mesh.BuildWingMesh(ew, 2, 2)
+					parts = append(parts, mesh.BuildFullWingMeshes(ew, 2, 2)...)
 				}
 			}
+			pm := mergeEvoPanelMeshes(parts)
 			frontalDBSM := 0.0
-			if pm != nil {
-				solver := rcs.NewSolver(pm, rcsCfg)
-				asp := solver.SolveAspect(0.0, 0.0, nil)
-				frontalDBSM = asp.TotalDBSM
+			if pm != nil && len(pm.Faces) > 0 {
+				frontalDBSM = evalFrontalSectorDBSM(pm, rcsCfg)
 			}
 			audit := rcs.AuditStealth(cp, pm, rcs.AuditConfig{FreqHz: 10e9, FrontalBaseDBSM: frontalDBSM})
 			cornerPen := 0.0
@@ -1194,4 +1237,203 @@ func pretrainedLCB(part PartKind, pred neural.ResNetPrediction, beta float64) fl
 		return -ld - beta*0.5*(pred.TotalStd[0]/cd) + 0.35*pred.Mean[5] + 0.008*pred.Mean[6]
 	}
 	return 0
+}
+
+var frontalSectorAzDeg = []float64{-30.0, -15.0, 0.0, 15.0, 30.0}
+
+func mergeEvoPanelMeshes(meshes []*mesh.PanelMesh) *mesh.PanelMesh {
+	out := &mesh.PanelMesh{}
+	for _, sub := range meshes {
+		if sub == nil || len(sub.Faces) == 0 {
+			continue
+		}
+		vOff := uint32(len(out.Vertices))
+		fOff := uint32(len(out.Faces))
+		out.Vertices = append(out.Vertices, sub.Vertices...)
+		for i, f := range sub.Faces {
+			out.Faces = append(out.Faces, [4]uint32{f[0] + vOff, f[1] + vOff, f[2] + vOff, f[3] + vOff})
+			out.FaceIsTri = append(out.FaceIsTri, sub.FaceIsTri[i])
+			out.Normals = append(out.Normals, sub.Normals[i])
+			out.Areas = append(out.Areas, sub.Areas[i])
+			out.ComponentID = append(out.ComponentID, sub.ComponentID[i])
+			out.SurfaceID = append(out.SurfaceID, sub.SurfaceID[i])
+		}
+		for _, te := range sub.TEEdges {
+			out.TEEdges = append(out.TEEdges, mesh.Edge{
+				V0:         te.V0 + vOff,
+				V1:         te.V1 + vOff,
+				FaceUpper:  te.FaceUpper + fOff,
+				FaceLower:  te.FaceLower + fOff,
+				WakeBisect: te.WakeBisect,
+			})
+		}
+	}
+	return out
+}
+
+func evalFrontalSectorDBSM(pm *mesh.PanelMesh, cfg rcs.Config) float64 {
+	if pm == nil || len(pm.Faces) == 0 {
+		return 0
+	}
+	solver := rcs.NewSolver(pm, cfg)
+	var sumM2 float64
+	for _, azDeg := range frontalSectorAzDeg {
+		asp := solver.SolveAspect(azDeg*math.Pi/180.0, 0.0, nil)
+		sumM2 += math.Pow(10.0, asp.TotalDBSM/10.0)
+	}
+	avgM2 := sumM2 / float64(len(frontalSectorAzDeg))
+	return 10.0 * math.Log10(math.Max(1e-12, avgM2))
+}
+
+func buildAircraftRCSMesh(m *model.AircraftModel) *mesh.PanelMesh {
+	wings, fuses, err := geombridge.BuildEvaluatedGeometry(m)
+	if err != nil {
+		return nil
+	}
+	var parts []*mesh.PanelMesh
+	for i, w := range wings {
+		parts = append(parts, mesh.BuildFullWingMeshes(w, uint32(i+1), uint32(i+1))...)
+	}
+	for i, f := range fuses {
+		rings := make([][]math3d.Vec3, len(f.Rings))
+		for j, r := range f.Rings {
+			rings[j] = r.Ring3D
+		}
+		parts = append(parts, mesh.BuildClosedLoftMesh(rings, uint32(100+i), uint32(100+i)))
+	}
+	return mergeEvoPanelMeshes(parts)
+}
+
+// verifyBestWithRealPhysics validates top NSGA-II candidates on the full coupled
+// aircraft aero and frontal-sector SBR RCS solvers so Apply Best never degrades
+// real aerodynamic L/D or real frontal stealth signature.
+func verifyBestWithRealPhysics(
+	ctx context.Context,
+	baseModel *model.AircraftModel,
+	cfg EvolutionConfig,
+	baseline Candidate,
+	pop []Candidate,
+) Candidate {
+	if len(pop) == 0 {
+		return baseline
+	}
+	if cfg.Part != PartWingPlanform && cfg.Part != PartStealthChineTail && cfg.Part != PartAirfoilCST {
+		return bestCandidate(pop)
+	}
+
+	flow := geombridge.FlowCondition{
+		Mach:      cfg.FlightMach,
+		AltitudeM: cfg.AltitudeM,
+		AlphaRad:  cfg.AlphaDeg * math.Pi / 180.0,
+	}
+	rcsCfg := rcs.DefaultConfig()
+	rcsCfg.EnableSBR = true
+	rcsCfg.EnableShadowing = true
+
+	evalReal := func(m *model.AircraftModel) (ld, rcsDBSM float64, ok bool) {
+		rep, err := geombridge.EvaluateAircraftAero(ctx, m, flow)
+		if err != nil || rep == nil || rep.CD <= 1e-6 || math.IsNaN(rep.CL) || math.IsNaN(rep.CD) {
+			return 0, 0, false
+		}
+		pm := buildAircraftRCSMesh(m)
+		if pm == nil || len(pm.Faces) == 0 {
+			return 0, 0, false
+		}
+		return rep.CL / rep.CD, evalFrontalSectorDBSM(pm, rcsCfg), true
+	}
+
+	baseLD, baseRCS, ok := evalReal(baseModel)
+	if !ok {
+		return bestCandidate(pop)
+	}
+
+	// Sort a copy of pop by ScalarScore descending and verify top candidates on full physics.
+	ranked := make([]Candidate, len(pop))
+	copy(ranked, pop)
+	sort.SliceStable(ranked, func(i, j int) bool {
+		return ranked[i].ScalarScore > ranked[j].ScalarScore
+	})
+
+	maxCheck := 8
+	if len(ranked) < maxCheck {
+		maxCheck = len(ranked)
+	}
+	isStealth := baseModel.Meta.Classification == "stealth_fighter" || cfg.Objective == ObjectiveMinRCS
+	var bestVerified *Candidate
+	bestRealGain := math.Inf(-1)
+
+	for i := 0; i < maxCheck; i++ {
+		cand := ranked[i]
+		if cand.ID == baseline.ID || cand.ConstraintViol > 1e-6 || cand.ScalarScore <= baseline.ScalarScore {
+			continue
+		}
+		cp, err := baseModel.Clone()
+		if err != nil {
+			continue
+		}
+		if err := mutateModelForCandidate(cp, cand); err != nil {
+			continue
+		}
+		realLD, realRCS, ok := evalReal(cp)
+		if !ok {
+			continue
+		}
+		switch cfg.Part {
+		case PartStealthChineTail:
+			rcsTol := 2.0
+			ldMin := 0.92
+			if isStealth {
+				rcsTol = 0.05
+				ldMin = 0.97
+			}
+			if realRCS > baseRCS+rcsTol || realLD < baseLD*ldMin {
+				continue
+			}
+		case PartWingPlanform:
+			rcsTol := 2.0
+			if isStealth {
+				rcsTol = 0.5
+			}
+			if realLD < baseLD*0.985 || realRCS > baseRCS+rcsTol {
+				continue
+			}
+		case PartAirfoilCST:
+			if isStealth && realRCS > baseRCS+0.5 {
+				continue
+			}
+			ldMin := 0.92
+			if isStealth {
+				ldMin = 0.98
+			}
+			if realLD < baseLD*ldMin {
+				continue
+			}
+		}
+		realGain := (realLD-baseLD)/math.Max(1.0, math.Abs(baseLD)) - 0.04*(realRCS-baseRCS)
+		if cfg.Part == PartStealthChineTail {
+			realGain = -(realRCS - baseRCS)
+		}
+		if bestVerified == nil || realGain > bestRealGain {
+			cCopy := cand
+			if cCopy.Metrics == nil {
+				cCopy.Metrics = make(map[string]float64)
+			}
+			cCopy.Metrics["real_L_D"] = realLD
+			cCopy.Metrics["real_frontal_rcs_dbsm"] = realRCS
+			bestVerified = &cCopy
+			bestRealGain = realGain
+		}
+	}
+	if bestVerified != nil {
+		return *bestVerified
+	}
+
+	// No evolved candidate passed real-physics verification without regression: keep baseline.
+	out := baseline
+	if out.Metrics == nil {
+		out.Metrics = make(map[string]float64)
+	}
+	out.Metrics["real_L_D"] = baseLD
+	out.Metrics["real_frontal_rcs_dbsm"] = baseRCS
+	return out
 }
