@@ -244,9 +244,9 @@ func SegmentedControl(gtx layout.Context, th *theme.Theme, labels []string, acti
 				return clicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					isActive := idx == activeIdx
 					innerMacro := op.Record(gtx.Ops)
-					innerDims := layout.Inset{Left: unit.Dp(9), Right: unit.Dp(9), Top: unit.Dp(5), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					innerDims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, lblText)
-						lbl.TextSize = unit.Sp(10.5)
+						lbl.TextSize = unit.Sp(12.5)
 						lbl.MaxLines = 1
 						if isActive {
 							lbl.Font.Weight = font.SemiBold
@@ -309,10 +309,10 @@ func SegmentedControlFull(gtx layout.Context, th *theme.Theme, labels []string, 
 				return clicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					isActive := idx == activeIdx
 					innerMacro := op.Record(gtx.Ops)
-					innerDims := layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(5), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					innerDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(7), Bottom: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							lbl := material.Body2(th.Mat, lblText)
-							lbl.TextSize = unit.Sp(10.5)
+							lbl.TextSize = unit.Sp(12.5)
 							lbl.MaxLines = 1
 							if isActive {
 								lbl.Font.Weight = font.SemiBold

@@ -119,8 +119,8 @@ func (p *LoopEditorPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			if fIdx < 0 || len(m.Geometry.Fuselages[fIdx].Sections) == 0 {
 				return layout.Inset{Top: unit.Dp(16), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, "No fuselage in model. Use + Add Part -> Fuselage Body to sculpt cross-section loops.")
-					lbl.TextSize = unit.Sp(10.5)
+					lbl := material.Body2(th.Mat, "No fuselage in model. Use + Add Part -> Fuselage / Body to sculpt cross-section loops.")
+					lbl.TextSize = unit.Sp(13)
 					lbl.Color = th.Pal.TextSecondary
 					return lbl.Layout(gtx)
 				})
@@ -139,8 +139,8 @@ func (p *LoopEditorPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 			rows := []func(gtx layout.Context) layout.Dimensions{
 				// 1. Interactive 2D Polar/Cartesian Cross-Section Canvas
 				func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(6), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						h := gtx.Dp(unit.Dp(258))
+					return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(8), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						h := gtx.Dp(unit.Dp(290))
 						cgtx := gtx
 						cgtx.Constraints.Min.Y = h
 						cgtx.Constraints.Max.Y = h
@@ -174,124 +174,130 @@ func (p *LoopEditorPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 }
 
 func (p *LoopEditorPanel) layoutHeader(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(26))
+	h := gtx.Dp(unit.Dp(32))
 	w := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
 
 	hgtx := gtx
 	hgtx.Constraints = layout.Exact(image.Pt(w, h))
-	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, "Cross-section Editor")
-				lbl.TextSize = unit.Sp(11)
-				lbl.Font.Weight = font.SemiBold
-				lbl.MaxLines = 1
-				lbl.Color = th.Pal.TextPrimary
-				return lbl.Layout(gtx)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				for p.btnClose.Clicked(gtx) {
-					p.ctrl.SetLoopEditorOpen(false)
-				}
-				return p.btnClose.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					sz := gtx.Dp(unit.Dp(16))
-					rect := image.Rect(0, 0, sz, sz)
-					col := color.NRGBA{R: 0xDC, G: 0x38, B: 0x38, A: 0xFF}
-					if p.btnClose.Hovered() {
-						col = color.NRGBA{R: 0xEF, G: 0x44, B: 0x44, A: 0xFF}
+	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, "Cross-section Editor")
+					lbl.TextSize = unit.Sp(13.5)
+					lbl.Font.Weight = font.SemiBold
+					lbl.MaxLines = 1
+					lbl.Color = th.Pal.TextPrimary
+					return lbl.Layout(gtx)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					for p.btnClose.Clicked(gtx) {
+						p.ctrl.SetLoopEditorOpen(false)
 					}
-					paint.FillShape(gtx.Ops, col, clip.UniformRRect(rect, gtx.Dp(unit.Dp(2))).Op(gtx.Ops))
-					cgtx := gtx
-					cgtx.Constraints = layout.Exact(rect.Max)
-					layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-						xLbl := material.Body2(th.Mat, "x")
-						xLbl.TextSize = unit.Sp(9.5)
-						xLbl.Font.Weight = font.Bold
-						xLbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
-						return xLbl.Layout(gtx)
+					return p.btnClose.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						sz := gtx.Dp(unit.Dp(22))
+						rect := image.Rect(0, 0, sz, sz)
+						col := color.NRGBA{R: 0xDC, G: 0x38, B: 0x38, A: 0xFF}
+						if p.btnClose.Hovered() {
+							col = color.NRGBA{R: 0xEF, G: 0x44, B: 0x44, A: 0xFF}
+						}
+						paint.FillShape(gtx.Ops, col, clip.UniformRRect(rect, gtx.Dp(unit.Dp(2))).Op(gtx.Ops))
+						cgtx := gtx
+						cgtx.Constraints = layout.Exact(rect.Max)
+						layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+							xLbl := material.Body2(th.Mat, "x")
+							xLbl.TextSize = unit.Sp(12)
+							xLbl.Font.Weight = font.Bold
+							xLbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+							return xLbl.Layout(gtx)
+						})
+						return layout.Dimensions{Size: rect.Max}
 					})
-					return layout.Dimensions{Size: rect.Max}
-				})
-			}),
-		)
+				}),
+			)
+		})
 	})
 }
 
 func (p *LoopEditorPanel) layoutUtilityBar(gtx layout.Context, th *theme.Theme, m *model.AircraftModel, fIdx int) layout.Dimensions {
 	w := gtx.Constraints.Max.X
-	h := gtx.Dp(unit.Dp(30))
+	h := gtx.Dp(unit.Dp(38))
 	paint.FillShape(gtx.Ops, th.Pal.BgCategory, clip.Rect{Max: image.Pt(w, h)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
 
 	bgtx := gtx
 	bgtx.Constraints = layout.Exact(image.Pt(w, h))
-	return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.CompactActionButton(gtx, th, &p.btnCopy, "Copy", false, color.NRGBA{}, func() {
-						if fIdx >= 0 && fIdx < len(m.Geometry.Fuselages) {
-							sIdx := clampInt(p.ctrl.ActiveStation, 0, len(m.Geometry.Fuselages[fIdx].Sections)-1)
-							p.copiedSec = m.Geometry.Fuselages[fIdx].Sections[sIdx]
-							p.hasCopied = true
-						}
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.CompactActionButton(gtx, th, &p.btnPaste, "Paste", p.hasCopied, color.NRGBA{}, func() {
-						if !p.hasCopied || fIdx < 0 {
-							return
-						}
-						sIdx := p.ctrl.ActiveStation
-						cp := p.copiedSec
-						editFuselageStation(p.ctrl, fIdx, sIdx, "Paste Cross-Section", func(s *model.FuselageSection) {
-							s.Width = cp.Width
-							s.Height = cp.Height
-							s.CenterZ = cp.CenterZ
-							s.Shape = cp.Shape
-							s.ExpTop = cp.ExpTop
-							s.ExpBot = cp.ExpBot
+	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.CompactActionButton(gtx, th, &p.btnCopy, "Copy", false, color.NRGBA{}, func() {
+							if fIdx >= 0 && fIdx < len(m.Geometry.Fuselages) {
+								sIdx := clampInt(p.ctrl.ActiveStation, 0, len(m.Geometry.Fuselages[fIdx].Sections)-1)
+								p.copiedSec = m.Geometry.Fuselages[fIdx].Sections[sIdx]
+								p.hasCopied = true
+							}
 						})
-						p.pendingSec = nil
 					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					green := color.NRGBA{R: 0x2E, G: 0x7D, B: 0x32, A: 0xFF}
-					return components.CompactActionButton(gtx, th, &p.btnApply, "Apply", false, green, func() {
-						if p.pendingSec != nil && fIdx >= 0 {
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.CompactActionButton(gtx, th, &p.btnPaste, "Paste", p.hasCopied, color.NRGBA{}, func() {
+							if !p.hasCopied || fIdx < 0 {
+								return
+							}
+							sIdx := p.ctrl.ActiveStation
+							cp := p.copiedSec
+							editFuselageStation(p.ctrl, fIdx, sIdx, "Paste Cross-Section", func(s *model.FuselageSection) {
+								s.Width = cp.Width
+								s.Height = cp.Height
+								s.CenterZ = cp.CenterZ
+								s.Shape = cp.Shape
+								s.ExpTop = cp.ExpTop
+								s.ExpBot = cp.ExpBot
+							})
+							p.pendingSec = nil
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						green := color.NRGBA{R: 0x2E, G: 0x7D, B: 0x32, A: 0xFF}
+						return components.CompactActionButton(gtx, th, &p.btnApply, "Apply", false, green, func() {
+							if p.pendingSec != nil && fIdx >= 0 {
+								cp := *p.pendingSec
+								editFuselageStation(p.ctrl, fIdx, p.ctrl.ActiveStation, "Apply Cross-Section", func(s *model.FuselageSection) {
+									*s = cp
+								})
+								p.pendingSec = nil
+							} else {
+								p.ctrl.RebuildScene()
+							}
+						})
+					})
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return layout.Dimensions{}
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return compactCheckbox(gtx, th, &p.btnAuto, "Auto", p.autoApply, func() {
+						p.autoApply = !p.autoApply
+						if p.autoApply && p.pendingSec != nil && fIdx >= 0 {
 							cp := *p.pendingSec
 							editFuselageStation(p.ctrl, fIdx, p.ctrl.ActiveStation, "Apply Cross-Section", func(s *model.FuselageSection) {
 								*s = cp
 							})
 							p.pendingSec = nil
-						} else {
-							p.ctrl.RebuildScene()
 						}
 					})
-				})
-			}),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return layout.Dimensions{}
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return compactCheckbox(gtx, th, &p.btnAuto, "Auto", p.autoApply, func() {
-					p.autoApply = !p.autoApply
-					if p.autoApply && p.pendingSec != nil && fIdx >= 0 {
-						cp := *p.pendingSec
-						editFuselageStation(p.ctrl, fIdx, p.ctrl.ActiveStation, "Apply Cross-Section", func(s *model.FuselageSection) {
-							*s = cp
-						})
-						p.pendingSec = nil
-					}
-				})
-			}),
-		)
+				}),
+			)
+		})
 	})
 }
 
@@ -302,9 +308,9 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 	}
 
 	cx := float32(sz.X) * 0.5
-	cy := float32(sz.Y) * 0.5
-	maxHalf := math.Max(math.Max(sec.Width, sec.Height)*0.5, 0.08) * 1.38
-	pxPerM := float64(min(sz.X, sz.Y)) * 0.44 / maxHalf
+	cy := float32(sz.Y) * 0.48
+	maxHalf := math.Max(math.Max(sec.Width, sec.Height)*0.5, 0.08) * 1.46
+	pxPerM := float64(min(sz.X, sz.Y)) * 0.38 / maxHalf
 
 	toScreen := func(yM, zM float64) f32.Point {
 		return f32.Pt(cx+float32(yM*pxPerM), cy-float32(zM*pxPerM))
@@ -478,23 +484,26 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 		dot := image.Rect(int(pt.X)-r, int(pt.Y)-r, int(pt.X)+r, int(pt.Y)+r)
 		paint.FillShape(gtx.Ops, dotCol, clip.UniformRRect(dot, r).Op(gtx.Ops))
 
-		// Draw crisp vertex index radially outward
+		// Draw crisp vertex index radially outward with generous clearance from contour
 		dx := pt.X - cx
 		dy := pt.Y - cy
 		dist := float32(math.Hypot(float64(dx), float64(dy)))
 		if dist < 1 {
 			dist = 1
 		}
-		lx := int(pt.X + dx/dist*12 - 5)
-		ly := int(pt.Y + dy/dist*12 - 6)
-		lx = clampInt(lx, 2, sz.X-18)
-		ly = clampInt(ly, 2, sz.Y-14)
+		radOff := float32(gtx.Dp(unit.Dp(18)))
+		halfW := float32(gtx.Dp(unit.Dp(7)))
+		halfH := float32(gtx.Dp(unit.Dp(8)))
+		lx := int(pt.X + dx/dist*radOff - halfW)
+		ly := int(pt.Y + dy/dist*radOff - halfH)
+		lx = clampInt(lx, 4, sz.X-gtx.Dp(unit.Dp(22)))
+		ly = clampInt(ly, 4, sz.Y-gtx.Dp(unit.Dp(28)))
 		off := op.Offset(image.Pt(lx, ly)).Push(gtx.Ops)
 		lgtx := gtx
 		lgtx.Constraints.Min = image.Point{}
-		lgtx.Constraints.Max = image.Pt(20, 14)
+		lgtx.Constraints.Max = image.Pt(gtx.Dp(unit.Dp(24)), gtx.Dp(unit.Dp(18)))
 		numLbl := material.Body2(th.Mat, fmt.Sprintf("%d", i))
-		numLbl.TextSize = unit.Sp(8.5)
+		numLbl.TextSize = unit.Sp(12)
 		numLbl.Color = th.Pal.TextSecondary
 		if i == p.dragVert || i == p.hoverVert {
 			numLbl.Color = magenta
@@ -509,12 +518,12 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 	if p.cursorValid {
 		coordTxt = fmt.Sprintf("Y: %+.2f  Z: %+.2f", p.cursorYM, p.cursorZM)
 	}
-	off := op.Offset(image.Pt(6, sz.Y-16)).Push(gtx.Ops)
+	off := op.Offset(image.Pt(8, sz.Y-gtx.Dp(unit.Dp(20)))).Push(gtx.Ops)
 	cgtx := gtx
 	cgtx.Constraints.Min = image.Point{}
-	cgtx.Constraints.Max = image.Pt(sz.X-12, 14)
+	cgtx.Constraints.Max = image.Pt(sz.X-16, gtx.Dp(unit.Dp(18)))
 	cLbl := material.Body2(th.Mat, coordTxt)
-	cLbl.TextSize = unit.Sp(9)
+	cLbl.TextSize = unit.Sp(12)
 	cLbl.Color = th.Pal.TextSecondary
 	cLbl.Layout(cgtx)
 	off.Pop()
@@ -539,9 +548,9 @@ func (p *LoopEditorPanel) layoutStepperAndMirrorRow(gtx layout.Context, th *them
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				boxW := gtx.Dp(unit.Dp(44))
-				boxH := gtx.Dp(unit.Dp(24))
-				return layout.Inset{Left: unit.Dp(3), Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				boxW := gtx.Dp(unit.Dp(52))
+				boxH := gtx.Dp(unit.Dp(30))
+				return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					rect := image.Rect(0, 0, boxW, boxH)
 					paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(rect).Op())
 					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
@@ -549,7 +558,7 @@ func (p *LoopEditorPanel) layoutStepperAndMirrorRow(gtx layout.Context, th *them
 					cgtx.Constraints = layout.Exact(rect.Max)
 					layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, fmt.Sprintf("%d/%d", sIdx+1, nSta))
-						lbl.TextSize = unit.Sp(10)
+						lbl.TextSize = unit.Sp(12.5)
 						lbl.Font.Weight = font.Bold
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextPrimary
@@ -930,42 +939,46 @@ func compactCheckbox(gtx layout.Context, th *theme.Theme, clk *widget.Clickable,
 			}
 		}
 	}
-	boxSz := gtx.Dp(unit.Dp(12))
+	boxSz := gtx.Dp(unit.Dp(15))
+	h := gtx.Dp(unit.Dp(26))
 	draw := func(gtx layout.Context) layout.Dimensions {
 		cgtx := gtx
-		cgtx.Constraints.Min.Y = gtx.Dp(unit.Dp(20))
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(cgtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				rect := image.Rect(0, 0, boxSz, boxSz)
-				if checked {
-					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect(rect).Op())
-					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
-					var ck clip.Path
-					ck.Begin(gtx.Ops)
-					s := float32(boxSz)
-					ck.MoveTo(f32.Pt(s*0.18, s*0.52))
-					ck.LineTo(f32.Pt(s*0.42, s*0.76))
-					ck.LineTo(f32.Pt(s*0.84, s*0.26))
-					paint.FillShape(gtx.Ops, color.NRGBA{R: 255, G: 255, B: 255, A: 255}, clip.Stroke{Path: ck.End(), Width: 1.6}.Op())
-				} else {
-					paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(rect).Op())
-					paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
-				}
-				return layout.Dimensions{Size: rect.Max}
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, label)
-					lbl.TextSize = unit.Sp(9.5)
-					lbl.MaxLines = 1
-					lbl.Color = th.Pal.TextSecondary
+		cgtx.Constraints.Min.Y = h
+		return layout.W.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min = image.Point{}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					rect := image.Rect(0, 0, boxSz, boxSz)
 					if checked {
-						lbl.Color = th.Pal.TextPrimary
+						paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect(rect).Op())
+						paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+						var ck clip.Path
+						ck.Begin(gtx.Ops)
+						s := float32(boxSz)
+						ck.MoveTo(f32.Pt(s*0.18, s*0.52))
+						ck.LineTo(f32.Pt(s*0.42, s*0.76))
+						ck.LineTo(f32.Pt(s*0.84, s*0.26))
+						paint.FillShape(gtx.Ops, color.NRGBA{R: 255, G: 255, B: 255, A: 255}, clip.Stroke{Path: ck.End(), Width: 1.8}.Op())
+					} else {
+						paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(rect).Op())
+						paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
 					}
-					return lbl.Layout(gtx)
-				})
-			}),
-		)
+					return layout.Dimensions{Size: rect.Max}
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, label)
+						lbl.TextSize = unit.Sp(12)
+						lbl.MaxLines = 1
+						lbl.Color = th.Pal.TextSecondary
+						if checked {
+							lbl.Color = th.Pal.TextPrimary
+						}
+						return lbl.Layout(gtx)
+					})
+				}),
+			)
+		})
 	}
 	if clk == nil {
 		return draw(gtx)

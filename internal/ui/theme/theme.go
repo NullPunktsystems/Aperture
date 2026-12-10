@@ -11,6 +11,7 @@ import (
 
 	"gioui.org/font/gofont"
 	"gioui.org/text"
+	"gioui.org/unit"
 	"gioui.org/widget/material"
 
 	"github.com/cinderflaer/aperture/pkg/units"
@@ -119,6 +120,8 @@ type Theme struct {
 func New() *Theme {
 	mt := material.NewTheme()
 	mt.Shaper = text.NewShaper(text.WithCollection(gofont.Collection()))
+	mt.TextSize = unit.Sp(13)
+	mt.FingerSize = unit.Dp(32)
 	t := &Theme{
 		Mat:   mt,
 		Pal:   PrecisionDark(),
