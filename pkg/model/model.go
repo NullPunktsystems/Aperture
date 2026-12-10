@@ -1,0 +1,299 @@
+// Package model defines AeroSym's immutable Copy-on-Write AircraftModel,
+// canonical component specifications, content-addressed RevisionID &
+// ProvenanceHash, canonical ControlSlot indices, SolverDiagnostics,
+// ProgressEvent, and command-sourced branching undo/redo history.
+package model
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"math"
+
+	"github.com/cinderflaer/aerosym/pkg/math3d"
+)
+
+// Canonical Schema IDs locked across all AeroSym packages.
+const (
+	SchemaProject    = "aerosym.project.v1"
+	SchemaAircraft   = "aerosym.aircraft.v1"
+	SchemaAeroDB     = "aerosym.aerodb.v1"
+	SchemaTelemetry  = "aerosym.telemetry.v1"
+	SchemaProvenance = "aerosym.provenance.v1"
+)
+
+// RevisionID uniquely identifies an immutable AircraftModel snapshot.
+// Format: "rev:" + lowercase hex SHA-256 of canonical deterministic JSON.
+type RevisionID string
+
+// ControlSlot indexes the fixed-size zero-allocation [16]float64 control array
+// shared between pkg/geom, pkg/aero, pkg/flight, pkg/fcs, and internal/ui.
+type ControlSlot uint8
+
+const (
+	SlotElevator     ControlSlot = 0  // + TE down (Cm_de < 0)
+	SlotAileron      ControlSlot = 1  // + right TE down / left TE up (Cl_da < 0)
+	SlotRudder       ControlSlot = 2  // + TE left (Cn_dr < 0)
+	SlotFlap         ControlSlot = 3  // + TE down
+	SlotSlat         ControlSlot = 4  // + LE down
+	SlotSpeedbrake   ControlSlot = 5  // [0, 1] stowed -> deployed
+	SlotCanard       ControlSlot = 6  // + TE down
+	SlotLeftElevon   ControlSlot = 7  // + TE down
+	SlotRightElevon  ControlSlot = 8  // + TE down
+	SlotLeftSpoiler  ControlSlot = 9  // [0, 1]
+	SlotRightSpoiler ControlSlot = 10 // [0, 1]
+	SlotTVCPitch     ControlSlot = 11 // rad, + nozzle down -> nose up
+	SlotTVCYaw       ControlSlot = 12 // rad, + nozzle left -> nose right
+	SlotGear         ControlSlot = 13 // [0, 1] retracted -> extended
+	SlotAux0         ControlSlot = 14
+	SlotAux1         ControlSlot = 15
+
+	NumControlSlots = 16
+)
+
+// AircraftMetadata holds descriptive project/aircraft identity fields.
+type AircraftMetadata struct {
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Classification string   `json:"classification"` // e.g. "fighter", "airliner", "ga", "uav"
+	Author         string   `json:"author,omitempty"`
+	Description    string   `json:"description,omitempty"`
+	Tags           []string `json:"tags,omitempty"`
+}
+
+// ReferenceGeom holds canonical aerodynamic reference quantities in SI units.
+type ReferenceGeom struct {
+	SRef   float64     `json:"s_ref"`   // Reference wing area (m^2)
+	BRef   float64     `json:"b_ref"`   // Reference wingspan (m)
+	CRef   float64     `json:"c_ref"`   // Mean aerodynamic chord MAC (m)
+	MRCCAD math3d.Vec3 `json:"mrc_cad"` // Moment Reference Center in CAD frame (m)
+}
+
+// AirfoilSpec defines a 2D airfoil parametrically or via external Selig .dat reference.
+type AirfoilSpec struct {
+	Type     string    `json:"type"`               // "naca4", "naca5", "naca6", "cst", "sc2", "biconvex", "diamond", "selig"
+	Code     string    `json:"code,omitempty"`     // e.g. "2412", "0012", "SC(2)-0714"
+	FileRef  string    `json:"file_ref,omitempty"` // Relative path under airfoils/
+	UpperCST []float64 `json:"upper_cst,omitempty"`
+	LowerCST []float64 `json:"lower_cst,omitempty"`
+	ThickMax float64   `json:"thick_max,omitempty"` // t/c for biconvex/diamond
+	TEGap    float64   `json:"te_gap,omitempty"`
+}
+
+// WingSection defines one spanwise station of a multi-section WingSpec.
+type WingSection struct {
+	SpanY     float64     `json:"span_y"`               // Spanwise station (m)
+	Chord     float64     `json:"chord"`                // Local chord (m)
+	SweepRad  float64     `json:"sweep_rad"`            // Leading-edge or c/4 sweep (rad)
+	Dihedral  float64     `json:"dihedral_rad"`         // Dihedral angle (rad)
+	TwistRad  float64     `json:"twist_rad"`            // Geometric twist / washout (rad)
+	Airfoil   AirfoilSpec `json:"airfoil"`
+	SweepFrac float64     `json:"sweep_frac,omitempty"` // Chord fraction for sweep (default 0.25)
+}
+
+// WingSpec defines a lifting surface (main wing, H-tail, V-tail, canard, LERX, winglet).
+type WingSpec struct {
+	ID        string        `json:"id"`
+	Name      string        `json:"name"`
+	Role      string        `json:"role"` // "main_wing", "hstab", "vstab", "canard", "vtail", "lerx", "winglet"
+	Symmetric bool          `json:"symmetric"`
+	OriginCAD math3d.Vec3   `json:"origin_cad"` // Root leading-edge origin in CAD frame (m)
+	Incidence float64       `json:"incidence_rad"`
+	Sections  []WingSection `json:"sections"`
+}
+
+// FuselageSection defines one axial loft station of a FuselageSpec.
+type FuselageSection struct {
+	StationX float64 `json:"station_x"` // Axial station in CAD frame (m)
+	CenterZ  float64 `json:"center_z"`  // Spine Z camber (m)
+	Width    float64 `json:"width"`     // Full width (m)
+	Height   float64 `json:"height"`    // Full height (m)
+	Shape    string  `json:"shape"`     // "point", "ellipse", "superellipse", "cst"
+	ExpTop   float64 `json:"exp_top,omitempty"`
+	ExpBot   float64 `json:"exp_bot,omitempty"`
+}
+
+// FuselageSpec defines a lofted body (fuselage, canopy, external pod).
+type FuselageSpec struct {
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	OriginCAD math3d.Vec3       `json:"origin_cad"`
+	Sections  []FuselageSection `json:"sections"`
+}
+
+// NacelleSpec defines an engine nacelle, inlet, or nozzle geometry.
+type NacelleSpec struct {
+	ID         string      `json:"id"`
+	Name       string      `json:"name"`
+	OriginCAD  math3d.Vec3 `json:"origin_cad"`
+	Length     float64     `json:"length"`
+	InletDia   float64     `json:"inlet_dia"`
+	MaxDia     float64     `json:"max_dia"`
+	ExitDia    float64     `json:"exit_dia"`
+	InletType  string      `json:"inlet_type"`  // "pitot", "caret", "ramp", "dsi"
+	NozzleType string      `json:"nozzle_type"` // "convergent", "condi", "tvc_2d"
+	Symmetric  bool        `json:"symmetric"`
+}
+
+// ControlSurfaceSpec defines an articulated aerodynamic control surface.
+type ControlSurfaceSpec struct {
+	ID          string      `json:"id"`
+	ParentID    string      `json:"parent_id"` // WingSpec.ID or FuselageSpec.ID
+	Type        string      `json:"type"`      // "aileron", "elevator", "rudder", "flap", "slat", "elevon", "spoiler", "speedbrake"
+	Slot        ControlSlot `json:"slot"`
+	EtaIn       float64     `json:"eta_in"`        // Inboard span fraction [0, 1]
+	EtaOut      float64     `json:"eta_out"`       // Outboard span fraction [0, 1]
+	HingeFracIn float64     `json:"hinge_frac_in"` // Chordwise hinge fraction
+	HingeFracOut float64    `json:"hinge_frac_out"`
+	MinDeflRad  float64     `json:"min_defl_rad"`
+	MaxDeflRad  float64     `json:"max_defl_rad"`
+	Symmetric   bool        `json:"symmetric"`
+	AntiSym     bool        `json:"anti_sym"` // True for differential roll surfaces (ailerons)
+}
+
+// StoreSpec defines an underwing or fuselage external store / pylon.
+type StoreSpec struct {
+	ID           string      `json:"id"`
+	Name         string      `json:"name"`
+	MountCAD     math3d.Vec3 `json:"mount_cad"`
+	Length       float64     `json:"length"`
+	Diameter     float64     `json:"diameter"`
+	MassKg       float64     `json:"mass_kg"`
+	Jettisonable bool        `json:"jettisonable"`
+	Symmetric    bool        `json:"symmetric"`
+}
+
+// GeometryTree holds the complete parametric aircraft geometry definition.
+type GeometryTree struct {
+	Wings     []WingSpec           `json:"wings,omitempty"`
+	Fuselages []FuselageSpec       `json:"fuselages,omitempty"`
+	Nacelles  []NacelleSpec        `json:"nacelles,omitempty"`
+	Controls  []ControlSurfaceSpec `json:"controls,omitempty"`
+	Stores    []StoreSpec          `json:"stores,omitempty"`
+}
+
+// MassItem defines a lumped or distributed mass entry in CAD coordinates.
+type MassItem struct {
+	ID         string      `json:"id"`
+	Name       string      `json:"name"`
+	Category   string      `json:"category"` // "structure", "propulsion", "systems", "fuel", "payload"
+	MassKg     float64     `json:"mass_kg"`
+	CGCAD      math3d.Vec3 `json:"cg_cad"`
+	InertiaKgM2 math3d.Mat3 `json:"inertia_kg_m2,omitempty"` // Local inertia about item CG (Body FRD)
+}
+
+// PropulsionSpec defines an engine installation and cycle parameters.
+type PropulsionSpec struct {
+	ID             string      `json:"id"`
+	Name           string      `json:"name"`
+	Type           string      `json:"type"` // "piston_prop", "turboprop", "turbojet", "turbofan", "electric"
+	Count          int         `json:"count"`
+	ThrustPointCAD math3d.Vec3 `json:"thrust_point_cad"`
+	MaxThrustN     float64     `json:"max_thrust_n"`
+	MaxABThrustN   float64     `json:"max_ab_thrust_n,omitempty"`
+	BypassRatio    float64     `json:"bypass_ratio,omitempty"`
+	OPR            float64     `json:"opr,omitempty"`
+	TITMaxK        float64     `json:"tit_max_k,omitempty"`
+}
+
+// StructureSpec defines structural envelope and wingbox sizing parameters.
+type StructureSpec struct {
+	NLimitPos     float64 `json:"n_limit_pos"`     // Positive limit load factor (g)
+	NLimitNeg     float64 `json:"n_limit_neg"`     // Negative limit load factor (g)
+	SafetyFactor  float64 `json:"safety_factor"`   // Default 1.5
+	FrontSparFrac float64 `json:"front_spar_frac"` // e.g. 0.15
+	RearSparFrac  float64 `json:"rear_spar_frac"`  // e.g. 0.65
+	MaterialSpec  string  `json:"material_spec"`   // e.g. "AMS-4045 (7075-T6)"
+}
+
+// FCSSpec defines flight control law topology & actuator limits.
+type FCSSpec struct {
+	Architecture string            `json:"architecture"` // "mechanical", "sas", "fbw_cas", "fbw_ndi"
+	Gains        map[string]float64 `json:"gains,omitempty"`
+}
+
+// ManufacturingSpec holds global drawing/PMI/DFM metadata for pkg/blueprint.
+type ManufacturingSpec struct {
+	PartNumberPrefix string  `json:"part_number_prefix,omitempty"`
+	CageCode         string  `json:"cage_code,omitempty"`
+	Standard         string  `json:"standard,omitempty"` // "ASME_Y14_5_2018", "ISO_1101"
+	MinTEThicknessM  float64 `json:"min_te_thickness_m,omitempty"`
+	DefaultProfileTol float64 `json:"default_profile_tol_m,omitempty"`
+}
+
+// AircraftModel is an immutable, thread-safe snapshot of the entire aircraft.
+type AircraftModel struct {
+	Schema        string            `json:"schema"`
+	Revision      RevisionID        `json:"revision"`
+	ParentRev     RevisionID        `json:"parent_rev,omitempty"`
+	Meta          AircraftMetadata  `json:"meta"`
+	Ref           ReferenceGeom     `json:"ref"`
+	Geometry      GeometryTree      `json:"geometry"`
+	MassItems     []MassItem        `json:"mass_items,omitempty"`
+	Propulsion    []PropulsionSpec  `json:"propulsion,omitempty"`
+	Structure     StructureSpec     `json:"structure"`
+	FCS           FCSSpec           `json:"fcs"`
+	Manufacturing ManufacturingSpec `json:"manufacturing,omitempty"`
+}
+
+// ComputeRevision computes the canonical content-addressed SHA-256 RevisionID
+// excluding transient Revision/ParentRev fields so identical content always yields
+// the exact same RevisionID.
+func (m *AircraftModel) ComputeRevision() (RevisionID, error) {
+	if m == nil {
+		return "", errors.New("model: nil AircraftModel")
+	}
+	cp := *m
+	cp.Revision = ""
+	cp.ParentRev = ""
+	if cp.Schema == "" {
+		cp.Schema = SchemaAircraft
+	}
+	raw, err := CanonicalJSON(cp)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return RevisionID("rev:" + hex.EncodeToString(sum[:])), nil
+}
+
+// Finalize computes and stamps Revision (and default Schema) on a newly created snapshot.
+func (m *AircraftModel) Finalize() error {
+	if m.Schema == "" {
+		m.Schema = SchemaAircraft
+	}
+	rev, err := m.ComputeRevision()
+	if err != nil {
+		return err
+	}
+	m.Revision = rev
+	return nil
+}
+
+// Clone returns a deep copy of AircraftModel suitable for copy-on-write mutation.
+func (m *AircraftModel) Clone() (*AircraftModel, error) {
+	if m == nil {
+		return nil, errors.New("model: nil AircraftModel")
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	var cp AircraftModel
+	if err := json.Unmarshal(data, &cp); err != nil {
+		return nil, err
+	}
+	return &cp, nil
+}
+
+// NormalizeFloat canonicalizes -0.0 to +0.0 and rejects NaN/Inf.
+func NormalizeFloat(v float64) (float64, error) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, errors.New("model: non-finite float value")
+	}
+	if v == 0 {
+		return 0, nil
+	}
+	return v, nil
+}
