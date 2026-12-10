@@ -350,8 +350,9 @@ func runLocalNSGA2(
 	}
 	assignNSGA2Ranks(pop)
 
-	// Optional online 5-MLP deep ensemble surrogate
+	// Optional online 5-MLP deep ensemble surrogate (+ automatic pretrained Colab L4 ResNet warm-start)
 	var ens *neural.Ensemble
+	var pretrained *neural.ResNetEnsemble
 	oversample := cfg.SurrogateOversample
 	if oversample < 2 {
 		oversample = 10
@@ -365,6 +366,16 @@ func runLocalNSGA2(
 		surrWarmup = cfg.PopSize
 	}
 	if cfg.UseNeuralSurrogate {
+		switch cfg.Part {
+		case PartAirfoilCST:
+			if p, err := neural.LoadPretrainedAirfoil(); err == nil && p != nil {
+				pretrained = p
+			}
+		case PartWingPlanform:
+			if p, err := neural.LoadPretrainedFighterWing(); err == nil && p != nil {
+				pretrained = p
+			}
+		}
 		ens = neural.NewEnsemble(neural.Config{
 			InputDim:     nVars,
 			OutputDim:    nObj,
@@ -383,12 +394,16 @@ func runLocalNSGA2(
 			return nil, ctx.Err()
 		}
 
-		// Train online neural ensemble if enabled and warmed up
+		// Train online neural ensemble if enabled and warmed up (or warm-start immediately with pretrained Colab L4 ResNet)
 		surrActive := false
 		surrR2 := 0.0
 		surrMAE := 0.0
 		screened := 0
-		if ens != nil && len(archiveX) >= surrWarmup {
+		if pretrained != nil && len(archiveX) < surrWarmup {
+			surrActive = true
+			surrR2 = pretrained.Checkpoint.ValR2
+			surrMAE = pretrained.Checkpoint.ValMAE
+		} else if ens != nil && len(archiveX) >= surrWarmup {
 			metrics, ferr := ens.Fit(archiveX, archiveY, 18)
 			if ferr == nil {
 				surrActive = true
@@ -424,7 +439,14 @@ func runLocalNSGA2(
 			}
 			ranked := make([]scored, len(childGenomes))
 			for i, g := range childGenomes {
-				lcb, _, _ := ens.AcquisitionLCB(g, surrBeta)
+				var lcb float64
+				if pretrained != nil && len(archiveX) < surrWarmup {
+					xFeat := buildPretrainedInput(cfg, g)
+					pred := pretrained.Predict(xFeat)
+					lcb = pretrainedLCB(cfg.Part, pred, surrBeta)
+				} else {
+					lcb, _, _ = ens.AcquisitionLCB(g, surrBeta)
+				}
 				ranked[i] = scored{idx: i, lcb: lcb}
 			}
 			sort.Slice(ranked, func(i, j int) bool { return ranked[i].lcb < ranked[j].lcb })
@@ -1086,4 +1108,31 @@ func copyMetrics(m map[string]float64) map[string]float64 {
 		out[k] = v
 	}
 	return out
+}
+
+func buildPretrainedInput(cfg EvolutionConfig, g []float64) []float64 {
+	if cfg.Part == PartAirfoilCST && len(g) >= 8 {
+		return []float64{g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], cfg.FlightMach, 6.477, cfg.AlphaDeg, 0.002}
+	}
+	if cfg.Part == PartWingPlanform && len(g) >= 5 {
+		span := 2.0 * g[0]
+		rootC := 4.5
+		tipC := rootC * g[2]
+		return []float64{span, rootC, tipC, g[1] * 180.0 / math.Pi, g[4] * 180.0 / math.Pi, g[3] * 180.0 / math.Pi, 0.06, 25.0, cfg.FlightMach, cfg.AlphaDeg}
+	}
+	return g
+}
+
+func pretrainedLCB(part PartKind, pred neural.ResNetPrediction, beta float64) float64 {
+	if part == PartAirfoilCST && len(pred.Mean) >= 4 {
+		// Output 3 is L/D (maximize => minimize -L/D), Output 2 is Cm
+		return -(pred.Mean[3] + beta*pred.TotalStd[3]) + 15.0*math.Abs(pred.Mean[2])
+	}
+	if part == PartWingPlanform && len(pred.Mean) >= 7 {
+		// Outputs: [CL, CDi, CD0, CDw, Cm_alpha, FrontalRCS_dBsm, WingMassKg]
+		cd := math.Max(0.008, pred.Mean[1]+pred.Mean[2]+pred.Mean[3])
+		ld := pred.Mean[0] / cd
+		return -ld - beta*0.5*(pred.TotalStd[0]/cd) + 0.35*pred.Mean[5] + 0.008*pred.Mean[6]
+	}
+	return 0
 }
