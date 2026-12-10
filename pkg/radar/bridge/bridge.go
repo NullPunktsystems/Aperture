@@ -97,6 +97,7 @@ func Build5thGenStealthFighter() (*model.AircraftModel, error) {
 				{
 					ID:   "chined_fuselage",
 					Name: "Chined Blended Stealth Fuselage",
+					Role: "fuselage",
 					// Sharp lateral chines modeled with diamond/low-exponent superellipse (ExpTop=1.35, ExpBot=1.15)
 					// deflecting frontal/oblique radar waves above and below the horizon!
 					Sections: []model.FuselageSection{
@@ -106,6 +107,19 @@ func Build5thGenStealthFighter() (*model.AircraftModel, error) {
 						{StationX: 10.5, CenterZ: 0.12, Width: 3.60, Height: 1.72, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
 						{StationX: 15.5, CenterZ: 0.05, Width: 3.10, Height: 1.40, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
 						{StationX: 18.9, CenterZ: 0.0, Width: 2.40, Height: 0.65, Shape: "superellipse", ExpTop: 1.35, ExpBot: 1.15},
+					},
+				},
+				{
+					ID:        "canopy",
+					Name:      "Frameless Stealth Bubble Canopy",
+					Role:      "canopy",
+					OriginCAD: math3d.Vec3{X: 2.8, Y: 0.0, Z: 0.0},
+					Sections: []model.FuselageSection{
+						{StationX: 0.0, CenterZ: 0.50, Width: 0.12, Height: 0.08, Shape: "ellipse"},
+						{StationX: 0.9, CenterZ: 0.60, Width: 0.92, Height: 0.90, Shape: "superellipse", ExpTop: 2.2, ExpBot: 2.0},
+						{StationX: 2.1, CenterZ: 0.70, Width: 1.14, Height: 1.24, Shape: "superellipse", ExpTop: 2.1, ExpBot: 2.0},
+						{StationX: 3.3, CenterZ: 0.80, Width: 0.96, Height: 0.96, Shape: "superellipse", ExpTop: 2.1, ExpBot: 2.0},
+						{StationX: 4.2, CenterZ: 0.88, Width: 0.14, Height: 0.10, Shape: "ellipse"},
 					},
 				},
 			},

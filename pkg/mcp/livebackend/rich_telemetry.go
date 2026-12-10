@@ -557,16 +557,24 @@ func estimateWettedAreaAndFineness(m *model.AircraftModel) (wettedM2, fineness f
 	if m == nil {
 		return 0, 0
 	}
-	for _, f := range m.Geometry.Fuselages {
+	for fi, f := range m.Geometry.Fuselages {
 		if len(f.Sections) < 2 {
 			continue
 		}
+		role := strings.ToLower(strings.TrimSpace(f.Role))
+		isSecondary := fi > 0 || (role != "" && role != "fuselage")
 		for i := 0; i < len(f.Sections)-1; i++ {
 			s0, s1 := f.Sections[i], f.Sections[i+1]
 			dx := math.Abs(s1.StationX - s0.StationX)
 			p0 := math.Pi * (0.5 * (s0.Width + s0.Height))
 			p1 := math.Pi * (0.5 * (s1.Width + s1.Height))
-			wettedM2 += 0.5 * (p0 + p1) * dx
+			if isSecondary && fi > 0 {
+				frac0 := stationExposedFraction(f, s0, m.Geometry.Fuselages[:fi])
+				frac1 := stationExposedFraction(f, s1, m.Geometry.Fuselages[:fi])
+				wettedM2 += 0.5 * (p0*frac0 + p1*frac1) * dx * 1.05
+			} else {
+				wettedM2 += 0.5 * (p0 + p1) * dx
+			}
 		}
 	}
 	for _, w := range m.Geometry.Wings {
@@ -601,6 +609,61 @@ func estimateWettedAreaAndFineness(m *model.AircraftModel) (wettedM2, fineness f
 		}
 	}
 	return sanitizeFinite(wettedM2, 0), sanitizeFinite(fineness, 0)
+}
+
+func stationExposedFraction(f model.FuselageSpec, s model.FuselageSection, earlier []model.FuselageSpec) float64 {
+	if len(earlier) == 0 {
+		return 1.0
+	}
+	const nSamples = 24
+	x := f.OriginCAD.X + s.StationX
+	cZ, rY, rZ := sectionEnvelopeBounds(f, s)
+	if rY <= 1e-6 && rZ <= 1e-6 {
+		pt := math3d.Vec3{X: x, Y: f.OriginCAD.Y, Z: cZ}
+		for _, prev := range earlier {
+			if pointInsideFuselageEnvelope(prev, pt) {
+				return 0.0
+			}
+		}
+		return 1.0
+	}
+	outside := 0
+	for j := 0; j < nSamples; j++ {
+		theta := 2.0 * math.Pi * float64(j) / float64(nSamples)
+		pt := math3d.Vec3{
+			X: x,
+			Y: f.OriginCAD.Y + rY*math.Cos(theta),
+			Z: cZ + rZ*math.Sin(theta),
+		}
+		buried := false
+		for _, prev := range earlier {
+			if pointInsideFuselageEnvelope(prev, pt) {
+				buried = true
+				break
+			}
+		}
+		if !buried {
+			outside++
+		}
+	}
+	return float64(outside) / float64(nSamples)
+}
+
+func pointInsideFuselageEnvelope(f model.FuselageSpec, pt math3d.Vec3) bool {
+	if len(f.Sections) < 2 {
+		return false
+	}
+	minX, maxX := sfFuselageXRange(f)
+	if pt.X < minX-1e-6 || pt.X > maxX+1e-6 {
+		return false
+	}
+	cZ, rY, rZ, _, _ := sfFuselageProfileAt(f, pt.X)
+	if rY <= 1e-5 || rZ <= 1e-5 {
+		return false
+	}
+	dy := (pt.Y - f.OriginCAD.Y) / rY
+	dz := (pt.Z - cZ) / rZ
+	return dy*dy+dz*dz <= 1.0+1e-6
 }
 
 func computeBalanceAndPerformance(

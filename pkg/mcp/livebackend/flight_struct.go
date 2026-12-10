@@ -5,9 +5,11 @@ import (
 	"math"
 	"strings"
 
+	"github.com/cinderflaer/aperture/pkg/aero/geombridge"
 	"github.com/cinderflaer/aperture/pkg/atmo"
 	"github.com/cinderflaer/aperture/pkg/fcs"
 	"github.com/cinderflaer/aperture/pkg/flight"
+	flightbridge "github.com/cinderflaer/aperture/pkg/flight/bridge"
 	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/mass"
 	"github.com/cinderflaer/aperture/pkg/math3d"
@@ -293,7 +295,10 @@ func defaultCycleConfig(cycleType string) prop.CycleConfig {
 }
 
 func (lb *LiveBackend) handleMassCompute(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
-	mm := buildMassModel(m)
+	lb.mu.RLock()
+	hw := lb.activeHardware
+	lb.mu.RUnlock()
+	mm := flightbridge.BuildMassModelWithHardware(m, hw)
 	st, err := mm.Compute()
 	if err != nil {
 		return nil, err
@@ -457,9 +462,77 @@ func (lb *LiveBackend) handleStructuresFlutter(ctx context.Context, m *model.Air
 
 // simpleAeroProvider provides clean, physically realistic linear+induced 6-DOF
 // aerodynamics for livebackend trim/linearization/simulation without needing
-// a pre-built AeroDB file on disk.
+// a pre-built AeroDB file on disk. When VLM derivatives are available for the
+// aircraft, lateral-directional derivatives (CY_b, Cl_b, Cl_p, Cl_r, Cn_b,
+// Cn_p, Cn_r) reflect the real wing/empennage geometry about the actual CG.
 type simpleAeroProvider struct {
-	ref model.ReferenceGeom
+	ref    model.ReferenceGeom
+	cyBeta float64
+	clBeta float64
+	clp    float64
+	clr    float64
+	cnBeta float64
+	cnp    float64
+	cnr    float64
+}
+
+func newSimpleAeroProvider(m *model.AircraftModel, ref model.ReferenceGeom) simpleAeroProvider {
+	p := simpleAeroProvider{
+		ref:    ref,
+		cyBeta: -0.45,
+		clBeta: -0.09,
+		clp:    -0.45,
+		clr:    0.12,
+		cnBeta: 0.08,
+		cnp:    0.0,
+		cnr:    -0.14,
+	}
+	if m == nil || len(m.Geometry.Wings) == 0 {
+		return p
+	}
+	evalModel := *m
+	evalModel.Ref = ref
+	rep, err := geombridge.EvaluateAircraftAero(context.Background(), &evalModel, geombridge.FlowCondition{
+		Mach:      0.35,
+		AltitudeM: 1500.0,
+		AlphaRad:  2.0 * math.Pi / 180.0,
+	})
+	if err != nil || rep == nil || rep.L2 == nil {
+		return p
+	}
+	d := rep.L2.Derivs
+	if isFiniteNum(d.CYBeta) && d.CYBeta < 0 {
+		p.cyBeta = d.CYBeta
+	}
+	if isFiniteNum(d.ClBeta) {
+		p.clBeta = d.ClBeta
+	}
+	if isFiniteNum(d.Clp) && d.Clp < -0.05 {
+		p.clp = d.Clp
+	}
+	if isFiniteNum(d.Clr) {
+		p.clr = d.Clr
+	}
+	if isFiniteNum(d.CnBeta) {
+		p.cnBeta = d.CnBeta
+	}
+	if isFiniteNum(d.Cnp) {
+		p.cnp = d.Cnp
+	}
+	if isFiniteNum(d.Cnr) {
+		// Inviscid VLM omits wing profile-drag yaw damping (-CD0/4) and any active SAS yaw damper.
+		cd0Visc := 0.02
+		if isFiniteNum(rep.CD0) && rep.CD0 > 0 {
+			cd0Visc = math.Min(rep.CD0, 0.12)
+		}
+		p.cnr = d.Cnr - 0.25*cd0Visc
+		if m.FCS.Gains != nil {
+			if kr, ok := m.FCS.Gains["yaw_damper_kr"]; ok && isFiniteNum(kr) && kr > 0 {
+				p.cnr -= 0.05 * math.Min(kr, 4.0)
+			}
+		}
+	}
+	return p
 }
 
 func (a simpleAeroProvider) RefGeom() model.ReferenceGeom { return a.ref }
@@ -470,16 +543,16 @@ func (a simpleAeroProvider) Lookup(q *flight.AeroQuery, out *flight.AeroCoeffs) 
 	cl := cl0 + clAlpha*q.Alpha + 0.45*q.Controls[model.SlotElevator]
 	ar := (a.ref.BRef * a.ref.BRef) / math.Max(1.0, a.ref.SRef)
 	cd := 0.028 + (cl*cl)/(math.Pi*ar*0.82)
-	cy := -0.45*q.Beta + 0.18*q.Controls[model.SlotRudder]
+	cy := a.cyBeta*q.Beta + 0.18*q.Controls[model.SlotRudder]
 
 	ca := math.Cos(q.Alpha)
 	sa := math.Sin(q.Alpha)
 	out.CL, out.CD, out.CY = cl, cd, cy
 	out.CX = -cd*ca + cl*sa
 	out.CZ = -cd*sa - cl*ca
-	out.Cl = -0.09*q.Beta - 0.45*q.PHat + 0.12*q.RHat - 0.18*q.Controls[model.SlotAileron]
+	out.Cl = a.clBeta*q.Beta + a.clp*q.PHat + a.clr*q.RHat - 0.18*q.Controls[model.SlotAileron]
 	out.Cm = 0.04 - 0.65*q.Alpha - 12.0*q.QHat - 1.15*q.Controls[model.SlotElevator]
-	out.Cn = 0.08*q.Beta - 0.14*q.RHat - 0.08*q.Controls[model.SlotRudder]
+	out.Cn = a.cnBeta*q.Beta + a.cnp*q.PHat + a.cnr*q.RHat - 0.08*q.Controls[model.SlotRudder]
 	return nil
 }
 
@@ -501,7 +574,11 @@ func (p simpleProp) Reset(*prop.PropQuery) error { return nil }
 func (p simpleProp) Clone() prop.PropulsionModel { return p }
 
 func (lb *LiveBackend) buildAircraft6DOF(m *model.AircraftModel) *flight.Aircraft6DOF {
-	mm := buildMassModel(m)
+	lb.mu.RLock()
+	hw := lb.activeHardware
+	lb.mu.RUnlock()
+
+	mm := flightbridge.BuildMassModelWithHardware(m, hw)
 	ms, err := mm.Compute()
 	massKg := ms.MassKg
 	cgCAD := ms.CGCAD
@@ -514,14 +591,11 @@ func (lb *LiveBackend) buildAircraft6DOF(m *model.AircraftModel) *flight.Aircraf
 			maxT += p.MaxThrustN * float64(max(1, p.Count))
 		}
 	}
-	lb.mu.RLock()
-	hw := lb.activeHardware
-	lb.mu.RUnlock()
 	if hw != nil {
 		if hwThrustN := hw.TotalThrustN(); hwThrustN > maxT {
 			maxT = hwThrustN
 		}
-		if len(hw.Items) > 0 {
+		if len(hw.Items) > 0 && len(m.MassItems) > 0 {
 			hwMass := hardware.ComputeBuiltUpMass(m, hw, "")
 			if hwMass.TotalMassKg > 1.0 && hwMass.Ixx > 1.0 && hwMass.Iyy > 1.0 && hwMass.Izz > 1.0 {
 				candI := math3d.Mat3{
@@ -559,8 +633,14 @@ func (lb *LiveBackend) buildAircraft6DOF(m *model.AircraftModel) *flight.Aircraf
 		}
 		iInv, _ = iBody.Inv()
 	}
+	ref := model.ReferenceGeom{
+		SRef:   math.Max(1.0, m.Ref.SRef),
+		BRef:   math.Max(2.0, m.Ref.BRef),
+		CRef:   math.Max(0.5, m.Ref.CRef),
+		MRCCAD: cgCAD,
+	}
 	return &flight.Aircraft6DOF{
-		Aero:     simpleAeroProvider{ref: model.ReferenceGeom{SRef: math.Max(1.0, m.Ref.SRef), BRef: math.Max(2.0, m.Ref.BRef), CRef: math.Max(0.5, m.Ref.CRef), MRCCAD: cgCAD}},
+		Aero:     newSimpleAeroProvider(m, ref),
 		Atmo:     flight.StandardAtmo{},
 		Prop:     simpleProp{maxThrustN: maxT},
 		MassKg:   massKg,

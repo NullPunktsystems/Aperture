@@ -791,3 +791,42 @@ func TestSymmetricWingOriginYContainment(t *testing.T) {
 		}
 	}
 }
+
+func TestComputeBuiltUpMassMultiBodyOverlapNoDoubleCount(t *testing.T) {
+	t.Parallel()
+
+	primary := model.FuselageSpec{
+		ID:   "primary",
+		Role: "fuselage",
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, Width: 0.1, Height: 0.1, Shape: "point"},
+			{StationX: 4.0, Width: 2.4, Height: 1.8, Shape: "ellipse"},
+			{StationX: 12.0, Width: 2.4, Height: 1.8, Shape: "ellipse"},
+			{StationX: 16.0, Width: 0.8, Height: 0.6, Shape: "ellipse"},
+		},
+	}
+	buried := model.FuselageSpec{
+		ID:        "buried_nacelle",
+		Role:      "nacelle",
+		OriginCAD: math3d.Vec3{X: 5.0, Y: 0.0, Z: 0.0},
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, Width: 0.9, Height: 0.7, Shape: "ellipse"},
+			{StationX: 6.0, Width: 0.9, Height: 0.7, Shape: "ellipse"},
+		},
+	}
+
+	mSingle := &model.AircraftModel{
+		Meta:     model.AircraftMetadata{Classification: "fighter"},
+		Geometry: model.GeometryTree{Fuselages: []model.FuselageSpec{primary}},
+	}
+	mBuried := &model.AircraftModel{
+		Meta:     model.AircraftMetadata{Classification: "fighter"},
+		Geometry: model.GeometryTree{Fuselages: []model.FuselageSpec{primary, buried}},
+	}
+	repSingle := hardware.ComputeBuiltUpMass(mSingle, nil, "")
+	repBuried := hardware.ComputeBuiltUpMass(mBuried, nil, "")
+	if math.Abs(repBuried.WettedAreaM2-repSingle.WettedAreaM2) > 0.5 {
+		t.Fatalf("buried secondary nacelle inflated wetted area: single=%.2f m^2, with_buried=%.2f m^2",
+			repSingle.WettedAreaM2, repBuried.WettedAreaM2)
+	}
+}
