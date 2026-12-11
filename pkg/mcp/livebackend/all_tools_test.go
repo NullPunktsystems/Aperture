@@ -48,11 +48,11 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 	}
 	listMap := listResp.Result.(map[string]any)
 	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
-	if len(descriptors) != 106 {
-		t.Fatalf("expected 106 registered MCP tools, got %d", len(descriptors))
+	if len(descriptors) != 107 {
+		t.Fatalf("expected 107 registered MCP tools, got %d", len(descriptors))
 	}
 
-	called := make(map[string]bool, 106)
+	called := make(map[string]bool, 107)
 	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
 		t.Helper()
 		ctr := callMCPTool(t, srv, name, args)
@@ -1089,10 +1089,10 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("coverage gap: %d/106 registered tools were NOT tested: %v", len(missing), missing)
+		t.Fatalf("coverage gap: %d/107 registered tools were NOT tested: %v", len(missing), missing)
 	}
-	if len(called) != 106 {
-		t.Fatalf("expected exactly 106 unique tools called, got %d", len(called))
+	if len(called) != 107 {
+		t.Fatalf("expected exactly 107 unique tools called, got %d", len(called))
 	}
 }
 
