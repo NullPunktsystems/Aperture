@@ -348,6 +348,24 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 		return lb.handleControllerExportC99(ctx, m, args)
 	case "hardware_control_api":
 		return lb.handleHardwareControlAPI(ctx, m, args)
+
+	// Enterprise Roadmap Phases 9-16 (SAWE, CPACS, Safety FTA, Cert, IMA/AFDX, FTM, LCA, Sovereign)
+	case "mass_sawe_statement":
+		return lb.handleMassSAWEStatement(ctx, m, args)
+	case "geom_cpacs_export":
+		return lb.handleGeomCPACSExport(ctx, m, args)
+	case "safety_fta_evaluate":
+		return lb.handleSafetyFTAEvaluate(ctx, m, args)
+	case "cert_physics_audit":
+		return lb.handleCertPhysicsAudit(ctx, m, args)
+	case "avionics_ima_afdx_audit":
+		return lb.handleAvionicsIMAAFDXAudit(ctx, m, args)
+	case "ftm_campbell_flutter":
+		return lb.handleFTMCampbellFlutter(ctx, m, args)
+	case "sustainability_lca_run":
+		return lb.handleSustainabilityLCARun(ctx, m, args)
+	case "sovereign_abac_audit":
+		return lb.handleSovereignABACAudit(ctx, m, args)
 	}
 	return nil, nil
 }

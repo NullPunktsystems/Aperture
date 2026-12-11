@@ -1341,6 +1341,74 @@ func ToolSchemaRegistry() []ToolDescriptor {
 				"catalog_id": strProp("Optional catalog part ID (e.g. f119_pw_100, rotax_915_is, np_motor_outrunner_80kv, pump_hyd_axial_piston_5000psi, valve_solenoid_shutoff_28v); omit to inspect all parts installed on the active aircraft"),
 			}),
 		},
+		{
+			Name: "mass_sawe_statement", Category: "structures", Risk: RiskRead,
+			Description: "Generate a SAWE RP7/RP8 hierarchical Group Weight Statement with maturity uncertainty bounds, 3D parallel-axis inertia tensor, and BOW/ZFW/MTOW/MLW operational CG envelope.",
+			InputSchema: objSchema(nil, map[string]any{
+				"max_fuel_kg":    numProp("kg", "Maximum usable fuel load in kg"),
+				"max_payload_kg": numProp("kg", "Maximum useful payload mass in kg"),
+			}),
+		},
+		{
+			Name: "geom_cpacs_export", Category: "geometry", Risk: RiskRead,
+			Description: "Export the active AircraftModel to DLR CPACS v3.5 XML with persistent uIDs, wing sections/airfoils/sweep/dihedral, and fuselage loft stations.",
+			InputSchema: objSchema(nil, map[string]any{}),
+		},
+		{
+			Name: "safety_fta_evaluate", Category: "plm", Risk: RiskCompute,
+			Description: "Run SAE ARP4754B / ARP4761A MOCUS Minimal-Cut-Set extraction and exact Inclusion-Exclusion Fault Tree Analysis (FTA) against regulatory failure probability budgets.",
+			InputSchema: objSchema(nil, map[string]any{
+				"severity": enumProp([]string{"catastrophic", "hazardous", "major", "minor", "no_safety_effect"}, "ARP4761A hazard severity (default catastrophic)"),
+			}),
+		},
+		{
+			Name: "cert_physics_audit", Category: "structures", Risk: RiskCompute,
+			Description: "Run FAR/CS 25.571 bird strike screening, FAR 25 Appendix C icing degradation & anti-ice power audit, NASA-STD-7009B CbA calibration-domain credit check, and deterministic RTCA DO-330 TQL-5 qualification pack generation.",
+			InputSchema: objSchema(nil, map[string]any{
+				"bird_mass_kg":      numProp("kg", "Bird projectile mass in kg (default 1.81)"),
+				"impact_speed_m_s":  numProp("m/s", "Impact airspeed in m/s (default 160)"),
+				"skin_thickness_mm": numProp("mm", "Leading-edge skin thickness in mm (default 3.5)"),
+				"cba_mach":          numProp("Mach", "CbA query Mach number"),
+				"cba_aoa_deg":       numProp("deg", "CbA query AoA in deg"),
+			}),
+		},
+		{
+			Name: "avionics_ima_afdx_audit", Category: "flight", Risk: RiskCompute,
+			Description: "Validate IMA ARINC 653 time-and-space partition scheduling (exporting ARINC 653 XML) and compute deterministic ARINC 664 AFDX Virtual Link worst-case end-to-end latency bounds via Network Calculus.",
+			InputSchema: objSchema(nil, map[string]any{
+				"major_frame_ms": numProp("ms", "ARINC 653 major frame duration in ms (default 20.0)"),
+			}),
+		},
+		{
+			Name: "ftm_campbell_flutter", Category: "flight", Risk: RiskCompute,
+			Description: "Verify IRIG-106 Chapter 10 telemetry packet encoding/decoding & TMATS metadata and run Hann-windowed Campbell spectral analysis to extract flutter modal frequency and damping ratio.",
+			InputSchema: objSchema(nil, map[string]any{
+				"inject_freq_hz": numProp("Hz", "Modal excitation frequency in Hz (default 12.5)"),
+				"sample_rate_hz": numProp("Hz", "Accelerometer sampling rate in Hz (default 200.0)"),
+			}),
+		},
+		{
+			Name: "sustainability_lca_run", Category: "plm", Risk: RiskCompute,
+			Description: "Run ISO 14040/14044 cradle-to-grave Life Cycle Assessment (LCA) and ICAO Annex 16 Vol. III 2028 CO2 compliance across Jet-A, HEFA/PtL SAF, Green LH2, and Battery-Electric pathways.",
+			InputSchema: objSchema(nil, map[string]any{
+				"pathway":         enumProp([]string{"jet_a", "hefa_saf", "ptl_saf", "green_lh2", "battery_electric"}, "Fuel/energy carrier pathway (default ptl_saf)"),
+				"mtom_kg":         numProp("kg", "Maximum takeoff mass in kg"),
+				"empty_mass_kg":   numProp("kg", "Operating empty mass in kg"),
+				"fuel_burn_kg_km": numProp("kg/km", "Cruise fuel burn rate in kg/km"),
+			}),
+		},
+		{
+			Name: "sovereign_abac_audit", Category: "plm", Risk: RiskRead,
+			Description: "Evaluate EU Dual-Use / ITAR / CUI Attribute-Based Access Control (ABAC) policy and verify a CMMC 2.0 / NIST 800-171 SHA-256 hash-chained tamper-evident audit ledger.",
+			InputSchema: objSchema(nil, map[string]any{
+				"user_id":     strProp("Authenticated subject ID"),
+				"nationality": strProp("ISO-3166 alpha-2 nationality (e.g. DE, FR, US)"),
+				"eu_person":   boolProp("Whether subject is an authorized EU person"),
+				"us_person":   boolProp("Whether subject is an authorized U.S. person"),
+				"clearance":   intProp("Clearance tier (0=none, 1=CUI, 2=Secret)"),
+				"marking":     enumProp([]string{"PUBLIC", "CUI//SP-EXPT", "EU-DUAL-USE", "ITAR-USML", "SECRET-ENCLAVE"}, "Resource export-control marking"),
+			}),
+		},
 	}
 
 	for i := range reg {

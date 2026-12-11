@@ -15,7 +15,7 @@ Aperture (`github.com/Ingeniumware/aperture`) is a pure-Go aerospace engineering
 | :--- | :--- |
 | `cmd/aperture/` | Native Gio + Hardware Vulkan 4x MSAA desktop IDE (CGO on Linux), including zero-daemon `LiveMesh` dynamic `Apps` cross-app menu & real-time `.np-board` sync |
 | `cmd/aperture-cli/` | Headless batch/CI CLI (`CGO_ENABLED=0`) |
-| `cmd/aperture-mcp/` | 97-tool Model Context Protocol server over stdio or HTTP/SSE (`CGO_ENABLED=0`) |
+| `cmd/aperture-mcp/` | 105-tool Model Context Protocol server over stdio or HTTP/SSE (`CGO_ENABLED=0`) |
 | `cmd/aperture-server/` | Multi-user enterprise HTTP + SSE backend server (`CGO_ENABLED=0`) |
 | `cmd/aperture-datagen/` | Parallel physics dataset generator for Colab L4 ResNet-MLP surrogates (`CGO_ENABLED=0`) |
 | `internal/archcheck/` | Static AST package DAG and headless-isolation verifier (`dag_test.go`) |

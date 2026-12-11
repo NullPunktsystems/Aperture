@@ -48,11 +48,11 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 	}
 	listMap := listResp.Result.(map[string]any)
 	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
-	if len(descriptors) != 97 {
-		t.Fatalf("expected 97 registered MCP tools, got %d", len(descriptors))
+	if len(descriptors) != 105 {
+		t.Fatalf("expected 105 registered MCP tools, got %d", len(descriptors))
 	}
 
-	called := make(map[string]bool, 97)
+	called := make(map[string]bool, 105)
 	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
 		t.Helper()
 		ctr := callMCPTool(t, srv, name, args)
@@ -993,8 +993,57 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 		t.Fatalf("hardware_control_api layout unexpected mode: %+v", hwapiAll)
 	}
 
+	// Enterprise Roadmap Phases 9-16 Tools
+	called["mass_sawe_statement"] = true
+	_, saweOut := call("mass_sawe_statement", map[string]any{"max_fuel_kg": 3200.0})
+	if saweOut["ledger"] == nil || saweOut["envelope"] == nil {
+		t.Fatalf("mass_sawe_statement missing ledger/envelope: %+v", saweOut)
+	}
+
+	called["geom_cpacs_export"] = true
+	_, cpacsOut := call("geom_cpacs_export", map[string]any{})
+	if x, _ := cpacsOut["xml"].(string); !strings.Contains(x, "<cpacs") {
+		t.Fatalf("geom_cpacs_export missing cpacs XML")
+	}
+
+	called["safety_fta_evaluate"] = true
+	_, ftaOut := call("safety_fta_evaluate", map[string]any{"severity": "catastrophic"})
+	if ftaOut["fta"] == nil {
+		t.Fatalf("safety_fta_evaluate missing fta")
+	}
+
+	called["cert_physics_audit"] = true
+	_, certOut := call("cert_physics_audit", map[string]any{"cba_mach": 0.85, "cba_aoa_deg": 6.0})
+	if certOut["bird_strike"] == nil || certOut["do330_kit"] == nil {
+		t.Fatalf("cert_physics_audit incomplete: %+v", certOut)
+	}
+
+	called["avionics_ima_afdx_audit"] = true
+	_, imaOut := call("avionics_ima_afdx_audit", map[string]any{"major_frame_ms": 20.0})
+	if imaOut["arinc653"] == nil || imaOut["afdx_network"] == nil {
+		t.Fatalf("avionics_ima_afdx_audit incomplete: %+v", imaOut)
+	}
+
+	called["ftm_campbell_flutter"] = true
+	_, ftmOut := call("ftm_campbell_flutter", map[string]any{"inject_freq_hz": 12.5})
+	if ftmOut["flutter_mode"] == nil {
+		t.Fatalf("ftm_campbell_flutter missing flutter_mode: %+v", ftmOut)
+	}
+
+	called["sustainability_lca_run"] = true
+	_, lcaOut := call("sustainability_lca_run", map[string]any{"pathway": "ptl_saf"})
+	if lcaOut["lca"] == nil {
+		t.Fatalf("sustainability_lca_run missing lca: %+v", lcaOut)
+	}
+
+	called["sovereign_abac_audit"] = true
+	_, sovOut := call("sovereign_abac_audit", map[string]any{"marking": "EU-DUAL-USE", "eu_person": true})
+	if valid, _ := sovOut["chain_valid"].(bool); !valid {
+		t.Fatalf("sovereign_abac_audit chain invalid: %+v", sovOut)
+	}
+
 	// =========================================================================
-	// Final Completeness Gate: Assert ALL 97 registered tools were exercised!
+	// Final Completeness Gate: Assert ALL 105 registered tools were exercised!
 	// =========================================================================
 	var missing []string
 	for _, td := range descriptors {
@@ -1003,10 +1052,10 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("coverage gap: %d/97 registered tools were NOT tested: %v", len(missing), missing)
+		t.Fatalf("coverage gap: %d/105 registered tools were NOT tested: %v", len(missing), missing)
 	}
-	if len(called) != 97 {
-		t.Fatalf("expected exactly 97 unique tools called, got %d", len(called))
+	if len(called) != 105 {
+		t.Fatalf("expected exactly 105 unique tools called, got %d", len(called))
 	}
 }
 
