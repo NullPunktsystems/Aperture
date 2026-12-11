@@ -491,6 +491,14 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	var boardImportApplyClk widget.Clickable
 	var boardImportCancelClk widget.Clickable
 	var boardImportBackdropClk widget.Clickable
+	var bpModalOpen bool
+	var bpPathEd widget.Editor
+	bpPathEd.SingleLine = true
+	bpPathEd.Submit = true
+	var bpModalErr string
+	var bpApplyClk widget.Clickable
+	var bpCancelClk widget.Clickable
+	var bpBackdropClk widget.Clickable
 	var ops op.Ops
 	var frameID uint64
 	var lastFrameAt time.Time
@@ -587,6 +595,18 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			} else {
 				ctrl.LogConsole("RPC", "Discord Rich Presence disabled")
 			}
+		case "toggle_local_frame":
+			ctrl.Viewport.LocalFrame = !ctrl.Viewport.LocalFrame
+			ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
+		case "cycle_angle_snap":
+			ctrl.CycleAngleSnapDeg()
+		case "toggle_attach_snap":
+			ctrl.Viewport.AttachSnapNodes = !ctrl.Viewport.AttachSnapNodes
+			ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
+		case "import_blueprint_plane":
+			bpModalOpen = true
+			bpModalErr = ""
+			ctrl.SetTextInputFocused(true)
 		case "toggle_left_dock":
 			return ctrl.ShowLeftDock
 		case "toggle_loop_editor":
@@ -778,6 +798,18 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			} else {
 				ctrl.LogConsole("RPC", "Discord Rich Presence disabled")
 			}
+		case "toggle_local_frame":
+			ctrl.Viewport.LocalFrame = !ctrl.Viewport.LocalFrame
+			ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
+		case "cycle_angle_snap":
+			ctrl.CycleAngleSnapDeg()
+		case "toggle_attach_snap":
+			ctrl.Viewport.AttachSnapNodes = !ctrl.Viewport.AttachSnapNodes
+			ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
+		case "import_blueprint_plane":
+			bpModalOpen = true
+			bpModalErr = ""
+			ctrl.SetTextInputFocused(true)
 		case "toggle_left_dock":
 			ctrl.ShowLeftDock = !ctrl.ShowLeftDock
 			if ctrl.ShowLeftDock {
@@ -923,7 +955,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			start := time.Now()
 			if !lastFrameAt.IsZero() {
 				dt := start.Sub(lastFrameAt).Seconds()
-				if dt > 1e-4 && dt < 0.25 {
+				if dt > 1e-4 && dt < 0.6 {
 					instFPS := 1.0 / dt
 					if smoothedFPS <= 0 {
 						smoothedFPS = instFPS
@@ -1002,7 +1034,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						ctrl.MarkDirty(uiapp.DirtyLayout)
 					}
 				}
-			} else if boardImportOpen {
+			} else if boardImportOpen || bpModalOpen {
 				for {
 					ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
 					if !ok {
@@ -1011,6 +1043,8 @@ func run(w *gioapp.Window, opts launchOpts) error {
 					if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
 						boardImportOpen = false
 						boardImportErr = ""
+						bpModalOpen = false
+						bpModalErr = ""
 						ctrl.SetTextInputFocused(false)
 						ctrl.MarkDirty(uiapp.DirtyLayout)
 					}
@@ -1059,19 +1093,24 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						key.Filter{Name: "3", Required: key.ModShortcut},
 						key.Filter{Name: "4", Required: key.ModShortcut},
 						key.Filter{Name: "5", Required: key.ModShortcut},
-						key.Filter{Name: "Z", Required: key.ModShortcut},
-						key.Filter{Name: "Y", Required: key.ModShortcut},
+						key.Filter{Name: "Z", Optional: key.ModShortcut},
+						key.Filter{Name: "Y", Optional: key.ModShortcut},
 						key.Filter{Name: "N", Required: key.ModShortcut},
 						key.Filter{Name: "K", Required: key.ModShortcut},
-						key.Filter{Name: "S", Optional: key.ModShortcut},
-						key.Filter{Name: "E", Optional: key.ModShortcut},
+						key.Filter{Name: "S", Optional: key.ModShortcut | key.ModShift},
+						key.Filter{Name: "E", Optional: key.ModShortcut | key.ModShift},
+						key.Filter{Name: "W", Optional: key.ModShift},
+						key.Filter{Name: "A", Required: key.ModShift},
+						key.Filter{Name: "D", Required: key.ModShift},
+						key.Filter{Name: "Q", Required: key.ModShift},
+						key.Filter{Name: "B"},
+						key.Filter{Name: key.NameTab},
 						key.Filter{Name: "G"},
 						key.Filter{Name: "R"},
 						key.Filter{Name: key.NameDeleteForward},
 						key.Filter{Name: key.NameDeleteBackward},
 						key.Filter{Name: "F"},
 						key.Filter{Name: "X"},
-						key.Filter{Name: "W"},
 						key.Filter{Name: key.NameF5},
 						key.Filter{Name: key.NameEscape},
 					)
@@ -1091,26 +1130,63 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						case "5":
 							dispatchCommand("view_blueprint")
 						case "Z":
-							dispatchCommand("undo")
+							if ke.Modifiers.Contain(key.ModShortcut) {
+								dispatchCommand("undo")
+							} else if ke.Modifiers == 0 && !ctrl.IsTextInputFocused() {
+								ctrl.CenterSelectedOnAxis(2)
+							}
 						case "Y":
-							dispatchCommand("redo")
+							if ke.Modifiers.Contain(key.ModShortcut) {
+								dispatchCommand("redo")
+							} else if ke.Modifiers == 0 && !ctrl.IsTextInputFocused() {
+								ctrl.CenterSelectedOnAxis(1)
+							}
 						case "N":
 							dispatchCommand("new_blank")
 						case "K":
 							cmdPalette.Open()
+						case "B":
+							if ke.Modifiers == 0 && !ctrl.IsTextInputFocused() {
+								ctrl.MirrorMode = !ctrl.MirrorMode
+								ctrl.MarkDirty(uiapp.DirtyLayout)
+								ctrl.LogConsole("CAD", "Symmetry (Mirror) = %v", ctrl.MirrorMode)
+							}
+						case key.NameTab:
+							if ke.Modifiers == 0 && !ctrl.IsTextInputFocused() {
+								m := ctrl.Store.Snapshot()
+								if m != nil && ctrl.ActiveFuselageIndex(m) >= 0 {
+									ctrl.SetLoopEditorOpen(!ctrl.ShowLoopEditor)
+								}
+							}
 						case "S":
 							if ke.Modifiers.Contain(key.ModShortcut) {
 								dispatchCommand("save_project")
+							} else if ke.Modifiers.Contain(key.ModShift) && !ctrl.IsTextInputFocused() {
+								ctrl.StepSelectedRotation(1, -1)
 							} else if ke.Modifiers == 0 && !ctrl.IsTextInputFocused() {
 								ctrl.SetGizmoTool("scale")
 							}
 						case "E":
 							if ke.Modifiers.Contain(key.ModShortcut) {
 								dispatchCommand("export_tdp")
+							} else if ke.Modifiers.Contain(key.ModShift) && !ctrl.IsTextInputFocused() {
+								ctrl.StepSelectedRotation(0, +1)
 							} else if ke.Modifiers == 0 && !ctrl.IsTextInputFocused() {
 								if ctrl.ExtrudeSelected() {
 									ctrl.LogConsole("CAD", "Extruded selected component")
 								}
+							}
+						case "Q":
+							if ke.Modifiers.Contain(key.ModShift) && !ctrl.IsTextInputFocused() {
+								ctrl.StepSelectedRotation(0, -1)
+							}
+						case "A":
+							if ke.Modifiers.Contain(key.ModShift) && !ctrl.IsTextInputFocused() {
+								ctrl.StepSelectedRotation(2, -1)
+							}
+						case "D":
+							if ke.Modifiers.Contain(key.ModShift) && !ctrl.IsTextInputFocused() {
+								ctrl.StepSelectedRotation(2, +1)
 							}
 						case "G":
 							if ke.Modifiers == 0 && !ctrl.IsTextInputFocused() {
@@ -1127,15 +1203,19 @@ func run(w *gioapp.Window, opts launchOpts) error {
 								dispatchCommand("cam_fit")
 							}
 						case "X":
-							if ke.Modifiers == 0 {
-								if ctrl.Shading == swrast.ShadingXRay {
+							if ke.Modifiers == 0 && !ctrl.IsTextInputFocused() {
+								if ctrl.SelectedComp > 0 || ctrl.SelectedHardwareID != "" {
+									ctrl.CenterSelectedOnAxis(0)
+								} else if ctrl.Shading == swrast.ShadingXRay {
 									dispatchCommand("shade_solid")
 								} else {
 									dispatchCommand("shade_xray")
 								}
 							}
 						case "W":
-							if ke.Modifiers == 0 {
+							if ke.Modifiers.Contain(key.ModShift) && !ctrl.IsTextInputFocused() {
+								ctrl.StepSelectedRotation(1, +1)
+							} else if ke.Modifiers == 0 && !ctrl.IsTextInputFocused() {
 								if ctrl.Shading == swrast.ShadingWireframeHLR {
 									dispatchCommand("shade_solid")
 								} else {
@@ -1516,9 +1596,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 
 							fm := ctrl.LastMetrics()
 							ms := float64(fm.TotalNs) / 1e6
-							perfLabel := fmt.Sprintf("VSync • %.1f ms", ms)
+							perfLabel := "Idle"
 							if smoothedFPS >= 1.0 {
-								perfLabel = fmt.Sprintf("%.0f FPS (%.1f ms)", math.Round(smoothedFPS), ms)
+								perfLabel = fmt.Sprintf("%.1f ms · %.0f fps", ms, math.Round(smoothedFPS))
 							}
 
 							sgtx := gtx
@@ -1781,6 +1861,104 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						}),
 					)
 				}),
+				layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+					if !bpModalOpen {
+						return layout.Dimensions{}
+					}
+					applyBPImport := func() {
+						p := strings.TrimSpace(bpPathEd.Text())
+						if err := ctrl.LoadBlueprintPlanePNG(p); err != nil {
+							bpModalErr = err.Error()
+							return
+						}
+						bpModalErr = ""
+						bpModalOpen = false
+						ctrl.SetTextInputFocused(false)
+					}
+					for {
+						ev, ok := bpPathEd.Update(gtx)
+						if !ok {
+							break
+						}
+						if _, isSubmit := ev.(widget.SubmitEvent); isSubmit {
+							applyBPImport()
+						}
+					}
+					for bpBackdropClk.Clicked(gtx) {
+						bpModalOpen = false
+						bpModalErr = ""
+						ctrl.SetTextInputFocused(false)
+					}
+					return layout.Stack{Alignment: layout.Center}.Layout(gtx,
+						layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+							paint.FillShape(gtx.Ops, color.NRGBA{R: 0, G: 0, B: 0, A: 140}, clip.Rect{Max: gtx.Constraints.Max}.Op())
+							return bpBackdropClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Dimensions{Size: gtx.Constraints.Max}
+							})
+						}),
+						layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+							modalW := min(gtx.Dp(unit.Dp(480)), max(gtx.Dp(unit.Dp(320)), gtx.Constraints.Max.X-gtx.Dp(unit.Dp(32))))
+							cgtx := gtx
+							cgtx.Constraints.Min.X = modalW
+							cgtx.Constraints.Max.X = modalW
+							return components.Card(cgtx, th, "IMPORT 3D REFERENCE BLUEPRINT (PNG)", func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										lbl := material.Body2(th.Mat, "Enter path to a local PNG 3-view/planform drawing to align onto the 1m 3D CAD ground grid:")
+										lbl.TextSize = unit.Sp(12)
+										lbl.Color = th.Pal.TextSecondary
+										return lbl.Layout(gtx)
+									}),
+									layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										h := gtx.Dp(unit.Dp(28))
+										egtx := gtx
+										egtx.Constraints.Min.Y = h
+										egtx.Constraints.Max.Y = h
+										rect := image.Rect(0, 0, egtx.Constraints.Max.X, h)
+										rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
+										paint.FillShape(gtx.Ops, th.Pal.BgCanvas, rr.Op(gtx.Ops))
+										ed := material.Editor(th.Mat, &bpPathEd, "/path/to/aircraft_3view.png")
+										ed.TextSize = unit.Sp(12)
+										ed.Color = th.Pal.TextPrimary
+										ed.HintColor = th.Pal.TextMuted
+										ed.Font.Typeface = font.Typeface("monospace")
+										layout.UniformInset(unit.Dp(5)).Layout(egtx, ed.Layout)
+										paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+										return layout.Dimensions{Size: image.Pt(egtx.Constraints.Max.X, h)}
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										if bpModalErr == "" {
+											return layout.Dimensions{}
+										}
+										return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											lbl := material.Body2(th.Mat, bpModalErr)
+											lbl.TextSize = unit.Sp(12)
+											lbl.Color = th.Pal.StatusCritical
+											return lbl.Layout(gtx)
+										})
+									}),
+									layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												return components.ActionButton(gtx, th, &bpApplyClk, "Load PNG Plane", true, color.NRGBA{}, applyBPImport)
+											}),
+											layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												return components.ActionButton(gtx, th, &bpCancelClk, "Cancel", false, color.NRGBA{}, func() {
+													bpModalOpen = false
+													bpModalErr = ""
+													ctrl.SetTextInputFocused(false)
+												})
+											}),
+										)
+									}),
+								)
+							})
+						}),
+					)
+				}),
 			)
 
 			frameID++
@@ -1892,7 +2070,20 @@ func injectApertureMenuItems(menus []schema.MenuDef, ctrl *uiapp.Controller) []s
 			} else {
 				stdLabel = "✓ Workspace: Standard (Clean)"
 			}
+			frameLbl := "  Gizmo Frame: Global"
+			if ctrl != nil && ctrl.Viewport.LocalFrame {
+				frameLbl = "✓ Gizmo Frame: Local"
+			}
+			snapLbl := fmt.Sprintf("  Angle Snap: %.0f° (Cycle)", ctrl.EffectiveAngleSnapDeg())
+			nodesLbl := "  Attachment Snap Nodes"
+			if ctrl != nil && ctrl.Viewport.AttachSnapNodes {
+				nodesLbl = "✓ Attachment Snap Nodes"
+			}
 			cp.Items = append(cp.Items,
+				schema.MenuItemDef{Divider: true},
+				schema.MenuItemDef{Label: frameLbl, CommandID: "toggle_local_frame"},
+				schema.MenuItemDef{Label: snapLbl, CommandID: "cycle_angle_snap"},
+				schema.MenuItemDef{Label: nodesLbl, CommandID: "toggle_attach_snap"},
 				schema.MenuItemDef{Divider: true},
 				schema.MenuItemDef{Label: stdLabel, CommandID: "workspace_standard"},
 				schema.MenuItemDef{Label: expLabel, CommandID: "workspace_expert"},
@@ -1903,6 +2094,8 @@ func injectApertureMenuItems(menus []schema.MenuDef, ctrl *uiapp.Controller) []s
 				rpcLabel = "✓ Discord Rich Presence"
 			}
 			cp.Items = append(cp.Items,
+				schema.MenuItemDef{Divider: true},
+				schema.MenuItemDef{Label: "Import 3D Blueprint Plane…", CommandID: "import_blueprint_plane"},
 				schema.MenuItemDef{Divider: true},
 				schema.MenuItemDef{Label: rpcLabel, CommandID: "toggle_discord_rpc"},
 			)

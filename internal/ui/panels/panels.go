@@ -144,18 +144,25 @@ type ViewportPanel struct {
 	marqueeActive   bool
 	marqueeStart    f32.Point
 	marqueeEnd      f32.Point
-	gizmoAxis       int // -1 = none, 0=X, 1=Y, 2=Z
-	gizmoComp       uint32
-	gizmoHWID       string
-	gizmoMode       string // "move" | "scale" | "rotate"
-	gizmoAccumM     float64
-	gizmoHasOrigFus bool
-	gizmoOrigFus    model.FuselageSpec
-	gizmoHasOrigWng bool
-	gizmoOrigWing   model.WingSpec
-	gizmoHasOrigHW  bool
-	gizmoOrigHW     hardware.HardwareItem
-	lastPos         f32.Point
+	gizmoAxis        int // -1 = none, 0=X, 1=Y, 2=Z
+	gizmoComp        uint32
+	gizmoHWID        string
+	gizmoMode        string // "move" | "scale" | "rotate"
+	gizmoAccumM      float64
+	gizmoHasLastQVal bool
+	gizmoLastQVal    float64
+	gizmoHasOrigFus  bool
+	gizmoOrigFus     model.FuselageSpec
+	gizmoHasOrigWng  bool
+	gizmoOrigWing    model.WingSpec
+	gizmoHasOrigHW   bool
+	gizmoOrigHW      hardware.HardwareItem
+	wingNodeDragIdx  int // -1 when idle
+	wingNodeOrigWing model.WingSpec
+	wingNodeWingIdx  int
+	wingNodeCur      wingNodeHandle
+	wingNodeStartPos f32.Point
+	lastPos          f32.Point
 
 	// Right-click viewport context menu state
 	ctxMenuOpen   bool
@@ -448,7 +455,7 @@ func NewViewportPanel(ctrl *app.Controller) *ViewportPanel {
 }
 
 func newViewportPanel(ctrl *app.Controller) *ViewportPanel {
-	p := &ViewportPanel{ctrl: ctrl, gizmoAxis: -1}
+	p := &ViewportPanel{ctrl: ctrl, gizmoAxis: -1, wingNodeDragIdx: -1}
 	p.ensureVulkan()
 	return p
 }
@@ -615,6 +622,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 			}
 		}
 	}
+	gizmoDragDirty := false
 	for {
 		ev, ok := gtx.Event(ViewportPointerFilter(p))
 		if !ok {
@@ -643,6 +651,22 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 						p.marqueeActive = true
 						p.marqueeStart = pe.Position
 						p.marqueeEnd = pe.Position
+					} else if p.ctrl.Viewport.RulerActive || p.ctrl.ActiveTool == "measure" {
+						if pt3, ok := unprojectScreenToPlaneZ(p.ctrl.Camera, pe.Position, physW, physH, p.ctrl.Camera.Target.Z); ok {
+							vp := &p.ctrl.Viewport
+							vp.RulerActive = true
+							if !vp.RulerHasP0 || vp.RulerHasP1 {
+								vp.RulerP0 = pt3
+								vp.RulerHasP0 = true
+								vp.RulerHasP1 = false
+							} else {
+								vp.RulerP1 = pt3
+								vp.RulerHasP1 = true
+							}
+							p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
+						}
+					} else if p.ctrl.Viewport.EditWingNodes && p.tryBeginWingNodeDrag(pe.Position, physW, physH) {
+						// Wing 3D node drag started
 					} else {
 						compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
 						hasSel := p.ctrl.SelectedComp > 0 || p.ctrl.SelectedHardwareID != ""
@@ -671,6 +695,9 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					p.marqueeEnd = pe.Position
 					p.lastPos = pe.Position
 					p.ctrl.MarkDirty(app.DirtyCamera)
+				} else if p.wingNodeDragIdx >= 0 {
+					p.lastPos = pe.Position
+					p.previewWingNodeDrag(pe.Position, physW, physH)
 				} else if p.gizmoAxis >= 0 {
 					origin := p.ctrl.Camera.Target
 					if sc := p.ctrl.Scene(); sc != nil && sc.Gizmo != nil {
@@ -686,7 +713,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					)
 					p.gizmoAccumM += deltaM
 					p.lastPos = pe.Position
-					p.previewGizmoDrag()
+					gizmoDragDirty = true
 				} else if p.dragging {
 					p.ctrl.StopCameraGlide()
 					p.ctrl.StopViewportCameraGlide()
@@ -721,7 +748,10 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					if math.Abs(float64(p.marqueeEnd.X-p.marqueeStart.X)) > 4 || math.Abs(float64(p.marqueeEnd.Y-p.marqueeStart.Y)) > 4 {
 						p.SelectInBox(p.marqueeStart, p.marqueeEnd, physW, physH)
 					}
+				} else if p.wingNodeDragIdx >= 0 {
+					p.finishWingNodeDrag(pe.Position, physW, physH, true)
 				} else if p.gizmoAxis >= 0 {
+					gizmoDragDirty = false
 					p.finishGizmoDrag(true)
 				} else if p.pressOnEmpty && p.dragMovedPx <= 4.0 {
 					if p.ctrl.SelectedComp != 0 || p.ctrl.SelectedHardwareID != "" {
@@ -736,7 +766,11 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				p.pressOnEmpty = false
 				p.ctrl.MarkDirty(app.DirtyCamera)
 			case pointer.Cancel:
+				if p.wingNodeDragIdx >= 0 {
+					p.finishWingNodeDrag(pe.Position, physW, physH, false)
+				}
 				if p.gizmoAxis >= 0 {
+					gizmoDragDirty = false
 					p.finishGizmoDrag(false)
 				}
 				p.dragging = false
@@ -775,6 +809,9 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				}
 			}
 		}
+	}
+	if gizmoDragDirty && p.gizmoAxis >= 0 {
+		p.previewGizmoDrag()
 	}
 
 	p.renderMu.Lock()
@@ -2445,6 +2482,8 @@ func (p *ViewportPanel) beginGizmoDrag(axis int) {
 	p.gizmoHWID = p.ctrl.SelectedHardwareID
 	p.gizmoMode = p.activeGizmoMode()
 	p.gizmoAccumM = 0
+	p.gizmoHasLastQVal = false
+	p.gizmoLastQVal = 0
 	p.gizmoHasOrigFus = false
 	p.gizmoHasOrigWng = false
 	p.gizmoHasOrigHW = false
@@ -2681,6 +2720,29 @@ func (p *ViewportPanel) restoreGizmoPreviewToOrig() {
 
 func (p *ViewportPanel) previewGizmoDrag() {
 	qVal := QuantizeGizmoDelta(p.gizmoAccumM, p.gizmoMode, p.ctrl.SnapMode)
+	if p.gizmoHasLastQVal && qVal == p.gizmoLastQVal {
+		return
+	}
+	p.gizmoHasLastQVal = true
+	p.gizmoLastQVal = qVal
+
+	// Sub-millisecond 120+ FPS fast path for GizmoMove drags: translates only the
+	// dragged component's vertices in-place without NURBS/BVH/DFM re-tessellation.
+	if p.gizmoMode == "move" && p.gizmoAxis >= 0 && p.gizmoAxis <= 2 {
+		var delta math3d.Vec3
+		switch p.gizmoAxis {
+		case 0:
+			delta.X = qVal
+		case 1:
+			delta.Y = qVal
+		case 2:
+			delta.Z = qVal
+		}
+		if p.ctrl.TranslatePreviewComponentInPlace(p.gizmoComp, p.gizmoHWID, delta) {
+			return
+		}
+	}
+
 	if p.gizmoHasOrigHW && p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
 		hwClone := p.ctrl.LiveHardware.Clone()
 		if it := hwClone.Find(p.gizmoHWID); it != nil {
@@ -2750,6 +2812,8 @@ func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 	p.gizmoComp = 0
 	p.gizmoHWID = ""
 	p.gizmoAccumM = 0
+	p.gizmoHasLastQVal = false
+	p.gizmoLastQVal = 0
 	p.gizmoHasOrigFus = false
 	p.gizmoHasOrigWng = false
 	p.gizmoHasOrigHW = false
@@ -2890,4 +2954,157 @@ func textLinesPanel(gtx layout.Context, th *theme.Theme, lines []string) layout.
 	lbl.TextSize = unit.Sp(12.5)
 	lbl.Color = th.Pal.TextPrimary
 	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, lbl.Layout)
+}
+
+func unprojectScreenToPlaneZ(cam camera.State, pos f32.Point, w, h int, planeZ float64) (math3d.Vec3, bool) {
+	if w <= 0 || h <= 0 {
+		return math3d.Vec3{}, false
+	}
+	eye := cam.Eye()
+	fwd, right, up := cam.Basis()
+	ndcX := (float64(pos.X)/float64(w))*2.0 - 1.0
+	ndcY := 1.0 - (float64(pos.Y)/float64(h))*2.0
+	aspect := float64(w) / float64(h)
+
+	var rayOrigin, rayDir math3d.Vec3
+	if cam.Proj == camera.Orthographic {
+		halfH := cam.OrthoHalfH
+		if halfH <= 0.1 {
+			halfH = 6.0
+		}
+		halfW := halfH * aspect
+		rayOrigin = eye.Add(right.Scale(ndcX * halfW)).Add(up.Scale(ndcY * halfH))
+		rayDir = fwd
+	} else {
+		fovRad := cam.FOVDeg * math.Pi / 180.0
+		if fovRad <= 0.05 {
+			fovRad = 40.0 * math.Pi / 180.0
+		}
+		tanHalf := math.Tan(fovRad * 0.5)
+		rayOrigin = eye
+		rawDir := fwd.Add(right.Scale(ndcX * aspect * tanHalf)).Add(up.Scale(ndcY * tanHalf))
+		rayDir = rawDir.Scale(1.0 / math.Max(rawDir.Norm(), 1e-9))
+	}
+	if math.Abs(rayDir.Z) < 1e-5 {
+		return cam.Target, true
+	}
+	t := (planeZ - rayOrigin.Z) / rayDir.Z
+	if t <= 0 {
+		return cam.Target, false
+	}
+	return rayOrigin.Add(rayDir.Scale(t)), true
+}
+
+func (p *ViewportPanel) tryBeginWingNodeDrag(pos f32.Point, physW, physH int) bool {
+	handles := p.selectedWingNodeHandles()
+	bestIdx := -1
+	bestDist := float32(18.0)
+	for i, h := range handles {
+		sp, ok := projectWorldToScreen(p.ctrl.Camera, h.pos3D, physW, physH)
+		if !ok {
+			continue
+		}
+		d := float32(math.Hypot(float64(sp.X-pos.X), float64(sp.Y-pos.Y)))
+		if d < bestDist {
+			bestDist = d
+			bestIdx = i
+		}
+	}
+	if bestIdx < 0 {
+		return false
+	}
+	m := p.ctrl.Store.Snapshot()
+	if m == nil || handles[bestIdx].wingIdx < 0 || handles[bestIdx].wingIdx >= len(m.Geometry.Wings) {
+		return false
+	}
+	p.wingNodeDragIdx = bestIdx
+	p.wingNodeWingIdx = handles[bestIdx].wingIdx
+	p.wingNodeCur = handles[bestIdx]
+	p.wingNodeOrigWing = cloneWingSpec(m.Geometry.Wings[p.wingNodeWingIdx])
+	p.wingNodeStartPos = pos
+	return true
+}
+
+func (p *ViewportPanel) computeWingFromNodeDrag(pos f32.Point, physW, physH int) model.WingSpec {
+	next := cloneWingSpec(p.wingNodeOrigWing)
+	sIdx := p.wingNodeCur.secIdx
+	if sIdx < 0 || sIdx >= len(next.Sections) {
+		return next
+	}
+	dxPx := float64(pos.X - p.wingNodeStartPos.X)
+	dyPx := float64(pos.Y - p.wingNodeStartPos.Y)
+	dX := ProjectGizmoAxisDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, 0, dxPx, dyPx, physW, physH, false)
+	dY := ProjectGizmoAxisDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, 1, dxPx, dyPx, physW, physH, false)
+	dZ := ProjectGizmoAxisDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, 2, dxPx, dyPx, physW, physH, false)
+
+	switch p.wingNodeCur.kind {
+	case "te":
+		next.Sections[sIdx].Chord = math.Max(0.25, next.Sections[sIdx].Chord+dX)
+	case "le":
+		if sIdx == 0 {
+			next.OriginCAD.X += dX
+			next.OriginCAD.Z += dZ
+		} else {
+			prev := next.Sections[sIdx-1]
+			newSpan := math.Max(prev.SpanY+0.25, next.Sections[sIdx].SpanY+dY)
+			next.Sections[sIdx].SpanY = newSpan
+			spanDelta := math.Max(0.25, newSpan-prev.SpanY)
+			baseX := math.Tan(prev.SweepRad) * math.Max(0.25, p.wingNodeOrigWing.Sections[sIdx].SpanY-prev.SpanY)
+			next.Sections[sIdx-1].SweepRad = clampF64(math.Atan2(baseX+dX, spanDelta), -1.1, 1.35)
+		}
+	case "thick":
+		baseT := next.Sections[sIdx].Airfoil.ThickMax
+		if baseT <= 0 {
+			baseT = 0.08
+		}
+		next.Sections[sIdx].Airfoil.ThickMax = clampF64(baseT+dZ*0.15, 0.03, 0.22)
+	}
+	return next
+}
+
+func (p *ViewportPanel) previewWingNodeDrag(pos f32.Point, physW, physH int) {
+	cur := p.ctrl.Store.Snapshot()
+	if cur == nil || p.wingNodeWingIdx < 0 || p.wingNodeWingIdx >= len(cur.Geometry.Wings) {
+		return
+	}
+	clone, err := cur.Clone()
+	if err != nil {
+		return
+	}
+	clone.Geometry.Wings[p.wingNodeWingIdx] = p.computeWingFromNodeDrag(pos, physW, physH)
+	p.ctrl.SetPreviewModel(clone)
+}
+
+func (p *ViewportPanel) finishWingNodeDrag(pos f32.Point, physW, physH int, commit bool) {
+	wIdx := p.wingNodeWingIdx
+	orig := cloneWingSpec(p.wingNodeOrigWing)
+	var updated model.WingSpec
+	if commit {
+		updated = p.computeWingFromNodeDrag(pos, physW, physH)
+	}
+	p.ctrl.ClearPreview()
+	p.wingNodeDragIdx = -1
+	if !commit {
+		return
+	}
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("wing-node-%d-%s", wIdx, p.wingNodeCur.label),
+		Desc:  fmt.Sprintf("Edit %s %s", orig.Name, p.wingNodeCur.label),
+		Paths: []string{"geometry.wings", "ref"},
+		DoFn: func(am *model.AircraftModel) error {
+			if wIdx < len(am.Geometry.Wings) {
+				am.Geometry.Wings[wIdx] = cloneWingSpec(updated)
+				app.RecomputeReferenceGeom(am)
+			}
+			return nil
+		},
+		UndoFn: func(am *model.AircraftModel) error {
+			if wIdx < len(am.Geometry.Wings) {
+				am.Geometry.Wings[wIdx] = cloneWingSpec(orig)
+				app.RecomputeReferenceGeom(am)
+			}
+			return nil
+		},
+	}
+	_ = p.ctrl.CommitEditInteractive(cmd)
 }

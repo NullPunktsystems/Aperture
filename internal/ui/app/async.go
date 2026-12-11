@@ -342,7 +342,19 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 			}
 		}
 	}
+	activeRef := strings.ToLower(strings.TrimSpace(c.ActiveRefID))
 	c.mu.Unlock()
+
+	isBlankCustom := activeRef == "" || activeRef == "blank" || activeRef == "custom"
+	hasExplicitCanopy := false
+	if cur != nil {
+		for _, f := range cur.Geometry.Fuselages {
+			if f.IsCanopy() {
+				hasExplicitCanopy = true
+				break
+			}
+		}
+	}
 
 	artMeshes := kinematics.BuildArticulatedMeshes(cur, rigSnap)
 	partByID := make(map[string]kinematics.MovingPart, len(rigSnap.Parts))
@@ -367,8 +379,14 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 		case kinematics.KindAileron, kinematics.KindFlaperon, kinematics.KindElevon,
 			kinematics.KindElevator, kinematics.KindRudder, kinematics.KindFlap, kinematics.KindSlat:
 			continue
-		case kinematics.KindCanopy, kinematics.KindTVCNozzle, kinematics.KindPropRotor:
-			// Always render distinct 3D mechanisms.
+		case kinematics.KindCanopy:
+			if isBlankCustom && !hasExplicitCanopy {
+				continue
+			}
+		case kinematics.KindTVCNozzle, kinematics.KindPropRotor:
+			if isBlankCustom {
+				continue
+			}
 		case kinematics.KindLandingGear:
 			if hasPart && rigSnap.DeployFraction(part) < 0.02 && !animating {
 				continue

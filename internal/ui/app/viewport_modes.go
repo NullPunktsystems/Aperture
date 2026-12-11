@@ -2,10 +2,17 @@ package app
 
 import (
 	"fmt"
+	"image"
+	"image/draw"
+	_ "image/png"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/Ingeniumware/aperture/pkg/model"
 	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
 )
@@ -31,6 +38,18 @@ func (m ViewportLayoutMode) Label() string {
 	}
 }
 
+// BlueprintPlaneState configures an optional 3D PNG Reference Blueprint Plane
+// aligned to the 1m CAD ground grid for tracing real aircraft.
+type BlueprintPlaneState struct {
+	Active      bool
+	Path        string
+	Image       *image.NRGBA
+	Opacity     float32
+	Origin      math3d.Vec3
+	RotationDeg math3d.Vec3
+	ScaleM      float64
+}
+
 // WorkstationViewportState holds viewport layout mode, overlay toggles, hover inspection,
 // and smooth ViewCube camera preset glide state. Its zero value is immediately usable
 // (Single 3D mode with Gizmo visible).
@@ -42,6 +61,22 @@ type WorkstationViewportState struct {
 	HideGizmo        bool
 	ShowSectionBar   bool
 	ShowFlightHUD    bool
+
+	// Flyout 3D editing & precision controls
+	EditWingNodes   bool
+	LocalFrame      bool
+	AngleSnapDeg    float64 // 1, 5, 15, 45 (0 -> default 15)
+	AttachSnapNodes bool
+
+	// Interactive 2-Point 3D Ruler (MSR rail tool)
+	RulerActive bool
+	RulerP0     math3d.Vec3
+	RulerP1     math3d.Vec3
+	RulerHasP0  bool
+	RulerHasP1  bool
+
+	// 3D PNG Reference Blueprint Plane
+	BlueprintPlane BlueprintPlaneState
 
 	HoverCompID     uint32
 	HoverHardwareID string
@@ -396,4 +431,372 @@ func (c *Controller) inspectComponent(compID uint32, isHover bool) PartInspectIn
 		return c.inspectHardwareItem(hwID, isHover)
 	}
 	return PartInspectInfo{}
+}
+
+// EffectiveAngleSnapDeg returns the active angle snap increment in degrees (default 15°).
+func (c *Controller) EffectiveAngleSnapDeg() float64 {
+	if c == nil || c.Viewport.AngleSnapDeg <= 0 {
+		return 15.0
+	}
+	return c.Viewport.AngleSnapDeg
+}
+
+// CycleAngleSnapDeg cycles the Flyout angle snap through 1° -> 5° -> 15° -> 45°.
+func (c *Controller) CycleAngleSnapDeg() float64 {
+	if c == nil {
+		return 15.0
+	}
+	cur := c.EffectiveAngleSnapDeg()
+	switch {
+	case cur < 3:
+		c.Viewport.AngleSnapDeg = 5.0
+	case cur < 10:
+		c.Viewport.AngleSnapDeg = 15.0
+	case cur < 30:
+		c.Viewport.AngleSnapDeg = 45.0
+	default:
+		c.Viewport.AngleSnapDeg = 1.0
+	}
+	c.MarkDirty(DirtyLayout)
+	c.LogConsole("CAD", "Angle snap set to %.0f°", c.Viewport.AngleSnapDeg)
+	return c.Viewport.AngleSnapDeg
+}
+
+// CenterSelectedOnAxis zeros the selected fuselage, wing, or hardware coordinate on
+// axis (0=X, 1=Y, 2=Z) with single Undo.
+func (c *Controller) CenterSelectedOnAxis(axis int) bool {
+	if c == nil || axis < 0 || axis > 2 {
+		return false
+	}
+	axisNames := [3]string{"X", "Y", "Z"}
+	if c.SelectedHardwareID != "" {
+		hwID := c.SelectedHardwareID
+		if c.LiveHardware == nil || c.LiveHardware.Find(hwID) == nil {
+			return false
+		}
+		c.UpdateHardwareItem(hwID, func(it *hardware.HardwareItem) {
+			switch axis {
+			case 0:
+				it.PositionCAD.X = 0
+			case 1:
+				it.PositionCAD.Y = 0
+			case 2:
+				it.PositionCAD.Z = 0
+			}
+		})
+		c.LogConsole("CAD", "Centered %s on %s=0", hwID, axisNames[axis])
+		return true
+	}
+	m := c.Store.Snapshot()
+	if m == nil || c.SelectedComp == 0 {
+		return false
+	}
+	nFus := len(m.Geometry.Fuselages)
+	sel := int(c.SelectedComp)
+	if sel >= 1 && sel <= nFus {
+		fIdx := sel - 1
+		orig := cloneFuselageSpec(m.Geometry.Fuselages[fIdx])
+		next := cloneFuselageSpec(orig)
+		switch axis {
+		case 0:
+			next.OriginCAD.X = 0
+		case 1:
+			next.OriginCAD.Y = 0
+		case 2:
+			next.OriginCAD.Z = 0
+		}
+		cmd := &model.FuncCommand{
+			CmdID: fmt.Sprintf("center-fus-%d-%d", fIdx, axis),
+			Desc:  fmt.Sprintf("Center %s on %s", orig.Name, axisNames[axis]),
+			Paths: []string{"geometry.fuselages"},
+			DoFn: func(am *model.AircraftModel) error {
+				if fIdx < len(am.Geometry.Fuselages) {
+					am.Geometry.Fuselages[fIdx] = cloneFuselageSpec(next)
+				}
+				return nil
+			},
+			UndoFn: func(am *model.AircraftModel) error {
+				if fIdx < len(am.Geometry.Fuselages) {
+					am.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
+				}
+				return nil
+			},
+		}
+		if err := c.CommitEditInteractive(cmd); err == nil {
+			c.LogConsole("CAD", "Centered %s on %s=0", orig.Name, axisNames[axis])
+			return true
+		}
+		return false
+	}
+	wIdx := sel - nFus - 1
+	if wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
+		orig := cloneWingSpec(m.Geometry.Wings[wIdx])
+		next := cloneWingSpec(orig)
+		switch axis {
+		case 0:
+			next.OriginCAD.X = 0
+		case 1:
+			next.OriginCAD.Y = 0
+		case 2:
+			next.OriginCAD.Z = 0
+		}
+		cmd := &model.FuncCommand{
+			CmdID: fmt.Sprintf("center-wing-%d-%d", wIdx, axis),
+			Desc:  fmt.Sprintf("Center %s on %s", orig.Name, axisNames[axis]),
+			Paths: []string{"geometry.wings"},
+			DoFn: func(am *model.AircraftModel) error {
+				if wIdx < len(am.Geometry.Wings) {
+					am.Geometry.Wings[wIdx] = cloneWingSpec(next)
+				}
+				return nil
+			},
+			UndoFn: func(am *model.AircraftModel) error {
+				if wIdx < len(am.Geometry.Wings) {
+					am.Geometry.Wings[wIdx] = cloneWingSpec(orig)
+				}
+				return nil
+			},
+		}
+		if err := c.CommitEditInteractive(cmd); err == nil {
+			c.LogConsole("CAD", "Centered %s on %s=0", orig.Name, axisNames[axis])
+			return true
+		}
+	}
+	return false
+}
+
+// StepSelectedRotation rotates the selected fuselage or wing around axis (0=Roll X,
+// 1=Pitch Y, 2=Yaw Z) by dir * EffectiveAngleSnapDeg() with single Undo.
+func (c *Controller) StepSelectedRotation(axis int, dir float64) bool {
+	if c == nil || axis < 0 || axis > 2 || dir == 0 {
+		return false
+	}
+	delta := dir * c.EffectiveAngleSnapDeg()
+	m := c.Store.Snapshot()
+	if m == nil || c.SelectedComp == 0 {
+		return false
+	}
+	nFus := len(m.Geometry.Fuselages)
+	sel := int(c.SelectedComp)
+	if sel >= 1 && sel <= nFus {
+		fIdx := sel - 1
+		rot := m.Geometry.Fuselages[fIdx].RotationDeg
+		switch axis {
+		case 0:
+			rot.X = wrapAngle180(rot.X + delta)
+		case 1:
+			rot.Y = wrapAngle180(rot.Y + delta)
+		case 2:
+			rot.Z = wrapAngle180(rot.Z + delta)
+		}
+		c.SetFuselageRotation(fIdx, rot)
+		return true
+	}
+	wIdx := sel - nFus - 1
+	if wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
+		rot := m.Geometry.Wings[wIdx].RotationDeg
+		switch axis {
+		case 0:
+			rot.X = wrapAngle180(rot.X + delta)
+		case 1:
+			rot.Y = wrapAngle180(rot.Y + delta)
+		case 2:
+			rot.Z = wrapAngle180(rot.Z + delta)
+		}
+		c.SetWingRotation(wIdx, rot)
+		return true
+	}
+	return false
+}
+
+func wrapAngle180(deg float64) float64 {
+	for deg > 180 {
+		deg -= 360
+	}
+	for deg < -180 {
+		deg += 360
+	}
+	return deg
+}
+
+// SplitWingSpan inserts a new interpolated mid-span station into wing wIdx with single Undo.
+func (c *Controller) SplitWingSpan(wIdx int) bool {
+	if c == nil {
+		return false
+	}
+	m := c.Store.Snapshot()
+	if m == nil || wIdx < 0 || wIdx >= len(m.Geometry.Wings) {
+		return false
+	}
+	orig := cloneWingSpec(m.Geometry.Wings[wIdx])
+	if len(orig.Sections) < 2 {
+		return false
+	}
+	// Split the widest span bay cleanly at its midpoint.
+	bestBay := len(orig.Sections) - 2
+	bestSpan := -1.0
+	for i := 0; i < len(orig.Sections)-1; i++ {
+		d := math.Abs(orig.Sections[i+1].SpanY - orig.Sections[i].SpanY)
+		if d > bestSpan {
+			bestSpan = d
+			bestBay = i
+		}
+	}
+	a, b := orig.Sections[bestBay], orig.Sections[bestBay+1]
+	mid := model.WingSection{
+		SpanY:     0.5 * (a.SpanY + b.SpanY),
+		Chord:     0.5 * (a.Chord + b.Chord),
+		SweepRad:  0.5 * (a.SweepRad + b.SweepRad),
+		Dihedral:  0.5 * (a.Dihedral + b.Dihedral),
+		TwistRad:  0.5 * (a.TwistRad + b.TwistRad),
+		Airfoil:   a.Airfoil,
+		SweepFrac: a.SweepFrac,
+		OffsetCAD: math3d.Vec3{
+			X: 0.5 * (a.OffsetCAD.X + b.OffsetCAD.X),
+			Y: 0.5 * (a.OffsetCAD.Y + b.OffsetCAD.Y),
+			Z: 0.5 * (a.OffsetCAD.Z + b.OffsetCAD.Z),
+		},
+	}
+	next := cloneWingSpec(orig)
+	secs := make([]model.WingSection, 0, len(orig.Sections)+1)
+	secs = append(secs, orig.Sections[:bestBay+1]...)
+	secs = append(secs, mid)
+	secs = append(secs, orig.Sections[bestBay+1:]...)
+	next.Sections = secs
+
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("split-wing-span-%d", wIdx),
+		Desc:  fmt.Sprintf("Split %s Span", orig.Name),
+		Paths: []string{"geometry.wings", "ref"},
+		DoFn: func(am *model.AircraftModel) error {
+			if wIdx < len(am.Geometry.Wings) {
+				am.Geometry.Wings[wIdx] = cloneWingSpec(next)
+				RecomputeReferenceGeom(am)
+			}
+			return nil
+		},
+		UndoFn: func(am *model.AircraftModel) error {
+			if wIdx < len(am.Geometry.Wings) {
+				am.Geometry.Wings[wIdx] = cloneWingSpec(orig)
+				RecomputeReferenceGeom(am)
+			}
+			return nil
+		},
+	}
+	if err := c.CommitEditInteractive(cmd); err == nil {
+		c.LogConsole("CAD", "Split %s span (%d stations)", orig.Name, len(next.Sections))
+		return true
+	}
+	return false
+}
+
+// SetWingFuelTank toggles the wet-wing internal fuel tank flag with single Undo.
+func (c *Controller) SetWingFuelTank(wIdx int, enabled bool) {
+	if c == nil {
+		return
+	}
+	m := c.Store.Snapshot()
+	if m == nil || wIdx < 0 || wIdx >= len(m.Geometry.Wings) {
+		return
+	}
+	orig := cloneWingSpec(m.Geometry.Wings[wIdx])
+	next := cloneWingSpec(orig)
+	next.FuelTank = enabled
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("wing-fuel-%d", wIdx),
+		Desc:  fmt.Sprintf("Toggle %s Fuel Tank", orig.Name),
+		Paths: []string{"geometry.wings"},
+		DoFn: func(am *model.AircraftModel) error {
+			if wIdx < len(am.Geometry.Wings) {
+				am.Geometry.Wings[wIdx] = cloneWingSpec(next)
+			}
+			return nil
+		},
+		UndoFn: func(am *model.AircraftModel) error {
+			if wIdx < len(am.Geometry.Wings) {
+				am.Geometry.Wings[wIdx] = cloneWingSpec(orig)
+			}
+			return nil
+		},
+	}
+	_ = c.CommitEditInteractive(cmd)
+}
+
+// SetWingControlResponses updates a wing's LE/TE control surface response gains with single Undo.
+func (c *Controller) SetWingControlResponses(wIdx int, resp model.WingControlResponses) {
+	if c == nil {
+		return
+	}
+	m := c.Store.Snapshot()
+	if m == nil || wIdx < 0 || wIdx >= len(m.Geometry.Wings) {
+		return
+	}
+	orig := cloneWingSpec(m.Geometry.Wings[wIdx])
+	next := cloneWingSpec(orig)
+	next.ControlResponses = resp
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("wing-ctrl-resp-%d", wIdx),
+		Desc:  fmt.Sprintf("Edit %s Control Responses", orig.Name),
+		Paths: []string{"geometry.wings"},
+		DoFn: func(am *model.AircraftModel) error {
+			if wIdx < len(am.Geometry.Wings) {
+				am.Geometry.Wings[wIdx] = cloneWingSpec(next)
+			}
+			return nil
+		},
+		UndoFn: func(am *model.AircraftModel) error {
+			if wIdx < len(am.Geometry.Wings) {
+				am.Geometry.Wings[wIdx] = cloneWingSpec(orig)
+			}
+			return nil
+		},
+	}
+	_ = c.CommitEditInteractive(cmd)
+}
+
+// LoadBlueprintPlanePNG loads a local PNG file onto the translucent 3D Reference
+// Blueprint Plane aligned to the 1m CAD grid (bounded to 16 MiB and 4096x4096).
+func (c *Controller) LoadBlueprintPlanePNG(path string) error {
+	if c == nil {
+		return fmt.Errorf("nil controller")
+	}
+	clean := filepath.Clean(strings.TrimSpace(path))
+	if clean == "" || clean == "." {
+		return fmt.Errorf("empty blueprint path")
+	}
+	info, err := os.Stat(clean)
+	if err != nil {
+		return err
+	}
+	if info.Size() > 16<<20 {
+		return fmt.Errorf("blueprint PNG exceeds 16 MiB limit")
+	}
+	f, err := os.Open(clean)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	img, _, err := image.Decode(f)
+	if err != nil {
+		return fmt.Errorf("decode PNG: %w", err)
+	}
+	b := img.Bounds()
+	if b.Dx() > 4096 || b.Dy() > 4096 || b.Dx() <= 0 || b.Dy() <= 0 {
+		return fmt.Errorf("blueprint PNG dimensions %dx%d out of range", b.Dx(), b.Dy())
+	}
+	nrgba := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	draw.Draw(nrgba, nrgba.Bounds(), img, b.Min, draw.Src)
+	bp := &c.Viewport.BlueprintPlane
+	bp.Active = true
+	bp.Path = clean
+	bp.Image = nrgba
+	if bp.Opacity <= 0 {
+		bp.Opacity = 0.55
+	}
+	if bp.ScaleM <= 0 {
+		bp.ScaleM = 16.0
+	}
+	c.MarkDirty(DirtyLayout | DirtyCamera)
+	c.LogConsole("CAD", "Loaded 3D Blueprint Plane: %s (%dx%d)", filepath.Base(clean), b.Dx(), b.Dy())
+	return nil
 }

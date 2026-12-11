@@ -49,7 +49,12 @@ type viewportOverlayWidgets struct {
 	secInc    widget.Clickable
 	secOff    widget.Clickable
 
-	nudgeClicks [6]widget.Clickable // -X, +X, -Y, +Y, -Z, +Z
+	nudgeClicks     [6]widget.Clickable // -X, +X, -Y, +Y, -Z, +Z
+	frameClick      widget.Clickable
+	angleSnapClick  widget.Clickable
+	attachSnapClick widget.Clickable
+	bpCachedImg     *image.NRGBA
+	bpImageOp       paint.ImageOp
 }
 
 type cadOverlayPalette struct {
@@ -136,6 +141,9 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 	}
 	pal := makeCADOverlayPalette(th)
 
+	if p.ctrl.Viewport.BlueprintPlane.Active && p.ctrl.Viewport.BlueprintPlane.Image != nil {
+		p.drawBlueprintPlaneOverlay(gtx, th, cam, pal, physW, physH)
+	}
 	if p.ctrl.SliceActive {
 		p.drawSectionCutCanvasPlane(gtx, th, cam, pal, physW, physH)
 	}
@@ -147,6 +155,12 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 	}
 	if p.ctrl.Viewport.ShowCGNP {
 		p.drawCGNPOverlay(gtx, th, cam, pal, physW, physH)
+	}
+	if p.ctrl.Viewport.EditWingNodes && !flightHUDActive {
+		p.drawWingNodeHandlesOverlay(gtx, th, cam, pal, physW, physH)
+	}
+	if (p.ctrl.Viewport.RulerActive || p.ctrl.ActiveTool == "measure") && !flightHUDActive {
+		p.drawRuler3DOverlay(gtx, th, cam, pal, physW, physH)
 	}
 	if p.ctrl.GizmoOverlayVisible() && !flightHUDActive {
 		p.drawTransformGizmoOverlay(gtx, th, cam, pal, physW, physH, bottomReservedPx)
@@ -610,9 +624,10 @@ func (p *ViewportPanel) drawLiveOrientationCube(
 	cubeArea.Pop()
 }
 
-// drawTransformGizmoOverlay draws a crisp projected 3D axis gizmo at the selected part's
-// 3D pivot (X crimson, Y amber, Z steel-blue, active axis Signal Orange) plus compact
-// pivot/nudge controls when a component or hardware item is selected.
+// drawTransformGizmoOverlay draws ONE ultra-crisp, modern Blender/Flyout-style
+// thin RGB 3D CAD gizmo (2.5px shafts, sharp flat arrowheads, translucent XY/XZ/YZ
+// planar move squares, crisp circular X/Y/Z tip badges, orthogonal 3D rotation arcs
+// in Rotate mode, and white/orange central pivot ring) plus compact pivot/precision controls.
 func (p *ViewportPanel) drawTransformGizmoOverlay(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -626,7 +641,7 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 	}
 	sc := p.ctrl.Scene()
 	var origin math3d.Vec3
-	axisLen := clampF64(cam.Distance*0.12, 0.75, 2.4)
+	axisLen := clampF64(cam.Distance*0.13, 0.75, 2.6)
 	if sc != nil && sc.Gizmo != nil && sc.Gizmo.Visible {
 		origin = sc.Gizmo.Origin
 		if sc.Gizmo.Scale > 0 {
@@ -648,53 +663,144 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 		activeAxis = p.ctrl.ActiveGizmoAxis
 	}
 	isScale := p.ctrl.ActiveTool == "scale" || p.ctrl.GizmoMode == scene.GizmoScale
+	isRotate := p.ctrl.ActiveTool == "rotate"
+
+	// Modern RGB CAD axis colors (brighten cleanly on active drag)
+	colX := color.NRGBA{R: 0xE0, G: 0x52, B: 0x52, A: 0xFF}
+	colY := color.NRGBA{R: 0x4B, G: 0xB5, B: 0x6B, A: 0xFF}
+	colZ := color.NRGBA{R: 0x4A, G: 0x8F, B: 0xE7, A: 0xFF}
+	brightX := color.NRGBA{R: 0xFF, G: 0x76, B: 0x76, A: 0xFF}
+	brightY := color.NRGBA{R: 0x6E, G: 0xDF, B: 0x90, A: 0xFF}
+	brightZ := color.NRGBA{R: 0x74, G: 0xB4, B: 0xFF, A: 0xFF}
+
+	basis := [3]math3d.Vec3{
+		{X: 1},
+		{Y: 1},
+		{Z: 1},
+	}
+	if p.ctrl.Viewport.LocalFrame {
+		rot := p.selectedRotationDeg()
+		if rot.X != 0 || rot.Y != 0 || rot.Z != 0 {
+			for i := 0; i < 3; i++ {
+				basis[i] = rotateVec3EulerDeg(basis[i], rot)
+			}
+		}
+	}
 
 	axes := [3]struct {
-		dir   math3d.Vec3
-		col   color.NRGBA
-		label string
+		dir    math3d.Vec3
+		col    color.NRGBA
+		bright color.NRGBA
+		label  string
 	}{
-		{math3d.Vec3{X: 1}, pal.crimson, "X"},
-		{math3d.Vec3{Y: 1}, pal.amber, "Y"},
-		{math3d.Vec3{Z: 1}, pal.steelBlue, "Z"},
+		{basis[0], colX, brightX, "X"},
+		{basis[1], colY, brightY, "Y"},
+		{basis[2], colZ, brightZ, "Z"},
 	}
 
-	for i, ax := range axes {
-		tipWorld := origin.Add(ax.dir.Scale(axisLen))
-		tPt, ok := projectWorldToScreen(cam, tipWorld, physW, physH)
-		if !ok {
-			continue
+	if isRotate {
+		// Sleek 3D orthogonal rotation arcs around X, Y, Z axes.
+		for i, ax := range axes {
+			u := axes[(i+1)%3].dir
+			v := axes[(i+2)%3].dir
+			col := ax.col
+			wStroke := float32(2.4)
+			if activeAxis == i {
+				col = ax.bright
+				wStroke = 3.4
+			}
+			drawProjected3DRing(gtx.Ops, cam, origin, u, v, axisLen*0.88, col, wStroke, physW, physH)
 		}
-		col := ax.col
-		strokeW := float32(2.4)
-		if activeAxis == i {
-			col = pal.signalOrange
-			strokeW = 3.4
+	} else {
+		// Translucent XY / XZ / YZ planar-move corner squares in Move mode.
+		if !isScale {
+			planePairs := [3]struct {
+				a, b int
+				col  color.NRGBA
+			}{
+				{0, 1, colZ}, // XY plane (normal Z)
+				{0, 2, colY}, // XZ plane (normal Y)
+				{1, 2, colX}, // YZ plane (normal X)
+			}
+			pFrac := axisLen * 0.28
+			for _, pp := range planePairs {
+				w0 := origin
+				w1 := origin.Add(axes[pp.a].dir.Scale(pFrac))
+				w2 := origin.Add(axes[pp.a].dir.Scale(pFrac)).Add(axes[pp.b].dir.Scale(pFrac))
+				w3 := origin.Add(axes[pp.b].dir.Scale(pFrac))
+				q0, ok0 := projectWorldToScreen(cam, w0, physW, physH)
+				q1, ok1 := projectWorldToScreen(cam, w1, physW, physH)
+				q2, ok2 := projectWorldToScreen(cam, w2, physW, physH)
+				q3, ok3 := projectWorldToScreen(cam, w3, physW, physH)
+				if ok0 && ok1 && ok2 && ok3 {
+					var qp clip.Path
+					qp.Begin(gtx.Ops)
+					qp.MoveTo(q0)
+					qp.LineTo(q1)
+					qp.LineTo(q2)
+					qp.LineTo(q3)
+					qp.Close()
+					fill := pp.col
+					fill.A = 0x36
+					paint.FillShape(gtx.Ops, fill, clip.Outline{Path: qp.End()}.Op())
+					edge := pp.col
+					edge.A = 0xB0
+					var ep clip.Path
+					ep.Begin(gtx.Ops)
+					ep.MoveTo(q1)
+					ep.LineTo(q2)
+					ep.LineTo(q3)
+					paint.FillShape(gtx.Ops, edge, clip.Stroke{Path: ep.End(), Width: 1.2}.Op())
+				}
+			}
 		}
-		drawProjectedArrow(gtx.Ops, oPt, tPt, col, strokeW, isScale)
-		dx := tPt.X - oPt.X
-		dy := tPt.Y - oPt.Y
-		d := float32(math.Hypot(float64(dx), float64(dy)))
-		if d > 8 {
-			nx, ny := dx/d, dy/d
-			lx := clampInt(int(tPt.X+nx*10)-5, 4, physW-18)
-			ly := clampInt(int(tPt.Y+ny*10)-8, 4, physH-18)
-			drawOverlayText(gtx, th, ax.label, lx, ly, unit.Sp(12), col)
+
+		// Crisp 2.5px anti-aliased RGB shafts + sleek flat arrowheads + circular tip badges.
+		for i, ax := range axes {
+			tipWorld := origin.Add(ax.dir.Scale(axisLen))
+			tPt, ok := projectWorldToScreen(cam, tipWorld, physW, physH)
+			if !ok {
+				continue
+			}
+			col := ax.col
+			strokeW := float32(2.5)
+			if activeAxis == i {
+				col = ax.bright
+				strokeW = 3.5
+			}
+			drawProjectedArrow(gtx.Ops, oPt, tPt, col, strokeW, isScale)
+			dx := tPt.X - oPt.X
+			dy := tPt.Y - oPt.Y
+			d := float32(math.Hypot(float64(dx), float64(dy)))
+			if d > 10 {
+				nx, ny := dx/d, dy/d
+				bc := f32.Pt(tPt.X+nx*13, tPt.Y+ny*13)
+				drawFilledCircle(gtx.Ops, bc, 8.5, col)
+				lx := clampInt(int(bc.X)-4, 4, physW-16)
+				ly := clampInt(int(bc.Y)-8, 4, physH-16)
+				drawOverlayText(gtx, th, ax.label, lx, ly, unit.Sp(12), color.NRGBA{R: 0x10, G: 0x12, B: 0x15, A: 0xFF})
+			}
 		}
 	}
 
-	// Crisp central pivot marker ring.
-	drawCircleStroke(gtx.Ops, oPt, 5.5, pal.signalOrange, 1.8)
-	paint.FillShape(gtx.Ops, pal.plateBg, clip.Rect{
-		Min: image.Pt(int(oPt.X)-2, int(oPt.Y)-2),
-		Max: image.Pt(int(oPt.X)+2, int(oPt.Y)+2),
-	}.Op())
+	// Clean white/Signal Orange central pivot ring.
+	drawFilledCircle(gtx.Ops, oPt, 4.5, color.NRGBA{R: 0xF5, G: 0xF7, B: 0xFA, A: 0xFF})
+	drawCircleStroke(gtx.Ops, oPt, 6.2, pal.signalOrange, 1.8)
 
-	// Compact direct-nudge & pivot bar docked bottom-left above the tool strip/section bar.
+	// Compact direct-nudge & precision frame/snap bar docked bottom-left above the tool strip.
 	if physW >= 480 && physH >= 260 {
 		barH := gtx.Dp(unit.Dp(26))
 		yPos := max(44, physH-bottomReservedPx-barH-gtx.Dp(unit.Dp(8)))
 		xPos := gtx.Dp(unit.Dp(10))
+		frameLbl := "GLOBAL"
+		if p.ctrl.Viewport.LocalFrame {
+			frameLbl = "LOCAL"
+		}
+		snapLbl := fmt.Sprintf("SNAP %.0f°", p.ctrl.EffectiveAngleSnapDeg())
+		nodesLbl := "NODES"
+		if p.ctrl.Viewport.AttachSnapNodes {
+			nodesLbl = "NODES ON"
+		}
 		macro := op.Record(gtx.Ops)
 		ngtx := gtx
 		ngtx.Constraints.Min = image.Point{}
@@ -707,25 +813,42 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 					lbl.Font.Weight = font.SemiBold
 					lbl.Color = pal.inkPrimary
 					lbl.MaxLines = 1
-					return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(8)}.Layout(gtx, lbl.Layout)
+					return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(6)}.Layout(gtx, lbl.Layout)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[0], "-X", pal.crimson, 0, -0.10)
+					return p.gizmoPrecisionBtn(gtx, th, pal, &p.ov.frameClick, frameLbl, p.ctrl.Viewport.LocalFrame, func() {
+						p.ctrl.Viewport.LocalFrame = !p.ctrl.Viewport.LocalFrame
+						p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
+					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[1], "+X", pal.crimson, 0, 0.10)
+					return p.gizmoPrecisionBtn(gtx, th, pal, &p.ov.angleSnapClick, snapLbl, false, func() {
+						p.ctrl.CycleAngleSnapDeg()
+					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[2], "-Y", pal.amber, 1, -0.10)
+					return p.gizmoPrecisionBtn(gtx, th, pal, &p.ov.attachSnapClick, nodesLbl, p.ctrl.Viewport.AttachSnapNodes, func() {
+						p.ctrl.Viewport.AttachSnapNodes = !p.ctrl.Viewport.AttachSnapNodes
+						p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
+					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[3], "+Y", pal.amber, 1, 0.10)
+					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[0], "-X", colX, 0, -0.10)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[4], "-Z", pal.steelBlue, 2, -0.10)
+					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[1], "+X", colX, 0, 0.10)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[5], "+Z", pal.steelBlue, 2, 0.10)
+					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[2], "-Y", colY, 1, -0.10)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[3], "+Y", colY, 1, 0.10)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[4], "-Z", colZ, 2, -0.10)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[5], "+Z", colZ, 2, 0.10)
 				}),
 			)
 		})
@@ -736,6 +859,344 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 			nOff.Pop()
 		}
 	}
+}
+
+func (p *ViewportPanel) selectedRotationDeg() math3d.Vec3 {
+	m := p.ctrl.Store.Snapshot()
+	if m == nil || p.ctrl.SelectedComp == 0 {
+		return math3d.Vec3{}
+	}
+	sel := int(p.ctrl.SelectedComp)
+	nFus := len(m.Geometry.Fuselages)
+	if sel >= 1 && sel <= nFus {
+		return m.Geometry.Fuselages[sel-1].RotationDeg
+	}
+	wIdx := sel - nFus - 1
+	if wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
+		return m.Geometry.Wings[wIdx].RotationDeg
+	}
+	return math3d.Vec3{}
+}
+
+func rotateVec3EulerDeg(v, rotDeg math3d.Vec3) math3d.Vec3 {
+	rx := rotDeg.X * math.Pi / 180.0
+	ry := rotDeg.Y * math.Pi / 180.0
+	rz := rotDeg.Z * math.Pi / 180.0
+	// Roll X
+	cy, sy := math.Cos(rx), math.Sin(rx)
+	v = math3d.Vec3{X: v.X, Y: v.Y*cy - v.Z*sy, Z: v.Y*sy + v.Z*cy}
+	// Pitch Y
+	cp, sp := math.Cos(ry), math.Sin(ry)
+	v = math3d.Vec3{X: v.X*cp + v.Z*sp, Y: v.Y, Z: -v.X*sp + v.Z*cp}
+	// Yaw Z
+	cz, sz := math.Cos(rz), math.Sin(rz)
+	return math3d.Vec3{X: v.X*cz - v.Y*sz, Y: v.X*sz + v.Y*cz, Z: v.Z}
+}
+
+func drawFilledCircle(ops *op.Ops, center f32.Point, radius float32, col color.NRGBA) {
+	const segs = 18
+	var p clip.Path
+	p.Begin(ops)
+	for i := 0; i < segs; i++ {
+		ang := float64(i) * 2.0 * math.Pi / segs
+		pt := f32.Pt(center.X+radius*float32(math.Cos(ang)), center.Y+radius*float32(math.Sin(ang)))
+		if i == 0 {
+			p.MoveTo(pt)
+		} else {
+			p.LineTo(pt)
+		}
+	}
+	p.Close()
+	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+}
+
+func drawProjected3DRing(
+	ops *op.Ops,
+	cam camera.State,
+	center, u, v math3d.Vec3,
+	radius float64,
+	col color.NRGBA,
+	width float32,
+	physW, physH int,
+) {
+	const segs = 40
+	var path clip.Path
+	path.Begin(ops)
+	started := false
+	for i := 0; i <= segs; i++ {
+		ang := float64(i) * 2.0 * math.Pi / segs
+		pt3 := center.Add(u.Scale(radius * math.Cos(ang))).Add(v.Scale(radius * math.Sin(ang)))
+		spt, ok := projectWorldToScreen(cam, pt3, physW, physH)
+		if !ok {
+			started = false
+			continue
+		}
+		if !started {
+			path.MoveTo(spt)
+			started = true
+		} else {
+			path.LineTo(spt)
+		}
+	}
+	paint.FillShape(ops, col, clip.Stroke{Path: path.End(), Width: width}.Op())
+}
+
+func (p *ViewportPanel) gizmoPrecisionBtn(
+	gtx layout.Context,
+	th *theme.Theme,
+	pal cadOverlayPalette,
+	clk *widget.Clickable,
+	label string,
+	active bool,
+	onClick func(),
+) layout.Dimensions {
+	if clk.Clicked(gtx) && onClick != nil {
+		onClick()
+	}
+	return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			h := gtx.Dp(unit.Dp(20))
+			macro := op.Record(gtx.Ops)
+			lbl := material.Body2(th.Mat, label)
+			lbl.TextSize = unit.Sp(12)
+			lbl.Font.Weight = font.SemiBold
+			lbl.Color = pal.inkSecondary
+			if active {
+				lbl.Color = pal.signalOrange
+			}
+			lbl.MaxLines = 1
+			td := layout.Inset{Left: unit.Dp(5), Right: unit.Dp(5)}.Layout(gtx, lbl.Layout)
+			tCall := macro.Stop()
+			w := max(td.Size.X, gtx.Dp(unit.Dp(42)))
+			rect := image.Rect(0, 0, w, h)
+			bg := th.Pal.BgElevated
+			if active {
+				bg = th.Pal.BgSelection
+			} else if clk.Hovered() {
+				bg = th.Pal.BgHover
+			}
+			paint.FillShape(gtx.Ops, bg, clip.Rect(rect).Op())
+			border := pal.plateBorder
+			if active {
+				border = pal.signalOrange
+			}
+			paint.FillShape(gtx.Ops, border, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+			off := op.Offset(image.Pt((w-td.Size.X)/2, max(0, (h-td.Size.Y)/2))).Push(gtx.Ops)
+			tCall.Add(gtx.Ops)
+			off.Pop()
+			return layout.Dimensions{Size: image.Pt(w, h)}
+		})
+	})
+}
+
+type wingNodeHandle struct {
+	wingIdx int
+	secIdx  int
+	kind    string // "le", "te", "thick"
+	label   string
+	pos3D   math3d.Vec3
+}
+
+func (p *ViewportPanel) selectedWingNodeHandles() []wingNodeHandle {
+	m := p.ctrl.Store.Snapshot()
+	if m == nil || p.ctrl.SelectedComp == 0 {
+		return nil
+	}
+	nFus := len(m.Geometry.Fuselages)
+	wIdx := int(p.ctrl.SelectedComp) - nFus - 1
+	if wIdx < 0 || wIdx >= len(m.Geometry.Wings) {
+		return nil
+	}
+	w := m.Geometry.Wings[wIdx]
+	if len(w.Sections) < 2 {
+		return nil
+	}
+	handles := make([]wingNodeHandle, 0, len(w.Sections)*2+1)
+	curX, curY, curZ := w.OriginCAD.X, w.OriginCAD.Y, w.OriginCAD.Z
+	for i, sec := range w.Sections {
+		if i > 0 {
+			prev := w.Sections[i-1]
+			dy := sec.SpanY - prev.SpanY
+			curX += math.Tan(prev.SweepRad)*dy + sec.OffsetCAD.X
+			curY = w.OriginCAD.Y + sec.SpanY + sec.OffsetCAD.Y
+			curZ += math.Tan(prev.Dihedral)*dy + sec.OffsetCAD.Z
+		}
+		le := math3d.Vec3{X: curX, Y: curY, Z: curZ}
+		te := math3d.Vec3{X: curX + sec.Chord, Y: curY, Z: curZ}
+		tag := fmt.Sprintf("S%d", i+1)
+		if i == 0 {
+			tag = "ROOT"
+		} else if i == len(w.Sections)-1 {
+			tag = "TIP"
+		}
+		handles = append(handles,
+			wingNodeHandle{wingIdx: wIdx, secIdx: i, kind: "le", label: tag + " LE", pos3D: le},
+			wingNodeHandle{wingIdx: wIdx, secIdx: i, kind: "te", label: tag + " TE", pos3D: te},
+		)
+		if i == len(w.Sections)-1 {
+			thick := sec.Airfoil.ThickMax
+			if thick <= 0 {
+				thick = 0.08
+			}
+			thPt := math3d.Vec3{X: curX + sec.Chord*0.30, Y: curY, Z: curZ + sec.Chord*thick*0.65 + 0.14}
+			handles = append(handles, wingNodeHandle{wingIdx: wIdx, secIdx: i, kind: "thick", label: "THICK", pos3D: thPt})
+		}
+	}
+	return handles
+}
+
+func (p *ViewportPanel) drawWingNodeHandlesOverlay(
+	gtx layout.Context,
+	th *theme.Theme,
+	cam camera.State,
+	pal cadOverlayPalette,
+	physW, physH int,
+) {
+	handles := p.selectedWingNodeHandles()
+	if len(handles) == 0 {
+		return
+	}
+	// Draw crisp wireframe connecting LE/TE nodes
+	for i := 0; i+1 < len(handles); i += 2 {
+		if handles[i].kind != "le" || handles[i+1].kind != "te" {
+			break
+		}
+		a, okA := projectWorldToScreen(cam, handles[i].pos3D, physW, physH)
+		b, okB := projectWorldToScreen(cam, handles[i+1].pos3D, physW, physH)
+		if okA && okB {
+			drawDashedLine(gtx.Ops, a, b, pal.signalOrange, 1.4, 5, 3)
+		}
+	}
+	for i, h := range handles {
+		pt, ok := projectWorldToScreen(cam, h.pos3D, physW, physH)
+		if !ok {
+			continue
+		}
+		r := 5
+		fill := pal.signalOrange
+		if h.kind == "thick" {
+			fill = pal.steelBlue
+		}
+		if p.wingNodeDragIdx == i {
+			r = 7
+			fill = color.NRGBA{R: 0xFF, G: 0xB0, B: 0x67, A: 0xFF}
+		}
+		box := image.Rect(int(pt.X)-r, int(pt.Y)-r, int(pt.X)+r, int(pt.Y)+r)
+		paint.FillShape(gtx.Ops, fill, clip.Rect(box).Op())
+		paint.FillShape(gtx.Ops, color.NRGBA{R: 0x10, G: 0x12, B: 0x15, A: 0xFF}, clip.Stroke{Path: clip.Rect(box).Path(), Width: 1.5}.Op())
+		drawCanvasTag(gtx, th, pal, h.label, int(pt.X)+8, int(pt.Y)-10, fill, physW, physH)
+	}
+}
+
+func (p *ViewportPanel) drawRuler3DOverlay(
+	gtx layout.Context,
+	th *theme.Theme,
+	cam camera.State,
+	pal cadOverlayPalette,
+	physW, physH int,
+) {
+	vp := &p.ctrl.Viewport
+	if !vp.RulerHasP0 {
+		drawCanvasTag(gtx, th, pal, "3D RULER · Click 2 points in viewport to measure", gtx.Dp(unit.Dp(12)), gtx.Dp(unit.Dp(48)), pal.signalOrange, physW, physH)
+		return
+	}
+	s0, ok0 := projectWorldToScreen(cam, vp.RulerP0, physW, physH)
+	if ok0 {
+		drawFilledCircle(gtx.Ops, s0, 5.0, pal.signalOrange)
+		drawCircleStroke(gtx.Ops, s0, 8.0, pal.inkPrimary, 1.5)
+	}
+	if !vp.RulerHasP1 {
+		drawCanvasTag(gtx, th, pal, fmt.Sprintf("P0 (%.2f, %.2f, %.2f m) · Click P1", vp.RulerP0.X, vp.RulerP0.Y, vp.RulerP0.Z), gtx.Dp(unit.Dp(12)), gtx.Dp(unit.Dp(48)), pal.signalOrange, physW, physH)
+		return
+	}
+	s1, ok1 := projectWorldToScreen(cam, vp.RulerP1, physW, physH)
+	if ok1 {
+		drawFilledCircle(gtx.Ops, s1, 5.0, pal.signalOrange)
+		drawCircleStroke(gtx.Ops, s1, 8.0, pal.inkPrimary, 1.5)
+	}
+	if ok0 && ok1 {
+		drawDashedLine(gtx.Ops, s0, s1, pal.signalOrange, 2.2, 6, 4)
+		d := vp.RulerP1.Sub(vp.RulerP0)
+		dist := d.Norm()
+		horiz := math.Hypot(d.X, d.Y)
+		elevDeg := math.Atan2(d.Z, math.Max(horiz, 1e-6)) * 180.0 / math.Pi
+		azDeg := math.Atan2(d.Y, d.X) * 180.0 / math.Pi
+		midX := int((s0.X + s1.X) * 0.5)
+		midY := int((s0.Y + s1.Y) * 0.5)
+		txt := fmt.Sprintf("%.3f m  |  Δ(%.2f, %.2f, %.2f)  |  EL %.1f° AZ %.1f°", dist, d.X, d.Y, d.Z, elevDeg, azDeg)
+		drawCanvasTag(gtx, th, pal, txt, midX+10, midY-14, pal.signalOrange, physW, physH)
+	}
+}
+
+func (p *ViewportPanel) drawBlueprintPlaneOverlay(
+	gtx layout.Context,
+	th *theme.Theme,
+	cam camera.State,
+	pal cadOverlayPalette,
+	physW, physH int,
+) {
+	bp := &p.ctrl.Viewport.BlueprintPlane
+	if !bp.Active || bp.Image == nil {
+		return
+	}
+	halfL := bp.ScaleM * 0.5
+	aspect := float64(bp.Image.Bounds().Dy()) / float64(max(1, bp.Image.Bounds().Dx()))
+	halfW := halfL * aspect
+	corners3D := [4]math3d.Vec3{
+		bp.Origin.Add(math3d.Vec3{X: -halfL, Y: -halfW, Z: 0}),
+		bp.Origin.Add(math3d.Vec3{X: +halfL, Y: -halfW, Z: 0}),
+		bp.Origin.Add(math3d.Vec3{X: +halfL, Y: +halfW, Z: 0}),
+		bp.Origin.Add(math3d.Vec3{X: -halfL, Y: +halfW, Z: 0}),
+	}
+	var pts [4]f32.Point
+	minX, minY := float32(physW), float32(physH)
+	maxX, maxY := float32(0), float32(0)
+	for i, c3 := range corners3D {
+		sp, ok := projectWorldToScreen(cam, c3, physW, physH)
+		if !ok {
+			return
+		}
+		pts[i] = sp
+		if sp.X < minX {
+			minX = sp.X
+		}
+		if sp.Y < minY {
+			minY = sp.Y
+		}
+		if sp.X > maxX {
+			maxX = sp.X
+		}
+		if sp.Y > maxY {
+			maxY = sp.Y
+		}
+	}
+	w := int(maxX - minX)
+	h := int(maxY - minY)
+	if w < 16 || h < 16 {
+		return
+	}
+	if p.ov.bpCachedImg != bp.Image {
+		p.ov.bpCachedImg = bp.Image
+		p.ov.bpImageOp = paint.NewImageOp(bp.Image)
+	}
+	// Draw translucent PNG inside projected bounding quad with 1px grid-aligned frame
+	off := op.Offset(image.Pt(int(minX), int(minY))).Push(gtx.Ops)
+	scaleX := float32(w) / float32(max(1, bp.Image.Bounds().Dx()))
+	scaleY := float32(h) / float32(max(1, bp.Image.Bounds().Dy()))
+	aff := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(scaleX, scaleY))).Push(gtx.Ops)
+	p.ov.bpImageOp.Add(gtx.Ops)
+	paint.PaintOp{}.Add(gtx.Ops)
+	aff.Pop()
+	off.Pop()
+
+	var frame clip.Path
+	frame.Begin(gtx.Ops)
+	frame.MoveTo(pts[0])
+	frame.LineTo(pts[1])
+	frame.LineTo(pts[2])
+	frame.LineTo(pts[3])
+	frame.Close()
+	paint.FillShape(gtx.Ops, pal.signalOrange, clip.Stroke{Path: frame.End(), Width: 1.5}.Op())
 }
 
 func (p *ViewportPanel) gizmoNudgeBtn(

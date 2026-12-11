@@ -1206,10 +1206,121 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 			}
 		}
 	}
-	// Dedicated Rotation & Skin Gauge section for any selected wing / tail / canard
+	// Dedicated Flyout Wing Node Editor, Span Split, Fuel Tank & Control Responses
 	if kind == "wing" && wIdx >= 0 && wIdx < len(m.Geometry.Wings) && len(m.Geometry.Wings[wIdx].Sections) > 0 {
 		w := m.Geometry.Wings[wIdx]
 		wi := wIdx
+		idTag := fmt.Sprintf("wing_%d_%s", wi, w.ID)
+		wfKey := "wing_flyout_controls"
+		wfExp := p.isCatExpanded(wfKey, true)
+		rows = append(rows, gridRow{isCat: true, catK: wfKey, title: "Wing Nodes & Control Surfaces", exp: wfExp})
+		if wfExp {
+			rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Min.X = gtx.Constraints.Max.X
+								lbl := "Edit Wing Nodes"
+								if p.ctrl.Viewport.EditWingNodes {
+									lbl = "Editing Nodes"
+								}
+								return components.CompactActionButton(gtx, th, p.click("wing_nodes_"+idTag), lbl, p.ctrl.Viewport.EditWingNodes, color.NRGBA{}, func() {
+									p.ctrl.Viewport.EditWingNodes = !p.ctrl.Viewport.EditWingNodes
+									p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
+								})
+							})
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Min.X = gtx.Constraints.Max.X
+								return components.CompactActionButton(gtx, th, p.click("wing_split_"+idTag), "Split Wing Span", false, color.NRGBA{}, func() {
+									p.ctrl.SplitWingSpan(wi)
+								})
+							})
+						}),
+					)
+				})
+			}})
+			rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+				return components.PropRowToggle(gtx, th, "Fuel Tank (Wet Wing)", w.FuelTank, false, p.click("wing_fuel_"+idTag), func() {
+					p.ctrl.SetWingFuelTank(wi, !w.FuelTank)
+				})
+			}})
+			resp := w.ControlResponses
+			rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+				return components.PropRowToggle(gtx, th, "Leading Edge Control", resp.LeadingEdge, true, p.click("wing_le_"+idTag), func() {
+					next := resp
+					next.LeadingEdge = !next.LeadingEdge
+					p.ctrl.SetWingControlResponses(wi, next)
+				})
+			}})
+			rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+				return components.PropRowToggle(gtx, th, "Trailing Edge Control", resp.TrailingEdge, false, p.click("wing_te_"+idTag), func() {
+					next := resp
+					next.TrailingEdge = !next.TrailingEdge
+					p.ctrl.SetWingControlResponses(wi, next)
+				})
+			}})
+			rows = append(rows,
+				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+					fl := p.slider("wing_pitch_" + idTag)
+					components.SetSliderNorm(fl, resp.Pitch, -1.0, 1.0)
+					d, ch := components.FlyoutSliderRow(gtx, th, "Pitch Response", fmt.Sprintf("%+.2f", resp.Pitch), fl)
+					if ch {
+						next := resp
+						next.Pitch = components.SliderValue(fl, -1.0, 1.0)
+						p.ctrl.SetWingControlResponses(wi, next)
+					}
+					return d
+				}},
+				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+					fl := p.slider("wing_roll_" + idTag)
+					components.SetSliderNorm(fl, resp.Roll, -1.0, 1.0)
+					d, ch := components.FlyoutSliderRow(gtx, th, "Roll Response", fmt.Sprintf("%+.2f", resp.Roll), fl)
+					if ch {
+						next := resp
+						next.Roll = components.SliderValue(fl, -1.0, 1.0)
+						p.ctrl.SetWingControlResponses(wi, next)
+					}
+					return d
+				}},
+				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+					fl := p.slider("wing_yaw_" + idTag)
+					components.SetSliderNorm(fl, resp.Yaw, -1.0, 1.0)
+					d, ch := components.FlyoutSliderRow(gtx, th, "Yaw Response", fmt.Sprintf("%+.2f", resp.Yaw), fl)
+					if ch {
+						next := resp
+						next.Yaw = components.SliderValue(fl, -1.0, 1.0)
+						p.ctrl.SetWingControlResponses(wi, next)
+					}
+					return d
+				}},
+				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+					fl := p.slider("wing_flap_" + idTag)
+					components.SetSliderNorm(fl, resp.Flap, 0.0, 1.0)
+					d, ch := components.FlyoutSliderRow(gtx, th, "Flap Response", fmt.Sprintf("%.2f", resp.Flap), fl)
+					if ch {
+						next := resp
+						next.Flap = components.SliderValue(fl, 0.0, 1.0)
+						p.ctrl.SetWingControlResponses(wi, next)
+					}
+					return d
+				}},
+				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+					fl := p.slider("wing_airbrake_" + idTag)
+					components.SetSliderNorm(fl, resp.Airbrake, 0.0, 1.0)
+					d, ch := components.FlyoutSliderRow(gtx, th, "Airbrake Response", fmt.Sprintf("%.2f", resp.Airbrake), fl)
+					if ch {
+						next := resp
+						next.Airbrake = components.SliderValue(fl, 0.0, 1.0)
+						p.ctrl.SetWingControlResponses(wi, next)
+					}
+					return d
+				}},
+			)
+		}
+
 		wrKey := "wing_rot_thick"
 		wrExp := p.isCatExpanded(wrKey, p.ctrl.IsExpertWorkspace())
 		rows = append(rows, gridRow{isCat: true, catK: wrKey, title: "Rotation & Skin Gauge", exp: wrExp})
@@ -1220,6 +1331,65 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 			}) {
 				rows = append(rows, gridRow{custom: fn})
 			}
+		}
+	}
+	// 3D Reference Blueprint Plane controls when loaded
+	if p.ctrl.Viewport.BlueprintPlane.Active {
+		bp := &p.ctrl.Viewport.BlueprintPlane
+		bpKey := "blueprint_plane_3d"
+		bpExp := p.isCatExpanded(bpKey, true)
+		rows = append(rows, gridRow{isCat: true, catK: bpKey, title: "3D Reference Blueprint", exp: bpExp})
+		if bpExp {
+			rows = append(rows,
+				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+					fl := p.slider("bp_opacity")
+					components.SetSliderNorm(fl, float64(bp.Opacity), 0.05, 1.0)
+					d, ch := components.FlyoutSliderRow(gtx, th, "Opacity", fmt.Sprintf("%.0f%%", bp.Opacity*100), fl)
+					if ch {
+						bp.Opacity = float32(components.SliderValue(fl, 0.05, 1.0))
+						p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
+					}
+					return d
+				}},
+				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+					fl := p.slider("bp_scale")
+					components.SetSliderNorm(fl, bp.ScaleM, 2.0, 60.0)
+					d, ch := components.FlyoutSliderRow(gtx, th, "Scale (m)", fmt.Sprintf("%.1f m", bp.ScaleM), fl)
+					if ch {
+						bp.ScaleM = components.SliderValue(fl, 2.0, 60.0)
+						p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
+					}
+					return d
+				}},
+				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+					fl := p.slider("bp_pos_x")
+					components.SetSliderNorm(fl, bp.Origin.X, -20.0, 20.0)
+					d, ch := components.FlyoutSliderRow(gtx, th, "Plane X", fmt.Sprintf("%+.2f m", bp.Origin.X), fl)
+					if ch {
+						bp.Origin.X = components.SliderValue(fl, -20.0, 20.0)
+						p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
+					}
+					return d
+				}},
+				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+					fl := p.slider("bp_pos_z")
+					components.SetSliderNorm(fl, bp.Origin.Z, -10.0, 10.0)
+					d, ch := components.FlyoutSliderRow(gtx, th, "Plane Z", fmt.Sprintf("%+.2f m", bp.Origin.Z), fl)
+					if ch {
+						bp.Origin.Z = components.SliderValue(fl, -10.0, 10.0)
+						p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
+					}
+					return d
+				}},
+				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.CompactActionButton(gtx, th, p.click("bp_clear"), "Hide Blueprint Plane", false, color.NRGBA{}, func() {
+							bp.Active = false
+							p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
+						})
+					})
+				}},
+			)
 		}
 	}
 	for ci, cat := range cats {
