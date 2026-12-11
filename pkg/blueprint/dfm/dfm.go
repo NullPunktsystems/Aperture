@@ -98,7 +98,7 @@ func DefaultCleanAuditInput(partNumber, materialSpec string) AuditInput {
 	}
 	alloy := standards.LookupAlloy(materialSpec)
 	thicknessMM := 2.0
-	bendR := math.Max(8.5, alloy.MinBendRatio*thicknessMM+0.5)
+	bendR := math.Max(10.5, alloy.MinBendRatio*thicknessMM+0.5)
 	flangeMM := math.Max(20.0, 4.0*thicknessMM+bendR+2.0)
 	h2bMM := math.Max(14.0, 2.0*thicknessMM+bendR+1.5)
 	return AuditInput{

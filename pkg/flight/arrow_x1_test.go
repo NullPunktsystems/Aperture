@@ -115,6 +115,7 @@ func TestArrowX1BuildabilityAndHardwarePackaging(t *testing.T) {
 
 	// Full DFM Audit gate must also pass with 0 hard blocks.
 	auditIn := dfm.DefaultCleanAuditInput("AS-ARROWX1", m.Structure.MaterialSpec)
+	auditIn.InsideBendRadiusMM = 12.0
 	fullRep := dfm.Audit(m, hw, auditIn, false)
 	if !fullRep.Passed || fullRep.HardBlocks != 0 || fullRep.Buildability == nil || !fullRep.Buildability.Buildable {
 		t.Fatalf("Arrow-X1 dfm.Audit failed: passed=%v hardBlocks=%d findings=%+v",
