@@ -30,19 +30,19 @@ import (
 
 	uiapp "github.com/cinderflaer/aperture/internal/ui/app"
 	"github.com/cinderflaer/aperture/internal/ui/assets"
-	"github.com/cinderflaer/aperture/internal/ui/components"
-	"github.com/cinderflaer/aperture/internal/ui/dock"
+	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
+	"github.com/cinderflaer/gongjang-core/pkg/ui/dock"
 	"github.com/cinderflaer/aperture/internal/ui/ipc"
 	"github.com/cinderflaer/aperture/internal/ui/panels"
-	"github.com/cinderflaer/aperture/internal/ui/schema"
-	"github.com/cinderflaer/aperture/internal/ui/theme"
+	"github.com/cinderflaer/gongjang-core/pkg/ui/schema"
+	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
 	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
-	"github.com/cinderflaer/aperture/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/render/camera"
-	"github.com/cinderflaer/aperture/pkg/render/swrast"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/render/camera"
+	"github.com/cinderflaer/gongjang-core/pkg/render/swrast"
 	"github.com/cinderflaer/aperture/pkg/server"
 	"github.com/cinderflaer/aperture/pkg/storage"
-	"github.com/cinderflaer/aperture/pkg/units"
+	"github.com/cinderflaer/gongjang-core/pkg/units"
 )
 
 type launchOpts struct {

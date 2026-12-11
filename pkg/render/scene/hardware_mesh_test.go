@@ -3,14 +3,14 @@ package scene
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 )
 
 func assertFiniteMesh(t *testing.T, mb *MeshBuffer, wantCompID uint32) {
@@ -486,8 +486,8 @@ f 1//2 2//2 5//2
 	if err := os.Mkdir(dirWithExt, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadCustomHardwareMesh(dirWithExt, target, center, 1); !errors.Is(err, errInvalidMeshPath) {
-		t.Fatalf("expected errInvalidMeshPath for directory, got %v", err)
+	if _, err := LoadCustomHardwareMesh(dirWithExt, target, center, 1); err == nil || !strings.Contains(err.Error(), "invalid custom mesh path") {
+		t.Fatalf("expected invalid custom mesh path error for directory, got %v", err)
 	}
 
 	// 8. Reject oversized file (> maxImportedFileBytes) using sparse truncate
@@ -514,8 +514,12 @@ f 1//2 2//2 5//2
 	for i := 0; i <= maxImportedVertices; i++ {
 		objBuf.Write(line)
 	}
-	if _, err := parseOBJ(objBuf.Bytes()); !errors.Is(err, errVertexCap) {
-		t.Fatalf("expected errVertexCap for > %d OBJ vertices, got %v", maxImportedVertices, err)
+	hugeOBJPath := filepath.Join(dir, "huge_verts.obj")
+	if err := os.WriteFile(hugeOBJPath, objBuf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadCustomHardwareMesh(hugeOBJPath, target, center, 1); err == nil || !strings.Contains(err.Error(), "vertex limit") {
+		t.Fatalf("expected vertex limit error for > %d OBJ vertices, got %v", maxImportedVertices, err)
 	}
 }
 

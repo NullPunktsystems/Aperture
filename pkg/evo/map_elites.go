@@ -8,7 +8,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/cinderflaer/aperture/pkg/evo/compute"
+	"github.com/cinderflaer/gongjang-core/pkg/compute"
 	"github.com/cinderflaer/aperture/pkg/evo/neural"
 	"github.com/cinderflaer/aperture/pkg/model"
 )

@@ -8,8 +8,8 @@ import (
 	"os"
 
 	"github.com/cinderflaer/aperture/pkg/livery"
-	"github.com/cinderflaer/aperture/pkg/materials"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/materials"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/mcp"
 	"github.com/cinderflaer/aperture/pkg/model"
 )

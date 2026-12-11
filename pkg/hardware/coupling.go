@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/cinderflaer/aperture/pkg/geom/component"
-	"github.com/cinderflaer/aperture/pkg/materials"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/materials"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 )
 

@@ -14,9 +14,9 @@ import (
 
 	"github.com/cinderflaer/aperture/pkg/geom/component"
 	"github.com/cinderflaer/aperture/pkg/geom/mesh"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
-	"github.com/cinderflaer/aperture/pkg/units"
+	"github.com/cinderflaer/gongjang-core/pkg/units"
 )
 
 // WriteSTLBinary writes a PanelMesh as an IEEE-754 little-endian binary STL file.

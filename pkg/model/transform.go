@@ -3,7 +3,7 @@ package model
 import (
 	"math"
 
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 )
 
 const degToRad = math.Pi / 180.0

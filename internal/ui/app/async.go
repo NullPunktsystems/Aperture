@@ -12,13 +12,13 @@ import (
 
 	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/kinematics"
-	"github.com/cinderflaer/aperture/pkg/materials"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/materials"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/radar/ram"
 	"github.com/cinderflaer/aperture/pkg/render/cycles"
 	"github.com/cinderflaer/aperture/pkg/render/scene"
-	"github.com/cinderflaer/aperture/pkg/render/swrast"
+	"github.com/cinderflaer/gongjang-core/pkg/render/swrast"
 )
 
 // WorkspaceKind represents one of Aperture's 5 clean, plain-English top-level workspaces.

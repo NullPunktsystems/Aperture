@@ -19,8 +19,8 @@ Aperture (`github.com/cinderflaer/aperture`) is a pure-Go aerospace engineering 
 | `cmd/aperture-server/` | Multi-user enterprise HTTP + SSE backend server (`CGO_ENABLED=0`) |
 | `cmd/aperture-datagen/` | Parallel physics dataset generator for Colab L4 ResNet-MLP surrogates (`CGO_ENABLED=0`) |
 | `internal/archcheck/` | Static AST package DAG and headless-isolation verifier (`dag_test.go`) |
-| `internal/ui/` | Native desktop IDE: `app`, `assets`, `charts`, `components`, `dock`, `ipc`, `panels`, `schema`, `theme` |
-| `pkg/` | Pure-Go headless engineering kernel, renderers, MCP server, blueprints, evo, storage, and V&V |
+| `internal/ui/` | Native desktop IDE: `app` (including `gongjang_plugin.go` implementing `gongjang-core/pkg/app.IndustryPlugin` + `pkg/ext.Registry` 5 extension points: menus, CAD/livery renderer, aero/DFM physics solver, STEP/TDP exporters, and backend-agnostic `GongjangPanel`), `assets`, `charts`, `ipc`, `panels` (reusable UI `theme`, `components`, `dock`, `schema` come from `github.com/cinderflaer/gongjang-core/pkg/ui/...`) |
+| `pkg/` | Pure-Go headless aerospace engineering kernel, MCP server, blueprints, evo, storage, V&V, and thin type-alias bridges (`pkg/render/scene`, `pkg/livery`, `pkg/evo/neural`) over `github.com/cinderflaer/gongjang-core` |
 | `assets/icon/` | Application icons (`icon.png`, `aperture_64.png`, `aperture_256.png`) |
 | `docs/plan/` | Detailed technical architecture plans (`00-MASTER-PLAN.md` through `13-enterprise-feature-roadmap.md`) |
 | `docs/reference/editor-visuals/` | Local 13-image UI and shading reference pack (`INDEX.md`) for 3D editor ergonomics, fuselage/wing sculpting, turbine/gear inspectors, and studio lighting |
@@ -32,8 +32,8 @@ Aperture (`github.com/cinderflaer/aperture`) is a pure-Go aerospace engineering 
 
 1. No `pkg/...` package may import `internal/...`.
 2. Only `internal/ui/...` and `cmd/aperture` may import `gioui.org/...`.
-3. Neither `pkg/...` nor `cmd/aperture-mcp` nor `cmd/aperture-cli` may import `internal/ui/...`.
-4. Layer 0 foundation packages (`pkg/units`, `pkg/math3d`, `pkg/coord`) may only import stdlib or other Layer 0 packages.
+3. Neither `pkg/...` nor `cmd/aperture-mcp` nor `cmd/aperture-cli` may import `internal/ui/...` or `github.com/cinderflaer/gongjang-core/pkg/ui/...`.
+4. Layer 0 foundation packages (`units`, `math3d`, `coord`) live in `github.com/cinderflaer/gongjang-core/pkg/{units,math3d,coord}` and must not be duplicated locally in Aperture.
 5. Intra-module imports must form a strict DAG (DFS 3-color cycle check).
 
 ## Nix DevShell and Build/Test Commands

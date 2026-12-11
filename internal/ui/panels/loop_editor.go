@@ -19,9 +19,9 @@ import (
 	"gioui.org/widget/material"
 
 	"github.com/cinderflaer/aperture/internal/ui/app"
-	"github.com/cinderflaer/aperture/internal/ui/components"
-	"github.com/cinderflaer/aperture/internal/ui/dock"
-	"github.com/cinderflaer/aperture/internal/ui/theme"
+	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
+	"github.com/cinderflaer/gongjang-core/pkg/ui/dock"
+	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/render/scene"
 )

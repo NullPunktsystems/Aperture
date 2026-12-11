@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cinderflaer/aperture/pkg/coord"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/coord"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/prop"
 )

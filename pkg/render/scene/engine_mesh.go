@@ -5,7 +5,7 @@ import (
 	"math"
 
 	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 )
 
 var (

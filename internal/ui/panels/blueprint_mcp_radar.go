@@ -25,14 +25,14 @@ import (
 
 	"github.com/cinderflaer/aperture/internal/ui/app"
 	"github.com/cinderflaer/aperture/internal/ui/charts"
-	"github.com/cinderflaer/aperture/internal/ui/components"
-	"github.com/cinderflaer/aperture/internal/ui/dock"
-	"github.com/cinderflaer/aperture/internal/ui/theme"
+	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
+	"github.com/cinderflaer/gongjang-core/pkg/ui/dock"
+	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
 	"github.com/cinderflaer/aperture/pkg/aerocomp/isar"
 	bpbridge "github.com/cinderflaer/aperture/pkg/blueprint/bridge"
-	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
-	"github.com/cinderflaer/aperture/pkg/blueprint/vector"
-	"github.com/cinderflaer/aperture/pkg/plot"
+	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
+	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
+	"github.com/cinderflaer/gongjang-core/pkg/plot"
 	"github.com/cinderflaer/aperture/pkg/radar/ram"
 )
 

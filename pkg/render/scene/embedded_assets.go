@@ -16,11 +16,30 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 )
 
 //go:embed assets/*.obj.gz
 var embeddedAssetsFS embed.FS
+
+const (
+	maxImportedTriangles = 100_000
+	maxImportedVertices  = 300_000
+	maxImportedFileBytes = 64 << 20 // 64 MiB
+)
+
+var (
+	errTriangleCap     = errors.New("scene: mesh exceeds 100000 triangle limit")
+	errVertexCap       = errors.New("scene: mesh exceeds 300000 vertex limit")
+	errNonFiniteVertex = errors.New("scene: mesh contains non-finite vertex coordinate")
+	errEmptyMesh       = errors.New("scene: mesh contains no triangles")
+)
+
+func isFiniteVec3(v math3d.Vec3) bool {
+	return !math.IsNaN(v.X) && !math.IsInf(v.X, 0) &&
+		!math.IsNaN(v.Y) && !math.IsInf(v.Y, 0) &&
+		!math.IsNaN(v.Z) && !math.IsInf(v.Z, 0)
+}
 
 // EmbeddedAssetInfo summarizes a parsed embedded Blender 3D aerospace asset.
 type EmbeddedAssetInfo struct {

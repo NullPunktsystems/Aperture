@@ -22,10 +22,10 @@ import (
 
 	"github.com/cinderflaer/aperture/pkg/blueprint/composite"
 	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
-	"github.com/cinderflaer/aperture/pkg/blueprint/flatpattern"
+	"github.com/cinderflaer/gongjang-core/pkg/blueprint/flatpattern"
 	"github.com/cinderflaer/aperture/pkg/blueprint/sheets"
-	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
-	"github.com/cinderflaer/aperture/pkg/blueprint/vector"
+	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
+	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
 	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/model"
 )

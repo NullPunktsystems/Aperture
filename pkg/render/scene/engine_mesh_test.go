@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 )
 
 // signedMeshVolume computes the 6x signed volume sum (sum of p0 . (p1 x p2) / 6).

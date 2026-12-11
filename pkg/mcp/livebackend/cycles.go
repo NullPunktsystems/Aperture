@@ -15,7 +15,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/mcp"
 	"github.com/cinderflaer/aperture/pkg/model"
-	"github.com/cinderflaer/aperture/pkg/render/camera"
+	"github.com/cinderflaer/gongjang-core/pkg/render/camera"
 	"github.com/cinderflaer/aperture/pkg/render/cycles"
 	"github.com/cinderflaer/aperture/pkg/render/scene"
 )
