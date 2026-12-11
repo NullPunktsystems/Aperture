@@ -15,8 +15,8 @@ func TestPropulsionPlumbingCatalogEntries(t *testing.T) {
 	t.Parallel()
 
 	all := hardware.Catalog()
-	if len(all) != 116 {
-		t.Fatalf("expected 116 catalog entries (110 aerospace + 6 mechatronics/np-board parts), got %d", len(all))
+	if len(all) != 154 {
+		t.Fatalf("expected 154 catalog entries (110 aerospace + 6 mechatronics + 38 open-data parts), got %d", len(all))
 	}
 
 	checks := []struct {

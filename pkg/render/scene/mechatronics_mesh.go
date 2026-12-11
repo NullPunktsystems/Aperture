@@ -144,17 +144,35 @@ func GenerateDefaultStructuralAssembly(m *model.AircraftModel) *mechatronics.Str
 			stRoot := evalWingStationAtS(anchors, 0.08)
 			stTip := evalWingStationAtS(anchors, 0.86)
 
-			// Main spar at 32% chord.
+			// Main spar at 32% chord, oriented along the exact 3D swept/dihedral spar axis.
 			p0 := math3d.Vec3{X: stRoot.xs + 0.32*stRoot.chord, Y: stRoot.ys, Z: stRoot.zs}
 			p1 := math3d.Vec3{X: stTip.xs + 0.32*stTip.chord, Y: stTip.ys, Z: stTip.zs}
 			mid := p0.Add(p1).Scale(0.5)
 			spanVec := p1.Sub(p0)
+			sparLen := spanVec.Norm()
+			sparEY := spanVec.Normalized()
+			if sparEY.Norm() < 1e-6 {
+				sparEY = math3d.Vec3{X: 0, Y: sign, Z: 0}
+			}
+			wingNormal := math3d.Vec3{X: 1, Y: 0, Z: 0}.Cross(sparEY)
+			if wingNormal.Norm() < 1e-6 {
+				wingNormal = math3d.Vec3{X: 0, Y: 0, Z: 1}
+			} else {
+				wingNormal = wingNormal.Normalized()
+				if wingNormal.Z < 0 {
+					wingNormal = wingNormal.Scale(-1)
+				}
+			}
+			sparEX := sparEY.Cross(wingNormal).Normalized()
+			sparH := math.Max(0.032, math.Min(stRoot.chord, stTip.chord)*0.040)
 			asm.Frames = append(asm.Frames, mechatronics.FrameMember{
 				ID:             fmt.Sprintf("%s_%s_main_spar", w.ID, sideName),
 				Name:           fmt.Sprintf("%s (%s) Main I-Beam Spar", w.ID, sideName),
 				Kind:           mechatronics.FrameWingSpar,
 				CenterCAD:      mid,
-				SizeM:          math3d.Vec3{X: 0.045, Y: math.Max(0.2, math.Abs(spanVec.Y)), Z: math.Max(0.06, stRoot.chord*0.045)},
+				SizeM:          math3d.Vec3{X: 0.042, Y: math.Max(0.2, sparLen*0.96), Z: sparH},
+				AxisX:          sparEX,
+				AxisY:          sparEY,
 				WebThicknessMM: 5.0,
 				FlangeWidthMM:  32.0,
 				MaterialID:     "ti_6al_4v",
@@ -167,22 +185,26 @@ func GenerateDefaultStructuralAssembly(m *model.AircraftModel) *mechatronics.Str
 				fmt.Sprintf("%s_%s_main_spar", w.ID, sideName),
 				p0,
 				p1,
-				math3d.Vec3{X: 0, Y: 0, Z: -1},
+				wingNormal.Scale(-1),
 				22.0,
 				8,
 			)
 			asm.Fasteners = append(asm.Fasteners, sparBolts...)
 
-			// 4 spanwise wing ribs per side.
+			// 4 spanwise wing ribs per side, aligned to local chord and wing dihedral normal.
+			ribEX := math3d.Vec3{X: 1, Y: 0, Z: 0}
+			ribEY := wingNormal.Cross(ribEX).Normalized()
 			for rIdx, frac := range []float64{0.20, 0.42, 0.64, 0.84} {
 				st := evalWingStationAtS(anchors, frac)
-				ribH := math.Max(0.045, st.chord*0.048)
+				ribH := math.Max(0.028, st.chord*0.038)
 				asm.Frames = append(asm.Frames, mechatronics.FrameMember{
 					ID:             fmt.Sprintf("%s_%s_rib_%02d", w.ID, sideName, rIdx+1),
 					Name:           fmt.Sprintf("%s (%s) Rib %d", w.ID, sideName, rIdx+1),
 					Kind:           mechatronics.FrameWingRib,
-					CenterCAD:      math3d.Vec3{X: st.xs + 0.45*st.chord, Y: st.ys, Z: st.zs},
-					SizeM:          math3d.Vec3{X: st.chord * 0.68, Y: 0.018, Z: ribH},
+					CenterCAD:      math3d.Vec3{X: st.xs + 0.44*st.chord, Y: st.ys, Z: st.zs},
+					SizeM:          math3d.Vec3{X: st.chord * 0.56, Y: 0.016, Z: ribH},
+					AxisX:          ribEX,
+					AxisY:          ribEY,
 					WebThicknessMM: 2.5,
 					FlangeWidthMM:  14.0,
 					MaterialID:     "al_7075_t6",
@@ -242,12 +264,13 @@ func BuildMechatronicsAssemblyParts(asm *mechatronics.StructuralAssembly) []Movi
 		hx := math.Max(fr.SizeM.X*0.5, 0.004)
 		hy := math.Max(fr.SizeM.Y*0.5, 0.004)
 		hz := math.Max(fr.SizeM.Z*0.5, 0.004)
+		ex, ey, ez := fr.LocalBasis()
 		appendOrientedBox(
 			frameMB,
 			fr.CenterCAD,
-			math3d.Vec3{X: 1, Y: 0, Z: 0},
-			math3d.Vec3{X: 0, Y: 1, Z: 0},
-			math3d.Vec3{X: 0, Y: 0, Z: 1},
+			ex,
+			ey,
+			ez,
 			hx, hy, hz,
 			compID, &panelID, 0,
 		)

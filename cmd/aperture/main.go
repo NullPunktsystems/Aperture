@@ -38,7 +38,9 @@ import (
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
 	"github.com/Ingeniumware/aperture/pkg/blueprint/dfm"
 	"github.com/Ingeniumware/aperture/pkg/busbridge"
+	"github.com/Ingeniumware/gongjang-core/pkg/appmesh"
 	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/gongjang-core/pkg/mechatronics"
 	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
 	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
 	"github.com/Ingeniumware/aperture/pkg/server"
@@ -165,18 +167,42 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	}
 	defer ctrl.CancelBackgroundRefresh()
 
-	// Auto-attach to the gongjang core launcher's instant Unix IPC bus when running
-	// under `gongjang launch` or alongside `gongjang daemon` (no-op when standalone).
-	if coreBridge, _ := busbridge.ConnectIfAvailable("1.0.0"); coreBridge != nil {
+	// Join the zero-daemon live cross-app mesh (silently hosts embedded broker if
+	// Aperture is the first Nullpunkt app open; auto-discovers sibling app menus
+	// and streams real-time .np-board / controller updates).
+	liveMesh, meshErr := busbridge.JoinLiveMesh(context.Background(), busbridge.LiveMeshOptions{
+		Version: "1.0.0",
+	})
+	if meshErr != nil {
+		log.Printf("[appmesh] warning: live cross-app mesh unavailable: %v", meshErr)
+	} else {
 		defer func() {
-			_ = coreBridge.Close()
+			_ = liveMesh.Close()
 		}()
-		initialName := strings.TrimSpace(opts.ref)
-		if openPath != "" {
-			initialName = filepath.Base(openPath)
-		}
-		coreBridge.SetActiveContext(initialName, "")
-		log.Printf("[core-bus] connected to gongjang instant cross-app IPC bus")
+		liveMesh.SetMenusLiveHandler(func(menus []appmesh.ResolvedMenu) {
+			ctrl.LogConsole("MESH", "Cross-app menu registry updated (%d sibling actions)", len(menus))
+			w.Invalidate()
+		})
+		liveMesh.SetBoardLiveHandler(func(bp mechatronics.BoardPackage) {
+			ctrl.LogConsole("MESH", "Live .np-board update received: %s (%.1fx%.1f mm, %d rails)", bp.ID, bp.LengthMM, bp.WidthMM, len(bp.PowerRails))
+			ctrl.MarkDirty(uiapp.DirtyLayout)
+			w.Invalidate()
+		})
+		liveMesh.SetActionHandler(func(inv appmesh.ActionInvocation) (appmesh.ActionResult, error) {
+			ctrl.LogConsole("MESH", "Cross-app action %q from %s (target=%s)", inv.Action, inv.FromApp, inv.TargetID)
+			if inv.Action == "run_iron_bird" {
+				ctrl.SetWorkspace(uiapp.WorkspaceFly)
+			} else if inv.Action == "open_airframe" {
+				ctrl.SetWorkspace(uiapp.WorkspaceModel)
+			}
+			ctrl.MarkDirty(uiapp.DirtyLayout)
+			w.Invalidate()
+			return appmesh.ActionResult{
+				OK:      true,
+				Focused: true,
+				Message: "Aperture focused for " + inv.Action,
+			}, nil
+		})
 	}
 	defer ctrl.WipeSecretsOnShutdown()
 
@@ -541,6 +567,37 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	}
 
 	dispatchCommand := func(cmdID string) {
+		if strings.HasPrefix(cmdID, "appmesh:") {
+			openMenuIdx = -1
+			aircraftPickerOpen = false
+			targetMenuID := strings.TrimPrefix(cmdID, "appmesh:")
+			if liveMesh == nil {
+				ctrl.LogConsole("MESH", "Live cross-app mesh unavailable")
+				return
+			}
+			if targetMenuID == "refresh" {
+				go func() {
+					menus := liveMesh.ForeignMenus("")
+					ctrl.LogConsole("MESH", "Refreshed sibling apps (%d menu items)", len(menus))
+					w.Invalidate()
+				}()
+				return
+			}
+			go func() {
+				invCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+				defer cancel()
+				res, err := liveMesh.InvokeForeignMenu(invCtx, targetMenuID, "np-board", "fc_primary_01")
+				if err != nil {
+					ctrl.LogConsole("MESH", "Open app menu %q failed: %v", targetMenuID, err)
+				} else if res.Launched {
+					ctrl.LogConsole("MESH", "Launched & linked %q (%s)", targetMenuID, res.Message)
+				} else {
+					ctrl.LogConsole("MESH", "Focused live peer %q (%s)", targetMenuID, res.Message)
+				}
+				w.Invalidate()
+			}()
+			return
+		}
 		switch cmdID {
 		case "open_aircraft_picker":
 			aircraftPickerOpen = !aircraftPickerOpen
@@ -1018,7 +1075,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				rightW = 272
 			}
 			aircraftPickerX := 0
-			topMenus := compactHeaderMenus(uiSchema.Menus)
+			topMenus := appendForeignAppsMenu(compactHeaderMenus(uiSchema.Menus), liveMesh)
 			for len(menuClicks) < len(topMenus) {
 				menuClicks = append(menuClicks, widget.Clickable{})
 			}
@@ -1550,6 +1607,44 @@ func compactHeaderMenus(menus []schema.MenuDef) []schema.MenuDef {
 		}
 	}
 	return out
+}
+
+// appendForeignAppsMenu adds a dynamic "Apps" top-bar menu populated from live
+// and installed sibling Nullpunkt applications registered on the appmesh.
+func appendForeignAppsMenu(menus []schema.MenuDef, liveMesh *busbridge.LiveMesh) []schema.MenuDef {
+	var items []schema.MenuItemDef
+	if liveMesh != nil {
+		for _, fm := range liveMesh.CachedForeignMenus() {
+			tag := "OPEN"
+			if fm.Running {
+				tag = "LIVE"
+			}
+			items = append(items, schema.MenuItemDef{
+				Label:     fm.Label,
+				Shortcut:  tag,
+				CommandID: "appmesh:" + fm.ID,
+			})
+		}
+	}
+	if len(items) == 0 {
+		items = append(items, schema.MenuItemDef{
+			Label:     "No sibling apps registered yet",
+			Shortcut:  "MESH",
+			CommandID: "appmesh:refresh",
+		})
+	} else {
+		items = append(items,
+			schema.MenuItemDef{Divider: true},
+			schema.MenuItemDef{
+				Label:     "Refresh Connected Apps",
+				CommandID: "appmesh:refresh",
+			},
+		)
+	}
+	return append(menus, schema.MenuDef{
+		Label: "Apps",
+		Items: items,
+	})
 }
 
 // workbenchTabCell renders a flush 0dp-radius industrial workbench tab cell inside the 26dp Row 2 strip.

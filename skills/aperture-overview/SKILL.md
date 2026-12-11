@@ -7,20 +7,20 @@ description: Use when onboarding to the Aperture repository, checking package DA
 
 ## Project Identity
 
-Aperture (`github.com/cinderflaer/aperture`) is a pure-Go aerospace engineering IDE, parametric CAD kernel, multi-fidelity aerodynamics and stealth suite, 6-DOF flight simulator, GPU evolutionary optimizer, and MIL-DTL-31000B blueprint exporter. The name comes from AESA radar arrays and the curved framing brackets in `assets/icon/icon.png`.
+Aperture (`github.com/Ingeniumware/aperture`) is a pure-Go aerospace engineering IDE, parametric CAD kernel, multi-fidelity aerodynamics and stealth suite, 6-DOF flight simulator, GPU evolutionary optimizer, and MIL-DTL-31000B blueprint exporter. The name comes from AESA radar arrays and the curved framing brackets in `assets/icon/icon.png`.
 
 ## Repository Layout
 
 | Path | Role |
 | :--- | :--- |
-| `cmd/aperture/` | Native Gio + Hardware Vulkan 4x MSAA desktop IDE (CGO on Linux) |
+| `cmd/aperture/` | Native Gio + Hardware Vulkan 4x MSAA desktop IDE (CGO on Linux), including zero-daemon `LiveMesh` dynamic `Apps` cross-app menu & real-time `.np-board` sync |
 | `cmd/aperture-cli/` | Headless batch/CI CLI (`CGO_ENABLED=0`) |
-| `cmd/aperture-mcp/` | 92-tool Model Context Protocol server over stdio or HTTP/SSE (`CGO_ENABLED=0`) |
+| `cmd/aperture-mcp/` | 96-tool Model Context Protocol server over stdio or HTTP/SSE (`CGO_ENABLED=0`) |
 | `cmd/aperture-server/` | Multi-user enterprise HTTP + SSE backend server (`CGO_ENABLED=0`) |
 | `cmd/aperture-datagen/` | Parallel physics dataset generator for Colab L4 ResNet-MLP surrogates (`CGO_ENABLED=0`) |
 | `internal/archcheck/` | Static AST package DAG and headless-isolation verifier (`dag_test.go`) |
-| `internal/ui/` | Native desktop IDE: `app` (including `gongjang_plugin.go` implementing `gongjang-core/pkg/app.IndustryPlugin` + `pkg/ext.Registry` 5 extension points: menus, CAD/livery renderer, aero/DFM physics solver, STEP/TDP exporters, and backend-agnostic `GongjangPanel`), `assets`, `charts`, `ipc`, `panels` (reusable UI `theme`, `components`, `dock`, `schema` come from `github.com/cinderflaer/gongjang-core/pkg/ui/...`) |
-| `pkg/` | Pure-Go headless aerospace engineering kernel, MCP server, blueprints, evo, storage, V&V, and thin type-alias bridges (`pkg/render/scene`, `pkg/livery`, `pkg/evo/neural`) over `github.com/cinderflaer/gongjang-core` |
+| `internal/ui/` | Native desktop IDE: `app` (including `gongjang_plugin.go` implementing `gongjang-core/pkg/app.IndustryPlugin` + `pkg/ext.Registry` 5 extension points: menus, CAD/livery renderer, aero/DFM physics solver, STEP/TDP exporters, and backend-agnostic `GongjangPanel`), `assets`, `charts`, `ipc`, `panels` (reusable UI `theme`, `components`, `dock`, `schema` come from `github.com/Ingeniumware/gongjang-core/pkg/ui/...`) |
+| `pkg/` | Pure-Go headless aerospace engineering kernel, MCP server, blueprints, evo, storage, V&V, `pkg/busbridge` (zero-daemon `appmesh` live cross-app menus & real-time state sync), and thin type-alias bridges (`pkg/render/scene`, `pkg/livery`, `pkg/evo/neural`) over `github.com/Ingeniumware/gongjang-core` |
 | `assets/icon/` | Application icons (`icon.png`, `aperture_64.png`, `aperture_256.png`) |
 | `docs/plan/` | Detailed technical architecture plans (`00-MASTER-PLAN.md` through `13-enterprise-feature-roadmap.md`) |
 | `docs/reference/editor-visuals/` | Local 13-image UI and shading reference pack (`INDEX.md`) for 3D editor ergonomics, fuselage/wing sculpting, turbine/gear inspectors, and studio lighting |

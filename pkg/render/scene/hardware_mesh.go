@@ -7,6 +7,7 @@ import (
 
 	"github.com/Ingeniumware/aperture/pkg/hardware"
 	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/gongjang-core/pkg/mechatronics"
 )
 
 // BuildHardwareMesh constructs a millimeter-accurate, outward-CCW-wound multi-part
@@ -31,6 +32,24 @@ func buildHardwareMeshWithEntry(item hardware.HardwareItem, entry hardware.Catal
 			rotateMeshBufferAbout(customMB, center, item.RotationDeg)
 			return customMB
 		}
+	}
+
+	if spec, ok := mechatronics.LookupOpenPart(item.CatalogID); ok {
+		opL := item.LengthM
+		if opL <= 0 {
+			opL = spec.LengthM
+		}
+		opW := item.WidthM
+		if opW <= 0 {
+			opW = spec.WidthM
+		}
+		opH := item.HeightM
+		if opH <= 0 {
+			opH = spec.HeightM
+		}
+		openMB := BuildOpenPartMesh(spec, center, opL, opW, opH, compID)
+		rotateMeshBufferAbout(openMB, center, item.RotationDeg)
+		return openMB
 	}
 
 	if item.Category != hardware.CategoryEngine {
@@ -154,6 +173,31 @@ func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]boo
 		}
 
 		if customPath == "" {
+			if spec, ok := mechatronics.LookupOpenPart(it.CatalogID); ok {
+				opRole := role
+				var opCol color.RGBA
+				if !isClash {
+					opRole = OpenPartRole(spec)
+					opCol = OpenPartColor(spec)
+				}
+				for idx, c := range centers {
+					single := it
+					single.PositionCAD = c
+					single.RotationDeg = rots[idx]
+					single.Symmetric = false
+					mb := buildHardwareMeshWithEntry(single, entry, c, compID)
+					if mb != nil && mb.TriangleCount() > 0 {
+						parts = append(parts, MovingPartMesh{
+							Mesh:     mb,
+							Role:     opRole,
+							Color:    opCol,
+							External: it.Mount == hardware.MountExternal,
+						})
+					}
+					compID++
+				}
+				continue
+			}
 			if assetName := ResolveEmbeddedAssetForHardware(it.CatalogID, string(it.Category), string(entry.NozzleStyle)); assetName != "" {
 				L := math.Max(it.LengthM, 0.05)
 				W := math.Max(it.WidthM, 0.05)

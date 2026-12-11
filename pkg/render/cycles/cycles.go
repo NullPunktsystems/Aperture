@@ -543,6 +543,16 @@ func hardwarePartMaterial(role string) string {
 		return MatAvionicAnodized
 	case strings.Contains(r, "engine") || strings.Contains(r, "duct") || strings.Contains(r, "gear"):
 		return MatTitaniumDark
+	case strings.Contains(r, "open_valve"):
+		return MatInconelHot
+	case strings.Contains(r, "open_pipe") || strings.Contains(r, "open_bearing") || strings.Contains(r, "open_thermal") || strings.Contains(r, "structural_frame"):
+		return MatBrushedAl
+	case strings.Contains(r, "fastener"):
+		return MatFuelAmber
+	case strings.Contains(r, "open_sensor") || strings.Contains(r, "np_board"):
+		return MatTitaniumDark
+	case strings.Contains(r, "open_pump") || strings.Contains(r, "open_connector") || strings.Contains(r, "actuator_eha"):
+		return MatAvionicAnodized
 	case strings.Contains(r, "weapon") || strings.Contains(r, "pylon"):
 		return MatBrushedAl
 	default:
