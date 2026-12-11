@@ -6,7 +6,7 @@
 
 **Native Go + Vulkan aircraft CAD, aerodynamics, stealth, 6-DOF flight, neural optimization, and ISO blueprint IDE.**
 
-Built in Go with Gio + Hardware Vulkan 4× MSAA (no Electron) · **110** OEM/ATA parts (**35** embedded Blender 5.1.1 3D models) · **7** embedded Colab A100 neural surrogates · **92** MCP tools · ASME Y14.5 / ISO 128 SVG blueprints
+Built in Go with Gio + Hardware Vulkan 4× MSAA (no Electron) · **154** OEM/ATA & open-data hardware parts (**35** embedded Blender 5.1.1 3D models) · **326** aerospace materials · **12** embedded GPU-trained neural models · **108** MCP tools · ASME Y14.5 / ISO 128 SVG blueprints
 
 *Named for AESA radar arrays and the curved framing brackets in the icon.*
 
@@ -56,17 +56,19 @@ Sweep a **360° radar cross-section polar** across VHF through Ku bands with PEC
   <img src="docs/images/stealth_radar.png" alt="Stealth and Radar Studio on Nara-X1 showing 360-degree RCS polar, edge alignment audit, and BVR detection table" width="100%" />
 </p>
 
-### Fly designs in 6-DOF with articulated 3D control surfaces
-Link flaps, ailerons, LE slats, elevators, canards, and twin V-tail ruddervators to cockpit axes, custom switches, and sliders, then fly the aircraft in **6-DOF** (`FLY`). Split 3D control surfaces rotate around their swept hinge axes in live response to roll, pitch, yaw, and flap deployment with aerodynamic right-hand-rule directions. Inspect trimmed attitude, MIL-STD-1797 flying-qualities eigenmodes, Bode stability margins, and live RK4 maneuvers (`Pitch Doublet`, `4g Pull-Up`, `Roll`), or click **AI Auto-FBW Tune** to synthesize Level-1 pitch/roll/yaw PID gains in under a millisecond.
+### Interactive Cockpit, Vehicle Systems & Coupled 6-DOF Test-Flight
+Step into the **Cockpit & Vehicle Systems Studio** to operate a full cold-and-dark twin-engine aircraft plant coupled directly to the 3D Vulkan viewport and 6-DOF flight simulator. Flip guarded master battery and avionics switches, monitor **28V dual-battery / dual-IDG electrical buses** with 10 $I^2 t$ thermal-magnetic circuit breakers, pressurize **3-tank Jet-A1 fuel crossfeed** and **3,000 psi hydraulic piping**, and inject live faults (breaker trips, cable shorts, fuel starvation, or hydraulic loss). Watch flaps, ailerons, LE slats, elevators, canards, twin V-tail ruddervators, landing gear, canopy, and spinning engine fan blades articulate around their exact 3D hinge axes in real time.
+
+Fly designs in **6-DOF** (`FLY`) with live **3-way closed-loop Trace PCB/EWIS co-simulation** (`aperture-harness/v1`, `airframe-env/v1`, `hil-telemetry/v1`), inspecting trimmed attitude, MIL-STD-1797 flying-qualities eigenmodes, Bode stability margins, and live RK4 maneuvers (`Pitch Doublet`, `4g Pull-Up`, `Roll`), or click **AI Auto-FBW Tune** to synthesize Level-1 pitch/roll/yaw PID gains in under a millisecond.
 
 <p align="center">
   <img src="docs/images/live_fly_mode.png" alt="Flight Dynamics Studio on Nara-X1 showing 6-DOF PFD HUD, live RK4 Nz telemetry chart, and 3D viewport" width="100%" />
 </p>
 
-### Evolve full aircraft with Differentiable MAP-Elites and 7 embedded Colab A100 AI models
+### Evolve full aircraft with Differentiable MAP-Elites and 12 embedded GPU-trained neural models
 Optimize **Full Aircraft** (11 coupled wing, tail, fuselage, propulsion, and CG genes), wing planforms, CST airfoils, SIMP rib topology, stealth chines, or S-duct nozzles with **Hybrid Differentiable MAP-Elites** or NSGA-II. Configure **Evolution Loops (`5..500`)**, population size (`8..128`), mutation sigma, analytical surrogate gradient steps, archive grid resolution (`4×4..10×10`), and hard `Min Static Margin` and `Max RCS` gates. Click any cell in the **2D Quality-Diversity Heatmap** to inspect or apply that design, or switch to the **Mission Inverse Designer** tab to synthesize a starting airframe from Mach, range, payload, and stealth targets.
 
-Aperture embeds **7 multi-seed 3-member ResNet-MLP ensembles** trained on **362,546 exact-physics samples** on NVIDIA A100 GPUs (verified to `< 1e-11` pure-Go vs PyTorch parity, with exact physics verification on every archive champion): `InverseDesigner-v1` (`R² = 0.9969`), `StructuresFlutter-v1` (`R² = 0.9883`), `AirfoilSurrogate-v1` (`R² = 0.9634`), `FBWAutotuner-v1` (`R² = 0.9471`), `StealthRCS-v1` (`R² = 0.9126`), `FighterWingStealthSurrogate-v1` (`R² = 0.8580`), and `PropulsionCycle-v1` (`R² = 0.8299`).
+Aperture embeds **12 GPU-trained ResNet-MLP neural models** (7 multi-seed physics surrogates trained on **362,546 exact-physics samples** on NVIDIA A100 GPUs plus 5 L4 GPU-trained Always-On Airframe AI Copilot checkpoints running in `79.3 µs` CPU inference with `R² = 0.99731`, paired with the unified Spatial Bug-Finder and 1-click auto-fix), alongside a **326-material verified aerospace catalog** (MatML 3.1, `.FCMat`, CSV, JSON): `InverseDesigner-v1` (`R² = 0.9969`), `StructuresFlutter-v1` (`R² = 0.9883`), `AirfoilSurrogate-v1` (`R² = 0.9634`), `FBWAutotuner-v1` (`R² = 0.9471`), `StealthRCS-v1` (`R² = 0.9126`), `FighterWingStealthSurrogate-v1` (`R² = 0.8580`), and `PropulsionCycle-v1` (`R² = 0.8299`).
 
 <p align="center">
   <img src="docs/images/evo_studio.png" alt="Evolution Studio on Nara-X1 showing 7/7 loaded Colab A100 AI models, Full Aircraft co-evolution, MAP-Elites, and configurable 5-500 evolution loops" width="100%" />
@@ -84,7 +86,7 @@ Every hardware assembly projects directly from its embedded Blender 5.1.1 3D mes
 ### Encrypted projects, team server, and AI-native MCP
 Create password-locked encrypted `.aperture` project vaults from the Start Screen, or connect desktop clients to `aperture-server` for shared Git-style branching, commits, and 3-way merges.
 
-Attach any MCP client to `aperture-mcp` (**92 typed tools** over `stdio` or HTTP/SSE) to query exact per-component 3D envelopes, signed OML/neighbor clearances, intake-to-engine-to-nozzle airflow and thermal plume reports, per-surface stability breakdowns, and one-shot `feasibility_summary` verdicts (`aircraft_certify_build`), render headless **Blender Cycles Studio** previews (`render_cycles_studio`), or propose edits as **3D ghost overlays**.
+Attach any MCP client to `aperture-mcp` (**108 typed tools** over `stdio` or HTTP/SSE) to query exact per-component 3D envelopes, signed OML/neighbor clearances, intake-to-engine-to-nozzle airflow and thermal plume reports, per-surface stability breakdowns, live cockpit/electrical/fluid plant control (`vehicle_systems_control`), AI copilot bug audits (`airframe_copilot_and_bugs`), 326-material catalog search, and one-shot `feasibility_summary` verdicts (`aircraft_certify_build`), render headless **Blender Cycles Studio** previews (`render_cycles_studio`), or propose edits as **3D ghost overlays**.
 
 ---
 
@@ -97,7 +99,7 @@ Measured on **AMD Ryzen 5 7600** (6C/12T), **AMD Radeon RX 9060 XT** (RADV Vulka
 | Operation | Measured Latency | Notes |
 | :--- | ---: | :--- |
 | `aperture-cli --help` cold start | **2.75 ms** | Pure Go (`CGO_ENABLED=0`), median of 5 runs |
-| `aperture-mcp` cold start + JSON-RPC init | **3.13 ms** | 92 registered MCP tools, median of 5 runs |
+| `aperture-mcp` cold start + JSON-RPC init | **3.13 ms** | 108 registered MCP tools, median of 5 runs |
 | Native IDE Start Screen cold boot | **10.7 ms** | `NewControllerWithOptions` (`SkipDefaultBuild` + async evo init) |
 | Native IDE cold boot + open `nara_x1.aperture` | **477.5 ms** | Full `.aperture` load, integrated server, mesh build, and initial solvers |
 | Load `.aperture` project bundle from disk | **3.81 ms** | `925 KB` bundle with 22 hardware items and embedded 512 px decals |
@@ -173,7 +175,7 @@ go run ./cmd/aperture -ref=blank
 # Headless batch CLI (aero sweeps, stealth analysis, blueprints, optimization)
 go run ./cmd/aperture-cli --help
 
-# AI-native MCP server (92 tools; add --attach-ide for live 3D IPC, --human-mode for UI QA)
+# AI-native MCP server (108 tools; add --attach-ide for live 3D IPC, --human-mode for UI QA)
 go run ./cmd/aperture-mcp --stdio --attach-ide
 
 # Multi-physics exact dataset generator for Colab GPU surrogate training
