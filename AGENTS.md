@@ -4,7 +4,7 @@ Aperture (`github.com/Ingeniumware/aperture`) is a pure-Go aerospace engineering
 
 ## Zero-Context Skills Index
 
-Skills are loaded natively via `.agents/skills.json` from the centralized `Ingeniumware/skills` repository (`/mnt/bigdrive/Projects/skills`). Read the matching skill before changing code:
+Skills live in the standalone `Ingeniumware/skills` repository (`/mnt/bigdrive/Projects/skills`). Read the matching skill before changing code:
 
 | Skill | Read When Working On |
 | :--- | :--- |
