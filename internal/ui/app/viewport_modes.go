@@ -127,11 +127,19 @@ func (c *Controller) SnapCameraPreset(preset camera.Preset, aspect float64) {
 	from := c.Camera
 	to := c.Camera
 	to.Snap(preset)
-	if sc := c.Scene(); sc != nil && sc.Primary != nil && !sc.Primary.BBox.IsEmpty() {
-		to.Target = sc.Primary.BBox.Center()
-		if to.Distance < 1.0 {
-			to.FitBBoxAspect(sc.Primary.BBox, aspect)
-			to.Snap(preset)
+	if sc := c.Scene(); sc != nil && sc.Primary != nil {
+		if sc.Primary.BBox.IsEmpty() {
+			to.Target = math3d.Vec3{}
+			if to.Distance < 1.0 {
+				to.FitBBoxAspect(sc.Primary.BBox, aspect)
+				to.Snap(preset)
+			}
+		} else {
+			to.Target = sc.Primary.BBox.Center()
+			if to.Distance < 1.0 {
+				to.FitBBoxAspect(sc.Primary.BBox, aspect)
+				to.Snap(preset)
+			}
 		}
 	}
 	c.Viewport.glideFrom = from

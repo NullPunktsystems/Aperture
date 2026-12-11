@@ -908,6 +908,12 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	bottomDrawer := panels.NewBottomDrawer(ctrl)
 	cmdPalette := panels.NewCommandPalette(ctrl, dispatchCommand)
 
+	// Retained draggable dock widths (dp) and industrial DragSplitters.
+	leftDockWidthDp := float32(240)
+	rightDockWidthDp := float32(300)
+	var leftDockSplitter components.DragSplitter
+	var rightDockSplitter components.DragSplitter
+
 	for {
 		switch e := w.Event().(type) {
 		case gioapp.DestroyEvent:
@@ -1170,13 +1176,15 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
 
 			winWidthDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
-			leftW := 268
 			loopW := 310
-			rightW := 296
 			if winWidthDp < 1280 {
-				leftW = 228
 				loopW = 280
-				rightW = 272
+			}
+			leftW := leftDockWidthDp
+			rightW := rightDockWidthDp
+			if winWidthDp < 1100 {
+				leftW = min(leftW, 228)
+				rightW = min(rightW, 272)
 			}
 			aircraftPickerX := 0
 			topMenus := appendForeignAppsMenu(injectApertureMenuItems(compactHeaderMenus(uiSchema.Menus), ctrl), liveMesh)
@@ -1414,7 +1422,20 @@ func run(w *gioapp.Window, opts launchOpts) error {
 										lgtx.Constraints.Max.X = wPx
 										return featureTree.Layout(lgtx, th)
 									}),
-									vHairline(th),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										var dx int
+										dims := leftDockSplitter.LayoutVertical(gtx, th, &dx)
+										if dx != 0 {
+											pxPerDp := max(gtx.Metric.PxPerDp, 1)
+											leftDockWidthDp += float32(dx) / pxPerDp
+											if leftDockWidthDp < 160 {
+												leftDockWidthDp = 160
+											} else if leftDockWidthDp > 460 {
+												leftDockWidthDp = 460
+											}
+										}
+										return dims
+									}),
 								)
 							}
 
@@ -1455,7 +1476,20 @@ func run(w *gioapp.Window, opts launchOpts) error {
 							if ctrl.ShowRightDock {
 								wPx := gtx.Dp(unit.Dp(rightW))
 								cols = append(cols,
-									vHairline(th),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										var dx int
+										dims := rightDockSplitter.LayoutVertical(gtx, th, &dx)
+										if dx != 0 {
+											pxPerDp := max(gtx.Metric.PxPerDp, 1)
+											rightDockWidthDp -= float32(dx) / pxPerDp
+											if rightDockWidthDp < 220 {
+												rightDockWidthDp = 220
+											} else if rightDockWidthDp > 520 {
+												rightDockWidthDp = 520
+											}
+										}
+										return dims
+									}),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 										rgtx := gtx
 										rgtx.Constraints.Min.X = wPx
@@ -1948,7 +1982,7 @@ func workbenchTabCell(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		macro := op.Record(gtx.Ops)
 		lbl := material.Body2(th.Mat, label)
-		lbl.TextSize = unit.Sp(11.5)
+		lbl.TextSize = unit.Sp(12)
 		lbl.MaxLines = 1
 		if active {
 			lbl.Color = th.Pal.TextPrimary
@@ -1957,7 +1991,9 @@ func workbenchTabCell(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 			lbl.Color = th.Pal.TextSecondary
 			lbl.Font.Weight = font.Medium
 		}
-		textDims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, lbl.Layout)
+		mgtx := gtx
+		mgtx.Constraints.Min = image.Point{}
+		textDims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(mgtx, lbl.Layout)
 		textCall := macro.Stop()
 
 		w := textDims.Size.X
@@ -1969,7 +2005,11 @@ func workbenchTabCell(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 		} else if clk.Hovered() {
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
 		}
-		yOff := max(0, (h-textDims.Size.Y)/2)
+		ascent := textDims.Size.Y - textDims.Baseline
+		if ascent <= 0 || ascent > textDims.Size.Y {
+			ascent = textDims.Size.Y
+		}
+		yOff := max(0, (h-ascent)/2)
 		off := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
 		textCall.Add(gtx.Ops)
 		off.Pop()

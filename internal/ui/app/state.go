@@ -1054,6 +1054,11 @@ func (c *Controller) RebuildScene() {
 					mid := f.Sections[len(f.Sections)/2]
 					origin = math3d.Vec3{X: f.OriginCAD.X + mid.StationX, Y: f.OriginCAD.Y, Z: f.OriginCAD.Z + mid.CenterZ}
 				}
+				bb := math3d.EmptyBBox3()
+				expandMeshBBox(&bb, meshBuf, sel)
+				if !bb.IsEmpty() {
+					origin = bb.Center()
+				}
 				gizmo = &scene.GizmoState{
 					Visible:    true,
 					Origin:     origin,
@@ -1070,9 +1075,15 @@ func (c *Controller) RebuildScene() {
 				}
 			} else if wIdx := int(sel) - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
 				w := cur.Geometry.Wings[wIdx]
+				origin := w.OriginCAD
+				bb := math3d.EmptyBBox3()
+				expandMeshBBox(&bb, meshBuf, sel)
+				if !bb.IsEmpty() {
+					origin = bb.Center()
+				}
 				gizmo = &scene.GizmoState{
 					Visible:    true,
-					Origin:     w.OriginCAD,
+					Origin:     origin,
 					ActiveAxis: c.ActiveGizmoAxis,
 					Mode:       gizmoMode,
 				}

@@ -5,10 +5,13 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sort"
 	"strings"
 
 	"gioui.org/f32"
 	"gioui.org/font"
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -33,6 +36,12 @@ type viewportOverlayWidgets struct {
 	vcAft   widget.Clickable
 	vcIso   widget.Clickable
 	vcProj  widget.Clickable
+
+	vcCubeTag       int
+	vcPointerInside bool
+	vcHoverPos      f32.Point
+	vcPressedFace   string
+	vcForcedHover   string
 
 	secSlider widget.Float
 	secDec    widget.Clickable
@@ -176,8 +185,9 @@ func (p *ViewportPanel) layoutViewCubeOverlay(
 	paint.FillShape(gtx.Ops, pal.plateBg, clip.Rect(rect).Op())
 	paint.FillShape(gtx.Ops, pal.plateBorder, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
 
-	// Top live 3D rotating cube + XYZ orientation triad.
-	p.drawLiveOrientationCube(gtx, th, cam, pal, boxW, cubeH)
+	// Top live 3D rotating interactive ViewCube + XYZ orientation triad.
+	aspect := float64(physW) / float64(max(1, physH))
+	p.drawLiveOrientationCube(gtx, th, cam, pal, boxW, cubeH, aspect)
 
 	// Horizontal divider between cube canvas and face buttons.
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, cubeH), Max: image.Pt(boxW, cubeH+1)}.Op())
@@ -186,7 +196,6 @@ func (p *ViewportPanel) layoutViewCubeOverlay(
 	row1Off := op.Offset(image.Pt(0, cubeH+1)).Push(gtx.Ops)
 	r1Gtx := gtx
 	r1Gtx.Constraints = layout.Exact(image.Pt(boxW, btnH))
-	aspect := float64(physW) / float64(max(1, physH))
 	layout.Flex{Axis: layout.Horizontal}.Layout(r1Gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return viewCubeFaceBtn(gtx, th, pal, &p.ov.vcTop, "TOP", false, btnH, func() {
@@ -278,43 +287,49 @@ func viewCubeFaceBtn(
 		} else if clk.Hovered() {
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
 		}
-		cgtx := gtx
-		cgtx.Constraints = layout.Exact(image.Pt(w, h))
-		layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, label)
-			lbl.TextSize = unit.Sp(12)
-			lbl.MaxLines = 1
-			if active {
-				lbl.Color = pal.signalOrange
-				lbl.Font.Weight = font.SemiBold
-			} else {
-				lbl.Color = pal.inkPrimary
-				lbl.Font.Weight = font.Medium
-			}
-			return lbl.Layout(gtx)
-		})
+		macro := op.Record(gtx.Ops)
+		mgtx := gtx
+		mgtx.Constraints.Min = image.Point{}
+		mgtx.Constraints.Max = image.Pt(w, h)
+		lbl := material.Body2(th.Mat, label)
+		lbl.TextSize = unit.Sp(12)
+		lbl.MaxLines = 1
+		if active {
+			lbl.Color = pal.signalOrange
+			lbl.Font.Weight = font.SemiBold
+		} else {
+			lbl.Color = pal.inkPrimary
+			lbl.Font.Weight = font.Medium
+		}
+		dims := lbl.Layout(mgtx)
+		call := macro.Stop()
+		xOff := max(0, (w-dims.Size.X)/2)
+		yOff := opticalCenterY(h, dims)
+		st := op.Offset(image.Pt(xOff, yOff)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		st.Pop()
 		return layout.Dimensions{Size: image.Pt(w, h)}
 	})
 }
 
-func (p *ViewportPanel) drawLiveOrientationCube(
-	gtx layout.Context,
-	th *theme.Theme,
-	cam camera.State,
-	pal cadOverlayPalette,
-	boxW, boxH int,
-) {
-	right, up, fwd := cam.Basis()
-	projectVec := func(v math3d.Vec3, cx, cy, scale float32) f32.Point {
-		px := float32(v.Dot(right)) * scale
-		py := -float32(v.Dot(up)) * scale
-		return f32.Pt(cx+px, cy+py)
-	}
+// projectedViewCubeFace describes one front-facing 3D ViewCube quad projected
+// into local ViewCube pixel coordinates.
+type projectedViewCubeFace struct {
+	name   string
+	preset camera.Preset
+	quad   [4]f32.Point
+	center f32.Point
+	depth  float64
+	tone   uint8
+}
 
-	// Left side: 3D wireframe cube centered at (boxW*0.34, boxH*0.52).
+// projectViewCubeFaces projects all 6 ViewCube faces using the live camera basis,
+// filters front-facing faces (dot(normal, -fwd) > 0), and sorts back-to-front.
+func projectViewCubeFaces(cam camera.State, boxW, boxH int) ([]projectedViewCubeFace, [8]f32.Point) {
+	right, up, fwd := cam.Basis()
 	cubeCX := float32(boxW) * 0.34
 	cubeCY := float32(boxH) * 0.52
-	cubeScale := float32(min(boxW, boxH)) * 0.25
+	cubeScale := float32(min(boxW, boxH)) * 0.27
 
 	verts := [8]math3d.Vec3{
 		{X: -1, Y: -1, Z: -1},
@@ -328,36 +343,185 @@ func (p *ViewportPanel) drawLiveOrientationCube(
 	}
 	var pts [8]f32.Point
 	for i, v := range verts {
-		pts[i] = projectVec(v, cubeCX, cubeCY, cubeScale)
+		px := float32(v.Dot(right)) * cubeScale
+		py := -float32(v.Dot(up)) * cubeScale
+		pts[i] = f32.Pt(cubeCX+px, cubeCY+py)
 	}
 
-	// Shade visible cube faces softly (depth-sorted by dot(normal, -fwd)).
-	type cubeFace struct {
+	type cubeFaceSpec struct {
+		name   string
+		preset camera.Preset
 		idx    [4]int
 		normal math3d.Vec3
 		tone   uint8
 	}
-	faces := [6]cubeFace{
-		{[4]int{4, 5, 6, 7}, math3d.Vec3{Z: 1}, 0x36},  // TOP
-		{[4]int{0, 3, 2, 1}, math3d.Vec3{Z: -1}, 0x1E}, // BOT
-		{[4]int{0, 1, 5, 4}, math3d.Vec3{Y: -1}, 0x2A}, // PORT
-		{[4]int{2, 3, 7, 6}, math3d.Vec3{Y: 1}, 0x26},  // STBD
-		{[4]int{0, 4, 7, 3}, math3d.Vec3{X: -1}, 0x30}, // FRONT
-		{[4]int{1, 2, 6, 5}, math3d.Vec3{X: 1}, 0x22},  // AFT
+	specs := [6]cubeFaceSpec{
+		{"TOP", camera.PresetTop, [4]int{4, 5, 6, 7}, math3d.Vec3{Z: 1}, 0x36},
+		{"BOT", camera.PresetBottom, [4]int{0, 3, 2, 1}, math3d.Vec3{Z: -1}, 0x1E},
+		{"PORT", camera.PresetLeft, [4]int{0, 1, 5, 4}, math3d.Vec3{Y: -1}, 0x2A},
+		{"STBD", camera.PresetRight, [4]int{2, 3, 7, 6}, math3d.Vec3{Y: 1}, 0x26},
+		{"FRONT", camera.PresetFront, [4]int{0, 4, 7, 3}, math3d.Vec3{X: -1}, 0x30},
+		{"AFT", camera.PresetRear, [4]int{1, 2, 6, 5}, math3d.Vec3{X: 1}, 0x22},
 	}
-	for _, f := range faces {
-		if f.normal.Dot(fwd) >= -0.05 {
+
+	visible := make([]projectedViewCubeFace, 0, 3)
+	for _, sp := range specs {
+		// fwd points from camera into scene, so -fwd points toward the viewer.
+		depth := -sp.normal.Dot(fwd)
+		if depth <= 0.02 {
 			continue
 		}
+		q := [4]f32.Point{
+			pts[sp.idx[0]],
+			pts[sp.idx[1]],
+			pts[sp.idx[2]],
+			pts[sp.idx[3]],
+		}
+		cx := (q[0].X + q[1].X + q[2].X + q[3].X) * 0.25
+		cy := (q[0].Y + q[1].Y + q[2].Y + q[3].Y) * 0.25
+		visible = append(visible, projectedViewCubeFace{
+			name:   sp.name,
+			preset: sp.preset,
+			quad:   q,
+			center: f32.Pt(cx, cy),
+			depth:  depth,
+			tone:   sp.tone,
+		})
+	}
+	sort.Slice(visible, func(i, j int) bool {
+		return visible[i].depth < visible[j].depth
+	})
+	return visible, pts
+}
+
+// pointInConvexQuad returns true when pt lies inside or on the boundary of convex quad q.
+func pointInConvexQuad(pt f32.Point, q [4]f32.Point) bool {
+	hasPos := false
+	hasNeg := false
+	for i := 0; i < 4; i++ {
+		a := q[i]
+		b := q[(i+1)%4]
+		cross := (b.X-a.X)*(pt.Y-a.Y) - (b.Y-a.Y)*(pt.X-a.X)
+		if cross > 1e-4 {
+			hasPos = true
+		} else if cross < -1e-4 {
+			hasNeg = true
+		}
+		if hasPos && hasNeg {
+			return false
+		}
+	}
+	return true
+}
+
+// hitTestViewCubeFace returns the front-most projected face containing pt.
+func hitTestViewCubeFace(faces []projectedViewCubeFace, pt f32.Point) (projectedViewCubeFace, bool) {
+	for i := len(faces) - 1; i >= 0; i-- {
+		if pointInConvexQuad(pt, faces[i].quad) {
+			return faces[i], true
+		}
+	}
+	return projectedViewCubeFace{}, false
+}
+
+// SetViewCubeHoverFace overrides the highlighted ViewCube face (used by visual QA tests).
+func (p *ViewportPanel) SetViewCubeHoverFace(name string) {
+	p.ov.vcForcedHover = strings.ToUpper(strings.TrimSpace(name))
+}
+
+func (p *ViewportPanel) drawLiveOrientationCube(
+	gtx layout.Context,
+	th *theme.Theme,
+	cam camera.State,
+	pal cadOverlayPalette,
+	boxW, boxH int,
+	aspect float64,
+) {
+	faces, pts := projectViewCubeFaces(cam, boxW, boxH)
+
+	// Register pointer hit area covering the ViewCube canvas so clicks never bleed
+	// through into the 3D viewport behind it.
+	cubeArea := clip.Rect{Max: image.Pt(boxW, boxH)}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &p.ov.vcCubeTag)
+	for {
+		ev, ok := gtx.Event(pointer.Filter{
+			Target: &p.ov.vcCubeTag,
+			Kinds:  pointer.Move | pointer.Enter | pointer.Leave | pointer.Press | pointer.Release | pointer.Cancel,
+		})
+		if !ok {
+			break
+		}
+		pe, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		switch pe.Kind {
+		case pointer.Enter, pointer.Move:
+			p.ov.vcPointerInside = true
+			p.ov.vcHoverPos = pe.Position
+		case pointer.Leave, pointer.Cancel:
+			p.ov.vcPointerInside = false
+			p.ov.vcPressedFace = ""
+		case pointer.Press:
+			p.ov.vcPointerInside = true
+			p.ov.vcHoverPos = pe.Position
+			if hit, ok := hitTestViewCubeFace(faces, pe.Position); ok {
+				p.ov.vcPressedFace = hit.name
+			} else {
+				p.ov.vcPressedFace = ""
+			}
+		case pointer.Release:
+			if hit, ok := hitTestViewCubeFace(faces, pe.Position); ok {
+				if p.ov.vcPressedFace == "" || p.ov.vcPressedFace == hit.name {
+					p.ctrl.SnapCameraPreset(hit.preset, aspect)
+				}
+			}
+			p.ov.vcPressedFace = ""
+		}
+	}
+
+	hoveredFaceName := p.ov.vcForcedHover
+	if p.ov.vcPointerInside {
+		if hit, ok := hitTestViewCubeFace(faces, p.ov.vcHoverPos); ok {
+			hoveredFaceName = hit.name
+			pointer.CursorPointer.Add(gtx.Ops)
+		}
+	}
+	// Hovering the TOP/PORT/FRONT/AFT quick buttons below also highlights that 3D quad.
+	if hoveredFaceName == "" {
+		switch {
+		case p.ov.vcTop.Hovered():
+			hoveredFaceName = "TOP"
+		case p.ov.vcPort.Hovered():
+			hoveredFaceName = "PORT"
+		case p.ov.vcFront.Hovered():
+			hoveredFaceName = "FRONT"
+		case p.ov.vcAft.Hovered():
+			hoveredFaceName = "AFT"
+		}
+	}
+
+	var hoveredFace *projectedViewCubeFace
+	for i := range faces {
+		f := &faces[i]
 		var fp clip.Path
 		fp.Begin(gtx.Ops)
-		fp.MoveTo(pts[f.idx[0]])
-		fp.LineTo(pts[f.idx[1]])
-		fp.LineTo(pts[f.idx[2]])
-		fp.LineTo(pts[f.idx[3]])
+		fp.MoveTo(f.quad[0])
+		fp.LineTo(f.quad[1])
+		fp.LineTo(f.quad[2])
+		fp.LineTo(f.quad[3])
 		fp.Close()
+
 		var fill color.NRGBA
-		if th.Dark {
+		if f.name == hoveredFaceName {
+			fill = color.NRGBA{
+				R: th.Pal.AccentPrimary.R,
+				G: th.Pal.AccentPrimary.G,
+				B: th.Pal.AccentPrimary.B,
+				A: 85,
+			}
+			hoveredFace = f
+		} else if th.Dark {
 			fill = color.NRGBA{R: f.tone, G: f.tone + 3, B: f.tone + 7, A: 0xD8}
 		} else {
 			v := uint8(248 - int(f.tone))
@@ -380,7 +544,43 @@ func (p *ViewportPanel) drawLiveOrientationCube(
 	}
 	paint.FillShape(gtx.Ops, pal.plateBorder, clip.Stroke{Path: wire.End(), Width: 1.1}.Op())
 
+	// Highlighted hovered face border + centered crisp face label.
+	if hoveredFace != nil {
+		var hp clip.Path
+		hp.Begin(gtx.Ops)
+		hp.MoveTo(hoveredFace.quad[0])
+		hp.LineTo(hoveredFace.quad[1])
+		hp.LineTo(hoveredFace.quad[2])
+		hp.LineTo(hoveredFace.quad[3])
+		hp.Close()
+		paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: hp.End(), Width: 1.5}.Op())
+
+		macro := op.Record(gtx.Ops)
+		mgtx := gtx
+		mgtx.Constraints.Min = image.Point{}
+		mgtx.Constraints.Max = image.Pt(boxW, boxH)
+		lbl := material.Body2(th.Mat, hoveredFace.name)
+		lbl.TextSize = unit.Sp(12)
+		lbl.Font.Weight = font.SemiBold
+		lbl.Color = th.Pal.TextPrimary
+		lbl.MaxLines = 1
+		dims := lbl.Layout(mgtx)
+		call := macro.Stop()
+
+		lx := clampInt(int(math.Round(float64(hoveredFace.center.X)))-dims.Size.X/2, 2, max(2, boxW-dims.Size.X-2))
+		ly := clampInt(int(math.Round(float64(hoveredFace.center.Y)))-(dims.Size.Y-dims.Baseline)/2, 2, max(2, boxH-dims.Size.Y-2))
+		st := op.Offset(image.Pt(lx, ly)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		st.Pop()
+	}
+
 	// Right side: Live rotating XYZ Triad centered at (boxW*0.76, boxH*0.54).
+	right, up, _ := cam.Basis()
+	projectVec := func(v math3d.Vec3, cx, cy, scale float32) f32.Point {
+		px := float32(v.Dot(right)) * scale
+		py := -float32(v.Dot(up)) * scale
+		return f32.Pt(cx+px, cy+py)
+	}
 	triCX := float32(boxW) * 0.76
 	triCY := float32(boxH) * 0.54
 	triScale := float32(min(boxW, boxH)) * 0.30
@@ -405,6 +605,8 @@ func (p *ViewportPanel) drawLiveOrientationCube(
 		lblY := clampInt(int(tip.Y)-8, 2, boxH-16)
 		drawOverlayText(gtx, th, ax.label, lblX, lblY, unit.Sp(12), ax.col)
 	}
+
+	cubeArea.Pop()
 }
 
 // drawTransformGizmoOverlay draws a crisp projected 3D axis gizmo at the selected part's

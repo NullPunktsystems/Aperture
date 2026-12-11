@@ -237,7 +237,7 @@ func (c *Controller) ApplyProjectBundle(
 
 	c.RebuildScene()
 	c.RefreshLivePhysics(context.Background())
-	if sc := c.Scene(); sc != nil && sc.Primary != nil && !sc.Primary.BBox.IsEmpty() {
+	if sc := c.Scene(); sc != nil && sc.Primary != nil {
 		c.Camera.FitBBox(sc.Primary.BBox)
 	}
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCamera | DirtyCharts)

@@ -26,7 +26,7 @@ import (
 
 const (
 	bottomDrawerCollapsedDp = 26
-	bottomDrawerExpandedDp  = 150
+	bottomDrawerExpandedDp  = 190
 )
 
 type problemRowItem struct {
@@ -70,6 +70,9 @@ type BottomDrawer struct {
 	fixClicks     map[string]*widget.Clickable
 	resolveClicks map[string]*widget.Clickable
 
+	heightDp float32
+	splitter components.DragSplitter
+
 	lastRev   model.RevisionID
 	lastScan  airframevcs.ScanReport
 	lastCop   neural.AirframeCopilotReport
@@ -83,6 +86,7 @@ func NewBottomDrawer(ctrl *app.Controller) *BottomDrawer {
 		rowClicks:     make(map[string]*widget.Clickable),
 		fixClicks:     make(map[string]*widget.Clickable),
 		resolveClicks: make(map[string]*widget.Clickable),
+		heightDp:      190,
 	}
 }
 
@@ -143,7 +147,10 @@ func (d *BottomDrawer) Layout(gtx layout.Context, th *theme.Theme) layout.Dimens
 
 	totalH := gtx.Dp(unit.Dp(bottomDrawerCollapsedDp))
 	if expanded {
-		totalH = gtx.Dp(unit.Dp(bottomDrawerExpandedDp))
+		if d.heightDp <= 0 {
+			d.heightDp = 190
+		}
+		totalH = gtx.Dp(unit.Dp(d.heightDp))
 	}
 	w := gtx.Constraints.Max.X
 	dgtx := gtx
@@ -156,12 +163,29 @@ func (d *BottomDrawer) Layout(gtx layout.Context, th *theme.Theme) layout.Dimens
 		fmt.Sprintf("Hardware Git / Comments (%d)", len(cmts)),
 	}
 
-	return layout.Flex{Axis: layout.Vertical}.Layout(dgtx,
+	var rows []layout.FlexChild
+	if expanded {
+		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			var dy int
+			dims := d.splitter.LayoutHorizontal(gtx, th, &dy)
+			if dy != 0 {
+				pxPerDp := max(gtx.Metric.PxPerDp, 1)
+				d.heightDp -= float32(dy) / pxPerDp
+				if d.heightDp < 100 {
+					d.heightDp = 100
+				} else if d.heightDp > 420 {
+					d.heightDp = 420
+				}
+			}
+			return dims
+		}))
+	}
+	rows = append(rows,
 		// 26dp flush tab bar (always visible)
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return d.layoutTabBar(gtx, th, tabLabels, expanded, activeTab)
 		}),
-		// 124dp expanded content pane
+		// Expanded content pane
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			if !expanded {
 				return layout.Dimensions{}
@@ -179,6 +203,7 @@ func (d *BottomDrawer) Layout(gtx layout.Context, th *theme.Theme) layout.Dimens
 			}
 		}),
 	)
+	return layout.Flex{Axis: layout.Vertical}.Layout(dgtx, rows...)
 }
 
 func (d *BottomDrawer) layoutTabBar(gtx layout.Context, th *theme.Theme, labels [4]string, expanded bool, activeTab app.BottomDrawerTab) layout.Dimensions {

@@ -198,8 +198,12 @@ type ViewportPanel struct {
 	hwCatClicks    [6]widget.Clickable
 	hwSearchEd     widget.Editor
 	hwSearchClear  widget.Clickable
-	hwMenuList     widget.List
-	hwItemClicks   map[string]*widget.Clickable
+	hwMenuList       widget.List
+	hwItemClicks     map[string]*widget.Clickable
+	hwSelectedID     string
+	hwLastClickID    string
+	hwLastClickTime  time.Time
+	hwPrev           hwPreview3D
 
 	// Workstation viewport overlays (ViewCube, Section Cut, Gizmo nudge) & split/quad modes.
 	ov viewportOverlayWidgets
@@ -604,7 +608,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					if p.ctrl.FocusSelectedPart() {
 						focusGliding = true
 					}
-				} else if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil && !sc.Primary.BBox.IsEmpty() {
+				} else if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
 					p.ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
 					p.ctrl.MarkDirty(app.DirtyCamera)
 				}
@@ -847,7 +851,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 			Shading:      effectiveShading,
 			ColormapName: p.ctrl.Colormap,
 			ShowColorbar: effectiveShading == swrast.ShadingColormap,
-			ShowMarkers:  true,
+			ShowMarkers:  p.ctrl.Viewport.ShowCGNP,
 			ShowTriad:    true,
 			SlicePlane:   slicePtr,
 			DarkTheme:    th.Dark,
@@ -1304,6 +1308,16 @@ func dockedShadingSegmented(
 	return layout.Dimensions{Size: image.Pt(w, stripH)}
 }
 
+// opticalCenterY computes the vertical offset that centers text by its cap-height/ascent
+// rather than full line-box height (which includes descender space and looks top-heavy).
+func opticalCenterY(containerH int, dims layout.Dimensions) int {
+	ascent := dims.Size.Y - dims.Baseline
+	if ascent <= 0 || ascent > dims.Size.Y {
+		ascent = dims.Size.Y
+	}
+	return max(0, (containerH-ascent)/2)
+}
+
 func layoutSegCell(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -1329,7 +1343,9 @@ func layoutSegCell(
 			lbl.Color = th.Pal.TextSecondary
 			lbl.Font.Weight = font.Medium
 		}
-		textDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, lbl.Layout)
+		mgtx := gtx
+		mgtx.Constraints.Min = image.Point{}
+		textDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(mgtx, lbl.Layout)
 		textCall := macro.Stop()
 
 		w := textDims.Size.X
@@ -1340,7 +1356,7 @@ func layoutSegCell(
 		} else if clk.Hovered() {
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
 		}
-		yOff := max(0, (segH-textDims.Size.Y)/2)
+		yOff := opticalCenterY(segH, textDims)
 		off := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
 		textCall.Add(gtx.Ops)
 		off.Pop()
@@ -1366,7 +1382,9 @@ func dockedToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 			lbl.Color = th.Pal.TextSecondary
 			lbl.Font.Weight = font.Medium
 		}
-		textDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, lbl.Layout)
+		mgtx := gtx
+		mgtx.Constraints.Min = image.Point{}
+		textDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(mgtx, lbl.Layout)
 		textCall := macro.Stop()
 
 		w := textDims.Size.X
@@ -1379,7 +1397,7 @@ func dockedToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 		} else if clk.Hovered() {
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
 		}
-		yOff := max(0, (h-textDims.Size.Y)/2)
+		yOff := opticalCenterY(h, textDims)
 		off := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
 		textCall.Add(gtx.Ops)
 		off.Pop()
@@ -1748,7 +1766,7 @@ func (p *ViewportPanel) layoutContextMenu(gtx layout.Context, th *theme.Theme, p
 			menuEntry{label: "+ Hardware & Systems...", onClick: func() { p.SetHardwareMenuOpen(true) }},
 			menuEntry{label: "Reset Camera", onClick: func() {
 				c.Camera = camera.DefaultIso()
-				if sc := c.Scene(); sc != nil && sc.Primary != nil && !sc.Primary.BBox.IsEmpty() {
+				if sc := c.Scene(); sc != nil && sc.Primary != nil {
 					c.Camera.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
 				}
 				c.MarkDirty(app.DirtyCamera)
@@ -1858,6 +1876,36 @@ func FilterHardwareCatalog(query string, tabIdx int) []hardware.CatalogEntry {
 	return out
 }
 
+// SelectHardwarePreview selects a catalog item for live 3D preview in the
+// Hardware & Systems browser popup (used by tests and keyboard navigation).
+func (p *ViewportPanel) SelectHardwarePreview(catalogID string) {
+	p.hwSelectedID = catalogID
+}
+
+func (p *ViewportPanel) addHardwareEntry(ent hardware.CatalogEntry) {
+	c := p.ctrl
+	snap := c.Store.Snapshot()
+	wasEmpty := snap == nil || (len(snap.Geometry.Fuselages) == 0 && len(snap.Geometry.Wings) == 0)
+	if _, err := c.AddHardwareFromCatalog(ent.ID); err != nil {
+		c.LogConsole("HW", "Failed to add %s: %v", ent.ID, err)
+	} else {
+		if ent.Mount == hardware.MountInternal && !wasEmpty && (c.Shading == swrast.ShadingMatte || c.Shading == swrast.ShadingPathTrace) {
+			c.ShowRCSOverlay = false
+			c.Shading = swrast.ShadingXRay
+		}
+		c.RebuildScene()
+		if wasEmpty {
+			if sc := c.Scene(); sc != nil && sc.Primary != nil {
+				c.Camera.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
+				c.MarkDirty(app.DirtyCamera)
+			}
+		}
+		c.LogConsole("HW", "Added hardware %s", ent.Name)
+	}
+	p.SetHardwareMenuOpen(false)
+	c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+}
+
 func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *theme.Theme, physW, physH, centerX, centerY int) {
 	c := p.ctrl
 	p.hwMenuList.Axis = layout.Vertical
@@ -1873,15 +1921,43 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 	entries := FilterHardwareCatalog(query, p.hwCatTab)
 	c.SetTextInputFocused(gtx.Focused(&p.hwSearchEd))
 
-	popW := min(gtx.Dp(unit.Dp(472)), physW-16)
-	popMaxH := min(gtx.Dp(unit.Dp(440)), max(gtx.Dp(unit.Dp(220)), centerY-gtx.Dp(unit.Dp(18))))
+	// Resolve active preview entry (preserve selection if present in filtered list, else first).
+	var selectedEntry hardware.CatalogEntry
+	hasSelected := false
+	for _, e := range entries {
+		if e.ID == p.hwSelectedID {
+			selectedEntry = e
+			hasSelected = true
+			break
+		}
+	}
+	if !hasSelected && len(entries) > 0 {
+		selectedEntry = entries[0]
+		p.hwSelectedID = selectedEntry.ID
+		hasSelected = true
+	}
+
+	twoCol := physW >= gtx.Dp(unit.Dp(580))
+	targetW := gtx.Dp(unit.Dp(660))
+	if !twoCol {
+		targetW = gtx.Dp(unit.Dp(420))
+	}
+	popW := min(targetW, max(gtx.Dp(unit.Dp(280)), physW-16))
+	popMaxH := min(gtx.Dp(unit.Dp(430)), max(gtx.Dp(unit.Dp(240)), centerY-gtx.Dp(unit.Dp(18))))
+	rightColW := min(gtx.Dp(unit.Dp(280)), popW*43/100)
+	leftColW := popW
+	if twoCol {
+		leftColW = popW - rightColW - 1
+	}
 
 	popMacro := op.Record(gtx.Ops)
 	pgtx := gtx
-	pgtx.Constraints.Min = image.Pt(popW, 0)
+	pgtx.Constraints.Min = image.Pt(popW, popMaxH)
 	pgtx.Constraints.Max = image.Pt(popW, popMaxH)
 
 	countBadge := fmt.Sprintf("%d / %d", len(entries), totalCatalog)
+	searchHint := fmt.Sprintf("Search %d OEM/ATA items...", totalCatalog)
+
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(pgtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.DockHeader(gtx, th, "Hardware & Systems", func(gtx layout.Context) layout.Dimensions {
@@ -1893,195 +1969,231 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 				return lbl.Layout(gtx)
 			})
 		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				boxH := gtx.Dp(unit.Dp(32))
-				boxW := gtx.Constraints.Max.X
-				rect := image.Rect(0, 0, boxW, boxH)
-				rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
-				paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
-				borderCol := th.Pal.BorderSubtle
-				if gtx.Focused(&p.hwSearchEd) {
-					borderCol = th.Pal.AccentPrimary
-				}
-				paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-
-				sgtx := gtx
-				sgtx.Constraints = layout.Exact(rect.Max)
-				layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(sgtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							ed := material.Editor(th.Mat, &p.hwSearchEd, "Search 93 OEM/ATA items (name, ID, OEM, ATA, store)...")
-							ed.TextSize = unit.Sp(12.5)
-							ed.Color = th.Pal.TextPrimary
-							ed.HintColor = th.Pal.TextMuted
-							return ed.Layout(gtx)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if strings.TrimSpace(query) == "" {
-								return layout.Dimensions{}
-							}
-							return components.ToolButton(gtx, th, &p.hwSearchClear, "Clear", false, func() {
-								p.hwSearchEd.SetText("")
-								c.MarkDirty(app.DirtyLayout)
-							})
-						}),
-					)
-				})
-				return layout.Dimensions{Size: rect.Max}
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(2), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.SegmentedControlFull(gtx, th, HardwarePickerTabs[:3], p.hwCatTab, p.hwCatClicks[:3], func(idx int) {
-							p.hwCatTab = idx
-							p.hwSearchEd.SetText("")
-							c.MarkDirty(app.DirtyLayout)
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							selRow2 := -1
-							if p.hwCatTab >= 3 {
-								selRow2 = p.hwCatTab - 3
-							}
-							return components.SegmentedControlFull(gtx, th, HardwarePickerTabs[3:], selRow2, p.hwCatClicks[3:], func(idx int) {
-								p.hwCatTab = idx + 3
-								p.hwSearchEd.SetText("")
-								c.MarkDirty(app.DirtyLayout)
-							})
-						})
-					}),
-				)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			sz := image.Pt(popW, 1)
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
-			return layout.Dimensions{Size: sz}
-		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			if len(entries) == 0 {
-				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, "No hardware matches search filter")
-					lbl.TextSize = unit.Sp(12.5)
-					lbl.Color = th.Pal.TextMuted
-					return lbl.Layout(gtx)
-				})
-			}
-			listDims := p.hwMenuList.Layout(gtx, len(entries), func(gtx layout.Context, idx int) layout.Dimensions {
-				ent := entries[idx]
-				clk := p.hwItemClick(ent.ID)
-				for clk.Clicked(gtx) {
-					snap := c.Store.Snapshot()
-					wasEmpty := snap == nil || (len(snap.Geometry.Fuselages) == 0 && len(snap.Geometry.Wings) == 0)
-					if _, err := c.AddHardwareFromCatalog(ent.ID); err != nil {
-						c.LogConsole("HW", "Failed to add %s: %v", ent.ID, err)
-					} else {
-						if ent.Mount == hardware.MountInternal && !wasEmpty && (c.Shading == swrast.ShadingMatte || c.Shading == swrast.ShadingPathTrace) {
-							c.ShowRCSOverlay = false
-							c.Shading = swrast.ShadingXRay
-						}
-						c.RebuildScene()
-						if wasEmpty {
-							if sc := c.Scene(); sc != nil && sc.Primary != nil && !sc.Primary.BBox.IsEmpty() {
-								c.Camera.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
-								c.MarkDirty(app.DirtyCamera)
+			bodyH := gtx.Constraints.Max.Y
+			layoutLeftCol := func(gtx layout.Context) layout.Dimensions {
+				lgtx := gtx
+				lgtx.Constraints = layout.Exact(image.Pt(leftColW, bodyH))
+				return layout.Flex{Axis: layout.Vertical}.Layout(lgtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							boxH := gtx.Dp(unit.Dp(30))
+							boxW := gtx.Constraints.Max.X
+							rect := image.Rect(0, 0, boxW, boxH)
+							rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
+							paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
+							borderCol := th.Pal.BorderSubtle
+							if gtx.Focused(&p.hwSearchEd) {
+								borderCol = th.Pal.AccentPrimary
 							}
-						}
-						c.LogConsole("HW", "Added hardware %s", ent.Name)
-					}
-					p.SetHardwareMenuOpen(false)
-					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
-				}
-				rowH := gtx.Dp(unit.Dp(44))
-				return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					rect := image.Rect(0, 0, popW, rowH)
-					if clk.Hovered() {
-						paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
-					} else if idx%2 == 1 {
-						paint.FillShape(gtx.Ops, th.Pal.BgRowAlt, clip.Rect(rect).Op())
-					}
-					if idx < len(entries)-1 {
-						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(popW, rowH)}.Op())
-					}
+							paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 
-					spec := fmt.Sprintf("%.0f kg · %.1fm", ent.DryMassKg, ent.LengthM)
-					if ent.ThrustSLkN > 0 {
-						spec = fmt.Sprintf("%.0f kN · %.0f kg", ent.ThrustSLkN, ent.DryMassKg)
-					} else if ent.FuelCapacityKg > 0 {
-						spec = fmt.Sprintf("%.0f kg fuel · %.1fm", ent.FuelCapacityKg, ent.LengthM)
-					}
-					metaParts := make([]string, 0, 3)
-					if ent.Manufacturer != "" {
-						metaParts = append(metaParts, ent.Manufacturer)
-					}
-					if ent.ATAChapter != "" {
-						metaParts = append(metaParts, ent.ATAChapter)
-					}
-					if ent.StoreType != "" {
-						metaParts = append(metaParts, ent.StoreType)
-					}
-					if len(metaParts) == 0 {
-						metaParts = append(metaParts, ent.ID, string(ent.Mount))
-					}
-					subLine := strings.Join(metaParts, " · ")
-
-					rgtx := gtx
-					rgtx.Constraints = layout.Exact(rect.Max)
-					layout.Inset{Left: unit.Dp(10), Right: unit.Dp(12), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceBetween}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							sgtx := gtx
+							sgtx.Constraints = layout.Exact(rect.Max)
+							layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(sgtx, func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-										lbl := material.Body2(th.Mat, ent.Name)
-										lbl.TextSize = unit.Sp(12.5)
-										lbl.Font.Weight = font.Medium
-										lbl.MaxLines = 1
-										lbl.Color = th.Pal.TextPrimary
-										return lbl.Layout(gtx)
+										ed := material.Editor(th.Mat, &p.hwSearchEd, searchHint)
+										ed.TextSize = unit.Sp(12)
+										ed.Color = th.Pal.TextPrimary
+										ed.HintColor = th.Pal.TextMuted
+										return ed.Layout(gtx)
 									}),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											lbl := material.Body2(th.Mat, spec)
-											lbl.TextSize = unit.Sp(12)
-											lbl.MaxLines = 1
-											lbl.Color = th.Pal.TextSecondary
-											return lbl.Layout(gtx)
+										if strings.TrimSpace(query) == "" {
+											return layout.Dimensions{}
+										}
+										return components.ToolButton(gtx, th, &p.hwSearchClear, "Clear", false, func() {
+											p.hwSearchEd.SetText("")
+											c.MarkDirty(app.DirtyLayout)
 										})
 									}),
 								)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								lbl := material.Body2(th.Mat, subLine)
+							})
+							return layout.Dimensions{Size: rect.Max}
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(2), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return components.SegmentedControlFull(gtx, th, HardwarePickerTabs[:3], p.hwCatTab, p.hwCatClicks[:3], func(idx int) {
+										p.hwCatTab = idx
+										p.hwSearchEd.SetText("")
+										c.MarkDirty(app.DirtyLayout)
+									})
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										selRow2 := -1
+										if p.hwCatTab >= 3 {
+											selRow2 = p.hwCatTab - 3
+										}
+										return components.SegmentedControlFull(gtx, th, HardwarePickerTabs[3:], selRow2, p.hwCatClicks[3:], func(idx int) {
+											p.hwCatTab = idx + 3
+											p.hwSearchEd.SetText("")
+											c.MarkDirty(app.DirtyLayout)
+										})
+									})
+								}),
+							)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						sz := image.Pt(leftColW, 1)
+						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
+						return layout.Dimensions{Size: sz}
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						if len(entries) == 0 {
+							return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								lbl := material.Body2(th.Mat, "No hardware matches search filter")
 								lbl.TextSize = unit.Sp(12)
-								lbl.MaxLines = 1
 								lbl.Color = th.Pal.TextMuted
 								return lbl.Layout(gtx)
-							}),
-						)
-					})
-					return layout.Dimensions{Size: rect.Max}
-				})
-			})
-			drawThinScrollbar(gtx, th, &p.hwMenuList, len(entries), listDims)
-			// Subtle bottom fade affordance when more entries remain below the fold
-			if p.hwMenuList.Position.First+p.hwMenuList.Position.Count < len(entries) && listDims.Size.Y > 24 {
-				fadeH := gtx.Dp(unit.Dp(14))
-				fadeCol := th.Pal.BgElevated
-				fadeCol.A = 190
-				fadeRect := image.Rect(0, listDims.Size.Y-fadeH, popW-gtx.Dp(unit.Dp(6)), listDims.Size.Y)
-				paint.FillShape(gtx.Ops, fadeCol, clip.Rect(fadeRect).Op())
+							})
+						}
+						listDims := p.hwMenuList.Layout(gtx, len(entries), func(gtx layout.Context, idx int) layout.Dimensions {
+							ent := entries[idx]
+							clk := p.hwItemClick(ent.ID)
+							if clk.Hovered() && p.hwSelectedID != ent.ID {
+								p.hwSelectedID = ent.ID
+							}
+							for clk.Clicked(gtx) {
+								now := gtx.Now
+								if now.IsZero() {
+									now = time.Now()
+								}
+								if !twoCol || (p.hwLastClickID == ent.ID && now.Sub(p.hwLastClickTime) < 450*time.Millisecond) {
+									p.hwLastClickID = ""
+									p.addHardwareEntry(ent)
+								} else {
+									p.hwSelectedID = ent.ID
+									p.hwLastClickID = ent.ID
+									p.hwLastClickTime = now
+								}
+							}
+							rowH := gtx.Dp(unit.Dp(44))
+							isSelected := ent.ID == p.hwSelectedID
+							return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								rect := image.Rect(0, 0, leftColW, rowH)
+								if isSelected {
+									paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
+									paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(gtx.Dp(unit.Dp(2)), rowH)}.Op())
+								} else if clk.Hovered() {
+									paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
+								} else if idx%2 == 1 {
+									paint.FillShape(gtx.Ops, th.Pal.BgRowAlt, clip.Rect(rect).Op())
+								}
+								if idx < len(entries)-1 {
+									paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(leftColW, rowH)}.Op())
+								}
+
+								spec := fmt.Sprintf("%.0f kg · %.1fm", ent.DryMassKg, ent.LengthM)
+								if ent.ThrustSLkN > 0 {
+									spec = fmt.Sprintf("%.0f kN · %.0f kg", ent.ThrustSLkN, ent.DryMassKg)
+								} else if ent.FuelCapacityKg > 0 {
+									spec = fmt.Sprintf("%.0f kg fuel · %.1fm", ent.FuelCapacityKg, ent.LengthM)
+								}
+								metaParts := make([]string, 0, 3)
+								if ent.Manufacturer != "" {
+									metaParts = append(metaParts, ent.Manufacturer)
+								}
+								if ent.ATAChapter != "" {
+									metaParts = append(metaParts, ent.ATAChapter)
+								}
+								if ent.StoreType != "" {
+									metaParts = append(metaParts, ent.StoreType)
+								}
+								if len(metaParts) == 0 {
+									metaParts = append(metaParts, ent.ID, string(ent.Mount))
+								}
+								subLine := strings.Join(metaParts, " · ")
+
+								rgtx := gtx
+								rgtx.Constraints = layout.Exact(rect.Max)
+								layout.Inset{Left: unit.Dp(10), Right: unit.Dp(12), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
+									return layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceBetween}.Layout(gtx,
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+												layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+													lbl := material.Body2(th.Mat, ent.Name)
+													lbl.TextSize = unit.Sp(12)
+													lbl.Font.Weight = font.Medium
+													if isSelected {
+														lbl.Font.Weight = font.SemiBold
+													}
+													lbl.MaxLines = 1
+													lbl.Color = th.Pal.TextPrimary
+													return lbl.Layout(gtx)
+												}),
+												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+													return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+														lbl := material.Body2(th.Mat, spec)
+														lbl.TextSize = unit.Sp(12)
+														lbl.MaxLines = 1
+														lbl.Color = th.Pal.TextSecondary
+														return lbl.Layout(gtx)
+													})
+												}),
+											)
+										}),
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											lbl := material.Body2(th.Mat, subLine)
+											lbl.TextSize = unit.Sp(12)
+											lbl.MaxLines = 1
+											lbl.Color = th.Pal.TextMuted
+											return lbl.Layout(gtx)
+										}),
+									)
+								})
+								return layout.Dimensions{Size: rect.Max}
+							})
+						})
+						drawThinScrollbar(gtx, th, &p.hwMenuList, len(entries), listDims)
+						if p.hwMenuList.Position.First+p.hwMenuList.Position.Count < len(entries) && listDims.Size.Y > 24 {
+							fadeH := gtx.Dp(unit.Dp(14))
+							fadeCol := th.Pal.BgElevated
+							fadeCol.A = 190
+							fadeRect := image.Rect(0, listDims.Size.Y-fadeH, leftColW-gtx.Dp(unit.Dp(6)), listDims.Size.Y)
+							paint.FillShape(gtx.Ops, fadeCol, clip.Rect(fadeRect).Op())
+						}
+						return listDims
+					}),
+				)
 			}
-			return listDims
+
+			if !twoCol {
+				return layoutLeftCol(gtx)
+			}
+			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+				layout.Rigid(layoutLeftCol),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					sz := image.Pt(1, bodyH)
+					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
+					return layout.Dimensions{Size: sz}
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					rgtx := gtx
+					rgtx.Constraints = layout.Exact(image.Pt(rightColW, bodyH))
+					if !hasSelected {
+						paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(rightColW, bodyH)}.Op())
+						return layout.Center.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, "Select an item to preview")
+							lbl.TextSize = unit.Sp(12)
+							lbl.Color = th.Pal.TextMuted
+							return lbl.Layout(gtx)
+						})
+					}
+					return p.hwPrev.Layout(rgtx, th, selectedEntry, p.addHardwareEntry)
+				}),
+			)
 		}),
 	)
 	popCall := popMacro.Stop()
 
 	box := image.Rect(0, 0, popW, dims.Size.Y)
-	popX := clampInt(centerX+gtx.Dp(unit.Dp(210)), 8, max(8, physW-popW-8))
+	popX := clampInt(centerX+gtx.Dp(unit.Dp(120)), 8, max(8, physW-popW-8))
 	popY := max(8, centerY-dims.Size.Y-gtx.Dp(unit.Dp(6)))
 	pOff := op.Offset(image.Pt(popX, popY)).Push(gtx.Ops)
 	paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(box).Op())

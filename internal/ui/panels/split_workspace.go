@@ -20,6 +20,7 @@ import (
 	"github.com/Ingeniumware/aperture/pkg/render/scene"
 	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
 	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
 )
 
@@ -47,6 +48,8 @@ type viewportWorkspaceWidgets struct {
 
 	firstRunDismiss widget.Clickable
 
+	splitRatio   float64
+	splitDrag    components.DragSplitter
 	cockpitPanel *CockpitSystemsPanel
 	quadPanes    [4]quadPaneCache
 }
@@ -218,14 +221,23 @@ func (p *ViewportPanel) layoutFirstRunGuideBar(gtx layout.Context, th *theme.The
 	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(6)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				macro := op.Record(gtx.Ops)
+				mgtx := gtx
+				mgtx.Constraints.Min = image.Point{}
 				lbl := material.Body2(th.Mat, msg)
 				lbl.TextSize = unit.Sp(12)
 				lbl.Color = th.Pal.TextSecondary
 				lbl.MaxLines = 1
-				return lbl.Layout(gtx)
+				dims := lbl.Layout(mgtx)
+				call := macro.Stop()
+				yOff := opticalCenterY(barH, dims)
+				off := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
+				call.Add(gtx.Ops)
+				off.Pop()
+				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, barH)}
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return dockedToolButton(gtx, th, &p.ws.firstRunDismiss, "Dismiss", false, barH-4, func() {
+				return dockedToolButton(gtx, th, &p.ws.firstRunDismiss, "Dismiss", false, barH, func() {
 					p.ctrl.DismissFirstRunGuide()
 				})
 			}),
@@ -235,18 +247,20 @@ func (p *ViewportPanel) layoutFirstRunGuideBar(gtx layout.Context, th *theme.The
 }
 
 // layoutSplitCockpitWorkspace renders the live 3D Vulkan viewport alongside the live
-// interactive CockpitSystemsPanel separated by a crisp 1px hairline divider.
+// interactive CockpitSystemsPanel separated by a draggable industrial DragSplitter.
 func (p *ViewportPanel) layoutSplitCockpitWorkspace(gtx layout.Context, th *theme.Theme, bodyW, bodyH int) {
 	if bodyW < 420 || bodyH < 180 {
 		p.layoutSingle3DCanvas(gtx, th, bodyW, bodyH)
 		return
 	}
 
-	cockpitW := clampInt(int(float64(bodyW)*0.42), gtx.Dp(unit.Dp(380)), max(gtx.Dp(unit.Dp(380)), bodyW-gtx.Dp(unit.Dp(420))))
-	if cockpitW >= bodyW-260 {
-		cockpitW = bodyW / 2
+	if p.ws.splitRatio <= 0 {
+		p.ws.splitRatio = 0.50
 	}
-	vpW := bodyW - cockpitW - 1
+	splitW := gtx.Dp(unit.Dp(5))
+	availW := max(2, bodyW-splitW)
+	vpW := clampInt(int(float64(availW)*p.ws.splitRatio), int(float64(availW)*0.25), int(float64(availW)*0.75))
+	cockpitW := max(1, availW-vpW)
 
 	// Left pane: Live 3D Vulkan viewport.
 	vpClip := clip.Rect{Max: image.Pt(vpW, bodyH)}.Push(gtx.Ops)
@@ -255,14 +269,19 @@ func (p *ViewportPanel) layoutSplitCockpitWorkspace(gtx layout.Context, th *them
 	p.layoutSingle3DCanvas(vpGtx, th, vpW, bodyH)
 	vpClip.Pop()
 
-	// Crisp 1px vertical hairline divider.
-	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect{
-		Min: image.Pt(vpW, 0),
-		Max: image.Pt(vpW+1, bodyH),
-	}.Op())
+	// Draggable 5dp vertical splitter with 1px hairline at rest / 2px Signal Orange on hover/drag.
+	spOff := op.Offset(image.Pt(vpW, 0)).Push(gtx.Ops)
+	spGtx := gtx
+	spGtx.Constraints = layout.Exact(image.Pt(splitW, bodyH))
+	var dx int
+	p.ws.splitDrag.LayoutVertical(spGtx, th, &dx)
+	if dx != 0 && availW > 0 {
+		p.ws.splitRatio = clampF64(p.ws.splitRatio+float64(dx)/float64(availW), 0.25, 0.75)
+	}
+	spOff.Pop()
 
 	// Right pane: Live interactive Cockpit & Vehicle Systems Studio.
-	cpOff := op.Offset(image.Pt(vpW+1, 0)).Push(gtx.Ops)
+	cpOff := op.Offset(image.Pt(vpW+splitW, 0)).Push(gtx.Ops)
 	cpClip := clip.Rect{Max: image.Pt(cockpitW, bodyH)}.Push(gtx.Ops)
 	cpGtx := gtx
 	cpGtx.Constraints = layout.Exact(image.Pt(cockpitW, bodyH))
@@ -364,7 +383,7 @@ func (p *ViewportPanel) layoutQuadCADWorkspace(gtx layout.Context, th *theme.The
 func (p *ViewportPanel) buildQuadPaneCamera(preset camera.Preset, ortho bool, aspect float64) camera.State {
 	cam := camera.DefaultIso()
 	cam.Snap(preset)
-	if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil && !sc.Primary.BBox.IsEmpty() {
+	if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
 		cam.FitBBoxAspect(sc.Primary.BBox, aspect)
 		cam.Snap(preset)
 	}

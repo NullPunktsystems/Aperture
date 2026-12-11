@@ -254,7 +254,15 @@ func (c *Controller) SetModel(m *model.AircraftModel) error {
 	c.mu.Unlock()
 
 	c.RebuildScene()
-	c.MarkDirty(DirtySceneGeom | DirtySceneAero | DirtyLayout | DirtyCharts)
+	dirty := DirtySceneGeom | DirtySceneAero | DirtyLayout | DirtyCharts
+	isBlank := len(cp.Geometry.Fuselages) == 0 && len(cp.Geometry.Wings) == 0
+	if modelChanged || isBlank {
+		if sc := c.Scene(); sc != nil && sc.Primary != nil {
+			c.Camera.FitBBox(sc.Primary.BBox)
+			dirty |= DirtyCamera
+		}
+	}
+	c.MarkDirty(dirty)
 	c.ScheduleBackgroundRefresh(50 * time.Millisecond)
 	return nil
 }

@@ -2,7 +2,10 @@ package panels
 
 import (
 	"image"
+	"image/color"
+	"math"
 
+	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -41,7 +44,8 @@ var cmdRailTool = railToolSpec{
 }
 
 // ToolRail renders the flush edge-to-edge 36dp Left CAD Tool Rail with
-// crisp Signal Orange active indicators and floating plain-English hover tooltips.
+// crisp Nullpunkt Signal Orange geometric vector icons, active indicators,
+// and floating plain-English hover tooltips.
 type ToolRail struct {
 	ctrl       *app.Controller
 	toolClicks [9]widget.Clickable
@@ -243,39 +247,217 @@ func (r *ToolRail) layoutToolButton(gtx layout.Context, th *theme.Theme, clk *wi
 	}
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		rect := image.Rect(0, 0, w, h)
+		hovered := clk.Hovered()
 		if active {
 			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
 			barW := gtx.Dp(unit.Dp(2))
 			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(barW, h)}.Op())
-		} else if clk.Hovered() {
+		} else if hovered {
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
 		}
 
-		macro := op.Record(gtx.Ops)
-		lbl := material.Body2(th.Mat, spec.label)
-		lbl.TextSize = unit.Sp(12)
-		lbl.Font.Typeface = font.Typeface("monospace")
-		lbl.MaxLines = 1
-		if active {
-			lbl.Color = th.Pal.AccentPrimary
-			lbl.Font.Weight = font.Bold
-		} else {
-			lbl.Color = th.Pal.TextSecondary
-			lbl.Font.Weight = font.SemiBold
+		// Nullpunkt Signal Orange: ~75% alpha at rest, 100% vivid on active or hover.
+		iconCol := th.Pal.AccentPrimary
+		if !active && !hovered {
+			iconCol.A = 191
 		}
-		cgtx := gtx
-		cgtx.Constraints.Min = image.Point{}
-		cgtx.Constraints.Max = image.Pt(w, h)
-		dims := lbl.Layout(cgtx)
-		call := macro.Stop()
 
-		xOff := max(0, (w-dims.Size.X)/2)
-		yOff := max(0, (h-dims.Size.Y)/2)
-		st := op.Offset(image.Pt(xOff, yOff)).Push(gtx.Ops)
-		call.Add(gtx.Ops)
+		iconPx := float32(gtx.Dp(unit.Dp(18)))
+		xOff := (float32(w) - iconPx) * 0.5
+		yOff := (float32(h) - iconPx) * 0.5
+		strokeW := max(float32(1.35), iconPx*(1.75/24.0))
+
+		st := op.Affine(f32.Affine2D{}.Offset(f32.Pt(xOff, yOff))).Push(gtx.Ops)
+		drawRailToolIcon(gtx.Ops, spec.id, iconPx, strokeW, iconCol)
 		st.Pop()
+
 		return layout.Dimensions{Size: image.Pt(w, h)}
 	})
+}
+
+// drawRailToolIcon renders crisp native Gio vector paths matching assets/icons/tools/*.svg
+// in a 24x24 viewBox scaled to sizePx.
+func drawRailToolIcon(ops *op.Ops, id string, sizePx, strokeW float32, col color.NRGBA) {
+	s := sizePx / 24.0
+	pt := func(x, y float32) f32.Point {
+		return f32.Pt(x*s, y*s)
+	}
+	strokePath := func(build func(p *clip.Path)) {
+		var p clip.Path
+		p.Begin(ops)
+		build(&p)
+		paint.FillShape(ops, col, clip.Stroke{
+			Path:  p.End(),
+			Width: strokeW,
+		}.Op())
+	}
+
+	switch id {
+	case "select":
+		strokePath(func(p *clip.Path) {
+			p.MoveTo(pt(5, 3))
+			p.LineTo(pt(5, 19))
+			p.LineTo(pt(9.5, 14.5))
+			p.LineTo(pt(13.5, 21))
+			p.LineTo(pt(16, 19.5))
+			p.LineTo(pt(12, 13))
+			p.LineTo(pt(18.5, 13))
+			p.Close()
+		})
+	case "move":
+		strokePath(func(p *clip.Path) {
+			p.MoveTo(pt(12, 3))
+			p.LineTo(pt(12, 21))
+			p.MoveTo(pt(3, 12))
+			p.LineTo(pt(21, 12))
+			p.MoveTo(pt(9, 6))
+			p.LineTo(pt(12, 3))
+			p.LineTo(pt(15, 6))
+			p.MoveTo(pt(9, 18))
+			p.LineTo(pt(12, 21))
+			p.LineTo(pt(15, 18))
+			p.MoveTo(pt(6, 9))
+			p.LineTo(pt(3, 12))
+			p.LineTo(pt(6, 15))
+			p.MoveTo(pt(18, 9))
+			p.LineTo(pt(21, 12))
+			p.LineTo(pt(18, 15))
+		})
+	case "scale":
+		strokePath(func(p *clip.Path) {
+			p.MoveTo(pt(4, 12))
+			p.LineTo(pt(12, 12))
+			p.LineTo(pt(12, 20))
+			p.LineTo(pt(4, 20))
+			p.Close()
+			p.MoveTo(pt(14, 4))
+			p.LineTo(pt(20, 4))
+			p.LineTo(pt(20, 10))
+			p.MoveTo(pt(20, 4))
+			p.LineTo(pt(12, 12))
+			p.MoveTo(pt(4, 9))
+			p.LineTo(pt(4, 4))
+			p.LineTo(pt(9, 4))
+			p.MoveTo(pt(15, 20))
+			p.LineTo(pt(20, 20))
+			p.LineTo(pt(20, 15))
+		})
+	case "rotate":
+		strokePath(func(p *clip.Path) {
+			const steps = 20
+			cx, cy, r := float32(12), float32(12), float32(7.5)
+			startDeg := 0.0
+			endDeg := 270.0
+			for i := 0; i <= steps; i++ {
+				ang := (startDeg + (endDeg-startDeg)*float64(i)/float64(steps)) * math.Pi / 180.0
+				px := cx + r*float32(math.Cos(ang))
+				py := cy + r*float32(math.Sin(ang))
+				if i == 0 {
+					p.MoveTo(pt(px, py))
+				} else {
+					p.LineTo(pt(px, py))
+				}
+			}
+			p.MoveTo(pt(12, 2))
+			p.LineTo(pt(16, 4.5))
+			p.LineTo(pt(12, 7))
+		})
+		// Center pivot square
+		dotMin := image.Pt(int(math.Round(float64(10.8*s))), int(math.Round(float64(10.8*s))))
+		dotMax := image.Pt(int(math.Round(float64(13.2*s))), int(math.Round(float64(13.2*s))))
+		if dotMax.X <= dotMin.X {
+			dotMax.X = dotMin.X + 2
+		}
+		if dotMax.Y <= dotMin.Y {
+			dotMax.Y = dotMin.Y + 2
+		}
+		paint.FillShape(ops, col, clip.Rect{Min: dotMin, Max: dotMax}.Op())
+	case "measure":
+		strokePath(func(p *clip.Path) {
+			p.MoveTo(pt(4, 16))
+			p.LineTo(pt(16, 4))
+			p.LineTo(pt(20, 8))
+			p.LineTo(pt(8, 20))
+			p.Close()
+			p.MoveTo(pt(13, 7))
+			p.LineTo(pt(15, 9))
+			p.MoveTo(pt(10, 10))
+			p.LineTo(pt(12, 12))
+			p.MoveTo(pt(7, 13))
+			p.LineTo(pt(9, 15))
+		})
+	case "section":
+		strokePath(func(p *clip.Path) {
+			p.MoveTo(pt(2, 12))
+			p.LineTo(pt(22, 12))
+			p.MoveTo(pt(6, 8))
+			p.LineTo(pt(6, 4))
+			p.LineTo(pt(18, 4))
+			p.LineTo(pt(18, 8))
+			p.MoveTo(pt(6, 16))
+			p.LineTo(pt(6, 20))
+			p.LineTo(pt(18, 20))
+			p.LineTo(pt(18, 16))
+			p.MoveTo(pt(9, 16))
+			p.LineTo(pt(12, 20))
+			p.MoveTo(pt(13, 16))
+			p.LineTo(pt(16, 20))
+		})
+	case "comment":
+		strokePath(func(p *clip.Path) {
+			p.MoveTo(pt(4, 4))
+			p.LineTo(pt(20, 4))
+			p.LineTo(pt(20, 16))
+			p.LineTo(pt(10, 16))
+			p.LineTo(pt(6, 20))
+			p.LineTo(pt(6, 16))
+			p.LineTo(pt(4, 16))
+			p.Close()
+			p.MoveTo(pt(8, 8.5))
+			p.LineTo(pt(16, 8.5))
+			p.MoveTo(pt(8, 12))
+			p.LineTo(pt(13, 12))
+		})
+	case "bugs":
+		strokePath(func(p *clip.Path) {
+			p.MoveTo(pt(4, 4))
+			p.LineTo(pt(20, 4))
+			p.LineTo(pt(20, 20))
+			p.LineTo(pt(4, 20))
+			p.Close()
+			p.MoveTo(pt(8, 12.5))
+			p.LineTo(pt(11, 15.5))
+			p.LineTo(pt(16.5, 9))
+		})
+	case "fly":
+		strokePath(func(p *clip.Path) {
+			p.MoveTo(pt(20, 4))
+			p.LineTo(pt(4, 11))
+			p.LineTo(pt(10.5, 13.5))
+			p.LineTo(pt(13, 20))
+			p.Close()
+			p.MoveTo(pt(10.5, 13.5))
+			p.LineTo(pt(15, 9))
+		})
+	case "cmd":
+		strokePath(func(p *clip.Path) {
+			const steps = 24
+			cx, cy, r := float32(10.5), float32(10.5), float32(6.5)
+			for i := 0; i <= steps; i++ {
+				ang := float64(i) * 2.0 * math.Pi / float64(steps)
+				px := cx + r*float32(math.Cos(ang))
+				py := cy + r*float32(math.Sin(ang))
+				if i == 0 {
+					p.MoveTo(pt(px, py))
+				} else {
+					p.LineTo(pt(px, py))
+				}
+			}
+			p.Close()
+			p.MoveTo(pt(15.5, 15.5))
+			p.LineTo(pt(20.5, 20.5))
+		})
+	}
 }
 
 func railDivider(gtx layout.Context, th *theme.Theme, w int) layout.Dimensions {
