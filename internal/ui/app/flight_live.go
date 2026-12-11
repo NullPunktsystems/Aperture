@@ -88,8 +88,10 @@ type LiveFlySession struct {
 	baseChaseDist  float64
 	chaseYawLag    float64
 	chasePitchLag  float64
-	fuelKg        float64
-	maxFuelKg     float64
+	dryMassKg      float64
+	baseCGCAD      math3d.Vec3
+	fuelKg         float64
+	maxFuelKg      float64
 	lastBuiltDefl map[string]float64
 	mixerModelID  string
 	lastSW1Val    float64
@@ -221,8 +223,25 @@ func (c *Controller) StartLiveFlight() {
 	}
 	c.LiveFlyActive = true
 	c.Animating = false
+	needQuickStart := false
+	plant := c.ensureVehiclePlantLocked()
+	if !c.vehicleExplicitCold {
+		anyRunning := false
+		for _, eng := range plant.Engines {
+			if eng != nil && eng.Running {
+				anyRunning = true
+				break
+			}
+		}
+		if !anyRunning {
+			needQuickStart = true
+		}
+	}
 	c.mu.Unlock()
 
+	if needQuickStart {
+		_ = c.VehicleQuickStart()
+	}
 	c.ResetLiveFlightAirborne()
 	c.LogConsole("FLY", "Entered Live 3D Fly Mode (Airborne Flight Test: 1500m, 360 KT)")
 }
@@ -332,6 +351,8 @@ func (c *Controller) initLiveFlightState(mode string, altM, tasMS, throttle, fla
 	c.LiveFly.ac6 = ac6
 	c.LiveFly.aero = aeroM
 	c.LiveFly.prop = propM
+	c.LiveFly.dryMassKg = math.Max(500.0, ac6.MassKg-fuelKg)
+	c.LiveFly.baseCGCAD = ac6.CGCAD
 	c.LiveFly.fuelKg = fuelKg
 	c.LiveFly.maxFuelKg = math.Max(fuelKg, 100.0)
 	c.LiveFly.baseChaseDist = baseDist
@@ -560,9 +581,96 @@ func (c *Controller) StepLiveFlight(dt float64) {
 		}
 	}
 
+	// Step the coupled closed-loop VehiclePlant (powernet, fluidnet, twin turbofans, kinematics)
+	// in real time alongside 6-DOF flight so fuel pumps, AVIONICS_FC, and hydraulic pressure
+	// directly govern thrust, mass/CG shift, and control surface authority.
+	plant := c.ensureVehiclePlantLocked()
+	hilOv := c.buildPlantHILOverrideLocked()
+	if hilOv == nil {
+		thrPlant := clamp01F64(in.Throttle)
+		_ = plant.Deck.SetAnalog("throttle_l", thrPlant)
+		_ = plant.Deck.SetAnalog("throttle_r", thrPlant)
+		_ = plant.Deck.SetAxis2D("stick", clampF64App(in.Roll, -1, 1), clampF64App(in.Pitch, -1, 1))
+		_ = plant.Deck.SetAnalog("rudder", clampF64App(in.Yaw, -1, 1))
+		flapDet := 0
+		if in.Flaps >= 0.75 {
+			flapDet = 2
+		} else if in.Flaps >= 0.25 {
+			flapDet = 1
+		}
+		_ = plant.Deck.SetDetent("flaps", flapDet)
+	}
+	c.applyAuxSwitchesToPlantLocked(plant)
+	plantSnap, plantErr := plant.Step(dt, c.buildPlantAmbientEnvLocked(), hilOv)
+	fbwOnline := true
+	hydOK := true
+	if plantErr == nil && plantSnap != nil {
+		c.postStepAuxSwitchesLocked(plant)
+		c.vehiclePlantSnap = plantSnap
+		fbwOnline = plantSnap.ComputerOnline
+		if plantSnap.Fluid != nil {
+			hydBar := plantSnap.Fluid.NodePressuresBar["hyd_manifold"]
+			hydOK = hydBar >= 100.0
+			var plantFuelKg float64
+			for _, tid := range []string{"tank_fuel_l", "tank_fuel_r", "tank_fuel_c"} {
+				if t, ok := plantSnap.Fluid.Tanks[tid]; ok {
+					plantFuelKg += t.MassKg()
+				}
+			}
+			if plantFuelKg > 0 {
+				c.LiveFly.fuelKg = plantFuelKg
+				if plantFuelKg > c.LiveFly.maxFuelKg {
+					c.LiveFly.maxFuelKg = plantFuelKg
+				}
+			}
+		}
+		// Couple live fluid mass and 3D CG shift into 6-DOF rigid-body inertia.
+		dryM := c.LiveFly.dryMassKg
+		if dryM < 500.0 {
+			dryM = 6000.0
+		}
+		totalM := dryM + plantSnap.FluidMassKg
+		if totalM > 500.0 {
+			c.LiveFly.ac6.MassKg = totalM
+			c.LiveFly.ac6.CGCAD = math3d.Vec3{
+				X: (dryM*c.LiveFly.baseCGCAD.X + plantSnap.FluidMassKg*plantSnap.FluidCG_M[0]) / totalM,
+				Y: (dryM*c.LiveFly.baseCGCAD.Y + plantSnap.FluidMassKg*plantSnap.FluidCG_M[1]) / totalM,
+				Z: (dryM*c.LiveFly.baseCGCAD.Z + plantSnap.FluidMassKg*plantSnap.FluidCG_M[2]) / totalM,
+			}
+		}
+		// Couple live engine thrust & mid-air flameout into 6-DOF propulsion.
+		if c.LiveFly.prop != nil {
+			anyRunning := false
+			for _, eng := range plant.Engines {
+				if eng != nil && eng.Running {
+					anyRunning = true
+					break
+				}
+			}
+			c.LiveFly.prop.plantCoupled = true
+			c.LiveFly.prop.plantFlameout = !anyRunning
+			c.LiveFly.prop.plantThrustN = plantSnap.TotalThrustN
+		}
+		// Mirror spinning turbine rotor & secondary mechanisms from plant.Rig.
+		if plantSnap.Kinematics != nil {
+			for _, js := range plantSnap.Kinematics.Joints {
+				switch js.ID {
+				case "fan_rotor_l":
+					c.RotorSpinDeg = js.SpinPhaseDeg
+				case "canopy":
+					c.CanopyDeg = js.AngleDeg
+				case "tvc_nozzle_l":
+					c.TVCPitchDeg = js.AngleDeg
+				}
+			}
+		}
+	}
+
 	// Configure flap/airbrake/gear aero deltas on the live aero provider.
 	if c.LiveFly.aero != nil {
-		c.LiveFly.aero.flapFrac = clamp01F64(in.Flaps)
+		if fbwOnline && hydOK {
+			c.LiveFly.aero.flapFrac = clamp01F64(in.Flaps)
+		}
 		c.LiveFly.aero.brakeFrac = clamp01F64(in.Airbrake)
 		c.LiveFly.aero.gearFrac = clamp01F64(in.Gear)
 	}
@@ -570,11 +678,21 @@ func (c *Controller) StepLiveFlight(dt float64) {
 	// Build 6-DOF ControlInput (radians for surfaces, PLA in [0..1.15]).
 	var ctrlIn flight.ControlInput
 	ctrlIn.PLA = clampF64App(in.Throttle, 0.0, 1.15)
-	ctrlIn.Controls[model.SlotElevator] = clampF64App(in.Pitch, -1, 1) * (25.0 * math.Pi / 180.0)
-	ctrlIn.Controls[model.SlotAileron] = clampF64App(in.Roll, -1, 1) * (25.0 * math.Pi / 180.0)
-	ctrlIn.Controls[model.SlotRudder] = clampF64App(in.Yaw, -1, 1) * (30.0 * math.Pi / 180.0)
-	ctrlIn.Controls[model.SlotFlap] = clamp01F64(in.Flaps) * (35.0 * math.Pi / 180.0)
-	ctrlIn.Controls[model.SlotSpeedbrake] = clamp01F64(in.Airbrake) * (60.0 * math.Pi / 180.0)
+	if !fbwOnline {
+		// Fail-passive FBW lock when AVIONICS_FC is unpowered/popped.
+		ctrlIn.Controls = c.vehicleLastFBWCtrl
+	} else {
+		ctrlIn.Controls[model.SlotElevator] = clampF64App(in.Pitch, -1, 1) * (25.0 * math.Pi / 180.0)
+		ctrlIn.Controls[model.SlotAileron] = clampF64App(in.Roll, -1, 1) * (25.0 * math.Pi / 180.0)
+		ctrlIn.Controls[model.SlotRudder] = clampF64App(in.Yaw, -1, 1) * (30.0 * math.Pi / 180.0)
+		if hydOK {
+			ctrlIn.Controls[model.SlotFlap] = clamp01F64(in.Flaps) * (35.0 * math.Pi / 180.0)
+		} else {
+			ctrlIn.Controls[model.SlotFlap] = c.vehicleLastFBWCtrl[model.SlotFlap]
+		}
+		ctrlIn.Controls[model.SlotSpeedbrake] = clamp01F64(in.Airbrake) * (60.0 * math.Pi / 180.0)
+		c.vehicleLastFBWCtrl = ctrlIn.Controls
+	}
 
 	// Substep RK4 for crisp stability at 60 Hz.
 	const substeps = 2
@@ -925,6 +1043,9 @@ type liveFlyPropModel struct {
 	maxMilThrustN float64
 	abMultiplier  float64
 	lastThrustN   float64
+	plantCoupled  bool
+	plantFlameout bool
+	plantThrustN  float64
 }
 
 func (p *liveFlyPropModel) Clone() prop.PropulsionModel {
@@ -943,6 +1064,13 @@ func (p *liveFlyPropModel) Reset(_ *prop.PropQuery) error {
 }
 
 func (p *liveFlyPropModel) Evaluate(in *prop.PropQuery, out *prop.PropState) error {
+	if p.plantCoupled && p.plantFlameout {
+		p.lastThrustN = 0
+		out.ForceBody = math3d.Vec3{}
+		out.MomentBody = math3d.Vec3{}
+		out.NetThrustN = 0
+		return nil
+	}
 	pla := clampF64App(in.PLA, 0.0, 1.15)
 	sigma := clampF64App(in.Atmo.Rho/1.225, 0.12, 1.15)
 	thrustFrac := pla
@@ -953,6 +1081,21 @@ func (p *liveFlyPropModel) Evaluate(in *prop.PropQuery, out *prop.PropState) err
 	// Mild ram-air recovery with Mach.
 	machFactor := 1.0 + 0.12*clampF64App(in.Mach, 0, 1.6)
 	thrust := p.maxMilThrustN * thrustFrac * math.Pow(sigma, 0.7) * machFactor
+	if p.plantCoupled && p.plantThrustN > 0 {
+		abBoost := 1.0
+		if pla > 1.0 {
+			abFrac := (pla - 1.0) / 0.15
+			abBoost = 1.0 + abFrac*(p.abMultiplier-1.0)
+		}
+		// Scale coupled plant thrust with afterburner boost when PLA > 1.0.
+		plantT := p.plantThrustN * abBoost * machFactor
+		if plantT > thrust {
+			thrust = plantT
+		} else if p.plantThrustN < p.maxMilThrustN*0.25 {
+			// Reflect spool-down / partial engine-out thrust loss.
+			thrust = plantT
+		}
+	}
 	p.lastThrustN = thrust
 	out.ForceBody = math3d.Vec3{X: thrust, Y: 0, Z: 0}
 	out.MomentBody = math3d.Vec3{}

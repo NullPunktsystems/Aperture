@@ -318,6 +318,8 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 				rig.SetAngleDeg(p.ID, c.CanopyDeg)
 			case kinematics.KindTVCNozzle:
 				rig.SetAngleDeg(p.ID, c.TVCPitchDeg)
+			case kinematics.KindPropRotor:
+				rig.SetAngleDeg(p.ID, c.RotorSpinDeg)
 			}
 		}
 	}

@@ -67,6 +67,7 @@ type Server struct {
 	notifyFn    func(Notification)
 	runSeq      atomic.Uint64
 	initialized atomic.Bool
+	vehicleSys  *vehicleSystemsRuntime
 }
 
 // NewServer creates a fully registered Aperture MCP server with all 52 tools,
@@ -410,6 +411,9 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 		}
 		res, _ := TextResult(map[string]any{"job_id": id, "cancelled": true})
 		return res
+
+	case "vehicle_systems_control":
+		return s.handleVehicleSystemsControl(args)
 
 	case "project_create":
 		path, _ := args["path"].(string)

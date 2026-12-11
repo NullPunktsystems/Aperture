@@ -48,11 +48,11 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 	}
 	listMap := listResp.Result.(map[string]any)
 	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
-	if len(descriptors) != 107 {
-		t.Fatalf("expected 107 registered MCP tools, got %d", len(descriptors))
+	if len(descriptors) != 108 {
+		t.Fatalf("expected 108 registered MCP tools, got %d", len(descriptors))
 	}
 
-	called := make(map[string]bool, 107)
+	called := make(map[string]bool, 108)
 	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
 		t.Helper()
 		ctr := callMCPTool(t, srv, name, args)
@@ -1079,8 +1079,27 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 		t.Fatalf("airframe_copilot_and_bugs scan missing copilot/bugs: %+v", copOut)
 	}
 
+	called["vehicle_systems_control"] = true
+	_, vsQuick := call("vehicle_systems_control", map[string]any{"action": "quick_start"})
+	if online, _ := vsQuick["computer_online"].(bool); !online {
+		t.Fatalf("vehicle_systems_control quick_start expected computer_online=true: %+v", vsQuick)
+	}
+	_, _ = call("vehicle_systems_control", map[string]any{"action": "set_detent", "widget_id": "flaps", "detent_index": 2})
+	_, _ = call("vehicle_systems_control", map[string]any{"action": "set_analog", "axis": "throttle", "value": 0.8})
+	_, _ = call("vehicle_systems_control", map[string]any{"action": "step", "dt_sec": 1.0})
+	_, vsPop := call("vehicle_systems_control", map[string]any{"action": "pop_breaker", "breaker_id": "AVIONICS_FC"})
+	if online, _ := vsPop["computer_online"].(bool); online {
+		t.Fatalf("vehicle_systems_control pop_breaker(AVIONICS_FC) expected computer_online=false: %+v", vsPop)
+	}
+	_, _ = call("vehicle_systems_control", map[string]any{"action": "reset_breaker", "breaker_id": "AVIONICS_FC"})
+	_, _ = call("vehicle_systems_control", map[string]any{"action": "inject_fault", "fault": "rupture_hyd_pipe"})
+	_, _ = call("vehicle_systems_control", map[string]any{"action": "inject_fault", "fault": "clear_faults"})
+	_, _ = call("vehicle_systems_control", map[string]any{"action": "set_switch", "switch_id": "crossfeed", "on": true})
+	_, _ = call("vehicle_systems_control", map[string]any{"action": "status"})
+	_, _ = call("vehicle_systems_control", map[string]any{"action": "cold_and_dark"})
+
 	// =========================================================================
-	// Final Completeness Gate: Assert ALL 106 registered tools were exercised!
+	// Final Completeness Gate: Assert ALL 108 registered tools were exercised!
 	// =========================================================================
 	var missing []string
 	for _, td := range descriptors {
@@ -1089,10 +1108,10 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("coverage gap: %d/107 registered tools were NOT tested: %v", len(missing), missing)
+		t.Fatalf("coverage gap: %d/108 registered tools were NOT tested: %v", len(missing), missing)
 	}
-	if len(called) != 107 {
-		t.Fatalf("expected exactly 107 unique tools called, got %d", len(called))
+	if len(called) != 108 {
+		t.Fatalf("expected exactly 108 unique tools called, got %d", len(called))
 	}
 }
 

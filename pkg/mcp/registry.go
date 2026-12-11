@@ -1443,6 +1443,22 @@ func ToolSchemaRegistry() []ToolDescriptor {
 				"comment_id": strProp("Comment ID for resolve_comment or jump_to_comment"),
 			}),
 		},
+		{
+			Name: "vehicle_systems_control", Category: "flight", Risk: RiskMutate,
+			Description: "Control and inspect Aperture's live closed-loop aircraft systems plant: cockpit switches, flap detents, flight/throttle axes, 28V electrical grid & circuit breakers, fuel & hydraulic piping, fault injection, twin turbofans, and articulated joints.",
+			InputSchema: objSchema(nil, map[string]any{
+				"action":       enumProp([]string{"status", "quick_start", "cold_and_dark", "set_switch", "set_detent", "set_analog", "pop_breaker", "reset_breaker", "inject_fault", "step"}, "Systems action to execute (default status)"),
+				"switch_id":    strProp("Cockpit switch ID for set_switch (e.g. master_batt, avionics, gen_l, gen_r, fuel_pump_l, fuel_pump_r, crossfeed, hyd_pump, eng_start_l, eng_start_r, canopy, gear)"),
+				"on":           boolProp("Target switch state for set_switch"),
+				"widget_id":    strProp("Rotary widget ID for set_detent (default flaps)"),
+				"detent_index": intProp("0-based detent index for set_detent (e.g. 0=0 deg, 1=15 deg, 2=30 deg)"),
+				"axis":         strProp("Analog axis ID for set_analog (throttle, throttle_l, throttle_r, pitch, roll, yaw, rudder, brake)"),
+				"value":        numProp("1", "Finite numeric axis value for set_analog"),
+				"breaker_id":   strProp("Circuit breaker ID for pop_breaker / reset_breaker (e.g. AVIONICS_FC, MASTER_BATT, HYD_PUMP, FUEL_PUMP_L)"),
+				"fault":        enumProp([]string{"rupture_hyd_pipe", "sever_main_cable", "fuel_shutoff", "clear_faults"}, "Subsystem fault for inject_fault"),
+				"dt_sec":       numProp("s", "Simulation duration in seconds for step (default 1.0, max 60.0)"),
+			}),
+		},
 	}
 
 	for i := range reg {
