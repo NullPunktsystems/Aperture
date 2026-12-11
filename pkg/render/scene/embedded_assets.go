@@ -244,59 +244,149 @@ func ResolveEmbeddedAssetForHardware(catalogID, category, nozzleStyle string) st
 	cat := strings.ToLower(strings.TrimSpace(category))
 	noz := strings.ToLower(strings.TrimSpace(nozzleStyle))
 
+	isEngineID := cat == "engine" ||
+		strings.Contains(id, "turbofan") || strings.Contains(id, "turboprop") ||
+		strings.Contains(id, "piston_prop") || strings.Contains(id, "ramjet") ||
+		strings.Contains(id, "scramjet") || strings.Contains(id, "pegasus") ||
+		strings.Contains(id, "ej200") || strings.Contains(id, "f119") ||
+		strings.Contains(id, "f135") || strings.Contains(id, "f414") ||
+		strings.Contains(id, "pt6a") || strings.Contains(id, "tpe331") ||
+		strings.Contains(id, "rotax") || strings.Contains(id, "emrax") ||
+		strings.Contains(id, "al_41")
+	if isEngineID && cat != "weapons" {
+		return resolveEngineEmbeddedAsset(id, noz)
+	}
+
 	switch {
-	case strings.Contains(id, "exhaust_tailpipe") || strings.Contains(id, "tailpipe") || strings.Contains(id, "nozzle_cd"):
+	case strings.Contains(id, "exhaust_tailpipe") || strings.Contains(id, "tailpipe") ||
+		strings.Contains(id, "nozzle_cd") || strings.Contains(id, "axisym_ab_nozzle") ||
+		strings.Contains(id, "tvc_2d_stealth_nozzle"):
 		return "exhaust_nozzle_cd"
+	case strings.Contains(id, "caret_inlet") || strings.Contains(id, "dsi_s_duct") ||
+		strings.Contains(id, "s_duct_dsi") || strings.Contains(id, "intake_duct_cheek"):
+		return "caret_inlet_duct"
+	case strings.Contains(id, "pitot_inlet") || strings.Contains(id, "intake_duct_pitot"):
+		return "pitot_intake_duct"
+	case strings.Contains(id, "fuel_pipe_manifold") || strings.Contains(id, "fuel_manifold") ||
+		strings.Contains(id, "bleed_air_duct") || strings.Contains(id, "hydraulic_reservoir"):
+		return "fuel_manifold_pipes"
+	case strings.Contains(id, "iwb_") || strings.Contains(id, "weapons_bay"):
+		return "iwb_weapons_bay"
+	case strings.Contains(id, "jassm") || strings.Contains(id, "lrasm") ||
+		strings.Contains(id, "storm_shadow") || strings.Contains(id, "jsow"):
+		return "jassm_cruise"
+	case strings.Contains(id, "gbu39") || strings.Contains(id, "sdb"):
+		return "gbu39_sdb"
+	case strings.Contains(id, "jdam") || strings.Contains(id, "gbu31") ||
+		strings.Contains(id, "gbu32") || strings.Contains(id, "gbu38"):
+		return "jdam_gbu31"
 	case strings.Contains(id, "aim120") || strings.Contains(id, "amraam"):
 		return "aim120_amraam"
-	case strings.Contains(id, "aim9") || strings.Contains(id, "sidewinder"):
+	case strings.Contains(id, "aim9") || strings.Contains(id, "sidewinder") ||
+		strings.Contains(id, "iris_t") || strings.Contains(id, "hellfire") ||
+		strings.Contains(id, "brimstone"):
 		return "aim9x_sidewinder"
 	case strings.Contains(id, "meteor"):
 		return "meteor_bvraam"
-	case strings.Contains(id, "lau128") || strings.Contains(id, "lau129") || strings.Contains(id, "launch_rail"):
+	case strings.Contains(id, "lau128") || strings.Contains(id, "lau129") ||
+		strings.Contains(id, "launch_rail") || strings.Contains(id, "wing_pylon_launcher") ||
+		strings.Contains(id, "bru61"):
 		return "lau128_rail"
-	case strings.Contains(id, "m61") || strings.Contains(id, "vulcan") || strings.Contains(id, "cannon") || strings.Contains(id, "gun"):
+	case strings.Contains(id, "m61") || strings.Contains(id, "vulcan") ||
+		strings.Contains(id, "cannon") || strings.Contains(id, "gun"):
 		return "m61a2_vulcan"
-	case strings.Contains(id, "eots") || strings.Contains(id, "irst") || strings.Contains(id, "flir"):
+	case strings.Contains(id, "drop_tank") || strings.Contains(id, "370gal") ||
+		strings.Contains(id, "600gal") || strings.Contains(id, "drag_chute"):
+		return "drop_tank_370gal"
+	case strings.Contains(id, "eots") || strings.Contains(id, "irst") ||
+		strings.Contains(id, "flir") || strings.Contains(id, "sniper") ||
+		strings.Contains(id, "legion") || strings.Contains(id, "litening"):
 		return "eots_turret"
-	case strings.Contains(id, "aesa") || strings.Contains(id, "apg") || strings.Contains(id, "radar"):
+	case strings.Contains(id, "aesa") || strings.Contains(id, "apg") ||
+		strings.Contains(id, "captor_e") || strings.Contains(id, "rbe2") ||
+		strings.Contains(id, "satcom") || strings.Contains(id, "radar"):
 		return "aesa_radar"
 	case strings.Contains(id, "tailhook") || strings.Contains(id, "arrest"):
 		return "tailhook_assembly"
 	case strings.Contains(id, "speedbrake") || strings.Contains(id, "airbrake"):
 		return "dorsal_speedbrake"
-	case strings.Contains(id, "refuel") || strings.Contains(id, "probe"):
+	case strings.Contains(id, "refuel") || strings.Contains(id, "probe") ||
+		strings.Contains(id, "uarrsi") || strings.Contains(id, "pitot_aoa"):
 		return "refueling_probe"
-	case strings.Contains(id, "conformal") || strings.Contains(id, "cft"):
+	case strings.Contains(id, "conformal") || strings.Contains(id, "cft") ||
+		strings.Contains(id, "wingbox_integral") || strings.Contains(id, "battery_pack") ||
+		strings.Contains(id, "obiggs") || cat == "fuel":
 		return "conformal_fuel_tank"
-	case strings.Contains(id, "eha") || strings.Contains(id, "actuator") || strings.Contains(id, "moog"):
+	case strings.Contains(id, "eha") || strings.Contains(id, "actuator") ||
+		strings.Contains(id, "moog") || strings.Contains(id, "volz") ||
+		strings.Contains(id, "wing_fold"):
 		return "eha_actuator"
-	case strings.Contains(id, "avionics") || strings.Contains(id, "ecs") || strings.Contains(id, "atr_rack"):
-		return "avionics_ecs_rack"
-	case strings.Contains(id, "aces") || strings.Contains(id, "ejection") || strings.Contains(id, "cockpit") || cat == "cockpit":
+	case strings.Contains(id, "aces") || strings.Contains(id, "martin_baker") ||
+		strings.Contains(id, "us16e") || strings.Contains(id, "k36d") ||
+		strings.Contains(id, "ejection") || strings.Contains(id, "cockpit") ||
+		cat == "cockpit":
 		return "aces_ii_cockpit"
+	case strings.Contains(id, "bogie") || strings.Contains(id, "4w") || strings.Contains(id, "heavy_bogie"):
+		return "landing_gear_heavy_bogie"
+	case strings.Contains(id, "tailwheel") || strings.Contains(id, "gear_uav"):
+		return "landing_gear_tailwheel"
 	case strings.Contains(id, "nose_gear") || (strings.Contains(id, "gear") && strings.Contains(id, "nose")):
 		return "landing_gear_nose"
 	case strings.Contains(id, "main_gear") || strings.Contains(id, "gear") || cat == "gear":
 		return "landing_gear_main"
-	case cat == "engine" || strings.Contains(id, "turbofan") || strings.Contains(id, "ej200") ||
-		strings.Contains(id, "f119") || strings.Contains(id, "f135") || strings.Contains(id, "f414"):
-		switch noz {
-		case "stealth_2d":
-			return "turbofan_stealth_2d"
-		case "high_bpr_cowl":
-			return "turbofan_high_bpr"
-		default:
-			if strings.Contains(id, "f119") || strings.Contains(id, "2d") {
-				return "turbofan_stealth_2d"
-			}
-			if strings.Contains(id, "leap") || strings.Contains(id, "ge9x") || strings.Contains(id, "pw1000") || strings.Contains(id, "high_bpr") {
-				return "turbofan_high_bpr"
-			}
-			return "turbofan_afterburner"
-		}
+	case strings.Contains(id, "avionics") || strings.Contains(id, "ecs") ||
+		strings.Contains(id, "atr_rack") || strings.Contains(id, "fcc_") ||
+		strings.Contains(id, "ins_egi") || strings.Contains(id, "apu_") ||
+		strings.Contains(id, "rat_") || strings.Contains(id, "hyd_pack") ||
+		strings.Contains(id, "idg_") || strings.Contains(id, "ale47") ||
+		cat == "avionics" || cat == "weapons" || cat == "inlet_nozzle":
+		return "avionics_ecs_rack"
 	default:
 		return ""
+	}
+}
+
+func resolveEngineEmbeddedAsset(id, noz string) string {
+	if strings.Contains(id, "ramjet") || strings.Contains(id, "scramjet") {
+		return "ramjet_scramjet"
+	}
+	switch noz {
+	case "turboprop":
+		return "turboprop_engine"
+	case "piston_prop":
+		return "piston_prop_engine"
+	case "vtol_4nozzle":
+		return "vtol_pegasus_turbofan"
+	case "tvc_3d", "stealth_sawtooth":
+		return "turbofan_tvc_3d"
+	case "stealth_2d":
+		return "turbofan_stealth_2d"
+	case "high_bpr_cowl":
+		return "turbofan_high_bpr"
+	default:
+		switch {
+		case strings.Contains(id, "turboprop") || strings.Contains(id, "pt6") ||
+			strings.Contains(id, "tpe331") || strings.Contains(id, "tp400"):
+			return "turboprop_engine"
+		case strings.Contains(id, "piston") || strings.Contains(id, "rotax") ||
+			strings.Contains(id, "io540") || strings.Contains(id, "emrax"):
+			return "piston_prop_engine"
+		case strings.Contains(id, "vtol") || strings.Contains(id, "pegasus"):
+			return "vtol_pegasus_turbofan"
+		case strings.Contains(id, "tvc_3d") || strings.Contains(id, "al_41") ||
+			strings.Contains(id, "117s") || strings.Contains(id, "sawtooth") ||
+			strings.Contains(id, "f135") || strings.Contains(id, "xa100"):
+			return "turbofan_tvc_3d"
+		case strings.Contains(id, "f119") || strings.Contains(id, "f118") || strings.Contains(id, "2d"):
+			return "turbofan_stealth_2d"
+		case strings.Contains(id, "leap") || strings.Contains(id, "ge9x") ||
+			strings.Contains(id, "pw1000") || strings.Contains(id, "cfm56") ||
+			strings.Contains(id, "fj44") || strings.Contains(id, "ae_3007") ||
+			strings.Contains(id, "high_bpr"):
+			return "turbofan_high_bpr"
+		default:
+			return "turbofan_afterburner"
+		}
 	}
 }
 
@@ -583,6 +673,16 @@ func embeddedRoleColor(role string) color.RGBA {
 		return color.RGBA{R: 68, G: 76, B: 86, A: 255}
 	case "hw_engine_pipes":
 		return color.RGBA{R: 206, G: 168, B: 96, A: 255}
+	case "hw_engine_prop":
+		return color.RGBA{R: 43, G: 48, B: 56, A: 255}
+	case "hw_engine_spinner":
+		return color.RGBA{R: 214, G: 222, B: 232, A: 255}
+	case "hw_inlet_duct":
+		return color.RGBA{R: 118, G: 128, B: 142, A: 255}
+	case "hw_intake_lip":
+		return color.RGBA{R: 176, G: 186, B: 198, A: 255}
+	case "hw_fuel_pipe":
+		return color.RGBA{R: 208, G: 168, B: 88, A: 255}
 	case "hw_cockpit_tub":
 		return color.RGBA{R: 62, G: 70, B: 80, A: 255}
 	case "hw_cockpit_seat":

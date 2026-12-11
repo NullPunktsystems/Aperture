@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Deterministic headless Blender 5.1.1 aerospace 3D asset generator for Aperture.
 
-Generates 20 multi-part aerospace CAD models in Aperture's CAD coordinate frame:
+Generates 35 multi-part aerospace CAD models in Aperture's CAD coordinate frame:
   +X = aft (length)
   +Y = starboard / right (width)
   +Z = up (height)
 Centered at (0, 0, 0), exported as compact gzipped Wavefront .obj.gz files
 grouped by PBR role (`o <role>`) into pkg/render/scene/assets/, plus a
-high-resolution studio contact-sheet preview PNG at /tmp/blender_assets_preview.png.
+high-resolution studio contact-sheet preview PNG at /tmp/blender_full_catalog.png.
 
 Usage:
   /run/current-system/sw/bin/blender --background --python \
@@ -28,6 +28,7 @@ from mathutils import Euler, Matrix, Vector
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ASSETS_DIR = REPO_ROOT / "pkg" / "render" / "scene" / "assets"
 PREVIEW_PNG = Path("/tmp/blender_assets_preview.png")
+FULL_CATALOG_PNG = Path("/tmp/blender_full_catalog.png")
 
 # Consistent PBR-inspired viewport/Cycles preview colors per role (linear-ish RGBA)
 ROLE_COLORS = {
@@ -38,6 +39,11 @@ ROLE_COLORS = {
     "hw_engine_flameholder": (0.42, 0.28, 0.20, 1.0),
     "hw_engine_gearbox": (0.24, 0.27, 0.31, 1.0),
     "hw_engine_pipes": (0.78, 0.62, 0.30, 1.0),
+    "hw_engine_prop": (0.14, 0.16, 0.19, 1.0),
+    "hw_engine_spinner": (0.84, 0.87, 0.91, 1.0),
+    "hw_inlet_duct": (0.44, 0.48, 0.54, 1.0),
+    "hw_intake_lip": (0.68, 0.72, 0.77, 1.0),
+    "hw_fuel_pipe": (0.80, 0.64, 0.32, 1.0),
     "hw_cockpit_tub": (0.22, 0.25, 0.29, 1.0),
     "hw_cockpit_seat": (0.28, 0.32, 0.27, 1.0),
     "hw_cockpit_harness": (0.38, 0.36, 0.30, 1.0),
@@ -96,7 +102,8 @@ def get_material(role: str):
         is_metal = any(
             k in role
             for k in (
-                "fan", "core", "cowl", "nozzle", "flameholder", "pipes",
+                "fan", "core", "cowl", "nozzle", "flameholder", "pipes", "pipe",
+                "spinner", "inlet", "intake",
                 "strut", "hub", "barrels", "breech", "piston", "boom",
                 "shoe", "rail", "feed", "pump", "fins",
             )
@@ -1446,6 +1453,1106 @@ def build_dorsal_speedbrake():
 
 
 # ---------------------------------------------------------------------------
+# 15 Additional Aerospace Models (Bringing Embedded Library from 20 -> 35)
+# ---------------------------------------------------------------------------
+
+def make_scimitar_prop_blade(
+    name: str,
+    role: str,
+    x_pos: float,
+    r_hub: float,
+    r_tip: float,
+    chord_root: float,
+    chord_mid: float,
+    chord_tip: float,
+    twist_root_deg: float = 52.0,
+    twist_tip_deg: float = 16.0,
+    scimitar_sweep: float = 0.08,
+    count: int = 6,
+):
+    """Twisted cambered airfoil propeller blade with scimitar planform + ARRAY."""
+    bm = bmesh.new()
+    n_span = 8
+    foil = [
+        (-0.50, 0.000),
+        (-0.24, 0.056),
+        (0.16, 0.044),
+        (0.50, 0.000),
+        (0.16, -0.022),
+        (-0.24, -0.026),
+    ]
+    rings = []
+    for k in range(n_span):
+        t = k / (n_span - 1)
+        r = r_hub + (r_tip - r_hub) * t
+        # Smooth chord envelope: cuff -> wide mid-blade -> tapered tip
+        if t < 0.45:
+            u = t / 0.45
+            c = chord_root + (chord_mid - chord_root) * math.sin(u * math.pi * 0.5)
+        else:
+            u = (t - 0.45) / 0.55
+            c = chord_mid + (chord_tip - chord_mid) * (u * u)
+        thick_scale = 1.65 - 1.15 * t
+        ang = math.radians(twist_root_deg + (twist_tip_deg - twist_root_deg) * (t ** 0.8))
+        # Scimitar tangential sweep (forward mid-span, swept back at tip)
+        tan_sweep = scimitar_sweep * math.sin(t * math.pi) - 0.65 * scimitar_sweep * (t ** 2.2)
+        ca, sa = math.cos(ang), math.sin(ang)
+        ring = []
+        for fx, fz in foil:
+            lx = fx * c
+            ly = fz * c * thick_scale
+            rx = x_pos + lx * ca - ly * sa
+            ry = tan_sweep + lx * sa + ly * ca
+            ring.append(bm.verts.new((rx, ry, r)))
+        rings.append(ring)
+
+    nf = len(foil)
+    for k in range(n_span - 1):
+        for s in range(nf):
+            sn = (s + 1) % nf
+            bm.faces.new((rings[k][s], rings[k][sn], rings[k + 1][sn], rings[k + 1][s]))
+    bm.faces.new(list(reversed(rings[0])))
+    bm.faces.new(rings[-1])
+
+    obj = make_obj(name, role, bm)
+    add_radial_array(obj, count=count, axis="X", center=(x_pos, 0.0, 0.0))
+    return obj
+
+
+def build_turboprop_engine():
+    """21. PT6A / TP400 turboprop: 6-blade scimitar prop, spinner, gearbox, chin intake, twin stacks."""
+    # Polished aerodynamic bullet spinner (SCREW)
+    spin_prof = [
+        (-1.42, 0.0),
+        (-1.32, 0.085),
+        (-1.14, 0.175),
+        (-0.92, 0.225),
+        (-0.84, 0.225),
+        (-0.84, 0.0),
+    ]
+    make_screw_revolve("tp_spinner", "hw_engine_spinner", spin_prof, steps=24)
+
+    # 6-blade twisted scimitar composite propeller (ARRAY x 6)
+    make_scimitar_prop_blade(
+        "tp_prop_blades",
+        "hw_engine_prop",
+        x_pos=-1.00,
+        r_hub=0.17,
+        r_tip=1.18,
+        chord_root=0.10,
+        chord_mid=0.22,
+        chord_tip=0.075,
+        twist_root_deg=54.0,
+        twist_tip_deg=16.0,
+        scimitar_sweep=0.09,
+        count=6,
+    )
+
+    # Planetary reduction gearbox nose case with bolted flange (SCREW)
+    gb_prof = [
+        (-0.84, 0.21),
+        (-0.84, 0.26),
+        (-0.56, 0.34),
+        (-0.56, 0.38),
+        (-0.52, 0.38),
+        (-0.52, 0.34),
+        (-0.36, 0.35),
+        (-0.36, 0.0),
+    ]
+    make_screw_revolve("tp_gearbox", "hw_engine_gearbox", gb_prof, steps=24)
+
+    # Multi-stage gas generator turboprop core casing + bolted flanges (SCREW)
+    core_prof = [
+        (-0.36, 0.35),
+        (0.10, 0.36),
+        (0.10, 0.40),
+        (0.14, 0.40),
+        (0.14, 0.35),
+        (0.68, 0.33),
+        (0.68, 0.37),
+        (0.72, 0.37),
+        (0.72, 0.31),
+        (1.16, 0.27),
+        (1.32, 0.18),
+        (1.32, 0.0),
+    ]
+    make_screw_revolve("tp_core", "hw_engine_core", core_prof, steps=24)
+
+    # Cowled chin air intake scoop with hollow recessed lip (non-overlapping watertight boxes)
+    cowl_bm = bmesh.new()
+    # Sculpted ventral chin scoop duct body
+    bm_add_box(cowl_bm, (-0.22, 0.0, -0.405), (0.94, 0.36, 0.21))
+    # Forward chin scoop lip framing hollow dark intake throat
+    bm_add_box(cowl_bm, (-0.77, 0.0, -0.32), (0.14, 0.36, 0.04))
+    bm_add_box(cowl_bm, (-0.77, 0.0, -0.49), (0.14, 0.36, 0.04))
+    bm_add_box(cowl_bm, (-0.77, -0.16, -0.405), (0.14, 0.04, 0.13))
+    bm_add_box(cowl_bm, (-0.77, 0.16, -0.405), (0.14, 0.04, 0.13))
+    make_obj("tp_chin_intake", "hw_engine_cowl", cowl_bm)
+
+    # Twin swept exhaust stacks on port & starboard (hollow open exit tubes!)
+    exh_bm = bmesh.new()
+    for side in (-1.0, 1.0):
+        pts = [
+            (-0.18, side * 0.30, 0.06),
+            (-0.04, side * 0.48, 0.04),
+            (0.24, side * 0.54, 0.00),
+            (0.46, side * 0.52, -0.03),
+        ]
+        bm_add_tube(exh_bm, pts, radius=0.072, segs=12, cap_ends=False)
+    exh_obj = make_obj("tp_exhaust_stacks", "hw_engine_nozzle", exh_bm)
+    add_solidify(exh_obj, thickness=0.012, offset=-1.0)
+
+    # External fuel/oil manifold lines & accessory drive pads
+    pipe_bm = bmesh.new()
+    for side in (-1.0, 1.0):
+        pts = [
+            (-0.46, side * 0.32, 0.22),
+            (0.08, side * 0.36, 0.24),
+            (0.66, side * 0.33, 0.20),
+            (1.06, side * 0.26, 0.14),
+        ]
+        bm_add_tube(pipe_bm, pts, radius=0.016, segs=8)
+    make_obj("tp_pipes", "hw_engine_pipes", pipe_bm)
+
+
+def build_piston_prop_engine():
+    """22. IO-540 / boxer 6-cylinder piston engine: finned cylinders, crankcase, headers, 3-blade prop."""
+    # Aerodynamic nose spinner (SCREW)
+    spin_prof = [
+        (-1.12, 0.0),
+        (-1.02, 0.085),
+        (-0.86, 0.165),
+        (-0.70, 0.195),
+        (-0.70, 0.0),
+    ]
+    make_screw_revolve("pp_spinner", "hw_engine_spinner", spin_prof, steps=22)
+
+    # 3-blade constant-speed twisted propeller (ARRAY x 3)
+    make_scimitar_prop_blade(
+        "pp_prop_blades",
+        "hw_engine_prop",
+        x_pos=-0.82,
+        r_hub=0.14,
+        r_tip=0.98,
+        chord_root=0.075,
+        chord_mid=0.155,
+        chord_tip=0.055,
+        twist_root_deg=48.0,
+        twist_tip_deg=15.0,
+        scimitar_sweep=0.035,
+        count=3,
+    )
+
+    # Cast aluminum split crankcase + prop shaft nose + oil sump
+    cr_bm = bmesh.new()
+    bm_add_box(cr_bm, (0.14, 0.0, 0.0), (0.96, 0.34, 0.32))
+    bm_add_cyl(cr_bm, (-0.70, 0.0, 0.0), (-0.32, 0.0, 0.0), 0.11, 0.16, segs=16)
+    # Finned ventral oil sump + rear accessory case
+    bm_add_box(cr_bm, (0.14, 0.0, -0.22), (0.82, 0.28, 0.16))
+    bm_add_box(cr_bm, (0.68, 0.0, 0.02), (0.20, 0.32, 0.30))
+    add_bevel(make_obj("pp_crankcase", "hw_engine_gearbox", cr_bm), 0.014)
+
+    # 6 horizontally opposed finned aluminum cylinders (3 port, 3 starboard) + rocker covers
+    cyl_bm = bmesh.new()
+    for side in (-1.0, 1.0):
+        for cx in (-0.16, 0.14, 0.44):
+            y_in = side * 0.16
+            y_out = side * 0.44
+            # Cylinder barrel
+            bm_add_cyl(cyl_bm, (cx, y_in, 0.02), (cx, y_out, 0.02), 0.095, 0.098, segs=16)
+            # 5 stacked cooling fins per cylinder
+            for k in range(5):
+                fy = y_in + (y_out - y_in) * (0.18 + 0.16 * k)
+                bm_add_cyl(cyl_bm, (cx, fy - 0.008, 0.02), (cx, fy + 0.008, 0.02), 0.128, 0.128, segs=16)
+            # Cast aluminum valve/rocker cover box at cylinder head
+            bm_add_box(cyl_bm, (cx, side * 0.47, 0.02), (0.18, 0.075, 0.18))
+    add_bevel(make_obj("pp_cylinders", "hw_engine_core", cyl_bm), 0.006)
+
+    # Swept tubular exhaust headers merging into twin ventral collector tailpipes
+    exh_bm = bmesh.new()
+    for side in (-1.0, 1.0):
+        for cx in (-0.16, 0.14, 0.44):
+            hdr_pts = [
+                (cx, side * 0.38, -0.07),
+                (cx + 0.04, side * 0.36, -0.20),
+                (cx + 0.12, side * 0.24, -0.30),
+            ]
+            bm_add_tube(exh_bm, hdr_pts, radius=0.028, segs=8)
+        # Collector tailpipe running aft
+        col_pts = [
+            (-0.08, side * 0.24, -0.30),
+            (0.45, side * 0.24, -0.30),
+            (0.84, side * 0.22, -0.32),
+        ]
+        bm_add_tube(exh_bm, col_pts, radius=0.036, segs=10, cap_ends=False)
+    exh_obj = make_obj("pp_exhaust_headers", "hw_engine_nozzle", exh_bm)
+    add_solidify(exh_obj, thickness=0.006, offset=-1.0)
+
+    # Top fuel-injection spider manifold & ignition leads
+    pipe_bm = bmesh.new()
+    bm_add_box(pipe_bm, (0.14, 0.0, 0.20), (0.28, 0.16, 0.06))
+    for side in (-1.0, 1.0):
+        for cx in (-0.16, 0.14, 0.44):
+            bm_add_tube(
+                pipe_bm,
+                [(0.14, side * 0.06, 0.21), (cx, side * 0.22, 0.20), (cx, side * 0.34, 0.12)],
+                radius=0.011,
+                segs=6,
+            )
+    make_obj("pp_injection_lines", "hw_engine_pipes", pipe_bm)
+
+
+def build_vtol_pegasus_turbofan():
+    """23. Rolls-Royce Pegasus / F135-PW-600 VTOL vectored-thrust turbofan + 4 swiveling nozzles."""
+    # Nose spinner + 20 wide-chord titanium fan blades
+    spin_prof = [(-1.85, 0.0), (-1.72, 0.11), (-1.52, 0.175), (-1.52, 0.0)]
+    make_screw_revolve("vtol_spinner", "hw_engine_fan", spin_prof, steps=22)
+    make_twisted_fan_blade(
+        "vtol_fan_blades",
+        "hw_engine_fan",
+        x_pos=-1.56,
+        r_hub=0.16,
+        r_tip=0.52,
+        chord_root=0.14,
+        chord_tip=0.20,
+        twist_root_deg=24.0,
+        twist_tip_deg=54.0,
+        sweep_tip=0.04,
+        count=20,
+    )
+
+    # Bypass fan case + stepped core compressor/combustor/turbine casing (SCREW)
+    case_prof = [
+        (-1.76, 0.52),
+        (-1.78, 0.56),
+        (-1.12, 0.58),
+        (-1.12, 0.62),
+        (-1.06, 0.62),
+        (-1.06, 0.54),
+        (-0.35, 0.48),
+        (-0.35, 0.52),
+        (-0.30, 0.52),
+        (-0.30, 0.47),
+        (0.58, 0.46),
+        (0.58, 0.50),
+        (0.64, 0.50),
+        (0.64, 0.44),
+        (1.06, 0.42),
+        (1.06, 0.37),
+        (-1.12, 0.48),
+        (-1.76, 0.52),
+    ]
+    make_screw_revolve("vtol_casing", "hw_engine_core", case_prof, steps=30, closed_profile=True)
+
+    # 4 articulated louvered swiveling cold (fwd) & hot (aft) vectoring elbow nozzles
+    noz_bm = bmesh.new()
+    for x_noz, is_hot in ((-0.74, False), (0.36, True)):
+        r_b = 0.24 if not is_hot else 0.22
+        for side in (-1.0, 1.0):
+            # Circular swivel bearing flange collar on engine flank
+            bm_add_cyl(
+                noz_bm,
+                (x_noz, side * 0.42, -0.02),
+                (x_noz, side * 0.58, -0.02),
+                r_b * 1.15,
+                r_b * 1.12,
+                segs=16,
+            )
+            # Curved swiveling vectoring elbow duct (pointing aft-downward at 45 deg)
+            elbow_pts = [
+                (x_noz, side * 0.54, -0.02),
+                (x_noz + 0.08, side * 0.68, -0.08),
+                (x_noz + 0.24, side * 0.72, -0.22),
+                (x_noz + 0.38, side * 0.70, -0.38),
+            ]
+            bm_add_tube(noz_bm, elbow_pts, radius=r_b * 0.88, segs=12, cap_ends=False)
+            # 3 cascade turning louver vanes across each elbow exit
+            for lv in (-0.09, 0.0, 0.09):
+                bm_add_box(
+                    noz_bm,
+                    (x_noz + 0.34 + lv * 0.6, side * 0.70, -0.34 + lv * 0.6),
+                    (0.12, r_b * 1.45, 0.018),
+                    rot_deg=(0.0, 42.0, 0.0),
+                )
+
+    # Aft 3-bearing swivel exhaust duct (3 tilted swivel rings + hollow open exit!)
+    swiv_prof = [
+        (1.04, 0.42),
+        (1.04, 0.46),
+        (1.28, 0.44),
+        (1.30, 0.47),
+        (1.34, 0.47),
+        (1.34, 0.41),
+        (1.56, 0.38),
+        (1.58, 0.41),
+        (1.62, 0.41),
+        (1.62, 0.36),
+        (1.88, 0.34),
+        (1.88, 0.30),
+        (1.04, 0.36),
+    ]
+    make_screw_revolve("vtol_3bsm_duct", "hw_engine_nozzle", swiv_prof, steps=28, closed_profile=True)
+    noz_obj = make_obj("vtol_side_nozzles", "hw_engine_nozzle", noz_bm)
+    add_solidify(noz_obj, thickness=0.016, offset=-0.5)
+
+    # Recessed hollow turbine exhaust cone inside aft 3-bearing duct
+    fh_bm = bmesh.new()
+    bm_add_corrugated_liner(fh_bm, 1.08, 1.82, 0.34, 0.29, flutes=18, amp=0.008, wall=0.012)
+    bm_add_cyl(fh_bm, (1.06, 0.0, 0.0), (1.58, 0.0, 0.0), 0.14, 0.015, segs=16)
+    make_obj("vtol_aft_liner", "hw_engine_flameholder", fh_bm)
+
+    # Ventral gearbox + external chain-drive nozzle synchronization shafts
+    gb_bm = bmesh.new()
+    bm_add_box(gb_bm, (-0.30, 0.0, -0.56), (0.64, 0.36, 0.16))
+    add_bevel(make_obj("vtol_gearbox", "hw_engine_gearbox", gb_bm), 0.012)
+
+    pipe_bm = bmesh.new()
+    for side in (-1.0, 1.0):
+        bm_add_tube(
+            pipe_bm,
+            [(-0.74, side * 0.56, 0.20), (-0.18, side * 0.54, 0.22), (0.36, side * 0.56, 0.20)],
+            radius=0.022,
+            segs=8,
+        )
+    make_obj("vtol_sync_shafts", "hw_engine_pipes", pipe_bm)
+
+
+def build_turbofan_tvc_3d():
+    """24. AL-41F1S / F135-class 3D TVC turbofan with serrated sawtooth petals & hollow interior."""
+    # Nose spinner + 22 swept fan blades + 16 IGVs
+    spin_prof = [(-2.00, 0.0), (-1.88, 0.09), (-1.62, 0.175), (-1.62, 0.0)]
+    make_screw_revolve("tvc3d_spinner", "hw_engine_fan", spin_prof, steps=22)
+    make_twisted_fan_blade(
+        "tvc3d_fan",
+        "hw_engine_fan",
+        x_pos=-1.64,
+        r_hub=0.16,
+        r_tip=0.445,
+        chord_root=0.14,
+        chord_tip=0.18,
+        twist_root_deg=26.0,
+        twist_tip_deg=54.0,
+        sweep_tip=0.035,
+        count=22,
+    )
+    igv_bm = bmesh.new()
+    bm_add_box(igv_bm, (-1.82, 0.0, 0.30), (0.055, 0.012, 0.28))
+    igv_obj = make_obj("tvc3d_igv", "hw_engine_fan", igv_bm)
+    add_radial_array(igv_obj, count=16, axis="X", center=(-1.82, 0.0, 0.0))
+
+    # Multi-stage ribbed compressor/combustor/afterburner core casing (SCREW)
+    case_prof = [
+        (-1.88, 0.445), (-1.90, 0.475), (-1.30, 0.485), (-1.30, 0.525), (-1.26, 0.525),
+        (-1.26, 0.465), (-0.75, 0.440), (-0.75, 0.485), (-0.71, 0.485), (-0.71, 0.445),
+        (-0.22, 0.465), (-0.22, 0.505), (-0.18, 0.505), (-0.18, 0.460), (0.35, 0.455),
+        (0.35, 0.495), (0.39, 0.495), (0.39, 0.455), (0.98, 0.455), (0.98, 0.420),
+        (-1.30, 0.440), (-1.88, 0.445),
+    ]
+    make_screw_revolve("tvc3d_casing", "hw_engine_core", case_prof, steps=30, closed_profile=True)
+
+    # Ventral gearbox + FADEC + fuel/bleed pipes
+    gb_bm = bmesh.new()
+    bm_add_box(gb_bm, (-0.72, 0.0, -0.52), (0.64, 0.40, 0.17))
+    bm_add_box(gb_bm, (-0.22, 0.49, 0.04), (0.42, 0.10, 0.22))
+    add_bevel(make_obj("tvc3d_gearbox", "hw_engine_gearbox", gb_bm), 0.012)
+
+    # 3D TVC spherical gimbal collar + 12 serrated radar-absorbing sawtooth petals (ARRAY x 12)
+    x_start = 0.96
+    length = 1.04
+    r_in = 0.455
+    r_throat = 0.375
+    r_exit = 0.405
+    x_throat = x_start + length * 0.42
+    x_tip = x_start + length
+
+    collar_prof = [
+        (x_start, r_in * 0.94),
+        (x_start, r_in * 1.09),
+        (x_start + 0.16, r_in * 1.13),
+        (x_start + 0.28, r_in * 1.07),
+        (x_start + 0.28, r_in * 0.95),
+    ]
+    make_screw_revolve("tvc3d_gimbal_collar", "hw_engine_nozzle", collar_prof, steps=30, closed_profile=True)
+
+    # 12 serrated sawtooth chevron petals with pointed triangular stealth trailing edges
+    n_petals = 12
+    hw0 = (2.0 * math.pi * r_in / n_petals) * 0.47
+    hw1 = (2.0 * math.pi * r_exit / n_petals) * 0.46
+    pet_bm = bmesh.new()
+    v0 = pet_bm.verts.new((x_start + 0.18, -hw0, r_in * 1.04))
+    v1 = pet_bm.verts.new((x_start + 0.18, hw0, r_in * 1.04))
+    v2 = pet_bm.verts.new((x_throat, hw0 * 0.94, r_throat * 1.05))
+    v3 = pet_bm.verts.new((x_throat, -hw0 * 0.94, r_throat * 1.05))
+    v4 = pet_bm.verts.new((x_tip - 0.18, -hw1, r_exit * 1.01))
+    v5 = pet_bm.verts.new((x_tip - 0.18, hw1, r_exit * 1.01))
+    v6 = pet_bm.verts.new((x_tip, 0.0, r_exit * 0.985))  # Sharp stealth sawtooth chevron tip!
+    pet_bm.faces.new((v0, v1, v2, v3))
+    pet_bm.faces.new((v3, v2, v5, v4))
+    pet_bm.faces.new((v4, v5, v6))
+    pet_obj = make_obj("tvc3d_sawtooth_petals", "hw_engine_nozzle", pet_bm)
+    add_solidify(pet_obj, thickness=0.018, offset=-0.5)
+    add_radial_array(pet_obj, count=n_petals, axis="X", center=(x_start, 0.0, 0.0))
+
+    # 12 recessed inner seal flaps (offset by half pitch)
+    ang_off = math.pi / n_petals
+    ca, sa = math.cos(ang_off), math.sin(ang_off)
+
+    def rot_x(x, y, z):
+        return (x, y * ca - z * sa, y * sa + z * ca)
+
+    seal_bm = bmesh.new()
+    sw0 = hw0 * 0.56
+    sw1 = hw1 * 0.56
+    sv = [
+        seal_bm.verts.new(rot_x(x_start + 0.22, -sw0, r_in * 0.975)),
+        seal_bm.verts.new(rot_x(x_start + 0.22, sw0, r_in * 0.975)),
+        seal_bm.verts.new(rot_x(x_tip - 0.16, sw1, r_exit * 0.955)),
+        seal_bm.verts.new(rot_x(x_tip - 0.16, -sw1, r_exit * 0.955)),
+    ]
+    seal_bm.faces.new(sv)
+    seal_obj = make_obj("tvc3d_seal_flaps", "hw_engine_nozzle", seal_bm)
+    add_solidify(seal_obj, thickness=0.012, offset=-0.5)
+    add_radial_array(seal_obj, count=n_petals, axis="X", center=(x_start, 0.0, 0.0))
+
+    # 3 heavy external 3D TVC hydraulic vectoring actuators (120 deg apart) + fuel pipes
+    act_bm = bmesh.new()
+    for ang_deg in (30.0, 150.0, 270.0):
+        ang = math.radians(ang_deg)
+        cy, cz = math.cos(ang), math.sin(ang)
+        bm_add_cyl(act_bm, (0.55, 0.52 * cy, 0.52 * cz), (1.32, 0.53 * cy, 0.53 * cz), 0.036, 0.032, segs=10)
+        bm_add_cyl(act_bm, (1.28, 0.53 * cy, 0.53 * cz), (1.56, 0.44 * cy, 0.44 * cz), 0.020, 0.018, segs=8)
+    for rx in (-0.20, 0.52):
+        ring_pts = [
+            (rx, 0.515 * math.cos(2 * math.pi * i / 18), 0.515 * math.sin(2 * math.pi * i / 18))
+            for i in range(18)
+        ]
+        bm_add_tube(act_bm, ring_pts, radius=0.015, segs=6, closed=True)
+    make_obj("tvc3d_actuators", "hw_engine_pipes", act_bm)
+
+    # Completely HOLLOW corrugated cooling liner + 2 V-gutter rings + 6 spraybars + centerbody cone
+    fh_bm = bmesh.new()
+    bm_add_corrugated_liner(fh_bm, x_start + 0.04, x_tip - 0.14, r_in * 0.88, r_exit * 0.88, flutes=22, amp=0.010, wall=0.014)
+    x_vg = x_start + 0.16
+    bm_add_vgutter_ring(fh_bm, x_vg, r_in * 0.64, width=0.050, depth=0.082, segs=22)
+    bm_add_vgutter_ring(fh_bm, x_vg + 0.03, r_in * 0.38, width=0.042, depth=0.070, segs=18)
+    make_obj("tvc3d_flameholder", "hw_engine_flameholder", fh_bm)
+
+    sb_bm = bmesh.new()
+    bm_add_cyl(sb_bm, (x_vg - 0.03, 0.0, r_in * 0.20), (x_vg - 0.03, 0.0, r_in * 0.85), 0.014, 0.012, segs=8)
+    sb_obj = make_obj("tvc3d_spraybars", "hw_engine_flameholder", sb_bm)
+    add_radial_array(sb_obj, count=6, axis="X", center=(x_vg - 0.03, 0.0, 0.0))
+
+    cone_prof = [
+        (x_start + 0.02, 0.0), (x_start + 0.02, r_in * 0.27),
+        (x_start + 0.26, r_in * 0.20), (x_start + 0.48, 0.0),
+    ]
+    make_screw_revolve("tvc3d_centerbody", "hw_engine_flameholder", cone_prof, steps=18)
+
+
+def build_ramjet_scramjet():
+    """25. Supersonic axisymmetric spike-cone inlet ramjet/scramjet + diffuser + flameholder + C-D nozzle."""
+    # Pointed biconic supersonic shock-cone inlet spike (SCREW)
+    spike_prof = [
+        (-2.10, 0.0),
+        (-1.68, 0.105),
+        (-1.26, 0.225),
+        (-0.88, 0.255),
+        (-0.42, 0.195),
+        (-0.08, 0.0),
+    ]
+    make_screw_revolve("rj_spike", "hw_engine_fan", spike_prof, steps=26)
+
+    # 4 swept supersonic spike support struts (ARRAY x 4)
+    st_bm = bmesh.new()
+    ht = 0.014
+    vl = [st_bm.verts.new(p) for p in ((-1.10, -ht, 0.19), (-0.68, -ht, 0.19), (-0.56, -ht, 0.40), (-0.94, -ht, 0.40))]
+    vr = [st_bm.verts.new(p) for p in ((-1.10, ht, 0.19), (-0.68, ht, 0.19), (-0.56, ht, 0.40), (-0.94, ht, 0.40))]
+    st_bm.faces.new(list(reversed(vl)))
+    st_bm.faces.new(vr)
+    for i in range(4):
+        inext = (i + 1) % 4
+        st_bm.faces.new((vl[i], vl[inext], vr[inext], vr[i]))
+    st_obj = make_obj("rj_spike_struts", "hw_engine_fan", st_bm)
+    add_radial_array(st_obj, count=4, axis="X", center=(0.0, 0.0, 0.0))
+
+    # Sharp-lipped hollow annular supersonic inlet cowl + diffuser + combustor barrel (SCREW)
+    cowl_prof = [
+        (-1.46, 0.345),  # Sharp supersonic inlet lip
+        (-1.38, 0.375),
+        (-0.96, 0.435),
+        (-0.96, 0.465),
+        (-0.92, 0.465),
+        (-0.92, 0.435),
+        (0.10, 0.455),
+        (0.10, 0.485),
+        (0.14, 0.485),
+        (0.14, 0.455),
+        (1.06, 0.455),
+        (1.06, 0.415),
+        (-0.96, 0.395),
+        (-1.46, 0.345),
+    ]
+    make_screw_revolve("rj_cowl_combustor", "hw_engine_core", cowl_prof, steps=30, closed_profile=True)
+
+    # Hollow convergent-divergent supersonic exhaust nozzle (SCREW, completely open!)
+    noz_prof = [
+        (1.04, 0.455),
+        (1.38, 0.370),
+        (1.98, 0.440),
+        (1.98, 0.410),
+        (1.38, 0.335),
+        (1.04, 0.415),
+    ]
+    make_screw_revolve("rj_cd_nozzle", "hw_engine_nozzle", noz_prof, steps=30, closed_profile=True)
+
+    # Recessed V-gutter flameholder + corrugated thermal liner inside hollow combustor
+    fh_bm = bmesh.new()
+    bm_add_corrugated_liner(fh_bm, 0.18, 1.02, 0.40, 0.40, flutes=20, amp=0.009, wall=0.012)
+    bm_add_vgutter_ring(fh_bm, 0.26, 0.28, width=0.052, depth=0.085, segs=22)
+    bm_add_vgutter_ring(fh_bm, 0.28, 0.15, width=0.042, depth=0.070, segs=18)
+    make_obj("rj_flameholder", "hw_engine_flameholder", fh_bm)
+
+    # External fuel metering unit + braided propellant manifold lines
+    pipe_bm = bmesh.new()
+    bm_add_box(pipe_bm, (-0.15, 0.0, -0.51), (0.54, 0.26, 0.12))
+    for side in (-1.0, 1.0):
+        bm_add_tube(
+            pipe_bm,
+            [(-0.20, side * 0.14, -0.49), (0.18, side * 0.46, -0.22), (0.28, side * 0.48, 0.0)],
+            radius=0.018,
+            segs=8,
+        )
+    ring_pts = [
+        (0.28, 0.485 * math.cos(2 * math.pi * i / 18), 0.485 * math.sin(2 * math.pi * i / 18))
+        for i in range(18)
+    ]
+    bm_add_tube(pipe_bm, ring_pts, radius=0.016, segs=6, closed=True)
+    make_obj("rj_fuel_manifold", "hw_engine_pipes", pipe_bm)
+
+
+def build_landing_gear_heavy_bogie():
+    """26. Heavy 4-wheel main landing gear bogie beam + oleo + scissor links + braces + 4 grooved tires."""
+    st_bm = bmesh.new()
+    # Heavy forged wing-box trunnion beam
+    bm_add_cyl(st_bm, (-0.34, 0.0, 1.02), (0.34, 0.0, 1.02), 0.085, 0.085, segs=14)
+    # Main outer shock strut cylinder + telescoping bright chrome oleo piston
+    bm_add_cyl(st_bm, (0.0, 0.0, 1.02), (0.0, 0.0, 0.14), 0.095, 0.088, segs=18)
+    bm_add_cyl(st_bm, (0.0, 0.0, 0.16), (0.0, 0.0, -0.34), 0.068, 0.064, segs=18)
+    # Articulated aft scissor torque links
+    bm_add_box(st_bm, (0.13, 0.0, 0.10), (0.24, 0.068, 0.044), rot_deg=(0.0, 32.0, 0.0))
+    bm_add_box(st_bm, (0.13, 0.0, -0.10), (0.24, 0.068, 0.044), rot_deg=(0.0, -32.0, 0.0))
+    # Twin diagonal folding side-stay + drag brace + hydraulic retraction actuator
+    bm_add_cyl(st_bm, (0.0, 0.04, 0.24), (0.0, 0.46, 0.60), 0.038, 0.036, segs=10)
+    bm_add_cyl(st_bm, (0.0, 0.46, 0.60), (0.0, 0.72, 0.98), 0.038, 0.036, segs=10)
+    bm_add_cyl(st_bm, (0.0, 0.0, 0.28), (-0.54, 0.0, 0.98), 0.036, 0.034, segs=10)
+    bm_add_cyl(st_bm, (0.0, 0.06, 0.66), (0.0, 0.48, 0.92), 0.042, 0.030, segs=10)
+    # Articulated horizontal bogie truck beam + pitch-trim damper + twin axles
+    bm_add_cyl(st_bm, (-0.44, 0.0, -0.38), (0.44, 0.0, -0.38), 0.062, 0.062, segs=14)
+    bm_add_box(st_bm, (0.0, 0.0, -0.36), (0.22, 0.16, 0.14))
+    bm_add_cyl(st_bm, (-0.28, 0.0, -0.34), (-0.08, 0.0, 0.02), 0.028, 0.024, segs=10)  # Bogie pitch-trim cylinder
+    for ax_x in (-0.42, 0.42):
+        bm_add_cyl(st_bm, (ax_x, -0.42, -0.38), (ax_x, 0.42, -0.38), 0.046, 0.046, segs=14)
+    add_bevel(make_obj("bogie_strut", "hw_gear_strut", st_bm), 0.008)
+
+    # 4 grooved rubber main tires (2 forward, 2 aft)
+    for ix, ax_x in enumerate((-0.42, 0.42)):
+        for iy, yoff in enumerate((-0.30, 0.30)):
+            t_obj = make_grooved_tire(f"bogie_tire_{ix}_{iy}", yoff, r_outer=0.32, r_rim=0.16, width=0.20)
+            t_obj.location = Vector((ax_x, 0.0, -0.38))
+
+    # 4 multi-spoke alloy hubs + ventilated carbon brake packs & calipers
+    hub_bm = bmesh.new()
+    for ax_x in (-0.42, 0.42):
+        for yoff in (-0.30, 0.30):
+            bm_add_cyl(hub_bm, (ax_x, yoff - 0.08, -0.38), (ax_x, yoff + 0.08, -0.38), 0.162, 0.162, segs=16)
+            # Inboard brake rotor & caliper pack
+            inboard_y = yoff - 0.11 if yoff > 0 else yoff + 0.11
+            bm_add_cyl(hub_bm, (ax_x, inboard_y - 0.025, -0.38), (ax_x, inboard_y + 0.025, -0.38), 0.145, 0.145, segs=14)
+            bm_add_box(hub_bm, (ax_x, inboard_y, -0.26), (0.12, 0.065, 0.11))
+            out_y = yoff + 0.082 if yoff > 0 else yoff - 0.082
+            for s in range(6):
+                ang = math.pi * s / 3.0
+                bm_add_box(
+                    hub_bm,
+                    (ax_x + 0.08 * math.cos(ang), out_y, -0.38 + 0.08 * math.sin(ang)),
+                    (0.10, 0.020, 0.022),
+                    rot_deg=(0.0, -math.degrees(ang), 0.0),
+                )
+    make_obj("bogie_hubs", "hw_gear_hub", hub_bm)
+
+
+def build_landing_gear_tailwheel():
+    """27. Retractable steerable tailwheel oleo strut + castoring fork + grooved tail tire + yoke."""
+    st_bm = bmesh.new()
+    # Upper trunnion bracket & steering collar
+    bm_add_box(st_bm, (-0.16, 0.0, 0.36), (0.18, 0.16, 0.10))
+    bm_add_cyl(st_bm, (-0.16, -0.10, 0.36), (-0.16, 0.10, 0.36), 0.036, 0.036, segs=12)
+    # Slanted oleo shock cylinder + chrome piston + retraction actuator
+    bm_add_cyl(st_bm, (-0.16, 0.0, 0.36), (-0.02, 0.0, 0.04), 0.044, 0.040, segs=14)
+    bm_add_cyl(st_bm, (-0.02, 0.0, 0.06), (0.06, 0.0, -0.10), 0.030, 0.028, segs=14)
+    bm_add_cyl(st_bm, (-0.08, 0.0, 0.22), (0.18, 0.0, 0.34), 0.022, 0.018, segs=10)
+    # Castoring yoke bridge + twin fork arms embracing the tire
+    bm_add_box(st_bm, (0.08, 0.0, -0.10), (0.09, 0.22, 0.042))
+    for side in (-1.0, 1.0):
+        bm_add_cyl(st_bm, (0.08, side * 0.095, -0.10), (0.15, side * 0.095, -0.26), 0.022, 0.020, segs=10)
+    # Wheel axle
+    bm_add_cyl(st_bm, (0.15, -0.11, -0.26), (0.15, 0.11, -0.26), 0.022, 0.022, segs=12)
+    add_bevel(make_obj("tw_strut", "hw_gear_strut", st_bm), 0.005)
+
+    # Grooved rubber tail tire
+    t_obj = make_grooved_tire("tw_tire", 0.0, r_outer=0.16, r_rim=0.08, width=0.095)
+    t_obj.location = Vector((0.15, 0.0, -0.26))
+
+    # Alloy hub & spokes
+    hub_bm = bmesh.new()
+    bm_add_cyl(hub_bm, (0.15, -0.042, -0.26), (0.15, 0.042, -0.26), 0.082, 0.082, segs=16)
+    for side in (-1.0, 1.0):
+        for s in range(5):
+            ang = 2.0 * math.pi * s / 5.0
+            bm_add_box(
+                hub_bm,
+                (0.15 + 0.042 * math.cos(ang), side * 0.044, -0.26 + 0.042 * math.sin(ang)),
+                (0.056, 0.012, 0.015),
+                rot_deg=(0.0, -math.degrees(ang), 0.0),
+            )
+    make_obj("tw_hub", "hw_gear_hub", hub_bm)
+
+
+def build_iwb_weapons_bay():
+    """28. Ribbed structural internal weapons bay box + trapeze launcher + 4x AIM-120D missiles."""
+    # Structural open-bottom ribbed weapons bay box
+    bay_bm = bmesh.new()
+    # Upper roof ceiling deck
+    bm_add_box(bay_bm, (0.0, 0.0, 0.34), (4.10, 1.56, 0.055))
+    # Forward & aft pressure bulkheads
+    bm_add_box(bay_bm, (-2.02, 0.0, 0.02), (0.075, 1.56, 0.66))
+    bm_add_box(bay_bm, (2.02, 0.0, 0.02), (0.075, 1.56, 0.66))
+    # Port & starboard structural side walls + central longitudinal keel beam
+    bm_add_box(bay_bm, (0.0, -0.76, 0.02), (4.06, 0.055, 0.64))
+    bm_add_box(bay_bm, (0.0, 0.76, 0.02), (4.06, 0.055, 0.64))
+    bm_add_box(bay_bm, (0.0, 0.0, 0.14), (4.00, 0.08, 0.38))
+    # 5 transverse structural roof/side frames
+    for rx in (-1.40, -0.70, 0.0, 0.70, 1.40):
+        bm_add_box(bay_bm, (rx, 0.0, 0.28), (0.045, 1.48, 0.08))
+    # 4 recessed sway-brace launcher rails under ceiling
+    for my in (-0.52, -0.20, 0.20, 0.52):
+        bm_add_box(bay_bm, (0.0, my, 0.21), (2.80, 0.07, 0.065))
+        # Pneumatic trapeze scissor ejector arms
+        for sx in (-0.65, 0.65):
+            bm_add_cyl(bay_bm, (sx, my, 0.24), (sx + 0.12, my, 0.08), 0.018, 0.016, segs=8)
+            bm_add_cyl(bay_bm, (sx + 0.24, my, 0.24), (sx + 0.12, my, 0.08), 0.018, 0.016, segs=8)
+    add_bevel(make_obj("iwb_structure", "hw_weapon_rail", bay_bm), 0.008)
+
+    # 4x recessed AIM-120D AMRAAM missiles suspended on the bay launchers
+    body_bm = bmesh.new()
+    fin_bm = bmesh.new()
+    noz_bm = bmesh.new()
+    for my in (-0.52, -0.20, 0.20, 0.52):
+        mz = -0.02
+        # Ogive nose + cylindrical missile fuselage
+        bm_add_cyl(body_bm, (-1.80, my, mz), (-1.44, my, mz), 0.010, 0.072, segs=12)
+        bm_add_cyl(body_bm, (-1.44, my, mz), (-1.18, my, mz), 0.072, 0.088, segs=14)
+        bm_add_cyl(body_bm, (-1.18, my, mz), (1.62, my, mz), 0.088, 0.088, segs=14)
+        bm_add_cyl(body_bm, (1.62, my, mz), (1.74, my, mz), 0.088, 0.068, segs=12)
+        # Rocket nozzle
+        bm_add_cyl(noz_bm, (1.72, my, mz), (1.82, my, mz), 0.066, 0.056, segs=12)
+        # 4 mid-body clipped-delta fins + 4 tail control fins at 45-deg cruciform angles
+        for deg in (45.0, 135.0, 225.0, 315.0):
+            ang = math.radians(deg)
+            dy, dz = math.cos(ang), math.sin(ang)
+            bm_add_box(fin_bm, (0.06, my + dy * 0.14, mz + dz * 0.14), (0.38, 0.13, 0.012), rot_deg=(deg, 0.0, 0.0))
+            bm_add_box(fin_bm, (1.52, my + dy * 0.14, mz + dz * 0.14), (0.30, 0.14, 0.012), rot_deg=(deg, 0.0, 0.0))
+    make_obj("iwb_missiles_body", "hw_weapon_body", body_bm)
+    make_obj("iwb_missiles_fins", "hw_weapon_fins", fin_bm)
+    make_obj("iwb_missiles_nozzles", "hw_weapon_nozzle", noz_bm)
+
+
+def build_caret_inlet_duct():
+    """29. Supersonic Caret/DSI boundary-layer diverter ramp lip + contoured hollow S-bend duct."""
+    # Hollow lofted S-bend serpentine duct morphing from swept Caret parallelogram -> circular engine face
+    duct_bm = bmesh.new()
+    segs = 24
+    stations = [
+        # (x, cy, cz, wy, wz, morph_to_circle, shear_y)
+        (-1.60, 0.22, -0.06, 0.42, 0.34, 0.00, 0.08),
+        (-1.10, 0.19, -0.05, 0.41, 0.34, 0.20, 0.05),
+        (-0.50, 0.10, -0.02, 0.40, 0.35, 0.50, 0.02),
+        (0.20, -0.02, 0.02, 0.39, 0.37, 0.80, 0.00),
+        (0.95, -0.08, 0.04, 0.39, 0.39, 1.00, 0.00),
+        (1.60, -0.08, 0.04, 0.40, 0.40, 1.00, 0.00),
+    ]
+    out_rings = []
+    in_rings = []
+    wall = 0.036
+    for x, cy, cz, wy, wz, morph, shear_y in stations:
+        o_ring, i_ring = [], []
+        for s in range(segs):
+            ang = 2.0 * math.pi * s / segs
+            c_a, s_a = math.cos(ang), math.sin(ang)
+            # Superellipse square for Caret aperture -> circle at aft compressor face
+            sy = math.copysign(abs(c_a) ** 0.25, c_a) * wy
+            sz = math.copysign(abs(s_a) ** 0.25, s_a) * wz
+            py = (1.0 - morph) * sy + morph * (c_a * wy) + shear_y * s_a
+            pz = (1.0 - morph) * sz + morph * (s_a * wz)
+            # Forward caret lip sweep (top edge extends further forward than bottom)
+            dx = -0.22 * s_a * (1.0 - morph) if x < -1.2 else 0.0
+            o_ring.append(duct_bm.verts.new((x + dx, cy + py, cz + pz)))
+            i_ring.append(duct_bm.verts.new((x + dx, cy + py * (1.0 - wall / wy), cz + pz * (1.0 - wall / wz))))
+        out_rings.append(o_ring)
+        in_rings.append(i_ring)
+
+    for st in range(len(stations) - 1):
+        for s in range(segs):
+            sn = (s + 1) % segs
+            duct_bm.faces.new((out_rings[st][s], out_rings[st + 1][s], out_rings[st + 1][sn], out_rings[st][sn]))
+            duct_bm.faces.new((in_rings[st][s], in_rings[st][sn], in_rings[st + 1][sn], in_rings[st + 1][s]))
+    # Open hollow front and aft annular rims
+    for s in range(segs):
+        sn = (s + 1) % segs
+        duct_bm.faces.new((out_rings[0][s], out_rings[0][sn], in_rings[0][sn], in_rings[0][s]))
+        duct_bm.faces.new((out_rings[-1][s], in_rings[-1][s], in_rings[-1][sn], out_rings[-1][sn]))
+
+    # External structural stiffening frame rings + aft compressor-face bolt flange
+    for x_r, cy_r, cz_r, ry_r in [(-0.50, 0.10, -0.02, 0.43), (0.55, -0.05, 0.03, 0.43), (1.56, -0.08, 0.04, 0.445)]:
+        ring_pts = [
+            (x_r, cy_r + ry_r * math.cos(2 * math.pi * i / 20), cz_r + ry_r * math.sin(2 * math.pi * i / 20))
+            for i in range(20)
+        ]
+        bm_add_tube(duct_bm, ring_pts, radius=0.024, segs=6, closed=True)
+    make_obj("caret_s_duct", "hw_inlet_duct", duct_bm)
+
+    # Sharp supersonic Caret / DSI boundary-layer diverter ramp lip & compression bump
+    lip_bm = bmesh.new()
+    bm_add_box(lip_bm, (-1.68, -0.22, -0.06), (0.56, 0.045, 0.72), rot_deg=(0.0, 0.0, -8.0))
+    # Contoured DSI compression bump along inboard wall
+    bm_add_cyl(lip_bm, (-1.88, -0.18, -0.06), (-1.28, -0.14, -0.06), 0.04, 0.16, segs=12)
+    add_bevel(make_obj("caret_diverter_lip", "hw_intake_lip", lip_bm), 0.008)
+
+
+def build_pitot_intake_duct():
+    """30. Fighter chin pitot/oval supersonic intake scoop + splitter plate + curved internal duct."""
+    # Hollow oval-to-circular curved internal intake duct (completely open front & aft!)
+    duct_bm = bmesh.new()
+    segs = 24
+    stations = [
+        (-1.45, 0.0, -0.22, 0.46, 0.26, 0.15),
+        (-0.90, 0.0, -0.20, 0.44, 0.28, 0.35),
+        (-0.20, 0.0, -0.12, 0.41, 0.32, 0.65),
+        (0.60, 0.0, -0.02, 0.38, 0.36, 0.90),
+        (1.45, 0.0, 0.04, 0.38, 0.38, 1.00),
+    ]
+    out_rings, in_rings = [], []
+    wall = 0.032
+    for x, cy, cz, wy, wz, morph in stations:
+        o_ring, i_ring = [], []
+        for s in range(segs):
+            ang = 2.0 * math.pi * s / segs
+            c_a, s_a = math.cos(ang), math.sin(ang)
+            # Flattened oval smile-scoop at chin -> circle at compressor face
+            py = c_a * wy
+            pz = s_a * wz * (0.78 if (s_a > 0 and morph < 0.5) else 1.0)
+            o_ring.append(duct_bm.verts.new((x, cy + py, cz + pz)))
+            i_ring.append(duct_bm.verts.new((x, cy + py * (1.0 - wall / wy), cz + pz * (1.0 - wall / wz))))
+        out_rings.append(o_ring)
+        in_rings.append(i_ring)
+
+    for st in range(len(stations) - 1):
+        for s in range(segs):
+            sn = (s + 1) % segs
+            duct_bm.faces.new((out_rings[st][s], out_rings[st + 1][s], out_rings[st + 1][sn], out_rings[st][sn]))
+            duct_bm.faces.new((in_rings[st][s], in_rings[st][sn], in_rings[st + 1][sn], in_rings[st + 1][s]))
+    for s in range(segs):
+        sn = (s + 1) % segs
+        duct_bm.faces.new((out_rings[0][s], out_rings[0][sn], in_rings[0][sn], in_rings[0][s]))
+        duct_bm.faces.new((out_rings[-1][s], in_rings[-1][s], in_rings[-1][sn], out_rings[-1][sn]))
+
+    # Aft circular compressor-face flange
+    ring_pts = [
+        (1.42, 0.415 * math.cos(2 * math.pi * i / 20), 0.04 + 0.415 * math.sin(2 * math.pi * i / 20))
+        for i in range(20)
+    ]
+    bm_add_tube(duct_bm, ring_pts, radius=0.025, segs=6, closed=True)
+    make_obj("pitot_duct", "hw_inlet_duct", duct_bm)
+
+    # Upper boundary-layer diverter splitter plate + standoffs + forward lip reinforcement
+    lip_bm = bmesh.new()
+    bm_add_box(lip_bm, (-1.42, 0.0, 0.08), (0.58, 0.88, 0.032), rot_deg=(0.0, -5.0, 0.0))
+    for sy in (-0.28, 0.0, 0.28):
+        bm_add_cyl(lip_bm, (-1.34, sy, 0.00), (-1.34, sy, 0.14), 0.022, 0.022, segs=8)
+    add_bevel(make_obj("pitot_splitter", "hw_intake_lip", lip_bm), 0.006)
+
+
+def build_fuel_manifold_pipes():
+    """31. Braided titanium multi-branch high-pressure fuel manifold + AN fittings + dual boost pumps."""
+    # Multi-branch swept titanium fuel lines
+    pipe_bm = bmesh.new()
+    # Main longitudinal collector header
+    bm_add_tube(pipe_bm, [(-1.10, 0.0, 0.0), (0.0, 0.0, 0.0), (1.10, 0.0, 0.0)], radius=0.044, segs=12)
+    # 3 port & starboard cross-feed feeder branches with crisp 90-deg swept elbows
+    for bx in (-0.72, 0.0, 0.72):
+        for side in (-1.0, 1.0):
+            branch_pts = [
+                (bx, 0.0, 0.0),
+                (bx, side * 0.22, 0.0),
+                (bx + 0.10, side * 0.36, 0.08),
+                (bx + 0.16, side * 0.42, 0.18),
+            ]
+            bm_add_tube(pipe_bm, branch_pts, radius=0.026, segs=10)
+    # Secondary parallel return/vent manifold line
+    bm_add_tube(
+        pipe_bm,
+        [(-1.02, 0.0, 0.14), (-0.42, 0.10, 0.14), (0.42, 0.10, 0.14), (1.02, 0.0, 0.14)],
+        radius=0.022,
+        segs=8,
+    )
+    make_obj("fm_pipes", "hw_fuel_pipe", pipe_bm)
+
+    # Anodized hexagonal AN fittings, inline solenoid shutoff valves, and dual electric boost pumps
+    pmp_bm = bmesh.new()
+    # Dual electric boost pump canisters mounted along main header
+    for px in (-0.36, 0.36):
+        bm_add_cyl(pmp_bm, (px, -0.14, -0.14), (px, -0.14, 0.06), 0.095, 0.090, segs=16)
+        bm_add_cyl(pmp_bm, (px, -0.14, 0.06), (px, -0.14, 0.11), 0.065, 0.058, segs=12)
+    # Hexagonal AN-12 union nuts along header & branches
+    for ax in (-1.06, -0.72, -0.36, 0.0, 0.36, 0.72, 1.06):
+        bm_add_cyl(pmp_bm, (ax - 0.032, 0.0, 0.0), (ax + 0.032, 0.0, 0.0), 0.064, 0.064, segs=6)
+    # Solenoid shutoff valve bodies on outer branches
+    for bx in (-0.72, 0.72):
+        for side in (-1.0, 1.0):
+            bm_add_box(pmp_bm, (bx, side * 0.22, 0.0), (0.09, 0.09, 0.09))
+            bm_add_cyl(pmp_bm, (bx, side * 0.22, 0.04), (bx, side * 0.22, 0.13), 0.034, 0.030, segs=10)
+    add_bevel(make_obj("fm_pumps_fittings", "hw_fuel_pump", pmp_bm), 0.005)
+
+    # Structural Adel clamp mounting brackets
+    cl_bm = bmesh.new()
+    for cx in (-0.88, 0.0, 0.88):
+        bm_add_box(cl_bm, (cx, 0.0, -0.08), (0.05, 0.28, 0.04))
+    make_obj("fm_clamps", "hw_engine_gearbox", cl_bm)
+
+
+def build_drop_tank_370gal():
+    """32. Streamlined supersonic Sears-Haack 370-gal external drop tank + pylon + tail fins."""
+    # Smooth Sears-Haack area-ruled streamlined tank body (SCREW)
+    prof = [
+        (-2.25, 0.0),
+        (-2.02, 0.095),
+        (-1.68, 0.195),
+        (-1.24, 0.268),
+        (-0.72, 0.305),
+        (-0.20, 0.312),
+        (0.45, 0.310),
+        (0.98, 0.278),
+        (1.48, 0.205),
+        (1.92, 0.102),
+        (2.25, 0.0),
+    ]
+    make_screw_revolve("dt_body", "hw_fuel_cell", prof, steps=30)
+
+    # Dorsal aerodynamic sway-braced pylon adapter + twin suspension lugs
+    py_bm = bmesh.new()
+    bm_add_box(py_bm, (0.0, 0.0, 0.40), (1.36, 0.12, 0.24))
+    bm_add_cyl(py_bm, (-0.68, 0.0, 0.40), (-0.92, 0.0, 0.36), 0.06, 0.015, segs=10)
+    bm_add_cyl(py_bm, (0.68, 0.0, 0.40), (0.88, 0.0, 0.38), 0.06, 0.018, segs=10)
+    # Sway braces hugging upper tank shoulder
+    for sx in (-0.38, 0.38):
+        for side in (-1.0, 1.0):
+            bm_add_cyl(py_bm, (sx, side * 0.05, 0.36), (sx, side * 0.18, 0.25), 0.018, 0.016, segs=8)
+    add_bevel(make_obj("dt_pylon", "hw_weapon_rail", py_bm), 0.008)
+
+    # Cruciform / canted stabilizing tail fins (ARRAY x 4 at 45 deg)
+    fin_bm = bmesh.new()
+    ht = 0.008
+    vl = [fin_bm.verts.new(p) for p in ((1.38, -ht, 0.18), (2.06, -ht, 0.06), (2.14, -ht, 0.42), (1.76, -ht, 0.42))]
+    vr = [fin_bm.verts.new(p) for p in ((1.38, ht, 0.18), (2.06, ht, 0.06), (2.14, ht, 0.42), (1.76, ht, 0.42))]
+    fin_bm.faces.new(list(reversed(vl)))
+    fin_bm.faces.new(vr)
+    for i in range(4):
+        inext = (i + 1) % 4
+        fin_bm.faces.new((vl[i], vl[inext], vr[inext], vr[i]))
+    fin_obj = make_obj("dt_tail_fins", "hw_weapon_fins", fin_bm)
+    fin_obj.rotation_euler = Euler((math.radians(45.0), 0.0, 0.0), "XYZ")
+    add_radial_array(fin_obj, count=4, axis="X", center=(0.0, 0.0, 0.0))
+
+
+def build_gbu39_sdb():
+    """33. Boeing GBU-39/B Small Diameter Bomb + folded diamond glide wings + cruciform tail."""
+    # Slender penetrating warhead body (SCREW)
+    prof = [
+        (-0.90, 0.0),
+        (-0.78, 0.052),
+        (-0.62, 0.088),
+        (-0.46, 0.096),
+        (0.62, 0.096),
+        (0.82, 0.070),
+        (0.90, 0.042),
+        (0.90, 0.0),
+    ]
+    make_screw_revolve("sdb_body", "hw_weapon_body", prof, steps=22)
+
+    # Dorsal Diamond Back glide-wing fairing + folded swept diamond wings
+    wing_bm = bmesh.new()
+    bm_add_box(wing_bm, (-0.02, 0.0, 0.105), (0.98, 0.11, 0.042))
+    for side in (-1.0, 1.0):
+        # Swept diamond glide wings (semi-deployed/stowed unmistakable profile)
+        ht = 0.008
+        vl = [wing_bm.verts.new(p) for p in ((-0.32, side * 0.05, 0.115 - ht), (-0.06, side * 0.05, 0.115 - ht), (0.34, side * 0.56, 0.115 - ht), (0.18, side * 0.56, 0.115 - ht))]
+        vr = [wing_bm.verts.new(p) for p in ((-0.32, side * 0.05, 0.115 + ht), (-0.06, side * 0.05, 0.115 + ht), (0.34, side * 0.56, 0.115 + ht), (0.18, side * 0.56, 0.115 + ht))]
+        if side > 0:
+            wing_bm.faces.new(list(reversed(vl)))
+            wing_bm.faces.new(vr)
+            for i in range(4):
+                inext = (i + 1) % 4
+                wing_bm.faces.new((vl[i], vl[inext], vr[inext], vr[i]))
+        else:
+            wing_bm.faces.new(vl)
+            wing_bm.faces.new(list(reversed(vr)))
+            for i in range(4):
+                inext = (i + 1) % 4
+                wing_bm.faces.new((vr[i], vr[inext], vl[inext], vl[i]))
+    make_obj("sdb_diamond_wings", "hw_weapon_fins", wing_bm)
+
+    # 4 cruciform cropped tail guidance fins (ARRAY x 4)
+    tf_bm = bmesh.new()
+    ht = 0.005
+    vl = [tf_bm.verts.new(p) for p in ((0.64, -ht, 0.078), (0.88, -ht, 0.052), (0.90, -ht, 0.22), (0.76, -ht, 0.22))]
+    vr = [tf_bm.verts.new(p) for p in ((0.64, ht, 0.078), (0.88, ht, 0.052), (0.90, ht, 0.22), (0.76, ht, 0.22))]
+    tf_bm.faces.new(list(reversed(vl)))
+    tf_bm.faces.new(vr)
+    for i in range(4):
+        inext = (i + 1) % 4
+        tf_bm.faces.new((vl[i], vl[inext], vr[inext], vr[i]))
+    tf_obj = make_obj("sdb_tail_fins", "hw_weapon_fins", tf_bm)
+    tf_obj.rotation_euler = Euler((math.radians(45.0), 0.0, 0.0), "XYZ")
+    add_radial_array(tf_obj, count=4, axis="X", center=(0.0, 0.0, 0.0))
+
+    # Suspension lugs
+    lug_bm = bmesh.new()
+    for lx in (-0.22, 0.14):
+        bm_add_box(lug_bm, (lx, 0.0, 0.135), (0.045, 0.024, 0.032))
+    make_obj("sdb_lugs", "hw_weapon_rail", lug_bm)
+
+
+def build_jdam_gbu31():
+    """34. Mk-84 2,000 lb GBU-31 JDAM with fuselage strakes + GPS/INS guided tail kit."""
+    # Classic Mk-84 low-drag warhead body + GPS/INS tail kit cone (SCREW)
+    prof = [
+        (-1.92, 0.0),
+        (-1.86, 0.048),  # Nose fuze cap
+        (-1.68, 0.125),
+        (-1.38, 0.198),
+        (-0.98, 0.228),
+        (0.28, 0.228),
+        (0.68, 0.175),
+        (0.84, 0.165),   # JDAM tail kit collar
+        (1.62, 0.145),
+        (1.90, 0.102),
+        (1.90, 0.0),
+    ]
+    make_screw_revolve("jdam_body", "hw_weapon_body", prof, steps=26)
+
+    # 4 longitudinal JDAM fuselage strakes + 4 cruciform guided tail fins (ARRAY x 4)
+    fin_bm = bmesh.new()
+    for (x0, x1, xt0, xt1, r0, r1, thick) in [
+        (-0.46, 0.52, -0.20, 0.50, 0.220, 0.315, 0.014),  # Fuselage aerodynamic strakes
+        (1.36, 1.88, 1.62, 1.90, 0.128, 0.425, 0.016),    # Tail guidance fins
+    ]:
+        ht = thick * 0.5
+        vl = [fin_bm.verts.new(p) for p in ((x0, -ht, r0), (x1, -ht, r0), (xt1, -ht, r1), (xt0, -ht, r1))]
+        vr = [fin_bm.verts.new(p) for p in ((x0, ht, r0), (x1, ht, r0), (xt1, ht, r1), (xt0, ht, r1))]
+        fin_bm.faces.new(list(reversed(vl)))
+        fin_bm.faces.new(vr)
+        for i in range(4):
+            inext = (i + 1) % 4
+            fin_bm.faces.new((vl[i], vl[inext], vr[inext], vr[i]))
+    fin_obj = make_obj("jdam_strakes_fins", "hw_weapon_fins", fin_bm)
+    fin_obj.rotation_euler = Euler((math.radians(45.0), 0.0, 0.0), "XYZ")
+    add_radial_array(fin_obj, count=4, axis="X", center=(0.0, 0.0, 0.0))
+
+    # Dorsal cable raceway & twin 30-inch suspension lugs
+    lug_bm = bmesh.new()
+    bm_add_box(lug_bm, (0.05, 0.0, 0.236), (1.76, 0.048, 0.028))
+    for lx in (-0.38, 0.38):
+        bm_add_box(lug_bm, (lx, 0.0, 0.268), (0.065, 0.036, 0.055))
+    add_bevel(make_obj("jdam_lugs", "hw_weapon_rail", lug_bm), 0.005)
+
+
+def build_jassm_cruise():
+    """35. AGM-158 JASSM chined faceted stealth cruise missile with folded swept wings & V-tail."""
+    # Authentic chined faceted low-observable trapezoidal fuselage loft
+    body_bm = bmesh.new()
+    stations = [
+        (-2.12, 0.03, 0.025),
+        (-1.76, 0.18, 0.145),
+        (-1.28, 0.27, 0.215),
+        (-0.55, 0.285, 0.225),
+        (1.05, 0.280, 0.220),
+        (1.72, 0.205, 0.165),
+        (2.10, 0.105, 0.085),
+    ]
+    rings = []
+    for x, ry, rz in stations:
+        # 8-point faceted chined cross-section (flat stealth belly, sharp chines, sloped crown)
+        pts = [
+            (x, ry, -rz * 0.18),
+            (x, ry * 0.72, rz * 0.76),
+            (x, ry * 0.26, rz),
+            (x, -ry * 0.26, rz),
+            (x, -ry * 0.72, rz * 0.76),
+            (x, -ry, -rz * 0.18),
+            (x, -ry * 0.80, -rz),
+            (x, ry * 0.80, -rz),
+        ]
+        rings.append([body_bm.verts.new(p) for p in pts])
+    for k in range(len(rings) - 1):
+        for s in range(8):
+            sn = (s + 1) % 8
+            body_bm.faces.new((rings[k][s], rings[k][sn], rings[k + 1][sn], rings[k + 1][s]))
+    body_bm.faces.new(list(reversed(rings[0])))
+    body_bm.faces.new(rings[-1])
+    add_bevel(make_obj("jassm_body", "hw_weapon_body", body_bm), 0.006)
+
+    # Swept stealth main wings + canted dorsal vertical tail + horizontal stabilizers
+    fin_bm = bmesh.new()
+    for side in (-1.0, 1.0):
+        # Swept main cruise wings (semi-deployed stealth planform)
+        ht = 0.012
+        vl = [fin_bm.verts.new(p) for p in ((-0.45, side * 0.22, -0.10 - ht), (0.35, side * 0.22, -0.10 - ht), (0.82, side * 1.18, -0.10 - ht), (0.38, side * 1.18, -0.10 - ht))]
+        vr = [fin_bm.verts.new(p) for p in ((-0.45, side * 0.22, -0.10 + ht), (0.35, side * 0.22, -0.10 + ht), (0.82, side * 1.18, -0.10 + ht), (0.38, side * 1.18, -0.10 + ht))]
+        if side > 0:
+            fin_bm.faces.new(list(reversed(vl)))
+            fin_bm.faces.new(vr)
+            for i in range(4):
+                inext = (i + 1) % 4
+                fin_bm.faces.new((vl[i], vl[inext], vr[inext], vr[i]))
+        else:
+            fin_bm.faces.new(vl)
+            fin_bm.faces.new(list(reversed(vr)))
+            for i in range(4):
+                inext = (i + 1) % 4
+                fin_bm.faces.new((vr[i], vr[inext], vl[inext], vl[i]))
+
+        # Canted V-tail / horizontal stabilizers
+        bm_add_box(fin_bm, (1.76, side * 0.36, 0.06), (0.52, 0.44, 0.020), rot_deg=(side * 24.0, 0.0, side * -18.0))
+
+    # Swept dorsal vertical tail fin
+    ht = 0.012
+    vl = [fin_bm.verts.new(p) for p in ((1.38, -ht, 0.15), (2.02, -ht, 0.08), (2.12, -ht, 0.56), (1.78, -ht, 0.56))]
+    vr = [fin_bm.verts.new(p) for p in ((1.38, ht, 0.15), (2.02, ht, 0.08), (2.12, ht, 0.56), (1.78, ht, 0.56))]
+    fin_bm.faces.new(list(reversed(vl)))
+    fin_bm.faces.new(vr)
+    for i in range(4):
+        inext = (i + 1) % 4
+        fin_bm.faces.new((vl[i], vl[inext], vr[inext], vr[i]))
+    make_obj("jassm_wings_tail", "hw_weapon_fins", fin_bm)
+
+    # Flush ventral turbojet intake scoop + recessed exhaust shroud
+    noz_bm = bmesh.new()
+    bm_add_box(noz_bm, (0.72, 0.0, -0.24), (0.64, 0.20, 0.085))
+    bm_add_box(noz_bm, (2.12, 0.0, 0.0), (0.14, 0.16, 0.11))
+    make_obj("jassm_nozzle_intake", "hw_weapon_nozzle", noz_bm)
+
+
+# ---------------------------------------------------------------------------
 # Export & Contact-Sheet Renderer
 # ---------------------------------------------------------------------------
 
@@ -1631,6 +2738,114 @@ def render_contact_sheet(hero_assets):
     bpy.ops.render.render(write_still=True)
 
 
+def render_full_catalog_sheet(catalog_entries):
+    """Render a 6x4 high-resolution Cycles studio contact sheet -> /tmp/blender_full_catalog.png."""
+    clear_scene()
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 24
+    scene.cycles.use_denoising = True
+    scene.render.resolution_x = 2400
+    scene.render.resolution_y = 1600
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.filepath = str(FULL_CATALOG_PNG)
+
+    # Dark studio world background
+    world = bpy.data.worlds.new("CatalogStudioWorld")
+    scene.world = world
+    bg = world.node_tree.nodes.get("Background") if world.node_tree else None
+    if bg:
+        bg.inputs["Color"].default_value = (0.045, 0.052, 0.065, 1.0)
+        bg.inputs["Strength"].default_value = 0.85
+
+    def add_area_light(name, loc, target, energy, size, color=(1.0, 1.0, 1.0)):
+        ld = bpy.data.lights.new(name=name, type="AREA")
+        ld.energy = energy
+        ld.size = size
+        ld.color = color
+        lo = bpy.data.objects.new(name, ld)
+        lo.location = Vector(loc)
+        direction = Vector(target) - Vector(loc)
+        lo.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+        scene.collection.objects.link(lo)
+
+    add_area_light("CatKey", (-9.0, -12.0, 12.0), (0.0, 0.0, 0.0), 4200.0, 10.0, (1.0, 0.97, 0.93))
+    add_area_light("CatFill", (10.0, -10.0, 7.0), (0.0, 0.0, 0.0), 2200.0, 10.0, (0.82, 0.90, 1.0))
+    add_area_light("CatRim", (8.0, 10.0, 9.0), (0.0, 0.0, 0.0), 2800.0, 8.0, (0.95, 0.98, 1.0))
+
+    cols = 6
+    rows = 4
+    dx = 2.25
+    dz = 2.10
+    x0 = -0.5 * (cols - 1) * dx
+    z0 = 0.5 * (rows - 1) * dz
+
+    for idx, (asset_name, gz_path, rot_deg) in enumerate(catalog_entries):
+        col = idx % cols
+        row = idx // cols
+        gx = x0 + col * dx
+        gz = z0 - row * dz
+
+        with gzip.open(gz_path, "rt", encoding="ascii") as f:
+            verts = []
+            role_faces = {}
+            cur_role = "hw_generic"
+            for line in f:
+                if line.startswith("v "):
+                    parts = line.split()
+                    verts.append((float(parts[1]), float(parts[2]), float(parts[3])))
+                elif line.startswith("o "):
+                    cur_role = line.strip().split(" ", 1)[1]
+                    role_faces.setdefault(cur_role, [])
+                elif line.startswith("f "):
+                    parts = line.split()
+                    role_faces.setdefault(cur_role, []).append(
+                        (int(parts[1]) - 1, int(parts[2]) - 1, int(parts[3]) - 1)
+                    )
+
+        xs = [v[0] for v in verts]
+        ys = [v[1] for v in verts]
+        zs = [v[2] for v in verts]
+        span = max(max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs), 1e-4)
+        scale = 1.62 / span
+        rot_m = Euler([math.radians(a) for a in rot_deg], "XYZ").to_matrix().to_4x4()
+        xform = Matrix.Translation((gx, 0.0, gz)) @ rot_m @ Matrix.Scale(scale, 4)
+
+        for role, faces in role_faces.items():
+            if not faces:
+                continue
+            used = {}
+            local_v = []
+            local_f = []
+            for a, b, c in faces:
+                tri = []
+                for vi in (a, b, c):
+                    if vi not in used:
+                        used[vi] = len(local_v)
+                        local_v.append(xform @ Vector(verts[vi]))
+                    tri.append(used[vi])
+                local_f.append(tuple(tri))
+            mesh = bpy.data.meshes.new(f"cat_{asset_name}_{role}")
+            mesh.from_pydata([tuple(v) for v in local_v], [], local_f)
+            mesh.update()
+            obj = bpy.data.objects.new(f"cat_{asset_name}_{role}", mesh)
+            obj.data.materials.append(get_material(role))
+            scene.collection.objects.link(obj)
+
+    cam_data = bpy.data.cameras.new("CatalogCam")
+    cam_data.type = "ORTHO"
+    cam_data.ortho_scale = cols * dx + 0.85
+    cam_obj = bpy.data.objects.new("CatalogCam", cam_data)
+    cam_obj.location = Vector((0.0, -18.0, 0.0))
+    cam_obj.rotation_euler = (Vector((0.0, 0.0, 0.0)) - cam_obj.location).to_track_quat("-Z", "Y").to_euler()
+    scene.collection.objects.link(cam_obj)
+    scene.camera = cam_obj
+
+    bpy.ops.render.render(write_still=True)
+
+
 ASSETS = [
     ("turbofan_afterburner", build_turbofan_afterburner),
     ("turbofan_stealth_2d", build_turbofan_stealth_2d),
@@ -1652,6 +2867,22 @@ ASSETS = [
     ("refueling_probe", build_refueling_probe),
     ("tailhook_assembly", build_tailhook_assembly),
     ("dorsal_speedbrake", build_dorsal_speedbrake),
+    # 15 new Blender 5.1.1 aerospace assets (20 -> 35 total)
+    ("turboprop_engine", build_turboprop_engine),
+    ("piston_prop_engine", build_piston_prop_engine),
+    ("vtol_pegasus_turbofan", build_vtol_pegasus_turbofan),
+    ("turbofan_tvc_3d", build_turbofan_tvc_3d),
+    ("ramjet_scramjet", build_ramjet_scramjet),
+    ("landing_gear_heavy_bogie", build_landing_gear_heavy_bogie),
+    ("landing_gear_tailwheel", build_landing_gear_tailwheel),
+    ("iwb_weapons_bay", build_iwb_weapons_bay),
+    ("caret_inlet_duct", build_caret_inlet_duct),
+    ("pitot_intake_duct", build_pitot_intake_duct),
+    ("fuel_manifold_pipes", build_fuel_manifold_pipes),
+    ("drop_tank_370gal", build_drop_tank_370gal),
+    ("gbu39_sdb", build_gbu39_sdb),
+    ("jdam_gbu31", build_jdam_gbu31),
+    ("jassm_cruise", build_jassm_cruise),
 ]
 
 
@@ -1668,21 +2899,44 @@ def main():
         tris, verts, gz_bytes, bbox, roles = export_scene_to_obj_gz(out_path)
         total_gz += gz_bytes
         print(
-            f"  [OK] {name:24s} | {tris:5d} tris | {verts:5d} verts | "
+            f"  [OK] {name:26s} | {tris:5d} tris | {verts:5d} verts | "
             f"{gz_bytes/1024:6.1f} KB | bbox=({bbox[0]:.2f},{bbox[1]:.2f},{bbox[2]:.2f}) | roles={roles}"
         )
 
-    hero_names = [
-        "turbofan_afterburner",
-        "exhaust_nozzle_cd",
-        "aces_ii_cockpit",
-        "landing_gear_main",
-        "m61a2_vulcan",
-        "aesa_radar",
+    # 6x4 full studio catalog contact sheet showing all engines, all landing gear, and key hardware
+    catalog_specs = [
+        # Row 1: Jet engines & nozzles
+        ("turbofan_afterburner", (14.0, -10.0, -135.0)),
+        ("turbofan_stealth_2d", (14.0, -10.0, -135.0)),
+        ("turbofan_tvc_3d", (14.0, -10.0, -135.0)),
+        ("turbofan_high_bpr", (12.0, 8.0, -35.0)),
+        ("vtol_pegasus_turbofan", (14.0, 10.0, -40.0)),
+        ("exhaust_nozzle_cd", (12.0, -12.0, -122.0)),
+        # Row 2: Prop, ramjet, intakes & plumbing
+        ("turboprop_engine", (12.0, 10.0, -35.0)),
+        ("piston_prop_engine", (14.0, 10.0, -35.0)),
+        ("ramjet_scramjet", (12.0, 8.0, -38.0)),
+        ("caret_inlet_duct", (14.0, 8.0, -35.0)),
+        ("pitot_intake_duct", (14.0, 8.0, -35.0)),
+        ("fuel_manifold_pipes", (22.0, 10.0, -32.0)),
+        # Row 3: All 4 landing gear models + cockpit + rotary cannon
+        ("landing_gear_nose", (10.0, 8.0, -38.0)),
+        ("landing_gear_main", (10.0, 8.0, -38.0)),
+        ("landing_gear_heavy_bogie", (12.0, 8.0, -38.0)),
+        ("landing_gear_tailwheel", (10.0, 8.0, -38.0)),
+        ("aces_ii_cockpit", (12.0, 8.0, -42.0)),
+        ("m61a2_vulcan", (14.0, 8.0, -28.0)),
+        # Row 4: Radar, weapons bay & ordnance
+        ("aesa_radar", (10.0, 8.0, -32.0)),
+        ("iwb_weapons_bay", (-125.0, 12.0, -28.0)),
+        ("drop_tank_370gal", (14.0, 8.0, -32.0)),
+        ("gbu39_sdb", (18.0, 8.0, -32.0)),
+        ("jdam_gbu31", (14.0, 8.0, -32.0)),
+        ("jassm_cruise", (18.0, 8.0, -35.0)),
     ]
-    hero_assets = [(n, ASSETS_DIR / f"{n}.obj.gz") for n in hero_names]
-    print(f"Rendering Cycles studio contact sheet -> {PREVIEW_PNG} ...")
-    render_contact_sheet(hero_assets)
+    catalog_entries = [(n, ASSETS_DIR / f"{n}.obj.gz", rot) for n, rot in catalog_specs]
+    print(f"Rendering 6x4 Cycles studio full catalog -> {FULL_CATALOG_PNG} ...")
+    render_full_catalog_sheet(catalog_entries)
     dt = time.time() - t0
     print(f"Done in {dt:.1f}s! Total compressed asset size: {total_gz/1024:.1f} KB")
 
