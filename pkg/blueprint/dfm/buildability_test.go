@@ -1008,3 +1008,55 @@ func TestEvaluateBuildabilityOpenIntakeApertureGate(t *testing.T) {
 		}
 	})
 }
+
+func TestShellThicknessAndRotatedHardwareDFM(t *testing.T) {
+	m, err := refdata.Ref3F16()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Realistic 6.0 mm fuselage wall & 4.5 mm wing skin pass cleanly.
+	mOK, _ := m.Clone()
+	mOK.Geometry.Fuselages[0].SetWallThicknessMM(6.0)
+	mOK.Geometry.Wings[0].SetSkinThicknessMM(4.5)
+	repOK := dfm.EvaluateBuildability(mOK, nil)
+	if hasRule(repOK.Findings, "BUILD-STRUCT-001") || hasRule(repOK.Findings, "BUILD-STRUCT-002") {
+		t.Fatalf("expected 0 thickness findings for realistic 6mm/4.5mm gauge, got %+v", repOK.Findings)
+	}
+
+	// 2. Paper-thin 0.4 mm fuselage wall triggers BUILD-STRUCT-001 blocker.
+	mThin, _ := m.Clone()
+	mThin.Geometry.Fuselages[0].SetWallThicknessMM(0.4)
+	repThin := dfm.EvaluateBuildability(mThin, nil)
+	if repThin.Buildable || !hasRule(repThin.Findings, "BUILD-STRUCT-001") {
+		t.Fatalf("expected BUILD-STRUCT-001 blocker for 0.4 mm fuselage wall, got %+v", repThin)
+	}
+
+	// 3. Paper-thin 0.5 mm wing skin triggers BUILD-STRUCT-001 blocker.
+	mThinWing, _ := m.Clone()
+	mThinWing.Geometry.Wings[0].SetSkinThicknessMM(0.5)
+	repThinWing := dfm.EvaluateBuildability(mThinWing, nil)
+	if repThinWing.Buildable || !hasRule(repThinWing.Findings, "BUILD-STRUCT-001") {
+		t.Fatalf("expected BUILD-STRUCT-001 blocker for 0.5 mm wing skin, got %+v", repThinWing)
+	}
+
+	// 4. Excessive 150 mm wall triggers BUILD-STRUCT-002 warning.
+	mHeavy, _ := m.Clone()
+	mHeavy.Geometry.Fuselages[0].SetWallThicknessMM(150.0)
+	repHeavy := dfm.EvaluateBuildability(mHeavy, nil)
+	if !hasRule(repHeavy.Findings, "BUILD-STRUCT-002") {
+		t.Fatalf("expected BUILD-STRUCT-002 warning for 150 mm fuselage wall, got %+v", repHeavy.Findings)
+	}
+
+	// 5. Rotated internal OEM gun (90 deg yaw) protrudes outside F-16 fuselage and triggers BUILD-HW-001.
+	hw := &hardware.HardwareLayout{FuelFraction: 1.0}
+	it, err := hw.AddFromCatalog("gun_m61a2_vulcan", "gun_rot", math3d.Vec3{X: 7.0, Y: 0, Z: 0}, false)
+	if err != nil {
+		t.Fatalf("AddFromCatalog(gun_m61a2_vulcan): %v", err)
+	}
+	it.RotationDeg = math3d.Vec3{Z: 90.0}
+	repRot := dfm.EvaluateBuildability(m, hw)
+	if !hasRule(repRot.Findings, "BUILD-HW-001") {
+		t.Fatalf("expected BUILD-HW-001 protrusion when 1.88m gun is yawed 90 deg inside narrow fuselage, got %+v", repRot.Findings)
+	}
+}

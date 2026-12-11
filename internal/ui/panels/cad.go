@@ -564,9 +564,14 @@ type PropertyInspectorPanel struct {
 	slTwist   widget.Float
 	slOrigX   widget.Float
 	slOrigZ   widget.Float
-	slFusLen  widget.Float
-	slFusRad  widget.Float
-	wSymBtn   widget.Clickable
+	slFusLen    widget.Float
+	slFusRad    widget.Float
+	slWallMM    widget.Float
+	slRotX      widget.Float
+	slRotY      widget.Float
+	slRotZ      widget.Float
+	resetRotBtn widget.Clickable
+	wSymBtn     widget.Clickable
 	btnAddSec widget.Clickable
 
 	// Airfoil tab
@@ -707,6 +712,18 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 		components.SetSliderNorm(&p.slFusLen, fLen, 3.0, 40.0)
 		components.SetSliderNorm(&p.slFusRad, maxRad, 0.2, 4.0)
 
+		curWallMM := f.EffectiveWallThicknessMM()
+		dispWallMM := curWallMM
+		wallLbl := fmt.Sprintf("%.1f mm", curWallMM)
+		if curWallMM <= 0 {
+			dispWallMM = 8.0
+			wallLbl = "Auto (8.0 mm)"
+		}
+		components.SetSliderNorm(&p.slWallMM, dispWallMM, 1.5, 80.0)
+		components.SetSliderNorm(&p.slRotX, f.RotationDeg.X, -180.0, 180.0)
+		components.SetSliderNorm(&p.slRotY, f.RotationDeg.Y, -180.0, 180.0)
+		components.SetSliderNorm(&p.slRotZ, f.RotationDeg.Z, -180.0, 180.0)
+
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.Card(gtx, th, shortComponentName(f.Name), func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -723,6 +740,47 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 							p.setFuselageRadius(fIdx, components.SliderValue(&p.slFusRad, 0.2, 4.0))
 						}
 						return dims
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						dims, ch := components.SliderRow(gtx, th, "Wall / Skin", wallLbl, &p.slWallMM, 1.5, 80.0)
+						if ch {
+							p.ctrl.SetFuselageWallThicknessMM(fIdx, components.SliderValue(&p.slWallMM, 1.5, 80.0))
+						}
+						return dims
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						dims, ch := components.SliderRow(gtx, th, "Roll X", fmt.Sprintf("%+.1f°", f.RotationDeg.X), &p.slRotX, -180.0, 180.0)
+						if ch {
+							next := f.RotationDeg
+							next.X = components.SliderValue(&p.slRotX, -180.0, 180.0)
+							p.ctrl.SetFuselageRotation(fIdx, next)
+						}
+						return dims
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						dims, ch := components.SliderRow(gtx, th, "Pitch Y", fmt.Sprintf("%+.1f°", f.RotationDeg.Y), &p.slRotY, -180.0, 180.0)
+						if ch {
+							next := f.RotationDeg
+							next.Y = components.SliderValue(&p.slRotY, -180.0, 180.0)
+							p.ctrl.SetFuselageRotation(fIdx, next)
+						}
+						return dims
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						dims, ch := components.SliderRow(gtx, th, "Yaw Z", fmt.Sprintf("%+.1f°", f.RotationDeg.Z), &p.slRotZ, -180.0, 180.0)
+						if ch {
+							next := f.RotationDeg
+							next.Z = components.SliderValue(&p.slRotZ, -180.0, 180.0)
+							p.ctrl.SetFuselageRotation(fIdx, next)
+						}
+						return dims
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.CompactActionButton(gtx, th, &p.resetRotBtn, "Reset Rot", false, th.Pal.TextSecondary, func() {
+								p.ctrl.SetFuselageRotation(fIdx, math3d.Vec3{})
+							})
+						})
 					}),
 				)
 			})
@@ -749,8 +807,19 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 		components.SetSliderNorm(&p.slSweep, sweepDeg, -20.0, 68.0)
 		components.SetSliderNorm(&p.slDih, dihDeg, -15.0, 90.0)
 		components.SetSliderNorm(&p.slTwist, twistDeg, -12.0, 12.0)
+		curSkinMM := w.EffectiveSkinThicknessMM()
+		dispSkinMM := curSkinMM
+		skinLbl := fmt.Sprintf("%.1f mm", curSkinMM)
+		if curSkinMM <= 0 {
+			dispSkinMM = 8.0
+			skinLbl = "Auto (8.0 mm)"
+		}
 		components.SetSliderNorm(&p.slOrigX, w.OriginCAD.X, 0.0, 25.0)
 		components.SetSliderNorm(&p.slOrigZ, w.OriginCAD.Z, -3.0, 3.0)
+		components.SetSliderNorm(&p.slWallMM, dispSkinMM, 1.5, 80.0)
+		components.SetSliderNorm(&p.slRotX, w.RotationDeg.X, -180.0, 180.0)
+		components.SetSliderNorm(&p.slRotY, w.RotationDeg.Y, -180.0, 180.0)
+		components.SetSliderNorm(&p.slRotZ, w.RotationDeg.Z, -180.0, 180.0)
 
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.Card(gtx, th, shortComponentName(w.Name), func(gtx layout.Context) layout.Dimensions {
@@ -826,6 +895,47 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 							p.editWing(wIdx, "Position Z", func(ws *model.WingSpec) { ws.OriginCAD.Z = v })
 						}
 						return dims
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						dims, ch := components.SliderRow(gtx, th, "Skin Gauge", skinLbl, &p.slWallMM, 1.5, 80.0)
+						if ch {
+							p.ctrl.SetWingSkinThicknessMM(wIdx, components.SliderValue(&p.slWallMM, 1.5, 80.0))
+						}
+						return dims
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						dims, ch := components.SliderRow(gtx, th, "Roll X", fmt.Sprintf("%+.1f°", w.RotationDeg.X), &p.slRotX, -180.0, 180.0)
+						if ch {
+							next := w.RotationDeg
+							next.X = components.SliderValue(&p.slRotX, -180.0, 180.0)
+							p.ctrl.SetWingRotation(wIdx, next)
+						}
+						return dims
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						dims, ch := components.SliderRow(gtx, th, "Pitch Y", fmt.Sprintf("%+.1f°", w.RotationDeg.Y), &p.slRotY, -180.0, 180.0)
+						if ch {
+							next := w.RotationDeg
+							next.Y = components.SliderValue(&p.slRotY, -180.0, 180.0)
+							p.ctrl.SetWingRotation(wIdx, next)
+						}
+						return dims
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						dims, ch := components.SliderRow(gtx, th, "Yaw Z", fmt.Sprintf("%+.1f°", w.RotationDeg.Z), &p.slRotZ, -180.0, 180.0)
+						if ch {
+							next := w.RotationDeg
+							next.Z = components.SliderValue(&p.slRotZ, -180.0, 180.0)
+							p.ctrl.SetWingRotation(wIdx, next)
+						}
+						return dims
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.CompactActionButton(gtx, th, &p.resetRotBtn, "Reset Rot", false, th.Pal.TextSecondary, func() {
+								p.ctrl.SetWingRotation(wIdx, math3d.Vec3{})
+							})
+						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Top: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

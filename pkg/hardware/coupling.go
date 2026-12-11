@@ -97,6 +97,7 @@ func AuditPackagingWithClearance(m *model.AircraftModel, layout *HardwareLayout,
 
 	for _, it := range layout.Items {
 		itemInvalid := !isFinite(it.PositionCAD.X) || !isFinite(it.PositionCAD.Y) || !isFinite(it.PositionCAD.Z) ||
+			!isFinite(it.RotationDeg.X) || !isFinite(it.RotationDeg.Y) || !isFinite(it.RotationDeg.Z) ||
 			!isFinite(it.LengthM) || !isFinite(it.WidthM) || !isFinite(it.HeightM) ||
 			it.LengthM <= 0 || it.WidthM <= 0 || it.HeightM <= 0 ||
 			!isFinite(it.DryMassKg) || it.DryMassKg < 0 ||
@@ -127,11 +128,11 @@ func AuditPackagingWithClearance(m *model.AircraftModel, layout *HardwareLayout,
 			allBoxes = append(allBoxes, placedBox{itemID: it.ID, idx: bi, bbox: bb})
 		}
 
-		// 1. Check OML containment for internal items against fuselages and wings.
+		// 1. Check OML containment for internal items against fuselages and wings,
+		// using the exact 8 rotated OBB corners for each instance.
 		if it.Mount == MountInternal && m != nil && (len(m.Geometry.Fuselages) > 0 || len(m.Geometry.Wings) > 0) {
 			protrudes := false
-			for _, bb := range boxes {
-				corners := bboxCorners(bb)
+			for _, corners := range it.InstanceOBBCorners() {
 				for _, pt := range corners {
 					if !pointInsideAircraftOML(m, pt, clearanceM) {
 						protrudes = true
@@ -412,7 +413,11 @@ func ComputeBuiltUpMass(m *model.AircraftModel, layout *HardwareLayout, matID st
 			}
 			evalFuses = append(evalFuses, ef)
 			totalWetArea += wetArea
-			mass := wetArea * eqThickM * mat.DensityKgM3
+			fusThickM := eqThickM
+			if tMM := f.EffectiveWallThicknessMM(); tMM > 0 {
+				fusThickM = math.Max(0.0005, math.Min(tMM/1000.0, 0.25))
+			}
+			mass := wetArea * fusThickM * mat.DensityKgM3
 			airframeMass += mass
 			bb := ef.BRep.BBox
 			c := math3d.Vec3{
@@ -435,7 +440,11 @@ func ComputeBuiltUpMass(m *model.AircraftModel, layout *HardwareLayout, matID st
 			}
 			totalWetArea += ew.Metrics.WetArea
 			// Wings carry bending spars, slightly higher areal gauge than fuselage skin
-			mass := ew.Metrics.WetArea * (eqThickM * 1.15) * mat.DensityKgM3
+			wingThickM := eqThickM * 1.15
+			if tMM := w.EffectiveSkinThicknessMM(); tMM > 0 {
+				wingThickM = math.Max(0.0005, math.Min(tMM/1000.0, 0.25)) * 1.15
+			}
+			mass := ew.Metrics.WetArea * wingThickM * mat.DensityKgM3
 			airframeMass += mass
 			bb := ew.BRep.BBox
 			c := math3d.Vec3{
@@ -489,6 +498,13 @@ func ComputeBuiltUpMass(m *model.AircraftModel, layout *HardwareLayout, matID st
 				lx := math.Max(sanitizeNonNeg(it.LengthM), 0.05)
 				ly := math.Max(sanitizeNonNeg(it.WidthM), 0.05)
 				lz := math.Max(sanitizeNonNeg(it.HeightM), 0.05)
+				if it.RotationDeg.X != 0 || it.RotationDeg.Y != 0 || it.RotationDeg.Z != 0 {
+					if bbs := it.RotatedAABB(); len(bbs) > 0 {
+						lx = math.Max(bbs[0].Max.X-bbs[0].Min.X, 0.05)
+						ly = math.Max(bbs[0].Max.Y-bbs[0].Min.Y, 0.05)
+						lz = math.Max(bbs[0].Max.Z-bbs[0].Min.Z, 0.05)
+					}
+				}
 				for _, c := range centers {
 					if !isFinite(c.X) || !isFinite(c.Y) || !isFinite(c.Z) {
 						continue

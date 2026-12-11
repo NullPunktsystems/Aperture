@@ -2218,41 +2218,13 @@ func applyFuselageGizmoTransform(orig model.FuselageSpec, fIdx int, mode string,
 		}
 		return out, true
 	case "rotate":
-		deg := clampF64(qVal, -30.0, 30.0)
-		rad := deg * math.Pi / 180.0
 		switch axis {
 		case 0:
-			// Roll offset: rotate open arc or custom contour points
-			if out.OpenLoop {
-				out.OpenArcStartDeg += deg
-				out.OpenArcEndDeg += deg
-				for i := range out.Sections {
-					out.Sections[i].OpenArcStartDeg += deg
-					out.Sections[i].OpenArcEndDeg += deg
-				}
-			} else {
-				cs, sn := math.Cos(rad), math.Sin(rad)
-				for i := range out.Sections {
-					for k, pt := range orig.Sections[i].ContourYZ {
-						out.Sections[i].ContourYZ[k] = [2]float64{
-							pt[0]*cs - pt[1]*sn,
-							pt[0]*sn + pt[1]*cs,
-						}
-					}
-				}
-			}
+			out.RotationDeg.X = model.NormalizeAngleDeg(orig.RotationDeg.X + qVal)
 		case 1:
-			// Pitch offset about fuselage longitudinal centroid
-			cx := 0.5 * (orig.Sections[0].StationX + orig.Sections[len(orig.Sections)-1].StationX)
-			sn := math.Sin(rad)
-			for i := range out.Sections {
-				out.Sections[i].CenterZ = orig.Sections[i].CenterZ + (orig.Sections[i].StationX-cx)*sn
-			}
+			out.RotationDeg.Y = model.NormalizeAngleDeg(orig.RotationDeg.Y + qVal)
 		case 2:
-			if fIdx == 0 {
-				return orig, false
-			}
-			out.OriginCAD.Y = orig.OriginCAD.Y + math.Sin(rad)*2.0
+			out.RotationDeg.Z = model.NormalizeAngleDeg(orig.RotationDeg.Z + qVal)
 		}
 		return out, true
 	default: // "move"
@@ -2337,23 +2309,13 @@ func applyWingGizmoTransform(orig model.WingSpec, mode string, axis int, qVal fl
 		}
 		return out, true
 	case "rotate":
-		rad := qVal * math.Pi / 180.0
-		maxSweep := 75.0 * math.Pi / 180.0
-		maxDih := 90.0 * math.Pi / 180.0
-		maxTwist := 30.0 * math.Pi / 180.0
 		switch axis {
 		case 0:
-			for i := range out.Sections {
-				out.Sections[i].Dihedral = clampF64(orig.Sections[i].Dihedral+rad, -maxDih, maxDih)
-			}
+			out.RotationDeg.X = model.NormalizeAngleDeg(orig.RotationDeg.X + qVal)
 		case 1:
-			for i := range out.Sections {
-				out.Sections[i].TwistRad = clampF64(orig.Sections[i].TwistRad+rad, -maxTwist, maxTwist)
-			}
+			out.RotationDeg.Y = model.NormalizeAngleDeg(orig.RotationDeg.Y + qVal)
 		case 2:
-			for i := range out.Sections {
-				out.Sections[i].SweepRad = clampF64(orig.Sections[i].SweepRad+rad, -maxSweep, maxSweep)
-			}
+			out.RotationDeg.Z = model.NormalizeAngleDeg(orig.RotationDeg.Z + qVal)
 		}
 		return out, true
 	default: // "move"
@@ -2389,8 +2351,15 @@ func applyHardwareGizmoTransform(orig hardware.HardwareItem, mode string, axis i
 		}
 		return out, true
 	case "rotate":
-		// Hardware items are axis-aligned packaging primitives; ignore rotate no-op.
-		return orig, false
+		switch axis {
+		case 0:
+			out.RotationDeg.X = model.NormalizeAngleDeg(orig.RotationDeg.X + qVal)
+		case 1:
+			out.RotationDeg.Y = model.NormalizeAngleDeg(orig.RotationDeg.Y + qVal)
+		case 2:
+			out.RotationDeg.Z = model.NormalizeAngleDeg(orig.RotationDeg.Z + qVal)
+		}
+		return out, true
 	default: // "move"
 		switch axis {
 		case 0:

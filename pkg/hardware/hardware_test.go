@@ -1,6 +1,7 @@
 package hardware_test
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -74,8 +75,8 @@ func TestCatalogLoadingAndLookup(t *testing.T) {
 		t.Errorf("expected 22 engines, got %d", len(engines))
 	}
 	inlets := hardware.ByCategory(hardware.CategoryInletNozzle)
-	if len(inlets) != 8 {
-		t.Errorf("expected 8 inlets/nozzles, got %d", len(inlets))
+	if len(inlets) != 9 {
+		t.Errorf("expected 9 inlets/nozzles, got %d", len(inlets))
 	}
 }
 
@@ -828,5 +829,101 @@ func TestComputeBuiltUpMassMultiBodyOverlapNoDoubleCount(t *testing.T) {
 	if math.Abs(repBuried.WettedAreaM2-repSingle.WettedAreaM2) > 0.5 {
 		t.Fatalf("buried secondary nacelle inflated wetted area: single=%.2f m^2, with_buried=%.2f m^2",
 			repSingle.WettedAreaM2, repBuried.WettedAreaM2)
+	}
+}
+
+func TestExpandedOEMCatalogAndRotatedAABBContainment(t *testing.T) {
+	requiredIDs := []string{
+		"gun_m61a2_vulcan",
+		"dorsal_speedbrake",
+		"refueling_probe_retractable",
+		"boom_receptacle_uarrsi",
+		"arresting_tailhook",
+		"drag_chute_pod",
+		"chaff_flare_ale47",
+		"pitot_aoa_boom",
+		"wingtip_lau128_rail",
+		"rat_emergency_turbine",
+		"hydraulic_reservoir_5000psi",
+		"bleed_air_duct_ti",
+		"wing_fold_actuator",
+	}
+
+	m := &model.AircraftModel{
+		Meta: model.AircraftMetadata{Classification: "fighter"},
+		Geometry: model.GeometryTree{
+			Fuselages: []model.FuselageSpec{{
+				ID:   "fuse-test",
+				Role: "fuselage",
+				Sections: []model.FuselageSection{
+					{StationX: 0.0, Width: 0.2, Height: 0.2, Shape: "point"},
+					{StationX: 2.0, Width: 2.2, Height: 1.8, Shape: "ellipse"},
+					{StationX: 12.0, Width: 2.2, Height: 1.8, Shape: "ellipse"},
+					{StationX: 15.0, Width: 0.6, Height: 0.6, Shape: "ellipse"},
+				},
+			}},
+		},
+	}
+
+	layout := &hardware.HardwareLayout{FuelFraction: 1.0}
+	for i, id := range requiredIDs {
+		ent, ok := hardware.Lookup(id)
+		if !ok {
+			t.Fatalf("missing required OEM catalog entry %q", id)
+		}
+		if ent.LengthM <= 0 || ent.WidthM <= 0 || ent.HeightM <= 0 || ent.DryMassKg <= 0 {
+			t.Fatalf("invalid dimensions/mass for %q: %+v", id, ent)
+		}
+		it, err := layout.AddFromCatalog(id, fmt.Sprintf("inst_%d_%s", i, id), math3d.Vec3{X: 7.0, Y: 0, Z: 0}, false)
+		if err != nil || it == nil {
+			t.Fatalf("AddFromCatalog(%q) failed: %v", id, err)
+		}
+	}
+
+	massRep := hardware.ComputeBuiltUpMass(m, layout, "")
+	if massRep.HardwareDryKg < 600.0 {
+		t.Fatalf("expected substantial combined OEM hardware dry mass, got %.1f kg", massRep.HardwareDryKg)
+	}
+
+	// Verify fuselage wall thickness increases ComputeBuiltUpMass AirframeStructKg.
+	mThin, _ := m.Clone()
+	mThin.Geometry.Fuselages[0].SetWallThicknessMM(4.0)
+	mThick, _ := m.Clone()
+	mThick.Geometry.Fuselages[0].SetWallThicknessMM(24.0)
+	repThin := hardware.ComputeBuiltUpMass(mThin, nil, "")
+	repThick := hardware.ComputeBuiltUpMass(mThick, nil, "")
+	if repThick.AirframeStructKg <= repThin.AirframeStructKg*4.0 {
+		t.Fatalf("expected 24mm wall mass (%.1f kg) >> 4mm wall mass (%.1f kg)",
+			repThick.AirframeStructKg, repThin.AirframeStructKg)
+	}
+
+	// Verify RotatedAABB & OML containment: slender 3.2m internal gun fits along X inside 2.2m-wide fuselage,
+	// but rotating 90 deg Yaw makes its 3.2m span protrude laterally outside the 2.2m fuselage OML!
+	rotLayout := &hardware.HardwareLayout{
+		Items: []hardware.HardwareItem{{
+			ID:          "long_gun",
+			CatalogID:   "gun_m61a2_vulcan",
+			Name:        "Long Gun",
+			Category:    hardware.CategoryWeapons,
+			Mount:       hardware.MountInternal,
+			PositionCAD: math3d.Vec3{X: 7.0, Y: 0.0, Z: 0.0},
+			LengthM:     3.2,
+			WidthM:      0.44,
+			HeightM:     0.44,
+			DryMassKg:   245.0,
+		}},
+	}
+	rep0 := hardware.AuditPackaging(m, rotLayout)
+	if len(rep0.Protrusions) != 0 {
+		t.Fatalf("expected 0 protrusions unrotated along X, got %+v", rep0.Protrusions)
+	}
+	rotLayout.Items[0].RotationDeg = math3d.Vec3{Z: 90.0}
+	bbs := rotLayout.Items[0].RotatedAABB()
+	if len(bbs) != 1 || math.Abs((bbs[0].Max.Y-bbs[0].Min.Y)-3.2) > 1e-6 {
+		t.Fatalf("RotatedAABB after 90 deg Yaw = %+v, want Y extent 3.2 m", bbs)
+	}
+	rep90 := hardware.AuditPackaging(m, rotLayout)
+	if len(rep90.Protrusions) == 0 {
+		t.Fatalf("expected OML protrusion after 90 deg Yaw rotation of 3.2m internal item in 2.2m fuselage")
 	}
 }
