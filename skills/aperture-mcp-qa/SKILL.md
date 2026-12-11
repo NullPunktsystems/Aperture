@@ -1,13 +1,13 @@
 ---
 name: aperture-mcp-qa
-description: Use when working on Aperture's 96-tool MCP server, live IDE Unix socket IPC, --human-mode usability testing, or the pkg/vv aerospace verification suite.
+description: Use when working on Aperture's 97-tool MCP server, live IDE Unix socket IPC, --human-mode usability testing, or the pkg/vv aerospace verification suite.
 ---
 
 # Aperture MCP Server, Human-Mode QA, and V&V
 
-## 96-Tool MCP Server (`cmd/aperture-mcp`, `pkg/mcp`)
+## 97-Tool MCP Server (`cmd/aperture-mcp`, `pkg/mcp`)
 
-Aperture ships a pure-Go Model Context Protocol (`2025-03-26`) server with **96 registered tools** in `pkg/mcp/registry.go` across 21 categories (`flight` 10, `geometry` 8, `blueprint` 8, `aero` 8, `debug` 7, `workspace` 6, `radar` 6, `hardware` 5, `aerocomp` 5, `structures` 4, `mdao` 4, `livery` 4, `kinematics` 4, `evo` 4, `visual` 2, `propulsion` 2, `plm` 2, `jobs` 2, `modeling` 2, `render` 2, `allowables` 1). The `hardware` category includes `mechatronics_assembly_edit` (internal structural frames, ISO/AN fasteners, kinematic joints, mounted `.np-board` PCBs), `flight` includes `controller_bench_test` and `controller_export_c99` (`pkg/mcp/livebackend/mechatronics_ctrl.go`), `modeling` includes `aircraft_new_blank` and `aircraft_certify_build`, and `render` provides `render_cycles_studio` and `render_showcase_video`.
+Aperture ships a pure-Go Model Context Protocol (`2025-03-26`) server with **97 registered tools** in `pkg/mcp/registry.go` across 21 categories (`flight` 10, `geometry` 8, `blueprint` 8, `aero` 8, `debug` 7, `workspace` 6, `radar` 6, `hardware` 6, `aerocomp` 5, `structures` 4, `mdao` 4, `livery` 4, `kinematics` 4, `evo` 4, `visual` 2, `propulsion` 2, `plm` 2, `jobs` 2, `modeling` 2, `render` 2, `allowables` 1). The `hardware` category includes `mechatronics_assembly_edit` (internal structural frames, ISO/AN fasteners, kinematic joints, mounted `.np-board` PCBs) and `hardware_control_api` (authentic real-world bus protocols, wire addresses/labels/PGNs/DTIDs, rates, and failsafe specs for all 154 catalog parts and active aircraft layouts), `flight` includes `controller_bench_test` and `controller_export_c99` (transpiling scripts + real-life C99 HAL drivers `np_hw_hal.h` bound to every installed part via `gongjang-core/pkg/hwproto`), `modeling` includes `aircraft_new_blank` and `aircraft_certify_build`, and `render` provides `render_cycles_studio` and `render_showcase_video`.
 
 | Mode / Transport | Command / Flag | Notes |
 | :--- | :--- | :--- |

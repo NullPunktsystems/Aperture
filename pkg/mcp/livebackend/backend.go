@@ -346,6 +346,8 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 		return lb.handleControllerBenchTest(ctx, m, args)
 	case "controller_export_c99":
 		return lb.handleControllerExportC99(ctx, m, args)
+	case "hardware_control_api":
+		return lb.handleHardwareControlAPI(ctx, m, args)
 	}
 	return nil, nil
 }

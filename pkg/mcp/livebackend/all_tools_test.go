@@ -48,11 +48,11 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 	}
 	listMap := listResp.Result.(map[string]any)
 	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
-	if len(descriptors) != 96 {
-		t.Fatalf("expected 96 registered MCP tools, got %d", len(descriptors))
+	if len(descriptors) != 97 {
+		t.Fatalf("expected 97 registered MCP tools, got %d", len(descriptors))
 	}
 
-	called := make(map[string]bool, 96)
+	called := make(map[string]bool, 97)
 	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
 		t.Helper()
 		ctr := callMCPTool(t, srv, name, args)
@@ -975,13 +975,26 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 	}
 
 	called["controller_export_c99"] = true
-	_, c99Out := call("controller_export_c99", map[string]any{"func_prefix": "ap_test"})
+	_, c99Out := call("controller_export_c99", map[string]any{"func_prefix": "ap_test", "include_real_drivers": true})
 	if src, _ := c99Out["c99_source"].(string); !strings.Contains(src, "void ap_test_step(") {
 		t.Fatalf("controller_export_c99 missing step function: %+v", c99Out)
 	}
+	if drv, _ := c99Out["driver_header"].(string); !strings.Contains(drv, "np_arinc429_encode_bnr") {
+		t.Fatalf("controller_export_c99 missing real hardware driver header: %+v", c99Out)
+	}
+
+	called["hardware_control_api"] = true
+	_, hwapiOut := call("hardware_control_api", map[string]any{"catalog_id": "f119_pw_100"})
+	if mode, _ := hwapiOut["mode"].(string); mode != "catalog_part" {
+		t.Fatalf("hardware_control_api unexpected mode: %+v", hwapiOut)
+	}
+	_, hwapiAll := call("hardware_control_api", map[string]any{})
+	if mode, _ := hwapiAll["mode"].(string); mode != "active_aircraft_layout" {
+		t.Fatalf("hardware_control_api layout unexpected mode: %+v", hwapiAll)
+	}
 
 	// =========================================================================
-	// Final Completeness Gate: Assert ALL 96 registered tools were exercised!
+	// Final Completeness Gate: Assert ALL 97 registered tools were exercised!
 	// =========================================================================
 	var missing []string
 	for _, td := range descriptors {
@@ -990,10 +1003,10 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("coverage gap: %d/96 registered tools were NOT tested: %v", len(missing), missing)
+		t.Fatalf("coverage gap: %d/97 registered tools were NOT tested: %v", len(missing), missing)
 	}
-	if len(called) != 96 {
-		t.Fatalf("expected exactly 96 unique tools called, got %d", len(called))
+	if len(called) != 97 {
+		t.Fatalf("expected exactly 97 unique tools called, got %d", len(called))
 	}
 }
 

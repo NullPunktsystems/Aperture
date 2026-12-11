@@ -173,10 +173,23 @@ func main() {
 		_ = fs.Parse(args)
 		execAndPrint(ctx, *proj, *ref, "mechatronics_assembly_edit", map[string]any{"action": *action})
 
+	case "hwapi":
+		fs := flag.NewFlagSet("hwapi", flag.ExitOnError)
+		proj := fs.String("project", "", "Path to .aperture project directory")
+		ref := fs.String("ref", "5thgen_stealth", "Reference aircraft if --project omitted")
+		partID := fs.String("part", "", "Optional specific catalog part ID (e.g. f119_pw_100, rotax_915_is, np_motor_outrunner_80kv)")
+		_ = fs.Parse(args)
+		execAndPrint(ctx, *proj, *ref, "hardware_control_api", map[string]any{
+			"catalog_id": *partID,
+		})
+
 	case "controller":
 		fs := flag.NewFlagSet("controller", flag.ExitOnError)
+		proj := fs.String("project", "", "Path to .aperture project directory")
+		ref := fs.String("ref", "5thgen_stealth", "Reference aircraft if --project omitted")
 		scenario := fs.String("scenario", "multi_axis_check", "Iron-Bird bench scenario (multi_axis_check|step_pitch|step_roll|flap_sweep|brownout_stress)")
-		exportC99 := fs.Bool("export-c99", false, "Export standalone C99 firmware source instead of running bench test")
+		exportC99 := fs.Bool("export-c99", false, "Export standalone C99 firmware source + real hardware drivers instead of running bench test")
+		realDrivers := fs.Bool("real-drivers", true, "Include real-life hardware bus drivers (ARINC 429, MIL-STD-1553B, DroneCAN, DShot600, J1939, PWM, 4-20 mA)")
 		prefix := fs.String("prefix", "np_ctrl", "C99 function prefix when --export-c99 is set")
 		scriptPath := fs.String("script", "", "Optional controller script file path")
 		_ = fs.Parse(args)
@@ -189,12 +202,13 @@ func main() {
 			src = string(b)
 		}
 		if *exportC99 {
-			execAndPrint(ctx, "", "5thgen_stealth", "controller_export_c99", map[string]any{
-				"script":      src,
-				"func_prefix": *prefix,
+			execAndPrint(ctx, *proj, *ref, "controller_export_c99", map[string]any{
+				"script":               src,
+				"func_prefix":          *prefix,
+				"include_real_drivers": *realDrivers,
 			})
 		} else {
-			execAndPrint(ctx, "", "5thgen_stealth", "controller_bench_test", map[string]any{
+			execAndPrint(ctx, *proj, *ref, "controller_bench_test", map[string]any{
 				"script":     src,
 				"scenario":   *scenario,
 				"duration_s": 4.0,

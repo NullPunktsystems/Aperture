@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Ingeniumware/aperture/pkg/hardware"
 	"github.com/Ingeniumware/aperture/pkg/mcp"
 	"github.com/Ingeniumware/aperture/pkg/model"
 	"github.com/Ingeniumware/aperture/pkg/render/scene"
 	"github.com/Ingeniumware/gongjang-core/pkg/controller"
+	"github.com/Ingeniumware/gongjang-core/pkg/hwproto"
 	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/gongjang-core/pkg/mechatronics"
 )
@@ -174,6 +176,8 @@ func (lb *LiveBackend) handleControllerExportC99(ctx context.Context, m *model.A
 		script = controller.DefaultControlScript()
 	}
 	prefix := strArg(args, "func_prefix", "np_ctrl")
+	rateHz := intArg(args, "rate_hz", 400)
+	includeDrivers := boolArg(args, "include_real_drivers", true)
 
 	prog, err := controller.Compile(script)
 	if err != nil {
@@ -183,11 +187,63 @@ func (lb *LiveBackend) handleControllerExportC99(ctx context.Context, m *model.A
 	if err != nil {
 		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: err.Error()}
 	}
+	out := map[string]any{
+		"revision_id": m.Revision,
+		"func_prefix": prefix,
+		"statements":  len(prog.Statements),
+		"c99_bytes":   len(cSrc),
+		"c99_source":  cSrc,
+	}
+	if includeDrivers {
+		layout := lb.getOrInitHardware(m)
+		devs := hardware.ControlAPIsForLayout(layout)
+		fw := hwproto.GenerateHardwareFirmwareC99(m.Meta.Name, cSrc, devs, rateHz)
+		out["driver_header"] = fw.DriverHeader
+		out["vehicle_firmware_c"] = fw.FirmwareC
+		out["device_count"] = fw.DeviceCount
+		out["channel_count"] = fw.ChannelCount
+		out["protocols"] = fw.Protocols
+	}
+	return out, nil
+}
+
+func (lb *LiveBackend) handleHardwareControlAPI(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	catID := strings.TrimSpace(strArg(args, "catalog_id", ""))
+	if catID != "" {
+		api, ok := hardware.ControlAPIForCatalogID(catID)
+		if !ok {
+			return nil, &mcp.DomainError{
+				Code:    mcp.ErrInvalidParameter,
+				Message: fmt.Sprintf("unknown catalog_id %q", catID),
+			}
+		}
+		return map[string]any{
+			"revision_id": m.Revision,
+			"mode":        "catalog_part",
+			"part":        api,
+		}, nil
+	}
+
+	layout := lb.getOrInitHardware(m)
+	apis := hardware.ControlAPIsForLayout(layout)
+	protoCounts := map[string]int{}
+	activeCount := 0
+	for _, a := range apis {
+		protoCounts[string(a.PrimaryProtocol)]++
+		if a.PrimaryProtocol != hwproto.ProtocolPassive {
+			activeCount++
+		}
+	}
 	return map[string]any{
-		"revision_id":  m.Revision,
-		"func_prefix":  prefix,
-		"statements":   len(prog.Statements),
-		"c99_bytes":    len(cSrc),
-		"c99_source":   cSrc,
+		"revision_id":      m.Revision,
+		"mode":             "active_aircraft_layout",
+		"aircraft_name":    m.Meta.Name,
+		"installed_parts":  len(apis),
+		"active_bus_parts": activeCount,
+		"protocol_summary": protoCounts,
+		"parts":            apis,
 	}, nil
 }

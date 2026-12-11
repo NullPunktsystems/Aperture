@@ -1326,10 +1326,19 @@ func ToolSchemaRegistry() []ToolDescriptor {
 		},
 		{
 			Name: "controller_export_c99", Category: "flight", Risk: RiskRead,
-			Description: "Transpile a programmable flight/actuator controller script into clean, standalone MISRA-friendly C99 firmware source ready for STM32 / PX4 / ArduPilot.",
+			Description: "Transpile a programmable flight/actuator controller script into clean, standalone MISRA-friendly C99 firmware source PLUS real-life hardware bus drivers (ARINC 429, MIL-STD-1553B, DroneCAN, DShot600, SAE J1939, CANopen CiA-402, 4-20 mA, PWM) bound to every installed engine, pump, valve, actuator, and sensor on the active aircraft.",
 			InputSchema: objSchema(nil, map[string]any{
-				"script":      strProp("Controller script source (defaults to built-in FBW script)"),
-				"func_prefix": strProp("C99 identifier prefix (default np_ctrl)"),
+				"script":               strProp("Controller script source (defaults to built-in FBW script)"),
+				"func_prefix":          strProp("C99 identifier prefix (default np_ctrl)"),
+				"include_real_drivers": boolProp("When true (default), also emit real-world C99 hardware driver header (np_hw_hal.h) and vehicle bus dispatch bound to every installed part"),
+				"rate_hz":              intProp("Target real-time ISR loop rate in Hz (default 400)"),
+			}),
+		},
+		{
+			Name: "hardware_control_api", Category: "hardware", Risk: RiskRead,
+			Description: "Return authentic real-world hardware control APIs (bus protocol, wire addresses/labels/PGNs/DTIDs, update rates, ranges, OEM controller reference, and failsafe state) for a specific catalog part ID or for every installed part on the active aircraft.",
+			InputSchema: objSchema(nil, map[string]any{
+				"catalog_id": strProp("Optional catalog part ID (e.g. f119_pw_100, rotax_915_is, np_motor_outrunner_80kv, pump_hyd_axial_piston_5000psi, valve_solenoid_shutoff_28v); omit to inspect all parts installed on the active aircraft"),
 			}),
 		},
 	}
