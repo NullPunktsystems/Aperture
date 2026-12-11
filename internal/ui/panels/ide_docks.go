@@ -1318,7 +1318,8 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 	if it.Mount == hardware.MountExternal {
 		mountStr = "External"
 	}
-	packStatus := hwPackagingStatus(it.ID, c.LiveHWPack)
+	_, hp, _, fuelFrac := c.HardwareTelemetrySnapshot()
+	packStatus := hwPackagingStatus(it.ID, hp)
 	pwrStr := fmt.Sprintf("+%.0f / -%.0f kW", it.PowerGenKW*cnt, it.PowerDrawKW*cnt)
 	thmStr := fmt.Sprintf("+%.0f / -%.0f kW", it.CoolingCapKW*cnt, it.HeatRejectKW*cnt)
 
@@ -1448,8 +1449,8 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 	if it.FuelCapacityKg > 0 {
 		rowFns = append(rowFns, func(gtx layout.Context) layout.Dimensions {
 			fl := p.slider("sl_hw_fuel_" + itemID)
-			components.SetSliderNorm(fl, c.FuelFraction*100.0, 0, 100)
-			dims, ch := components.PropRowSlider(gtx, th, "Fuel Level", fmt.Sprintf("%.0f%%", c.FuelFraction*100.0), true, fl)
+			components.SetSliderNorm(fl, fuelFrac*100.0, 0, 100)
+			dims, ch := components.PropRowSlider(gtx, th, "Fuel Level", fmt.Sprintf("%.0f%%", fuelFrac*100.0), true, fl)
 			if ch {
 				c.SetHardwareFuelFraction(components.SliderValue(fl, 0, 100) / 100.0)
 			}
@@ -1615,9 +1616,7 @@ func (p *IDEPropertyGridPanel) customCADMeshRows(th *theme.Theme, it hardware.Ha
 
 func (p *IDEPropertyGridPanel) builtUpMassRows(th *theme.Theme) []func(gtx layout.Context) layout.Dimensions {
 	c := p.ctrl
-	hm := c.LiveHWMass
-	hp := c.LiveHWPack
-	hd := c.LiveHWDeltas
+	hm, hp, hd, fuelFrac := c.HardwareTelemetrySnapshot()
 	clashSummary := "OK (0)"
 	if len(hp.Issues) > 0 {
 		clashSummary = fmt.Sprintf("%d issues", len(hp.Issues))
@@ -1634,8 +1633,8 @@ func (p *IDEPropertyGridPanel) builtUpMassRows(th *theme.Theme) []func(gtx layou
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			fl := p.slider("sl_global_fuel_frac")
-			components.SetSliderNorm(fl, c.FuelFraction*100.0, 0, 100)
-			dims, ch := components.FlyoutSliderRow(gtx, th, "Fuel Fraction", fmt.Sprintf("%.0f%%", c.FuelFraction*100.0), fl)
+			components.SetSliderNorm(fl, fuelFrac*100.0, 0, 100)
+			dims, ch := components.FlyoutSliderRow(gtx, th, "Fuel Fraction", fmt.Sprintf("%.0f%%", fuelFrac*100.0), fl)
 			if ch {
 				c.SetHardwareFuelFraction(components.SliderValue(fl, 0, 100) / 100.0)
 			}

@@ -2082,6 +2082,34 @@ func defaultDemoAircraft() *model.AircraftModel {
 	return m
 }
 
+// HardwareTelemetrySnapshot returns a concurrency-safe copy of the live
+// built-up mass, packaging report, coupled aero/prop deltas, and fuel fraction.
+func (c *Controller) HardwareTelemetrySnapshot() (hardware.BuiltUpMassReport, hardware.PackagingReport, hardware.CoupledAeroPropDeltas, float64) {
+	c.mu.RLock()
+	hm := c.LiveHWMass
+	hp := c.LiveHWPack
+	hd := c.LiveHWDeltas
+	ff := c.FuelFraction
+	if len(hp.Issues) > 0 {
+		hp.Issues = append([]hardware.PackagingIssue(nil), hp.Issues...)
+	}
+	if len(hp.Protrusions) > 0 {
+		hp.Protrusions = append([]hardware.PackagingIssue(nil), hp.Protrusions...)
+	}
+	if len(hp.Clashes) > 0 {
+		hp.Clashes = append([]hardware.PackagingIssue(nil), hp.Clashes...)
+	}
+	if len(hp.ClashIDs) > 0 {
+		cp := make(map[string]bool, len(hp.ClashIDs))
+		for k, v := range hp.ClashIDs {
+			cp[k] = v
+		}
+		hp.ClashIDs = cp
+	}
+	c.mu.RUnlock()
+	return hm, hp, hd, ff
+}
+
 func normalizeVec3Angles(r math3d.Vec3) math3d.Vec3 {
 	return math3d.Vec3{
 		X: model.NormalizeAngleDeg(r.X),
