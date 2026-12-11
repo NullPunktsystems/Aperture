@@ -442,6 +442,10 @@ type Controller struct {
 	vehicleExplicitCold bool
 	vehicleLastAction   string
 	vehicleLastFBWCtrl  [model.NumControlSlots]float64
+
+	// Workstation chrome state (feature visibility/suppression, tool rail, command palette, bottom drawer).
+	workstationMu sync.RWMutex
+	workstation   *WorkstationState
 }
 
 // ControllerOptions configures cold-start initialization behavior for NewControllerWithOptions.
@@ -927,6 +931,9 @@ func (c *Controller) RebuildScene() {
 	}
 	syncedBoardPos := c.SyncedBoard.PositionCAD
 	c.mu.RUnlock()
+
+	cur = c.FilterModelForVisibility(cur)
+	hwLayout = c.FilterHardwareForVisibility(hwLayout)
 
 	var meshBuf *scene.MeshBuffer
 	if liveFlyActive || math.Abs(flapDeg) > 0.05 || math.Abs(aileronDeg) > 0.05 || math.Abs(elevatorDeg) > 0.05 || math.Abs(rudderDeg) > 0.05 {

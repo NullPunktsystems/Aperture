@@ -505,6 +505,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		cmdID string
 	}{
 		{"blank", "+ New Blank Aircraft", "new_blank"},
+		{"arrow-x1", "The Arrow (Arrow-X1)", "load_arrow_x1"},
 		{"5thgen", "5th-Gen Stealth Fighter", "load_5thgen"},
 		{"ref3_f16", "F-16 Supersonic Fighter", "load_f16"},
 		{"ref2_b747", "Boeing 747 Airliner", "load_b747"},
@@ -576,6 +577,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			return ctrl.ShowBottomDock
 		case "toggle_right_dock":
 			return ctrl.ShowRightDock
+		case "load_arrow_x1":
+			_ = ctrl.LoadWorkstationPreset("arrow-x1")
+			ctrl.LogConsole("FILE", "Loaded The Arrow (Arrow-X1)")
 		case "load_5thgen":
 			return ctrl.ActiveRefID == "5thgen"
 		case "load_f16":
@@ -669,6 +673,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		case "new_blank":
 			_ = ctrl.LoadReferenceAircraft("blank")
 			ctrl.LogConsole("FILE", "Created new blank aircraft")
+		case "load_arrow_x1":
+			_ = ctrl.LoadWorkstationPreset("arrow-x1")
+			ctrl.LogConsole("FILE", "Loaded The Arrow (Arrow-X1)")
 		case "load_5thgen":
 			_ = ctrl.LoadReferenceAircraft("5thgen")
 			ctrl.LogConsole("FILE", "Loaded 5th-Gen Stealth Fighter")
@@ -751,8 +758,8 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		case "toggle_loop_editor":
 			ctrl.ToggleLoopEditor()
 		case "toggle_bottom_dock":
-			ctrl.ShowBottomDock = !ctrl.ShowBottomDock
-			ctrl.MarkDirty(uiapp.DirtyLayout)
+			exp, _ := ctrl.BottomDrawerState()
+			ctrl.SetBottomDrawerExpanded(!exp)
 		case "toggle_right_dock":
 			ctrl.ShowRightDock = !ctrl.ShowRightDock
 			ctrl.MarkDirty(uiapp.DirtyLayout)
@@ -865,6 +872,12 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		aircraftPickerOpen = false
 	}
 
+	// Workstation chrome panels (isolated retained-state widgets)
+	featureTree := panels.NewFeatureTreePanel(ctrl)
+	toolRail := panels.NewToolRail(ctrl)
+	bottomDrawer := panels.NewBottomDrawer(ctrl)
+	cmdPalette := panels.NewCommandPalette(ctrl, dispatchCommand)
+
 	for {
 		switch e := w.Event().(type) {
 		case gioapp.DestroyEvent:
@@ -964,6 +977,8 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						ctrl.MarkDirty(uiapp.DirtyLayout)
 					}
 				}
+			} else if ctrl.IsCmdPaletteOpen() {
+				// CommandPalette handles Escape, Up, Down, Enter while open.
 			} else if ctrl.LiveFlyActive {
 				const optFly = key.ModShift | key.ModCtrl | key.ModAlt
 				for {
@@ -1009,6 +1024,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						key.Filter{Name: "Z", Required: key.ModShortcut},
 						key.Filter{Name: "Y", Required: key.ModShortcut},
 						key.Filter{Name: "N", Required: key.ModShortcut},
+						key.Filter{Name: "K", Required: key.ModShortcut},
 						key.Filter{Name: "S", Optional: key.ModShortcut},
 						key.Filter{Name: "E", Optional: key.ModShortcut},
 						key.Filter{Name: "G"},
@@ -1042,6 +1058,8 @@ func run(w *gioapp.Window, opts launchOpts) error {
 							dispatchCommand("redo")
 						case "N":
 							dispatchCommand("new_blank")
+						case "K":
+							cmdPalette.Open()
 						case "S":
 							if ke.Modifiers.Contain(key.ModShortcut) {
 								dispatchCommand("save_project")
@@ -1120,17 +1138,11 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
 
 			winWidthDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
-			leftW := 240
+			leftW := 268
 			loopW := 310
 			rightW := 296
-			bottomH := 168
-			if uiSchema.Workspaces.Docks != nil {
-				if uiSchema.Workspaces.Docks.BottomHeightDp > 0 {
-					bottomH = uiSchema.Workspaces.Docks.BottomHeightDp
-				}
-			}
 			if winWidthDp < 1280 {
-				leftW = 210
+				leftW = 228
 				loopW = 280
 				rightW = 272
 			}
@@ -1221,18 +1233,26 @@ func run(w *gioapp.Window, opts launchOpts) error {
 							if !th.Dark {
 								themeLbl = "Dark"
 							}
-							rightChildren := make([]layout.FlexChild, 4+len(dockButtons))
+							rightChildren := make([]layout.FlexChild, 6+len(dockButtons))
 							rightChildren[0] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.ToolButton(gtx, th, getClick("tb_aircraft_picker"), ctrl.ActiveAircraftShortName()+" ▾", aircraftPickerOpen, func() {
-									dispatchCommand("open_aircraft_picker")
+								return components.ToolButton(gtx, th, getClick("tb_cmd_palette"), "Search commands & parts (Ctrl+K)", ctrl.IsCmdPaletteOpen(), func() {
+									cmdPalette.Open()
 								})
 							})
 							rightChildren[1] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return components.ToolSep(gtx, th)
 							})
+							rightChildren[2] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.ToolButton(gtx, th, getClick("tb_aircraft_picker"), ctrl.ActiveAircraftShortName()+" ▾", aircraftPickerOpen, func() {
+									dispatchCommand("open_aircraft_picker")
+								})
+							})
+							rightChildren[3] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.ToolSep(gtx, th)
+							})
 							for i := 0; i < len(dockButtons); i++ {
 								b := dockButtons[i]
-								rightChildren[2+i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								rightChildren[4+i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return layout.Inset{Left: unit.Dp(1), Right: unit.Dp(1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 										return components.ToolButton(gtx, th, getClick(b.id), b.label, b.active, func() {
 											dispatchCommand(b.cmd)
@@ -1240,10 +1260,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									})
 								})
 							}
-							rightChildren[2+len(dockButtons)] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							rightChildren[4+len(dockButtons)] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return components.ToolSep(gtx, th)
 							})
-							rightChildren[3+len(dockButtons)] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							rightChildren[5+len(dockButtons)] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 									return components.ToolButton(gtx, th, getClick("tb_theme_toggle"), themeLbl, false, func() {
 										dispatchCommand("toggle_theme")
@@ -1325,7 +1345,12 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							var cols []layout.FlexChild
 
-							// Zone A: Left Dock (2D Cross-Section Loop Editor OR Project Explorer)
+							// Zone 0: Flush 36dp Docked Left CAD Tool Rail
+							cols = append(cols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return toolRail.Layout(gtx, th)
+							}))
+
+							// Zone A: Left Dock (2D Cross-Section Loop Editor OR Interactive Feature Tree)
 							if ctrl.ShowLoopEditor {
 								wPx := gtx.Dp(unit.Dp(loopW))
 								cols = append(cols,
@@ -1347,10 +1372,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 										lgtx := gtx
 										lgtx.Constraints.Min.X = wPx
 										lgtx.Constraints.Max.X = wPx
-										if p, ok := registry["ide_explorer"]; ok && p != nil {
-											return p.Layout(lgtx, th)
-										}
-										return layout.Dimensions{Size: image.Pt(wPx, gtx.Constraints.Max.Y)}
+										return featureTree.Layout(lgtx, th)
 									}),
 									vHairline(th),
 								)
@@ -1380,22 +1402,12 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									return activeLayout.Root.Layout(gtx, th, registry)
 								}))
 
-								// Zone C: Collapsible Bottom Utility Dock (Problems/DFM | Console | Req | Telemetry | MCP)
-								if ctrl.ShowBottomDock {
-									hPx := gtx.Dp(unit.Dp(bottomH))
-									centerRows = append(centerRows,
-										hHairline(th),
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											bgtx := gtx
-											bgtx.Constraints.Min.Y = hPx
-											bgtx.Constraints.Max.Y = hPx
-											if p, ok := registry["ide_utility"]; ok && p != nil {
-												return p.Layout(bgtx, th)
-											}
-											return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, hPx)}
-										}),
-									)
-								}
+								// Zone C: Collapsible Bottom Engineering Console Drawer (26dp collapsed / 150dp expanded)
+								centerRows = append(centerRows,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return bottomDrawer.Layout(gtx, th)
+									}),
+								)
 								return layout.Flex{Axis: layout.Vertical}.Layout(gtx, centerRows...)
 							}))
 
@@ -1581,6 +1593,11 @@ func run(w *gioapp.Window, opts launchOpts) error {
 					dims := components.MenuDropdown(gtx, th, 240, items)
 					off.Pop()
 					return dims
+				}),
+
+				// Universal Ctrl+K Command Palette Overlay
+				layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+					return cmdPalette.Layout(gtx, th)
 				}),
 
 				// In-IDE Lock / Change Vault Password Modal Overlay

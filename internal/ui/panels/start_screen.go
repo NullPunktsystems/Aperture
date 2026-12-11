@@ -81,7 +81,7 @@ type StartScreen struct {
 	narrowTabClicks   [3]widget.Clickable
 	targetClicks      [2]widget.Clickable
 	unitClicks        [2]widget.Clickable
-	quickTestClicks   [5]widget.Clickable
+	quickTestClicks   [8]widget.Clickable
 	encryptCheck      widget.Bool
 	newProjectBtn     widget.Clickable
 	showPassBtn       widget.Clickable
