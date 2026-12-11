@@ -7,6 +7,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/aero"
 	"github.com/cinderflaer/aperture/pkg/atmo"
 	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 func TestExactObliqueShockAndPrandtlMeyer(t *testing.T) {
@@ -129,5 +130,99 @@ func TestObliqueShockDetachedTotalPressureRecovery(t *testing.T) {
 	// Exact normal-shock Pt2/Pt1 at M=2.0, gamma=1.4 is 0.720874.
 	if math.Abs(res.Pt2Over1-0.72087386) > 1e-5 {
 		t.Fatalf("detached Pt2Over1 = %.6f, want 0.720874", res.Pt2Over1)
+	}
+}
+
+func TestShockExpansion2DProfileParityAndDistribution(t *testing.T) {
+	// 4% biconvex airfoil with 24 panels per surface
+	const nSide = 24
+	const tc = 0.04
+	pts := make([]math3d.Vec2, 0, 2*nSide+1)
+	for i := nSide; i >= 0; i-- {
+		x := float64(i) / float64(nSide)
+		pts = append(pts, math3d.Vec2{X: x, Y: 2.0 * tc * x * (1.0 - x)})
+	}
+	for i := 1; i <= nSide; i++ {
+		x := float64(i) / float64(nSide)
+		pts = append(pts, math3d.Vec2{X: x, Y: -2.0 * tc * x * (1.0 - x)})
+	}
+	sec := &aero.AirfoilSection{ID: "Biconvex-4pct", Points: pts}
+	alpha := 5.0 * math.Pi / 180.0
+
+	prof, err := ShockExpansion2DProfile(sec, 2.0, alpha)
+	if err != nil {
+		t.Fatalf("ShockExpansion2DProfile: %v", err)
+	}
+	cl, cdw, cm, err := ShockExpansion2D(sec, 2.0, alpha)
+	if err != nil {
+		t.Fatalf("ShockExpansion2D: %v", err)
+	}
+	if prof.Cl != cl || prof.Cdw != cdw || prof.CmC2 != cm {
+		t.Fatalf("profile mismatch vs ShockExpansion2D: got (%.12f, %.12f, %.12f) want (%.12f, %.12f, %.12f)",
+			prof.Cl, prof.Cdw, prof.CmC2, cl, cdw, cm)
+	}
+	if len(prof.UpperX) != nSide || len(prof.UpperCp) != nSide || len(prof.LowerX) != nSide || len(prof.LowerCp) != nSide {
+		t.Fatalf("unexpected profile lengths: upper=(%d,%d) lower=(%d,%d)",
+			len(prof.UpperX), len(prof.UpperCp), len(prof.LowerX), len(prof.LowerCp))
+	}
+	for i := 0; i < nSide; i++ {
+		if prof.UpperX[i] <= 0 || prof.UpperX[i] >= 1 || prof.LowerX[i] <= 0 || prof.LowerX[i] >= 1 {
+			t.Fatalf("x/c out of (0,1) at %d: upper=%.4f lower=%.4f", i, prof.UpperX[i], prof.LowerX[i])
+		}
+		if i > 0 && (prof.UpperX[i] <= prof.UpperX[i-1] || prof.LowerX[i] <= prof.LowerX[i-1]) {
+			t.Fatalf("x/c not strictly increasing at %d", i)
+		}
+		if math.IsNaN(prof.UpperCp[i]) || math.IsNaN(prof.LowerCp[i]) {
+			t.Fatalf("NaN Cp at %d", i)
+		}
+	}
+	// At positive alpha=+5 deg, lower surface LE sees strong oblique-shock compression (Cp > 0)
+	// and expands monotonically toward TE (Cp[0] > Cp[last]).
+	if prof.LowerCp[0] <= 0.10 {
+		t.Fatalf("expected strong lower-surface LE compression Cp > 0.10, got %.4f", prof.LowerCp[0])
+	}
+	if prof.LowerCp[0] <= prof.LowerCp[nSide-1] {
+		t.Fatalf("expected Prandtl-Meyer expansion along lower surface: LE=%.4f TE=%.4f", prof.LowerCp[0], prof.LowerCp[nSide-1])
+	}
+	if prof.UpperCp[0] >= prof.LowerCp[0] {
+		t.Fatalf("expected lower surface LE Cp > upper surface LE Cp at +5 deg: upper=%.4f lower=%.4f", prof.UpperCp[0], prof.LowerCp[0])
+	}
+}
+
+func TestComputeLoadDrivenRibEtas(t *testing.T) {
+	w := model.WingSpec{
+		ID:        "MAIN_WING",
+		Name:      "Fighter Wing",
+		Role:      "main_wing",
+		Symmetric: true,
+		Sections: []model.WingSection{
+			{SpanY: 0.0, Chord: 4.4, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.04}},
+			{SpanY: 2.0, Chord: 2.9, SweepRad: 0.65, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.04}},
+			{SpanY: 4.8, Chord: 1.0, SweepRad: 0.70, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.04}},
+		},
+	}
+
+	etas := ComputeLoadDrivenRibEtas(w, 9.0, 14)
+	if len(etas) != 14 {
+		t.Fatalf("expected 14 rib stations, got %d", len(etas))
+	}
+	if etas[0] != 0.0 || etas[len(etas)-1] != 1.0 {
+		t.Fatalf("expected endpoints [0, 1], got [%.6f, %.6f]", etas[0], etas[len(etas)-1])
+	}
+	for i := 1; i < len(etas); i++ {
+		if etas[i] <= etas[i-1] || math.IsNaN(etas[i]) {
+			t.Fatalf("rib etas not strictly increasing at %d: %.6f <= %.6f", i, etas[i], etas[i-1])
+		}
+	}
+	inboardPitch := etas[1] - etas[0]
+	outboardPitch := etas[len(etas)-1] - etas[len(etas)-2]
+	if inboardPitch >= outboardPitch {
+		t.Fatalf("expected denser inboard rib spacing: inboard=%.4f >= outboard=%.4f", inboardPitch, outboardPitch)
+	}
+
+	// Empty WingSpec must still produce valid finite strictly-increasing rib etas.
+	emptyEtas := ComputeLoadDrivenRibEtas(model.WingSpec{}, 0, 8)
+	if len(emptyEtas) != 8 || emptyEtas[0] != 0 || emptyEtas[7] != 1 {
+		t.Fatalf("empty WingSpec rib etas invalid: %v", emptyEtas)
 	}
 }
