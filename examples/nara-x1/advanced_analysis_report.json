@@ -77,7 +77,7 @@
   "cad_and_blueprints": {
     "3mf_bytes": 2615,
     "blueprint_files_extracted": 36,
-    "blueprint_zip_bytes": 2046905,
+    "blueprint_zip_bytes": 2047132,
     "cmm_points": 243,
     "composite_max_drop_off": 0.0006128654970760286,
     "composite_plies": 16,
@@ -87,7 +87,7 @@
     "step_ap242_bytes": 8728
   },
   "evo_map_elites": {
-    "archive_filled": 5,
+    "archive_filled": 4,
     "baseline_metrics": {
       "CD_wave": 0.00184449780814243,
       "CL": 0.3337072346369185,
@@ -101,12 +101,12 @@
       "CD_wave": 0.001527212068597655,
       "CL": 0.31534666507046777,
       "L_D": 11.65604767445235,
-      "frontal_rcs_dbsm": -25.016466385916573,
+      "frontal_rcs_dbsm": -25.016466385916583,
       "sweep_deg": 33.16803832793646,
       "wing_mass_kg": 6820.547094246593
     },
     "best_score": -28.629984420942954,
-    "elapsed_ms": 185,
+    "elapsed_ms": 169,
     "suite_models_loaded": 7,
     "suite_status": [
       {
@@ -238,7 +238,7 @@
     "max_tip_deflection_m": 0.3462397093237301,
     "q_divergence_est_kpa": 75.58944991428274
   },
-  "generated_at": "2026-12-11T11:35:42Z",
+  "generated_at": "2026-12-11T11:47:12Z",
   "isar": {
     "bandwidth_ghz": 1.5,
     "center_freq_ghz": 10,
@@ -306,7 +306,7 @@
         "x_cad_m": 9.290179035743963,
         "y_cad_m": 0.2864570943452456,
         "z_cad_m": -0.26603462199029804,
-        "intensity_m2": 0.0002536032712149488,
+        "intensity_m2": 0.0002536032712149489,
         "intensity_dbsm": -35.95845148813022,
         "component_hint": "main_wing"
       }

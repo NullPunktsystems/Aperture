@@ -1,5 +1,5 @@
 SheetID,PartID,PartName,PartNumber,Category,MassKg,Material,Scale,SVGFile
-SET01-GA-001,GENERAL_ARRANGEMENT,General Arrangement (3-View + Sections),AS-AC01-00-01-001,master,0.00,CFRP IM7/8552 + Ti-6Al-4V,1:75,blueprints/00_general_arrangement.svg
+SET01-GA-001,GENERAL_ARRANGEMENT,General Arrangement (3-View + Sections),AS-AC01-00-01-001,master,13344.95,CFRP IM7/8552 + Ti-6Al-4V,1:75,blueprints/00_general_arrangement.svg
 PART-FUS-01-CHINEDFU,chined_fuselage,Chined Waverider Lifting-Body Fuselage,AS-AC01-FUS01,fuselage,0.00,CFRP IM7/8552 + Ti-6Al-4V,1:60,blueprints/01_chined_waverider_lifting_body_fuselage.svg
 PART-FUS-02-CANOPY,canopy,Frameless Gold-ITO Stealth Bubble Canopy,AS-AC01-FUS02,canopy,0.00,CFRP IM7/8552 + Ti-6Al-4V,1:12,blueprints/02_frameless_gold_ito_stealth_bubble_canopy.svg
 PART-FUS-03-NACELLER,nacelle_right,Right DSI Intake & S-Duct Engine Nacelle,AS-AC01-FUS03,fuselage,0.00,CFRP IM7/8552 + Ti-6Al-4V,1:40,blueprints/03_right_dsi_intake_s_duct_engine_nacelle.svg
