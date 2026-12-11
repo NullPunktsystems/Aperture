@@ -157,6 +157,13 @@ func (StandardAtmo) Wind(t, altAGL, tas, span float64) WindSample {
 
 // EvaluateDeriv computes exact rotating WGS-84 6-DOF state derivatives with zero heap allocations.
 func (a *Aircraft6DOF) EvaluateDeriv(s *State6DOF, u *ControlInput, dtProp float64) StateDeriv {
+	if a == nil || s == nil {
+		return StateDeriv{}
+	}
+	var zeroCtrl ControlInput
+	if u == nil {
+		u = &zeroCtrl
+	}
 	qNorm := s.Quat.Normalized()
 	var atmo AtmoState
 	var wind WindSample
@@ -368,6 +375,13 @@ func addStateDeriv(s State6DOF, d StateDeriv, h float64) State6DOF {
 
 // StepRK4 advances State6DOF by fixed timestep dt [s] using 4th-order Runge-Kutta (0 allocs/op).
 func (a *Aircraft6DOF) StepRK4(s *State6DOF, u *ControlInput, dt float64) {
+	if a == nil || s == nil || math.IsNaN(dt) || math.IsInf(dt, 0) || dt == 0 {
+		return
+	}
+	var zeroCtrl ControlInput
+	if u == nil {
+		u = &zeroCtrl
+	}
 	k1 := a.EvaluateDeriv(s, u, 0)
 	s2 := addStateDeriv(*s, k1, 0.5*dt)
 	k2 := a.EvaluateDeriv(&s2, u, 0)

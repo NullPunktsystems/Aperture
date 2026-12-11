@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/cinderflaer/aperture/pkg/blueprint"
 	"github.com/cinderflaer/aperture/pkg/blueprint/cad"
@@ -57,6 +58,9 @@ func (p *AperturePlugin) Manifest() gjapp.AppManifest {
 // L0/L2 aero + DFM physics solver, STEP AP242 + Blueprint TDP ZIP exporters,
 // and backend-agnostic telemetry GongjangPanel into Gongjang Core's Registry.
 func (p *AperturePlugin) RegisterExtensions(reg *ext.Registry) error {
+	if p == nil {
+		return fmt.Errorf("aperture: nil plugin")
+	}
 	if reg == nil {
 		return fmt.Errorf("aperture: nil extension registry")
 	}
@@ -71,6 +75,7 @@ func (p *AperturePlugin) RegisterExtensions(reg *ext.Registry) error {
 				if p.Ctrl == nil {
 					return nil
 				}
+				p.Ctrl.mu.Lock()
 				switch p.Ctrl.ViewportShading {
 				case gpuvk.ShadingPBR:
 					p.Ctrl.ViewportShading = gpuvk.ShadingPBRWithEdges
@@ -79,6 +84,7 @@ func (p *AperturePlugin) RegisterExtensions(reg *ext.Registry) error {
 				default:
 					p.Ctrl.ViewportShading = gpuvk.ShadingPBR
 				}
+				p.Ctrl.mu.Unlock()
 				return nil
 			},
 		},
@@ -90,6 +96,9 @@ func (p *AperturePlugin) RegisterExtensions(reg *ext.Registry) error {
 			fn: func(ctx context.Context) error {
 				if p.Ctrl == nil {
 					return nil
+				}
+				if ctx == nil {
+					ctx = context.Background()
 				}
 				p.Ctrl.RefreshLivePhysics(ctx)
 				return nil
@@ -104,7 +113,13 @@ func (p *AperturePlugin) RegisterExtensions(reg *ext.Registry) error {
 				if p.Ctrl == nil || p.Ctrl.Store == nil {
 					return nil
 				}
+				if ctx == nil {
+					ctx = context.Background()
+				}
 				m := p.Ctrl.Store.Snapshot()
+				if m == nil {
+					return fmt.Errorf("aperture: nil aircraft snapshot")
+				}
 				pkg, err := blueprint.ExportTDP(ctx, m, blueprint.TDPConfig{AllowPrototypeWaiver: true})
 				if err != nil {
 					return err
@@ -176,7 +191,10 @@ func (p *AperturePlugin) ViewportShading() gpuvk.ViewportShadingMode {
 	if p == nil || p.Ctrl == nil {
 		return p.BasePlugin.ViewportShading()
 	}
-	return p.Ctrl.ViewportShading
+	p.Ctrl.mu.RLock()
+	mode := p.Ctrl.ViewportShading
+	p.Ctrl.mu.RUnlock()
+	return mode
 }
 
 func (p *AperturePlugin) SetViewportShading(mode gpuvk.ViewportShadingMode) {
@@ -184,7 +202,9 @@ func (p *AperturePlugin) SetViewportShading(mode gpuvk.ViewportShadingMode) {
 		p.BasePlugin.SetViewportShading(mode)
 		return
 	}
+	p.Ctrl.mu.Lock()
 	p.Ctrl.ViewportShading = mode
+	p.Ctrl.mu.Unlock()
 }
 
 func (p *AperturePlugin) BlueprintSheets() []*vector.SheetDocument {
@@ -228,7 +248,9 @@ func (p *AperturePlugin) StatusBar() gjapp.StatusBarSnapshot {
 		accent = color.NRGBA{R: 239, G: 68, B: 68, A: 255}
 	}
 
+	p.Ctrl.mu.RLock()
 	syncLabel := p.Ctrl.ServerLabel
+	p.Ctrl.mu.RUnlock()
 	if syncLabel == "" {
 		syncLabel = "Local"
 	}
@@ -280,7 +302,13 @@ func (r *apertureCADLiveryRenderer) PrepareScene(sc *gjscene.Scene) error {
 		if len(rep.FailingComponentIDs) > 0 {
 			sc.FailingComponentIDs = append([]string(nil), rep.FailingComponentIDs...)
 			sc.FailingComps = apscene.BuildFailingCompMap(m, rep.FailingComponentIDs)
+		} else {
+			sc.FailingComponentIDs = nil
+			sc.FailingComps = nil
 		}
+	} else {
+		sc.FailingComponentIDs = nil
+		sc.FailingComps = nil
 	}
 	return nil
 }
@@ -293,6 +321,9 @@ func (s *apertureAeroDFMSolver) ID() string     { return "aperture.solver.aero_d
 func (s *apertureAeroDFMSolver) Name() string   { return "Aperture L0/L2 Aero + DFM Feasibility" }
 func (s *apertureAeroDFMSolver) Domain() string { return "aero" }
 func (s *apertureAeroDFMSolver) Solve(ctx context.Context, _ map[string]float64) (ext.SolveResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return ext.SolveResult{}, err
 	}
@@ -355,13 +386,23 @@ func (e *apertureSTEPExporter) ID() string            { return "aperture.exporte
 func (e *apertureSTEPExporter) Label() string         { return "STEP AP242 Ed.3 CAD + PMI" }
 func (e *apertureSTEPExporter) FileExtension() string { return ".step" }
 func (e *apertureSTEPExporter) Export(ctx context.Context, targetPath string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if strings.TrimSpace(targetPath) == "" {
+		return fmt.Errorf("aperture: empty export target path")
 	}
 	if e.ctrl == nil || e.ctrl.Store == nil {
 		return fmt.Errorf("aperture: nil controller store")
 	}
-	raw, err := cad.ExportSTEPAP242(e.ctrl.Store.Snapshot(), cad.STEPPMIOptions{})
+	snap := e.ctrl.Store.Snapshot()
+	if snap == nil {
+		return fmt.Errorf("aperture: nil aircraft snapshot")
+	}
+	raw, err := cad.ExportSTEPAP242(snap, cad.STEPPMIOptions{})
 	if err != nil {
 		return err
 	}
@@ -379,13 +420,23 @@ func (e *apertureBlueprintZIPExporter) ID() string            { return "aperture
 func (e *apertureBlueprintZIPExporter) Label() string         { return "ASME Y14.5 Blueprint TDP ZIP" }
 func (e *apertureBlueprintZIPExporter) FileExtension() string { return ".zip" }
 func (e *apertureBlueprintZIPExporter) Export(ctx context.Context, targetPath string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if strings.TrimSpace(targetPath) == "" {
+		return fmt.Errorf("aperture: empty export target path")
 	}
 	if e.ctrl == nil || e.ctrl.Store == nil {
 		return fmt.Errorf("aperture: nil controller store")
 	}
-	pkg, err := blueprint.ExportTDP(ctx, e.ctrl.Store.Snapshot(), blueprint.TDPConfig{AllowPrototypeWaiver: true})
+	snap := e.ctrl.Store.Snapshot()
+	if snap == nil {
+		return fmt.Errorf("aperture: nil aircraft snapshot")
+	}
+	pkg, err := blueprint.ExportTDP(ctx, snap, blueprint.TDPConfig{AllowPrototypeWaiver: true})
 	if err != nil {
 		return err
 	}

@@ -291,3 +291,21 @@ func TestEvaluateDerivPopulatesAlphaDotHat(t *testing.T) {
 		t.Fatalf("expected non-zero AlphaDotHat during pitch/heave acceleration, got %g", ac.aeroQ.AlphaDotHat)
 	}
 }
+
+func TestAircraft6DOF_NilAndNonFiniteGuards(t *testing.T) {
+	ac := makeTestAircraft()
+	st := State6DOF{
+		AltM:    1000,
+		VelBody: math3d.Vec3{X: 100},
+		Quat:    math3d.IdentityQuat(),
+	}
+	// Nil state and nil control must not panic.
+	_ = ac.EvaluateDeriv(nil, nil, 0)
+	_ = ac.EvaluateDeriv(&st, nil, 0)
+	ac.StepRK4(nil, nil, 0.01)
+	ac.StepRK4(&st, nil, math.NaN())
+	ac.StepRK4(&st, nil, math.Inf(1))
+	if math.IsNaN(st.AltM) || math.IsNaN(st.VelBody.X) || st.TimeS != 0 {
+		t.Fatalf("non-finite dt corrupted state: %+v", st)
+	}
+}

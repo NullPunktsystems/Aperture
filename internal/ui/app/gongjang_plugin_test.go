@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	gjapp "github.com/cinderflaer/gongjang-core/pkg/app"
@@ -186,4 +187,69 @@ func TestAperturePluginHostAndHeadlessRender(t *testing.T) {
 	if !errors.Is(err, ext.ErrIncompatibleAPIVersion) {
 		t.Fatalf("expected ErrIncompatibleAPIVersion, got %v", err)
 	}
+}
+
+func TestAperturePlugin_EdgeCasesAndConcurrency(t *testing.T) {
+	t.Run("nil plugin rejected on RegisterExtensions", func(t *testing.T) {
+		var nilPlugin *AperturePlugin
+		if err := nilPlugin.RegisterExtensions(ext.NewRegistry()); err == nil {
+			t.Fatal("expected error from (*AperturePlugin)(nil).RegisterExtensions")
+		}
+	})
+
+	ctrl, err := NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	plugin := NewAperturePlugin(ctrl)
+	reg := ext.NewRegistry()
+	if err := plugin.RegisterExtensions(reg); err != nil {
+		t.Fatalf("RegisterExtensions: %v", err)
+	}
+
+	t.Run("exporters reject empty targetPath", func(t *testing.T) {
+		for _, ex := range reg.Exporters() {
+			if err := ex.Export(context.Background(), "   "); err == nil {
+				t.Errorf("exporter %q accepted whitespace targetPath", ex.ID())
+			}
+		}
+	})
+
+	t.Run("PrepareScene clears stale failing highlight when disabled", func(t *testing.T) {
+		sc := &gjscene.Scene{
+			FailingComponentIDs: []string{"wing_1"},
+			FailingComps:        map[uint32]bool{1: true},
+		}
+		ctrl.SetShowBuildabilityHighlight(false)
+		if err := reg.Renderers()[0].PrepareScene(sc); err != nil {
+			t.Fatalf("PrepareScene: %v", err)
+		}
+		if len(sc.FailingComponentIDs) != 0 || len(sc.FailingComps) != 0 {
+			t.Fatalf("expected stale failing highlights cleared, got ids=%v comps=%v", sc.FailingComponentIDs, sc.FailingComps)
+		}
+	})
+
+	t.Run("concurrent shading toggle and StatusBar are race-free", func(t *testing.T) {
+		var toggle ext.MenuExtension
+		for _, m := range reg.Menus() {
+			if m.ID() == "aperture.menu.toggle_shading" {
+				toggle = m
+				break
+			}
+		}
+		var wg sync.WaitGroup
+		for i := 0; i < 4; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for j := 0; j < 25; j++ {
+					plugin.SetViewportShading(gpuvk.ShadingPBR)
+					_ = plugin.ViewportShading()
+					_ = toggle.Execute(context.Background())
+					_ = plugin.StatusBar()
+				}
+			}()
+		}
+		wg.Wait()
+	})
 }

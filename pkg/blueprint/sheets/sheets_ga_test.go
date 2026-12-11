@@ -1,6 +1,7 @@
 package sheets
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -163,4 +164,60 @@ func TestBuildSet1GA_AuthenticISO128_MultiBodySections_GDT_And_BOM(t *testing.T)
 
 func compositeEmptyPlyBook() composite.PlyBook {
 	return composite.PlyBook{}
+}
+
+func TestSheets_NilModelExtremeSweepAndZeroMassEnvelope(t *testing.T) {
+	t.Run("GenerateAllSets nil model returns nil", func(t *testing.T) {
+		if docs := GenerateAllSets(nil, Config{}, nil, compositeEmptyPlyBook()); docs != nil {
+			t.Fatalf("expected nil docs for nil model, got %d", len(docs))
+		}
+	})
+
+	t.Run("BuildAircraftScene clamps extreme pi/2 sweep", func(t *testing.T) {
+		m := &model.AircraftModel{
+			Geometry: model.GeometryTree{
+				Wings: []model.WingSpec{{
+					ID:        "w_extreme",
+					Role:      "main_wing",
+					Symmetric: true,
+					Sections: []model.WingSection{
+						{SpanY: 0, Chord: 2.0, SweepRad: 0},
+						{SpanY: 5.0, Chord: 1.0, SweepRad: math.Pi / 2},
+					},
+				}},
+			},
+		}
+		sc := BuildAircraftScene(m)
+		if len(sc.Edges) == 0 {
+			t.Fatal("expected non-empty edges")
+		}
+		for i, e := range sc.Edges {
+			for _, v := range []float64{e.A.X, e.A.Y, e.A.Z, e.B.X, e.B.Y, e.B.Z} {
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					t.Fatalf("edge[%d] has non-finite coord: %+v", i, e)
+				}
+			}
+		}
+	})
+
+	t.Run("formatGAScale guards zero and NaN", func(t *testing.T) {
+		if got := formatGAScale(0); got != "1:100" {
+			t.Fatalf("formatGAScale(0) = %q, want 1:100", got)
+		}
+		if got := formatGAScale(math.NaN()); got != "1:100" {
+			t.Fatalf("formatGAScale(NaN) = %q, want 1:100", got)
+		}
+	})
+
+	t.Run("computeFlightEnvelopeData guards zero mass", func(t *testing.T) {
+		env := computeFlightEnvelopeData(nil, 0, 0, 0, 0, 0)
+		if !isFinite(env.vaKt) || !isFinite(env.vdKt) || env.vdKt <= 0 {
+			t.Fatalf("non-finite envelope speeds: va=%v vd=%v", env.vaKt, env.vdKt)
+		}
+		for i, v := range env.nStallPos {
+			if !isFinite(v) || !isFinite(env.nStallNeg[i]) || !isFinite(env.nBuffet[i]) {
+				t.Fatalf("non-finite V-n sample at %d", i)
+			}
+		}
+	})
 }

@@ -103,8 +103,8 @@ type ObliqueShockResult struct {
 // ObliqueShock solves the exact theta-beta-M relation for the weak oblique shock
 // at upstream Mach M1 > 1 and flow deflection angle theta > 0 [rad].
 func ObliqueShock(m1, theta float64) (ObliqueShockResult, error) {
-	if m1 <= 1.0 {
-		return ObliqueShockResult{}, errors.New("highspeed: oblique shock requires M1 > 1")
+	if math.IsNaN(m1) || math.IsInf(m1, 0) || math.IsNaN(theta) || math.IsInf(theta, 0) || m1 <= 1.0 {
+		return ObliqueShockResult{}, errors.New("highspeed: oblique shock requires finite M1 > 1 and finite theta")
 	}
 	if theta <= 0 {
 		return ObliqueShockResult{
@@ -202,8 +202,11 @@ func ObliqueShock(m1, theta float64) (ObliqueShockResult, error) {
 
 // PrandtlMeyerNu returns the exact Prandtl-Meyer expansion angle nu(M) [rad] for M >= 1.
 func PrandtlMeyerNu(m float64) float64 {
-	if m <= 1.0 {
+	if math.IsNaN(m) || m <= 1.0 {
 		return 0
+	}
+	if math.IsInf(m, 1) {
+		return 0.5 * math.Pi * (math.Sqrt((gamma+1.0)/(gamma-1.0)) - 1.0)
 	}
 	k := math.Sqrt((gamma + 1.0) / (gamma - 1.0))
 	m2m1 := math.Sqrt(m*m - 1.0)
@@ -212,6 +215,9 @@ func PrandtlMeyerNu(m float64) float64 {
 
 // InversePrandtlMeyer inverts nu(M) = targetNu [rad] via Newton-Raphson to < 1e-13.
 func InversePrandtlMeyer(targetNu float64) (float64, error) {
+	if math.IsNaN(targetNu) || math.IsInf(targetNu, 0) {
+		return 0, errors.New("highspeed: non-finite Prandtl-Meyer angle")
+	}
 	if targetNu < 0 {
 		return 1.0, errors.New("highspeed: negative Prandtl-Meyer angle")
 	}
@@ -390,8 +396,20 @@ func ShockExpansion2D(sec *aero.AirfoilSection, mach, alpha float64) (cl, cdw, c
 // wave drag D_w / q [m^2] and CD_wave = (D_w / q) / S_ref directly from Mach-cut
 // cross-sectional area distributions A(x, theta).
 func EmintonLordWaveDrag(dist aero.AreaDistribution, sRef float64) (dwOverQ, cdWave float64, err error) {
-	if len(dist.XStations) < 5 || len(dist.Areas) == 0 || dist.Length <= 0 {
+	if len(dist.XStations) < 5 || len(dist.Areas) == 0 || math.IsNaN(dist.Length) || math.IsInf(dist.Length, 0) || dist.Length <= 0 {
 		return 0, 0, errors.New("highspeed: invalid AreaDistribution")
+	}
+	for _, x := range dist.XStations {
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return 0, 0, errors.New("highspeed: non-finite XStation in AreaDistribution")
+		}
+	}
+	for _, areaCut := range dist.Areas {
+		for _, a := range areaCut {
+			if math.IsNaN(a) || math.IsInf(a, 0) {
+				return 0, 0, errors.New("highspeed: non-finite area in AreaDistribution")
+			}
+		}
 	}
 	x0 := dist.XStations[0]
 	L := dist.Length
@@ -470,7 +488,7 @@ func EmintonLordWaveDrag(dist aero.AreaDistribution, sRef float64) (dwOverQ, cdW
 		sumDwQ += dwCut
 	}
 	dwOverQ = sumDwQ / float64(len(dist.Areas))
-	if sRef > 0 {
+	if !math.IsNaN(sRef) && !math.IsInf(sRef, 0) && sRef > 0 {
 		cdWave = dwOverQ / sRef
 	}
 	return dwOverQ, cdWave, nil
@@ -503,14 +521,16 @@ func PolhamusVortexLift(alpha, kp, kv, sweepLE float64) PolhamusResult {
 	clP := kp * s * c * c
 	clV := kv * s * s * c
 
+	rollOff := 1.0
 	breakdown := absA > alphaBD
 	if breakdown {
 		da := absA - alphaBD
-		rollOff := math.Exp(-(da / 0.22) * (da / 0.22))
+		rollOff = math.Exp(-(da / 0.22) * (da / 0.22))
 		clV *= rollOff
 	}
 	clTot := signA * (clP + clV)
-	cdi := clTot * math.Tan(alpha)
+	// Exact identity: clTot * tan(alpha) = (kp*sin*cos + kv*sin^2*rollOff) * sin, avoiding 0*Inf at alpha=±pi/2.
+	cdi := s * (kp*s*c + kv*s*s*rollOff)
 	return PolhamusResult{
 		CLPotential:     signA * clP,
 		CLVortex:        signA * clV,
@@ -524,6 +544,14 @@ func PolhamusVortexLift(alpha, kp, kv, sweepLE float64) PolhamusResult {
 // ViternaPostStall smoothly blends attached aerodynamic (cl, cd) into flat-plate
 // crossflow aerodynamics across [-180 deg, +180 deg] for 6-DOF spin/departure continuity.
 func ViternaPostStall(alpha, alphaStall, clStall, cdStall, ar float64) (cl, cd float64) {
+	if math.IsNaN(alpha) || math.IsInf(alpha, 0) || math.IsNaN(alphaStall) || math.IsInf(alphaStall, 0) {
+		return clStall, cdStall
+	}
+	if alphaStall <= 1e-4 {
+		alphaStall = 1e-4
+	} else if alphaStall > 0.5*math.Pi-1e-3 {
+		alphaStall = 0.5*math.Pi - 1e-3
+	}
 	absA := math.Abs(alpha)
 	if absA <= alphaStall {
 		return clStall, cdStall
@@ -576,14 +604,19 @@ func DepartureMetrics(alpha, cnBeta, clBeta, cnDa, clDa, ixx, izz float64) (cnBe
 // SupersonicHeatFlux estimates convective aerodynamic heating q_w [W/m^2] via
 // Eckert reference enthalpy and Reynolds analogy (St = Cf / (2 * Pr^(2/3))).
 func SupersonicHeatFlux(mach, ue, cf, tWall float64, state atmo.AtmoState) float64 {
-	if mach <= 0.5 || cf <= 0 {
+	if math.IsNaN(mach) || math.IsInf(mach, 0) ||
+		math.IsNaN(ue) || math.IsInf(ue, 0) ||
+		math.IsNaN(cf) || math.IsInf(cf, 0) ||
+		math.IsNaN(state.T) || math.IsInf(state.T, 0) || state.T <= 0 ||
+		math.IsNaN(state.Rho) || math.IsInf(state.Rho, 0) || state.Rho <= 0 ||
+		mach <= 0.5 || cf <= 0 {
 		return 0
 	}
 	const cpAir = 1004.5 // [J/(kg*K)]
 	const pr = 0.71
 	const rRec = 0.89
 	tRec := state.T * (1.0 + rRec*0.5*(gamma-1.0)*mach*mach)
-	if tWall <= 0 {
+	if math.IsNaN(tWall) || math.IsInf(tWall, 0) || tWall <= 0 {
 		tWall = 300.0
 	}
 	tStar := state.T * (0.5 + 0.039*mach*mach + 0.5*(tWall/state.T))
@@ -710,8 +743,9 @@ func evalWingChordAtEta(w model.WingSpec, eta float64) float64 {
 		return 1.0
 	}
 	if len(w.Sections) == 1 {
-		if w.Sections[0].Chord > 0 && !math.IsNaN(w.Sections[0].Chord) {
-			return w.Sections[0].Chord
+		c := w.Sections[0].Chord
+		if c > 0 && !math.IsNaN(c) && !math.IsInf(c, 0) {
+			return c
 		}
 		return 1.0
 	}
@@ -720,10 +754,16 @@ func evalWingChordAtEta(w model.WingSpec, eta float64) float64 {
 	span := y1 - y0
 	if span <= 1e-6 || math.IsNaN(span) || math.IsInf(span, 0) {
 		c := w.Sections[0].Chord
-		if c > 0 && !math.IsNaN(c) {
+		if c > 0 && !math.IsNaN(c) && !math.IsInf(c, 0) {
 			return c
 		}
 		return 1.0
+	}
+	safeChord := func(c float64) float64 {
+		if math.IsNaN(c) || math.IsInf(c, 0) || c < 0.05 {
+			return 0.05
+		}
+		return c
 	}
 	yTarget := y0 + eta*span
 	for i := 0; i < len(w.Sections)-1; i++ {
@@ -734,12 +774,12 @@ func evalWingChordAtEta(w model.WingSpec, eta float64) float64 {
 			if math.Abs(dy) > 1e-9 {
 				t = math.Max(0, math.Min(1, (yTarget-a.SpanY)/dy))
 			}
-			ca := math.Max(0.05, a.Chord)
-			cb := math.Max(0.05, b.Chord)
+			ca := safeChord(a.Chord)
+			cb := safeChord(b.Chord)
 			return ca + t*(cb-ca)
 		}
 	}
-	return math.Max(0.05, w.Sections[len(w.Sections)-1].Chord)
+	return safeChord(w.Sections[len(w.Sections)-1].Chord)
 }
 
 func estimateWingThicknessRatio(w model.WingSpec) float64 {

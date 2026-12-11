@@ -226,3 +226,78 @@ func TestComputeLoadDrivenRibEtas(t *testing.T) {
 		t.Fatalf("empty WingSpec rib etas invalid: %v", emptyEtas)
 	}
 }
+
+func TestHighSpeedSolvers_NonFiniteAndSingularityGuards(t *testing.T) {
+	t.Run("ObliqueShock rejects NaN and Inf", func(t *testing.T) {
+		if _, err := ObliqueShock(math.NaN(), 0.1); err == nil {
+			t.Error("expected error for NaN Mach")
+		}
+		if _, err := ObliqueShock(math.Inf(1), 0.1); err == nil {
+			t.Error("expected error for +Inf Mach")
+		}
+		if _, err := ObliqueShock(2.0, math.NaN()); err == nil {
+			t.Error("expected error for NaN theta")
+		}
+	})
+
+	t.Run("PrandtlMeyer guards NaN and Inf", func(t *testing.T) {
+		if v := PrandtlMeyerNu(math.NaN()); math.IsNaN(v) || v != 0 {
+			t.Errorf("PrandtlMeyerNu(NaN) = %v, want 0", v)
+		}
+		if _, err := InversePrandtlMeyer(math.NaN()); err == nil {
+			t.Error("expected error from InversePrandtlMeyer(NaN)")
+		}
+	})
+
+	t.Run("EmintonLordWaveDrag rejects non-finite length and stations", func(t *testing.T) {
+		dist := aero.AreaDistribution{
+			XStations: []float64{0, 1, 2, 3, 4},
+			Areas:     [][]float64{{0, 1, math.NaN(), 1, 0}},
+			Length:    4,
+		}
+		if _, _, err := EmintonLordWaveDrag(dist, 20); err == nil {
+			t.Error("expected error for NaN area sample")
+		}
+		dist.Areas = [][]float64{{0, 1, 2, 1, 0}}
+		dist.Length = math.NaN()
+		if _, _, err := EmintonLordWaveDrag(dist, 20); err == nil {
+			t.Error("expected error for NaN length")
+		}
+	})
+
+	t.Run("PolhamusVortexLift finite at alpha=pi/2", func(t *testing.T) {
+		res := PolhamusVortexLift(0.5*math.Pi, 2.0, 3.0, 60.0*math.Pi/180.0)
+		if math.IsNaN(res.CDi) || math.IsInf(res.CDi, 0) || math.IsNaN(res.CLTotal) {
+			t.Fatalf("non-finite Polhamus result at pi/2: %+v", res)
+		}
+	})
+
+	t.Run("ViternaPostStall finite at alphaStall=pi/2", func(t *testing.T) {
+		cl, cd := ViternaPostStall(1.2, 0.5*math.Pi, 1.1, 0.1, 6.0)
+		if math.IsNaN(cl) || math.IsInf(cl, 0) || math.IsNaN(cd) || math.IsInf(cd, 0) {
+			t.Fatalf("non-finite ViternaPostStall: cl=%v cd=%v", cl, cd)
+		}
+	})
+
+	t.Run("SupersonicHeatFlux guards zero ambient T", func(t *testing.T) {
+		q := SupersonicHeatFlux(2.0, 600, 0.003, 350, atmo.AtmoState{T: 0, Rho: 1.0})
+		if q != 0 || math.IsNaN(q) || math.IsInf(q, 0) {
+			t.Fatalf("expected 0 heat flux for T=0, got %v", q)
+		}
+	})
+
+	t.Run("ComputeLoadDrivenRibEtas guards NaN chords", func(t *testing.T) {
+		w := model.WingSpec{
+			Sections: []model.WingSection{
+				{SpanY: 0, Chord: math.NaN()},
+				{SpanY: 5, Chord: math.Inf(1)},
+			},
+		}
+		etas := ComputeLoadDrivenRibEtas(w, 9.0, 8)
+		for i, e := range etas {
+			if math.IsNaN(e) || math.IsInf(e, 0) {
+				t.Fatalf("non-finite rib eta[%d]=%v", i, e)
+			}
+		}
+	})
+}

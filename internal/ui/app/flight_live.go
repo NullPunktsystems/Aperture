@@ -106,7 +106,11 @@ type LiveFlySession struct {
 func (c *Controller) EnsureControlMixer() *kinematics.ControlMixer {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.ensureMixerForModelLocked(c.Store.Snapshot())
+	var cur *model.AircraftModel
+	if c.Store != nil {
+		cur = c.Store.Snapshot()
+	}
+	c.ensureMixerForModelLocked(cur)
 	return c.ControlMixer
 }
 
@@ -129,7 +133,10 @@ func (c *Controller) ensureMixerForModelLocked(cur *model.AircraftModel) {
 // moving-part fields, and optionally triggers a scene rebuild.
 func (c *Controller) SyncMixerToRig(axes map[kinematics.InputChannel]float64, dt float64, rebuild bool) map[string]float64 {
 	c.mu.Lock()
-	cur := c.Store.Snapshot()
+	var cur *model.AircraftModel
+	if c.Store != nil {
+		cur = c.Store.Snapshot()
+	}
 	c.ensureMixerForModelLocked(cur)
 	if c.LiveRig == nil {
 		c.LiveRig = kinematics.DefaultRigForModel(cur)
@@ -272,7 +279,10 @@ func (c *Controller) ResetLiveFlightRunway() {
 
 func (c *Controller) initLiveFlightState(mode string, altM, tasMS, throttle, flaps, airbrake, gear float64) {
 	c.mu.Lock()
-	cur := c.Store.Snapshot()
+	var cur *model.AircraftModel
+	if c.Store != nil {
+		cur = c.Store.Snapshot()
+	}
 	c.ensureMixerForModelLocked(cur)
 	if c.LiveRig == nil {
 		c.LiveRig = kinematics.DefaultRigForModel(cur)
@@ -353,7 +363,10 @@ func (c *Controller) initLiveFlightState(mode string, altM, tasMS, throttle, fla
 }
 
 func (c *Controller) buildLiveFlyPhysicsLocked(cur *model.AircraftModel) (flight.Aircraft6DOF, *liveFlyAeroModel, *liveFlyPropModel, float64) {
-	ref := cur.Ref
+	var ref model.ReferenceGeom
+	if cur != nil {
+		ref = cur.Ref
+	}
 	if ref.SRef < 2.0 {
 		ref.SRef = 27.87
 	}
@@ -648,8 +661,8 @@ func (c *Controller) StepLiveFlight(dt float64) {
 
 		c.LiveFly.ac6.StepRK4(s, &ctrlIn, subDt)
 
-		// Guard against numerical NaN/Inf.
-		if math.IsNaN(s.AltM) || math.IsInf(s.AltM, 0) || math.IsNaN(s.VelBody.X) {
+		// Guard against numerical NaN/Inf across all integrated state components.
+		if !isFiniteState6DOF(s) {
 			s.AltM = math.Max(0, c.LiveFly.Telemetry.AltM)
 			s.VelBody = math3d.Vec3{X: 120, Y: 0, Z: 0}
 			s.OmegaBody = math3d.Vec3{}
@@ -884,7 +897,8 @@ func (a *liveFlyAeroModel) Lookup(in *flight.AeroQuery, out *flight.AeroCoeffs) 
 
 	cl := a.cl0 + a.clAlpha*effAlpha + 0.55*a.flapFrac + 0.35*de
 	cd := a.cd0 + a.kInd*cl*cl + stallCD + 0.035*a.flapFrac + 0.095*a.brakeFrac + 0.025*a.gearFrac + 0.12*beta*beta
-	cy := -0.65*beta + 0.22*dr
+	// Pilot-command sign convention: +dr = yaw right (rudder TE right -> sideforce -Y, yawing moment +Cn).
+	cy := -0.65*beta - 0.22*dr
 
 	sinA, cosA := math.Sincos(alpha)
 	cx := cl*sinA - cd*cosA
@@ -893,7 +907,7 @@ func (a *liveFlyAeroModel) Lookup(in *flight.AeroQuery, out *flight.AeroCoeffs) 
 	// Pitch, roll, yaw moments with crisp FBW/SAS rate damping for responsive flight feel.
 	cm := -0.45*alpha + 1.35*de - 11.5*in.QHat - 3.0*in.AlphaDotHat
 	clRoll := -0.09*beta + 0.42*da - 0.52*in.PHat + 0.06*in.RHat
-	cnYaw := 0.18*beta - 0.14*dr - 0.28*in.RHat
+	cnYaw := 0.18*beta + 0.14*dr - 0.28*in.RHat
 
 	out.CL = cl
 	out.CD = cd
@@ -996,6 +1010,24 @@ func clamp01F64(v float64) float64 {
 		return 1
 	}
 	return v
+}
+
+func isFiniteState6DOF(s *flight.State6DOF) bool {
+	if s == nil {
+		return false
+	}
+	vals := []float64{
+		s.AltM, s.LatRad, s.LonRad,
+		s.VelBody.X, s.VelBody.Y, s.VelBody.Z,
+		s.OmegaBody.X, s.OmegaBody.Y, s.OmegaBody.Z,
+		s.Quat.W, s.Quat.X, s.Quat.Y, s.Quat.Z,
+	}
+	for _, v := range vals {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return false
+		}
+	}
+	return s.Quat.NormSq() > 1e-12
 }
 
 func clampF64App(v, lo, hi float64) float64 {

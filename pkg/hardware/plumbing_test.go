@@ -375,4 +375,37 @@ func TestExhaustPlumeThermalImpingementAndShroudGap(t *testing.T) {
 			t.Fatalf("expected 0 plume hazards for clean unobstructed aft exhaust, got %+v", rep.PlumeHazards)
 		}
 	})
+
+	t.Run("long hardware item entering expanding plume cone aft of front face triggers hazard", func(t *testing.T) {
+		t.Parallel()
+		layout := &hardware.HardwareLayout{FuelFraction: 1.0}
+		eng, err := layout.AddFromCatalog("f110_ge_129", "main_engine", math3d.Vec3{X: 10.0, Y: 0.0, Z: 0.0}, false)
+		if err != nil {
+			t.Fatalf("AddFromCatalog engine: %v", err)
+		}
+		xExit := eng.PositionCAD.X + 0.5*eng.LengthM
+		// Place a 3.0m-long pod starting 0.2m aft of exit, offset laterally so its front face
+		// clears the narrow exit cone (r0 ≈ 0.45m) while its aft end enters the expanding 9.5 deg cone.
+		layout.Items = append(layout.Items, hardware.HardwareItem{
+			ID:          "aft_side_pod",
+			Name:        "Aft Side Sensor Pod",
+			Category:    hardware.CategoryAvionics,
+			PositionCAD: math3d.Vec3{X: xExit + 1.7, Y: 0.72, Z: 0.0},
+			LengthM:     3.0,
+			WidthM:      0.24,
+			HeightM:     0.24,
+			DryMassKg:   18.0,
+		})
+		rep := hardware.ComputePropulsionPlumbing(nil, layout, 0.85)
+		found := false
+		for _, h := range rep.PlumeHazards {
+			if h.Kind == "hardware_item" && h.TargetID == "aft_side_pod" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected hardware_item plume hazard for aft_side_pod entering expanding cone, got %+v", rep.PlumeHazards)
+		}
+	})
 }

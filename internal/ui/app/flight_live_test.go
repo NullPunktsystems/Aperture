@@ -168,3 +168,44 @@ func TestLiveFlight_ControlSurfaceDeflectionsAndSlatSpeedbrakeCoupling(t *testin
 		t.Errorf("expected RudderDeg > 5 deg on KeyYawRight, got %.2f", ctrl.RudderDeg)
 	}
 }
+
+func TestLiveFlight_YawRightTurnsRightAndNaNStateRecovers(t *testing.T) {
+	t.Run("KeyYawRight yaws nose right in airborne flight", func(t *testing.T) {
+		ctrl, err := NewController(nil)
+		if err != nil {
+			t.Fatalf("NewController: %v", err)
+		}
+		ctrl.StartLiveFlight()
+		ctrl.LiveFly.Input.KeyYawRight = true
+		for i := 0; i < 45; i++ {
+			ctrl.StepLiveFlight(1.0 / 60.0)
+		}
+		ctrl.LiveFly.Input.KeyYawRight = false
+
+		hdg := ctrl.LiveFly.Telemetry.HeadingDeg
+		if hdg <= 1.0 || hdg >= 180.0 {
+			t.Fatalf("expected right yaw to increase heading clockwise from 0 deg into (1, 180), got %.2f deg", hdg)
+		}
+	})
+
+	t.Run("nil store and NaN state recovery do not panic", func(t *testing.T) {
+		ctrl := &Controller{}
+		if mx := ctrl.EnsureControlMixer(); mx == nil {
+			t.Fatal("expected non-nil ControlMixer even with nil Store")
+		}
+		_ = ctrl.SyncMixerToRig(nil, 0, false)
+
+		ctrl2, err := NewController(nil)
+		if err != nil {
+			t.Fatalf("NewController: %v", err)
+		}
+		ctrl2.StartLiveFlight()
+		ctrl2.mu.Lock()
+		ctrl2.LiveFly.State.VelBody.Y = math.NaN()
+		ctrl2.mu.Unlock()
+		ctrl2.StepLiveFlight(1.0 / 60.0)
+		if math.IsNaN(ctrl2.LiveFly.Telemetry.AirspeedMS) || math.IsInf(ctrl2.LiveFly.Telemetry.AirspeedMS, 0) {
+			t.Fatalf("expected NaN VelBody.Y to recover cleanly, got airspeed=%v", ctrl2.LiveFly.Telemetry.AirspeedMS)
+		}
+	})
+}

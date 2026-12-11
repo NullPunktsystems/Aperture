@@ -569,9 +569,16 @@ func numArgOK(args map[string]any, key string) (float64, bool) {
 func toFloat(v any) (float64, bool) {
 	switch x := v.(type) {
 	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return 0, false
+		}
 		return x, true
 	case float32:
-		return float64(x), true
+		f := float64(x)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
 	case int:
 		return float64(x), true
 	case int64:

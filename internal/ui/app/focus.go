@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 	"math"
-	"sync"
 	"time"
 
 	"github.com/cinderflaer/aperture/pkg/hardware"
@@ -53,18 +52,11 @@ type focusState struct {
 	animating    bool
 }
 
-var (
-	focusRegistryMu sync.Mutex
-	focusRegistry   = make(map[*Controller]*focusState)
-)
-
 func (c *Controller) getFocusStateLocked() *focusState {
-	st, ok := focusRegistry[c]
-	if !ok {
-		st = &focusState{dimAlpha: 1.0}
-		focusRegistry[c] = st
+	if c.focus == nil {
+		c.focus = &focusState{dimAlpha: 1.0}
 	}
-	return st
+	return c.focus
 }
 
 // FocusSnapshot returns a race-free snapshot of the current Part Focus Isolation state.
@@ -72,10 +64,10 @@ func (c *Controller) FocusSnapshot() FocusSnapshot {
 	if c == nil {
 		return FocusSnapshot{DimAlpha: 1.0}
 	}
-	focusRegistryMu.Lock()
-	defer focusRegistryMu.Unlock()
-	st, ok := focusRegistry[c]
-	if !ok {
+	c.focusMu.Lock()
+	defer c.focusMu.Unlock()
+	st := c.focus
+	if st == nil {
 		return FocusSnapshot{DimAlpha: 1.0}
 	}
 	return FocusSnapshot{
@@ -96,10 +88,10 @@ func (c *Controller) IsFocusActive() bool {
 	if c == nil {
 		return false
 	}
-	focusRegistryMu.Lock()
-	defer focusRegistryMu.Unlock()
-	st, ok := focusRegistry[c]
-	return ok && st.active && !st.exiting
+	c.focusMu.Lock()
+	defer c.focusMu.Unlock()
+	st := c.focus
+	return st != nil && st.active && !st.exiting
 }
 
 // IsFocusAnimating reports whether a smooth focus or unfocus camera glide is in progress.
@@ -107,10 +99,10 @@ func (c *Controller) IsFocusAnimating() bool {
 	if c == nil {
 		return false
 	}
-	focusRegistryMu.Lock()
-	defer focusRegistryMu.Unlock()
-	st, ok := focusRegistry[c]
-	return ok && st.animating
+	c.focusMu.Lock()
+	defer c.focusMu.Unlock()
+	st := c.focus
+	return st != nil && st.animating
 }
 
 // StopCameraGlide cancels any in-progress camera glide while preserving the current
@@ -119,10 +111,10 @@ func (c *Controller) StopCameraGlide() {
 	if c == nil {
 		return
 	}
-	focusRegistryMu.Lock()
-	st, ok := focusRegistry[c]
-	if !ok || !st.animating {
-		focusRegistryMu.Unlock()
+	c.focusMu.Lock()
+	st := c.focus
+	if st == nil || !st.animating {
+		c.focusMu.Unlock()
 		return
 	}
 	st.animating = false
@@ -137,7 +129,7 @@ func (c *Controller) StopCameraGlide() {
 	} else if st.active {
 		st.dimAlpha = FocusDimTargetAlpha
 	}
-	focusRegistryMu.Unlock()
+	c.focusMu.Unlock()
 }
 
 // FocusSelectedPart smoothly glides the camera onto the currently selected
@@ -176,7 +168,9 @@ func (c *Controller) focusSelectedPartAt(now time.Time) bool {
 		return false
 	}
 
+	c.mu.RLock()
 	curCam := c.Camera
+	c.mu.RUnlock()
 	diag := bbox.Max.Sub(bbox.Min).Norm()
 	dist := math.Max(1.1, diag*1.45)
 	targetCam := curCam
@@ -184,7 +178,7 @@ func (c *Controller) focusSelectedPartAt(now time.Time) bool {
 	targetCam.Distance = dist
 	targetCam.OrthoHalfH = math.Max(0.6, diag*0.65)
 
-	focusRegistryMu.Lock()
+	c.focusMu.Lock()
 	fs := c.getFocusStateLocked()
 	if !fs.active {
 		fs.returnCam = curCam
@@ -203,7 +197,7 @@ func (c *Controller) focusSelectedPartAt(now time.Time) bool {
 	fs.animStart = now
 	fs.animDur = FocusGlideDuration
 	fs.animating = true
-	focusRegistryMu.Unlock()
+	c.focusMu.Unlock()
 
 	c.MarkDirty(DirtyCamera | DirtyLayout)
 	return true
@@ -220,12 +214,14 @@ func (c *Controller) unfocusPartAt(now time.Time) bool {
 	if c == nil {
 		return false
 	}
+	c.mu.RLock()
 	curCam := c.Camera
+	c.mu.RUnlock()
 
-	focusRegistryMu.Lock()
-	fs, ok := focusRegistry[c]
-	if !ok || !fs.active || fs.exiting {
-		focusRegistryMu.Unlock()
+	c.focusMu.Lock()
+	fs := c.focus
+	if fs == nil || !fs.active || fs.exiting {
+		c.focusMu.Unlock()
 		return false
 	}
 	fs.exiting = true
@@ -236,7 +232,7 @@ func (c *Controller) unfocusPartAt(now time.Time) bool {
 	fs.animStart = now
 	fs.animDur = FocusGlideDuration
 	fs.animating = true
-	focusRegistryMu.Unlock()
+	c.focusMu.Unlock()
 
 	c.MarkDirty(DirtyCamera | DirtyLayout)
 	return true
@@ -249,10 +245,10 @@ func (c *Controller) StepCameraGlide(now time.Time) bool {
 	if c == nil {
 		return false
 	}
-	focusRegistryMu.Lock()
-	fs, ok := focusRegistry[c]
-	if !ok || !fs.animating {
-		focusRegistryMu.Unlock()
+	c.focusMu.Lock()
+	fs := c.focus
+	if fs == nil || !fs.animating {
+		c.focusMu.Unlock()
 		return false
 	}
 
@@ -291,9 +287,11 @@ func (c *Controller) StepCameraGlide(now time.Time) bool {
 		}
 	}
 	stillAnimating := fs.animating
-	focusRegistryMu.Unlock()
+	c.focusMu.Unlock()
 
+	c.mu.Lock()
 	c.Camera = nextCam
+	c.mu.Unlock()
 	c.MarkDirty(DirtyCamera)
 	return stillAnimating
 }
