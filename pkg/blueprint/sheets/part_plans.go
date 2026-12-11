@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/cinderflaer/aperture/pkg/blueprint/hlr"
 	"github.com/cinderflaer/aperture/pkg/blueprint/layout"
 	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
 	"github.com/cinderflaer/aperture/pkg/blueprint/vector"
@@ -14,6 +15,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/cinderflaer/aperture/pkg/render/scene"
 )
 
 // SheetConfig aliases Config for callers configuring per-part manufacturing sheets.
@@ -339,7 +341,7 @@ func buildFuselagePartSheet(
 		doc,
 		standards.LayerDimGDT,
 		math3d.Vec2{X: sideBaseX, Y: sideMidY + bodyHMM*0.5*viewScale + 16.0*tScale},
-		3.8*tScale,
+		4.2*tScale,
 		vector.AlignLeft,
 		fmt.Sprintf("SIDE PROFILE (FS/WL) - SCALE %s | STA 0 = %.1f mm", tb.ScaleLabel, originXMM),
 	)
@@ -426,63 +428,62 @@ func buildFuselagePartSheet(
 	)
 
 	// Bulkhead and skin flat-pattern cut table (bottom-left).
-	tblX := x0 + 6.0
-	tblTopY := y0 + drawH*0.28
+	tblX := x0 + 6.0*tScale
+	tblTopY := y0 + drawH*0.29
 	doc.AddText(
 		standards.LayerDimGDT,
 		tblX,
 		tblTopY,
-		2.4,
+		3.2*tScale,
 		vector.AlignLeft,
-		"BULKHEAD & SKIN FLAT-PATTERN CUT TABLE (ALL DIMENSIONS IN mm / cm2):",
+		"BULKHEAD & SKIN FLAT-PATTERN CUT TABLE (mm / cm2):",
 		true,
 	)
-	tblY := tblTopY - 5.5
+	tblY := tblTopY - 6.2*tScale
 	doc.AddText(
 		standards.LayerDimGDT,
 		tblX,
 		tblY,
-		2.0,
+		2.7*tScale,
 		vector.AlignLeft,
-		"STA | X (mm)   | W (mm)  | H (mm)  | Z_C (mm) | PERIM (mm) | AREA (cm2) | MATERIAL",
+		"STA | X (mm)  | W (mm) | H (mm) | PERIM (mm) | AREA (cm2) | MATL",
 		true,
 	)
-	doc.AddLine(standards.LayerDatumGrid, tblX, tblY-1.5, x0+leftW, tblY-1.5)
+	doc.AddLine(standards.LayerDatumGrid, tblX, tblY-1.6*tScale, x0+leftW, tblY-1.6*tScale)
 
-	tableRows := selectEvenlySpacedIndices(len(metrics), 16)
-	matShort := abbreviateMaterialSpec(defaultMatl, 18)
+	tableRows := selectEvenlySpacedIndices(len(metrics), 12)
+	matShort := abbreviateMaterialSpec(defaultMatl, 14)
 	for _, idx := range tableRows {
-		tblY -= 4.8
-		if tblY < y0+10.0 {
+		tblY -= 5.6 * tScale
+		if tblY < y0+12.0*tScale {
 			break
 		}
 		bm := metrics[idx]
 		row := fmt.Sprintf(
-			"F%02d | %8.1f | %7.1f | %7.1f | %8.1f | %10.1f | %10.1f | %s",
+			"F%02d | %7.1f | %6.1f | %6.1f | %10.1f | %10.1f | %s",
 			bm.index,
 			bm.stationXMM,
 			bm.widthMM,
 			bm.heightMM,
-			bm.centerZMM,
 			bm.perimeterMM,
 			bm.areaCM2,
 			matShort,
 		)
-		doc.AddText(standards.LayerDimGDT, tblX, tblY, 1.9, vector.AlignLeft, row, true)
+		doc.AddText(standards.LayerDimGDT, tblX, tblY, 2.6*tScale, vector.AlignLeft, row, true)
 	}
 
 	// Right column: true-scale bulkhead cross-section cuts grid.
 	gridX0 := x0 + drawW*0.50
-	gridX1 := x1 - 4.0
-	gridY0 := y0 + spec.TitleBlockH + 10.0
-	gridY1 := y1 - 18.0
+	gridX1 := x1 - 4.0*tScale
+	gridY0 := y0 + spec.TitleBlockH + 10.0*tScale
+	gridY1 := y1 - 18.0*tScale
 	doc.AddText(
 		standards.LayerDimGDT,
 		gridX0,
-		gridY1+2.5,
-		2.6,
+		gridY1+2.5*tScale,
+		3.2*tScale,
 		vector.AlignLeft,
-		fmt.Sprintf("TRUE-SCALE BULKHEAD CROSS-SECTION CUTS | GAUGE=%.2f mm | RIVET PITCH=%.1f mm", wallGaugeMM, rivetPitchMM),
+		fmt.Sprintf("BULKHEAD CROSS-SECTIONS | GAUGE=%.2f mm | RIVET PITCH=%.1f mm", wallGaugeMM, rivetPitchMM),
 		true,
 	)
 
@@ -505,11 +506,11 @@ func buildFuselagePartSheet(
 	cellH := (gridY1 - gridY0) / float64(rows)
 
 	maxDimMM := math.Max(1.0, math.Max(maxWMM, maxHMM))
-	cellScale := layout.SelectPreferredScale(
-		maxDimMM/1000.0,
-		maxDimMM/1000.0,
-		math.Max(12.0, cellW-16.0),
-		math.Max(12.0, cellH-24.0),
+	cellScale := selectDensePartScale(
+		maxDimMM,
+		maxDimMM,
+		math.Max(14.0, cellW-18.0*tScale),
+		math.Max(14.0, cellH-30.0*tScale),
 	)
 
 	for slot, idx := range pickIdx {
@@ -520,11 +521,11 @@ func buildFuselagePartSheet(
 		cy1 := gridY1 - float64(r)*cellH
 		cy0 := cy1 - cellH
 
-		doc.AddRect(standards.LayerDatumGrid, cx0+1.5, cy0+1.5, cellW-3.0, cellH-3.0)
+		doc.AddRect(standards.LayerDatumGrid, cx0+1.5*tScale, cy0+1.5*tScale, cellW-3.0*tScale, cellH-3.0*tScale)
 		centerX := cx0 + 0.5*cellW
 		centerY := cy0 + 0.54*cellH
 
-		halfSpan := math.Min(cellW, cellH) * 0.30
+		halfSpan := math.Min(cellW, cellH) * 0.28
 		doc.AddLine(standards.LayerCenterline, centerX-halfSpan, centerY, centerX+halfSpan, centerY)
 		doc.AddLine(standards.LayerCenterline, centerX, centerY-halfSpan, centerX, centerY+halfSpan)
 
@@ -537,18 +538,18 @@ func buildFuselagePartSheet(
 				inner[k] = math3d.Vec2{X: centerX + p.X*insetScale*cellScale, Y: centerY + p.Y*insetScale*cellScale}
 			}
 			if bm.closed && len(outer) >= 3 {
-				doc.AddHatch45Polygon(standards.LayerHatch, outer, 3.2)
+				doc.AddHatch45Polygon(standards.LayerHatch, outer, 3.2*tScale)
 			}
 			doc.AddPolyline(standards.LayerOMLVisible, outer, bm.closed)
 			doc.AddPolyline(standards.LayerIMLVisible, inner, bm.closed)
 		}
 
-		lbl1 := fmt.Sprintf("F%02d STA X=%.1f mm (%s)", bm.index, bm.stationXMM, standards.FormatScale(cellScale))
-		lbl2 := fmt.Sprintf("W=%.1f mm H=%.1f mm P=%.1f mm", bm.widthMM, bm.heightMM, bm.perimeterMM)
-		lbl3 := fmt.Sprintf("T=%.2f mm RIVET=%.1f mm", bm.wallGaugeMM, bm.rivetPitchMM)
-		doc.AddText(standards.LayerDimGDT, cx0+3.5, cy1-5.5, 1.9, vector.AlignLeft, lbl1, true)
-		doc.AddText(standards.LayerDimGDT, cx0+3.5, cy0+7.2, 1.8, vector.AlignLeft, lbl2, true)
-		doc.AddText(standards.LayerDimGDT, cx0+3.5, cy0+3.2, 1.8, vector.AlignLeft, lbl3, true)
+		lbl1 := fmt.Sprintf("F%02d STA X=%.0f mm (%s)", bm.index, bm.stationXMM, formatGAScale(cellScale))
+		lbl2 := fmt.Sprintf("W=%.0f H=%.0f mm", bm.widthMM, bm.heightMM)
+		lbl3 := fmt.Sprintf("T=%.2f P=%.0f mm", bm.wallGaugeMM, bm.perimeterMM)
+		doc.AddText(standards.LayerDimGDT, cx0+3.5*tScale, cy1-6.5*tScale, 2.8*tScale, vector.AlignLeft, lbl1, true)
+		doc.AddText(standards.LayerDimGDT, cx0+3.5*tScale, cy0+8.2*tScale, 2.6*tScale, vector.AlignLeft, lbl2, true)
+		doc.AddText(standards.LayerDimGDT, cx0+3.5*tScale, cy0+3.6*tScale, 2.6*tScale, vector.AlignLeft, lbl3, true)
 	}
 
 	return doc
@@ -875,8 +876,8 @@ func buildWingPartSheet(
 	}
 
 	// Station and rib manufacturing schedule table (bottom-left).
-	tblX := x0 + 6.0
-	tblTopY := y0 + drawH*0.28
+	tblX := x0 + 6.0*tScale
+	tblTopY := y0 + drawH*0.29
 	doc.AddText(
 		standards.LayerDimGDT,
 		tblX,
@@ -886,27 +887,27 @@ func buildWingPartSheet(
 		fmt.Sprintf("STATION & RIB MANUFACTURING SCHEDULE (RIB PITCH = %.1f mm):", ribPitchMM),
 		true,
 	)
-	tblY := tblTopY - 6.0*tScale
+	tblY := tblTopY - 6.4*tScale
 	doc.AddText(
 		standards.LayerDimGDT,
 		tblX,
 		tblY,
-		2.3*tScale,
+		2.8*tScale,
 		vector.AlignLeft,
-		"STA  | Y (mm)  | X_LE (mm) | CHORD (mm) | T_MAX (mm) | F_SPAR (mm) | R_SPAR (mm) | PITCH (mm)",
+		"STA | Y (mm) | X_LE (mm) | CHORD (mm) | T_MAX (mm) | F_SPAR | R_SPAR",
 		true,
 	)
-	doc.AddLine(standards.LayerDatumGrid, tblX, tblY-1.5*tScale, x0+leftW+4.0*tScale, tblY-1.5*tScale)
+	doc.AddLine(standards.LayerDatumGrid, tblX, tblY-1.6*tScale, x0+leftW+4.0*tScale, tblY-1.6*tScale)
 
-	schedEtas := buildScheduleEtas(stations, 10)
+	schedEtas := buildScheduleEtas(stations, 9)
 	for i, eta := range schedEtas {
-		tblY -= 5.2 * tScale
-		if tblY < y0+12.0 {
+		tblY -= 5.8 * tScale
+		if tblY < y0+12.0*tScale {
 			break
 		}
 		st := interpolateWingStation(stations, eta)
 		row := fmt.Sprintf(
-			"R%02d  | %7.1f | %9.1f | %10.1f | %10.1f | %11.1f | %11.1f | %10.1f",
+			"R%02d | %6.1f | %9.1f | %10.1f | %10.1f | %6.1f | %6.1f",
 			i+1,
 			st.spanYMM,
 			st.xLEMM,
@@ -914,9 +915,8 @@ func buildWingPartSheet(
 			st.tMaxMM,
 			st.frontSparDepthMM,
 			st.rearSparDepthMM,
-			ribPitchMM,
 		)
-		doc.AddText(standards.LayerDimGDT, tblX, tblY, 2.2*tScale, vector.AlignLeft, row, true)
+		doc.AddText(standards.LayerDimGDT, tblX, tblY, 2.6*tScale, vector.AlignLeft, row, true)
 	}
 
 	// Right column: true-scale CNC airfoil rib templates (root, mid, tip) with lightening holes & 45-deg hatched spar caps.
@@ -1067,36 +1067,45 @@ func buildSystemsPlumbingSheet(
 	x0, y0, x1, y1 := spec.PrintableRect()
 	drawW := x1 - x0
 	drawH := y1 - y0
-	leftW := drawW * 0.50
+	tScale := clampFloat(spec.WidthMM/841.0, 0.55, 1.35)
+	leftW := drawW * 0.56
 
 	minXM, maxXM, minYM, maxYM, minZM, maxZM := airframeBoundsM(m, hw)
 	lenM := math.Max(1.0, maxXM-minXM)
 	spanM := math.Max(1.0, maxYM-minYM)
 	heightM := math.Max(0.5, maxZM-minZM)
 
-	scaleSide := layout.SelectPreferredScale(lenM, heightM, leftW-32.0, drawH*0.26)
-	scaleTop := layout.SelectPreferredScale(lenM, spanM, leftW-32.0, drawH*0.26)
+	// Dense ISO scale filling the full 56% left/center drawing zone (~420mm wide on A1).
+	scaleSide := selectDensePartScale(lenM*1000.0, heightM*1000.0, leftW-32.0*tScale, drawH*0.26)
+	scaleTop := selectDensePartScale(lenM*1000.0, spanM*1000.0, leftW-32.0*tScale, drawH*0.42)
 	viewScale := math.Min(scaleSide, scaleTop)
-	tb.ScaleLabel = standards.FormatScale(viewScale)
+	tb.ScaleLabel = formatGAScale(viewScale)
 
 	doc := vector.NewSheetDocument(sheetID, sheetNum, cfg.Format, tb)
 	occ := &layout.OccupancyIndex{}
+
+	// Vertical divider between left/center orthographic views (56%) and right tables (40%).
+	divX := x0 + drawW*0.57
+	doc.AddLine(standards.LayerHatch, divX, y0+12.0*tScale, divX, y1-18.0*tScale)
 
 	itemCount := 0
 	if hw != nil {
 		itemCount = len(hw.Items)
 	}
 	header := fmt.Sprintf(
-		"SYSTEMS, AIR TUNNELS & FUEL PLUMBING PLAN | SUBSYSTEMS=%d | LENGTH=%.1f mm | SPAN=%.1f mm",
+		"SYSTEMS, AIR TUNNELS & FUEL PLUMBING PLAN | SUBSYSTEMS=%d | L=%.0f mm | B=%.0f mm",
 		itemCount,
 		lenM*1000.0,
 		spanM*1000.0,
 	)
+	if len(header) > 84 {
+		header = header[:84]
+	}
 	occ.PlaceTextCollisionFree(
 		doc,
 		standards.LayerDimGDT,
-		math3d.Vec2{X: x0 + 6, Y: y1 - 8},
-		2.8,
+		math3d.Vec2{X: x0 + 8.0*tScale, Y: y1 - 11.0*tScale},
+		4.2*tScale,
 		vector.AlignLeft,
 		header,
 	)
@@ -1105,28 +1114,30 @@ func buildSystemsPlumbingSheet(
 	pipes := routeFuelPipes(hw)
 	ducts := collectAirDucts(m, hw)
 
-	// Side elevation internal layout (FS / WL).
-	baseX := x0 + 18.0
-	sideMidY := y0 + drawH*0.74
+	// Side elevation internal layout (FS / WL, top-left).
+	mmPerM := 1000.0 * viewScale
+	airframeDrawW := lenM * mmPerM
+	baseX := x0 + 18.0*tScale + math.Max(0, 0.5*((leftW-28.0*tScale)-airframeDrawW))
+	sideMidY := y0 + drawH*0.76
 	midZM := 0.5 * (minZM + maxZM)
 	mapSide := func(xM, zM float64) math3d.Vec2 {
 		return math3d.Vec2{
-			X: baseX + (xM-minXM)*1000.0*viewScale,
-			Y: sideMidY + (zM-midZM)*1000.0*viewScale,
+			X: baseX + (xM-minXM)*mmPerM,
+			Y: sideMidY + (zM-midZM)*mmPerM,
 		}
 	}
 
-	// Top planform internal layout (FS / BL).
-	topMidY := y0 + drawH*0.36
+	// Top planform internal layout (FS / BL, bottom-left, X-aligned with Side).
+	topMidY := y0 + drawH*0.30
 	midYM := 0.5 * (minYM + maxYM)
 	mapTop := func(xM, yM float64) math3d.Vec2 {
 		return math3d.Vec2{
-			X: baseX + (xM-minXM)*1000.0*viewScale,
-			Y: topMidY + (yM-midYM)*1000.0*viewScale,
+			X: baseX + (xM-minXM)*mmPerM,
+			Y: topMidY + (yM-midYM)*mmPerM,
 		}
 	}
 
-	// Draw fuselage reference silhouettes in both views.
+	// 1. Draw FULL airframe OML: all fuselages, canopies, nacelles, wings, canards & tails.
 	for _, f := range m.Geometry.Fuselages {
 		secs := sortedFuselageSections(f.Sections)
 		if len(secs) < 2 {
@@ -1148,35 +1159,128 @@ func buildSystemsPlumbingSheet(
 		doc.AddPolyline(standards.LayerOMLVisible, sBot, false)
 		doc.AddPolyline(standards.LayerOMLVisible, tPort, false)
 		doc.AddPolyline(standards.LayerOMLVisible, tStbd, false)
+		last := len(sTop) - 1
+		doc.AddLine(standards.LayerOMLVisible, sTop[0].X, sTop[0].Y, sBot[0].X, sBot[0].Y)
+		doc.AddLine(standards.LayerOMLVisible, sTop[last].X, sTop[last].Y, sBot[last].X, sBot[last].Y)
+		doc.AddLine(standards.LayerOMLVisible, tPort[0].X, tPort[0].Y, tStbd[0].X, tStbd[0].Y)
+		doc.AddLine(standards.LayerOMLVisible, tPort[last].X, tPort[last].Y, tStbd[last].X, tStbd[last].Y)
+	}
+
+	// Nacelles (including symmetric twins) in Side & Top views.
+	for _, nac := range m.Geometry.Nacelles {
+		nx0 := finiteOr(nac.OriginCAD.X, 0)
+		nx1 := nx0 + math.Max(0.2, finiteOr(nac.Length, 1.5))
+		rMax := 0.5 * math.Max(0.15, math.Max(finiteOr(nac.MaxDia, 0.6), finiteOr(nac.InletDia, 0.5)))
+		nz := finiteOr(nac.OriginCAD.Z, 0)
+		ys := []float64{finiteOr(nac.OriginCAD.Y, 0)}
+		if nac.Symmetric && math.Abs(ys[0]) > 1e-4 {
+			ys = append(ys, -ys[0])
+		}
+		pS0 := mapSide(nx0, nz-rMax)
+		pS1 := mapSide(nx1, nz+rMax)
+		doc.AddRect(standards.LayerOMLVisible, pS0.X, pS0.Y, pS1.X-pS0.X, pS1.Y-pS0.Y)
+		for _, ny := range ys {
+			pT0 := mapTop(nx0, ny-rMax)
+			pT1 := mapTop(nx1, ny+rMax)
+			doc.AddRect(standards.LayerOMLVisible, pT0.X, pT0.Y, pT1.X-pT0.X, pT1.Y-pT0.Y)
+		}
+	}
+
+	// Wings, canards, horizontal tails, vertical fins & V-tails in Top & Side views.
+	for _, w := range m.Geometry.Wings {
+		if len(w.Sections) < 2 {
+			continue
+		}
+		curX := finiteOr(w.OriginCAD.X, 0)
+		curY := finiteOr(w.OriginCAD.Y, 0)
+		curZ := finiteOr(w.OriginCAD.Z, 0)
+		lePts := make([]math3d.Vec3, 0, len(w.Sections))
+		tePts := make([]math3d.Vec3, 0, len(w.Sections))
+		for i, sec := range w.Sections {
+			if i > 0 {
+				prev := w.Sections[i-1]
+				ds := finiteOr(sec.SpanY, 0) - finiteOr(prev.SpanY, 0)
+				sw := clampFloat(finiteOr(sec.SweepRad, 0), -1.45, 1.45)
+				dih := finiteOr(sec.Dihedral, 0)
+				if strings.EqualFold(w.Role, "vstab") && math.Abs(dih) < 1e-4 {
+					dih = math.Pi * 0.5
+				}
+				curX += ds*math.Tan(sw) + finiteOr(sec.SweepFrac, 0)*(prev.Chord-sec.Chord)
+				curY += ds * math.Cos(dih)
+				curZ += ds * math.Sin(dih)
+			}
+			ch := math.Max(0.05, finiteOr(sec.Chord, 0.5))
+			lePts = append(lePts, math3d.Vec3{X: curX, Y: curY, Z: curZ})
+			tePts = append(tePts, math3d.Vec3{X: curX + ch, Y: curY, Z: curZ})
+		}
+
+		// Side profile polygon (projected X, Z).
+		sidePoly := make([]math3d.Vec2, 0, len(lePts)*2)
+		for _, p := range lePts {
+			sidePoly = append(sidePoly, mapSide(p.X, p.Z))
+		}
+		for i := len(tePts) - 1; i >= 0; i-- {
+			sidePoly = append(sidePoly, mapSide(tePts[i].X, tePts[i].Z))
+		}
+		doc.AddPolyline(standards.LayerOMLVisible, sidePoly, true)
+
+		// Top planform polygon(s) (projected X, Y) — skip pure vertical fins in top view.
+		if !strings.EqualFold(w.Role, "vstab") {
+			signs := []float64{1.0}
+			if w.Symmetric {
+				signs = append(signs, -1.0)
+			}
+			for _, sgn := range signs {
+				topPoly := make([]math3d.Vec2, 0, len(lePts)*2)
+				for _, p := range lePts {
+					topPoly = append(topPoly, mapTop(p.X, sgn*p.Y))
+				}
+				for i := len(tePts) - 1; i >= 0; i-- {
+					topPoly = append(topPoly, mapTop(tePts[i].X, sgn*tePts[i].Y))
+				}
+				doc.AddPolyline(standards.LayerOMLVisible, topPoly, true)
+			}
+		}
 	}
 
 	// Centerlines for side and top views.
-	endX := baseX + lenM*1000.0*viewScale
-	doc.AddLine(standards.LayerCenterline, baseX-6, sideMidY, endX+6, sideMidY)
-	doc.AddLine(standards.LayerCenterline, baseX-6, topMidY, endX+6, topMidY)
+	endX := baseX + airframeDrawW
+	doc.AddLine(standards.LayerCenterline, baseX-6.0*tScale, sideMidY, endX+6.0*tScale, sideMidY)
+	doc.AddLine(standards.LayerCenterline, baseX-6.0*tScale, topMidY, endX+6.0*tScale, topMidY)
+
+	sideTopEdge := sideMidY + heightM*0.5*mmPerM
+	sideBotEdge := sideMidY - heightM*0.5*mmPerM
+	topTopEdge := topMidY + spanM*0.5*mmPerM
+	topBotEdge := topMidY - spanM*0.5*mmPerM
 
 	occ.PlaceTextCollisionFree(
 		doc,
 		standards.LayerDimGDT,
-		math3d.Vec2{X: baseX, Y: sideMidY + heightM*500.0*viewScale + 12.0},
-		2.4,
+		math3d.Vec2{X: x0 + 8.0*tScale, Y: math.Min(y1-22.0*tScale, sideTopEdge+22.0*tScale)},
+		4.0*tScale,
 		vector.AlignLeft,
-		fmt.Sprintf("SIDE ELEVATION INTERNAL PACKAGING & PLUMBING (FS/WL, SCALE %s)", tb.ScaleLabel),
+		fmt.Sprintf("SIDE ELEVATION - INTERNAL PACKAGING & PLUMBING (SCALE %s)", tb.ScaleLabel),
 	)
 	occ.PlaceTextCollisionFree(
 		doc,
 		standards.LayerDimGDT,
-		math3d.Vec2{X: baseX, Y: topMidY + spanM*500.0*viewScale + 12.0},
-		2.4,
+		math3d.Vec2{X: x0 + 8.0*tScale, Y: math.Min(sideBotEdge-14.0*tScale, topTopEdge+10.0*tScale)},
+		4.0*tScale,
 		vector.AlignLeft,
-		"TOP PLANFORM INTERNAL PACKAGING, FUEL LINES & AIR TUNNELS (FS/BL)",
+		"TOP PLANFORM - FUEL LINES, AIR TUNNELS & THERMAL PLUMES",
 	)
 
-	// Draw installed hardware bounding boxes and centerlines.
+	// 2. Draw installed hardware outlines + numbered exterior callout balloons [1]..[N] (ZERO text inside fuselage!).
 	totalDryKg := 0.0
 	totalFuelKg := 0.0
+	type balloonAnchor struct {
+		num    int
+		target math3d.Vec2
+	}
+	var topBalloons, botBalloons []balloonAnchor
+
 	if hw != nil {
-		for _, it := range hw.Items {
+		for itemIdx, it := range hw.Items {
 			count := float64(it.InstanceCount())
 			totalDryKg += math.Max(0, finiteOr(it.DryMassKg, 0)) * count
 			fuelFrac := clampFloat(finiteOr(it.FuelFraction, 1.0), 0, 1)
@@ -1189,32 +1293,80 @@ func buildSystemsPlumbingSheet(
 				pMinS := mapSide(bb.Min.X, bb.Min.Z)
 				pMaxS := mapSide(bb.Max.X, bb.Max.Z)
 				doc.AddRect(standards.LayerIMLVisible, pMinS.X, pMinS.Y, pMaxS.X-pMinS.X, pMaxS.Y-pMinS.Y)
-				cS := mapSide(c.X, c.Z)
-				doc.AddLine(standards.LayerCenterline, cS.X-2.0, cS.Y, cS.X+2.0, cS.Y)
-				doc.AddLine(standards.LayerCenterline, cS.X, cS.Y-2.0, cS.X, cS.Y+2.0)
 
 				pMinT := mapTop(bb.Min.X, bb.Min.Y)
 				pMaxT := mapTop(bb.Max.X, bb.Max.Y)
 				doc.AddRect(standards.LayerIMLVisible, pMinT.X, pMinT.Y, pMaxT.X-pMinT.X, pMaxT.Y-pMinT.Y)
-				cT := mapTop(c.X, c.Y)
-				doc.AddLine(standards.LayerCenterline, cT.X-2.0, cT.Y, cT.X+2.0, cT.Y)
-				doc.AddLine(standards.LayerCenterline, cT.X, cT.Y-2.0, cT.X, cT.Y+2.0)
+
+				// Exhaust thermal plume cone aft of jet engines.
+				if it.Category == hardware.CategoryEngine && !strings.Contains(strings.ToLower(it.CatalogID), "electric") {
+					plumeLenM := math.Max(1.2, it.LengthM*0.65)
+					rExit := 0.42 * math.Max(it.HeightM, it.WidthM)
+					rPlume := rExit * 1.45
+					exS := mapSide(bb.Max.X, c.Z)
+					exS1 := mapSide(bb.Max.X+plumeLenM, c.Z+rPlume)
+					exS2 := mapSide(bb.Max.X+plumeLenM, c.Z-rPlume)
+					doc.AddLine(standards.LayerHidden, exS.X, exS.Y+rExit*mmPerM, exS1.X, exS1.Y)
+					doc.AddLine(standards.LayerHidden, exS.X, exS.Y-rExit*mmPerM, exS2.X, exS2.Y)
+
+					exT := mapTop(bb.Max.X, c.Y)
+					exT1 := mapTop(bb.Max.X+plumeLenM, c.Y+rPlume)
+					exT2 := mapTop(bb.Max.X+plumeLenM, c.Y-rPlume)
+					doc.AddLine(standards.LayerHidden, exT.X, exT.Y+rExit*mmPerM, exT1.X, exT1.Y)
+					doc.AddLine(standards.LayerHidden, exT.X, exT.Y-rExit*mmPerM, exT2.X, exT2.Y)
+				}
 
 				if idx == 0 {
-					occ.PlaceTextCollisionFree(
-						doc,
-						standards.LayerFastenerCallout,
-						math3d.Vec2{X: cS.X, Y: pMaxS.Y + 2.5},
-						1.8,
-						vector.AlignCenter,
-						truncateASCII(strings.ToUpper(it.ID), 12),
-					)
+					cS := mapSide(c.X, c.Z)
+					if itemIdx%2 == 0 {
+						topBalloons = append(topBalloons, balloonAnchor{num: itemIdx + 1, target: cS})
+					} else {
+						botBalloons = append(botBalloons, balloonAnchor{num: itemIdx + 1, target: cS})
+					}
 				}
 			}
 		}
 	}
 
-	// Draw auto-routed fuel pipe centerlines in both views.
+	// Render crisp numbered callout balloons [1]..[N] in clean horizontal rows above & below Side Elevation.
+	drawBalloonRow := func(anchors []balloonAnchor, rowY float64) {
+		if len(anchors) == 0 {
+			return
+		}
+		sort.Slice(anchors, func(i, j int) bool {
+			if anchors[i].target.X != anchors[j].target.X {
+				return anchors[i].target.X < anchors[j].target.X
+			}
+			return anchors[i].num < anchors[j].num
+		})
+		minStep := 12.0 * tScale
+		xs := make([]float64, len(anchors))
+		for i, a := range anchors {
+			x := clampFloat(a.target.X, baseX, endX)
+			if i > 0 && x-xs[i-1] < minStep {
+				x = xs[i-1] + minStep
+			}
+			xs[i] = x
+		}
+		if len(xs) > 0 && xs[len(xs)-1] > divX-12.0*tScale {
+			avail := (divX - 14.0*tScale) - baseX
+			step := avail / math.Max(1.0, float64(len(xs)-1))
+			for i := range xs {
+				xs[i] = baseX + float64(i)*step
+			}
+		}
+		rBal := 3.6 * tScale
+		for i, a := range anchors {
+			bx, by := xs[i], rowY
+			doc.AddLine(standards.LayerDimGDT, a.target.X, a.target.Y, bx, by)
+			doc.AddCircle(standards.LayerDimGDT, bx, by, rBal)
+			doc.AddText(standards.LayerDimGDT, bx, by-1.2*tScale, 2.6*tScale, vector.AlignCenter, fmt.Sprintf("%d", a.num), true)
+		}
+	}
+	drawBalloonRow(topBalloons, math.Min(y1-28.0*tScale, sideTopEdge+10.0*tScale))
+	drawBalloonRow(botBalloons, math.Max(topTopEdge+20.0*tScale, sideBotEdge-10.0*tScale))
+
+	// 3. Draw auto-routed fuel pipe centerlines (LayerBendLine) in both views.
 	totalPipeLenMM := 0.0
 	for _, pipe := range pipes {
 		totalPipeLenMM += pipe.cutLenMM
@@ -1226,20 +1378,9 @@ func buildSystemsPlumbingSheet(
 		}
 		doc.AddPolyline(standards.LayerBendLine, sPts, false)
 		doc.AddPolyline(standards.LayerBendLine, tPts, false)
-		if len(sPts) >= 2 {
-			mid := sPts[len(sPts)/2]
-			occ.PlaceTextCollisionFree(
-				doc,
-				standards.LayerDimGDT,
-				math3d.Vec2{X: mid.X, Y: mid.Y - 3.5},
-				1.8,
-				vector.AlignCenter,
-				fmt.Sprintf("%s OD%.1fmm L=%.0fmm", pipe.id, pipe.odMM, pipe.cutLenMM),
-			)
-		}
 	}
 
-	// Draw air intake tunnel / exhaust duct alignment axes.
+	// 4. Draw air intake tunnel & exhaust duct alignment axes (LayerSectionCut).
 	for _, d := range ducts {
 		pStartS := mapSide(d.startXMM/1000.0, d.centerZMM/1000.0)
 		pEndS := mapSide(d.endXMM/1000.0, d.centerZMM/1000.0)
@@ -1250,196 +1391,146 @@ func buildSystemsPlumbingSheet(
 		doc.AddLine(standards.LayerSectionCut, pStartT.X, pStartT.Y, pEndT.X, pEndT.Y)
 	}
 
-	// Overall fuselage/airframe length dimension at bottom of top view.
-	occ.AddLinearDim(
-		doc,
-		baseX,
-		topMidY-spanM*500.0*viewScale,
-		endX,
-		topMidY-spanM*500.0*viewScale,
-		-8.0,
-		fmt.Sprintf("OVERALL X = %.1f mm", lenM*1000.0),
-	)
+	// Overall airframe length dimension cleanly below the entire Top Planform (including wings).
+	drawGALinearDimH(doc, baseX, endX, math.Max(y0+26.0*tScale, topBotEdge-2.0*tScale), y0+14.0*tScale, 3.8*tScale,
+		fmt.Sprintf("OVERALL X = %.1f mm", lenM*1000.0))
 
-	// Right column: shop cut-list, mount coordinates, and plumbing table.
-	colX := x0 + drawW*0.53
-	curY := y1 - 18.0
-	minTableY := y0 + spec.TitleBlockH + 14.0
+	// 5. Right column (40% width, above Title Block): 3 crisp bordered ISO 128 tables (>= 2.6-3.2 mm fonts!).
+	colX := x0 + drawW*0.585
+	tblW := (x1 - 5.0*tScale) - colX
+	minTableY := y0 + spec.TitleBlockH + 8.0*tScale
+	curTopY := y1 - 18.0*tScale
 
-	doc.AddText(
-		standards.LayerDimGDT,
-		colX,
-		curY,
-		2.4,
-		vector.AlignLeft,
-		"SHOP CUT-LIST, MOUNT COORDINATES & PLUMBING SCHEDULE (mm / kg):",
-		true,
-	)
-	curY -= 5.5
-
-	if hw != nil && len(hw.Items) > 0 {
-		doc.AddText(
-			standards.LayerDimGDT,
-			colX,
-			curY,
-			1.9,
-			vector.AlignLeft,
-			"ID          | CAT      | X/Y/Z (mm)             | LxWxH (mm)        | MASS (kg)",
-			true,
-		)
-		doc.AddLine(standards.LayerDatumGrid, colX, curY-1.5, x1-4.0, curY-1.5)
-		maxItems := 18
-		for i, it := range hw.Items {
-			if i >= maxItems || curY < minTableY+55.0 {
-				break
+	// Helper to draw a crisp bordered ISO 128 schedule table.
+	drawBorderedTable := func(title string, headers string, rows []string, topY, bottomLimit float64) float64 {
+		hdrH := 8.5 * tScale
+		colHdrH := 6.5 * tScale
+		rowH := 5.6 * tScale
+		maxRows := int((topY - bottomLimit - hdrH - colHdrH - 2.0*tScale) / rowH)
+		if maxRows < 1 {
+			return topY
+		}
+		if len(rows) > maxRows {
+			rows = rows[:maxRows]
+		}
+		boxH := hdrH + colHdrH + float64(len(rows))*rowH + 2.0*tScale
+		botY := topY - boxH
+		doc.AddRect(standards.LayerTitleBlock, colX, botY, tblW, boxH)
+		doc.AddLine(standards.LayerTitleBlock, colX, topY-hdrH, colX+tblW, topY-hdrH)
+		doc.AddLine(standards.LayerTitleBlock, colX, topY-hdrH-colHdrH, colX+tblW, topY-hdrH-colHdrH)
+		doc.AddText(standards.LayerTitleBlock, colX+2.5*tScale, topY-hdrH+2.2*tScale, 3.1*tScale, vector.AlignLeft, title, true)
+		doc.AddText(standards.LayerTitleBlock, colX+2.5*tScale, topY-hdrH-colHdrH+1.8*tScale, 2.7*tScale, vector.AlignLeft, headers, true)
+		for i, r := range rows {
+			ry := topY - hdrH - colHdrH - float64(i+1)*rowH
+			if i < len(rows)-1 {
+				doc.AddLine(standards.LayerHatch, colX, ry, colX+tblW, ry)
 			}
-			curY -= 4.6
+			doc.AddText(standards.LayerTitleBlock, colX+2.5*tScale, ry+1.5*tScale, 2.6*tScale, vector.AlignLeft, r, true)
+		}
+		return botY - 5.0*tScale
+	}
+
+	// Table (a): SUBSYSTEM PACKAGING & MASS SCHEDULE (or Airframe Datum Summary if hw == nil).
+	if hw != nil && len(hw.Items) > 0 {
+		packRep := hardware.AuditPackaging(m, hw)
+		protruding := make(map[string]bool)
+		for _, iss := range packRep.Issues {
+			if iss.Kind == hardware.IssueProtrusion {
+				protruding[iss.ItemID] = true
+			}
+		}
+		rows := make([]string, 0, len(hw.Items))
+		for i, it := range hw.Items {
 			qty := it.InstanceCount()
 			massKg := (math.Max(0, finiteOr(it.DryMassKg, 0)) + math.Max(0, finiteOr(it.FuelCapacityKg, 0))*clampFloat(finiteOr(it.FuelFraction, 1.0), 0, 1)) * float64(qty)
-			row := fmt.Sprintf(
-				"%-11s | %-8s | %6.0f/%5.0f/%5.0f | %5.0fX%4.0fX%4.0f | %8.1f",
-				truncateASCII(strings.ToUpper(it.ID), 11),
-				truncateASCII(strings.ToUpper(string(it.Category)), 8),
+			fit := "OK"
+			if it.Mount != hardware.MountExternal && protruding[it.ID] {
+				fit = "CLASH"
+			}
+			rows = append(rows, fmt.Sprintf(
+				"[%2d] %-16s | %5.0f/%4.0f/%4.0f | %6.1f | %s",
+				i+1,
+				truncateASCII(strings.ToUpper(nonEmpty(it.ID, it.Name)), 16),
 				finiteOr(it.PositionCAD.X, 0)*1000.0,
 				finiteOr(it.PositionCAD.Y, 0)*1000.0,
 				finiteOr(it.PositionCAD.Z, 0)*1000.0,
-				math.Abs(finiteOr(it.LengthM, 0))*1000.0,
-				math.Abs(finiteOr(it.WidthM, 0))*1000.0,
-				math.Abs(finiteOr(it.HeightM, 0))*1000.0,
 				massKg,
-			)
-			doc.AddText(standards.LayerDimGDT, colX, curY, 1.8, vector.AlignLeft, row, true)
+				fit,
+			))
 		}
+		curTopY = drawBorderedTable(
+			"SUBSYSTEM PACKAGING & MASS SCHEDULE (mm / kg)",
+			"#    SUBSYSTEM        | FS/BL/WL (mm)    | MASS   | FIT",
+			rows,
+			curTopY,
+			minTableY+130.0*tScale,
+		)
 	} else {
-		doc.AddText(
-			standards.LayerDimGDT,
-			colX,
-			curY,
-			2.0,
-			vector.AlignLeft,
-			"NO INTERNAL HARDWARE PLACED - AIRFRAME DATUM SUMMARY:",
-			true,
-		)
-		curY -= 5.0
-		doc.AddText(
-			standards.LayerDimGDT,
-			colX,
-			curY,
-			1.9,
-			vector.AlignLeft,
-			fmt.Sprintf(
-				"MRC DATUM: X=%.1f mm  Y=%.1f mm  Z=%.1f mm | S_REF=%.2f M2 | B_REF=%.1f mm",
-				finiteOr(m.Ref.MRCCAD.X, 0)*1000.0,
-				finiteOr(m.Ref.MRCCAD.Y, 0)*1000.0,
-				finiteOr(m.Ref.MRCCAD.Z, 0)*1000.0,
-				finiteOr(m.Ref.SRef, 0),
-				finiteOr(m.Ref.BRef, 0)*1000.0,
-			),
-			true,
-		)
+		rows := []string{
+			fmt.Sprintf("MRC DATUM: X=%.1f Y=%.1f Z=%.1f mm", finiteOr(m.Ref.MRCCAD.X, 0)*1000, finiteOr(m.Ref.MRCCAD.Y, 0)*1000, finiteOr(m.Ref.MRCCAD.Z, 0)*1000),
+			fmt.Sprintf("S_REF=%.2f m2 | B_REF=%.1f mm | C_REF=%.1f mm", finiteOr(m.Ref.SRef, 0), finiteOr(m.Ref.BRef, 0)*1000, finiteOr(m.Ref.CRef, 0)*1000),
+		}
 		for _, p := range m.Propulsion {
-			if curY < minTableY+40.0 {
-				break
-			}
-			curY -= 4.8
-			doc.AddText(
-				standards.LayerDimGDT,
-				colX,
-				curY,
-				1.9,
-				vector.AlignLeft,
-				fmt.Sprintf(
-					"PROP %-10s | %-9s | THRUST_PT X=%.1f Y=%.1f Z=%.1f mm | %.1f kN",
-					truncateASCII(strings.ToUpper(p.ID), 10),
-					truncateASCII(strings.ToUpper(p.Type), 9),
-					finiteOr(p.ThrustPointCAD.X, 0)*1000.0,
-					finiteOr(p.ThrustPointCAD.Y, 0)*1000.0,
-					finiteOr(p.ThrustPointCAD.Z, 0)*1000.0,
-					finiteOr(p.MaxThrustN, 0)/1000.0,
-				),
-				true,
-			)
+			rows = append(rows, fmt.Sprintf("PROP %-10s | %-8s | %.1f kN", truncateASCII(strings.ToUpper(p.ID), 10), truncateASCII(strings.ToUpper(p.Type), 8), finiteOr(p.MaxThrustN, 0)/1000))
 		}
-	}
-
-	// Fuel pipe routing table.
-	curY -= 8.0
-	if curY > minTableY+25.0 {
-		doc.AddText(
-			standards.LayerDimGDT,
-			colX,
-			curY,
-			2.1,
-			vector.AlignLeft,
-			"AUTO-ROUTED FUEL PLUMBING CUT-LIST (TANK -> ENGINE):",
-			true,
+		curTopY = drawBorderedTable(
+			"AIRFRAME DATUM SUMMARY (NO INTERNAL HARDWARE)",
+			"PARAMETER / PROPULSION REFERENCE",
+			rows,
+			curTopY,
+			minTableY+130.0*tScale,
 		)
-		curY -= 4.8
-		if len(pipes) == 0 {
-			doc.AddText(standards.LayerDimGDT, colX, curY, 1.8, vector.AlignLeft, "NONE (NO FUEL TANK + ENGINE PAIR IN LAYOUT)", true)
-		} else {
-			for i, pipe := range pipes {
-				if i >= 10 || curY < minTableY+18.0 {
-					break
-				}
-				row := fmt.Sprintf(
-					"%-6s | %-12s -> %-12s | OD=%.1f mm | CUT=%.1f mm",
-					pipe.id,
-					truncateASCII(strings.ToUpper(pipe.fromID), 12),
-					truncateASCII(strings.ToUpper(pipe.toID), 12),
-					pipe.odMM,
-					pipe.cutLenMM,
-				)
-				doc.AddText(standards.LayerDimGDT, colX, curY, 1.8, vector.AlignLeft, row, true)
-				curY -= 4.5
-			}
-		}
 	}
 
-	// Air intake tunnel & exhaust duct alignment table.
-	curY -= 5.0
-	if curY > minTableY+14.0 {
-		doc.AddText(
-			standards.LayerDimGDT,
-			colX,
-			curY,
-			2.1,
-			vector.AlignLeft,
-			"AIR INTAKE TUNNEL & EXHAUST DUCT ALIGNMENT:",
-			true,
-		)
-		curY -= 4.8
-		if len(ducts) == 0 {
-			doc.AddText(standards.LayerDimGDT, colX, curY, 1.8, vector.AlignLeft, "NONE (NO INTAKE/EXHAUST DUCTS DEFINED)", true)
-		} else {
-			for i, d := range ducts {
-				if i >= 6 || curY < minTableY+10.0 {
-					break
-				}
-				row := fmt.Sprintf(
-					"%-16s | X=%.0f..%.0f mm | DIA=%.0f/%.0f mm | %s",
-					truncateASCII(strings.ToUpper(d.id), 16),
-					d.startXMM,
-					d.endXMM,
-					d.inletDia,
-					d.exitDia,
-					d.alignment,
-				)
-				doc.AddText(standards.LayerDimGDT, colX, curY, 1.8, vector.AlignLeft, row, true)
-				curY -= 4.5
-			}
+	// Table (b): AIR TUNNEL, EXHAUST & THERMAL PLUME VERIFICATION.
+	ductRows := make([]string, 0, len(ducts))
+	if len(ducts) == 0 {
+		ductRows = append(ductRows, "NONE (NO INTAKE/EXHAUST DUCTS DEFINED)")
+	} else {
+		for _, d := range ducts {
+			ductRows = append(ductRows, fmt.Sprintf(
+				"%-16s | %5.0f..%5.0f | %3.0f/%3.0f | %s",
+				truncateASCII(strings.ToUpper(d.id), 16),
+				d.startXMM,
+				d.endXMM,
+				d.inletDia,
+				d.exitDia,
+				truncateASCII(d.alignment, 10),
+			))
 		}
 	}
-
-	// Totals footer directly above title block.
-	totalsLine := fmt.Sprintf(
-		"TOTALS: DRY=%.1f kg | FUEL=%.1f kg | GROSS SYS=%.1f kg | FUEL PIPE RUN=%.1f mm",
-		totalDryKg,
-		totalFuelKg,
-		totalDryKg+totalFuelKg,
-		totalPipeLenMM,
+	curTopY = drawBorderedTable(
+		"AIR TUNNEL, EXHAUST & THERMAL PLUME VERIFICATION",
+		"DUCT / TUNNEL    | X STA (mm)   | DIA mm  | STATUS",
+		ductRows,
+		curTopY,
+		minTableY+68.0*tScale,
 	)
-	doc.AddText(standards.LayerDimGDT, colX, minTableY, 2.0, vector.AlignLeft, totalsLine, true)
+
+	// Table (c): FUEL PLUMBING ROUTING SCHEDULE.
+	pipeRows := make([]string, 0, len(pipes)+1)
+	if len(pipes) == 0 {
+		pipeRows = append(pipeRows, "NONE (NO FUEL TANK + ENGINE PAIR IN LAYOUT)")
+	} else {
+		for _, pipe := range pipes {
+			pipeRows = append(pipeRows, fmt.Sprintf(
+				"%-5s | %-11s -> %-11s | OD%.0f L=%.0f",
+				pipe.id,
+				truncateASCII(strings.ToUpper(pipe.fromID), 11),
+				truncateASCII(strings.ToUpper(pipe.toID), 11),
+				pipe.odMM,
+				pipe.cutLenMM,
+			))
+		}
+	}
+	pipeRows = append(pipeRows, fmt.Sprintf("TOTALS: DRY=%.0f kg | FUEL=%.0f kg | PIPE=%.0f mm", totalDryKg, totalFuelKg, totalPipeLenMM))
+	_ = drawBorderedTable(
+		"FUEL PLUMBING ROUTING SCHEDULE (TANK -> ENGINE)",
+		"PIPE  | SOURCE      -> DEST        | OD / CUT mm",
+		pipeRows,
+		curTopY,
+		minTableY,
+	)
 
 	return doc
 }
@@ -1489,8 +1580,9 @@ func buildNacellePartSheet(
 }
 
 // buildHardwarePartSheet generates a full ISO 128 / ASME Y14.5 part blueprint for any
-// installed hardware item (engine, S-duct, fuel tank, AESA radar, ACES II seat, pylon,
-// weapon, landing gear) with orthographic views, 45-degree hatched section A-A, and mm tolerances.
+// installed hardware item by projecting its true 3D CAD mesh from pkg/render/scene
+// through spatial-grid HLR (Side, Top, Front, Isometric 3D + role callouts) and
+// slicing a genuine 45-degree hatched Section A-A cross-section.
 func buildHardwarePartSheet(
 	it hardware.HardwareItem,
 	sheetID string,
@@ -1517,15 +1609,34 @@ func buildHardwarePartSheet(
 		strings.Contains(lowerMeta, "aesa") ||
 		strings.Contains(lowerMeta, "radome")
 	isFuel := it.Category == hardware.CategoryFuel
-	isGear := it.Category == hardware.CategoryGear ||
-		strings.Contains(lowerMeta, "gear") ||
-		strings.Contains(lowerMeta, "strut")
-	isActuator := strings.Contains(lowerMeta, "actuator") ||
+	isSpeedbrake := strings.Contains(lowerMeta, "speedbrake") ||
+		strings.Contains(lowerMeta, "airbrake") ||
+		strings.Contains(lowerMeta, "air_brake")
+	isTailhook := strings.Contains(lowerMeta, "tailhook") ||
+		strings.Contains(lowerMeta, "arrest")
+	isRefuelProbe := strings.Contains(lowerMeta, "refuel") ||
+		strings.Contains(lowerMeta, "probe")
+	isGear := !isSpeedbrake && !isTailhook && !isRefuelProbe && (it.Category == hardware.CategoryGear ||
+		strings.Contains(lowerMeta, "gear"))
+	isActuator := !isSpeedbrake && !isTailhook && !isRefuelProbe && (strings.Contains(lowerMeta, "actuator") ||
 		strings.Contains(lowerMeta, "eha") ||
-		strings.Contains(lowerMeta, "servo")
+		strings.Contains(lowerMeta, "servo"))
 
-	cyl := isEngine || isInletNozzle || isGun || isWeaponOrPod || isRadar ||
-		(isFuel && (it.Mount == hardware.MountExternal || strings.Contains(lowerMeta, "drop") || strings.Contains(lowerMeta, "pod")))
+	mechKind := ""
+	switch {
+	case isSpeedbrake:
+		mechKind = "speedbrake"
+	case isTailhook:
+		mechKind = "tailhook"
+	case isRefuelProbe:
+		mechKind = "refuel_probe"
+	case isGear:
+		mechKind = "landing_gear"
+	}
+
+	cyl := !isSpeedbrake && !isTailhook && !isRefuelProbe && !isGear &&
+		(isEngine || isInletNozzle || isGun || isWeaponOrPod || isRadar ||
+			(isFuel && (it.Mount == hardware.MountExternal || strings.Contains(lowerMeta, "drop") || strings.Contains(lowerMeta, "pod"))))
 
 	silhouette := ""
 	switch {
@@ -1549,8 +1660,6 @@ func buildHardwarePartSheet(
 		silhouette = "actuator"
 	}
 
-	// For cylindrical propulsion/radar/store items, use realistic circular outer diameter
-	// (max(Y, Z) or catalog diameter when available) so section cuts never flatten into a pancake.
 	outerDiaMM := math.Max(widMM, hgtMM)
 	if cyl {
 		if entry, ok := hardware.Lookup(it.CatalogID); ok {
@@ -1564,16 +1673,28 @@ func buildHardwarePartSheet(
 	}
 	wallMM := math.Max(2.5, math.Min(22.0, math.Min(widMM, hgtMM)*0.06))
 
+	// Build the centered 1-item 3D CAD mesh directly from pkg/render/scene.
+	meshItem := it
+	if cyl {
+		meshItem.WidthM = outerDiaMM / 1000.0
+		meshItem.HeightM = outerDiaMM / 1000.0
+	}
+	meshTris, roleCentroids, meshMin, meshMax := extractHardwareMeshForBlueprint(meshItem)
+
 	matSpec := "AL 7075-T651 AMS 4078"
-	switch it.Category {
-	case hardware.CategoryEngine:
+	switch {
+	case isEngine:
 		matSpec = "TI-6AL-4V / INCONEL 718 HOT SECTION"
-	case hardware.CategoryAvionics:
-		matSpec = "AL 6061-T6 CHASSIS / ARINC 404A"
-	case hardware.CategoryFuel:
-		matSpec = "AL 2024-T3 + AMS-S-8802 B-2 SEALANT"
-	case hardware.CategoryGear:
+	case isSpeedbrake:
+		matSpec = "IM7/8552 CFRP + TI-6AL-4V HINGE"
+	case isTailhook:
+		matSpec = "300M FORGED STEEL + 17-4PH SHOE"
+	case isGear:
 		matSpec = "300M ULTRA-HIGH-STRENGTH STEEL"
+	case it.Category == hardware.CategoryAvionics:
+		matSpec = "AL 6061-T6 CHASSIS / ARINC 404A"
+	case it.Category == hardware.CategoryFuel:
+		matSpec = "AL 2024-T3 + AMS-S-8802 B-2 SEALANT"
 	}
 	tb.MaterialSpec = matSpec
 
@@ -1595,6 +1716,7 @@ func buildHardwarePartSheet(
 		partTitle:      strings.ToUpper(nonEmpty(it.Name, it.ID)),
 		category:       strings.ToUpper(string(it.Category)),
 		silhouetteKind: silhouette,
+		mechKind:       mechKind,
 		lengthMM:       lenMM,
 		widthMM:        widMM,
 		heightMM:       hgtMM,
@@ -1604,7 +1726,20 @@ func buildHardwarePartSheet(
 		cylindrical:    cyl,
 		datumCAD:       it.PositionCAD,
 		specs:          specs,
+		meshTris:       meshTris,
+		roleCentroids:  roleCentroids,
+		meshMin:        meshMin,
+		meshMax:        meshMax,
 	})
+}
+
+type submeshRoleCentroid struct {
+	role     string
+	label    string
+	centroid math3d.Vec3
+	bboxMin  math3d.Vec3
+	bboxMax  math3d.Vec3
+	triCount int
 }
 
 type isoPartGeom struct {
@@ -1615,6 +1750,7 @@ type isoPartGeom struct {
 	partTitle      string
 	category       string
 	silhouetteKind string
+	mechKind       string
 	lengthMM       float64
 	widthMM        float64
 	heightMM       float64
@@ -1624,9 +1760,16 @@ type isoPartGeom struct {
 	cylindrical    bool
 	datumCAD       math3d.Vec3
 	specs          [][2]string
+	meshTris       []hlr.Tri3D
+	roleCentroids  []submeshRoleCentroid
+	meshMin        math3d.Vec3
+	meshMax        math3d.Vec3
 }
 
 func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
+	if len(g.meshTris) > 0 {
+		return build3DHLRHardwareSheet(g)
+	}
 	spec := standards.GetSheetSpec(g.cfg.Format)
 	x0, y0, x1, y1 := spec.PrintableRect()
 	drawW := x1 - x0
@@ -1841,6 +1984,1039 @@ func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
 	}
 
 	return doc
+}
+
+func extractHardwareMeshForBlueprint(it hardware.HardwareItem) ([]hlr.Tri3D, []submeshRoleCentroid, math3d.Vec3, math3d.Vec3) {
+	localItem := it
+	localItem.PositionCAD = math3d.Vec3{}
+	localItem.RotationDeg = math3d.Vec3{}
+	localItem.Symmetric = false
+
+	parts := scene.BuildHardwareParts(&hardware.HardwareLayout{Items: []hardware.HardwareItem{localItem}}, nil)
+	if len(parts) == 0 {
+		return nil, nil, math3d.Vec3{}, math3d.Vec3{}
+	}
+
+	totalTris := 0
+	for _, p := range parts {
+		if p.Mesh == nil || p.Role == "hw_exhaust_plume" {
+			continue
+		}
+		totalTris += p.Mesh.TriangleCount()
+	}
+	if totalTris == 0 {
+		return nil, nil, math3d.Vec3{}, math3d.Vec3{}
+	}
+
+	tris := make([]hlr.Tri3D, 0, totalTris)
+	meshMin := math3d.Vec3{X: math.Inf(1), Y: math.Inf(1), Z: math.Inf(1)}
+	meshMax := math3d.Vec3{X: math.Inf(-1), Y: math.Inf(-1), Z: math.Inf(-1)}
+
+	type roleAccum struct {
+		role     string
+		sum      math3d.Vec3
+		bMin     math3d.Vec3
+		bMax     math3d.Vec3
+		triCount int
+	}
+	byRole := make(map[string]*roleAccum, len(parts))
+	roleOrder := make([]string, 0, len(parts))
+
+	expand := func(bMin, bMax *math3d.Vec3, p math3d.Vec3) {
+		if p.X < bMin.X {
+			bMin.X = p.X
+		}
+		if p.Y < bMin.Y {
+			bMin.Y = p.Y
+		}
+		if p.Z < bMin.Z {
+			bMin.Z = p.Z
+		}
+		if p.X > bMax.X {
+			bMax.X = p.X
+		}
+		if p.Y > bMax.Y {
+			bMax.Y = p.Y
+		}
+		if p.Z > bMax.Z {
+			bMax.Z = p.Z
+		}
+	}
+
+	for _, p := range parts {
+		if p.Mesh == nil || p.Mesh.TriangleCount() == 0 || p.Role == "hw_exhaust_plume" {
+			continue
+		}
+		role := strings.ToLower(strings.TrimSpace(p.Role))
+		if role == "" {
+			role = "hw_assembly"
+		}
+		acc, ok := byRole[role]
+		if !ok {
+			acc = &roleAccum{
+				role: role,
+				bMin: math3d.Vec3{X: math.Inf(1), Y: math.Inf(1), Z: math.Inf(1)},
+				bMax: math3d.Vec3{X: math.Inf(-1), Y: math.Inf(-1), Z: math.Inf(-1)},
+			}
+			byRole[role] = acc
+			roleOrder = append(roleOrder, role)
+		}
+
+		pos := p.Mesh.Positions
+		idx := p.Mesh.Indices
+		for i := 0; i+2 < len(idx); i += 3 {
+			i0, i1, i2 := int(idx[i])*3, int(idx[i+1])*3, int(idx[i+2])*3
+			if i0 < 0 || i1 < 0 || i2 < 0 || i0+2 >= len(pos) || i1+2 >= len(pos) || i2+2 >= len(pos) {
+				continue
+			}
+			a := math3d.Vec3{X: float64(pos[i0]), Y: float64(pos[i0+1]), Z: float64(pos[i0+2])}
+			b := math3d.Vec3{X: float64(pos[i1]), Y: float64(pos[i1+1]), Z: float64(pos[i1+2])}
+			c := math3d.Vec3{X: float64(pos[i2]), Y: float64(pos[i2+1]), Z: float64(pos[i2+2])}
+			if !isFinite(a.X) || !isFinite(a.Y) || !isFinite(a.Z) ||
+				!isFinite(b.X) || !isFinite(b.Y) || !isFinite(b.Z) ||
+				!isFinite(c.X) || !isFinite(c.Y) || !isFinite(c.Z) {
+				continue
+			}
+			tris = append(tris, hlr.Tri3D{A: a, B: b, C: c})
+			expand(&meshMin, &meshMax, a)
+			expand(&meshMin, &meshMax, b)
+			expand(&meshMin, &meshMax, c)
+			expand(&acc.bMin, &acc.bMax, a)
+			expand(&acc.bMin, &acc.bMax, b)
+			expand(&acc.bMin, &acc.bMax, c)
+			triC := a.Add(b).Add(c).Scale(1.0 / 3.0)
+			acc.sum = acc.sum.Add(triC)
+			acc.triCount++
+		}
+	}
+
+	if len(tris) == 0 {
+		return nil, nil, math3d.Vec3{}, math3d.Vec3{}
+	}
+
+	roles := make([]submeshRoleCentroid, 0, len(roleOrder))
+	for _, r := range roleOrder {
+		acc := byRole[r]
+		if acc.triCount == 0 {
+			continue
+		}
+		roles = append(roles, submeshRoleCentroid{
+			role:     r,
+			label:    hardwareRoleCalloutLabel(r),
+			centroid: acc.sum.Scale(1.0 / float64(acc.triCount)),
+			bboxMin:  acc.bMin,
+			bboxMax:  acc.bMax,
+			triCount: acc.triCount,
+		})
+	}
+	sort.Slice(roles, func(i, j int) bool {
+		if roles[i].triCount != roles[j].triCount {
+			return roles[i].triCount > roles[j].triCount
+		}
+		return roles[i].role < roles[j].role
+	})
+	return tris, roles, meshMin, meshMax
+}
+
+func hardwareRoleCalloutLabel(role string) string {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "hw_gear_strut":
+		return "OLEO SHOCK STRUT"
+	case "hw_gear_tire":
+		return "GROOVED RUBBER TIRE"
+	case "hw_gear_hub":
+		return "MULTI-SPOKE ALLOY HUB"
+	case "hw_gear_brace":
+		return "DRAG BRACE / SCISSOR"
+	case "hw_speedbrake_panel":
+		return "RIBBED COMPOSITE PANEL"
+	case "hw_speedbrake_strut":
+		return "HYDRAULIC ACTUATOR"
+	case "hw_tailhook_beam":
+		return "FORGED ARRESTING BEAM"
+	case "hw_tailhook_shoe":
+		return "ARRESTING HOOK SHOE"
+	case "hw_probe_boom":
+		return "ARTICULATED BOOM"
+	case "hw_probe_drogue":
+		return "STANAG MA-2 NOZZLE"
+	case "hw_engine_fan":
+		return "22-BLADE TITANIUM FAN"
+	case "hw_engine_core", "hw_engine":
+		return "COMPRESSOR CORE CASE"
+	case "hw_engine_cowl":
+		return "AERODYNAMIC FAN COWL"
+	case "hw_engine_hot":
+		return "AFTERBURNER DUCT LINER"
+	case "hw_engine_nozzle":
+		return "18-PETAL C-D NOZZLE"
+	case "hw_engine_flameholder":
+		return "CORRUGATED FLAME LINER"
+	case "hw_engine_gearbox":
+		return "ACCESSORY GEARBOX"
+	case "hw_engine_pipes", "hw_fuel_pipe":
+		return "FUEL / BLEED MANIFOLD"
+	case "hw_engine_prop":
+		return "COMPOSITE PROP BLADES"
+	case "hw_engine_spinner":
+		return "NOSE SPINNER CONE"
+	case "hw_inlet_duct":
+		return "CARET / S-DUCT DIFFUSER"
+	case "hw_intake_lip":
+		return "SUPERSONIC INTAKE LIP"
+	case "hw_exhaust_shroud":
+		return "EXHAUST SHROUD NOZZLE"
+	case "hw_cockpit_tub":
+		return "ARMORED COCKPIT TUB"
+	case "hw_cockpit_seat":
+		return "ACES II EJECTION SEAT"
+	case "hw_cockpit_harness":
+		return "5-PT RESTRAINT HARNESS"
+	case "hw_cockpit_handle":
+		return "EJECTION FIRING HANDLE"
+	case "hw_cockpit_hud":
+		return "HOLOGRAPHIC HUD"
+	case "hw_radar_face":
+		return "AESA T/R MODULE ARRAY"
+	case "hw_radar_feed":
+		return "WAVEGUIDE FEED NETWORK"
+	case "hw_radar_gimbal":
+		return "DUAL-AXIS GIMBAL MOUNT"
+	case "hw_eots_prism":
+		return "SAPPHIRE EOTS PRISM"
+	case "hw_eots_lens":
+		return "FLIR / LASER OPTICS"
+	case "hw_eots_housing":
+		return "LOW-RCS TURRET HOUSING"
+	case "hw_weapon_body":
+		return "AIRFRAME / WARHEAD"
+	case "hw_weapon_fins":
+		return "CONTROL / TAIL FINS"
+	case "hw_weapon_nozzle":
+		return "ROCKET MOTOR NOZZLE"
+	case "hw_weapon_rail":
+		return "LAU-128 LAUNCH RAIL"
+	case "hw_gun_barrels":
+		return "6-BARREL M61A2 CLUSTER"
+	case "hw_gun_breech":
+		return "ROTARY BREECH RECEIVER"
+	case "hw_gun_drum":
+		return "511-RD LINKLESS DRUM"
+	case "hw_fuel_cell":
+		return "SELF-SEALING FUEL CELL"
+	case "hw_fuel_pump":
+		return "BOOST / TRANSFER PUMP"
+	case "hw_actuator_body", "hw_actuator_rod":
+		return "EHA SERVO HOUSING"
+	case "hw_actuator_piston":
+		return "CHROME ACTUATOR ROD"
+	case "hw_avionics_rack":
+		return "ARINC 404A LRU RACK"
+	case "hw_avionics_fins":
+		return "COOLING HEAT-SINK FINS"
+	default:
+		clean := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(role)), "hw_")
+		clean = strings.ReplaceAll(clean, "_", " ")
+		clean = strings.ToUpper(strings.TrimSpace(clean))
+		if clean == "" {
+			return "STRUCTURAL HOUSING"
+		}
+		if len(clean) > 22 {
+			clean = clean[:22]
+		}
+		return clean
+	}
+}
+
+func build3DHLRHardwareSheet(g isoPartGeom) *vector.SheetDocument {
+	spec := standards.GetSheetSpec(g.cfg.Format)
+	x0, y0, x1, y1 := spec.PrintableRect()
+	drawW := x1 - x0
+	drawH := y1 - y0
+	tScale := clampFloat(spec.WidthMM/841.0, 0.55, 1.35)
+
+	meshDXMM := math.Max(20.0, (g.meshMax.X-g.meshMin.X)*1000.0)
+	meshDYMM := math.Max(20.0, (g.meshMax.Y-g.meshMin.Y)*1000.0)
+	meshDZMM := math.Max(20.0, (g.meshMax.Z-g.meshMin.Z)*1000.0)
+
+	// Sheet zone geometry on ISO A1 (801 x 564 mm printable area).
+	rightDivX := x0 + drawW*0.60
+	orthoMidY := y0 + drawH*0.48
+	isoSecDivY := y0 + drawH*0.60
+
+	// 1. Orthographic view boxes (Side Upper-Left, Top Lower-Left, Front Upper-Middle).
+	sideBoxX0 := x0 + 28.0*tScale
+	sideBoxX1 := x0 + drawW*0.38
+	sideBoxY0 := orthoMidY + 34.0*tScale
+	sideBoxY1 := y1 - 36.0*tScale
+	sideAvailW := math.Max(60.0*tScale, (sideBoxX1-sideBoxX0)-26.0*tScale)
+	sideAvailH := math.Max(50.0*tScale, (sideBoxY1-sideBoxY0)-22.0*tScale)
+
+	topBoxY0 := y0 + 24.0*tScale
+	topBoxY1 := orthoMidY - 24.0*tScale
+	topAvailH := math.Max(50.0*tScale, (topBoxY1-topBoxY0)-22.0*tScale)
+
+	frontBoxX0 := x0 + drawW*0.415
+	frontBoxX1 := rightDivX - 14.0*tScale
+	frontAvailW := math.Max(45.0*tScale, (frontBoxX1-frontBoxX0)-20.0*tScale)
+
+	// Shared orthographic scale across Side, Top, and Front so projections align 1:1.
+	sSide := selectDensePartScale(meshDXMM, meshDZMM, sideAvailW, sideAvailH)
+	sTop := selectDensePartScale(meshDXMM, meshDYMM, sideAvailW, topAvailH)
+	sFront := selectDensePartScale(meshDYMM, meshDZMM, frontAvailW, sideAvailH)
+	orthoScale := math.Min(sSide, math.Min(sTop, sFront))
+	mmPerM := 1000.0 * orthoScale
+	g.tb.ScaleLabel = formatGAScale(orthoScale)
+
+	doc := vector.NewSheetDocument(g.sheetID, g.sheetNum, g.cfg.Format, g.tb)
+	occ := &layout.OccupancyIndex{}
+
+	// Subtle drafting zone dividers.
+	doc.AddLine(standards.LayerHatch, rightDivX, y0+12.0*tScale, rightDivX, y1-18.0*tScale)
+	doc.AddLine(standards.LayerHatch, x0+4.0*tScale, orthoMidY, rightDivX, orthoMidY)
+	doc.AddLine(standards.LayerHatch, rightDivX, isoSecDivY, x1-4.0*tScale, isoSecDivY)
+
+	// Top sheet header (kept clear of top-right Revision Block at X >= x1 - 110).
+	headerText := fmt.Sprintf("ISO 128 3D-CAD PART BLUEPRINT: %s (%s)", g.partTitle, g.category)
+	if len(headerText) > 96 {
+		headerText = headerText[:96]
+	}
+	doc.AddText(standards.LayerDimGDT, x0+8.0*tScale, y1-11.0*tScale, 4.4*tScale, vector.AlignLeft, headerText, true)
+
+	// Project the 3 orthographic views via spatial-grid HLR.
+	orthoOpts := hlr.MeshHLROptions{
+		CreaseDeg:     30.0,
+		IncludeHidden: true,
+		SubSamples:    4,
+		MinPaperMM:    0.35,
+		PaperScale:    mmPerM,
+	}
+	sideSegs := hlr.ProjectMeshHLR(g.meshTris, hlr.StandardCamera(hlr.ViewSide), orthoOpts)
+	topSegs := hlr.ProjectMeshHLR(g.meshTris, hlr.StandardCamera(hlr.ViewTop), orthoOpts)
+	frontSegs := hlr.ProjectMeshHLR(g.meshTris, hlr.StandardCamera(hlr.ViewFront), orthoOpts)
+
+	bbSide := hlr.BBoxOfSegments(sideSegs)
+	bbTop := hlr.BBoxOfSegments(topSegs)
+	bbFront := hlr.BBoxOfSegments(frontSegs)
+
+	// Choose an informative X-station for Section A-A slicing.
+	cutX, sliceLoops := chooseBestSectionCutX(g.meshTris, g.meshMin.X, g.meshMax.X)
+
+	// --- VIEW 1: SIDE ELEVATION (UPPER-LEFT) ---
+	sideCX := 0.5 * (sideBoxX0 + sideBoxX1)
+	sideCY := 0.5 * (sideBoxY0 + sideBoxY1)
+	sideOrigin := math3d.Vec2{
+		X: sideCX - 0.5*(bbSide.MinX+bbSide.MaxX)*mmPerM,
+		Y: sideCY - 0.5*(bbSide.MinY+bbSide.MaxY)*mmPerM,
+	}
+	hlr.RenderSegmentsToSheet(doc, sideSegs, sideOrigin, orthoScale)
+
+	sx0 := sideOrigin.X + bbSide.MinX*mmPerM
+	sx1 := sideOrigin.X + bbSide.MaxX*mmPerM
+	sy0 := sideOrigin.Y + bbSide.MinY*mmPerM
+	sy1 := sideOrigin.Y + bbSide.MaxY*mmPerM
+	sideMidY := 0.5 * (sy0 + sy1)
+
+	doc.AddLine(standards.LayerCenterline, sx0-7.0*tScale, sideMidY, sx1+7.0*tScale, sideMidY)
+
+	// Cutting plane A-A vertical line with 90-degree elbow tails & 3:1 ISO arrows at cutX.
+	cutPaperX := clampFloat(sideOrigin.X+cutX*mmPerM, sx0+4.0*tScale, sx1-4.0*tScale)
+	drawPartCuttingPlaneV(doc, cutPaperX, sy0-8.0*tScale, sy1+8.0*tScale, -1.0, "A", tScale)
+
+	// Shop-floor ASME Y14.5 Datum A (bottom/mounting plane) & Datum B (primary axis centerline).
+	drawPartDatumFlag(doc, sx0+0.18*(sx1-sx0), sy0, 0, -1, "A", tScale)
+	drawPartDatumFlag(doc, sx1+7.0*tScale, sideMidY, 1, 0, "B", tScale)
+
+	// Compact GD&T Feature Control Frame on Side Elevation OML profile.
+	drawPartGDTFrame(doc, sx0, sy1+6.0*tScale, 6.2*tScale, "PROF", "0.25", []string{"A", "B"}, tScale)
+
+	// Dimensions locked directly to Side Elevation BBoxOfSegments (ZERO floating empty bars).
+	sideLenMM := math.Max(1.0, (bbSide.MaxX-bbSide.MinX)*1000.0)
+	sideHgtMM := math.Max(1.0, (bbSide.MaxY-bbSide.MinY)*1000.0)
+	drawGALinearDimH(doc, sx0, sx1, sy0-1.5*tScale, sy0-22.0*tScale, 3.8*tScale, fmt.Sprintf("L = %.1f +/-0.25 mm", sideLenMM))
+	drawGALinearDimV(doc, sx0-10.0*tScale, sy0, sy1, sx0-1.5*tScale, 3.8*tScale, fmt.Sprintf("H = %.1f +/-0.20", sideHgtMM))
+
+	occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT,
+		math3d.Vec2{X: x0 + 8.0*tScale, Y: y1 - 22.0*tScale},
+		4.0*tScale, vector.AlignLeft,
+		fmt.Sprintf("SIDE ELEVATION - FS / WL (SCALE %s)", g.tb.ScaleLabel))
+
+	// Authentic mechanism overlays (landing gear, dorsal speedbrake, tailhook, refueling probe).
+	drawMechanismOverlays(doc, occ, g, sideOrigin, orthoScale, sx0, sy0, sx1, sy1, tScale)
+
+	// --- VIEW 2: TOP PLANFORM (LOWER-LEFT, X-ALIGNED WITH SIDE ELEVATION) ---
+	topCY := 0.5 * (topBoxY0 + topBoxY1)
+	topOrigin := math3d.Vec2{
+		X: sideOrigin.X, // Exact horizontal projection alignment with Side Elevation!
+		Y: topCY - 0.5*(bbTop.MinY+bbTop.MaxY)*mmPerM,
+	}
+	hlr.RenderSegmentsToSheet(doc, topSegs, topOrigin, orthoScale)
+
+	tx0 := topOrigin.X + bbTop.MinX*mmPerM
+	tx1 := topOrigin.X + bbTop.MaxX*mmPerM
+	ty0 := topOrigin.Y + bbTop.MinY*mmPerM
+	ty1 := topOrigin.Y + bbTop.MaxY*mmPerM
+	topMidY := 0.5 * (ty0 + ty1)
+	doc.AddLine(standards.LayerCenterline, tx0-7.0*tScale, topMidY, tx1+7.0*tScale, topMidY)
+
+	topWidMM := math.Max(1.0, (bbTop.MaxY-bbTop.MinY)*1000.0)
+	drawGALinearDimV(doc, tx0-10.0*tScale, ty0, ty1, tx0-1.5*tScale, 3.8*tScale, fmt.Sprintf("W = %.1f +/-0.20", topWidMM))
+	occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT,
+		math3d.Vec2{X: x0 + 8.0*tScale, Y: orthoMidY - 10.0*tScale},
+		4.0*tScale, vector.AlignLeft,
+		"TOP PLANFORM - FS / BL")
+
+	// --- VIEW 3: FRONT / END VIEW (UPPER-MIDDLE, Y-ALIGNED WITH SIDE ELEVATION) ---
+	frontCX := 0.5 * (frontBoxX0 + frontBoxX1)
+	frontOrigin := math3d.Vec2{
+		X: frontCX - 0.5*(bbFront.MinX+bbFront.MaxX)*mmPerM,
+		Y: sideOrigin.Y, // Exact vertical projection alignment with Side Elevation!
+	}
+	hlr.RenderSegmentsToSheet(doc, frontSegs, frontOrigin, orthoScale)
+
+	fx0 := frontOrigin.X + bbFront.MinX*mmPerM
+	fx1 := frontOrigin.X + bbFront.MaxX*mmPerM
+	fy0 := frontOrigin.Y + bbFront.MinY*mmPerM
+	fy1 := frontOrigin.Y + bbFront.MaxY*mmPerM
+	fMidX := 0.5 * (fx0 + fx1)
+	fMidY := 0.5 * (fy0 + fy1)
+	doc.AddLine(standards.LayerCenterline, fx0-6.0*tScale, fMidY, fx1+6.0*tScale, fMidY)
+	doc.AddLine(standards.LayerCenterline, fMidX, fy0-6.0*tScale, fMidX, fy1+6.0*tScale)
+
+	frontWidMM := math.Max(1.0, (bbFront.MaxX-bbFront.MinX)*1000.0)
+	drawGALinearDimH(doc, fx0, fx1, fy0-1.5*tScale, fy0-16.0*tScale, 3.6*tScale, fmt.Sprintf("W = %.1f mm", frontWidMM))
+	occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT,
+		math3d.Vec2{X: frontBoxX0, Y: y1 - 22.0*tScale},
+		4.0*tScale, vector.AlignLeft,
+		"FRONT / END VIEW - BL / WL")
+
+	// --- LOWER-MIDDLE: MANUFACTURING & GD&T GENERAL NOTES ---
+	drawHardwareGeneralNotesBox(doc, frontBoxX0, y0+18.0*tScale, (rightDivX-8.0*tScale)-frontBoxX0, orthoMidY-y0-32.0*tScale, g, tScale)
+
+	// --- VIEW 4: ISOMETRIC VIEW - 3D CAD (UPPER-RIGHT) + COLLISION-FREE CALLOUTS ---
+	isoCam := hlr.StandardCamera(hlr.ViewIso)
+	isoZoneX0 := rightDivX + 8.0*tScale
+	isoZoneX1 := x1 - 6.0*tScale
+	isoZoneY0 := isoSecDivY + 6.0*tScale
+	isoZoneY1 := y1 - 24.0*tScale
+
+	// Compute isometric extents to pick a crisp scale leaving side margins for callouts.
+	isoRawMinU, isoRawMaxU := math.Inf(1), math.Inf(-1)
+	isoRawMinV, isoRawMaxV := math.Inf(1), math.Inf(-1)
+	for _, tr := range g.meshTris {
+		for _, p := range [3]math3d.Vec3{tr.A, tr.B, tr.C} {
+			q, _ := isoCam.Project(p)
+			if q.X < isoRawMinU {
+				isoRawMinU = q.X
+			}
+			if q.X > isoRawMaxU {
+				isoRawMaxU = q.X
+			}
+			if q.Y < isoRawMinV {
+				isoRawMinV = q.Y
+			}
+			if q.Y > isoRawMaxV {
+				isoRawMaxV = q.Y
+			}
+		}
+	}
+	isoSpanU := math.Max(0.02, isoRawMaxU-isoRawMinU) * 1000.0
+	isoSpanV := math.Max(0.02, isoRawMaxV-isoRawMinV) * 1000.0
+	isoAvailW := math.Max(65.0*tScale, (isoZoneX1-isoZoneX0)*0.44)
+	isoAvailH := math.Max(65.0*tScale, (isoZoneY1-isoZoneY0)*0.72)
+	isoScale := math.Min(isoAvailW/isoSpanU, isoAvailH/isoSpanV)
+	isoMMPerM := 1000.0 * isoScale
+
+	isoSegs := hlr.ProjectMeshHLR(g.meshTris, isoCam, hlr.MeshHLROptions{
+		CreaseDeg:     30.0,
+		IncludeHidden: false, // ISO 128: visible edges only on pictorial 3D view!
+		SubSamples:    4,
+		MinPaperMM:    0.35,
+		PaperScale:    isoMMPerM,
+	})
+	bbIso := hlr.BBoxOfSegments(isoSegs)
+	isoCX := 0.5 * (isoZoneX0 + isoZoneX1)
+	isoCY := 0.5 * (isoZoneY0 + isoZoneY1) - 4.0*tScale
+	isoOrigin := math3d.Vec2{
+		X: isoCX - 0.5*(bbIso.MinX+bbIso.MaxX)*isoMMPerM,
+		Y: isoCY - 0.5*(bbIso.MinY+bbIso.MaxY)*isoMMPerM,
+	}
+	hlr.RenderSegmentsToSheet(doc, isoSegs, isoOrigin, isoScale)
+
+	occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT,
+		math3d.Vec2{X: isoZoneX0, Y: y1 - 22.0*tScale},
+		4.0*tScale, vector.AlignLeft,
+		"ISOMETRIC VIEW - 3D CAD")
+
+	placeIsoRoleCallouts(doc, occ, g.roleCentroids, isoCam, isoOrigin, isoMMPerM, bbIso, isoZoneX0, isoZoneX1, isoZoneY0, isoZoneY1-6.0*tScale, tScale)
+
+	// --- VIEW 5: SECTION A-A (MIDDLE-RIGHT, REAL 3D PLANAR SLICE + 45 DEG HATCH) ---
+	secZoneX0 := rightDivX + 8.0*tScale
+	secZoneX1 := x1 - 6.0*tScale
+	secZoneY0 := y0 + 148.0*tScale
+	secZoneY1 := isoSecDivY - 4.0*tScale
+
+	occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT,
+		math3d.Vec2{X: secZoneX0, Y: secZoneY1 - 7.0*tScale},
+		4.0*tScale, vector.AlignLeft,
+		fmt.Sprintf("SECTION A-A (X = %.0f mm) - ISO 128 45 DEG HATCH", cutX*1000.0))
+
+	renderSectionAAFromSlice(doc, occ, g, sliceLoops, secZoneX0, secZoneY0, secZoneX1, secZoneY1-14.0*tScale, tScale)
+
+	// --- ZONE 6: PART SPECIFICATIONS & ISO 2768-mK TOLERANCES (LOWER-RIGHT ABOVE TITLE BLOCK) ---
+	tblX := rightDivX + 8.0*tScale
+	tblY := y0 + 69.0*tScale
+	tblW := (x1 - 6.0*tScale) - tblX
+	tblH := math.Min(74.0*tScale, math.Max(56.0*tScale, float64(len(g.specs)+1)*10.0*tScale))
+	doc.AddRect(standards.LayerTitleBlock, tblX, tblY, tblW, tblH)
+	hdrH := 9.0 * tScale
+	doc.AddLine(standards.LayerTitleBlock, tblX, tblY+tblH-hdrH, tblX+tblW, tblY+tblH-hdrH)
+	doc.AddText(standards.LayerTitleBlock, tblX+2.5*tScale, tblY+tblH-hdrH+2.4*tScale, 3.6*tScale, vector.AlignLeft, "PART SPECIFICATIONS & ISO 2768-mK TOLERANCES", true)
+	colDiv := tblX + tblW*0.38
+	doc.AddLine(standards.LayerTitleBlock, colDiv, tblY, colDiv, tblY+tblH-hdrH)
+	if len(g.specs) > 0 {
+		rowH := (tblH - hdrH) / float64(len(g.specs))
+		for i, sp := range g.specs {
+			ry := tblY + tblH - hdrH - float64(i+1)*rowH
+			if i < len(g.specs)-1 {
+				doc.AddLine(standards.LayerTitleBlock, tblX, ry, tblX+tblW, ry)
+			}
+			doc.AddText(standards.LayerTitleBlock, tblX+2.5*tScale, ry+rowH*0.28, 3.0*tScale, vector.AlignLeft, sp[0], true)
+			doc.AddText(standards.LayerTitleBlock, colDiv+2.5*tScale, ry+rowH*0.28, 3.0*tScale, vector.AlignLeft, sp[1], true)
+		}
+	}
+
+	return doc
+}
+
+func chooseBestSectionCutX(tris []hlr.Tri3D, minX, maxX float64) (float64, [][]math3d.Vec2) {
+	midX := 0.5 * (minX + maxX)
+	spanX := maxX - minX
+	if spanX < 1e-6 {
+		return midX, hlr.SliceMeshPlaneX(tris, midX)
+	}
+	candidates := []float64{
+		midX,
+		midX - 0.15*spanX,
+		midX + 0.15*spanX,
+		midX - 0.30*spanX,
+		midX + 0.30*spanX,
+	}
+	bestX := midX
+	var bestLoops [][]math3d.Vec2
+	bestScore := -1
+	for _, cx := range candidates {
+		loops := hlr.SliceMeshPlaneX(tris, cx)
+		score := 0
+		for _, lp := range loops {
+			if len(lp) >= 3 {
+				score += len(lp)
+			}
+		}
+		if score > bestScore {
+			bestScore = score
+			bestX = cx
+			bestLoops = loops
+		}
+		// If midX already has a clean rich closed cross-section, keep midX for symmetry.
+		if cx == midX && score >= 8 {
+			break
+		}
+	}
+	return bestX, bestLoops
+}
+
+func drawMechanismOverlays(
+	doc *vector.SheetDocument,
+	occ *layout.OccupancyIndex,
+	g isoPartGeom,
+	sideOrigin math3d.Vec2,
+	orthoScale float64,
+	sx0, sy0, sx1, sy1, tScale float64,
+) {
+	w := sx1 - sx0
+	h := sy1 - sy0
+	if w < 5.0 || h < 5.0 {
+		return
+	}
+	switch g.mechKind {
+	case "landing_gear":
+		// Ground-line datum tangent to tire contact patch.
+		doc.AddLine(standards.LayerDatumGrid, sx0-12.0*tScale, sy0, sx1+18.0*tScale, sy0)
+		occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT,
+			math3d.Vec2{X: sx1 + 4.0*tScale, Y: sy0 + 2.0*tScale},
+			2.8*tScale, vector.AlignLeft, "GROUND LINE")
+
+		// Dashed retraction swing arc centered near top trunnion pivot.
+		pivX := sx0 + 0.48*w
+		pivY := sy1 - 0.08*h
+		arcR := math.Min(h*0.86, 95.0*tScale)
+		doc.AddArc(standards.LayerHidden, pivX, pivY, arcR, -math.Pi*0.5, -math.Pi*0.14)
+		occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT,
+			math3d.Vec2{X: pivX + arcR*0.62, Y: pivY - arcR*0.62},
+			2.6*tScale, vector.AlignLeft, "RETRACT ARC")
+
+		// Tire OD & shock-strut stroke callouts derived from real submesh bounds when present.
+		for _, rc := range g.roleCentroids {
+			if rc.role == "hw_gear_tire" {
+				tireDiaMM := (rc.bboxMax.Z - rc.bboxMin.Z) * 1000.0
+				if tireDiaMM > 40.0 {
+					occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT,
+						math3d.Vec2{X: sx1 + 4.0*tScale, Y: sy0 + 11.0*tScale},
+						2.6*tScale, vector.AlignLeft, fmt.Sprintf("TIRE OD %.0f mm", tireDiaMM))
+				}
+			} else if rc.role == "hw_gear_strut" {
+				strokeMM := (rc.bboxMax.Z - rc.bboxMin.Z) * 1000.0 * 0.32
+				if strokeMM > 20.0 {
+					occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT,
+						math3d.Vec2{X: sx1 + 4.0*tScale, Y: sy0 + 0.55*h},
+						2.6*tScale, vector.AlignLeft, fmt.Sprintf("STROKE %.0f mm", strokeMM))
+				}
+			}
+		}
+
+	case "speedbrake":
+		// Forward hinge-axis datum + 55-degree dashed deployment arc.
+		hingeX := sx0 + 0.10*w
+		hingeY := sy0 + 0.18*h
+		doc.AddCircle(standards.LayerCenterline, hingeX, hingeY, 2.2*tScale)
+		arcR := math.Min(w*0.82, 85.0*tScale)
+		doc.AddArc(standards.LayerHidden, hingeX, hingeY, arcR, 0.0, 55.0*math.Pi/180.0)
+		// Deployed panel phantom line at 55 deg.
+		ang := 55.0 * math.Pi / 180.0
+		doc.AddLine(standards.LayerHidden, hingeX, hingeY, hingeX+arcR*math.Cos(ang), hingeY+arcR*math.Sin(ang))
+		occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT,
+			math3d.Vec2{X: hingeX + arcR*0.68, Y: hingeY + arcR*0.62},
+			2.7*tScale, vector.AlignLeft, "55 DEG DEPLOY ARC")
+		occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT,
+			math3d.Vec2{X: sx0 + 2.0*tScale, Y: sy0 - 6.5*tScale},
+			2.6*tScale, vector.AlignLeft, "HINGE AXIS")
+
+	case "tailhook":
+		// Forward pivot + 60-degree arrestment drop arc + deck hook-point datum.
+		pivX := sx0 + 0.12*w
+		pivY := sy1 - 0.20*h
+		doc.AddCircle(standards.LayerCenterline, pivX, pivY, 2.2*tScale)
+		arcR := math.Min(w*0.78, 82.0*tScale)
+		doc.AddArc(standards.LayerHidden, pivX, pivY, arcR, -60.0*math.Pi/180.0, 0.0)
+		ang := -60.0 * math.Pi / 180.0
+		doc.AddLine(standards.LayerHidden, pivX, pivY, pivX+arcR*math.Cos(ang), pivY+arcR*math.Sin(ang))
+		occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT,
+			math3d.Vec2{X: pivX + arcR*0.58, Y: pivY - arcR*0.72},
+			2.7*tScale, vector.AlignLeft, "60 DEG ARREST ARC")
+
+	case "refuel_probe":
+		// Dashed extended probe envelope forward of stowed position.
+		extW := math.Min(w*0.32, 34.0*tScale)
+		doc.AddRect(standards.LayerHidden, sx0-extW, sy0+0.28*h, extW, 0.44*h)
+		occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT,
+			math3d.Vec2{X: sx0 + 2.0*tScale, Y: sy1 + 4.0*tScale},
+			2.6*tScale, vector.AlignLeft, "EXTENDED ENVELOPE")
+	}
+	_ = sideOrigin
+	_ = orthoScale
+}
+
+func placeIsoRoleCallouts(
+	doc *vector.SheetDocument,
+	occ *layout.OccupancyIndex,
+	roles []submeshRoleCentroid,
+	isoCam hlr.Camera,
+	isoOrigin math3d.Vec2,
+	isoMMPerM float64,
+	bbIso vector.BBox2D,
+	zoneX0, zoneX1, zoneY0, zoneY1, tScale float64,
+) {
+	if len(roles) == 0 {
+		return
+	}
+	maxCallouts := 6
+	if len(roles) < maxCallouts {
+		maxCallouts = len(roles)
+	}
+	isoMidX := isoOrigin.X + 0.5*(bbIso.MinX+bbIso.MaxX)*isoMMPerM
+	isoMaxX := isoOrigin.X + bbIso.MaxX*isoMMPerM
+
+	type calloutItem struct {
+		target math3d.Vec2
+		label  string
+	}
+	var leftItems, rightItems []calloutItem
+	for i := 0; i < maxCallouts; i++ {
+		q, _ := isoCam.Project(roles[i].centroid)
+		pt := math3d.Vec2{
+			X: isoOrigin.X + q.X*isoMMPerM,
+			Y: isoOrigin.Y + q.Y*isoMMPerM,
+		}
+		item := calloutItem{target: pt, label: roles[i].label}
+		if pt.X < isoMidX {
+			leftItems = append(leftItems, item)
+		} else {
+			rightItems = append(rightItems, item)
+		}
+	}
+
+	// Balance if one side has > 3 and the other has < 2.
+	for len(leftItems) > 3 && len(rightItems) < 3 {
+		last := leftItems[len(leftItems)-1]
+		leftItems = leftItems[:len(leftItems)-1]
+		rightItems = append(rightItems, last)
+	}
+	for len(rightItems) > 3 && len(leftItems) < 3 {
+		last := rightItems[len(rightItems)-1]
+		rightItems = rightItems[:len(rightItems)-1]
+		leftItems = append(leftItems, last)
+	}
+
+	sortByYDesc := func(items []calloutItem) {
+		sort.Slice(items, func(i, j int) bool {
+			if items[i].target.Y != items[j].target.Y {
+				return items[i].target.Y > items[j].target.Y
+			}
+			return items[i].label < items[j].label
+		})
+	}
+	sortByYDesc(leftItems)
+	sortByYDesc(rightItems)
+
+	textH := 2.7 * tScale
+	minStepY := 11.0 * tScale
+
+	assignYs := func(items []calloutItem) []float64 {
+		ys := make([]float64, len(items))
+		topY := zoneY1 - 6.0*tScale
+		botY := zoneY0 + 6.0*tScale
+		for i, it := range items {
+			y := clampFloat(it.target.Y, botY, topY)
+			if i > 0 && ys[i-1]-y < minStepY {
+				y = ys[i-1] - minStepY
+			}
+			ys[i] = y
+		}
+		// Push up if bottom overflowed.
+		if len(ys) > 0 && ys[len(ys)-1] < botY {
+			shift := botY - ys[len(ys)-1]
+			for i := range ys {
+				ys[i] = math.Min(topY, ys[i]+shift)
+			}
+		}
+		return ys
+	}
+
+	leftYs := assignYs(leftItems)
+	leftAnchorX := zoneX0 + 2.0*tScale
+	for i, it := range leftItems {
+		placed := occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT,
+			math3d.Vec2{X: leftAnchorX, Y: leftYs[i]}, textH, vector.AlignLeft, it.label)
+		shelfW := math.Min(42.0*tScale, math.Max(8.0*tScale, float64(len(it.label))*textH*0.55))
+		kneeX := placed.X + shelfW + 1.5*tScale
+		kneeY := placed.Y - 0.6*tScale
+		doc.AddLine(standards.LayerDimGDT, placed.X, kneeY, kneeX, kneeY)
+		doc.AddLine(standards.LayerDimGDT, kneeX, kneeY, it.target.X, it.target.Y)
+		doc.AddArrowhead(standards.LayerDimGDT, it.target.X, it.target.Y, kneeX-it.target.X, kneeY-it.target.Y, 3.6*tScale, 0.60*tScale)
+	}
+
+	rightYs := assignYs(rightItems)
+	rightAnchorX := math.Min(zoneX1-46.0*tScale, math.Max(isoMaxX+10.0*tScale, zoneX1-62.0*tScale))
+	for i, it := range rightItems {
+		placed := occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT,
+			math3d.Vec2{X: rightAnchorX, Y: rightYs[i]}, textH, vector.AlignLeft, it.label)
+		shelfW := math.Min(42.0*tScale, math.Max(8.0*tScale, float64(len(it.label))*textH*0.55))
+		kneeX := placed.X - 1.8*tScale
+		kneeY := placed.Y - 0.6*tScale
+		doc.AddLine(standards.LayerDimGDT, kneeX, kneeY, placed.X+shelfW, kneeY)
+		doc.AddLine(standards.LayerDimGDT, it.target.X, it.target.Y, kneeX, kneeY)
+		doc.AddArrowhead(standards.LayerDimGDT, it.target.X, it.target.Y, kneeX-it.target.X, kneeY-it.target.Y, 3.6*tScale, 0.60*tScale)
+	}
+}
+
+func renderSectionAAFromSlice(
+	doc *vector.SheetDocument,
+	occ *layout.OccupancyIndex,
+	g isoPartGeom,
+	sliceLoops [][]math3d.Vec2,
+	zx0, zy0, zx1, zy1, tScale float64,
+) {
+	secCX := 0.5 * (zx0 + zx1)
+	secCY := 0.5 * (zy0 + zy1)
+	availW := math.Max(50.0*tScale, (zx1-zx0)*0.48)
+	availH := math.Max(45.0*tScale, (zy1-zy0)*0.68)
+
+	// Compute 2D bounding box of the real 3D cross-section loops.
+	minY, maxY := math.Inf(1), math.Inf(-1)
+	minZ, maxZ := math.Inf(1), math.Inf(-1)
+	for _, lp := range sliceLoops {
+		for _, p := range lp {
+			if p.X < minY {
+				minY = p.X
+			}
+			if p.X > maxY {
+				maxY = p.X
+			}
+			if p.Y < minZ {
+				minZ = p.Y
+			}
+			if p.Y > maxZ {
+				maxZ = p.Y
+			}
+		}
+	}
+
+	hasSlice := len(sliceLoops) > 0 && !math.IsInf(minY, 1) && (maxY-minY > 1e-4 || maxZ-minZ > 1e-4)
+	if !hasSlice {
+		// Fallback hollow rectangular section if a degenerate mesh has no slice at X.
+		sw := math.Min(availW, 60.0*tScale)
+		sh := math.Min(availH, 45.0*tScale)
+		st := math.Max(4.0*tScale, math.Min(sw, sh)*0.16)
+		rx0, ry0 := secCX-0.5*sw, secCY-0.5*sh
+		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0, sw, st, 2.4*tScale)
+		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0+sh-st, sw, st, 2.4*tScale)
+		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0+st, st, sh-2*st, 2.4*tScale)
+		doc.AddHatch45Rect(standards.LayerHatch, rx0+sw-st, ry0+st, st, sh-2*st, 2.4*tScale)
+		doc.AddRect(standards.LayerOMLVisible, rx0, ry0, sw, sh)
+		doc.AddRect(standards.LayerOMLVisible, rx0+st, ry0+st, sw-2*st, sh-2*st)
+		return
+	}
+
+	spanYM := math.Max(0.01, maxY-minY)
+	spanZM := math.Max(0.01, maxZ-minZ)
+	secMMPerM := math.Min(availW/spanYM, availH/spanZM)
+
+	midY := 0.5 * (minY + maxY)
+	midZ := 0.5 * (minZ + maxZ)
+	paperLoops := make([][]math3d.Vec2, 0, len(sliceLoops))
+	closedLoops := make([][]math3d.Vec2, 0, len(sliceLoops))
+	for _, lp := range sliceLoops {
+		pl := make([]math3d.Vec2, len(lp))
+		for i, p := range lp {
+			pl[i] = math3d.Vec2{
+				X: secCX + (p.X-midY)*secMMPerM,
+				Y: secCY + (p.Y-midZ)*secMMPerM,
+			}
+		}
+		paperLoops = append(paperLoops, pl)
+		if len(pl) >= 3 {
+			closedLoops = append(closedLoops, pl)
+		}
+	}
+
+	// Hatch all closed cross-section loops simultaneously with even-odd parity (leaves inner bores clean!).
+	hatchLoops45(doc, standards.LayerHatch, closedLoops, 2.4*tScale)
+	for _, pl := range paperLoops {
+		doc.AddPolyline(standards.LayerOMLVisible, pl, len(pl) >= 3)
+	}
+
+	swS := spanYM * secMMPerM
+	shS := spanZM * secMMPerM
+	doc.AddLine(standards.LayerCenterline, secCX-0.62*swS, secCY, secCX+0.62*swS, secCY)
+	doc.AddLine(standards.LayerCenterline, secCX, secCY-0.62*shS, secCX, secCY+0.62*shS)
+
+	// Dimensions locked directly to sliced section paper extents.
+	bx0, bx1 := secCX-0.5*swS, secCX+0.5*swS
+	by0, by1 := secCY-0.5*shS, secCY+0.5*shS
+	drawGALinearDimH(doc, bx0, bx1, by0-1.5*tScale, by0-12.0*tScale, 3.3*tScale, fmt.Sprintf("%.1f mm", spanYM*1000.0))
+
+	if g.cylindrical {
+		// Retain clean ISO 128 concentric PCD bolt-circle & 45 DEG flange detail for cylindrical assemblies.
+		rOut := 0.5 * math.Max(swS, shS)
+		rBolt := rOut * 0.88
+		doc.AddCircle(standards.LayerCenterline, secCX, secCY, rBolt)
+		holeR := math.Max(1.6*tScale, rOut*0.048)
+		for k := 0; k < 4; k++ {
+			ang := (float64(k)*90.0 + 45.0) * math.Pi / 180.0
+			bx, by := secCX+rBolt*math.Cos(ang), secCY+rBolt*math.Sin(ang)
+			doc.AddCircle(standards.LayerOMLVisible, bx, by, holeR)
+			doc.AddCircle(standards.LayerIMLVisible, bx, by, holeR*1.45)
+		}
+		angArcR := rOut + 4.5*tScale
+		doc.AddArc(standards.LayerDimGDT, secCX, secCY, angArcR, 0.75*math.Pi, math.Pi)
+		doc.AddArc(standards.LayerDimGDT, secCX, secCY, angArcR, math.Pi, 1.25*math.Pi)
+		occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT,
+			math3d.Vec2{X: secCX - angArcR - 2.5*tScale, Y: secCY + angArcR*0.36},
+			3.0*tScale, vector.AlignRight, "45 DEG")
+
+		diaMM := math.Max(math.Max(spanYM, spanZM)*1000.0, g.inletDiaMM)
+		idMM := math.Max(10.0, diaMM-2.0*g.wallThickMM)
+		pcdMM := diaMM - g.wallThickMM
+		drawGALeaderCallout(doc, occ, math3d.Vec2{X: secCX + rOut*0.707, Y: secCY + rOut*0.707},
+			math3d.Vec2{X: secCX + rOut + 8.0*tScale, Y: secCY + rOut*0.72}, 3.0*tScale,
+			fmt.Sprintf("OD %.1f / ID %.1f mm", diaMM, idMM))
+		secNote := fmt.Sprintf("4x M10 MOUNT HOLES / PCD %.0f mm", pcdMM)
+		if g.silhouetteKind == "gun" {
+			secNote = fmt.Sprintf("6-BORE GATLING / PCD %.0f mm", pcdMM*0.62)
+		}
+		drawGALeaderCallout(doc, occ, math3d.Vec2{X: secCX + rBolt*0.707, Y: secCY - rBolt*0.707},
+			math3d.Vec2{X: secCX + rOut + 8.0*tScale, Y: secCY - rOut*0.62}, 2.8*tScale,
+			secNote)
+		// ASME Y14.5 Position GD&T frame for bolt-circle mounting interface.
+		drawPartGDTFrame(doc, zx0+2.0*tScale, zy0+4.0*tScale, 6.0*tScale, "POS", "DIA 0.20 (M)", []string{"A", "B"}, tScale)
+	} else {
+		drawGALinearDimV(doc, bx0-9.0*tScale, by0, by1, bx0-1.5*tScale, 3.3*tScale, fmt.Sprintf("%.1f mm", spanZM*1000.0))
+		drawGALeaderCallout(doc, occ, math3d.Vec2{X: bx1, Y: secCY + 0.25*shS},
+			math3d.Vec2{X: bx1 + 8.0*tScale, Y: secCY + 0.42*shS}, 3.0*tScale,
+			fmt.Sprintf("WALL T = %.2f mm", g.wallThickMM))
+		// ASME Y14.5 Flatness/Perpendicularity GD&T frame for structural housing section.
+		drawPartGDTFrame(doc, zx0+2.0*tScale, zy0+4.0*tScale, 6.0*tScale, "PERP", "0.15", []string{"A"}, tScale)
+	}
+}
+
+// hatchLoops45 fills a set of closed 2D polygons simultaneously with ISO 128 45-degree
+// cross-hatching using even-odd scanline parity so outer shells hatch cleanly while
+// concentric inner holes and cavities remain unhatched.
+func hatchLoops45(doc *vector.SheetDocument, layer standards.LayerID, loops [][]math3d.Vec2, spacingMM float64) {
+	if len(loops) == 0 {
+		return
+	}
+	if spacingMM < 0.8 {
+		spacingMM = 2.0
+	}
+	cMin, cMax := math.Inf(1), math.Inf(-1)
+	for _, poly := range loops {
+		for _, p := range poly {
+			c := p.Y - p.X
+			if c < cMin {
+				cMin = c
+			}
+			if c > cMax {
+				cMax = c
+			}
+		}
+	}
+	if math.IsInf(cMin, 1) || math.IsInf(cMax, -1) || cMax-cMin < 1e-6 {
+		return
+	}
+	step := spacingMM * math.Sqrt2
+	if (cMax-cMin)/step > 400 {
+		step = (cMax - cMin) / 400
+	}
+	xs := make([]float64, 0, 32)
+	for c := cMin + step*0.5; c < cMax; c += step {
+		xs = xs[:0]
+		for _, poly := range loops {
+			if len(poly) < 3 {
+				continue
+			}
+			for i := 0; i < len(poly); i++ {
+				a := poly[i]
+				b := poly[(i+1)%len(poly)]
+				da := (a.Y - a.X) - c
+				db := (b.Y - b.X) - c
+				if (da <= 0 && db > 0) || (db <= 0 && da > 0) {
+					t := -da / (db - da)
+					xs = append(xs, a.X+t*(b.X-a.X))
+				}
+			}
+		}
+		if len(xs) < 2 {
+			continue
+		}
+		sort.Float64s(xs)
+		for i := 0; i+1 < len(xs); i += 2 {
+			x0, x1 := xs[i], xs[i+1]
+			if x1-x0 < 0.20 {
+				continue
+			}
+			doc.AddLine(layer, x0, x0+c, x1, x1+c)
+		}
+	}
+}
+
+func drawHardwareGeneralNotesBox(doc *vector.SheetDocument, x, y, w, h float64, g isoPartGeom, tScale float64) {
+	if w < 40.0 || h < 35.0 {
+		return
+	}
+	doc.AddRect(standards.LayerTitleBlock, x, y, w, h)
+	hdrH := 8.5 * tScale
+	doc.AddLine(standards.LayerTitleBlock, x, y+h-hdrH, x+w, y+h-hdrH)
+	doc.AddText(standards.LayerTitleBlock, x+2.5*tScale, y+h-hdrH+2.2*tScale, 3.2*tScale, vector.AlignLeft, "GENERAL NOTES & GD&T (ASME Y14.5)", true)
+	notes := []string{
+		"1. INTERPRET PER ASME Y14.5-2018 & ISO 128.",
+		"2. UNLESS NOTED: LINEAR +/-0.25 mm, ANG +/-0.5 DEG.",
+		"3. SURFACE FINISH: Ra 1.6 um MACHINED FACES.",
+		"4. BREAK ALL SHARP EDGES 0.3 - 0.5 mm MAX.",
+		"5. NDT: 100% PENETRANT / ULTRASONIC PER AMS 2644.",
+		"6. TRACEABILITY: LOT-STAMP P/N & REV PER MIL-STD-130.",
+		fmt.Sprintf("7. MATERIAL: %s.", g.tb.MaterialSpec),
+	}
+	rowH := (h - hdrH - 4.0*tScale) / float64(len(notes))
+	for i, n := range notes {
+		if len(n) > 54 {
+			n = n[:54]
+		}
+		ry := y + h - hdrH - 3.0*tScale - float64(i+1)*rowH + rowH*0.25
+		doc.AddText(standards.LayerTitleBlock, x+2.5*tScale, ry, 2.5*tScale, vector.AlignLeft, n, true)
+	}
+}
+
+// drawPartCuttingPlaneV draws an ISO 128 / ASME Y14.5 thick cutting-plane line with
+// 90-degree elbow tails, 3:1 filled arrows pointing along lookDirX (+1 or -1), and bold labels.
+func drawPartCuttingPlaneV(doc *vector.SheetDocument, x, y0, y1, lookDirX float64, label string, tScale float64) {
+	doc.AddLine(standards.LayerSectionCut, x, y0, x, y1)
+	tailLen := 7.0 * tScale
+	if lookDirX >= 0 {
+		lookDirX = 1.0
+	} else {
+		lookDirX = -1.0
+	}
+	// Top and bottom 90-degree elbow tails with 3:1 filled ISO arrowheads.
+	doc.AddLine(standards.LayerSectionCut, x, y1, x+lookDirX*tailLen, y1)
+	doc.AddLine(standards.LayerSectionCut, x, y0, x+lookDirX*tailLen, y0)
+	doc.AddArrowhead(standards.LayerSectionCut, x+lookDirX*tailLen, y1, lookDirX, 0, 3.6*tScale, 0.60*tScale)
+	doc.AddArrowhead(standards.LayerSectionCut, x+lookDirX*tailLen, y0, lookDirX, 0, 3.6*tScale, 0.60*tScale)
+	doc.AddText(standards.LayerSectionCut, x+lookDirX*(tailLen+4.5*tScale), y1-1.4*tScale, 4.0*tScale, vector.AlignCenter, label, true)
+	doc.AddText(standards.LayerSectionCut, x+lookDirX*(tailLen+4.5*tScale), y0-1.4*tScale, 4.0*tScale, vector.AlignCenter, label, true)
+}
+
+// drawPartDatumFlag draws a canonical ASME Y14.5 datum triangle, stem, and boxed datum letter.
+func drawPartDatumFlag(doc *vector.SheetDocument, attachX, attachY, dirX, dirY float64, label string, tScale float64) {
+	mag := math.Hypot(dirX, dirY)
+	if mag < 1e-6 {
+		dirX, dirY = 0, -1
+	} else {
+		dirX /= mag
+		dirY /= mag
+	}
+	px, py := -dirY, dirX
+	triH := 2.4 * tScale
+	triHalfW := 1.4 * tScale
+	stemLen := 5.5 * tScale
+	boxS := 5.2 * tScale
+
+	// Base triangle on datum feature.
+	doc.AddPolyline(standards.LayerDimGDT, []math3d.Vec2{
+		{X: attachX - px*triHalfW, Y: attachY - py*triHalfW},
+		{X: attachX + px*triHalfW, Y: attachY + py*triHalfW},
+		{X: attachX + dirX*triH, Y: attachY + dirY*triH},
+	}, true)
+	stemEndX := attachX + dirX*(triH+stemLen)
+	stemEndY := attachY + dirY*(triH+stemLen)
+	doc.AddLine(standards.LayerDimGDT, attachX+dirX*triH, attachY+dirY*triH, stemEndX, stemEndY)
+	bx := stemEndX + dirX*0.5*boxS - 0.5*boxS
+	by := stemEndY + dirY*0.5*boxS - 0.5*boxS
+	doc.AddRect(standards.LayerDimGDT, bx, by, boxS, boxS)
+	doc.AddText(standards.LayerDimGDT, bx+0.5*boxS, by+0.25*boxS, 2.8*tScale, vector.AlignCenter, label, true)
+}
+
+// drawPartGDTFrame renders a compact multi-compartment ASME Y14.5 Feature Control Frame.
+func drawPartGDTFrame(doc *vector.SheetDocument, x, y, hMM float64, sym, tol string, datums []string, tScale float64) {
+	textH := math.Max(2.5*tScale, hMM*0.44)
+	symW := math.Max(11.0*tScale, float64(len(sym))*textH*0.68+3.0*tScale)
+	tolW := math.Max(12.0*tScale, float64(len(tol))*textH*0.64+3.5*tScale)
+	datW := 6.5 * tScale
+	totalW := symW + tolW + float64(len(datums))*datW
+
+	doc.AddRect(standards.LayerDimGDT, x, y, totalW, hMM)
+	curX := x + symW
+	doc.AddLine(standards.LayerDimGDT, curX, y, curX, y+hMM)
+	doc.AddText(standards.LayerDimGDT, x+0.5*symW, y+0.27*hMM, textH, vector.AlignCenter, sym, true)
+
+	doc.AddText(standards.LayerDimGDT, curX+0.5*tolW, y+0.27*hMM, textH, vector.AlignCenter, tol, true)
+	curX += tolW
+	for _, d := range datums {
+		doc.AddLine(standards.LayerDimGDT, curX, y, curX, y+hMM)
+		doc.AddText(standards.LayerDimGDT, curX+0.5*datW, y+0.27*hMM, textH, vector.AlignCenter, d, true)
+		curX += datW
+	}
 }
 
 // drawISOPartSilhouette renders a multi-stage aerospace orthographic silhouette
