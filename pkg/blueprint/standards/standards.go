@@ -125,14 +125,14 @@ type LayerStyle struct {
 // CanonicalLayers returns the deterministic ordered layer taxonomy.
 func CanonicalLayers() []LayerStyle {
 	return []LayerStyle{
-		{LayerOMLVisible, 0.50, nil, "#000000", "#E6EDF3", 7, "CONTINUOUS"},
-		{LayerIMLVisible, 0.35, nil, "#000000", "#C9D1D9", 7, "CONTINUOUS"},
-		{LayerHidden, 0.25, []float64{3.0, 1.5}, "#333333", "#8B949E", 8, "DASHED"},
-		{LayerCenterline, 0.18, []float64{10.0, 1.5, 2.0, 1.5}, "#1F4E79", "#58A6FF", 1, "CENTER"},
-		{LayerDatumGrid, 0.18, []float64{16.0, 2.0, 2.0, 2.0}, "#2E75B6", "#388BFD", 5, "CENTER"},
-		{LayerSectionCut, 0.70, []float64{12.0, 2.0, 2.0, 2.0, 2.0, 2.0}, "#000000", "#F0883E", 3, "PHANTOM"},
-		{LayerDimGDT, 0.18, nil, "#000000", "#79C0FF", 4, "CONTINUOUS"},
-		{LayerHatch, 0.18, nil, "#555555", "#6E7681", 9, "CONTINUOUS"},
+		{LayerOMLVisible, 0.60, nil, "#000000", "#E6EDF3", 7, "CONTINUOUS"},
+		{LayerIMLVisible, 0.28, nil, "#111111", "#C9D1D9", 7, "CONTINUOUS"},
+		{LayerHidden, 0.25, []float64{3.5, 1.5}, "#333333", "#8B949E", 8, "DASHED"},
+		{LayerCenterline, 0.20, []float64{12.0, 1.8, 2.2, 1.8}, "#1F4E79", "#58A6FF", 1, "CENTER"},
+		{LayerDatumGrid, 0.20, []float64{12.0, 1.8, 2.2, 1.8}, "#2E75B6", "#388BFD", 5, "CENTER"},
+		{LayerSectionCut, 0.60, []float64{14.0, 2.0, 2.0, 2.0, 2.0, 2.0}, "#000000", "#F0883E", 3, "PHANTOM"},
+		{LayerDimGDT, 0.20, nil, "#000000", "#79C0FF", 4, "CONTINUOUS"},
+		{LayerHatch, 0.18, nil, "#444444", "#6E7681", 9, "CONTINUOUS"},
 		{LayerCutProfile1To1, 0.25, nil, "#000000", "#3FB950", 3, "CONTINUOUS"},
 		{LayerBendLine, 0.25, []float64{5.0, 2.0}, "#B00020", "#F85149", 1, "DASHED"},
 		{LayerBendRelief, 0.25, nil, "#000000", "#D29922", 2, "CONTINUOUS"},
