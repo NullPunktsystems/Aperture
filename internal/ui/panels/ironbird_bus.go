@@ -48,15 +48,19 @@ type IronBirdBusPanel struct {
 	scriptEditor widget.Editor
 	scriptInit   bool
 
-	btnRunBench  widget.Clickable
-	btnResetCode widget.Clickable
-	btnExportC99 widget.Clickable
-	btnWriteDisk widget.Clickable
+	btnRunBench       widget.Clickable
+	btnResetCode      widget.Clickable
+	btnExportC99      widget.Clickable
+	btnWriteDisk      widget.Clickable
+	btnEditInTrace    widget.Clickable
+	btnInspectHarness widget.Clickable
+	btnSyncToTrace    widget.Clickable
 
 	list widget.List
 
-	lastBench       *controller.BenchReport
-	lastBenchErr    string
+	lastSyncedBoardSeq uint64
+	lastBench          *controller.BenchReport
+	lastBenchErr       string
 	lastExportPath  string
 	lastExportErr   string
 	lastFirmware    *hwproto.FirmwareBundle
@@ -161,6 +165,37 @@ func (p *IronBirdBusPanel) ExportFirmwareToDir(dir string) (string, error) {
 	return dir, nil
 }
 
+// LastBenchReport returns the most recent Iron-Bird bench simulation report.
+func (p *IronBirdBusPanel) LastBenchReport() *controller.BenchReport {
+	return p.lastBench
+}
+
+// EditPCBInTrace asks Trace to open/focus the active mounted .np-board for PCB editing.
+func (p *IronBirdBusPanel) EditPCBInTrace() {
+	if p.ctrl == nil {
+		return
+	}
+	snap := p.ctrl.SyncedBoardSnapshot()
+	p.ctrl.InvokeForeignApp("trace.edit_pcb", "np-board", snap.Mounted.Board.ID)
+}
+
+// InspectHarnessInTrace asks Trace to open/focus the active wire harness view.
+func (p *IronBirdBusPanel) InspectHarnessInTrace() {
+	if p.ctrl == nil {
+		return
+	}
+	snap := p.ctrl.SyncedBoardSnapshot()
+	p.ctrl.InvokeForeignApp("trace.open_harness", "np-board", snap.Mounted.Board.ID)
+}
+
+// SyncBoardToTrace broadcasts Aperture's mounted .np-board into Trace over the live mesh.
+func (p *IronBirdBusPanel) SyncBoardToTrace() {
+	if p.ctrl == nil {
+		return
+	}
+	p.ctrl.SyncBoardToTrace()
+}
+
 func (p *IronBirdBusPanel) runIronBirdNow() {
 	src := strings.TrimSpace(p.scriptEditor.Text())
 	if src == "" {
@@ -172,6 +207,13 @@ func (p *IronBirdBusPanel) runIronBirdNow() {
 		return
 	}
 	board := mechatronics.DefaultFlightControllerBoard()
+	if p.ctrl != nil {
+		snap := p.ctrl.SyncedBoardSnapshot()
+		if strings.TrimSpace(snap.Mounted.Board.ID) != "" {
+			board = snap.Mounted.Board
+		}
+		p.lastSyncedBoardSeq = snap.Seq
+	}
 	sc := ironBirdScenarios[p.scenarioIdx].id
 	rep, err := controller.RunIronBirdBench(prog, &board, sc, 4.0, 200)
 	if err != nil {
@@ -218,6 +260,11 @@ func (p *IronBirdBusPanel) buildCurrentFirmware() (*hwproto.FirmwareBundle, erro
 
 func (p *IronBirdBusPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	p.ensureInitialized()
+	if p.ctrl != nil {
+		if p.ctrl.ConsumePendingIronBirdRun() || p.ctrl.SyncedBoardSeq() != p.lastSyncedBoardSeq {
+			p.runIronBirdNow()
+		}
+	}
 	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -244,18 +291,180 @@ func (p *IronBirdBusPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Di
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return material.List(th.Mat, &p.list).Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
 				return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(12), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					switch p.activeSubTab {
-					case 0:
-						return p.layoutBusAPIsTab(gtx, th)
-					case 1:
-						return p.layoutIronBirdTab(gtx, th)
-					default:
-						return p.layoutFirmwareTab(gtx, th)
-					}
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return p.layoutConnectedPCBStrip(gtx, th)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							switch p.activeSubTab {
+							case 0:
+								return p.layoutBusAPIsTab(gtx, th)
+							case 1:
+								return p.layoutIronBirdTab(gtx, th)
+							default:
+								return p.layoutFirmwareTab(gtx, th)
+							}
+						}),
+					)
 				})
 			})
 		}),
 	)
+}
+
+func (p *IronBirdBusPanel) layoutConnectedPCBStrip(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	var snap app.SyncedBoardState
+	if p.ctrl != nil {
+		snap = p.ctrl.SyncedBoardSnapshot()
+	} else {
+		bp := mechatronics.DefaultFlightControllerBoard()
+		mb := mechatronics.MountedBoard{InstanceID: bp.ID, StandoffMM: 6.0, Board: bp}
+		snap = app.SyncedBoardState{
+			Mounted:    mb,
+			Standoffs:  mb.GenerateStandoffFasteners(),
+			Source:     "default",
+			TotalMassG: bp.MassG,
+		}
+	}
+	bp := snap.Mounted.Board
+	boardID := strings.TrimSpace(bp.ID)
+	if boardID == "" {
+		boardID = "fc_primary_01"
+	}
+
+	railsLabel := fmt.Sprintf("%d", len(bp.PowerRails))
+	if len(bp.PowerRails) > 0 {
+		var volts []string
+		for i, r := range bp.PowerRails {
+			if i >= 3 {
+				break
+			}
+			if r.NominalVoltV == float64(int(r.NominalVoltV)) {
+				volts = append(volts, fmt.Sprintf("%.0fV", r.NominalVoltV))
+			} else {
+				volts = append(volts, fmt.Sprintf("%.1fV", r.NominalVoltV))
+			}
+		}
+		railsLabel = fmt.Sprintf("%d (%s)", len(bp.PowerRails), strings.Join(volts, "/"))
+	}
+
+	busSagStr := "—"
+	busTone := components.ToneNeutral
+	tempStr := "—"
+	tempTone := components.ToneNeutral
+	if p.lastBench != nil {
+		busSagStr = fmt.Sprintf("%.2f V", p.lastBench.MinBusVoltV)
+		if p.lastBench.MinBusVoltV < 24.0 {
+			busTone = components.ToneCritical
+		} else {
+			busTone = components.ToneNominal
+		}
+		tempStr = fmt.Sprintf("%.1f °C", p.lastBench.PeakBoardTempC)
+		if p.lastBench.PeakBoardTempC > 95.0 {
+			tempTone = components.ToneCritical
+		} else if p.lastBench.PeakBoardTempC > 75.0 {
+			tempTone = components.ToneCaution
+		} else {
+			tempTone = components.ToneAccent
+		}
+	}
+
+	linkText := "LOCAL PCB"
+	linkCol := th.Pal.TextMuted
+	if snap.TraceConnected {
+		linkText = "TRACE LIVE"
+		linkCol = th.Pal.StatusNominal
+	} else if snap.Source != "" && snap.Source != "default" {
+		linkText = strings.ToUpper(snap.Source)
+		linkCol = th.Pal.AccentPrimary
+	}
+
+	kpis := []components.KPI{
+		{Label: "Board ID", Value: boardID, Tone: components.ToneAccent},
+		{Label: "Size (L×W)", Value: fmt.Sprintf("%.0f×%.0f mm", bp.LengthMM, bp.WidthMM), Tone: components.ToneNeutral},
+		{Label: "Mass", Value: fmt.Sprintf("%.1f g", snap.TotalMassG), Tone: components.ToneNeutral},
+		{Label: "M3 Standoffs", Value: fmt.Sprintf("%d× M3", len(snap.Standoffs)), Tone: components.ToneNominal},
+		{Label: "Power Rails", Value: railsLabel, Tone: components.ToneNeutral},
+		{Label: "28V Sag / Temp", Value: busSagStr + " · " + tempStr, Tone: busTone},
+	}
+	_ = tempTone
+
+	return components.Card(gtx, th, "CONNECTED PCB & TRACE SYNC", func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						title := strings.TrimSpace(bp.Name)
+						if title == "" {
+							title = boardID
+						}
+						if bp.Revision != "" {
+							title += " · Rev " + bp.Revision
+						}
+						lbl := material.Body2(th.Mat, title)
+						lbl.TextSize = unit.Sp(11.5)
+						lbl.Font.Weight = font.SemiBold
+						lbl.Color = th.Pal.TextPrimary
+						return lbl.Layout(gtx)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, linkText)
+						lbl.TextSize = unit.Sp(10.5)
+						lbl.Font.Typeface = font.Typeface("monospace")
+						lbl.Font.Weight = font.SemiBold
+						lbl.Color = linkCol
+						return lbl.Layout(gtx)
+					}),
+				)
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				cols := 6
+				if gtx.Constraints.Max.X < gtx.Dp(unit.Dp(760)) {
+					cols = 3
+				}
+				return components.KPIGrid(gtx, th, cols, kpis)
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.ActionButton(gtx, th, &p.btnEditInTrace, "Edit PCB in Trace…", true, color.NRGBA{}, func() {
+							p.EditPCBInTrace()
+						})
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.ActionButton(gtx, th, &p.btnInspectHarness, "Inspect Harness in Trace…", false, color.NRGBA{}, func() {
+							p.InspectHarnessInTrace()
+						})
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.ActionButton(gtx, th, &p.btnSyncToTrace, "Sync Board -> Trace", false, color.NRGBA{}, func() {
+							p.SyncBoardToTrace()
+						})
+					}),
+				)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if snap.LastActionStatus == "" {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, snap.LastActionStatus)
+					lbl.TextSize = unit.Sp(11.0)
+					if snap.LastActionErr {
+						lbl.Color = th.Pal.StatusCritical
+					} else {
+						lbl.Color = th.Pal.StatusNominal
+					}
+					return lbl.Layout(gtx)
+				})
+			}),
+		)
+	})
 }
 
 func (p *IronBirdBusPanel) layoutBusAPIsTab(gtx layout.Context, th *theme.Theme) layout.Dimensions {
@@ -331,11 +540,17 @@ func (p *IronBirdBusPanel) layoutBusAPIsTab(gtx layout.Context, th *theme.Theme)
 		})
 	}
 
+	mountedID := "fc_primary_01"
+	if p.ctrl != nil {
+		if id := strings.TrimSpace(p.ctrl.SyncedBoardSnapshot().Mounted.Board.ID); id != "" {
+			mountedID = id
+		}
+	}
 	kpis := []components.KPI{
 		{Label: "Installed Parts", Value: fmt.Sprintf("%d", len(apis)), Tone: components.ToneNeutral},
 		{Label: "Active Bus Nodes", Value: fmt.Sprintf("%d", activeBus), Tone: components.ToneNominal},
 		{Label: "Wire Protocols", Value: fmt.Sprintf("%d", len(protoSet)), Tone: components.ToneAccent},
-		{Label: "Mounted .np-board", Value: "FC-H7 28V", Tone: components.ToneNominal},
+		{Label: "Mounted .np-board", Value: mountedID, Tone: components.ToneNominal},
 	}
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,

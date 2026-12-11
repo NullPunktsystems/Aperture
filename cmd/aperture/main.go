@@ -179,23 +179,36 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		defer func() {
 			_ = liveMesh.Close()
 		}()
+		ctrl.AttachLiveMesh(liveMesh)
 		liveMesh.SetMenusLiveHandler(func(menus []appmesh.ResolvedMenu) {
 			ctrl.LogConsole("MESH", "Cross-app menu registry updated (%d sibling actions)", len(menus))
 			w.Invalidate()
 		})
 		liveMesh.SetBoardLiveHandler(func(bp mechatronics.BoardPackage) {
-			ctrl.LogConsole("MESH", "Live .np-board update received: %s (%.1fx%.1f mm, %d rails)", bp.ID, bp.LengthMM, bp.WidthMM, len(bp.PowerRails))
-			ctrl.MarkDirty(uiapp.DirtyLayout)
+			if err := ctrl.ApplySyncedBoard(bp, "trace-live"); err != nil {
+				ctrl.LogConsole("MESH", "Rejected invalid live .np-board %q: %v", bp.ID, err)
+			}
 			w.Invalidate()
 		})
 		liveMesh.SetActionHandler(func(inv appmesh.ActionInvocation) (appmesh.ActionResult, error) {
 			ctrl.LogConsole("MESH", "Cross-app action %q from %s (target=%s)", inv.Action, inv.FromApp, inv.TargetID)
-			if inv.Action == "run_iron_bird" {
-				ctrl.SetWorkspace(uiapp.WorkspaceFly)
-			} else if inv.Action == "open_airframe" {
+			switch inv.Action {
+			case "run_iron_bird":
+				if inv.TargetID != "" {
+					if bp, ok := liveMesh.LatestBoard(inv.TargetID); ok {
+						if err := ctrl.ApplySyncedBoard(bp, "trace-live"); err != nil {
+							ctrl.LogConsole("MESH", "Invalid board %q on run_iron_bird: %v", inv.TargetID, err)
+						}
+					}
+				}
+				ctrl.RequestIronBirdFocusAndRun()
+			case "open_airframe":
 				ctrl.SetWorkspace(uiapp.WorkspaceModel)
+				ctrl.SetActiveDocTab(0)
+				ctrl.MarkDirty(uiapp.DirtyLayout)
+			default:
+				ctrl.MarkDirty(uiapp.DirtyLayout)
 			}
-			ctrl.MarkDirty(uiapp.DirtyLayout)
 			w.Invalidate()
 			return appmesh.ActionResult{
 				OK:      true,
@@ -454,6 +467,14 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	cmdClicks := make(map[string]*widget.Clickable)
 	docTabClicks := make([]widget.Clickable, 0)
 	var backdropClk widget.Clickable
+	var boardImportOpen bool
+	var boardImportPathEd widget.Editor
+	boardImportPathEd.SingleLine = true
+	boardImportPathEd.Submit = true
+	var boardImportErr string
+	var boardImportApplyClk widget.Clickable
+	var boardImportCancelClk widget.Clickable
+	var boardImportBackdropClk widget.Clickable
 	var ops op.Ops
 	var frameID uint64
 	var lastFrameAt time.Time
@@ -594,22 +615,22 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				}()
 				return
 			}
-			go func() {
-				invCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-				defer cancel()
-				res, err := liveMesh.InvokeForeignMenu(invCtx, targetMenuID, "np-board", "fc_primary_01")
-				if err != nil {
-					ctrl.LogConsole("MESH", "Open app menu %q failed: %v", targetMenuID, err)
-				} else if res.Launched {
-					ctrl.LogConsole("MESH", "Launched & linked %q (%s)", targetMenuID, res.Message)
-				} else {
-					ctrl.LogConsole("MESH", "Focused live peer %q (%s)", targetMenuID, res.Message)
-				}
-				w.Invalidate()
-			}()
+			targetBoardID := ctrl.SyncedBoardSnapshot().Mounted.Board.ID
+			if strings.TrimSpace(targetBoardID) == "" {
+				targetBoardID = "fc_primary_01"
+			}
+			ctrl.InvokeForeignApp(targetMenuID, "np-board", targetBoardID)
 			return
 		}
 		switch cmdID {
+		case "import_np_board":
+			boardImportOpen = true
+			boardImportErr = ""
+			ctrl.SetTextInputFocused(true)
+			ctrl.MarkDirty(uiapp.DirtyLayout)
+			openMenuIdx = -1
+			aircraftPickerOpen = false
+			return
 		case "open_aircraft_picker":
 			aircraftPickerOpen = !aircraftPickerOpen
 			openMenuIdx = -1
@@ -877,6 +898,11 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				th.CycleUnits()
 				ctrl.PendingUnits = false
 			}
+			if focusID := ctrl.ConsumePendingFocusPanel(); focusID != "" {
+				pid := dock.PanelID(focusID)
+				focusPanelInLayout(layoutCache["flight_fbw"], pid)
+				focusPanelInLayout(narrowLayoutCache["flight_fbw"], pid)
+			}
 
 			// Render Start Screen when active (bypasses 4-zone IDE workbench).
 			if ctrl.IsStartScreenOpen() {
@@ -912,6 +938,19 @@ func run(w *gioapp.Window, opts launchOpts) error {
 					if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
 						startScreen.ClearPasswordEditors()
 						ctrl.SetLockModalOpen(false)
+						ctrl.MarkDirty(uiapp.DirtyLayout)
+					}
+				}
+			} else if boardImportOpen {
+				for {
+					ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+					if !ok {
+						break
+					}
+					if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+						boardImportOpen = false
+						boardImportErr = ""
+						ctrl.SetTextInputFocused(false)
 						ctrl.MarkDirty(uiapp.DirtyLayout)
 					}
 				}
@@ -1086,7 +1125,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				rightW = 272
 			}
 			aircraftPickerX := 0
-			topMenus := appendForeignAppsMenu(compactHeaderMenus(uiSchema.Menus), liveMesh)
+			topMenus := appendForeignAppsMenu(injectBoardImportMenu(compactHeaderMenus(uiSchema.Menus)), liveMesh)
 			for len(menuClicks) < len(topMenus) {
 				menuClicks = append(menuClicks, widget.Clickable{})
 			}
@@ -1114,9 +1153,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 							mgtx.Constraints = layout.Exact(image.Pt(totalW, barH))
 
 							curX := 0
-							var leftChildren []layout.FlexChild
+							leftChildren := make([]layout.FlexChild, 1+len(topMenus))
 							// Embedded 16x16dp Aperture monochrome icon
-							leftChildren = append(leftChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							leftChildren[0] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								iconPx := gtx.Dp(unit.Dp(16))
 								padL := gtx.Dp(unit.Dp(8))
 								padR := gtx.Dp(unit.Dp(6))
@@ -1132,12 +1171,12 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									}
 									return layout.Dimensions{Size: image.Pt(iconPx, iconPx)}
 								})
-							}))
+							})
 
-							for i, mDef := range topMenus {
+							for i := 0; i < len(topMenus); i++ {
 								idx := i
-								lbl := mDef.Label
-								leftChildren = append(leftChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								lbl := topMenus[i].Label
+								leftChildren[1+i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									menuAnchorX[idx] = curX
 									dims := components.MenuBarItem(gtx, th, &menuClicks[idx], lbl, openMenuIdx == idx, func() {
 										if openMenuIdx == idx {
@@ -1149,7 +1188,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									})
 									curX += dims.Size.X
 									return dims
-								}))
+								})
 							}
 
 							// Measure right-aligned cluster: Preset dropdown | Dock toggles | Theme switch
@@ -1172,39 +1211,35 @@ func run(w *gioapp.Window, opts launchOpts) error {
 							if !th.Dark {
 								themeLbl = "Dark"
 							}
-							var rightChildren []layout.FlexChild
-							rightChildren = append(rightChildren,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.ToolButton(gtx, th, getClick("tb_aircraft_picker"), ctrl.ActiveAircraftShortName()+" ▾", aircraftPickerOpen, func() {
-										dispatchCommand("open_aircraft_picker")
-									})
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.ToolSep(gtx, th)
-								}),
-							)
-							for _, db := range dockButtons {
-								b := db
-								rightChildren = append(rightChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							rightChildren := make([]layout.FlexChild, 4+len(dockButtons))
+							rightChildren[0] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.ToolButton(gtx, th, getClick("tb_aircraft_picker"), ctrl.ActiveAircraftShortName()+" ▾", aircraftPickerOpen, func() {
+									dispatchCommand("open_aircraft_picker")
+								})
+							})
+							rightChildren[1] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.ToolSep(gtx, th)
+							})
+							for i := 0; i < len(dockButtons); i++ {
+								b := dockButtons[i]
+								rightChildren[2+i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return layout.Inset{Left: unit.Dp(1), Right: unit.Dp(1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 										return components.ToolButton(gtx, th, getClick(b.id), b.label, b.active, func() {
 											dispatchCommand(b.cmd)
 										})
 									})
-								}))
+								})
 							}
-							rightChildren = append(rightChildren,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.ToolSep(gtx, th)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return components.ToolButton(gtx, th, getClick("tb_theme_toggle"), themeLbl, false, func() {
-											dispatchCommand("toggle_theme")
-										})
+							rightChildren[2+len(dockButtons)] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.ToolSep(gtx, th)
+							})
+							rightChildren[3+len(dockButtons)] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return components.ToolButton(gtx, th, getClick("tb_theme_toggle"), themeLbl, false, func() {
+										dispatchCommand("toggle_theme")
 									})
-								}),
-							)
+								})
+							})
 							rightDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx, rightChildren...)
 							rightCall := rightMacro.Stop()
 
@@ -1248,30 +1283,26 @@ func run(w *gioapp.Window, opts launchOpts) error {
 								{"blueprint", "Blueprints"},
 								{"plm", "PLM"},
 							}
-							var tabChildren []layout.FlexChild
-							for i, wt := range wsTabs {
+							nTabs := min(len(wsTabs), len(docTabClicks))
+							tabChildren := make([]layout.FlexChild, 2*nTabs+1)
+							for i := 0; i < nTabs; i++ {
 								idx := i
-								tabID := wt.id
-								tabLbl := wt.label
-								if idx >= len(docTabClicks) {
-									break
-								}
+								tabID := wsTabs[i].id
+								tabLbl := wsTabs[i].label
 								isActive := activeTab == idx
-								tabChildren = append(tabChildren,
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return workbenchTabCell(gtx, th, &docTabClicks[idx], tabLbl, isActive, tabH, func() {
-											setDocTabByID(tabID)
-										})
-									}),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, tabH)}.Op())
-										return layout.Dimensions{Size: image.Pt(1, tabH)}
-									}),
-								)
+								tabChildren[2*i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return workbenchTabCell(gtx, th, &docTabClicks[idx], tabLbl, isActive, tabH, func() {
+										setDocTabByID(tabID)
+									})
+								})
+								tabChildren[2*i+1] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, tabH)}.Op())
+									return layout.Dimensions{Size: image.Pt(1, tabH)}
+								})
 							}
-							tabChildren = append(tabChildren, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							tabChildren[2*nTabs] = layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, tabH)}
-							}))
+							})
 
 							tgtx := gtx
 							tgtx.Constraints = layout.Exact(image.Pt(totalW, tabH))
@@ -1546,6 +1577,112 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 					return startScreen.LayoutLockModal(gtx, th, ctrl)
 				}),
+
+				// File -> Import PCB (.np-board)… Modal Overlay
+				layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+					if !boardImportOpen {
+						return layout.Dimensions{}
+					}
+					applyBoardImport := func() {
+						p := strings.TrimSpace(boardImportPathEd.Text())
+						bp, err := uiapp.LoadBoardPackageFile(p)
+						if err != nil {
+							boardImportErr = err.Error()
+							return
+						}
+						if err := ctrl.ApplySyncedBoard(bp, "import:"+filepath.Base(p)); err != nil {
+							boardImportErr = err.Error()
+							return
+						}
+						boardImportErr = ""
+						boardImportOpen = false
+						ctrl.SetTextInputFocused(false)
+						ctrl.LogConsole("FILE", "Imported .np-board %s from %s", bp.ID, p)
+					}
+					for {
+						ev, ok := boardImportPathEd.Update(gtx)
+						if !ok {
+							break
+						}
+						if _, isSubmit := ev.(widget.SubmitEvent); isSubmit {
+							applyBoardImport()
+						}
+					}
+					for boardImportBackdropClk.Clicked(gtx) {
+						boardImportOpen = false
+						boardImportErr = ""
+						ctrl.SetTextInputFocused(false)
+					}
+					return layout.Stack{Alignment: layout.Center}.Layout(gtx,
+						layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+							paint.FillShape(gtx.Ops, color.NRGBA{R: 0, G: 0, B: 0, A: 140}, clip.Rect{Max: gtx.Constraints.Max}.Op())
+							return boardImportBackdropClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Dimensions{Size: gtx.Constraints.Max}
+							})
+						}),
+						layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+							modalW := min(gtx.Constraints.Max.X-gtx.Dp(unit.Dp(32)), gtx.Dp(unit.Dp(520)))
+							cgtx := gtx
+							cgtx.Constraints.Min.X = modalW
+							cgtx.Constraints.Max.X = modalW
+							return components.Card(cgtx, th, "IMPORT PCB (.NP-BOARD)", func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										lbl := material.Body2(th.Mat, "Enter path to a validated .np-board JSON file to mount standoffs, mass/power budget, and Iron-Bird rails:")
+										lbl.TextSize = unit.Sp(11.5)
+										lbl.Color = th.Pal.TextSecondary
+										return lbl.Layout(gtx)
+									}),
+									layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										h := gtx.Dp(unit.Dp(28))
+										egtx := gtx
+										egtx.Constraints.Min.Y = h
+										egtx.Constraints.Max.Y = h
+										rect := image.Rect(0, 0, egtx.Constraints.Max.X, h)
+										rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
+										paint.FillShape(gtx.Ops, th.Pal.BgCanvas, rr.Op(gtx.Ops))
+										ed := material.Editor(th.Mat, &boardImportPathEd, "/path/to/fc_primary_01.np-board")
+										ed.TextSize = unit.Sp(11.5)
+										ed.Color = th.Pal.TextPrimary
+										ed.HintColor = th.Pal.TextMuted
+										ed.Font.Typeface = font.Typeface("monospace")
+										layout.UniformInset(unit.Dp(5)).Layout(egtx, ed.Layout)
+										paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+										return layout.Dimensions{Size: image.Pt(egtx.Constraints.Max.X, h)}
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										if boardImportErr == "" {
+											return layout.Dimensions{}
+										}
+										return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											lbl := material.Body2(th.Mat, boardImportErr)
+											lbl.TextSize = unit.Sp(11.0)
+											lbl.Color = th.Pal.StatusCritical
+											return lbl.Layout(gtx)
+										})
+									}),
+									layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												return components.ActionButton(gtx, th, &boardImportApplyClk, "Import .np-board", true, color.NRGBA{}, applyBoardImport)
+											}),
+											layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												return components.ActionButton(gtx, th, &boardImportCancelClk, "Cancel", false, color.NRGBA{}, func() {
+													boardImportOpen = false
+													boardImportErr = ""
+													ctrl.SetTextInputFocused(false)
+												})
+											}),
+										)
+									}),
+								)
+							})
+						}),
+					)
+				}),
 			)
 
 			frameID++
@@ -1618,6 +1755,59 @@ func compactHeaderMenus(menus []schema.MenuDef) []schema.MenuDef {
 		}
 	}
 	return out
+}
+
+// injectBoardImportMenu adds "Import PCB (.np-board)…" into the File menu.
+func injectBoardImportMenu(menus []schema.MenuDef) []schema.MenuDef {
+	out := make([]schema.MenuDef, len(menus))
+	for i, m := range menus {
+		cp := m
+		cp.Items = append([]schema.MenuItemDef(nil), m.Items...)
+		if strings.EqualFold(strings.TrimSpace(m.Label), "file") {
+			hasImport := false
+			for _, it := range cp.Items {
+				if it.CommandID == "import_np_board" {
+					hasImport = true
+					break
+				}
+			}
+			if !hasImport {
+				cp.Items = append(cp.Items,
+					schema.MenuItemDef{Divider: true},
+					schema.MenuItemDef{
+						Label:     "Import PCB (.np-board)…",
+						CommandID: "import_np_board",
+					},
+				)
+			}
+		}
+		out[i] = cp
+	}
+	return out
+}
+
+// focusPanelInLayout switches the active tab of the leaf dock node containing target.
+func focusPanelInLayout(wl *dock.WorkspaceLayout, target dock.PanelID) bool {
+	if wl == nil || wl.Root == nil {
+		return false
+	}
+	var walk func(n *dock.Node) bool
+	walk = func(n *dock.Node) bool {
+		if n == nil {
+			return false
+		}
+		if !n.IsSplit {
+			for i, id := range n.Tabs {
+				if id == target {
+					n.Active = i
+					return true
+				}
+			}
+			return false
+		}
+		return walk(n.First) || walk(n.Second)
+	}
+	return walk(wl.Root)
 }
 
 // appendForeignAppsMenu adds a dynamic "Apps" top-bar menu populated from live

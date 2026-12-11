@@ -16,11 +16,13 @@ import (
 	"time"
 
 	"github.com/Ingeniumware/aperture/pkg/blueprint/dfm"
+	"github.com/Ingeniumware/aperture/pkg/busbridge"
 	"github.com/Ingeniumware/aperture/pkg/hardware"
 	"github.com/Ingeniumware/aperture/pkg/kinematics"
 	"github.com/Ingeniumware/aperture/pkg/livery"
 	"github.com/Ingeniumware/aperture/pkg/mass"
 	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/gongjang-core/pkg/mechatronics"
 	"github.com/Ingeniumware/aperture/pkg/model"
 	radarbridge "github.com/Ingeniumware/aperture/pkg/radar/bridge"
 	"github.com/Ingeniumware/aperture/pkg/radar/ram"
@@ -401,6 +403,21 @@ type Controller struct {
 	// Per-controller Part Focus Isolation state (guarded by focusMu; never hold focusMu while acquiring mu).
 	focusMu sync.Mutex
 	focus   *focusState
+
+	// Live cross-app .np-board synchronization & Trace bridge state (guarded by mu).
+	SyncedBoard          mechatronics.MountedBoard
+	SyncedStandoffs      []mechatronics.FastenerInstance
+	BoardSyncSeq         uint64
+	BoardSyncSource      string
+	BoardSyncAt          time.Time
+	LastBoardSyncSummary string
+	SyncedBoardMassG     float64
+	SyncedBoardPowerW    float64
+	LastMeshActionStatus string
+	LastMeshActionErr    bool
+	pendingFocusPanel    string
+	pendingIronBirdRun   atomic.Bool
+	liveMesh             *busbridge.LiveMesh
 }
 
 // ControllerOptions configures cold-start initialization behavior for NewControllerWithOptions.
@@ -493,6 +510,7 @@ func NewControllerWithOptions(onInvalidate func(), opts ControllerOptions) (*Con
 	if c.CustomGPUName != "" {
 		c.RenderBackendLabel = c.FormatRenderBackendLabel("")
 	}
+	c.initDefaultSyncedBoard()
 	c.ShowBuildabilityHighlight.Store(true)
 	c.LogConsole("SYS", "Aperture IDE initialized (%s)", initial.Meta.Name)
 	if opts.AsyncEvoInit {
