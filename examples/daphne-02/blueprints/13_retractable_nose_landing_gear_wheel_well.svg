@@ -1,0 +1,358 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="841.00mm" height="594.00mm" viewBox="0 0 841.000 594.000" shape-rendering="geometricPrecision" text-rendering="geometricPrecision">
+<metadata><aperture sheet="PART-HW-04-NOSEGEAR" rev="rev:f224866a6e7fc75404529d6a86924fcff3dda0a4172342441c86d4ad5681e779" prov=""/></metadata>
+<rect x="0" y="0" width="841.000" height="594.000" fill="#FFFFFF"/>
+<g id="outline">
+  <g id="layer_OML_VISIBLE" fill="none" stroke="#000000" stroke-width="0.700" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M108.260 191.640 L358.260 191.640 L358.260 131.640 L108.260 131.640 Z"/>
+    <path d="M108.260 478.360 L358.260 478.360 L358.260 386.360 L108.260 386.360 Z"/>
+    <path d="M544.629 259.874 L707.512 259.874 L707.512 153.646 L544.629 153.646 Z"/>
+    <path d="M563.750 240.753 L688.391 240.753 L688.391 172.767 L563.750 172.767 Z"/>
+  </g>
+  <g id="layer_IML_VISIBLE" fill="none" stroke="#000000" stroke-width="0.350" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="117.260" y1="161.640" x2="349.260" y2="161.640"/>
+    <line x1="117.260" y1="432.360" x2="349.260" y2="432.360"/>
+    <line x1="626.070" y1="240.753" x2="626.070" y2="172.767"/>
+    <path d="M117.260 182.640 L349.260 182.640 L349.260 140.640 L117.260 140.640 Z"/>
+    <path d="M166.260 179.240 L170.260 179.240 L170.260 175.240 L166.260 175.240 Z"/>
+    <path d="M231.260 179.240 L235.260 179.240 L235.260 175.240 L231.260 175.240 Z"/>
+    <path d="M296.260 179.240 L300.260 179.240 L300.260 175.240 L296.260 175.240 Z"/>
+    <path d="M166.260 148.040 L170.260 148.040 L170.260 144.040 L166.260 144.040 Z"/>
+    <path d="M231.260 148.040 L235.260 148.040 L235.260 144.040 L231.260 144.040 Z"/>
+    <path d="M296.260 148.040 L300.260 148.040 L300.260 144.040 L296.260 144.040 Z"/>
+    <path d="M117.260 469.360 L349.260 469.360 L349.260 395.360 L117.260 395.360 Z"/>
+    <path d="M166.260 458.280 L170.260 458.280 L170.260 454.280 L166.260 454.280 Z"/>
+    <path d="M231.260 458.280 L235.260 458.280 L235.260 454.280 L231.260 454.280 Z"/>
+    <path d="M296.260 458.280 L300.260 458.280 L300.260 454.280 L296.260 454.280 Z"/>
+    <path d="M166.260 410.440 L170.260 410.440 L170.260 406.440 L166.260 406.440 Z"/>
+    <path d="M231.260 410.440 L235.260 410.440 L235.260 406.440 L231.260 406.440 Z"/>
+    <path d="M296.260 410.440 L300.260 410.440 L300.260 406.440 L296.260 406.440 Z"/>
+    <circle cx="554.189" cy="250.314" r="4.589"/>
+    <circle cx="554.189" cy="163.206" r="4.589"/>
+    <circle cx="697.951" cy="250.314" r="4.589"/>
+    <circle cx="697.951" cy="163.206" r="4.589"/>
+  </g>
+  <g id="layer_HIDDEN" fill="none" stroke="#333333" stroke-width="0.200" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3.00,1.50">
+    <line x1="138.260" y1="177.240" x2="328.260" y2="177.240"/>
+    <line x1="138.260" y1="146.040" x2="328.260" y2="146.040"/>
+    <line x1="138.260" y1="456.280" x2="328.260" y2="456.280"/>
+    <line x1="138.260" y1="408.440" x2="328.260" y2="408.440"/>
+  </g>
+  <g id="layer_CUT_PROFILE_1TO1" fill="none" stroke="#000000" stroke-width="0.250" stroke-linecap="round" stroke-linejoin="round">
+  </g>
+  <g id="layer_BEND_LINE" fill="none" stroke="#B00020" stroke-width="0.250" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.00,2.00">
+  </g>
+  <g id="layer_BEND_RELIEF" fill="none" stroke="#000000" stroke-width="0.250" stroke-linecap="round" stroke-linejoin="round">
+  </g>
+  <g id="layer_TOOLING_HOLE" fill="none" stroke="#6A1B9A" stroke-width="0.250" stroke-linecap="round" stroke-linejoin="round">
+  </g>
+  <g id="layer_PLY_BOUNDARY" fill="none" stroke="#00695C" stroke-width="0.250" stroke-linecap="round" stroke-linejoin="round">
+  </g>
+  <g id="layer_CORE_CHAMFER" fill="none" stroke="#E65100" stroke-width="0.250" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4.00,2.00">
+  </g>
+</g>
+<g id="stations">
+  <g id="layer_CENTERLINE" fill="none" stroke="#1F4E79" stroke-width="0.180" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="10.00,1.50,2.00,1.50">
+    <line x1="100.260" y1="161.640" x2="366.260" y2="161.640"/>
+    <line x1="100.260" y1="432.360" x2="366.260" y2="432.360"/>
+    <line x1="515.310" y1="206.760" x2="736.831" y2="206.760"/>
+    <line x1="626.070" y1="278.995" x2="626.070" y2="134.525"/>
+  </g>
+  <g id="layer_DATUM_GRID" fill="none" stroke="#2E75B6" stroke-width="0.180" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="16.00,2.00,2.00,2.00">
+  </g>
+  <g id="layer_SECTION_CUT" fill="none" stroke="#000000" stroke-width="0.450" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="12.00,2.00,2.00,2.00">
+    <line x1="233.260" y1="201.640" x2="233.260" y2="121.640"/>
+    <path d="M238.260 121.640 L235.260 122.640 L235.260 120.640 Z" fill="#000000" stroke="none"/>
+    <path d="M238.260 201.640 L235.260 202.640 L235.260 200.640 Z" fill="#000000" stroke="none"/>
+    <text x="233.260" y="119.640" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="4.60" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
+    <text x="233.260" y="207.140" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="4.60" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
+  </g>
+  <g id="layer_HATCH" fill="none" stroke="#555555" stroke-width="0.180" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="441.520" y1="509.000" x2="441.520" y2="33.000"/>
+    <line x1="705.674" y1="259.874" x2="707.512" y2="258.036"/>
+    <line x1="701.997" y1="259.874" x2="707.512" y2="254.359"/>
+    <line x1="698.320" y1="259.874" x2="707.512" y2="250.682"/>
+    <line x1="694.643" y1="259.874" x2="707.512" y2="247.005"/>
+    <line x1="690.966" y1="259.874" x2="707.512" y2="243.328"/>
+    <line x1="687.289" y1="259.874" x2="706.410" y2="240.753"/>
+    <line x1="683.612" y1="259.874" x2="702.733" y2="240.753"/>
+    <line x1="679.935" y1="259.874" x2="699.056" y2="240.753"/>
+    <line x1="676.258" y1="259.874" x2="695.379" y2="240.753"/>
+    <line x1="672.581" y1="259.874" x2="691.702" y2="240.753"/>
+    <line x1="668.904" y1="259.874" x2="688.025" y2="240.753"/>
+    <line x1="665.227" y1="259.874" x2="684.348" y2="240.753"/>
+    <line x1="661.550" y1="259.874" x2="680.671" y2="240.753"/>
+    <line x1="657.873" y1="259.874" x2="676.994" y2="240.753"/>
+    <line x1="654.196" y1="259.874" x2="673.317" y2="240.753"/>
+    <line x1="650.519" y1="259.874" x2="669.640" y2="240.753"/>
+    <line x1="646.842" y1="259.874" x2="665.963" y2="240.753"/>
+    <line x1="643.165" y1="259.874" x2="662.286" y2="240.753"/>
+    <line x1="639.488" y1="259.874" x2="658.609" y2="240.753"/>
+    <line x1="635.811" y1="259.874" x2="654.932" y2="240.753"/>
+    <line x1="632.134" y1="259.874" x2="651.255" y2="240.753"/>
+    <line x1="628.457" y1="259.874" x2="647.579" y2="240.753"/>
+    <line x1="624.781" y1="259.874" x2="643.902" y2="240.753"/>
+    <line x1="621.104" y1="259.874" x2="640.225" y2="240.753"/>
+    <line x1="617.427" y1="259.874" x2="636.548" y2="240.753"/>
+    <line x1="613.750" y1="259.874" x2="632.871" y2="240.753"/>
+    <line x1="610.073" y1="259.874" x2="629.194" y2="240.753"/>
+    <line x1="606.396" y1="259.874" x2="625.517" y2="240.753"/>
+    <line x1="602.719" y1="259.874" x2="621.840" y2="240.753"/>
+    <line x1="599.042" y1="259.874" x2="618.163" y2="240.753"/>
+    <line x1="595.365" y1="259.874" x2="614.486" y2="240.753"/>
+    <line x1="591.688" y1="259.874" x2="610.809" y2="240.753"/>
+    <line x1="588.011" y1="259.874" x2="607.132" y2="240.753"/>
+    <line x1="584.334" y1="259.874" x2="603.455" y2="240.753"/>
+    <line x1="580.657" y1="259.874" x2="599.778" y2="240.753"/>
+    <line x1="576.980" y1="259.874" x2="596.101" y2="240.753"/>
+    <line x1="573.303" y1="259.874" x2="592.424" y2="240.753"/>
+    <line x1="569.626" y1="259.874" x2="588.747" y2="240.753"/>
+    <line x1="565.949" y1="259.874" x2="585.070" y2="240.753"/>
+    <line x1="562.272" y1="259.874" x2="581.393" y2="240.753"/>
+    <line x1="558.595" y1="259.874" x2="577.716" y2="240.753"/>
+    <line x1="554.918" y1="259.874" x2="574.039" y2="240.753"/>
+    <line x1="551.241" y1="259.874" x2="570.362" y2="240.753"/>
+    <line x1="547.564" y1="259.874" x2="566.686" y2="240.753"/>
+    <line x1="544.629" y1="259.133" x2="563.009" y2="240.753"/>
+    <line x1="544.629" y1="255.456" x2="559.332" y2="240.753"/>
+    <line x1="544.629" y1="251.779" x2="555.655" y2="240.753"/>
+    <line x1="544.629" y1="248.102" x2="551.978" y2="240.753"/>
+    <line x1="544.629" y1="244.425" x2="548.301" y2="240.753"/>
+    <line x1="705.674" y1="172.767" x2="707.512" y2="170.929"/>
+    <line x1="701.997" y1="172.767" x2="707.512" y2="167.252"/>
+    <line x1="698.320" y1="172.767" x2="707.512" y2="163.575"/>
+    <line x1="694.643" y1="172.767" x2="707.512" y2="159.898"/>
+    <line x1="690.966" y1="172.767" x2="707.512" y2="156.221"/>
+    <line x1="687.289" y1="172.767" x2="706.410" y2="153.646"/>
+    <line x1="683.612" y1="172.767" x2="702.733" y2="153.646"/>
+    <line x1="679.935" y1="172.767" x2="699.056" y2="153.646"/>
+    <line x1="676.258" y1="172.767" x2="695.379" y2="153.646"/>
+    <line x1="672.581" y1="172.767" x2="691.702" y2="153.646"/>
+    <line x1="668.904" y1="172.767" x2="688.025" y2="153.646"/>
+    <line x1="665.227" y1="172.767" x2="684.348" y2="153.646"/>
+    <line x1="661.550" y1="172.767" x2="680.671" y2="153.646"/>
+    <line x1="657.873" y1="172.767" x2="676.994" y2="153.646"/>
+    <line x1="654.196" y1="172.767" x2="673.317" y2="153.646"/>
+    <line x1="650.519" y1="172.767" x2="669.640" y2="153.646"/>
+    <line x1="646.842" y1="172.767" x2="665.963" y2="153.646"/>
+    <line x1="643.165" y1="172.767" x2="662.286" y2="153.646"/>
+    <line x1="639.488" y1="172.767" x2="658.609" y2="153.646"/>
+    <line x1="635.811" y1="172.767" x2="654.932" y2="153.646"/>
+    <line x1="632.134" y1="172.767" x2="651.255" y2="153.646"/>
+    <line x1="628.457" y1="172.767" x2="647.579" y2="153.646"/>
+    <line x1="624.781" y1="172.767" x2="643.902" y2="153.646"/>
+    <line x1="621.104" y1="172.767" x2="640.225" y2="153.646"/>
+    <line x1="617.427" y1="172.767" x2="636.548" y2="153.646"/>
+    <line x1="613.750" y1="172.767" x2="632.871" y2="153.646"/>
+    <line x1="610.073" y1="172.767" x2="629.194" y2="153.646"/>
+    <line x1="606.396" y1="172.767" x2="625.517" y2="153.646"/>
+    <line x1="602.719" y1="172.767" x2="621.840" y2="153.646"/>
+    <line x1="599.042" y1="172.767" x2="618.163" y2="153.646"/>
+    <line x1="595.365" y1="172.767" x2="614.486" y2="153.646"/>
+    <line x1="591.688" y1="172.767" x2="610.809" y2="153.646"/>
+    <line x1="588.011" y1="172.767" x2="607.132" y2="153.646"/>
+    <line x1="584.334" y1="172.767" x2="603.455" y2="153.646"/>
+    <line x1="580.657" y1="172.767" x2="599.778" y2="153.646"/>
+    <line x1="576.980" y1="172.767" x2="596.101" y2="153.646"/>
+    <line x1="573.303" y1="172.767" x2="592.424" y2="153.646"/>
+    <line x1="569.626" y1="172.767" x2="588.747" y2="153.646"/>
+    <line x1="565.949" y1="172.767" x2="585.070" y2="153.646"/>
+    <line x1="562.272" y1="172.767" x2="581.393" y2="153.646"/>
+    <line x1="558.595" y1="172.767" x2="577.716" y2="153.646"/>
+    <line x1="554.918" y1="172.767" x2="574.039" y2="153.646"/>
+    <line x1="551.241" y1="172.767" x2="570.362" y2="153.646"/>
+    <line x1="547.564" y1="172.767" x2="566.686" y2="153.646"/>
+    <line x1="544.629" y1="172.026" x2="563.009" y2="153.646"/>
+    <line x1="544.629" y1="168.349" x2="559.332" y2="153.646"/>
+    <line x1="544.629" y1="164.672" x2="555.655" y2="153.646"/>
+    <line x1="544.629" y1="160.995" x2="551.978" y2="153.646"/>
+    <line x1="544.629" y1="157.318" x2="548.301" y2="153.646"/>
+    <line x1="561.911" y1="240.753" x2="563.750" y2="238.915"/>
+    <line x1="558.234" y1="240.753" x2="563.750" y2="235.238"/>
+    <line x1="554.557" y1="240.753" x2="563.750" y2="231.561"/>
+    <line x1="550.881" y1="240.753" x2="563.750" y2="227.884"/>
+    <line x1="547.204" y1="240.753" x2="563.750" y2="224.207"/>
+    <line x1="544.629" y1="239.651" x2="563.750" y2="220.530"/>
+    <line x1="544.629" y1="235.974" x2="563.750" y2="216.853"/>
+    <line x1="544.629" y1="232.297" x2="563.750" y2="213.176"/>
+    <line x1="544.629" y1="228.620" x2="563.750" y2="209.499"/>
+    <line x1="544.629" y1="224.943" x2="563.750" y2="205.822"/>
+    <line x1="544.629" y1="221.266" x2="563.750" y2="202.145"/>
+    <line x1="544.629" y1="217.589" x2="563.750" y2="198.468"/>
+    <line x1="544.629" y1="213.912" x2="563.750" y2="194.791"/>
+    <line x1="544.629" y1="210.235" x2="563.750" y2="191.114"/>
+    <line x1="544.629" y1="206.558" x2="563.750" y2="187.437"/>
+    <line x1="544.629" y1="202.881" x2="563.750" y2="183.760"/>
+    <line x1="544.629" y1="199.204" x2="563.750" y2="180.083"/>
+    <line x1="544.629" y1="195.527" x2="563.750" y2="176.406"/>
+    <line x1="544.629" y1="191.850" x2="563.712" y2="172.767"/>
+    <line x1="544.629" y1="188.173" x2="560.035" y2="172.767"/>
+    <line x1="544.629" y1="184.497" x2="556.358" y2="172.767"/>
+    <line x1="544.629" y1="180.820" x2="552.681" y2="172.767"/>
+    <line x1="544.629" y1="177.143" x2="549.004" y2="172.767"/>
+    <line x1="544.629" y1="173.466" x2="545.327" y2="172.767"/>
+    <line x1="705.674" y1="240.753" x2="707.512" y2="238.915"/>
+    <line x1="701.997" y1="240.753" x2="707.512" y2="235.238"/>
+    <line x1="698.320" y1="240.753" x2="707.512" y2="231.561"/>
+    <line x1="694.643" y1="240.753" x2="707.512" y2="227.884"/>
+    <line x1="690.966" y1="240.753" x2="707.512" y2="224.207"/>
+    <line x1="688.391" y1="239.651" x2="707.512" y2="220.530"/>
+    <line x1="688.391" y1="235.974" x2="707.512" y2="216.853"/>
+    <line x1="688.391" y1="232.297" x2="707.512" y2="213.176"/>
+    <line x1="688.391" y1="228.620" x2="707.512" y2="209.499"/>
+    <line x1="688.391" y1="224.943" x2="707.512" y2="205.822"/>
+    <line x1="688.391" y1="221.266" x2="707.512" y2="202.145"/>
+    <line x1="688.391" y1="217.589" x2="707.512" y2="198.468"/>
+    <line x1="688.391" y1="213.912" x2="707.512" y2="194.791"/>
+    <line x1="688.391" y1="210.235" x2="707.512" y2="191.114"/>
+    <line x1="688.391" y1="206.558" x2="707.512" y2="187.437"/>
+    <line x1="688.391" y1="202.881" x2="707.512" y2="183.760"/>
+    <line x1="688.391" y1="199.204" x2="707.512" y2="180.083"/>
+    <line x1="688.391" y1="195.527" x2="707.512" y2="176.406"/>
+    <line x1="688.391" y1="191.850" x2="707.474" y2="172.767"/>
+    <line x1="688.391" y1="188.173" x2="703.797" y2="172.767"/>
+    <line x1="688.391" y1="184.497" x2="700.120" y2="172.767"/>
+    <line x1="688.391" y1="180.820" x2="696.443" y2="172.767"/>
+    <line x1="688.391" y1="177.143" x2="692.767" y2="172.767"/>
+    <line x1="688.391" y1="173.466" x2="689.090" y2="172.767"/>
+  </g>
+</g>
+<g id="dimensions">
+  <g id="layer_DIM_GDT" fill="none" stroke="#000000" stroke-width="0.220" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="108.260" y1="193.640" x2="108.260" y2="223.640"/>
+    <line x1="358.260" y1="193.640" x2="358.260" y2="223.640"/>
+    <line x1="108.260" y1="221.640" x2="358.260" y2="221.640"/>
+    <line x1="106.260" y1="191.640" x2="94.260" y2="191.640"/>
+    <line x1="106.260" y1="131.640" x2="94.260" y2="131.640"/>
+    <line x1="96.260" y1="191.640" x2="96.260" y2="131.640"/>
+    <line x1="106.260" y1="478.360" x2="94.260" y2="478.360"/>
+    <line x1="106.260" y1="386.360" x2="94.260" y2="386.360"/>
+    <line x1="96.260" y1="478.360" x2="96.260" y2="386.360"/>
+    <line x1="715.512" y1="150.446" x2="755.512" y2="150.446"/>
+    <line x1="707.512" y1="163.206" x2="715.512" y2="150.446"/>
+    <path d="M108.260 221.640 L112.060 220.500 L112.060 222.780 Z" fill="#000000" stroke="none"/>
+    <path d="M358.260 221.640 L354.460 222.780 L354.460 220.500 Z" fill="#000000" stroke="none"/>
+    <path d="M96.260 191.640 L95.120 187.840 L97.400 187.840 Z" fill="#000000" stroke="none"/>
+    <path d="M96.260 131.640 L97.400 135.440 L95.120 135.440 Z" fill="#000000" stroke="none"/>
+    <path d="M96.260 478.360 L95.120 474.560 L97.400 474.560 Z" fill="#000000" stroke="none"/>
+    <path d="M96.260 386.360 L97.400 390.160 L95.120 390.160 Z" fill="#000000" stroke="none"/>
+    <path d="M707.512 163.206 L708.407 159.991 L710.017 161.000 Z" fill="#000000" stroke="none"/>
+    <text x="35.000" y="29.000" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="5.20" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ISO 128 PART BLUEPRINT: RETRACTABLE NOSE LANDING GEAR &amp; WHEEL WELL (GEAR)</text>
+    <text x="108.260" y="110.640" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="5.00" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">SIDE ELEVATION (FS / WL)</text>
+    <text x="233.260" y="220.040" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="5.00" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">1250.0 +/-0.25 mm</text>
+    <text x="94.060" y="161.640" transform="rotate(-90.00 94.060 161.640)" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="5.00" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">300.0 +/-0.20</text>
+    <text x="108.260" y="374.360" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="5.00" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">TOP PLANFORM (FS / BL)</text>
+    <text x="94.060" y="432.360" transform="rotate(-90.00 94.060 432.360)" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="5.00" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">460.0 +/-0.20</text>
+    <text x="451.520" y="37.000" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="5.00" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">SECTION A-A (ISO 128 45 DEG HATCH)</text>
+    <text x="717.512" y="149.646" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="3.60" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">WALL T = 18.00 +/-0.10 mm</text>
+  </g>
+  <g id="layer_FASTENER_CALLOUT" fill="none" stroke="#000000" stroke-width="0.180" stroke-linecap="round" stroke-linejoin="round">
+  </g>
+  <g id="layer_DFM_FLAG" fill="none" stroke="#D32F2F" stroke-width="0.350" stroke-linecap="round" stroke-linejoin="round">
+  </g>
+</g>
+<g id="titleblock">
+  <g id="layer_TITLE_BLOCK" fill="none" stroke="#000000" stroke-width="0.350" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="121.375" y1="584.000" x2="121.375" y2="588.000"/>
+    <line x1="121.375" y1="10.000" x2="121.375" y2="6.000"/>
+    <line x1="222.750" y1="584.000" x2="222.750" y2="588.000"/>
+    <line x1="222.750" y1="10.000" x2="222.750" y2="6.000"/>
+    <line x1="324.125" y1="584.000" x2="324.125" y2="588.000"/>
+    <line x1="324.125" y1="10.000" x2="324.125" y2="6.000"/>
+    <line x1="425.500" y1="584.000" x2="425.500" y2="588.000"/>
+    <line x1="425.500" y1="10.000" x2="425.500" y2="6.000"/>
+    <line x1="526.875" y1="584.000" x2="526.875" y2="588.000"/>
+    <line x1="526.875" y1="10.000" x2="526.875" y2="6.000"/>
+    <line x1="628.250" y1="584.000" x2="628.250" y2="588.000"/>
+    <line x1="628.250" y1="10.000" x2="628.250" y2="6.000"/>
+    <line x1="729.625" y1="584.000" x2="729.625" y2="588.000"/>
+    <line x1="729.625" y1="10.000" x2="729.625" y2="6.000"/>
+    <line x1="20.000" y1="488.333" x2="16.000" y2="488.333"/>
+    <line x1="831.000" y1="488.333" x2="835.000" y2="488.333"/>
+    <line x1="20.000" y1="392.667" x2="16.000" y2="392.667"/>
+    <line x1="831.000" y1="392.667" x2="835.000" y2="392.667"/>
+    <line x1="20.000" y1="297.000" x2="16.000" y2="297.000"/>
+    <line x1="831.000" y1="297.000" x2="835.000" y2="297.000"/>
+    <line x1="20.000" y1="201.333" x2="16.000" y2="201.333"/>
+    <line x1="831.000" y1="201.333" x2="835.000" y2="201.333"/>
+    <line x1="20.000" y1="105.667" x2="16.000" y2="105.667"/>
+    <line x1="831.000" y1="105.667" x2="835.000" y2="105.667"/>
+    <line x1="646.000" y1="571.000" x2="831.000" y2="571.000"/>
+    <line x1="646.000" y1="558.000" x2="831.000" y2="558.000"/>
+    <line x1="646.000" y1="545.000" x2="831.000" y2="545.000"/>
+    <line x1="646.000" y1="532.000" x2="831.000" y2="532.000"/>
+    <line x1="766.250" y1="584.000" x2="766.250" y2="519.000"/>
+    <line x1="710.750" y1="584.000" x2="710.750" y2="558.000"/>
+    <line x1="721.000" y1="17.000" x2="831.000" y2="17.000"/>
+    <line x1="451.520" y1="453.500" x2="820.000" y2="453.500"/>
+    <line x1="591.542" y1="507.000" x2="591.542" y2="453.500"/>
+    <line x1="451.520" y1="464.200" x2="820.000" y2="464.200"/>
+    <line x1="451.520" y1="474.900" x2="820.000" y2="474.900"/>
+    <line x1="451.520" y1="485.600" x2="820.000" y2="485.600"/>
+    <line x1="451.520" y1="496.300" x2="820.000" y2="496.300"/>
+    <path d="M0.000 594.000 L841.000 594.000 L841.000 0.000 L0.000 0.000 Z"/>
+    <path d="M20.000 584.000 L831.000 584.000 L831.000 10.000 L20.000 10.000 Z"/>
+    <path d="M646.000 584.000 L831.000 584.000 L831.000 519.000 L646.000 519.000 Z"/>
+    <path d="M757.800 565.900 L762.800 567.300 L762.800 561.700 L757.800 563.100 Z"/>
+    <path d="M721.000 24.000 L831.000 24.000 L831.000 10.000 L721.000 10.000 Z"/>
+    <path d="M451.520 507.000 L820.000 507.000 L820.000 444.000 L451.520 444.000 Z"/>
+    <circle cx="753.300" cy="564.500" r="2.800"/>
+    <circle cx="753.300" cy="564.500" r="1.400"/>
+    <text x="70.688" y="587.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">1</text>
+    <text x="70.688" y="9.000" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">1</text>
+    <text x="172.062" y="587.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">2</text>
+    <text x="172.062" y="9.000" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">2</text>
+    <text x="273.438" y="587.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">3</text>
+    <text x="273.438" y="9.000" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">3</text>
+    <text x="374.812" y="587.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">4</text>
+    <text x="374.812" y="9.000" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">4</text>
+    <text x="476.188" y="587.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">5</text>
+    <text x="476.188" y="9.000" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">5</text>
+    <text x="577.562" y="587.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">6</text>
+    <text x="577.562" y="9.000" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">6</text>
+    <text x="678.938" y="587.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">7</text>
+    <text x="678.938" y="9.000" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">7</text>
+    <text x="780.312" y="587.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">8</text>
+    <text x="780.312" y="9.000" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">8</text>
+    <text x="17.500" y="537.367" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
+    <text x="833.500" y="537.367" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
+    <text x="17.500" y="441.700" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">B</text>
+    <text x="833.500" y="441.700" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">B</text>
+    <text x="17.500" y="346.033" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">C</text>
+    <text x="833.500" y="346.033" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">C</text>
+    <text x="17.500" y="250.367" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">D</text>
+    <text x="833.500" y="250.367" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">D</text>
+    <text x="17.500" y="154.700" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">E</text>
+    <text x="833.500" y="154.700" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">E</text>
+    <text x="17.500" y="59.033" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">F</text>
+    <text x="833.500" y="59.033" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">F</text>
+    <text x="648.500" y="528.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="3.00" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">APERTURE AEROSPACE  [CAGE: APRT1]</text>
+    <text x="768.750" y="528.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.50" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">PRODUCTION_RELEASE</text>
+    <text x="648.500" y="541.200" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.30" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ISO PART BLUEPRINT - GEAR: RETRACTABLE NOSE LANDING GEAR &amp; WHEEL WELL</text>
+    <text x="768.750" y="541.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.60" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DWG: AS-DPH02-28-P13</text>
+    <text x="648.500" y="552.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.20" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">MATL: 300M ULTRA-HIGH-STRENGTH STEEL</text>
+    <text x="648.500" y="556.200" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.00" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">FINISH: MIL-A-8625 TYPE II + MIL-PRF-23377</text>
+    <text x="768.750" y="554.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">P/N: AS-DPH02-HW04  REV A</text>
+    <text x="648.500" y="567.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">SCALE: 1:5  UNITS: MM</text>
+    <text x="713.250" y="567.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">MASS: 145.00 KG</text>
+    <text x="768.750" y="567.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.40" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">SHEET 14 OF 33</text>
+    <text x="648.500" y="580.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.00" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">REV_ID: rev:f224866a6e7fc754</text>
+    <text x="713.250" y="580.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.00" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">PROV: </text>
+    <text x="768.750" y="580.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.00" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DFM: PASS (0 BLOCKS)</text>
+    <text x="24.000" y="581.500" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.20" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">UNLESS OTHERWISE SPECIFIED: .X +/-0.5  .XX +/-0.15  .XXX +/-0.05  ANG +/-0.5 DEG  Ra 1.6 UM</text>
+    <text x="723.000" y="15.200" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.20" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">REV  |  ZONE  |  DESCRIPTION  |  PROVENANCE</text>
+    <text x="723.000" y="22.000" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="2.00" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">A    |  ALL   |  INITIAL RELEASE (rev:f224866a6e7fc754)</text>
+    <text x="454.520" y="450.900" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="4.00" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">PART SPECIFICATIONS &amp; ISO 2768-mK TOLERANCES</text>
+    <text x="454.020" y="461.204" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="3.30" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">CATEGORY / MOUNT</text>
+    <text x="594.042" y="461.204" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="3.30" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">GEAR / INTERNAL</text>
+    <text x="454.020" y="471.904" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="3.30" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ENVELOPE (L x W x H)</text>
+    <text x="594.042" y="471.904" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="3.30" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">1250.0 x 460.0 x 300.0 mm (+/-0.25)</text>
+    <text x="454.020" y="482.604" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="3.30" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DRY / FUEL MASS</text>
+    <text x="594.042" y="482.604" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="3.30" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">145.0 kg DRY / 0.0 kg FUEL</text>
+    <text x="454.020" y="493.304" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="3.30" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">WALL / SHELL GAUGE</text>
+    <text x="594.042" y="493.304" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="3.30" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">18.00 mm (+/-0.10 mm)</text>
+    <text x="454.020" y="504.004" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="3.30" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">CAD DATUM (FS/BL/WL)</text>
+    <text x="594.042" y="504.004" font-family="'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-weight="500" font-size="3.30" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">4650 / 0 / -280 mm</text>
+  </g>
+</g>
+</svg>
