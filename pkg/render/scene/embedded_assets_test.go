@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 )
 
@@ -30,6 +31,21 @@ var mandatoryEmbeddedAssets = []string{
 	"refueling_probe",
 	"tailhook_assembly",
 	"dorsal_speedbrake",
+	"turboprop_engine",
+	"piston_prop_engine",
+	"vtol_pegasus_turbofan",
+	"turbofan_tvc_3d",
+	"ramjet_scramjet",
+	"landing_gear_heavy_bogie",
+	"landing_gear_tailwheel",
+	"iwb_weapons_bay",
+	"caret_inlet_duct",
+	"pitot_intake_duct",
+	"fuel_manifold_pipes",
+	"drop_tank_370gal",
+	"gbu39_sdb",
+	"jdam_gbu31",
+	"jassm_cruise",
 }
 
 func TestEmbeddedAssetsCatalogComplete(t *testing.T) {
@@ -127,6 +143,78 @@ func TestEmbeddedComplexAssetsTriangleBudgetsAndRoles(t *testing.T) {
 			minTris:       1200,
 			maxTris:       8000,
 			requiredRoles: []string{"hw_gun_barrels", "hw_gun_breech", "hw_gun_drum"},
+		},
+		{
+			name:          "turboprop_engine",
+			minTris:       1500,
+			maxTris:       9000,
+			requiredRoles: []string{"hw_engine_prop", "hw_engine_spinner", "hw_engine_gearbox", "hw_engine_cowl", "hw_engine_nozzle"},
+		},
+		{
+			name:          "piston_prop_engine",
+			minTris:       2000,
+			maxTris:       9000,
+			requiredRoles: []string{"hw_engine_prop", "hw_engine_spinner", "hw_engine_core", "hw_engine_gearbox", "hw_engine_nozzle"},
+		},
+		{
+			name:          "vtol_pegasus_turbofan",
+			minTris:       2000,
+			maxTris:       9000,
+			requiredRoles: []string{"hw_engine_fan", "hw_engine_core", "hw_engine_nozzle", "hw_engine_flameholder"},
+		},
+		{
+			name:          "turbofan_tvc_3d",
+			minTris:       2500,
+			maxTris:       9000,
+			requiredRoles: []string{"hw_engine_fan", "hw_engine_core", "hw_engine_nozzle", "hw_engine_flameholder"},
+		},
+		{
+			name:          "ramjet_scramjet",
+			minTris:       1500,
+			maxTris:       9000,
+			requiredRoles: []string{"hw_engine_fan", "hw_engine_core", "hw_engine_nozzle", "hw_engine_flameholder"},
+		},
+		{
+			name:          "landing_gear_heavy_bogie",
+			minTris:       2500,
+			maxTris:       9000,
+			requiredRoles: []string{"hw_gear_strut", "hw_gear_tire", "hw_gear_hub"},
+		},
+		{
+			name:          "landing_gear_tailwheel",
+			minTris:       1000,
+			maxTris:       8000,
+			requiredRoles: []string{"hw_gear_strut", "hw_gear_tire", "hw_gear_hub"},
+		},
+		{
+			name:          "iwb_weapons_bay",
+			minTris:       2000,
+			maxTris:       9000,
+			requiredRoles: []string{"hw_weapon_rail", "hw_weapon_body", "hw_weapon_fins", "hw_weapon_nozzle"},
+		},
+		{
+			name:          "caret_inlet_duct",
+			minTris:       800,
+			maxTris:       8000,
+			requiredRoles: []string{"hw_inlet_duct", "hw_intake_lip"},
+		},
+		{
+			name:          "pitot_intake_duct",
+			minTris:       600,
+			maxTris:       8000,
+			requiredRoles: []string{"hw_inlet_duct", "hw_intake_lip"},
+		},
+		{
+			name:          "fuel_manifold_pipes",
+			minTris:       1000,
+			maxTris:       8000,
+			requiredRoles: []string{"hw_fuel_pipe", "hw_fuel_pump"},
+		},
+		{
+			name:          "drop_tank_370gal",
+			minTris:       800,
+			maxTris:       8000,
+			requiredRoles: []string{"hw_fuel_cell", "hw_weapon_rail", "hw_weapon_fins"},
 		},
 	}
 
@@ -245,7 +333,7 @@ func TestEmbeddedAssetNormalizationAndEulerRotation(t *testing.T) {
 func TestEmbeddedNozzleHasHollowOpenExit(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"turbofan_afterburner", "exhaust_nozzle_cd"} {
+	for _, name := range []string{"turbofan_afterburner", "turbofan_tvc_3d", "ramjet_scramjet", "exhaust_nozzle_cd"} {
 		parts, err := LoadEmbeddedAssetParts(
 			name,
 			math3d.Vec3{X: 1.0, Y: 1.0, Z: 1.0},
@@ -323,6 +411,22 @@ func TestResolveEmbeddedAssetForHardware(t *testing.T) {
 		{"inflight_refueling_probe", "fuel", "", "refueling_probe"},
 		{"carrier_tailhook", "gear", "", "tailhook_assembly"},
 		{"dorsal_speedbrake", "airframe", "", "dorsal_speedbrake"},
+		{"pt6a_67", "engine", "turboprop", "turboprop_engine"},
+		{"rotax_915_is", "engine", "piston_prop", "piston_prop_engine"},
+		{"pegasus_11_61", "engine", "vtol_4nozzle", "vtol_pegasus_turbofan"},
+		{"al_41f1s_117s", "engine", "tvc_3d", "turbofan_tvc_3d"},
+		{"f135_pw_100", "engine", "stealth_sawtooth", "turbofan_tvc_3d"},
+		{"hypersonic_ramjet", "engine", "", "ramjet_scramjet"},
+		{"main_gear_bogie_4w", "gear", "", "landing_gear_heavy_bogie"},
+		{"gear_uav_tactical", "gear", "", "landing_gear_tailwheel"},
+		{"iwb_main_bay", "weapons", "", "iwb_weapons_bay"},
+		{"caret_inlet", "inlet_nozzle", "", "caret_inlet_duct"},
+		{"pitot_inlet", "inlet_nozzle", "", "pitot_intake_duct"},
+		{"fuel_pipe_manifold", "fuel", "", "fuel_manifold_pipes"},
+		{"drop_tank_370gal", "fuel", "", "drop_tank_370gal"},
+		{"gbu39_sdb", "weapons", "", "gbu39_sdb"},
+		{"gbu31_jdam", "weapons", "", "jdam_gbu31"},
+		{"agm158_jassm", "weapons", "", "jassm_cruise"},
 	}
 
 	for _, tc := range cases {
@@ -363,4 +467,40 @@ func TestEmbeddedAssetUnknownErrorAndConcurrentRace(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
+}
+
+func TestAllOEMCatalogEntriesResolveToEmbeddedAsset(t *testing.T) {
+	t.Parallel()
+
+	catalog := hardware.Catalog()
+	if len(catalog) < 100 {
+		t.Fatalf("expected >= 100 OEM catalog entries, got %d", len(catalog))
+	}
+	for _, entry := range catalog {
+		asset := ResolveEmbeddedAssetForHardware(entry.ID, string(entry.Category), string(entry.NozzleStyle))
+		if asset == "" {
+			t.Errorf("catalog entry %q (cat=%q noz=%q) resolved to empty embedded asset", entry.ID, entry.Category, entry.NozzleStyle)
+			continue
+		}
+		if !HasEmbeddedAsset(asset) {
+			t.Errorf("catalog entry %q resolved to missing asset %q", entry.ID, asset)
+		}
+	}
+
+	// Verify every OEM engine architecture builds multi-part Blender meshes cleanly.
+	for _, eng := range hardware.ByCategory(hardware.CategoryEngine) {
+		item := hardware.HardwareItem{
+			ID:          eng.ID,
+			CatalogID:   eng.ID,
+			Category:    hardware.CategoryEngine,
+			LengthM:     eng.LengthM,
+			WidthM:      eng.WidthM,
+			HeightM:     eng.HeightM,
+			PositionCAD: math3d.Vec3{X: 8.0, Y: 0.0, Z: 0.0},
+		}
+		parts := BuildEngineParts(item, eng, 1000)
+		if len(parts) < 3 {
+			t.Errorf("BuildEngineParts(%q, style=%q) returned only %d parts", eng.ID, eng.NozzleStyle, len(parts))
+		}
+	}
 }

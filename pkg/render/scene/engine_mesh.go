@@ -58,12 +58,13 @@ func BuildEngineParts(
 	H := sanitizeDim(item.HeightM, spec.HeightM, 0.8)
 	external := item.Mount == hardware.MountExternal
 
-	// Use embedded Blender 5.1.1 multi-material turbofan assets for jet turbofans;
-	// keep procedural builders for VTOL 4-nozzle, turboprop, and piston-prop architectures.
-	var embeddedAsset string
-	if style != hardware.NozzleVTOL4Nozzle && style != hardware.NozzleTurboprop && style != hardware.NozzlePistonProp {
-		embeddedAsset = ResolveEmbeddedAssetForHardware(item.CatalogID, string(hardware.CategoryEngine), string(style))
-	}
+	// Resolve embedded Blender 5.1.1 multi-material asset for every engine architecture
+	// (turbofan, stealth 2D/3D TVC, high-BPR, VTOL Pegasus, turboprop, piston-prop, ramjet).
+	embeddedAsset := ResolveEmbeddedAssetForHardware(
+		item.CatalogID,
+		string(hardware.CategoryEngine),
+		string(style),
+	)
 
 	centers := item.InstanceCenters()
 	rots := item.InstanceRotations()
