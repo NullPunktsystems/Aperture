@@ -232,37 +232,43 @@ func TestBuildHardwarePartsSymmetricAndClash(t *testing.T) {
 	}
 
 	parts := BuildHardwareParts(layout, map[string]bool{"eng_1": true})
-	if len(parts) < 4 {
-		t.Fatalf("expected >= 4 parts (2 symmetric missiles + multi-part engine), got %d", len(parts))
+	if len(parts) < 8 {
+		t.Fatalf("expected >= 8 parts (2 symmetric multi-material missiles + multi-part engine), got %d", len(parts))
 	}
-	if !parts[0].External || !parts[1].External {
-		t.Fatalf("expected external missile twins to have External=true")
-	}
+	var externalCount, internalCount int
+	foundNegYMissile := false
 	foundPlume := false
-	for i := 2; i < len(parts); i++ {
-		if parts[i].External {
-			t.Fatalf("expected internal engine part %d to have External=false", i)
+	for i, p := range parts {
+		if p.External {
+			externalCount++
+			if p.Mesh.BBox.Max.Y < 0 {
+				foundNegYMissile = true
+			}
+			continue
 		}
-		if parts[i].Role == "hw_exhaust_plume" {
+		internalCount++
+		if p.Role == "hw_exhaust_plume" {
 			foundPlume = true
-			if !parts[i].Deflected {
+			if !p.Deflected {
 				t.Fatalf("clashing engine plume part %d expected Deflected=true for hazard crimson tint", i)
 			}
 			continue
 		}
-		if parts[i].Role != "hw_clash" {
-			t.Fatalf("clashing engine part %d role = %q, want hw_clash", i, parts[i].Role)
+		if p.Role != "hw_clash" {
+			t.Fatalf("clashing engine part %d role = %q, want hw_clash", i, p.Role)
 		}
-		if parts[i].Color.A != 0 {
-			t.Fatalf("clashing engine part %d should clear Color override, got %+v", i, parts[i].Color)
+		if p.Color.A != 0 {
+			t.Fatalf("clashing engine part %d should clear Color override, got %+v", i, p.Color)
 		}
+	}
+	if externalCount < 2 || internalCount < 2 {
+		t.Fatalf("expected both external (%d) and internal (%d) hardware parts", externalCount, internalCount)
 	}
 	if !foundPlume {
 		t.Fatalf("expected hw_exhaust_plume part for jet engine eng_1")
 	}
-	// Mirrored missile should sit on -Y
-	if parts[1].Mesh.BBox.Max.Y >= 0 {
-		t.Fatalf("expected mirrored missile on -Y, got Y=[%.2f, %.2f]", parts[1].Mesh.BBox.Min.Y, parts[1].Mesh.BBox.Max.Y)
+	if !foundNegYMissile {
+		t.Fatalf("expected mirrored external missile submeshes on -Y")
 	}
 }
 

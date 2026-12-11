@@ -475,16 +475,99 @@ func BuildAircraftPreviewMesh(m *model.AircraftModel) *MeshBuffer {
 	panelID := uint32(1)
 
 	for _, f := range m.Geometry.Fuselages {
+		startTri := mb.TriangleCount()
 		appendFuselage(mb, f, compID, &panelID)
+		if f.RotationDeg.X != 0 || f.RotationDeg.Y != 0 || f.RotationDeg.Z != 0 {
+			pivot := f.OriginCAD
+			if len(f.Sections) >= 2 {
+				cx := 0.5 * (f.Sections[0].StationX + f.Sections[len(f.Sections)-1].StationX)
+				cz := 0.5 * (f.Sections[0].CenterZ + f.Sections[len(f.Sections)-1].CenterZ)
+				pivot = math3d.Vec3{X: f.OriginCAD.X + cx, Y: f.OriginCAD.Y, Z: f.OriginCAD.Z + cz}
+			}
+			rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), pivot, f.RotationDeg, false)
+		}
 		compID++
 	}
 	for _, w := range m.Geometry.Wings {
+		startTri := mb.TriangleCount()
 		appendWing(mb, w, compID, &panelID)
+		if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
+			rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), w.OriginCAD, w.RotationDeg, w.Symmetric)
+		}
 		compID++
 	}
 	mb.ComputeBBox()
 	mb.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
 	return mb
+}
+
+func rotateMeshBufferAbout(mb *MeshBuffer, pivot, rotDeg math3d.Vec3) {
+	if mb == nil || (rotDeg.X == 0 && rotDeg.Y == 0 && rotDeg.Z == 0) {
+		return
+	}
+	rotateMeshRangeAbout(mb, 0, mb.TriangleCount(), pivot, rotDeg, false)
+	mb.ComputeBBox()
+}
+
+func rotateMeshRangeAbout(mb *MeshBuffer, startTri, endTri int, pivot, rotDeg math3d.Vec3, symmetric bool) {
+	if mb == nil || endTri <= startTri || (rotDeg.X == 0 && rotDeg.Y == 0 && rotDeg.Z == 0) {
+		return
+	}
+	nVerts := len(mb.Positions) / 3
+	visited := make([]bool, nVerts)
+	for t := startTri; t < endTri && t*3+2 < len(mb.Indices); t++ {
+		usePivot := pivot
+		useRot := rotDeg
+		if symmetric {
+			var sumY float64
+			for k := 0; k < 3; k++ {
+				vi := int(mb.Indices[t*3+k])
+				if vi >= 0 && vi < nVerts {
+					sumY += float64(mb.Positions[vi*3+1])
+				}
+			}
+			if sumY < -1e-6 {
+				usePivot.Y = -usePivot.Y
+				useRot = math3d.Vec3{X: -useRot.X, Y: useRot.Y, Z: -useRot.Z}
+			}
+		}
+		for k := 0; k < 3; k++ {
+			vi := int(mb.Indices[t*3+k])
+			if vi >= 0 && vi < nVerts && !visited[vi] {
+				visited[vi] = true
+				p := math3d.Vec3{
+					X: float64(mb.Positions[vi*3]),
+					Y: float64(mb.Positions[vi*3+1]),
+					Z: float64(mb.Positions[vi*3+2]),
+				}
+				rp := model.RotatePointAboutEulerDeg(p, usePivot, useRot)
+				mb.Positions[vi*3] = float32(rp.X)
+				mb.Positions[vi*3+1] = float32(rp.Y)
+				mb.Positions[vi*3+2] = float32(rp.Z)
+				if vi*3+2 < len(mb.Normals) {
+					n := math3d.Vec3{
+						X: float64(mb.Normals[vi*3]),
+						Y: float64(mb.Normals[vi*3+1]),
+						Z: float64(mb.Normals[vi*3+2]),
+					}
+					rn := model.RotatePointEulerDeg(n, useRot)
+					mb.Normals[vi*3] = float32(rn.X)
+					mb.Normals[vi*3+1] = float32(rn.Y)
+					mb.Normals[vi*3+2] = float32(rn.Z)
+				}
+			}
+			snIdx := t*3 + k
+			if snIdx < len(mb.SmoothNormals) {
+				sn := math3d.Vec3{
+					X: float64(mb.SmoothNormals[snIdx][0]),
+					Y: float64(mb.SmoothNormals[snIdx][1]),
+					Z: float64(mb.SmoothNormals[snIdx][2]),
+				}
+				rsn := model.RotatePointEulerDeg(sn, useRot)
+				mb.SmoothNormals[snIdx] = [3]float32{float32(rsn.X), float32(rsn.Y), float32(rsn.Z)}
+			}
+		}
+	}
 }
 
 func appendTri(mb *MeshBuffer, p0, p1, p2 math3d.Vec3, compID, panelID uint32) {

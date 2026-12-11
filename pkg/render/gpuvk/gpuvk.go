@@ -209,6 +209,11 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s.SelectedComp, nil, primaryBBox, opts, false, focusDim)
 				continue
 			}
+			_, _, _, alpha, _, _, _, _, _ := movingPartStyle(hp.Role, hp.Color, hp.Deflected)
+			if !isFocusedHW && alpha < 0.999 {
+				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s.SelectedComp, nil, primaryBBox, opts, false, 0)
+				continue
+			}
 			start := len(out.opaqueVerts)
 			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s.SelectedComp, nil, primaryBBox, opts, isFocusedHW, 0)
 			if opts.Shading == swrast.ShadingWireframeHLR {
@@ -852,12 +857,25 @@ func appendMovingPartVerts(
 		return dst
 	}
 	rStyle, gStyle, bStyle, alpha, specBoost, rimR, rimG, rimB, rimStr := movingPartStyle(mp.Role, mp.Color, mp.Deflected)
-	if opts.Shading == swrast.ShadingMatte && strings.EqualFold(mp.Role, "hw_cockpit") && mp.Color.A == 0 {
-		// Realistic matte tactical charcoal-slate for ACES II ejection seat & cockpit console
-		// when viewed through translucent canopy glass (keep X-Ray green for ShadingXRay).
-		rStyle, gStyle, bStyle = 62, 68, 76
-		specBoost = 0.75
-		rimStr = 0.0
+	if opts.Shading == swrast.ShadingMatte {
+		if strings.EqualFold(mp.Role, "hw_cockpit") && mp.Color.A == 0 {
+			// Realistic matte tactical charcoal-slate for ACES II ejection seat & cockpit console
+			// when viewed through translucent canopy glass (keep X-Ray green for ShadingXRay).
+			rStyle, gStyle, bStyle = 62, 68, 76
+			specBoost = 0.75
+			rimStr = 0.0
+		} else if mp.Color.A > 0 && !mp.Deflected && !strings.EqualFold(mp.Role, "hw_clash") {
+			// Preserve authentic per-submesh PBR albedo from Blender embedded assets without X-Ray neon rims.
+			rStyle, gStyle, bStyle = float32(mp.Color.R), float32(mp.Color.G), float32(mp.Color.B)
+			if mp.Color.A == 255 {
+				alpha = 1.0
+			} else {
+				alpha = float32(mp.Color.A) / 255.0
+			}
+			if rimStr > 0.20 {
+				rimStr = 0.0
+			}
+		}
 	}
 	if focusAlphaOverride > 0 && focusAlphaOverride < 0.99 {
 		alpha = focusAlphaOverride
@@ -1522,12 +1540,18 @@ func isAlwaysVisibleHardwareRole(role string) bool {
 	if r == "hw_exhaust_plume" {
 		return false
 	}
-	isExternal := strings.Contains(r, "hw_pylon") || strings.Contains(r, "external")
+	isExternal := strings.Contains(r, "hw_pylon") || strings.Contains(r, "hw_rail") ||
+		strings.Contains(r, "hw_weapon") || strings.Contains(r, "hw_missile") ||
+		strings.Contains(r, "hw_eots") || strings.Contains(r, "hw_gun") ||
+		strings.Contains(r, "hw_probe") || strings.Contains(r, "hw_tailhook") ||
+		strings.Contains(r, "hw_speedbrake") || strings.Contains(r, "external")
 	isPropulsion := strings.Contains(r, "hw_engine") || strings.Contains(r, "hw_exhaust") ||
-		strings.Contains(r, "hw_intake") || strings.Contains(r, "hw_inlet_duct") ||
-		strings.Contains(r, "hw_duct") || strings.Contains(r, "nozzle")
-	isCockpit := strings.Contains(r, "hw_cockpit") || strings.Contains(r, "cockpit") ||
-		strings.Contains(r, "ejection_seat") || strings.Contains(r, "seat") || strings.Contains(r, "hud")
+		strings.Contains(r, "hw_nozzle") || strings.Contains(r, "hw_intake") ||
+		strings.Contains(r, "hw_inlet_duct") || strings.Contains(r, "hw_duct") ||
+		strings.Contains(r, "nozzle")
+	isCockpit := strings.Contains(r, "hw_cockpit") || strings.Contains(r, "hw_hud") ||
+		strings.Contains(r, "cockpit") || strings.Contains(r, "ejection_seat") ||
+		strings.Contains(r, "seat") || strings.Contains(r, "hud")
 	return isExternal || isPropulsion || isCockpit
 }
 
@@ -1597,6 +1621,32 @@ func movingPartStyle(role string, col color.RGBA, deflected bool) (rBase, gBase,
 		rBase, gBase, bBase = 184, 194, 204
 		specBoost = 1.45
 		rimR, rimG, rimB, rimStrength = 224, 234, 244, 0.35
+	case r == "hw_cockpit_hud":
+		rBase, gBase, bBase = 64, 218, 148
+		alpha = 110.0 / 255.0
+		specBoost = 1.85
+		rimR, rimG, rimB, rimStrength = 96, 236, 172, 0.35
+	case strings.HasPrefix(r, "hw_cockpit_"):
+		// Opaque tactical ACES II seat, tub, harness, and yellow ejection handle.
+		rBase, gBase, bBase = 70, 78, 84
+		alpha = 1.0
+		specBoost = 0.72
+		rimR, rimG, rimB, rimStrength = 42, 46, 54, 0.0
+	case r == "hw_eots_prism":
+		rBase, gBase, bBase = 58, 104, 148
+		alpha = 185.0 / 255.0
+		specBoost = 1.90
+		rimR, rimG, rimB, rimStrength = 120, 180, 230, 0.30
+	case strings.HasPrefix(r, "hw_engine_"):
+		rBase, gBase, bBase = 132, 142, 154
+		specBoost = 1.45
+		rimR, rimG, rimB, rimStrength = 42, 46, 54, 0.0
+	case strings.HasPrefix(r, "hw_gun_") || strings.HasPrefix(r, "hw_probe_") ||
+		strings.HasPrefix(r, "hw_tailhook_") || strings.HasPrefix(r, "hw_weapon_") ||
+		strings.HasPrefix(r, "hw_eots_"):
+		rBase, gBase, bBase = 118, 128, 140
+		specBoost = 1.35
+		rimR, rimG, rimB, rimStrength = 42, 46, 54, 0.0
 	case r == "hw_pylon":
 		rBase, gBase, bBase = 122, 134, 150
 		specBoost = 1.15
@@ -1640,7 +1690,9 @@ func movingPartStyle(role string, col color.RGBA, deflected bool) (rBase, gBase,
 
 	if col.A > 0 {
 		rBase, gBase, bBase = float32(col.R), float32(col.G), float32(col.B)
-		if col.A < 255 {
+		if col.A == 255 {
+			alpha = 1.0
+		} else {
 			alpha = float32(col.A) / 255.0
 		}
 	}

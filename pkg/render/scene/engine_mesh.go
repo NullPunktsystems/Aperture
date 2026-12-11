@@ -58,20 +58,50 @@ func BuildEngineParts(
 	H := sanitizeDim(item.HeightM, spec.HeightM, 0.8)
 	external := item.Mount == hardware.MountExternal
 
+	// Use embedded Blender 5.1.1 multi-material turbofan assets for jet turbofans;
+	// keep procedural builders for VTOL 4-nozzle, turboprop, and piston-prop architectures.
+	var embeddedAsset string
+	if style != hardware.NozzleVTOL4Nozzle && style != hardware.NozzleTurboprop && style != hardware.NozzlePistonProp {
+		embeddedAsset = ResolveEmbeddedAssetForHardware(item.CatalogID, string(hardware.CategoryEngine), string(style))
+	}
+
 	centers := item.InstanceCenters()
+	rots := item.InstanceRotations()
 	parts := make([]MovingPartMesh, 0, len(centers)*6)
 
-	for _, c := range centers {
+	for i, c := range centers {
+		rot := rots[i]
+		if embeddedAsset != "" {
+			if embParts, err := LoadEmbeddedAssetParts(
+				embeddedAsset,
+				math3d.Vec3{X: L, Y: W, Z: H},
+				c,
+				rot,
+				compID,
+				external,
+			); err == nil && len(embParts) > 0 {
+				parts = append(parts, embParts...)
+				continue
+			}
+		}
+
+		var proc []MovingPartMesh
 		switch style {
 		case hardware.NozzleHighBPRCowl:
-			parts = append(parts, buildHighBPRParts(c, L, W, H, compID, external)...)
+			proc = buildHighBPRParts(c, L, W, H, compID, external)
 		case hardware.NozzleVTOL4Nozzle:
-			parts = append(parts, buildVTOL4NozzleParts(c, L, W, H, compID, external)...)
+			proc = buildVTOL4NozzleParts(c, L, W, H, compID, external)
 		case hardware.NozzleTurboprop, hardware.NozzlePistonProp:
-			parts = append(parts, buildPropEngineParts(c, L, W, H, spec, style, compID, external)...)
+			proc = buildPropEngineParts(c, L, W, H, spec, style, compID, external)
 		default:
-			parts = append(parts, buildFighterTurbofanParts(c, L, W, H, style, compID, external)...)
+			proc = buildFighterTurbofanParts(c, L, W, H, style, compID, external)
 		}
+		if rot.X != 0 || rot.Y != 0 || rot.Z != 0 {
+			for j := range proc {
+				rotateMeshBufferAbout(proc[j].Mesh, c, rot)
+			}
+		}
+		parts = append(parts, proc...)
 	}
 	return parts
 }

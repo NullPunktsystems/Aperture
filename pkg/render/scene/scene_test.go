@@ -847,3 +847,129 @@ func TestWingPhysical3DRecessedHingeCoveAndActuatorPods(t *testing.T) {
 		t.Fatalf("expected outboard ruddervator actuator fairing protruding on vtail (vtOutPodMin=%.4f vs -lip=%.4f)", vtOutPodMin, -vtLipOff)
 	}
 }
+
+func TestBuildAircraftPreviewMeshRotationDeg(t *testing.T) {
+	t.Parallel()
+
+	// 1. Fuselage rotated 90 deg around Z (Yaw) must swap X and Y extents about its pivot.
+	fus := model.FuselageSpec{
+		ID:          "rot_fus",
+		Name:        "rot_fus",
+		OriginCAD:   math3d.Vec3{X: 2.0, Y: 0.0, Z: 0.0},
+		RotationDeg: math3d.Vec3{Z: 90.0},
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, Width: 1.0, Height: 0.8, Shape: "ellipse"},
+			{StationX: 6.0, Width: 1.0, Height: 0.8, Shape: "ellipse"},
+		},
+	}
+	mbFus := BuildAircraftPreviewMesh(&model.AircraftModel{
+		Geometry: model.GeometryTree{Fuselages: []model.FuselageSpec{fus}},
+	})
+	assertFiniteMeshAndNormals(t, mbFus, "rotated_fuselage")
+	fSize := mbFus.BBox.Size()
+	if math.Abs(fSize.X-1.0) > 0.05 || math.Abs(fSize.Y-6.0) > 0.05 {
+		t.Fatalf("90-deg yawed fuselage size = %+v, want ~(1.0, 6.0, 0.8)", fSize)
+	}
+
+	// 2. Symmetric wing rotated 90 deg in Roll (X) must rotate starboard +Y upward to +Z
+	// and mirrored port -Y upward to +Z as well (mirrored roll negates X).
+	wing := model.WingSpec{
+		ID:          "rot_wing",
+		Role:        "main_wing",
+		Symmetric:   true,
+		OriginCAD:   math3d.Vec3{X: 5.0, Y: 0.0, Z: 0.0},
+		RotationDeg: math3d.Vec3{X: 90.0},
+		Sections: []model.WingSection{
+			{SpanY: 0.0, Chord: 2.0},
+			{SpanY: 4.0, Chord: 1.0},
+		},
+	}
+	mbWing := BuildAircraftPreviewMesh(&model.AircraftModel{
+		Geometry: model.GeometryTree{Wings: []model.WingSpec{wing}},
+	})
+	assertFiniteMeshAndNormals(t, mbWing, "rotated_symmetric_wing")
+	if mbWing.BBox.Max.Z < 3.8 {
+		t.Fatalf("90-deg rolled symmetric wing Max.Z = %.3f, want ~4.0", mbWing.BBox.Max.Z)
+	}
+	if mbWing.BBox.Min.Z < -0.5 {
+		t.Fatalf("mirrored symmetric wing should roll both halves upward (+Z), got Min.Z = %.3f", mbWing.BBox.Min.Z)
+	}
+}
+
+func TestBuildHardwarePartsAll20EmbeddedBlenderAssetsAndRotation(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		catID     string
+		category  hardware.Category
+		mount     hardware.MountType
+		wantAsset string
+		wantRoles []string
+	}{
+		{"ej200", hardware.CategoryEngine, hardware.MountInternal, "turbofan_afterburner", []string{"hw_engine_fan", "hw_engine_core", "hw_engine_nozzle", "hw_engine_flameholder"}},
+		{"f119_pw_100", hardware.CategoryEngine, hardware.MountInternal, "turbofan_stealth_2d", []string{"hw_engine_fan", "hw_engine_core", "hw_engine_nozzle", "hw_engine_flameholder"}},
+		{"ge9x_105b", hardware.CategoryEngine, hardware.MountExternal, "turbofan_high_bpr", []string{"hw_engine_cowl", "hw_engine_fan", "hw_engine_core", "hw_engine_nozzle"}},
+		{"exhaust_tailpipe_shroud", hardware.CategoryInletNozzle, hardware.MountInternal, "exhaust_nozzle_cd", []string{"hw_exhaust_shroud", "hw_engine_flameholder", "hw_engine_pipes"}},
+		{"aces_ii_cockpit", hardware.CategoryCockpit, hardware.MountInternal, "aces_ii_cockpit", []string{"hw_cockpit_tub", "hw_cockpit_seat", "hw_cockpit_hud", "hw_cockpit_handle"}},
+		{"aesa_apg77", hardware.CategoryAvionics, hardware.MountInternal, "aesa_radar", []string{"hw_radar_face", "hw_radar_feed", "hw_radar_gimbal"}},
+		{"eots_aaq40", hardware.CategoryAvionics, hardware.MountExternal, "eots_turret", []string{"hw_eots_housing", "hw_eots_lens", "hw_eots_prism"}},
+		{"nose_gear_fighter", hardware.CategoryGear, hardware.MountInternal, "landing_gear_nose", []string{"hw_gear_strut", "hw_gear_tire", "hw_gear_hub"}},
+		{"main_gear_fighter", hardware.CategoryGear, hardware.MountInternal, "landing_gear_main", []string{"hw_gear_strut", "hw_gear_tire", "hw_gear_hub"}},
+		{"aim120d_amraam", hardware.CategoryWeapons, hardware.MountExternal, "aim120_amraam", []string{"hw_weapon_body", "hw_weapon_fins", "hw_weapon_nozzle"}},
+		{"aim9x_sidewinder", hardware.CategoryWeapons, hardware.MountExternal, "aim9x_sidewinder", []string{"hw_weapon_body", "hw_weapon_fins", "hw_weapon_nozzle"}},
+		{"mbda_meteor", hardware.CategoryWeapons, hardware.MountExternal, "meteor_bvraam", []string{"hw_weapon_body", "hw_weapon_fins", "hw_weapon_nozzle"}},
+		{"wingtip_lau128_rail", hardware.CategoryWeapons, hardware.MountExternal, "lau128_rail", []string{"hw_weapon_rail"}},
+		{"gun_m61a2_vulcan", hardware.CategoryWeapons, hardware.MountInternal, "m61a2_vulcan", []string{"hw_gun_barrels", "hw_gun_breech", "hw_gun_drum"}},
+		{"conformal_fuel_tank", hardware.CategoryFuel, hardware.MountExternal, "conformal_fuel_tank", []string{"hw_fuel_cell", "hw_fuel_pump"}},
+		{"moog_eha_actuator", hardware.CategoryAvionics, hardware.MountInternal, "eha_actuator", []string{"hw_actuator_body", "hw_actuator_piston"}},
+		{"avionics_ecs_rack", hardware.CategoryAvionics, hardware.MountInternal, "avionics_ecs_rack", []string{"hw_avionics_rack", "hw_avionics_fins"}},
+		{"refueling_probe_retractable", hardware.CategoryFuel, hardware.MountExternal, "refueling_probe", []string{"hw_probe_boom", "hw_probe_drogue"}},
+		{"arresting_tailhook", hardware.CategoryGear, hardware.MountExternal, "tailhook_assembly", []string{"hw_tailhook_beam", "hw_tailhook_shoe"}},
+		{"dorsal_speedbrake", hardware.CategoryGear, hardware.MountExternal, "dorsal_speedbrake", []string{"hw_speedbrake_panel", "hw_speedbrake_strut"}},
+	}
+
+	seenAssets := make(map[string]bool, len(cases))
+	for _, tc := range cases {
+		seenAssets[tc.wantAsset] = true
+		layout := &hardware.HardwareLayout{
+			Items: []hardware.HardwareItem{{
+				ID:          "item_" + tc.catID,
+				CatalogID:   tc.catID,
+				Category:    tc.category,
+				Mount:       tc.mount,
+				PositionCAD: math3d.Vec3{X: 6.0, Y: 0.0, Z: 0.0},
+				RotationDeg: math3d.Vec3{Z: 90.0},
+				LengthM:     3.0,
+				WidthM:      0.8,
+				HeightM:     0.6,
+			}},
+		}
+		parts := BuildHardwareParts(layout, nil)
+		roles := map[string]bool{}
+		var unionBB math3d.BBox3 = math3d.EmptyBBox3()
+		for _, p := range parts {
+			if p.Role == "hw_exhaust_plume" {
+				continue
+			}
+			roles[p.Role] = true
+			if p.Color.A == 0 {
+				t.Errorf("%s role %q missing authentic PBR color (Color.A == 0)", tc.catID, p.Role)
+			}
+			unionBB.Expand(p.Mesh.BBox.Min)
+			unionBB.Expand(p.Mesh.BBox.Max)
+		}
+		for _, wr := range tc.wantRoles {
+			if !roles[wr] {
+				t.Errorf("%s (%s): missing expected Blender submesh role %q (got %v)", tc.catID, tc.wantAsset, wr, roles)
+			}
+		}
+		// 90-deg Yaw rotation swaps LengthM (3.0 -> Y) and WidthM (0.8 -> X).
+		sz := unionBB.Size()
+		if math.Abs(sz.X-0.8) > 0.05 || math.Abs(sz.Y-3.0) > 0.05 {
+			t.Errorf("%s rotated 90 deg yaw size = %+v, want ~(0.8, 3.0, 0.6)", tc.catID, sz)
+		}
+	}
+	if len(seenAssets) != 20 {
+		t.Fatalf("expected all 20 embedded Blender assets verified, got %d", len(seenAssets))
+	}
+}
