@@ -179,7 +179,7 @@ func DefaultMixerForModel(ac *model.AircraftModel) *ControlMixer {
 			lo, hi = defaultLimitsForType(cs.Type)
 		}
 		mx.Limits[cs.ID] = SurfaceLimits{MinDeg: lo, MaxDeg: hi}
-		addDefaultLinksForType(mx, cs.ID, cs.Type, lo, hi)
+		addDefaultLinksForType(mx, cs.ID, cs.Type, lo, hi, cs.AntiSym)
 		linked[cs.ID] = true
 	}
 
@@ -219,13 +219,15 @@ func defaultLimitsForType(csType string) (float64, float64) {
 	}
 }
 
-func addDefaultLinksForType(mx *ControlMixer, id, csType string, lo, hi float64) {
+func addDefaultLinksForType(mx *ControlMixer, id, csType string, lo, hi float64, antiSym bool) {
 	t := strings.ToLower(strings.TrimSpace(csType))
 	switch {
 	case strings.Contains(t, "flaperon"):
 		mx.AddLink(id, ChannelRoll, 1.0, false)
-		mx.AddLink(id, ChannelFlaps, 0.5, false)
-		mx.AddLink(id, ChannelSL1, 0.5, false)
+		if !antiSym {
+			mx.AddLink(id, ChannelFlaps, 0.5, false)
+			mx.AddLink(id, ChannelSL1, 0.5, false)
+		}
 	case strings.Contains(t, "elevon"):
 		mx.AddLink(id, ChannelPitch, 1.0, false)
 		mx.AddLink(id, ChannelRoll, 0.8, false)
@@ -236,7 +238,20 @@ func addDefaultLinksForType(mx *ControlMixer, id, csType string, lo, hi float64)
 		mx.AddLink(id, ChannelSL2, 0.25, false)
 	case strings.Contains(t, "rudder"):
 		mx.AddLink(id, ChannelYaw, 1.0, false)
-	case strings.Contains(t, "flap"), strings.Contains(t, "slat"):
+	case strings.Contains(t, "slat"):
+		scale := hi
+		if lo < 0 && hi > 0 {
+			scale = math.Max(math.Abs(lo), math.Abs(hi))
+		} else if span := math.Abs(hi - lo); span > 1e-6 {
+			scale = span
+		}
+		slatGain := 0.72
+		if scale > 1e-6 {
+			slatGain = 18.0 / scale
+		}
+		mx.AddLink(id, ChannelFlaps, slatGain, false)
+		mx.AddLink(id, ChannelSL1, 1.0, false)
+	case strings.Contains(t, "flap"):
 		mx.AddLink(id, ChannelFlaps, 1.0, false)
 		mx.AddLink(id, ChannelSL1, 1.0, false)
 	case strings.Contains(t, "speedbrake"), strings.Contains(t, "airbrake"), strings.Contains(t, "spoiler"):
@@ -269,8 +284,10 @@ func addDefaultLinksForKind(mx *ControlMixer, p MovingPart) {
 		mx.AddLink(p.ID, ChannelRoll, 1.0, false)
 	case KindFlaperon:
 		mx.AddLink(p.ID, ChannelRoll, 1.0, false)
-		mx.AddLink(p.ID, ChannelFlaps, 0.5, false)
-		mx.AddLink(p.ID, ChannelSL1, 0.5, false)
+		if !p.AntiSym {
+			mx.AddLink(p.ID, ChannelFlaps, 0.5, false)
+			mx.AddLink(p.ID, ChannelSL1, 0.5, false)
+		}
 	case KindElevon:
 		mx.AddLink(p.ID, ChannelPitch, 1.0, false)
 		mx.AddLink(p.ID, ChannelRoll, 0.8, false)
@@ -279,8 +296,15 @@ func addDefaultLinksForKind(mx *ControlMixer, p MovingPart) {
 		mx.AddLink(p.ID, ChannelSL2, 0.25, false)
 	case KindRudder:
 		mx.AddLink(p.ID, ChannelYaw, 1.0, false)
-	case KindFlap, KindSlat:
+	case KindFlap:
 		mx.AddLink(p.ID, ChannelFlaps, 1.0, false)
+		mx.AddLink(p.ID, ChannelSL1, 1.0, false)
+	case KindSlat:
+		slatGain := 0.72
+		if p.MaxAngleDeg > 1e-6 {
+			slatGain = 18.0 / p.MaxAngleDeg
+		}
+		mx.AddLink(p.ID, ChannelFlaps, slatGain, false)
 		mx.AddLink(p.ID, ChannelSL1, 1.0, false)
 	case KindSpeedbrake:
 		mx.AddLink(p.ID, ChannelAirbrake, 1.0, false)

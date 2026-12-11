@@ -88,9 +88,12 @@ type LiveFlySession struct {
 	baseChaseDist  float64
 	chaseYawLag    float64
 	chasePitchLag  float64
-	fuelKg         float64
-	maxFuelKg      float64
-	lastBuiltDefl  map[string]float64
+	fuelKg        float64
+	maxFuelKg     float64
+	lastBuiltDefl map[string]float64
+	mixerModelID  string
+	lastSW1Val    float64
+	lastSW2Val    float64
 
 	// Persistent 6-DOF aircraft physics instance.
 	ac6  flight.Aircraft6DOF
@@ -99,14 +102,26 @@ type LiveFlySession struct {
 }
 
 // EnsureControlMixer returns the active ControlMixer, initializing it from the active
-// AircraftModel if nil.
+// AircraftModel if nil or if the active model changed.
 func (c *Controller) EnsureControlMixer() *kinematics.ControlMixer {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.ControlMixer == nil {
-		c.ControlMixer = kinematics.DefaultMixerForModel(c.Store.Snapshot())
-	}
+	c.ensureMixerForModelLocked(c.Store.Snapshot())
 	return c.ControlMixer
+}
+
+func (c *Controller) ensureMixerForModelLocked(cur *model.AircraftModel) {
+	modelID := ""
+	if cur != nil {
+		modelID = cur.Meta.ID
+	}
+	if c.ControlMixer == nil || (modelID != "" && c.LiveFly.mixerModelID != "" && c.LiveFly.mixerModelID != modelID) {
+		c.ControlMixer = kinematics.DefaultMixerForModel(cur)
+		c.LiveFly.lastBuiltDefl = nil
+	}
+	if modelID != "" {
+		c.LiveFly.mixerModelID = modelID
+	}
 }
 
 // SyncMixerToRig evaluates the ControlMixer with current cockpit axes (or neutral axes
@@ -115,13 +130,32 @@ func (c *Controller) EnsureControlMixer() *kinematics.ControlMixer {
 func (c *Controller) SyncMixerToRig(axes map[kinematics.InputChannel]float64, dt float64, rebuild bool) map[string]float64 {
 	c.mu.Lock()
 	cur := c.Store.Snapshot()
-	if c.ControlMixer == nil {
-		c.ControlMixer = kinematics.DefaultMixerForModel(cur)
-	}
+	c.ensureMixerForModelLocked(cur)
 	if c.LiveRig == nil {
 		c.LiveRig = kinematics.DefaultRigForModel(cur)
 	}
 	defl := c.ControlMixer.Evaluate(axes, dt)
+
+	// Couple automatic LE slat droop (Flaps * 18 deg) and speedbrake deflection cleanly
+	// even if a custom mixer omits explicit links for those parts.
+	if axes != nil {
+		flapsAxis := clamp01F64(axes[kinematics.ChannelFlaps])
+		airbrakeAxis := clamp01F64(axes[kinematics.ChannelAirbrake])
+		for _, p := range c.LiveRig.Parts {
+			switch p.Kind {
+			case kinematics.KindSlat:
+				slatDeg := p.ClampAngle(flapsAxis * 18.0)
+				if curDeg, ok := defl[p.ID]; !ok || (flapsAxis > 0 && curDeg < slatDeg) {
+					defl[p.ID] = slatDeg
+				}
+			case kinematics.KindSpeedbrake:
+				if _, ok := defl[p.ID]; !ok {
+					defl[p.ID] = p.ClampAngle(airbrakeAxis * p.MaxAngleDeg)
+				}
+			}
+		}
+	}
+
 	c.ControlMixer.ApplyToRig(c.LiveRig, defl)
 	c.LiveFly.Deflections = defl
 
@@ -153,6 +187,13 @@ func (c *Controller) SyncMixerToRig(axes map[kinematics.InputChannel]float64, dt
 		case kinematics.KindTVCNozzle:
 			c.TVCPitchDeg = ang
 		}
+	}
+	if rebuild {
+		cp := make(map[string]float64, len(defl))
+		for k, v := range defl {
+			cp[k] = v
+		}
+		c.LiveFly.lastBuiltDefl = cp
 	}
 	c.mu.Unlock()
 
@@ -232,9 +273,7 @@ func (c *Controller) ResetLiveFlightRunway() {
 func (c *Controller) initLiveFlightState(mode string, altM, tasMS, throttle, flaps, airbrake, gear float64) {
 	c.mu.Lock()
 	cur := c.Store.Snapshot()
-	if c.ControlMixer == nil {
-		c.ControlMixer = kinematics.DefaultMixerForModel(cur)
-	}
+	c.ensureMixerForModelLocked(cur)
 	if c.LiveRig == nil {
 		c.LiveRig = kinematics.DefaultRigForModel(cur)
 	}
@@ -242,6 +281,14 @@ func (c *Controller) initLiveFlightState(mode string, altM, tasMS, throttle, fla
 	// Sync starter switches for airbrake & gear.
 	c.ControlMixer.SetSwitch(kinematics.ChannelSW1, airbrake > 0.5)
 	c.ControlMixer.SetSwitch(kinematics.ChannelSW2, gear > 0.5)
+	c.LiveFly.lastSW1Val = 0
+	if airbrake > 0.5 {
+		c.LiveFly.lastSW1Val = 1.0
+	}
+	c.LiveFly.lastSW2Val = 0
+	if gear > 0.5 {
+		c.LiveFly.lastSW2Val = 1.0
+	}
 
 	ac6, aeroM, propM, fuelKg := c.buildLiveFlyPhysicsLocked(cur)
 
@@ -297,9 +344,11 @@ func (c *Controller) initLiveFlightState(mode string, altM, tasMS, throttle, fla
 	}
 	c.updateLiveFlyTelemetryLocked(0, 0)
 	c.Camera = c.chaseCameraLocked(c.Camera)
+	c.LiveFly.lastBuiltDefl = nil
+	axes := c.liveFlyAxes()
 	c.mu.Unlock()
 
-	c.SyncMixerToRig(c.liveFlyAxes(), 0, true)
+	c.SyncMixerToRig(axes, 0, true)
 	c.MarkDirty(DirtyCamera | DirtyTelemetry | DirtyLayout | DirtySceneGeom)
 }
 
@@ -479,14 +528,21 @@ func (c *Controller) StepLiveFlight(dt float64) {
 		in.Throttle = clampF64App(in.Throttle-0.48*dt, 0.0, 1.15)
 	}
 
-	// Sync switch states (SW1 Airbrake, SW2 Gear) into live flight inputs.
+	// Sync switch states (SW1 Airbrake, SW2 Gear) into live flight inputs only when
+	// the switch slewed, so direct Airbrake/Gear axis inputs are never clobbered.
 	if c.ControlMixer != nil {
 		for _, sw := range c.ControlMixer.Switches {
 			switch sw.ID {
 			case kinematics.ChannelSW1:
-				in.Airbrake = sw.CurrentVal
+				if math.Abs(sw.CurrentVal-c.LiveFly.lastSW1Val) > 1e-6 {
+					in.Airbrake = sw.CurrentVal
+					c.LiveFly.lastSW1Val = sw.CurrentVal
+				}
 			case kinematics.ChannelSW2:
-				in.Gear = sw.CurrentVal
+				if math.Abs(sw.CurrentVal-c.LiveFly.lastSW2Val) > 1e-6 {
+					in.Gear = sw.CurrentVal
+					c.LiveFly.lastSW2Val = sw.CurrentVal
+				}
 			}
 		}
 	}
@@ -654,8 +710,8 @@ func (c *Controller) StepLiveFlight(dt float64) {
 	axes := c.liveFlyAxes()
 	c.mu.Unlock()
 
-	// Sync mixer deflections to 3D articulated surfaces; only trigger full scene rebuild
-	// when a control surface deflection actually changed by > 0.35 deg so 60 Hz flight stays silky.
+	// Sync mixer deflections to 3D articulated surfaces; trigger scene rebuild
+	// whenever any control surface deflection changed by > 0.20 deg so 60 Hz flight stays crisp.
 	defl := c.SyncMixerToRig(axes, dt, false)
 	needRebuild := false
 	c.mu.Lock()
@@ -663,7 +719,7 @@ func (c *Controller) StepLiveFlight(dt float64) {
 		needRebuild = true
 	} else {
 		for k, v := range defl {
-			if math.Abs(v-c.LiveFly.lastBuiltDefl[k]) > 0.35 {
+			if math.Abs(v-c.LiveFly.lastBuiltDefl[k]) > 0.20 {
 				needRebuild = true
 				break
 			}

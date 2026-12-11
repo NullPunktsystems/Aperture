@@ -3,6 +3,8 @@ package app
 import (
 	"math"
 	"testing"
+
+	"github.com/cinderflaer/aperture/pkg/kinematics"
 )
 
 func TestLiveFlight_AirborneTrimmedStepStaysFiniteAndFliesForward(t *testing.T) {
@@ -97,5 +99,72 @@ func TestLiveFlight_RunwayTakeoffAcceleratesAndLiftsOff(t *testing.T) {
 	}
 	if tel.AltM <= 2.0 {
 		t.Fatalf("expected aircraft to rotate and lift off runway (alt > 2m), got alt=%.2f m (tas=%.1f m/s, pitch=%.1f deg)", tel.AltM, tel.AirspeedMS, tel.PitchDeg)
+	}
+}
+
+func TestLiveFlight_ControlSurfaceDeflectionsAndSlatSpeedbrakeCoupling(t *testing.T) {
+	ctrl, err := NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	ctrl.StartLiveFlight()
+
+	// 1. Deploy flaps to 50% and 100%: FlapDeg and automatic LE slat droop (Flaps * 18 deg) must update immediately.
+	ctrl.LiveFly.Input.Flaps = 0.5
+	ctrl.StepLiveFlight(1.0 / 60.0)
+	if ctrl.FlapDeg <= 10.0 {
+		t.Fatalf("expected FlapDeg > 10 deg at Flaps=0.5, got %.2f", ctrl.FlapDeg)
+	}
+	for _, p := range ctrl.LiveRig.Parts {
+		if p.Kind == kinematics.KindSlat {
+			if ang := ctrl.LiveRig.EffectiveAngleDeg(p); math.Abs(ang-9.0) > 0.5 {
+				t.Errorf("expected LE slat %s at ~9.0 deg for Flaps=0.5, got %.2f", p.ID, ang)
+			}
+		}
+	}
+
+	ctrl.LiveFly.Input.Flaps = 1.0
+	ctrl.StepLiveFlight(1.0 / 60.0)
+	if ctrl.FlapDeg <= 25.0 {
+		t.Fatalf("expected FlapDeg > 25 deg at Flaps=1.0, got %.2f", ctrl.FlapDeg)
+	}
+	for _, p := range ctrl.LiveRig.Parts {
+		if p.Kind == kinematics.KindSlat {
+			if ang := ctrl.LiveRig.EffectiveAngleDeg(p); math.Abs(ang-18.0) > 0.5 {
+				t.Errorf("expected LE slat %s at ~18.0 deg for Flaps=1.0, got %.2f", p.ID, ang)
+			}
+		}
+	}
+
+	// 2. Deploy speedbrake directly via LiveFly.Input.Airbrake: must not be clobbered to 0.
+	ctrl.LiveFly.Input.Airbrake = 1.0
+	ctrl.StepLiveFlight(1.0 / 60.0)
+	for _, p := range ctrl.LiveRig.Parts {
+		if p.Kind == kinematics.KindSpeedbrake {
+			if ang := ctrl.LiveRig.EffectiveAngleDeg(p); ang < 30.0 {
+				t.Errorf("expected speedbrake %s >= 30 deg at Airbrake=1.0, got %.2f", p.ID, ang)
+			}
+		}
+	}
+
+	// 3. Hold Roll Right, Pitch Up, and Yaw Right: AileronDeg, ElevatorDeg, RudderDeg must all deflect positively.
+	ctrl.LiveFly.Input.KeyRollRight = true
+	ctrl.LiveFly.Input.KeyPitchUp = true
+	ctrl.LiveFly.Input.KeyYawRight = true
+	for i := 0; i < 15; i++ {
+		ctrl.StepLiveFlight(1.0 / 60.0)
+	}
+	ctrl.LiveFly.Input.KeyRollRight = false
+	ctrl.LiveFly.Input.KeyPitchUp = false
+	ctrl.LiveFly.Input.KeyYawRight = false
+
+	if ctrl.AileronDeg <= 5.0 {
+		t.Errorf("expected AileronDeg > 5 deg on KeyRollRight, got %.2f", ctrl.AileronDeg)
+	}
+	if ctrl.ElevatorDeg <= 5.0 {
+		t.Errorf("expected ElevatorDeg > 5 deg on KeyPitchUp, got %.2f", ctrl.ElevatorDeg)
+	}
+	if ctrl.RudderDeg <= 5.0 {
+		t.Errorf("expected RudderDeg > 5 deg on KeyYawRight, got %.2f", ctrl.RudderDeg)
 	}
 }
