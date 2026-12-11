@@ -322,17 +322,13 @@ func hwSpecRow(gtx layout.Context, th *theme.Theme, label, val string) layout.Di
 	w := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(w, rowH)}.Op())
 
-	rgtx := gtx
-	rgtx.Constraints = layout.Exact(image.Pt(w, rowH))
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx,
+	return components.HRow(gtx, rowH, 0,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, label)
 			lbl.TextSize = unit.Sp(12)
 			lbl.Color = th.Pal.TextMuted
 			lbl.MaxLines = 1
-			mgtx := gtx
-			mgtx.Constraints.Min = image.Point{}
-			dims := lbl.Layout(mgtx)
+			dims := components.CenteredLabel(gtx, rowH, layout.W, lbl)
 			return layout.Dimensions{Size: image.Pt(max(dims.Size.X, gtx.Dp(unit.Dp(86))), dims.Size.Y)}
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -341,7 +337,7 @@ func hwSpecRow(gtx layout.Context, th *theme.Theme, label, val string) layout.Di
 			lbl.Font.Weight = font.Medium
 			lbl.Color = th.Pal.TextPrimary
 			lbl.MaxLines = 1
-			return layout.E.Layout(gtx, lbl.Layout)
+			return components.CenteredLabel(gtx, rowH, layout.E, lbl)
 		}),
 	)
 }

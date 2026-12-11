@@ -24,6 +24,7 @@ import (
 	"github.com/Ingeniumware/aperture/pkg/render/scene"
 	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
 )
 
@@ -806,63 +807,63 @@ func (p *ViewportPanel) layoutSectionCutBar(gtx layout.Context, th *theme.Theme,
 	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect{Max: image.Pt(physW, 1)}.Op())
 	paint.FillShape(gtx.Ops, pal.signalOrange, clip.Rect{Max: image.Pt(3, barH)}.Op())
 
-	sgtx := gtx
-	sgtx.Constraints = layout.Exact(image.Pt(physW, barH))
-	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(sgtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, "SECTION CUT X")
-				lbl.TextSize = unit.Sp(12)
-				lbl.Font.Weight = font.SemiBold
-				lbl.Color = pal.signalOrange
-				lbl.MaxLines = 1
-				return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, lbl.Layout)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return dockedToolButton(gtx, th, &p.ov.secDec, "-0.25m", false, barH-4, func() {
-					next := clampF64(float64(p.ctrl.SliceX)-0.25, minX, maxX)
+	components.HRow(gtx, barH, unit.Dp(10),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, "SECTION CUT X")
+			lbl.TextSize = unit.Sp(12)
+			lbl.Font.Weight = font.SemiBold
+			lbl.Color = pal.signalOrange
+			lbl.MaxLines = 1
+			return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.CenteredLabel(gtx, barH, layout.W, lbl)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.ov.secDec, "-0.25m", false, barH-4, func() {
+				next := clampF64(float64(p.ctrl.SliceX)-0.25, minX, maxX)
+				p.ctrl.SliceActive = true
+				p.ctrl.SliceX = float32(next)
+				p.ctrl.MarkDirty(app.DirtyCamera | app.DirtyLayout)
+			})
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				dims, changed := layoutMachinedSectionSlider(gtx, th, pal, &p.ov.secSlider)
+				if changed {
 					p.ctrl.SliceActive = true
-					p.ctrl.SliceX = float32(next)
+					p.ctrl.SliceX = float32(minX + float64(p.ov.secSlider.Value)*spanX)
 					p.ctrl.MarkDirty(app.DirtyCamera | app.DirtyLayout)
-				})
-			}),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					dims, changed := layoutMachinedSectionSlider(gtx, th, pal, &p.ov.secSlider)
-					if changed {
-						p.ctrl.SliceActive = true
-						p.ctrl.SliceX = float32(minX + float64(p.ov.secSlider.Value)*spanX)
-						p.ctrl.MarkDirty(app.DirtyCamera | app.DirtyLayout)
-					}
-					return dims
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return dockedToolButton(gtx, th, &p.ov.secInc, "+0.25m", false, barH-4, func() {
-					next := clampF64(float64(p.ctrl.SliceX)+0.25, minX, maxX)
-					p.ctrl.SliceActive = true
-					p.ctrl.SliceX = float32(next)
-					p.ctrl.MarkDirty(app.DirtyCamera | app.DirtyLayout)
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				txt := fmt.Sprintf("X = %5.2f / %.2f m", curX, maxX)
-				lbl := material.Body2(th.Mat, txt)
-				lbl.TextSize = unit.Sp(12)
-				lbl.Font.Weight = font.SemiBold
-				lbl.Color = pal.inkPrimary
-				lbl.MaxLines = 1
-				return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, lbl.Layout)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return dockedToolButton(gtx, th, &p.ov.secOff, "OFF", false, barH-4, func() {
-					p.ctrl.SliceActive = false
-					p.ctrl.Viewport.ShowSectionBar = false
-					p.ctrl.MarkDirty(app.DirtyCamera | app.DirtyLayout)
-				})
-			}),
-		)
-	})
+				}
+				return dims
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.ov.secInc, "+0.25m", false, barH-4, func() {
+				next := clampF64(float64(p.ctrl.SliceX)+0.25, minX, maxX)
+				p.ctrl.SliceActive = true
+				p.ctrl.SliceX = float32(next)
+				p.ctrl.MarkDirty(app.DirtyCamera | app.DirtyLayout)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			txt := fmt.Sprintf("X = %5.2f / %.2f m", curX, maxX)
+			lbl := material.Body2(th.Mat, txt)
+			lbl.TextSize = unit.Sp(12)
+			lbl.Font.Weight = font.SemiBold
+			lbl.Color = pal.inkPrimary
+			lbl.MaxLines = 1
+			return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.CenteredLabel(gtx, barH, layout.E, lbl)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.ov.secOff, "OFF", false, barH-4, func() {
+				p.ctrl.SliceActive = false
+				p.ctrl.Viewport.ShowSectionBar = false
+				p.ctrl.MarkDirty(app.DirtyCamera | app.DirtyLayout)
+			})
+		}),
+	)
 	return barH
 }
 

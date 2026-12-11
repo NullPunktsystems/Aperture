@@ -19,6 +19,7 @@ import (
 	"github.com/Ingeniumware/aperture/internal/ui/app"
 	"github.com/Ingeniumware/gongjang-core/pkg/render/gpuvk"
 	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
 )
 
@@ -249,102 +250,47 @@ func (cp *CommandPalette) layoutInputHeader(gtx layout.Context, th *theme.Theme,
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
 
-	hgtx := gtx
-	hgtx.Constraints = layout.Exact(image.Pt(w, h))
-	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, ">")
-					lbl.TextSize = unit.Sp(13)
-					lbl.Font.Typeface = font.Typeface("monospace")
-					lbl.Font.Weight = font.Bold
-					lbl.Color = th.Pal.AccentPrimary
-					return lbl.Layout(gtx)
-				})
-			}),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				ed := material.Editor(th.Mat, &cp.searchEd, "Search commands, presets, workspaces, materials, and parts...")
-				ed.TextSize = unit.Sp(13)
-				ed.Color = th.Pal.TextPrimary
-				ed.HintColor = th.Pal.TextMuted
-				return ed.Layout(gtx)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, fmt.Sprintf("%d", count))
-				lbl.TextSize = unit.Sp(12)
+	return components.HRow(gtx, h, unit.Dp(10),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, ">")
+				lbl.TextSize = unit.Sp(13)
 				lbl.Font.Typeface = font.Typeface("monospace")
-				lbl.Color = th.Pal.TextMuted
-				return lbl.Layout(gtx)
-			}),
-		)
-	})
+				lbl.Font.Weight = font.Bold
+				lbl.Color = th.Pal.AccentPrimary
+				return components.CenteredLabel(gtx, h, layout.W, lbl)
+			})
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			ed := material.Editor(th.Mat, &cp.searchEd, "Search commands, presets, workspaces, materials, and parts...")
+			ed.TextSize = unit.Sp(13)
+			ed.Color = th.Pal.TextPrimary
+			ed.HintColor = th.Pal.TextMuted
+			return ed.Layout(gtx)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, fmt.Sprintf("%d", count))
+			lbl.TextSize = unit.Sp(12)
+			lbl.Font.Typeface = font.Typeface("monospace")
+			lbl.Color = th.Pal.TextMuted
+			return components.CenteredLabel(gtx, h, layout.E, lbl)
+		}),
+	)
 }
 
 func (cp *CommandPalette) layoutActionRow(gtx layout.Context, th *theme.Theme, act PaletteAction, selected bool) layout.Dimensions {
 	clk := cp.clickFor(act.ID)
-	if clk.Clicked(gtx) {
+	item := components.CommandItem{
+		ID:       act.ID,
+		Category: act.Category,
+		Title:    act.Title,
+		Shortcut: act.Shortcut,
+	}
+	return components.CommandPaletteRow(gtx, th, item, selected, clk, func() {
 		cp.Close()
 		if act.Run != nil {
 			act.Run()
 		}
-		return layout.Dimensions{}
-	}
-	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		h := gtx.Dp(unit.Dp(30))
-		w := gtx.Constraints.Max.X
-		if selected {
-			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect{Max: image.Pt(w, h)}.Op())
-			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(gtx.Dp(unit.Dp(2)), h)}.Op())
-		} else if clk.Hovered() {
-			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Max: image.Pt(w, h)}.Op())
-		}
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
-
-		rgtx := gtx
-		rgtx.Constraints = layout.Exact(image.Pt(w, h))
-		return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					catW := gtx.Dp(unit.Dp(82))
-					cgtx := gtx
-					cgtx.Constraints.Min.X = catW
-					cgtx.Constraints.Max.X = catW
-					lbl := material.Body2(th.Mat, act.Category)
-					lbl.TextSize = unit.Sp(12)
-					lbl.Font.Typeface = font.Typeface("monospace")
-					lbl.MaxLines = 1
-					if selected {
-						lbl.Color = th.Pal.AccentPrimary
-						lbl.Font.Weight = font.SemiBold
-					} else {
-						lbl.Color = th.Pal.TextMuted
-					}
-					return lbl.Layout(cgtx)
-				}),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, act.Title)
-					lbl.TextSize = unit.Sp(12)
-					lbl.MaxLines = 1
-					lbl.Color = th.Pal.TextPrimary
-					if selected {
-						lbl.Font.Weight = font.SemiBold
-					}
-					return lbl.Layout(gtx)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if act.Shortcut == "" {
-						return layout.Dimensions{}
-					}
-					lbl := material.Body2(th.Mat, act.Shortcut)
-					lbl.TextSize = unit.Sp(12)
-					lbl.Font.Typeface = font.Typeface("monospace")
-					lbl.Color = th.Pal.TextMuted
-					lbl.MaxLines = 1
-					return lbl.Layout(gtx)
-				}),
-			)
-		})
 	})
 }
 
@@ -353,26 +299,22 @@ func (cp *CommandPalette) layoutFooter(gtx layout.Context, th *theme.Theme, coun
 	w := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(w, 1)}.Op())
-	fgtx := gtx
-	fgtx.Constraints = layout.Exact(image.Pt(w, h))
-	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(fgtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, "Up/Down: Navigate  |  Enter: Execute  |  Esc: Close")
-				lbl.TextSize = unit.Sp(12)
-				lbl.Color = th.Pal.TextMuted
-				lbl.MaxLines = 1
-				return lbl.Layout(gtx)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, fmt.Sprintf("%d actions", count))
-				lbl.TextSize = unit.Sp(12)
-				lbl.Font.Typeface = font.Typeface("monospace")
-				lbl.Color = th.Pal.TextSecondary
-				return lbl.Layout(gtx)
-			}),
-		)
-	})
+	return components.HRow(gtx, h, unit.Dp(10),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, "Up/Down: Navigate  |  Enter: Execute  |  Esc: Close")
+			lbl.TextSize = unit.Sp(12)
+			lbl.Color = th.Pal.TextMuted
+			lbl.MaxLines = 1
+			return components.CenteredLabel(gtx, h, layout.W, lbl)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, fmt.Sprintf("%d actions", count))
+			lbl.TextSize = unit.Sp(12)
+			lbl.Font.Typeface = font.Typeface("monospace")
+			lbl.Color = th.Pal.TextSecondary
+			return components.CenteredLabel(gtx, h, layout.E, lbl)
+		}),
+	)
 }
 
 func (cp *CommandPalette) runCmd(id string) func() {

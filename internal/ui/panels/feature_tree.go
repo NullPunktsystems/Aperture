@@ -383,9 +383,7 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 			}
 			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(w, rowH)}.Op())
 
-			rgtx := gtx
-			rgtx.Constraints = layout.Exact(image.Pt(w, rowH))
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx,
+			return components.HRow(gtx, rowH, 0,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return rowClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -400,7 +398,7 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 							} else {
 								lbl.Color = th.Pal.TextPrimary
 							}
-							return lbl.Layout(gtx)
+							return components.CenteredLabel(gtx, rowH, layout.W, lbl)
 						})
 					})
 				}),
@@ -411,7 +409,7 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 						lbl.Font.Typeface = font.Typeface("monospace")
 						lbl.Color = th.Pal.TextMuted
 						lbl.MaxLines = 1
-						return lbl.Layout(gtx)
+						return components.CenteredLabel(gtx, rowH, layout.E, lbl)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {

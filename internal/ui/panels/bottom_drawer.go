@@ -405,38 +405,34 @@ func (d *BottomDrawer) layoutProblemsTab(gtx layout.Context, th *theme.Theme, ro
 		}
 		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
 
-		rgtx := gtx
-		rgtx.Constraints = layout.Exact(image.Pt(w, h))
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx,
+		return components.HRow(gtx, h, 0,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return rowClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return drawerSeverityTag(gtx, th, item.severity)
-								})
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									lbl := material.Body2(th.Mat, item.partName)
-									lbl.TextSize = unit.Sp(12)
-									lbl.Font.Typeface = font.Typeface("monospace")
-									lbl.Font.Weight = font.SemiBold
-									lbl.Color = th.Pal.TextSecondary
-									lbl.MaxLines = 1
-									return lbl.Layout(gtx)
-								})
-							}),
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								lbl := material.Body2(th.Mat, item.message)
+					return components.HRow(gtx, h, unit.Dp(8),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return drawerSeverityTag(gtx, th, item.severity)
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								lbl := material.Body2(th.Mat, item.partName)
 								lbl.TextSize = unit.Sp(12)
-								lbl.Color = th.Pal.TextPrimary
+								lbl.Font.Typeface = font.Typeface("monospace")
+								lbl.Font.Weight = font.SemiBold
+								lbl.Color = th.Pal.TextSecondary
 								lbl.MaxLines = 1
-								return lbl.Layout(gtx)
-							}),
-						)
-					})
+								return components.CenteredLabel(gtx, h, layout.W, lbl)
+							})
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, item.message)
+							lbl.TextSize = unit.Sp(12)
+							lbl.Color = th.Pal.TextPrimary
+							lbl.MaxLines = 1
+							return components.CenteredLabel(gtx, h, layout.W, lbl)
+						}),
+					)
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -518,53 +514,49 @@ func (d *BottomDrawer) layoutCopilotTab(gtx layout.Context, th *theme.Theme) lay
 		}
 		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
 
-		rgtx := gtx
-		rgtx.Constraints = layout.Exact(image.Pt(w, h))
-		return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					lw := gtx.Dp(unit.Dp(168))
-					lgtx := gtx
-					lgtx.Constraints.Min.X = lw
-					lgtx.Constraints.Max.X = lw
-					lbl := material.Body2(th.Mat, row.label)
-					lbl.TextSize = unit.Sp(12)
-					lbl.Font.Weight = font.SemiBold
-					if idx == 0 {
-						lbl.Color = th.Pal.AccentPrimary
+		return components.HRow(gtx, h, unit.Dp(10),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				lw := gtx.Dp(unit.Dp(168))
+				lgtx := gtx
+				lgtx.Constraints.Min.X = lw
+				lgtx.Constraints.Max.X = lw
+				lbl := material.Body2(th.Mat, row.label)
+				lbl.TextSize = unit.Sp(12)
+				lbl.Font.Weight = font.SemiBold
+				if idx == 0 {
+					lbl.Color = th.Pal.AccentPrimary
+				} else {
+					lbl.Color = th.Pal.TextSecondary
+				}
+				lbl.MaxLines = 1
+				return components.CenteredLabel(lgtx, h, layout.W, lbl)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, row.value)
+				lbl.TextSize = unit.Sp(12)
+				lbl.Font.Typeface = font.Typeface("monospace")
+				lbl.Color = th.Pal.TextPrimary
+				lbl.MaxLines = 1
+				return components.CenteredLabel(gtx, h, layout.W, lbl)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if idx != 0 {
+					return layout.Dimensions{}
+				}
+				btnLbl := "Auto-Fix Top Issue"
+				if firstFixableID == "" {
+					btnLbl = "Run DFM Repair"
+				}
+				return miniFeatureChip(gtx, th, &d.autoFixClick, btnLbl, true, func() {
+					if firstFixableID != "" {
+						d.applyBugAutoFix(firstFixableID)
 					} else {
-						lbl.Color = th.Pal.TextSecondary
+						_ = d.ctrl.AutoRepairDFM()
+						d.RefreshNow()
 					}
-					lbl.MaxLines = 1
-					return lbl.Layout(lgtx)
-				}),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, row.value)
-					lbl.TextSize = unit.Sp(12)
-					lbl.Font.Typeface = font.Typeface("monospace")
-					lbl.Color = th.Pal.TextPrimary
-					lbl.MaxLines = 1
-					return lbl.Layout(gtx)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if idx != 0 {
-						return layout.Dimensions{}
-					}
-					btnLbl := "Auto-Fix Top Issue"
-					if firstFixableID == "" {
-						btnLbl = "Run DFM Repair"
-					}
-					return miniFeatureChip(gtx, th, &d.autoFixClick, btnLbl, true, func() {
-						if firstFixableID != "" {
-							d.applyBugAutoFix(firstFixableID)
-						} else {
-							_ = d.ctrl.AutoRepairDFM()
-							d.RefreshNow()
-						}
-					})
-				}),
-			)
-		})
+				})
+			}),
+		)
 	})
 }
 
@@ -608,42 +600,38 @@ func (d *BottomDrawer) layoutEventsTab(gtx layout.Context, th *theme.Theme) layo
 		h := gtx.Dp(unit.Dp(24))
 		w := gtx.Constraints.Max.X
 		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
-		rgtx := gtx
-		rgtx.Constraints = layout.Exact(image.Pt(w, h))
-		return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					tw := gtx.Dp(unit.Dp(74))
-					tgtx := gtx
-					tgtx.Constraints.Min.X = tw
-					tgtx.Constraints.Max.X = tw
-					lbl := material.Body2(th.Mat, ev.timeStr)
-					lbl.TextSize = unit.Sp(12)
-					lbl.Font.Typeface = font.Typeface("monospace")
-					lbl.Color = th.Pal.TextMuted
-					return lbl.Layout(tgtx)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					sw := gtx.Dp(unit.Dp(94))
-					sgtx := gtx
-					sgtx.Constraints.Min.X = sw
-					sgtx.Constraints.Max.X = sw
-					lbl := material.Body2(th.Mat, "["+ev.source+"]")
-					lbl.TextSize = unit.Sp(12)
-					lbl.Font.Typeface = font.Typeface("monospace")
-					lbl.Color = th.Pal.AccentPrimary
-					lbl.MaxLines = 1
-					return lbl.Layout(sgtx)
-				}),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, ev.message)
-					lbl.TextSize = unit.Sp(12)
-					lbl.Color = th.Pal.TextPrimary
-					lbl.MaxLines = 1
-					return lbl.Layout(gtx)
-				}),
-			)
-		})
+		return components.HRow(gtx, h, unit.Dp(10),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				tw := gtx.Dp(unit.Dp(74))
+				tgtx := gtx
+				tgtx.Constraints.Min.X = tw
+				tgtx.Constraints.Max.X = tw
+				lbl := material.Body2(th.Mat, ev.timeStr)
+				lbl.TextSize = unit.Sp(12)
+				lbl.Font.Typeface = font.Typeface("monospace")
+				lbl.Color = th.Pal.TextMuted
+				return components.CenteredLabel(tgtx, h, layout.W, lbl)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				sw := gtx.Dp(unit.Dp(94))
+				sgtx := gtx
+				sgtx.Constraints.Min.X = sw
+				sgtx.Constraints.Max.X = sw
+				lbl := material.Body2(th.Mat, "["+ev.source+"]")
+				lbl.TextSize = unit.Sp(12)
+				lbl.Font.Typeface = font.Typeface("monospace")
+				lbl.Color = th.Pal.AccentPrimary
+				lbl.MaxLines = 1
+				return components.CenteredLabel(sgtx, h, layout.W, lbl)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, ev.message)
+				lbl.TextSize = unit.Sp(12)
+				lbl.Color = th.Pal.TextPrimary
+				lbl.MaxLines = 1
+				return components.CenteredLabel(gtx, h, layout.W, lbl)
+			}),
+		)
 	})
 }
 
@@ -680,9 +668,7 @@ func (d *BottomDrawer) layoutCommentsTab(gtx layout.Context, th *theme.Theme, cm
 			resLbl = "Reopen"
 		}
 
-		rgtx := gtx
-		rgtx.Constraints = layout.Exact(image.Pt(w, h))
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx,
+		return components.HRow(gtx, h, 0,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return rowClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -696,7 +682,7 @@ func (d *BottomDrawer) layoutCommentsTab(gtx layout.Context, th *theme.Theme, cm
 							lbl.Color = th.Pal.TextPrimary
 						}
 						lbl.MaxLines = 1
-						return lbl.Layout(gtx)
+						return components.CenteredLabel(gtx, h, layout.W, lbl)
 					})
 				})
 			}),

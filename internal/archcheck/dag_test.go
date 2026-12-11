@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/uicheck"
 )
 
 const (
@@ -165,4 +167,14 @@ func TestArchitectureInvariants(t *testing.T) {
 		}
 	}
 	t.Logf("Verified acyclic DAG & headless isolation across %d Go packages", len(pkgs))
+}
+
+func TestUIVerticalCenteringInvariants(t *testing.T) {
+	root := repoRoot(t)
+	uiDir := filepath.Join(root, "internal", "ui")
+	violations := uicheck.CheckDir(uiDir)
+	for _, v := range violations {
+		t.Errorf("uicheck violation: %s", v.String())
+	}
+	t.Logf("Verified uicheck vertical-centering invariants across %s (%d violations)", uiDir, len(violations))
 }

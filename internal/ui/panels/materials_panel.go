@@ -231,44 +231,40 @@ func (m *MaterialsLibrarySection) layoutCatalogRow(
 		}
 		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
 
-		rgtx := gtx
-		rgtx.Constraints = layout.Exact(image.Pt(w, h))
-		layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(2.2, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, item.Name)
-					lbl.TextSize = unit.Sp(12)
-					lbl.MaxLines = 1
-					lbl.Color = th.Pal.TextPrimary
-					return lbl.Layout(gtx)
-				}),
-				layout.Flexed(1.0, func(gtx layout.Context) layout.Dimensions {
-					return compactCellLabel(gtx, th, string(item.Category))
-				}),
-				layout.Flexed(0.9, func(gtx layout.Context) layout.Dimensions {
-					return compactCellLabel(gtx, th, fmt.Sprintf("%.0f kg/m3", item.DensityKgM3))
-				}),
-				layout.Flexed(0.85, func(gtx layout.Context) layout.Dimensions {
-					return compactCellLabel(gtx, th, fmt.Sprintf("%.1f GPa", item.YoungsModulusGPa))
-				}),
-				layout.Flexed(0.85, func(gtx layout.Context) layout.Dimensions {
-					return compactCellLabel(gtx, th, fmt.Sprintf("%.0f MPa", item.YieldStrengthMPa))
-				}),
-				layout.Flexed(0.75, func(gtx layout.Context) layout.Dimensions {
-					return compactCellLabel(gtx, th, fmt.Sprintf("%.0f K", item.MaxServiceTempK))
-				}),
-			)
-		})
+		components.HRow(gtx, h, unit.Dp(8),
+			layout.Flexed(2.2, func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, item.Name)
+				lbl.TextSize = unit.Sp(12)
+				lbl.MaxLines = 1
+				lbl.Color = th.Pal.TextPrimary
+				return components.CenteredLabel(gtx, h, layout.W, lbl)
+			}),
+			layout.Flexed(1.0, func(gtx layout.Context) layout.Dimensions {
+				return compactCellLabel(gtx, th, h, string(item.Category))
+			}),
+			layout.Flexed(0.9, func(gtx layout.Context) layout.Dimensions {
+				return compactCellLabel(gtx, th, h, fmt.Sprintf("%.0f kg/m3", item.DensityKgM3))
+			}),
+			layout.Flexed(0.85, func(gtx layout.Context) layout.Dimensions {
+				return compactCellLabel(gtx, th, h, fmt.Sprintf("%.1f GPa", item.YoungsModulusGPa))
+			}),
+			layout.Flexed(0.85, func(gtx layout.Context) layout.Dimensions {
+				return compactCellLabel(gtx, th, h, fmt.Sprintf("%.0f MPa", item.YieldStrengthMPa))
+			}),
+			layout.Flexed(0.75, func(gtx layout.Context) layout.Dimensions {
+				return compactCellLabel(gtx, th, h, fmt.Sprintf("%.0f K", item.MaxServiceTempK))
+			}),
+		)
 		return layout.Dimensions{Size: image.Pt(w, h)}
 	})
 }
 
-func compactCellLabel(gtx layout.Context, th *theme.Theme, text string) layout.Dimensions {
+func compactCellLabel(gtx layout.Context, th *theme.Theme, h int, text string) layout.Dimensions {
 	lbl := material.Body2(th.Mat, text)
-	lbl.TextSize = unit.Sp(11)
+	lbl.TextSize = unit.Sp(12)
 	lbl.MaxLines = 1
 	lbl.Color = th.Pal.TextMuted
-	return lbl.Layout(gtx)
+	return components.CenteredLabel(gtx, h, layout.W, lbl)
 }
 
 func (m *MaterialsLibrarySection) layoutDetailAndImporter(
