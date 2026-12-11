@@ -1,0 +1,131 @@
+{
+  "fleet": "aperture_always_on_copilot_v1",
+  "num_models": 5,
+  "total_samples": 600000,
+  "mean_val_r2": 0.9973073130350754,
+  "total_size_bytes": 1029385,
+  "total_size_mib": 0.982,
+  "total_elapsed_sec": 1071.1,
+  "models": [
+    {
+      "task_id": "airframe_bug_doctor_v1",
+      "model_name": "AirframeBugDoctor-v1",
+      "filename": "airframe_bug_doctor_v1.json.gz",
+      "input_dim": 12,
+      "output_dim": 8,
+      "num_samples": 120000,
+      "ensemble_size": 5,
+      "hidden_dim": 48,
+      "num_blocks": 2,
+      "val_r2": 0.9962264198879873,
+      "val_r2_per_output": {
+        "design_risk_score": 0.9995093331259912,
+        "prob_static_margin_instability": 0.9999455793905255,
+        "prob_wing_intake_interference": 0.9999710757592442,
+        "prob_cg_trim_out_of_envelope": 0.9999183764528734,
+        "prob_spar_overstress": 0.9999907733325212,
+        "prob_rcs_hotspot": 0.9999832097727643,
+        "prob_thermal_bay_overheat": 0.9999612891759393,
+        "fix_priority_score": 0.9705317220940398
+      },
+      "val_mae": 0.09070324182585492,
+      "coverage_95": 0.99578125,
+      "size_bytes": 213307,
+      "elapsed_sec": 220.96,
+      "trained_on_gpu": "NVIDIA L4"
+    },
+    {
+      "task_id": "stability_trim_advisor_v1",
+      "model_name": "StabilityTrimAdvisor-v1",
+      "filename": "stability_trim_advisor_v1.json.gz",
+      "input_dim": 10,
+      "output_dim": 5,
+      "num_samples": 120000,
+      "ensemble_size": 5,
+      "hidden_dim": 48,
+      "num_blocks": 2,
+      "val_r2": 0.9966855094332431,
+      "val_r2_per_output": {
+        "static_margin_pct": 0.9999066293145842,
+        "trim_aoa_deg": 0.9939935183293902,
+        "longitudinal_damping_ratio": 0.9991424223794606,
+        "rec_cg_shift_m": 0.9933618148088427,
+        "rec_tail_volume_delta": 0.997023162333937
+      },
+      "val_mae": 0.05225453873937339,
+      "coverage_95": 0.9898055555555556,
+      "size_bytes": 205441,
+      "elapsed_sec": 212.99,
+      "trained_on_gpu": "NVIDIA L4"
+    },
+    {
+      "task_id": "stealth_rcs_advisor_v1",
+      "model_name": "StealthRCSAdvisor-v1",
+      "filename": "stealth_rcs_advisor_v1.json.gz",
+      "input_dim": 10,
+      "output_dim": 5,
+      "num_samples": 120000,
+      "ensemble_size": 5,
+      "hidden_dim": 48,
+      "num_blocks": 2,
+      "val_r2": 0.9990882317753185,
+      "val_r2_per_output": {
+        "frontal_xband_rcs_dbsm": 0.9996411642849904,
+        "broadside_xband_rcs_dbsm": 0.9987520420020907,
+        "dorsal_xband_rcs_dbsm": 0.9989125660481093,
+        "opt_edge_sweep_delta_deg": 0.9981582216102011,
+        "opt_chine_angle_delta_deg": 0.9999771649312009
+      },
+      "val_mae": 0.12898070688996777,
+      "coverage_95": 0.9930694444444444,
+      "size_bytes": 205668,
+      "elapsed_sec": 212.89,
+      "trained_on_gpu": "NVIDIA L4"
+    },
+    {
+      "task_id": "structural_flutter_oracle_v1",
+      "model_name": "StructuralFlutterOracle-v1",
+      "filename": "structural_flutter_oracle_v1.json.gz",
+      "input_dim": 10,
+      "output_dim": 3,
+      "num_samples": 120000,
+      "ensemble_size": 5,
+      "hidden_dim": 48,
+      "num_blocks": 2,
+      "val_r2": 0.9978116421860563,
+      "val_r2_per_output": {
+        "flutter_speed_margin": 0.9993919006238936,
+        "wing_root_von_mises_factor": 0.9986353643874775,
+        "opt_spar_cap_delta_mm": 0.995407661546798
+      },
+      "val_mae": 0.11852445369565145,
+      "coverage_95": 0.992662037037037,
+      "size_bytes": 201083,
+      "elapsed_sec": 212.44,
+      "trained_on_gpu": "NVIDIA L4"
+    },
+    {
+      "task_id": "bay_packaging_critic_v1",
+      "model_name": "BayPackagingCritic-v1",
+      "filename": "bay_packaging_critic_v1.json.gz",
+      "input_dim": 10,
+      "output_dim": 4,
+      "num_samples": 120000,
+      "ensemble_size": 5,
+      "hidden_dim": 48,
+      "num_blocks": 2,
+      "val_r2": 0.9967247618927716,
+      "val_r2_per_output": {
+        "packing_efficiency_score": 0.999295348930789,
+        "thermal_cg_balance_score": 0.9881578182032935,
+        "opt_bay_nudge_x_m": 0.9995066242121505,
+        "opt_bay_nudge_z_m": 0.9999392562248531
+      },
+      "val_mae": 0.468250637708268,
+      "coverage_95": 0.9864930555555556,
+      "size_bytes": 203886,
+      "elapsed_sec": 211.82,
+      "trained_on_gpu": "NVIDIA L4"
+    }
+  ]
+}
