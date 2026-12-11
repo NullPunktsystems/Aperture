@@ -91,10 +91,11 @@ func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 }
 
 type viewportCacheKey struct {
-	sceneVersion   uint64
-	camera         camera.State
-	shading        swrast.ShadingMode
-	colormap       string
+	sceneVersion    uint64
+	camera          camera.State
+	shading         swrast.ShadingMode
+	viewportShading gpuvk.ViewportShadingMode
+	colormap        string
 	showMachCone   bool
 	showRCSOverlay bool
 	sliceActive    bool
@@ -173,6 +174,8 @@ type ViewportPanel struct {
 	hudRedo        widget.Clickable
 	hudMirror      widget.Clickable
 	hudSnap        widget.Clickable
+	hudShaded      widget.Clickable
+	hudEdges       widget.Clickable
 	hudWire        widget.Clickable
 	hudXRay        widget.Clickable
 	hudFit         widget.Clickable
@@ -742,10 +745,11 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		fDimQ = uint16(q)
 	}
 	key := viewportCacheKey{
-		sceneVersion:   p.ctrl.SceneVersion(),
-		camera:         renderCam,
-		shading:        effectiveShading,
-		colormap:       p.ctrl.Colormap,
+		sceneVersion:    p.ctrl.SceneVersion(),
+		camera:          renderCam,
+		shading:         effectiveShading,
+		viewportShading: p.ctrl.ViewportShading,
+		colormap:        p.ctrl.Colormap,
 		showMachCone:   p.ctrl.ShowMachCone,
 		showRCSOverlay: p.ctrl.ShowRCSOverlay,
 		sliceActive:    p.ctrl.SliceActive,
@@ -794,6 +798,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		}
 		var outImg *image.RGBA
 		if p.vk != nil {
+			p.vk.SetViewportShadingMode(p.ctrl.ViewportShading)
 			if img, err := p.vk.Render(p.vkImg, renderScene, opts, p.ctrl.SceneVersion()); err == nil {
 				p.vkImg = img
 				outImg = img
@@ -1017,7 +1022,9 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	rgtx := gtx
 	rgtx.Constraints.Min = image.Point{}
 	rgtx.Constraints.Max = image.Pt(max(120, physW-8), stripH)
-	isWire := c.Shading == swrast.ShadingWireframeHLR
+	isShaded := c.Shading == swrast.ShadingMatte && c.ViewportShading == gpuvk.ShadingPBR
+	isEdges := c.Shading == swrast.ShadingMatte && c.ViewportShading == gpuvk.ShadingPBRWithEdges
+	isWire := c.Shading == swrast.ShadingWireframeHLR || (c.Shading == swrast.ShadingMatte && c.ViewportShading == gpuvk.ShadingWireframe)
 	isXRay := c.Shading == swrast.ShadingXRay
 	isCp := c.Shading == swrast.ShadingColormap && !c.ShowRCSOverlay
 	isRCS := c.Shading == swrast.ShadingColormap && c.ShowRCSOverlay
@@ -1039,15 +1046,29 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			return dockedToolSep(gtx, th, stripH)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.hudWire, "Wire", isWire, stripH, func() {
-				c.ShowRCSOverlay = false
-				if isWire {
-					c.Shading = swrast.ShadingMatte
-				} else {
-					c.Shading = swrast.ShadingWireframeHLR
-				}
-				c.RebuildScene()
-			})
+			return dockedShadingSegmented(gtx, th, stripH,
+				[3]*widget.Clickable{&p.hudShaded, &p.hudEdges, &p.hudWire},
+				[3]string{"SHADED", "EDGES", "WIRE"},
+				[3]bool{isShaded, isEdges, isWire},
+				func(idx int) {
+					c.ShowRCSOverlay = false
+					switch idx {
+					case 0:
+						c.ViewportShading = gpuvk.ShadingPBR
+						c.Shading = swrast.ShadingMatte
+					case 1:
+						c.ViewportShading = gpuvk.ShadingPBRWithEdges
+						c.Shading = swrast.ShadingMatte
+					case 2:
+						c.ViewportShading = gpuvk.ShadingWireframe
+						c.Shading = swrast.ShadingWireframeHLR
+					}
+					c.RebuildScene()
+				},
+			)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolSep(gtx, th, stripH)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return dockedToolButton(gtx, th, &p.hudXRay, "X-Ray", isXRay, stripH, func() {
@@ -1237,6 +1258,105 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	if p.hwMenuOpen {
 		p.layoutHardwarePickerPopover(gtx, th, physW, physH, centerX, centerY)
 	}
+}
+
+// dockedShadingSegmented renders a flush 0dp-radius industrial CAD 3-way segmented
+// toggle (SHADED | EDGES | WIRE) with 1px internal hairlines and flat steel-blue active state.
+func dockedShadingSegmented(
+	gtx layout.Context,
+	th *theme.Theme,
+	stripH int,
+	clicks [3]*widget.Clickable,
+	labels [3]string,
+	active [3]bool,
+	onSelect func(idx int),
+) layout.Dimensions {
+	segH := max(18, stripH-gtx.Dp(unit.Dp(6)))
+	yPad := max(0, (stripH-segH)/2)
+
+	activeFill := color.NRGBA{R: 0x24, G: 0x3B, B: 0x5C, A: 0xFF}
+	activeAccent := color.NRGBA{R: 0x2F, G: 0x74, B: 0xD0, A: 0xFF}
+	activeText := color.NRGBA{R: 0xF1, G: 0xF5, B: 0xF9, A: 0xFF}
+	if !th.Dark {
+		activeFill = activeAccent
+		activeText = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
+	}
+
+	macro := op.Record(gtx.Ops)
+	rowDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutSegCell(gtx, th, clicks[0], labels[0], active[0], segH, activeFill, activeAccent, activeText, func() { onSelect(0) })
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, segH)}.Op())
+			return layout.Dimensions{Size: image.Pt(1, segH)}
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutSegCell(gtx, th, clicks[1], labels[1], active[1], segH, activeFill, activeAccent, activeText, func() { onSelect(1) })
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, segH)}.Op())
+			return layout.Dimensions{Size: image.Pt(1, segH)}
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutSegCell(gtx, th, clicks[2], labels[2], active[2], segH, activeFill, activeAccent, activeText, func() { onSelect(2) })
+		}),
+	)
+	rowCall := macro.Stop()
+
+	w := rowDims.Size.X
+	off := op.Offset(image.Pt(0, yPad)).Push(gtx.Ops)
+	rowCall.Add(gtx.Ops)
+	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{
+		Path:  clip.UniformRRect(image.Rect(0, 0, w, segH), 0).Path(gtx.Ops),
+		Width: 1,
+	}.Op())
+	off.Pop()
+	return layout.Dimensions{Size: image.Pt(w, stripH)}
+}
+
+func layoutSegCell(
+	gtx layout.Context,
+	th *theme.Theme,
+	clk *widget.Clickable,
+	label string,
+	isActive bool,
+	segH int,
+	activeFill, activeAccent, activeText color.NRGBA,
+	onClick func(),
+) layout.Dimensions {
+	if clk.Clicked(gtx) && onClick != nil {
+		onClick()
+	}
+	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		macro := op.Record(gtx.Ops)
+		lbl := material.Body2(th.Mat, label)
+		lbl.TextSize = unit.Sp(12)
+		lbl.MaxLines = 1
+		if isActive {
+			lbl.Color = activeText
+			lbl.Font.Weight = font.SemiBold
+		} else {
+			lbl.Color = th.Pal.TextSecondary
+			lbl.Font.Weight = font.Medium
+		}
+		textDims := layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7)}.Layout(gtx, lbl.Layout)
+		textCall := macro.Stop()
+
+		w := textDims.Size.X
+		rect := image.Rect(0, 0, w, segH)
+		if isActive {
+			paint.FillShape(gtx.Ops, activeFill, clip.Rect(rect).Op())
+			paint.FillShape(gtx.Ops, activeAccent, clip.Rect{Min: image.Pt(0, segH-2), Max: image.Pt(w, segH)}.Op())
+		} else if clk.Hovered() {
+			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
+		}
+		yOff := max(0, (segH-textDims.Size.Y)/2)
+		off := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
+		textCall.Add(gtx.Ops)
+		off.Pop()
+		return layout.Dimensions{Size: image.Pt(w, segH)}
+	})
 }
 
 // dockedToolButton renders a flat 0dp-radius machined industrial CAD toolbar button

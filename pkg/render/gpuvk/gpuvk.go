@@ -64,16 +64,17 @@ type gpuDecalUBO struct {
 }
 
 type meshCacheKey struct {
-	sceneVersion   uint64
-	shading        swrast.ShadingMode
-	selectedComp   uint32
-	focusCompID    uint32
-	focusSymCompID uint32
-	focusDimQuant  uint16
-	darkTheme      bool
-	hasLivery      bool
-	hasAero        bool
-	colormapName   string
+	sceneVersion    uint64
+	shading         swrast.ShadingMode
+	viewportShading ViewportShadingMode
+	selectedComp    uint32
+	focusCompID     uint32
+	focusSymCompID  uint32
+	focusDimQuant   uint16
+	darkTheme       bool
+	hasLivery       bool
+	hasAero         bool
+	colormapName    string
 }
 
 func isFocusActive(s *scene.Scene) bool {
@@ -139,13 +140,34 @@ func defaultEmptyGridBBox() math3d.BBox3 {
 	}
 }
 
+func effectiveViewportShadingMode(shading swrast.ShadingMode, mode ViewportShadingMode) ViewportShadingMode {
+	if shading == swrast.ShadingWireframeHLR {
+		return ShadingWireframe
+	}
+	if shading != swrast.ShadingMatte {
+		return ShadingPBR
+	}
+	return mode
+}
+
 func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry {
+	return buildSceneGeometryWithMode(s, opts, ShadingPBR)
+}
+
+func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode ViewportShadingMode) builtSceneGeometry {
 	var out builtSceneGeometry
 	if s == nil {
 		return out
 	}
 
-	if opts.DarkTheme {
+	effMode := effectiveViewportShadingMode(opts.Shading, viewMode)
+	if effMode == ShadingWireframe {
+		if opts.DarkTheme {
+			out.wireColor = [4]float32{30.0 / 255.0, 35.0 / 255.0, 43.0 / 255.0, 1.0}
+		} else {
+			out.wireColor = [4]float32{232.0 / 255.0, 237.0 / 255.0, 243.0 / 255.0, 1.0}
+		}
+	} else if opts.DarkTheme {
 		out.wireColor = [4]float32{165.0 / 255.0, 185.0 / 255.0, 210.0 / 255.0, 0.85}
 	} else {
 		out.wireColor = [4]float32{35.0 / 255.0, 44.0 / 255.0, 56.0 / 255.0, 0.85}
@@ -273,6 +295,31 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 	if s.Streamlines != nil && len(s.Streamlines.Offsets) >= 2 {
 		lut := colormap.Lookup(opts.ColormapName)
 		out.overlayLines = appendStreamlineLines(out.overlayLines, s.Streamlines, lut)
+	}
+
+	if effMode == ShadingPBRWithEdges || effMode == ShadingWireframe {
+		edgeCol := cadHardEdgeColor(effMode, opts.DarkTheme)
+		emptyPrimary := s.Primary == nil || s.Primary.TriangleCount() == 0
+		if !emptyPrimary {
+			out.overlayLines = appendCADHardEdgeLines(out.overlayLines, s.Primary, DefaultCADCreaseAngleDeg, edgeCol, cadEdgeOffsetM)
+		}
+		for _, hp := range s.HardwareParts {
+			if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {
+				continue
+			}
+			hwComp := meshFirstCompID(hp.Mesh)
+			isFocusedHW := focusOn && isFocusedComp(s, hwComp)
+			if !emptyPrimary && !isFocusedHW && !hp.External && !isAlwaysVisibleHardwareRole(hp.Role) {
+				continue
+			}
+			out.overlayLines = appendCADHardEdgeLines(out.overlayLines, hp.Mesh, DefaultCADCreaseAngleDeg, edgeCol, cadEdgeOffsetM)
+		}
+		for _, mp := range s.MovingParts {
+			if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
+				continue
+			}
+			out.overlayLines = appendCADHardEdgeLines(out.overlayLines, mp.Mesh, DefaultCADCreaseAngleDeg, edgeCol, cadEdgeOffsetM)
+		}
 	}
 
 	if s.SelectedComp != 0 {
