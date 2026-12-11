@@ -2552,6 +2552,26 @@ func appendWing(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32
 }
 
 func appendWingWithControls(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32, defl ControlDeflections) {
+	appendWingWithControlsCore(mb, w, compID, panelID, defl, nil)
+}
+
+type controlSurfaceEmitFn func(
+	w model.WingSpec,
+	anchors []wingSectionAnchor,
+	cs resolvedControlSurface,
+	sign float64,
+	compID uint32,
+	panelID *uint32,
+)
+
+func appendWingWithControlsCore(
+	mb *MeshBuffer,
+	w model.WingSpec,
+	compID uint32,
+	panelID *uint32,
+	defl ControlDeflections,
+	emitSurface controlSurfaceEmitFn,
+) {
 	if len(w.Sections) < 2 {
 		return
 	}
@@ -2735,7 +2755,11 @@ func appendWingWithControls(mb *MeshBuffer, w model.WingSpec, compID uint32, pan
 				appendAirfoilCap(mb, uE[idx:], lE[idx:], false, sign, compID, panelID, PanelFlagHingeGroove)
 			}
 
-			appendControlSurfaceBody(mb, anchors, cs, sign, compID, panelID)
+			if emitSurface != nil {
+				emitSurface(w, anchors, cs, sign, compID, panelID)
+			} else {
+				appendControlSurfaceBody(mb, anchors, cs, sign, compID, panelID)
+			}
 
 			for _, ff := range cs.hingeFracs {
 				if ff > cs.sMoveStart && ff < cs.sMoveEnd {

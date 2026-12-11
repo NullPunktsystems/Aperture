@@ -48,11 +48,11 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 	}
 	listMap := listResp.Result.(map[string]any)
 	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
-	if len(descriptors) != 92 {
-		t.Fatalf("expected 92 registered MCP tools, got %d", len(descriptors))
+	if len(descriptors) != 93 {
+		t.Fatalf("expected 93 registered MCP tools, got %d", len(descriptors))
 	}
 
-	called := make(map[string]bool, 92)
+	called := make(map[string]bool, 93)
 	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
 		t.Helper()
 		ctr := callMCPTool(t, srv, name, args)
@@ -941,8 +941,24 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 
+	// 360° Articulated Studio Video Renderer (fast bundle dry-run in CI)
+	called["render_showcase_video"] = true
+	_, videoOut := call("render_showcase_video", map[string]any{
+		"backend":      "bundle",
+		"choreography": "showcase_360",
+		"preset":       "studio_dark",
+		"width":        640,
+		"height":       360,
+		"fps":          12,
+		"duration_sec": 2.0,
+		"output_path":  filepath.Join(tmp, "video_bundle_all_tools"),
+	})
+	if bundleDir, _ := videoOut["bundle_dir"].(string); bundleDir == "" {
+		t.Fatalf("render_showcase_video missing bundle_dir: %+v", videoOut)
+	}
+
 	// =========================================================================
-	// Final Completeness Gate: Assert ALL 92 registered tools were exercised!
+	// Final Completeness Gate: Assert ALL 93 registered tools were exercised!
 	// =========================================================================
 	var missing []string
 	for _, td := range descriptors {
@@ -951,10 +967,10 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("coverage gap: %d/92 registered tools were NOT tested: %v", len(missing), missing)
+		t.Fatalf("coverage gap: %d/93 registered tools were NOT tested: %v", len(missing), missing)
 	}
-	if len(called) != 92 {
-		t.Fatalf("expected exactly 92 unique tools called, got %d", len(called))
+	if len(called) != 93 {
+		t.Fatalf("expected exactly 93 unique tools called, got %d", len(called))
 	}
 }
 

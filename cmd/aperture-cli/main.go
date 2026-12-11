@@ -13,9 +13,14 @@ import (
 	"os"
 	"runtime"
 
+	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/Ingeniumware/aperture/pkg/livery"
 	"github.com/Ingeniumware/aperture/pkg/mcp"
 	"github.com/Ingeniumware/aperture/pkg/mcp/livebackend"
 	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/render/cycles"
+	"github.com/Ingeniumware/aperture/pkg/storage"
+	"github.com/Ingeniumware/gongjang-core/pkg/colab"
 )
 
 const cliVersion = "1.0.0-wave2"
@@ -113,6 +118,52 @@ func main() {
 			}
 		}
 		fatalf("render_viewport returned no image block")
+
+	case "video":
+		fs := flag.NewFlagSet("video", flag.ExitOnError)
+		proj := fs.String("project", "", "Path to .aperture project file or workspace directory")
+		ref := fs.String("ref", "5thgen_stealth", "Reference aircraft if --project omitted")
+		out := fs.String("out", "showcase_360.mp4", "Output .mp4 file path (or bundle directory when --backend=bundle)")
+		backend := fs.String("backend", "colab", "Video render backend (colab|cycles|bundle)")
+		gpu := fs.String("gpu", "L4", "Google Colab GPU accelerator (T4|L4|G4|A100|H100)")
+		preset := fs.String("preset", "studio_dark", "Cycles studio preset (studio_dark|hangar_daylight|tarmac_sunset|xray_cutaway)")
+		choreo := fs.String("choreography", "showcase_360", "Animation choreography (showcase_360|control_sweep|turntable_360)")
+		w := fs.Int("width", 1920, "Output video width px")
+		h := fs.Int("height", 1080, "Output video height px")
+		fps := fs.Int("fps", 30, "Frames per second (12..60)")
+		dur := fs.Float64("duration", 8.0, "Duration in seconds (2..30)")
+		spp := fs.Int("samples", 48, "Cycles path-tracing samples per frame (16..512)")
+		gear := fs.Bool("gear", false, "Include landing gear hardware during orbit")
+		_ = fs.Parse(args)
+
+		ac, hw, liv := loadVideoTarget(ctx, *proj, *ref)
+		opts := cycles.DefaultVideoOptions()
+		opts.Width = *w
+		opts.Height = *h
+		opts.FPS = *fps
+		opts.DurationSec = *dur
+		opts.Samples = *spp
+		opts.Preset = cycles.Preset(*preset)
+		opts.Backend = cycles.VideoBackend(*backend)
+		opts.ColabGPU = colab.GPU(*gpu)
+		opts.Choreography = cycles.Choreography(*choreo)
+		opts.OutPath = *out
+		opts.IncludeGear = *gear
+		opts.OnProgress = func(frame, total int, stage string) {
+			if frame > 0 {
+				fmt.Printf("[video] %s frame %d/%d\n", stage, frame, total)
+			} else {
+				fmt.Printf("[video] stage=%s (%d frames)\n", stage, total)
+			}
+		}
+
+		res, err := cycles.RenderVideo(ctx, ac, hw, liv, opts)
+		if err != nil {
+			fatalf("video render failed: %v", err)
+		}
+		raw, _ := json.MarshalIndent(res, "", "  ")
+		fmt.Println(string(raw))
+		return
 
 	case "blueprint":
 		runToolCLI(ctx, args, "blueprint_validate_dfm", map[string]any{"strict_release_gate": true})
@@ -223,6 +274,37 @@ func main() {
 	}
 }
 
+func loadVideoTarget(ctx context.Context, proj, ref string) (*model.AircraftModel, *hardware.HardwareLayout, *livery.LiverySpec) {
+	if proj != "" {
+		if info, err := os.Stat(proj); err == nil && !info.IsDir() {
+			bundle, err := storage.LoadProjectBundleFile(proj)
+			if err != nil {
+				fatalf("open project bundle %s: %v", proj, err)
+			}
+			hw := bundle.Hardware
+			if hw == nil {
+				hw = hardware.DefaultLayoutForModel(bundle.Aircraft)
+			}
+			return bundle.Aircraft, hw, bundle.Livery
+		}
+	}
+	lb := livebackend.New()
+	if proj != "" {
+		if _, err := lb.OpenProject(ctx, proj); err != nil {
+			fatalf("open project %s: %v", proj, err)
+		}
+	} else {
+		if _, err := lb.CreateProject(ctx, "", "Ref-"+ref, ref, "", ""); err != nil {
+			fatalf("load ref %s: %v", ref, err)
+		}
+	}
+	ac, _, err := lb.CurrentModel(ctx)
+	if err != nil {
+		fatalf("current model: %v", err)
+	}
+	return ac, hardware.DefaultLayoutForModel(ac), nil
+}
+
 func runToolCLI(ctx context.Context, args []string, tool string, params map[string]any) {
 	fs := flag.NewFlagSet(tool, flag.ExitOnError)
 	proj := fs.String("project", "", "Path to .aperture project directory")
@@ -295,6 +377,7 @@ Commands:
   trim       Solve nonlinear 6-DOF trim (--alt, --eas)
   mission    Analyze multi-segment mission fuel and range
   render     Render deterministic 3D CAD viewport PNG (--view, --out)
+  video      Render 360° articulated showcase MP4 via Google Colab GPU or local Cycles (--backend, --gpu, --choreography, --out)
   blueprint  Run 24-rule DFM manufacturing release gate
   tdp        Export signed MIL-DTL-31000B Technical Data Package .zip (--out)
   optimize   Run pure-Go MDAO optimization (--alg, --evals, --seed)

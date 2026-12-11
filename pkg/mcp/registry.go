@@ -1260,7 +1260,7 @@ func ToolSchemaRegistry() []ToolDescriptor {
 			}),
 		},
 
-		// --- 22. Blender 5.1+ Cycles Studio PBR Renderer (1) ---
+		// --- 22. Blender 5.1+ Cycles Studio PBR & 360° Articulated Video Renderer (2) ---
 		{
 			Name: "render_cycles_studio", Category: "render", Risk: RiskCompute,
 			Description: "Render the active live aircraft (including airframe, hardware, air tunnels, fuel pipes, and 4,332-tri industrial CAD engines) with headless Blender 5.1+ Cycles Studio PBR (AgX, OIDN, 13 aerospace materials, 4 lighting presets).",
@@ -1273,6 +1273,23 @@ func ToolSchemaRegistry() []ToolDescriptor {
 				"yaw_deg":              numProp("deg", "Optional camera azimuth yaw angle in degrees"),
 				"pitch_deg":            numProp("deg", "Optional camera elevation pitch angle in degrees"),
 				"return_inline_base64": boolProp("Attach rendered PNG as an inline MCP image content block (default false)"),
+			}),
+		},
+		{
+			Name: "render_showcase_video", Category: "render", Risk: RiskCompute,
+			Description: "Render a 360-degree orbital studio video of the active aircraft with full multi-axis aerodynamic control-surface articulation (flaps, slats, differential ailerons, elevators, twin V-tail ruddervators) using local Blender Cycles, Google Colab NVIDIA GPU (T4/L4/A100/H100), or self-contained bundle export.",
+			InputSchema: objSchema(nil, map[string]any{
+				"backend":      enumProp([]string{"colab", "cycles", "bundle"}, "Video render backend (default colab; use bundle for instant dry-run export)"),
+				"colab_gpu":    enumProp([]string{"T4", "L4", "G4", "A100", "H100"}, "Google Colab GPU accelerator when backend=colab (default L4)"),
+				"choreography": enumProp([]string{"showcase_360", "control_sweep", "turntable_360"}, "Camera orbit and control-surface animation sequence (default showcase_360)"),
+				"preset":       enumProp([]string{"studio_dark", "hangar_daylight", "tarmac_sunset", "xray_cutaway"}, "Cycles studio lighting preset (default studio_dark)"),
+				"width":        intProp("Output video width in pixels [320..3840] (default 1920)"),
+				"height":       intProp("Output video height in pixels [320..3840] (default 1080)"),
+				"fps":          intProp("Output video frames per second [12..60] (default 30)"),
+				"duration_sec": numProp("s", "Video duration in seconds [2..30] (default 8.0)"),
+				"samples":      intProp("Cycles path-tracing sample count per frame [16..512] (default 48)"),
+				"include_gear": boolProp("Include landing gear hardware during showcase orbit (default false)"),
+				"output_path":  strProp("Optional temp-contained destination .mp4 path (or bundle directory when backend=bundle) inside os.TempDir()"),
 			}),
 		},
 	}

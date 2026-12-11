@@ -2,7 +2,7 @@
 // pkg/atmo, pkg/aero, pkg/prop, pkg/mass, pkg/structures, pkg/flight, pkg/fcs,
 // pkg/mission, pkg/render, pkg/plot, pkg/blueprint, pkg/mdao, pkg/refdata,
 // pkg/storage, pkg/kinematics, pkg/allowables, pkg/plm) into mcp.EngineBackend
-// so all 92 MCP tools and aperture-cli execute real aerospace engineering physics
+// so all 93 MCP tools and aperture-cli execute real aerospace engineering physics
 // and production TDP exports.
 package livebackend
 
@@ -333,9 +333,11 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 	case "aircraft_certify_build":
 		return lb.handleAircraftCertifyBuild(ctx, m, args)
 
-	// Blender 5.1+ Cycles Studio PBR Renderer
+	// Blender 5.1+ Cycles Studio PBR & 360° Articulated Video Renderer
 	case "render_cycles_studio":
 		return lb.handleRenderCyclesStudio(ctx, m, args)
+	case "render_showcase_video":
+		return lb.handleRenderShowcaseVideo(ctx, m, args)
 	}
 	return nil, nil
 }

@@ -11,7 +11,7 @@ Read the matching skill under `skills/` before changing code:
 | [skills/aperture-overview/SKILL.md](skills/aperture-overview/SKILL.md) | Repo layout, `internal/archcheck` DAG rules, Nix builds/tests, security hardening boundaries, deferred roadmap |
 | [skills/aperture-cad-physics/SKILL.md](skills/aperture-cad-physics/SKILL.md) | `pkg/` CAD geometry, aerodynamics (`l0`..`l3`), propulsion, structures, 6-DOF flight, stealth radar, 98-item OEM/ATA hardware packaging & plumbing |
 | [skills/aperture-vulkan-ui/SKILL.md](skills/aperture-vulkan-ui/SKILL.md) | Hardware Vulkan 4x MSAA viewport (`pkg/render/gpuvk`), Blender 5.1+ Cycles Studio PBR (`pkg/render/cycles`), GLSL shaders, Gio 4-zone IDE, JSON UI schemas, interactive charts |
-| [skills/aperture-mcp-qa/SKILL.md](skills/aperture-mcp-qa/SKILL.md) | 92-tool MCP server (`cmd/aperture-mcp`, `pkg/mcp`), live IDE Unix IPC, `--human-mode` usability audits, `pkg/vv` benchmarks |
+| [skills/aperture-mcp-qa/SKILL.md](skills/aperture-mcp-qa/SKILL.md) | 93-tool MCP server (`cmd/aperture-mcp`, `pkg/mcp`), live IDE Unix IPC, `--human-mode` usability audits, `pkg/vv` benchmarks |
 | [skills/aperture-blueprints-evo-server/SKILL.md](skills/aperture-blueprints-evo-server/SKILL.md) | MIL-DTL-31000B blueprints, per-part mm plans, STEP/IGES/TDP, GPU/Colab wing evolution & surrogates, `aperture-server`, encrypted `.aperture` vaults, Git-style VCS |
 
 ## Golden Nix Build and Test Commands

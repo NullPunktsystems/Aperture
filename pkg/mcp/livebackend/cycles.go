@@ -15,9 +15,10 @@ import (
 	"github.com/Ingeniumware/aperture/pkg/hardware"
 	"github.com/Ingeniumware/aperture/pkg/mcp"
 	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
 	"github.com/Ingeniumware/aperture/pkg/render/cycles"
 	"github.com/Ingeniumware/aperture/pkg/render/scene"
+	"github.com/Ingeniumware/gongjang-core/pkg/colab"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
 )
 
 const (
@@ -241,6 +242,102 @@ func resolveCyclesOutputPath(raw string) (string, error) {
 		if fi.IsDir() {
 			return "", fmt.Errorf("output_path %q is a directory", safePath)
 		}
+	}
+	return safePath, nil
+}
+
+func (lb *LiveBackend) handleRenderShowcaseVideo(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	opts := cycles.DefaultVideoOptions()
+	opts.Backend = cycles.VideoBackend(strings.TrimSpace(strArg(args, "backend", string(cycles.VideoBackendColab))))
+	opts.ColabGPU = colab.GPU(strings.TrimSpace(strArg(args, "colab_gpu", string(colab.GPUL4))))
+	opts.Choreography = cycles.Choreography(strings.TrimSpace(strArg(args, "choreography", string(cycles.ChoreographyShowcase360))))
+	opts.Preset = cycles.Preset(strings.TrimSpace(strArg(args, "preset", string(cycles.PresetStudioDark))))
+	opts.Width = intArg(args, "width", opts.Width)
+	opts.Height = intArg(args, "height", opts.Height)
+	opts.FPS = intArg(args, "fps", opts.FPS)
+	opts.DurationSec = floatArg(args, "duration_sec", opts.DurationSec)
+	opts.Samples = intArg(args, "samples", opts.Samples)
+	opts.IncludeGear = boolArg(args, "include_gear", false)
+
+	if rawOut, ok := args["output_path"].(string); ok && strings.TrimSpace(rawOut) != "" {
+		safeOut, err := resolveVideoOutputPath(rawOut, opts.Backend == cycles.VideoBackendBundle)
+		if err != nil {
+			return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: err.Error()}
+		}
+		opts.OutPath = safeOut
+	} else if opts.Backend != cycles.VideoBackendBundle {
+		opts.OutPath = filepath.Join(os.TempDir(), "aperture-video", fmt.Sprintf("showcase_%d.mp4", os.Getpid()))
+	}
+
+	lb.mu.RLock()
+	var hw *hardware.HardwareLayout
+	if lb.activeHardware != nil {
+		hw = lb.activeHardware.Clone()
+	}
+	lb.mu.RUnlock()
+	if hw == nil {
+		hw = hardware.DefaultLayoutForModel(m)
+	}
+	liv := lb.getOrInitLivery(m)
+
+	res, err := cycles.RenderVideo(ctx, m, hw, liv, opts)
+	if err != nil {
+		if errors.Is(err, cycles.ErrBlenderNotFound) {
+			return nil, &mcp.DomainError{
+				Code:        mcp.ErrBackendUnavailable,
+				Message:     err.Error(),
+				Remediation: "Install Blender 4.2+/5.1+ in PATH or set backend='colab' to render on Google Colab GPU.",
+			}
+		}
+		if errors.Is(err, cycles.ErrInvalidOptions) || errors.Is(err, cycles.ErrEmptyScene) {
+			return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: err.Error()}
+		}
+		return nil, fmt.Errorf("render_showcase_video: %w", err)
+	}
+
+	return map[string]any{
+		"revision_id":    m.Revision,
+		"backend":        string(res.Backend),
+		"choreography":   string(opts.Choreography),
+		"preset":         string(opts.Preset),
+		"width":          opts.Width,
+		"height":         opts.Height,
+		"fps":            opts.FPS,
+		"frame_count":    res.FrameCount,
+		"surface_count":  res.SurfaceCount,
+		"triangle_count": res.TriangleCount,
+		"device_used":    res.DeviceUsed,
+		"mp4_path":       res.MP4Path,
+		"bundle_dir":     res.BundleDir,
+		"duration_ms":    res.Duration.Milliseconds(),
+	}, nil
+}
+
+func resolveVideoOutputPath(raw string, allowDir bool) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(trimmed, "\x00\r\n") || certifyHasPathTraversal(trimmed) {
+		return "", fmt.Errorf("unsafe output_path %q: path traversal or control character rejected", raw)
+	}
+	clean := filepath.Clean(trimmed)
+	if !filepath.IsAbs(clean) {
+		clean = filepath.Join(os.TempDir(), "aperture-video", clean)
+	}
+	if !allowDir && strings.ToLower(filepath.Ext(clean)) != ".mp4" {
+		return "", fmt.Errorf("unsafe output_path %q: must end in .mp4", raw)
+	}
+	safePath, err := verifyCertifyTempContainedPath(clean)
+	if err != nil {
+		return "", fmt.Errorf("unsafe output_path %q: %w", raw, err)
+	}
+	if fi, err := os.Lstat(safePath); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("refusing to overwrite symlink %q", safePath)
 	}
 	return safePath, nil
 }

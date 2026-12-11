@@ -1,13 +1,13 @@
 ---
 name: aperture-mcp-qa
-description: Use when working on Aperture's 92-tool MCP server, live IDE Unix socket IPC, --human-mode usability testing, or the pkg/vv aerospace verification suite.
+description: Use when working on Aperture's 93-tool MCP server, live IDE Unix socket IPC, --human-mode usability testing, or the pkg/vv aerospace verification suite.
 ---
 
 # Aperture MCP Server, Human-Mode QA, and V&V
 
-## 92-Tool MCP Server (`cmd/aperture-mcp`, `pkg/mcp`)
+## 93-Tool MCP Server (`cmd/aperture-mcp`, `pkg/mcp`)
 
-Aperture ships a pure-Go Model Context Protocol (`2025-03-26`) server with **92 registered tools** in `pkg/mcp/registry.go` across 21 categories (`geometry` 8, `flight` 8, `blueprint` 8, `aero` 8, `debug` 7, `workspace` 6, `radar` 6, `aerocomp` 5, `structures` 4, `mdao` 4, `livery` 4, `kinematics` 4, `hardware` 4, `evo` 4, `visual` 2, `propulsion` 2, `plm` 2, `jobs` 2, `modeling` 2, `allowables` 1, `render` 1). The `modeling` category includes `aircraft_new_blank` and `aircraft_certify_build` (`pkg/mcp/livebackend/certify.go`), and the `render` category provides `render_cycles_studio` (`pkg/mcp/livebackend/cycles.go`).
+Aperture ships a pure-Go Model Context Protocol (`2025-03-26`) server with **93 registered tools** in `pkg/mcp/registry.go` across 21 categories (`geometry` 8, `flight` 8, `blueprint` 8, `aero` 8, `debug` 7, `workspace` 6, `radar` 6, `aerocomp` 5, `structures` 4, `mdao` 4, `livery` 4, `kinematics` 4, `hardware` 4, `evo` 4, `visual` 2, `propulsion` 2, `plm` 2, `jobs` 2, `modeling` 2, `render` 2, `allowables` 1). The `modeling` category includes `aircraft_new_blank` and `aircraft_certify_build` (`pkg/mcp/livebackend/certify.go`), and the `render` category provides `render_cycles_studio` and `render_showcase_video` (`pkg/mcp/livebackend/cycles.go`).
 
 | Mode / Transport | Command / Flag | Notes |
 | :--- | :--- | :--- |
@@ -60,6 +60,7 @@ Follow this loop whenever building or modifying an aircraft over MCP:
 - `hardware_place_or_move` supports `action="clear_all"` alongside `add`, `move`, `remove`, `set_fuel`, and `set_symmetric`, and returns a coupled engine cycle summary when placing or editing an OEM engine.
 - `engine_configure_cycle` accepts an optional OEM `catalog_id` (for example `f135_pw_100`) to seed thermodynamic cycle parameters, manufacturer metadata, and `nozzle_style` defaults via `hardware.EstimateCycleFromTurbineParams`.
 - `render_cycles_studio` (`Category: "render"`, `Risk: RiskCompute`) renders the active live aircraft, hardware, air tunnels, fuel pipes, and 4,332-tri industrial CAD engines via headless Blender 5.1+ Cycles (`preset`: `studio_dark|hangar_daylight|tarmac_sunset|xray_cutaway`, `width`, `height`, `samples`, temp-contained `output_path`, `yaw_deg`, `pitch_deg`, `return_inline_base64`) and returns `png_path`, `device_used`, `blender_version`, `duration_ms`, and `triangle_count`.
+- `render_showcase_video` (`Category: "render"`, `Risk: RiskCompute`) exports or renders a 360° orbital articulated studio MP4 video (`backend`: `colab|cycles|bundle`, `colab_gpu`: `T4|L4|G4|A100|H100`, `choreography`: `showcase_360|control_sweep|turntable_360`, `preset`, `width`, `height`, `fps`, `duration_sec`, `samples`, `include_gear`, temp-contained `output_path`) articulating all physically separated flaps, slats, differential ailerons, elevators, and twin V-tail ruddervators about their exact swept 3D hinge axes.
 - `aircraft_inspect` reports `hardware_count` alongside component and reference geometry summaries.
 - **Parameter & IPC Hardening:** `comp_isar_image` and `evo_*` enforce strict numeric/iteration bounds; `airfoil_id` inputs are validated against traversal/invalid characters; `ipc.Server.Close()` actively closes tracked client connections so shutdown never hangs.
 

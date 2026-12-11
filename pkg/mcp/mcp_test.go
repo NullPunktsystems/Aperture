@@ -15,10 +15,10 @@ import (
 	"time"
 )
 
-func TestToolSchemaRegistry92ToolsAndSIUnits(t *testing.T) {
+func TestToolSchemaRegistry93ToolsAndSIUnits(t *testing.T) {
 	reg := ToolSchemaRegistry()
-	if len(reg) != 92 {
-		t.Fatalf("expected exactly 92 registered MCP tools, got %d", len(reg))
+	if len(reg) != 93 {
+		t.Fatalf("expected exactly 93 registered MCP tools, got %d", len(reg))
 	}
 	seen := make(map[string]bool, len(reg))
 	for _, td := range reg {
@@ -97,8 +97,8 @@ func TestStdioTransportEndToEnd(t *testing.T) {
 	// 2. List tools
 	listResp := rpcCall(2, "tools/list", nil)
 	tools := listResp.Result.(map[string]any)["tools"].([]any)
-	if len(tools) != 92 {
-		t.Fatalf("expected 92 tools via tools/list, got %d", len(tools))
+	if len(tools) != 93 {
+		t.Fatalf("expected 93 tools via tools/list, got %d", len(tools))
 	}
 
 	// 3. Create project in temp dir + upsert wing + inspect
