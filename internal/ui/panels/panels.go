@@ -78,6 +78,7 @@ func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 		"struct_vn":          &StructVnPanel{ctrl: ctrl},
 		"flight_pfd":         &FlightPFDPanel{ctrl: ctrl},
 		"fcs_graph":          &FCSGraphPanel{ctrl: ctrl},
+		"ironbird_studio":    NewIronBirdBusPanel(ctrl),
 		"flight_telemetry":   &TelemetryStripPanel{ctrl: ctrl},
 		"flight_splane":      &SPlanePanel{ctrl: ctrl},
 		"blueprint_sheet":    &BlueprintSheetPanel{ctrl: ctrl, zoom: 1.0, showOML: true, showDims: true, showChrome: true, showStruct: true},

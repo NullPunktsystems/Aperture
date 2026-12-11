@@ -369,7 +369,18 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		"prop":              dock.DefaultLayout("prop"),
 		"struct_only":       dock.DefaultLayout("struct_only"),
 		"stealth_radar":     dock.DefaultLayout("stealth_radar"),
-		"flight_fbw":        dock.DefaultLayout("flight_fbw"),
+		"flight_fbw": {
+			Mode: "flight_fbw",
+			Root: &dock.Node{
+				ID: "root", IsSplit: true, Axis: dock.AxisVertical, Ratio: 0.58,
+				First: &dock.Node{
+					ID: "top", IsSplit: true, Axis: dock.AxisHorizontal, Ratio: 0.50,
+					First:  &dock.Node{ID: "pfd", Tabs: []dock.PanelID{"flight_pfd", "fcs_graph", "ironbird_studio"}},
+					Second: &dock.Node{ID: "vp", Tabs: []dock.PanelID{"viewport"}},
+				},
+				Second: &dock.Node{ID: "bottom", Tabs: []dock.PanelID{"flight_telemetry", "flight_splane"}},
+			},
+		},
 		"evo":               dock.DefaultLayout("evo"),
 		"blueprint":         dock.DefaultLayout("blueprint"),
 		"export_plm":        dock.DefaultLayout("export_plm"),
@@ -405,7 +416,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			Mode: "flight_narrow",
 			Root: &dock.Node{
 				ID: "root", IsSplit: true, Axis: dock.AxisVertical, Ratio: 0.56,
-				First:  &dock.Node{ID: "pfd", Tabs: []dock.PanelID{"flight_pfd", "fcs_graph"}},
+				First:  &dock.Node{ID: "pfd", Tabs: []dock.PanelID{"flight_pfd", "fcs_graph", "ironbird_studio"}},
 				Second: &dock.Node{ID: "bot", Tabs: []dock.PanelID{"flight_telemetry", "flight_splane"}},
 			},
 		},
