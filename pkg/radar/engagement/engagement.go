@@ -8,9 +8,9 @@ package engagement
 import (
 	"math"
 
-	"github.com/cinderflaer/aperture/pkg/radar/aesa"
-	"github.com/cinderflaer/aperture/pkg/radar/ir"
-	"github.com/cinderflaer/aperture/pkg/radar/rcs"
+	"github.com/Ingeniumware/aperture/pkg/radar/aesa"
+	"github.com/Ingeniumware/aperture/pkg/radar/ir"
+	"github.com/Ingeniumware/aperture/pkg/radar/rcs"
 )
 
 // ThreatSpec defines an adversary air or surface radar + RCS/IR threat profile.

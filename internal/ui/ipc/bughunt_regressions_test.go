@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cinderflaer/aperture/internal/ui/app"
+	"github.com/Ingeniumware/aperture/internal/ui/app"
 )
 
 func TestBugHunt_B5_CloseDoesNotDeadlockWithIdleClient(t *testing.T) {

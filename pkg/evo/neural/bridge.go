@@ -3,7 +3,7 @@
 package neural
 
 import (
-	gjneural "github.com/cinderflaer/gongjang-core/pkg/neural"
+	gjneural "github.com/Ingeniumware/gongjang-core/pkg/neural"
 )
 
 type (

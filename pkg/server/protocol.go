@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // ServerVersion identifies the wire protocol and server implementation version.

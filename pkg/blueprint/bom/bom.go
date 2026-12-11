@@ -11,8 +11,8 @@ import (
 	"math"
 	"strings"
 
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // BOMItem represents one line in an indented multi-level production Assembly BOM.

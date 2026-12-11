@@ -8,17 +8,17 @@ import (
 	"errors"
 	"math"
 
-	"github.com/cinderflaer/aperture/pkg/aero"
-	"github.com/cinderflaer/aperture/pkg/aero/db"
-	"github.com/cinderflaer/aperture/pkg/atmo"
-	"github.com/cinderflaer/aperture/pkg/fcs"
-	"github.com/cinderflaer/aperture/pkg/flight"
-	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/aperture/pkg/mass"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/mission"
-	"github.com/cinderflaer/aperture/pkg/model"
-	"github.com/cinderflaer/aperture/pkg/prop"
+	"github.com/Ingeniumware/aperture/pkg/aero"
+	"github.com/Ingeniumware/aperture/pkg/aero/db"
+	"github.com/Ingeniumware/aperture/pkg/atmo"
+	"github.com/Ingeniumware/aperture/pkg/fcs"
+	"github.com/Ingeniumware/aperture/pkg/flight"
+	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/Ingeniumware/aperture/pkg/mass"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/mission"
+	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/prop"
 )
 
 // AtmoAdapter wraps pkg/atmo.Atmosphere + optional SteadyWindShear & Turbulence

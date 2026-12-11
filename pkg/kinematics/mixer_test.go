@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/refdata"
+	"github.com/Ingeniumware/aperture/pkg/refdata"
 )
 
 func TestControlMixer_CustomSwitchSlew(t *testing.T) {

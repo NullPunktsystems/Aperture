@@ -3,9 +3,9 @@ package app
 import (
 	"fmt"
 
-	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
-	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/blueprint/dfm"
+	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // BuildabilitySummary is the UI-facing snapshot of the physical buildability

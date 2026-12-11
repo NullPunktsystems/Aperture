@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/aperture/pkg/mcp"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/Ingeniumware/aperture/pkg/mcp"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 func (lb *LiveBackend) getOrInitHardware(m *model.AircraftModel) *hardware.HardwareLayout {

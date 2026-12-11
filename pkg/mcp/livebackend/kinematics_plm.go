@@ -6,15 +6,15 @@ import (
 	"math"
 	"strings"
 
-	"github.com/cinderflaer/gongjang-core/pkg/allowables"
-	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
-	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/aperture/pkg/kinematics"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/mcp"
-	"github.com/cinderflaer/aperture/pkg/model"
-	"github.com/cinderflaer/gongjang-core/pkg/plm"
-	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
+	"github.com/Ingeniumware/gongjang-core/pkg/allowables"
+	"github.com/Ingeniumware/aperture/pkg/blueprint/dfm"
+	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/Ingeniumware/aperture/pkg/kinematics"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/mcp"
+	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/plm"
+	radarbridge "github.com/Ingeniumware/aperture/pkg/radar/bridge"
 )
 
 func (lb *LiveBackend) getOrInitRig(m *model.AircraftModel) *kinematics.RigState {

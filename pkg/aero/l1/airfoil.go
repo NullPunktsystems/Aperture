@@ -11,10 +11,10 @@ import (
 	"math"
 	"time"
 
-	"github.com/cinderflaer/aperture/pkg/aero"
-	"github.com/cinderflaer/aperture/pkg/aero/linalg"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/aero"
+	"github.com/Ingeniumware/aperture/pkg/aero/linalg"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // AirfoilSolverConfig configures the 2D viscous airfoil solver.

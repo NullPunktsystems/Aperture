@@ -5,12 +5,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/blueprint/composite"
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
-	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/blueprint/composite"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
+	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 func TestBuildSet1GA_AuthenticISO128_MultiBodySections_GDT_And_BOM(t *testing.T) {
@@ -166,7 +166,6 @@ func compositeEmptyPlyBook() composite.PlyBook {
 	return composite.PlyBook{}
 }
 
-<<<<<<< HEAD
 func TestSheets_NilModelExtremeSweepAndZeroMassEnvelope(t *testing.T) {
 	t.Run("GenerateAllSets nil model returns nil", func(t *testing.T) {
 		if docs := GenerateAllSets(nil, Config{}, nil, compositeEmptyPlyBook()); docs != nil {

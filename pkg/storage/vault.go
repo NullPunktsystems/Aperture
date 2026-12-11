@@ -19,9 +19,9 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/aperture/pkg/livery"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/Ingeniumware/aperture/pkg/livery"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 const (

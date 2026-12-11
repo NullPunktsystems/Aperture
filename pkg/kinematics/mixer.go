@@ -5,7 +5,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // InputChannel identifies a cockpit axis, custom switch, or custom slider

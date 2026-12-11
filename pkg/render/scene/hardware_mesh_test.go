@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 func assertFiniteMesh(t *testing.T, mb *MeshBuffer, wantCompID uint32) {

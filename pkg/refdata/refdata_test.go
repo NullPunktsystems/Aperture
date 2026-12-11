@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 func TestEmbeddedDatasetsLoad(t *testing.T) {

@@ -5,8 +5,8 @@ import (
 	"math"
 	"strings"
 
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // HardwareItem represents a placed instance of an aerospace hardware subsystem

@@ -3,8 +3,8 @@ package app
 import (
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
-	"github.com/cinderflaer/aperture/pkg/refdata"
+	"github.com/Ingeniumware/aperture/pkg/blueprint/dfm"
+	"github.com/Ingeniumware/aperture/pkg/refdata"
 )
 
 func TestBuildabilitySummaryReferenceAircraftAndDetachedWing(t *testing.T) {

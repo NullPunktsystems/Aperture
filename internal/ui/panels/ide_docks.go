@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"image/color"
 	"math"
 	"path/filepath"
 	"strings"
@@ -15,21 +16,21 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/cinderflaer/aperture/internal/ui/app"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/dock"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/schema"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
-	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
-	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/aperture/pkg/livery"
-	"github.com/cinderflaer/gongjang-core/pkg/materials"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/model"
-	"github.com/cinderflaer/gongjang-core/pkg/plm"
-	"github.com/cinderflaer/gongjang-core/pkg/render/camera"
-	"github.com/cinderflaer/aperture/pkg/render/scene"
-	"github.com/cinderflaer/gongjang-core/pkg/render/swrast"
+	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/dock"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/schema"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/Ingeniumware/aperture/pkg/blueprint/dfm"
+	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/Ingeniumware/aperture/pkg/livery"
+	"github.com/Ingeniumware/gongjang-core/pkg/materials"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/plm"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
+	"github.com/Ingeniumware/aperture/pkg/render/scene"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
 )
 
 // ============================================================================
@@ -2463,7 +2464,7 @@ func (p *IDEPropertyGridPanel) rotationRows(
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.CompactActionButton(gtx, th, p.click("rot_reset_"+keyPrefix), "Reset Rot", false, th.Pal.TextSecondary, func() {
+				return components.CompactActionButton(gtx, th, p.click("rot_reset_"+keyPrefix), "Reset Rot", false, color.NRGBA{}, func() {
 					onSet(math3d.Vec3{})
 				})
 			})

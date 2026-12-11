@@ -11,8 +11,8 @@ package aesa
 import (
 	"math"
 
-	"github.com/cinderflaer/aperture/pkg/atmo"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/atmo"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 const (

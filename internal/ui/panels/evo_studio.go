@@ -20,16 +20,16 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/cinderflaer/aperture/internal/ui/app"
-	"github.com/cinderflaer/aperture/internal/ui/charts"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/dock"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
-	"github.com/cinderflaer/aperture/pkg/evo"
-	"github.com/cinderflaer/gongjang-core/pkg/colab"
-	"github.com/cinderflaer/aperture/pkg/evo/neural"
-	"github.com/cinderflaer/aperture/pkg/evo/topology"
-	"github.com/cinderflaer/gongjang-core/pkg/plot"
+	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/aperture/internal/ui/charts"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/dock"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/Ingeniumware/aperture/pkg/evo"
+	"github.com/Ingeniumware/gongjang-core/pkg/colab"
+	"github.com/Ingeniumware/aperture/pkg/evo/neural"
+	"github.com/Ingeniumware/aperture/pkg/evo/topology"
+	"github.com/Ingeniumware/gongjang-core/pkg/plot"
 )
 
 type evoPartOption struct {
@@ -328,7 +328,6 @@ func (p *EvoStudioPanel) layoutAISuiteBadges(gtx layout.Context, th *theme.Theme
 					tone := components.ToneNeutral
 					tag := shortName(modelSt.ID) + ": Physics"
 					if modelSt.Loaded {
-						tone = components.ToneNominal
 						if modelSt.ValR2 > 0 {
 							tag = fmt.Sprintf("%s R2=%.2f", shortName(modelSt.ID), modelSt.ValR2)
 						} else {
@@ -479,11 +478,11 @@ func (p *EvoStudioPanel) layoutPartCard(gtx layout.Context, th *theme.Theme, idx
 
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		macro := op.Record(gtx.Ops)
-		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(5), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						sz := gtx.Dp(unit.Dp(13))
+					return layout.Inset{Right: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						sz := gtx.Dp(unit.Dp(12))
 						outer := clip.UniformRRect(image.Rect(0, 0, sz, sz), gtx.Dp(unit.Dp(1)))
 						ringCol := th.Pal.BorderStrong
 						if selected {
@@ -501,7 +500,7 @@ func (p *EvoStudioPanel) layoutPartCard(gtx layout.Context, th *theme.Theme, idx
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							lbl := material.Body2(th.Mat, opt.title)
-							lbl.TextSize = unit.Sp(12.5)
+							lbl.TextSize = unit.Sp(11.5)
 							lbl.Font.Weight = font.SemiBold
 							lbl.MaxLines = 1
 							lbl.Color = th.Pal.TextPrimary
@@ -509,10 +508,10 @@ func (p *EvoStudioPanel) layoutPartCard(gtx layout.Context, th *theme.Theme, idx
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							sub := material.Body2(th.Mat, opt.subtitle)
-							sub.TextSize = unit.Sp(12)
+							sub.TextSize = unit.Sp(11.5)
 							sub.MaxLines = 2
 							sub.Color = th.Pal.TextSecondary
-							return layout.Inset{Top: unit.Dp(2)}.Layout(gtx, sub.Layout)
+							return layout.Inset{Top: unit.Dp(1)}.Layout(gtx, sub.Layout)
 						}),
 					)
 				}),

@@ -7,10 +7,10 @@ import (
 	"image/color"
 	"strings"
 
-	"github.com/cinderflaer/aperture/pkg/model"
-	gjlivery "github.com/cinderflaer/gongjang-core/pkg/livery"
-	"github.com/cinderflaer/gongjang-core/pkg/materials"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/model"
+	gjlivery "github.com/Ingeniumware/gongjang-core/pkg/livery"
+	"github.com/Ingeniumware/gongjang-core/pkg/materials"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 // Decal kind identifiers.

@@ -7,7 +7,7 @@ import (
 	"errors"
 	"math"
 
-	"github.com/cinderflaer/aperture/pkg/aero/linalg"
+	"github.com/Ingeniumware/aperture/pkg/aero/linalg"
 )
 
 // PolyharmonicRBF interpolates scattered N-D samples using a cubic radial basis

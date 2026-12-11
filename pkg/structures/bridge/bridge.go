@@ -10,11 +10,11 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/aperture/pkg/aero/db"
-	"github.com/cinderflaer/aperture/pkg/geom/component"
-	"github.com/cinderflaer/aperture/pkg/mass"
-	"github.com/cinderflaer/aperture/pkg/model"
-	"github.com/cinderflaer/aperture/pkg/structures"
+	"github.com/Ingeniumware/aperture/pkg/aero/db"
+	"github.com/Ingeniumware/aperture/pkg/geom/component"
+	"github.com/Ingeniumware/aperture/pkg/mass"
+	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/structures"
 )
 
 // SizingOptions configures coupled geometry + aero -> structures sizing.

@@ -4,8 +4,8 @@ import (
 	"context"
 	"math"
 
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // AtmoSample is the minimal zero-alloc ambient snapshot required by PropQuery

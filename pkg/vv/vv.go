@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // SchemaVVReport is the canonical schema ID for serialized V&V certification dossiers.

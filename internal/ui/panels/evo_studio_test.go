@@ -15,11 +15,11 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 
-	"github.com/cinderflaer/aperture/internal/ui/app"
-	"github.com/cinderflaer/aperture/internal/ui/panels"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
-	"github.com/cinderflaer/aperture/pkg/evo"
-	"github.com/cinderflaer/aperture/pkg/evo/neural"
+	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/aperture/internal/ui/panels"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/Ingeniumware/aperture/pkg/evo"
+	"github.com/Ingeniumware/aperture/pkg/evo/neural"
 )
 
 func TestEvoStudioPanelLayoutStatesAndThemes(t *testing.T) {

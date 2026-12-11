@@ -5,16 +5,16 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/atmo"
-	"github.com/cinderflaer/aperture/pkg/fcs"
-	"github.com/cinderflaer/aperture/pkg/flight"
-	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/mission"
-	"github.com/cinderflaer/aperture/pkg/model"
-	"github.com/cinderflaer/aperture/pkg/prop"
-	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
-	"github.com/cinderflaer/aperture/pkg/refdata"
+	"github.com/Ingeniumware/aperture/pkg/atmo"
+	"github.com/Ingeniumware/aperture/pkg/fcs"
+	"github.com/Ingeniumware/aperture/pkg/flight"
+	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/mission"
+	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/prop"
+	radarbridge "github.com/Ingeniumware/aperture/pkg/radar/bridge"
+	"github.com/Ingeniumware/aperture/pkg/refdata"
 )
 
 func makeDeckForClass(t *testing.T, class string) prop.PropulsionModel {

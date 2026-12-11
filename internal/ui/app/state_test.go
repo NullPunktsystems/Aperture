@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cinderflaer/aperture/internal/ui/app"
-	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/model"
-	"github.com/cinderflaer/aperture/pkg/render/scene"
-	"github.com/cinderflaer/gongjang-core/pkg/render/swrast"
+	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/render/scene"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
 )
 
 func TestTelemetryRingSPSCConcurrent(t *testing.T) {

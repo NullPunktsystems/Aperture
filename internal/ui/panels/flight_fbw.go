@@ -15,13 +15,13 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/cinderflaer/aperture/internal/ui/app"
-	"github.com/cinderflaer/aperture/internal/ui/charts"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/dock"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
-	"github.com/cinderflaer/gongjang-core/pkg/plot"
-	"github.com/cinderflaer/gongjang-core/pkg/units"
+	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/aperture/internal/ui/charts"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/dock"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/Ingeniumware/gongjang-core/pkg/plot"
+	"github.com/Ingeniumware/gongjang-core/pkg/units"
 )
 
 // FlightPFDPanel renders a pure-vector engineering Primary Flight Display with

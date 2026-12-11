@@ -11,14 +11,14 @@ import (
 	"math"
 	"time"
 
-	"github.com/cinderflaer/aperture/pkg/aero"
-	"github.com/cinderflaer/aperture/pkg/aero/highspeed"
-	"github.com/cinderflaer/aperture/pkg/aero/l0"
-	"github.com/cinderflaer/aperture/pkg/aero/linalg"
-	"github.com/cinderflaer/aperture/pkg/atmo"
-	"github.com/cinderflaer/aperture/pkg/geom/mesh"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/aero"
+	"github.com/Ingeniumware/aperture/pkg/aero/highspeed"
+	"github.com/Ingeniumware/aperture/pkg/aero/l0"
+	"github.com/Ingeniumware/aperture/pkg/aero/linalg"
+	"github.com/Ingeniumware/aperture/pkg/atmo"
+	"github.com/Ingeniumware/aperture/pkg/geom/mesh"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // Config configures a Level-3 3D source-doublet panel solve.

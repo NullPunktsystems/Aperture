@@ -14,12 +14,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cinderflaer/aperture/internal/ui/app"
-	"github.com/cinderflaer/aperture/internal/ui/panels"
-	"github.com/cinderflaer/aperture/pkg/atmo"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/render"
-	"github.com/cinderflaer/gongjang-core/pkg/render/swrast"
+	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/aperture/internal/ui/panels"
+	"github.com/Ingeniumware/aperture/pkg/atmo"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/render"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
 )
 
 const (

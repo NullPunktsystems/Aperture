@@ -5,11 +5,11 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/aero"
-	"github.com/cinderflaer/aperture/pkg/geom/component"
-	"github.com/cinderflaer/aperture/pkg/geom/mesh"
-	"github.com/cinderflaer/aperture/pkg/model"
-	"github.com/cinderflaer/aperture/pkg/refdata"
+	"github.com/Ingeniumware/aperture/pkg/aero"
+	"github.com/Ingeniumware/aperture/pkg/geom/component"
+	"github.com/Ingeniumware/aperture/pkg/geom/mesh"
+	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/refdata"
 )
 
 func TestSphereAnalyticalCpDistribution(t *testing.T) {

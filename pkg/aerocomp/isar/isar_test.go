@@ -5,9 +5,9 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/geom/mesh"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/radar/rcs"
+	"github.com/Ingeniumware/aperture/pkg/geom/mesh"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/radar/rcs"
 )
 
 func TestPointScattererExactFocusing(t *testing.T) {

@@ -25,20 +25,20 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/cinderflaer/aperture/internal/ui/app"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/dock"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/schema"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
-	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/model"
-	"github.com/cinderflaer/gongjang-core/pkg/render/camera"
-	"github.com/cinderflaer/aperture/pkg/render/cycles"
-	"github.com/cinderflaer/gongjang-core/pkg/render/gpuvk"
-	"github.com/cinderflaer/gongjang-core/pkg/render/pick"
-	"github.com/cinderflaer/aperture/pkg/render/scene"
-	"github.com/cinderflaer/gongjang-core/pkg/render/swrast"
+	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/dock"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/schema"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
+	"github.com/Ingeniumware/aperture/pkg/render/cycles"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/gpuvk"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/pick"
+	"github.com/Ingeniumware/aperture/pkg/render/scene"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
 )
 
 // SchemaConsumer is implemented by schema-driven IDE dock panels so live
@@ -924,9 +924,9 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 		}
 	}
 
-	// 2. Flush Edge-to-Edge Docked 28dp Industrial CAD Tool Strip anchored at viewport bottom edge:
+	// 2. Flush Edge-to-Edge Docked 24dp Industrial CAD Tool Strip anchored at viewport bottom edge:
 	// Left-aligned edit tools | Right-aligned display toggles (0dp corners, flat BgHeader, 1px top hairline).
-	stripH := gtx.Dp(unit.Dp(28))
+	stripH := gtx.Dp(unit.Dp(24))
 	isNarrow := physW < gtx.Dp(unit.Dp(1020))
 	lblMove, lblScale, lblRotate, lblExtrude := "Move (G)", "Scale (S)", "Rotate (R)", "Extrude (E)"
 	lblAddPart, lblAddHW, lblLoop := "+ Add Part", "+ Hardware", "Loop 2D"
@@ -1261,7 +1261,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 }
 
 // dockedShadingSegmented renders a flush 0dp-radius industrial CAD 3-way segmented
-// toggle (SHADED | EDGES | WIRE) with 1px internal hairlines and flat steel-blue active state.
+// toggle (SHADED | EDGES | WIRE) at full stripH (28dp) with 1px internal hairlines.
 func dockedShadingSegmented(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -1271,15 +1271,14 @@ func dockedShadingSegmented(
 	active [3]bool,
 	onSelect func(idx int),
 ) layout.Dimensions {
-	segH := max(18, stripH-gtx.Dp(unit.Dp(6)))
-	yPad := max(0, (stripH-segH)/2)
+	segH := stripH
 
-	activeFill := color.NRGBA{R: 0x24, G: 0x3B, B: 0x5C, A: 0xFF}
-	activeAccent := color.NRGBA{R: 0x2F, G: 0x74, B: 0xD0, A: 0xFF}
-	activeText := color.NRGBA{R: 0xF1, G: 0xF5, B: 0xF9, A: 0xFF}
+	activeFill := th.Pal.BgSelection
+	activeAccent := th.Pal.AccentPrimary
+	activeText := th.Pal.TextPrimary
 	if !th.Dark {
-		activeFill = activeAccent
-		activeText = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
+		activeFill = th.Pal.AccentPrimary
+		activeText = th.Mat.ContrastFg
 	}
 
 	macro := op.Record(gtx.Ops)
@@ -1305,13 +1304,11 @@ func dockedShadingSegmented(
 	rowCall := macro.Stop()
 
 	w := rowDims.Size.X
-	off := op.Offset(image.Pt(0, yPad)).Push(gtx.Ops)
 	rowCall.Add(gtx.Ops)
 	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{
 		Path:  clip.UniformRRect(image.Rect(0, 0, w, segH), 0).Path(gtx.Ops),
 		Width: 1,
 	}.Op())
-	off.Pop()
 	return layout.Dimensions{Size: image.Pt(w, stripH)}
 }
 
@@ -1331,7 +1328,7 @@ func layoutSegCell(
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		macro := op.Record(gtx.Ops)
 		lbl := material.Body2(th.Mat, label)
-		lbl.TextSize = unit.Sp(12)
+		lbl.TextSize = unit.Sp(11.5)
 		lbl.MaxLines = 1
 		if isActive {
 			lbl.Color = activeText
@@ -1340,7 +1337,7 @@ func layoutSegCell(
 			lbl.Color = th.Pal.TextSecondary
 			lbl.Font.Weight = font.Medium
 		}
-		textDims := layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7)}.Layout(gtx, lbl.Layout)
+		textDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, lbl.Layout)
 		textCall := macro.Stop()
 
 		w := textDims.Size.X
@@ -1368,7 +1365,7 @@ func dockedToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		macro := op.Record(gtx.Ops)
 		lbl := material.Body2(th.Mat, label)
-		lbl.TextSize = unit.Sp(12)
+		lbl.TextSize = unit.Sp(11.5)
 		lbl.MaxLines = 1
 		if active {
 			lbl.Color = th.Pal.TextPrimary
@@ -1377,7 +1374,7 @@ func dockedToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 			lbl.Color = th.Pal.TextSecondary
 			lbl.Font.Weight = font.Medium
 		}
-		textDims := layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7)}.Layout(gtx, lbl.Layout)
+		textDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, lbl.Layout)
 		textCall := macro.Stop()
 
 		w := textDims.Size.X
@@ -1415,12 +1412,9 @@ func layoutIndustrialHUDPlate(gtx layout.Context, th *theme.Theme, content layou
 	dims := layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, content)
 	call := macro.Stop()
 
-	bg := color.NRGBA{R: 0x16, G: 0x1A, B: 0x20, A: 0xF0}
-	border := color.NRGBA{R: 0x36, G: 0x40, B: 0x4D, A: 0xFF}
-	if !th.Dark {
-		bg = color.NRGBA{R: 0xF1, G: 0xF4, B: 0xF8, A: 0xF5}
-		border = color.NRGBA{R: 0xB6, G: 0xC1, B: 0xCE, A: 0xFF}
-	}
+	bg := th.Pal.BgHeader
+	bg.A = 0xF2
+	border := th.Pal.BorderStrong
 	rad := gtx.Dp(unit.Dp(1))
 	rr := clip.UniformRRect(image.Rectangle{Max: dims.Size}, rad)
 	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
@@ -1440,7 +1434,7 @@ func (p *ViewportPanel) layoutFocusPill(gtx layout.Context, th *theme.Theme, phy
 		partName = "Selected Part"
 	}
 	msg := "FOCUSED: " + partName
-	amber := color.NRGBA{R: 0xD9, G: 0x9B, B: 0x16, A: 0xFF}
+	accent := th.Pal.AccentPrimary
 
 	macro := op.Record(gtx.Ops)
 	pgtx := gtx
@@ -1452,7 +1446,7 @@ func (p *ViewportPanel) layoutFocusPill(gtx layout.Context, th *theme.Theme, phy
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					w := max(2, gtx.Dp(unit.Dp(2)))
 					h := gtx.Dp(unit.Dp(14))
-					paint.FillShape(gtx.Ops, amber, clip.Rect{Max: image.Pt(w, h)}.Op())
+					paint.FillShape(gtx.Ops, accent, clip.Rect{Max: image.Pt(w, h)}.Op())
 					return layout.Dimensions{Size: image.Pt(w, h)}
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1666,7 +1660,7 @@ func (p *ViewportPanel) layoutCyclesOverlay(gtx layout.Context, th *theme.Theme,
 			msgCol := th.Pal.TextSecondary
 			if snap.Err != "" {
 				msg = snap.Err
-				msgCol = color.NRGBA{R: 0xEF, G: 0x44, B: 0x44, A: 0xFF}
+				msgCol = th.Pal.StatusCritical
 			} else if msg == "" {
 				msg = "Rendering Cycles Studio PBR..."
 			}

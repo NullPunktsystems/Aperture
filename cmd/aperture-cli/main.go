@@ -13,9 +13,9 @@ import (
 	"os"
 	"runtime"
 
-	"github.com/cinderflaer/aperture/pkg/mcp"
-	"github.com/cinderflaer/aperture/pkg/mcp/livebackend"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/mcp"
+	"github.com/Ingeniumware/aperture/pkg/mcp/livebackend"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 const cliVersion = "1.0.0-wave2"

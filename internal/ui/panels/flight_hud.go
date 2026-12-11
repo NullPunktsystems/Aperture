@@ -18,10 +18,10 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/cinderflaer/aperture/internal/ui/app"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
-	"github.com/cinderflaer/aperture/pkg/kinematics"
+	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/Ingeniumware/aperture/pkg/kinematics"
 )
 
 // MixerDeckState holds retained Gio widget states for the Custom Switches & Sliders
@@ -106,8 +106,8 @@ func layoutMachinedFlyButton(gtx layout.Context, th *theme.Theme, clk *widget.Cl
 		}
 	}
 
-	h := gtx.Dp(unit.Dp(26))
-	rad := gtx.Dp(unit.Dp(2))
+	h := gtx.Dp(unit.Dp(24))
+	rad := gtx.Dp(unit.Dp(1))
 
 	var bg, hoverBg, border, accent, fg color.NRGBA
 	if active {
@@ -125,19 +125,11 @@ func layoutMachinedFlyButton(gtx layout.Context, th *theme.Theme, clk *widget.Cl
 			fg = color.NRGBA{R: 0x6E, G: 0x16, B: 0x16, A: 0xFF}
 		}
 	} else {
-		if th.Dark {
-			bg = color.NRGBA{R: 0x1F, G: 0x2A, B: 0x24, A: 0xFF}
-			hoverBg = color.NRGBA{R: 0x26, G: 0x35, B: 0x2D, A: 0xFF}
-			border = color.NRGBA{R: 0x3E, G: 0x7A, B: 0x56, A: 0xFF}
-			accent = th.Pal.StatusNominal
-			fg = color.NRGBA{R: 0xCB, G: 0xE8, B: 0xD6, A: 0xFF}
-		} else {
-			bg = color.NRGBA{R: 0xE4, G: 0xEC, B: 0xE7, A: 0xFF}
-			hoverBg = color.NRGBA{R: 0xD7, G: 0xE4, B: 0xDC, A: 0xFF}
-			border = th.Pal.StatusNominal
-			accent = th.Pal.StatusNominal
-			fg = color.NRGBA{R: 0x14, G: 0x4A, B: 0x28, A: 0xFF}
-		}
+		bg = th.Pal.BgElevated
+		hoverBg = th.Pal.BgHover
+		border = th.Pal.BorderStrong
+		accent = th.Pal.AccentPrimary
+		fg = th.Pal.TextPrimary
 	}
 
 	draw := func(gtx layout.Context) layout.Dimensions {
@@ -149,10 +141,10 @@ func layoutMachinedFlyButton(gtx layout.Context, th *theme.Theme, clk *widget.Cl
 		igtx := gtx
 		igtx.Constraints.Min = image.Pt(0, h)
 		igtx.Constraints.Max.Y = h
-		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
+		dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, label)
-				lbl.TextSize = unit.Sp(12.5)
+				lbl.TextSize = unit.Sp(11.5)
 				lbl.Font.Weight = font.SemiBold
 				lbl.MaxLines = 1
 				lbl.Color = fg

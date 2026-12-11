@@ -16,8 +16,8 @@ import (
 	"errors"
 	"math"
 
-	"github.com/cinderflaer/aperture/pkg/atmo"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/atmo"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // PropulsionKind selects the Mattingly / Raymer thrust-lapse model alpha(M, h).

@@ -1,10 +1,10 @@
-module github.com/cinderflaer/aperture
+module github.com/Ingeniumware/aperture
 
 go 1.26
 
 require (
 	gioui.org v0.10.3
-	github.com/cinderflaer/gongjang-core v0.3.2
+	github.com/Ingeniumware/gongjang-core v0.3.6
 	golang.org/x/sys v0.39.0
 )
 

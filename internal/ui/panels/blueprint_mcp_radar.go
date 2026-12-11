@@ -23,17 +23,17 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/cinderflaer/aperture/internal/ui/app"
-	"github.com/cinderflaer/aperture/internal/ui/charts"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/dock"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
-	"github.com/cinderflaer/aperture/pkg/aerocomp/isar"
-	bpbridge "github.com/cinderflaer/aperture/pkg/blueprint/bridge"
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
-	"github.com/cinderflaer/gongjang-core/pkg/plot"
-	"github.com/cinderflaer/aperture/pkg/radar/ram"
+	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/aperture/internal/ui/charts"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/dock"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/Ingeniumware/aperture/pkg/aerocomp/isar"
+	bpbridge "github.com/Ingeniumware/aperture/pkg/blueprint/bridge"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
+	"github.com/Ingeniumware/gongjang-core/pkg/plot"
+	"github.com/Ingeniumware/aperture/pkg/radar/ram"
 )
 
 // BlueprintSheetPanel renders Mode 5 Blueprint Studio live pkg/blueprint/vector.SheetDocument
@@ -567,7 +567,11 @@ func (p *BlueprintSheetPanel) layoutBlueprintCanvas(gtx layout.Context, th *them
 		hp0 := toPt(b.MinX, b.MaxY)
 		hp1 := toPt(b.MaxX, b.MinY)
 		hrRect := image.Rect(int(hp0.X), int(hp0.Y), int(hp1.X), int(hp1.Y))
-		paint.FillShape(gtx.Ops, color.NRGBA{R: 0x2F, G: 0x74, B: 0xD0, A: 0x28}, clip.Rect(hrRect).Op())
+		hoverFill := th.Pal.AccentPrimary
+		hoverFill.A = 0x28
+		hoverStroke := th.Pal.AccentPrimary
+		hoverStroke.A = 0xE0
+		paint.FillShape(gtx.Ops, hoverFill, clip.Rect(hrRect).Op())
 		var hcp clip.Path
 		hcp.Begin(gtx.Ops)
 		hcp.MoveTo(f32.Pt(hp0.X, hp0.Y))
@@ -575,7 +579,7 @@ func (p *BlueprintSheetPanel) layoutBlueprintCanvas(gtx layout.Context, th *them
 		hcp.LineTo(f32.Pt(hp1.X, hp1.Y))
 		hcp.LineTo(f32.Pt(hp0.X, hp1.Y))
 		hcp.Close()
-		paint.FillShape(gtx.Ops, color.NRGBA{R: 0x2F, G: 0x74, B: 0xD0, A: 0xE0}, clip.Stroke{Path: hcp.End(), Width: 1.5}.Op())
+		paint.FillShape(gtx.Ops, hoverStroke, clip.Stroke{Path: hcp.End(), Width: 1.5}.Op())
 	}
 
 	// Collect unique visible layers first, then stroke/fill per layer sequentially.

@@ -6,14 +6,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/blueprint/composite"
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/flatpattern"
-	"github.com/cinderflaer/aperture/pkg/blueprint/sheets"
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
-	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/blueprint/composite"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/flatpattern"
+	"github.com/Ingeniumware/aperture/pkg/blueprint/sheets"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
+	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 func buildTestFighterAndHardware() (*model.AircraftModel, *hardware.HardwareLayout) {

@@ -16,14 +16,14 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/cinderflaer/aperture/internal/ui/app"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/dock"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
-	"github.com/cinderflaer/aperture/pkg/livery"
-	"github.com/cinderflaer/gongjang-core/pkg/materials"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/dock"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/Ingeniumware/aperture/pkg/livery"
+	"github.com/Ingeniumware/gongjang-core/pkg/materials"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // ComponentTreePanel displays the calm Airframe Outline & interactive 2D Fuselage Cross-Section Editor.
@@ -777,7 +777,7 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return components.CompactActionButton(gtx, th, &p.resetRotBtn, "Reset Rot", false, th.Pal.TextSecondary, func() {
+							return components.CompactActionButton(gtx, th, &p.resetRotBtn, "Reset Rot", false, color.NRGBA{}, func() {
 								p.ctrl.SetFuselageRotation(fIdx, math3d.Vec3{})
 							})
 						})
@@ -932,7 +932,7 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return components.CompactActionButton(gtx, th, &p.resetRotBtn, "Reset Rot", false, th.Pal.TextSecondary, func() {
+							return components.CompactActionButton(gtx, th, &p.resetRotBtn, "Reset Rot", false, color.NRGBA{}, func() {
 								p.ctrl.SetWingRotation(wIdx, math3d.Vec3{})
 							})
 						})

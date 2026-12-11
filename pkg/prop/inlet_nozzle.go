@@ -3,7 +3,7 @@ package prop
 import (
 	"math"
 
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 // InletType selects the supersonic/subsonic inlet pressure recovery model.

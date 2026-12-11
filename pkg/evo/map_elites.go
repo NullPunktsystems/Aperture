@@ -8,9 +8,9 @@ import (
 	"sort"
 	"time"
 
-	"github.com/cinderflaer/gongjang-core/pkg/compute"
-	"github.com/cinderflaer/aperture/pkg/evo/neural"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/compute"
+	"github.com/Ingeniumware/aperture/pkg/evo/neural"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // Named aircraft archetype champions surfaced from the 2D MAP-Elites behavioral archive.
