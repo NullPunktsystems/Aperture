@@ -446,6 +446,9 @@ type Controller struct {
 	// Workstation chrome state (feature visibility/suppression, tool rail, command palette, bottom drawer).
 	workstationMu sync.RWMutex
 	workstation   *WorkstationState
+
+	// Workstation 3D viewport mode, overlay toggles, hover info, and ViewCube glide (viewport_modes.go).
+	Viewport WorkstationViewportState
 }
 
 // ControllerOptions configures cold-start initialization behavior for NewControllerWithOptions.

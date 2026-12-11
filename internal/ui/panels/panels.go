@@ -200,6 +200,10 @@ type ViewportPanel struct {
 	hwSearchClear  widget.Clickable
 	hwMenuList     widget.List
 	hwItemClicks   map[string]*widget.Clickable
+
+	// Workstation viewport overlays (ViewCube, Section Cut, Gizmo nudge) & split/quad modes.
+	ov viewportOverlayWidgets
+	ws viewportWorkspaceWidgets
 }
 
 // SetAddMenuOpen opens or closes the floating + Add Part popover (used by tests & UI).
@@ -267,7 +271,7 @@ func (p *ViewportPanel) hwItemClick(id string) *widget.Clickable {
 func ViewportPointerFilter(target event.Tag) pointer.Filter {
 	return pointer.Filter{
 		Target:  target,
-		Kinds:   pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Scroll,
+		Kinds:   pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Scroll | pointer.Move,
 		ScrollY: pointer.ScrollRange{Min: -10000, Max: 10000},
 		ScrollX: pointer.ScrollRange{Min: -10000, Max: 10000},
 	}
@@ -501,6 +505,32 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	if physW < 8 || physH < 8 {
 		return layout.Dimensions{Size: gtx.Constraints.Max}
 	}
+
+	headerH := 0
+	if !p.ctrl.LiveFlyActive && physW >= 320 && physH >= 180 {
+		headerH = p.layoutViewportHeaderBar(gtx, th, physW)
+	}
+	bodyH := max(8, physH-headerH)
+	bodyOff := op.Offset(image.Pt(0, headerH)).Push(gtx.Ops)
+	bodyClip := clip.Rect{Max: image.Pt(physW, bodyH)}.Push(gtx.Ops)
+	bodyGtx := gtx
+	bodyGtx.Constraints = layout.Exact(image.Pt(physW, bodyH))
+
+	switch p.ctrl.Viewport.LayoutMode {
+	case app.ViewModeSplitCockpit:
+		p.layoutSplitCockpitWorkspace(bodyGtx, th, physW, bodyH)
+	case app.ViewModeQuadCAD:
+		p.layoutQuadCADWorkspace(bodyGtx, th, physW, bodyH)
+	default:
+		p.layoutSingle3DCanvas(bodyGtx, th, physW, bodyH)
+	}
+
+	bodyClip.Pop()
+	bodyOff.Pop()
+	return layout.Dimensions{Size: image.Pt(physW, physH)}
+}
+
+func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme, physW, physH int) {
 	p.renderMu.Lock()
 	p.lastW, p.lastH = physW, physH
 	p.renderMu.Unlock()
@@ -519,6 +549,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		now = time.Now()
 	}
 	focusGliding := p.ctrl.StepCameraGlide(now)
+	viewCubeGliding := p.ctrl.StepViewportCameraGlide(now)
 	liveFlying := p.ctrl.LiveFlyActive
 	if liveFlying {
 		dt := 1.0 / 60.0
@@ -651,7 +682,9 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 					p.previewGizmoDrag()
 				} else if p.dragging {
 					p.ctrl.StopCameraGlide()
+					p.ctrl.StopViewportCameraGlide()
 					focusGliding = false
+					viewCubeGliding = false
 					if p.panMode {
 						wpp := p.ctrl.Camera.WorldPerPixel(physH, p.ctrl.Camera.Distance)
 						p.ctrl.Camera.PanWorld(dxPx*wpp, dyPx*wpp)
@@ -705,10 +738,31 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				p.pressOnEmpty = false
 				p.marqueeActive = false
 				p.ctrl.MarkDirty(app.DirtyCamera)
+			case pointer.Move:
+				if !p.dragging && p.gizmoAxis < 0 {
+					compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
+					if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
+						compID = 0
+					}
+					if compID != 0 {
+						if hwID := p.ctrl.ResolveHardwareIDByCompID(compID); hwID != "" {
+							p.ctrl.Viewport.HoverHardwareID = hwID
+							p.ctrl.Viewport.HoverCompID = 0
+						} else {
+							p.ctrl.Viewport.HoverCompID = compID
+							p.ctrl.Viewport.HoverHardwareID = ""
+						}
+					} else {
+						p.ctrl.Viewport.HoverCompID = 0
+						p.ctrl.Viewport.HoverHardwareID = ""
+					}
+				}
 			case pointer.Scroll:
 				if pe.Scroll.Y != 0 {
 					p.ctrl.StopCameraGlide()
+					p.ctrl.StopViewportCameraGlide()
 					focusGliding = false
+					viewCubeGliding = false
 					p.ctrl.Camera.Zoom(ViewportScrollZoomFactor(pe.Scroll.Y))
 					p.ctrl.MarkDirty(app.DirtyCamera)
 				}
@@ -717,7 +771,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	}
 
 	p.renderMu.Lock()
-	interactive := p.dragging || p.panMode || p.gizmoAxis >= 0 || p.marqueeActive || p.ctrl.Animating || p.ctrl.HasPreviewModel() || focusGliding || liveFlying
+	interactive := p.dragging || p.panMode || p.gizmoAxis >= 0 || p.marqueeActive || p.ctrl.Animating || p.ctrl.HasPreviewModel() || focusGliding || viewCubeGliding || liveFlying
 	isPathTrace := p.ctrl.Shading == swrast.ShadingPathTrace
 	effectiveShading := p.ctrl.Shading
 	if isPathTrace && interactive {
@@ -831,7 +885,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	liveRTHasGPU := p.vk != nil
 	p.renderMu.Unlock()
 
-	if liveFlying || focusGliding || (usePathTracePass && liveRTHasGPU && !cyclesModalOpen && ptSamples > 0 && ptSamples < LiveRTMaxSamples) {
+	if liveFlying || focusGliding || viewCubeGliding || (usePathTracePass && liveRTHasGPU && !cyclesModalOpen && ptSamples > 0 && ptSamples < LiveRTMaxSamples) {
 		gtx.Execute(op.InvalidateCmd{})
 	}
 
@@ -874,12 +928,32 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	} else {
 		p.ctrl.SetLiveRTProgress(0, false)
 	}
-	// Overlay Fighter HUD in interactive 3D Live Fly Mode, or flush docked CAD tool strip in Modeling mode.
-	if liveFlying {
+	flightHUDActive := liveFlying || p.ctrl.Viewport.ShowFlightHUD
+	bottomReserved := 0
+	if !liveFlying && p.ctrl.ActiveWorkspace() == app.WorkspaceModel && physW >= 420 && physH >= 240 {
+		bottomReserved = gtx.Dp(unit.Dp(24))
+		if physW < gtx.Dp(unit.Dp(1020)) {
+			bottomReserved = gtx.Dp(unit.Dp(48))
+		}
+	}
+	if p.ctrl.Viewport.ShowSectionBar || p.ctrl.SliceActive {
+		bottomReserved += gtx.Dp(unit.Dp(28))
+	}
+
+	// Draw on-canvas 3D workstation overlays (ViewCube, Transform Gizmo, CG/NP, Vectors, Pipes, Hover HUD).
+	p.layoutViewportCanvasOverlays(gtx, th, renderCam, physW, physH, bottomReserved, flightHUDActive)
+
+	// Overlay Fighter Test-Flight HUD when Live Fly or Flight HUD toggle is active.
+	if flightHUDActive {
 		LayoutFlyViewportOverlay(gtx, th, p.ctrl)
-	} else {
-		if p.ctrl.ActiveWorkspace() == app.WorkspaceModel && physW >= 520 && physH >= 240 {
-			p.layoutFloatingHUD(gtx, th, physW, physH)
+	}
+	if !liveFlying {
+		toolTopY := physH
+		if p.ctrl.ActiveWorkspace() == app.WorkspaceModel && physW >= 420 && physH >= 240 {
+			toolTopY = p.layoutFloatingHUD(gtx, th, physW, physH)
+		}
+		if p.ctrl.Viewport.ShowSectionBar || p.ctrl.SliceActive {
+			p.layoutSectionCutBar(gtx, th, physW, toolTopY)
 		}
 		if p.ctrl.IsFocusActive() && physW >= 360 && physH >= 180 {
 			p.layoutFocusPill(gtx, th, physW, physH)
@@ -891,10 +965,9 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	if p.ctxMenuOpen {
 		p.layoutContextMenu(gtx, th, physW, physH)
 	}
-	return layout.Dimensions{Size: image.Pt(physW, physH)}
 }
 
-func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, physW, physH int) {
+func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, physW, physH int) int {
 	c := p.ctrl
 
 	// 1. Top-Center station indicator when 2D Cross-Section Loop Editor is active
@@ -1260,6 +1333,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	if p.hwMenuOpen {
 		p.layoutHardwarePickerPopover(gtx, th, physW, physH, centerX, centerY)
 	}
+	return centerY
 }
 
 // dockedShadingSegmented renders a flush 0dp-radius industrial CAD 3-way segmented
@@ -1330,7 +1404,7 @@ func layoutSegCell(
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		macro := op.Record(gtx.Ops)
 		lbl := material.Body2(th.Mat, label)
-		lbl.TextSize = unit.Sp(11.5)
+		lbl.TextSize = unit.Sp(12)
 		lbl.MaxLines = 1
 		if isActive {
 			lbl.Color = activeText
@@ -1367,7 +1441,7 @@ func dockedToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		macro := op.Record(gtx.Ops)
 		lbl := material.Body2(th.Mat, label)
-		lbl.TextSize = unit.Sp(11.5)
+		lbl.TextSize = unit.Sp(12)
 		lbl.MaxLines = 1
 		if active {
 			lbl.Color = th.Pal.TextPrimary
@@ -2703,15 +2777,8 @@ func sectionHeader(gtx layout.Context, th *theme.Theme, title string) layout.Fle
 }
 
 func textLinesPanel(gtx layout.Context, th *theme.Theme, lines []string) layout.Dimensions {
-	children := make([]layout.FlexChild, 0, len(lines))
-	for _, line := range lines {
-		txt := line
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, txt)
-			lbl.TextSize = unit.Sp(12.5)
-			lbl.Color = th.Pal.TextPrimary
-			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(3), Bottom: unit.Dp(2)}.Layout(gtx, lbl.Layout)
-		}))
-	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	lbl := material.Body2(th.Mat, strings.Join(lines, "\n"))
+	lbl.TextSize = unit.Sp(12.5)
+	lbl.Color = th.Pal.TextPrimary
+	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, lbl.Layout)
 }

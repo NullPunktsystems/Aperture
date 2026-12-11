@@ -140,7 +140,7 @@ func layoutMachinedFlyButton(gtx layout.Context, th *theme.Theme, clk *widget.Cl
 		dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, label)
-				lbl.TextSize = unit.Sp(11.5)
+				lbl.TextSize = unit.Sp(12)
 				lbl.Font.Weight = font.SemiBold
 				lbl.MaxLines = 1
 				lbl.Color = fg
@@ -289,39 +289,102 @@ func HandleFlyKeyInput(ctrl *app.Controller, keyName string, pressed bool) bool 
 	return false
 }
 
-// LayoutFlyViewportOverlay renders the military-aviation Fighter HUD, artificial horizon
-// pitch ladder, airspeed/Mach & altitude/VSI tapes, compass heading tape, runway reference
-// cue, live control-surface bars, and quick-toggle Custom Switches & Sliders over the 3D viewport.
+// LayoutFlyViewportOverlay renders the industrial CAD Fighter Test-Flight HUD directly
+// over the 3D viewport: artificial horizon + pitch ladder (-20°..+20°), left Airspeed
+// (KTAS / Mach) tape, right Altitude (m) + VSI tape, top heading tape, AoA / G-Load /
+// Fuel (kg) / Thrust (kN) / Flap & Gear status indicators, and live flight controls.
+// Strictly uses Nullpunkt Signal Orange + Precision Graphite (zero green fills).
 func LayoutFlyViewportOverlay(gtx layout.Context, th *theme.Theme, ctrl *app.Controller) layout.Dimensions {
-	if ctrl == nil || !ctrl.LiveFlyActive {
+	if ctrl == nil || (!ctrl.LiveFlyActive && !ctrl.Viewport.ShowFlightHUD) {
 		return layout.Dimensions{}
 	}
 	sz := gtx.Constraints.Max
-	if sz.X < 260 || sz.Y < 180 {
+	if sz.X < 280 || sz.Y < 200 {
 		return layout.Dimensions{Size: sz}
 	}
 
-	t := ctrl.LiveFly.Telemetry
+	pal := makeCADOverlayPalette(th)
 	w := getFlyWidgets(ctrl)
 	mx := ctrl.EnsureControlMixer()
 
-	hudGreen := color.NRGBA{R: 0x34, G: 0xF5, B: 0x8D, A: 0xEE}
-	hudDim := color.NRGBA{R: 0x34, G: 0xF5, B: 0x8D, A: 0x66}
-	hudCyan := color.NRGBA{R: 0x38, G: 0xBD, B: 0xF8, A: 0xEE}
-	hudAmber := color.NRGBA{R: 0xF5, G: 0x9E, B: 0x0B, A: 0xFF}
-	hudRed := color.NRGBA{R: 0xEF, G: 0x44, B: 0x44, A: 0xFF}
-	hudBg := color.NRGBA{R: 0x0A, G: 0x12, B: 0x10, A: 0xB8}
-
-	// 1. Subtle perspective runway / ground reference cues when low or on runway.
-	if t.AltM < 250.0 {
-		drawRunwayGroundCue(gtx, sz, ctrl.LiveFly.Ground, hudDim, hudGreen)
+	// Resolve telemetry: live 6-DOF sim when flying, or coupled nominal flight-test telemetry
+	// when inspecting via the viewport Flight HUD toggle.
+	t := ctrl.LiveFly.Telemetry
+	fuelKg := 0.0
+	if ctrl.LiveMass.FuelKg > 0 {
+		fuelKg = ctrl.LiveMass.FuelKg
+	} else if ctrl.LiveMass.MassKg > 0 {
+		fuelFrac := ctrl.FuelFraction
+		if fuelFrac <= 0 {
+			fuelFrac = 0.28
+		}
+		fuelKg = ctrl.LiveMass.MassKg * fuelFrac * 0.35
+	} else {
+		fuelKg = 3420.0
+	}
+	flapDeg := ctrl.FlapDeg
+	gearDown := ctrl.GearDeploy01 >= 0.5
+	if ctrl.LiveFlyActive {
+		flapDeg = ctrl.LiveFly.Input.Flaps * 30.0
+		gearDown = ctrl.LiveFly.Input.Gear >= 0.5
+		if t.FuelPct > 0 {
+			fuelKg = 4200.0 * (t.FuelPct / 100.0)
+		}
+	} else {
+		mach := ctrl.AeroMach
+		if mach <= 0.05 {
+			mach = 0.82
+		}
+		altM := ctrl.PropAltM
+		if altM <= 10 {
+			altM = 6500.0
+		}
+		aSound := 340.3 - 0.004*math.Min(altM, 11000.0)
+		tasMS := mach * aSound
+		thrustKN := ctrl.LiveProp.NetThrustKN
+		if thrustKN <= 0.5 {
+			thrustKN = 118.4
+		}
+		t = app.LiveFlyTelemetry{
+			AirspeedMS:  tasMS,
+			AirspeedKts: tasMS * 1.94384,
+			Mach:        mach,
+			AltM:        altM,
+			AltFt:       altM * 3.28084,
+			VSIMS:       4.2,
+			VSIFpm:      4.2 * 196.85,
+			HeadingDeg:  285.0,
+			PitchDeg:    3.4,
+			RollDeg:     -4.5,
+			AoADeg:      3.8,
+			BetaDeg:     0.2,
+			GLoad:       1.08,
+			ThrottlePct: math.Max(78.0, ctrl.PropPLA*100.0),
+			ThrustKN:    thrustKN,
+			FuelPct:     81.0,
+			Afterburner: ctrl.PropPLA > 0.88,
+		}
 	}
 
-	// 2. Central Artificial Horizon, Pitch Ladder & Velocity Vector (FPM).
+	hudAccent := pal.signalOrange
+	hudInk := pal.inkPrimary
+	hudDim := pal.inkSecondary
+	hudSteel := pal.steelBlue
+	hudAmber := pal.amber
+	hudRed := pal.crimson
+	hudBg := pal.plateBg
+	hudBorder := pal.plateBorder
+
+	// 1. Subtle perspective runway / ground reference cues when low or on runway in Live Fly.
+	if ctrl.LiveFlyActive && t.AltM < 250.0 {
+		drawRunwayGroundCue(gtx, sz, ctrl.LiveFly.Ground, hudBorder, hudAccent)
+	}
+
+	// 2. Central Artificial Horizon, Pitch Ladder (-20..+20 deg), Boresight & Velocity Vector.
 	cx := float32(sz.X) * 0.5
-	cy := float32(sz.Y) * 0.46
+	cy := float32(sz.Y) * 0.47
 	hudR := float32(min(sz.X, sz.Y)) * 0.30
-	attBox := image.Rect(int(cx-hudR), int(cy-hudR*0.85), int(cx+hudR), int(cy+hudR*0.85))
+	attBox := image.Rect(int(cx-hudR), int(cy-hudR*0.84), int(cx+hudR), int(cy+hudR*0.84))
 	pxPerDeg := float32(attBox.Dy()) / 38.0
 
 	attClip := clip.Rect(attBox).Push(gtx.Ops)
@@ -337,47 +400,77 @@ func LayoutFlyViewportOverlay(gtx layout.Context, th *theme.Theme, ctrl *app.Con
 	var hor clip.Path
 	hor.Begin(gtx.Ops)
 	hor.MoveTo(rotPt(-hudR*0.95, pitchShift))
-	hor.LineTo(rotPt(-28, pitchShift))
-	hor.MoveTo(rotPt(28, pitchShift))
+	hor.LineTo(rotPt(-30, pitchShift))
+	hor.MoveTo(rotPt(30, pitchShift))
 	hor.LineTo(rotPt(hudR*0.95, pitchShift))
-	paint.FillShape(gtx.Ops, hudGreen, clip.Stroke{Path: hor.End(), Width: 1.8}.Op())
+	paint.FillShape(gtx.Ops, hudAccent, clip.Stroke{Path: hor.End(), Width: 2.0}.Op())
 
-	// Pitch ladder rungs (+5, +10, +20, +30 and -5, -10, -20).
-	var ladder clip.Path
-	ladder.Begin(gtx.Ops)
-	for _, deg := range []float32{-20, -10, -5, 5, 10, 20, 30} {
+	// Pitch ladder rungs (+5, +10, +20 deg in crisp ink, -5, -10, -20 deg in muted amber).
+	var ladderPos clip.Path
+	ladderPos.Begin(gtx.Ops)
+	for _, deg := range []float32{5, 10, 20} {
 		ly := pitchShift - deg*pxPerDeg
-		halfW := float32(34)
-		if math.Abs(float64(deg)) >= 10 {
-			halfW = 48
+		halfW := float32(36)
+		if deg >= 10 {
+			halfW = 54
 		}
-		tickDir := float32(6)
-		if deg < 0 {
-			tickDir = -6
-		}
-		ladder.MoveTo(rotPt(-halfW, ly))
-		ladder.LineTo(rotPt(-14, ly))
-		ladder.MoveTo(rotPt(14, ly))
-		ladder.LineTo(rotPt(halfW, ly))
-		ladder.MoveTo(rotPt(-halfW, ly))
-		ladder.LineTo(rotPt(-halfW, ly+tickDir))
-		ladder.MoveTo(rotPt(halfW, ly))
-		ladder.LineTo(rotPt(halfW, ly+tickDir))
+		ladderPos.MoveTo(rotPt(-halfW, ly))
+		ladderPos.LineTo(rotPt(-16, ly))
+		ladderPos.MoveTo(rotPt(16, ly))
+		ladderPos.LineTo(rotPt(halfW, ly))
+		ladderPos.MoveTo(rotPt(-halfW, ly))
+		ladderPos.LineTo(rotPt(-halfW, ly+7))
+		ladderPos.MoveTo(rotPt(halfW, ly))
+		ladderPos.LineTo(rotPt(halfW, ly+7))
 	}
-	paint.FillShape(gtx.Ops, hudGreen, clip.Stroke{Path: ladder.End(), Width: 1.3}.Op())
+	paint.FillShape(gtx.Ops, hudInk, clip.Stroke{Path: ladderPos.End(), Width: 1.5}.Op())
 
-	// Aircraft boresight waterline.
+	var ladderNeg clip.Path
+	ladderNeg.Begin(gtx.Ops)
+	for _, deg := range []float32{-20, -10, -5} {
+		ly := pitchShift - deg*pxPerDeg
+		halfW := float32(36)
+		if deg <= -10 {
+			halfW = 54
+		}
+		ladderNeg.MoveTo(rotPt(-halfW, ly))
+		ladderNeg.LineTo(rotPt(-16, ly))
+		ladderNeg.MoveTo(rotPt(16, ly))
+		ladderNeg.LineTo(rotPt(halfW, ly))
+		ladderNeg.MoveTo(rotPt(-halfW, ly))
+		ladderNeg.LineTo(rotPt(-halfW, ly-7))
+		ladderNeg.MoveTo(rotPt(halfW, ly))
+		ladderNeg.LineTo(rotPt(halfW, ly-7))
+	}
+	paint.FillShape(gtx.Ops, hudAmber, clip.Stroke{Path: ladderNeg.End(), Width: 1.5}.Op())
+
+	// Pitch ladder degree labels (drawn after paths are closed).
+	for _, deg := range []float32{-20, -10, 10, 20} {
+		ly := pitchShift - deg*pxPerDeg
+		const halfW = float32(54)
+		lblPtL := rotPt(-halfW-30, ly-7)
+		lblPtR := rotPt(halfW+6, ly-7)
+		lblTxt := fmt.Sprintf("%+02.0f", deg)
+		lblCol := hudInk
+		if deg < 0 {
+			lblCol = hudAmber
+		}
+		drawOverlayText(gtx, th, lblTxt, int(lblPtL.X), int(lblPtL.Y), unit.Sp(12), lblCol)
+		drawOverlayText(gtx, th, lblTxt, int(lblPtR.X), int(lblPtR.Y), unit.Sp(12), lblCol)
+	}
+
+	// Aircraft boresight waterline (Signal Orange).
 	var wl clip.Path
 	wl.Begin(gtx.Ops)
-	wl.MoveTo(f32.Pt(cx-24, cy))
-	wl.LineTo(f32.Pt(cx-7, cy))
-	wl.LineTo(f32.Pt(cx-7, cy+6))
-	wl.MoveTo(f32.Pt(cx+7, cy+6))
-	wl.LineTo(f32.Pt(cx+7, cy))
-	wl.LineTo(f32.Pt(cx+24, cy))
-	paint.FillShape(gtx.Ops, hudCyan, clip.Stroke{Path: wl.End(), Width: 2.0}.Op())
+	wl.MoveTo(f32.Pt(cx-26, cy))
+	wl.LineTo(f32.Pt(cx-8, cy))
+	wl.LineTo(f32.Pt(cx-8, cy+6))
+	wl.MoveTo(f32.Pt(cx+8, cy+6))
+	wl.LineTo(f32.Pt(cx+8, cy))
+	wl.LineTo(f32.Pt(cx+26, cy))
+	paint.FillShape(gtx.Ops, hudAccent, clip.Stroke{Path: wl.End(), Width: 2.2}.Op())
 
-	// Flight-Path Marker (velocity vector) displaced by AoA & Beta.
+	// Flight-Path Marker (velocity vector) displaced by AoA & Beta (Steel-Blue).
 	fpmX := cx + float32(t.BetaDeg)*pxPerDeg
 	fpmY := cy + float32(t.AoADeg)*pxPerDeg
 	var fpm clip.Path
@@ -398,100 +491,233 @@ func LayoutFlyViewportOverlay(gtx layout.Context, th *theme.Theme, ctrl *app.Con
 	fpm.LineTo(f32.Pt(fpmX+18, fpmY))
 	fpm.MoveTo(f32.Pt(fpmX, fpmY-rFPM))
 	fpm.LineTo(f32.Pt(fpmX, fpmY-13))
-	paint.FillShape(gtx.Ops, hudGreen, clip.Stroke{Path: fpm.End(), Width: 1.8}.Op())
+	paint.FillShape(gtx.Ops, hudSteel, clip.Stroke{Path: fpm.End(), Width: 1.8}.Op())
 	attClip.Pop()
 
-	// 3. Top Compass Heading Tape.
-	hdgW := min(260, sz.X/3)
-	hdgBox := image.Rect(sz.X/2-hdgW/2, 10, sz.X/2+hdgW/2, 42)
-	paint.FillShape(gtx.Ops, hudBg, clip.Rect(hdgBox).Op())
-	drawBoxOutline(gtx.Ops, hdgBox, hudDim)
-	drawOverlayText(gtx, th, fmt.Sprintf("HDG %03.0f°", t.HeadingDeg), hdgBox.Min.X+10, hdgBox.Min.Y+8, unit.Sp(13), hudGreen)
-	modeBadge := "AIRBORNE"
-	modeCol := hudCyan
-	if t.OnGround {
-		modeBadge = "RUNWAY"
-		modeCol = hudAmber
+	// 3. Top Compass Heading Tape with scrolling ticks & lubber caret.
+	hdgW := min(340, sz.X-240)
+	if hdgW < 220 {
+		hdgW = min(220, sz.X-24)
 	}
-	if t.StallWarn {
-		modeBadge = "STALL WARN"
-		modeCol = hudRed
+	hdgBox := image.Rect(sz.X/2-hdgW/2, 10, sz.X/2+hdgW/2, 48)
+	paint.FillShape(gtx.Ops, hudBg, clip.Rect(hdgBox).Op())
+	drawBoxOutline(gtx.Ops, hdgBox, hudBorder)
+	paint.FillShape(gtx.Ops, hudAccent, clip.Rect{Min: image.Pt(hdgBox.Min.X, hdgBox.Min.Y), Max: image.Pt(hdgBox.Max.X, hdgBox.Min.Y+2)}.Op())
+
+	// Draw compass tick marks across [-30..+30 deg] around current heading.
+	hdgMidX := float32(hdgBox.Min.X+hdgBox.Max.X) * 0.5
+	pxPerHdgDeg := float32(hdgW-24) / 60.0
+	baseHdg := math.Floor(t.HeadingDeg/5.0) * 5.0
+	var hdgTicks clip.Path
+	hdgTicks.Begin(gtx.Ops)
+	for off := -30.0; off <= 30.0; off += 5.0 {
+		deg := baseHdg + off
+		tx := hdgMidX + float32(deg-t.HeadingDeg)*pxPerHdgDeg
+		if tx < float32(hdgBox.Min.X+8) || tx > float32(hdgBox.Max.X-8) {
+			continue
+		}
+		tickH := float32(5)
+		if int(math.Abs(deg))%10 == 0 {
+			tickH = 9
+		}
+		hdgTicks.MoveTo(f32.Pt(tx, float32(hdgBox.Max.Y-2)))
+		hdgTicks.LineTo(f32.Pt(tx, float32(hdgBox.Max.Y-2)-tickH))
+	}
+	paint.FillShape(gtx.Ops, hudDim, clip.Stroke{Path: hdgTicks.End(), Width: 1.2}.Op())
+
+	// Center lubber caret.
+	var caret clip.Path
+	caret.Begin(gtx.Ops)
+	caret.MoveTo(f32.Pt(hdgMidX, float32(hdgBox.Max.Y-11)))
+	caret.LineTo(f32.Pt(hdgMidX-5, float32(hdgBox.Max.Y-3)))
+	caret.LineTo(f32.Pt(hdgMidX+5, float32(hdgBox.Max.Y-3)))
+	caret.Close()
+	paint.FillShape(gtx.Ops, hudAccent, clip.Outline{Path: caret.End()}.Op())
+
+	drawOverlayText(gtx, th, fmt.Sprintf("HDG %03.0f°", math.Mod(t.HeadingDeg+360, 360)), hdgBox.Min.X+10, hdgBox.Min.Y+8, unit.Sp(13), hudInk)
+	modeBadge := "TEST HUD"
+	modeCol := hudAccent
+	if ctrl.LiveFlyActive {
+		modeBadge = "AIRBORNE"
+		modeCol = hudSteel
+		if t.OnGround {
+			modeBadge = "RUNWAY"
+			modeCol = hudAmber
+		}
+		if t.StallWarn {
+			modeBadge = "STALL WARN"
+			modeCol = hudRed
+		}
 	}
 	drawOverlayText(gtx, th, modeBadge, hdgBox.Max.X-92, hdgBox.Min.Y+8, unit.Sp(12), modeCol)
 
-	// 4. Left Airspeed / Mach Tape.
-	spdBox := image.Rect(14, int(cy-82), 118, int(cy+82))
+	// 4. Left Airspeed Tape (KTAS / Mach) with graduated scale ticks.
+	spdBox := image.Rect(14, int(cy-104), 132, int(cy+104))
 	paint.FillShape(gtx.Ops, hudBg, clip.Rect(spdBox).Op())
-	drawBoxOutline(gtx.Ops, spdBox, hudDim)
-	drawOverlayText(gtx, th, "IAS / KT", spdBox.Min.X+8, spdBox.Min.Y+8, unit.Sp(12), hudDim)
-	drawOverlayText(gtx, th, fmt.Sprintf("%3.0f KT", t.AirspeedKts), spdBox.Min.X+8, int(cy)-10, unit.Sp(15), hudGreen)
-	drawOverlayText(gtx, th, fmt.Sprintf("M %.2f", t.Mach), spdBox.Min.X+8, spdBox.Max.Y-42, unit.Sp(13), hudCyan)
-	drawOverlayText(gtx, th, fmt.Sprintf("%.0f m/s", t.AirspeedMS), spdBox.Min.X+8, spdBox.Max.Y-22, unit.Sp(12), hudDim)
+	drawBoxOutline(gtx.Ops, spdBox, hudBorder)
+	paint.FillShape(gtx.Ops, hudAccent, clip.Rect{Min: image.Pt(spdBox.Min.X, spdBox.Min.Y), Max: image.Pt(spdBox.Min.X+2, spdBox.Max.Y)}.Op())
 
-	// 5. Right Altitude / VSI Tape.
-	altBox := image.Rect(sz.X-128, int(cy-82), sz.X-14, int(cy+82))
+	drawOverlayText(gtx, th, "KTAS", spdBox.Min.X+10, spdBox.Min.Y+8, unit.Sp(12), hudDim)
+	var spdTicks clip.Path
+	spdTicks.Begin(gtx.Ops)
+	for i := -3; i <= 3; i++ {
+		ty := cy + float32(i)*22
+		tickW := float32(7)
+		if i == 0 {
+			tickW = 12
+		}
+		spdTicks.MoveTo(f32.Pt(float32(spdBox.Max.X-2), ty))
+		spdTicks.LineTo(f32.Pt(float32(spdBox.Max.X-2)-tickW, ty))
+	}
+	paint.FillShape(gtx.Ops, hudDim, clip.Stroke{Path: spdTicks.End(), Width: 1.2}.Op())
+
+	spdCallout := image.Rect(spdBox.Min.X+6, int(cy)-16, spdBox.Max.X-12, int(cy)+16)
+	paint.FillShape(gtx.Ops, pal.signalTint, clip.Rect(spdCallout).Op())
+	drawBoxOutline(gtx.Ops, spdCallout, hudAccent)
+	drawOverlayText(gtx, th, fmt.Sprintf("%3.0f KT", t.AirspeedKts), spdCallout.Min.X+6, spdCallout.Min.Y+7, unit.Sp(14), hudInk)
+	drawOverlayText(gtx, th, fmt.Sprintf("M %.2f", t.Mach), spdBox.Min.X+10, spdBox.Max.Y-44, unit.Sp(13), hudAccent)
+	drawOverlayText(gtx, th, fmt.Sprintf("%.0f m/s", t.AirspeedMS), spdBox.Min.X+10, spdBox.Max.Y-24, unit.Sp(12), hudDim)
+
+	// 5. Right Altitude (m) + VSI Tape with graduated scale ticks.
+	altBox := image.Rect(sz.X-142, int(cy-104), sz.X-14, int(cy+104))
 	paint.FillShape(gtx.Ops, hudBg, clip.Rect(altBox).Op())
-	drawBoxOutline(gtx.Ops, altBox, hudDim)
-	drawOverlayText(gtx, th, "ALT / FT", altBox.Min.X+8, altBox.Min.Y+8, unit.Sp(12), hudDim)
-	drawOverlayText(gtx, th, fmt.Sprintf("%5.0f FT", t.AltFt), altBox.Min.X+8, int(cy)-10, unit.Sp(15), hudGreen)
-	drawOverlayText(gtx, th, fmt.Sprintf("%.0f m", t.AltM), altBox.Min.X+8, altBox.Max.Y-42, unit.Sp(12), hudCyan)
-	vsiCol := hudGreen
+	drawBoxOutline(gtx.Ops, altBox, hudBorder)
+	paint.FillShape(gtx.Ops, hudSteel, clip.Rect{Min: image.Pt(altBox.Max.X-2, altBox.Min.Y), Max: image.Pt(altBox.Max.X, altBox.Max.Y)}.Op())
+
+	drawOverlayText(gtx, th, "ALT / m", altBox.Min.X+14, altBox.Min.Y+8, unit.Sp(12), hudDim)
+	var altTicks clip.Path
+	altTicks.Begin(gtx.Ops)
+	for i := -3; i <= 3; i++ {
+		ty := cy + float32(i)*22
+		tickW := float32(7)
+		if i == 0 {
+			tickW = 12
+		}
+		altTicks.MoveTo(f32.Pt(float32(altBox.Min.X+2), ty))
+		altTicks.LineTo(f32.Pt(float32(altBox.Min.X+2)+tickW, ty))
+	}
+	paint.FillShape(gtx.Ops, hudDim, clip.Stroke{Path: altTicks.End(), Width: 1.2}.Op())
+
+	altCallout := image.Rect(altBox.Min.X+12, int(cy)-16, altBox.Max.X-6, int(cy)+16)
+	paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(altCallout).Op())
+	drawBoxOutline(gtx.Ops, altCallout, hudSteel)
+	drawOverlayText(gtx, th, fmt.Sprintf("%5.0f m", t.AltM), altCallout.Min.X+6, altCallout.Min.Y+7, unit.Sp(14), hudInk)
+	drawOverlayText(gtx, th, fmt.Sprintf("%.0f ft", t.AltFt), altBox.Min.X+14, altBox.Max.Y-44, unit.Sp(12), hudSteel)
+	vsiCol := hudInk
 	if t.VSIMS < -15 {
 		vsiCol = hudAmber
 	}
-	drawOverlayText(gtx, th, fmt.Sprintf("VSI %+.0f", t.VSIFpm), altBox.Min.X+8, altBox.Max.Y-22, unit.Sp(12), vsiCol)
+	drawOverlayText(gtx, th, fmt.Sprintf("VSI %+.1f m/s", t.VSIMS), altBox.Min.X+14, altBox.Max.Y-24, unit.Sp(12), vsiCol)
 
-	// 6. Bottom-Left Telemetry + Live Linked Control-Surface Bars.
-	blBox := image.Rect(14, sz.Y-158, min(296, sz.X/2-8), sz.Y-12)
+	// 6. Bottom-Left Telemetry: AoA / G-Load / Fuel (kg) / Thrust (kN) / Flap & Gear + Control Bars.
+	blTop := sz.Y - 168
+	if !ctrl.LiveFlyActive {
+		blTop = sz.Y - 126
+	}
+	blBox := image.Rect(14, blTop, min(336, sz.X/2-8), sz.Y-34)
 	paint.FillShape(gtx.Ops, hudBg, clip.Rect(blBox).Op())
-	drawBoxOutline(gtx.Ops, blBox, hudDim)
+	drawBoxOutline(gtx.Ops, blBox, hudBorder)
+	paint.FillShape(gtx.Ops, hudAccent, clip.Rect{Min: image.Pt(blBox.Min.X, blBox.Min.Y), Max: image.Pt(blBox.Min.X+2, blBox.Max.Y)}.Op())
+
 	thrLabel := fmt.Sprintf("THR %3.0f%%", t.ThrottlePct)
-	thrCol := hudGreen
+	thrCol := hudAccent
 	if t.Afterburner {
 		thrLabel = fmt.Sprintf("AB  %3.0f%%", t.ThrottlePct)
 		thrCol = hudAmber
 	}
-	drawOverlayText(gtx, th, fmt.Sprintf("G %+.1f   AOA %+.1f°", t.GLoad, t.AoADeg), blBox.Min.X+10, blBox.Min.Y+8, unit.Sp(12), hudGreen)
-	drawOverlayText(gtx, th, fmt.Sprintf("%s   %.1f kN   FUEL %.0f%%", thrLabel, t.ThrustKN, t.FuelPct), blBox.Min.X+10, blBox.Min.Y+28, unit.Sp(12), thrCol)
-
-	// Compact control surface deflection bars.
-	bars := []struct {
-		lbl string
-		val float64 // [-1..1]
-	}{
-		{"PIT", ctrl.LiveFly.Input.Pitch},
-		{"ROL", ctrl.LiveFly.Input.Roll},
-		{"YAW", ctrl.LiveFly.Input.Yaw},
-		{"FLP", ctrl.LiveFly.Input.Flaps},
-		{"BRK", ctrl.LiveFly.Input.Airbrake},
+	gearTxt := "GEAR UP"
+	gearCol := hudDim
+	if gearDown {
+		gearTxt = "GEAR DN"
+		gearCol = hudAmber
 	}
-	barY := blBox.Min.Y + 54
-	for _, b := range bars {
-		drawOverlayText(gtx, th, b.lbl, blBox.Min.X+10, barY-2, unit.Sp(12), hudDim)
-		trackX0 := blBox.Min.X + 48
-		trackX1 := blBox.Max.X - 14
-		track := image.Rect(trackX0, barY+3, trackX1, barY+11)
-		paint.FillShape(gtx.Ops, color.NRGBA{R: 0x16, G: 0x26, B: 0x20, A: 0xDD}, clip.Rect(track).Op())
-		midX := (trackX0 + trackX1) / 2
-		fillX := midX + int(float64(trackX1-trackX0)*0.5*clampF64(b.val, -1, 1))
-		xA, xB := min(midX, fillX), max(midX, fillX)
-		if xB == xA {
-			xB = xA + 2
+	drawOverlayText(gtx, th, fmt.Sprintf("AOA %+.1f°   G %+.2f   FUEL %.0f kg", t.AoADeg, t.GLoad, fuelKg), blBox.Min.X+10, blBox.Min.Y+8, unit.Sp(12), hudInk)
+	drawOverlayText(gtx, th, fmt.Sprintf("%s · %.1f kN   FLAPS %2.0f°", thrLabel, t.ThrustKN, flapDeg), blBox.Min.X+10, blBox.Min.Y+28, unit.Sp(12), thrCol)
+	drawOverlayText(gtx, th, fmt.Sprintf("%s   PITCH %+.1f°   ROLL %+.1f°", gearTxt, t.PitchDeg, t.RollDeg), blBox.Min.X+10, blBox.Min.Y+48, unit.Sp(12), gearCol)
+
+	if ctrl.LiveFlyActive {
+		bars := []struct {
+			lbl string
+			val float64
+		}{
+			{"PIT", ctrl.LiveFly.Input.Pitch},
+			{"ROL", ctrl.LiveFly.Input.Roll},
+			{"YAW", ctrl.LiveFly.Input.Yaw},
+			{"FLP", ctrl.LiveFly.Input.Flaps},
 		}
-		paint.FillShape(gtx.Ops, hudCyan, clip.Rect(image.Rect(xA, barY+3, xB, barY+11)).Op())
-		barY += 18
+		barY := blBox.Min.Y + 72
+		for _, b := range bars {
+			drawOverlayText(gtx, th, b.lbl, blBox.Min.X+10, barY-2, unit.Sp(12), hudDim)
+			trackX0 := blBox.Min.X + 48
+			trackX1 := blBox.Max.X - 12
+			track := image.Rect(trackX0, barY+3, trackX1, barY+10)
+			paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(track).Op())
+			midX := (trackX0 + trackX1) / 2
+			fillX := midX + int(float64(trackX1-trackX0)*0.5*clampF64(b.val, -1, 1))
+			xA, xB := min(midX, fillX), max(midX, fillX)
+			if xB == xA {
+				xB = xA + 2
+			}
+			paint.FillShape(gtx.Ops, hudAccent, clip.Rect(image.Rect(xA, barY+3, xB, barY+10)).Op())
+			barY += 15
+		}
 	}
 
-	// 7. Bottom-Right Interactive Quick-Toggle Custom Switches, Reset/Takeoff & Controls Legend.
-	brW := min(370, sz.X/2-8)
-	brBox := image.Rect(sz.X-brW-14, sz.Y-158, sz.X-14, sz.Y-12)
+	// 7. Bottom-Right Interactive Quick-Toggle Flight Controls & Mode Actions.
+	brW := min(374, sz.X/2-8)
+	brTop := sz.Y - 158
+	if !ctrl.LiveFlyActive {
+		brTop = sz.Y - 96
+	}
+	brBox := image.Rect(sz.X-brW-14, brTop, sz.X-14, sz.Y-34)
 	paint.FillShape(gtx.Ops, hudBg, clip.Rect(brBox).Op())
-	drawBoxOutline(gtx.Ops, brBox, hudDim)
+	drawBoxOutline(gtx.Ops, brBox, hudBorder)
 
 	brOff := op.Offset(brBox.Min).Push(gtx.Ops)
 	brGtx := gtx
 	brGtx.Constraints = layout.Exact(brBox.Size())
 	layout.UniformInset(unit.Dp(8)).Layout(brGtx, func(gtx layout.Context) layout.Dimensions {
+		if !ctrl.LiveFlyActive {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, th, &w.btnResetAir, "Launch 6-DOF Fly", true, func() {
+								if !ctrl.LiveFlyActive {
+									ctrl.ToggleLiveFlight()
+								}
+								ctrl.ResetLiveFlightAirborne()
+							})
+						}),
+						layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, th, &w.btnResetRunway, "Runway Takeoff", false, func() {
+								if !ctrl.LiveFlyActive {
+									ctrl.ToggleLiveFlight()
+								}
+								ctrl.ResetLiveFlightRunway()
+							})
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, th, &w.btnExitFly, "Hide HUD", false, func() {
+								ctrl.Viewport.ShowFlightHUD = false
+								ctrl.MarkDirty(app.DirtyLayout)
+							})
+						}),
+					)
+				}),
+				layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, "FIGHTER TEST-FLIGHT HUD · Live Aero / Prop / Plant")
+					lbl.TextSize = unit.Sp(12)
+					lbl.Color = hudDim
+					lbl.MaxLines = 1
+					return lbl.Layout(gtx)
+				}),
+			)
+		}
+
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -516,13 +742,12 @@ func LayoutFlyViewportOverlay(gtx layout.Context, th *theme.Theme, ctrl *app.Con
 			}),
 			layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				// Quick-toggle custom switches (up to 4 shown inline in HUD).
 				var swChildren []layout.FlexChild
 				for i := 0; i < len(mx.Switches) && i < 4; i++ {
 					sw := mx.Switches[i]
 					clk := w.switchClick(sw.ID)
 					swID := sw.ID
-					swLbl := fmt.Sprintf("%s", strings.ToUpper(string(sw.ID)))
+					swLbl := strings.ToUpper(string(sw.ID))
 					if sw.Hotkey != "" {
 						swLbl = fmt.Sprintf("%s[%s]", swLbl, sw.Hotkey)
 					}
@@ -556,7 +781,7 @@ func LayoutFlyViewportOverlay(gtx layout.Context, th *theme.Theme, ctrl *app.Con
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, "W/S Pitch · A/D Roll · Q/E Yaw · Shift/Ctrl Thr")
 				lbl.TextSize = unit.Sp(12)
-				lbl.Color = hudGreen
+				lbl.Color = hudInk
 				lbl.MaxLines = 1
 				return lbl.Layout(gtx)
 			}),
