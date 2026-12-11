@@ -1,7 +1,6 @@
 package scene
 
 import (
-	"bufio"
 	"bytes"
 	"compress/gzip"
 	"embed"
@@ -34,13 +33,15 @@ type EmbeddedAssetInfo struct {
 }
 
 type parsedRoleGroup struct {
-	role string
-	tris [][3]int
+	role          string
+	tris          [][3]uint32
+	smoothNormals [][3]float32 // 3*len(tris) precomputed auto-smooth normals in centered local space
 }
 
 type parsedEmbeddedAsset struct {
 	name            string
 	verts           []math3d.Vec3
+	centeredVerts   [][3]float32 // (v - rawCenter) precomputed once as float32
 	groups          []parsedRoleGroup
 	bboxMin         math3d.Vec3
 	bboxMax         math3d.Vec3
@@ -153,36 +154,54 @@ func LoadEmbeddedAssetParts(
 		return nil, err
 	}
 
-	rawCenter := math3d.Vec3{
-		X: 0.5 * (parsed.bboxMin.X + parsed.bboxMax.X),
-		Y: 0.5 * (parsed.bboxMin.Y + parsed.bboxMax.Y),
-		Z: 0.5 * (parsed.bboxMin.Z + parsed.bboxMax.Z),
-	}
 	scale := computeAxisScale(parsed.bboxMin, parsed.bboxMax, targetSize)
 	rot := eulerRotationMatrix(rotationDeg)
 
-	xformed := make([]math3d.Vec3, len(parsed.verts))
-	for i, v := range parsed.verts {
-		local := math3d.Vec3{
-			X: (v.X - rawCenter.X) * scale.X,
-			Y: (v.Y - rawCenter.Y) * scale.Y,
-			Z: (v.Z - rawCenter.Z) * scale.Z,
+	// Fold R * diag(sx, sy, sz) into a single float32 3x3 matrix for positions.
+	m00, m01, m02 := float32(rot[0]*scale.X), float32(rot[1]*scale.Y), float32(rot[2]*scale.Z)
+	m10, m11, m12 := float32(rot[3]*scale.X), float32(rot[4]*scale.Y), float32(rot[5]*scale.Z)
+	m20, m21, m22 := float32(rot[6]*scale.X), float32(rot[7]*scale.Y), float32(rot[8]*scale.Z)
+	cx, cy, cz := float32(center.X), float32(center.Y), float32(center.Z)
+
+	cVerts := parsed.centeredVerts
+	xformed := make([][3]float32, len(cVerts))
+	for i, v := range cVerts {
+		x, y, z := v[0], v[1], v[2]
+		xformed[i] = [3]float32{
+			m00*x + m01*y + m02*z + cx,
+			m10*x + m11*y + m12*z + cy,
+			m20*x + m21*y + m22*z + cz,
 		}
-		rotated := rot.mulVec(local)
-		xformed[i] = math3d.Vec3{
-			X: rotated.X + center.X,
-			Y: rotated.Y + center.Y,
-			Z: rotated.Z + center.Z,
+	}
+
+	// Normal matrix N = R * diag(1/sx, 1/sy, 1/sz). When scale is uniform,
+	// N = R is orthogonal and preserves unit length without per-vertex Sqrt.
+	uniformScale := math.Abs(scale.X-scale.Y) <= 1e-4*scale.X &&
+		math.Abs(scale.X-scale.Z) <= 1e-4*scale.X
+	var nMat [9]float32
+	if uniformScale {
+		nMat = [9]float32{
+			float32(rot[0]), float32(rot[1]), float32(rot[2]),
+			float32(rot[3]), float32(rot[4]), float32(rot[5]),
+			float32(rot[6]), float32(rot[7]), float32(rot[8]),
+		}
+	} else {
+		invSX, invSY, invSZ := 1.0/scale.X, 1.0/scale.Y, 1.0/scale.Z
+		nMat = [9]float32{
+			float32(rot[0] * invSX), float32(rot[1] * invSY), float32(rot[2] * invSZ),
+			float32(rot[3] * invSX), float32(rot[4] * invSY), float32(rot[5] * invSZ),
+			float32(rot[6] * invSX), float32(rot[7] * invSY), float32(rot[8] * invSZ),
 		}
 	}
 
 	parts := make([]MovingPartMesh, 0, len(parsed.groups))
 	panelID := uint32(1)
-	for _, g := range parsed.groups {
+	for i := range parsed.groups {
+		g := &parsed.groups[i]
 		if len(g.tris) == 0 {
 			continue
 		}
-		mb := buildRoleMeshBuffer(xformed, g.tris, compID, &panelID)
+		mb := buildRoleMeshBufferFast(xformed, g, nMat, uniformScale, compID, &panelID)
 		if mb.TriangleCount() == 0 {
 			continue
 		}
@@ -217,7 +236,23 @@ func LoadEmbeddedAssetMesh(
 		return nil, err
 	}
 
-	out := &MeshBuffer{BBox: math3d.EmptyBBox3()}
+	var totalVerts, totalIndices, totalTris int
+	for _, p := range parts {
+		if p.Mesh == nil || len(p.Mesh.Indices) == 0 {
+			continue
+		}
+		totalVerts += len(p.Mesh.Positions)
+		totalIndices += len(p.Mesh.Indices)
+		totalTris += len(p.Mesh.ComponentID)
+	}
+	out := &MeshBuffer{
+		Positions:   make([]float32, 0, totalVerts),
+		Normals:     make([]float32, 0, totalVerts),
+		Indices:     make([]uint32, 0, totalIndices),
+		ComponentID: make([]uint32, 0, totalTris),
+		PanelID:     make([]uint32, 0, totalTris),
+		BBox:        math3d.EmptyBBox3(),
+	}
 	for _, p := range parts {
 		if p.Mesh == nil || len(p.Mesh.Indices) == 0 {
 			continue
@@ -419,6 +454,118 @@ func loadParsedEmbeddedAsset(name string) (*parsedEmbeddedAsset, error) {
 	return slot.asset, nil
 }
 
+func trimASCIIBytes(b []byte) []byte {
+	start := 0
+	for start < len(b) && (b[start] == ' ' || b[start] == '\t' || b[start] == '\r' || b[start] == '\n') {
+		start++
+	}
+	end := len(b)
+	for end > start && (b[end-1] == ' ' || b[end-1] == '\t' || b[end-1] == '\r' || b[end-1] == '\n') {
+		end--
+	}
+	return b[start:end]
+}
+
+func nextASCIIToken(b []byte) (tok, rest []byte) {
+	i := 0
+	for i < len(b) && (b[i] == ' ' || b[i] == '\t') {
+		i++
+	}
+	if i >= len(b) {
+		return nil, nil
+	}
+	start := i
+	for i < len(b) && b[i] != ' ' && b[i] != '\t' {
+		i++
+	}
+	return b[start:i], b[i:]
+}
+
+func parseIntBytes(b []byte) (int, bool) {
+	if len(b) == 0 {
+		return 0, false
+	}
+	neg := false
+	i := 0
+	if b[0] == '-' {
+		neg = true
+		i = 1
+	} else if b[0] == '+' {
+		i = 1
+	}
+	if i >= len(b) {
+		return 0, false
+	}
+	val := 0
+	for ; i < len(b); i++ {
+		c := b[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		val = val*10 + int(c-'0')
+	}
+	if neg {
+		return -val, true
+	}
+	return val, true
+}
+
+var fastPow10 = [19]float64{
+	1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9,
+	1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18,
+}
+
+func parseFloatFastBytes(b []byte) (float64, error) {
+	if len(b) == 0 || len(b) > 18 {
+		return strconv.ParseFloat(string(b), 64)
+	}
+	i := 0
+	neg := false
+	if b[0] == '-' {
+		neg = true
+		i = 1
+	} else if b[0] == '+' {
+		i = 1
+	}
+	if i >= len(b) {
+		return strconv.ParseFloat(string(b), 64)
+	}
+	var mant uint64
+	digits := 0
+	fracDigits := 0
+	seenDot := false
+	for ; i < len(b); i++ {
+		c := b[i]
+		if c >= '0' && c <= '9' {
+			if digits >= 15 {
+				return strconv.ParseFloat(string(b), 64)
+			}
+			mant = mant*10 + uint64(c-'0')
+			digits++
+			if seenDot {
+				fracDigits++
+			}
+			continue
+		}
+		if c == '.' && !seenDot {
+			seenDot = true
+			continue
+		}
+		return strconv.ParseFloat(string(b), 64)
+	}
+	if digits == 0 {
+		return strconv.ParseFloat(string(b), 64)
+	}
+	v := float64(mant)
+	if fracDigits > 0 {
+		v /= fastPow10[fracDigits]
+	}
+	if neg {
+		return -v, nil
+	}
+	return v, nil
+}
+
 func parseEmbeddedOBJGzip(name string, gzData []byte) (*parsedEmbeddedAsset, error) {
 	gzr, err := gzip.NewReader(bytes.NewReader(gzData))
 	if err != nil {
@@ -426,15 +573,26 @@ func parseEmbeddedOBJGzip(name string, gzData []byte) (*parsedEmbeddedAsset, err
 	}
 	defer gzr.Close()
 
-	raw, err := io.ReadAll(io.LimitReader(gzr, maxImportedFileBytes+1))
-	if err != nil {
+	// Pre-size decompression buffer (~5x gzip ratio) to avoid io.ReadAll doubling.
+	estRaw := len(gzData)*5 + 4096
+	if estRaw > maxImportedFileBytes+1 {
+		estRaw = maxImportedFileBytes + 1
+	}
+	var rawBuf bytes.Buffer
+	rawBuf.Grow(estRaw)
+	if _, err := io.Copy(&rawBuf, io.LimitReader(gzr, maxImportedFileBytes+1)); err != nil {
 		return nil, fmt.Errorf("decompress: %w", err)
 	}
+	raw := rawBuf.Bytes()
 	if int64(len(raw)) > maxImportedFileBytes {
 		return nil, fmt.Errorf("decompressed asset exceeds %d bytes", maxImportedFileBytes)
 	}
 
-	verts := make([]math3d.Vec3, 0, 1024)
+	estVerts := len(raw) / 64
+	if estVerts < 256 {
+		estVerts = 256
+	}
+	verts := make([]math3d.Vec3, 0, estVerts)
 	groupIndex := map[string]int{}
 	groups := make([]parsedRoleGroup, 0, 8)
 	curRole := "hw_generic"
@@ -447,7 +605,7 @@ func parseEmbeddedOBJGzip(name string, gzData []byte) (*parsedEmbeddedAsset, err
 		groupIndex[role] = idx
 		groups = append(groups, parsedRoleGroup{
 			role: role,
-			tris: make([][3]int, 0, 128),
+			tris: make([][3]uint32, 0, 256),
 		})
 		return idx
 	}
@@ -455,25 +613,34 @@ func parseEmbeddedOBJGzip(name string, gzData []byte) (*parsedEmbeddedAsset, err
 	bboxMin := math3d.Vec3{X: math.Inf(1), Y: math.Inf(1), Z: math.Inf(1)}
 	bboxMax := math3d.Vec3{X: math.Inf(-1), Y: math.Inf(-1), Z: math.Inf(-1)}
 	totalTris := 0
+	faceIdx := make([]uint32, 0, 8)
 
-	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || line[0] == '#' {
+	rem := raw
+	for len(rem) > 0 {
+		var line []byte
+		if nl := bytes.IndexByte(rem, '\n'); nl >= 0 {
+			line = rem[:nl]
+			rem = rem[nl+1:]
+		} else {
+			line = rem
+			rem = nil
+		}
+		line = trimASCIIBytes(line)
+		if len(line) < 2 || line[0] == '#' {
 			continue
 		}
 
 		switch {
-		case strings.HasPrefix(line, "v "):
-			fields := strings.Fields(line[2:])
-			if len(fields) < 3 {
+		case line[0] == 'v' && line[1] == ' ':
+			t0, r := nextASCIIToken(line[2:])
+			t1, r := nextASCIIToken(r)
+			t2, _ := nextASCIIToken(r)
+			if len(t0) == 0 || len(t1) == 0 || len(t2) == 0 {
 				continue
 			}
-			x, errX := strconv.ParseFloat(fields[0], 64)
-			y, errY := strconv.ParseFloat(fields[1], 64)
-			z, errZ := strconv.ParseFloat(fields[2], 64)
+			x, errX := parseFloatFastBytes(t0)
+			y, errY := parseFloatFastBytes(t1)
+			z, errZ := parseFloatFastBytes(t2)
 			if errX != nil || errY != nil || errZ != nil {
 				continue
 			}
@@ -485,34 +652,47 @@ func parseEmbeddedOBJGzip(name string, gzData []byte) (*parsedEmbeddedAsset, err
 				return nil, errVertexCap
 			}
 			verts = append(verts, v)
-			bboxMin.X = math.Min(bboxMin.X, v.X)
-			bboxMin.Y = math.Min(bboxMin.Y, v.Y)
-			bboxMin.Z = math.Min(bboxMin.Z, v.Z)
-			bboxMax.X = math.Max(bboxMax.X, v.X)
-			bboxMax.Y = math.Max(bboxMax.Y, v.Y)
-			bboxMax.Z = math.Max(bboxMax.Z, v.Z)
+			if v.X < bboxMin.X {
+				bboxMin.X = v.X
+			}
+			if v.Y < bboxMin.Y {
+				bboxMin.Y = v.Y
+			}
+			if v.Z < bboxMin.Z {
+				bboxMin.Z = v.Z
+			}
+			if v.X > bboxMax.X {
+				bboxMax.X = v.X
+			}
+			if v.Y > bboxMax.Y {
+				bboxMax.Y = v.Y
+			}
+			if v.Z > bboxMax.Z {
+				bboxMax.Z = v.Z
+			}
 
-		case strings.HasPrefix(line, "o ") || strings.HasPrefix(line, "g "):
-			role := strings.TrimSpace(line[2:])
-			if role != "" {
-				curRole = role
+		case (line[0] == 'o' || line[0] == 'g') && line[1] == ' ':
+			roleBytes := trimASCIIBytes(line[2:])
+			if len(roleBytes) > 0 {
+				curRole = string(roleBytes)
 				ensureGroup(curRole)
 			}
 
-		case strings.HasPrefix(line, "f "):
-			fields := strings.Fields(line[2:])
-			if len(fields) < 3 {
-				continue
-			}
-			faceIdx := make([]int, 0, len(fields))
+		case line[0] == 'f' && line[1] == ' ':
+			faceIdx = faceIdx[:0]
+			r := line[2:]
 			valid := true
-			for _, tok := range fields {
-				idxStr := tok
-				if slash := strings.IndexByte(tok, '/'); slash >= 0 {
-					idxStr = tok[:slash]
+			for len(r) > 0 {
+				var tok []byte
+				tok, r = nextASCIIToken(r)
+				if len(tok) == 0 {
+					break
 				}
-				rawIdx, errIdx := strconv.Atoi(idxStr)
-				if errIdx != nil || rawIdx == 0 {
+				if slash := bytes.IndexByte(tok, '/'); slash >= 0 {
+					tok = tok[:slash]
+				}
+				rawIdx, ok := parseIntBytes(tok)
+				if !ok || rawIdx == 0 {
 					valid = false
 					break
 				}
@@ -526,7 +706,7 @@ func parseEmbeddedOBJGzip(name string, gzData []byte) (*parsedEmbeddedAsset, err
 					valid = false
 					break
 				}
-				faceIdx = append(faceIdx, vi)
+				faceIdx = append(faceIdx, uint32(vi))
 			}
 			if !valid || len(faceIdx) < 3 {
 				continue
@@ -537,7 +717,7 @@ func parseEmbeddedOBJGzip(name string, gzData []byte) (*parsedEmbeddedAsset, err
 				if totalTris >= maxImportedTriangles {
 					return nil, errTriangleCap
 				}
-				groups[gi].tris = append(groups[gi].tris, [3]int{
+				groups[gi].tris = append(groups[gi].tris, [3]uint32{
 					faceIdx[0],
 					faceIdx[k],
 					faceIdx[k+1],
@@ -546,22 +726,73 @@ func parseEmbeddedOBJGzip(name string, gzData []byte) (*parsedEmbeddedAsset, err
 			}
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("scan obj: %w", err)
-	}
 	if len(verts) == 0 || totalTris == 0 {
 		return nil, errEmptyMesh
+	}
+
+	// Precompute centered local float32 vertices and per-group auto-smooth normals
+	// once at load time so warm instancing only applies the 3x3 linear transform.
+	rawCenter := math3d.Vec3{
+		X: 0.5 * (bboxMin.X + bboxMax.X),
+		Y: 0.5 * (bboxMin.Y + bboxMax.Y),
+		Z: 0.5 * (bboxMin.Z + bboxMax.Z),
+	}
+	centeredVerts := make([][3]float32, len(verts))
+	for i, v := range verts {
+		centeredVerts[i] = [3]float32{
+			float32(v.X - rawCenter.X),
+			float32(v.Y - rawCenter.Y),
+			float32(v.Z - rawCenter.Z),
+		}
+	}
+	for gi := range groups {
+		precomputeRoleGroupSmoothNormals(centeredVerts, &groups[gi])
 	}
 
 	return &parsedEmbeddedAsset{
 		name:            name,
 		verts:           verts,
+		centeredVerts:   centeredVerts,
 		groups:          groups,
 		bboxMin:         bboxMin,
 		bboxMax:         bboxMax,
 		totalTris:       totalTris,
 		compressedBytes: len(gzData),
 	}, nil
+}
+
+func precomputeRoleGroupSmoothNormals(centeredVerts [][3]float32, g *parsedRoleGroup) {
+	if len(g.tris) == 0 {
+		return
+	}
+	validTris := make([][3]uint32, 0, len(g.tris))
+	positions := make([]float32, 0, len(g.tris)*9)
+	indices := make([]uint32, 0, len(g.tris)*3)
+	for _, t := range g.tris {
+		a, b, c := centeredVerts[t[0]], centeredVerts[t[1]], centeredVerts[t[2]]
+		e1x, e1y, e1z := float64(b[0]-a[0]), float64(b[1]-a[1]), float64(b[2]-a[2])
+		e2x, e2y, e2z := float64(c[0]-a[0]), float64(c[1]-a[1]), float64(c[2]-a[2])
+		nx := e1y*e2z - e1z*e2y
+		ny := e1z*e2x - e1x*e2z
+		nz := e1x*e2y - e1y*e2x
+		if nx*nx+ny*ny+nz*nz < 1e-24 {
+			continue
+		}
+		base := uint32(len(positions) / 3)
+		positions = append(positions, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
+		indices = append(indices, base, base+1, base+2)
+		validTris = append(validTris, t)
+	}
+	g.tris = validTris
+	if len(validTris) == 0 {
+		return
+	}
+	tmp := &MeshBuffer{
+		Positions: positions,
+		Indices:   indices,
+	}
+	tmp.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+	g.smoothNormals = tmp.SmoothNormals
 }
 
 func computeAxisScale(bmin, bmax, targetSize math3d.Vec3) math3d.Vec3 {
@@ -611,50 +842,112 @@ func (m mat3) mulVec(v math3d.Vec3) math3d.Vec3 {
 	}
 }
 
-func buildRoleMeshBuffer(
-	verts []math3d.Vec3,
-	tris [][3]int,
+func buildRoleMeshBufferFast(
+	verts [][3]float32,
+	g *parsedRoleGroup,
+	nMat [9]float32,
+	uniformScale bool,
 	compID uint32,
 	panelID *uint32,
 ) *MeshBuffer {
-	mb := &MeshBuffer{
-		Positions:   make([]float32, 0, len(tris)*9),
-		Normals:     make([]float32, 0, len(tris)*9),
-		Indices:     make([]uint32, 0, len(tris)*3),
-		ComponentID: make([]uint32, 0, len(tris)),
-		PanelID:     make([]uint32, 0, len(tris)),
-		BBox:        math3d.EmptyBBox3(),
+	tris := g.tris
+	srcNormals := g.smoothNormals
+	nTris := len(tris)
+	if nTris == 0 {
+		return &MeshBuffer{BBox: math3d.EmptyBBox3()}
 	}
 
-	for _, t := range tris {
+	positions := make([]float32, nTris*9)
+	normals := make([]float32, nTris*9)
+	smoothNormals := make([][3]float32, nTris*3)
+	indices := make([]uint32, nTris*3)
+	compIDs := make([]uint32, nTris)
+	panelIDs := make([]uint32, nTris)
+
+	n00, n01, n02 := nMat[0], nMat[1], nMat[2]
+	n10, n11, n12 := nMat[3], nMat[4], nMat[5]
+	n20, n21, n22 := nMat[6], nMat[7], nMat[8]
+
+	minX, minY, minZ := float32(math.Inf(1)), float32(math.Inf(1)), float32(math.Inf(1))
+	maxX, maxY, maxZ := float32(math.Inf(-1)), float32(math.Inf(-1)), float32(math.Inf(-1))
+	pid := *panelID
+
+	for ti, t := range tris {
 		a, b, c := verts[t[0]], verts[t[1]], verts[t[2]]
-		ab := math3d.Vec3{X: b.X - a.X, Y: b.Y - a.Y, Z: b.Z - a.Z}
-		ac := math3d.Vec3{X: c.X - a.X, Y: c.Y - a.Y, Z: c.Z - a.Z}
-		n := math3d.Vec3{
-			X: ab.Y*ac.Z - ab.Z*ac.Y,
-			Y: ab.Z*ac.X - ab.X*ac.Z,
-			Z: ab.X*ac.Y - ab.Y*ac.X,
-		}
-		nLen := math.Sqrt(n.X*n.X + n.Y*n.Y + n.Z*n.Z)
-		if nLen < 1e-12 {
-			continue
-		}
-		nx, ny, nz := float32(n.X/nLen), float32(n.Y/nLen), float32(n.Z/nLen)
+		pBase := ti * 9
+		positions[pBase] = a[0]
+		positions[pBase+1] = a[1]
+		positions[pBase+2] = a[2]
+		positions[pBase+3] = b[0]
+		positions[pBase+4] = b[1]
+		positions[pBase+5] = b[2]
+		positions[pBase+6] = c[0]
+		positions[pBase+7] = c[1]
+		positions[pBase+8] = c[2]
 
-		base := uint32(len(mb.Positions) / 3)
-		for _, p := range [3]math3d.Vec3{a, b, c} {
-			mb.Positions = append(mb.Positions, float32(p.X), float32(p.Y), float32(p.Z))
-			mb.Normals = append(mb.Normals, nx, ny, nz)
+		for _, p := range [3][3]float32{a, b, c} {
+			if p[0] < minX {
+				minX = p[0]
+			}
+			if p[0] > maxX {
+				maxX = p[0]
+			}
+			if p[1] < minY {
+				minY = p[1]
+			}
+			if p[1] > maxY {
+				maxY = p[1]
+			}
+			if p[2] < minZ {
+				minZ = p[2]
+			}
+			if p[2] > maxZ {
+				maxZ = p[2]
+			}
 		}
-		mb.Indices = append(mb.Indices, base, base+1, base+2)
-		mb.ComponentID = append(mb.ComponentID, compID)
-		mb.PanelID = append(mb.PanelID, *panelID)
-		*panelID++
+
+		cBase := ti * 3
+		indices[cBase] = uint32(cBase)
+		indices[cBase+1] = uint32(cBase + 1)
+		indices[cBase+2] = uint32(cBase + 2)
+		compIDs[ti] = compID
+		panelIDs[ti] = pid
+		pid++
+
+		for k := range 3 {
+			sn := srcNormals[cBase+k]
+			nx := n00*sn[0] + n01*sn[1] + n02*sn[2]
+			ny := n10*sn[0] + n11*sn[1] + n12*sn[2]
+			nz := n20*sn[0] + n21*sn[1] + n22*sn[2]
+			if !uniformScale {
+				if l := float32(math.Sqrt(float64(nx*nx + ny*ny + nz*nz))); l > 1e-6 {
+					invL := 1.0 / l
+					nx *= invL
+					ny *= invL
+					nz *= invL
+				}
+			}
+			smoothNormals[cBase+k] = [3]float32{nx, ny, nz}
+			nb := pBase + k*3
+			normals[nb] = nx
+			normals[nb+1] = ny
+			normals[nb+2] = nz
+		}
 	}
+	*panelID = pid
 
-	mb.ComputeBBox()
-	mb.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
-	return mb
+	return &MeshBuffer{
+		Positions:     positions,
+		Normals:       normals,
+		SmoothNormals: smoothNormals,
+		Indices:       indices,
+		ComponentID:   compIDs,
+		PanelID:       panelIDs,
+		BBox: math3d.BBox3{
+			Min: math3d.Vec3{X: float64(minX), Y: float64(minY), Z: float64(minZ)},
+			Max: math3d.Vec3{X: float64(maxX), Y: float64(maxY), Z: float64(maxZ)},
+		},
+	}
 }
 
 func embeddedRoleColor(role string) color.RGBA {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/livery"
@@ -301,4 +302,108 @@ func TestVulkanDaphne02ShadedEdgesAndNormalMap(t *testing.T) {
 		saveTestPNG(t, "/tmp/verify_vk_shaded_with_edges.png", imgEdges34)
 		saveTestPNG(t, "/tmp/verify_vk_wireframe_hlr.png", imgWire34)
 	}
+}
+
+func loadDaphne02BundleForBench(tb testing.TB) *storage.ProjectBundle {
+	tb.Helper()
+	bundlePath := filepath.Join("..", "..", "..", "examples", "daphne-02", "daphne_02.aperture")
+	bundle, err := storage.LoadProjectBundleFile(bundlePath)
+	if err != nil {
+		tb.Fatalf("LoadProjectBundleFile(%q): %v", bundlePath, err)
+	}
+	return bundle
+}
+
+func BenchmarkBuildAircraftPreviewMesh_Daphne02(b *testing.B) {
+	bundle := loadDaphne02BundleForBench(b)
+	m := bundle.Aircraft
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		mesh := scene.BuildAircraftPreviewMesh(m)
+		if mesh.TriangleCount() == 0 {
+			b.Fatal("empty mesh")
+		}
+	}
+}
+
+func BenchmarkBuildHardwarePartsWarm_Daphne02(b *testing.B) {
+	bundle := loadDaphne02BundleForBench(b)
+	hwLayout := bundle.Hardware
+	if hwLayout == nil {
+		hwLayout = hardware.DefaultLayoutForModel(bundle.Aircraft)
+	}
+	// Warm up embedded asset cache once before timing.
+	_ = scene.BuildHardwareParts(hwLayout, nil)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		parts := scene.BuildHardwareParts(hwLayout, nil)
+		if len(parts) == 0 {
+			b.Fatal("empty hardware parts")
+		}
+	}
+}
+
+func BenchmarkExtractMeshCADHardEdges_Daphne02(b *testing.B) {
+	bundle := loadDaphne02BundleForBench(b)
+	mesh := scene.BuildAircraftPreviewMesh(bundle.Aircraft)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		edges := ExtractMeshCADHardEdges(mesh, DefaultCADCreaseAngleDeg)
+		if len(edges) == 0 {
+			b.Fatal("no hard edges")
+		}
+	}
+}
+
+func TestDaphne02PerfAndEdgeCount(t *testing.T) {
+	bundle := loadDaphne02BundleForBench(t)
+	m := bundle.Aircraft
+	hwLayout := bundle.Hardware
+	if hwLayout == nil {
+		hwLayout = hardware.DefaultLayoutForModel(m)
+	}
+
+	t0 := time.Now()
+	mesh := scene.BuildAircraftPreviewMesh(m)
+	meshDur := time.Since(t0)
+
+	t1 := time.Now()
+	hwCold := scene.BuildHardwareParts(hwLayout, nil)
+	hwColdDur := time.Since(t1)
+
+	t2 := time.Now()
+	hwWarm := scene.BuildHardwareParts(hwLayout, nil)
+	hwWarmDur := time.Since(t2)
+
+	t3 := time.Now()
+	edges := ExtractMeshCADHardEdges(mesh, DefaultCADCreaseAngleDeg)
+	edgeDur := time.Since(t3)
+
+	hwTris := 0
+	for _, p := range hwWarm {
+		if p.Mesh != nil {
+			hwTris += p.Mesh.TriangleCount()
+		}
+	}
+	if len(hwCold) != len(hwWarm) || hwTris == 0 {
+		t.Fatalf("unexpected hardware parts cold=%d warm=%d tris=%d", len(hwCold), len(hwWarm), hwTris)
+	}
+	if len(edges) != 7372 {
+		t.Fatalf("expected 7372 Daphne-02 CAD hard edges, got %d", len(edges))
+	}
+	t.Logf(
+		"Daphne-02: BuildAircraftPreviewMesh(%d tris)=%v | BuildHardwareParts COLD(%d tris)=%v | WARM=%v | ExtractMeshCADHardEdges(%d edges)=%v",
+		mesh.TriangleCount(),
+		meshDur,
+		hwTris,
+		hwColdDur,
+		hwWarmDur,
+		len(edges),
+		edgeDur,
+	)
 }
