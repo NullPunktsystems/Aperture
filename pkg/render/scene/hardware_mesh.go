@@ -28,7 +28,16 @@ func buildHardwareMeshWithEntry(item hardware.HardwareItem, entry hardware.Catal
 	}
 	if customPath != "" {
 		if customMB, err := LoadCustomHardwareMesh(customPath, math3d.Vec3{X: L, Y: W, Z: H}, center, compID); err == nil && customMB != nil && customMB.TriangleCount() > 0 {
+			rotateMeshBufferAbout(customMB, center, item.RotationDeg)
 			return customMB
+		}
+	}
+
+	if item.Category != hardware.CategoryEngine {
+		if assetName := ResolveEmbeddedAssetForHardware(item.CatalogID, string(item.Category), string(entry.NozzleStyle)); assetName != "" {
+			if embMB, err := LoadEmbeddedAssetMesh(assetName, math3d.Vec3{X: L, Y: W, Z: H}, center, item.RotationDeg, compID); err == nil && embMB != nil && embMB.TriangleCount() > 0 {
+				return embMB
+			}
 		}
 	}
 
@@ -92,6 +101,7 @@ func buildHardwareMeshWithEntry(item hardware.HardwareItem, entry hardware.Catal
 
 	mb.ComputeBBox()
 	mb.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+	rotateMeshBufferAbout(mb, center, item.RotationDeg)
 	return mb
 }
 
@@ -113,12 +123,16 @@ func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]boo
 		if customPath == "" {
 			customPath = strings.TrimSpace(entry.CustomMeshPath)
 		}
+		centers := it.InstanceCenters()
+		rots := it.InstanceRotations()
+
 		if it.Category == hardware.CategoryEngine && customPath == "" {
 			isJet := isJetHardwareEngine(it, entry)
-			centers := it.InstanceCenters()
-			for _, c := range centers {
+			for idx, c := range centers {
+				rot := rots[idx]
 				single := it
 				single.PositionCAD = c
+				single.RotationDeg = rot
 				single.Symmetric = false
 				engParts := BuildEngineParts(single, entry, compID)
 				for i := range engParts {
@@ -130,12 +144,53 @@ func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]boo
 				parts = append(parts, engParts...)
 				if isJet {
 					if plumePart, ok := buildExhaustPlumePart(single, c, compID, isClash); ok {
+						rotateMeshBufferAbout(plumePart.Mesh, c, rot)
 						parts = append(parts, plumePart)
 					}
 				}
 				compID++
 			}
 			continue
+		}
+
+		if customPath == "" {
+			if assetName := ResolveEmbeddedAssetForHardware(it.CatalogID, string(it.Category), string(entry.NozzleStyle)); assetName != "" {
+				L := math.Max(it.LengthM, 0.05)
+				W := math.Max(it.WidthM, 0.05)
+				H := math.Max(it.HeightM, 0.05)
+				external := it.Mount == hardware.MountExternal
+				allLoaded := true
+				var itemParts []MovingPartMesh
+				baseCompID := compID
+				for idx, c := range centers {
+					embParts, err := LoadEmbeddedAssetParts(
+						assetName,
+						math3d.Vec3{X: L, Y: W, Z: H},
+						c,
+						rots[idx],
+						baseCompID+uint32(idx),
+						external,
+					)
+					if err != nil || len(embParts) == 0 {
+						allLoaded = false
+						break
+					}
+					for i := range embParts {
+						if isClash {
+							embParts[i].Role = role
+							embParts[i].Color = color.RGBA{}
+						} else if assetName == "exhaust_nozzle_cd" && embParts[i].Role == "hw_engine_nozzle" {
+							embParts[i].Role = "hw_exhaust_shroud"
+						}
+					}
+					itemParts = append(itemParts, embParts...)
+				}
+				if allLoaded && len(itemParts) > 0 {
+					parts = append(parts, itemParts...)
+					compID += uint32(len(centers))
+					continue
+				}
+			}
 		}
 
 		catID := strings.ToLower(strings.TrimSpace(it.CatalogID))
@@ -150,8 +205,13 @@ func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]boo
 			}
 		}
 
-		for _, c := range it.InstanceCenters() {
-			mb := buildHardwareMeshWithEntry(it, entry, c, compID)
+		for idx, c := range centers {
+			rot := rots[idx]
+			single := it
+			single.PositionCAD = c
+			single.RotationDeg = rot
+			single.Symmetric = false
+			mb := buildHardwareMeshWithEntry(single, entry, c, compID)
 			if mb == nil || mb.TriangleCount() == 0 {
 				continue
 			}
@@ -161,7 +221,8 @@ func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]boo
 				External: it.Mount == hardware.MountExternal,
 			})
 			if it.Category == hardware.CategoryEngine && isJetHardwareEngine(it, entry) {
-				if plumePart, ok := buildExhaustPlumePart(it, c, compID, isClash); ok {
+				if plumePart, ok := buildExhaustPlumePart(single, c, compID, isClash); ok {
+					rotateMeshBufferAbout(plumePart.Mesh, c, rot)
 					parts = append(parts, plumePart)
 				}
 			}
