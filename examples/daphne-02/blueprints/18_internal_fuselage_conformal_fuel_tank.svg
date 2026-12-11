@@ -828,8 +828,8 @@
     <line x1="5902.640" y1="3723.571" x2="5822.640" y2="3723.571"/>
     <line x1="5902.640" y1="3172.429" x2="5822.640" y2="3172.429"/>
     <line x1="5842.640" y1="3723.571" x2="5842.640" y2="3172.429"/>
-    <line x1="7403.360" y1="3310.215" x2="7463.360" y2="3224.520"/>
-    <line x1="7463.360" y1="3224.520" x2="7563.360" y2="3224.520"/>
+    <line x1="7403.360" y1="3310.215" x2="7458.360" y2="3226.520"/>
+    <line x1="7458.360" y1="3226.520" x2="7776.960" y2="3226.520"/>
     <line x1="5266.000" y1="4270.000" x2="5266.000" y2="4210.000"/>
     <line x1="5386.000" y1="4270.000" x2="5386.000" y2="4210.000"/>
     <path d="M1161.900 1846.400 L1189.900 1846.400 L1175.900 1870.400 Z"/>
@@ -851,7 +851,7 @@
     <path d="M7403.360 3843.571 L7367.360 3849.571 L7367.360 3837.571 Z" fill="#000000" stroke="none"/>
     <path d="M5842.640 3723.571 L5836.640 3687.571 L5848.640 3687.571 Z" fill="#000000" stroke="none"/>
     <path d="M5842.640 3172.429 L5848.640 3208.429 L5836.640 3208.429 Z" fill="#000000" stroke="none"/>
-    <path d="M7403.360 3310.215 L7419.093 3277.283 L7428.923 3284.166 Z" fill="#000000" stroke="none"/>
+    <path d="M7403.360 3310.215 L7418.116 3276.834 L7428.145 3283.424 Z" fill="#000000" stroke="none"/>
     <path d="M5156.000 4270.000 L5451.000 4270.000 L5451.000 4210.000 L5156.000 4210.000 Z"/>
     <text x="330.000" y="260.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="44.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ISO 128 3D-CAD PART BLUEPRINT: INTERNAL FUSELAGE CONFORMAL FUEL TANK (FUEL)</text>
     <text x="1175.900" y="1964.400" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>

@@ -2808,8 +2808,8 @@
     <line x1="5902.640" y1="3718.077" x2="5822.640" y2="3718.077"/>
     <line x1="5902.640" y1="3177.923" x2="5822.640" y2="3177.923"/>
     <line x1="5842.640" y1="3718.077" x2="5842.640" y2="3177.923"/>
-    <line x1="7403.360" y1="3312.962" x2="7463.360" y2="3229.136"/>
-    <line x1="7463.360" y1="3229.136" x2="7563.360" y2="3229.136"/>
+    <line x1="7403.360" y1="3312.962" x2="7458.360" y2="3231.136"/>
+    <line x1="7458.360" y1="3231.136" x2="7776.960" y2="3231.136"/>
     <line x1="5266.000" y1="4270.000" x2="5266.000" y2="4210.000"/>
     <line x1="5386.000" y1="4270.000" x2="5386.000" y2="4210.000"/>
     <path d="M1305.900 1966.400 L1333.900 1966.400 L1319.900 1990.400 Z"/>
@@ -2834,7 +2834,7 @@
     <path d="M7403.360 3838.077 L7367.360 3844.077 L7367.360 3832.077 Z" fill="#000000" stroke="none"/>
     <path d="M5842.640 3718.077 L5836.640 3682.077 L5848.640 3682.077 Z" fill="#000000" stroke="none"/>
     <path d="M5842.640 3177.923 L5848.640 3213.923 L5836.640 3213.923 Z" fill="#000000" stroke="none"/>
-    <path d="M7403.360 3312.962 L7419.434 3280.196 L7429.192 3287.180 Z" fill="#000000" stroke="none"/>
+    <path d="M7403.360 3312.962 L7418.463 3279.737 L7428.422 3286.431 Z" fill="#000000" stroke="none"/>
     <path d="M5156.000 4270.000 L5451.000 4270.000 L5451.000 4210.000 L5156.000 4210.000 Z"/>
     <text x="330.000" y="260.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="44.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ISO 128 3D-CAD PART BLUEPRINT: ACES II EJECTION SEAT &amp; PRESSURIZED COCKPIT TUB (COCKPIT)</text>
     <text x="1319.900" y="2084.400" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>

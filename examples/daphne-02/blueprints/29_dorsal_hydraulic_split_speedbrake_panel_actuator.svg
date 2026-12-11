@@ -548,8 +548,8 @@
     <line x1="5932.640" y1="3495.293" x2="5932.640" y2="3605.293"/>
     <line x1="7403.360" y1="3495.293" x2="7403.360" y2="3605.293"/>
     <line x1="5932.640" y1="3585.293" x2="7403.360" y2="3585.293"/>
-    <line x1="7403.360" y1="3439.354" x2="7463.360" y2="3441.474"/>
-    <line x1="7463.360" y1="3441.474" x2="7563.360" y2="3441.474"/>
+    <line x1="7403.360" y1="3439.354" x2="7458.360" y2="3443.474"/>
+    <line x1="7458.360" y1="3443.474" x2="7760.160" y2="3443.474"/>
     <line x1="5266.000" y1="4270.000" x2="5266.000" y2="4210.000"/>
     <line x1="5386.000" y1="4270.000" x2="5386.000" y2="4210.000"/>
     <path d="M1357.900 1688.900 L1385.900 1688.900 L1371.900 1712.900 Z"/>
@@ -569,7 +569,7 @@
     <path d="M6875.418 1332.737 L6911.469 1327.052 L6911.364 1339.052 Z" fill="#000000" stroke="none"/>
     <path d="M5932.640 3585.293 L5968.640 3579.293 L5968.640 3591.293 Z" fill="#000000" stroke="none"/>
     <path d="M7403.360 3585.293 L7367.360 3591.293 L7367.360 3579.293 Z" fill="#000000" stroke="none"/>
-    <path d="M7403.360 3439.354 L7439.549 3434.629 L7439.126 3446.621 Z" fill="#000000" stroke="none"/>
+    <path d="M7403.360 3439.354 L7439.708 3436.060 L7438.811 3448.026 Z" fill="#000000" stroke="none"/>
     <path d="M5156.000 4270.000 L5451.000 4270.000 L5451.000 4210.000 L5156.000 4210.000 Z"/>
     <text x="330.000" y="260.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="44.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ISO 128 3D-CAD PART BLUEPRINT: DORSAL HYDRAULIC SPLIT SPEEDBRAKE PANEL + ACTUATOR (GEAR)</text>
     <text x="1371.900" y="1806.900" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>

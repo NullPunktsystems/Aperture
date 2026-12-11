@@ -3001,8 +3001,8 @@
     <line x1="5902.640" y1="3671.165" x2="5822.640" y2="3671.165"/>
     <line x1="5902.640" y1="3224.835" x2="5822.640" y2="3224.835"/>
     <line x1="5842.640" y1="3671.165" x2="5842.640" y2="3224.835"/>
-    <line x1="7403.360" y1="3336.418" x2="7463.360" y2="3268.542"/>
-    <line x1="7463.360" y1="3268.542" x2="7563.360" y2="3268.542"/>
+    <line x1="7403.360" y1="3336.418" x2="7458.360" y2="3270.542"/>
+    <line x1="7458.360" y1="3270.542" x2="7776.960" y2="3270.542"/>
     <line x1="5266.000" y1="4270.000" x2="5266.000" y2="4210.000"/>
     <line x1="5386.000" y1="4270.000" x2="5386.000" y2="4210.000"/>
     <path d="M1437.900 1738.900 L1465.900 1738.900 L1451.900 1762.900 Z"/>
@@ -3025,7 +3025,7 @@
     <path d="M7403.360 3791.165 L7367.360 3797.165 L7367.360 3785.165 Z" fill="#000000" stroke="none"/>
     <path d="M5842.640 3671.165 L5836.640 3635.165 L5848.640 3635.165 Z" fill="#000000" stroke="none"/>
     <path d="M5842.640 3224.835 L5848.640 3260.835 L5836.640 3260.835 Z" fill="#000000" stroke="none"/>
-    <path d="M7403.360 3336.418 L7422.707 3305.471 L7431.698 3313.419 Z" fill="#000000" stroke="none"/>
+    <path d="M7403.360 3336.418 L7421.826 3304.938 L7431.038 3312.628 Z" fill="#000000" stroke="none"/>
     <path d="M5156.000 4270.000 L5451.000 4270.000 L5451.000 4210.000 L5156.000 4210.000 Z"/>
     <text x="330.000" y="260.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="44.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ISO 128 3D-CAD PART BLUEPRINT: BRAIDED TI-6AL-4V HIGH-PRESSURE FUEL TRANSFER LINE &amp; BOOST MANIFO</text>
     <text x="1451.900" y="1856.900" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>

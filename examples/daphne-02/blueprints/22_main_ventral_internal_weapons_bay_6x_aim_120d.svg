@@ -1728,8 +1728,8 @@
     <line x1="5902.640" y1="3704.558" x2="5822.640" y2="3704.558"/>
     <line x1="5902.640" y1="3191.442" x2="5822.640" y2="3191.442"/>
     <line x1="5842.640" y1="3704.558" x2="5842.640" y2="3191.442"/>
-    <line x1="7403.360" y1="3319.721" x2="7463.360" y2="3240.491"/>
-    <line x1="7463.360" y1="3240.491" x2="7563.360" y2="3240.491"/>
+    <line x1="7403.360" y1="3319.721" x2="7458.360" y2="3242.491"/>
+    <line x1="7458.360" y1="3242.491" x2="7776.960" y2="3242.491"/>
     <line x1="5266.000" y1="4270.000" x2="5266.000" y2="4210.000"/>
     <line x1="5386.000" y1="4270.000" x2="5386.000" y2="4210.000"/>
     <path d="M1281.900 1711.400 L1309.900 1711.400 L1295.900 1735.400 Z"/>
@@ -1753,7 +1753,7 @@
     <path d="M7403.360 3824.558 L7367.360 3830.558 L7367.360 3818.558 Z" fill="#000000" stroke="none"/>
     <path d="M5842.640 3704.558 L5836.640 3668.558 L5848.640 3668.558 Z" fill="#000000" stroke="none"/>
     <path d="M5842.640 3191.442 L5848.640 3227.442 L5836.640 3227.442 Z" fill="#000000" stroke="none"/>
-    <path d="M7403.360 3319.721 L7420.310 3287.399 L7429.877 3294.644 Z" fill="#000000" stroke="none"/>
+    <path d="M7403.360 3319.721 L7419.356 3286.917 L7429.131 3293.878 Z" fill="#000000" stroke="none"/>
     <path d="M5156.000 4270.000 L5451.000 4270.000 L5451.000 4210.000 L5156.000 4210.000 Z"/>
     <text x="330.000" y="260.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="44.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ISO 128 3D-CAD PART BLUEPRINT: MAIN VENTRAL INTERNAL WEAPONS BAY (6X AIM-120D) (WEAPONS)</text>
     <text x="1295.900" y="1829.400" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>

@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/aperture/pkg/kinematics"
 	"github.com/cinderflaer/aperture/pkg/livery"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/render/camera"
@@ -186,55 +185,7 @@ func buildDaphne02SceneForTest(t *testing.T) *scene.Scene {
 		hwLayout = hardware.DefaultLayoutForModel(m)
 	}
 	if hwLayout != nil {
-		for _, hm := range hardware.BuildHardwareMeshes(hwLayout, nil) {
-			if hm.Mesh == nil {
-				continue
-			}
-			rb := hm.Mesh.ToRenderBuffers()
-			if rb == nil || len(rb.Positions) == 0 || len(rb.Indices) == 0 {
-				continue
-			}
-			mb := &scene.MeshBuffer{
-				Positions:   rb.Positions,
-				Normals:     rb.Normals,
-				Indices:     rb.Indices,
-				ComponentID: rb.ComponentID,
-				PanelID:     rb.PanelID,
-				BBox:        math3d.EmptyBBox3(),
-			}
-			mb.ComputeBBox()
-			hwParts = append(hwParts, scene.MovingPartMesh{
-				Mesh:     mb,
-				Role:     hm.Role,
-				External: hm.Mount == hardware.MountExternal,
-			})
-		}
-	}
-
-	var movingParts []scene.MovingPartMesh
-	if rig := kinematics.DefaultRigForModel(m); rig != nil {
-		for _, pm := range kinematics.BuildArticulatedMeshes(m, rig) {
-			if pm.Mesh == nil {
-				continue
-			}
-			rb := pm.Mesh.ToRenderBuffers()
-			if rb == nil || len(rb.Positions) == 0 || len(rb.Indices) == 0 {
-				continue
-			}
-			mb := &scene.MeshBuffer{
-				Positions:   rb.Positions,
-				Normals:     rb.Normals,
-				Indices:     rb.Indices,
-				ComponentID: rb.ComponentID,
-				PanelID:     rb.PanelID,
-				BBox:        math3d.EmptyBBox3(),
-			}
-			mb.ComputeBBox()
-			movingParts = append(movingParts, scene.MovingPartMesh{
-				Mesh: mb,
-				Role: pm.Role,
-			})
-		}
+		hwParts = scene.BuildHardwareParts(hwLayout, nil)
 	}
 
 	return &scene.Scene{
@@ -242,7 +193,6 @@ func buildDaphne02SceneForTest(t *testing.T) *scene.Scene {
 		CompNames:     compNames,
 		Livery:        liv,
 		HardwareParts: hwParts,
-		MovingParts:   movingParts,
 	}
 }
 

@@ -652,8 +652,8 @@
     <line x1="5902.640" y1="3971.840" x2="5822.640" y2="3971.840"/>
     <line x1="5902.640" y1="2924.160" x2="5822.640" y2="2924.160"/>
     <line x1="5842.640" y1="3971.840" x2="5842.640" y2="2924.160"/>
-    <line x1="7403.360" y1="3186.080" x2="7463.360" y2="3015.974"/>
-    <line x1="7463.360" y1="3015.974" x2="7563.360" y2="3015.974"/>
+    <line x1="7403.360" y1="3186.080" x2="7458.360" y2="3017.974"/>
+    <line x1="7458.360" y1="3017.974" x2="7776.960" y2="3017.974"/>
     <line x1="5266.000" y1="4270.000" x2="5266.000" y2="4210.000"/>
     <line x1="5386.000" y1="4270.000" x2="5386.000" y2="4210.000"/>
     <path d="M1428.567 1993.067 L1456.567 1993.067 L1442.567 2017.067 Z"/>
@@ -676,7 +676,7 @@
     <path d="M7403.360 4091.840 L7367.360 4097.840 L7367.360 4085.840 Z" fill="#000000" stroke="none"/>
     <path d="M5842.640 3971.840 L5836.640 3935.840 L5848.640 3935.840 Z" fill="#000000" stroke="none"/>
     <path d="M5842.640 2924.160 L5848.640 2960.160 L5836.640 2960.160 Z" fill="#000000" stroke="none"/>
-    <path d="M7403.360 3186.080 L7409.677 3150.134 L7420.993 3154.126 Z" fill="#000000" stroke="none"/>
+    <path d="M7403.360 3186.080 L7408.852 3149.999 L7420.257 3153.730 Z" fill="#000000" stroke="none"/>
     <path d="M5156.000 4270.000 L5451.000 4270.000 L5451.000 4210.000 L5156.000 4210.000 Z"/>
     <text x="330.000" y="260.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="44.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ISO 128 3D-CAD PART BLUEPRINT: FACETED ELECTRO-OPTICAL TARGETING SYSTEM (EOTS/IRST) (AVIONICS)</text>
     <text x="1442.567" y="2111.067" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>

@@ -1041,8 +1041,8 @@
     <line x1="5902.640" y1="3840.256" x2="5822.640" y2="3840.256"/>
     <line x1="5902.640" y1="3055.744" x2="5822.640" y2="3055.744"/>
     <line x1="5842.640" y1="3840.256" x2="5842.640" y2="3055.744"/>
-    <line x1="7403.360" y1="3251.872" x2="7463.360" y2="3126.505"/>
-    <line x1="7463.360" y1="3126.505" x2="7563.360" y2="3126.505"/>
+    <line x1="7403.360" y1="3251.872" x2="7458.360" y2="3128.505"/>
+    <line x1="7458.360" y1="3128.505" x2="7760.160" y2="3128.505"/>
     <line x1="5266.000" y1="4270.000" x2="5266.000" y2="4210.000"/>
     <line x1="5386.000" y1="4270.000" x2="5386.000" y2="4210.000"/>
     <path d="M1237.900 1713.900 L1265.900 1713.900 L1251.900 1737.900 Z"/>
@@ -1064,7 +1064,7 @@
     <path d="M7403.360 3960.256 L7367.360 3966.256 L7367.360 3954.256 Z" fill="#000000" stroke="none"/>
     <path d="M5842.640 3840.256 L5836.640 3804.256 L5848.640 3804.256 Z" fill="#000000" stroke="none"/>
     <path d="M5842.640 3055.744 L5848.640 3091.744 L5836.640 3091.744 Z" fill="#000000" stroke="none"/>
-    <path d="M7403.360 3251.872 L7413.489 3216.809 L7424.313 3221.989 Z" fill="#000000" stroke="none"/>
+    <path d="M7403.360 3251.872 L7412.539 3216.548 L7423.499 3221.435 Z" fill="#000000" stroke="none"/>
     <path d="M5156.000 4270.000 L5451.000 4270.000 L5451.000 4210.000 L5156.000 4210.000 Z"/>
     <text x="330.000" y="260.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="44.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ISO 128 3D-CAD PART BLUEPRINT: CARRIER/EMERGENCY RUNWAY ARRESTING TAILHOOK ASSEMBLY (GEAR)</text>
     <text x="1251.900" y="1831.900" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>

@@ -2697,11 +2697,23 @@ func drawGALinearDimV(doc *vector.SheetDocument, dimX, y1, y2, refX, textH float
 
 func drawGALeaderCallout(doc *vector.SheetDocument, occ *layout.OccupancyIndex, target, anchor math3d.Vec2, textH float64, label string) {
 	placed := occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, anchor, textH, vector.AlignLeft, label)
-	shoulderW := math.Max(7.0, math.Min(10.0, float64(len(label))*textH*0.25))
-	elbow := math3d.Vec2{X: placed.X - 2.0, Y: placed.Y - 0.8}
-	// Single crisp straight angled leader + short horizontal landing shoulder + 3:1 filled arrowhead.
+	textW := float64(len(label)) * textH * 0.56
+	// Choose elbow on the side closest to target so the diagonal leader forms an
+	// obtuse angle (>90 deg) with the horizontal landing shoulder and NEVER crosses
+	// through the callout text (ASME Y14.5-2018 leader convention).
+	shoulderY := placed.Y - 1.0
+	if target.X >= placed.X+textW*0.5 {
+		elbow := math3d.Vec2{X: placed.X + textW + 2.5, Y: shoulderY}
+		shoulderStart := placed.X - 0.8
+		doc.AddLine(standards.LayerDimGDT, target.X, target.Y, elbow.X, elbow.Y)
+		doc.AddLine(standards.LayerDimGDT, shoulderStart, shoulderY, elbow.X, elbow.Y)
+		doc.AddArrowhead(standards.LayerDimGDT, target.X, target.Y, elbow.X-target.X, elbow.Y-target.Y, 3.6, 0.60)
+		return
+	}
+	elbow := math3d.Vec2{X: placed.X - 2.5, Y: shoulderY}
+	shoulderEnd := placed.X + textW + 0.8
 	doc.AddLine(standards.LayerDimGDT, target.X, target.Y, elbow.X, elbow.Y)
-	doc.AddLine(standards.LayerDimGDT, elbow.X, elbow.Y, elbow.X+shoulderW, elbow.Y)
+	doc.AddLine(standards.LayerDimGDT, elbow.X, elbow.Y, shoulderEnd, shoulderY)
 	doc.AddArrowhead(standards.LayerDimGDT, target.X, target.Y, elbow.X-target.X, elbow.Y-target.Y, 3.6, 0.60)
 }
 

@@ -1248,8 +1248,8 @@
     <line x1="5902.640" y1="3995.410" x2="5822.640" y2="3995.410"/>
     <line x1="5902.640" y1="2900.590" x2="5822.640" y2="2900.590"/>
     <line x1="5842.640" y1="3995.410" x2="5842.640" y2="2900.590"/>
-    <line x1="7403.360" y1="3174.295" x2="7463.360" y2="2996.176"/>
-    <line x1="7463.360" y1="2996.176" x2="7563.360" y2="2996.176"/>
+    <line x1="7403.360" y1="3174.295" x2="7458.360" y2="2998.176"/>
+    <line x1="7458.360" y1="2998.176" x2="7776.960" y2="2998.176"/>
     <line x1="5266.000" y1="4270.000" x2="5266.000" y2="4210.000"/>
     <line x1="5386.000" y1="4270.000" x2="5386.000" y2="4210.000"/>
     <path d="M1204.567 1776.400 L1232.567 1776.400 L1218.567 1800.400 Z"/>
@@ -1271,7 +1271,7 @@
     <path d="M7403.360 4115.410 L7367.360 4121.410 L7367.360 4109.410 Z" fill="#000000" stroke="none"/>
     <path d="M5842.640 3995.410 L5836.640 3959.410 L5848.640 3959.410 Z" fill="#000000" stroke="none"/>
     <path d="M5842.640 2900.590 L5848.640 2936.590 L5836.640 2936.590 Z" fill="#000000" stroke="none"/>
-    <path d="M7403.360 3174.295 L7409.166 3138.263 L7420.538 3142.094 Z" fill="#000000" stroke="none"/>
+    <path d="M7403.360 3174.295 L7408.364 3138.143 L7419.818 3141.720 Z" fill="#000000" stroke="none"/>
     <path d="M5156.000 4270.000 L5451.000 4270.000 L5451.000 4210.000 L5156.000 4210.000 Z"/>
     <text x="330.000" y="260.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="44.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ISO 128 3D-CAD PART BLUEPRINT: RETRACTABLE PROBE-AND-DROGUE INFLIGHT REFUELING PROBE (FUEL)</text>
     <text x="1218.567" y="1894.400" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>

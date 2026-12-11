@@ -2032,8 +2032,8 @@
     <line x1="5902.640" y1="3939.805" x2="5822.640" y2="3939.805"/>
     <line x1="5902.640" y1="2956.195" x2="5822.640" y2="2956.195"/>
     <line x1="5842.640" y1="3939.805" x2="5842.640" y2="2956.195"/>
-    <line x1="7403.360" y1="3202.097" x2="7463.360" y2="3042.884"/>
-    <line x1="7463.360" y1="3042.884" x2="7563.360" y2="3042.884"/>
+    <line x1="7403.360" y1="3202.097" x2="7458.360" y2="3044.884"/>
+    <line x1="7458.360" y1="3044.884" x2="7776.960" y2="3044.884"/>
     <line x1="5266.000" y1="4270.000" x2="5266.000" y2="4210.000"/>
     <line x1="5386.000" y1="4270.000" x2="5386.000" y2="4210.000"/>
     <path d="M1231.233 1876.400 L1259.233 1876.400 L1245.233 1900.400 Z"/>
@@ -2056,7 +2056,7 @@
     <path d="M7403.360 4059.805 L7367.360 4065.805 L7367.360 4053.805 Z" fill="#000000" stroke="none"/>
     <path d="M5842.640 3939.805 L5836.640 3903.805 L5848.640 3903.805 Z" fill="#000000" stroke="none"/>
     <path d="M5842.640 2956.195 L5848.640 2992.195 L5836.640 2992.195 Z" fill="#000000" stroke="none"/>
-    <path d="M7403.360 3202.097 L7410.441 3166.294 L7421.670 3170.526 Z" fill="#000000" stroke="none"/>
+    <path d="M7403.360 3202.097 L7409.584 3166.136 L7420.911 3170.098 Z" fill="#000000" stroke="none"/>
     <path d="M5156.000 4270.000 L5451.000 4270.000 L5451.000 4210.000 L5156.000 4210.000 Z"/>
     <text x="330.000" y="260.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="44.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ISO 128 3D-CAD PART BLUEPRINT: RETRACTABLE NOSE LANDING GEAR &amp; WHEEL WELL (GEAR)</text>
     <text x="1245.233" y="1994.400" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>

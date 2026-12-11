@@ -204,8 +204,8 @@
     <line x1="2065.000" y1="710.000" x2="2150.000" y2="710.000"/>
     <line x1="2065.000" y1="430.000" x2="2150.000" y2="430.000"/>
     <line x1="2130.000" y1="710.000" x2="2130.000" y2="430.000"/>
-    <line x1="990.000" y1="1767.242" x2="1010.000" y2="2394.844"/>
-    <line x1="1010.000" y1="2394.844" x2="1110.000" y2="2394.844"/>
+    <line x1="990.000" y1="1767.242" x2="1005.000" y2="2396.844"/>
+    <line x1="1005.000" y1="2396.844" x2="1518.480" y2="2396.844"/>
     <line x1="520.000" y1="3825.601" x2="440.000" y2="3825.601"/>
     <line x1="520.000" y1="3700.367" x2="440.000" y2="3700.367"/>
     <line x1="460.000" y1="3825.601" x2="460.000" y2="3700.367"/>
@@ -215,7 +215,7 @@
     <path d="M430.000 1151.844 L436.000 1187.844 L424.000 1187.844 Z" fill="#000000" stroke="none"/>
     <path d="M2130.000 710.000 L2124.000 674.000 L2136.000 674.000 Z" fill="#000000" stroke="none"/>
     <path d="M2130.000 430.000 L2136.000 466.000 L2124.000 466.000 Z" fill="#000000" stroke="none"/>
-    <path d="M990.000 1767.242 L997.144 1803.033 L985.150 1803.415 Z" fill="#000000" stroke="none"/>
+    <path d="M990.000 1767.242 L996.856 1803.089 L984.859 1803.375 Z" fill="#000000" stroke="none"/>
     <path d="M460.000 3825.601 L455.408 3798.050 L464.592 3798.050 Z" fill="#000000" stroke="none"/>
     <path d="M460.000 3700.367 L464.592 3727.918 L455.408 3727.918 Z" fill="#000000" stroke="none"/>
     <text x="310.000" y="240.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="40.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">PART PLAN - WING/TAIL: FORWARD-SWEPT AEROELASTIC STEALTH WING (-26 DEG) | SEMI-SPAN=7400.0 mm | ROOT=5800.0 mm | TIP=1400.0 mm | LE SWEEP=-26.0 DEG | DIHEDRAL=-2.0 DEG | TWIST=0.0 DEG</text>
