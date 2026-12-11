@@ -342,16 +342,17 @@ func nonEmptyStr(a, b string) string {
 
 // InteractivePartEntry describes one blueprint sheet inside ExportInteractiveBlueprintZip.
 type InteractivePartEntry struct {
-	SheetID    string  `json:"sheet_id"`
-	PartID     string  `json:"part_id"`
-	PartName   string  `json:"part_name"`
-	PartNumber string  `json:"part_number"`
-	Category   string  `json:"category"`
-	MassKg     float64 `json:"mass_kg"`
-	Material   string  `json:"material"`
-	Scale      string  `json:"scale"`
-	SVGFile    string  `json:"svg_file"`
-	IsMasterGA bool    `json:"is_master_ga,omitempty"`
+	SheetID     string  `json:"sheet_id"`
+	PartID      string  `json:"part_id"`
+	PartName    string  `json:"part_name"`
+	PartNumber  string  `json:"part_number"`
+	Category    string  `json:"category"`
+	MassKg      float64 `json:"mass_kg"`
+	MetricLabel string  `json:"metric_label,omitempty"`
+	Material    string  `json:"material"`
+	Scale       string  `json:"scale"`
+	SVGFile     string  `json:"svg_file"`
+	IsMasterGA  bool    `json:"is_master_ga,omitempty"`
 }
 
 // ExportInteractiveBlueprintZip builds a self-contained deterministic offline ZIP bundle
@@ -405,18 +406,23 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 		if err := validateSVGBytes(svgBytes); err != nil {
 			return nil, fmt.Errorf("blueprint/bridge: invalid GA svg: %w", err)
 		}
+		gaMetric := ga.TitleBlock.ScaleLabel
+		if ga.TitleBlock.MassKg > 0 {
+			gaMetric = fmt.Sprintf("%.0f kg GTOW", ga.TitleBlock.MassKg)
+		}
 		all = append(all, bundleSheet{
 			entry: InteractivePartEntry{
-				SheetID:    ga.SheetID,
-				PartID:     "GENERAL_ARRANGEMENT",
-				PartName:   "General Arrangement (3-View + Sections)",
-				PartNumber: ga.TitleBlock.DrawingNumber,
-				Category:   "master",
-				MassKg:     ga.TitleBlock.MassKg,
-				Material:   ga.TitleBlock.MaterialSpec,
-				Scale:      ga.TitleBlock.ScaleLabel,
-				SVGFile:    "blueprints/00_general_arrangement.svg",
-				IsMasterGA: true,
+				SheetID:     ga.SheetID,
+				PartID:      "GENERAL_ARRANGEMENT",
+				PartName:    "General Arrangement (3-View + Sections)",
+				PartNumber:  ga.TitleBlock.DrawingNumber,
+				Category:    "master",
+				MassKg:      ga.TitleBlock.MassKg,
+				MetricLabel: gaMetric,
+				Material:    ga.TitleBlock.MaterialSpec,
+				Scale:       ga.TitleBlock.ScaleLabel,
+				SVGFile:     "blueprints/00_general_arrangement.svg",
+				IsMasterGA:  true,
 			},
 			svgBytes: svgBytes,
 		})
@@ -443,7 +449,8 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 			return nil, fmt.Errorf("blueprint/bridge: invalid part svg %s: %w", doc.SheetID, err)
 		}
 
-		var partID, partName, category, slug string
+		var partID, partName, category, slug, metricLabel string
+		partMassKg := 0.0
 		switch {
 		case i < nFus:
 			f := m.Geometry.Fuselages[i]
@@ -454,6 +461,20 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 				category = "canopy"
 			}
 			slug = sanitizeSlug(partName, fmt.Sprintf("fuselage_%d", i+1))
+			if len(f.Sections) >= 2 {
+				minX, maxX := f.Sections[0].StationX, f.Sections[0].StationX
+				for _, s := range f.Sections[1:] {
+					if s.StationX < minX {
+						minX = s.StationX
+					}
+					if s.StationX > maxX {
+						maxX = s.StationX
+					}
+				}
+				metricLabel = fmt.Sprintf("L %.2f m", math.Max(0.1, maxX-minX))
+			} else {
+				metricLabel = doc.TitleBlock.ScaleLabel
+			}
 		case i < nFus+nWing:
 			w := m.Geometry.Wings[i-nFus]
 			partID = nonEmptyStr(w.ID, fmt.Sprintf("WING_%d", i-nFus+1))
@@ -463,12 +484,22 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 				category = "tail"
 			}
 			slug = sanitizeSlug(partName, fmt.Sprintf("wing_%d", i-nFus+1))
+			if len(w.Sections) >= 2 {
+				span := math.Abs(w.Sections[len(w.Sections)-1].SpanY - w.Sections[0].SpanY)
+				if w.Symmetric {
+					span *= 2.0
+				}
+				metricLabel = fmt.Sprintf("B %.2f m", math.Max(0.1, span))
+			} else {
+				metricLabel = doc.TitleBlock.ScaleLabel
+			}
 		case i < nFus+nWing+nNac:
 			nac := m.Geometry.Nacelles[i-nFus-nWing]
 			partID = nonEmptyStr(nac.ID, fmt.Sprintf("NAC_%d", i-nFus-nWing+1))
 			partName = nonEmptyStr(nac.Name, partID)
 			category = "nacelle"
 			slug = sanitizeSlug(partName, fmt.Sprintf("nacelle_%d", i-nFus-nWing+1))
+			metricLabel = fmt.Sprintf("L %.2f m", math.Max(0.1, nac.Length))
 		case i < nFus+nWing+nNac+nHw && hw != nil:
 			it := hw.Items[i-nFus-nWing-nNac]
 			partID = nonEmptyStr(it.ID, fmt.Sprintf("HW_%d", i-nFus-nWing-nNac+1))
@@ -478,11 +509,24 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 				category = "hardware"
 			}
 			slug = sanitizeSlug(partName, fmt.Sprintf("hardware_%d", i-nFus-nWing-nNac+1))
+			fuelFrac := it.FuelFraction
+			if fuelFrac < 0 {
+				fuelFrac = 0
+			} else if fuelFrac > 1 {
+				fuelFrac = 1
+			}
+			partMassKg = (math.Max(0, it.DryMassKg) + math.Max(0, it.FuelCapacityKg)*fuelFrac) * float64(it.InstanceCount())
+			if partMassKg > 0 {
+				metricLabel = fmt.Sprintf("%.1f kg", partMassKg)
+			} else {
+				metricLabel = fmt.Sprintf("%.0f mm", math.Max(it.LengthM, math.Max(it.WidthM, it.HeightM))*1000.0)
+			}
 		default:
 			partID = "SYSTEMS_PLUMBING"
 			partName = "Systems, Air Tunnels & Fuel Plumbing"
 			category = "systems"
 			slug = "systems_plumbing_bom"
+			metricLabel = doc.TitleBlock.ScaleLabel
 		}
 
 		base := fmt.Sprintf("%02d_%s", seq, slug)
@@ -495,15 +539,16 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 
 		all = append(all, bundleSheet{
 			entry: InteractivePartEntry{
-				SheetID:    doc.SheetID,
-				PartID:     partID,
-				PartName:   partName,
-				PartNumber: doc.TitleBlock.PartNumber,
-				Category:   category,
-				MassKg:     doc.TitleBlock.MassKg,
-				Material:   doc.TitleBlock.MaterialSpec,
-				Scale:      doc.TitleBlock.ScaleLabel,
-				SVGFile:    "blueprints/" + fname,
+				SheetID:     doc.SheetID,
+				PartID:      partID,
+				PartName:    partName,
+				PartNumber:  doc.TitleBlock.PartNumber,
+				Category:    category,
+				MassKg:      partMassKg,
+				MetricLabel: metricLabel,
+				Material:    doc.TitleBlock.MaterialSpec,
+				Scale:       doc.TitleBlock.ScaleLabel,
+				SVGFile:     "blueprints/" + fname,
 			},
 			svgBytes: svgBytes,
 		})
@@ -951,6 +996,8 @@ const OVERVIEW = {{.OverviewJSON}};
 const masterSheetId = (PARTS.find(p => p.is_master_ga) || PARTS[0] || {}).sheet_id || "";
 let activeSheetId = masterSheetId;
 let activeTab = "parts";
+const BASE_W = 1400;
+let sheetAspect = 594 / 841;
 let zoom = 1, panX = 16, panY = 16, dragging = false, lx = 0, ly = 0;
 
 const kpiStripEl = document.getElementById("kpiStrip");
@@ -1004,7 +1051,9 @@ function renderKPIStrip() {
 }
 
 function applyTransform() {
-  stageEl.style.transform = "translate(" + panX + "px," + panY + "px) scale(" + zoom + ")";
+  stageEl.style.width = Math.round(BASE_W * zoom) + "px";
+  stageEl.style.height = Math.round(BASE_W * sheetAspect * zoom) + "px";
+  stageEl.style.transform = "translate3d(" + Math.round(panX) + "px," + Math.round(panY) + "px,0)";
   zoomLbl.textContent = Math.round(zoom * 100) + "%";
 }
 
@@ -1012,7 +1061,7 @@ function setZoomPreset(targetZoom) {
   const r = viewportEl.getBoundingClientRect();
   const cx = r.width * 0.5, cy = r.height * 0.5;
   const oldZ = zoom;
-  zoom = Math.max(0.25, Math.min(16, targetZoom));
+  zoom = Math.max(0.2, Math.min(12, targetZoom));
   panX = cx - (cx - panX) * (zoom / oldZ);
   panY = cy - (cy - panY) * (zoom / oldZ);
   applyTransform();
@@ -1022,14 +1071,15 @@ function fitSheet() {
   const svg = stageEl.querySelector("svg");
   if (!svg) return;
   const vb = svg.viewBox && svg.viewBox.baseVal;
-  const sw = (vb && vb.width) ? vb.width : 841;
-  const sh = (vb && vb.height) ? vb.height : 594;
-  stageEl.style.width = sw + "px";
-  stageEl.style.height = sh + "px";
+  if (vb && vb.width > 0 && vb.height > 0) {
+    sheetAspect = vb.height / vb.width;
+  } else {
+    sheetAspect = 594 / 841;
+  }
   const r = viewportEl.getBoundingClientRect();
-  zoom = Math.max(0.25, Math.min((r.width - 24) / sw, (r.height - 24) / sh));
-  panX = (r.width - sw * zoom) * 0.5;
-  panY = (r.height - sh * zoom) * 0.5;
+  zoom = Math.max(0.2, Math.min((r.width - 24) / BASE_W, (r.height - 24) / (BASE_W * sheetAspect)));
+  panX = (r.width - BASE_W * zoom) * 0.5;
+  panY = (r.height - BASE_W * sheetAspect * zoom) * 0.5;
   applyTransform();
 }
 
@@ -1098,7 +1148,7 @@ function renderSidebar() {
     const left = document.createElement("span");
     left.textContent = p.part_number + " \u00B7 " + p.category.toUpperCase();
     const right = document.createElement("span");
-    right.textContent = p.mass_kg > 0 ? p.mass_kg.toFixed(1) + " kg" : p.scale;
+    right.textContent = p.metric_label || (p.mass_kg > 0 ? p.mass_kg.toFixed(1) + " kg" : p.scale);
     meta.appendChild(left);
     meta.appendChild(right);
     div.appendChild(nm);

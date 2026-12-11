@@ -794,3 +794,118 @@ func TestBlueprintDensityAndISO128Fixes(t *testing.T) {
 		t.Errorf("did not find F110-GE-129 engine ISO part sheet")
 	}
 }
+
+func TestHardware3DHLRBlueprints_KeyOEMPartsAndZeroOverlaps(t *testing.T) {
+	t.Parallel()
+
+	m, _ := buildTestFighterAndHardware()
+	catalogIDs := []struct {
+		catID      string
+		wantTokens []string
+		forbidToks []string
+	}{
+		{
+			catID:      "retractable_nose_gear_bay",
+			wantTokens: []string{"SIDE ELEVATION - FS / WL", "TOP PLANFORM - FS / BL", "FRONT / END VIEW - BL / WL", "ISOMETRIC VIEW - 3D CAD", "SECTION A-A", "GROUND LINE", "RETRACT ARC"},
+		},
+		{
+			catID:      "retractable_main_gear_bay",
+			wantTokens: []string{"SIDE ELEVATION - FS / WL", "ISOMETRIC VIEW - 3D CAD", "SECTION A-A", "GROUND LINE", "RETRACT ARC"},
+		},
+		{
+			catID:      "dorsal_speedbrake",
+			wantTokens: []string{"SIDE ELEVATION - FS / WL", "ISOMETRIC VIEW - 3D CAD", "SECTION A-A", "55 DEG DEPLOY ARC", "HINGE AXIS"},
+			forbidToks: []string{"GROUND LINE", "RETRACT ARC"},
+		},
+		{
+			catID:      "arresting_tailhook",
+			wantTokens: []string{"SIDE ELEVATION - FS / WL", "ISOMETRIC VIEW - 3D CAD", "60 DEG ARREST ARC"},
+			forbidToks: []string{"GROUND LINE"},
+		},
+		{
+			catID:      "refueling_probe_retractable",
+			wantTokens: []string{"SIDE ELEVATION - FS / WL", "ISOMETRIC VIEW - 3D CAD", "EXTENDED ENVELOPE"},
+			forbidToks: []string{"GROUND LINE"},
+		},
+		{
+			catID:      "ej200",
+			wantTokens: []string{"SIDE ELEVATION - FS / WL", "ISOMETRIC VIEW - 3D CAD", "SECTION A-A", "45 DEG"},
+		},
+		{
+			catID:      "aces_ii_cockpit",
+			wantTokens: []string{"SIDE ELEVATION - FS / WL", "ISOMETRIC VIEW - 3D CAD", "SECTION A-A"},
+		},
+		{
+			catID:      "gun_m61a2_vulcan",
+			wantTokens: []string{"SIDE ELEVATION - FS / WL", "ISOMETRIC VIEW - 3D CAD", "SECTION A-A"},
+		},
+	}
+
+	hw := &hardware.HardwareLayout{FuelFraction: 1.0}
+	for i, tc := range catalogIDs {
+		entry, ok := hardware.Lookup(tc.catID)
+		if !ok {
+			t.Fatalf("hardware.Lookup(%q) failed", tc.catID)
+		}
+		hw.Items = append(hw.Items, hardware.HardwareItem{
+			ID:             tc.catID,
+			CatalogID:      tc.catID,
+			Name:           entry.Name,
+			Category:       entry.Category,
+			Mount:          hardware.MountInternal,
+			PositionCAD:    math3d.Vec3{X: 3.0 + float64(i)*1.2, Y: 0, Z: 0},
+			LengthM:        entry.LengthM,
+			WidthM:         entry.WidthM,
+			HeightM:        entry.HeightM,
+			DryMassKg:      entry.DryMassKg,
+			FuelCapacityKg: entry.FuelCapacityKg,
+			ThrustSLkN:     entry.DryThrustKN,
+		})
+	}
+
+	cfg := sheets.SheetConfig{
+		Format:        standards.FormatISOA1,
+		Units:         standards.UnitsMM,
+		Projection:    standards.ProjectionThirdAngle,
+		ReleaseStatus: standards.ReleaseProduction,
+		Hardware:      hw,
+	}
+	docs, err := sheets.GeneratePartPlans(m, hw, cfg)
+	if err != nil {
+		t.Fatalf("GeneratePartPlans: %v", err)
+	}
+
+	// Hardware sheets start after Fuselages + Wings + Nacelles.
+	hwStart := len(m.Geometry.Fuselages) + len(m.Geometry.Wings) + len(m.Geometry.Nacelles)
+	for i, tc := range catalogIDs {
+		doc := docs[hwStart+i]
+		assertFiniteSheet(t, doc)
+		if overlaps := doc.CountTextOverlaps(); overlaps != 0 {
+			t.Errorf("%s sheet has %d non-chrome text overlaps, want 0", tc.catID, overlaps)
+		}
+		if len(doc.Lines) < 80 {
+			t.Errorf("%s sheet has only %d lines (expected rich 3D HLR projection >= 80)", tc.catID, len(doc.Lines))
+		}
+		txt := collectSheetText(doc)
+		for _, tok := range tc.wantTokens {
+			if !strings.Contains(txt, tok) {
+				t.Errorf("%s sheet missing expected token %q", tc.catID, tok)
+			}
+		}
+		for _, bad := range tc.forbidToks {
+			if strings.Contains(txt, bad) {
+				t.Errorf("%s sheet contains forbidden misclassified token %q", tc.catID, bad)
+			}
+		}
+	}
+
+	// Verify Systems Plumbing sheet has zero overlaps and dense scale.
+	sysDoc := docs[len(docs)-1]
+	assertFiniteSheet(t, sysDoc)
+	if overlaps := sysDoc.CountTextOverlaps(); overlaps != 0 {
+		t.Errorf("Systems Plumbing sheet has %d non-chrome text overlaps, want 0", overlaps)
+	}
+	if sysDoc.TitleBlock.ScaleLabel == "1:200" {
+		t.Errorf("Systems Plumbing sheet dropped to tiny 1:200 scale; expected dense scale filling left/center zone")
+	}
+}
