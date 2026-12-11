@@ -979,36 +979,72 @@ func checkHardwarePlumeImpingement(
 	if otherBB.Max.X <= xExit+0.05 || otherBB.Min.X >= xExit+plumeLen {
 		return ExhaustPlumeHazard{}, false
 	}
-	xHit := math.Max(otherBB.Min.X, xExit+0.05)
-	dx := xHit - xExit
-	rCone := r0 + dx*tanHalf
+	xStart := math.Max(otherBB.Min.X, xExit+0.05)
+	xEnd := math.Min(otherBB.Max.X, xExit+plumeLen)
+	if xEnd < xStart {
+		return ExhaustPlumeHazard{}, false
+	}
 
 	clampedY := clampFloat(y0, otherBB.Min.Y, otherBB.Max.Y)
 	clampedZ := clampFloat(z0, otherBB.Min.Z, otherBB.Max.Z)
 	r := math.Hypot(clampedY-y0, clampedZ-z0)
-	if r > rCone {
+
+	// Because the exhaust cone expands with downstream distance dx, a hardware box
+	// can clear the cone at its forward face xStart yet intersect the wider cone
+	// before xEnd. Find the entry station xEnter and sample along [xEnter, xEnd]
+	// to capture the peak impingement temperature.
+	rConeEnd := r0 + (xEnd-xExit)*tanHalf
+	if r > rConeEnd {
 		return ExhaustPlumeHazard{}, false
 	}
-	temp := plumeTempAt(exitTempK, diam, r0, tanHalf, dx, r)
-	if temp <= plumeHardwareTempLimK {
+	xEnter := xStart
+	if r > r0+(xStart-xExit)*tanHalf && tanHalf > 1e-9 {
+		xEnter = math.Max(xStart, xExit+(r-r0)/tanHalf)
+		if xEnter > xEnd {
+			xEnter = xEnd
+		}
+	}
+
+	const nSamples = 6
+	bestTemp := 0.0
+	bestX := xEnter
+	bestRCone := r0 + (xEnter-xExit)*tanHalf
+	for i := 0; i <= nSamples; i++ {
+		x := xEnter
+		if xEnd > xEnter {
+			x = xEnter + (xEnd-xEnter)*float64(i)/float64(nSamples)
+		}
+		dx := x - xExit
+		rc := r0 + dx*tanHalf
+		if r > rc+1e-9 {
+			continue
+		}
+		t := plumeTempAt(exitTempK, diam, r0, tanHalf, dx, r)
+		if t > bestTemp {
+			bestTemp = t
+			bestX = x
+			bestRCone = rc
+		}
+	}
+	if bestTemp <= plumeHardwareTempLimK {
 		return ExhaustPlumeHazard{}, false
 	}
-	melts := temp >= plumeHardwareMeltTempK || temp > 1.35*plumeHardwareTempLimK
-	clearCm := math.Max(10.0, (rCone-r+0.15)*100.0)
+	melts := bestTemp >= plumeHardwareMeltTempK || bestTemp > 1.35*plumeHardwareTempLimK
+	clearCm := math.Max(10.0, (bestRCone-r+0.15)*100.0)
 	return ExhaustPlumeHazard{
 		EngineID:       engLabel,
 		Kind:           "hardware_item",
 		TargetID:       targetID,
 		TargetKind:     string(other.Category),
-		ImpingementX:   xHit,
-		ImpingementCAD: math3d.Vec3{X: xHit, Y: clampedY, Z: clampedZ},
-		PlumeTempK:     temp,
+		ImpingementX:   bestX,
+		ImpingementCAD: math3d.Vec3{X: bestX, Y: clampedY, Z: clampedZ},
+		PlumeTempK:     bestTemp,
 		MaterialLimitK: plumeHardwareTempLimK,
 		MaterialMeltK:  plumeHardwareMeltTempK,
 		MeltsMetal:     melts,
 		FixHint: fmt.Sprintf(
 			"Exhaust heatbeam from %s hits hardware %s at X=%.2f m with %.0f K (> %.0f K limit); move %s clear of plume by %.0f cm or forward of X=%.2f m",
-			engLabel, targetID, xHit, temp, plumeHardwareTempLimK, targetID, clearCm, xExit,
+			engLabel, targetID, bestX, bestTemp, plumeHardwareTempLimK, targetID, clearCm, xExit,
 		),
 	}, true
 }

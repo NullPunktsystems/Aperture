@@ -3,6 +3,7 @@ package livebackend
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 
@@ -235,6 +236,39 @@ func TestBugHunt_E2E003_WingUpsertAirfoilValidationAndDragBuildup(t *testing.T) 
 		_, err := lb.handleAeroDragBuildup(context.Background(), corrupt, map[string]any{"mach": 0.3})
 		if err == nil {
 			t.Fatalf("expected aero_drag_buildup to return error on corrupt airfoil geometry instead of silent fallback")
+		}
+	})
+
+	t.Run("arg extractors reject NaN and Inf", func(t *testing.T) {
+		args := map[string]any{
+			"nan":   math.NaN(),
+			"inf":   math.Inf(1),
+			"slice": []any{1.5, math.NaN(), math.Inf(-1), 2.5},
+			"f64s":  []float64{math.NaN(), 3.0},
+		}
+		if got := floatArg(args, "nan", 7.5); got != 7.5 {
+			t.Errorf("floatArg(NaN) = %v, want 7.5", got)
+		}
+		if got := floatArg(args, "inf", 7.5); got != 7.5 {
+			t.Errorf("floatArg(+Inf) = %v, want 7.5", got)
+		}
+		if got := intArg(args, "nan", 42); got != 42 {
+			t.Errorf("intArg(NaN) = %v, want 42", got)
+		}
+		if got := intArg(args, "inf", 42); got != 42 {
+			t.Errorf("intArg(+Inf) = %v, want 42", got)
+		}
+		if got := floatSliceArg(args, "slice", nil); len(got) != 2 || got[0] != 1.5 || got[1] != 2.5 {
+			t.Errorf("floatSliceArg(slice) = %v, want [1.5 2.5]", got)
+		}
+		if got := floatSliceArg(args, "f64s", nil); len(got) != 1 || got[0] != 3.0 {
+			t.Errorf("floatSliceArg(f64s) = %v, want [3.0]", got)
+		}
+		if _, ok := toFloat(math.NaN()); ok {
+			t.Error("toFloat(NaN) returned ok=true")
+		}
+		if _, ok := toFloat(float32(math.Inf(1))); ok {
+			t.Error("toFloat(float32(+Inf)) returned ok=true")
 		}
 	})
 }

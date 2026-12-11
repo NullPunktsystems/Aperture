@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"sync"
 	"testing"
 	"time"
 )
@@ -116,4 +117,32 @@ func TestDefaultLiveryForCustomAndBlankHasNoDecals(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestFocusCameraGlide_ConcurrentAccess(t *testing.T) {
+	ctrl, err := NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	ctrl.mu.Lock()
+	ctrl.SelectedComp = 2
+	ctrl.mu.Unlock()
+
+	t0 := time.Now()
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				ctrl.focusSelectedPartAt(t0)
+				ctrl.StepCameraGlide(t0.Add(time.Duration(j*15) * time.Millisecond))
+				_ = ctrl.FocusSnapshot()
+				if j%5 == 0 {
+					ctrl.unfocusPartAt(t0.Add(FocusGlideDuration))
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
 }

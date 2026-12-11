@@ -104,10 +104,11 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 				sinD, cosD := math.Sincos(dih[i])
 				if i > 0 {
 					prev := w.Sections[i-1]
-					ds := sec.SpanY - prev.SpanY
+					ds := finiteOr(sec.SpanY, 0) - finiteOr(prev.SpanY, 0)
 					sweepFrac := clampFloat(finiteOr(sec.SweepFrac, 0.0), 0.0, 1.0)
-					dxRef := ds * math.Tan(sec.SweepRad)
-					xAcc += dxRef + sweepFrac*(prev.Chord-sec.Chord)
+					sweepRad := clampFloat(finiteOr(sec.SweepRad, 0.0), -1.45, 1.45)
+					dxRef := ds * math.Tan(sweepRad)
+					xAcc += dxRef + sweepFrac*(finiteOr(prev.Chord, 0)-finiteOr(sec.Chord, 0))
 					yAcc += sign * ds * cosD
 					zAcc += ds * sinD
 				}
@@ -199,6 +200,9 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 
 // GenerateAllSets builds all 8 aerospace production drawing sets for an AircraftModel.
 func GenerateAllSets(m *model.AircraftModel, cfg Config, flatParts []flatpattern.FlatPattern, plyBook composite.PlyBook) []*vector.SheetDocument {
+	if m == nil {
+		return nil
+	}
 	if cfg.Format == "" {
 		cfg.Format = standards.FormatISOA1
 	}
@@ -418,6 +422,9 @@ func selectGAScale(lengthM, spanM, heightM, availWMM, availTopHMM, availSideHMM 
 }
 
 func formatGAScale(s float64) string {
+	if !isFinite(s) || s <= 1e-6 {
+		return "1:100"
+	}
 	if s >= 1.0 {
 		return fmt.Sprintf("%.0f:1", s)
 	}

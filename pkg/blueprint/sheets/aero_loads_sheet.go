@@ -613,6 +613,21 @@ type vnEnvelopeData struct {
 
 func computeFlightEnvelopeData(m *model.AircraftModel, massKg, sRef, nPos, nNeg, sf float64) vnEnvelopeData {
 	const ktToMS = 0.514444
+	if !isFinite(massKg) || massKg < 50.0 {
+		massKg = 12000.0
+	}
+	if !isFinite(sRef) || sRef < 0.1 {
+		sRef = 28.0
+	}
+	if !isFinite(nPos) || nPos <= 0.5 {
+		nPos = 9.0
+	}
+	if !isFinite(nNeg) || nNeg >= -0.1 {
+		nNeg = -3.0
+	}
+	if !isFinite(sf) || sf < 1.0 {
+		sf = 1.5
+	}
 	isa0 := atmo.DefaultISA().Sample(0.0)
 	rho0 := isa0.Rho
 	a0 := isa0.SpeedOfSound

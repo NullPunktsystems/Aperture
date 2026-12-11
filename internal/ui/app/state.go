@@ -394,6 +394,10 @@ type Controller struct {
 	CyclesOverlayOpen bool
 	cyclesCancel      context.CancelFunc
 	cyclesSeq         uint64
+
+	// Per-controller Part Focus Isolation state (guarded by focusMu; never hold focusMu while acquiring mu).
+	focusMu sync.Mutex
+	focus   *focusState
 }
 
 // ControllerOptions configures cold-start initialization behavior for NewControllerWithOptions.

@@ -810,14 +810,14 @@ func (lb *LiveBackend) handleAeroBuildDB(ctx context.Context, m *model.AircraftM
 
 // Helper extractors for JSON-decoded MCP argument maps.
 func floatArg(args map[string]any, key string, def float64) float64 {
-	if v, ok := args[key].(float64); ok {
+	if v, ok := args[key].(float64); ok && !math.IsNaN(v) && !math.IsInf(v, 0) {
 		return v
 	}
 	return def
 }
 
 func intArg(args map[string]any, key string, def int) int {
-	if v, ok := args[key].(float64); ok {
+	if v, ok := args[key].(float64); ok && !math.IsNaN(v) && !math.IsInf(v, 0) {
 		return int(v)
 	}
 	if v, ok := args[key].(int); ok {
@@ -837,13 +837,21 @@ func floatSliceArg(args map[string]any, key string, def []float64) []float64 {
 	raw, ok := args[key].([]any)
 	if !ok || len(raw) == 0 {
 		if fs, ok := args[key].([]float64); ok && len(fs) > 0 {
-			return fs
+			out := make([]float64, 0, len(fs))
+			for _, f := range fs {
+				if !math.IsNaN(f) && !math.IsInf(f, 0) {
+					out = append(out, f)
+				}
+			}
+			if len(out) > 0 {
+				return out
+			}
 		}
 		return def
 	}
 	out := make([]float64, 0, len(raw))
 	for _, item := range raw {
-		if f, ok := item.(float64); ok {
+		if f, ok := item.(float64); ok && !math.IsNaN(f) && !math.IsInf(f, 0) {
 			out = append(out, f)
 		}
 	}
