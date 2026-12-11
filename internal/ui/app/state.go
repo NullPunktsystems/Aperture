@@ -27,6 +27,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/refdata"
 	"github.com/cinderflaer/aperture/pkg/render/camera"
 	"github.com/cinderflaer/aperture/pkg/render/cycles"
+	"github.com/cinderflaer/aperture/pkg/render/gpuvk"
 	"github.com/cinderflaer/aperture/pkg/render/scene"
 	"github.com/cinderflaer/aperture/pkg/render/swrast"
 	"github.com/cinderflaer/aperture/pkg/server"
@@ -244,6 +245,7 @@ type Controller struct {
 	Mode                      EngineeringMode
 	Camera                    camera.State
 	Shading                   swrast.ShadingMode
+	ViewportShading           gpuvk.ViewportShadingMode
 	Colormap                  string
 	QuadView                  bool
 	SliceActive               bool
@@ -418,6 +420,7 @@ func NewController(onInvalidate func()) (*Controller, error) {
 		Mode:            ModeCAD,
 		Camera:          camera.DefaultIso(),
 		Shading:         swrast.ShadingMatte,
+		ViewportShading: gpuvk.ShadingPBR,
 		Colormap:        "coolwarm",
 		SliceX:          6.0,
 		ShowMachCone:    false,

@@ -1873,7 +1873,7 @@ int vk_engine_render(VkEngine *eng, const VkFrameParams *p, uint8_t *dstRGBA) {
     memcpy(mpc.overrideColor, p->wireColor, sizeof(mpc.overrideColor));
     mpc.flags[0] = p->sliceEnabled;
     mpc.flags[1] = p->colormapID;
-    mpc.flags[2] = 0;
+    mpc.flags[2] = p->meshModeOverride;
     mpc.flags[3] = p->darkTheme;
 
     VkDeviceSize zeroOff = 0;

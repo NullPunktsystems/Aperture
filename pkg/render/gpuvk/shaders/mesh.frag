@@ -5,7 +5,7 @@ layout(push_constant) uniform MeshPC {
     vec4  eyePos;        // xyz = camera eye, w = groundZ
     vec4  slicePlane;    // xyz = normal, w = d
     vec4  overrideColor; // used for wireframe HLR pass
-    ivec4 flags;         // x=sliceEnabled, y=colormapID (1..4), z=wireOverride, w=darkTheme (1=dark, 0=light)
+    ivec4 flags;         // x=sliceEnabled, y=colormapID (1..4), z=modeOverride (1=solidWire, 2=cadEdges), w=darkTheme (1=dark, 0=light)
 } pc;
 
 layout(location = 0) in vec3  vWorldPos;
@@ -248,65 +248,99 @@ float valueNoise3D(vec3 p) {
     return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
 }
 
-// Anti-aliased 2D aerospace panel seam, micro-bevel normal slope, and close-range recessed rivets.
-// Returns (seamMask, rivetMask, bevelSlopeX, bevelSlopeY).
-vec4 evalPanelPlane(vec2 uv) {
+// Anti-aliased 2D aerospace staggered running-bond panel seam, dual-bevel normal slope,
+// and close-range countersunk fastener/rivet radial dimple normal perturbation.
+// Returns (seamMask, rivetMask, bevelSlopeX, bevelSlopeY) and outputs per-sheet tonal hash.
+vec4 evalPanelPlane(vec2 uv, out float cellHash) {
+    // Compute derivatives from continuous unstaggered UV so fwidth never spikes at bay boundaries.
     vec2 fw = max(fwidth(uv), vec2(1e-4));
     float maxFw = max(fw.x, fw.y);
 
-    // Signed distance to nearest integer panel seam in [-0.5, 0.5]
-    vec2 d = fract(uv - 0.5) - 0.5;
+    // Deterministic running-bond stagger of transverse seams per longitudinal structural bay.
+    float rowIdx = floor(uv.y);
+    float rowRand = fract(sin(rowIdx * 127.1 + 311.7) * 43758.5453);
+    float stagger = mix(0.24, 0.76, rowRand);
+    float uStag = uv.x + stagger;
+
+    vec2 cellID = vec2(floor(uStag), rowIdx);
+    cellHash = fract(sin(dot(cellID, vec2(127.1, 311.7))) * 43758.5453) * 2.0 - 1.0;
+
+    // Signed distance to nearest staggered transverse (x) and longitudinal (y) seam in [-0.5, 0.5].
+    vec2 d = vec2(fract(uStag - 0.5) - 0.5, fract(uv.y - 0.5) - 0.5);
     vec2 distToEdge = abs(d);
-    const float seamW = 0.0045;
-    vec2 aa = max(fw * 1.05, vec2(seamW * 0.50));
-    vec2 lineMask = 1.0 - smoothstep(vec2(seamW * 0.22), vec2(seamW * 0.22) + aa, distToEdge);
-    float distFade = 1.0 - smoothstep(0.10, 0.26, maxFw);
+
+    const float seamW = 0.0044;
+    vec2 aa = max(fw * 1.05, vec2(seamW * 0.48));
+    vec2 lineMask = 1.0 - smoothstep(vec2(seamW * 0.24), vec2(seamW * 0.24) + aa, distToEdge);
+    float distFade = 1.0 - smoothstep(0.11, 0.28, maxFw);
     float seam = max(lineMask.x, lineMask.y) * distFade;
 
-    // Smooth odd-symmetric micro-bevel slope flanking each panel seam (zero shimmer at distance)
-    float bevelFade = 1.0 - smoothstep(0.045, 0.14, maxFw);
-    const float bevelW = 0.019;
-    vec2 bOut = 1.0 - smoothstep(vec2(seamW * 0.60), vec2(bevelW) + aa, distToEdge);
-    vec2 bIn  = smoothstep(vec2(0.0), vec2(seamW * 0.70) + fw * 0.50, distToEdge);
-    vec2 bevel = sign(d) * bOut * bIn * bevelFade;
+    // Dual-bevel V-groove normal slope: sharp left-lip downward bevel & right-lip upward bevel
+    // around the recessed gap floor, smoothly fading via fwidth() at far distances (zero shimmer).
+    float bevelFade = 1.0 - smoothstep(0.055, 0.16, maxFw);
+    const float bevelW = 0.024;
+    vec2 bOut = 1.0 - smoothstep(vec2(seamW * 0.75), vec2(bevelW) + aa, distToEdge);
+    vec2 bIn  = smoothstep(vec2(seamW * 0.20), vec2(seamW * 1.10) + fw * 0.45, distToEdge);
+    vec2 bevel = -sign(d) * bOut * bIn * bevelFade;
 
-    // Subtle recessed rivet rows offset slightly inside each panel seam, visible only up close.
+    // Close-range countersunk fastener/rivet rows with radial dimple normal perturbation
+    // so rivets catch crisp studio specular crescents when zoomed in.
     float rivetFade = 1.0 - smoothstep(0.018, 0.058, maxFw);
     float rivet = 0.0;
     if (rivetFade > 0.001) {
-        vec2 cell = fract(uv);
+        vec2 cell = vec2(fract(uStag), fract(uv.y));
         const float edgeOff = 0.042;
         const float pitch = 10.0;
-        // Rivets along X-parallel seams (near cell.y = edgeOff or 1 - edgeOff)
-        float dyRow = min(abs(cell.y - edgeOff), abs(cell.y - (1.0 - edgeOff)));
+
+        // Rivets along X-parallel longitudinal seams (near cell.y = edgeOff or 1 - edgeOff)
+        float dyA = cell.y - edgeOff;
+        float dyB = cell.y - (1.0 - edgeOff);
+        float dyRow = (abs(dyA) < abs(dyB)) ? dyA : dyB;
         float dxDot = (fract(cell.x * pitch) - 0.5) / pitch;
-        float r1 = length(vec2(dxDot, dyRow));
-        // Rivets along Y-parallel seams (near cell.x = edgeOff or 1 - edgeOff)
-        float dxRow = min(abs(cell.x - edgeOff), abs(cell.x - (1.0 - edgeOff)));
+        vec2 rVec1 = vec2(dxDot, dyRow);
+        float r1 = length(rVec1);
+
+        // Rivets along Y-parallel staggered transverse seams (near cell.x = edgeOff or 1 - edgeOff)
+        float dxA = cell.x - edgeOff;
+        float dxB = cell.x - (1.0 - edgeOff);
+        float dxRow = (abs(dxA) < abs(dxB)) ? dxA : dxB;
         float dyDot = (fract(cell.y * pitch) - 0.5) / pitch;
-        float r2 = length(vec2(dxRow, dyDot));
+        vec2 rVec2 = vec2(dxRow, dyDot);
+        float r2 = length(rVec2);
+
+        vec2 rVec = (r1 < r2) ? rVec1 : rVec2;
         float rDist = min(r1, r2);
-        float rRad = 0.0085;
-        float rAA = max(maxFw * 0.85, 0.003);
-        rivet = (1.0 - smoothstep(rRad, rRad + rAA, rDist)) * rivetFade;
+        const float rRad = 0.0095;
+        float rAA = max(maxFw * 0.85, 0.0028);
+        rivet = (1.0 - smoothstep(rRad * 0.72, rRad + rAA, rDist)) * rivetFade;
+
+        // Radial countersink dimple slope: tilts normal inward toward rivet center
+        if (rDist > 1e-5 && rDist < rRad + rAA) {
+            float rimProfile = smoothstep(0.0, rRad * 0.42, rDist)
+                             * (1.0 - smoothstep(rRad * 0.55, rRad + rAA, rDist));
+            bevel += -(rVec / rDist) * rimProfile * rivetFade * 0.92;
+        }
     }
     return vec4(seam, rivet, bevel.x, bevel.y);
 }
 
-// Tri-planar aerospace panel seams, rivet rows, and tangent-projected micro-bevel normal perturbation.
-vec2 evalTriplanarPanels(vec3 pos, vec3 N, out vec3 bevelPerturb) {
+// Tri-planar staggered aerospace panel seams, countersunk rivet rows, tangent-projected
+// dual-bevel normal perturbation, and aligned per-panel tonal hash.
+vec2 evalTriplanarPanels(vec3 pos, vec3 N, out vec3 bevelPerturb, out float panelHash) {
     vec3 p = pos / vec3(1.15, 1.05, 0.85);
     vec3 w = pow(abs(N), vec3(4.0));
     w /= (w.x + w.y + w.z + 1e-5);
 
-    vec4 dXY = evalPanelPlane(p.xy);
-    vec4 dXZ = evalPanelPlane(p.xz);
-    vec4 dYZ = evalPanelPlane(p.yz);
+    float hXY, hXZ, hYZ;
+    vec4 dXY = evalPanelPlane(p.xy, hXY);
+    vec4 dXZ = evalPanelPlane(p.xz, hXZ);
+    vec4 dYZ = evalPanelPlane(p.yz, hYZ);
 
     vec3 pert = vec3(dXY.z, dXY.w, 0.0) * w.z
               + vec3(dXZ.z, 0.0, dXZ.w) * w.y
               + vec3(0.0, dYZ.z, dYZ.w) * w.x;
     bevelPerturb = pert - N * dot(pert, N);
+    panelHash = hXY * w.z + hXZ * w.y + hYZ * w.x;
     return dXY.xy * w.z + dXZ.xy * w.y + dYZ.xy * w.x;
 }
 
@@ -449,14 +483,26 @@ vec3 applySelectionRim(vec3 srgbCol, vec3 N, float ndotv, vec4 rim, float intens
     return clamp(outCol, 0.0, 1.0);
 }
 
+// SolidWorks / CATIA razor-thin dark grazing silhouette contour for curved airframe skins
+// in ShadingPBRWithEdges mode (fwidth-scaled so smooth curved fuselages & nacelles get crisp ink rims).
+vec3 applyCADSilhouetteContour(vec3 srgbCol, vec3 Ngeom, float ndotv, bool isDark) {
+    float fwN = max(fwidth(ndotv), 0.012);
+    float sil = 1.0 - smoothstep(0.055, 0.055 + clamp(fwN * 1.45, 0.038, 0.155), ndotv);
+    float crease = smoothstep(0.45, 0.80, length(fwidth(Ngeom))) * 0.50;
+    float inkMask = clamp(max(sil, crease), 0.0, 0.92);
+    vec3 inkCol = isDark ? vec3(0.043, 0.055, 0.075) : vec3(0.067, 0.082, 0.110);
+    return mix(srgbCol, inkCol, inkMask);
+}
+
 void main() {
     if (pc.flags.x != 0 && vClipDist < 0.0) {
         discard;
     }
-    if (pc.flags.z != 0) {
+    if (pc.flags.z == 1) {
         outColor = pc.overrideColor;
         return;
     }
+    bool cadEdgesMode = (pc.flags.z == 2);
     // Special tag: soft elliptical ground contact shadow quad under aircraft
     if (vMat.x < -2.5) {
         float r2 = dot(vColor.rg, vColor.rg);
@@ -541,14 +587,15 @@ void main() {
         float metalFactor = smoothstep(0.22, 0.68, metallic);
         float ramFactor   = (1.0 - smoothstep(0.15, 0.32, metallic)) * smoothstep(0.45, 0.65, roughness);
 
-        // Procedural tri-planar aerospace panel seams, micro-bevel normals & close-range rivets (fwidth AA)
+        // Procedural tri-planar staggered aerospace panel seams, dual-bevel normals & countersunk rivets (fwidth AA)
         vec3 bevelPerturb;
-        vec2 panelDR = evalTriplanarPanels(vWorldPos, N, bevelPerturb);
+        float cellRand;
+        vec2 panelDR = evalTriplanarPanels(vWorldPos, N, bevelPerturb, cellRand);
         float seam  = panelDR.x;
         float rivet = panelDR.y;
 
-        // Perturb shading normal along panel seam micro-bevels so panel edges catch studio key light
-        float bevelStr = mix(0.10, 0.16, metalFactor);
+        // Perturb shading normal along dual-bevel panel gaps & rivet countersinks so seams catch studio key/IBL light
+        float bevelStr = mix(0.28, 0.45, metalFactor);
         vec3 Ns = normalize(N + bevelPerturb * bevelStr);
         float ndotvS = clamp(dot(Ns, V), 0.0, 1.0);
         float diff0S = max(0.0, dot(Ns, L0));
@@ -556,9 +603,7 @@ void main() {
         float diff2S = max(0.0, dot(Ns, L2));
         float hemiS  = 0.5 + 0.5 * Ns.z;
 
-        // Deterministic per-panel tonal variation aligned to panel bay cells
-        vec3 panelCell = floor(vWorldPos / vec3(1.15, 1.05, 0.85));
-        float cellRand = hash31(panelCell) * 2.0 - 1.0; // [-1, 1]
+        // Deterministic per-panel tonal variation aligned to staggered skin sheet cells
         float toneAmp  = mix(0.014, 0.044, metalFactor);
         toneAmp = mix(toneAmp, 0.022, ramFactor);
 
@@ -593,12 +638,12 @@ void main() {
             ramFactor   = (1.0 - smoothstep(0.15, 0.32, metallic)) * smoothstep(0.45, 0.65, roughness);
         }
 
-        // Apply recessed panel seams & rivet micro-occlusion
-        float seamDark = mix(0.13, 0.22, metalFactor);
-        seamDark = mix(seamDark, 0.12, ramFactor);
-        float panelOcc = (1.0 - seam * seamDark) * (1.0 - rivet * 0.15);
+        // Apply recessed panel gap floor & rivet countersink micro-occlusion
+        float seamDark = mix(0.18, 0.30, metalFactor);
+        seamDark = mix(seamDark, 0.15, ramFactor);
+        float panelOcc = (1.0 - seam * seamDark) * (1.0 - rivet * 0.22);
         baseLinear *= panelOcc;
-        roughness = clamp(roughness + seam * 0.16 + rivet * 0.08, 0.08, 0.96);
+        roughness = clamp(roughness + seam * 0.20 + rivet * 0.10, 0.08, 0.96);
 
         // Subtle material contrast on movable control-surface assemblies (flaps, ailerons, ruddervators).
         // Physical 3D recessed hinge coves in scene.go supply real beveled specular rims & cavity shadows.
@@ -656,6 +701,11 @@ void main() {
         // Calibrated exposure + ACES filmic tone map + sRGB encode
         float exposure = isDark ? 1.22 : 1.08;
         vec3 srgbCol = linearToSrgb(acesToneMap(linearCol * exposure));
+
+        // SolidWorks / CATIA dark grazing silhouette contour in EDGES mode (opaque skin only)
+        if (cadEdgesMode && vColor.a > 0.95) {
+            srgbCol = applyCADSilhouetteContour(srgbCol, Ngeom, ndotv, isDark);
+        }
 
         // Flyout-style crisp warm amber-gold selection silhouette rim (post-tonemap)
         srgbCol = applySelectionRim(srgbCol, N, ndotv, vRim, 1.0);
@@ -734,6 +784,9 @@ void main() {
 
     float hwExposure = isDark ? 1.20 : 1.08;
     vec3 srgbCol = linearToSrgb(acesToneMap(hwLin * hwExposure));
+    if (cadEdgesMode && vColor.a > 0.95) {
+        srgbCol = applyCADSilhouetteContour(srgbCol, Ngeom, ndotv, isDark);
+    }
     if (isSelAmber) {
         srgbCol = applySelectionRim(srgbCol, N, ndotv, vRim, 1.0);
     }

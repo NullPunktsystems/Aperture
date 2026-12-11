@@ -108,10 +108,11 @@ type Renderer struct {
 	driverInfo string
 	samples    int
 
-	meshCacheValid bool
-	meshKey        meshCacheKey
-	gridCenter     [3]float32
-	wireColor      [4]float32
+	meshCacheValid  bool
+	meshKey         meshCacheKey
+	viewportShading ViewportShadingMode
+	gridCenter      [3]float32
+	wireColor       [4]float32
 
 	ptBVHValid    bool
 	ptBVHKey      ptBVHCacheKey
@@ -246,6 +247,27 @@ func (r *Renderer) ResetPathTraceAccum() {
 	r.ptAccumValid = false
 }
 
+// SetViewportShadingMode selects SHADED (ShadingPBR), EDGES (ShadingPBRWithEdges),
+// or WIRE (ShadingWireframe) for hardware Vulkan renders.
+func (r *Renderer) SetViewportShadingMode(mode ViewportShadingMode) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.viewportShading = mode
+}
+
+// ViewportShadingMode returns the active CAD viewport shading mode.
+func (r *Renderer) ViewportShadingMode() ViewportShadingMode {
+	if r == nil {
+		return ShadingPBR
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.viewportShading
+}
+
 // Render renders s into dst (reusing dst if its dimensions match opts.Width x opts.Height)
 // using hardware Vulkan 4x MSAA, then overlays 2D HUD elements (markers, triad, colorbar).
 // Passing a monotonic sceneVersion avoids re-uploading vertex buffers on camera-only frames.
@@ -281,20 +303,22 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 		hasAero = s.Aero != nil && len(s.Aero.Values) > 0
 	}
 	fComp, fSym, fDimQ := focusCacheFields(s)
+	effMode := effectiveViewportShadingMode(opts.Shading, r.viewportShading)
 	key := meshCacheKey{
-		sceneVersion:   sceneVersion,
-		shading:        opts.Shading,
-		selectedComp:   selComp,
-		focusCompID:    fComp,
-		focusSymCompID: fSym,
-		focusDimQuant:  fDimQ,
-		darkTheme:      opts.DarkTheme,
-		hasLivery:      hasLiv,
-		hasAero:        hasAero,
-		colormapName:   opts.ColormapName,
+		sceneVersion:    sceneVersion,
+		shading:         opts.Shading,
+		viewportShading: effMode,
+		selectedComp:    selComp,
+		focusCompID:     fComp,
+		focusSymCompID:  fSym,
+		focusDimQuant:   fDimQ,
+		darkTheme:       opts.DarkTheme,
+		hasLivery:       hasLiv,
+		hasAero:         hasAero,
+		colormapName:    opts.ColormapName,
 	}
 	if !r.meshCacheValid || r.meshKey != key || sceneVersion == 0 {
-		geom := buildSceneGeometry(s, opts)
+		geom := buildSceneGeometryWithMode(s, opts, effMode)
 		if err := r.uploadSceneLocked(&geom); err != nil {
 			return nil, err
 		}
@@ -370,8 +394,11 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 	if opts.Shading == swrast.ShadingColormap && hasAero {
 		params.colormapID = C.int(colormapID(opts.ColormapName))
 	}
-	if opts.Shading == swrast.ShadingWireframeHLR {
-		params.hasWire = 1
+	switch effMode {
+	case ShadingWireframe:
+		params.meshModeOverride = 1
+	case ShadingPBRWithEdges:
+		params.meshModeOverride = 2
 	}
 	if opts.Shading == swrast.ShadingXRay {
 		params.skipTranslucentPick = 1

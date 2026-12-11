@@ -35,6 +35,12 @@ func (r *Renderer) PathTraceSampleCount() int { return 0 }
 // ResetPathTraceAccum is a no-op on stub builds.
 func (r *Renderer) ResetPathTraceAccum() {}
 
+// SetViewportShadingMode is a no-op on stub builds.
+func (r *Renderer) SetViewportShadingMode(ViewportShadingMode) {}
+
+// ViewportShadingMode returns ShadingPBR on stub builds.
+func (r *Renderer) ViewportShadingMode() ViewportShadingMode { return ShadingPBR }
+
 // Render returns ErrUnavailable on stub builds.
 func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, sceneVersion uint64) (*image.RGBA, error) {
 	return nil, ErrUnavailable
