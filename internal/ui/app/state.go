@@ -798,9 +798,34 @@ func (c *Controller) RebuildScene() {
 		cp := c.ActiveLivery.Clone()
 		liv = &cp
 	}
+	liveFlyActive := c.LiveFly.Initialized
+	flapDeg := c.FlapDeg
+	aileronDeg := c.AileronDeg
+	elevatorDeg := c.ElevatorDeg
+	rudderDeg := c.RudderDeg
+	slatDeg := flapDeg * (18.0 / 35.0)
+	if slatDeg < 0 {
+		slatDeg = 0
+	}
+	speedbrakeDeg := 0.0
+	if liveFlyActive {
+		speedbrakeDeg = c.LiveFly.Input.Airbrake * 55.0
+	}
 	c.mu.RUnlock()
 
-	meshBuf := BuildLiveGeomMesh(cur)
+	var meshBuf *scene.MeshBuffer
+	if liveFlyActive || math.Abs(flapDeg) > 0.05 || math.Abs(aileronDeg) > 0.05 || math.Abs(elevatorDeg) > 0.05 || math.Abs(rudderDeg) > 0.05 {
+		meshBuf = scene.BuildAircraftPreviewMeshWithControls(cur, scene.ControlDeflections{
+			FlapDeg:       flapDeg,
+			SlatDeg:       slatDeg,
+			AileronDeg:    aileronDeg,
+			ElevatorDeg:   elevatorDeg,
+			RudderDeg:     rudderDeg,
+			SpeedbrakeDeg: speedbrakeDeg,
+		})
+	} else {
+		meshBuf = BuildLiveGeomMesh(cur)
+	}
 
 	var overlay *scene.AeroOverlay
 	if !(isPreview && (shading == swrast.ShadingMatte || shading == swrast.ShadingPathTrace)) {

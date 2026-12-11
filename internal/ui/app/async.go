@@ -358,8 +358,13 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 		if hasPart {
 			deflected = math.Abs(rigSnap.EffectiveAngleDeg(part)-part.DefaultDeg) > 0.25
 		}
-		// Avoid Z-fighting on flush neutral control surfaces & bay doors; skip fully retracted gear.
+		// Wing/tail control surfaces are physically cut and deflected directly in Primary
+		// via scene.BuildAircraftPreviewMeshWithControls, so skip duplicate kinematics wedges
+		// here to guarantee zero ghost static flaps or Z-fighting during live FLY mode.
 		switch am.Kind {
+		case kinematics.KindAileron, kinematics.KindFlaperon, kinematics.KindElevon,
+			kinematics.KindElevator, kinematics.KindRudder, kinematics.KindFlap, kinematics.KindSlat:
+			continue
 		case kinematics.KindCanopy, kinematics.KindTVCNozzle, kinematics.KindPropRotor:
 			// Always render distinct 3D mechanisms.
 		case kinematics.KindLandingGear:
