@@ -108,6 +108,36 @@ func TestColabL4PretrainedGoVsPyTorchParity(t *testing.T) {
 			fixturePath: "testdata/fighter_wing_surrogate_v1_parity.json",
 			minValR2:    0.80,
 		},
+		{
+			name:        "StealthRCS-v1",
+			loadFn:      func() (*ResNetEnsemble, error) { return DefaultSuite().Model(ModelStealthRCS) },
+			fixturePath: "testdata/stealth_rcs_v1_parity.json",
+			minValR2:    0.88,
+		},
+		{
+			name:        "PropulsionCycle-v1",
+			loadFn:      func() (*ResNetEnsemble, error) { return DefaultSuite().Model(ModelPropulsionCycle) },
+			fixturePath: "testdata/propulsion_cycle_v1_parity.json",
+			minValR2:    0.80,
+		},
+		{
+			name:        "FBWAutotuner-v1",
+			loadFn:      func() (*ResNetEnsemble, error) { return DefaultSuite().Model(ModelFBWAutotuner) },
+			fixturePath: "testdata/fbw_autotuner_v1_parity.json",
+			minValR2:    0.90,
+		},
+		{
+			name:        "StructuresFlutter-v1",
+			loadFn:      func() (*ResNetEnsemble, error) { return DefaultSuite().Model(ModelStructuresFlutter) },
+			fixturePath: "testdata/structures_flutter_v1_parity.json",
+			minValR2:    0.95,
+		},
+		{
+			name:        "InverseDesigner-v1",
+			loadFn:      func() (*ResNetEnsemble, error) { return DefaultSuite().Model(ModelInverseDesigner) },
+			fixturePath: "testdata/inverse_designer_v1_parity.json",
+			minValR2:    0.98,
+		},
 	}
 
 	for _, tc := range cases {
