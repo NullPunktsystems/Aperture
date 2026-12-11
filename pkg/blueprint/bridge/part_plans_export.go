@@ -122,19 +122,35 @@ func ExportPartPlanSVGs(
 		return nil, fmt.Errorf("blueprint/bridge: generate part plans: %w", err)
 	}
 
-	// Re-stamp every sheet in the final ZIP order with unique sequential SHEET K OF N.
-	orderedDocs := make([]*vector.SheetDocument, 0, 1+len(partPlans))
+	// Re-stamp every sheet in the final order with unique sequential SHEET K OF N.
+	var vsysDoc *vector.SheetDocument
+	for _, doc := range master {
+		if doc != nil && doc.SheetID == sheets.VehicleSystemsSheetID {
+			vsysDoc = doc
+			break
+		}
+	}
+	orderedDocs := make([]*vector.SheetDocument, 0, 2+len(partPlans))
 	if len(master) > 0 {
 		orderedDocs = append(orderedDocs, master[0])
 	}
-	orderedDocs = append(orderedDocs, partPlans...)
+	if vsysDoc != nil && len(partPlans) > 0 {
+		orderedDocs = append(orderedDocs, partPlans[:len(partPlans)-1]...)
+		orderedDocs = append(orderedDocs, vsysDoc)
+		orderedDocs = append(orderedDocs, partPlans[len(partPlans)-1])
+	} else {
+		orderedDocs = append(orderedDocs, partPlans...)
+		if vsysDoc != nil {
+			orderedDocs = append(orderedDocs, vsysDoc)
+		}
+	}
 	renumberSheets(orderedDocs)
 
 	type namedSheet struct {
 		filename string
 		doc      *vector.SheetDocument
 	}
-	entries := make([]namedSheet, 0, 1+len(partPlans))
+	entries := make([]namedSheet, 0, len(orderedDocs))
 	if len(master) > 0 {
 		entries = append(entries, namedSheet{
 			filename: "01_master_ga.svg",
@@ -176,12 +192,22 @@ func ExportPartPlanSVGs(
 			base = fmt.Sprintf("%02d_part_hardware_%s", seq, slug)
 			seq++
 		case doc.SheetID == "PART-AERO-LOADS-001":
-			if seq <= 98 {
-				base = "98_aero_loads_area_rule_vn"
+			if seq <= 97 {
+				base = "97_aero_loads_area_rule_vn"
 			} else {
 				base = fmt.Sprintf("%02d_aero_loads_area_rule_vn", seq)
 			}
 		default:
+			if vsysDoc != nil {
+				vsBase := "98_vehicle_systems"
+				if seq > 98 {
+					vsBase = fmt.Sprintf("%02d_vehicle_systems", seq)
+				}
+				vsKey := vsBase + ".svg"
+				usedNames[vsKey]++
+				entries = append(entries, namedSheet{filename: vsKey, doc: vsysDoc})
+				vsysDoc = nil
+			}
 			if seq <= 99 {
 				base = "99_systems_plumbing_bom"
 			} else {
@@ -473,11 +499,21 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 	}
 
 	// Re-stamp every sheet in the final ZIP order with unique sequential SHEET K OF N.
-	orderedDocs := make([]*vector.SheetDocument, 0, 1+len(partPlans))
+	var vsysDoc *vector.SheetDocument
+	for _, doc := range master {
+		if doc != nil && doc.SheetID == sheets.VehicleSystemsSheetID {
+			vsysDoc = doc
+			break
+		}
+	}
+	orderedDocs := make([]*vector.SheetDocument, 0, 2+len(partPlans))
 	if len(master) > 0 {
 		orderedDocs = append(orderedDocs, master[0])
 	}
 	orderedDocs = append(orderedDocs, partPlans...)
+	if vsysDoc != nil {
+		orderedDocs = append(orderedDocs, vsysDoc)
+	}
 	renumberSheets(orderedDocs)
 
 	entries := make([]InteractivePartEntry, 0, len(orderedDocs))
@@ -623,6 +659,28 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 			SVGFile:     "blueprints/" + fname,
 		})
 		labels = append(labels, doc.SheetID)
+	}
+	if vsysDoc != nil {
+		vsBase := fmt.Sprintf("%02d_vehicle_systems", seq)
+		seq++
+		vsFname := vsBase + ".svg"
+		if cnt := usedNames[vsFname]; cnt > 0 {
+			vsFname = fmt.Sprintf("%s_%d.svg", vsBase, cnt+1)
+		}
+		usedNames[vsFname]++
+		entries = append(entries, InteractivePartEntry{
+			SheetID:     vsysDoc.SheetID,
+			PartID:      "VEHICLE_SYSTEMS",
+			PartName:    "Vehicle Systems (28V Power, Fuel/Hyd, Cockpit Bus & Kinematics)",
+			PartNumber:  vsysDoc.TitleBlock.PartNumber,
+			Category:    "systems",
+			MassKg:      vsysDoc.TitleBlock.MassKg,
+			MetricLabel: "28V / 210 BAR",
+			Material:    vsysDoc.TitleBlock.MaterialSpec,
+			Scale:       vsysDoc.TitleBlock.ScaleLabel,
+			SVGFile:     "blueprints/" + vsFname,
+		})
+		labels = append(labels, vsysDoc.SheetID)
 	}
 
 	// Run feasibility overview concurrently with parallel per-sheet SVG export + JSON quoting.

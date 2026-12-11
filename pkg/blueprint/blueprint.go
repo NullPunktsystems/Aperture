@@ -19,6 +19,7 @@ import (
 	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
 	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/tdp"
 	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
+	"github.com/Ingeniumware/gongjang-core/pkg/vehiclesim"
 	"github.com/Ingeniumware/aperture/pkg/livery"
 	"github.com/Ingeniumware/aperture/pkg/model"
 )
@@ -34,6 +35,7 @@ type TDPConfig struct {
 	WindTunnelScale      float64
 	SigningKey           ed25519.PrivateKey
 	Livery               *livery.LiverySpec
+	VehiclePlant         *vehiclesim.VehiclePlant
 }
 
 // TDPPackage is the complete in-memory and archived production TDP output.
@@ -141,7 +143,7 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 	}
 	dfmReport := dfm.Audit(m, nil, auditIn, cfg.AllowPrototypeWaiver)
 
-	// 5. Generate all 8 Production Sheet Sets (including Set 8 Exterior Finish & Livery).
+	// 5. Generate all 9 Production Sheet Sets (including Set 8 Exterior Livery & Set 9 Vehicle Systems).
 	sheetDocs := sheets.GenerateAllSets(m, sheets.Config{
 		Format:         cfg.SheetFormat,
 		Units:          cfg.Units,
@@ -150,6 +152,7 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 		ProvenanceHash: string(prov),
 		DFMSummary:     dfmReport.SummaryLine(),
 		Livery:         cfg.Livery,
+		VehiclePlant:   cfg.VehiclePlant,
 	}, flatParts, plyBook)
 
 	// 6. CMM Inspection Pack.
