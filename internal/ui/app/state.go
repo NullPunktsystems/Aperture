@@ -36,6 +36,7 @@ import (
 	"github.com/Ingeniumware/aperture/pkg/storage"
 	"github.com/Ingeniumware/aperture/pkg/structures"
 	structbridge "github.com/Ingeniumware/aperture/pkg/structures/bridge"
+	"github.com/Ingeniumware/gongjang-core/pkg/vehiclesim"
 )
 
 // EngineeringMode selects one of the 7 first-class aerospace workbench modes.
@@ -342,6 +343,7 @@ type Controller struct {
 	BayDoorDeg        float64 // 0..95 deg
 	CanopyDeg         float64 // 0..48 deg
 	TVCPitchDeg       float64 // -20..+20 deg
+	RotorSpinDeg      float64 // 0..360 deg spinning turbine/fan rotor phase
 	ActiveStation     int     // Selected fuselage station index for 2D/3D cross-section loop
 	ActiveWingStation int     // Selected wing spanwise station index
 	ActiveGizmoAxis   int     // -1=none, 0=X, 1=Y, 2=Z
@@ -429,6 +431,17 @@ type Controller struct {
 	pendingFocusPanel        string
 	pendingIronBirdRun       atomic.Bool
 	liveMesh                 *busbridge.LiveMesh
+
+	// Live closed-loop VehiclePlant (powernet + fluidnet + kinematics + controls, guarded by mu).
+	vehiclePlant        *vehiclesim.VehiclePlant
+	vehiclePlantSnap    *vehiclesim.VehicleSnapshot
+	vehicleAutoSim      bool
+	vehicleGenLOn       bool
+	vehicleGenROn       bool
+	vehicleCrossfeedOn  bool
+	vehicleExplicitCold bool
+	vehicleLastAction   string
+	vehicleLastFBWCtrl  [model.NumControlSlots]float64
 }
 
 // ControllerOptions configures cold-start initialization behavior for NewControllerWithOptions.
@@ -522,6 +535,7 @@ func NewControllerWithOptions(onInvalidate func(), opts ControllerOptions) (*Con
 		c.RenderBackendLabel = c.FormatRenderBackendLabel("")
 	}
 	c.initDefaultSyncedBoard()
+	c.initDefaultVehiclePlant()
 	c.ShowBuildabilityHighlight.Store(true)
 	c.LogConsole("SYS", "Aperture IDE initialized (%s)", initial.Meta.Name)
 	if opts.AsyncEvoInit {

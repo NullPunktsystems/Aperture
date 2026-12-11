@@ -861,10 +861,32 @@ func (c *Controller) ApplyLiveHILCommand(pkt busbridge.HILTelemetryPayload) busb
 	c.LiveHILBusVoltV = math.Round(busV*100.0) / 100.0
 	c.LiveHILActuatorAuthority = authority
 
-	// Apply live virtual-MCU actuator commands scaled by remaining authority.
-	c.AileronDeg = pkt.Aileron * 22.0 * authority
-	c.ElevatorDeg = pkt.Elevator * 18.0 * authority
-	c.RudderDeg = pkt.Rudder * 20.0 * authority
+	// Step the live VehiclePlant with incoming Trace HIL overrides so external
+	// firmware flies the jet when AVIONICS_FC is energized, and freezes FBW if popped.
+	plant := c.ensureVehiclePlantLocked()
+	hilOv := c.buildPlantHILOverrideLocked()
+	if snap, err := plant.Step(0.05, c.buildPlantAmbientEnvLocked(), hilOv); err == nil {
+		c.vehiclePlantSnap = snap
+		c.mirrorPlantRigTo3DLocked(snap)
+		if !snap.ComputerOnline {
+			authority = 0.0
+			c.LiveHILActuatorAuthority = 0.0
+		}
+	} else {
+		// Fallback direct actuator update if plant step fails.
+		c.AileronDeg = pkt.Aileron * 22.0 * authority
+		c.ElevatorDeg = pkt.Elevator * 18.0 * authority
+		c.RudderDeg = pkt.Rudder * 20.0 * authority
+	}
+	// Preserve direct authority-scaled deflections when plant is cold-and-dark
+	// unless AVIONICS_FC breaker was explicitly popped.
+	if brk, ok := plant.Power.Breakers["AVIONICS_FC"]; !ok || !brk.Tripped {
+		if c.vehiclePlantSnap != nil && !c.vehiclePlantSnap.ComputerOnline {
+			c.AileronDeg = pkt.Aileron * 22.0 * authority
+			c.ElevatorDeg = pkt.Elevator * 18.0 * authority
+			c.RudderDeg = pkt.Rudder * 20.0 * authority
+		}
+	}
 
 	env := c.computeAirframeEnvLocked()
 	airspeed := math.Max(45.0, env.Mach*340.3*math.Sqrt(math.Max(0.75, 1.0-0.022*math.Min(env.AltitudeKM, 11.0))))
