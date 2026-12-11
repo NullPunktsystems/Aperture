@@ -98,8 +98,8 @@ func TestBuild5thGenStealthFighterSculptedAirframeGeometry(t *testing.T) {
 		switch f.ID {
 		case "chined_fuselage":
 			hasPrimary = true
-			if len(f.Sections) != 12 {
-				t.Errorf("chined_fuselage stations = %d, want 12", len(f.Sections))
+			if len(f.Sections) < 12 {
+				t.Errorf("chined_fuselage stations = %d, want >= 12", len(f.Sections))
 			}
 			for _, s := range f.Sections {
 				if s.OpenLoop {

@@ -26,12 +26,18 @@ const deg2Rad = math.Pi / 180.0
 
 // stealthTwinHumpContour generates a 32-point symmetric CCW (Y, Z) cross-section
 // for a 5th-gen blended stealth fuselage: sharp lateral radar-deflecting chines,
-// flat ventral IWB belly, and twin sculpted dorsal engine humps with a recessed spine.
+// flat ventral IWB belly, and C2-smooth sculpted twin dorsal engine humps with a
+// gentle blended spine (zero centerline V-crease or harsh reflection trench).
 func stealthTwinHumpContour(halfW, humpZ, valleyZ, bellyZ, humpYFrac, chineZ float64) [][2]float64 {
-	// Upper half from +Y chine (0 deg) across right hump, dorsal valley, left hump to -Y chine (180 deg),
+	// Upper half from +Y chine (0 deg) across right hump, dorsal saddle, left hump to -Y chine (180 deg),
 	// then lower half across flat stealth belly back to +Y chine.
 	const nHalf = 16
+	const humpSigma = 0.34
 	pts := make([][2]float64, 0, 2*nHalf)
+
+	gPeak := 1.0 + math.Exp(-math.Pow(2.0*humpYFrac/humpSigma, 2.0))
+	gCenter := 2.0 * math.Exp(-math.Pow(humpYFrac/humpSigma, 2.0))
+	gSpan := math.Max(1e-6, gPeak-gCenter)
 
 	// Upper deck: 16 points from +halfW to -halfW (excluding -halfW which starts lower half)
 	for i := 0; i < nHalf; i++ {
@@ -41,10 +47,11 @@ func stealthTwinHumpContour(halfW, humpZ, valleyZ, bellyZ, humpYFrac, chineZ flo
 		y := halfW * yFrac
 		ay := math.Abs(yFrac)
 
-		// Twin Gaussian-like dorsal humps centered at |yFrac| = humpYFrac,
-		// tapering cleanly to chineZ at |yFrac| = 1.0 and valleyZ at yFrac = 0.0.
+		// C2-smooth symmetric twin-Gaussian humps (zero derivative at yFrac=0).
 		edgeFalloff := math.Max(0, 1.0-math.Pow(ay, 2.2))
-		humpBell := math.Exp(-math.Pow((ay-humpYFrac)/0.28, 2.0))
+		gSum := math.Exp(-math.Pow((yFrac-humpYFrac)/humpSigma, 2.0)) +
+			math.Exp(-math.Pow((yFrac+humpYFrac)/humpSigma, 2.0))
+		humpBell := math.Max(0, (gSum-gCenter)/gSpan)
 		baseZ := chineZ + (valleyZ-chineZ)*edgeFalloff
 		z := baseZ + (humpZ-valleyZ)*humpBell*edgeFalloff
 		if i == 0 {
@@ -79,19 +86,21 @@ func stealthTwinHumpContour(halfW, humpZ, valleyZ, bellyZ, humpYFrac, chineZ flo
 }
 
 func buildStealthNacelleSections() []model.FuselageSection {
+	// Sleek blended Caret/DSI side intake & engine nacelles seated cleanly along the
+	// lower-flank fuselage shoulders with zero coplanar Z-fighting against chined_fuselage.
 	return []model.FuselageSection{
 		// Caret/DSI canted stealth intake mouth (world X = 5.60 m)
-		{StationX: 0.00, CenterZ: 0.00, Width: 0.96, Height: 0.94, Shape: "superellipse", ExpTop: 2.8, ExpBot: 2.6},
-		// Diffuser throat (world X = 6.80 m)
-		{StationX: 1.20, CenterZ: 0.02, Width: 1.08, Height: 1.04, Shape: "superellipse", ExpTop: 2.5, ExpBot: 2.4},
-		// Serpentine S-duct mid-fairing (world X = 9.80 m)
-		{StationX: 4.20, CenterZ: 0.04, Width: 1.20, Height: 1.14, Shape: "superellipse", ExpTop: 2.2, ExpBot: 2.0},
-		// F119 engine bay shroud (world X = 14.20 m)
-		{StationX: 8.60, CenterZ: 0.04, Width: 1.18, Height: 1.10, Shape: "superellipse", ExpTop: 2.1, ExpBot: 2.0},
-		// 2D TVC nozzle transition (world X = 17.20 m)
-		{StationX: 11.60, CenterZ: 0.02, Width: 1.04, Height: 0.90, Shape: "superellipse", ExpTop: 2.6, ExpBot: 2.6},
-		// Beveled 2D stealth exhaust shroud exit (world X = 18.40 m)
-		{StationX: 12.80, CenterZ: 0.00, Width: 0.90, Height: 0.66, Shape: "superellipse", ExpTop: 3.0, ExpBot: 3.0},
+		{StationX: 0.00, CenterZ: -0.08, Width: 0.86, Height: 0.78, Shape: "superellipse", ExpTop: 2.8, ExpBot: 2.6},
+		// Diffuser throat (world X = 6.90 m)
+		{StationX: 1.30, CenterZ: -0.08, Width: 0.96, Height: 0.84, Shape: "superellipse", ExpTop: 2.5, ExpBot: 2.4},
+		// Serpentine S-duct mid-fairing (world X = 10.00 m)
+		{StationX: 4.40, CenterZ: -0.06, Width: 1.00, Height: 0.88, Shape: "superellipse", ExpTop: 2.3, ExpBot: 2.2},
+		// F119 engine bay shroud (world X = 14.40 m)
+		{StationX: 8.80, CenterZ: -0.04, Width: 0.98, Height: 0.86, Shape: "superellipse", ExpTop: 2.3, ExpBot: 2.2},
+		// 2D TVC nozzle transition (world X = 17.30 m)
+		{StationX: 11.70, CenterZ: -0.02, Width: 0.90, Height: 0.72, Shape: "superellipse", ExpTop: 2.6, ExpBot: 2.6},
+		// Beveled 2D stealth exhaust shroud exit (world X = 18.70 m)
+		{StationX: 13.10, CenterZ: 0.00, Width: 0.82, Height: 0.54, Shape: "superellipse", ExpTop: 3.0, ExpBot: 3.0},
 	}
 }
 
@@ -177,23 +186,25 @@ func Build5thGenStealthFighter() (*model.AircraftModel, error) {
 					Name:            "Chined Blended Stealth Fuselage",
 					Role:            "fuselage",
 					ShellThicknessM: 0.045,
-					// 12-station sculpted stealth airframe:
-					//   X=0.0..3.0m:  sharp chined radome nose
+					// 14-station sculpted stealth airframe:
+					//   X=0.0..3.0m:  smoothly lofted chined radome forebody (zero polygon crease)
 					//   X=3.3..6.3m:  recessed open-loop cockpit bay (beveled coaming collar)
-					//   X=7.2..18.9m: chined ContourYZ mid-body with twin dorsal engine humps + flat stealth belly
+					//   X=7.2..18.9m: C2-smooth chined ContourYZ mid-body with twin dorsal engine humps + flat stealth belly
 					Sections: []model.FuselageSection{
 						{StationX: 0.00, CenterZ: -0.04, Width: 0.02, Height: 0.02, Shape: "point"},
-						{StationX: 1.40, CenterZ: -0.02, Width: 0.96, Height: 0.72, Shape: "chine", ExpTop: 1.60, ExpBot: 1.30},
-						{StationX: 3.00, CenterZ: 0.04, Width: 1.72, Height: 1.12, Shape: "chine", ExpTop: 1.70, ExpBot: 1.30},
+						{StationX: 0.65, CenterZ: -0.03, Width: 0.54, Height: 0.42, Shape: "chine", ExpTop: 1.65, ExpBot: 1.35},
+						{StationX: 1.45, CenterZ: -0.01, Width: 1.04, Height: 0.76, Shape: "chine", ExpTop: 1.68, ExpBot: 1.32},
+						{StationX: 2.30, CenterZ: 0.02, Width: 1.46, Height: 1.00, Shape: "chine", ExpTop: 1.70, ExpBot: 1.30},
+						{StationX: 3.00, CenterZ: 0.05, Width: 1.74, Height: 1.14, Shape: "chine", ExpTop: 1.70, ExpBot: 1.30},
 						{StationX: 3.30, CenterZ: 0.06, Width: 1.88, Height: 1.22, Shape: "chine", ExpTop: 1.70, ExpBot: 1.30, OpenLoop: true, OpenArcStartDeg: 128, OpenArcEndDeg: 412},
 						{StationX: 4.80, CenterZ: 0.08, Width: 2.16, Height: 1.36, Shape: "chine", ExpTop: 1.70, ExpBot: 1.30, OpenLoop: true, OpenArcStartDeg: 128, OpenArcEndDeg: 412},
 						{StationX: 6.30, CenterZ: 0.10, Width: 2.48, Height: 1.44, Shape: "chine", ExpTop: 1.70, ExpBot: 1.30, OpenLoop: true, OpenArcStartDeg: 120, OpenArcEndDeg: 420},
-						{StationX: 7.20, CenterZ: 0.12, Width: 2.84, Height: 1.54, Shape: "chine", ExpTop: 1.50, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.42, 0.77, 0.68, 0.77, 0.40, -0.04)},
-						{StationX: 9.40, CenterZ: 0.10, Width: 3.44, Height: 1.68, Shape: "chine", ExpTop: 1.45, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.72, 0.84, 0.62, 0.84, 0.44, -0.05)},
-						{StationX: 12.20, CenterZ: 0.08, Width: 3.60, Height: 1.70, Shape: "chine", ExpTop: 1.45, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.80, 0.85, 0.56, 0.85, 0.46, -0.05)},
-						{StationX: 15.00, CenterZ: 0.06, Width: 3.40, Height: 1.56, Shape: "chine", ExpTop: 1.45, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.70, 0.78, 0.44, 0.78, 0.48, -0.04)},
-						{StationX: 17.60, CenterZ: 0.02, Width: 3.16, Height: 1.24, Shape: "chine", ExpTop: 1.45, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.58, 0.62, 0.26, 0.62, 0.52, -0.02)},
-						{StationX: 18.90, CenterZ: 0.00, Width: 2.86, Height: 0.72, Shape: "chine", ExpTop: 1.45, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.43, 0.36, 0.14, 0.36, 0.54, 0.00)},
+						{StationX: 7.20, CenterZ: 0.12, Width: 2.76, Height: 1.52, Shape: "chine", ExpTop: 1.50, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.38, 0.76, 0.72, 0.76, 0.40, -0.04)},
+						{StationX: 9.40, CenterZ: 0.10, Width: 3.28, Height: 1.64, Shape: "chine", ExpTop: 1.45, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.64, 0.82, 0.74, 0.82, 0.44, -0.05)},
+						{StationX: 12.20, CenterZ: 0.08, Width: 3.44, Height: 1.64, Shape: "chine", ExpTop: 1.45, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.72, 0.82, 0.72, 0.82, 0.46, -0.05)},
+						{StationX: 15.00, CenterZ: 0.06, Width: 3.28, Height: 1.52, Shape: "chine", ExpTop: 1.45, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.64, 0.76, 0.64, 0.76, 0.48, -0.04)},
+						{StationX: 17.60, CenterZ: 0.02, Width: 3.04, Height: 1.24, Shape: "chine", ExpTop: 1.45, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.52, 0.62, 0.50, 0.62, 0.52, -0.02)},
+						{StationX: 18.90, CenterZ: 0.00, Width: 2.76, Height: 0.82, Shape: "chine", ExpTop: 1.45, ExpBot: 1.20, ContourYZ: stealthTwinHumpContour(1.38, 0.42, 0.34, 0.42, 0.54, 0.00)},
 					},
 				},
 				{

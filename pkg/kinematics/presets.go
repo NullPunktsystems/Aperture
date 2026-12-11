@@ -270,10 +270,11 @@ func DefaultRigForModel(m *model.AircraftModel) *RigState {
 				Dimensions:    [3]float64{bayLen, bayW, bayT},
 			})
 
-			// 2D/3D TVC Nozzle petals only when explicitly configured (nacelle or stealth/5th-gen/F-16 reference aircraft).
+			// 2D/3D TVC Nozzle petals only when explicitly configured (tvc_2d/tvc_3d nacelle or stealth/5th-gen aircraft).
+			// Non-TVC axisymmetric fighters (e.g. F-16 with F100/F110 C-D nozzle) must NOT spawn floating TVC paddles.
 			hasTVC := false
 			clsLow := strings.ToLower(m.Meta.Classification + " " + m.Meta.ID)
-			if strings.Contains(clsLow, "stealth") || strings.Contains(clsLow, "5g") || strings.Contains(clsLow, "5th") || strings.Contains(clsLow, "tvc") || strings.Contains(clsLow, "f16") || strings.Contains(clsLow, "ref3") {
+			if strings.Contains(clsLow, "stealth") || strings.Contains(clsLow, "5g") || strings.Contains(clsLow, "5th") || strings.Contains(clsLow, "tvc") {
 				hasTVC = true
 			}
 			for _, tag := range m.Meta.Tags {
@@ -288,10 +289,8 @@ func DefaultRigForModel(m *model.AircraftModel) *RigState {
 			nozzleW := clampRange(0.55*fInfo.widthAt(fInfo.xMax), 0.55, 1.25)
 			nozzleSym := false
 			for _, nac := range m.Geometry.Nacelles {
-				if nac.NozzleType == "tvc_2d" {
+				if nac.NozzleType == "tvc_2d" || nac.NozzleType == "tvc_3d" {
 					hasTVC = true
-				}
-				if nac.NozzleType == "tvc_2d" || nac.NozzleType == "condi" || nac.Symmetric {
 					nozzleX = nac.OriginCAD.X + nac.Length
 					nozzleY = nac.OriginCAD.Y
 					nozzleZ = nac.OriginCAD.Z

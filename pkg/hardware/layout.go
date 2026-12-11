@@ -652,8 +652,8 @@ func DefaultLayoutForModel(m *model.AircraftModel) *HardwareLayout {
 		addFitted("intake_duct_pitot", "chin_intake_duct", 0.43, 0.52, 0, false, -0.25, 0.90)
 		addFitted("fuselage_conformal_tank", "main_fuel_tank", 0.53, 0.62, 0, false, 0.0, 0.95)
 		addFitted("retractable_main_gear_bay", "main_gear_bay", 0.63, 0.69, 0.35, true, -0.35, 0.85)
-		addFitted("f110_ge_129", "main_engine", 0.70, 0.89, 0, false, 0.0, 0.95)
-		addFitted("axisym_ab_nozzle", "exhaust_nozzle", 0.90, 0.97, 0, false, 0.0, 0.90)
+		addFitted("f110_ge_129", "main_engine", 0.70, 0.91, 0, false, 0.0, 0.95)
+		addFitted("axisym_ab_nozzle", "exhaust_nozzle", 0.915, 0.998, 0, false, 0.0, 0.98)
 
 	case isAirliner:
 		// Widebody Transonic Commercial Airliner (e.g., B747, L ~ 68.6 m)

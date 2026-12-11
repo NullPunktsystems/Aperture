@@ -343,8 +343,10 @@ func Ref3F16() (*model.AircraftModel, error) {
 			},
 			Fuselages: []model.FuselageSpec{
 				{
-					ID:   "fuselage",
-					Name: "Blended Fighter Fuselage",
+					ID:              "fuselage",
+					Name:            "Blended Fighter Fuselage",
+					OpenAft:         true,
+					ShellThicknessM: 0.04,
 					Sections: []model.FuselageSection{
 						{StationX: 0.0, CenterZ: 0.0, Width: 0.02, Height: 0.02, Shape: "point"},
 						{StationX: 3.2, CenterZ: 0.15, Width: 1.25, Height: 1.15, Shape: "ellipse"},

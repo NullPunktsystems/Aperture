@@ -996,15 +996,15 @@ func embeddedRoleColor(role string) color.RGBA {
 	case "hw_fuel_pipe":
 		return color.RGBA{R: 208, G: 168, B: 88, A: 255}
 	case "hw_cockpit_tub":
-		return color.RGBA{R: 62, G: 70, B: 80, A: 255}
+		return color.RGBA{R: 34, G: 38, B: 44, A: 255}
 	case "hw_cockpit_seat":
-		return color.RGBA{R: 76, G: 86, B: 74, A: 255}
+		return color.RGBA{R: 48, G: 52, B: 50, A: 255}
 	case "hw_cockpit_harness":
-		return color.RGBA{R: 108, G: 102, B: 86, A: 255}
+		return color.RGBA{R: 68, G: 66, B: 60, A: 255}
 	case "hw_cockpit_handle":
-		return color.RGBA{R: 236, G: 196, B: 32, A: 255}
+		return color.RGBA{R: 218, G: 178, B: 34, A: 255}
 	case "hw_cockpit_hud":
-		return color.RGBA{R: 64, G: 218, B: 148, A: 110}
+		return color.RGBA{R: 52, G: 178, B: 132, A: 72}
 	case "hw_radar_face":
 		return color.RGBA{R: 196, G: 154, B: 72, A: 255}
 	case "hw_radar_feed":

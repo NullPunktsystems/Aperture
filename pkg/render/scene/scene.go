@@ -135,6 +135,11 @@ func BuildComponentNames(m *model.AircraftModel) map[uint32]string {
 		}
 		if f.IsCanopy() && !strings.Contains(strings.ToLower(name), "canopy") {
 			name = "canopy"
+		} else if strings.EqualFold(strings.TrimSpace(f.Role), "nacelle") &&
+			!strings.Contains(strings.ToLower(name), "fuselage") {
+			// Blended airframe nacelles inherit primary fuselage livery (e.g. matte Have Glass V RAM)
+			// rather than raw shiny Ti-6Al-4V aft-deck chrome across the entire side fairing.
+			name = "fuselage_" + name
 		}
 		out[compID] = name
 		compID++

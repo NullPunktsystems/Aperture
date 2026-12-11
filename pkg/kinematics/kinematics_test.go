@@ -236,7 +236,6 @@ func TestArticulatedMeshesWatertightAllReferenceAircraft(t *testing.T) {
 				kinematics.KindLandingGear,
 				kinematics.KindCanopy,
 				kinematics.KindWeaponsBayDoor,
-				kinematics.KindTVCNozzle,
 				kinematics.KindSpeedbrake,
 				kinematics.KindSwingWing,
 			},
