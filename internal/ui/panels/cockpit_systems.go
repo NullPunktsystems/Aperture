@@ -197,7 +197,7 @@ func (p *CockpitSystemsPanel) layoutTopActionBar(gtx layout.Context, th *theme.T
 		hilAccent := th.Pal.BorderStrong
 		if snap.HILActive {
 			hilLabel = "Trace HIL: LIVE"
-			hilAccent = th.Pal.StatusNominal
+			hilAccent = th.Pal.AccentPrimary
 			if snap.HILFaultActive {
 				hilLabel = "Trace HIL: FAULT"
 				hilAccent = th.Pal.StatusCritical
@@ -275,7 +275,7 @@ func (p *CockpitSystemsPanel) layoutAnnunciatorBar(gtx layout.Context, th *theme
 		{"HYD LOW", hydLowLit, th.Pal.StatusCritical},
 		{"LOW FUEL", lowFuelLit, th.Pal.StatusCaution},
 		{"FLAMEOUT", flameLit, th.Pal.StatusCritical},
-		{"COMPUTER ONLINE", snap.ComputerOnline, th.Pal.StatusNominal},
+		{"COMPUTER ONLINE", snap.ComputerOnline, th.Pal.AccentPrimary},
 	}
 
 	return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -674,7 +674,7 @@ func (p *CockpitSystemsPanel) layoutKinematicsAndEnginesCard(gtx layout.Context,
 						accent = th.Pal.StatusCritical
 					} else if e.Running {
 						status = "RUN"
-						accent = th.Pal.StatusNominal
+						accent = th.Pal.AccentPrimary
 					} else if e.Starting {
 						status = "START"
 						accent = th.Pal.StatusCaution
@@ -887,9 +887,9 @@ func cockpitSwitchButton(gtx layout.Context, th *theme.Theme, click *widget.Clic
 	stateCol := th.Pal.TextMuted
 	if on {
 		bg = th.Pal.BgSelection
-		border = th.Pal.AccentPrimary
+		border = th.Pal.BorderStrong
 		stateStr = "ON"
-		stateCol = th.Pal.StatusNominal
+		stateCol = th.Pal.AccentPrimary
 	}
 	return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Stack{}.Layout(gtx,
@@ -900,7 +900,7 @@ func cockpitSwitchButton(gtx layout.Context, th *theme.Theme, click *widget.Clic
 				paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 				if on {
 					bar := image.Rect(0, 0, gtx.Dp(unit.Dp(2)), rect.Dy())
-					paint.FillShape(gtx.Ops, th.Pal.StatusNominal, clip.Rect(bar).Op())
+					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect(bar).Op())
 				}
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			}),
@@ -938,11 +938,13 @@ func cockpitBreakerButton(gtx layout.Context, th *theme.Theme, click *widget.Cli
 	bg := th.Pal.BgElevated
 	border := th.Pal.BorderSubtle
 	stateStr := "IN"
-	accent := th.Pal.StatusNominal
+	subCol := th.Pal.TextMuted
+	barCol := th.Pal.BorderStrong
 	if popped {
 		border = th.Pal.StatusCritical
 		stateStr = "POP"
-		accent = th.Pal.StatusCritical
+		subCol = th.Pal.StatusCritical
+		barCol = th.Pal.StatusCritical
 		if th.Dark {
 			bg = color.NRGBA{R: 64, G: 24, B: 24, A: 255}
 		} else {
@@ -957,8 +959,10 @@ func cockpitBreakerButton(gtx layout.Context, th *theme.Theme, click *widget.Cli
 				rr := clip.UniformRRect(rect, r)
 				paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 				paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-				bar := image.Rect(0, 0, gtx.Dp(unit.Dp(2)), rect.Dy())
-				paint.FillShape(gtx.Ops, accent, clip.Rect(bar).Op())
+				if popped {
+					bar := image.Rect(0, 0, gtx.Dp(unit.Dp(2)), rect.Dy())
+					paint.FillShape(gtx.Ops, barCol, clip.Rect(bar).Op())
+				}
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			}),
 			layout.Stacked(func(gtx layout.Context) layout.Dimensions {
@@ -977,7 +981,7 @@ func cockpitBreakerButton(gtx layout.Context, th *theme.Theme, click *widget.Cli
 							sub := material.Body2(th.Mat, fmt.Sprintf("%s  %.0fA", stateStr, amps))
 							sub.TextSize = unit.Sp(12)
 							sub.Font.Weight = font.Bold
-							sub.Color = accent
+							sub.Color = subCol
 							sub.MaxLines = 1
 							return sub.Layout(gtx)
 						}),
