@@ -166,6 +166,7 @@ func compositeEmptyPlyBook() composite.PlyBook {
 	return composite.PlyBook{}
 }
 
+<<<<<<< HEAD
 func TestSheets_NilModelExtremeSweepAndZeroMassEnvelope(t *testing.T) {
 	t.Run("GenerateAllSets nil model returns nil", func(t *testing.T) {
 		if docs := GenerateAllSets(nil, Config{}, nil, compositeEmptyPlyBook()); docs != nil {
@@ -220,4 +221,50 @@ func TestSheets_NilModelExtremeSweepAndZeroMassEnvelope(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestGASheet_BuiltUpHardwareMassFallback(t *testing.T) {
+	t.Parallel()
+	m := &model.AircraftModel{
+		Meta: model.AircraftMetadata{ID: "NARAX1", Name: "Nara-X1", Classification: "fighter"},
+		Ref:  model.ReferenceGeom{SRef: 53.9, BRef: 17.0, CRef: 3.5, MRCCAD: math3d.Vec3{X: 10.6, Y: 0, Z: 0}},
+		Geometry: model.GeometryTree{
+			Fuselages: []model.FuselageSpec{
+				{
+					ID: "fus", Name: "Fuselage",
+					Sections: []model.FuselageSection{
+						{StationX: 0.0, Width: 0.2, Height: 0.2},
+						{StationX: 9.0, Width: 3.2, Height: 1.5},
+						{StationX: 17.8, Width: 0.2, Height: 0.2},
+					},
+				},
+			},
+		},
+	}
+	hw := &hardware.HardwareLayout{FuelFraction: 0.68}
+	if _, err := hw.AddFromCatalog("f414_ge_400", "eng", math3d.Vec3{X: 14.0, Y: 1.0, Z: 0}, true); err != nil {
+		t.Fatalf("AddFromCatalog: %v", err)
+	}
+	cfg := SheetConfig{
+		Format:        standards.FormatISOA1,
+		Units:         standards.UnitsMM,
+		Projection:    standards.ProjectionThirdAngle,
+		ReleaseStatus: standards.ReleaseProduction,
+		Hardware:      hw,
+	}
+	docs := GenerateAllSets(m, cfg, nil, compositeEmptyPlyBook())
+	if len(docs) == 0 {
+		t.Fatal("expected Sheet 1 GA")
+	}
+	svgBytes, err := vector.ExportSVG(docs[0])
+	if err != nil {
+		t.Fatalf("ExportSVG: %v", err)
+	}
+	svg := string(svgBytes)
+	if strings.Contains(svg, "MASS: 0.00 KG") {
+		t.Fatalf("Title Block printed 0.00 KG despite installed hardware layout")
+	}
+	if strings.Contains(svg, ">0 kg  /  FS ") {
+		t.Fatalf("Principal Specifications printed 0 kg despite installed hardware layout")
+	}
 }

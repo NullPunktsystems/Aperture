@@ -220,10 +220,7 @@ func GenerateAllSets(m *model.AircraftModel, cfg Config, flatParts []flatpattern
 	if prefix == "" {
 		prefix = "AS-" + sanitizePrefix(m.Meta.ID)
 	}
-	totalMass := 0.0
-	for _, mi := range m.MassItems {
-		totalMass += mi.MassKg
-	}
+	totalMass := resolveEffectiveAircraftMassKg(m, cfg.Hardware)
 	matl := m.Structure.MaterialSpec
 	if matl == "" {
 		matl = "AL 7075-T651 AMS 4078"
@@ -2803,6 +2800,28 @@ func drawGAGraphicScaleBar(doc *vector.SheetDocument, x, y, scale, tScale, maxWi
 	doc.AddText(standards.LayerTitleBlock, x+barW, y+barH+3.0*tScale, 3.8*tScale, vector.AlignCenter, fmt.Sprintf("%.0f m", totalM), true)
 	doc.AddText(standards.LayerTitleBlock, x+barW+12.0*tScale, y+0.6*tScale, 4.0*tScale, vector.AlignLeft,
 		fmt.Sprintf("SCALE %s", formatGAScale(scale)), true)
+}
+
+// resolveEffectiveAircraftMassKg returns the summed explicit MassItems mass,
+// falling back to the built-up hardware mass report when MassItems is empty
+// (e.g. hardware-packaged aircraft built from scratch or MCP).
+func resolveEffectiveAircraftMassKg(m *model.AircraftModel, hw *hardware.HardwareLayout) float64 {
+	if m == nil {
+		return 0
+	}
+	totalMass := 0.0
+	for _, mi := range m.MassItems {
+		if isFinite(mi.MassKg) && mi.MassKg > 0 {
+			totalMass += mi.MassKg
+		}
+	}
+	if totalMass <= 0 && hw != nil && len(hw.Items) > 0 {
+		rep := hardware.ComputeBuiltUpMass(m, hw, "")
+		if isFinite(rep.TotalMassKg) && rep.TotalMassKg > 0 {
+			totalMass = rep.TotalMassKg
+		}
+	}
+	return totalMass
 }
 
 func drawGASpecTable(doc *vector.SheetDocument, m *model.AircraftModel, lengthM, spanM, heightM, massKg, x, y, w, h, tScale float64) {

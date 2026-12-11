@@ -19,9 +19,9 @@ import (
 	"github.com/cinderflaer/aperture/pkg/storage"
 )
 
-func loadDaphne02(tb testing.TB) (*model.AircraftModel, *hardware.HardwareLayout) {
+func loadNaraX1(tb testing.TB) (*model.AircraftModel, *hardware.HardwareLayout) {
 	tb.Helper()
-	bundlePath := filepath.Join("..", "..", "..", "examples", "daphne-02", "daphne_02.aperture")
+	bundlePath := filepath.Join("..", "..", "..", "examples", "nara-x1", "nara_x1.aperture")
 	bundle, err := storage.LoadProjectBundleFile(bundlePath)
 	if err != nil {
 		tb.Fatalf("LoadProjectBundleFile(%q): %v", bundlePath, err)
@@ -34,8 +34,8 @@ func loadDaphne02(tb testing.TB) (*model.AircraftModel, *hardware.HardwareLayout
 	return m, hw
 }
 
-func BenchmarkDaphne02_GeneratePartPlans(b *testing.B) {
-	m, hw := loadDaphne02(b)
+func BenchmarkNaraX1_GeneratePartPlans(b *testing.B) {
+	m, hw := loadNaraX1(b)
 	cfg := sheets.SheetConfig{
 		Format:        standards.FormatISOA1,
 		Units:         standards.UnitsMM,
@@ -56,8 +56,8 @@ func BenchmarkDaphne02_GeneratePartPlans(b *testing.B) {
 	}
 }
 
-func BenchmarkDaphne02_ExportSVG_Sheet1GA(b *testing.B) {
-	m, hw := loadDaphne02(b)
+func BenchmarkNaraX1_ExportSVG_Sheet1GA(b *testing.B) {
+	m, hw := loadNaraX1(b)
 	cfg := sheets.SheetConfig{
 		Format:        standards.FormatISOA1,
 		Units:         standards.UnitsMM,
@@ -83,8 +83,8 @@ func BenchmarkDaphne02_ExportSVG_Sheet1GA(b *testing.B) {
 	}
 }
 
-func BenchmarkDaphne02_ExportInteractiveBlueprintZip(b *testing.B) {
-	m, hw := loadDaphne02(b)
+func BenchmarkNaraX1_ExportInteractiveBlueprintZip(b *testing.B) {
+	m, hw := loadNaraX1(b)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
@@ -98,8 +98,8 @@ func BenchmarkDaphne02_ExportInteractiveBlueprintZip(b *testing.B) {
 	}
 }
 
-func TestDaphne02_DeterminismAndHashes(t *testing.T) {
-	m, hw := loadDaphne02(t)
+func TestNaraX1_DeterminismAndHashes(t *testing.T) {
+	m, hw := loadNaraX1(t)
 	cfg := sheets.SheetConfig{
 		Format:        standards.FormatISOA1,
 		Units:         standards.UnitsMM,

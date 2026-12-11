@@ -53,12 +53,7 @@ func GeneratePartPlans(
 	if prefix == "" {
 		prefix = "AS-" + sanitizePrefix(m.Meta.ID)
 	}
-	totalMass := 0.0
-	for _, mi := range m.MassItems {
-		if isFinite(mi.MassKg) && mi.MassKg > 0 {
-			totalMass += mi.MassKg
-		}
-	}
+	totalMass := resolveEffectiveAircraftMassKg(m, hw)
 	matl := nonEmpty(m.Structure.MaterialSpec, "AL 7075-T651 AMS 4078")
 
 	nHw := 0
