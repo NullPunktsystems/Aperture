@@ -16,6 +16,7 @@ import (
 	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
 	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/tdp"
 	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
+	"github.com/Ingeniumware/gongjang-core/pkg/vehiclesim"
 	"github.com/Ingeniumware/aperture/pkg/geom/component"
 	"github.com/Ingeniumware/aperture/pkg/geom/mesh"
 	"github.com/Ingeniumware/gongjang-core/pkg/geom/nurbs"
@@ -36,6 +37,7 @@ type ExportOptions struct {
 	AirfoilPoints        int                      // Default 61
 	FuselageCircPoints   int                      // Default 32
 	Hardware             *hardware.HardwareLayout // Optional internal hardware layout for systems/plumbing sheets
+	VehiclePlant         *vehiclesim.VehiclePlant // Optional live vehicle systems plant (defaults to steady Jet plant)
 }
 
 // ModelTDPResult bundles the finalized MIL-DTL-31000B TDP alongside the live
@@ -252,6 +254,7 @@ func ExportModelTDP(ctx context.Context, m *model.AircraftModel, opts ExportOpti
 		FastenerJoints:       fastenerInputs,
 		WindTunnelScale:      opts.WindTunnelScale,
 		SigningKey:           opts.SigningKey,
+		VehiclePlant:         opts.VehiclePlant,
 	})
 	if err != nil {
 		return nil, err

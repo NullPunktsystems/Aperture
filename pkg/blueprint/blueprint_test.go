@@ -103,8 +103,8 @@ func TestExportTDP_FullPipelineAndBitExactDeterminism(t *testing.T) {
 	if !pkg1.DFMReport.Passed || pkg1.DFMReport.ReleaseStatus != standards.ReleaseProduction {
 		t.Fatalf("expected clean PRODUCTION_RELEASE, got %+v", pkg1.DFMReport)
 	}
-	if len(pkg1.Sheets) != 8 {
-		t.Fatalf("expected 8 production sheet sets, got %d", len(pkg1.Sheets))
+	if len(pkg1.Sheets) != 9 {
+		t.Fatalf("expected 9 production sheet sets, got %d", len(pkg1.Sheets))
 	}
 
 	// Verify MIL-DTL-31000B ZIP structure.
@@ -122,9 +122,12 @@ func TestExportTDP_FullPipelineAndBitExactDeterminism(t *testing.T) {
 		"01_DRAWINGS_PDF/SET01-GA-001.pdf",
 		"01_DRAWINGS_PDF/SET07-SYS-001.pdf",
 		"01_DRAWINGS_PDF/SET08-LIV-001.pdf",
+		"01_DRAWINGS_PDF/SET09-VSYS-001.pdf",
 		"02_DRAWINGS_DXF/SET01-GA-001.dxf",
 		"02_DRAWINGS_DXF/SET08-LIV-001.dxf",
 		"02_DRAWINGS_DXF/SET08-LIV-001.svg",
+		"02_DRAWINGS_DXF/SET09-VSYS-001.dxf",
+		"02_DRAWINGS_DXF/SET09-VSYS-001.svg",
 		"03_CAD_STEP_AP242/FX01_AP242_PMI.stp",
 		"03_CAD_STEP_AP242/FX01_windtunnel_sting.3mf",
 		"04_CNC_FLAT_PATTERNS/SHEET_NESTING.json",

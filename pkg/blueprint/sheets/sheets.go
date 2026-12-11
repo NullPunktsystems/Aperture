@@ -20,6 +20,7 @@ import (
 	"github.com/Ingeniumware/aperture/pkg/livery"
 	"github.com/Ingeniumware/gongjang-core/pkg/materials"
 	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/gongjang-core/pkg/vehiclesim"
 	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
@@ -33,6 +34,7 @@ type Config struct {
 	DFMSummary     string
 	Livery         *livery.LiverySpec
 	Hardware       *hardware.HardwareLayout
+	VehiclePlant   *vehiclesim.VehiclePlant
 }
 
 // FuselagePartSheetID returns the canonical SheetID for a fuselage/canopy per-part ISO blueprint.
@@ -198,7 +200,7 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 	return sc
 }
 
-// GenerateAllSets builds all 8 aerospace production drawing sets for an AircraftModel.
+// GenerateAllSets builds all 9 aerospace production drawing sets for an AircraftModel.
 func GenerateAllSets(m *model.AircraftModel, cfg Config, flatParts []flatpattern.FlatPattern, plyBook composite.PlyBook) []*vector.SheetDocument {
 	if m == nil {
 		return nil
@@ -242,7 +244,7 @@ func GenerateAllSets(m *model.AircraftModel, cfg Config, flatParts []flatpattern
 			MaterialSpec:   matl,
 			FinishSpec:     "MIL-A-8625 TYPE II + MIL-PRF-23377",
 			SheetNumber:    set,
-			TotalSheets:    8,
+			TotalSheets:    9,
 			RevisionID:     string(m.Revision),
 			ProvenanceHash: cfg.ProvenanceHash,
 			DFMSummary:     cfg.DFMSummary,
@@ -259,6 +261,14 @@ func GenerateAllSets(m *model.AircraftModel, cfg Config, flatParts []flatpattern
 		buildSet6KinematicsICD(m, cfg, baseTB(6, "MECHANICAL KINEMATICS & INTERFACE CONTROL (ICD)", "27")),
 		buildSet7SystemsRouting(m, cfg, baseTB(7, "SYSTEMS INSTALLATION, FUEL & HARNESS ROUTING", "24")),
 		buildSet8ExteriorLivery(m, scene, cfg, baseTB(8, "EXTERIOR FINISH, PAINT, RAM & LIVERY MARKING SPECIFICATION", "11")),
+		BuildVehicleSystemsSheet(
+			m,
+			cfg.VehiclePlant,
+			WithVehicleSystemsSheetID(VehicleSystemsSheetID),
+			WithVehicleSystemsSheetNumber(9),
+			WithVehicleSystemsConfig(cfg),
+			WithVehicleSystemsTitleBlock(baseTB(9, "VEHICLE SYSTEMS - 28V POWER, FLUID/HYD, COCKPIT BUS & KINEMATICS", "24")),
+		),
 	}
 }
 

@@ -89,14 +89,14 @@ func TestExportModelTDP_Ref1C172_And_Ref3F16_CoupledE2E(t *testing.T) {
 					tc.name, len(res1.Sizing.Spars), len(res1.Sizing.FastenerJoints))
 			}
 
-			// 4. Verify all 8 master production sheet sets plus per-part manufacturing plans (incl. aero loads + systems) and MIL-DTL-31000B archive contents.
-			wantSheets := 8 + len(tc.m.Geometry.Fuselages) + len(tc.m.Geometry.Wings) + len(tc.m.Geometry.Nacelles) + 2
+			// 4. Verify all 9 master production sheet sets (incl. Vehicle Systems) plus per-part manufacturing plans (incl. aero loads + systems) and MIL-DTL-31000B archive contents.
+			wantSheets := 9 + len(tc.m.Geometry.Fuselages) + len(tc.m.Geometry.Wings) + len(tc.m.Geometry.Nacelles) + 2
 			if len(res1.Package.Sheets) != wantSheets {
-				t.Fatalf("%s expected %d sheets (8 master + %d part plans), got %d",
-					tc.name, wantSheets, wantSheets-8, len(res1.Package.Sheets))
+				t.Fatalf("%s expected %d sheets (9 master + %d part plans), got %d",
+					tc.name, wantSheets, wantSheets-9, len(res1.Package.Sheets))
 			}
-			if len(res1.PartPlanSheets) != wantSheets-8 {
-				t.Fatalf("%s expected %d PartPlanSheets, got %d", tc.name, wantSheets-8, len(res1.PartPlanSheets))
+			if len(res1.PartPlanSheets) != wantSheets-9 {
+				t.Fatalf("%s expected %d PartPlanSheets, got %d", tc.name, wantSheets-9, len(res1.PartPlanSheets))
 			}
 			for i, sh := range res1.Package.Sheets {
 				if sh.SheetSet != i+1 || sh.TitleBlock.SheetNumber != i+1 || sh.TitleBlock.TotalSheets != wantSheets {
@@ -195,7 +195,7 @@ func TestExportPartPlanSVGs_And_BuildCompleteDrawingSet(t *testing.T) {
 		if err != nil {
 			t.Fatalf("BuildCompleteDrawingSet: %v", err)
 		}
-		want := 8 + len(f16.Geometry.Fuselages) + len(f16.Geometry.Wings) + len(f16.Geometry.Nacelles) + len(hw.Items) + 2
+		want := 9 + len(f16.Geometry.Fuselages) + len(f16.Geometry.Wings) + len(f16.Geometry.Nacelles) + len(hw.Items) + 2
 		if len(all) != want {
 			t.Fatalf("got %d sheets, want %d", len(all), want)
 		}
@@ -220,7 +220,7 @@ func TestExportPartPlanSVGs_And_BuildCompleteDrawingSet(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ExportPartPlanSVGs: %v", err)
 		}
-		wantFiles := 1 + len(f16.Geometry.Fuselages) + len(f16.Geometry.Wings) + len(f16.Geometry.Nacelles) + len(hw.Items) + 2
+		wantFiles := 1 + len(f16.Geometry.Fuselages) + len(f16.Geometry.Wings) + len(f16.Geometry.Nacelles) + len(hw.Items) + 3
 		if len(paths) != wantFiles {
 			t.Fatalf("got %d SVG files, want %d", len(paths), wantFiles)
 		}
@@ -323,7 +323,7 @@ func TestExportPartPlanSVGs_And_BuildCompleteDrawingSet(t *testing.T) {
 				svgCount++
 			}
 		}
-		wantSVGs := 1 + len(f16.Geometry.Fuselages) + len(f16.Geometry.Wings) + len(f16.Geometry.Nacelles) + len(hw.Items) + 2
+		wantSVGs := 1 + len(f16.Geometry.Fuselages) + len(f16.Geometry.Wings) + len(f16.Geometry.Nacelles) + len(hw.Items) + 3
 		if svgCount != wantSVGs {
 			t.Errorf("interactive zip svg count = %d, want %d", svgCount, wantSVGs)
 		}
@@ -336,6 +336,19 @@ func TestExportPartPlanSVGs_And_BuildCompleteDrawingSet(t *testing.T) {
 		}
 		if len(entries) != wantSVGs {
 			t.Fatalf("parts_index.json count = %d, want %d", len(entries), wantSVGs)
+		}
+		foundVSys := false
+		for _, ent := range entries {
+			if ent.PartID == "VEHICLE_SYSTEMS" && len(files[ent.SVGFile]) > 0 {
+				foundVSys = true
+				vsysSVG := string(files[ent.SVGFile])
+				if !strings.Contains(vsysSVG, "28V ELECTRICAL POWER GRID") || !strings.Contains(vsysSVG, "TRACE FC-H7") {
+					t.Errorf("interactive zip VEHICLE_SYSTEMS SVG missing expected systems content")
+				}
+			}
+		}
+		if !foundVSys {
+			t.Errorf("interactive zip missing VEHICLE_SYSTEMS entry in parts_index.json")
 		}
 		bySheetID := make(map[string]InteractivePartEntry, len(entries))
 		seenSheetLabels := make(map[string]string, len(entries))
