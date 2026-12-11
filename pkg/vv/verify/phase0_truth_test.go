@@ -5,11 +5,11 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/coord"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/coord"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/refdata"
-	"github.com/cinderflaer/aperture/pkg/units"
+	"github.com/cinderflaer/gongjang-core/pkg/units"
 	"github.com/cinderflaer/aperture/pkg/vv"
 )
 

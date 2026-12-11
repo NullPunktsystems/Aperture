@@ -15,7 +15,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/flight"
 	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/mass"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/mission"
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/prop"

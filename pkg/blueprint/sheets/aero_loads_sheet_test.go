@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/cinderflaer/aperture/pkg/blueprint/sheets"
-	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
-	"github.com/cinderflaer/aperture/pkg/blueprint/vector"
+	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
+	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
 	"github.com/cinderflaer/aperture/pkg/model"
 )
 

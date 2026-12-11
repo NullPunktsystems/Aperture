@@ -6,8 +6,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 )
 

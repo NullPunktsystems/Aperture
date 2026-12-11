@@ -7,9 +7,9 @@ import (
 	"testing"
 
 	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
-	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
+	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
 	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
 	"github.com/cinderflaer/aperture/pkg/refdata"

@@ -17,7 +17,7 @@ import (
 
 	"github.com/cinderflaer/aperture/internal/ui/app"
 	"github.com/cinderflaer/aperture/internal/ui/panels"
-	"github.com/cinderflaer/aperture/internal/ui/theme"
+	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
 	"github.com/cinderflaer/aperture/pkg/evo"
 	"github.com/cinderflaer/aperture/pkg/evo/neural"
 )

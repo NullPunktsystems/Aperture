@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/cinderflaer/aperture/pkg/flight"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/prop"
 	"github.com/cinderflaer/aperture/pkg/refdata"
 	"github.com/cinderflaer/aperture/pkg/structures"

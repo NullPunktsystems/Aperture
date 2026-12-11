@@ -11,9 +11,9 @@ import (
 	"github.com/cinderflaer/aperture/pkg/blueprint"
 	"github.com/cinderflaer/aperture/pkg/blueprint/bom"
 	"github.com/cinderflaer/aperture/pkg/blueprint/cad"
-	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
-	"github.com/cinderflaer/aperture/pkg/blueprint/vector"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
+	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/refdata"
 )

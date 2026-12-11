@@ -10,7 +10,7 @@ import (
 	"math"
 	"math/cmplx"
 
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 )
 
 // BlockType identifies primitive control-law blocks editable in internal/ui.

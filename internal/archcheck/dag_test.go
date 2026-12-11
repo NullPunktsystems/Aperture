@@ -13,7 +13,10 @@ import (
 	"testing"
 )
 
-const modulePrefix = "github.com/cinderflaer/aperture/"
+const (
+	modulePrefix   = "github.com/cinderflaer/aperture/"
+	gongjangPrefix = "github.com/cinderflaer/gongjang-core/"
+)
 
 func repoRoot(t *testing.T) string {
 	t.Helper()
@@ -90,7 +93,7 @@ func TestArchitectureInvariants(t *testing.T) {
 
 	// 1. Verify zero imports of internal/... from any pkg/... package.
 	// 2. Verify zero imports of gioui.org/... outside internal/ui/... and cmd/aperture.
-	// 3. Verify zero imports of internal/ui/... from pkg/..., cmd/aperture-mcp, or cmd/aperture-cli.
+	// 3. Verify zero imports of internal/ui/... or gongjang-core/pkg/ui/... from pkg/..., cmd/aperture-mcp, or cmd/aperture-cli.
 	for pkg, imps := range imports {
 		isPkg := strings.HasPrefix(pkg, "pkg/") || pkg == "pkg"
 		isUIAllowed := strings.HasPrefix(pkg, "internal/ui") || pkg == "cmd/aperture" || strings.HasPrefix(pkg, "cmd/aperture/")
@@ -106,23 +109,19 @@ func TestArchitectureInvariants(t *testing.T) {
 			if (isPkg || isHeadlessCmd) && strings.HasPrefix(imp, modulePrefix+"internal/ui") {
 				t.Errorf("invariant violation: headless package %q imports internal/ui %q", pkg, imp)
 			}
+			if (isPkg || isHeadlessCmd) && strings.HasPrefix(imp, gongjangPrefix+"pkg/ui") {
+				t.Errorf("invariant violation: headless package %q imports gongjang-core UI %q", pkg, imp)
+			}
 		}
 	}
 
-	// 4. Verify Layer 0 foundation packages (pkg/units, pkg/math3d, pkg/coord) never import higher layers.
-	layer0 := map[string]bool{
-		"pkg/units":  true,
-		"pkg/math3d": true,
-		"pkg/coord":  true,
-	}
-	for pkg := range layer0 {
-		for _, imp := range imports[pkg] {
-			if strings.HasPrefix(imp, modulePrefix) {
-				target := strings.TrimPrefix(imp, modulePrefix)
-				if !layer0[target] {
-					t.Errorf("layer violation: Layer 0 foundation %q imports higher-layer package %q", pkg, target)
-				}
-			}
+	// 4. Layer 0 foundation packages (units, math3d, coord) now live in
+	// github.com/cinderflaer/gongjang-core/pkg/{units,math3d,coord} and cannot
+	// import Aperture packages by Go module DAG construction. Verify no
+	// remaining Aperture package re-introduces a local duplicate of them.
+	for _, forbidden := range []string{"pkg/units", "pkg/math3d", "pkg/coord"} {
+		if _, exists := imports[forbidden]; exists {
+			t.Errorf("layer violation: %q must come from gongjang-core, not duplicated locally", forbidden)
 		}
 	}
 

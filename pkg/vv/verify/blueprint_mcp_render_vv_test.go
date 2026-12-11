@@ -14,11 +14,11 @@ import (
 	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
 	"github.com/cinderflaer/aperture/pkg/mcp"
 	"github.com/cinderflaer/aperture/pkg/mdao"
-	"github.com/cinderflaer/aperture/pkg/plot"
+	"github.com/cinderflaer/gongjang-core/pkg/plot"
 	"github.com/cinderflaer/aperture/pkg/refdata"
 	"github.com/cinderflaer/aperture/pkg/render"
 	"github.com/cinderflaer/aperture/pkg/render/scene"
-	"github.com/cinderflaer/aperture/pkg/render/swrast"
+	"github.com/cinderflaer/gongjang-core/pkg/render/swrast"
 	"github.com/cinderflaer/aperture/pkg/vv/visual"
 )
 

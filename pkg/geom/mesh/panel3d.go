@@ -5,8 +5,8 @@ import (
 	"sort"
 
 	"github.com/cinderflaer/aperture/pkg/geom/component"
-	"github.com/cinderflaer/aperture/pkg/geom/nurbs"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/geom/nurbs"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 )
 
 // Edge tags a sharp trailing-edge segment for Kutta wake shedding in Level-3 3D panel solvers.

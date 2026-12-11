@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/aperture/pkg/evo/colab"
-	"github.com/cinderflaer/aperture/pkg/evo/compute"
+	"github.com/cinderflaer/gongjang-core/pkg/colab"
+	"github.com/cinderflaer/gongjang-core/pkg/compute"
 	"github.com/cinderflaer/aperture/pkg/evo/topology"
 	"github.com/cinderflaer/aperture/pkg/geom/component"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 )
 

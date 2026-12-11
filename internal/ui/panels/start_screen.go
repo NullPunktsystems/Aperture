@@ -25,12 +25,12 @@ import (
 
 	"github.com/cinderflaer/aperture/internal/ui/app"
 	"github.com/cinderflaer/aperture/internal/ui/assets"
-	"github.com/cinderflaer/aperture/internal/ui/components"
-	"github.com/cinderflaer/aperture/internal/ui/theme"
-	"github.com/cinderflaer/aperture/pkg/render/gpuvk"
+	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
+	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
+	"github.com/cinderflaer/gongjang-core/pkg/render/gpuvk"
 	"github.com/cinderflaer/aperture/pkg/server"
 	"github.com/cinderflaer/aperture/pkg/storage"
-	"github.com/cinderflaer/aperture/pkg/units"
+	"github.com/cinderflaer/gongjang-core/pkg/units"
 )
 
 const (

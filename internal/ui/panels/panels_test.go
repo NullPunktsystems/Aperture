@@ -14,16 +14,16 @@ import (
 
 	"github.com/cinderflaer/aperture/internal/ui/app"
 	"github.com/cinderflaer/aperture/internal/ui/panels"
-	"github.com/cinderflaer/aperture/internal/ui/theme"
+	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
 	"github.com/cinderflaer/aperture/pkg/evo"
 	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/livery"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/radar/ram"
-	"github.com/cinderflaer/aperture/pkg/render/camera"
+	"github.com/cinderflaer/gongjang-core/pkg/render/camera"
 	"github.com/cinderflaer/aperture/pkg/render/scene"
-	"github.com/cinderflaer/aperture/pkg/render/swrast"
+	"github.com/cinderflaer/gongjang-core/pkg/render/swrast"
 )
 
 func makeTestContext(w, h int) layout.Context {

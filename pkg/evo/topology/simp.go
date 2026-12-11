@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 )
 
 // LoadCase selects canonical aerospace structural boundary & loading conditions.

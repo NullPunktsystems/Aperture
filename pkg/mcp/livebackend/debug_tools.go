@@ -20,12 +20,12 @@ import (
 	"github.com/cinderflaer/aperture/pkg/atmo"
 	blueprintbridge "github.com/cinderflaer/aperture/pkg/blueprint/bridge"
 	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
-	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
+	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
 	"github.com/cinderflaer/aperture/pkg/flight"
 	"github.com/cinderflaer/aperture/pkg/geom/airfoil"
 	"github.com/cinderflaer/aperture/pkg/geom/component"
 	"github.com/cinderflaer/aperture/pkg/geom/mesh"
-	"github.com/cinderflaer/aperture/pkg/geom/nurbs"
+	"github.com/cinderflaer/gongjang-core/pkg/geom/nurbs"
 	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/mcp"
 	"github.com/cinderflaer/aperture/pkg/model"
@@ -34,7 +34,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/refdata"
 	"github.com/cinderflaer/aperture/pkg/render"
 	"github.com/cinderflaer/aperture/pkg/render/scene"
-	"github.com/cinderflaer/aperture/pkg/render/swrast"
+	"github.com/cinderflaer/gongjang-core/pkg/render/swrast"
 	"github.com/cinderflaer/aperture/pkg/structures"
 )
 

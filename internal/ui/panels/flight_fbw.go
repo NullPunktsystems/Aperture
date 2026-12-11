@@ -17,11 +17,11 @@ import (
 
 	"github.com/cinderflaer/aperture/internal/ui/app"
 	"github.com/cinderflaer/aperture/internal/ui/charts"
-	"github.com/cinderflaer/aperture/internal/ui/components"
-	"github.com/cinderflaer/aperture/internal/ui/dock"
-	"github.com/cinderflaer/aperture/internal/ui/theme"
-	"github.com/cinderflaer/aperture/pkg/plot"
-	"github.com/cinderflaer/aperture/pkg/units"
+	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
+	"github.com/cinderflaer/gongjang-core/pkg/ui/dock"
+	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
+	"github.com/cinderflaer/gongjang-core/pkg/plot"
+	"github.com/cinderflaer/gongjang-core/pkg/units"
 )
 
 // FlightPFDPanel renders a pure-vector engineering Primary Flight Display with

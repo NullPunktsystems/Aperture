@@ -8,7 +8,7 @@ import (
 	"math"
 
 	"github.com/cinderflaer/aperture/pkg/geom/mesh"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 )
 
 // PartKind identifies the kinematic and aerodynamic category of a MovingPart.

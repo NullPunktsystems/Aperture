@@ -17,7 +17,7 @@ import (
 
 	"github.com/cinderflaer/aperture/pkg/aero"
 	"github.com/cinderflaer/aperture/pkg/aero/l2"
-	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/structures"
 )

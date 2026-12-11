@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/cinderflaer/aperture/pkg/aero/geombridge"
-	"github.com/cinderflaer/aperture/pkg/evo/colab"
-	"github.com/cinderflaer/aperture/pkg/evo/compute"
+	"github.com/cinderflaer/gongjang-core/pkg/colab"
+	"github.com/cinderflaer/gongjang-core/pkg/compute"
 	"github.com/cinderflaer/aperture/pkg/model"
 	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
 	"github.com/cinderflaer/aperture/pkg/radar/rcs"
