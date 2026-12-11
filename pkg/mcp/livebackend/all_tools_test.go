@@ -1060,6 +1060,25 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 		t.Fatalf("sovereign_abac_audit chain invalid: %+v", sovOut)
 	}
 
+	called["airframe_copilot_and_bugs"] = true
+	_, cmtOut := call("airframe_copilot_and_bugs", map[string]any{
+		"action":   "add_comment",
+		"part_id":  "wing_main",
+		"x_m":      6.0,
+		"y_m":      1.5,
+		"z_m":      0.0,
+		"severity": "WARN",
+		"title":    "Check root spar",
+		"body":     "Verify spar cap gauge",
+	})
+	if cmtOut["comment"] == nil {
+		t.Fatalf("airframe_copilot_and_bugs add_comment failed: %+v", cmtOut)
+	}
+	_, copOut := call("airframe_copilot_and_bugs", map[string]any{"action": "scan"})
+	if copOut["copilot"] == nil || copOut["bugs"] == nil {
+		t.Fatalf("airframe_copilot_and_bugs scan missing copilot/bugs: %+v", copOut)
+	}
+
 	// =========================================================================
 	// Final Completeness Gate: Assert ALL 106 registered tools were exercised!
 	// =========================================================================

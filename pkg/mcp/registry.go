@@ -1426,6 +1426,23 @@ func ToolSchemaRegistry() []ToolDescriptor {
 				"marking":     enumProp([]string{"PUBLIC", "CUI//SP-EXPT", "EU-DUAL-USE", "ITAR-USML", "SECRET-ENCLAVE"}, "Resource export-control marking"),
 			}),
 		},
+		{
+			Name: "airframe_copilot_and_bugs", Category: "evo", Risk: RiskMutate,
+			Description: "Run Aperture's Always-On 5-Model Airframe AI Copilot Fleet, unified airframe bug-finder with 1-click auto-fix, and spatial 3D part comments.",
+			InputSchema: objSchema(nil, map[string]any{
+				"action":     enumProp([]string{"scan", "auto_fix", "add_comment", "resolve_comment", "jump_to_comment"}, "Action to run (default scan)"),
+				"bug_id":     strProp("Bug ID to auto-fix when action=auto_fix"),
+				"part_id":    strProp("Airframe part or bay ID (e.g. wing_main, engine_left, bay_avionics)"),
+				"x_m":        numProp("3D CAD anchor X coordinate in meters", "m"),
+				"y_m":        numProp("3D CAD anchor Y coordinate in meters", "m"),
+				"z_m":        numProp("3D CAD anchor Z coordinate in meters", "m"),
+				"severity":   enumProp([]string{"INFO", "WARN", "BUG", "BLOCKER"}, "Spatial comment severity"),
+				"title":      strProp("Short title for a spatial comment"),
+				"body":       strProp("Body text for a spatial comment"),
+				"author":     strProp("Author name for comment creation or resolution"),
+				"comment_id": strProp("Comment ID for resolve_comment or jump_to_comment"),
+			}),
+		},
 	}
 
 	for i := range reg {

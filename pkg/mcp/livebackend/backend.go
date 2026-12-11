@@ -23,6 +23,7 @@ import (
 	"github.com/Ingeniumware/aperture/pkg/aero/l0"
 	"github.com/Ingeniumware/aperture/pkg/aero/l1"
 	"github.com/Ingeniumware/aperture/pkg/aero/l2"
+	"github.com/Ingeniumware/aperture/pkg/airframevcs"
 	"github.com/Ingeniumware/aperture/pkg/atmo"
 	"github.com/Ingeniumware/aperture/pkg/geom/airfoil"
 	"github.com/Ingeniumware/aperture/pkg/geom/component"
@@ -53,16 +54,18 @@ type LiveBackend struct {
 	activeLivery    *livery.LiverySpec
 	activeRig       *kinematics.RigState
 	activeHardware  *hardware.HardwareLayout
-	ecnStore        *plm.ECNStore
-	lastVerifiedRev model.RevisionID
+	ecnStore         *plm.ECNStore
+	airframeComments *airframevcs.CommentStore
+	lastVerifiedRev  model.RevisionID
 }
 
 // New creates a fully wired LiveBackend.
 func New() *LiveBackend {
 	lb := &LiveBackend{
 		HeadlessBackend: mcp.NewHeadlessBackend(),
-		revModels:       make(map[model.RevisionID]*model.AircraftModel),
-		ecnStore:        plm.NewECNStore(),
+		revModels:        make(map[model.RevisionID]*model.AircraftModel),
+		ecnStore:         plm.NewECNStore(),
+		airframeComments: airframevcs.NewCommentStore(),
 	}
 	lb.SetExtensionHandler(lb.dispatch)
 	if cur, _, err := lb.CurrentModel(context.Background()); err == nil {
@@ -368,6 +371,8 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 		return lb.handleSustainabilityLCARun(ctx, m, args)
 	case "sovereign_abac_audit":
 		return lb.handleSovereignABACAudit(ctx, m, args)
+	case "airframe_copilot_and_bugs":
+		return lb.handleAirframeCopilotAndBugs(ctx, m, args)
 	}
 	return nil, nil
 }

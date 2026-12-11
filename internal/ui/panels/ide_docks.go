@@ -2997,21 +2997,25 @@ func (p *IDEPropertyGridPanel) layoutPhysics(gtx layout.Context, th *theme.Theme
 // ============================================================================
 
 // IDEUtilityPanel implements the Bottom Dock utility console with Problems/DFM,
-// Console log, Requirements verification, Telemetry, and MCP status views.
+// Console log, Requirements verification, Telemetry, MCP status, and AI Copilot & Bugs.
 type IDEUtilityPanel struct {
 	ctrl              *app.Controller
-	activeTab         int // 0=Problems/DFM, 1=Console, 2=Requirements, 3=Telemetry, 4=MCP
-	tabClicks         [5]widget.Clickable
+	activeTab         int // 0=Problems/DFM, 1=Console, 2=Requirements, 3=Telemetry, 4=MCP, 5=AI Copilot & Bugs
+	tabClicks         [6]widget.Clickable
 	btnRepair         widget.Clickable
 	btnTDP            widget.Clickable
 	btnClear          widget.Clickable
 	chkBuildHighlight widget.Clickable
+	copilotCard       *CopilotBugsCard
 	list              widget.List
 }
 
 // NewIDEUtilityPanel creates the Bottom Dock utility panel.
 func NewIDEUtilityPanel(ctrl *app.Controller) *IDEUtilityPanel {
-	return &IDEUtilityPanel{ctrl: ctrl}
+	return &IDEUtilityPanel{
+		ctrl:        ctrl,
+		copilotCard: NewCopilotBugsCard(ctrl),
+	}
 }
 
 func (p *IDEUtilityPanel) ID() dock.PanelID { return "ide_utility" }
@@ -3020,7 +3024,11 @@ func (p *IDEUtilityPanel) Title() string    { return "Utility Console" }
 func (p *IDEUtilityPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	p.list.Axis = layout.Vertical
 	totalDFM := len(p.ctrl.DFMFindings) + len(p.ctrl.LiveHWPack.Issues)
-	tabs := []string{fmt.Sprintf("DFM (%d)", totalDFM), "Console", "Req", "Telemetry", "MCP"}
+	bugCnt := 0
+	if p.copilotCard != nil {
+		bugCnt = p.copilotCard.BugCount()
+	}
+	tabs := []string{fmt.Sprintf("DFM (%d)", totalDFM), "Console", "Req", "Telemetry", "MCP", fmt.Sprintf("AI Copilot (%d)", bugCnt)}
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		// Unified 24dp flat IDE tab strip on the left + contextual actions on the right (never clips!)
@@ -3086,6 +3094,12 @@ func (p *IDEUtilityPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			if p.activeTab == 5 {
+				if p.copilotCard == nil {
+					p.copilotCard = NewCopilotBugsCard(p.ctrl)
+				}
+				return p.copilotCard.Layout(gtx, th)
+			}
 			return p.list.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
 				switch p.activeTab {
 				case 1:
