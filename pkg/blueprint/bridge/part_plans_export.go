@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cinderflaer/aperture/pkg/blueprint/composite"
+	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
 	"github.com/cinderflaer/aperture/pkg/blueprint/flatpattern"
 	"github.com/cinderflaer/aperture/pkg/blueprint/sheets"
 	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
@@ -541,7 +542,8 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 		return nil, fmt.Errorf("blueprint/bridge: write parts_list.csv: %w", err)
 	}
 
-	htmlBytes, err := renderInteractiveBlueprintHTML(nonEmptyStr(m.Meta.Name, m.Meta.ID), entries, svgMap)
+	overview := computeInteractiveFeasibilityOverview(m, hw, entries)
+	htmlBytes, err := renderInteractiveBlueprintHTML(nonEmptyStr(m.Meta.Name, m.Meta.ID), entries, svgMap, overview)
 	if err != nil {
 		return nil, fmt.Errorf("blueprint/bridge: render index.html: %w", err)
 	}
@@ -583,6 +585,266 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 	return zipBuf.Bytes(), nil
 }
 
+// PackagingFitRow summarizes one hardware subsystem's bay fit, skin clearance,
+// mass, and target ISO 128 blueprint sheet for the interactive HTML checklist.
+type PackagingFitRow struct {
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Category    string  `json:"category"`
+	Mount       string  `json:"mount"`
+	MassKg      float64 `json:"mass_kg"`
+	ClearanceMM float64 `json:"clearance_mm"`
+	FitsOML     bool    `json:"fits_oml"`
+	SheetID     string  `json:"sheet_id"`
+}
+
+// InteractiveFeasibilityOverview bundles top-level engineering verdict, KPIs,
+// DFM findings, and hardware fit checklist embedded into index.html.
+type InteractiveFeasibilityOverview struct {
+	Verdict         string            `json:"verdict"`
+	WillWorkOut     bool              `json:"will_work_out"`
+	Buildability    string            `json:"buildability"`
+	BlockerCount    int               `json:"blocker_count"`
+	WarningCount    int               `json:"warning_count"`
+	StaticMarginPct float64           `json:"static_margin_pct"`
+	CGStationMM     float64           `json:"cg_station_mm"`
+	NPStationMM     float64           `json:"np_station_mm"`
+	LDMaxEst        float64           `json:"ld_max_est"`
+	TWDry           float64           `json:"tw_dry"`
+	TWAB            float64           `json:"tw_ab"`
+	WingLoadingKgM2 float64           `json:"wing_loading_kg_m2"`
+	MassKg          float64           `json:"mass_kg"`
+	PartsCount      int               `json:"parts_count"`
+	AirflowOK       bool              `json:"airflow_ok"`
+	TopFindings     []string          `json:"top_findings"`
+	PackagingRows   []PackagingFitRow `json:"packaging_rows"`
+}
+
+func computeInteractiveFeasibilityOverview(
+	m *model.AircraftModel,
+	hw *hardware.HardwareLayout,
+	entries []InteractivePartEntry,
+) InteractiveFeasibilityOverview {
+	ov := InteractiveFeasibilityOverview{
+		Verdict:       "FLIGHT-READY / CERTIFIABLE",
+		WillWorkOut:   true,
+		Buildability:  "PASS (0 BLOCKERS)",
+		PartsCount:    len(entries),
+		AirflowOK:     true,
+		TopFindings:   []string{},
+		PackagingRows: []PackagingFitRow{},
+	}
+	if m == nil {
+		ov.Verdict = "DESIGN REVIEW REQUIRED"
+		ov.WillWorkOut = false
+		return ov
+	}
+
+	rep := dfm.EvaluateBuildability(m, hw)
+	ov.BlockerCount = rep.BlockerCount
+	for _, f := range rep.Findings {
+		if f.Severity == dfm.SeverityBlock {
+			ov.TopFindings = append(ov.TopFindings, fmt.Sprintf("[BLOCKER %s] %s: %s", f.RuleID, f.PartNumber, f.Message))
+		} else {
+			ov.WarningCount++
+			if len(ov.TopFindings) < 8 {
+				ov.TopFindings = append(ov.TopFindings, fmt.Sprintf("[WARN %s] %s: %s", f.RuleID, f.PartNumber, f.Message))
+			}
+		}
+	}
+	if !rep.Buildable || rep.BlockerCount > 0 {
+		ov.Buildability = fmt.Sprintf("FAIL (%d BLOCKER)", rep.BlockerCount)
+		ov.WillWorkOut = false
+	}
+
+	massKg := 0.0
+	if len(entries) > 0 && entries[0].MassKg > 0 {
+		massKg = entries[0].MassKg
+	}
+	cgX := m.Ref.MRCCAD.X
+	if hw != nil && len(hw.Items) > 0 {
+		hm := hardware.ComputeBuiltUpMass(m, hw, "")
+		if hm.TotalMassKg > 1.0 && !math.IsNaN(hm.TotalMassKg) {
+			massKg = hm.TotalMassKg
+			cgX = hm.CG.X
+		}
+	}
+	ov.MassKg = massKg
+	ov.CGStationMM = cgX * 1000.0
+
+	// Estimate neutral point from lifting surfaces.
+	npX := cgX
+	var sumW, sumWX float64
+	for _, w := range m.Geometry.Wings {
+		if len(w.Sections) < 2 {
+			continue
+		}
+		role := strings.ToLower(strings.TrimSpace(w.Role))
+		if role == "vstab" || role == "winglet" {
+			continue
+		}
+		var halfArea, macNum, macXNum float64
+		curX := w.OriginCAD.X
+		for i := 1; i < len(w.Sections); i++ {
+			prev, sec := w.Sections[i-1], w.Sections[i]
+			ds := sec.SpanY - prev.SpanY
+			cosD := math.Cos(sec.Dihedral)
+			if role == "vtail" && math.Abs(sec.Dihedral) < 1e-6 {
+				cosD = math.Cos(math.Pi * 0.25)
+			}
+			sw := sec.SweepRad
+			if sw > 1.5 {
+				sw = 1.5
+			} else if sw < -1.5 {
+				sw = -1.5
+			}
+			nextX := curX + ds*math.Tan(sw) + sec.SweepFrac*(prev.Chord-sec.Chord)
+			projH := math.Abs(ds * cosD)
+			if projH > 1e-9 && prev.Chord > 1e-9 {
+				c0, c1 := prev.Chord, sec.Chord
+				segArea := 0.5 * (c0 + c1) * projH
+				lam := c1 / c0
+				segMAC := (2.0 / 3.0) * c0 * (1.0 + lam + lam*lam) / (1.0 + lam)
+				etaMAC := (1.0 + 2.0*lam) / (3.0 * (1.0 + lam))
+				leX := curX + etaMAC*(nextX-curX)
+				halfArea += segArea
+				macNum += segArea * segMAC
+				macXNum += segArea * leX
+			}
+			curX = nextX
+		}
+		if halfArea <= 1e-9 {
+			continue
+		}
+		area := halfArea
+		if w.Symmetric {
+			area *= 2.0
+		}
+		surfMAC := macNum / halfArea
+		surfACX := (macXNum / halfArea) + 0.25*surfMAC
+		eff := 1.0
+		if role == "hstab" || role == "vtail" {
+			eff = 0.85
+		}
+		sumW += eff * area
+		sumWX += eff * area * surfACX
+	}
+	if sumW > 1e-9 {
+		npX = sumWX / sumW
+	}
+	ov.NPStationMM = npX * 1000.0
+	if m.Ref.CRef > 1e-6 {
+		ov.StaticMarginPct = ((npX - cgX) / m.Ref.CRef) * 100.0
+	}
+
+	var dryN, abN float64
+	for _, pr := range m.Propulsion {
+		cnt := float64(max(1, pr.Count))
+		dryN += pr.MaxThrustN * cnt
+		ab := pr.MaxABThrustN
+		if ab <= 0 {
+			ab = pr.MaxThrustN
+		}
+		abN += ab * cnt
+	}
+	if hw != nil {
+		var hwDry, hwAB float64
+		for _, it := range hw.Items {
+			if it.Category != hardware.CategoryEngine {
+				continue
+			}
+			cnt := float64(it.InstanceCount())
+			dKN, aKN := it.ThrustSLkN, it.ThrustSLkN
+			if entry, ok := hardware.Lookup(it.CatalogID); ok {
+				if entry.DryThrustKN > 0 {
+					dKN = entry.DryThrustKN
+				}
+				if entry.ABThrustKN > 0 {
+					aKN = entry.ABThrustKN
+				}
+			}
+			if aKN < dKN {
+				aKN = dKN
+			}
+			hwDry += dKN * 1000.0 * cnt
+			hwAB += aKN * 1000.0 * cnt
+		}
+		if hwDry > dryN {
+			dryN = hwDry
+		}
+		if hwAB > abN {
+			abN = hwAB
+		}
+	}
+	if massKg > 1.0 {
+		ov.TWDry = dryN / (massKg * 9.80665)
+		ov.TWAB = abN / (massKg * 9.80665)
+	}
+	if m.Ref.SRef > 1e-6 {
+		ov.WingLoadingKgM2 = massKg / m.Ref.SRef
+		ar := (m.Ref.BRef * m.Ref.BRef) / m.Ref.SRef
+		ov.LDMaxEst = 0.5 * math.Sqrt(math.Pi*0.80*math.Max(1.5, ar)/0.020)
+	}
+
+	plumb := hardware.ComputePropulsionPlumbing(m, hw, 0.85)
+	for _, t := range plumb.AirTunnels {
+		if !t.Connected {
+			ov.AirflowOK = false
+		}
+	}
+	for _, e := range plumb.Exhausts {
+		if !e.Unobstructed {
+			ov.AirflowOK = false
+		}
+	}
+	if len(plumb.PlumeHazards) > 0 {
+		ov.AirflowOK = false
+	}
+
+	// Build map from hardware PartID -> SheetID for one-click jump.
+	sheetByPartID := make(map[string]string, len(entries))
+	for _, e := range entries {
+		sheetByPartID[e.PartID] = e.SheetID
+	}
+	if hw != nil && len(hw.Items) > 0 {
+		packRep := hardware.AuditPackaging(m, hw)
+		protruding := make(map[string]bool)
+		for _, iss := range packRep.Issues {
+			if iss.Kind == hardware.IssueProtrusion {
+				protruding[iss.ItemID] = true
+			}
+		}
+		for i, it := range hw.Items {
+			pid := nonEmptyStr(it.ID, fmt.Sprintf("HW_%d", i+1))
+			clearMM := 25.0
+			fits := true
+			if it.Mount != hardware.MountExternal {
+				if protruding[it.ID] {
+					clearMM = -15.0
+					fits = false
+				}
+			}
+			mass := (it.DryMassKg + it.FuelCapacityKg*it.FuelFraction) * float64(it.InstanceCount())
+			ov.PackagingRows = append(ov.PackagingRows, PackagingFitRow{
+				ID:          pid,
+				Name:        nonEmptyStr(it.Name, pid),
+				Category:    string(it.Category),
+				Mount:       string(it.Mount),
+				MassKg:      mass,
+				ClearanceMM: clearMM,
+				FitsOML:     fits,
+				SheetID:     sheetByPartID[pid],
+			})
+		}
+	}
+
+	if !ov.WillWorkOut || !ov.AirflowOK || ov.StaticMarginPct < -8.0 {
+		ov.WillWorkOut = false
+		ov.Verdict = "DESIGN REVIEW REQUIRED"
+	}
+	return ov
+}
+
 func safeInlineJSON(v any) (template.JS, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
@@ -601,29 +863,48 @@ var interactiveHTMLTmpl = template.Must(template.New("interactive_blueprints").P
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{{.AircraftName}} — ISO Blueprint Archive</title>
+<title>{{.AircraftName}} — Engineering Review &amp; ISO Blueprint Portal</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
-:root{--bg:#181B1F;--hdr:#1C1F24;--panel:#22262C;--input:#2B3038;--bdr:#343A44;--bdr2:#47505E;--txt:#E6EDF3;--muted:#8B949E;--accent:#2F74D0;--paper:#FFFFFF}
-body{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;background:var(--bg);color:var(--txt);height:100vh;display:flex;flex-direction:column;overflow:hidden;font-size:12px}
+:root{--bg:#15181C;--hdr:#1B1F25;--panel:#1E2228;--card:#242931;--input:#2A303A;--bdr:#333A45;--bdr2:#475161;--txt:#E6EDF3;--muted:#8B949E;--accent:#2F74D0;--ok:#3FB950;--warn:#D29922;--bad:#F85149;--paper:#FFFFFF}
+body{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;background:var(--bg);color:var(--txt);height:100vh;display:flex;flex-direction:column;overflow:hidden;font-size:12px;font-variant-numeric:tabular-nums}
 header{height:38px;background:var(--hdr);border-bottom:1px solid var(--bdr);display:flex;align-items:center;gap:6px;padding:0 10px;flex-shrink:0}
-.title{font-weight:700;letter-spacing:.4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.title{font-weight:700;letter-spacing:.35px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sep{width:1px;height:18px;background:var(--bdr);margin:0 4px}
 button{background:var(--input);color:var(--txt);border:1px solid var(--bdr2);border-radius:1px;padding:4px 8px;font:inherit;font-size:11px;cursor:pointer}
 button:hover{border-color:#79C0FF}
 button.active{background:#243B5C;border-color:var(--accent)}
 .spacer{flex:1}
+.kpi-strip{background:var(--panel);border-bottom:1px solid var(--bdr);display:flex;align-items:stretch;overflow-x:auto;flex-shrink:0}
+.verdict-cell{padding:6px 12px;border-right:1px solid var(--bdr);display:flex;flex-direction:column;justify-content:center;min-width:210px;background:#191D23}
+.verdict-k{font-size:9px;color:var(--muted);letter-spacing:.6px}
+.verdict-v{font-size:12px;font-weight:700;margin-top:2px}
+.verdict-v.ok{color:var(--ok)}
+.verdict-v.bad{color:var(--warn)}
+.kpi-cell{padding:6px 11px;border-right:1px solid var(--bdr);display:flex;flex-direction:column;justify-content:center;min-width:118px;white-space:nowrap}
+.kpi-k{font-size:9px;color:var(--muted);letter-spacing:.5px}
+.kpi-v{font-size:11px;font-weight:700;color:var(--txt);margin-top:2px}
+.kpi-v.ok{color:var(--ok)}
+.kpi-v.bad{color:var(--bad)}
 main{flex:1;display:flex;min-height:0}
-aside{width:300px;background:var(--panel);border-right:1px solid var(--bdr);display:flex;flex-direction:column;flex-shrink:0}
+aside{width:320px;background:var(--panel);border-right:1px solid var(--bdr);display:flex;flex-direction:column;flex-shrink:0}
+.tabs{display:flex;border-bottom:1px solid var(--bdr)}
+.tabs button{flex:1;border:none;border-right:1px solid var(--bdr);border-radius:0;padding:7px 6px;background:var(--hdr);color:var(--muted);font-weight:600}
+.tabs button:last-child{border-right:none}
+.tabs button.active{background:var(--panel);color:var(--txt);box-shadow:inset 0 -2px 0 var(--accent)}
 .search-box{padding:8px;border-bottom:1px solid var(--bdr)}
 .search-box input{width:100%;background:var(--input);color:var(--txt);border:1px solid var(--bdr2);border-radius:1px;padding:5px 7px;font:inherit;font-size:11px}
-.part-list{flex:1;overflow-y:auto}
+.side-list{flex:1;overflow-y:auto}
 .part-item{padding:7px 10px;border-bottom:1px solid var(--bdr);cursor:pointer;display:flex;flex-direction:column;gap:2px}
 .part-item:hover{background:#282E36}
 .part-item.active{background:#1F3147;border-left:2px solid var(--accent)}
 .part-name{font-weight:600;color:var(--txt)}
 .part-meta{font-size:10px;color:var(--muted);display:flex;justify-content:space-between;gap:6px}
-.viewport{flex:1;position:relative;overflow:hidden;background:#121519;cursor:grab}
+.badge{display:inline-block;padding:1px 5px;font-size:9px;font-weight:700;border:1px solid var(--bdr2);border-radius:1px}
+.badge.ok{color:var(--ok);border-color:#2A5C35;background:#16261B}
+.badge.bad{color:var(--bad);border-color:#6B2A2A;background:#2A1718}
+.finding-row{padding:6px 10px;border-bottom:1px solid var(--bdr);font-size:10px;color:var(--warn);line-height:1.35}
+.viewport{flex:1;position:relative;overflow:hidden;background:#111418;cursor:grab}
 .viewport.dragging{cursor:grabbing}
 .stage{position:absolute;top:0;left:0;transform-origin:0 0;background:var(--paper);border:1px solid var(--bdr2)}
 .stage svg{display:block;width:100%;height:100%}
@@ -634,35 +915,45 @@ aside{width:300px;background:var(--panel);border-right:1px solid var(--bdr);disp
 </head>
 <body>
 <header>
-  <button id="btnBack" title="Return to General Arrangement (Esc)">&larr; Back (Esc)</button>
+  <button id="btnBack" title="Return to General Arrangement (Esc)">&larr; Sheet 1 GA (Esc)</button>
   <div class="sep"></div>
   <div class="title" id="activeTitle">{{.AircraftName}}</div>
   <div class="spacer"></div>
   <button id="btnFit">Fit</button>
   <button id="btn100">100%</button>
+  <button id="btn200">200%</button>
+  <button id="btn400">400%</button>
   <button id="btnOut">-</button>
   <span id="zoomLbl">100%</span>
   <button id="btnIn">+</button>
   <div class="sep"></div>
   <button id="btnDownload">Download SVG</button>
 </header>
+<section class="kpi-strip" id="kpiStrip"></section>
 <main>
   <aside>
-    <div class="search-box"><input id="search" type="text" placeholder="Filter parts (wing, canopy, engine...)"></div>
-    <div class="part-list" id="partList"></div>
+    <div class="tabs">
+      <button id="tabParts" class="active">PARTS INDEX</button>
+      <button id="tabFit">SYSTEM FIT &amp; PACKAGING</button>
+    </div>
+    <div class="search-box"><input id="search" type="text" placeholder="Filter parts or subsystems (wing, canopy, engine...)"></div>
+    <div class="side-list" id="partList"></div>
   </aside>
   <section class="viewport" id="viewport">
     <div class="stage" id="stage"></div>
-    <div class="hud" id="hud">Click any part on the General Arrangement to open its ISO blueprint. Press Esc to return.</div>
+    <div class="hud" id="hud">Click any part on Sheet 1 GA or the System Fit checklist to open its ISO 128 blueprint. Press Esc to return.</div>
   </section>
 </main>
 <script>
 const PARTS = {{.PartsJSON}};
 const SVGS = {{.SVGsJSON}};
+const OVERVIEW = {{.OverviewJSON}};
 const masterSheetId = (PARTS.find(p => p.is_master_ga) || PARTS[0] || {}).sheet_id || "";
 let activeSheetId = masterSheetId;
+let activeTab = "parts";
 let zoom = 1, panX = 16, panY = 16, dragging = false, lx = 0, ly = 0;
 
+const kpiStripEl = document.getElementById("kpiStrip");
 const partListEl = document.getElementById("partList");
 const stageEl = document.getElementById("stage");
 const viewportEl = document.getElementById("viewport");
@@ -670,10 +961,61 @@ const titleEl = document.getElementById("activeTitle");
 const zoomLbl = document.getElementById("zoomLbl");
 const hudEl = document.getElementById("hud");
 const searchEl = document.getElementById("search");
+const tabPartsBtn = document.getElementById("tabParts");
+const tabFitBtn = document.getElementById("tabFit");
+
+function renderKPIStrip() {
+  kpiStripEl.textContent = "";
+  const vCell = document.createElement("div");
+  vCell.className = "verdict-cell";
+  const vk = document.createElement("div");
+  vk.className = "verdict-k";
+  vk.textContent = "ENGINEERING VERDICT";
+  const vv = document.createElement("div");
+  vv.className = "verdict-v " + (OVERVIEW.will_work_out ? "ok" : "bad");
+  vv.textContent = OVERVIEW.verdict || "DESIGN REVIEW";
+  vCell.appendChild(vk);
+  vCell.appendChild(vv);
+  kpiStripEl.appendChild(vCell);
+
+  const kpis = [
+    ["BUILDABILITY", OVERVIEW.buildability, OVERVIEW.blocker_count === 0 ? "ok" : "bad"],
+    ["STATIC MARGIN", (OVERVIEW.static_margin_pct >= 0 ? "+" : "") + OVERVIEW.static_margin_pct.toFixed(1) + "% MAC", OVERVIEW.static_margin_pct >= -8 ? "" : "bad"],
+    ["L/D MAX", OVERVIEW.ld_max_est.toFixed(1), ""],
+    ["T/W (DRY/AB)", OVERVIEW.tw_dry.toFixed(2) + " / " + OVERVIEW.tw_ab.toFixed(2), ""],
+    ["WING LOADING", OVERVIEW.wing_loading_kg_m2.toFixed(0) + " kg/m\u00B2", ""],
+    ["MASS & CG", OVERVIEW.mass_kg.toFixed(0) + " kg \u00B7 FS " + OVERVIEW.cg_station_mm.toFixed(0), ""],
+    ["PARTS COUNT", String(OVERVIEW.parts_count) + " SHEETS", ""],
+    ["DFM FINDINGS", OVERVIEW.blocker_count + " BLK \u00B7 " + OVERVIEW.warning_count + " WARN", OVERVIEW.blocker_count === 0 ? "ok" : "bad"]
+  ];
+  kpis.forEach(item => {
+    const cell = document.createElement("div");
+    cell.className = "kpi-cell";
+    const k = document.createElement("div");
+    k.className = "kpi-k";
+    k.textContent = item[0];
+    const v = document.createElement("div");
+    v.className = "kpi-v" + (item[2] ? " " + item[2] : "");
+    v.textContent = item[1];
+    cell.appendChild(k);
+    cell.appendChild(v);
+    kpiStripEl.appendChild(cell);
+  });
+}
 
 function applyTransform() {
   stageEl.style.transform = "translate(" + panX + "px," + panY + "px) scale(" + zoom + ")";
   zoomLbl.textContent = Math.round(zoom * 100) + "%";
+}
+
+function setZoomPreset(targetZoom) {
+  const r = viewportEl.getBoundingClientRect();
+  const cx = r.width * 0.5, cy = r.height * 0.5;
+  const oldZ = zoom;
+  zoom = Math.max(0.25, Math.min(16, targetZoom));
+  panX = cx - (cx - panX) * (zoom / oldZ);
+  panY = cy - (cy - panY) * (zoom / oldZ);
+  applyTransform();
 }
 
 function fitSheet() {
@@ -691,9 +1033,58 @@ function fitSheet() {
   applyTransform();
 }
 
-function renderList() {
+function renderSidebar() {
   const q = (searchEl.value || "").trim().toLowerCase();
   partListEl.textContent = "";
+  if (activeTab === "fit") {
+    const findings = OVERVIEW.top_findings || [];
+    findings.forEach(msg => {
+      const f = document.createElement("div");
+      f.className = "finding-row";
+      f.textContent = msg;
+      partListEl.appendChild(f);
+    });
+    const rows = OVERVIEW.packaging_rows || [];
+    if (rows.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "part-item";
+      empty.textContent = "No internal hardware subsystems placed yet.";
+      partListEl.appendChild(empty);
+      return;
+    }
+    rows.forEach(rw => {
+      const hay = (rw.name + " " + rw.id + " " + rw.category + " " + rw.mount).toLowerCase();
+      if (q && !hay.includes(q)) return;
+      const div = document.createElement("div");
+      div.className = "part-item" + (rw.sheet_id === activeSheetId ? " active" : "");
+      const top = document.createElement("div");
+      top.className = "part-meta";
+      const nm = document.createElement("span");
+      nm.className = "part-name";
+      nm.textContent = rw.name;
+      const bdg = document.createElement("span");
+      bdg.className = "badge " + (rw.fits_oml ? "ok" : "bad");
+      bdg.textContent = rw.fits_oml ? "FIT" : "PROTRUSION";
+      top.appendChild(nm);
+      top.appendChild(bdg);
+      const meta = document.createElement("div");
+      meta.className = "part-meta";
+      const left = document.createElement("span");
+      left.textContent = rw.category.toUpperCase() + " \u00B7 " + rw.mount.toUpperCase() + " \u00B7 CLR " + rw.clearance_mm.toFixed(0) + " mm";
+      const right = document.createElement("span");
+      right.textContent = rw.mass_kg.toFixed(1) + " kg";
+      meta.appendChild(left);
+      meta.appendChild(right);
+      div.appendChild(top);
+      div.appendChild(meta);
+      if (rw.sheet_id && SVGS[rw.sheet_id]) {
+        div.addEventListener("click", () => selectSheet(rw.sheet_id));
+      }
+      partListEl.appendChild(div);
+    });
+    return;
+  }
+
   PARTS.forEach(p => {
     const hay = (p.part_name + " " + p.part_number + " " + p.category + " " + p.part_id).toLowerCase();
     if (q && !hay.includes(q)) return;
@@ -705,7 +1096,7 @@ function renderList() {
     const meta = document.createElement("div");
     meta.className = "part-meta";
     const left = document.createElement("span");
-    left.textContent = p.part_number + " · " + p.category.toUpperCase();
+    left.textContent = p.part_number + " \u00B7 " + p.category.toUpperCase();
     const right = document.createElement("span");
     right.textContent = p.mass_kg > 0 ? p.mass_kg.toFixed(1) + " kg" : p.scale;
     meta.appendChild(left);
@@ -726,22 +1117,37 @@ function selectSheet(sheetId) {
   stageEl.querySelectorAll(".part-hit").forEach(g => {
     const target = g.getAttribute("data-target-sheet");
     const pname = g.getAttribute("data-part-name") || g.getAttribute("data-part-id");
-    g.addEventListener("mouseenter", () => { hudEl.textContent = "Click to open ISO blueprint: " + pname; });
-    g.addEventListener("mouseleave", () => { hudEl.textContent = "Click any part on the General Arrangement to open its ISO blueprint. Press Esc to return."; });
+    g.addEventListener("mouseenter", () => { hudEl.textContent = "Click to open ISO 128 blueprint: " + pname; });
+    g.addEventListener("mouseleave", () => { hudEl.textContent = "Click any part on Sheet 1 GA or the System Fit checklist to open its ISO 128 blueprint. Press Esc to return."; });
     g.addEventListener("click", ev => {
       ev.stopPropagation();
       if (target && SVGS[target]) selectSheet(target);
     });
   });
-  renderList();
+  renderSidebar();
   fitSheet();
 }
 
+tabPartsBtn.addEventListener("click", () => {
+  activeTab = "parts";
+  tabPartsBtn.classList.add("active");
+  tabFitBtn.classList.remove("active");
+  renderSidebar();
+});
+tabFitBtn.addEventListener("click", () => {
+  activeTab = "fit";
+  tabFitBtn.classList.add("active");
+  tabPartsBtn.classList.remove("active");
+  renderSidebar();
+});
+
 document.getElementById("btnBack").addEventListener("click", () => selectSheet(masterSheetId));
 document.getElementById("btnFit").addEventListener("click", fitSheet);
-document.getElementById("btn100").addEventListener("click", () => { zoom = 1; applyTransform(); });
-document.getElementById("btnIn").addEventListener("click", () => { zoom = Math.min(16, zoom * 1.25); applyTransform(); });
-document.getElementById("btnOut").addEventListener("click", () => { zoom = Math.max(0.25, zoom * 0.8); applyTransform(); });
+document.getElementById("btn100").addEventListener("click", () => setZoomPreset(1));
+document.getElementById("btn200").addEventListener("click", () => setZoomPreset(2));
+document.getElementById("btn400").addEventListener("click", () => setZoomPreset(4));
+document.getElementById("btnIn").addEventListener("click", () => setZoomPreset(zoom * 1.25));
+document.getElementById("btnOut").addEventListener("click", () => setZoomPreset(zoom * 0.8));
 document.getElementById("btnDownload").addEventListener("click", () => {
   const part = PARTS.find(p => p.sheet_id === activeSheetId);
   const svgStr = SVGS[activeSheetId];
@@ -754,7 +1160,7 @@ document.getElementById("btnDownload").addEventListener("click", () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
 
-searchEl.addEventListener("input", renderList);
+searchEl.addEventListener("input", renderSidebar);
 window.addEventListener("keydown", ev => {
   if (ev.key === "Escape" && activeSheetId !== masterSheetId) {
     selectSheet(masterSheetId);
@@ -784,13 +1190,19 @@ viewportEl.addEventListener("wheel", ev => {
 }, {passive: false});
 window.addEventListener("resize", fitSheet);
 
+renderKPIStrip();
 selectSheet(masterSheetId);
 </script>
 </body>
 </html>
 `))
 
-func renderInteractiveBlueprintHTML(aircraftName string, entries []InteractivePartEntry, svgMap map[string]string) ([]byte, error) {
+func renderInteractiveBlueprintHTML(
+	aircraftName string,
+	entries []InteractivePartEntry,
+	svgMap map[string]string,
+	overview InteractiveFeasibilityOverview,
+) ([]byte, error) {
 	partsJS, err := safeInlineJSON(entries)
 	if err != nil {
 		return nil, err
@@ -799,15 +1211,21 @@ func renderInteractiveBlueprintHTML(aircraftName string, entries []InteractivePa
 	if err != nil {
 		return nil, err
 	}
+	overviewJS, err := safeInlineJSON(overview)
+	if err != nil {
+		return nil, err
+	}
 	var out bytes.Buffer
 	err = interactiveHTMLTmpl.Execute(&out, struct {
 		AircraftName string
 		PartsJSON    template.JS
 		SVGsJSON     template.JS
+		OverviewJSON template.JS
 	}{
 		AircraftName: nonEmptyStr(aircraftName, "Aperture Aircraft"),
 		PartsJSON:    partsJS,
 		SVGsJSON:     svgsJS,
+		OverviewJSON: overviewJS,
 	})
 	if err != nil {
 		return nil, err

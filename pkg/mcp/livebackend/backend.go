@@ -628,12 +628,21 @@ func (lb *LiveBackend) handleAeroDragBuildup(ctx context.Context, m *model.Aircr
 	}
 	cfg.SpeedbrakePos = floatArg(args, "speedbrake_fraction", 0)
 	res := l0.Compute(cfg, mach, state)
+	lb.mu.RLock()
+	var hw *hardware.HardwareLayout
+	if lb.activeHardware != nil {
+		hw = lb.activeHardware.Clone()
+	}
+	lb.mu.RUnlock()
+	rt := computeRichTelemetry(m, hw)
 	return map[string]any{
-		"revision_id": m.Revision,
-		"mach":        mach,
-		"altitude_m":  alt,
-		"cd0_total":   res.CD0Total,
-		"components":  res.Breakout,
+		"revision_id":              m.Revision,
+		"mach":                     mach,
+		"altitude_m":               alt,
+		"cd0_total":                res.CD0Total,
+		"components":               res.Breakout,
+		"aero_stability_breakdown": rt.AeroStabilityBreakdown,
+		"feasibility_summary":      rt.FeasibilitySummary,
 	}, nil
 }
 
@@ -687,7 +696,12 @@ func (lb *LiveBackend) handleAeroVLM(ctx context.Context, m *model.AircraftModel
 	}
 	lb.mu.Lock()
 	lb.lastVLM = sol
+	var hw *hardware.HardwareLayout
+	if lb.activeHardware != nil {
+		hw = lb.activeHardware.Clone()
+	}
 	lb.mu.Unlock()
+	rt := computeRichTelemetry(m, hw)
 
 	return map[string]any{
 		"revision_id": m.Revision,
@@ -705,7 +719,10 @@ func (lb *LiveBackend) handleAeroVLM(ctx context.Context, m *model.AircraftModel
 			"Cn":            sol.Cn,
 			"oswald_e":      sol.OswaldE,
 		},
-		"derivatives": sol.Derivs,
+		"derivatives":              sol.Derivs,
+		"aero_stability_breakdown": rt.AeroStabilityBreakdown,
+		"balance_and_performance":  rt.BalanceAndPerformance,
+		"feasibility_summary":      rt.FeasibilitySummary,
 	}, nil
 }
 

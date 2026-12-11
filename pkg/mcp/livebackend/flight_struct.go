@@ -669,6 +669,13 @@ func (lb *LiveBackend) handleFlightTrim(ctx context.Context, m *model.AircraftMo
 	if err != nil {
 		return nil, err
 	}
+	lb.mu.RLock()
+	var hw *hardware.HardwareLayout
+	if lb.activeHardware != nil {
+		hw = lb.activeHardware.Clone()
+	}
+	lb.mu.RUnlock()
+	rt := computeRichTelemetry(m, hw)
 	out := map[string]any{
 		"revision_id": m.Revision,
 		"diagnostics": res.Diagnostics,
@@ -684,6 +691,10 @@ func (lb *LiveBackend) handleFlightTrim(ctx context.Context, m *model.AircraftMo
 			"dr_deg":   res.Input.Controls[model.SlotRudder] * 180.0 / math.Pi,
 			"throttle": res.Input.PLA,
 		},
+		"aero_stability_breakdown":  rt.AeroStabilityBreakdown,
+		"balance_and_performance":   rt.BalanceAndPerformance,
+		"propulsion_airflow_report": rt.PropulsionAirflowReport,
+		"feasibility_summary":       rt.FeasibilitySummary,
 	}
 	lb.mu.Lock()
 	lb.lastTrim = out

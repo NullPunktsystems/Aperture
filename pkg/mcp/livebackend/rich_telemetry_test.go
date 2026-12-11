@@ -490,3 +490,98 @@ func TestPlumbingSummaryExposesPlumePathAndHazards(t *testing.T) {
 		t.Fatalf("expected melts_metal=true hazard targeting aft_hot_tail, got %+v", hazards)
 	}
 }
+
+func TestRichMCPSpatialEnvelopesClearancesAirflowAeroAndFeasibility(t *testing.T) {
+	t.Parallel()
+
+	srv := mcp.NewServer(mcp.ServerConfig{Backend: livebackend.New()})
+	defer srv.Shutdown()
+
+	callMCPTool(t, srv, "project_create", map[string]any{
+		"path":           filepath.Join(t.TempDir(), "f16_rich_ux.aperture"),
+		"name":           "Rich Spatial Diagnostics Fighter",
+		"template":       "f16_tp1538",
+		"aircraft_class": "fighter",
+	})
+
+	// 1. hardware_layout initializes default hardware and returns clearances, envelopes, airflow, feasibility.
+	hwOut := decodeToolJSON(t, callMCPTool(t, srv, "hardware_layout", map[string]any{}))
+	for _, key := range []string{"component_envelopes", "hardware_clearances", "propulsion_airflow_report", "feasibility_summary"} {
+		if _, ok := hwOut[key]; !ok {
+			t.Fatalf("hardware_layout missing %q", key)
+		}
+	}
+
+	// 2. aircraft_inspect returns full per-component 3D envelopes, clearances, propulsion airflow, aero breakdown, feasibility.
+	insp := decodeToolJSON(t, callMCPTool(t, srv, "aircraft_inspect", map[string]any{"detail": "full"}))
+	envs, ok := insp["component_envelopes"].([]any)
+	if !ok || len(envs) == 0 {
+		t.Fatalf("aircraft_inspect missing non-empty component_envelopes")
+	}
+	firstEnv := envs[0].(map[string]any)
+	for _, k := range []string{"bbox_min", "bbox_max", "centroid", "span_m", "length_m", "max_width_m", "max_height_m", "shell_thickness_mm", "rotation_deg"} {
+		if _, exists := firstEnv[k]; !exists {
+			t.Errorf("component_envelopes[0] missing key %q", k)
+		}
+	}
+
+	clrs, ok := insp["hardware_clearances"].([]any)
+	if !ok || len(clrs) == 0 {
+		t.Fatalf("aircraft_inspect missing non-empty hardware_clearances")
+	}
+	firstClr := clrs[0].(map[string]any)
+	for _, k := range []string{"oml_clearance_m", "nearest_part_id", "nearest_gap_m", "fits_inside_oml"} {
+		if _, exists := firstClr[k]; !exists {
+			t.Errorf("hardware_clearances[0] missing key %q", k)
+		}
+	}
+
+	airflow, ok := insp["propulsion_airflow_report"].([]any)
+	if !ok || len(airflow) == 0 {
+		t.Fatalf("aircraft_inspect missing non-empty propulsion_airflow_report")
+	}
+	firstAir := airflow[0].(map[string]any)
+	for _, k := range []string{
+		"intake_face_cad_m", "duct_path_cad_m", "compressor_face_cad_m",
+		"nozzle_exit_cad_m", "exhaust_exit_vector", "plume_cone_centerline_cad_m",
+		"closest_structure_dist_m", "predicted_skin_temp_k", "material_melt_limit_k",
+	} {
+		if _, exists := firstAir[k]; !exists {
+			t.Errorf("propulsion_airflow_report[0] missing key %q", k)
+		}
+	}
+
+	aeroBrk, ok := insp["aero_stability_breakdown"].(map[string]any)
+	if !ok {
+		t.Fatalf("aircraft_inspect missing aero_stability_breakdown")
+	}
+	for _, k := range []string{"surfaces", "cg_x_m", "np_x_m", "mac_m", "static_margin_pct", "wing_loading_kg_m2", "tw_dry", "tw_ab", "control_authority"} {
+		if _, exists := aeroBrk[k]; !exists {
+			t.Errorf("aero_stability_breakdown missing key %q", k)
+		}
+	}
+
+	feas, ok := insp["feasibility_summary"].(map[string]any)
+	if !ok {
+		t.Fatalf("aircraft_inspect missing feasibility_summary")
+	}
+	for _, k := range []string{"will_it_fly", "will_it_build", "thermal_safe", "airflow_connected", "top_risks", "recommended_next_edits"} {
+		if _, exists := feas[k]; !exists {
+			t.Errorf("feasibility_summary missing key %q", k)
+		}
+	}
+
+	// 3. blueprint_validate_dfm, aero_vlm_run, and flight_trim expose feasibility_summary & aero breakdown.
+	dfmOut := decodeToolJSON(t, callMCPTool(t, srv, "blueprint_validate_dfm", map[string]any{}))
+	if _, ok := dfmOut["feasibility_summary"]; !ok {
+		t.Errorf("blueprint_validate_dfm missing feasibility_summary")
+	}
+	vlmOut := decodeToolJSON(t, callMCPTool(t, srv, "aero_vlm_run", map[string]any{"mach": 0.6, "alpha_deg": 2.0}))
+	if _, ok := vlmOut["aero_stability_breakdown"]; !ok {
+		t.Errorf("aero_vlm_run missing aero_stability_breakdown")
+	}
+	trimOut := decodeToolJSON(t, callMCPTool(t, srv, "flight_trim", map[string]any{"mode": "level", "mach": 0.7, "altitude_m": 6000.0}))
+	if _, ok := trimOut["feasibility_summary"]; !ok {
+		t.Errorf("flight_trim missing feasibility_summary")
+	}
+}

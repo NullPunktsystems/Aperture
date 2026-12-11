@@ -296,6 +296,20 @@ func TestExportPartPlanSVGs_And_BuildCompleteDrawingSet(t *testing.T) {
 		if !strings.Contains(htmlStr, `Escape`) || !strings.Contains(htmlStr, `data-target-sheet`) {
 			t.Errorf("index.html missing Escape handler or data-target-sheet click wiring")
 		}
+		for _, tok := range []string{
+			"ENGINEERING VERDICT",
+			"BUILDABILITY",
+			"STATIC MARGIN",
+			"WING LOADING",
+			"SYSTEM FIT",
+			"packaging_rows",
+			`id="btn200"`,
+			`id="btn400"`,
+		} {
+			if !strings.Contains(htmlStr, tok) {
+				t.Errorf("index.html missing expected engineering overview dashboard token %q", tok)
+			}
+		}
 		gaSVG := string(files["blueprints/00_general_arrangement.svg"])
 		for _, tok := range []string{`<g id="part_hit_regions">`, `data-part-id=`, `stroke-width="0.700"`, `stroke-dasharray=`, `SEC 1-1`, `SCALE 1:`} {
 			if !strings.Contains(gaSVG, tok) {

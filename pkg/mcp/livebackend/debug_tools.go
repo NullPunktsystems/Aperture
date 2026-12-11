@@ -26,6 +26,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/geom/component"
 	"github.com/cinderflaer/aperture/pkg/geom/mesh"
 	"github.com/cinderflaer/aperture/pkg/geom/nurbs"
+	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/mcp"
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/prop"
@@ -85,6 +86,14 @@ func (lb *LiveBackend) handleIDEDebugState(ctx context.Context, m *model.Aircraf
 	}
 
 	// Graceful headless fallback when no live Gio IDE is attached.
+	lb.mu.RLock()
+	var hw *hardware.HardwareLayout
+	if lb.activeHardware != nil {
+		hw = lb.activeHardware.Clone()
+	}
+	lb.mu.RUnlock()
+	rt := computeRichTelemetry(m, hw)
+
 	out := map[string]any{
 		"attached":        false,
 		"mode":            "headless",
@@ -100,8 +109,11 @@ func (lb *LiveBackend) handleIDEDebugState(ctx context.Context, m *model.Aircraf
 			"propulsion": len(m.Propulsion),
 			"mass_items": len(m.MassItems),
 		},
-		"fcs_architecture": m.FCS.Architecture,
-		"ipc_note":         fmt.Sprintf("no live IDE socket attached (%v); returning headless state", err),
+		"fcs_architecture":        m.FCS.Architecture,
+		"component_envelopes":     rt.ComponentEnvelopes,
+		"balance_and_performance": rt.BalanceAndPerformance,
+		"feasibility_summary":     rt.FeasibilitySummary,
+		"ipc_note":                fmt.Sprintf("no live IDE socket attached (%v); returning headless state", err),
 	}
 	if includeRuntime {
 		out["runtime"] = collectRuntimeStats()

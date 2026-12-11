@@ -60,15 +60,19 @@ type PhysicsPulse struct {
 // physical buildability blockers with concrete fix hints, a physics pulse,
 // and full geometric/balance/clearance/plumbing telemetry.
 type SpatialFeedback struct {
-	PartBBoxM              PartBBox                       `json:"part_bbox_m"`
-	FuselageEnvelopeAtX    []FuselageEnvelopeSample       `json:"fuselage_envelope_at_x"`
-	Buildability           BuildabilitySummary            `json:"buildability"`
-	PhysicsPulse           PhysicsPulse                   `json:"physics_pulse"`
-	FuselageStationProfile []FuselageStationProfileSample `json:"fuselage_station_profile"`
-	WingStationCoords      []WingStationsReport           `json:"wing_station_coords"`
-	BalanceAndPerformance  BalanceAndPerformance          `json:"balance_and_performance"`
-	HardwareClearances     []HardwareItemClearance        `json:"hardware_clearances"`
-	PlumbingSummary        PlumbingSummary                `json:"plumbing_summary"`
+	PartBBoxM               PartBBox                       `json:"part_bbox_m"`
+	FuselageEnvelopeAtX     []FuselageEnvelopeSample       `json:"fuselage_envelope_at_x"`
+	Buildability            BuildabilitySummary            `json:"buildability"`
+	PhysicsPulse            PhysicsPulse                   `json:"physics_pulse"`
+	ComponentEnvelopes      []ComponentSpatialEnvelope     `json:"component_envelopes"`
+	FuselageStationProfile  []FuselageStationProfileSample `json:"fuselage_station_profile"`
+	WingStationCoords       []WingStationsReport           `json:"wing_station_coords"`
+	BalanceAndPerformance   BalanceAndPerformance          `json:"balance_and_performance"`
+	HardwareClearances      []HardwareItemClearance        `json:"hardware_clearances"`
+	PlumbingSummary         PlumbingSummary                `json:"plumbing_summary"`
+	PropulsionAirflowReport []PropulsionAirflowPath        `json:"propulsion_airflow_report"`
+	AeroStabilityBreakdown  AeroStabilityBreakdown         `json:"aero_stability_breakdown"`
+	FeasibilitySummary      FeasibilitySummary             `json:"feasibility_summary"`
 }
 
 // AttachSpatialFeedback computes SpatialFeedback for targetCompID and attaches
@@ -97,11 +101,15 @@ func attachSpatialFeedback(out map[string]any, fb SpatialFeedback) {
 	out["fuselage_envelope_at_x"] = fb.FuselageEnvelopeAtX
 	out["buildability"] = fb.Buildability
 	out["physics_pulse"] = fb.PhysicsPulse
+	out["component_envelopes"] = fb.ComponentEnvelopes
 	out["fuselage_station_profile"] = fb.FuselageStationProfile
 	out["wing_station_coords"] = fb.WingStationCoords
 	out["balance_and_performance"] = fb.BalanceAndPerformance
 	out["hardware_clearances"] = fb.HardwareClearances
 	out["plumbing_summary"] = fb.PlumbingSummary
+	out["propulsion_airflow_report"] = fb.PropulsionAirflowReport
+	out["aero_stability_breakdown"] = fb.AeroStabilityBreakdown
+	out["feasibility_summary"] = fb.FeasibilitySummary
 }
 
 // buildSpatialFeedback evaluates exact component bounds, fuselage attachment
@@ -115,15 +123,19 @@ func buildSpatialFeedback(m *model.AircraftModel, hw *hardware.HardwareLayout, t
 	rt := computeRichTelemetry(m, hw)
 
 	return SpatialFeedback{
-		PartBBoxM:              bboxToPartBBox(bb),
-		FuselageEnvelopeAtX:    envSamples,
-		Buildability:           buildSummary,
-		PhysicsPulse:           pulse,
-		FuselageStationProfile: rt.FuselageStationProfile,
-		WingStationCoords:      rt.WingStationCoords,
-		BalanceAndPerformance:  rt.BalanceAndPerformance,
-		HardwareClearances:     rt.HardwareClearances,
-		PlumbingSummary:        rt.PlumbingSummary,
+		PartBBoxM:               bboxToPartBBox(bb),
+		FuselageEnvelopeAtX:     envSamples,
+		Buildability:            buildSummary,
+		PhysicsPulse:            pulse,
+		ComponentEnvelopes:      rt.ComponentEnvelopes,
+		FuselageStationProfile:  rt.FuselageStationProfile,
+		WingStationCoords:       rt.WingStationCoords,
+		BalanceAndPerformance:   rt.BalanceAndPerformance,
+		HardwareClearances:      rt.HardwareClearances,
+		PlumbingSummary:         rt.PlumbingSummary,
+		PropulsionAirflowReport: rt.PropulsionAirflowReport,
+		AeroStabilityBreakdown:  rt.AeroStabilityBreakdown,
+		FeasibilitySummary:      rt.FeasibilitySummary,
 	}
 }
 
