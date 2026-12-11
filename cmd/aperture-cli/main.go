@@ -165,6 +165,43 @@ func main() {
 		fmt.Println(string(raw))
 		return
 
+	case "mechatronics":
+		fs := flag.NewFlagSet("mechatronics", flag.ExitOnError)
+		proj := fs.String("project", "", "Path to .aperture project directory")
+		ref := fs.String("ref", "5thgen_stealth", "Reference aircraft if --project omitted")
+		action := fs.String("action", "inspect", "Action (inspect|auto_generate|add_fastener_circle|add_frame|add_joint)")
+		_ = fs.Parse(args)
+		execAndPrint(ctx, *proj, *ref, "mechatronics_assembly_edit", map[string]any{"action": *action})
+
+	case "controller":
+		fs := flag.NewFlagSet("controller", flag.ExitOnError)
+		scenario := fs.String("scenario", "multi_axis_check", "Iron-Bird bench scenario (multi_axis_check|step_pitch|step_roll|flap_sweep|brownout_stress)")
+		exportC99 := fs.Bool("export-c99", false, "Export standalone C99 firmware source instead of running bench test")
+		prefix := fs.String("prefix", "np_ctrl", "C99 function prefix when --export-c99 is set")
+		scriptPath := fs.String("script", "", "Optional controller script file path")
+		_ = fs.Parse(args)
+		src := ""
+		if *scriptPath != "" {
+			b, err := os.ReadFile(*scriptPath)
+			if err != nil {
+				fatalf("read controller script %s: %v", *scriptPath, err)
+			}
+			src = string(b)
+		}
+		if *exportC99 {
+			execAndPrint(ctx, "", "5thgen_stealth", "controller_export_c99", map[string]any{
+				"script":      src,
+				"func_prefix": *prefix,
+			})
+		} else {
+			execAndPrint(ctx, "", "5thgen_stealth", "controller_bench_test", map[string]any{
+				"script":     src,
+				"scenario":   *scenario,
+				"duration_s": 4.0,
+				"rate_hz":    200,
+			})
+		}
+
 	case "blueprint":
 		runToolCLI(ctx, args, "blueprint_validate_dfm", map[string]any{"strict_release_gate": true})
 
@@ -377,7 +414,9 @@ Commands:
   trim       Solve nonlinear 6-DOF trim (--alt, --eas)
   mission    Analyze multi-segment mission fuel and range
   render     Render deterministic 3D CAD viewport PNG (--view, --out)
-  video      Render 360° articulated showcase MP4 via Google Colab GPU or local Cycles (--backend, --gpu, --choreography, --out)
+  video        Render 360° articulated showcase MP4 via Google Colab GPU or local Cycles (--backend, --gpu, --choreography, --out)
+  mechatronics Inspect/edit internal structural frames, ISO/AN fasteners, kinematic joints, and .np-board PCBs
+  controller   Run Iron-Bird coupled controller + .np-board bench test or export standalone C99 firmware (--scenario, --export-c99)
   blueprint  Run 24-rule DFM manufacturing release gate
   tdp        Export signed MIL-DTL-31000B Technical Data Package .zip (--out)
   optimize   Run pure-Go MDAO optimization (--alg, --evals, --seed)

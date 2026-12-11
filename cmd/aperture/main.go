@@ -37,6 +37,7 @@ import (
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/schema"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
 	"github.com/Ingeniumware/aperture/pkg/blueprint/dfm"
+	"github.com/Ingeniumware/aperture/pkg/busbridge"
 	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
 	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
@@ -163,6 +164,20 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		return err
 	}
 	defer ctrl.CancelBackgroundRefresh()
+
+	// Auto-attach to the gongjang core launcher's instant Unix IPC bus when running
+	// under `gongjang launch` or alongside `gongjang daemon` (no-op when standalone).
+	if coreBridge, _ := busbridge.ConnectIfAvailable("1.0.0"); coreBridge != nil {
+		defer func() {
+			_ = coreBridge.Close()
+		}()
+		initialName := strings.TrimSpace(opts.ref)
+		if openPath != "" {
+			initialName = filepath.Base(openPath)
+		}
+		coreBridge.SetActiveContext(initialName, "")
+		log.Printf("[core-bus] connected to gongjang instant cross-app IPC bus")
+	}
 	defer ctrl.WipeSecretsOnShutdown()
 
 	startScreen := panels.NewStartScreen("")

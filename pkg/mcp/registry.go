@@ -1292,6 +1292,46 @@ func ToolSchemaRegistry() []ToolDescriptor {
 				"output_path":  strProp("Optional temp-contained destination .mp4 path (or bundle directory when backend=bundle) inside os.TempDir()"),
 			}),
 		},
+
+		// --- 23. Mechatronics Frames, Detail Fasteners & Programmable Controller (3) ---
+		{
+			Name: "mechatronics_assembly_edit", Category: "hardware", Risk: RiskMutate,
+			Description: "Inspect, auto-generate, or edit internal structural frames (bulkheads, wing spars, ribs, avionics trays), ISO/AN detail fasteners & bolt-circle patterns, kinematic motor/servo joints, and mounted .np-board PCBs with BOM & shear/tension safety factors.",
+			InputSchema: objSchema(nil, map[string]any{
+				"action":           enumProp([]string{"inspect", "auto_generate", "add_fastener_circle", "add_frame", "add_joint"}, "Assembly edit or inspection action (default inspect)"),
+				"id":               strProp("Component/pattern ID when adding"),
+				"name":             strProp("Display name when adding"),
+				"standard_id":      strProp("ISO/AN fastener ID (M2..M12, AN3..AN6, HL10-5, HL10-6, STANDOFF-M3)"),
+				"frame_kind":       enumProp([]string{"bulkhead", "wing_rib", "wing_spar", "stringer", "avionics_tray"}, "Structural frame member kind"),
+				"joint_kind":       enumProp([]string{"fixed_bolt", "revolute_motor", "hinge_actuator", "prismatic_linear", "gimbal_2axis"}, "Kinematic joint kind"),
+				"count":            intProp("Number of fasteners in pattern [1..64]"),
+				"radius_m":         numProp("m", "Bolt circle radius in meters"),
+				"length_mm":        numProp("mm", "Fastener shank length in millimeters"),
+				"x_m":              numProp("m", "CAD X coordinate"),
+				"y_m":              numProp("m", "CAD Y coordinate"),
+				"z_m":              numProp("m", "CAD Z coordinate"),
+				"web_thickness_mm": numProp("mm", "Structural web thickness in mm"),
+				"material_id":      strProp("Material ID (al_7075_t6, ti_6al_4v, steel_12_9, cfrp_im7)"),
+			}),
+		},
+		{
+			Name: "controller_bench_test", Category: "flight", Risk: RiskCompute,
+			Description: "Compile a programmable real-time flight/actuator controller script and run a closed-loop Iron-Bird bench test coupled with physical kinematic actuators and a .np-board electrical/thermal model (voltage sag, brownout, MOSFET temps, oscilloscope telemetry).",
+			InputSchema: objSchema(nil, map[string]any{
+				"script":     strProp("Controller script source (defaults to built-in 400Hz FBW PID + flap scheduling script)"),
+				"scenario":   enumProp([]string{"multi_axis_check", "step_pitch", "step_roll", "flap_sweep", "brownout_stress"}, "Iron-Bird test scenario (default multi_axis_check)"),
+				"duration_s": numProp("s", "Simulation duration in seconds (default 4.0)"),
+				"rate_hz":    intProp("Control loop rate in Hz [50..1000] (default 200)"),
+			}),
+		},
+		{
+			Name: "controller_export_c99", Category: "flight", Risk: RiskRead,
+			Description: "Transpile a programmable flight/actuator controller script into clean, standalone MISRA-friendly C99 firmware source ready for STM32 / PX4 / ArduPilot.",
+			InputSchema: objSchema(nil, map[string]any{
+				"script":      strProp("Controller script source (defaults to built-in FBW script)"),
+				"func_prefix": strProp("C99 identifier prefix (default np_ctrl)"),
+			}),
+		},
 	}
 
 	for i := range reg {

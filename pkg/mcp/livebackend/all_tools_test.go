@@ -48,11 +48,11 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 	}
 	listMap := listResp.Result.(map[string]any)
 	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
-	if len(descriptors) != 93 {
-		t.Fatalf("expected 93 registered MCP tools, got %d", len(descriptors))
+	if len(descriptors) != 96 {
+		t.Fatalf("expected 96 registered MCP tools, got %d", len(descriptors))
 	}
 
-	called := make(map[string]bool, 93)
+	called := make(map[string]bool, 96)
 	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
 		t.Helper()
 		ctr := callMCPTool(t, srv, name, args)
@@ -957,8 +957,31 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 		t.Fatalf("render_showcase_video missing bundle_dir: %+v", videoOut)
 	}
 
+	// Mechatronics frames/fasteners/joints/.np-board + programmable controller tools
+	called["mechatronics_assembly_edit"] = true
+	_, mechOut := call("mechatronics_assembly_edit", map[string]any{"action": "inspect"})
+	if fc, _ := mechOut["fastener_count"].(float64); fc < 10 {
+		t.Fatalf("mechatronics_assembly_edit expected fasteners, got %+v", mechOut)
+	}
+
+	called["controller_bench_test"] = true
+	_, benchOut := call("controller_bench_test", map[string]any{
+		"scenario":   "step_pitch",
+		"duration_s": 2.0,
+		"rate_hz":    200,
+	})
+	if pass, _ := benchOut["pass"].(bool); !pass {
+		t.Fatalf("controller_bench_test expected pass=true, got %+v", benchOut)
+	}
+
+	called["controller_export_c99"] = true
+	_, c99Out := call("controller_export_c99", map[string]any{"func_prefix": "ap_test"})
+	if src, _ := c99Out["c99_source"].(string); !strings.Contains(src, "void ap_test_step(") {
+		t.Fatalf("controller_export_c99 missing step function: %+v", c99Out)
+	}
+
 	// =========================================================================
-	// Final Completeness Gate: Assert ALL 93 registered tools were exercised!
+	// Final Completeness Gate: Assert ALL 96 registered tools were exercised!
 	// =========================================================================
 	var missing []string
 	for _, td := range descriptors {
@@ -967,10 +990,10 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("coverage gap: %d/93 registered tools were NOT tested: %v", len(missing), missing)
+		t.Fatalf("coverage gap: %d/96 registered tools were NOT tested: %v", len(missing), missing)
 	}
-	if len(called) != 93 {
-		t.Fatalf("expected exactly 93 unique tools called, got %d", len(called))
+	if len(called) != 96 {
+		t.Fatalf("expected exactly 96 unique tools called, got %d", len(called))
 	}
 }
 
