@@ -48,11 +48,11 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 	}
 	listMap := listResp.Result.(map[string]any)
 	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
-	if len(descriptors) != 105 {
-		t.Fatalf("expected 105 registered MCP tools, got %d", len(descriptors))
+	if len(descriptors) != 106 {
+		t.Fatalf("expected 106 registered MCP tools, got %d", len(descriptors))
 	}
 
-	called := make(map[string]bool, 105)
+	called := make(map[string]bool, 106)
 	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
 		t.Helper()
 		ctr := callMCPTool(t, srv, name, args)
@@ -725,7 +725,7 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 	}
 
 	// =========================================================================
-	// 14. Aerospace PBR Materials, Livery & Custom Logo Decals (4)
+	// 14. Aerospace PBR Materials, 300+ Catalog, Livery & Custom Logo Decals (5)
 	// =========================================================================
 	_, catOut := call("material_catalog", map[string]any{})
 	if catOut["count"].(float64) < 12 {
@@ -733,6 +733,24 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 	}
 	matList := catOut["materials"].([]any)
 	firstMatID := matList[0].(map[string]any)["id"].(string)
+
+	_, aeroMatSearch := call("materials_catalog_search_and_import", map[string]any{
+		"action":   "search",
+		"query":    "inconel",
+		"category": "superalloy",
+		"limit":    10,
+	})
+	if aeroMatSearch["total_catalog"].(float64) < 300 || aeroMatSearch["count"].(float64) < 5 {
+		t.Fatalf("materials_catalog_search_and_import expected >=300 catalog and >=5 inconel hits, got %+v", aeroMatSearch)
+	}
+	_, aeroMatImport := call("materials_catalog_search_and_import", map[string]any{
+		"action":  "import",
+		"format":  "json",
+		"content": `{"id":"mcp_test_alloy","name":"MCP Test Alloy","category":"titanium","density_kg_m3":4450,"youngs_modulus_gpa":114,"poisson_ratio":0.33,"yield_strength_mpa":900,"ultimate_strength_mpa":980,"max_service_temp_k":700}`,
+	})
+	if aeroMatImport["imported_count"].(float64) != 1 {
+		t.Fatalf("materials_catalog_search_and_import import failed: %+v", aeroMatImport)
+	}
 
 	_, presetOut := call("livery_apply_preset", map[string]any{
 		"preset_id":     "have_glass_v",
@@ -1043,7 +1061,7 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 	}
 
 	// =========================================================================
-	// Final Completeness Gate: Assert ALL 105 registered tools were exercised!
+	// Final Completeness Gate: Assert ALL 106 registered tools were exercised!
 	// =========================================================================
 	var missing []string
 	for _, td := range descriptors {
@@ -1052,10 +1070,10 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("coverage gap: %d/105 registered tools were NOT tested: %v", len(missing), missing)
+		t.Fatalf("coverage gap: %d/106 registered tools were NOT tested: %v", len(missing), missing)
 	}
-	if len(called) != 105 {
-		t.Fatalf("expected exactly 105 unique tools called, got %d", len(called))
+	if len(called) != 106 {
+		t.Fatalf("expected exactly 106 unique tools called, got %d", len(called))
 	}
 }
 

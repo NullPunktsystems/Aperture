@@ -1,17 +1,20 @@
 package livebackend
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
 	"image/color"
 	"os"
+	"strings"
 
 	"github.com/Ingeniumware/aperture/pkg/livery"
-	"github.com/Ingeniumware/gongjang-core/pkg/materials"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	aeromats "github.com/Ingeniumware/aperture/pkg/materials"
 	"github.com/Ingeniumware/aperture/pkg/mcp"
 	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/materials"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 func (lb *LiveBackend) getOrInitLivery(m *model.AircraftModel) *livery.LiverySpec {
@@ -42,6 +45,140 @@ func (lb *LiveBackend) handleMaterialCatalog(ctx context.Context, _ *model.Aircr
 		"count":     len(cat),
 		"materials": cat,
 	}, nil
+}
+
+func (lb *LiveBackend) handleMaterialsCatalogSearchAndImport(
+	ctx context.Context,
+	_ *model.AircraftModel,
+	args map[string]any,
+) (any, error) {
+	_ = ctx
+	cat := aeromats.DefaultCatalog()
+	action := strings.ToLower(strings.TrimSpace(strArg(args, "action", "search")))
+
+	switch action {
+	case "stats":
+		return map[string]any{
+			"total_materials": cat.Count(),
+			"categories":      cat.CategoryCounts(),
+		}, nil
+
+	case "get":
+		matID := strings.TrimSpace(strArg(args, "material_id", ""))
+		if matID == "" {
+			return nil, &mcp.DomainError{
+				Code:    mcp.ErrInvalidParameter,
+				Message: "action=get requires material_id",
+			}
+		}
+		m, ok := cat.ByID(matID)
+		if !ok {
+			return nil, &mcp.DomainError{
+				Code:    mcp.ErrInvalidParameter,
+				Message: fmt.Sprintf("unknown aerospace material_id %q", matID),
+			}
+		}
+		evalTempK := floatArg(args, "eval_temp_k", 293.0)
+		factor := m.StrengthFactorAtTemp(evalTempK)
+		return map[string]any{
+			"material":             m,
+			"eval_temp_k":          evalTempK,
+			"derating_factor":      factor,
+			"derated_yield_mpa":    m.YieldStrengthMPa * factor,
+			"derated_ultimate_mpa": m.UltimateStrengthMPa * factor,
+		}, nil
+
+	case "import":
+		format := strings.TrimSpace(strArg(args, "format", "auto"))
+		content := strArg(args, "content", "")
+		path := strings.TrimSpace(strArg(args, "path", ""))
+
+		var (
+			imported []aeromats.Material
+			err      error
+		)
+		switch {
+		case content != "":
+			if format == "" || format == "auto" {
+				format = "json"
+			}
+			imported, err = cat.ImportAndRegister(format, strings.NewReader(content))
+		case path != "":
+			parsed, fErr := aeromats.ImportFile(path, format)
+			if fErr != nil {
+				err = fErr
+			} else {
+				for _, pm := range parsed {
+					if rErr := cat.Register(pm); rErr != nil {
+						err = rErr
+						break
+					}
+				}
+				imported = parsed
+			}
+		default:
+			return nil, &mcp.DomainError{
+				Code:    mcp.ErrInvalidParameter,
+				Message: "action=import requires either content or path",
+			}
+		}
+		if err != nil {
+			return nil, &mcp.DomainError{
+				Code:    mcp.ErrInvalidParameter,
+				Message: fmt.Sprintf("import failed: %v", err),
+			}
+		}
+		return map[string]any{
+			"imported_count":  len(imported),
+			"imported":        imported,
+			"total_materials": cat.Count(),
+		}, nil
+
+	case "export":
+		format := strings.ToLower(strings.TrimSpace(strArg(args, "format", "json")))
+		query := strArg(args, "query", "")
+		category := aeromats.Category(strArg(args, "category", ""))
+		minTemp := floatArg(args, "min_temp_k", 0)
+		maxDens := floatArg(args, "max_density_kg_m3", 0)
+		limit := int(floatArg(args, "limit", 50))
+		mats := cat.Search(query, category, minTemp, maxDens, limit)
+		var buf bytes.Buffer
+		var err error
+		switch format {
+		case "csv":
+			err = aeromats.ExportCSV(&buf, mats)
+		default:
+			format = "json"
+			err = aeromats.ExportJSON(&buf, mats)
+		}
+		if err != nil {
+			return nil, &mcp.DomainError{
+				Code:    mcp.ErrInvalidParameter,
+				Message: fmt.Sprintf("export failed: %v", err),
+			}
+		}
+		return map[string]any{
+			"format":  format,
+			"count":   len(mats),
+			"payload": buf.String(),
+		}, nil
+
+	default: // "search"
+		query := strArg(args, "query", "")
+		category := aeromats.Category(strArg(args, "category", ""))
+		minTemp := floatArg(args, "min_temp_k", 0)
+		maxDens := floatArg(args, "max_density_kg_m3", 0)
+		limit := int(floatArg(args, "limit", 25))
+		if limit <= 0 {
+			limit = 25
+		}
+		hits := cat.Search(query, category, minTemp, maxDens, limit)
+		return map[string]any{
+			"total_catalog": cat.Count(),
+			"count":         len(hits),
+			"materials":     hits,
+		}, nil
+	}
 }
 
 func (lb *LiveBackend) handleMaterialAssign(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {

@@ -1069,11 +1069,28 @@ func ToolSchemaRegistry() []ToolDescriptor {
 			}),
 		},
 
-		// --- 14. Aerospace PBR Materials, Livery & Custom Logo Decals (4) ---
+		// --- 14. Aerospace PBR Materials, Livery & Custom Logo Decals (5) ---
 		{
 			Name: "material_catalog", Category: "livery", Risk: RiskRead,
-			Description: "List all 12 aerospace structural & coating materials (AMS spec, AMS-STD-595 code, density, Young's modulus, yield strength, max temp K, RAM class, and PBR albedo/metallic/roughness).",
+			Description: "List all 12 aerospace structural & coating PBR materials (AMS spec, AMS-STD-595 code, density, Young's modulus, yield strength, max temp K, RAM class, and PBR albedo/metallic/roughness).",
 			InputSchema: objSchema(nil, map[string]any{}),
+		},
+		{
+			Name: "materials_catalog_search_and_import", Category: "livery", Risk: RiskMutate,
+			Description: "Search, inspect, import (MatML 3.1 XML, FreeCAD .FCMat INI, CSV, JSON), or export Aperture's 300+ verified aerospace & engineering material catalog (MIL-HDBK-5J/MMPDS, CMH-17/NCAMP, NIST MDR, NASA MAPTIS).",
+			InputSchema: objSchema(nil, map[string]any{
+				"action":            enumProp([]string{"search", "get", "import", "export", "stats"}, "Catalog action (default: search)"),
+				"query":             strProp("Free-text search across material ID, name, standard, source, or notes"),
+				"category":          enumProp([]string{"all", "aluminum", "titanium", "superalloy", "steel", "composite", "core", "ceramic_tps", "ram_stealth", "polymer_elastomer", "copper_refractory", "fastener_bearing", "custom"}, "Material family filter"),
+				"min_temp_k":        numProp("K", "Minimum max service temperature filter"),
+				"max_density_kg_m3": numProp("kg/m^3", "Maximum density filter"),
+				"eval_temp_k":       numProp("K", "Optional temperature for derated strength evaluation on get"),
+				"limit":             intProp("Maximum number of results to return (default 25)"),
+				"material_id":       strProp("Exact material ID for action=get (e.g. al_7075_t6, ti_6al_4v_annealed, cfrp_im7_8552_ud)"),
+				"format":            enumProp([]string{"auto", "json", "csv", "matml", "fcmat"}, "Payload format for action=import or action=export"),
+				"content":           strProp("Inline MatML/FCMat/CSV/JSON payload for action=import (bounded <= 8 MiB)"),
+				"path":              strProp("Local file path for action=import (bounded <= 8 MiB, no path traversal)"),
+			}),
 		},
 		{
 			Name: "material_assign", Category: "livery", Risk: RiskMutate,

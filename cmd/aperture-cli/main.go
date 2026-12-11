@@ -304,6 +304,9 @@ func main() {
 			"use_surrogate": *surrogate,
 		})
 
+	case "materials":
+		runMaterialsCLI(args)
+
 	case "self-check":
 		fs := flag.NewFlagSet("self-check", flag.ExitOnError)
 		includeTDP := fs.Bool("tdp", true, "Include coupled MIL-DTL-31000B TDP verification")
@@ -437,6 +440,7 @@ Commands:
   export     Export STEP AP242+PMI, STL, OBJ, glTF, VSP3, AVL, JSBSim, CSV, MATLAB .mat
   radar      Run military LO Stealth RCS, IR, AESA & BVR engagement analysis (--ref=5thgen|f16 --band=X)
   evo        Run GPU/neural-surrogate generative part evolution (--part, --backend, --pop, --gens)
+  materials  Search, inspect, import (MatML/FCMat/CSV/JSON), or export the 300+ aerospace material catalog
   self-check Run end-to-end health self-check across all 5 reference aircraft and runtime environment
   vv         Run V&V smoke verification check
 `, cliVersion)

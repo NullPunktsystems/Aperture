@@ -294,6 +294,8 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 	// Aerospace PBR Materials, Livery & Custom Logo Decals
 	case "material_catalog":
 		return lb.handleMaterialCatalog(ctx, m, args)
+	case "materials_catalog_search_and_import":
+		return lb.handleMaterialsCatalogSearchAndImport(ctx, m, args)
 	case "material_assign":
 		return lb.handleMaterialAssign(ctx, m, args)
 	case "livery_apply_preset":

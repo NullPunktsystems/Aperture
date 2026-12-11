@@ -184,6 +184,7 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 type AeroPolarPanel struct {
 	ctrl        *app.Controller
 	tabClicks   [4]widget.Clickable
+	tabList     widget.List
 	chartStates [4]charts.State
 }
 
@@ -193,28 +194,25 @@ func (p *AeroPolarPanel) Title() string    { return "Aero Polars" }
 func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	a := p.ctrl.LiveAero
 	tabs := [4]string{"CL vs Alpha", "Drag Polar", "Spanload Cl(y)", "Airfoil Lab"}
+	p.tabList.Axis = layout.Horizontal
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			children := make([]layout.FlexChild, 0, len(tabs)+2)
-			for i := range tabs {
-				idx := i
-				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.tabClicks[idx], tabs[idx], p.ctrl.AeroChartKind == idx, func() {
-							p.ctrl.AeroChartKind = idx
-							p.ctrl.MarkDirty(app.DirtyCharts)
+			return flatToolbar(gtx, th, 26,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return p.tabList.Layout(gtx, len(tabs), func(gtx layout.Context, idx int) layout.Dimensions {
+						return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, th, &p.tabClicks[idx], tabs[idx], p.ctrl.AeroChartKind == idx, func() {
+								p.ctrl.AeroChartKind = idx
+								p.ctrl.MarkDirty(app.DirtyCharts)
+							})
 						})
 					})
-				}))
-			}
-			children = append(children,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
+				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return toolbarLabel(gtx, th, fmt.Sprintf("M %.2f · e=%.3f", a.Mach, a.OswaldE))
 				}),
 			)
-			return flatToolbar(gtx, th, 26, children...)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			switch p.ctrl.AeroChartKind {
@@ -497,14 +495,16 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 }
 
 // StructVnPanel renders a flat desktop engineering view strip for V-n Envelope,
-// Wingbox & Allowables, Aeroelastic FSI, Thermal Soak, and Constraint Sizing.
+// Wingbox & Allowables, Aeroelastic FSI, Thermal Soak, Constraint Sizing, and 300+ Materials.
 type StructVnPanel struct {
 	ctrl        *app.Controller
-	tab         int // 0=V-n, 1=Wingbox, 2=FSI, 3=Thermal, 4=Sizing
-	tabClicks   [5]widget.Clickable
+	tab         int // 0=V-n, 1=Wingbox, 2=FSI, 3=Thermal, 4=Sizing, 5=Materials
+	tabClicks   [6]widget.Clickable
+	tabList     widget.List
 	list        widget.List
 	chartVn     charts.State
 	chartSizing charts.State
+	materials   MaterialsLibrarySection
 }
 
 func (p *StructVnPanel) ID() dock.PanelID { return "struct_vn" }
@@ -526,23 +526,23 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		qdVal = fmt.Sprintf("%.1f kPa", st.StaticAero.QDivergencePa/1000.0)
 	}
 
-	tabs := [5]string{"V-n Envelope", "Wingbox & Allowables", "Aeroelastic FSI", "Thermal Soak", "Constraint Sizing"}
+	tabs := [6]string{"V-n Envelope", "Wingbox & Allowables", "Aeroelastic FSI", "Thermal Soak", "Constraint Sizing", "Materials (300+)"}
+	p.tabList.Axis = layout.Horizontal
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			tb := make([]layout.FlexChild, 0, len(tabs))
-			for i := range tabs {
-				idx := i
-				tb = append(tb, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.tabClicks[idx], tabs[idx], p.tab == idx, func() {
-							p.tab = idx
-							p.ctrl.MarkDirty(app.DirtyCharts)
+			return flatToolbar(gtx, th, 26,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return p.tabList.Layout(gtx, len(tabs), func(gtx layout.Context, idx int) layout.Dimensions {
+						return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, th, &p.tabClicks[idx], tabs[idx], p.tab == idx, func() {
+								p.tab = idx
+								p.ctrl.MarkDirty(app.DirtyCharts)
+							})
 						})
 					})
-				}))
-			}
-			return flatToolbar(gtx, th, 26, tb...)
+				}),
+			)
 		}),
 		// Compact 22dp hairline structural summary strip (zero bulky KPI tiles)
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -578,6 +578,8 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				return p.layoutThermal(gtx, th)
 			case 4:
 				return p.layoutSizing(gtx, th)
+			case 5:
+				return p.materials.Layout(gtx, th)
 			default:
 				var xPos, yPos, xNeg, yNeg []float64
 				for _, pt := range vn.ManeuverPos {
