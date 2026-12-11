@@ -972,19 +972,19 @@ func buildRoleMeshBufferFast(
 func embeddedRoleColor(role string) color.RGBA {
 	switch strings.ToLower(strings.TrimSpace(role)) {
 	case "hw_engine_fan":
-		return color.RGBA{R: 194, G: 204, B: 214, A: 255}
+		return color.RGBA{R: 196, G: 206, B: 218, A: 255}
 	case "hw_engine_core":
-		return color.RGBA{R: 132, G: 142, B: 154, A: 255}
+		return color.RGBA{R: 84, G: 92, B: 102, A: 255}
 	case "hw_engine_cowl":
-		return color.RGBA{R: 202, G: 210, B: 218, A: 255}
+		return color.RGBA{R: 194, G: 202, B: 212, A: 255}
 	case "hw_engine_nozzle":
-		return color.RGBA{R: 54, G: 58, B: 66, A: 255}
+		return color.RGBA{R: 34, G: 38, B: 44, A: 255}
 	case "hw_engine_flameholder":
-		return color.RGBA{R: 112, G: 84, B: 68, A: 255}
+		return color.RGBA{R: 76, G: 58, B: 48, A: 255}
 	case "hw_engine_gearbox":
-		return color.RGBA{R: 68, G: 76, B: 86, A: 255}
+		return color.RGBA{R: 52, G: 58, B: 68, A: 255}
 	case "hw_engine_pipes":
-		return color.RGBA{R: 206, G: 168, B: 96, A: 255}
+		return color.RGBA{R: 198, G: 158, B: 88, A: 255}
 	case "hw_engine_prop":
 		return color.RGBA{R: 43, G: 48, B: 56, A: 255}
 	case "hw_engine_spinner":

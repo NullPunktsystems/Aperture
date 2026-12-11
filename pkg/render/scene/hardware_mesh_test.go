@@ -552,7 +552,16 @@ func TestBuildHardwarePartsExhaustPlumeMesh(t *testing.T) {
 		},
 	}
 
-	parts := BuildHardwareParts(layout, nil)
+	// Cold, non-clashing CAD engines must NOT emit translucent orange plume cones.
+	coldParts := BuildHardwareParts(layout, nil)
+	for _, p := range coldParts {
+		if p.Role == "hw_exhaust_plume" {
+			t.Fatalf("expected 0 hw_exhaust_plume parts for cold non-clashing engines in BuildHardwareParts")
+		}
+	}
+
+	// Explicit thermal clearance / active throttle option emits 2 plumes for symmetric twin_jet (0 for turboprop).
+	parts := BuildHardwarePartsWithOptions(layout, nil, HardwarePartsOptions{IncludeExhaustPlumes: true})
 	var plumes []MovingPartMesh
 	for _, p := range parts {
 		if p.Role == "hw_exhaust_plume" {

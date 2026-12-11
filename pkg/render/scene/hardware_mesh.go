@@ -124,9 +124,30 @@ func buildHardwareMeshWithEntry(item hardware.HardwareItem, entry hardware.Catal
 	return mb
 }
 
+// HardwarePartsOptions controls optional diagnostic overlays emitted by
+// BuildHardwarePartsWithOptions.
+type HardwarePartsOptions struct {
+	// IncludeExhaustPlumes includes the 3.5 m translucent thermal clearance cone
+	// even for cold, non-clashing jet engines (used for X-Ray thermal clearance
+	// checks or active throttle visualization).
+	IncludeExhaustPlumes bool
+}
+
 // BuildHardwareParts builds renderable MovingPartMesh slices for every item in
-// layout (accounting for symmetric twins and clash highlighting).
+// layout (accounting for symmetric twins and clash highlighting). Cold,
+// non-clashing engines omit the translucent thermal exhaust plume cone so CAD
+// viewports show the unobstructed 3D exhaust nozzle.
 func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]bool) []MovingPartMesh {
+	return BuildHardwarePartsWithOptions(layout, clashIDs, HardwarePartsOptions{})
+}
+
+// BuildHardwarePartsWithOptions builds renderable MovingPartMesh slices for
+// every item in layout with configurable diagnostic overlay options.
+func BuildHardwarePartsWithOptions(
+	layout *hardware.HardwareLayout,
+	clashIDs map[string]bool,
+	opts HardwarePartsOptions,
+) []MovingPartMesh {
 	if layout == nil || len(layout.Items) == 0 {
 		return nil
 	}
@@ -161,7 +182,7 @@ func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]boo
 					}
 				}
 				parts = append(parts, engParts...)
-				if isJet {
+				if isJet && (isClash || opts.IncludeExhaustPlumes) {
 					if plumePart, ok := buildExhaustPlumePart(single, c, compID, isClash); ok {
 						rotateMeshBufferAbout(plumePart.Mesh, c, rot)
 						parts = append(parts, plumePart)
@@ -264,7 +285,7 @@ func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]boo
 				Role:     role,
 				External: it.Mount == hardware.MountExternal,
 			})
-			if it.Category == hardware.CategoryEngine && isJetHardwareEngine(it, entry) {
+			if it.Category == hardware.CategoryEngine && isJetHardwareEngine(it, entry) && (isClash || opts.IncludeExhaustPlumes) {
 				if plumePart, ok := buildExhaustPlumePart(single, c, compID, isClash); ok {
 					rotateMeshBufferAbout(plumePart.Mesh, c, rot)
 					parts = append(parts, plumePart)

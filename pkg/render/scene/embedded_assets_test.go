@@ -333,7 +333,7 @@ func TestEmbeddedAssetNormalizationAndEulerRotation(t *testing.T) {
 func TestEmbeddedNozzleHasHollowOpenExit(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"turbofan_afterburner", "turbofan_tvc_3d", "ramjet_scramjet", "exhaust_nozzle_cd"} {
+	for _, name := range []string{"turbofan_afterburner", "turbofan_stealth_2d", "turbofan_tvc_3d", "ramjet_scramjet", "exhaust_nozzle_cd"} {
 		parts, err := LoadEmbeddedAssetParts(
 			name,
 			math3d.Vec3{X: 1.0, Y: 1.0, Z: 1.0},

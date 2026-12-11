@@ -48,6 +48,7 @@ func TestFighterEngineCADAssembly(t *testing.T) {
 				"hw_engine_fan",
 				"hw_engine_core",
 				"hw_engine_flameholder",
+				"hw_engine_pipes",
 				"hw_engine_gearbox",
 				"hw_engine_nozzle",
 			},
