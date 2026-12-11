@@ -10,11 +10,14 @@ package highspeed
 import (
 	"errors"
 	"math"
+	"strconv"
+	"strings"
 
 	"github.com/cinderflaer/aperture/pkg/aero"
 	"github.com/cinderflaer/aperture/pkg/aero/linalg"
 	"github.com/cinderflaer/aperture/pkg/atmo"
 	"github.com/cinderflaer/aperture/pkg/math3d"
+	"github.com/cinderflaer/aperture/pkg/model"
 )
 
 const gamma = atmo.Gamma // 1.4
@@ -239,29 +242,56 @@ func InversePrandtlMeyer(targetNu float64) (float64, error) {
 	return m, nil
 }
 
-// ShockExpansion2D computes nonlinear supersonic Cl, Cd_wave, and Cm_c2 for a 2D
-// airfoil section (e.g., diamond or biconvex) using exact oblique-shock + Prandtl-Meyer
-// shock-expansion marching along upper and lower surfaces.
-func ShockExpansion2D(sec *aero.AirfoilSection, mach, alpha float64) (cl, cdw, cmC2 float64, err error) {
-	if sec == nil || len(sec.Points) < 4 || mach <= 1.02 {
-		return 0, 0, 0, errors.New("highspeed: ShockExpansion2D requires supersonic M > 1.02 and valid section")
+// CpProfile2D holds the 2D supersonic upper and lower surface pressure coefficient
+// distributions Cp(x/c) along with integrated section lift, wave drag, and pitching moment.
+type CpProfile2D struct {
+	UpperX  []float64 // chord fractions x/c in [0, 1]
+	UpperCp []float64
+	LowerX  []float64
+	LowerCp []float64
+	Cl      float64
+	Cdw     float64
+	CmC2    float64
+}
+
+// ShockExpansion2DProfile computes nonlinear supersonic upper and lower surface Cp(x/c)
+// distributions along with integrated Cl, Cd_wave, and Cm_c2 for a 2D airfoil section
+// using exact oblique-shock + Prandtl-Meyer shock-expansion marching.
+func ShockExpansion2DProfile(sec *aero.AirfoilSection, mach, alpha float64) (CpProfile2D, error) {
+	if sec == nil || len(sec.Points) < 4 || mach <= 1.02 || math.IsNaN(mach) || math.IsInf(mach, 0) || math.IsNaN(alpha) || math.IsInf(alpha, 0) {
+		return CpProfile2D{}, errors.New("highspeed: ShockExpansion2D requires supersonic M > 1.02 and valid section")
 	}
-	// Locate LE index (min X)
+	// Locate LE index (min X) and chord bounds for normalized x/c output.
 	leIdx := 0
+	xMin := sec.Points[0].X
+	xMax := sec.Points[0].X
 	for i, p := range sec.Points {
 		if p.X < sec.Points[leIdx].X {
 			leIdx = i
 		}
+		if p.X < xMin {
+			xMin = p.X
+		}
+		if p.X > xMax {
+			xMax = p.X
+		}
 	}
+	chord := xMax - xMin
+	if chord <= 1e-9 {
+		chord = 1.0
+	}
+
 	// Upper surface: LE -> TE (reverse of 0..leIdx)
 	// Lower surface: LE -> TE (leIdx..len-1)
-	marchSide := func(pts []math3d.Vec2, isUpper bool) (fx, fy, mom float64, e error) {
+	marchSide := func(pts []math3d.Vec2, isUpper bool) (xs, cps []float64, fx, fy, mom float64, e error) {
 		mCur := mach
 		pCur := 1.0 // p / p_inf
 		thetaPrev := alpha
 		if !isUpper {
 			thetaPrev = -alpha
 		}
+		xs = make([]float64, 0, len(pts))
+		cps = make([]float64, 0, len(pts))
 		for i := 0; i < len(pts)-1; i++ {
 			dx := pts[i+1].X - pts[i].X
 			dy := pts[i+1].Y - pts[i].Y
@@ -280,7 +310,7 @@ func ShockExpansion2D(sec *aero.AirfoilSection, mach, alpha float64) (cl, cdw, c
 			if flowDefl > 1e-9 {
 				sh, er := ObliqueShock(mCur, flowDefl)
 				if er != nil {
-					return 0, 0, 0, er
+					return nil, nil, 0, 0, 0, er
 				}
 				mCur = sh.M2
 				pCur *= sh.P2OverP1
@@ -288,7 +318,7 @@ func ShockExpansion2D(sec *aero.AirfoilSection, mach, alpha float64) (cl, cdw, c
 				nu2 := PrandtlMeyerNu(mCur) + math.Abs(flowDefl)
 				m2, er := InversePrandtlMeyer(nu2)
 				if er != nil {
-					return 0, 0, 0, er
+					return nil, nil, 0, 0, 0, er
 				}
 				pRatio := math.Pow((1.0+0.5*(gamma-1.0)*mCur*mCur)/(1.0+0.5*(gamma-1.0)*m2*m2), gamma/(gamma-1.0))
 				mCur = m2
@@ -297,6 +327,8 @@ func ShockExpansion2D(sec *aero.AirfoilSection, mach, alpha float64) (cl, cdw, c
 			cp := (2.0 / (gamma * mach * mach)) * (pCur - 1.0)
 			xm := 0.5 * (pts[i].X + pts[i+1].X)
 			ym := 0.5 * (pts[i].Y + pts[i+1].Y)
+			xs = append(xs, (xm-xMin)/chord)
+			cps = append(cps, cp)
 			if isUpper {
 				// Outward normal on upper surface is (-dy, dx), pressure acts inward: (+dy, -dx)
 				dfx := cp * dy
@@ -313,7 +345,7 @@ func ShockExpansion2D(sec *aero.AirfoilSection, mach, alpha float64) (cl, cdw, c
 				mom += -(xm-0.5)*dfy + ym*dfx
 			}
 		}
-		return fx, fy, mom, nil
+		return xs, cps, fx, fy, mom, nil
 	}
 
 	upper := make([]math3d.Vec2, leIdx+1)
@@ -322,20 +354,36 @@ func ShockExpansion2D(sec *aero.AirfoilSection, mach, alpha float64) (cl, cdw, c
 	}
 	lower := sec.Points[leIdx:]
 
-	fxU, fyU, mU, err := marchSide(upper, true)
+	uX, uCp, fxU, fyU, mU, err := marchSide(upper, true)
 	if err != nil {
-		return 0, 0, 0, err
+		return CpProfile2D{}, err
 	}
-	fxL, fyL, mL, err := marchSide(lower, false)
+	lX, lCp, fxL, fyL, mL, err := marchSide(lower, false)
 	if err != nil {
-		return 0, 0, 0, err
+		return CpProfile2D{}, err
 	}
 	fx, fy := fxU+fxL, fyU+fyL
 	ca, sa := math.Cos(alpha), math.Sin(alpha)
-	cl = fy*ca - fx*sa
-	cdw = fx*ca + fy*sa
-	cmC2 = mU + mL
-	return cl, cdw, cmC2, nil
+	return CpProfile2D{
+		UpperX:  uX,
+		UpperCp: uCp,
+		LowerX:  lX,
+		LowerCp: lCp,
+		Cl:      fy*ca - fx*sa,
+		Cdw:     fx*ca + fy*sa,
+		CmC2:    mU + mL,
+	}, nil
+}
+
+// ShockExpansion2D computes nonlinear supersonic Cl, Cd_wave, and Cm_c2 for a 2D
+// airfoil section (e.g., diamond or biconvex) using exact oblique-shock + Prandtl-Meyer
+// shock-expansion marching along upper and lower surfaces.
+func ShockExpansion2D(sec *aero.AirfoilSection, mach, alpha float64) (cl, cdw, cmC2 float64, err error) {
+	prof, err := ShockExpansion2DProfile(sec, mach, alpha)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	return prof.Cl, prof.Cdw, prof.CmC2, nil
 }
 
 // EmintonLordWaveDrag computes the exact noise-immune Supersonic Area Rule zero-lift
@@ -542,4 +590,210 @@ func SupersonicHeatFlux(mach, ue, cf, tWall float64, state atmo.AtmoState) float
 	rhoStar := state.Rho * (state.T / tStar)
 	st := cf / (2.0 * math.Pow(pr, 2.0/3.0))
 	return rhoStar * ue * st * cpAir * (tRec - tWall)
+}
+
+// ComputeLoadDrivenRibEtas returns strictly increasing non-uniform span stations
+// eta in [0, 1] with denser rib spacing where root bending moment, shear force,
+// and supersonic shock-expansion pressure gradient peak.
+func ComputeLoadDrivenRibEtas(w model.WingSpec, nLimitPos float64, maxRibs int) []float64 {
+	if maxRibs <= 0 {
+		maxRibs = 12
+	}
+	if maxRibs < 2 {
+		return []float64{0, 1}
+	}
+	if maxRibs > 64 {
+		maxRibs = 64
+	}
+	if math.IsNaN(nLimitPos) || math.IsInf(nLimitPos, 0) || nLimitPos <= 0 {
+		nLimitPos = 9.0
+	}
+
+	const nGrid = 64
+	etas := make([]float64, nGrid+1)
+	chords := make([]float64, nGrid+1)
+	for i := 0; i <= nGrid; i++ {
+		eta := float64(i) / float64(nGrid)
+		etas[i] = eta
+		chords[i] = evalWingChordAtEta(w, eta)
+	}
+
+	// Mean chord for Schrenk lift blending (50% elliptical + 50% chord-proportional).
+	cMean := 0.0
+	for i := 0; i < nGrid; i++ {
+		cMean += 0.5 * (chords[i] + chords[i+1]) / float64(nGrid)
+	}
+	if cMean <= 1e-6 {
+		cMean = 1.0
+	}
+
+	lift := make([]float64, nGrid+1)
+	for i, eta := range etas {
+		ellip := (4.0 / math.Pi) * math.Sqrt(math.Max(0, 1.0-eta*eta))
+		lift[i] = 0.5*(chords[i]/cMean) + 0.5*ellip
+	}
+
+	// Integrate from tip (eta=1) to root (eta=0) for shear Vz and bending moment Mx.
+	dEta := 1.0 / float64(nGrid)
+	vz := make([]float64, nGrid+1)
+	mx := make([]float64, nGrid+1)
+	for i := nGrid - 1; i >= 0; i-- {
+		vz[i] = vz[i+1] + 0.5*(lift[i]+lift[i+1])*dEta
+	}
+	for i := nGrid - 1; i >= 0; i-- {
+		mx[i] = mx[i+1] + 0.5*(vz[i]+vz[i+1])*dEta
+	}
+
+	vzMax := math.Max(1e-9, vz[0])
+	mxMax := math.Max(1e-9, mx[0])
+
+	// Supersonic shock-expansion chordwise pressure-gradient intensity at M=2.0, alpha=5 deg.
+	tc := estimateWingThicknessRatio(w)
+	cpGrad := supersonicCpRange(tc, 2.0, 5.0*math.Pi/180.0)
+	gFactor := math.Min(2.0, math.Max(0.5, nLimitPos/6.0))
+	cpFactor := math.Min(1.5, math.Max(0.0, cpGrad))
+
+	weights := make([]float64, nGrid+1)
+	for i := 0; i <= nGrid; i++ {
+		mNorm := mx[i] / mxMax
+		vNorm := vz[i] / vzMax
+		weights[i] = 0.22 + (0.58*gFactor)*mNorm + (0.20+0.12*cpFactor)*vNorm
+	}
+
+	// Cumulative density function F(eta) in [0, 1].
+	cdf := make([]float64, nGrid+1)
+	for i := 1; i <= nGrid; i++ {
+		cdf[i] = cdf[i-1] + 0.5*(weights[i-1]+weights[i])*dEta
+	}
+	total := cdf[nGrid]
+	if total <= 1e-9 {
+		out := make([]float64, maxRibs)
+		for i := range out {
+			out[i] = float64(i) / float64(maxRibs-1)
+		}
+		return out
+	}
+	for i := range cdf {
+		cdf[i] /= total
+	}
+	cdf[0] = 0
+	cdf[nGrid] = 1
+
+	out := make([]float64, maxRibs)
+	out[0] = 0
+	out[maxRibs-1] = 1
+	cursor := 0
+	for k := 1; k < maxRibs-1; k++ {
+		target := float64(k) / float64(maxRibs-1)
+		for cursor < nGrid-1 && cdf[cursor+1] < target {
+			cursor++
+		}
+		dc := cdf[cursor+1] - cdf[cursor]
+		t := 0.0
+		if dc > 1e-12 {
+			t = (target - cdf[cursor]) / dc
+		}
+		eta := etas[cursor] + t*(etas[cursor+1]-etas[cursor])
+		if eta <= out[k-1]+1e-6 {
+			eta = out[k-1] + 1e-6
+		}
+		if eta >= 1.0-1e-6 {
+			eta = 1.0 - 1e-6
+		}
+		out[k] = eta
+	}
+	return out
+}
+
+func evalWingChordAtEta(w model.WingSpec, eta float64) float64 {
+	if len(w.Sections) == 0 {
+		return 1.0
+	}
+	if len(w.Sections) == 1 {
+		if w.Sections[0].Chord > 0 && !math.IsNaN(w.Sections[0].Chord) {
+			return w.Sections[0].Chord
+		}
+		return 1.0
+	}
+	y0 := w.Sections[0].SpanY
+	y1 := w.Sections[len(w.Sections)-1].SpanY
+	span := y1 - y0
+	if span <= 1e-6 || math.IsNaN(span) || math.IsInf(span, 0) {
+		c := w.Sections[0].Chord
+		if c > 0 && !math.IsNaN(c) {
+			return c
+		}
+		return 1.0
+	}
+	yTarget := y0 + eta*span
+	for i := 0; i < len(w.Sections)-1; i++ {
+		a, b := w.Sections[i], w.Sections[i+1]
+		if yTarget >= a.SpanY-1e-9 && yTarget <= b.SpanY+1e-9 {
+			dy := b.SpanY - a.SpanY
+			t := 0.0
+			if math.Abs(dy) > 1e-9 {
+				t = math.Max(0, math.Min(1, (yTarget-a.SpanY)/dy))
+			}
+			ca := math.Max(0.05, a.Chord)
+			cb := math.Max(0.05, b.Chord)
+			return ca + t*(cb-ca)
+		}
+	}
+	return math.Max(0.05, w.Sections[len(w.Sections)-1].Chord)
+}
+
+func estimateWingThicknessRatio(w model.WingSpec) float64 {
+	if len(w.Sections) == 0 {
+		return 0.06
+	}
+	spec := w.Sections[0].Airfoil
+	if spec.ThickMax > 0.01 && spec.ThickMax < 0.30 && !math.IsNaN(spec.ThickMax) {
+		return math.Min(0.12, math.Max(0.03, spec.ThickMax))
+	}
+	code := strings.TrimSpace(spec.Code)
+	if len(code) >= 2 {
+		if v, err := strconv.Atoi(code[len(code)-2:]); err == nil && v >= 2 && v <= 30 {
+			return math.Min(0.12, math.Max(0.03, float64(v)/100.0))
+		}
+	}
+	return 0.06
+}
+
+func supersonicCpRange(tc, mach, alpha float64) float64 {
+	const nSide = 20
+	pts := make([]math3d.Vec2, 0, 2*nSide+1)
+	// TE-upper (x=1) -> LE (x=0)
+	for i := nSide; i >= 0; i-- {
+		x := float64(i) / float64(nSide)
+		y := 2.0 * tc * x * (1.0 - x)
+		pts = append(pts, math3d.Vec2{X: x, Y: y})
+	}
+	// LE -> TE-lower (x=1)
+	for i := 1; i <= nSide; i++ {
+		x := float64(i) / float64(nSide)
+		y := -2.0 * tc * x * (1.0 - x)
+		pts = append(pts, math3d.Vec2{X: x, Y: y})
+	}
+	prof, err := ShockExpansion2DProfile(&aero.AirfoilSection{ID: "biconvex-equiv", Points: pts}, mach, alpha)
+	if err != nil || len(prof.UpperCp) == 0 || len(prof.LowerCp) == 0 {
+		return 0.4
+	}
+	minCp, maxCp := math.Inf(1), math.Inf(-1)
+	for _, c := range prof.UpperCp {
+		if c < minCp {
+			minCp = c
+		}
+		if c > maxCp {
+			maxCp = c
+		}
+	}
+	for _, c := range prof.LowerCp {
+		if c < minCp {
+			minCp = c
+		}
+		if c > maxCp {
+			maxCp = c
+		}
+	}
+	return math.Max(0, maxCp-minCp)
 }
