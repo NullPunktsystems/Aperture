@@ -18,6 +18,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/geom/component"
 	geomio "github.com/cinderflaer/aperture/pkg/geom/io"
 	"github.com/cinderflaer/aperture/pkg/geom/mesh"
+	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/math3d"
 	"github.com/cinderflaer/aperture/pkg/mcp"
 	"github.com/cinderflaer/aperture/pkg/model"
@@ -699,6 +700,14 @@ func (lb *LiveBackend) handleAeroPanel(ctx context.Context, m *model.AircraftMod
 		cpMin, cpMax = 0, 0
 	}
 
+	lb.mu.RLock()
+	var hw *hardware.HardwareLayout
+	if lb.activeHardware != nil {
+		hw = lb.activeHardware.Clone()
+	}
+	lb.mu.RUnlock()
+	rt := computeRichTelemetry(m, hw)
+
 	return map[string]any{
 		"revision_id": m.Revision,
 		"mach":        mach,
@@ -716,7 +725,9 @@ func (lb *LiveBackend) handleAeroPanel(ctx context.Context, m *model.AircraftMod
 			"Cm":  sol.Cm,
 			"Cn":  sol.Cn,
 		},
-		"diagnostics": sol.Diag,
+		"diagnostics":              sol.Diag,
+		"aero_stability_breakdown": rt.AeroStabilityBreakdown,
+		"feasibility_summary":      rt.FeasibilitySummary,
 	}, nil
 }
 

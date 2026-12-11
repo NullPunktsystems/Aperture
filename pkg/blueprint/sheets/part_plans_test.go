@@ -723,6 +723,13 @@ func TestBlueprintDensityAndISO128Fixes(t *testing.T) {
 		"EOTS CHIN WINDOW",
 		"VENTRAL IWB DOOR",
 		"2D/PETAL EXHAUST NOZZLE",
+		"ENGINEERING FEASIBILITY & VERIFICATION MATRIX",
+		"DFM BUILDABILITY",
+		"STABILITY / CG-NP",
+		"PROPULSION & AIRFLOW",
+		"PERFORMANCE & LOAD",
+		"VERDICT",
+		"NP",
 	} {
 		if !strings.Contains(gaText, want) {
 			t.Errorf("GA sheet missing expected aerospace detail/callout %q", want)

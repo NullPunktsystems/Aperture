@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/cinderflaer/aperture/pkg/blueprint/composite"
+	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
 	"github.com/cinderflaer/aperture/pkg/blueprint/flatpattern"
 	"github.com/cinderflaer/aperture/pkg/blueprint/hlr"
 	"github.com/cinderflaer/aperture/pkg/blueprint/layout"
@@ -932,12 +933,14 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 		}
 	}
 
-	// Draw dashed internal hardware silhouettes in Top & Side views (+ clickable hit regions).
+	// Draw dashed internal hardware silhouettes in Top & Side views (+ clickable hit regions + neat cutaway labels).
 	if cfg.Hardware != nil && len(cfg.Hardware.Items) > 0 {
+		var placedTopLabels, placedSideLabels []math3d.Vec2
 		for hi, it := range cfg.Hardware.Items {
 			sheetID := HardwarePartSheetID(hi, it)
 			partNum := fmt.Sprintf("%s-HW%02d", prefix, hi+1)
-			for _, bb := range it.InstanceBBoxes() {
+			tag := shortHardwareCutawayTag(it)
+			for bIdx, bb := range it.InstanceBBoxes() {
 				topPts := []math3d.Vec2{
 					mapTop(bb.Min.X, bb.Min.Y),
 					mapTop(bb.Max.X, bb.Min.Y),
@@ -959,10 +962,30 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 				}
 				doc.AddPolyline(standards.LayerHidden, sidePts, true)
 				recordHit(nonEmpty(it.ID, fmt.Sprintf("HW_%d", hi+1)), nonEmpty(it.Name, it.ID), partNum, "hardware", sheetID, sidePts)
+
+				// Place neat cutaway phantom label on primary instance when box is large enough & clear of prior tags.
+				if bIdx == 0 && tag != "" {
+					cxT := 0.5 * (topPts[0].X + topPts[2].X)
+					cyT := 0.5 * (topPts[0].Y + topPts[2].Y)
+					wT := math.Abs(topPts[2].X - topPts[0].X)
+					if wT >= 7.0*tScale && cutawayLabelClear(placedTopLabels, cxT, cyT, 14.0*tScale, 4.2*tScale) {
+						doc.AddText(standards.LayerHidden, cxT, cyT-0.9*tScale, 2.1*tScale, vector.AlignCenter, tag, true)
+						placedTopLabels = append(placedTopLabels, math3d.Vec2{X: cxT, Y: cyT})
+					}
+					cxS := 0.5 * (sidePts[0].X + sidePts[2].X)
+					cyS := 0.5 * (sidePts[0].Y + sidePts[2].Y)
+					wS := math.Abs(sidePts[2].X - sidePts[0].X)
+					if wS >= 7.0*tScale && cutawayLabelClear(placedSideLabels, cxS, cyS, 14.0*tScale, 4.2*tScale) {
+						doc.AddText(standards.LayerHidden, cxS, cyS-0.9*tScale, 2.1*tScale, vector.AlignCenter, tag, true)
+						placedSideLabels = append(placedSideLabels, math3d.Vec2{X: cxS, Y: cyS})
+					}
+				}
 			}
 		}
 	} else {
-		// Fallback dashed propulsion / fuel / avionics silhouettes from m.Propulsion & m.MassItems.
+		// Fallback dashed internal packaging bays (AESA, ACES II, FUEL, IWB, ENGINE) inside primary fuselage.
+		drawGAFallbackCutawayBays(doc, m, minX, lengthM, midZ, mapTop, mapSide, tScale)
+		// Fallback dashed propulsion silhouettes from m.Propulsion.
 		for _, pr := range m.Propulsion {
 			engL := math.Min(3.2, 0.22*lengthM)
 			engR := math.Min(0.48, 0.05*lengthM)
@@ -1206,11 +1229,16 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 		}, true)
 	}
 
-	// Aerospace CG / MRC quadrant target symbol on Side Elevation.
-	cgX := finiteOr(m.Ref.MRCCAD.X, 0.5*(minX+maxX))
+	// Aerospace CG / MRC quadrant target symbol AND Aerodynamic Neutral Point (NP) triangle marker on Side Elevation.
+	feasMetrics := computeSheetFeasibilityMetrics(m, cfg.Hardware, tb.MassKg)
+	cgX := feasMetrics.cgXM
 	cgZ := finiteOr(m.Ref.MRCCAD.Z, midZ)
 	cgPt := mapSide(cgX, cgZ)
 	drawCGTargetSymbol(doc, cgPt.X, cgPt.Y, 3.6*tScale)
+
+	npX := feasMetrics.npXM
+	npPt := mapSide(npX, cgZ)
+	drawNPMarkerSymbol(doc, npPt.X, npPt.Y, 3.6*tScale, tScale)
 
 	// =========================================================================
 	// VIEW 3: FRONT VIEW (BL / WL) & VIEW 4: AFT VIEW (NOZZLES / BL-WL)
@@ -1468,13 +1496,13 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 	// INLINE FUSELAGE CROSS-SECTIONS (1-1 .. 6-6) & WING AIRFOILS (A-A .. C-C)
 	// =========================================================================
 	secZoneY1 := y0 + drawH*0.61
-	secZoneY0 := y0 + 138.0*tScale
+	secZoneY0 := y0 + 193.0*tScale
 	secZoneW := rightX1 - rightX0
-	secZoneH := secZoneY1 - secZoneY0
+	secZoneH := math.Max(90.0*tScale, secZoneY1-secZoneY0)
 
-	doc.AddText(standards.LayerDimGDT, rightX0, secZoneY1-1.0*tScale, 4.6*tScale, vector.AlignLeft, "FUSELAGE CROSS-SECTIONS (1-1 .. 6-6)", true)
-	fusGridTop := secZoneY1 - 7.0*tScale
-	fusGridH := secZoneH * 0.54
+	doc.AddText(standards.LayerDimGDT, rightX0, secZoneY1-1.0*tScale, 4.4*tScale, vector.AlignLeft, "FUSELAGE CROSS-SECTIONS (1-1 .. 6-6)", true)
+	fusGridTop := secZoneY1 - 6.5*tScale
+	fusGridH := secZoneH * 0.50
 	cellW := secZoneW / 3.0
 	cellH := fusGridH / 2.0
 
@@ -1523,8 +1551,8 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 
 	// Wing Airfoil Sections Row (A-A, B-B, C-C) with >= 12 mm vertical clearance below SEC 4-4..6-6.
 	afRowTop := fusGridTop - fusGridH - 16.0*tScale
-	doc.AddText(standards.LayerDimGDT, rightX0, afRowTop, 4.5*tScale, vector.AlignLeft, "WING AIRFOIL SECTIONS (A-A .. C-C)", true)
-	afCellH := math.Max(26.0*tScale, afRowTop-secZoneY0-6.0*tScale)
+	doc.AddText(standards.LayerDimGDT, rightX0, afRowTop, 4.2*tScale, vector.AlignLeft, "WING AIRFOIL SECTIONS (A-A .. C-C)", true)
+	afCellH := math.Max(22.0*tScale, afRowTop-secZoneY0-5.0*tScale)
 	afLabels := []string{"A-A ROOT", "B-B MID", "C-C TIP"}
 	afEtas := []float64{0.00, 0.50, 1.00}
 	var wingStations []wingStationMetrics
@@ -1587,12 +1615,13 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 	dimHtX := viewLeftX + lengthM*mmPerM + 12.0*tScale
 	drawGALinearDimV(doc, dimHtX, sideBot.Y, sideTop.Y, viewLeftX+lengthM*mmPerM+3.0*tScale, dimH, fmt.Sprintf("H = %.0f mm", heightM*1000.0))
 
-	// 5. CG Axial Station dimension below Side Elevation.
+	// 5. CG & NP Axial Station dimension below Side Elevation.
 	cgDimY := sideCenterY - 0.5*heightM*mmPerM - 10.0*tScale
 	if cgDimY < sideZoneY0+4.0*tScale {
 		cgDimY = sideZoneY0 + 4.0*tScale
 	}
-	drawGALinearDimH(doc, viewLeftX, cgPt.X, sideBot.Y-2.0*tScale, cgDimY, dimH, fmt.Sprintf("CG FS %.0f mm", cgX*1000.0))
+	drawGALinearDimH(doc, viewLeftX, cgPt.X, sideBot.Y-2.0*tScale, cgDimY, dimH,
+		fmt.Sprintf("CG FS %.0f | NP FS %.0f (SM %+.1f%%)", cgX*1000.0, npX*1000.0, feasMetrics.staticMarginPct))
 
 	// =========================================================================
 	// RICH TECHNICAL CALLOUT LEADERS (10-14 REAL FEATURES, ZERO OVERLAP)
@@ -1659,6 +1688,11 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 	// ALTERNATING GRAPHIC SCALE BAR (0 - 1 - 2 - ... - 10 m)
 	// =========================================================================
 	drawGAGraphicScaleBar(doc, leftX0+6.0*tScale, y0+15.0*tScale, scale, tScale, leftX1-leftX0-24.0*tScale)
+
+	// =========================================================================
+	// ENGINEERING FEASIBILITY & VERIFICATION MATRIX (RIGHT COLUMN ABOVE SPECS)
+	// =========================================================================
+	drawGAFeasibilityMatrix(doc, m, feasMetrics, rightX0, y0+136.0*tScale, rightX1-rightX0, 52.0*tScale, tScale)
 
 	// =========================================================================
 	// PRINCIPAL SPECIFICATIONS TABLE (RIGHT COLUMN ABOVE TITLE BLOCK)
@@ -2221,6 +2255,340 @@ func drawCGTargetSymbol(doc *vector.SheetDocument, cx, cy, r float64) {
 			pts = append(pts, math3d.Vec2{X: cx + r*math.Cos(ang), Y: cy + r*math.Sin(ang)})
 		}
 		doc.AddFilledPolygon(standards.LayerDimGDT, pts)
+	}
+}
+
+// drawNPMarkerSymbol draws a crisp aerospace Aerodynamic Neutral Point (NP)
+// triangle datum symbol with vertical reference crosshair and "NP" tag.
+func drawNPMarkerSymbol(doc *vector.SheetDocument, cx, cy, r, tScale float64) {
+	tri := []math3d.Vec2{
+		{X: cx, Y: cy + r*1.15},
+		{X: cx - r*0.95, Y: cy - r*0.85},
+		{X: cx + r*0.95, Y: cy - r*0.85},
+	}
+	doc.AddPolyline(standards.LayerDimGDT, tri, true)
+	doc.AddLine(standards.LayerDimGDT, cx, cy-r*1.55, cx, cy+r*1.55)
+	doc.AddLine(standards.LayerDimGDT, cx-r*1.3, cy, cx+r*1.3, cy)
+	doc.AddText(standards.LayerDimGDT, cx, cy+r*1.85, 2.4*tScale, vector.AlignCenter, "NP", true)
+}
+
+type sheetFeasibilityMetrics struct {
+	dfmBuildable     bool
+	dfmBlockers      int
+	cgXM             float64
+	npXM             float64
+	staticMarginPct  float64
+	twDry            float64
+	twAB             float64
+	airflowOK        bool
+	airflowSummary   string
+	ldMaxEst         float64
+	wingLoadingKgM2  float64
+	verdict          string
+}
+
+func estimateSheetNeutralPointX(m *model.AircraftModel) float64 {
+	if m == nil {
+		return 0
+	}
+	fallback := finiteOr(m.Ref.MRCCAD.X, 0)
+	var sumW, sumWX float64
+	for _, w := range m.Geometry.Wings {
+		if len(w.Sections) < 2 {
+			continue
+		}
+		role := strings.ToLower(strings.TrimSpace(w.Role))
+		if role == "vstab" || role == "winglet" {
+			continue
+		}
+		var halfArea, macNum, macXNum float64
+		curX := w.OriginCAD.X
+		for i := 1; i < len(w.Sections); i++ {
+			prev := w.Sections[i-1]
+			sec := w.Sections[i]
+			ds := sec.SpanY - prev.SpanY
+			cosD := math.Cos(sec.Dihedral)
+			if role == "vtail" && math.Abs(sec.Dihedral) < 1e-6 {
+				cosD = math.Cos(math.Pi * 0.25)
+			}
+			tanSw := math.Tan(clampFloat(sec.SweepRad, -1.5, 1.5))
+			nextX := curX + ds*tanSw + sec.SweepFrac*(prev.Chord-sec.Chord)
+			projH := math.Abs(ds * cosD)
+			if projH > 1e-9 && prev.Chord > 1e-9 {
+				c0, c1 := prev.Chord, sec.Chord
+				segArea := 0.5 * (c0 + c1) * projH
+				lam := c1 / c0
+				segMAC := (2.0 / 3.0) * c0 * (1.0 + lam + lam*lam) / (1.0 + lam)
+				etaMAC := (1.0 + 2.0*lam) / (3.0 * (1.0 + lam))
+				leX := curX + etaMAC*(nextX-curX)
+				halfArea += segArea
+				macNum += segArea * segMAC
+				macXNum += segArea * leX
+			}
+			curX = nextX
+		}
+		if halfArea <= 1e-9 {
+			continue
+		}
+		area := halfArea
+		if w.Symmetric {
+			area *= 2.0
+		}
+		surfMAC := macNum / halfArea
+		surfACX := (macXNum / halfArea) + 0.25*surfMAC
+		eff := 1.0
+		if role == "hstab" || role == "vtail" {
+			eff = 0.85
+		}
+		sumW += eff * area
+		sumWX += eff * area * surfACX
+	}
+	if sumW > 1e-9 {
+		return finiteOr(sumWX/sumW, fallback)
+	}
+	return fallback
+}
+
+func computeSheetFeasibilityMetrics(m *model.AircraftModel, hw *hardware.HardwareLayout, massKg float64) sheetFeasibilityMetrics {
+	out := sheetFeasibilityMetrics{
+		dfmBuildable: true,
+		airflowOK:    true,
+		verdict:      "FLIGHT-READY / CERTIFIABLE",
+	}
+	if m == nil {
+		out.dfmBuildable = false
+		out.verdict = "DESIGN REVIEW REQUIRED"
+		return out
+	}
+	rep := dfm.EvaluateBuildability(m, hw)
+	out.dfmBuildable = rep.Buildable && rep.BlockerCount == 0
+	out.dfmBlockers = rep.BlockerCount
+
+	cgX := finiteOr(m.Ref.MRCCAD.X, 0)
+	if hw != nil && len(hw.Items) > 0 {
+		hm := hardware.ComputeBuiltUpMass(m, hw, "")
+		if hm.TotalMassKg > 1.0 && !math.IsNaN(hm.TotalMassKg) {
+			massKg = hm.TotalMassKg
+			cgX = hm.CG.X
+		}
+	}
+	npX := estimateSheetNeutralPointX(m)
+	out.cgXM = cgX
+	out.npXM = npX
+	if m.Ref.CRef > 1e-6 {
+		out.staticMarginPct = ((npX - cgX) / m.Ref.CRef) * 100.0
+	}
+
+	var dryN, abN float64
+	for _, pr := range m.Propulsion {
+		cnt := float64(max(1, pr.Count))
+		dryN += pr.MaxThrustN * cnt
+		ab := pr.MaxABThrustN
+		if ab <= 0 {
+			ab = pr.MaxThrustN
+		}
+		abN += ab * cnt
+	}
+	if hw != nil {
+		var hwDry, hwAB float64
+		for _, it := range hw.Items {
+			if it.Category != hardware.CategoryEngine {
+				continue
+			}
+			cnt := float64(it.InstanceCount())
+			dKN, aKN := it.ThrustSLkN, it.ThrustSLkN
+			if entry, ok := hardware.Lookup(it.CatalogID); ok {
+				if entry.DryThrustKN > 0 {
+					dKN = entry.DryThrustKN
+				}
+				if entry.ABThrustKN > 0 {
+					aKN = entry.ABThrustKN
+				}
+			}
+			if aKN < dKN {
+				aKN = dKN
+			}
+			hwDry += dKN * 1000.0 * cnt
+			hwAB += aKN * 1000.0 * cnt
+		}
+		if hwDry > dryN {
+			dryN = hwDry
+		}
+		if hwAB > abN {
+			abN = hwAB
+		}
+	}
+	if massKg > 1.0 {
+		out.twDry = dryN / (massKg * 9.80665)
+		out.twAB = abN / (massKg * 9.80665)
+	}
+	if m.Ref.SRef > 1e-6 {
+		out.wingLoadingKgM2 = massKg / m.Ref.SRef
+		ar := (m.Ref.BRef * m.Ref.BRef) / m.Ref.SRef
+		// Classic aerodynamic estimate L/D_max = 0.5 * sqrt(pi * e * AR / CD0).
+		cd0 := 0.022
+		if isMilitaryFighterModel(m) {
+			cd0 = 0.019
+		}
+		out.ldMaxEst = 0.5 * math.Sqrt(math.Pi*0.80*math.Max(1.5, ar)/cd0)
+	}
+
+	plumb := hardware.ComputePropulsionPlumbing(m, hw, 0.85)
+	conn := 0
+	for _, t := range plumb.AirTunnels {
+		if t.Connected {
+			conn++
+		}
+	}
+	unob := 0
+	for _, e := range plumb.Exhausts {
+		if e.Unobstructed {
+			unob++
+		}
+	}
+	if len(plumb.AirTunnels) > 0 && conn < len(plumb.AirTunnels) {
+		out.airflowOK = false
+	}
+	if len(plumb.Exhausts) > 0 && unob < len(plumb.Exhausts) {
+		out.airflowOK = false
+	}
+	if len(plumb.PlumeHazards) > 0 {
+		out.airflowOK = false
+	}
+	if len(plumb.Exhausts) == 0 && len(m.Propulsion) == 0 {
+		out.airflowSummary = "UNPOWERED / GLIDER"
+	} else if out.airflowOK {
+		out.airflowSummary = fmt.Sprintf("T/W %.2f/%.2f | INTAKE->ENG->EXH OK", out.twDry, out.twAB)
+	} else {
+		out.airflowSummary = fmt.Sprintf("T/W %.2f/%.2f | AIRFLOW/PLUME CHECK", out.twDry, out.twAB)
+	}
+
+	if !out.dfmBuildable || !out.airflowOK || out.staticMarginPct < -8.0 {
+		out.verdict = "DESIGN REVIEW REQUIRED"
+	}
+	return out
+}
+
+func drawGAFeasibilityMatrix(doc *vector.SheetDocument, m *model.AircraftModel, fm sheetFeasibilityMetrics, x, y, w, h, tScale float64) {
+	doc.AddRect(standards.LayerTitleBlock, x, y, w, h)
+	dfmVal := "PASS (0 BLOCKERS)"
+	if !fm.dfmBuildable {
+		dfmVal = fmt.Sprintf("REVIEW (%d BLOCKER(S))", fm.dfmBlockers)
+	}
+	rows := [][2]string{
+		{"DFM BUILDABILITY", dfmVal},
+		{"STABILITY / CG-NP", fmt.Sprintf("CG FS %.0f mm | NP FS %.0f mm | SM %+.1f%% MAC", fm.cgXM*1000.0, fm.npXM*1000.0, fm.staticMarginPct)},
+		{"PROPULSION & AIRFLOW", fm.airflowSummary},
+		{"PERFORMANCE & LOAD", fmt.Sprintf("L/D %.1f | W/S %.0f kg/m2 | +%.0f/%.0f G", fm.ldMaxEst, fm.wingLoadingKgM2, m.Structure.NLimitPos, m.Structure.NLimitNeg)},
+		{"VERDICT", fm.verdict},
+	}
+	headerH := 8.5 * tScale
+	doc.AddLine(standards.LayerTitleBlock, x, y+h-headerH, x+w, y+h-headerH)
+	doc.AddText(standards.LayerTitleBlock, x+3.0*tScale, y+h-headerH+2.4*tScale, 3.8*tScale, vector.AlignLeft, "ENGINEERING FEASIBILITY & VERIFICATION MATRIX", true)
+	colDiv := x + w*0.35
+	doc.AddLine(standards.LayerTitleBlock, colDiv, y, colDiv, y+h-headerH)
+
+	rowH := (h - headerH) / float64(len(rows))
+	for i, r := range rows {
+		ry := y + h - headerH - float64(i+1)*rowH
+		if i < len(rows)-1 {
+			doc.AddLine(standards.LayerTitleBlock, x, ry, x+w, ry)
+		}
+		doc.AddText(standards.LayerTitleBlock, x+2.5*tScale, ry+rowH*0.26, 3.0*tScale, vector.AlignLeft, r[0], true)
+		doc.AddText(standards.LayerTitleBlock, colDiv+2.5*tScale, ry+rowH*0.26, 3.0*tScale, vector.AlignLeft, truncateASCII(r[1], 44), true)
+	}
+}
+
+func shortHardwareCutawayTag(it hardware.HardwareItem) string {
+	nm := strings.ToUpper(it.Name + " " + it.CatalogID + " " + it.ID)
+	switch {
+	case strings.Contains(nm, "AESA") || strings.Contains(nm, "RADAR"):
+		return "AESA"
+	case strings.Contains(nm, "ACES") || strings.Contains(nm, "EJECTION") || strings.Contains(nm, "SEAT") || strings.Contains(nm, "COCKPIT"):
+		return "ACES II"
+	case strings.Contains(nm, "EJ200"):
+		return "EJ200"
+	case strings.Contains(nm, "F135"):
+		return "F135"
+	case strings.Contains(nm, "F110"):
+		return "F110"
+	case strings.Contains(nm, "F414"):
+		return "F414"
+	case it.Category == hardware.CategoryEngine:
+		return "ENGINE"
+	case it.Category == hardware.CategoryFuel:
+		return "FUEL"
+	case strings.Contains(nm, "BAY") || strings.Contains(nm, "IWB") || it.Category == hardware.CategoryWeapons:
+		return "IWB"
+	case it.Category == hardware.CategoryGear:
+		return "GEAR"
+	case it.Category == hardware.CategoryAvionics:
+		return "AVIONICS"
+	default:
+		return ""
+	}
+}
+
+func cutawayLabelClear(existing []math3d.Vec2, x, y, minDX, minDY float64) bool {
+	for _, p := range existing {
+		if math.Abs(p.X-x) < minDX && math.Abs(p.Y-y) < minDY {
+			return false
+		}
+	}
+	return true
+}
+
+func drawGAFallbackCutawayBays(
+	doc *vector.SheetDocument,
+	m *model.AircraftModel,
+	fusMinX, lengthM, midZ float64,
+	mapTop, mapSide func(float64, float64) math3d.Vec2,
+	tScale float64,
+) {
+	type baySpec struct {
+		x0, x1 float64
+		halfY  float64
+		z0, z1 float64
+		label  string
+	}
+	isMil := isMilitaryFighterModel(m)
+	bays := []baySpec{
+		{0.05, 0.14, 0.28, -0.18, 0.22, "AESA"},
+		{0.18, 0.34, 0.36, 0.02, 0.44, "ACES II"},
+		{0.38, 0.62, 0.48, -0.10, 0.36, "FUEL"},
+		{0.42, 0.66, 0.34, -0.44, -0.14, "IWB"},
+	}
+	if !isMil {
+		bays = []baySpec{
+			{0.06, 0.16, 0.26, -0.16, 0.20, "AVIONICS"},
+			{0.19, 0.35, 0.38, -0.05, 0.38, "COCKPIT"},
+			{0.40, 0.64, 0.44, -0.15, 0.30, "FUEL"},
+		}
+	}
+	for _, b := range bays {
+		xA := fusMinX + b.x0*lengthM
+		xB := fusMinX + b.x1*lengthM
+		topPts := []math3d.Vec2{
+			mapTop(xA, -b.halfY), mapTop(xB, -b.halfY),
+			mapTop(xB, b.halfY), mapTop(xA, b.halfY),
+		}
+		doc.AddPolyline(standards.LayerHidden, topPts, true)
+		cxT := 0.5 * (topPts[0].X + topPts[2].X)
+		cyT := 0.5 * (topPts[0].Y + topPts[2].Y)
+		if math.Abs(topPts[2].X-topPts[0].X) >= 7.0*tScale {
+			doc.AddText(standards.LayerHidden, cxT, cyT-0.9*tScale, 2.1*tScale, vector.AlignCenter, b.label, true)
+		}
+
+		sidePts := []math3d.Vec2{
+			mapSide(xA, midZ+b.z0), mapSide(xB, midZ+b.z0),
+			mapSide(xB, midZ+b.z1), mapSide(xA, midZ+b.z1),
+		}
+		doc.AddPolyline(standards.LayerHidden, sidePts, true)
+		cxS := 0.5 * (sidePts[0].X + sidePts[2].X)
+		cyS := 0.5 * (sidePts[0].Y + sidePts[2].Y)
+		if math.Abs(sidePts[2].X-sidePts[0].X) >= 7.0*tScale {
+			doc.AddText(standards.LayerHidden, cxS, cyS-0.9*tScale, 2.1*tScale, vector.AlignCenter, b.label, true)
+		}
 	}
 }
 

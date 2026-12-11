@@ -21,6 +21,7 @@ import (
 	"github.com/cinderflaer/aperture/pkg/blueprint/sheets"
 	"github.com/cinderflaer/aperture/pkg/blueprint/standards"
 	"github.com/cinderflaer/aperture/pkg/blueprint/vector"
+	"github.com/cinderflaer/aperture/pkg/hardware"
 	"github.com/cinderflaer/aperture/pkg/mcp"
 	"github.com/cinderflaer/aperture/pkg/model"
 	"github.com/cinderflaer/aperture/pkg/plot"
@@ -157,14 +158,27 @@ func (lb *LiveBackend) handleBlueprintValidateDFM(ctx context.Context, m *model.
 	in := dfm.DefaultCleanAuditInput(m.Meta.ID+"-ASM-001", m.Structure.MaterialSpec)
 	strict := boolArg(args, "strict_release_gate", true)
 	rep := dfm.Validate(in, !strict)
+	lb.mu.RLock()
+	var hw *hardware.HardwareLayout
+	if lb.activeHardware != nil {
+		hw = lb.activeHardware.Clone()
+	}
+	lb.mu.RUnlock()
+	buildSummary := evaluateBuildabilitySummary(m, hw)
+	rt := computeRichTelemetry(m, hw)
 	return map[string]any{
-		"revision_id":         m.Revision,
-		"release_ready":       rep.Passed,
-		"blocking_violations": rep.HardBlocks,
-		"warnings":            rep.Warnings,
-		"summary":             rep.SummaryLine(),
-		"findings":            rep.Findings,
-		"artifact_uri":        fmt.Sprintf("aperture://tdp/%s/dfm-report", m.Revision),
+		"revision_id":               m.Revision,
+		"release_ready":             rep.Passed,
+		"blocking_violations":       rep.HardBlocks,
+		"warnings":                  rep.Warnings,
+		"summary":                   rep.SummaryLine(),
+		"findings":                  rep.Findings,
+		"buildability":              buildSummary,
+		"component_envelopes":       rt.ComponentEnvelopes,
+		"hardware_clearances":       rt.HardwareClearances,
+		"propulsion_airflow_report": rt.PropulsionAirflowReport,
+		"feasibility_summary":       rt.FeasibilitySummary,
+		"artifact_uri":              fmt.Sprintf("aperture://tdp/%s/dfm-report", m.Revision),
 	}, nil
 }
 

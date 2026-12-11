@@ -218,14 +218,20 @@ func (lb *LiveBackend) handleHardwareLayout(_ context.Context, m *model.Aircraft
 
 	massRep := hardware.ComputeBuiltUpMass(m, layout, matID)
 	deltas := hardware.ComputeCoupledDeltas(m, layout, mach)
+	rt := computeRichTelemetry(m, layout)
 
 	return map[string]any{
-		"revision_id":    m.Revision,
-		"item_count":     len(layout.Items),
-		"fuel_fraction":  layout.FuelFraction,
-		"items":          layout.Items,
-		"built_up_mass":  massRep,
-		"coupled_deltas": deltas,
+		"revision_id":               m.Revision,
+		"item_count":                len(layout.Items),
+		"fuel_fraction":             layout.FuelFraction,
+		"items":                     layout.Items,
+		"built_up_mass":             massRep,
+		"coupled_deltas":            deltas,
+		"component_envelopes":       rt.ComponentEnvelopes,
+		"hardware_clearances":       rt.HardwareClearances,
+		"plumbing_summary":          rt.PlumbingSummary,
+		"propulsion_airflow_report": rt.PropulsionAirflowReport,
+		"feasibility_summary":       rt.FeasibilitySummary,
 	}, nil
 }
 
@@ -357,11 +363,15 @@ func (lb *LiveBackend) handleHardwareAuditPackaging(_ context.Context, m *model.
 	packRep := hardware.AuditPackagingWithClearance(m, layout, clearanceM)
 	massRep := hardware.ComputeBuiltUpMass(m, layout, matID)
 	deltas := hardware.ComputeCoupledDeltas(m, layout, mach)
+	rt := computeRichTelemetry(m, layout)
 
 	return map[string]any{
-		"revision_id":    m.Revision,
-		"packaging":      packRep,
-		"built_up_mass":  massRep,
-		"coupled_deltas": deltas,
+		"revision_id":               m.Revision,
+		"packaging":                 packRep,
+		"built_up_mass":             massRep,
+		"coupled_deltas":            deltas,
+		"hardware_clearances":       rt.HardwareClearances,
+		"propulsion_airflow_report": rt.PropulsionAirflowReport,
+		"feasibility_summary":       rt.FeasibilitySummary,
 	}, nil
 }
