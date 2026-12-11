@@ -14,7 +14,7 @@ Built in Go with Gio + Hardware Vulkan 4× MSAA (no Electron) · **110** OEM/ATA
 
 <img src="docs/images/hero_dark_vulkan.png" alt="Daphne-02 forward-swept stealth interceptor in Aperture native Vulkan 4x MSAA PBR 3D viewport" width="100%" />
 
-*Featured example: [`Daphne-02`](examples/daphne-02/) (`-26°` forward-swept stealth interceptor, `16,074 kg`, `BUILDABLE 0B/0W`, `CERTIFIABLE 3/3`, `MIL-STD-1797 Level 1`, 33 ISO 128 blueprints).*
+*Featured example: [`Daphne-02`](examples/daphne-02/) (`-26°` forward-swept stealth interceptor, `16,074 kg`, `BUILDABLE 0B/0W`, `CERTIFIABLE 3/3`, `MIL-STD-1797 Level 1`, 34 ASME Y14.5 / ISO 128 blueprints).*
 
 </div>
 
@@ -25,17 +25,17 @@ Built in Go with Gio + Hardware Vulkan 4× MSAA (no Electron) · **110** OEM/ATA
 ### Sculpt airframes in native Vulkan 4× MSAA PBR
 Shape multi-section wings, blended LERX strakes, chined or freeform `ContourYZ` fuselages, open-loop cockpit bays, Caret/DSI intakes, canted twin tails, and frameless gold-ITO glass canopies. Wings, canards, tailerons, and V-tails split into physical 3D control surfaces (inboard flaps, outboard ailerons, LE slats, and ruddervators) separated by open hinge slots and bridged by 3D clevis brackets and actuator fairings.
 
-Edit parts in 3D with working Move (`G`), Scale (`S`), and Rotate (`R`) gizmos, Inspector `Roll/Pitch/Yaw` and `Skin Gauge (mm)` sliders, a 2D Cross-Section Loop Editor, **Part Focus (`F`)** isolation, and interior fly-through zoom. Project custom PNG liveries and squadron emblems at native 512×512 per-fragment GPU texture sharpness. Default rendering runs fast **Hardware Vulkan 4× MSAA PBR** with optional **X-Ray Cutaway**, **Live GPU Path Tracing**, and headless **Blender Cycles Studio** export.
+Edit parts in 3D with working Move (`G`), Scale (`S`), and Rotate (`R`) gizmos, Inspector `Roll/Pitch/Yaw` and `Skin Gauge (mm)` sliders, a 2D Cross-Section Loop Editor, **Part Focus (`F`)** isolation, and interior fly-through zoom. Project custom PNG liveries and squadron emblems at native 512×512 per-fragment GPU texture sharpness. Default rendering runs **Hardware Vulkan 4× MSAA PBR** with staggered dual-bevel normal-mapped panel seams and countersunk rivets, a **`SHADED | EDGES | WIRE`** viewport switch (rendering crisp black topological hard edges and grazing silhouette contours without triangulation clutter), **X-Ray Cutaway**, **Live GPU Path Tracing**, and headless **Blender Cycles Studio** export.
 
 <table>
   <tr>
     <td width="50%">
-      <img src="docs/images/xray_cutaway.png" alt="Daphne-02 X-Ray cutaway showing twin EJ200 turbofans, Caret S-ducts, AESA radar, ACES II cockpit, M61A2 Vulcan cannon, conformal fuel cells, weapons bay, landing gear, and afterburner plumes" width="100%" />
-      <p align="center"><em>X-Ray cutaway on Daphne-02: inspect twin EJ200 turbofans, Caret S-ducts, M61A2 Vulcan cannon, conformal fuel cells, AESA radar, ACES II cockpit, weapons bay, and exhaust plumes</em></p>
+      <img src="docs/images/shaded_with_edges.png" alt="Daphne-02 in Vulkan Shaded with Edges CAD mode showing black topological hard edges, normal-mapped panel seams, gold emblems, and 18-petal C-D nozzles" width="100%" />
+      <p align="center"><em>Shaded with Edges CAD mode: topological hard edges, grazing silhouette contours, staggered panel-gap normal maps, and flush 18-petal C-D nozzles</em></p>
     </td>
     <td width="50%">
-      <img src="docs/images/light_cad.png" alt="Daphne-02 in Technical Daylight CAD theme" width="100%" />
-      <p align="center"><em>Technical Daylight CAD theme: crisp daytime presentation with Skin Gauge, Roll/Pitch/Yaw controls, and live buildability status</em></p>
+      <img src="docs/images/xray_cutaway.png" alt="Daphne-02 X-Ray cutaway showing twin EJ200 turbofans, Caret S-ducts, AESA radar, ACES II cockpit, M61A2 Vulcan cannon, conformal fuel cells, weapons bay, landing gear, and afterburner plumes" width="100%" />
+      <p align="center"><em>X-Ray cutaway on Daphne-02: inspect twin EJ200 turbofans, Caret S-ducts, M61A2 Vulcan cannon, conformal fuel cells, AESA radar, ACES II cockpit, weapons bay, and exhaust plumes</em></p>
     </td>
   </tr>
 </table>
@@ -72,19 +72,65 @@ Aperture embeds **7 multi-seed 3-member ResNet-MLP ensembles** trained on **362,
   <img src="docs/images/evo_studio.png" alt="Evolution Studio on Daphne-02 showing 7/7 loaded Colab A100 AI models, Full Aircraft co-evolution, MAP-Elites, and configurable 5-500 evolution loops" width="100%" />
 </p>
 
-### Generate dense ISO 128 blueprints and offline Engineering Review portals
-Generate multi-view ASME Y14.5 / ISO 128 General Arrangement drawings with true 2D HLR wing-root clipping, vertical fuselage bulkhead cuts (`1-1..6-6`) on Port Side Elevation, streamwise airfoil cuts (`A-A..C-C`) on Top Planform, Z-occluded Front and Aft nozzle views, internal packaging cutaways, CG and Aerodynamic Neutral Point (`NP`) datum markers, and an **Engineering Feasibility & Verification Matrix** showing whether the aircraft passes buildability, stability, airflow, and load gates.
+### Generate ASME Y14.5 / ISO 128 blueprints and physics load sheets
+Generate multi-view ASME Y14.5-2018 / ISO 128-20 General Arrangement drawings in 10× user-space lossless SVG (`viewBox="0 0 8410 5940"` for razor-sharp text across all browsers). Sheet 1 GA separates line weights (`0.60 mm` OML and phantom cutting planes, `0.28 mm` functional seams, `0.20 mm` centerlines and dimensions), attaches Datums `A`/`B`/`C` and vector GD&T Feature Control Frames, slices all fuselage, canopy, twin-nacelle, and wing/tail bodies into uniform-scale `SEC 1-1..6-6` cross-sections, draws engineering airfoil sections `A-A..C-C` with chord, mean camber, incidence, and spar lines, and places a Top-Level Bill of Materials above the Title Block alongside a top-right Revision History Block.
 
-Every airframe and hardware component gets its own **45°-hatched ISO 128 per-part SVG blueprint** (including multi-stage turbofans with PCD bolt-circle flanges, CNC airfoil ribs with lightening holes, and 6-barrel rotary cannons). Click any part in Blueprint Studio to open its ISO sheet (`Esc` returns), or export a self-contained offline **`HTML+SVG ZIP`** dashboard (`index.html` with Feasibility KPI strip, System Fit checklist, and smooth pan/zoom SVG viewer), **STEP AP242** CAD, **PDF/DXF**, CNC flat patterns, and SHA-256-signed **MIL-DTL-31000B TDP** archives. Browse the complete certified **`Daphne-02`** blueprint pack in [`examples/daphne-02/`](examples/daphne-02/).
+Every hardware assembly projects directly from its embedded Blender 5.1.1 3D mesh via spatial-grid Möller-Trumbore HLR (`>= 30°` hard creases and silhouettes only) into aligned Side, Top, Front, and Isometric 3D views plus planar 45°-hatched `SECTION A-A` and mechanism deployment arcs. Aperture also generates a physics-driven **Aerodynamic Loads, Area Rule & Flight Envelope** sheet (Eminton-Lord / Sears-Haack Area Rule, Mach 2.0 Shock-Expansion `Cp(x/c)`, `V-n` buffet diagram, and aero-load-driven wing rib schedules) and a full-scale **Systems, Air Tunnels & Fuel Plumbing** plan. Export an offline **`HTML+SVG ZIP`** portal (`index.html`), **STEP AP242**, **PDF/DXF**, CNC flat patterns, or SHA-256-signed **MIL-DTL-31000B TDP** archives. Browse the certified 34-sheet **`Daphne-02`** pack in [`examples/daphne-02/`](examples/daphne-02/).
 
 <p align="center">
-  <img src="docs/images/blueprints.png" alt="Blueprint Studio on Daphne-02 showing ISO 128 General Arrangement Sheet 1 with Engineering Feasibility Matrix, Front and Aft views, and 40 clickable ISO sheets" width="100%" />
+  <img src="docs/images/blueprints.png" alt="Daphne-02 Sheet 1 General Arrangement ASME Y14.5 / ISO 128 blueprint showing multi-body cross-sections, airfoil cuts, GD&T frames, and top-level BOM" width="100%" />
 </p>
 
 ### Encrypted projects, team server, and AI-native MCP
 Create password-locked encrypted `.aperture` project vaults from the Start Screen, or connect desktop clients to `aperture-server` for shared Git-style branching, commits, and 3-way merges.
 
 Attach any MCP client to `aperture-mcp` (**92 typed tools** over `stdio` or HTTP/SSE) to query exact per-component 3D envelopes, signed OML/neighbor clearances, intake-to-engine-to-nozzle airflow and thermal plume reports, per-surface stability breakdowns, and one-shot `feasibility_summary` verdicts (`aircraft_certify_build`), render headless **Blender Cycles Studio** previews (`render_cycles_studio`), or propose edits as **3D ghost overlays**.
+
+---
+
+## Performance & Benchmarks
+
+Measured on **AMD Ryzen 5 7600** (6C/12T), **AMD Radeon RX 9060 XT** (RADV Vulkan), and **32 GiB DDR5** running Linux / NixOS against [`examples/daphne-02/daphne_02.aperture`](examples/daphne-02/daphne_02.aperture) (`104,248` combined airframe + OEM triangles, `22` hardware assemblies, `34` ASME Y14.5 blueprints, `7` embedded ResNet-MLP ensembles totaling `3.36M` parameters).
+
+### Startup & Cold Boot
+
+| Operation | Measured Latency | Notes |
+| :--- | ---: | :--- |
+| `aperture-cli --help` cold start | **2.75 ms** | Pure Go (`CGO_ENABLED=0`), median of 5 runs |
+| `aperture-mcp` cold start + JSON-RPC init | **3.13 ms** | 92 registered MCP tools, median of 5 runs |
+| Native IDE Start Screen cold boot | **10.7 ms** | `NewControllerWithOptions` (`SkipDefaultBuild` + async evo init) |
+| Native IDE cold boot + open `daphne_02.aperture` | **477.5 ms** | Full `.aperture` load, integrated server, mesh build, and initial solvers |
+| Load `.aperture` project bundle from disk | **3.81 ms** | `925 KB` bundle with 22 hardware items and embedded 512 px decals |
+| Vulkan renderer initialization (`gpuvk.New`) | **25.85 ms** | Device selection, swapchain/MSAA targets, and SPIR-V pipelines |
+
+### 3D Viewport, CAD Meshing & Blueprints
+
+| Workload (`Daphne-02`) | Measured Time | Throughput / Allocations |
+| :--- | ---: | :--- |
+| Vulkan 1920×1080 4× MSAA `SHADED` (incl. CPU readback) | **0.74 ms/frame** | ~1,350 FPS equivalent (`104k` tris + normal-mapped seams + GPU decals) |
+| Vulkan 1920×1080 4× MSAA `EDGES` (SolidWorks hard edges) | **0.95 ms/frame** | ~1,050 FPS equivalent (`7,372` CAD hard edges + grazing silhouettes) |
+| Build airframe preview mesh (`42,752` tris) | **7.9–12.7 ms** | Split 3D flaps/ailerons/slats/ruddervators + smooth vertex normals |
+| Instance 22 Blender 5.1.1 OEM parts (`61,496` tris, warm) | **3.21 ms** | Precomputed local normals; **18.6 ms** cold `.obj.gz` parse |
+| Extract CAD hard edges (`42,752` tris -> `7,372` edges) | **3.5–5.3 ms** | **7 allocs/op** (flat open-addressed vertex weld + adjacency list) |
+| DFM Buildability + Propulsion Plumbing & Thermal Audit | **0.77 ms** | Full OML clash check, air tunnels, fuel routing, and plume clearance |
+| Sheet 1–8 master drawing sets | **4.00 ms** | Includes multi-body `SEC 1-1..6-6`, airfoils, GD&T, and BOM |
+| Sheet 1 GA SVG serialization (`195 KB`) | **0.27 ms** | **21 allocs/op**, zero-format `strconv.AppendFloat` writer |
+| All 33 per-part 3D-to-2D HLR blueprints | **29.07 ms** | Parallel 32×32 spatial-grid Möller-Trumbore HLR + planar `Section A-A` |
+| Full 34-sheet Interactive HTML + SVG ZIP (`2.0 MB`) | **54.38 ms** | All 34 SVGs validated, parallel deflated, and embedded in `index.html` |
+
+### Physics & Embedded Neural Suite
+
+| Workload | Measured Time | Throughput / Parity |
+| :--- | ---: | :--- |
+| Cold load all 7 embedded AI ensembles (`29.3 MB` `.json.gz`) | **124.0 ms** | Parallel goroutine decompression across all 7 models (`95.8 ms` single) |
+| Pure-Go ResNet-MLP 3-member ensemble inference | **59.5 µs/eval** | **16,800 evals/s**, `3 allocs/op`, `< 3.25e-12` Go vs PyTorch parity |
+| Supersonic 2D Shock-Expansion `Cp(x/c)` (`M=2.0`, `α=5°`) | **3.95 µs/eval** | **253,000 evals/s** (oblique shock + Prandtl-Meyer marching) |
+
+Reproduce the Go benchmarks locally inside the Nix devShell:
+
+```bash
+nix develop --command go test -bench=. -benchmem ./pkg/blueprint/bridge ./pkg/render/gpuvk ./pkg/evo/neural
+```
 
 ---
 
@@ -141,7 +187,7 @@ go run ./cmd/aperture-server
 
 ## Example Aircraft & Built-in Presets
 
-- **[`examples/daphne-02/`](examples/daphne-02/)** — Complete certified **`Daphne-02`** `.aperture` bundle, 33 lossless ISO 128 SVG blueprints, offline HTML Engineering Review Dashboard (`index.html`), ZIP archive, BOM, and MCP certification report.
+- **[`examples/daphne-02/`](examples/daphne-02/)** — Complete certified **`Daphne-02`** `.aperture` bundle, 34 lossless ASME Y14.5 / ISO 128 SVG blueprints (including the Aero Loads / Area Rule / `V-n` sheet and 3D-projected hardware plans), offline HTML Engineering Review Dashboard (`index.html`), ZIP archive, BOM, and MCP certification report.
 
 Switch between six built-in presets from the top header or via `-ref=<name>`:
 

@@ -1578,14 +1578,42 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 	tailTop := mapTop(maxX, minY)
 	drawGALinearDimH(doc, noseTop.X, tailTop.X, math.Min(noseTop.Y, dimLenY-4.0*tScale), dimLenY, dimH, fmt.Sprintf("L = %.0f mm", lengthM*1000.0))
 
-	// 1b. Feature-tied axial station: Datum A (FS 0) -> Main Wing Root LE.
+	// 1b. Feature-tied Datum A baseline dimension chain: FS 0 -> Cockpit/Canopy, FS 0 -> Wing Root LE, FS 0 -> Overall L.
 	if mainWing != nil && mainWingIdx >= 0 && len(wingSides[mainWingIdx]) > 0 {
 		wRootLE := wingSides[mainWingIdx][0].stations[0].le
 		wRootPt := mapTop(wRootLE.X, wRootLE.Y)
-		wingDimY := dimLenY - 9.0*tScale
+		wingDimY := dimLenY - 8.5*tScale
 		if wRootPt.X-noseTop.X > 18.0*tScale {
-			drawGALinearDimH(doc, noseTop.X, wRootPt.X, math.Min(wRootPt.Y, wingDimY-3.0*tScale), wingDimY, 3.8*tScale,
+			drawGALinearDimH(doc, noseTop.X, wRootPt.X, math.Min(wRootPt.Y, wingDimY-3.0*tScale), wingDimY, 3.6*tScale,
 				fmt.Sprintf("FS 0 - WING LE = %.0f mm", (wRootLE.X-minX)*1000.0))
+		}
+		// Attach a crisp GD&T Position Feature Control Frame leader directly to the Wing Root Datum!
+		fcfX := wRootPt.X + 18.0*tScale
+		fcfY := wingDimY - 11.0*tScale
+		if fcfX+46.0*tScale < leftX1 && fcfY > topCenterY+10.0*tScale {
+			doc.AddLine(standards.LayerDimGDT, wRootPt.X, wRootPt.Y, fcfX-3.0*tScale, fcfY+2.5*tScale)
+			doc.AddLine(standards.LayerDimGDT, fcfX-3.0*tScale, fcfY+2.5*tScale, fcfX, fcfY+2.5*tScale)
+			doc.AddArrowhead(standards.LayerDimGDT, wRootPt.X, wRootPt.Y, (fcfX-3.0*tScale)-wRootPt.X, (fcfY+2.5*tScale)-wRootPt.Y, 3.6, 0.60)
+			doc.AddFeatureControlFrame(fcfX, fcfY, 5.0*tScale, standards.FeatureControlFrame{
+				Symbol:       standards.GDTPosition,
+				DiameterZone: true,
+				ToleranceMM:  0.25,
+				Modifier:     standards.ModMMC,
+				Datums:       []standards.DatumRef{{Label: "A"}, {Label: "B"}, {Label: "C"}},
+			})
+		}
+	}
+	// Baseline sub-dimension from Datum A (FS 0) to Canopy / Cockpit Station when canopy exists.
+	for _, f := range m.Geometry.Fuselages {
+		if f.IsCanopy() && len(f.Sections) > 0 {
+			canX := finiteOr(f.OriginCAD.X, 0) + finiteOr(f.Sections[0].StationX, 0)
+			canPt := mapTop(canX, 0)
+			canDimY := dimLenY - 16.0*tScale
+			if canPt.X-noseTop.X > 20.0*tScale {
+				drawGALinearDimH(doc, noseTop.X, canPt.X, math.Min(canPt.Y, canDimY-3.0*tScale), canDimY, 3.4*tScale,
+					fmt.Sprintf("FS 0 - CANOPY = %.0f mm", (canX-minX)*1000.0))
+			}
+			break
 		}
 	}
 

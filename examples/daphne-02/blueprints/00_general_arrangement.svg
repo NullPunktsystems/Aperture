@@ -549,9 +549,16 @@
     <line x1="1172.925" y1="649.818" x2="1172.925" y2="504.818"/>
     <line x1="4272.925" y1="649.818" x2="4272.925" y2="504.818"/>
     <line x1="1172.925" y1="524.818" x2="4272.925" y2="524.818"/>
-    <line x1="1172.925" y1="1882.400" x2="1172.925" y2="594.818"/>
-    <line x1="3097.925" y1="1882.400" x2="3097.925" y2="594.818"/>
-    <line x1="1172.925" y1="614.818" x2="3097.925" y2="614.818"/>
+    <line x1="1172.925" y1="1882.400" x2="1172.925" y2="589.818"/>
+    <line x1="3097.925" y1="1882.400" x2="3097.925" y2="589.818"/>
+    <line x1="1172.925" y1="609.818" x2="3097.925" y2="609.818"/>
+    <line x1="3097.925" y1="1897.400" x2="3247.925" y2="694.818"/>
+    <line x1="3247.925" y1="694.818" x2="3277.925" y2="694.818"/>
+    <line x1="3289.675" y1="694.818" x2="3323.675" y2="694.818"/>
+    <line x1="3306.675" y1="711.818" x2="3306.675" y2="677.818"/>
+    <line x1="1172.925" y1="1882.400" x2="1172.925" y2="664.818"/>
+    <line x1="1664.592" y1="1882.400" x2="1664.592" y2="664.818"/>
+    <line x1="1172.925" y1="684.818" x2="1664.592" y2="684.818"/>
     <line x1="1172.925" y1="472.918" x2="1172.925" y2="435.218"/>
     <line x1="4490.825" y1="1897.400" x2="4528.525" y2="1897.400"/>
     <line x1="986.925" y1="4619.724" x2="986.925" y2="4657.424"/>
@@ -602,8 +609,16 @@
     <path d="M6435.350 3329.472 L6486.650 3329.472 L6486.650 3275.472 L6435.350 3275.472 Z"/>
     <path d="M1172.925 524.818 L1208.925 518.818 L1208.925 530.818 Z" fill="#000000" stroke="none"/>
     <path d="M4272.925 524.818 L4236.925 530.818 L4236.925 518.818 Z" fill="#000000" stroke="none"/>
-    <path d="M1172.925 614.818 L1208.925 608.818 L1208.925 620.818 Z" fill="#000000" stroke="none"/>
-    <path d="M3097.925 614.818 L3061.925 620.818 L3061.925 608.818 Z" fill="#000000" stroke="none"/>
+    <path d="M1172.925 609.818 L1208.925 603.818 L1208.925 615.818 Z" fill="#000000" stroke="none"/>
+    <path d="M3097.925 609.818 L3061.925 615.818 L3061.925 603.818 Z" fill="#000000" stroke="none"/>
+    <path d="M3097.925 1897.400 L3096.427 1860.934 L3108.335 1862.419 Z" fill="#000000" stroke="none"/>
+    <path d="M3277.925 719.818 L3335.425 719.818 L3335.425 669.818 L3277.925 669.818 Z"/>
+    <path d="M3335.425 719.818 L3511.725 719.818 L3511.725 669.818 L3335.425 669.818 Z"/>
+    <path d="M3511.725 719.818 L3559.225 719.818 L3559.225 669.818 L3511.725 669.818 Z"/>
+    <path d="M3559.225 719.818 L3606.725 719.818 L3606.725 669.818 L3559.225 669.818 Z"/>
+    <path d="M3606.725 719.818 L3654.225 719.818 L3654.225 669.818 L3606.725 669.818 Z"/>
+    <path d="M1172.925 684.818 L1208.925 678.818 L1208.925 690.818 Z" fill="#000000" stroke="none"/>
+    <path d="M1664.592 684.818 L1628.592 690.818 L1628.592 678.818 Z" fill="#000000" stroke="none"/>
     <path d="M1172.925 504.818 L1150.885 472.918 L1194.965 472.918 Z" fill="#000000" stroke="none"/>
     <path d="M1143.925 435.218 L1201.925 435.218 L1201.925 377.218 L1143.925 377.218 Z"/>
     <path d="M4458.925 1897.400 L4490.825 1875.360 L4490.825 1919.440 Z" fill="#000000" stroke="none"/>
@@ -644,6 +659,7 @@
     <path d="M2877.925 4689.874 L2890.998 4723.948 L2879.240 4726.346 Z" fill="#000000" stroke="none"/>
     <path d="M4179.925 4452.000 L4159.883 4421.499 L4170.858 4416.648 Z" fill="#000000" stroke="none"/>
     <circle cx="3009.623" cy="4574.590" r="36.000"/>
+    <circle cx="3306.675" cy="694.818" r="10.540"/>
     <circle cx="4006.900" cy="3557.000" r="11.383"/>
     <path d="M6325.460 3307.062 A18.360 18.360 0 0 0 6288.740 3307.062"/>
     <path d="M4368.920 271.916 A19.720 19.720 0 0 0 4329.480 271.916"/>
@@ -674,7 +690,12 @@
     <text x="7682.675" y="3808.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="29.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">C-C TIP (1400 mm)</text>
     <text x="7682.675" y="3846.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="27.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">BL 7395 | NACA4 2404 | t=56 (4.0%)</text>
     <text x="2722.925" y="508.818" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="50.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">L = 18600 mm</text>
-    <text x="2135.425" y="598.818" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="38.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">FS 0 - WING LE = 11550 mm</text>
+    <text x="2135.425" y="593.818" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="36.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">FS 0 - WING LE = 11550 mm</text>
+    <text x="3423.575" y="706.818" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="24.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">Ø0.25 (M)</text>
+    <text x="3535.475" y="706.818" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="24.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
+    <text x="3582.975" y="706.818" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="24.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">B</text>
+    <text x="3630.475" y="706.818" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="24.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">C</text>
+    <text x="1418.758" y="668.818" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="34.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">FS 0 - CANOPY = 2950 mm</text>
     <text x="1172.925" y="420.138" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="31.32" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
     <text x="4557.525" y="1911.320" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="31.32" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">B</text>
     <text x="986.925" y="4700.344" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="31.32" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">C</text>
