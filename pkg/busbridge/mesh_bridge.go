@@ -26,12 +26,22 @@ type LiveMeshOptions struct {
 type LiveMesh struct {
 	node *appmesh.Node
 
-	mu           sync.RWMutex
-	latestBoards map[string]mechatronics.BoardPackage
-	foreignMenus []appmesh.ResolvedMenu
-	onBoardLive  func(mechatronics.BoardPackage)
-	onMenusLive  func([]appmesh.ResolvedMenu)
-	onAction     func(appmesh.ActionInvocation) (appmesh.ActionResult, error)
+	mu              sync.RWMutex
+	latestBoards    map[string]mechatronics.BoardPackage
+	foreignMenus    []appmesh.ResolvedMenu
+	onBoardLive     func(mechatronics.BoardPackage)
+	onMenusLive     func([]appmesh.ResolvedMenu)
+	onAction        func(appmesh.ActionInvocation) (appmesh.ActionResult, error)
+	latestHarness   AirframeHarnessPayload
+	hasHarness      bool
+	lastHarnessHash string
+	onHarnessLive   func(AirframeHarnessPayload)
+	latestEnv       AirframeEnvPayload
+	hasEnv          bool
+	onEnvLive       func(AirframeEnvPayload)
+	latestHIL       HILTelemetryPayload
+	hasHIL          bool
+	onHILLive       func(HILTelemetryPayload)
 }
 
 // DefaultApertureMenus returns the cross-app menu entries Aperture contributes
@@ -125,6 +135,8 @@ func JoinLiveMesh(ctx context.Context, opts LiveMeshOptions) (*LiveMesh, error) 
 			cb(menus)
 		}
 	})
+
+	lm.registerCosimHandlers()
 
 	// Populate initial foreign menu snapshot immediately.
 	qctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)

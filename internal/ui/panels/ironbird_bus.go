@@ -55,6 +55,7 @@ type IronBirdBusPanel struct {
 	btnEditInTrace    widget.Clickable
 	btnInspectHarness widget.Clickable
 	btnSyncToTrace    widget.Clickable
+	btnPushBayEnv     widget.Clickable
 
 	list widget.List
 
@@ -194,6 +195,15 @@ func (p *IronBirdBusPanel) SyncBoardToTrace() {
 		return
 	}
 	p.ctrl.SyncBoardToTrace()
+}
+
+// PushBayEnvToTrace broadcasts Aperture's live avionics bay envelope and flight
+// condition to Trace over airframe-env/v1.
+func (p *IronBirdBusPanel) PushBayEnvToTrace() {
+	if p.ctrl == nil {
+		return
+	}
+	p.ctrl.PublishAirframeEnvToTrace()
 }
 
 func (p *IronBirdBusPanel) runIronBirdNow() {
@@ -380,14 +390,38 @@ func (p *IronBirdBusPanel) layoutConnectedPCBStrip(gtx layout.Context, th *theme
 		linkCol = th.Pal.AccentPrimary
 	}
 
+	harnessMassStr := "—"
+	harnessTone := components.ToneNeutral
+	if snap.HarnessSeq > 0 {
+		harnessMassStr = fmt.Sprintf("%.1f g (%d)", snap.HarnessMassG, snap.HarnessBundleCount)
+		harnessTone = components.ToneNominal
+	}
+
+	hilStatusStr := "STANDBY"
+	hilTone := components.ToneNeutral
+	if snap.HILActive {
+		coreLabel := strings.ToUpper(strings.TrimSpace(snap.HILArch))
+		if coreLabel == "" {
+			coreLabel = "MCU"
+		}
+		if snap.HILFaultActive {
+			hilStatusStr = fmt.Sprintf("%s · %s (%.1fV/%.0f%%)", coreLabel, snap.HILFaultKind, snap.HILBusVoltV, snap.HILActuatorAuthority*100.0)
+			hilTone = components.ToneCritical
+		} else {
+			hilStatusStr = fmt.Sprintf("%s · OK (%.1fV)", coreLabel, snap.HILBusVoltV)
+			hilTone = components.ToneNominal
+		}
+	}
+
 	kpis := []components.KPI{
 		{Label: "Board ID", Value: boardID, Tone: components.ToneAccent},
 		{Label: "Size (L×W)", Value: fmt.Sprintf("%.0f×%.0f mm", bp.LengthMM, bp.WidthMM), Tone: components.ToneNeutral},
-		{Label: "Mass", Value: fmt.Sprintf("%.1f g", snap.TotalMassG), Tone: components.ToneNeutral},
-		{Label: "M3 Standoffs", Value: fmt.Sprintf("%d× M3", len(snap.Standoffs)), Tone: components.ToneNominal},
-		{Label: "Power Rails", Value: railsLabel, Tone: components.ToneNeutral},
+		{Label: "Mass / M3", Value: fmt.Sprintf("%.1f g · %d×M3", snap.TotalMassG, len(snap.Standoffs)), Tone: components.ToneNominal},
+		{Label: "3D Harness Mass", Value: harnessMassStr, Tone: harnessTone},
+		{Label: "Virtual HIL", Value: hilStatusStr, Tone: hilTone},
 		{Label: "28V Sag / Temp", Value: busSagStr + " · " + tempStr, Tone: busTone},
 	}
+	_ = railsLabel
 	_ = tempTone
 
 	return components.Card(gtx, th, "CONNECTED PCB & TRACE SYNC", func(gtx layout.Context) layout.Dimensions {
@@ -444,6 +478,12 @@ func (p *IronBirdBusPanel) layoutConnectedPCBStrip(gtx layout.Context, th *theme
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.ActionButton(gtx, th, &p.btnSyncToTrace, "Sync Board -> Trace", false, color.NRGBA{}, func() {
 							p.SyncBoardToTrace()
+						})
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.ActionButton(gtx, th, &p.btnPushBayEnv, "Push Bay Env -> Trace", false, color.NRGBA{}, func() {
+							p.PushBayEnvToTrace()
 						})
 					}),
 				)

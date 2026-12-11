@@ -405,19 +405,30 @@ type Controller struct {
 	focus   *focusState
 
 	// Live cross-app .np-board synchronization & Trace bridge state (guarded by mu).
-	SyncedBoard          mechatronics.MountedBoard
-	SyncedStandoffs      []mechatronics.FastenerInstance
-	BoardSyncSeq         uint64
-	BoardSyncSource      string
-	BoardSyncAt          time.Time
-	LastBoardSyncSummary string
-	SyncedBoardMassG     float64
-	SyncedBoardPowerW    float64
-	LastMeshActionStatus string
-	LastMeshActionErr    bool
-	pendingFocusPanel    string
-	pendingIronBirdRun   atomic.Bool
-	liveMesh             *busbridge.LiveMesh
+	SyncedBoard              mechatronics.MountedBoard
+	SyncedStandoffs          []mechatronics.FastenerInstance
+	BoardSyncSeq             uint64
+	BoardSyncSource          string
+	BoardSyncAt              time.Time
+	LastBoardSyncSummary     string
+	SyncedBoardMassG         float64
+	SyncedBoardPowerW        float64
+	SyncedHarness            *busbridge.AirframeHarnessPayload
+	HarnessSyncSeq           uint64
+	HarnessMassG             float64
+	HarnessBundleCount       int
+	BayEnvOverride           *busbridge.AirframeEnvPayload
+	LastPublishedBayEnv      busbridge.AirframeEnvPayload
+	LiveHILCmd               *busbridge.HILTelemetryPayload
+	LiveHILFeedback          busbridge.HILTelemetryPayload
+	LiveHILSeq               uint64
+	LiveHILBusVoltV          float64
+	LiveHILActuatorAuthority float64
+	LastMeshActionStatus     string
+	LastMeshActionErr        bool
+	pendingFocusPanel        string
+	pendingIronBirdRun       atomic.Bool
+	liveMesh                 *busbridge.LiveMesh
 }
 
 // ControllerOptions configures cold-start initialization behavior for NewControllerWithOptions.
@@ -895,6 +906,12 @@ func (c *Controller) RebuildScene() {
 	if liveFlyActive {
 		speedbrakeDeg = c.LiveFly.Input.Airbrake * 55.0
 	}
+	var syncedHarness *busbridge.AirframeHarnessPayload
+	if c.SyncedHarness != nil {
+		cp := busbridge.CloneHarnessPayload(*c.SyncedHarness)
+		syncedHarness = &cp
+	}
+	syncedBoardPos := c.SyncedBoard.PositionCAD
 	c.mu.RUnlock()
 
 	var meshBuf *scene.MeshBuffer
@@ -951,6 +968,15 @@ func (c *Controller) RebuildScene() {
 		c.cachedHWKey = hwKey
 		c.cachedHWValid = true
 		c.mu.Unlock()
+	}
+	if syncedHarness != nil {
+		harnessParts := scene.BuildAvionicsHarnessParts(syncedBoardPos, syncedHarness)
+		if len(harnessParts) > 0 {
+			combined := make([]scene.MovingPartMesh, 0, len(hwMeshes)+len(harnessParts))
+			combined = append(combined, hwMeshes...)
+			combined = append(combined, harnessParts...)
+			hwMeshes = combined
+		}
 	}
 
 	// Build 3D XYZ Gizmo + Station Cross-Section Loops + Wing Control-Point Handles

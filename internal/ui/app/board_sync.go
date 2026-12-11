@@ -19,25 +19,42 @@ import (
 )
 
 const (
-	syncedBoardHardwareID = "np_board_fc"
-	maxBoardFileBytes     = 4 << 20 // 4 MiB safety cap for .np-board JSON import
+	syncedBoardHardwareID   = "np_board_fc"
+	syncedHarnessHardwareID = "np_avionics_harness"
+	maxBoardFileBytes       = 4 << 20 // 4 MiB safety cap for .np-board JSON import
 )
 
 // SyncedBoardState is a race-free immutable snapshot of Aperture's mounted
-// .np-board PCB, generated 3D M3 standoffs, and cross-app Trace link status.
+// .np-board PCB, generated 3D M3 standoffs, synced 3D wire harness, live bay
+// environment, Virtual HIL status, and cross-app Trace link status.
 type SyncedBoardState struct {
-	Mounted          mechatronics.MountedBoard
-	Standoffs        []mechatronics.FastenerInstance
-	Seq              uint64
-	Source           string
-	SyncedAt         time.Time
-	Summary          string
-	TotalMassG       float64
-	PowerBudgetW     float64
-	LastActionStatus string
-	LastActionErr    bool
-	MeshActive       bool
-	TraceConnected   bool
+	Mounted              mechatronics.MountedBoard
+	Standoffs            []mechatronics.FastenerInstance
+	Seq                  uint64
+	Source               string
+	SyncedAt             time.Time
+	Summary              string
+	TotalMassG           float64
+	PowerBudgetW         float64
+	HarnessSystemID      string
+	HarnessMassG         float64
+	HarnessBundleCount   int
+	HarnessBoardCount    int
+	HarnessSeq           uint64
+	BayEnv               busbridge.AirframeEnvPayload
+	HILActive            bool
+	HILSeq               uint64
+	HILArch              string
+	HILFaultActive       bool
+	HILFaultKind         string
+	HILPeakJunctionC     float64
+	HILBusVoltV          float64
+	HILActuatorAuthority float64
+	HILThrottle          float64
+	LastActionStatus     string
+	LastActionErr        bool
+	MeshActive           bool
+	TraceConnected       bool
 }
 
 // ValidateBoardPackage verifies that a .np-board package has finite, physically
@@ -151,6 +168,8 @@ func (c *Controller) initDefaultSyncedBoard() {
 	c.BoardSyncAt = time.Now()
 	c.SyncedBoardMassG = totalMassG
 	c.SyncedBoardPowerW = powerW
+	c.LiveHILBusVoltV = 28.0
+	c.LiveHILActuatorAuthority = 1.0
 	c.LastBoardSyncSummary = formatBoardSyncSummary(bp, len(standoffs), totalMassG)
 }
 
@@ -265,19 +284,38 @@ func (c *Controller) SyncedBoardSnapshot() SyncedBoardState {
 	standoffs := append([]mechatronics.FastenerInstance(nil), c.SyncedStandoffs...)
 	lm := c.liveMesh
 	snap := SyncedBoardState{
-		Mounted:          mb,
-		Standoffs:        standoffs,
-		Seq:              c.BoardSyncSeq,
-		Source:           c.BoardSyncSource,
-		SyncedAt:         c.BoardSyncAt,
-		Summary:          c.LastBoardSyncSummary,
-		TotalMassG:       c.SyncedBoardMassG,
-		PowerBudgetW:     c.SyncedBoardPowerW,
-		LastActionStatus: c.LastMeshActionStatus,
-		LastActionErr:    c.LastMeshActionErr,
-		MeshActive:       lm != nil,
+		Mounted:              mb,
+		Standoffs:            standoffs,
+		Seq:                  c.BoardSyncSeq,
+		Source:               c.BoardSyncSource,
+		SyncedAt:             c.BoardSyncAt,
+		Summary:              c.LastBoardSyncSummary,
+		TotalMassG:           c.SyncedBoardMassG,
+		PowerBudgetW:         c.SyncedBoardPowerW,
+		HarnessMassG:         c.HarnessMassG,
+		HarnessBundleCount:   c.HarnessBundleCount,
+		HarnessSeq:           c.HarnessSyncSeq,
+		HILSeq:               c.LiveHILSeq,
+		HILBusVoltV:          c.LiveHILBusVoltV,
+		HILActuatorAuthority: c.LiveHILActuatorAuthority,
+		LastActionStatus:     c.LastMeshActionStatus,
+		LastActionErr:        c.LastMeshActionErr,
+		MeshActive:           lm != nil,
+	}
+	if c.SyncedHarness != nil {
+		snap.HarnessSystemID = c.SyncedHarness.SystemID
+		snap.HarnessBoardCount = len(c.SyncedHarness.Boards)
+	}
+	if c.LiveHILCmd != nil {
+		snap.HILActive = true
+		snap.HILArch = c.LiveHILCmd.Arch
+		snap.HILFaultActive = c.LiveHILCmd.FaultActive
+		snap.HILFaultKind = c.LiveHILCmd.FaultKind
+		snap.HILPeakJunctionC = c.LiveHILCmd.PeakJunctionC
+		snap.HILThrottle = c.LiveHILCmd.Throttle
 	}
 	c.mu.RUnlock()
+	snap.BayEnv = c.ComputeAirframeEnv()
 
 	if lm != nil {
 		for _, fm := range lm.CachedForeignMenus() {
@@ -498,5 +536,424 @@ func upsertBoardHardwareItem(hw *hardware.HardwareLayout, mb mechatronics.Mounte
 		DryMassKg:    massKg,
 		PowerDrawKW:  powerKW,
 		HeatRejectKW: powerKW * 0.85,
+	})
+}
+
+// ApplySyncedHarness stores a live aperture-harness/v1 3D wire bundle payload
+// from Trace, adds its exact copper+ETFE harness mass to Aperture's CG/mass
+// budget, and rebuilds the 3D scene so the wire bundles render inside the bay.
+func (c *Controller) ApplySyncedHarness(payload busbridge.AirframeHarnessPayload, source string) error {
+	if c == nil {
+		return fmt.Errorf("controller is nil")
+	}
+	if strings.TrimSpace(payload.SystemID) == "" {
+		return fmt.Errorf("aperture-harness: system_id is required")
+	}
+	if strings.TrimSpace(source) == "" {
+		source = "trace-live"
+	}
+
+	cloned := busbridge.CloneHarnessPayload(payload)
+	harnessMassG := cloned.TotalHarnessMassG
+	if harnessMassG <= 0 {
+		for _, b := range cloned.Bundles {
+			if isFinite(b.MassG) && b.MassG > 0 {
+				harnessMassG += b.MassG
+			}
+		}
+	}
+	if !isFinite(harnessMassG) || harnessMassG < 0 {
+		return fmt.Errorf("aperture-harness: invalid harness mass")
+	}
+
+	c.mu.Lock()
+	c.SyncedHarness = &cloned
+	c.HarnessSyncSeq++
+	c.HarnessMassG = harnessMassG
+	c.HarnessBundleCount = len(cloned.Bundles)
+
+	if c.LiveHardware == nil {
+		c.LiveHardware = &hardware.HardwareLayout{FuelFraction: 1.0}
+	}
+	bayOrigin := c.SyncedBoard.PositionCAD
+	if bayOrigin == (math3d.Vec3{}) {
+		bayOrigin = math3d.Vec3{X: 2.1, Y: 0.0, Z: 0.05}
+	}
+	upsertHarnessHardwareItem(c.LiveHardware, bayOrigin, cloned, harnessMassG/1000.0)
+	hwSnap := c.LiveHardware.Clone()
+	c.cachedHWValid = false
+	st := c.Store
+	c.mu.Unlock()
+
+	if st != nil {
+		m := st.Snapshot()
+		c.mu.RLock()
+		mach := c.AeroMach
+		matID := ""
+		if c.ActiveLivery != nil {
+			matID = c.ActiveLivery.ComponentMaterials["fuselage"]
+		}
+		c.mu.RUnlock()
+		if mach <= 0 {
+			mach = 0.65
+		}
+		packRep := hardware.AuditPackaging(m, hwSnap)
+		hwMassRep := hardware.ComputeBuiltUpMass(m, hwSnap, matID)
+		hwDeltas := hardware.ComputeCoupledDeltas(m, hwSnap, mach)
+		massSt := computeLiveMass(m, hwSnap)
+		if harnessMassG > 0 && len(m.MassItems) > 0 {
+			hKg := harnessMassG / 1000.0
+			if it := hwSnap.Find(syncedHarnessHardwareID); it != nil {
+				oldM := massSt.MassKg
+				newM := oldM + hKg
+				if newM > 0 {
+					massSt.CGCAD = math3d.Vec3{
+						X: (massSt.CGCAD.X*oldM + it.PositionCAD.X*hKg) / newM,
+						Y: (massSt.CGCAD.Y*oldM + it.PositionCAD.Y*hKg) / newM,
+						Z: (massSt.CGCAD.Z*oldM + it.PositionCAD.Z*hKg) / newM,
+					}
+					massSt.MassKg = newM
+				}
+			}
+		}
+		c.mu.Lock()
+		c.LiveMass = massSt
+		c.LiveHWPack = packRep
+		c.LiveHWMass = hwMassRep
+		c.LiveHWDeltas = hwDeltas
+		c.mu.Unlock()
+	}
+
+	c.RebuildScene()
+	c.setMeshActionStatus(fmt.Sprintf("Synced 3D Harness %s (%d bundles, %.1f g Cu+ETFE)", cloned.SystemID, len(cloned.Bundles), harnessMassG), false)
+	c.LogConsole("HARNESS", "Synced 3D avionics harness %s (%s): %d boards, %d bundles, %.1f g",
+		cloned.SystemID, source, len(cloned.Boards), len(cloned.Bundles), harnessMassG)
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCharts)
+	return nil
+}
+
+// SetBayEnvelopeMM sets an explicit avionics bay interior envelope (mm) used for
+// airframe-env/v1 broadcasts to Trace's 3D enclosure clash checker.
+func (c *Controller) SetBayEnvelopeMM(lengthMM, widthMM, roofHeightMM float64) {
+	if c == nil || !isFinitePositive(lengthMM) || !isFinitePositive(widthMM) || !isFinitePositive(roofHeightMM) {
+		return
+	}
+	c.mu.Lock()
+	if c.BayEnvOverride == nil {
+		base := c.computeAirframeEnvLocked()
+		c.BayEnvOverride = &base
+	}
+	c.BayEnvOverride.BayLengthMM = lengthMM
+	c.BayEnvOverride.BayWidthMM = widthMM
+	c.BayEnvOverride.BayRoofHeightMM = roofHeightMM
+	c.mu.Unlock()
+	c.MarkDirty(DirtyLayout)
+}
+
+// SetFlightConditionForEnv updates the flight altitude/Mach/ambient/airflow used for
+// airframe-env/v1 broadcasts to Trace's live PDE thermal solver.
+func (c *Controller) SetFlightConditionForEnv(altKM, mach, ambientC, airflowMPS float64) {
+	if c == nil || !isFinite(altKM) || !isFinite(mach) || !isFinite(ambientC) || !isFinite(airflowMPS) {
+		return
+	}
+	c.mu.Lock()
+	c.PropAltM = altKM * 1000.0
+	if mach >= 0 {
+		c.AeroMach = mach
+	}
+	if c.BayEnvOverride == nil {
+		base := c.computeAirframeEnvLocked()
+		c.BayEnvOverride = &base
+	}
+	c.BayEnvOverride.AltitudeKM = altKM
+	c.BayEnvOverride.Mach = mach
+	c.BayEnvOverride.AmbientTempC = ambientC
+	c.BayEnvOverride.BayAirflowMPS = airflowMPS
+	c.mu.Unlock()
+	c.MarkDirty(DirtyLayout)
+}
+
+// ComputeAirframeEnv computes the current airframe-env/v1 payload from Aperture's
+// fuselage avionics bay geometry, live flight condition, and 28V bus load.
+func (c *Controller) ComputeAirframeEnv() busbridge.AirframeEnvPayload {
+	if c == nil {
+		return busbridge.AirframeEnvPayload{
+			SchemaVersion:   busbridge.TopicAirframeEnvV1,
+			AircraftID:      "aperture-airframe",
+			BayID:           "avionics_bay_fwd",
+			BayLengthMM:     240.0,
+			BayWidthMM:      160.0,
+			BayRoofHeightMM: 32.0,
+			AltitudeKM:      0.0,
+			Mach:            0.65,
+			AmbientTempC:    25.0,
+			BayAirflowMPS:   2.0,
+			GLoad:           1.0,
+			BusCurrentA:     4.0,
+		}
+	}
+	c.mu.RLock()
+	env := c.computeAirframeEnvLocked()
+	c.mu.RUnlock()
+	return env
+}
+
+func (c *Controller) computeAirframeEnvLocked() busbridge.AirframeEnvPayload {
+	acID := "aperture-airframe"
+	acName := "Aperture Airframe"
+	bayLenMM := 240.0
+	bayWidMM := 160.0
+	bayRoofMM := 32.0
+
+	if c.Store != nil {
+		if m := c.Store.Snapshot(); m != nil {
+			if strings.TrimSpace(m.Meta.ID) != "" {
+				acID = m.Meta.ID
+			}
+			if strings.TrimSpace(m.Meta.Name) != "" {
+				acName = m.Meta.Name
+			}
+			if len(m.Geometry.Fuselages) > 0 && len(m.Geometry.Fuselages[0].Sections) >= 2 {
+				f := m.Geometry.Fuselages[0]
+				sec := f.Sections[len(f.Sections)/4]
+				if sec.Width > 0.1 {
+					bayWidMM = math.Max(120.0, math.Min(sec.Width*400.0, 480.0))
+				}
+				if sec.Height > 0.1 {
+					bayRoofMM = math.Max(18.0, math.Min(sec.Height*120.0, 80.0))
+				}
+			}
+		}
+	}
+
+	altKM := c.PropAltM / 1000.0
+	if !isFinite(altKM) || altKM < 0 {
+		altKM = 0.0
+	}
+	mach := c.AeroMach
+	if !isFinite(mach) || mach <= 0 {
+		mach = 0.65
+	}
+	// ISA ambient temperature with avionics bay self-heating (+15 C over OAT, min 15 C).
+	oatC := 15.0 - 6.5*math.Min(altKM, 11.0)
+	bayTempC := math.Max(15.0, oatC+20.0)
+	airflowMPS := math.Max(0.2, 2.5*math.Exp(-altKM/10.0))
+	gLoad := 1.0
+	if isFinite(c.LatestTelem.Nz) && c.LatestTelem.Nz > 0.1 {
+		gLoad = c.LatestTelem.Nz
+	}
+	busCurrentA := math.Max(c.SyncedBoardPowerW/28.0, 2.5)
+	if c.LiveHILCmd != nil && c.LiveHILCmd.PeakCurrentA > busCurrentA {
+		busCurrentA = c.LiveHILCmd.PeakCurrentA
+	}
+
+	env := busbridge.AirframeEnvPayload{
+		SchemaVersion:   busbridge.TopicAirframeEnvV1,
+		AircraftID:      acID,
+		AircraftName:    acName,
+		BayID:           c.SyncedBoard.ParentID,
+		BayLengthMM:     math.Round(bayLenMM*10.0) / 10.0,
+		BayWidthMM:      math.Round(bayWidMM*10.0) / 10.0,
+		BayRoofHeightMM: math.Round(bayRoofMM*10.0) / 10.0,
+		AltitudeKM:      math.Round(altKM*100.0) / 100.0,
+		Mach:            math.Round(mach*100.0) / 100.0,
+		AmbientTempC:    math.Round(bayTempC*10.0) / 10.0,
+		BayAirflowMPS:   math.Round(airflowMPS*100.0) / 100.0,
+		GLoad:           math.Round(gLoad*100.0) / 100.0,
+		BusCurrentA:     math.Round(busCurrentA*10.0) / 10.0,
+		TimestampUnixMS: time.Now().UnixMilli(),
+	}
+	if env.BayID == "" {
+		env.BayID = "avionics_tray_fwd"
+	}
+	if c.BayEnvOverride != nil {
+		ov := *c.BayEnvOverride
+		if ov.BayLengthMM > 0 {
+			env.BayLengthMM = ov.BayLengthMM
+		}
+		if ov.BayWidthMM > 0 {
+			env.BayWidthMM = ov.BayWidthMM
+		}
+		if ov.BayRoofHeightMM > 0 {
+			env.BayRoofHeightMM = ov.BayRoofHeightMM
+		}
+		env.AltitudeKM = ov.AltitudeKM
+		env.Mach = ov.Mach
+		env.AmbientTempC = ov.AmbientTempC
+		env.BayAirflowMPS = ov.BayAirflowMPS
+	}
+	return env
+}
+
+// PublishAirframeEnvToTrace broadcasts Aperture's live bay envelope and flight
+// condition to Trace asynchronously without blocking Gio's UI thread.
+func (c *Controller) PublishAirframeEnvToTrace() {
+	if c == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		_, _ = c.PublishAirframeEnvToTraceSync(ctx)
+	}()
+}
+
+// PublishAirframeEnvToTraceSync broadcasts Aperture's live airframe-env/v1 payload
+// to Trace synchronously.
+func (c *Controller) PublishAirframeEnvToTraceSync(ctx context.Context) (busbridge.AirframeEnvPayload, error) {
+	if c == nil {
+		return busbridge.AirframeEnvPayload{}, fmt.Errorf("controller is nil")
+	}
+	c.mu.RLock()
+	lm := c.liveMesh
+	env := c.computeAirframeEnvLocked()
+	c.mu.RUnlock()
+	if lm == nil {
+		err := fmt.Errorf("live cross-app mesh unavailable")
+		c.setMeshActionStatus("Push Bay Env -> Trace failed: mesh unavailable", true)
+		return env, err
+	}
+	if err := lm.PublishAirframeEnv(ctx, env); err != nil {
+		c.setMeshActionStatus(fmt.Sprintf("Push Bay Env -> Trace failed: %v", err), true)
+		return env, err
+	}
+	c.mu.Lock()
+	c.LastPublishedBayEnv = env
+	c.mu.Unlock()
+	msg := fmt.Sprintf("Pushed Bay Env -> Trace (Roof %.1f mm · Alt %.1f km · %.1f °C)", env.BayRoofHeightMM, env.AltitudeKM, env.AmbientTempC)
+	c.setMeshActionStatus(msg, false)
+	c.LogConsole("MESH", "%s", msg)
+	return env, nil
+}
+
+// ApplyLiveHILCommand ingests a Trace VirtualBench hil-telemetry/v1 packet,
+// updates Aperture's live 28V bus sag & actuator authority under shoot-through
+// or thermal-runaway faults, and publishes 6-DOF sensor feedback back to Trace.
+func (c *Controller) ApplyLiveHILCommand(pkt busbridge.HILTelemetryPayload) busbridge.HILTelemetryPayload {
+	if c == nil {
+		return busbridge.HILTelemetryPayload{}
+	}
+	busV := 28.0 - math.Min(1.2, math.Max(0, pkt.PeakCurrentA)*0.02)
+	authority := 1.0
+	if pkt.FaultActive {
+		kind := strings.ToUpper(strings.TrimSpace(pkt.FaultKind))
+		switch {
+		case strings.Contains(kind, "SHOOT") || strings.Contains(kind, "OVERCURRENT"):
+			sag := math.Max(6.5, math.Min(11.5, pkt.PeakCurrentA*0.045))
+			busV = math.Max(15.0, 28.0-sag)
+			authority = 0.35
+		case strings.Contains(kind, "THERMAL"):
+			busV = 22.4
+			authority = 0.50
+		case strings.Contains(kind, "BROWNOUT"):
+			busV = 19.5
+			authority = 0.40
+		default:
+			busV = 21.8
+			authority = 0.55
+		}
+	}
+
+	c.mu.Lock()
+	cp := pkt
+	c.LiveHILCmd = &cp
+	c.LiveHILSeq++
+	c.LiveHILBusVoltV = math.Round(busV*100.0) / 100.0
+	c.LiveHILActuatorAuthority = authority
+
+	// Apply live virtual-MCU actuator commands scaled by remaining authority.
+	c.AileronDeg = pkt.Aileron * 22.0 * authority
+	c.ElevatorDeg = pkt.Elevator * 18.0 * authority
+	c.RudderDeg = pkt.Rudder * 20.0 * authority
+
+	env := c.computeAirframeEnvLocked()
+	airspeed := math.Max(45.0, env.Mach*340.3*math.Sqrt(math.Max(0.75, 1.0-0.022*math.Min(env.AltitudeKM, 11.0))))
+	feedback := busbridge.HILTelemetryPayload{
+		SchemaVersion: busbridge.TopicHILTelemetryV1,
+		Direction:     busbridge.HILDirectionApertureToTrace,
+		SourceApp:     "aperture",
+		BoardID:       pkt.BoardID,
+		Arch:          pkt.Arch,
+		Seq:           c.LiveHILSeq,
+		Throttle:      pkt.Throttle * authority,
+		Aileron:       pkt.Aileron * authority,
+		Elevator:      pkt.Elevator * authority,
+		Rudder:        pkt.Rudder * authority,
+		FaultActive:   pkt.FaultActive,
+		FaultKind:     pkt.FaultKind,
+		PeakJunctionC: pkt.PeakJunctionC,
+		PeakCurrentA:  pkt.PeakCurrentA,
+		AltitudeM:     env.AltitudeKM * 1000.0,
+		AirspeedMPS:   math.Round(airspeed*10.0) / 10.0,
+		PitchDeg:      math.Round((pkt.Elevator*12.0*authority)*100.0) / 100.0,
+		RollDeg:       math.Round((pkt.Aileron*25.0*authority)*100.0) / 100.0,
+		YawRateDPS:    math.Round((pkt.Rudder*15.0*authority)*100.0) / 100.0,
+		BusVoltageV:   c.LiveHILBusVoltV,
+		BayTempC:      env.AmbientTempC,
+	}
+	c.LiveHILFeedback = feedback
+	lm := c.liveMesh
+	c.mu.Unlock()
+
+	if lm != nil {
+		go func(fb busbridge.HILTelemetryPayload) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = lm.PublishHILTelemetry(ctx, fb)
+		}(feedback)
+	}
+
+	if pkt.FaultActive {
+		c.LogConsole("HIL", "Virtual HIL FAULT [%s] -> 28V bus sag %.2f V, actuator authority %.0f%%",
+			pkt.FaultKind, feedback.BusVoltageV, authority*100.0)
+	}
+	c.MarkDirty(DirtyLayout | DirtyCharts)
+	return feedback
+}
+
+func upsertHarnessHardwareItem(hw *hardware.HardwareLayout, bayOrigin math3d.Vec3, payload busbridge.AirframeHarnessPayload, massKg float64) {
+	if hw == nil {
+		return
+	}
+	// Compute 3D centroid of harness bundles in CAD meters.
+	var sum math3d.Vec3
+	count := 0
+	for _, bun := range payload.Bundles {
+		for _, wp := range bun.Waypoints3D {
+			sum.X += bayOrigin.X + wp.X/1000.0
+			sum.Y += bayOrigin.Y + wp.Y/1000.0
+			sum.Z += bayOrigin.Z + wp.Z/1000.0
+			count++
+		}
+	}
+	pos := bayOrigin
+	if count > 0 {
+		pos = math3d.Vec3{
+			X: sum.X / float64(count),
+			Y: sum.Y / float64(count),
+			Z: sum.Z / float64(count),
+		}
+	}
+	name := "Avionics 3D Wire Harness (" + payload.SystemID + ")"
+	for i := range hw.Items {
+		if hw.Items[i].ID == syncedHarnessHardwareID {
+			hw.Items[i].Name = name
+			hw.Items[i].PositionCAD = pos
+			hw.Items[i].DryMassKg = massKg
+			return
+		}
+	}
+	hw.Items = append(hw.Items, hardware.HardwareItem{
+		ID:          syncedHarnessHardwareID,
+		CatalogID:   "avionics_wire_harness",
+		Name:        name,
+		Category:    hardware.CategoryAvionics,
+		Mount:       hardware.MountInternal,
+		Symmetric:   false,
+		PositionCAD: pos,
+		LengthM:     0.25,
+		WidthM:      0.10,
+		HeightM:     0.04,
+		DryMassKg:   massKg,
 	})
 }

@@ -190,6 +190,16 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			}
 			w.Invalidate()
 		})
+		liveMesh.SetHarnessLiveHandler(func(payload busbridge.AirframeHarnessPayload) {
+			if err := ctrl.ApplySyncedHarness(payload, "trace-live"); err != nil {
+				ctrl.LogConsole("MESH", "Rejected invalid live 3D harness %q: %v", payload.SystemID, err)
+			}
+			w.Invalidate()
+		})
+		liveMesh.SetHILTelemetryHandler(func(pkt busbridge.HILTelemetryPayload) {
+			ctrl.ApplyLiveHILCommand(pkt)
+			w.Invalidate()
+		})
 		liveMesh.SetActionHandler(func(inv appmesh.ActionInvocation) (appmesh.ActionResult, error) {
 			ctrl.LogConsole("MESH", "Cross-app action %q from %s (target=%s)", inv.Action, inv.FromApp, inv.TargetID)
 			switch inv.Action {
