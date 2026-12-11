@@ -192,7 +192,7 @@ type ViewportPanel struct {
 	cyclesImgPtr   *image.RGBA
 	cyclesImgOp    paint.ImageOp
 	addMenuOpen    bool
-	addPartClicks  [4]widget.Clickable
+	addPartClicks  [12]widget.Clickable
 	hwMenuOpen     bool
 	hwCatTab       int
 	hwCatClicks    [6]widget.Clickable
@@ -1183,32 +1183,71 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			return snap == nil || (len(snap.Geometry.Fuselages) == 0 && len(snap.Geometry.Wings) == 0)
 		}
 		items := []components.MenuItem{
-			{Label: "AIRFRAME GEOMETRY", IsHeader: true},
+			{Label: "AIRFRAME PRIMITIVES", IsHeader: true},
 			{
-				Label: "Fuselage / Body",
-				Click: &p.addPartClicks[0],
+				Label:    "Fuselage Ring (32v Open)",
+				Shortcut: "CSE",
+				Click:    &p.addPartClicks[0],
 				OnClick: func() {
 					wasEmpty := isEmptyModel()
-					c.AddFuselagePrimitive()
+					c.AddFuselageRingPrimitive(32, true)
 					fitIfFirst(wasEmpty)
 					p.addMenuOpen = false
 					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
 				},
 			},
 			{
-				Label: "Wing / Surface",
-				Click: &p.addPartClicks[1],
+				Label:    "Fuselage Ring (16v)",
+				Shortcut: "CSE",
+				Click:    &p.addPartClicks[1],
 				OnClick: func() {
 					wasEmpty := isEmptyModel()
-					c.AddWingPrimitive("main_wing", "Wing", 4.2, 2.4, 1.0, 0.35, 0.05, c.MirrorMode, math3d.Vec3{})
+					c.AddFuselageRingPrimitive(16, true)
 					fitIfFirst(wasEmpty)
 					p.addMenuOpen = false
 					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
 				},
 			},
 			{
-				Label: "Cockpit Canopy",
-				Click: &p.addPartClicks[2],
+				Label:    "Fuselage Ring (64v)",
+				Shortcut: "CSE",
+				Click:    &p.addPartClicks[2],
+				OnClick: func() {
+					wasEmpty := isEmptyModel()
+					c.AddFuselageRingPrimitive(64, true)
+					fitIfFirst(wasEmpty)
+					p.addMenuOpen = false
+					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+				},
+			},
+			{
+				Label:    "Closed Cylinder",
+				Shortcut: "CSE · FUEL",
+				Click:    &p.addPartClicks[3],
+				OnClick: func() {
+					wasEmpty := isEmptyModel()
+					c.AddFuselageRingPrimitive(32, false)
+					fitIfFirst(wasEmpty)
+					p.addMenuOpen = false
+					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+				},
+			},
+			{
+				Label:    "Nose Cone",
+				Shortcut: "CSE",
+				Click:    &p.addPartClicks[4],
+				OnClick: func() {
+					wasEmpty := isEmptyModel()
+					c.AddNoseConePrimitive()
+					fitIfFirst(wasEmpty)
+					p.addMenuOpen = false
+					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+				},
+			},
+			{
+				Label:    "Cockpit Canopy",
+				Shortcut: "CSE",
+				Click:    &p.addPartClicks[5],
 				OnClick: func() {
 					wasEmpty := isEmptyModel()
 					c.AddCanopyPrimitive()
@@ -1218,19 +1257,61 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 				},
 			},
 			{
-				Label: "ACES II Ejection Seat",
-				Click: &p.addPartClicks[3],
+				Label:    "Wing Panel",
+				Shortcut: "FUEL · PAINT",
+				Click:    &p.addPartClicks[6],
 				OnClick: func() {
 					wasEmpty := isEmptyModel()
-					if _, err := c.AddHardwareFromCatalog("aces_ii_cockpit"); err != nil {
-						c.LogConsole("HW", "Failed to add aces_ii_cockpit: %v", err)
-					} else {
-						if !wasEmpty && (c.Shading == swrast.ShadingMatte || c.Shading == swrast.ShadingPathTrace) {
-							c.Shading = swrast.ShadingXRay
-						}
-						c.RebuildScene()
-						fitIfFirst(wasEmpty)
-					}
+					c.AddWingPrimitive("main_wing", "Wing Panel", 4.2, 2.4, 1.0, 0.35, 0.05, c.MirrorMode, math3d.Vec3{})
+					fitIfFirst(wasEmpty)
+					p.addMenuOpen = false
+					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+				},
+			},
+			{
+				Label:    "Horizontal Tail",
+				Shortcut: "PAINT",
+				Click:    &p.addPartClicks[7],
+				OnClick: func() {
+					wasEmpty := isEmptyModel()
+					c.AddWingPrimitive("hstab", "Horizontal Tail", 2.2, 1.4, 0.6, 0.35, 0.0, true, math3d.Vec3{})
+					fitIfFirst(wasEmpty)
+					p.addMenuOpen = false
+					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+				},
+			},
+			{
+				Label:    "Vertical Fin",
+				Shortcut: "PAINT",
+				Click:    &p.addPartClicks[8],
+				OnClick: func() {
+					wasEmpty := isEmptyModel()
+					c.AddWingPrimitive("vstab", "Vertical Fin", 2.2, 1.8, 0.65, 0.52, math.Pi/2, false, math3d.Vec3{})
+					fitIfFirst(wasEmpty)
+					p.addMenuOpen = false
+					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+				},
+			},
+			{
+				Label:    "Intake Duct",
+				Shortcut: "CSE",
+				Click:    &p.addPartClicks[9],
+				OnClick: func() {
+					wasEmpty := isEmptyModel()
+					c.AddIntakeDuctPrimitive()
+					fitIfFirst(wasEmpty)
+					p.addMenuOpen = false
+					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+				},
+			},
+			{
+				Label:    "Drop Tank",
+				Shortcut: "FUEL · PAINT",
+				Click:    &p.addPartClicks[10],
+				OnClick: func() {
+					wasEmpty := isEmptyModel()
+					c.AddDropTankPrimitive()
+					fitIfFirst(wasEmpty)
 					p.addMenuOpen = false
 					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
 				},
@@ -1240,7 +1321,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 		pgtx := gtx
 		pgtx.Constraints.Min = image.Point{}
 		pgtx.Constraints.Max = image.Pt(physW, physH)
-		popDims := components.MenuDropdown(pgtx, th, 232, items)
+		popDims := components.MenuDropdown(pgtx, th, 268, items)
 		popCall := popMacro.Stop()
 		popX := clampInt(centerX+gtx.Dp(unit.Dp(180)), 8, max(8, physW-popDims.Size.X-8))
 		popY := max(8, centerY-popDims.Size.Y-gtx.Dp(unit.Dp(6)))

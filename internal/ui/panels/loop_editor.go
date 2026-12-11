@@ -5,10 +5,12 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sort"
 
 	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -67,11 +69,31 @@ type LoopEditorPanel struct {
 	slWidth     widget.Float
 	slHeight    widget.Float
 	slStationX  widget.Float
+	slOffsetY   widget.Float
 	slCenterZ   widget.Float
+	slRotateDeg widget.Float
 	slExpTop    widget.Float
 	slExpBot    widget.Float
 	slArcStart  widget.Float
 	slArcEnd    widget.Float
+
+	// Flyout CSE Vertex & Material tools
+	selectedVerts  map[int]bool
+	marqueeActive  bool
+	marqueeStart   f32.Point
+	marqueeCurrent f32.Point
+	btnStraighten  widget.Clickable
+	btnMergeVerts  widget.Clickable
+	btnClearSel    widget.Clickable
+	btnNudgeYM     widget.Clickable
+	btnNudgeYP     widget.Clickable
+	btnNudgeZM     widget.Clickable
+	btnNudgeZP     widget.Clickable
+	blendTargetIdx int // 0=Circle, 1=Square, 2=Chine, 3=Super, 4=Clipboard
+	blendClicks    [5]widget.Clickable
+	slBlend        widget.Float
+	btnApplyBlend  widget.Clickable
+	matClicks      [3]widget.Clickable // Default | Glass | Hole
 
 	// Interactive 2D canvas pointer state
 	canvasTag       int
@@ -175,11 +197,15 @@ func (p *LoopEditorPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 				func(gtx layout.Context) layout.Dimensions {
 					return p.layoutTopologyActions(gtx, th, fIdx, sIdx)
 				},
-				// 4. Shape selector (Ellipse | Chine | Super)
+				// 4. Flyout Vertex Tools (Straighten, Merge (M), Blend, Vertex Coords) & Panel Material
+				func(gtx layout.Context) layout.Dimensions {
+					return p.layoutVertexAndMaterialTools(gtx, th, f, fIdx, sIdx, sec)
+				},
+				// 5. Shape selector (Ellipse | Chine | Super)
 				func(gtx layout.Context) layout.Dimensions {
 					return p.layoutShapeSelector(gtx, th, fIdx, sIdx, sec)
 				},
-				// 5. Scale / Offset / Corner Flyout sliders
+				// 6. Scale / Offset / Rotate / Corner Flyout sliders
 				func(gtx layout.Context) layout.Dimensions {
 					return p.layoutStationSliders(gtx, th, fIdx, sIdx, sec)
 				},
@@ -382,7 +408,21 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 			hit := nearestLoopVertex(verts, pe.Position, 18)
 			p.dragVert = hit
 			p.hoverVert = hit
+			if p.selectedVerts == nil {
+				p.selectedVerts = make(map[int]bool)
+			}
 			if hit >= 0 {
+				if pe.Modifiers.Contain(key.ModShift) {
+					if p.selectedVerts[hit] {
+						delete(p.selectedVerts, hit)
+					} else {
+						p.selectedVerts[hit] = true
+					}
+				} else if !p.selectedVerts[hit] {
+					clear(p.selectedVerts)
+					p.selectedVerts[hit] = true
+				}
+				p.marqueeActive = false
 				p.dragPxPerM = pxPerM
 				snap := p.ctrl.Store.Snapshot()
 				if fIdx >= 0 && fIdx < len(snap.Geometry.Fuselages) {
@@ -399,6 +439,14 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 						p.dragOrigPending = nil
 					}
 				}
+			} else {
+				// Begin marquee drag-box multi-select on empty canvas space.
+				if !pe.Modifiers.Contain(key.ModShift) {
+					clear(p.selectedVerts)
+				}
+				p.marqueeActive = true
+				p.marqueeStart = pe.Position
+				p.marqueeCurrent = pe.Position
 			}
 		case pointer.Drag:
 			if p.dragVert >= 0 {
@@ -407,8 +455,27 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 				p.dragCurSec = cloneFuselageSection(updated)
 				p.dragDirty = true
 				dragMoved = true
+			} else if p.marqueeActive {
+				p.marqueeCurrent = pe.Position
 			}
 		case pointer.Release:
+			if p.marqueeActive {
+				minX := min(p.marqueeStart.X, p.marqueeCurrent.X)
+				maxX := max(p.marqueeStart.X, p.marqueeCurrent.X)
+				minY := min(p.marqueeStart.Y, p.marqueeCurrent.Y)
+				maxY := max(p.marqueeStart.Y, p.marqueeCurrent.Y)
+				if maxX-minX > 4 || maxY-minY > 4 {
+					if p.selectedVerts == nil {
+						p.selectedVerts = make(map[int]bool)
+					}
+					for i, pt := range verts {
+						if pt.X >= minX && pt.X <= maxX && pt.Y >= minY && pt.Y <= maxY {
+							p.selectedVerts[i] = true
+						}
+					}
+				}
+				p.marqueeActive = false
+			}
 			if p.dragVert >= 0 {
 				dragMoved = false
 				if p.autoApply {
@@ -424,6 +491,7 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 			p.dragPxPerM = 0
 			p.dragOrigPending = nil
 		case pointer.Cancel:
+			p.marqueeActive = false
 			if p.dragVert >= 0 {
 				dragMoved = false
 				if p.autoApply {
@@ -570,6 +638,9 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 		if i == p.dragVert {
 			r = 5
 			dotCol = magenta
+		} else if p.selectedVerts[i] {
+			r = 5
+			dotCol = magenta
 		} else if i == p.hoverVert {
 			r = 4
 			dotCol = magenta
@@ -635,6 +706,21 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 	paint.FillShape(gtx.Ops, bgCol, clip.UniformRRect(cRect, gtx.Dp(unit.Dp(2))).Op(gtx.Ops))
 	cCall.Add(gtx.Ops)
 	off.Pop()
+
+	// Draw marquee drag-box selection rectangle if active
+	if p.marqueeActive {
+		x0 := int(min(p.marqueeStart.X, p.marqueeCurrent.X))
+		y0 := int(min(p.marqueeStart.Y, p.marqueeCurrent.Y))
+		x1 := int(max(p.marqueeStart.X, p.marqueeCurrent.X))
+		y1 := int(max(p.marqueeStart.Y, p.marqueeCurrent.Y))
+		if x1 > x0+2 && y1 > y0+2 {
+			mRect := image.Rect(x0, y0, x1, y1)
+			fill := th.Pal.AccentPrimary
+			fill.A = 0x28
+			paint.FillShape(gtx.Ops, fill, clip.Rect(mRect).Op())
+			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: clip.Rect(mRect).Path(), Width: 1.2}.Op())
+		}
+	}
 
 	// Outer 1px border
 	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
@@ -756,6 +842,289 @@ func (p *LoopEditorPanel) layoutTopologyActions(gtx layout.Context, th *theme.Th
 	})
 }
 
+func (p *LoopEditorPanel) sortedSelectedVerts(n int) []int {
+	if len(p.selectedVerts) == 0 {
+		return nil
+	}
+	out := make([]int, 0, len(p.selectedVerts))
+	for idx := range p.selectedVerts {
+		if idx >= 0 && idx < n {
+			out = append(out, idx)
+		}
+	}
+	sort.Ints(out)
+	return out
+}
+
+func (p *LoopEditorPanel) ensureContour(s *model.FuselageSection, fus model.FuselageSpec) {
+	if len(s.ContourYZ) >= 3 {
+		return
+	}
+	open, startDeg, endDeg := fus.EffectiveOpenArc(*s)
+	s.ContourYZ = loopEditorContourPoints(*s, open, startDeg, endDeg)
+}
+
+func (p *LoopEditorPanel) layoutVertexAndMaterialTools(
+	gtx layout.Context,
+	th *theme.Theme,
+	fus model.FuselageSpec,
+	fIdx, sIdx int,
+	sec model.FuselageSection,
+) layout.Dimensions {
+	open, startDeg, endDeg := fus.EffectiveOpenArc(sec)
+	pts := loopEditorContourPoints(sec, open, startDeg, endDeg)
+	sel := p.sortedSelectedVerts(len(pts))
+
+	// Check keyboard 'M' shortcut for Merge when 2+ vertices are selected.
+	if len(sel) >= 2 {
+		for {
+			ev, ok := gtx.Event(key.Filter{Name: "M"})
+			if !ok {
+				break
+			}
+			if ke, ok := ev.(key.Event); ok && ke.State == key.Press && ke.Modifiers == 0 {
+				p.mergeSelectedVertices(fus, fIdx, sIdx, sel)
+			}
+		}
+	}
+
+	matIdx := 0
+	switch sec.PanelMaterial {
+	case "glass":
+		matIdx = 1
+	case "hole":
+		matIdx = 2
+	}
+
+	blendFactor := float64(p.slBlend.Value)
+	if blendFactor <= 0 {
+		blendFactor = 0.5
+		p.slBlend.Value = 0.5
+	}
+
+	children := []layout.FlexChild{
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.FlyoutCategoryHeader(gtx, th, nil, "Vertex Tools & Panel Material", true, nil)
+		}),
+		// Straighten | Merge (M) | Clear Sel
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							return components.CompactActionButton(gtx, th, &p.btnStraighten, "Straighten", len(sel) >= 3, color.NRGBA{}, func() {
+								if len(sel) < 3 {
+									return
+								}
+								p.mutateStation(fIdx, sIdx, "Straighten Vertices", func(s *model.FuselageSection) {
+									p.ensureContour(s, fus)
+									if len(s.ContourYZ) < 3 {
+										return
+									}
+									first := s.ContourYZ[sel[0]]
+									last := s.ContourYZ[sel[len(sel)-1]]
+									denom := float64(len(sel) - 1)
+									for i, idx := range sel {
+										t := float64(i) / denom
+										s.ContourYZ[idx][0] = first[0] + t*(last[0]-first[0])
+										s.ContourYZ[idx][1] = first[1] + t*(last[1]-first[1])
+									}
+								})
+							})
+						})
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							return components.CompactActionButton(gtx, th, &p.btnMergeVerts, "Merge (M)", len(sel) >= 2, color.NRGBA{}, func() {
+								p.mergeSelectedVertices(fus, fIdx, sIdx, sel)
+							})
+						})
+					}),
+					layout.Flexed(0.7, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							return components.CompactActionButton(gtx, th, &p.btnClearSel, "Clear", false, color.NRGBA{}, func() {
+								clear(p.selectedVerts)
+							})
+						})
+					}),
+				)
+			})
+		}),
+	}
+
+	// Exact selected vertex coordinate readout + ±0.02m precision nudge
+	if len(sel) >= 1 {
+		vIdx := sel[0]
+		pt := pts[vIdx]
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, fmt.Sprintf("V%d (%d sel)  X:%+.2f  Y:%+.2f", vIdx, len(sel), pt[0], pt[1]))
+						lbl.TextSize = unit.Sp(12)
+						lbl.Font.Typeface = font.Typeface("monospace")
+						lbl.Color = th.Pal.TextPrimary
+						lbl.MaxLines = 1
+						return lbl.Layout(gtx)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactActionButton(gtx, th, &p.btnNudgeYM, "-X", false, color.NRGBA{}, func() {
+							p.nudgeSelectedVertices(fus, fIdx, sIdx, sel, -0.02, 0)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactActionButton(gtx, th, &p.btnNudgeYP, "+X", false, color.NRGBA{}, func() {
+							p.nudgeSelectedVertices(fus, fIdx, sIdx, sel, +0.02, 0)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactActionButton(gtx, th, &p.btnNudgeZM, "-Y", false, color.NRGBA{}, func() {
+							p.nudgeSelectedVertices(fus, fIdx, sIdx, sel, 0, -0.02)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactActionButton(gtx, th, &p.btnNudgeZP, "+Y", false, color.NRGBA{}, func() {
+							p.nudgeSelectedVertices(fus, fIdx, sIdx, sel, 0, +0.02)
+						})
+					}),
+				)
+			})
+		}))
+	}
+
+	// Blend toward Circle | Square | Chine | Super | Clip
+	children = append(children,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.SegmentedControlFull(gtx, th, []string{"Circle", "Square", "Chine", "Super", "Clip"}, p.blendTargetIdx, p.blendClicks[:], func(idx int) {
+					p.blendTargetIdx = idx
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						d, _ := components.FlyoutSliderRow(gtx, th, "Blend", fmt.Sprintf("%.0f%%", blendFactor*100), &p.slBlend)
+						return d
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.CompactActionButton(gtx, th, &p.btnApplyBlend, "Blend", false, color.NRGBA{}, func() {
+								p.applyBlendToStation(fus, fIdx, sIdx, float64(p.slBlend.Value))
+							})
+						})
+					}),
+				)
+			})
+		}),
+		// Panel Material selector: Default | Glass | Hole
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(2), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, "Panel")
+							lbl.TextSize = unit.Sp(12)
+							lbl.Color = th.Pal.TextSecondary
+							return lbl.Layout(gtx)
+						})
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return components.SegmentedControlFull(gtx, th, []string{"Default", "Glass", "Hole"}, matIdx, p.matClicks[:], func(idx int) {
+							mats := []string{"default", "glass", "hole"}
+							chosen := mats[idx]
+							p.mutateStation(fIdx, sIdx, "Panel Material", func(s *model.FuselageSection) {
+								s.PanelMaterial = chosen
+							})
+						})
+					}),
+				)
+			})
+		}),
+	)
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+func (p *LoopEditorPanel) mergeSelectedVertices(fus model.FuselageSpec, fIdx, sIdx int, sel []int) {
+	if len(sel) < 2 {
+		return
+	}
+	p.mutateStation(fIdx, sIdx, "Merge Vertices", func(s *model.FuselageSection) {
+		p.ensureContour(s, fus)
+		if len(s.ContourYZ) < 3 {
+			return
+		}
+		anchor := s.ContourYZ[sel[0]]
+		for _, idx := range sel[1:] {
+			if idx >= 0 && idx < len(s.ContourYZ) {
+				s.ContourYZ[idx] = anchor
+			}
+		}
+	})
+}
+
+func (p *LoopEditorPanel) nudgeSelectedVertices(fus model.FuselageSpec, fIdx, sIdx int, sel []int, dy, dz float64) {
+	if len(sel) == 0 {
+		return
+	}
+	p.mutateStation(fIdx, sIdx, "Nudge Vertices", func(s *model.FuselageSection) {
+		p.ensureContour(s, fus)
+		for _, idx := range sel {
+			if idx >= 0 && idx < len(s.ContourYZ) {
+				s.ContourYZ[idx][0] += dy
+				s.ContourYZ[idx][1] += dz
+			}
+		}
+	})
+}
+
+func (p *LoopEditorPanel) applyBlendToStation(fus model.FuselageSpec, fIdx, sIdx int, alpha float64) {
+	if alpha <= 0 {
+		return
+	}
+	if alpha > 1 {
+		alpha = 1
+	}
+	p.mutateStation(fIdx, sIdx, "Blend Cross-Section", func(s *model.FuselageSection) {
+		p.ensureContour(s, fus)
+		n := len(s.ContourYZ)
+		if n < 3 {
+			return
+		}
+		targetSec := *s
+		targetSec.ContourYZ = nil
+		switch p.blendTargetIdx {
+		case 0: // Circle
+			targetSec.Shape = "ellipse"
+			targetSec.ExpTop, targetSec.ExpBot = 2.0, 2.0
+		case 1: // Square
+			targetSec.Shape = "superellipse"
+			targetSec.ExpTop, targetSec.ExpBot = 4.5, 4.5
+		case 2: // Chine
+			targetSec.Shape = "chine"
+			targetSec.ExpTop, targetSec.ExpBot = 2.2, 1.6
+		case 3: // Superellipse
+			targetSec.Shape = "superellipse"
+			targetSec.ExpTop, targetSec.ExpBot = 3.0, 2.6
+		case 4: // Clipboard
+			if p.hasCopied {
+				targetSec = cloneFuselageSection(p.copiedSec)
+			}
+		}
+		for i := 0; i < n; i++ {
+			th := math.Pi*0.5 + 2.0*math.Pi*float64(i)/float64(n)
+			ty, tz := scene.EvaluateFuselageSectionPoint(targetSec, th)
+			s.ContourYZ[i][0] = s.ContourYZ[i][0]*(1-alpha) + ty*alpha
+			s.ContourYZ[i][1] = s.ContourYZ[i][1]*(1-alpha) + tz*alpha
+		}
+	})
+}
+
 func (p *LoopEditorPanel) layoutShapeSelector(gtx layout.Context, th *theme.Theme, fIdx, sIdx int, sec model.FuselageSection) layout.Dimensions {
 	activeShape := 0
 	switch sec.Shape {
@@ -825,7 +1194,9 @@ func (p *LoopEditorPanel) layoutStationSliders(gtx layout.Context, th *theme.The
 	components.SetSliderNorm(&p.slWidth, sec.Width, 0.05, 5.0)
 	components.SetSliderNorm(&p.slHeight, sec.Height, 0.05, 4.5)
 	components.SetSliderNorm(&p.slStationX, sec.StationX, -2.0, 25.0)
+	components.SetSliderNorm(&p.slOffsetY, sec.OffsetY, -2.0, 2.0)
 	components.SetSliderNorm(&p.slCenterZ, sec.CenterZ, -1.5, 1.5)
+	components.SetSliderNorm(&p.slRotateDeg, sec.RotateDeg, -180.0, 180.0)
 	components.SetSliderNorm(&p.slExpTop, expTop, 0.6, 5.0)
 	components.SetSliderNorm(&p.slExpBot, expBot, 0.6, 5.0)
 	components.SetSliderNorm(&p.slArcStart, arcStart, 0.0, 360.0)
@@ -873,10 +1244,26 @@ func (p *LoopEditorPanel) layoutStationSliders(gtx layout.Context, th *theme.The
 			return d
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			d, ch := components.FlyoutSliderRow(gtx, th, "Offset Y (Lateral)", th.FormatLength(sec.OffsetY), &p.slOffsetY)
+			if ch {
+				v := components.SliderValue(&p.slOffsetY, -2.0, 2.0)
+				p.handleSliderChange(&p.slOffsetY, fIdx, sIdx, sec, "Offset Y", func(s *model.FuselageSection) { s.OffsetY = v })
+			}
+			return d
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			d, ch := components.FlyoutSliderRow(gtx, th, "Offset Z (Vertical)", th.FormatLength(sec.CenterZ), &p.slCenterZ)
 			if ch {
 				v := components.SliderValue(&p.slCenterZ, -1.5, 1.5)
 				p.handleSliderChange(&p.slCenterZ, fIdx, sIdx, sec, "Station Z", func(s *model.FuselageSection) { s.CenterZ = v })
+			}
+			return d
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			d, ch := components.FlyoutSliderRow(gtx, th, "Rotate (deg)", fmt.Sprintf("%.0f deg", sec.RotateDeg), &p.slRotateDeg)
+			if ch {
+				v := components.SliderValue(&p.slRotateDeg, -180.0, 180.0)
+				p.handleSliderChange(&p.slRotateDeg, fIdx, sIdx, sec, "Rotate", func(s *model.FuselageSection) { s.RotateDeg = v })
 			}
 			return d
 		}),

@@ -95,17 +95,30 @@ type WingSection struct {
 	OffsetCAD math3d.Vec3 `json:"offset_cad,omitempty"` // Optional local X/Y/Z kink offset (CAD meters)
 }
 
+// WingControlResponses configures Flyout-style leading/trailing-edge control surface response gains.
+type WingControlResponses struct {
+	LeadingEdge  bool    `json:"leading_edge,omitempty"`
+	TrailingEdge bool    `json:"trailing_edge,omitempty"`
+	Pitch        float64 `json:"pitch,omitempty"`    // [-1, 1]
+	Roll         float64 `json:"roll,omitempty"`     // [-1, 1]
+	Yaw          float64 `json:"yaw,omitempty"`      // [-1, 1]
+	Flap         float64 `json:"flap,omitempty"`     // [0, 1]
+	Airbrake     float64 `json:"airbrake,omitempty"` // [0, 1]
+}
+
 // WingSpec defines a lifting surface (main wing, H-tail, V-tail, canard, LERX, winglet).
 type WingSpec struct {
-	ID              string        `json:"id"`
-	Name            string        `json:"name"`
-	Role            string        `json:"role"` // "main_wing", "hstab", "vstab", "canard", "vtail", "lerx", "winglet"
-	Symmetric       bool          `json:"symmetric"`
-	OriginCAD       math3d.Vec3   `json:"origin_cad"` // Root leading-edge origin in CAD frame (m)
-	RotationDeg     math3d.Vec3   `json:"rotation_deg,omitempty"`
-	Incidence       float64       `json:"incidence_rad"`
-	SkinThicknessMM float64       `json:"skin_thickness_mm,omitempty"` // Structural skin gauge (mm)
-	Sections        []WingSection `json:"sections"`
+	ID               string               `json:"id"`
+	Name             string               `json:"name"`
+	Role             string               `json:"role"` // "main_wing", "hstab", "vstab", "canard", "vtail", "lerx", "winglet"
+	Symmetric        bool                 `json:"symmetric"`
+	OriginCAD        math3d.Vec3          `json:"origin_cad"` // Root leading-edge origin in CAD frame (m)
+	RotationDeg      math3d.Vec3          `json:"rotation_deg,omitempty"`
+	Incidence        float64              `json:"incidence_rad"`
+	SkinThicknessMM  float64              `json:"skin_thickness_mm,omitempty"` // Structural skin gauge (mm)
+	FuelTank         bool                 `json:"fuel_tank,omitempty"`         // Wet wing internal fuel tank
+	ControlResponses WingControlResponses `json:"control_responses,omitempty"`
+	Sections         []WingSection        `json:"sections"`
 }
 
 // SetSkinThicknessMM sets the wing structural skin gauge in millimeters.
@@ -131,12 +144,15 @@ func (w WingSpec) EffectiveSkinThicknessMM() float64 {
 type FuselageSection struct {
 	StationX        float64      `json:"station_x"`                   // Axial station in CAD frame (m)
 	CenterZ         float64      `json:"center_z"`                    // Spine Z camber (m)
+	OffsetY         float64      `json:"offset_y,omitempty"`          // Lateral Y offset (m)
+	RotateDeg       float64      `json:"rotate_deg,omitempty"`        // Cross-section roll rotation (deg)
 	Width           float64      `json:"width"`                       // Full width (m)
 	Height          float64      `json:"height"`                      // Full height (m)
 	Shape           string       `json:"shape"`                       // "point", "ellipse", "superellipse", "chine", "cst"
 	ExpTop          float64      `json:"exp_top,omitempty"`
 	ExpBot          float64      `json:"exp_bot,omitempty"`
 	ContourYZ       [][2]float64 `json:"contour_yz,omitempty"`        // Optional freeform local (Y, Z) vertices (m)
+	PanelMaterial   string       `json:"panel_material,omitempty"`    // "default", "glass", "hole"
 	OpenLoop        bool         `json:"open_loop,omitempty"`         // Optional open-arc/half-shell cross-section
 	OpenArcStartDeg float64      `json:"open_arc_start_deg,omitempty"`
 	OpenArcEndDeg   float64      `json:"open_arc_end_deg,omitempty"`

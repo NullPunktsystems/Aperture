@@ -583,13 +583,23 @@ func sampleContourYZ(pts [][2]float64, frac float64, closed bool) (float64, floa
 	return newContourArcTable(pts, closed).sample(frac)
 }
 
+func applySectionTransformYZ(s model.FuselageSection, y, z float64) (float64, float64) {
+	if s.RotateDeg != 0 {
+		rad := s.RotateDeg * math.Pi / 180.0
+		cr, sr := math.Cos(rad), math.Sin(rad)
+		y, z = y*cr-z*sr, y*sr+z*cr
+	}
+	return y + s.OffsetY, z
+}
+
 // EvaluateFuselageSectionPoint computes the local (Y, Z) coordinates on a fuselage
 // cross-section contour at polar angle theta (radians, 0 = +Y right, pi/2 = +Z top).
 // When s.ContourYZ has at least 3 vertices, it smoothly resamples the normalized
 // CCW freeform contour by arc length anchored at top-dead-center (theta = pi/2).
 func EvaluateFuselageSectionPoint(s model.FuselageSection, theta float64) (float64, float64) {
 	if len(s.ContourYZ) >= 3 {
-		return sampleContourYZ(s.ContourYZ, (theta-math.Pi*0.5)/(2.0*math.Pi), true)
+		y, z := sampleContourYZ(s.ContourYZ, (theta-math.Pi*0.5)/(2.0*math.Pi), true)
+		return applySectionTransformYZ(s, y, z)
 	}
 	rx := math.Max(s.Width*0.5, 0.005)
 	rz := math.Max(s.Height*0.5, 0.005)
@@ -606,12 +616,12 @@ func EvaluateFuselageSectionPoint(s model.FuselageSection, theta float64) (float
 		y := rx * ct
 		mag := math.Max(0, 1.0-math.Pow(math.Abs(ct), exp))
 		if st < 0 {
-			return y, -rz * mag
+			return applySectionTransformYZ(s, y, -rz*mag)
 		}
-		return y, rz * mag
+		return applySectionTransformYZ(s, y, rz*mag)
 	}
 	inv := 2.0 / exp
-	return rx * signPow(ct, inv), rz * signPow(st, inv)
+	return applySectionTransformYZ(s, rx*signPow(ct, inv), rz*signPow(st, inv))
 }
 
 func evalClosedSectionYZ(s model.FuselageSection, nSeg int, arcLenParam bool) [][2]float64 {
@@ -620,6 +630,7 @@ func evalClosedSectionYZ(s model.FuselageSection, nSeg int, arcLenParam bool) []
 		tbl := newContourArcTable(s.ContourYZ, true)
 		for k := 0; k < nSeg; k++ {
 			y, z := tbl.sample(float64(k) / float64(nSeg))
+			y, z = applySectionTransformYZ(s, y, z)
 			out[k] = [2]float64{y, z}
 		}
 		return out
@@ -1246,13 +1257,16 @@ func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID
 		cur := make([]math3d.Vec3, nSeg)
 		rs.evalClosedRingInto(f.OriginCAD, 0, 0.0, nSeg, prev)
 		for i := 0; i < len(f.Sections)-1; i++ {
+			isHole := strings.EqualFold(f.Sections[i].PanelMaterial, "hole")
 			subs := baySubdivisions(f, f.Sections[i], f.Sections[i+1], i)
 			for sub := 1; sub <= subs; sub++ {
 				t := float64(sub) / float64(subs)
 				rs.evalClosedRingInto(f.OriginCAD, i, t, nSeg, cur)
-				for k := 0; k < nSeg; k++ {
-					kn := (k + 1) % nSeg
-					appendQuad(mb, prev[k], prev[kn], cur[kn], cur[k], compID, panelID)
+				if !isHole {
+					for k := 0; k < nSeg; k++ {
+						kn := (k + 1) % nSeg
+						appendQuad(mb, prev[k], prev[kn], cur[kn], cur[k], compID, panelID)
+					}
 				}
 				prev, cur = cur, prev
 			}

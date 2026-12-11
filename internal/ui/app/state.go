@@ -1690,52 +1690,124 @@ func (c *Controller) AddWingPrimitive(role, name string, span, cRoot, cTip, swee
 	}
 }
 
-// AddFuselagePrimitive appends a new fuselage body dynamically positioned at the
-// origin on a 0-part canvas or attached cleanly to the active primary fuselage.
+// makeCircularContourYZ generates n evenly spaced CCW (Y, Z) vertices anchored
+// at top dead center (Y=0, Z=+height/2) for immediate Tab Cross-Section editing.
+func makeCircularContourYZ(verts int, width, height float64) [][2]float64 {
+	if verts < 8 {
+		verts = 16
+	}
+	rx := width * 0.5
+	rz := height * 0.5
+	pts := make([][2]float64, verts)
+	for i := 0; i < verts; i++ {
+		// Start at TDC (Y=0, Z=+rz) and sweep CCW in the (Y, Z) plane.
+		ang := math.Pi*0.5 + 2.0*math.Pi*float64(i)/float64(verts)
+		pts[i] = [2]float64{rx * math.Cos(ang), rz * math.Sin(ang)}
+	}
+	return pts
+}
+
+// AddFuselagePrimitive appends a clean 32-vertex open procedural fuselage ring
+// centered at (0, 0, 0) ready for Tab Cross-Section editing.
 func (c *Controller) AddFuselagePrimitive() {
+	c.AddFuselageRingPrimitive(32, true)
+}
+
+// AddFuselageRingPrimitive appends a clean, short, neutral cylindrical fuselage ring
+// with verts (16/32/64) ContourYZ vertices per loop, centered at (0, 0, 0).
+func (c *Controller) AddFuselageRingPrimitive(verts int, open bool) {
+	if verts != 16 && verts != 32 && verts != 64 {
+		verts = 32
+	}
 	cur := c.Store.Snapshot()
 	idx := len(cur.Geometry.Fuselages) + 1
-
-	var newFus model.FuselageSpec
-	if f, ok := primaryFuselage(cur); !ok || len(cur.Geometry.Fuselages) == 0 {
-		newFus = model.FuselageSpec{
-			ID:        fmt.Sprintf("fuselage-%d", idx),
-			Name:      fmt.Sprintf("Fuselage %d", idx),
-			Role:      "fuselage",
-			OriginCAD: math3d.Vec3{},
-			Sections: []model.FuselageSection{
-				{StationX: 0.0, Width: 0.08, Height: 0.08, CenterZ: 0.0, Shape: "point"},
-				{StationX: 1.8, Width: 0.95, Height: 0.90, CenterZ: 0.0, Shape: "ellipse"},
-				{StationX: 4.5, Width: 1.25, Height: 1.15, CenterZ: 0.0, Shape: "superellipse"},
-				{StationX: 8.2, Width: 1.10, Height: 1.00, CenterZ: 0.0, Shape: "ellipse"},
-				{StationX: 10.0, Width: 0.65, Height: 0.65, CenterZ: 0.0, Shape: "ellipse"},
-			},
-		}
-	} else {
-		x0, fW, fH, cz := sampleFuselageAtFrac(f, 0.28)
-		fLen := 6.0
-		if len(f.Sections) >= 2 {
-			fLen = math.Max(f.Sections[len(f.Sections)-1].StationX-f.Sections[0].StationX, 2.0)
-		}
-		podLen := math.Max(3.0, math.Min(0.45*fLen, 6.5))
-		podDia := math.Max(0.45, math.Min(0.48*fW, 0.85))
-		originZ := cz - 0.5*fH - 0.35*podDia
-		newFus = model.FuselageSpec{
-			ID:        fmt.Sprintf("pod-%d", idx),
-			Name:      fmt.Sprintf("Body %d", idx),
-			Role:      "pod",
-			OriginCAD: math3d.Vec3{X: x0, Y: 0, Z: originZ},
-			Sections: []model.FuselageSection{
-				{StationX: 0.0, Width: 0.06, Height: 0.06, CenterZ: 0.0, Shape: "point"},
-				{StationX: 0.18 * podLen, Width: podDia, Height: podDia, CenterZ: 0.0, Shape: "ellipse"},
-				{StationX: 0.78 * podLen, Width: podDia, Height: podDia, CenterZ: 0.0, Shape: "ellipse"},
-				{StationX: podLen, Width: 0.06, Height: 0.06, CenterZ: 0.0, Shape: "point"},
-			},
-		}
+	ringType := "Open Ring"
+	if !open {
+		ringType = "Cylinder"
 	}
+	contourA := makeCircularContourYZ(verts, 1.2, 1.2)
+	contourB := makeCircularContourYZ(verts, 1.2, 1.2)
+	newFus := model.FuselageSpec{
+		ID:              fmt.Sprintf("fuselage-%d", idx),
+		Name:            fmt.Sprintf("Fuselage %d (%dv %s)", idx, verts, ringType),
+		Role:            "fuselage",
+		OriginCAD:       math3d.Vec3{},
+		OpenNose:        open,
+		OpenAft:         open,
+		ShellThicknessM: 0.03,
+		SkinThicknessMM: 30.0,
+		Sections: []model.FuselageSection{
+			{StationX: -0.6, Width: 1.2, Height: 1.2, CenterZ: 0.0, Shape: "ellipse", ContourYZ: contourA},
+			{StationX: 0.6, Width: 1.2, Height: 1.2, CenterZ: 0.0, Shape: "ellipse", ContourYZ: contourB},
+		},
+	}
+	c.commitNewFuselage(newFus, fmt.Sprintf("add-fus-%d", idx))
+}
 
+// AddNoseConePrimitive appends a clean tapered nose cone ready for CSE editing.
+func (c *Controller) AddNoseConePrimitive() {
+	cur := c.Store.Snapshot()
+	idx := len(cur.Geometry.Fuselages) + 1
+	newFus := model.FuselageSpec{
+		ID:              fmt.Sprintf("nose-%d", idx),
+		Name:            fmt.Sprintf("Nose Cone %d", idx),
+		Role:            "fuselage",
+		OriginCAD:       math3d.Vec3{},
+		OpenAft:         true,
+		ShellThicknessM: 0.03,
+		SkinThicknessMM: 30.0,
+		Sections: []model.FuselageSection{
+			{StationX: -1.2, Width: 0.06, Height: 0.06, CenterZ: 0.0, Shape: "point", ContourYZ: makeCircularContourYZ(32, 0.06, 0.06)},
+			{StationX: 0.0, Width: 0.82, Height: 0.82, CenterZ: 0.0, Shape: "ellipse", ContourYZ: makeCircularContourYZ(32, 0.82, 0.82)},
+			{StationX: 0.6, Width: 1.2, Height: 1.2, CenterZ: 0.0, Shape: "ellipse", ContourYZ: makeCircularContourYZ(32, 1.2, 1.2)},
+		},
+	}
+	c.commitNewFuselage(newFus, fmt.Sprintf("add-nose-%d", idx))
+}
+
+// AddIntakeDuctPrimitive appends a clean open intake duct ring ready for CSE editing.
+func (c *Controller) AddIntakeDuctPrimitive() {
+	cur := c.Store.Snapshot()
+	idx := len(cur.Geometry.Fuselages) + 1
+	newFus := model.FuselageSpec{
+		ID:              fmt.Sprintf("intake-%d", idx),
+		Name:            fmt.Sprintf("Intake Duct %d", idx),
+		Role:            "intake",
+		OriginCAD:       math3d.Vec3{X: 0, Y: 0.8, Z: -0.15},
+		OpenNose:        true,
+		OpenAft:         true,
+		ShellThicknessM: 0.025,
+		SkinThicknessMM: 25.0,
+		Sections: []model.FuselageSection{
+			{StationX: -0.9, Width: 0.65, Height: 0.55, CenterZ: 0.0, Shape: "superellipse", ContourYZ: makeCircularContourYZ(32, 0.65, 0.55)},
+			{StationX: 0.9, Width: 0.65, Height: 0.55, CenterZ: 0.0, Shape: "superellipse", ContourYZ: makeCircularContourYZ(32, 0.65, 0.55)},
+		},
+	}
+	c.commitNewFuselage(newFus, fmt.Sprintf("add-intake-%d", idx))
+}
+
+// AddDropTankPrimitive appends a clean streamlined external drop tank pod.
+func (c *Controller) AddDropTankPrimitive() {
+	cur := c.Store.Snapshot()
+	idx := len(cur.Geometry.Fuselages) + 1
+	newFus := model.FuselageSpec{
+		ID:        fmt.Sprintf("tank-%d", idx),
+		Name:      fmt.Sprintf("Drop Tank %d", idx),
+		Role:      "pod",
+		OriginCAD: math3d.Vec3{X: 0, Y: 0, Z: -0.95},
+		Sections: []model.FuselageSection{
+			{StationX: -1.6, Width: 0.05, Height: 0.05, CenterZ: 0.0, Shape: "point"},
+			{StationX: -0.9, Width: 0.52, Height: 0.52, CenterZ: 0.0, Shape: "ellipse"},
+			{StationX: 0.9, Width: 0.52, Height: 0.52, CenterZ: 0.0, Shape: "ellipse"},
+			{StationX: 1.6, Width: 0.05, Height: 0.05, CenterZ: 0.0, Shape: "point"},
+		},
+	}
+	c.commitNewFuselage(newFus, fmt.Sprintf("add-tank-%d", idx))
+}
+
+func (c *Controller) commitNewFuselage(newFus model.FuselageSpec, cmdID string) {
 	cmd := &model.FuncCommand{
-		CmdID: fmt.Sprintf("add-fus-%d", idx),
+		CmdID: cmdID,
 		Desc:  "Add " + newFus.Name,
 		Paths: []string{"geometry.fuselages", "ref"},
 		DoFn: func(m *model.AircraftModel) error {
@@ -1755,7 +1827,7 @@ func (c *Controller) AddFuselagePrimitive() {
 		m := c.Store.Snapshot()
 		c.SelectedHardwareID = ""
 		c.SelectedComp = uint32(len(m.Geometry.Fuselages))
-		c.ActiveStation = len(newFus.Sections) / 2
+		c.ActiveStation = 0
 		c.RebuildScene()
 		c.LogConsole("CAD", "Added %s", newFus.Name)
 	}
