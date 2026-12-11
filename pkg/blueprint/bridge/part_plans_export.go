@@ -169,6 +169,12 @@ func ExportPartPlanSVGs(
 			slug := sanitizeSlug(nonEmptyStr(it.Name, it.ID), fmt.Sprintf("hw_%d", i-nFus-nWing-nNac+1))
 			base = fmt.Sprintf("%02d_part_hardware_%s", seq, slug)
 			seq++
+		case doc.SheetID == "PART-AERO-LOADS-001":
+			if seq <= 98 {
+				base = "98_aero_loads_area_rule_vn"
+			} else {
+				base = fmt.Sprintf("%02d_aero_loads_area_rule_vn", seq)
+			}
 		default:
 			if seq <= 99 {
 				base = "99_systems_plumbing_bom"
@@ -521,6 +527,12 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 			} else {
 				metricLabel = fmt.Sprintf("%.0f mm", math.Max(it.LengthM, math.Max(it.WidthM, it.HeightM))*1000.0)
 			}
+		case doc.SheetID == "PART-AERO-LOADS-001":
+			partID = "AERO_LOADS_ENVELOPE"
+			partName = "Aerodynamic Loads, Area Rule & V-n Envelope"
+			category = "aero"
+			slug = "aero_loads_area_rule_vn"
+			metricLabel = fmt.Sprintf("+%.0f/%.0fG", m.Structure.NLimitPos, m.Structure.NLimitNeg)
 		default:
 			partID = "SYSTEMS_PLUMBING"
 			partName = "Systems, Air Tunnels & Fuel Plumbing"

@@ -62,7 +62,7 @@ func GeneratePartPlans(
 	if hw != nil {
 		nHw = len(hw.Items)
 	}
-	totalSheets := len(m.Geometry.Fuselages) + len(m.Geometry.Wings) + len(m.Geometry.Nacelles) + nHw + 1
+	totalSheets := len(m.Geometry.Fuselages) + len(m.Geometry.Wings) + len(m.Geometry.Nacelles) + nHw + 2
 	docs := make([]*vector.SheetDocument, 0, totalSheets)
 	sheetNum := 0
 
@@ -130,6 +130,9 @@ func GeneratePartPlans(
 			docs = append(docs, buildHardwarePartSheet(it, sheetID, sheetNum, cfg, tb))
 		}
 	}
+
+	tbAero := makeTB("AERODYNAMIC LOADS, AREA RULE & FLIGHT ENVELOPE", "05", "AERO01")
+	docs = append(docs, BuildAeroLoadsSheet(m, hw, "PART-AERO-LOADS-001", sheetNum, cfg, tbAero))
 
 	tbSys := makeTB("SYSTEMS, AIR TUNNELS & FUEL PLUMBING PLAN", "28", "SYS01")
 	docs = append(docs, buildSystemsPlumbingSheet(m, hw, "PART-SYS-PLUMBING-001", sheetNum, cfg, tbSys))
@@ -703,7 +706,7 @@ func buildWingPartSheet(
 		doc.AddPolyline(standards.LayerIMLVisible, rsUp, false)
 		doc.AddPolyline(standards.LayerIMLVisible, rsDn, false)
 
-		// Draw intermediate rib stations R01..R08 (or up to 16) with crisp labels along LE.
+		// Draw aero-load-driven intermediate rib stations (denser inboard where root bending & shock loads peak).
 		nRibs := int(math.Floor(semiSpanMM / ribPitchMM))
 		if nRibs < 8 {
 			nRibs = 8
@@ -711,14 +714,21 @@ func buildWingPartSheet(
 		if nRibs > 18 {
 			nRibs = 18
 		}
-		for r := 1; r < nRibs; r++ {
-			eta := float64(r) / float64(nRibs)
+		nLimit := m.Structure.NLimitPos
+		if !isFinite(nLimit) || nLimit <= 0 {
+			nLimit = 9.0
+		}
+		ribEtas := ComputeLoadDrivenRibEtas(w, nLimit, nRibs)
+		for idx, eta := range ribEtas {
+			if eta <= 0.015 || eta >= 0.985 {
+				continue
+			}
 			st := interpolateWingStation(stations, eta)
 			pLE := mapPlan(st.spanYMM, st.xLEMM)
 			pTE := mapPlan(st.spanYMM, st.xTEMM)
 			doc.AddLine(standards.LayerIMLVisible, pLE.X, pLE.Y, pTE.X, pTE.Y)
-			if r <= 8 && (r%2 == 1 || nRibs <= 10) {
-				doc.AddText(standards.LayerDimGDT, pLE.X, pLE.Y+2.2*tScale, 2.4*tScale, vector.AlignCenter, fmt.Sprintf("R%02d", r), true)
+			if idx <= 8 && (idx%2 == 1 || len(ribEtas) <= 10) {
+				doc.AddText(standards.LayerDimGDT, pLE.X, pLE.Y+2.2*tScale, 2.4*tScale, vector.AlignCenter, fmt.Sprintf("R%02d", idx), true)
 			}
 		}
 

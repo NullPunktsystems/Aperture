@@ -265,8 +265,8 @@ func TestGeneratePartPlans(t *testing.T) {
 			t.Fatalf("GeneratePartPlans: %v", err)
 		}
 
-		// 2 fuselages (main + canopy) + 3 wings + 1 nacelle + 4 hardware items + 1 systems/plumbing = 11 sheets.
-		wantCount := len(m.Geometry.Fuselages) + len(m.Geometry.Wings) + len(m.Geometry.Nacelles) + len(hw.Items) + 1
+		// 2 fuselages (main + canopy) + 3 wings + 1 nacelle + 4 hardware items + aero loads + systems/plumbing = 12 sheets.
+		wantCount := len(m.Geometry.Fuselages) + len(m.Geometry.Wings) + len(m.Geometry.Nacelles) + len(hw.Items) + 2
 		if len(docs) != wantCount {
 			t.Fatalf("got %d sheets, want %d", len(docs), wantCount)
 		}
