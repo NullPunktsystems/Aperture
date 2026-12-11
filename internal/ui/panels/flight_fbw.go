@@ -213,9 +213,10 @@ func (p *FlightPFDPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 // FCSGraphPanel renders a real vector Fly-By-Wire block diagram (blocks + directional arrows)
 // coupled to live pkg/fcs Bode stability margins and flight envelope protections.
 type FCSGraphPanel struct {
-	ctrl      *app.Controller
-	list      widget.List
-	mixerDeck MixerDeckState
+	ctrl       *app.Controller
+	list       widget.List
+	mixerDeck  MixerDeckState
+	btnAutoFBW widget.Clickable
 }
 
 func (p *FCSGraphPanel) ID() dock.PanelID { return "fcs_graph" }
@@ -247,10 +248,31 @@ func (p *FCSGraphPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		{{Text: "Envelope Alpha / Nz"}, {Text: fmt.Sprintf("%.1f° / [%.1f, +%.1f]g", lim.AlphaMaxRad*180/math.Pi, lim.NzMin, lim.NzMax)}, {Text: fmt.Sprintf("p<=%.0f°/s · Vmo %.0f", lim.RollRateMax*180/math.Pi, lim.VmoMS)}, {Text: "ACTIVE", IsBadge: true, Tone: components.ToneAccent}},
 	}
 
+	evoSnap := p.ctrl.EvoSnapshot()
+	mSnap := p.ctrl.Store.Snapshot()
+	fbwGainsSummary := "Open-Loop / Default SAS"
+	if evoSnap.LastFBWTune != nil && evoSnap.LastFBWTune.Summary != "" {
+		fbwGainsSummary = evoSnap.LastFBWTune.Summary
+	} else if len(mSnap.FCS.Gains) > 0 {
+		fbwGainsSummary = fmt.Sprintf("Kp=%.2f Kd=%.2f Kr=%.2f Roll=%.2f",
+			mSnap.FCS.Gains["kp_pitch"], mSnap.FCS.Gains["kd_pitch"],
+			mSnap.FCS.Gains["yaw_damper_kr"], mSnap.FCS.Gains["roll_kp"])
+	}
+
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.DockHeader(gtx, th, "FBW Control Architecture — MIL-DTL-9490E", func(gtx layout.Context) layout.Dimensions {
-				return toolbarLabel(gtx, th, fmt.Sprintf("GM %.1fdB · PM %.1f°", mg.GainMarginDB, mg.PhaseMarginDeg))
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return toolbarLabel(gtx, th, fmt.Sprintf("GM %.1fdB · PM %.1f°", mg.GainMarginDB, mg.PhaseMarginDeg))
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.ActionButton(gtx, th, &p.btnAutoFBW, "AI Auto-FBW Tune", true, color.NRGBA{}, func() {
+							_, _ = p.ctrl.AutoTuneFBW()
+						})
+					}),
+				)
 			})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -319,13 +341,26 @@ func (p *FCSGraphPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			return layout.Dimensions{Size: sz}
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.PropCategoryHeader(gtx, th, nil, "Bode Stability Margins & Envelope Protections", true, nil)
+			return components.PropCategoryHeader(gtx, th, nil, "Bode Stability Margins, FBW Gains & Envelope Protections", true, nil)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gainRows := append([][]components.TableCell(nil), marginRows...)
+			gainTone := components.ToneNeutral
+			gainBadge := "DEFAULT"
+			if evoSnap.LastFBWTune != nil {
+				gainTone = components.ToneNominal
+				gainBadge = "L1 TUNED"
+			}
+			gainRows = append(gainRows, []components.TableCell{
+				{Text: "FBW PID Gains"},
+				{Text: fbwGainsSummary},
+				{Text: "MIL-STD-1797 L1"},
+				{Text: gainBadge, IsBadge: true, Tone: gainTone},
+			})
 			return components.DenseGridTable(gtx, th,
 				[]string{"Metric", "Measured", "Limit / Spec", "Status"},
-				[]float32{1.2, 1.1, 1.2, 0.7},
-				marginRows,
+				[]float32{1.2, 1.3, 1.0, 0.7},
+				gainRows,
 			)
 		}),
 		layout.Flexed(0.75, func(gtx layout.Context) layout.Dimensions {
