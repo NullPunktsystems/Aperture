@@ -4,7 +4,7 @@ go 1.26
 
 require (
 	gioui.org v0.10.3
-	github.com/Ingeniumware/gongjang-core v0.3.6
+	github.com/Ingeniumware/gongjang-core v0.3.8
 	golang.org/x/sys v0.39.0
 )
 

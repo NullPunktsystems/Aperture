@@ -107,28 +107,24 @@ func layoutMachinedFlyButton(gtx layout.Context, th *theme.Theme, clk *widget.Cl
 	}
 
 	h := gtx.Dp(unit.Dp(24))
-	rad := gtx.Dp(unit.Dp(1))
 
-	var bg, hoverBg, border, accent, fg color.NRGBA
+	var bg, hoverBg, border, fg color.NRGBA
 	if active {
 		if th.Dark {
 			bg = color.NRGBA{R: 0x6E, G: 0x24, B: 0x24, A: 0xFF}
 			hoverBg = color.NRGBA{R: 0x7E, G: 0x2C, B: 0x2C, A: 0xFF}
 			border = color.NRGBA{R: 0xC9, G: 0x5B, B: 0x5B, A: 0xFF}
-			accent = color.NRGBA{R: 0xE0, G: 0x6C, B: 0x6C, A: 0xFF}
 			fg = color.NRGBA{R: 0xF8, G: 0xE5, B: 0xE5, A: 0xFF}
 		} else {
 			bg = color.NRGBA{R: 0xF5, G: 0xDC, B: 0xDC, A: 0xFF}
 			hoverBg = color.NRGBA{R: 0xEB, G: 0xCA, B: 0xCA, A: 0xFF}
 			border = color.NRGBA{R: 0xB8, G: 0x3B, B: 0x3B, A: 0xFF}
-			accent = color.NRGBA{R: 0xB8, G: 0x3B, B: 0x3B, A: 0xFF}
 			fg = color.NRGBA{R: 0x6E, G: 0x16, B: 0x16, A: 0xFF}
 		}
 	} else {
 		bg = th.Pal.BgElevated
 		hoverBg = th.Pal.BgHover
 		border = th.Pal.BorderStrong
-		accent = th.Pal.AccentPrimary
 		fg = th.Pal.TextPrimary
 	}
 
@@ -155,11 +151,8 @@ func layoutMachinedFlyButton(gtx layout.Context, th *theme.Theme, clk *widget.Cl
 
 		w := max(dims.Size.X, gtx.Constraints.Min.X)
 		rect := image.Rect(0, 0, w, h)
-		rr := clip.UniformRRect(rect, rad)
-		paint.FillShape(gtx.Ops, fill, rr.Op(gtx.Ops))
-		barW := max(2, gtx.Dp(unit.Dp(2)))
-		paint.FillShape(gtx.Ops, accent, clip.Rect{Min: image.Pt(1, 1), Max: image.Pt(1+barW, max(2, h-1))}.Op())
-		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		paint.FillShape(gtx.Ops, fill, clip.Rect(rect).Op())
+		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
 		call.Add(gtx.Ops)
 		return layout.Dimensions{Size: rect.Max}
 	}
