@@ -759,10 +759,25 @@ func (p *ViewportPanel) drawCGNPOverlay(
 			Min: image.Pt(int(cgPt.X)-3, int(cgPt.Y)-3),
 			Max: image.Pt(int(cgPt.X)+3, int(cgPt.Y)+3),
 		}.Op())
+		tagX := int(cgPt.X) - 188
+		tagY := int(cgPt.Y) + 46
+		// Keep CG readout badge clear of the active transform gizmo Z-axis arrow.
+		if p.ctrl.GizmoOverlayVisible() {
+			if info := p.ctrl.ResolvePartInspectInfo(); info.Valid {
+				if gPt, okG := projectWorldToScreen(cam, info.Pivot, physW, physH); okG {
+					dx := float64(tagX+80) - float64(gPt.X)
+					dy := float64(tagY) - float64(gPt.Y)
+					if math.Abs(dx) < 120 && math.Abs(dy) < 100 {
+						tagY = int(cgPt.Y) + 74
+						tagX = int(cgPt.X) - 210
+					}
+				}
+			}
+		}
 		drawCanvasTag(
 			gtx, th, pal,
 			fmt.Sprintf("CG  X=%.2fm · %.0f kg", cg.X, massKg),
-			int(cgPt.X)-176, int(cgPt.Y)-34,
+			tagX, tagY,
 			pal.signalOrange, physW, physH,
 		)
 	}

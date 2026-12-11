@@ -28,7 +28,7 @@ func BuildabilityBadgeTone(s app.BuildabilitySummary) components.Tone {
 	case dfm.StatusWarnings:
 		return components.ToneCaution
 	default:
-		return components.ToneNominal
+		return components.ToneNeutral
 	}
 }
 

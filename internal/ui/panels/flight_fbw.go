@@ -71,7 +71,7 @@ func (p *FlightPFDPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 			hor.Begin(gtx.Ops)
 			hor.MoveTo(rotPt(-float32(attBox.Dx()), pitchShift))
 			hor.LineTo(rotPt(float32(attBox.Dx()), pitchShift))
-			paint.FillShape(gtx.Ops, th.Pal.StatusNominal, clip.Stroke{Path: hor.End(), Width: 1.8}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.TextPrimary, clip.Stroke{Path: hor.End(), Width: 1.8}.Op())
 
 			// Pitch ladder positive bars (+5, +10, +20 deg)
 			var ladPos clip.Path
@@ -91,7 +91,7 @@ func (p *FlightPFDPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 				ladPos.MoveTo(rotPt(halfW, ly))
 				ladPos.LineTo(rotPt(halfW, ly+5))
 			}
-			paint.FillShape(gtx.Ops, th.Pal.StatusNominal, clip.Stroke{Path: ladPos.End(), Width: 1.2}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.TextPrimary, clip.Stroke{Path: ladPos.End(), Width: 1.2}.Op())
 
 			// Pitch ladder negative bars (-5, -10, -20 deg)
 			var ladNeg clip.Path
@@ -156,7 +156,7 @@ func (p *FlightPFDPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect(spdBox).Op())
 			drawBoxOutline(gtx.Ops, spdBox, th.Pal.BorderSubtle)
 			drawOverlayText(gtx, th, "VCAS", spdBox.Min.X+4, spdBox.Min.Y+4, unit.Sp(12), th.Pal.TextSecondary)
-			drawOverlayText(gtx, th, fmt.Sprintf("%.0f", t.Vcas), spdBox.Min.X+4, int(cy)-8, unit.Sp(12), th.Pal.StatusNominal)
+			drawOverlayText(gtx, th, fmt.Sprintf("%.0f", t.Vcas), spdBox.Min.X+4, int(cy)-8, unit.Sp(12), th.Pal.TextPrimary)
 			drawOverlayText(gtx, th, fmt.Sprintf("M %.2f", t.Mach), spdBox.Min.X+4, spdBox.Max.Y-20, unit.Sp(12), th.Pal.AccentPrimary)
 
 			// Right Altitude Tape
@@ -164,7 +164,7 @@ func (p *FlightPFDPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect(altBox).Op())
 			drawBoxOutline(gtx.Ops, altBox, th.Pal.BorderSubtle)
 			drawOverlayText(gtx, th, "ALT m", altBox.Min.X+4, altBox.Min.Y+4, unit.Sp(12), th.Pal.TextSecondary)
-			drawOverlayText(gtx, th, fmt.Sprintf("%.0f", t.PosLLA[2]), altBox.Min.X+4, int(cy)-8, unit.Sp(12), th.Pal.StatusNominal)
+			drawOverlayText(gtx, th, fmt.Sprintf("%.0f", t.PosLLA[2]), altBox.Min.X+4, int(cy)-8, unit.Sp(12), th.Pal.TextPrimary)
 			drawOverlayText(gtx, th, fmt.Sprintf("Nz %.2fg", t.Nz), altBox.Min.X+4, altBox.Max.Y-20, unit.Sp(12), th.Pal.SelectionCAD)
 
 			return layout.Dimensions{Size: sz}
@@ -202,7 +202,7 @@ func (p *FlightPFDPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 					return components.StatusCell(gtx, th, fmt.Sprintf("Nz %.2fg", t.Nz), th.Pal.SelectionCAD)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.StatusCell(gtx, th, fmt.Sprintf("Thrust %.1f kN", t.Thrust/1000.0), th.Pal.StatusNominal)
+					return components.StatusCell(gtx, th, fmt.Sprintf("Thrust %.1f kN", t.Thrust/1000.0), th.Pal.TextSecondary)
 				}),
 			)
 			return layout.Dimensions{Size: image.Pt(w, h)}
@@ -227,16 +227,16 @@ func (p *FCSGraphPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	mg := lf.Margins
 	lim := lf.EnvLimits
 
-	passTag, passTone := "PASS", components.ToneNominal
+	passTag, passTone := "PASS", components.ToneNeutral
 	if !mg.MIL9490Pass {
 		passTag, passTone = "CHECK", components.ToneCaution
 	}
 
-	gmTone := components.ToneNominal
+	gmTone := components.ToneNeutral
 	if mg.GainMarginDB < 6.0 {
 		gmTone = components.ToneCaution
 	}
-	pmTone := components.ToneNominal
+	pmTone := components.ToneNeutral
 	if mg.PhaseMarginDeg < 45.0 {
 		pmTone = components.ToneCaution
 	}
@@ -336,7 +336,7 @@ func (p *FCSGraphPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			arrows.MoveTo(f32.Pt(sumMidX-3, float32(topY+blockH+5)))
 			arrows.LineTo(f32.Pt(sumMidX, float32(topY+blockH)))
 			arrows.LineTo(f32.Pt(sumMidX+3, float32(topY+blockH+5)))
-			paint.FillShape(gtx.Ops, th.Pal.StatusNominal, clip.Stroke{Path: arrows.End(), Width: 1.4}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.TextSecondary, clip.Stroke{Path: arrows.End(), Width: 1.4}.Op())
 
 			return layout.Dimensions{Size: sz}
 		}),
@@ -348,7 +348,7 @@ func (p *FCSGraphPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			gainTone := components.ToneNeutral
 			gainBadge := "DEFAULT"
 			if evoSnap.LastFBWTune != nil {
-				gainTone = components.ToneNominal
+				gainTone = components.ToneNeutral
 				gainBadge = "L1 TUNED"
 			}
 			gainRows = append(gainRows, []components.TableCell{
@@ -544,7 +544,7 @@ func (p *SPlanePanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensi
 			xs = append(xs, md.Real)
 			ys = append(ys, -md.Imag)
 		}
-		lvlTone := components.ToneNominal
+		lvlTone := components.ToneNeutral
 		if md.Level == 2 {
 			lvlTone = components.ToneCaution
 		} else if md.Level >= 3 {

@@ -509,6 +509,9 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	headerH := 0
 	if !p.ctrl.LiveFlyActive && physW >= 320 && physH >= 180 {
 		headerH = p.layoutViewportHeaderBar(gtx, th, physW)
+		if p.ctrl.ShowFirstRunGuide() && physW >= 420 && physH >= 220 {
+			headerH += p.layoutFirstRunGuideBar(gtx, th, physW, headerH)
+		}
 	}
 	bodyH := max(8, physH-headerH)
 	bodyOff := op.Offset(image.Pt(0, headerH)).Push(gtx.Ops)
@@ -932,9 +935,6 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	bottomReserved := 0
 	if !liveFlying && p.ctrl.ActiveWorkspace() == app.WorkspaceModel && physW >= 420 && physH >= 240 {
 		bottomReserved = gtx.Dp(unit.Dp(24))
-		if physW < gtx.Dp(unit.Dp(1020)) {
-			bottomReserved = gtx.Dp(unit.Dp(48))
-		}
 	}
 	if p.ctrl.Viewport.ShowSectionBar || p.ctrl.SliceActive {
 		bottomReserved += gtx.Dp(unit.Dp(28))
@@ -1000,59 +1000,20 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	}
 
 	// 2. Flush Edge-to-Edge Docked 24dp Industrial CAD Tool Strip anchored at viewport bottom edge:
-	// Left-aligned edit tools | Right-aligned display toggles (0dp corners, flat BgHeader, 1px top hairline).
+	// Left Tool Rail owns Select/Move/Scale/Rotate/Measure/Section; this single 24dp strip holds
+	// mesh/add actions on the left and view shading toggles on the right (zero duplicate tools).
 	stripH := gtx.Dp(unit.Dp(24))
-	isNarrow := physW < gtx.Dp(unit.Dp(1020))
-	lblMove, lblScale, lblRotate, lblExtrude := "Move (G)", "Scale (S)", "Rotate (R)", "Extrude (E)"
-	lblAddPart, lblAddHW, lblLoop := "+ Add Part", "+ Hardware", "Loop 2D"
+	isNarrow := physW < gtx.Dp(unit.Dp(760))
+	lblAddPart, lblAddHW := "+ Part", "+ Hardware"
 	if isNarrow {
-		lblMove, lblScale, lblRotate, lblExtrude = "Move", "Scale", "Rot", "Ext"
-		lblAddPart, lblAddHW, lblLoop = "+Part", "+HW", "Loop"
+		lblAddPart, lblAddHW = "+Part", "+HW"
 	}
 
 	leftMacro := op.Record(gtx.Ops)
 	lgtx := gtx
 	lgtx.Constraints.Min = image.Point{}
 	lgtx.Constraints.Max = image.Pt(max(120, physW-8), stripH)
-	isMove := c.ActiveTool == "" || c.ActiveTool == "select" || c.ActiveTool == "move"
-	isScale := c.ActiveTool == "scale" || c.GizmoMode == scene.GizmoScale
-	isRotate := c.ActiveTool == "rotate"
 	leftDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(lgtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.hudMove, lblMove, isMove && !isScale && !isRotate, stripH, func() {
-				c.SetGizmoTool("move")
-				p.addMenuOpen = false
-				p.SetHardwareMenuOpen(false)
-				p.ctxMenuOpen = false
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.hudScale, lblScale, isScale, stripH, func() {
-				c.SetGizmoTool("scale")
-				p.addMenuOpen = false
-				p.SetHardwareMenuOpen(false)
-				p.ctxMenuOpen = false
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.hudRotate, lblRotate, isRotate, stripH, func() {
-				c.SetGizmoTool("rotate")
-				p.addMenuOpen = false
-				p.SetHardwareMenuOpen(false)
-				p.ctxMenuOpen = false
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.hudExtrude, lblExtrude, false, stripH, func() {
-				p.addMenuOpen = false
-				p.SetHardwareMenuOpen(false)
-				p.ctxMenuOpen = false
-				c.ExtrudeSelected()
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolSep(gtx, th, stripH)
-		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return dockedToolButton(gtx, th, &p.hudAddPart, lblAddPart, p.addMenuOpen, stripH, func() {
 				p.SetAddMenuOpen(!p.addMenuOpen)
@@ -1063,14 +1024,6 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			return dockedToolButton(gtx, th, &p.hudAddHardware, lblAddHW, p.hwMenuOpen, stripH, func() {
 				p.SetHardwareMenuOpen(!p.hwMenuOpen)
 				c.MarkDirty(app.DirtyLayout)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.hudLoop2D, lblLoop, c.ShowLoopEditor, stripH, func() {
-				p.addMenuOpen = false
-				p.SetHardwareMenuOpen(false)
-				p.ctxMenuOpen = false
-				c.ToggleLoopEditor()
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1101,25 +1054,8 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	isEdges := c.Shading == swrast.ShadingMatte && c.ViewportShading == gpuvk.ShadingPBRWithEdges
 	isWire := c.Shading == swrast.ShadingWireframeHLR || (c.Shading == swrast.ShadingMatte && c.ViewportShading == gpuvk.ShadingWireframe)
 	isXRay := c.Shading == swrast.ShadingXRay
-	isCp := c.Shading == swrast.ShadingColormap && !c.ShowRCSOverlay
-	isRCS := c.Shading == swrast.ShadingColormap && c.ShowRCSOverlay
 	isLiveRT := c.Shading == swrast.ShadingPathTrace
-	rightDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.hudMirror, "Mirror", c.MirrorMode, stripH, func() {
-				c.MirrorMode = !c.MirrorMode
-				c.MarkDirty(app.DirtyLayout)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.hudSnap, "Snap", c.SnapMode, stripH, func() {
-				c.SnapMode = !c.SnapMode
-				c.MarkDirty(app.DirtyLayout)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolSep(gtx, th, stripH)
-		}),
+	rightChildren := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return dockedShadingSegmented(gtx, th, stripH,
 				[3]*widget.Clickable{&p.hudShaded, &p.hudEdges, &p.hudWire},
@@ -1168,46 +1104,26 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 				}
 			})
 		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.hudCp, "Cp", isCp, stripH, func() {
-				c.ShowRCSOverlay = false
-				if isCp {
-					c.Shading = swrast.ShadingMatte
-				} else {
-					c.Colormap = "coolwarm"
-					c.Shading = swrast.ShadingColormap
-				}
-				c.RebuildScene()
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.hudRCS, "RCS", isRCS, stripH, func() {
-				if isRCS {
+	}
+	if isLiveRT || c.IsExpertWorkspace() {
+		rightChildren = append(rightChildren,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return dockedToolSep(gtx, th, stripH)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return dockedToolButton(gtx, th, &p.hudLiveRT, "Live RT", isLiveRT, stripH, func() {
 					c.ShowRCSOverlay = false
-					c.Shading = swrast.ShadingMatte
-				} else {
-					c.ShowRCSOverlay = true
-					c.Colormap = "turbo"
-					c.Shading = swrast.ShadingColormap
-				}
-				c.RebuildScene()
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolSep(gtx, th, stripH)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.hudLiveRT, "Live RT", isLiveRT, stripH, func() {
-				c.ShowRCSOverlay = false
-				if isLiveRT {
-					c.Shading = swrast.ShadingMatte
-				} else {
-					c.Shading = swrast.ShadingPathTrace
-				}
-				c.RebuildScene()
-			})
-		}),
-	)
+					if isLiveRT {
+						c.Shading = swrast.ShadingMatte
+					} else {
+						c.Shading = swrast.ShadingPathTrace
+					}
+					c.RebuildScene()
+				})
+			}),
+		)
+	}
+	rightDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx, rightChildren...)
 	rightCall := rightMacro.Stop()
 
 	padX := gtx.Dp(unit.Dp(4))

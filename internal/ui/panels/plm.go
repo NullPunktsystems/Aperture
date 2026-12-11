@@ -97,7 +97,7 @@ func (p *PLMRequirementsPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 	for _, r := range rep.Results {
 		tone := components.ToneCritical
 		if r.Status == plm.StatusPass {
-			tone = components.ToneNominal
+			tone = components.ToneNeutral
 		}
 		targetStr := fmt.Sprintf("%s %.2f %s", r.Requirement.Op, r.Requirement.Target, r.Requirement.Unit)
 		actualStr := fmt.Sprintf("%.2f %s", r.Actual, r.Requirement.Unit)

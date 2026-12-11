@@ -189,19 +189,45 @@ func (p *CockpitSystemsPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 
 func (p *CockpitSystemsPanel) layoutTopActionBar(gtx layout.Context, th *theme.Theme, snap app.VehicleSystemsSnapshot) layout.Dimensions {
 	return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		compact := gtx.Constraints.Max.X < gtx.Dp(unit.Dp(760))
 		autoLabel := "Auto-Sim: OFF"
 		if snap.AutoSim {
 			autoLabel = "Auto-Sim: ON"
 		}
+		if compact {
+			if snap.AutoSim {
+				autoLabel = "Auto: ON"
+			} else {
+				autoLabel = "Auto: OFF"
+			}
+		}
+		quickLabel := "Quick-Start Ready"
+		if compact {
+			quickLabel = "Quick-Start"
+		}
 		hilLabel := "Trace HIL: STANDBY"
+		if compact {
+			hilLabel = "HIL: STANDBY"
+		}
 		hilAccent := th.Pal.BorderStrong
 		if snap.HILActive {
 			hilLabel = "Trace HIL: LIVE"
+			if compact {
+				hilLabel = "HIL: LIVE"
+			}
 			hilAccent = th.Pal.AccentPrimary
 			if snap.HILFaultActive {
 				hilLabel = "Trace HIL: FAULT"
+				if compact {
+					hilLabel = "HIL: FAULT"
+				}
 				hilAccent = th.Pal.StatusCritical
 			}
+		}
+
+		clockText := fmt.Sprintf("T=%.1fs  •  %s", snap.SimTimeSec, snap.LastActionMsg)
+		if compact {
+			clockText = fmt.Sprintf("T=%.1fs", snap.SimTimeSec)
 		}
 
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -214,7 +240,7 @@ func (p *CockpitSystemsPanel) layoutTopActionBar(gtx layout.Context, th *theme.T
 			}),
 			layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.ToolButton(gtx, th, &p.btnQuickStart, "Quick-Start Ready", snap.ComputerOnline && snap.TotalThrustN > 0, func() {
+				return components.ToolButton(gtx, th, &p.btnQuickStart, quickLabel, snap.ComputerOnline && snap.TotalThrustN > 0, func() {
 					if p.ctrl != nil {
 						_ = p.ctrl.VehicleQuickStart()
 					}
@@ -237,8 +263,8 @@ func (p *CockpitSystemsPanel) layoutTopActionBar(gtx layout.Context, th *theme.T
 				})
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, fmt.Sprintf("T=%.1fs  •  %s", snap.SimTimeSec, snap.LastActionMsg))
+				return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, clockText)
 					lbl.TextSize = unit.Sp(12)
 					lbl.Color = th.Pal.TextMuted
 					lbl.MaxLines = 1
@@ -269,6 +295,7 @@ func (p *CockpitSystemsPanel) layoutAnnunciatorBar(gtx layout.Context, th *theme
 	lowFuelLit := annMap["LOW_FUEL"].Lit
 	flameLit := annMap["ENG_FLAMEOUT"].Lit
 
+	compact := gtx.Constraints.Max.X < gtx.Dp(unit.Dp(760))
 	cells := []annCell{
 		{"MASTER WARN", masterLit, th.Pal.StatusCritical},
 		{"LOW BATT", lowBattLit, th.Pal.StatusCaution},
@@ -276,6 +303,14 @@ func (p *CockpitSystemsPanel) layoutAnnunciatorBar(gtx layout.Context, th *theme
 		{"LOW FUEL", lowFuelLit, th.Pal.StatusCaution},
 		{"FLAMEOUT", flameLit, th.Pal.StatusCritical},
 		{"COMPUTER ONLINE", snap.ComputerOnline, th.Pal.AccentPrimary},
+	}
+	if compact {
+		cells[0].label = "WARN"
+		cells[1].label = "BATT"
+		cells[2].label = "HYD"
+		cells[3].label = "FUEL"
+		cells[4].label = "FLAME"
+		cells[5].label = "FC OK"
 	}
 
 	return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -889,7 +924,7 @@ func cockpitSwitchButton(gtx layout.Context, th *theme.Theme, click *widget.Clic
 		bg = th.Pal.BgSelection
 		border = th.Pal.BorderStrong
 		stateStr = "ON"
-		stateCol = th.Pal.AccentPrimary
+		stateCol = th.Pal.TextPrimary
 	}
 	return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Stack{}.Layout(gtx,
@@ -898,10 +933,6 @@ func cockpitSwitchButton(gtx layout.Context, th *theme.Theme, click *widget.Clic
 				rr := clip.UniformRRect(rect, r)
 				paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 				paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-				if on {
-					bar := image.Rect(0, 0, gtx.Dp(unit.Dp(2)), rect.Dy())
-					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect(bar).Op())
-				}
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			}),
 			layout.Stacked(func(gtx layout.Context) layout.Dimensions {

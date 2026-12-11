@@ -515,7 +515,7 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	st := p.ctrl.LiveStruct
 
 	mosVal, massVal, vfVal, qdVal := "+1.20", "—", "—", "—"
-	mosCol := th.Pal.StatusNominal
+	mosCol := th.Pal.TextPrimary
 	if st != nil {
 		mosVal = fmt.Sprintf("%+.2f", st.Sizing.MinOverallMoS)
 		if st.Sizing.MinOverallMoS < 0 {
@@ -628,7 +628,7 @@ func (p *StructVnPanel) layoutWingbox(gtx layout.Context, th *theme.Theme) layou
 		if i >= 12 {
 			break
 		}
-		tone := components.ToneNominal
+		tone := components.ToneNeutral
 		if sk.MoSBend < 0 || sk.MoSBuckle < 0 {
 			tone = components.ToneCritical
 		}
@@ -646,7 +646,7 @@ func (p *StructVnPanel) layoutWingbox(gtx layout.Context, th *theme.Theme) layou
 		if i >= 12 {
 			break
 		}
-		tone := components.ToneNominal
+		tone := components.ToneNeutral
 		if sp.MoSShear < 0 {
 			tone = components.ToneCritical
 		}
@@ -757,7 +757,7 @@ func (p *StructVnPanel) layoutThermal(gtx layout.Context, th *theme.Theme) layou
 	}
 	matRows := make([][]components.TableCell, 0, len(mats))
 	for _, ma := range mats {
-		tone := components.ToneNominal
+		tone := components.ToneNeutral
 		if ma.Status != "PASS" && ma.Status != "OK" {
 			tone = components.ToneCaution
 		}

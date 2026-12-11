@@ -1194,7 +1194,7 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 			}
 		}
 		rotKey := "fus_rotation"
-		rotExp := p.isCatExpanded(rotKey, true)
+		rotExp := p.isCatExpanded(rotKey, p.ctrl.IsExpertWorkspace())
 		rows = append(rows, gridRow{isCat: true, catK: rotKey, title: "Rotation (Euler XYZ)", exp: rotExp})
 		if rotExp {
 			f := m.Geometry.Fuselages[fIdx]
@@ -1211,7 +1211,7 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		w := m.Geometry.Wings[wIdx]
 		wi := wIdx
 		wrKey := "wing_rot_thick"
-		wrExp := p.isCatExpanded(wrKey, true)
+		wrExp := p.isCatExpanded(wrKey, p.ctrl.IsExpertWorkspace())
 		rows = append(rows, gridRow{isCat: true, catK: wrKey, title: "Rotation & Skin Gauge", exp: wrExp})
 		if wrExp {
 			rows = append(rows, gridRow{custom: p.wingThicknessRow(th, w, wi)})
@@ -1222,9 +1222,14 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 			}
 		}
 	}
-	for _, cat := range cats {
+	for ci, cat := range cats {
 		ck := kind + ":" + cat.Title
-		exp := p.isCatExpanded(ck, cat.Expanded)
+		defaultExp := cat.Expanded
+		if !p.ctrl.IsExpertWorkspace() {
+			tLow := strings.ToLower(cat.Title)
+			defaultExp = ci == 0 || strings.Contains(tLow, "general") || strings.Contains(tLow, "scale") || strings.Contains(tLow, "dimension")
+		}
+		exp := p.isCatExpanded(ck, defaultExp)
 		rows = append(rows, gridRow{isCat: true, catK: ck, title: cat.Title, exp: exp})
 		if exp {
 			for ri, r := range cat.Rows {
@@ -1236,7 +1241,7 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 	// Multi-Section Wing Stations editor when a Wing is selected
 	if kind == "wing" && wIdx >= 0 && wIdx < len(m.Geometry.Wings) && len(m.Geometry.Wings[wIdx].Sections) > 0 {
 		wsKey := "wing_stations"
-		wsExp := p.isCatExpanded(wsKey, true)
+		wsExp := p.isCatExpanded(wsKey, p.ctrl.IsExpertWorkspace())
 		rows = append(rows, gridRow{isCat: true, catK: wsKey, title: "Wing Stations", exp: wsExp})
 		if wsExp {
 			for _, fn := range p.wingStationsRows(th, m, wIdx) {
@@ -3179,7 +3184,7 @@ func (p *IDEUtilityPanel) layoutProblems(gtx layout.Context, th *theme.Theme) la
 	}
 	if len(rows) == 0 {
 		rows = append(rows, []components.TableCell{
-			{Text: "PASS", IsBadge: true, Tone: components.ToneNominal},
+			{Text: "PASS", IsBadge: true, Tone: components.ToneNeutral},
 			{Text: "DFM-000"},
 			{Text: p.ctrl.ActiveAircraftShortName()},
 			{Text: "Zero manufacturability blockers — ready for TDP release"},
@@ -3226,7 +3231,7 @@ func (p *IDEUtilityPanel) layoutRequirements(gtx layout.Context, th *theme.Theme
 	for _, r := range rep.Results {
 		tone := components.ToneCritical
 		if r.Status == plm.StatusPass {
-			tone = components.ToneNominal
+			tone = components.ToneNeutral
 		}
 		actualStr := fmt.Sprintf("%.2f %s", r.Actual, r.Requirement.Unit)
 		if !r.HasActual {
@@ -3279,7 +3284,7 @@ func (p *IDEUtilityPanel) layoutMCP(gtx layout.Context, th *theme.Theme) layout.
 		}
 	}
 	rows := [][]components.TableCell{
-		{{Text: "MCP Tool Bridge"}, {Text: "84/84 LIVE", IsBadge: true, Tone: components.ToneNominal}, {Text: "IPC Socket: " + sock}},
+		{{Text: "MCP Tool Bridge"}, {Text: "84/84 LIVE", IsBadge: true, Tone: components.ToneNeutral}, {Text: "IPC Socket: " + sock}},
 		{{Text: "Sync Server"}, {Text: "CONNECTED", IsBadge: true, Tone: components.ToneAccent}, {Text: fmt.Sprintf("%s (%d online)", p.ctrl.ServerLabel, p.ctrl.OnlineUsers)}},
 		{{Text: "AI Ghost Proposals"}, {Text: fmt.Sprintf("%d PENDING", pending), IsBadge: true, Tone: components.ToneNeutral}, {Text: "Use Tools -> AI Sweep-Opt Proposal to stage a 3D ghost diff"}},
 	}

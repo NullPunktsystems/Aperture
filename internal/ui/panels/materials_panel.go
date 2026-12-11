@@ -343,8 +343,8 @@ func (m *MaterialsLibrarySection) layoutDetailAndImporter(
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, m.importMsg)
-				lbl.TextSize = unit.Sp(11)
-				lbl.Color = th.Pal.StatusNominal
+				lbl.TextSize = unit.Sp(12)
+				lbl.Color = th.Pal.TextSecondary
 				if m.importIsErr {
 					lbl.Color = th.Pal.StatusCritical
 				}

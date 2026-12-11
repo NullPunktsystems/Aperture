@@ -398,7 +398,7 @@ func (d *BottomDrawer) layoutProblemsTab(gtx layout.Context, th *theme.Theme, ro
 									lbl.TextSize = unit.Sp(12)
 									lbl.Font.Typeface = font.Typeface("monospace")
 									lbl.Font.Weight = font.SemiBold
-									lbl.Color = th.Pal.AccentPrimary
+									lbl.Color = th.Pal.TextSecondary
 									lbl.MaxLines = 1
 									return lbl.Layout(gtx)
 								})
@@ -424,7 +424,7 @@ func (d *BottomDrawer) layoutProblemsTab(gtx layout.Context, th *theme.Theme, ro
 					fixLbl = "Auto-Fix"
 				}
 				return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return miniFeatureChip(gtx, th, fixClk, fixLbl, true, func() {
+					return drawerActionChip(gtx, th, fixClk, fixLbl, func() {
 						d.applyBugAutoFix(item.bugID)
 					})
 				})
@@ -770,8 +770,8 @@ func drawerSeverityTag(gtx layout.Context, th *theme.Theme, sev string) layout.D
 		col = th.Pal.StatusCaution
 		bg = color.NRGBA{R: col.R, G: col.G, B: col.B, A: 28}
 	default:
-		col = th.Pal.AccentPrimary
-		bg = th.Pal.BgSelection
+		col = th.Pal.TextSecondary
+		bg = th.Pal.BgElevated
 	}
 	h := gtx.Dp(unit.Dp(18))
 	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
@@ -794,4 +794,36 @@ func drawerSeverityTag(gtx layout.Context, th *theme.Theme, sev string) layout.D
 			})
 		}),
 	)
+}
+
+func drawerActionChip(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, onClick func()) layout.Dimensions {
+	if clk.Clicked(gtx) && onClick != nil {
+		onClick()
+	}
+	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		h := gtx.Dp(unit.Dp(20))
+		bg := th.Pal.BgElevated
+		if clk.Hovered() {
+			bg = th.Pal.BgHover
+		}
+		return layout.Stack{Alignment: layout.Center}.Layout(gtx,
+			layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+				rect := image.Rect(0, 0, gtx.Constraints.Min.X, h)
+				rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
+				paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+				paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, h)}
+			}),
+			layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, label)
+					lbl.TextSize = unit.Sp(12)
+					lbl.Font.Weight = font.Medium
+					lbl.Color = th.Pal.TextPrimary
+					lbl.MaxLines = 1
+					return lbl.Layout(gtx)
+				})
+			}),
+		)
+	})
 }

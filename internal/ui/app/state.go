@@ -308,6 +308,9 @@ type Controller struct {
 
 	// Optional IPC-triggered UI actions applied on the next Gio frame
 	PendingTheme string // "dark" | "light" | ""
+
+	// Non-blocking Discord Rich Presence IPC manager
+	discord discordRPCState
 	PendingUnits bool
 
 	// Modern 5-workspace sub-tab & interactive animation state

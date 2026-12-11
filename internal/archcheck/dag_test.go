@@ -41,7 +41,7 @@ func collectImports(t *testing.T, root string) map[string][]string {
 		}
 		if d.IsDir() {
 			name := d.Name()
-			if name == ".git" || name == "testdata" || name == "docs" || name == "vendor" {
+			if name == ".git" || name == ".worktrees" || name == "testdata" || name == "docs" || name == "vendor" {
 				return filepath.SkipDir
 			}
 			return nil

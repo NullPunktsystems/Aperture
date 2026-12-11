@@ -45,6 +45,8 @@ type viewportWorkspaceWidgets struct {
 	ovSection   widget.Clickable
 	ovFlightHUD widget.Clickable
 
+	firstRunDismiss widget.Clickable
+
 	cockpitPanel *CockpitSystemsPanel
 	quadPanes    [4]quadPaneCache
 }
@@ -194,6 +196,42 @@ func (p *ViewportPanel) layoutViewportHeaderBar(gtx layout.Context, th *theme.Th
 	layoutRight(r2Gtx)
 	r2Off.Pop()
 	return totalH
+}
+
+// layoutFirstRunGuideBar renders the calm 1-line dismissible onboarding hint bar
+// at the top of the 3D viewport in Standard mode (zero modal popup, zero orange spam).
+func (p *ViewportPanel) layoutFirstRunGuideBar(gtx layout.Context, th *theme.Theme, physW, yOff int) int {
+	barH := gtx.Dp(unit.Dp(26))
+	st := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
+	defer st.Pop()
+
+	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(physW, barH)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barH-1), Max: image.Pt(physW, barH)}.Op())
+
+	msg := "Start here: Click any part to edit · Drag to orbit · Scroll to zoom · Press Ctrl+K to find any tool"
+	if physW < gtx.Dp(unit.Dp(760)) {
+		msg = "Start here: Click part to edit · Drag to orbit · Ctrl+K for tools"
+	}
+
+	bgtx := gtx
+	bgtx.Constraints = layout.Exact(image.Pt(physW, barH))
+	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(6)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, msg)
+				lbl.TextSize = unit.Sp(12)
+				lbl.Color = th.Pal.TextSecondary
+				lbl.MaxLines = 1
+				return lbl.Layout(gtx)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return dockedToolButton(gtx, th, &p.ws.firstRunDismiss, "Dismiss", false, barH-4, func() {
+					p.ctrl.DismissFirstRunGuide()
+				})
+			}),
+		)
+	})
+	return barH
 }
 
 // layoutSplitCockpitWorkspace renders the live 3D Vulkan viewport alongside the live

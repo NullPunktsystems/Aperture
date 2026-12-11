@@ -124,10 +124,10 @@ func LayoutInteractive(gtx layout.Context, th *theme.Theme, state *State, spec p
 	palette := []color.NRGBA{
 		th.Pal.AccentPrimary,
 		{R: 0xF5, G: 0x9E, B: 0x0B, A: 0xFF}, // Amber
-		th.Pal.StatusNominal,
-		{R: 0xC0, G: 0x84, B: 0xFC, A: 0xFF}, // Violet
+		{R: 0x5A, G: 0x94, B: 0xD6, A: 0xFF}, // Steel Blue
+		{R: 0x9A, G: 0xA3, B: 0xB0, A: 0xFF}, // Slate
 		th.Pal.StatusCritical,
-		{R: 0x14, G: 0xB8, B: 0xA6, A: 0xFF}, // Teal
+		{R: 0xC4, G: 0x8B, B: 0x45, A: 0xFF}, // Bronze
 	}
 	plotClip := clip.Rect(plotBox).Push(gtx.Ops)
 

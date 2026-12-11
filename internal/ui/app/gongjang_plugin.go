@@ -243,9 +243,9 @@ func (p *AperturePlugin) StatusBar() gjapp.StatusBarSnapshot {
 		badge = "BUILDABLE"
 	}
 	statusOK := summary.Buildable
-	accent := color.NRGBA{R: 52, G: 211, B: 153, A: 255}
+	accent := color.NRGBA{R: 0x8B, G: 0x95, B: 0xA5, A: 255}
 	if !statusOK {
-		accent = color.NRGBA{R: 239, G: 68, B: 68, A: 255}
+		accent = color.NRGBA{R: 0xD4, G: 0x58, B: 0x58, A: 255}
 	}
 
 	p.Ctrl.mu.RLock()

@@ -220,11 +220,22 @@ func (c *Controller) SetModel(m *model.AircraftModel) error {
 		return fmt.Errorf("app: create model store: %w", err)
 	}
 	c.mu.Lock()
-	c.Store = store
-	if id := strings.TrimSpace(cp.Meta.ID); id != "" && !isBuiltInRefID(id) {
-		c.ActiveRefID = id
+	prevID := ""
+	if c.Store != nil {
+		if prev := c.Store.Snapshot(); prev != nil {
+			prevID = strings.TrimSpace(prev.Meta.ID)
+		}
 	}
-	if c.ActiveLivery == nil || c.ActiveLivery.ID == "blank" || c.ActiveLivery.ID == "nasa_flight_test" {
+	c.Store = store
+	nextID := strings.TrimSpace(cp.Meta.ID)
+	modelChanged := nextID != "" && nextID != prevID
+	if nextID != "" && !isBuiltInRefID(nextID) {
+		c.ActiveRefID = nextID
+	}
+	if modelChanged {
+		c.ActiveLivery = defaultLiveryForRef(nextID, cp)
+		c.LiveHardware = hardware.DefaultLayoutForModel(cp)
+	} else if c.ActiveLivery == nil || c.ActiveLivery.ID == "blank" || c.ActiveLivery.ID == "nasa_flight_test" {
 		c.ActiveLivery = defaultLiveryForRef("", cp)
 	}
 	c.LiveRig = kinematics.DefaultRigForModel(cp)

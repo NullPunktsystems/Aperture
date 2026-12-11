@@ -215,9 +215,9 @@ func (c *CopilotBugsCard) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 				case rowKindEmpty:
 					return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, row.label)
-						lbl.TextSize = unit.Sp(11.5)
+						lbl.TextSize = unit.Sp(12)
 						if row.nominal {
-							lbl.Color = th.Pal.StatusNominal
+							lbl.Color = th.Pal.TextPrimary
 						} else {
 							lbl.Color = th.Pal.TextSecondary
 						}
@@ -242,13 +242,13 @@ func (c *CopilotBugsCard) layoutCopilotBanner(gtx layout.Context, th *theme.Them
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
 
 	statusText := fmt.Sprintf("AI Fleet %d/%d", c.lastCop.TrainedModelsLoaded, c.lastCop.TotalModels)
-	tone := components.ToneNominal
+	tone := components.ToneNeutral
 	if c.lastCop.UsingFallback {
 		tone = components.ToneCaution
 		statusText = fmt.Sprintf("AI Fleet %d/%d (Fallback)", c.lastCop.TrainedModelsLoaded, c.lastCop.TotalModels)
 	}
 
-	riskTone := components.ToneNominal
+	riskTone := components.ToneNeutral
 	if c.lastCop.BugDoctor.DesignRiskScore >= 60 {
 		riskTone = components.ToneCritical
 	} else if c.lastCop.BugDoctor.DesignRiskScore >= 30 {
@@ -356,7 +356,7 @@ func (c *CopilotBugsCard) layoutSingleBugRow(gtx layout.Context, th *theme.Theme
 func (c *CopilotBugsCard) layoutSingleCommentRow(gtx layout.Context, th *theme.Theme, item airframevcs.SpatialComment) layout.Dimensions {
 	tone := severityTone(item.Severity)
 	if item.Status == airframevcs.StatusResolved {
-		tone = components.ToneNominal
+		tone = components.ToneNeutral
 	}
 	focusClk := c.clickFor(c.focusClicks, "cmt:"+item.ID)
 	resClk := c.clickFor(c.resolveClicks, item.ID)
@@ -455,7 +455,7 @@ func severityTone(sev airframevcs.Severity) components.Tone {
 	case airframevcs.SeverityWarn:
 		return components.ToneCaution
 	default:
-		return components.ToneNominal
+		return components.ToneNeutral
 	}
 }
 

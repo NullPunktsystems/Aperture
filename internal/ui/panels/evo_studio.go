@@ -317,14 +317,17 @@ func (p *EvoStudioPanel) layoutAISuiteBadges(gtx layout.Context, th *theme.Theme
 		slice := statuses[i:end]
 		isLast := end >= len(statuses)
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			var cols []layout.FlexChild
-			for j, ms := range slice {
-				modelSt := ms
-				rightPad := unit.Dp(4)
-				if j == len(slice)-1 {
-					rightPad = 0
-				}
-				cols = append(cols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			bot := unit.Dp(4)
+			if isLast {
+				bot = 0
+			}
+			return layout.Inset{Bottom: bot}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return (&layout.List{Axis: layout.Horizontal, Alignment: layout.Middle}).Layout(gtx, len(slice), func(gtx layout.Context, j int) layout.Dimensions {
+					modelSt := slice[j]
+					rightPad := unit.Dp(4)
+					if j == len(slice)-1 {
+						rightPad = 0
+					}
 					tone := components.ToneNeutral
 					tag := shortName(modelSt.ID) + ": Physics"
 					if modelSt.Loaded {
@@ -337,14 +340,7 @@ func (p *EvoStudioPanel) layoutAISuiteBadges(gtx layout.Context, th *theme.Theme
 					return layout.Inset{Right: rightPad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return components.Badge(gtx, th, tag, tone)
 					})
-				}))
-			}
-			bot := unit.Dp(4)
-			if isLast {
-				bot = 0
-			}
-			return layout.Inset{Bottom: bot}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, cols...)
+				})
 			})
 		}))
 	}
@@ -407,20 +403,15 @@ func (p *EvoStudioPanel) layoutStep1Parts(gtx layout.Context, th *theme.Theme, s
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				twoCol := panelW >= 540
 				if !twoCol {
-					children := make([]layout.FlexChild, 0, len(evoPartOptions))
-					for i := range evoPartOptions {
-						idx := i
-						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							bottom := unit.Dp(6)
-							if idx == len(evoPartOptions)-1 {
-								bottom = 0
-							}
-							return layout.Inset{Bottom: bottom}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return p.layoutPartCard(gtx, th, idx, activeIdx == idx, st.Running)
-							})
-						}))
-					}
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+					return (&layout.List{Axis: layout.Vertical}).Layout(gtx, len(evoPartOptions), func(gtx layout.Context, idx int) layout.Dimensions {
+						bottom := unit.Dp(6)
+						if idx == len(evoPartOptions)-1 {
+							bottom = 0
+						}
+						return layout.Inset{Bottom: bottom}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return p.layoutPartCard(gtx, th, idx, activeIdx == idx, st.Running)
+						})
+					})
 				}
 
 				var rows []layout.FlexChild
@@ -845,7 +836,7 @@ func (p *EvoStudioPanel) layoutStep2GoalCompute(gtx layout.Context, th *theme.Th
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							if st.ColabAvail {
-								return components.Badge(gtx, th, "CLI Ready", components.ToneNominal)
+								return components.Badge(gtx, th, "CLI Ready", components.ToneNeutral)
 							}
 							return components.Badge(gtx, th, "Local Fallback", components.ToneCaution)
 						}),
@@ -900,7 +891,7 @@ func (p *EvoStudioPanel) layoutLiveTelemetryBar(gtx layout.Context, th *theme.Th
 		{Label: "Evaluations", Value: fmt.Sprintf("%d", st.TotalEvals)},
 		{Label: "Surrogate Speedup", Value: speedupStr, Tone: components.ToneAccent},
 		{Label: "Epistemic Sigma", Value: sigmaStr},
-		{Label: "Exact Verified", Value: fmt.Sprintf("%d", st.ExactEvals), Tone: components.ToneNominal},
+		{Label: "Exact Verified", Value: fmt.Sprintf("%d", st.ExactEvals), Tone: components.ToneNeutral},
 	}
 	cols := 5
 	if panelW < 680 {
@@ -1131,10 +1122,10 @@ func (p *EvoStudioPanel) layoutStep3Results(gtx layout.Context, th *theme.Theme,
 		badgeTone = components.ToneAccent
 	} else if st.AppliedNote != "" {
 		badgeText = "APPLIED"
-		badgeTone = components.ToneNominal
+		badgeTone = components.ToneNeutral
 	} else if st.Result != nil {
 		badgeText = "READY TO APPLY"
-		badgeTone = components.ToneNominal
+		badgeTone = components.ToneNeutral
 	}
 
 	return components.Card(gtx, th, "", func(gtx layout.Context) layout.Dimensions {
@@ -1287,7 +1278,7 @@ func (p *EvoStudioPanel) layoutStep3Results(gtx layout.Context, th *theme.Theme,
 		if st.AppliedNote != "" {
 			children = append(children,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.layoutInlineBanner(gtx, th, st.AppliedNote, components.ToneNominal)
+					return p.layoutInlineBanner(gtx, th, st.AppliedNote, components.ToneNeutral)
 				}),
 				layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
 			)
@@ -1695,7 +1686,7 @@ func (p *EvoStudioPanel) layoutSelectedNicheInspector(gtx layout.Context, th *th
 	}
 	c := cell.Candidate
 	verifyTag := "EXACT VERIFIED"
-	verifyTone := components.ToneNominal
+	verifyTone := components.ToneNeutral
 	if !cell.VerifiedExact {
 		verifyTag = "SURROGATE"
 		verifyTone = components.ToneCaution
@@ -1734,7 +1725,7 @@ func (p *EvoStudioPanel) layoutSelectedNicheInspector(gtx layout.Context, th *th
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtxBtn := gtx
 				gtxBtn.Constraints.Min.X = gtx.Constraints.Max.X
-				return components.ActionButton(gtxBtn, th, &p.btnApplyNiche, "Apply Selected Niche", true, color.NRGBA{}, func() {
+				return components.ActionButton(gtxBtn, th, &p.btnApplyNiche, "Apply Selected Niche", false, color.NRGBA{}, func() {
 					_ = p.ctrl.ApplyEvoCandidate(cell.Candidate, cell.Archetype)
 				})
 			}),
@@ -1791,13 +1782,10 @@ func (p *EvoStudioPanel) layoutHallOfFame(gtx layout.Context, th *theme.Theme, t
 		})
 	}))
 
-	for i, cand := range top {
-		if i >= len(p.hofApplyClicks) {
-			break
-		}
-		idx := i
-		c := cand
-		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	rowCount := min(len(top), len(p.hofApplyClicks))
+	rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return (&layout.List{Axis: layout.Vertical}).Layout(gtx, rowCount, func(gtx layout.Context, idx int) layout.Dimensions {
+			c := top[idx]
 			macro := op.Record(gtx.Ops)
 			dims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -1819,8 +1807,8 @@ func (p *EvoStudioPanel) layoutHallOfFame(gtx layout.Context, th *theme.Theme, t
 			}
 			call.Add(gtx.Ops)
 			return dims
-		}))
-	}
+		})
+	}))
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
@@ -1912,7 +1900,7 @@ func (p *EvoStudioPanel) layoutInverseDesigner(gtx layout.Context, th *theme.The
 				tone := components.ToneAccent
 				if st.InverseSource != "" {
 					badge = st.InverseSource
-					tone = components.ToneNominal
+					tone = components.ToneNeutral
 				}
 				return p.layoutStepHeader(gtx, th, "AI", "Mission-to-Airframe Inverse Designer", badge, tone)
 			}),
@@ -2006,7 +1994,7 @@ func (p *EvoStudioPanel) layoutInverseDesigner(gtx layout.Context, th *theme.The
 			children = append(children,
 				layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.layoutInlineBanner(gtx, th, st.InverseNote, components.ToneNominal)
+					return p.layoutInlineBanner(gtx, th, st.InverseNote, components.ToneNeutral)
 				}),
 			)
 		}
@@ -2104,7 +2092,7 @@ func buildComparisonRows(res *evo.EvolutionResult) [][]components.TableCell {
 		}
 		tone := components.ToneNeutral
 		if (higherBetter && av > bv+1e-6) || (!higherBetter && av < bv-1e-6) {
-			tone = components.ToneNominal
+			tone = components.ToneNeutral
 		} else if (higherBetter && av < bv-1e-6) || (!higherBetter && av > bv+1e-6) {
 			tone = components.ToneCaution
 		}
@@ -2120,7 +2108,7 @@ func buildComparisonRows(res *evo.EvolutionResult) [][]components.TableCell {
 		diff := av - bv
 		tone := components.ToneNeutral
 		if (higherBetter && diff > 1e-6) || (!higherBetter && diff < -1e-6) {
-			tone = components.ToneNominal
+			tone = components.ToneNeutral
 		} else if (higherBetter && diff < -1e-6) || (!higherBetter && diff > 1e-6) {
 			tone = components.ToneCaution
 		}
@@ -2151,13 +2139,13 @@ func buildComparisonRows(res *evo.EvolutionResult) [][]components.TableCell {
 				{Text: "Mass Reduction"},
 				{Text: "0%"},
 				{Text: fmt.Sprintf("-%.0f%%", a["mass_reduction_pct"])},
-				{Text: fmt.Sprintf("-%.0f%% mass", a["mass_reduction_pct"]), IsBadge: true, Tone: components.ToneNominal},
+				{Text: fmt.Sprintf("-%.0f%% mass", a["mass_reduction_pct"]), IsBadge: true, Tone: components.ToneNeutral},
 			},
 			[]components.TableCell{
 				{Text: "Solid Volume"},
 				{Text: "100%"},
 				{Text: fmt.Sprintf("%.0f%%", a["volume_fraction"]*100.0)},
-				{Text: fmt.Sprintf("%.0f%% saved", (1.0-a["volume_fraction"])*100.0), IsBadge: true, Tone: components.ToneNominal},
+				{Text: fmt.Sprintf("%.0f%% saved", (1.0-a["volume_fraction"])*100.0), IsBadge: true, Tone: components.ToneNeutral},
 			},
 		)
 	case evo.PartStealthChineTail:

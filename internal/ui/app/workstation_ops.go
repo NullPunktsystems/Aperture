@@ -23,19 +23,29 @@ const (
 	DrawerTabGitComments
 )
 
+// WorkspaceMode controls chrome density: Standard (calm first-run default) vs Expert (full dock).
+type WorkspaceMode uint8
+
+const (
+	WorkspaceStandard WorkspaceMode = iota
+	WorkspaceExpert
+)
+
 // WorkstationState holds thread-safe UI chrome state for the interactive
 // parametric feature tree, docked left CAD tool rail, command palette,
 // and collapsible bottom engineering console drawer.
 type WorkstationState struct {
-	HiddenFeatures     map[string]bool
-	SuppressedFeatures map[string]bool
-	ActiveRailTool     string // "select"|"move"|"rotate"|"measure"|"section"|"comment"|"bugs"|"fly"|"cmd"
-	MeasureMode        bool
-	CmdPaletteOpen     bool
-	BottomExpanded     bool
-	BottomTab          BottomDrawerTab
-	IsolatedFeatureKey string
-	Comments           *airframevcs.CommentStore
+	HiddenFeatures          map[string]bool
+	SuppressedFeatures      map[string]bool
+	ActiveRailTool          string // "select"|"move"|"scale"|"rotate"|"measure"|"section"|"comment"|"bugs"|"fly"|"cmd"
+	MeasureMode             bool
+	CmdPaletteOpen          bool
+	BottomExpanded          bool
+	BottomTab               BottomDrawerTab
+	IsolatedFeatureKey      string
+	Comments                *airframevcs.CommentStore
+	WorkspaceMode           WorkspaceMode
+	FirstRunBannerDismissed bool
 }
 
 func (c *Controller) workstationStateLocked() *WorkstationState {
@@ -278,6 +288,8 @@ func (c *Controller) SetRailTool(tool string) {
 		c.SetGizmoTool("select")
 	case "move":
 		c.SetGizmoTool("move")
+	case "scale":
+		c.SetGizmoTool("scale")
 	case "rotate":
 		c.SetGizmoTool("rotate")
 	case "measure":
@@ -564,4 +576,80 @@ func (c *Controller) LoadWorkstationPreset(id string) error {
 	default:
 		return c.LoadReferenceAircraft(id)
 	}
+}
+
+// WorkspaceMode returns the active chrome density mode (WorkspaceStandard by default).
+func (c *Controller) WorkspaceMode() WorkspaceMode {
+	if c == nil {
+		return WorkspaceStandard
+	}
+	c.workstationMu.RLock()
+	defer c.workstationMu.RUnlock()
+	if c.workstation == nil {
+		return WorkspaceStandard
+	}
+	return c.workstation.WorkspaceMode
+}
+
+// IsExpertWorkspace reports whether Expert (Full Dock) workspace mode is active.
+func (c *Controller) IsExpertWorkspace() bool {
+	return c.WorkspaceMode() == WorkspaceExpert
+}
+
+// SetWorkspaceMode switches between Standard (calm first-run default) and Expert (full dock).
+func (c *Controller) SetWorkspaceMode(mode WorkspaceMode) {
+	if c == nil {
+		return
+	}
+	c.workstationMu.Lock()
+	ws := c.workstationStateLocked()
+	ws.WorkspaceMode = mode
+	if mode == WorkspaceExpert {
+		ws.FirstRunBannerDismissed = true
+		ws.BottomExpanded = true
+	} else {
+		ws.BottomExpanded = false
+	}
+	c.workstationMu.Unlock()
+
+	if mode == WorkspaceStandard {
+		c.ShowLeftDock = false
+		c.ShowRightDock = true
+		c.Viewport.ShowCGNP = false
+		c.Viewport.ShowVectors = false
+		c.Viewport.ShowPipesHarness = false
+		c.Viewport.ShowFlightHUD = false
+		c.Viewport.ShowSectionBar = false
+		c.LogConsole("VIEW", "Workspace mode: Standard (Clean)")
+	} else {
+		c.ShowLeftDock = true
+		c.ShowRightDock = true
+		c.LogConsole("VIEW", "Workspace mode: Expert (Full Dock)")
+	}
+	c.MarkDirty(DirtyLayout | DirtyCamera)
+}
+
+// ShowFirstRunGuide reports whether the subtle 1-line First-Run Guide Bar
+// should render at the top of the 3D viewport.
+func (c *Controller) ShowFirstRunGuide() bool {
+	if c == nil {
+		return false
+	}
+	c.workstationMu.RLock()
+	defer c.workstationMu.RUnlock()
+	if c.workstation == nil {
+		return true
+	}
+	return c.workstation.WorkspaceMode == WorkspaceStandard && !c.workstation.FirstRunBannerDismissed
+}
+
+// DismissFirstRunGuide hides the 1-line First-Run Guide Bar.
+func (c *Controller) DismissFirstRunGuide() {
+	if c == nil {
+		return
+	}
+	c.workstationMu.Lock()
+	c.workstationStateLocked().FirstRunBannerDismissed = true
+	c.workstationMu.Unlock()
+	c.MarkDirty(DirtyLayout)
 }

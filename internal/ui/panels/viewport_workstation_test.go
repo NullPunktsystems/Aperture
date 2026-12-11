@@ -1,7 +1,6 @@
 package panels_test
 
 import (
-	"context"
 	"image"
 	"image/png"
 	"os"
@@ -101,16 +100,13 @@ func TestWorkstationViewportScreenshots(t *testing.T) {
 		t.Fatalf("mkdir %s: %v", outDir, err)
 	}
 
-	arrow, err := refdata.ArrowX1()
-	if err != nil {
-		t.Fatalf("refdata.ArrowX1: %v", err)
-	}
 	ctrl, err := app.NewControllerWithOptions(nil, app.ControllerOptions{SkipDefaultBuild: true})
 	if err != nil {
 		t.Fatalf("NewControllerWithOptions: %v", err)
 	}
-	ctrl.SetModel(arrow)
-	ctrl.RefreshLivePhysics(context.Background())
+	if err := ctrl.LoadReferenceAircraft("arrow-x1"); err != nil {
+		t.Fatalf("LoadReferenceAircraft(arrow-x1): %v", err)
+	}
 	ctrl.Shading = swrast.ShadingMatte
 	ctrl.ViewportShading = gpuvk.ShadingPBRWithEdges
 	ctrl.RebuildScene()

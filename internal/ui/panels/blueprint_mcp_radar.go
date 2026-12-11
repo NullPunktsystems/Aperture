@@ -1164,12 +1164,12 @@ func (p *MCPReviewPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 	}
 
 	nsRows := [][]components.TableCell{
-		{{Text: "geometry.*"}, {Text: "Parametric CAD & Airfoils"}, {Text: "18"}, {Text: "LIVE", IsBadge: true, Tone: components.ToneNominal}},
-		{{Text: "aero.*"}, {Text: "L0/L2 VLM & Polars"}, {Text: "14"}, {Text: "LIVE", IsBadge: true, Tone: components.ToneNominal}},
-		{{Text: "struct.*"}, {Text: "Wingbox, V-n, FSI, Thermal"}, {Text: "12"}, {Text: "LIVE", IsBadge: true, Tone: components.ToneNominal}},
-		{{Text: "flight.*"}, {Text: "6-DOF RK4, FBW, Eigenmodes"}, {Text: "14"}, {Text: "LIVE", IsBadge: true, Tone: components.ToneNominal}},
-		{{Text: "radar.*"}, {Text: "PO/SBR RCS, ISAR, BVR"}, {Text: "12"}, {Text: "LIVE", IsBadge: true, Tone: components.ToneNominal}},
-		{{Text: "blueprint.*"}, {Text: "ASME Sheets, DFM, TDP"}, {Text: "14"}, {Text: "LIVE", IsBadge: true, Tone: components.ToneNominal}},
+		{{Text: "geometry.*"}, {Text: "Parametric CAD & Airfoils"}, {Text: "18"}, {Text: "LIVE", IsBadge: true, Tone: components.ToneNeutral}},
+		{{Text: "aero.*"}, {Text: "L0/L2 VLM & Polars"}, {Text: "14"}, {Text: "LIVE", IsBadge: true, Tone: components.ToneNeutral}},
+		{{Text: "struct.*"}, {Text: "Wingbox, V-n, FSI, Thermal"}, {Text: "12"}, {Text: "LIVE", IsBadge: true, Tone: components.ToneNeutral}},
+		{{Text: "flight.*"}, {Text: "6-DOF RK4, FBW, Eigenmodes"}, {Text: "14"}, {Text: "LIVE", IsBadge: true, Tone: components.ToneNeutral}},
+		{{Text: "radar.*"}, {Text: "PO/SBR RCS, ISAR, BVR"}, {Text: "12"}, {Text: "LIVE", IsBadge: true, Tone: components.ToneNeutral}},
+		{{Text: "blueprint.*"}, {Text: "ASME Sheets, DFM, TDP"}, {Text: "14"}, {Text: "LIVE", IsBadge: true, Tone: components.ToneNeutral}},
 	}
 
 	actRows := make([][]components.TableCell, 0, len(p.ctrl.Proposals)+10)
@@ -1179,7 +1179,7 @@ func (p *MCPReviewPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 		if pr.Status == app.ProposalPending {
 			tone = components.ToneCaution
 		} else if pr.Status == app.ProposalAccepted {
-			tone = components.ToneNominal
+			tone = components.ToneNeutral
 		}
 		actRows = append(actRows, []components.TableCell{
 			{Text: pr.ID},
@@ -1340,51 +1340,51 @@ func (p *RadarRCSPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 			}),
 		}
 	}
-	makeBandBtns := func() []layout.FlexChild {
-		out := make([]layout.FlexChild, 0, len(bands))
-		for i, b := range bands {
-			idx, bnd := i, b
-			out = append(out, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	makeBandBtns := func() layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return (&layout.List{Axis: layout.Horizontal}).Layout(gtx, len(bands), func(gtx layout.Context, idx int) layout.Dimensions {
+				bnd := bands[idx]
 				return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return components.ToolButton(gtx, th, &p.bandClicks[idx], string(bnd), curBand == bnd, func() {
 						p.ctrl.SetRadarConfig(bnd, curRAM)
 					})
 				})
-			}))
-		}
-		return out
+			})
+		})
 	}
-	makeRAMBtns := func() []layout.FlexChild {
-		out := make([]layout.FlexChild, 0, len(rams))
-		for i, rn := range rams {
-			idx, name := i, rn
-			out = append(out, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	makeRAMBtns := func() layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return (&layout.List{Axis: layout.Horizontal}).Layout(gtx, len(rams), func(gtx layout.Context, idx int) layout.Dimensions {
+				name := rams[idx]
 				return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return components.ToolButton(gtx, th, &p.ramClicks[idx], name, curRAM == name, func() {
 						p.ctrl.SetRadarConfig(curBand, name)
 					})
 				})
-			}))
-		}
-		return out
+			})
+		})
 	}
 
 	var topBars []layout.FlexChild
 	if panelW < 560 {
-		row1 := append(makeViewBtns(), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }))
-		row1 = append(row1, makeBandBtns()...)
-		row2 := append([]layout.FlexChild{
+		row1 := append(makeViewBtns(),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
+			makeBandBtns(),
+		)
+		row2 := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return toolbarLabel(gtx, th, "RAM") }),
-		}, makeRAMBtns()...)
+			makeRAMBtns(),
+		}
 		topBars = append(topBars,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return flatToolbar(gtx, th, 25, row1...) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return flatToolbar(gtx, th, 25, row2...) }),
 		)
 	} else {
-		row := append(makeViewBtns(), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }))
-		row = append(row, makeBandBtns()...)
-		row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }))
-		row = append(row, makeRAMBtns()...)
+		row := append(makeViewBtns(),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
+			makeBandBtns(),
+		)
+		row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }), makeRAMBtns())
 		topBars = append(topBars, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return flatToolbar(gtx, th, 26, row...) }))
 	}
 
@@ -1539,7 +1539,7 @@ func (p *RadarBVRAuditPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 		}
 		tag, tone := "DISADV", components.ToneCritical
 		if d.OwnFirstShot {
-			tag, tone = "1ST-SHOT", components.ToneNominal
+			tag, tone = "1ST-SHOT", components.ToneNeutral
 			if i == 0 {
 				bvrTag = "1ST-SHOT"
 			}

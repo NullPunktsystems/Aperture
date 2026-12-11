@@ -294,9 +294,9 @@ func PasswordStrength(pw string) (int, string, components.Tone) {
 	case 2:
 		return 2, "Fair", components.ToneCaution
 	case 3:
-		return 3, "Strong", components.ToneNominal
+		return 3, "Strong", components.ToneNeutral
 	default:
-		return 4, "Very Strong", components.ToneNominal
+		return 4, "Very Strong", components.ToneNeutral
 	}
 }
 
@@ -713,7 +713,7 @@ func (s *StartScreen) layoutRailEnvFooter(gtx layout.Context, th *theme.Theme) l
 	ramCol := th.Pal.StatusCaution
 	if s.ramGuardActive {
 		ramVal = "Active"
-		ramCol = th.Pal.StatusNominal
+		ramCol = th.Pal.TextSecondary
 	}
 	return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -874,6 +874,9 @@ func (s *StartScreen) layoutLocalExplorer(gtx layout.Context, th *theme.Theme, c
 
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutQuickStartGuide(gtx, th)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.DockHeader(gtx, th, "Local Projects", func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, ShortenPath(s.projectsDir, 44))
 				lbl.TextSize = unit.Sp(12)
@@ -920,6 +923,71 @@ func (s *StartScreen) layoutLocalExplorer(gtx layout.Context, th *theme.Theme, c
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
+func (s *StartScreen) layoutQuickStartGuide(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	w := gtx.Constraints.Max.X
+	steps := [3]struct {
+		num   string
+		title string
+	}{
+		{"1", "Pick a template or blank canvas"},
+		{"2", "Shape & pack systems in 3D"},
+		{"3", "Simulate, verify & export drawings"},
+	}
+
+	macro := op.Record(gtx.Ops)
+	dims := layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layoutQuickStepCell(gtx, th, steps[0].num, steps[0].title)
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layoutQuickStepCell(gtx, th, steps[1].num, steps[1].title)
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layoutQuickStepCell(gtx, th, steps[2].num, steps[2].title)
+			}),
+		)
+	})
+	call := macro.Stop()
+
+	h := dims.Size.Y
+	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
+	call.Add(gtx.Ops)
+	return layout.Dimensions{Size: image.Pt(w, h)}
+}
+
+func layoutQuickStepCell(gtx layout.Context, th *theme.Theme, num, text string) layout.Dimensions {
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			sz := gtx.Dp(unit.Dp(18))
+			rect := image.Rect(0, 0, sz, sz)
+			rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
+			paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+			cgtx := gtx
+			cgtx.Constraints = layout.Exact(image.Pt(sz, sz))
+			return layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, num)
+				lbl.TextSize = unit.Sp(12)
+				lbl.Font.Weight = font.SemiBold
+				lbl.Color = th.Pal.TextPrimary
+				return lbl.Layout(gtx)
+			})
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, text)
+			lbl.TextSize = unit.Sp(12)
+			lbl.Color = th.Pal.TextSecondary
+			lbl.MaxLines = 1
+			return lbl.Layout(gtx)
+		}),
+	)
+}
+
 func (s *StartScreen) layoutLocalEmptyState(gtx layout.Context, th *theme.Theme, filter string) layout.Dimensions {
 	for s.emptyNewProjBtn.Clicked(gtx) {
 		gtx.Execute(key.FocusCmd{Tag: &s.nameEd})
@@ -963,7 +1031,7 @@ func (s *StartScreen) layoutLocalEmptyState(gtx layout.Context, th *theme.Theme,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return industrialButton(gtx, th, &s.emptyNewProjBtn, "Focus New Project", true, false, 32)
+							return industrialButton(gtx, th, &s.emptyNewProjBtn, "Focus New Project", false, false, 32)
 						}),
 						layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1019,7 +1087,7 @@ func (s *StartScreen) layoutLocalProjectRow(
 				if ent.Encrypted {
 					return industrialBadge(gtx, th, "LOCKED", components.ToneCaution)
 				}
-				return industrialBadge(gtx, th, "OPEN", components.ToneNominal)
+				return industrialBadge(gtx, th, "OPEN", components.ToneNeutral)
 			case 2:
 				lbl := material.Body2(th.Mat, formatBytes(ent.SizeBytes))
 				lbl.TextSize = unit.Sp(12.5)
@@ -1719,7 +1787,7 @@ func (s *StartScreen) layoutInspectorRows(
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									rect := image.Rect(0, 0, boxPx, boxPx)
 									if s.encryptCheck.Value {
-										paint.FillShape(gtx.Ops, th.Pal.StatusNominal, clip.Rect(rect).Op())
+										paint.FillShape(gtx.Ops, th.Pal.TextSecondary, clip.Rect(rect).Op())
 										var p clip.Path
 										p.Begin(gtx.Ops)
 										p.MoveTo(f32.Pt(float32(boxPx)*0.20, float32(boxPx)*0.52))
@@ -1875,7 +1943,7 @@ func (s *StartScreen) layoutStatusBar(gtx layout.Context, th *theme.Theme, ctrl 
 	ramCol := th.Pal.StatusCaution
 	if s.ramGuardActive {
 		ramLabel = "RAM Guard: PR_SET_DUMPABLE=0"
-		ramCol = th.Pal.StatusNominal
+		ramCol = th.Pal.TextSecondary
 	}
 
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(sgtx,

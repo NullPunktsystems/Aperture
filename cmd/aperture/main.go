@@ -66,6 +66,7 @@ type launchOpts struct {
 	gpuName       string
 	gpuVRAMGB     int
 	allowHumanMCP bool
+	noDiscordRPC  bool
 }
 
 func main() {
@@ -89,6 +90,7 @@ func main() {
 	flag.StringVar(&opts.gpuName, "gpu-name", "", "Custom GPU hardware label override for status bar and hardware telemetry")
 	flag.IntVar(&opts.gpuVRAMGB, "gpu-vram", 0, "Optional custom GPU VRAM size in GB when -gpu-name is set")
 	flag.BoolVar(&opts.allowHumanMCP, "allow-human-mcp", false, "Allow external MCP human-interaction usability testing input injection")
+	flag.BoolVar(&opts.noDiscordRPC, "no-discord-rpc", false, "Disable Discord Rich Presence local IPC")
 	flag.Parse()
 
 	flag.Visit(func(f *flag.Flag) {
@@ -228,6 +230,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		})
 	}
 	defer ctrl.WipeSecretsOnShutdown()
+
+	discordEnabled := !opts.noDiscordRPC && !uiapp.DiscordRPCDisabledByEnv()
+	ctrl.InitDiscordRPC(discordEnabled)
+	defer ctrl.CloseDiscordRPC()
 
 	startScreen := panels.NewStartScreen("")
 	// Launch Start Screen when invoked bare (no explicit -ref/-open and no -ipc-socket) or with -start=true.
@@ -569,6 +575,18 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			return ctrl.SliceActive
 		case "toggle_mach":
 			return ctrl.ShowMachCone
+		case "workspace_standard":
+			ctrl.SetWorkspaceMode(uiapp.WorkspaceStandard)
+		case "workspace_expert":
+			ctrl.SetWorkspaceMode(uiapp.WorkspaceExpert)
+		case "toggle_discord_rpc":
+			next := !ctrl.DiscordRPCEnabled()
+			ctrl.SetDiscordRPCEnabled(next)
+			if next {
+				ctrl.LogConsole("RPC", "Discord Rich Presence enabled")
+			} else {
+				ctrl.LogConsole("RPC", "Discord Rich Presence disabled")
+			}
 		case "toggle_left_dock":
 			return ctrl.ShowLeftDock
 		case "toggle_loop_editor":
@@ -748,6 +766,18 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				panels.SetRegistrySchema(registry, uiSchema)
 				ctrl.LogConsole("UI", "Reloaded UI schema (%s)", uiSchema.SourceLabel())
 			}
+		case "workspace_standard":
+			ctrl.SetWorkspaceMode(uiapp.WorkspaceStandard)
+		case "workspace_expert":
+			ctrl.SetWorkspaceMode(uiapp.WorkspaceExpert)
+		case "toggle_discord_rpc":
+			next := !ctrl.DiscordRPCEnabled()
+			ctrl.SetDiscordRPCEnabled(next)
+			if next {
+				ctrl.LogConsole("RPC", "Discord Rich Presence enabled")
+			} else {
+				ctrl.LogConsole("RPC", "Discord Rich Presence disabled")
+			}
 		case "toggle_left_dock":
 			ctrl.ShowLeftDock = !ctrl.ShowLeftDock
 			if ctrl.ShowLeftDock {
@@ -881,6 +911,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	for {
 		switch e := w.Event().(type) {
 		case gioapp.DestroyEvent:
+			ctrl.CloseDiscordRPC()
 			return e.Err
 		case gioapp.FrameEvent:
 			start := time.Now()
@@ -900,6 +931,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			lastFrameAt = start
 			gtx := gioapp.NewContext(&ops, e)
 			dirty := ctrl.ConsumeDirty()
+			ctrl.SyncDiscordPresence()
 
 			// Apply any IPC-requested theme or unit changes on the UI goroutine
 			if ctrl.PendingTheme != "" {
@@ -1147,7 +1179,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				rightW = 272
 			}
 			aircraftPickerX := 0
-			topMenus := appendForeignAppsMenu(injectBoardImportMenu(compactHeaderMenus(uiSchema.Menus)), liveMesh)
+			topMenus := appendForeignAppsMenu(injectApertureMenuItems(compactHeaderMenus(uiSchema.Menus), ctrl), liveMesh)
 			for len(menuClicks) < len(topMenus) {
 				menuClicks = append(menuClicks, widget.Clickable{})
 			}
@@ -1345,10 +1377,18 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							var cols []layout.FlexChild
 
-							// Zone 0: Flush 36dp Docked Left CAD Tool Rail
-							cols = append(cols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return toolRail.Layout(gtx, th)
-							}))
+							activeKey := "cad_viewport_only"
+							if activeTab >= 0 && activeTab < len(uiSchema.Workspaces.DocTabs) {
+								activeKey = uiSchema.Workspaces.DocTabs[activeTab].LayoutKey
+							}
+							is3DWorkspace := activeKey == "cad_viewport_only"
+
+							// Zone 0: Flush 36dp Docked Left CAD Tool Rail (3D CAD workspace only)
+							if is3DWorkspace {
+								cols = append(cols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return toolRail.Layout(gtx, th)
+								}))
+							}
 
 							// Zone A: Left Dock (2D Cross-Section Loop Editor OR Interactive Feature Tree)
 							if ctrl.ShowLoopEditor {
@@ -1383,10 +1423,6 @@ func run(w *gioapp.Window, opts launchOpts) error {
 								var centerRows []layout.FlexChild
 
 								// Center Active Document View (switches to clean vertical stack when center width < 680dp)
-								activeKey := "cad_viewport_only"
-								if activeTab >= 0 && activeTab < len(uiSchema.Workspaces.DocTabs) {
-									activeKey = uiSchema.Workspaces.DocTabs[activeTab].LayoutKey
-								}
 								centerWidthDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
 								var activeLayout *dock.WorkspaceLayout
 								if centerWidthDp < 680 {
@@ -1402,12 +1438,16 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									return activeLayout.Root.Layout(gtx, th, registry)
 								}))
 
-								// Zone C: Collapsible Bottom Engineering Console Drawer (26dp collapsed / 150dp expanded)
-								centerRows = append(centerRows,
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return bottomDrawer.Layout(gtx, th)
-									}),
-								)
+								// Zone C: Collapsible Bottom Engineering Console Drawer (shown on 3D CAD tab,
+								// or on utility tabs only when explicitly expanded by the user).
+								drawerExp, _ := ctrl.BottomDrawerState()
+								if is3DWorkspace || drawerExp {
+									centerRows = append(centerRows,
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return bottomDrawer.Layout(gtx, th)
+										}),
+									)
+								}
 								return layout.Flex{Axis: layout.Vertical}.Layout(gtx, centerRows...)
 							}))
 
@@ -1451,7 +1491,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 							sgtx.Constraints = layout.Exact(image.Pt(totalW, barH))
 
 							syncText := "Synced"
-							syncCol := th.Pal.StatusNominal
+							syncCol := th.Pal.TextSecondary
 							if ctrl.IsComputing() {
 								syncText = "Solving..."
 								syncCol = th.Pal.AccentPrimary
@@ -1459,12 +1499,12 @@ func run(w *gioapp.Window, opts launchOpts) error {
 
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(sgtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.StatusCell(gtx, th, ctrl.SelectedComponentLabel(), th.Pal.AccentPrimary)
+									return components.StatusCell(gtx, th, ctrl.SelectedComponentLabel(), th.Pal.TextSecondary)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									bRep := ctrl.BuildabilitySnapshot()
 									bLabel := "BUILDABLE"
-									bCol := th.Pal.StatusNominal
+									bCol := th.Pal.TextSecondary
 									switch bRep.Status {
 									case dfm.StatusUnbuildable:
 										bLabel = fmt.Sprintf("UNBUILDABLE (%d)", bRep.BlockerCount)
@@ -1486,14 +1526,11 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									if lbl == "" {
 										lbl = "CPU: swrast (SSAA)"
 									}
-									col := color.NRGBA{}
-									if strings.HasPrefix(lbl, "Vulkan:") {
-										col = th.Pal.AccentPrimary
-									}
+									col := th.Pal.TextSecondary
 									return components.StatusCell(gtx, th, lbl, col)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.StatusCell(gtx, th, fmt.Sprintf("Server: %s (%d)", ctrl.ServerLabel, ctrl.OnlineUsers), th.Pal.StatusNominal)
+									return components.StatusCell(gtx, th, fmt.Sprintf("Server: %s (%d)", ctrl.ServerLabel, ctrl.OnlineUsers), th.Pal.TextSecondary)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return components.StatusCell(gtx, th, "Units: "+th.Units.String(), color.NRGBA{})
@@ -1508,7 +1545,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									if hasGPU {
 										if samples >= panels.LiveRTMaxSamples {
 											rtText = fmt.Sprintf("RT %d spp", panels.LiveRTMaxSamples)
-											rtCol = th.Pal.StatusNominal
+											rtCol = th.Pal.TextSecondary
 										} else {
 											rtText = fmt.Sprintf("RT %d/%d", samples, panels.LiveRTMaxSamples)
 											rtCol = th.Pal.AccentPrimary
@@ -1784,13 +1821,19 @@ func compactHeaderMenus(menus []schema.MenuDef) []schema.MenuDef {
 	return out
 }
 
-// injectBoardImportMenu adds "Import PCB (.np-board)…" into the File menu.
-func injectBoardImportMenu(menus []schema.MenuDef) []schema.MenuDef {
+// injectApertureMenuItems adds File -> Import PCB (.np-board)…,
+// View -> Workspace (Standard / Expert), and Tools -> Discord Rich Presence.
+func injectApertureMenuItems(menus []schema.MenuDef, ctrl *uiapp.Controller) []schema.MenuDef {
 	out := make([]schema.MenuDef, len(menus))
+	isExpert := ctrl != nil && ctrl.IsExpertWorkspace()
+	rpcOn := ctrl != nil && ctrl.DiscordRPCEnabled()
+
 	for i, m := range menus {
 		cp := m
 		cp.Items = append([]schema.MenuItemDef(nil), m.Items...)
-		if strings.EqualFold(strings.TrimSpace(m.Label), "file") {
+		lbl := strings.ToLower(strings.TrimSpace(m.Label))
+		switch lbl {
+		case "file":
 			hasImport := false
 			for _, it := range cp.Items {
 				if it.CommandID == "import_np_board" {
@@ -1807,6 +1850,28 @@ func injectBoardImportMenu(menus []schema.MenuDef) []schema.MenuDef {
 					},
 				)
 			}
+		case "view":
+			stdLabel := "  Workspace: Standard (Clean)"
+			expLabel := "  Workspace: Expert (Full Dock)"
+			if isExpert {
+				expLabel = "✓ Workspace: Expert (Full Dock)"
+			} else {
+				stdLabel = "✓ Workspace: Standard (Clean)"
+			}
+			cp.Items = append(cp.Items,
+				schema.MenuItemDef{Divider: true},
+				schema.MenuItemDef{Label: stdLabel, CommandID: "workspace_standard"},
+				schema.MenuItemDef{Label: expLabel, CommandID: "workspace_expert"},
+			)
+		case "tools":
+			rpcLabel := "  Discord Rich Presence"
+			if rpcOn {
+				rpcLabel = "✓ Discord Rich Presence"
+			}
+			cp.Items = append(cp.Items,
+				schema.MenuItemDef{Divider: true},
+				schema.MenuItemDef{Label: rpcLabel, CommandID: "toggle_discord_rpc"},
+			)
 		}
 		out[i] = cp
 	}

@@ -368,7 +368,7 @@ func (p *IronBirdBusPanel) layoutConnectedPCBStrip(gtx layout.Context, th *theme
 		if p.lastBench.MinBusVoltV < 24.0 {
 			busTone = components.ToneCritical
 		} else {
-			busTone = components.ToneNominal
+			busTone = components.ToneNeutral
 		}
 		tempStr = fmt.Sprintf("%.1f °C", p.lastBench.PeakBoardTempC)
 		if p.lastBench.PeakBoardTempC > 95.0 {
@@ -384,7 +384,7 @@ func (p *IronBirdBusPanel) layoutConnectedPCBStrip(gtx layout.Context, th *theme
 	linkCol := th.Pal.TextMuted
 	if snap.TraceConnected {
 		linkText = "TRACE LIVE"
-		linkCol = th.Pal.StatusNominal
+		linkCol = th.Pal.TextPrimary
 	} else if snap.Source != "" && snap.Source != "default" {
 		linkText = strings.ToUpper(snap.Source)
 		linkCol = th.Pal.AccentPrimary
@@ -394,7 +394,7 @@ func (p *IronBirdBusPanel) layoutConnectedPCBStrip(gtx layout.Context, th *theme
 	harnessTone := components.ToneNeutral
 	if snap.HarnessSeq > 0 {
 		harnessMassStr = fmt.Sprintf("%.1f g (%d)", snap.HarnessMassG, snap.HarnessBundleCount)
-		harnessTone = components.ToneNominal
+		harnessTone = components.ToneNeutral
 	}
 
 	hilStatusStr := "STANDBY"
@@ -409,14 +409,14 @@ func (p *IronBirdBusPanel) layoutConnectedPCBStrip(gtx layout.Context, th *theme
 			hilTone = components.ToneCritical
 		} else {
 			hilStatusStr = fmt.Sprintf("%s · OK (%.1fV)", coreLabel, snap.HILBusVoltV)
-			hilTone = components.ToneNominal
+			hilTone = components.ToneNeutral
 		}
 	}
 
 	kpis := []components.KPI{
 		{Label: "Board ID", Value: boardID, Tone: components.ToneAccent},
 		{Label: "Size (L×W)", Value: fmt.Sprintf("%.0f×%.0f mm", bp.LengthMM, bp.WidthMM), Tone: components.ToneNeutral},
-		{Label: "Mass / M3", Value: fmt.Sprintf("%.1f g · %d×M3", snap.TotalMassG, len(snap.Standoffs)), Tone: components.ToneNominal},
+		{Label: "Mass / M3", Value: fmt.Sprintf("%.1f g · %d×M3", snap.TotalMassG, len(snap.Standoffs)), Tone: components.ToneNeutral},
 		{Label: "3D Harness Mass", Value: harnessMassStr, Tone: harnessTone},
 		{Label: "Virtual HIL", Value: hilStatusStr, Tone: hilTone},
 		{Label: "28V Sag / Temp", Value: busSagStr + " · " + tempStr, Tone: busTone},
@@ -464,7 +464,7 @@ func (p *IronBirdBusPanel) layoutConnectedPCBStrip(gtx layout.Context, th *theme
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.ActionButton(gtx, th, &p.btnEditInTrace, "Edit PCB in Trace…", true, color.NRGBA{}, func() {
+						return components.ActionButton(gtx, th, &p.btnEditInTrace, "Edit PCB in Trace…", false, color.NRGBA{}, func() {
 							p.EditPCBInTrace()
 						})
 					}),
@@ -498,7 +498,7 @@ func (p *IronBirdBusPanel) layoutConnectedPCBStrip(gtx layout.Context, th *theme
 					if snap.LastActionErr {
 						lbl.Color = th.Pal.StatusCritical
 					} else {
-						lbl.Color = th.Pal.StatusNominal
+						lbl.Color = th.Pal.TextPrimary
 					}
 					return lbl.Layout(gtx)
 				})
@@ -588,9 +588,9 @@ func (p *IronBirdBusPanel) layoutBusAPIsTab(gtx layout.Context, th *theme.Theme)
 	}
 	kpis := []components.KPI{
 		{Label: "Installed Parts", Value: fmt.Sprintf("%d", len(apis)), Tone: components.ToneNeutral},
-		{Label: "Active Bus Nodes", Value: fmt.Sprintf("%d", activeBus), Tone: components.ToneNominal},
+		{Label: "Active Bus Nodes", Value: fmt.Sprintf("%d", activeBus), Tone: components.ToneNeutral},
 		{Label: "Wire Protocols", Value: fmt.Sprintf("%d", len(protoSet)), Tone: components.ToneAccent},
-		{Label: "Mounted .np-board", Value: mountedID, Tone: components.ToneNominal},
+		{Label: "Mounted .np-board", Value: mountedID, Tone: components.ToneNeutral},
 	}
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -635,7 +635,7 @@ func (p *IronBirdBusPanel) layoutIronBirdTab(gtx layout.Context, th *theme.Theme
 	var kpis []components.KPI
 	if p.lastBench != nil {
 		verdict := "PASS"
-		vTone := components.ToneNominal
+		vTone := components.ToneNeutral
 		if !p.lastBench.Pass {
 			verdict = "FAULT"
 			vTone = components.ToneCritical
@@ -815,9 +815,9 @@ func (p *IronBirdBusPanel) layoutFirmwareTab(gtx layout.Context, th *theme.Theme
 	preview := "// Click 'Write C99 + HAL to Disk' to generate firmware."
 	if fw != nil {
 		kpis[0].Value = fmt.Sprintf("%d", fw.DeviceCount)
-		kpis[0].Tone = components.ToneNominal
+		kpis[0].Tone = components.ToneNeutral
 		kpis[1].Value = fmt.Sprintf("%d", fw.ChannelCount)
-		kpis[1].Tone = components.ToneNominal
+		kpis[1].Tone = components.ToneNeutral
 		kpis[2].Value = fmt.Sprintf("%.1f KB", float64(len(fw.DriverHeader))/1024.0)
 		kpis[3].Value = fmt.Sprintf("%.1f KB", float64(len(fw.FirmwareC))/1024.0)
 		lines := strings.Split(fw.FirmwareC, "\n")
@@ -835,7 +835,7 @@ func (p *IronBirdBusPanel) layoutFirmwareTab(gtx layout.Context, th *theme.Theme
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.ActionButton(gtx, th, &p.btnWriteDisk, "Write C99 + HAL to Disk", true, color.NRGBA{}, func() {
+					return components.ActionButton(gtx, th, &p.btnWriteDisk, "Write C99 + HAL to Disk", false, color.NRGBA{}, func() {
 						_, _ = p.ExportFirmwareToDir("")
 					})
 				}),
@@ -848,7 +848,7 @@ func (p *IronBirdBusPanel) layoutFirmwareTab(gtx layout.Context, th *theme.Theme
 						col = th.Pal.StatusCritical
 					} else if p.lastExportPath != "" {
 						msg = "Saved to " + p.lastExportPath
-						col = th.Pal.StatusNominal
+						col = th.Pal.TextPrimary
 					}
 					lbl := material.Body2(th.Mat, msg)
 					lbl.TextSize = unit.Sp(11.5)

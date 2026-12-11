@@ -554,7 +554,7 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 	paint.FillShape(gtx.Ops, contourCol, clip.Stroke{Path: ring.End(), Width: 1.8}.Op())
 
 	// Draw numbered draggable vertices
-	magenta := color.NRGBA{R: 0xE8, G: 0x79, B: 0xF9, A: 0xFF}
+	magenta := th.Pal.AccentPrimary
 	amber := color.NRGBA{R: 0xF5, G: 0x9E, B: 0x0B, A: 0xFF}
 	labelStride := 1
 	if len(verts) > 20 {

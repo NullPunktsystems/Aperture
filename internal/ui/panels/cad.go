@@ -186,7 +186,7 @@ func (p *ComponentTreePanel) layoutOutline(gtx layout.Context, th *theme.Theme, 
 				}
 				return p.btnReqJump.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					passed, total := computeQuickReqSummary(p.ctrl)
-					tone := components.ToneNominal
+					tone := components.ToneNeutral
 					if passed < total {
 						tone = components.ToneCaution
 					}
@@ -1183,11 +1183,11 @@ func (p *PropertyInspectorPanel) movingTabRows(gtx layout.Context, th *theme.The
 			)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			rcsTone := components.ToneNominal
+			rcsTone := components.ToneNeutral
 			if dRCS > 5.0 {
 				rcsTone = components.ToneCaution
 			}
-			clashTone := components.ToneNominal
+			clashTone := components.ToneNeutral
 			clashBadge := "CLEAR"
 			if len(c.LiveClashes) > 0 {
 				clashTone = components.ToneCritical
