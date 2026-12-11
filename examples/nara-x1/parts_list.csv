@@ -1,0 +1,34 @@
+SheetID,PartID,PartName,PartNumber,Category,MassKg,Material,Scale,SVGFile
+SET01-GA-001,GENERAL_ARRANGEMENT,General Arrangement (3-View + Sections),AS-AC01-00-01-001,master,0.00,CFRP IM7/8552 + Ti-6Al-4V,1:75,blueprints/00_general_arrangement.svg
+PART-FUS-01-CHINEDFU,chined_fuselage,Chined Waverider Lifting-Body Fuselage,AS-AC01-FUS01,fuselage,0.00,CFRP IM7/8552 + Ti-6Al-4V,1:60,blueprints/01_chined_waverider_lifting_body_fuselage.svg
+PART-FUS-02-CANOPY,canopy,Frameless Gold-ITO Stealth Bubble Canopy,AS-AC01-FUS02,canopy,0.00,CFRP IM7/8552 + Ti-6Al-4V,1:12,blueprints/02_frameless_gold_ito_stealth_bubble_canopy.svg
+PART-FUS-03-NACELLER,nacelle_right,Right DSI Intake & S-Duct Engine Nacelle,AS-AC01-FUS03,fuselage,0.00,CFRP IM7/8552 + Ti-6Al-4V,1:40,blueprints/03_right_dsi_intake_s_duct_engine_nacelle.svg
+PART-FUS-04-NACELLEL,nacelle_left,Left DSI Intake & S-Duct Engine Nacelle,AS-AC01-FUS04,fuselage,0.00,CFRP IM7/8552 + Ti-6Al-4V,1:40,blueprints/04_left_dsi_intake_s_duct_engine_nacelle.svg
+PART-WING-01-MAINWING,main_wing,Forward Lower Main Wing (+33° Swept Diamond Truss),AS-AC01-WNG01,wing,0.00,CFRP IM7/8552 + Ti-6Al-4V,1:40,blueprints/05_forward_lower_main_wing_33_swept_diamond_truss.svg
+PART-WING-02-FOREBODY,forebody_lerx,Blended Supersonic Forebody LERX Strake,AS-AC01-WNG02,wing,0.00,CFRP IM7/8552 + Ti-6Al-4V,1:10,blueprints/06_blended_supersonic_forebody_lerx_strake.svg
+PART-WING-03-HSTAB,hstab,Aft Upper Joined Wing (-25° Forward-Swept Anhedral),AS-AC01-WNG03,tail,0.00,CFRP IM7/8552 + Ti-6Al-4V,1:20,blueprints/07_aft_upper_joined_wing_25_forward_swept_anhedral.svg
+PART-WING-04-VTAIL,vtail,Twin Canted Dorsal Pylon Fins (28° Cant),AS-AC01-WNG04,tail,0.00,CFRP IM7/8552 + Ti-6Al-4V,1:20,blueprints/08_twin_canted_dorsal_pylon_fins_28_cant.svg
+PART-NAC-01-SDUCTNAC,sduct_nacelle,Twin S-Duct DSI Stealth Nacelles,AS-AC01-NAC01,nacelle,0.00,CFRP IM7/8552 + Ti-6Al-4V,1:40,blueprints/09_twin_s_duct_dsi_stealth_nacelles.svg
+PART-HW-01-NOSEAESA,nose_aesa_radar,AN/APG-77 Class X-Band AESA Radar Array,AS-AC01-HW01,avionics,255.00,AL 6061-T6 CHASSIS / ARINC 404A,1:8,blueprints/10_an_apg_77_class_x_band_aesa_radar_array.svg
+PART-HW-02-NOSEEOTS,nose_eots,Faceted Electro-Optical Targeting System (EOTS/IRST),AS-AC01-HW02,avionics,58.00,AL 6061-T6 CHASSIS / ARINC 404A,1:3,blueprints/11_faceted_electro_optical_targeting_system_eots_irst.svg
+PART-HW-03-PILOTCOC,pilot_cockpit,ACES II Ejection Seat & Pressurized Cockpit Tub,AS-AC01-HW03,cockpit,245.00,AL 7075-T651 AMS 4078,1:8,blueprints/12_aces_ii_ejection_seat_pressurized_cockpit_tub.svg
+PART-HW-04-NOSEGEAR,nose_gear_bay,Retractable Nose Landing Gear & Wheel Well,AS-AC01-HW04,gear,145.00,300M ULTRA-HIGH-STRENGTH STEEL,1:6,blueprints/13_retractable_nose_landing_gear_wheel_well.svg
+PART-HW-05-REFUELPR,refuel_probe,Retractable Probe-and-Drogue Inflight Refueling Probe,AS-AC01-HW05,fuel,42.00,AL 2024-T3 + AMS-S-8802 B-2 SEALANT,1:6,blueprints/14_retractable_probe_and_drogue_inflight_refueling_probe.svg
+PART-HW-06-VULCANCA,vulcan_cannon,General Dynamics M61A2 20mm 6-Barrel Rotary Cannon + 511-rd Drum,AS-AC01-HW06,weapons,245.00,AL 7075-T651 AMS 4078,1:8,blueprints/15_general_dynamics_m61a2_20mm_6_barrel_rotary_cannon_511_rd_drum.svg
+PART-HW-07-AVIONICS,avionics_ecs,Integrated Core Processor & PAO Liquid-Cooling ECS Rack,AS-AC01-HW07,avionics,165.00,AL 6061-T6 CHASSIS / ARINC 404A,1:5,blueprints/16_integrated_core_processor_pao_liquid_cooling_ecs_rack.svg
+PART-HW-08-FWDFUELT,fwd_fuel_tank,Internal Fuselage Conformal Fuel Tank,AS-AC01-HW08,fuel,1343.00,AL 2024-T3 + AMS-S-8802 B-2 SEALANT,1:10,blueprints/17_internal_fuselage_conformal_fuel_tank.svg
+PART-HW-09-FUELMANI,fuel_manifold,Braided Ti-6Al-4V High-Pressure Fuel Transfer Line & Boost Manifold,AS-AC01-HW09,fuel,14.00,AL 2024-T3 + AMS-S-8802 B-2 SEALANT,1:8,blueprints/18_braided_ti_6al_4v_high_pressure_fuel_transfer_line_boost_manifold.svg
+PART-HW-10-BLEEDAIR,bleed_air_duct,High-Pressure Titanium Engine Bleed-Air & Anti-Ice Duct,AS-AC01-HW10,inlet_nozzle,48.00,AL 7075-T651 AMS 4078,1:6,blueprints/19_high_pressure_titanium_engine_bleed_air_anti_ice_duct.svg
+PART-HW-11-AFTFUELT,aft_fuel_tank,Internal Fuselage Conformal Fuel Tank,AS-AC01-HW11,fuel,1343.00,AL 2024-T3 + AMS-S-8802 B-2 SEALANT,1:10,blueprints/20_internal_fuselage_conformal_fuel_tank.svg
+PART-HW-12-MAINWEAP,main_weapons_bay,Main Ventral Internal Weapons Bay (6x AIM-120D),AS-AC01-HW12,weapons,1180.00,AL 7075-T651 AMS 4078,1:20,blueprints/21_main_ventral_internal_weapons_bay_6x_aim_120d.svg
+PART-HW-13-MAINGEAR,main_gear_bay,Retractable Main Landing Gear & Wheel Well,AS-AC01-HW13,gear,530.00,300M ULTRA-HIGH-STRENGTH STEEL,1:6,blueprints/22_retractable_main_landing_gear_wheel_well.svg
+PART-HW-14-FCSACTUA,fcs_actuators,Moog/Parker 5000 psi Electro-Hydrostatic Actuator (EHA),AS-AC01-HW14,avionics,29.00,AL 6061-T6 CHASSIS / ARINC 404A,1:3,blueprints/23_moog_parker_5000_psi_electro_hydrostatic_actuator_eha.svg
+PART-HW-15-HYDRESER,hyd_reservoir,"5,000 PSI Titanium Bootstrap Hydraulic Reservoir",AS-AC01-HW15,gear,38.00,300M ULTRA-HIGH-STRENGTH STEEL,1:3,blueprints/24_5_000_psi_titanium_bootstrap_hydraulic_reservoir.svg
+PART-HW-16-ALE47CM,ale47_cm,AN/ALE-47 Countermeasure Chaff/Flare Dispenser Pod,AS-AC01-HW16,weapons,56.00,AL 7075-T651 AMS 4078,1:3,blueprints/25_an_ale_47_countermeasure_chaff_flare_dispenser_pod.svg
+PART-HW-17-DSISDUCT,dsi_s_duct,Diverterless Supersonic Inlet (DSI) S-Duct,AS-AC01-HW17,inlet_nozzle,370.00,AL 7075-T651 AMS 4078,1:25,blueprints/26_diverterless_supersonic_inlet_dsi_s_duct.svg
+PART-HW-18-MAINENGI,main_engine,GE Aerospace F414-GE-400 Afterburning Turbofan,AS-AC01-HW18,engine,2220.00,TI-6AL-4V / INCONEL 718 HOT SECTION,1:20,blueprints/27_ge_aerospace_f414_ge_400_afterburning_turbofan.svg
+PART-HW-19-EXHAUSTS,exhaust_shroud,Titanium Insulated Exhaust Tailpipe & Ejector Shroud,AS-AC01-HW19,inlet_nozzle,270.00,AL 7075-T651 AMS 4078,1:10,blueprints/28_titanium_insulated_exhaust_tailpipe_ejector_shroud.svg
+PART-HW-20-DORSALSP,dorsal_speedbrake,Dorsal Hydraulic Split Speedbrake Panel + Actuator,AS-AC01-HW20,gear,48.00,IM7/8552 CFRP + TI-6AL-4V HINGE,1:8,blueprints/29_dorsal_hydraulic_split_speedbrake_panel_actuator.svg
+PART-HW-21-ARRESTIN,arresting_tailhook,Carrier/Emergency Runway Arresting Tailhook Assembly,AS-AC01-HW21,gear,96.00,300M FORGED STEEL + 17-4PH SHOE,1:8,blueprints/30_carrier_emergency_runway_arresting_tailhook_assembly.svg
+PART-AERO-LOADS-001,AERO_LOADS_ENVELOPE,"Aerodynamic Loads, Area Rule & V-n Envelope",AS-AC01-AERO01,aero,0.00,CFRP IM7/8552 + Ti-6Al-4V,1:10,blueprints/31_aero_loads_area_rule_vn.svg
+PART-SYS-PLUMBING-001,SYSTEMS_PLUMBING,"Systems, Air Tunnels & Fuel Plumbing",AS-AC01-SYS01,systems,0.00,CFRP IM7/8552 + Ti-6Al-4V,1:50,blueprints/32_systems_plumbing_bom.svg

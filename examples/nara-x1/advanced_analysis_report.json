@@ -1,0 +1,401 @@
+{
+  "aerothermal_mach2": {
+    "altitude_m": 14000,
+    "mach": 2,
+    "zones": [
+      {
+        "kind": "nose_radome",
+        "material": "Ti-6Al-4V",
+        "status": "PASS",
+        "t_eq_c": 112.10258928354574,
+        "t_eq_k": 385.2525892835457,
+        "t_rec_k": 389.96999999999997,
+        "t_stag_k": 389.96999999999997,
+        "temp_margin_k": 364.7474107164543,
+        "thermal_stress_mpa": 45.06948104001028,
+        "zone": "Nose Radome"
+      },
+      {
+        "kind": "leading_edge",
+        "material": "Ti-6Al-4V",
+        "status": "PASS",
+        "t_eq_c": 112.0829509935432,
+        "t_eq_k": 385.23295099354317,
+        "t_rec_k": 389.96999999999997,
+        "t_stag_k": 389.96999999999997,
+        "temp_margin_k": 364.76704900645683,
+        "thermal_stress_mpa": 54.07184548701652,
+        "zone": "Wing Leading Edge"
+      },
+      {
+        "kind": "wing_skin",
+        "material": "Ti-6Al-4V",
+        "status": "PASS",
+        "t_eq_c": 94.07144240497479,
+        "t_eq_k": 367.22144240497477,
+        "t_rec_k": 371.2708761820374,
+        "t_stag_k": 389.96999999999997,
+        "temp_margin_k": 382.77855759502523,
+        "thermal_stress_mpa": 36.246119626450366,
+        "zone": "Wing Box Skin"
+      },
+      {
+        "kind": "tail_skin",
+        "material": "Ti-6Al-4V",
+        "status": "PASS",
+        "t_eq_c": 94.38664655219128,
+        "t_eq_k": 367.53664655219126,
+        "t_rec_k": 371.2708761820374,
+        "t_stag_k": 389.96999999999997,
+        "temp_margin_k": 382.46335344780874,
+        "thermal_stress_mpa": 36.400361623849285,
+        "zone": "Tail / Stabilizer Skin"
+      }
+    ]
+  },
+  "aircraft": "Nara-X1",
+  "airfoil_lab": [
+    {
+      "cd_min": 0.0018409396392335634,
+      "cl_max": 0.9974234807022897,
+      "ld_max": 193.46474113335273,
+      "name": "NACA4 2405"
+    },
+    {
+      "cd_min": 0.0014278208165213818,
+      "cl_max": 0.5880247694604289,
+      "ld_max": 203.70355460122047,
+      "name": "NACA4 2404"
+    },
+    {
+      "cd_min": 0.000997644116298391,
+      "cl_max": 0.4631532442442138,
+      "ld_max": 24.2857195732455,
+      "name": "NACA4 0004"
+    }
+  ],
+  "cad_and_blueprints": {
+    "3mf_bytes": 2615,
+    "blueprint_files_extracted": 36,
+    "blueprint_zip_bytes": 2046905,
+    "cmm_points": 243,
+    "composite_max_drop_off": 0.0006128654970760286,
+    "composite_plies": 16,
+    "composite_thick_mm": 2.096,
+    "gltf2_bytes": 192114,
+    "iges_bytes": 1620,
+    "step_ap242_bytes": 8728
+  },
+  "evo_map_elites": {
+    "archive_filled": 5,
+    "baseline_metrics": {
+      "CD_wave": 0.00184449780814243,
+      "CL": 0.3337072346369185,
+      "L_D": 12.566176021532796,
+      "frontal_rcs_dbsm": -30.05078481243324,
+      "sweep_deg": 33,
+      "wing_mass_kg": 7635.401487682486
+    },
+    "baseline_score": -32.08507274643755,
+    "best_metrics": {
+      "CD_wave": 0.001527212068597655,
+      "CL": 0.31534666507046777,
+      "L_D": 11.65604767445235,
+      "frontal_rcs_dbsm": -25.016466385916573,
+      "sweep_deg": 33.16803832793646,
+      "wing_mass_kg": 6820.547094246593
+    },
+    "best_score": -28.629984420942954,
+    "elapsed_ms": 185,
+    "suite_models_loaded": 7,
+    "suite_status": [
+      {
+        "id": "airfoil",
+        "filename": "airfoil_surrogate_v1.json.gz",
+        "loaded": true,
+        "name": "AirfoilSurrogate-v1",
+        "version": "1.0.0",
+        "trained_on_gpu": "NVIDIA A100-SXM4-40GB",
+        "num_samples": 49697,
+        "val_r2": 0.963400890850539,
+        "val_mae": 0.17591084086430786,
+        "coverage_95": 0.9736418511066398,
+        "input_dim": 12,
+        "output_dim": 6
+      },
+      {
+        "id": "fighter_wing",
+        "filename": "fighter_wing_surrogate_v1.json.gz",
+        "loaded": true,
+        "name": "FighterWingStealthSurrogate-v1",
+        "version": "1.0.0",
+        "trained_on_gpu": "NVIDIA A100-SXM4-40GB",
+        "num_samples": 50000,
+        "val_r2": 0.8580214712794652,
+        "val_mae": 1.0350953465819275,
+        "coverage_95": 0.9907238095238096,
+        "input_dim": 10,
+        "output_dim": 7
+      },
+      {
+        "id": "stealth_rcs",
+        "filename": "stealth_rcs_v1.json.gz",
+        "loaded": true,
+        "name": "StealthRCS-v1",
+        "version": "1.0.0",
+        "trained_on_gpu": "NVIDIA A100-SXM4-40GB",
+        "num_samples": 35000,
+        "val_r2": 0.9125589332129842,
+        "val_mae": 2.803456946417544,
+        "coverage_95": 0.936152380952381,
+        "input_dim": 12,
+        "output_dim": 5
+      },
+      {
+        "id": "propulsion_cycle",
+        "filename": "propulsion_cycle_v1.json.gz",
+        "loaded": true,
+        "name": "PropulsionCycle-v1",
+        "version": "1.0.0",
+        "trained_on_gpu": "NVIDIA A100-SXM4-40GB",
+        "num_samples": 57849,
+        "val_r2": 0.8299406041089664,
+        "val_mae": 7.234987700415695,
+        "coverage_95": 0.9978297610816624,
+        "input_dim": 10,
+        "output_dim": 6
+      },
+      {
+        "id": "fbw_autotuner",
+        "filename": "fbw_autotuner_v1.json.gz",
+        "loaded": true,
+        "name": "FBWAutotuner-v1",
+        "version": "1.0.0",
+        "trained_on_gpu": "NVIDIA A100-SXM4-40GB",
+        "num_samples": 60000,
+        "val_r2": 0.9471452375380709,
+        "val_mae": 0.027423457656724555,
+        "coverage_95": 0.9912333333333333,
+        "input_dim": 14,
+        "output_dim": 10
+      },
+      {
+        "id": "structures_flutter",
+        "filename": "structures_flutter_v1.json.gz",
+        "loaded": true,
+        "name": "StructuresFlutter-v1",
+        "version": "1.0.0",
+        "trained_on_gpu": "NVIDIA A100-SXM4-40GB",
+        "num_samples": 50000,
+        "val_r2": 0.9882753938337467,
+        "val_mae": 4.593331181586524,
+        "coverage_95": 0.9807466666666667,
+        "input_dim": 12,
+        "output_dim": 5
+      },
+      {
+        "id": "inverse_designer",
+        "filename": "inverse_designer_v1.json.gz",
+        "loaded": true,
+        "name": "InverseDesigner-v1",
+        "version": "1.0.0",
+        "trained_on_gpu": "NVIDIA A100-SXM4-40GB",
+        "num_samples": 60000,
+        "val_r2": 0.996878143050924,
+        "val_mae": 0.18017453514013462,
+        "coverage_95": 0.9947870370370371,
+        "input_dim": 8,
+        "output_dim": 12
+      }
+    ]
+  },
+  "flight_6dof": {
+    "dt_s": 0.005,
+    "duration_s": 6,
+    "final_alt_m": 3333.134756994223,
+    "finite_stable": true,
+    "mass_kg": 13344.952066844093,
+    "max_pitch_rate_dps": 16.350854011839363,
+    "max_roll_rate_dps": 54.760469980299426,
+    "max_yaw_rate_dps": 7.322573540680231,
+    "surfaces_exercised": [
+      "inboard_flap",
+      "outboard_aileron",
+      "joined_elevator",
+      "ruddervator"
+    ]
+  },
+  "fsi": {
+    "altitude_m": 12000,
+    "cl_elastic": 0.3060190447905834,
+    "cl_rigid": 0.3656670442540867,
+    "converged": true,
+    "divergence_ratio_q_qd": 0.45990242381736174,
+    "dynamic_q_kpa": 34.763771230599694,
+    "iterations": 5,
+    "mach_equiv": 1.6,
+    "max_abs_twist_deg": 1.9794407191682166,
+    "max_tip_deflection_m": 0.3462397093237301,
+    "q_divergence_est_kpa": 75.58944991428274
+  },
+  "generated_at": "2026-12-11T11:35:42Z",
+  "isar": {
+    "bandwidth_ghz": 1.5,
+    "center_freq_ghz": 10,
+    "cross_range_res_m": 0.10776534575869046,
+    "hotspots": [
+      {
+        "rank": 1,
+        "down_range_m": 0.7908732853779079,
+        "cross_range_m": -0.33193843302059883,
+        "x_cad_m": 9.575105978401146,
+        "y_cad_m": -0.5245420547868836,
+        "z_cad_m": -0.1258069857551244,
+        "intensity_m2": 1.8197733257893616,
+        "intensity_dbsm": 2.6001729485883542,
+        "component_hint": "nacelle_left"
+      },
+      {
+        "rank": 2,
+        "down_range_m": 0.7895885939039197,
+        "cross_range_m": 0.39093856081637046,
+        "x_cad_m": 9.76096411706166,
+        "y_cad_m": 0.17403474013814116,
+        "z_cad_m": -0.4536544101921137,
+        "intensity_m2": 0.098412862087112,
+        "intensity_dbsm": -10.069481376619988,
+        "component_hint": "chined_fuselage"
+      },
+      {
+        "rank": 3,
+        "down_range_m": 0.8520743790901176,
+        "cross_range_m": 0.7631037396633971,
+        "x_cad_m": 9.917414511745209,
+        "y_cad_m": 0.5174077280655387,
+        "z_cad_m": -0.2959543976010909,
+        "intensity_m2": 0.09053230459102679,
+        "intensity_dbsm": -10.431964240851908,
+        "component_hint": "nacelle_right"
+      },
+      {
+        "rank": 4,
+        "down_range_m": 0.7884419865903284,
+        "cross_range_m": -1.5178285740309025,
+        "x_cad_m": 9.265835506795609,
+        "y_cad_m": -1.6693970972485097,
+        "z_cad_m": 0.11148458954993512,
+        "intensity_m2": 0.052607427167449226,
+        "intensity_dbsm": -12.789529374026571,
+        "component_hint": "nacelle_left"
+      },
+      {
+        "rank": 5,
+        "down_range_m": 0.7880412107132282,
+        "cross_range_m": 1.403892843902861,
+        "x_cad_m": 10.021647007578165,
+        "y_cad_m": 1.1528724112674484,
+        "z_cad_m": 0.5885643382604159,
+        "intensity_m2": 0.04139847988216105,
+        "intensity_dbsm": -13.830156055194333,
+        "component_hint": "nacelle_right"
+      },
+      {
+        "rank": 6,
+        "down_range_m": 0.3038998866991549,
+        "cross_range_m": 0.37768207100207174,
+        "x_cad_m": 9.290179035743963,
+        "y_cad_m": 0.2864570943452456,
+        "z_cad_m": -0.26603462199029804,
+        "intensity_m2": 0.0002536032712149488,
+        "intensity_dbsm": -35.95845148813022,
+        "component_hint": "main_wing"
+      }
+    ],
+    "nx": 32,
+    "ny": 32,
+    "peak_dbsm": 2.6001729485883542,
+    "range_res_m": 0.09993081933333334
+  },
+  "mission_sizing": {
+    "feasible": false,
+    "margins": [
+      {
+        "constraint_id": "stall",
+        "constraint_name": "Stall Speed",
+        "required": 5202.697576975663,
+        "actual": 2426.088412407964,
+        "margin": 2776.609164567699,
+        "margin_pct": 53.368644313585996,
+        "feasible": true
+      },
+      {
+        "constraint_id": "landing",
+        "constraint_name": "Landing Field Length",
+        "required": 5088.048038004385,
+        "actual": 2426.088412407964,
+        "margin": 2661.9596255964207,
+        "margin_pct": 52.31789491202375,
+        "feasible": true
+      },
+      {
+        "constraint_id": "takeoff",
+        "constraint_name": "Takeoff Field Length",
+        "required": 0.29527749901055805,
+        "actual": 1.4961495065773993,
+        "margin": 1.2008720075668413,
+        "margin_pct": 406.6926913126904,
+        "feasible": true
+      },
+      {
+        "constraint_id": "cruise",
+        "constraint_name": "Cruise Speed",
+        "required": 0.46532320880439415,
+        "actual": 1.4961495065773993,
+        "margin": 1.0308262977730052,
+        "margin_pct": 221.52909596356045,
+        "feasible": true
+      },
+      {
+        "constraint_id": "combat_turn",
+        "constraint_name": "Sustained Combat Turn",
+        "required": 0.5399530579226209,
+        "actual": 1.4961495065773993,
+        "margin": 0.9561964486547784,
+        "margin_pct": 177.08881070765378,
+        "feasible": true
+      },
+      {
+        "constraint_id": "ps_climb",
+        "constraint_name": "Specific Excess Power Climb",
+        "required": 1.714173760647859,
+        "actual": 1.4961495065773993,
+        "margin": -0.21802425407045978,
+        "margin_pct": -12.71891211239047,
+        "feasible": false
+      },
+      {
+        "constraint_id": "service_ceiling",
+        "constraint_name": "Service Ceiling",
+        "required": 0.7643433035299747,
+        "actual": 1.4961495065773993,
+        "margin": 0.7318062030474246,
+        "margin_pct": 95.74313003956682,
+        "feasible": true
+      },
+      {
+        "constraint_id": "supersonic_dash",
+        "constraint_name": "Supersonic Dash",
+        "required": 0.6574855935162315,
+        "actual": 1.4961495065773993,
+        "margin": 0.8386639130611678,
+        "margin_pct": 127.55624173846839,
+        "feasible": true
+      }
+    ],
+    "optimal_tw": 1.5217126102106313,
+    "optimal_ws": 5050,
+    "tw_ab": 1.4961495065773993,
+    "ws_pa": 2426.088412407964
+  },
+  "revision": "rev:4c8d2628f4cfb9a05f4317dbc1d8033c22d515d3d2df1dcb0b45cba0c9360e51"
+}

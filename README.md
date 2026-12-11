@@ -12,9 +12,9 @@ Built in Go with Gio + Hardware Vulkan 4× MSAA (no Electron) · **110** OEM/ATA
 
 <br />
 
-<img src="docs/images/hero_dark_vulkan.png" alt="Daphne-02 forward-swept stealth interceptor in Aperture native Vulkan 4x MSAA PBR 3D viewport" width="100%" />
+<img src="docs/images/hero_dark_vulkan.png" alt="Nara-X1 rhomboid diamond joined-wing stealth demonstrator in Aperture native Vulkan 4x MSAA PBR 3D viewport" width="100%" />
 
-*Featured example: [`Daphne-02`](examples/daphne-02/) (`-26°` forward-swept stealth interceptor, `16,074 kg`, `BUILDABLE 0B/0W`, `CERTIFIABLE 3/3`, `MIL-STD-1797 Level 1`, 34 ASME Y14.5 / ISO 128 blueprints).*
+*Featured example: [`Nara-X1`](examples/nara-x1/) (rhomboid diamond joined-wing supersonic stealth demonstrator, `13,345 kg`, `L/D = 11.47`, `+10.83% MAC`, `T/W = 1.50 AB`, `BUILDABLE 0B/0W`, `CERTIFIABLE 3/3`, 33 ASME Y14.5 / ISO 128 blueprints).*
 
 </div>
 
@@ -30,12 +30,12 @@ Edit parts in 3D with working Move (`G`), Scale (`S`), and Rotate (`R`) gizmos, 
 <table>
   <tr>
     <td width="50%">
-      <img src="docs/images/shaded_with_edges.png" alt="Daphne-02 in Vulkan Shaded with Edges CAD mode showing black topological hard edges, normal-mapped panel seams, gold emblems, and 18-petal C-D nozzles" width="100%" />
-      <p align="center"><em>Shaded with Edges CAD mode: topological hard edges, grazing silhouette contours, staggered panel-gap normal maps, and flush 18-petal C-D nozzles</em></p>
+      <img src="docs/images/shaded_with_edges.png" alt="Nara-X1 in Vulkan Shaded with Edges CAD mode showing closed 3D diamond joined-wing truss, black topological hard edges, normal-mapped panel seams, gold emblems, and 18-petal C-D nozzles" width="100%" />
+      <p align="center"><em>Shaded with Edges CAD mode: closed 3D diamond joined-wing truss, topological hard edges, staggered panel-gap normal maps, gold emblems, and flush 18-petal C-D nozzles</em></p>
     </td>
     <td width="50%">
-      <img src="docs/images/xray_cutaway.png" alt="Daphne-02 X-Ray cutaway showing twin EJ200 turbofans, Caret S-ducts, AESA radar, ACES II cockpit, M61A2 Vulcan cannon, conformal fuel cells, weapons bay, landing gear, and afterburner plumes" width="100%" />
-      <p align="center"><em>X-Ray cutaway on Daphne-02: inspect twin EJ200 turbofans, Caret S-ducts, M61A2 Vulcan cannon, conformal fuel cells, AESA radar, ACES II cockpit, weapons bay, and exhaust plumes</em></p>
+      <img src="docs/images/xray_cutaway.png" alt="Nara-X1 X-Ray cutaway showing twin F414 turbofans, DSI S-ducts, AESA radar, ACES II cockpit, M61A2 Vulcan cannon, conformal fuel cells, weapons bay, landing gear, and afterburner plumes" width="100%" />
+      <p align="center"><em>X-Ray cutaway on Nara-X1: inspect twin F414-GE-400 turbofans, DSI S-ducts, M61A2 Vulcan cannon, conformal fuel cells, AESA radar, ACES II cockpit, weapons bay, and exhaust plumes</em></p>
     </td>
   </tr>
 </table>
@@ -53,14 +53,14 @@ Every placement recalculates built-up mass, center of gravity, inertia, rotated-
 Sweep a **360° radar cross-section polar** across VHF through Ku bands with PEC, Ferrite, Salisbury, or Jaumann RAM coatings. Project **3D hot-spot reflections** onto the airframe, audit leading- and trailing-edge planform alignment, inspect MWIR/LWIR engine heat signatures, and compare **first-look / first-shot BVR detection ranges** against rival fighters, SAMs, and AWACS.
 
 <p align="center">
-  <img src="docs/images/stealth_radar.png" alt="Stealth and Radar Studio on Daphne-02 showing 360-degree RCS polar, edge alignment audit, and BVR detection table" width="100%" />
+  <img src="docs/images/stealth_radar.png" alt="Stealth and Radar Studio on Nara-X1 showing 360-degree RCS polar, edge alignment audit, and BVR detection table" width="100%" />
 </p>
 
 ### Fly designs in 6-DOF with articulated 3D control surfaces
 Link flaps, ailerons, LE slats, elevators, canards, and twin V-tail ruddervators to cockpit axes, custom switches, and sliders, then fly the aircraft in **6-DOF** (`FLY`). Split 3D control surfaces rotate around their swept hinge axes in live response to roll, pitch, yaw, and flap deployment with aerodynamic right-hand-rule directions. Inspect trimmed attitude, MIL-STD-1797 flying-qualities eigenmodes, Bode stability margins, and live RK4 maneuvers (`Pitch Doublet`, `4g Pull-Up`, `Roll`), or click **AI Auto-FBW Tune** to synthesize Level-1 pitch/roll/yaw PID gains in under a millisecond.
 
 <p align="center">
-  <img src="docs/images/live_fly_mode.png" alt="Flight Dynamics Studio on Daphne-02 showing 6-DOF PFD HUD, live RK4 Nz telemetry chart, and 3D viewport" width="100%" />
+  <img src="docs/images/live_fly_mode.png" alt="Flight Dynamics Studio on Nara-X1 showing 6-DOF PFD HUD, live RK4 Nz telemetry chart, and 3D viewport" width="100%" />
 </p>
 
 ### Evolve full aircraft with Differentiable MAP-Elites and 7 embedded Colab A100 AI models
@@ -69,16 +69,16 @@ Optimize **Full Aircraft** (11 coupled wing, tail, fuselage, propulsion, and CG 
 Aperture embeds **7 multi-seed 3-member ResNet-MLP ensembles** trained on **362,546 exact-physics samples** on NVIDIA A100 GPUs (verified to `< 1e-11` pure-Go vs PyTorch parity, with exact physics verification on every archive champion): `InverseDesigner-v1` (`R² = 0.9969`), `StructuresFlutter-v1` (`R² = 0.9883`), `AirfoilSurrogate-v1` (`R² = 0.9634`), `FBWAutotuner-v1` (`R² = 0.9471`), `StealthRCS-v1` (`R² = 0.9126`), `FighterWingStealthSurrogate-v1` (`R² = 0.8580`), and `PropulsionCycle-v1` (`R² = 0.8299`).
 
 <p align="center">
-  <img src="docs/images/evo_studio.png" alt="Evolution Studio on Daphne-02 showing 7/7 loaded Colab A100 AI models, Full Aircraft co-evolution, MAP-Elites, and configurable 5-500 evolution loops" width="100%" />
+  <img src="docs/images/evo_studio.png" alt="Evolution Studio on Nara-X1 showing 7/7 loaded Colab A100 AI models, Full Aircraft co-evolution, MAP-Elites, and configurable 5-500 evolution loops" width="100%" />
 </p>
 
 ### Generate ASME Y14.5 / ISO 128 blueprints and physics load sheets
 Generate multi-view ASME Y14.5-2018 / ISO 128-20 General Arrangement drawings in 10× user-space lossless SVG (`viewBox="0 0 8410 5940"` for razor-sharp text across all browsers). Sheet 1 GA separates line weights (`0.60 mm` OML and phantom cutting planes, `0.28 mm` functional seams, `0.20 mm` centerlines and dimensions), attaches Datums `A`/`B`/`C` and vector GD&T Feature Control Frames, slices all fuselage, canopy, twin-nacelle, and wing/tail bodies into uniform-scale `SEC 1-1..6-6` cross-sections, draws engineering airfoil sections `A-A..C-C` with chord, mean camber, incidence, and spar lines, and places a Top-Level Bill of Materials above the Title Block alongside a top-right Revision History Block.
 
-Every hardware assembly projects directly from its embedded Blender 5.1.1 3D mesh via spatial-grid Möller-Trumbore HLR (`>= 30°` hard creases and silhouettes only) into aligned Side, Top, Front, and Isometric 3D views plus planar 45°-hatched `SECTION A-A` and mechanism deployment arcs. Aperture also generates a physics-driven **Aerodynamic Loads, Area Rule & Flight Envelope** sheet (Eminton-Lord / Sears-Haack Area Rule, Mach 2.0 Shock-Expansion `Cp(x/c)`, `V-n` buffet diagram, and aero-load-driven wing rib schedules) and a full-scale **Systems, Air Tunnels & Fuel Plumbing** plan. Export an offline **`HTML+SVG ZIP`** portal (`index.html`), **STEP AP242**, **PDF/DXF**, CNC flat patterns, or SHA-256-signed **MIL-DTL-31000B TDP** archives. Browse the certified 34-sheet **`Daphne-02`** pack in [`examples/daphne-02/`](examples/daphne-02/).
+Every hardware assembly projects directly from its embedded Blender 5.1.1 3D mesh via spatial-grid Möller-Trumbore HLR (`>= 30°` hard creases and silhouettes only) into aligned Side, Top, Front, and Isometric 3D views plus planar 45°-hatched `SECTION A-A` and mechanism deployment arcs. Aperture also generates a physics-driven **Aerodynamic Loads, Area Rule & Flight Envelope** sheet (Eminton-Lord / Sears-Haack Area Rule, Mach 2.0 Shock-Expansion `Cp(x/c)`, `V-n` buffet diagram, and aero-load-driven wing rib schedules) and a full-scale **Systems, Air Tunnels & Fuel Plumbing** plan. Export an offline **`HTML+SVG ZIP`** portal (`index.html`), **STEP AP242**, **IGES**, **3MF**, **glTF 2.0**, **PDF/DXF**, CNC flat patterns, or SHA-256-signed **MIL-DTL-31000B TDP** archives. Browse the certified 33-sheet **`Nara-X1`** pack in [`examples/nara-x1/`](examples/nara-x1/).
 
 <p align="center">
-  <img src="docs/images/blueprints.png" alt="Daphne-02 Sheet 1 General Arrangement ASME Y14.5 / ISO 128 blueprint showing multi-body cross-sections, airfoil cuts, GD&T frames, and top-level BOM" width="100%" />
+  <img src="docs/images/blueprints.png" alt="Nara-X1 Sheet 1 General Arrangement ASME Y14.5 / ISO 128 blueprint showing rhomboid diamond joined-wing multi-body cross-sections, airfoil cuts, GD&T frames, and top-level BOM" width="100%" />
 </p>
 
 ### Encrypted projects, team server, and AI-native MCP
@@ -90,7 +90,7 @@ Attach any MCP client to `aperture-mcp` (**92 typed tools** over `stdio` or HTTP
 
 ## Performance & Benchmarks
 
-Measured on **AMD Ryzen 5 7600** (6C/12T), **AMD Radeon RX 9060 XT** (RADV Vulkan), and **32 GiB DDR5** running Linux / NixOS against [`examples/daphne-02/daphne_02.aperture`](examples/daphne-02/daphne_02.aperture) (`104,248` combined airframe + OEM triangles, `22` hardware assemblies, `34` ASME Y14.5 blueprints, `7` embedded ResNet-MLP ensembles totaling `3.36M` parameters).
+Measured on **AMD Ryzen 5 7600** (6C/12T), **AMD Radeon RX 9060 XT** (RADV Vulkan), and **32 GiB DDR5** running Linux / NixOS against [`examples/nara-x1/nara_x1.aperture`](examples/nara-x1/nara_x1.aperture) (`104k+` combined airframe + OEM triangles, `21` hardware assemblies, `33` ASME Y14.5 blueprints, `7` embedded ResNet-MLP ensembles totaling `3.36M` parameters).
 
 ### Startup & Cold Boot
 
@@ -99,13 +99,13 @@ Measured on **AMD Ryzen 5 7600** (6C/12T), **AMD Radeon RX 9060 XT** (RADV Vulka
 | `aperture-cli --help` cold start | **2.75 ms** | Pure Go (`CGO_ENABLED=0`), median of 5 runs |
 | `aperture-mcp` cold start + JSON-RPC init | **3.13 ms** | 92 registered MCP tools, median of 5 runs |
 | Native IDE Start Screen cold boot | **10.7 ms** | `NewControllerWithOptions` (`SkipDefaultBuild` + async evo init) |
-| Native IDE cold boot + open `daphne_02.aperture` | **477.5 ms** | Full `.aperture` load, integrated server, mesh build, and initial solvers |
+| Native IDE cold boot + open `nara_x1.aperture` | **477.5 ms** | Full `.aperture` load, integrated server, mesh build, and initial solvers |
 | Load `.aperture` project bundle from disk | **3.81 ms** | `925 KB` bundle with 22 hardware items and embedded 512 px decals |
 | Vulkan renderer initialization (`gpuvk.New`) | **25.85 ms** | Device selection, swapchain/MSAA targets, and SPIR-V pipelines |
 
 ### 3D Viewport, CAD Meshing & Blueprints
 
-| Workload (`Daphne-02`) | Measured Time | Throughput / Allocations |
+| Workload (`Nara-X1`) | Measured Time | Throughput / Allocations |
 | :--- | ---: | :--- |
 | Vulkan 1920×1080 4× MSAA `SHADED` (incl. CPU readback) | **0.74 ms/frame** | ~1,350 FPS equivalent (`104k` tris + normal-mapped seams + GPU decals) |
 | Vulkan 1920×1080 4× MSAA `EDGES` (SolidWorks hard edges) | **0.95 ms/frame** | ~1,050 FPS equivalent (`7,372` CAD hard edges + grazing silhouettes) |
@@ -146,20 +146,20 @@ cd aperture
 # 2. Enter the dev shell
 nix develop
 
-# 3. Open the certified Daphne-02 reference aircraft
-go run ./cmd/aperture -open examples/daphne-02/daphne_02.aperture
+# 3. Open the certified Nara-X1 reference aircraft
+go run ./cmd/aperture -open examples/nara-x1/nara_x1.aperture
 ```
 
 ### Launch flags
 
 ```bash
-# Open Daphne-02 in Technical Daylight CAD theme
-go run ./cmd/aperture -open examples/daphne-02/daphne_02.aperture -theme=light
+# Open Nara-X1 in Technical Daylight CAD theme
+go run ./cmd/aperture -open examples/nara-x1/nara_x1.aperture -theme=light
 
-# Open Daphne-02 in X-Ray Cutaway, Blueprint Studio, or Evolution Studio
-go run ./cmd/aperture -open examples/daphne-02/daphne_02.aperture -shading=xray
-go run ./cmd/aperture -open examples/daphne-02/daphne_02.aperture -mode=blueprint
-go run ./cmd/aperture -open examples/daphne-02/daphne_02.aperture -mode=evo
+# Open Nara-X1 in X-Ray Cutaway, Blueprint Studio, or Evolution Studio
+go run ./cmd/aperture -open examples/nara-x1/nara_x1.aperture -shading=xray
+go run ./cmd/aperture -open examples/nara-x1/nara_x1.aperture -mode=blueprint
+go run ./cmd/aperture -open examples/nara-x1/nara_x1.aperture -mode=optimize
 
 # Built-in presets or Start Screen
 go run ./cmd/aperture -ref=5thgen
@@ -187,7 +187,7 @@ go run ./cmd/aperture-server
 
 ## Example Aircraft & Built-in Presets
 
-- **[`examples/daphne-02/`](examples/daphne-02/)** — Complete certified **`Daphne-02`** `.aperture` bundle, 34 lossless ASME Y14.5 / ISO 128 SVG blueprints (including the Aero Loads / Area Rule / `V-n` sheet and 3D-projected hardware plans), offline HTML Engineering Review Dashboard (`index.html`), ZIP archive, BOM, and MCP certification report.
+- **[`examples/nara-x1/`](examples/nara-x1/)** — Complete certified **`Nara-X1`** `.aperture` bundle, 33 lossless ASME Y14.5 / ISO 128 SVG blueprints (including the Aero Loads / Area Rule / `V-n` sheet and 3D-projected hardware plans), STEP AP242 / IGES / 3MF / glTF 2.0 CAD exports, offline HTML Engineering Review Dashboard (`index.html`), ZIP archive, BOM, 7-suite multidisciplinary verification report, and MCP certification report.
 
 Switch between six built-in presets from the top header or via `-ref=<name>`:
 

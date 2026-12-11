@@ -1,0 +1,1011 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="841.00mm" height="594.00mm" viewBox="0 0 8410.000 5940.000" shape-rendering="geometricPrecision" text-rendering="geometricPrecision">
+<metadata><aperture sheet="PART-AERO-LOADS-001" rev="rev:4c8d2628f4cfb9a05f4317dbc1d8033c22d515d3d2df1dcb0b45cba0c9360e51" prov=""/></metadata>
+<rect x="0" y="0" width="8410.000" height="5940.000" fill="#FFFFFF"/>
+<g id="outline">
+  <g id="layer_OML_VISIBLE" fill="none" stroke="#000000" stroke-width="6.000" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="2995.000" y1="660.000" x2="3095.000" y2="660.000"/>
+    <line x1="7090.000" y1="660.000" x2="7190.000" y2="660.000"/>
+    <line x1="3095.000" y1="3372.500" x2="3185.000" y2="3372.500"/>
+    <path d="M600.000 2807.468 L673.936 2791.229 L747.872 2774.990 L821.809 2758.750 L895.745 2740.684 L969.681 2713.782 L1043.617 2686.880 L1117.553 2659.979 L1191.489 2610.153 L1265.426 2569.175 L1339.362 2544.129 L1413.298 2520.939 L1487.234 2507.916 L1561.170 2493.749 L1635.106 2490.591 L1709.043 2490.049 L1782.979 2488.538 L1856.915 2235.910 L1930.851 2191.500 L2004.787 2122.947 L2078.723 2042.084 L2152.660 1960.114 L2226.596 1874.724 L2300.532 1780.995 L2374.468 1685.425 L2448.404 1591.165 L2522.340 1500.483 L2596.277 1410.946 L2670.213 1322.668 L2744.149 1241.167 L2818.085 1293.591 L2892.021 1376.236 L2965.957 1472.419 L3039.894 1559.819 L3113.830 1640.464 L3187.766 1716.265 L3261.702 1777.465 L3335.638 1828.565 L3409.574 1879.851 L3483.511 1965.088 L3557.447 2068.704 L3631.383 2170.936 L3705.319 2268.008 L3779.255 2361.293 L3853.191 2470.148 L3927.128 2759.537 L4001.064 2790.142 L4075.000 2807.468"/>
+    <path d="M4657.678 2470.927 L4668.374 2464.637 L4689.699 2452.137 L4721.523 2433.587 L4763.649 2409.221 L4815.818 2379.346 L4877.707 2344.333 L4948.935 2304.611 L5029.064 2260.658 L5117.598 2212.993 L5213.993 2162.166 L5317.654 2108.745 L5427.941 2053.310 L5544.175 1996.439 L5665.640 1938.699 L5791.585 1880.638 L5921.236 1822.773 L6053.792 1765.586 L6188.436 1709.517 L6324.339 1654.958 L6460.661 1602.252 L6596.564 1551.691 L6731.208 1503.515 L6863.764 1457.914 L6993.415 1415.033 L7119.360 1374.973 L7240.825 1337.794 L7357.059 1303.528 L7467.346 1272.175 L7571.007 1243.713 L7667.402 1218.104 L7755.936 1195.297 L7836.065 1175.233 L7907.293 1157.850 L7969.182 1143.087 L8021.351 1130.885 L8063.477 1121.192 L8095.301 1113.963 L8116.626 1109.164 L8127.322 1106.770"/>
+    <path d="M600.000 4936.591 L651.073 4934.641 L702.146 4928.792 L753.219 4919.043 L804.292 4905.395 L855.364 4887.848 L906.437 4866.401 L957.510 4841.055 L1008.583 4811.809 L1059.656 4778.664 L1110.729 4741.619 L1161.802 4700.675 L1212.875 4655.832 L1263.948 4607.089 L1315.021 4554.447 L1366.093 4497.905 L1417.166 4437.464 L1468.239 4373.123 L1519.312 4304.883 L1570.385 4232.744 L1621.458 4156.705 L1672.531 4121.477 L1723.604 4121.477 L1774.677 4121.477 L1825.750 4121.477 L1876.822 4121.477 L1927.895 4121.477 L1978.968 4121.477 L2030.041 4121.477 L2081.114 4121.477 L2132.187 4121.477 L2183.260 4121.477 L2234.333 4121.477 L2285.406 4121.477 L2336.479 4121.477 L2387.551 4121.477 L2438.624 4121.477 L2489.697 4121.477 L2540.770 4121.477 L2591.843 4121.477 L2642.916 4121.477 L2693.989 4121.477 L2745.062 4121.477 L2796.135 4121.477 L2847.208 4121.477 L2898.280 4121.477 L2949.353 4121.477 L3000.426 4121.477 L3051.499 4121.477 L3102.572 4121.477 L3153.645 4121.477 L3204.718 4121.477 L3255.791 4121.477 L3306.864 4121.477 L3357.937 4121.477 L3409.009 4121.477 L3460.082 4121.477 L3511.155 4121.477 L3562.228 4121.477 L3613.301 4121.477 L3664.374 4121.477 L3715.447 4121.477 L3766.520 4121.477 L3817.593 4121.477 L3817.593 5208.295 L3766.520 5208.295 L3715.447 5208.295 L3664.374 5208.295 L3613.301 5208.295 L3562.228 5208.295 L3511.155 5208.295 L3460.082 5208.295 L3409.009 5208.295 L3357.937 5208.295 L3306.864 5208.295 L3255.791 5208.295 L3204.718 5208.295 L3153.645 5208.295 L3102.572 5208.295 L3051.499 5208.295 L3000.426 5208.295 L2949.353 5208.295 L2898.280 5208.295 L2847.208 5208.295 L2796.135 5208.295 L2745.062 5208.295 L2693.989 5208.295 L2642.916 5208.295 L2591.843 5208.295 L2540.770 5208.295 L2489.697 5208.295 L2438.624 5208.295 L2387.551 5208.295 L2336.479 5208.295 L2285.406 5208.295 L2234.333 5208.295 L2183.260 5208.295 L2132.187 5208.295 L2081.114 5208.295 L2030.041 5208.295 L1978.968 5208.295 L1927.895 5208.295 L1876.822 5208.295 L1825.750 5208.295 L1774.677 5208.295 L1723.604 5208.295 L1672.531 5208.295 L1621.458 5208.295 L1570.385 5208.295 L1519.312 5208.295 L1468.239 5208.295 L1417.166 5208.295 L1366.093 5208.295 L1315.021 5186.961 L1263.948 5152.471 L1212.875 5120.536 L1161.802 5091.156 L1110.729 5064.331 L1059.656 5040.060 L1008.583 5018.344 L957.510 4999.183 L906.437 4982.577 L855.364 4968.526 L804.292 4957.029 L753.219 4948.088 L702.146 4941.701 L651.073 4937.868 L600.000 4936.591 Z"/>
+    <path d="M4655.000 3888.204 L4698.750 3937.344 L4742.500 3984.983 L4786.250 4031.140 L4830.000 4075.833 L4873.750 4119.083 L4917.500 4160.908 L4961.250 4201.329 L5005.000 4240.365 L5048.750 4278.037 L5092.500 4314.366 L5136.250 4349.372 L5180.000 4383.071 L5223.750 4415.480 L5267.500 4446.614 L5311.250 4476.486 L5355.000 4505.113 L5398.750 4532.510 L5442.500 4558.694 L5486.250 4583.681 L5530.000 4607.488 L5573.750 4630.133 L5617.500 4651.632 L5661.250 4672.004 L5705.000 4691.267 L5748.750 4709.440 L5792.500 4726.543 L5836.250 4742.595 L5880.000 4757.616 L5923.750 4771.627 L5967.500 4784.649 L6011.250 4796.705 L6055.000 4807.817 L6098.750 4818.007 L6142.500 4827.300 L6186.250 4835.720 L6230.000 4843.292 L6273.750 4850.045 L6317.500 4856.008 L6361.250 4861.213 L6405.000 4865.691 L6448.750 4869.477 L6492.500 4872.607 L6536.250 4875.119 L6580.000 4877.053 L6623.750 4878.453 L6667.500 4879.369 L6711.250 4879.856 L6755.000 4880.000"/>
+  </g>
+  <g id="layer_IML_VISIBLE" fill="none" stroke="#111111" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="280.000" y1="420.000" x2="8230.000" y2="420.000"/>
+    <line x1="280.000" y1="575.000" x2="4175.000" y2="575.000"/>
+    <line x1="600.000" y1="2807.500" x2="600.000" y2="2827.500"/>
+    <line x1="1468.750" y1="2807.500" x2="1468.750" y2="2827.500"/>
+    <line x1="2337.500" y1="2807.500" x2="2337.500" y2="2827.500"/>
+    <line x1="3206.250" y1="2807.500" x2="3206.250" y2="2827.500"/>
+    <line x1="4075.000" y1="2807.500" x2="4075.000" y2="2827.500"/>
+    <line x1="600.000" y1="2807.500" x2="580.000" y2="2807.500"/>
+    <line x1="600.000" y1="2299.375" x2="580.000" y2="2299.375"/>
+    <line x1="600.000" y1="1791.250" x2="580.000" y2="1791.250"/>
+    <line x1="600.000" y1="1283.125" x2="580.000" y2="1283.125"/>
+    <line x1="600.000" y1="775.000" x2="580.000" y2="775.000"/>
+    <line x1="4335.000" y1="575.000" x2="8230.000" y2="575.000"/>
+    <line x1="4655.000" y1="2807.500" x2="4655.000" y2="2827.500"/>
+    <line x1="5523.750" y1="2807.500" x2="5523.750" y2="2827.500"/>
+    <line x1="6392.500" y1="2807.500" x2="6392.500" y2="2827.500"/>
+    <line x1="7261.250" y1="2807.500" x2="7261.250" y2="2827.500"/>
+    <line x1="8130.000" y1="2807.500" x2="8130.000" y2="2827.500"/>
+    <line x1="4655.000" y1="2807.500" x2="4635.000" y2="2807.500"/>
+    <line x1="4655.000" y1="2299.375" x2="4635.000" y2="2299.375"/>
+    <line x1="4655.000" y1="1791.250" x2="4635.000" y2="1791.250"/>
+    <line x1="4655.000" y1="1283.125" x2="4635.000" y2="1283.125"/>
+    <line x1="4655.000" y1="775.000" x2="4635.000" y2="775.000"/>
+    <line x1="280.000" y1="3287.500" x2="4175.000" y2="3287.500"/>
+    <line x1="600.000" y1="5480.000" x2="600.000" y2="5500.000"/>
+    <line x1="1468.750" y1="5480.000" x2="1468.750" y2="5500.000"/>
+    <line x1="2337.500" y1="5480.000" x2="2337.500" y2="5500.000"/>
+    <line x1="3206.250" y1="5480.000" x2="3206.250" y2="5500.000"/>
+    <line x1="4075.000" y1="5480.000" x2="4075.000" y2="5500.000"/>
+    <line x1="600.000" y1="5480.000" x2="580.000" y2="5480.000"/>
+    <line x1="600.000" y1="4981.875" x2="580.000" y2="4981.875"/>
+    <line x1="600.000" y1="4483.750" x2="580.000" y2="4483.750"/>
+    <line x1="600.000" y1="3985.625" x2="580.000" y2="3985.625"/>
+    <line x1="600.000" y1="3487.500" x2="580.000" y2="3487.500"/>
+    <line x1="4335.000" y1="3287.500" x2="8230.000" y2="3287.500"/>
+    <line x1="4655.000" y1="4880.000" x2="4655.000" y2="4900.000"/>
+    <line x1="5180.000" y1="4880.000" x2="5180.000" y2="4900.000"/>
+    <line x1="5705.000" y1="4880.000" x2="5705.000" y2="4900.000"/>
+    <line x1="6230.000" y1="4880.000" x2="6230.000" y2="4900.000"/>
+    <line x1="6755.000" y1="4880.000" x2="6755.000" y2="4900.000"/>
+    <line x1="4655.000" y1="4880.000" x2="4635.000" y2="4880.000"/>
+    <line x1="4655.000" y1="4516.875" x2="4635.000" y2="4516.875"/>
+    <line x1="4655.000" y1="4153.750" x2="4635.000" y2="4153.750"/>
+    <line x1="4655.000" y1="3790.625" x2="4635.000" y2="3790.625"/>
+    <line x1="4655.000" y1="3427.500" x2="4635.000" y2="3427.500"/>
+    <line x1="6755.000" y1="4880.000" x2="6775.000" y2="4880.000"/>
+    <line x1="6755.000" y1="4516.875" x2="6775.000" y2="4516.875"/>
+    <line x1="6755.000" y1="4153.750" x2="6775.000" y2="4153.750"/>
+    <line x1="6755.000" y1="3790.625" x2="6775.000" y2="3790.625"/>
+    <line x1="6755.000" y1="3427.500" x2="6775.000" y2="3427.500"/>
+    <line x1="6995.000" y1="3444.500" x2="8170.000" y2="3444.500"/>
+    <line x1="6995.000" y1="3885.500" x2="8170.000" y2="3885.500"/>
+    <path d="M280.000 3027.500 L4175.000 3027.500 L4175.000 455.000 L280.000 455.000 Z"/>
+    <path d="M600.000 2807.500 L4075.000 2807.500 L4075.000 775.000 L600.000 775.000 Z"/>
+    <path d="M4335.000 3027.500 L8230.000 3027.500 L8230.000 455.000 L4335.000 455.000 Z"/>
+    <path d="M4655.000 2807.500 L8130.000 2807.500 L8130.000 775.000 L4655.000 775.000 Z"/>
+    <path d="M280.000 5700.000 L4175.000 5700.000 L4175.000 3167.500 L280.000 3167.500 Z"/>
+    <path d="M600.000 5480.000 L4075.000 5480.000 L4075.000 3487.500 L600.000 3487.500 Z"/>
+    <path d="M4335.000 5100.000 L8230.000 5100.000 L8230.000 3167.500 L4335.000 3167.500 Z"/>
+    <path d="M4655.000 4880.000 L6755.000 4880.000 L6755.000 3427.500 L4655.000 3427.500 Z"/>
+    <path d="M6995.000 5020.000 L8170.000 5020.000 L8170.000 3347.500 L6995.000 3347.500 Z"/>
+    <text x="280.000" y="395.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">CONFIG: NARA-X1  |  MASS: 8740 KG  |  S_REF: 53.94 m^2  |  W/S: 1589 N/m^2  |  LIMITS: +9.0G / -3.0G (ULT 1.5X)</text>
+    <text x="3115.000" y="675.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ACTUAL A(x)</text>
+    <text x="3715.000" y="675.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">SEARS-HAACK</text>
+    <text x="600.000" y="2877.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">0</text>
+    <text x="1468.750" y="2877.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">4450</text>
+    <text x="2337.500" y="2877.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">8900</text>
+    <text x="3206.250" y="2877.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">13350</text>
+    <text x="4075.000" y="2877.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">17800</text>
+    <text x="568.000" y="2822.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">0.00</text>
+    <text x="568.000" y="2314.375" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">5.00</text>
+    <text x="568.000" y="1806.250" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">10.00</text>
+    <text x="568.000" y="1298.125" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">15.00</text>
+    <text x="568.000" y="790.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">20.00</text>
+    <text x="2337.500" y="2962.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">FUSELAGE STATION FS [mm]</text>
+    <text x="340.000" y="745.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">AREA A(x) [m^2]</text>
+    <text x="7210.000" y="675.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">UPPER Cp</text>
+    <text x="7810.000" y="675.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">LOWER Cp</text>
+    <text x="4655.000" y="2877.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">0.00</text>
+    <text x="5523.750" y="2877.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">0.25</text>
+    <text x="6392.500" y="2877.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">0.50</text>
+    <text x="7261.250" y="2877.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">0.75</text>
+    <text x="8130.000" y="2877.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">1.00</text>
+    <text x="4623.000" y="2822.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">-0.20</text>
+    <text x="4623.000" y="2314.375" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">-0.08</text>
+    <text x="4623.000" y="1806.250" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">0.05</text>
+    <text x="4623.000" y="1298.125" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">0.17</text>
+    <text x="4623.000" y="790.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">0.30</text>
+    <text x="6392.500" y="2962.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">CHORD FRACTION x/c</text>
+    <text x="4395.000" y="745.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">-Cp (SUCTION UP)</text>
+    <text x="5544.175" y="1891.439" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">PRANDTL-MEYER EXPANSION</text>
+    <text x="8090.000" y="2757.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">SECTION: BICONVEX 5.0% (SHARP-LE EQUIV OF NACA</text>
+    <text x="3205.000" y="3387.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">LIMIT</text>
+    <text x="3625.000" y="3387.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ULT 1.5X</text>
+    <text x="600.000" y="5550.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">0</text>
+    <text x="1468.750" y="5550.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">205</text>
+    <text x="2337.500" y="5550.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">410</text>
+    <text x="3206.250" y="5550.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">616</text>
+    <text x="4075.000" y="5550.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">821</text>
+    <text x="568.000" y="5495.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">-6</text>
+    <text x="568.000" y="4996.875" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">-0</text>
+    <text x="568.000" y="4498.750" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">+5</text>
+    <text x="568.000" y="4000.625" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">+10</text>
+    <text x="568.000" y="3502.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">+16</text>
+    <text x="2337.500" y="5635.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">EQUIVALENT AIRSPEED VEAS [KT]</text>
+    <text x="340.000" y="3457.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">LOAD FACTOR n [G]</text>
+    <text x="2273.148" y="3691.920" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">ULT +13.5G</text>
+    <text x="4655.000" y="4950.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">0.00</text>
+    <text x="5180.000" y="4950.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">0.25</text>
+    <text x="5705.000" y="4950.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">0.50</text>
+    <text x="6230.000" y="4950.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">0.75</text>
+    <text x="6755.000" y="4950.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">1.00</text>
+    <text x="4623.000" y="4895.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">0</text>
+    <text x="4623.000" y="4531.875" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">500</text>
+    <text x="4623.000" y="4168.750" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">1000</text>
+    <text x="4623.000" y="3805.625" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">1500</text>
+    <text x="4623.000" y="3442.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">2000</text>
+    <text x="5705.000" y="5035.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">SPAN STATION eta = y / (b/2)</text>
+    <text x="4395.000" y="3397.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">Mx [kN*m]</text>
+    <text x="6715.000" y="3397.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="end" text-rendering="geometricPrecision">Vz [kN] (DASH)</text>
+    <text x="6787.000" y="4895.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">0</text>
+    <text x="6787.000" y="4531.875" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">125</text>
+    <text x="6787.000" y="4168.750" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">250</text>
+    <text x="6787.000" y="3805.625" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">375</text>
+    <text x="6787.000" y="3442.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">500</text>
+    <text x="7035.000" y="3502.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">WING: FORWARD LOWER MA</text>
+    <text x="7035.000" y="3570.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">CASE: +9.0 G LIMIT</text>
+    <text x="7035.000" y="3638.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ROOT Mx: 1365.6 kN*m</text>
+    <text x="7035.000" y="3706.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ROOT Vz: 385.7 kN</text>
+    <text x="7035.000" y="3774.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">RIBS: 14 (LOAD-DRIVEN)</text>
+    <text x="7035.000" y="3842.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">PITCH: 294 - 1619 mm</text>
+    <text x="7035.000" y="4010.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">R01  0.00      0    --</text>
+    <text x="7035.000" y="4075.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">R04  0.11    945   337</text>
+    <text x="7035.000" y="4140.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">R06  0.20   1711   400</text>
+    <text x="7035.000" y="4205.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">R09  0.38   3210   563</text>
+    <text x="7035.000" y="4270.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">R11  0.54   4659   792</text>
+    <text x="7035.000" y="4335.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#111111" stroke="none" text-anchor="start" text-rendering="geometricPrecision">R14  1.00   8550  1619</text>
+  </g>
+  <g id="layer_HIDDEN" fill="none" stroke="#333333" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="35.00,15.00">
+    <line x1="3595.000" y1="660.000" x2="3695.000" y2="660.000"/>
+    <line x1="7690.000" y1="660.000" x2="7790.000" y2="660.000"/>
+    <line x1="3515.000" y1="3372.500" x2="3605.000" y2="3372.500"/>
+    <line x1="1644.273" y1="3713.920" x2="3817.593" y2="3713.920"/>
+    <line x1="3817.593" y1="3713.920" x2="3817.593" y2="5344.148"/>
+    <line x1="1383.205" y1="5344.148" x2="3817.593" y2="5344.148"/>
+    <path d="M600.000 2807.500 L673.936 2769.845 L747.872 2704.451 L821.809 2624.462 L895.745 2535.247 L969.681 2440.210 L1043.617 2341.825 L1117.553 2242.020 L1191.489 2142.361 L1265.426 2044.157 L1339.362 1948.520 L1413.298 1856.406 L1487.234 1768.646 L1561.170 1685.962 L1635.106 1608.985 L1709.043 1538.264 L1782.979 1474.276 L1856.915 1417.433 L1930.851 1368.084 L2004.787 1326.524 L2078.723 1292.993 L2152.660 1267.682 L2226.596 1250.730 L2300.532 1242.230 L2374.468 1242.230 L2448.404 1250.730 L2522.340 1267.682 L2596.277 1292.993 L2670.213 1326.524 L2744.149 1368.084 L2818.085 1417.433 L2892.021 1474.276 L2965.957 1538.264 L3039.894 1608.985 L3113.830 1685.962 L3187.766 1768.646 L3261.702 1856.406 L3335.638 1948.520 L3409.574 2044.157 L3483.511 2142.361 L3557.447 2242.020 L3631.383 2341.825 L3705.319 2440.210 L3779.255 2535.247 L3853.191 2624.462 L3927.128 2704.451 L4001.064 2769.845 L4075.000 2807.500"/>
+    <path d="M4657.678 2572.275 L4668.374 2571.519 L4689.699 2570.015 L4721.523 2567.770 L4763.649 2564.803 L4815.818 2561.132 L4877.707 2556.785 L4948.935 2551.791 L5029.064 2546.184 L5117.598 2540.003 L5213.993 2533.291 L5317.654 2526.093 L5427.941 2518.458 L5544.175 2510.435 L5665.640 2502.080 L5791.585 2493.446 L5921.236 2484.589 L6053.792 2475.567 L6188.436 2466.438 L6324.339 2457.257 L6460.661 2448.084 L6596.564 2438.973 L6731.208 2429.981 L6863.764 2421.162 L6993.415 2412.568 L7119.360 2404.250 L7240.825 2396.256 L7357.059 2388.632 L7467.346 2381.421 L7571.007 2374.664 L7667.402 2368.398 L7755.936 2362.659 L7836.065 2357.477 L7907.293 2352.881 L7969.182 2348.895 L8021.351 2345.540 L8063.477 2342.835 L8095.301 2340.793 L8116.626 2339.427 L8127.322 2338.741"/>
+    <path d="M4655.000 3759.554 L4698.750 3793.466 L4742.500 3826.962 L4786.250 3860.034 L4830.000 3892.678 L4873.750 3924.885 L4917.500 3956.651 L4961.250 3987.967 L5005.000 4018.828 L5048.750 4049.226 L5092.500 4079.156 L5136.250 4108.659 L5180.000 4137.808 L5223.750 4166.629 L5267.500 4195.114 L5311.250 4223.254 L5355.000 4251.044 L5398.750 4278.475 L5442.500 4305.540 L5486.250 4332.230 L5530.000 4358.538 L5573.750 4384.455 L5617.500 4409.971 L5661.250 4435.079 L5705.000 4459.768 L5748.750 4484.030 L5792.500 4507.853 L5836.250 4531.227 L5880.000 4554.142 L5923.750 4576.585 L5967.500 4598.543 L6011.250 4620.005 L6055.000 4640.955 L6098.750 4661.379 L6142.500 4681.260 L6186.250 4700.581 L6230.000 4719.311 L6273.750 4737.396 L6317.500 4754.791 L6361.250 4771.469 L6405.000 4787.400 L6448.750 4802.548 L6492.500 4816.871 L6536.250 4830.317 L6580.000 4842.821 L6623.750 4854.293 L6667.500 4864.603 L6711.250 4873.521 L6755.000 4880.000"/>
+  </g>
+  <g id="layer_CUT_PROFILE_1TO1" fill="none" stroke="#000000" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round">
+  </g>
+  <g id="layer_BEND_LINE" fill="none" stroke="#B00020" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="50.00,20.00">
+  </g>
+  <g id="layer_BEND_RELIEF" fill="none" stroke="#000000" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round">
+  </g>
+  <g id="layer_TOOLING_HOLE" fill="none" stroke="#6A1B9A" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round">
+  </g>
+  <g id="layer_PLY_BOUNDARY" fill="none" stroke="#00695C" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round">
+  </g>
+  <g id="layer_CORE_CHAMFER" fill="none" stroke="#E65100" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="40.00,20.00">
+  </g>
+</g>
+<g id="stations">
+  <g id="layer_CENTERLINE" fill="none" stroke="#1F4E79" stroke-width="2.000" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="120.00,18.00,22.00,18.00">
+    <line x1="2744.149" y1="2807.500" x2="2744.149" y2="1241.167"/>
+    <line x1="4655.000" y1="1994.500" x2="8130.000" y2="1994.500"/>
+    <line x1="600.000" y1="4936.591" x2="4075.000" y2="4936.591"/>
+    <line x1="1644.273" y1="5208.295" x2="1644.273" y2="4121.477"/>
+    <line x1="3174.074" y1="5208.295" x2="3174.074" y2="4121.477"/>
+    <line x1="3817.593" y1="5208.295" x2="3817.593" y2="4121.477"/>
+    <line x1="4655.000" y1="4880.000" x2="4655.000" y2="4780.000"/>
+    <line x1="4727.215" y1="4880.000" x2="4727.215" y2="4780.000"/>
+    <line x1="4804.357" y1="4880.000" x2="4804.357" y2="4780.000"/>
+    <line x1="4887.177" y1="4880.000" x2="4887.177" y2="4780.000"/>
+    <line x1="4977.022" y1="4880.000" x2="4977.022" y2="4780.000"/>
+    <line x1="5075.159" y1="4880.000" x2="5075.159" y2="4780.000"/>
+    <line x1="5183.534" y1="4880.000" x2="5183.534" y2="4780.000"/>
+    <line x1="5304.984" y1="4880.000" x2="5304.984" y2="4780.000"/>
+    <line x1="5443.342" y1="4880.000" x2="5443.342" y2="4780.000"/>
+    <line x1="5604.892" y1="4880.000" x2="5604.892" y2="4780.000"/>
+    <line x1="5799.297" y1="4880.000" x2="5799.297" y2="4780.000"/>
+    <line x1="6042.426" y1="4880.000" x2="6042.426" y2="4780.000"/>
+    <line x1="6357.380" y1="4880.000" x2="6357.380" y2="4780.000"/>
+    <line x1="6755.000" y1="4880.000" x2="6755.000" y2="4780.000"/>
+  </g>
+  <g id="layer_DATUM_GRID" fill="none" stroke="#2E75B6" stroke-width="2.000" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="120.00,18.00,22.00,18.00">
+    <line x1="1468.750" y1="2807.500" x2="1468.750" y2="775.000"/>
+    <line x1="2337.500" y1="2807.500" x2="2337.500" y2="775.000"/>
+    <line x1="3206.250" y1="2807.500" x2="3206.250" y2="775.000"/>
+    <line x1="600.000" y1="2299.375" x2="4075.000" y2="2299.375"/>
+    <line x1="600.000" y1="1791.250" x2="4075.000" y2="1791.250"/>
+    <line x1="600.000" y1="1283.125" x2="4075.000" y2="1283.125"/>
+    <line x1="5523.750" y1="2807.500" x2="5523.750" y2="775.000"/>
+    <line x1="6392.500" y1="2807.500" x2="6392.500" y2="775.000"/>
+    <line x1="7261.250" y1="2807.500" x2="7261.250" y2="775.000"/>
+    <line x1="4655.000" y1="2299.375" x2="8130.000" y2="2299.375"/>
+    <line x1="4655.000" y1="1791.250" x2="8130.000" y2="1791.250"/>
+    <line x1="4655.000" y1="1283.125" x2="8130.000" y2="1283.125"/>
+    <line x1="1468.750" y1="5480.000" x2="1468.750" y2="3487.500"/>
+    <line x1="2337.500" y1="5480.000" x2="2337.500" y2="3487.500"/>
+    <line x1="3206.250" y1="5480.000" x2="3206.250" y2="3487.500"/>
+    <line x1="600.000" y1="4981.875" x2="4075.000" y2="4981.875"/>
+    <line x1="600.000" y1="4483.750" x2="4075.000" y2="4483.750"/>
+    <line x1="600.000" y1="3985.625" x2="4075.000" y2="3985.625"/>
+    <line x1="5180.000" y1="4880.000" x2="5180.000" y2="3427.500"/>
+    <line x1="5705.000" y1="4880.000" x2="5705.000" y2="3427.500"/>
+    <line x1="6230.000" y1="4880.000" x2="6230.000" y2="3427.500"/>
+    <line x1="4655.000" y1="4516.875" x2="6755.000" y2="4516.875"/>
+    <line x1="4655.000" y1="4153.750" x2="6755.000" y2="4153.750"/>
+    <line x1="4655.000" y1="3790.625" x2="6755.000" y2="3790.625"/>
+  </g>
+  <g id="layer_SECTION_CUT" fill="none" stroke="#000000" stroke-width="6.000" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="140.00,20.00,20.00,20.00,20.00,20.00">
+  </g>
+  <g id="layer_HATCH" fill="none" stroke="#444444" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="718.876" y1="2781.358" x2="747.872" y2="2752.362"/>
+    <line x1="673.936" y1="2781.044" x2="747.872" y2="2707.107"/>
+    <line x1="792.812" y1="2765.119" x2="821.809" y2="2736.123"/>
+    <line x1="747.872" y1="2764.804" x2="821.809" y2="2690.868"/>
+    <line x1="747.872" y1="2719.550" x2="821.809" y2="2645.613"/>
+    <line x1="865.800" y1="2748.001" x2="895.745" y2="2718.057"/>
+    <line x1="821.809" y1="2746.738" x2="895.745" y2="2672.802"/>
+    <line x1="821.809" y1="2701.483" x2="895.745" y2="2627.547"/>
+    <line x1="821.809" y1="2656.228" x2="895.745" y2="2582.292"/>
+    <line x1="887.079" y1="2545.703" x2="895.745" y2="2537.037"/>
+    <line x1="934.111" y1="2726.724" x2="969.681" y2="2691.155"/>
+    <line x1="895.745" y1="2719.836" x2="969.681" y2="2645.900"/>
+    <line x1="895.745" y1="2674.581" x2="969.681" y2="2600.645"/>
+    <line x1="895.745" y1="2629.327" x2="969.681" y2="2555.390"/>
+    <line x1="895.745" y1="2584.072" x2="969.681" y2="2510.136"/>
+    <line x1="895.745" y1="2538.817" x2="969.681" y2="2464.881"/>
+    <line x1="1008.048" y1="2699.822" x2="1043.617" y2="2664.253"/>
+    <line x1="969.681" y1="2692.934" x2="1043.617" y2="2618.998"/>
+    <line x1="969.681" y1="2647.679" x2="1043.617" y2="2573.743"/>
+    <line x1="969.681" y1="2602.425" x2="1043.617" y2="2528.488"/>
+    <line x1="969.681" y1="2557.170" x2="1043.617" y2="2483.234"/>
+    <line x1="969.681" y1="2511.915" x2="1043.617" y2="2437.979"/>
+    <line x1="969.681" y1="2466.660" x2="1043.617" y2="2392.724"/>
+    <line x1="1026.548" y1="2364.539" x2="1043.617" y2="2347.469"/>
+    <line x1="1081.984" y1="2672.921" x2="1117.553" y2="2637.351"/>
+    <line x1="1043.617" y1="2666.032" x2="1117.553" y2="2592.096"/>
+    <line x1="1043.617" y1="2620.778" x2="1117.553" y2="2546.841"/>
+    <line x1="1043.617" y1="2575.523" x2="1117.553" y2="2501.587"/>
+    <line x1="1043.617" y1="2530.268" x2="1117.553" y2="2456.332"/>
+    <line x1="1043.617" y1="2485.013" x2="1117.553" y2="2411.077"/>
+    <line x1="1043.617" y1="2439.758" x2="1117.553" y2="2365.822"/>
+    <line x1="1043.617" y1="2394.503" x2="1117.553" y2="2320.567"/>
+    <line x1="1043.617" y1="2349.249" x2="1117.553" y2="2275.312"/>
+    <line x1="1122.103" y1="2656.913" x2="1191.489" y2="2587.526"/>
+    <line x1="1117.553" y1="2616.207" x2="1191.489" y2="2542.271"/>
+    <line x1="1117.553" y1="2570.953" x2="1191.489" y2="2497.016"/>
+    <line x1="1117.553" y1="2525.698" x2="1191.489" y2="2451.762"/>
+    <line x1="1117.553" y1="2480.443" x2="1191.489" y2="2406.507"/>
+    <line x1="1117.553" y1="2435.188" x2="1191.489" y2="2361.252"/>
+    <line x1="1117.553" y1="2389.933" x2="1191.489" y2="2315.997"/>
+    <line x1="1117.553" y1="2344.678" x2="1191.489" y2="2270.742"/>
+    <line x1="1117.553" y1="2299.424" x2="1191.489" y2="2225.487"/>
+    <line x1="1117.553" y1="2254.169" x2="1191.489" y2="2180.233"/>
+    <line x1="1214.664" y1="2597.309" x2="1265.426" y2="2546.548"/>
+    <line x1="1191.489" y1="2575.229" x2="1265.426" y2="2501.293"/>
+    <line x1="1191.489" y1="2529.974" x2="1265.426" y2="2456.038"/>
+    <line x1="1191.489" y1="2484.719" x2="1265.426" y2="2410.783"/>
+    <line x1="1191.489" y1="2439.464" x2="1265.426" y2="2365.528"/>
+    <line x1="1191.489" y1="2394.210" x2="1265.426" y2="2320.273"/>
+    <line x1="1191.489" y1="2348.955" x2="1265.426" y2="2275.019"/>
+    <line x1="1191.489" y1="2303.700" x2="1265.426" y2="2229.764"/>
+    <line x1="1191.489" y1="2258.445" x2="1265.426" y2="2184.509"/>
+    <line x1="1191.489" y1="2213.190" x2="1265.426" y2="2139.254"/>
+    <line x1="1191.489" y1="2167.935" x2="1265.426" y2="2093.999"/>
+    <line x1="1251.449" y1="2062.720" x2="1265.426" y2="2048.744"/>
+    <line x1="1305.142" y1="2555.721" x2="1339.362" y2="2521.501"/>
+    <line x1="1265.426" y1="2550.183" x2="1339.362" y2="2476.247"/>
+    <line x1="1265.426" y1="2504.928" x2="1339.362" y2="2430.992"/>
+    <line x1="1265.426" y1="2459.673" x2="1339.362" y2="2385.737"/>
+    <line x1="1265.426" y1="2414.418" x2="1339.362" y2="2340.482"/>
+    <line x1="1265.426" y1="2369.163" x2="1339.362" y2="2295.227"/>
+    <line x1="1265.426" y1="2323.909" x2="1339.362" y2="2249.972"/>
+    <line x1="1265.426" y1="2278.654" x2="1339.362" y2="2204.717"/>
+    <line x1="1265.426" y1="2233.399" x2="1339.362" y2="2159.463"/>
+    <line x1="1265.426" y1="2188.144" x2="1339.362" y2="2114.208"/>
+    <line x1="1265.426" y1="2142.889" x2="1339.362" y2="2068.953"/>
+    <line x1="1265.426" y1="2097.634" x2="1339.362" y2="2023.698"/>
+    <line x1="1265.426" y1="2052.379" x2="1339.362" y2="1978.443"/>
+    <line x1="1380.331" y1="2531.279" x2="1413.298" y2="2498.312"/>
+    <line x1="1339.362" y1="2526.993" x2="1413.298" y2="2453.057"/>
+    <line x1="1339.362" y1="2481.739" x2="1413.298" y2="2407.802"/>
+    <line x1="1339.362" y1="2436.484" x2="1413.298" y2="2362.547"/>
+    <line x1="1339.362" y1="2391.229" x2="1413.298" y2="2317.293"/>
+    <line x1="1339.362" y1="2345.974" x2="1413.298" y2="2272.038"/>
+    <line x1="1339.362" y1="2300.719" x2="1413.298" y2="2226.783"/>
+    <line x1="1339.362" y1="2255.464" x2="1413.298" y2="2181.528"/>
+    <line x1="1339.362" y1="2210.209" x2="1413.298" y2="2136.273"/>
+    <line x1="1339.362" y1="2164.955" x2="1413.298" y2="2091.018"/>
+    <line x1="1339.362" y1="2119.700" x2="1413.298" y2="2045.764"/>
+    <line x1="1339.362" y1="2074.445" x2="1413.298" y2="2000.509"/>
+    <line x1="1339.362" y1="2029.190" x2="1413.298" y2="1955.254"/>
+    <line x1="1339.362" y1="1983.935" x2="1413.298" y2="1909.999"/>
+    <line x1="1379.383" y1="1898.659" x2="1413.298" y2="1864.744"/>
+    <line x1="1459.769" y1="2512.754" x2="1487.234" y2="2485.289"/>
+    <line x1="1413.298" y1="2513.970" x2="1487.234" y2="2440.034"/>
+    <line x1="1413.298" y1="2468.715" x2="1487.234" y2="2394.779"/>
+    <line x1="1413.298" y1="2423.461" x2="1487.234" y2="2349.524"/>
+    <line x1="1413.298" y1="2378.206" x2="1487.234" y2="2304.270"/>
+    <line x1="1413.298" y1="2332.951" x2="1487.234" y2="2259.015"/>
+    <line x1="1413.298" y1="2287.696" x2="1487.234" y2="2213.760"/>
+    <line x1="1413.298" y1="2242.441" x2="1487.234" y2="2168.505"/>
+    <line x1="1413.298" y1="2197.186" x2="1487.234" y2="2123.250"/>
+    <line x1="1413.298" y1="2151.932" x2="1487.234" y2="2077.995"/>
+    <line x1="1413.298" y1="2106.677" x2="1487.234" y2="2032.741"/>
+    <line x1="1413.298" y1="2061.422" x2="1487.234" y2="1987.486"/>
+    <line x1="1413.298" y1="2016.167" x2="1487.234" y2="1942.231"/>
+    <line x1="1413.298" y1="1970.912" x2="1487.234" y2="1896.976"/>
+    <line x1="1413.298" y1="1925.657" x2="1487.234" y2="1851.721"/>
+    <line x1="1413.298" y1="1880.403" x2="1487.234" y2="1806.466"/>
+    <line x1="1533.179" y1="2499.113" x2="1561.170" y2="2471.122"/>
+    <line x1="1487.234" y1="2499.803" x2="1561.170" y2="2425.867"/>
+    <line x1="1487.234" y1="2454.548" x2="1561.170" y2="2380.612"/>
+    <line x1="1487.234" y1="2409.293" x2="1561.170" y2="2335.357"/>
+    <line x1="1487.234" y1="2364.039" x2="1561.170" y2="2290.102"/>
+    <line x1="1487.234" y1="2318.784" x2="1561.170" y2="2244.848"/>
+    <line x1="1487.234" y1="2273.529" x2="1561.170" y2="2199.593"/>
+    <line x1="1487.234" y1="2228.274" x2="1561.170" y2="2154.338"/>
+    <line x1="1487.234" y1="2183.019" x2="1561.170" y2="2109.083"/>
+    <line x1="1487.234" y1="2137.764" x2="1561.170" y2="2063.828"/>
+    <line x1="1487.234" y1="2092.510" x2="1561.170" y2="2018.573"/>
+    <line x1="1487.234" y1="2047.255" x2="1561.170" y2="1973.319"/>
+    <line x1="1487.234" y1="2002.000" x2="1561.170" y2="1928.064"/>
+    <line x1="1487.234" y1="1956.745" x2="1561.170" y2="1882.809"/>
+    <line x1="1487.234" y1="1911.490" x2="1561.170" y2="1837.554"/>
+    <line x1="1487.234" y1="1866.235" x2="1561.170" y2="1792.299"/>
+    <line x1="1487.234" y1="1820.981" x2="1561.170" y2="1747.044"/>
+    <line x1="1487.234" y1="1775.726" x2="1561.170" y2="1701.790"/>
+    <line x1="1611.469" y1="2491.601" x2="1635.106" y2="2467.964"/>
+    <line x1="1564.195" y1="2493.620" x2="1635.106" y2="2422.709"/>
+    <line x1="1561.170" y1="2451.390" x2="1635.106" y2="2377.454"/>
+    <line x1="1561.170" y1="2406.135" x2="1635.106" y2="2332.199"/>
+    <line x1="1561.170" y1="2360.880" x2="1635.106" y2="2286.944"/>
+    <line x1="1561.170" y1="2315.626" x2="1635.106" y2="2241.689"/>
+    <line x1="1561.170" y1="2270.371" x2="1635.106" y2="2196.434"/>
+    <line x1="1561.170" y1="2225.116" x2="1635.106" y2="2151.180"/>
+    <line x1="1561.170" y1="2179.861" x2="1635.106" y2="2105.925"/>
+    <line x1="1561.170" y1="2134.606" x2="1635.106" y2="2060.670"/>
+    <line x1="1561.170" y1="2089.351" x2="1635.106" y2="2015.415"/>
+    <line x1="1561.170" y1="2044.096" x2="1635.106" y2="1970.160"/>
+    <line x1="1561.170" y1="1998.842" x2="1635.106" y2="1924.905"/>
+    <line x1="1561.170" y1="1953.587" x2="1635.106" y2="1879.651"/>
+    <line x1="1561.170" y1="1908.332" x2="1635.106" y2="1834.396"/>
+    <line x1="1561.170" y1="1863.077" x2="1635.106" y2="1789.141"/>
+    <line x1="1561.170" y1="1817.822" x2="1635.106" y2="1743.886"/>
+    <line x1="1561.170" y1="1772.567" x2="1635.106" y2="1698.631"/>
+    <line x1="1561.170" y1="1727.313" x2="1635.106" y2="1653.376"/>
+    <line x1="1686.248" y1="2490.216" x2="1709.043" y2="2467.422"/>
+    <line x1="1640.659" y1="2490.550" x2="1709.043" y2="2422.167"/>
+    <line x1="1635.106" y1="2450.848" x2="1709.043" y2="2376.912"/>
+    <line x1="1635.106" y1="2405.593" x2="1709.043" y2="2331.657"/>
+    <line x1="1635.106" y1="2360.339" x2="1709.043" y2="2286.402"/>
+    <line x1="1635.106" y1="2315.084" x2="1709.043" y2="2241.148"/>
+    <line x1="1635.106" y1="2269.829" x2="1709.043" y2="2195.893"/>
+    <line x1="1635.106" y1="2224.574" x2="1709.043" y2="2150.638"/>
+    <line x1="1635.106" y1="2179.319" x2="1709.043" y2="2105.383"/>
+    <line x1="1635.106" y1="2134.064" x2="1709.043" y2="2060.128"/>
+    <line x1="1635.106" y1="2088.810" x2="1709.043" y2="2014.873"/>
+    <line x1="1635.106" y1="2043.555" x2="1709.043" y2="1969.619"/>
+    <line x1="1635.106" y1="1998.300" x2="1709.043" y2="1924.364"/>
+    <line x1="1635.106" y1="1953.045" x2="1709.043" y2="1879.109"/>
+    <line x1="1635.106" y1="1907.790" x2="1709.043" y2="1833.854"/>
+    <line x1="1635.106" y1="1862.535" x2="1709.043" y2="1788.599"/>
+    <line x1="1635.106" y1="1817.281" x2="1709.043" y2="1743.344"/>
+    <line x1="1635.106" y1="1772.026" x2="1709.043" y2="1698.090"/>
+    <line x1="1635.106" y1="1726.771" x2="1709.043" y2="1652.835"/>
+    <line x1="1635.106" y1="1681.516" x2="1709.043" y2="1607.580"/>
+    <line x1="1635.106" y1="1636.261" x2="1709.043" y2="1562.325"/>
+    <line x1="1759.879" y1="2489.010" x2="1782.979" y2="2465.910"/>
+    <line x1="1713.680" y1="2489.954" x2="1782.979" y2="2420.655"/>
+    <line x1="1709.043" y1="2449.337" x2="1782.979" y2="2375.400"/>
+    <line x1="1709.043" y1="2404.082" x2="1782.979" y2="2330.146"/>
+    <line x1="1709.043" y1="2358.827" x2="1782.979" y2="2284.891"/>
+    <line x1="1709.043" y1="2313.572" x2="1782.979" y2="2239.636"/>
+    <line x1="1709.043" y1="2268.317" x2="1782.979" y2="2194.381"/>
+    <line x1="1709.043" y1="2223.062" x2="1782.979" y2="2149.126"/>
+    <line x1="1709.043" y1="2177.808" x2="1782.979" y2="2103.871"/>
+    <line x1="1709.043" y1="2132.553" x2="1782.979" y2="2058.617"/>
+    <line x1="1709.043" y1="2087.298" x2="1782.979" y2="2013.362"/>
+    <line x1="1709.043" y1="2042.043" x2="1782.979" y2="1968.107"/>
+    <line x1="1709.043" y1="1996.788" x2="1782.979" y2="1922.852"/>
+    <line x1="1709.043" y1="1951.533" x2="1782.979" y2="1877.597"/>
+    <line x1="1709.043" y1="1906.279" x2="1782.979" y2="1832.342"/>
+    <line x1="1709.043" y1="1861.024" x2="1782.979" y2="1787.088"/>
+    <line x1="1709.043" y1="1815.769" x2="1782.979" y2="1741.833"/>
+    <line x1="1709.043" y1="1770.514" x2="1782.979" y2="1696.578"/>
+    <line x1="1709.043" y1="1725.259" x2="1782.979" y2="1651.323"/>
+    <line x1="1709.043" y1="1680.004" x2="1782.979" y2="1606.068"/>
+    <line x1="1709.043" y1="1634.750" x2="1782.979" y2="1560.813"/>
+    <line x1="1709.043" y1="1589.495" x2="1782.979" y2="1515.559"/>
+    <line x1="1709.043" y1="1544.240" x2="1753.455" y2="1499.827"/>
+    <line x1="1782.979" y1="2465.910" x2="1792.341" y2="2456.548"/>
+    <line x1="1782.979" y1="2420.655" x2="1811.066" y2="2392.568"/>
+    <line x1="1782.979" y1="2375.400" x2="1829.791" y2="2328.588"/>
+    <line x1="1782.979" y1="2330.146" x2="1848.516" y2="2264.609"/>
+    <line x1="1782.979" y1="2284.891" x2="1856.915" y2="2210.955"/>
+    <line x1="1782.979" y1="2239.636" x2="1856.915" y2="2165.700"/>
+    <line x1="1782.979" y1="2194.381" x2="1856.915" y2="2120.445"/>
+    <line x1="1782.979" y1="2149.126" x2="1856.915" y2="2075.190"/>
+    <line x1="1782.979" y1="2103.871" x2="1856.915" y2="2029.935"/>
+    <line x1="1782.979" y1="2058.617" x2="1856.915" y2="1984.680"/>
+    <line x1="1782.979" y1="2013.362" x2="1856.915" y2="1939.426"/>
+    <line x1="1782.979" y1="1968.107" x2="1856.915" y2="1894.171"/>
+    <line x1="1782.979" y1="1922.852" x2="1856.915" y2="1848.916"/>
+    <line x1="1782.979" y1="1877.597" x2="1856.915" y2="1803.661"/>
+    <line x1="1782.979" y1="1832.342" x2="1856.915" y2="1758.406"/>
+    <line x1="1782.979" y1="1787.088" x2="1856.915" y2="1713.151"/>
+    <line x1="1782.979" y1="1741.833" x2="1856.915" y2="1667.897"/>
+    <line x1="1782.979" y1="1696.578" x2="1856.915" y2="1622.642"/>
+    <line x1="1782.979" y1="1651.323" x2="1856.915" y2="1577.387"/>
+    <line x1="1782.979" y1="1606.068" x2="1856.915" y2="1532.132"/>
+    <line x1="1782.979" y1="1560.813" x2="1856.915" y2="1486.877"/>
+    <line x1="1782.979" y1="1515.559" x2="1856.915" y2="1441.622"/>
+    <line x1="1874.190" y1="2225.534" x2="1930.851" y2="2168.873"/>
+    <line x1="1856.915" y1="2197.554" x2="1930.851" y2="2123.618"/>
+    <line x1="1856.915" y1="2152.299" x2="1930.851" y2="2078.363"/>
+    <line x1="1856.915" y1="2107.044" x2="1930.851" y2="2033.108"/>
+    <line x1="1856.915" y1="2061.789" x2="1930.851" y2="1987.853"/>
+    <line x1="1856.915" y1="2016.535" x2="1930.851" y2="1942.598"/>
+    <line x1="1856.915" y1="1971.280" x2="1930.851" y2="1897.344"/>
+    <line x1="1856.915" y1="1926.025" x2="1930.851" y2="1852.089"/>
+    <line x1="1856.915" y1="1880.770" x2="1930.851" y2="1806.834"/>
+    <line x1="1856.915" y1="1835.515" x2="1930.851" y2="1761.579"/>
+    <line x1="1856.915" y1="1790.260" x2="1930.851" y2="1716.324"/>
+    <line x1="1856.915" y1="1745.006" x2="1930.851" y2="1671.069"/>
+    <line x1="1856.915" y1="1699.751" x2="1930.851" y2="1625.815"/>
+    <line x1="1856.915" y1="1654.496" x2="1930.851" y2="1580.560"/>
+    <line x1="1856.915" y1="1609.241" x2="1930.851" y2="1535.305"/>
+    <line x1="1856.915" y1="1563.986" x2="1930.851" y2="1490.050"/>
+    <line x1="1856.915" y1="1518.731" x2="1930.851" y2="1444.795"/>
+    <line x1="1856.915" y1="1473.477" x2="1930.851" y2="1399.540"/>
+    <line x1="1856.915" y1="1428.222" x2="1889.358" y2="1395.779"/>
+    <line x1="1930.851" y1="2174.256" x2="2004.787" y2="2100.320"/>
+    <line x1="1930.851" y1="2129.001" x2="2004.787" y2="2055.065"/>
+    <line x1="1930.851" y1="2083.746" x2="2004.787" y2="2009.810"/>
+    <line x1="1930.851" y1="2038.492" x2="2004.787" y2="1964.555"/>
+    <line x1="1930.851" y1="1993.237" x2="2004.787" y2="1919.301"/>
+    <line x1="1930.851" y1="1947.982" x2="2004.787" y2="1874.046"/>
+    <line x1="1930.851" y1="1902.727" x2="2004.787" y2="1828.791"/>
+    <line x1="1930.851" y1="1857.472" x2="2004.787" y2="1783.536"/>
+    <line x1="1930.851" y1="1812.217" x2="2004.787" y2="1738.281"/>
+    <line x1="1930.851" y1="1766.963" x2="2004.787" y2="1693.026"/>
+    <line x1="1930.851" y1="1721.708" x2="2004.787" y2="1647.772"/>
+    <line x1="1930.851" y1="1676.453" x2="2004.787" y2="1602.517"/>
+    <line x1="1930.851" y1="1631.198" x2="2004.787" y2="1557.262"/>
+    <line x1="1930.851" y1="1585.943" x2="2004.787" y2="1512.007"/>
+    <line x1="1930.851" y1="1540.688" x2="2004.787" y2="1466.752"/>
+    <line x1="1930.851" y1="1495.434" x2="2004.787" y2="1421.497"/>
+    <line x1="1930.851" y1="1450.179" x2="2004.787" y2="1376.243"/>
+    <line x1="1930.851" y1="1404.924" x2="2004.787" y2="1330.988"/>
+    <line x1="2004.787" y1="2100.320" x2="2078.723" y2="2026.384"/>
+    <line x1="2004.787" y1="2055.065" x2="2078.723" y2="1981.129"/>
+    <line x1="2004.787" y1="2009.810" x2="2078.723" y2="1935.874"/>
+    <line x1="2004.787" y1="1964.555" x2="2078.723" y2="1890.619"/>
+    <line x1="2004.787" y1="1919.301" x2="2078.723" y2="1845.364"/>
+    <line x1="2004.787" y1="1874.046" x2="2078.723" y2="1800.110"/>
+    <line x1="2004.787" y1="1828.791" x2="2078.723" y2="1754.855"/>
+    <line x1="2004.787" y1="1783.536" x2="2078.723" y2="1709.600"/>
+    <line x1="2004.787" y1="1738.281" x2="2078.723" y2="1664.345"/>
+    <line x1="2004.787" y1="1693.026" x2="2078.723" y2="1619.090"/>
+    <line x1="2004.787" y1="1647.772" x2="2078.723" y2="1573.835"/>
+    <line x1="2004.787" y1="1602.517" x2="2078.723" y2="1528.581"/>
+    <line x1="2004.787" y1="1557.262" x2="2078.723" y2="1483.326"/>
+    <line x1="2004.787" y1="1512.007" x2="2078.723" y2="1438.071"/>
+    <line x1="2004.787" y1="1466.752" x2="2078.723" y2="1392.816"/>
+    <line x1="2004.787" y1="1421.497" x2="2078.723" y2="1347.561"/>
+    <line x1="2004.787" y1="1376.243" x2="2078.723" y2="1302.306"/>
+    <line x1="2004.787" y1="1330.988" x2="2012.955" y2="1322.820"/>
+    <line x1="2078.723" y1="2019.457" x2="2152.660" y2="1945.521"/>
+    <line x1="2078.723" y1="1974.202" x2="2152.660" y2="1900.266"/>
+    <line x1="2078.723" y1="1928.947" x2="2152.660" y2="1855.011"/>
+    <line x1="2078.723" y1="1883.692" x2="2152.660" y2="1809.756"/>
+    <line x1="2078.723" y1="1838.438" x2="2152.660" y2="1764.501"/>
+    <line x1="2078.723" y1="1793.183" x2="2152.660" y2="1719.247"/>
+    <line x1="2078.723" y1="1747.928" x2="2152.660" y2="1673.992"/>
+    <line x1="2078.723" y1="1702.673" x2="2152.660" y2="1628.737"/>
+    <line x1="2078.723" y1="1657.418" x2="2152.660" y2="1583.482"/>
+    <line x1="2078.723" y1="1612.163" x2="2152.660" y2="1538.227"/>
+    <line x1="2078.723" y1="1566.909" x2="2152.660" y2="1492.972"/>
+    <line x1="2078.723" y1="1521.654" x2="2152.660" y2="1447.718"/>
+    <line x1="2078.723" y1="1476.399" x2="2152.660" y2="1402.463"/>
+    <line x1="2078.723" y1="1431.144" x2="2152.660" y2="1357.208"/>
+    <line x1="2078.723" y1="1385.889" x2="2152.660" y2="1311.953"/>
+    <line x1="2078.723" y1="1340.634" x2="2151.164" y2="1268.194"/>
+    <line x1="2078.723" y1="1295.380" x2="2082.352" y2="1291.751"/>
+    <line x1="2152.660" y1="1937.487" x2="2226.596" y2="1863.551"/>
+    <line x1="2152.660" y1="1892.232" x2="2226.596" y2="1818.296"/>
+    <line x1="2152.660" y1="1846.977" x2="2226.596" y2="1773.041"/>
+    <line x1="2152.660" y1="1801.722" x2="2226.596" y2="1727.786"/>
+    <line x1="2152.660" y1="1756.467" x2="2226.596" y2="1682.531"/>
+    <line x1="2152.660" y1="1711.213" x2="2226.596" y2="1637.276"/>
+    <line x1="2152.660" y1="1665.958" x2="2226.596" y2="1592.022"/>
+    <line x1="2152.660" y1="1620.703" x2="2226.596" y2="1546.767"/>
+    <line x1="2152.660" y1="1575.448" x2="2226.596" y2="1501.512"/>
+    <line x1="2152.660" y1="1530.193" x2="2226.596" y2="1456.257"/>
+    <line x1="2152.660" y1="1484.938" x2="2226.596" y2="1411.002"/>
+    <line x1="2152.660" y1="1439.684" x2="2226.596" y2="1365.747"/>
+    <line x1="2152.660" y1="1394.429" x2="2226.596" y2="1320.493"/>
+    <line x1="2152.660" y1="1349.174" x2="2226.596" y2="1275.238"/>
+    <line x1="2152.660" y1="1303.919" x2="2199.677" y2="1256.901"/>
+    <line x1="2226.596" y1="1852.097" x2="2300.532" y2="1778.161"/>
+    <line x1="2226.596" y1="1806.842" x2="2300.532" y2="1732.906"/>
+    <line x1="2226.596" y1="1761.587" x2="2300.532" y2="1687.651"/>
+    <line x1="2226.596" y1="1716.332" x2="2300.532" y2="1642.396"/>
+    <line x1="2226.596" y1="1671.078" x2="2300.532" y2="1597.141"/>
+    <line x1="2226.596" y1="1625.823" x2="2300.532" y2="1551.887"/>
+    <line x1="2226.596" y1="1580.568" x2="2300.532" y2="1506.632"/>
+    <line x1="2226.596" y1="1535.313" x2="2300.532" y2="1461.377"/>
+    <line x1="2226.596" y1="1490.058" x2="2300.532" y2="1416.122"/>
+    <line x1="2226.596" y1="1444.803" x2="2300.532" y2="1370.867"/>
+    <line x1="2226.596" y1="1399.549" x2="2300.532" y2="1325.612"/>
+    <line x1="2226.596" y1="1354.294" x2="2300.532" y2="1280.358"/>
+    <line x1="2226.596" y1="1309.039" x2="2292.478" y2="1243.156"/>
+    <line x1="2226.596" y1="1263.784" x2="2241.346" y2="1249.034"/>
+    <line x1="2300.532" y1="1758.368" x2="2374.468" y2="1684.431"/>
+    <line x1="2300.532" y1="1713.113" x2="2374.468" y2="1639.177"/>
+    <line x1="2300.532" y1="1667.858" x2="2374.468" y2="1593.922"/>
+    <line x1="2300.532" y1="1622.603" x2="2374.468" y2="1548.667"/>
+    <line x1="2300.532" y1="1577.348" x2="2374.468" y2="1503.412"/>
+    <line x1="2300.532" y1="1532.093" x2="2374.468" y2="1458.157"/>
+    <line x1="2300.532" y1="1486.839" x2="2374.468" y2="1412.902"/>
+    <line x1="2300.532" y1="1441.584" x2="2374.468" y2="1367.648"/>
+    <line x1="2300.532" y1="1396.329" x2="2374.468" y2="1322.393"/>
+    <line x1="2300.532" y1="1351.074" x2="2374.468" y2="1277.138"/>
+    <line x1="2300.532" y1="1305.819" x2="2364.121" y2="1242.230"/>
+    <line x1="2300.532" y1="1260.564" x2="2318.866" y2="1242.230"/>
+    <line x1="2374.468" y1="1662.798" x2="2448.404" y2="1588.861"/>
+    <line x1="2374.468" y1="1617.543" x2="2448.404" y2="1543.607"/>
+    <line x1="2374.468" y1="1572.288" x2="2448.404" y2="1498.352"/>
+    <line x1="2374.468" y1="1527.033" x2="2448.404" y2="1453.097"/>
+    <line x1="2374.468" y1="1481.778" x2="2448.404" y2="1407.842"/>
+    <line x1="2374.468" y1="1436.523" x2="2448.404" y2="1362.587"/>
+    <line x1="2374.468" y1="1391.269" x2="2448.404" y2="1317.332"/>
+    <line x1="2374.468" y1="1346.014" x2="2448.404" y2="1272.078"/>
+    <line x1="2374.468" y1="1300.759" x2="2426.962" y2="1248.265"/>
+    <line x1="2374.468" y1="1255.504" x2="2386.373" y2="1243.599"/>
+    <line x1="2448.404" y1="1568.538" x2="2522.340" y2="1494.601"/>
+    <line x1="2448.404" y1="1523.283" x2="2522.340" y2="1449.347"/>
+    <line x1="2448.404" y1="1478.028" x2="2522.340" y2="1404.092"/>
+    <line x1="2448.404" y1="1432.773" x2="2522.340" y2="1358.837"/>
+    <line x1="2448.404" y1="1387.518" x2="2522.340" y2="1313.582"/>
+    <line x1="2448.404" y1="1342.263" x2="2522.340" y2="1268.327"/>
+    <line x1="2448.404" y1="1297.009" x2="2486.052" y2="1259.361"/>
+    <line x1="2522.340" y1="1477.855" x2="2596.277" y2="1403.919"/>
+    <line x1="2522.340" y1="1432.600" x2="2596.277" y2="1358.664"/>
+    <line x1="2522.340" y1="1387.345" x2="2596.277" y2="1313.409"/>
+    <line x1="2522.340" y1="1342.091" x2="2577.772" y2="1286.659"/>
+    <line x1="2522.340" y1="1296.836" x2="2544.059" y2="1275.117"/>
+    <line x1="2596.277" y1="1388.319" x2="2661.860" y2="1322.736"/>
+    <line x1="2596.277" y1="1343.064" x2="2630.725" y2="1308.616"/>
+    <line x1="2596.277" y1="1297.809" x2="2599.590" y2="1294.496"/>
+    <line x1="2729.664" y1="1359.942" x2="2744.149" y2="1345.457"/>
+    <line x1="2700.693" y1="1343.657" x2="2744.149" y2="1300.202"/>
+    <line x1="2671.723" y1="1327.373" x2="2744.149" y2="1254.947"/>
+    <line x1="2804.515" y1="1408.375" x2="2818.085" y2="1394.805"/>
+    <line x1="2777.375" y1="1390.261" x2="2818.085" y2="1349.551"/>
+    <line x1="2750.235" y1="1372.146" x2="2818.085" y2="1304.296"/>
+    <line x1="2744.149" y1="1332.977" x2="2797.869" y2="1279.257"/>
+    <line x1="2744.149" y1="1287.722" x2="2771.389" y2="1260.482"/>
+    <line x1="2879.229" y1="1464.441" x2="2892.021" y2="1451.649"/>
+    <line x1="2853.644" y1="1444.771" x2="2892.021" y2="1406.394"/>
+    <line x1="2828.059" y1="1425.101" x2="2884.893" y2="1368.268"/>
+    <line x1="2818.085" y1="1389.820" x2="2863.524" y2="1344.382"/>
+    <line x1="2818.085" y1="1344.566" x2="2842.155" y2="1320.496"/>
+    <line x1="2818.085" y1="1299.311" x2="2820.786" y2="1296.610"/>
+    <line x1="2953.828" y1="1527.766" x2="2965.957" y2="1515.637"/>
+    <line x1="2929.568" y1="1506.771" x2="2965.072" y2="1471.267"/>
+    <line x1="2905.309" y1="1485.776" x2="2945.404" y2="1445.681"/>
+    <line x1="2892.021" y1="1453.808" x2="2925.735" y2="1420.094"/>
+    <line x1="2892.021" y1="1408.553" x2="2906.067" y2="1394.508"/>
+    <line x1="3028.328" y1="1597.923" x2="3039.894" y2="1586.358"/>
+    <line x1="3005.198" y1="1575.798" x2="3031.317" y2="1549.680"/>
+    <line x1="2982.068" y1="1553.674" x2="3010.577" y2="1525.164"/>
+    <line x1="2965.957" y1="1524.529" x2="2989.838" y2="1500.648"/>
+    <line x1="2965.957" y1="1479.274" x2="2969.099" y2="1476.133"/>
+    <line x1="3102.744" y1="1674.420" x2="3113.830" y2="1663.335"/>
+    <line x1="3080.573" y1="1651.337" x2="3103.123" y2="1628.786"/>
+    <line x1="3058.401" y1="1628.254" x2="3081.478" y2="1605.177"/>
+    <line x1="3039.894" y1="1601.506" x2="3059.833" y2="1581.567"/>
+    <line x1="3177.084" y1="1756.701" x2="3187.766" y2="1746.019"/>
+    <line x1="3155.721" y1="1732.809" x2="3180.112" y2="1708.418"/>
+    <line x1="3134.357" y1="1708.918" x2="3157.766" y2="1685.509"/>
+    <line x1="3113.830" y1="1684.190" x2="3135.421" y2="1662.600"/>
+    <line x1="3251.356" y1="1844.125" x2="3261.702" y2="1833.779"/>
+    <line x1="3230.663" y1="1819.563" x2="3261.702" y2="1788.524"/>
+    <line x1="3209.970" y1="1795.002" x2="3242.993" y2="1761.979"/>
+    <line x1="3189.277" y1="1770.440" x2="3218.233" y2="1741.484"/>
+    <line x1="3187.766" y1="1726.696" x2="3193.473" y2="1720.989"/>
+    <line x1="3325.563" y1="1935.968" x2="3335.638" y2="1925.892"/>
+    <line x1="3305.413" y1="1910.863" x2="3335.638" y2="1880.638"/>
+    <line x1="3285.262" y1="1885.759" x2="3335.638" y2="1835.383"/>
+    <line x1="3265.112" y1="1860.654" x2="3312.910" y2="1812.857"/>
+    <line x1="3261.702" y1="1818.809" x2="3286.150" y2="1794.362"/>
+    <line x1="3399.709" y1="2031.395" x2="3409.574" y2="2021.530"/>
+    <line x1="3379.977" y1="2005.872" x2="3409.574" y2="1976.275"/>
+    <line x1="3360.245" y1="1980.349" x2="3409.574" y2="1931.020"/>
+    <line x1="3340.514" y1="1954.826" x2="3409.574" y2="1885.765"/>
+    <line x1="3335.638" y1="1914.446" x2="3386.346" y2="1863.739"/>
+    <line x1="3335.638" y1="1869.192" x2="3359.626" y2="1845.204"/>
+    <line x1="3473.792" y1="2129.452" x2="3483.511" y2="2119.734"/>
+    <line x1="3454.354" y1="2103.635" x2="3483.511" y2="2074.479"/>
+    <line x1="3434.917" y1="2077.818" x2="3483.511" y2="2029.224"/>
+    <line x1="3415.479" y1="2052.000" x2="3483.511" y2="1983.969"/>
+    <line x1="3409.574" y1="2012.650" x2="3471.260" y2="1950.965"/>
+    <line x1="3409.574" y1="1967.396" x2="3450.239" y2="1926.731"/>
+    <line x1="3409.574" y1="1922.141" x2="3429.218" y2="1902.497"/>
+    <line x1="3547.810" y1="2229.029" x2="3557.447" y2="2219.392"/>
+    <line x1="3528.535" y1="2203.049" x2="3557.447" y2="2174.137"/>
+    <line x1="3509.260" y1="2177.069" x2="3557.447" y2="2128.882"/>
+    <line x1="3489.986" y1="2151.089" x2="3557.447" y2="2083.628"/>
+    <line x1="3483.511" y1="2112.309" x2="3544.816" y2="2051.003"/>
+    <line x1="3483.511" y1="2067.054" x2="3525.971" y2="2024.594"/>
+    <line x1="3483.511" y1="2021.799" x2="3507.126" y2="1998.184"/>
+    <line x1="3483.511" y1="1976.544" x2="3488.281" y2="1971.774"/>
+    <line x1="3621.754" y1="2328.826" x2="3631.383" y2="2319.197"/>
+    <line x1="3602.495" y1="2302.830" x2="3631.383" y2="2273.942"/>
+    <line x1="3583.237" y1="2276.833" x2="3631.383" y2="2228.688"/>
+    <line x1="3563.979" y1="2250.837" x2="3631.383" y2="2183.433"/>
+    <line x1="3557.447" y1="2212.114" x2="3617.635" y2="2151.926"/>
+    <line x1="3557.447" y1="2166.859" x2="3598.642" y2="2125.664"/>
+    <line x1="3557.447" y1="2121.604" x2="3579.649" y2="2099.403"/>
+    <line x1="3557.447" y1="2076.350" x2="3560.655" y2="2073.141"/>
+    <line x1="3695.611" y1="2427.291" x2="3705.319" y2="2417.582"/>
+    <line x1="3676.194" y1="2401.453" x2="3705.319" y2="2372.327"/>
+    <line x1="3656.777" y1="2375.615" x2="3705.319" y2="2327.073"/>
+    <line x1="3637.359" y1="2349.777" x2="3705.319" y2="2281.818"/>
+    <line x1="3631.383" y1="2310.499" x2="3691.724" y2="2250.158"/>
+    <line x1="3631.383" y1="2265.244" x2="3672.158" y2="2224.470"/>
+    <line x1="3631.383" y1="2219.989" x2="3652.591" y2="2198.781"/>
+    <line x1="3631.383" y1="2174.735" x2="3633.025" y2="2173.092"/>
+    <line x1="3769.354" y1="2522.520" x2="3779.255" y2="2512.619"/>
+    <line x1="3749.553" y1="2497.067" x2="3779.255" y2="2467.364"/>
+    <line x1="3729.751" y1="2471.614" x2="3779.255" y2="2422.110"/>
+    <line x1="3709.949" y1="2446.161" x2="3779.255" y2="2376.855"/>
+    <line x1="3705.319" y1="2405.536" x2="3766.127" y2="2344.729"/>
+    <line x1="3705.319" y1="2360.281" x2="3746.117" y2="2319.483"/>
+    <line x1="3705.319" y1="2315.026" x2="3726.108" y2="2294.237"/>
+    <line x1="3842.937" y1="2612.089" x2="3853.191" y2="2601.835"/>
+    <line x1="3822.429" y1="2587.342" x2="3853.191" y2="2556.580"/>
+    <line x1="3801.921" y1="2562.596" x2="3853.191" y2="2511.325"/>
+    <line x1="3781.412" y1="2537.849" x2="3851.542" y2="2467.720"/>
+    <line x1="3779.255" y1="2494.751" x2="3833.237" y2="2440.770"/>
+    <line x1="3779.255" y1="2449.497" x2="3814.932" y2="2413.820"/>
+    <line x1="3779.255" y1="2404.242" x2="3796.627" y2="2386.870"/>
+    <line x1="3922.523" y1="2741.514" x2="3927.128" y2="2736.909"/>
+    <line x1="3913.314" y1="2705.468" x2="3920.981" y2="2697.801"/>
+    <line x1="3899.243" y1="2674.284" x2="3904.104" y2="2669.423"/>
+    <line x1="3877.506" y1="2650.767" x2="3894.895" y2="2633.377"/>
+    <line x1="3855.768" y1="2627.249" x2="3885.686" y2="2597.332"/>
+    <line x1="3853.191" y1="2584.571" x2="3876.476" y2="2561.286"/>
+    <line x1="3853.191" y1="2539.316" x2="3867.267" y2="2525.241"/>
+    <line x1="3853.191" y1="2494.061" x2="3858.058" y2="2489.195"/>
+    <line x1="3985.061" y1="2783.517" x2="3999.827" y2="2768.751"/>
+    <line x1="3953.055" y1="2770.269" x2="3975.812" y2="2747.511"/>
+    <line x1="3927.128" y1="2750.941" x2="3951.798" y2="2726.271"/>
+    <line x1="831.140" y1="4921.966" x2="855.364" y2="4897.741"/>
+    <line x1="804.292" y1="4906.388" x2="805.803" y2="4904.876"/>
+    <line x1="881.424" y1="4914.995" x2="906.437" y2="4889.981"/>
+    <line x1="855.364" y1="4898.628" x2="873.948" y2="4880.045"/>
+    <line x1="931.654" y1="4906.666" x2="957.510" y2="4880.810"/>
+    <line x1="906.437" y1="4889.457" x2="952.207" y2="4843.687"/>
+    <line x1="981.826" y1="4896.985" x2="1008.583" y2="4870.228"/>
+    <line x1="957.510" y1="4878.875" x2="1008.583" y2="4827.802"/>
+    <line x1="1031.933" y1="4885.958" x2="1059.656" y2="4858.235"/>
+    <line x1="1008.583" y1="4866.882" x2="1059.656" y2="4815.809"/>
+    <line x1="1008.583" y1="4824.455" x2="1044.610" y2="4788.429"/>
+    <line x1="1081.968" y1="4873.593" x2="1110.729" y2="4844.832"/>
+    <line x1="1059.656" y1="4853.478" x2="1110.729" y2="4802.405"/>
+    <line x1="1059.656" y1="4811.052" x2="1110.729" y2="4759.979"/>
+    <line x1="1131.921" y1="4859.898" x2="1161.802" y2="4830.017"/>
+    <line x1="1110.729" y1="4838.663" x2="1161.802" y2="4787.590"/>
+    <line x1="1110.729" y1="4796.237" x2="1161.802" y2="4745.164"/>
+    <line x1="1110.729" y1="4753.810" x2="1161.802" y2="4702.738"/>
+    <line x1="1181.784" y1="4844.882" x2="1212.875" y2="4813.791"/>
+    <line x1="1161.802" y1="4822.438" x2="1212.875" y2="4771.365"/>
+    <line x1="1161.802" y1="4780.011" x2="1212.875" y2="4728.938"/>
+    <line x1="1161.802" y1="4737.585" x2="1212.875" y2="4686.512"/>
+    <line x1="1231.545" y1="4828.557" x2="1263.948" y2="4796.155"/>
+    <line x1="1212.875" y1="4804.801" x2="1263.948" y2="4753.728"/>
+    <line x1="1212.875" y1="4762.375" x2="1263.948" y2="4711.302"/>
+    <line x1="1212.875" y1="4719.948" x2="1263.948" y2="4668.875"/>
+    <line x1="1212.875" y1="4677.522" x2="1263.948" y2="4626.449"/>
+    <line x1="1281.191" y1="4810.937" x2="1315.021" y2="4777.107"/>
+    <line x1="1263.948" y1="4785.754" x2="1315.021" y2="4734.681"/>
+    <line x1="1263.948" y1="4743.327" x2="1315.021" y2="4692.254"/>
+    <line x1="1263.948" y1="4700.901" x2="1315.021" y2="4649.828"/>
+    <line x1="1263.948" y1="4658.474" x2="1315.021" y2="4607.402"/>
+    <line x1="1263.948" y1="4616.048" x2="1315.021" y2="4564.975"/>
+    <line x1="1330.704" y1="4792.038" x2="1366.093" y2="4756.649"/>
+    <line x1="1315.021" y1="4765.295" x2="1366.093" y2="4714.222"/>
+    <line x1="1315.021" y1="4722.869" x2="1366.093" y2="4671.796"/>
+    <line x1="1315.021" y1="4680.442" x2="1366.093" y2="4629.370"/>
+    <line x1="1315.021" y1="4638.016" x2="1366.093" y2="4586.943"/>
+    <line x1="1315.021" y1="4595.590" x2="1366.093" y2="4544.517"/>
+    <line x1="1327.008" y1="4541.176" x2="1366.093" y2="4502.090"/>
+    <line x1="1380.068" y1="4771.878" x2="1417.166" y2="4734.779"/>
+    <line x1="1366.093" y1="4743.426" x2="1417.166" y2="4692.353"/>
+    <line x1="1366.093" y1="4701.000" x2="1417.166" y2="4649.927"/>
+    <line x1="1366.093" y1="4658.573" x2="1417.166" y2="4607.500"/>
+    <line x1="1366.093" y1="4616.147" x2="1417.166" y2="4565.074"/>
+    <line x1="1366.093" y1="4573.720" x2="1417.166" y2="4522.647"/>
+    <line x1="1366.093" y1="4531.294" x2="1417.166" y2="4480.221"/>
+    <line x1="1415.364" y1="4439.597" x2="1417.166" y2="4437.795"/>
+    <line x1="1429.257" y1="4750.481" x2="1468.239" y2="4711.499"/>
+    <line x1="1417.166" y1="4720.146" x2="1468.239" y2="4669.073"/>
+    <line x1="1417.166" y1="4677.719" x2="1468.239" y2="4626.646"/>
+    <line x1="1417.166" y1="4635.293" x2="1468.239" y2="4584.220"/>
+    <line x1="1417.166" y1="4592.867" x2="1468.239" y2="4541.794"/>
+    <line x1="1417.166" y1="4550.440" x2="1468.239" y2="4499.367"/>
+    <line x1="1417.166" y1="4508.014" x2="1468.239" y2="4456.941"/>
+    <line x1="1417.166" y1="4465.587" x2="1468.239" y2="4414.514"/>
+    <line x1="1478.245" y1="4727.875" x2="1519.312" y2="4686.808"/>
+    <line x1="1468.239" y1="4695.455" x2="1519.312" y2="4644.382"/>
+    <line x1="1468.239" y1="4653.028" x2="1519.312" y2="4601.955"/>
+    <line x1="1468.239" y1="4610.602" x2="1519.312" y2="4559.529"/>
+    <line x1="1468.239" y1="4568.175" x2="1519.312" y2="4517.102"/>
+    <line x1="1468.239" y1="4525.749" x2="1519.312" y2="4474.676"/>
+    <line x1="1468.239" y1="4483.323" x2="1519.312" y2="4432.250"/>
+    <line x1="1468.239" y1="4440.896" x2="1519.312" y2="4389.823"/>
+    <line x1="1468.239" y1="4398.470" x2="1519.312" y2="4347.397"/>
+    <line x1="1526.998" y1="4704.093" x2="1570.385" y2="4660.706"/>
+    <line x1="1519.312" y1="4669.352" x2="1570.385" y2="4618.280"/>
+    <line x1="1519.312" y1="4626.926" x2="1570.385" y2="4575.853"/>
+    <line x1="1519.312" y1="4584.500" x2="1570.385" y2="4533.427"/>
+    <line x1="1519.312" y1="4542.073" x2="1570.385" y2="4491.000"/>
+    <line x1="1519.312" y1="4499.647" x2="1570.385" y2="4448.574"/>
+    <line x1="1519.312" y1="4457.220" x2="1570.385" y2="4406.148"/>
+    <line x1="1519.312" y1="4414.794" x2="1570.385" y2="4363.721"/>
+    <line x1="1519.312" y1="4372.368" x2="1570.385" y2="4321.295"/>
+    <line x1="1519.312" y1="4329.941" x2="1570.385" y2="4278.868"/>
+    <line x1="1561.420" y1="4245.407" x2="1570.385" y2="4236.442"/>
+    <line x1="1575.472" y1="4679.179" x2="1621.458" y2="4633.193"/>
+    <line x1="1570.385" y1="4641.839" x2="1621.458" y2="4590.767"/>
+    <line x1="1570.385" y1="4599.413" x2="1621.458" y2="4548.340"/>
+    <line x1="1570.385" y1="4556.987" x2="1621.458" y2="4505.914"/>
+    <line x1="1570.385" y1="4514.560" x2="1621.458" y2="4463.487"/>
+    <line x1="1570.385" y1="4472.134" x2="1621.458" y2="4421.061"/>
+    <line x1="1570.385" y1="4429.707" x2="1621.458" y2="4378.635"/>
+    <line x1="1570.385" y1="4387.281" x2="1621.458" y2="4336.208"/>
+    <line x1="1570.385" y1="4344.855" x2="1621.458" y2="4293.782"/>
+    <line x1="1570.385" y1="4302.428" x2="1621.458" y2="4251.355"/>
+    <line x1="1570.385" y1="4260.002" x2="1621.458" y2="4208.929"/>
+    <line x1="1601.415" y1="4186.545" x2="1621.458" y2="4166.502"/>
+    <line x1="1623.616" y1="4653.184" x2="1672.531" y2="4604.269"/>
+    <line x1="1621.458" y1="4612.916" x2="1672.531" y2="4561.843"/>
+    <line x1="1621.458" y1="4570.489" x2="1672.531" y2="4519.416"/>
+    <line x1="1621.458" y1="4528.063" x2="1672.531" y2="4476.990"/>
+    <line x1="1621.458" y1="4485.636" x2="1672.531" y2="4434.563"/>
+    <line x1="1621.458" y1="4443.210" x2="1672.531" y2="4392.137"/>
+    <line x1="1621.458" y1="4400.783" x2="1672.531" y2="4349.711"/>
+    <line x1="1621.458" y1="4358.357" x2="1672.531" y2="4307.284"/>
+    <line x1="1621.458" y1="4315.931" x2="1672.531" y2="4264.858"/>
+    <line x1="1621.458" y1="4273.504" x2="1672.531" y2="4222.431"/>
+    <line x1="1621.458" y1="4231.078" x2="1672.531" y2="4180.005"/>
+    <line x1="1621.458" y1="4188.651" x2="1672.531" y2="4137.579"/>
+    <line x1="1672.531" y1="4625.007" x2="1723.604" y2="4573.934"/>
+    <line x1="1672.531" y1="4582.581" x2="1723.604" y2="4531.508"/>
+    <line x1="1672.531" y1="4540.154" x2="1723.604" y2="4489.081"/>
+    <line x1="1672.531" y1="4497.728" x2="1723.604" y2="4446.655"/>
+    <line x1="1672.531" y1="4455.301" x2="1723.604" y2="4404.229"/>
+    <line x1="1672.531" y1="4412.875" x2="1723.604" y2="4361.802"/>
+    <line x1="1672.531" y1="4370.449" x2="1723.604" y2="4319.376"/>
+    <line x1="1672.531" y1="4328.022" x2="1723.604" y2="4276.949"/>
+    <line x1="1672.531" y1="4285.596" x2="1723.604" y2="4234.523"/>
+    <line x1="1672.531" y1="4243.169" x2="1723.604" y2="4192.097"/>
+    <line x1="1672.531" y1="4200.743" x2="1723.604" y2="4149.670"/>
+    <line x1="1672.531" y1="4158.317" x2="1709.370" y2="4121.477"/>
+    <line x1="1723.604" y1="4593.261" x2="1774.677" y2="4542.188"/>
+    <line x1="1723.604" y1="4550.835" x2="1774.677" y2="4499.762"/>
+    <line x1="1723.604" y1="4508.408" x2="1774.677" y2="4457.336"/>
+    <line x1="1723.604" y1="4465.982" x2="1774.677" y2="4414.909"/>
+    <line x1="1723.604" y1="4423.556" x2="1774.677" y2="4372.483"/>
+    <line x1="1723.604" y1="4381.129" x2="1774.677" y2="4330.056"/>
+    <line x1="1723.604" y1="4338.703" x2="1774.677" y2="4287.630"/>
+    <line x1="1723.604" y1="4296.276" x2="1774.677" y2="4245.204"/>
+    <line x1="1723.604" y1="4253.850" x2="1774.677" y2="4202.777"/>
+    <line x1="1723.604" y1="4211.424" x2="1774.677" y2="4160.351"/>
+    <line x1="1723.604" y1="4168.997" x2="1771.124" y2="4121.477"/>
+    <line x1="1723.604" y1="4126.571" x2="1728.697" y2="4121.477"/>
+    <line x1="1774.677" y1="4560.105" x2="1825.750" y2="4509.032"/>
+    <line x1="1774.677" y1="4517.678" x2="1825.750" y2="4466.605"/>
+    <line x1="1774.677" y1="4475.252" x2="1825.750" y2="4424.179"/>
+    <line x1="1774.677" y1="4432.825" x2="1825.750" y2="4381.752"/>
+    <line x1="1774.677" y1="4390.399" x2="1825.750" y2="4339.326"/>
+    <line x1="1774.677" y1="4347.973" x2="1825.750" y2="4296.900"/>
+    <line x1="1774.677" y1="4305.546" x2="1825.750" y2="4254.473"/>
+    <line x1="1774.677" y1="4263.120" x2="1825.750" y2="4212.047"/>
+    <line x1="1774.677" y1="4220.693" x2="1825.750" y2="4169.620"/>
+    <line x1="1774.677" y1="4178.267" x2="1825.750" y2="4127.194"/>
+    <line x1="1774.677" y1="4135.841" x2="1789.040" y2="4121.477"/>
+    <line x1="1825.750" y1="4525.537" x2="1876.822" y2="4474.464"/>
+    <line x1="1825.750" y1="4483.111" x2="1876.822" y2="4432.038"/>
+    <line x1="1825.750" y1="4440.684" x2="1876.822" y2="4389.611"/>
+    <line x1="1825.750" y1="4398.258" x2="1876.822" y2="4347.185"/>
+    <line x1="1825.750" y1="4355.831" x2="1876.822" y2="4304.758"/>
+    <line x1="1825.750" y1="4313.405" x2="1876.822" y2="4262.332"/>
+    <line x1="1825.750" y1="4270.979" x2="1876.822" y2="4219.906"/>
+    <line x1="1825.750" y1="4228.552" x2="1876.822" y2="4177.479"/>
+    <line x1="1825.750" y1="4186.126" x2="1876.822" y2="4135.053"/>
+    <line x1="1825.750" y1="4143.699" x2="1847.972" y2="4121.477"/>
+    <line x1="1876.822" y1="4489.558" x2="1927.895" y2="4438.485"/>
+    <line x1="1876.822" y1="4447.132" x2="1927.895" y2="4396.059"/>
+    <line x1="1876.822" y1="4404.706" x2="1927.895" y2="4353.633"/>
+    <line x1="1876.822" y1="4362.279" x2="1927.895" y2="4311.206"/>
+    <line x1="1876.822" y1="4319.853" x2="1927.895" y2="4268.780"/>
+    <line x1="1876.822" y1="4277.426" x2="1927.895" y2="4226.353"/>
+    <line x1="1876.822" y1="4235.000" x2="1927.895" y2="4183.927"/>
+    <line x1="1876.822" y1="4192.574" x2="1927.895" y2="4141.501"/>
+    <line x1="1876.822" y1="4150.147" x2="1905.492" y2="4121.477"/>
+    <line x1="1927.895" y1="4452.169" x2="1978.968" y2="4401.096"/>
+    <line x1="1927.895" y1="4409.743" x2="1978.968" y2="4358.670"/>
+    <line x1="1927.895" y1="4367.316" x2="1978.968" y2="4316.243"/>
+    <line x1="1927.895" y1="4324.890" x2="1978.968" y2="4273.817"/>
+    <line x1="1927.895" y1="4282.463" x2="1978.968" y2="4231.390"/>
+    <line x1="1927.895" y1="4240.037" x2="1978.968" y2="4188.964"/>
+    <line x1="1927.895" y1="4197.610" x2="1978.968" y2="4146.538"/>
+    <line x1="1927.895" y1="4155.184" x2="1961.602" y2="4121.477"/>
+    <line x1="1978.968" y1="4413.369" x2="2030.041" y2="4362.296"/>
+    <line x1="1978.968" y1="4370.942" x2="2030.041" y2="4319.869"/>
+    <line x1="1978.968" y1="4328.516" x2="2030.041" y2="4277.443"/>
+    <line x1="1978.968" y1="4286.089" x2="2030.041" y2="4235.016"/>
+    <line x1="1978.968" y1="4243.663" x2="2030.041" y2="4192.590"/>
+    <line x1="1978.968" y1="4201.236" x2="2030.041" y2="4150.164"/>
+    <line x1="1978.968" y1="4158.810" x2="2016.301" y2="4121.477"/>
+    <line x1="2030.041" y1="4373.157" x2="2081.114" y2="4322.084"/>
+    <line x1="2030.041" y1="4330.731" x2="2081.114" y2="4279.658"/>
+    <line x1="2030.041" y1="4288.304" x2="2081.114" y2="4237.231"/>
+    <line x1="2030.041" y1="4245.878" x2="2081.114" y2="4194.805"/>
+    <line x1="2030.041" y1="4203.452" x2="2081.114" y2="4152.379"/>
+    <line x1="2030.041" y1="4161.025" x2="2069.589" y2="4121.477"/>
+    <line x1="2081.114" y1="4331.535" x2="2132.187" y2="4280.462"/>
+    <line x1="2081.114" y1="4289.109" x2="2132.187" y2="4238.036"/>
+    <line x1="2081.114" y1="4246.682" x2="2132.187" y2="4195.609"/>
+    <line x1="2081.114" y1="4204.256" x2="2132.187" y2="4153.183"/>
+    <line x1="2081.114" y1="4161.829" x2="2121.466" y2="4121.477"/>
+    <line x1="2132.187" y1="4288.502" x2="2183.260" y2="4237.429"/>
+    <line x1="2132.187" y1="4246.075" x2="2183.260" y2="4195.002"/>
+    <line x1="2132.187" y1="4203.649" x2="2183.260" y2="4152.576"/>
+    <line x1="2132.187" y1="4161.223" x2="2171.932" y2="4121.477"/>
+    <line x1="2183.260" y1="4244.058" x2="2234.333" y2="4192.985"/>
+    <line x1="2183.260" y1="4201.631" x2="2234.333" y2="4150.558"/>
+    <line x1="2183.260" y1="4159.205" x2="2220.987" y2="4121.477"/>
+    <line x1="2234.333" y1="4198.203" x2="2285.406" y2="4147.130"/>
+    <line x1="2234.333" y1="4155.776" x2="2268.632" y2="4121.477"/>
+    <line x1="2285.406" y1="4151.337" x2="2315.265" y2="4121.477"/>
+  </g>
+</g>
+<g id="dimensions">
+  <g id="layer_DIM_GDT" fill="none" stroke="#000000" stroke-width="2.000" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="4679.678" y1="2572.275" x2="4757.678" y2="2572.275"/>
+    <line x1="5544.175" y1="1926.439" x2="7240.825" y2="1267.794"/>
+    <line x1="4655.000" y1="4880.000" x2="4655.000" y2="4835.000"/>
+    <line x1="4727.215" y1="4880.000" x2="4727.215" y2="4835.000"/>
+    <line x1="4804.357" y1="4880.000" x2="4804.357" y2="4835.000"/>
+    <line x1="4887.177" y1="4880.000" x2="4887.177" y2="4835.000"/>
+    <line x1="4977.022" y1="4880.000" x2="4977.022" y2="4835.000"/>
+    <line x1="5075.159" y1="4880.000" x2="5075.159" y2="4835.000"/>
+    <line x1="5183.534" y1="4880.000" x2="5183.534" y2="4835.000"/>
+    <line x1="5304.984" y1="4880.000" x2="5304.984" y2="4835.000"/>
+    <line x1="5443.342" y1="4880.000" x2="5443.342" y2="4835.000"/>
+    <line x1="5604.892" y1="4880.000" x2="5604.892" y2="4835.000"/>
+    <line x1="5799.297" y1="4880.000" x2="5799.297" y2="4835.000"/>
+    <line x1="6042.426" y1="4880.000" x2="6042.426" y2="4835.000"/>
+    <line x1="6357.380" y1="4880.000" x2="6357.380" y2="4835.000"/>
+    <line x1="6755.000" y1="4880.000" x2="6755.000" y2="4835.000"/>
+    <path d="M7240.825 1267.794 L7216.477 1287.973 L7209.239 1269.329 Z" fill="#000000" stroke="none"/>
+    <path d="M600.000 4936.591 L651.073 4935.885 L702.146 4933.769 L753.219 4930.242 L804.292 4925.304 L855.364 4918.954 L906.437 4911.194 L957.510 4902.023 L1008.583 4891.441 L1059.656 4879.448 L1110.729 4866.045 L1161.802 4851.230 L1212.875 4835.004 L1263.948 4817.368 L1315.021 4798.320 L1366.093 4777.862 L1417.166 4755.993 L1468.239 4732.712 L1519.312 4708.021 L1570.385 4681.919 L1621.458 4654.406 L1672.531 4625.482 L1723.604 4595.147 L1774.677 4563.402 L1825.750 4530.245 L1876.822 4495.677 L1927.895 4459.699 L1978.968 4422.309 L2030.041 4383.509 L2081.114 4343.297 L2132.187 4301.675 L2183.260 4258.642 L2234.333 4214.198 L2285.406 4168.343 L2336.479 4121.477 L2387.551 4121.477 L2438.624 4121.477 L2489.697 4121.477 L2540.770 4121.477 L2591.843 4121.477 L2642.916 4121.477 L2693.989 4121.477 L2745.062 4121.477 L2796.135 4121.477 L2847.208 4121.477 L2898.280 4121.477 L2949.353 4121.477 L3000.426 4121.477 L3051.499 4121.477 L3102.572 4121.477 L3153.645 4121.477 L3204.718 4121.477 L3255.791 4121.477 L3306.864 4121.477 L3357.937 4121.477 L3409.009 4121.477 L3460.082 4121.477 L3511.155 4121.477 L3562.228 4121.477 L3613.301 4121.477 L3664.374 4121.477 L3715.447 4121.477 L3766.520 4121.477 L3817.593 4121.477"/>
+    <circle cx="2744.149" cy="1241.167" r="20.000"/>
+    <circle cx="4657.678" cy="2572.275" r="20.000"/>
+    <text x="340.000" y="675.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">A_MAX=15.41 m^2 @ FS 10983 mm | CD_WAVE=1.5742 | Dw/q=84.915 m^2</text>
+    <text x="4395.000" y="675.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">M=2.00 | ALPHA=+5.0 DEG | Cl=0.188 | Cd_w=0.0267 | Cm=-0.023</text>
+    <text x="4777.678" y="2587.275" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">LE SHOCK PEAK Cp=+0.142</text>
+    <text x="340.000" y="3387.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">VA=247 KT | VC=608 KT | VD=760 KT | Mcr=0.96 | Mdd=1.05</text>
+    <text x="1664.273" y="4364.200" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">VA</text>
+    <text x="3194.074" y="4603.300" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">VC</text>
+    <text x="3837.593" y="4842.400" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">VD</text>
+    <text x="2916.667" y="4349.709" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">TRANSONIC BUFFET</text>
+    <text x="4655.000" y="4765.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">R01</text>
+    <text x="4977.022" y="4765.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">R05</text>
+    <text x="5443.342" y="4765.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">R09</text>
+    <text x="6755.000" y="4765.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">R14</text>
+    <text x="7035.000" y="3945.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">RIB   ETA   Y(mm)   dY</text>
+  </g>
+  <g id="layer_FASTENER_CALLOUT" fill="none" stroke="#000000" stroke-width="2.000" stroke-linecap="round" stroke-linejoin="round">
+  </g>
+  <g id="layer_DFM_FLAG" fill="none" stroke="#D32F2F" stroke-width="3.500" stroke-linecap="round" stroke-linejoin="round">
+  </g>
+</g>
+<g id="titleblock">
+  <g id="layer_TITLE_BLOCK" fill="none" stroke="#000000" stroke-width="3.800" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="1213.750" y1="5840.000" x2="1213.750" y2="5890.000"/>
+    <line x1="1213.750" y1="100.000" x2="1213.750" y2="50.000"/>
+    <line x1="2227.500" y1="5840.000" x2="2227.500" y2="5890.000"/>
+    <line x1="2227.500" y1="100.000" x2="2227.500" y2="50.000"/>
+    <line x1="3241.250" y1="5840.000" x2="3241.250" y2="5890.000"/>
+    <line x1="3241.250" y1="100.000" x2="3241.250" y2="50.000"/>
+    <line x1="4255.000" y1="5840.000" x2="4255.000" y2="5890.000"/>
+    <line x1="4255.000" y1="100.000" x2="4255.000" y2="50.000"/>
+    <line x1="5268.750" y1="5840.000" x2="5268.750" y2="5890.000"/>
+    <line x1="5268.750" y1="100.000" x2="5268.750" y2="50.000"/>
+    <line x1="6282.500" y1="5840.000" x2="6282.500" y2="5890.000"/>
+    <line x1="6282.500" y1="100.000" x2="6282.500" y2="50.000"/>
+    <line x1="7296.250" y1="5840.000" x2="7296.250" y2="5890.000"/>
+    <line x1="7296.250" y1="100.000" x2="7296.250" y2="50.000"/>
+    <line x1="200.000" y1="4883.333" x2="150.000" y2="4883.333"/>
+    <line x1="8310.000" y1="4883.333" x2="8360.000" y2="4883.333"/>
+    <line x1="200.000" y1="3926.667" x2="150.000" y2="3926.667"/>
+    <line x1="8310.000" y1="3926.667" x2="8360.000" y2="3926.667"/>
+    <line x1="200.000" y1="2970.000" x2="150.000" y2="2970.000"/>
+    <line x1="8310.000" y1="2970.000" x2="8360.000" y2="2970.000"/>
+    <line x1="200.000" y1="2013.333" x2="150.000" y2="2013.333"/>
+    <line x1="8310.000" y1="2013.333" x2="8360.000" y2="2013.333"/>
+    <line x1="200.000" y1="1056.667" x2="150.000" y2="1056.667"/>
+    <line x1="8310.000" y1="1056.667" x2="8360.000" y2="1056.667"/>
+    <line x1="6460.000" y1="5710.000" x2="8310.000" y2="5710.000"/>
+    <line x1="6460.000" y1="5580.000" x2="8310.000" y2="5580.000"/>
+    <line x1="6460.000" y1="5450.000" x2="8310.000" y2="5450.000"/>
+    <line x1="6460.000" y1="5320.000" x2="8310.000" y2="5320.000"/>
+    <line x1="7662.500" y1="5840.000" x2="7662.500" y2="5190.000"/>
+    <line x1="7107.500" y1="5840.000" x2="7107.500" y2="5580.000"/>
+    <line x1="6790.000" y1="180.000" x2="8310.000" y2="180.000"/>
+    <line x1="6930.000" y1="260.000" x2="6930.000" y2="100.000"/>
+    <line x1="7090.000" y1="260.000" x2="7090.000" y2="100.000"/>
+    <line x1="7810.000" y1="260.000" x2="7810.000" y2="100.000"/>
+    <line x1="8070.000" y1="260.000" x2="8070.000" y2="100.000"/>
+    <path d="M0.000 5940.000 L8410.000 5940.000 L8410.000 0.000 L0.000 0.000 Z"/>
+    <path d="M200.000 5840.000 L8310.000 5840.000 L8310.000 100.000 L200.000 100.000 Z"/>
+    <path d="M6460.000 5840.000 L8310.000 5840.000 L8310.000 5190.000 L6460.000 5190.000 Z"/>
+    <path d="M7578.000 5659.000 L7628.000 5673.000 L7628.000 5617.000 L7578.000 5631.000 Z"/>
+    <path d="M6790.000 260.000 L8310.000 260.000 L8310.000 100.000 L6790.000 100.000 Z"/>
+    <circle cx="7533.000" cy="5645.000" r="28.000"/>
+    <circle cx="7533.000" cy="5645.000" r="14.000"/>
+    <text x="706.875" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">1</text>
+    <text x="706.875" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">1</text>
+    <text x="1720.625" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">2</text>
+    <text x="1720.625" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">2</text>
+    <text x="2734.375" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">3</text>
+    <text x="2734.375" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">3</text>
+    <text x="3748.125" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">4</text>
+    <text x="3748.125" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">4</text>
+    <text x="4761.875" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">5</text>
+    <text x="4761.875" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">5</text>
+    <text x="5775.625" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">6</text>
+    <text x="5775.625" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">6</text>
+    <text x="6789.375" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">7</text>
+    <text x="6789.375" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">7</text>
+    <text x="7803.125" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">8</text>
+    <text x="7803.125" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">8</text>
+    <text x="168.000" y="5376.667" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
+    <text x="8342.000" y="5376.667" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
+    <text x="168.000" y="4420.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">B</text>
+    <text x="8342.000" y="4420.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">B</text>
+    <text x="168.000" y="3463.333" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">C</text>
+    <text x="8342.000" y="3463.333" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">C</text>
+    <text x="168.000" y="2506.667" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">D</text>
+    <text x="8342.000" y="2506.667" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">D</text>
+    <text x="168.000" y="1550.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">E</text>
+    <text x="8342.000" y="1550.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">E</text>
+    <text x="168.000" y="593.333" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">F</text>
+    <text x="8342.000" y="593.333" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">F</text>
+    <text x="6485.000" y="5275.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">APERTURE AEROSPACE  [CAGE: 0A3R0]</text>
+    <text x="7687.500" y="5275.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">PRODUCTION_RELEASE</text>
+    <text x="6485.000" y="5407.700" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="36.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">AERODYNAMIC LOADS, AREA RULE &amp; FLIGHT ENVELOPE</text>
+    <text x="7687.500" y="5405.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DWG: AS-AC01-05-P31</text>
+    <text x="6485.000" y="5507.200" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">MATL: CFRP IM7/8552 + Ti-6Al-4V</text>
+    <text x="6485.000" y="5559.200" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">FINISH: MIL-A-8625 TYPE II + MIL-PRF-23377</text>
+    <text x="7687.500" y="5535.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">P/N: AS-AC01-AERO01  REV A</text>
+    <text x="6485.000" y="5665.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">SCALE: 1:10  UNITS: MM</text>
+    <text x="7132.500" y="5665.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">MASS: 0.00 KG</text>
+    <text x="7687.500" y="5665.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">SHEET 32 OF 33</text>
+    <text x="6485.000" y="5795.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">REV_ID: rev:4c8d2628f4cfb9a0</text>
+    <text x="7132.500" y="5795.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">PROV: </text>
+    <text x="7687.500" y="5795.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DFM: PASS (0 BLOCKS)</text>
+    <text x="240.000" y="5814.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">UNLESS OTHERWISE SPECIFIED: .X +/-0.5  .XX +/-0.15  .XXX +/-0.05  ANG +/-0.5 DEG  Ra 1.6 UM</text>
+    <text x="6810.000" y="158.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">REV</text>
+    <text x="6950.000" y="158.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ZONE</text>
+    <text x="7110.000" y="158.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DESCRIPTION</text>
+    <text x="7830.000" y="158.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DATE</text>
+    <text x="8090.000" y="158.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">APPR</text>
+    <text x="6810.000" y="236.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="24.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">A</text>
+    <text x="6950.000" y="236.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="24.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ALL</text>
+    <text x="7110.000" y="236.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="22.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">INITIAL PRODUCTION RELEASE (rev:4c8d2628f4cf...</text>
+    <text x="7830.000" y="236.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="24.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">REL-A</text>
+    <text x="8090.000" y="236.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="24.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ENG</text>
+    <text x="280.000" y="335.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="44.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">AERODYNAMIC LOADS, SUPERSONIC AREA RULE &amp; STRUCTURAL ENVELOPE</text>
+    <text x="330.000" y="535.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="36.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">A. SUPERSONIC AREA RULE - A(x) vs FS STATION (SEARS-HAACK / EMINTON-LORD)</text>
+    <text x="4385.000" y="535.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="36.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">B. SUPERSONIC SHOCK-EXPANSION Cp(x/c) DISTRIBUTION (M=2.0, ALPHA=+5.0 DEG)</text>
+    <text x="330.000" y="3247.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="36.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">C. FLIGHT ENVELOPE (V-n DIAGRAM) &amp; TRANSONIC BUFFET BOUNDARY</text>
+    <text x="4385.000" y="3247.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="36.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">D. AERO-LOAD DRIVEN STRUCTURAL RIB &amp; BENDING MOMENT SCHEDULE</text>
+    <text x="7035.000" y="3422.500" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">LOAD &amp; RIB SUMMARY</text>
+  </g>
+</g>
+</svg>
