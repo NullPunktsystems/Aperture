@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 type captureArgsBackend struct {

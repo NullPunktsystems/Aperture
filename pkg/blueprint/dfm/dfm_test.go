@@ -3,7 +3,7 @@ package dfm
 import (
 	"testing"
 
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
 )
 
 func TestDFM24RuleDefectInjection(t *testing.T) {

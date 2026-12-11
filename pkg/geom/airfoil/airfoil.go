@@ -15,8 +15,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // Section is an evaluated 2D airfoil section in normalized [0,1] coordinates.

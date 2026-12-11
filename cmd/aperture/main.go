@@ -28,21 +28,21 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	uiapp "github.com/cinderflaer/aperture/internal/ui/app"
-	"github.com/cinderflaer/aperture/internal/ui/assets"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/dock"
-	"github.com/cinderflaer/aperture/internal/ui/ipc"
-	"github.com/cinderflaer/aperture/internal/ui/panels"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/schema"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
-	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/gongjang-core/pkg/render/camera"
-	"github.com/cinderflaer/gongjang-core/pkg/render/swrast"
-	"github.com/cinderflaer/aperture/pkg/server"
-	"github.com/cinderflaer/aperture/pkg/storage"
-	"github.com/cinderflaer/gongjang-core/pkg/units"
+	uiapp "github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/aperture/internal/ui/assets"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/dock"
+	"github.com/Ingeniumware/aperture/internal/ui/ipc"
+	"github.com/Ingeniumware/aperture/internal/ui/panels"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/schema"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/Ingeniumware/aperture/pkg/blueprint/dfm"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
+	"github.com/Ingeniumware/aperture/pkg/server"
+	"github.com/Ingeniumware/aperture/pkg/storage"
+	"github.com/Ingeniumware/gongjang-core/pkg/units"
 )
 
 type launchOpts struct {
@@ -982,9 +982,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
 
 			winWidthDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
-			leftW := 260
-			loopW := 330
-			rightW := 356
+			leftW := 240
+			loopW := 310
+			rightW := 296
 			bottomH := 168
 			if uiSchema.Workspaces.Docks != nil {
 				if uiSchema.Workspaces.Docks.BottomHeightDp > 0 {
@@ -992,9 +992,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				}
 			}
 			if winWidthDp < 1280 {
-				leftW = 220
-				loopW = 300
-				rightW = 310
+				leftW = 210
+				loopW = 280
+				rightW = 272
 			}
 			aircraftPickerX := 0
 			topMenus := compactHeaderMenus(uiSchema.Menus)
@@ -1134,10 +1134,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						}),
 
 						// ====================================================
-						// ROW 2 (26dp): Dedicated Flush Workbench Tab Strip (All 9 Tabs)
+						// ROW 2 (24dp): Dedicated Flush Workbench Tab Strip (All 9 Tabs)
 						// ====================================================
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							tabH := gtx.Dp(unit.Dp(26))
+							tabH := gtx.Dp(unit.Dp(24))
 							totalW := gtx.Constraints.Max.X
 							paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(totalW, tabH)}.Op())
 							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
@@ -1290,10 +1290,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						}),
 
 						// ====================================================
-						// ROW 4: 28dp Hairline-Segmented Status Bar
+						// ROW 4: 24dp Hairline-Segmented Status Bar
 						// ====================================================
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							barH := gtx.Dp(unit.Dp(28))
+							barH := gtx.Dp(unit.Dp(24))
 							totalW := gtx.Constraints.Max.X
 							paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
 							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(totalW, 1)}.Op())
@@ -1539,7 +1539,7 @@ func workbenchTabCell(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		macro := op.Record(gtx.Ops)
 		lbl := material.Body2(th.Mat, label)
-		lbl.TextSize = unit.Sp(12)
+		lbl.TextSize = unit.Sp(11.5)
 		lbl.MaxLines = 1
 		if active {
 			lbl.Color = th.Pal.TextPrimary
@@ -1548,7 +1548,7 @@ func workbenchTabCell(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 			lbl.Color = th.Pal.TextSecondary
 			lbl.Font.Weight = font.Medium
 		}
-		textDims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, lbl.Layout)
+		textDims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, lbl.Layout)
 		textCall := macro.Stop()
 
 		w := textDims.Size.X

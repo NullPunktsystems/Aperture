@@ -8,15 +8,15 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/cinderflaer/aperture/pkg/blueprint/composite"
-	"github.com/cinderflaer/aperture/pkg/blueprint/sheets"
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
-	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/aperture/pkg/kinematics"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/refdata"
-	"github.com/cinderflaer/aperture/pkg/render/scene"
+	"github.com/Ingeniumware/aperture/pkg/blueprint/composite"
+	"github.com/Ingeniumware/aperture/pkg/blueprint/sheets"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
+	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/Ingeniumware/aperture/pkg/kinematics"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/refdata"
+	"github.com/Ingeniumware/aperture/pkg/render/scene"
 )
 
 // UsabilityAuditCheck mirrors the PASS/FAIL check schema returned by ide.human_usability_audit.

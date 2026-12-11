@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/gongjang-core/pkg/colab"
-	"github.com/cinderflaer/gongjang-core/pkg/compute"
-	"github.com/cinderflaer/aperture/pkg/evo/topology"
-	"github.com/cinderflaer/aperture/pkg/geom/component"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/colab"
+	"github.com/Ingeniumware/gongjang-core/pkg/compute"
+	"github.com/Ingeniumware/aperture/pkg/evo/topology"
+	"github.com/Ingeniumware/aperture/pkg/geom/component"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // PartKind identifies which aircraft subsystem/part is being evolved.

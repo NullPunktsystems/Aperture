@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
-	fbridge "github.com/cinderflaer/aperture/pkg/flight/bridge"
-	"github.com/cinderflaer/aperture/pkg/model"
-	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
-	"github.com/cinderflaer/aperture/pkg/refdata"
+	fbridge "github.com/Ingeniumware/aperture/pkg/flight/bridge"
+	"github.com/Ingeniumware/aperture/pkg/model"
+	radarbridge "github.com/Ingeniumware/aperture/pkg/radar/bridge"
+	"github.com/Ingeniumware/aperture/pkg/refdata"
 )
 
 func TestSizeAircraftStructuresRef1Ref2Ref3(t *testing.T) {

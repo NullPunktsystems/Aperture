@@ -18,15 +18,16 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/cinderflaer/aperture/internal/ui/app"
-	"github.com/cinderflaer/aperture/internal/ui/panels"
-	"github.com/cinderflaer/aperture/pkg/evo"
-	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/model"
-	"github.com/cinderflaer/aperture/pkg/render"
-	"github.com/cinderflaer/gongjang-core/pkg/render/camera"
-	"github.com/cinderflaer/gongjang-core/pkg/render/swrast"
+	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/aperture/internal/ui/panels"
+	"github.com/Ingeniumware/aperture/pkg/evo"
+	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/render"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/gpuvk"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
 )
 
 // RPCRequest is a JSON-RPC 2.0 request frame.
@@ -510,11 +511,16 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 				s.ctrl.ShowRCSOverlay = true
 				s.ctrl.Colormap = "turbo"
 				s.ctrl.Shading = swrast.ShadingColormap
+			case "edges", "shaded_edges", "shaded_with_edges":
+				s.ctrl.ShowRCSOverlay = false
+				s.ctrl.ViewportShading = gpuvk.ShadingPBRWithEdges
+				s.ctrl.Shading = swrast.ShadingMatte
 			case "pathtrace", "raytrace", "rt", "live_rt":
 				s.ctrl.ShowRCSOverlay = false
 				s.ctrl.Shading = swrast.ShadingPathTrace
 			default:
 				s.ctrl.ShowRCSOverlay = false
+				s.ctrl.ViewportShading = gpuvk.ShadingPBR
 				s.ctrl.Shading = swrast.ShadingMatte
 			}
 			s.ctrl.RebuildScene()

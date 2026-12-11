@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cinderflaer/aperture/pkg/aero"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/aero"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 func TestThinAirfoilInviscidTwoPi(t *testing.T) {

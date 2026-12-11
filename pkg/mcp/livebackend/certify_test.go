@@ -13,12 +13,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
-	"github.com/cinderflaer/aperture/pkg/mcp"
-	"github.com/cinderflaer/aperture/pkg/mcp/livebackend"
-	"github.com/cinderflaer/aperture/pkg/model"
-	radarbridge "github.com/cinderflaer/aperture/pkg/radar/bridge"
-	"github.com/cinderflaer/aperture/pkg/refdata"
+	"github.com/Ingeniumware/aperture/pkg/blueprint/dfm"
+	"github.com/Ingeniumware/aperture/pkg/mcp"
+	"github.com/Ingeniumware/aperture/pkg/mcp/livebackend"
+	"github.com/Ingeniumware/aperture/pkg/model"
+	radarbridge "github.com/Ingeniumware/aperture/pkg/radar/bridge"
+	"github.com/Ingeniumware/aperture/pkg/refdata"
 )
 
 func decodeToolJSON(t *testing.T, ctr *mcp.CallToolResult) map[string]any {

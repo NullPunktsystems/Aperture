@@ -20,14 +20,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cinderflaer/aperture/pkg/blueprint/composite"
-	"github.com/cinderflaer/aperture/pkg/blueprint/dfm"
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/flatpattern"
-	"github.com/cinderflaer/aperture/pkg/blueprint/sheets"
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
-	"github.com/cinderflaer/aperture/pkg/hardware"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/blueprint/composite"
+	"github.com/Ingeniumware/aperture/pkg/blueprint/dfm"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/flatpattern"
+	"github.com/Ingeniumware/aperture/pkg/blueprint/sheets"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
+	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // BuildCompleteDrawingSet generates all 8 master aerospace production drawing sets

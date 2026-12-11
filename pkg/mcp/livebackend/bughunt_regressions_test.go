@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/mcp"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/mcp"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 func invokeMCPTool(t *testing.T, srv *mcp.Server, name string, args map[string]any) *mcp.CallToolResult {

@@ -16,12 +16,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/cinderflaer/aperture/pkg/aero"
-	"github.com/cinderflaer/aperture/pkg/aero/l1"
-	"github.com/cinderflaer/aperture/pkg/atmo"
-	"github.com/cinderflaer/aperture/pkg/geom/airfoil"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/aero"
+	"github.com/Ingeniumware/aperture/pkg/aero/l1"
+	"github.com/Ingeniumware/aperture/pkg/atmo"
+	"github.com/Ingeniumware/aperture/pkg/geom/airfoil"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // PolarPoint holds aerodynamic, transition, and surface pressure outputs at one AoA.

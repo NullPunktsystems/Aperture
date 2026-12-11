@@ -18,12 +18,12 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/cinderflaer/aperture/internal/ui/app"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/dock"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
-	"github.com/cinderflaer/aperture/pkg/model"
-	"github.com/cinderflaer/aperture/pkg/render/scene"
+	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/dock"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/render/scene"
 )
 
 const loopEditorVertexCount = 16
@@ -220,9 +220,9 @@ func (p *LoopEditorPanel) layoutHeader(gtx layout.Context, th *theme.Theme) layo
 					return p.btnClose.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						sz := gtx.Dp(unit.Dp(22))
 						rect := image.Rect(0, 0, sz, sz)
-						col := color.NRGBA{R: 0xDC, G: 0x38, B: 0x38, A: 0xFF}
+						col := th.Pal.StatusCritical
 						if p.btnClose.Hovered() {
-							col = color.NRGBA{R: 0xEF, G: 0x44, B: 0x44, A: 0xFF}
+							col.A = 0xDD
 						}
 						paint.FillShape(gtx.Ops, col, clip.UniformRRect(rect, gtx.Dp(unit.Dp(2))).Op(gtx.Ops))
 						cgtx := gtx
@@ -298,8 +298,7 @@ func (p *LoopEditorPanel) layoutUtilityBar(gtx layout.Context, th *theme.Theme, 
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						green := color.NRGBA{R: 0x2E, G: 0x7D, B: 0x32, A: 0xFF}
-						return components.CompactActionButton(gtx, th, &p.btnApply, "Apply", false, green, func() {
+						return components.CompactActionButton(gtx, th, &p.btnApply, "Apply", false, th.Pal.AccentPrimary, func() {
 							if p.pendingSec != nil && fIdx >= 0 {
 								p.applyPending(fIdx)
 							} else {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/refdata"
+	"github.com/Ingeniumware/aperture/pkg/refdata"
 )
 
 func TestComparativeFighter5thGenVsF16(t *testing.T) {

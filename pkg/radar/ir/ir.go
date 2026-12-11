@@ -9,7 +9,7 @@ package ir
 import (
 	"math"
 
-	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/Ingeniumware/aperture/pkg/atmo"
 )
 
 // Exact SI 2019 radiation constants.

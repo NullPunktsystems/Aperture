@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 func makeSphereProblem(dim int) *Problem {

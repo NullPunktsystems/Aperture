@@ -19,7 +19,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/cinderflaer/aperture/pkg/evo/datagen"
+	"github.com/Ingeniumware/aperture/pkg/evo/datagen"
 )
 
 func main() {

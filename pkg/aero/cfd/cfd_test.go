@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/aero"
-	"github.com/cinderflaer/aperture/pkg/atmo"
+	"github.com/Ingeniumware/aperture/pkg/aero"
+	"github.com/Ingeniumware/aperture/pkg/atmo"
 )
 
 func TestSU2AndOpenFOAMExportAndParsers(t *testing.T) {

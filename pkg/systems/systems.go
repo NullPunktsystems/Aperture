@@ -8,9 +8,9 @@ package systems
 import (
 	"math"
 
-	"github.com/cinderflaer/gongjang-core/pkg/coord"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/coord"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // ActuatorFaultType selects injected actuator failure modes.

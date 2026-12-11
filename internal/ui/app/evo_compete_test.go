@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cinderflaer/aperture/pkg/evo"
-	"github.com/cinderflaer/aperture/pkg/evo/neural"
+	"github.com/Ingeniumware/aperture/pkg/evo"
+	"github.com/Ingeniumware/aperture/pkg/evo/neural"
 )
 
 func TestStartEvoNonBlockingAndProgress(t *testing.T) {

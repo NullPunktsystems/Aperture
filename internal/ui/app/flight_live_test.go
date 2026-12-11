@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/kinematics"
+	"github.com/Ingeniumware/aperture/pkg/kinematics"
 )
 
 func TestLiveFlight_AirborneTrimmedStepStaysFiniteAndFliesForward(t *testing.T) {

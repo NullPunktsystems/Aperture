@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/model"
-	"github.com/cinderflaer/aperture/pkg/storage"
+	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/storage"
 )
 
 func newTestVCSServer(t *testing.T, dataDir string, cfgMod func(*Config)) (*Server, *Client, *Client, *Client, *Client) {

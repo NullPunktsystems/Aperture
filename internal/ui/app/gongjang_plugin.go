@@ -9,16 +9,16 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/cinderflaer/aperture/pkg/blueprint"
-	"github.com/cinderflaer/aperture/pkg/blueprint/cad"
-	"github.com/cinderflaer/aperture/pkg/livery"
-	apscene "github.com/cinderflaer/aperture/pkg/render/scene"
-	gjapp "github.com/cinderflaer/gongjang-core/pkg/app"
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
-	"github.com/cinderflaer/gongjang-core/pkg/ext"
-	"github.com/cinderflaer/gongjang-core/pkg/render/camera"
-	"github.com/cinderflaer/gongjang-core/pkg/render/gpuvk"
-	gjscene "github.com/cinderflaer/gongjang-core/pkg/render/scene"
+	"github.com/Ingeniumware/aperture/pkg/blueprint"
+	"github.com/Ingeniumware/aperture/pkg/blueprint/cad"
+	"github.com/Ingeniumware/aperture/pkg/livery"
+	apscene "github.com/Ingeniumware/aperture/pkg/render/scene"
+	gjapp "github.com/Ingeniumware/gongjang-core/pkg/app"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
+	"github.com/Ingeniumware/gongjang-core/pkg/ext"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/gpuvk"
+	gjscene "github.com/Ingeniumware/gongjang-core/pkg/render/scene"
 )
 
 // AperturePlugin adapts Aperture's aerospace Controller to the Gongjang Core

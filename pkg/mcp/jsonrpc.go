@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // Supported MCP protocol versions (newest first).

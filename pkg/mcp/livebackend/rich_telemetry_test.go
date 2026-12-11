@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cinderflaer/aperture/pkg/mcp"
-	"github.com/cinderflaer/aperture/pkg/mcp/livebackend"
+	"github.com/Ingeniumware/aperture/pkg/mcp"
+	"github.com/Ingeniumware/aperture/pkg/mcp/livebackend"
 )
 
 func callMCPToolAllowError(t *testing.T, srv *mcp.Server, name string, args map[string]any) *mcp.CallToolResult {

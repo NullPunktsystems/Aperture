@@ -19,8 +19,8 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
-	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
-	"github.com/cinderflaer/gongjang-core/pkg/plot"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/Ingeniumware/gongjang-core/pkg/plot"
 )
 
 func testContext(w, h int) layout.Context {

@@ -10,9 +10,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cinderflaer/aperture/internal/ui/app"
-	"github.com/cinderflaer/aperture/internal/ui/ipc"
-	"github.com/cinderflaer/aperture/pkg/kinematics"
+	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/aperture/internal/ui/ipc"
+	"github.com/Ingeniumware/aperture/pkg/kinematics"
 )
 
 func sendIPC(t *testing.T, sock, method string, params any) ipc.RPCResponse {

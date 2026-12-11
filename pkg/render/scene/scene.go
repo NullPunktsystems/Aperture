@@ -7,9 +7,9 @@ import (
 	"math"
 	"strings"
 
-	"github.com/cinderflaer/aperture/pkg/model"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	gjscene "github.com/cinderflaer/gongjang-core/pkg/render/scene"
+	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	gjscene "github.com/Ingeniumware/gongjang-core/pkg/render/scene"
 )
 
 type (

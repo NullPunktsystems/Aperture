@@ -6,10 +6,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/cinderflaer/aperture/pkg/geom/component"
-	"github.com/cinderflaer/aperture/pkg/geom/mesh"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/aperture/pkg/model"
+	"github.com/Ingeniumware/aperture/pkg/geom/component"
+	"github.com/Ingeniumware/aperture/pkg/geom/mesh"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/aperture/pkg/model"
 )
 
 // RotatePointRodrigues rotates point p about the axis passing through origin in
