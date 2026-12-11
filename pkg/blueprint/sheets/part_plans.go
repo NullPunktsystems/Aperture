@@ -4,8 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/cinderflaer/aperture/pkg/blueprint/hlr"
 	"github.com/cinderflaer/aperture/pkg/blueprint/layout"
@@ -63,16 +66,18 @@ func GeneratePartPlans(
 		nHw = len(hw.Items)
 	}
 	totalSheets := len(m.Geometry.Fuselages) + len(m.Geometry.Wings) + len(m.Geometry.Nacelles) + nHw + 2
-	docs := make([]*vector.SheetDocument, 0, totalSheets)
+	docs := make([]*vector.SheetDocument, totalSheets)
+	tasks := make([]func(), 0, totalSheets)
 	sheetNum := 0
 
-	makeTB := func(title, ata, partCode string) standards.TitleBlockData {
+	makeTB := func(title, ata, partCode string) (int, standards.TitleBlockData) {
 		sheetNum++
-		return standards.TitleBlockData{
+		sn := sheetNum
+		return sn, standards.TitleBlockData{
 			Organization:   "APERTURE AEROSPACE",
 			CageCode:       nonEmpty(m.Manufacturing.CageCode, "0A3R0"),
 			DrawingTitle:   title,
-			DrawingNumber:  fmt.Sprintf("%s-%s-P%02d", prefix, ata, sheetNum),
+			DrawingNumber:  fmt.Sprintf("%s-%s-P%02d", prefix, ata, sn),
 			PartNumber:     fmt.Sprintf("%s-%s", prefix, partCode),
 			Revision:       "A",
 			ReleaseStatus:  cfg.ReleaseStatus,
@@ -82,7 +87,7 @@ func GeneratePartPlans(
 			MassKg:         totalMass,
 			MaterialSpec:   matl,
 			FinishSpec:     "MIL-A-8625 TYPE II + MIL-PRF-23377",
-			SheetNumber:    sheetNum,
+			SheetNumber:    sn,
 			TotalSheets:    totalSheets,
 			RevisionID:     string(m.Revision),
 			ProvenanceHash: cfg.ProvenanceHash,
@@ -93,9 +98,13 @@ func GeneratePartPlans(
 	for i, f := range m.Geometry.Fuselages {
 		label := strings.ToUpper(nonEmpty(f.Name, nonEmpty(f.ID, fmt.Sprintf("FUSELAGE_%d", i+1))))
 		partCode := fmt.Sprintf("FUS%02d", i+1)
-		tb := makeTB(fmt.Sprintf("PART PLAN - FUSELAGE: %s", label), "53", partCode)
+		sn, tb := makeTB(fmt.Sprintf("PART PLAN - FUSELAGE: %s", label), "53", partCode)
 		sheetID := FuselagePartSheetID(i, f)
-		docs = append(docs, buildFuselagePartSheet(f, sheetID, sheetNum, cfg, tb, matl))
+		slot := sn - 1
+		fCopy := f
+		tasks = append(tasks, func() {
+			docs[slot] = buildFuselagePartSheet(fCopy, sheetID, sn, cfg, tb, matl)
+		})
 	}
 
 	for i, w := range m.Geometry.Wings {
@@ -105,37 +114,81 @@ func GeneratePartPlans(
 		if w.Role == "hstab" || w.Role == "vstab" || w.Role == "vtail" {
 			ata = "55"
 		}
-		tb := makeTB(fmt.Sprintf("PART PLAN - WING/TAIL: %s", label), ata, partCode)
+		sn, tb := makeTB(fmt.Sprintf("PART PLAN - WING/TAIL: %s", label), ata, partCode)
 		sheetID := WingPartSheetID(i, w)
-		docs = append(docs, buildWingPartSheet(m, w, sheetID, sheetNum, cfg, tb))
+		slot := sn - 1
+		wCopy := w
+		tasks = append(tasks, func() {
+			docs[slot] = buildWingPartSheet(m, wCopy, sheetID, sn, cfg, tb)
+		})
 	}
 
 	for i, nac := range m.Geometry.Nacelles {
 		label := strings.ToUpper(nonEmpty(nac.Name, nonEmpty(nac.ID, fmt.Sprintf("NACELLE_%d", i+1))))
 		partCode := fmt.Sprintf("NAC%02d", i+1)
-		tb := makeTB(fmt.Sprintf("ISO PART BLUEPRINT - NACELLE: %s", label), "54", partCode)
+		sn, tb := makeTB(fmt.Sprintf("ISO PART BLUEPRINT - NACELLE: %s", label), "54", partCode)
 		sheetID := NacellePartSheetID(i, nac)
-		docs = append(docs, buildNacellePartSheet(nac, sheetID, sheetNum, cfg, tb, matl))
+		slot := sn - 1
+		nacCopy := nac
+		tasks = append(tasks, func() {
+			docs[slot] = buildNacellePartSheet(nacCopy, sheetID, sn, cfg, tb, matl)
+		})
 	}
 
 	if hw != nil {
 		for i, it := range hw.Items {
 			label := strings.ToUpper(nonEmpty(it.Name, nonEmpty(it.ID, fmt.Sprintf("HW_%d", i+1))))
 			partCode := fmt.Sprintf("HW%02d", i+1)
-			tb := makeTB(fmt.Sprintf("ISO PART BLUEPRINT - %s: %s", strings.ToUpper(string(it.Category)), label), "28", partCode)
+			sn, tb := makeTB(fmt.Sprintf("ISO PART BLUEPRINT - %s: %s", strings.ToUpper(string(it.Category)), label), "28", partCode)
 			if it.DryMassKg > 0 && isFinite(it.DryMassKg) {
 				tb.MassKg = it.DryMassKg
 			}
 			sheetID := HardwarePartSheetID(i, it)
-			docs = append(docs, buildHardwarePartSheet(it, sheetID, sheetNum, cfg, tb))
+			slot := sn - 1
+			itCopy := it
+			tasks = append(tasks, func() {
+				docs[slot] = buildHardwarePartSheet(itCopy, sheetID, sn, cfg, tb)
+			})
 		}
 	}
 
-	tbAero := makeTB("AERODYNAMIC LOADS, AREA RULE & FLIGHT ENVELOPE", "05", "AERO01")
-	docs = append(docs, BuildAeroLoadsSheet(m, hw, "PART-AERO-LOADS-001", sheetNum, cfg, tbAero))
+	snAero, tbAero := makeTB("AERODYNAMIC LOADS, AREA RULE & FLIGHT ENVELOPE", "05", "AERO01")
+	slotAero := snAero - 1
+	tasks = append(tasks, func() {
+		docs[slotAero] = BuildAeroLoadsSheet(m, hw, "PART-AERO-LOADS-001", snAero, cfg, tbAero)
+	})
 
-	tbSys := makeTB("SYSTEMS, AIR TUNNELS & FUEL PLUMBING PLAN", "28", "SYS01")
-	docs = append(docs, buildSystemsPlumbingSheet(m, hw, "PART-SYS-PLUMBING-001", sheetNum, cfg, tbSys))
+	snSys, tbSys := makeTB("SYSTEMS, AIR TUNNELS & FUEL PLUMBING PLAN", "28", "SYS01")
+	slotSys := snSys - 1
+	tasks = append(tasks, func() {
+		docs[slotSys] = buildSystemsPlumbingSheet(m, hw, "PART-SYS-PLUMBING-001", snSys, cfg, tbSys)
+	})
+
+	// Execute independent sheet builders across a bounded worker pool writing
+	// strictly to pre-assigned docs[slot] indices for deterministic order.
+	workers := min(runtime.GOMAXPROCS(0), len(tasks))
+	if workers <= 1 {
+		for _, task := range tasks {
+			task()
+		}
+	} else {
+		var nextIdx atomic.Int64
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for {
+					idx := int(nextIdx.Add(1) - 1)
+					if idx >= len(tasks) {
+						return
+					}
+					tasks[idx]()
+				}
+			}()
+		}
+		wg.Wait()
+	}
 
 	return docs, nil
 }
@@ -2293,7 +2346,9 @@ func build3DHLRHardwareSheet(g isoPartGeom) *vector.SheetDocument {
 	}
 	doc.AddText(standards.LayerDimGDT, x0+8.0*tScale, y1-11.0*tScale, 4.4*tScale, vector.AlignLeft, headerText, true)
 
-	// Project the 3 orthographic views via spatial-grid HLR.
+	// Project the 3 orthographic views via spatial-grid HLR, reusing welded
+	// edge topology and CSR grid scratch buffers across all 4 views on this sheet.
+	meshProj := hlr.NewMeshProjector(g.meshTris)
 	orthoOpts := hlr.MeshHLROptions{
 		CreaseDeg:     30.0,
 		IncludeHidden: true,
@@ -2301,9 +2356,9 @@ func build3DHLRHardwareSheet(g isoPartGeom) *vector.SheetDocument {
 		MinPaperMM:    0.35,
 		PaperScale:    mmPerM,
 	}
-	sideSegs := hlr.ProjectMeshHLR(g.meshTris, hlr.StandardCamera(hlr.ViewSide), orthoOpts)
-	topSegs := hlr.ProjectMeshHLR(g.meshTris, hlr.StandardCamera(hlr.ViewTop), orthoOpts)
-	frontSegs := hlr.ProjectMeshHLR(g.meshTris, hlr.StandardCamera(hlr.ViewFront), orthoOpts)
+	sideSegs := meshProj.Project(hlr.StandardCamera(hlr.ViewSide), orthoOpts)
+	topSegs := meshProj.Project(hlr.StandardCamera(hlr.ViewTop), orthoOpts)
+	frontSegs := meshProj.Project(hlr.StandardCamera(hlr.ViewFront), orthoOpts)
 
 	bbSide := hlr.BBoxOfSegments(sideSegs)
 	bbTop := hlr.BBoxOfSegments(topSegs)
@@ -2437,7 +2492,7 @@ func build3DHLRHardwareSheet(g isoPartGeom) *vector.SheetDocument {
 	isoScale := math.Min(isoAvailW/isoSpanU, isoAvailH/isoSpanV)
 	isoMMPerM := 1000.0 * isoScale
 
-	isoSegs := hlr.ProjectMeshHLR(g.meshTris, isoCam, hlr.MeshHLROptions{
+	isoSegs := meshProj.Project(isoCam, hlr.MeshHLROptions{
 		CreaseDeg:     30.0,
 		IncludeHidden: false, // ISO 128: visible edges only on pictorial 3D view!
 		SubSamples:    4,
@@ -2446,7 +2501,7 @@ func build3DHLRHardwareSheet(g isoPartGeom) *vector.SheetDocument {
 	})
 	bbIso := hlr.BBoxOfSegments(isoSegs)
 	isoCX := 0.5 * (isoZoneX0 + isoZoneX1)
-	isoCY := 0.5 * (isoZoneY0 + isoZoneY1) - 4.0*tScale
+	isoCY := 0.5*(isoZoneY0+isoZoneY1) - 4.0*tScale
 	isoOrigin := math3d.Vec2{
 		X: isoCX - 0.5*(bbIso.MinX+bbIso.MaxX)*isoMMPerM,
 		Y: isoCY - 0.5*(bbIso.MinY+bbIso.MaxY)*isoMMPerM,
