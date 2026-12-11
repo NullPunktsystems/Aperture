@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 
 	"github.com/cinderflaer/aperture/pkg/geom/component"
 	"github.com/cinderflaer/aperture/pkg/geom/mesh"
@@ -259,11 +260,8 @@ func buildWingControlMeshes(p MovingPart, ew *component.EvaluatedWing, angRad fl
 	}
 	baseMesh := mesh.BuildClosedLoftMesh(rings, compID, 0)
 
-	// Rotate right side. For slats, positive angle drops LE downward -> -angRad about +Y hinge.
-	rotAngle := angRad
-	if isSlat {
-		rotAngle = -angRad
-	}
+	// Rotate right side using aerodynamic right-hand-rule deflection signs in CAD (+X aft, +Y right, +Z up).
+	rotAngle := wingControlRotAngle(p, ew, angRad)
 	rightMesh := RotateMeshRodrigues(baseMesh, hIn, hingeAxis, rotAngle)
 
 	side := "center"
@@ -376,7 +374,8 @@ func buildFallbackPanelMeshes(p MovingPart, angRad float64, compID uint32) []Art
 	if axis.NormSq() == 0 {
 		axis = math3d.Vec3{Y: 1}
 	}
-	rot := RotateMeshRodrigues(base, p.HingeOrigin, axis, angRad)
+	rotAngle := wingControlRotAngle(p, nil, angRad)
+	rot := RotateMeshRodrigues(base, p.HingeOrigin, axis, rotAngle)
 	side := "center"
 	if p.Symmetric {
 		side = "right"
@@ -390,16 +389,51 @@ func buildFallbackPanelMeshes(p MovingPart, angRad float64, compID uint32) []Art
 		Mesh:     rot,
 	}}
 	if p.Symmetric {
+		var leftMesh *mesh.PanelMesh
+		if p.AntiSym {
+			leftPreMirror := RotateMeshRodrigues(base, p.HingeOrigin, axis, -rotAngle)
+			leftMesh = MirrorMeshY(leftPreMirror)
+		} else {
+			leftMesh = MirrorMeshY(rot)
+		}
 		out = append(out, ArticulatedMesh{
 			PartID:   p.ID,
 			PartName: p.Name,
 			Kind:     p.Kind,
 			Role:     p.Kind.DefaultRole(),
 			Side:     "left",
-			Mesh:     MirrorMeshY(rot),
+			Mesh:     leftMesh,
 		})
 	}
 	return out
+}
+
+// wingControlRotAngle maps a positive aerodynamic command angle (radians) to the
+// right-hand-rule Rodrigues rotation about the starboard hinge axis in Aperture CAD
+// (+X aft, +Y right/starboard, +Z up).
+//
+// For horizontal wings (hingeAxis ≈ +Y) and aft trailing-edge points (r ≈ +X):
+// (+Y) x (+X) = -Z (down).
+//   - Flaps (+): TE moves -Z (down) => +angRad.
+//   - Slats (+, r ≈ -X): (+Y) x (-X) = +Z, so LE droops -Z (down) => -angRad.
+//   - Ailerons / Flaperons / Elevons (+ roll right / pitch up): starboard TE moves +Z (up) => -angRad.
+//   - Aft Elevators (+ pitch up): TE moves +Z (up) => -angRad; forward canards move TE -Z (down) => +angRad.
+//   - Rudders (+ yaw right, hingeAxis ≈ +Z or canted +Y/+Z): (+Z) x (+X) = +Y (right) => +angRad.
+//   - Wing Speedbrakes / Spoilers (+): TE pops +Z (up) => -angRad.
+func wingControlRotAngle(p MovingPart, ew *component.EvaluatedWing, angRad float64) float64 {
+	switch p.Kind {
+	case KindSlat, KindAileron, KindFlaperon, KindElevon, KindSpeedbrake:
+		return -angRad
+	case KindElevator:
+		isCanard := (ew != nil && strings.EqualFold(ew.Spec.Role, "canard")) ||
+			strings.Contains(strings.ToLower(p.ID+" "+p.Name), "canard")
+		if isCanard {
+			return angRad
+		}
+		return -angRad
+	default:
+		return angRad
+	}
 }
 
 // buildLandingGearMeshes builds a telescopic cylindrical oleo strut, wheel/tire

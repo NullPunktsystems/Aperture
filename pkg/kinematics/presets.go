@@ -150,18 +150,25 @@ func DefaultRigForModel(m *model.AircraftModel) *RigState {
 					0.08, 0.95, 0.35, -25, 25, 0, 60, ws.Symmetric, false,
 				))
 			}
+		case "canard":
+			if !hasAnyKindOnParent(rig, ws.ID, KindElevator) {
+				rig.AddPart(makeWingSurfacePart(
+					ws.ID+"_canard", "Forward Canards", KindElevator, ew,
+					0.08, 0.95, 0.35, -25, 25, 0, 60, ws.Symmetric, false,
+				))
+			}
 		case "vstab":
 			if !hasAnyKindOnParent(rig, ws.ID, KindRudder) {
 				rig.AddPart(makeWingSurfacePart(
 					ws.ID+"_rudder", "Rudder", KindRudder, ew,
-					0.08, 0.94, 0.35, -28, 28, 0, 55, ws.Symmetric, false,
+					0.08, 0.94, 0.35, -28, 28, 0, 55, ws.Symmetric, ws.Symmetric,
 				))
 			}
 		case "vtail":
 			if !hasAnyKindOnParent(rig, ws.ID, KindRudder, KindElevator) {
 				rig.AddPart(makeWingSurfacePart(
 					ws.ID+"_ruddervator", "V-Tail Ruddervators", KindRudder, ew,
-					0.10, 0.92, 0.32, -25, 25, 0, 55, ws.Symmetric, false,
+					0.10, 0.92, 0.32, -25, 25, 0, 55, ws.Symmetric, ws.Symmetric,
 				))
 			}
 		}
@@ -397,11 +404,15 @@ func movingPartFromControlSpec(cs model.ControlSurfaceSpec, ew *component.Evalua
 	}
 	chordFrac = clampRange(chordFrac, 0.12, 0.60)
 	name := titleCase(strings.ReplaceAll(cs.ID, "_", " "))
+	antiSym := cs.AntiSym
+	if kind == KindRudder && cs.Symmetric {
+		antiSym = true
+	}
 	return makeWingSurfacePart(
 		cs.ID, name, kind, ew,
 		cs.EtaIn, cs.EtaOut, chordFrac,
 		minDeg, maxDeg, 0, 50,
-		cs.Symmetric, cs.AntiSym,
+		cs.Symmetric, antiSym,
 	)
 }
 
@@ -456,7 +467,7 @@ func mapControlTypeToKind(t string) PartKind {
 	switch strings.ToLower(strings.TrimSpace(t)) {
 	case "aileron", "flaperon":
 		return KindAileron
-	case "elevator", "stabilator":
+	case "elevator", "stabilator", "canard":
 		return KindElevator
 	case "elevon":
 		return KindElevon

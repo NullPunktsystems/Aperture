@@ -654,3 +654,188 @@ func TestControlSurfaceKindMappingAndNoDuplicateFlapsOrElevators(t *testing.T) {
 		})
 	}
 }
+
+func TestControlSurfaceAerodynamicSigns3D(t *testing.T) {
+	t.Parallel()
+
+	meanDelta := func(neutral, deflected []kinematics.ArticulatedMesh, kind kinematics.PartKind, side string) (math3d.Vec3, bool) {
+		var baseM, deflM *kinematics.ArticulatedMesh
+		for i := range neutral {
+			if neutral[i].Kind == kind && neutral[i].Side == side {
+				baseM = &neutral[i]
+				break
+			}
+		}
+		for i := range deflected {
+			if deflected[i].Kind == kind && deflected[i].Side == side {
+				deflM = &deflected[i]
+				break
+			}
+		}
+		if baseM == nil || deflM == nil || len(baseM.Mesh.Vertices) == 0 || len(baseM.Mesh.Vertices) != len(deflM.Mesh.Vertices) {
+			return math3d.Vec3{}, false
+		}
+		var sum math3d.Vec3
+		for i := range baseM.Mesh.Vertices {
+			sum = sum.Add(deflM.Mesh.Vertices[i].Sub(baseM.Mesh.Vertices[i]))
+		}
+		return sum.Scale(1.0 / float64(len(baseM.Mesh.Vertices))), true
+	}
+
+	evalMeshes := func(m *model.AircraftModel, axes map[kinematics.InputChannel]float64) (*kinematics.RigState, []kinematics.ArticulatedMesh) {
+		rig := kinematics.DefaultRigForModel(m)
+		mx := kinematics.DefaultMixerForModel(m)
+		defl := mx.Evaluate(axes, 0)
+		mx.ApplyToRig(rig, defl)
+		return rig, kinematics.BuildArticulatedMeshes(m, rig)
+	}
+
+	c172, err := refdata.Ref1C172()
+	if err != nil {
+		t.Fatalf("Ref1C172: %v", err)
+	}
+	stealth, err := bridge.Build5thGenStealthFighter()
+	if err != nil {
+		t.Fatalf("Build5thGenStealthFighter: %v", err)
+	}
+
+	_, c172Neutral := evalMeshes(c172, nil)
+	_, stealthNeutral := evalMeshes(stealth, nil)
+
+	// 1. Flaps (+1): both starboard and port flap trailing edges MUST move strictly -Z (DOWN),
+	//    and LE slats MUST droop strictly -Z (DOWN) at ~18 deg.
+	t.Run("FlapsAndSlatsDown", func(t *testing.T) {
+		_, c172Flaps := evalMeshes(c172, map[kinematics.InputChannel]float64{kinematics.ChannelFlaps: 1.0})
+		for _, side := range []string{"right", "left"} {
+			d, ok := meanDelta(c172Neutral, c172Flaps, kinematics.KindFlap, side)
+			if !ok {
+				t.Fatalf("C172 missing %s flap mesh", side)
+			}
+			if d.Z >= -0.02 {
+				t.Errorf("C172 %s flap TE must move strictly -Z (DOWN), got dZ=%.4f", side, d.Z)
+			}
+		}
+
+		stealthRig, stealthFlaps := evalMeshes(stealth, map[kinematics.InputChannel]float64{kinematics.ChannelFlaps: 1.0})
+		for _, side := range []string{"right", "left"} {
+			dFlap, ok := meanDelta(stealthNeutral, stealthFlaps, kinematics.KindFlap, side)
+			if !ok {
+				t.Fatalf("5thGenStealth missing %s flap mesh", side)
+			}
+			if dFlap.Z >= -0.02 {
+				t.Errorf("5thGenStealth %s flap TE must move strictly -Z (DOWN), got dZ=%.4f", side, dFlap.Z)
+			}
+			dSlat, ok := meanDelta(stealthNeutral, stealthFlaps, kinematics.KindSlat, side)
+			if !ok {
+				t.Fatalf("5thGenStealth missing %s slat mesh", side)
+			}
+			if dSlat.Z >= -0.01 {
+				t.Errorf("5thGenStealth %s slat LE must droop strictly -Z (DOWN), got dZ=%.4f", side, dSlat.Z)
+			}
+		}
+		if slatPart, ok := stealthRig.FindPart("main_wing_slat"); ok {
+			if got := stealthRig.EffectiveAngleDeg(slatPart); math.Abs(got-18.0) > 0.25 {
+				t.Errorf("5thGenStealth slat droop at Flaps=1.0 = %.2f deg, want 18.0 deg", got)
+			}
+		}
+	})
+
+	// 2. Roll RIGHT (+1): starboard aileron/flaperon TE moves strictly +Z (UP), port TE moves strictly -Z (DOWN).
+	t.Run("RollRightStarboardUpPortDown", func(t *testing.T) {
+		_, c172Roll := evalMeshes(c172, map[kinematics.InputChannel]float64{kinematics.ChannelRoll: 1.0})
+		dR, ok := meanDelta(c172Neutral, c172Roll, kinematics.KindAileron, "right")
+		if !ok {
+			t.Fatal("C172 missing right aileron mesh")
+		}
+		dL, ok := meanDelta(c172Neutral, c172Roll, kinematics.KindAileron, "left")
+		if !ok {
+			t.Fatal("C172 missing left aileron mesh")
+		}
+		if dR.Z <= 0.02 {
+			t.Errorf("C172 right aileron TE must move strictly +Z (UP) on Roll=+1, got dZ=%.4f", dR.Z)
+		}
+		if dL.Z >= -0.02 {
+			t.Errorf("C172 left aileron TE must move strictly -Z (DOWN) on Roll=+1, got dZ=%.4f", dL.Z)
+		}
+
+		_, stealthRoll := evalMeshes(stealth, map[kinematics.InputChannel]float64{kinematics.ChannelRoll: 1.0})
+		sR, ok := meanDelta(stealthNeutral, stealthRoll, kinematics.KindFlaperon, "right")
+		if !ok {
+			t.Fatal("5thGenStealth missing right flaperon mesh")
+		}
+		sL, ok := meanDelta(stealthNeutral, stealthRoll, kinematics.KindFlaperon, "left")
+		if !ok {
+			t.Fatal("5thGenStealth missing left flaperon mesh")
+		}
+		if sR.Z <= 0.02 {
+			t.Errorf("5thGenStealth right flaperon TE must move strictly +Z (UP) on Roll=+1, got dZ=%.4f", sR.Z)
+		}
+		if sL.Z >= -0.02 {
+			t.Errorf("5thGenStealth left flaperon TE must move strictly -Z (DOWN) on Roll=+1, got dZ=%.4f", sL.Z)
+		}
+	})
+
+	// 3. Pitch UP (+1): aft elevator TE moves strictly +Z (UP), forward canard TE moves strictly -Z (DOWN).
+	t.Run("PitchUpAftElevatorUpCanardDown", func(t *testing.T) {
+		_, c172Pitch := evalMeshes(c172, map[kinematics.InputChannel]float64{kinematics.ChannelPitch: 1.0})
+		for _, side := range []string{"right", "left"} {
+			d, ok := meanDelta(c172Neutral, c172Pitch, kinematics.KindElevator, side)
+			if !ok {
+				t.Fatalf("C172 missing %s elevator mesh", side)
+			}
+			if d.Z <= 0.02 {
+				t.Errorf("C172 %s aft elevator TE must move strictly +Z (UP) on Pitch=+1, got dZ=%.4f", side, d.Z)
+			}
+		}
+
+		canardAC := kinematics.NewBlankAircraft("Canard Testbed", "fighter")
+		canardAC.Geometry.Wings = []model.WingSpec{
+			{
+				ID:        "fwd_canard",
+				Name:      "Forward Canard",
+				Role:      "canard",
+				Symmetric: true,
+				OriginCAD: math3d.Vec3{X: 3.0, Y: 0.5, Z: 0.1},
+				Sections: []model.WingSection{
+					{SpanY: 0, Chord: 1.4, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0010"}},
+					{SpanY: 1.8, Chord: 0.7, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0010"}},
+				},
+			},
+		}
+		_, canardNeutral := evalMeshes(canardAC, nil)
+		_, canardPitch := evalMeshes(canardAC, map[kinematics.InputChannel]float64{kinematics.ChannelPitch: 1.0})
+		for _, side := range []string{"right", "left"} {
+			d, ok := meanDelta(canardNeutral, canardPitch, kinematics.KindElevator, side)
+			if !ok {
+				t.Fatalf("Canard testbed missing %s canard mesh", side)
+			}
+			if d.Z >= -0.02 {
+				t.Errorf("Canard %s TE must move strictly -Z (DOWN) on Pitch=+1, got dZ=%.4f", side, d.Z)
+			}
+		}
+	})
+
+	// 4. Yaw RIGHT (+1): single vstab rudder TE AND both port & starboard twin canted V-tail
+	//    ruddervator TEs MUST move strictly +Y (RIGHT) together.
+	t.Run("YawRightSingleVstabAndTwinVTail", func(t *testing.T) {
+		_, c172Yaw := evalMeshes(c172, map[kinematics.InputChannel]float64{kinematics.ChannelYaw: 1.0})
+		dVstab, ok := meanDelta(c172Neutral, c172Yaw, kinematics.KindRudder, "center")
+		if !ok {
+			t.Fatal("C172 missing center rudder mesh")
+		}
+		if dVstab.Y <= 0.02 {
+			t.Errorf("C172 vstab rudder TE must move strictly +Y (RIGHT) on Yaw=+1, got dY=%.4f", dVstab.Y)
+		}
+
+		_, stealthYaw := evalMeshes(stealth, map[kinematics.InputChannel]float64{kinematics.ChannelYaw: 1.0})
+		for _, side := range []string{"right", "left"} {
+			dVtail, ok := meanDelta(stealthNeutral, stealthYaw, kinematics.KindRudder, side)
+			if !ok {
+				t.Fatalf("5thGenStealth missing %s V-tail ruddervator mesh", side)
+			}
+			if dVtail.Y <= 0.02 {
+				t.Errorf("5thGenStealth %s V-tail ruddervator TE must move strictly +Y (RIGHT) on Yaw=+1, got dY=%.4f", side, dVtail.Y)
+			}
+		}
+	})
+}
