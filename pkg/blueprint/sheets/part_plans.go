@@ -1506,7 +1506,10 @@ func buildHardwarePartSheet(
 	isEngine := it.Category == hardware.CategoryEngine
 	isInletNozzle := it.Category == hardware.CategoryInletNozzle
 	isWeaponsBay := strings.Contains(lowerMeta, "bay") || strings.Contains(lowerMeta, "iwb")
-	isWeaponOrPod := !isWeaponsBay && (it.Category == hardware.CategoryWeapons ||
+	isGun := strings.Contains(lowerMeta, "gun") ||
+		strings.Contains(lowerMeta, "vulcan") ||
+		strings.Contains(lowerMeta, "cannon")
+	isWeaponOrPod := !isWeaponsBay && !isGun && (it.Category == hardware.CategoryWeapons ||
 		strings.Contains(lowerMeta, "pod") ||
 		strings.Contains(lowerMeta, "missile") ||
 		strings.Contains(lowerMeta, "bomb"))
@@ -1521,7 +1524,7 @@ func buildHardwarePartSheet(
 		strings.Contains(lowerMeta, "eha") ||
 		strings.Contains(lowerMeta, "servo")
 
-	cyl := isEngine || isInletNozzle || isWeaponOrPod || isRadar ||
+	cyl := isEngine || isInletNozzle || isGun || isWeaponOrPod || isRadar ||
 		(isFuel && (it.Mount == hardware.MountExternal || strings.Contains(lowerMeta, "drop") || strings.Contains(lowerMeta, "pod")))
 
 	silhouette := ""
@@ -1532,6 +1535,8 @@ func buildHardwarePartSheet(
 		silhouette = "inlet_nozzle"
 	case isWeaponsBay:
 		silhouette = "weapons_bay"
+	case isGun:
+		silhouette = "gun"
 	case isWeaponOrPod:
 		silhouette = "weapon"
 	case isRadar:
@@ -1738,13 +1743,33 @@ func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
 		doc.AddText(standards.LayerDimGDT, secCX-angArcR-3.0*tScale, secCY+angArcR*0.36, 3.4*tScale, vector.AlignRight, "45 DEG", true)
 		doc.AddText(standards.LayerDimGDT, secCX-angArcR-3.0*tScale, secCY-angArcR*0.44, 3.4*tScale, vector.AlignRight, "45 DEG", true)
 
-		// Internal detail inside bore: AESA TRM grid array for radar, or hub/rotor/flameholder for engine!
+		// Internal detail inside bore: AESA TRM grid array for radar, 6-bore Gatling cluster for rotary cannon,
+		// or hub/rotor/flameholder for engine!
 		if g.silhouetteKind == "radar" {
 			step := math.Max(3.5*tScale, rIn*0.28)
 			for gx := -rIn + step; gx < rIn-step*0.4; gx += step {
 				dy := math.Sqrt(math.Max(0, rIn*rIn-gx*gx))
 				doc.AddLine(standards.LayerIMLVisible, secCX+gx, secCY-dy*0.92, secCX+gx, secCY+dy*0.92)
 				doc.AddLine(standards.LayerIMLVisible, secCX-dy*0.92, secCY+gx, secCX+dy*0.92, secCY+gx)
+			}
+		} else if g.silhouetteKind == "gun" {
+			// 6-bore Gatling rotary barrel cluster cross-section with central rotor shaft & pitch circle.
+			rRotor := rIn * 0.24
+			rCluster := rIn * 0.62
+			rBarrelOut := math.Max(2.4*tScale, rIn*0.21)
+			rBarrelBore := rBarrelOut * 0.56
+			doc.AddCircle(standards.LayerOMLVisible, secCX, secCY, rRotor)
+			doc.AddCircle(standards.LayerIMLVisible, secCX, secCY, rRotor*0.48)
+			doc.AddCircle(standards.LayerCenterline, secCX, secCY, rCluster)
+			for k := 0; k < 6; k++ {
+				ang := float64(k) * math.Pi / 3.0
+				bx := secCX + rCluster*math.Cos(ang)
+				by := secCY + rCluster*math.Sin(ang)
+				doc.AddCircle(standards.LayerOMLVisible, bx, by, rBarrelOut)
+				doc.AddCircle(standards.LayerIMLVisible, bx, by, rBarrelBore)
+				doc.AddLine(standards.LayerIMLVisible,
+					secCX+rRotor*math.Cos(ang), secCY+rRotor*math.Sin(ang),
+					secCX+(rCluster-rBarrelOut)*math.Cos(ang), secCY+(rCluster-rBarrelOut)*math.Sin(ang))
 			}
 		} else {
 			rHub := rIn * 0.34
@@ -1766,9 +1791,13 @@ func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
 		drawGALeaderCallout(doc, occ, math3d.Vec2{X: secCX + rOut*0.707, Y: secCY + rOut*0.707},
 			math3d.Vec2{X: secCX + rOut + 10.0*tScale, Y: secCY + rOut*0.88}, 3.6*tScale,
 			fmt.Sprintf("OD %.1f / ID %.1f mm", g.inletDiaMM, idMM))
+		secNote := fmt.Sprintf("4x M10 MOUNT HOLES / PCD %.0f mm", pcdMM)
+		if g.silhouetteKind == "gun" {
+			secNote = fmt.Sprintf("6-BORE GATLING CLUSTER / PCD %.0f mm", pcdMM*0.62)
+		}
 		drawGALeaderCallout(doc, occ, math3d.Vec2{X: secCX + rBolt*0.707, Y: secCY - rBolt*0.707},
 			math3d.Vec2{X: secCX + rOut + 10.0*tScale, Y: secCY - rOut*0.78}, 3.4*tScale,
-			fmt.Sprintf("4x M10 MOUNT HOLES / PCD %.0f mm", pcdMM))
+			secNote)
 	} else {
 		rx0, ry0 := secCX-0.5*swS, secCY-0.5*shS
 		// Hatch the 4 structural walls (leaving interior cavity unhatched).
@@ -1944,6 +1973,58 @@ func drawISOPartSilhouette(doc *vector.SheetDocument, kind string, x0, y0, lS, h
 				doc.AddRect(standards.LayerIMLVisible, x0+lS*xf-2.0*tScale, cy+yOff-2.0*tScale, 4.0*tScale, 4.0*tScale)
 			}
 		}
+
+	case "gun":
+		// Rotary cannon / M61A2 Vulcan: 6 parallel rotary barrels, muzzle & mid barrel clamps,
+		// cylindrical breech/receiver housing, linkless feed chute, and rear ammunition drum.
+		rCluster := halfH * 0.42
+		rBreech := halfH * 0.66
+		rDrum := halfH * 0.94
+		xBreech0 := x0 + lS*0.56
+		xBreech1 := x0 + lS*0.76
+		xDrum0 := x0 + lS*0.78
+		clampW := math.Max(3.2*tScale, lS*0.042)
+
+		// 6 parallel rotary barrels from muzzle (x0) to breech housing (xBreech0).
+		barrelFracs := [6]float64{-0.92, -0.55, -0.18, 0.18, 0.55, 0.92}
+		barrelHalfT := math.Max(0.8*tScale, rCluster*0.13)
+		for _, bf := range barrelFracs {
+			by := cy + bf*rCluster
+			doc.AddRect(standards.LayerOMLVisible, x0, by-barrelHalfT, xBreech0-x0, 2*barrelHalfT)
+		}
+		// Muzzle clamp & mid-span barrel cluster clamp rings.
+		for _, cf := range []float64{0.035, 0.29} {
+			cx := x0 + lS*cf
+			doc.AddRect(standards.LayerOMLVisible, cx, cy-rCluster*1.16, clampW, 2.32*rCluster)
+			doc.AddLine(standards.LayerIMLVisible, cx+0.5*clampW, cy-rCluster*1.16, cx+0.5*clampW, cy+rCluster*1.16)
+		}
+		// Cylindrical breech / rotary receiver housing + forward mounting flange + hidden bolt tracks.
+		doc.AddRect(standards.LayerOMLVisible, xBreech0, cy-rBreech, xBreech1-xBreech0, 2*rBreech)
+		doc.AddRect(standards.LayerIMLVisible, xBreech0-flangeW*0.5, cy-rBreech*1.08, flangeW, 2.16*rBreech)
+		doc.AddLine(standards.LayerHidden, xBreech0+lS*0.02, cy+rBreech*0.52, xBreech1-lS*0.02, cy+rBreech*0.52)
+		doc.AddLine(standards.LayerHidden, xBreech0+lS*0.02, cy-rBreech*0.52, xBreech1-lS*0.02, cy-rBreech*0.52)
+		// Linkless ammunition feed chute bridging breech housing to rear drum.
+		doc.AddPolyline(standards.LayerOMLVisible, []math3d.Vec2{
+			{X: xBreech0 + lS*0.06, Y: cy - rBreech},
+			{X: xDrum0, Y: cy - rDrum*0.82},
+			{X: xDrum0, Y: cy - rDrum*0.42},
+			{X: xBreech1, Y: cy - rBreech*0.62},
+		}, false)
+		doc.AddPolyline(standards.LayerIMLVisible, []math3d.Vec2{
+			{X: xBreech1, Y: cy + rBreech*0.50},
+			{X: xDrum0, Y: cy + rDrum*0.50},
+			{X: xDrum0, Y: cy - rDrum*0.50},
+			{X: xBreech1, Y: cy - rBreech*0.50},
+		}, false)
+		// Rear cylindrical ammunition drum with stiffening ribs & internal helical guide lines.
+		drumW := (x0 + lS) - xDrum0
+		doc.AddRect(standards.LayerOMLVisible, xDrum0, cy-rDrum, drumW, 2*rDrum)
+		for _, df := range []float64{0.33, 0.67} {
+			rx := xDrum0 + drumW*df
+			doc.AddLine(standards.LayerIMLVisible, rx, cy-rDrum, rx, cy+rDrum)
+		}
+		doc.AddLine(standards.LayerHidden, xDrum0+tS, cy+rDrum-tS, x0+lS-tS, cy+rDrum-tS)
+		doc.AddLine(standards.LayerHidden, xDrum0+tS, cy-rDrum+tS, x0+lS-tS, cy-rDrum+tS)
 
 	case "weapon":
 		// Missile / external store / pod: ogive nose cone, cylindrical body, mid-body strakes, tail fins.

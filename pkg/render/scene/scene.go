@@ -462,10 +462,33 @@ func BuildComponentNames(m *model.AircraftModel) map[uint32]string {
 	return out
 }
 
+// ControlDeflections specifies live or parked aerodynamic control-surface
+// deflection angles (in degrees) applied to physically separated 3D wing/tail
+// control surfaces during mesh construction.
+type ControlDeflections struct {
+	FlapDeg       float64 // +deg = trailing-edge DOWN (-Z)
+	SlatDeg       float64 // +deg = leading-edge droop DOWN (-Z)
+	AileronDeg    float64 // +deg = Roll RIGHT (right TE UP +Z, left TE DOWN -Z)
+	ElevatorDeg   float64 // +deg = Pitch UP (aft hstab TE UP +Z, canard TE DOWN -Z)
+	RudderDeg     float64 // +deg = Yaw RIGHT (vstab / twin vtail TE RIGHT +Y)
+	SpeedbrakeDeg float64 // +deg = speedbrake UP
+}
+
 // BuildAircraftPreviewMesh constructs a clean, watertight 3D CAD preview mesh
-// directly from a pkg/model.AircraftModel (fuselage lofts + multi-section wings)
+// directly from a pkg/model.AircraftModel (fuselage lofts + multi-section wings
+// with physically separated 3D control surfaces in parked hydraulic droop)
 // so the Native UI, MCP render_viewport, and V&V tests work immediately.
 func BuildAircraftPreviewMesh(m *model.AircraftModel) *MeshBuffer {
+	return BuildAircraftPreviewMeshWithControls(m, ControlDeflections{
+		FlapDeg: 3.0,
+		SlatDeg: 1.5,
+	})
+}
+
+// BuildAircraftPreviewMeshWithControls constructs a watertight 3D CAD preview
+// mesh with live or parked control-surface deflections rotated around each
+// physically separated control surface's exact swept 3D hinge line.
+func BuildAircraftPreviewMeshWithControls(m *model.AircraftModel, defl ControlDeflections) *MeshBuffer {
 	mb := &MeshBuffer{BBox: math3d.EmptyBBox3()}
 	if m == nil {
 		return mb
@@ -490,7 +513,7 @@ func BuildAircraftPreviewMesh(m *model.AircraftModel) *MeshBuffer {
 	}
 	for _, w := range m.Geometry.Wings {
 		startTri := mb.TriangleCount()
-		appendWing(mb, w, compID, &panelID)
+		appendWingWithControls(mb, w, compID, &panelID, defl)
 		if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
 			rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), w.OriginCAD, w.RotationDeg, w.Symmetric)
 		}
@@ -2058,22 +2081,15 @@ func evalAirfoilProfile(spec model.AirfoilSpec, chord float64, us []float64) (zU
 	return zUpper, zLower
 }
 
-var wingChordCosineU = func() []float64 {
-	raw := make([]float64, 0, wingAirfoilChordPts+16)
+var wingChordBaseU = func() []float64 {
+	raw := make([]float64, wingAirfoilChordPts)
 	for j := 0; j < wingAirfoilChordPts; j++ {
 		theta := math.Pi * float64(j) / float64(wingAirfoilChordPts-1)
-		raw = append(raw, 0.5*(1.0-math.Cos(theta)))
+		raw[j] = 0.5 * (1.0 - math.Cos(theta))
 	}
 	raw[0] = 0.0
 	raw[wingAirfoilChordPts-1] = 1.0
-	// Insert exact chord stops for physical 3D recessed hinge coves with chamfered
-	// walls and rounded flap/slat leading-edge bevels (LE slat at u=0.14, TE flap/aileron/ruddervator at u=0.72).
-	hinges := []float64{
-		0.128, 0.134, 0.139, 0.144, 0.150,
-		0.708, 0.713, 0.717, 0.722, 0.728, 0.735,
-	}
-	raw = append(raw, hinges...)
-	return sortedUniqueFracs(raw, 0.0025)
+	return raw
 }()
 
 func sortedUniqueFracs(vals []float64, minGap float64) []float64 {
@@ -2112,7 +2128,9 @@ func sortedUniqueFracs(vals []float64, minGap float64) []float64 {
 type wingControlLayout struct {
 	isMainWing bool
 	isVTail    bool
+	isVStab    bool
 	isHTail    bool
+	isCanard   bool
 	isTail     bool
 }
 
@@ -2120,187 +2138,532 @@ func resolveWingControlLayout(role string) wingControlLayout {
 	switch strings.ToLower(strings.TrimSpace(role)) {
 	case "main_wing":
 		return wingControlLayout{isMainWing: true}
-	case "vtail", "vstab":
+	case "vtail":
 		return wingControlLayout{isVTail: true, isTail: true}
-	case "hstab", "htail", "canard":
+	case "vstab":
+		return wingControlLayout{isVStab: true, isVTail: true, isTail: true}
+	case "hstab", "htail":
 		return wingControlLayout{isHTail: true, isTail: true}
+	case "canard":
+		return wingControlLayout{isCanard: true, isHTail: true, isTail: true}
 	default:
 		return wingControlLayout{}
 	}
 }
 
-func (cl wingControlLayout) spanCuts() []float64 {
+type controlSurfaceKind uint8
+
+const (
+	ctrlFlap controlSurfaceKind = iota
+	ctrlAileron
+	ctrlSlat
+	ctrlRuddervator
+	ctrlRudder
+	ctrlElevator
+	ctrlCanard
+)
+
+type wingControlSurfaceSpec struct {
+	kind       controlSurfaceKind
+	sStart     float64
+	sEnd       float64
+	isLE       bool
+	uHinge     float64
+	deflectDeg float64 // +deg: TE down (-N) or LE droop down (-N)
+	hingeFracs []float64
+}
+
+type resolvedControlSurface struct {
+	wingControlSurfaceSpec
+	uCove      float64 // fixed wingbox termination chord fraction
+	uMoveEdge  float64 // movable body facing edge (uFlapLE for TE, uSlatTE for LE)
+	sMoveStart float64 // movable body inboard span fraction (inset by ~18mm air slot)
+	sMoveEnd   float64 // movable body outboard span fraction (inset by ~18mm air slot)
+}
+
+func clampDeflectionDeg(deg float64) float64 {
+	if math.IsNaN(deg) || math.IsInf(deg, 0) {
+		return 0
+	}
+	return math.Max(-45.0, math.Min(45.0, deg))
+}
+
+// resolveSurfaceDeflectionDeg maps live ControlDeflections onto the local
+// airfoil-plane deflection angle (+deg = TE in -N, or LE droop in -N for slats)
+// honoring aerodynamic right-hand-rule signs on both starboard (+1) and port (-1).
+func resolveSurfaceDeflectionDeg(kind controlSurfaceKind, defl ControlDeflections, sign float64) float64 {
+	switch kind {
+	case ctrlFlap:
+		return clampDeflectionDeg(defl.FlapDeg)
+	case ctrlSlat:
+		return clampDeflectionDeg(defl.SlatDeg)
+	case ctrlAileron:
+		// Roll RIGHT (+AileronDeg): starboard (sign>0) TE UP (+Z => -deg), port (sign<0) TE DOWN (-Z => +deg).
+		return clampDeflectionDeg(-sign * defl.AileronDeg)
+	case ctrlElevator:
+		// Pitch UP (+ElevatorDeg): aft hstab TE UP (+Z => -deg).
+		return clampDeflectionDeg(-defl.ElevatorDeg)
+	case ctrlCanard:
+		// Pitch UP (+ElevatorDeg): forward canard TE DOWN (-Z => +deg).
+		return clampDeflectionDeg(defl.ElevatorDeg)
+	case ctrlRudder:
+		// Yaw RIGHT (+RudderDeg): single vstab rudder TE RIGHT (+Y => +sign*deg since ny = -sign*sinD).
+		return clampDeflectionDeg(sign * defl.RudderDeg)
+	case ctrlRuddervator:
+		// Twin V-tail ruddervators: Pitch UP lifts both TE (+Z => -ElevatorDeg);
+		// Yaw RIGHT deflects BOTH port & starboard TE RIGHT (+Y => +sign*RudderDeg).
+		return clampDeflectionDeg(sign*defl.RudderDeg - defl.ElevatorDeg)
+	default:
+		return 0
+	}
+}
+
+func (cl wingControlLayout) surfaceSpecs() []wingControlSurfaceSpec {
 	if cl.isMainWing {
-		return []float64{
-			0.145, 0.150, 0.155, // inboard flap root bevel cut
-			0.175, 0.180, 0.185, // LE slat root bevel cut
-			0.545, 0.550, 0.555, // flap / aileron divider bevel cut
-			0.895, 0.900, 0.905, // LE slat tip bevel cut
-			0.915, 0.920, 0.925, // outboard aileron tip bevel cut
+		return []wingControlSurfaceSpec{
+			{
+				kind: ctrlFlap, sStart: 0.16, sEnd: 0.54, isLE: false, uHinge: 0.72,
+				hingeFracs: []float64{0.22, 0.35, 0.48},
+			},
+			{
+				kind: ctrlAileron, sStart: 0.56, sEnd: 0.91, isLE: false, uHinge: 0.72,
+				hingeFracs: []float64{0.63, 0.76, 0.86},
+			},
+			{
+				kind: ctrlSlat, sStart: 0.18, sEnd: 0.88, isLE: true, uHinge: 0.14,
+				hingeFracs: []float64{0.28, 0.52, 0.76},
+			},
 		}
 	}
-	if cl.isTail {
-		return []float64{
-			0.115, 0.120, 0.125, // ruddervator / elevator root bevel cut
-			0.915, 0.920, 0.925, // ruddervator / elevator tip bevel cut
+	if cl.isVStab {
+		return []wingControlSurfaceSpec{
+			{
+				kind: ctrlRudder, sStart: 0.12, sEnd: 0.90, isLE: false, uHinge: 0.70,
+				hingeFracs: []float64{0.26, 0.51, 0.76},
+			},
+		}
+	}
+	if cl.isVTail {
+		return []wingControlSurfaceSpec{
+			{
+				kind: ctrlRuddervator, sStart: 0.12, sEnd: 0.90, isLE: false, uHinge: 0.70,
+				hingeFracs: []float64{0.26, 0.51, 0.76},
+			},
+		}
+	}
+	if cl.isCanard {
+		return []wingControlSurfaceSpec{
+			{
+				kind: ctrlCanard, sStart: 0.14, sEnd: 0.88, isLE: false, uHinge: 0.70,
+				hingeFracs: []float64{0.28, 0.51, 0.74},
+			},
+		}
+	}
+	if cl.isHTail {
+		return []wingControlSurfaceSpec{
+			{
+				kind: ctrlElevator, sStart: 0.14, sEnd: 0.88, isLE: false, uHinge: 0.70,
+				hingeFracs: []float64{0.28, 0.51, 0.74},
+			},
 		}
 	}
 	return nil
 }
 
-func teCoveProfile(u float64) float64 {
-	switch {
-	case u <= 0.708 || u >= 0.735:
-		return 0
-	case u < 0.713:
-		return 0.55 * (u - 0.708) / (0.713 - 0.708)
-	case u < 0.717:
-		return 0.55 + 0.45*(u-0.713)/(0.717-0.713)
-	case u < 0.722:
-		return 1.00 - 0.30*(u-0.717)/(0.722-0.717)
-	case u < 0.728:
-		return 0.70 - 0.48*(u-0.722)/(0.728-0.722)
-	default:
-		return 0.22 * (0.735 - u) / (0.735 - 0.728)
+type wingSectionAnchor struct {
+	spanY   float64
+	sFrac   float64
+	x, y, z float64
+	chord   float64
+	ny, nz  float64
+	airfoil model.AirfoilSpec
+}
+
+type wingStationSample struct {
+	xs, ys, zs float64
+	chord      float64
+	ny, nz     float64
+	bayIdx     int
+	bayV       float64
+}
+
+func buildWingAnchors(w model.WingSpec, dihedrals []float64, sign float64) ([]wingSectionAnchor, float64) {
+	nSec := len(w.Sections)
+	anchors := make([]wingSectionAnchor, nSec)
+	spanStart := w.Sections[0].SpanY
+	totalSpan := w.Sections[nSec-1].SpanY - spanStart
+
+	sinD0, cosD0 := math.Sincos(dihedrals[0])
+	xLE := w.OriginCAD.X
+	yLE := sign * (w.OriginCAD.Y + w.Sections[0].SpanY*cosD0)
+	zLE := w.OriginCAD.Z + w.Sections[0].SpanY*sinD0
+
+	for i := 0; i < nSec; i++ {
+		sec := w.Sections[i]
+		if i > 0 {
+			prev := w.Sections[i-1]
+			ds := sec.SpanY - prev.SpanY
+			sweep := sec.SweepRad
+			if math.Abs(sweep) < 1e-12 && math.Abs(prev.SweepRad) >= 1e-12 {
+				sweep = prev.SweepRad
+			}
+			const maxSweepRad = 88.0 * math.Pi / 180.0
+			sweep = math.Max(-maxSweepRad, math.Min(maxSweepRad, sweep))
+			dx := ds*math.Tan(sweep) + sec.SweepFrac*(prev.Chord-sec.Chord)
+			sinD, cosD := math.Sincos(dihedrals[i])
+			xLE += dx
+			yLE += sign * (ds * cosD)
+			zLE += ds * sinD
+		}
+		sinN, cosN := math.Sincos(dihedrals[i])
+		var sFrac float64
+		if totalSpan > 1e-6 {
+			sFrac = (sec.SpanY - spanStart) / totalSpan
+		}
+		anchors[i] = wingSectionAnchor{
+			spanY:   sec.SpanY,
+			sFrac:   sFrac,
+			x:       xLE + sec.OffsetCAD.X,
+			y:       yLE + sign*sec.OffsetCAD.Y,
+			z:       zLE + sec.OffsetCAD.Z,
+			chord:   sec.Chord,
+			ny:      -sign * sinN,
+			nz:      cosN,
+			airfoil: sec.Airfoil,
+		}
+	}
+	return anchors, totalSpan
+}
+
+func evalWingStationAtS(anchors []wingSectionAnchor, sFrac float64) wingStationSample {
+	if sFrac < 0 {
+		sFrac = 0
+	} else if sFrac > 1 {
+		sFrac = 1
+	}
+	bay := len(anchors) - 2
+	for i := 0; i < len(anchors)-1; i++ {
+		if sFrac <= anchors[i+1].sFrac+1e-9 || i == len(anchors)-2 {
+			bay = i
+			break
+		}
+	}
+	a0, a1 := anchors[bay], anchors[bay+1]
+	ds := a1.sFrac - a0.sFrac
+	v := 0.0
+	if ds > 1e-9 {
+		v = (sFrac - a0.sFrac) / ds
+		if v < 0 {
+			v = 0
+		} else if v > 1 {
+			v = 1
+		}
+	}
+	ny := a0.ny + v*(a1.ny-a0.ny)
+	nz := a0.nz + v*(a1.nz-a0.nz)
+	if nLen := math.Hypot(ny, nz); nLen > 1e-9 {
+		ny /= nLen
+		nz /= nLen
+	}
+	return wingStationSample{
+		xs:     a0.x + v*(a1.x-a0.x),
+		ys:     a0.y + v*(a1.y-a0.y),
+		zs:     a0.z + v*(a1.z-a0.z),
+		chord:  a0.chord + v*(a1.chord-a0.chord),
+		ny:     ny,
+		nz:     nz,
+		bayIdx: bay,
+		bayV:   v,
 	}
 }
 
-func leCoveProfile(u float64) float64 {
-	switch {
-	case u <= 0.128 || u >= 0.150:
-		return 0
-	case u < 0.134:
-		return 0.30 * (u - 0.128) / (0.134 - 0.128)
-	case u < 0.139:
-		return 0.30 + 0.60*(u-0.134)/(0.139-0.134)
-	case u < 0.144:
-		return 0.90 - 0.48*(u-0.139)/(0.144-0.139)
-	default:
-		return 0.42 * (0.150 - u) / (0.150 - 0.144)
+func evalStationAirfoil(anchors []wingSectionAnchor, st wingStationSample, us []float64) ([]float64, []float64) {
+	a0, a1 := anchors[st.bayIdx], anchors[st.bayIdx+1]
+	zu0, zl0 := evalAirfoilProfile(a0.airfoil, a0.chord, us)
+	zu1, zl1 := evalAirfoilProfile(a1.airfoil, a1.chord, us)
+	zu := make([]float64, len(us))
+	zl := make([]float64, len(us))
+	for j := range us {
+		zu[j] = zu0[j] + st.bayV*(zu1[j]-zu0[j])
+		zl[j] = zl0[j] + st.bayV*(zl1[j]-zl0[j])
 	}
+	return zu, zl
 }
 
-func spanWindow(s, sMin, sMax, edge float64) float64 {
-	if s <= sMin-edge || s >= sMax+edge {
-		return 0
+func evalStationPoints(anchors []wingSectionAnchor, st wingStationSample, us []float64) (uPts, lPts []math3d.Vec3) {
+	zu, zl := evalStationAirfoil(anchors, st, us)
+	uPts = make([]math3d.Vec3, len(us))
+	lPts = make([]math3d.Vec3, len(us))
+	for j, u := range us {
+		px := st.xs + u*st.chord
+		uPts[j] = math3d.Vec3{X: px, Y: st.ys + st.ny*zu[j], Z: st.zs + st.nz*zu[j]}
+		lPts[j] = math3d.Vec3{X: px, Y: st.ys + st.ny*zl[j], Z: st.zs + st.nz*zl[j]}
 	}
-	w := 1.0
-	if s < sMin {
-		w = math.Min(w, (s-(sMin-edge))/edge)
-	}
-	if s > sMax {
-		w = math.Min(w, ((sMax+edge)-s)/edge)
-	}
-	return math.Max(0, math.Min(1, w))
+	return uPts, lPts
 }
 
-func spanCutTriangle(s, sCut, halfW float64) float64 {
-	d := math.Abs(s - sCut)
-	if d >= halfW {
-		return 0
+// appendAirfoilCap seals a spanwise airfoil section slice (upperPts[0..m-1], lowerPts[0..m-1])
+// with strictly outward CCW normals facing outboard (faceOutboard=true) or inboard (false).
+func appendAirfoilCap(
+	mb *MeshBuffer,
+	uPts, lPts []math3d.Vec3,
+	faceOutboard bool,
+	sign float64,
+	compID uint32,
+	panelID *uint32,
+	flags uint32,
+) {
+	m := len(uPts)
+	if m < 2 || len(lPts) != m {
+		return
 	}
-	return 1.0 - d/halfW
+	posOrder := (sign > 0) == faceOutboard
+	pid := (*panelID & 0xFFFF) | flags
+	for j := 0; j < m-1; j++ {
+		d0 := uPts[j].Sub(lPts[j]).Norm()
+		d1 := uPts[j+1].Sub(lPts[j+1]).Norm()
+		switch {
+		case d0 <= 1e-6 && d1 <= 1e-6:
+			continue
+		case d0 <= 1e-6:
+			if posOrder {
+				appendTri(mb, uPts[j], uPts[j+1], lPts[j+1], compID, pid)
+			} else {
+				appendTri(mb, uPts[j], lPts[j+1], uPts[j+1], compID, pid)
+			}
+		case d1 <= 1e-6:
+			if posOrder {
+				appendTri(mb, uPts[j], uPts[j+1], lPts[j], compID, pid)
+			} else {
+				appendTri(mb, lPts[j], uPts[j+1], uPts[j], compID, pid)
+			}
+		default:
+			if posOrder {
+				appendQuadTagged(mb, uPts[j], uPts[j+1], lPts[j+1], lPts[j], compID, panelID, flags)
+			} else {
+				appendQuadTagged(mb, lPts[j], lPts[j+1], uPts[j+1], uPts[j], compID, panelID, flags)
+			}
+		}
+	}
+	*panelID++
 }
 
-// hingeRecessFrac returns the normalized 3D physical cove recess depth in [0, 1]
-// at span fraction s and chord fraction u for recessed hinge coves and spanwise cuts.
-func (cl wingControlLayout) hingeRecessFrac(s, u float64) float64 {
-	var best float64
-	if cl.isMainWing {
-		if w := spanWindow(s, 0.150, 0.920, 0.005); w > 0 {
-			if c := teCoveProfile(u) * w; c > best {
-				best = c
-			}
-		}
-		if u >= 0.713 {
-			uRamp := 1.0
-			if u < 0.717 {
-				uRamp = (u - 0.713) / (0.717 - 0.713)
-			}
-			for _, cut := range [3]float64{0.150, 0.550, 0.920} {
-				if c := 0.85 * spanCutTriangle(s, cut, 0.005) * uRamp; c > best {
-					best = c
-				}
-			}
-		}
-		if w := spanWindow(s, 0.180, 0.900, 0.005); w > 0 {
-			if c := leCoveProfile(u) * w; c > best {
-				best = c
-			}
-		}
-		if u <= 0.144 {
-			uRamp := 1.0
-			if u > 0.139 {
-				uRamp = (0.144 - u) / (0.144 - 0.139)
-			}
-			for _, cut := range [2]float64{0.180, 0.900} {
-				if c := 0.80 * spanCutTriangle(s, cut, 0.005) * uRamp; c > best {
-					best = c
-				}
-			}
-		}
-		return best
+// appendOrientedBox emits a closed 6-face 3D box in an explicit right-handed frame
+// (ex, ey, ez where ex x ey = ez) centered at center with half-extents (hx, hy, hz).
+func appendOrientedBox(
+	mb *MeshBuffer,
+	center, ex, ey, ez math3d.Vec3,
+	hx, hy, hz float64,
+	compID uint32,
+	panelID *uint32,
+	flags uint32,
+) {
+	pt := func(sx, sy, sz float64) math3d.Vec3 {
+		return center.Add(ex.Scale(sx * hx)).Add(ey.Scale(sy * hy)).Add(ez.Scale(sz * hz))
 	}
-	if cl.isTail {
-		if w := spanWindow(s, 0.120, 0.920, 0.005); w > 0 {
-			if c := teCoveProfile(u) * w; c > best {
-				best = c
-			}
-		}
-		if u >= 0.713 {
-			uRamp := 1.0
-			if u < 0.717 {
-				uRamp = (u - 0.713) / (0.717 - 0.713)
-			}
-			for _, cut := range [2]float64{0.120, 0.920} {
-				if c := 0.85 * spanCutTriangle(s, cut, 0.005) * uRamp; c > best {
-					best = c
-				}
-			}
-		}
-	}
-	return best
+	p000, p100 := pt(-1, -1, -1), pt(1, -1, -1)
+	p010, p110 := pt(-1, 1, -1), pt(1, 1, -1)
+	p001, p101 := pt(-1, -1, 1), pt(1, -1, 1)
+	p011, p111 := pt(-1, 1, 1), pt(1, 1, 1)
+
+	appendQuadTagged(mb, p100, p110, p111, p101, compID, panelID, flags) // +ex
+	appendQuadTagged(mb, p010, p000, p001, p011, compID, panelID, flags) // -ex
+	appendQuadTagged(mb, p010, p011, p111, p110, compID, panelID, flags) // +ey
+	appendQuadTagged(mb, p000, p100, p101, p001, compID, panelID, flags) // -ey
+	appendQuadTagged(mb, p001, p101, p111, p011, compID, panelID, flags) // +ez
+	appendQuadTagged(mb, p000, p010, p110, p100, compID, panelID, flags) // -ez
 }
 
-func (cl wingControlLayout) quadFlags(sMid, uMid float64) uint32 {
-	if cl.isMainWing {
-		// Trailing-edge flaps (15%..55% span) & outboard ailerons (55%..92% span), chord 72%..100%.
-		inTESpan := sMid >= 0.145 && sMid <= 0.925
-		if inTESpan && uMid >= 0.708 {
-			if uMid <= 0.735 {
-				return PanelFlagHingeGroove
-			}
-			if (sMid >= 0.145 && sMid <= 0.155) || (sMid >= 0.545 && sMid <= 0.555) || (sMid >= 0.915 && sMid <= 0.925) {
-				return PanelFlagHingeGroove
-			}
-			return PanelFlagControlSurface
-		}
-		// Leading-edge maneuver slats (18%..90% span), chord 0%..14%.
-		inLESpan := sMid >= 0.175 && sMid <= 0.905
-		if inLESpan && uMid <= 0.150 {
-			if uMid >= 0.128 {
-				return PanelFlagHingeGroove
-			}
-			if (sMid >= 0.175 && sMid <= 0.185) || (sMid >= 0.895 && sMid <= 0.905) {
-				return PanelFlagHingeGroove
-			}
-			return PanelFlagControlSurface
-		}
-		return 0
+// appendHingeClevisBracket emits a solid 3D metallic clevis hinge bracket physically
+// bridging the open air slot between the fixed wingbox cove and the movable control surface.
+func appendHingeClevisBracket(
+	mb *MeshBuffer,
+	anchors []wingSectionAnchor,
+	cs resolvedControlSurface,
+	sFrac, sign float64,
+	compID uint32,
+	panelID *uint32,
+) {
+	st := evalWingStationAtS(anchors, sFrac)
+	if st.chord <= 1e-4 {
+		return
 	}
-	if cl.isTail {
-		// Ruddervators / elevators / rudders (12%..92% span), chord 72%..100%.
-		if sMid >= 0.115 && sMid <= 0.925 && uMid >= 0.708 {
-			if uMid <= 0.735 {
-				return PanelFlagHingeGroove
-			}
-			if (sMid >= 0.115 && sMid <= 0.125) || (sMid >= 0.915 && sMid <= 0.925) {
-				return PanelFlagHingeGroove
-			}
-			return PanelFlagControlSurface
+	uProbe := []float64{cs.uHinge}
+	zu, zl := evalStationAirfoil(anchors, st, uProbe)
+	zc := 0.5 * (zu[0] + zl[0])
+	halfT := math.Max(0.008, 0.5*(zu[0]-zl[0]))
+
+	var uMin, uMax float64
+	if cs.isLE {
+		uMin = math.Max(0.02, cs.uMoveEdge-0.018)
+		uMax = math.Min(0.45, cs.uCove+0.018)
+	} else {
+		uMin = math.Max(0.45, cs.uCove-0.018)
+		uMax = math.Min(0.96, cs.uMoveEdge+0.022)
+	}
+	xMid := st.xs + 0.5*(uMin+uMax)*st.chord
+	hx := 0.5 * (uMax - uMin) * st.chord
+	hy := math.Max(0.009, math.Min(0.016, st.chord*0.0045))
+	hz := math.Max(0.006, math.Min(0.024, halfT*0.46))
+
+	ex := math3d.Vec3{X: 1, Y: 0, Z: 0}
+	ez := math3d.Vec3{X: 0, Y: st.ny, Z: st.nz}.Normalized()
+	ey := ez.Cross(ex).Normalized() // ex x ey = ez (right-handed)
+	center := math3d.Vec3{X: xMid, Y: st.ys + st.ny*zc, Z: st.zs + st.nz*zc}
+	appendOrientedBox(mb, center, ex, ey, ez, hx, hy, hz, compID, panelID, PanelFlagHingeGroove)
+}
+
+// appendControlSurfaceBody emits an independent, watertight, closed 3D movable control
+// surface (TE flap/aileron/ruddervator/elevator with cylindrical rounded torque-tube nose,
+// or LE slat with sealed aft cove wall), rotated about its hinge axis by cs.deflectDeg.
+func appendControlSurfaceBody(
+	mb *MeshBuffer,
+	anchors []wingSectionAnchor,
+	cs resolvedControlSurface,
+	sign float64,
+	compID uint32,
+	panelID *uint32,
+) {
+	if cs.sMoveEnd <= cs.sMoveStart+1e-4 {
+		return
+	}
+	const nCtrlSpan = 8
+	sStops := make([]float64, 0, nCtrlSpan+len(anchors)+2)
+	for k := 0; k <= nCtrlSpan; k++ {
+		sStops = append(sStops, cs.sMoveStart+(cs.sMoveEnd-cs.sMoveStart)*float64(k)/float64(nCtrlSpan))
+	}
+	for _, a := range anchors {
+		if a.sFrac > cs.sMoveStart+1e-4 && a.sFrac < cs.sMoveEnd-1e-4 {
+			sStops = append(sStops, a.sFrac)
 		}
 	}
-	return 0
+	sStops = sortedUniqueFracs(sStops, 0.001)
+	if len(sStops) < 2 {
+		return
+	}
+
+	// Rotation angle in local (X, N) airfoil plane:
+	// TE surface: +deflectDeg drops TE in -N direction.
+	// LE slat:    +deflectDeg droops LE (dx < 0) in -N direction => negate angle.
+	theta := cs.deflectDeg * math.Pi / 180.0
+	if cs.isLE {
+		theta = -theta
+	}
+	sinT, cosT := math.Sincos(theta)
+
+	const nNose = 5
+	const nSkin = 8
+
+	evalSection := func(sFrac float64) (uPts, lPts []math3d.Vec3) {
+		st := evalWingStationAtS(anchors, sFrac)
+		uHingeProbe := []float64{cs.uHinge}
+		zuH, zlH := evalStationAirfoil(anchors, st, uHingeProbe)
+		xHinge := st.xs + cs.uHinge*st.chord
+		nHinge := 0.5 * (zuH[0] + zlH[0])
+
+		rotPt := func(xLocal, nLocal float64) math3d.Vec3 {
+			dx := xLocal - xHinge
+			dn := nLocal - nHinge
+			rx := dx*cosT + dn*sinT
+			rn := -dx*sinT + dn*cosT
+			return math3d.Vec3{
+				X: xHinge + rx,
+				Y: st.ys + st.ny*(nHinge+rn),
+				Z: st.zs + st.nz*(nHinge+rn),
+			}
+		}
+
+		if !cs.isLE {
+			// Trailing-edge control surface: cylindrical rounded torque-tube nose facing into cove,
+			// followed by clean upper/lower airfoil skins tapering to the trailing edge.
+			uProbe := []float64{cs.uMoveEdge}
+			zuLE, zlLE := evalStationAirfoil(anchors, st, uProbe)
+			zcLE := 0.5 * (zuLE[0] + zlLE[0])
+			rLE := math.Max(0.004, 0.5*(zuLE[0]-zlLE[0]))
+			maxR := 0.25 * (1.0 - cs.uMoveEdge) * st.chord
+			if rLE > maxR {
+				rLE = math.Max(0.003, maxR)
+			}
+			xCenter := st.xs + cs.uMoveEdge*st.chord + rLE
+			uSkinStart := cs.uMoveEdge + rLE/math.Max(st.chord, 1e-4)
+			if uSkinStart > 0.96 {
+				uSkinStart = 0.96
+			}
+
+			skinU := make([]float64, nSkin)
+			for k := 0; k < nSkin; k++ {
+				t := float64(k+1) / float64(nSkin)
+				skinU[k] = uSkinStart + t*(1.0-uSkinStart)
+			}
+			zuSkin, zlSkin := evalStationAirfoil(anchors, st, skinU)
+
+			totalPts := (nNose + 1) + nSkin
+			uPts = make([]math3d.Vec3, 0, totalPts)
+			lPts = make([]math3d.Vec3, 0, totalPts)
+			// Rounded cylindrical torque-tube nose from apex (ang=0) to tangency (ang=pi/2).
+			for k := 0; k <= nNose; k++ {
+				ang := 0.5 * math.Pi * float64(k) / float64(nNose)
+				xn := xCenter - rLE*math.Cos(ang)
+				sn := rLE * math.Sin(ang)
+				uPts = append(uPts, rotPt(xn, zcLE+sn))
+				lPts = append(lPts, rotPt(xn, zcLE-sn))
+			}
+			for k, u := range skinU {
+				x := st.xs + u*st.chord
+				uPts = append(uPts, rotPt(x, zuSkin[k]))
+				lPts = append(lPts, rotPt(x, zlSkin[k]))
+			}
+			return uPts, lPts
+		}
+
+		// Leading-edge maneuver slat: smooth airfoil LE from u=0 to closed aft wall at uMoveEdge.
+		slatU := make([]float64, nSkin+1)
+		for k := 0; k <= nSkin; k++ {
+			thetaC := 0.5 * math.Pi * float64(k) / float64(nSkin)
+			slatU[k] = cs.uMoveEdge * (1.0 - math.Cos(thetaC))
+		}
+		slatU[0] = 0.0
+		slatU[nSkin] = cs.uMoveEdge
+		zuS, zlS := evalStationAirfoil(anchors, st, slatU)
+		uPts = make([]math3d.Vec3, len(slatU))
+		lPts = make([]math3d.Vec3, len(slatU))
+		for k, u := range slatU {
+			x := st.xs + u*st.chord
+			uPts[k] = rotPt(x, zuS[k])
+			lPts[k] = rotPt(x, zlS[k])
+		}
+		return uPts, lPts
+	}
+
+	prevU, prevL := evalSection(sStops[0])
+	// Close inboard end-cap (facing inboard).
+	appendAirfoilCap(mb, prevU, prevL, false, sign, compID, panelID, PanelFlagControlSurface)
+
+	for si := 1; si < len(sStops); si++ {
+		curU, curL := evalSection(sStops[si])
+		nPts := len(curU)
+		for j := 0; j < nPts-1; j++ {
+			if sign > 0 {
+				appendQuadTagged(mb, prevU[j], prevU[j+1], curU[j+1], curU[j], compID, panelID, PanelFlagControlSurface)
+				appendQuadTagged(mb, curL[j], curL[j+1], prevL[j+1], prevL[j], compID, panelID, PanelFlagControlSurface)
+			} else {
+				appendQuadTagged(mb, curU[j], curU[j+1], prevU[j+1], prevU[j], compID, panelID, PanelFlagControlSurface)
+				appendQuadTagged(mb, prevL[j], prevL[j+1], curL[j+1], curL[j], compID, panelID, PanelFlagControlSurface)
+			}
+		}
+		// For LE slat, close the aft cove wall facing +X into the open slat air gap.
+		if cs.isLE {
+			last := nPts - 1
+			if sign > 0 {
+				appendQuadTagged(mb, prevU[last], prevL[last], curL[last], curU[last], compID, panelID, PanelFlagControlSurface)
+			} else {
+				appendQuadTagged(mb, curU[last], curL[last], prevL[last], prevU[last], compID, panelID, PanelFlagControlSurface)
+			}
+		}
+		prevU, prevL = curU, curL
+	}
+	// Close outboard end-cap (facing outboard).
+	appendAirfoilCap(mb, prevU, prevL, true, sign, compID, panelID, PanelFlagControlSurface)
 }
 
 // appendFlapTrackFairing emits a sleek 3D teardrop actuator canoe fairing on the
@@ -2418,6 +2781,10 @@ func appendActuatorBlisterFairing(
 }
 
 func appendWing(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32) {
+	appendWingWithControls(mb, w, compID, panelID, ControlDeflections{FlapDeg: 3.0, SlatDeg: 1.5})
+}
+
+func appendWingWithControls(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32, defl ControlDeflections) {
 	if len(w.Sections) < 2 {
 		return
 	}
@@ -2426,11 +2793,7 @@ func appendWing(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32
 	if w.Symmetric {
 		sides = []float64{1.0, -1.0}
 	}
-	us := wingChordCosineU
-	nChord := len(us)
 	ctrlLayout := resolveWingControlLayout(w.Role)
-	totalSpan := w.Sections[len(w.Sections)-1].SpanY - w.Sections[0].SpanY
-	spanStart := w.Sections[0].SpanY
 	mainLowerFairingFracs := []float64{0.22, 0.36, 0.50, 0.68}
 	mainUpperBlisterFracs := []float64{0.22, 0.50, 0.74}
 	vtailBlisterFracs := []float64{0.34, 0.66}
@@ -2438,204 +2801,191 @@ func appendWing(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32
 	htailUpperBlisterFracs := []float64{0.48}
 
 	for _, sign := range sides {
-		sinD0, cosD0 := math.Sincos(dihedrals[0])
-		xLE := w.OriginCAD.X
-		yLE := sign * (w.OriginCAD.Y + w.Sections[0].SpanY*cosD0)
-		zLE := w.OriginCAD.Z + w.Sections[0].SpanY*sinD0
+		anchors, totalSpan := buildWingAnchors(w, dihedrals, sign)
 
-		prevU := make([]math3d.Vec3, nChord)
-		prevL := make([]math3d.Vec3, nChord)
-		curU := make([]math3d.Vec3, nChord)
-		curL := make([]math3d.Vec3, nChord)
-
-		for i := 0; i < len(w.Sections)-1; i++ {
-			s0 := w.Sections[i]
-			s1 := w.Sections[i+1]
-			ds := s1.SpanY - s0.SpanY
-			sweep := s1.SweepRad
-			if math.Abs(sweep) < 1e-12 && math.Abs(s0.SweepRad) >= 1e-12 {
-				sweep = s0.SweepRad
-			}
-			const maxSweepRad = 88.0 * math.Pi / 180.0
-			sweep = math.Max(-maxSweepRad, math.Min(maxSweepRad, sweep))
-			sweepFrac := s1.SweepFrac
-			dx := ds*math.Tan(sweep) + sweepFrac*(s0.Chord-s1.Chord)
-			sinD, cosD := math.Sincos(dihedrals[i+1])
-			dy := ds * cosD
-			dz := ds * sinD
-
-			x0, y0, z0 := xLE+s0.OffsetCAD.X, yLE+sign*s0.OffsetCAD.Y, zLE+s0.OffsetCAD.Z
-			x1, y1, z1 := xLE+dx+s1.OffsetCAD.X, yLE+sign*(dy+s1.OffsetCAD.Y), zLE+dz+s1.OffsetCAD.Z
-
-			sinN0, cosN0 := math.Sincos(dihedrals[i])
-			sinN1, cosN1 := math.Sincos(dihedrals[i+1])
-			ny0, nz0 := -sign*sinN0, cosN0
-			ny1, nz1 := -sign*sinN1, cosN1
-
-			zu0, zl0 := evalAirfoilProfile(s0.Airfoil, s0.Chord, us)
-			zu1, zl1 := evalAirfoilProfile(s1.Airfoil, s1.Chord, us)
-
-			fillStation := func(v float64, dstU, dstL []math3d.Vec3) {
-				xs := x0 + v*(x1-x0)
-				ys := y0 + v*(y1-y0)
-				zs := z0 + v*(z1-z0)
-				ch := s0.Chord + v*(s1.Chord-s0.Chord)
-				ny := ny0 + v*(ny1-ny0)
-				nz := nz0 + v*(nz1-nz0)
-				if nLen := math.Hypot(ny, nz); nLen > 1e-9 {
-					ny /= nLen
-					nz /= nLen
+		// Resolve physically separated control surfaces (22-28 mm chordwise cove gap, ~18 mm spanwise slot).
+		var surfaces []resolvedControlSurface
+		if totalSpan > 0.15 {
+			specs := ctrlLayout.surfaceSpecs()
+			surfaces = make([]resolvedControlSurface, 0, len(specs))
+			for _, sp := range specs {
+				sMid := 0.5 * (sp.sStart + sp.sEnd)
+				meanChord := math.Max(0.25, evalWingStationAtS(anchors, sMid).chord)
+				chordGapFrac := math.Max(0.006, math.Min(0.028, 0.025/meanChord))
+				sGapFrac := math.Max(0.002, math.Min(0.014, 0.018/totalSpan))
+				if maxSGap := 0.12 * (sp.sEnd - sp.sStart); sGapFrac > maxSGap {
+					sGapFrac = maxSGap
 				}
-				var sFrac float64
-				if totalSpan > 1e-6 {
-					sFrac = ((s0.SpanY + v*ds) - spanStart) / totalSpan
+				sp.deflectDeg = resolveSurfaceDeflectionDeg(sp.kind, defl, sign)
+				rc := resolvedControlSurface{
+					wingControlSurfaceSpec: sp,
+					sMoveStart:             sp.sStart + sGapFrac,
+					sMoveEnd:               sp.sEnd - sGapFrac,
 				}
-				for j, u := range us {
-					px := xs + u*ch
-					zu := zu0[j] + v*(zu1[j]-zu0[j])
-					zl := zl0[j] + v*(zl1[j]-zl0[j])
-					if recFrac := ctrlLayout.hingeRecessFrac(sFrac, u); recFrac > 0 {
-						halfT := 0.5 * (zu - zl)
-						maxDepth := math.Min(0.016, halfT*0.42)
-						d := recFrac * maxDepth
-						zu -= d
-						zl += d
-					}
-					dstU[j] = math3d.Vec3{X: px, Y: ys + ny*zu, Z: zs + nz*zu}
-					dstL[j] = math3d.Vec3{X: px, Y: ys + ny*zl, Z: zs + nz*zl}
-				}
-			}
-
-			// Merge uniform span subdivisions with exact control-surface span cut boundaries.
-			vStops := make([]float64, 0, wingSpanSubdivs+20)
-			for sub := 0; sub <= wingSpanSubdivs; sub++ {
-				vStops = append(vStops, float64(sub)/float64(wingSpanSubdivs))
-			}
-			if totalSpan > 1e-6 && ds > 1e-6 {
-				bayS0 := (s0.SpanY - spanStart) / totalSpan
-				bayS1 := (s1.SpanY - spanStart) / totalSpan
-				for _, cut := range ctrlLayout.spanCuts() {
-					if cut > bayS0+1e-4 && cut < bayS1-1e-4 {
-						vStops = append(vStops, (cut-bayS0)/(bayS1-bayS0))
-					}
-				}
-			}
-			vStops = sortedUniqueFracs(vStops, 0.002)
-
-			fillStation(0.0, prevU, prevL)
-			for si := 1; si < len(vStops); si++ {
-				vPrev := vStops[si-1]
-				vCur := vStops[si]
-				fillStation(vCur, curU, curL)
-
-				var sMid float64
-				if totalSpan > 1e-6 {
-					vMid := 0.5 * (vPrev + vCur)
-					sMid = ((s0.SpanY + vMid*ds) - spanStart) / totalSpan
-				}
-				for j := 0; j < nChord-1; j++ {
-					uMid := 0.5 * (us[j] + us[j+1])
-					flags := ctrlLayout.quadFlags(sMid, uMid)
-					if sign > 0 {
-						appendQuadTagged(mb, prevU[j], prevU[j+1], curU[j+1], curU[j], compID, panelID, flags)
-						appendQuadTagged(mb, curL[j], curL[j+1], prevL[j+1], prevL[j], compID, panelID, flags)
-					} else {
-						appendQuadTagged(mb, curU[j], curU[j+1], prevU[j+1], prevU[j], compID, panelID, flags)
-						appendQuadTagged(mb, prevL[j], prevL[j+1], curL[j+1], curL[j], compID, panelID, flags)
-					}
-				}
-				prevU, curU = curU, prevU
-				prevL, curL = curL, prevL
-			}
-
-			// Emit 3D aerodynamic actuator fairing canoes & hinge blisters across the hinge line.
-			if (ctrlLayout.isMainWing || ctrlLayout.isTail) && totalSpan > 1e-6 && ds > 1e-6 {
-				bayS0 := (s0.SpanY - spanStart) / totalSpan
-				bayS1 := (s1.SpanY - spanStart) / totalSpan
-				hingeIdx := 0
-				for j, u := range us {
-					if math.Abs(u-0.708) < math.Abs(us[hingeIdx]-0.708) {
-						hingeIdx = j
-					}
-				}
-				evalStation := func(ff float64) (xs, ys, zs, ch, ny, nz, zuH, zlH float64, ok bool) {
-					if ff < bayS0 || ff >= bayS1 {
-						return
-					}
-					v := (ff - bayS0) / (bayS1 - bayS0)
-					xs = x0 + v*(x1-x0)
-					ys = y0 + v*(y1-y0)
-					zs = z0 + v*(z1-z0)
-					ch = s0.Chord + v*(s1.Chord-s0.Chord)
-					ny = ny0 + v*(ny1-ny0)
-					nz = nz0 + v*(nz1-nz0)
-					if nLen := math.Hypot(ny, nz); nLen > 1e-9 {
-						ny /= nLen
-						nz /= nLen
-					}
-					zuH = zu0[hingeIdx] + v*(zu1[hingeIdx]-zu0[hingeIdx])
-					zlH = zl0[hingeIdx] + v*(zl1[hingeIdx]-zl0[hingeIdx])
-					ok = true
-					return
-				}
-
-				if ctrlLayout.isMainWing {
-					for _, ff := range mainLowerFairingFracs {
-						if xs, ys, zs, ch, ny, nz, _, zlH, ok := evalStation(ff); ok {
-							appendFlapTrackFairing(mb, xs, ys+ny*zlH, zs+nz*zlH, ch, ny, nz, sign, compID, panelID)
-						}
-					}
-					for _, ff := range mainUpperBlisterFracs {
-						if xs, ys, zs, ch, ny, nz, zuH, _, ok := evalStation(ff); ok {
-							hw := math.Max(0.016, math.Min(0.042, ch*0.012))
-							appendActuatorBlisterFairing(mb, xs, ys, zs, ch, ny, nz, zuH, 1.0, hw, hw*0.54, compID, panelID)
-						}
-					}
-				} else if ctrlLayout.isVTail {
-					for _, ff := range vtailBlisterFracs {
-						if xs, ys, zs, ch, ny, nz, zuH, zlH, ok := evalStation(ff); ok {
-							hw := math.Max(0.020, math.Min(0.048, ch*0.016))
-							// Outboard hydraulic ruddervator actuator fairing + matching inboard fairing
-							appendActuatorBlisterFairing(mb, xs, ys, zs, ch, ny, nz, -zlH, -1.0, hw, hw*0.56, compID, panelID)
-							appendActuatorBlisterFairing(mb, xs, ys, zs, ch, ny, nz, zuH, 1.0, hw*0.85, hw*0.44, compID, panelID)
-						}
-					}
-				} else if ctrlLayout.isHTail {
-					for _, ff := range htailLowerBlisterFracs {
-						if xs, ys, zs, ch, ny, nz, _, zlH, ok := evalStation(ff); ok {
-							hw := math.Max(0.018, math.Min(0.044, ch*0.015))
-							appendActuatorBlisterFairing(mb, xs, ys, zs, ch, ny, nz, -zlH, -1.0, hw, hw*0.58, compID, panelID)
-						}
-					}
-					for _, ff := range htailUpperBlisterFracs {
-						if xs, ys, zs, ch, ny, nz, zuH, _, ok := evalStation(ff); ok {
-							hw := math.Max(0.015, math.Min(0.036, ch*0.012))
-							appendActuatorBlisterFairing(mb, xs, ys, zs, ch, ny, nz, zuH, 1.0, hw, hw*0.48, compID, panelID)
-						}
-					}
-				}
-			}
-
-			// Close outboard wingtip with non-degenerate triangles/quads.
-			if i == len(w.Sections)-2 {
-				pid := *panelID
-				if sign > 0 {
-					appendTri(mb, prevU[0], prevU[1], prevL[1], compID, pid)
-					for j := 1; j < nChord-2; j++ {
-						appendQuad(mb, prevU[j], prevU[j+1], prevL[j+1], prevL[j], compID, panelID)
-					}
-					appendTri(mb, prevU[nChord-2], prevU[nChord-1], prevL[nChord-2], compID, pid)
+				if sp.isLE {
+					rc.uCove = sp.uHinge + 0.004
+					rc.uMoveEdge = math.Max(0.06, rc.uCove-chordGapFrac)
 				} else {
-					appendTri(mb, prevU[0], prevL[1], prevU[1], compID, pid)
-					for j := 1; j < nChord-2; j++ {
-						appendQuad(mb, prevL[j], prevL[j+1], prevU[j+1], prevU[j], compID, panelID)
-					}
-					appendTri(mb, prevL[nChord-2], prevU[nChord-1], prevU[nChord-2], compID, pid)
+					rc.uMoveEdge = sp.uHinge + 0.004
+					rc.uCove = math.Min(0.92, rc.uMoveEdge-chordGapFrac)
 				}
-				*panelID++
+				surfaces = append(surfaces, rc)
+			}
+		}
+
+		// Build chord grid including exact cove termination stations so fixed wingbox cuts cleanly.
+		rawU := make([]float64, 0, len(wingChordBaseU)+len(surfaces))
+		rawU = append(rawU, wingChordBaseU...)
+		for _, cs := range surfaces {
+			rawU = append(rawU, cs.uCove)
+		}
+		us := sortedUniqueFracs(rawU, 0.001)
+		nChord := len(us)
+
+		findUIdx := func(target float64) int {
+			best := 0
+			bestD := math.Abs(us[0] - target)
+			for j := 1; j < nChord; j++ {
+				if d := math.Abs(us[j] - target); d < bestD {
+					best = j
+					bestD = d
+				}
+			}
+			return best
+		}
+
+		// Build span stops merging section breakpoints, uniform subdivisions, and exact control cutout boundaries.
+		sStops := make([]float64, 0, wingSpanSubdivs*len(w.Sections)+len(surfaces)*2+4)
+		for i := 0; i < len(anchors)-1; i++ {
+			a0, a1 := anchors[i].sFrac, anchors[i+1].sFrac
+			for sub := 0; sub <= wingSpanSubdivs; sub++ {
+				sStops = append(sStops, a0+(a1-a0)*float64(sub)/float64(wingSpanSubdivs))
+			}
+		}
+		for _, cs := range surfaces {
+			sStops = append(sStops, cs.sStart, cs.sEnd)
+		}
+		sStops = sortedUniqueFracs(sStops, 0.0005)
+
+		// 1. Emit fixed wingbox skin with physical cutouts & sealed cove bulkhead walls.
+		prevSt := evalWingStationAtS(anchors, sStops[0])
+		prevU, prevL := evalStationPoints(anchors, prevSt, us)
+		for si := 1; si < len(sStops); si++ {
+			sMid := 0.5 * (sStops[si-1] + sStops[si])
+			curSt := evalWingStationAtS(anchors, sStops[si])
+			curU, curL := evalStationPoints(anchors, curSt, us)
+
+			jMin, jMax := 0, nChord-1
+			var hasLECut, hasTECut bool
+			for _, cs := range surfaces {
+				if sMid > cs.sStart && sMid < cs.sEnd {
+					idx := findUIdx(cs.uCove)
+					if cs.isLE {
+						if idx > jMin {
+							jMin = idx
+						}
+						hasLECut = true
+					} else {
+						if idx < jMax {
+							jMax = idx
+						}
+						hasTECut = true
+					}
+				}
 			}
 
-			xLE, yLE, zLE = xLE+dx, yLE+sign*dy, zLE+dz
+			for j := jMin; j < jMax; j++ {
+				if sign > 0 {
+					appendQuadTagged(mb, prevU[j], prevU[j+1], curU[j+1], curU[j], compID, panelID, 0)
+					appendQuadTagged(mb, curL[j], curL[j+1], prevL[j+1], prevL[j], compID, panelID, 0)
+				} else {
+					appendQuadTagged(mb, curU[j], curU[j+1], prevU[j+1], prevU[j], compID, panelID, 0)
+					appendQuadTagged(mb, prevL[j], prevL[j+1], curL[j+1], curL[j], compID, panelID, 0)
+				}
+			}
+			// Sealed TE cove bulkhead wall facing +X (aft) into the open physical hinge gap.
+			if hasTECut {
+				if sign > 0 {
+					appendQuadTagged(mb, prevU[jMax], prevL[jMax], curL[jMax], curU[jMax], compID, panelID, PanelFlagHingeGroove)
+				} else {
+					appendQuadTagged(mb, curU[jMax], curL[jMax], prevL[jMax], prevU[jMax], compID, panelID, PanelFlagHingeGroove)
+				}
+			}
+			// Sealed LE cove bulkhead wall facing -X (forward) into the open slat air gap.
+			if hasLECut {
+				if sign > 0 {
+					appendQuadTagged(mb, curU[jMin], curL[jMin], prevL[jMin], prevU[jMin], compID, panelID, PanelFlagHingeGroove)
+				} else {
+					appendQuadTagged(mb, prevU[jMin], prevL[jMin], curL[jMin], curU[jMin], compID, panelID, PanelFlagHingeGroove)
+				}
+			}
+			prevU, prevL = curU, curL
+		}
+
+		// Close outboard wingtip cap.
+		appendAirfoilCap(mb, prevU, prevL, true, sign, compID, panelID, 0)
+
+		// 2. Seal fixed-wingbox spanwise cutout ribs, emit independent closed 3D control surfaces,
+		//    and bridge each open hinge gap with 3D metallic clevis hinge brackets.
+		for _, cs := range surfaces {
+			idx := findUIdx(cs.uCove)
+			stStart := evalWingStationAtS(anchors, cs.sStart)
+			uS, lS := evalStationPoints(anchors, stStart, us)
+			stEnd := evalWingStationAtS(anchors, cs.sEnd)
+			uE, lE := evalStationPoints(anchors, stEnd, us)
+			if cs.isLE {
+				appendAirfoilCap(mb, uS[:idx+1], lS[:idx+1], true, sign, compID, panelID, PanelFlagHingeGroove)
+				appendAirfoilCap(mb, uE[:idx+1], lE[:idx+1], false, sign, compID, panelID, PanelFlagHingeGroove)
+			} else {
+				appendAirfoilCap(mb, uS[idx:], lS[idx:], true, sign, compID, panelID, PanelFlagHingeGroove)
+				appendAirfoilCap(mb, uE[idx:], lE[idx:], false, sign, compID, panelID, PanelFlagHingeGroove)
+			}
+
+			appendControlSurfaceBody(mb, anchors, cs, sign, compID, panelID)
+
+			for _, ff := range cs.hingeFracs {
+				if ff > cs.sMoveStart && ff < cs.sMoveEnd {
+					appendHingeClevisBracket(mb, anchors, cs, ff, sign, compID, panelID)
+				}
+			}
+		}
+
+		// 3. Emit 3D aerodynamic actuator fairing canoes & hinge blisters across the hinge line.
+		if (ctrlLayout.isMainWing || ctrlLayout.isTail) && totalSpan > 1e-6 {
+			evalFairing := func(ff float64) (st wingStationSample, zuH, zlH float64) {
+				st = evalWingStationAtS(anchors, ff)
+				zu, zl := evalStationAirfoil(anchors, st, []float64{0.70})
+				return st, zu[0], zl[0]
+			}
+			if ctrlLayout.isMainWing {
+				for _, ff := range mainLowerFairingFracs {
+					st, _, zlH := evalFairing(ff)
+					appendFlapTrackFairing(mb, st.xs, st.ys+st.ny*zlH, st.zs+st.nz*zlH, st.chord, st.ny, st.nz, sign, compID, panelID)
+				}
+				for _, ff := range mainUpperBlisterFracs {
+					st, zuH, _ := evalFairing(ff)
+					hw := math.Max(0.016, math.Min(0.042, st.chord*0.012))
+					appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, zuH, 1.0, hw, hw*0.54, compID, panelID)
+				}
+			} else if ctrlLayout.isVTail {
+				for _, ff := range vtailBlisterFracs {
+					st, zuH, zlH := evalFairing(ff)
+					hw := math.Max(0.020, math.Min(0.048, st.chord*0.016))
+					appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, -zlH, -1.0, hw, hw*0.56, compID, panelID)
+					appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, zuH, 1.0, hw*0.85, hw*0.44, compID, panelID)
+				}
+			} else if ctrlLayout.isHTail {
+				for _, ff := range htailLowerBlisterFracs {
+					st, _, zlH := evalFairing(ff)
+					hw := math.Max(0.018, math.Min(0.044, st.chord*0.015))
+					appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, -zlH, -1.0, hw, hw*0.58, compID, panelID)
+				}
+				for _, ff := range htailUpperBlisterFracs {
+					st, zuH, _ := evalFairing(ff)
+					hw := math.Max(0.015, math.Min(0.036, st.chord*0.012))
+					appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, zuH, 1.0, hw, hw*0.48, compID, panelID)
+				}
+			}
 		}
 	}
 }

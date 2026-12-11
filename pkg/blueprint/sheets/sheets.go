@@ -1099,6 +1099,7 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 	// ISO 128 Vertical Fuselage Section-Cut Planes (1-1 .. 6-6) strictly vertical on Port Side Elevation.
 	sideCutMaxTop := sideZoneY1 - 10.0*tScale
 	sideCutMinBot := sideZoneY0 + 13.0*tScale
+	minCutLabelY := sideCutMinBot - 5.0*tScale
 	for idx, xM := range cutStationsM {
 		_, _, zLo, zHi, ok := evalGAFusBoundsAtX(primSamps, xM)
 		if !ok {
@@ -1117,6 +1118,9 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 		cx := viewLeftX + (xM-minX)*mmPerM
 		yTop := math.Min(sideCutMaxTop, mapSide(xM, zHi).Y+9.0*tScale)
 		yBot := math.Max(sideCutMinBot, mapSide(xM, zLo).Y-9.0*tScale)
+		if lblY := yBot - 5.0*tScale; lblY < minCutLabelY {
+			minCutLabelY = lblY
+		}
 		doc.AddLine(standards.LayerSectionCut, cx, yBot, cx, yTop)
 		// Perpendicular directional arrowheads pointing aft (+X).
 		doc.AddLine(standards.LayerSectionCut, cx, yTop, cx+4.5*tScale, yTop)
@@ -1615,10 +1619,17 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 	dimHtX := viewLeftX + lengthM*mmPerM + 12.0*tScale
 	drawGALinearDimV(doc, dimHtX, sideBot.Y, sideTop.Y, viewLeftX+lengthM*mmPerM+3.0*tScale, dimH, fmt.Sprintf("H = %.0f mm", heightM*1000.0))
 
-	// 5. CG & NP Axial Station dimension below Side Elevation.
-	cgDimY := sideCenterY - 0.5*heightM*mmPerM - 10.0*tScale
-	if cgDimY < sideZoneY0+4.0*tScale {
-		cgDimY = sideZoneY0 + 4.0*tScale
+	// 5. CG & NP Axial Station dimension below Side Elevation (shifted 10-12 mm lower
+	//    so it clears the vertical section-cut arrow labels 2 & 3 with zero stem crossings).
+	cgDimY := sideCenterY - 0.5*heightM*mmPerM - 22.0*tScale
+	if maxBelowCuts := minCutLabelY - dimH - 4.0*tScale; cgDimY > maxBelowCuts {
+		cgDimY = maxBelowCuts
+	}
+	if maxBelowCallouts := sideZoneY0 - 9.0*tScale; cgDimY > maxBelowCallouts {
+		cgDimY = maxBelowCallouts
+	}
+	if cgDimY < y0+30.0*tScale {
+		cgDimY = y0 + 30.0*tScale
 	}
 	drawGALinearDimH(doc, viewLeftX, cgPt.X, sideBot.Y-2.0*tScale, cgDimY, dimH,
 		fmt.Sprintf("CG FS %.0f | NP FS %.0f (SM %+.1f%%)", cgX*1000.0, npX*1000.0, feasMetrics.staticMarginPct))
