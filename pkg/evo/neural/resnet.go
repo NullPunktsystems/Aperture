@@ -3,12 +3,14 @@ package neural
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"math/rand"
+	"sync"
 )
 
 // LayerNormParams holds affine LayerNorm parameters matching PyTorch nn.LayerNorm(H, eps=1e-5).
@@ -295,7 +297,6 @@ func LoadResNetCheckpoint(data []byte) (*ResNetEnsemble, error) {
 		}
 	}
 	ens := &ResNetEnsemble{Checkpoint: ckpt}
-	ens.initAdamState()
 	return ens, nil
 }
 
@@ -311,11 +312,25 @@ func LoadResNetCheckpointGZ(gzData []byte) (*ResNetEnsemble, error) {
 		return nil, fmt.Errorf("neural: gzip open: %w", err)
 	}
 	defer zr.Close()
-	raw, err := io.ReadAll(zr)
-	if err != nil {
+
+	// Pre-size output buffer from the gzip ISIZE trailer (capped at 64 MiB) to avoid
+	// repeated slice reallocations during decompression.
+	capHint := len(gzData) * 3
+	if len(gzData) >= 4 {
+		isize := int(binary.LittleEndian.Uint32(gzData[len(gzData)-4:]))
+		if isize > capHint && isize <= 64<<20 {
+			capHint = isize
+		}
+	}
+	if capHint > 64<<20 {
+		capHint = 64 << 20
+	}
+	var buf bytes.Buffer
+	buf.Grow(capHint)
+	if _, err := io.Copy(&buf, zr); err != nil {
 		return nil, fmt.Errorf("neural: gzip read: %w", err)
 	}
-	return LoadResNetCheckpoint(raw)
+	return LoadResNetCheckpoint(buf.Bytes())
 }
 
 func silu(z float64) float64 {
@@ -371,11 +386,69 @@ func resnetActDeriv(z float64, act string) float64 {
 }
 
 func linearInto(d *DenseParams, in, out []float64) {
-	for o := 0; o < d.OutDim; o++ {
-		sum := d.B[o]
-		row := d.W[o*d.InDim : (o+1)*d.InDim]
-		for i := 0; i < d.InDim; i++ {
-			sum += row[i] * in[i]
+	inDim := d.InDim
+	outDim := d.OutDim
+	if inDim <= 0 || outDim <= 0 {
+		return
+	}
+	in = in[:inDim:inDim]
+	out = out[:outDim:outDim]
+	w := d.W[:outDim*inDim]
+	b := d.B[:outDim:outDim]
+
+	n := len(in)
+	o := 0
+	// Process 4 output rows x 4-way inner unroll to reuse loaded input elements
+	// across 4 independent FP64 pipelines while keeping register pressure low.
+	for ; o+3 < outDim; o += 4 {
+		off0 := o * n
+		off1 := off0 + n
+		off2 := off1 + n
+		off3 := off2 + n
+		r0 := w[off0 : off0+n : off0+n]
+		r1 := w[off1 : off1+n : off1+n]
+		r2 := w[off2 : off2+n : off2+n]
+		r3 := w[off3 : off3+n : off3+n]
+
+		s0 := b[o]
+		s1 := b[o+1]
+		s2 := b[o+2]
+		s3 := b[o+3]
+
+		i := 0
+		for ; i+3 < n; i += 4 {
+			x0, x1, x2, x3 := in[i], in[i+1], in[i+2], in[i+3]
+			s0 += r0[i]*x0 + r0[i+1]*x1 + r0[i+2]*x2 + r0[i+3]*x3
+			s1 += r1[i]*x0 + r1[i+1]*x1 + r1[i+2]*x2 + r1[i+3]*x3
+			s2 += r2[i]*x0 + r2[i+1]*x1 + r2[i+2]*x2 + r2[i+3]*x3
+			s3 += r3[i]*x0 + r3[i+1]*x1 + r3[i+2]*x2 + r3[i+3]*x3
+		}
+		for ; i < n; i++ {
+			x := in[i]
+			s0 += r0[i] * x
+			s1 += r1[i] * x
+			s2 += r2[i] * x
+			s3 += r3[i] * x
+		}
+		out[o] = s0
+		out[o+1] = s1
+		out[o+2] = s2
+		out[o+3] = s3
+	}
+	for ; o < outDim; o++ {
+		off := o * n
+		r := w[off : off+n : off+n]
+		s0, s1, s2, s3 := b[o], 0.0, 0.0, 0.0
+		i := 0
+		for ; i+3 < n; i += 4 {
+			s0 += r[i] * in[i]
+			s1 += r[i+1] * in[i+1]
+			s2 += r[i+2] * in[i+2]
+			s3 += r[i+3] * in[i+3]
+		}
+		sum := (s0 + s1) + (s2 + s3)
+		for ; i < n; i++ {
+			sum += r[i] * in[i]
 		}
 		out[o] = sum
 	}
@@ -399,19 +472,50 @@ func linearBackwardInto(d *DenseParams, dOut, dIn []float64) {
 
 func layerNormInto(ln *LayerNormParams, in, out []float64, eps float64) {
 	n := len(in)
-	mean := 0.0
-	for i := 0; i < n; i++ {
+	if n == 0 {
+		return
+	}
+	gamma := ln.Gamma
+	beta := ln.Beta
+	_ = in[n-1]
+	_ = out[n-1]
+	_ = gamma[n-1]
+	_ = beta[n-1]
+
+	m0, m1, m2, m3 := 0.0, 0.0, 0.0, 0.0
+	i := 0
+	for ; i+3 < n; i += 4 {
+		m0 += in[i]
+		m1 += in[i+1]
+		m2 += in[i+2]
+		m3 += in[i+3]
+	}
+	mean := (m0 + m1) + (m2 + m3)
+	for ; i < n; i++ {
 		mean += in[i]
 	}
 	mean /= float64(n)
-	varSum := 0.0
-	for i := 0; i < n; i++ {
+
+	v0, v1, v2, v3 := 0.0, 0.0, 0.0, 0.0
+	i = 0
+	for ; i+3 < n; i += 4 {
+		d0 := in[i] - mean
+		d1 := in[i+1] - mean
+		d2 := in[i+2] - mean
+		d3 := in[i+3] - mean
+		v0 += d0 * d0
+		v1 += d1 * d1
+		v2 += d2 * d2
+		v3 += d3 * d3
+	}
+	varSum := (v0 + v1) + (v2 + v3)
+	for ; i < n; i++ {
 		diff := in[i] - mean
 		varSum += diff * diff
 	}
 	invStd := 1.0 / math.Sqrt(varSum/float64(n)+eps)
 	for i := 0; i < n; i++ {
-		out[i] = ((in[i]-mean)*invStd)*ln.Gamma[i] + ln.Beta[i]
+		out[i] = ((in[i]-mean)*invStd)*gamma[i] + beta[i]
 	}
 }
 
@@ -551,6 +655,55 @@ func (m *ResNetMember) backwardToInputNorm(cache *resnetForwardCache, dHeadMu []
 	linearBackwardInto(&m.InputProj, dH, dXNorm)
 }
 
+func applyActivationInPlace(v []float64, act string) {
+	switch act {
+	case "gelu":
+		for i, z := range v {
+			v[i] = 0.5 * z * (1.0 + math.Erf(z/math.Sqrt2))
+		}
+	case "relu":
+		for i, z := range v {
+			if z < 0 {
+				v[i] = 0
+			}
+		}
+	case "tanh":
+		for i, z := range v {
+			v[i] = math.Tanh(z)
+		}
+	default:
+		for i, z := range v {
+			if z < -30 {
+				v[i] = 0
+			} else if z <= 30 {
+				v[i] = z / (1.0 + math.Exp(-z))
+			}
+		}
+	}
+}
+
+type predictScratch struct {
+	wg  sync.WaitGroup
+	buf []float64
+}
+
+func evalMemberForward(wg *sync.WaitGroup, mem *ResNetMember, xNorm []float64, eps float64, act string, mw []float64, hDim, outDim int) {
+	defer wg.Done()
+	h := mw[0:hDim]
+	tmp1 := mw[hDim : 2*hDim]
+	tmp2 := mw[2*hDim : 3*hDim]
+	feat := mw[3*hDim : 4*hDim]
+	headOut := mw[4*hDim : 4*hDim+2*outDim]
+	mem.forwardFeatures(xNorm, eps, act, h, tmp1, tmp2, feat)
+	linearInto(&mem.Head, feat, headOut)
+}
+
+var predictScratchPool = sync.Pool{
+	New: func() any {
+		return &predictScratch{buf: make([]float64, 0, 1024)}
+	},
+}
+
 // forwardFeatures matches PyTorch bit-for-bit:
 //   h = InputProj(x_norm)
 //   for blk in Blocks: h = h + FC2(Act(FC1(LayerNorm(h))))
@@ -561,9 +714,7 @@ func (m *ResNetMember) forwardFeatures(xNorm []float64, eps float64, act string,
 		blk := &m.Blocks[bi]
 		layerNormInto(&blk.LN, h, tmp1, eps)
 		linearInto(&blk.FC1, tmp1, tmp2)
-		for i := range tmp2 {
-			tmp2[i] = resnetActForward(tmp2[i], act)
-		}
+		applyActivationInPlace(tmp2, act)
 		linearInto(&blk.FC2, tmp2, tmp1)
 		for i := range h {
 			h[i] += tmp1[i]
@@ -584,7 +735,41 @@ func (e *ResNetEnsemble) Predict(x []float64) ResNetPrediction {
 	hDim := ck.HiddenDim
 	mCount := len(ck.Members)
 
-	xNorm := make([]float64, inDim)
+	parallel := hDim >= 96 && mCount >= 2
+	// Pad each member's scratch stride to a multiple of 8 float64s (64-byte cache line)
+	// when running members concurrently to prevent false sharing across CPU cores.
+	memberStride := 4*hDim + 2*outDim
+	if parallel {
+		memberStride = (memberStride + 7) &^ 7
+	}
+	memberArea := memberStride
+	if parallel {
+		memberArea = mCount * memberStride
+	}
+	need := inDim + 3*outDim + memberArea
+
+	sc := predictScratchPool.Get().(*predictScratch)
+	if cap(sc.buf) < need {
+		sc.buf = make([]float64, need)
+	}
+	buf := sc.buf[:need]
+
+	off := 0
+	xNorm := buf[off : off+inDim]
+	off += inDim
+	muNormMean := buf[off : off+outDim]
+	off += outDim
+	muNormSqMean := buf[off : off+outDim]
+	off += outDim
+	aleaNormVar := buf[off : off+outDim]
+	off += outDim
+	work := buf[off : off+memberArea]
+
+	clear(xNorm)
+	clear(muNormMean)
+	clear(muNormSqMean)
+	clear(aleaNormVar)
+
 	for i := 0; i < inDim && i < len(x); i++ {
 		std := ck.XStd[i]
 		if std < 1e-8 {
@@ -593,40 +778,68 @@ func (e *ResNetEnsemble) Predict(x []float64) ResNetPrediction {
 		xNorm[i] = (x[i] - ck.XMean[i]) / std
 	}
 
-	h := make([]float64, hDim)
-	tmp1 := make([]float64, hDim)
-	tmp2 := make([]float64, hDim)
-	feat := make([]float64, hDim)
-	headOut := make([]float64, 2*outDim)
+	if parallel {
+		sc.wg.Add(mCount - 1)
+		for mi := 1; mi < mCount; mi++ {
+			go evalMemberForward(&sc.wg, &ck.Members[mi], xNorm, ck.LayerNormEps, ck.Activation,
+				work[mi*memberStride:(mi+1)*memberStride], hDim, outDim)
+		}
+		// Calling goroutine evaluates member 0 directly.
+		mem0 := &ck.Members[0]
+		mw0 := work[0:memberStride]
+		mem0.forwardFeatures(xNorm, ck.LayerNormEps, ck.Activation,
+			mw0[0:hDim], mw0[hDim:2*hDim], mw0[2*hDim:3*hDim], mw0[3*hDim:4*hDim])
+		linearInto(&mem0.Head, mw0[3*hDim:4*hDim], mw0[4*hDim:4*hDim+2*outDim])
+		sc.wg.Wait()
 
-	muNormMean := make([]float64, outDim)
-	muNormSqMean := make([]float64, outDim)
-	aleaNormVar := make([]float64, outDim)
-
-	for mi := range ck.Members {
-		mem := &ck.Members[mi]
-		mem.forwardFeatures(xNorm, ck.LayerNormEps, ck.Activation, h, tmp1, tmp2, feat)
-		linearInto(&mem.Head, feat, headOut)
-
-		for d := 0; d < outDim; d++ {
-			mu := headOut[d]
-			lv := headOut[outDim+d]
-			if lv < -10.0 {
-				lv = -10.0
-			} else if lv > 4.0 {
-				lv = 4.0
+		for mi := 0; mi < mCount; mi++ {
+			headOut := work[mi*memberStride+4*hDim : mi*memberStride+4*hDim+2*outDim]
+			for d := 0; d < outDim; d++ {
+				mu := headOut[d]
+				lv := headOut[outDim+d]
+				if lv < -10.0 {
+					lv = -10.0
+				} else if lv > 4.0 {
+					lv = 4.0
+				}
+				muNormMean[d] += mu
+				muNormSqMean[d] += mu * mu
+				aleaNormVar[d] += math.Exp(lv)
 			}
-			muNormMean[d] += mu
-			muNormSqMean[d] += mu * mu
-			aleaNormVar[d] += math.Exp(lv)
+		}
+	} else {
+		h := work[0:hDim]
+		tmp1 := work[hDim : 2*hDim]
+		tmp2 := work[2*hDim : 3*hDim]
+		feat := work[3*hDim : 4*hDim]
+		headOut := work[4*hDim : 4*hDim+2*outDim]
+
+		for mi := range ck.Members {
+			mem := &ck.Members[mi]
+			mem.forwardFeatures(xNorm, ck.LayerNormEps, ck.Activation, h, tmp1, tmp2, feat)
+			linearInto(&mem.Head, feat, headOut)
+
+			for d := 0; d < outDim; d++ {
+				mu := headOut[d]
+				lv := headOut[outDim+d]
+				if lv < -10.0 {
+					lv = -10.0
+				} else if lv > 4.0 {
+					lv = 4.0
+				}
+				muNormMean[d] += mu
+				muNormSqMean[d] += mu * mu
+				aleaNormVar[d] += math.Exp(lv)
+			}
 		}
 	}
 
 	invM := 1.0 / float64(mCount)
-	mean := make([]float64, outDim)
-	epiStd := make([]float64, outDim)
-	aleaStd := make([]float64, outDim)
-	totStd := make([]float64, outDim)
+	outSlab := make([]float64, 4*outDim)
+	mean := outSlab[0:outDim:outDim]
+	epiStd := outSlab[outDim : 2*outDim : 2*outDim]
+	aleaStd := outSlab[2*outDim : 3*outDim : 3*outDim]
+	totStd := outSlab[3*outDim : 4*outDim : 4*outDim]
 
 	for d := 0; d < outDim; d++ {
 		muEns := muNormMean[d] * invM
@@ -643,6 +856,8 @@ func (e *ResNetEnsemble) Predict(x []float64) ResNetPrediction {
 		aleaStd[d] = math.Sqrt(aVarNorm) * ys
 		totStd[d] = math.Sqrt(totVarNorm) * ys
 	}
+
+	predictScratchPool.Put(sc)
 
 	return ResNetPrediction{
 		Mean:         mean,

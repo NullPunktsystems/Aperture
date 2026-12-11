@@ -396,10 +396,26 @@ type Controller struct {
 	cyclesSeq         uint64
 }
 
+// ControllerOptions configures cold-start initialization behavior for NewControllerWithOptions.
+type ControllerOptions struct {
+	// SkipDefaultBuild skips the initial F-16 RefreshLivePhysics + scene mesh build when
+	// the caller is about to immediately open a project (-open), load an alternate
+	// reference aircraft (-ref), or show the Start Screen (-start).
+	SkipDefaultBuild bool
+	// AsyncEvoInit runs InitEvoDefaults (GPU probe + parallel neural suite warmup) in a
+	// background goroutine instead of blocking controller construction.
+	AsyncEvoInit bool
+}
+
 // NewController initializes the IDE controller with Ref-3 F-16 loaded from pkg/refdata
 // and runs live pkg/geom meshing, L0/L2/highspeed aero, propulsion, structures,
 // 6-DOF/FBW trim & eigenmodes, coupled Blueprint TDP, and Radar/Stealth evaluation.
 func NewController(onInvalidate func()) (*Controller, error) {
+	return NewControllerWithOptions(onInvalidate, ControllerOptions{})
+}
+
+// NewControllerWithOptions initializes the IDE controller with optional cold-start fast-paths.
+func NewControllerWithOptions(onInvalidate func(), opts ControllerOptions) (*Controller, error) {
 	initial, err := refdata.Ref3F16()
 	if err != nil {
 		initial = defaultDemoAircraft()
@@ -443,9 +459,20 @@ func NewController(onInvalidate func()) (*Controller, error) {
 	}
 	c.ShowBuildabilityHighlight.Store(true)
 	c.LogConsole("SYS", "Aperture IDE initialized (%s)", initial.Meta.Name)
-	c.InitEvoDefaults()
-	c.RefreshLivePhysics(context.Background())
-	c.Camera.FitBBox(c.Scene().Primary.BBox)
+	if opts.AsyncEvoInit {
+		go func() {
+			c.InitEvoDefaults()
+			c.MarkDirty(DirtyLayout)
+		}()
+	} else {
+		c.InitEvoDefaults()
+	}
+	if !opts.SkipDefaultBuild {
+		c.RefreshLivePhysics(context.Background())
+		if sc := c.Scene(); sc != nil && sc.Primary != nil {
+			c.Camera.FitBBox(sc.Primary.BBox)
+		}
+	}
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCamera)
 	return c, nil
 }

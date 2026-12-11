@@ -238,10 +238,25 @@ type InverseDesignerOutput struct {
 	TotalStd      [12]float64 `json:"total_std"`
 }
 
+type lazyModelSlot struct {
+	filename string
+	once     sync.Once
+	ens      *ResNetEnsemble
+	err      error
+}
+
+func (ls *lazyModelSlot) load() (*ResNetEnsemble, error) {
+	ls.once.Do(func() {
+		ls.ens, ls.err = loadPretrainedGZ(ls.filename)
+	})
+	return ls.ens, ls.err
+}
+
 // Suite manages Aperture's thread-safe embedded multi-physics ResNet-MLP neural AI registry.
 type Suite struct {
 	mu     sync.RWMutex
 	models map[ModelID]*ResNetEnsemble
+	slots  map[ModelID]*lazyModelSlot
 }
 
 var (
@@ -250,24 +265,53 @@ var (
 )
 
 // DefaultSuite returns the lazily initialized global AI Suite backed by embedded weights/*.json.gz.
+// Individual models load lazily on first access; WarmSuite and LoadedSuiteStatus load all 7 in parallel.
 func DefaultSuite() *Suite {
 	defaultSuiteOnce.Do(func() {
-		defaultSuiteInst = NewSuite()
+		defaultSuiteInst = newLazySuite()
 	})
 	return defaultSuiteInst
 }
 
-// NewSuite creates a new Suite and loads all checkpoints currently embedded in weights/*.json.gz.
-func NewSuite() *Suite {
-	s := &Suite{
-		models: make(map[ModelID]*ResNetEnsemble, len(canonicalSuiteSpecs)),
-	}
+func newLazySuite() *Suite {
+	slots := make(map[ModelID]*lazyModelSlot, len(canonicalSuiteSpecs))
 	for _, spec := range canonicalSuiteSpecs {
-		if ens, err := loadPretrainedGZ(spec.filename); err == nil && ens != nil {
-			s.models[spec.id] = ens
-		}
+		slots[spec.id] = &lazyModelSlot{filename: spec.filename}
 	}
+	return &Suite{
+		models: make(map[ModelID]*ResNetEnsemble, len(canonicalSuiteSpecs)),
+		slots:  slots,
+	}
+}
+
+// NewSuite creates a new Suite and loads all checkpoints currently embedded in weights/*.json.gz in parallel.
+func NewSuite() *Suite {
+	s := newLazySuite()
+	s.WarmSuite()
 	return s
+}
+
+// WarmSuite concurrently loads all embedded canonical suite checkpoints that have not yet been loaded or overridden.
+func (s *Suite) WarmSuite() {
+	if len(s.slots) == 0 {
+		return
+	}
+	var wg sync.WaitGroup
+	for _, spec := range canonicalSuiteSpecs {
+		s.mu.RLock()
+		_, overridden := s.models[spec.id]
+		slot := s.slots[spec.id]
+		s.mu.RUnlock()
+		if overridden || slot == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(ls *lazyModelSlot) {
+			defer wg.Done()
+			_, _ = ls.load()
+		}(slot)
+	}
+	wg.Wait()
 }
 
 // Register installs or replaces a trained ResNetEnsemble for a given ModelID.
@@ -277,23 +321,37 @@ func (s *Suite) Register(id ModelID, ens *ResNetEnsemble) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.models == nil {
+		s.models = make(map[ModelID]*ResNetEnsemble, len(canonicalSuiteSpecs))
+	}
 	s.models[id] = ens
 	return nil
 }
 
-// Model returns the loaded ResNetEnsemble for id, or ErrNotTrained if not yet embedded/registered.
+// Model returns the loaded ResNetEnsemble for id, lazily loading its embedded checkpoint if needed,
+// or ErrNotTrained if not yet embedded/registered.
 func (s *Suite) Model(id ModelID) (*ResNetEnsemble, error) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	ens, ok := s.models[id]
-	if !ok || ens == nil {
+	slot := s.slots[id]
+	s.mu.RUnlock()
+	if ok && ens != nil {
+		return ens, nil
+	}
+	if slot == nil {
 		return nil, fmt.Errorf("%w: %s", ErrNotTrained, id)
 	}
-	return ens, nil
+	loaded, err := slot.load()
+	if err != nil || loaded == nil {
+		return nil, fmt.Errorf("%w: %s", ErrNotTrained, id)
+	}
+	return loaded, nil
 }
 
 // LoadedSuiteStatus returns metadata and validation scores for every model in the canonical suite.
+// All embedded suite checkpoints are warmed concurrently before collecting status.
 func (s *Suite) LoadedSuiteStatus() []ModelStatus {
+	s.WarmSuite()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]ModelStatus, 0, len(canonicalSuiteSpecs))
@@ -304,7 +362,13 @@ func (s *Suite) LoadedSuiteStatus() []ModelStatus {
 			InputDim:  spec.inDim,
 			OutputDim: spec.outDim,
 		}
-		if ens, ok := s.models[spec.id]; ok && ens != nil {
+		ens := s.models[spec.id]
+		if ens == nil {
+			if slot := s.slots[spec.id]; slot != nil {
+				ens = slot.ens
+			}
+		}
+		if ens != nil {
 			ck := &ens.Checkpoint
 			st.Loaded = true
 			st.Name = ck.Name

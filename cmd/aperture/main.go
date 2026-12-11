@@ -142,7 +142,17 @@ func applyInitialMode(ctrl *uiapp.Controller, s string) {
 }
 
 func run(w *gioapp.Window, opts launchOpts) error {
-	ctrl, err := uiapp.NewController(w.Invalidate)
+	openStartScreen := opts.startScreen || (!opts.refExplicit && !opts.openExplicit && strings.TrimSpace(opts.sockPath) == "")
+	openPath := strings.TrimSpace(opts.openPath)
+	refLower := strings.ToLower(strings.TrimSpace(opts.ref))
+	hasAltRef := openPath == "" && refLower != "" && refLower != "f16" && refLower != "ref3_f16"
+
+	// Skip redundant default F-16 meshing/physics when immediately loading a specific
+	// project (-open), alternate reference aircraft (-ref), or the Start Screen (-start).
+	ctrl, err := uiapp.NewControllerWithOptions(w.Invalidate, uiapp.ControllerOptions{
+		SkipDefaultBuild: openPath != "" || hasAltRef || openStartScreen,
+		AsyncEvoInit:     true,
+	})
 	if err != nil {
 		return err
 	}
@@ -151,7 +161,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 
 	startScreen := panels.NewStartScreen("")
 	// Launch Start Screen when invoked bare (no explicit -ref/-open and no -ipc-socket) or with -start=true.
-	if opts.startScreen || (!opts.refExplicit && !opts.openExplicit && strings.TrimSpace(opts.sockPath) == "") {
+	if openStartScreen {
 		ctrl.SetStartScreenOpen(true)
 	}
 
@@ -209,55 +219,74 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		defer client.Close()
 	}
 
-	if strings.TrimSpace(opts.openPath) != "" {
-		if err := ctrl.OpenLocalProject(opts.openPath, ""); err != nil {
-			if errors.Is(err, storage.ErrVaultLocked) {
-				ctrl.SetStartScreenOpen(true)
-				startScreen.SelectUnlockTarget(uiapp.LocalProjectEntry{
-					Name:      strings.TrimSuffix(filepath.Base(opts.openPath), filepath.Ext(opts.openPath)),
-					Path:      opts.openPath,
-					Encrypted: true,
-				}, "")
-			} else {
-				log.Printf("warning: failed opening -open=%s: %v", opts.openPath, err)
-			}
-		} else {
-			ctrl.SetStartScreenOpen(false)
-		}
-	} else if opts.ref != "" && strings.ToLower(opts.ref) != "f16" && strings.ToLower(opts.ref) != "ref3_f16" {
-		if err := ctrl.LoadReferenceAircraft(strings.ToLower(opts.ref)); err != nil {
-			log.Printf("warning: failed loading --ref=%s: %v", opts.ref, err)
-		}
-	}
-	applyInitialMode(ctrl, opts.mode)
-
+	// Apply initial shading flags before loading the target aircraft so the first
+	// RefreshLivePhysics/RebuildScene renders directly in the requested shading mode.
+	nonDefaultShading := false
 	switch strings.ToLower(strings.TrimSpace(opts.shading)) {
 	case "wire", "hlr", "wireframe":
 		ctrl.ShowRCSOverlay = false
 		ctrl.Shading = swrast.ShadingWireframeHLR
-		ctrl.RebuildScene()
+		nonDefaultShading = true
 	case "cp", "colormap":
 		ctrl.ShowRCSOverlay = false
 		ctrl.Colormap = "coolwarm"
 		ctrl.Shading = swrast.ShadingColormap
-		ctrl.RebuildScene()
+		nonDefaultShading = true
 	case "rcs":
 		ctrl.ShowRCSOverlay = true
 		ctrl.Colormap = "turbo"
 		ctrl.Shading = swrast.ShadingColormap
-		ctrl.RebuildScene()
+		nonDefaultShading = true
 	case "xray", "x-ray", "cutaway":
 		ctrl.ShowRCSOverlay = false
 		ctrl.Shading = swrast.ShadingXRay
-		ctrl.RebuildScene()
+		nonDefaultShading = true
 	case "pathtrace", "raytrace", "rt":
 		ctrl.ShowRCSOverlay = false
 		ctrl.Shading = swrast.ShadingPathTrace
-		ctrl.RebuildScene()
+		nonDefaultShading = true
 	default:
 		ctrl.ShowRCSOverlay = false
 		ctrl.Shading = swrast.ShadingMatte
 	}
+
+	builtCustomTarget := false
+	if openPath != "" {
+		if err := ctrl.OpenLocalProject(openPath, ""); err != nil {
+			if errors.Is(err, storage.ErrVaultLocked) {
+				ctrl.SetStartScreenOpen(true)
+				startScreen.SelectUnlockTarget(uiapp.LocalProjectEntry{
+					Name:      strings.TrimSuffix(filepath.Base(openPath), filepath.Ext(openPath)),
+					Path:      openPath,
+					Encrypted: true,
+				}, "")
+			} else {
+				log.Printf("warning: failed opening -open=%s: %v", openPath, err)
+			}
+		} else {
+			ctrl.SetStartScreenOpen(false)
+			builtCustomTarget = true
+		}
+	} else if hasAltRef {
+		if err := ctrl.LoadReferenceAircraft(refLower); err != nil {
+			log.Printf("warning: failed loading --ref=%s: %v", opts.ref, err)
+		} else {
+			builtCustomTarget = true
+		}
+	}
+	// If a custom target failed to load and we are entering the workbench directly,
+	// materialize the fallback F-16 scene once.
+	if !ctrl.IsStartScreenOpen() && ctrl.Scene() == nil {
+		ctrl.RefreshLivePhysics(context.Background())
+		if sc := ctrl.Scene(); sc != nil && sc.Primary != nil {
+			ctrl.Camera.FitBBox(sc.Primary.BBox)
+		}
+		builtCustomTarget = true
+	}
+	if nonDefaultShading && !builtCustomTarget && ctrl.Scene() != nil {
+		ctrl.RebuildScene()
+	}
+	applyInitialMode(ctrl, opts.mode)
 
 	ctrl.SetAllowHumanMCP(opts.allowHumanMCP)
 	ipcSrv, err := ipc.Start(ctrl, opts.sockPath)
@@ -771,6 +800,15 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				})
 				e.Frame(gtx.Ops)
 				continue
+			}
+
+			// Materialize the default F-16 scene lazily if the user dismissed the Start Screen
+			// without opening a project or selecting a reference aircraft.
+			if ctrl.Scene() == nil {
+				ctrl.RefreshLivePhysics(context.Background())
+				if sc := ctrl.Scene(); sc != nil && sc.Primary != nil {
+					ctrl.Camera.FitBBox(sc.Primary.BBox)
+				}
 			}
 
 			// Global keyboard shortcuts: when the Lock/Change Password modal is open,
