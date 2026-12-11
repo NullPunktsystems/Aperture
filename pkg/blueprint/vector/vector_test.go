@@ -153,20 +153,23 @@ func TestExportSVG_SemanticGroupsRotatedTextAndBezier(t *testing.T) {
 		}
 	}
 
-	// 3. Verify Bezier <path> and Arc <path> output.
+	// 3. Verify Bezier <path> and Arc <path> output (10x SVG user-space units).
 	h := doc.Spec.HeightMM
-	wantBezier := fmt.Sprintf(`d="M40.000 %.3f C80.000 %.3f 120.000 %.3f 160.000 %.3f"`, h-120, h-160, h-160, h-120)
+	wantBezier := fmt.Sprintf(`d="M400.000 %.3f C800.000 %.3f 1200.000 %.3f 1600.000 %.3f"`, (h-120)*10, (h-160)*10, (h-160)*10, (h-120)*10)
 	if !strings.Contains(svg, wantBezier) {
 		t.Errorf("SVG missing expected Bezier path %s", wantBezier)
 	}
-	if !strings.Contains(svg, `A15.000 15.000 0 0 0`) {
+	if !strings.Contains(svg, `A150.000 150.000 0 0 0`) {
 		t.Errorf("SVG missing expected circular arc path")
 	}
 
-	// 4. Verify rotated <text> emits transform="rotate(-90.00 30.000 ...)" and unrotated text does not.
-	wantRotate := fmt.Sprintf(`transform="rotate(-90.00 30.000 %.3f)"`, h-80)
+	// 4. Verify rotated <text> emits transform="rotate(-90.00 300.000 ...)" and unrotated text does not.
+	wantRotate := fmt.Sprintf(`transform="rotate(-90.00 300.000 %.3f)"`, (h-80)*10)
 	if !strings.Contains(svg, wantRotate) {
 		t.Errorf("SVG missing expected rotated text transform %s", wantRotate)
+	}
+	if !strings.Contains(svg, `font-size="35.00"`) {
+		t.Errorf("SVG missing 10x scaled font-size=\"35.00\" for 3.5mm text")
 	}
 	for _, line := range strings.Split(svg, "\n") {
 		if strings.Contains(line, ">120.00</text>") && strings.Contains(line, "transform=") {
@@ -207,15 +210,17 @@ func TestExportSVG_ASMEHierarchyHatchingAndHitRegions(t *testing.T) {
 	}
 	svg := string(svgBytes)
 	for _, want := range []string{
-		`id="layer_OML_VISIBLE" fill="none" stroke="#000000" stroke-width="0.700"`,
-		`id="layer_IML_VISIBLE" fill="none" stroke="#000000" stroke-width="0.350"`,
-		`id="layer_HIDDEN" fill="none" stroke="#333333" stroke-width="0.200"`,
-		`stroke-dasharray="3.00,1.50"`,
-		`id="layer_CENTERLINE" fill="none" stroke="#1F4E79" stroke-width="0.180"`,
-		`id="layer_DIM_GDT" fill="none" stroke="#000000" stroke-width="0.220"`,
+		`width="841.00mm" height="594.00mm" viewBox="0 0 8410.000 5940.000"`,
+		`id="layer_OML_VISIBLE" fill="none" stroke="#000000" stroke-width="6.000"`,
+		`id="layer_IML_VISIBLE" fill="none" stroke="#111111" stroke-width="2.800"`,
+		`id="layer_HIDDEN" fill="none" stroke="#333333" stroke-width="2.500"`,
+		`stroke-dasharray="35.00,15.00"`,
+		`id="layer_CENTERLINE" fill="none" stroke="#1F4E79" stroke-width="2.000"`,
+		`id="layer_DIM_GDT" fill="none" stroke="#000000" stroke-width="2.000"`,
 		`shape-rendering="geometricPrecision"`,
 		`text-rendering="geometricPrecision"`,
-		`JetBrains Mono`,
+		`DejaVu Sans Condensed`,
+		`letter-spacing="0.02em"`,
 		`fill="#000000" stroke="none"/>`,
 		`<g id="part_hit_regions">`,
 		`data-part-id="MAIN_WING"`,

@@ -345,47 +345,209 @@ func (d *SheetDocument) AddText(layer standards.LayerID, x, y, h float64, align 
 	})
 }
 
-// AddGDTFrame draws a complete ASME Y14.5-2018 Feature Control Frame box at (x, y).
+// AddGDTFrame draws a complete ASME Y14.5-2018 Feature Control Frame box at (x, y)
+// with default 6.0 mm frame height and returns its bounding box.
 func (d *SheetDocument) AddGDTFrame(x, y float64, fcf standards.FeatureControlFrame) BBox2D {
-	h := 6.0
-	cells := []string{string(fcf.Symbol)}
+	w := d.AddFeatureControlFrame(x, y, 6.0, fcf)
+	return BBox2D{MinX: x, MinY: y, MaxX: x + w, MaxY: y + 6.0}
+}
+
+// AddFeatureControlFrame renders a real multi-compartment ASME Y14.5-2018 GD&T
+// Feature Control Frame with vector-drawn geometric characteristic symbols,
+// tolerance zone (including diameter Ø and material condition modifiers), and
+// datum reference compartments | A | B | C |. Returns total frame width in mm.
+func (d *SheetDocument) AddFeatureControlFrame(x, y, hMM float64, fcf standards.FeatureControlFrame) float64 {
+	if hMM < 3.5 {
+		hMM = 6.0
+	}
+	curX := x
+
+	// Compartment 1: vector-drawn ASME Y14.5 geometric characteristic symbol.
+	symW := hMM * 1.15
+	d.AddRect(standards.LayerDimGDT, curX, y, symW, hMM)
+	d.drawGDTSymbolVector(curX+symW*0.5, y+hMM*0.5, hMM*0.34, fcf.Symbol)
+	curX += symW
+
+	// Compartment 2: tolerance value (+ optional Ø diameter zone and (M)/(L) modifier).
 	dia := ""
 	if fcf.DiameterZone {
-		dia = "DIA "
+		dia = "Ø"
 	}
 	tolStr := fmt.Sprintf("%s%.2f", dia, fcf.ToleranceMM)
-	if fcf.Modifier != standards.ModNone {
-		tolStr += " (" + string(fcf.Modifier) + ")"
+	if fcf.Modifier == standards.ModMMC {
+		tolStr += " (M)"
+	} else if fcf.Modifier == standards.ModLMC {
+		tolStr += " (L)"
 	}
-	cells = append(cells, tolStr)
+	textH := hMM * 0.48
+	tolW := math.Max(hMM*1.8, float64(len(tolStr))*textH*0.62+hMM*0.55)
+	d.AddRect(standards.LayerDimGDT, curX, y, tolW, hMM)
+	d.AddText(standards.LayerDimGDT, curX+tolW*0.5, y+hMM*0.26, textH, AlignCenter, tolStr, true)
+	curX += tolW
+
+	// Compartments 3+: datum references.
 	for _, dr := range fcf.Datums {
 		s := dr.Label
 		if dr.Modifier != standards.ModNone {
 			s += "(" + string(dr.Modifier) + ")"
 		}
-		cells = append(cells, s)
-	}
-
-	curX := x
-	for _, c := range cells {
-		cw := math.Max(7.0, float64(len(c))*2.0+3.0)
-		d.AddRect(standards.LayerDimGDT, curX, y, cw, h)
-		d.AddText(standards.LayerDimGDT, curX+cw*0.5, y+1.6, 2.6, AlignCenter, c, false)
+		cw := math.Max(hMM*0.95, float64(len(s))*textH*0.62+hMM*0.45)
+		d.AddRect(standards.LayerDimGDT, curX, y, cw, hMM)
+		d.AddText(standards.LayerDimGDT, curX+cw*0.5, y+hMM*0.26, textH, AlignCenter, s, true)
 		curX += cw
 	}
-	return BBox2D{MinX: x, MinY: y, MaxX: curX, MaxY: y + h}
+	return curX - x
 }
 
-// AddDatumSymbol draws an ASME Y14.5 datum feature triangle + boxed letter at (x, y).
+func (d *SheetDocument) drawGDTSymbolVector(cx, cy, r float64, sym standards.GDTSymbol) {
+	switch sym {
+	case standards.GDTProfileSurface:
+		d.AddArc(standards.LayerDimGDT, cx, cy-r*0.30, r, 0, math.Pi)
+		d.AddLine(standards.LayerDimGDT, cx-r, cy-r*0.30, cx+r, cy-r*0.30)
+	case standards.GDTProfileLine:
+		d.AddArc(standards.LayerDimGDT, cx, cy-r*0.25, r, 0, math.Pi)
+	case standards.GDTFlatness:
+		d.AddPolyline(standards.LayerDimGDT, []math3d.Vec2{
+			{X: cx - r*0.95, Y: cy - r*0.45},
+			{X: cx + r*0.55, Y: cy - r*0.45},
+			{X: cx + r*0.95, Y: cy + r*0.45},
+			{X: cx - r*0.55, Y: cy + r*0.45},
+		}, true)
+	case standards.GDTStraightness:
+		d.AddLine(standards.LayerDimGDT, cx-r, cy, cx+r, cy)
+	case standards.GDTCircularity:
+		d.AddCircle(standards.LayerDimGDT, cx, cy, r*0.80)
+	case standards.GDTCylindricity:
+		d.AddCircle(standards.LayerDimGDT, cx, cy, r*0.58)
+		d.AddLine(standards.LayerDimGDT, cx-r*0.95, cy-r*0.75, cx-r*0.45, cy+r*0.75)
+		d.AddLine(standards.LayerDimGDT, cx+r*0.45, cy-r*0.75, cx+r*0.95, cy+r*0.75)
+	case standards.GDTParallelism:
+		d.AddLine(standards.LayerDimGDT, cx-r*0.65, cy-r*0.75, cx-r*0.10, cy+r*0.75)
+		d.AddLine(standards.LayerDimGDT, cx+r*0.10, cy-r*0.75, cx+r*0.65, cy+r*0.75)
+	case standards.GDTPerpendicularity:
+		d.AddLine(standards.LayerDimGDT, cx-r*0.85, cy-r*0.65, cx+r*0.85, cy-r*0.65)
+		d.AddLine(standards.LayerDimGDT, cx, cy-r*0.65, cx, cy+r*0.75)
+	case standards.GDTAngularity:
+		d.AddLine(standards.LayerDimGDT, cx-r*0.85, cy-r*0.65, cx+r*0.85, cy-r*0.65)
+		d.AddLine(standards.LayerDimGDT, cx-r*0.85, cy-r*0.65, cx+r*0.65, cy+r*0.70)
+	case standards.GDTPosition:
+		d.AddCircle(standards.LayerDimGDT, cx, cy, r*0.62)
+		d.AddLine(standards.LayerDimGDT, cx-r, cy, cx+r, cy)
+		d.AddLine(standards.LayerDimGDT, cx, cy-r, cx, cy+r)
+	case standards.GDTConcentricity:
+		d.AddCircle(standards.LayerDimGDT, cx, cy, r*0.85)
+		d.AddCircle(standards.LayerDimGDT, cx, cy, r*0.42)
+	case standards.GDTRunout:
+		d.AddLine(standards.LayerDimGDT, cx-r*0.70, cy-r*0.70, cx+r*0.70, cy+r*0.70)
+		d.AddArrowhead(standards.LayerDimGDT, cx+r*0.70, cy+r*0.70, -1, -1, r*0.75, r*0.25)
+	case standards.GDTTotalRunout:
+		d.AddLine(standards.LayerDimGDT, cx-r*0.80, cy-r*0.65, cx+r*0.30, cy-r*0.65)
+		d.AddLine(standards.LayerDimGDT, cx-r*0.80, cy-r*0.65, cx-r*0.10, cy+r*0.65)
+		d.AddArrowhead(standards.LayerDimGDT, cx-r*0.10, cy+r*0.65, -0.5, -1, r*0.65, r*0.22)
+		d.AddLine(standards.LayerDimGDT, cx+r*0.30, cy-r*0.65, cx+r*0.95, cy+r*0.65)
+		d.AddArrowhead(standards.LayerDimGDT, cx+r*0.95, cy+r*0.65, -0.5, -1, r*0.65, r*0.22)
+	default:
+		d.AddCircle(standards.LayerDimGDT, cx, cy, r*0.70)
+	}
+}
+
+// AddDatumSymbol draws a downward-extending ASME Y14.5 datum feature triangle + boxed letter at (x, y).
 func (d *SheetDocument) AddDatumSymbol(x, y float64, label string) {
-	d.AddPolyline(standards.LayerDimGDT, []math3d.Vec2{
-		{X: x, Y: y},
-		{X: x - 2.0, Y: y - 3.5},
-		{X: x + 2.0, Y: y - 3.5},
-	}, true)
-	d.AddLine(standards.LayerDimGDT, x, y-3.5, x, y-7.0)
-	d.AddRect(standards.LayerDimGDT, x-3.0, y-13.0, 6.0, 6.0)
-	d.AddText(standards.LayerDimGDT, x, y-11.4, 2.8, AlignCenter, label, false)
+	d.AddDatumSymbolDirected(x, y, 0, -1, 6.0, label)
+}
+
+// AddDatumSymbolDirected draws a solid filled ASME Y14.5 datum triangle attached at
+// (attachX, attachY) with its stem and boxed datum letter extending in direction (dirX, dirY).
+func (d *SheetDocument) AddDatumSymbolDirected(attachX, attachY, dirX, dirY, boxH float64, label string) {
+	mag := math.Hypot(dirX, dirY)
+	if mag < 1e-9 {
+		dirX, dirY, mag = 0, -1, 1
+	}
+	if boxH < 4.0 {
+		boxH = 6.0
+	}
+	ux, uy := dirX/mag, dirY/mag
+	nx, ny := -uy, ux
+
+	triH := boxH * 0.55
+	triHalfW := boxH * 0.38
+	stemLen := boxH * 0.65
+
+	// Solid filled datum triangle resting on the datum feature line.
+	d.AddFilledPolygon(standards.LayerDimGDT, []math3d.Vec2{
+		{X: attachX, Y: attachY},
+		{X: attachX + ux*triH + nx*triHalfW, Y: attachY + uy*triH + ny*triHalfW},
+		{X: attachX + ux*triH - nx*triHalfW, Y: attachY + uy*triH - ny*triHalfW},
+	})
+	stemStartX, stemStartY := attachX+ux*triH, attachY+uy*triH
+	stemEndX, stemEndY := attachX+ux*(triH+stemLen), attachY+uy*(triH+stemLen)
+	d.AddLine(standards.LayerDimGDT, stemStartX, stemStartY, stemEndX, stemEndY)
+
+	boxCX := stemEndX + ux*(boxH*0.5)
+	boxCY := stemEndY + uy*(boxH*0.5)
+	d.AddRect(standards.LayerDimGDT, boxCX-boxH*0.5, boxCY-boxH*0.5, boxH, boxH)
+	d.AddText(standards.LayerDimGDT, boxCX, boxCY-boxH*0.24, boxH*0.54, AlignCenter, label, true)
+}
+
+// AddCuttingPlaneLine renders an ISO 128 / ASME Y14.5 thick phantom cutting-plane line
+// from a to b with 90-degree elbow tails, filled 3:1 arrowheads pointing in lookDir,
+// and bold section identifiers at both ends.
+func (d *SheetDocument) AddCuttingPlaneLine(a, b, lookDir math3d.Vec2, label string, textH float64) {
+	lmag := math.Hypot(lookDir.X, lookDir.Y)
+	if lmag < 1e-9 {
+		lookDir = math3d.Vec2{X: 1, Y: 0}
+		lmag = 1
+	}
+	lx, ly := lookDir.X/lmag, lookDir.Y/lmag
+	elbowLen := 5.5
+	if textH > 0 {
+		elbowLen = math.Max(4.2, textH*1.45)
+	}
+	arrowLen := 3.6
+	arrowHW := 0.60 // strict 3:1 length-to-width ratio
+
+	d.AddLine(standards.LayerSectionCut, a.X, a.Y, b.X, b.Y)
+
+	for i, endPt := range []math3d.Vec2{a, b} {
+		tipX := endPt.X + lx*elbowLen
+		tipY := endPt.Y + ly*elbowLen
+		d.AddLine(standards.LayerSectionCut, endPt.X, endPt.Y, tipX, tipY)
+		d.AddArrowhead(standards.LayerSectionCut, tipX, tipY, -lx, -ly, arrowLen, arrowHW)
+
+		// Place label cleanly outside the cut line end.
+		dx, dy := b.X-a.X, b.Y-a.Y
+		dmag := math.Hypot(dx, dy)
+		if dmag < 1e-9 {
+			continue
+		}
+		ex, ey := dx/dmag, dy/dmag
+		if i == 0 {
+			ex, ey = -ex, -ey
+		}
+		lblX := endPt.X + lx*(elbowLen*0.35) + ex*(textH*1.05)
+		lblY := endPt.Y + ly*(elbowLen*0.35) + ey*(textH*0.85) - textH*0.35
+		d.AddText(standards.LayerSectionCut, lblX, lblY, textH, AlignCenter, label, true)
+	}
+}
+
+// AddLeaderWithShoulder draws a clean ASME Y14.5 straight angled leader with a strict
+// 3:1 filled arrowhead at target, a single crisp elbow, and a horizontal landing shoulder.
+func (d *SheetDocument) AddLeaderWithShoulder(target, elbow math3d.Vec2, shoulderLen, textH float64, label string) {
+	if shoulderLen < 4.0 {
+		shoulderLen = 6.5
+	}
+	dir := 1.0
+	align := AlignLeft
+	if elbow.X < target.X {
+		dir = -1.0
+		align = AlignRight
+	}
+	d.AddLine(standards.LayerDimGDT, target.X, target.Y, elbow.X, elbow.Y)
+	d.AddArrowhead(standards.LayerDimGDT, target.X, target.Y, elbow.X-target.X, elbow.Y-target.Y, 3.6, 0.60)
+	endX := elbow.X + dir*shoulderLen
+	d.AddLine(standards.LayerDimGDT, elbow.X, elbow.Y, endX, elbow.Y)
+	textX := elbow.X + dir*1.2
+	d.AddText(standards.LayerDimGDT, textX, elbow.Y+1.1, textH, align, label, true)
 }
 
 // BuildChrome renders the ISO/ANSI sheet border, zone grid (A-H / 1-12),
@@ -405,23 +567,23 @@ func (d *SheetDocument) BuildChrome() {
 	for c := 0; c < s.ZoneCols; c++ {
 		zx := bx0 + float64(c)*zoneW
 		if c > 0 {
-			d.AddLine(standards.LayerTitleBlock, zx, by0, zx, by0-4.0)
-			d.AddLine(standards.LayerTitleBlock, zx, by1, zx, by1+4.0)
+			d.AddLine(standards.LayerTitleBlock, zx, by0, zx, by0-5.0)
+			d.AddLine(standards.LayerTitleBlock, zx, by1, zx, by1+5.0)
 		}
 		lbl := fmt.Sprintf("%d", c+1)
-		d.AddText(standards.LayerTitleBlock, zx+zoneW*0.5, by0-3.5, 2.4, AlignCenter, lbl, true)
-		d.AddText(standards.LayerTitleBlock, zx+zoneW*0.5, by1+1.0, 2.4, AlignCenter, lbl, true)
+		d.AddText(standards.LayerTitleBlock, zx+zoneW*0.5, by0-4.4, 3.2, AlignCenter, lbl, true)
+		d.AddText(standards.LayerTitleBlock, zx+zoneW*0.5, by1+1.4, 3.2, AlignCenter, lbl, true)
 	}
 	zoneH := (by1 - by0) / float64(s.ZoneRows)
 	for r := 0; r < s.ZoneRows; r++ {
 		zy := by0 + float64(r)*zoneH
 		if r > 0 {
-			d.AddLine(standards.LayerTitleBlock, bx0, zy, bx0-4.0, zy)
-			d.AddLine(standards.LayerTitleBlock, bx1, zy, bx1+4.0, zy)
+			d.AddLine(standards.LayerTitleBlock, bx0, zy, bx0-5.0, zy)
+			d.AddLine(standards.LayerTitleBlock, bx1, zy, bx1+5.0, zy)
 		}
 		lbl := string(rune('A' + r))
-		d.AddText(standards.LayerTitleBlock, bx0-2.5, zy+zoneH*0.5-1.2, 2.4, AlignCenter, lbl, true)
-		d.AddText(standards.LayerTitleBlock, bx1+2.5, zy+zoneH*0.5-1.2, 2.4, AlignCenter, lbl, true)
+		d.AddText(standards.LayerTitleBlock, bx0-3.2, zy+zoneH*0.5-1.5, 3.2, AlignCenter, lbl, true)
+		d.AddText(standards.LayerTitleBlock, bx1+3.2, zy+zoneH*0.5-1.5, 3.2, AlignCenter, lbl, true)
 	}
 
 	// Title block bottom-right.
@@ -442,24 +604,27 @@ func (d *SheetDocument) BuildChrome() {
 
 	leftCellW := tw*0.65 - 5.0
 	rightCellW := tw*0.35 - 5.0
+	col1W := tw*0.35 - 5.0
+	col2W := tw*0.30 - 5.0
+	col2MassW := tw*0.21 - 3.5
 
 	// Row 5 (top): Organization + CAGE | Release Status.
-	d.addFittedCellText(tx0+2.5, ty0+rowH*4+3.5, leftCellW, 3.0, 2.0, fmt.Sprintf("%s  [CAGE: %s]", tb.Organization, tb.CageCode))
-	d.addFittedCellText(tx0+tw*0.65+2.5, ty0+rowH*4+3.5, rightCellW, 2.5, 1.8, string(tb.ReleaseStatus))
+	d.addFittedCellText(tx0+2.5, ty0+rowH*4+rowH*0.34, leftCellW, 3.2, 2.6, fmt.Sprintf("%s  [CAGE: %s]", tb.Organization, tb.CageCode))
+	d.addFittedCellText(tx0+tw*0.65+2.5, ty0+rowH*4+rowH*0.34, rightCellW, 3.0, 2.6, string(tb.ReleaseStatus))
 
 	// Row 4: Drawing Title | DWG No.
 	d.addBoundedTitleText(tx0+2.5, ty0+rowH*3, leftCellW, rowH, tb.DrawingTitle)
-	d.addFittedCellText(tx0+tw*0.65+2.5, ty0+rowH*3+3.5, rightCellW, 2.6, 1.8, "DWG: "+tb.DrawingNumber)
+	d.addFittedCellText(tx0+tw*0.65+2.5, ty0+rowH*3+rowH*0.34, rightCellW, 3.0, 2.6, "DWG: "+tb.DrawingNumber)
 
 	// Row 3: Material & Finish | Part No & Rev.
-	d.addFittedCellText(tx0+2.5, ty0+rowH*2+5.5, leftCellW, 2.2, 1.7, "MATL: "+tb.MaterialSpec)
-	d.addFittedCellText(tx0+2.5, ty0+rowH*2+1.8, leftCellW, 2.0, 1.6, "FINISH: "+tb.FinishSpec)
-	d.addFittedCellText(tx0+tw*0.65+2.5, ty0+rowH*2+3.5, rightCellW, 2.4, 1.7, fmt.Sprintf("P/N: %s  REV %s", tb.PartNumber, tb.Revision))
+	d.addFittedCellText(tx0+2.5, ty0+rowH*2+rowH*0.56, leftCellW, 2.8, 2.4, "MATL: "+tb.MaterialSpec)
+	d.addFittedCellText(tx0+2.5, ty0+rowH*2+rowH*0.16, leftCellW, 2.6, 2.2, "FINISH: "+tb.FinishSpec)
+	d.addFittedCellText(tx0+tw*0.65+2.5, ty0+rowH*2+rowH*0.34, rightCellW, 2.8, 2.4, fmt.Sprintf("P/N: %s  REV %s", tb.PartNumber, tb.Revision))
 
 	// Row 2: Scale / Units | Mass / Projection | Sheet X of Y.
-	d.AddText(standards.LayerTitleBlock, tx0+2.5, ty0+rowH+3.5, 2.4, AlignLeft, fmt.Sprintf("SCALE: %s  UNITS: %s", tb.ScaleLabel, tb.Units), true)
-	d.AddText(standards.LayerTitleBlock, tx0+tw*0.35+2.5, ty0+rowH+3.5, 2.4, AlignLeft, fmt.Sprintf("MASS: %.2f KG", tb.MassKg), true)
-	d.AddText(standards.LayerTitleBlock, tx0+tw*0.65+2.5, ty0+rowH+3.5, 2.4, AlignLeft, fmt.Sprintf("SHEET %d OF %d", tb.SheetNumber, tb.TotalSheets), true)
+	d.addFittedCellText(tx0+2.5, ty0+rowH+rowH*0.34, col1W, 2.8, 2.4, fmt.Sprintf("SCALE: %s  UNITS: %s", tb.ScaleLabel, tb.Units))
+	d.addFittedCellText(tx0+tw*0.35+2.5, ty0+rowH+rowH*0.34, col2MassW, 2.8, 2.4, fmt.Sprintf("MASS: %.2f KG", tb.MassKg))
+	d.addFittedCellText(tx0+tw*0.65+2.5, ty0+rowH+rowH*0.34, rightCellW, 2.8, 2.6, fmt.Sprintf("SHEET %d OF %d", tb.SheetNumber, tb.TotalSheets))
 
 	// Projection symbol in Row 2 middle-right.
 	px, py := tx0+tw*0.58, ty0+rowH+rowH*0.5
@@ -486,20 +651,39 @@ func (d *SheetDocument) BuildChrome() {
 	if len(provShort) > 22 {
 		provShort = provShort[:22]
 	}
-	d.AddText(standards.LayerTitleBlock, tx0+2.5, ty0+3.5, 2.0, AlignLeft, "REV_ID: "+revShort, true)
-	d.AddText(standards.LayerTitleBlock, tx0+tw*0.35+2.5, ty0+3.5, 2.0, AlignLeft, "PROV: "+provShort, true)
-	d.addFittedCellText(tx0+tw*0.65+2.5, ty0+3.5, rightCellW, 2.0, 1.6, "DFM: "+tb.DFMSummary)
+	d.addFittedCellText(tx0+2.5, ty0+rowH*0.34, col1W, 2.6, 2.2, "REV_ID: "+revShort)
+	d.addFittedCellText(tx0+tw*0.35+2.5, ty0+rowH*0.34, col2W, 2.6, 2.2, "PROV: "+provShort)
+	d.addFittedCellText(tx0+tw*0.65+2.5, ty0+rowH*0.34, rightCellW, 2.6, 2.2, "DFM: "+tb.DFMSummary)
 
 	// General Tolerance banner directly left of title block.
-	d.AddText(standards.LayerTitleBlock, bx0+4.0, by0+2.5, 2.2, AlignLeft, tb.GeneralTolNote, true)
+	d.AddText(standards.LayerTitleBlock, bx0+4.0, by0+2.6, 2.8, AlignLeft, tb.GeneralTolNote, true)
 
-	// Revision block top-right.
-	rw, rh := 110.0, 14.0
+	// Revision history block top-right inside border.
+	rw, rh := 152.0, 16.0
 	rx0, ry0 := bx1-rw, by1-rh
 	d.AddRect(standards.LayerTitleBlock, rx0, ry0, rw, rh)
-	d.AddLine(standards.LayerTitleBlock, rx0, ry0+7.0, rx0+rw, ry0+7.0)
-	d.AddText(standards.LayerTitleBlock, rx0+2.0, ry0+8.8, 2.2, AlignLeft, "REV  |  ZONE  |  DESCRIPTION  |  PROVENANCE", true)
-	d.AddText(standards.LayerTitleBlock, rx0+2.0, ry0+2.0, 2.0, AlignLeft, fmt.Sprintf("%-4s |  ALL   |  INITIAL RELEASE (%s)", tb.Revision, revShort), true)
+	d.AddLine(standards.LayerTitleBlock, rx0, ry0+8.0, rx0+rw, ry0+8.0)
+	colX := []float64{rx0 + 14.0, rx0 + 30.0, rx0 + 102.0, rx0 + 128.0}
+	for _, cx := range colX {
+		d.AddLine(standards.LayerTitleBlock, cx, ry0, cx, ry0+rh)
+	}
+	d.addFittedCellText(rx0+2.0, ry0+10.2, 11.0, 2.6, 2.4, "REV")
+	d.addFittedCellText(colX[0]+2.0, ry0+10.2, 13.0, 2.6, 2.4, "ZONE")
+	d.addFittedCellText(colX[1]+2.0, ry0+10.2, 68.0, 2.6, 2.4, "DESCRIPTION")
+	d.addFittedCellText(colX[2]+2.0, ry0+10.2, 23.0, 2.6, 2.4, "DATE")
+	d.addFittedCellText(colX[3]+2.0, ry0+10.2, 21.0, 2.6, 2.4, "APPR")
+	d.addFittedCellText(rx0+2.0, ry0+2.4, 11.0, 2.4, 2.2, nonEmptyRev(tb.Revision))
+	d.addFittedCellText(colX[0]+2.0, ry0+2.4, 13.0, 2.4, 2.2, "ALL")
+	d.addFittedCellText(colX[1]+2.0, ry0+2.4, 68.0, 2.4, 2.2, "INITIAL PRODUCTION RELEASE ("+revShort+")")
+	d.addFittedCellText(colX[2]+2.0, ry0+2.4, 23.0, 2.4, 2.2, "REL-A")
+	d.addFittedCellText(colX[3]+2.0, ry0+2.4, 21.0, 2.4, 2.2, "ENG")
+}
+
+func nonEmptyRev(rev string) string {
+	if strings.TrimSpace(rev) == "" {
+		return "A"
+	}
+	return rev
 }
 
 // StampSheetNumber updates SheetSet, TitleBlock sheet numbering, and the rendered
@@ -527,41 +711,41 @@ func (d *SheetDocument) StampSheetNumber(sheetNum, totalSheets int) {
 		bx1, by0 := s.WidthMM-s.MarginRight, s.MarginBot
 		tx0 := bx1 - s.TitleBlockW
 		rowH := s.TitleBlockH / 5.0
-		d.AddText(standards.LayerTitleBlock, tx0+s.TitleBlockW*0.65+2.5, by0+rowH+3.5, 2.4, AlignLeft, wantLabel, true)
+		d.AddText(standards.LayerTitleBlock, tx0+s.TitleBlockW*0.65+2.5, by0+rowH+rowH*0.34, 2.8, AlignLeft, wantLabel, true)
 	}
 }
 
 // addBoundedTitleText renders the drawing title strictly within [x, x+availW] and
-// [rowBotY, rowBotY+rowH]. Short titles stay single-line at 3.2mm; medium titles
-// shrink slightly to 2.6mm; long titles wrap cleanly across 2 lines (truncating line 2
-// with "..." only if needed) so title text never crosses into the DWG: column.
+// [rowBotY, rowBotY+rowH]. Short titles stay single-line at 3.6mm; medium titles
+// shrink slightly to 3.0mm; long titles wrap cleanly across 2 lines at 2.6mm
+// (truncating line 2 with "..." only if needed) so title text never crosses into the DWG: column.
 func (d *SheetDocument) addBoundedTitleText(x, rowBotY, availW, rowH float64, title string) {
 	title = strings.TrimSpace(title)
 	if title == "" || availW <= 0 {
 		return
 	}
 	const charFactor = 0.65
-	if float64(len(title))*3.2*charFactor <= availW {
-		d.AddText(standards.LayerTitleBlock, x, rowBotY+3.5, 3.2, AlignLeft, title, true)
+	if float64(len(title))*3.6*charFactor <= availW {
+		d.AddText(standards.LayerTitleBlock, x, rowBotY+(rowH-3.6)*0.45, 3.6, AlignLeft, title, true)
 		return
 	}
-	if float64(len(title))*2.6*charFactor <= availW {
-		d.AddText(standards.LayerTitleBlock, x, rowBotY+3.8, 2.6, AlignLeft, title, true)
+	if float64(len(title))*3.0*charFactor <= availW {
+		d.AddText(standards.LayerTitleBlock, x, rowBotY+(rowH-3.0)*0.45, 3.0, AlignLeft, title, true)
 		return
 	}
 
-	lineH := math.Min(2.3, rowH*0.24)
+	lineH := math.Min(2.6, rowH*0.26)
 	maxChars := int(math.Floor(availW / (lineH * charFactor)))
 	if maxChars < 8 {
 		maxChars = 8
 	}
 	line1, line2 := wrapTwoLines(title, maxChars)
 	if line2 == "" {
-		d.AddText(standards.LayerTitleBlock, x, rowBotY+3.8, lineH, AlignLeft, line1, true)
+		d.AddText(standards.LayerTitleBlock, x, rowBotY+(rowH-lineH)*0.45, lineH, AlignLeft, line1, true)
 		return
 	}
 	d.AddText(standards.LayerTitleBlock, x, rowBotY+rowH*0.56, lineH, AlignLeft, line1, true)
-	d.AddText(standards.LayerTitleBlock, x, rowBotY+rowH*0.18, lineH, AlignLeft, line2, true)
+	d.AddText(standards.LayerTitleBlock, x, rowBotY+rowH*0.16, lineH, AlignLeft, line2, true)
 }
 
 func (d *SheetDocument) addFittedCellText(x, y, availW, maxH, minH float64, content string) {
