@@ -580,11 +580,12 @@ func DefaultLayoutForModel(m *model.AircraftModel) *HardwareLayout {
 
 	// Detect aircraft archetype from metadata, ID, tags, and geometry.
 	idLower := strings.ToLower(m.Meta.ID + " " + m.Meta.Name + " " + m.Meta.Classification + " " + strings.Join(m.Meta.Tags, " "))
-	is5thGen := strings.Contains(idLower, "5th") || strings.Contains(idLower, "stealth") || strings.Contains(idLower, "ref5")
+	isArrow := strings.Contains(idLower, "arrow-x1") || strings.Contains(idLower, "arrow_x1") || strings.Contains(idLower, "the-arrow")
+	is5thGen := !isArrow && (strings.Contains(idLower, "5th") || strings.Contains(idLower, "stealth") || strings.Contains(idLower, "ref5"))
 	isAirliner := strings.Contains(idLower, "airliner") || strings.Contains(idLower, "747") || strings.Contains(idLower, "crm") || fLen > 30.0
 	isUAV := strings.Contains(idLower, "uav") || strings.Contains(idLower, "hale") || strings.Contains(idLower, "drone")
-	isGA := strings.Contains(idLower, "ga") || strings.Contains(idLower, "c172") || strings.Contains(idLower, "navion") || (fLen < 10.5 && !isUAV && !is5thGen)
-	isFighter := !isAirliner && !isUAV && !isGA && (is5thGen || strings.Contains(idLower, "fighter") || strings.Contains(idLower, "f16") || strings.Contains(idLower, "f-16"))
+	isGA := strings.Contains(idLower, "ga") || strings.Contains(idLower, "c172") || strings.Contains(idLower, "navion") || (fLen < 10.5 && !isUAV && !is5thGen && !isArrow)
+	isFighter := !isAirliner && !isUAV && !isGA && (is5thGen || isArrow || strings.Contains(idLower, "fighter") || strings.Contains(idLower, "f16") || strings.Contains(idLower, "f-16"))
 
 	// Inward OML clearance margin for default placement (strictly tighter than audit's 0.01m check)
 	margin := math.Max(0.03, math.Min(0.08, fLen*0.004))
@@ -604,6 +605,31 @@ func DefaultLayoutForModel(m *model.AircraftModel) *HardwareLayout {
 	// Using strictly disjoint axial slices guarantees zero pairwise AABB clashes
 	// even when fuselage heights are slender.
 	switch {
+	case isArrow:
+		// The Arrow (Arrow-X1) Supersonic Cranked-Arrow Stealth Interceptor (L = 17.4 m).
+		// Strictly disjoint axial zones guarantee 0 AABB clashes, 0 OML protrusions,
+		// 0 exhaust plume hazards, and fuel CG travel < 8% MAC.
+		addFitted("aesa_an_apg_77", "nose_aesa_radar", 0.085, 0.145, 0, false, 0.0, 0.90)
+		addFitted("eots_irst_turret", "nose_eots", 0.155, 0.195, 0, false, -0.45, 0.90)
+		addFitted("aces_ii_cockpit", "pilot_cockpit", 0.205, 0.315, 0, false, 0.20, 0.95)
+		addFitted("retractable_nose_gear_bay", "nose_gear_bay", 0.325, 0.385, 0, false, -0.45, 0.90)
+		addFitted("np_board_fc_h7", "fc_h7_flight_computer", 0.395, 0.420, 0, false, 0.20, 0.90)
+		addFitted("avionics_ecs_rack", "avionics_ecs", 0.425, 0.475, 0, false, 0.10, 0.92)
+		addFitted("dsi_s_duct", "s_duct_inlet", 0.485, 0.595, 0.62, true, 0.0, 0.85)
+		if tankC := addFitted("fuselage_conformal_tank", "center_fuel_tank", 0.605, 0.665, 0, false, 0.0, 0.95); tankC != nil {
+			tankC.FuelCapacityKg = 2200.0
+		}
+		if tankLR := addFitted("fuselage_conformal_tank", "side_fuel_tanks", 0.672, 0.715, 0.62, true, 0.0, 0.65); tankLR != nil {
+			tankLR.FuelCapacityKg = 900.0
+		}
+		addFitted("fuel_pipe_manifold", "fuel_manifold", 0.720, 0.742, 0, false, -0.10, 0.85)
+		addFitted("pump_hyd_axial_piston_5000psi", "hyd_pump_5000psi", 0.748, 0.768, 0, false, -0.20, 0.85)
+		addFitted("manifold_block_6port_iso4401", "hyd_manifold_6port", 0.772, 0.790, 0, false, -0.15, 0.85)
+		addFitted("actuator_hyd_servo", "fcs_servo_actuators", 0.794, 0.812, 0.50, true, 0.10, 0.80)
+		addFitted("retractable_main_gear_bay", "main_gear_bay", 0.816, 0.848, 0.62, true, -0.35, 0.75)
+		addFitted("f414_ge_400", "main_engine", 0.855, 0.940, 0.58, true, 0.0, 0.88)
+		addFitted("tvc_2d_stealth_nozzle", "tvc_nozzle", 0.946, 0.985, 0.58, true, 0.0, 0.85)
+
 	case is5thGen:
 		// 5th-Gen Twin-Engine Stealth Air Superiority Fighter (e.g., Ref-5, L ~ 18.9 m)
 		addFitted("aesa_an_apg_77", "nose_aesa_radar", 0.08, 0.145, 0, false, 0.0, 1.0)

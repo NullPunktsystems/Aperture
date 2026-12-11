@@ -50,6 +50,7 @@ type quickTestRef struct {
 }
 
 var quickTestRefs = []quickTestRef{
+	{ID: "arrow-x1", Name: "The Arrow (Arrow-X1)", Regime: "Supersonic / VLO", Notes: "Cranked-arrow delta stealth interceptor"},
 	{ID: "5thgen", Name: "5th-Gen Stealth", Regime: "Supersonic / VLO", Notes: "Low-RCS twin-tail fighter"},
 	{ID: "ref3_f16", Name: "F-16 Agile", Regime: "Mach 2.0 Fighter", Notes: "Blended wing-body baseline"},
 	{ID: "ref1_c172", Name: "Cessna 172", Regime: "Subsonic GA", Notes: "High-wing trainer"},
