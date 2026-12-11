@@ -16,16 +16,18 @@ var pretrainedFS embed.FS
 
 // LoadPretrainedAirfoil loads the embedded Colab L4 pretrained AirfoilSurrogate-v1
 // checkpoint (`weights/airfoil_surrogate_v1.json.gz`), or returns ErrNotTrained if
-// weights have not been generated yet.
+// weights have not been generated yet. The returned ensemble is cached and shared
+// with DefaultSuite() for read-only inference.
 func LoadPretrainedAirfoil() (*ResNetEnsemble, error) {
-	return loadPretrainedGZ("airfoil_surrogate_v1.json.gz")
+	return DefaultSuite().Model(ModelAirfoil)
 }
 
 // LoadPretrainedFighterWing loads the embedded Colab L4 pretrained
 // FighterWingStealthSurrogate-v1 checkpoint (`weights/fighter_wing_surrogate_v1.json.gz`),
-// or returns ErrNotTrained if weights have not been generated yet.
+// or returns ErrNotTrained if weights have not been generated yet. The returned
+// ensemble is cached and shared with DefaultSuite() for read-only inference.
 func LoadPretrainedFighterWing() (*ResNetEnsemble, error) {
-	return loadPretrainedGZ("fighter_wing_surrogate_v1.json.gz")
+	return DefaultSuite().Model(ModelFighterWing)
 }
 
 func loadPretrainedGZ(filename string) (*ResNetEnsemble, error) {

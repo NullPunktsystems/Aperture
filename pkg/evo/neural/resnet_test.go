@@ -282,3 +282,46 @@ func TestResNetEnsembleForwardWithGradFiniteDiffParity(t *testing.T) {
 		})
 	}
 }
+
+func BenchmarkResNetPredictAirfoil(b *testing.B) {
+	ens, err := LoadPretrainedAirfoil()
+	if err != nil {
+		b.Fatalf("LoadPretrainedAirfoil: %v", err)
+	}
+	x := make([]float64, len(ens.Checkpoint.InputNames))
+	copy(x, ens.Checkpoint.XMean)
+	b.ReportAllocs()
+	b.ResetTimer()
+	var sink ResNetPrediction
+	for i := 0; i < b.N; i++ {
+		sink = ens.Predict(x)
+	}
+	_ = sink
+}
+
+func BenchmarkResNetPredictStealthRCS(b *testing.B) {
+	ens, err := DefaultSuite().Model(ModelStealthRCS)
+	if err != nil {
+		b.Fatalf("ModelStealthRCS: %v", err)
+	}
+	x := make([]float64, len(ens.Checkpoint.InputNames))
+	copy(x, ens.Checkpoint.XMean)
+	b.ReportAllocs()
+	b.ResetTimer()
+	var sink ResNetPrediction
+	for i := 0; i < b.N; i++ {
+		sink = ens.Predict(x)
+	}
+	_ = sink
+}
+
+func BenchmarkNewSuiteColdLoadAll7(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		s := NewSuite()
+		st := s.LoadedSuiteStatus()
+		if len(st) != 7 {
+			b.Fatalf("expected 7 models, got %d", len(st))
+		}
+	}
+}
