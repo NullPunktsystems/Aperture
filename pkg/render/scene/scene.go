@@ -726,8 +726,8 @@ func BuildAllFuselageStationLoops(f model.FuselageSpec, nSeg int) [][]math3d.Vec
 }
 
 const (
-	fuselageClosedSegs  = 64
-	fuselageOpenSegs    = 48
+	fuselageClosedSegs  = 96
+	fuselageOpenSegs    = 72
 	wingAirfoilChordPts = 40
 	wingSpanSubdivs     = 4
 )
@@ -856,10 +856,10 @@ func baySubdivisions(f model.FuselageSpec, s0, s1 model.FuselageSection, globalB
 	maxH := math.Max(s0.Height, s1.Height)
 	rapidTaper := (maxW > 1e-4 && math.Abs(s1.Width-s0.Width)/maxW > 0.35) ||
 		(maxH > 1e-4 && math.Abs(s1.Height-s0.Height)/maxH > 0.35)
-	if f.IsCanopy() || globalBayIdx <= 1 || rapidTaper {
-		return 6
+	if f.IsCanopy() || globalBayIdx <= 2 || rapidTaper {
+		return 10
 	}
-	return 5
+	return 7
 }
 
 func lerpExp(e0, e1, t float64) float64 {
@@ -1647,9 +1647,9 @@ func appendFuselageEndShroud(
 		return
 	}
 	fusLen := math.Abs(f.Sections[len(f.Sections)-1].StationX - f.Sections[0].StationX)
-	depth := 0.35
+	depth := 0.55
 	if !isAft {
-		depth = 0.30
+		depth = 0.68
 	}
 	if fusLen > 0 && depth > fusLen*0.40 {
 		depth = fusLen * 0.40
@@ -1657,11 +1657,17 @@ func appendFuselageEndShroud(
 	if depth < 0.04 {
 		return
 	}
-	thick := f.ShellThicknessM
-	if thick <= 0 {
-		thick = 0.035
+	// Real aerodynamic intake cowls and exhaust shrouds have double-wall structural lip
+	// fairings (42-55 mm thick with anti-ice / acoustic cavity), not 3 mm paper-thin edges.
+	thick := math.Max(f.ShellThicknessM, 0.048)
+	if isAft {
+		thick = math.Max(f.ShellThicknessM, 0.032)
 	}
-	lipLen := math.Min(thick*1.10, depth*0.30)
+	maxThick := math.Min(s.Width, s.Height) * 0.14
+	if maxThick > 0.01 && thick > maxThick {
+		thick = maxThick
+	}
+	lipLen := math.Min(thick*1.35, depth*0.28)
 
 	xEnd := f.OriginCAD.X + s.StationX
 	xDeep := xEnd - depth

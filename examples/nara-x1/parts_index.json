@@ -5,24 +5,24 @@
     "part_name": "General Arrangement (3-View + Sections)",
     "part_number": "AS-AC01-00-01-001",
     "category": "master",
-    "mass_kg": 13344.952066844093,
-    "metric_label": "13345 kg GTOW",
+    "mass_kg": 10714.171757248336,
+    "metric_label": "10714 kg GTOW",
     "material": "CFRP IM7/8552 + Ti-6Al-4V",
     "scale": "1:75",
     "svg_file": "blueprints/00_general_arrangement.svg",
     "is_master_ga": true
   },
   {
-    "sheet_id": "PART-FUS-01-CHINEDFU",
-    "part_id": "chined_fuselage",
-    "part_name": "Chined Waverider Lifting-Body Fuselage",
+    "sheet_id": "PART-FUS-01-FUSELAGE",
+    "part_id": "fuselage_main",
+    "part_name": "Blended Chined Waverider Lifting-Body Fuselage",
     "part_number": "AS-AC01-FUS01",
     "category": "fuselage",
     "mass_kg": 0,
     "metric_label": "L 17.80 m",
     "material": "CFRP IM7/8552 + Ti-6Al-4V",
     "scale": "1:60",
-    "svg_file": "blueprints/01_chined_waverider_lifting_body_fuselage.svg"
+    "svg_file": "blueprints/01_blended_chined_waverider_lifting_body_fuselage.svg"
   },
   {
     "sheet_id": "PART-FUS-02-CANOPY",
@@ -31,7 +31,7 @@
     "part_number": "AS-AC01-FUS02",
     "category": "canopy",
     "mass_kg": 0,
-    "metric_label": "L 3.85 m",
+    "metric_label": "L 3.95 m",
     "material": "CFRP IM7/8552 + Ti-6Al-4V",
     "scale": "1:12",
     "svg_file": "blueprints/02_frameless_gold_ito_stealth_bubble_canopy.svg"
@@ -39,62 +39,62 @@
   {
     "sheet_id": "PART-FUS-03-NACELLER",
     "part_id": "nacelle_right",
-    "part_name": "Right DSI Intake \u0026 S-Duct Engine Nacelle",
+    "part_name": "Right Ventral DSI Intake \u0026 S-Duct Nacelle",
     "part_number": "AS-AC01-FUS03",
     "category": "fuselage",
     "mass_kg": 0,
-    "metric_label": "L 10.55 m",
+    "metric_label": "L 10.85 m",
     "material": "CFRP IM7/8552 + Ti-6Al-4V",
     "scale": "1:40",
-    "svg_file": "blueprints/03_right_dsi_intake_s_duct_engine_nacelle.svg"
+    "svg_file": "blueprints/03_right_ventral_dsi_intake_s_duct_nacelle.svg"
   },
   {
     "sheet_id": "PART-FUS-04-NACELLEL",
     "part_id": "nacelle_left",
-    "part_name": "Left DSI Intake \u0026 S-Duct Engine Nacelle",
+    "part_name": "Left Ventral DSI Intake \u0026 S-Duct Nacelle",
     "part_number": "AS-AC01-FUS04",
     "category": "fuselage",
     "mass_kg": 0,
-    "metric_label": "L 10.55 m",
+    "metric_label": "L 10.85 m",
     "material": "CFRP IM7/8552 + Ti-6Al-4V",
     "scale": "1:40",
-    "svg_file": "blueprints/04_left_dsi_intake_s_duct_engine_nacelle.svg"
+    "svg_file": "blueprints/04_left_ventral_dsi_intake_s_duct_nacelle.svg"
   },
   {
     "sheet_id": "PART-WING-01-MAINWING",
     "part_id": "main_wing",
-    "part_name": "Forward Lower Main Wing (+33° Swept Diamond Truss)",
+    "part_name": "Forward Mid-High Main Wing (+33° Swept Diamond Truss)",
     "part_number": "AS-AC01-WNG01",
     "category": "wing",
     "mass_kg": 0,
-    "metric_label": "B 17.10 m",
+    "metric_label": "B 17.00 m",
     "material": "CFRP IM7/8552 + Ti-6Al-4V",
     "scale": "1:40",
-    "svg_file": "blueprints/05_forward_lower_main_wing_33_swept_diamond_truss.svg"
+    "svg_file": "blueprints/05_forward_mid_high_main_wing_33_swept_diamond_truss.svg"
   },
   {
     "sheet_id": "PART-WING-02-FOREBODY",
     "part_id": "forebody_lerx",
-    "part_name": "Blended Supersonic Forebody LERX Strake",
+    "part_name": "Blended Forebody LERX Strake",
     "part_number": "AS-AC01-WNG02",
     "category": "wing",
     "mass_kg": 0,
-    "metric_label": "B 1.44 m",
+    "metric_label": "B 1.92 m",
     "material": "CFRP IM7/8552 + Ti-6Al-4V",
-    "scale": "1:10",
-    "svg_file": "blueprints/06_blended_supersonic_forebody_lerx_strake.svg"
+    "scale": "1:25",
+    "svg_file": "blueprints/06_blended_forebody_lerx_strake.svg"
   },
   {
     "sheet_id": "PART-WING-03-HSTAB",
     "part_id": "hstab",
-    "part_name": "Aft Upper Joined Wing (-25° Forward-Swept Anhedral)",
+    "part_name": "Aft Upper Joined Wing (-24° Forward-Swept Anhedral)",
     "part_number": "AS-AC01-WNG03",
     "category": "tail",
     "mass_kg": 0,
-    "metric_label": "B 9.56 m",
+    "metric_label": "B 9.15 m",
     "material": "CFRP IM7/8552 + Ti-6Al-4V",
-    "scale": "1:20",
-    "svg_file": "blueprints/07_aft_upper_joined_wing_25_forward_swept_anhedral.svg"
+    "scale": "1:25",
+    "svg_file": "blueprints/07_aft_upper_joined_wing_24_forward_swept_anhedral.svg"
   },
   {
     "sheet_id": "PART-WING-04-VTAIL",
@@ -103,22 +103,10 @@
     "part_number": "AS-AC01-WNG04",
     "category": "tail",
     "mass_kg": 0,
-    "metric_label": "B 4.30 m",
+    "metric_label": "B 4.10 m",
     "material": "CFRP IM7/8552 + Ti-6Al-4V",
     "scale": "1:20",
     "svg_file": "blueprints/08_twin_canted_dorsal_pylon_fins_28_cant.svg"
-  },
-  {
-    "sheet_id": "PART-NAC-01-SDUCTNAC",
-    "part_id": "sduct_nacelle",
-    "part_name": "Twin S-Duct DSI Stealth Nacelles",
-    "part_number": "AS-AC01-NAC01",
-    "category": "nacelle",
-    "mass_kg": 0,
-    "metric_label": "L 10.55 m",
-    "material": "CFRP IM7/8552 + Ti-6Al-4V",
-    "scale": "1:40",
-    "svg_file": "blueprints/09_twin_s_duct_dsi_stealth_nacelles.svg"
   },
   {
     "sheet_id": "PART-HW-01-NOSEAESA",
@@ -130,7 +118,7 @@
     "metric_label": "255.0 kg",
     "material": "AL 6061-T6 CHASSIS / ARINC 404A",
     "scale": "1:8",
-    "svg_file": "blueprints/10_an_apg_77_class_x_band_aesa_radar_array.svg"
+    "svg_file": "blueprints/09_an_apg_77_class_x_band_aesa_radar_array.svg"
   },
   {
     "sheet_id": "PART-HW-02-NOSEEOTS",
@@ -142,7 +130,7 @@
     "metric_label": "58.0 kg",
     "material": "AL 6061-T6 CHASSIS / ARINC 404A",
     "scale": "1:3",
-    "svg_file": "blueprints/11_faceted_electro_optical_targeting_system_eots_irst.svg"
+    "svg_file": "blueprints/10_faceted_electro_optical_targeting_system_eots_irst.svg"
   },
   {
     "sheet_id": "PART-HW-03-PILOTCOC",
@@ -154,7 +142,7 @@
     "metric_label": "245.0 kg",
     "material": "AL 7075-T651 AMS 4078",
     "scale": "1:8",
-    "svg_file": "blueprints/12_aces_ii_ejection_seat_pressurized_cockpit_tub.svg"
+    "svg_file": "blueprints/11_aces_ii_ejection_seat_pressurized_cockpit_tub.svg"
   },
   {
     "sheet_id": "PART-HW-04-NOSEGEAR",
@@ -166,7 +154,7 @@
     "metric_label": "145.0 kg",
     "material": "300M ULTRA-HIGH-STRENGTH STEEL",
     "scale": "1:6",
-    "svg_file": "blueprints/13_retractable_nose_landing_gear_wheel_well.svg"
+    "svg_file": "blueprints/12_retractable_nose_landing_gear_wheel_well.svg"
   },
   {
     "sheet_id": "PART-HW-05-REFUELPR",
@@ -178,7 +166,7 @@
     "metric_label": "42.0 kg",
     "material": "AL 2024-T3 + AMS-S-8802 B-2 SEALANT",
     "scale": "1:6",
-    "svg_file": "blueprints/14_retractable_probe_and_drogue_inflight_refueling_probe.svg"
+    "svg_file": "blueprints/13_retractable_probe_and_drogue_inflight_refueling_probe.svg"
   },
   {
     "sheet_id": "PART-HW-06-VULCANCA",
@@ -190,7 +178,7 @@
     "metric_label": "245.0 kg",
     "material": "AL 7075-T651 AMS 4078",
     "scale": "1:8",
-    "svg_file": "blueprints/15_general_dynamics_m61a2_20mm_6_barrel_rotary_cannon_511_rd_drum.svg"
+    "svg_file": "blueprints/14_general_dynamics_m61a2_20mm_6_barrel_rotary_cannon_511_rd_drum.svg"
   },
   {
     "sheet_id": "PART-HW-07-AVIONICS",
@@ -202,7 +190,7 @@
     "metric_label": "165.0 kg",
     "material": "AL 6061-T6 CHASSIS / ARINC 404A",
     "scale": "1:5",
-    "svg_file": "blueprints/16_integrated_core_processor_pao_liquid_cooling_ecs_rack.svg"
+    "svg_file": "blueprints/15_integrated_core_processor_pao_liquid_cooling_ecs_rack.svg"
   },
   {
     "sheet_id": "PART-HW-08-FWDFUELT",
@@ -214,7 +202,7 @@
     "metric_label": "1343.0 kg",
     "material": "AL 2024-T3 + AMS-S-8802 B-2 SEALANT",
     "scale": "1:10",
-    "svg_file": "blueprints/17_internal_fuselage_conformal_fuel_tank.svg"
+    "svg_file": "blueprints/16_internal_fuselage_conformal_fuel_tank.svg"
   },
   {
     "sheet_id": "PART-HW-09-FUELMANI",
@@ -226,7 +214,7 @@
     "metric_label": "14.0 kg",
     "material": "AL 2024-T3 + AMS-S-8802 B-2 SEALANT",
     "scale": "1:8",
-    "svg_file": "blueprints/18_braided_ti_6al_4v_high_pressure_fuel_transfer_line_boost_manifold.svg"
+    "svg_file": "blueprints/17_braided_ti_6al_4v_high_pressure_fuel_transfer_line_boost_manifold.svg"
   },
   {
     "sheet_id": "PART-HW-10-BLEEDAIR",
@@ -238,7 +226,7 @@
     "metric_label": "48.0 kg",
     "material": "AL 7075-T651 AMS 4078",
     "scale": "1:6",
-    "svg_file": "blueprints/19_high_pressure_titanium_engine_bleed_air_anti_ice_duct.svg"
+    "svg_file": "blueprints/18_high_pressure_titanium_engine_bleed_air_anti_ice_duct.svg"
   },
   {
     "sheet_id": "PART-HW-11-AFTFUELT",
@@ -250,7 +238,7 @@
     "metric_label": "1343.0 kg",
     "material": "AL 2024-T3 + AMS-S-8802 B-2 SEALANT",
     "scale": "1:10",
-    "svg_file": "blueprints/20_internal_fuselage_conformal_fuel_tank.svg"
+    "svg_file": "blueprints/19_internal_fuselage_conformal_fuel_tank.svg"
   },
   {
     "sheet_id": "PART-HW-12-MAINWEAP",
@@ -262,7 +250,7 @@
     "metric_label": "1180.0 kg",
     "material": "AL 7075-T651 AMS 4078",
     "scale": "1:20",
-    "svg_file": "blueprints/21_main_ventral_internal_weapons_bay_6x_aim_120d.svg"
+    "svg_file": "blueprints/20_main_ventral_internal_weapons_bay_6x_aim_120d.svg"
   },
   {
     "sheet_id": "PART-HW-13-MAINGEAR",
@@ -274,7 +262,7 @@
     "metric_label": "530.0 kg",
     "material": "300M ULTRA-HIGH-STRENGTH STEEL",
     "scale": "1:6",
-    "svg_file": "blueprints/22_retractable_main_landing_gear_wheel_well.svg"
+    "svg_file": "blueprints/21_retractable_main_landing_gear_wheel_well.svg"
   },
   {
     "sheet_id": "PART-HW-14-FCSACTUA",
@@ -286,7 +274,7 @@
     "metric_label": "29.0 kg",
     "material": "AL 6061-T6 CHASSIS / ARINC 404A",
     "scale": "1:3",
-    "svg_file": "blueprints/23_moog_parker_5000_psi_electro_hydrostatic_actuator_eha.svg"
+    "svg_file": "blueprints/22_moog_parker_5000_psi_electro_hydrostatic_actuator_eha.svg"
   },
   {
     "sheet_id": "PART-HW-15-HYDRESER",
@@ -298,7 +286,7 @@
     "metric_label": "38.0 kg",
     "material": "300M ULTRA-HIGH-STRENGTH STEEL",
     "scale": "1:3",
-    "svg_file": "blueprints/24_5_000_psi_titanium_bootstrap_hydraulic_reservoir.svg"
+    "svg_file": "blueprints/23_5_000_psi_titanium_bootstrap_hydraulic_reservoir.svg"
   },
   {
     "sheet_id": "PART-HW-16-ALE47CM",
@@ -310,7 +298,7 @@
     "metric_label": "56.0 kg",
     "material": "AL 7075-T651 AMS 4078",
     "scale": "1:3",
-    "svg_file": "blueprints/25_an_ale_47_countermeasure_chaff_flare_dispenser_pod.svg"
+    "svg_file": "blueprints/24_an_ale_47_countermeasure_chaff_flare_dispenser_pod.svg"
   },
   {
     "sheet_id": "PART-HW-17-DSISDUCT",
@@ -322,7 +310,7 @@
     "metric_label": "370.0 kg",
     "material": "AL 7075-T651 AMS 4078",
     "scale": "1:25",
-    "svg_file": "blueprints/26_diverterless_supersonic_inlet_dsi_s_duct.svg"
+    "svg_file": "blueprints/25_diverterless_supersonic_inlet_dsi_s_duct.svg"
   },
   {
     "sheet_id": "PART-HW-18-MAINENGI",
@@ -334,7 +322,7 @@
     "metric_label": "2220.0 kg",
     "material": "TI-6AL-4V / INCONEL 718 HOT SECTION",
     "scale": "1:20",
-    "svg_file": "blueprints/27_ge_aerospace_f414_ge_400_afterburning_turbofan.svg"
+    "svg_file": "blueprints/26_ge_aerospace_f414_ge_400_afterburning_turbofan.svg"
   },
   {
     "sheet_id": "PART-HW-19-EXHAUSTS",
@@ -346,7 +334,7 @@
     "metric_label": "270.0 kg",
     "material": "AL 7075-T651 AMS 4078",
     "scale": "1:10",
-    "svg_file": "blueprints/28_titanium_insulated_exhaust_tailpipe_ejector_shroud.svg"
+    "svg_file": "blueprints/27_titanium_insulated_exhaust_tailpipe_ejector_shroud.svg"
   },
   {
     "sheet_id": "PART-HW-20-DORSALSP",
@@ -358,7 +346,7 @@
     "metric_label": "48.0 kg",
     "material": "IM7/8552 CFRP + TI-6AL-4V HINGE",
     "scale": "1:8",
-    "svg_file": "blueprints/29_dorsal_hydraulic_split_speedbrake_panel_actuator.svg"
+    "svg_file": "blueprints/28_dorsal_hydraulic_split_speedbrake_panel_actuator.svg"
   },
   {
     "sheet_id": "PART-HW-21-ARRESTIN",
@@ -370,7 +358,7 @@
     "metric_label": "96.0 kg",
     "material": "300M FORGED STEEL + 17-4PH SHOE",
     "scale": "1:8",
-    "svg_file": "blueprints/30_carrier_emergency_runway_arresting_tailhook_assembly.svg"
+    "svg_file": "blueprints/29_carrier_emergency_runway_arresting_tailhook_assembly.svg"
   },
   {
     "sheet_id": "PART-AERO-LOADS-001",
@@ -382,7 +370,7 @@
     "metric_label": "+9/-3G",
     "material": "CFRP IM7/8552 + Ti-6Al-4V",
     "scale": "1:10",
-    "svg_file": "blueprints/31_aero_loads_area_rule_vn.svg"
+    "svg_file": "blueprints/30_aero_loads_area_rule_vn.svg"
   },
   {
     "sheet_id": "PART-SYS-PLUMBING-001",
@@ -394,6 +382,6 @@
     "metric_label": "1:50",
     "material": "CFRP IM7/8552 + Ti-6Al-4V",
     "scale": "1:50",
-    "svg_file": "blueprints/32_systems_plumbing_bom.svg"
+    "svg_file": "blueprints/31_systems_plumbing_bom.svg"
   }
 ]
