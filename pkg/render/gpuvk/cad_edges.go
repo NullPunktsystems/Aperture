@@ -55,39 +55,128 @@ type CADEdge struct {
 	IsCrease     bool
 }
 
-type weldPosKey [3]int64
-
-type cadEdgeKey struct {
-	a, b weldPosKey
+type weldPosKey32 struct {
+	x, y, z int32
 }
 
-type cadEdgeAccum struct {
-	p0, p1    [3]float32
-	n0        [3]float32
-	nSum      [3]float32
-	centroid  [3]float32
-	comp0     uint32
-	count     int
-	isCrease  bool
-	partBound bool
+type weldSlot struct {
+	key      weldPosKey32
+	idPlus1  uint32 // 0 = empty slot, otherwise vertex ID + 1
 }
 
-func quantizeCADPos(p [3]float32) weldPosKey {
-	return weldPosKey{
-		int64(math.Round(float64(p[0]) * cadEdgeWeldScale)),
-		int64(math.Round(float64(p[1]) * cadEdgeWeldScale)),
-		int64(math.Round(float64(p[2]) * cadEdgeWeldScale)),
+type weldTable struct {
+	slots  []weldSlot
+	pos    [][3]float32
+	mask   uint64
+	nextID uint32
+}
+
+func nextPow2(n int) int {
+	p := 64
+	for p < n {
+		p <<= 1
+	}
+	return p
+}
+
+func newWeldTable(nTris int) weldTable {
+	// Closed triangle meshes have ~nTris/2 unique vertices; size to nextPow2(nTris*2)
+	// for ~0.25 load factor (minimal linear-probe chains).
+	sz := nextPow2(nTris * 2)
+	return weldTable{
+		slots: make([]weldSlot, sz),
+		pos:   make([][3]float32, 0, nTris/2+64),
+		mask:  uint64(sz - 1),
 	}
 }
 
-func lessWeldKey(a, b weldPosKey) bool {
-	if a[0] != b[0] {
-		return a[0] < b[0]
+func hashWeldKey32(k weldPosKey32) uint64 {
+	h := uint64(uint32(k.x))*0x9E3779B185EBCA87 ^
+		uint64(uint32(k.y))*0xC2B2AE3D27D4EB4F ^
+		uint64(uint32(k.z))*0x165667B19E3779F9
+	return h ^ (h >> 32)
+}
+
+func (wt *weldTable) grow() {
+	old := wt.slots
+	newSz := len(old) * 2
+	slots := make([]weldSlot, newSz)
+	mask := uint64(newSz - 1)
+	for i := range old {
+		s := old[i]
+		if s.idPlus1 == 0 {
+			continue
+		}
+		p := hashWeldKey32(s.key) & mask
+		for slots[p].idPlus1 != 0 {
+			p = (p + 1) & mask
+		}
+		slots[p] = s
 	}
-	if a[1] != b[1] {
-		return a[1] < b[1]
+	wt.slots = slots
+	wt.mask = mask
+}
+
+func (wt *weldTable) intern(x, y, z float32) uint32 {
+	k := weldPosKey32{
+		x: int32(math.Round(float64(x) * cadEdgeWeldScale)),
+		y: int32(math.Round(float64(y) * cadEdgeWeldScale)),
+		z: int32(math.Round(float64(z) * cadEdgeWeldScale)),
 	}
-	return a[2] < b[2]
+	slots := wt.slots
+	mask := wt.mask
+	p := hashWeldKey32(k) & mask
+	for {
+		s := &slots[p]
+		if s.idPlus1 == 0 {
+			id := wt.nextID
+			wt.nextID++
+			s.key = k
+			s.idPlus1 = id + 1
+			wt.pos = append(wt.pos, [3]float32{x, y, z})
+			if int(wt.nextID)*10 >= len(slots)*7 {
+				wt.grow()
+			}
+			return id
+		}
+		if s.key == k {
+			return s.idPlus1 - 1
+		}
+		p = (p + 1) & mask
+	}
+}
+
+const (
+	cadEdgeFlagCrease    uint8 = 1 << 0
+	cadEdgeFlagPartBound uint8 = 1 << 1
+)
+
+type cadEdgeRec struct {
+	n0       [3]float32
+	nSum     [3]float32
+	centroid [3]float32
+	next     int32 // 1-based index into recs for next edge sharing vertex va (0 = end)
+	va       uint32
+	vb       uint32
+	comp0    uint32
+	count    uint16
+	flags    uint8
+}
+
+// edgeAdjacency indexes undirected edges (va < vb) via a per-vertex singly-linked
+// list into a flat []cadEdgeRec slice. Because triangle meshes have average degree ~6,
+// each vertex's list averages ~3 entries, eliminating the 4 MB edge hash table.
+type edgeAdjacency struct {
+	head []int32 // 1-based index into recs per welded vertex ID (0 = empty)
+	recs []cadEdgeRec
+}
+
+func newEdgeAdjacency(numVerts, nTris int) edgeAdjacency {
+	expectedEdges := nTris + nTris/2 + nTris/8
+	return edgeAdjacency{
+		head: make([]int32, numVerts),
+		recs: make([]cadEdgeRec, 0, expectedEdges),
+	}
 }
 
 func triFaceNormal(v0, v1, v2 [3]float32) ([3]float32, bool) {
@@ -100,30 +189,78 @@ func triFaceNormal(v0, v1, v2 [3]float32) ([3]float32, bool) {
 	if l <= cadEdgeMinNormLen {
 		return [3]float32{}, false
 	}
-	return [3]float32{nx / l, ny / l, nz / l}, true
+	invL := 1.0 / l
+	return [3]float32{nx * invL, ny * invL, nz * invL}, true
 }
 
-func resolveEdgeOffsetNormal(acc *cadEdgeAccum) [3]float32 {
-	bx, by, bz := acc.nSum[0], acc.nSum[1], acc.nSum[2]
+func resolveEdgeOffsetNormal(rec *cadEdgeRec, p0, p1 [3]float32) [3]float32 {
+	bx, by, bz := rec.nSum[0], rec.nSum[1], rec.nSum[2]
 	bl := float32(math.Sqrt(float64(bx*bx + by*by + bz*bz)))
 	if bl > 1e-4 {
-		return [3]float32{bx / bl, by / bl, bz / bl}
+		invBL := 1.0 / bl
+		return [3]float32{bx * invBL, by * invBL, bz * invBL}
 	}
 	// Knife-edge fallback (e.g. 180 deg trailing edge): offset outward away from triangle centroid.
-	mx := 0.5 * (acc.p0[0] + acc.p1[0])
-	my := 0.5 * (acc.p0[1] + acc.p1[1])
-	mz := 0.5 * (acc.p0[2] + acc.p1[2])
-	ox, oy, oz := mx-acc.centroid[0], my-acc.centroid[1], mz-acc.centroid[2]
+	mx := 0.5 * (p0[0] + p1[0])
+	my := 0.5 * (p0[1] + p1[1])
+	mz := 0.5 * (p0[2] + p1[2])
+	ox, oy, oz := mx-rec.centroid[0], my-rec.centroid[1], mz-rec.centroid[2]
 	ol := float32(math.Sqrt(float64(ox*ox + oy*oy + oz*oz)))
 	if ol > 1e-5 {
-		return [3]float32{ox / ol, oy / ol, oz / ol}
+		invOL := 1.0 / ol
+		return [3]float32{ox * invOL, oy * invOL, oz * invOL}
 	}
-	return acc.n0
+	return rec.n0
 }
 
-func recordTriangleEdges(
-	edges map[cadEdgeKey]*cadEdgeAccum,
-	order *[]cadEdgeKey,
+func (ea *edgeAdjacency) recordEdge(
+	a, b uint32,
+	fn, cent [3]float32,
+	compID uint32,
+	cosThresh float32,
+) {
+	if a == b {
+		return
+	}
+	if b < a {
+		a, b = b, a
+	}
+	recs := ea.recs
+	for idx := ea.head[a]; idx != 0; idx = recs[idx-1].next {
+		rec := &recs[idx-1]
+		if rec.vb == b {
+			if rec.count < math.MaxUint16 {
+				rec.count++
+			}
+			rec.nSum[0] += fn[0]
+			rec.nSum[1] += fn[1]
+			rec.nSum[2] += fn[2]
+			if compID != 0 && rec.comp0 != 0 && compID != rec.comp0 {
+				rec.flags |= cadEdgeFlagPartBound
+			}
+			dot := rec.n0[0]*fn[0] + rec.n0[1]*fn[1] + rec.n0[2]*fn[2]
+			if dot <= cosThresh {
+				rec.flags |= cadEdgeFlagCrease
+			}
+			return
+		}
+	}
+	newIdx := int32(len(ea.recs) + 1)
+	ea.recs = append(ea.recs, cadEdgeRec{
+		n0:       fn,
+		nSum:     fn,
+		centroid: cent,
+		next:     ea.head[a],
+		va:       a,
+		vb:       b,
+		comp0:    compID,
+		count:    1,
+	})
+	ea.head[a] = newIdx
+}
+
+func (ea *edgeAdjacency) recordTriangle(
+	id0, id1, id2 uint32,
 	v0, v1, v2 [3]float32,
 	compID uint32,
 	cosThresh float32,
@@ -132,71 +269,32 @@ func recordTriangleEdges(
 	if !ok {
 		return
 	}
-	pts := [3][3]float32{v0, v1, v2}
-	keys := [3]weldPosKey{
-		quantizeCADPos(v0),
-		quantizeCADPos(v1),
-		quantizeCADPos(v2),
-	}
+	const inv3 = float32(1.0 / 3.0)
 	cent := [3]float32{
-		(v0[0] + v1[0] + v2[0]) / 3.0,
-		(v0[1] + v1[1] + v2[1]) / 3.0,
-		(v0[2] + v1[2] + v2[2]) / 3.0,
+		(v0[0] + v1[0] + v2[0]) * inv3,
+		(v0[1] + v1[1] + v2[1]) * inv3,
+		(v0[2] + v1[2] + v2[2]) * inv3,
 	}
-
-	for e := range 3 {
-		i0, i1 := e, (e+1)%3
-		ka, kb := keys[i0], keys[i1]
-		if ka == kb {
-			continue
-		}
-		pa, pb := pts[i0], pts[i1]
-		if lessWeldKey(kb, ka) {
-			ka, kb = kb, ka
-			pa, pb = pb, pa
-		}
-		ek := cadEdgeKey{a: ka, b: kb}
-		acc, exists := edges[ek]
-		if !exists {
-			edges[ek] = &cadEdgeAccum{
-				p0:       pa,
-				p1:       pb,
-				n0:       fn,
-				nSum:     fn,
-				centroid: cent,
-				comp0:    compID,
-				count:    1,
-			}
-			*order = append(*order, ek)
-			continue
-		}
-		acc.count++
-		acc.nSum[0] += fn[0]
-		acc.nSum[1] += fn[1]
-		acc.nSum[2] += fn[2]
-		if compID != 0 && acc.comp0 != 0 && compID != acc.comp0 {
-			acc.partBound = true
-		}
-		dot := acc.n0[0]*fn[0] + acc.n0[1]*fn[1] + acc.n0[2]*fn[2]
-		if dot <= cosThresh {
-			acc.isCrease = true
-		}
-	}
+	ea.recordEdge(id0, id1, fn, cent, compID, cosThresh)
+	ea.recordEdge(id1, id2, fn, cent, compID, cosThresh)
+	ea.recordEdge(id2, id0, fn, cent, compID, cosThresh)
 }
 
-func collectHardEdges(edges map[cadEdgeKey]*cadEdgeAccum, order []cadEdgeKey) []CADEdge {
-	out := make([]CADEdge, 0, len(order)/4)
-	for _, ek := range order {
-		acc := edges[ek]
-		isBoundary := acc.count == 1
-		isCrease := acc.isCrease || acc.count >= 3 || acc.partBound
+func collectHardEdges(recs []cadEdgeRec, weldPos [][3]float32) []CADEdge {
+	out := make([]CADEdge, 0, len(recs)/4)
+	for i := range recs {
+		rec := &recs[i]
+		isBoundary := rec.count == 1
+		isCrease := (rec.flags&(cadEdgeFlagCrease|cadEdgeFlagPartBound)) != 0 || rec.count >= 3
 		if !isBoundary && !isCrease {
 			continue
 		}
+		p0 := weldPos[rec.va]
+		p1 := weldPos[rec.vb]
 		out = append(out, CADEdge{
-			A:            acc.p0,
-			B:            acc.p1,
-			OffsetNormal: resolveEdgeOffsetNormal(acc),
+			A:            p0,
+			B:            p1,
+			OffsetNormal: resolveEdgeOffsetNormal(rec, p0, p1),
 			IsBoundary:   isBoundary,
 			IsCrease:     isCrease,
 		})
@@ -216,12 +314,36 @@ func ExtractCADHardEdges(tris []CADTriangle, creaseAngleDeg float64) []CADEdge {
 		creaseAngleDeg = DefaultCADCreaseAngleDeg
 	}
 	cosThresh := float32(math.Cos(creaseAngleDeg * math.Pi / 180.0))
-	edges := make(map[cadEdgeKey]*cadEdgeAccum, len(tris))
-	order := make([]cadEdgeKey, 0, len(tris))
-	for _, tri := range tris {
-		recordTriangleEdges(edges, &order, tri.V0, tri.V1, tri.V2, tri.ComponentID, cosThresh)
+
+	// Pass 1: weld unique vertex positions into dense uint32 IDs via a flat open-addressed table.
+	nTris := len(tris)
+	wt := newWeldTable(nTris)
+	vIDs := make([]uint32, nTris*3)
+	for t := range tris {
+		tri := &tris[t]
+		base := t * 3
+		vIDs[base] = wt.intern(tri.V0[0], tri.V0[1], tri.V0[2])
+		vIDs[base+1] = wt.intern(tri.V1[0], tri.V1[1], tri.V1[2])
+		vIDs[base+2] = wt.intern(tri.V2[0], tri.V2[1], tri.V2[2])
 	}
-	return collectHardEdges(edges, order)
+
+	// Pass 2: accumulate undirected edges in per-vertex adjacency lists backed by flat []cadEdgeRec.
+	ea := newEdgeAdjacency(int(wt.nextID), nTris)
+	for t := range tris {
+		tri := &tris[t]
+		base := t * 3
+		ea.recordTriangle(
+			vIDs[base],
+			vIDs[base+1],
+			vIDs[base+2],
+			tri.V0,
+			tri.V1,
+			tri.V2,
+			tri.ComponentID,
+			cosThresh,
+		)
+	}
+	return collectHardEdges(ea.recs, wt.pos)
 }
 
 // ExtractMeshCADHardEdges extracts CAD hard/boundary edges directly from a
@@ -235,22 +357,46 @@ func ExtractMeshCADHardEdges(m *scene.MeshBuffer, creaseAngleDeg float64) []CADE
 	}
 	cosThresh := float32(math.Cos(creaseAngleDeg * math.Pi / 180.0))
 	nTris := m.TriangleCount()
-	edges := make(map[cadEdgeKey]*cadEdgeAccum, nTris)
-	order := make([]cadEdgeKey, 0, nTris)
-	for t := range nTris {
-		vi0 := m.Indices[t*3]
-		vi1 := m.Indices[t*3+1]
-		vi2 := m.Indices[t*3+2]
-		v0 := [3]float32{m.Positions[vi0*3], m.Positions[vi0*3+1], m.Positions[vi0*3+2]}
-		v1 := [3]float32{m.Positions[vi1*3], m.Positions[vi1*3+1], m.Positions[vi1*3+2]}
-		v2 := [3]float32{m.Positions[vi2*3], m.Positions[vi2*3+1], m.Positions[vi2*3+2]}
-		var compID uint32
-		if t < len(m.ComponentID) {
-			compID = m.ComponentID[t]
-		}
-		recordTriangleEdges(edges, &order, v0, v1, v2, compID, cosThresh)
+	pos := m.Positions
+	indices := m.Indices
+	compIDs := m.ComponentID
+	nVerts := len(pos) / 3
+
+	// Pass 1: weld unique vertex positions once per vertex into dense uint32 IDs.
+	wt := newWeldTable(nTris)
+	vertIDs := make([]uint32, nVerts)
+	for v := range nVerts {
+		b := v * 3
+		vertIDs[v] = wt.intern(pos[b], pos[b+1], pos[b+2])
 	}
-	return collectHardEdges(edges, order)
+
+	// Pass 2: accumulate undirected edges in per-vertex adjacency lists backed by flat []cadEdgeRec.
+	ea := newEdgeAdjacency(int(wt.nextID), nTris)
+	for t := range nTris {
+		t3 := t * 3
+		vi0 := indices[t3]
+		vi1 := indices[t3+1]
+		vi2 := indices[t3+2]
+		p0b, p1b, p2b := vi0*3, vi1*3, vi2*3
+		v0 := [3]float32{pos[p0b], pos[p0b+1], pos[p0b+2]}
+		v1 := [3]float32{pos[p1b], pos[p1b+1], pos[p1b+2]}
+		v2 := [3]float32{pos[p2b], pos[p2b+1], pos[p2b+2]}
+		var compID uint32
+		if t < len(compIDs) {
+			compID = compIDs[t]
+		}
+		ea.recordTriangle(
+			vertIDs[vi0],
+			vertIDs[vi1],
+			vertIDs[vi2],
+			v0,
+			v1,
+			v2,
+			compID,
+			cosThresh,
+		)
+	}
+	return collectHardEdges(ea.recs, wt.pos)
 }
 
 // cadHardEdgeColor returns the crisp SolidWorks/CATIA ink color for the active

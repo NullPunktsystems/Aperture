@@ -70,17 +70,104 @@ func (m *MeshBuffer) ComputeBBox() {
 	m.BBox = b
 }
 
-type smoothVertKey struct {
+type smoothVertKey32 struct {
 	comp    uint32
-	x, y, z int64
+	x, y, z int32
 }
 
-func quantizeCoord(v float32) int64 {
-	f := float64(v)
-	if math.IsNaN(f) || math.IsInf(f, 0) {
-		return 0
+type smoothVertSlot struct {
+	key     smoothVertKey32
+	idPlus1 uint32 // 0 = empty, otherwise vertex ID + 1
+}
+
+type smoothVertTable struct {
+	slots []smoothVertSlot
+	head  []int32
+	mask  uint64
+}
+
+func nextSmoothPow2(n int) int {
+	p := 64
+	for p < n {
+		p <<= 1
 	}
-	return int64(math.Round(f * 1e4))
+	return p
+}
+
+func newSmoothVertTable(triCount int) smoothVertTable {
+	// Closed meshes have ~triCount/2 unique welded vertices; size to nextPow2(triCount*2)
+	// for ~0.25 load factor so linear probing averages ~1.1 steps.
+	sz := nextSmoothPow2(triCount * 2)
+	return smoothVertTable{
+		slots: make([]smoothVertSlot, sz),
+		head:  make([]int32, 0, triCount/2+64),
+		mask:  uint64(sz - 1),
+	}
+}
+
+func hashSmoothKey32(k smoothVertKey32) uint64 {
+	h := uint64(k.comp)*0x9E3779B185EBCA87 ^
+		uint64(uint32(k.x))*0xC2B2AE3D27D4EB4F ^
+		uint64(uint32(k.y))*0x165667B19E3779F9 ^
+		uint64(uint32(k.z))*0x85EBCA77C2B2AE63
+	return h ^ (h >> 32)
+}
+
+func (t *smoothVertTable) grow() {
+	old := t.slots
+	newSz := len(old) * 2
+	slots := make([]smoothVertSlot, newSz)
+	mask := uint64(newSz - 1)
+	for i := range old {
+		s := old[i]
+		if s.idPlus1 == 0 {
+			continue
+		}
+		p := hashSmoothKey32(s.key) & mask
+		for slots[p].idPlus1 != 0 {
+			p = (p + 1) & mask
+		}
+		slots[p] = s
+	}
+	t.slots = slots
+	t.mask = mask
+}
+
+func (t *smoothVertTable) intern(k smoothVertKey32) uint32 {
+	slots := t.slots
+	mask := t.mask
+	p := hashSmoothKey32(k) & mask
+	for {
+		s := &slots[p]
+		if s.idPlus1 == 0 {
+			id := uint32(len(t.head))
+			s.key = k
+			s.idPlus1 = id + 1
+			t.head = append(t.head, 0)
+			if len(t.head)*10 >= len(slots)*7 {
+				t.grow()
+			}
+			return id
+		}
+		if s.key == k {
+			return s.idPlus1 - 1
+		}
+		p = (p + 1) & mask
+	}
+}
+
+func quantizeCoord32(v float32) int32 {
+	f := float64(v)
+	if !(f > -2e5 && f < 2e5) {
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0
+		}
+		if f >= 2e5 {
+			return math.MaxInt32
+		}
+		return math.MinInt32
+	}
+	return int32(math.Round(f * 1e4))
 }
 
 func fallbackTriNormal(m *MeshBuffer, vIdx uint32) [3]float64 {
@@ -118,8 +205,13 @@ func (m *MeshBuffer) ComputeSmoothNormals(creaseAngleDeg float64) {
 	}
 	cosCrease := math.Cos(creaseAngleDeg * math.Pi / 180.0)
 
-	nVerts := len(m.Positions) / 3
-	canUpdateFlat := len(m.Normals) == len(m.Positions) && nVerts > 0
+	pos := m.Positions
+	indices := m.Indices
+	compIDs := m.ComponentID
+	normals := m.Normals
+	nPos := len(pos)
+	nVerts := nPos / 3
+	canUpdateFlat := len(normals) == nPos && nVerts > 0
 	var seenVert []bool
 	if canUpdateFlat {
 		seenVert = make([]bool, nVerts)
@@ -128,73 +220,87 @@ func (m *MeshBuffer) ComputeSmoothNormals(creaseAngleDeg float64) {
 	nCorners := triCount * 3
 	triUnitN := make([][3]float64, triCount)
 	triWeightedN := make([][3]float64, triCount)
-	cornerKeys := make([]smoothVertKey, nCorners)
-
-	head := make(map[smoothVertKey]int32, triCount)
+	cornerVID := make([]uint32, nCorners)
 	next := make([]int32, nCorners)
-	triOf := make([]int32, nCorners)
+	vt := newSmoothVertTable(triCount)
 
 	for t := 0; t < triCount; t++ {
-		i0, i1, i2 := m.Indices[t*3], m.Indices[t*3+1], m.Indices[t*3+2]
+		t3 := t * 3
+		i0, i1, i2 := indices[t3], indices[t3+1], indices[t3+2]
 		var comp uint32
-		if t < len(m.ComponentID) {
-			comp = m.ComponentID[t]
+		if t < len(compIDs) {
+			comp = compIDs[t]
 		}
 
 		if canUpdateFlat {
-			for _, vi := range [3]uint32{i0, i1, i2} {
-				if int(vi) >= nVerts || seenVert[vi] {
+			if int(i0) >= nVerts || seenVert[i0] {
+				canUpdateFlat = false
+			} else {
+				seenVert[i0] = true
+				if int(i1) >= nVerts || seenVert[i1] {
 					canUpdateFlat = false
-					break
+				} else {
+					seenVert[i1] = true
+					if int(i2) >= nVerts || seenVert[i2] {
+						canUpdateFlat = false
+					} else {
+						seenVert[i2] = true
+					}
 				}
-				seenVert[vi] = true
 			}
 		}
 
-		if int(i0)*3+2 >= len(m.Positions) || int(i1)*3+2 >= len(m.Positions) || int(i2)*3+2 >= len(m.Positions) {
+		b0, b1, b2 := int(i0)*3, int(i1)*3, int(i2)*3
+		if b0+2 >= nPos || b1+2 >= nPos || b2+2 >= nPos {
 			triUnitN[t] = fallbackTriNormal(m, i0)
 			continue
 		}
 
-		p0 := math3d.Vec3{
-			X: float64(m.Positions[i0*3]),
-			Y: float64(m.Positions[i0*3+1]),
-			Z: float64(m.Positions[i0*3+2]),
-		}
-		p1 := math3d.Vec3{
-			X: float64(m.Positions[i1*3]),
-			Y: float64(m.Positions[i1*3+1]),
-			Z: float64(m.Positions[i1*3+2]),
-		}
-		p2 := math3d.Vec3{
-			X: float64(m.Positions[i2*3]),
-			Y: float64(m.Positions[i2*3+1]),
-			Z: float64(m.Positions[i2*3+2]),
-		}
+		p0x, p0y, p0z := float64(pos[b0]), float64(pos[b0+1]), float64(pos[b0+2])
+		e1x, e1y, e1z := float64(pos[b1])-p0x, float64(pos[b1+1])-p0y, float64(pos[b1+2])-p0z
+		e2x, e2y, e2z := float64(pos[b2])-p0x, float64(pos[b2+1])-p0y, float64(pos[b2+2])-p0z
 
-		cross := p1.Sub(p0).Cross(p2.Sub(p0))
-		cLen := cross.Norm()
-		if cLen > 1e-12 && !math.IsNaN(cLen) && !math.IsInf(cLen, 0) {
-			triUnitN[t] = [3]float64{cross.X / cLen, cross.Y / cLen, cross.Z / cLen}
-			triWeightedN[t] = [3]float64{cross.X, cross.Y, cross.Z}
+		cx := e1y*e2z - e1z*e2y
+		cy := e1z*e2x - e1x*e2z
+		cz := e1x*e2y - e1y*e2x
+		cLen := math.Sqrt(cx*cx + cy*cy + cz*cz)
+		if cLen > 1e-12 && !math.IsInf(cLen, 0) {
+			invLen := 1.0 / cLen
+			triUnitN[t] = [3]float64{cx * invLen, cy * invLen, cz * invLen}
+			triWeightedN[t] = [3]float64{cx, cy, cz}
 		} else {
 			triUnitN[t] = fallbackTriNormal(m, i0)
 		}
 
-		idxs := [3]uint32{i0, i1, i2}
-		for k, vi := range idxs {
-			cIdx := t*3 + k
-			key := smoothVertKey{
-				comp: comp,
-				x:    quantizeCoord(m.Positions[vi*3]),
-				y:    quantizeCoord(m.Positions[vi*3+1]),
-				z:    quantizeCoord(m.Positions[vi*3+2]),
-			}
-			cornerKeys[cIdx] = key
-			next[cIdx] = head[key]
-			triOf[cIdx] = int32(t)
-			head[key] = int32(cIdx + 1)
-		}
+		vid0 := vt.intern(smoothVertKey32{
+			comp: comp,
+			x:    quantizeCoord32(pos[b0]),
+			y:    quantizeCoord32(pos[b0+1]),
+			z:    quantizeCoord32(pos[b0+2]),
+		})
+		cornerVID[t3] = vid0
+		next[t3] = vt.head[vid0]
+		vt.head[vid0] = int32(t3 + 1)
+
+		vid1 := vt.intern(smoothVertKey32{
+			comp: comp,
+			x:    quantizeCoord32(pos[b1]),
+			y:    quantizeCoord32(pos[b1+1]),
+			z:    quantizeCoord32(pos[b1+2]),
+		})
+		cornerVID[t3+1] = vid1
+		next[t3+1] = vt.head[vid1]
+		vt.head[vid1] = int32(t3 + 2)
+
+		vid2 := vt.intern(smoothVertKey32{
+			comp: comp,
+			x:    quantizeCoord32(pos[b2]),
+			y:    quantizeCoord32(pos[b2+1]),
+			z:    quantizeCoord32(pos[b2+2]),
+		})
+		cornerVID[t3+2] = vid2
+		next[t3+2] = vt.head[vid2]
+		vt.head[vid2] = int32(t3 + 3)
 	}
 
 	if cap(m.SmoothNormals) >= nCorners {
@@ -202,17 +308,19 @@ func (m *MeshBuffer) ComputeSmoothNormals(creaseAngleDeg float64) {
 	} else {
 		m.SmoothNormals = make([][3]float32, nCorners)
 	}
+	smoothNormals := m.SmoothNormals
+	head := vt.head
 
 	for t := 0; t < triCount; t++ {
 		uN := triUnitN[t]
+		t3 := t * 3
 		for k := 0; k < 3; k++ {
-			cIdx := t*3 + k
+			cIdx := t3 + k
 			var accX, accY, accZ float64
-			for e := head[cornerKeys[cIdx]]; e != 0; e = next[e-1] {
-				nt := triOf[e-1]
+			for e := head[cornerVID[cIdx]]; e != 0; e = next[e-1] {
+				nt := (e - 1) / 3
 				nU := triUnitN[nt]
-				dot := uN[0]*nU[0] + uN[1]*nU[1] + uN[2]*nU[2]
-				if dot >= cosCrease {
+				if uN[0]*nU[0]+uN[1]*nU[1]+uN[2]*nU[2] >= cosCrease {
 					wN := triWeightedN[nt]
 					accX += wN[0]
 					accY += wN[1]
@@ -222,17 +330,18 @@ func (m *MeshBuffer) ComputeSmoothNormals(creaseAngleDeg float64) {
 
 			accLen := math.Sqrt(accX*accX + accY*accY + accZ*accZ)
 			var out [3]float32
-			if accLen > 1e-12 && !math.IsNaN(accLen) && !math.IsInf(accLen, 0) {
-				out = [3]float32{float32(accX / accLen), float32(accY / accLen), float32(accZ / accLen)}
+			if accLen > 1e-12 && !math.IsInf(accLen, 0) {
+				invAcc := 1.0 / accLen
+				out = [3]float32{float32(accX * invAcc), float32(accY * invAcc), float32(accZ * invAcc)}
 			} else {
 				out = [3]float32{float32(uN[0]), float32(uN[1]), float32(uN[2])}
 			}
-			m.SmoothNormals[cIdx] = out
+			smoothNormals[cIdx] = out
 			if canUpdateFlat {
-				vi := m.Indices[cIdx]
-				m.Normals[vi*3] = out[0]
-				m.Normals[vi*3+1] = out[1]
-				m.Normals[vi*3+2] = out[2]
+				vb := indices[cIdx] * 3
+				normals[vb] = out[0]
+				normals[vb+1] = out[1]
+				normals[vb+2] = out[2]
 			}
 		}
 	}
@@ -485,15 +594,54 @@ func BuildAircraftPreviewMesh(m *model.AircraftModel) *MeshBuffer {
 	})
 }
 
+func estimatePreviewMeshTriangles(m *model.AircraftModel) int {
+	if m == nil {
+		return 0
+	}
+	est := 0
+	for _, f := range m.Geometry.Fuselages {
+		nSec := len(f.Sections)
+		if nSec < 2 {
+			continue
+		}
+		if f.IsCanopy() || f.OpenLoop {
+			est += (nSec-1)*6*fuselageOpenSegs*4 + fuselageOpenSegs*8
+		} else {
+			est += (nSec-1)*6*fuselageClosedSegs*2 + fuselageClosedSegs*16
+		}
+	}
+	for _, w := range m.Geometry.Wings {
+		nSec := len(w.Sections)
+		if nSec < 2 {
+			continue
+		}
+		sides := 1
+		if w.Symmetric {
+			sides = 2
+		}
+		// Fixed wingbox + control surfaces + clevis brackets + fairings.
+		est += sides * ((nSec*wingSpanSubdivs+8)*wingAirfoilChordPts*4 + 2400)
+	}
+	return est
+}
+
 // BuildAircraftPreviewMeshWithControls constructs a watertight 3D CAD preview
 // mesh with live or parked control-surface deflections rotated around each
 // physically separated control surface's exact swept 3D hinge line.
 func BuildAircraftPreviewMeshWithControls(m *model.AircraftModel, defl ControlDeflections) *MeshBuffer {
-	mb := &MeshBuffer{BBox: math3d.EmptyBBox3()}
 	if m == nil {
-		return mb
+		return &MeshBuffer{BBox: math3d.EmptyBBox3()}
 	}
-	mb.RevisionID = string(m.Revision)
+	estTris := estimatePreviewMeshTriangles(m)
+	mb := &MeshBuffer{
+		RevisionID:  string(m.Revision),
+		Positions:   make([]float32, 0, estTris*9),
+		Normals:     make([]float32, 0, estTris*9),
+		Indices:     make([]uint32, 0, estTris*3),
+		ComponentID: make([]uint32, 0, estTris),
+		PanelID:     make([]uint32, 0, estTris),
+		BBox:        math3d.EmptyBBox3(),
+	}
 	compID := uint32(1)
 	panelID := uint32(1)
 
@@ -594,12 +742,27 @@ func rotateMeshRangeAbout(mb *MeshBuffer, startTri, endTri int, pivot, rotDeg ma
 }
 
 func appendTri(mb *MeshBuffer, p0, p1, p2 math3d.Vec3, compID, panelID uint32) {
-	n := p1.Sub(p0).Cross(p2.Sub(p0)).Normalized()
-	base := uint32(len(mb.Positions) / 3)
-	for _, p := range [3]math3d.Vec3{p0, p1, p2} {
-		mb.Positions = append(mb.Positions, float32(p.X), float32(p.Y), float32(p.Z))
-		mb.Normals = append(mb.Normals, float32(n.X), float32(n.Y), float32(n.Z))
+	e1x, e1y, e1z := p1.X-p0.X, p1.Y-p0.Y, p1.Z-p0.Z
+	e2x, e2y, e2z := p2.X-p0.X, p2.Y-p0.Y, p2.Z-p0.Z
+	nx := e1y*e2z - e1z*e2y
+	ny := e1z*e2x - e1x*e2z
+	nz := e1x*e2y - e1y*e2x
+	var fnx, fny, fnz float32
+	if l := math.Sqrt(nx*nx + ny*ny + nz*nz); l > 1e-12 {
+		invL := 1.0 / l
+		fnx, fny, fnz = float32(nx*invL), float32(ny*invL), float32(nz*invL)
 	}
+	base := uint32(len(mb.Positions) / 3)
+	mb.Positions = append(mb.Positions,
+		float32(p0.X), float32(p0.Y), float32(p0.Z),
+		float32(p1.X), float32(p1.Y), float32(p1.Z),
+		float32(p2.X), float32(p2.Y), float32(p2.Z),
+	)
+	mb.Normals = append(mb.Normals,
+		fnx, fny, fnz,
+		fnx, fny, fnz,
+		fnx, fny, fnz,
+	)
 	mb.Indices = append(mb.Indices, base, base+1, base+2)
 	mb.ComponentID = append(mb.ComponentID, compID)
 	mb.PanelID = append(mb.PanelID, panelID)
@@ -1186,11 +1349,16 @@ func newClosedRunSplines(secs []model.FuselageSection, nSeg int) fuselageRunSpli
 }
 
 func (rs *fuselageRunSplines) evalClosedRing(origin math3d.Vec3, bay int, t float64, nSeg int) []math3d.Vec3 {
+	pts := make([]math3d.Vec3, nSeg)
+	rs.evalClosedRingInto(origin, bay, t, nSeg, pts)
+	return pts
+}
+
+func (rs *fuselageRunSplines) evalClosedRingInto(origin math3d.Vec3, bay int, t float64, nSeg int, pts []math3d.Vec3) {
 	s0, s1 := rs.secs[bay], rs.secs[bay+1]
 	x := rs.xs[bay] + t*(rs.xs[bay+1]-rs.xs[bay])
 	cz := rs.czSpline.evalBay(bay, t)
 
-	pts := make([]math3d.Vec3, nSeg)
 	if rs.anyContour {
 		for k := 0; k < nSeg; k++ {
 			y := rs.ySplines[k].evalBay(bay, t)
@@ -1201,7 +1369,7 @@ func (rs *fuselageRunSplines) evalClosedRing(origin math3d.Vec3, bay int, t floa
 				Z: origin.Z + cz + z,
 			}
 		}
-		return pts
+		return
 	}
 
 	w := math.Max(0, rs.wSpline.evalBay(bay, t))
@@ -1240,7 +1408,6 @@ func (rs *fuselageRunSplines) evalClosedRing(origin math3d.Vec3, bay int, t floa
 			Z: origin.Z + cz + z,
 		}
 	}
-	return pts
 }
 
 func newOpenRunSplines(
@@ -1488,17 +1655,19 @@ func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID
 	const nSeg = fuselageClosedSegs
 	if !anySectionOpen {
 		rs := newClosedRunSplines(f.Sections, nSeg)
-		prev := rs.evalClosedRing(f.OriginCAD, 0, 0.0, nSeg)
+		prev := make([]math3d.Vec3, nSeg)
+		cur := make([]math3d.Vec3, nSeg)
+		rs.evalClosedRingInto(f.OriginCAD, 0, 0.0, nSeg, prev)
 		for i := 0; i < len(f.Sections)-1; i++ {
 			subs := baySubdivisions(f, f.Sections[i], f.Sections[i+1], i)
 			for sub := 1; sub <= subs; sub++ {
 				t := float64(sub) / float64(subs)
-				cur := rs.evalClosedRing(f.OriginCAD, i, t, nSeg)
+				rs.evalClosedRingInto(f.OriginCAD, i, t, nSeg, cur)
 				for k := 0; k < nSeg; k++ {
 					kn := (k + 1) % nSeg
 					appendQuad(mb, prev[k], prev[kn], cur[kn], cur[k], compID, panelID)
 				}
-				prev = cur
+				prev, cur = cur, prev
 			}
 		}
 		if f.OpenNose {
@@ -1684,17 +1853,19 @@ func appendMixedOpenClosedFuselage(
 
 		if !isOpen {
 			rs := newClosedRunSplines(runSecs, nSeg)
-			prev := rs.evalClosedRing(f.OriginCAD, 0, 0.0, nSeg)
+			prev := make([]math3d.Vec3, nSeg)
+			cur := make([]math3d.Vec3, nSeg)
+			rs.evalClosedRingInto(f.OriginCAD, 0, 0.0, nSeg, prev)
 			for b := 0; b <= runEnd-runStart; b++ {
 				subs := baySubdivisions(f, runSecs[b], runSecs[b+1], runStart+b)
 				for sub := 1; sub <= subs; sub++ {
 					t := float64(sub) / float64(subs)
-					cur := rs.evalClosedRing(f.OriginCAD, b, t, nSeg)
+					rs.evalClosedRingInto(f.OriginCAD, b, t, nSeg, cur)
 					for k := 0; k < nSeg; k++ {
 						kn := (k + 1) % nSeg
 						appendQuad(mb, prev[k], prev[kn], cur[kn], cur[k], compID, panelID)
 					}
-					prev = cur
+					prev, cur = cur, prev
 				}
 			}
 			runStart = runEnd + 1
@@ -2021,6 +2192,15 @@ func evalAirfoilProfile(spec model.AirfoilSpec, chord float64, us []float64) (zU
 	n := len(us)
 	zUpper = make([]float64, n)
 	zLower = make([]float64, n)
+	evalAirfoilProfileInto(spec, chord, us, zUpper, zLower)
+	return zUpper, zLower
+}
+
+func evalAirfoilProfileInto(spec model.AirfoilSpec, chord float64, us, zUpper, zLower []float64) {
+	n := len(us)
+	if n == 0 {
+		return
+	}
 
 	tc := 0.10
 	var maxCamber, camberPos float64
@@ -2078,7 +2258,6 @@ func evalAirfoilProfile(spec model.AirfoilSpec, chord float64, us []float64) (zU
 	}
 	zUpper[0], zLower[0] = 0, 0
 	zUpper[n-1], zLower[n-1] = 0, 0
-	return zUpper, zLower
 }
 
 var wingChordBaseU = func() []float64 {
@@ -2868,12 +3047,38 @@ func appendWingWithControls(mb *MeshBuffer, w model.WingSpec, compID uint32, pan
 		sStops = sortedUniqueFracs(sStops, 0.0005)
 
 		// 1. Emit fixed wingbox skin with physical cutouts & sealed cove bulkhead walls.
+		// Reuse airfoil profile scratch slices across subdivisions within each bay.
+		zu0 := make([]float64, nChord)
+		zl0 := make([]float64, nChord)
+		zu1 := make([]float64, nChord)
+		zl1 := make([]float64, nChord)
+		cachedBay := -1
+		evalStationPointsInto := func(st wingStationSample, uPts, lPts []math3d.Vec3) {
+			if st.bayIdx != cachedBay {
+				a0, a1 := anchors[st.bayIdx], anchors[st.bayIdx+1]
+				evalAirfoilProfileInto(a0.airfoil, a0.chord, us, zu0, zl0)
+				evalAirfoilProfileInto(a1.airfoil, a1.chord, us, zu1, zl1)
+				cachedBay = st.bayIdx
+			}
+			for j, u := range us {
+				zu := zu0[j] + st.bayV*(zu1[j]-zu0[j])
+				zl := zl0[j] + st.bayV*(zl1[j]-zl0[j])
+				px := st.xs + u*st.chord
+				uPts[j] = math3d.Vec3{X: px, Y: st.ys + st.ny*zu, Z: st.zs + st.nz*zu}
+				lPts[j] = math3d.Vec3{X: px, Y: st.ys + st.ny*zl, Z: st.zs + st.nz*zl}
+			}
+		}
+
+		prevU := make([]math3d.Vec3, nChord)
+		prevL := make([]math3d.Vec3, nChord)
+		curU := make([]math3d.Vec3, nChord)
+		curL := make([]math3d.Vec3, nChord)
 		prevSt := evalWingStationAtS(anchors, sStops[0])
-		prevU, prevL := evalStationPoints(anchors, prevSt, us)
+		evalStationPointsInto(prevSt, prevU, prevL)
 		for si := 1; si < len(sStops); si++ {
 			sMid := 0.5 * (sStops[si-1] + sStops[si])
 			curSt := evalWingStationAtS(anchors, sStops[si])
-			curU, curL := evalStationPoints(anchors, curSt, us)
+			evalStationPointsInto(curSt, curU, curL)
 
 			jMin, jMax := 0, nChord-1
 			var hasLECut, hasTECut bool
@@ -2919,7 +3124,8 @@ func appendWingWithControls(mb *MeshBuffer, w model.WingSpec, compID uint32, pan
 					appendQuadTagged(mb, prevU[jMin], prevL[jMin], curL[jMin], curU[jMin], compID, panelID, PanelFlagHingeGroove)
 				}
 			}
-			prevU, prevL = curU, curL
+			prevU, curU = curU, prevU
+			prevL, curL = curL, prevL
 		}
 
 		// Close outboard wingtip cap.
