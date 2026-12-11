@@ -1976,16 +1976,19 @@ func evalAirfoilProfile(spec model.AirfoilSpec, chord float64, us []float64) (zU
 }
 
 var wingChordCosineU = func() []float64 {
-	raw := make([]float64, 0, wingAirfoilChordPts+8)
+	raw := make([]float64, 0, wingAirfoilChordPts+16)
 	for j := 0; j < wingAirfoilChordPts; j++ {
 		theta := math.Pi * float64(j) / float64(wingAirfoilChordPts-1)
 		raw = append(raw, 0.5*(1.0-math.Cos(theta)))
 	}
 	raw[0] = 0.0
 	raw[wingAirfoilChordPts-1] = 1.0
-	// Insert exact chord stops for leading-edge slat (u=0.14) and trailing-edge
-	// flap/aileron/ruddervator (u=0.72) hinge grooves so seams stay razor-sharp.
-	hinges := []float64{0.134, 0.146, 0.714, 0.726}
+	// Insert exact chord stops for physical 3D recessed hinge coves with chamfered
+	// walls and rounded flap/slat leading-edge bevels (LE slat at u=0.14, TE flap/aileron/ruddervator at u=0.72).
+	hinges := []float64{
+		0.128, 0.134, 0.139, 0.144, 0.150,
+		0.708, 0.713, 0.717, 0.722, 0.728, 0.735,
+	}
 	raw = append(raw, hinges...)
 	return sortedUniqueFracs(raw, 0.0025)
 }()
@@ -2025,6 +2028,8 @@ func sortedUniqueFracs(vals []float64, minGap float64) []float64 {
 
 type wingControlLayout struct {
 	isMainWing bool
+	isVTail    bool
+	isHTail    bool
 	isTail     bool
 }
 
@@ -2032,8 +2037,10 @@ func resolveWingControlLayout(role string) wingControlLayout {
 	switch strings.ToLower(strings.TrimSpace(role)) {
 	case "main_wing":
 		return wingControlLayout{isMainWing: true}
-	case "vtail", "vstab", "hstab", "htail", "canard":
-		return wingControlLayout{isTail: true}
+	case "vtail", "vstab":
+		return wingControlLayout{isVTail: true, isTail: true}
+	case "hstab", "htail", "canard":
+		return wingControlLayout{isHTail: true, isTail: true}
 	default:
 		return wingControlLayout{}
 	}
@@ -2042,28 +2049,142 @@ func resolveWingControlLayout(role string) wingControlLayout {
 func (cl wingControlLayout) spanCuts() []float64 {
 	if cl.isMainWing {
 		return []float64{
-			0.145, 0.155, // inboard flap root cut
-			0.175, 0.185, // LE slat root cut
-			0.545, 0.555, // flap / aileron divider cut
-			0.895, 0.905, // LE slat tip cut
-			0.915, 0.925, // outboard aileron tip cut
+			0.145, 0.150, 0.155, // inboard flap root bevel cut
+			0.175, 0.180, 0.185, // LE slat root bevel cut
+			0.545, 0.550, 0.555, // flap / aileron divider bevel cut
+			0.895, 0.900, 0.905, // LE slat tip bevel cut
+			0.915, 0.920, 0.925, // outboard aileron tip bevel cut
 		}
 	}
 	if cl.isTail {
 		return []float64{
-			0.115, 0.125, // ruddervator / elevator root cut
-			0.915, 0.925, // ruddervator / elevator tip cut
+			0.115, 0.120, 0.125, // ruddervator / elevator root bevel cut
+			0.915, 0.920, 0.925, // ruddervator / elevator tip bevel cut
 		}
 	}
 	return nil
+}
+
+func teCoveProfile(u float64) float64 {
+	switch {
+	case u <= 0.708 || u >= 0.735:
+		return 0
+	case u < 0.713:
+		return 0.55 * (u - 0.708) / (0.713 - 0.708)
+	case u < 0.717:
+		return 0.55 + 0.45*(u-0.713)/(0.717-0.713)
+	case u < 0.722:
+		return 1.00 - 0.30*(u-0.717)/(0.722-0.717)
+	case u < 0.728:
+		return 0.70 - 0.48*(u-0.722)/(0.728-0.722)
+	default:
+		return 0.22 * (0.735 - u) / (0.735 - 0.728)
+	}
+}
+
+func leCoveProfile(u float64) float64 {
+	switch {
+	case u <= 0.128 || u >= 0.150:
+		return 0
+	case u < 0.134:
+		return 0.30 * (u - 0.128) / (0.134 - 0.128)
+	case u < 0.139:
+		return 0.30 + 0.60*(u-0.134)/(0.139-0.134)
+	case u < 0.144:
+		return 0.90 - 0.48*(u-0.139)/(0.144-0.139)
+	default:
+		return 0.42 * (0.150 - u) / (0.150 - 0.144)
+	}
+}
+
+func spanWindow(s, sMin, sMax, edge float64) float64 {
+	if s <= sMin-edge || s >= sMax+edge {
+		return 0
+	}
+	w := 1.0
+	if s < sMin {
+		w = math.Min(w, (s-(sMin-edge))/edge)
+	}
+	if s > sMax {
+		w = math.Min(w, ((sMax+edge)-s)/edge)
+	}
+	return math.Max(0, math.Min(1, w))
+}
+
+func spanCutTriangle(s, sCut, halfW float64) float64 {
+	d := math.Abs(s - sCut)
+	if d >= halfW {
+		return 0
+	}
+	return 1.0 - d/halfW
+}
+
+// hingeRecessFrac returns the normalized 3D physical cove recess depth in [0, 1]
+// at span fraction s and chord fraction u for recessed hinge coves and spanwise cuts.
+func (cl wingControlLayout) hingeRecessFrac(s, u float64) float64 {
+	var best float64
+	if cl.isMainWing {
+		if w := spanWindow(s, 0.150, 0.920, 0.005); w > 0 {
+			if c := teCoveProfile(u) * w; c > best {
+				best = c
+			}
+		}
+		if u >= 0.713 {
+			uRamp := 1.0
+			if u < 0.717 {
+				uRamp = (u - 0.713) / (0.717 - 0.713)
+			}
+			for _, cut := range [3]float64{0.150, 0.550, 0.920} {
+				if c := 0.85 * spanCutTriangle(s, cut, 0.005) * uRamp; c > best {
+					best = c
+				}
+			}
+		}
+		if w := spanWindow(s, 0.180, 0.900, 0.005); w > 0 {
+			if c := leCoveProfile(u) * w; c > best {
+				best = c
+			}
+		}
+		if u <= 0.144 {
+			uRamp := 1.0
+			if u > 0.139 {
+				uRamp = (0.144 - u) / (0.144 - 0.139)
+			}
+			for _, cut := range [2]float64{0.180, 0.900} {
+				if c := 0.80 * spanCutTriangle(s, cut, 0.005) * uRamp; c > best {
+					best = c
+				}
+			}
+		}
+		return best
+	}
+	if cl.isTail {
+		if w := spanWindow(s, 0.120, 0.920, 0.005); w > 0 {
+			if c := teCoveProfile(u) * w; c > best {
+				best = c
+			}
+		}
+		if u >= 0.713 {
+			uRamp := 1.0
+			if u < 0.717 {
+				uRamp = (u - 0.713) / (0.717 - 0.713)
+			}
+			for _, cut := range [2]float64{0.120, 0.920} {
+				if c := 0.85 * spanCutTriangle(s, cut, 0.005) * uRamp; c > best {
+					best = c
+				}
+			}
+		}
+	}
+	return best
 }
 
 func (cl wingControlLayout) quadFlags(sMid, uMid float64) uint32 {
 	if cl.isMainWing {
 		// Trailing-edge flaps (15%..55% span) & outboard ailerons (55%..92% span), chord 72%..100%.
 		inTESpan := sMid >= 0.145 && sMid <= 0.925
-		if inTESpan && uMid >= 0.714 {
-			if uMid <= 0.726 {
+		if inTESpan && uMid >= 0.708 {
+			if uMid <= 0.735 {
 				return PanelFlagHingeGroove
 			}
 			if (sMid >= 0.145 && sMid <= 0.155) || (sMid >= 0.545 && sMid <= 0.555) || (sMid >= 0.915 && sMid <= 0.925) {
@@ -2073,8 +2194,8 @@ func (cl wingControlLayout) quadFlags(sMid, uMid float64) uint32 {
 		}
 		// Leading-edge maneuver slats (18%..90% span), chord 0%..14%.
 		inLESpan := sMid >= 0.175 && sMid <= 0.905
-		if inLESpan && uMid <= 0.146 {
-			if uMid >= 0.134 {
+		if inLESpan && uMid <= 0.150 {
+			if uMid >= 0.128 {
 				return PanelFlagHingeGroove
 			}
 			if (sMid >= 0.175 && sMid <= 0.185) || (sMid >= 0.895 && sMid <= 0.905) {
@@ -2086,8 +2207,8 @@ func (cl wingControlLayout) quadFlags(sMid, uMid float64) uint32 {
 	}
 	if cl.isTail {
 		// Ruddervators / elevators / rudders (12%..92% span), chord 72%..100%.
-		if sMid >= 0.115 && sMid <= 0.925 && uMid >= 0.714 {
-			if uMid <= 0.726 {
+		if sMid >= 0.115 && sMid <= 0.925 && uMid >= 0.708 {
+			if uMid <= 0.735 {
 				return PanelFlagHingeGroove
 			}
 			if (sMid >= 0.115 && sMid <= 0.125) || (sMid >= 0.915 && sMid <= 0.925) {
@@ -2100,28 +2221,26 @@ func (cl wingControlLayout) quadFlags(sMid, uMid float64) uint32 {
 }
 
 // appendFlapTrackFairing emits a sleek 3D teardrop actuator canoe fairing on the
-// lower surface along the main-wing flap hinge line (strictly outward CCW normals).
+// lower surface straddling the main-wing flap hinge line (strictly outward CCW normals).
 func appendFlapTrackFairing(
 	mb *MeshBuffer,
 	xRoot, yRoot, zRoot, chord, ny, nz, sign float64,
 	compID uint32,
 	panelID *uint32,
 ) {
-	fairLen := math.Max(0.28, math.Min(0.85, chord*0.24))
+	fairLen := math.Max(0.28, math.Min(0.85, chord*0.26))
 	halfW := math.Max(0.018, math.Min(0.055, chord*0.014))
 	depth := math.Max(0.028, math.Min(0.085, chord*0.022))
 
 	// Local frame: +X aft along chord, +L outward along lower-surface normal (-ny, -nz),
 	// +S spanwise orthogonal to X and L.
-	lx, ly, lz := 0.0, -ny, -nz
-	sx, sy, sz := 0.0, nz, -ny
+	ly, lz := -ny, -nz
+	sy, sz := nz, -ny
 	if sign < 0 {
-		sx, sy, sz = -sx, -sy, -sz
+		sy, sz = -sy, -sz
 	}
-	_ = lx
-	_ = sx
 
-	xStart := xRoot + chord*0.64
+	xStart := xRoot + chord*0.62
 	const nAx = 6
 	const nCirc = 8
 	rings := make([][]math3d.Vec3, nAx+1)
@@ -2162,6 +2281,59 @@ func appendFlapTrackFairing(
 	}
 }
 
+// appendActuatorBlisterFairing emits a sleek low-drag 3D semi-elliptical dome
+// hinge actuator blister straddling the control-surface hinge line (u=0.63..0.83)
+// flush against the local airfoil skin with strictly outward CCW normals.
+func appendActuatorBlisterFairing(
+	mb *MeshBuffer,
+	xRoot, yRoot, zRoot, chord, ny, nz, surfOffset, outSign, halfW, height float64,
+	compID uint32,
+	panelID *uint32,
+) {
+	// Unit outward surface normal uOut = outSign * (0, ny, nz).
+	// Right-handed basis: uAx=(1,0,0), uSpan = uOut x uAx = (0, outZ, -outY), so uAx x uSpan = +uOut.
+	outY, outZ := outSign*ny, outSign*nz
+	spanY, spanZ := outZ, -outY
+
+	xStart := xRoot + chord*0.63
+	fairLen := math.Max(0.16, math.Min(0.62, chord*0.20))
+
+	const nAx = 6
+	const nDome = 6
+	rings := make([][]math3d.Vec3, nAx+1)
+	for a := 0; a <= nAx; a++ {
+		t := float64(a) / float64(nAx)
+		prof := math.Sin(math.Pi*math.Pow(t, 0.68)) * (1.0 - 0.14*t)
+		if a == 0 || a == nAx {
+			prof = 0.02
+		}
+		rx := halfW * prof
+		rd := height * prof
+		xa := xStart + t*fairLen
+		// Slight taper of local airfoil thickness along chord from u=0.63 to u=0.83.
+		baseOff := surfOffset * (1.0 - 0.42*t)
+		ring := make([]math3d.Vec3, nDome+1)
+		for k := 0; k <= nDome; k++ {
+			th := math.Pi * float64(k) / float64(nDome)
+			offS := -rx * math.Cos(th)
+			offOut := baseOff + rd*math.Sin(th)
+			ring[k] = math3d.Vec3{
+				X: xa,
+				Y: yRoot + spanY*offS + outY*offOut,
+				Z: zRoot + spanZ*offS + outZ*offOut,
+			}
+		}
+		rings[a] = ring
+	}
+	for a := 0; a < nAx; a++ {
+		r0, r1 := rings[a], rings[a+1]
+		for k := 0; k < nDome; k++ {
+			// (+uAx) x (+uSpan) = +uOut (always strictly outward CCW on both port and starboard).
+			appendQuadTagged(mb, r0[k], r1[k], r1[k+1], r0[k+1], compID, panelID, PanelFlagControlSurface)
+		}
+	}
+}
+
 func appendWing(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32) {
 	if len(w.Sections) < 2 {
 		return
@@ -2176,7 +2348,11 @@ func appendWing(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32
 	ctrlLayout := resolveWingControlLayout(w.Role)
 	totalSpan := w.Sections[len(w.Sections)-1].SpanY - w.Sections[0].SpanY
 	spanStart := w.Sections[0].SpanY
-	fairingFracs := []float64{0.24, 0.40, 0.54}
+	mainLowerFairingFracs := []float64{0.22, 0.36, 0.50, 0.68}
+	mainUpperBlisterFracs := []float64{0.22, 0.50, 0.74}
+	vtailBlisterFracs := []float64{0.34, 0.66}
+	htailLowerBlisterFracs := []float64{0.32, 0.64}
+	htailUpperBlisterFracs := []float64{0.48}
 
 	for _, sign := range sides {
 		sinD0, cosD0 := math.Sincos(dihedrals[0])
@@ -2227,17 +2403,28 @@ func appendWing(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32
 					ny /= nLen
 					nz /= nLen
 				}
+				var sFrac float64
+				if totalSpan > 1e-6 {
+					sFrac = ((s0.SpanY + v*ds) - spanStart) / totalSpan
+				}
 				for j, u := range us {
 					px := xs + u*ch
 					zu := zu0[j] + v*(zu1[j]-zu0[j])
 					zl := zl0[j] + v*(zl1[j]-zl0[j])
+					if recFrac := ctrlLayout.hingeRecessFrac(sFrac, u); recFrac > 0 {
+						halfT := 0.5 * (zu - zl)
+						maxDepth := math.Min(0.016, halfT*0.42)
+						d := recFrac * maxDepth
+						zu -= d
+						zl += d
+					}
 					dstU[j] = math3d.Vec3{X: px, Y: ys + ny*zu, Z: zs + nz*zu}
 					dstL[j] = math3d.Vec3{X: px, Y: ys + ny*zl, Z: zs + nz*zl}
 				}
 			}
 
 			// Merge uniform span subdivisions with exact control-surface span cut boundaries.
-			vStops := make([]float64, 0, wingSpanSubdivs+12)
+			vStops := make([]float64, 0, wingSpanSubdivs+20)
 			for sub := 0; sub <= wingSpanSubdivs; sub++ {
 				vStops = append(vStops, float64(sub)/float64(wingSpanSubdivs))
 			}
@@ -2278,24 +2465,70 @@ func appendWing(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32
 				prevL, curL = curL, prevL
 			}
 
-			// Emit subtle 3D underwing flap-track actuator canoe fairings on main_wing.
-			if ctrlLayout.isMainWing && totalSpan > 1e-6 && ds > 1e-6 {
+			// Emit 3D aerodynamic actuator fairing canoes & hinge blisters across the hinge line.
+			if (ctrlLayout.isMainWing || ctrlLayout.isTail) && totalSpan > 1e-6 && ds > 1e-6 {
 				bayS0 := (s0.SpanY - spanStart) / totalSpan
 				bayS1 := (s1.SpanY - spanStart) / totalSpan
-				for _, ff := range fairingFracs {
-					if ff >= bayS0 && ff < bayS1 {
-						v := (ff - bayS0) / (bayS1 - bayS0)
-						xs := x0 + v*(x1-x0)
-						ys := y0 + v*(y1-y0)
-						zs := z0 + v*(z1-z0)
-						ch := s0.Chord + v*(s1.Chord-s0.Chord)
-						ny := ny0 + v*(ny1-ny0)
-						nz := nz0 + v*(nz1-nz0)
-						if nLen := math.Hypot(ny, nz); nLen > 1e-9 {
-							ny /= nLen
-							nz /= nLen
+				hingeIdx := 0
+				for j, u := range us {
+					if math.Abs(u-0.708) < math.Abs(us[hingeIdx]-0.708) {
+						hingeIdx = j
+					}
+				}
+				evalStation := func(ff float64) (xs, ys, zs, ch, ny, nz, zuH, zlH float64, ok bool) {
+					if ff < bayS0 || ff >= bayS1 {
+						return
+					}
+					v := (ff - bayS0) / (bayS1 - bayS0)
+					xs = x0 + v*(x1-x0)
+					ys = y0 + v*(y1-y0)
+					zs = z0 + v*(z1-z0)
+					ch = s0.Chord + v*(s1.Chord-s0.Chord)
+					ny = ny0 + v*(ny1-ny0)
+					nz = nz0 + v*(nz1-nz0)
+					if nLen := math.Hypot(ny, nz); nLen > 1e-9 {
+						ny /= nLen
+						nz /= nLen
+					}
+					zuH = zu0[hingeIdx] + v*(zu1[hingeIdx]-zu0[hingeIdx])
+					zlH = zl0[hingeIdx] + v*(zl1[hingeIdx]-zl0[hingeIdx])
+					ok = true
+					return
+				}
+
+				if ctrlLayout.isMainWing {
+					for _, ff := range mainLowerFairingFracs {
+						if xs, ys, zs, ch, ny, nz, _, zlH, ok := evalStation(ff); ok {
+							appendFlapTrackFairing(mb, xs, ys+ny*zlH, zs+nz*zlH, ch, ny, nz, sign, compID, panelID)
 						}
-						appendFlapTrackFairing(mb, xs, ys, zs, ch, ny, nz, sign, compID, panelID)
+					}
+					for _, ff := range mainUpperBlisterFracs {
+						if xs, ys, zs, ch, ny, nz, zuH, _, ok := evalStation(ff); ok {
+							hw := math.Max(0.016, math.Min(0.042, ch*0.012))
+							appendActuatorBlisterFairing(mb, xs, ys, zs, ch, ny, nz, zuH, 1.0, hw, hw*0.54, compID, panelID)
+						}
+					}
+				} else if ctrlLayout.isVTail {
+					for _, ff := range vtailBlisterFracs {
+						if xs, ys, zs, ch, ny, nz, zuH, zlH, ok := evalStation(ff); ok {
+							hw := math.Max(0.020, math.Min(0.048, ch*0.016))
+							// Outboard hydraulic ruddervator actuator fairing + matching inboard fairing
+							appendActuatorBlisterFairing(mb, xs, ys, zs, ch, ny, nz, -zlH, -1.0, hw, hw*0.56, compID, panelID)
+							appendActuatorBlisterFairing(mb, xs, ys, zs, ch, ny, nz, zuH, 1.0, hw*0.85, hw*0.44, compID, panelID)
+						}
+					}
+				} else if ctrlLayout.isHTail {
+					for _, ff := range htailLowerBlisterFracs {
+						if xs, ys, zs, ch, ny, nz, _, zlH, ok := evalStation(ff); ok {
+							hw := math.Max(0.018, math.Min(0.044, ch*0.015))
+							appendActuatorBlisterFairing(mb, xs, ys, zs, ch, ny, nz, -zlH, -1.0, hw, hw*0.58, compID, panelID)
+						}
+					}
+					for _, ff := range htailUpperBlisterFracs {
+						if xs, ys, zs, ch, ny, nz, zuH, _, ok := evalStation(ff); ok {
+							hw := math.Max(0.015, math.Min(0.036, ch*0.012))
+							appendActuatorBlisterFairing(mb, xs, ys, zs, ch, ny, nz, zuH, 1.0, hw, hw*0.48, compID, panelID)
+						}
 					}
 				}
 			}

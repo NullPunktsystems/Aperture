@@ -1127,24 +1127,123 @@ func appendSDuctDSIInlet(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID 
 	}, compID, panelID, true, true)
 }
 
+// appendExhaustTailpipeShroud builds a realistic Eurojet EJ200 / F110
+// convergent-divergent 16-petal turkey-feather afterburner nozzle with an outer
+// titanium actuator collar, unison ring + 16 linkage rods, overlapping primary
+// and recessed secondary seal petals, and a completely hollow open aft exit
+// revealing a deep corrugated flame-liner, 2 V-gutter flameholder rings, 6
+// radial spraybar spokes, and a central turbine exhaust centerbody cone.
 func appendExhaustTailpipeShroud(mb *MeshBuffer, c math3d.Vec3, L, W, H float64, compID uint32, panelID *uint32) {
 	x0 := c.X - 0.5*L
-	ry, rz := 0.48*W, 0.48*H
-	const nSeg = 20
-	rings := [][]math3d.Vec3{
-		hwEllipseRing(x0, c.Y, c.Z, ry, rz, nSeg),
-		hwEllipseRing(x0+0.50*L, c.Y, c.Z, ry*0.97, rz*0.97, nSeg),
-		hwEllipseRing(x0+0.92*L, c.Y, c.Z, ry*0.92, rz*0.92, nSeg),
-		hwEllipseRing(x0+L, c.Y, c.Z, ry*0.88, rz*0.88, nSeg),
+	xCollar := x0 + 0.32*L
+	xThroat := x0 + 0.66*L
+	xExit := x0 + L
+
+	ryCollar, rzCollar := 0.54*W, 0.54*H
+	rMean := 0.5 * (ryCollar + rzCollar)
+
+	// 1. Front 32%: Outer titanium collar & actuator ring mating against aft nacelle lip (strictly hollow).
+	appendAnnularLoft(mb, c.Y, c.Z, []annularStation{
+		{x: x0, outY: 1.00 * ryCollar, outZ: 1.00 * rzCollar, inY: 0.82 * ryCollar, inZ: 0.82 * rzCollar},
+		{x: x0 + 0.16*L, outY: 1.01 * ryCollar, outZ: 1.01 * rzCollar, inY: 0.80 * ryCollar, inZ: 0.80 * rzCollar},
+		{x: xCollar, outY: 0.94 * ryCollar, outZ: 0.94 * rzCollar, inY: 0.78 * ryCollar, inZ: 0.78 * rzCollar},
+	}, 24, compID, panelID)
+
+	// Circumferential actuator sync/unison ring + 16 radial actuator linkage rods.
+	const nPetals = 16
+	xRing := x0 + 0.24*L
+	ringMinor := math.Max(0.024*rMean, 0.005)
+	appendTorusRing(mb, xRing, c.Y, c.Z, 1.03*ryCollar, 1.03*rzCollar, ringMinor, 24, 6, compID, panelID)
+
+	cylR := math.Max(0.024*rMean, 0.0045)
+	rodR := math.Max(0.013*rMean, 0.003)
+	for i := 0; i < nPetals; i++ {
+		th := 2.0 * math.Pi * float64(i) / float64(nPetals)
+		ct, st := math.Cos(th), math.Sin(th)
+		p0 := math3d.Vec3{X: x0 + 0.06*L, Y: c.Y + 1.02*ryCollar*ct, Z: c.Z + 1.02*rzCollar*st}
+		pMid := math3d.Vec3{X: xRing, Y: c.Y + 1.02*ryCollar*ct, Z: c.Z + 1.02*rzCollar*st}
+		pEnd := math3d.Vec3{X: x0 + 0.48*L, Y: c.Y + 0.88*ryCollar*ct, Z: c.Z + 0.88*rzCollar*st}
+		appendTubeSegment(mb, p0, pMid, cylR, cylR*0.94, 5, compID, panelID)
+		appendTubeSegment(mb, pMid, pEnd, rodR, rodR, 5, compID, panelID)
 	}
-	appendLoftedRings(mb, rings, compID, panelID, false, false)
-	for _, frac := range [4]float64{0.15, 0.40, 0.65, 0.88} {
-		rx := x0 + frac*L
-		s := 1.0 - 0.08*frac
-		appendLoftedRings(mb, [][]math3d.Vec3{
-			hwEllipseRing(rx-0.025*L, c.Y, c.Z, ry*s*1.06, rz*s*1.06, nSeg),
-			hwEllipseRing(rx+0.025*L, c.Y, c.Z, ry*s*1.06, rz*s*1.06, nSeg),
-		}, compID, panelID, true, true)
+
+	// 2. Aft 68%: 16 proud outer primary turkey-feather petals + 16 recessed inner secondary seal petals.
+	thick := math.Max(0.048*rMean, 0.007)
+	dTheta := 2.0 * math.Pi / float64(nPetals)
+	appendCDPetalLayer := func(thetaOffset, halfSpanFrac, radInset, exitShorten float64) {
+		xEnd := xExit - exitShorten
+		xMid := xThroat
+		if xMid > xEnd-0.05*L {
+			xMid = 0.5 * (xCollar + xEnd)
+		}
+		for i := 0; i < nPetals; i++ {
+			thMid := float64(i)*dTheta + thetaOffset
+			th0 := thMid - halfSpanFrac*dTheta
+			th1 := thMid + halfSpanFrac*dTheta
+			c0, s0 := math.Cos(th0), math.Sin(th0)
+			c1, s1 := math.Cos(th1), math.Sin(th1)
+
+			// 3 axial stations: collar hinge -> convergent throat -> slight divergent exit lip.
+			ry0, rz0 := 0.86*ryCollar-radInset, 0.86*rzCollar-radInset
+			ry1, rz1 := 0.74*ryCollar-radInset, 0.74*rzCollar-radInset
+			ry2, rz2 := 0.76*ryCollar-radInset, 0.76*rzCollar-radInset
+
+			t0, t1, t2 := thick, thick*0.92, thick*0.64
+
+			p0In0 := math3d.Vec3{X: xCollar, Y: c.Y + ry0*c0, Z: c.Z + rz0*s0}
+			p0Out0 := math3d.Vec3{X: xCollar, Y: c.Y + (ry0+t0)*c0, Z: c.Z + (rz0+t0)*s0}
+			p0Out1 := math3d.Vec3{X: xCollar, Y: c.Y + (ry0+t0)*c1, Z: c.Z + (rz0+t0)*s1}
+			p0In1 := math3d.Vec3{X: xCollar, Y: c.Y + ry0*c1, Z: c.Z + rz0*s1}
+
+			p1In0 := math3d.Vec3{X: xMid, Y: c.Y + ry1*c0, Z: c.Z + rz1*s0}
+			p1Out0 := math3d.Vec3{X: xMid, Y: c.Y + (ry1+t1)*c0, Z: c.Z + (rz1+t1)*s0}
+			p1Out1 := math3d.Vec3{X: xMid, Y: c.Y + (ry1+t1)*c1, Z: c.Z + (rz1+t1)*s1}
+			p1In1 := math3d.Vec3{X: xMid, Y: c.Y + ry1*c1, Z: c.Z + rz1*s1}
+
+			p2In0 := math3d.Vec3{X: xEnd, Y: c.Y + ry2*c0, Z: c.Z + rz2*s0}
+			p2Out0 := math3d.Vec3{X: xEnd, Y: c.Y + (ry2+t2)*c0, Z: c.Z + (rz2+t2)*s0}
+			p2Out1 := math3d.Vec3{X: xEnd, Y: c.Y + (ry2+t2)*c1, Z: c.Z + (rz2+t2)*s1}
+			p2In1 := math3d.Vec3{X: xEnd, Y: c.Y + ry2*c1, Z: c.Z + rz2*s1}
+
+			appendOrientedPrism(mb, p0In0, p0Out0, p0Out1, p0In1, p1In0, p1Out0, p1Out1, p1In1, compID, panelID)
+			appendOrientedPrism(mb, p1In0, p1Out0, p1Out1, p1In1, p2In0, p2Out0, p2Out1, p2In1, compID, panelID)
+		}
+	}
+	// Proud outer primary petals + recessed inner secondary seal petals.
+	appendCDPetalLayer(0.0, 0.34, 0.0, 0.0)
+	appendCDPetalLayer(0.5*dTheta, 0.32, 0.58*thick, 0.03*L)
+
+	// 3. Completely hollow open aft exit: deep recessed corrugated inner flame-liner wall.
+	appendAnnularLoft(mb, c.Y, c.Z, []annularStation{
+		{x: x0 + 0.04*L, outY: 0.79 * ryCollar, outZ: 0.79 * rzCollar, inY: 0.72 * ryCollar, inZ: 0.72 * rzCollar},
+		{x: x0 + 0.24*L, outY: 0.79 * ryCollar, outZ: 0.79 * rzCollar, inY: 0.68 * ryCollar, inZ: 0.68 * rzCollar},
+		{x: x0 + 0.44*L, outY: 0.78 * ryCollar, outZ: 0.78 * rzCollar, inY: 0.71 * ryCollar, inZ: 0.71 * rzCollar},
+		{x: x0 + 0.64*L, outY: 0.74 * ryCollar, outZ: 0.74 * rzCollar, inY: 0.66 * ryCollar, inZ: 0.66 * rzCollar},
+		{x: x0 + 0.84*L, outY: 0.73 * ryCollar, outZ: 0.73 * rzCollar, inY: 0.67 * ryCollar, inZ: 0.67 * rzCollar},
+	}, 20, compID, panelID)
+
+	// 4. Central pointed turbine exhaust centerbody cone recessed deep inside the bore.
+	appendLoft(mb, c.Y, c.Z, []axialStation{
+		{x: x0 + 0.06*L, ry: 0.25 * ryCollar, rz: 0.25 * rzCollar, exp: 2},
+		{x: x0 + 0.22*L, ry: 0.27 * ryCollar, rz: 0.27 * rzCollar, exp: 2},
+		{x: x0 + 0.40*L, ry: 0.17 * ryCollar, rz: 0.17 * rzCollar, exp: 2},
+		{x: x0 + 0.56*L, ry: 0.015 * ryCollar, rz: 0.015 * rzCollar, exp: 2},
+	}, 16, compID, panelID)
+
+	// 5. Two concentric V-gutter flameholder rings + 6 radial fuel spraybar spokes.
+	innerGutterR := math.Max(0.032*rMean, 0.0055)
+	outerGutterR := math.Max(0.036*rMean, 0.006)
+	appendTorusRing(mb, x0+0.34*L, c.Y, c.Z, 0.36*ryCollar, 0.36*rzCollar, innerGutterR, 16, 4, compID, panelID)
+	appendTorusRing(mb, x0+0.42*L, c.Y, c.Z, 0.54*ryCollar, 0.54*rzCollar, outerGutterR, 18, 4, compID, panelID)
+
+	spokeR := math.Max(0.020*rMean, 0.004)
+	const nSpokes = 6
+	for i := 0; i < nSpokes; i++ {
+		th := 2.0 * math.Pi * float64(i) / float64(nSpokes)
+		ct, st := math.Cos(th), math.Sin(th)
+		p0 := math3d.Vec3{X: x0 + 0.35*L, Y: c.Y + 0.18*ryCollar*ct, Z: c.Z + 0.18*rzCollar*st}
+		p1 := math3d.Vec3{X: x0 + 0.39*L, Y: c.Y + 0.67*ryCollar*ct, Z: c.Z + 0.67*rzCollar*st}
+		appendTubeSegment(mb, p0, p1, spokeR, spokeR*0.86, 5, compID, panelID)
 	}
 }
 

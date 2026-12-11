@@ -368,6 +368,11 @@ vec3 sampleEnvLinear(vec3 R, float roughness, bool isDark) {
         const vec3 coolRimDir = normalize(vec3(0.62, 0.56, 0.54));
         float coolLobe = pow(max(0.0, dot(R, coolRimDir)), mix(26.0, 3.2, r2));
         env += vec3(0.60, 0.82, 1.15) * coolLobe * mix(0.82, 0.30, r2);
+
+        // 4. Bilateral studio cyclorama side-wall light banks for canted V-tails & fuselage flanks
+        float sideBankY = smoothstep(0.35, 0.65, abs(R.y));
+        float sideBankZ = smoothstep(-0.75, -0.45, R.z) * (1.0 - smoothstep(-0.02, 0.25, R.z));
+        env += vec3(0.68, 0.74, 0.84) * sideBankY * sideBankZ * mix(0.96, 0.50, r2);
         return env;
     }
 
@@ -595,15 +600,11 @@ void main() {
         baseLinear *= panelOcc;
         roughness = clamp(roughness + seam * 0.16 + rivet * 0.08, 0.08, 0.96);
 
-        // Control-surface hinge grooves (2.2x+ deeper than normal skin seams) & subtle movable-surface contrast
-        if (vMat.w > 1.5) {
-            baseLinear *= 0.22;
-            metallic   *= 0.18;
-            roughness   = clamp(max(roughness, 0.86), 0.08, 0.96);
-            metalFactor = smoothstep(0.22, 0.68, metallic);
-        } else if (vMat.w > 0.5) {
-            baseLinear *= 0.87;
-            roughness   = clamp(roughness + 0.04, 0.08, 0.96);
+        // Subtle material contrast on movable control-surface assemblies (flaps, ailerons, ruddervators).
+        // Physical 3D recessed hinge coves in scene.go supply real beveled specular rims & cavity shadows.
+        if (vMat.w > 0.5) {
+            baseLinear *= 0.94;
+            roughness   = clamp(roughness + 0.045, 0.08, 0.96);
         }
 
         float smooth1 = 1.0 - roughness;
@@ -613,27 +614,31 @@ void main() {
         float fresnelPow = pow(1.0 - ndotvS, 5.0);
         vec3 F_ibl = F0 + (max(vec3(smooth1), F0) - F0) * fresnelPow;
 
-        // Diffuse lighting in linear space (energy-conserving with metallic factor + studio side/floor bounce)
-        const vec3 L3 = normalize(vec3(-0.32, -0.82, -0.18));
-        const vec3 L4 = normalize(vec3(-0.32,  0.82, -0.18));
-        float diff3S = max(0.0, dot(Ns, L3));
-        float diff4S = max(0.0, dot(Ns, L4));
+        // Diffuse lighting in linear space with studio wrap diffuse + bilateral lower-side softbox lights
+        const float wrap = 0.28;
+        const vec3 L3 = normalize(vec3(0.28, -0.88, -0.36));
+        const vec3 L4 = normalize(vec3(0.28,  0.88, -0.36));
+        float diff0W = max(0.0, (dot(Ns, L0) + wrap) / (1.0 + wrap));
+        float diff1W = max(0.0, (dot(Ns, L1) + wrap) / (1.0 + wrap));
+        float diff2W = max(0.0, (dot(Ns, L2) + wrap) / (1.0 + wrap));
+        float diff3W = max(0.0, (dot(Ns, L3) + wrap) / (1.0 + wrap));
+        float diff4W = max(0.0, (dot(Ns, L4) + wrap) / (1.0 + wrap));
         float kd = (1.0 - metalFactor * 0.86);
         vec3 keyCol  = isDark ? vec3(1.24, 1.19, 1.12) : vec3(1.28, 1.23, 1.14);
         vec3 fillCol = isDark ? vec3(0.46, 0.52, 0.62) : vec3(0.44, 0.52, 0.64);
         vec3 rimLCol = isDark ? vec3(0.42, 0.52, 0.66) : vec3(0.30, 0.38, 0.50);
-        vec3 sideCol = isDark ? vec3(0.48, 0.54, 0.64) : vec3(0.42, 0.48, 0.58);
+        vec3 sideCol = isDark ? vec3(0.58, 0.64, 0.74) : vec3(0.48, 0.54, 0.64);
         vec3 ambCol  = isDark ? mix(vec3(0.115, 0.130, 0.160), vec3(0.20, 0.24, 0.30), hemiS)
                               : mix(vec3(0.16, 0.17, 0.19), vec3(0.26, 0.32, 0.42), hemiS);
 
-        vec3 diffuse = baseLinear * kd * (ambCol + groundBounce + keyCol * diff0S * 0.88 + fillCol * diff1S * 0.44 + rimLCol * diff2S * 0.30 + sideCol * (diff3S + diff4S) * 0.36);
+        vec3 diffuse = baseLinear * kd * (ambCol + groundBounce + keyCol * diff0W * 0.84 + fillCol * diff1W * 0.42 + rimLCol * diff2W * 0.28 + sideCol * (diff3W + diff4W) * 0.48);
 
         // True Cook-Torrance GGX direct specular across studio overhead key, fill, rim, and lateral bounce lights
         vec3 directSpec = evalGGXDirect(Ns, V, L0, ndotvS, roughness, F0) * keyCol * 1.02
                         + evalGGXDirect(Ns, V, L1, ndotvS, roughness, F0) * fillCol * 0.55
                         + evalGGXDirect(Ns, V, L2, ndotvS, roughness, F0) * rimLCol * 0.74
-                        + evalGGXDirect(Ns, V, L3, ndotvS, roughness, F0) * sideCol * 0.42
-                        + evalGGXDirect(Ns, V, L4, ndotvS, roughness, F0) * sideCol * 0.42;
+                        + evalGGXDirect(Ns, V, L3, ndotvS, roughness, F0) * sideCol * 0.56
+                        + evalGGXDirect(Ns, V, L4, ndotvS, roughness, F0) * sideCol * 0.56;
         // Suppress fake specular stripes on strictly matte RAM
         directSpec *= mix(1.0, 0.32, ramFactor);
 

@@ -745,7 +745,6 @@ func appendPrimaryVerts(
 		}
 		isCanopyGlass := usePBR && !dimNonFocused && isCanopyComponent(compName)
 		isControlSurf := usePBR && !isCanopyGlass && (panelID&scene.PanelFlagControlSurface) != 0
-		isHingeGroove := usePBR && !isCanopyGlass && (panelID&scene.PanelFlagHingeGroove) != 0
 		coarseTri := usePBR && !isCanopyGlass && liv != nil && len(liv.Decals) > 0 && isCoarseTriangle(p0x, p0y, p0z, p1x, p1y, p1z, p2x, p2y, p2z)
 
 		verts := [3]struct {
@@ -793,9 +792,7 @@ func appendPrimaryVerts(
 					)
 					vSp = roleClass
 				}
-				if isHingeGroove {
-					vScl = 2.0
-				} else if isControlSurf {
+				if isControlSurf {
 					vScl = 1.0
 				}
 			}
@@ -1568,9 +1565,10 @@ func movingPartStyle(role string, col color.RGBA, deflected bool) (rBase, gBase,
 			rimR, rimG, rimB, rimStrength = 255, 188, 96, 0.72
 		}
 	case r == "hw_exhaust_shroud":
-		rBase, gBase, bBase = 58, 66, 77
-		specBoost = 1.50
-		rimR, rimG, rimB, rimStrength = 120, 155, 210, 0.35
+		// Dark heat-tinted charred titanium / Inconel 718 afterburner nozzle.
+		rBase, gBase, bBase = 62, 58, 64
+		specBoost = 1.28
+		rimR, rimG, rimB, rimStrength = 78, 74, 82, 0.18
 	case r == "hw_engine":
 		rBase, gBase, bBase = 224, 122, 47
 		specBoost = 1.35
@@ -1613,9 +1611,10 @@ func movingPartStyle(role string, col color.RGBA, deflected bool) (rBase, gBase,
 		specBoost = 1.90
 		rimR, rimG, rimB, rimStrength = 250, 215, 110, 0.55
 	case strings.Contains(r, "nozzle") || strings.Contains(r, "tvc") || strings.Contains(r, "exhaust") || strings.Contains(r, "petal"):
-		rBase, gBase, bBase = 58, 66, 77
-		specBoost = 1.55
-		rimR, rimG, rimB, rimStrength = 120, 155, 210, 0.35
+		// Dark heat-tinted charred titanium / Inconel 718 afterburner nozzle.
+		rBase, gBase, bBase = 62, 58, 64
+		specBoost = 1.28
+		rimR, rimG, rimB, rimStrength = 78, 74, 82, 0.18
 	case strings.Contains(r, "strut") || strings.Contains(r, "oleo") || strings.Contains(r, "gear"):
 		rBase, gBase, bBase = 200, 212, 224
 		specBoost = 1.65
