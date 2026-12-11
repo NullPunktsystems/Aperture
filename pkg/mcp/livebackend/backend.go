@@ -89,6 +89,8 @@ func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, 
 		refAc, _ = refdata.Ref4HALE()
 	case "5thgen", "5thgen_stealth":
 		refAc, _ = radarbridge.Build5thGenStealthFighter()
+	case "arrow-x1", "arrow_x1", "arrow", "the_arrow", "the arrow":
+		refAc, _ = refdata.ArrowX1()
 	}
 	if refAc == nil {
 		cur, err := lb.HeadlessBackend.CreateProject(ctx, path, name, template, class, desc)
@@ -142,7 +144,12 @@ func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, 
 	cur, _, err := lb.CurrentModel(ctx)
 	if err == nil {
 		lb.recordRevisionModel(cur)
-		lb.setActiveLivery(nil)
+		if refdata.IsArrowPresetID(template) {
+			liv := livery.ArrowX1Livery(refdata.ArrowFinLogoPNG())
+			lb.setActiveLivery(&liv)
+		} else {
+			lb.setActiveLivery(nil)
+		}
 		lb.setActiveRig(nil)
 		lb.setActiveHardware(nil)
 	}

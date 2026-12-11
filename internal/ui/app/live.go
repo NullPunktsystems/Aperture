@@ -148,6 +148,11 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 		defaultMach = 1.20
 		defaultRAM = "Ferrite"
 		m, err = radarbridge.Build5thGenStealthFighter()
+	case "arrow-x1", "arrow_x1", "arrow", "the_arrow", "the arrow":
+		refID = "arrow-x1"
+		defaultMach = 1.20
+		defaultRAM = "Ferrite"
+		m, err = refdata.ArrowX1()
 	default:
 		refID = "ref3_f16"
 		defaultMach = 0.85
@@ -1357,6 +1362,14 @@ func engineCycleForAircraft(m *model.AircraftModel, refID string, hw *hardware.H
 			Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.98, PiN: 0.98},
 			DesignMassFlowKgS: 4.5, OPR: 14.0, Tt4MaxK: 1380.0, PropEta: 0.82,
 		}, false
+	case "arrow-x1":
+		return prop.CycleConfig{
+			Name: "GE F414-GE-400 Low-BPR TVC AB Turbofan (x2)", Arch: prop.ArchMixedTurbofanAB, Fuel: prop.FuelJetA,
+			Inlet:             prop.InletSpec{Type: prop.InletMIL5008B, PiDMax: 0.97},
+			Nozzle:            prop.NozzleSpec{Type: prop.NozzleCD, Cfg: 0.985, PiN: 0.98, AreaRatioMax: 2.4},
+			DesignMassFlowKgS: 77.1, BPR: 0.25, FPR: 4.0, OPR: 30.0,
+			Tt4MaxK: 1850.0, Tt7MaxK: 2180.0, HasAfterburner: true,
+		}, false
 	case "5thgen":
 		return prop.CycleConfig{
 			Name: "F119-Class Low-BPR Supercruise AB Turbofan", Arch: prop.ArchMixedTurbofanAB, Fuel: prop.FuelJetA,
@@ -2054,6 +2067,9 @@ func defaultLiveryForRef(refID string, m *model.AircraftModel) *livery.LiverySpe
 			Name:       "Bare Aerospace Alloy",
 			BaseScheme: "bare_metal",
 		}
+	case "arrow-x1", "arrow_x1", "arrow", "the_arrow", "the arrow":
+		liv := livery.ArrowX1Livery(refdata.ArrowFinLogoPNG())
+		return &liv
 	case "5thgen", "ref5_5thgen":
 		presetID = "have_glass_v"
 	case "ref3_f16", "f16":

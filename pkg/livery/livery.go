@@ -66,6 +66,39 @@ func RasterizeDecal(d DecalSpec, res int) (*image.RGBA, error) {
 	return gjlivery.RasterizeDecal(d, res)
 }
 
+// ArrowX1Livery builds the canonical dark slate stealth Have Glass V livery
+// for The Arrow (Arrow-X1) with the transparent-background gold laurel emblem
+// projected upright on both outer vertical fin faces.
+func ArrowX1Livery(finLogoPNG []byte) LiverySpec {
+	base, ok := PresetByID("have_glass_v")
+	if !ok {
+		base = DefaultLivery()
+	}
+	liv := base.Clone()
+	liv.ID = "arrow_x1_stealth_gold"
+	liv.Name = "Arrow-X1 Have Glass V + Gold Emblem"
+	liv.TailNumber = "ARW-01"
+	liv.Decals = nil
+	if len(finLogoPNG) > 0 {
+		pngCopy := make([]byte, len(finLogoPNG))
+		copy(pngCopy, finLogoPNG)
+		// Twin 24 deg canted vertical fins:
+		// Root X=12.60..16.20 at Z=0.48; Tip X=14.72..16.07 at Z=2.63.
+		// Mid-fin centroid sits at X=14.90, Z=1.52 with ~2.55 m local chord.
+		liv.Decals = append(liv.Decals, DecalSpec{
+			ID:        "arrow_fin_gold_emblem",
+			Kind:      DecalCustomPNGLogo,
+			Surface:   SurfaceTailFin,
+			AnchorCAD: math3d.Vec3{X: 14.90, Y: 1.60, Z: 1.52},
+			SizeM:     [2]float64{1.28, 1.28},
+			MirrorLR:  true,
+			Opacity:   0.98,
+			CustomPNG: pngCopy,
+		})
+	}
+	return liv
+}
+
 // DefaultForAircraft selects an appropriate built-in livery preset for m.
 func DefaultForAircraft(m *model.AircraftModel) LiverySpec {
 	if m == nil {

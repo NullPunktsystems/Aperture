@@ -544,6 +544,8 @@ func LoadReferenceAircraft(id string) (*model.AircraftModel, error) {
 		return Ref3F16()
 	case "ref4", "hale", "uav", "ref4_hale_uav":
 		return Ref4HALE()
+	case "arrow-x1", "arrow_x1", "arrow", "the_arrow", "the arrow", "the-arrow":
+		return ArrowX1()
 	default:
 		return nil, fmt.Errorf("refdata: unknown reference aircraft %q", id)
 	}

@@ -264,7 +264,7 @@ func main() {
 	case "radar":
 		fs := flag.NewFlagSet("radar", flag.ExitOnError)
 		proj := fs.String("project", "", "Path to .aperture project directory")
-		ref := fs.String("ref", "5thgen", "Reference fighter if --project omitted (5thgen|f16)")
+		ref := fs.String("ref", "5thgen", "Reference fighter if --project omitted (5thgen|f16|arrow-x1)")
 		band := fs.String("band", "X", "Radar band (L|S|C|X|Ku|Ka)")
 		alt := fs.Float64("alt", 10000.0, "Combat altitude (m)")
 		mach := fs.Float64("mach", 0.90, "Combat Mach number")
@@ -279,13 +279,13 @@ func main() {
 			"band":       *band,
 			"altitude_m": *alt,
 			"mach":       *mach,
-			"apply_ram":  refKey == "5thgen_stealth",
+			"apply_ram":  refKey == "5thgen_stealth" || refKey == "arrow-x1",
 		})
 
 	case "evo":
 		fs := flag.NewFlagSet("evo", flag.ExitOnError)
 		proj := fs.String("project", "", "Path to .aperture project directory")
-		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted (c172|b747_100|f16_tp1538|hale_uav|5thgen_stealth)")
+		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted (c172|b747_100|f16_tp1538|hale_uav|5thgen_stealth|arrow-x1)")
 		part := fs.String("part", "airfoil_cst", "Part to evolve (airfoil_cst|wing_planform|stealth_tail|sduct_nozzle)")
 		backend := fs.String("backend", "auto", "Compute backend (auto|cpu|local_gpu|colab_gpu)")
 		colabGPU := fs.String("colab-gpu", "L4", "Colab GPU accelerator (T4|L4|G4|A100|H100)")
