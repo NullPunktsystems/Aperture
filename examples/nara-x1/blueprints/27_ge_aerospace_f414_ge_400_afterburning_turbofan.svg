@@ -3,7 +3,7 @@
 <metadata><aperture sheet="PART-HW-18-MAINENGI" rev="rev:4c8d2628f4cfb9a05f4317dbc1d8033c22d515d3d2df1dcb0b45cba0c9360e51" prov=""/></metadata>
 <rect x="0" y="0" width="8410.000" height="5940.000" fill="#FFFFFF"/>
 <g id="outline">
-  <g id="layer_OML_VISIBLE" fill="none" stroke="#000000" stroke-width="6.000" stroke-linecap="round" stroke-linejoin="round">
+  <g id="layer_OML_VISIBLE" fill="none" stroke="#000000" stroke-width="7.000" stroke-linecap="round" stroke-linejoin="round">
     <line x1="1426.693" y1="1811.400" x2="1468.328" y2="1811.400"/>
     <line x1="1641.711" y1="1811.400" x2="1693.119" y2="1811.400"/>
     <line x1="1420.633" y1="1807.663" x2="1474.388" y2="1807.663"/>
@@ -1705,7 +1705,7 @@
     <circle cx="6264.168" cy="3851.832" r="31.151"/>
     <circle cx="7071.832" cy="3851.832" r="31.151"/>
   </g>
-  <g id="layer_IML_VISIBLE" fill="none" stroke="#111111" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round">
+  <g id="layer_IML_VISIBLE" fill="none" stroke="#111111" stroke-width="4.200" stroke-linecap="round" stroke-linejoin="round">
     <line x1="1379.096" y1="1792.090" x2="1384.960" y2="1792.090"/>
     <line x1="1705.532" y1="1792.090" x2="1711.396" y2="1792.090"/>
     <line x1="1379.096" y1="1743.504" x2="1384.960" y2="1743.504"/>
@@ -1852,7 +1852,7 @@
     <circle cx="6264.168" cy="3851.832" r="45.169"/>
     <circle cx="7071.832" cy="3851.832" r="45.169"/>
   </g>
-  <g id="layer_HIDDEN" fill="none" stroke="#333333" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="35.00,15.00">
+  <g id="layer_HIDDEN" fill="none" stroke="#333333" stroke-width="2.400" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="30.00,14.00">
     <line x1="1426.693" y1="1811.400" x2="1468.328" y2="1811.400"/>
     <line x1="1641.711" y1="1811.400" x2="1693.119" y2="1811.400"/>
     <line x1="1420.633" y1="1807.663" x2="1474.388" y2="1807.663"/>
@@ -6291,21 +6291,21 @@
     <line x1="4328.937" y1="1603.509" x2="4304.109" y2="1603.477"/>
     <line x1="4191.903" y1="1608.211" x2="4167.075" y2="1608.180"/>
   </g>
-  <g id="layer_CUT_PROFILE_1TO1" fill="none" stroke="#000000" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round">
+  <g id="layer_CUT_PROFILE_1TO1" fill="none" stroke="#000000" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round">
   </g>
-  <g id="layer_BEND_LINE" fill="none" stroke="#B00020" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="50.00,20.00">
+  <g id="layer_BEND_LINE" fill="none" stroke="#B00020" stroke-width="2.400" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="50.00,20.00">
   </g>
-  <g id="layer_BEND_RELIEF" fill="none" stroke="#000000" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round">
+  <g id="layer_BEND_RELIEF" fill="none" stroke="#000000" stroke-width="2.400" stroke-linecap="round" stroke-linejoin="round">
   </g>
-  <g id="layer_TOOLING_HOLE" fill="none" stroke="#6A1B9A" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round">
+  <g id="layer_TOOLING_HOLE" fill="none" stroke="#6A1B9A" stroke-width="2.400" stroke-linecap="round" stroke-linejoin="round">
   </g>
-  <g id="layer_PLY_BOUNDARY" fill="none" stroke="#00695C" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round">
+  <g id="layer_PLY_BOUNDARY" fill="none" stroke="#00695C" stroke-width="2.400" stroke-linecap="round" stroke-linejoin="round">
   </g>
-  <g id="layer_CORE_CHAMFER" fill="none" stroke="#E65100" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="40.00,20.00">
+  <g id="layer_CORE_CHAMFER" fill="none" stroke="#E65100" stroke-width="2.400" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="40.00,20.00">
   </g>
 </g>
 <g id="stations">
-  <g id="layer_CENTERLINE" fill="none" stroke="#1F4E79" stroke-width="2.000" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="120.00,18.00,22.00,18.00">
+  <g id="layer_CENTERLINE" fill="none" stroke="#1F4E79" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="120.00,16.00,20.00,16.00">
     <line x1="864.400" y1="1626.400" x2="2959.400" y2="1626.400"/>
     <line x1="864.400" y1="4436.400" x2="2959.400" y2="4436.400"/>
     <line x1="4000.075" y1="1626.400" x2="4490.075" y2="1626.400"/>
@@ -6314,131 +6314,216 @@
     <line x1="6668.000" y1="4174.838" x2="6668.000" y2="2721.162"/>
     <circle cx="6668.000" cy="3448.000" r="571.105"/>
   </g>
-  <g id="layer_DATUM_GRID" fill="none" stroke="#2E75B6" stroke-width="2.000" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="120.00,18.00,22.00,18.00">
+  <g id="layer_DATUM_GRID" fill="none" stroke="#2E75B6" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="120.00,16.00,20.00,16.00">
   </g>
-  <g id="layer_SECTION_CUT" fill="none" stroke="#000000" stroke-width="6.000" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="140.00,20.00,20.00,20.00,20.00,20.00">
+  <g id="layer_SECTION_CUT" fill="none" stroke="#000000" stroke-width="6.500" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="140.00,20.00,20.00,20.00,20.00,20.00">
     <line x1="1911.900" y1="1891.400" x2="1911.900" y2="1361.400"/>
     <line x1="1911.900" y1="1361.400" x2="1841.900" y2="1361.400"/>
     <line x1="1911.900" y1="1891.400" x2="1841.900" y2="1891.400"/>
     <path d="M1841.900 1361.400 L1805.900 1367.400 L1805.900 1355.400 Z" fill="#000000" stroke="none"/>
     <path d="M1841.900 1891.400 L1805.900 1897.400 L1805.900 1885.400 Z" fill="#000000" stroke="none"/>
-    <text x="1796.900" y="1375.400" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="40.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
-    <text x="1796.900" y="1905.400" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="40.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
+    <text x="1796.900" y="1375.400" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="600" font-size="40.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
+    <text x="1796.900" y="1905.400" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="600" font-size="40.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
   </g>
-  <g id="layer_HATCH" fill="none" stroke="#444444" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round">
+  <g id="layer_HATCH" fill="none" stroke="#444444" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round">
     <line x1="5056.000" y1="5670.000" x2="5056.000" y2="330.000"/>
     <line x1="290.000" y1="3082.800" x2="5056.000" y2="3082.800"/>
     <line x1="5056.000" y1="2406.000" x2="8220.000" y2="2406.000"/>
     <line x1="7072.626" y1="3996.786" x2="7099.767" y2="3969.646"/>
-    <line x1="7054.059" y1="3981.412" x2="7081.511" y2="3953.961"/>
-    <line x1="7042.587" y1="3925.002" x2="7227.429" y2="3740.160"/>
+    <line x1="7054.059" y1="3981.412" x2="7067.494" y2="3967.977"/>
+    <line x1="7076.687" y1="3958.785" x2="7081.511" y2="3953.961"/>
+    <line x1="7042.587" y1="3925.002" x2="7056.022" y2="3911.567"/>
+    <line x1="7065.215" y1="3902.374" x2="7078.650" y2="3888.939"/>
+    <line x1="7087.842" y1="3879.747" x2="7101.277" y2="3866.312"/>
+    <line x1="7110.470" y1="3857.119" x2="7123.905" y2="3843.684"/>
+    <line x1="7133.097" y1="3834.492" x2="7146.532" y2="3821.057"/>
+    <line x1="7155.724" y1="3811.865" x2="7169.160" y2="3798.430"/>
+    <line x1="7178.352" y1="3789.237" x2="7191.787" y2="3775.802"/>
+    <line x1="7200.979" y1="3766.610" x2="7214.414" y2="3753.175"/>
+    <line x1="7223.607" y1="3743.982" x2="7227.429" y2="3740.160"/>
     <line x1="6969.929" y1="3963.719" x2="7270.782" y2="3662.866"/>
-    <line x1="6907.796" y1="3991.911" x2="6999.804" y2="3899.902"/>
-    <line x1="7191.974" y1="3707.733" x2="7287.968" y2="3611.739"/>
+    <line x1="6907.796" y1="3991.911" x2="6921.231" y2="3978.476"/>
+    <line x1="6930.423" y1="3969.284" x2="6943.858" y2="3955.849"/>
+    <line x1="6953.051" y1="3946.656" x2="6966.486" y2="3933.221"/>
+    <line x1="6975.678" y1="3924.029" x2="6989.113" y2="3910.594"/>
+    <line x1="7191.974" y1="3707.733" x2="7205.409" y2="3694.298"/>
+    <line x1="7214.602" y1="3685.105" x2="7228.037" y2="3671.670"/>
+    <line x1="7237.229" y1="3662.478" x2="7250.664" y2="3649.043"/>
+    <line x1="7259.856" y1="3639.850" x2="7273.291" y2="3626.415"/>
+    <line x1="7282.484" y1="3617.223" x2="7287.968" y2="3611.739"/>
     <line x1="6861.029" y1="4004.736" x2="6934.163" y2="3931.603"/>
     <line x1="7229.260" y1="3636.505" x2="7304.711" y2="3561.054"/>
-    <line x1="6814.265" y1="4017.560" x2="6876.980" y2="3954.844"/>
-    <line x1="7246.421" y1="3585.404" x2="7308.847" y2="3522.977"/>
+    <line x1="6814.265" y1="4017.560" x2="6827.700" y2="4004.125"/>
+    <line x1="6836.892" y1="3994.932" x2="6850.327" y2="3981.497"/>
+    <line x1="6859.520" y1="3972.305" x2="6872.955" y2="3958.870"/>
+    <line x1="7246.421" y1="3585.404" x2="7259.856" y2="3571.969"/>
+    <line x1="7269.048" y1="3562.777" x2="7282.483" y2="3549.342"/>
+    <line x1="7291.675" y1="3540.149" x2="7305.110" y2="3526.714"/>
     <line x1="6773.021" y1="4024.862" x2="6830.233" y2="3967.650"/>
     <line x1="7258.617" y1="3539.267" x2="7312.979" y2="3484.904"/>
-    <line x1="6735.780" y1="4028.162" x2="6783.817" y2="3980.125"/>
-    <line x1="7262.790" y1="3501.152" x2="7316.880" y2="3447.062"/>
+    <line x1="6735.780" y1="4028.162" x2="6749.215" y2="4014.727"/>
+    <line x1="6758.408" y1="4005.535" x2="6771.843" y2="3992.100"/>
+    <line x1="6781.035" y1="3982.907" x2="6783.817" y2="3980.125"/>
+    <line x1="7262.790" y1="3501.152" x2="7276.225" y2="3487.717"/>
+    <line x1="7285.418" y1="3478.525" x2="7298.853" y2="3465.090"/>
+    <line x1="7308.045" y1="3455.897" x2="7316.880" y2="3447.062"/>
     <line x1="6698.544" y1="4031.457" x2="6746.547" y2="3983.454"/>
     <line x1="7266.965" y1="3463.037" x2="7313.555" y2="3416.446"/>
-    <line x1="6662.396" y1="4033.664" x2="6709.277" y2="3986.784"/>
-    <line x1="7266.585" y1="3429.475" x2="7310.231" y2="3385.829"/>
+    <line x1="6662.396" y1="4033.664" x2="6675.831" y2="4020.229"/>
+    <line x1="6685.023" y1="4011.037" x2="6698.458" y2="3997.602"/>
+    <line x1="7266.585" y1="3429.475" x2="7280.020" y2="3416.040"/>
+    <line x1="7289.213" y1="3406.847" x2="7302.648" y2="3393.412"/>
     <line x1="6631.214" y1="4030.905" x2="6672.004" y2="3990.115"/>
     <line x1="7263.236" y1="3398.883" x2="7306.909" y2="3355.210"/>
-    <line x1="6600.032" y1="4028.146" x2="6640.191" y2="3987.987"/>
-    <line x1="7259.886" y1="3368.292" x2="7302.045" y2="3326.133"/>
+    <line x1="6600.032" y1="4028.146" x2="6613.467" y2="4014.711"/>
+    <line x1="6622.660" y1="4005.518" x2="6636.095" y2="3992.083"/>
+    <line x1="7259.886" y1="3368.292" x2="7273.321" y2="3354.857"/>
+    <line x1="7282.513" y1="3345.665" x2="7295.948" y2="3332.230"/>
     <line x1="6568.854" y1="4025.383" x2="6609.033" y2="3985.203"/>
     <line x1="7255.770" y1="3338.466" x2="7293.506" y2="3300.731"/>
-    <line x1="6538.217" y1="4022.079" x2="6577.876" y2="3982.420"/>
-    <line x1="7247.245" y1="3313.051" x2="7284.967" y2="3275.328"/>
+    <line x1="6538.217" y1="4022.079" x2="6551.652" y2="4008.644"/>
+    <line x1="6560.844" y1="3999.452" x2="6574.279" y2="3986.017"/>
+    <line x1="7247.245" y1="3313.051" x2="7260.680" y2="3299.616"/>
+    <line x1="7269.872" y1="3290.423" x2="7283.307" y2="3276.988"/>
     <line x1="6511.580" y1="4014.774" x2="6547.319" y2="3979.035"/>
     <line x1="7238.712" y1="3287.642" x2="7276.428" y2="3249.927"/>
-    <line x1="6484.944" y1="4007.469" x2="6520.670" y2="3971.744"/>
-    <line x1="7230.180" y1="3262.233" x2="7267.888" y2="3224.525"/>
+    <line x1="6484.944" y1="4007.469" x2="6498.379" y2="3994.034"/>
+    <line x1="6507.571" y1="3984.842" x2="6520.670" y2="3971.744"/>
+    <line x1="7230.180" y1="3262.233" x2="7243.615" y2="3248.798"/>
+    <line x1="7252.807" y1="3239.606" x2="7266.243" y2="3226.171"/>
     <line x1="6458.307" y1="4000.165" x2="6494.027" y2="3964.445"/>
     <line x1="7221.068" y1="3237.404" x2="7255.407" y2="3203.065"/>
-    <line x1="6431.670" y1="3992.861" x2="6467.384" y2="3957.147"/>
-    <line x1="7208.451" y1="3216.081" x2="7242.798" y2="3181.734"/>
+    <line x1="6431.670" y1="3992.861" x2="6445.105" y2="3979.426"/>
+    <line x1="6454.297" y1="3970.234" x2="6467.384" y2="3957.147"/>
+    <line x1="7208.451" y1="3216.081" x2="7221.886" y2="3202.646"/>
+    <line x1="7231.078" y1="3193.453" x2="7242.798" y2="3181.734"/>
     <line x1="6407.089" y1="3983.501" x2="6440.742" y2="3949.848"/>
     <line x1="7195.833" y1="3194.757" x2="7230.176" y2="3160.414"/>
-    <line x1="6384.191" y1="3972.458" x2="6417.494" y2="3939.155"/>
-    <line x1="7183.216" y1="3173.433" x2="7217.551" y2="3139.098"/>
+    <line x1="6384.191" y1="3972.458" x2="6397.626" y2="3959.023"/>
+    <line x1="6406.818" y1="3949.831" x2="6417.494" y2="3939.155"/>
+    <line x1="7183.216" y1="3173.433" x2="7196.651" y2="3159.998"/>
+    <line x1="7205.843" y1="3150.806" x2="7217.551" y2="3139.098"/>
     <line x1="6361.296" y1="3961.412" x2="6394.603" y2="3928.105"/>
     <line x1="7170.595" y1="3152.112" x2="7204.173" y2="3118.535"/>
-    <line x1="6338.412" y1="3950.355" x2="6371.711" y2="3917.055"/>
-    <line x1="7155.352" y1="3133.414" x2="7188.007" y2="3100.760"/>
+    <line x1="6338.412" y1="3950.355" x2="6351.847" y2="3936.920"/>
+    <line x1="6361.039" y1="3927.728" x2="6371.711" y2="3917.055"/>
+    <line x1="7155.352" y1="3133.414" x2="7168.787" y2="3119.979"/>
+    <line x1="7177.980" y1="3110.787" x2="7188.007" y2="3100.760"/>
     <line x1="6315.527" y1="3939.298" x2="6348.820" y2="3906.006"/>
     <line x1="7139.207" y1="3115.619" x2="7171.840" y2="3082.985"/>
-    <line x1="6294.837" y1="3926.048" x2="6327.175" y2="3893.710"/>
-    <line x1="7123.061" y1="3097.824" x2="7155.678" y2="3065.206"/>
+    <line x1="6294.837" y1="3926.048" x2="6308.272" y2="3912.613"/>
+    <line x1="6317.464" y1="3903.420" x2="6327.175" y2="3893.710"/>
+    <line x1="7123.061" y1="3097.824" x2="7136.496" y2="3084.388"/>
+    <line x1="7145.688" y1="3075.196" x2="7155.678" y2="3065.206"/>
     <line x1="6275.352" y1="3911.591" x2="6307.670" y2="3879.273"/>
     <line x1="7106.915" y1="3080.028" x2="7139.520" y2="3047.423"/>
-    <line x1="6194.601" y1="3958.401" x2="6228.074" y2="3924.928"/>
-    <line x1="6255.868" y1="3897.134" x2="6288.165" y2="3864.837"/>
-    <line x1="7090.348" y1="3062.654" x2="7122.633" y2="3030.369"/>
+    <line x1="6194.601" y1="3958.401" x2="6208.036" y2="3944.966"/>
+    <line x1="6217.228" y1="3935.774" x2="6228.074" y2="3924.928"/>
+    <line x1="6255.868" y1="3897.134" x2="6269.303" y2="3883.699"/>
+    <line x1="6278.495" y1="3874.507" x2="6288.165" y2="3864.837"/>
+    <line x1="7090.348" y1="3062.654" x2="7103.783" y2="3049.219"/>
+    <line x1="7112.975" y1="3040.027" x2="7122.633" y2="3030.369"/>
     <line x1="6189.818" y1="3929.243" x2="6195.817" y2="3923.244"/>
     <line x1="6236.375" y1="3882.686" x2="6268.660" y2="3850.401"/>
     <line x1="7070.843" y1="3048.218" x2="7103.141" y2="3015.920"/>
-    <line x1="6216.883" y1="3868.237" x2="6249.165" y2="3835.955"/>
-    <line x1="7051.338" y1="3033.782" x2="7083.648" y2="3001.472"/>
+    <line x1="6216.883" y1="3868.237" x2="6230.318" y2="3854.802"/>
+    <line x1="6239.510" y1="3845.610" x2="6249.165" y2="3835.955"/>
+    <line x1="7051.338" y1="3033.782" x2="7064.773" y2="3020.347"/>
+    <line x1="7073.966" y1="3011.154" x2="7083.648" y2="3001.472"/>
     <line x1="6199.389" y1="3851.790" x2="6231.997" y2="3819.182"/>
     <line x1="7031.833" y1="3019.345" x2="7064.162" y2="2987.016"/>
-    <line x1="6183.223" y1="3834.015" x2="6215.849" y2="3801.388"/>
-    <line x1="7012.334" y1="3004.904" x2="7044.678" y2="2972.560"/>
-    <line x1="7074.340" y1="2942.897" x2="7100.505" y2="2916.733"/>
+    <line x1="6183.223" y1="3834.015" x2="6196.658" y2="3820.580"/>
+    <line x1="6205.850" y1="3811.388" x2="6215.849" y2="3801.388"/>
+    <line x1="7012.334" y1="3004.904" x2="7025.769" y2="2991.469"/>
+    <line x1="7034.961" y1="2982.277" x2="7044.678" y2="2972.560"/>
+    <line x1="7074.340" y1="2942.897" x2="7087.775" y2="2929.462"/>
+    <line x1="7096.968" y1="2920.270" x2="7100.505" y2="2916.733"/>
     <line x1="6167.056" y1="3816.240" x2="6199.704" y2="3783.593"/>
     <line x1="6991.315" y1="2991.981" x2="7024.598" y2="2958.699"/>
     <line x1="7054.765" y1="2928.531" x2="7083.225" y2="2900.071"/>
-    <line x1="6150.898" y1="3798.458" x2="6183.558" y2="3765.798"/>
-    <line x1="6968.424" y1="2980.931" x2="7001.699" y2="2947.656"/>
+    <line x1="6150.898" y1="3798.458" x2="6164.333" y2="3785.023"/>
+    <line x1="6173.525" y1="3775.830" x2="6183.558" y2="3765.798"/>
+    <line x1="6968.424" y1="2980.931" x2="6981.859" y2="2967.496"/>
+    <line x1="6991.051" y1="2958.304" x2="7001.699" y2="2947.656"/>
     <line x1="6134.739" y1="3780.675" x2="6167.676" y2="3747.739"/>
     <line x1="6945.533" y1="2969.882" x2="6978.801" y2="2936.614"/>
-    <line x1="6120.726" y1="3760.747" x2="6155.060" y2="3726.413"/>
-    <line x1="6922.641" y1="2958.832" x2="6955.915" y2="2925.558"/>
+    <line x1="6120.726" y1="3760.747" x2="6134.161" y2="3747.312"/>
+    <line x1="6143.353" y1="3738.120" x2="6155.060" y2="3726.413"/>
+    <line x1="6922.641" y1="2958.832" x2="6936.076" y2="2945.397"/>
+    <line x1="6945.269" y1="2936.205" x2="6955.915" y2="2925.558"/>
     <line x1="6108.101" y1="3739.431" x2="6142.443" y2="3705.089"/>
     <line x1="6899.748" y1="2947.784" x2="6933.031" y2="2914.501"/>
-    <line x1="6095.477" y1="3718.114" x2="6129.825" y2="3683.766"/>
-    <line x1="6873.421" y1="2940.170" x2="6909.135" y2="2904.456"/>
+    <line x1="6095.477" y1="3718.114" x2="6108.912" y2="3704.679"/>
+    <line x1="6118.104" y1="3695.487" x2="6129.825" y2="3683.766"/>
+    <line x1="6873.421" y1="2940.170" x2="6886.856" y2="2926.735"/>
+    <line x1="6896.048" y1="2917.542" x2="6909.135" y2="2904.456"/>
     <line x1="6082.867" y1="3696.783" x2="6117.208" y2="3662.442"/>
     <line x1="6846.778" y1="2932.871" x2="6882.498" y2="2897.151"/>
-    <line x1="6070.257" y1="3675.451" x2="6107.351" y2="3638.358"/>
-    <line x1="6820.136" y1="2925.573" x2="6855.862" y2="2889.847"/>
+    <line x1="6070.257" y1="3675.451" x2="6083.692" y2="3662.016"/>
+    <line x1="6092.885" y1="3652.824" x2="6106.320" y2="3639.389"/>
+    <line x1="6820.136" y1="2925.573" x2="6833.571" y2="2912.138"/>
+    <line x1="6842.763" y1="2902.945" x2="6855.862" y2="2889.847"/>
     <line x1="6061.112" y1="3650.655" x2="6098.818" y2="3612.949"/>
     <line x1="6793.497" y1="2918.270" x2="6829.225" y2="2882.542"/>
-    <line x1="6052.573" y1="3625.253" x2="6090.286" y2="3587.540"/>
-    <line x1="6763.763" y1="2914.063" x2="6802.588" y2="2875.238"/>
+    <line x1="6052.573" y1="3625.253" x2="6066.008" y2="3611.818"/>
+    <line x1="6075.200" y1="3602.626" x2="6088.635" y2="3589.191"/>
+    <line x1="6763.763" y1="2914.063" x2="6777.198" y2="2900.628"/>
+    <line x1="6786.391" y1="2891.436" x2="6799.826" y2="2878.001"/>
     <line x1="6044.034" y1="3599.851" x2="6081.754" y2="3562.132"/>
     <line x1="6732.605" y1="2911.280" x2="6772.767" y2="2871.118"/>
-    <line x1="6035.495" y1="3574.449" x2="6076.718" y2="3533.226"/>
-    <line x1="6701.448" y1="2908.497" x2="6741.586" y2="2868.359"/>
+    <line x1="6035.495" y1="3574.449" x2="6048.930" y2="3561.014"/>
+    <line x1="6058.123" y1="3551.821" x2="6071.558" y2="3538.386"/>
+    <line x1="6701.448" y1="2908.497" x2="6714.883" y2="2895.062"/>
+    <line x1="6724.075" y1="2885.869" x2="6737.510" y2="2872.434"/>
     <line x1="6029.688" y1="3546.315" x2="6073.369" y2="3502.634"/>
     <line x1="6670.275" y1="2905.728" x2="6710.405" y2="2865.597"/>
-    <line x1="6026.362" y1="3515.700" x2="6070.019" y2="3472.043"/>
-    <line x1="6633.449" y1="2908.613" x2="6679.227" y2="2862.835"/>
+    <line x1="6026.362" y1="3515.700" x2="6039.797" y2="3502.265"/>
+    <line x1="6048.990" y1="3493.072" x2="6062.425" y2="3479.637"/>
+    <line x1="6633.449" y1="2908.613" x2="6646.884" y2="2895.178"/>
+    <line x1="6656.076" y1="2885.985" x2="6669.511" y2="2872.550"/>
     <line x1="6023.040" y1="3485.081" x2="6068.270" y2="3439.851"/>
     <line x1="6596.179" y1="2911.942" x2="6644.172" y2="2863.949"/>
-    <line x1="6019.718" y1="3454.461" x2="6072.431" y2="3401.748"/>
-    <line x1="6558.920" y1="2915.260" x2="6606.936" y2="2867.244"/>
+    <line x1="6019.718" y1="3454.461" x2="6033.153" y2="3441.026"/>
+    <line x1="6042.346" y1="3431.834" x2="6055.781" y2="3418.399"/>
+    <line x1="6064.973" y1="3409.206" x2="6072.431" y2="3401.748"/>
+    <line x1="6558.920" y1="2915.260" x2="6572.355" y2="2901.825"/>
+    <line x1="6581.547" y1="2892.632" x2="6594.982" y2="2879.197"/>
+    <line x1="6604.175" y1="2870.005" x2="6606.936" y2="2867.244"/>
     <line x1="6022.276" y1="3417.963" x2="6076.605" y2="3363.634"/>
     <line x1="6514.227" y1="2926.012" x2="6569.696" y2="2870.542"/>
-    <line x1="6026.407" y1="3379.891" x2="6086.468" y2="3319.829"/>
-    <line x1="6467.480" y1="2938.817" x2="6530.170" y2="2876.127"/>
+    <line x1="6026.407" y1="3379.891" x2="6039.842" y2="3366.456"/>
+    <line x1="6049.034" y1="3357.263" x2="6062.469" y2="3343.828"/>
+    <line x1="6071.661" y1="3334.636" x2="6085.096" y2="3321.201"/>
+    <line x1="6467.480" y1="2938.817" x2="6480.915" y2="2925.382"/>
+    <line x1="6490.107" y1="2916.190" x2="6503.542" y2="2902.755"/>
+    <line x1="6512.735" y1="2893.563" x2="6526.170" y2="2880.128"/>
     <line x1="6030.543" y1="3341.814" x2="6103.628" y2="3268.728"/>
     <line x1="6413.672" y1="2958.684" x2="6483.406" y2="2888.950"/>
-    <line x1="6044.929" y1="3293.486" x2="6135.068" y2="3203.347"/>
-    <line x1="6348.066" y1="2990.349" x2="6436.639" y2="2901.776"/>
+    <line x1="6044.929" y1="3293.486" x2="6058.364" y2="3280.051"/>
+    <line x1="6067.556" y1="3270.859" x2="6080.991" y2="3257.424"/>
+    <line x1="6090.184" y1="3248.231" x2="6103.619" y2="3234.796"/>
+    <line x1="6112.811" y1="3225.604" x2="6126.246" y2="3212.169"/>
+    <line x1="6348.066" y1="2990.349" x2="6361.501" y2="2976.914"/>
+    <line x1="6370.693" y1="2967.722" x2="6384.128" y2="2954.287"/>
+    <line x1="6393.320" y1="2945.095" x2="6406.756" y2="2931.660"/>
+    <line x1="6415.948" y1="2922.467" x2="6429.383" y2="2909.032"/>
     <line x1="6062.117" y1="3242.357" x2="6377.823" y2="2926.651"/>
-    <line x1="6099.584" y1="3170.948" x2="6312.237" y2="2958.296"/>
+    <line x1="6099.584" y1="3170.948" x2="6113.020" y2="3157.513"/>
+    <line x1="6122.212" y1="3148.321" x2="6135.647" y2="3134.886"/>
+    <line x1="6144.839" y1="3125.694" x2="6158.274" y2="3112.259"/>
+    <line x1="6167.467" y1="3103.066" x2="6180.902" y2="3089.631"/>
+    <line x1="6190.094" y1="3080.439" x2="6203.529" y2="3067.004"/>
+    <line x1="6212.722" y1="3057.811" x2="6226.157" y2="3044.376"/>
+    <line x1="6235.349" y1="3035.184" x2="6248.784" y2="3021.749"/>
+    <line x1="6257.976" y1="3012.556" x2="6271.411" y2="2999.121"/>
+    <line x1="6280.604" y1="2989.929" x2="6294.039" y2="2976.494"/>
+    <line x1="6303.231" y1="2967.302" x2="6312.237" y2="2958.296"/>
     <line x1="6195.937" y1="2972.773" x2="6228.651" y2="2940.059"/>
     <line x1="6188.243" y1="2946.526" x2="6198.754" y2="2936.014"/>
   </g>
 </g>
 <g id="dimensions">
-  <g id="layer_DIM_GDT" fill="none" stroke="#000000" stroke-width="2.000" stroke-linecap="round" stroke-linejoin="round">
+  <g id="layer_DIM_GDT" fill="none" stroke="#000000" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round">
     <line x1="1286.300" y1="1835.400" x2="1286.300" y2="1890.400"/>
     <line x1="2983.400" y1="1626.400" x2="3038.400" y2="1626.400"/>
     <line x1="1044.400" y1="1381.400" x2="1044.400" y2="1319.400"/>
@@ -6468,13 +6553,21 @@
     <line x1="7059.616" y1="1219.670" x2="7562.000" y2="1327.534"/>
     <line x1="7562.000" y1="1437.534" x2="7891.850" y2="1437.534"/>
     <line x1="6842.466" y1="1321.973" x2="7562.000" y2="1437.534"/>
+    <line x1="7960.000" y1="2726.000" x2="7945.460" y2="2700.800"/>
+    <line x1="7960.000" y1="2726.000" x2="7990.293" y2="2673.500"/>
+    <line x1="7990.293" y1="2673.500" x2="8059.592" y2="2673.500"/>
+    <line x1="7945.460" y1="2700.800" x2="7974.540" y2="2700.800"/>
+    <line x1="7252.084" y1="3682.464" x2="7416.982" y2="3870.035"/>
+    <line x1="7416.982" y1="3870.035" x2="7556.982" y2="3870.035"/>
+    <line x1="7556.982" y1="3870.035" x2="7580.982" y2="3850.035"/>
+    <line x1="7556.982" y1="3870.035" x2="7580.982" y2="3890.035"/>
     <line x1="6019.018" y1="4064.160" x2="6019.018" y2="4174.160"/>
     <line x1="7316.982" y1="4064.160" x2="7316.982" y2="4174.160"/>
     <line x1="6019.018" y1="4154.160" x2="7316.982" y2="4154.160"/>
-    <line x1="7126.831" y1="2989.169" x2="7371.982" y2="2990.733"/>
-    <line x1="7371.982" y1="2990.733" x2="7774.582" y2="2990.733"/>
-    <line x1="7071.771" y1="3851.771" x2="7371.982" y2="3860.369"/>
-    <line x1="7371.982" y1="3860.369" x2="7891.062" y2="3860.369"/>
+    <line x1="7126.831" y1="2989.169" x2="7374.982" y2="2990.733"/>
+    <line x1="7374.982" y1="2990.733" x2="7759.382" y2="2990.733"/>
+    <line x1="7071.771" y1="3851.771" x2="7374.982" y2="3860.369"/>
+    <line x1="7374.982" y1="3860.369" x2="7871.702" y2="3860.369"/>
     <line x1="5266.000" y1="4270.000" x2="5266.000" y2="4210.000"/>
     <line x1="5503.752" y1="4270.000" x2="5503.752" y2="4210.000"/>
     <line x1="5568.752" y1="4270.000" x2="5568.752" y2="4210.000"/>
@@ -6483,65 +6576,71 @@
     <path d="M2959.400 1640.400 L2959.400 1612.400 L2983.400 1626.400 Z"/>
     <path d="M3038.400 1652.400 L3090.400 1652.400 L3090.400 1600.400 L3038.400 1600.400 Z"/>
     <path d="M934.400 1381.400 L1294.400 1381.400 L1294.400 1319.400 L934.400 1319.400 Z"/>
-    <path d="M934.400 2031.400 L970.400 2025.400 L970.400 2037.400 Z" fill="#000000" stroke="none"/>
-    <path d="M2889.400 2031.400 L2853.400 2037.400 L2853.400 2025.400 Z" fill="#000000" stroke="none"/>
-    <path d="M834.400 1811.400 L828.400 1775.400 L840.400 1775.400 Z" fill="#000000" stroke="none"/>
-    <path d="M834.400 1441.400 L840.400 1477.400 L828.400 1477.400 Z" fill="#000000" stroke="none"/>
-    <path d="M834.400 4621.400 L828.400 4585.400 L840.400 4585.400 Z" fill="#000000" stroke="none"/>
-    <path d="M834.400 4251.400 L840.400 4287.400 L828.400 4287.400 Z" fill="#000000" stroke="none"/>
-    <path d="M4060.075 1971.400 L4096.075 1965.400 L4096.075 1977.400 Z" fill="#000000" stroke="none"/>
-    <path d="M4430.075 1971.400 L4394.075 1977.400 L4394.075 1965.400 Z" fill="#000000" stroke="none"/>
+    <path d="M934.400 2031.400 L966.400 2026.067 L966.400 2036.733 Z" fill="#000000" stroke="none"/>
+    <path d="M2889.400 2031.400 L2857.400 2036.733 L2857.400 2026.067 Z" fill="#000000" stroke="none"/>
+    <path d="M834.400 1811.400 L829.067 1779.400 L839.733 1779.400 Z" fill="#000000" stroke="none"/>
+    <path d="M834.400 1441.400 L839.733 1473.400 L829.067 1473.400 Z" fill="#000000" stroke="none"/>
+    <path d="M834.400 4621.400 L829.067 4589.400 L839.733 4589.400 Z" fill="#000000" stroke="none"/>
+    <path d="M834.400 4251.400 L839.733 4283.400 L829.067 4283.400 Z" fill="#000000" stroke="none"/>
+    <path d="M4060.075 1971.400 L4092.075 1966.067 L4092.075 1976.733 Z" fill="#000000" stroke="none"/>
+    <path d="M4430.075 1971.400 L4398.075 1976.733 L4398.075 1966.067 Z" fill="#000000" stroke="none"/>
     <path d="M6488.766 1487.131 L6452.802 1493.342 L6452.731 1481.342 Z" fill="#000000" stroke="none"/>
     <path d="M6447.774 1606.908 L6411.810 1613.119 L6411.739 1601.119 Z" fill="#000000" stroke="none"/>
     <path d="M6172.294 1635.401 L6137.336 1645.886 L6135.825 1633.982 Z" fill="#000000" stroke="none"/>
     <path d="M7076.982 1211.534 L7113.054 1205.980 L7112.905 1217.979 Z" fill="#000000" stroke="none"/>
     <path d="M7059.616 1219.670 L7096.073 1221.361 L7093.554 1233.093 Z" fill="#000000" stroke="none"/>
     <path d="M6842.466 1321.973 L6878.962 1321.758 L6877.059 1333.606 Z" fill="#000000" stroke="none"/>
-    <path d="M6019.018 4154.160 L6055.018 4148.160 L6055.018 4160.160 Z" fill="#000000" stroke="none"/>
-    <path d="M7316.982 4154.160 L7280.982 4160.160 L7280.982 4148.160 Z" fill="#000000" stroke="none"/>
-    <path d="M7126.831 2989.169 L7162.868 2983.399 L7162.792 2995.399 Z" fill="#000000" stroke="none"/>
-    <path d="M7071.771 3851.771 L7107.928 3846.804 L7107.584 3858.799 Z" fill="#000000" stroke="none"/>
+    <path d="M7252.084 3682.464 L7275.647 3701.694 L7268.137 3708.296 Z" fill="#000000" stroke="none"/>
+    <path d="M7469.115 3870.035 L7469.115 3894.185 L7493.265 3870.035 Z"/>
+    <path d="M6019.018 4154.160 L6051.018 4148.827 L6051.018 4159.493 Z" fill="#000000" stroke="none"/>
+    <path d="M7316.982 4154.160 L7284.982 4159.493 L7284.982 4148.827 Z" fill="#000000" stroke="none"/>
+    <path d="M7126.831 2989.169 L7158.863 2984.171 L7158.797 2994.571 Z" fill="#000000" stroke="none"/>
+    <path d="M7071.771 3851.771 L7103.905 3847.480 L7103.611 3857.876 Z" fill="#000000" stroke="none"/>
     <path d="M5156.000 4270.000 L5633.752 4270.000 L5633.752 4210.000 L5156.000 4210.000 Z"/>
+    <circle cx="7416.982" cy="3870.035" r="11.550"/>
     <path d="M6177.280 2957.280 A693.982 693.982 0 0 0 5974.018 3448.000"/>
     <path d="M5974.018 3448.000 A693.982 693.982 0 0 0 6177.280 3938.720"/>
-    <text x="330.000" y="260.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="44.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ISO 128 3D-CAD PART BLUEPRINT: GE AEROSPACE F414-GE-400 AFTERBURNING TURBOFAN (ENGINE)</text>
-    <text x="1286.300" y="1929.400" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
-    <text x="3064.400" y="1639.400" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">B</text>
-    <text x="989.400" y="1364.660" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="27.28" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">PROF</text>
-    <text x="1104.400" y="1364.660" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="27.28" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">0.25</text>
-    <text x="1196.900" y="1364.660" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="27.28" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
-    <text x="1261.900" y="1364.660" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="27.28" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">B</text>
-    <text x="1911.900" y="2015.400" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="38.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">L = 3910.0 +/-0.25 mm</text>
-    <text x="812.400" y="1626.400" transform="rotate(-90.00 812.400 1626.400)" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="38.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">H = 740.0 +/-0.20</text>
-    <text x="330.000" y="370.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="40.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">SIDE ELEVATION - FS / WL (SCALE 1:20)</text>
-    <text x="812.400" y="4436.400" transform="rotate(-90.00 812.400 4436.400)" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="38.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">W = 740.0 +/-0.20</text>
-    <text x="330.000" y="3182.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="40.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">TOP PLANFORM - FS / BL</text>
-    <text x="4245.075" y="1955.400" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="36.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">W = 740.0 mm</text>
-    <text x="3574.150" y="370.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="40.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">FRONT / END VIEW - BL / WL</text>
-    <text x="5136.000" y="370.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="40.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ISOMETRIC VIEW - 3D CAD</text>
-    <text x="5156.000" y="1487.131" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="27.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">COMPRESSOR CORE CASE</text>
-    <text x="5156.000" y="1606.908" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="27.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ACCESSORY GEARBOX</text>
-    <text x="5156.000" y="1716.908" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="27.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">22-BLADE TITANIUM FAN</text>
-    <text x="7580.000" y="1211.534" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="27.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">18-PETAL C-D NOZZLE</text>
-    <text x="7580.000" y="1321.534" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="27.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">CORRUGATED FLAME LINER</text>
-    <text x="7580.000" y="1431.534" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="27.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">FUEL / BLEED MANIFOLD</text>
-    <text x="5136.000" y="2516.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="40.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">SECTION A-A (X = 0 mm) - ISO 128 45 DEG HATCH</text>
-    <text x="6668.000" y="4138.160" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="33.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">630.8 mm</text>
-    <text x="5949.018" y="3198.166" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="end" text-rendering="geometricPrecision">45 DEG</text>
-    <text x="7396.982" y="2980.733" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">OD 740.0 / ID 696.0 mm</text>
-    <text x="7396.982" y="3850.369" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">4x M10 MOUNT HOLES / PCD 718 mm</text>
-    <text x="5211.000" y="4253.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.40" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">POS</text>
-    <text x="5384.876" y="4253.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.40" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">DIA 0.20 (M)</text>
-    <text x="5536.252" y="4253.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.40" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
-    <text x="5601.252" y="4253.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.40" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">B</text>
+    <text x="330.000" y="260.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="600" font-size="44.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ISO 128 3D-CAD PART BLUEPRINT: GE AEROSPACE F414-GE-400 AFTERBURNING TURBOFAN (ENGINE)</text>
+    <text x="1286.300" y="1929.400" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="28.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
+    <text x="3064.400" y="1639.400" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="28.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">B</text>
+    <text x="989.400" y="1364.660" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="27.28" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">PROF</text>
+    <text x="1104.400" y="1364.660" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="27.28" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">0.25</text>
+    <text x="1196.900" y="1364.660" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="27.28" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
+    <text x="1261.900" y="1364.660" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="27.28" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">B</text>
+    <text x="1911.900" y="2018.400" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="600" font-size="38.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">L = 3910.0 +/-0.25 mm</text>
+    <text x="818.400" y="1626.400" transform="rotate(-90.00 818.400 1626.400)" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="600" font-size="38.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">H = 740.0 +/-0.20</text>
+    <text x="330.000" y="370.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="600" font-size="40.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">SIDE ELEVATION - FS / WL (SCALE 1:20)</text>
+    <text x="818.400" y="4436.400" transform="rotate(-90.00 818.400 4436.400)" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="600" font-size="38.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">W = 740.0 +/-0.20</text>
+    <text x="330.000" y="3182.800" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="600" font-size="40.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">TOP PLANFORM - FS / BL</text>
+    <text x="4245.075" y="1958.400" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="600" font-size="36.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">W = 740.0 mm</text>
+    <text x="3574.150" y="370.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="600" font-size="40.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">FRONT / END VIEW - BL / WL</text>
+    <text x="5136.000" y="370.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="600" font-size="40.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ISOMETRIC VIEW - 3D CAD</text>
+    <text x="5156.000" y="1487.131" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="27.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">COMPRESSOR CORE CASE</text>
+    <text x="5156.000" y="1606.908" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="27.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ACCESSORY GEARBOX</text>
+    <text x="5156.000" y="1716.908" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="27.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">22-BLADE TITANIUM FAN</text>
+    <text x="7580.000" y="1211.534" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="27.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">18-PETAL C-D NOZZLE</text>
+    <text x="7580.000" y="1321.534" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="27.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">CORRUGATED FLAME LINER</text>
+    <text x="7580.000" y="1431.534" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="27.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">FUEL / BLEED MANIFOLD</text>
+    <text x="5136.000" y="2516.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="600" font-size="40.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">SECTION A-A (X = 0 mm) - ISO 128 45 DEG HATCH</text>
+    <text x="7996.293" y="2665.500" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="18.48" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">Ra 1.6</text>
+    <text x="7461.870" y="3892.253" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="18.48" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="end" text-rendering="geometricPrecision">3.0</text>
+    <text x="7584.982" y="3877.385" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="18.48" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">AMS</text>
+    <text x="6668.000" y="4141.160" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="33.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">630.8 mm</text>
+    <text x="5949.018" y="3198.166" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="30.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="end" text-rendering="geometricPrecision">45 DEG</text>
+    <text x="7396.982" y="2980.733" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="30.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">OD 740.0 / ID 696.0 mm</text>
+    <text x="7396.982" y="3850.369" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="28.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">4x M10 MOUNT HOLES / PCD 718 mm</text>
+    <text x="5211.000" y="4253.800" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="26.40" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">POS</text>
+    <text x="5384.876" y="4253.800" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="26.40" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">DIA 0.20 (M)</text>
+    <text x="5536.252" y="4253.800" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="26.40" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
+    <text x="5601.252" y="4253.800" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="26.40" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">B</text>
   </g>
-  <g id="layer_FASTENER_CALLOUT" fill="none" stroke="#000000" stroke-width="2.000" stroke-linecap="round" stroke-linejoin="round">
+  <g id="layer_FASTENER_CALLOUT" fill="none" stroke="#000000" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round">
   </g>
   <g id="layer_DFM_FLAG" fill="none" stroke="#D32F2F" stroke-width="3.500" stroke-linecap="round" stroke-linejoin="round">
   </g>
 </g>
 <g id="titleblock">
-  <g id="layer_TITLE_BLOCK" fill="none" stroke="#000000" stroke-width="3.800" stroke-linecap="round" stroke-linejoin="round">
+  <g id="layer_TITLE_BLOCK" fill="none" stroke="#000000" stroke-width="3.500" stroke-linecap="round" stroke-linejoin="round">
     <line x1="1213.750" y1="5840.000" x2="1213.750" y2="5890.000"/>
     <line x1="1213.750" y1="100.000" x2="1213.750" y2="50.000"/>
     <line x1="2227.500" y1="5840.000" x2="2227.500" y2="5890.000"/>
@@ -6572,11 +6671,18 @@
     <line x1="6460.000" y1="5320.000" x2="8310.000" y2="5320.000"/>
     <line x1="7662.500" y1="5840.000" x2="7662.500" y2="5190.000"/>
     <line x1="7107.500" y1="5840.000" x2="7107.500" y2="5580.000"/>
-    <line x1="6790.000" y1="180.000" x2="8310.000" y2="180.000"/>
-    <line x1="6930.000" y1="260.000" x2="6930.000" y2="100.000"/>
-    <line x1="7090.000" y1="260.000" x2="7090.000" y2="100.000"/>
-    <line x1="7810.000" y1="260.000" x2="7810.000" y2="100.000"/>
-    <line x1="8070.000" y1="260.000" x2="8070.000" y2="100.000"/>
+    <line x1="5600.000" y1="5742.500" x2="6460.000" y2="5742.500"/>
+    <line x1="5600.000" y1="5645.000" x2="6460.000" y2="5645.000"/>
+    <line x1="5600.000" y1="5547.500" x2="6460.000" y2="5547.500"/>
+    <line x1="5806.400" y1="5840.000" x2="5806.400" y2="5450.000"/>
+    <line x1="6219.200" y1="5840.000" x2="6219.200" y2="5450.000"/>
+    <line x1="6810.000" y1="320.000" x2="6810.000" y2="100.000"/>
+    <line x1="6950.000" y1="320.000" x2="6950.000" y2="100.000"/>
+    <line x1="7830.000" y1="320.000" x2="7830.000" y2="100.000"/>
+    <line x1="8110.000" y1="320.000" x2="8110.000" y2="100.000"/>
+    <line x1="6690.000" y1="155.000" x2="8310.000" y2="155.000"/>
+    <line x1="6690.000" y1="210.000" x2="8310.000" y2="210.000"/>
+    <line x1="6690.000" y1="265.000" x2="8310.000" y2="265.000"/>
     <line x1="3574.150" y1="3307.800" x2="4976.000" y2="3307.800"/>
     <line x1="5136.000" y1="4490.000" x2="8200.000" y2="4490.000"/>
     <line x1="6300.320" y1="5100.000" x2="6300.320" y2="4490.000"/>
@@ -6589,85 +6695,127 @@
     <path d="M200.000 5840.000 L8310.000 5840.000 L8310.000 100.000 L200.000 100.000 Z"/>
     <path d="M6460.000 5840.000 L8310.000 5840.000 L8310.000 5190.000 L6460.000 5190.000 Z"/>
     <path d="M7578.000 5659.000 L7628.000 5673.000 L7628.000 5617.000 L7578.000 5631.000 Z"/>
-    <path d="M6790.000 260.000 L8310.000 260.000 L8310.000 100.000 L6790.000 100.000 Z"/>
+    <path d="M5600.000 5840.000 L6460.000 5840.000 L6460.000 5450.000 L5600.000 5450.000 Z"/>
+    <path d="M6690.000 320.000 L8310.000 320.000 L8310.000 100.000 L6690.000 100.000 Z"/>
     <path d="M3574.150 5610.000 L4976.000 5610.000 L4976.000 3222.800 L3574.150 3222.800 Z"/>
     <path d="M5136.000 5100.000 L8200.000 5100.000 L8200.000 4400.000 L5136.000 4400.000 Z"/>
     <circle cx="7533.000" cy="5645.000" r="28.000"/>
     <circle cx="7533.000" cy="5645.000" r="14.000"/>
-    <text x="706.875" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">1</text>
-    <text x="706.875" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">1</text>
-    <text x="1720.625" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">2</text>
-    <text x="1720.625" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">2</text>
-    <text x="2734.375" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">3</text>
-    <text x="2734.375" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">3</text>
-    <text x="3748.125" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">4</text>
-    <text x="3748.125" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">4</text>
-    <text x="4761.875" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">5</text>
-    <text x="4761.875" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">5</text>
-    <text x="5775.625" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">6</text>
-    <text x="5775.625" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">6</text>
-    <text x="6789.375" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">7</text>
-    <text x="6789.375" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">7</text>
-    <text x="7803.125" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">8</text>
-    <text x="7803.125" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">8</text>
-    <text x="168.000" y="5376.667" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
-    <text x="8342.000" y="5376.667" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
-    <text x="168.000" y="4420.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">B</text>
-    <text x="8342.000" y="4420.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">B</text>
-    <text x="168.000" y="3463.333" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">C</text>
-    <text x="8342.000" y="3463.333" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">C</text>
-    <text x="168.000" y="2506.667" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">D</text>
-    <text x="8342.000" y="2506.667" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">D</text>
-    <text x="168.000" y="1550.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">E</text>
-    <text x="8342.000" y="1550.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">E</text>
-    <text x="168.000" y="593.333" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">F</text>
-    <text x="8342.000" y="593.333" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">F</text>
-    <text x="6485.000" y="5275.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">APERTURE AEROSPACE  [CAGE: 0A3R0]</text>
-    <text x="7687.500" y="5275.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">PRODUCTION_RELEASE</text>
-    <text x="6485.000" y="5377.200" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ISO PART BLUEPRINT - ENGINE: GE AEROSPACE F414-GE-400 AFTERBURNING</text>
-    <text x="6485.000" y="5429.200" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">TURBOFAN</text>
-    <text x="7687.500" y="5405.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DWG: AS-AC01-28-P27</text>
-    <text x="6485.000" y="5507.200" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">MATL: TI-6AL-4V / INCONEL 718 HOT SECTION</text>
-    <text x="6485.000" y="5559.200" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">FINISH: MIL-A-8625 TYPE II + MIL-PRF-23377</text>
-    <text x="7687.500" y="5535.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">P/N: AS-AC01-HW18  REV A</text>
-    <text x="6485.000" y="5665.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">SCALE: 1:20  UNITS: MM</text>
-    <text x="7132.500" y="5665.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">MASS: 1110.00 KG</text>
-    <text x="7687.500" y="5665.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">SHEET 28 OF 33</text>
-    <text x="6485.000" y="5795.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">REV_ID: rev:4c8d2628f4cfb9a0</text>
-    <text x="7132.500" y="5795.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">PROV: </text>
-    <text x="7687.500" y="5795.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DFM: PASS (0 BLOCKS)</text>
-    <text x="240.000" y="5814.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="28.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">UNLESS OTHERWISE SPECIFIED: .X +/-0.5  .XX +/-0.15  .XXX +/-0.05  ANG +/-0.5 DEG  Ra 1.6 UM</text>
-    <text x="6810.000" y="158.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">REV</text>
-    <text x="6950.000" y="158.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ZONE</text>
-    <text x="7110.000" y="158.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DESCRIPTION</text>
-    <text x="7830.000" y="158.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DATE</text>
-    <text x="8090.000" y="158.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="26.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">APPR</text>
-    <text x="6810.000" y="236.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="24.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">A</text>
-    <text x="6950.000" y="236.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="24.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ALL</text>
-    <text x="7110.000" y="236.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="22.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">INITIAL PRODUCTION RELEASE (rev:4c8d2628f4cf...</text>
-    <text x="7830.000" y="236.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="24.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">REL-A</text>
-    <text x="8090.000" y="236.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="24.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ENG</text>
-    <text x="3599.150" y="3285.800" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="32.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">GENERAL NOTES &amp; GD&amp;T (ASME Y14.5)</text>
-    <text x="3599.150" y="3580.179" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="25.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">1. INTERPRET PER ASME Y14.5-2018 &amp; ISO 128.</text>
-    <text x="3599.150" y="3903.350" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="25.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">2. UNLESS NOTED: LINEAR +/-0.25 mm, ANG +/-0.5 DEG.</text>
-    <text x="3599.150" y="4226.521" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="25.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">3. SURFACE FINISH: Ra 1.6 um MACHINED FACES.</text>
-    <text x="3599.150" y="4549.693" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="25.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">4. BREAK ALL SHARP EDGES 0.3 - 0.5 mm MAX.</text>
-    <text x="3599.150" y="4872.864" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="25.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">5. NDT: 100% PENETRANT / ULTRASONIC PER AMS 2644.</text>
-    <text x="3599.150" y="5196.036" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="25.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">6. TRACEABILITY: LOT-STAMP P/N &amp; REV PER MIL-STD-130.</text>
-    <text x="3599.150" y="5519.207" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="25.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">7. MATERIAL: TI-6AL-4V / INCONEL 718 HOT SECTION.</text>
-    <text x="5161.000" y="4466.000" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="600" font-size="36.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">PART SPECIFICATIONS &amp; ISO 2768-mK TOLERANCES</text>
-    <text x="5161.000" y="4563.200" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">CATEGORY / MOUNT</text>
-    <text x="6325.320" y="4563.200" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ENGINE / INTERNAL</text>
-    <text x="5161.000" y="4664.867" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ENVELOPE (L x W x H)</text>
-    <text x="6325.320" y="4664.867" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">3910.0 x 740.0 x 740.0 mm (+/-0.25)</text>
-    <text x="5161.000" y="4766.533" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DRY / FUEL MASS</text>
-    <text x="6325.320" y="4766.533" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">1110.0 kg DRY / 0.0 kg FUEL</text>
-    <text x="5161.000" y="4868.200" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">WALL / SHELL GAUGE</text>
-    <text x="6325.320" y="4868.200" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">22.00 mm (+/-0.10 mm)</text>
-    <text x="5161.000" y="4969.867" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">CAD DATUM (FS/BL/WL)</text>
-    <text x="6325.320" y="4969.867" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">14205 / 1060 / 10 mm</text>
-    <text x="5161.000" y="5071.533" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">RATED THRUST (SL)</text>
-    <text x="6325.320" y="5071.533" font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="500" font-size="30.00" letter-spacing="0.02em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">97.9 kN</text>
+    <text x="706.875" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">1</text>
+    <text x="706.875" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">1</text>
+    <text x="1720.625" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">2</text>
+    <text x="1720.625" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">2</text>
+    <text x="2734.375" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">3</text>
+    <text x="2734.375" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">3</text>
+    <text x="3748.125" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">4</text>
+    <text x="3748.125" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">4</text>
+    <text x="4761.875" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">5</text>
+    <text x="4761.875" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">5</text>
+    <text x="5775.625" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">6</text>
+    <text x="5775.625" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">6</text>
+    <text x="6789.375" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">7</text>
+    <text x="6789.375" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">7</text>
+    <text x="7803.125" y="5884.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">8</text>
+    <text x="7803.125" y="86.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">8</text>
+    <text x="168.000" y="5376.667" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
+    <text x="8342.000" y="5376.667" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">A</text>
+    <text x="168.000" y="4420.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">B</text>
+    <text x="8342.000" y="4420.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">B</text>
+    <text x="168.000" y="3463.333" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">C</text>
+    <text x="8342.000" y="3463.333" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">C</text>
+    <text x="168.000" y="2506.667" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">D</text>
+    <text x="8342.000" y="2506.667" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">D</text>
+    <text x="168.000" y="1550.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">E</text>
+    <text x="8342.000" y="1550.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">E</text>
+    <text x="168.000" y="593.333" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">F</text>
+    <text x="8342.000" y="593.333" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">F</text>
+    <text x="6485.000" y="5275.800" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">APERTURE AEROSPACE  [CAGE: 0A3R0]</text>
+    <text x="7687.500" y="5275.800" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="30.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">PRODUCTION_RELEASE</text>
+    <text x="6485.000" y="5377.200" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="26.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ISO PART BLUEPRINT - ENGINE: GE AEROSPACE F414-GE-400 AFTERBURNING</text>
+    <text x="6485.000" y="5429.200" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="26.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">TURBOFAN</text>
+    <text x="7687.500" y="5405.800" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="30.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DWG: AS-AC01-28-P27</text>
+    <text x="6485.000" y="5507.200" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="28.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">MATL: TI-6AL-4V / INCONEL 718 HOT SECTION</text>
+    <text x="6485.000" y="5559.200" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="26.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">FINISH: MIL-A-8625 TYPE II + MIL-PRF-23377</text>
+    <text x="7687.500" y="5535.800" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="28.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">P/N: AS-AC01-HW18  REV C</text>
+    <text x="6485.000" y="5665.800" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="28.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">SCALE: 1:20  UNITS: MM</text>
+    <text x="7132.500" y="5665.800" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="28.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">MASS: 1110.00 KG</text>
+    <text x="7687.500" y="5665.800" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="28.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">SHEET 28 OF 33</text>
+    <text x="6485.000" y="5795.800" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="26.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">REV_ID: rev:4c8d2628f4cfb9a0</text>
+    <text x="7132.500" y="5795.800" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="26.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">PROV: </text>
+    <text x="7687.500" y="5795.800" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="26.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DFM: PASS (0 BLOCKS)</text>
+    <text x="5615.000" y="5520.200" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="22.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">SIGN-OFF</text>
+    <text x="5821.400" y="5520.200" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="22.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">SIGNATURE / STAMP</text>
+    <text x="6234.200" y="5520.200" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="22.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DATE</text>
+    <text x="5615.000" y="5615.750" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="22.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DESIGNED</text>
+    <text x="6234.200" y="5615.750" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">2026-12-09</text>
+    <text x="5615.000" y="5713.250" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="22.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">CHECKED</text>
+    <text x="6234.200" y="5713.250" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">2026-12-10</text>
+    <text x="5615.000" y="5810.750" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="22.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">APPROVED</text>
+    <text x="6234.200" y="5810.750" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">2026-12-11</text>
+    <text x="240.000" y="5814.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="26.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">UNLESS OTHERWISE SPECIFIED: .X +/-0.5  .XX +/-0.15  .XXX +/-0.05  ANG +/-0.5 DEG  Ra 1.6 UM</text>
+    <text x="6705.000" y="140.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="23.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">REV</text>
+    <text x="6825.000" y="140.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="23.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ZONE</text>
+    <text x="6965.000" y="140.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="23.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">REVISION DESCRIPTION</text>
+    <text x="7845.000" y="140.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="23.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DATE</text>
+    <text x="8125.000" y="140.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="23.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">APPR</text>
+    <text x="6705.000" y="195.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">A</text>
+    <text x="6825.000" y="195.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">B3</text>
+    <text x="6965.000" y="195.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">INITIAL CONCEPTUAL OML &amp; AIRFRAME RELEASE</text>
+    <text x="7845.000" y="195.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">2026-10-14</text>
+    <text x="8125.000" y="195.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">M.K.</text>
+    <text x="6705.000" y="250.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">B</text>
+    <text x="6825.000" y="250.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">C4</text>
+    <text x="6965.000" y="250.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">UPDATED 7050-T7451 SPAR GAUGE &amp; RIB PITCH</text>
+    <text x="7845.000" y="250.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">2026-11-19</text>
+    <text x="8125.000" y="250.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">H.S.</text>
+    <text x="6705.000" y="305.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">C</text>
+    <text x="6825.000" y="305.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ALL</text>
+    <text x="6965.000" y="305.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">FINAL GD&amp;T, ASYMMETRIC SYS ROUTING (rev:4c8d2628f4cfb9a0)</text>
+    <text x="7845.000" y="305.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">2026-12-11</text>
+    <text x="8125.000" y="305.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="21.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">C.V.</text>
+    <text x="3599.150" y="3285.800" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="32.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">GENERAL NOTES &amp; GD&amp;T (ASME Y14.5)</text>
+    <text x="3599.150" y="3580.179" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="25.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">1. INTERPRET PER ASME Y14.5-2018 &amp; ISO 128.</text>
+    <text x="3599.150" y="3903.350" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="25.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">2. UNLESS NOTED: LINEAR +/-0.25 mm, ANG +/-0.5 DEG.</text>
+    <text x="3599.150" y="4226.521" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="25.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">3. SURFACE FINISH: Ra 1.6 um MACHINED FACES.</text>
+    <text x="3599.150" y="4549.693" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="25.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">4. BREAK ALL SHARP EDGES 0.3 - 0.5 mm MAX.</text>
+    <text x="3599.150" y="4872.864" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="25.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">5. NDT: 100% PENETRANT / ULTRASONIC PER AMS 2644.</text>
+    <text x="3599.150" y="5196.036" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="25.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">6. TRACEABILITY: LOT-STAMP P/N &amp; REV PER MIL-STD-130.</text>
+    <text x="3599.150" y="5519.207" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="25.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">7. MATERIAL: TI-6AL-4V / INCONEL 718 HOT SECTION.</text>
+    <text x="5161.000" y="4466.000" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="600" font-size="36.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">PART SPECIFICATIONS &amp; ISO 2768-mK TOLERANCES</text>
+    <text x="5161.000" y="4563.200" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="30.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">CATEGORY / MOUNT</text>
+    <text x="6325.320" y="4563.200" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="30.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ENGINE / INTERNAL</text>
+    <text x="5161.000" y="4664.867" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="30.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">ENVELOPE (L x W x H)</text>
+    <text x="6325.320" y="4664.867" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="30.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">3910.0 x 740.0 x 740.0 mm (+/-0.25)</text>
+    <text x="5161.000" y="4766.533" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="30.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">DRY / FUEL MASS</text>
+    <text x="6325.320" y="4766.533" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="30.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">1110.0 kg DRY / 0.0 kg FUEL</text>
+    <text x="5161.000" y="4868.200" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="30.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">WALL / SHELL GAUGE</text>
+    <text x="6325.320" y="4868.200" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="30.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">22.00 mm (+/-0.10 mm)</text>
+    <text x="5161.000" y="4969.867" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="30.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">CAD DATUM (FS/BL/WL)</text>
+    <text x="6325.320" y="4969.867" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="30.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">14205 / 1060 / 10 mm</text>
+    <text x="5161.000" y="5071.533" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="30.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">RATED THRUST (SL)</text>
+    <text x="6325.320" y="5071.533" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="30.00" letter-spacing="-0.015em" fill="#000000" stroke="none" text-anchor="start" text-rendering="geometricPrecision">97.9 kN</text>
+  </g>
+  <g id="layer_SIGNATURE_INK" fill="none" stroke="#1B3A7A" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5843.456 5615.068 C5857.568 5568.131 5875.208 5569.828 5889.320 5609.412"/>
+    <path d="M5889.320 5609.412 C5903.432 5575.483 5921.072 5573.786 5935.184 5613.371"/>
+    <path d="M5935.184 5613.371 C5959.880 5586.793 5984.576 5616.764 6012.800 5592.447"/>
+    <path d="M6012.800 5592.447 C6033.968 5573.786 6055.136 5617.895 6090.416 5599.799"/>
+    <path d="M6090.416 5599.799 C6118.640 5588.489 6146.864 5613.371 6178.616 5604.323"/>
+    <path d="M5899.904 5619.026 C5998.688 5615.633 6083.360 5620.157 6160.976 5614.502"/>
+    <path d="M5850.512 5671.286 C5843.456 5698.430 5864.624 5714.264 5878.736 5709.740"/>
+    <path d="M5878.736 5709.740 C5899.904 5667.328 5921.072 5669.024 5914.016 5710.871"/>
+    <path d="M5846.984 5691.644 C5892.848 5688.251 5935.184 5690.513 5963.408 5685.989"/>
+    <path d="M5956.352 5704.085 C5984.576 5676.941 6005.744 5714.264 6041.024 5693.906"/>
+    <path d="M6041.024 5693.906 C6069.248 5667.893 6083.360 5713.133 6118.640 5699.561"/>
+    <path d="M6118.640 5699.561 C6139.808 5691.644 6157.448 5708.609 6175.088 5704.085"/>
+    <path d="M6112.630 5767.730 C6071.400 5765.525 6071.400 5814.770 6120.876 5810.360"/>
+    <path d="M6127.944 5772.140 C6144.436 5819.180 6153.860 5816.975 6183.310 5766.260"/>
+  </g>
+  <g id="layer_APPROVAL_STAMP" fill="none" stroke="#B42318" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5831.400 5828.000 L6051.400 5828.000 L6051.400 5754.500 L5831.400 5754.500 Z"/>
+    <path d="M5837.900 5821.500 L6044.900 5821.500 L6044.900 5761.000 L5837.900 5761.000 Z"/>
+    <text x="5941.400" y="5789.780" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="20.00" letter-spacing="-0.015em" fill="#B42318" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">RELEASED</text>
+    <text x="5941.400" y="5816.240" font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="500" font-size="17.00" letter-spacing="-0.015em" fill="#B42318" stroke="none" text-anchor="middle" text-rendering="geometricPrecision">NP-QA 26-12</text>
   </g>
 </g>
 </svg>

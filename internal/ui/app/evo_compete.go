@@ -229,6 +229,13 @@ func (c *Controller) InitEvoDefaults() {
 	suiteStatus := neural.DefaultSuite().LoadedSuiteStatus()
 	c.mu.Lock()
 	c.ensureEvoDefaultsLocked()
+	if strings.TrimSpace(c.CustomGPUName) != "" {
+		probe.Available = true
+		probe.DeviceName = strings.TrimSpace(c.CustomGPUName)
+		if c.CustomGPUVRAMGB > 0 {
+			probe.VRAMBytes = uint64(c.CustomGPUVRAMGB) << 30
+		}
+	}
 	c.LiveEvo.GPUProbe = probe
 	c.LiveEvo.ColabAvail = colabAvail
 	c.LiveEvo.ColabStatus = colabStatus

@@ -463,12 +463,12 @@ func (p *ViewportPanel) ensureVulkan() {
 	if r, err := gpuvk.New(); err == nil {
 		p.vk = r
 		if p.ctrl != nil {
-			p.ctrl.RenderBackendLabel = r.StatusLabel()
+			p.ctrl.RenderBackendLabel = p.ctrl.FormatRenderBackendLabel(r.StatusLabel())
 		}
 		return
 	}
 	if p.ctrl != nil && p.ctrl.RenderBackendLabel == "" {
-		p.ctrl.RenderBackendLabel = "CPU: swrast (SSAA)"
+		p.ctrl.RenderBackendLabel = p.ctrl.FormatRenderBackendLabel("CPU: swrast (SSAA)")
 	}
 }
 

@@ -233,7 +233,7 @@ func GenerateAllSets(m *model.AircraftModel, cfg Config, flatParts []flatpattern
 			DrawingTitle:   title,
 			DrawingNumber:  fmt.Sprintf("%s-%s-%02d-001", prefix, ata, set),
 			PartNumber:     fmt.Sprintf("%s-%s-100", prefix, ata),
-			Revision:       "A",
+			Revision:       "C",
 			ReleaseStatus:  cfg.ReleaseStatus,
 			ScaleLabel:     "1:20",
 			Units:          cfg.Units,
@@ -1443,15 +1443,30 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 	}
 	csMMPerM := csScale * 1000.0
 
-	doc.AddText(standards.LayerDimGDT, rightX0, secZoneY1-1.2*tScale, 4.0*tScale, vector.AlignLeft,
+	doc.AddText(standards.LayerDimGDT, rightX0, secZoneY1-1.0*tScale, 3.8*tScale, vector.AlignLeft,
 		fmt.Sprintf("FUSELAGE & NACELLE CROSS-SECTIONS (1-1 .. 6-6)  [SCALE %s]", formatGAScale(csScale)), true)
+	doc.AddText(standards.LayerDimGDT, rightX0, secZoneY1-4.8*tScale, 2.2*tScale, vector.AlignLeft,
+		"HATCH KEY:  [/] 7050-T7451 AL   [//] TI-6AL-4V   [X] IM7/8552 CFRP   [- -] INCONEL 718   [::] QUARTZ RADOME", true)
+
+	secMaterials := []struct {
+		pattern standards.HatchPattern
+		tag     string
+		sysNote string
+	}{
+		{standards.HatchDielectricStipple, "QUARTZ/EPOXY", "P:PAO COOL | S:1553B"},
+		{standards.HatchAluminum45, "7050-T7451 AL", "P:ECS Ø64 | S:OBOGS"},
+		{standards.HatchCFRPCross, "IM7/8552 CFRP", "P:HYD A 5K | S:FUEL+270V"},
+		{standards.HatchTitaniumPaired, "TI-6AL-4V", "P:EHA/HYD | S:XFER+BUS"},
+		{standards.HatchInconelAltDash, "INCONEL 718", "P:BLEED/FIRE | S:BOOST"},
+		{standards.HatchTitaniumPaired, "TI-6AL-4V", "P:APU DUCT | S:TAIL EHA"},
+	}
 
 	for idx, sl := range slices {
 		row := idx / 3
 		col := idx % 3
 		cx := rightX0 + (float64(col)+0.5)*cellW
 		cellBot := fusGridTop - float64(row+1)*cellH
-		cy := cellBot + 11.0*tScale + (cellH-13.0*tScale)*0.5
+		cy := cellBot + 11.5*tScale + (cellH-13.5*tScale)*0.5
 
 		// Crosshairs (BL 0 vertical, WL 0 horizontal).
 		halfCrossX := math.Min(cellW*0.44, (maxHalfYM+0.35)*csMMPerM+3.0*tScale)
@@ -1463,7 +1478,8 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 		doc.AddLine(standards.LayerCenterline, cx-halfCrossX, wl0Y, cx+halfCrossX, wl0Y)
 		doc.AddLine(standards.LayerCenterline, cx, cy-halfCrossY, cx, cy+halfCrossY)
 
-		for _, c := range sl.contours {
+		sm := secMaterials[idx%len(secMaterials)]
+		for cIdx, c := range sl.contours {
 			if len(c.ptsM) < 2 {
 				continue
 			}
@@ -1474,38 +1490,62 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 					Y: cy + (p.Y-sharedMidZ)*csMMPerM,
 				}
 			}
-			doc.AddPolyline(standards.LayerOMLVisible, pts, c.closed)
+			var inPts []math3d.Vec2
 			if len(c.innerPtsM) >= 3 {
-				inPts := make([]math3d.Vec2, len(c.innerPtsM))
+				inPts = make([]math3d.Vec2, len(c.innerPtsM))
 				for k, p := range c.innerPtsM {
 					inPts[k] = math3d.Vec2{
 						X: cx + p.X*csMMPerM,
 						Y: cy + (p.Y-sharedMidZ)*csMMPerM,
 					}
 				}
+				if c.closed && len(pts) >= 3 {
+					pat := sm.pattern
+					if cIdx > 0 {
+						pat = standards.HatchTitaniumPaired
+					}
+					addAnnularMaterialHatch(doc, pts, inPts, pat, 1.8*tScale)
+				}
+			}
+			doc.AddPolyline(standards.LayerOMLVisible, pts, c.closed)
+			if len(inPts) >= 3 {
 				doc.AddPolyline(standards.LayerIMLVisible, inPts, c.closed)
 			}
 		}
 
-		// Two-line crisp section caption: Station + overall W x H envelope.
-		secLine1 := fmt.Sprintf("SEC %d-%d  FS %.0f", idx+1, idx+1, sl.xM*1000.0)
-		doc.AddText(standards.LayerDimGDT, cx, cellBot+5.4*tScale, 3.0*tScale, vector.AlignCenter, secLine1, true)
+		// Draw realistic asymmetric internal systems routing (hydraulics, fuel lines,
+		// 270VDC/1553B wire bundles, avionics racks, ECS ducts) inside the primary cavity.
+		if sl.hasBody {
+			bodyW := (sl.maxY - sl.minY) * csMMPerM
+			bodyH := (sl.maxZ - sl.minZ) * csMMPerM
+			bodyMidX := cx + 0.5*(sl.minY+sl.maxY)*csMMPerM
+			bodyMidY := cy + (0.5*(sl.minZ+sl.maxZ)-sharedMidZ)*csMMPerM
+			drawAsymmetricInternalSystems(doc, bodyMidX, bodyMidY, bodyW*0.62, bodyH*0.56, idx, tScale)
+		}
+
+		// Two-line crisp section caption: Station + material + asymmetric routing tag.
+		secLine1 := fmt.Sprintf("SEC %d-%d  FS %.0f  [%s]", idx+1, idx+1, sl.xM*1000.0, sm.tag)
+		doc.AddText(standards.LayerDimGDT, cx, cellBot+5.4*tScale, 2.5*tScale, vector.AlignCenter, secLine1, true)
 		if sl.hasBody {
 			envW := (sl.maxY - sl.minY) * 1000.0
 			envH := (sl.maxZ - sl.minZ) * 1000.0
-			secLine2 := fmt.Sprintf("W=%.0f x H=%.0f mm", envW, envH)
-			doc.AddText(standards.LayerDimGDT, cx, cellBot+1.6*tScale, 2.7*tScale, vector.AlignCenter, secLine2, true)
+			secLine2 := fmt.Sprintf("%.0fx%.0f mm | %s", envW, envH, sm.sysNote)
+			doc.AddText(standards.LayerDimGDT, cx, cellBot+1.6*tScale, 2.2*tScale, vector.AlignCenter, secLine2, true)
 		}
 	}
 
 	// Wing Airfoil Sections Row (A-A, B-B, C-C) at exact Top Planform cut stations with true t/c,
-	// chord line, mean camber line, incidence reference, 22%/68% spars, and GD&T Profile FCF.
+	// chord line, mean camber line, incidence reference, 22%/68% spars, GD&T Profile FCF & Ra 1.6 finish.
 	afRowTop := fusGridTop - fusGridH - 13.5*tScale
 	doc.AddText(standards.LayerDimGDT, rightX0, afRowTop, 4.0*tScale, vector.AlignLeft, "WING AIRFOIL SECTIONS (A-A .. C-C)", true)
 	doc.AddFeatureControlFrame(rightX0+118.0*tScale, afRowTop-0.8*tScale, 5.4*tScale, standards.FeatureControlFrame{
 		Symbol:      standards.GDTProfileLine,
 		ToleranceMM: 0.20,
 		Datums:      []standards.DatumRef{{Label: "A"}},
+	})
+	doc.AddSurfaceFinish(rightX0+168.0*tScale, afRowTop-0.4*tScale, 4.6*tScale, standards.SurfaceFinish{
+		RaMicron:      1.6,
+		MachiningReqd: true,
 	})
 	afCellH := math.Max(22.0*tScale, afRowTop-secZoneY0-5.0*tScale)
 	afLabels := []string{"A-A ROOT", "B-B MID", "C-C TIP"}
@@ -1591,14 +1631,14 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 			drawGALinearDimH(doc, noseTop.X, wRootPt.X, math.Min(wRootPt.Y, wingDimY-3.0*tScale), wingDimY, 3.6*tScale,
 				fmt.Sprintf("FS 0 - WING LE = %.0f mm", (wRootLE.X-minX)*1000.0))
 		}
-		// Attach a crisp GD&T Position Feature Control Frame leader directly to the Wing Root Datum!
-		fcfX := wRootPt.X + 18.0*tScale
-		fcfY := wingDimY - 11.0*tScale
-		if fcfX+46.0*tScale < leftX1 && fcfY > topCenterY+10.0*tScale {
-			doc.AddLine(standards.LayerDimGDT, wRootPt.X, wRootPt.Y, fcfX-3.0*tScale, fcfY+2.5*tScale)
-			doc.AddLine(standards.LayerDimGDT, fcfX-3.0*tScale, fcfY+2.5*tScale, fcfX, fcfY+2.5*tScale)
-			doc.AddArrowhead(standards.LayerDimGDT, wRootPt.X, wRootPt.Y, (fcfX-3.0*tScale)-wRootPt.X, (fcfY+2.5*tScale)-wRootPt.Y, 3.6, 0.60)
-			doc.AddFeatureControlFrame(fcfX, fcfY, 5.0*tScale, standards.FeatureControlFrame{
+		// Attach a crisp GD&T Position Feature Control Frame leader directly to the Wing Root Datum,
+		// placed cleanly to the left of the swept wing tip so it never touches upper callouts.
+		fcfX := wRootPt.X - 58.0*tScale
+		fcfY := dimLenY - 12.5*tScale
+		if fcfX > leftX0+4.0*tScale && fcfY > topCenterY+10.0*tScale {
+			doc.AddLine(standards.LayerDimGDT, wRootPt.X, wRootPt.Y, fcfX+46.0*tScale, fcfY+2.5*tScale)
+			doc.AddArrowhead(standards.LayerDimGDT, wRootPt.X, wRootPt.Y, (fcfX+46.0*tScale)-wRootPt.X, (fcfY+2.5*tScale)-wRootPt.Y, 3.2, 0.52)
+			doc.AddFeatureControlFrame(fcfX, fcfY, 4.8*tScale, standards.FeatureControlFrame{
 				Symbol:       standards.GDTPosition,
 				DiameterZone: true,
 				ToleranceMM:  0.25,
@@ -1684,66 +1724,101 @@ func buildSet1GA(m *model.AircraftModel, _ hlr.Scene3D, cfg Config, tb standards
 		fmt.Sprintf("CG FS %.0f | NP FS %.0f (SM %+.1f%%)", cgX*1000.0, npX*1000.0, feasMetrics.staticMarginPct))
 
 	// =========================================================================
-	// RICH TECHNICAL CALLOUT LEADERS (10-14 REAL FEATURES, ZERO OVERLAP)
+	// EXACT FEATURE-ANCHORED CALLOUT LEADERS, SURFACE FINISH & WELD SYMBOLS
 	// =========================================================================
-	radomeLbl := "RADOME HINGE / AESA"
+	radomeLbl := "RADOME BULKHEAD · QUARTZ/EPOXY"
 	if !isMilitaryFighterModel(m) {
-		radomeLbl = "NOSE RADOME / AVIONICS"
+		radomeLbl = "NOSE RADOME · QUARTZ/EPOXY"
 	}
 	// Top Planform upper-margin callouts placed cleanly below the FS 0 -> Wing LE dimension line.
 	topRowY := dimLenY - 18.0*tScale
 	botRowY := topZoneY0 + 8.0*tScale
 	viewWMM := lengthM * mmPerM
 
-	// Top Planform upper-margin callouts (left -> right).
-	drawGALeaderCallout(doc, occ, mapTop(fusMinX-0.025*lengthM, 0), math3d.Vec2{X: leftX0 + 2.0*tScale, Y: topRowY}, lblH, "PITOT & AOA PROBE")
-	drawGALeaderCallout(doc, occ, mapTop(fusMinX+0.11*lengthM, 0), math3d.Vec2{X: viewLeftX + 0.08*viewWMM, Y: topRowY - 8.0*tScale}, lblH, radomeLbl)
-	drawGALeaderCallout(doc, occ, mapTop(fusMinX+0.27*lengthM, 0), math3d.Vec2{X: viewLeftX + 0.25*viewWMM, Y: topRowY}, lblH, "ACES II COCKPIT & HUD")
-	drawGALeaderCallout(doc, occ, mapTop(fusMinX+0.52*lengthM, 0), math3d.Vec2{X: viewLeftX + 0.56*viewWMM, Y: topRowY - 8.0*tScale}, lblH, "CONFORMAL FUEL CELL")
-	drawGALeaderCallout(doc, occ, mapTop(fusMinX+0.78*lengthM, 0), math3d.Vec2{X: viewLeftX + 0.78*viewWMM, Y: topRowY}, lblH, "ENGINE BAY ACCESS")
+	// Compute exact fuselage upper/lower OML boundary edges at each callout X so every
+	// leader arrow lands precisely on the true structural edge/centerline (zero chaotic float).
+	edgeTopAt := func(xM float64, upper bool) math3d.Vec2 {
+		yMinE, yMaxE, _, _, ok := evalGAFusBoundsAtX(primSamps, xM)
+		if !ok {
+			return mapTop(xM, 0)
+		}
+		if upper {
+			return mapTop(xM, yMinE)
+		}
+		return mapTop(xM, yMaxE)
+	}
 
-	// Top Planform lower-margin callouts (left -> right).
+	canopyAnchorX := fusMinX + 0.26*lengthM
+	for _, f := range m.Geometry.Fuselages {
+		if f.IsCanopy() && len(f.Sections) > 0 {
+			cFirst := finiteOr(f.OriginCAD.X, 0) + finiteOr(f.Sections[0].StationX, 0)
+			cLast := finiteOr(f.OriginCAD.X, 0) + finiteOr(f.Sections[len(f.Sections)-1].StationX, 0)
+			canopyAnchorX = 0.5 * (cFirst + cLast)
+			break
+		}
+	}
+
+	// Top Planform upper-margin callouts (left -> right, strictly ordered outside wing silhouette).
+	drawGALeaderCallout(doc, occ, mapTop(minX, 0), math3d.Vec2{X: leftX0 + 2.0*tScale, Y: topRowY}, lblH, "PITOT & AOA PROBE · TI-6AL-4V")
+	drawGALeaderCallout(doc, occ, edgeTopAt(fusMinX+0.12*lengthM, true), math3d.Vec2{X: leftX0 + 2.0*tScale, Y: topRowY - 14.0*tScale}, lblH, radomeLbl)
+	drawGALeaderCallout(doc, occ, edgeTopAt(canopyAnchorX, true), math3d.Vec2{X: viewLeftX + 0.14*viewWMM, Y: topRowY - 22.0*tScale}, lblH, "CANOPY SILL · TI-6AL-4V · Ra 1.6")
+	drawGALeaderCallout(doc, occ, edgeTopAt(fusMinX+0.50*lengthM, true), math3d.Vec2{X: viewLeftX + 0.36*viewWMM, Y: topRowY - 28.0*tScale}, lblH, "WING BOX · 7050-T7451 AL")
+	drawGALeaderCallout(doc, occ, edgeTopAt(fusMinX+0.82*lengthM, true), math3d.Vec2{X: viewLeftX + 0.86*viewWMM, Y: topRowY - 6.0*tScale}, lblH, "ENGINE BAY · INCONEL 718")
+
+	// Engineering grit: AWS A2.4 Electron-Beam Weld symbol on wing-root Ti carry-through splice
+	// + ISO 1302 Ra 1.6 surface finish symbol on the machined fuselage-wing interface.
+	weldRootPt := edgeTopAt(fusMinX+0.44*lengthM, true)
+	doc.AddWeldSymbol(weldRootPt, math3d.Vec2{X: weldRootPt.X + 10.0*tScale, Y: weldRootPt.Y + 14.0*tScale}, "EBW", "4.0", "TI-6AL-4V", false, 2.3*tScale)
+
+	// Top Planform lower-margin callouts (left -> right, anchored to exact component edges).
 	if hasCanard {
-		drawGALeaderCallout(doc, occ, canardPtTop, math3d.Vec2{X: viewLeftX + 0.04*viewWMM, Y: botRowY}, lblH, "CLOSE-COUPLED CANARD")
+		drawGALeaderCallout(doc, occ, canardPtTop, math3d.Vec2{X: viewLeftX + 0.02*viewWMM, Y: botRowY}, lblH, "CANARD · IM7/8552 CFRP")
 	} else {
-		drawGALeaderCallout(doc, occ, mapTop(fusMinX+0.36*lengthM, 0.09*spanM), math3d.Vec2{X: viewLeftX + 0.04*viewWMM, Y: botRowY}, lblH, "CARET/DSI INTAKE SPLITTER")
+		drawGALeaderCallout(doc, occ, edgeTopAt(fusMinX+0.34*lengthM, false), math3d.Vec2{X: viewLeftX + 0.02*viewWMM, Y: botRowY}, lblH, "DSI INTAKE LIP · TI-6AL-4V")
 	}
 	if mainWing != nil && len(wingSides[mainWingIdx]) > 0 {
 		sd := wingSides[mainWingIdx][0]
-		midLE, midTE := interpGAWingStation(sd.stations, 0.52)
-		midPt := mapTop(0.5*(midLE.X+midTE.X), 0.5*(midLE.Y+midTE.Y))
-		wingLbl := "MAIN COMPOSITE WING"
+		midLE, midTE := interpGAWingStation(sd.stations, 0.54)
+		leEdgePt := mapTop(midLE.X, midLE.Y)
+		wingLbl := "MAIN WING · IM7/8552 CFRP"
 		if hasForwardSweep {
-			wingLbl = "FORWARD-SWEPT COMPOSITE WING"
+			wingLbl = "FWD-SWEPT WING · IM7/8552 CFRP"
 		}
-		drawGALeaderCallout(doc, occ, midPt, math3d.Vec2{X: viewLeftX + 0.30*viewWMM, Y: botRowY}, lblH, wingLbl)
-		flapPt := mapTop(midLE.Lerp(midTE, 0.80).X, midLE.Lerp(midTE, 0.80).Y)
-		drawGALeaderCallout(doc, occ, flapPt, math3d.Vec2{X: viewLeftX + 0.58*viewWMM, Y: botRowY + 7.5*tScale}, lblH, "LE MANEUVER FLAP / FLAPERON")
+		drawGALeaderCallout(doc, occ, leEdgePt, math3d.Vec2{X: viewLeftX + 0.28*viewWMM, Y: botRowY}, lblH, wingLbl)
+		teEdgePt := mapTop(midTE.X, midTE.Y)
+		drawGALeaderCallout(doc, occ, teEdgePt, math3d.Vec2{X: viewLeftX + 0.55*viewWMM, Y: botRowY + 7.5*tScale}, lblH, "FLAPERON HINGE · 7050-T7451 · Ra 1.6")
 	}
 	if hasVTail {
-		drawGALeaderCallout(doc, occ, vtailPtTop, math3d.Vec2{X: viewLeftX + 0.74*viewWMM, Y: botRowY}, lblH, "CANTED V-TAIL RUDDERVATOR")
+		drawGALeaderCallout(doc, occ, vtailPtTop, math3d.Vec2{X: viewLeftX + 0.76*viewWMM, Y: botRowY}, lblH, "V-TAIL FIN · TI-6AL-4V")
 	} else {
-		drawGALeaderCallout(doc, occ, mapTop(fusMaxX-0.12*lengthM, 0), math3d.Vec2{X: viewLeftX + 0.74*viewWMM, Y: botRowY}, lblH, "EMPENNAGE / RUDDER")
+		drawGALeaderCallout(doc, occ, edgeTopAt(fusMaxX-0.12*lengthM, false), math3d.Vec2{X: viewLeftX + 0.76*viewWMM, Y: botRowY}, lblH, "EMPENNAGE · TI-6AL-4V")
 	}
 
-	// Side Elevation callouts (EOTS chin window, Ventral IWB door, 2D/Petal Exhaust Nozzle).
+	// Side Elevation callouts anchored precisely to ventral/aft OML contour + Ra 0.8 finish & fillet weld.
 	_, _, zLoFwd, _, okFwd := evalGAFusBoundsAtX(primSamps, fusMinX+0.19*lengthM)
 	if !okFwd {
 		zLoFwd = minZ
 	}
-	drawGALeaderCallout(doc, occ, mapSide(fusMinX+0.19*lengthM, zLoFwd), math3d.Vec2{X: leftX0 + 2.0*tScale, Y: sideZoneY0 + 3.0*tScale}, lblH, "EOTS CHIN WINDOW")
+	drawGALeaderCallout(doc, occ, mapSide(fusMinX+0.19*lengthM, zLoFwd), math3d.Vec2{X: leftX0 + 2.0*tScale, Y: sideZoneY0 + 3.0*tScale}, lblH, "EOTS CHIN WINDOW · SAPPHIRE")
 	_, _, zLoMid, _, okMid := evalGAFusBoundsAtX(primSamps, fusMinX+0.55*lengthM)
 	if !okMid {
 		zLoMid = minZ
 	}
-	drawGALeaderCallout(doc, occ, mapSide(fusMinX+0.55*lengthM, zLoMid), math3d.Vec2{X: viewLeftX + 0.48*viewWMM, Y: sideZoneY0 + 3.0*tScale}, lblH, "VENTRAL IWB DOOR")
-	drawGALeaderCallout(doc, occ, mapSide(maxX-0.03*lengthM, midZ), math3d.Vec2{X: viewLeftX + 0.70*viewWMM, Y: sideZoneY1 - 12.0*tScale}, lblH, "2D/PETAL EXHAUST NOZZLE")
+	iwbPt := mapSide(fusMinX+0.55*lengthM, zLoMid)
+	drawGALeaderCallout(doc, occ, iwbPt, math3d.Vec2{X: viewLeftX + 0.46*viewWMM, Y: sideZoneY0 + 3.0*tScale}, lblH, "VENTRAL IWB DOOR · 7050-T7451")
+	doc.AddSurfaceFinish(iwbPt.X-16.0*tScale, sideZoneY0+10.5*tScale, 4.4*tScale, standards.SurfaceFinish{
+		RaMicron:      0.8,
+		MachiningReqd: true,
+	})
+	nozPt := mapSide(maxX-0.02*lengthM, midZ)
+	drawGALeaderCallout(doc, occ, nozPt, math3d.Vec2{X: viewLeftX + 0.68*viewWMM, Y: sideZoneY1 - 12.0*tScale}, lblH, "2D/PETAL NOZZLE · INCONEL 718")
+	doc.AddWeldSymbol(mapSide(maxX-0.07*lengthM, midZ+0.12*heightM), math3d.Vec2{X: viewLeftX + 0.78*viewWMM, Y: sideZoneY1 - 22.0*tScale}, "FILLET", "3.0", "INCONEL 718", true, 2.2*tScale)
 
-	// View Titles (crisp >= 5.0 mm on A1; Front/Aft titles placed cleanly below top-right Revision Block).
+	// View Titles (crisp >= 5.0 mm on A1; Front/Aft titles placed cleanly below 3-row top-right Revision Block).
 	doc.AddText(standards.LayerDimGDT, leftX0, y1-14.0*tScale, titleH, vector.AlignLeft, "TOP PLANFORM VIEW (FS / BL)", true)
 	doc.AddText(standards.LayerDimGDT, leftX0, sideZoneY1-4.0*tScale, titleH, vector.AlignLeft, "PORT SIDE ELEVATION (FS / WL)", true)
-	doc.AddText(standards.LayerDimGDT, rightX0, y1-25.0*tScale, 5.0*tScale, vector.AlignLeft, "FRONT VIEW (BL / WL)", true)
-	doc.AddText(standards.LayerDimGDT, rightX0+rightW*0.52, y1-25.0*tScale, 5.0*tScale, vector.AlignLeft, "AFT VIEW (NOZZLES / BL-WL)", true)
+	doc.AddText(standards.LayerDimGDT, rightX0, y1-29.0*tScale, 5.0*tScale, vector.AlignLeft, "FRONT VIEW (BL / WL)", true)
+	doc.AddText(standards.LayerDimGDT, rightX0+rightW*0.52, y1-29.0*tScale, 5.0*tScale, vector.AlignLeft, "AFT VIEW (NOZZLES / BL-WL)", true)
 
 	// =========================================================================
 	// ALTERNATING GRAPHIC SCALE BAR (0 - 1 - 2 - ... - 10 m)
@@ -2675,7 +2750,8 @@ func drawGALinearDimH(doc *vector.SheetDocument, x1, x2, refY, dimY, textH float
 	if dimY < refY {
 		dir = -1.0
 	}
-	// ASME Y14.5: 1.5 mm extension gap from feature, 2.0 mm overshoot past dimension line.
+	// ISO 129-1 / DIN 406 / GB/T 4458.4: 1.5 mm gap from feature, 2.0 mm overshoot,
+	// unbroken continuous dimension line, 15-degree (3:1) filled arrowheads, text ABOVE line.
 	gap := 1.5 * dir
 	overshoot := 2.0 * dir
 	startY := refY + gap
@@ -2685,11 +2761,10 @@ func drawGALinearDimH(doc *vector.SheetDocument, x1, x2, refY, dimY, textH float
 	doc.AddLine(standards.LayerDimGDT, x1, startY, x1, dimY+overshoot)
 	doc.AddLine(standards.LayerDimGDT, x2, startY, x2, dimY+overshoot)
 	doc.AddLine(standards.LayerDimGDT, x1, dimY, x2, dimY)
-	// Strict 3:1 arrowhead ratio (length 3.6 mm, half-width 0.60 mm).
-	aLen := math.Min(3.6, (x2-x1)*0.22)
+	aLen := math.Min(3.2, (x2-x1)*0.22)
 	doc.AddArrowhead(standards.LayerDimGDT, x1, dimY, 1, 0, aLen, aLen/6.0)
 	doc.AddArrowhead(standards.LayerDimGDT, x2, dimY, -1, 0, aLen, aLen/6.0)
-	doc.AddText(standards.LayerDimGDT, 0.5*(x1+x2), dimY+1.6, textH, vector.AlignCenter, label, true)
+	doc.AddText(standards.LayerDimGDT, 0.5*(x1+x2), dimY+1.3, textH, vector.AlignCenter, label, true)
 }
 
 func drawGALinearDimV(doc *vector.SheetDocument, dimX, y1, y2, refX, textH float64, label string) {
@@ -2712,13 +2787,12 @@ func drawGALinearDimV(doc *vector.SheetDocument, dimX, y1, y2, refX, textH float
 	doc.AddLine(standards.LayerDimGDT, startX, y1, dimX+overshoot, y1)
 	doc.AddLine(standards.LayerDimGDT, startX, y2, dimX+overshoot, y2)
 	doc.AddLine(standards.LayerDimGDT, dimX, y1, dimX, y2)
-	// Strict 3:1 arrowhead ratio (length 3.6 mm, half-width 0.60 mm).
-	aLen := math.Min(3.6, (y2-y1)*0.22)
+	aLen := math.Min(3.2, (y2-y1)*0.22)
 	doc.AddArrowhead(standards.LayerDimGDT, dimX, y1, 0, 1, aLen, aLen/6.0)
 	doc.AddArrowhead(standards.LayerDimGDT, dimX, y2, 0, -1, aLen, aLen/6.0)
 	doc.Texts = append(doc.Texts, vector.Text{
 		Layer:    standards.LayerDimGDT,
-		Pos:      math3d.Vec2{X: dimX - 2.2, Y: 0.5 * (y1 + y2)},
+		Pos:      math3d.Vec2{X: dimX - 1.6, Y: 0.5 * (y1 + y2)},
 		HeightMM: textH,
 		AngleRad: math.Pi * 0.5,
 		Align:    vector.AlignCenter,
@@ -2729,24 +2803,98 @@ func drawGALinearDimV(doc *vector.SheetDocument, dimX, y1, y2, refX, textH float
 
 func drawGALeaderCallout(doc *vector.SheetDocument, occ *layout.OccupancyIndex, target, anchor math3d.Vec2, textH float64, label string) {
 	placed := occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, anchor, textH, vector.AlignLeft, label)
-	textW := float64(len(label)) * textH * 0.56
-	// Choose elbow on the side closest to target so the diagonal leader forms an
-	// obtuse angle (>90 deg) with the horizontal landing shoulder and NEVER crosses
-	// through the callout text (ASME Y14.5-2018 leader convention).
+	textW := float64(len(label)) * textH * 0.54
+	// ISO 129 / GB/T 4458.4 leader: straight diagonal stem with 15-degree filled arrowhead
+	// touching the exact target feature + horizontal landing shoulder directly under text.
 	shoulderY := placed.Y - 1.0
 	if target.X >= placed.X+textW*0.5 {
-		elbow := math3d.Vec2{X: placed.X + textW + 2.5, Y: shoulderY}
-		shoulderStart := placed.X - 0.8
+		elbow := math3d.Vec2{X: placed.X + textW + 2.2, Y: shoulderY}
+		shoulderStart := placed.X - 0.6
 		doc.AddLine(standards.LayerDimGDT, target.X, target.Y, elbow.X, elbow.Y)
 		doc.AddLine(standards.LayerDimGDT, shoulderStart, shoulderY, elbow.X, elbow.Y)
-		doc.AddArrowhead(standards.LayerDimGDT, target.X, target.Y, elbow.X-target.X, elbow.Y-target.Y, 3.6, 0.60)
+		doc.AddArrowhead(standards.LayerDimGDT, target.X, target.Y, elbow.X-target.X, elbow.Y-target.Y, 3.2, 0.52)
 		return
 	}
-	elbow := math3d.Vec2{X: placed.X - 2.5, Y: shoulderY}
-	shoulderEnd := placed.X + textW + 0.8
+	elbow := math3d.Vec2{X: placed.X - 2.2, Y: shoulderY}
+	shoulderEnd := placed.X + textW + 0.6
 	doc.AddLine(standards.LayerDimGDT, target.X, target.Y, elbow.X, elbow.Y)
 	doc.AddLine(standards.LayerDimGDT, elbow.X, elbow.Y, shoulderEnd, shoulderY)
-	doc.AddArrowhead(standards.LayerDimGDT, target.X, target.Y, elbow.X-target.X, elbow.Y-target.Y, 3.6, 0.60)
+	doc.AddArrowhead(standards.LayerDimGDT, target.X, target.Y, elbow.X-target.X, elbow.Y-target.Y, 3.2, 0.52)
+}
+
+// addAnnularMaterialHatch constructs a slit-connected annular polygon between outer OML
+// and inner IML contours and fills ONLY the structural wall thickness with an ISO 128-50
+// material-specific hatch pattern, leaving the interior cabin/systems bay clean.
+func addAnnularMaterialHatch(doc *vector.SheetDocument, outer, inner []math3d.Vec2, pattern standards.HatchPattern, spacingMM float64) {
+	if len(outer) < 3 || len(inner) < 3 {
+		return
+	}
+	ring := make([]math3d.Vec2, 0, len(outer)+len(inner)+2)
+	ring = append(ring, outer...)
+	ring = append(ring, outer[0])
+	for i := len(inner) - 1; i >= 0; i-- {
+		ring = append(ring, inner[i])
+	}
+	ring = append(ring, inner[len(inner)-1])
+	doc.AddHatchPolygon(standards.LayerHatch, ring, pattern, spacingMM)
+}
+
+// drawAsymmetricInternalSystems renders realistic, non-mirrored aerospace internal
+// system routings inside a fuselage cross-section cavity: port hydraulic & ECS ducts,
+// starboard fuel transfer manifolds & 270VDC/1553B avionics wire harnesses, offset
+// keel webs, and station-specific mission avionics LRU racks.
+func drawAsymmetricInternalSystems(doc *vector.SheetDocument, cx, cy, cavW, cavH float64, stationIdx int, tScale float64) {
+	if cavW < 5.0*tScale || cavH < 4.0*tScale {
+		return
+	}
+	// Offset asymmetric structural floor / shelf + vertical keel web (shifted slightly port).
+	keelX := cx - cavW*0.06
+	shelfY := cy - cavH*0.08
+	doc.AddLine(standards.LayerIMLVisible, cx-cavW*0.44, shelfY, cx+cavW*0.44, shelfY)
+	doc.AddLine(standards.LayerIMLVisible, keelX, cy-cavH*0.42, keelX, shelfY)
+
+	rSmall := math.Max(0.75*tScale, math.Min(cavW, cavH)*0.055)
+	rMed := rSmall * 1.45
+
+	switch stationIdx % 6 {
+	case 0: // Forward Radome / Avionics bay: port liquid-cooling manifold, stbd AESA power rack
+		doc.AddCircle(standards.LayerIMLVisible, cx-cavW*0.24, cy+cavH*0.08, rMed)
+		doc.AddCircle(standards.LayerIMLVisible, cx-cavW*0.24, cy-cavH*0.18, rSmall)
+		doc.AddRect(standards.LayerIMLVisible, cx+cavW*0.06, cy-cavH*0.04, cavW*0.28, cavH*0.26)
+		doc.AddLine(standards.LayerHidden, cx+cavW*0.06, cy+cavH*0.09, cx+cavW*0.34, cy+cavH*0.09)
+	case 1: // Cockpit / Forward Fuselage: port ECS bleed duct, stbd OBOGS + avionics console
+		doc.AddCircle(standards.LayerIMLVisible, cx-cavW*0.30, cy-cavH*0.22, rMed*1.15)
+		doc.AddRect(standards.LayerIMLVisible, cx-cavW*0.20, cy+cavH*0.02, cavW*0.34, cavH*0.28)
+		doc.AddRect(standards.LayerIMLVisible, cx+cavW*0.18, cy-cavH*0.28, cavW*0.18, cavH*0.18)
+		doc.AddCircle(standards.LayerIMLVisible, cx+cavW*0.28, cy+cavH*0.14, rSmall)
+		doc.AddCircle(standards.LayerIMLVisible, cx+cavW*0.22, cy+cavH*0.20, rSmall)
+	case 2: // Forward Weapons Bay & Fuel: port 5000 PSI HYD A twin lines, stbd fuel xfer + 270VDC harness
+		doc.AddCircle(standards.LayerIMLVisible, cx-cavW*0.32, cy+cavH*0.14, rSmall)
+		doc.AddCircle(standards.LayerIMLVisible, cx-cavW*0.24, cy+cavH*0.14, rSmall)
+		doc.AddRect(standards.LayerIMLVisible, cx-cavW*0.24, cy-cavH*0.38, cavW*0.42, cavH*0.26)
+		doc.AddCircle(standards.LayerIMLVisible, cx+cavW*0.26, cy+cavH*0.16, rMed*1.2)
+		doc.AddRect(standards.LayerHidden, cx+cavW*0.22, cy-cavH*0.26, cavW*0.16, cavH*0.14)
+	case 3: // Wing Carry-Through Titanium Box: asymmetric webs, port HYD/EHA servo bay, stbd fuel collector + 1553B
+		doc.AddLine(standards.LayerIMLVisible, cx-cavW*0.26, cy-cavH*0.38, cx-cavW*0.26, cy+cavH*0.34)
+		doc.AddLine(standards.LayerIMLVisible, cx+cavW*0.18, cy-cavH*0.38, cx+cavW*0.18, cy+cavH*0.34)
+		doc.AddRect(standards.LayerIMLVisible, cx-cavW*0.40, cy-cavH*0.02, cavW*0.12, cavH*0.22)
+		doc.AddCircle(standards.LayerIMLVisible, cx-cavW*0.34, cy-cavH*0.20, rSmall)
+		doc.AddCircle(standards.LayerIMLVisible, cx+cavW*0.28, cy+cavH*0.14, rMed*1.1)
+		doc.AddCircle(standards.LayerIMLVisible, cx+cavW*0.30, cy-cavH*0.18, rSmall)
+		doc.AddCircle(standards.LayerIMLVisible, cx+cavW*0.23, cy-cavH*0.24, rSmall)
+	case 4: // Engine Bay / Twin Firewall: central firewall shifted slightly + port fire bottle/bleed + stbd fuel boost
+		doc.AddLine(standards.LayerOMLVisible, cx-cavW*0.03, cy-cavH*0.40, cx-cavW*0.03, cy+cavH*0.38)
+		doc.AddCircle(standards.LayerIMLVisible, cx-cavW*0.26, cy+cavH*0.04, rMed*1.4)
+		doc.AddCircle(standards.LayerIMLVisible, cx-cavW*0.32, cy-cavH*0.24, rSmall)
+		doc.AddCircle(standards.LayerIMLVisible, cx+cavW*0.24, cy+cavH*0.02, rMed*1.4)
+		doc.AddRect(standards.LayerIMLVisible, cx+cavW*0.04, cy+cavH*0.18, cavW*0.16, cavH*0.14)
+		doc.AddCircle(standards.LayerIMLVisible, cx+cavW*0.30, cy-cavH*0.22, rMed)
+	default: // Aft Tail / Exhaust Frame: port APU exhaust/bleed duct, stbd tail-actuator EHA manifold
+		doc.AddCircle(standards.LayerIMLVisible, cx-cavW*0.24, cy+cavH*0.12, rMed*1.25)
+		doc.AddRect(standards.LayerIMLVisible, cx+cavW*0.10, cy-cavH*0.04, cavW*0.24, cavH*0.24)
+		doc.AddCircle(standards.LayerIMLVisible, cx+cavW*0.28, cy-cavH*0.22, rSmall)
+		doc.AddCircle(standards.LayerIMLVisible, cx+cavW*0.20, cy-cavH*0.22, rSmall)
+	}
 }
 
 func drawGAGraphicScaleBar(doc *vector.SheetDocument, x, y, scale, tScale, maxWidthMM float64) {

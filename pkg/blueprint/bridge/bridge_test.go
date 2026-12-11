@@ -311,7 +311,7 @@ func TestExportPartPlanSVGs_And_BuildCompleteDrawingSet(t *testing.T) {
 			}
 		}
 		gaSVG := string(files["blueprints/00_general_arrangement.svg"])
-		for _, tok := range []string{`<g id="part_hit_regions">`, `data-part-id=`, `stroke-width="6.000"`, `stroke-dasharray=`, `SEC 1-1`, `SCALE 1:`} {
+		for _, tok := range []string{`<g id="part_hit_regions">`, `data-part-id=`, `stroke-width="7.000"`, `stroke-dasharray=`, `SEC 1-1`, `SCALE 1:`, `layer_SIGNATURE_INK`, `layer_APPROVAL_STAMP`} {
 			if !strings.Contains(gaSVG, tok) {
 				t.Errorf("00_general_arrangement.svg missing expected token %q", tok)
 			}

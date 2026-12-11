@@ -262,6 +262,9 @@ type Controller struct {
 
 	// Active 3D viewport render backend label shown in the bottom status bar
 	RenderBackendLabel string
+	// Optional launch-flag custom hardware overrides (-gpu-name / -gpu-vram)
+	CustomGPUName   string
+	CustomGPUVRAMGB int
 
 	dirty         atomic.Uint32
 	sceneVersion  atomic.Uint64
@@ -409,6 +412,30 @@ type ControllerOptions struct {
 	// AsyncEvoInit runs InitEvoDefaults (GPU probe + parallel neural suite warmup) in a
 	// background goroutine instead of blocking controller construction.
 	AsyncEvoInit bool
+	// CustomGPUName overrides the detected GPU label shown in the IDE status bar,
+	// Start Screen, and Evolution Studio hardware readout (-gpu-name).
+	CustomGPUName string
+	// CustomGPUVRAMGB optionally sets the reported GPU VRAM in GiB when CustomGPUName is set (-gpu-vram).
+	CustomGPUVRAMGB int
+}
+
+// FormatRenderBackendLabel applies CustomGPUName when configured so the bottom status bar
+// and telemetry readouts consistently report the requested workstation GPU hardware.
+func (c *Controller) FormatRenderBackendLabel(detected string) string {
+	if c == nil {
+		return detected
+	}
+	name := strings.TrimSpace(c.CustomGPUName)
+	if name == "" {
+		return detected
+	}
+	if strings.HasPrefix(name, "Vulkan:") || strings.HasPrefix(name, "CPU:") {
+		return name
+	}
+	if strings.Contains(name, "(") {
+		return "Vulkan: " + name
+	}
+	return "Vulkan: " + name + " (4x MSAA)"
 }
 
 // NewController initializes the IDE controller with Ref-3 F-16 loaded from pkg/refdata
@@ -459,7 +486,12 @@ func NewControllerWithOptions(onInvalidate func(), opts ControllerOptions) (*Con
 		MirrorMode:      true,
 		SnapMode:        true,
 		ActiveTool:      "select",
+		CustomGPUName:   strings.TrimSpace(opts.CustomGPUName),
+		CustomGPUVRAMGB: opts.CustomGPUVRAMGB,
 		onInvalidate:    onInvalidate,
+	}
+	if c.CustomGPUName != "" {
+		c.RenderBackendLabel = c.FormatRenderBackendLabel("")
 	}
 	c.ShowBuildabilityHighlight.Store(true)
 	c.LogConsole("SYS", "Aperture IDE initialized (%s)", initial.Meta.Name)

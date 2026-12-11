@@ -74,7 +74,7 @@ func GeneratePartPlans(
 			DrawingTitle:   title,
 			DrawingNumber:  fmt.Sprintf("%s-%s-P%02d", prefix, ata, sn),
 			PartNumber:     fmt.Sprintf("%s-%s", prefix, partCode),
-			Revision:       "A",
+			Revision:       "C",
 			ReleaseStatus:  cfg.ReleaseStatus,
 			ScaleLabel:     "1:10",
 			Units:          cfg.Units,
@@ -523,20 +523,33 @@ func buildFuselagePartSheet(
 		doc.AddText(standards.LayerDimGDT, tblX, tblY, 2.6*tScale, vector.AlignLeft, row, true)
 	}
 
-	// Right column: true-scale bulkhead cross-section cuts grid.
+	// Right column: true-scale bulkhead cross-section cuts grid (below 3-row top-right Revision Block).
 	gridX0 := x0 + drawW*0.50
 	gridX1 := x1 - 4.0*tScale
 	gridY0 := y0 + spec.TitleBlockH + 10.0*tScale
-	gridY1 := y1 - 18.0*tScale
+	gridY1 := y1 - 31.0*tScale
 	doc.AddText(
 		standards.LayerDimGDT,
 		gridX0,
-		gridY1+2.5*tScale,
-		3.2*tScale,
+		gridY1+5.5*tScale,
+		3.1*tScale,
 		vector.AlignLeft,
 		fmt.Sprintf("BULKHEAD CROSS-SECTIONS | GAUGE=%.2f mm | RIVET PITCH=%.1f mm", wallGaugeMM, rivetPitchMM),
 		true,
 	)
+	doc.AddText(
+		standards.LayerDimGDT,
+		gridX0,
+		gridY1+1.5*tScale,
+		2.1*tScale,
+		vector.AlignLeft,
+		"HATCH: [/] 7050-T7451 AL  [//] TI-6AL-4V  [X] IM7/8552 CFRP  [- -] INCONEL 718  [::] QUARTZ RADOME",
+		true,
+	)
+	doc.AddSurfaceFinish(gridX0+205.0*tScale, gridY1+4.8*tScale, 4.2*tScale, standards.SurfaceFinish{
+		RaMicron:      1.6,
+		MachiningReqd: true,
+	})
 
 	nonZero := make([]bulkheadMetrics, 0, len(metrics))
 	for _, bm := range metrics {
@@ -564,6 +577,10 @@ func buildFuselagePartSheet(
 		math.Max(14.0, cellH-30.0*tScale),
 	)
 
+	minStaX := nonZero[0].stationXMM
+	maxStaX := nonZero[len(nonZero)-1].stationXMM
+	staSpan := math.Max(1.0, maxStaX-minStaX)
+
 	for slot, idx := range pickIdx {
 		bm := nonZero[idx]
 		r := slot / cols
@@ -580,27 +597,61 @@ func buildFuselagePartSheet(
 		doc.AddLine(standards.LayerCenterline, centerX-halfSpan, centerY, centerX+halfSpan, centerY)
 		doc.AddLine(standards.LayerCenterline, centerX, centerY-halfSpan, centerX, centerY+halfSpan)
 
+		// Assign authentic aerospace alloy + ISO 128-50 hatch pattern + asymmetric internal routing by fuselage station.
+		frac := (bm.stationXMM - minStaX) / staSpan
+		var matTag string
+		var hatchPat standards.HatchPattern
+		var raTag string
+		var sysStation int
+		switch {
+		case frac < 0.14:
+			matTag, hatchPat, raTag, sysStation = "QUARTZ/EPOXY", standards.HatchDielectricStipple, "Ra 3.2", 0
+		case frac < 0.36:
+			matTag, hatchPat, raTag, sysStation = "7050-T7451 AL", standards.HatchAluminum45, "Ra 1.6", 1
+		case frac < 0.62:
+			matTag, hatchPat, raTag, sysStation = "TI-6AL-4V", standards.HatchTitaniumPaired, "Ra 1.6", 3
+		case frac < 0.80:
+			matTag, hatchPat, raTag, sysStation = "IM7/8552 CFRP", standards.HatchCFRPCross, "Ra 3.2", 2
+		default:
+			matTag, hatchPat, raTag, sysStation = "INCONEL 718", standards.HatchInconelAltDash, "Ra 1.6", 4
+		}
+
 		if len(bm.contourYZMM) >= 2 {
 			outer := make([]math3d.Vec2, len(bm.contourYZMM))
 			inner := make([]math3d.Vec2, len(bm.contourYZMM))
-			insetScale := math.Max(0.75, 1.0-(2.0*bm.wallGaugeMM)/math.Max(bm.widthMM, math.Max(bm.heightMM, 20.0)))
+			// Structural bulkhead web flange depth (~15% radial depth) so the ISO 128-50
+			// material hatch ring is unmistakably legible at engineering scale.
+			insetScale := 0.84
 			for k, p := range bm.contourYZMM {
 				outer[k] = math3d.Vec2{X: centerX + p.X*cellScale, Y: centerY + p.Y*cellScale}
 				inner[k] = math3d.Vec2{X: centerX + p.X*insetScale*cellScale, Y: centerY + p.Y*insetScale*cellScale}
 			}
-			if bm.closed && len(outer) >= 3 {
-				doc.AddHatch45Polygon(standards.LayerHatch, outer, 3.2*tScale)
+			// Hatch ONLY the structural bulkhead web annulus with the station's true ISO 128-50 material pattern!
+			if len(outer) >= 3 {
+				addAnnularMaterialHatch(doc, outer, inner, hatchPat, 1.8*tScale)
 			}
-			doc.AddPolyline(standards.LayerOMLVisible, outer, bm.closed)
-			doc.AddPolyline(standards.LayerIMLVisible, inner, bm.closed)
+			doc.AddPolyline(standards.LayerOMLVisible, outer, true)
+			doc.AddPolyline(standards.LayerIMLVisible, inner, true)
+
+			// Draw non-mirrored asymmetric internal systems (hydraulics port, fuel/270VDC starboard, LRU racks).
+			drawAsymmetricInternalSystems(doc, centerX, centerY, bm.widthMM*cellScale*0.64, bm.heightMM*cellScale*0.58, sysStation, tScale)
+
+			// Add an authentic AWS EBW weld callout on the central Ti-6Al-4V wing carry-through bulkhead.
+			if slot == 4 {
+				doc.AddWeldSymbol(
+					math3d.Vec2{X: centerX + bm.widthMM*cellScale*0.42, Y: centerY + bm.heightMM*cellScale*0.25},
+					math3d.Vec2{X: cx0 + cellW - 24.0*tScale, Y: cy1 - 15.0*tScale},
+					"EBW", "4.0", "TI", false, 1.9*tScale,
+				)
+			}
 		}
 
-		lbl1 := fmt.Sprintf("F%02d STA X=%.0f mm (%s)", bm.index, bm.stationXMM, formatGAScale(cellScale))
-		lbl2 := fmt.Sprintf("W=%.0f H=%.0f mm", bm.widthMM, bm.heightMM)
-		lbl3 := fmt.Sprintf("T=%.2f P=%.0f mm", bm.wallGaugeMM, bm.perimeterMM)
-		doc.AddText(standards.LayerDimGDT, cx0+3.5*tScale, cy1-6.5*tScale, 2.8*tScale, vector.AlignLeft, lbl1, true)
-		doc.AddText(standards.LayerDimGDT, cx0+3.5*tScale, cy0+8.2*tScale, 2.6*tScale, vector.AlignLeft, lbl2, true)
-		doc.AddText(standards.LayerDimGDT, cx0+3.5*tScale, cy0+3.6*tScale, 2.6*tScale, vector.AlignLeft, lbl3, true)
+		lbl1 := fmt.Sprintf("F%02d STA X=%.0f | %s", bm.index, bm.stationXMM, matTag)
+		lbl2 := fmt.Sprintf("W=%.0f H=%.0f | %s (%s)", bm.widthMM, bm.heightMM, raTag, formatGAScale(cellScale))
+		lbl3 := fmt.Sprintf("T=%.2f P=%.0f | P:HYD/ECS S:FUEL/BUS", bm.wallGaugeMM, bm.perimeterMM)
+		doc.AddText(standards.LayerDimGDT, cx0+3.0*tScale, cy1-6.2*tScale, 2.4*tScale, vector.AlignLeft, lbl1, true)
+		doc.AddText(standards.LayerDimGDT, cx0+3.0*tScale, cy0+7.8*tScale, 2.2*tScale, vector.AlignLeft, lbl2, true)
+		doc.AddText(standards.LayerDimGDT, cx0+3.0*tScale, cy0+3.4*tScale, 2.1*tScale, vector.AlignLeft, lbl3, true)
 	}
 
 	return doc
@@ -1046,14 +1097,25 @@ func buildWingPartSheet(
 			capH := math.Max(1.6*tScale, webH*0.18)
 			// Spar web vertical line.
 			doc.AddLine(standards.LayerIMLVisible, sx, botY, sx, topY)
-			// Upper & lower spar cap blocks with 45-deg cross-hatching.
+			// Upper & lower Ti-6Al-4V / 7050-T7451 spar cap blocks with ISO 128-50 paired titanium hatch.
 			doc.AddRect(standards.LayerIMLVisible, sx-0.5*capW, topY-capH, capW, capH)
-			doc.AddHatch45Rect(standards.LayerHatch, sx-0.5*capW, topY-capH, capW, capH, 1.4*tScale)
+			doc.AddHatchRect(standards.LayerHatch, sx-0.5*capW, topY-capH, capW, capH, standards.HatchTitaniumPaired, 1.4*tScale)
 			doc.AddRect(standards.LayerIMLVisible, sx-0.5*capW, botY, capW, capH)
-			doc.AddHatch45Rect(standards.LayerHatch, sx-0.5*capW, botY, capW, capH, 1.4*tScale)
+			doc.AddHatchRect(standards.LayerHatch, sx-0.5*capW, botY, capW, capH, standards.HatchTitaniumPaired, 1.4*tScale)
 		}
 		drawSparCapCutout(frontSparFrac)
 		drawSparCapCutout(rearSparFrac)
+		if rd.eta < 0.05 {
+			doc.AddSurfaceFinish(ox+frontSparFrac*chordSheet+8.0*tScale, by1-14.0*tScale, 4.0*tScale, standards.SurfaceFinish{
+				RaMicron:      1.6,
+				MachiningReqd: true,
+			})
+			doc.AddWeldSymbol(
+				math3d.Vec2{X: ox + rearSparFrac*chordSheet, Y: oy},
+				math3d.Vec2{X: ox + rearSparFrac*chordSheet + 12.0*tScale, Y: by1 - 16.0*tScale},
+				"EBW", "3.5", "TI-6AL-4V", false, 2.0*tScale,
+			)
+		}
 
 		// 3 circular CNC lightening holes between front & rear spars along camber line.
 		for hIdx := 1; hIdx <= 3; hIdx++ {
@@ -1900,14 +1962,23 @@ func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
 	shS := g.heightMM * secScale
 	stS := math.Max(5.0*tScale, math.Min(swS, shS)*0.18)
 
-	doc.AddText(standards.LayerDimGDT, midX+10.0*tScale, y1-22.0*tScale, 5.0*tScale, vector.AlignLeft, "SECTION A-A (ISO 128 45 DEG HATCH)", true)
+	doc.AddText(standards.LayerDimGDT, midX+10.0*tScale, y1-28.0*tScale, 4.6*tScale, vector.AlignLeft, "SECTION A-A (ISO 128-50 MATERIAL HATCH)", true)
+	partHatch := hatchPatternForMaterial(g.tb.MaterialSpec)
+	partRa := 1.6
+	if g.silhouetteKind == "gear" || g.silhouetteKind == "actuator" || strings.Contains(strings.ToUpper(g.tb.DrawingTitle), "HYDRAULIC") {
+		partRa = 0.8
+	}
+	doc.AddSurfaceFinish(midX+148.0*tScale, y1-28.5*tScale, 4.4*tScale, standards.SurfaceFinish{
+		RaMicron:      partRa,
+		MachiningReqd: true,
+	})
 	doc.AddLine(standards.LayerCenterline, secCX-0.68*swS, secCY, secCX+0.68*swS, secCY)
 	doc.AddLine(standards.LayerCenterline, secCX, secCY-0.68*shS, secCX, secCY+0.68*shS)
 
 	if g.cylindrical {
 		rOut := 0.5 * math.Min(swS, shS)
 		rIn := math.Max(rOut*0.42, rOut-stS)
-		// Build annular ring polygon (outer CCW -> slit -> inner CW) and hatch with 45-degree lines.
+		// Build annular ring polygon (outer CCW -> slit -> inner CW) and hatch with material-specific pattern.
 		const nSeg = 48
 		ring := make([]math3d.Vec2, 0, nSeg*2+2)
 		for i := 0; i <= nSeg; i++ {
@@ -1918,7 +1989,7 @@ func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
 			a := float64(i) * 2.0 * math.Pi / float64(nSeg)
 			ring = append(ring, math3d.Vec2{X: secCX + rIn*math.Cos(a), Y: secCY + rIn*math.Sin(a)})
 		}
-		doc.AddHatch45Polygon(standards.LayerHatch, ring, 2.6*tScale)
+		doc.AddHatchPolygon(standards.LayerHatch, ring, partHatch, 2.6*tScale)
 		doc.AddCircle(standards.LayerOMLVisible, secCX, secCY, rOut)
 		doc.AddCircle(standards.LayerOMLVisible, secCX, secCY, rIn)
 
@@ -2001,11 +2072,11 @@ func buildISOMechanicalPartSheet(g isoPartGeom) *vector.SheetDocument {
 			secNote)
 	} else {
 		rx0, ry0 := secCX-0.5*swS, secCY-0.5*shS
-		// Hatch the 4 structural walls (leaving interior cavity unhatched).
-		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0, swS, stS, 2.6*tScale)
-		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0+shS-stS, swS, stS, 2.6*tScale)
-		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0+stS, stS, shS-2*stS, 2.6*tScale)
-		doc.AddHatch45Rect(standards.LayerHatch, rx0+swS-stS, ry0+stS, stS, shS-2*stS, 2.6*tScale)
+		// Hatch the 4 structural walls with the part's ISO 128-50 material pattern (leaving interior cavity unhatched).
+		doc.AddHatchRect(standards.LayerHatch, rx0, ry0, swS, stS, partHatch, 2.6*tScale)
+		doc.AddHatchRect(standards.LayerHatch, rx0, ry0+shS-stS, swS, stS, partHatch, 2.6*tScale)
+		doc.AddHatchRect(standards.LayerHatch, rx0, ry0+stS, stS, shS-2*stS, partHatch, 2.6*tScale)
+		doc.AddHatchRect(standards.LayerHatch, rx0+swS-stS, ry0+stS, stS, shS-2*stS, partHatch, 2.6*tScale)
 		doc.AddRect(standards.LayerOMLVisible, rx0, ry0, swS, shS)
 		doc.AddRect(standards.LayerOMLVisible, rx0+stS, ry0+stS, swS-2*stS, shS-2*stS)
 		// Internal structural stiffening web & 4 corner mounting bolt holes.
@@ -2823,16 +2894,21 @@ func renderSectionAAFromSlice(
 	}
 
 	hasSlice := len(sliceLoops) > 0 && !math.IsInf(minY, 1) && (maxY-minY > 1e-4 || maxZ-minZ > 1e-4)
+	partHatch := hatchPatternForMaterial(g.tb.MaterialSpec)
+	partRa := 1.6
+	if g.silhouetteKind == "gear" || g.silhouetteKind == "actuator" || strings.Contains(strings.ToUpper(g.tb.DrawingTitle), "HYDRAULIC") {
+		partRa = 0.8
+	}
 	if !hasSlice {
 		// Fallback hollow rectangular section if a degenerate mesh has no slice at X.
 		sw := math.Min(availW, 60.0*tScale)
 		sh := math.Min(availH, 45.0*tScale)
 		st := math.Max(4.0*tScale, math.Min(sw, sh)*0.16)
 		rx0, ry0 := secCX-0.5*sw, secCY-0.5*sh
-		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0, sw, st, 2.4*tScale)
-		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0+sh-st, sw, st, 2.4*tScale)
-		doc.AddHatch45Rect(standards.LayerHatch, rx0, ry0+st, st, sh-2*st, 2.4*tScale)
-		doc.AddHatch45Rect(standards.LayerHatch, rx0+sw-st, ry0+st, st, sh-2*st, 2.4*tScale)
+		doc.AddHatchRect(standards.LayerHatch, rx0, ry0, sw, st, partHatch, 2.4*tScale)
+		doc.AddHatchRect(standards.LayerHatch, rx0, ry0+sh-st, sw, st, partHatch, 2.4*tScale)
+		doc.AddHatchRect(standards.LayerHatch, rx0, ry0+st, st, sh-2*st, partHatch, 2.4*tScale)
+		doc.AddHatchRect(standards.LayerHatch, rx0+sw-st, ry0+st, st, sh-2*st, partHatch, 2.4*tScale)
 		doc.AddRect(standards.LayerOMLVisible, rx0, ry0, sw, sh)
 		doc.AddRect(standards.LayerOMLVisible, rx0+st, ry0+st, sw-2*st, sh-2*st)
 		return
@@ -2860,11 +2936,20 @@ func renderSectionAAFromSlice(
 		}
 	}
 
-	// Hatch all closed cross-section loops simultaneously with even-odd parity (leaves inner bores clean!).
-	hatchLoops45(doc, standards.LayerHatch, closedLoops, 2.4*tScale)
+	// Hatch all closed cross-section loops simultaneously with even-odd parity and material-specific pattern.
+	hatchLoopsWithPattern(doc, standards.LayerHatch, closedLoops, partHatch, 2.4*tScale)
 	for _, pl := range paperLoops {
 		doc.AddPolyline(standards.LayerOMLVisible, pl, len(pl) >= 3)
 	}
+	doc.AddSurfaceFinish(zx1-24.0*tScale, zy1-14.0*tScale, 4.2*tScale, standards.SurfaceFinish{
+		RaMicron:      partRa,
+		MachiningReqd: true,
+	})
+	doc.AddWeldSymbol(
+		math3d.Vec2{X: secCX + 0.45*spanYM*secMMPerM, Y: secCY - 0.20*spanZM*secMMPerM},
+		math3d.Vec2{X: secCX + 0.50*spanYM*secMMPerM + 10.0*tScale, Y: secCY - 0.36*spanZM*secMMPerM},
+		"FILLET", "3.0", "AMS", true, 2.1*tScale,
+	)
 
 	swS := spanYM * secMMPerM
 	shS := spanZM * secMMPerM
@@ -2923,7 +3008,50 @@ func renderSectionAAFromSlice(
 // hatchLoops45 fills a set of closed 2D polygons simultaneously with ISO 128 45-degree
 // cross-hatching using even-odd scanline parity so outer shells hatch cleanly while
 // concentric inner holes and cavities remain unhatched.
+func hatchPatternForMaterial(matSpec string) standards.HatchPattern {
+	up := strings.ToUpper(matSpec)
+	switch {
+	case strings.Contains(up, "INCONEL") || strings.Contains(up, "SUPERALLOY") || strings.Contains(up, "NI-CR") || strings.Contains(up, "CMSX"):
+		return standards.HatchInconelAltDash
+	case strings.Contains(up, "TI-6AL") || strings.Contains(up, "TITANIUM") || strings.Contains(up, "300M") || strings.Contains(up, "4340") || strings.Contains(up, "STEEL"):
+		return standards.HatchTitaniumPaired
+	case strings.Contains(up, "CFRP") || strings.Contains(up, "CARBON") || strings.Contains(up, "IM7") || strings.Contains(up, "PREPREG") || strings.Contains(up, "COMPOSITE"):
+		return standards.HatchCFRPCross
+	case strings.Contains(up, "QUARTZ") || strings.Contains(up, "RADOME") || strings.Contains(up, "RUBBER") || strings.Contains(up, "ELASTOMER") || strings.Contains(up, "BLADDER") || strings.Contains(up, "POLYCARBONATE") || strings.Contains(up, "SAPPHIRE"):
+		return standards.HatchDielectricStipple
+	default:
+		return standards.HatchAluminum45
+	}
+}
+
+func hatchLoopsWithPattern(doc *vector.SheetDocument, layer standards.LayerID, loops [][]math3d.Vec2, pattern standards.HatchPattern, spacingMM float64) {
+	if len(loops) == 0 {
+		return
+	}
+	if spacingMM < 0.8 {
+		spacingMM = 2.0
+	}
+	switch pattern {
+	case standards.HatchTitaniumPaired:
+		pairStep := math.Max(spacingMM*1.45, 2.6)
+		hatchLoopsSloped(doc, layer, loops, 1.0, pairStep, 0.0, false)
+		hatchLoopsSloped(doc, layer, loops, 1.0, pairStep, pairStep*0.24, false)
+	case standards.HatchCFRPCross:
+		cStep := math.Max(spacingMM*1.15, 2.2)
+		hatchLoopsSloped(doc, layer, loops, 1.0, cStep, 0.0, false)
+		hatchLoopsSloped(doc, layer, loops, -1.0, cStep, 0.0, false)
+	case standards.HatchInconelAltDash:
+		hatchLoopsSloped(doc, layer, loops, 1.0, math.Max(spacingMM, 1.9), 0.0, true)
+	default:
+		hatchLoopsSloped(doc, layer, loops, 1.0, spacingMM, 0.0, false)
+	}
+}
+
 func hatchLoops45(doc *vector.SheetDocument, layer standards.LayerID, loops [][]math3d.Vec2, spacingMM float64) {
+	hatchLoopsSloped(doc, layer, loops, 1.0, spacingMM, 0.0, false)
+}
+
+func hatchLoopsSloped(doc *vector.SheetDocument, layer standards.LayerID, loops [][]math3d.Vec2, slope, spacingMM, phaseMM float64, altDash bool) {
 	if len(loops) == 0 {
 		return
 	}
@@ -2933,7 +3061,7 @@ func hatchLoops45(doc *vector.SheetDocument, layer standards.LayerID, loops [][]
 	cMin, cMax := math.Inf(1), math.Inf(-1)
 	for _, poly := range loops {
 		for _, p := range poly {
-			c := p.Y - p.X
+			c := p.Y - slope*p.X
 			if c < cMin {
 				cMin = c
 			}
@@ -2945,12 +3073,14 @@ func hatchLoops45(doc *vector.SheetDocument, layer standards.LayerID, loops [][]
 	if math.IsInf(cMin, 1) || math.IsInf(cMax, -1) || cMax-cMin < 1e-6 {
 		return
 	}
-	step := spacingMM * math.Sqrt2
+	step := spacingMM * math.Sqrt(1.0+slope*slope)
 	if (cMax-cMin)/step > 400 {
 		step = (cMax - cMin) / 400
 	}
+	offset := phaseMM * math.Sqrt(1.0+slope*slope)
 	xs := make([]float64, 0, 32)
-	for c := cMin + step*0.5; c < cMax; c += step {
+	lineIdx := 0
+	for c := cMin + step*0.5 + offset; c < cMax; c += step {
 		xs = xs[:0]
 		for _, poly := range loops {
 			if len(poly) < 3 {
@@ -2959,25 +3089,39 @@ func hatchLoops45(doc *vector.SheetDocument, layer standards.LayerID, loops [][]
 			for i := 0; i < len(poly); i++ {
 				a := poly[i]
 				b := poly[(i+1)%len(poly)]
-				da := (a.Y - a.X) - c
-				db := (b.Y - b.X) - c
+				da := (a.Y - slope*a.X) - c
+				db := (b.Y - slope*b.X) - c
 				if (da <= 0 && db > 0) || (db <= 0 && da > 0) {
 					t := -da / (db - da)
 					xs = append(xs, a.X+t*(b.X-a.X))
 				}
 			}
 		}
-		if len(xs) < 2 {
-			continue
-		}
-		sort.Float64s(xs)
-		for i := 0; i+1 < len(xs); i += 2 {
-			x0, x1 := xs[i], xs[i+1]
-			if x1-x0 < 0.20 {
-				continue
+		if len(xs) >= 2 {
+			sort.Float64s(xs)
+			dashed := altDash && (lineIdx%2 == 1)
+			for i := 0; i+1 < len(xs); i += 2 {
+				x0, x1 := xs[i], xs[i+1]
+				if x1-x0 < 0.20 {
+					continue
+				}
+				if !dashed {
+					doc.AddLine(layer, x0, slope*x0+c, x1, slope*x1+c)
+				} else {
+					segLen := math.Hypot(x1-x0, slope*(x1-x0))
+					ux := (x1 - x0) / segLen
+					uy := (slope * (x1 - x0)) / segLen
+					for s := 0.0; s < segLen; s += 3.2 {
+						e := math.Min(s+1.9, segLen)
+						if e-s < 0.25 {
+							continue
+						}
+						doc.AddLine(layer, x0+ux*s, slope*x0+c+uy*s, x0+ux*e, slope*x0+c+uy*e)
+					}
+				}
 			}
-			doc.AddLine(layer, x0, x0+c, x1, x1+c)
 		}
+		lineIdx++
 	}
 }
 

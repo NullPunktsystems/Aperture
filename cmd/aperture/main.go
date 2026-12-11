@@ -60,6 +60,8 @@ type launchOpts struct {
 	user          string
 	schemaPath    string
 	themeName     string
+	gpuName       string
+	gpuVRAMGB     int
 	allowHumanMCP bool
 }
 
@@ -81,6 +83,8 @@ func main() {
 	flag.StringVar(&opts.user, "user", "", "Username (or user:pass) for remote aperture-server login")
 	flag.StringVar(&opts.schemaPath, "ui-schema", "", "Optional path to UI schema JSON override")
 	flag.StringVar(&opts.themeName, "theme", "dark", "Initial UI theme: dark|light")
+	flag.StringVar(&opts.gpuName, "gpu-name", "", "Custom GPU hardware label override for status bar and hardware telemetry")
+	flag.IntVar(&opts.gpuVRAMGB, "gpu-vram", 0, "Optional custom GPU VRAM size in GB when -gpu-name is set")
 	flag.BoolVar(&opts.allowHumanMCP, "allow-human-mcp", false, "Allow external MCP human-interaction usability testing input injection")
 	flag.Parse()
 
@@ -152,6 +156,8 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	ctrl, err := uiapp.NewControllerWithOptions(w.Invalidate, uiapp.ControllerOptions{
 		SkipDefaultBuild: openPath != "" || hasAltRef || openStartScreen,
 		AsyncEvoInit:     true,
+		CustomGPUName:    opts.gpuName,
+		CustomGPUVRAMGB:  opts.gpuVRAMGB,
 	})
 	if err != nil {
 		return err

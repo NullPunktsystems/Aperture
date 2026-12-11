@@ -133,16 +133,21 @@ func TestBuildSet1GA_AuthenticISO128_MultiBodySections_GDT_And_BOM(t *testing.T)
 
 	for _, want := range []string{
 		`width="841.00mm" height="594.00mm" viewBox="0 0 8410.000 5940.000"`,
-		`id="layer_OML_VISIBLE" fill="none" stroke="#000000" stroke-width="6.000"`,
-		`id="layer_SECTION_CUT" fill="none" stroke="#000000" stroke-width="6.000"`,
+		`id="layer_OML_VISIBLE" fill="none" stroke="#000000" stroke-width="7.000"`,
+		`id="layer_SECTION_CUT" fill="none" stroke="#000000" stroke-width="6.500"`,
+		`id="layer_SIGNATURE_INK" fill="none" stroke="#1B3A7A" stroke-width="2.600"`,
+		`id="layer_APPROVAL_STAMP" fill="none" stroke="#B42318" stroke-width="2.800"`,
 		`FUSELAGE &amp; NACELLE CROSS-SECTIONS (1-1 .. 6-6)  [SCALE 1:`,
+		`HATCH KEY:`,
 		`WING AIRFOIL SECTIONS (A-A .. C-C)`,
 		`BILL OF MATERIALS (TOP-LEVEL ASSEMBLIES)`,
 		`PRINCIPAL SPECIFICATIONS &amp; MANUFACTURING NOTES`,
 		`ISO 2768-mK | ASME Y14.5-2018 | FINISH Ra 1.6 UM`,
-		`INITIAL PRODUCTION RELEASE`,
+		`INITIAL CONCEPTUAL OML`,
+		`RELEASED`,
 		`FS 0 - WING LE =`,
 		`Ø0.25 (M)`,
+		`Ra 1.6`,
 	} {
 		if !strings.Contains(svg, want) {
 			t.Errorf("GA SVG missing required authentic ISO 128 / ASME Y14.5 token %q", want)
