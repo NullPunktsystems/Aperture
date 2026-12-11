@@ -3,15 +3,21 @@ package bridge
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"html/template"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cinderflaer/aperture/pkg/blueprint/composite"
@@ -192,111 +198,181 @@ func ExportPartPlanSVGs(
 		entries = append(entries, namedSheet{filename: fname, doc: doc})
 	}
 
-	written := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if err := validateSheetFinite(entry.doc); err != nil {
-			return nil, fmt.Errorf("blueprint/bridge: validate sheet %s: %w", entry.filename, err)
-		}
-		svgBytes, err := vector.ExportSVG(entry.doc)
-		if err != nil {
-			return nil, fmt.Errorf("blueprint/bridge: export svg %s: %w", entry.filename, err)
-		}
-		if err := validateSVGBytes(svgBytes); err != nil {
-			return nil, fmt.Errorf("blueprint/bridge: invalid svg %s: %w", entry.filename, err)
-		}
+	docs := make([]*vector.SheetDocument, len(entries))
+	labels := make([]string, len(entries))
+	for i, entry := range entries {
+		docs[i] = entry.doc
+		labels[i] = entry.filename
+	}
+	svgs, err := exportValidatedSVGs(docs, labels)
+	if err != nil {
+		return nil, err
+	}
+
+	written := make([]string, len(entries))
+	for i, entry := range entries {
 		outPath := filepath.Join(cleanDir, entry.filename)
-		if err := os.WriteFile(outPath, svgBytes, 0o644); err != nil {
+		if err := os.WriteFile(outPath, svgs[i], 0o644); err != nil {
 			return nil, fmt.Errorf("blueprint/bridge: write svg %q: %w", outPath, err)
 		}
-		written = append(written, outPath)
+		written[i] = outPath
 	}
 
 	return written, nil
+}
+
+// exportValidatedSVGs validates finiteness, renders SVG XML, and checks for
+// non-finite tokens concurrently across a bounded worker pool while preserving
+// exact 1:1 input ordering and deterministic first-error reporting.
+func exportValidatedSVGs(docs []*vector.SheetDocument, labels []string) ([][]byte, error) {
+	n := len(docs)
+	if n == 0 {
+		return nil, nil
+	}
+	svgs := make([][]byte, n)
+	errs := make([]error, n)
+
+	runOne := func(i int) {
+		label := labels[i]
+		if err := validateSheetFinite(docs[i]); err != nil {
+			errs[i] = fmt.Errorf("blueprint/bridge: validate sheet %s: %w", label, err)
+			return
+		}
+		svgBytes, err := vector.ExportSVG(docs[i])
+		if err != nil {
+			errs[i] = fmt.Errorf("blueprint/bridge: export svg %s: %w", label, err)
+			return
+		}
+		if err := validateSVGBytes(svgBytes); err != nil {
+			errs[i] = fmt.Errorf("blueprint/bridge: invalid svg %s: %w", label, err)
+			return
+		}
+		svgs[i] = svgBytes
+	}
+
+	workers := min(runtime.GOMAXPROCS(0), n)
+	if workers <= 1 {
+		for i := range n {
+			runOne(i)
+		}
+	} else {
+		var nextIdx atomic.Int64
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for {
+					idx := int(nextIdx.Add(1) - 1)
+					if idx >= n {
+						return
+					}
+					runOne(idx)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
+	}
+	return svgs, nil
+}
+
+func isNonFinite(v float64) bool {
+	return math.IsNaN(v) || math.IsInf(v, 0)
 }
 
 func validateSheetFinite(doc *vector.SheetDocument) error {
 	if doc == nil {
 		return errors.New("nil SheetDocument")
 	}
-	check := func(v float64, ctx string) error {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return fmt.Errorf("non-finite coordinate (%v) in %s", v, ctx)
+	for i := range doc.Lines {
+		ln := &doc.Lines[i]
+		if isNonFinite(ln.A.X) {
+			return fmt.Errorf("non-finite coordinate (%v) in line[%d].A.X", ln.A.X, i)
 		}
-		return nil
-	}
-	for i, ln := range doc.Lines {
-		if err := check(ln.A.X, fmt.Sprintf("line[%d].A.X", i)); err != nil {
-			return err
+		if isNonFinite(ln.A.Y) {
+			return fmt.Errorf("non-finite coordinate (%v) in line[%d].A.Y", ln.A.Y, i)
 		}
-		if err := check(ln.A.Y, fmt.Sprintf("line[%d].A.Y", i)); err != nil {
-			return err
+		if isNonFinite(ln.B.X) {
+			return fmt.Errorf("non-finite coordinate (%v) in line[%d].B.X", ln.B.X, i)
 		}
-		if err := check(ln.B.X, fmt.Sprintf("line[%d].B.X", i)); err != nil {
-			return err
-		}
-		if err := check(ln.B.Y, fmt.Sprintf("line[%d].B.Y", i)); err != nil {
-			return err
+		if isNonFinite(ln.B.Y) {
+			return fmt.Errorf("non-finite coordinate (%v) in line[%d].B.Y", ln.B.Y, i)
 		}
 	}
-	for i, pl := range doc.Polylines {
-		for j, pt := range pl.Points {
-			if err := check(pt.X, fmt.Sprintf("polyline[%d].Points[%d].X", i, j)); err != nil {
-				return err
+	for i := range doc.Polylines {
+		pts := doc.Polylines[i].Points
+		for j := range pts {
+			if isNonFinite(pts[j].X) {
+				return fmt.Errorf("non-finite coordinate (%v) in polyline[%d].Points[%d].X", pts[j].X, i, j)
 			}
-			if err := check(pt.Y, fmt.Sprintf("polyline[%d].Points[%d].Y", i, j)); err != nil {
-				return err
+			if isNonFinite(pts[j].Y) {
+				return fmt.Errorf("non-finite coordinate (%v) in polyline[%d].Points[%d].Y", pts[j].Y, i, j)
 			}
 		}
 	}
-	for i, c := range doc.Circles {
-		if err := check(c.Center.X, fmt.Sprintf("circle[%d].X", i)); err != nil {
-			return err
+	for i := range doc.Circles {
+		c := &doc.Circles[i]
+		if isNonFinite(c.Center.X) {
+			return fmt.Errorf("non-finite coordinate (%v) in circle[%d].X", c.Center.X, i)
 		}
-		if err := check(c.Center.Y, fmt.Sprintf("circle[%d].Y", i)); err != nil {
-			return err
+		if isNonFinite(c.Center.Y) {
+			return fmt.Errorf("non-finite coordinate (%v) in circle[%d].Y", c.Center.Y, i)
 		}
-		if err := check(c.Radius, fmt.Sprintf("circle[%d].R", i)); err != nil {
-			return err
-		}
-	}
-	for i, a := range doc.Arcs {
-		if err := check(a.Center.X, fmt.Sprintf("arc[%d].X", i)); err != nil {
-			return err
-		}
-		if err := check(a.Center.Y, fmt.Sprintf("arc[%d].Y", i)); err != nil {
-			return err
-		}
-		if err := check(a.Radius, fmt.Sprintf("arc[%d].R", i)); err != nil {
-			return err
-		}
-		if err := check(a.StartRad, fmt.Sprintf("arc[%d].StartRad", i)); err != nil {
-			return err
-		}
-		if err := check(a.EndRad, fmt.Sprintf("arc[%d].EndRad", i)); err != nil {
-			return err
+		if isNonFinite(c.Radius) {
+			return fmt.Errorf("non-finite coordinate (%v) in circle[%d].R", c.Radius, i)
 		}
 	}
-	for i, bz := range doc.Beziers {
-		for pi, pt := range []struct {
-			x, y float64
-		}{{bz.P0.X, bz.P0.Y}, {bz.P1.X, bz.P1.Y}, {bz.P2.X, bz.P2.Y}, {bz.P3.X, bz.P3.Y}} {
-			if err := check(pt.x, fmt.Sprintf("bezier[%d].P%d.X", i, pi)); err != nil {
-				return err
+	for i := range doc.Arcs {
+		a := &doc.Arcs[i]
+		if isNonFinite(a.Center.X) {
+			return fmt.Errorf("non-finite coordinate (%v) in arc[%d].X", a.Center.X, i)
+		}
+		if isNonFinite(a.Center.Y) {
+			return fmt.Errorf("non-finite coordinate (%v) in arc[%d].Y", a.Center.Y, i)
+		}
+		if isNonFinite(a.Radius) {
+			return fmt.Errorf("non-finite coordinate (%v) in arc[%d].R", a.Radius, i)
+		}
+		if isNonFinite(a.StartRad) {
+			return fmt.Errorf("non-finite coordinate (%v) in arc[%d].StartRad", a.StartRad, i)
+		}
+		if isNonFinite(a.EndRad) {
+			return fmt.Errorf("non-finite coordinate (%v) in arc[%d].EndRad", a.EndRad, i)
+		}
+	}
+	for i := range doc.Beziers {
+		bz := &doc.Beziers[i]
+		pts := [4][2]float64{
+			{bz.P0.X, bz.P0.Y},
+			{bz.P1.X, bz.P1.Y},
+			{bz.P2.X, bz.P2.Y},
+			{bz.P3.X, bz.P3.Y},
+		}
+		for pi, pt := range pts {
+			if isNonFinite(pt[0]) {
+				return fmt.Errorf("non-finite coordinate (%v) in bezier[%d].P%d.X", pt[0], i, pi)
 			}
-			if err := check(pt.y, fmt.Sprintf("bezier[%d].P%d.Y", i, pi)); err != nil {
-				return err
+			if isNonFinite(pt[1]) {
+				return fmt.Errorf("non-finite coordinate (%v) in bezier[%d].P%d.Y", pt[1], i, pi)
 			}
 		}
 	}
-	for i, t := range doc.Texts {
-		if err := check(t.Pos.X, fmt.Sprintf("text[%d].X", i)); err != nil {
-			return err
+	for i := range doc.Texts {
+		t := &doc.Texts[i]
+		if isNonFinite(t.Pos.X) {
+			return fmt.Errorf("non-finite coordinate (%v) in text[%d].X", t.Pos.X, i)
 		}
-		if err := check(t.Pos.Y, fmt.Sprintf("text[%d].Y", i)); err != nil {
-			return err
+		if isNonFinite(t.Pos.Y) {
+			return fmt.Errorf("non-finite coordinate (%v) in text[%d].Y", t.Pos.Y, i)
 		}
-		if err := check(t.HeightMM, fmt.Sprintf("text[%d].H", i)); err != nil {
-			return err
+		if isNonFinite(t.HeightMM) {
+			return fmt.Errorf("non-finite coordinate (%v) in text[%d].H", t.HeightMM, i)
 		}
 	}
 	return nil
@@ -379,10 +455,21 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 		Hardware:      hw,
 	}
 
-	master := sheets.GenerateAllSets(m, cfg, []flatpattern.FlatPattern{}, composite.PlyBook{})
-	partPlans, err := sheets.GeneratePartPlans(m, hw, cfg)
-	if err != nil {
-		return nil, fmt.Errorf("blueprint/bridge: generate part plans: %w", err)
+	var (
+		master    []*vector.SheetDocument
+		partPlans []*vector.SheetDocument
+		partErr   error
+		genWG     sync.WaitGroup
+	)
+	genWG.Add(1)
+	go func() {
+		defer genWG.Done()
+		master = sheets.GenerateAllSets(m, cfg, []flatpattern.FlatPattern{}, composite.PlyBook{})
+	}()
+	partPlans, partErr = sheets.GeneratePartPlans(m, hw, cfg)
+	genWG.Wait()
+	if partErr != nil {
+		return nil, fmt.Errorf("blueprint/bridge: generate part plans: %w", partErr)
 	}
 
 	// Re-stamp every sheet in the final ZIP order with unique sequential SHEET K OF N.
@@ -393,45 +480,30 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 	orderedDocs = append(orderedDocs, partPlans...)
 	renumberSheets(orderedDocs)
 
-	type bundleSheet struct {
-		entry    InteractivePartEntry
-		svgBytes []byte
-	}
-	var all []bundleSheet
+	entries := make([]InteractivePartEntry, 0, len(orderedDocs))
+	labels := make([]string, 0, len(orderedDocs))
 	usedNames := map[string]int{"00_general_arrangement.svg": 1}
 
 	if len(master) > 0 {
 		ga := master[0]
-		if err := validateSheetFinite(ga); err != nil {
-			return nil, fmt.Errorf("blueprint/bridge: validate GA sheet: %w", err)
-		}
-		svgBytes, err := vector.ExportSVG(ga)
-		if err != nil {
-			return nil, fmt.Errorf("blueprint/bridge: export GA svg: %w", err)
-		}
-		if err := validateSVGBytes(svgBytes); err != nil {
-			return nil, fmt.Errorf("blueprint/bridge: invalid GA svg: %w", err)
-		}
 		gaMetric := ga.TitleBlock.ScaleLabel
 		if ga.TitleBlock.MassKg > 0 {
 			gaMetric = fmt.Sprintf("%.0f kg GTOW", ga.TitleBlock.MassKg)
 		}
-		all = append(all, bundleSheet{
-			entry: InteractivePartEntry{
-				SheetID:     ga.SheetID,
-				PartID:      "GENERAL_ARRANGEMENT",
-				PartName:    "General Arrangement (3-View + Sections)",
-				PartNumber:  ga.TitleBlock.DrawingNumber,
-				Category:    "master",
-				MassKg:      ga.TitleBlock.MassKg,
-				MetricLabel: gaMetric,
-				Material:    ga.TitleBlock.MaterialSpec,
-				Scale:       ga.TitleBlock.ScaleLabel,
-				SVGFile:     "blueprints/00_general_arrangement.svg",
-				IsMasterGA:  true,
-			},
-			svgBytes: svgBytes,
+		entries = append(entries, InteractivePartEntry{
+			SheetID:     ga.SheetID,
+			PartID:      "GENERAL_ARRANGEMENT",
+			PartName:    "General Arrangement (3-View + Sections)",
+			PartNumber:  ga.TitleBlock.DrawingNumber,
+			Category:    "master",
+			MassKg:      ga.TitleBlock.MassKg,
+			MetricLabel: gaMetric,
+			Material:    ga.TitleBlock.MaterialSpec,
+			Scale:       ga.TitleBlock.ScaleLabel,
+			SVGFile:     "blueprints/00_general_arrangement.svg",
+			IsMasterGA:  true,
 		})
+		labels = append(labels, "GA")
 	}
 
 	nFus := len(m.Geometry.Fuselages)
@@ -444,17 +516,6 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 
 	seq := 1
 	for i, doc := range partPlans {
-		if err := validateSheetFinite(doc); err != nil {
-			return nil, fmt.Errorf("blueprint/bridge: validate part sheet %s: %w", doc.SheetID, err)
-		}
-		svgBytes, err := vector.ExportSVG(doc)
-		if err != nil {
-			return nil, fmt.Errorf("blueprint/bridge: export part svg %s: %w", doc.SheetID, err)
-		}
-		if err := validateSVGBytes(svgBytes); err != nil {
-			return nil, fmt.Errorf("blueprint/bridge: invalid part svg %s: %w", doc.SheetID, err)
-		}
-
 		var partID, partName, category, slug, metricLabel string
 		partMassKg := 0.0
 		switch {
@@ -549,29 +610,46 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 		}
 		usedNames[fname]++
 
-		all = append(all, bundleSheet{
-			entry: InteractivePartEntry{
-				SheetID:     doc.SheetID,
-				PartID:      partID,
-				PartName:    partName,
-				PartNumber:  doc.TitleBlock.PartNumber,
-				Category:    category,
-				MassKg:      partMassKg,
-				MetricLabel: metricLabel,
-				Material:    doc.TitleBlock.MaterialSpec,
-				Scale:       doc.TitleBlock.ScaleLabel,
-				SVGFile:     "blueprints/" + fname,
-			},
-			svgBytes: svgBytes,
+		entries = append(entries, InteractivePartEntry{
+			SheetID:     doc.SheetID,
+			PartID:      partID,
+			PartName:    partName,
+			PartNumber:  doc.TitleBlock.PartNumber,
+			Category:    category,
+			MassKg:      partMassKg,
+			MetricLabel: metricLabel,
+			Material:    doc.TitleBlock.MaterialSpec,
+			Scale:       doc.TitleBlock.ScaleLabel,
+			SVGFile:     "blueprints/" + fname,
 		})
+		labels = append(labels, doc.SheetID)
 	}
 
-	// Build parts_index.json and parts_list.csv.
-	entries := make([]InteractivePartEntry, len(all))
-	svgMap := make(map[string]string, len(all))
-	for i, bs := range all {
-		entries[i] = bs.entry
-		svgMap[bs.entry.SheetID] = string(bs.svgBytes)
+	// Run feasibility overview concurrently with parallel per-sheet SVG export + JSON quoting.
+	var (
+		overview InteractiveFeasibilityOverview
+		ovWG     sync.WaitGroup
+	)
+	ovWG.Add(1)
+	go func() {
+		defer ovWG.Done()
+		overview = computeInteractiveFeasibilityOverview(m, hw, entries)
+	}()
+
+	svgSlices, quotedSVGs, err := exportValidatedSVGsWithJSON(orderedDocs, labels)
+	ovWG.Wait()
+	if err != nil {
+		return nil, err
+	}
+
+	// Assemble deterministic sorted JSON map {"sheetID": "<svg...>"} from pre-quoted entries.
+	svgsJS, err := assembleSortedJSONMap(entries, quotedSVGs)
+	if err != nil {
+		return nil, fmt.Errorf("blueprint/bridge: assemble svgs json: %w", err)
+	}
+	totalSVGBytes := 0
+	for _, s := range svgSlices {
+		totalSVGBytes += len(s)
 	}
 	indexJSON, err := json.MarshalIndent(entries, "", "  ")
 	if err != nil {
@@ -599,40 +677,113 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 		return nil, fmt.Errorf("blueprint/bridge: write parts_list.csv: %w", err)
 	}
 
-	overview := computeInteractiveFeasibilityOverview(m, hw, entries)
-	htmlBytes, err := renderInteractiveBlueprintHTML(nonEmptyStr(m.Meta.Name, m.Meta.ID), entries, svgMap, overview)
+	htmlBytes, err := renderInteractiveBlueprintHTML(nonEmptyStr(m.Meta.Name, m.Meta.ID), entries, svgsJS, overview, totalSVGBytes)
 	if err != nil {
 		return nil, fmt.Errorf("blueprint/bridge: render index.html: %w", err)
 	}
 
-	// Write deterministic ZIP archive (fixed ModTime = epoch).
-	var zipBuf bytes.Buffer
-	zw := zip.NewWriter(&zipBuf)
-	writeFile := func(name string, data []byte) error {
-		hdr := &zip.FileHeader{
-			Name:     name,
-			Method:   zip.Deflate,
-			Modified: time.Unix(0, 0).UTC(),
-		}
-		w, err := zw.CreateHeader(hdr)
-		if err != nil {
-			return err
-		}
-		_, err = w.Write(data)
-		return err
+	// Pre-compress all ZIP entries in parallel, then stream raw deflated bytes
+	// sequentially into zip.Writer in exact deterministic order.
+	type rawZipInput struct {
+		name string
+		data []byte
+	}
+	zipInputs := make([]rawZipInput, 0, 3+len(entries))
+	zipInputs = append(zipInputs,
+		rawZipInput{name: "index.html", data: htmlBytes},
+		rawZipInput{name: "parts_index.json", data: indexJSON},
+		rawZipInput{name: "parts_list.csv", data: csvBuf.Bytes()},
+	)
+	for i, e := range entries {
+		zipInputs = append(zipInputs, rawZipInput{name: e.SVGFile, data: svgSlices[i]})
 	}
 
-	if err := writeFile("index.html", htmlBytes); err != nil {
-		return nil, err
+	type compressedZipEntry struct {
+		name             string
+		compressed       []byte
+		crc32Sum         uint32
+		uncompressedSize uint64
 	}
-	if err := writeFile("parts_index.json", indexJSON); err != nil {
-		return nil, err
+	compEntries := make([]compressedZipEntry, len(zipInputs))
+	compErrs := make([]error, len(zipInputs))
+	compressOne := func(idx int) {
+		in := zipInputs[idx]
+		var buf bytes.Buffer
+		buf.Grow(len(in.data)/3 + 64)
+		fw, err := flate.NewWriter(&buf, flate.BestSpeed)
+		if err != nil {
+			compErrs[idx] = err
+			return
+		}
+		if _, err := fw.Write(in.data); err != nil {
+			_ = fw.Close()
+			compErrs[idx] = err
+			return
+		}
+		if err := fw.Close(); err != nil {
+			compErrs[idx] = err
+			return
+		}
+		compEntries[idx] = compressedZipEntry{
+			name:             in.name,
+			compressed:       buf.Bytes(),
+			crc32Sum:         crc32.ChecksumIEEE(in.data),
+			uncompressedSize: uint64(len(in.data)),
+		}
 	}
-	if err := writeFile("parts_list.csv", csvBuf.Bytes()); err != nil {
-		return nil, err
+
+	compWorkers := min(runtime.GOMAXPROCS(0), len(zipInputs))
+	if compWorkers <= 1 {
+		for i := range zipInputs {
+			compressOne(i)
+		}
+	} else {
+		var nextIdx atomic.Int64
+		var wg sync.WaitGroup
+		wg.Add(compWorkers)
+		for range compWorkers {
+			go func() {
+				defer wg.Done()
+				for {
+					idx := int(nextIdx.Add(1) - 1)
+					if idx >= len(zipInputs) {
+						return
+					}
+					compressOne(idx)
+				}
+			}()
+		}
+		wg.Wait()
 	}
-	for _, bs := range all {
-		if err := writeFile(bs.entry.SVGFile, bs.svgBytes); err != nil {
+	for _, ce := range compErrs {
+		if ce != nil {
+			return nil, fmt.Errorf("blueprint/bridge: compress interactive zip entry: %w", ce)
+		}
+	}
+
+	totalCompressed := 0
+	for i := range compEntries {
+		totalCompressed += len(compEntries[i].compressed)
+	}
+	var zipBuf bytes.Buffer
+	zipBuf.Grow(totalCompressed + len(compEntries)*128 + 4096)
+	zw := zip.NewWriter(&zipBuf)
+	epoch := time.Unix(0, 0).UTC()
+	for i := range compEntries {
+		ce := &compEntries[i]
+		hdr := &zip.FileHeader{
+			Name:               ce.name,
+			Method:             zip.Deflate,
+			Modified:           epoch,
+			CRC32:              ce.crc32Sum,
+			CompressedSize64:   uint64(len(ce.compressed)),
+			UncompressedSize64: ce.uncompressedSize,
+		}
+		w, err := zw.CreateRaw(hdr)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := w.Write(ce.compressed); err != nil {
 			return nil, err
 		}
 	}
@@ -640,6 +791,122 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 		return nil, fmt.Errorf("blueprint/bridge: close interactive zip: %w", err)
 	}
 	return zipBuf.Bytes(), nil
+}
+
+// exportValidatedSVGsWithJSON validates finiteness, renders SVG XML, checks for
+// non-finite tokens, and JSON-quotes each SVG string concurrently across workers.
+func exportValidatedSVGsWithJSON(docs []*vector.SheetDocument, labels []string) ([][]byte, [][]byte, error) {
+	n := len(docs)
+	if n == 0 {
+		return nil, nil, nil
+	}
+	svgs := make([][]byte, n)
+	quoted := make([][]byte, n)
+	errs := make([]error, n)
+
+	runOne := func(i int) {
+		label := labels[i]
+		if err := validateSheetFinite(docs[i]); err != nil {
+			errs[i] = fmt.Errorf("blueprint/bridge: validate sheet %s: %w", label, err)
+			return
+		}
+		svgBytes, err := vector.ExportSVG(docs[i])
+		if err != nil {
+			errs[i] = fmt.Errorf("blueprint/bridge: export svg %s: %w", label, err)
+			return
+		}
+		if err := validateSVGBytes(svgBytes); err != nil {
+			errs[i] = fmt.Errorf("blueprint/bridge: invalid svg %s: %w", label, err)
+			return
+		}
+		qBytes, err := json.Marshal(string(svgBytes))
+		if err != nil {
+			errs[i] = fmt.Errorf("blueprint/bridge: marshal svg json %s: %w", label, err)
+			return
+		}
+		svgs[i] = svgBytes
+		quoted[i] = qBytes
+	}
+
+	workers := min(runtime.GOMAXPROCS(0), n)
+	if workers <= 1 {
+		for i := range n {
+			runOne(i)
+		}
+	} else {
+		var nextIdx atomic.Int64
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for {
+					idx := int(nextIdx.Add(1) - 1)
+					if idx >= n {
+						return
+					}
+					runOne(idx)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	for _, err := range errs {
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return svgs, quoted, nil
+}
+
+func assembleSortedJSONMap(entries []InteractivePartEntry, quotedVals [][]byte) (template.JS, error) {
+	type kv struct {
+		key string
+		val []byte
+	}
+	// Deduplicate by SheetID preserving last-write semantics identical to map[string]string.
+	dedup := make(map[string]int, len(entries))
+	items := make([]kv, 0, len(entries))
+	for i, e := range entries {
+		if idx, exists := dedup[e.SheetID]; exists {
+			items[idx].val = quotedVals[i]
+		} else {
+			dedup[e.SheetID] = len(items)
+			items = append(items, kv{key: e.SheetID, val: quotedVals[i]})
+		}
+	}
+	slices.SortFunc(items, func(a, b kv) int {
+		return strings.Compare(a.key, b.key)
+	})
+
+	total := 2
+	for _, it := range items {
+		total += len(it.key) + len(it.val) + 8
+	}
+	out := make([]byte, 0, total)
+	out = append(out, '{')
+	for i, it := range items {
+		if i > 0 {
+			out = append(out, ',')
+		}
+		kBytes, err := json.Marshal(it.key)
+		if err != nil {
+			return "", err
+		}
+		out = append(out, kBytes...)
+		out = append(out, ':')
+		out = append(out, it.val...)
+	}
+	out = append(out, '}')
+	if bytes.IndexAny(out, "<>&") >= 0 {
+		s := string(out)
+		s = strings.ReplaceAll(s, "<", `\u003c`)
+		s = strings.ReplaceAll(s, ">", `\u003e`)
+		s = strings.ReplaceAll(s, "&", `\u0026`)
+		return template.JS(s), nil
+	}
+	return template.JS(out), nil
 }
 
 // PackagingFitRow summarizes one hardware subsystem's bay fit, skin clearance,
@@ -907,7 +1174,11 @@ func safeInlineJSON(v any) (template.JS, error) {
 	if err != nil {
 		return "", err
 	}
-	// Escape HTML-sensitive sequences so embedded JSON cannot break out of <script>.
+	// encoding/json escapes '<', '>', and '&' to \u003c/\u003e/\u0026 by default;
+	// only rewrite if any raw HTML-sensitive byte is somehow present.
+	if bytes.IndexAny(raw, "<>&") < 0 {
+		return template.JS(raw), nil
+	}
 	s := string(raw)
 	s = strings.ReplaceAll(s, "<", `\u003c`)
 	s = strings.ReplaceAll(s, ">", `\u003e`)
@@ -1262,14 +1533,11 @@ selectSheet(masterSheetId);
 func renderInteractiveBlueprintHTML(
 	aircraftName string,
 	entries []InteractivePartEntry,
-	svgMap map[string]string,
+	svgsJS template.JS,
 	overview InteractiveFeasibilityOverview,
+	totalSVGBytes int,
 ) ([]byte, error) {
 	partsJS, err := safeInlineJSON(entries)
-	if err != nil {
-		return nil, err
-	}
-	svgsJS, err := safeInlineJSON(svgMap)
 	if err != nil {
 		return nil, err
 	}
@@ -1278,6 +1546,7 @@ func renderInteractiveBlueprintHTML(
 		return nil, err
 	}
 	var out bytes.Buffer
+	out.Grow(max(totalSVGBytes, len(svgsJS)) + len(partsJS) + len(overviewJS) + 64*1024)
 	err = interactiveHTMLTmpl.Execute(&out, struct {
 		AircraftName string
 		PartsJSON    template.JS
