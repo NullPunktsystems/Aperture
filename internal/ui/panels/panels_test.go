@@ -461,23 +461,23 @@ func TestGizmoMoveScaleRotateAndCancelPreservesRedo(t *testing.T) {
 		t.Fatalf("Undo before cancel test failed: %v", err)
 	}
 	ctrl.SetGizmoTool("rotate")
-	origSweep := ctrl.Store.Snapshot().Geometry.Wings[0].Sections[0].SweepRad
+	origRotZ := ctrl.Store.Snapshot().Geometry.Wings[0].RotationDeg.Z
 	vp.SimulateGizmoDrag(2, 0.40, false) // cancelled!
-	if got := ctrl.Store.Snapshot().Geometry.Wings[0].Sections[0].SweepRad; math.Abs(got-origSweep) > 1e-9 {
-		t.Fatalf("cancelled Rotate Z did not revert sweep: got %.4f, want %.4f", got, origSweep)
+	if got := ctrl.Store.Snapshot().Geometry.Wings[0].RotationDeg.Z; math.Abs(got-origRotZ) > 1e-9 {
+		t.Fatalf("cancelled Rotate Z did not revert RotationDeg.Z: got %.4f, want %.4f", got, origRotZ)
 	}
 	if err := ctrl.Redo(); err != nil {
 		t.Fatalf("Redo stack was wiped by cancelled gizmo drag: %v", err)
 	}
 
 	// Rotate Z committed (snapped to 5 deg)
-	origSweep = ctrl.Store.Snapshot().Geometry.Wings[0].Sections[0].SweepRad
+	origRotZ = ctrl.Store.Snapshot().Geometry.Wings[0].RotationDeg.Z
 	ctrl.SetGizmoTool("rotate")
 	vp.SimulateGizmoDrag(2, 0.40, true) // 0.40 * 25 = 10 deg
-	gotSweep := ctrl.Store.Snapshot().Geometry.Wings[0].Sections[0].SweepRad
-	wantSweep := origSweep + 10.0*math.Pi/180.0
-	if math.Abs(gotSweep-wantSweep) > 1e-6 {
-		t.Fatalf("Rotate Z sweep = %.4f rad, want %.4f rad", gotSweep, wantSweep)
+	gotRotZ := ctrl.Store.Snapshot().Geometry.Wings[0].RotationDeg.Z
+	wantRotZ := origRotZ + 10.0
+	if math.Abs(gotRotZ-wantRotZ) > 1e-6 {
+		t.Fatalf("Rotate Z RotationDeg.Z = %.4f deg, want %.4f deg", gotRotZ, wantRotZ)
 	}
 
 	// Symmetric wing Move Y clamp >= 0
@@ -878,5 +878,115 @@ func TestHitTestGizmo2DAndMultiPartScaleDrag(t *testing.T) {
 		math.Abs(hwAfter.HeightM-(origH+0.25)) > 1e-6 {
 		t.Fatalf("hardware Scale X/Y/Z mismatch: got (%.3f, %.3f, %.3f), want (%.3f, %.3f, %.3f)",
 			hwAfter.LengthM, hwAfter.WidthM, hwAfter.HeightM, origL+0.6, origW+0.3, origH+0.25)
+	}
+}
+
+func TestRotateGizmoAndInspectorRollPitchYawAndThicknessUndoRedo(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	vp := panels.NewViewportPanel(ctrl)
+	defer func() { _ = vp.Close() }()
+	th := theme.New()
+	propPanel := panels.NewIDEPropertyGridPanel(ctrl, nil)
+
+	// 1. Fuselage 3D Rotate gizmo (Roll X, Pitch Y, Yaw Z) + Undo/Redo
+	ctrl.SelectedComp = 1
+	ctrl.SelectedHardwareID = ""
+	ctrl.SnapMode = false
+	ctrl.SetGizmoTool("rotate")
+	vp.SimulateGizmoDrag(0, 0.6, true) // +15 deg Roll X
+	vp.SimulateGizmoDrag(1, 0.4, true) // +10 deg Pitch Y
+	vp.SimulateGizmoDrag(2, -0.8, true) // -20 deg Yaw Z
+	fus := ctrl.Store.Snapshot().Geometry.Fuselages[0]
+	if math.Abs(fus.RotationDeg.X-15.0) > 1e-6 || math.Abs(fus.RotationDeg.Y-10.0) > 1e-6 || math.Abs(fus.RotationDeg.Z-(-20.0)) > 1e-6 {
+		t.Fatalf("fuselage gizmo rotation = %+v, want (15, 10, -20)", fus.RotationDeg)
+	}
+	if err := ctrl.Undo(); err != nil {
+		t.Fatalf("Undo fuselage yaw failed: %v", err)
+	}
+	if got := ctrl.Store.Snapshot().Geometry.Fuselages[0].RotationDeg.Z; math.Abs(got) > 1e-6 {
+		t.Fatalf("after Undo fuselage yaw = %.3f, want 0", got)
+	}
+	if err := ctrl.Redo(); err != nil {
+		t.Fatalf("Redo fuselage yaw failed: %v", err)
+	}
+	if got := ctrl.Store.Snapshot().Geometry.Fuselages[0].RotationDeg.Z; math.Abs(got-(-20.0)) > 1e-6 {
+		t.Fatalf("after Redo fuselage yaw = %.3f, want -20", got)
+	}
+	// Reset Rot via Inspector API
+	if !ctrl.SetFuselageRotation(0, math3d.Vec3{}) {
+		t.Fatalf("SetFuselageRotation reset returned false")
+	}
+	if got := ctrl.Store.Snapshot().Geometry.Fuselages[0].RotationDeg; got != (math3d.Vec3{}) {
+		t.Fatalf("fuselage RotationDeg after reset = %+v, want zero", got)
+	}
+
+	// 2. Shell/Skin thickness Inspector API (Fuselage + Wing) + Undo/Redo + Layout
+	if !ctrl.SetFuselageWallThicknessMM(0, 18.0) {
+		t.Fatalf("SetFuselageWallThicknessMM(0, 18.0) returned false")
+	}
+	fusT := ctrl.Store.Snapshot().Geometry.Fuselages[0]
+	if math.Abs(fusT.SkinThicknessMM-18.0) > 1e-6 || math.Abs(fusT.ShellThicknessM-0.018) > 1e-6 {
+		t.Fatalf("fuselage wall thickness not synced: skin=%g shell=%g", fusT.SkinThicknessMM, fusT.ShellThicknessM)
+	}
+	if !ctrl.SetWingSkinThicknessMM(0, 12.0) {
+		t.Fatalf("SetWingSkinThicknessMM(0, 12.0) returned false")
+	}
+	if got := ctrl.Store.Snapshot().Geometry.Wings[0].SkinThicknessMM; math.Abs(got-12.0) > 1e-6 {
+		t.Fatalf("wing skin thickness = %g, want 12.0", got)
+	}
+	if err := ctrl.Undo(); err != nil {
+		t.Fatalf("Undo wing skin thickness failed: %v", err)
+	}
+	if got := ctrl.Store.Snapshot().Geometry.Wings[0].SkinThicknessMM; got != 0 {
+		t.Fatalf("after Undo wing skin thickness = %g, want 0", got)
+	}
+	// Render Inspector for fuselage & wing
+	if dims := propPanel.Layout(makeTestContext(356, 900), th); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("Inspector fuselage layout degenerate: %+v", dims.Size)
+	}
+	ctrl.SelectedComp = uint32(len(ctrl.Store.Snapshot().Geometry.Fuselages) + 1)
+	if dims := propPanel.Layout(makeTestContext(356, 900), th); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("Inspector wing layout degenerate: %+v", dims.Size)
+	}
+
+	// 3. Hardware 3D Rotate gizmo + Inspector rotation + Undo/Redo + Layout
+	hw, err := ctrl.AddHardwareFromCatalog("gun_m61a2_vulcan")
+	if err != nil || hw == nil {
+		t.Fatalf("AddHardwareFromCatalog(gun_m61a2_vulcan): %v", err)
+	}
+	ctrl.SelectedComp = 0
+	ctrl.SelectedHardwareID = hw.ID
+	ctrl.SetGizmoTool("rotate")
+	vp.SimulateGizmoDrag(0, 1.2, true) // +30 deg Roll X
+	vp.SimulateGizmoDrag(2, 1.8, true) // +45 deg Yaw Z
+	hwRot := ctrl.LiveHardware.Find(hw.ID)
+	if hwRot == nil || math.Abs(hwRot.RotationDeg.X-30.0) > 1e-6 || math.Abs(hwRot.RotationDeg.Z-45.0) > 1e-6 {
+		t.Fatalf("hardware gizmo rotation = %+v, want Roll=30 Yaw=45", hwRot)
+	}
+	if err := ctrl.Undo(); err != nil {
+		t.Fatalf("Undo hardware yaw failed: %v", err)
+	}
+	if got := ctrl.LiveHardware.Find(hw.ID).RotationDeg.Z; math.Abs(got) > 1e-6 {
+		t.Fatalf("after Undo hardware yaw = %.3f, want 0", got)
+	}
+	if err := ctrl.Redo(); err != nil {
+		t.Fatalf("Redo hardware yaw failed: %v", err)
+	}
+	if got := ctrl.LiveHardware.Find(hw.ID).RotationDeg.Z; math.Abs(got-45.0) > 1e-6 {
+		t.Fatalf("after Redo hardware yaw = %.3f, want 45", got)
+	}
+	if !ctrl.SetHardwareRotation(hw.ID, math3d.Vec3{X: 0, Y: 15, Z: 0}) {
+		t.Fatalf("SetHardwareRotation returned false")
+	}
+	if got := ctrl.LiveHardware.Find(hw.ID).RotationDeg; got != (math3d.Vec3{Y: 15}) {
+		t.Fatalf("hardware RotationDeg after Inspector set = %+v, want (0,15,0)", got)
+	}
+	if dims := propPanel.Layout(makeTestContext(356, 900), th); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("Inspector hardware layout degenerate: %+v", dims.Size)
 	}
 }

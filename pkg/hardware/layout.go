@@ -21,6 +21,7 @@ type HardwareItem struct {
 	Mount          MountType   `json:"mount"` // "internal" or "external"
 	Symmetric      bool        `json:"symmetric"`
 	PositionCAD    math3d.Vec3 `json:"position_cad"`
+	RotationDeg    math3d.Vec3 `json:"rotation_deg,omitempty"` // Euler XYZ (Roll X, Pitch Y, Yaw Z) in degrees
 	LengthM        float64     `json:"length_m"`
 	WidthM         float64     `json:"width_m"`
 	HeightM        float64     `json:"height_m"`
@@ -58,20 +59,60 @@ func (it HardwareItem) InstanceCenters() []math3d.Vec3 {
 	return []math3d.Vec3{it.PositionCAD}
 }
 
-// InstanceBBoxes returns the 1 or 2 axis-aligned bounding boxes for this item.
-func (it HardwareItem) InstanceBBoxes() []math3d.BBox3 {
-	centers := it.InstanceCenters()
-	out := make([]math3d.BBox3, len(centers))
-	hx := 0.5 * math.Abs(it.LengthM)
-	hy := 0.5 * math.Abs(it.WidthM)
-	hz := 0.5 * math.Abs(it.HeightM)
-	for i, c := range centers {
-		out[i] = math3d.BBox3{
-			Min: math3d.Vec3{X: c.X - hx, Y: c.Y - hy, Z: c.Z - hz},
-			Max: math3d.Vec3{X: c.X + hx, Y: c.Y + hy, Z: c.Z + hz},
+// RotatePointEulerDeg rotates point p by Euler XYZ angles (Roll X, Pitch Y, Yaw Z) in degrees.
+func RotatePointEulerDeg(p, rotDeg math3d.Vec3) math3d.Vec3 {
+	return model.RotatePointEulerDeg(p, rotDeg)
+}
+
+// InstanceRotations returns the 1 or 2 Euler XYZ rotation vectors (degrees) for this item.
+// For a mirrored symmetric twin at -Y, Roll (X) and Yaw (Z) negate while Pitch (Y) is preserved.
+func (it HardwareItem) InstanceRotations() []math3d.Vec3 {
+	r := it.RotationDeg
+	if it.InstanceCount() == 2 {
+		return []math3d.Vec3{
+			r,
+			{X: -r.X, Y: r.Y, Z: -r.Z},
 		}
 	}
+	return []math3d.Vec3{r}
+}
+
+// InstanceOBBCorners returns the 8 rotated world-space corners for each placed instance.
+func (it HardwareItem) InstanceOBBCorners() [][8]math3d.Vec3 {
+	centers := it.InstanceCenters()
+	rots := it.InstanceRotations()
+	half := math3d.Vec3{
+		X: 0.5 * math.Abs(it.LengthM),
+		Y: 0.5 * math.Abs(it.WidthM),
+		Z: 0.5 * math.Abs(it.HeightM),
+	}
+	out := make([][8]math3d.Vec3, len(centers))
+	for i, c := range centers {
+		out[i] = model.RotatedBoxCornersEulerDeg(c, half, rots[i])
+	}
 	return out
+}
+
+// RotatedAABB returns the 1 or 2 tight world-space AABBs enclosing each rotated instance.
+func (it HardwareItem) RotatedAABB() []math3d.BBox3 {
+	centers := it.InstanceCenters()
+	rots := it.InstanceRotations()
+	half := math3d.Vec3{
+		X: 0.5 * math.Abs(it.LengthM),
+		Y: 0.5 * math.Abs(it.WidthM),
+		Z: 0.5 * math.Abs(it.HeightM),
+	}
+	out := make([]math3d.BBox3, len(centers))
+	for i, c := range centers {
+		out[i] = model.RotatedBBoxEulerDeg(c, half, rots[i])
+	}
+	return out
+}
+
+// InstanceBBoxes returns the 1 or 2 axis-aligned bounding boxes for this item,
+// accounting for RotationDeg via RotatedAABB.
+func (it HardwareItem) InstanceBBoxes() []math3d.BBox3 {
+	return it.RotatedAABB()
 }
 
 // HardwareLayout holds the complete internal & external hardware packaging of an aircraft.

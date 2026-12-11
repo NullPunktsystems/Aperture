@@ -801,6 +801,7 @@ func (c *Controller) RebuildScene() {
 	c.mu.RUnlock()
 
 	meshBuf := BuildLiveGeomMesh(cur)
+	applyAirframeRotationsToMesh(meshBuf, cur)
 
 	var overlay *scene.AeroOverlay
 	if !(isPreview && (shading == swrast.ShadingMatte || shading == swrast.ShadingPathTrace)) {
@@ -837,6 +838,7 @@ func (c *Controller) RebuildScene() {
 		hwMeshes = cachedHWParts
 	} else {
 		hwMeshes = buildHardwareSceneMeshes(hwLayout, clashSet)
+		applyHardwareRotationsToMeshes(hwMeshes, hwLayout)
 		c.mu.Lock()
 		c.cachedHWParts = hwMeshes
 		c.cachedHWKey = hwKey
@@ -1090,6 +1092,9 @@ func hardwareCacheKey(layout *hardware.HardwareLayout, clashSet map[string]bool)
 		writeU64(math.Float64bits(it.PositionCAD.X))
 		writeU64(math.Float64bits(it.PositionCAD.Y))
 		writeU64(math.Float64bits(it.PositionCAD.Z))
+		writeU64(math.Float64bits(it.RotationDeg.X))
+		writeU64(math.Float64bits(it.RotationDeg.Y))
+		writeU64(math.Float64bits(it.RotationDeg.Z))
 		writeU64(math.Float64bits(it.LengthM))
 		writeU64(math.Float64bits(it.WidthM))
 		writeU64(math.Float64bits(it.HeightM))
@@ -2075,4 +2080,448 @@ func defaultDemoAircraft() *model.AircraftModel {
 	}
 	_ = m.Finalize()
 	return m
+}
+
+func normalizeVec3Angles(r math3d.Vec3) math3d.Vec3 {
+	return math3d.Vec3{
+		X: model.NormalizeAngleDeg(r.X),
+		Y: model.NormalizeAngleDeg(r.Y),
+		Z: model.NormalizeAngleDeg(r.Z),
+	}
+}
+
+// SetFuselageRotation updates a fuselage/canopy/nacelle's Euler XYZ RotationDeg
+// with reversible Undo/Redo and live 3D scene refresh.
+func (c *Controller) SetFuselageRotation(fIdx int, rotDeg math3d.Vec3) bool {
+	cur := c.Store.Snapshot()
+	if cur == nil || fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
+		return false
+	}
+	nextRot := normalizeVec3Angles(rotDeg)
+	origRot := cur.Geometry.Fuselages[fIdx].RotationDeg
+	if nextRot == origRot {
+		return false
+	}
+	name := cur.Geometry.Fuselages[fIdx].Name
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("rot-fus-%d", fIdx),
+		Desc:  fmt.Sprintf("Rotate %s (%.0f°, %.0f°, %.0f°)", name, nextRot.X, nextRot.Y, nextRot.Z),
+		Paths: []string{"geometry.fuselages", "ref"},
+		DoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx].RotationDeg = nextRot
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx].RotationDeg = origRot
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+	}
+	return c.CommitEditInteractive(cmd) == nil
+}
+
+// SetWingRotation updates a wing/tail/canard's Euler XYZ RotationDeg
+// with reversible Undo/Redo and live 3D scene refresh.
+func (c *Controller) SetWingRotation(wIdx int, rotDeg math3d.Vec3) bool {
+	cur := c.Store.Snapshot()
+	if cur == nil || wIdx < 0 || wIdx >= len(cur.Geometry.Wings) {
+		return false
+	}
+	nextRot := normalizeVec3Angles(rotDeg)
+	origRot := cur.Geometry.Wings[wIdx].RotationDeg
+	if nextRot == origRot {
+		return false
+	}
+	name := cur.Geometry.Wings[wIdx].Name
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("rot-wing-%d", wIdx),
+		Desc:  fmt.Sprintf("Rotate %s (%.0f°, %.0f°, %.0f°)", name, nextRot.X, nextRot.Y, nextRot.Z),
+		Paths: []string{"geometry.wings", "ref"},
+		DoFn: func(m *model.AircraftModel) error {
+			if wIdx < len(m.Geometry.Wings) {
+				m.Geometry.Wings[wIdx].RotationDeg = nextRot
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if wIdx < len(m.Geometry.Wings) {
+				m.Geometry.Wings[wIdx].RotationDeg = origRot
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+	}
+	return c.CommitEditInteractive(cmd) == nil
+}
+
+// SetNacelleRotation updates a NacelleSpec's Euler XYZ RotationDeg with Undo/Redo.
+func (c *Controller) SetNacelleRotation(nIdx int, rotDeg math3d.Vec3) bool {
+	cur := c.Store.Snapshot()
+	if cur == nil || nIdx < 0 || nIdx >= len(cur.Geometry.Nacelles) {
+		return false
+	}
+	nextRot := normalizeVec3Angles(rotDeg)
+	origRot := cur.Geometry.Nacelles[nIdx].RotationDeg
+	if nextRot == origRot {
+		return false
+	}
+	name := cur.Geometry.Nacelles[nIdx].Name
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("rot-nac-%d", nIdx),
+		Desc:  fmt.Sprintf("Rotate %s (%.0f°, %.0f°, %.0f°)", name, nextRot.X, nextRot.Y, nextRot.Z),
+		Paths: []string{"geometry.nacelles"},
+		DoFn: func(m *model.AircraftModel) error {
+			if nIdx < len(m.Geometry.Nacelles) {
+				m.Geometry.Nacelles[nIdx].RotationDeg = nextRot
+			}
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if nIdx < len(m.Geometry.Nacelles) {
+				m.Geometry.Nacelles[nIdx].RotationDeg = origRot
+			}
+			return nil
+		},
+	}
+	return c.CommitEditInteractive(cmd) == nil
+}
+
+// SetHardwareRotation updates a placed hardware item's Euler XYZ RotationDeg
+// with reversible Undo/Redo and live 3D scene/DFM refresh.
+func (c *Controller) SetHardwareRotation(id string, rotDeg math3d.Vec3) bool {
+	nextRot := normalizeVec3Angles(rotDeg)
+	return c.UpdateHardwareItem(id, func(it *hardware.HardwareItem) {
+		it.RotationDeg = nextRot
+	})
+}
+
+// SetFuselageWallThicknessMM updates a fuselage/canopy/nacelle's structural wall
+// thickness (mm), syncing both ShellThicknessM and SkinThicknessMM with Undo/Redo.
+func (c *Controller) SetFuselageWallThicknessMM(fIdx int, mm float64) bool {
+	cur := c.Store.Snapshot()
+	if cur == nil || fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) || math.IsNaN(mm) || math.IsInf(mm, 0) {
+		return false
+	}
+	if mm < 0.5 {
+		mm = 0.5
+	} else if mm > 150.0 {
+		mm = 150.0
+	}
+	origShell := cur.Geometry.Fuselages[fIdx].ShellThicknessM
+	origSkin := cur.Geometry.Fuselages[fIdx].SkinThicknessMM
+	if math.Abs(cur.Geometry.Fuselages[fIdx].EffectiveWallThicknessMM()-mm) < 1e-4 && origShell > 0 && origSkin > 0 {
+		return false
+	}
+	name := cur.Geometry.Fuselages[fIdx].Name
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("wall-thick-fus-%d", fIdx),
+		Desc:  fmt.Sprintf("Set %s wall thickness to %.1f mm", name, mm),
+		Paths: []string{"geometry.fuselages"},
+		DoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx].SetWallThicknessMM(mm)
+			}
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx].ShellThicknessM = origShell
+				m.Geometry.Fuselages[fIdx].SkinThicknessMM = origSkin
+			}
+			return nil
+		},
+	}
+	return c.CommitEditInteractive(cmd) == nil
+}
+
+// SetWingSkinThicknessMM updates a wing/tail/canard's structural skin gauge (mm)
+// with Undo/Redo and live mass/DFM recalculation.
+func (c *Controller) SetWingSkinThicknessMM(wIdx int, mm float64) bool {
+	cur := c.Store.Snapshot()
+	if cur == nil || wIdx < 0 || wIdx >= len(cur.Geometry.Wings) || math.IsNaN(mm) || math.IsInf(mm, 0) {
+		return false
+	}
+	if mm < 0.5 {
+		mm = 0.5
+	} else if mm > 150.0 {
+		mm = 150.0
+	}
+	origSkin := cur.Geometry.Wings[wIdx].SkinThicknessMM
+	if math.Abs(origSkin-mm) < 1e-4 {
+		return false
+	}
+	name := cur.Geometry.Wings[wIdx].Name
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("skin-thick-wing-%d", wIdx),
+		Desc:  fmt.Sprintf("Set %s skin thickness to %.1f mm", name, mm),
+		Paths: []string{"geometry.wings"},
+		DoFn: func(m *model.AircraftModel) error {
+			if wIdx < len(m.Geometry.Wings) {
+				m.Geometry.Wings[wIdx].SetSkinThicknessMM(mm)
+			}
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if wIdx < len(m.Geometry.Wings) {
+				m.Geometry.Wings[wIdx].SkinThicknessMM = origSkin
+			}
+			return nil
+		},
+	}
+	return c.CommitEditInteractive(cmd) == nil
+}
+
+// SetNacelleWallThicknessMM updates a NacelleSpec's structural wall thickness (mm).
+func (c *Controller) SetNacelleWallThicknessMM(nIdx int, mm float64) bool {
+	cur := c.Store.Snapshot()
+	if cur == nil || nIdx < 0 || nIdx >= len(cur.Geometry.Nacelles) || math.IsNaN(mm) || math.IsInf(mm, 0) {
+		return false
+	}
+	if mm < 0.5 {
+		mm = 0.5
+	} else if mm > 150.0 {
+		mm = 150.0
+	}
+	origShell := cur.Geometry.Nacelles[nIdx].ShellThicknessM
+	origSkin := cur.Geometry.Nacelles[nIdx].SkinThicknessMM
+	name := cur.Geometry.Nacelles[nIdx].Name
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("wall-thick-nac-%d", nIdx),
+		Desc:  fmt.Sprintf("Set %s wall thickness to %.1f mm", name, mm),
+		Paths: []string{"geometry.nacelles"},
+		DoFn: func(m *model.AircraftModel) error {
+			if nIdx < len(m.Geometry.Nacelles) {
+				m.Geometry.Nacelles[nIdx].SetWallThicknessMM(mm)
+			}
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if nIdx < len(m.Geometry.Nacelles) {
+				m.Geometry.Nacelles[nIdx].ShellThicknessM = origShell
+				m.Geometry.Nacelles[nIdx].SkinThicknessMM = origSkin
+			}
+			return nil
+		},
+	}
+	return c.CommitEditInteractive(cmd) == nil
+}
+
+// applyAirframeRotationsToMesh applies each FuselageSpec and WingSpec's RotationDeg
+// to its corresponding vertices and normals in the scene MeshBuffer.
+func applyAirframeRotationsToMesh(mb *scene.MeshBuffer, m *model.AircraftModel) {
+	if mb == nil || m == nil || len(mb.Indices) == 0 || len(mb.ComponentID) == 0 {
+		return
+	}
+	type rotSpec struct {
+		pivot     math3d.Vec3
+		rotDeg    math3d.Vec3
+		symmetric bool
+	}
+	nFus := len(m.Geometry.Fuselages)
+	rotByComp := make(map[uint32]rotSpec)
+	for i, f := range m.Geometry.Fuselages {
+		if f.RotationDeg.X == 0 && f.RotationDeg.Y == 0 && f.RotationDeg.Z == 0 {
+			continue
+		}
+		pivot := f.OriginCAD
+		if len(f.Sections) >= 2 {
+			cx := 0.5 * (f.Sections[0].StationX + f.Sections[len(f.Sections)-1].StationX)
+			cz := 0.5 * (f.Sections[0].CenterZ + f.Sections[len(f.Sections)-1].CenterZ)
+			pivot = math3d.Vec3{X: f.OriginCAD.X + cx, Y: f.OriginCAD.Y, Z: f.OriginCAD.Z + cz}
+		}
+		rotByComp[uint32(i+1)] = rotSpec{pivot: pivot, rotDeg: f.RotationDeg}
+	}
+	for i, w := range m.Geometry.Wings {
+		if w.RotationDeg.X == 0 && w.RotationDeg.Y == 0 && w.RotationDeg.Z == 0 {
+			continue
+		}
+		rotByComp[uint32(nFus+i+1)] = rotSpec{
+			pivot:     w.OriginCAD,
+			rotDeg:    w.RotationDeg,
+			symmetric: w.Symmetric,
+		}
+	}
+	if len(rotByComp) == 0 {
+		return
+	}
+
+	nVerts := len(mb.Positions) / 3
+	visited := make([]bool, nVerts)
+	nTris := len(mb.ComponentID)
+	for t := 0; t < nTris && t*3+2 < len(mb.Indices); t++ {
+		spec, ok := rotByComp[mb.ComponentID[t]]
+		if !ok {
+			continue
+		}
+		// Determine whether this triangle belongs to the mirrored -Y side of a symmetric wing.
+		mirrored := false
+		if spec.symmetric {
+			var sumY float64
+			for k := 0; k < 3; k++ {
+				vi := int(mb.Indices[t*3+k])
+				if vi >= 0 && vi < nVerts {
+					sumY += float64(mb.Positions[vi*3+1])
+				}
+			}
+			mirrored = sumY < -1e-6
+		}
+		pivot := spec.pivot
+		rot := spec.rotDeg
+		if mirrored {
+			pivot.Y = -pivot.Y
+			rot = math3d.Vec3{X: -rot.X, Y: rot.Y, Z: -rot.Z}
+		}
+		for k := 0; k < 3; k++ {
+			vi := int(mb.Indices[t*3+k])
+			if vi >= 0 && vi < nVerts && !visited[vi] {
+				visited[vi] = true
+				p := math3d.Vec3{
+					X: float64(mb.Positions[vi*3]),
+					Y: float64(mb.Positions[vi*3+1]),
+					Z: float64(mb.Positions[vi*3+2]),
+				}
+				rp := model.RotatePointAboutEulerDeg(p, pivot, rot)
+				mb.Positions[vi*3] = float32(rp.X)
+				mb.Positions[vi*3+1] = float32(rp.Y)
+				mb.Positions[vi*3+2] = float32(rp.Z)
+				if vi*3+2 < len(mb.Normals) {
+					n := math3d.Vec3{
+						X: float64(mb.Normals[vi*3]),
+						Y: float64(mb.Normals[vi*3+1]),
+						Z: float64(mb.Normals[vi*3+2]),
+					}
+					rn := model.RotatePointEulerDeg(n, rot)
+					mb.Normals[vi*3] = float32(rn.X)
+					mb.Normals[vi*3+1] = float32(rn.Y)
+					mb.Normals[vi*3+2] = float32(rn.Z)
+				}
+			}
+			snIdx := t*3 + k
+			if snIdx < len(mb.SmoothNormals) {
+				sn := math3d.Vec3{
+					X: float64(mb.SmoothNormals[snIdx][0]),
+					Y: float64(mb.SmoothNormals[snIdx][1]),
+					Z: float64(mb.SmoothNormals[snIdx][2]),
+				}
+				rsn := model.RotatePointEulerDeg(sn, rot)
+				mb.SmoothNormals[snIdx] = [3]float32{float32(rsn.X), float32(rsn.Y), float32(rsn.Z)}
+			}
+		}
+	}
+	recomputeMeshBBox(mb)
+}
+
+// applyHardwareRotationsToMeshes rotates each placed HardwareItem's scene mesh
+// about its instance center according to RotationDeg.
+func applyHardwareRotationsToMeshes(hwMeshes []scene.MovingPartMesh, hwLayout *hardware.HardwareLayout) {
+	if len(hwMeshes) == 0 || hwLayout == nil {
+		return
+	}
+	type hwRot struct {
+		center math3d.Vec3
+		rotDeg math3d.Vec3
+	}
+	rotByComp := make(map[uint32]hwRot)
+	nextID := hwCompIDBase
+	for _, it := range hwLayout.Items {
+		centers := it.InstanceCenters()
+		rots := it.InstanceRotations()
+		if len(centers) == 0 {
+			nextID++
+			continue
+		}
+		for i, c := range centers {
+			r := rots[i]
+			if r.X != 0 || r.Y != 0 || r.Z != 0 {
+				rotByComp[nextID+uint32(i)] = hwRot{center: c, rotDeg: r}
+			}
+		}
+		nextID += uint32(len(centers))
+	}
+	if len(rotByComp) == 0 {
+		return
+	}
+	for i := range hwMeshes {
+		mb := hwMeshes[i].Mesh
+		if mb == nil || len(mb.ComponentID) == 0 || len(mb.Positions) < 3 {
+			continue
+		}
+		spec, ok := rotByComp[mb.ComponentID[0]]
+		if !ok {
+			continue
+		}
+		nVerts := len(mb.Positions) / 3
+		for vi := 0; vi < nVerts; vi++ {
+			p := math3d.Vec3{
+				X: float64(mb.Positions[vi*3]),
+				Y: float64(mb.Positions[vi*3+1]),
+				Z: float64(mb.Positions[vi*3+2]),
+			}
+			rp := model.RotatePointAboutEulerDeg(p, spec.center, spec.rotDeg)
+			mb.Positions[vi*3] = float32(rp.X)
+			mb.Positions[vi*3+1] = float32(rp.Y)
+			mb.Positions[vi*3+2] = float32(rp.Z)
+			if vi*3+2 < len(mb.Normals) {
+				n := math3d.Vec3{
+					X: float64(mb.Normals[vi*3]),
+					Y: float64(mb.Normals[vi*3+1]),
+					Z: float64(mb.Normals[vi*3+2]),
+				}
+				rn := model.RotatePointEulerDeg(n, spec.rotDeg)
+				mb.Normals[vi*3] = float32(rn.X)
+				mb.Normals[vi*3+1] = float32(rn.Y)
+				mb.Normals[vi*3+2] = float32(rn.Z)
+			}
+		}
+		for s := range mb.SmoothNormals {
+			sn := math3d.Vec3{
+				X: float64(mb.SmoothNormals[s][0]),
+				Y: float64(mb.SmoothNormals[s][1]),
+				Z: float64(mb.SmoothNormals[s][2]),
+			}
+			rsn := model.RotatePointEulerDeg(sn, spec.rotDeg)
+			mb.SmoothNormals[s] = [3]float32{float32(rsn.X), float32(rsn.Y), float32(rsn.Z)}
+		}
+		recomputeMeshBBox(mb)
+	}
+}
+
+func recomputeMeshBBox(mb *scene.MeshBuffer) {
+	if mb == nil || len(mb.Positions) < 3 {
+		return
+	}
+	first := math3d.Vec3{
+		X: float64(mb.Positions[0]),
+		Y: float64(mb.Positions[1]),
+		Z: float64(mb.Positions[2]),
+	}
+	bb := math3d.BBox3{Min: first, Max: first}
+	for i := 3; i+2 < len(mb.Positions); i += 3 {
+		x, y, z := float64(mb.Positions[i]), float64(mb.Positions[i+1]), float64(mb.Positions[i+2])
+		if x < bb.Min.X {
+			bb.Min.X = x
+		}
+		if y < bb.Min.Y {
+			bb.Min.Y = y
+		}
+		if z < bb.Min.Z {
+			bb.Min.Z = z
+		}
+		if x > bb.Max.X {
+			bb.Max.X = x
+		}
+		if y > bb.Max.Y {
+			bb.Max.Y = y
+		}
+		if z > bb.Max.Z {
+			bb.Max.Z = z
+		}
+	}
+	mb.BBox = bb
 }

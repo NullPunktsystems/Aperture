@@ -1,6 +1,7 @@
 package model
 
 import (
+	"math"
 	"testing"
 
 	"github.com/cinderflaer/aperture/pkg/math3d"
@@ -157,5 +158,54 @@ func TestFuselageSortSectionsAndHelpers(t *testing.T) {
 	open, sDeg, eDeg := f.EffectiveOpenArc(f.Sections[0])
 	if !open || sDeg != 180.0 || eDeg != 360.0 {
 		t.Fatalf("EffectiveOpenArc default = (%v, %g, %g), want (true, 180, 360)", open, sDeg, eDeg)
+	}
+}
+
+func TestRotationAndWallThicknessSync(t *testing.T) {
+	// Euler XYZ rotation: +90 deg Roll (X) maps (0,1,0) -> (0,0,1)
+	pRoll := RotatePointEulerDeg(math3d.Vec3{Y: 1}, math3d.Vec3{X: 90})
+	if math.Abs(pRoll.X) > 1e-9 || math.Abs(pRoll.Y) > 1e-9 || math.Abs(pRoll.Z-1) > 1e-9 {
+		t.Fatalf("Roll 90 deg of +Y = %+v, want (0,0,1)", pRoll)
+	}
+	// +90 deg Pitch (Y) maps (0,0,1) -> (1,0,0)
+	pPitch := RotatePointEulerDeg(math3d.Vec3{Z: 1}, math3d.Vec3{Y: 90})
+	if math.Abs(pPitch.X-1) > 1e-9 || math.Abs(pPitch.Y) > 1e-9 || math.Abs(pPitch.Z) > 1e-9 {
+		t.Fatalf("Pitch 90 deg of +Z = %+v, want (1,0,0)", pPitch)
+	}
+	// +90 deg Yaw (Z) maps (1,0,0) -> (0,1,0)
+	pYaw := RotatePointEulerDeg(math3d.Vec3{X: 1}, math3d.Vec3{Z: 90})
+	if math.Abs(pYaw.X) > 1e-9 || math.Abs(pYaw.Y-1) > 1e-9 || math.Abs(pYaw.Z) > 1e-9 {
+		t.Fatalf("Yaw 90 deg of +X = %+v, want (0,1,0)", pYaw)
+	}
+
+	// RotatedBBoxEulerDeg: 90 deg Yaw swaps X and Y half-extents.
+	bb := RotatedBBoxEulerDeg(math3d.Vec3{X: 2, Y: 0, Z: 0}, math3d.Vec3{X: 2, Y: 0.5, Z: 0.25}, math3d.Vec3{Z: 90})
+	if math.Abs((bb.Max.X-bb.Min.X)-1.0) > 1e-6 || math.Abs((bb.Max.Y-bb.Min.Y)-4.0) > 1e-6 {
+		t.Fatalf("RotatedBBoxEulerDeg 90 deg yaw dims = (%.3f, %.3f), want (1.0, 4.0)", bb.Max.X-bb.Min.X, bb.Max.Y-bb.Min.Y)
+	}
+
+	// Angle normalization wraps cleanly into [-180, +180].
+	if got := NormalizeAngleDeg(270); math.Abs(got-(-90)) > 1e-9 {
+		t.Fatalf("NormalizeAngleDeg(270) = %v, want -90", got)
+	}
+	if got := NormalizeAngleDeg(math.NaN()); got != 0 {
+		t.Fatalf("NormalizeAngleDeg(NaN) = %v, want 0", got)
+	}
+
+	// Fuselage / Wing / Nacelle thickness helpers sync mm <-> m.
+	var f FuselageSpec
+	f.SetWallThicknessMM(12.5)
+	if math.Abs(f.SkinThicknessMM-12.5) > 1e-9 || math.Abs(f.ShellThicknessM-0.0125) > 1e-9 || math.Abs(f.EffectiveWallThicknessMM()-12.5) > 1e-9 {
+		t.Fatalf("FuselageSpec.SetWallThicknessMM(12.5): skin=%g shell=%g eff=%g", f.SkinThicknessMM, f.ShellThicknessM, f.EffectiveWallThicknessMM())
+	}
+	var w WingSpec
+	w.SetSkinThicknessMM(6.0)
+	if math.Abs(w.EffectiveSkinThicknessMM()-6.0) > 1e-9 {
+		t.Fatalf("WingSpec.EffectiveSkinThicknessMM() = %g, want 6.0", w.EffectiveSkinThicknessMM())
+	}
+	var n NacelleSpec
+	n.SetWallThicknessMM(18.0)
+	if math.Abs(n.ShellThicknessM-0.018) > 1e-9 || math.Abs(n.EffectiveWallThicknessMM()-18.0) > 1e-9 {
+		t.Fatalf("NacelleSpec.SetWallThicknessMM(18.0): shell=%g eff=%g", n.ShellThicknessM, n.EffectiveWallThicknessMM())
 	}
 }

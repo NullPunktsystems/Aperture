@@ -155,11 +155,26 @@ func EvaluateBuildability(m *model.AircraftModel, hw *hardware.HardwareLayout) B
 	primaryLen := -1.0
 	for i, f := range m.Geometry.Fuselages {
 		fid := componentLabel(f.ID, fmt.Sprintf("fuselage_%d", i))
-		if !vec3Finite(f.OriginCAD) || len(f.Sections) < 2 {
+		if !vec3Finite(f.OriginCAD) || !vec3Finite(f.RotationDeg) || len(f.Sections) < 2 {
 			add("BUILD-GEOM-001", "GEOMETRY", SeverityBlock, fid, float64(len(f.Sections)), 2, "sections",
-				fmt.Sprintf("Fuselage %s has non-finite origin or fewer than 2 loft sections", fid),
-				"Define at least 2 finite fuselage loft stations")
+				fmt.Sprintf("Fuselage %s has non-finite origin/rotation or fewer than 2 loft sections", fid),
+				"Define at least 2 finite fuselage loft stations and finite rotation")
 			continue
+		}
+		if !isFinite(f.ShellThicknessM) || !isFinite(f.SkinThicknessMM) || f.ShellThicknessM < 0 || f.SkinThicknessMM < 0 {
+			add("BUILD-GEOM-001", "GEOMETRY", SeverityBlock, fid, f.EffectiveWallThicknessMM(), 1.0, "mm",
+				fmt.Sprintf("Fuselage %s has non-finite or negative wall/skin thickness", fid),
+				"Set a finite positive wall/skin thickness in millimeters (>= 1.0 mm)")
+		} else if wallMM := f.EffectiveWallThicknessMM(); wallMM > 0 {
+			if wallMM < 1.0 {
+				add("BUILD-STRUCT-001", "STRUCTURES", SeverityBlock, fid, wallMM, 1.0, "mm",
+					fmt.Sprintf("Fuselage %s wall/skin thickness %.2f mm is below 1.0 mm minimum structural aerospace gauge", fid, wallMM),
+					"Increase wall/skin thickness to at least 1.0 mm (typical 1.5–45.0 mm)")
+			} else if wallMM > 120.0 {
+				add("BUILD-STRUCT-002", "STRUCTURES", SeverityWarning, fid, wallMM, 120.0, "mm",
+					fmt.Sprintf("Fuselage %s wall/skin thickness %.1f mm exceeds 120 mm — severe structural weight penalty", fid, wallMM),
+					"Reduce wall/skin thickness to a realistic aerospace gauge (1.5–80.0 mm)")
+			}
 		}
 		fusValid := true
 		stationOrderErr := false
@@ -247,6 +262,27 @@ func EvaluateBuildability(m *model.AircraftModel, hw *hardware.HardwareLayout) B
 	validWings := make([]bool, len(m.Geometry.Wings))
 	for i, w := range m.Geometry.Wings {
 		wid := componentLabel(w.ID, fmt.Sprintf("wing_%d", i))
+		if !vec3Finite(w.RotationDeg) {
+			add("BUILD-GEOM-001", "GEOMETRY", SeverityBlock, wid, 0, 0, "deg",
+				fmt.Sprintf("Wing %s has non-finite RotationDeg", wid),
+				"Set finite Roll/Pitch/Yaw angles in degrees")
+			continue
+		}
+		if !isFinite(w.SkinThicknessMM) || w.SkinThicknessMM < 0 {
+			add("BUILD-GEOM-001", "GEOMETRY", SeverityBlock, wid, w.SkinThicknessMM, 1.0, "mm",
+				fmt.Sprintf("Wing %s has non-finite or negative skin thickness", wid),
+				"Set a finite positive wing skin thickness in millimeters (>= 1.0 mm)")
+		} else if skinMM := w.EffectiveSkinThicknessMM(); skinMM > 0 {
+			if skinMM < 1.0 {
+				add("BUILD-STRUCT-001", "STRUCTURES", SeverityBlock, wid, skinMM, 1.0, "mm",
+					fmt.Sprintf("Wing %s skin thickness %.2f mm is below 1.0 mm minimum structural aerospace gauge", wid, skinMM),
+					"Increase wing skin thickness to at least 1.0 mm (typical 1.5–25.0 mm)")
+			} else if skinMM > 120.0 {
+				add("BUILD-STRUCT-002", "STRUCTURES", SeverityWarning, wid, skinMM, 120.0, "mm",
+					fmt.Sprintf("Wing %s skin thickness %.1f mm exceeds 120 mm — severe structural weight penalty", wid, skinMM),
+					"Reduce wing skin thickness to a realistic aerospace gauge (1.5–80.0 mm)")
+			}
+		}
 		if !validateWingGeometry(w, wid, add) {
 			continue
 		}
@@ -294,12 +330,27 @@ func EvaluateBuildability(m *model.AircraftModel, hw *hardware.HardwareLayout) B
 	// Rule 1 & Rule 2 on nacelles.
 	for i, n := range m.Geometry.Nacelles {
 		nid := componentLabel(n.ID, fmt.Sprintf("nacelle_%d", i))
-		if !vec3Finite(n.OriginCAD) || !isFinite(n.Length) || !isFinite(n.MaxDia) ||
+		if !vec3Finite(n.OriginCAD) || !vec3Finite(n.RotationDeg) || !isFinite(n.Length) || !isFinite(n.MaxDia) ||
 			!isFinite(n.InletDia) || !isFinite(n.ExitDia) || n.Length <= 0 || n.MaxDia <= 0 {
 			add("BUILD-GEOM-001", "GEOMETRY", SeverityBlock, nid, n.Length, 0.01, "m",
 				fmt.Sprintf("Nacelle %s has non-finite or non-positive geometry", nid),
 				"Set finite positive Length and MaxDia on nacelle")
 			continue
+		}
+		if !isFinite(n.ShellThicknessM) || !isFinite(n.SkinThicknessMM) || n.ShellThicknessM < 0 || n.SkinThicknessMM < 0 {
+			add("BUILD-GEOM-001", "GEOMETRY", SeverityBlock, nid, n.EffectiveWallThicknessMM(), 1.0, "mm",
+				fmt.Sprintf("Nacelle %s has non-finite or negative wall/skin thickness", nid),
+				"Set a finite positive nacelle wall thickness in millimeters (>= 1.0 mm)")
+		} else if wallMM := n.EffectiveWallThicknessMM(); wallMM > 0 {
+			if wallMM < 1.0 {
+				add("BUILD-STRUCT-001", "STRUCTURES", SeverityBlock, nid, wallMM, 1.0, "mm",
+					fmt.Sprintf("Nacelle %s wall thickness %.2f mm is below 1.0 mm minimum structural aerospace gauge", nid, wallMM),
+					"Increase nacelle wall thickness to at least 1.0 mm (typical 1.5–45.0 mm)")
+			} else if wallMM > 120.0 {
+				add("BUILD-STRUCT-002", "STRUCTURES", SeverityWarning, nid, wallMM, 120.0, "mm",
+					fmt.Sprintf("Nacelle %s wall thickness %.1f mm exceeds 120 mm — severe structural weight penalty", nid, wallMM),
+					"Reduce nacelle wall thickness to a realistic aerospace gauge (1.5–80.0 mm)")
+			}
 		}
 		if len(m.Geometry.Fuselages) > 0 || len(m.Geometry.Wings) > 0 {
 			gap, attachedViaPylon := nacelleAttachmentGap(n, m.Geometry.Fuselages, m.Geometry.Wings)
@@ -1304,17 +1355,17 @@ func evaluateFloatingExternalStores(
 		if !isPylonOrRailHardware(it) {
 			continue
 		}
-		for _, c := range it.InstanceCenters() {
-			pylonBoxes = append(pylonBoxes, hardwareInstanceBBox(it, c))
-		}
+		pylonBoxes = append(pylonBoxes, it.RotatedAABB()...)
 	}
 
 	for _, it := range hw.Items {
 		if it.Mount != hardware.MountExternal || isPylonOrRailHardware(it) || !isExternalSuspendedStore(it) {
 			continue
 		}
-		for _, c := range it.InstanceCenters() {
-			bb := hardwareInstanceBBox(it, c)
+		centers := it.InstanceCenters()
+		boxes := it.RotatedAABB()
+		for bi, bb := range boxes {
+			c := centers[bi]
 			topPt := math3d.Vec3{X: c.X, Y: c.Y, Z: bb.Max.Z}
 
 			minOMLGap := math.Inf(1)
@@ -1388,13 +1439,12 @@ func isExternalSuspendedStore(it hardware.HardwareItem) bool {
 }
 
 func hardwareInstanceBBox(it hardware.HardwareItem, c math3d.Vec3) math3d.BBox3 {
-	hx := 0.5 * math.Max(it.LengthM, 0)
-	hy := 0.5 * math.Max(it.WidthM, 0)
-	hz := 0.5 * math.Max(it.HeightM, 0)
-	return math3d.BBox3{
-		Min: math3d.Vec3{X: c.X - hx, Y: c.Y - hy, Z: c.Z - hz},
-		Max: math3d.Vec3{X: c.X + hx, Y: c.Y + hy, Z: c.Z + hz},
+	half := math3d.Vec3{
+		X: 0.5 * math.Max(it.LengthM, 0),
+		Y: 0.5 * math.Max(it.WidthM, 0),
+		Z: 0.5 * math.Max(it.HeightM, 0),
 	}
+	return model.RotatedBBoxEulerDeg(c, half, it.RotationDeg)
 }
 
 func bboxToBBoxGap(a, b math3d.BBox3) float64 {

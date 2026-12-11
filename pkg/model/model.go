@@ -97,13 +97,34 @@ type WingSection struct {
 
 // WingSpec defines a lifting surface (main wing, H-tail, V-tail, canard, LERX, winglet).
 type WingSpec struct {
-	ID        string        `json:"id"`
-	Name      string        `json:"name"`
-	Role      string        `json:"role"` // "main_wing", "hstab", "vstab", "canard", "vtail", "lerx", "winglet"
-	Symmetric bool          `json:"symmetric"`
-	OriginCAD math3d.Vec3   `json:"origin_cad"` // Root leading-edge origin in CAD frame (m)
-	Incidence float64       `json:"incidence_rad"`
-	Sections  []WingSection `json:"sections"`
+	ID              string        `json:"id"`
+	Name            string        `json:"name"`
+	Role            string        `json:"role"` // "main_wing", "hstab", "vstab", "canard", "vtail", "lerx", "winglet"
+	Symmetric       bool          `json:"symmetric"`
+	OriginCAD       math3d.Vec3   `json:"origin_cad"` // Root leading-edge origin in CAD frame (m)
+	RotationDeg     math3d.Vec3   `json:"rotation_deg,omitempty"`
+	Incidence       float64       `json:"incidence_rad"`
+	SkinThicknessMM float64       `json:"skin_thickness_mm,omitempty"` // Structural skin gauge (mm)
+	Sections        []WingSection `json:"sections"`
+}
+
+// SetSkinThicknessMM sets the wing structural skin gauge in millimeters.
+func (w *WingSpec) SetSkinThicknessMM(mm float64) {
+	if w == nil || math.IsNaN(mm) || math.IsInf(mm, 0) {
+		return
+	}
+	if mm < 0 {
+		mm = 0
+	}
+	w.SkinThicknessMM = mm
+}
+
+// EffectiveSkinThicknessMM returns the configured wing skin thickness in mm (0 if unset).
+func (w WingSpec) EffectiveSkinThicknessMM() float64 {
+	if math.IsNaN(w.SkinThicknessMM) || math.IsInf(w.SkinThicknessMM, 0) || w.SkinThicknessMM <= 0 {
+		return 0
+	}
+	return w.SkinThicknessMM
 }
 
 // FuselageSection defines one axial loft station of a FuselageSpec.
@@ -127,13 +148,39 @@ type FuselageSpec struct {
 	Name            string            `json:"name"`
 	Role            string            `json:"role,omitempty"` // "fuselage", "canopy", "cockpit", "pod", "intake"
 	OriginCAD       math3d.Vec3       `json:"origin_cad"`
+	RotationDeg     math3d.Vec3       `json:"rotation_deg,omitempty"`
 	Sections        []FuselageSection `json:"sections"`
 	OpenLoop        bool              `json:"open_loop,omitempty"`
 	OpenArcStartDeg float64           `json:"open_arc_start_deg,omitempty"`
 	OpenArcEndDeg   float64           `json:"open_arc_end_deg,omitempty"`
 	ShellThicknessM float64           `json:"shell_thickness_m,omitempty"` // Wall thickness for open half-shells (default 0.035m)
+	SkinThicknessMM float64           `json:"skin_thickness_mm,omitempty"` // Structural wall/skin gauge (mm), synced with ShellThicknessM
 	OpenAft         bool              `json:"open_aft,omitempty"`          // Omit aft cap and loft an inner exhaust shroud tunnel
 	OpenNose        bool              `json:"open_nose,omitempty"`         // Omit nose cap and loft an inner intake lip shroud
+}
+
+// SetWallThicknessMM sets both SkinThicknessMM and ShellThicknessM in sync.
+func (f *FuselageSpec) SetWallThicknessMM(mm float64) {
+	if f == nil || math.IsNaN(mm) || math.IsInf(mm, 0) {
+		return
+	}
+	if mm < 0 {
+		mm = 0
+	}
+	f.SkinThicknessMM = mm
+	f.ShellThicknessM = mm / 1000.0
+}
+
+// EffectiveWallThicknessMM resolves the fuselage wall/skin thickness in millimeters,
+// preferring ShellThicknessM when set and falling back to SkinThicknessMM.
+func (f FuselageSpec) EffectiveWallThicknessMM() float64 {
+	if !math.IsNaN(f.ShellThicknessM) && !math.IsInf(f.ShellThicknessM, 0) && f.ShellThicknessM > 0 {
+		return f.ShellThicknessM * 1000.0
+	}
+	if !math.IsNaN(f.SkinThicknessMM) && !math.IsInf(f.SkinThicknessMM, 0) && f.SkinThicknessMM > 0 {
+		return f.SkinThicknessMM
+	}
+	return 0
 }
 
 // SortSections stably sorts Sections in non-decreasing StationX order and returns
@@ -202,16 +249,42 @@ func (f FuselageSpec) EffectiveOpenArc(sec FuselageSection) (open bool, startDeg
 
 // NacelleSpec defines an engine nacelle, inlet, or nozzle geometry.
 type NacelleSpec struct {
-	ID         string      `json:"id"`
-	Name       string      `json:"name"`
-	OriginCAD  math3d.Vec3 `json:"origin_cad"`
-	Length     float64     `json:"length"`
-	InletDia   float64     `json:"inlet_dia"`
-	MaxDia     float64     `json:"max_dia"`
-	ExitDia    float64     `json:"exit_dia"`
-	InletType  string      `json:"inlet_type"`  // "pitot", "caret", "ramp", "dsi"
-	NozzleType string      `json:"nozzle_type"` // "convergent", "condi", "tvc_2d"
-	Symmetric  bool        `json:"symmetric"`
+	ID              string      `json:"id"`
+	Name            string      `json:"name"`
+	OriginCAD       math3d.Vec3 `json:"origin_cad"`
+	RotationDeg     math3d.Vec3 `json:"rotation_deg,omitempty"`
+	Length          float64     `json:"length"`
+	InletDia        float64     `json:"inlet_dia"`
+	MaxDia          float64     `json:"max_dia"`
+	ExitDia         float64     `json:"exit_dia"`
+	InletType       string      `json:"inlet_type"`  // "pitot", "caret", "ramp", "dsi"
+	NozzleType      string      `json:"nozzle_type"` // "convergent", "condi", "tvc_2d"
+	Symmetric       bool        `json:"symmetric"`
+	ShellThicknessM float64     `json:"shell_thickness_m,omitempty"`
+	SkinThicknessMM float64     `json:"skin_thickness_mm,omitempty"`
+}
+
+// SetWallThicknessMM sets both SkinThicknessMM and ShellThicknessM in sync.
+func (n *NacelleSpec) SetWallThicknessMM(mm float64) {
+	if n == nil || math.IsNaN(mm) || math.IsInf(mm, 0) {
+		return
+	}
+	if mm < 0 {
+		mm = 0
+	}
+	n.SkinThicknessMM = mm
+	n.ShellThicknessM = mm / 1000.0
+}
+
+// EffectiveWallThicknessMM resolves the nacelle wall/skin thickness in millimeters.
+func (n NacelleSpec) EffectiveWallThicknessMM() float64 {
+	if !math.IsNaN(n.ShellThicknessM) && !math.IsInf(n.ShellThicknessM, 0) && n.ShellThicknessM > 0 {
+		return n.ShellThicknessM * 1000.0
+	}
+	if !math.IsNaN(n.SkinThicknessMM) && !math.IsInf(n.SkinThicknessMM, 0) && n.SkinThicknessMM > 0 {
+		return n.SkinThicknessMM
+	}
+	return 0
 }
 
 // ControlSurfaceSpec defines an articulated aerodynamic control surface.

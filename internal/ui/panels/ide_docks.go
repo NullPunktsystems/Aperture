@@ -1182,13 +1182,41 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		custom func(gtx layout.Context) layout.Dimensions
 	}
 	var rows []gridRow
-	// Dedicated Scale & Dimensions section for any selected fuselage, canopy, or nacelle
+	// Dedicated Scale & Dimensions + Rotation section for any selected fuselage, canopy, or nacelle
 	if kind == "fuselage" && fIdx >= 0 && fIdx < len(m.Geometry.Fuselages) && len(m.Geometry.Fuselages[fIdx].Sections) > 0 {
 		fsKey := "fus_scale_dims"
 		fsExp := p.isCatExpanded(fsKey, true)
 		rows = append(rows, gridRow{isCat: true, catK: fsKey, title: "Scale & Dimensions", exp: fsExp})
 		if fsExp {
 			for _, fn := range p.fuselageScaleRows(th, m, fIdx) {
+				rows = append(rows, gridRow{custom: fn})
+			}
+		}
+		rotKey := "fus_rotation"
+		rotExp := p.isCatExpanded(rotKey, true)
+		rows = append(rows, gridRow{isCat: true, catK: rotKey, title: "Rotation (Euler XYZ)", exp: rotExp})
+		if rotExp {
+			f := m.Geometry.Fuselages[fIdx]
+			fi := fIdx
+			for _, fn := range p.rotationRows(th, fmt.Sprintf("fus_%d_%s", fi, f.ID), f.RotationDeg, func(next math3d.Vec3) {
+				p.ctrl.SetFuselageRotation(fi, next)
+			}) {
+				rows = append(rows, gridRow{custom: fn})
+			}
+		}
+	}
+	// Dedicated Rotation & Skin Gauge section for any selected wing / tail / canard
+	if kind == "wing" && wIdx >= 0 && wIdx < len(m.Geometry.Wings) && len(m.Geometry.Wings[wIdx].Sections) > 0 {
+		w := m.Geometry.Wings[wIdx]
+		wi := wIdx
+		wrKey := "wing_rot_thick"
+		wrExp := p.isCatExpanded(wrKey, true)
+		rows = append(rows, gridRow{isCat: true, catK: wrKey, title: "Rotation & Skin Gauge", exp: wrExp})
+		if wrExp {
+			rows = append(rows, gridRow{custom: p.wingThicknessRow(th, w, wi)})
+			for _, fn := range p.rotationRows(th, fmt.Sprintf("wing_%d_%s", wi, w.ID), w.RotationDeg, func(next math3d.Vec3) {
+				p.ctrl.SetWingRotation(wi, next)
+			}) {
 				rows = append(rows, gridRow{custom: fn})
 			}
 		}
@@ -1212,6 +1240,43 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		if wsExp {
 			for _, fn := range p.wingStationsRows(th, m, wIdx) {
 				rows = append(rows, gridRow{custom: fn})
+			}
+		}
+	}
+
+	// Nacelles wall thickness & rotation controls when NacelleSpecs exist
+	if len(m.Geometry.Nacelles) > 0 {
+		nacKey := "nacelles_thick_rot"
+		nacExp := p.isCatExpanded(nacKey, false)
+		rows = append(rows, gridRow{isCat: true, catK: nacKey, title: fmt.Sprintf("Nacelles (%d)", len(m.Geometry.Nacelles)), exp: nacExp})
+		if nacExp {
+			for ni, nac := range m.Geometry.Nacelles {
+				nIdx := ni
+				nSpec := nac
+				rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+					return components.PropRowText(gtx, th, "Nacelle", shortComponentName(nSpec.Name), false)
+				}})
+				rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+					curMM := nSpec.EffectiveWallThicknessMM()
+					dispMM := curMM
+					valText := fmt.Sprintf("%.1f mm", curMM)
+					if curMM <= 0 {
+						dispMM = 8.0
+						valText = "Auto (8.0 mm)"
+					}
+					fl := p.slider(fmt.Sprintf("nac_wall_%d_%s", nIdx, nSpec.ID))
+					components.SetSliderNorm(fl, dispMM, 1.5, 80.0)
+					d, ch := components.FlyoutSliderRow(gtx, th, "Wall / Skin (mm)", valText, fl)
+					if ch {
+						p.ctrl.SetNacelleWallThicknessMM(nIdx, components.SliderValue(fl, 1.5, 80.0))
+					}
+					return d
+				}})
+				for _, fn := range p.rotationRows(th, fmt.Sprintf("nac_%d_%s", nIdx, nSpec.ID), nSpec.RotationDeg, func(next math3d.Vec3) {
+					p.ctrl.SetNacelleRotation(nIdx, next)
+				}) {
+					rows = append(rows, gridRow{custom: fn})
+				}
 			}
 		}
 	}
@@ -1373,7 +1438,13 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 			}
 			return dims
 		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Rotation (Euler XYZ)", true, nil)
+		},
 	)
+	rowFns = append(rowFns, p.rotationRows(th, "hw_"+itemID, it.RotationDeg, func(next math3d.Vec3) {
+		c.SetHardwareRotation(itemID, next)
+	})...)
 	if it.FuelCapacityKg > 0 {
 		rowFns = append(rowFns, func(gtx layout.Context) layout.Dimensions {
 			fl := p.slider("sl_hw_fuel_" + itemID)
@@ -2311,6 +2382,92 @@ func (p *IDEPropertyGridPanel) fuselageScaleRows(th *theme.Theme, m *model.Aircr
 				c.SetFuselageOrigin(fIdx, next)
 			}
 			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			curMM := f.EffectiveWallThicknessMM()
+			dispMM := curMM
+			valText := fmt.Sprintf("%.1f mm", curMM)
+			if curMM <= 0 {
+				dispMM = 8.0
+				valText = "Auto (8.0 mm)"
+			}
+			fl := p.slider("fus_wall_mm_" + idTag)
+			components.SetSliderNorm(fl, dispMM, 1.5, 80.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Wall / Skin (mm)", valText, fl)
+			if ch {
+				c.SetFuselageWallThicknessMM(fIdx, components.SliderValue(fl, 1.5, 80.0))
+			}
+			return d
+		},
+	}
+}
+
+func (p *IDEPropertyGridPanel) wingThicknessRow(th *theme.Theme, w model.WingSpec, wIdx int) func(gtx layout.Context) layout.Dimensions {
+	idTag := fmt.Sprintf("%d_%s", wIdx, w.ID)
+	curMM := w.EffectiveSkinThicknessMM()
+	dispMM := curMM
+	valText := fmt.Sprintf("%.1f mm", curMM)
+	if curMM <= 0 {
+		dispMM = 8.0
+		valText = "Auto (8.0 mm)"
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		fl := p.slider("wing_skin_mm_" + idTag)
+		components.SetSliderNorm(fl, dispMM, 1.5, 80.0)
+		d, ch := components.FlyoutSliderRow(gtx, th, "Skin Gauge (mm)", valText, fl)
+		if ch {
+			p.ctrl.SetWingSkinThicknessMM(wIdx, components.SliderValue(fl, 1.5, 80.0))
+		}
+		return d
+	}
+}
+
+func (p *IDEPropertyGridPanel) rotationRows(
+	th *theme.Theme,
+	keyPrefix string,
+	rot math3d.Vec3,
+	onSet func(math3d.Vec3),
+) []func(gtx layout.Context) layout.Dimensions {
+	return []func(gtx layout.Context) layout.Dimensions{
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("rot_x_" + keyPrefix)
+			components.SetSliderNorm(fl, rot.X, -180.0, 180.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Roll X (°)", fmt.Sprintf("%+.1f°", rot.X), fl)
+			if ch {
+				next := rot
+				next.X = components.SliderValue(fl, -180.0, 180.0)
+				onSet(next)
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("rot_y_" + keyPrefix)
+			components.SetSliderNorm(fl, rot.Y, -180.0, 180.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Pitch Y (°)", fmt.Sprintf("%+.1f°", rot.Y), fl)
+			if ch {
+				next := rot
+				next.Y = components.SliderValue(fl, -180.0, 180.0)
+				onSet(next)
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider("rot_z_" + keyPrefix)
+			components.SetSliderNorm(fl, rot.Z, -180.0, 180.0)
+			d, ch := components.FlyoutSliderRow(gtx, th, "Yaw Z (°)", fmt.Sprintf("%+.1f°", rot.Z), fl)
+			if ch {
+				next := rot
+				next.Z = components.SliderValue(fl, -180.0, 180.0)
+				onSet(next)
+			}
+			return d
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.CompactActionButton(gtx, th, p.click("rot_reset_"+keyPrefix), "Reset Rot", false, th.Pal.TextSecondary, func() {
+					onSet(math3d.Vec3{})
+				})
+			})
 		},
 	}
 }
