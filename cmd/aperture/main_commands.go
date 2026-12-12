@@ -1,0 +1,777 @@
+package main
+
+import (
+	"context"
+	"math"
+	"strings"
+
+	"gioui.org/io/key"
+	"gioui.org/layout"
+	"gioui.org/widget"
+	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
+	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/units"
+)
+
+var aircraftOptions = []struct {
+	id    string
+	label string
+	cmdID string
+}{
+	{"blank", "+ New Blank Aircraft", "new_blank"},
+	{"arrow-x1", "The Arrow (Arrow-X1)", "load_arrow_x1"},
+	{"5thgen", "5th-Gen Stealth Fighter", "load_5thgen"},
+	{"ref3_f16", "F-16 Supersonic Fighter", "load_f16"},
+	{"ref2_b747", "Boeing 747 Airliner", "load_b747"},
+	{"ref1_c172", "Cessna 172 Trainer", "load_c172"},
+	{"ref4_hale", "HALE UAV", "load_hale"},
+}
+
+func (s *ideShell) getClick(id string) *widget.Clickable {
+	c, ok := s.cmdClicks[id]
+	if !ok {
+		c = &widget.Clickable{}
+		s.cmdClicks[id] = c
+	}
+	return c
+}
+
+func (s *ideShell) setDocTabByID(id string) {
+	normID := strings.ToLower(strings.TrimSpace(id))
+	switch normID {
+	case "fly":
+		normID = "flight"
+	case "blueprint":
+		normID = "blueprints"
+	}
+	for i, tab := range s.appManifest.Workspaces {
+		if tab.ID == normID {
+			s.ctrl.ActiveDocTab = i
+			break
+		}
+	}
+	s.ctrl.SetActiveWorkspaceTab(normID)
+	switch normID {
+	case "3d":
+		s.ctrl.SetWorkspace(uiapp.WorkspaceModel)
+	case "aero":
+		s.ctrl.SetAnalyzeSubTab(0)
+	case "prop":
+		s.ctrl.SetAnalyzeSubTab(1)
+	case "struct":
+		s.ctrl.SetAnalyzeSubTab(2)
+	case "stealth":
+		s.ctrl.SetAnalyzeSubTab(3)
+	case "flight":
+		s.ctrl.SetWorkspace(uiapp.WorkspaceFly)
+	case "optimize":
+		s.ctrl.SetWorkspace(uiapp.WorkspaceOptimize)
+	case "blueprints":
+		s.ctrl.SetExportSubTab(0)
+	case "plm":
+		s.ctrl.SetExportSubTab(2)
+	}
+	s.ctrl.MarkDirty(uiapp.DirtyLayout)
+}
+
+func (s *ideShell) isCommandChecked(cmdID string) bool {
+	switch cmdID {
+	case "theme_dark":
+		return s.th.Dark
+	case "theme_light":
+		return !s.th.Dark
+	case "units_si":
+		return s.th.Units == units.SystemSI
+	case "units_aviation":
+		return s.th.Units == units.SystemAviation
+	case "units_imperial":
+		return s.th.Units == units.SystemImperial
+	case "shade_solid":
+		return s.ctrl.Shading == swrast.ShadingMatte && !s.ctrl.ShowRCSOverlay
+	case "shade_wire":
+		return s.ctrl.Shading == swrast.ShadingWireframeHLR
+	case "shade_cp":
+		return s.ctrl.Shading == swrast.ShadingColormap && !s.ctrl.ShowRCSOverlay
+	case "shade_rcs":
+		return s.ctrl.Shading == swrast.ShadingColormap && s.ctrl.ShowRCSOverlay
+	case "shade_xray":
+		return s.ctrl.Shading == swrast.ShadingXRay
+	case "toggle_slice":
+		return s.ctrl.SliceActive
+	case "toggle_mach":
+		return s.ctrl.ShowMachCone
+	case "workspace_standard":
+		return !s.ctrl.IsExpertWorkspace()
+	case "workspace_expert":
+		return s.ctrl.IsExpertWorkspace()
+	case "toggle_discord_rpc":
+		return s.ctrl.DiscordRPCEnabled()
+	case "toggle_local_frame":
+		return s.ctrl.Viewport.LocalFrame
+	case "toggle_attach_snap":
+		return s.ctrl.Viewport.AttachSnapNodes
+	case "toggle_left_dock":
+		return s.ctrl.ShowLeftDock
+	case "toggle_loop_editor":
+		return s.ctrl.ShowLoopEditor
+	case "toggle_bottom_dock":
+		exp, _ := s.ctrl.BottomDrawerState()
+		return exp
+	case "toggle_right_dock":
+		return s.ctrl.ShowRightDock
+	case "load_arrow_x1":
+		return s.ctrl.ActiveRefID == "arrow-x1"
+	case "load_5thgen":
+		return s.ctrl.ActiveRefID == "5thgen"
+	case "load_f16":
+		return s.ctrl.ActiveRefID == "ref3_f16"
+	case "load_b747":
+		return s.ctrl.ActiveRefID == "ref2_b747"
+	case "load_c172":
+		return s.ctrl.ActiveRefID == "ref1_c172"
+	case "load_hale":
+		return s.ctrl.ActiveRefID == "ref4_hale"
+	case "view_3d":
+		return s.ctrl.ActiveDocTab == 0
+	case "view_aero":
+		return s.ctrl.ActiveDocTab == 1
+	case "view_prop":
+		return s.ctrl.ActiveDocTab == 2
+	case "view_struct":
+		return s.ctrl.ActiveDocTab == 3
+	case "view_stealth":
+		return s.ctrl.ActiveDocTab == 4
+	case "view_fly":
+		return s.ctrl.ActiveDocTab == 5
+	case "view_optimize":
+		return s.ctrl.ActiveDocTab == 6
+	case "view_blueprint":
+		return s.ctrl.ActiveDocTab == 7
+	case "view_plm":
+		return s.ctrl.ActiveDocTab == 8
+	}
+	return false
+}
+
+func (s *ideShell) dispatchCommand(cmdID string) {
+	if strings.HasPrefix(cmdID, "appmesh:") {
+		s.openMenuIdx = -1
+		s.aircraftPickerOpen = false
+		targetMenuID := strings.TrimPrefix(cmdID, "appmesh:")
+		if s.liveMesh == nil {
+			s.ctrl.LogConsole("MESH", "Live cross-app mesh unavailable")
+			return
+		}
+		if targetMenuID == "refresh" {
+			go func() {
+				menus := s.liveMesh.ForeignMenus("")
+				s.ctrl.LogConsole("MESH", "Refreshed sibling apps (%d menu items)", len(menus))
+				s.w.Invalidate()
+			}()
+			return
+		}
+		targetBoardID := s.ctrl.SyncedBoardSnapshot().Mounted.Board.ID
+		if strings.TrimSpace(targetBoardID) == "" {
+			targetBoardID = "fc_primary_01"
+		}
+		s.ctrl.InvokeForeignApp(targetMenuID, "np-board", targetBoardID)
+		return
+	}
+	switch cmdID {
+	case "import_np_board":
+		s.boardImportOpen = true
+		s.boardImportErr = ""
+		s.ctrl.SetTextInputFocused(true)
+		s.ctrl.MarkDirty(uiapp.DirtyLayout)
+		s.openMenuIdx = -1
+		s.aircraftPickerOpen = false
+		return
+	case "open_aircraft_picker":
+		s.aircraftPickerOpen = !s.aircraftPickerOpen
+		s.openMenuIdx = -1
+		return
+	case "start_screen":
+		s.startScreen.RefreshProjects()
+		s.ctrl.SetStartScreenOpen(true)
+		s.ctrl.MarkDirty(uiapp.DirtyLayout)
+	case "save_project":
+		go func() {
+			dest, err := s.ctrl.SaveActiveProject(context.Background())
+			if err != nil {
+				s.ctrl.LogConsole("FILE", "Save project failed: %v", err)
+			} else {
+				s.ctrl.LogConsole("FILE", "Saved project to %s", dest)
+			}
+			s.ctrl.MarkDirty(uiapp.DirtyLayout)
+		}()
+	case "lock_vault_password":
+		s.ctrl.SetLockModalOpen(true)
+		s.ctrl.MarkDirty(uiapp.DirtyLayout)
+	case "lock_and_return_start":
+		s.startScreen.ClearPasswordEditors()
+		s.ctrl.LockVaultAndReturnToStart()
+		s.startScreen.RefreshProjects()
+	case "new_blank":
+		_ = s.ctrl.LoadReferenceAircraft("blank")
+		s.ctrl.LogConsole("FILE", "Created new blank aircraft")
+	case "load_arrow_x1":
+		_ = s.ctrl.LoadWorkstationPreset("arrow-x1")
+		s.ctrl.LogConsole("FILE", "Loaded The Arrow (Arrow-X1)")
+	case "load_nara_x1":
+		_ = s.ctrl.LoadWorkstationPreset("nara-x1")
+		s.ctrl.LogConsole("FILE", "Loaded Nara-X1")
+	case "load_daphne_02":
+		_ = s.ctrl.LoadWorkstationPreset("daphne-02")
+		s.ctrl.LogConsole("FILE", "Loaded Daphne-02")
+	case "load_5thgen":
+		_ = s.ctrl.LoadReferenceAircraft("5thgen")
+		s.ctrl.LogConsole("FILE", "Loaded 5th-Gen Stealth Fighter")
+	case "load_f16":
+		_ = s.ctrl.LoadReferenceAircraft("ref3_f16")
+		s.ctrl.LogConsole("FILE", "Loaded F-16 Supersonic Fighter")
+	case "load_b747":
+		_ = s.ctrl.LoadReferenceAircraft("ref2_b747")
+		s.ctrl.LogConsole("FILE", "Loaded Boeing 747 Airliner")
+	case "load_c172":
+		_ = s.ctrl.LoadReferenceAircraft("ref1_c172")
+		s.ctrl.LogConsole("FILE", "Loaded Cessna 172 Trainer")
+	case "load_hale":
+		_ = s.ctrl.LoadReferenceAircraft("ref4_hale")
+		s.ctrl.LogConsole("FILE", "Loaded HALE UAV")
+	case "export_tdp":
+		if path, err := s.ctrl.ExportTDPToTemp(); err != nil {
+			s.ctrl.LogConsole("TDP", "Export failed: %v", err)
+		} else {
+			s.ctrl.LogConsole("TDP", "Exported TDP package to %s", path)
+		}
+	case "export_pdf", "export_step", "export_iges", "export_gltf", "export_3mf", "export_stl":
+		fmtID := strings.TrimPrefix(cmdID, "export_")
+		if path, err := s.ctrl.ExportFormatToTemp(fmtID); err != nil {
+			s.ctrl.LogConsole("EXPORT", "Export %s failed: %v", strings.ToUpper(fmtID), err)
+		} else {
+			s.ctrl.LogConsole("EXPORT", "Exported %s to %s", strings.ToUpper(fmtID), path)
+		}
+	case "ws_cockpit_live":
+		s.setDocTabByID("flight")
+		s.ctrl.RequestFocusPanel("cockpit_systems")
+	case "view_quad":
+		s.ctrl.QuadView = !s.ctrl.QuadView
+		s.ctrl.MarkDirty(uiapp.DirtyCamera | uiapp.DirtyLayout)
+		s.ctrl.LogConsole("VIEW", "Quad CAD 4-View: %v", s.ctrl.QuadView)
+	case "cockpit_quickstart":
+		_ = s.ctrl.VehicleQuickStart()
+	case "cockpit_cold_dark":
+		_ = s.ctrl.VehicleColdAndDark()
+	case "mat_search":
+		s.setDocTabByID("struct")
+		s.ctrl.LogConsole("MAT", "Opened 326-material aerospace database in Structures workbench")
+	case "tool_select":
+		s.ctrl.SetRailTool("select")
+	case "tool_move":
+		s.ctrl.SetRailTool("move")
+	case "tool_scale":
+		s.ctrl.SetRailTool("scale")
+	case "tool_rotate":
+		s.ctrl.SetRailTool("rotate")
+	case "tool_measure":
+		s.ctrl.SetRailTool("measure")
+	case "tool_section":
+		s.ctrl.SetRailTool("section")
+	case "tool_comment":
+		s.ctrl.SetRailTool("comment")
+	case "tool_checks":
+		s.ctrl.SetRailTool("checks")
+	case "tool_fly":
+		s.ctrl.SetRailTool("fly")
+	case "cmd_palette":
+		s.ctrl.SetRailTool("search")
+	case "shade_edges":
+		s.ctrl.ViewportShading = gpuvk.ShadingPBRWithEdges
+		s.ctrl.Shading = swrast.ShadingMatte
+		s.ctrl.ShowRCSOverlay = false
+		s.ctrl.RebuildScene()
+	case "shade_rt":
+		s.ctrl.ShowRCSOverlay = false
+		s.ctrl.Shading = swrast.ShadingPathTrace
+		s.ctrl.RebuildScene()
+	case "ai_copilot":
+		s.ctrl.OpenBottomDrawerTab(uiapp.DrawerTabCopilot)
+		s.ctrl.LogConsole("AI", "Triggered 5-Model Airframe Copilot evaluation")
+	case "ai_bug_scan":
+		s.ctrl.OpenBottomDrawerTab(uiapp.DrawerTabProblems)
+	case "trace_edit_pcb":
+		boardID := s.ctrl.SyncedBoardSnapshot().Mounted.Board.ID
+		if strings.TrimSpace(boardID) == "" {
+			boardID = "fc_primary_01"
+		}
+		s.ctrl.InvokeForeignApp("trace:edit_pcb", "np-board", boardID)
+	case "undo":
+		if err := s.ctrl.Undo(); err == nil {
+			s.ctrl.LogConsole("EDIT", "Undo applied")
+		}
+	case "redo":
+		if err := s.ctrl.Redo(); err == nil {
+			s.ctrl.LogConsole("EDIT", "Redo applied")
+		}
+	case "delete_selected":
+		if s.ctrl.SelectedHardwareID != "" {
+			id := s.ctrl.SelectedHardwareID
+			if s.ctrl.RemoveHardware(id) {
+				s.ctrl.SelectedHardwareID = ""
+				s.ctrl.LogConsole("EDIT", "Deleted hardware %s", id)
+			}
+		} else if s.ctrl.SelectedComp > 0 {
+			s.ctrl.DeleteSelectedComponent()
+		}
+	case "auto_repair_dfm":
+		if err := s.ctrl.AutoRepairDFM(); err != nil {
+			s.ctrl.LogConsole("DFM", "Auto-Repair error: %v", err)
+		} else {
+			s.ctrl.LogConsole("DFM", "Auto-Repair completed")
+		}
+	case "theme_dark":
+		if !s.th.Dark {
+			s.th.ToggleTheme()
+			s.ctrl.MarkDirty(uiapp.DirtyTheme | uiapp.DirtyCamera)
+		}
+	case "theme_light":
+		if s.th.Dark {
+			s.th.ToggleTheme()
+			s.ctrl.MarkDirty(uiapp.DirtyTheme | uiapp.DirtyCamera)
+		}
+	case "units_si":
+		s.th.Units = units.SystemSI
+		s.ctrl.MarkDirty(uiapp.DirtyTheme)
+	case "units_aviation":
+		s.th.Units = units.SystemAviation
+		s.ctrl.MarkDirty(uiapp.DirtyTheme)
+	case "units_imperial":
+		s.th.Units = units.SystemImperial
+		s.ctrl.MarkDirty(uiapp.DirtyTheme)
+	case "reload_schema":
+		if nextM, err := manifest.Load(s.opts.schemaPath); err != nil {
+			s.ctrl.LogConsole("UI", "Manifest reload failed: %v", err)
+		} else {
+			s.appManifest = nextM
+			s.ctrl.ConfigureRuntime(s.appManifest, s.ctrl.DiscordRPCEnabled())
+			s.ctrl.LogConsole("UI", "Reloaded manifest (%s)", s.appManifest.SourceLabel())
+		}
+	case "workspace_standard":
+		s.ctrl.SetWorkspaceMode(uiapp.WorkspaceStandard)
+	case "workspace_expert":
+		s.ctrl.SetWorkspaceMode(uiapp.WorkspaceExpert)
+	case "toggle_discord_rpc":
+		next := !s.ctrl.DiscordRPCEnabled()
+		s.ctrl.SetDiscordRPCEnabled(next)
+		if next {
+			s.ctrl.LogConsole("RPC", "Discord Rich Presence enabled")
+		} else {
+			s.ctrl.LogConsole("RPC", "Discord Rich Presence disabled")
+		}
+	case "toggle_local_frame":
+		s.ctrl.Viewport.LocalFrame = !s.ctrl.Viewport.LocalFrame
+		s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
+	case "cycle_angle_snap":
+		s.ctrl.CycleAngleSnapDeg()
+	case "toggle_attach_snap":
+		s.ctrl.Viewport.AttachSnapNodes = !s.ctrl.Viewport.AttachSnapNodes
+		s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
+	case "import_blueprint_plane":
+		s.bpModalOpen = true
+		s.bpModalErr = ""
+		s.ctrl.SetTextInputFocused(true)
+	case "toggle_left_dock":
+		s.ctrl.ShowLeftDock = !s.ctrl.ShowLeftDock
+		if s.ctrl.ShowLeftDock {
+			s.ctrl.ShowLoopEditor = false
+			s.ctrl.RebuildScene()
+		}
+		s.ctrl.MarkDirty(uiapp.DirtyLayout)
+	case "toggle_loop_editor":
+		s.ctrl.ToggleLoopEditor()
+	case "toggle_bottom_dock":
+		exp, _ := s.ctrl.BottomDrawerState()
+		s.ctrl.SetBottomDrawerExpanded(!exp)
+	case "toggle_right_dock":
+		s.ctrl.ShowRightDock = !s.ctrl.ShowRightDock
+		s.ctrl.MarkDirty(uiapp.DirtyLayout)
+	case "toggle_theme":
+		s.th.ToggleTheme()
+		s.ctrl.MarkDirty(uiapp.DirtyTheme | uiapp.DirtyCamera)
+	case "add_wing":
+		s.ctrl.AddWingPrimitive("main_wing", "Wing", 4.2, 2.4, 1.0, 0.35, 0.05, true, math3d.Vec3{X: 6.0, Y: 0.6, Z: 0.0})
+	case "add_delta_wing":
+		s.ctrl.AddWingPrimitive("main_wing", "Delta Wing", 4.6, 5.8, 0.6, 0.91, 0.0, true, math3d.Vec3{X: 4.5, Y: 0.55, Z: 0.0})
+	case "add_hstab":
+		s.ctrl.AddWingPrimitive("hstab", "Stabilator", 2.2, 1.9, 0.7, 0.58, -0.04, true, math3d.Vec3{X: 11.4, Y: 0.5, Z: -0.05})
+	case "add_tail":
+		s.ctrl.AddWingPrimitive("vstab", "Vertical Tail", 2.4, 2.0, 0.7, 0.60, math.Pi/2, false, math3d.Vec3{X: 11.2, Y: 0.0, Z: 0.55})
+	case "add_vtail":
+		s.ctrl.AddWingPrimitive("vtail", "Twin V-Tail", 2.4, 1.9, 0.65, 0.62, 0.61, true, math3d.Vec3{X: 11.3, Y: 0.55, Z: 0.35})
+	case "add_canard":
+		s.ctrl.AddWingPrimitive("canard", "Canard", 1.8, 1.4, 0.45, 0.55, 0.05, true, math3d.Vec3{X: 2.8, Y: 0.55, Z: 0.15})
+	case "add_fuselage":
+		s.ctrl.AddFuselagePrimitive()
+	case "add_canopy":
+		s.ctrl.AddCanopyPrimitive()
+	case "view_3d":
+		s.setDocTabByID("3d")
+	case "view_aero":
+		s.setDocTabByID("aero")
+	case "view_prop":
+		s.setDocTabByID("prop")
+	case "view_struct":
+		s.setDocTabByID("struct")
+	case "view_stealth":
+		s.setDocTabByID("stealth")
+	case "view_fly":
+		s.setDocTabByID("fly")
+	case "view_optimize":
+		s.setDocTabByID("optimize")
+	case "view_blueprint":
+		s.setDocTabByID("blueprint")
+	case "view_plm":
+		s.setDocTabByID("plm")
+	case "shade_solid":
+		s.ctrl.ShowRCSOverlay = false
+		s.ctrl.Shading = swrast.ShadingMatte
+		s.ctrl.RebuildScene()
+	case "shade_wire":
+		s.ctrl.ShowRCSOverlay = false
+		s.ctrl.Shading = swrast.ShadingWireframeHLR
+		s.ctrl.RebuildScene()
+	case "shade_cp":
+		s.ctrl.ShowRCSOverlay = false
+		s.ctrl.Colormap = "coolwarm"
+		s.ctrl.Shading = swrast.ShadingColormap
+		s.ctrl.RebuildScene()
+	case "shade_rcs":
+		s.ctrl.ShowRCSOverlay = true
+		s.ctrl.Colormap = "turbo"
+		s.ctrl.Shading = swrast.ShadingColormap
+		s.ctrl.RebuildScene()
+	case "shade_xray":
+		s.ctrl.ShowRCSOverlay = false
+		s.ctrl.Shading = swrast.ShadingXRay
+		s.ctrl.RebuildScene()
+	case "cam_iso":
+		s.ctrl.Camera.Snap(camera.PresetIso)
+		s.ctrl.MarkDirty(uiapp.DirtyCamera)
+	case "cam_top":
+		s.ctrl.Camera.Snap(camera.PresetTop)
+		s.ctrl.MarkDirty(uiapp.DirtyCamera)
+	case "cam_front":
+		s.ctrl.Camera.Snap(camera.PresetFront)
+		s.ctrl.MarkDirty(uiapp.DirtyCamera)
+	case "cam_side":
+		s.ctrl.Camera.Snap(camera.PresetRight)
+		s.ctrl.MarkDirty(uiapp.DirtyCamera)
+	case "cam_fit":
+		if sc := s.ctrl.Scene(); sc != nil && sc.Primary != nil {
+			s.ctrl.Camera.FitBBox(sc.Primary.BBox)
+			s.ctrl.MarkDirty(uiapp.DirtyCamera)
+		}
+	case "toggle_slice":
+		s.ctrl.SliceActive = !s.ctrl.SliceActive
+		if sc := s.ctrl.Scene(); sc != nil && sc.Primary != nil {
+			s.ctrl.SliceX = float32((sc.Primary.BBox.Min.X + sc.Primary.BBox.Max.X) * 0.5)
+		}
+		s.ctrl.MarkDirty(uiapp.DirtyCamera)
+	case "toggle_mach":
+		s.ctrl.ShowMachCone = !s.ctrl.ShowMachCone
+		s.ctrl.RebuildScene()
+	case "solve_now":
+		s.ctrl.RefreshLivePhysics(context.Background())
+		s.ctrl.LogConsole("SOLVER", "Refreshed Aero/Prop/Struct/Flight/RCS physics")
+	case "sim_pitch_doublet":
+		s.ctrl.TriggerFlightManeuver("Pitch Doublet")
+		s.ctrl.LogConsole("SIM", "Executed 6-DOF Pitch Doublet maneuver")
+	case "sim_reset_trim":
+		s.ctrl.ResetFlightTrim()
+		s.ctrl.LogConsole("SIM", "Reset 6-DOF flight trim")
+	case "mcp_propose_sweep":
+		if prop, err := s.ctrl.CreateSweepOptProposal(); err != nil {
+			s.ctrl.LogConsole("MCP", "Sweep proposal failed: %v", err)
+		} else if prop != nil {
+			s.ctrl.LogConsole("MCP", "Staged AI ghost proposal %s", prop.ID)
+		}
+	case "help_diagnostics":
+		snap := s.ctrl.Store.Snapshot()
+		s.ctrl.LogConsole("DIAG", "Model=%s Rev=%s Fus=%d Wings=%d Manifest=%s",
+			snap.Meta.Name, snap.Revision, len(snap.Geometry.Fuselages), len(snap.Geometry.Wings), s.appManifest.SourceLabel())
+	}
+	s.openMenuIdx = -1
+	s.aircraftPickerOpen = false
+}
+
+func (s *ideShell) registerCommands() {
+	if s.ctrl.Runtime == nil || s.ctrl.Runtime.Commands == nil {
+		return
+	}
+	registerCmd := func(id string) {
+		if id == "" {
+			return
+		}
+		cid := id
+		s.ctrl.Runtime.Commands.RegisterToggle(cid, func() {
+			s.dispatchCommand(cid)
+		}, func() bool {
+			return s.isCommandChecked(cid)
+		})
+	}
+	for _, c := range s.appManifest.Commands {
+		registerCmd(c.ID)
+	}
+	for _, t := range s.appManifest.ToolRail {
+		registerCmd(t.CommandID)
+	}
+	for _, ex := range s.appManifest.Exports {
+		registerCmd(ex.CommandID)
+	}
+	for _, m := range s.appManifest.Menus {
+		for _, it := range m.Items {
+			registerCmd(it.CommandID)
+		}
+	}
+}
+
+func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
+	if s.ctrl.IsLockModalOpen() {
+		for {
+			ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+			if !ok {
+				break
+			}
+			if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+				s.startScreen.ClearPasswordEditors()
+				s.ctrl.SetLockModalOpen(false)
+				s.ctrl.MarkDirty(uiapp.DirtyLayout)
+			}
+		}
+		return
+	}
+	if s.boardImportOpen || s.bpModalOpen {
+		for {
+			ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+			if !ok {
+				break
+			}
+			if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+				s.boardImportOpen = false
+				s.boardImportErr = ""
+				s.bpModalOpen = false
+				s.bpModalErr = ""
+				s.ctrl.SetTextInputFocused(false)
+				s.ctrl.MarkDirty(uiapp.DirtyLayout)
+			}
+		}
+		return
+	}
+	if s.ctrl.IsCmdPaletteOpen() {
+		// CommandPalette handles Escape, Up, Down, Enter while open.
+		return
+	}
+	if s.ctrl.LiveFlyActive {
+		const optFly = key.ModShift | key.ModCtrl | key.ModAlt
+		for {
+			ev, ok := gtx.Event(
+				key.Filter{Name: "W", Optional: optFly},
+				key.Filter{Name: "S", Optional: optFly},
+				key.Filter{Name: "A", Optional: optFly},
+				key.Filter{Name: "D", Optional: optFly},
+				key.Filter{Name: "Q", Optional: optFly},
+				key.Filter{Name: "E", Optional: optFly},
+				key.Filter{Name: key.NameUpArrow, Optional: optFly},
+				key.Filter{Name: key.NameDownArrow, Optional: optFly},
+				key.Filter{Name: key.NameLeftArrow, Optional: optFly},
+				key.Filter{Name: key.NameRightArrow, Optional: optFly},
+				key.Filter{Name: key.NameShift, Optional: optFly},
+				key.Filter{Name: key.NameCtrl, Optional: optFly},
+				key.Filter{Name: "F", Optional: optFly},
+				key.Filter{Name: "B", Optional: optFly},
+				key.Filter{Name: "G", Optional: optFly},
+				key.Filter{Name: "C", Optional: optFly},
+				key.Filter{Name: "1", Optional: optFly},
+				key.Filter{Name: "2", Optional: optFly},
+				key.Filter{Name: "3", Optional: optFly},
+				key.Filter{Name: "4", Optional: optFly},
+				key.Filter{Name: "R", Optional: optFly},
+				key.Filter{Name: key.NameEscape, Optional: optFly},
+			)
+			if !ok {
+				break
+			}
+			if ke, ok := ev.(key.Event); ok {
+				panels.HandleFlyKeyInput(s.ctrl, string(ke.Name), ke.State == key.Press)
+			}
+		}
+		return
+	}
+
+	for {
+		ev, ok := gtx.Event(
+			key.Filter{Name: "1", Required: key.ModShortcut},
+			key.Filter{Name: "2", Required: key.ModShortcut},
+			key.Filter{Name: "3", Required: key.ModShortcut},
+			key.Filter{Name: "4", Required: key.ModShortcut},
+			key.Filter{Name: "5", Required: key.ModShortcut},
+			key.Filter{Name: "Z", Optional: key.ModShortcut},
+			key.Filter{Name: "Y", Optional: key.ModShortcut},
+			key.Filter{Name: "N", Required: key.ModShortcut},
+			key.Filter{Name: "K", Required: key.ModShortcut},
+			key.Filter{Name: "S", Optional: key.ModShortcut | key.ModShift},
+			key.Filter{Name: "E", Optional: key.ModShortcut | key.ModShift},
+			key.Filter{Name: "W", Optional: key.ModShift},
+			key.Filter{Name: "A", Required: key.ModShift},
+			key.Filter{Name: "D", Required: key.ModShift},
+			key.Filter{Name: "Q", Required: key.ModShift},
+			key.Filter{Name: "B"},
+			key.Filter{Name: key.NameTab},
+			key.Filter{Name: "G"},
+			key.Filter{Name: "R"},
+			key.Filter{Name: key.NameDeleteForward},
+			key.Filter{Name: key.NameDeleteBackward},
+			key.Filter{Name: "F"},
+			key.Filter{Name: "X"},
+			key.Filter{Name: key.NameUpArrow},
+			key.Filter{Name: key.NameDownArrow},
+			key.Filter{Name: key.NameF5},
+			key.Filter{Name: key.NameEscape},
+		)
+		if !ok {
+			break
+		}
+		if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+			switch ke.Name {
+			case "1":
+				s.dispatchCommand("view_3d")
+			case "2":
+				s.dispatchCommand("view_aero")
+			case "3":
+				s.dispatchCommand("view_fly")
+			case "4":
+				s.dispatchCommand("view_optimize")
+			case "5":
+				s.dispatchCommand("view_blueprint")
+			case "Z":
+				if ke.Modifiers.Contain(key.ModShortcut) {
+					s.dispatchCommand("undo")
+				} else if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+					s.ctrl.CenterSelectedOnAxis(2)
+				}
+			case "Y":
+				if ke.Modifiers.Contain(key.ModShortcut) {
+					s.dispatchCommand("redo")
+				} else if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+					s.ctrl.CenterSelectedOnAxis(1)
+				}
+			case "N":
+				s.dispatchCommand("new_blank")
+			case "K":
+				s.cmdPalette.Open()
+			case "B":
+				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+					s.ctrl.MirrorMode = !s.ctrl.MirrorMode
+					s.ctrl.MarkDirty(uiapp.DirtyLayout)
+					s.ctrl.LogConsole("CAD", "Symmetry (Mirror) = %v", s.ctrl.MirrorMode)
+				}
+			case key.NameTab:
+				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+					m := s.ctrl.Store.Snapshot()
+					if m != nil && s.ctrl.ActiveFuselageIndex(m) >= 0 {
+						s.ctrl.SetLoopEditorOpen(!s.ctrl.ShowLoopEditor)
+					}
+				}
+			case "S":
+				if ke.Modifiers.Contain(key.ModShortcut) {
+					s.dispatchCommand("save_project")
+				} else if ke.Modifiers.Contain(key.ModShift) && !s.ctrl.IsTextInputFocused() {
+					s.ctrl.StepSelectedRotation(1, -1)
+				} else if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+					s.ctrl.SetGizmoTool("scale")
+				}
+			case "E":
+				if ke.Modifiers.Contain(key.ModShortcut) {
+					s.dispatchCommand("export_tdp")
+				} else if ke.Modifiers.Contain(key.ModShift) && !s.ctrl.IsTextInputFocused() {
+					s.ctrl.StepSelectedRotation(0, +1)
+				} else if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+					if s.ctrl.ExtrudeSelected() {
+						s.ctrl.LogConsole("CAD", "Extruded selected component")
+					}
+				}
+			case "Q":
+				if ke.Modifiers.Contain(key.ModShift) && !s.ctrl.IsTextInputFocused() {
+					s.ctrl.StepSelectedRotation(0, -1)
+				}
+			case "A":
+				if ke.Modifiers.Contain(key.ModShift) && !s.ctrl.IsTextInputFocused() {
+					s.ctrl.StepSelectedRotation(2, -1)
+				}
+			case "D":
+				if ke.Modifiers.Contain(key.ModShift) && !s.ctrl.IsTextInputFocused() {
+					s.ctrl.StepSelectedRotation(2, +1)
+				}
+			case "G":
+				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+					s.ctrl.SetGizmoTool("move")
+				}
+			case "R":
+				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+					s.ctrl.SetGizmoTool("rotate")
+				}
+			case key.NameUpArrow:
+				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+					s.ctrl.StepActiveStation(-1)
+				}
+			case key.NameDownArrow:
+				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+					s.ctrl.StepActiveStation(+1)
+				}
+			case key.NameDeleteForward, key.NameDeleteBackward:
+				s.dispatchCommand("delete_selected")
+			case "F":
+				if ke.Modifiers == 0 {
+					s.dispatchCommand("cam_fit")
+				}
+			case "X":
+				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+					if s.ctrl.SelectedComp > 0 || s.ctrl.SelectedHardwareID != "" {
+						s.ctrl.CenterSelectedOnAxis(0)
+					} else if s.ctrl.Shading == swrast.ShadingXRay {
+						s.dispatchCommand("shade_solid")
+					} else {
+						s.dispatchCommand("shade_xray")
+					}
+				}
+			case "W":
+				if ke.Modifiers.Contain(key.ModShift) && !s.ctrl.IsTextInputFocused() {
+					s.ctrl.StepSelectedRotation(1, +1)
+				} else if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+					if s.ctrl.Shading == swrast.ShadingWireframeHLR {
+						s.dispatchCommand("shade_solid")
+					} else {
+						s.dispatchCommand("shade_wire")
+					}
+				}
+			case key.NameF5:
+				s.dispatchCommand("solve_now")
+			case key.NameEscape:
+				if s.openMenuIdx >= 0 || s.aircraftPickerOpen {
+					s.openMenuIdx = -1
+					s.aircraftPickerOpen = false
+				} else if s.ctrl.SelectedComp != 0 || s.ctrl.SelectedHardwareID != "" {
+					s.ctrl.SelectedComp = 0
+					s.ctrl.SelectedHardwareID = ""
+					s.ctrl.ActiveGizmoAxis = -1
+					s.ctrl.RebuildScene()
+				}
+			}
+		}
+	}
+}

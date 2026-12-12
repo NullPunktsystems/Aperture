@@ -46,6 +46,52 @@
 
           shellHook = ''
             export APERTURE_DEV=1
+            mkdir -p "$PWD/.nix-bin"
+            cat > "$PWD/.nix-bin/go" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "''${NULLPUNKT_LINEGUARD_ACTIVE:-0}" != "1" ]; then
+  case "''${1:-}" in
+    build|install)
+      ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+      (
+        cd "$ROOT"
+        find . \
+          \( -name .git -o -name .worktrees -o -name .nix-bin -o -name vendor \
+             -o -name node_modules -o -name dist -o -name build -o -name .cache \
+             -o -name .unslop-anything -o -name third_party -o -name testdata \) -prune \
+          -o -type f \
+          \( -name '*.go' -o -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.jsx' \
+             -o -name '*.css' -o -name '*.frag' -o -name '*.vert' -o -name '*.comp' \
+             -o -name '*.glsl' -o -name '*.py' -o -name '*.c' -o -name '*.h' \
+             -o -name '*.sh' -o -name '*.nix' \) \
+          ! -name '*_generated.go' ! -name '*.pb.go' ! -name '*_string.go' \
+          -print0 \
+        | xargs -0 -r awk '
+          FNR > 1000 { over[FILENAME] = FNR }
+          END {
+            fail = 0
+            for (f in over) {
+              p = f
+              sub(/^\.\//, "", p)
+              printf "%s:1001: exceeds max 1000 lines (got %d)\n", p, over[f] > "/dev/stderr"
+              fail = 1
+            }
+            exit fail
+          }
+        '
+      ) || exit 1
+      ;;
+  esac
+fi
+exec ${pkgs.go}/bin/go "$@"
+EOF
+            chmod +x "$PWD/.nix-bin/go"
+            export PATH="$PWD/.nix-bin:$PATH"
+            if [ -d "$PWD/.githooks" ]; then
+              chmod +x "$PWD/.githooks/pre-push" 2>/dev/null || true
+              git config core.hooksPath .githooks 2>/dev/null || true
+            fi
           '';
         };
       });
