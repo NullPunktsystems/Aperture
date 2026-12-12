@@ -67,6 +67,9 @@ func solveBankedTheta(alpha, beta, phi, gamma float64) float64 {
 // over free vector z = [alpha, beta|phi, de, da, dr, PLA] (6 equations: uDot, vDot, wDot, pDot, qDot, rDot = 0).
 func SolveTrim(ac *Aircraft6DOF, req TrimRequest) (*TrimResult, error) {
 	tStart := time.Now()
+	if ac == nil {
+		return nil, errors.New("flight: aircraft model is nil")
+	}
 	if req.Mode == TrimOEI {
 		return nil, errors.New("flight: TrimOEI is unsupported with single-deck symmetric propulsion")
 	}
@@ -78,9 +81,18 @@ func SolveTrim(ac *Aircraft6DOF, req TrimRequest) (*TrimResult, error) {
 			return nil, errors.New("flight: trim request contains non-finite parameter")
 		}
 	}
+	if math.Abs(req.BankPhiRad) >= 1.48 {
+		return nil, errors.New("flight: trim bank angle must satisfy |phi| < 1.48 rad")
+	}
+	if math.Abs(req.GammaRad) >= 1.48 {
+		return nil, errors.New("flight: trim flight-path angle must satisfy |gamma| < 1.48 rad")
+	}
+	if math.Abs(req.BetaRad) >= 1.2 {
+		return nil, errors.New("flight: trim sideslip must satisfy |beta| < 1.2 rad")
+	}
 	// Free vector z = [alpha, beta (or phi in TrimSteadySideslip), de, da, dr, pla]
 	z := [6]float64{0.05, req.BetaRad, -0.02, 0.0, 0.0, 0.5}
-	lo := [6]float64{-0.35, -0.35, -0.5, -0.5, -0.5, 0.05}
+	lo := [6]float64{-0.35, -0.35, -0.5, -0.5, -0.5, 0.0}
 	hi := [6]float64{0.50, 0.35, 0.5, 0.5, 0.5, 2.0}
 	if req.Mode == TrimSteadySideslip {
 		z[1] = req.BankPhiRad
@@ -135,6 +147,9 @@ func SolveTrim(ac *Aircraft6DOF, req TrimRequest) (*TrimResult, error) {
 
 	r := evalRes(z)
 	resNorm := norm2(r)
+	if !isFinite(resNorm) {
+		return nil, errors.New("flight: non-finite initial trim residual")
+	}
 	lambda := 1e-3
 	converged := resNorm < 1e-6
 	iters := 0
@@ -144,6 +159,7 @@ func SolveTrim(ac *Aircraft6DOF, req TrimRequest) (*TrimResult, error) {
 		// Central-difference 6x6 Jacobian.
 		var jac [6][6]float64
 		const eps = 1e-6
+		jacFinite := true
 		for j := 0; j < 6; j++ {
 			zp, zm := z, z
 			zp[j] += eps
@@ -151,13 +167,26 @@ func SolveTrim(ac *Aircraft6DOF, req TrimRequest) (*TrimResult, error) {
 			rp := evalRes(zp)
 			rm := evalRes(zm)
 			for i := 0; i < 6; i++ {
-				jac[i][j] = (rp[i] - rm[i]) / (2.0 * eps)
+				gij := (rp[i] - rm[i]) / (2.0 * eps)
+				if !isFinite(gij) {
+					jacFinite = false
+					break
+				}
+				jac[i][j] = gij
 			}
+			if !jacFinite {
+				break
+			}
+		}
+		if !jacFinite {
+			lambda = math.Min(1e6, lambda*10.0)
+			continue
 		}
 
 		// Normal equations (J^T J + lambda I) dz = -J^T r.
 		aMat := math3d.NewDenseMat(6, 6)
 		rhs := make([]float64, 6)
+		matFinite := true
 		for i := 0; i < 6; i++ {
 			for j := 0; j < 6; j++ {
 				var sum float64
@@ -167,39 +196,63 @@ func SolveTrim(ac *Aircraft6DOF, req TrimRequest) (*TrimResult, error) {
 				if i == j {
 					sum += lambda * (1.0 + sum)
 				}
+				if !isFinite(sum) {
+					matFinite = false
+					break
+				}
 				aMat.Set(i, j, sum)
+			}
+			if !matFinite {
+				break
 			}
 			var g float64
 			for k := 0; k < 6; k++ {
 				g -= jac[k][i] * r[k]
 			}
+			if !isFinite(g) {
+				matFinite = false
+				break
+			}
 			rhs[i] = g
+		}
+		if !matFinite {
+			lambda = math.Min(1e6, lambda*10.0)
+			continue
 		}
 
 		lu, err := math3d.FactorLU(aMat)
 		if err != nil {
-			lambda *= 10.0
+			lambda = math.Min(1e6, lambda*10.0)
 			continue
 		}
 		dz, err := lu.Solve(rhs)
 		if err != nil {
-			lambda *= 10.0
+			lambda = math.Min(1e6, lambda*10.0)
 			continue
 		}
 
 		var zTry [6]float64
+		stepFinite := true
 		for j := 0; j < 6; j++ {
+			if !isFinite(dz[j]) {
+				stepFinite = false
+				break
+			}
 			v := z[j] + dz[j]
-			if v < lo[j] {
+			if !isFinite(v) || v < lo[j] {
 				v = lo[j]
 			} else if v > hi[j] {
 				v = hi[j]
 			}
 			zTry[j] = v
 		}
+		if !stepFinite {
+			lambda = math.Min(1e6, lambda*10.0)
+			continue
+		}
 		rTry := evalRes(zTry)
 		nTry := norm2(rTry)
-		if nTry < resNorm {
+		if isFinite(nTry) && nTry < resNorm {
 			z, r, resNorm = zTry, rTry, nTry
 			lambda = math.Max(1e-9, lambda*0.3)
 			if resNorm < 1e-6 {
@@ -211,6 +264,7 @@ func SolveTrim(ac *Aircraft6DOF, req TrimRequest) (*TrimResult, error) {
 	}
 
 	st, inp := buildStateInput(z)
+	st.Quat = sanitizeQuat(st.Quat)
 	phi, theta, _ := st.Quat.ToEulerZYX()
 	betaOut := z[1]
 	if req.Mode == TrimSteadySideslip {
@@ -260,7 +314,16 @@ func Linearize12(ac *Aircraft6DOF, s0 State6DOF, u0 ControlInput) *LinearModel {
 		d := ac.EvaluateDeriv(&st, &inp, 0)
 		// Euler angle rates from body (p,q,r) & (phi,theta).
 		sP, cP := math.Sincos(x[6])
-		tT, cT := math.Tan(x[7]), math.Max(math.Cos(x[7]), 1e-4)
+		sT, cTRaw := math.Sincos(x[7])
+		cT := cTRaw
+		if math.Abs(cT) < 1e-4 {
+			if cT < 0 {
+				cT = -1e-4
+			} else {
+				cT = 1e-4
+			}
+		}
+		tT := sT / cT
 		phiDot := x[3] + (x[4]*sP+x[5]*cP)*tT
 		thDot := x[4]*cP - x[5]*sP
 		psiDot := (x[4]*sP + x[5]*cP) / cT
@@ -359,6 +422,9 @@ func makeMode(name string, eig complex128) EigenMode {
 
 // EvaluateFlyingQualities decomposes ALon & ALat into canonical modes and scores MIL-STD-1797A Level 1/2/3.
 func EvaluateFlyingQualities(lm *LinearModel, nOverAlpha float64) (*HQReport, error) {
+	if lm == nil || lm.ALon == nil || lm.ALat == nil {
+		return nil, errors.New("flight: linear model is nil")
+	}
 	eLon, err := math3d.EigenvaluesReal(lm.ALon)
 	if err != nil {
 		return nil, err
@@ -452,7 +518,7 @@ func EvaluateFlyingQualities(lm *LinearModel, nOverAlpha float64) (*HQReport, er
 	}
 
 	capVal := 0.0
-	if spMode != nil && nOverAlpha > 0.1 {
+	if spMode != nil && isFinite(nOverAlpha) && nOverAlpha > 0.1 {
 		capVal = (spMode.OmegaN * spMode.OmegaN) / nOverAlpha
 	}
 	overall := 1

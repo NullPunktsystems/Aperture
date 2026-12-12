@@ -15,7 +15,7 @@ func RotateMeshRodrigues(pm *mesh.PanelMesh, origin, axis math3d.Vec3, angleRad 
 		return &mesh.PanelMesh{}
 	}
 	out := clonePanelMesh(pm)
-	if axis.NormSq() == 0 || math.Abs(angleRad) == 0 {
+	if !isFinite(angleRad) || !isFiniteVec3(origin) || !isFiniteVec3(axis) || axis.NormSq() == 0 || math.Abs(angleRad) == 0 {
 		return out
 	}
 	for i, p := range out.Vertices {
@@ -65,7 +65,7 @@ func BuildArticulatedMeshes(m *model.AircraftModel, rig *RigState) []Articulated
 	out := make([]ArticulatedMesh, 0, len(rig.Parts)*2)
 	for idx, p := range rig.Parts {
 		compID := uint32(1000 + idx)
-		angDeg := rig.EffectiveAngleDeg(p)
+		angDeg := sanitizePartAngleDeg(p, rig.EffectiveAngleDeg(p))
 		angRad := angDeg * deg2Rad
 
 		switch p.Kind {
@@ -104,7 +104,11 @@ func BuildArticulatedMeshes(m *model.AircraftModel, rig *RigState) []Articulated
 			out = append(out, buildSwingWingMeshes(p, angRad, compID)...)
 
 		case KindPropRotor:
-			out = append(out, buildPropRotorMeshes(p, rig.AnimationPhase+angRad, compID)...)
+			animPhase := rig.AnimationPhase
+			if !isFinite(animPhase) {
+				animPhase = 0
+			}
+			out = append(out, buildPropRotorMeshes(p, animPhase+angRad, compID)...)
 		}
 	}
 	return out
@@ -508,7 +512,7 @@ func buildLandingGearMeshes(p MovingPart, angRad float64, compID uint32) []Artic
 	}
 	doorBase := mesh.BuildClosedLoftMesh(doorRings, compID, 2)
 	// When gear angRad == 0 (deployed), door open = 85 deg; when angRad == pi/2 (retracted), door open = 0 deg.
-	doorOpenRad := math.Max(0, (85.0*deg2Rad)*(1.0-angRad/(0.5*math.Pi)))
+	doorOpenRad := (85.0 * deg2Rad) * clamp01(1.0-angRad/(0.5*math.Pi))
 	doorRot := RotateMeshRodrigues(doorBase, doorHinge, math3d.Vec3{X: 1}, doorOpenRad)
 
 	side := "center"

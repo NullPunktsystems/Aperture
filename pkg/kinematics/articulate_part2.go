@@ -354,7 +354,10 @@ func buildSwingWingMeshes(p MovingPart, angRad float64, compID uint32) []Articul
 func buildPropRotorMeshes(p MovingPart, phaseRad float64, compID uint32) []ArticulatedMesh {
 	radius := posOr(p.Dimensions[0], 0.95)
 	chord := posOr(p.Dimensions[1], 0.14)
-	nBlades := int(math.Round(p.Dimensions[2]))
+	nBlades := 3
+	if isFinite(p.Dimensions[2]) {
+		nBlades = int(math.Round(p.Dimensions[2]))
+	}
 	if nBlades < 2 {
 		nBlades = 3
 	}
@@ -478,7 +481,13 @@ func CheckSweptClashes(m *model.AircraftModel, rig *RigState, steps int) []Clash
 		tmpRig := rig.Clone()
 		for i := range tmpRig.Parts {
 			p := tmpRig.Parts[i]
-			ang := p.MinAngleDeg + t*(p.MaxAngleDeg-p.MinAngleDeg)
+			lo, hi := p.MinAngleDeg, p.MaxAngleDeg
+			if !isFinite(lo) || !isFinite(hi) {
+				lo, hi = 0, 0
+			} else if lo > hi {
+				lo, hi = hi, lo
+			}
+			ang := lo + t*(hi-lo)
 			tmpRig.SetAngleDeg(p.ID, ang)
 		}
 
@@ -570,6 +579,9 @@ func ComputePhysicsDeltas(m *model.AircraftModel, rig *RigState) PhysicsDeltas {
 	if m != nil {
 		mrcX = m.Ref.MRCCAD.X
 		for _, pr := range m.Propulsion {
+			if !isFinite(pr.MaxThrustN) || pr.MaxThrustN <= 0 {
+				continue
+			}
 			cnt := pr.Count
 			if cnt <= 0 {
 				cnt = 1
@@ -577,15 +589,15 @@ func ComputePhysicsDeltas(m *model.AircraftModel, rig *RigState) PhysicsDeltas {
 			totalThrustN += float64(cnt) * pr.MaxThrustN
 		}
 	}
-	if totalThrustN <= 0 {
+	if totalThrustN <= 0 || !isFinite(totalThrustN) {
 		totalThrustN = 80000.0
 	}
 
 	for _, p := range rig.Parts {
-		angDeg := rig.EffectiveAngleDeg(p)
+		angDeg := sanitizePartAngleDeg(p, rig.EffectiveAngleDeg(p))
 		absDeg := math.Abs(angDeg)
 		posDeg := math.Max(0, angDeg)
-		deploy := rig.DeployFraction(p)
+		deploy := clamp01(rig.DeployFraction(p))
 
 		switch p.Kind {
 		case KindLandingGear:

@@ -2,6 +2,7 @@ package flight
 
 import (
 	"context"
+	"errors"
 	"math"
 	"sync"
 	"sync/atomic"
@@ -51,6 +52,9 @@ func NewTelemetryRing(pow2Cap int) *TelemetryRing {
 
 // Push writes one TelemetryFrame without blocking (returns false if full).
 func (r *TelemetryRing) Push(f TelemetryFrame) bool {
+	if r == nil || len(r.buf) == 0 {
+		return false
+	}
 	h := r.head.Load()
 	t := r.tail.Load()
 	if h-t >= uint64(len(r.buf)) {
@@ -63,6 +67,9 @@ func (r *TelemetryRing) Push(f TelemetryFrame) bool {
 
 // Pop reads the oldest TelemetryFrame without blocking (returns false if empty).
 func (r *TelemetryRing) Pop() (TelemetryFrame, bool) {
+	if r == nil || len(r.buf) == 0 {
+		return TelemetryFrame{}, false
+	}
 	t := r.tail.Load()
 	h := r.head.Load()
 	if t == h {
@@ -84,6 +91,9 @@ const (
 
 // EvalManeuverInput returns excitation amplitude at time t [s] starting at t0 with pulse width dtPulse.
 func EvalManeuverInput(kind ManeuverType, t, t0, dtPulse, amp float64) float64 {
+	if !isFinite(t) || !isFinite(t0) || !isFinite(dtPulse) || !isFinite(amp) {
+		return 0
+	}
 	tau := t - t0
 	if tau < 0 || dtPulse <= 0 {
 		return 0
@@ -141,6 +151,15 @@ func RunMonteCarlo(
 	workers int,
 	trialFn func(trialID int, seed uint64, unitNormal func() float64) MonteCarloTrialResult,
 ) ([]MonteCarloTrialResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if nTrials <= 0 {
+		return nil, ctx.Err()
+	}
+	if trialFn == nil {
+		return nil, errors.New("flight: trialFn is nil")
+	}
 	if workers <= 0 {
 		workers = 4
 	}
