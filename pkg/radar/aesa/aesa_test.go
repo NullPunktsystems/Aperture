@@ -12,12 +12,12 @@ func TestFreeSpaceRadarRangeEquationExact(t *testing.T) {
 	pAvg := 4000.0
 	gTx := 3162.2776601683795 // 35 dBi
 	gRx := 3162.2776601683795
-	lam := 0.03               // 10 GHz
-	sigma := 1.0              // 1 m^2
-	tInt := 0.02              // 20 ms
-	tSys := 450.0             // K
+	lam := 0.03                // 10 GHz
+	sigma := 1.0               // 1 m^2
+	tInt := 0.02               // 20 ms
+	tSys := 450.0              // K
 	lSys := 3.1622776601683795 // 5 dB
-	snr := 20.0               // 13.01 dB
+	snr := 20.0                // 13.01 dB
 
 	got := FreeSpaceRangeM(pAvg, gTx, gRx, lam, sigma, tInt, tSys, lSys, snr)
 	expected := math.Pow(

@@ -1,0 +1,59 @@
+[
+  {
+    "name": "design-supersonic-fighter",
+    "description": "End-to-end industrial workflow to design, stabilize (FBW), and verify a supersonic fighter aircraft.",
+    "arguments": [
+      {"name": "max_mach", "description": "Maximum design Mach number (default 2.0)", "default": "2.0"},
+      {"name": "combat_radius_km", "description": "Combat radius in km (default 900)", "default": "900"},
+      {"name": "sustained_g_target", "description": "Sustained turn load factor target (default 7.5)", "default": "7.5"}
+    ],
+    "result_description": "Supersonic fighter design & MIL-STD-1797A verification workflow",
+    "template": "Execute the Aperture Supersonic Fighter Design Workflow (M_max=%s, R_combat=%skm, Nz_sustained=%sg):\n1. Create/inspect baseline with `project_create(template='f16_tp1538')` or `wing_upsert` (slender delta + LERX + 4-6%% biconvex/6-series airfoil via `airfoil_generate`).\n2. Configure low-BPR afterburning turbofan (`engine_configure_cycle`, `engine_generate_deck`).\n3. Validate geometry & supersonic area rule (`geometry_validate`, `aero_supersonic_wave_drag`).\n4. Build hybrid high-speed AeroDB with Polhamus vortex lift (`aero_build_database`).\n5. Configure relaxed-static-stability FBW (`fcs_configure_laws` NDI/CAS + alpha/Nz limiters) and verify MIL-STD-1797A Class IV Cat A Level 1 (`flight_trim` -> `flight_linearize_eigenmodes` -> `flight_flying_qualities_audit` -> `fcs_stability_margins`).\n6. Generate Ps doghouse (`combat_em_diagram`), `render_viewport(overlay='mach_cone')`, and `plot_export(plot_type='em_doghouse')`.",
+    "template_args": ["max_mach", "combat_radius_km", "sustained_g_target"]
+  },
+  {
+    "name": "design-transonic-airliner",
+    "description": "End-to-end FAR Part 25 transonic transport design & Kriging EGO fuel-burn optimization workflow.",
+    "arguments": [
+      {"name": "cruise_mach", "description": "Cruise Mach (default 0.82)", "default": "0.82"},
+      {"name": "range_km", "description": "Design range in km (default 6500)", "default": "6500"},
+      {"name": "passengers", "description": "Passenger capacity (default 180)", "default": "180"}
+    ],
+    "result_description": "Transonic airliner FAR 25 MDAO workflow",
+    "template": "Execute the Aperture Transonic Airliner Design Workflow (M_cruise=%s, Range=%skm, PAX=%s):\n1. Generate supercritical NASA SC(2) wing sections (`airfoil_generate`, `wing_upsert`) and high-BPR turbofan (`engine_configure_cycle`).\n2. Verify Korn M_dd > M_cruise + 0.02 (`aero_supersonic_wave_drag`) and build AeroDB (`aero_build_database`).\n3. Run `optimize_run(algorithm='ego_kriging')` minimizing mission fuel burn subject to FAR 25 takeoff BFL, OEI climb gradient, `structures.wingbox.min_mos >= 0.0`, and `structures.flutter.margin_ratio >= 1.15`.\n4. Export 3-view + Cp heatmap (`render_viewport`) and payload-range plot (`plot_export`).",
+    "template_args": ["cruise_mach", "range_km", "passengers"]
+  },
+  {
+    "name": "diagnose-dutch-roll",
+    "description": "Diagnose and remediate poor Dutch Roll damping via aero derivatives, sensitivity analysis, and yaw-damper SAS.",
+    "arguments": [
+      {"name": "mach", "description": "Flight Mach number", "required": true, "default": "0.75"},
+      {"name": "altitude_m", "description": "Geometric altitude in meters", "required": true, "default": "9000"}
+    ],
+    "result_description": "Dutch Roll stability diagnosis & remediation",
+    "template": "Diagnose Dutch Roll damping at M=%s, h=%sm:\n1. Run `flight_trim` -> `flight_linearize_eigenmodes` -> `flight_flying_qualities_audit`.\n2. Inspect Cn_beta, Cl_beta, Cn_r, I_xz and run `sensitivity_analyze` over vertical tail area/arm, wing dihedral, and yaw-damper gain Kr.\n3. Apply aerodynamic or SAS yaw-damper fix (`wing_upsert` or `fcs_configure_laws`) and verify Level 1 compliance + Bode margins (`fcs_stability_margins`).",
+    "template_args": ["mach", "altitude_m"]
+  },
+  {
+    "name": "reduce-transonic-wave-drag",
+    "description": "Apply Sears-Haack / Eminton-Lord Supersonic Area Rule optimization to reduce transonic wave drag.",
+    "arguments": [
+      {"name": "design_mach", "description": "Target transonic/supersonic Mach (default 1.05)", "default": "1.05"},
+      {"name": "target_cd_wave_reduction_pct", "description": "Target wave-drag reduction percent (default 20)", "default": "20"}
+    ],
+    "result_description": "Area-rule transonic/supersonic wave drag reduction",
+    "template": "Reduce transonic/supersonic wave drag at M=%s (target reduction %s%%):\n1. Run `geometry_validate(compute_area_dist=true, area_dist_mach=%s)` and `aero_supersonic_wave_drag`.\n2. Plot A(x) vs Sears-Haack ideal curve (`plot_export(plot_type='area_distribution')`) and identify peak |dA/dx| stations.\n3. Run `optimize_run(algorithm='de')` on fuselage coke-bottle waist station widths minimizing `aero.cd_wave` while preserving internal volume.\n4. Visually verify before/after `slice_x` renders via `render_viewport`.",
+    "template_args": ["design_mach", "target_cd_wave_reduction_pct", "design_mach"]
+  },
+  {
+    "name": "certify-vn-envelope",
+    "description": "Generate and audit FAR 23/25 or MIL-A-8861 V-n structural envelope, wingbox MoS, flutter margin, and DFM release gate.",
+    "arguments": [
+      {"name": "standard", "description": "far23 | far25 | mil_a_8861", "required": true, "default": "far25"},
+      {"name": "altitude_m", "description": "Primary certification altitude in meters", "default": "0"}
+    ],
+    "result_description": "V-n structural & flutter certification workflow",
+    "template": "Certify V-n structural & aeroelastic envelope under %s at h=%sm:\n1. Generate `structures_vn_envelope` and extract V_A, V_C, V_D positive/negative maneuver and gust corners.\n2. Run `structures_wingbox_check` at each critical corner (verifying MoS >= 0) and `structures_flutter_screen` (verifying V_f >= 1.15*V_D).\n3. Run `blueprint_validate_dfm` and export signed report via `project_export(format='report_pdf')`.",
+    "template_args": ["standard", "altitude_m"]
+  }
+]

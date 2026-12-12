@@ -1,6 +1,8 @@
 package dfm
 
 import (
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -8,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/Ingeniumware/aperture/pkg/hardware"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 // BuildabilityStatus summarizes physical buildability & structural feasibility.
@@ -21,29 +23,66 @@ const (
 	StatusUnbuildable BuildabilityStatus = "UNBUILDABLE"
 )
 
-const (
-	structuralAttachTolM    = 0.05  // 50 mm structural attachment tolerance
-	pylonVerticalTolM       = 1.80  // max underwing/overwing nacelle pylon clearance
-	minRootThicknessRatio   = 0.025 // minimum buildable airfoil t/c
-	maxRootThicknessFloor   = 0.025 // 25 mm upper cap for span-scaled minimum root spar depth
-	minRootThicknessFloor   = 0.006 // 6 mm lower floor for small tactical UAVs
-	maxBuildableAR          = 45.0  // extreme unbuildable aspect ratio limit
-	maxWingSweepRad         = 85.0 * math.Pi / 180.0
-	minOpenLoopGapDeg       = 1.0   // angular gap threshold requiring canopy sealing
-	canopyWidthCoverRatio   = 0.80  // minimum canopy-to-cutout width coverage ratio
-	canopyWidthCoverTolM    = 0.08  // 80 mm width coverage tolerance for canopy sealing
-	canopySillDropTolM      = 0.12  // 120 mm max rim drop below canopy base sill
-	canopySeatingMinOffsetM = -0.35 // min canopy base sill offset relative to primary spine
-	canopySeatingMaxOffsetM = 0.10  // max canopy floating gap above primary spine
-	minInteriorStationDimM  = 0.005 // 5 mm minimum interior fuselage station width/height
-	canopyAxialCoverTolM    = 0.02  // 20 mm axial seam tolerance for canopy X coverage
-	canopyLateralAlignTolM  = 0.10  // 100 mm lateral alignment tolerance for canopy sealing
-	floatingStoreMaxGapM      = 0.14  // 140 mm max unpyloned gap below wing/fuselage OML
-	pylonSupportProximityM    = 0.35  // 350 mm max distance to supporting pylon/rail/rack
-	openApertureAxialMarginM  = 0.25  // ±0.25 m axial band around OpenNose / OpenAft lip
-	openApertureDiscFrac      = 0.85  // 85% of open intake/exhaust aperture YZ radius
-	openApertureOuterRootFrac = 0.90  // ignore wings whose root starts cleanly outside >= 90% halfW
-	openApertureMinRadiusM    = 0.02  // minimum open aperture half-width/half-height
+//go:embed data/rules.json
+var buildabilityThresholdsJSON []byte
+
+type buildabilityThresholds struct {
+	StructuralAttachTolM    float64 `json:"structural_attach_tol_m"`
+	PylonVerticalTolM       float64 `json:"pylon_vertical_tol_m"`
+	MinRootThicknessRatio   float64 `json:"min_root_thickness_ratio"`
+	MaxRootThicknessFloorM  float64 `json:"max_root_thickness_floor_m"`
+	MinRootThicknessFloorM  float64 `json:"min_root_thickness_floor_m"`
+	MaxBuildableAR          float64 `json:"max_buildable_ar"`
+	MaxWingSweepDeg         float64 `json:"max_wing_sweep_deg"`
+	MinOpenLoopGapDeg       float64 `json:"min_open_loop_gap_deg"`
+	CanopyWidthCoverRatio   float64 `json:"canopy_width_cover_ratio"`
+	CanopyWidthCoverTolM    float64 `json:"canopy_width_cover_tol_m"`
+	CanopySillDropTolM      float64 `json:"canopy_sill_drop_tol_m"`
+	CanopySeatingMinOffsetM float64 `json:"canopy_seating_min_offset_m"`
+	CanopySeatingMaxOffsetM float64 `json:"canopy_seating_max_offset_m"`
+	MinInteriorStationDimM  float64 `json:"min_interior_station_dim_m"`
+	CanopyAxialCoverTolM    float64 `json:"canopy_axial_cover_tol_m"`
+	CanopyLateralAlignTolM  float64 `json:"canopy_lateral_align_tol_m"`
+	FloatingStoreMaxGapM    float64 `json:"floating_store_max_gap_m"`
+	PylonSupportProximityM  float64 `json:"pylon_support_proximity_m"`
+	OpenApertureAxialMargin float64 `json:"open_aperture_axial_margin_m"`
+	OpenApertureDiscFrac    float64 `json:"open_aperture_disc_frac"`
+	OpenApertureOuterRoot   float64 `json:"open_aperture_outer_root_frac"`
+	OpenApertureMinRadiusM  float64 `json:"open_aperture_min_radius_m"`
+}
+
+var thresholds = func() buildabilityThresholds {
+	var r buildabilityThresholds
+	if err := json.Unmarshal(buildabilityThresholdsJSON, &r); err != nil {
+		panic(fmt.Sprintf("dfm: invalid data/rules.json: %v", err))
+	}
+	return r
+}()
+
+// Buildability thresholds, loaded from data/rules.json.
+var (
+	structuralAttachTolM      = thresholds.StructuralAttachTolM
+	pylonVerticalTolM         = thresholds.PylonVerticalTolM
+	minRootThicknessRatio     = thresholds.MinRootThicknessRatio
+	maxRootThicknessFloor     = thresholds.MaxRootThicknessFloorM
+	minRootThicknessFloor     = thresholds.MinRootThicknessFloorM
+	maxBuildableAR            = thresholds.MaxBuildableAR
+	maxWingSweepRad           = thresholds.MaxWingSweepDeg * math.Pi / 180.0
+	minOpenLoopGapDeg         = thresholds.MinOpenLoopGapDeg
+	canopyWidthCoverRatio     = thresholds.CanopyWidthCoverRatio
+	canopyWidthCoverTolM      = thresholds.CanopyWidthCoverTolM
+	canopySillDropTolM        = thresholds.CanopySillDropTolM
+	canopySeatingMinOffsetM   = thresholds.CanopySeatingMinOffsetM
+	canopySeatingMaxOffsetM   = thresholds.CanopySeatingMaxOffsetM
+	minInteriorStationDimM    = thresholds.MinInteriorStationDimM
+	canopyAxialCoverTolM      = thresholds.CanopyAxialCoverTolM
+	canopyLateralAlignTolM    = thresholds.CanopyLateralAlignTolM
+	floatingStoreMaxGapM      = thresholds.FloatingStoreMaxGapM
+	pylonSupportProximityM    = thresholds.PylonSupportProximityM
+	openApertureAxialMarginM  = thresholds.OpenApertureAxialMargin
+	openApertureDiscFrac      = thresholds.OpenApertureDiscFrac
+	openApertureOuterRootFrac = thresholds.OpenApertureOuterRoot
+	openApertureMinRadiusM    = thresholds.OpenApertureMinRadiusM
 )
 
 // BuildabilityReport summarizes the physical buildability & structural feasibility gate.

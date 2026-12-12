@@ -7,77 +7,50 @@
 package iwb
 
 import (
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"math"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 // OrdnanceSpec defines the physical, inertial, aerodynamic, and RCS properties of a military store.
 type OrdnanceSpec struct {
 	ID            string  `json:"id"`
 	Name          string  `json:"name"`
-	Category      string  `json:"category"`         // "bvr_aam", "wvr_aam", "sdb", "jdam", "cruise_missile"
-	LengthM       float64 `json:"length_m"`         // Overall length [m]
-	BodyDiaM      float64 `json:"body_dia_m"`       // Fuselage diameter [m]
-	FinSpanM      float64 `json:"fin_span_m"`       // Clipped/folded bay-clearance fin span [m]
-	MassKg        float64 `json:"mass_kg"`          // Launch mass [kg]
-	ExternalCD0A  float64 `json:"external_cd0_a"`   // External carriage parasite drag area f = CD0*S [m^2] incl. pylon
-	ExternalRCSM2 float64 `json:"external_rcs_m2"`  // External carriage frontal X-band RCS contribution [m^2] incl. pylon/fins
+	Category      string  `json:"category"`        // "bvr_aam", "wvr_aam", "sdb", "jdam", "cruise_missile"
+	LengthM       float64 `json:"length_m"`        // Overall length [m]
+	BodyDiaM      float64 `json:"body_dia_m"`      // Fuselage diameter [m]
+	FinSpanM      float64 `json:"fin_span_m"`      // Clipped/folded bay-clearance fin span [m]
+	MassKg        float64 `json:"mass_kg"`         // Launch mass [kg]
+	ExternalCD0A  float64 `json:"external_cd0_a"`  // External carriage parasite drag area f = CD0*S [m^2] incl. pylon
+	ExternalRCSM2 float64 `json:"external_rcs_m2"` // External carriage frontal X-band RCS contribution [m^2] incl. pylon/fins
 }
 
-// OrdnanceLibrary returns Aperture's canonical military ordnance catalog.
+//go:embed data/stores.json
+var storesJSON []byte
+
+// OrdnanceLibrary returns Aperture's canonical military ordnance catalog (data/stores.json).
 func OrdnanceLibrary() map[string]OrdnanceSpec {
-	return map[string]OrdnanceSpec{
-		"AIM-120D": {
-			ID: "AIM-120D", Name: "AIM-120D AMRAAM", Category: "bvr_aam",
-			LengthM: 3.66, BodyDiaM: 0.178, FinSpanM: 0.447, MassKg: 157.0,
-			ExternalCD0A: 0.045, ExternalRCSM2: 0.18,
-		},
-		"AIM-260": {
-			ID: "AIM-260", Name: "AIM-260 JATM", Category: "bvr_aam",
-			LengthM: 3.66, BodyDiaM: 0.178, FinSpanM: 0.410, MassKg: 165.0,
-			ExternalCD0A: 0.042, ExternalRCSM2: 0.14,
-		},
-		"AIM-9X": {
-			ID: "AIM-9X", Name: "AIM-9X Sidewinder Block II", Category: "wvr_aam",
-			LengthM: 3.02, BodyDiaM: 0.127, FinSpanM: 0.353, MassKg: 85.3,
-			ExternalCD0A: 0.032, ExternalRCSM2: 0.11,
-		},
-		"Meteor": {
-			ID: "Meteor", Name: "MBDA Meteor BVRAAM", Category: "bvr_aam",
-			LengthM: 3.65, BodyDiaM: 0.178, FinSpanM: 0.480, MassKg: 190.0,
-			ExternalCD0A: 0.052, ExternalRCSM2: 0.22,
-		},
-		"GBU-39": {
-			ID: "GBU-39", Name: "GBU-39/B Small Diameter Bomb", Category: "sdb",
-			LengthM: 1.80, BodyDiaM: 0.190, FinSpanM: 0.250, MassKg: 129.0,
-			ExternalCD0A: 0.038, ExternalRCSM2: 0.15,
-		},
-		"GBU-31": {
-			ID: "GBU-31", Name: "GBU-31(V)1/B 2000-lb JDAM", Category: "jdam",
-			LengthM: 3.88, BodyDiaM: 0.457, FinSpanM: 0.635, MassKg: 925.0,
-			ExternalCD0A: 0.165, ExternalRCSM2: 0.65,
-		},
-		"AGM-158": {
-			ID: "AGM-158", Name: "AGM-158B JASSM-ER", Category: "cruise_missile",
-			LengthM: 4.27, BodyDiaM: 0.550, FinSpanM: 0.650, MassKg: 1021.0,
-			ExternalCD0A: 0.190, ExternalRCSM2: 0.35,
-		},
+	var lib map[string]OrdnanceSpec
+	if err := json.Unmarshal(storesJSON, &lib); err != nil {
+		panic(fmt.Sprintf("iwb: invalid data/stores.json: %v", err))
 	}
+	return lib
 }
 
 // BaySpec defines a 3D Internal Weapons Bay cavity in CAD coordinates (+X aft, +Y right, +Z up).
 type BaySpec struct {
-	ID          string      `json:"id"`
-	Name        string      `json:"name"`
-	OriginCAD   math3d.Vec3 `json:"origin_cad"`  // Forward-center-bottom of bay [m]
-	LengthM     float64     `json:"length_m"`    // Axial length (+X) [m]
-	WidthM      float64     `json:"width_m"`     // Lateral width [m]
-	DepthM      float64     `json:"depth_m"`     // Vertical depth (+Z) [m]
-	ClearanceM  float64     `json:"clearance_m"` // Required structural & ejection-rail clearance [m] (default 0.05)
-	MaxPayloadKg float64    `json:"max_payload_kg"`
+	ID           string      `json:"id"`
+	Name         string      `json:"name"`
+	OriginCAD    math3d.Vec3 `json:"origin_cad"`  // Forward-center-bottom of bay [m]
+	LengthM      float64     `json:"length_m"`    // Axial length (+X) [m]
+	WidthM       float64     `json:"width_m"`     // Lateral width [m]
+	DepthM       float64     `json:"depth_m"`     // Vertical depth (+Z) [m]
+	ClearanceM   float64     `json:"clearance_m"` // Required structural & ejection-rail clearance [m] (default 0.05)
+	MaxPayloadKg float64     `json:"max_payload_kg"`
 }
 
 // LoadoutEntry specifies a quantity of one ordnance type inside a bay.
@@ -89,17 +62,17 @@ type LoadoutEntry struct {
 // FitReport summarizes 3D volumetric fit, fuselage mold-line containment, CG shift,
 // and external-pylon vs internal-bay drag & RCS trade.
 type FitReport struct {
-	BayID               string      `json:"bay_id"`
-	FitsInBay           bool        `json:"fits_in_bay"`
-	FitsInFuselage      bool        `json:"fits_in_fuselage"`
-	TotalOrdnanceMassKg float64     `json:"total_ordnance_mass_kg"`
-	BayVolumeM3         float64     `json:"bay_volume_m3"`
-	PackingFillFraction float64     `json:"packing_fill_fraction"`
-	ReleaseCGShiftCAD   math3d.Vec3 `json:"release_cg_shift_cad_m"` // CG shift of aircraft when bay empties
-	ExternalDeltaCD0    float64     `json:"external_delta_cd0"`     // Drag penalty saved by internal carriage
-	ExternalDeltaRCSM2  float64     `json:"external_delta_rcs_m2"`  // Frontal RCS saved by internal carriage [m^2]
-	ExternalRCSPenaltyDB float64    `json:"external_rcs_penalty_db"` // dB increase if carried externally over cleanRCSM2
-	Issues              []string    `json:"issues,omitempty"`
+	BayID                string      `json:"bay_id"`
+	FitsInBay            bool        `json:"fits_in_bay"`
+	FitsInFuselage       bool        `json:"fits_in_fuselage"`
+	TotalOrdnanceMassKg  float64     `json:"total_ordnance_mass_kg"`
+	BayVolumeM3          float64     `json:"bay_volume_m3"`
+	PackingFillFraction  float64     `json:"packing_fill_fraction"`
+	ReleaseCGShiftCAD    math3d.Vec3 `json:"release_cg_shift_cad_m"`  // CG shift of aircraft when bay empties
+	ExternalDeltaCD0     float64     `json:"external_delta_cd0"`      // Drag penalty saved by internal carriage
+	ExternalDeltaRCSM2   float64     `json:"external_delta_rcs_m2"`   // Frontal RCS saved by internal carriage [m^2]
+	ExternalRCSPenaltyDB float64     `json:"external_rcs_penalty_db"` // dB increase if carried externally over cleanRCSM2
+	Issues               []string    `json:"issues,omitempty"`
 }
 
 // ValidateLoadout checks 3D ordnance fit inside bay, verifies bay containment inside

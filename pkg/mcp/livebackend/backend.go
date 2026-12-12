@@ -29,31 +29,31 @@ import (
 	"github.com/Ingeniumware/aperture/pkg/geom/component"
 	geomio "github.com/Ingeniumware/aperture/pkg/geom/io"
 	"github.com/Ingeniumware/aperture/pkg/geom/mesh"
-	"github.com/Ingeniumware/gongjang-core/pkg/geom/nurbs"
 	"github.com/Ingeniumware/aperture/pkg/hardware"
 	"github.com/Ingeniumware/aperture/pkg/kinematics"
 	"github.com/Ingeniumware/aperture/pkg/livery"
 	"github.com/Ingeniumware/aperture/pkg/mcp"
 	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/gongjang-core/pkg/plm"
 	radarbridge "github.com/Ingeniumware/aperture/pkg/radar/bridge"
 	"github.com/Ingeniumware/aperture/pkg/refdata"
 	"github.com/Ingeniumware/aperture/pkg/storage"
+	"github.com/Ingeniumware/gongjang-core/pkg/geom/nurbs"
+	"github.com/Ingeniumware/gongjang-core/pkg/plm"
 )
 
 // LiveBackend fulfills mcp.EngineBackend backed by all real Aperture kernels.
 type LiveBackend struct {
 	*mcp.HeadlessBackend
 
-	mu              sync.RWMutex
-	lastTrim        map[string]any
-	lastEigen       map[string]any
-	lastVLM         *l2.Solution
-	lastAeroDB      map[string]any
-	revModels       map[model.RevisionID]*model.AircraftModel
-	activeLivery    *livery.LiverySpec
-	activeRig       *kinematics.RigState
-	activeHardware  *hardware.HardwareLayout
+	mu               sync.RWMutex
+	lastTrim         map[string]any
+	lastEigen        map[string]any
+	lastVLM          *l2.Solution
+	lastAeroDB       map[string]any
+	revModels        map[model.RevisionID]*model.AircraftModel
+	activeLivery     *livery.LiverySpec
+	activeRig        *kinematics.RigState
+	activeHardware   *hardware.HardwareLayout
 	ecnStore         *plm.ECNStore
 	airframeComments *airframevcs.CommentStore
 	lastVerifiedRev  model.RevisionID
@@ -62,7 +62,7 @@ type LiveBackend struct {
 // New creates a fully wired LiveBackend.
 func New() *LiveBackend {
 	lb := &LiveBackend{
-		HeadlessBackend: mcp.NewHeadlessBackend(),
+		HeadlessBackend:  mcp.NewHeadlessBackend(),
 		revModels:        make(map[model.RevisionID]*model.AircraftModel),
 		ecnStore:         plm.NewECNStore(),
 		airframeComments: airframevcs.NewCommentStore(),

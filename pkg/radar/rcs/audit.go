@@ -6,8 +6,8 @@ import (
 	"sort"
 
 	"github.com/Ingeniumware/aperture/pkg/geom/mesh"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 // EdgeAlignBin groups planform leading/trailing edge segments within +/- 3 deg of AngleDeg.

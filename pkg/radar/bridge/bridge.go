@@ -11,7 +11,6 @@ import (
 	"github.com/Ingeniumware/aperture/pkg/atmo"
 	"github.com/Ingeniumware/aperture/pkg/geom/component"
 	"github.com/Ingeniumware/aperture/pkg/geom/mesh"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/aperture/pkg/model"
 	"github.com/Ingeniumware/aperture/pkg/prop"
 	"github.com/Ingeniumware/aperture/pkg/radar/aesa"
@@ -20,6 +19,7 @@ import (
 	"github.com/Ingeniumware/aperture/pkg/radar/iwb"
 	"github.com/Ingeniumware/aperture/pkg/radar/ram"
 	"github.com/Ingeniumware/aperture/pkg/radar/rcs"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 const deg2Rad = math.Pi / 180.0
@@ -287,10 +287,10 @@ func Build5thGenStealthFighter() (*model.AircraftModel, error) {
 			Architecture: "fbw_ndi",
 		},
 		Manufacturing: model.ManufacturingSpec{
-			PartNumberPrefix: "AS-REF5",
-			CageCode:         "AERO5",
-			Standard:         "ASME_Y14_5_2018",
-			MinTEThicknessM:  0.0008,
+			PartNumberPrefix:  "AS-REF5",
+			CageCode:          "AERO5",
+			Standard:          "ASME_Y14_5_2018",
+			MinTEThicknessM:   0.0008,
 			DefaultProfileTol: 0.00025,
 		},
 	}
@@ -418,16 +418,16 @@ func BuildAircraftPanelMesh(m *model.AircraftModel) (*mesh.PanelMesh, error) {
 
 // FighterEvalConfig configures the integrated military radar/stealth/IR/BVR evaluation.
 type FighterEvalConfig struct {
-	FreqHz        float64                `json:"freq_hz"`        // RCS/AESA frequency [Hz] (default 10 GHz)
-	AltM          float64                `json:"alt_m"`          // Evaluation altitude [m] (default 10000 m)
-	Mach          float64                `json:"mach"`           // Evaluation Mach (default 0.90)
-	PLA           float64                `json:"pla"`            // Throttle PLA [0..1 dry, 1..2 AB] (default 1.0 Mil)
-	SweepStepDeg  float64                `json:"sweep_step_deg"` // Azimuth sweep step [deg] (default 5.0)
-	RAMStack      *ram.Stack             `json:"-"`              // Airframe RAM coating (nil => PEC)
-	EdgeRAMFactor float64                `json:"edge_ram_factor"`
-	RadarOverride *aesa.RadarSpec        `json:"-"` // Optional override; auto-fitted if nil
-	IWB           *iwb.BaySpec           `json:"-"`
-	Loadout       []iwb.LoadoutEntry     `json:"-"`
+	FreqHz        float64                 `json:"freq_hz"`        // RCS/AESA frequency [Hz] (default 10 GHz)
+	AltM          float64                 `json:"alt_m"`          // Evaluation altitude [m] (default 10000 m)
+	Mach          float64                 `json:"mach"`           // Evaluation Mach (default 0.90)
+	PLA           float64                 `json:"pla"`            // Throttle PLA [0..1 dry, 1..2 AB] (default 1.0 Mil)
+	SweepStepDeg  float64                 `json:"sweep_step_deg"` // Azimuth sweep step [deg] (default 5.0)
+	RAMStack      *ram.Stack              `json:"-"`              // Airframe RAM coating (nil => PEC)
+	EdgeRAMFactor float64                 `json:"edge_ram_factor"`
+	RadarOverride *aesa.RadarSpec         `json:"-"` // Optional override; auto-fitted if nil
+	IWB           *iwb.BaySpec            `json:"-"`
+	Loadout       []iwb.LoadoutEntry      `json:"-"`
 	Threats       []engagement.ThreatSpec `json:"-"`
 }
 
@@ -445,7 +445,7 @@ func DefaultStealthEvalConfig() FighterEvalConfig {
 		IWB: &iwb.BaySpec{
 			ID: "main_iwb", Name: "Ventral Main Weapons Bay",
 			OriginCAD: math3d.Vec3{X: 7.2, Y: 0, Z: -0.65},
-			LengthM: 4.30, WidthM: 2.35, DepthM: 0.65, ClearanceM: 0.05, MaxPayloadKg: 2500,
+			LengthM:   4.30, WidthM: 2.35, DepthM: 0.65, ClearanceM: 0.05, MaxPayloadKg: 2500,
 		},
 		Loadout: []iwb.LoadoutEntry{{Ordnance: lib["AIM-120D"], Count: 4}},
 	}

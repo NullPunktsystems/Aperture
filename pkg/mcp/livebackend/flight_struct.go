@@ -12,11 +12,11 @@ import (
 	flightbridge "github.com/Ingeniumware/aperture/pkg/flight/bridge"
 	"github.com/Ingeniumware/aperture/pkg/hardware"
 	"github.com/Ingeniumware/aperture/pkg/mass"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/aperture/pkg/mission"
 	"github.com/Ingeniumware/aperture/pkg/model"
 	"github.com/Ingeniumware/aperture/pkg/prop"
 	"github.com/Ingeniumware/aperture/pkg/structures"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 func (lb *LiveBackend) handleEngineConfigure(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {

@@ -11,9 +11,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/aperture/pkg/mdao"
 	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 // ServerConfig configures an Aperture MCP Server instance.
@@ -819,11 +819,11 @@ func RecomputeReferenceGeom(m *model.AircraftModel) {
 		return
 	}
 	type wingMetrics struct {
-		area  float64
-		span  float64
-		mac   float64
-		macLE math3d.Vec3
-		isMain bool
+		area    float64
+		span    float64
+		mac     float64
+		macLE   math3d.Vec3
+		isMain  bool
 		isVStab bool
 	}
 	computeWing := func(w model.WingSpec) (wingMetrics, bool) {

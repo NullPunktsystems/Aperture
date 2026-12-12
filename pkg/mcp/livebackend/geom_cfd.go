@@ -19,9 +19,9 @@ import (
 	geomio "github.com/Ingeniumware/aperture/pkg/geom/io"
 	"github.com/Ingeniumware/aperture/pkg/geom/mesh"
 	"github.com/Ingeniumware/aperture/pkg/hardware"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/aperture/pkg/mcp"
 	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 func vec3Arg(args map[string]any, key string) math3d.Vec3 {

@@ -5,6 +5,8 @@
 package ram
 
 import (
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/cmplx"
@@ -12,8 +14,8 @@ import (
 
 // Physical electromagnetic constants (exact SI 2019 definitions).
 const (
-	SpeedOfLight = 299792458.0            // c0 [m/s]
-	Mu0          = 4e-7 * math.Pi         // Vacuum permeability [H/m]
+	SpeedOfLight = 299792458.0    // c0 [m/s]
+	Mu0          = 4e-7 * math.Pi // Vacuum permeability [H/m]
 	Eps0         = 1.0 / (Mu0 * SpeedOfLight * SpeedOfLight)
 	Eta0         = Mu0 * SpeedOfLight // Free-space wave impedance ~376.730313668 [Ohm]
 )
@@ -40,16 +42,32 @@ type BandSpec struct {
 	CenterHz  float64 `json:"center_hz"`
 }
 
-// IEEEBands maps each IEEE radar band to its standard frequency limits.
-var IEEEBands = map[Band]BandSpec{
-	BandVHF: {Band: BandVHF, MinFreqHz: 30e6, MaxFreqHz: 300e6, CenterHz: 150e6},
-	BandUHF: {Band: BandUHF, MinFreqHz: 300e6, MaxFreqHz: 1e9, CenterHz: 450e6},
-	BandL:   {Band: BandL, MinFreqHz: 1e9, MaxFreqHz: 2e9, CenterHz: 1.3e9},
-	BandS:   {Band: BandS, MinFreqHz: 2e9, MaxFreqHz: 4e9, CenterHz: 3.0e9},
-	BandC:   {Band: BandC, MinFreqHz: 4e9, MaxFreqHz: 8e9, CenterHz: 5.6e9},
-	BandX:   {Band: BandX, MinFreqHz: 8e9, MaxFreqHz: 12e9, CenterHz: 10.0e9},
-	BandKu:  {Band: BandKu, MinFreqHz: 12e9, MaxFreqHz: 18e9, CenterHz: 15.0e9},
-	BandKa:  {Band: BandKa, MinFreqHz: 26.5e9, MaxFreqHz: 40e9, CenterHz: 35.0e9},
+//go:embed data/ieee_bands.json
+var ieeeBandsJSON []byte
+
+//go:embed data/ram_stacks.json
+var ramStacksJSON []byte
+
+// IEEEBands maps each IEEE radar band to its standard frequency limits (data/ieee_bands.json).
+var IEEEBands = func() map[Band]BandSpec {
+	var bands map[Band]BandSpec
+	if err := json.Unmarshal(ieeeBandsJSON, &bands); err != nil {
+		panic(fmt.Sprintf("ram: invalid data/ieee_bands.json: %v", err))
+	}
+	return bands
+}()
+
+// presetStack returns a fresh copy of the named stack from data/ram_stacks.json.
+func presetStack(key string) *Stack {
+	var stacks map[string]*Stack
+	if err := json.Unmarshal(ramStacksJSON, &stacks); err != nil {
+		panic(fmt.Sprintf("ram: invalid data/ram_stacks.json: %v", err))
+	}
+	s, ok := stacks[key]
+	if !ok {
+		panic(fmt.Sprintf("ram: missing preset %q in data/ram_stacks.json", key))
+	}
+	return s
 }
 
 // Wavelength returns the free-space wavelength lambda0 = c0 / f [m].
@@ -79,8 +97,8 @@ func BandForFreq(freqHz float64) Band {
 	return BandKa
 }
 
-// Material defines frequency-dependent complex relative permittivity eps_r(f) = eps' - j*eps''
-// and permeability mu_r(f) = mu' - j*mu'' using physics-based Debye dielectric relaxation,
+// Material defines frequency-dependent complex relative permittivity eps_r(f) = eps' - j*eps”
+// and permeability mu_r(f) = mu' - j*mu” using physics-based Debye dielectric relaxation,
 // DC conductivity sigma, and Snoek/Lorentz magnetic ferrite dispersion.
 //
 // Convention: time-harmonic factor exp(+j*omega*t), so passive lossy media have
@@ -89,17 +107,17 @@ type Material struct {
 	Name string `json:"name"`
 
 	// Static/high-frequency permittivity & Debye relaxation.
-	EpsInf      float64 `json:"eps_inf"`       // High-frequency real permittivity (>= 1)
-	EpsStatic   float64 `json:"eps_static"`    // Low-frequency real permittivity (>= EpsInf)
-	EpsRelaxHz  float64 `json:"eps_relax_hz"`  // Debye relaxation frequency [Hz] (0 = non-dispersive)
-	LossTanE    float64 `json:"loss_tan_e"`    // Constant dielectric loss tangent tan(delta_e)
-	SigmaSPerM  float64 `json:"sigma_s_per_m"` // Bulk electrical conductivity [S/m]
+	EpsInf     float64 `json:"eps_inf"`       // High-frequency real permittivity (>= 1)
+	EpsStatic  float64 `json:"eps_static"`    // Low-frequency real permittivity (>= EpsInf)
+	EpsRelaxHz float64 `json:"eps_relax_hz"`  // Debye relaxation frequency [Hz] (0 = non-dispersive)
+	LossTanE   float64 `json:"loss_tan_e"`    // Constant dielectric loss tangent tan(delta_e)
+	SigmaSPerM float64 `json:"sigma_s_per_m"` // Bulk electrical conductivity [S/m]
 
 	// Magnetic permeability & Snoek/Debye magnetic dispersion (carbonyl iron / ferrite).
-	MuInf      float64 `json:"mu_inf"`       // High-frequency real permeability (typically 1.0)
-	MuStatic   float64 `json:"mu_static"`    // Low-frequency real permeability (>= MuInf)
-	MuRelaxHz  float64 `json:"mu_relax_hz"`  // Magnetic relaxation/resonance frequency [Hz]
-	LossTanM   float64 `json:"loss_tan_m"`   // Constant magnetic loss tangent tan(delta_m)
+	MuInf     float64 `json:"mu_inf"`      // High-frequency real permeability (typically 1.0)
+	MuStatic  float64 `json:"mu_static"`   // Low-frequency real permeability (>= MuInf)
+	MuRelaxHz float64 `json:"mu_relax_hz"` // Magnetic relaxation/resonance frequency [Hz]
+	LossTanM  float64 `json:"loss_tan_m"`  // Constant magnetic loss tangent tan(delta_m)
 }
 
 // ComplexEpsMu evaluates (eps_r, mu_r) at freqHz under the exp(+j*omega*t) convention
@@ -184,10 +202,10 @@ type Stack struct {
 type Response struct {
 	FreqHz        float64    `json:"freq_hz"`
 	ThetaIncRad   float64    `json:"theta_inc_rad"`
-	RTE           complex128 `json:"-"` // TE (s-pol) complex electric-field reflection coefficient
-	RTM           complex128 `json:"-"` // TM (p-pol) complex electric-field reflection coefficient
-	TTE           complex128 `json:"-"` // TE complex transmission coefficient (0 if PEC-backed)
-	TTM           complex128 `json:"-"` // TM complex transmission coefficient (0 if PEC-backed)
+	RTE           complex128 `json:"-"`               // TE (s-pol) complex electric-field reflection coefficient
+	RTM           complex128 `json:"-"`               // TM (p-pol) complex electric-field reflection coefficient
+	TTE           complex128 `json:"-"`               // TE complex transmission coefficient (0 if PEC-backed)
+	TTM           complex128 `json:"-"`               // TM complex transmission coefficient (0 if PEC-backed)
 	ReflectTEDB   float64    `json:"reflect_te_db"`   // 20*log10(|R_TE|) [dB]
 	ReflectTMDB   float64    `json:"reflect_tm_db"`   // 20*log10(|R_TM|) [dB]
 	ReflectAvgDB  float64    `json:"reflect_avg_db"`  // 10*log10(0.5*(|R_TE|^2+|R_TM|^2)) [dB]
@@ -229,11 +247,11 @@ func principalSqrtPassive(z complex128) complex128 {
 // Sign convention (standard Fresnel / IEEE):
 //   - At normal incidence on PEC: R_TE = -1, R_TM = +1 (so both polarizations invert tangential E).
 //   - Specifically, we compute ABCD in terms of tangential (E_t, H_t) where:
-//     * For TE: E_t = E_y, H_t = -H_x = (1/Z_TE) E_y => Z_TE = eta / cos(theta)
-//       Then R_TE = (Z_in - Z_0,TE) / (Z_in + Z_0,TE). On PEC (Z_in=0): R_TE = -1.
-//     * For TM: E_t = E_x, H_t = H_y = (1/Z_TM) E_x => Z_TM = eta * cos(theta)
-//       Tangential E reflection is R_Et = (Z_in - Z_0,TM) / (Z_in + Z_0,TM) = -1 on PEC.
-//       Standard Fresnel magnetic-field / IEEE TM reflection is R_TM = -R_Et = +1 on PEC.
+//   - For TE: E_t = E_y, H_t = -H_x = (1/Z_TE) E_y => Z_TE = eta / cos(theta)
+//     Then R_TE = (Z_in - Z_0,TE) / (Z_in + Z_0,TE). On PEC (Z_in=0): R_TE = -1.
+//   - For TM: E_t = E_x, H_t = H_y = (1/Z_TM) E_x => Z_TM = eta * cos(theta)
+//     Tangential E reflection is R_Et = (Z_in - Z_0,TM) / (Z_in + Z_0,TM) = -1 on PEC.
+//     Standard Fresnel magnetic-field / IEEE TM reflection is R_TM = -R_Et = +1 on PEC.
 func (s *Stack) Evaluate(freqHz, thetaIncRad float64) Response {
 	if thetaIncRad < 0 {
 		thetaIncRad = -thetaIncRad
@@ -494,110 +512,26 @@ func JaumannAbsorber(centerFreqHz float64, nLayers int) *Stack {
 // CarbonylIronRAM constructs a thin elastomeric magnetic ferrite / carbonyl-iron
 // RAM coating (typical military fighter tactical paint / iron-ball paint).
 func CarbonylIronRAM(thicknessM float64) *Stack {
-	if thicknessM <= 0 {
-		thicknessM = 0.0018 // 1.8 mm tuned near X-band
+	s := presetStack("carbonyl_iron") // default 1.8 mm tuned near X-band
+	if thicknessM > 0 {
+		s.Layers[0].ThicknessM = thicknessM
 	}
-	return &Stack{
-		Name:    fmt.Sprintf("Carbonyl-Iron Magnetic RAM (%.2f mm)", thicknessM*1e3),
-		Backing: BackingPEC,
-		Layers: []Layer{
-			{
-				Name:       "Carbonyl-Iron Elastomer",
-				ThicknessM: thicknessM,
-				Material: Material{
-					Name:       "CIP-Elastomer-65vol",
-					EpsInf:     10.5,
-					EpsStatic:  12.5,
-					EpsRelaxHz: 25e9,
-					LossTanE:   0.08,
-					MuInf:      1.0,
-					MuStatic:   4.2,
-					MuRelaxHz:  3.8e9,
-					LossTanM:   0.12,
-				},
-			},
-		},
-	}
+	s.Name = fmt.Sprintf("Carbonyl-Iron Magnetic RAM (%.2f mm)", s.Layers[0].ThicknessM*1e3)
+	return s
 }
 
 // BroadbandStealthRAM constructs a 3-layer graded 5th-gen fighter RAS/RAM stack
 // (low-eps polyurethane topcoat + tapered carbon resistive sheet + low-eps syntactic
 // spacer + magnetic ferrite base) delivering >15 dB X-band reduction (~4.0 mm total).
 func BroadbandStealthRAM() *Stack {
-	return &Stack{
-		Name:    "5th-Gen Graded Broadband RAM/RAS (4.0 mm)",
-		Backing: BackingPEC,
-		Layers: []Layer{
-			{
-				Name:       "Impedance-Matched Polyurethane Topcoat",
-				ThicknessM: 0.0003,
-				Material: Material{
-					Name:      "Low-Eps Weathering Topcoat",
-					EpsInf:    2.0,
-					EpsStatic: 2.1,
-					LossTanE:  0.02,
-					MuInf:     1.0,
-					MuStatic:  1.0,
-				},
-			},
-			{
-				Name:               "Tapered Carbon Resistive Sheet",
-				SheetResistanceOhm: 1.15 * Eta0,
-				ThicknessM:         0.0025,
-				Material: Material{
-					Name:      "Syntactic Foam Dielectric Spacer",
-					EpsInf:    1.8,
-					EpsStatic: 1.9,
-					LossTanE:  0.04,
-					MuInf:     1.0,
-					MuStatic:  1.0,
-				},
-			},
-			{
-				Name:       "Magnetic Ferrite Base Absorber",
-				ThicknessM: 0.0012,
-				Material: Material{
-					Name:       "NiZn-Carbonyl Ferrite Base",
-					EpsInf:     6.5,
-					EpsStatic:  7.5,
-					EpsRelaxHz: 28e9,
-					LossTanE:   0.10,
-					MuInf:      1.0,
-					MuStatic:   4.5,
-					MuRelaxHz:  5.0e9,
-					LossTanM:   0.18,
-				},
-			},
-		},
-	}
+	return presetStack("broadband_stealth")
 }
 
 // ITOGoldCanopy models an Indium-Tin-Oxide / vapor-deposited gold canopy film
 // (Rs ~ 15 Ohm/sq) that prevents X-band radar penetration into the cockpit cavity
 // while preserving optical visibility.
 func ITOGoldCanopy() *Stack {
-	return &Stack{
-		Name:    "ITO/Gold Stealth Canopy Coating (15 Ohm/sq)",
-		Backing: BackingFreeSpace,
-		Layers: []Layer{
-			{
-				Name:               "ITO/Gold Conductive Film",
-				SheetResistanceOhm: 15.0,
-			},
-			{
-				Name:       "Polycarbonate Canopy Transparency",
-				ThicknessM: 0.012,
-				Material: Material{
-					Name:      "Aerospace Polycarbonate",
-					EpsInf:    2.9,
-					EpsStatic: 2.9,
-					LossTanE:  0.008,
-					MuInf:     1.0,
-					MuStatic:  1.0,
-				},
-			},
-		},
-	}
+	return presetStack("ito_gold_canopy")
 }
 
 // QuartzRadome constructs a half-wave monolithic fused-quartz/cyanate-ester nose radome

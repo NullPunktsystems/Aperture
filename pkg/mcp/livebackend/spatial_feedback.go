@@ -8,8 +8,8 @@ import (
 
 	"github.com/Ingeniumware/aperture/pkg/blueprint/dfm"
 	"github.com/Ingeniumware/aperture/pkg/hardware"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 const stdGravityMPS2 = 9.80665

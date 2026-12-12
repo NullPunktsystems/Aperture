@@ -126,19 +126,19 @@ func AtmosphericTransmittance(b Band, rangeM, altM, relHumidity float64) float64
 
 // TargetConfig describes the aircraft thermal & geometric parameters for IR signature analysis.
 type TargetConfig struct {
-	AltM            float64    `json:"alt_m"`             // Altitude [m]
-	Mach            float64    `json:"mach"`              // Flight Mach number
-	RelHumidity     float64    `json:"rel_humidity"`      // Relative humidity [0..1]
-	WetAreaM2       float64    `json:"wet_area_m2"`       // Airframe wetted area [m^2]
-	SkinEmissivity  float64    `json:"skin_emissivity"`   // Airframe IR emissivity (0.85 standard, 0.55 low-IR topcoat)
-	NozzleType      NozzleType `json:"nozzle_type"`       // axisymmetric or stealth_2d
-	NozzleExitArea  float64    `json:"nozzle_exit_area"`  // Total engine nozzle exit area [m^2]
-	NozzleTempK     float64    `json:"nozzle_temp_k"`     // Hot tailpipe/nozzle metal wall temp [K]
-	NozzleEmiss     float64    `json:"nozzle_emissivity"` // Nozzle emissivity (~0.85)
-	PlumeTempK      float64    `json:"plume_temp_k"`      // Core exhaust plume temp [K] (e.g. 850 K mil, 1850 K AB)
-	PlumeLengthM    float64    `json:"plume_length_m"`    // Effective hot plume length [m]
-	PlumeEmiss      float64    `json:"plume_emissivity"`  // Band-effective gas emissivity (~0.18 dry, 0.35 AB)
-	AfterburnerOn   bool       `json:"afterburner_on"`
+	AltM           float64    `json:"alt_m"`             // Altitude [m]
+	Mach           float64    `json:"mach"`              // Flight Mach number
+	RelHumidity    float64    `json:"rel_humidity"`      // Relative humidity [0..1]
+	WetAreaM2      float64    `json:"wet_area_m2"`       // Airframe wetted area [m^2]
+	SkinEmissivity float64    `json:"skin_emissivity"`   // Airframe IR emissivity (0.85 standard, 0.55 low-IR topcoat)
+	NozzleType     NozzleType `json:"nozzle_type"`       // axisymmetric or stealth_2d
+	NozzleExitArea float64    `json:"nozzle_exit_area"`  // Total engine nozzle exit area [m^2]
+	NozzleTempK    float64    `json:"nozzle_temp_k"`     // Hot tailpipe/nozzle metal wall temp [K]
+	NozzleEmiss    float64    `json:"nozzle_emissivity"` // Nozzle emissivity (~0.85)
+	PlumeTempK     float64    `json:"plume_temp_k"`      // Core exhaust plume temp [K] (e.g. 850 K mil, 1850 K AB)
+	PlumeLengthM   float64    `json:"plume_length_m"`    // Effective hot plume length [m]
+	PlumeEmiss     float64    `json:"plume_emissivity"`  // Band-effective gas emissivity (~0.18 dry, 0.35 AB)
+	AfterburnerOn  bool       `json:"afterburner_on"`
 }
 
 // IRSTSpec characterizes a passive airborne Infrared Search & Track (IRST) sensor.
@@ -172,9 +172,9 @@ type AspectSignature struct {
 type SignatureReport struct {
 	Band         Band              `json:"band"`
 	SkinTempK    float64           `json:"skin_temp_k"`
-	NoseOn       AspectSignature   `json:"nose_on"`  // 0 deg
-	Beam         AspectSignature   `json:"beam"`     // 90 deg
-	TailOn       AspectSignature   `json:"tail_on"`  // 180 deg
+	NoseOn       AspectSignature   `json:"nose_on"` // 0 deg
+	Beam         AspectSignature   `json:"beam"`    // 90 deg
+	TailOn       AspectSignature   `json:"tail_on"` // 180 deg
 	PolarSamples []AspectSignature `json:"polar_samples"`
 }
 

@@ -7,12 +7,12 @@ import (
 	"testing"
 
 	"github.com/Ingeniumware/aperture/pkg/blueprint/dfm"
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
 	"github.com/Ingeniumware/aperture/pkg/hardware"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/aperture/pkg/model"
 	radarbridge "github.com/Ingeniumware/aperture/pkg/radar/bridge"
 	"github.com/Ingeniumware/aperture/pkg/refdata"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 func loadAll5RefJets(t *testing.T) map[string]*model.AircraftModel {

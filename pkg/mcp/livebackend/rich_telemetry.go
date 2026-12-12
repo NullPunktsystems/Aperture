@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/Ingeniumware/aperture/pkg/hardware"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 // FuselageStationProfileSample reports the primary fuselage skin envelope at a
@@ -1183,10 +1183,10 @@ func (lb *LiveBackend) handleAircraftInspect(_ context.Context, m *model.Aircraf
 			"mac_m":          m.Ref.CRef,
 			"moment_ref_cad": []float64{m.Ref.MRCCAD.X, m.Ref.MRCCAD.Y, m.Ref.MRCCAD.Z},
 		},
-		"wings":                   wings,
-		"fuselages":               fuselages,
-		"controls":                controls,
-		"propulsion":              propulsion,
+		"wings":                     wings,
+		"fuselages":                 fuselages,
+		"controls":                  controls,
+		"propulsion":                propulsion,
 		"buildability":              buildSummary,
 		"physics_pulse":             pulse,
 		"component_envelopes":       rt.ComponentEnvelopes,
