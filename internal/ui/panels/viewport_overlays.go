@@ -21,7 +21,6 @@ import (
 	"gioui.org/widget/material"
 
 	"github.com/Ingeniumware/aperture/internal/ui/app"
-	"github.com/Ingeniumware/aperture/pkg/render/scene"
 	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
@@ -141,6 +140,9 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 	}
 	pal := makeCADOverlayPalette(th)
 
+	if p.isSceneEmpty() && !flightHUDActive {
+		p.drawEmptySceneOriginZAxis(gtx, th, cam, pal, physW, physH)
+	}
 	if p.ctrl.Viewport.BlueprintPlane.Active && p.ctrl.Viewport.BlueprintPlane.Image != nil {
 		p.drawBlueprintPlaneOverlay(gtx, th, cam, pal, physW, physH)
 	}
@@ -624,54 +626,166 @@ func (p *ViewportPanel) drawLiveOrientationCube(
 	cubeArea.Pop()
 }
 
-// drawTransformGizmoOverlay draws ONE ultra-crisp, modern Blender/Flyout-style
-// thin RGB 3D CAD gizmo (2.5px shafts, sharp flat arrowheads, translucent XY/XZ/YZ
-// planar move squares, crisp circular X/Y/Z tip badges, orthogonal 3D rotation arcs
-// in Rotate mode, and white/orange central pivot ring) plus compact pivot/precision controls.
-func (p *ViewportPanel) drawTransformGizmoOverlay(
+const (
+	gizmoHitNone    = -1
+	gizmoHitAxisX   = 0
+	gizmoHitAxisY   = 1
+	gizmoHitAxisZ   = 2
+	gizmoHitPlaneXY = 3
+	gizmoHitPlaneXZ = 4
+	gizmoHitPlaneYZ = 5
+)
+
+type activeGizmoGeometry struct {
+	valid    bool
+	origin   math3d.Vec3
+	originPt f32.Point
+	axisLen  float64
+	basis    [3]math3d.Vec3
+	tipPts   [3]f32.Point
+	tipOK    [3]bool
+	badgePts [3]f32.Point
+	badgeOK  [3]bool
+	isScale  bool
+	isRotate bool
+	mode     string
+}
+
+type gizmoPlaneQuad struct {
+	hitID int
+	a, b  int
+	pts   [4]f32.Point
+	ok    bool
+}
+
+func (p *ViewportPanel) isSceneEmpty() bool {
+	if p == nil || p.ctrl == nil {
+		return false
+	}
+	sc := p.ctrl.Scene()
+	if sc == nil {
+		return true
+	}
+	hasPrimary := sc.Primary != nil && !sc.Primary.BBox.IsEmpty()
+	hasHW := len(sc.HardwareParts) > 0
+	return !hasPrimary && !hasHW
+}
+
+func (p *ViewportPanel) drawEmptySceneOriginZAxis(
 	gtx layout.Context,
 	th *theme.Theme,
 	cam camera.State,
 	pal cadOverlayPalette,
-	physW, physH, bottomReservedPx int,
+	physW, physH int,
 ) {
-	hasSel := p.ctrl.SelectedComp > 0 || p.ctrl.SelectedHardwareID != ""
-	if !hasSel {
+	pOrig, okOrig := projectWorldToScreen(cam, math3d.Vec3{}, physW, physH)
+	pPos, okPos := projectWorldToScreen(cam, math3d.Vec3{Z: 4.0}, physW, physH)
+	pNeg, okNeg := projectWorldToScreen(cam, math3d.Vec3{Z: -2.0}, physW, physH)
+	if !okOrig {
 		return
 	}
+	if okNeg {
+		var neg clip.Path
+		neg.Begin(gtx.Ops)
+		neg.MoveTo(pNeg)
+		neg.LineTo(pOrig)
+		paint.FillShape(gtx.Ops, color.NRGBA{R: 0x4A, G: 0x8F, B: 0xE7, A: 0x40}, clip.Stroke{Path: neg.End(), Width: 1.2}.Op())
+	}
+	if okPos {
+		var pos clip.Path
+		pos.Begin(gtx.Ops)
+		pos.MoveTo(pOrig)
+		pos.LineTo(pPos)
+		paint.FillShape(gtx.Ops, color.NRGBA{R: 0x4A, G: 0x8F, B: 0xE7, A: 0x98}, clip.Stroke{Path: pos.End(), Width: 1.4}.Op())
+		for _, zTick := range []float64{1.0, 2.0, 3.0} {
+			if tp, ok := projectWorldToScreen(cam, math3d.Vec3{Z: zTick}, physW, physH); ok {
+				var tick clip.Path
+				tick.Begin(gtx.Ops)
+				tick.MoveTo(f32.Pt(tp.X-3, tp.Y))
+				tick.LineTo(f32.Pt(tp.X+3, tp.Y))
+				paint.FillShape(gtx.Ops, color.NRGBA{R: 0x4A, G: 0x8F, B: 0xE7, A: 0x88}, clip.Stroke{Path: tick.End(), Width: 1.1}.Op())
+			}
+		}
+		lx := clampInt(int(pPos.X)+5, 4, physW-20)
+		ly := clampInt(int(pPos.Y)-8, 4, physH-16)
+		drawOverlayText(gtx, th, "Z", lx, ly, unit.Sp(12), color.NRGBA{R: 0x6A, G: 0xAC, B: 0xF8, A: 0xCC})
+	}
+	drawFilledCircle(gtx.Ops, pOrig, 2.5, pal.steelBlue)
+}
+
+func (p *ViewportPanel) selectedGizmoOrigin() (math3d.Vec3, bool) {
+	if p == nil || p.ctrl == nil {
+		return math3d.Vec3{}, false
+	}
+	if p.ctrl.SelectedHardwareID != "" && p.ctrl.LiveHardware != nil {
+		if it := p.ctrl.LiveHardware.Find(p.ctrl.SelectedHardwareID); it != nil {
+			return it.PositionCAD, true
+		}
+	}
+	if p.ctrl.SelectedComp > 0 {
+		if cur := p.ctrl.Store.Snapshot(); cur != nil {
+			sel := int(p.ctrl.SelectedComp)
+			nFus := len(cur.Geometry.Fuselages)
+			if sel <= nFus {
+				f := cur.Geometry.Fuselages[sel-1]
+				if len(f.Sections) > 0 {
+					mid := f.Sections[len(f.Sections)/2]
+					return math3d.Vec3{X: f.OriginCAD.X + mid.StationX, Y: f.OriginCAD.Y, Z: f.OriginCAD.Z + mid.CenterZ}, true
+				}
+				return f.OriginCAD, true
+			}
+			if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
+				return cur.Geometry.Wings[wIdx].OriginCAD, true
+			}
+		}
+	}
+	if info := p.ctrl.ResolvePartInspectInfo(); info.Valid && !info.IsHover {
+		return info.Pivot, true
+	}
+	return math3d.Vec3{}, false
+}
+
+// resolveActiveGizmoGeometry is the single shared geometry resolver used by BOTH
+// drawTransformGizmoOverlay and 2D pointer hit-testing/hover (works in Select,
+// Move, Scale, and Rotate tools even when sc.Gizmo == nil or !sc.Gizmo.Visible).
+func (p *ViewportPanel) resolveActiveGizmoGeometry(cam camera.State, physW, physH int) activeGizmoGeometry {
+	if p == nil || p.ctrl == nil || physW < 2 || physH < 2 {
+		return activeGizmoGeometry{}
+	}
+	if !p.ctrl.GizmoOverlayVisible() {
+		return activeGizmoGeometry{}
+	}
+	hasSel := p.ctrl.SelectedComp > 0 || p.ctrl.SelectedHardwareID != ""
+	if !hasSel {
+		return activeGizmoGeometry{}
+	}
+
 	sc := p.ctrl.Scene()
 	var origin math3d.Vec3
 	axisLen := clampF64(cam.Distance*0.13, 0.75, 2.6)
+	fromVisibleSceneGizmo := false
 	if sc != nil && sc.Gizmo != nil && sc.Gizmo.Visible {
 		origin = sc.Gizmo.Origin
 		if sc.Gizmo.Scale > 0 {
 			axisLen = sc.Gizmo.Scale
 		}
+		fromVisibleSceneGizmo = true
+	} else if pivot, ok := p.selectedGizmoOrigin(); ok {
+		origin = pivot
 	} else if info := p.ctrl.ResolvePartInspectInfo(); info.Valid {
 		origin = info.Pivot
 	} else {
-		return
+		return activeGizmoGeometry{}
+	}
+
+	if !fromVisibleSceneGizmo && p.gizmoAxis >= 0 && p.gizmoMode == "move" {
+		origin = origin.Add(p.gizmoPreviewDelta)
 	}
 
 	oPt, ok := projectWorldToScreen(cam, origin, physW, physH)
 	if !ok {
-		return
+		return activeGizmoGeometry{}
 	}
-
-	activeAxis := p.gizmoAxis
-	if activeAxis < 0 {
-		activeAxis = p.ctrl.ActiveGizmoAxis
-	}
-	isScale := p.ctrl.ActiveTool == "scale" || p.ctrl.GizmoMode == scene.GizmoScale
-	isRotate := p.ctrl.ActiveTool == "rotate"
-
-	// Modern RGB CAD axis colors (brighten cleanly on active drag)
-	colX := color.NRGBA{R: 0xE0, G: 0x52, B: 0x52, A: 0xFF}
-	colY := color.NRGBA{R: 0x4B, G: 0xB5, B: 0x6B, A: 0xFF}
-	colZ := color.NRGBA{R: 0x4A, G: 0x8F, B: 0xE7, A: 0xFF}
-	brightX := color.NRGBA{R: 0xFF, G: 0x76, B: 0x76, A: 0xFF}
-	brightY := color.NRGBA{R: 0x6E, G: 0xDF, B: 0x90, A: 0xFF}
-	brightZ := color.NRGBA{R: 0x74, G: 0xB4, B: 0xFF, A: 0xFF}
 
 	basis := [3]math3d.Vec3{
 		{X: 1},
@@ -687,105 +801,375 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 		}
 	}
 
+	mode := p.activeGizmoMode()
+	g := activeGizmoGeometry{
+		valid:    true,
+		origin:   origin,
+		originPt: oPt,
+		axisLen:  axisLen,
+		basis:    basis,
+		isScale:  mode == "scale",
+		isRotate: mode == "rotate",
+		mode:     mode,
+	}
+
+	for i := 0; i < 3; i++ {
+		tipWorld := origin.Add(basis[i].Scale(axisLen))
+		tPt, ok := projectWorldToScreen(cam, tipWorld, physW, physH)
+		if !ok {
+			continue
+		}
+		g.tipPts[i] = tPt
+		g.tipOK[i] = true
+		dx := tPt.X - oPt.X
+		dy := tPt.Y - oPt.Y
+		d := float32(math.Hypot(float64(dx), float64(dy)))
+		if d > 10 {
+			nx, ny := dx/d, dy/d
+			g.badgePts[i] = f32.Pt(tPt.X+nx*16, tPt.Y+ny*16)
+			g.badgeOK[i] = true
+		}
+	}
+	return g
+}
+
+func (g activeGizmoGeometry) planeQuads(cam camera.State, physW, physH int) [3]gizmoPlaneQuad {
+	var quads [3]gizmoPlaneQuad
+	if !g.valid || g.isScale || g.isRotate {
+		return quads
+	}
+	specs := [3]struct {
+		hitID int
+		a, b  int
+	}{
+		{gizmoHitPlaneXY, 0, 1},
+		{gizmoHitPlaneXZ, 0, 2},
+		{gizmoHitPlaneYZ, 1, 2},
+	}
+	p0 := g.axisLen * 0.14
+	p1 := g.axisLen * 0.40
+	for idx, sp := range specs {
+		da := g.basis[sp.a]
+		db := g.basis[sp.b]
+		w0 := g.origin.Add(da.Scale(p0)).Add(db.Scale(p0))
+		w1 := g.origin.Add(da.Scale(p1)).Add(db.Scale(p0))
+		w2 := g.origin.Add(da.Scale(p1)).Add(db.Scale(p1))
+		w3 := g.origin.Add(da.Scale(p0)).Add(db.Scale(p1))
+		q0, ok0 := projectWorldToScreen(cam, w0, physW, physH)
+		q1, ok1 := projectWorldToScreen(cam, w1, physW, physH)
+		q2, ok2 := projectWorldToScreen(cam, w2, physW, physH)
+		q3, ok3 := projectWorldToScreen(cam, w3, physW, physH)
+		quads[idx] = gizmoPlaneQuad{
+			hitID: sp.hitID,
+			a:     sp.a,
+			b:     sp.b,
+			pts:   [4]f32.Point{q0, q1, q2, q3},
+			ok:    ok0 && ok1 && ok2 && ok3,
+		}
+	}
+	return quads
+}
+
+func gizmoPlaneNormal(hitID int, basis [3]math3d.Vec3) math3d.Vec3 {
+	switch hitID {
+	case gizmoHitPlaneXY:
+		return basis[2]
+	case gizmoHitPlaneXZ:
+		return basis[1]
+	case gizmoHitPlaneYZ:
+		return basis[0]
+	default:
+		return math3d.Vec3{Z: 1}
+	}
+}
+
+func pointToSegDist2D(px, py, ax, ay, bx, by float64) float64 {
+	vx, vy := bx-ax, by-ay
+	segLen2 := vx*vx + vy*vy
+	if segLen2 < 1e-4 {
+		return math.Hypot(px-ax, py-ay)
+	}
+	t := ((px-ax)*vx + (py-ay)*vy) / segLen2
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	return math.Hypot(px-(ax+t*vx), py-(ay+t*vy))
+}
+
+func pointInConvexQuad2D(p f32.Point, q [4]f32.Point) bool {
+	var pos, neg int
+	for i := 0; i < 4; i++ {
+		a := q[i]
+		b := q[(i+1)%4]
+		cross := (b.X-a.X)*(p.Y-a.Y) - (b.Y-a.Y)*(p.X-a.X)
+		if cross > 1e-3 {
+			pos++
+		} else if cross < -1e-3 {
+			neg++
+		}
+	}
+	return (pos == 4 || neg == 4) || (pos > 0 && neg == 0) || (neg > 0 && pos == 0)
+}
+
+// hitTestActiveGizmo tests the active 3D transform gizmo in screen space against
+// projected shafts + circular X/Y/Z tip badges (20px radius), XY/XZ/YZ planar
+// squares, and 3D rotation rings (14px radius in Rotate mode).
+func (p *ViewportPanel) hitTestActiveGizmo(cam camera.State, pos f32.Point, physW, physH int) (int, bool) {
+	g := p.resolveActiveGizmoGeometry(cam, physW, physH)
+	if !g.valid {
+		return gizmoHitNone, false
+	}
+	px, py := float64(pos.X), float64(pos.Y)
+
+	if g.isRotate {
+		const ringHitRadiusPx = 14.0
+		const segs = 40
+		radius := g.axisLen * 0.88
+		bestHit := gizmoHitNone
+		bestDist := ringHitRadiusPx + 1.0
+		for i := 0; i < 3; i++ {
+			u := g.basis[(i+1)%3]
+			v := g.basis[(i+2)%3]
+			var prev f32.Point
+			hasPrev := false
+			for s := 0; s <= segs; s++ {
+				ang := float64(s) * 2.0 * math.Pi / segs
+				pt3 := g.origin.Add(u.Scale(radius * math.Cos(ang))).Add(v.Scale(radius * math.Sin(ang)))
+				cur, ok := projectWorldToScreen(cam, pt3, physW, physH)
+				if !ok {
+					hasPrev = false
+					continue
+				}
+				if hasPrev {
+					d := pointToSegDist2D(px, py, float64(prev.X), float64(prev.Y), float64(cur.X), float64(cur.Y))
+					if d <= ringHitRadiusPx && (bestHit < 0 || d < bestDist) {
+						bestHit = i
+						bestDist = d
+					}
+				}
+				prev = cur
+				hasPrev = true
+			}
+		}
+		return bestHit, bestHit >= 0
+	}
+
+	// 1. Check circular X/Y/Z tip badges first so grabbing a badge always wins.
+	const axisHitRadiusPx = 20.0
+	bestBadge := gizmoHitNone
+	bestBadgeDist := axisHitRadiusPx + 1.0
+	for i := 0; i < 3; i++ {
+		if !g.badgeOK[i] {
+			continue
+		}
+		d := math.Hypot(px-float64(g.badgePts[i].X), py-float64(g.badgePts[i].Y))
+		if d <= axisHitRadiusPx && (bestBadge < 0 || d < bestBadgeDist) {
+			bestBadge = i
+			bestBadgeDist = d
+		}
+	}
+	if bestBadge >= 0 {
+		return bestBadge, true
+	}
+
+	// 2. Check XY/XZ/YZ planar squares in Move/Select mode (offset cleanly from shafts).
+	if !g.isScale {
+		quads := g.planeQuads(cam, physW, physH)
+		for _, q := range quads {
+			if !q.ok {
+				continue
+			}
+			// Reject degenerate edge-on quads (< 16 px^2 projected area).
+			area := math.Abs(float64((q.pts[1].X-q.pts[0].X)*(q.pts[2].Y-q.pts[0].Y)-(q.pts[2].X-q.pts[0].X)*(q.pts[1].Y-q.pts[0].Y))) +
+				math.Abs(float64((q.pts[2].X-q.pts[0].X)*(q.pts[3].Y-q.pts[0].Y)-(q.pts[3].X-q.pts[0].X)*(q.pts[2].Y-q.pts[0].Y)))
+			if area < 32.0 {
+				continue
+			}
+			if pointInConvexQuad2D(pos, q.pts) {
+				return q.hitID, true
+			}
+		}
+	}
+
+	// 3. Check axis shafts all the way from origin through the tip badge (+12px).
+	bestAxis := gizmoHitNone
+	bestDist := axisHitRadiusPx + 1.0
+	for i := 0; i < 3; i++ {
+		if !g.tipOK[i] {
+			continue
+		}
+		endPt := g.tipPts[i]
+		if g.badgeOK[i] {
+			dx := g.badgePts[i].X - g.originPt.X
+			dy := g.badgePts[i].Y - g.originPt.Y
+			if L := float32(math.Hypot(float64(dx), float64(dy))); L > 1e-3 {
+				endPt = f32.Pt(g.badgePts[i].X+(dx/L)*12, g.badgePts[i].Y+(dy/L)*12)
+			} else {
+				endPt = g.badgePts[i]
+			}
+		}
+		d := pointToSegDist2D(px, py, float64(g.originPt.X), float64(g.originPt.Y), float64(endPt.X), float64(endPt.Y))
+		if d <= axisHitRadiusPx && (bestAxis < 0 || d < bestDist) {
+			bestAxis = i
+			bestDist = d
+		}
+	}
+	return bestAxis, bestAxis >= 0
+}
+
+// drawTransformGizmoOverlay draws a bold, high-contrast RGB 3D CAD gizmo
+// (5.0px/6.5px shafts with dark outline halos, 18x12px solid arrowheads,
+// translucent XY/XZ/YZ planar move squares, 11px circular X/Y/Z tip badges,
+// orthogonal 3D rotation rings in Rotate mode, hover highlight, and pivot ring).
+func (p *ViewportPanel) drawTransformGizmoOverlay(
+	gtx layout.Context,
+	th *theme.Theme,
+	cam camera.State,
+	pal cadOverlayPalette,
+	physW, physH, bottomReservedPx int,
+) {
+	g := p.resolveActiveGizmoGeometry(cam, physW, physH)
+	if !g.valid {
+		return
+	}
+	origin := g.origin
+	oPt := g.originPt
+	axisLen := g.axisLen
+
+	activeAxis := p.gizmoAxis
+	if activeAxis < 0 {
+		activeAxis = p.ctrl.ActiveGizmoAxis
+	}
+	hoverAxis := p.gizmoHoverAxis
+	isHighlighted := func(hitID int) bool {
+		return activeAxis == hitID || (activeAxis < 0 && hoverAxis == hitID)
+	}
+
+	// Bold RGB CAD axis colors + brightened hover/active colors + dark contrast halo.
+	colX := color.NRGBA{R: 0xE5, G: 0x48, B: 0x4D, A: 0xFF}
+	colY := color.NRGBA{R: 0x3D, G: 0xC2, B: 0x67, A: 0xFF}
+	colZ := color.NRGBA{R: 0x42, G: 0x90, B: 0xF5, A: 0xFF}
+	brightX := color.NRGBA{R: 0xFF, G: 0x7A, B: 0x7A, A: 0xFF}
+	brightY := color.NRGBA{R: 0x72, G: 0xEE, B: 0x98, A: 0xFF}
+	brightZ := color.NRGBA{R: 0x7C, G: 0xBC, B: 0xFF, A: 0xFF}
+	haloCol := color.NRGBA{R: 0x0C, G: 0x0E, B: 0x10, A: 0xBF}
+
 	axes := [3]struct {
 		dir    math3d.Vec3
 		col    color.NRGBA
 		bright color.NRGBA
 		label  string
 	}{
-		{basis[0], colX, brightX, "X"},
-		{basis[1], colY, brightY, "Y"},
-		{basis[2], colZ, brightZ, "Z"},
+		{g.basis[0], colX, brightX, "X"},
+		{g.basis[1], colY, brightY, "Y"},
+		{g.basis[2], colZ, brightZ, "Z"},
 	}
 
-	if isRotate {
-		// Sleek 3D orthogonal rotation arcs around X, Y, Z axes.
+	if g.isRotate {
 		for i, ax := range axes {
 			u := axes[(i+1)%3].dir
 			v := axes[(i+2)%3].dir
 			col := ax.col
-			wStroke := float32(2.4)
-			if activeAxis == i {
+			wStroke := float32(4.2)
+			haloW := float32(6.4)
+			if isHighlighted(i) {
 				col = ax.bright
-				wStroke = 3.4
+				wStroke = 5.8
+				haloW = 8.0
 			}
+			drawProjected3DRing(gtx.Ops, cam, origin, u, v, axisLen*0.88, haloCol, haloW, physW, physH)
 			drawProjected3DRing(gtx.Ops, cam, origin, u, v, axisLen*0.88, col, wStroke, physW, physH)
 		}
 	} else {
-		// Translucent XY / XZ / YZ planar-move corner squares in Move mode.
-		if !isScale {
-			planePairs := [3]struct {
-				a, b int
-				col  color.NRGBA
+		if !g.isScale {
+			planeCols := [3]struct {
+				col    color.NRGBA
+				bright color.NRGBA
 			}{
-				{0, 1, colZ}, // XY plane (normal Z)
-				{0, 2, colY}, // XZ plane (normal Y)
-				{1, 2, colX}, // YZ plane (normal X)
+				{colZ, brightZ}, // XY plane (normal Z)
+				{colY, brightY}, // XZ plane (normal Y)
+				{colX, brightX}, // YZ plane (normal X)
 			}
-			pFrac := axisLen * 0.28
-			for _, pp := range planePairs {
-				w0 := origin
-				w1 := origin.Add(axes[pp.a].dir.Scale(pFrac))
-				w2 := origin.Add(axes[pp.a].dir.Scale(pFrac)).Add(axes[pp.b].dir.Scale(pFrac))
-				w3 := origin.Add(axes[pp.b].dir.Scale(pFrac))
-				q0, ok0 := projectWorldToScreen(cam, w0, physW, physH)
-				q1, ok1 := projectWorldToScreen(cam, w1, physW, physH)
-				q2, ok2 := projectWorldToScreen(cam, w2, physW, physH)
-				q3, ok3 := projectWorldToScreen(cam, w3, physW, physH)
-				if ok0 && ok1 && ok2 && ok3 {
-					var qp clip.Path
-					qp.Begin(gtx.Ops)
-					qp.MoveTo(q0)
-					qp.LineTo(q1)
-					qp.LineTo(q2)
-					qp.LineTo(q3)
-					qp.Close()
-					fill := pp.col
-					fill.A = 0x36
-					paint.FillShape(gtx.Ops, fill, clip.Outline{Path: qp.End()}.Op())
-					edge := pp.col
-					edge.A = 0xB0
-					var ep clip.Path
-					ep.Begin(gtx.Ops)
-					ep.MoveTo(q1)
-					ep.LineTo(q2)
-					ep.LineTo(q3)
-					paint.FillShape(gtx.Ops, edge, clip.Stroke{Path: ep.End(), Width: 1.2}.Op())
+			quads := g.planeQuads(cam, physW, physH)
+			for idx, q := range quads {
+				if !q.ok {
+					continue
 				}
+				hi := isHighlighted(q.hitID)
+				baseCol := planeCols[idx].col
+				if hi {
+					baseCol = planeCols[idx].bright
+				}
+				var qp clip.Path
+				qp.Begin(gtx.Ops)
+				qp.MoveTo(q.pts[0])
+				qp.LineTo(q.pts[1])
+				qp.LineTo(q.pts[2])
+				qp.LineTo(q.pts[3])
+				qp.Close()
+				fill := baseCol
+				if hi {
+					fill.A = 0x8C
+				} else {
+					fill.A = 0x48
+				}
+				paint.FillShape(gtx.Ops, fill, clip.Outline{Path: qp.End()}.Op())
+
+				var ep clip.Path
+				ep.Begin(gtx.Ops)
+				ep.MoveTo(q.pts[0])
+				ep.LineTo(q.pts[1])
+				ep.LineTo(q.pts[2])
+				ep.LineTo(q.pts[3])
+				ep.Close()
+				edge := baseCol
+				edgeW := float32(1.6)
+				if hi {
+					edge.A = 0xFF
+					edgeW = 2.6
+				} else {
+					edge.A = 0xCC
+				}
+				paint.FillShape(gtx.Ops, edge, clip.Stroke{Path: ep.End(), Width: edgeW}.Op())
 			}
 		}
 
-		// Crisp 2.5px anti-aliased RGB shafts + sleek flat arrowheads + circular tip badges.
+		// Bold 5.0px (6.5px hovered/active) RGB shafts with 7.0px dark outline halo,
+		// sharp 18x12px solid vector cones, and 11px circular X/Y/Z tip handles.
 		for i, ax := range axes {
-			tipWorld := origin.Add(ax.dir.Scale(axisLen))
-			tPt, ok := projectWorldToScreen(cam, tipWorld, physW, physH)
-			if !ok {
+			if !g.tipOK[i] {
 				continue
 			}
+			tPt := g.tipPts[i]
+			hi := isHighlighted(i)
 			col := ax.col
-			strokeW := float32(2.5)
-			if activeAxis == i {
+			strokeW := float32(5.0)
+			haloW := float32(7.0)
+			if hi {
 				col = ax.bright
-				strokeW = 3.5
+				strokeW = 6.5
+				haloW = 8.5
 			}
-			drawProjectedArrow(gtx.Ops, oPt, tPt, col, strokeW, isScale)
-			dx := tPt.X - oPt.X
-			dy := tPt.Y - oPt.Y
-			d := float32(math.Hypot(float64(dx), float64(dy)))
-			if d > 10 {
-				nx, ny := dx/d, dy/d
-				bc := f32.Pt(tPt.X+nx*13, tPt.Y+ny*13)
-				drawFilledCircle(gtx.Ops, bc, 8.5, col)
-				lx := clampInt(int(bc.X)-4, 4, physW-16)
-				ly := clampInt(int(bc.Y)-8, 4, physH-16)
-				drawOverlayText(gtx, th, ax.label, lx, ly, unit.Sp(12), color.NRGBA{R: 0x10, G: 0x12, B: 0x15, A: 0xFF})
+			drawBoldGizmoArrow(gtx.Ops, oPt, tPt, col, haloCol, strokeW, haloW, g.isScale, hi)
+			if g.badgeOK[i] {
+				bc := g.badgePts[i]
+				badgeR := float32(11.0)
+				if hi {
+					badgeR = 12.5
+				}
+				drawFilledCircle(gtx.Ops, bc, badgeR+1.4, haloCol)
+				drawFilledCircle(gtx.Ops, bc, badgeR, col)
+				drawCenteredGizmoBadgeText(gtx, th, ax.label, bc, color.NRGBA{R: 0x0C, G: 0x0E, B: 0x10, A: 0xFF})
 			}
 		}
 	}
 
-	// Clean white/Signal Orange central pivot ring.
-	drawFilledCircle(gtx.Ops, oPt, 4.5, color.NRGBA{R: 0xF5, G: 0xF7, B: 0xFA, A: 0xFF})
-	drawCircleStroke(gtx.Ops, oPt, 6.2, pal.signalOrange, 1.8)
+	// Crisp white/Signal Orange central pivot ring with dark contrast halo.
+	drawFilledCircle(gtx.Ops, oPt, 8.6, haloCol)
+	drawFilledCircle(gtx.Ops, oPt, 5.4, color.NRGBA{R: 0xF5, G: 0xF7, B: 0xFA, A: 0xFF})
+	drawCircleStroke(gtx.Ops, oPt, 7.2, pal.signalOrange, 2.2)
 
 	// Compact direct-nudge & precision frame/snap bar docked bottom-left above the tool strip.
 	if physW >= 480 && physH >= 260 {
@@ -1694,6 +2078,105 @@ func (p *ViewportPanel) layoutPartInspectHUD(
 		call.Add(gtx.Ops)
 		off.Pop()
 	}
+}
+
+func drawBoldGizmoArrow(
+	ops *op.Ops,
+	p0, p1 f32.Point,
+	col, haloCol color.NRGBA,
+	strokeW, haloW float32,
+	cubeCap, highlighted bool,
+) {
+	dx := p1.X - p0.X
+	dy := p1.Y - p0.Y
+	dist := float32(math.Hypot(float64(dx), float64(dy)))
+	if dist < 4 {
+		return
+	}
+	nx, ny := dx/dist, dy/dist
+	px, py := -ny, nx
+
+	headLen := float32(18.0)
+	headHalfW := float32(6.0)
+	if highlighted {
+		headLen = 20.0
+		headHalfW = 7.0
+	}
+
+	// End shaft slightly inside the arrowhead base so the stroke never pokes through the tip.
+	shaftEnd := p1
+	if !cubeCap && dist > headLen {
+		shaftEnd = f32.Pt(p1.X-nx*(headLen-2), p1.Y-ny*(headLen-2))
+	}
+
+	// Dark contrast halo underneath shaft.
+	var halo clip.Path
+	halo.Begin(ops)
+	halo.MoveTo(p0)
+	halo.LineTo(shaftEnd)
+	paint.FillShape(ops, haloCol, clip.Stroke{Path: halo.End(), Width: haloW}.Op())
+
+	// Bold colored shaft.
+	var shaft clip.Path
+	shaft.Begin(ops)
+	shaft.MoveTo(p0)
+	shaft.LineTo(shaftEnd)
+	paint.FillShape(ops, col, clip.Stroke{Path: shaft.End(), Width: strokeW}.Op())
+
+	if cubeCap {
+		s := 6
+		if highlighted {
+			s = 7
+		}
+		outer := image.Rect(int(p1.X)-s-1, int(p1.Y)-s-1, int(p1.X)+s+1, int(p1.Y)+s+1)
+		inner := image.Rect(int(p1.X)-s, int(p1.Y)-s, int(p1.X)+s, int(p1.Y)+s)
+		paint.FillShape(ops, haloCol, clip.Rect(outer).Op())
+		paint.FillShape(ops, col, clip.Rect(inner).Op())
+		return
+	}
+
+	baseX := p1.X - nx*headLen
+	baseY := p1.Y - ny*headLen
+	pL := f32.Pt(baseX+px*headHalfW, baseY+py*headHalfW)
+	pR := f32.Pt(baseX-px*headHalfW, baseY-py*headHalfW)
+
+	// 1px dark contrast outline around arrowhead cone.
+	var headOutline clip.Path
+	headOutline.Begin(ops)
+	headOutline.MoveTo(p1)
+	headOutline.LineTo(pL)
+	headOutline.LineTo(pR)
+	headOutline.Close()
+	paint.FillShape(ops, haloCol, clip.Stroke{Path: headOutline.End(), Width: 2.0}.Op())
+
+	// Solid vector cone fill.
+	var head clip.Path
+	head.Begin(ops)
+	head.MoveTo(p1)
+	head.LineTo(pL)
+	head.LineTo(pR)
+	head.Close()
+	paint.FillShape(ops, col, clip.Outline{Path: head.End()}.Op())
+}
+
+func drawCenteredGizmoBadgeText(gtx layout.Context, th *theme.Theme, label string, center f32.Point, col color.NRGBA) {
+	macro := op.Record(gtx.Ops)
+	mgtx := gtx
+	mgtx.Constraints.Min = image.Point{}
+	mgtx.Constraints.Max = image.Pt(32, 24)
+	lbl := material.Body2(th.Mat, label)
+	lbl.TextSize = unit.Sp(12)
+	lbl.Font.Weight = font.Bold
+	lbl.Color = col
+	lbl.MaxLines = 1
+	dims := lbl.Layout(mgtx)
+	call := macro.Stop()
+
+	lx := int(math.Round(float64(center.X))) - dims.Size.X/2
+	ly := int(math.Round(float64(center.Y))) - (dims.Size.Y-dims.Baseline)/2 - 1
+	off := op.Offset(image.Pt(lx, ly)).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	off.Pop()
 }
 
 func drawProjectedArrow(ops *op.Ops, p0, p1 f32.Point, col color.NRGBA, strokeW float32, cubeCap bool) {
