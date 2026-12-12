@@ -12,6 +12,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	coremeasure "github.com/NullPunktsystems/Gongjang-core/pkg/cad/measure"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/units"
@@ -31,23 +32,27 @@ type MeasureReadout struct {
 	DistM  float64
 }
 
-func vec3IsFinite(v math3d.Vec3) bool {
-	return !math.IsNaN(v.X) && !math.IsInf(v.X, 0) &&
-		!math.IsNaN(v.Y) && !math.IsInf(v.Y, 0) &&
-		!math.IsNaN(v.Z) && !math.IsInf(v.Z, 0)
+func toCoreUnitSystem(sys units.UnitSystem) coremeasure.UnitSystem {
+	switch sys {
+	case units.SystemAviation:
+		return coremeasure.UnitAviation
+	case units.SystemImperial:
+		return coremeasure.UnitImperial
+	default:
+		return coremeasure.UnitSI
+	}
 }
 
-// ComputeMeasureDelta computes ΔX, ΔY, ΔZ, and Euclidean |Δ| between two 3D
-// points in meters, rejecting non-finite (NaN/Inf) coordinates.
+func vec3IsFinite(v math3d.Vec3) bool {
+	_, err := coremeasure.ComputeDelta([3]float64{v.X, v.Y, v.Z}, [3]float64{})
+	return err == nil
+}
+
+// ComputeMeasureDelta delegates 3D delta and Euclidean distance calculation to
+// Gongjang-core/pkg/cad/measure, rejecting non-finite (NaN/Inf) coordinates.
 func ComputeMeasureDelta(a, b math3d.Vec3, labelA, labelB string) MeasureReadout {
-	if !vec3IsFinite(a) || !vec3IsFinite(b) {
-		return MeasureReadout{}
-	}
-	dx := b.X - a.X
-	dy := b.Y - a.Y
-	dz := b.Z - a.Z
-	dist := math.Sqrt(dx*dx + dy*dy + dz*dz)
-	if math.IsNaN(dist) || math.IsInf(dist, 0) {
+	d, err := coremeasure.ComputeDelta([3]float64{a.X, a.Y, a.Z}, [3]float64{b.X, b.Y, b.Z})
+	if err != nil || math.IsNaN(d.Euclidean) || math.IsInf(d.Euclidean, 0) {
 		return MeasureReadout{}
 	}
 	return MeasureReadout{
@@ -56,44 +61,28 @@ func ComputeMeasureDelta(a, b math3d.Vec3, labelA, labelB string) MeasureReadout
 		LabelB: strings.TrimSpace(labelB),
 		PointA: a,
 		PointB: b,
-		DX:     dx,
-		DY:     dy,
-		DZ:     dz,
-		DistM:  dist,
+		DX:     d.DX,
+		DY:     d.DY,
+		DZ:     d.DZ,
+		DistM:  d.Euclidean,
 	}
 }
 
-// FormatMeasureLength formats a non-negative length in meters using the active
-// unit system (mm for sub-meter SI, m for SI >= 1m, ft for Aviation/Imperial).
+// FormatMeasureLength delegates length formatting to Gongjang-core/pkg/cad/measure.
 func FormatMeasureLength(meters float64, sys units.UnitSystem) string {
-	if math.IsNaN(meters) || math.IsInf(meters, 0) {
-		return "—"
-	}
-	switch sys {
-	case units.SystemAviation, units.SystemImperial:
-		return fmt.Sprintf("%.3f ft", units.MetersToFeet(meters))
-	default:
-		if math.Abs(meters) < 1.0 && meters != 0 {
-			return fmt.Sprintf("%.1f mm", units.MetersToMillimeters(meters))
-		}
-		return fmt.Sprintf("%.3f m", meters)
-	}
+	return coremeasure.FormatLength(meters, toCoreUnitSystem(sys))
 }
 
-// FormatMeasureDelta formats a signed axis delta in meters using the active unit system.
+// FormatMeasureDelta formats a signed axis delta via Gongjang-core/pkg/cad/measure.
 func FormatMeasureDelta(meters float64, sys units.UnitSystem) string {
-	if math.IsNaN(meters) || math.IsInf(meters, 0) {
-		return "—"
+	s := coremeasure.FormatLength(math.Abs(meters), toCoreUnitSystem(sys))
+	if s == "—" {
+		return s
 	}
-	switch sys {
-	case units.SystemAviation, units.SystemImperial:
-		return fmt.Sprintf("%+.3f ft", units.MetersToFeet(meters))
-	default:
-		if math.Abs(meters) < 1.0 && meters != 0 {
-			return fmt.Sprintf("%+.1f mm", units.MetersToMillimeters(meters))
-		}
-		return fmt.Sprintf("%+.3f m", meters)
+	if meters < 0 {
+		return "-" + s
 	}
+	return "+" + s
 }
 
 // FormatMeasureSummary formats a crisp single-line Industrial CAD caliper readout.
