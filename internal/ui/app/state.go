@@ -900,3 +900,13 @@ func (c *Controller) StepActiveStation(delta int) bool {
 	c.MarkDirty(DirtyLayout | DirtyCamera)
 	return true
 }
+
+// LiveAeroMassSnapshot returns a race-free snapshot of LiveAero and LiveMass.
+func (c *Controller) LiveAeroMassSnapshot() (LiveAeroState, mass.InertiaState) {
+	if c == nil {
+		return LiveAeroState{}, mass.InertiaState{}
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.LiveAero, c.LiveMass
+}

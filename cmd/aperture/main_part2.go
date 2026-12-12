@@ -62,6 +62,7 @@ type ideShell struct {
 	pluginsCloseClk    widget.Clickable
 	shortcutsModal     components.ShortcutsModal
 	licenseModal       *panels.LicenseModal
+	licenseBadgeClk    widget.Clickable
 
 	boardImportOpen        bool
 	boardImportPathEd      widget.Editor

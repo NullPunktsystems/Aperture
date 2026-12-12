@@ -20,6 +20,7 @@ import (
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
@@ -600,6 +601,36 @@ func (s *ideShell) layoutStatusBar(gtx layout.Context) layout.Dimensions {
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.StatusCell(gtx, s.th, syncText, syncCol)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			for s.licenseBadgeClk.Clicked(gtx) {
+				if s.licenseModal != nil {
+					s.licenseModal.Open()
+					s.ctrl.MarkDirty(uiapp.DirtyLayout)
+				}
+			}
+			licLabel, licSev := license.FormatEditionBadge(s.ctrl.LicenseStatus())
+			licCol := s.th.Pal.TextPrimary
+			switch licSev {
+			case "warn":
+				licCol = s.th.Pal.StatusCaution
+			case "critical":
+				licCol = s.th.Pal.StatusCritical
+			default:
+				if licLabel == "EVAL" {
+					licCol = s.th.Pal.TextSecondary
+				}
+			}
+			return s.licenseBadgeClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				macro := op.Record(gtx.Ops)
+				dims := components.StatusCell(gtx, s.th, licLabel, licCol)
+				call := macro.Stop()
+				if s.licenseBadgeClk.Hovered() {
+					paint.FillShape(gtx.Ops, s.th.Pal.BgHover, clip.Rect{Max: dims.Size}.Op())
+				}
+				call.Add(gtx.Ops)
+				return dims
+			})
 		}),
 	)
 }

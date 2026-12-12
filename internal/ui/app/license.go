@@ -57,3 +57,41 @@ func (c *Controller) RefreshLicenseManual(ctx context.Context, apiBaseURL, token
 	}
 	return res, nil
 }
+
+// ImportLicenseBytes verifies and atomically installs raw or Base64-encoded
+// .nplic bytes to the active license destination without any network I/O.
+func (c *Controller) ImportLicenseBytes(raw []byte) (license.Status, string, error) {
+	st, destPath, err := license.InstallLicenseBytes(raw, evalgate.LicenseFlagPath(), license.VerifyOptions{})
+	if err != nil {
+		if c != nil {
+			c.LogConsole("LICENSE", "Offline license import failed: %v", err)
+			c.MarkDirty(DirtyLayout)
+		}
+		return st, "", err
+	}
+	evalgate.SetStatus(st)
+	if c != nil {
+		c.LogConsole("LICENSE", "Installed offline license (%s) -> %s", st.Code, destPath)
+		c.MarkDirty(DirtyLayout)
+	}
+	return st, destPath, nil
+}
+
+// ImportLicenseFile reads, verifies, and atomically installs a local .nplic
+// file to the active license destination without any network I/O.
+func (c *Controller) ImportLicenseFile(path string) (license.Status, string, error) {
+	st, destPath, err := license.InstallLicenseFile(path, evalgate.LicenseFlagPath(), license.VerifyOptions{})
+	if err != nil {
+		if c != nil {
+			c.LogConsole("LICENSE", "Offline license file import failed: %v", err)
+			c.MarkDirty(DirtyLayout)
+		}
+		return st, "", err
+	}
+	evalgate.SetStatus(st)
+	if c != nil {
+		c.LogConsole("LICENSE", "Installed offline license (%s) -> %s", st.Code, destPath)
+		c.MarkDirty(DirtyLayout)
+	}
+	return st, destPath, nil
+}

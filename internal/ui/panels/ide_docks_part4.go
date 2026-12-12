@@ -300,8 +300,7 @@ func (p *IDEPropertyGridPanel) layoutPropRow(gtx layout.Context, th *theme.Theme
 
 func (p *IDEPropertyGridPanel) bindProperty(th *theme.Theme, m *model.AircraftModel, fIdx, wIdx int, key string) (textVal string, numVal float64, boolVal bool, applyNum func(float64), applyToggle func()) {
 	c := p.ctrl
-	aero := c.LiveAero
-	massSt := c.LiveMass
+	aero, massSt := c.LiveAeroMassSnapshot()
 	sm := 8.0
 	if aero.CLAlpha > 0.2 {
 		sm = -aero.CmAlpha / aero.CLAlpha * 100.0
