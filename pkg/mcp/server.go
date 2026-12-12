@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cad"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/radar/lidar"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
@@ -584,6 +585,32 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 		})
 		if lErr != nil {
 			return toDomainResult(lErr)
+		}
+		res, _ := TextResult(summary)
+		return res
+
+	case "import_step_inspect":
+		stepText, _ := args["step_text"].(string)
+		path, _ := args["path"].(string)
+		var (
+			summary *cad.STEPImportSummary
+			sErr    error
+		)
+		if strings.TrimSpace(stepText) != "" {
+			summary, sErr = cad.InspectSTEPBytes([]byte(stepText))
+		} else if strings.TrimSpace(path) != "" {
+			summary, sErr = cad.InspectSTEPFile(path)
+		} else {
+			return toDomainResult(&DomainError{
+				Code:    ErrInvalidParameter,
+				Message: "import_step_inspect requires step_text or path",
+			})
+		}
+		if sErr != nil {
+			return toDomainResult(&DomainError{
+				Code:    ErrInvalidParameter,
+				Message: sErr.Error(),
+			})
 		}
 		res, _ := TextResult(summary)
 		return res

@@ -5602,5 +5602,25 @@
       },
       "type": "object"
     }
+  },
+  {
+    "name": "import_step_inspect",
+    "category": "geometry",
+    "risk": "read",
+    "description": "Parse and inspect an ISO-10303-21 STEP AP214/AP242 CAD file or inline STEP payload, returning schema, units, entity/solid/triangle counts, and SI meter bounding box dimensions.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "path": {
+          "description": "Local path to a .step, .stp, or .p21 CAD file (<= 16 MiB)",
+          "type": "string"
+        },
+        "step_text": {
+          "description": "Inline ISO-10303-21 STEP AP214/AP242 ASCII payload",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
   }
 ]

@@ -605,6 +605,14 @@ func exerciseAdvancedMCPTools(t *testing.T, tmp string, called map[string]bool, 
 	_, _ = call("vehicle_systems_control", map[string]any{"action": "set_switch", "switch_id": "crossfeed", "on": true})
 	_, _ = call("vehicle_systems_control", map[string]any{"action": "status"})
 	_, _ = call("vehicle_systems_control", map[string]any{"action": "cold_and_dark"})
+
+	called["import_step_inspect"] = true
+	_, stepOut := call("import_step_inspect", map[string]any{
+		"step_text": "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\nDATA;\n#1=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n#10=CARTESIAN_POINT('A',(0.,0.,0.));\n#11=CARTESIAN_POINT('B',(500.,250.,100.));\nENDSEC;\nEND-ISO-10303-21;\n",
+	})
+	if ec, _ := stepOut["entity_count"].(float64); ec < 3 {
+		t.Fatalf("import_step_inspect expected >=3 entities: %+v", stepOut)
+	}
 }
 
 func verifyTDPZipContents(t *testing.T, zipPath string) {
