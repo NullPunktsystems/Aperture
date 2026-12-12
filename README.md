@@ -5,7 +5,7 @@
 # Aperture
 
 <!-- LOC:START -->
-> **Codebase:** 150,158 lines of code (134,198 Go · 11,824 JSON · 3,718 Python · 418 Other) across 519 source files
+> **Codebase:** 150,675 lines of code (134,698 Go · 11,841 JSON · 3,718 Python · 418 Other) across 522 source files
 <!-- LOC:END -->
 
 **Native Go + Vulkan aircraft CAD, aerodynamics, stealth, 6-DOF flight, neural optimization, and ISO blueprint IDE.**
