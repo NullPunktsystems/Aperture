@@ -4,6 +4,8 @@ import (
 	"math"
 	"sync"
 
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	corefleet "github.com/NullPunktsystems/Gongjang-core/pkg/neural/fleet"
 )
 
@@ -340,6 +342,9 @@ func (s *Suite) Register(id ModelID, ens *ResNetEnsemble) error {
 // Model returns the loaded ResNetEnsemble for id, lazily loading its embedded checkpoint if needed,
 // or ErrNotTrained if not yet embedded/registered.
 func (s *Suite) Model(id ModelID) (*ResNetEnsemble, error) {
+	if err := evalgate.CheckFeature(license.FeatureNeural); err != nil {
+		return nil, err
+	}
 	f := s.getFleet()
 	if f == nil {
 		return nil, ErrNotTrained
@@ -363,6 +368,9 @@ func (s *Suite) ForwardWithGrad(
 	x []float64,
 	dLossDOut []float64,
 ) (ResNetPrediction, [][]float64, []float64, error) {
+	if err := evalgate.CheckFeature(license.FeatureNeural); err != nil {
+		return ResNetPrediction{}, nil, nil, err
+	}
 	f := s.getFleet()
 	if f == nil {
 		return ResNetPrediction{}, nil, nil, ErrNotTrained
