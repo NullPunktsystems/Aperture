@@ -1,37 +1,63 @@
+// Package vv delegates Verification & Validation primitives to
+// github.com/Ingeniumware/gongjang-core/pkg/vv while preserving Aperture's
+// schema identifier and model.SolverDiagnostics case signatures.
 package vv
 
 import (
 	"context"
-	"time"
 
 	"github.com/Ingeniumware/aperture/pkg/model"
+	corevv "github.com/Ingeniumware/gongjang-core/pkg/vv"
 )
 
 // SchemaVVReport is the canonical schema ID for serialized V&V certification dossiers.
 const SchemaVVReport = "aperture.vv.report.v1"
 
 // CASLevel represents the NASA-STD-7009B Credibility Assessment Scale (0..4).
-type CASLevel int
+type CASLevel = corevv.CASLevel
 
 const (
-	CASLevel0 CASLevel = 0 // Insufficient evidence
-	CASLevel1 CASLevel = 1 // Conceptual / qualitative
-	CASLevel2 CASLevel = 2 // Preliminary engineering
-	CASLevel3 CASLevel = 3 // Validated engineering design
-	CASLevel4 CASLevel = 4 // Certification-grade / exact analytical
+	CASLevel0 = corevv.CASLevel0
+	CASLevel1 = corevv.CASLevel1
+	CASLevel2 = corevv.CASLevel2
+	CASLevel3 = corevv.CASLevel3
+	CASLevel4 = corevv.CASLevel4
 )
 
 // Category classifies a V&V test case per AIAA G-077-1998.
-type Category string
+type Category = corevv.Category
 
 const (
-	CategoryCodeVerification     Category = "code_verification"
-	CategorySolutionVerification Category = "solution_verification"
-	CategorySolutionValidation   Category = "solution_validation"
-	CategoryVisualRegression     Category = "visual_regression"
-	CategoryMCPCompliance        Category = "mcp_compliance"
-	CategoryBlueprintDFM         Category = "blueprint_dfm"
-	CategoryPerformanceBudget    Category = "performance_budget"
+	CategoryCodeVerification     = corevv.CategoryCodeVerification
+	CategorySolutionVerification = corevv.CategorySolutionVerification
+	CategorySolutionValidation   = corevv.CategorySolutionValidation
+	CategoryVisualRegression     = corevv.CategoryVisualRegression
+	CategoryMCPCompliance        = corevv.CategoryMCPCompliance
+	CategoryBlueprintDFM         = corevv.CategoryBlueprintDFM
+	CategoryPerformanceBudget    = corevv.CategoryPerformanceBudget
+)
+
+type (
+	// Verdict represents the outcome of a V&V check or case.
+	Verdict = corevv.Verdict
+	// ToleranceSpec defines acceptable error bounds for a scalar metric.
+	ToleranceSpec = corevv.ToleranceSpec
+	// CheckResult captures the quantitative outcome of a single V&V check.
+	CheckResult = corevv.CheckResult
+	// GCIResult holds Roache's Grid Convergence Index metrics.
+	GCIResult = corevv.GCIResult
+	// GoldenOptions controls golden JSON regression comparisons.
+	GoldenOptions = corevv.GoldenOptions
+	// CaseReport captures the execution results of one Case.
+	CaseReport = corevv.CaseReport
+	// SuiteReport aggregates all executed CaseReports into a certification scorecard.
+	SuiteReport = corevv.SuiteReport
+)
+
+const (
+	VerdictPass = corevv.VerdictPass
+	VerdictWarn = corevv.VerdictWarn
+	VerdictFail = corevv.VerdictFail
 )
 
 // Case defines a single executable V&V benchmark or truth test.
@@ -45,34 +71,6 @@ type Case struct {
 	Run          func(ctx context.Context) ([]CheckResult, *model.SolverDiagnostics, error)
 }
 
-// CaseReport captures the execution results of one Case.
-type CaseReport struct {
-	ID           string                   `json:"id"`
-	Name         string                   `json:"name"`
-	Subsystem    string                   `json:"subsystem"`
-	Category     Category                 `json:"category"`
-	TargetCAS    CASLevel                 `json:"target_cas"`
-	ReferenceDOI string                   `json:"reference_doi,omitempty"`
-	Verdict      Verdict                  `json:"verdict"`
-	DurationMs   float64                  `json:"duration_ms"`
-	Checks       []CheckResult            `json:"checks"`
-	Diagnostics  *model.SolverDiagnostics `json:"diagnostics,omitempty"`
-	Error        string                   `json:"error,omitempty"`
-}
-
-// SuiteReport aggregates all executed CaseReports into a certification scorecard.
-type SuiteReport struct {
-	Schema       string       `json:"schema"`
-	SuiteName    string       `json:"suite_name"`
-	GeneratedUTC string       `json:"generated_utc"`
-	TotalCases   int          `json:"total_cases"`
-	Passed       int          `json:"passed"`
-	Warned       int          `json:"warned"`
-	Failed       int          `json:"failed"`
-	Verdict      Verdict      `json:"verdict"`
-	Cases        []CaseReport `json:"cases"`
-}
-
 // Suite is an ordered collection of V&V Cases.
 type Suite struct {
 	Name  string
@@ -81,62 +79,71 @@ type Suite struct {
 
 // Run executes every Case in the Suite deterministically and builds a SuiteReport.
 func (s *Suite) Run(ctx context.Context) SuiteReport {
-	rep := SuiteReport{
-		Schema:       SchemaVVReport,
-		SuiteName:    s.Name,
-		GeneratedUTC: time.Now().UTC().Format(time.RFC3339),
-		TotalCases:   len(s.Cases),
-		Verdict:      VerdictPass,
-		Cases:        make([]CaseReport, 0, len(s.Cases)),
+	cs := &corevv.Suite{
+		Name:  s.Name,
+		Cases: make([]corevv.Case, len(s.Cases)),
 	}
-
-	for _, c := range s.Cases {
-		start := time.Now()
-		cr := CaseReport{
+	for i, c := range s.Cases {
+		runFn := c.Run
+		cs.Cases[i] = corevv.Case{
 			ID:           c.ID,
 			Name:         c.Name,
 			Subsystem:    c.Subsystem,
 			Category:     c.Category,
 			TargetCAS:    c.TargetCAS,
 			ReferenceDOI: c.ReferenceDOI,
-			Verdict:      VerdictPass,
+			Run: func(ctx context.Context) ([]corevv.CheckResult, *corevv.SolverDiagnostics, error) {
+				checks, diag, err := runFn(ctx)
+				return checks, toCoreDiagnostics(diag), err
+			},
 		}
-		if err := ctx.Err(); err != nil {
-			cr.Verdict = VerdictFail
-			cr.Error = err.Error()
-		} else {
-			checks, diag, err := c.Run(ctx)
-			cr.Checks = checks
-			cr.Diagnostics = diag
-			if err != nil {
-				cr.Verdict = VerdictFail
-				cr.Error = err.Error()
-			} else {
-				for _, ch := range checks {
-					if ch.Verdict == VerdictFail {
-						cr.Verdict = VerdictFail
-						break
-					}
-					if ch.Verdict == VerdictWarn && cr.Verdict == VerdictPass {
-						cr.Verdict = VerdictWarn
-					}
-				}
-			}
-		}
-		cr.DurationMs = float64(time.Since(start).Nanoseconds()) / 1e6
-		switch cr.Verdict {
-		case VerdictPass:
-			rep.Passed++
-		case VerdictWarn:
-			rep.Warned++
-			if rep.Verdict == VerdictPass {
-				rep.Verdict = VerdictWarn
-			}
-		case VerdictFail:
-			rep.Failed++
-			rep.Verdict = VerdictFail
-		}
-		rep.Cases = append(rep.Cases, cr)
 	}
+	rep := cs.Run(ctx)
+	rep.Schema = SchemaVVReport
 	return rep
+}
+
+func toCoreDiagnostics(d *model.SolverDiagnostics) *corevv.SolverDiagnostics {
+	if d == nil {
+		return nil
+	}
+	return &corevv.SolverDiagnostics{
+		Converged:      d.Converged,
+		Iterations:     d.Iterations,
+		FinalResidual:  d.FinalResidual,
+		CondEst:        d.CondEst,
+		ElapsedNs:      d.ElapsedNs,
+		ProvenanceHash: corevv.ProvenanceHash(d.ProvenanceHash),
+		Warnings:       d.Warnings,
+	}
+}
+
+// CheckScalar evaluates actual against expected using ToleranceSpec.
+func CheckScalar(spec ToleranceSpec, expected, actual float64) CheckResult {
+	return corevv.CheckScalar(spec, expected, actual)
+}
+
+// CheckSliceRMSE compares two equal-length float64 slices by root-mean-square error.
+func CheckSliceRMSE(name, unit string, expected, actual []float64, maxRMSE float64) CheckResult {
+	return corevv.CheckSliceRMSE(name, unit, expected, actual, maxRMSE)
+}
+
+// CheckSliceL2 compares two equal-length float64 slices by relative L2 norm.
+func CheckSliceL2(name, unit string, expected, actual []float64, maxRelL2 float64) CheckResult {
+	return corevv.CheckSliceL2(name, unit, expected, actual, maxRelL2)
+}
+
+// ComputeGCI computes Roache's Grid Convergence Index from a 3-grid refinement sequence.
+func ComputeGCI(r, f1Fine, f2Med, f3Coarse, fs float64) (GCIResult, error) {
+	return corevv.ComputeGCI(r, f1Fine, f2Med, f3Coarse, fs)
+}
+
+// CompareGoldenJSON compares actual against a golden JSON file within tolerance.
+func CompareGoldenJSON(goldenPath string, actual any, opts GoldenOptions) error {
+	return corevv.CompareGoldenJSON(goldenPath, actual, opts)
+}
+
+// AssertDeterministic runs fn twice and verifies canonical JSON byte-identity.
+func AssertDeterministic(fn func() (any, error)) error {
+	return corevv.AssertDeterministic(fn)
 }
