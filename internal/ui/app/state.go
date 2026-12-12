@@ -85,7 +85,7 @@ func (m EngineeringMode) Label() string {
 	case ModeAIMCP:
 		return "6:AI/MCP"
 	case ModeStealthRadar:
-		return "7:Stealth/Radar"
+		return "7:Observables"
 	case ModeEvolution:
 		return "8:Evo/GPU"
 	default:

@@ -15,6 +15,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/units"
 )
 
@@ -44,34 +45,66 @@ func (s *ideShell) getClick(id string) *widget.Clickable {
 func (s *ideShell) setDocTabByID(id string) {
 	normID := strings.ToLower(strings.TrimSpace(id))
 	switch normID {
+	case "3d", "model":
+		normID = "design"
 	case "fly":
 		normID = "flight"
 	case "blueprint":
 		normID = "blueprints"
+	case "stealth":
+		normID = "observables"
 	}
-	for i, tab := range s.appManifest.Workspaces {
-		if tab.ID == normID {
+	// Auto-enable opt-in built-in plugin when user/command explicitly invokes its workspace or sub-tab.
+	mgr := s.ctrl.PluginManager()
+	switch normID {
+	case "observables":
+		_ = mgr.Enable("observables-suite")
+	case "optimize":
+		_ = mgr.Enable("evo-mdao-studio")
+	case "plm":
+		_ = mgr.Enable("plm-compliance")
+	}
+
+	visibleWS := schema.VisibleWorkspaces(s.appManifest.Workspaces, mgr.IsEnabled)
+	if len(visibleWS) == 0 {
+		visibleWS = s.appManifest.Workspaces
+	}
+	if s.activeSubTab == nil {
+		s.activeSubTab = make(map[string]string)
+	}
+	matchedWSID := normID
+	for i, ws := range visibleWS {
+		if ws.ID == normID {
 			s.ctrl.ActiveDocTab = i
+			matchedWSID = ws.ID
 			break
 		}
+		for _, st := range ws.SubTabs {
+			if st.ID == normID {
+				s.ctrl.ActiveDocTab = i
+				s.activeSubTab[ws.ID] = st.ID
+				matchedWSID = ws.ID
+				break
+			}
+		}
 	}
-	s.ctrl.SetActiveWorkspaceTab(normID)
+	s.ctrl.SetActiveWorkspaceTab(matchedWSID)
 	switch normID {
-	case "3d":
+	case "design":
 		s.ctrl.SetWorkspace(uiapp.WorkspaceModel)
-	case "aero":
+	case "simulate", "aero":
 		s.ctrl.SetAnalyzeSubTab(0)
 	case "prop":
 		s.ctrl.SetAnalyzeSubTab(1)
 	case "struct":
 		s.ctrl.SetAnalyzeSubTab(2)
-	case "stealth":
+	case "observables":
 		s.ctrl.SetAnalyzeSubTab(3)
 	case "flight":
 		s.ctrl.SetWorkspace(uiapp.WorkspaceFly)
 	case "optimize":
 		s.ctrl.SetWorkspace(uiapp.WorkspaceOptimize)
-	case "blueprints":
+	case "release", "blueprints":
 		s.ctrl.SetExportSubTab(0)
 	case "plm":
 		s.ctrl.SetExportSubTab(2)
@@ -437,6 +470,9 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.setDocTabByID("blueprint")
 	case "view_plm":
 		s.setDocTabByID("plm")
+	case "plugins_manage":
+		s.pluginsModalOpen = !s.pluginsModalOpen
+		s.ctrl.MarkDirty(uiapp.DirtyLayout)
 	case "shade_solid":
 		s.ctrl.ShowRCSOverlay = false
 		s.ctrl.Shading = swrast.ShadingMatte
@@ -762,7 +798,9 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 			case key.NameF5:
 				s.dispatchCommand("solve_now")
 			case key.NameEscape:
-				if s.openMenuIdx >= 0 || s.aircraftPickerOpen {
+				if s.pluginsModalOpen {
+					s.pluginsModalOpen = false
+				} else if s.openMenuIdx >= 0 || s.aircraftPickerOpen {
 					s.openMenuIdx = -1
 					s.aircraftPickerOpen = false
 				} else if s.ctrl.SelectedComp != 0 || s.ctrl.SelectedHardwareID != "" {

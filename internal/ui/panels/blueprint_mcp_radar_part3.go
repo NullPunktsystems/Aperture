@@ -383,7 +383,7 @@ type RadarBVRAuditPanel struct {
 
 func (p *RadarBVRAuditPanel) ID() dock.PanelID { return "radar_bvr_audit" }
 
-func (p *RadarBVRAuditPanel) Title() string { return "Stealth Audit, AESA, IR & BVR" }
+func (p *RadarBVRAuditPanel) Title() string { return "Observables Audit, AESA & IR" }
 
 func (p *RadarBVRAuditPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	rep := p.ctrl.LiveRadar
@@ -442,7 +442,7 @@ func (p *RadarBVRAuditPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 
 	frontalVal := fmt.Sprintf("%.1f dBsm (%s)", frontalRCS, rcsClass)
 	bvrVal := fmt.Sprintf("%+.0f km (%s)", bestBVR, bvrTag)
-	iwbVal := fmt.Sprintf("%.1f->%.1f dBsm", rep.StealthAudit.IWBDoorClosedDBSM, rep.StealthAudit.IWBDoorOpenDBSM)
+	iwbVal := fmt.Sprintf("%.1f→%.1f dBsm", rep.StealthAudit.IWBDoorClosedDBSM, rep.StealthAudit.IWBDoorOpenDBSM)
 	if narrow {
 		frontalVal = fmt.Sprintf("%.1f dBsm", frontalRCS)
 		bvrVal = fmt.Sprintf("%+.0f km", bestBVR)
@@ -461,7 +461,7 @@ func (p *RadarBVRAuditPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 
 	var rows []layout.Widget
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-		return components.PropCategoryHeader(gtx, th, nil, "Stealth, AESA & IR Audit", true, nil)
+		return components.PropCategoryHeader(gtx, th, nil, "Observables Audit, AESA & IR", true, nil)
 	})
 	for idx, kv := range auditProps {
 		k, v, even := kv[0], kv[1], idx%2 == 1

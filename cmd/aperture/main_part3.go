@@ -38,19 +38,19 @@ func hHairline(th *theme.Theme) layout.FlexChild {
 
 func workspaceLayoutKey(tabID string) string {
 	switch tabID {
-	case "aero":
+	case "aero", "simulate":
 		return "aero"
 	case "prop":
 		return "prop"
 	case "struct":
 		return "struct_only"
-	case "stealth":
+	case "stealth", "observables":
 		return "stealth_radar"
 	case "flight", "fly":
 		return "flight_fbw"
 	case "optimize":
 		return "evo"
-	case "blueprints", "blueprint":
+	case "blueprints", "blueprint", "release":
 		return "blueprint"
 	case "plm":
 		return "export_plm"

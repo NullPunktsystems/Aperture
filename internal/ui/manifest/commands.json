@@ -16,7 +16,7 @@
   { "id": "view_aero", "category": "WORKSPACE", "title": "Workspace: Aerodynamics (VLM / Polars)", "shortcut": "Ctrl+2", "keywords": ["aero", "lift", "drag", "cl", "cd", "polar"] },
   { "id": "view_prop", "category": "WORKSPACE", "title": "Workspace: Propulsion Cycle", "keywords": ["propulsion", "engine", "turbofan", "thrust"] },
   { "id": "view_struct", "category": "WORKSPACE", "title": "Workspace: Structures & V-n Envelope", "keywords": ["structures", "stress", "spar", "vn", "flutter"] },
-  { "id": "view_stealth", "category": "WORKSPACE", "title": "Workspace: Stealth & Radar RCS", "keywords": ["stealth", "radar", "rcs", "xband"] },
+  { "id": "view_stealth", "category": "WORKSPACE", "title": "Workspace: Observables (RF / RCS / LiDAR)", "keywords": ["observables", "stealth", "radar", "rcs", "lidar", "xband"] },
   { "id": "view_fly", "category": "WORKSPACE", "title": "Workspace: Flight & FBW Control", "shortcut": "Ctrl+3", "keywords": ["flight", "fbw", "stability", "eigenmodes"] },
   { "id": "view_optimize", "category": "WORKSPACE", "title": "Workspace: Optimize (MAP-Elites Evo)", "shortcut": "Ctrl+4", "keywords": ["optimize", "evo", "gpu", "neural", "map-elites"] },
   { "id": "view_blueprint", "category": "WORKSPACE", "title": "Workspace: Blueprints & DFM", "shortcut": "Ctrl+5", "keywords": ["blueprint", "iso", "asme", "drawing", "dfm"] },
@@ -78,5 +78,6 @@
   { "id": "toggle_bottom_dock", "category": "DOCK", "title": "Toggle Bottom Console Drawer", "keywords": ["console", "drawer", "bottom", "problems", "events"] },
   { "id": "undo", "category": "EDIT", "title": "Undo Last Edit", "shortcut": "Ctrl+Z", "keywords": ["undo", "revert"] },
   { "id": "redo", "category": "EDIT", "title": "Redo Edit", "shortcut": "Ctrl+Y", "keywords": ["redo", "reapply"] },
-  { "id": "save_project", "category": "FILE", "title": "Save Project", "shortcut": "Ctrl+S", "keywords": ["save", "project", "vault"] }
+  { "id": "save_project", "category": "FILE", "title": "Save Project", "shortcut": "Ctrl+S", "keywords": ["save", "project", "vault"] },
+  { "id": "plugins_manage", "category": "PLUGINS", "title": "Plugins: Manage User Plugins", "keywords": ["plugin", "plugins", "addons", "extensions", "observables", "optimize", "plm"] }
 ]

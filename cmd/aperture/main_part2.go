@@ -53,7 +53,13 @@ type ideShell struct {
 	menuAnchorX        []int
 	cmdClicks          map[string]*widget.Clickable
 	docTabClicks       []widget.Clickable
+	subTabClicks       []widget.Clickable
+	activeSubTab       map[string]string
 	backdropClk        widget.Clickable
+
+	pluginsModalOpen   bool
+	pluginsBackdropClk widget.Clickable
+	pluginsCloseClk    widget.Clickable
 
 	boardImportOpen        bool
 	boardImportPathEd      widget.Editor

@@ -32,16 +32,41 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 		s.menuClicks = make([]widget.Clickable, len(s.appManifest.Menus))
 		s.menuAnchorX = make([]int, len(s.appManifest.Menus))
 	}
-	if len(s.docTabClicks) != len(s.appManifest.Workspaces) {
-		s.docTabClicks = make([]widget.Clickable, len(s.appManifest.Workspaces))
+	visibleWS := schema.VisibleWorkspaces(s.appManifest.Workspaces, s.ctrl.PluginManager().IsEnabled)
+	if len(visibleWS) == 0 {
+		visibleWS = s.appManifest.Workspaces
+	}
+	if len(s.docTabClicks) < len(visibleWS) {
+		s.docTabClicks = make([]widget.Clickable, len(visibleWS))
 	}
 	activeTab := s.ctrl.GetActiveDocTab()
-	if activeTab < 0 || activeTab >= len(s.appManifest.Workspaces) {
+	if activeTab < 0 || activeTab >= len(visibleWS) {
 		activeTab = 0
 		s.ctrl.SetActiveDocTab(0)
 	}
-	if activeTab >= 0 && activeTab < len(s.appManifest.Workspaces) {
-		s.ctrl.SetActiveWorkspaceTab(s.appManifest.Workspaces[activeTab].ID)
+	curWS := visibleWS[activeTab]
+	s.ctrl.SetActiveWorkspaceTab(curWS.ID)
+
+	activeLeafID := curWS.ID
+	activeSubIdx := 0
+	if len(curWS.SubTabs) > 0 {
+		if s.activeSubTab == nil {
+			s.activeSubTab = make(map[string]string)
+		}
+		wantSub := s.activeSubTab[curWS.ID]
+		foundSub := false
+		for i := 0; i < len(curWS.SubTabs); i++ {
+			if curWS.SubTabs[i].ID == wantSub {
+				activeSubIdx = i
+				foundSub = true
+				break
+			}
+		}
+		if !foundSub {
+			activeSubIdx = 0
+			s.activeSubTab[curWS.ID] = curWS.SubTabs[0].ID
+		}
+		activeLeafID = curWS.SubTabs[activeSubIdx].ID
 	}
 
 	paint.FillShape(gtx.Ops, s.th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
@@ -74,13 +99,31 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return s.layoutMenuBar(gtx, topMenus, &aircraftPickerX)
 				}),
-				// ROW 2 (24dp): Dedicated Flush Workbench Tab Strip (All 9 Tabs)
+				// ROW 2 (24dp): Clean Primary Workspace Tab Strip (4 default tabs + opt-in built-ins)
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return s.layoutTabStrip(gtx, activeTab)
+					return s.layoutTabStrip(gtx, visibleWS, activeTab)
+				}),
+				// ROW 2b (24dp, conditional): Shared Secondary Sub-Tab Strip when workspace has >1 visible sub-tabs
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if len(curWS.SubTabs) <= 1 {
+						return layout.Dimensions{}
+					}
+					if len(s.subTabClicks) < len(curWS.SubTabs) {
+						s.subTabClicks = make([]widget.Clickable, len(curWS.SubTabs))
+					}
+					labels := make([]string, len(curWS.SubTabs))
+					for i := 0; i < len(curWS.SubTabs); i++ {
+						labels[i] = curWS.SubTabs[i].Label
+					}
+					return components.SubTabStrip(gtx, s.th, s.subTabClicks[:len(curWS.SubTabs)], labels, activeSubIdx, func(idx int) {
+						if idx >= 0 && idx < len(curWS.SubTabs) {
+							s.setDocTabByID(curWS.SubTabs[idx].ID)
+						}
+					})
 				}),
 				// ROW 3: Viewport-First 4-Zone Desktop Engineering Body
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return s.layoutBody(gtx, activeTab, loopW, leftW, rightW)
+					return s.layoutBody(gtx, activeLeafID, loopW, leftW, rightW)
 				}),
 				// ROW 4: 24dp Hairline-Segmented Status Bar
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -170,6 +213,11 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 		// File -> Import PCB (.np-board)… Modal Overlay
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutBoardImportModal(gtx)
+		}),
+
+		// Tools -> Plugins Manager... Modal Overlay
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutPluginsModal(gtx)
 		}),
 
 		// Import 3D Reference Blueprint (PNG) Modal Overlay
@@ -304,7 +352,7 @@ func (s *ideShell) layoutMenuBar(gtx layout.Context, topMenus []schema.MenuDef, 
 	return layout.Dimensions{Size: image.Pt(totalW, barH)}
 }
 
-func (s *ideShell) layoutTabStrip(gtx layout.Context, activeTab int) layout.Dimensions {
+func (s *ideShell) layoutTabStrip(gtx layout.Context, visibleWS []schema.WorkspaceDef, activeTab int) layout.Dimensions {
 	tabH := gtx.Dp(unit.Dp(24))
 	totalW := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, s.th.Pal.BgPanel, clip.Rect{Max: image.Pt(totalW, tabH)}.Op())
@@ -313,11 +361,11 @@ func (s *ideShell) layoutTabStrip(gtx layout.Context, activeTab int) layout.Dime
 		Max: image.Pt(totalW, tabH),
 	}.Op())
 
-	nTabs := min(len(s.appManifest.Workspaces), len(s.docTabClicks))
+	nTabs := min(len(visibleWS), len(s.docTabClicks))
 	tabChildren := make([]layout.FlexChild, 2*nTabs+1)
 	for i := 0; i < nTabs; i++ {
 		idx := i
-		ws := s.appManifest.Workspaces[i]
+		ws := visibleWS[i]
 		isActive := activeTab == idx
 		tabChildren[2*i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return workbenchTabCell(gtx, s.th, &s.docTabClicks[idx], ws.Label, isActive, tabH, func() {
@@ -338,14 +386,10 @@ func (s *ideShell) layoutTabStrip(gtx layout.Context, activeTab int) layout.Dime
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(tgtx, tabChildren...)
 }
 
-func (s *ideShell) layoutBody(gtx layout.Context, activeTab int, loopW int, leftW, rightW float32) layout.Dimensions {
+func (s *ideShell) layoutBody(gtx layout.Context, activeLeafID string, loopW int, leftW, rightW float32) layout.Dimensions {
 	var cols []layout.FlexChild
 
-	activeTabID := "3d"
-	if activeTab >= 0 && activeTab < len(s.appManifest.Workspaces) {
-		activeTabID = s.appManifest.Workspaces[activeTab].ID
-	}
-	activeKey := workspaceLayoutKey(activeTabID)
+	activeKey := workspaceLayoutKey(activeLeafID)
 	chrome := s.ctrl.ActiveTabChrome()
 
 	// Zone 0: Flush 36dp Docked Left CAD Tool Rail (context-aware via workspaces.json)
@@ -750,6 +794,64 @@ func (s *ideShell) layoutBlueprintModal(gtx layout.Context) layout.Dimensions {
 					}),
 				)
 			})
+		}),
+	)
+}
+
+func (s *ideShell) layoutPluginsModal(gtx layout.Context) layout.Dimensions {
+	if !s.pluginsModalOpen {
+		return layout.Dimensions{}
+	}
+	for s.pluginsBackdropClk.Clicked(gtx) {
+		s.pluginsModalOpen = false
+		return layout.Dimensions{}
+	}
+	for s.pluginsCloseClk.Clicked(gtx) {
+		s.pluginsModalOpen = false
+		return layout.Dimensions{}
+	}
+	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			paint.FillShape(gtx.Ops, color.NRGBA{R: 0, G: 0, B: 0, A: 140}, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			return s.pluginsBackdropClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: gtx.Constraints.Max}
+			})
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			modalW := min(gtx.Dp(unit.Dp(820)), max(gtx.Dp(unit.Dp(420)), gtx.Constraints.Max.X-gtx.Dp(unit.Dp(48))))
+			modalH := min(gtx.Dp(unit.Dp(560)), max(gtx.Dp(unit.Dp(320)), gtx.Constraints.Max.Y-gtx.Dp(unit.Dp(64))))
+			mgtx := gtx
+			mgtx.Constraints = layout.Exact(image.Pt(modalW, modalH))
+			rect := image.Rect(0, 0, modalW, modalH)
+			paint.FillShape(gtx.Ops, s.th.Pal.BgPanel, clip.Rect(rect).Op())
+			paint.FillShape(gtx.Ops, s.th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+			return layout.Flex{Axis: layout.Vertical}.Layout(mgtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					hdrH := gtx.Dp(unit.Dp(28))
+					paint.FillShape(gtx.Ops, s.th.Pal.BgHeader, clip.Rect{Max: image.Pt(modalW, hdrH)}.Op())
+					paint.FillShape(gtx.Ops, s.th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, hdrH-1), Max: image.Pt(modalW, hdrH)}.Op())
+					return components.HRow(gtx, hdrH, unit.Dp(10),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(s.th.Mat, "PLUGINS & MODULES MANAGER")
+							lbl.TextSize = unit.Sp(12)
+							lbl.Font.Weight = font.SemiBold
+							lbl.Color = s.th.Pal.TextPrimary
+							return components.CenteredLabel(gtx, hdrH, layout.W, lbl)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, s.th, &s.pluginsCloseClk, "Close [Esc]", false, func() {
+								s.pluginsModalOpen = false
+							})
+						}),
+					)
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					if p, ok := s.registry["user_plugins"]; ok && p != nil {
+						return p.Layout(gtx, s.th)
+					}
+					return layout.Dimensions{Size: gtx.Constraints.Max}
+				}),
+			)
 		}),
 	)
 }
