@@ -404,10 +404,6 @@ func dockedShadingSegmented(
 	activeFill := th.Pal.BgSelection
 	activeAccent := th.Pal.AccentPrimary
 	activeText := th.Pal.TextPrimary
-	if !th.Dark {
-		activeFill = th.Pal.AccentPrimary
-		activeText = th.Mat.ContrastFg
-	}
 
 	macro := op.Record(gtx.Ops)
 	rowDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,

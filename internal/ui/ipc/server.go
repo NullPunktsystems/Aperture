@@ -5,69 +5,46 @@
 package ipc
 
 import (
-	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"net"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
 	"github.com/NullPunktsystems/Aperture/pkg/evo"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/render"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ipc/unixrpc"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 )
 
-// RPCRequest is a JSON-RPC 2.0 request frame.
-type RPCRequest struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      any             `json:"id,omitempty"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params,omitempty"`
-}
-
-// RPCResponse is a JSON-RPC 2.0 response frame.
-type RPCResponse struct {
-	JSONRPC string    `json:"jsonrpc"`
-	ID      any       `json:"id,omitempty"`
-	Result  any       `json:"result,omitempty"`
-	Error   *RPCError `json:"error,omitempty"`
-}
-
-// RPCError follows JSON-RPC 2.0 error object conventions.
-type RPCError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
+// JSON-RPC 2.0 frame types delegated to Gongjang-core/pkg/ipc/unixrpc.
+type (
+	RPCRequest  = unixrpc.RPCRequest
+	RPCResponse = unixrpc.RPCResponse
+	RPCError    = unixrpc.RPCError
+)
 
 // Server listens on a Unix domain socket and dispatches MCP IDE RPCs.
 type Server struct {
 	ctrl             *app.Controller
+	rpc              *unixrpc.Server
 	ipcMu            sync.Mutex
 	vpMu             sync.Mutex
-	connsMu          sync.Mutex
-	conns            map[net.Conn]struct{}
-	closed           bool
 	viewport         *panels.ViewportPanel
 	ownViewport      bool
 	humanViewportW   int
 	humanViewportH   int
 	multiSelectedIDs []string
 	socketPath       string
-	ln               net.Listener
-	wg               sync.WaitGroup
 	ctx              context.Context
 	cancel           context.CancelFunc
 }
@@ -75,75 +52,60 @@ type Server struct {
 // DefaultSocketPath returns $XDG_RUNTIME_DIR/aperture/ide-<pid>.sock
 // (or a per-UID private directory under os.TempDir() when XDG_RUNTIME_DIR is unset).
 func DefaultSocketPath() string {
-	base := os.Getenv("XDG_RUNTIME_DIR")
-	if base != "" {
-		return filepath.Join(base, "aperture", fmt.Sprintf("ide-%d.sock", os.Getpid()))
-	}
-	return filepath.Join(os.TempDir(), fmt.Sprintf("aperture-%d", os.Getuid()), fmt.Sprintf("ide-%d.sock", os.Getpid()))
+	return unixrpc.DefaultSocketPath("aperture")
 }
 
-func ensurePrivateSocketDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	fi, err := os.Lstat(dir)
-	if err != nil {
-		return err
-	}
-	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-		return fmt.Errorf("ipc: socket directory %q is not a regular directory", dir)
-	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
-		return fmt.Errorf("ipc: socket directory %q owned by uid %d, expected %d", dir, st.Uid, os.Getuid())
-	}
-	if fi.Mode().Perm()&0o077 != 0 {
-		if err := os.Chmod(dir, 0o700); err != nil {
-			return fmt.Errorf("ipc: restrict socket directory %q permissions: %w", dir, err)
-		}
-	}
-	return nil
-}
-
-// Start binds the Unix socket and begins serving NDJSON JSON-RPC 2.0 requests.
+// Start binds the Unix socket and begins serving NDJSON JSON-RPC 2.0 requests
+// via Gongjang-core/pkg/ipc/unixrpc.
 func Start(ctrl *app.Controller, socketPath string) (*Server, error) {
-	if socketPath == "" {
+	if strings.TrimSpace(socketPath) == "" {
 		socketPath = DefaultSocketPath()
 	}
-	if err := ensurePrivateSocketDir(filepath.Dir(socketPath)); err != nil {
-		return nil, err
-	}
-	if fi, err := os.Lstat(socketPath); err == nil {
-		if fi.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("ipc: refusing to remove symlink at socket path %q", socketPath)
-		}
-		_ = os.Remove(socketPath)
-	}
-	ln, err := net.Listen("unix", socketPath)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(socketPath, 0o600); err != nil {
-		_ = ln.Close()
-		_ = os.Remove(socketPath)
-		return nil, err
-	}
-
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
-		ctrl:       ctrl,
-		conns:      make(map[net.Conn]struct{}),
-		socketPath: socketPath,
-		ln:         ln,
-		ctx:        ctx,
-		cancel:     cancel,
+		ctrl:   ctrl,
+		rpc:    unixrpc.NewServer(),
+		ctx:    ctx,
+		cancel: cancel,
 	}
-	s.wg.Add(1)
-	go s.acceptLoop()
+	s.registerHandlers()
+	if err := s.rpc.Start(socketPath); err != nil {
+		cancel()
+		return nil, err
+	}
+	s.socketPath = s.rpc.SocketPath()
 	return s, nil
 }
 
 // SocketPath returns the active Unix domain socket path.
-func (s *Server) SocketPath() string { return s.socketPath }
+func (s *Server) SocketPath() string { return s.rpc.SocketPath() }
+
+func (s *Server) registerHandlers() {
+	methods := []string{
+		"ide.ping",
+		"ide.get_state",
+		"ide.get_model",
+		"ide.sync_model",
+		"ide.propose_diff",
+		"ide.render_viewport",
+		"ide.focus_entity",
+		"ide.debug_state",
+		"ide.debug_control",
+		"ide.debug_screenshot",
+		"ide.human_interact",
+		"ide.human_usability_audit",
+	}
+	for _, m := range methods {
+		method := m
+		s.rpc.Register(method, func(_ context.Context, params json.RawMessage) (any, error) {
+			resp := s.handle(RPCRequest{JSONRPC: "2.0", Method: method, Params: params})
+			if resp.Error != nil {
+				return nil, resp.Error
+			}
+			return resp.Result, nil
+		})
+	}
+}
 
 // SetViewport binds the live desktop IDE ViewportPanel so human-interaction RPCs
 // drive the exact Vulkan/swrast viewport pipeline.
@@ -170,23 +132,7 @@ func (s *Server) ensureViewport() *panels.ViewportPanel {
 // Close shuts down the listener, closes active client connections, and removes the socket file.
 func (s *Server) Close() error {
 	s.cancel()
-	s.connsMu.Lock()
-	alreadyClosed := s.closed
-	s.closed = true
-	active := make([]net.Conn, 0, len(s.conns))
-	for c := range s.conns {
-		active = append(active, c)
-	}
-	s.connsMu.Unlock()
-
-	var err error
-	if !alreadyClosed {
-		err = s.ln.Close()
-	}
-	for _, c := range active {
-		_ = c.Close()
-	}
-	s.wg.Wait()
+	err := s.rpc.Close()
 	s.vpMu.Lock()
 	if s.ownViewport && s.viewport != nil {
 		_ = s.viewport.Close()
@@ -194,58 +140,7 @@ func (s *Server) Close() error {
 		s.ownViewport = false
 	}
 	s.vpMu.Unlock()
-	_ = os.Remove(s.socketPath)
 	return err
-}
-
-func (s *Server) acceptLoop() {
-	defer s.wg.Done()
-	for {
-		conn, err := s.ln.Accept()
-		if err != nil {
-			select {
-			case <-s.ctx.Done():
-				return
-			default:
-				return
-			}
-		}
-		s.connsMu.Lock()
-		if s.closed {
-			s.connsMu.Unlock()
-			_ = conn.Close()
-			return
-		}
-		s.conns[conn] = struct{}{}
-		s.connsMu.Unlock()
-
-		s.wg.Add(1)
-		go func(c net.Conn) {
-			defer func() {
-				s.connsMu.Lock()
-				delete(s.conns, c)
-				s.connsMu.Unlock()
-				_ = c.Close()
-				s.wg.Done()
-			}()
-			s.serveConn(c)
-		}(conn)
-	}
-}
-
-func (s *Server) serveConn(conn net.Conn) {
-	sc := bufio.NewScanner(conn)
-	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
-	enc := json.NewEncoder(conn)
-	for sc.Scan() {
-		var req RPCRequest
-		if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
-			_ = enc.Encode(RPCResponse{JSONRPC: "2.0", Error: &RPCError{Code: -32700, Message: err.Error()}})
-			continue
-		}
-		resp := s.handle(req)
-		_ = enc.Encode(resp)
-	}
 }
 
 func (s *Server) handle(req RPCRequest) RPCResponse {
