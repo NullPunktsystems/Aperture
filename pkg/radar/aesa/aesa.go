@@ -60,14 +60,18 @@ type RadomeFit struct {
 	PhysicalAreaM2   float64 `json:"physical_area_m2"`  // pi/4 * W * H [m^2]
 }
 
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
 // FitNoseAperture inspects the first fuselage of AircraftModel to find the maximum
 // inscribed elliptical AESA aperture at the nose radar bulkhead (~14% of fuselage length,
 // allowing wallClearanceM radial clearance for radome wall & gimbal ring).
 func FitNoseAperture(m *model.AircraftModel, bulkheadFrac, wallClearanceM float64) RadomeFit {
-	if bulkheadFrac <= 0 || bulkheadFrac >= 0.5 {
+	if !isFinite(bulkheadFrac) || bulkheadFrac <= 0 || bulkheadFrac >= 0.5 {
 		bulkheadFrac = 0.14
 	}
-	if wallClearanceM <= 0 {
+	if !isFinite(wallClearanceM) || wallClearanceM <= 0 {
 		wallClearanceM = 0.08
 	}
 	if m == nil || len(m.Geometry.Fuselages) == 0 || len(m.Geometry.Fuselages[0].Sections) < 2 {
@@ -84,6 +88,16 @@ func FitNoseAperture(m *model.AircraftModel, bulkheadFrac, wallClearanceM float6
 	secs := fus.Sections
 	x0 := secs[0].StationX
 	xEnd := secs[len(secs)-1].StationX
+	if !isFinite(x0) || !isFinite(xEnd) {
+		d := 0.72
+		return RadomeFit{
+			BulkheadStationX: 2.0,
+			ApertureWidthM:   d,
+			ApertureHeightM:  d,
+			EquivDiaM:        d,
+			PhysicalAreaM2:   0.25 * math.Pi * d * d,
+		}
+	}
 	xBulk := x0 + bulkheadFrac*(xEnd-x0)
 
 	// Linearly interpolate fuselage width & height at xBulk
@@ -92,10 +106,10 @@ func FitNoseAperture(m *model.AircraftModel, bulkheadFrac, wallClearanceM float6
 		if xBulk <= secs[i].StationX || i == len(secs)-1 {
 			dx := secs[i].StationX - secs[i-1].StationX
 			t := 0.0
-			if dx > 1e-9 {
+			if isFinite(dx) && dx > 1e-9 {
 				t = (xBulk - secs[i-1].StationX) / dx
 			}
-			if t < 0 {
+			if !isFinite(t) || t < 0 {
 				t = 0
 			} else if t > 1 {
 				t = 1
@@ -104,6 +118,12 @@ func FitNoseAperture(m *model.AircraftModel, bulkheadFrac, wallClearanceM float6
 			h = secs[i-1].Height + t*(secs[i].Height-secs[i-1].Height)
 			break
 		}
+	}
+	if !isFinite(w) {
+		w = 0.72 + 2.0*wallClearanceM
+	}
+	if !isFinite(h) {
+		h = 0.72 + 2.0*wallClearanceM
 	}
 	apW := math.Max(0.30, w-2.0*wallClearanceM)
 	apH := math.Max(0.30, h-2.0*wallClearanceM)
@@ -200,14 +220,17 @@ func Default4thGenMSA(fit RadomeFit) RadarSpec {
 // Derive computes exact array geometry, T/R module count, gains, beamwidths, and power-aperture product.
 func (r RadarSpec) Derive() DerivedMetrics {
 	freq := r.FreqHz
-	if freq <= 0 {
+	if !isFinite(freq) || freq <= 0 {
 		freq = 10e9
 	}
 	lam := SpeedOfLight / freq
-	maxScanRad := r.MaxScanDeg * math.Pi / 180.0
-	if maxScanRad <= 0 {
-		maxScanRad = 60.0 * math.Pi / 180.0
+	maxScanDeg := r.MaxScanDeg
+	if !isFinite(maxScanDeg) || maxScanDeg <= 0 {
+		maxScanDeg = 60.0
+	} else if maxScanDeg > 89.0 {
+		maxScanDeg = 89.0
 	}
+	maxScanRad := maxScanDeg * math.Pi / 180.0
 
 	// Grating-lobe-free lattice spacing:
 	// Rectangular: d <= lambda / (1 + sin(theta_max))
@@ -219,31 +242,71 @@ func (r RadarSpec) Derive() DerivedMetrics {
 		cellArea = 0.5 * math.Sqrt(3.0) * dMax * dMax
 	}
 
-	apW := math.Max(0.1, r.ApertureWidthM)
-	apH := math.Max(0.1, r.ApertureHeightM)
+	apW := r.ApertureWidthM
+	if !isFinite(apW) || apW < 0.1 {
+		apW = 0.1
+	}
+	apH := r.ApertureHeightM
+	if !isFinite(apH) || apH < 0.1 {
+		apH = 0.1
+	}
 	aPhys := 0.25 * math.Pi * apW * apH
-	nTR := int(math.Floor(aPhys / cellArea))
-	if nTR < 1 {
-		nTR = 1
+	nTR := 1
+	if isFinite(cellArea) && cellArea > 0 {
+		nTRFloat := math.Floor(aPhys / cellArea)
+		if !isFinite(nTRFloat) || nTRFloat > 1e9 {
+			nTR = 1_000_000_000
+		} else if nTRFloat >= 1 {
+			nTR = int(nTRFloat)
+		}
 	}
 
 	// Taper efficiency: uniform transmit (~0.88), Taylor receive (~0.74 for -35..-40 dB SLL)
 	etaTx := 0.88
 	etaRx := 0.78
-	if r.TaylorSidelobeDB <= -35.0 {
+	if isFinite(r.TaylorSidelobeDB) && r.TaylorSidelobeDB <= -35.0 {
 		etaRx = 0.72
 	}
 	aEff := 0.5 * (etaTx + etaRx) * aPhys
 
 	gTx := 4.0 * math.Pi * (etaTx * aPhys) / (lam * lam)
 	gRx := 4.0 * math.Pi * (etaRx * aPhys) / (lam * lam)
+	gainTxDB := 0.0
+	if isFinite(gTx) && gTx > 0 {
+		gainTxDB = 10.0 * math.Log10(gTx)
+	}
+	gainRxDB := 0.0
+	if isFinite(gRx) && gRx > 0 {
+		gainRxDB = 10.0 * math.Log10(gRx)
+	}
 
-	pPeak := float64(nTR) * r.TRPeakPowerW
-	pAvg := pPeak * r.DutyCycle
+	trPeak := r.TRPeakPowerW
+	if !isFinite(trPeak) || trPeak < 0 {
+		trPeak = 0
+	}
+	duty := r.DutyCycle
+	if !isFinite(duty) || duty < 0 {
+		duty = 0
+	} else if duty > 1.0 {
+		duty = 1.0
+	}
+	pPeak := float64(nTR) * trPeak
+	pAvg := pPeak * duty
 
-	nfLin := math.Pow(10.0, r.NoiseFigureDB/10.0)
+	nfDB := r.NoiseFigureDB
+	if !isFinite(nfDB) {
+		nfDB = 3.0
+	} else if nfDB < -5.0 {
+		nfDB = -5.0
+	} else if nfDB > 60.0 {
+		nfDB = 60.0
+	}
+	nfLin := math.Pow(10.0, nfDB/10.0)
 	// Antenna sky noise ~100 K + receiver noise (F-1)*T0
 	ts := 100.0 + (nfLin-1.0)*T0RefK
+	if ts < 1.0 {
+		ts = 1.0
+	}
 
 	// Half-power beamwidth ~ 1.15 * lambda / D (Taylor tapered)
 	bwAz := (1.15 * lam / apW) * 180.0 / math.Pi
@@ -257,8 +320,8 @@ func (r RadarSpec) Derive() DerivedMetrics {
 		AvgPowerW:        pAvg,
 		EffectiveAreaM2:  aEff,
 		PowerApertureWM2: pAvg * aEff,
-		GainTxDB:         10.0 * math.Log10(gTx),
-		GainRxDB:         10.0 * math.Log10(gRx),
+		GainTxDB:         gainTxDB,
+		GainRxDB:         gainRxDB,
 		BeamwidthAzDeg:   bwAz,
 		BeamwidthElDeg:   bwEl,
 		SystemNoiseTempK: ts,
@@ -272,13 +335,29 @@ func (r RadarSpec) Derive() DerivedMetrics {
 //
 // All inputs are linear SI quantities (no dB).
 func FreeSpaceRangeM(pAvgW, gTxLin, gRxLin, lambdaM, rcsM2, tIntS, tSysK, lossSysLin, snrMinLin float64) float64 {
-	if pAvgW <= 0 || gTxLin <= 0 || gRxLin <= 0 || lambdaM <= 0 || rcsM2 <= 0 || tIntS <= 0 || tSysK <= 0 || lossSysLin <= 0 || snrMinLin <= 0 {
+	if !isFinite(pAvgW) || !isFinite(gTxLin) || !isFinite(gRxLin) || !isFinite(lambdaM) ||
+		!isFinite(rcsM2) || !isFinite(tIntS) || !isFinite(tSysK) || !isFinite(lossSysLin) || !isFinite(snrMinLin) ||
+		pAvgW <= 0 || gTxLin <= 0 || gRxLin <= 0 || lambdaM <= 0 || rcsM2 <= 0 || tIntS <= 0 || tSysK <= 0 || lossSysLin <= 0 || snrMinLin <= 0 {
 		return 0
 	}
 	num := pAvgW * gTxLin * gRxLin * lambdaM * lambdaM * rcsM2 * tIntS
 	fourPi := 4.0 * math.Pi
 	den := fourPi * fourPi * fourPi * BoltzmannK * tSysK * lossSysLin * snrMinLin
-	return math.Pow(num/den, 0.25)
+	if isFinite(num) && isFinite(den) && den > 0 {
+		res := math.Pow(num/den, 0.25)
+		if isFinite(res) {
+			return res
+		}
+	}
+	// Fallback to log-space evaluation to avoid intermediate overflow/underflow
+	logRatio := math.Log(pAvgW) + math.Log(gTxLin) + math.Log(gRxLin) + 2.0*math.Log(lambdaM) +
+		math.Log(rcsM2) + math.Log(tIntS) -
+		(3.0*math.Log(fourPi) + math.Log(BoltzmannK) + math.Log(tSysK) + math.Log(lossSysLin) + math.Log(snrMinLin))
+	res := math.Exp(0.25 * logRatio)
+	if !isFinite(res) {
+		return 0
+	}
+	return res
 }
 
 // SwerlingLossDB returns the standard Blake/Skolnik fluctuation loss [dB] at Pd=0.90, Pfa=1e-6.
@@ -302,7 +381,23 @@ func SwerlingLossDB(m SwerlingModel) float64 {
 // AtmosphericLossDBPerKm returns one-way clear-air gas + rain specific attenuation [dB/km]
 // (ITU-R P.676 / P.838 fit for radar frequencies 0.1..40 GHz).
 func AtmosphericLossDBPerKm(freqHz, altM, rainRateMmHr float64) float64 {
+	if !isFinite(freqHz) || freqHz <= 0 {
+		return 0
+	}
 	fGHz := freqHz * 1e-9
+	if fGHz > 1000.0 {
+		fGHz = 1000.0
+	}
+	if !isFinite(altM) {
+		altM = 0
+	} else if altM < -5000 {
+		altM = -5000
+	} else if altM > 86000 {
+		altM = 86000
+	}
+	if !isFinite(rainRateMmHr) || rainRateMmHr < 0 {
+		rainRateMmHr = 0
+	}
 	st := atmo.DefaultISA().Sample(altM)
 	rhoRatio := st.Rho / atmo.Rho0
 	// Clear-air O2 + H2O attenuation (peaks near 22 GHz H2O line)
@@ -313,7 +408,11 @@ func AtmosphericLossDBPerKm(freqHz, altM, rainRateMmHr float64) float64 {
 		kRain := 0.0001 * math.Pow(fGHz, 2.0)
 		rain = kRain * math.Pow(rainRateMmHr, 1.2)
 	}
-	return gas + rain
+	res := gas + rain
+	if !isFinite(res) || res < 0 {
+		return 0
+	}
+	return res
 }
 
 // RangeCondition configures operational propagation & tactical effects for RangeEquation.
@@ -346,17 +445,37 @@ func (r RadarSpec) DetectionRange(cond RangeCondition) RangeResult {
 	d := r.Derive()
 	gTx := math.Pow(10.0, d.GainTxDB/10.0)
 	gRx := math.Pow(10.0, d.GainRxDB/10.0)
-	lSys := math.Pow(10.0, r.SystemLossDB/10.0)
-	snrMin := math.Pow(10.0, r.SNRMinDB/10.0)
+	sysLossDB := r.SystemLossDB
+	if !isFinite(sysLossDB) {
+		sysLossDB = 0
+	} else if sysLossDB < -20 {
+		sysLossDB = -20
+	} else if sysLossDB > 100 {
+		sysLossDB = 100
+	}
+	snrMinDB := r.SNRMinDB
+	if !isFinite(snrMinDB) {
+		snrMinDB = 13.2
+	} else if snrMinDB < -20 {
+		snrMinDB = -20
+	} else if snrMinDB > 100 {
+		snrMinDB = 100
+	}
+	lSys := math.Pow(10.0, sysLossDB/10.0)
+	snrMin := math.Pow(10.0, snrMinDB/10.0)
 	tInt := r.CoherentIntTimeS
-	if tInt <= 0 {
+	if !isFinite(tInt) || tInt <= 0 {
 		tInt = 0.03
 	}
 
 	rFree := FreeSpaceRangeM(d.AvgPowerW, gTx, gRx, d.WavelengthM, cond.TargetRCSM2, tInt, d.SystemNoiseTempK, lSys, snrMin)
 
 	// Electronic scan loss: cos^1.3(theta) per way => 2 * (-13*log10(cos(theta))) dB two-way
-	scanRad := math.Abs(cond.ScanAngleDeg) * math.Pi / 180.0
+	scanDeg := cond.ScanAngleDeg
+	if !isFinite(scanDeg) {
+		scanDeg = 0
+	}
+	scanRad := math.Abs(scanDeg) * math.Pi / 180.0
 	if scanRad > 80.0*math.Pi/180.0 {
 		scanRad = 80.0 * math.Pi / 180.0
 	}
@@ -388,19 +507,30 @@ func (r RadarSpec) DetectionRange(cond RangeCondition) RangeResult {
 
 	extraLossDB := scanLossDB + swLossDB + clutterLossDB - modeGainDB
 	rBase := rFree * math.Pow(10.0, -extraLossDB/40.0)
+	if !isFinite(rBase) || rBase < 0 {
+		rBase = 0
+	}
 
 	// Fixed-point iteration for two-way atmospheric attenuation L_atmo(R)
-	alpha := AtmosphericLossDBPerKm(r.FreqHz, cond.AltM, cond.RainRateMmHr)
+	effFreqHz := SpeedOfLight / d.WavelengthM
+	alpha := AtmosphericLossDBPerKm(effFreqHz, cond.AltM, cond.RainRateMmHr)
 	rCur := rBase
 	atmo2WayDB := 0.0
-	for i := 0; i < 20; i++ {
-		atmo2WayDB = 2.0 * alpha * (rCur * 1e-3)
-		rNext := rBase * math.Pow(10.0, -atmo2WayDB/40.0)
-		if math.Abs(rNext-rCur) < 1.0 {
-			rCur = rNext
-			break
+	if rBase > 0 {
+		for i := 0; i < 20; i++ {
+			atmo2WayDB = 2.0 * alpha * (rCur * 1e-3)
+			rNext := rBase * math.Pow(10.0, -atmo2WayDB/40.0)
+			if !isFinite(rNext) {
+				rCur = 0
+				atmo2WayDB = 0
+				break
+			}
+			if math.Abs(rNext-rCur) < 1.0 {
+				rCur = rNext
+				break
+			}
+			rCur = 0.5 * (rCur + rNext)
 		}
-		rCur = 0.5 * (rCur + rNext)
 	}
 
 	return RangeResult{
@@ -418,6 +548,9 @@ func (r RadarSpec) DetectionRange(cond RangeCondition) RangeResult {
 // receiver (sensitivity esmSensDBm [dBm], antenna gain esmGainDBi [dBi]) can intercept
 // this radar's emissions. LPI spread-spectrum mode reduces peak PSD by LPIProcessGainDB.
 func (r RadarSpec) RWRInterceptRangeM(esmSensDBm, esmGainDBi float64) float64 {
+	if !isFinite(esmSensDBm) || !isFinite(esmGainDBi) {
+		return 0
+	}
 	d := r.Derive()
 	gTx := math.Pow(10.0, d.GainTxDB/10.0)
 	gESM := math.Pow(10.0, esmGainDBi/10.0)
@@ -427,13 +560,17 @@ func (r RadarSpec) RWRInterceptRangeM(esmSensDBm, esmGainDBi float64) float64 {
 	// Effective peak ERP seen by wideband RWR: LPI spreads energy over wide bandwidth
 	// and uses power management, reducing interceptable peak spectral density by LPIProcessGainDB.
 	pEff := d.PeakPowerW
-	if r.LPIMode && r.LPIProcessGainDB > 0 {
+	if r.LPIMode && isFinite(r.LPIProcessGainDB) && r.LPIProcessGainDB > 0 {
 		pEff /= math.Pow(10.0, r.LPIProcessGainDB/10.0)
 	}
 	num := pEff * gTx * gESM * d.WavelengthM * d.WavelengthM
 	den := math.Pow(4.0*math.Pi, 2) * sMinW * lESM
-	if den <= 0 || num <= 0 {
+	if !isFinite(num) || !isFinite(den) || den <= 0 || num <= 0 {
 		return 0
 	}
-	return math.Sqrt(num / den)
+	res := math.Sqrt(num / den)
+	if !isFinite(res) {
+		return 0
+	}
+	return res
 }

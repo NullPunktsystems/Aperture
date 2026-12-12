@@ -3,7 +3,11 @@
 // presets to Gongjang-core/pkg/em/ram.
 package ram
 
-import coreram "github.com/NullPunktsystems/Gongjang-core/pkg/em/ram"
+import (
+	"math"
+
+	coreram "github.com/NullPunktsystems/Gongjang-core/pkg/em/ram"
+)
 
 const (
 	SpeedOfLight = coreram.SpeedOfLight
@@ -38,9 +42,6 @@ const (
 
 var (
 	IEEEBands           = coreram.IEEEBands
-	Wavelength          = coreram.Wavelength
-	WaveNumber          = coreram.WaveNumber
-	BandForFreq         = coreram.BandForFreq
 	PEC                 = coreram.PEC
 	SalisburyScreen     = coreram.SalisburyScreen
 	JaumannAbsorber     = coreram.JaumannAbsorber
@@ -49,3 +50,27 @@ var (
 	ITOGoldCanopy       = coreram.ITOGoldCanopy
 	QuartzRadome        = coreram.QuartzRadome
 )
+
+// Wavelength returns free-space wavelength [m] for freqHz, or 0 for non-positive/non-finite inputs.
+func Wavelength(freqHz float64) float64 {
+	if math.IsNaN(freqHz) || math.IsInf(freqHz, 0) || freqHz <= 0 {
+		return 0
+	}
+	return coreram.Wavelength(freqHz)
+}
+
+// WaveNumber returns free-space wave number k0 [rad/m] for freqHz, or 0 for non-positive/non-finite inputs.
+func WaveNumber(freqHz float64) float64 {
+	if math.IsNaN(freqHz) || math.IsInf(freqHz, 0) || freqHz <= 0 {
+		return 0
+	}
+	return coreram.WaveNumber(freqHz)
+}
+
+// BandForFreq returns the IEEE radar band for freqHz, defaulting to BandX for non-positive/non-finite inputs.
+func BandForFreq(freqHz float64) Band {
+	if math.IsNaN(freqHz) || math.IsInf(freqHz, 0) || freqHz <= 0 {
+		return BandX
+	}
+	return coreram.BandForFreq(freqHz)
+}

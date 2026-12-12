@@ -75,24 +75,42 @@ type FitReport struct {
 	Issues               []string    `json:"issues,omitempty"`
 }
 
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func isFiniteVec3(v math3d.Vec3) bool {
+	return isFinite(v.X) && isFinite(v.Y) && isFinite(v.Z)
+}
+
+func sanitizeNonNeg(v float64) float64 {
+	if !isFinite(v) || v < 0 {
+		return 0
+	}
+	return v
+}
+
 // ValidateLoadout checks 3D ordnance fit inside bay, verifies bay containment inside
 // AircraftModel's fuselage mold line, computes CG shift on release, and compares
 // internal vs external carriage drag & X-band RCS.
 func ValidateLoadout(m *model.AircraftModel, bay BaySpec, loadout []LoadoutEntry, cleanFrontalRCSM2 float64) FitReport {
 	clr := bay.ClearanceM
-	if clr <= 0 {
+	if !isFinite(clr) || clr <= 0 {
 		clr = 0.05
 	}
+	bayL := sanitizeNonNeg(bay.LengthM)
+	bayW := sanitizeNonNeg(bay.WidthM)
+	bayD := sanitizeNonNeg(bay.DepthM)
 	rep := FitReport{
 		BayID:          bay.ID,
 		FitsInBay:      true,
 		FitsInFuselage: true,
-		BayVolumeM3:    bay.LengthM * bay.WidthM * bay.DepthM,
+		BayVolumeM3:    bayL * bayW * bayD,
 	}
 
-	usableL := bay.LengthM - 2*clr
-	usableW := bay.WidthM - 2*clr
-	usableD := bay.DepthM - 2*clr
+	usableL := bayL - 2*clr
+	usableW := bayW - 2*clr
+	usableD := bayD - 2*clr
 
 	var totalMass, totalWidthNeeded, totalStoreVol, totalExtCD0A, totalExtRCS float64
 	for _, entry := range loadout {
@@ -100,86 +118,98 @@ func ValidateLoadout(m *model.AircraftModel, bay BaySpec, loadout []LoadoutEntry
 			continue
 		}
 		o := entry.Ordnance
-		totalMass += o.MassKg * float64(entry.Count)
-		totalExtCD0A += o.ExternalCD0A * float64(entry.Count)
-		totalExtRCS += o.ExternalRCSM2 * float64(entry.Count)
-		// Store bounding volume
-		totalStoreVol += o.LengthM * o.FinSpanM * o.FinSpanM * float64(entry.Count)
+		oMass := sanitizeNonNeg(o.MassKg)
+		oExtCD0A := sanitizeNonNeg(o.ExternalCD0A)
+		oExtRCS := sanitizeNonNeg(o.ExternalRCSM2)
+		oLen := sanitizeNonNeg(o.LengthM)
+		oFinSpan := sanitizeNonNeg(o.FinSpanM)
 
-		if o.LengthM > usableL {
+		totalMass += oMass * float64(entry.Count)
+		totalExtCD0A += oExtCD0A * float64(entry.Count)
+		totalExtRCS += oExtRCS * float64(entry.Count)
+		// Store bounding volume
+		totalStoreVol += oLen * oFinSpan * oFinSpan * float64(entry.Count)
+
+		if oLen > usableL {
 			rep.FitsInBay = false
-			rep.Issues = append(rep.Issues, fmt.Sprintf("%s length %.2fm exceeds usable bay length %.2fm", o.ID, o.LengthM, usableL))
+			rep.Issues = append(rep.Issues, fmt.Sprintf("%s length %.2fm exceeds usable bay length %.2fm", o.ID, oLen, usableL))
 		}
-		if o.FinSpanM > usableD {
+		if oFinSpan > usableD {
 			rep.FitsInBay = false
-			rep.Issues = append(rep.Issues, fmt.Sprintf("%s fin span %.2fm exceeds usable bay depth %.2fm", o.ID, o.FinSpanM, usableD))
+			rep.Issues = append(rep.Issues, fmt.Sprintf("%s fin span %.2fm exceeds usable bay depth %.2fm", o.ID, oFinSpan, usableD))
 		}
 		// Side-by-side rail width check (for compact SDBs, 2-deep tandem allowed if 2*L <= usableL)
 		lanes := entry.Count
-		if 2.0*o.LengthM+clr <= usableL && entry.Count >= 2 {
+		if 2.0*oLen+clr <= usableL && entry.Count >= 2 {
 			lanes = (entry.Count + 1) / 2
 		}
-		totalWidthNeeded += float64(lanes) * (o.FinSpanM + 0.04)
+		totalWidthNeeded += float64(lanes) * (oFinSpan + 0.04)
 	}
 
 	if totalWidthNeeded > usableW {
 		rep.FitsInBay = false
 		rep.Issues = append(rep.Issues, fmt.Sprintf("loadout lateral width %.2fm exceeds usable bay width %.2fm", totalWidthNeeded, usableW))
 	}
-	if bay.MaxPayloadKg > 0 && totalMass > bay.MaxPayloadKg {
+	if isFinite(bay.MaxPayloadKg) && bay.MaxPayloadKg > 0 && totalMass > bay.MaxPayloadKg {
 		rep.FitsInBay = false
 		rep.Issues = append(rep.Issues, fmt.Sprintf("loadout mass %.0f kg exceeds bay structural limit %.0f kg", totalMass, bay.MaxPayloadKg))
 	}
 	rep.TotalOrdnanceMassKg = totalMass
-	if rep.BayVolumeM3 > 0 {
+	if rep.BayVolumeM3 > 0 && isFinite(totalStoreVol) {
 		rep.PackingFillFraction = totalStoreVol / rep.BayVolumeM3
 	}
 
 	// Fuselage mold-line containment check at bay forward & aft X stations
-	if m != nil && len(m.Geometry.Fuselages) > 0 {
+	if m != nil && len(m.Geometry.Fuselages) > 0 && isFinite(bay.OriginCAD.X) {
 		fus := m.Geometry.Fuselages[0]
-		for _, xCheck := range []float64{bay.OriginCAD.X, bay.OriginCAD.X + 0.5*bay.LengthM, bay.OriginCAD.X + bay.LengthM} {
+		for _, xCheck := range []float64{bay.OriginCAD.X, bay.OriginCAD.X + 0.5*bayL, bay.OriginCAD.X + bayL} {
 			fw, fh := interpFuselageWH(fus, xCheck)
-			if bay.WidthM > fw*0.92 {
+			if bayW > fw*0.92 {
 				rep.FitsInFuselage = false
-				rep.Issues = append(rep.Issues, fmt.Sprintf("bay width %.2fm exceeds fuselage mold width %.2fm at X=%.2fm", bay.WidthM, fw, xCheck))
+				rep.Issues = append(rep.Issues, fmt.Sprintf("bay width %.2fm exceeds fuselage mold width %.2fm at X=%.2fm", bayW, fw, xCheck))
 			}
-			if bay.DepthM > fh*0.85 {
+			if bayD > fh*0.85 {
 				rep.FitsInFuselage = false
-				rep.Issues = append(rep.Issues, fmt.Sprintf("bay depth %.2fm exceeds fuselage mold height %.2fm at X=%.2fm", bay.DepthM, fh, xCheck))
+				rep.Issues = append(rep.Issues, fmt.Sprintf("bay depth %.2fm exceeds fuselage mold height %.2fm at X=%.2fm", bayD, fh, xCheck))
 			}
 		}
 	}
 
 	// Compute aircraft CG shift when bay ordnance is released
-	if m != nil && totalMass > 0 {
+	if m != nil && totalMass > 0 && isFiniteVec3(bay.OriginCAD) {
 		var acMass float64
 		var acCG math3d.Vec3
 		for _, mi := range m.MassItems {
+			if !isFinite(mi.MassKg) || mi.MassKg <= 0 || !isFiniteVec3(mi.CGCAD) {
+				continue
+			}
 			acMass += mi.MassKg
 			acCG = acCG.Add(mi.CGCAD.Scale(mi.MassKg))
 		}
-		if acMass > totalMass {
+		if acMass > totalMass+1e-6 {
 			acCG = acCG.Scale(1.0 / acMass)
 			bayCG := math3d.Vec3{
-				X: bay.OriginCAD.X + 0.5*bay.LengthM,
+				X: bay.OriginCAD.X + 0.5*bayL,
 				Y: bay.OriginCAD.Y,
-				Z: bay.OriginCAD.Z + 0.5*bay.DepthM,
+				Z: bay.OriginCAD.Z + 0.5*bayD,
 			}
 			// After release: newCG = (acMass*acCG - totalMass*bayCG) / (acMass - totalMass)
 			newCG := acCG.Scale(acMass).Sub(bayCG.Scale(totalMass)).Scale(1.0 / (acMass - totalMass))
-			rep.ReleaseCGShiftCAD = newCG.Sub(acCG)
+			shift := newCG.Sub(acCG)
+			if isFiniteVec3(shift) {
+				rep.ReleaseCGShiftCAD = shift
+			}
 		}
 	}
 
 	// External-pylon vs Internal-bay drag & RCS trade
 	sRef := 40.0
-	if m != nil && m.Ref.SRef > 0 {
+	if m != nil && isFinite(m.Ref.SRef) && m.Ref.SRef > 0 {
 		sRef = m.Ref.SRef
 	}
 	rep.ExternalDeltaCD0 = totalExtCD0A / sRef
 	rep.ExternalDeltaRCSM2 = totalExtRCS
-	if cleanFrontalRCSM2 < 1e-6 {
+	if !isFinite(cleanFrontalRCSM2) || cleanFrontalRCSM2 < 1e-6 {
 		cleanFrontalRCSM2 = 1e-4
 	}
 	rep.ExternalRCSPenaltyDB = 10.0 * math.Log10((cleanFrontalRCSM2+totalExtRCS)/cleanFrontalRCSM2)
@@ -189,26 +219,31 @@ func ValidateLoadout(m *model.AircraftModel, bay BaySpec, loadout []LoadoutEntry
 
 func interpFuselageWH(fus model.FuselageSpec, x float64) (w, h float64) {
 	secs := fus.Sections
-	if len(secs) == 0 {
+	if len(secs) == 0 || !isFinite(x) {
 		return 0, 0
 	}
 	if x <= secs[0].StationX {
-		return secs[0].Width, secs[0].Height
+		return sanitizeNonNeg(secs[0].Width), sanitizeNonNeg(secs[0].Height)
 	}
 	if x >= secs[len(secs)-1].StationX {
 		last := secs[len(secs)-1]
-		return last.Width, last.Height
+		return sanitizeNonNeg(last.Width), sanitizeNonNeg(last.Height)
 	}
 	for i := 1; i < len(secs); i++ {
 		if x <= secs[i].StationX {
 			dx := secs[i].StationX - secs[i-1].StationX
 			t := 0.0
-			if dx > 1e-9 {
+			if isFinite(dx) && dx > 1e-9 {
 				t = (x - secs[i-1].StationX) / dx
+			}
+			if !isFinite(t) || t < 0 {
+				t = 0
+			} else if t > 1 {
+				t = 1
 			}
 			w = secs[i-1].Width + t*(secs[i].Width-secs[i-1].Width)
 			h = secs[i-1].Height + t*(secs[i].Height-secs[i-1].Height)
-			return w, h
+			return sanitizeNonNeg(w), sanitizeNonNeg(h)
 		}
 	}
 	return 0, 0

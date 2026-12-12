@@ -7,6 +7,7 @@ package lidar
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
@@ -57,24 +58,39 @@ var (
 	EvaluateStealth      = corelidar.EvaluateStealth
 )
 
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func isFiniteVec3(v Vec3) bool {
+	return isFinite(v.X) && isFinite(v.Y) && isFinite(v.Z)
+}
+
 // BuildLiDARMeshFromPanelMesh converts a PanelMesh into a faceted LiDAR target Mesh.
 func BuildLiDARMeshFromPanelMesh(pm *mesh.PanelMesh, name, defaultCoatingID string) *Mesh {
 	out := &Mesh{
 		Name:             name,
 		DefaultCoatingID: defaultCoatingID,
 	}
-	if pm == nil || len(pm.Faces) == 0 {
+	if pm == nil || len(pm.Faces) == 0 || len(pm.Vertices) == 0 {
 		return out
 	}
+	nVerts := uint32(len(pm.Vertices))
 	out.Facets = make([]Facet, 0, len(pm.Faces)*2)
 	toVec3 := func(v math3d.Vec3) Vec3 {
 		return Vec3{X: v.X, Y: v.Y, Z: v.Z}
 	}
 	for i, f := range pm.Faces {
+		if f[0] >= nVerts || f[1] >= nVerts || f[2] >= nVerts {
+			continue
+		}
 		isTri := i < len(pm.FaceIsTri) && pm.FaceIsTri[i]
 		v0 := toVec3(pm.Vertices[f[0]])
 		v1 := toVec3(pm.Vertices[f[1]])
 		v2 := toVec3(pm.Vertices[f[2]])
+		if !isFiniteVec3(v0) || !isFiniteVec3(v1) || !isFiniteVec3(v2) {
+			continue
+		}
 		out.Facets = append(out.Facets, Facet{
 			ID:        fmt.Sprintf("f%d_a", i),
 			V0:        v0,
@@ -82,15 +98,17 @@ func BuildLiDARMeshFromPanelMesh(pm *mesh.PanelMesh, name, defaultCoatingID stri
 			V2:        v2,
 			CoatingID: defaultCoatingID,
 		})
-		if !isTri {
+		if !isTri && f[3] < nVerts {
 			v3 := toVec3(pm.Vertices[f[3]])
-			out.Facets = append(out.Facets, Facet{
-				ID:        fmt.Sprintf("f%d_b", i),
-				V0:        v0,
-				V1:        v2,
-				V2:        v3,
-				CoatingID: defaultCoatingID,
-			})
+			if isFiniteVec3(v3) {
+				out.Facets = append(out.Facets, Facet{
+					ID:        fmt.Sprintf("f%d_b", i),
+					V0:        v0,
+					V1:        v2,
+					V2:        v3,
+					CoatingID: defaultCoatingID,
+				})
+			}
 		}
 	}
 	return out
@@ -167,11 +185,18 @@ func ComputeAircraftLiDARStealth(m *model.AircraftModel, coatingID string, cfg D
 	if strings.TrimSpace(coatingID) == "" {
 		coatingID = "lo_dark_matte"
 	}
-	if cfg.Sensor.WavelengthNM <= 0 {
+	if !isFinite(cfg.Sensor.WavelengthNM) || cfg.Sensor.WavelengthNM <= 0 {
 		cfg.Sensor = PresetTactical1064()
 	}
-	if cfg.Atmosphere.VisibilityKM <= 0 {
+	if !isFinite(cfg.Atmosphere.VisibilityKM) || cfg.Atmosphere.VisibilityKM <= 0 {
 		cfg.Atmosphere = AtmospherePreset(WeatherClear)
+	}
+	if !isFinite(cfg.AzimuthStepDeg) || cfg.AzimuthStepDeg <= 0 {
+		cfg.AzimuthStepDeg = 15.0
+	} else if cfg.AzimuthStepDeg < 0.5 {
+		cfg.AzimuthStepDeg = 0.5
+	} else if cfg.AzimuthStepDeg > 90.0 {
+		cfg.AzimuthStepDeg = 90.0
 	}
 	lidarMesh, err := BuildAircraftLiDARMesh(m, coatingID)
 	if err != nil {

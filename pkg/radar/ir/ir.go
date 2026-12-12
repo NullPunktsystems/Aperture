@@ -40,24 +40,60 @@ const (
 	NozzleStealth2D    NozzleType = "stealth_2d"   // 2D serrated/shielded stealth nozzle (F-22/B-2 class)
 )
 
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func sanitizeAlt(altM float64) float64 {
+	if !isFinite(altM) {
+		return 0
+	}
+	if altM < -5000 {
+		return -5000
+	}
+	if altM > 86000 {
+		return 86000
+	}
+	return altM
+}
+
+func sanitizeRH(rh float64) float64 {
+	if !isFinite(rh) || rh < 0 {
+		return 0
+	}
+	if rh > 1 {
+		return 1
+	}
+	return rh
+}
+
 // PlanckSpectralRadiance returns blackbody spectral radiance L_lambda(lambda, T)
 // in [W / (sr * m^2 * m)] at wavelength lambdaM [m] and temperature tempK [K].
 func PlanckSpectralRadiance(lambdaM, tempK float64) float64 {
-	if lambdaM <= 0 || tempK <= 1.0 {
+	if !isFinite(lambdaM) || !isFinite(tempK) || lambdaM <= 0 || tempK <= 1.0 {
 		return 0
 	}
 	x := c2 / (lambdaM * tempK)
-	if x > 700 {
+	if !isFinite(x) || x <= 0 || x > 700 {
 		return 0
 	}
 	l5 := lambdaM * lambdaM * lambdaM * lambdaM * lambdaM
-	return c1L / (l5 * math.Expm1(x))
+	denom := l5 * math.Expm1(x)
+	if !isFinite(denom) || denom <= 0 {
+		return 0
+	}
+	res := c1L / denom
+	if !isFinite(res) {
+		return 0
+	}
+	return res
 }
 
 // BandRadiance integrates Planck spectral radiance over [lambdaMinM, lambdaMaxM] [m]
 // using 32-panel composite Simpson quadrature, returning [W / (sr * m^2)].
 func BandRadiance(tempK, lambdaMinM, lambdaMaxM float64) float64 {
-	if tempK <= 1.0 || lambdaMaxM <= lambdaMinM {
+	if !isFinite(tempK) || !isFinite(lambdaMinM) || !isFinite(lambdaMaxM) ||
+		tempK <= 1.0 || lambdaMinM <= 0 || lambdaMaxM <= lambdaMinM {
 		return 0
 	}
 	const n = 32 // even
@@ -71,7 +107,11 @@ func BandRadiance(tempK, lambdaMinM, lambdaMaxM float64) float64 {
 		}
 		sum += w * PlanckSpectralRadiance(lam, tempK)
 	}
-	return sum * h / 3.0
+	res := sum * h / 3.0
+	if !isFinite(res) {
+		return 0
+	}
+	return res
 }
 
 // BandBoundsM returns (lambdaMinM, lambdaMaxM) in meters for MWIR or LWIR.
@@ -86,8 +126,18 @@ func BandBoundsM(b Band) (float64, float64) {
 // static temperature staticTK [K], Mach number mach, and turbulent boundary-layer
 // recovery factor r ~ Pr^(1/3) ~ 0.89 (for laminar use ~0.85).
 func EckertSkinTempK(staticTK, mach, recoveryFactor float64) float64 {
-	if recoveryFactor <= 0 {
+	if !isFinite(staticTK) || staticTK <= 0 {
+		staticTK = atmo.T0
+	}
+	if !isFinite(mach) || mach < 0 {
+		mach = 0
+	} else if mach > 50 {
+		mach = 50
+	}
+	if !isFinite(recoveryFactor) || recoveryFactor <= 0 {
 		recoveryFactor = 0.89
+	} else if recoveryFactor > 2.0 {
+		recoveryFactor = 2.0
 	}
 	return staticTK * (1.0 + recoveryFactor*0.5*(atmo.Gamma-1.0)*mach*mach)
 }
@@ -96,15 +146,14 @@ func EckertSkinTempK(staticTK, mach, recoveryFactor float64) float64 {
 // transmittance tau in (0, 1] over slant path rangeM [m] at altitude altM [m]
 // and relative humidity relHumidity in [0, 1], coupled to pkg/atmo ISA1976.
 func AtmosphericTransmittance(b Band, rangeM, altM, relHumidity float64) float64 {
-	if rangeM <= 0 {
+	if math.IsNaN(rangeM) || rangeM <= 0 {
 		return 1.0
 	}
-	if relHumidity < 0 {
-		relHumidity = 0
+	if math.IsInf(rangeM, 1) {
+		return 0.0
 	}
-	if relHumidity > 1 {
-		relHumidity = 1
-	}
+	altM = sanitizeAlt(altM)
+	relHumidity = sanitizeRH(relHumidity)
 	st := atmo.DefaultISA().SampleMoist(altM, relHumidity)
 	rhoRatio := st.Rho / atmo.Rho0
 	// Water vapor partial pressure ratio relative to sea-level 60% RH standard
@@ -120,8 +169,15 @@ func AtmosphericTransmittance(b Band, rangeM, altM, relHumidity float64) float64
 	} else {
 		alphaPerKm = 0.055*rhoRatio + 0.095*h2oRatio + 0.020*math.Exp(-altM/3500.0)
 	}
+	if !isFinite(alphaPerKm) || alphaPerKm < 0 {
+		alphaPerKm = 0
+	}
 	rangeKm := rangeM * 1e-3
-	return math.Exp(-alphaPerKm * rangeKm)
+	tau := math.Exp(-alphaPerKm * rangeKm)
+	if !isFinite(tau) {
+		return 0
+	}
+	return tau
 }
 
 // TargetConfig describes the aircraft thermal & geometric parameters for IR signature analysis.
@@ -181,8 +237,20 @@ type SignatureReport struct {
 // EvaluateAspect computes radiant intensity [W/sr] and IRST detection range at azimuth azDeg
 // (0 = nose-on, 90 = beam, 180 = tail-on).
 func EvaluateAspect(cfg TargetConfig, sensor IRSTSpec, azDeg float64) AspectSignature {
-	st := atmo.DefaultISA().SampleMoist(cfg.AltM, cfg.RelHumidity)
-	tSkin := EckertSkinTempK(st.T, cfg.Mach, 0.89)
+	if !isFinite(azDeg) {
+		azDeg = 0
+	}
+	altM := sanitizeAlt(cfg.AltM)
+	relHumidity := sanitizeRH(cfg.RelHumidity)
+	mach := cfg.Mach
+	if !isFinite(mach) || mach < 0 {
+		mach = 0
+	} else if mach > 50 {
+		mach = 50
+	}
+
+	st := atmo.DefaultISA().SampleMoist(altM, relHumidity)
+	tSkin := EckertSkinTempK(st.T, mach, 0.89)
 	lMin, lMax := BandBoundsM(sensor.Band)
 
 	// Background sky/atmosphere radiance contrast (aircraft radiates against cold ambient sky)
@@ -191,11 +259,13 @@ func EvaluateAspect(cfg TargetConfig, sensor IRSTSpec, azDeg float64) AspectSign
 	dLSkin := math.Max(0, lSkin-lBg)
 
 	skinEmiss := cfg.SkinEmissivity
-	if skinEmiss <= 0 {
+	if !isFinite(skinEmiss) || skinEmiss <= 0 {
 		skinEmiss = 0.85
+	} else if skinEmiss > 1.0 {
+		skinEmiss = 1.0
 	}
 	wetArea := cfg.WetAreaM2
-	if wetArea <= 0 {
+	if !isFinite(wetArea) || wetArea <= 0 {
 		wetArea = 100.0
 	}
 
@@ -221,16 +291,18 @@ func EvaluateAspect(cfg TargetConfig, sensor IRSTSpec, azDeg float64) AspectSign
 		}
 	}
 	nozzleEmiss := cfg.NozzleEmiss
-	if nozzleEmiss <= 0 {
+	if !isFinite(nozzleEmiss) || nozzleEmiss <= 0 {
 		nozzleEmiss = 0.85
+	} else if nozzleEmiss > 1.0 {
+		nozzleEmiss = 1.0
 	}
 	nozzleArea := cfg.NozzleExitArea
-	if nozzleArea <= 0 {
+	if !isFinite(nozzleArea) || nozzleArea <= 0 {
 		nozzleArea = 0.65
 	}
 	// Effective nozzle wall temp is lower on stealth 2D actively cooled liner
 	tNoz := cfg.NozzleTempK
-	if tNoz <= 0 {
+	if !isFinite(tNoz) || tNoz <= 0 {
 		tNoz = 780.0
 	}
 	if cfg.NozzleType == NozzleStealth2D {
@@ -241,7 +313,7 @@ func EvaluateAspect(cfg TargetConfig, sensor IRSTSpec, azDeg float64) AspectSign
 	// Exhaust plume projected area: visible primarily from beam and rear; stealth 2D mixes
 	// cold bypass air rapidly reducing effective plume length by ~45%.
 	plumeLen := cfg.PlumeLengthM
-	if plumeLen <= 0 {
+	if !isFinite(plumeLen) || plumeLen <= 0 {
 		if cfg.AfterburnerOn {
 			plumeLen = 8.0
 		} else {
@@ -263,15 +335,17 @@ func EvaluateAspect(cfg TargetConfig, sensor IRSTSpec, azDeg float64) AspectSign
 		}
 	}
 	plumeEmiss := cfg.PlumeEmiss
-	if plumeEmiss <= 0 {
+	if !isFinite(plumeEmiss) || plumeEmiss <= 0 {
 		if cfg.AfterburnerOn {
 			plumeEmiss = 0.32
 		} else {
 			plumeEmiss = 0.14
 		}
+	} else if plumeEmiss > 1.0 {
+		plumeEmiss = 1.0
 	}
 	tPlume := cfg.PlumeTempK
-	if tPlume <= 0 {
+	if !isFinite(tPlume) || tPlume <= 0 {
 		if cfg.AfterburnerOn {
 			tPlume = 1750.0
 		} else {
@@ -285,8 +359,20 @@ func EvaluateAspect(cfg TargetConfig, sensor IRSTSpec, azDeg float64) AspectSign
 	}
 	iPlume := bandPlumeScale * plumeEmiss * BandRadiance(tPlume, lMin, lMax) * (plumeLen * plumeDia) * plumeVis
 
+	if !isFinite(iSkin) {
+		iSkin = 0
+	}
+	if !isFinite(iNozzle) {
+		iNozzle = 0
+	}
+	if !isFinite(iPlume) {
+		iPlume = 0
+	}
 	iTot := iSkin + iNozzle + iPlume
-	rDet := SolveIRSTDetectionRange(iTot, cfg.AltM, cfg.RelHumidity, sensor)
+	if !isFinite(iTot) {
+		iTot = 0
+	}
+	rDet := SolveIRSTDetectionRange(iTot, altM, relHumidity, sensor)
 
 	return AspectSignature{
 		AzDeg:            azDeg,
@@ -302,14 +388,24 @@ func EvaluateAspect(cfg TargetConfig, sensor IRSTSpec, azDeg float64) AspectSign
 // SolveIRSTDetectionRange solves I_target * tau(R) / R^2 = NEI * SNR_min for R [m]
 // using bracketed bisection (guaranteed monotonic convergence).
 func SolveIRSTDetectionRange(intensityWsr, altM, relHumidity float64, sensor IRSTSpec) float64 {
-	thresh := sensor.NEI * sensor.SNRMin
-	if intensityWsr <= 0 || thresh <= 0 {
+	if !isFinite(intensityWsr) || intensityWsr <= 0 ||
+		!isFinite(sensor.NEI) || sensor.NEI <= 0 ||
+		!isFinite(sensor.SNRMin) || sensor.SNRMin <= 0 {
 		return 0
 	}
+	thresh := sensor.NEI * sensor.SNRMin
+	if !isFinite(thresh) || thresh <= 0 {
+		return 0
+	}
+	altM = sanitizeAlt(altM)
+	relHumidity = sanitizeRH(relHumidity)
 	// Upper bound is vacuum range sqrt(I / thresh)
 	rVac := math.Sqrt(intensityWsr / thresh)
 	lo := 0.0
-	hi := math.Min(rVac, 500e3) // cap at 500 km optical horizon
+	hi := 500e3 // cap at 500 km optical horizon
+	if isFinite(rVac) && rVac < hi {
+		hi = rVac
+	}
 	for iter := 0; iter < 50; iter++ {
 		mid := 0.5 * (lo + hi)
 		if mid < 1.0 {

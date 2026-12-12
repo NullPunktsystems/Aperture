@@ -60,27 +60,54 @@ func DefaultSelfScreenECM() ECMConfig {
 	}
 }
 
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
 // BurnThroughRangeM computes the self-screening jamming burn-through range R_BT [m]
 // where a threat radar's target echo S overcomes ownship jammer noise J:
 //
 //	R_BT = sqrt( (P_avg * G_t * sigma * B_j) / (4 * pi * ERP_j * B_r * L_radar * (S/J)_req) )
 func BurnThroughRangeM(threat aesa.RadarSpec, ownRCSM2 float64, ecm ECMConfig) float64 {
-	if ownRCSM2 <= 0 || ecm.JammerERPWatts <= 0 || ecm.JammerBWHz <= 0 || ecm.RadarBWHz <= 0 {
+	if !isFinite(ownRCSM2) || ownRCSM2 <= 0 ||
+		!isFinite(ecm.JammerERPWatts) || ecm.JammerERPWatts <= 0 ||
+		!isFinite(ecm.JammerBWHz) || ecm.JammerBWHz <= 0 ||
+		!isFinite(ecm.RadarBWHz) || ecm.RadarBWHz <= 0 {
 		return 0
 	}
 	d := threat.Derive()
 	gTx := math.Pow(10.0, d.GainTxDB/10.0)
-	lSys := math.Pow(10.0, threat.SystemLossDB/10.0)
-	sjReq := math.Pow(10.0, -ecm.RequiredJSDB/10.0) // S/J threshold
-	if sjReq <= 0 {
+	sysLossDB := threat.SystemLossDB
+	if !isFinite(sysLossDB) {
+		sysLossDB = 0
+	} else if sysLossDB < -20 {
+		sysLossDB = -20
+	} else if sysLossDB > 100 {
+		sysLossDB = 100
+	}
+	lSys := math.Pow(10.0, sysLossDB/10.0)
+	reqJSDB := ecm.RequiredJSDB
+	if !isFinite(reqJSDB) {
+		reqJSDB = 0
+	} else if reqJSDB < -60 {
+		reqJSDB = -60
+	} else if reqJSDB > 60 {
+		reqJSDB = 60
+	}
+	sjReq := math.Pow(10.0, -reqJSDB/10.0) // S/J threshold
+	if !isFinite(sjReq) || sjReq <= 0 {
 		sjReq = 1.0
 	}
 	num := d.AvgPowerW * gTx * ownRCSM2 * ecm.JammerBWHz
 	den := 4.0 * math.Pi * ecm.JammerERPWatts * ecm.RadarBWHz * lSys * sjReq
-	if den <= 0 || num <= 0 {
+	if !isFinite(num) || !isFinite(den) || den <= 0 || num <= 0 {
 		return 0
 	}
-	return math.Sqrt(num / den)
+	res := math.Sqrt(num / den)
+	if !isFinite(res) {
+		return 0
+	}
+	return res
 }
 
 // DuelResult summarizes a BVR First-Look / First-Shot engagement against one ThreatSpec.
@@ -113,8 +140,11 @@ func EvaluateEngagement(
 	if len(threats) == 0 {
 		threats = DefaultThreatLibrary()
 	}
+	if !isFinite(altM) {
+		altM = 0
+	}
 	ownFrontalRCS := 1.0
-	if ownRCS != nil && ownRCS.Frontal.MedianM2 > 0 {
+	if ownRCS != nil && isFinite(ownRCS.Frontal.MedianM2) && ownRCS.Frontal.MedianM2 > 0 {
 		ownFrontalRCS = ownRCS.Frontal.MedianM2
 	}
 
@@ -130,7 +160,7 @@ func EvaluateEngagement(
 
 		// 2. Threat radar detecting ownship frontal RCS (scaled for threat band)
 		bandScale := th.BandScaleRCS
-		if bandScale <= 0 {
+		if !isFinite(bandScale) || bandScale <= 0 {
 			bandScale = 1.0
 		}
 		effOwnRCS := ownFrontalRCS * bandScale
@@ -152,6 +182,9 @@ func EvaluateEngagement(
 		ratio := 999.0
 		if thEff > 0.01 {
 			ratio = ownDet / thEff
+		}
+		if !isFinite(ratio) {
+			ratio = 999.0
 		}
 		btKm := BurnThroughRangeM(th.Radar, effOwnRCS, ecm) * 1e-3
 		rwrKm := ownRadar.RWRInterceptRangeM(-65.0, 0.0) * 1e-3
