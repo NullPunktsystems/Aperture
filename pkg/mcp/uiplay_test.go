@@ -26,8 +26,8 @@ func TestServerRegisterUIPlayTools(t *testing.T) {
 	if err := baseSrv.RegisterUIPlayTools(drv); err != nil {
 		t.Fatalf("RegisterUIPlayTools: %v", err)
 	}
-	if got := len(baseSrv.tools); got != baseCount+8 {
-		t.Fatalf("tool count after RegisterUIPlayTools = %d, want %d", got, baseCount+8)
+	if got := len(baseSrv.tools); got != baseCount+9 {
+		t.Fatalf("tool count after RegisterUIPlayTools = %d, want %d", got, baseCount+9)
 	}
 
 	ctx := context.Background()
