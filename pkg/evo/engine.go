@@ -132,7 +132,7 @@ func RunEvolution(ctx context.Context, baseModel *model.AircraftModel, cfg Evolu
 				bestGenome = clampGenome(bestGenome, prob.lo, prob.hi)
 			}
 			verifiedBest := prob.eval(ctx, bestGenome, "colab-best", cfg.Generations)
-			if verifiedBest.ScalarScore < baselineCand.ScalarScore {
+			if !isFiniteF64(verifiedBest.ScalarScore) || verifiedBest.ScalarScore < baselineCand.ScalarScore {
 				verifiedBest = baselineCand
 			}
 			res.Best = verifiedBest
@@ -177,7 +177,15 @@ func runWingboxRibTopology(
 	}
 
 	// Compute realistic ultimate rib shear load via structures.EvaluateWingbox
-	nUlt := math.Max(3.0, baseModel.Structure.NLimitPos) * math.Max(1.0, baseModel.Structure.SafetyFactor)
+	nLimitPos := baseModel.Structure.NLimitPos
+	if !isFiniteF64(nLimitPos) {
+		nLimitPos = 3.0
+	}
+	safetyFactor := baseModel.Structure.SafetyFactor
+	if !isFiniteF64(safetyFactor) {
+		safetyFactor = 1.5
+	}
+	nUlt := math.Max(3.0, nLimitPos) * math.Max(1.0, safetyFactor)
 	boxSpec := []structures.WingboxStationSpec{{
 		Y:             0.0,
 		BoxWidthM:     ribChord,
@@ -193,7 +201,9 @@ func runWingboxRibTopology(
 	if len(baseModel.MassItems) > 0 {
 		sum := 0.0
 		for _, mi := range baseModel.MassItems {
-			sum += mi.MassKg
+			if isFiniteF64(mi.MassKg) && mi.MassKg > 0 {
+				sum += mi.MassKg
+			}
 		}
 		if sum > 100 {
 			totalMassKg = sum
@@ -224,16 +234,17 @@ func runWingboxRibTopology(
 	}
 	if cfg.SIMPConfig != nil {
 		simpCfg = *cfg.SIMPConfig
-		if simpCfg.WidthM <= 0 {
+		if !isFiniteF64(simpCfg.WidthM) || simpCfg.WidthM <= 0 {
 			simpCfg.WidthM = ribChord
 		}
-		if simpCfg.HeightM <= 0 {
+		if !isFiniteF64(simpCfg.HeightM) || simpCfg.HeightM <= 0 {
 			simpCfg.HeightM = ribHeight
 		}
-		if simpCfg.AppliedForceN <= 0 {
+		if !isFiniteF64(simpCfg.AppliedForceN) || simpCfg.AppliedForceN <= 0 {
 			simpCfg.AppliedForceN = ribShearN
 		}
 	}
+	simpCfg = topology.SanitizeSIMPConfig(simpCfg)
 	if cfg.Objective == ObjectiveLightWeight && simpCfg.VolumeFrac > 0.35 {
 		simpCfg.VolumeFrac = 0.35
 	}
@@ -241,12 +252,21 @@ func runWingboxRibTopology(
 	var firstComp float64
 	if onProgress != nil {
 		simpCfg.OnProgress = func(iter, maxIter int, comp float64) {
-			if iter == 1 {
+			if !isFiniteF64(comp) || comp < 0 {
+				comp = 0
+			}
+			if iter == 1 || firstComp <= 0 {
 				firstComp = comp
 			}
 			compRatio := comp / math.Max(1e-30, firstComp)
+			if !isFiniteF64(compRatio) {
+				compRatio = 1.0
+			}
 			massRed := (1.0 - simpCfg.VolumeFrac) * 100.0
 			score := massRed + (1.0-compRatio)*50.0
+			if !isFiniteF64(score) {
+				score = massRed
+			}
 			ev := GenerationEvent{
 				Generation:    iter,
 				TotalGens:     maxIter,
@@ -343,8 +363,12 @@ func runLocalNSGA2(
 	nVars := len(prob.lo)
 	nObj := len(prob.objectiveNames)
 	mutProb := cfg.MutationProb
-	if mutProb <= 0 {
-		mutProb = 1.0 / float64(nVars)
+	if !isFiniteF64(mutProb) || mutProb <= 0 || mutProb > 1 {
+		if nVars > 0 {
+			mutProb = 1.0 / float64(nVars)
+		} else {
+			mutProb = 0.1
+		}
 	}
 
 	// Initialize population: individual 0 is baseline, rest are Latin-hypercube / uniform samples
@@ -373,6 +397,9 @@ func runLocalNSGA2(
 	var archiveX [][]float64
 	var archiveY [][]float64
 	addArchive := func(c Candidate) {
+		if candidateHasInvalidValues(c) || !allFiniteF64(c.Genome) || len(c.Genome) != nVars || len(c.Objectives) != nObj {
+			return
+		}
 		archiveX = append(archiveX, append([]float64(nil), c.Genome...))
 		archiveY = append(archiveY, append([]float64(nil), c.Objectives...))
 	}
@@ -395,7 +422,7 @@ func runLocalNSGA2(
 		oversample = 10
 	}
 	surrBeta := cfg.SurrogateBeta
-	if surrBeta <= 0 {
+	if !isFiniteF64(surrBeta) || surrBeta <= 0 {
 		surrBeta = 1.25
 	}
 	surrWarmup := cfg.SurrogateWarmup
@@ -444,8 +471,12 @@ func runLocalNSGA2(
 			metrics, ferr := ens.Fit(archiveX, archiveY, 18)
 			if ferr == nil {
 				surrActive = true
-				surrR2 = metrics.R2
-				surrMAE = metrics.MAE
+				if isFiniteF64(metrics.R2) {
+					surrR2 = metrics.R2
+				}
+				if isFiniteF64(metrics.MAE) {
+					surrMAE = metrics.MAE
+				}
 			}
 		}
 
@@ -484,6 +515,9 @@ func runLocalNSGA2(
 				} else {
 					lcb, _, _ = ens.AcquisitionLCB(g, surrBeta)
 				}
+				if !isFiniteF64(lcb) {
+					lcb = math.MaxFloat64
+				}
 				ranked[i] = scored{idx: i, lcb: lcb}
 			}
 			sort.Slice(ranked, func(i, j int) bool { return ranked[i].lcb < ranked[j].lcb })
@@ -514,8 +548,20 @@ func runLocalNSGA2(
 			if combined[i].Rank != combined[j].Rank {
 				return combined[i].Rank < combined[j].Rank
 			}
-			if combined[i].CrowdingDist != combined[j].CrowdingDist {
-				return combined[i].CrowdingDist > combined[j].CrowdingDist
+			cdI, cdJ := combined[i].CrowdingDist, combined[j].CrowdingDist
+			nanI, nanJ := math.IsNaN(cdI), math.IsNaN(cdJ)
+			if nanI != nanJ {
+				return !nanI
+			}
+			if !nanI && cdI != cdJ {
+				return cdI > cdJ
+			}
+			fi, fj := isFiniteF64(combined[i].ScalarScore), isFiniteF64(combined[j].ScalarScore)
+			if fi != fj {
+				return fi
+			}
+			if !fi {
+				return false
 			}
 			return combined[i].ScalarScore > combined[j].ScalarScore
 		})
@@ -659,7 +705,7 @@ func buildAirfoilCSTProblem(baseModel *model.AircraftModel, cfg EvolutionConfig)
 			case ObjectiveLightWeight:
 				score = ld + sec.ThicknessRatio*60.0 - 20.0*absCm0 - viol
 			}
-			return Candidate{
+			return sanitizeCandidate(Candidate{
 				ID:             id,
 				Part:           PartAirfoilCST,
 				Generation:     gen,
@@ -675,7 +721,7 @@ func buildAirfoilCSTProblem(baseModel *model.AircraftModel, cfg EvolutionConfig)
 				},
 				ConstraintViol: viol,
 				ScalarScore:    score,
-			}
+			})
 		},
 	}
 }

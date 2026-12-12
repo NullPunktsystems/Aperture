@@ -132,17 +132,26 @@ func (c EvolutionConfig) Normalized() EvolutionConfig {
 	if c.Seed == 0 {
 		c.Seed = 42
 	}
-	if c.CrossoverProb <= 0 || c.CrossoverProb > 1 {
+	if !isFiniteF64(c.CrossoverProb) || c.CrossoverProb <= 0 || c.CrossoverProb > 1 {
 		c.CrossoverProb = 0.9
 	}
-	if c.MutationSigma <= 0 || c.MutationSigma > 1.0 {
+	if !isFiniteF64(c.MutationProb) || c.MutationProb < 0 || c.MutationProb > 1 {
+		c.MutationProb = 0
+	}
+	if !isFiniteF64(c.MutationSigma) || c.MutationSigma <= 0 || c.MutationSigma > 1.0 {
 		c.MutationSigma = 0.25
 	}
-	if c.EtaC <= 0 {
+	if !isFiniteF64(c.EtaC) || c.EtaC <= 0 {
 		c.EtaC = 15.0
 	}
-	if c.EtaM <= 0 {
+	if !isFiniteF64(c.EtaM) || c.EtaM <= 0 {
 		c.EtaM = 20.0
+	}
+	if !isFiniteF64(c.TargetMach) || c.TargetMach < 0 {
+		c.TargetMach = 0
+	}
+	if !isFiniteF64(c.FlightMach) || c.FlightMach < 0 {
+		c.FlightMach = 0
 	}
 	if c.TargetMach > 0 && c.FlightMach <= 0 {
 		c.FlightMach = c.TargetMach
@@ -157,23 +166,43 @@ func (c EvolutionConfig) Normalized() EvolutionConfig {
 	if c.TargetMach <= 0 {
 		c.TargetMach = c.FlightMach
 	}
-	if c.AltitudeM <= 0 {
+	if !isFiniteF64(c.AltitudeM) || c.AltitudeM <= 0 {
 		c.AltitudeM = 6000.0
 	}
-	if c.AlphaDeg == 0 {
+	if !isFiniteF64(c.AlphaDeg) || c.AlphaDeg == 0 {
 		c.AlphaDeg = 3.0
 	}
-	if c.MinThickness <= 0 {
+	if !isFiniteF64(c.MinThickness) || c.MinThickness <= 0 {
 		c.MinThickness = 0.06
 	}
-	if c.MaxThickness <= 0 {
+	if !isFiniteF64(c.MaxThickness) || c.MaxThickness <= 0 {
 		c.MaxThickness = 0.16
+	}
+	if c.MinThickness > c.MaxThickness {
+		c.MinThickness, c.MaxThickness = c.MaxThickness, c.MinThickness
+	}
+	if !isFiniteF64(c.MinStaticMarginPct) {
+		c.MinStaticMarginPct = 0
+	}
+	if !isFiniteF64(c.MaxRCSdBsm) {
+		c.MaxRCSdBsm = 0
+	}
+	if !isFiniteF64(c.SurrogateBeta) || c.SurrogateBeta < 0 {
+		c.SurrogateBeta = 0
 	}
 	return c
 }
 
 // WorkloadScore estimates total compute complexity for BackendAuto routing.
 func (c EvolutionConfig) WorkloadScore() int {
+	pop := c.PopSize
+	if pop < 0 {
+		pop = 0
+	}
+	gens := c.Generations
+	if gens < 0 {
+		gens = 0
+	}
 	mult := 1
 	switch c.Part {
 	case PartWingPlanform:
@@ -189,7 +218,7 @@ func (c EvolutionConfig) WorkloadScore() int {
 	default:
 		mult = 1
 	}
-	return c.PopSize * c.Generations * mult
+	return pop * gens * mult
 }
 
 // Candidate represents one evaluated design in the evolutionary population.
@@ -304,6 +333,11 @@ func mutateModelForCandidate(m *model.AircraftModel, cand Candidate) error {
 	if m == nil {
 		return fmt.Errorf("evo: nil AircraftModel")
 	}
+	for i, v := range cand.Genome {
+		if !isFiniteF64(v) {
+			return fmt.Errorf("evo: non-finite gene[%d] in candidate genome", i)
+		}
+	}
 	switch cand.Part {
 	case PartAirfoilCST:
 		if len(cand.Genome) < 4 || len(cand.Genome)%2 != 0 {
@@ -388,8 +422,12 @@ func mutateModelForCandidate(m *model.AircraftModel, cand Candidate) error {
 
 	case PartWingboxRibTopology:
 		if cand.Topology != nil {
+			massRed := cand.Topology.MassReductionPct
+			if !isFiniteF64(massRed) {
+				massRed = 0
+			}
 			// Record mass reduction & topology tag on model metadata
-			tag := fmt.Sprintf("simp_rib_mass_red_%.1fpct", cand.Topology.MassReductionPct)
+			tag := fmt.Sprintf("simp_rib_mass_red_%.1fpct", massRed)
 			m.Meta.Tags = appendUniqueTag(m.Meta.Tags, tag)
 		}
 		return nil

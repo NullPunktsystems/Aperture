@@ -1,6 +1,7 @@
 package neural
 
 import (
+	"math"
 	"sync"
 
 	corefleet "github.com/NullPunktsystems/Gongjang-core/pkg/neural/fleet"
@@ -222,7 +223,68 @@ type InverseDesignerOutput struct {
 // Suite manages Aperture's thread-safe embedded multi-physics ResNet-MLP neural AI registry,
 // backed by Gongjang-core/pkg/neural/fleet.
 type Suite struct {
+	mu    sync.RWMutex
 	fleet *corefleet.Fleet
+}
+
+func sanitizeFloat(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
+}
+
+func sanitizeVec(xs []float64) []float64 {
+	if xs == nil {
+		return nil
+	}
+	out := make([]float64, len(xs))
+	for i, v := range xs {
+		out[i] = sanitizeFloat(v)
+	}
+	return out
+}
+
+func sanitizePrediction(p ResNetPrediction) ResNetPrediction {
+	p.Mean = sanitizeVec(p.Mean)
+	p.EpistemicStd = sanitizeVec(p.EpistemicStd)
+	p.AleatoricStd = sanitizeVec(p.AleatoricStd)
+	p.TotalStd = sanitizeVec(p.TotalStd)
+	return p
+}
+
+func sanitizeMatrix(m [][]float64) [][]float64 {
+	if m == nil {
+		return nil
+	}
+	out := make([][]float64, len(m))
+	for i, row := range m {
+		out[i] = sanitizeVec(row)
+	}
+	return out
+}
+
+func (s *Suite) getFleet() *corefleet.Fleet {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	f := s.fleet
+	s.mu.RUnlock()
+	return f
+}
+
+func (s *Suite) ensureFleet() *corefleet.Fleet {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	if s.fleet == nil {
+		s.fleet = corefleet.NewFromFS(pretrainedFS, "weights", canonicalSuiteSpecs...)
+	}
+	f := s.fleet
+	s.mu.Unlock()
+	return f
 }
 
 var (
@@ -254,35 +316,38 @@ func NewSuite() *Suite {
 
 // WarmSuite concurrently loads all embedded canonical suite checkpoints that have not yet been loaded or overridden.
 func (s *Suite) WarmSuite() {
-	if s.fleet != nil {
-		s.fleet.Warm()
+	if f := s.getFleet(); f != nil {
+		f.Warm()
 	}
 }
 
 // Register installs or replaces a trained ResNetEnsemble for a given ModelID.
 func (s *Suite) Register(id ModelID, ens *ResNetEnsemble) error {
-	if s.fleet == nil {
-		s.fleet = corefleet.NewFromFS(pretrainedFS, "weights", canonicalSuiteSpecs...)
+	f := s.ensureFleet()
+	if f == nil {
+		return ErrNotTrained
 	}
-	return s.fleet.Register(id, ens)
+	return f.Register(id, ens)
 }
 
 // Model returns the loaded ResNetEnsemble for id, lazily loading its embedded checkpoint if needed,
 // or ErrNotTrained if not yet embedded/registered.
 func (s *Suite) Model(id ModelID) (*ResNetEnsemble, error) {
-	if s.fleet == nil {
+	f := s.getFleet()
+	if f == nil {
 		return nil, ErrNotTrained
 	}
-	return s.fleet.Model(id)
+	return f.Model(id)
 }
 
 // LoadedSuiteStatus returns metadata and validation scores for every model in the canonical suite.
 // All embedded suite checkpoints are warmed concurrently before collecting status.
 func (s *Suite) LoadedSuiteStatus() []ModelStatus {
-	if s.fleet == nil {
+	f := s.getFleet()
+	if f == nil {
 		return nil
 	}
-	return s.fleet.Status()
+	return f.Status()
 }
 
 // ForwardWithGrad runs inference and exact analytical input backpropagation on any loaded suite model.
@@ -291,10 +356,15 @@ func (s *Suite) ForwardWithGrad(
 	x []float64,
 	dLossDOut []float64,
 ) (ResNetPrediction, [][]float64, []float64, error) {
-	if s.fleet == nil {
+	f := s.getFleet()
+	if f == nil {
 		return ResNetPrediction{}, nil, nil, ErrNotTrained
 	}
-	return s.fleet.ForwardWithGrad(id, x, dLossDOut)
+	pred, jac, gradX, err := f.ForwardWithGrad(id, sanitizeVec(x), sanitizeVec(dLossDOut))
+	if err != nil {
+		return ResNetPrediction{}, nil, nil, err
+	}
+	return sanitizePrediction(pred), sanitizeMatrix(jac), sanitizeVec(gradX), nil
 }
 
 // PredictStealthRCS predicts multi-aspect RCS and planform alignment with epistemic uncertainty.
@@ -303,7 +373,7 @@ func (s *Suite) PredictStealthRCS(in StealthRCSInput) (StealthRCSOutput, error) 
 	if err != nil {
 		return StealthRCSOutput{}, err
 	}
-	return decodeStealthRCS(ens.Predict(in.Vector())), nil
+	return decodeStealthRCS(sanitizePrediction(ens.Predict(sanitizeVec(in.Vector())))), nil
 }
 
 // PredictStealthRCSWithGrad predicts StealthRCS along with exact input Jacobian and scalar gradient.
@@ -315,18 +385,18 @@ func (s *Suite) PredictStealthRCSWithGrad(
 	if err != nil {
 		return StealthRCSOutput{}, nil, nil, err
 	}
-	pred, jac, gradX := ens.ForwardWithGrad(in.Vector(), dLossDOut)
-	return decodeStealthRCS(pred), jac, gradX, nil
+	pred, jac, gradX := ens.ForwardWithGrad(sanitizeVec(in.Vector()), sanitizeVec(dLossDOut))
+	return decodeStealthRCS(sanitizePrediction(pred)), sanitizeMatrix(jac), sanitizeVec(gradX), nil
 }
 
 func decodeStealthRCS(pred ResNetPrediction) StealthRCSOutput {
 	var out StealthRCSOutput
 	if len(pred.Mean) >= 5 {
-		out.FrontalRCSDBSM = pred.Mean[0]
-		out.BeamRCSDBSM = pred.Mean[1]
-		out.RearRCSDBSM = pred.Mean[2]
-		out.PlanformScore = pred.Mean[3]
-		out.Mean360DBSM = pred.Mean[4]
+		out.FrontalRCSDBSM = sanitizeFloat(pred.Mean[0])
+		out.BeamRCSDBSM = sanitizeFloat(pred.Mean[1])
+		out.RearRCSDBSM = sanitizeFloat(pred.Mean[2])
+		out.PlanformScore = sanitizeFloat(pred.Mean[3])
+		out.Mean360DBSM = sanitizeFloat(pred.Mean[4])
 	}
 	copy(out.EpistemicStd[:], pred.EpistemicStd)
 	copy(out.TotalStd[:], pred.TotalStd)
@@ -339,15 +409,15 @@ func (s *Suite) PredictPropulsionCycle(in PropulsionCycleInput) (PropulsionCycle
 	if err != nil {
 		return PropulsionCycleOutput{}, err
 	}
-	pred := ens.Predict(in.Vector())
+	pred := sanitizePrediction(ens.Predict(sanitizeVec(in.Vector())))
 	var out PropulsionCycleOutput
 	if len(pred.Mean) >= 6 {
-		out.DryThrustKN = pred.Mean[0]
-		out.ABThrustKN = pred.Mean[1]
-		out.TSFCDry = pred.Mean[2]
-		out.TSFCAB = pred.Mean[3]
-		out.MWIRWSr = pred.Mean[4]
-		out.LWIRWSr = pred.Mean[5]
+		out.DryThrustKN = sanitizeFloat(pred.Mean[0])
+		out.ABThrustKN = sanitizeFloat(pred.Mean[1])
+		out.TSFCDry = sanitizeFloat(pred.Mean[2])
+		out.TSFCAB = sanitizeFloat(pred.Mean[3])
+		out.MWIRWSr = sanitizeFloat(pred.Mean[4])
+		out.LWIRWSr = sanitizeFloat(pred.Mean[5])
 	}
 	copy(out.EpistemicStd[:], pred.EpistemicStd)
 	copy(out.TotalStd[:], pred.TotalStd)
@@ -360,19 +430,19 @@ func (s *Suite) SynthesizeFBWGains(in FBWAutotunerInput) (FBWAutotunerOutput, er
 	if err != nil {
 		return FBWAutotunerOutput{}, err
 	}
-	pred := ens.Predict(in.Vector())
+	pred := sanitizePrediction(ens.Predict(sanitizeVec(in.Vector())))
 	var out FBWAutotunerOutput
 	if len(pred.Mean) >= 10 {
-		out.SPZeta = pred.Mean[0]
-		out.SPWn = pred.Mean[1]
-		out.DRZeta = pred.Mean[2]
-		out.DRWn = pred.Mean[3]
-		out.PhugoidZeta = pred.Mean[4]
-		out.OptKpPitch = pred.Mean[5]
-		out.OptKdPitch = pred.Mean[6]
-		out.OptYawDamperKr = pred.Mean[7]
-		out.OptRollKp = pred.Mean[8]
-		out.OptAoALimitDeg = pred.Mean[9]
+		out.SPZeta = sanitizeFloat(pred.Mean[0])
+		out.SPWn = sanitizeFloat(pred.Mean[1])
+		out.DRZeta = sanitizeFloat(pred.Mean[2])
+		out.DRWn = sanitizeFloat(pred.Mean[3])
+		out.PhugoidZeta = sanitizeFloat(pred.Mean[4])
+		out.OptKpPitch = sanitizeFloat(pred.Mean[5])
+		out.OptKdPitch = sanitizeFloat(pred.Mean[6])
+		out.OptYawDamperKr = sanitizeFloat(pred.Mean[7])
+		out.OptRollKp = sanitizeFloat(pred.Mean[8])
+		out.OptAoALimitDeg = sanitizeFloat(pred.Mean[9])
 	}
 	copy(out.EpistemicStd[:], pred.EpistemicStd)
 	copy(out.TotalStd[:], pred.TotalStd)
@@ -385,14 +455,14 @@ func (s *Suite) PredictStructuresFlutter(in StructuresFlutterInput) (StructuresF
 	if err != nil {
 		return StructuresFlutterOutput{}, err
 	}
-	pred := ens.Predict(in.Vector())
+	pred := sanitizePrediction(ens.Predict(sanitizeVec(in.Vector())))
 	var out StructuresFlutterOutput
 	if len(pred.Mean) >= 5 {
-		out.WingboxMassKg = pred.Mean[0]
-		out.RootMarginSF = pred.Mean[1]
-		out.TipDeflectionM = pred.Mean[2]
-		out.FlutterQKPa = pred.Mean[3]
-		out.DivergenceQKPa = pred.Mean[4]
+		out.WingboxMassKg = sanitizeFloat(pred.Mean[0])
+		out.RootMarginSF = sanitizeFloat(pred.Mean[1])
+		out.TipDeflectionM = sanitizeFloat(pred.Mean[2])
+		out.FlutterQKPa = sanitizeFloat(pred.Mean[3])
+		out.DivergenceQKPa = sanitizeFloat(pred.Mean[4])
 	}
 	copy(out.EpistemicStd[:], pred.EpistemicStd)
 	copy(out.TotalStd[:], pred.TotalStd)
@@ -405,21 +475,21 @@ func (s *Suite) GenerateInverseAirframe(in InverseDesignerInput) (InverseDesigne
 	if err != nil {
 		return InverseDesignerOutput{}, err
 	}
-	pred := ens.Predict(in.Vector())
+	pred := sanitizePrediction(ens.Predict(sanitizeVec(in.Vector())))
 	var out InverseDesignerOutput
 	if len(pred.Mean) >= 12 {
-		out.LengthM = pred.Mean[0]
-		out.SpanM = pred.Mean[1]
-		out.SRefM2 = pred.Mean[2]
-		out.LESweepDeg = pred.Mean[3]
-		out.Taper = pred.Mean[4]
-		out.TCRoot = pred.Mean[5]
-		out.VTailCantDeg = pred.Mean[6]
-		out.CanardFrac = pred.Mean[7]
-		out.Fineness = pred.Mean[8]
-		out.ThrustTotalKN = pred.Mean[9]
-		out.BPR = pred.Mean[10]
-		out.CGPctMAC = pred.Mean[11]
+		out.LengthM = sanitizeFloat(pred.Mean[0])
+		out.SpanM = sanitizeFloat(pred.Mean[1])
+		out.SRefM2 = sanitizeFloat(pred.Mean[2])
+		out.LESweepDeg = sanitizeFloat(pred.Mean[3])
+		out.Taper = sanitizeFloat(pred.Mean[4])
+		out.TCRoot = sanitizeFloat(pred.Mean[5])
+		out.VTailCantDeg = sanitizeFloat(pred.Mean[6])
+		out.CanardFrac = sanitizeFloat(pred.Mean[7])
+		out.Fineness = sanitizeFloat(pred.Mean[8])
+		out.ThrustTotalKN = sanitizeFloat(pred.Mean[9])
+		out.BPR = sanitizeFloat(pred.Mean[10])
+		out.CGPctMAC = sanitizeFloat(pred.Mean[11])
 	}
 	copy(out.EpistemicStd[:], pred.EpistemicStd)
 	copy(out.TotalStd[:], pred.TotalStd)

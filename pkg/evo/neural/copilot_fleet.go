@@ -208,7 +208,31 @@ type AirframeCopilotReport struct {
 // CopilotFleet manages Aperture's 5 Always-On Airframe Neural Copilots,
 // backed by Gongjang-core/pkg/neural/fleet.
 type CopilotFleet struct {
+	mu    sync.RWMutex
 	fleet *corefleet.Fleet
+}
+
+func (f *CopilotFleet) getFleet() *corefleet.Fleet {
+	if f == nil {
+		return nil
+	}
+	f.mu.RLock()
+	fl := f.fleet
+	f.mu.RUnlock()
+	return fl
+}
+
+func (f *CopilotFleet) ensureFleet() *corefleet.Fleet {
+	if f == nil {
+		return nil
+	}
+	f.mu.Lock()
+	if f.fleet == nil {
+		f.fleet = corefleet.NewFromFS(pretrainedFS, "weights", canonicalCopilotSpecs...)
+	}
+	fl := f.fleet
+	f.mu.Unlock()
+	return fl
 }
 
 var (
@@ -233,33 +257,36 @@ func NewCopilotFleet() *CopilotFleet {
 
 // Register installs or replaces a trained ResNetEnsemble for a copilot model ID.
 func (f *CopilotFleet) Register(id CopilotModelID, ens *ResNetEnsemble) error {
-	if f.fleet == nil {
-		f.fleet = corefleet.NewFromFS(pretrainedFS, "weights", canonicalCopilotSpecs...)
+	fl := f.ensureFleet()
+	if fl == nil {
+		return ErrNotTrained
 	}
-	return f.fleet.Register(corefleet.ModelID(id), ens)
+	return fl.Register(corefleet.ModelID(id), ens)
 }
 
 // Model returns the loaded ResNetEnsemble for id or ErrNotTrained if absent.
 func (f *CopilotFleet) Model(id CopilotModelID) (*ResNetEnsemble, error) {
-	if f.fleet == nil {
+	fl := f.getFleet()
+	if fl == nil {
 		return nil, ErrNotTrained
 	}
-	return f.fleet.Model(corefleet.ModelID(id))
+	return fl.Model(corefleet.ModelID(id))
 }
 
 // Warm loads all 5 embedded copilot checkpoints concurrently.
 func (f *CopilotFleet) Warm() {
-	if f.fleet != nil {
-		f.fleet.Warm()
+	if fl := f.getFleet(); fl != nil {
+		fl.Warm()
 	}
 }
 
 // Status returns load state and validation metrics for all 5 copilot models.
 func (f *CopilotFleet) Status() []ModelStatus {
-	if f.fleet == nil {
+	fl := f.getFleet()
+	if fl == nil {
 		return nil
 	}
-	return f.fleet.Status()
+	return fl.Status()
 }
 
 // EvaluateAirframeCopilot runs all 5 Always-On Airframe Neural Copilots using
@@ -272,6 +299,7 @@ func EvaluateAirframeCopilot(in AirframeCopilotInput) AirframeCopilotReport {
 // Evaluate runs all 5 Always-On Airframe Neural Copilots on this CopilotFleet.
 func (f *CopilotFleet) Evaluate(in AirframeCopilotInput) AirframeCopilotReport {
 	start := time.Now()
+	in = sanitizeCopilotInput(in)
 	rep := AirframeCopilotReport{
 		TotalModels: len(canonicalCopilotSpecs),
 	}
@@ -325,6 +353,72 @@ func (f *CopilotFleet) Evaluate(in AirframeCopilotInput) AirframeCopilotReport {
 	return rep
 }
 
+func sanitizeCopilotInput(in AirframeCopilotInput) AirframeCopilotInput {
+	in.BugDoctor = BugDoctorInput{
+		StaticMarginPct:      sanitizeFloat(in.BugDoctor.StaticMarginPct),
+		IntakeWingClearanceM: sanitizeFloat(in.BugDoctor.IntakeWingClearanceM),
+		CGEnvelopeErrPct:     sanitizeFloat(in.BugDoctor.CGEnvelopeErrPct),
+		WingRootLoadFactor:   sanitizeFloat(in.BugDoctor.WingRootLoadFactor),
+		RCSFrontalDBSM:       sanitizeFloat(in.BugDoctor.RCSFrontalDBSM),
+		BayThermalMarginKW:   sanitizeFloat(in.BugDoctor.BayThermalMarginKW),
+		BayClashCount:        sanitizeFloat(in.BugDoctor.BayClashCount),
+		FuelFraction:         sanitizeFloat(in.BugDoctor.FuelFraction),
+		ThrustToWeight:       sanitizeFloat(in.BugDoctor.ThrustToWeight),
+		WingLoadingKgM2:      sanitizeFloat(in.BugDoctor.WingLoadingKgM2),
+		AspectRatio:          sanitizeFloat(in.BugDoctor.AspectRatio),
+		OpenBlockerCount:     sanitizeFloat(in.BugDoctor.OpenBlockerCount),
+	}
+	in.StabilityTrim = StabilityTrimInput{
+		CGXMACFrac:   sanitizeFloat(in.StabilityTrim.CGXMACFrac),
+		NPXMACFrac:   sanitizeFloat(in.StabilityTrim.NPXMACFrac),
+		TailVolumeVh: sanitizeFloat(in.StabilityTrim.TailVolumeVh),
+		WingAR:       sanitizeFloat(in.StabilityTrim.WingAR),
+		LESweepDeg:   sanitizeFloat(in.StabilityTrim.LESweepDeg),
+		Mach:         sanitizeFloat(in.StabilityTrim.Mach),
+		CLCruise:     sanitizeFloat(in.StabilityTrim.CLCruise),
+		Cm0:          sanitizeFloat(in.StabilityTrim.Cm0),
+		MassKg:       sanitizeFloat(in.StabilityTrim.MassKg),
+		MACM:         sanitizeFloat(in.StabilityTrim.MACM),
+	}
+	in.StealthAdvisor = StealthAdvisorInput{
+		LESweepDeg:         sanitizeFloat(in.StealthAdvisor.LESweepDeg),
+		TESweepDeg:         sanitizeFloat(in.StealthAdvisor.TESweepDeg),
+		ChineAngleDeg:      sanitizeFloat(in.StealthAdvisor.ChineAngleDeg),
+		VTailCantDeg:       sanitizeFloat(in.StealthAdvisor.VTailCantDeg),
+		SDuctOffsetRatio:   sanitizeFloat(in.StealthAdvisor.SDuctOffsetRatio),
+		RAMAttenuationDB:   sanitizeFloat(in.StealthAdvisor.RAMAttenuationDB),
+		WingAreaM2:         sanitizeFloat(in.StealthAdvisor.WingAreaM2),
+		FinenessRatio:      sanitizeFloat(in.StealthAdvisor.FinenessRatio),
+		BayDoorSerration:   sanitizeFloat(in.StealthAdvisor.BayDoorSerration),
+		ExternalStoreCount: sanitizeFloat(in.StealthAdvisor.ExternalStoreCount),
+	}
+	in.FlutterOracle = FlutterOracleInput{
+		SpanM:              sanitizeFloat(in.FlutterOracle.SpanM),
+		RootChordM:         sanitizeFloat(in.FlutterOracle.RootChordM),
+		TaperRatio:         sanitizeFloat(in.FlutterOracle.TaperRatio),
+		LESweepDeg:         sanitizeFloat(in.FlutterOracle.LESweepDeg),
+		TCRoot:             sanitizeFloat(in.FlutterOracle.TCRoot),
+		SparCapThickMM:     sanitizeFloat(in.FlutterOracle.SparCapThickMM),
+		NLimitG:            sanitizeFloat(in.FlutterOracle.NLimitG),
+		MTOWKg:             sanitizeFloat(in.FlutterOracle.MTOWKg),
+		MaxMach:            sanitizeFloat(in.FlutterOracle.MaxMach),
+		MaterialModulusGPa: sanitizeFloat(in.FlutterOracle.MaterialModulusGPa),
+	}
+	in.BayCritic = BayCriticInput{
+		UsedBayVolumeFrac: sanitizeFloat(in.BayCritic.UsedBayVolumeFrac),
+		OverlapVolumeFrac: sanitizeFloat(in.BayCritic.OverlapVolumeFrac),
+		ProtrusionCount:   sanitizeFloat(in.BayCritic.ProtrusionCount),
+		HeatRejectKW:      sanitizeFloat(in.BayCritic.HeatRejectKW),
+		CoolingCapKW:      sanitizeFloat(in.BayCritic.CoolingCapKW),
+		PowerDrawKW:       sanitizeFloat(in.BayCritic.PowerDrawKW),
+		PowerGenKW:        sanitizeFloat(in.BayCritic.PowerGenKW),
+		BayCGXErrM:        sanitizeFloat(in.BayCritic.BayCGXErrM),
+		BayCGZErrM:        sanitizeFloat(in.BayCritic.BayCGZErrM),
+		InternalItemCount: sanitizeFloat(in.BayCritic.InternalItemCount),
+	}
+	return in
+}
+
 func decodeBugDoctor(pred ResNetPrediction) BugDoctorOutput {
 	var out BugDoctorOutput
 	if len(pred.Mean) >= 8 {
@@ -343,11 +437,11 @@ func decodeBugDoctor(pred ResNetPrediction) BugDoctorOutput {
 func decodeStabilityTrim(pred ResNetPrediction) StabilityTrimOutput {
 	var out StabilityTrimOutput
 	if len(pred.Mean) >= 5 {
-		out.StaticMarginPct = pred.Mean[0]
-		out.TrimAoADeg = pred.Mean[1]
-		out.LongitudinalDampingRatio = pred.Mean[2]
-		out.RecCGShiftM = pred.Mean[3]
-		out.RecTailVolumeDelta = pred.Mean[4]
+		out.StaticMarginPct = sanitizeFloat(pred.Mean[0])
+		out.TrimAoADeg = sanitizeFloat(pred.Mean[1])
+		out.LongitudinalDampingRatio = sanitizeFloat(pred.Mean[2])
+		out.RecCGShiftM = sanitizeFloat(pred.Mean[3])
+		out.RecTailVolumeDelta = sanitizeFloat(pred.Mean[4])
 	}
 	return out
 }
@@ -355,11 +449,11 @@ func decodeStabilityTrim(pred ResNetPrediction) StabilityTrimOutput {
 func decodeStealthAdvisor(pred ResNetPrediction) StealthAdvisorOutput {
 	var out StealthAdvisorOutput
 	if len(pred.Mean) >= 5 {
-		out.FrontalXBandRCSDBSM = pred.Mean[0]
-		out.BroadsideXBandRCSDBSM = pred.Mean[1]
-		out.DorsalXBandRCSDBSM = pred.Mean[2]
-		out.OptEdgeSweepDeltaDeg = pred.Mean[3]
-		out.OptChineAngleDeltaDeg = pred.Mean[4]
+		out.FrontalXBandRCSDBSM = sanitizeFloat(pred.Mean[0])
+		out.BroadsideXBandRCSDBSM = sanitizeFloat(pred.Mean[1])
+		out.DorsalXBandRCSDBSM = sanitizeFloat(pred.Mean[2])
+		out.OptEdgeSweepDeltaDeg = sanitizeFloat(pred.Mean[3])
+		out.OptChineAngleDeltaDeg = sanitizeFloat(pred.Mean[4])
 	}
 	return out
 }
@@ -367,9 +461,9 @@ func decodeStealthAdvisor(pred ResNetPrediction) StealthAdvisorOutput {
 func decodeFlutterOracle(pred ResNetPrediction) FlutterOracleOutput {
 	var out FlutterOracleOutput
 	if len(pred.Mean) >= 3 {
-		out.FlutterSpeedMargin = pred.Mean[0]
-		out.WingRootVonMisesRatio = pred.Mean[1]
-		out.OptSparCapDeltaMM = pred.Mean[2]
+		out.FlutterSpeedMargin = sanitizeFloat(pred.Mean[0])
+		out.WingRootVonMisesRatio = sanitizeFloat(pred.Mean[1])
+		out.OptSparCapDeltaMM = sanitizeFloat(pred.Mean[2])
 	}
 	return out
 }
@@ -379,8 +473,8 @@ func decodeBayCritic(pred ResNetPrediction) BayCriticOutput {
 	if len(pred.Mean) >= 4 {
 		out.PackingEfficiencyScore = clampVal(pred.Mean[0], 0, 100)
 		out.ThermalCGBalanceScore = clampVal(pred.Mean[1], 0, 100)
-		out.OptBayNudgeXM = pred.Mean[2]
-		out.OptBayNudgeZM = pred.Mean[3]
+		out.OptBayNudgeXM = sanitizeFloat(pred.Mean[2])
+		out.OptBayNudgeZM = sanitizeFloat(pred.Mean[3])
 	}
 	return out
 }
@@ -409,7 +503,7 @@ func fallbackBugDoctor(in BugDoctorInput) BugDoctorOutput {
 	pSp := sigmoidVal((in.WingRootLoadFactor - 0.95) * 8.0)
 	pRCS := sigmoidVal((in.RCSFrontalDBSM + 15.0) * 0.22)
 	pTh := sigmoidVal((-in.BayThermalMarginKW+2.0)*0.45 + 0.35*in.BayClashCount)
-	blk := math.Min(1.0, in.OpenBlockerCount/3.0)
+	blk := clampVal(in.OpenBlockerCount/3.0, 0, 1)
 	risk := clampVal(22*pSM+15*pIn+15*pCG+20*pSp+10*pRCS+14*pTh+16*blk, 0, 100)
 	maxP := math.Max(math.Max(pSM, pIn), math.Max(math.Max(pCG, pSp), math.Max(pRCS, pTh)))
 	return BugDoctorOutput{
@@ -426,7 +520,7 @@ func fallbackBugDoctor(in BugDoctorInput) BugDoctorOutput {
 
 func fallbackStabilityTrim(in StabilityTrimInput) StabilityTrimOutput {
 	effNP := in.NPXMACFrac + 0.16*sigmoidVal((in.Mach-0.98)*10.0) + 0.045*(in.TailVolumeVh-0.55)
-	sm := (effNP - in.CGXMACFrac) * 100.0
+	sm := clampVal((effNP-in.CGXMACFrac)*100.0, -200, 200)
 	return StabilityTrimOutput{
 		StaticMarginPct:          sm,
 		TrimAoADeg:               clampVal(in.CLCruise*11.5, -4, 22),
@@ -437,7 +531,8 @@ func fallbackStabilityTrim(in StabilityTrimInput) StabilityTrimOutput {
 }
 
 func fallbackStealthAdvisor(in StealthAdvisorInput) StealthAdvisorOutput {
-	frontal := clampVal(-6.0-0.22*(in.LESweepDeg-30.0)-14.0*in.SDuctOffsetRatio-0.85*in.RAMAttenuationDB+4.2*math.Log1p(in.ExternalStoreCount), -48, 22)
+	stores := math.Max(0, in.ExternalStoreCount)
+	frontal := clampVal(-6.0-0.22*(in.LESweepDeg-30.0)-14.0*in.SDuctOffsetRatio-0.85*in.RAMAttenuationDB+4.2*math.Log1p(stores), -48, 22)
 	return StealthAdvisorOutput{
 		FrontalXBandRCSDBSM:   frontal,
 		BroadsideXBandRCSDBSM: clampVal(frontal+12.5-0.16*in.VTailCantDeg, -35, 28),
@@ -449,7 +544,8 @@ func fallbackStealthAdvisor(in StealthAdvisorInput) StealthAdvisorOutput {
 
 func fallbackFlutterOracle(in FlutterOracleInput) FlutterOracleOutput {
 	vm := clampVal((in.MTOWKg*in.NLimitG)/(math.Max(1.0, in.RootChordM*in.SparCapThickMM)*9500.0), 0.15, 2.5)
-	fl := clampVal(1.6*(in.MaterialModulusGPa/110.0)*(in.TCRoot/0.08)/(0.6+0.4*in.MaxMach), 0.45, 3.0)
+	machDenom := math.Max(0.1, 0.6+0.4*math.Max(0, in.MaxMach))
+	fl := clampVal(1.6*(in.MaterialModulusGPa/110.0)*(in.TCRoot/0.08)/machDenom, 0.45, 3.0)
 	return FlutterOracleOutput{
 		FlutterSpeedMargin:    fl,
 		WingRootVonMisesRatio: vm,

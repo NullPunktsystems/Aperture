@@ -13,17 +13,25 @@ import (
 )
 
 func pretrainedLCB(part PartKind, pred neural.ResNetPrediction, beta float64) float64 {
-	if part == PartAirfoilCST && len(pred.Mean) >= 4 {
-		// Output 3 is L/D (maximize => minimize -L/D), Output 2 is Cm
-		return -(pred.Mean[3] + beta*pred.TotalStd[3]) + 15.0*math.Abs(pred.Mean[2])
+	if !isFiniteF64(beta) || beta < 0 {
+		beta = 1.25
 	}
-	if part == PartWingPlanform && len(pred.Mean) >= 7 {
+	var lcb float64
+	if part == PartAirfoilCST && len(pred.Mean) >= 4 && len(pred.TotalStd) >= 4 {
+		// Output 3 is L/D (maximize => minimize -L/D), Output 2 is Cm
+		lcb = -(pred.Mean[3] + beta*pred.TotalStd[3]) + 15.0*math.Abs(pred.Mean[2])
+	} else if part == PartWingPlanform && len(pred.Mean) >= 7 && len(pred.TotalStd) >= 1 {
 		// Outputs: [CL, CDi, CD0, CDw, Cm_alpha, FrontalRCS_dBsm, WingMassKg]
 		cd := math.Max(0.008, pred.Mean[1]+pred.Mean[2]+pred.Mean[3])
 		ld := pred.Mean[0] / cd
-		return -ld - beta*0.5*(pred.TotalStd[0]/cd) + 0.35*pred.Mean[5] + 0.008*pred.Mean[6]
+		lcb = -ld - beta*0.5*(pred.TotalStd[0]/cd) + 0.35*pred.Mean[5] + 0.008*pred.Mean[6]
+	} else {
+		return 0
 	}
-	return 0
+	if !isFiniteF64(lcb) {
+		return math.MaxFloat64
+	}
+	return lcb
 }
 
 var frontalSectorAzDeg = []float64{-30.0, -15.0, 0.0, 15.0, 30.0}
@@ -64,11 +72,20 @@ func evalFrontalSectorDBSM(pm *mesh.PanelMesh, cfg rcs.Config) float64 {
 	}
 	solver := rcs.NewSolver(pm, cfg)
 	var sumM2 float64
+	validCount := 0
 	for _, azDeg := range frontalSectorAzDeg {
 		asp := solver.SolveAspect(azDeg*math.Pi/180.0, 0.0, nil)
-		sumM2 += math.Pow(10.0, asp.TotalDBSM/10.0)
+		if !isFiniteF64(asp.TotalDBSM) {
+			continue
+		}
+		clamped := clamp(asp.TotalDBSM, -120.0, 120.0)
+		sumM2 += math.Pow(10.0, clamped/10.0)
+		validCount++
 	}
-	avgM2 := sumM2 / float64(len(frontalSectorAzDeg))
+	if validCount == 0 || !isFiniteF64(sumM2) {
+		return 0
+	}
+	avgM2 := sumM2 / float64(validCount)
 	return 10.0 * math.Log10(math.Max(1e-12, avgM2))
 }
 
@@ -119,14 +136,19 @@ func verifyBestWithRealPhysics(
 
 	evalReal := func(m *model.AircraftModel) (ld, rcsDBSM float64, ok bool) {
 		rep, err := geombridge.EvaluateAircraftAero(ctx, m, flow)
-		if err != nil || rep == nil || rep.CD <= 1e-6 || math.IsNaN(rep.CL) || math.IsNaN(rep.CD) {
+		if err != nil || rep == nil || !isFiniteF64(rep.CL) || !isFiniteF64(rep.CD) || rep.CD <= 1e-6 {
 			return 0, 0, false
 		}
 		pm := buildAircraftRCSMesh(m)
 		if pm == nil || len(pm.Faces) == 0 {
 			return 0, 0, false
 		}
-		return rep.CL / rep.CD, evalFrontalSectorDBSM(pm, rcsCfg), true
+		realLD := rep.CL / rep.CD
+		realRCS := evalFrontalSectorDBSM(pm, rcsCfg)
+		if !isFiniteF64(realLD) || !isFiniteF64(realRCS) {
+			return 0, 0, false
+		}
+		return realLD, realRCS, true
 	}
 
 	baseLD, baseRCS, ok := evalReal(baseModel)
@@ -138,6 +160,14 @@ func verifyBestWithRealPhysics(
 	ranked := make([]Candidate, len(pop))
 	copy(ranked, pop)
 	sort.SliceStable(ranked, func(i, j int) bool {
+		fi := isFiniteF64(ranked[i].ScalarScore)
+		fj := isFiniteF64(ranked[j].ScalarScore)
+		if fi != fj {
+			return fi
+		}
+		if !fi {
+			return false
+		}
 		return ranked[i].ScalarScore > ranked[j].ScalarScore
 	})
 
@@ -151,7 +181,7 @@ func verifyBestWithRealPhysics(
 
 	for i := 0; i < maxCheck; i++ {
 		cand := ranked[i]
-		if cand.ID == baseline.ID || cand.ConstraintViol > 1e-6 || cand.ScalarScore <= baseline.ScalarScore {
+		if cand.ID == baseline.ID || !isFiniteF64(cand.ConstraintViol) || cand.ConstraintViol > 1e-6 || !isFiniteF64(cand.ScalarScore) || cand.ScalarScore <= baseline.ScalarScore {
 			continue
 		}
 		cp, err := baseModel.Clone()
@@ -202,9 +232,7 @@ func verifyBestWithRealPhysics(
 		}
 		if bestVerified == nil || realGain > bestRealGain {
 			cCopy := cand
-			if cCopy.Metrics == nil {
-				cCopy.Metrics = make(map[string]float64)
-			}
+			cCopy.Metrics = copyMetrics(cand.Metrics)
 			cCopy.Metrics["real_L_D"] = realLD
 			cCopy.Metrics["real_frontal_rcs_dbsm"] = realRCS
 			bestVerified = &cCopy
@@ -217,9 +245,7 @@ func verifyBestWithRealPhysics(
 
 	// No evolved candidate passed real-physics verification without regression: keep baseline.
 	out := baseline
-	if out.Metrics == nil {
-		out.Metrics = make(map[string]float64)
-	}
+	out.Metrics = copyMetrics(baseline.Metrics)
 	out.Metrics["real_L_D"] = baseLD
 	out.Metrics["real_frontal_rcs_dbsm"] = baseRCS
 	return out
