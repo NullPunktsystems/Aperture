@@ -173,10 +173,10 @@ func (lb *LiveBackend) handleAvionicsIMAAFDXAudit(ctx context.Context, m *model.
 		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: err.Error()}
 	}
 	return map[string]any{
-		"revision_id":   m.Revision,
-		"arinc653":      rep653,
-		"arinc653_xml":  string(xmlBytes),
-		"afdx_network":  afdx,
+		"revision_id":  m.Revision,
+		"arinc653":     rep653,
+		"arinc653_xml": string(xmlBytes),
+		"afdx_network": afdx,
 	}, nil
 }
 
@@ -211,11 +211,11 @@ func (lb *LiveBackend) handleFTMCampbellFlutter(ctx context.Context, m *model.Ai
 		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: err.Error()}
 	}
 	return map[string]any{
-		"revision_id":         m.Revision,
-		"flutter_mode":        mode,
-		"irig106_packets":     len(decoded),
-		"irig106_dropped":     dropped,
-		"tmats_attributes":    ftm.ParseTMATS(string(decoded[0].Payload)),
+		"revision_id":      m.Revision,
+		"flutter_mode":     mode,
+		"irig106_packets":  len(decoded),
+		"irig106_dropped":  dropped,
+		"tmats_attributes": ftm.ParseTMATS(string(decoded[0].Payload)),
 	}, nil
 }
 

@@ -10,13 +10,13 @@ import (
 
 	"github.com/Ingeniumware/aperture/pkg/blueprint/composite"
 	"github.com/Ingeniumware/aperture/pkg/blueprint/sheets"
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
 	"github.com/Ingeniumware/aperture/pkg/hardware"
 	"github.com/Ingeniumware/aperture/pkg/kinematics"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/aperture/pkg/refdata"
 	"github.com/Ingeniumware/aperture/pkg/render/scene"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 // UsabilityAuditCheck mirrors the PASS/FAIL check schema returned by ide.human_usability_audit.

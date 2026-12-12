@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
 	"github.com/Ingeniumware/aperture/pkg/hardware"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 // Severity classifies DFM findings as release-blocking or advisory.

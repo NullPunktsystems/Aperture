@@ -7,10 +7,10 @@ import (
 
 	"github.com/Ingeniumware/aperture/pkg/geom/component"
 	"github.com/Ingeniumware/aperture/pkg/geom/mesh"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/aperture/pkg/model"
 	"github.com/Ingeniumware/aperture/pkg/radar/ram"
 	"github.com/Ingeniumware/aperture/pkg/refdata"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 // buildSquarePlateYZ builds a flat square plate of side a in the Y-Z plane (x=0),

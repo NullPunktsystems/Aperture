@@ -15,6 +15,7 @@ import (
 	"gioui.org/widget/material"
 
 	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/aperture/internal/ui/manifest"
 	"github.com/Ingeniumware/aperture/pkg/airframevcs"
 	"github.com/Ingeniumware/aperture/pkg/blueprint/dfm"
 	"github.com/Ingeniumware/aperture/pkg/evo/neural"
@@ -459,42 +460,27 @@ func (d *BottomDrawer) layoutCopilotTab(gtx layout.Context, th *theme.Theme) lay
 	if latencyUs <= 0 {
 		latencyUs = 79.3
 	}
-	tips := []copilotTipRow{
-		{
-			label: "5-Model Copilot Fleet",
-			value: fmt.Sprintf("12 Neural Models Ready  |  5-Model Airframe Copilot %.1f us  |  Risk %.0f/100",
-				latencyUs, d.lastCop.BugDoctor.DesignRiskScore),
-		},
-		{
-			label: "Stability & Trim",
-			value: fmt.Sprintf("SM %.1f%% MAC | Trim %.1f deg | Zeta %.2f | CG Shift %+.2f m",
-				d.lastCop.StabilityTrim.StaticMarginPct,
-				d.lastCop.StabilityTrim.TrimAoADeg,
-				d.lastCop.StabilityTrim.LongitudinalDampingRatio,
-				d.lastCop.StabilityTrim.RecCGShiftM),
-		},
-		{
-			label: "Stealth X-Band",
-			value: fmt.Sprintf("Frontal %.1f dBsm | Broadside %.1f dBsm | Edge Delta %+.1f deg",
-				d.lastCop.StealthAdvisor.FrontalXBandRCSDBSM,
-				d.lastCop.StealthAdvisor.BroadsideXBandRCSDBSM,
-				d.lastCop.StealthAdvisor.OptEdgeSweepDeltaDeg),
-		},
-		{
-			label: "Structural Flutter",
-			value: fmt.Sprintf("Flutter Margin %.2fx | Root Stress %.0f%% | Spar Delta %+.1f mm",
-				d.lastCop.FlutterOracle.FlutterSpeedMargin,
-				d.lastCop.FlutterOracle.WingRootVonMisesRatio*100.0,
-				d.lastCop.FlutterOracle.OptSparCapDeltaMM),
-		},
-		{
-			label: "Bay Packaging Critic",
-			value: fmt.Sprintf("Packing %.0f/100 | Thermal/CG %.0f/100 | Nudge (%+.2f, %+.2f) m",
-				d.lastCop.BayCritic.PackingEfficiencyScore,
-				d.lastCop.BayCritic.ThermalCGBalanceScore,
-				d.lastCop.BayCritic.OptBayNudgeXM,
-				d.lastCop.BayCritic.OptBayNudgeZM),
-		},
+	tipArgs := map[string]any{
+		"latency_us":               latencyUs,
+		"design_risk_score":        d.lastCop.BugDoctor.DesignRiskScore,
+		"static_margin_pct":        d.lastCop.StabilityTrim.StaticMarginPct,
+		"trim_aoa_deg":             d.lastCop.StabilityTrim.TrimAoADeg,
+		"long_damping_ratio":       d.lastCop.StabilityTrim.LongitudinalDampingRatio,
+		"rec_cg_shift_m":           d.lastCop.StabilityTrim.RecCGShiftM,
+		"frontal_xband_rcs_dbsm":   d.lastCop.StealthAdvisor.FrontalXBandRCSDBSM,
+		"broadside_xband_rcs_dbsm": d.lastCop.StealthAdvisor.BroadsideXBandRCSDBSM,
+		"opt_edge_sweep_delta_deg": d.lastCop.StealthAdvisor.OptEdgeSweepDeltaDeg,
+		"flutter_speed_margin":     d.lastCop.FlutterOracle.FlutterSpeedMargin,
+		"wing_root_von_mises_pct":  d.lastCop.FlutterOracle.WingRootVonMisesRatio * 100.0,
+		"opt_spar_cap_delta_mm":    d.lastCop.FlutterOracle.OptSparCapDeltaMM,
+		"packing_efficiency_score": d.lastCop.BayCritic.PackingEfficiencyScore,
+		"thermal_cg_balance_score": d.lastCop.BayCritic.ThermalCGBalanceScore,
+		"opt_bay_nudge_x_m":        d.lastCop.BayCritic.OptBayNudgeXM,
+		"opt_bay_nudge_z_m":        d.lastCop.BayCritic.OptBayNudgeZM,
+	}
+	var tips []copilotTipRow
+	for _, tip := range manifest.CopilotTips() {
+		tips = append(tips, copilotTipRow{label: tip.Label, value: manifest.FormatCopilotTip(tip, tipArgs)})
 	}
 
 	var firstFixableID string

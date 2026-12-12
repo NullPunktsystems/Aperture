@@ -21,11 +21,11 @@ import (
 	"github.com/Ingeniumware/aperture/pkg/flight"
 	flightbridge "github.com/Ingeniumware/aperture/pkg/flight/bridge"
 	"github.com/Ingeniumware/aperture/pkg/hardware"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/aperture/pkg/mcp"
 	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
 	"github.com/Ingeniumware/aperture/pkg/render/scene"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
 	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
 )
 

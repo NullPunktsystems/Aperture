@@ -119,27 +119,27 @@ func FitNoseAperture(m *model.AircraftModel, bulkheadFrac, wallClearanceM float6
 // RadarSpec defines an airborne AESA fire-control radar architecture.
 type RadarSpec struct {
 	Name              string        `json:"name"`
-	FreqHz            float64       `json:"freq_hz"`              // Carrier frequency [Hz] (e.g. 10 GHz X-band)
-	ApertureWidthM    float64       `json:"aperture_width_m"`     // Physical aperture width [m]
-	ApertureHeightM   float64       `json:"aperture_height_m"`    // Physical aperture height [m]
-	Tech              Semiconductor `json:"tech"`                 // GaN or GaAs
-	TRPeakPowerW      float64       `json:"tr_peak_power_w"`      // Peak RF power per T/R module [W]
-	DutyCycle         float64       `json:"duty_cycle"`           // Transmit duty factor (0.10..0.30)
-	MaxScanDeg        float64       `json:"max_scan_deg"`         // Electronic scan limit [deg] (typically 60 deg)
-	TriangularLattice bool          `json:"triangular_lattice"`   // True for 60-deg equilateral triangular lattice
-	TaylorSidelobeDB  float64       `json:"taylor_sidelobe_db"`   // Receive Taylor weighting SLL (e.g. -35 dB)
-	NoiseFigureDB     float64       `json:"noise_figure_db"`      // Receiver noise figure [dB] (~2.5 GaN, 3.5 GaAs)
-	SystemLossDB      float64       `json:"system_loss_db"`       // Waveguide + radome + processing losses [dB]
-	CoherentIntTimeS  float64       `json:"coherent_int_time_s"`  // Coherent dwell integration time T_int [s]
-	SNRMinDB          float64       `json:"snr_min_db"`           // Detection threshold SNR_min [dB] (typically 13.2 dB for Pd=0.9, Pfa=1e-6)
-	LPIMode           bool          `json:"lpi_mode"`             // Low Probability of Intercept spread-spectrum waveform
-	LPIProcessGainDB  float64       `json:"lpi_process_gain_db"`  // Time-bandwidth product LPI gain [dB] (e.g. 20-30 dB)
+	FreqHz            float64       `json:"freq_hz"`             // Carrier frequency [Hz] (e.g. 10 GHz X-band)
+	ApertureWidthM    float64       `json:"aperture_width_m"`    // Physical aperture width [m]
+	ApertureHeightM   float64       `json:"aperture_height_m"`   // Physical aperture height [m]
+	Tech              Semiconductor `json:"tech"`                // GaN or GaAs
+	TRPeakPowerW      float64       `json:"tr_peak_power_w"`     // Peak RF power per T/R module [W]
+	DutyCycle         float64       `json:"duty_cycle"`          // Transmit duty factor (0.10..0.30)
+	MaxScanDeg        float64       `json:"max_scan_deg"`        // Electronic scan limit [deg] (typically 60 deg)
+	TriangularLattice bool          `json:"triangular_lattice"`  // True for 60-deg equilateral triangular lattice
+	TaylorSidelobeDB  float64       `json:"taylor_sidelobe_db"`  // Receive Taylor weighting SLL (e.g. -35 dB)
+	NoiseFigureDB     float64       `json:"noise_figure_db"`     // Receiver noise figure [dB] (~2.5 GaN, 3.5 GaAs)
+	SystemLossDB      float64       `json:"system_loss_db"`      // Waveguide + radome + processing losses [dB]
+	CoherentIntTimeS  float64       `json:"coherent_int_time_s"` // Coherent dwell integration time T_int [s]
+	SNRMinDB          float64       `json:"snr_min_db"`          // Detection threshold SNR_min [dB] (typically 13.2 dB for Pd=0.9, Pfa=1e-6)
+	LPIMode           bool          `json:"lpi_mode"`            // Low Probability of Intercept spread-spectrum waveform
+	LPIProcessGainDB  float64       `json:"lpi_process_gain_db"` // Time-bandwidth product LPI gain [dB] (e.g. 20-30 dB)
 }
 
 // DerivedMetrics holds computed array physics from RadarSpec.
 type DerivedMetrics struct {
 	WavelengthM      float64 `json:"wavelength_m"`
-	LatticeSpacingM  float64 `json:"lattice_spacing_m"`  // Grating-lobe-free max spacing
+	LatticeSpacingM  float64 `json:"lattice_spacing_m"` // Grating-lobe-free max spacing
 	NumTRModules     int     `json:"num_tr_modules"`
 	PeakPowerW       float64 `json:"peak_power_w"`
 	AvgPowerW        float64 `json:"avg_power_w"`
@@ -318,14 +318,14 @@ func AtmosphericLossDBPerKm(freqHz, altM, rainRateMmHr float64) float64 {
 
 // RangeCondition configures operational propagation & tactical effects for RangeEquation.
 type RangeCondition struct {
-	TargetRCSM2   float64       `json:"target_rcs_m2"`
-	ScanAngleDeg  float64       `json:"scan_angle_deg"`  // Off-boresight electronic scan angle [deg]
-	Mode          Mode          `json:"mode"`            // Search, TWS, STT, SAR, GMTI
-	Swerling      SwerlingModel `json:"swerling"`        // 0..4
-	AltM          float64       `json:"alt_m"`           // Engagement altitude [m]
-	RainRateMmHr  float64       `json:"rain_rate_mm_hr"` // Rain rate [mm/hr]
-	LookDown      bool          `json:"look_down"`       // True if looking down into ground clutter
-	InDopplerNotch bool         `json:"in_doppler_notch"` // True if target is beaming (zero closing velocity)
+	TargetRCSM2    float64       `json:"target_rcs_m2"`
+	ScanAngleDeg   float64       `json:"scan_angle_deg"`   // Off-boresight electronic scan angle [deg]
+	Mode           Mode          `json:"mode"`             // Search, TWS, STT, SAR, GMTI
+	Swerling       SwerlingModel `json:"swerling"`         // 0..4
+	AltM           float64       `json:"alt_m"`            // Engagement altitude [m]
+	RainRateMmHr   float64       `json:"rain_rate_mm_hr"`  // Rain rate [mm/hr]
+	LookDown       bool          `json:"look_down"`        // True if looking down into ground clutter
+	InDopplerNotch bool          `json:"in_doppler_notch"` // True if target is beaming (zero closing velocity)
 }
 
 // RangeResult holds the full detection range & link-budget breakdown.

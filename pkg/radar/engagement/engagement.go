@@ -6,6 +6,9 @@
 package engagement
 
 import (
+	_ "embed"
+	"encoding/json"
+	"fmt"
 	"math"
 
 	"github.com/Ingeniumware/aperture/pkg/radar/aesa"
@@ -27,80 +30,16 @@ type ThreatSpec struct {
 	WeaponRangeKm float64        `json:"weapon_range_km"` // Nominal BVR missile / SAM engagement envelope [km]
 }
 
-// DefaultThreatLibrary returns canonical modern military threats.
+//go:embed data/threats.json
+var threatsJSON []byte
+
+// DefaultThreatLibrary returns canonical modern military threats from data/threats.json.
 func DefaultThreatLibrary() []ThreatSpec {
-	return []ThreatSpec{
-		{
-			ID:           "threat_4g_flanker",
-			Name:         "4th-Gen Air Superiority Fighter (Su-35/F-15 Class)",
-			Category:     "fighter_4g",
-			FrontalRCSM2: 4.0,
-			SideRCSM2:    15.0,
-			BandScaleRCS: 1.0,
-			HasIRST:      true,
-			IRST:         ir.DefaultFighterIRST(ir.BandMWIR),
-			WeaponRangeKm: 130.0,
-			Radar: aesa.RadarSpec{
-				Name: "N035/APG-63v1 Class X-Band Radar", FreqHz: 9.8e9,
-				ApertureWidthM: 0.90, ApertureHeightM: 0.90, Tech: aesa.TechGaAs,
-				TRPeakPowerW: 10.0, DutyCycle: 0.14, MaxScanDeg: 60, TriangularLattice: true,
-				TaylorSidelobeDB: -32, NoiseFigureDB: 3.5, SystemLossDB: 5.5,
-				CoherentIntTimeS: 0.030, SNRMinDB: 13.2, LPIMode: false,
-			},
-		},
-		{
-			ID:           "threat_5g_lo",
-			Name:         "5th-Gen Stealth Fighter (J-20/F-35 Class)",
-			Category:     "fighter_5g",
-			FrontalRCSM2: 0.002,
-			SideRCSM2:    0.25,
-			BandScaleRCS: 1.0,
-			HasIRST:      true,
-			IRST:         ir.DefaultFighterIRST(ir.BandLWIR),
-			WeaponRangeKm: 160.0,
-			Radar: aesa.RadarSpec{
-				Name: "5th-Gen X-Band GaN AESA", FreqHz: 10.0e9,
-				ApertureWidthM: 0.80, ApertureHeightM: 0.72, Tech: aesa.TechGaN,
-				TRPeakPowerW: 16.0, DutyCycle: 0.18, MaxScanDeg: 60, TriangularLattice: true,
-				TaylorSidelobeDB: -36, NoiseFigureDB: 2.6, SystemLossDB: 4.8,
-				CoherentIntTimeS: 0.035, SNRMinDB: 13.2, LPIMode: true, LPIProcessGainDB: 24.0,
-			},
-		},
-		{
-			ID:           "threat_sam_s400",
-			Name:         "Strategic Long-Range SAM (S-400 / Patriot Class)",
-			Category:     "sam",
-			FrontalRCSM2: 50.0,
-			SideRCSM2:    50.0,
-			BandScaleRCS: 1.8, // S/X-band multi-band engagement radar
-			HasIRST:      false,
-			WeaponRangeKm: 250.0,
-			Radar: aesa.RadarSpec{
-				Name: "92N6E / MPQ-65 Class Engagement Radar", FreqHz: 9.2e9,
-				ApertureWidthM: 2.2, ApertureHeightM: 2.2, Tech: aesa.TechGaN,
-				TRPeakPowerW: 14.0, DutyCycle: 0.22, MaxScanDeg: 55, TriangularLattice: true,
-				TaylorSidelobeDB: -35, NoiseFigureDB: 3.0, SystemLossDB: 5.5,
-				CoherentIntTimeS: 0.060, SNRMinDB: 13.2, LPIMode: false,
-			},
-		},
-		{
-			ID:           "threat_awacs_sband",
-			Name:         "Airborne Early Warning AWACS (S/VHF-Band)",
-			Category:     "awacs",
-			FrontalRCSM2: 120.0,
-			SideRCSM2:    250.0,
-			BandScaleRCS: 6.0, // Lower-frequency S/VHF band degrades thin X-band RAM & shaping
-			HasIRST:      false,
-			WeaponRangeKm: 0.0,
-			Radar: aesa.RadarSpec{
-				Name: "APY-2 / KJ-500 Class S-Band Rotodome", FreqHz: 3.0e9,
-				ApertureWidthM: 7.2, ApertureHeightM: 1.5, Tech: aesa.TechGaAs,
-				TRPeakPowerW: 35.0, DutyCycle: 0.12, MaxScanDeg: 60, TriangularLattice: false,
-				TaylorSidelobeDB: -40, NoiseFigureDB: 3.2, SystemLossDB: 6.0,
-				CoherentIntTimeS: 0.080, SNRMinDB: 13.2, LPIMode: false,
-			},
-		},
+	var lib []ThreatSpec
+	if err := json.Unmarshal(threatsJSON, &lib); err != nil {
+		panic(fmt.Sprintf("engagement: invalid data/threats.json: %v", err))
 	}
+	return lib
 }
 
 // ECMConfig describes ownship self-screening noise jammer parameters for burn-through analysis.
@@ -149,16 +88,16 @@ type DuelResult struct {
 	ThreatID            string  `json:"threat_id"`
 	ThreatName          string  `json:"threat_name"`
 	Category            string  `json:"category"`
-	OwnDetectThreatKm   float64 `json:"own_detect_threat_km"`    // Range ownship AESA detects threat [km]
-	ThreatDetectOwnKm   float64 `json:"threat_detect_own_km"`    // Range threat radar detects ownship [km]
-	ThreatIRSTOwnKm     float64 `json:"threat_irst_own_km"`      // Range threat IRST detects ownship nose-on [km]
-	ThreatEffectiveKm   float64 `json:"threat_effective_km"`     // max(ThreatRadar, ThreatIRST) [km]
-	FirstLookDeltaKm    float64 `json:"first_look_delta_km"`     // OwnDetect - ThreatEffective [km] (>0 = ownship first-look!)
-	AdvantageRatio      float64 `json:"advantage_ratio"`         // OwnDetect / ThreatEffective
+	OwnDetectThreatKm   float64 `json:"own_detect_threat_km"` // Range ownship AESA detects threat [km]
+	ThreatDetectOwnKm   float64 `json:"threat_detect_own_km"` // Range threat radar detects ownship [km]
+	ThreatIRSTOwnKm     float64 `json:"threat_irst_own_km"`   // Range threat IRST detects ownship nose-on [km]
+	ThreatEffectiveKm   float64 `json:"threat_effective_km"`  // max(ThreatRadar, ThreatIRST) [km]
+	FirstLookDeltaKm    float64 `json:"first_look_delta_km"`  // OwnDetect - ThreatEffective [km] (>0 = ownship first-look!)
+	AdvantageRatio      float64 `json:"advantage_ratio"`      // OwnDetect / ThreatEffective
 	OwnFirstLook        bool    `json:"own_first_look"`
-	OwnFirstShot        bool    `json:"own_first_shot"`          // True if OwnFirstLook && OwnDetect > ThreatEffective + 15 km
-	ECMBurnThroughKm    float64 `json:"ecm_burn_through_km"`     // Threat burn-through range under ownship self-screen ECM [km]
-	OwnRWRInterceptedKm float64 `json:"own_rwr_intercepted_km"`  // Range threat RWR intercepts ownship AESA emissions [km]
+	OwnFirstShot        bool    `json:"own_first_shot"`         // True if OwnFirstLook && OwnDetect > ThreatEffective + 15 km
+	ECMBurnThroughKm    float64 `json:"ecm_burn_through_km"`    // Threat burn-through range under ownship self-screen ECM [km]
+	OwnRWRInterceptedKm float64 `json:"own_rwr_intercepted_km"` // Range threat RWR intercepts ownship AESA emissions [km]
 }
 
 // EvaluateEngagement runs BVR First-Look / First-Shot & Survivability analysis for

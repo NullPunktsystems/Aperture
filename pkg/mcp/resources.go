@@ -2,8 +2,11 @@ package mcp
 
 import (
 	"context"
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/Ingeniumware/aperture/pkg/model"
 )
@@ -32,34 +35,27 @@ type ResourceContent struct {
 	Blob     string `json:"blob,omitempty"`
 }
 
+//go:embed data/resources.json
+var resourcesJSON []byte
+
+var loadResourceCatalog = sync.OnceValue(func() (cat struct {
+	Static    []ResourceDescriptor `json:"static"`
+	Templates []ResourceTemplate   `json:"templates"`
+}) {
+	if err := json.Unmarshal(resourcesJSON, &cat); err != nil {
+		panic(fmt.Sprintf("mcp: invalid data/resources.json: %v", err))
+	}
+	return cat
+})
+
 // StaticResources returns the built-in static aperture:// resource list.
 func StaticResources() []ResourceDescriptor {
-	return []ResourceDescriptor{
-		{URI: "aperture://project/model", Name: "Active Aircraft Model", Description: "Canonical JSON of active AircraftModel at HEAD RevisionID", MimeType: "application/json"},
-		{URI: "aperture://project/mass", Name: "Project Mass & CG", Description: "Current mass breakdown, 3D CG, and inertia tensor", MimeType: "application/json"},
-		{URI: "aperture://project/revisions", Name: "Revision History", Description: "Immutable revision DAG and named snapshots", MimeType: "application/json"},
-		{URI: "aperture://standards/mil-std-1797a", Name: "MIL-STD-1797A Criteria", Description: "Machine-readable Level 1/2/3 flying qualities criteria tables", MimeType: "application/json"},
-		{URI: "aperture://standards/far-25", Name: "FAR Part 25 Criteria", Description: "FAR 25 V-n gust/maneuver, OEI climb, and flutter margin rules", MimeType: "application/json"},
-		{URI: "aperture://library/airfoils", Name: "Airfoil Library", Description: "Validated built-in airfoil catalog (NACA, SC(2), biconvex)", MimeType: "application/json"},
-		{URI: "aperture://library/reference-aircraft", Name: "Reference Aircraft Library", Description: "Validated V&V reference aircraft (C172, B747-100, F-16 TP-1538, HALE UAV)", MimeType: "application/json"},
-	}
+	return append([]ResourceDescriptor(nil), loadResourceCatalog().Static...)
 }
 
 // ResourceTemplates returns the parameterized aperture:// URI templates.
 func ResourceTemplates() []ResourceTemplate {
-	return []ResourceTemplate{
-		{URITemplate: "aperture://project/revisions/{rev_id}", Name: "Aircraft Snapshot by Revision", MimeType: "application/json"},
-		{URITemplate: "aperture://runs/{run_id}/summary", Name: "Solver Run Summary", MimeType: "application/json"},
-		{URITemplate: "aperture://runs/{run_id}/polars", Name: "Aerodynamic Polars", MimeType: "application/json"},
-		{URITemplate: "aperture://runs/{run_id}/eigenmodes", Name: "6-DOF Eigenmodes & (A,B,C,D)", MimeType: "application/json"},
-		{URITemplate: "aperture://runs/{run_id}/mdao", Name: "MDAO Optimization Archive", MimeType: "application/json"},
-		{URITemplate: "aperture://tdp/{rev_id}/manifest", Name: "MIL-DTL-31000B TDP Manifest", MimeType: "application/json"},
-		{URITemplate: "aperture://tdp/{rev_id}/dfm-report", Name: "DFM Release Gate Audit", MimeType: "application/json"},
-		{URITemplate: "aperture://tdp/{rev_id}/bom", Name: "Production Bill of Materials", MimeType: "text/csv"},
-		{URITemplate: "aperture://tdp/{rev_id}/sheets/{id}", Name: "Production Drawing Sheet", MimeType: "application/json"},
-		{URITemplate: "aperture://library/airfoils/{name}", Name: "Airfoil Specification", MimeType: "application/json"},
-		{URITemplate: "aperture://library/reference-aircraft/{id}", Name: "Reference Aircraft Specification", MimeType: "application/json"},
-	}
+	return append([]ResourceTemplate(nil), loadResourceCatalog().Templates...)
 }
 
 func (s *Server) readResource(ctx context.Context, uri string) ([]ResourceContent, error) {
@@ -113,9 +109,9 @@ func (s *Server) readResource(ctx context.Context, uri string) ([]ResourceConten
 			},
 			"phugoid": map[string]any{"level1_zeta_min": 0.04},
 			"dutch_roll": map[string]any{
-				"cat_a_level1_zeta_min":      0.19,
-				"cat_a_level1_zeta_wn_min":   0.35,
-				"cat_a_level1_wn_min_rad_s":  1.0,
+				"cat_a_level1_zeta_min":     0.19,
+				"cat_a_level1_zeta_wn_min":  0.35,
+				"cat_a_level1_wn_min_rad_s": 1.0,
 			},
 			"roll_subsidence": map[string]any{"class_iv_cat_a_level1_tr_max_s": 1.0},
 			"spiral":          map[string]any{"cat_a_level1_t2_min_s": 12.0},

@@ -417,9 +417,9 @@ func TestBuiltUpHardwareMassAndLowLDTruthGate(t *testing.T) {
 	})
 	// Install real heavy hardware inside the blank plane (which has empty m.MassItems).
 	callMCPTool(t, srv, "hardware_place_or_move", map[string]any{
-		"action":        "add",
-		"id":            "main_engine",
-		"catalog_id":     "f119_pw_100",
+		"action":       "add",
+		"id":           "main_engine",
+		"catalog_id":   "f119_pw_100",
 		"position_cad": []any{11.5, 0.0, 0.0},
 	})
 

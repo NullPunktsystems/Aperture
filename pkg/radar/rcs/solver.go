@@ -9,8 +9,8 @@ import (
 	"sync"
 
 	"github.com/Ingeniumware/aperture/pkg/geom/mesh"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/aperture/pkg/radar/ram"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 // Polarization selects transmit/receive linear radar polarization.
@@ -24,17 +24,17 @@ const (
 
 // Config controls the PO + SBR + PTD electromagnetic RCS solver.
 type Config struct {
-	FreqHz          float64               `json:"freq_hz"`           // Radar carrier frequency [Hz] (default 10 GHz)
-	Pol             Polarization          `json:"pol"`               // HH, VV, HV (default HH)
-	DefaultRAM      *ram.Stack            `json:"-"`                 // Default airframe RAM (nil => bare PEC)
-	ComponentRAM    map[uint32]*ram.Stack `json:"-"`                 // Optional per-ComponentID RAM override
-	EnableShadowing bool                  `json:"enable_shadowing"`  // BVH self-shadowing for PO facets
-	EnableSBR       bool                  `json:"enable_sbr"`        // Multi-bounce Shooting-and-Bouncing Rays
-	SBRMaxBounces   int                   `json:"sbr_max_bounces"`   // Max bounces (2..4, default 3)
-	SBRGridN        int                   `json:"sbr_grid_n"`        // Ray grid resolution per axis (default 48)
-	EnablePTD       bool                  `json:"enable_ptd"`        // Ufimtsev PTD sharp-edge diffraction
-	EdgeRAMFactor   float64               `json:"edge_ram_factor"`   // Edge diffraction multiplier [0..1] (1=PEC, 0.25=stealth treated)
-	ParallelWorkers int                   `json:"parallel_workers"`  // Concurrent sweep workers (0=NumCPU)
+	FreqHz          float64               `json:"freq_hz"`          // Radar carrier frequency [Hz] (default 10 GHz)
+	Pol             Polarization          `json:"pol"`              // HH, VV, HV (default HH)
+	DefaultRAM      *ram.Stack            `json:"-"`                // Default airframe RAM (nil => bare PEC)
+	ComponentRAM    map[uint32]*ram.Stack `json:"-"`                // Optional per-ComponentID RAM override
+	EnableShadowing bool                  `json:"enable_shadowing"` // BVH self-shadowing for PO facets
+	EnableSBR       bool                  `json:"enable_sbr"`       // Multi-bounce Shooting-and-Bouncing Rays
+	SBRMaxBounces   int                   `json:"sbr_max_bounces"`  // Max bounces (2..4, default 3)
+	SBRGridN        int                   `json:"sbr_grid_n"`       // Ray grid resolution per axis (default 48)
+	EnablePTD       bool                  `json:"enable_ptd"`       // Ufimtsev PTD sharp-edge diffraction
+	EdgeRAMFactor   float64               `json:"edge_ram_factor"`  // Edge diffraction multiplier [0..1] (1=PEC, 0.25=stealth treated)
+	ParallelWorkers int                   `json:"parallel_workers"` // Concurrent sweep workers (0=NumCPU)
 }
 
 // DefaultConfig returns an X-band (10 GHz) HH PO+SBR+PTD solver configuration.
@@ -81,15 +81,15 @@ func (c Config) normalized() Config {
 
 // AspectResult holds the electromagnetic RCS breakdown at one (azimuth, elevation) look angle.
 type AspectResult struct {
-	AzDeg      float64 `json:"az_deg"`
-	ElDeg      float64 `json:"el_deg"`
-	TotalM2    float64 `json:"total_m2"`
-	TotalDBSM  float64 `json:"total_dbsm"`
-	POM2       float64 `json:"po_m2"`
-	SBRM2      float64 `json:"sbr_m2"`
-	PTDM2      float64 `json:"ptd_m2"`
-	LitFacets  int     `json:"lit_facets"`
-	MultiHits  int     `json:"multi_hits"`
+	AzDeg     float64 `json:"az_deg"`
+	ElDeg     float64 `json:"el_deg"`
+	TotalM2   float64 `json:"total_m2"`
+	TotalDBSM float64 `json:"total_dbsm"`
+	POM2      float64 `json:"po_m2"`
+	SBRM2     float64 `json:"sbr_m2"`
+	PTDM2     float64 `json:"ptd_m2"`
+	LitFacets int     `json:"lit_facets"`
+	MultiHits int     `json:"multi_hits"`
 }
 
 // SectorBudget summarizes RCS statistics over an angular sector.
@@ -147,10 +147,11 @@ func DBSMToM2(dbsm float64) float64 {
 
 // LookDirCAD returns the unit vector pointing FROM the aircraft TOWARD the radar
 // in Aperture CAD coordinates (+X aft, +Y right, +Z up):
-//   az=0, el=0 => (-1, 0, 0) (nose-on)
-//   az=90, el=0 => (0, +1, 0) (starboard beam)
-//   az=180, el=0 => (+1, 0, 0) (tail-on)
-//   el=+90 => (0, 0, +1) (directly above)
+//
+//	az=0, el=0 => (-1, 0, 0) (nose-on)
+//	az=90, el=0 => (0, +1, 0) (starboard beam)
+//	az=180, el=0 => (+1, 0, 0) (tail-on)
+//	el=+90 => (0, 0, +1) (directly above)
 func LookDirCAD(azRad, elRad float64) math3d.Vec3 {
 	ce, se := math.Cos(elRad), math.Sin(elRad)
 	ca, sa := math.Cos(azRad), math.Sin(azRad)

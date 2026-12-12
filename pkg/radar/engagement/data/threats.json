@@ -1,0 +1,138 @@
+[
+  {
+    "id": "threat_4g_flanker",
+    "name": "4th-Gen Air Superiority Fighter (Su-35/F-15 Class)",
+    "category": "fighter_4g",
+    "radar": {
+      "name": "N035/APG-63v1 Class X-Band Radar",
+      "freq_hz": 9800000000,
+      "aperture_width_m": 0.9,
+      "aperture_height_m": 0.9,
+      "tech": "GaAs",
+      "tr_peak_power_w": 10,
+      "duty_cycle": 0.14,
+      "max_scan_deg": 60,
+      "triangular_lattice": true,
+      "taylor_sidelobe_db": -32,
+      "noise_figure_db": 3.5,
+      "system_loss_db": 5.5,
+      "coherent_int_time_s": 0.03,
+      "snr_min_db": 13.2,
+      "lpi_mode": false,
+      "lpi_process_gain_db": 0
+    },
+    "frontal_rcs_m2": 4,
+    "side_rcs_m2": 15,
+    "band_scale_rcs": 1,
+    "has_irst": true,
+    "irst": {
+      "name": "Modern MWIR Fighter IRST",
+      "band": "MWIR",
+      "nei_w_m2": 2e-10,
+      "snr_min": 6
+    },
+    "weapon_range_km": 130
+  },
+  {
+    "id": "threat_5g_lo",
+    "name": "5th-Gen Stealth Fighter (J-20/F-35 Class)",
+    "category": "fighter_5g",
+    "radar": {
+      "name": "5th-Gen X-Band GaN AESA",
+      "freq_hz": 10000000000,
+      "aperture_width_m": 0.8,
+      "aperture_height_m": 0.72,
+      "tech": "GaN",
+      "tr_peak_power_w": 16,
+      "duty_cycle": 0.18,
+      "max_scan_deg": 60,
+      "triangular_lattice": true,
+      "taylor_sidelobe_db": -36,
+      "noise_figure_db": 2.6,
+      "system_loss_db": 4.8,
+      "coherent_int_time_s": 0.035,
+      "snr_min_db": 13.2,
+      "lpi_mode": true,
+      "lpi_process_gain_db": 24
+    },
+    "frontal_rcs_m2": 0.002,
+    "side_rcs_m2": 0.25,
+    "band_scale_rcs": 1,
+    "has_irst": true,
+    "irst": {
+      "name": "Modern LWIR Fighter IRST",
+      "band": "LWIR",
+      "nei_w_m2": 3.5e-10,
+      "snr_min": 6
+    },
+    "weapon_range_km": 160
+  },
+  {
+    "id": "threat_sam_s400",
+    "name": "Strategic Long-Range SAM (S-400 / Patriot Class)",
+    "category": "sam",
+    "radar": {
+      "name": "92N6E / MPQ-65 Class Engagement Radar",
+      "freq_hz": 9200000000,
+      "aperture_width_m": 2.2,
+      "aperture_height_m": 2.2,
+      "tech": "GaN",
+      "tr_peak_power_w": 14,
+      "duty_cycle": 0.22,
+      "max_scan_deg": 55,
+      "triangular_lattice": true,
+      "taylor_sidelobe_db": -35,
+      "noise_figure_db": 3,
+      "system_loss_db": 5.5,
+      "coherent_int_time_s": 0.06,
+      "snr_min_db": 13.2,
+      "lpi_mode": false,
+      "lpi_process_gain_db": 0
+    },
+    "frontal_rcs_m2": 50,
+    "side_rcs_m2": 50,
+    "band_scale_rcs": 1.8,
+    "has_irst": false,
+    "irst": {
+      "name": "",
+      "band": "",
+      "nei_w_m2": 0,
+      "snr_min": 0
+    },
+    "weapon_range_km": 250
+  },
+  {
+    "id": "threat_awacs_sband",
+    "name": "Airborne Early Warning AWACS (S/VHF-Band)",
+    "category": "awacs",
+    "radar": {
+      "name": "APY-2 / KJ-500 Class S-Band Rotodome",
+      "freq_hz": 3000000000,
+      "aperture_width_m": 7.2,
+      "aperture_height_m": 1.5,
+      "tech": "GaAs",
+      "tr_peak_power_w": 35,
+      "duty_cycle": 0.12,
+      "max_scan_deg": 60,
+      "triangular_lattice": false,
+      "taylor_sidelobe_db": -40,
+      "noise_figure_db": 3.2,
+      "system_loss_db": 6,
+      "coherent_int_time_s": 0.08,
+      "snr_min_db": 13.2,
+      "lpi_mode": false,
+      "lpi_process_gain_db": 0
+    },
+    "frontal_rcs_m2": 120,
+    "side_rcs_m2": 250,
+    "band_scale_rcs": 6,
+    "has_irst": false,
+    "irst": {
+      "name": "",
+      "band": "",
+      "nei_w_m2": 0,
+      "snr_min": 0
+    },
+    "weapon_range_km": 0
+  }
+]

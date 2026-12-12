@@ -106,18 +106,18 @@ func (lb *LiveBackend) handleMechatronicsAssemblyEdit(ctx context.Context, m *mo
 	sampleLoad := mechatronics.AnalyzeFastenerLoad(sampleSpec, "ti_6al_4v", 2400.0, 1200.0)
 
 	return map[string]any{
-		"revision_id":           m.Revision,
-		"action":                action,
-		"assembly_id":           asm.ID,
-		"frame_count":           len(asm.Frames),
-		"fastener_count":        len(asm.Fasteners),
-		"joint_count":           len(asm.Joints),
-		"mounted_board_count":   len(asm.Boards),
+		"revision_id":            m.Revision,
+		"action":                 action,
+		"assembly_id":            asm.ID,
+		"frame_count":            len(asm.Frames),
+		"fastener_count":         len(asm.Fasteners),
+		"joint_count":            len(asm.Joints),
+		"mounted_board_count":    len(asm.Boards),
 		"total_assembly_mass_kg": asm.TotalMassKg(),
-		"mesh_triangles":        totalTris,
-		"fastener_bom":          bom,
-		"sample_fastener_check": sampleLoad,
-		"available_fasteners":   len(mechatronics.ListFastenerSpecs()),
+		"mesh_triangles":         totalTris,
+		"fastener_bom":           bom,
+		"sample_fastener_check":  sampleLoad,
+		"available_fasteners":    len(mechatronics.ListFastenerSpecs()),
 	}, nil
 }
 
@@ -149,21 +149,21 @@ func (lb *LiveBackend) handleControllerBenchTest(ctx context.Context, m *model.A
 		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: err.Error()}
 	}
 	return map[string]any{
-		"revision_id":        m.Revision,
-		"board_id":           board.ID,
-		"scenario":           rep.Scenario,
-		"rate_hz":            rep.RateHz,
-		"ticks_executed":     rep.TicksExecuted,
-		"peak_current_a":     rep.PeakCurrentA,
-		"min_bus_volt_v":     rep.MinBusVoltV,
-		"peak_board_temp_c":  rep.PeakBoardTempC,
-		"brownout_detected":  rep.BrownoutDetected,
-		"thermal_fault":      rep.ThermalFault,
+		"revision_id":         m.Revision,
+		"board_id":            board.ID,
+		"scenario":            rep.Scenario,
+		"rate_hz":             rep.RateHz,
+		"ticks_executed":      rep.TicksExecuted,
+		"peak_current_a":      rep.PeakCurrentA,
+		"min_bus_volt_v":      rep.MinBusVoltV,
+		"peak_board_temp_c":   rep.PeakBoardTempC,
+		"brownout_detected":   rep.BrownoutDetected,
+		"thermal_fault":       rep.ThermalFault,
 		"final_pitch_err_deg": rep.FinalPitchErrDeg,
-		"final_roll_err_deg": rep.FinalRollErrDeg,
-		"pass":               rep.Pass,
-		"alerts":             rep.Alerts,
-		"trace_samples":      len(rep.Trace),
+		"final_roll_err_deg":  rep.FinalRollErrDeg,
+		"pass":                rep.Pass,
+		"alerts":              rep.Alerts,
+		"trace_samples":       len(rep.Trace),
 	}, nil
 }
 

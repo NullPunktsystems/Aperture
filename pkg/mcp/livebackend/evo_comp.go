@@ -14,28 +14,28 @@ import (
 	"github.com/Ingeniumware/aperture/pkg/aerocomp/thermal"
 	"github.com/Ingeniumware/aperture/pkg/atmo"
 	"github.com/Ingeniumware/aperture/pkg/evo"
-	"github.com/Ingeniumware/gongjang-core/pkg/colab"
-	"github.com/Ingeniumware/gongjang-core/pkg/compute"
 	"github.com/Ingeniumware/aperture/pkg/evo/topology"
 	"github.com/Ingeniumware/aperture/pkg/geom/component"
 	"github.com/Ingeniumware/aperture/pkg/geom/mesh"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/aperture/pkg/mcp"
 	"github.com/Ingeniumware/aperture/pkg/model"
 	"github.com/Ingeniumware/aperture/pkg/radar/rcs"
 	"github.com/Ingeniumware/aperture/pkg/structures"
+	"github.com/Ingeniumware/gongjang-core/pkg/colab"
+	"github.com/Ingeniumware/gongjang-core/pkg/compute"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 const (
-	maxEvoPopulation   = 256
-	maxEvoGenerations  = 200
-	maxTopoGridDim     = 128
-	maxTopoGridCells   = 4096
-	maxTopoIterations  = 200
-	maxISARFreqBins    = 256
-	maxISARAspectBins  = 256
-	maxISARTopK        = 256
-	evoProbeTimeout    = 2 * time.Second
+	maxEvoPopulation  = 256
+	maxEvoGenerations = 200
+	maxTopoGridDim    = 128
+	maxTopoGridCells  = 4096
+	maxTopoIterations = 200
+	maxISARFreqBins   = 256
+	maxISARAspectBins = 256
+	maxISARTopK       = 256
+	evoProbeTimeout   = 2 * time.Second
 )
 
 func (lb *LiveBackend) handleEvoProbeHardware(ctx context.Context, _ *model.AircraftModel, args map[string]any) (any, error) {
@@ -328,21 +328,21 @@ func (lb *LiveBackend) handleCompAeroelasticFSI(ctx context.Context, m *model.Ai
 	ail, _ := fsi.ComputeAileronEffectiveness(ctx, vlmMesh, fsiCfg, ailDeflDeg*math.Pi/180.0)
 
 	return map[string]any{
-		"revision_id":          m.Revision,
-		"converged":            res.Converged,
-		"iterations":           res.Iterations,
-		"dynamic_q_pa":         res.DynamicQPa,
-		"q_divergence_est_pa":  sanitizeFinite(res.QDivergenceEstPa, 1e9),
-		"divergence_ratio":     sanitizeFinite(res.DivergenceRatio, 0),
-		"divergence_warning":   res.DivergenceWarning,
-		"rigid_cl":             res.RigidCL,
-		"elastic_cl":           res.ElasticCL,
-		"cl_ratio":             res.CLRatio,
-		"rigid_cm":             res.RigidCm,
-		"elastic_cm":           res.ElasticCm,
-		"max_tip_deflection_m": res.MaxTipDeflectionM,
+		"revision_id":           m.Revision,
+		"converged":             res.Converged,
+		"iterations":            res.Iterations,
+		"dynamic_q_pa":          res.DynamicQPa,
+		"q_divergence_est_pa":   sanitizeFinite(res.QDivergenceEstPa, 1e9),
+		"divergence_ratio":      sanitizeFinite(res.DivergenceRatio, 0),
+		"divergence_warning":    res.DivergenceWarning,
+		"rigid_cl":              res.RigidCL,
+		"elastic_cl":            res.ElasticCL,
+		"cl_ratio":              res.CLRatio,
+		"rigid_cm":              res.RigidCm,
+		"elastic_cm":            res.ElasticCm,
+		"max_tip_deflection_m":  res.MaxTipDeflectionM,
 		"max_elastic_twist_deg": res.MaxAbsElasticTwistDeg,
-		"jig_twist":            jig,
+		"jig_twist":             jig,
 		"aileron_effectiveness": ail,
 	}, nil
 }
@@ -502,16 +502,16 @@ func (lb *LiveBackend) handleCompISARImage(ctx context.Context, m *model.Aircraf
 	}
 
 	return map[string]any{
-		"revision_id":      m.Revision,
-		"center_freq_hz":   img.CenterFreqHz,
-		"bandwidth_hz":     img.BandwidthHz,
-		"range_res_m":      img.RangeResM,
+		"revision_id":       m.Revision,
+		"center_freq_hz":    img.CenterFreqHz,
+		"bandwidth_hz":      img.BandwidthHz,
+		"range_res_m":       img.RangeResM,
 		"cross_range_res_m": img.CrossRangeResM,
-		"grid_nx":          len(img.DownRangeAxisM),
-		"grid_ny":          len(img.CrossRangeAxis),
-		"peak_dbsm":        sanitizeFinite(img.PeakDBSM, -80.0),
-		"hotspot_count":    len(img.Hotspots),
-		"hotspots":         img.Hotspots,
+		"grid_nx":           len(img.DownRangeAxisM),
+		"grid_ny":           len(img.CrossRangeAxis),
+		"peak_dbsm":         sanitizeFinite(img.PeakDBSM, -80.0),
+		"hotspot_count":     len(img.Hotspots),
+		"hotspots":          img.Hotspots,
 	}, nil
 }
 

@@ -1,0 +1,79 @@
+{
+  "AGM-158": {
+    "id": "AGM-158",
+    "name": "AGM-158B JASSM-ER",
+    "category": "cruise_missile",
+    "length_m": 4.27,
+    "body_dia_m": 0.55,
+    "fin_span_m": 0.65,
+    "mass_kg": 1021,
+    "external_cd0_a": 0.19,
+    "external_rcs_m2": 0.35
+  },
+  "AIM-120D": {
+    "id": "AIM-120D",
+    "name": "AIM-120D AMRAAM",
+    "category": "bvr_aam",
+    "length_m": 3.66,
+    "body_dia_m": 0.178,
+    "fin_span_m": 0.447,
+    "mass_kg": 157,
+    "external_cd0_a": 0.045,
+    "external_rcs_m2": 0.18
+  },
+  "AIM-260": {
+    "id": "AIM-260",
+    "name": "AIM-260 JATM",
+    "category": "bvr_aam",
+    "length_m": 3.66,
+    "body_dia_m": 0.178,
+    "fin_span_m": 0.41,
+    "mass_kg": 165,
+    "external_cd0_a": 0.042,
+    "external_rcs_m2": 0.14
+  },
+  "AIM-9X": {
+    "id": "AIM-9X",
+    "name": "AIM-9X Sidewinder Block II",
+    "category": "wvr_aam",
+    "length_m": 3.02,
+    "body_dia_m": 0.127,
+    "fin_span_m": 0.353,
+    "mass_kg": 85.3,
+    "external_cd0_a": 0.032,
+    "external_rcs_m2": 0.11
+  },
+  "GBU-31": {
+    "id": "GBU-31",
+    "name": "GBU-31(V)1/B 2000-lb JDAM",
+    "category": "jdam",
+    "length_m": 3.88,
+    "body_dia_m": 0.457,
+    "fin_span_m": 0.635,
+    "mass_kg": 925,
+    "external_cd0_a": 0.165,
+    "external_rcs_m2": 0.65
+  },
+  "GBU-39": {
+    "id": "GBU-39",
+    "name": "GBU-39/B Small Diameter Bomb",
+    "category": "sdb",
+    "length_m": 1.8,
+    "body_dia_m": 0.19,
+    "fin_span_m": 0.25,
+    "mass_kg": 129,
+    "external_cd0_a": 0.038,
+    "external_rcs_m2": 0.15
+  },
+  "Meteor": {
+    "id": "Meteor",
+    "name": "MBDA Meteor BVRAAM",
+    "category": "bvr_aam",
+    "length_m": 3.65,
+    "body_dia_m": 0.178,
+    "fin_span_m": 0.48,
+    "mass_kg": 190,
+    "external_cd0_a": 0.052,
+    "external_rcs_m2": 0.22
+  }
+}

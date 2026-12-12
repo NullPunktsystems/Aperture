@@ -20,12 +20,10 @@ import (
 	"github.com/Ingeniumware/aperture/pkg/atmo"
 	blueprintbridge "github.com/Ingeniumware/aperture/pkg/blueprint/bridge"
 	"github.com/Ingeniumware/aperture/pkg/blueprint/dfm"
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
 	"github.com/Ingeniumware/aperture/pkg/flight"
 	"github.com/Ingeniumware/aperture/pkg/geom/airfoil"
 	"github.com/Ingeniumware/aperture/pkg/geom/component"
 	"github.com/Ingeniumware/aperture/pkg/geom/mesh"
-	"github.com/Ingeniumware/gongjang-core/pkg/geom/nurbs"
 	"github.com/Ingeniumware/aperture/pkg/hardware"
 	"github.com/Ingeniumware/aperture/pkg/mcp"
 	"github.com/Ingeniumware/aperture/pkg/model"
@@ -34,8 +32,10 @@ import (
 	"github.com/Ingeniumware/aperture/pkg/refdata"
 	"github.com/Ingeniumware/aperture/pkg/render"
 	"github.com/Ingeniumware/aperture/pkg/render/scene"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
 	"github.com/Ingeniumware/aperture/pkg/structures"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
+	"github.com/Ingeniumware/gongjang-core/pkg/geom/nurbs"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
 )
 
 func cleanDFMInput(partNo, matSpec string) dfm.AuditInput {
@@ -570,15 +570,15 @@ func (lb *LiveBackend) handleDebugPhysicsTrace(ctx context.Context, m *model.Air
 	}
 
 	return map[string]any{
-		"subsystem":       sub,
-		"revision_id":     m.Revision,
-		"pass":            pass,
-		"elapsed_us":      time.Since(t0).Microseconds(),
-		"values_checked":  stats.checked,
-		"nan_count":       stats.nans,
-		"inf_count":       stats.infs,
-		"warnings":        warnings,
-		"metrics":         metrics,
+		"subsystem":      sub,
+		"revision_id":    m.Revision,
+		"pass":           pass,
+		"elapsed_us":     time.Since(t0).Microseconds(),
+		"values_checked": stats.checked,
+		"nan_count":      stats.nans,
+		"inf_count":      stats.infs,
+		"warnings":       warnings,
+		"metrics":        metrics,
 	}, nil
 }
 
