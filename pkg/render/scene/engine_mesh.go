@@ -6,6 +6,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/cadmesh"
+	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
 // BuildEngineParts constructs multi-part 3D meshes for an engine HardwareItem,
@@ -83,22 +84,14 @@ func BuildEngineMesh(
 	compID uint32,
 ) *MeshBuffer {
 	parts := BuildEngineParts(item, spec, compID)
-	out := &MeshBuffer{BBox: math3d.EmptyBBox3()}
+	bufs := make([]*MeshBuffer, 0, len(parts))
 	for _, p := range parts {
-		if p.Mesh == nil || len(p.Mesh.Indices) == 0 {
-			continue
+		if p.Mesh != nil && p.Mesh.TriangleCount() > 0 {
+			bufs = append(bufs, p.Mesh)
 		}
-		base := uint32(len(out.Positions) / 3)
-		out.Positions = append(out.Positions, p.Mesh.Positions...)
-		out.Normals = append(out.Normals, p.Mesh.Normals...)
-		for _, idx := range p.Mesh.Indices {
-			out.Indices = append(out.Indices, base+idx)
-		}
-		out.ComponentID = append(out.ComponentID, p.Mesh.ComponentID...)
-		out.PanelID = append(out.PanelID, p.Mesh.PanelID...)
 	}
-	out.ComputeBBox()
-	out.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+	out := gjscene.MergeBuffers(bufs...)
+	gjscene.RecalcSmoothNormals(out, 0)
 	return out
 }
 

@@ -39,8 +39,6 @@ const (
 	ChannelStressVM  = gjscene.ChannelStressVM
 )
 
-const defaultSmoothCreaseAngleDeg = 42.0
-
 const (
 	PanelFlagControlSurface = gjscene.PanelFlagControlSurface
 	PanelFlagHingeGroove    = gjscene.PanelFlagHingeGroove
@@ -60,7 +58,7 @@ const (
 	GizmoRotate    = gjscene.GizmoRotate
 )
 
-// Shared 3D CAD gizmo, triad, grid, and wireframe builders delegated to Gongjang-core v1.3.0.
+// Shared 3D CAD gizmo, triad, grid, wireframe, and mesh-ops builders delegated to Gongjang-core.
 var (
 	DefaultGridConfig          = gjscene.DefaultGridConfig
 	BuildGizmo                 = gjscene.BuildGizmo
@@ -71,6 +69,12 @@ var (
 	BuildCalibratedGrid        = gjscene.BuildCalibratedGrid
 	BuildBBoxWireframe         = gjscene.BuildBBoxWireframe
 	BuildSectionPlaneWireframe = gjscene.BuildSectionPlaneWireframe
+	MergeBuffers               = gjscene.MergeBuffers
+	ComputeBounds              = gjscene.ComputeBounds
+	TransformBuffer            = gjscene.TransformBuffer
+	RecalcSmoothNormals        = gjscene.RecalcSmoothNormals
+	SliceMeshByPlane           = gjscene.SliceMeshByPlane
+	BuildWireframeEdges        = gjscene.BuildWireframeEdges
 )
 
 func SetCustomHardwareMeshOverride(itemID, path string) {
@@ -271,7 +275,7 @@ func BuildAircraftPreviewMeshWithControls(m *model.AircraftModel, defl ControlDe
 		compID++
 	}
 	mb.ComputeBBox()
-	mb.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+	gjscene.RecalcSmoothNormals(mb, 0)
 	return mb
 }
 

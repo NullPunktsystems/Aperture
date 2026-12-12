@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"fmt"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 	"image/color"
 	"io"
 	"math"
@@ -236,7 +237,7 @@ func precomputeRoleGroupSmoothNormals(centeredVerts [][3]float32, g *parsedRoleG
 		Positions: positions,
 		Indices:   indices,
 	}
-	tmp.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+	gjscene.RecalcSmoothNormals(tmp, 0)
 	g.smoothNormals = tmp.SmoothNormals
 }
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
 // ArticulatedSurface holds an independent, watertight 3D control-surface mesh
@@ -202,7 +203,7 @@ func BuildArticulatedAircraftRig(m *model.AircraftModel) *ArticulatedAircraftRig
 					return
 				}
 				surfMB.ComputeBBox()
-				surfMB.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+				gjscene.RecalcSmoothNormals(surfMB, 0)
 
 				origin, axis := evalHingeLine(anchors, csNeutral)
 				sideLabel := "stbd"
@@ -237,24 +238,25 @@ func BuildArticulatedAircraftRig(m *model.AircraftModel) *ArticulatedAircraftRig
 				}
 				rotateMeshRangeAbout(surfaces[i].Mesh, 0, surfaces[i].Mesh.TriangleCount(), w.OriginCAD, rot, false)
 				surfaces[i].Mesh.ComputeBBox()
-				surfaces[i].Mesh.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
-				surfaces[i].HingeOrigin = rotateVecEulerAbout(surfaces[i].HingeOrigin, w.OriginCAD, rot)
-				surfaces[i].HingeAxis = rotateVecEulerAbout(surfaces[i].HingeAxis, math3d.Vec3{}, rot).Normalized()
+				gjscene.RecalcSmoothNormals(surfaces[i].Mesh, 0)
+				surfaces[i].HingeOrigin = model.RotatePointAboutEulerDeg(surfaces[i].HingeOrigin, w.OriginCAD, rot)
+				surfaces[i].HingeAxis = model.RotatePointEulerDeg(surfaces[i].HingeAxis, rot).Normalized()
 			}
 		}
 		compID++
 	}
 
 	staticMB.ComputeBBox()
-	staticMB.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+	gjscene.RecalcSmoothNormals(staticMB, 0)
 
-	bbox := staticMB.BBox
+	allBufs := make([]*MeshBuffer, 0, len(surfaces)+1)
+	allBufs = append(allBufs, staticMB)
 	for _, s := range surfaces {
-		if s.Mesh != nil && !s.Mesh.BBox.IsEmpty() {
-			bbox.Expand(s.Mesh.BBox.Min)
-			bbox.Expand(s.Mesh.BBox.Max)
+		if s.Mesh != nil {
+			allBufs = append(allBufs, s.Mesh)
 		}
 	}
+	bbox := gjscene.ComputeBounds(allBufs...)
 
 	return &ArticulatedAircraftRig{
 		Static:    staticMB,
@@ -262,30 +264,6 @@ func BuildArticulatedAircraftRig(m *model.AircraftModel) *ArticulatedAircraftRig
 		CompNames: BuildComponentNames(m),
 		BBox:      bbox,
 	}
-}
-
-func rotateVecEulerAbout(p, pivot, rotDeg math3d.Vec3) math3d.Vec3 {
-	rx := rotDeg.X * math.Pi / 180.0
-	ry := rotDeg.Y * math.Pi / 180.0
-	rz := rotDeg.Z * math.Pi / 180.0
-	sx, cx := math.Sincos(rx)
-	sy, cy := math.Sincos(ry)
-	sz, cz := math.Sincos(rz)
-
-	v := p.Sub(pivot)
-	// Z * Y * X rotation matching rotateMeshRangeAbout
-	y1 := v.Y*cx - v.Z*sx
-	z1 := v.Y*sx + v.Z*cx
-	x1 := v.X
-
-	x2 := x1*cy + z1*sy
-	z2 := -x1*sy + z1*cy
-	y2 := y1
-
-	x3 := x2*cz - y2*sz
-	y3 := x2*sz + y2*cz
-	z3 := z2
-	return math3d.Vec3{X: x3, Y: y3, Z: z3}.Add(pivot)
 }
 
 // RotatePointAroundHinge applies a right-hand Rodrigues rotation by angleDeg
