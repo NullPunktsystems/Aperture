@@ -6,6 +6,7 @@ package airframevcs
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -149,14 +150,21 @@ func (s *CommentStore) List() []SpatialComment {
 
 // ByPart returns all comments pinned to the specified part ID.
 func (s *CommentStore) ByPart(partID string) []SpatialComment {
+	ref := strings.TrimSpace(partID)
+	if ref == "" {
+		return []SpatialComment{}
+	}
 	return fromCoreComments(s.core.Filter(hwvcs.Filter{
 		Kind: hwvcs.TargetPart,
-		Ref:  strings.TrimSpace(partID),
+		Ref:  ref,
 	}))
 }
 
 // Near returns all comments within radiusM of centerCAD in 3D.
 func (s *CommentStore) Near(centerCAD math3d.Vec3, radiusM float64) []SpatialComment {
+	if radiusM < 0 || math.IsNaN(radiusM) || math.IsInf(radiusM, 0) {
+		return []SpatialComment{}
+	}
 	return fromCoreComments(s.core.Near(hwvcs.Vec3{X: centerCAD.X, Y: centerCAD.Y, Z: centerCAD.Z}, radiusM))
 }
 

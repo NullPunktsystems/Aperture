@@ -702,7 +702,7 @@ func chooseSMBugID(sm float64) string {
 func autoFixIntakeClearance(cfg *ScanConfig, partID string) (AutoFixResult, error) {
 	mainWing := findMainWing(cfg.Model)
 	minClear := cfg.MinClearanceM
-	if minClear <= 0 {
+	if minClear <= 0 || math.IsNaN(minClear) || math.IsInf(minClear, 0) {
 		minClear = 0.12
 	}
 	wingZ := 0.0
@@ -903,7 +903,7 @@ func computeMassAndCG(m *model.AircraftModel, layout *hardware.HardwareLayout) (
 			dry := math.Max(0, it.DryMassKg) * cnt
 			fuel := math.Max(0, it.FuelCapacityKg*it.FuelFraction) * cnt
 			itemMass := dry + fuel
-			if itemMass <= 0 {
+			if itemMass <= 0 || math.IsNaN(itemMass) || math.IsInf(itemMass, 0) {
 				continue
 			}
 			totalMass += itemMass
