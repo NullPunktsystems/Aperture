@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	gioui.org v0.10.3
-	github.com/NullPunktsystems/Gongjang-core v1.15.1
+	github.com/NullPunktsystems/Gongjang-core v1.15.4
 )
 
 require (
