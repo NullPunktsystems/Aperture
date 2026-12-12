@@ -16,6 +16,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"image"
@@ -64,40 +65,26 @@ func (p *ViewportPanel) layoutCyclesOverlay(gtx layout.Context, th *theme.Theme,
 	}
 
 	layoutPresetStrip := func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.ToolButton(gtx, th, &p.cyclesPresets[0], presets[0].label, snap.Preset == presets[0].preset, func() {
-					c.StartCyclesRender(presets[0].preset)
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &p.cyclesPresets[1], presets[1].label, snap.Preset == presets[1].preset, func() {
-						c.StartCyclesRender(presets[1].preset)
+		children := make([]layout.FlexChild, 0, len(presets))
+		for i := 0; i < len(presets); i++ {
+			idx := i
+			pr := presets[idx]
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				ins := layout.Inset{}
+				if idx > 0 {
+					ins.Left = unit.Dp(3)
+				}
+				return ins.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.cyclesPresets[idx], pr.label, snap.Preset == pr.preset, func() {
+						c.StartCyclesRender(pr.preset)
 					})
 				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &p.cyclesPresets[2], presets[2].label, snap.Preset == presets[2].preset, func() {
-						c.StartCyclesRender(presets[2].preset)
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &p.cyclesPresets[3], presets[3].label, snap.Preset == presets[3].preset, func() {
-						c.StartCyclesRender(presets[3].preset)
-					})
-				})
-			}),
-		)
+			}))
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 	}
 	compactHeader := cardW < gtx.Dp(unit.Dp(560))
-	closeLabel := "Close (Esc)"
-	if compactHeader {
-		closeLabel = "Close"
-	}
+	closeLabel := appbase.CompactLabel("Close (Esc)", "Close", float32(cardW), float32(gtx.Dp(unit.Dp(560))))
 
 	layout.Flex{Axis: layout.Vertical}.Layout(cgtx,
 		// Header: Title + Preset switcher + Re-render / Cancel + Close (Esc).
@@ -294,7 +281,7 @@ func (p *ViewportPanel) layoutContextMenu(gtx layout.Context, th *theme.Theme, p
 		entries = append(entries,
 			menuEntry{label: "+ Add Fuselage", onClick: func() { c.AddFuselagePrimitive() }},
 			menuEntry{label: "+ Add Wing / Surface", onClick: func() {
-				c.AddWingPrimitive("main_wing", "Wing", 4.2, 2.4, 1.0, 0.35, 0.05, c.MirrorMode, math3d.Vec3{})
+				c.AddWingPrimitive("main_wing", "Wing", 4.2, 2.4, 1.0, 0.35, 0.05, c.MirrorMode, math3d.Vec3{X: 6.0, Y: 0.6, Z: 0.0})
 			}},
 			menuEntry{label: "+ Add Cockpit Canopy", onClick: func() { c.AddCanopyPrimitive() }},
 			menuEntry{label: "+ Hardware & Systems...", onClick: func() { p.SetHardwareMenuOpen(true) }},
