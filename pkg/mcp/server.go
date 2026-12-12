@@ -177,6 +177,15 @@ func (s *Server) HandleRaw(ctx context.Context, raw []byte) (*Response, error) {
 
 // HandleRequest dispatches a parsed JSON-RPC 2.0 request or notification.
 func (s *Server) HandleRequest(ctx context.Context, req *Request) *Response {
+	if req == nil {
+		return &Response{
+			JSONRPC: "2.0",
+			Error:   &RPCError{Code: CodeInvalidRequest, Message: "invalid JSON-RPC 2.0 request: nil request"},
+		}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if req.IsNotification() {
 		s.handleNotification(ctx, req)
 		return nil
@@ -214,6 +223,9 @@ func (s *Server) HandleRequest(ctx context.Context, req *Request) *Response {
 }
 
 func (s *Server) handleNotification(ctx context.Context, req *Request) {
+	if req == nil {
+		return
+	}
 	switch req.Method {
 	case "notifications/initialized":
 		s.initialized.Store(true)
@@ -272,7 +284,8 @@ func (s *Server) dispatch(ctx context.Context, req *Request) (any, *RPCError) {
 
 	case "tools/list":
 		s.mu.RLock()
-		tools := s.tools
+		tools := make([]ToolDescriptor, len(s.tools))
+		copy(tools, s.tools)
 		s.mu.RUnlock()
 		return map[string]any{"tools": tools}, nil
 
@@ -438,6 +451,9 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 		if err != nil {
 			return ErrorResult(&DomainError{Code: ErrInvalidParameter, Message: err.Error()})
 		}
+		if ac == nil {
+			return ErrorResult(&DomainError{Code: ErrBackendUnavailable, Message: "backend returned nil model on project_create"})
+		}
 		s.notifyResourceUpdated("aperture://project/model")
 		res, _ := TextResult(map[string]any{
 			"project_path":    path,
@@ -503,6 +519,9 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 	cur, rev, err := s.backend.CurrentModel(ctx)
 	if err != nil {
 		return toDomainResult(err)
+	}
+	if cur == nil {
+		return ErrorResult(&DomainError{Code: ErrProjectNotOpen, Message: "no active aircraft model"})
 	}
 
 	// Allow Wave 2 physics/render/blueprint extension backend to handle the tool first.

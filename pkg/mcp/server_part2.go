@@ -300,7 +300,7 @@ func (s *Server) handleOptimizeRun(ctx context.Context, cur *model.AircraftModel
 	alg, _ := args["algorithm"].(string)
 	seed := extractSeed(args)
 	maxEvals := 25
-	if me, ok := args["max_evaluations"].(float64); ok && me > 0 {
+	if me, ok := args["max_evaluations"].(float64); ok && !math.IsNaN(me) && !math.IsInf(me, 0) && me > 0 {
 		maxEvals = int(me)
 	}
 	prov, cached := s.checkOrRecordProvenance(cur.Revision, "mdao."+alg, args, seed)
@@ -365,7 +365,7 @@ func (s *Server) handleOptimizeRun(ctx context.Context, cur *model.AircraftModel
 func (s *Server) handleDOESample(ctx context.Context, cur *model.AircraftModel, args map[string]any) *CallToolResult {
 	method, _ := args["method"].(string)
 	n := 16
-	if nf, ok := args["sample_count"].(float64); ok && nf > 0 {
+	if nf, ok := args["sample_count"].(float64); ok && !math.IsNaN(nf) && !math.IsInf(nf, 0) && nf > 0 {
 		n = int(nf)
 	}
 	seed := extractSeed(args)
@@ -468,11 +468,11 @@ func (s *Server) notifyResourceUpdated(uri string) {
 
 func extractSeed(args map[string]any) uint64 {
 	if execMap, ok := args["execution"].(map[string]any); ok {
-		if sf, ok := execMap["seed"].(float64); ok && sf >= 0 {
+		if sf, ok := execMap["seed"].(float64); ok && !math.IsNaN(sf) && !math.IsInf(sf, 0) && sf >= 0 {
 			return uint64(sf)
 		}
 	}
-	if sf, ok := args["seed"].(float64); ok && sf >= 0 {
+	if sf, ok := args["seed"].(float64); ok && !math.IsNaN(sf) && !math.IsInf(sf, 0) && sf >= 0 {
 		return uint64(sf)
 	}
 	return 42
