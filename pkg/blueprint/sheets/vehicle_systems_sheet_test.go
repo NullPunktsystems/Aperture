@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/blueprint/sheets"
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
-	"github.com/Ingeniumware/gongjang-core/pkg/vehiclesim"
+	"github.com/NullPunktsystems/Aperture/pkg/blueprint/sheets"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/vehiclesim"
 )
 
 func TestBuildVehicleSystemsSheetDefaultPlantAndZeroOverlaps(t *testing.T) {

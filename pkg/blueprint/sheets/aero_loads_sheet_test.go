@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/blueprint/sheets"
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
-	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/blueprint/sheets"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
 func TestBuildAeroLoadsSheetFighterAndZeroOverlaps(t *testing.T) {

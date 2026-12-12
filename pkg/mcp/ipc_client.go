@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
 var ipcReqSeq atomic.Int64

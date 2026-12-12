@@ -21,10 +21,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Ingeniumware/aperture/pkg/livery"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
-	"github.com/Ingeniumware/aperture/pkg/render/scene"
+	"github.com/NullPunktsystems/Aperture/pkg/livery"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 )
 
 // Preset identifies a Cycles studio lighting and material environment.

@@ -3,8 +3,8 @@ package cert_test
 import (
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/cert"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/cert"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 func TestCertPhysicsCbAAndDO330QualKit(t *testing.T) {

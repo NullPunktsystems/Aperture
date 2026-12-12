@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/aperture/pkg/vv"
-	"github.com/Ingeniumware/aperture/pkg/vv/report"
-	"github.com/Ingeniumware/aperture/pkg/vv/visual"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/vv"
+	"github.com/NullPunktsystems/Aperture/pkg/vv/report"
+	"github.com/NullPunktsystems/Aperture/pkg/vv/visual"
 )
 
 func TestCheckScalarAndSlices(t *testing.T) {

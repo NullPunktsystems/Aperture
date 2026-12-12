@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/appmesh"
-	"github.com/Ingeniumware/gongjang-core/pkg/mechatronics"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/appmesh"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mechatronics"
 )
 
 func TestApertureLiveMesh_ZeroDaemonMenusAndLiveBoardSync(t *testing.T) {

@@ -1,13 +1,13 @@
 // Package vv delegates Verification & Validation primitives to
-// github.com/Ingeniumware/gongjang-core/pkg/vv while preserving Aperture's
+// github.com/NullPunktsystems/Gongjang-core/pkg/vv while preserving Aperture's
 // schema identifier and model.SolverDiagnostics case signatures.
 package vv
 
 import (
 	"context"
 
-	"github.com/Ingeniumware/aperture/pkg/model"
-	corevv "github.com/Ingeniumware/gongjang-core/pkg/vv"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	corevv "github.com/NullPunktsystems/Gongjang-core/pkg/vv"
 )
 
 // SchemaVVReport is the canonical schema ID for serialized V&V certification dossiers.

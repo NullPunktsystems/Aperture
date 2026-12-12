@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Ingeniumware/aperture/pkg/hardware"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/hardware"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 func TestFighterEngineCADAssembly(t *testing.T) {

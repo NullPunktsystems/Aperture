@@ -5,10 +5,10 @@ import (
 	"math"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/aero/db"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/aperture/pkg/refdata"
+	"github.com/NullPunktsystems/Aperture/pkg/aero/db"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 )
 
 func TestRef1C172EndToEndAeroPipeline(t *testing.T) {

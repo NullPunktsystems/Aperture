@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Ingeniumware/aperture/pkg/server"
-	"github.com/Ingeniumware/aperture/pkg/storage"
+	"github.com/NullPunktsystems/Aperture/pkg/server"
+	"github.com/NullPunktsystems/Aperture/pkg/storage"
 )
 
 func main() {

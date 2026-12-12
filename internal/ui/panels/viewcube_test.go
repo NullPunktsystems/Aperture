@@ -5,7 +5,7 @@ import (
 
 	"gioui.org/f32"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 )
 
 func TestViewCubeProjectionAndHitTest(t *testing.T) {

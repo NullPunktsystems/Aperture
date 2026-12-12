@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/bus"
-	"github.com/Ingeniumware/gongjang-core/pkg/controller"
-	"github.com/Ingeniumware/gongjang-core/pkg/mechatronics"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/bus"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/controller"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mechatronics"
 )
 
 // BoardHotReloadHandler is invoked whenever a peer app (e.g. a PCB app) shares

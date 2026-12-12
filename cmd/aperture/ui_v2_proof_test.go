@@ -16,15 +16,15 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
-	uiapp "github.com/Ingeniumware/aperture/internal/ui/app"
-	"github.com/Ingeniumware/aperture/internal/ui/assets"
-	"github.com/Ingeniumware/aperture/internal/ui/panels"
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/dock"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/schema"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/internal/ui/assets"
+	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
 func TestApertureUIV2ProofScreenshots(t *testing.T) {

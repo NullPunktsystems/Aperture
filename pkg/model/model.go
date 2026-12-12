@@ -13,7 +13,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 // Canonical Schema IDs locked across all Aperture packages.

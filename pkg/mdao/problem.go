@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
 // Direction indicates whether an objective is minimized or maximized.

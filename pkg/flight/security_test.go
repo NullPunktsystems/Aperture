@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/coord"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/coord"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 func TestSecurityCVESwarm2026006Flight(t *testing.T) {

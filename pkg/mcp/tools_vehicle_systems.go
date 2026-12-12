@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/controls"
-	"github.com/Ingeniumware/gongjang-core/pkg/vehiclesim"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/controls"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/vehiclesim"
 )
 
 // vehicleSystemsRuntime owns a thread-safe headless VehiclePlant for the

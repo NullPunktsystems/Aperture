@@ -3,7 +3,7 @@ package sustainability_test
 import (
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/sustainability"
+	"github.com/NullPunktsystems/Aperture/pkg/sustainability"
 )
 
 func TestLCASAFReductionAndICAOCO2Metric(t *testing.T) {

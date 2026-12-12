@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/internal/ui/app"
-	"github.com/Ingeniumware/aperture/internal/ui/ipc"
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/internal/ui/ipc"
 )
 
 func TestUnixSocketNDJSONRoundtrip(t *testing.T) {

@@ -11,14 +11,14 @@ import (
 	"math"
 	"time"
 
-	"github.com/Ingeniumware/aperture/pkg/aero"
-	"github.com/Ingeniumware/aperture/pkg/aero/highspeed"
-	"github.com/Ingeniumware/aperture/pkg/aero/l0"
-	"github.com/Ingeniumware/aperture/pkg/aero/linalg"
-	"github.com/Ingeniumware/aperture/pkg/atmo"
-	"github.com/Ingeniumware/aperture/pkg/geom/mesh"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/aero"
+	"github.com/NullPunktsystems/Aperture/pkg/aero/highspeed"
+	"github.com/NullPunktsystems/Aperture/pkg/aero/l0"
+	"github.com/NullPunktsystems/Aperture/pkg/aero/linalg"
+	"github.com/NullPunktsystems/Aperture/pkg/atmo"
+	"github.com/NullPunktsystems/Aperture/pkg/geom/mesh"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
 // Config configures a Level-3 3D source-doublet panel solve.

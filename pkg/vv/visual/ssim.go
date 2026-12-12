@@ -1,9 +1,9 @@
 // Package visual delegates headless PNG perceptual diffing to
-// github.com/Ingeniumware/gongjang-core/pkg/vv/visual.
+// github.com/NullPunktsystems/Gongjang-core/pkg/vv/visual.
 package visual
 
 import (
-	corevisual "github.com/Ingeniumware/gongjang-core/pkg/vv/visual"
+	corevisual "github.com/NullPunktsystems/Gongjang-core/pkg/vv/visual"
 )
 
 type (

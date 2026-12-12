@@ -12,7 +12,7 @@ import (
 	"io"
 	"math"
 
-	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
 // Binary columnar magic identifiers (8 bytes each).

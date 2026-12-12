@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 // BirdStrikeInput defines a FAR/CS 25.571 bird strike screening case.

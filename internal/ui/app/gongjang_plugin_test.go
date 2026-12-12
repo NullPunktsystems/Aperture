@@ -9,10 +9,10 @@ import (
 	"sync"
 	"testing"
 
-	gjapp "github.com/Ingeniumware/gongjang-core/pkg/app"
-	"github.com/Ingeniumware/gongjang-core/pkg/ext"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/gpuvk"
-	gjscene "github.com/Ingeniumware/gongjang-core/pkg/render/scene"
+	gjapp "github.com/NullPunktsystems/Gongjang-core/pkg/app"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ext"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
+	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
 type recordingPanelBuilder struct {

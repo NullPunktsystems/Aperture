@@ -20,12 +20,12 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/Ingeniumware/aperture/internal/ui/app"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/dock"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/aperture/pkg/render/scene"
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 )
 
 const loopEditorVertexCount = 16

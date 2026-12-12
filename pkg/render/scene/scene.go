@@ -7,9 +7,9 @@ import (
 	"math"
 	"strings"
 
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	gjscene "github.com/Ingeniumware/gongjang-core/pkg/render/scene"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
 type (

@@ -13,9 +13,9 @@ import (
 	"image/png"
 	"time"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
-	"github.com/Ingeniumware/aperture/pkg/render/scene"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 )
 
 // Backend selects the rendering implementation.

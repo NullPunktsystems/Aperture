@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Ingeniumware/aperture/pkg/hardware"
-	"github.com/Ingeniumware/aperture/pkg/mcp"
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/aperture/pkg/render/scene"
-	"github.com/Ingeniumware/gongjang-core/pkg/controller"
-	"github.com/Ingeniumware/gongjang-core/pkg/hwproto"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/gongjang-core/pkg/mechatronics"
+	"github.com/NullPunktsystems/Aperture/pkg/hardware"
+	"github.com/NullPunktsystems/Aperture/pkg/mcp"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/controller"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/hwproto"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mechatronics"
 )
 
 func (lb *LiveBackend) handleMechatronicsAssemblyEdit(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {

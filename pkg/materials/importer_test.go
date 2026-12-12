@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/materials"
+	"github.com/NullPunktsystems/Aperture/pkg/materials"
 )
 
 func TestImportMatML(t *testing.T) {

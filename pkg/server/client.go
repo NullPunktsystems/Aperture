@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Ingeniumware/aperture/pkg/storage"
+	"github.com/NullPunktsystems/Aperture/pkg/storage"
 )
 
 // Client is a thread-safe Go thin client for Aperture's HTTP + SSE backend.

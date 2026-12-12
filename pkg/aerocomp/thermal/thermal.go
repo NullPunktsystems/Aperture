@@ -15,7 +15,7 @@ import (
 	"errors"
 	"math"
 
-	"github.com/Ingeniumware/aperture/pkg/atmo"
+	"github.com/NullPunktsystems/Aperture/pkg/atmo"
 )
 
 const (

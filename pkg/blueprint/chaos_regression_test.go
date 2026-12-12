@@ -8,14 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/blueprint"
-	"github.com/Ingeniumware/aperture/pkg/blueprint/bom"
-	"github.com/Ingeniumware/aperture/pkg/blueprint/cad"
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/aperture/pkg/refdata"
+	"github.com/NullPunktsystems/Aperture/pkg/blueprint"
+	"github.com/NullPunktsystems/Aperture/pkg/blueprint/bom"
+	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cad"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 )
 
 func TestChaosM3_BOMGenerateNilNoPanic(t *testing.T) {

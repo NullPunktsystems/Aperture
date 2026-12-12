@@ -1,10 +1,10 @@
-module github.com/Ingeniumware/aperture
+module github.com/NullPunktsystems/Aperture
 
 go 1.26
 
 require (
 	gioui.org v0.10.3
-	github.com/Ingeniumware/gongjang-core v0.8.0
+	github.com/NullPunktsystems/Gongjang-core v0.9.1
 )
 
 require (

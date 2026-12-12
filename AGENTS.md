@@ -1,6 +1,6 @@
 # Aperture Agent Entrypoint
 
-Aperture (`github.com/Ingeniumware/aperture`) is a pure-Go aerospace engineering IDE, parametric CAD kernel, multi-fidelity aero/stealth/6-DOF suite, GPU evolutionary optimizer, and MIL-DTL-31000B blueprint exporter.
+Aperture (`github.com/NullPunktsystems/Aperture`) is a pure-Go aerospace engineering IDE, parametric CAD kernel, multi-fidelity aero/stealth/6-DOF suite, GPU evolutionary optimizer, and MIL-DTL-31000B blueprint exporter.
 
 ## Zero-Context Skills Index
 

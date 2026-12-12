@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/refdata"
-	"github.com/Ingeniumware/aperture/pkg/storage"
+	"github.com/NullPunktsystems/Aperture/pkg/refdata"
+	"github.com/NullPunktsystems/Aperture/pkg/storage"
 )
 
 func TestChaosB2_ReadColumnStoreUint64OverflowNoPanic(t *testing.T) {

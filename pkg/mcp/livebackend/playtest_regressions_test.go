@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/mcp"
-	"github.com/Ingeniumware/aperture/pkg/mcp/livebackend"
-	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/mcp"
+	"github.com/NullPunktsystems/Aperture/pkg/mcp/livebackend"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
 func decodeToolResult(t *testing.T, ctr *mcp.CallToolResult) map[string]any {

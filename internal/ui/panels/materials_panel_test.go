@@ -9,8 +9,8 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 
-	"github.com/Ingeniumware/aperture/pkg/materials"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Aperture/pkg/materials"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
 func TestMaterialsLibrarySectionLayoutAndImport(t *testing.T) {

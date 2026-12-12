@@ -11,9 +11,9 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 
-	"github.com/Ingeniumware/aperture/internal/ui/app"
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
 func TestLoopEditorVertexDragCoalescedPreviewAndSingleCommit(t *testing.T) {

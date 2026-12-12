@@ -3,7 +3,7 @@ package sovereign_test
 import (
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/sovereign"
+	"github.com/NullPunktsystems/Aperture/pkg/sovereign"
 )
 
 func TestABACExportControlAndTamperEvidentAuditChain(t *testing.T) {

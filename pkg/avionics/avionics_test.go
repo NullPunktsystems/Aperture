@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/avionics"
+	"github.com/NullPunktsystems/Aperture/pkg/avionics"
 )
 
 func TestARINC653ScheduleValidationAndXMLExport(t *testing.T) {

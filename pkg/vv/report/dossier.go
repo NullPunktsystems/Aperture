@@ -1,10 +1,10 @@
 // Package report delegates V&V dossier rendering to
-// github.com/Ingeniumware/gongjang-core/pkg/vv/report.
+// github.com/NullPunktsystems/Gongjang-core/pkg/vv/report.
 package report
 
 import (
-	"github.com/Ingeniumware/aperture/pkg/vv"
-	corereport "github.com/Ingeniumware/gongjang-core/pkg/vv/report"
+	"github.com/NullPunktsystems/Aperture/pkg/vv"
+	corereport "github.com/NullPunktsystems/Gongjang-core/pkg/vv/report"
 )
 
 // RenderJSON serializes a SuiteReport into deterministic indented JSON.

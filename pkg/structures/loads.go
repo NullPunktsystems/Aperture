@@ -8,7 +8,7 @@ package structures
 import (
 	"math"
 
-	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
 // LoadStandard selects the regulatory V-n envelope standard.

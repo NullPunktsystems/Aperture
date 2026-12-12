@@ -8,9 +8,9 @@ package mesh
 import (
 	"math"
 
-	"github.com/Ingeniumware/aperture/pkg/geom/component"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
 // VLMSurface describes a logical lifting surface inside a VLMMesh.

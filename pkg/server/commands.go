@@ -6,9 +6,9 @@ import (
 	"math"
 	"strings"
 
-	"github.com/Ingeniumware/aperture/pkg/model"
-	radarbridge "github.com/Ingeniumware/aperture/pkg/radar/bridge"
-	"github.com/Ingeniumware/aperture/pkg/refdata"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	radarbridge "github.com/NullPunktsystems/Aperture/pkg/radar/bridge"
+	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 )
 
 // builtinRefTemplates lists the canonical reference aircraft seeded in

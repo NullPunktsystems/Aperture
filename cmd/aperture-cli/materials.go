@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/Ingeniumware/aperture/pkg/materials"
+	"github.com/NullPunktsystems/Aperture/pkg/materials"
 )
 
 func runMaterialsCLI(args []string) {

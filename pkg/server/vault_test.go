@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/aperture/pkg/storage"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/storage"
 )
 
 func newTestVaultServer(t *testing.T, dataDir string) (*Server, *Client, *Client) {

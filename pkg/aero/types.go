@@ -5,8 +5,8 @@ package aero
 import (
 	"math"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
 // AeroFlag bitmask constants reported in AeroCoeffs.Flags.

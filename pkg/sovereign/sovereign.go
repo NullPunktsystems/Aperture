@@ -1,9 +1,9 @@
 // Package sovereign delegates export-control ABAC and tamper-evident audit
-// ledger primitives to github.com/Ingeniumware/gongjang-core/pkg/sovereign.
+// ledger primitives to github.com/NullPunktsystems/Gongjang-core/pkg/sovereign.
 package sovereign
 
 import (
-	coresov "github.com/Ingeniumware/gongjang-core/pkg/sovereign"
+	coresov "github.com/NullPunktsystems/Gongjang-core/pkg/sovereign"
 )
 
 // Marking identifies an export-control or sovereignty classification tag.
