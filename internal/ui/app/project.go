@@ -18,6 +18,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/server"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
 )
 
 // LocalProjectEntry describes a discovered .aperture project on disk.
@@ -514,12 +515,14 @@ func (c *Controller) SaveActiveProject(ctx context.Context) (string, error) {
 		if err := storage.SaveProjectEncryptedWithSecret(localPath, bundle, sb); err != nil {
 			return "", err
 		}
+		_, _ = c.DispatchPluginHook(ctx, userplugin.EventOnSave, map[string]any{"path": localPath, "encrypted": true})
 		return localPath, nil
 	}
 
 	if err := storage.SaveProjectBundleFile(localPath, bundle); err != nil {
 		return "", err
 	}
+	_, _ = c.DispatchPluginHook(ctx, userplugin.EventOnSave, map[string]any{"path": localPath, "encrypted": false})
 	return localPath, nil
 }
 

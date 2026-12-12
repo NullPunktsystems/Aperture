@@ -1,11 +1,9 @@
 package cycles
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -339,21 +337,20 @@ func renderVideoLocalCycles(
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, bin, "--background", "--factory-startup", "--python", info.ScriptPath, "--", info.ManifestPath)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		tail := lastLines(stderr.String(), 15)
-		if tail == "" {
-			tail = lastLines(stdout.String(), 15)
-		}
-		return nil, fmt.Errorf("cycles video: blender failed: %w (output: %s)", err, tail)
+	res, err := corevideo.RunLocalCyclesVideo(ctx, corevideo.LocalCyclesRequest{
+		BundleDir:  workDir,
+		OutMP4Path: absOut,
+		BlenderBin: bin,
+		FrameCount: info.FrameCount,
+		OnProgress: norm.OnProgress,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("cycles video: %w", err)
 	}
 	return &VideoResult{
-		MP4Path:       absOut,
+		MP4Path:       res.MP4Path,
 		Backend:       VideoBackendCycles,
-		DeviceUsed:    parseDeviceUsed(stdout.String()),
+		DeviceUsed:    res.DeviceUsed,
 		FrameCount:    info.FrameCount,
 		SurfaceCount:  info.SurfaceCount,
 		TriangleCount: info.TriangleCount,
