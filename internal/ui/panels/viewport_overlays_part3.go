@@ -55,48 +55,14 @@ func drawProjected3DRing(
 func (p *ViewportPanel) gizmoPrecisionBtn(
 	gtx layout.Context,
 	th *theme.Theme,
-	pal cadOverlayPalette,
+	_ cadOverlayPalette,
 	clk *widget.Clickable,
 	label string,
 	active bool,
 	onClick func(),
 ) layout.Dimensions {
-	if clk.Clicked(gtx) && onClick != nil {
-		onClick()
-	}
 	return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			h := gtx.Dp(unit.Dp(20))
-			macro := op.Record(gtx.Ops)
-			lbl := material.Body2(th.Mat, label)
-			lbl.TextSize = unit.Sp(12)
-			lbl.Font.Weight = font.SemiBold
-			lbl.Color = pal.inkSecondary
-			if active {
-				lbl.Color = pal.signalOrange
-			}
-			lbl.MaxLines = 1
-			td := layout.Inset{Left: unit.Dp(5), Right: unit.Dp(5)}.Layout(gtx, lbl.Layout)
-			tCall := macro.Stop()
-			w := max(td.Size.X, gtx.Dp(unit.Dp(42)))
-			rect := image.Rect(0, 0, w, h)
-			bg := th.Pal.BgElevated
-			if active {
-				bg = th.Pal.BgSelection
-			} else if clk.Hovered() {
-				bg = th.Pal.BgHover
-			}
-			paint.FillShape(gtx.Ops, bg, clip.Rect(rect).Op())
-			border := pal.plateBorder
-			if active {
-				border = pal.signalOrange
-			}
-			paint.FillShape(gtx.Ops, border, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
-			off := op.Offset(image.Pt((w-td.Size.X)/2, max(0, (h-td.Size.Y)/2))).Push(gtx.Ops)
-			tCall.Add(gtx.Ops)
-			off.Pop()
-			return layout.Dimensions{Size: image.Pt(w, h)}
-		})
+		return components.ToolButton(gtx, th, clk, label, active, onClick)
 	})
 }
 

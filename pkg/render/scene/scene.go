@@ -22,6 +22,9 @@ type (
 	Marker         = gjscene.Marker
 	GizmoMode      = gjscene.GizmoMode
 	GizmoState     = gjscene.GizmoState
+	GizmoGeometry  = gjscene.GizmoGeometry
+	LineSegment    = gjscene.LineSegment
+	GridConfig     = gjscene.GridConfig
 	MovingPartMesh = gjscene.MovingPartMesh
 	Scene          = gjscene.Scene
 )
@@ -54,6 +57,20 @@ const (
 const (
 	GizmoTranslate = gjscene.GizmoTranslate
 	GizmoScale     = gjscene.GizmoScale
+	GizmoRotate    = gjscene.GizmoRotate
+)
+
+// Shared 3D CAD gizmo, triad, grid, and wireframe builders delegated to Gongjang-core v1.3.0.
+var (
+	DefaultGridConfig          = gjscene.DefaultGridConfig
+	BuildGizmo                 = gjscene.BuildGizmo
+	BuildTranslateGizmo        = gjscene.BuildTranslateGizmo
+	BuildScaleGizmo            = gjscene.BuildScaleGizmo
+	BuildRotateGizmo           = gjscene.BuildRotateGizmo
+	BuildOriginTriad           = gjscene.BuildOriginTriad
+	BuildCalibratedGrid        = gjscene.BuildCalibratedGrid
+	BuildBBoxWireframe         = gjscene.BuildBBoxWireframe
+	BuildSectionPlaneWireframe = gjscene.BuildSectionPlaneWireframe
 )
 
 func SetCustomHardwareMeshOverride(itemID, path string) {
