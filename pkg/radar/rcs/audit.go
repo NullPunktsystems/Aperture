@@ -57,11 +57,22 @@ type AuditConfig struct {
 	FrontalBaseDBSM   float64 // Baseline closed-door frontal median RCS [dBsm]
 }
 
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
 // AuditStealth performs a complete Low-Observable (LO) geometric & electromagnetic audit
 // on AircraftModel m and its PanelMesh pm.
 func AuditStealth(m *model.AircraftModel, pm *mesh.PanelMesh, cfg AuditConfig) StealthAudit {
-	if cfg.FreqHz <= 0 {
+	if !isFinite(cfg.FreqHz) || cfg.FreqHz <= 0 {
 		cfg.FreqHz = 10e9
+	}
+	if !isFinite(cfg.FrontalBaseDBSM) {
+		cfg.FrontalBaseDBSM = -80.0
+	} else if cfg.FrontalBaseDBSM < -120.0 {
+		cfg.FrontalBaseDBSM = -120.0
+	} else if cfg.FrontalBaseDBSM > 120.0 {
+		cfg.FrontalBaseDBSM = 120.0
 	}
 	audit := StealthAudit{
 		IWBDoorClosedDBSM: cfg.FrontalBaseDBSM,
@@ -86,14 +97,25 @@ func AuditStealth(m *model.AircraftModel, pm *mesh.PanelMesh, cfg AuditConfig) S
 			continue
 		}
 		curX := w.OriginCAD.X
+		if !isFinite(curX) {
+			curX = 0
+		}
 		for i := 1; i < len(w.Sections); i++ {
 			p0 := w.Sections[i-1]
 			p1 := w.Sections[i]
+			if !isFinite(p0.SpanY) || !isFinite(p1.SpanY) || !isFinite(p0.Chord) || !isFinite(p1.Chord) ||
+				!isFinite(p1.SweepRad) || !isFinite(p1.SweepFrac) {
+				continue
+			}
 			dy := math.Abs(p1.SpanY - p0.SpanY)
 			if dy < 1e-4 {
 				continue
 			}
-			dxRef := dy * math.Tan(p1.SweepRad)
+			sweepRad := p1.SweepRad
+			if math.Abs(sweepRad) >= 0.499*math.Pi {
+				continue
+			}
+			dxRef := dy * math.Tan(sweepRad)
 			dxLE := dxRef + p1.SweepFrac*(p0.Chord-p1.Chord)
 			xLE0 := curX
 			xLE1 := curX + dxLE
@@ -105,6 +127,9 @@ func AuditStealth(m *model.AircraftModel, pm *mesh.PanelMesh, cfg AuditConfig) S
 			teAng := math.Abs(math.Atan2(xTE1-xTE0, dy) * 180.0 / math.Pi)
 			leLen := math.Hypot(xLE1-xLE0, dy)
 			teLen := math.Hypot(xTE1-xTE0, dy)
+			if !isFinite(leAng) || !isFinite(teAng) || !isFinite(leLen) || !isFinite(teLen) || leLen <= 0 || teLen <= 0 {
+				continue
+			}
 
 			samples = append(samples,
 				edgeSample{angleDeg: leAng, length: leLen, source: w.ID + ":LE"},
@@ -180,7 +205,7 @@ func AuditStealth(m *model.AircraftModel, pm *mesh.PanelMesh, cfg AuditConfig) S
 			cantDeg = 0.0
 		} else {
 			// V-tail: Dihedral is measured from horizontal; cant from vertical = |90 - |dihedral||
-			if len(w.Sections) > 1 {
+			if len(w.Sections) > 1 && isFinite(w.Sections[1].Dihedral) {
 				dihDeg := math.Abs(w.Sections[1].Dihedral * 180.0 / math.Pi)
 				cantDeg = math.Abs(90.0 - dihDeg)
 			}
@@ -206,16 +231,25 @@ func AuditStealth(m *model.AircraftModel, pm *mesh.PanelMesh, cfg AuditConfig) S
 	}
 	for _, nac := range m.Geometry.Nacelles {
 		isStealthInlet := nac.InletType == "dsi" || nac.InletType == "caret" || cfg.HasSDuctOffset
+		inletDia := nac.InletDia
+		if !isFinite(inletDia) || inletDia <= 0 {
+			inletDia = 0.67
+		}
+		nacLen := nac.Length
+		if !isFinite(nacLen) || nacLen < 0 {
+			nacLen = 0
+		}
+		origValid := isFiniteVec3(nac.OriginCAD)
 		// Cast a 5x5 grid of frontal rays (-X -> +X) toward the compressor face at ~35% nacelle length.
-		compX := nac.OriginCAD.X + 0.35*nac.Length
-		rComp := 0.45 * nac.InletDia
+		compX := nac.OriginCAD.X + 0.35*nacLen
+		rComp := 0.45 * inletDia
 		if rComp < 0.1 {
 			rComp = 0.3
 		}
 		// S-duct offsets the compressor face vertically/laterally by >= 1.1*D behind the lip.
 		zOffset := 0.0
 		if isStealthInlet {
-			zOffset = 0.65 * nac.InletDia
+			zOffset = 0.65 * inletDia
 		}
 
 		totalRays := 0
@@ -231,12 +265,12 @@ func AuditStealth(m *model.AircraftModel, pm *mesh.PanelMesh, cfg AuditConfig) S
 				if isStealthInlet {
 					// Serpentine S-duct wall physically blocks straight-line frontal LOS
 					// if offset exceeds duct radius.
-					if math.Abs(zOffset) >= 0.5*nac.InletDia {
+					if math.Abs(zOffset) >= 0.5*inletDia {
 						blockedRays++
 						continue
 					}
 				}
-				if bvh != nil {
+				if bvh != nil && origValid {
 					target := math3d.Vec3{
 						X: compX,
 						Y: nac.OriginCAD.Y + fy,
@@ -280,7 +314,7 @@ func AuditStealth(m *model.AircraftModel, pm *mesh.PanelMesh, cfg AuditConfig) S
 
 	// 4. Internal Weapons Bay (IWB) Door-Open vs Door-Closed RCS Spike Delta.
 	bayArea := cfg.IWBApertureAreaM2
-	if bayArea <= 0 {
+	if !isFinite(bayArea) || bayArea <= 0 {
 		bayArea = 2.4 // Typical fighter main bay aperture (~4.0 m x 0.6 m)
 	}
 	// Open bay acts as a deep resonant cavity with exposed missile fins/rails:

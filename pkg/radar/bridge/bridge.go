@@ -318,11 +318,27 @@ func BuildAircraftPanelMesh(m *model.AircraftModel) (*mesh.PanelMesh, error) {
 		for i, f := range sub.Faces {
 			nf := [4]uint32{f[0] + vOff, f[1] + vOff, f[2] + vOff, f[3] + vOff}
 			combined.Faces = append(combined.Faces, nf)
-			combined.FaceIsTri = append(combined.FaceIsTri, sub.FaceIsTri[i])
-			combined.Normals = append(combined.Normals, sub.Normals[i])
-			combined.Areas = append(combined.Areas, sub.Areas[i])
-			combined.ComponentID = append(combined.ComponentID, sub.ComponentID[i])
-			combined.SurfaceID = append(combined.SurfaceID, sub.SurfaceID[i])
+			isTri := i < len(sub.FaceIsTri) && sub.FaceIsTri[i]
+			combined.FaceIsTri = append(combined.FaceIsTri, isTri)
+			var norm math3d.Vec3
+			if i < len(sub.Normals) {
+				norm = sub.Normals[i]
+			}
+			combined.Normals = append(combined.Normals, norm)
+			var area float64
+			if i < len(sub.Areas) {
+				area = sub.Areas[i]
+			}
+			combined.Areas = append(combined.Areas, area)
+			var cID, sID uint32
+			if i < len(sub.ComponentID) {
+				cID = sub.ComponentID[i]
+			}
+			if i < len(sub.SurfaceID) {
+				sID = sub.SurfaceID[i]
+			}
+			combined.ComponentID = append(combined.ComponentID, cID)
+			combined.SurfaceID = append(combined.SurfaceID, sID)
 		}
 	}
 
@@ -481,23 +497,50 @@ type FighterEvalReport struct {
 	Engagements  []engagement.DuelResult `json:"engagements"`
 }
 
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
 // EvaluateFighterRadarStealth runs Aperture's end-to-end military radar, stealth RCS,
 // IR thermal signature, AESA fire-control, IWB packaging, and BVR First-Look pipeline.
 func EvaluateFighterRadarStealth(ctx context.Context, m *model.AircraftModel, cfg FighterEvalConfig) (*FighterEvalReport, error) {
 	if m == nil {
 		return nil, fmt.Errorf("bridge: nil AircraftModel")
 	}
-	if cfg.FreqHz <= 0 {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !isFinite(cfg.FreqHz) || cfg.FreqHz <= 0 {
 		cfg.FreqHz = 10e9
 	}
-	if cfg.SweepStepDeg <= 0 {
+	if !isFinite(cfg.AltM) {
+		cfg.AltM = 10000.0
+	} else if cfg.AltM < -5000.0 {
+		cfg.AltM = -5000.0
+	} else if cfg.AltM > 86000.0 {
+		cfg.AltM = 86000.0
+	}
+	if !isFinite(cfg.SweepStepDeg) || cfg.SweepStepDeg <= 0 {
 		cfg.SweepStepDeg = 5.0
+	} else if cfg.SweepStepDeg < 0.5 {
+		cfg.SweepStepDeg = 0.5
+	} else if cfg.SweepStepDeg > 90.0 {
+		cfg.SweepStepDeg = 90.0
 	}
-	if cfg.Mach <= 0 {
+	if !isFinite(cfg.Mach) || cfg.Mach <= 0 {
 		cfg.Mach = 0.9
+	} else if cfg.Mach > 10.0 {
+		cfg.Mach = 10.0
 	}
-	if cfg.PLA <= 0 {
+	if !isFinite(cfg.PLA) || cfg.PLA <= 0 {
 		cfg.PLA = 1.0
+	} else if cfg.PLA > 2.0 {
+		cfg.PLA = 2.0
+	}
+	if !isFinite(cfg.EdgeRAMFactor) {
+		cfg.EdgeRAMFactor = 1.0
+	} else if cfg.EdgeRAMFactor < 0 {
+		cfg.EdgeRAMFactor = 0
 	}
 
 	// 1. Build 3D PanelMesh from AircraftModel
@@ -542,7 +585,7 @@ func EvaluateFighterRadarStealth(ctx context.Context, m *model.AircraftModel, cf
 			cavityAddM2 += rcs.DBSMToM2(ic.EstCavityDBSM)
 		}
 	}
-	if cavityAddM2 > 0 {
+	if isFinite(cavityAddM2) && cavityAddM2 > 0 {
 		// Exposed compressor face dominates frontal +/-45 deg sector
 		for i := range sw.Samples {
 			az := sw.Samples[i].AzDeg
@@ -630,19 +673,36 @@ func EvaluateFighterRadarStealth(ctx context.Context, m *model.AircraftModel, cf
 }
 
 func estimateExhaustTempK(m *model.AircraftModel, altM, mach, pla float64) float64 {
+	if !isFinite(altM) {
+		altM = 10000.0
+	} else if altM < -5000.0 {
+		altM = -5000.0
+	} else if altM > 86000.0 {
+		altM = 86000.0
+	}
+	if !isFinite(mach) || mach < 0 {
+		mach = 0.9
+	} else if mach > 10.0 {
+		mach = 10.0
+	}
+	if !isFinite(pla) || pla <= 0 {
+		pla = 1.0
+	} else if pla > 2.0 {
+		pla = 2.0
+	}
 	st := atmo.DefaultISA().Sample(altM)
 	opr := 30.0
 	bpr := 0.35
 	tit := 1750.0
-	if len(m.Propulsion) > 0 {
+	if m != nil && len(m.Propulsion) > 0 {
 		p := m.Propulsion[0]
-		if p.OPR > 0 {
+		if isFinite(p.OPR) && p.OPR > 0 {
 			opr = p.OPR
 		}
-		if p.BypassRatio > 0 {
+		if isFinite(p.BypassRatio) && p.BypassRatio > 0 {
 			bpr = p.BypassRatio
 		}
-		if p.TITMaxK > 0 {
+		if isFinite(p.TITMaxK) && p.TITMaxK > 0 {
 			tit = p.TITMaxK
 		}
 	}
@@ -660,10 +720,10 @@ func estimateExhaustTempK(m *model.AircraftModel, altM, mach, pla float64) float
 	res, err := prop.SolveBraytonPoint(cy, mach, st.T, st.P, pla, 0.02, 0)
 	if err == nil && res != nil && len(res.Stations) > 0 {
 		last := res.Stations[len(res.Stations)-1]
-		if last.Ts > 350.0 {
+		if isFinite(last.Ts) && last.Ts > 350.0 && last.Ts < 5000.0 {
 			return last.Ts
 		}
-		if last.Tt > 350.0 {
+		if isFinite(last.Tt) && last.Tt > 350.0 && last.Tt < 5000.0 {
 			return last.Tt
 		}
 	}
@@ -683,13 +743,17 @@ func recomputeBudget(name string, samples []rcs.AspectResult) rcs.SectorBudget {
 	}
 	vals := make([]float64, len(samples))
 	sum := 0.0
-	peak := -1.0
-	peakAz := 0.0
+	peak := 0.0
+	peakAz := samples[0].AzDeg
 	for i, s := range samples {
-		vals[i] = s.TotalM2
-		sum += s.TotalM2
-		if s.TotalM2 > peak {
-			peak = s.TotalM2
+		v := s.TotalM2
+		if !isFinite(v) || v < 0 {
+			v = 0
+		}
+		vals[i] = v
+		sum += v
+		if v > peak {
+			peak = v
 			peakAz = s.AzDeg
 		}
 	}
