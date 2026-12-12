@@ -14,7 +14,9 @@ type PistonSpec struct {
 
 // AvailablePower returns shaft power [W] at air density rho [kg/m^3], altitude altM [m], and throttle pla in [0,1].
 func (p PistonSpec) AvailablePower(rho, altM, pla float64) (powerW, fuelFlowKgS float64) {
-	if math.IsNaN(rho) || math.IsInf(rho, 0) || math.IsNaN(altM) || math.IsInf(altM, 0) || math.IsNaN(pla) || math.IsInf(pla, 0) || p.RatedPowerW <= 0 || rho <= 0 {
+	if math.IsNaN(rho) || math.IsInf(rho, 0) || math.IsNaN(altM) || math.IsInf(altM, 0) ||
+		math.IsNaN(pla) || math.IsInf(pla, 0) || math.IsNaN(p.RatedPowerW) || math.IsInf(p.RatedPowerW, 0) ||
+		p.RatedPowerW <= 0 || rho <= 0 {
 		return 0, 0
 	}
 	if pla < 0 {
@@ -25,17 +27,14 @@ func (p PistonSpec) AvailablePower(rho, altM, pla float64) (powerW, fuelFlowKgS 
 	}
 	sigma := rho / 1.225
 	lapse := 1.0
-	if p.CriticalAltM > 0 && altM <= p.CriticalAltM {
+	if !math.IsNaN(p.CriticalAltM) && p.CriticalAltM > 0 && altM <= p.CriticalAltM {
 		lapse = 1.0
 	} else {
 		// Gagg-Farrar altitude lapse law.
 		lapse = math.Max(0.0, (sigma-0.117)/(1.0-0.117))
 	}
 	powerW = p.RatedPowerW * lapse * pla
-	bsfc := p.BSFCKgPerWs
-	if bsfc <= 0 {
-		bsfc = 7.6e-8 // ~0.45 lbm/(hp*hr)
-	}
+	bsfc := defaultIfZero(p.BSFCKgPerWs, 7.6e-8) // ~0.45 lbm/(hp*hr)
 	fuelFlowKgS = bsfc * powerW
 	return powerW, fuelFlowKgS
 }
@@ -85,10 +84,19 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 	if n == 0 || spec.NumBlades <= 0 || omega <= 1e-3 || rho <= 0 || spec.RadiusM <= 0 || spec.RadiusM <= spec.HubRadius {
 		return BEMTResult{}
 	}
+	for _, st := range spec.Stations {
+		if math.IsNaN(st.RadiusM) || math.IsInf(st.RadiusM, 0) ||
+			math.IsNaN(st.ChordM) || math.IsInf(st.ChordM, 0) || st.ChordM <= 0 ||
+			math.IsNaN(st.TwistRad) || math.IsInf(st.TwistRad, 0) ||
+			math.IsNaN(st.Alpha0L) || math.IsInf(st.Alpha0L, 0) {
+			return BEMTResult{}
+		}
+	}
 	b := float64(spec.NumBlades)
 	rTip := spec.RadiusM
 	rHub := math.Max(spec.HubRadius, 0.05*rTip)
 	vEff := math.Max(v0, 0.2)
+	const invPi2 = 2.0 / math.Pi
 
 	dtDr := make([]float64, n)
 	dqDr := make([]float64, n)
@@ -103,6 +111,9 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 		cd0 := defaultIfZero(st.Cd0, 0.012)
 		clMax := defaultIfZero(st.ClMax, 1.35)
 		sigma := b * st.ChordM / (2.0 * math.Pi * r)
+		tipCoef := (0.5 * b) * (rTip - r) / r
+		hubCoef := (0.5 * b) * (r - rHub) / rHub
+		lambdaR := vEff / (omega * r)
 
 		// Eval airfoil Cl, Cd with smooth post-stall Viterna blend.
 		aero2D := func(alpha float64) (cl, cd float64) {
@@ -116,7 +127,8 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 					sign = -1.0
 				}
 				cl = sign * (0.85*clMax + 0.3*math.Sin(2.0*alpha))
-				cd = cd0 + 1.1*math.Sin(alpha)*math.Sin(alpha)
+				sa := math.Sin(alpha)
+				cd = cd0 + 1.1*sa*sa
 			}
 			return cl, cd
 		}
@@ -133,10 +145,10 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 			if cPhi < 1e-6 {
 				cPhi = 1e-6
 			}
-			fTip := (b / 2.0) * (rTip - r) / (r * sPhi)
-			fHub := (b / 2.0) * (r - rHub) / (rHub * sPhi)
-			F := (2.0 / math.Pi) * math.Acos(math.Min(1.0, math.Exp(-math.Min(fTip, 40.0)))) *
-				(2.0 / math.Pi) * math.Acos(math.Min(1.0, math.Exp(-math.Min(fHub, 40.0))))
+			fTip := tipCoef / sPhi
+			fHub := hubCoef / sPhi
+			F := invPi2 * math.Acos(math.Min(1.0, math.Exp(-math.Min(fTip, 40.0)))) *
+				invPi2 * math.Acos(math.Min(1.0, math.Exp(-math.Min(fHub, 40.0))))
 			if F < 1e-4 {
 				F = 1e-4
 			}
@@ -162,7 +174,7 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 			}
 			ap = kp / (1.0 + kp)
 
-			res = sPhi/(1.0+a) - (vEff/(omega*r))*cPhi/(1.0-ap)
+			res = sPhi/(1.0+a) - lambdaR*cPhi/(1.0-ap)
 			return res, a, ap, cn, ct
 		}
 
@@ -197,9 +209,11 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 	power := torque * omega
 	nRev := omega / (2.0 * math.Pi)
 	diam := 2.0 * rTip
+	d2 := diam * diam
+	d4 := d2 * d2
 	j := v0 / math.Max(nRev*diam, 1e-6)
-	ctCoeff := thrust / math.Max(rho*nRev*nRev*math.Pow(diam, 4), 1e-9)
-	cpCoeff := power / math.Max(rho*nRev*nRev*nRev*math.Pow(diam, 5), 1e-9)
+	ctCoeff := thrust / math.Max(rho*nRev*nRev*d4, 1e-9)
+	cpCoeff := power / math.Max(rho*nRev*nRev*nRev*d4*diam, 1e-9)
 	eta := 0.0
 	if power > 1e-3 && v0 > 0 {
 		eta = math.Max(0, math.Min(1.0, thrust*v0/power))
@@ -242,14 +256,38 @@ type BatteryPack2RC struct {
 
 // OpenCircuitVoltage returns pack OCV(SoC) [V] using a standard NMC lithium-ion discharge curve.
 func (b *BatteryPack2RC) OpenCircuitVoltage() float64 {
-	s := math.Max(0.0, math.Min(1.0, b.SoC))
+	if b == nil || b.CellsSeries <= 0 {
+		return 0
+	}
+	s := b.SoC
+	if math.IsNaN(s) || math.IsInf(s, -1) || s < 0 {
+		s = 0
+	} else if math.IsInf(s, 1) || s > 1 {
+		s = 1
+	}
 	vCell := 3.0 + 1.15*s - 0.25*math.Exp(-18.0*s) + 0.08*s*s*s
 	return float64(b.CellsSeries) * vCell
 }
 
 // Step advances the 2-RC battery electrical & thermal state for requested power reqPowerW [W] over dt [s].
 func (b *BatteryPack2RC) Step(reqPowerW, tAmbK, dt float64) (deliveredW, vTerm, currentA float64) {
-	if b.SoC <= 0.02 || reqPowerW <= 0 {
+	if b == nil {
+		return 0, 0, 0
+	}
+	if math.IsNaN(b.SoC) || math.IsInf(b.SoC, -1) || b.SoC < 0 {
+		b.SoC = 0
+	} else if math.IsInf(b.SoC, 1) || b.SoC > 1 {
+		b.SoC = 1
+	}
+	if math.IsNaN(b.Vc1) || math.IsInf(b.Vc1, 0) {
+		b.Vc1 = 0
+	}
+	if math.IsNaN(b.Vc2) || math.IsInf(b.Vc2, 0) {
+		b.Vc2 = 0
+	}
+	if math.IsNaN(reqPowerW) || math.IsInf(reqPowerW, 0) || reqPowerW <= 0 ||
+		math.IsNaN(b.CapacityAh) || math.IsInf(b.CapacityAh, 0) || b.CapacityAh <= 0 ||
+		b.CellsSeries <= 0 || b.SoC <= 0.02 {
 		return 0, b.OpenCircuitVoltage(), 0
 	}
 	vOC := b.OpenCircuitVoltage()
@@ -270,13 +308,21 @@ func (b *BatteryPack2RC) Step(reqPowerW, tAmbK, dt float64) (deliveredW, vTerm, 
 	deliveredW = vTerm * currentA
 	if dt > 0 && !math.IsNaN(dt) && !math.IsInf(dt, 0) {
 		b.SoC = math.Max(0.0, b.SoC-(currentA*dt)/(3600.0*math.Max(b.CapacityAh, 1e-3)))
-		if b.R1Ohm > 0 && b.C1F > 0 {
+		if !math.IsNaN(b.R1Ohm) && !math.IsInf(b.R1Ohm, 0) && b.R1Ohm > 0 &&
+			!math.IsNaN(b.C1F) && !math.IsInf(b.C1F, 0) && b.C1F > 0 {
 			a1 := math.Exp(-dt / (b.R1Ohm * b.C1F))
 			b.Vc1 = b.Vc1*a1 + currentA*b.R1Ohm*(1.0-a1)
 		}
-		if b.R2Ohm > 0 && b.C2F > 0 {
+		if !math.IsNaN(b.R2Ohm) && !math.IsInf(b.R2Ohm, 0) && b.R2Ohm > 0 &&
+			!math.IsNaN(b.C2F) && !math.IsInf(b.C2F, 0) && b.C2F > 0 {
 			a2 := math.Exp(-dt / (b.R2Ohm * b.C2F))
 			b.Vc2 = b.Vc2*a2 + currentA*b.R2Ohm*(1.0-a2)
+		}
+		if math.IsNaN(tAmbK) || math.IsInf(tAmbK, 0) || tAmbK <= 0 {
+			tAmbK = 288.15
+		}
+		if math.IsNaN(b.TempK) || math.IsInf(b.TempK, 0) || b.TempK <= 0 {
+			b.TempK = tAmbK
 		}
 		cTh := defaultIfZero(b.ThermalCapJK, 50000.0)
 		hCool := defaultIfZero(b.CoolCoeffWK, 40.0)
@@ -301,21 +347,30 @@ type RocketSpec struct {
 
 // EvaluateRocket computes altitude-compensated thrust, Isp, and propellant flow.
 func (r *RocketSpec) EvaluateRocket(p0, pla, dt float64) (thrustN, ispS, mDot float64) {
-	if math.IsNaN(p0) || math.IsInf(p0, 0) || math.IsNaN(pla) || math.IsInf(pla, 0) || math.IsNaN(dt) || math.IsInf(dt, 0) {
+	if r == nil || math.IsNaN(p0) || math.IsInf(p0, 0) || math.IsNaN(pla) || math.IsInf(pla, 0) || math.IsNaN(dt) || math.IsInf(dt, 0) {
 		return 0, 0, 0
+	}
+	for _, v := range [5]float64{r.PropMassKg, r.MaxMDotKgS, r.CStarMS, r.CFVac, r.ExitAreaM2} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, 0, 0
+		}
 	}
 	if p0 < 0 {
 		p0 = 0
 	}
-	if r.PropMassKg <= 0 || r.MaxMDotKgS <= 0 || pla <= 0 {
+	if r.PropMassKg <= 0 || r.MaxMDotKgS <= 0 || r.CStarMS <= 0 || r.CFVac <= 0 || r.ExitAreaM2 < 0 || pla <= 0 {
 		return 0, 0, 0
 	}
 	th := pla
 	if r.IsSolid {
 		th = 1.0
 	} else {
-		if th < r.MinThrottle {
-			th = r.MinThrottle
+		minTh := sanitizeScalar(r.MinThrottle)
+		if minTh < 0 {
+			minTh = 0
+		}
+		if th < minTh {
+			th = minTh
 		}
 		if th > 1.0 {
 			th = 1.0

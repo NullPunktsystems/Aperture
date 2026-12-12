@@ -336,7 +336,10 @@ func RunMAPElites(
 		proposals := make([]proposal, 0, meCfg.SurrogateBatchSize)
 
 		// 3a. Fast neural surrogate screening of mutated & crossed-over elites
-		mutProb := 1.0 / float64(nVars)
+		mutProb := 0.1
+		if nVars > 0 {
+			mutProb = 1.0 / float64(nVars)
+		}
 		for i := 0; i < meCfg.SurrogateBatchSize; i++ {
 			p1 := elites[rng.Intn(len(elites))]
 			p2 := elites[rng.Intn(len(elites))]

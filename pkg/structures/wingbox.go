@@ -168,6 +168,11 @@ func EvaluateWingbox(rev model.RevisionID, boxes []WingboxStationSpec, loads Spa
 		res.MinOverallMoS = 0
 		return res
 	}
+	res.Spars = make([]SparSizing, 0, 2*n)
+	res.Skins = make([]SkinPanelSizing, 0, 2*n)
+	res.Stringers = make([]StringerSizing, 0, n)
+	res.Ribs = make([]RibSizing, 0, n)
+	res.FastenerJoints = make([]FastenerJoint, 0, n)
 
 	updateMin := func(mos float64) {
 		if math.IsNaN(mos) || math.IsInf(mos, 0) {

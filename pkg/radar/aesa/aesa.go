@@ -127,8 +127,12 @@ func FitNoseAperture(m *model.AircraftModel, bulkheadFrac, wallClearanceM float6
 	}
 	apW := math.Max(0.30, w-2.0*wallClearanceM)
 	apH := math.Max(0.30, h-2.0*wallClearanceM)
+	xBulkCAD := xBulk
+	if isFinite(fus.OriginCAD.X) {
+		xBulkCAD += fus.OriginCAD.X
+	}
 	return RadomeFit{
-		BulkheadStationX: xBulk,
+		BulkheadStationX: xBulkCAD,
 		ApertureWidthM:   apW,
 		ApertureHeightM:  apH,
 		EquivDiaM:        math.Sqrt(apW * apH),

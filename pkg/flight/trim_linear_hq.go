@@ -296,6 +296,9 @@ type LinearModel struct {
 
 // Linearize12 computes the central-difference 12-state (A, B) Jacobian at (s0, u0).
 func Linearize12(ac *Aircraft6DOF, s0 State6DOF, u0 ControlInput) *LinearModel {
+	if ac == nil {
+		return nil
+	}
 	phi0, th0, psi0 := s0.Quat.ToEulerZYX()
 	x0 := [12]float64{s0.VelBody.X, s0.VelBody.Y, s0.VelBody.Z, s0.OmegaBody.X, s0.OmegaBody.Y, s0.OmegaBody.Z, phi0, th0, psi0, 0, 0, -s0.AltM}
 	uVec := [4]float64{u0.Controls[model.SlotElevator], u0.Controls[model.SlotAileron], u0.Controls[model.SlotRudder], u0.PLA}
@@ -449,8 +452,9 @@ func EvaluateFlyingQualities(lm *LinearModel, nOverAlpha float64) (*HQReport, er
 	lonRoots := dedup(eLon)
 	latRoots := dedup(eLat)
 
-	var modes []EigenMode
-	var spMode *EigenMode
+	modes := make([]EigenMode, 0, 5)
+	hasSP := false
+	spOmegaN := 0.0
 	// Classify longitudinal: highest |lambda| = Short Period, lowest = Phugoid.
 	if len(lonRoots) >= 2 {
 		bestSP, bestPh := 0, 0
@@ -469,7 +473,8 @@ func EvaluateFlyingQualities(lm *LinearModel, nOverAlpha float64) (*HQReport, er
 			mSP.Level = 2
 		}
 		modes = append(modes, mSP)
-		spMode = &modes[len(modes)-1]
+		hasSP = true
+		spOmegaN = mSP.OmegaN
 
 		if bestPh != bestSP {
 			mPh := makeMode("Phugoid", lonRoots[bestPh])
@@ -518,8 +523,8 @@ func EvaluateFlyingQualities(lm *LinearModel, nOverAlpha float64) (*HQReport, er
 	}
 
 	capVal := 0.0
-	if spMode != nil && isFinite(nOverAlpha) && nOverAlpha > 0.1 {
-		capVal = (spMode.OmegaN * spMode.OmegaN) / nOverAlpha
+	if hasSP && isFinite(nOverAlpha) && nOverAlpha > 0.1 {
+		capVal = (spOmegaN * spOmegaN) / nOverAlpha
 	}
 	overall := 1
 	for _, m := range modes {

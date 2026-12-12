@@ -28,8 +28,11 @@ type InletSpec struct {
 
 // MIL5008BRecovery returns the exact MIL-E-5008B supersonic ram recovery factor eta_r(M0).
 func MIL5008BRecovery(m0 float64) float64 {
-	if m0 <= 1.0 {
+	if math.IsNaN(m0) || m0 <= 1.0 {
 		return 1.0
+	}
+	if math.IsInf(m0, 1) {
+		return 0.0
 	}
 	if m0 <= 5.0 {
 		return 1.0 - 0.075*math.Pow(m0-1.0, 1.35)
@@ -120,9 +123,12 @@ func ObliqueShockWeak(m1, theta, gamma float64) (beta, m2, piObl float64, detach
 
 // ComputeInletRecovery evaluates total pressure recovery pi_d = Pt2/Pt0.
 func ComputeInletRecovery(spec InletSpec, m0, gamma float64) (piD, etaR float64) {
-	piMax := spec.PiDMax
-	if piMax <= 0 {
-		piMax = 0.97
+	piMax := defaultIfZero(spec.PiDMax, 0.97)
+	if math.IsNaN(m0) || m0 <= 0 {
+		return piMax, 1.0
+	}
+	if math.IsInf(m0, 1) {
+		return 0, 0
 	}
 	switch spec.Type {
 	case InletSubsonic:
@@ -213,14 +219,8 @@ func SolveNozzle(spec NozzleSpec, tt7, pt7, p0, mDot, f float64, fuel FuelSpec) 
 	if mDot <= 0 || pt7 <= 0 || tt7 <= 0 {
 		return NozzleResult{Ts9: clampTemp(tt7), Ps9: p0}
 	}
-	cfg := spec.Cfg
-	if cfg <= 0 {
-		cfg = 0.98
-	}
-	piN := spec.PiN
-	if piN <= 0 {
-		piN = 0.98
-	}
+	cfg := defaultIfZero(spec.Cfg, 0.98)
+	piN := defaultIfZero(spec.PiN, 0.98)
 	pt9 := pt7 * piN
 	r := GasR(f, fuel)
 
@@ -275,11 +275,11 @@ func SolveNozzle(spec NozzleSpec, tt7, pt7, p0, mDot, f float64, fuel FuelSpec) 
 		a9Ideal = mDot / (rho9Ideal * v9Ideal)
 	}
 	arMax := spec.AreaRatioMax
-	if arMax < 1.0 {
+	if math.IsNaN(arMax) || math.IsInf(arMax, 0) || arMax < 1.0 {
 		arMax = 3.0
 	}
 	targetAR := a9Ideal / math.Max(a8, 1e-9)
-	if spec.Type == NozzleCDFixed && spec.AreaRatioFixed >= 1.0 {
+	if spec.Type == NozzleCDFixed && !math.IsNaN(spec.AreaRatioFixed) && !math.IsInf(spec.AreaRatioFixed, 0) && spec.AreaRatioFixed >= 1.0 {
 		targetAR = spec.AreaRatioFixed
 	} else if targetAR > arMax {
 		targetAR = arMax
@@ -326,6 +326,21 @@ func SolveNozzle(spec NozzleSpec, tt7, pt7, p0, mDot, f float64, fuel FuelSpec) 
 
 // ComputeThrustVectorForceMoment resolves installed scalar thrust, 2D/3D TVC angles,
 // nozzle position relative to aircraft CG (CAD frame), and spool gyroscopic torque into Body FRD.
+func sanitizeScalar(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
+}
+
+func sanitizeVec3(v math3d.Vec3) math3d.Vec3 {
+	return math3d.Vec3{
+		X: sanitizeScalar(v.X),
+		Y: sanitizeScalar(v.Y),
+		Z: sanitizeScalar(v.Z),
+	}
+}
+
 func ComputeThrustVectorForceMoment(
 	spec NozzleSpec,
 	installedThrustN float64,
@@ -334,14 +349,27 @@ func ComputeThrustVectorForceMoment(
 	omegaBody math3d.Vec3,
 	spoolFraction float64,
 ) (forceBody, momentBody math3d.Vec3) {
-	pCmd := math.Max(-spec.TVCPitchMaxRad, math.Min(spec.TVCPitchMaxRad, tvPitchRad))
-	yCmd := math.Max(-spec.TVCYawMaxRad, math.Min(spec.TVCYawMaxRad, tvYawRad))
-	thetaT := spec.CantPitchRad + pCmd
-	psiT := spec.CantYawRad + yCmd
+	if math.IsNaN(installedThrustN) || math.IsInf(installedThrustN, 0) {
+		return math3d.Vec3{}, math3d.Vec3{}
+	}
+	pMax := sanitizeScalar(spec.TVCPitchMaxRad)
+	if pMax < 0 {
+		pMax = 0
+	}
+	yMax := sanitizeScalar(spec.TVCYawMaxRad)
+	if yMax < 0 {
+		yMax = 0
+	}
+	tvPitchRad = sanitizeScalar(tvPitchRad)
+	tvYawRad = sanitizeScalar(tvYawRad)
+	pCmd := math.Max(-pMax, math.Min(pMax, tvPitchRad))
+	yCmd := math.Max(-yMax, math.Min(yMax, tvYawRad))
+	thetaT := sanitizeScalar(spec.CantPitchRad) + pCmd
+	psiT := sanitizeScalar(spec.CantYawRad) + yCmd
 
-	etaTV := spec.TVCEfficiency
-	if etaTV <= 0 {
-		etaTV = 0.98
+	etaTV := defaultIfZero(spec.TVCEfficiency, 0.98)
+	if etaTV > 1.0 {
+		etaTV = 1.0
 	}
 	defMag := math.Hypot(pCmd, yCmd)
 	loss := 1.0 - (1.0-etaTV)*math.Sin(defMag)
@@ -358,18 +386,23 @@ func ComputeThrustVectorForceMoment(
 		Z: fMag * sp,
 	}
 
+	posCAD := sanitizeVec3(spec.PosCAD)
+	cgCAD = sanitizeVec3(cgCAD)
 	// Lever arm from CG to nozzle in Body FRD: X_b = -(X_cad - X_cg), Y_b = Y_cad - Y_cg, Z_b = -(Z_cad - Z_cg).
 	rBody := math3d.Vec3{
-		X: -(spec.PosCAD.X - cgCAD.X),
-		Y: spec.PosCAD.Y - cgCAD.Y,
-		Z: -(spec.PosCAD.Z - cgCAD.Z),
+		X: -(posCAD.X - cgCAD.X),
+		Y: posCAD.Y - cgCAD.Y,
+		Z: -(posCAD.Z - cgCAD.Z),
 	}
 	momentBody = rBody.Cross(forceBody)
 
 	// Spool gyroscopic torque: -omega x h_spool (h_spool along +X body shaft axis).
-	if spec.SpoolInertia > 0 && spec.SpoolRatedRadS != 0 {
-		hSpool := math3d.Vec3{X: spec.SpoolInertia * spec.SpoolRatedRadS * spoolFraction}
-		momentBody = momentBody.Sub(omegaBody.Cross(hSpool))
+	spoolInertia := sanitizeScalar(spec.SpoolInertia)
+	spoolRated := sanitizeScalar(spec.SpoolRatedRadS)
+	spoolFraction = sanitizeScalar(spoolFraction)
+	if spoolInertia > 0 && spoolRated != 0 {
+		hSpool := math3d.Vec3{X: spoolInertia * spoolRated * spoolFraction}
+		momentBody = momentBody.Sub(sanitizeVec3(omegaBody).Cross(hSpool))
 	}
 	return forceBody, momentBody
 }

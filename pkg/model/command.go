@@ -27,19 +27,49 @@ type BatchCommand struct {
 	Ops     []Command
 }
 
-func (b *BatchCommand) ID() string          { return b.BatchID }
-func (b *BatchCommand) Description() string { return b.Label }
+func (b *BatchCommand) ID() string {
+	if b == nil {
+		return ""
+	}
+	return b.BatchID
+}
+
+func (b *BatchCommand) Description() string {
+	if b == nil {
+		return ""
+	}
+	return b.Label
+}
 
 func (b *BatchCommand) Apply(prev *AircraftModel) (*AircraftModel, DiffSummary, error) {
+	if b == nil {
+		return nil, DiffSummary{}, errors.New("model: nil BatchCommand")
+	}
+	if prev == nil {
+		return nil, DiffSummary{}, errors.New("model: nil AircraftModel")
+	}
 	cur := prev
 	var paths []string
 	for _, op := range b.Ops {
+		if op == nil {
+			return nil, DiffSummary{}, errors.New("model: nil Command in BatchCommand")
+		}
 		next, diff, err := op.Apply(cur)
 		if err != nil {
 			return nil, DiffSummary{}, err
 		}
+		if next == nil {
+			return nil, DiffSummary{}, errors.New("model: Command returned nil AircraftModel")
+		}
 		cur = next
 		paths = append(paths, diff.ChangedPaths...)
+	}
+	if cur == prev {
+		cp, err := prev.Clone()
+		if err != nil {
+			return nil, DiffSummary{}, err
+		}
+		cur = cp
 	}
 	cur.ParentRev = prev.Revision
 	if err := cur.Finalize(); err != nil {
@@ -49,9 +79,14 @@ func (b *BatchCommand) Apply(prev *AircraftModel) (*AircraftModel, DiffSummary, 
 }
 
 func (b *BatchCommand) Inverse() Command {
-	inv := make([]Command, len(b.Ops))
-	for i, op := range b.Ops {
-		inv[len(b.Ops)-1-i] = op.Inverse()
+	if b == nil {
+		return nil
+	}
+	inv := make([]Command, 0, len(b.Ops))
+	for i := len(b.Ops) - 1; i >= 0; i-- {
+		if b.Ops[i] != nil {
+			inv = append(inv, b.Ops[i].Inverse())
+		}
 	}
 	return &BatchCommand{
 		BatchID: b.BatchID + ":inv",
@@ -69,10 +104,27 @@ type FuncCommand struct {
 	UndoFn func(m *AircraftModel) error
 }
 
-func (f *FuncCommand) ID() string          { return f.CmdID }
-func (f *FuncCommand) Description() string { return f.Desc }
+func (f *FuncCommand) ID() string {
+	if f == nil {
+		return ""
+	}
+	return f.CmdID
+}
+
+func (f *FuncCommand) Description() string {
+	if f == nil {
+		return ""
+	}
+	return f.Desc
+}
 
 func (f *FuncCommand) Apply(prev *AircraftModel) (*AircraftModel, DiffSummary, error) {
+	if f == nil || f.DoFn == nil {
+		return nil, DiffSummary{}, errors.New("model: nil FuncCommand or DoFn")
+	}
+	if prev == nil {
+		return nil, DiffSummary{}, errors.New("model: nil AircraftModel")
+	}
 	cp, err := prev.Clone()
 	if err != nil {
 		return nil, DiffSummary{}, err
@@ -84,14 +136,27 @@ func (f *FuncCommand) Apply(prev *AircraftModel) (*AircraftModel, DiffSummary, e
 	if err := cp.Finalize(); err != nil {
 		return nil, DiffSummary{}, err
 	}
-	return cp, DiffSummary{ChangedPaths: f.Paths, HumanSummary: f.Desc}, nil
+	var paths []string
+	if len(f.Paths) > 0 {
+		paths = make([]string, len(f.Paths))
+		copy(paths, f.Paths)
+	}
+	return cp, DiffSummary{ChangedPaths: paths, HumanSummary: f.Desc}, nil
 }
 
 func (f *FuncCommand) Inverse() Command {
+	if f == nil {
+		return nil
+	}
+	var paths []string
+	if len(f.Paths) > 0 {
+		paths = make([]string, len(f.Paths))
+		copy(paths, f.Paths)
+	}
 	return &FuncCommand{
 		CmdID:  f.CmdID + ":inv",
 		Desc:   "Undo: " + f.Desc,
-		Paths:  f.Paths,
+		Paths:  paths,
 		DoFn:   f.UndoFn,
 		UndoFn: f.DoFn,
 	}
@@ -141,18 +206,40 @@ func NewStore(initial *AircraftModel) (*Store, error) {
 
 // Snapshot returns the current immutable AircraftModel without acquiring any lock.
 func (s *Store) Snapshot() *AircraftModel {
+	if s == nil {
+		return nil
+	}
 	return s.current.Load()
 }
 
 // Commit applies cmd to the current snapshot, records a new HistoryNode, and atomically swaps current.
 func (s *Store) Commit(cmd Command) (*AircraftModel, DiffSummary, error) {
+	if s == nil {
+		return nil, DiffSummary{}, errors.New("model: nil Store")
+	}
+	if cmd == nil {
+		return nil, DiffSummary{}, errors.New("model: nil Command")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	prev := s.current.Load()
+	if prev == nil {
+		return nil, DiffSummary{}, errors.New("model: uninitialized Store")
+	}
 	next, diff, err := cmd.Apply(prev)
 	if err != nil {
 		return nil, DiffSummary{}, err
+	}
+	if next == nil {
+		return nil, DiffSummary{}, errors.New("model: Command returned nil AircraftModel")
+	}
+	if next == prev {
+		cp, err := prev.Clone()
+		if err != nil {
+			return nil, DiffSummary{}, err
+		}
+		next = cp
 	}
 	next.ParentRev = prev.Revision
 	if err := next.Finalize(); err != nil {
@@ -177,10 +264,16 @@ func (s *Store) Commit(cmd Command) (*AircraftModel, DiffSummary, error) {
 
 // Undo steps back to the parent revision of the current snapshot.
 func (s *Store) Undo() (*AircraftModel, error) {
+	if s == nil {
+		return nil, errors.New("model: nil Store")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	cur := s.current.Load()
+	if cur == nil {
+		return nil, errors.New("model: nothing to undo")
+	}
 	node, ok := s.nodes[cur.Revision]
 	if !ok || node.Parent == "" {
 		return cur, errors.New("model: nothing to undo")
@@ -196,6 +289,9 @@ func (s *Store) Undo() (*AircraftModel, error) {
 
 // Redo restores the most recently undone revision.
 func (s *Store) Redo() (*AircraftModel, error) {
+	if s == nil {
+		return nil, errors.New("model: nil Store")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -214,6 +310,9 @@ func (s *Store) Redo() (*AircraftModel, error) {
 
 // Checkout switches the active snapshot to any existing revision in the branching DAG.
 func (s *Store) Checkout(rev RevisionID) (*AircraftModel, error) {
+	if s == nil {
+		return nil, errors.New("model: nil Store")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 

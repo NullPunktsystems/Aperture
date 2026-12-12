@@ -102,10 +102,22 @@ func ISAQuick(altM float64) (t, p, rho float64) {
 	return t, p, rho
 }
 
+func hasNonFinite(s []float64) bool {
+	for _, v := range s {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return true
+		}
+	}
+	return false
+}
+
 // GenerateEngineDeck precomputes a 3D (Mach, Alt, PLA) installed table from a CycleConfig.
 func GenerateEngineDeck(ctx context.Context, cfg CycleConfig, grid DeckGrid) (*EngineDeck, error) {
 	nM, nA, nP := len(grid.Machs), len(grid.AltsM), len(grid.PLAs)
 	if nM < 2 || nA < 2 || nP < 2 {
+		return nil, ErrInvalidCycle
+	}
+	if hasNonFinite(grid.Machs) || hasNonFinite(grid.AltsM) || hasNonFinite(grid.PLAs) {
 		return nil, ErrInvalidCycle
 	}
 	tot := nM * nA * nP
@@ -123,10 +135,8 @@ func GenerateEngineDeck(ctx context.Context, cfg CycleConfig, grid DeckGrid) (*E
 	}
 	for iM, m := range grid.Machs {
 		for iA, alt := range grid.AltsM {
-			select {
-			case <-ctx.Done():
+			if ctx != nil && ctx.Err() != nil {
 				return nil, ctx.Err()
-			default:
 			}
 			t0, p0, _ := ISAQuick(alt)
 			for iP, pla := range grid.PLAs {
@@ -192,12 +202,18 @@ func trilinear(data []float64, nA, nP, iM, iA, iP int, tM, tA, tP float64) float
 
 // Reset sets spool state immediately to steady-state for trim / initialization.
 func (d *EngineDeck) Reset(steady *PropQuery) error {
+	if d == nil || steady == nil || math.IsNaN(steady.PLA) || math.IsInf(steady.PLA, 0) {
+		return ErrInvalidCycle
+	}
 	d.plaActual = steady.PLA
 	return nil
 }
 
 // Clone returns an independent runtime copy sharing immutable table slices.
 func (d *EngineDeck) Clone() PropulsionModel {
+	if d == nil {
+		return nil
+	}
 	cp := *d
 	return &cp
 }
@@ -240,7 +256,7 @@ func (d *EngineDeck) Evaluate(in *PropQuery, out *PropState) error {
 			}
 			theta := math.Max(0.5, tAmb/288.15)
 			delta := math.Max(0.05, pAmb/101325.0)
-			tauEff := tau * math.Sqrt(theta) / math.Pow(delta, 0.5)
+			tauEff := tau * math.Sqrt(theta/delta)
 			alpha := 1.0 - math.Exp(-in.Dt/tauEff)
 			d.plaActual += alpha * (plaCmd - d.plaActual)
 		}

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sync"
 
 	"github.com/NullPunktsystems/Aperture/pkg/radar/aesa"
 	"github.com/NullPunktsystems/Aperture/pkg/radar/ir"
@@ -33,12 +34,20 @@ type ThreatSpec struct {
 //go:embed data/threats.json
 var threatsJSON []byte
 
+var (
+	threatsOnce   sync.Once
+	cachedThreats []ThreatSpec
+)
+
 // DefaultThreatLibrary returns canonical modern military threats from data/threats.json.
 func DefaultThreatLibrary() []ThreatSpec {
-	var lib []ThreatSpec
-	if err := json.Unmarshal(threatsJSON, &lib); err != nil {
-		panic(fmt.Sprintf("engagement: invalid data/threats.json: %v", err))
-	}
+	threatsOnce.Do(func() {
+		if err := json.Unmarshal(threatsJSON, &cachedThreats); err != nil {
+			panic(fmt.Sprintf("engagement: invalid data/threats.json: %v", err))
+		}
+	})
+	lib := make([]ThreatSpec, len(cachedThreats))
+	copy(lib, cachedThreats)
 	return lib
 }
 

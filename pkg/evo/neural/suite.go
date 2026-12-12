@@ -234,6 +234,13 @@ func sanitizeFloat(v float64) float64 {
 	return v
 }
 
+func sanitizeVecInPlace(xs []float64) []float64 {
+	for i, v := range xs {
+		xs[i] = sanitizeFloat(v)
+	}
+	return xs
+}
+
 func sanitizeVec(xs []float64) []float64 {
 	if xs == nil {
 		return nil
@@ -373,7 +380,7 @@ func (s *Suite) PredictStealthRCS(in StealthRCSInput) (StealthRCSOutput, error) 
 	if err != nil {
 		return StealthRCSOutput{}, err
 	}
-	return decodeStealthRCS(sanitizePrediction(ens.Predict(sanitizeVec(in.Vector())))), nil
+	return decodeStealthRCS(sanitizePrediction(ens.Predict(sanitizeVecInPlace(in.Vector())))), nil
 }
 
 // PredictStealthRCSWithGrad predicts StealthRCS along with exact input Jacobian and scalar gradient.
@@ -385,7 +392,7 @@ func (s *Suite) PredictStealthRCSWithGrad(
 	if err != nil {
 		return StealthRCSOutput{}, nil, nil, err
 	}
-	pred, jac, gradX := ens.ForwardWithGrad(sanitizeVec(in.Vector()), sanitizeVec(dLossDOut))
+	pred, jac, gradX := ens.ForwardWithGrad(sanitizeVecInPlace(in.Vector()), sanitizeVec(dLossDOut))
 	return decodeStealthRCS(sanitizePrediction(pred)), sanitizeMatrix(jac), sanitizeVec(gradX), nil
 }
 
@@ -409,7 +416,7 @@ func (s *Suite) PredictPropulsionCycle(in PropulsionCycleInput) (PropulsionCycle
 	if err != nil {
 		return PropulsionCycleOutput{}, err
 	}
-	pred := sanitizePrediction(ens.Predict(sanitizeVec(in.Vector())))
+	pred := sanitizePrediction(ens.Predict(sanitizeVecInPlace(in.Vector())))
 	var out PropulsionCycleOutput
 	if len(pred.Mean) >= 6 {
 		out.DryThrustKN = sanitizeFloat(pred.Mean[0])
@@ -430,7 +437,7 @@ func (s *Suite) SynthesizeFBWGains(in FBWAutotunerInput) (FBWAutotunerOutput, er
 	if err != nil {
 		return FBWAutotunerOutput{}, err
 	}
-	pred := sanitizePrediction(ens.Predict(sanitizeVec(in.Vector())))
+	pred := sanitizePrediction(ens.Predict(sanitizeVecInPlace(in.Vector())))
 	var out FBWAutotunerOutput
 	if len(pred.Mean) >= 10 {
 		out.SPZeta = sanitizeFloat(pred.Mean[0])
@@ -455,7 +462,7 @@ func (s *Suite) PredictStructuresFlutter(in StructuresFlutterInput) (StructuresF
 	if err != nil {
 		return StructuresFlutterOutput{}, err
 	}
-	pred := sanitizePrediction(ens.Predict(sanitizeVec(in.Vector())))
+	pred := sanitizePrediction(ens.Predict(sanitizeVecInPlace(in.Vector())))
 	var out StructuresFlutterOutput
 	if len(pred.Mean) >= 5 {
 		out.WingboxMassKg = sanitizeFloat(pred.Mean[0])
@@ -475,7 +482,7 @@ func (s *Suite) GenerateInverseAirframe(in InverseDesignerInput) (InverseDesigne
 	if err != nil {
 		return InverseDesignerOutput{}, err
 	}
-	pred := sanitizePrediction(ens.Predict(sanitizeVec(in.Vector())))
+	pred := sanitizePrediction(ens.Predict(sanitizeVecInPlace(in.Vector())))
 	var out InverseDesignerOutput
 	if len(pred.Mean) >= 12 {
 		out.LengthM = sanitizeFloat(pred.Mean[0])

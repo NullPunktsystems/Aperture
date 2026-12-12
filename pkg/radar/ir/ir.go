@@ -142,18 +142,7 @@ func EckertSkinTempK(staticTK, mach, recoveryFactor float64) float64 {
 	return staticTK * (1.0 + recoveryFactor*0.5*(atmo.Gamma-1.0)*mach*mach)
 }
 
-// AtmosphericTransmittance computes Beer-Lambert band-averaged atmospheric
-// transmittance tau in (0, 1] over slant path rangeM [m] at altitude altM [m]
-// and relative humidity relHumidity in [0, 1], coupled to pkg/atmo ISA1976.
-func AtmosphericTransmittance(b Band, rangeM, altM, relHumidity float64) float64 {
-	if math.IsNaN(rangeM) || rangeM <= 0 {
-		return 1.0
-	}
-	if math.IsInf(rangeM, 1) {
-		return 0.0
-	}
-	altM = sanitizeAlt(altM)
-	relHumidity = sanitizeRH(relHumidity)
+func extinctionPerKm(b Band, altM, relHumidity float64) float64 {
 	st := atmo.DefaultISA().SampleMoist(altM, relHumidity)
 	rhoRatio := st.Rho / atmo.Rho0
 	// Water vapor partial pressure ratio relative to sea-level 60% RH standard
@@ -172,6 +161,22 @@ func AtmosphericTransmittance(b Band, rangeM, altM, relHumidity float64) float64
 	if !isFinite(alphaPerKm) || alphaPerKm < 0 {
 		alphaPerKm = 0
 	}
+	return alphaPerKm
+}
+
+// AtmosphericTransmittance computes Beer-Lambert band-averaged atmospheric
+// transmittance tau in (0, 1] over slant path rangeM [m] at altitude altM [m]
+// and relative humidity relHumidity in [0, 1], coupled to pkg/atmo ISA1976.
+func AtmosphericTransmittance(b Band, rangeM, altM, relHumidity float64) float64 {
+	if math.IsNaN(rangeM) || rangeM <= 0 {
+		return 1.0
+	}
+	if math.IsInf(rangeM, 1) {
+		return 0.0
+	}
+	altM = sanitizeAlt(altM)
+	relHumidity = sanitizeRH(relHumidity)
+	alphaPerKm := extinctionPerKm(b, altM, relHumidity)
 	rangeKm := rangeM * 1e-3
 	tau := math.Exp(-alphaPerKm * rangeKm)
 	if !isFinite(tau) {
@@ -399,6 +404,7 @@ func SolveIRSTDetectionRange(intensityWsr, altM, relHumidity float64, sensor IRS
 	}
 	altM = sanitizeAlt(altM)
 	relHumidity = sanitizeRH(relHumidity)
+	alphaPerKm := extinctionPerKm(sensor.Band, altM, relHumidity)
 	// Upper bound is vacuum range sqrt(I / thresh)
 	rVac := math.Sqrt(intensityWsr / thresh)
 	lo := 0.0
@@ -411,7 +417,10 @@ func SolveIRSTDetectionRange(intensityWsr, altM, relHumidity float64, sensor IRS
 		if mid < 1.0 {
 			return 0
 		}
-		tau := AtmosphericTransmittance(sensor.Band, mid, altM, relHumidity)
+		tau := math.Exp(-alphaPerKm * (mid * 1e-3))
+		if !isFinite(tau) {
+			tau = 0
+		}
 		irrad := intensityWsr * tau / (mid * mid)
 		if irrad >= thresh {
 			lo = mid
@@ -424,15 +433,16 @@ func SolveIRSTDetectionRange(intensityWsr, altM, relHumidity float64, sensor IRS
 
 // EvaluateSignature computes a 0..180 deg symmetric polar IR signature report (15-deg steps).
 func EvaluateSignature(cfg TargetConfig, sensor IRSTSpec) SignatureReport {
-	var samples []AspectSignature
-	for az := 0.0; az <= 180.0; az += 15.0 {
+	samples := make([]AspectSignature, 0, 13)
+	for i := 0; i <= 12; i++ {
+		az := float64(i) * 15.0
 		samples = append(samples, EvaluateAspect(cfg, sensor, az))
 	}
 	return SignatureReport{
 		Band:         sensor.Band,
 		SkinTempK:    samples[0].SkinTempK,
 		NoseOn:       samples[0],
-		Beam:         EvaluateAspect(cfg, sensor, 90.0),
+		Beam:         samples[6],
 		TailOn:       samples[len(samples)-1],
 		PolarSamples: samples,
 	}

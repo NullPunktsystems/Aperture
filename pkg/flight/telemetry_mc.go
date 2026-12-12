@@ -40,6 +40,10 @@ type TelemetryRing struct {
 
 // NewTelemetryRing allocates a power-of-two capacity lock-free SPSC ring buffer.
 func NewTelemetryRing(pow2Cap int) *TelemetryRing {
+	const maxTelemetryRingCap = 1 << 20
+	if pow2Cap > maxTelemetryRingCap {
+		pow2Cap = maxTelemetryRingCap
+	}
 	c := 1
 	for c < pow2Cap {
 		c <<= 1
@@ -162,6 +166,9 @@ func RunMonteCarlo(
 	}
 	if workers <= 0 {
 		workers = 4
+	}
+	if workers > nTrials {
+		workers = nTrials
 	}
 	results := make([]MonteCarloTrialResult, nTrials)
 	jobs := make(chan int, nTrials)
