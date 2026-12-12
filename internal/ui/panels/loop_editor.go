@@ -99,6 +99,11 @@ type LoopEditorPanel struct {
 	canvasTag       int
 	dragVert        int // -1 when idle
 	hoverVert       int // -1 when none
+	dragMirrorXIdx  int // -1 when none or on centerline
+	dragMirrorYIdx  int // -1 when none or on centerline
+	dragMirrorXYIdx int // -1 when none
+	dragIsCenterY   bool
+	dragIsCenterZ   bool
 	cursorValid     bool
 	cursorYM        float64
 	cursorZM        float64
@@ -124,12 +129,15 @@ type LoopEditorPanel struct {
 // NewLoopEditorPanel constructs an interactive 2D Cross-Section Loop Editor panel.
 func NewLoopEditorPanel(ctrl *app.Controller) *LoopEditorPanel {
 	return &LoopEditorPanel{
-		ctrl:      ctrl,
-		autoApply: true,
-		xMirror:   true,
-		yMirror:   false,
-		dragVert:  -1,
-		hoverVert: -1,
+		ctrl:            ctrl,
+		autoApply:       true,
+		xMirror:         true,
+		yMirror:         false,
+		dragVert:        -1,
+		hoverVert:       -1,
+		dragMirrorXIdx:  -1,
+		dragMirrorYIdx:  -1,
+		dragMirrorXYIdx: -1,
 	}
 }
 
@@ -403,15 +411,31 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 
 		switch pe.Kind {
 		case pointer.Move:
-			p.hoverVert = nearestLoopVertex(verts, pe.Position, 16)
+			hv := nearestLoopVertex(verts, pe.Position, 16)
+			p.hoverVert = hv
+			if p.ctrl != nil && p.ctrl.HoverCSEVert != hv {
+				p.ctrl.HoverCSEVert = hv
+				p.ctrl.MarkDirty(app.DirtyCamera)
+			}
 		case pointer.Press:
 			hit := nearestLoopVertex(verts, pe.Position, 18)
 			p.dragVert = hit
 			p.hoverVert = hit
+			if p.ctrl != nil {
+				p.ctrl.ActiveCSEVert = hit
+				p.ctrl.HoverCSEVert = hit
+				p.ctrl.MarkDirty(app.DirtyCamera)
+			}
 			if p.selectedVerts == nil {
 				p.selectedVerts = make(map[int]bool)
 			}
 			if hit >= 0 {
+				partners := captureContourMirrorPartners(contourPts, hit)
+				p.dragMirrorXIdx = partners.xIdx
+				p.dragMirrorYIdx = partners.yIdx
+				p.dragMirrorXYIdx = partners.xyIdx
+				p.dragIsCenterY = partners.isCenterY
+				p.dragIsCenterZ = partners.isCenterZ
 				if pe.Modifiers.Contain(key.ModShift) {
 					if p.selectedVerts[hit] {
 						delete(p.selectedVerts, hit)
@@ -440,6 +464,11 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 					}
 				}
 			} else {
+				p.dragMirrorXIdx = -1
+				p.dragMirrorYIdx = -1
+				p.dragMirrorXYIdx = -1
+				p.dragIsCenterY = false
+				p.dragIsCenterZ = false
 				// Begin marquee drag-box multi-select on empty canvas space.
 				if !pe.Modifiers.Contain(key.ModShift) {
 					clear(p.selectedVerts)
@@ -450,7 +479,15 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 			}
 		case pointer.Drag:
 			if p.dragVert >= 0 {
-				updated := applyFreeformVertexDrag(sec, open, startDeg, endDeg, p.dragVert, yM, zM, p.xMirror, p.yMirror)
+				altHeld := pe.Modifiers.Contain(key.ModAlt)
+				partners := contourMirrorPartners{
+					xIdx:      p.dragMirrorXIdx,
+					yIdx:      p.dragMirrorYIdx,
+					xyIdx:     p.dragMirrorXYIdx,
+					isCenterY: p.dragIsCenterY,
+					isCenterZ: p.dragIsCenterZ,
+				}
+				updated := applyFreeformVertexDragWithPartners(sec, open, startDeg, endDeg, p.dragVert, yM, zM, p.xMirror && !altHeld, p.yMirror && !altHeld, &partners)
 				sec = updated
 				p.dragCurSec = cloneFuselageSection(updated)
 				p.dragDirty = true
@@ -487,6 +524,11 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 				}
 			}
 			p.dragVert = -1
+			p.dragMirrorXIdx = -1
+			p.dragMirrorYIdx = -1
+			p.dragMirrorXYIdx = -1
+			p.dragIsCenterY = false
+			p.dragIsCenterZ = false
 			p.dragDirty = false
 			p.dragPxPerM = 0
 			p.dragOrigPending = nil
@@ -502,6 +544,11 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 				}
 			}
 			p.dragVert = -1
+			p.dragMirrorXIdx = -1
+			p.dragMirrorYIdx = -1
+			p.dragMirrorXYIdx = -1
+			p.dragIsCenterY = false
+			p.dragIsCenterZ = false
 			p.dragDirty = false
 			p.dragPxPerM = 0
 			p.dragOrigPending = nil
@@ -566,6 +613,34 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 	hAxis.MoveTo(f32.Pt(0, cy))
 	hAxis.LineTo(f32.Pt(float32(sz.X), cy))
 	paint.FillShape(gtx.Ops, axisRed, clip.Stroke{Path: hAxis.End(), Width: 1.25}.Op())
+
+	// Subtle 2D canvas orientation axis tags: TOP (+Z), BTM (-Z), L (-Y), R (+Y)
+	axisLabelCol := th.Pal.TextMuted
+	drawCanvasAxisTag := func(txt string, px, py int) {
+		m := op.Record(gtx.Ops)
+		agtx := gtx
+		agtx.Constraints.Min = image.Point{}
+		agtx.Constraints.Max = image.Pt(sz.X-8, gtx.Dp(unit.Dp(18)))
+		d := layout.Inset{Left: unit.Dp(3), Right: unit.Dp(3)}.Layout(agtx, func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, txt)
+			lbl.TextSize = unit.Sp(12)
+			lbl.Font.Weight = font.SemiBold
+			lbl.Color = axisLabelCol
+			lbl.MaxLines = 1
+			return lbl.Layout(gtx)
+		})
+		c := m.Stop()
+		lx := clampInt(px, 4, max(4, sz.X-d.Size.X-4))
+		ly := clampInt(py, 4, max(4, sz.Y-d.Size.Y-4))
+		st := op.Offset(image.Pt(lx, ly)).Push(gtx.Ops)
+		paint.FillShape(gtx.Ops, bgCol, clip.UniformRRect(image.Rect(0, 0, d.Size.X, d.Size.Y), gtx.Dp(unit.Dp(2))).Op(gtx.Ops))
+		c.Add(gtx.Ops)
+		st.Pop()
+	}
+	drawCanvasAxisTag("TOP (+Z)", int(cx)+6, 4)
+	drawCanvasAxisTag("BTM (-Z)", int(cx)+6, sz.Y-gtx.Dp(unit.Dp(22)))
+	drawCanvasAxisTag("L (-Y)", 6, int(cy)-gtx.Dp(unit.Dp(18)))
+	drawCanvasAxisTag("R (+Y)", sz.X-gtx.Dp(unit.Dp(52)), int(cy)-gtx.Dp(unit.Dp(18)))
 
 	// Concentric origin reticle
 	for _, rad := range []int{6, 12} {
@@ -638,7 +713,7 @@ func (p *LoopEditorPanel) layoutInteractiveCanvas(gtx layout.Context, th *theme.
 		if i == p.dragVert {
 			r = 5
 			dotCol = magenta
-		} else if p.selectedVerts[i] {
+		} else if p.selectedVerts[i] || (p.ctrl != nil && p.ctrl.ActiveCSEVert == i) {
 			r = 5
 			dotCol = magenta
 		} else if i == p.hoverVert {
@@ -742,7 +817,7 @@ func (p *LoopEditorPanel) layoutStepperAndMirrorRow(gtx layout.Context, th *them
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				boxW := gtx.Dp(unit.Dp(52))
+				boxW := gtx.Dp(unit.Dp(86))
 				boxH := gtx.Dp(unit.Dp(30))
 				return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					rect := image.Rect(0, 0, boxW, boxH)
@@ -751,8 +826,8 @@ func (p *LoopEditorPanel) layoutStepperAndMirrorRow(gtx layout.Context, th *them
 					cgtx := gtx
 					cgtx.Constraints = layout.Exact(rect.Max)
 					layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, fmt.Sprintf("%d/%d", sIdx+1, nSta))
-						lbl.TextSize = unit.Sp(12.5)
+						lbl := material.Body2(th.Mat, fmt.Sprintf("%d/%d · %s", sIdx+1, nSta, stationEndLabel(sIdx, nSta)))
+						lbl.TextSize = unit.Sp(12)
 						lbl.Font.Weight = font.Bold
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextPrimary
@@ -1577,9 +1652,59 @@ func nearestLoopVertex(verts []f32.Point, pos f32.Point, maxDistPx float64) int 
 	return best
 }
 
+type contourMirrorPartners struct {
+	xIdx      int
+	yIdx      int
+	xyIdx     int
+	isCenterY bool
+	isCenterZ bool
+}
+
+func stationEndLabel(sIdx, nSta int) string {
+	if nSta <= 1 || sIdx <= 0 {
+		return "NOSE"
+	}
+	if sIdx >= nSta-1 {
+		return "AFT"
+	}
+	return "MID"
+}
+
+func captureContourMirrorPartners(pts [][2]float64, idx int) contourMirrorPartners {
+	p := contourMirrorPartners{xIdx: -1, yIdx: -1, xyIdx: -1}
+	if idx < 0 || idx >= len(pts) {
+		return p
+	}
+	maxHalf := 0.08
+	for _, pt := range pts {
+		maxHalf = math.Max(maxHalf, math.Max(math.Abs(pt[0]), math.Abs(pt[1])))
+	}
+	tol := math.Max(0.15, 0.25*maxHalf)
+	origY, origZ := pts[idx][0], pts[idx][1]
+	p.isCenterY = math.Abs(origY) <= 1e-3
+	p.isCenterZ = math.Abs(origZ) <= 1e-3
+	if !p.isCenterY {
+		p.xIdx = findMirrorContourIdxTol(pts, idx, -origY, origZ, tol)
+	}
+	if !p.isCenterZ {
+		p.yIdx = findMirrorContourIdxTol(pts, idx, origY, -origZ, tol)
+	}
+	if !p.isCenterY && !p.isCenterZ {
+		xy := findMirrorContourIdxTol(pts, idx, -origY, -origZ, tol)
+		if xy >= 0 && xy != p.xIdx && xy != p.yIdx {
+			p.xyIdx = xy
+		}
+	}
+	return p
+}
+
 // applyFreeformVertexDrag materializes sec.ContourYZ if needed, moves vertex idx
-// (and its X/Y mirrored counterparts when enabled), and updates Width/Height bounds.
+// (and its geometrically matched X/Y mirrored counterparts when enabled), and updates Width/Height bounds.
 func applyFreeformVertexDrag(sec model.FuselageSection, open bool, startDeg, endDeg float64, idx int, yM, zM float64, xMirror, yMirror bool) model.FuselageSection {
+	return applyFreeformVertexDragWithPartners(sec, open, startDeg, endDeg, idx, yM, zM, xMirror, yMirror, nil)
+}
+
+func applyFreeformVertexDragWithPartners(sec model.FuselageSection, open bool, startDeg, endDeg float64, idx int, yM, zM float64, xMirror, yMirror bool, partners *contourMirrorPartners) model.FuselageSection {
 	out := cloneFuselageSection(sec)
 	if len(out.ContourYZ) < 3 {
 		out.ContourYZ = loopEditorContourPoints(sec, open, startDeg, endDeg)
@@ -1589,44 +1714,33 @@ func applyFreeformVertexDrag(sec model.FuselageSection, open bool, startDeg, end
 		return out
 	}
 
+	var mp contourMirrorPartners
+	if partners != nil {
+		mp = *partners
+	} else {
+		mp = captureContourMirrorPartners(out.ContourYZ, idx)
+	}
+
 	yM = clampF64(yM, -2.5, 2.5)
 	zM = clampF64(zM, -2.25, 2.25)
-	origY, origZ := out.ContourYZ[idx][0], out.ContourYZ[idx][1]
 
-	if !open && n%2 == 0 {
-		xIdx := (n/2 - idx + n) % n
-		yIdx := (n - idx) % n
-		xyIdx := (n/2 + idx) % n
+	// Keep centerline vertices locked to the symmetry plane only when mirrored.
+	if xMirror && mp.isCenterY {
+		yM = 0
+	}
+	if yMirror && mp.isCenterZ {
+		zM = 0
+	}
 
-		// Keep centerline vertices locked to the symmetry plane when mirrored.
-		if xMirror && xIdx == idx {
-			yM = 0
-		}
-		if yMirror && yIdx == idx {
-			zM = 0
-		}
-		out.ContourYZ[idx] = [2]float64{yM, zM}
-		if xMirror && xIdx != idx {
-			out.ContourYZ[xIdx] = [2]float64{-yM, zM}
-		}
-		if yMirror && yIdx != idx {
-			out.ContourYZ[yIdx] = [2]float64{yM, -zM}
-		}
-		if xMirror && yMirror && xyIdx != idx && xyIdx != xIdx && xyIdx != yIdx {
-			out.ContourYZ[xyIdx] = [2]float64{-yM, -zM}
-		}
-	} else {
-		out.ContourYZ[idx] = [2]float64{yM, zM}
-		if xMirror {
-			if j := findMirrorContourIdx(out.ContourYZ, idx, -origY, origZ); j >= 0 {
-				out.ContourYZ[j] = [2]float64{-yM, zM}
-			}
-		}
-		if yMirror {
-			if j := findMirrorContourIdx(out.ContourYZ, idx, origY, -origZ); j >= 0 {
-				out.ContourYZ[j] = [2]float64{yM, -zM}
-			}
-		}
+	out.ContourYZ[idx] = [2]float64{yM, zM}
+	if xMirror && mp.xIdx >= 0 && mp.xIdx < n && mp.xIdx != idx {
+		out.ContourYZ[mp.xIdx] = [2]float64{-yM, zM}
+	}
+	if yMirror && mp.yIdx >= 0 && mp.yIdx < n && mp.yIdx != idx {
+		out.ContourYZ[mp.yIdx] = [2]float64{yM, -zM}
+	}
+	if xMirror && yMirror && mp.xyIdx >= 0 && mp.xyIdx < n && mp.xyIdx != idx && mp.xyIdx != mp.xIdx && mp.xyIdx != mp.yIdx {
+		out.ContourYZ[mp.xyIdx] = [2]float64{-yM, -zM}
 	}
 
 	minY, maxY := out.ContourYZ[0][0], out.ContourYZ[0][0]
@@ -1643,8 +1757,12 @@ func applyFreeformVertexDrag(sec model.FuselageSection, open bool, startDeg, end
 }
 
 func findMirrorContourIdx(pts [][2]float64, skipIdx int, targetY, targetZ float64) int {
+	return findMirrorContourIdxTol(pts, skipIdx, targetY, targetZ, 0.25)
+}
+
+func findMirrorContourIdxTol(pts [][2]float64, skipIdx int, targetY, targetZ, tol float64) int {
 	best := -1
-	bestD := 0.25
+	bestD := tol
 	for i, pt := range pts {
 		if i == skipIdx {
 			continue

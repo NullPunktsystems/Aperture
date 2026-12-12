@@ -21,6 +21,7 @@ import (
 	"gioui.org/widget/material"
 
 	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/aperture/pkg/model"
 	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
@@ -160,6 +161,9 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 	}
 	if p.ctrl.Viewport.EditWingNodes && !flightHUDActive {
 		p.drawWingNodeHandlesOverlay(gtx, th, cam, pal, physW, physH)
+	}
+	if !flightHUDActive {
+		p.drawFuselageStationRingsOverlay(gtx, th, cam, pal, physW, physH)
 	}
 	if (p.ctrl.Viewport.RulerActive || p.ctrl.ActiveTool == "measure") && !flightHUDActive {
 		p.drawRuler3DOverlay(gtx, th, cam, pal, physW, physH)
@@ -627,14 +631,58 @@ func (p *ViewportPanel) drawLiveOrientationCube(
 }
 
 const (
-	gizmoHitNone    = -1
-	gizmoHitAxisX   = 0
-	gizmoHitAxisY   = 1
-	gizmoHitAxisZ   = 2
-	gizmoHitPlaneXY = 3
-	gizmoHitPlaneXZ = 4
-	gizmoHitPlaneYZ = 5
+	gizmoHitNone     = -1
+	gizmoHitAxisX    = 0
+	gizmoHitAxisY    = 1
+	gizmoHitAxisZ    = 2
+	gizmoHitPlaneXY  = 3
+	gizmoHitPlaneXZ  = 4
+	gizmoHitPlaneYZ  = 5
+	gizmoHitAxisNegX = 6
+	gizmoHitAxisNegY = 7
+	gizmoHitAxisNegZ = 8
 )
+
+func isGizmoAxisHit(hit int) bool {
+	return (hit >= gizmoHitAxisX && hit <= gizmoHitAxisZ) || (hit >= gizmoHitAxisNegX && hit <= gizmoHitAxisNegZ)
+}
+
+func gizmoAxisDir(hit int, basis [3]math3d.Vec3) math3d.Vec3 {
+	switch hit {
+	case gizmoHitAxisX, gizmoHitAxisY, gizmoHitAxisZ:
+		return basis[hit]
+	case gizmoHitAxisNegX, gizmoHitAxisNegY, gizmoHitAxisNegZ:
+		return basis[hit-gizmoHitAxisNegX].Scale(-1)
+	default:
+		return math3d.Vec3{X: 1}
+	}
+}
+
+func gizmoAxisLabel(hit int) string {
+	switch hit {
+	case gizmoHitAxisX:
+		return "+X"
+	case gizmoHitAxisY:
+		return "+Y"
+	case gizmoHitAxisZ:
+		return "+Z"
+	case gizmoHitAxisNegX:
+		return "-X"
+	case gizmoHitAxisNegY:
+		return "-Y"
+	case gizmoHitAxisNegZ:
+		return "-Z"
+	default:
+		return "X"
+	}
+}
+
+func scaleHandleHitID(idx int) int {
+	if idx < 3 {
+		return idx
+	}
+	return gizmoHitAxisNegX + (idx - 3)
+}
 
 type activeGizmoGeometry struct {
 	valid    bool
@@ -646,9 +694,16 @@ type activeGizmoGeometry struct {
 	tipOK    [3]bool
 	badgePts [3]f32.Point
 	badgeOK  [3]bool
-	isScale  bool
-	isRotate bool
-	mode     string
+	// 6-handle directional scale geometry (0..2 = +X/+Y/+Z, 3..5 = -X/-Y/-Z -> hitIDs 6..8).
+	scaleBasePts  [6]f32.Point
+	scaleBaseOK   [6]bool
+	scaleTipPts   [6]f32.Point
+	scaleTipOK    [6]bool
+	scaleBadgePts [6]f32.Point
+	scaleBadgeOK  [6]bool
+	isScale       bool
+	isRotate      bool
+	mode          string
 }
 
 type gizmoPlaneQuad struct {
@@ -830,7 +885,111 @@ func (p *ViewportPanel) resolveActiveGizmoGeometry(cam camera.State, physW, phys
 			g.badgeOK[i] = true
 		}
 	}
+
+	if g.isScale {
+		boxCenter, half, okBounds := p.selectedPartBoundsForScale()
+		if !okBounds {
+			boxCenter = origin
+			half = [3]float64{axisLen * 0.25, axisLen * 0.25, axisLen * 0.25}
+		}
+		handleLen := clampF64(axisLen*0.58, 0.35, 1.35)
+		for k := 0; k < 6; k++ {
+			ax := k % 3
+			sign := 1.0
+			if k >= 3 {
+				sign = -1.0
+			}
+			dir := basis[ax].Scale(sign)
+			baseWorld := boxCenter.Add(dir.Scale(half[ax]))
+			tipWorld := baseWorld.Add(dir.Scale(handleLen))
+			bPt, bOK := projectWorldToScreen(cam, baseWorld, physW, physH)
+			tPt, tOK := projectWorldToScreen(cam, tipWorld, physW, physH)
+			if !bOK || !tOK {
+				continue
+			}
+			g.scaleBasePts[k] = bPt
+			g.scaleBaseOK[k] = true
+			g.scaleTipPts[k] = tPt
+			g.scaleTipOK[k] = true
+			dx := tPt.X - bPt.X
+			dy := tPt.Y - bPt.Y
+			d := float32(math.Hypot(float64(dx), float64(dy)))
+			if d > 4 {
+				nx, ny := dx/d, dy/d
+				g.scaleBadgePts[k] = f32.Pt(tPt.X+nx*16, tPt.Y+ny*16)
+				g.scaleBadgeOK[k] = true
+			} else {
+				g.scaleBadgePts[k] = tPt
+				g.scaleBadgeOK[k] = true
+			}
+		}
+	}
 	return g
+}
+
+func (p *ViewportPanel) selectedPartBoundsForScale() (math3d.Vec3, [3]float64, bool) {
+	if p == nil || p.ctrl == nil {
+		return math3d.Vec3{}, [3]float64{}, false
+	}
+	if p.ctrl.SelectedHardwareID != "" && p.ctrl.LiveHardware != nil {
+		if it := p.ctrl.LiveHardware.Find(p.ctrl.SelectedHardwareID); it != nil {
+			return it.PositionCAD, [3]float64{
+				math.Max(it.LengthM*0.5, 0.04),
+				math.Max(it.WidthM*0.5, 0.04),
+				math.Max(it.HeightM*0.5, 0.04),
+			}, true
+		}
+	}
+	cur := p.ctrl.Store.Snapshot()
+	if cur != nil && p.ctrl.SelectedComp > 0 {
+		sel := int(p.ctrl.SelectedComp)
+		nFus := len(cur.Geometry.Fuselages)
+		if sel <= nFus {
+			f := cur.Geometry.Fuselages[sel-1]
+			if len(f.Sections) > 0 {
+				minX, maxX := fuselageBoundsX(f)
+				minY, maxY := fuselageBoundsY(f)
+				minZ, maxZ := fuselageBoundsZ(f)
+				center := math3d.Vec3{
+					X: f.OriginCAD.X + 0.5*(minX+maxX),
+					Y: 0.5 * (minY + maxY),
+					Z: 0.5 * (minZ + maxZ),
+				}
+				half := [3]float64{
+					math.Max(0.5*(maxX-minX), 0.05),
+					math.Max(0.5*(maxY-minY), 0.05),
+					math.Max(0.5*(maxZ-minZ), 0.05),
+				}
+				return center, half, true
+			}
+		} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
+			w := cur.Geometry.Wings[wIdx]
+			if len(w.Sections) > 0 {
+				maxChord := 0.2
+				maxSpan := 0.2
+				for _, s := range w.Sections {
+					if s.Chord > maxChord {
+						maxChord = s.Chord
+					}
+					if s.SpanY > maxSpan {
+						maxSpan = s.SpanY
+					}
+				}
+				center := math3d.Vec3{
+					X: w.OriginCAD.X + maxChord*0.5,
+					Y: w.OriginCAD.Y,
+					Z: w.OriginCAD.Z,
+				}
+				halfY := maxSpan
+				if !w.Symmetric {
+					center.Y = w.OriginCAD.Y + maxSpan*0.5
+					halfY = maxSpan * 0.5
+				}
+				return center, [3]float64{maxChord * 0.5, math.Max(halfY, 0.05), math.Max(maxChord*0.08, 0.05)}, true
+			}
+		}
+	}
+	return math3d.Vec3{}, [3]float64{}, false
 }
 
 func (g activeGizmoGeometry) planeQuads(cam camera.State, physW, physH int) [3]gizmoPlaneQuad {
@@ -954,6 +1113,48 @@ func (p *ViewportPanel) hitTestActiveGizmo(cam camera.State, pos f32.Point, phys
 			}
 		}
 		return bestHit, bestHit >= 0
+	}
+
+	if g.isScale {
+		const scaleHitRadiusPx = 22.0
+		bestBadge := gizmoHitNone
+		bestBadgeDist := scaleHitRadiusPx + 1.0
+		for k := 0; k < 6; k++ {
+			if !g.scaleBadgeOK[k] {
+				continue
+			}
+			d := math.Hypot(px-float64(g.scaleBadgePts[k].X), py-float64(g.scaleBadgePts[k].Y))
+			if d <= scaleHitRadiusPx && (bestBadge < 0 || d < bestBadgeDist) {
+				bestBadge = scaleHandleHitID(k)
+				bestBadgeDist = d
+			}
+		}
+		if bestBadge >= 0 {
+			return bestBadge, true
+		}
+		bestAxis := gizmoHitNone
+		bestDist := scaleHitRadiusPx + 1.0
+		for k := 0; k < 6; k++ {
+			if !g.scaleBaseOK[k] || !g.scaleTipOK[k] {
+				continue
+			}
+			endPt := g.scaleTipPts[k]
+			if g.scaleBadgeOK[k] {
+				dx := g.scaleBadgePts[k].X - g.scaleBasePts[k].X
+				dy := g.scaleBadgePts[k].Y - g.scaleBasePts[k].Y
+				if L := float32(math.Hypot(float64(dx), float64(dy))); L > 1e-3 {
+					endPt = f32.Pt(g.scaleBadgePts[k].X+(dx/L)*12, g.scaleBadgePts[k].Y+(dy/L)*12)
+				} else {
+					endPt = g.scaleBadgePts[k]
+				}
+			}
+			d := pointToSegDist2D(px, py, float64(g.scaleBasePts[k].X), float64(g.scaleBasePts[k].Y), float64(endPt.X), float64(endPt.Y))
+			if d <= scaleHitRadiusPx && (bestAxis < 0 || d < bestDist) {
+				bestAxis = scaleHandleHitID(k)
+				bestDist = d
+			}
+		}
+		return bestAxis, bestAxis >= 0
 	}
 
 	// 1. Check circular X/Y/Z tip badges first so grabbing a badge always wins.
@@ -1136,32 +1337,65 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 			}
 		}
 
-		// Bold 5.0px (6.5px hovered/active) RGB shafts with 7.0px dark outline halo,
-		// sharp 18x12px solid vector cones, and 11px circular X/Y/Z tip handles.
-		for i, ax := range axes {
-			if !g.tipOK[i] {
-				continue
+		if g.isScale {
+			if hoverAxis != gizmoHitNone {
+				pointer.CursorGrab.Add(gtx.Ops)
 			}
-			tPt := g.tipPts[i]
-			hi := isHighlighted(i)
-			col := ax.col
-			strokeW := float32(5.0)
-			haloW := float32(7.0)
-			if hi {
-				col = ax.bright
-				strokeW = 6.5
-				haloW = 8.5
-			}
-			drawBoldGizmoArrow(gtx.Ops, oPt, tPt, col, haloCol, strokeW, haloW, g.isScale, hi)
-			if g.badgeOK[i] {
-				bc := g.badgePts[i]
-				badgeR := float32(11.0)
-				if hi {
-					badgeR = 12.5
+			for k := 0; k < 6; k++ {
+				if !g.scaleBaseOK[k] || !g.scaleTipOK[k] {
+					continue
 				}
-				drawFilledCircle(gtx.Ops, bc, badgeR+1.4, haloCol)
-				drawFilledCircle(gtx.Ops, bc, badgeR, col)
-				drawCenteredGizmoBadgeText(gtx, th, ax.label, bc, color.NRGBA{R: 0x0C, G: 0x0E, B: 0x10, A: 0xFF})
+				hitID := scaleHandleHitID(k)
+				ax := axes[k%3]
+				hi := isHighlighted(hitID)
+				col := ax.col
+				strokeW := float32(4.5)
+				haloW := float32(6.5)
+				if hi {
+					col = ax.bright
+					strokeW = 6.0
+					haloW = 8.0
+				}
+				drawBoldGizmoArrow(gtx.Ops, g.scaleBasePts[k], g.scaleTipPts[k], col, haloCol, strokeW, haloW, true, hi)
+				if g.scaleBadgeOK[k] {
+					bc := g.scaleBadgePts[k]
+					badgeR := float32(12.0)
+					if hi {
+						badgeR = 13.5
+					}
+					drawFilledCircle(gtx.Ops, bc, badgeR+1.4, haloCol)
+					drawFilledCircle(gtx.Ops, bc, badgeR, col)
+					drawCenteredGizmoBadgeText(gtx, th, gizmoAxisLabel(hitID), bc, color.NRGBA{R: 0x0C, G: 0x0E, B: 0x10, A: 0xFF})
+				}
+			}
+		} else {
+			// Bold 5.0px (6.5px hovered/active) RGB shafts with 7.0px dark outline halo,
+			// sharp 18x12px solid vector cones, and 11px circular X/Y/Z tip handles.
+			for i, ax := range axes {
+				if !g.tipOK[i] {
+					continue
+				}
+				tPt := g.tipPts[i]
+				hi := isHighlighted(i)
+				col := ax.col
+				strokeW := float32(5.0)
+				haloW := float32(7.0)
+				if hi {
+					col = ax.bright
+					strokeW = 6.5
+					haloW = 8.5
+				}
+				drawBoldGizmoArrow(gtx.Ops, oPt, tPt, col, haloCol, strokeW, haloW, false, hi)
+				if g.badgeOK[i] {
+					bc := g.badgePts[i]
+					badgeR := float32(11.0)
+					if hi {
+						badgeR = 12.5
+					}
+					drawFilledCircle(gtx.Ops, bc, badgeR+1.4, haloCol)
+					drawFilledCircle(gtx.Ops, bc, badgeR, col)
+					drawCenteredGizmoBadgeText(gtx, th, ax.label, bc, color.NRGBA{R: 0x0C, G: 0x0E, B: 0x10, A: 0xFF})
+				}
 			}
 		}
 	}
@@ -2290,4 +2524,227 @@ func drawCanvasTag(
 	paint.FillShape(gtx.Ops, pal.plateBorder, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
 	call.Add(gtx.Ops)
 	off.Pop()
+}
+
+// fuselageStationWorldPoints returns the 3D world-space contour points for station sIdx
+// of fuselage f, matching the exact vertex ordering of LoopEditorPanel.
+func fuselageStationWorldPoints(f model.FuselageSpec, sIdx int) ([]math3d.Vec3, bool) {
+	if sIdx < 0 || sIdx >= len(f.Sections) {
+		return nil, false
+	}
+	sec := f.Sections[sIdx]
+	open, startDeg, endDeg := f.EffectiveOpenArc(sec)
+	pts2D := loopEditorContourPoints(sec, open, startDeg, endDeg)
+	if len(pts2D) < 2 {
+		return nil, false
+	}
+	hasRot := f.RotationDeg.X != 0 || f.RotationDeg.Y != 0 || f.RotationDeg.Z != 0
+	var pivot math3d.Vec3
+	if hasRot {
+		s0 := f.Sections[0]
+		sLast := f.Sections[len(f.Sections)-1]
+		pivot = math3d.Vec3{
+			X: f.OriginCAD.X + 0.5*(s0.StationX+sLast.StationX),
+			Y: f.OriginCAD.Y,
+			Z: f.OriginCAD.Z + 0.5*(s0.CenterZ+sLast.CenterZ),
+		}
+	}
+	out := make([]math3d.Vec3, len(pts2D))
+	for i, pt := range pts2D {
+		w := math3d.Vec3{
+			X: f.OriginCAD.X + sec.StationX,
+			Y: f.OriginCAD.Y + pt[0],
+			Z: f.OriginCAD.Z + sec.CenterZ + pt[1],
+		}
+		if hasRot {
+			w = pivot.Add(rotateVec3EulerDeg(w.Sub(pivot), f.RotationDeg))
+		}
+		out[i] = w
+	}
+	return out, open
+}
+
+// drawFuselageStationRingsOverlay renders all fuselage station rings in 3D when a
+// fuselage is selected, highlighting the active station in Signal Orange with
+// TOP / L (-Y) / R (+Y) / STA end tags and the active/hovered 2D CSE vertex dot.
+func (p *ViewportPanel) drawFuselageStationRingsOverlay(
+	gtx layout.Context,
+	th *theme.Theme,
+	cam camera.State,
+	pal cadOverlayPalette,
+	physW, physH int,
+) {
+	cur := p.ctrl.Store.Snapshot()
+	if cur == nil || p.ctrl.SelectedComp == 0 {
+		return
+	}
+	sel := int(p.ctrl.SelectedComp)
+	if sel < 1 || sel > len(cur.Geometry.Fuselages) {
+		return
+	}
+	f := cur.Geometry.Fuselages[sel-1]
+	nSta := len(f.Sections)
+	if nSta == 0 {
+		return
+	}
+	activeSta := clampInt(p.ctrl.ActiveStation, 0, nSta-1)
+
+	inactiveCol := color.NRGBA{R: 0xD8, G: 0xE2, B: 0xEE, A: 0x58}
+	if !th.Dark {
+		inactiveCol = color.NRGBA{R: 0x2F, G: 0x39, B: 0x48, A: 0x58}
+	}
+	activeCol := pal.signalOrange
+	haloCol := color.NRGBA{R: 0x0C, G: 0x0E, B: 0x10, A: 0xB8}
+
+	strokeRing := func(pts []math3d.Vec3, open bool, col color.NRGBA, width float32) []f32.Point {
+		screenPts := make([]f32.Point, len(pts))
+		okPts := make([]bool, len(pts))
+		for i, w := range pts {
+			screenPts[i], okPts[i] = projectWorldToScreen(cam, w, physW, physH)
+		}
+		var path clip.Path
+		path.Begin(gtx.Ops)
+		hasSeg := false
+		for i := 0; i < len(pts); i++ {
+			next := i + 1
+			if next >= len(pts) {
+				if open {
+					break
+				}
+				next = 0
+			}
+			if !okPts[i] || !okPts[next] {
+				continue
+			}
+			path.MoveTo(screenPts[i])
+			path.LineTo(screenPts[next])
+			hasSeg = true
+		}
+		if hasSeg {
+			paint.FillShape(gtx.Ops, col, clip.Stroke{Path: path.End(), Width: width}.Op())
+		}
+		return screenPts
+	}
+
+	// Draw faint wireframe loops for all non-active stations first.
+	for sIdx := 0; sIdx < nSta; sIdx++ {
+		if sIdx == activeSta {
+			continue
+		}
+		pts, open := fuselageStationWorldPoints(f, sIdx)
+		if len(pts) < 2 {
+			continue
+		}
+		strokeRing(pts, open, inactiveCol, 1.2)
+	}
+
+	// Draw the active station ring in bold Signal Orange.
+	activePts, activeOpen := fuselageStationWorldPoints(f, activeSta)
+	if len(activePts) < 2 {
+		return
+	}
+	strokeRing(activePts, activeOpen, haloCol, 5.0)
+	activeScreen := strokeRing(activePts, activeOpen, activeCol, 3.2)
+
+	// Find TOP (+Z), L (-Y), R (+Y) anchor vertices on the active ring.
+	topIdx, leftIdx, rightIdx := 0, 0, 0
+	sec := f.Sections[activeSta]
+	open, startDeg, endDeg := f.EffectiveOpenArc(sec)
+	pts2D := loopEditorContourPoints(sec, open, startDeg, endDeg)
+	for i, pt := range pts2D {
+		if pt[1] > pts2D[topIdx][1] {
+			topIdx = i
+		}
+		if pt[0] < pts2D[leftIdx][0] {
+			leftIdx = i
+		}
+		if pt[0] > pts2D[rightIdx][0] {
+			rightIdx = i
+		}
+	}
+
+	if topIdx < len(activePts) {
+		if tp, ok := projectWorldToScreen(cam, activePts[topIdx], physW, physH); ok {
+			staLbl := fmt.Sprintf("STA %d/%d · %s", activeSta+1, nSta, stationEndLabel(activeSta, nSta))
+			drawCanvasTag(gtx, th, pal, staLbl, int(tp.X)-42, int(tp.Y)-44, activeCol, physW, physH)
+			drawCanvasTag(gtx, th, pal, "TOP", int(tp.X)-18, int(tp.Y)-22, pal.steelBlue, physW, physH)
+		}
+	}
+	if leftIdx < len(activePts) && leftIdx != topIdx {
+		if lp, ok := projectWorldToScreen(cam, activePts[leftIdx], physW, physH); ok {
+			drawCanvasTag(gtx, th, pal, "L (-Y)", int(lp.X)-52, int(lp.Y)-10, pal.amber, physW, physH)
+		}
+	}
+	if rightIdx < len(activePts) && rightIdx != topIdx && rightIdx != leftIdx {
+		if rp, ok := projectWorldToScreen(cam, activePts[rightIdx], physW, physH); ok {
+			drawCanvasTag(gtx, th, pal, "R (+Y)", int(rp.X)+8, int(rp.Y)-10, pal.amber, physW, physH)
+		}
+	}
+
+	// Highlight hovered / active 2D CSE vertex directly on the 3D active station ring.
+	drawVertMarker := func(vIdx int, isActive bool) {
+		if vIdx < 0 || vIdx >= len(activePts) || vIdx >= len(activeScreen) {
+			return
+		}
+		if pt, ok := projectWorldToScreen(cam, activePts[vIdx], physW, physH); ok {
+			if isActive {
+				drawFilledCircle(gtx.Ops, pt, 8.0, color.NRGBA{R: 0xE8, G: 0x6F, B: 0x3A, A: 0x70})
+				drawFilledCircle(gtx.Ops, pt, 5.2, activeCol)
+				drawFilledCircle(gtx.Ops, pt, 2.6, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF})
+			} else {
+				drawFilledCircle(gtx.Ops, pt, 6.5, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x60})
+				drawCircleStroke(gtx.Ops, pt, 5.0, activeCol, 2.0)
+			}
+		}
+	}
+	if p.ctrl.HoverCSEVert >= 0 && p.ctrl.HoverCSEVert != p.ctrl.ActiveCSEVert {
+		drawVertMarker(p.ctrl.HoverCSEVert, false)
+	}
+	if p.ctrl.ActiveCSEVert >= 0 {
+		drawVertMarker(p.ctrl.ActiveCSEVert, true)
+	}
+}
+
+// selectNearestFuselageStationAndVert projects all station rings of fuselage fIdx
+// to screen space, finds the nearest station and vertex to clickPos, and syncs
+// ActiveStation + ActiveCSEVert.
+func (p *ViewportPanel) selectNearestFuselageStationAndVert(fIdx int, clickPos f32.Point, physW, physH int) bool {
+	if p == nil || p.ctrl == nil || physW < 2 || physH < 2 {
+		return false
+	}
+	cur := p.ctrl.Store.Snapshot()
+	if cur == nil || fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
+		return false
+	}
+	f := cur.Geometry.Fuselages[fIdx]
+	if len(f.Sections) == 0 {
+		return false
+	}
+	bestSta := -1
+	bestVert := -1
+	bestDist := math.MaxFloat64
+	px, py := float64(clickPos.X), float64(clickPos.Y)
+	for sIdx := range f.Sections {
+		pts, _ := fuselageStationWorldPoints(f, sIdx)
+		for vIdx, w := range pts {
+			sp, ok := projectWorldToScreen(p.ctrl.Camera, w, physW, physH)
+			if !ok {
+				continue
+			}
+			d := math.Hypot(float64(sp.X)-px, float64(sp.Y)-py)
+			if d < bestDist {
+				bestDist = d
+				bestSta = sIdx
+				bestVert = vIdx
+			}
+		}
+	}
+	if bestSta < 0 {
+		return false
+	}
+	p.ctrl.ActiveStation = bestSta
+	p.ctrl.ActiveCSEVert = bestVert
+	p.ctrl.RebuildScene()
+	p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
+	return true
 }

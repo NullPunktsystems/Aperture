@@ -12,6 +12,7 @@ import (
 	"gioui.org/op"
 
 	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/aperture/pkg/model"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
 )
 
@@ -152,5 +153,182 @@ func TestLoopEditorVertexDragCoalescedPreviewAndSingleCommit(t *testing.T) {
 	}
 	if p.dragVert != -1 || p.dragHasPreview {
 		t.Fatalf("expected pointer.Cancel to reset drag state (dragVert=%d hasPreview=%v)", p.dragVert, p.dragHasPreview)
+	}
+}
+
+func makeTestCircularContour32(r float64) [][2]float64 {
+	const n = 32
+	pts := make([][2]float64, n)
+	for i := 0; i < n; i++ {
+		// Vertex 0 at TOP (+90 deg, Y=0, Z=+R), going CCW:
+		// 8 = Left (-R, 0), 16 = Bottom (0, -R), 24 = Right (+R, 0), 4 = Top-Left, 28 = Top-Right.
+		ang := math.Pi/2 + 2*math.Pi*float64(i)/float64(n)
+		pts[i] = [2]float64{r * math.Cos(ang), r * math.Sin(ang)}
+	}
+	return pts
+}
+
+func TestLoopEditor32VertCircularDragAndMirror(t *testing.T) {
+	basePts := makeTestCircularContour32(0.5)
+	baseSec := model.FuselageSection{
+		StationX:  0.0,
+		Width:     1.0,
+		Height:    1.0,
+		ContourYZ: append([][2]float64(nil), basePts...),
+	}
+
+	// 1. Drag vertex 24 (right equator) with xMirror=true:
+	//    Must move 24 outward, mirror ONLY vertex 8, and NEVER snap to Y=0.
+	outXM := applyFreeformVertexDrag(baseSec, false, 0, 360, 24, 1.1, 0.05, true, false)
+	if math.Abs(outXM.ContourYZ[24][0]-1.1) > 1e-9 || math.Abs(outXM.ContourYZ[24][1]-0.05) > 1e-9 {
+		t.Fatalf("xMirror drag v24: got (%.4f, %.4f), want (1.1, 0.05)", outXM.ContourYZ[24][0], outXM.ContourYZ[24][1])
+	}
+	if math.Abs(outXM.ContourYZ[8][0]-(-1.1)) > 1e-9 || math.Abs(outXM.ContourYZ[8][1]-0.05) > 1e-9 {
+		t.Fatalf("xMirror partner v8: got (%.4f, %.4f), want (-1.1, 0.05)", outXM.ContourYZ[8][0], outXM.ContourYZ[8][1])
+	}
+	for i := range basePts {
+		if i == 24 || i == 8 {
+			continue
+		}
+		if math.Abs(outXM.ContourYZ[i][0]-basePts[i][0]) > 1e-9 || math.Abs(outXM.ContourYZ[i][1]-basePts[i][1]) > 1e-9 {
+			t.Fatalf("xMirror drag v24 unexpectedly moved vertex %d", i)
+		}
+	}
+
+	// 2. Drag vertex 24 with xMirror=false: ONLY vertex 24 moves.
+	outSingle := applyFreeformVertexDrag(baseSec, false, 0, 360, 24, 1.2, 0.1, false, false)
+	if math.Abs(outSingle.ContourYZ[24][0]-1.2) > 1e-9 || math.Abs(outSingle.ContourYZ[24][1]-0.1) > 1e-9 {
+		t.Fatalf("single drag v24: got (%.4f, %.4f), want (1.2, 0.1)", outSingle.ContourYZ[24][0], outSingle.ContourYZ[24][1])
+	}
+	for i := range basePts {
+		if i == 24 {
+			continue
+		}
+		if math.Abs(outSingle.ContourYZ[i][0]-basePts[i][0]) > 1e-9 || math.Abs(outSingle.ContourYZ[i][1]-basePts[i][1]) > 1e-9 {
+			t.Fatalf("single drag v24 unexpectedly moved vertex %d", i)
+		}
+	}
+
+	// 3. Drag vertex 28 (top-right) with xMirror=true:
+	//    Must mirror ONLY vertex 4 (top-left) and NEVER vertex 20 (bottom-right).
+	out28 := applyFreeformVertexDrag(baseSec, false, 0, 360, 28, 0.9, 0.8, true, false)
+	if math.Abs(out28.ContourYZ[28][0]-0.9) > 1e-9 || math.Abs(out28.ContourYZ[28][1]-0.8) > 1e-9 {
+		t.Fatalf("xMirror drag v28: got (%.4f, %.4f), want (0.9, 0.8)", out28.ContourYZ[28][0], out28.ContourYZ[28][1])
+	}
+	if math.Abs(out28.ContourYZ[4][0]-(-0.9)) > 1e-9 || math.Abs(out28.ContourYZ[4][1]-0.8) > 1e-9 {
+		t.Fatalf("xMirror partner v4: got (%.4f, %.4f), want (-0.9, 0.8)", out28.ContourYZ[4][0], out28.ContourYZ[4][1])
+	}
+	if math.Abs(out28.ContourYZ[20][0]-basePts[20][0]) > 1e-9 || math.Abs(out28.ContourYZ[20][1]-basePts[20][1]) > 1e-9 {
+		t.Fatalf("xMirror drag v28 unexpectedly scrambled bottom-right vertex 20: got (%.4f, %.4f)", out28.ContourYZ[20][0], out28.ContourYZ[20][1])
+	}
+}
+
+func TestSingleSided6HandleFuselageScale(t *testing.T) {
+	orig := model.FuselageSpec{
+		Name: "Tube",
+		Sections: []model.FuselageSection{
+			{StationX: -0.6, Width: 1.0, Height: 1.0, CenterZ: 0.0, ContourYZ: makeTestCircularContour32(0.5)},
+			{StationX: 0.6, Width: 1.0, Height: 1.0, CenterZ: 0.0, ContourYZ: makeTestCircularContour32(0.5)},
+		},
+	}
+	minX0, maxX0 := fuselageBoundsX(orig)
+	minY0, maxY0 := fuselageBoundsY(orig)
+	minZ0, maxZ0 := fuselageBoundsZ(orig)
+	const q = 0.4
+
+	// +X (axis 0): anchor minX, move maxX by +q
+	outPX, ok := applyFuselageGizmoTransform(orig, 0, "scale", gizmoHitAxisX, q)
+	if !ok {
+		t.Fatalf("+X scale returned ok=false")
+	}
+	minX, maxX := fuselageBoundsX(outPX)
+	if math.Abs(minX-minX0) > 1e-6 || math.Abs(maxX-(maxX0+q)) > 1e-6 {
+		t.Fatalf("+X scale bounds: [%.6f, %.6f], want [%.6f, %.6f]", minX, maxX, minX0, maxX0+q)
+	}
+
+	// -X (axis 6): anchor maxX, move minX by -q
+	outNX, ok := applyFuselageGizmoTransform(orig, 0, "scale", gizmoHitAxisNegX, q)
+	if !ok {
+		t.Fatalf("-X scale returned ok=false")
+	}
+	minX, maxX = fuselageBoundsX(outNX)
+	if math.Abs(maxX-maxX0) > 1e-6 || math.Abs(minX-(minX0-q)) > 1e-6 {
+		t.Fatalf("-X scale bounds: [%.6f, %.6f], want [%.6f, %.6f]", minX, maxX, minX0-q, maxX0)
+	}
+
+	// +Y (axis 1): anchor minY, move maxY by +q
+	outPY, ok := applyFuselageGizmoTransform(orig, 0, "scale", gizmoHitAxisY, q)
+	if !ok {
+		t.Fatalf("+Y scale returned ok=false")
+	}
+	minY, maxY := fuselageBoundsY(outPY)
+	if math.Abs(minY-minY0) > 1e-6 || math.Abs(maxY-(maxY0+q)) > 1e-6 {
+		t.Fatalf("+Y scale bounds: [%.6f, %.6f], want [%.6f, %.6f]", minY, maxY, minY0, maxY0+q)
+	}
+
+	// -Y (axis 7): anchor maxY, move minY by -q
+	outNY, ok := applyFuselageGizmoTransform(orig, 0, "scale", gizmoHitAxisNegY, q)
+	if !ok {
+		t.Fatalf("-Y scale returned ok=false")
+	}
+	minY, maxY = fuselageBoundsY(outNY)
+	if math.Abs(maxY-maxY0) > 1e-6 || math.Abs(minY-(minY0-q)) > 1e-6 {
+		t.Fatalf("-Y scale bounds: [%.6f, %.6f], want [%.6f, %.6f]", minY, maxY, minY0-q, maxY0)
+	}
+
+	// +Z (axis 2): anchor minZ, move maxZ by +q
+	outPZ, ok := applyFuselageGizmoTransform(orig, 0, "scale", gizmoHitAxisZ, q)
+	if !ok {
+		t.Fatalf("+Z scale returned ok=false")
+	}
+	minZ, maxZ := fuselageBoundsZ(outPZ)
+	if math.Abs(minZ-minZ0) > 1e-6 || math.Abs(maxZ-(maxZ0+q)) > 1e-6 {
+		t.Fatalf("+Z scale bounds: [%.6f, %.6f], want [%.6f, %.6f]", minZ, maxZ, minZ0, maxZ0+q)
+	}
+
+	// -Z (axis 8): anchor maxZ, move minZ by -q
+	outNZ, ok := applyFuselageGizmoTransform(orig, 0, "scale", gizmoHitAxisNegZ, q)
+	if !ok {
+		t.Fatalf("-Z scale returned ok=false")
+	}
+	minZ, maxZ = fuselageBoundsZ(outNZ)
+	if math.Abs(maxZ-maxZ0) > 1e-6 || math.Abs(minZ-(minZ0-q)) > 1e-6 {
+		t.Fatalf("-Z scale bounds: [%.6f, %.6f], want [%.6f, %.6f]", minZ, maxZ, minZ0-q, maxZ0)
+	}
+}
+
+func TestStepActiveStationClamping(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController failed: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	m := ctrl.Store.Snapshot()
+	fIdx := ctrl.ActiveFuselageIndex(m)
+	if fIdx < 0 {
+		t.Fatalf("expected fuselage in default model")
+	}
+	nSta := len(m.Geometry.Fuselages[fIdx].Sections)
+	if nSta < 2 {
+		t.Fatalf("expected at least 2 stations, got %d", nSta)
+	}
+
+	ctrl.ActiveStation = 0
+	if ctrl.StepActiveStation(-1) {
+		t.Fatalf("expected StepActiveStation(-1) at 0 to clamp and return false")
+	}
+	if ctrl.ActiveStation != 0 {
+		t.Fatalf("expected ActiveStation=0, got %d", ctrl.ActiveStation)
+	}
+	if !ctrl.StepActiveStation(+1) || ctrl.ActiveStation != 1 {
+		t.Fatalf("expected StepActiveStation(+1) -> 1, got %d", ctrl.ActiveStation)
+	}
+	ctrl.ActiveStation = nSta - 1
+	if ctrl.StepActiveStation(+1) {
+		t.Fatalf("expected StepActiveStation(+1) at last station to clamp and return false")
+	}
+	if !ctrl.StepActiveStation(-1) || ctrl.ActiveStation != nSta-2 {
+		t.Fatalf("expected StepActiveStation(-1) -> %d, got %d", nSta-2, ctrl.ActiveStation)
 	}
 }

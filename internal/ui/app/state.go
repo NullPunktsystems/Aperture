@@ -354,6 +354,8 @@ type Controller struct {
 	ActiveStation     int     // Selected fuselage station index for 2D/3D cross-section loop
 	ActiveWingStation int     // Selected wing spanwise station index
 	ActiveGizmoAxis   int     // -1=none, 0=X, 1=Y, 2=Z
+	ActiveCSEVert     int     // Selected 2D Cross-Section Editor vertex index (-1=none)
+	HoverCSEVert      int     // Hovered 2D Cross-Section Editor vertex index (-1=none)
 
 	// Live 3D Hardware Packaging, Built-Up Mass/CG & Aero-Propulsive Coupling (pkg/hardware)
 	LiveHardware       *hardware.HardwareLayout
@@ -535,6 +537,8 @@ func NewControllerWithOptions(onInvalidate func(), opts ControllerOptions) (*Con
 		LiveHardware:    hardware.DefaultLayoutForModel(initial),
 		FuelFraction:    1.0,
 		ActiveGizmoAxis: -1,
+		ActiveCSEVert:   -1,
+		HoverCSEVert:    -1,
 		ShowLeftDock:    false,
 		ShowBottomDock:  false,
 		ShowRightDock:   true,
@@ -726,6 +730,45 @@ func (c *Controller) SetLoopEditorOpen(open bool) {
 // ToggleLoopEditor toggles the interactive 2D Cross-Section Loop Editor.
 func (c *Controller) ToggleLoopEditor() {
 	c.SetLoopEditorOpen(!c.ShowLoopEditor)
+}
+
+// StepActiveStation advances ActiveStation along the selected fuselage by delta
+// (-1 toward nose, +1 toward aft), clamps to [0, len(Sections)-1], and marks dirty.
+func (c *Controller) StepActiveStation(delta int) bool {
+	if c == nil || delta == 0 {
+		return false
+	}
+	cur := c.Store.Snapshot()
+	if cur == nil {
+		return false
+	}
+	fIdx := c.ActiveFuselageIndex(cur)
+	if fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
+		return false
+	}
+	nSta := len(cur.Geometry.Fuselages[fIdx].Sections)
+	if nSta <= 1 {
+		return false
+	}
+	idx := c.ActiveStation
+	if idx < 0 {
+		idx = 0
+	} else if idx >= nSta {
+		idx = nSta - 1
+	}
+	next := idx + delta
+	if next < 0 {
+		next = 0
+	} else if next >= nSta {
+		next = nSta - 1
+	}
+	if next == idx {
+		return false
+	}
+	c.ActiveStation = next
+	c.RebuildScene()
+	c.MarkDirty(DirtyLayout | DirtyCamera)
+	return true
 }
 
 // CommitEdit applies a reversible model.Command to Store and refreshes all live physics.

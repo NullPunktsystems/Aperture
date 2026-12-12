@@ -144,11 +144,12 @@ type ViewportPanel struct {
 	marqueeActive   bool
 	marqueeStart    f32.Point
 	marqueeEnd      f32.Point
-	gizmoAxis         int // -1 = none, 0=X, 1=Y, 2=Z, 3=XY, 4=XZ, 5=YZ
-	gizmoHoverAxis    int // -1 = none, 0..2 axes, 3..5 planes
+	gizmoAxis         int // -1 = none, 0..2 = +X/+Y/+Z, 3..5 = XY/XZ/YZ, 6..8 = -X/-Y/-Z
+	gizmoHoverAxis    int // -1 = none, 0..2 axes, 3..5 planes, 6..8 neg scale axes
 	gizmoComp         uint32
 	gizmoHWID         string
 	gizmoMode         string // "move" | "scale" | "rotate"
+	gizmoAltSymmetric bool   // Alt held during scale drag for symmetric center-scale
 	gizmoDragOrigin   math3d.Vec3
 	gizmoDragBasis    [3]math3d.Vec3
 	gizmoPlaneStart   math3d.Vec3
@@ -648,6 +649,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				}
 				p.dragging = true
 				p.gizmoAxis = -1
+				p.gizmoAltSymmetric = false
 				p.gizmoAccumM = 0
 				p.pressOnEmpty = false
 				p.dragMovedPx = 0
@@ -685,7 +687,14 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 						if axis, isGizmo := pick.IsGizmoComp(compID); isGizmo && hasSel {
 							p.beginGizmoDragAt(axis, pe.Position, physW, physH)
 						} else if compID != 0 {
+							alreadySelected := p.ctrl.SelectedComp == compID
 							p.SelectPickedComponent(compID)
+							if cur := p.ctrl.Store.Snapshot(); cur != nil {
+								sel := int(compID)
+								if sel >= 1 && sel <= len(cur.Geometry.Fuselages) && (alreadySelected || p.ctrl.ShowLoopEditor) {
+									p.selectNearestFuselageStationAndVert(sel-1, pe.Position, physW, physH)
+								}
+							}
 						} else {
 							p.pressOnEmpty = true
 						}
@@ -724,17 +733,19 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					}
 					p.lastPos = pe.Position
 					gizmoDragDirty = true
-				} else if p.gizmoAxis >= 0 && p.gizmoAxis <= 2 {
+				} else if isGizmoAxisHit(p.gizmoAxis) {
 					fine := pe.Modifiers.Contain(key.ModShift)
+					p.gizmoAltSymmetric = pe.Modifiers.Contain(key.ModAlt)
 					origin := p.gizmoDragOrigin
+					dir := gizmoAxisDir(p.gizmoAxis, p.gizmoDragBasis)
 					if p.gizmoMode == "rotate" {
-						dDeg := computeGizmoRingRotateDeg(p.ctrl.Camera, origin, p.gizmoDragBasis[p.gizmoAxis], p.lastPos, pe.Position, physW, physH, fine)
+						dDeg := computeGizmoRingRotateDeg(p.ctrl.Camera, origin, dir, p.lastPos, pe.Position, physW, physH, fine)
 						p.gizmoAccumM += dDeg / 25.0
 					} else {
 						deltaM := projectGizmoDirDelta(
 							p.ctrl.Camera,
 							origin,
-							p.gizmoDragBasis[p.gizmoAxis],
+							dir,
 							dxPx, dyPx,
 							physW, physH,
 							fine,
@@ -1075,7 +1086,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			f := cur.Geometry.Fuselages[fIdx]
 			sIdx := clampInt(c.ActiveStation, 0, len(f.Sections)-1)
 			sec := f.Sections[sIdx]
-			msg := fmt.Sprintf("Editing station: %d / %d  (X=%.2fm)", sIdx+1, len(f.Sections), sec.StationX)
+			msg := fmt.Sprintf("Editing station: %d / %d (X=%.2fm · %s) · ↑/↓ step", sIdx+1, len(f.Sections), sec.StationX, stationEndLabel(sIdx, len(f.Sections)))
 			macro := op.Record(gtx.Ops)
 			tgtx := gtx
 			tgtx.Constraints.Min = image.Point{}
@@ -2629,7 +2640,7 @@ func (p *ViewportPanel) beginGizmoDrag(axis int) {
 }
 
 func (p *ViewportPanel) beginGizmoDragAt(axis int, pos f32.Point, physW, physH int) {
-	if p.ctrl == nil || axis < 0 || axis > gizmoHitPlaneYZ {
+	if p.ctrl == nil || (!isGizmoAxisHit(axis) && (axis < gizmoHitPlaneXY || axis > gizmoHitPlaneYZ)) {
 		return
 	}
 	p.ctrl.CancelBackgroundRefresh()
@@ -2649,6 +2660,7 @@ func (p *ViewportPanel) beginGizmoDragAt(axis int, pos f32.Point, physW, physH i
 	}
 
 	p.gizmoAxis = axis
+	p.gizmoAltSymmetric = false
 	p.gizmoComp = p.ctrl.SelectedComp
 	p.gizmoHWID = p.ctrl.SelectedHardwareID
 	p.gizmoMode = p.activeGizmoMode()
@@ -2696,49 +2708,152 @@ func (p *ViewportPanel) beginGizmoDragAt(axis int, pos f32.Point, physW, physH i
 	p.ctrl.RebuildScene()
 }
 
+func fuselageBoundsX(f model.FuselageSpec) (float64, float64) {
+	minX, maxX := f.Sections[0].StationX, f.Sections[0].StationX
+	for _, s := range f.Sections[1:] {
+		if s.StationX < minX {
+			minX = s.StationX
+		}
+		if s.StationX > maxX {
+			maxX = s.StationX
+		}
+	}
+	return minX, maxX
+}
+
+func fuselageBoundsY(f model.FuselageSpec) (float64, float64) {
+	minY, maxY := math.Inf(1), math.Inf(-1)
+	for _, s := range f.Sections {
+		if len(s.ContourYZ) >= 3 {
+			for _, pt := range s.ContourYZ {
+				wy := f.OriginCAD.Y + pt[0]
+				if wy < minY {
+					minY = wy
+				}
+				if wy > maxY {
+					maxY = wy
+				}
+			}
+		} else {
+			lo := f.OriginCAD.Y - s.Width*0.5
+			hi := f.OriginCAD.Y + s.Width*0.5
+			if lo < minY {
+				minY = lo
+			}
+			if hi > maxY {
+				maxY = hi
+			}
+		}
+	}
+	if math.IsInf(minY, 1) {
+		return f.OriginCAD.Y - 0.04, f.OriginCAD.Y + 0.04
+	}
+	return minY, maxY
+}
+
+func fuselageBoundsZ(f model.FuselageSpec) (float64, float64) {
+	minZ, maxZ := math.Inf(1), math.Inf(-1)
+	for _, s := range f.Sections {
+		baseZ := f.OriginCAD.Z + s.CenterZ
+		if len(s.ContourYZ) >= 3 {
+			for _, pt := range s.ContourYZ {
+				wz := baseZ + pt[1]
+				if wz < minZ {
+					minZ = wz
+				}
+				if wz > maxZ {
+					maxZ = wz
+				}
+			}
+		} else {
+			lo := baseZ - s.Height*0.5
+			hi := baseZ + s.Height*0.5
+			if lo < minZ {
+				minZ = lo
+			}
+			if hi > maxZ {
+				maxZ = hi
+			}
+		}
+	}
+	if math.IsInf(minZ, 1) {
+		return f.OriginCAD.Z - 0.04, f.OriginCAD.Z + 0.04
+	}
+	return minZ, maxZ
+}
+
 func applyFuselageGizmoTransform(orig model.FuselageSpec, fIdx int, mode string, axis int, qVal float64) (model.FuselageSpec, bool) {
-	if math.Abs(qVal) < 1e-9 || axis < 0 || axis > 2 || len(orig.Sections) == 0 {
+	return applyFuselageGizmoTransformOpts(orig, fIdx, mode, axis, qVal, false)
+}
+
+func applyFuselageGizmoTransformOpts(orig model.FuselageSpec, fIdx int, mode string, axis int, qVal float64, symmetricScale bool) (model.FuselageSpec, bool) {
+	if math.Abs(qVal) < 1e-9 || !isGizmoAxisHit(axis) || len(orig.Sections) == 0 {
 		return orig, false
 	}
 	out := cloneFuselageSpec(orig)
 	switch mode {
 	case "scale":
 		switch axis {
-		case 0:
-			minX, maxX := out.Sections[0].StationX, out.Sections[len(out.Sections)-1].StationX
-			cx := 0.5 * (minX + maxX)
-			origLen := math.Max(maxX-minX, 0.2)
+		case gizmoHitAxisX, gizmoHitAxisNegX:
+			minX, maxX := fuselageBoundsX(orig)
+			origLen := math.Max(maxX-minX, 0.08)
 			newLen := math.Max(0.08, origLen+qVal)
 			factor := newLen / origLen
-			for i := range out.Sections {
-				out.Sections[i].StationX = cx + (orig.Sections[i].StationX-cx)*factor
-			}
-		case 1:
-			maxW := 0.08
-			for _, s := range orig.Sections {
-				if s.Width > maxW {
-					maxW = s.Width
+			if symmetricScale {
+				cx := 0.5 * (minX + maxX)
+				for i := range out.Sections {
+					out.Sections[i].StationX = cx + (orig.Sections[i].StationX-cx)*factor
+				}
+			} else if axis == gizmoHitAxisX {
+				// Anchor nose (minX); stretch only aft (+X).
+				for i := range out.Sections {
+					out.Sections[i].StationX = minX + (orig.Sections[i].StationX-minX)*factor
+				}
+			} else {
+				// Anchor aft (maxX); stretch only nose (-X).
+				for i := range out.Sections {
+					out.Sections[i].StationX = maxX - (maxX-orig.Sections[i].StationX)*factor
 				}
 			}
-			factor := math.Max(0.08, maxW+qVal) / maxW
+		case gizmoHitAxisY, gizmoHitAxisNegY:
+			minY, maxY := fuselageBoundsY(orig)
+			origW := math.Max(maxY-minY, 0.08)
+			newW := math.Max(0.08, origW+qVal)
+			factor := newW / origW
+			if !symmetricScale {
+				if axis == gizmoHitAxisY {
+					// Anchor left wall (minY); stretch only right (+Y).
+					out.OriginCAD.Y = minY + (orig.OriginCAD.Y-minY)*factor
+				} else {
+					// Anchor right wall (maxY); stretch only left (-Y).
+					out.OriginCAD.Y = maxY - (maxY-orig.OriginCAD.Y)*factor
+				}
+			}
 			for i := range out.Sections {
 				out.Sections[i].Width = math.Max(0.08, orig.Sections[i].Width*factor)
 				for k := range out.Sections[i].ContourYZ {
-					out.Sections[i].ContourYZ[k][0] *= factor
+					out.Sections[i].ContourYZ[k][0] = orig.Sections[i].ContourYZ[k][0] * factor
 				}
 			}
-		case 2:
-			maxH := 0.08
-			for _, s := range orig.Sections {
-				if s.Height > maxH {
-					maxH = s.Height
-				}
-			}
-			factor := math.Max(0.08, maxH+qVal) / maxH
+		case gizmoHitAxisZ, gizmoHitAxisNegZ:
+			minZ, maxZ := fuselageBoundsZ(orig)
+			origH := math.Max(maxZ-minZ, 0.08)
+			newH := math.Max(0.08, origH+qVal)
+			factor := newH / origH
 			for i := range out.Sections {
+				if !symmetricScale {
+					cz := orig.OriginCAD.Z + orig.Sections[i].CenterZ
+					if axis == gizmoHitAxisZ {
+						// Anchor bottom (minZ); stretch only top (+Z).
+						out.Sections[i].CenterZ = (minZ + (cz-minZ)*factor) - orig.OriginCAD.Z
+					} else {
+						// Anchor top (maxZ); stretch only bottom (-Z).
+						out.Sections[i].CenterZ = (maxZ - (maxZ-cz)*factor) - orig.OriginCAD.Z
+					}
+				}
 				out.Sections[i].Height = math.Max(0.08, orig.Sections[i].Height*factor)
 				for k := range out.Sections[i].ContourYZ {
-					out.Sections[i].ContourYZ[k][1] *= factor
+					out.Sections[i].ContourYZ[k][1] = orig.Sections[i].ContourYZ[k][1] * factor
 				}
 			}
 		}
@@ -2799,20 +2914,24 @@ func parseAirfoilThicknessRatio(code string) float64 {
 }
 
 func applyWingGizmoTransform(orig model.WingSpec, mode string, axis int, qVal float64) (model.WingSpec, bool) {
-	if math.Abs(qVal) < 1e-9 || axis < 0 || axis > 2 || len(orig.Sections) == 0 {
+	if math.Abs(qVal) < 1e-9 || !isGizmoAxisHit(axis) || len(orig.Sections) == 0 {
 		return orig, false
 	}
 	out := cloneWingSpec(orig)
 	switch mode {
 	case "scale":
 		switch axis {
-		case 0:
+		case gizmoHitAxisX, gizmoHitAxisNegX:
 			origRoot := math.Max(orig.Sections[0].Chord, 0.2)
-			factor := math.Max(0.05, origRoot+qVal) / origRoot
+			newRoot := math.Max(0.05, origRoot+qVal)
+			factor := newRoot / origRoot
+			if axis == gizmoHitAxisNegX {
+				out.OriginCAD.X = orig.OriginCAD.X - (newRoot - origRoot)
+			}
 			for i := range out.Sections {
 				out.Sections[i].Chord = math.Max(0.05, orig.Sections[i].Chord*factor)
 			}
-		case 1:
+		case gizmoHitAxisY, gizmoHitAxisNegY:
 			last := len(orig.Sections) - 1
 			origSpan := math.Max(orig.Sections[last].SpanY, 0.2)
 			factor := math.Max(0.05, origSpan+qVal) / origSpan
@@ -2825,7 +2944,7 @@ func applyWingGizmoTransform(orig model.WingSpec, mode string, axis int, qVal fl
 					out.Sections[i].SpanY = out.Sections[i-1].SpanY + 0.02
 				}
 			}
-		case 2:
+		case gizmoHitAxisZ, gizmoHitAxisNegZ:
 			for i := range out.Sections {
 				out.Sections[i].Airfoil = scaleAirfoilThickMax(orig.Sections[i].Airfoil, qVal)
 			}
@@ -2858,19 +2977,37 @@ func applyWingGizmoTransform(orig model.WingSpec, mode string, axis int, qVal fl
 }
 
 func applyHardwareGizmoTransform(orig hardware.HardwareItem, mode string, axis int, qVal float64) (hardware.HardwareItem, bool) {
-	if math.Abs(qVal) < 1e-9 || axis < 0 || axis > 2 {
+	if math.Abs(qVal) < 1e-9 || !isGizmoAxisHit(axis) {
 		return orig, false
 	}
 	out := orig
 	switch mode {
 	case "scale":
 		switch axis {
-		case 0:
-			out.LengthM = math.Max(0.05, orig.LengthM+qVal)
-		case 1:
-			out.WidthM = math.Max(0.05, orig.WidthM+qVal)
-		case 2:
-			out.HeightM = math.Max(0.05, orig.HeightM+qVal)
+		case gizmoHitAxisX:
+			newL := math.Max(0.05, orig.LengthM+qVal)
+			out.LengthM = newL
+			out.PositionCAD.X = orig.PositionCAD.X + 0.5*(newL-orig.LengthM)
+		case gizmoHitAxisNegX:
+			newL := math.Max(0.05, orig.LengthM+qVal)
+			out.LengthM = newL
+			out.PositionCAD.X = orig.PositionCAD.X - 0.5*(newL-orig.LengthM)
+		case gizmoHitAxisY:
+			newW := math.Max(0.05, orig.WidthM+qVal)
+			out.WidthM = newW
+			out.PositionCAD.Y = orig.PositionCAD.Y + 0.5*(newW-orig.WidthM)
+		case gizmoHitAxisNegY:
+			newW := math.Max(0.05, orig.WidthM+qVal)
+			out.WidthM = newW
+			out.PositionCAD.Y = orig.PositionCAD.Y - 0.5*(newW-orig.WidthM)
+		case gizmoHitAxisZ:
+			newH := math.Max(0.05, orig.HeightM+qVal)
+			out.HeightM = newH
+			out.PositionCAD.Z = orig.PositionCAD.Z + 0.5*(newH-orig.HeightM)
+		case gizmoHitAxisNegZ:
+			newH := math.Max(0.05, orig.HeightM+qVal)
+			out.HeightM = newH
+			out.PositionCAD.Z = orig.PositionCAD.Z - 0.5*(newH-orig.HeightM)
 		}
 		return out, true
 	case "rotate":
@@ -3056,7 +3193,7 @@ func (p *ViewportPanel) previewGizmoDrag() {
 		if err != nil {
 			return
 		}
-		next, ok := applyFuselageGizmoTransform(p.gizmoOrigFus, fIdx, p.gizmoMode, p.gizmoAxis, qVal)
+		next, ok := applyFuselageGizmoTransformOpts(p.gizmoOrigFus, fIdx, p.gizmoMode, p.gizmoAxis, qVal, p.gizmoAltSymmetric)
 		if ok {
 			clone.Geometry.Fuselages[fIdx] = next
 		} else {
@@ -3101,7 +3238,9 @@ func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 	// or committing ONE coalesced Undo command (Release). Never wipes Redo on Cancel!
 	p.restoreGizmoPreviewToOrig()
 
+	altSym := p.gizmoAltSymmetric
 	p.gizmoAxis = -1
+	p.gizmoAltSymmetric = false
 	p.gizmoComp = 0
 	p.gizmoHWID = ""
 	p.gizmoAccumM = 0
@@ -3181,8 +3320,8 @@ func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 				}
 			}
 		}
-	} else if commit && axis >= 0 && axis <= 2 {
-		axisName := [3]string{"X", "Y", "Z"}[axis]
+	} else if commit && isGizmoAxisHit(axis) {
+		axisName := gizmoAxisLabel(axis)
 		if hasHW && hwID != "" {
 			if next, ok := applyHardwareGizmoTransform(origHW, mode, axis, qVal); ok {
 				p.ctrl.UpdateHardwareItem(hwID, func(it *hardware.HardwareItem) {
@@ -3192,7 +3331,7 @@ func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 			}
 		} else if hasFus && comp > 0 {
 			fIdx := int(comp) - 1
-			if next, ok := applyFuselageGizmoTransform(origFus, fIdx, mode, axis, qVal); ok {
+			if next, ok := applyFuselageGizmoTransformOpts(origFus, fIdx, mode, axis, qVal, altSym); ok {
 				cmd := &model.FuncCommand{
 					CmdID: fmt.Sprintf("gizmo-%s-fus-%d-%s", mode, fIdx, axisName),
 					Desc:  fmt.Sprintf("%s %s along %s", strings.ToUpper(mode[:1])+mode[1:], origFus.Name, axisName),

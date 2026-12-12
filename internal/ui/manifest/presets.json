@@ -12,7 +12,7 @@
     "default_livery_name": "Bare Aerospace Alloy",
     "default_livery_scheme": "bare_metal",
     "default_component_materials": {
-      "fuselage": "tactical_ghost_gray"
+      "fuselage": "cad_primer_gray"
     },
     "propulsion": {
       "name": "FJ44-Class Light Trainer Turbofan",

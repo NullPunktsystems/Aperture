@@ -1220,6 +1220,8 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						key.Filter{Name: key.NameDeleteBackward},
 						key.Filter{Name: "F"},
 						key.Filter{Name: "X"},
+						key.Filter{Name: key.NameUpArrow},
+						key.Filter{Name: key.NameDownArrow},
 						key.Filter{Name: key.NameF5},
 						key.Filter{Name: key.NameEscape},
 					)
@@ -1304,6 +1306,14 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						case "R":
 							if ke.Modifiers == 0 && !ctrl.IsTextInputFocused() {
 								ctrl.SetGizmoTool("rotate")
+							}
+						case key.NameUpArrow:
+							if ke.Modifiers == 0 && !ctrl.IsTextInputFocused() {
+								ctrl.StepActiveStation(-1)
+							}
+						case key.NameDownArrow:
+							if ke.Modifiers == 0 && !ctrl.IsTextInputFocused() {
+								ctrl.StepActiveStation(+1)
 							}
 						case key.NameDeleteForward, key.NameDeleteBackward:
 							dispatchCommand("delete_selected")
