@@ -2,19 +2,11 @@ package panels
 
 import (
 	"context"
-	"image"
 	"path/filepath"
 	"strings"
 	"sync"
 
-	"gioui.org/font"
 	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
@@ -276,82 +268,4 @@ func toStartScreenEntries(entries []app.LocalProjectEntry) []startscreen.Project
 		}
 	}
 	return out
-}
-
-func industrialInput(gtx layout.Context, th *theme.Theme, ed *widget.Editor, hint string, heightDp int) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(heightDp))
-	w := gtx.Constraints.Max.X
-	border := th.Pal.BorderSubtle
-	if gtx.Focused(ed) {
-		border = th.Pal.AccentPrimary
-	}
-	rect := image.Rect(0, 0, w, h)
-	rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(2)))
-	paint.FillShape(gtx.Ops, th.Pal.BgCanvas, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-
-	egtx := gtx
-	egtx.Constraints = layout.Exact(rect.Max)
-	cStack := clip.Rect(rect).Push(gtx.Ops)
-	layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(egtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = 0
-			e := material.Editor(th.Mat, ed, hint)
-			e.TextSize = unit.Sp(12.5)
-			e.Color = th.Pal.TextPrimary
-			e.HintColor = th.Pal.TextMuted
-			return e.Layout(gtx)
-		})
-	})
-	cStack.Pop()
-	return layout.Dimensions{Size: rect.Max}
-}
-
-func industrialButton(
-	gtx layout.Context,
-	th *theme.Theme,
-	clk *widget.Clickable,
-	label string,
-	primary, disabled bool,
-	heightDp int,
-) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(heightDp))
-	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		bg := th.Pal.BgElevated
-		fg := th.Pal.TextPrimary
-		border := th.Pal.BorderStrong
-		if primary {
-			bg = th.Pal.AccentPrimary
-			fg = th.Mat.ContrastFg
-			border = th.Pal.AccentPrimary
-		} else if clk.Hovered() && !disabled {
-			bg = th.Pal.BgHover
-		}
-		if disabled {
-			bg = th.Pal.BgPanel
-			fg = th.Pal.TextMuted
-			border = th.Pal.BorderSubtle
-		}
-		macro := op.Record(gtx.Ops)
-		igtx := gtx
-		igtx.Constraints.Min = image.Pt(gtx.Constraints.Min.X, 0)
-		igtx.Constraints.Max.Y = h
-		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, label)
-			lbl.TextSize = unit.Sp(12.5)
-			lbl.Font.Weight = font.SemiBold
-			lbl.MaxLines = 1
-			lbl.Color = fg
-			return components.CenteredLabel(gtx, h, layout.Center, lbl)
-		})
-		call := macro.Stop()
-
-		w := max(dims.Size.X, gtx.Constraints.Min.X)
-		rect := image.Rect(0, 0, w, h)
-		rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(2)))
-		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-		call.Add(gtx.Ops)
-		return layout.Dimensions{Size: rect.Max}
-	})
 }

@@ -21,6 +21,14 @@ import (
 	"strings"
 )
 
+// ShouldDrawCSERingsOverlay reports whether 3D Cross-Section Loop station rings
+// and orientation badges (STA/FWD/TOP/L/R) should be drawn in the 3D viewport.
+// They are shown ONLY while the Cross-Section Loop 2D editor is open so they
+// never collide with the standard Translate/Rotate/Scale RGB transform gizmo.
+func ShouldDrawCSERingsOverlay(ctrl *app.Controller, flightHUDActive bool) bool {
+	return ctrl != nil && ctrl.ShowLoopEditor && !flightHUDActive
+}
+
 // layoutPartInspectHUD renders the machined Hover / Selected Part HUD badge top-left
 // showing: Part Name · Material · Mass kg · Station X.
 func (p *ViewportPanel) layoutPartInspectHUD(
