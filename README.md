@@ -4,6 +4,10 @@
 
 # Aperture
 
+<!-- LOC:START -->
+> **Codebase:** 184,938 lines of code (171,018 Go · 9,924 JSON · 3,623 Python · 373 Other) across 443 source files
+<!-- LOC:END -->
+
 **Native Go + Vulkan aircraft CAD, aerodynamics, stealth, 6-DOF flight, neural optimization, and ISO blueprint IDE.**
 
 Built in Go with Gio + Hardware Vulkan 4× MSAA (no Electron) · **154** OEM/ATA & open-data hardware parts (**35** embedded Blender 5.1.1 3D models) · **326** aerospace materials · **12** embedded GPU-trained neural models · **108** MCP tools · ASME Y14.5 / ISO 128 SVG blueprints

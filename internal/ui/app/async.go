@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ingeniumware/aperture/internal/ui/manifest"
 	"github.com/Ingeniumware/aperture/pkg/hardware"
 	"github.com/Ingeniumware/aperture/pkg/kinematics"
 	"github.com/Ingeniumware/gongjang-core/pkg/materials"
@@ -258,34 +259,48 @@ func (c *Controller) ActiveAircraftShortName() string {
 	st := c.Store
 	c.mu.RUnlock()
 
-	switch refID {
-	case "blank":
-		return "Custom Blank"
-	case "ref1_c172":
-		return "Cessna 172"
-	case "ref2_b747":
-		return "Boeing 747"
-	case "ref3_f16":
-		return "F-16 Fighter"
-	case "ref4_hale":
-		return "HALE UAV"
-	case "5thgen":
-		return "5th-Gen Stealth"
-	default:
-		if st != nil {
-			if snap := st.Snapshot(); snap != nil && strings.TrimSpace(snap.Meta.Name) != "" {
-				return conciseAircraftDisplayName(snap.Meta.Name)
-			}
-		}
-		if projName != "" {
-			return conciseAircraftDisplayName(projName)
-		}
-		return "Aircraft"
+	if preset, ok := manifest.FindPreset(refID); ok && preset.ShortName != "" {
+		return preset.ShortName
 	}
+	if st != nil {
+		if snap := st.Snapshot(); snap != nil && strings.TrimSpace(snap.Meta.Name) != "" {
+			return conciseAircraftDisplayName(snap.Meta.Name)
+		}
+	}
+	if projName != "" {
+		return conciseAircraftDisplayName(projName)
+	}
+	return "Aircraft"
 }
 
 func buildBlankStarterAircraft() *model.AircraftModel {
 	return kinematics.NewBlankAircraft("New Custom Aircraft", "fighter")
+}
+
+func isScratchOrOpenTubeCanvas(activeRef string, cur *model.AircraftModel) bool {
+	if activeRef == "" || activeRef == "blank" || !isBuiltInRefID(activeRef) {
+		return true
+	}
+	if cur == nil {
+		return false
+	}
+	for _, tag := range cur.Meta.Tags {
+		t := strings.ToLower(strings.TrimSpace(tag))
+		if t == "blank-scratch" || t == "custom" {
+			return true
+		}
+	}
+	nonCanopyCount := 0
+	for _, f := range cur.Geometry.Fuselages {
+		if f.IsCanopy() {
+			continue
+		}
+		nonCanopyCount++
+		if !(f.OpenNose && f.OpenAft) {
+			return false
+		}
+	}
+	return nonCanopyCount > 0
 }
 
 // buildMovingPartSceneMeshes syncs the live kinematics rig from UI sliders (or animation),
@@ -345,7 +360,7 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 	activeRef := strings.ToLower(strings.TrimSpace(c.ActiveRefID))
 	c.mu.Unlock()
 
-	isBlankCustom := activeRef == "" || activeRef == "blank" || activeRef == "custom"
+	isBlankCustom := isScratchOrOpenTubeCanvas(activeRef, cur)
 	hasExplicitCanopy := false
 	if cur != nil {
 		for _, f := range cur.Geometry.Fuselages {

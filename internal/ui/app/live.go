@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ingeniumware/aperture/internal/ui/manifest"
 	"github.com/Ingeniumware/aperture/pkg/aero/db"
 	"github.com/Ingeniumware/aperture/pkg/aero/highspeed"
 	"github.com/Ingeniumware/aperture/pkg/aero/l0"
@@ -118,48 +119,46 @@ type LiveBlueprintState struct {
 	LastExported string
 }
 
-// LoadReferenceAircraft switches the active workbench model to one of the 5
-// built-in validated reference aircraft ("ref1_c172", "ref2_b747", "ref3_f16", "ref4_hale", "5thgen")
+var refModelFactories = map[string]func() (*model.AircraftModel, error){
+	"blank": func() (*model.AircraftModel, error) {
+		return buildCleanBlankStarterAircraft(), nil
+	},
+	"ref1_c172": refdata.Ref1C172,
+	"ref2_b747": refdata.Ref2B747,
+	"ref3_f16":  refdata.Ref3F16,
+	"ref4_hale": refdata.Ref4HALE,
+	"5thgen":    radarbridge.Build5thGenStealthFighter,
+	"arrow-x1":  refdata.ArrowX1,
+}
+
+// LoadReferenceAircraft switches the active workbench model to one of the
+// built-in validated reference aircraft defined in internal/ui/manifest/presets.json
 // and recomputes all live physics subsystems.
 func (c *Controller) LoadReferenceAircraft(refID string) error {
-	var m *model.AircraftModel
-	var err error
-	defaultMach := 0.85
-	defaultRAM := "PEC"
-	switch refID {
-	case "blank", "new_blank":
-		refID = "blank"
-		defaultMach = 0.55
-		m = buildCleanBlankStarterAircraft()
-	case "ref1_c172", "c172":
-		refID = "ref1_c172"
-		defaultMach = 0.25
-		m, err = refdata.Ref1C172()
-	case "ref2_b747", "b747":
-		refID = "ref2_b747"
-		defaultMach = 0.85
-		m, err = refdata.Ref2B747()
-	case "ref4_hale", "hale":
-		refID = "ref4_hale"
-		defaultMach = 0.65
-		m, err = refdata.Ref4HALE()
-	case "5thgen", "ref5_5thgen":
-		refID = "5thgen"
-		defaultMach = 1.20
-		defaultRAM = "Ferrite"
-		m, err = radarbridge.Build5thGenStealthFighter()
-	case "arrow-x1", "arrow_x1", "arrow", "the_arrow", "the arrow":
-		refID = "arrow-x1"
-		defaultMach = 1.20
-		defaultRAM = "Ferrite"
-		m, err = refdata.ArrowX1()
-	default:
-		refID = "ref3_f16"
-		defaultMach = 0.85
-		m, err = refdata.Ref3F16()
+	preset, ok := manifest.FindPreset(refID)
+	if !ok {
+		preset, _ = manifest.FindPreset("ref3_f16")
 	}
+	canonicalID := preset.ID
+	if canonicalID == "" {
+		canonicalID = "ref3_f16"
+	}
+	factory, ok := refModelFactories[canonicalID]
+	if !ok {
+		factory = refdata.Ref3F16
+	}
+	m, err := factory()
 	if err != nil {
 		return err
+	}
+	refID = canonicalID
+	defaultMach := preset.DefaultMach
+	if defaultMach <= 0 {
+		defaultMach = 0.85
+	}
+	defaultRAM := preset.DefaultRAM
+	if defaultRAM == "" {
+		defaultRAM = "PEC"
 	}
 	store, err := model.NewStore(m)
 	if err != nil {
@@ -1355,57 +1354,53 @@ func engineCycleForAircraft(m *model.AircraftModel, refID string, hw *hardware.H
 			}, false
 		}
 	}
-	switch refID {
-	case "blank":
-		return prop.CycleConfig{
-			Name: "FJ44-Class Light Trainer Turbofan", Arch: prop.ArchSeparateTurbofan, Fuel: prop.FuelJetA,
-			Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.985},
-			Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.98, PiN: 0.985},
-			BypassNozzle:      prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.98, PiN: 0.985},
-			DesignMassFlowKgS: 28.0, BPR: 3.3, FPR: 1.65, OPR: 16.0, Tt4MaxK: 1380.0,
-		}, false
-	case "ref1_c172":
-		return prop.CycleConfig{Name: "Lycoming O-320 + McCauley BEMT Prop"}, true
-	case "ref2_b747":
-		return prop.CycleConfig{
-			Name: "JT9D-7A High-BPR Turbofan (x4)", Arch: prop.ArchSeparateTurbofan, Fuel: prop.FuelJetA,
-			Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.99},
-			Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.985, PiN: 0.99},
-			BypassNozzle:      prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.985, PiN: 0.99},
-			DesignMassFlowKgS: 680.0, BPR: 5.0, FPR: 1.58, OPR: 24.5, Tt4MaxK: 1580.0,
-		}, false
-	case "ref4_hale":
-		return prop.CycleConfig{
-			Name: "HALE High-Alt Turboprop", Arch: prop.ArchTurboprop, Fuel: prop.FuelJetA,
-			Inlet:             prop.InletSpec{Type: prop.InletSubsonic, PiDMax: 0.98},
-			Nozzle:            prop.NozzleSpec{Type: prop.NozzleConvergent, Cfg: 0.98, PiN: 0.98},
-			DesignMassFlowKgS: 4.5, OPR: 14.0, Tt4MaxK: 1380.0, PropEta: 0.82,
-		}, false
-	case "arrow-x1":
-		return prop.CycleConfig{
-			Name: "GE F414-GE-400 Low-BPR TVC AB Turbofan (x2)", Arch: prop.ArchMixedTurbofanAB, Fuel: prop.FuelJetA,
-			Inlet:             prop.InletSpec{Type: prop.InletMIL5008B, PiDMax: 0.97},
-			Nozzle:            prop.NozzleSpec{Type: prop.NozzleCD, Cfg: 0.985, PiN: 0.98, AreaRatioMax: 2.4},
-			DesignMassFlowKgS: 77.1, BPR: 0.25, FPR: 4.0, OPR: 30.0,
-			Tt4MaxK: 1850.0, Tt7MaxK: 2180.0, HasAfterburner: true,
-		}, false
-	case "5thgen":
-		return prop.CycleConfig{
-			Name: "F119-Class Low-BPR Supercruise AB Turbofan", Arch: prop.ArchMixedTurbofanAB, Fuel: prop.FuelJetA,
-			Inlet:             prop.InletSpec{Type: prop.InletMIL5008B, PiDMax: 0.97},
-			Nozzle:            prop.NozzleSpec{Type: prop.NozzleCD, Cfg: 0.985, PiN: 0.98, AreaRatioMax: 2.5},
-			DesignMassFlowKgS: 122.0, BPR: 0.25, FPR: 4.1, OPR: 34.0,
-			Tt4MaxK: 1850.0, Tt7MaxK: 2200.0, HasAfterburner: true,
-		}, false
-	default:
-		return prop.CycleConfig{
-			Name: "F100-PW-229 Low-BPR AB Fighter Turbofan", Arch: prop.ArchMixedTurbofanAB, Fuel: prop.FuelJetA,
-			Inlet:             prop.InletSpec{Type: prop.InletMIL5008B, PiDMax: 0.97},
-			Nozzle:            prop.NozzleSpec{Type: prop.NozzleCD, Cfg: 0.98, PiN: 0.98, AreaRatioMax: 2.3},
-			DesignMassFlowKgS: 112.0, BPR: 0.36, FPR: 3.8, OPR: 30.0,
-			Tt4MaxK: 1750.0, Tt7MaxK: 2150.0, HasAfterburner: true,
-		}, false
+	preset, ok := manifest.FindPreset(refID)
+	if !ok {
+		preset, _ = manifest.FindPreset("ref3_f16")
 	}
+	return cycleConfigFromPreset(preset.Propulsion)
+}
+
+func cycleConfigFromPreset(p manifest.PropulsionPreset) (prop.CycleConfig, bool) {
+	if p.IsPistonProp {
+		return prop.CycleConfig{Name: p.Name}, true
+	}
+	archMap := map[string]prop.EngineArch{
+		"separate_turbofan": prop.ArchSeparateTurbofan,
+		"mixed_turbofan_ab": prop.ArchMixedTurbofanAB,
+		"turboprop":         prop.ArchTurboprop,
+	}
+	inletMap := map[string]prop.InletType{
+		"subsonic":  prop.InletSubsonic,
+		"mil_5008b": prop.InletMIL5008B,
+	}
+	nozzleMap := map[string]prop.NozzleType{
+		"convergent": prop.NozzleConvergent,
+		"cd":         prop.NozzleCD,
+	}
+	cfg := prop.CycleConfig{
+		Name:              p.Name,
+		Arch:              archMap[p.Arch],
+		Fuel:              prop.FuelJetA,
+		Inlet:             prop.InletSpec{Type: inletMap[p.InletType], PiDMax: p.InletPiDMax},
+		Nozzle:            prop.NozzleSpec{Type: nozzleMap[p.NozzleType], Cfg: p.NozzleCfg, PiN: p.NozzlePiN, AreaRatioMax: p.NozzleAreaRatio},
+		DesignMassFlowKgS: p.DesignMassFlowKgS,
+		BPR:               p.BPR,
+		FPR:               p.FPR,
+		OPR:               p.OPR,
+		Tt4MaxK:           p.Tt4MaxK,
+		Tt7MaxK:           p.Tt7MaxK,
+		HasAfterburner:    p.HasAfterburner,
+		PropEta:           p.PropEta,
+	}
+	if p.BypassNozzleType != "" {
+		cfg.BypassNozzle = prop.NozzleSpec{
+			Type: nozzleMap[p.BypassNozzleType],
+			Cfg:  p.BypassNozzleCfg,
+			PiN:  p.BypassNozzlePiN,
+		}
+	}
+	return cfg, false
 }
 
 func computeLiveProp(m *model.AircraftModel, refID string, hw *hardware.HardwareLayout, mach, altM, pla float64) LivePropState {
@@ -2078,28 +2073,16 @@ func buildLiveRCSOverlay(meshBuf *scene.MeshBuffer, hotspotDBSM []float32) *scen
 }
 
 func defaultLiveryForRef(refID string, m *model.AircraftModel) *livery.LiverySpec {
-	var presetID string
-	switch strings.ToLower(strings.TrimSpace(refID)) {
-	case "", "blank", "new_blank", "custom":
-		return &livery.LiverySpec{
-			ID:         "blank",
-			Name:       "Bare Aerospace Alloy",
-			BaseScheme: "bare_metal",
-		}
-	case "arrow-x1", "arrow_x1", "arrow", "the_arrow", "the arrow":
+	preset, ok := manifest.FindPreset(refID)
+	if !ok {
+		preset, _ = manifest.FindPreset("blank")
+	}
+	if preset.LogoAsset == "arrow_fin_logo" {
 		liv := livery.ArrowX1Livery(refdata.ArrowFinLogoPNG())
 		return &liv
-	case "5thgen", "ref5_5thgen":
-		presetID = "have_glass_v"
-	case "ref3_f16", "f16":
-		presetID = "compass_ghost"
-	case "ref2_b747", "b747":
-		presetID = "commercial_airline"
-	case "ref1_c172", "c172", "ref4_hale", "hale":
-		presetID = "nasa_flight_test"
 	}
-	if presetID != "" {
-		if liv, ok := livery.PresetByID(presetID); ok {
+	if !preset.IsBlank && preset.DefaultLiveryID != "" {
+		if liv, found := livery.PresetByID(preset.DefaultLiveryID); found {
 			cp := liv.Clone()
 			// Strip low-res per-vertex decals on default presets so wing/tail/nacelle
 			// skins stay crisp; users can still add explicit decals in the Paint tab.
@@ -2107,10 +2090,27 @@ func defaultLiveryForRef(refID string, m *model.AircraftModel) *livery.LiverySpe
 			return &cp
 		}
 	}
+	compMats := make(map[string]string, len(preset.DefaultComponentMaterials))
+	for k, v := range preset.DefaultComponentMaterials {
+		compMats[k] = v
+	}
+	livID := preset.DefaultLiveryID
+	if livID == "" {
+		livID = "blank"
+	}
+	livName := preset.DefaultLiveryName
+	if livName == "" {
+		livName = "Bare Aerospace Alloy"
+	}
+	livScheme := preset.DefaultLiveryScheme
+	if livScheme == "" {
+		livScheme = "bare_metal"
+	}
 	return &livery.LiverySpec{
-		ID:         "blank",
-		Name:       "Bare Aerospace Alloy",
-		BaseScheme: "bare_metal",
+		ID:                 livID,
+		Name:               livName,
+		BaseScheme:         livScheme,
+		ComponentMaterials: compMats,
 	}
 }
 

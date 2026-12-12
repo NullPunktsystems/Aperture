@@ -25,6 +25,7 @@ import (
 
 	"github.com/Ingeniumware/aperture/internal/ui/app"
 	"github.com/Ingeniumware/aperture/internal/ui/assets"
+	"github.com/Ingeniumware/aperture/internal/ui/manifest"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
 	"github.com/Ingeniumware/gongjang-core/pkg/render/gpuvk"
@@ -42,21 +43,7 @@ const (
 	StartSectionQuickTest = 2
 )
 
-type quickTestRef struct {
-	ID     string
-	Name   string
-	Regime string
-	Notes  string
-}
-
-var quickTestRefs = []quickTestRef{
-	{ID: "arrow-x1", Name: "The Arrow (Arrow-X1)", Regime: "Supersonic / VLO", Notes: "Cranked-arrow delta stealth interceptor"},
-	{ID: "5thgen", Name: "5th-Gen Stealth", Regime: "Supersonic / VLO", Notes: "Low-RCS twin-tail fighter"},
-	{ID: "ref3_f16", Name: "F-16 Agile", Regime: "Mach 2.0 Fighter", Notes: "Blended wing-body baseline"},
-	{ID: "ref1_c172", Name: "Cessna 172", Regime: "Subsonic GA", Notes: "High-wing trainer"},
-	{ID: "ref2_b747", Name: "Boeing 747", Regime: "Transonic Widebody", Notes: "4-engine heavy transport"},
-	{ID: "ref4_hale", Name: "HALE UAV", Regime: "High-Altitude", Notes: "High-aspect endurance"},
-}
+var quickTestRefs = manifest.StartScreenPresets()
 
 // StartScreen renders Aperture's full-bleed industrial Project Manager and
 // zero-knowledge encrypted vault unlock / creation workflow in native Gio.
@@ -1359,7 +1346,7 @@ func (s *StartScreen) layoutQuickTestExplorer(gtx layout.Context, th *theme.Them
 	filter := strings.ToLower(strings.TrimSpace(s.filterEd.Text()))
 	type indexedRef struct {
 		origIdx int
-		ref     quickTestRef
+		ref     manifest.AircraftPreset
 	}
 	var filtered []indexedRef
 	for i, r := range quickTestRefs {

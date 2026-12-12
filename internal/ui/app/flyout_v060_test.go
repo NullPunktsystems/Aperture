@@ -116,3 +116,78 @@ func TestBlankProceduralFuselageRingsAndFlyoutTools(t *testing.T) {
 		t.Fatalf("unexpected wing fuel/control state: %+v", w)
 	}
 }
+
+func TestPureTubeHasZeroAutoCanopyMovingMeshes(t *testing.T) {
+	assertNoCanopyMovingMeshes := func(t *testing.T, ctrl *app.Controller) {
+		t.Helper()
+		sc := ctrl.Scene()
+		if sc == nil || sc.Primary == nil {
+			t.Fatal("expected non-nil scene primary mesh")
+		}
+		for _, mp := range sc.MovingParts {
+			switch mp.Role {
+			case "canopy", "arch_frame", "interior_tub", "glare_shield", "ejection_seat":
+				t.Errorf("unexpected auto-synthesized canopy moving mesh role %q on pure fuselage tube", mp.Role)
+			}
+		}
+	}
+
+	t.Run("blank_reference_plus_tube", func(t *testing.T) {
+		ctrl, err := app.NewController(nil)
+		if err != nil {
+			t.Fatalf("NewController failed: %v", err)
+		}
+		defer ctrl.CancelBackgroundRefresh()
+
+		if err := ctrl.LoadReferenceAircraft("blank"); err != nil {
+			t.Fatalf("LoadReferenceAircraft(blank) failed: %v", err)
+		}
+		ctrl.AddFuselagePrimitive()
+		assertNoCanopyMovingMeshes(t, ctrl)
+	})
+
+	t.Run("custom_project_name_plus_tube", func(t *testing.T) {
+		ctrl, err := app.NewController(nil)
+		if err != nil {
+			t.Fatalf("NewController failed: %v", err)
+		}
+		defer ctrl.CancelBackgroundRefresh()
+
+		if err := ctrl.SetModel(&model.AircraftModel{
+			Meta: model.AircraftMetadata{
+				ID:             "new_custom_aircraft",
+				Name:           "My Scratch Jet",
+				Classification: "fighter",
+			},
+		}); err != nil {
+			t.Fatalf("SetModel(custom) failed: %v", err)
+		}
+		ctrl.AddFuselagePrimitive()
+		assertNoCanopyMovingMeshes(t, ctrl)
+	})
+
+	t.Run("cleared_f16_plus_tube", func(t *testing.T) {
+		ctrl, err := app.NewController(nil)
+		if err != nil {
+			t.Fatalf("NewController failed: %v", err)
+		}
+		defer ctrl.CancelBackgroundRefresh()
+
+		if err := ctrl.LoadReferenceAircraft("ref3_f16"); err != nil {
+			t.Fatalf("LoadReferenceAircraft(ref3_f16) failed: %v", err)
+		}
+		cleared, err := ctrl.Store.Snapshot().Clone()
+		if err != nil {
+			t.Fatalf("Clone failed: %v", err)
+		}
+		cleared.Geometry.Fuselages = nil
+		cleared.Geometry.Wings = nil
+		cleared.Geometry.Nacelles = nil
+		cleared.Geometry.Controls = nil
+		if err := ctrl.SetModel(cleared); err != nil {
+			t.Fatalf("SetModel(cleared) failed: %v", err)
+		}
+		ctrl.AddFuselagePrimitive()
+		assertNoCanopyMovingMeshes(t, ctrl)
+	})
+}

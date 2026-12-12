@@ -1258,9 +1258,8 @@ func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID
 		rs.evalClosedRingInto(f.OriginCAD, 0, 0.0, nSeg, prev)
 		for i := 0; i < len(f.Sections)-1; i++ {
 			isHole := strings.EqualFold(f.Sections[i].PanelMaterial, "hole")
-			subs := baySubdivisions(f, f.Sections[i], f.Sections[i+1], i)
-			for sub := 1; sub <= subs; sub++ {
-				t := float64(sub) / float64(subs)
+			ts := closedBayParams(f, i)
+			for _, t := range ts {
 				rs.evalClosedRingInto(f.OriginCAD, i, t, nSeg, cur)
 				if !isHole {
 					for k := 0; k < nSeg; k++ {
@@ -1271,15 +1270,19 @@ func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID
 				prev, cur = cur, prev
 			}
 		}
-		if f.OpenNose {
-			appendFuselageEndShroud(mb, f, f.Sections[0], nSeg, false, compID, panelID)
+		if f.OpenNose && f.OpenAft {
+			appendOpenThroughTubeShrouds(mb, f, &rs, nSeg, compID, panelID)
 		} else {
-			appendClosedCap(mb, f, f.Sections[0], nSeg, false, compID, panelID)
-		}
-		if f.OpenAft {
-			appendFuselageEndShroud(mb, f, f.Sections[len(f.Sections)-1], nSeg, true, compID, panelID)
-		} else {
-			appendClosedCap(mb, f, f.Sections[len(f.Sections)-1], nSeg, true, compID, panelID)
+			if f.OpenNose {
+				appendFuselageEndShroud(mb, f, f.Sections[0], nSeg, false, compID, panelID)
+			} else {
+				appendClosedCap(mb, f, f.Sections[0], nSeg, false, compID, panelID)
+			}
+			if f.OpenAft {
+				appendFuselageEndShroud(mb, f, f.Sections[len(f.Sections)-1], nSeg, true, compID, panelID)
+			} else {
+				appendClosedCap(mb, f, f.Sections[len(f.Sections)-1], nSeg, true, compID, panelID)
+			}
 		}
 		return
 	}
@@ -1648,6 +1651,177 @@ func appendClosedCap(
 		}
 	}
 	*panelID++
+}
+
+func closedBayParams(f model.FuselageSpec, bayIdx int) []float64 {
+	subs := baySubdivisions(f, f.Sections[bayIdx], f.Sections[bayIdx+1], bayIdx)
+	ts := make([]float64, 0, subs+2)
+	addStartGuard := bayIdx == 0 && f.OpenNose
+	addEndGuard := bayIdx == len(f.Sections)-2 && f.OpenAft
+	if addStartGuard && 0.015 < 1.0/float64(subs) {
+		ts = append(ts, 0.015)
+	}
+	for sub := 1; sub <= subs; sub++ {
+		t := float64(sub) / float64(subs)
+		if addEndGuard && sub == subs && 0.985 > float64(subs-1)/float64(subs) {
+			ts = append(ts, 0.985)
+		}
+		ts = append(ts, t)
+	}
+	return ts
+}
+
+func insetClosedRing(outer []math3d.Vec3, centerY, centerZ, thick float64) []math3d.Vec3 {
+	inner := make([]math3d.Vec3, len(outer))
+	for k, p := range outer {
+		dy := p.Y - centerY
+		dz := p.Z - centerZ
+		rad := math.Hypot(dy, dz)
+		inset := math.Min(thick, rad*0.35)
+		yr, zr := dy, dz
+		if rad > 1e-6 && inset > 0 {
+			sc := (rad - inset) / rad
+			yr, zr = dy*sc, dz*sc
+		}
+		inner[k] = math3d.Vec3{
+			X: p.X,
+			Y: centerY + yr,
+			Z: centerZ + zr,
+		}
+	}
+	return inner
+}
+
+// appendOpenThroughTubeShrouds builds watertight aerodynamic nose and aft lips
+// bridged by a continuous end-to-end inner wall with zero interior gap.
+func appendOpenThroughTubeShrouds(
+	mb *MeshBuffer,
+	f model.FuselageSpec,
+	rs *fuselageRunSplines,
+	nSeg int,
+	compID uint32,
+	panelID *uint32,
+) {
+	s0 := f.Sections[0]
+	sLast := f.Sections[len(f.Sections)-1]
+	fusLen := math.Abs(sLast.StationX - s0.StationX)
+	if nSeg < 3 || fusLen < 0.04 {
+		return
+	}
+
+	clampThick := func(s model.FuselageSection, minT float64) float64 {
+		t := math.Max(f.ShellThicknessM, minT)
+		maxT := math.Min(s.Width, s.Height) * 0.14
+		if maxT > 0.01 && t > maxT {
+			t = maxT
+		}
+		return t
+	}
+	thickNose := clampThick(s0, 0.048)
+	thickAft := clampThick(sLast, 0.032)
+	lipLenNose := math.Min(thickNose*1.35, fusLen*0.18)
+	lipLenAft := math.Min(thickAft*1.35, fusLen*0.18)
+
+	xNose := f.OriginCAD.X + s0.StationX
+	xAft := f.OriginCAD.X + sLast.StationX
+	xNoseThroat := math.Min(xNose+lipLenNose*0.35, xAft-1e-3)
+	xAftThroat := math.Max(xAft+lipLenAft*0.08, xNoseThroat+1e-3)
+
+	type lipStep struct {
+		x         float64
+		insetFrac float64
+	}
+	buildLipRings := func(s model.FuselageSection, thick float64, steps []lipStep) [][]math3d.Vec3 {
+		yz := evalClosedSectionYZ(s, nSeg, fuselageHasContour(f))
+		rings := make([][]math3d.Vec3, len(steps))
+		for r := range steps {
+			rings[r] = make([]math3d.Vec3, nSeg)
+		}
+		for k := 0; k < nSeg; k++ {
+			y, z := yz[k][0], yz[k][1]
+			rad := math.Hypot(y, z)
+			insetLip := math.Min(thick, rad*0.35)
+			for r, st := range steps {
+				inset := insetLip * st.insetFrac
+				yr, zr := y, z
+				if rad > 1e-6 && inset > 0 {
+					sc := (rad - inset) / rad
+					yr, zr = y*sc, z*sc
+				}
+				rings[r][k] = math3d.Vec3{
+					X: st.x,
+					Y: f.OriginCAD.Y + yr,
+					Z: f.OriginCAD.Z + s.CenterZ + zr,
+				}
+			}
+		}
+		return rings
+	}
+
+	noseRings := buildLipRings(s0, thickNose, []lipStep{
+		{x: xNose, insetFrac: 0.0},
+		{x: xNose - lipLenNose*0.32, insetFrac: 0.18},
+		{x: xNose - lipLenNose*0.38, insetFrac: 0.58},
+		{x: xNose - lipLenNose*0.16, insetFrac: 0.92},
+		{x: xNoseThroat, insetFrac: 1.00},
+	})
+	for r := 0; r < len(noseRings)-1; r++ {
+		a, b := noseRings[r], noseRings[r+1]
+		for k := 0; k < nSeg; k++ {
+			kn := (k + 1) % nSeg
+			appendQuad(mb, a[kn], a[k], b[k], b[kn], compID, panelID)
+		}
+	}
+
+	aftRings := buildLipRings(sLast, thickAft, []lipStep{
+		{x: xAft, insetFrac: 0.0},
+		{x: xAft + lipLenAft*0.42, insetFrac: 0.42},
+		{x: xAft + lipLenAft*0.42, insetFrac: 0.78},
+		{x: xAftThroat, insetFrac: 1.00},
+	})
+	for r := 0; r < len(aftRings)-1; r++ {
+		a, b := aftRings[r], aftRings[r+1]
+		for k := 0; k < nSeg; k++ {
+			kn := (k + 1) % nSeg
+			appendQuad(mb, a[k], a[kn], b[kn], b[k], compID, panelID)
+		}
+	}
+
+	// Bridge continuously from nose inner throat through every interior station to aft inner throat.
+	prevIn := noseRings[len(noseRings)-1]
+	tmpOuter := make([]math3d.Vec3, nSeg)
+	for i := 0; i < len(f.Sections)-1; i++ {
+		if strings.EqualFold(f.Sections[i].PanelMaterial, "hole") {
+			continue
+		}
+		ts := closedBayParams(f, i)
+		for _, t := range ts {
+			rs.evalClosedRingInto(f.OriginCAD, i, t, nSeg, tmpOuter)
+			x := tmpOuter[0].X
+			if x <= xNoseThroat+1e-3 || x >= xAftThroat-1e-3 {
+				continue
+			}
+			u := (x - xNose) / fusLen
+			if u < 0 {
+				u = 0
+			} else if u > 1 {
+				u = 1
+			}
+			thick := thickNose + u*(thickAft-thickNose)
+			cz := f.OriginCAD.Z + rs.czSpline.evalBay(i, t)
+			curIn := insetClosedRing(tmpOuter, f.OriginCAD.Y, cz, thick)
+			for k := 0; k < nSeg; k++ {
+				kn := (k + 1) % nSeg
+				appendQuad(mb, prevIn[kn], prevIn[k], curIn[k], curIn[kn], compID, panelID)
+			}
+			prevIn = curIn
+		}
+	}
+	aftThroat := aftRings[len(aftRings)-1]
+	for k := 0; k < nSeg; k++ {
+		kn := (k + 1) % nSeg
+		appendQuad(mb, prevIn[kn], prevIn[k], aftThroat[k], aftThroat[kn], compID, panelID)
+	}
 }
 
 // appendFuselageEndShroud lofts an aerodynamic multi-step lip (smooth rounded

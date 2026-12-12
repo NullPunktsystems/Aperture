@@ -838,3 +838,77 @@ func TestControlSurfaceAerodynamicSigns3D(t *testing.T) {
 		}
 	})
 }
+
+func TestBlankScratchTubeHasNoAutoCanopy(t *testing.T) {
+	t.Parallel()
+
+	makeOpenTube := func() model.FuselageSpec {
+		pts := make([][2]float64, 32)
+		for i := range 32 {
+			ang := 2.0 * math.Pi * float64(i) / 32.0
+			pts[i] = [2]float64{0.6 * math.Cos(ang), 0.6 * math.Sin(ang)}
+		}
+		return model.FuselageSpec{
+			ID:       "fuselage-1",
+			Name:     "Fuselage 1 (32v Open Ring)",
+			Role:     "fuselage",
+			OpenNose: true,
+			OpenAft:  true,
+			Sections: []model.FuselageSection{
+				{StationX: -0.6, Width: 1.2, Height: 1.2, Shape: "ellipse", ContourYZ: pts},
+				{StationX: 0.6, Width: 1.2, Height: 1.2, Shape: "ellipse", ContourYZ: pts},
+			},
+		}
+	}
+
+	cases := []struct {
+		name  string
+		build func() *model.AircraftModel
+	}{
+		{
+			name: "blank_scratch_with_open_tube",
+			build: func() *model.AircraftModel {
+				m := kinematics.NewBlankAircraft("Pure Tube Test", "fighter")
+				m.Geometry.Fuselages = []model.FuselageSpec{makeOpenTube()}
+				return m
+			},
+		},
+		{
+			name: "untagged_model_with_only_open_tube",
+			build: func() *model.AircraftModel {
+				return &model.AircraftModel{
+					Schema: model.SchemaAircraft,
+					Meta: model.AircraftMetadata{
+						ID:             "ref3_f16",
+						Name:           "Cleared Preset Tube",
+						Classification: "fighter",
+						Tags:           []string{"fighter", "stealth"},
+					},
+					Geometry: model.GeometryTree{
+						Fuselages: []model.FuselageSpec{makeOpenTube()},
+					},
+				}
+			},
+		},
+	}
+
+	forbidden := map[kinematics.PartKind]bool{
+		kinematics.KindCanopy:         true,
+		kinematics.KindLandingGear:    true,
+		kinematics.KindWeaponsBayDoor: true,
+		kinematics.KindSpeedbrake:     true,
+		kinematics.KindTVCNozzle:      true,
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rig := kinematics.DefaultRigForModel(tc.build())
+			for _, p := range rig.Parts {
+				if forbidden[p.Kind] {
+					t.Errorf("unexpected auto-synthesized %q part (%q) on pure tube model", p.Kind, p.ID)
+				}
+			}
+		})
+	}
+}

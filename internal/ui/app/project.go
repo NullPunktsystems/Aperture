@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ingeniumware/aperture/internal/ui/manifest"
 	"github.com/Ingeniumware/aperture/pkg/hardware"
 	"github.com/Ingeniumware/aperture/pkg/kinematics"
 	"github.com/Ingeniumware/aperture/pkg/livery"
@@ -169,12 +170,7 @@ func (c *Controller) replaceVaultSecretLocked(next *storage.SecretBuf) {
 }
 
 func isBuiltInRefID(id string) bool {
-	switch strings.ToLower(strings.TrimSpace(id)) {
-	case "blank", "ref1_c172", "ref2_b747", "ref3_f16", "ref4_hale", "5thgen":
-		return true
-	default:
-		return false
-	}
+	return manifest.IsBuiltInRefID(id)
 }
 
 func customRefIDForModel(m *model.AircraftModel) string {

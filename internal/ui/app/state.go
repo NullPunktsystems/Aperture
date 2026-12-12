@@ -1063,6 +1063,9 @@ func (c *Controller) RebuildScene() {
 	var liv *livery.LiverySpec
 	if c.ActiveLivery != nil {
 		cp := c.ActiveLivery.Clone()
+		if cp.ID == "blank" && len(cp.ComponentMaterials) > 0 {
+			cp.ID = "blank_alloy"
+		}
 		liv = &cp
 	}
 	liveFlyActive := c.LiveFly.Initialized

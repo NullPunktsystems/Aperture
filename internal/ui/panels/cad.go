@@ -17,6 +17,7 @@ import (
 	"gioui.org/widget/material"
 
 	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/aperture/internal/ui/manifest"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/dock"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
@@ -1312,42 +1313,33 @@ func (p *PropertyInspectorPanel) paintTabRows(gtx layout.Context, th *theme.Them
 		}
 	}
 
-	presets := [6]struct{ id, lbl string }{
-		{"have_glass_v", "Have Glass V"},
-		{"compass_ghost", "Compass Ghost"},
-		{"raptor_metallic", "Raptor LO"},
-		{"nasa_flight_test", "Flight-Test"},
-		{"factory_primer", "Primer"},
-		{"commercial_airline", "Airline"},
-	}
+	presets := manifest.Liveries()
 
 	return []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.Card(gtx, th, "Livery ("+activeName+")", func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-								toggleBtn(gtx, th, &p.presetClicks[0], presets[0].lbl, activeID == presets[0].id, func() { p.ctrl.ApplyLiveryPreset(presets[0].id) }),
-								toggleBtn(gtx, th, &p.presetClicks[1], presets[1].lbl, activeID == presets[1].id, func() { p.ctrl.ApplyLiveryPreset(presets[1].id) }),
-							)
+				var rows []layout.FlexChild
+				for i := 0; i < len(presets) && i < len(p.presetClicks); i += 2 {
+					i0, i1 := i, i+1
+					isLast := i+2 >= len(presets) || i+2 >= len(p.presetClicks)
+					rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						bottom := unit.Dp(4)
+						if isLast {
+							bottom = 0
+						}
+						return layout.Inset{Bottom: bottom}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							var cols []layout.FlexChild
+							p0 := presets[i0]
+							cols = append(cols, toggleBtn(gtx, th, &p.presetClicks[i0], p0.ShortLabel, activeID == p0.ID, func() { p.ctrl.ApplyLiveryPreset(p0.ID) }))
+							if i1 < len(presets) && i1 < len(p.presetClicks) {
+								p1 := presets[i1]
+								cols = append(cols, toggleBtn(gtx, th, &p.presetClicks[i1], p1.ShortLabel, activeID == p1.ID, func() { p.ctrl.ApplyLiveryPreset(p1.ID) }))
+							}
+							return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, cols...)
 						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-								toggleBtn(gtx, th, &p.presetClicks[2], presets[2].lbl, activeID == presets[2].id, func() { p.ctrl.ApplyLiveryPreset(presets[2].id) }),
-								toggleBtn(gtx, th, &p.presetClicks[3], presets[3].lbl, activeID == presets[3].id, func() { p.ctrl.ApplyLiveryPreset(presets[3].id) }),
-							)
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-							toggleBtn(gtx, th, &p.presetClicks[4], presets[4].lbl, activeID == presets[4].id, func() { p.ctrl.ApplyLiveryPreset(presets[4].id) }),
-							toggleBtn(gtx, th, &p.presetClicks[5], presets[5].lbl, activeID == presets[5].id, func() { p.ctrl.ApplyLiveryPreset(presets[5].id) }),
-						)
-					}),
-				)
+					}))
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {

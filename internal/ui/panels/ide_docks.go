@@ -17,6 +17,7 @@ import (
 	"gioui.org/widget/material"
 
 	"github.com/Ingeniumware/aperture/internal/ui/app"
+	"github.com/Ingeniumware/aperture/internal/ui/manifest"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/dock"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/schema"
@@ -3023,14 +3024,7 @@ func (p *IDEPropertyGridPanel) layoutMaterial(gtx layout.Context, th *theme.Them
 		}
 	}
 
-	presets := []struct{ id, lbl string }{
-		{"have_glass_v", "Have Glass V (RAM)"},
-		{"compass_ghost", "Compass Ghost Gray"},
-		{"raptor_metallic", "Raptor LO Metallic"},
-		{"nasa_flight_test", "NASA Flight-Test"},
-		{"factory_primer", "Factory Primer"},
-		{"commercial_airline", "Commercial Airline"},
-	}
+	presets := manifest.Liveries()
 
 	var rows []func(gtx layout.Context) layout.Dimensions
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
@@ -3039,8 +3033,8 @@ func (p *IDEPropertyGridPanel) layoutMaterial(gtx layout.Context, th *theme.Them
 	for _, pr := range presets {
 		preset := pr
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			return components.TreeRow(gtx, th, p.click("liv_"+preset.id), 0, false, false, activeID == preset.id, "LIV", preset.lbl, "", func() {
-				p.ctrl.ApplyLiveryPreset(preset.id)
+			return components.TreeRow(gtx, th, p.click("liv_"+preset.ID), 0, false, false, activeID == preset.ID, "LIV", preset.Label, "", func() {
+				p.ctrl.ApplyLiveryPreset(preset.ID)
 			})
 		})
 	}

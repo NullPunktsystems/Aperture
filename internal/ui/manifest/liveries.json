@@ -1,0 +1,32 @@
+[
+  {
+    "id": "have_glass_v",
+    "label": "Have Glass V (RAM)",
+    "short_label": "Have Glass V"
+  },
+  {
+    "id": "compass_ghost",
+    "label": "Compass Ghost Gray",
+    "short_label": "Compass Ghost"
+  },
+  {
+    "id": "raptor_metallic",
+    "label": "Raptor LO Metallic",
+    "short_label": "Raptor LO"
+  },
+  {
+    "id": "nasa_flight_test",
+    "label": "NASA Flight-Test",
+    "short_label": "Flight-Test"
+  },
+  {
+    "id": "factory_primer",
+    "label": "Factory Primer",
+    "short_label": "Primer"
+  },
+  {
+    "id": "commercial_airline",
+    "label": "Commercial Airline",
+    "short_label": "Airline"
+  }
+]

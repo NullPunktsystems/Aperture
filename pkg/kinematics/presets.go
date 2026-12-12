@@ -175,9 +175,10 @@ func DefaultRigForModel(m *model.AircraftModel) *RigState {
 	}
 
 	hasFuselage := len(m.Geometry.Fuselages) > 0
+	synthesizeFuselageParts := hasFuselage && !isScratchOrOpenTubeModel(m)
 
-	// 2. Tricycle Landing Gear (nose gear + symmetric main gear) — only when a fuselage exists.
-	if hasFuselage {
+	// 2. Tricycle Landing Gear (nose gear + symmetric main gear) — only on non-scratch reference airframes.
+	if synthesizeFuselageParts {
 		strutLen := clampRange(0.085*fInfo.length, 0.55, 3.2)
 		noseWheelR := clampRange(0.22*strutLen, 0.14, 0.65)
 		mainWheelR := clampRange(0.27*strutLen, 0.18, 0.80)
@@ -248,7 +249,7 @@ func DefaultRigForModel(m *model.AircraftModel) *RigState {
 
 	// 4. Fighter / Stealth specific mechanisms: weapons bay doors, TVC nozzle, speedbrake, swing-wing.
 	if fighter {
-		if hasFuselage {
+		if synthesizeFuselageParts {
 			// Twin sawtooth stealth weapons bay doors cleanly between nose gear and main gear.
 			bayStartX := fInfo.xMin + 0.31*fInfo.length
 			bayLen := clampRange(0.19*fInfo.length, 1.8, 4.4)
@@ -496,6 +497,29 @@ func hasAnyKindOnParent(rig *RigState, parentID string, kinds ...PartKind) bool 
 		}
 	}
 	return false
+}
+
+func isScratchOrOpenTubeModel(m *model.AircraftModel) bool {
+	if m == nil {
+		return false
+	}
+	for _, tag := range m.Meta.Tags {
+		t := strings.ToLower(strings.TrimSpace(tag))
+		if t == "blank-scratch" || t == "custom" {
+			return true
+		}
+	}
+	nonCanopyCount := 0
+	for _, f := range m.Geometry.Fuselages {
+		if f.IsCanopy() {
+			continue
+		}
+		nonCanopyCount++
+		if !(f.OpenNose && f.OpenAft) {
+			return false
+		}
+	}
+	return nonCanopyCount > 0
 }
 
 func isFighterModel(m *model.AircraftModel) bool {

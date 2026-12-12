@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Ingeniumware/aperture/internal/ui/manifest"
 	"github.com/Ingeniumware/aperture/pkg/airframevcs"
 	"github.com/Ingeniumware/aperture/pkg/hardware"
 	"github.com/Ingeniumware/aperture/pkg/model"
@@ -546,9 +547,10 @@ func (c *Controller) LoadWorkstationPreset(id string) error {
 	if c == nil {
 		return fmt.Errorf("nil controller")
 	}
+	if preset, ok := manifest.FindPreset(id); ok {
+		return c.LoadReferenceAircraft(preset.ID)
+	}
 	switch strings.ToLower(strings.TrimSpace(id)) {
-	case "arrow-x1", "arrow_x1", "arrow":
-		return c.LoadReferenceAircraft("arrow-x1")
 	case "nara-x1", "nara_x1", "nara":
 		candidates := []string{
 			filepath.Join("examples", "nara-x1", "nara_x1.aperture"),
