@@ -61,6 +61,7 @@ type ideShell struct {
 	pluginsBackdropClk widget.Clickable
 	pluginsCloseClk    widget.Clickable
 	shortcutsModal     components.ShortcutsModal
+	licenseModal       *panels.LicenseModal
 
 	boardImportOpen        bool
 	boardImportPathEd      widget.Editor
@@ -429,6 +430,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		featureTree:       panels.NewFeatureTreePanel(ctrl),
 		toolRail:          panels.NewToolRail(ctrl),
 		bottomDrawer:      panels.NewBottomDrawer(ctrl),
+		licenseModal:      panels.NewLicenseModal(),
 		leftDockWidthDp:   240,
 		rightDockWidthDp:  300,
 	}

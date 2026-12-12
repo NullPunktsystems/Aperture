@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/server"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
 )
@@ -28,6 +29,7 @@ func main() {
 	seedRefs := flag.Bool("seed-refs", true, "Seed built-in reference aircraft (c172, b747, f16, hale, 5thgen)")
 	tlsCert := flag.String("tls-cert", "", "Optional TLS certificate PEM path")
 	tlsKey := flag.String("tls-key", "", "Optional TLS private key PEM path")
+	licensePath := flag.String("license", "", "Path to .nplic Enterprise license file (required when --dev-users is empty)")
 	showVersion := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
 
@@ -36,17 +38,21 @@ func main() {
 		return
 	}
 
+	evalgate.InitFromDiscovery(*licensePath)
+
 	users, err := parseDevUsers(*devUsers)
 	if err != nil {
 		log.Fatalf("aperture-server: invalid --dev-users: %v", err)
 	}
 
 	srv, err := server.New(server.Config{
-		ListenAddr: *listenAddr,
-		DataDir:    *dataDir,
-		Users:      users,
-		SeedRefs:   *seedRefs,
-		Integrated: false,
+		ListenAddr:     *listenAddr,
+		DataDir:        *dataDir,
+		Users:          users,
+		SeedRefs:       *seedRefs,
+		Integrated:     false,
+		RequireLicense: strings.TrimSpace(*devUsers) == "",
+		LicensePath:    *licensePath,
 	})
 	if err != nil {
 		log.Fatalf("aperture-server: init failed: %v", err)

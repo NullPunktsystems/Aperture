@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/bom"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cad"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/radar/lidar"
 	cadbom "github.com/NullPunktsystems/Gongjang-core/pkg/cad/bom"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
 	"math"
 	"strings"
@@ -16,6 +18,10 @@ import (
 	"sync/atomic"
 	"time"
 )
+
+// CodeLicenseRequired is the JSON-RPC 2.0 application error code returned when
+// tools/call is invoked without a valid Nullpunkt license authorizing MCP.
+const CodeLicenseRequired = -32001
 
 // ServerConfig configures an Aperture MCP Server instance.
 type ServerConfig struct {
@@ -293,6 +299,13 @@ func (s *Server) dispatch(ctx context.Context, req *Request) (any, *RPCError) {
 		return map[string]any{"tools": tools}, nil
 
 	case "tools/call":
+		if err := evalgate.CheckFeature(license.FeatureMCP); err != nil {
+			st := evalgate.Active()
+			return nil, &RPCError{
+				Code:    CodeLicenseRequired,
+				Message: fmt.Sprintf("%s: %v", st.Code, err),
+			}
+		}
 		var p struct {
 			Name      string         `json:"name"`
 			Arguments map[string]any `json:"arguments"`

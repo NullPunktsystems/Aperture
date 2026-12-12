@@ -9,8 +9,10 @@ import (
 	"math"
 	"strings"
 
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	corehw "github.com/NullPunktsystems/Gongjang-core/pkg/hardware"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 )
 
 type (
@@ -65,15 +67,50 @@ const (
 
 var (
 	ValidNozzleStyle               = corehw.ValidNozzleStyle
-	Catalog                        = corehw.Catalog
 	Lookup                         = corehw.Lookup
-	ByCategory                     = corehw.ByCategory
 	ControlAPIForCatalogID         = corehw.ControlAPIForCatalogID
 	ControlAPIsForLayout           = corehw.ControlAPIsForLayout
 	ExportLayoutFirmwareC99        = corehw.ExportLayoutFirmwareC99
 	ControlAPIForEntry             = corehw.ControlAPIForEntry
 	EstimateCycleFromTurbineParams = corehw.EstimateCycleFromTurbineParams
 )
+
+const evalCatalogSubsetLimit = 12
+
+// OEMCatalog returns the full 154-item OEM/ATA hardware catalog when the active
+// license authorizes FeatureOEMCatalog, or a license.ErrLocked error in
+// Public Free Evaluation Mode.
+func OEMCatalog() ([]CatalogEntry, error) {
+	if err := evalgate.CheckFeature(license.FeatureOEMCatalog); err != nil {
+		return nil, err
+	}
+	return corehw.Catalog(), nil
+}
+
+// Catalog returns all 154 OEM/ATA hardware entries when licensed, or a limited
+// starter evaluation subset in Public Free Evaluation Mode.
+func Catalog() []CatalogEntry {
+	all := corehw.Catalog()
+	if evalgate.Allows(license.FeatureOEMCatalog) || len(all) <= evalCatalogSubsetLimit {
+		return all
+	}
+	return all[:evalCatalogSubsetLimit]
+}
+
+// ByCategory returns OEM/ATA hardware entries in cat filtered by active license tier.
+func ByCategory(cat Category) []CatalogEntry {
+	if evalgate.Allows(license.FeatureOEMCatalog) {
+		return corehw.ByCategory(cat)
+	}
+	sub := Catalog()
+	out := make([]CatalogEntry, 0, len(sub))
+	for _, e := range sub {
+		if e.Category == cat {
+			out = append(out, e)
+		}
+	}
+	return out
+}
 
 // AircraftToEnvelope adapts an Aperture AircraftModel to a domain-agnostic
 // Gongjang-core hardware Envelope.

@@ -11,6 +11,7 @@ import (
 	gioapp "gioui.org/app"
 	"gioui.org/unit"
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
 )
 
@@ -33,6 +34,7 @@ type launchOpts struct {
 	gpuVRAMGB     int
 	allowHumanMCP bool
 	noDiscordRPC  bool
+	licensePath   string
 }
 
 func main() {
@@ -57,7 +59,10 @@ func main() {
 	flag.IntVar(&opts.gpuVRAMGB, "gpu-vram", 0, "Optional custom GPU VRAM size in GB when -gpu-name is set")
 	flag.BoolVar(&opts.allowHumanMCP, "allow-human-mcp", false, "Allow external MCP human-interaction usability testing input injection")
 	flag.BoolVar(&opts.noDiscordRPC, "no-discord-rpc", false, "Disable Discord Rich Presence local IPC")
+	flag.StringVar(&opts.licensePath, "license", "", "Optional explicit path to .nplic offline license file")
 	flag.Parse()
+
+	evalgate.InitFromDiscovery(opts.licensePath)
 
 	flag.Visit(func(f *flag.Flag) {
 		switch f.Name {

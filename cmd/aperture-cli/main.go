@@ -13,6 +13,7 @@ import (
 	"os"
 	"runtime"
 
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/livery"
 	"github.com/NullPunktsystems/Aperture/pkg/mcp"
@@ -26,14 +27,16 @@ import (
 const cliVersion = "1.0.0-wave2"
 
 func main() {
-	if len(os.Args) < 2 {
+	licPath, cliArgs := extractGlobalLicenseFlag(os.Args[1:])
+	if len(cliArgs) < 1 {
 		printUsage()
 		os.Exit(1)
 	}
+	evalgate.InitFromDiscovery(licPath)
 
 	ctx := context.Background()
-	sub := os.Args[1]
-	args := os.Args[2:]
+	sub := cliArgs[0]
+	args := cliArgs[1:]
 
 	switch sub {
 	case "version", "--version", "-v":
@@ -58,6 +61,10 @@ func main() {
 
 	case "bom":
 		runBOMCLI(ctx, args)
+		return
+
+	case "license":
+		runLicenseCLI(ctx, args)
 		return
 
 	case "info":
@@ -475,6 +482,8 @@ Commands:
   import-step Inspect an ISO-10303-21 STEP AP214/AP242 file (schema, units, entities, bounds)
   check-clash Run 3D aircraft assembly interference and clearance check (--ref, --clearance)
   bom         Export deterministic airframe Bill of Materials & CG rollup (--ref, --format json|csv|md)
+  license     Inspect offline license status or manually refresh token (status|refresh --token ...)
+              Global flag: --license <path.nplic>
   radar      Run military LO Stealth RCS, IR, AESA & BVR engagement analysis (--ref=5thgen|f16 --band=X)
   lidar      Run 905/1064/1550 nm LiDAR stealth LCS, BRDF, atmospheric extinction & Pd envelope (--coating, --sensor, --weather)
   evo        Run GPU/neural-surrogate generative part evolution (--part, --backend, --pop, --gens)

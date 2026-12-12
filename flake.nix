@@ -88,6 +88,8 @@ exec ${pkgs.go}/bin/go "$@"
 EOF
             chmod +x "$PWD/.nix-bin/go"
             export PATH="$PWD/.nix-bin:$PATH"
+            export NULLPUNKT_BUILD_TIMESTAMP="''${NULLPUNKT_BUILD_TIMESTAMP:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+            export NULLPUNKT_BUILD_LDFLAGS="-X github.com/NullPunktsystems/Gongjang-core/pkg/license.BuildTimestamp=$NULLPUNKT_BUILD_TIMESTAMP"
             if [ -d "$PWD/.githooks" ]; then
               chmod +x "$PWD/.githooks/pre-push" 2>/dev/null || true
               git config core.hooksPath .githooks 2>/dev/null || true

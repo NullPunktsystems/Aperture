@@ -123,6 +123,7 @@
     "label": "Help",
     "items": [
       { "label": "Keyboard Shortcuts", "shortcut": "?", "command_id": "show_shortcuts" },
+      { "label": "License & Activation...", "command_id": "license_settings" },
       { "divider": true },
       { "label": "Log System Diagnostics to Console", "command_id": "help_diagnostics" }
     ]

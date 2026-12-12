@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/cadexport"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -107,5 +108,9 @@ func ExportSTEPAP242(m *model.AircraftModel, opts STEPPMIOptions) ([]byte, error
 	if m == nil {
 		return nil, fmt.Errorf("cad: nil AircraftModel")
 	}
-	return cadexport.ExportSTEPAP242(aircraftToCADAssembly(m), opts)
+	raw, err := cadexport.ExportSTEPAP242(aircraftToCADAssembly(m), opts)
+	if err != nil {
+		return nil, err
+	}
+	return evalgate.WatermarkSTEP(raw), nil
 }

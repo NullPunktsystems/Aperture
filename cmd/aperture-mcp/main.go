@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/mcp"
 	"github.com/NullPunktsystems/Aperture/pkg/mcp/livebackend"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore/uiplay"
@@ -35,10 +36,14 @@ func main() {
 		maxJobs   = flag.Int("max-jobs", 4, "Maximum concurrent async compute jobs")
 		humanMode  = flag.Bool("human-mode", false, "Enable Human-Interaction MCP Usability Testing Mode (ide_human_interact / ide_human_usability_audit)")
 		uiIPC      = flag.String("ui-ipc", "", "Optional live Aperture IDE Unix socket path to register real-user GUI playtest MCP tools (ui_*)")
-		enablePlug = flag.Bool("plugins", false, "Enable User Plugin Platform MCP tools (plugins_*)")
-		pluginsDir = flag.String("plugins-dir", "", "Optional extra user plugins directory (implies --plugins)")
+		enablePlug  = flag.Bool("plugins", false, "Enable User Plugin Platform MCP tools (plugins_*)")
+		pluginsDir  = flag.String("plugins-dir", "", "Optional extra user plugins directory (implies --plugins)")
+		licensePath = flag.String("license", "", "Optional explicit path to .nplic offline license file")
 	)
 	flag.Parse()
+
+	licSt := evalgate.InitFromDiscovery(*licensePath)
+	log.Printf("aperture-mcp: license status=%s unlocked=%v", licSt.Code, licSt.Unlocked)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

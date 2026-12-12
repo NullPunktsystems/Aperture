@@ -10,6 +10,7 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	coresrv "github.com/NullPunktsystems/Gongjang-core/pkg/server"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/vault"
 )
@@ -28,6 +29,11 @@ type Config struct {
 	MaxCommitsPerVault   int
 	MaxCommitsPerProject int
 	MaxProjectVCSBytes   int64
+	RequireLicense       bool
+	LicenseStatus        *license.Status
+	LicensePath          string
+	LicenseVerifyOpts    license.VerifyOptions
+	SeatTTL              time.Duration
 }
 
 // Server wraps Gongjang-core/pkg/server.Server with Aperture's typed client helper.
@@ -289,6 +295,11 @@ func New(cfg Config) (*Server, error) {
 		MaxCommitsPerVault:   cfg.MaxCommitsPerVault,
 		MaxCommitsPerProject: cfg.MaxCommitsPerProject,
 		MaxProjectVCSBytes:   cfg.MaxProjectVCSBytes,
+		RequireLicense:       cfg.RequireLicense,
+		LicenseStatus:        cfg.LicenseStatus,
+		LicensePath:          cfg.LicensePath,
+		LicenseVerifyOpts:    cfg.LicenseVerifyOpts,
+		SeatTTL:              cfg.SeatTTL,
 	}
 	if cfg.SeedRefs {
 		for _, ref := range builtinRefTemplates {

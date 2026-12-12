@@ -16,6 +16,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/flatpattern"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/sheets"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/tdp"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
@@ -218,9 +219,9 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 			}
 			return nil, err
 		}
-		payload["01_DRAWINGS_PDF/"+doc.SheetID+".pdf"] = pdfBytes
-		payload["02_DRAWINGS_DXF/"+doc.SheetID+".dxf"] = dxfBytes
-		payload["02_DRAWINGS_DXF/"+doc.SheetID+".svg"] = svgBytes
+		payload["01_DRAWINGS_PDF/"+doc.SheetID+".pdf"] = evalgate.WatermarkPDF(pdfBytes)
+		payload["02_DRAWINGS_DXF/"+doc.SheetID+".dxf"] = evalgate.WatermarkDXF(dxfBytes)
+		payload["02_DRAWINGS_DXF/"+doc.SheetID+".svg"] = evalgate.WatermarkSVG(svgBytes)
 	}
 
 	// Exact B-Rep CAD + PMI + Wind-Tunnel models.
@@ -257,7 +258,7 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 		if err != nil {
 			return nil, err
 		}
-		payload["04_CNC_FLAT_PATTERNS/"+sanitizeFilenameSlug(fp.PartNumber)+"_1to1.dxf"] = cncDXF
+		payload["04_CNC_FLAT_PATTERNS/"+sanitizeFilenameSlug(fp.PartNumber)+"_1to1.dxf"] = evalgate.WatermarkDXF(cncDXF)
 	}
 	nestJSON, err := json.MarshalIndent(nest, "", "  ")
 	if err != nil {
