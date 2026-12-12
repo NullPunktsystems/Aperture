@@ -55,6 +55,15 @@ var (
 		3.41000000e+00, 1.58000000e-03, -5.20000000e-07,
 		8.10000000e-11, -4.70000000e-15, -1.03000000e+03, 6.10000000e+00,
 	}
+
+	// Precomputed reference & 1000 K band-continuity constants (eliminates redundant degree-5 evaluations).
+	airPolyHRef           = evalPolyH(airLow, tRef)
+	airH1000Continuity    = rAirDry*(evalPolyH(airLow, 1000.0)-airPolyHRef) - rAirDry*(evalPolyH(airHigh, 1000.0)-airPolyHRef)
+	prodPolyHRef          = evalPolyH(prodLow, tRef)
+	prodPolyH1000LowDiff  = evalPolyH(prodLow, 1000.0) - prodPolyHRef
+	prodPolyH1000HighDiff = evalPolyH(prodHigh, 1000.0) - prodPolyHRef
+	airS1000Continuity    = rAirDry * (evalPolyS0(airLow, 1000.0) - evalPolyS0(airHigh, 1000.0))
+	prodPolyS1000Delta    = evalPolyS0(prodLow, 1000.0) - evalPolyS0(prodHigh, 1000.0)
 )
 
 func evalPolyCp(c nasaPoly7, t float64) float64 {
@@ -79,16 +88,25 @@ func clampTemp(t float64) float64 {
 	return t
 }
 
+func safeFuelParams(fuel FuelSpec) (fSt, rProd float64) {
+	fSt = fuel.FSt
+	if math.IsNaN(fSt) || math.IsInf(fSt, 0) || fSt < 1e-4 {
+		fSt = 1e-4
+	}
+	rProd = fuel.RProd
+	if math.IsNaN(rProd) || math.IsInf(rProd, 0) || rProd <= 0 {
+		rProd = 288.5
+	}
+	return fSt, rProd
+}
+
 // GasR returns the specific gas constant R(f) [J/(kg*K)] for air + fuel-air ratio f.
 func GasR(f float64, fuel FuelSpec) float64 {
 	if math.IsNaN(f) || math.IsInf(f, -1) || f <= 0 {
 		return rAirDry
 	}
-	rProd := fuel.RProd
-	if rProd <= 0 {
-		rProd = 288.5
-	}
-	phi := f / math.Max(fuel.FSt, 1e-4)
+	fSt, rProd := safeFuelParams(fuel)
+	phi := f / fSt
 	if phi > 1.0 {
 		phi = 1.0
 	}
@@ -108,13 +126,10 @@ func GasCp(t, f float64, fuel FuelSpec) float64 {
 	if math.IsNaN(f) || math.IsInf(f, -1) || f <= 0 {
 		return cpAir
 	}
-	phi := f / math.Max(fuel.FSt, 1e-4)
+	fSt, rProd := safeFuelParams(fuel)
+	phi := f / fSt
 	if phi > 1.2 {
 		phi = 1.2
-	}
-	rProd := fuel.RProd
-	if rProd <= 0 {
-		rProd = 288.5
 	}
 	cpProd := rProd * evalPolyCp(cProd, t)
 	return cpAir*(1.0-phi) + cpProd*phi
@@ -139,29 +154,21 @@ func GasEnthalpy(t, f float64, fuel FuelSpec) float64 {
 		cAir = airHigh
 		cProd = prodHigh
 	}
-	hAir := rAirDry * (evalPolyH(cAir, t) - evalPolyH(airLow, tRef))
+	hAir := rAirDry * (evalPolyH(cAir, t) - airPolyHRef)
 	if t > 1000.0 {
-		// Enforce C0 continuity at 1000 K band switch.
-		h1000Low := rAirDry * (evalPolyH(airLow, 1000.0) - evalPolyH(airLow, tRef))
-		h1000High := rAirDry * (evalPolyH(airHigh, 1000.0) - evalPolyH(airLow, tRef))
-		hAir += (h1000Low - h1000High)
+		hAir += airH1000Continuity
 	}
 	if math.IsNaN(f) || math.IsInf(f, -1) || f <= 0 {
 		return hAir
 	}
-	phi := f / math.Max(fuel.FSt, 1e-4)
+	fSt, rProd := safeFuelParams(fuel)
+	phi := f / fSt
 	if phi > 1.2 {
 		phi = 1.2
 	}
-	rProd := fuel.RProd
-	if rProd <= 0 {
-		rProd = 288.5
-	}
-	hProd := rProd * (evalPolyH(cProd, t) - evalPolyH(prodLow, tRef))
+	hProd := rProd * (evalPolyH(cProd, t) - prodPolyHRef)
 	if t > 1000.0 {
-		h1000Low := rProd * (evalPolyH(prodLow, 1000.0) - evalPolyH(prodLow, tRef))
-		h1000High := rProd * (evalPolyH(prodHigh, 1000.0) - evalPolyH(prodLow, tRef))
-		hProd += (h1000Low - h1000High)
+		hProd += rProd*prodPolyH1000LowDiff - rProd*prodPolyH1000HighDiff
 	}
 	return hAir*(1.0-phi) + hProd*phi
 }
@@ -177,22 +184,19 @@ func GasEntropy0(t, f float64, fuel FuelSpec) float64 {
 	}
 	sAir := rAirDry * evalPolyS0(cAir, t)
 	if t > 1000.0 {
-		sAir += rAirDry * (evalPolyS0(airLow, 1000.0) - evalPolyS0(airHigh, 1000.0))
+		sAir += airS1000Continuity
 	}
 	if math.IsNaN(f) || math.IsInf(f, -1) || f <= 0 {
 		return sAir
 	}
-	phi := f / math.Max(fuel.FSt, 1e-4)
+	fSt, rProd := safeFuelParams(fuel)
+	phi := f / fSt
 	if phi > 1.2 {
 		phi = 1.2
 	}
-	rProd := fuel.RProd
-	if rProd <= 0 {
-		rProd = 288.5
-	}
 	sProd := rProd * evalPolyS0(cProd, t)
 	if t > 1000.0 {
-		sProd += rProd * (evalPolyS0(prodLow, 1000.0) - evalPolyS0(prodHigh, 1000.0))
+		sProd += rProd * prodPolyS1000Delta
 	}
 	return sAir*(1.0-phi) + sProd*phi
 }
@@ -200,6 +204,9 @@ func GasEntropy0(t, f float64, fuel FuelSpec) float64 {
 // TempFromEnthalpy inverts h(T, f) = hTarget via Newton iteration (<1e-8 K).
 func TempFromEnthalpy(hTarget, f float64, fuel FuelSpec, tGuess float64) float64 {
 	t := clampTemp(tGuess)
+	if math.IsNaN(hTarget) || math.IsInf(hTarget, 0) {
+		return t
+	}
 	for i := 0; i < 20; i++ {
 		dh := GasEnthalpy(t, f, fuel) - hTarget
 		if math.Abs(dh) < 1e-5 {
@@ -214,6 +221,9 @@ func TempFromEnthalpy(hTarget, f float64, fuel FuelSpec, tGuess float64) float64
 // TempFromEntropy0 inverts s0(T, f) = sTarget via Newton iteration (<1e-8 K).
 func TempFromEntropy0(sTarget, f float64, fuel FuelSpec, tGuess float64) float64 {
 	t := clampTemp(tGuess)
+	if math.IsNaN(sTarget) || math.IsInf(sTarget, 0) {
+		return t
+	}
 	for i := 0; i < 20; i++ {
 		ds := GasEntropy0(t, f, fuel) - sTarget
 		if math.Abs(ds) < 1e-8 {

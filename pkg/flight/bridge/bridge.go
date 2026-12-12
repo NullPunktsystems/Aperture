@@ -288,23 +288,33 @@ func NewCoupledAircraft(
 
 // TrimAndAudit runs coupled 6-DOF trim, 12-state Jacobian linearization, and MIL-STD-1797A HQ evaluation.
 func (c *CoupledAircraft) TrimAndAudit(req flight.TrimRequest) (*flight.TrimResult, *flight.LinearModel, *flight.HQReport, error) {
+	if c == nil || c.Sim == nil || c.Model == nil || c.AeroDB == nil {
+		return nil, nil, nil, errors.New("flight/bridge: incomplete CoupledAircraft")
+	}
 	tr, err := flight.SolveTrim(c.Sim, req)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	c.TrimControls = tr.Input.Controls
 	lm := flight.Linearize12(c.Sim, tr.State, tr.Input)
-	atmoSt := c.Atmo.Sample(req.AltM)
+	var atmoSt flight.AtmoState
+	if c.Atmo != nil {
+		atmoSt = c.Atmo.Sample(req.AltM)
+	} else {
+		atmoSt = flight.StandardAtmo{}.Sample(req.AltM)
+	}
 	qbar := 0.5 * atmoSt.Rho * req.TAS * req.TAS
 	// Estimate n/alpha from linearized Z_w ~ -q*S*CLa/(m*V) -> n/alpha = q*S*CLa / W.
 	var q1, q2 db.AeroQuery
 	var c1, c2 db.AeroCoeffs
-	q1.Mach, q1.Alpha = req.TAS/atmoSt.SpeedOfSound, tr.AlphaRad-0.01
+	aSound := math.Max(atmoSt.SpeedOfSound, 1.0)
+	q1.Mach, q1.Alpha = req.TAS/aSound, tr.AlphaRad-0.01
 	q2.Mach, q2.Alpha = q1.Mach, tr.AlphaRad+0.01
 	_ = c.AeroDB.Lookup(&q1, &c1)
 	_ = c.AeroDB.Lookup(&q2, &c2)
 	clAlpha := (c2.CL - c1.CL) / 0.02
-	nOverAlpha := qbar * c.Model.Ref.SRef * math.Max(clAlpha, 1.0) / (c.Inertia.MassKg * 9.80665)
+	massKg := math.Max(c.Inertia.MassKg, 1.0)
+	nOverAlpha := qbar * c.Model.Ref.SRef * math.Max(clAlpha, 1.0) / (massKg * 9.80665)
 
 	hq, err := flight.EvaluateFlyingQualities(lm, nOverAlpha)
 	return tr, lm, hq, err
@@ -434,6 +444,9 @@ func (c *CoupledAircraft) StepClosedLoop(st *flight.State6DOF, stickPitch, stick
 // BuildPerfModel exposes the real coupled AeroDB + PropulsionModel as a mission.AircraftPerfModel
 // for field performance, time-marching missions, payload-range, and fighter E-M diagrams.
 func (c *CoupledAircraft) BuildPerfModel() mission.AircraftPerfModel {
+	if c == nil || c.Model == nil {
+		return mission.AircraftPerfModel{}
+	}
 	nEng := 0
 	for _, p := range c.Model.Propulsion {
 		cnt := p.Count
@@ -452,6 +465,9 @@ func (c *CoupledAircraft) BuildPerfModel() mission.AircraftPerfModel {
 	return mission.AircraftPerfModel{
 		WingAreaM2: c.Model.Ref.SRef,
 		CD0: func(m float64) float64 {
+			if c.AeroDB == nil {
+				return 0.02
+			}
 			var q db.AeroQuery
 			var out db.AeroCoeffs
 			q.Mach = m
@@ -480,7 +496,12 @@ func (c *CoupledAircraft) BuildPerfModel() mission.AircraftPerfModel {
 			if c.Prop == nil {
 				return 0, 0
 			}
-			atmoSt := c.Atmo.Sample(altM)
+			var atmoSt flight.AtmoState
+			if c.Atmo != nil {
+				atmoSt = c.Atmo.Sample(altM)
+			} else {
+				atmoSt = flight.StandardAtmo{}.Sample(altM)
+			}
 			pq := prop.PropQuery{
 				Mach: m, AltGeom: altM, PLA: pla, CGCAD: c.Inertia.CGCAD,
 				Atmo: prop.AtmoSample{T: atmoSt.T, P: atmoSt.P, Rho: atmoSt.Rho, SpeedOfSound: atmoSt.SpeedOfSound},
@@ -495,6 +516,9 @@ func (c *CoupledAircraft) BuildPerfModel() mission.AircraftPerfModel {
 // BuildAeroDBForModel builds a physically consistent AeroDB for any AircraftModel (e.g., Ref1..4)
 // parameterized by its classification, aspect ratio, and reference geometry.
 func BuildAeroDBForModel(m *model.AircraftModel) (*db.AeroDB, error) {
+	if m == nil {
+		return nil, errors.New("flight/bridge: nil AircraftModel")
+	}
 	ar := m.Ref.BRef * m.Ref.BRef / math.Max(m.Ref.SRef, 0.1)
 	clAlpha := (2.0 * math.Pi * ar) / (2.0 + math.Sqrt(4.0+ar*ar))
 	cd0Base := 0.024

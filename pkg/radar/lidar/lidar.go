@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
@@ -66,19 +67,20 @@ func isFiniteVec3(v Vec3) bool {
 	return isFinite(v.X) && isFinite(v.Y) && isFinite(v.Z)
 }
 
-// BuildLiDARMeshFromPanelMesh converts a PanelMesh into a faceted LiDAR target Mesh.
-func BuildLiDARMeshFromPanelMesh(pm *mesh.PanelMesh, name, defaultCoatingID string) *Mesh {
-	out := &Mesh{
-		Name:             name,
-		DefaultCoatingID: defaultCoatingID,
-	}
+func appendPanelMeshFacets(dst []Facet, pm *mesh.PanelMesh, idPrefix, defaultCoatingID string) []Facet {
 	if pm == nil || len(pm.Faces) == 0 || len(pm.Vertices) == 0 {
-		return out
+		return dst
 	}
 	nVerts := uint32(len(pm.Vertices))
-	out.Facets = make([]Facet, 0, len(pm.Faces)*2)
+	if dst == nil {
+		dst = make([]Facet, 0, len(pm.Faces)*2)
+	}
 	toVec3 := func(v math3d.Vec3) Vec3 {
 		return Vec3{X: v.X, Y: v.Y, Z: v.Z}
+	}
+	tagBase := "f"
+	if idPrefix != "" {
+		tagBase = idPrefix + "_f"
 	}
 	for i, f := range pm.Faces {
 		if f[0] >= nVerts || f[1] >= nVerts || f[2] >= nVerts {
@@ -91,8 +93,9 @@ func BuildLiDARMeshFromPanelMesh(pm *mesh.PanelMesh, name, defaultCoatingID stri
 		if !isFiniteVec3(v0) || !isFiniteVec3(v1) || !isFiniteVec3(v2) {
 			continue
 		}
-		out.Facets = append(out.Facets, Facet{
-			ID:        fmt.Sprintf("f%d_a", i),
+		idxStr := strconv.Itoa(i)
+		dst = append(dst, Facet{
+			ID:        tagBase + idxStr + "_a",
 			V0:        v0,
 			V1:        v1,
 			V2:        v2,
@@ -101,8 +104,8 @@ func BuildLiDARMeshFromPanelMesh(pm *mesh.PanelMesh, name, defaultCoatingID stri
 		if !isTri && f[3] < nVerts {
 			v3 := toVec3(pm.Vertices[f[3]])
 			if isFiniteVec3(v3) {
-				out.Facets = append(out.Facets, Facet{
-					ID:        fmt.Sprintf("f%d_b", i),
+				dst = append(dst, Facet{
+					ID:        tagBase + idxStr + "_b",
 					V0:        v0,
 					V1:        v2,
 					V2:        v3,
@@ -111,6 +114,16 @@ func BuildLiDARMeshFromPanelMesh(pm *mesh.PanelMesh, name, defaultCoatingID stri
 			}
 		}
 	}
+	return dst
+}
+
+// BuildLiDARMeshFromPanelMesh converts a PanelMesh into a faceted LiDAR target Mesh.
+func BuildLiDARMeshFromPanelMesh(pm *mesh.PanelMesh, name, defaultCoatingID string) *Mesh {
+	out := &Mesh{
+		Name:             name,
+		DefaultCoatingID: defaultCoatingID,
+	}
+	out.Facets = appendPanelMeshFacets(nil, pm, "", defaultCoatingID)
 	return out
 }
 
@@ -132,14 +145,7 @@ func BuildAircraftLiDARMesh(m *model.AircraftModel, coatingID string) (*Mesh, er
 	}
 
 	appendPanelMesh := func(pm *mesh.PanelMesh, prefix string) {
-		if pm == nil {
-			return
-		}
-		sub := BuildLiDARMeshFromPanelMesh(pm, prefix, coatingID)
-		for i := range sub.Facets {
-			sub.Facets[i].ID = prefix + "_" + sub.Facets[i].ID
-		}
-		out.Facets = append(out.Facets, sub.Facets...)
+		out.Facets = appendPanelMeshFacets(out.Facets, pm, prefix, coatingID)
 	}
 
 	compID := uint32(1)

@@ -478,9 +478,27 @@ func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow Flow
 	}, nil
 }
 
+func hasNonFiniteAxis(s []float64) bool {
+	for _, v := range s {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return true
+		}
+	}
+	return false
+}
+
 // BuildAircraftAeroDB sweeps (machs, alphas, betas) for an AircraftModel and
 // returns a zero-allocation real-time *db.AeroDB ready for 6-DOF flight simulation.
 func BuildAircraftAeroDB(ctx context.Context, m *model.AircraftModel, altitudeM float64, machs, alphas, betas []float64) (*db.AeroDB, error) {
+	if math.IsNaN(altitudeM) || math.IsInf(altitudeM, 0) {
+		return nil, errors.New("geombridge: non-finite altitude")
+	}
+	if len(machs) == 0 || len(alphas) == 0 || len(betas) == 0 {
+		return nil, errors.New("geombridge: AeroDB axes must be non-empty")
+	}
+	if hasNonFiniteAxis(machs) || hasNonFiniteAxis(alphas) || hasNonFiniteAxis(betas) {
+		return nil, errors.New("geombridge: non-finite AeroDB axis breakpoint")
+	}
 	wings, fuses, err := BuildEvaluatedGeometry(m)
 	if err != nil {
 		return nil, err
@@ -545,14 +563,27 @@ func BuildAircraftAeroDB(ctx context.Context, m *model.AircraftModel, altitudeM 
 		if mach > 1.02 {
 			clScale = supersonicCLScale(mach, l0Cfg.AspectRatio, d.CLAlpha)
 		}
+		isAirliner := m.Meta.Classification == "airliner"
+		const aStall = 15.0 * math.Pi / 180.0
+		clPosStall := (baseSol.CL + d.CLAlpha*aStall) * clScale
+		trPosStall := highspeed.EvaluateTransonic(mach, clPosStall, mainTC, l0Cfg.SweepQuarterC, isAirliner)
+		cdPosStall := l0Res.CD0Total + clPosStall*clPosStall*l0Res.KInduced + trPosStall.CDWave
+
+		clNegStall := (baseSol.CL - d.CLAlpha*aStall) * clScale
+		trNegStall := highspeed.EvaluateTransonic(mach, clNegStall, mainTC, l0Cfg.SweepQuarterC, isAirliner)
+		cdNegStall := l0Res.CD0Total + clNegStall*clNegStall*l0Res.KInduced + trNegStall.CDWave
+
 		for iA, a := range alphas {
 			cl := (baseSol.CL + d.CLAlpha*a) * clScale
 			cdi := cl * cl * l0Res.KInduced
-			tr := highspeed.EvaluateTransonic(mach, cl, mainTC, l0Cfg.SweepQuarterC, m.Meta.Classification == "airliner")
+			tr := highspeed.EvaluateTransonic(mach, cl, mainTC, l0Cfg.SweepQuarterC, isAirliner)
 			cd := l0Res.CD0Total + cdi + tr.CDWave
 			cm := baseSol.Cm + d.CmAlpha*a + tr.DeltaCmTuck
-			if math.Abs(a) > 15.0*math.Pi/180.0 {
-				cl, cd = highspeed.ViternaPostStall(a, 15.0*math.Pi/180.0, baseSol.CL+d.CLAlpha*(15.0*math.Pi/180.0), l0Res.CD0Total+0.08, l0Cfg.AspectRatio)
+			if a > aStall {
+				cl, cd = highspeed.ViternaPostStall(a, aStall, clPosStall, cdPosStall, l0Cfg.AspectRatio)
+			} else if a < -aStall {
+				// ViternaPostStall returns sign(a)*clStall at a = -aStall, so pass -clNegStall for exact C0 continuity.
+				cl, cd = highspeed.ViternaPostStall(a, aStall, -clNegStall, cdNegStall, l0Cfg.AspectRatio)
 			}
 			for iB, b := range betas {
 				idx := ((iM*nA+iA)*nB + iB) * 6

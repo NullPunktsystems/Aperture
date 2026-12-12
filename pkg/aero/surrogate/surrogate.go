@@ -25,8 +25,14 @@ func FitPolyharmonicRBF(x [][]float64, y []float64) (*PolyharmonicRBF, error) {
 		return nil, errors.New("surrogate: invalid sample set")
 	}
 	dim := len(x[0])
+	if dim == 0 {
+		return nil, errors.New("surrogate: zero sample dimension")
+	}
 	if n < dim+1 {
 		return nil, errors.New("surrogate: need at least dim+1 samples for polynomial tail")
+	}
+	if err := validateSamples(x, y, dim); err != nil {
+		return nil, err
 	}
 	m := n + dim + 1
 	A := make([]float64, m*m)
@@ -67,7 +73,13 @@ func FitPolyharmonicRBF(x [][]float64, y []float64) (*PolyharmonicRBF, error) {
 
 // Predict evaluates the RBF surrogate at query point q.
 func (r *PolyharmonicRBF) Predict(q []float64) float64 {
+	if r == nil || len(q) != r.Dim {
+		return 0
+	}
 	n := len(r.Centers)
+	if len(r.Weights) < n+r.Dim+1 {
+		return 0
+	}
 	var sum float64
 	for i := 0; i < n; i++ {
 		d := euclidDist(q, r.Centers[i])
@@ -102,6 +114,12 @@ func FitKriging(x [][]float64, y []float64, lengthScales []float64) (*Kriging, e
 		return nil, errors.New("surrogate: Kriging requires at least 2 samples")
 	}
 	dim := len(x[0])
+	if dim == 0 {
+		return nil, errors.New("surrogate: zero sample dimension")
+	}
+	if err := validateSamples(x, y, dim); err != nil {
+		return nil, err
+	}
 	ls := make([]float64, dim)
 	if len(lengthScales) == dim {
 		for d := 0; d < dim; d++ {
@@ -198,7 +216,13 @@ func FitKriging(x [][]float64, y []float64, lengthScales []float64) (*Kriging, e
 
 // Predict returns the posterior mean and variance at query point q.
 func (k *Kriging) Predict(q []float64) (mean, variance float64) {
+	if k == nil || k.LU == nil || len(q) != k.Dim || len(k.LengthSc) != k.Dim {
+		return 0, 0
+	}
 	n := len(k.Centers)
+	if len(k.Alpha) != n {
+		return 0, 0
+	}
 	r := make([]float64, n)
 	mean = k.Mu
 	for i := 0; i < n; i++ {
@@ -223,6 +247,23 @@ func (k *Kriging) Predict(q []float64) (mean, variance float64) {
 	return mean, v
 }
 
+func validateSamples(x [][]float64, y []float64, dim int) error {
+	for i, row := range x {
+		if len(row) != dim {
+			return errors.New("surrogate: inconsistent sample dimension")
+		}
+		if math.IsNaN(y[i]) || math.IsInf(y[i], 0) {
+			return errors.New("surrogate: non-finite target value")
+		}
+		for _, v := range row {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return errors.New("surrogate: non-finite sample coordinate")
+			}
+		}
+	}
+	return nil
+}
+
 func euclidDist(a, b []float64) float64 {
 	var s float64
 	for i := range a {
@@ -233,12 +274,13 @@ func euclidDist(a, b []float64) float64 {
 }
 
 func matern52(a, b, ls []float64) float64 {
+	const sqrt5 = 2.23606797749979
 	var r2 float64
 	for i := range a {
 		d := (a[i] - b[i]) / ls[i]
 		r2 += d * d
 	}
 	r := math.Sqrt(r2)
-	s5 := math.Sqrt(5.0) * r
+	s5 := sqrt5 * r
 	return (1.0 + s5 + (5.0/3.0)*r2) * math.Exp(-s5)
 }

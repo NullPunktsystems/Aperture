@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"math/rand"
@@ -252,35 +253,46 @@ func runParallelGen(
 	w io.Writer,
 	eval func(ctx context.Context, x []float64) ([]float64, bool),
 ) (int, error) {
+	if w == nil {
+		return 0, errors.New("datagen: nil output writer")
+	}
+	if eval == nil {
+		return 0, errors.New("datagen: nil evaluator")
+	}
 	if workers <= 0 {
 		workers = runtime.NumCPU()
 		if workers < 1 {
 			workers = 1
 		}
 	}
+	if len(xs) > 0 && workers > len(xs) {
+		workers = len(xs)
+	}
 	results := make([]*Sample, len(xs))
-	jobs := make(chan int, len(xs))
-	for i := range xs {
-		jobs <- i
-	}
-	close(jobs)
+	if len(xs) > 0 {
+		jobs := make(chan int, len(xs))
+		for i := range xs {
+			jobs <- i
+		}
+		close(jobs)
 
-	var wg sync.WaitGroup
-	for wi := 0; wi < workers; wi++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for idx := range jobs {
-				if ctx != nil && ctx.Err() != nil {
-					return
+		var wg sync.WaitGroup
+		for wi := 0; wi < workers; wi++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					if ctx != nil && ctx.Err() != nil {
+						return
+					}
+					if y, ok := eval(ctx, xs[idx]); ok {
+						results[idx] = &Sample{X: xs[idx], Y: y}
+					}
 				}
-				if y, ok := eval(ctx, xs[idx]); ok {
-					results[idx] = &Sample{X: xs[idx], Y: y}
-				}
-			}
-		}()
+			}()
+		}
+		wg.Wait()
 	}
-	wg.Wait()
 	if ctx != nil && ctx.Err() != nil {
 		return 0, ctx.Err()
 	}
@@ -340,7 +352,10 @@ func runParallelGen(
 }
 
 func latinHypercube(n int, lo, hi []float64, seed int64) [][]float64 {
-	d := len(lo)
+	if n <= 0 {
+		return nil
+	}
+	d := min(len(lo), len(hi))
 	rng := rand.New(rand.NewSource(seed))
 	out := make([][]float64, n)
 	for i := range out {

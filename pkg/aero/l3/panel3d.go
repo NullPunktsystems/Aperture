@@ -58,6 +58,21 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 	}
 	o := aero.ApplyOptions(opts)
 	n := len(pm.Faces)
+	nv := uint32(len(pm.Vertices))
+	if nv == 0 || len(pm.FaceIsTri) < n || len(pm.Areas) < n || len(pm.Normals) < n {
+		return nil, errors.New("l3: malformed PanelMesh buffers")
+	}
+	for i, f := range pm.Faces {
+		lim := 4
+		if pm.FaceIsTri[i] {
+			lim = 3
+		}
+		for k := 0; k < lim; k++ {
+			if f[k] >= nv {
+				return nil, errors.New("l3: PanelMesh face vertex index out of bounds")
+			}
+		}
+	}
 
 	// Freestream unit velocity in CAD frame (+X aft, +Y right, +Z up)
 	vInf := math3d.Vec3{
@@ -145,7 +160,7 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 
 			// Morino Kutta wake sheets from sharp TEEdges: mu_W = mu_upper - mu_lower
 			for _, te := range pm.TEEdges {
-				if int(te.FaceUpper) >= n || int(te.FaceLower) >= n || te.FaceUpper == te.FaceLower {
+				if int(te.FaceUpper) >= n || int(te.FaceLower) >= n || te.FaceUpper == te.FaceLower || te.V0 >= nv || te.V1 >= nv {
 					continue
 				}
 				upDir := pm.Normals[te.FaceUpper].Sub(pm.Normals[te.FaceLower])

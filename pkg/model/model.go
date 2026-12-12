@@ -7,7 +7,6 @@ package model
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"math"
 	"sort"
@@ -217,7 +216,12 @@ func (f *FuselageSpec) SortSections(activeIdx int) int {
 		items[i] = indexed{sec: s, idx: i}
 	}
 	sort.SliceStable(items, func(i, j int) bool {
-		return items[i].sec.StationX < items[j].sec.StationX
+		ax, bx := items[i].sec.StationX, items[j].sec.StationX
+		aNaN, bNaN := math.IsNaN(ax), math.IsNaN(bx)
+		if aNaN || bNaN {
+			return !aNaN && bNaN
+		}
+		return ax < bx
 	})
 	newActive := -1
 	for i, it := range items {
@@ -253,7 +257,7 @@ func (f FuselageSpec) EffectiveOpenArc(sec FuselageSection) (open bool, startDeg
 	if !open {
 		return false, 0, 360
 	}
-	if startDeg == 0 && endDeg == 0 {
+	if math.IsNaN(startDeg) || math.IsInf(startDeg, 0) || math.IsNaN(endDeg) || math.IsInf(endDeg, 0) || (startDeg == 0 && endDeg == 0) {
 		// Default open-top cockpit/half-shell arc: bottom half (-180 deg to 0 deg).
 		return true, 180.0, 360.0
 	}
@@ -427,6 +431,9 @@ func (m *AircraftModel) ComputeRevision() (RevisionID, error) {
 
 // Finalize computes and stamps Revision (and default Schema) on a newly created snapshot.
 func (m *AircraftModel) Finalize() error {
+	if m == nil {
+		return errors.New("model: nil AircraftModel")
+	}
 	if m.Schema == "" {
 		m.Schema = SchemaAircraft
 	}
@@ -443,13 +450,76 @@ func (m *AircraftModel) Clone() (*AircraftModel, error) {
 	if m == nil {
 		return nil, errors.New("model: nil AircraftModel")
 	}
-	data, err := json.Marshal(m)
-	if err != nil {
-		return nil, err
+	cp := *m
+	if m.Meta.Tags != nil {
+		cp.Meta.Tags = make([]string, len(m.Meta.Tags))
+		copy(cp.Meta.Tags, m.Meta.Tags)
 	}
-	var cp AircraftModel
-	if err := json.Unmarshal(data, &cp); err != nil {
-		return nil, err
+	if m.Geometry.Wings != nil {
+		cp.Geometry.Wings = make([]WingSpec, len(m.Geometry.Wings))
+		for i, w := range m.Geometry.Wings {
+			cw := w
+			if w.Sections != nil {
+				cw.Sections = make([]WingSection, len(w.Sections))
+				for j, sec := range w.Sections {
+					csec := sec
+					if sec.Airfoil.UpperCST != nil {
+						csec.Airfoil.UpperCST = make([]float64, len(sec.Airfoil.UpperCST))
+						copy(csec.Airfoil.UpperCST, sec.Airfoil.UpperCST)
+					}
+					if sec.Airfoil.LowerCST != nil {
+						csec.Airfoil.LowerCST = make([]float64, len(sec.Airfoil.LowerCST))
+						copy(csec.Airfoil.LowerCST, sec.Airfoil.LowerCST)
+					}
+					cw.Sections[j] = csec
+				}
+			}
+			cp.Geometry.Wings[i] = cw
+		}
+	}
+	if m.Geometry.Fuselages != nil {
+		cp.Geometry.Fuselages = make([]FuselageSpec, len(m.Geometry.Fuselages))
+		for i, f := range m.Geometry.Fuselages {
+			cf := f
+			if f.Sections != nil {
+				cf.Sections = make([]FuselageSection, len(f.Sections))
+				for j, sec := range f.Sections {
+					csec := sec
+					if sec.ContourYZ != nil {
+						csec.ContourYZ = make([][2]float64, len(sec.ContourYZ))
+						copy(csec.ContourYZ, sec.ContourYZ)
+					}
+					cf.Sections[j] = csec
+				}
+			}
+			cp.Geometry.Fuselages[i] = cf
+		}
+	}
+	if m.Geometry.Nacelles != nil {
+		cp.Geometry.Nacelles = make([]NacelleSpec, len(m.Geometry.Nacelles))
+		copy(cp.Geometry.Nacelles, m.Geometry.Nacelles)
+	}
+	if m.Geometry.Controls != nil {
+		cp.Geometry.Controls = make([]ControlSurfaceSpec, len(m.Geometry.Controls))
+		copy(cp.Geometry.Controls, m.Geometry.Controls)
+	}
+	if m.Geometry.Stores != nil {
+		cp.Geometry.Stores = make([]StoreSpec, len(m.Geometry.Stores))
+		copy(cp.Geometry.Stores, m.Geometry.Stores)
+	}
+	if m.MassItems != nil {
+		cp.MassItems = make([]MassItem, len(m.MassItems))
+		copy(cp.MassItems, m.MassItems)
+	}
+	if m.Propulsion != nil {
+		cp.Propulsion = make([]PropulsionSpec, len(m.Propulsion))
+		copy(cp.Propulsion, m.Propulsion)
+	}
+	if m.FCS.Gains != nil {
+		cp.FCS.Gains = make(map[string]float64, len(m.FCS.Gains))
+		for k, v := range m.FCS.Gains {
+			cp.FCS.Gains[k] = v
+		}
 	}
 	return &cp, nil
 }

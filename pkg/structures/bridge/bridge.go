@@ -68,16 +68,19 @@ func SizeAircraftStructures(
 		return nil, err
 	}
 	fSpar := opts.FrontSparFrac
-	if fSpar <= 0 {
+	if math.IsNaN(fSpar) || math.IsInf(fSpar, 0) || fSpar <= 0 || fSpar >= 0.95 {
 		fSpar = 0.20
 	}
 	rSpar := opts.RearSparFrac
-	if rSpar <= fSpar {
-		rSpar = 0.65
+	if math.IsNaN(rSpar) || math.IsInf(rSpar, 0) || rSpar <= fSpar || rSpar > 0.98 {
+		rSpar = math.Min(0.95, math.Max(0.65, fSpar+0.15))
 	}
 	wbSecs, err := ew.ExtractWingbox(fSpar, rSpar)
 	if err != nil {
 		return nil, err
+	}
+	if len(wbSecs) == 0 {
+		return nil, errors.New("structures/bridge: wingbox extraction produced zero sections")
 	}
 
 	// Compute aircraft mass.
@@ -110,7 +113,7 @@ func SizeAircraftStructures(
 		std, vc, vd, mat = structures.StdFAR23Normal, 55.0, 75.0, structures.MatCFRPIM7
 	}
 	if opts.Material != nil {
-		mat = *opts.Material
+		mat = sanitizeMaterial(*opts.Material)
 	}
 
 	vn := structures.GenerateVnEnvelope(structures.VnInput{
@@ -224,22 +227,40 @@ func SizeAircraftStructures(
 	}, nil
 }
 
+func safeMinFloat(v, minV float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < minV {
+		return minV
+	}
+	return v
+}
+
+func sanitizeMaterial(mat structures.MaterialSpec) structures.MaterialSpec {
+	if math.IsNaN(mat.EModPa) || math.IsInf(mat.EModPa, 0) || mat.EModPa <= 0 {
+		return structures.MatAl7075T6
+	}
+	if math.IsNaN(mat.Nu) || math.IsInf(mat.Nu, 0) || mat.Nu <= -0.9 || mat.Nu >= 0.9 {
+		mat.Nu = structures.MatAl7075T6.Nu
+	}
+	if math.IsNaN(mat.GModPa) || math.IsInf(mat.GModPa, 0) || mat.GModPa <= 0 {
+		mat.GModPa = mat.EModPa / (2.0 * (1.0 + mat.Nu))
+	}
+	return mat
+}
+
 // wingboxSectionStiffness computes single-cell wingbox bending (EI) and
 // Bredt-Batho torsional (GJ) stiffness [N*m^2] from a sized WingboxStationSpec.
 func wingboxSectionStiffness(bx structures.WingboxStationSpec) (ei, gj float64) {
-	mat := bx.Material
-	if mat.EModPa <= 0 {
-		mat = structures.MatAl7075T6
-	}
-	w := math.Max(bx.BoxWidthM, 0.05)
-	h := math.Max(bx.BoxHeightM, 0.02)
-	tu := math.Max(bx.SkinUpperM, 0.0008)
-	tl := math.Max(bx.SkinLowerM, 0.0008)
-	twf := math.Max(bx.SparWebFrontM, 0.001)
-	twr := math.Max(bx.SparWebRearM, 0.001)
+	mat := sanitizeMaterial(bx.Material)
+	w := safeMinFloat(bx.BoxWidthM, 0.05)
+	h := safeMinFloat(bx.BoxHeightM, 0.02)
+	tu := safeMinFloat(bx.SkinUpperM, 0.0008)
+	tl := safeMinFloat(bx.SkinLowerM, 0.0008)
+	twf := safeMinFloat(bx.SparWebFrontM, 0.001)
+	twr := safeMinFloat(bx.SparWebRearM, 0.001)
+	sArea := safeMinFloat(bx.StringerArea, 0)
 
-	aUpper := w*tu + bx.StringerArea
-	aLower := w*tl + bx.StringerArea
+	aUpper := w*tu + sArea
+	aLower := w*tl + sArea
 	iTot := (aUpper+aLower)*(0.5*h)*(0.5*h) + (twf+twr)*h*h*h/12.0
 	ei = mat.EModPa * math.Max(iTot, 1e-12)
 

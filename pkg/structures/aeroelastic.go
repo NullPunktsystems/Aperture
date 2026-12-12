@@ -243,7 +243,7 @@ func SolvePKFlutter2DOF(spec TypicalSectionSpec, vMin, vMax, vDive float64, nSte
 	m21A := -piRhoB2 * b * a
 	m22A := piRhoB2 * b * b * (0.125 + a*a)
 
-	report := FlutterReport{Points: make([]FlutterPoint, 0, nSteps*2)}
+	report := FlutterReport{Points: make([]FlutterPoint, 0, (nSteps+1)*2)}
 	prevG := [2]float64{-1, -1}
 	prevV := vMin
 	prevW := [2]float64{omegaH, omegaTheta}
@@ -253,6 +253,7 @@ func SolvePKFlutter2DOF(spec TypicalSectionSpec, vMin, vMax, vDive float64, nSte
 		if v < 1.0 {
 			v = 1.0
 		}
+		foundBeforeStep := report.FoundFlutter
 
 		// Track each of the 2 modes with p-k reduced-frequency iteration.
 		for mode := 0; mode < 2; mode++ {
@@ -311,11 +312,15 @@ func SolvePKFlutter2DOF(spec TypicalSectionSpec, vMin, vMax, vDive float64, nSte
 			report.Points = append(report.Points, FlutterPoint{
 				VelocityMS: v, Mode: mode, FreqRadS: sImag, DampingG: gDamp, ReducedK: kRed,
 			})
-			if step > 0 && !report.FoundFlutter && prevG[mode] <= 0 && gDamp > 0 {
+			if step > 0 && !foundBeforeStep && prevG[mode] <= 0 && gDamp > 0 {
 				frac := finiteOr(-prevG[mode]/(gDamp-prevG[mode]), 0)
-				report.FoundFlutter = true
-				report.FlutterSpeedMS = prevV + frac*(v-prevV)
-				report.FlutterFreqRadS = prevW[mode] + frac*(sImag-prevW[mode])
+				vCross := prevV + frac*(v-prevV)
+				wCross := prevW[mode] + frac*(sImag-prevW[mode])
+				if !report.FoundFlutter || vCross < report.FlutterSpeedMS {
+					report.FoundFlutter = true
+					report.FlutterSpeedMS = vCross
+					report.FlutterFreqRadS = wCross
+				}
 			}
 			prevG[mode] = gDamp
 			prevW[mode] = sImag

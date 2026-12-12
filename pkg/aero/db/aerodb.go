@@ -113,6 +113,9 @@ func NewAeroDB(ref aero.RefGeometry, machAxis, alphaAxis, betaAxis, baseSlab []f
 	if nM < 1 || nA < 1 || nB < 1 || len(baseSlab) != nM*nA*nB*6 {
 		return nil, errors.New("db: invalid AeroDB tensor dimensions")
 	}
+	if !allFinite(machAxis) || !allFinite(alphaAxis) || !allFinite(betaAxis) || !allFinite(baseSlab) {
+		return nil, errors.New("db: non-finite AeroDB axis or slab values")
+	}
 	return &AeroDB{
 		Schema:        model.SchemaAeroDB,
 		Ref:           ref,
@@ -135,9 +138,14 @@ func (db *AeroDB) Lookup(in *AeroQuery, out *AeroCoeffs) error {
 	if nM == 0 || nA == 0 || nB == 0 || len(db.BaseSlab) < nM*nA*nB*6 {
 		return errors.New("db: invalid AeroDB tensor dimensions")
 	}
-	for _, v := range []float64{in.Mach, in.Alpha, in.Beta, in.PHat, in.QHat, in.RHat, in.AlphaDotHat, in.BetaDotHat, in.HeightAGL} {
+	for _, v := range [9]float64{in.Mach, in.Alpha, in.Beta, in.PHat, in.QHat, in.RHat, in.AlphaDotHat, in.BetaDotHat, in.HeightAGL} {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return errors.New("db: non-finite AeroQuery input")
+		}
+	}
+	for _, d := range in.Controls {
+		if math.IsNaN(d) || math.IsInf(d, 0) {
+			return errors.New("db: non-finite AeroQuery control input")
 		}
 	}
 	var flags uint32
@@ -260,6 +268,9 @@ func (db *AeroDB) Spanload(ctx context.Context, q SpanloadQuery) (SpanloadResult
 	if ctx != nil && ctx.Err() != nil {
 		return SpanloadResult{}, ctx.Err()
 	}
+	if math.IsNaN(q.DynPressure) || math.IsInf(q.DynPressure, 0) {
+		return SpanloadResult{}, errors.New("db: non-finite dynamic pressure")
+	}
 	var coeffs AeroCoeffs
 	if err := db.Lookup(&q.AeroQuery, &coeffs); err != nil {
 		return SpanloadResult{}, err
@@ -300,8 +311,18 @@ func (db *AeroDB) Spanload(ctx context.Context, q SpanloadQuery) (SpanloadResult
 // ToColumnStore exports the AeroDB base tensor as a pkg/storage.ColumnStore
 // (64-byte header + IEEE-754 float64 columns + SHA-256 footer).
 func (db *AeroDB) ToColumnStore() *storage.ColumnStore {
+	if db == nil {
+		return &storage.ColumnStore{Magic: storage.MagicAeroDB}
+	}
 	nM, nA, nB := len(db.MachAxis), len(db.AlphaAxis), len(db.BetaAxis)
 	rows := nM * nA * nB
+	if rows <= 0 || len(db.BaseSlab) < rows*6 {
+		return &storage.ColumnStore{
+			Magic:      storage.MagicAeroDB,
+			Schema:     db.Schema,
+			Provenance: db.Provenance.CacheKey,
+		}
+	}
 	machCol := make([]float64, rows)
 	alphaCol := make([]float64, rows)
 	betaCol := make([]float64, rows)
@@ -343,6 +364,9 @@ func (db *AeroDB) ToColumnStore() *storage.ColumnStore {
 
 // SaveFile persists AeroDB to a deterministic binary .aerodb file with Magic + SHA-256 framing.
 func (db *AeroDB) SaveFile(path string) error {
+	if db == nil {
+		return errors.New("db: nil AeroDB")
+	}
 	payload, err := json.Marshal(db)
 	if err != nil {
 		return err
@@ -379,6 +403,13 @@ func LoadFile(path string) (*AeroDB, error) {
 	if err := json.Unmarshal(payload, &db); err != nil {
 		return nil, err
 	}
+	nM, nA, nB := len(db.MachAxis), len(db.AlphaAxis), len(db.BetaAxis)
+	if nM < 1 || nA < 1 || nB < 1 || len(db.BaseSlab) != nM*nA*nB*6 {
+		return nil, errors.New("db: invalid .aerodb tensor dimensions")
+	}
+	if !allFinite(db.MachAxis) || !allFinite(db.AlphaAxis) || !allFinite(db.BetaAxis) || !allFinite(db.BaseSlab) {
+		return nil, errors.New("db: non-finite .aerodb tensor values")
+	}
 	return &db, nil
 }
 
@@ -387,18 +418,24 @@ func (db *AeroDB) ExportJSBSimXML() []byte {
 	var b bytes.Buffer
 	b.WriteString("<?xml version=\"1.0\"?>\n<aerodynamics>\n")
 	b.WriteString("  <axis name=\"LIFT\">\n    <function name=\"aero/force/Lift_alpha\">\n      <table name=\"CL\">\n        <independentVar lookup=\"row\">aero/alpha-rad</independentVar>\n        <independentVar lookup=\"column\">velocities/mach</independentVar>\n        <tableData>\n          ")
-	for _, m := range db.MachAxis {
-		fmt.Fprintf(&b, " %.4f", m)
-	}
-	b.WriteByte('\n')
-	nA, nB := len(db.AlphaAxis), len(db.BetaAxis)
-	iB0 := nB / 2
-	for iA, a := range db.AlphaAxis {
-		fmt.Fprintf(&b, "          %.5f", a)
-		for iM := range db.MachAxis {
-			idx := ((iM*nA+iA)*nB + iB0) * 6
-			fmt.Fprintf(&b, " %.5f", db.BaseSlab[idx])
+	if db != nil {
+		for _, m := range db.MachAxis {
+			fmt.Fprintf(&b, " %.4f", m)
 		}
+		b.WriteByte('\n')
+		nM, nA, nB := len(db.MachAxis), len(db.AlphaAxis), len(db.BetaAxis)
+		if nM > 0 && nA > 0 && nB > 0 && len(db.BaseSlab) >= nM*nA*nB*6 {
+			iB0 := nB / 2
+			for iA, a := range db.AlphaAxis {
+				fmt.Fprintf(&b, "          %.5f", a)
+				for iM := range db.MachAxis {
+					idx := ((iM*nA+iA)*nB + iB0) * 6
+					fmt.Fprintf(&b, " %.5f", db.BaseSlab[idx])
+				}
+				b.WriteByte('\n')
+			}
+		}
+	} else {
 		b.WriteByte('\n')
 	}
 	b.WriteString("        </tableData>\n      </table>\n    </function>\n  </axis>\n</aerodynamics>\n")
@@ -407,10 +444,16 @@ func (db *AeroDB) ExportJSBSimXML() []byte {
 
 // ExportDATCOM writes a USAF Digital DATCOM-style coefficient summary table.
 func (db *AeroDB) ExportDATCOM() []byte {
+	if db == nil {
+		return nil
+	}
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "APERTURE DIGITAL DATCOM EXPORT (SREF=%.4f BREF=%.4f CREF=%.4f)\n", db.Ref.SRef, db.Ref.BRef, db.Ref.CRef)
 	b.WriteString("   MACH    ALPHA(DEG)      CL          CD          CM\n")
-	nA, nB := len(db.AlphaAxis), len(db.BetaAxis)
+	nM, nA, nB := len(db.MachAxis), len(db.AlphaAxis), len(db.BetaAxis)
+	if nM == 0 || nA == 0 || nB == 0 || len(db.BaseSlab) < nM*nA*nB*6 {
+		return b.Bytes()
+	}
 	iB0 := nB / 2
 	for iM, m := range db.MachAxis {
 		for iA, a := range db.AlphaAxis {
@@ -420,6 +463,15 @@ func (db *AeroDB) ExportDATCOM() []byte {
 		}
 	}
 	return b.Bytes()
+}
+
+func allFinite(s []float64) bool {
+	for _, v := range s {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return false
+		}
+	}
+	return true
 }
 
 func bracketAxis(ax []float64, x float64) (i0, i1 int, t float64, clamped bool) {

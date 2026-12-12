@@ -91,7 +91,7 @@ type CyclePointResult struct {
 }
 
 func defaultIfZero(v, def float64) float64 {
-	if v <= 0 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
 		return def
 	}
 	return v
@@ -112,7 +112,7 @@ func SolveBraytonPoint(cfg CycleConfig, m0, t0, p0, pla, bleedKgS, shaftPowerW f
 		return nil, ErrInvalidCycle
 	}
 	fuel := cfg.Fuel
-	if fuel.LHV <= 0 {
+	if math.IsNaN(fuel.LHV) || math.IsInf(fuel.LHV, 0) || fuel.LHV <= 0 {
 		fuel = FuelJetA
 	}
 	etaFan := defaultIfZero(cfg.EtaFan, 0.88)

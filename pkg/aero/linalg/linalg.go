@@ -171,8 +171,23 @@ type MatVecFunc func(x, y []float64)
 // GMRES solves A*x = b via right-preconditioned restarted GMRES(restart).
 // diagPrecond is optional (pass nil for unpreconditioned; otherwise 1/diag(A)).
 func GMRES(ctx context.Context, n int, matvec MatVecFunc, b []float64, diagInv []float64, restart, maxIter int, tol float64) (GMRESResult, error) {
-	if len(b) != n || n <= 0 {
+	if len(b) != n || n <= 0 || matvec == nil {
 		return GMRESResult{}, ErrDimMismatch
+	}
+	if diagInv != nil && len(diagInv) < n {
+		return GMRESResult{}, ErrDimMismatch
+	}
+	for _, v := range b {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return GMRESResult{}, ErrSingularMatrix
+		}
+	}
+	if diagInv != nil {
+		for _, v := range diagInv[:n] {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return GMRESResult{}, ErrSingularMatrix
+			}
+		}
 	}
 	if restart <= 0 || restart > n {
 		restart = min(40, n)

@@ -81,12 +81,17 @@ func AircraftToEnvelope(m *model.AircraftModel) *corehw.Envelope {
 	if m == nil {
 		return nil
 	}
+	var tags []string
+	if len(m.Meta.Tags) > 0 {
+		tags = make([]string, len(m.Meta.Tags))
+		copy(tags, m.Meta.Tags)
+	}
 	env := &corehw.Envelope{
 		ID:             m.Meta.ID,
 		Name:           m.Meta.Name,
 		Classification: m.Meta.Classification,
 		MaterialSpec:   m.Structure.MaterialSpec,
-		Tags:           m.Meta.Tags,
+		Tags:           tags,
 		SRef:           m.Ref.SRef,
 		CRef:           m.Ref.CRef,
 		BRef:           m.Ref.BRef,
@@ -176,7 +181,10 @@ func DefaultLayoutForModel(m *model.AircraftModel) *HardwareLayout {
 }
 
 func buildArrowX1Layout(f corehw.BodyEnvelope) *HardwareLayout {
-	layout := &HardwareLayout{FuelFraction: 1.0}
+	layout := &HardwareLayout{
+		FuelFraction: 1.0,
+		Items:        make([]HardwareItem, 0, 17),
+	}
 	x0 := f.OriginCAD.X + f.Sections[0].StationX
 	x1 := f.OriginCAD.X + f.Sections[len(f.Sections)-1].StationX
 	fLen := x1 - x0

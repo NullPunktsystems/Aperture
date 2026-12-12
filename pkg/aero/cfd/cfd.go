@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -67,15 +68,19 @@ func ExportSU2Case(spec CFDCaseSpec) (string, error) {
 	if spec.WorkDir == "" {
 		return "", fmt.Errorf("cfd: WorkDir required")
 	}
+	if err := validateCFDFloats(spec); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(spec.WorkDir, 0o755); err != nil {
 		return "", err
 	}
 	solver := "RANS"
-	turb := spec.Turbulence
+	turb := sanitizeCFDToken(spec.Turbulence)
 	if turb == "" || turb == "EULER" {
 		solver = "EULER"
 		turb = "NONE"
 	}
+	runID := sanitizeCFDToken(spec.RunID)
 	maxIter := spec.MaxIter
 	if maxIter <= 0 {
 		maxIter = 500
@@ -101,8 +106,8 @@ MESH_FILENAME= aircraft.su2
 HISTORY_OUTPUT= (ITER, RMS_RES, AERO_COEFF)
 SURFACE_FILENAME= surface_flow
 OUTPUT_FILES= (RESTART, PARAVIEW, SURFACE_CSV)
-`, spec.RunID, solver, turb, spec.Mach, spec.AlphaRad*180.0/3.141592653589793,
-		spec.BetaRad*180.0/3.141592653589793, spec.Atmo.T, spec.Atmo.P, spec.Re,
+`, runID, solver, turb, spec.Mach, spec.AlphaRad*180.0/math.Pi,
+		spec.BetaRad*180.0/math.Pi, spec.Atmo.T, spec.Atmo.P, spec.Re,
 		spec.Ref.SRef, spec.Ref.CRef, spec.Ref.MRCCAD.X, spec.Ref.MRCCAD.Y, spec.Ref.MRCCAD.Z, maxIter)
 
 	cfgPath := filepath.Join(spec.WorkDir, "aperture.cfg")
@@ -116,6 +121,9 @@ OUTPUT_FILES= (RESTART, PARAVIEW, SURFACE_CSV)
 func ExportOpenFOAMCase(spec CFDCaseSpec) (string, error) {
 	if spec.WorkDir == "" {
 		return "", fmt.Errorf("cfd: WorkDir required")
+	}
+	if math.IsNaN(spec.Mach) || math.IsInf(spec.Mach, 0) {
+		return "", fmt.Errorf("cfd: non-finite Mach number")
 	}
 	sysDir := filepath.Join(spec.WorkDir, "system")
 	if err := os.MkdirAll(sysDir, 0o755); err != nil {
@@ -171,7 +179,7 @@ func ParseSU2HistoryCSV(r io.Reader) ([]ResidualSample, error) {
 			for _, k := range keys {
 				if idx, ok := headerIdx[k]; ok && idx < len(cols) {
 					v, err := strconv.ParseFloat(strings.TrimSpace(cols[idx]), 64)
-					if err == nil {
+					if err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
 						return v
 					}
 				}
@@ -216,7 +224,7 @@ func ParseSurfaceCSV(r io.Reader) (*aero.AeroFieldMesh, error) {
 			for _, k := range keys {
 				if idx, ok := headerIdx[k]; ok && idx < len(cols) {
 					v, err := strconv.ParseFloat(strings.TrimSpace(cols[idx]), 64)
-					if err == nil {
+					if err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
 						return float32(v)
 					}
 				}
@@ -230,4 +238,27 @@ func ParseSurfaceCSV(r io.Reader) (*aero.AeroFieldMesh, error) {
 		lineNum++
 	}
 	return mesh, sc.Err()
+}
+
+func sanitizeCFDToken(s string) string {
+	for i, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return strings.TrimSpace(s[:i])
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+func validateCFDFloats(spec CFDCaseSpec) error {
+	for _, v := range [11]float64{
+		spec.Mach, spec.AlphaRad, spec.BetaRad, spec.Re,
+		spec.Atmo.T, spec.Atmo.P,
+		spec.Ref.SRef, spec.Ref.CRef,
+		spec.Ref.MRCCAD.X, spec.Ref.MRCCAD.Y, spec.Ref.MRCCAD.Z,
+	} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("cfd: non-finite case parameter")
+		}
+	}
+	return nil
 }

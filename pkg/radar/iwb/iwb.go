@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sync"
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -32,11 +33,21 @@ type OrdnanceSpec struct {
 //go:embed data/stores.json
 var storesJSON []byte
 
+var (
+	storesOnce   sync.Once
+	cachedStores map[string]OrdnanceSpec
+)
+
 // OrdnanceLibrary returns Aperture's canonical military ordnance catalog (data/stores.json).
 func OrdnanceLibrary() map[string]OrdnanceSpec {
-	var lib map[string]OrdnanceSpec
-	if err := json.Unmarshal(storesJSON, &lib); err != nil {
-		panic(fmt.Sprintf("iwb: invalid data/stores.json: %v", err))
+	storesOnce.Do(func() {
+		if err := json.Unmarshal(storesJSON, &cachedStores); err != nil {
+			panic(fmt.Sprintf("iwb: invalid data/stores.json: %v", err))
+		}
+	})
+	lib := make(map[string]OrdnanceSpec, len(cachedStores))
+	for k, v := range cachedStores {
+		lib[k] = v
 	}
 	return lib
 }
@@ -221,6 +232,9 @@ func interpFuselageWH(fus model.FuselageSpec, x float64) (w, h float64) {
 	secs := fus.Sections
 	if len(secs) == 0 || !isFinite(x) {
 		return 0, 0
+	}
+	if isFinite(fus.OriginCAD.X) {
+		x -= fus.OriginCAD.X
 	}
 	if x <= secs[0].StationX {
 		return sanitizeNonNeg(secs[0].Width), sanitizeNonNeg(secs[0].Height)
