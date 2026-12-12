@@ -16,6 +16,7 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/pkg/mcp"
 	"github.com/NullPunktsystems/Aperture/pkg/mcp/livebackend"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore/uiplay"
 )
 
 func main() {
@@ -32,6 +33,7 @@ func main() {
 		project   = flag.String("project", "", "Optional .aperture project directory to open at startup")
 		maxJobs   = flag.Int("max-jobs", 4, "Maximum concurrent async compute jobs")
 		humanMode = flag.Bool("human-mode", false, "Enable Human-Interaction MCP Usability Testing Mode (ide_human_interact / ide_human_usability_audit)")
+		uiIPC     = flag.String("ui-ipc", "", "Optional live Aperture IDE Unix socket path to register real-user GUI playtest MCP tools (ui_*)")
 	)
 	flag.Parse()
 
@@ -39,6 +41,7 @@ func main() {
 	defer stop()
 
 	var backend mcp.EngineBackend
+	var resolvedIDESock string
 	if *attachIDE {
 		sock := *ideSocket
 		if sock == "" {
@@ -48,6 +51,7 @@ func main() {
 				log.Fatalf("aperture-mcp: %v", err)
 			}
 		}
+		resolvedIDESock = sock
 		log.Printf("aperture-mcp: attaching to Aperture IDE at %s", sock)
 		backend = mcp.NewIDEAttachedBackendWithBase(sock, livebackend.New())
 	} else {
@@ -72,6 +76,17 @@ func main() {
 		HumanMode: *humanMode,
 	})
 	defer srv.Shutdown()
+
+	uiPlaySock := *uiIPC
+	if uiPlaySock == "" && *attachIDE && *humanMode {
+		uiPlaySock = resolvedIDESock
+	}
+	if uiPlaySock != "" {
+		if err := srv.RegisterUIPlayTools(uiplay.NewIPCDriver(uiPlaySock)); err != nil {
+			log.Fatalf("aperture-mcp: register uiplay tools: %v", err)
+		}
+		log.Printf("aperture-mcp: registered 8 uiplay GUI tools via IPC %s", uiPlaySock)
+	}
 
 	if *httpAddr != "" {
 		mux := http.NewServeMux()

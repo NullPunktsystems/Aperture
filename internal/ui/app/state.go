@@ -27,6 +27,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/vehiclesim"
 	"image"
 	"strings"
@@ -375,8 +376,10 @@ type Controller struct {
 	vaultSecret      *storage.SecretBuf
 
 	// Unified undo/redo timeline bridging immutable Store snapshots and LiveHardware edits.
-	undoStack []editRecord
-	redoStack []editRecord
+	undoStack   []editRecord
+	redoStack   []editRecord
+	editHistory *appbase.History[string]
+	toasts      *appbase.ToastQueue
 
 	// Transient race-free interactive drag previews (never mutate Store.Snapshot in-place).
 	previewModel     *model.AircraftModel
