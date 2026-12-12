@@ -74,6 +74,9 @@ func NewAeroDBAdapter(adb *db.AeroDB) *AeroDBAdapter {
 }
 
 func (a *AeroDBAdapter) RefGeom() model.ReferenceGeom {
+	if a == nil || a.DB == nil {
+		return model.ReferenceGeom{}
+	}
 	return model.ReferenceGeom{
 		SRef:   a.DB.Ref.SRef,
 		BRef:   a.DB.Ref.BRef,
@@ -83,6 +86,9 @@ func (a *AeroDBAdapter) RefGeom() model.ReferenceGeom {
 }
 
 func (a *AeroDBAdapter) Lookup(in *flight.AeroQuery, out *flight.AeroCoeffs) error {
+	if a == nil || a.DB == nil || in == nil || out == nil {
+		return errors.New("flight/bridge: nil AeroDBAdapter, query, or output")
+	}
 	a.q.Mach = in.Mach
 	a.q.Alpha = in.Alpha
 	a.q.Beta = in.Beta
@@ -304,14 +310,89 @@ func (c *CoupledAircraft) TrimAndAudit(req flight.TrimRequest) (*flight.TrimResu
 	return tr, lm, hq, err
 }
 
+func finiteOrZero(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
+}
+
+func clampFinite(v, lo, hi float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func (c *CoupledAircraft) controlSlotLimits(slot model.ControlSlot) (float64, float64) {
+	const defaultLim = 0.55 // ~31.5 deg fallback physical stop
+	if c == nil || c.Model == nil {
+		return -defaultLim, defaultLim
+	}
+	var lo, hi float64
+	found := false
+	for _, cs := range c.Model.Geometry.Controls {
+		match := false
+		switch slot {
+		case model.SlotElevator:
+			match = cs.Type == "elevator" || cs.Type == "stabilator" || cs.Type == "canard" || cs.Type == "elevon"
+		case model.SlotAileron:
+			match = cs.Type == "aileron" || cs.Type == "flaperon" || cs.Type == "elevon"
+		case model.SlotRudder:
+			match = cs.Type == "rudder"
+		}
+		if !match || math.IsNaN(cs.MinDeflRad) || math.IsInf(cs.MinDeflRad, 0) ||
+			math.IsNaN(cs.MaxDeflRad) || math.IsInf(cs.MaxDeflRad, 0) ||
+			math.Abs(cs.MaxDeflRad-cs.MinDeflRad) < 1e-6 {
+			continue
+		}
+		mn, mx := cs.MinDeflRad, cs.MaxDeflRad
+		if mn > mx {
+			mn, mx = mx, mn
+		}
+		if !found {
+			lo, hi, found = mn, mx, true
+		} else {
+			lo = math.Min(lo, mn)
+			hi = math.Max(hi, mx)
+		}
+	}
+	if !found {
+		return -defaultLim, defaultLim
+	}
+	return lo, hi
+}
+
 // StepClosedLoop advances the coupled 6-DOF aircraft by dt with optional compiled FBW FCS active.
 func (c *CoupledAircraft) StepClosedLoop(st *flight.State6DOF, stickPitch, stickRoll, pedalYaw, pla, dt float64) {
+	if c == nil || st == nil || c.Sim == nil || math.IsNaN(dt) || math.IsInf(dt, 0) || dt <= 0 {
+		return
+	}
+	stickPitch = clampFinite(stickPitch, -1.0, 1.0)
+	stickRoll = clampFinite(stickRoll, -1.0, 1.0)
+	pedalYaw = clampFinite(pedalYaw, -1.0, 1.0)
+	pla = clampFinite(pla, 0.0, 2.0)
+
 	u := flight.ControlInput{
 		Controls: c.TrimControls,
 		PLA:      pla,
 	}
 	alpha := math.Atan2(st.VelBody.Z, math.Max(math.Abs(st.VelBody.X), 1.0))
-	atmoSt := c.Atmo.Sample(st.AltM)
+	var atmoSt flight.AtmoState
+	if c.Atmo != nil {
+		atmoSt = c.Atmo.Sample(st.AltM)
+	} else {
+		atmoSt = flight.StandardAtmo{}.Sample(st.AltM)
+	}
 	vCAS := st.VelBody.Norm() * math.Sqrt(math.Max(atmoSt.Rho, 0.01)/1.225)
 
 	nzScale := math.Max(c.EnvLimits.NzMax-1.0, 1.0)
@@ -335,13 +416,17 @@ func (c *CoupledAircraft) StepClosedLoop(st *flight.State6DOF, stickPitch, stick
 		c.FCS.SetInput("stick_roll", stickRollSafe)
 		c.FCS.SetInput("pedal_yaw", pedalYaw)
 		c.FCS.Step(dt)
-		u.Controls[model.SlotElevator] += c.FCS.Output("de_cmd")
-		u.Controls[model.SlotAileron] += c.FCS.Output("da_cmd")
-		u.Controls[model.SlotRudder] += c.FCS.Output("dr_cmd")
+		u.Controls[model.SlotElevator] = finiteOrZero(u.Controls[model.SlotElevator]) + finiteOrZero(c.FCS.Output("de_cmd"))
+		u.Controls[model.SlotAileron] = finiteOrZero(u.Controls[model.SlotAileron]) + finiteOrZero(c.FCS.Output("da_cmd"))
+		u.Controls[model.SlotRudder] = finiteOrZero(u.Controls[model.SlotRudder]) + finiteOrZero(c.FCS.Output("dr_cmd"))
 	} else {
-		u.Controls[model.SlotElevator] += stickPitchSafe
-		u.Controls[model.SlotAileron] += stickRollSafe
-		u.Controls[model.SlotRudder] += pedalYaw
+		u.Controls[model.SlotElevator] = finiteOrZero(u.Controls[model.SlotElevator]) + stickPitchSafe
+		u.Controls[model.SlotAileron] = finiteOrZero(u.Controls[model.SlotAileron]) + stickRollSafe
+		u.Controls[model.SlotRudder] = finiteOrZero(u.Controls[model.SlotRudder]) + pedalYaw
+	}
+	for _, slot := range [...]model.ControlSlot{model.SlotElevator, model.SlotAileron, model.SlotRudder} {
+		lo, hi := c.controlSlotLimits(slot)
+		u.Controls[slot] = clampFinite(u.Controls[slot], lo, hi)
 	}
 	c.Sim.StepRK4(st, &u, dt)
 }

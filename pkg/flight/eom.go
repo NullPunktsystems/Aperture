@@ -144,8 +144,31 @@ func NormalGravityWGS84(latRad, altM float64) float64 {
 // StandardAtmo is a lightweight pure-Go ISA 1976 AtmoProvider fallback for standalone/V&V runs.
 type StandardAtmo struct{}
 
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func sanitizeQuat(q math3d.Quat) math3d.Quat {
+	if !isFinite(q.W) || !isFinite(q.X) || !isFinite(q.Y) || !isFinite(q.Z) || q.NormSq() < 1e-12 {
+		return math3d.IdentityQuat()
+	}
+	return q.Normalized()
+}
+
 func (StandardAtmo) Sample(altGeom float64) AtmoState {
+	if !isFinite(altGeom) {
+		altGeom = 0
+	}
 	t, p, rho := prop.ISAQuick(altGeom)
+	if !isFinite(t) || t < 1.0 {
+		t = 216.65
+	}
+	if !isFinite(p) || p < 0 {
+		p = 0
+	}
+	if !isFinite(rho) || rho < 0 {
+		rho = 0
+	}
 	a := math.Sqrt(1.4 * 287.05287 * t)
 	mu := 1.458e-6 * math.Pow(t, 1.5) / (t + 110.4)
 	return AtmoState{T: t, P: p, Rho: rho, SpeedOfSound: a, Mu: mu, AltGeopot: altGeom}
@@ -164,7 +187,7 @@ func (a *Aircraft6DOF) EvaluateDeriv(s *State6DOF, u *ControlInput, dtProp float
 	if u == nil {
 		u = &zeroCtrl
 	}
-	qNorm := s.Quat.Normalized()
+	qNorm := sanitizeQuat(s.Quat)
 	var atmo AtmoState
 	var wind WindSample
 	if a.Atmo != nil {
@@ -339,12 +362,16 @@ func (a *Aircraft6DOF) EvaluateDeriv(s *State6DOF, u *ControlInput, dtProp float
 
 	// Quaternion kinematics with Baumgarte norm stabilization.
 	qDot := qNorm.Derivative(omegaRelNEDBody)
-	errNorm := 1.0 - s.Quat.NormSq()
+	qRaw := s.Quat
+	if !isFinite(qRaw.W) || !isFinite(qRaw.X) || !isFinite(qRaw.Y) || !isFinite(qRaw.Z) || qRaw.NormSq() < 1e-12 {
+		qRaw = qNorm
+	}
+	errNorm := 1.0 - qRaw.NormSq()
 	const kQuat = 1.0
-	qDot.W += kQuat * errNorm * s.Quat.W
-	qDot.X += kQuat * errNorm * s.Quat.X
-	qDot.Y += kQuat * errNorm * s.Quat.Y
-	qDot.Z += kQuat * errNorm * s.Quat.Z
+	qDot.W += kQuat * errNorm * qRaw.W
+	qDot.X += kQuat * errNorm * qRaw.X
+	qDot.Y += kQuat * errNorm * qRaw.Y
+	qDot.Z += kQuat * errNorm * qRaw.Z
 
 	return StateDeriv{
 		LatDot:   latDot,
@@ -378,6 +405,7 @@ func (a *Aircraft6DOF) StepRK4(s *State6DOF, u *ControlInput, dt float64) {
 	if a == nil || s == nil || math.IsNaN(dt) || math.IsInf(dt, 0) || dt == 0 {
 		return
 	}
+	s.Quat = sanitizeQuat(s.Quat)
 	var zeroCtrl ControlInput
 	if u == nil {
 		u = &zeroCtrl
@@ -397,10 +425,10 @@ func (a *Aircraft6DOF) StepRK4(s *State6DOF, u *ControlInput, dt float64) {
 	s.AltM += c * (k1.AltDot + 2*k2.AltDot + 2*k3.AltDot + k4.AltDot)
 	s.VelBody = s.VelBody.Add(k1.VelDot.Add(k2.VelDot.Scale(2)).Add(k3.VelDot.Scale(2)).Add(k4.VelDot).Scale(c))
 	s.OmegaBody = s.OmegaBody.Add(k1.OmegaDot.Add(k2.OmegaDot.Scale(2)).Add(k3.OmegaDot.Scale(2)).Add(k4.OmegaDot).Scale(c))
-	s.Quat = math3d.Quat{
+	s.Quat = sanitizeQuat(math3d.Quat{
 		W: s.Quat.W + c*(k1.QuatDot.W+2*k2.QuatDot.W+2*k3.QuatDot.W+k4.QuatDot.W),
 		X: s.Quat.X + c*(k1.QuatDot.X+2*k2.QuatDot.X+2*k3.QuatDot.X+k4.QuatDot.X),
 		Y: s.Quat.Y + c*(k1.QuatDot.Y+2*k2.QuatDot.Y+2*k3.QuatDot.Y+k4.QuatDot.Y),
 		Z: s.Quat.Z + c*(k1.QuatDot.Z+2*k2.QuatDot.Z+2*k3.QuatDot.Z+k4.QuatDot.Z),
-	}.Normalized()
+	})
 }

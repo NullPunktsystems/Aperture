@@ -6,8 +6,11 @@
 package kinematics
 
 import (
+	"math"
+
 	"github.com/NullPunktsystems/Aperture/pkg/geom/mesh"
 	corekin "github.com/NullPunktsystems/Gongjang-core/pkg/kinematics"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 type (
@@ -51,12 +54,42 @@ type ArticulatedMesh struct {
 	Mesh     *mesh.PanelMesh `json:"-"`
 }
 
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func isFiniteVec3(v math3d.Vec3) bool {
+	return isFinite(v.X) && isFinite(v.Y) && isFinite(v.Z)
+}
+
 func clamp01(v float64) float64 {
-	if v < 0 {
+	if math.IsNaN(v) || v < 0 {
 		return 0
 	}
 	if v > 1 {
 		return 1
 	}
 	return v
+}
+
+func sanitizePartAngleDeg(p MovingPart, angDeg float64) float64 {
+	if !isFinite(angDeg) {
+		angDeg = p.DefaultDeg
+		if !isFinite(angDeg) {
+			angDeg = 0
+		}
+	}
+	lo, hi := p.MinAngleDeg, p.MaxAngleDeg
+	if isFinite(lo) && isFinite(hi) {
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		if angDeg < lo {
+			return lo
+		}
+		if angDeg > hi {
+			return hi
+		}
+	}
+	return angDeg
 }

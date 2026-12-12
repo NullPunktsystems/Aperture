@@ -395,8 +395,11 @@ func movingPartFromControlSpec(cs model.ControlSurfaceSpec, ew *component.Evalua
 	kind := mapControlTypeToKind(cs.Type)
 	minDeg := cs.MinDeflRad * rad2Deg
 	maxDeg := cs.MaxDeflRad * rad2Deg
-	if math.Abs(maxDeg-minDeg) < 1e-6 {
+	if !isFinite(minDeg) || !isFinite(maxDeg) || math.Abs(maxDeg-minDeg) < 1e-6 {
 		minDeg, maxDeg = -25, 25
+	}
+	if minDeg > maxDeg {
+		minDeg, maxDeg = maxDeg, minDeg
 	}
 	chordFrac := 1.0 - 0.5*(cs.HingeFracIn+cs.HingeFracOut)
 	if kind == KindSlat {
@@ -442,6 +445,17 @@ func makeWingSurfacePart(
 	if axis.NormSq() == 0 {
 		axis = math3d.Vec3{Y: 1}
 	}
+
+	if !isFinite(minDeg) || !isFinite(maxDeg) {
+		minDeg, maxDeg = -25, 25
+	}
+	if minDeg > maxDeg {
+		minDeg, maxDeg = maxDeg, minDeg
+	}
+	if !isFinite(defDeg) {
+		defDeg = 0
+	}
+	defDeg = clampRange(defDeg, minDeg, maxDeg)
 
 	return MovingPart{
 		ID:            id,
@@ -588,15 +602,20 @@ func analyzeFuselage(m *model.AircraftModel) fuselageEnvelope {
 	xMin, xMax, maxW := math.Inf(1), math.Inf(-1), 0.0
 	for _, sec := range fs.Sections {
 		x := fs.OriginCAD.X + sec.StationX
-		if x < xMin {
-			xMin = x
+		if isFinite(x) {
+			if x < xMin {
+				xMin = x
+			}
+			if x > xMax {
+				xMax = x
+			}
 		}
-		if x > xMax {
-			xMax = x
-		}
-		if sec.Width > maxW {
+		if isFinite(sec.Width) && sec.Width > maxW {
 			maxW = sec.Width
 		}
+	}
+	if math.IsInf(xMin, 0) || math.IsInf(xMax, 0) {
+		return env
 	}
 	env.xMin = xMin
 	env.xMax = xMax
@@ -656,7 +675,10 @@ func (f fuselageEnvelope) widthAt(x float64) float64 {
 }
 
 func clampRange(v, lo, hi float64) float64 {
-	if v < lo {
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	if math.IsNaN(v) || v < lo {
 		return lo
 	}
 	if v > hi {
