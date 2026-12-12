@@ -66,37 +66,63 @@ type Solution struct {
 	Diag                             model.SolverDiagnostics
 }
 
-// horseshoeSoA packs panel geometry in contiguous slices for cache-friendly Biot-Savart loops.
+// horseshoeSoA packs panel geometry in a single contiguous float64 slab for
+// cache-friendly Biot-Savart loops with zero per-field heap allocations.
 type horseshoeSoA struct {
 	n              int
 	ax, ay, az     []float64
 	bx, by, bz     []float64
 	cx, cy, cz     []float64
 	nx, ny, nz     []float64
-	rc2            []float64
+	r0x, r0y, r0z  []float64
+	rc2, rc2r02    []float64
 }
+
+const (
+	inv4Pi = 1.0 / (4.0 * math.Pi)
+	inv2Pi = 1.0 / (2.0 * math.Pi)
+)
 
 func packSoA(mesh *aero.VLMMesh, betaScale, coreFrac float64) horseshoeSoA {
 	n := len(mesh.Panels)
+	buf := make([]float64, 17*n)
 	s := horseshoeSoA{
-		n:  n,
-		ax: make([]float64, n), ay: make([]float64, n), az: make([]float64, n),
-		bx: make([]float64, n), by: make([]float64, n), bz: make([]float64, n),
-		cx: make([]float64, n), cy: make([]float64, n), cz: make([]float64, n),
-		nx: make([]float64, n), ny: make([]float64, n), nz: make([]float64, n),
-		rc2: make([]float64, n),
+		n:      n,
+		ax:     buf[0*n : 1*n],
+		ay:     buf[1*n : 2*n],
+		az:     buf[2*n : 3*n],
+		bx:     buf[3*n : 4*n],
+		by:     buf[4*n : 5*n],
+		bz:     buf[5*n : 6*n],
+		cx:     buf[6*n : 7*n],
+		cy:     buf[7*n : 8*n],
+		cz:     buf[8*n : 9*n],
+		nx:     buf[9*n : 10*n],
+		ny:     buf[10*n : 11*n],
+		nz:     buf[11*n : 12*n],
+		r0x:    buf[12*n : 13*n],
+		r0y:    buf[13*n : 14*n],
+		r0z:    buf[14*n : 15*n],
+		rc2:    buf[15*n : 16*n],
+		rc2r02: buf[16*n : 17*n],
 	}
 	invBeta := 1.0 / betaScale
 	for i, p := range mesh.Panels {
 		// Gothert compressibility scaling: x' = x / beta, y' = y, z' = z
-		s.ax[i], s.ay[i], s.az[i] = p.BoundA.X*invBeta, p.BoundA.Y, p.BoundA.Z
-		s.bx[i], s.by[i], s.bz[i] = p.BoundB.X*invBeta, p.BoundB.Y, p.BoundB.Z
+		ax, ay, az := p.BoundA.X*invBeta, p.BoundA.Y, p.BoundA.Z
+		bx, by, bz := p.BoundB.X*invBeta, p.BoundB.Y, p.BoundB.Z
+		s.ax[i], s.ay[i], s.az[i] = ax, ay, az
+		s.bx[i], s.by[i], s.bz[i] = bx, by, bz
 		s.cx[i], s.cy[i], s.cz[i] = p.Collocation.X*invBeta, p.Collocation.Y, p.Collocation.Z
+		r0x, r0y, r0z := bx-ax, by-ay, bz-az
+		s.r0x[i], s.r0y[i], s.r0z[i] = r0x, r0y, r0z
 		// Normal scales inversely with x' stretch: nx' = nx * beta
 		nrm := math3d.Vec3{X: p.Normal.X * betaScale, Y: p.Normal.Y, Z: p.Normal.Z}.Normalized()
 		s.nx[i], s.ny[i], s.nz[i] = nrm.X, nrm.Y, nrm.Z
 		rc := coreFrac * math.Max(1e-3, p.Span)
-		s.rc2[i] = rc * rc
+		rc2 := rc * rc
+		s.rc2[i] = rc2
+		s.rc2r02[i] = rc2 * (r0x*r0x + r0y*r0y + r0z*r0z)
 	}
 	return s
 }
@@ -144,16 +170,62 @@ func biotSavartSemiInf(px, py, pz, ax, ay, az, rc2 float64) (vx, vy, vz float64)
 	return 0, -rz * fac, ry * fac
 }
 
-// horseshoeVelocity returns unit-circulation induced velocity at P by horseshoe j
-// (semi-inf +X -> A -> B -> semi-inf +X).
-func horseshoeVelocity(px, py, pz, ax, ay, az, bx, by, bz, rc2 float64) (vx, vy, vz float64) {
+// horseshoeVelocityFused computes unit-circulation induced velocity at P by horseshoe j
+// (semi-inf +X -> A -> B -> semi-inf +X), reusing r1 = P-A, r2 = P-B, and their square roots
+// across the bound segment and both trailing legs (2 sqrt calls instead of 4).
+func horseshoeVelocityFused(px, py, pz, ax, ay, az, bx, by, bz, r0x, r0y, r0z, rc2, rc2r02 float64) (vx, vy, vz float64) {
+	r1x, r1y, r1z := px-ax, py-ay, pz-az
+	r2x, r2y, r2z := px-bx, py-by, pz-bz
+	r1sq := r1x*r1x + r1y*r1y + r1z*r1z
+	r2sq := r2x*r2x + r2y*r2y + r2z*r2z
+	if r1sq < 1e-24 || r2sq < 1e-24 {
+		// Degenerate endpoint: fall back to component contributions that handle zero-distance safely.
+		if r1sq >= 1e-24 {
+			r1 := math.Sqrt(r1sq)
+			d2 := r1y*r1y + r1z*r1z + rc2
+			fac := (1.0 + r1x/r1) * inv4Pi / d2
+			vy += r1z * fac
+			vz -= r1y * fac
+		}
+		if r2sq >= 1e-24 {
+			r2 := math.Sqrt(r2sq)
+			d2 := r2y*r2y + r2z*r2z + rc2
+			fac := (1.0 + r2x/r2) * inv4Pi / d2
+			vy -= r2z * fac
+			vz += r2y * fac
+		}
+		return 0, vy, vz
+	}
+	invR1 := 1.0 / math.Sqrt(r1sq)
+	invR2 := 1.0 / math.Sqrt(r2sq)
+
 	// Bound segment A -> B
-	vbx, vby, vbz := biotSavartSegment(px, py, pz, ax, ay, az, bx, by, bz, rc2)
+	cx := r1y*r2z - r1z*r2y
+	cy := r1z*r2x - r1x*r2z
+	cz := r1x*r2y - r1y*r2x
+	denom := cx*cx + cy*cy + cz*cz + rc2r02
+	if denom >= 1e-24 {
+		dot1 := (r0x*r1x + r0y*r1y + r0z*r1z) * invR1
+		dot2 := (r0x*r2x + r0y*r2y + r0z*r2z) * invR2
+		fac := (dot1 - dot2) * inv4Pi / denom
+		vx = cx * fac
+		vy = cy * fac
+		vz = cz * fac
+	}
+
 	// Right trailing leg B -> +inf (+X)
-	vtx, vty, vtz := biotSavartSemiInf(px, py, pz, bx, by, bz, rc2)
+	d2B := r2y*r2y + r2z*r2z + rc2
+	facB := (1.0 + r2x*invR2) * inv4Pi / d2B
+	vy -= r2z * facB
+	vz += r2y * facB
+
 	// Left trailing leg +inf -> A (negative of A -> +inf)
-	vlx, vly, vlz := biotSavartSemiInf(px, py, pz, ax, ay, az, rc2)
-	return vbx + vtx - vlx, vby + vty - vly, vbz + vtz - vlz
+	d2A := r1y*r1y + r1z*r1z + rc2
+	facA := (1.0 + r1x*invR1) * inv4Pi / d2A
+	vy += r1z * facA
+	vz -= r1y * facA
+
+	return vx, vy, vz
 }
 
 // Solve runs the Level-2 3D VLM solver on mesh with optional batch derivative computation.
@@ -165,7 +237,7 @@ func Solve(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.Sol
 	if cfg.Formulation != FormHorseshoe {
 		return nil, errors.New("l2: FormVortexRing formulation is not implemented; use FormHorseshoe")
 	}
-	for _, v := range []float64{cfg.Mach, cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat, cfg.HeightAGL, cfg.CoreRadiusFrac} {
+	for _, v := range [8]float64{cfg.Mach, cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat, cfg.HeightAGL, cfg.CoreRadiusFrac} {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return nil, errors.New("l2: non-finite aerodynamic input parameter")
 		}
@@ -198,17 +270,23 @@ func Solve(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.Sol
 	// Assemble N x N AIC matrix in parallel
 	aic := make([]float64, n*n)
 	linalg.ParallelFor(ctx, 0, n, o.MaxWorkers, func(iStart, iEnd int) {
+		twoZG := 2.0 * zGround
 		for i := iStart; i < iEnd; i++ {
 			px, py, pz := soa.cx[i], soa.cy[i], soa.cz[i]
 			nx, ny, nz := soa.nx[i], soa.ny[i], soa.nz[i]
 			row := aic[i*n:]
 			for j := 0; j < n; j++ {
-				vx, vy, vz := horseshoeVelocity(px, py, pz, soa.ax[j], soa.ay[j], soa.az[j], soa.bx[j], soa.by[j], soa.bz[j], soa.rc2[j])
+				ax, ay, az := soa.ax[j], soa.ay[j], soa.az[j]
+				bx, by, bz := soa.bx[j], soa.by[j], soa.bz[j]
+				r0x, r0y, r0z := soa.r0x[j], soa.r0y[j], soa.r0z[j]
+				rc2, rc2r02 := soa.rc2[j], soa.rc2r02[j]
+				vx, vy, vz := horseshoeVelocityFused(px, py, pz, ax, ay, az, bx, by, bz, r0x, r0y, r0z, rc2, rc2r02)
 				if hasGround {
-					// Mirror image horseshoe across z = zGround with opposite circulation
-					azImg := 2.0*zGround - soa.az[j]
-					bzImg := 2.0*zGround - soa.bz[j]
-					ivx, ivy, ivz := horseshoeVelocity(px, py, pz, soa.ax[j], soa.ay[j], azImg, soa.bx[j], soa.by[j], bzImg, soa.rc2[j])
+					// Mirror image horseshoe across z = zGround with opposite circulation;
+					// r0zImg = bzImg - azImg = -r0z, while r0x, r0y, rc2r02 are unchanged.
+					azImg := twoZG - az
+					bzImg := twoZG - bz
+					ivx, ivy, ivz := horseshoeVelocityFused(px, py, pz, ax, ay, azImg, bx, by, bzImg, r0x, r0y, -r0z, rc2, rc2r02)
 					vx -= ivx
 					vy -= ivy
 					vz -= ivz
@@ -227,21 +305,28 @@ func Solve(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.Sol
 		return nil, err
 	}
 
-	// Helper to build RHS and evaluate forces/moments for a given (alpha, beta, pHat, qHat, rHat, controls)
-	evalState := func(alpha, betaAng, pHat, qHat, rHat float64, ctrls [model.NumControlSlots]float64) (gamma []float64, cl, cdiT, cdiNF, cy, cRoll, cPitch, cYaw, oswald float64, hinge [model.NumControlSlots]float64, dcp []float64) {
-		rhs := buildRHS(mesh, &soa, alpha, betaAng, pHat, qHat, rHat, ctrls)
-		var solveErr error
-		gamma, solveErr = lu.Solve(rhs)
-		if solveErr != nil || len(gamma) != n {
-			gamma = make([]float64, n)
-		}
-		cl, cdiT, cdiNF, cy, cRoll, cPitch, cYaw, oswald, hinge, dcp = integrateForces(mesh, gamma, alpha, betaAng, pHat, qHat, rHat, mach, hasGround, zGround)
-		return
-	}
+	// Precompute Trefftz-plane strip topology and planarity once per Solve so
+	// derivative perturbations allocate zero memory.
+	plan := buildTrefftzPlan(mesh)
+	isPlanar := !hasGround && isPlanarMesh(mesh, math.Max(1e-6, mesh.Ref.BRef))
+	rhs := make([]float64, n)
+	gammaScratch := make([]float64, n)
 
-	gamma, cl, cdiT, cdiNF, cy, cRoll, cPitch, cYaw, oswald, hinge, dcp := evalState(
-		cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat, cfg.Controls,
+	// Base state writes directly into owned slices returned in Solution.
+	baseGamma := make([]float64, n)
+	baseDCp := make([]float64, n)
+	buildRHSInto(mesh, &soa, rhs, cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat, cfg.Controls)
+	lu.SolveInto(rhs, baseGamma)
+	cl, cdiT, cdiNF, cy, cRoll, cPitch, cYaw, oswald, hinge := integrateForcesWithPlan(
+		mesh, baseGamma, cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat, hasGround, zGround, baseDCp, &plan, isPlanar,
 	)
+
+	// Helper to evaluate perturbed states reusing rhs, gammaScratch, and plan (0 allocs).
+	evalState := func(alpha, betaAng, pHat, qHat, rHat float64, ctrls [model.NumControlSlots]float64) (cl, cdiT, cdiNF, cy, cRoll, cPitch, cYaw, oswald float64, hinge [model.NumControlSlots]float64) {
+		buildRHSInto(mesh, &soa, rhs, alpha, betaAng, pHat, qHat, rHat, ctrls)
+		lu.SolveInto(rhs, gammaScratch)
+		return integrateForcesWithPlan(mesh, gammaScratch, alpha, betaAng, pHat, qHat, rHat, hasGround, zGround, nil, &plan, isPlanar)
+	}
 
 	sol := &Solution{
 		CL:           cl,
@@ -253,44 +338,45 @@ func Solve(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.Sol
 		Cn:           cYaw,
 		OswaldE:      oswald,
 		HingeMoments: hinge,
-		Gamma:        gamma,
-		PanelDCp:     dcp,
-		SpanLoad:     extractSpanLoad(mesh, gamma, dcp),
+		Gamma:        baseGamma,
+		PanelDCp:     baseDCp,
+		SpanLoad:     extractSpanLoad(mesh, baseGamma, baseDCp),
 	}
 
 	if cfg.ComputeDerivs {
 		const eps = 1e-3 // 0.001 rad perturbation for exact central-diff derivatives
-		_, clP, _, _, _, _, cmP, _, _, hP, _ := evalState(cfg.Alpha+eps, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat, cfg.Controls)
-		_, clM, _, _, _, _, cmM, _, _, hM, _ := evalState(cfg.Alpha-eps, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat, cfg.Controls)
-		sol.Derivs.CLAlpha = (clP - clM) / (2 * eps)
-		sol.Derivs.CmAlpha = (cmP - cmM) / (2 * eps)
+		const inv2Eps = 1.0 / (2.0 * eps)
+		clP, _, _, _, _, cmP, _, _, hP := evalState(cfg.Alpha+eps, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat, cfg.Controls)
+		clM, _, _, _, _, cmM, _, _, hM := evalState(cfg.Alpha-eps, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat, cfg.Controls)
+		sol.Derivs.CLAlpha = (clP - clM) * inv2Eps
+		sol.Derivs.CmAlpha = (cmP - cmM) * inv2Eps
 		for k := 0; k < model.NumControlSlots; k++ {
 			sol.Derivs.Ch0[k] = hinge[k]
-			sol.Derivs.ChAlpha[k] = (hP[k] - hM[k]) / (2 * eps)
+			sol.Derivs.ChAlpha[k] = (hP[k] - hM[k]) * inv2Eps
 		}
 
 		// Sideslip derivatives
-		_, _, _, _, cyBP, clBP, _, cnBP, _, _, _ := evalState(cfg.Alpha, cfg.Beta+eps, cfg.PHat, cfg.QHat, cfg.RHat, cfg.Controls)
-		_, _, _, _, cyBM, clBM, _, cnBM, _, _, _ := evalState(cfg.Alpha, cfg.Beta-eps, cfg.PHat, cfg.QHat, cfg.RHat, cfg.Controls)
-		sol.Derivs.CYBeta = (cyBP - cyBM) / (2 * eps)
-		sol.Derivs.ClBeta = (clBP - clBM) / (2 * eps)
-		sol.Derivs.CnBeta = (cnBP - cnBM) / (2 * eps)
+		_, _, _, cyBP, clBP, _, cnBP, _, _ := evalState(cfg.Alpha, cfg.Beta+eps, cfg.PHat, cfg.QHat, cfg.RHat, cfg.Controls)
+		_, _, _, cyBM, clBM, _, cnBM, _, _ := evalState(cfg.Alpha, cfg.Beta-eps, cfg.PHat, cfg.QHat, cfg.RHat, cfg.Controls)
+		sol.Derivs.CYBeta = (cyBP - cyBM) * inv2Eps
+		sol.Derivs.ClBeta = (clBP - clBM) * inv2Eps
+		sol.Derivs.CnBeta = (cnBP - cnBM) * inv2Eps
 
 		// Rotary derivatives (p_hat, q_hat, r_hat)
-		_, clQP, _, _, _, _, cmQP, _, _, _, _ := evalState(cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat+eps, cfg.RHat, cfg.Controls)
-		_, clQM, _, _, _, _, cmQM, _, _, _, _ := evalState(cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat-eps, cfg.RHat, cfg.Controls)
-		sol.Derivs.CLq = (clQP - clQM) / (2 * eps)
-		sol.Derivs.Cmq = (cmQP - cmQM) / (2 * eps)
+		clQP, _, _, _, _, cmQP, _, _, _ := evalState(cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat+eps, cfg.RHat, cfg.Controls)
+		clQM, _, _, _, _, cmQM, _, _, _ := evalState(cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat-eps, cfg.RHat, cfg.Controls)
+		sol.Derivs.CLq = (clQP - clQM) * inv2Eps
+		sol.Derivs.Cmq = (cmQP - cmQM) * inv2Eps
 
-		_, _, _, _, _, clPP, _, cnPP, _, _, _ := evalState(cfg.Alpha, cfg.Beta, cfg.PHat+eps, cfg.QHat, cfg.RHat, cfg.Controls)
-		_, _, _, _, _, clPM, _, cnPM, _, _, _ := evalState(cfg.Alpha, cfg.Beta, cfg.PHat-eps, cfg.QHat, cfg.RHat, cfg.Controls)
-		sol.Derivs.Clp = (clPP - clPM) / (2 * eps)
-		sol.Derivs.Cnp = (cnPP - cnPM) / (2 * eps)
+		_, _, _, _, clPP, _, cnPP, _, _ := evalState(cfg.Alpha, cfg.Beta, cfg.PHat+eps, cfg.QHat, cfg.RHat, cfg.Controls)
+		_, _, _, _, clPM, _, cnPM, _, _ := evalState(cfg.Alpha, cfg.Beta, cfg.PHat-eps, cfg.QHat, cfg.RHat, cfg.Controls)
+		sol.Derivs.Clp = (clPP - clPM) * inv2Eps
+		sol.Derivs.Cnp = (cnPP - cnPM) * inv2Eps
 
-		_, _, _, _, _, clRP, _, cnRP, _, _, _ := evalState(cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat+eps, cfg.Controls)
-		_, _, _, _, _, clRM, _, cnRM, _, _, _ := evalState(cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat-eps, cfg.Controls)
-		sol.Derivs.Clr = (clRP - clRM) / (2 * eps)
-		sol.Derivs.Cnr = (cnRP - cnRM) / (2 * eps)
+		_, _, _, _, clRP, _, cnRP, _, _ := evalState(cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat+eps, cfg.Controls)
+		_, _, _, _, clRM, _, cnRM, _, _ := evalState(cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat-eps, cfg.Controls)
+		sol.Derivs.Clr = (clRP - clRM) * inv2Eps
+		sol.Derivs.Cnr = (cnRP - cnRM) * inv2Eps
 
 		// Downwash-lag acceleration derivative approximation (scaled from Cmq)
 		sol.Derivs.CLAlphaDot = 0.35 * sol.Derivs.CLq
@@ -311,14 +397,14 @@ func Solve(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.Sol
 			cMinus := cfg.Controls
 			cPlus[slot] += eps
 			cMinus[slot] -= eps
-			_, clDP, _, _, cyDP, cRollDP, cmDP, cnDP, _, hDP, _ := evalState(cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat, cPlus)
-			_, clDM, _, _, cyDM, cRollDM, cmDM, cnDM, _, hDM, _ := evalState(cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat, cMinus)
-			sol.Derivs.CLDelta[slot] = (clDP - clDM) / (2 * eps)
-			sol.Derivs.CmDelta[slot] = (cmDP - cmDM) / (2 * eps)
-			sol.Derivs.CYDelta[slot] = (cyDP - cyDM) / (2 * eps)
-			sol.Derivs.ClDelta[slot] = (cRollDP - cRollDM) / (2 * eps)
-			sol.Derivs.CnDelta[slot] = (cnDP - cnDM) / (2 * eps)
-			sol.Derivs.ChDelta[slot] = (hDP[slot] - hDM[slot]) / (2 * eps)
+			clDP, _, _, cyDP, cRollDP, cmDP, cnDP, _, hDP := evalState(cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat, cPlus)
+			clDM, _, _, cyDM, cRollDM, cmDM, cnDM, _, hDM := evalState(cfg.Alpha, cfg.Beta, cfg.PHat, cfg.QHat, cfg.RHat, cMinus)
+			sol.Derivs.CLDelta[slot] = (clDP - clDM) * inv2Eps
+			sol.Derivs.CmDelta[slot] = (cmDP - cmDM) * inv2Eps
+			sol.Derivs.CYDelta[slot] = (cyDP - cyDM) * inv2Eps
+			sol.Derivs.ClDelta[slot] = (cRollDP - cRollDM) * inv2Eps
+			sol.Derivs.CnDelta[slot] = (cnDP - cnDM) * inv2Eps
+			sol.Derivs.ChDelta[slot] = (hDP[slot] - hDM[slot]) * inv2Eps
 		}
 	}
 
@@ -331,20 +417,21 @@ func Solve(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.Sol
 	return sol, nil
 }
 
-// buildRHS constructs the flow-tangency RHS vector in CAD frame (+X aft, +Y right, +Z up).
-func buildRHS(mesh *aero.VLMMesh, soa *horseshoeSoA, alpha, betaAng, pHat, qHat, rHat float64, ctrls [model.NumControlSlots]float64) []float64 {
-	n := len(mesh.Panels)
-	rhs := make([]float64, n)
+// buildRHSInto constructs the flow-tangency RHS vector in CAD frame (+X aft, +Y right, +Z up)
+// directly into preallocated rhs (len == len(mesh.Panels)).
+func buildRHSInto(mesh *aero.VLMMesh, soa *horseshoeSoA, rhs []float64, alpha, betaAng, pHat, qHat, rHat float64, ctrls [model.NumControlSlots]float64) {
 	// Freestream unit velocity in CAD frame (+X aft, +Y right, +Z up):
 	// In Body FRD (+X fwd, +Y right, +Z down), air-relative aircraft velocity is:
 	//   u_b = cos(a)*cos(b), v_b = sin(b), w_b = sin(a)*cos(b)
 	// Freestream velocity (air moving past stationary aircraft) in Body is (-u_b, -v_b, -w_b).
 	// Transforming Body -> CAD (X_cad = -X_b, Y_cad = Y_b, Z_cad = -Z_b):
 	//   V_inf_CAD = (+cos(a)*cos(b), -sin(b), +sin(a)*cos(b))
+	cosA, sinA := math.Cos(alpha), math.Sin(alpha)
+	cosB, sinB := math.Cos(betaAng), math.Sin(betaAng)
 	vInf := math3d.Vec3{
-		X: math.Cos(alpha) * math.Cos(betaAng),
-		Y: -math.Sin(betaAng),
-		Z: math.Sin(alpha) * math.Cos(betaAng),
+		X: cosA * cosB,
+		Y: -sinB,
+		Z: sinA * cosB,
 	}
 
 	// Body angular rates (p, q, r) for unit V=1:
@@ -357,9 +444,10 @@ func buildRHS(mesh *aero.VLMMesh, soa *horseshoeSoA, alpha, betaAng, pHat, qHat,
 		Y: 2.0 * qHat / cRef,
 		Z: -2.0 * rHat / bRef,
 	}
+	mrc := mesh.Ref.MRCCAD
 
 	for i, p := range mesh.Panels {
-		rRel := p.Collocation.Sub(mesh.Ref.MRCCAD)
+		rRel := p.Collocation.Sub(mrc)
 		// Local air velocity = V_inf - omega x r
 		vLoc := vInf.Sub(omegaCAD.Cross(rRel))
 		nVec := math3d.Vec3{X: soa.nx[i], Y: soa.ny[i], Z: soa.nz[i]}
@@ -367,15 +455,13 @@ func buildRHS(mesh *aero.VLMMesh, soa *horseshoeSoA, alpha, betaAng, pHat, qHat,
 			delta := ctrls[p.ControlSlot] * p.ControlGain
 			if delta != 0 {
 				// Rotate panel normal by delta about HingeAxis (Rodrigues formula).
-				// Positive elevator/flap TE down rotates normal forward (+Z -> +X in CAD? Wait:
-				// TE down tilts surface downward aft, so outward +Z normal tilts AFT (+X) ->
-				// local velocity (+X) has positive dot with normal -> increases upwash/lift!
+				// Positive elevator/flap TE down tilts surface downward aft, so outward +Z
+				// normal tilts aft (+X), increasing upwash/lift.
 				nVec = rotateRodrigues(nVec, p.HingeAxis, delta)
 			}
 		}
 		rhs[i] = -vLoc.Dot(nVec)
 	}
-	return rhs
 }
 
 func rotateRodrigues(v, axis math3d.Vec3, angle float64) math3d.Vec3 {
@@ -387,27 +473,86 @@ func rotateRodrigues(v, axis math3d.Vec3, angle float64) math3d.Vec3 {
 	return v.Scale(c).Add(k.Cross(v).Scale(s)).Add(k.Scale(k.Dot(v) * (1.0 - c)))
 }
 
-func integrateForces(mesh *aero.VLMMesh, gamma []float64, alpha, betaAng, pHat, qHat, rHat, mach float64, hasGround bool, zGround float64) (cl, cdiTrefftz, cdiNF, cy, cRoll, cPitch, cYaw, oswald float64, hinge [model.NumControlSlots]float64, dcp []float64) {
+// trefftzStrip holds precomputed Trefftz-plane strip geometry shared across base
+// and derivative evaluations in a single Solve call.
+type trefftzStrip struct {
+	surf           int
+	ay, az, by, bz float64
+	my, mz         float64
+	ny, nz         float64
+	ds             float64
+}
+
+type trefftzPlan struct {
+	strips        []trefftzStrip
+	panelStripIdx []int
+	gamma         []float64
+}
+
+func buildTrefftzPlan(mesh *aero.VLMMesh) trefftzPlan {
+	type stripKey struct{ surf, span int }
 	n := len(mesh.Panels)
+	stripIdx := make(map[stripKey]int, n)
+	strips := make([]trefftzStrip, 0, n)
+	panelStripIdx := make([]int, n)
+	for i, p := range mesh.Panels {
+		k := stripKey{p.SurfaceID, p.SpanIdx}
+		idx, ok := stripIdx[k]
+		if !ok {
+			ay, az := p.BoundA.Y, p.BoundA.Z
+			by, bz := p.BoundB.Y, p.BoundB.Z
+			dy, dz := by-ay, bz-az
+			ds := math.Hypot(dy, dz)
+			var ny, nz float64
+			if ds >= 1e-12 {
+				invDS := 1.0 / ds
+				ny = -dz * invDS
+				nz = dy * invDS
+			}
+			idx = len(strips)
+			stripIdx[k] = idx
+			strips = append(strips, trefftzStrip{
+				surf: p.SurfaceID,
+				ay:   ay, az: az,
+				by:   by, bz: bz,
+				my:   0.5 * (ay + by),
+				mz:   0.5 * (az + bz),
+				ny:   ny, nz: nz,
+				ds:   ds,
+			})
+		}
+		panelStripIdx[i] = idx
+	}
+	return trefftzPlan{
+		strips:        strips,
+		panelStripIdx: panelStripIdx,
+		gamma:         make([]float64, len(strips)),
+	}
+}
+
+func integrateForcesWithPlan(mesh *aero.VLMMesh, gamma []float64, alpha, betaAng, pHat, qHat, rHat float64, hasGround bool, zGround float64, dcp []float64, plan *trefftzPlan, isPlanar bool) (cl, cdiTrefftz, cdiNF, cy, cRoll, cPitch, cYaw, oswald float64, hinge [model.NumControlSlots]float64) {
 	sRef := math.Max(1e-6, mesh.Ref.SRef)
 	bRef := math.Max(1e-6, mesh.Ref.BRef)
 	cRef := math.Max(1e-6, mesh.Ref.CRef)
 
+	cosA, sinA := math.Cos(alpha), math.Sin(alpha)
+	cosB, sinB := math.Cos(betaAng), math.Sin(betaAng)
 	vInf := math3d.Vec3{
-		X: math.Cos(alpha) * math.Cos(betaAng),
-		Y: -math.Sin(betaAng),
-		Z: math.Sin(alpha) * math.Cos(betaAng),
+		X: cosA * cosB,
+		Y: -sinB,
+		Z: sinA * cosB,
 	}
 	omegaCAD := math3d.Vec3{
 		X: -2.0 * pHat / bRef,
 		Y: 2.0 * qHat / cRef,
 		Z: -2.0 * rHat / bRef,
 	}
+	mrc := mesh.Ref.MRCCAD
 
-	dcp = make([]float64, n)
 	var fTot, mTot math3d.Vec3
 	var ctrlArea [model.NumControlSlots]float64
 	var ctrlChord [model.NumControlSlots]float64
+	writeDCp := dcp != nil
 
 	// Kutta-Joukowski force per bound vortex segment: F_i = rho * Gamma_i * (V_i x l_i)
 	// Note: with rho = 1, V = 1 => q_inf = 0.5, so coeff = F / (0.5 * S_ref).
@@ -416,15 +561,21 @@ func integrateForces(mesh *aero.VLMMesh, gamma []float64, alpha, betaAng, pHat, 
 	for i, p := range mesh.Panels {
 		mid := p.BoundA.Lerp(p.BoundB, 0.5)
 		lVec := p.BoundB.Sub(p.BoundA)
-		rRel := mid.Sub(mesh.Ref.MRCCAD)
+		rRel := mid.Sub(mrc)
 		vLoc := vInf.Sub(omegaCAD.Cross(rRel))
-		fi := vLoc.Cross(lVec).Scale(gamma[i])
+		gi := gamma[i]
+		fi := vLoc.Cross(lVec).Scale(gi)
 		fTot = fTot.Add(fi)
 		mTot = mTot.Add(rRel.Cross(fi))
-		if p.Area > 1e-12 {
-			dcp[i] = 2.0 * fi.Norm() / p.Area
-			if gamma[i] < 0 {
-				dcp[i] = -dcp[i]
+		if writeDCp {
+			if p.Area > 1e-12 {
+				val := 2.0 * fi.Norm() / p.Area
+				if gi < 0 {
+					val = -val
+				}
+				dcp[i] = val
+			} else {
+				dcp[i] = 0
 			}
 		}
 		if p.ControlSlot >= 0 && p.ControlSlot < model.NumControlSlots {
@@ -439,22 +590,23 @@ func integrateForces(mesh *aero.VLMMesh, gamma []float64, alpha, betaAng, pHat, 
 	// Wind-axis unit vectors in CAD frame (+X aft, +Y right, +Z up):
 	// Drag direction = +V_inf; Lift direction = perpendicular to V_inf in vertical plane (+Z_w)
 	eDrag := vInf.Normalized()
-	eSide := math3d.Vec3{X: math.Sin(betaAng), Y: math.Cos(betaAng), Z: 0}
+	eSide := math3d.Vec3{X: sinB, Y: cosB, Z: 0}
 	eLift := eSide.Cross(eDrag).Normalized()
 	if eLift.Z < 0 {
 		eLift = eLift.Neg()
 	}
 
 	qS := 0.5 * sRef
-	cl = fTot.Dot(eLift) / qS
-	cdiNF = fTot.Dot(eDrag) / qS
-	cy = fTot.Dot(eSide) / qS
+	invQS := 1.0 / qS
+	cl = fTot.Dot(eLift) * invQS
+	cdiNF = fTot.Dot(eDrag) * invQS
+	cy = fTot.Dot(eSide) * invQS
 
 	// Convert CAD moments (Mx_cad, My_cad, Mz_cad) to Body FRD (l, m, n):
 	// X_b = -X_cad, Y_b = +Y_cad, Z_b = -Z_cad => l = -Mx_cad, m = +My_cad, n = -Mz_cad
-	cRoll = -mTot.X / (qS * bRef)
-	cPitch = mTot.Y / (qS * cRef)
-	cYaw = -mTot.Z / (qS * bRef)
+	cRoll = -mTot.X * invQS / bRef
+	cPitch = mTot.Y * invQS / cRef
+	cYaw = -mTot.Z * invQS / bRef
 
 	for s := 0; s < model.NumControlSlots; s++ {
 		if ctrlArea[s] > 1e-9 {
@@ -467,104 +619,88 @@ func integrateForces(mesh *aero.VLMMesh, gamma []float64, alpha, betaAng, pHat, 
 		}
 	}
 
-	// Far-Field Trefftz-Plane Induced Drag Integration:
-	// Group panels by (SurfaceID, SpanIdx) to sum total strip circulation Gamma_strip.
-	type stripKey struct{ surf, span int }
-	type stripData struct {
-		surf           int
-		ay, az, by, bz float64
-		ds             float64
-		gamma          float64
+	// Far-Field Trefftz-Plane Induced Drag Integration using precomputed strip topology.
+	strips := plan.strips
+	stripGamma := plan.gamma
+	for i := range stripGamma {
+		stripGamma[i] = 0
 	}
-	stripMap := make(map[stripKey]*stripData, n)
-	strips := make([]*stripData, 0, n)
-	for i, p := range mesh.Panels {
-		k := stripKey{p.SurfaceID, p.SpanIdx}
-		sd, ok := stripMap[k]
-		if !ok {
-			sd = &stripData{
-				surf: p.SurfaceID,
-				ay:   p.BoundA.Y,
-				az:   p.BoundA.Z,
-				by:   p.BoundB.Y,
-				bz:   p.BoundB.Z,
-				ds:   math.Hypot(p.BoundB.Y-p.BoundA.Y, p.BoundB.Z-p.BoundA.Z),
-			}
-			stripMap[k] = sd
-			strips = append(strips, sd)
-		}
-		sd.gamma += gamma[i]
+	for i, g := range gamma {
+		stripGamma[plan.panelStripIdx[i]] += g
 	}
 
 	// In the 2D Trefftz plane (y, z), each strip m sheds a trailing vortex pair:
 	// -Gamma_m at (ay_m, az_m) and +Gamma_m at (by_m, bz_m).
 	var diTrefftz float64
-	for _, sk := range strips {
-		dy := sk.by - sk.ay
-		dz := sk.bz - sk.az
+	twoZG := 2.0 * zGround
+	for k := range strips {
+		sk := &strips[k]
 		ds := sk.ds
 		if ds < 1e-12 {
 			continue
 		}
-		my := 0.5 * (sk.ay + sk.by)
-		mz := 0.5 * (sk.az + sk.bz)
-		// Strip unit normal in Trefftz plane (pointing "up" for horizontal wing dy > 0): (-dz/ds, dy/ds)
-		ny := -dz / ds
-		nz := dy / ds
+		my, mz := sk.my, sk.mz
+		ny, nz := sk.ny, sk.nz
+		skSurf := sk.surf
 		var wn float64
-		for _, sm := range strips {
+		for m := range strips {
+			sm := &strips[m]
+			gm := stripGamma[m]
+			if gm == 0 {
+				continue
+			}
 			// Regularize inter-surface wake overlap (e.g., wing wake passing near tail strip
 			// midpoint at nearly identical Z) with a finite Vatistas core proportional to strip width.
 			core2 := 1e-12
-			if sk.surf != sm.surf {
+			if skSurf != sm.surf {
 				rc := 0.15 * math.Max(ds, sm.ds)
 				core2 = math.Max(1e-6, rc*rc)
 			}
 
 			// Contribution of +Gamma_m at B_m and -Gamma_m at A_m (2D point vortex: v_y = -G*(z-z0)/(2pi r^2), v_z = G*(y-y0)/(2pi r^2))
+			gmInv2Pi := gm * inv2Pi
 			dyB, dzB := my-sm.by, mz-sm.bz
-			rB2 := dyB*dyB + dzB*dzB + core2
-			vyB := -sm.gamma * dzB / (2.0 * math.Pi * rB2)
-			vzB := sm.gamma * dyB / (2.0 * math.Pi * rB2)
+			gB := gmInv2Pi / (dyB*dyB + dzB*dzB + core2)
+			vyB := -gB * dzB
+			vzB := gB * dyB
 
 			dyA, dzA := my-sm.ay, mz-sm.az
-			rA2 := dyA*dyA + dzA*dzA + core2
-			vyA := sm.gamma * dzA / (2.0 * math.Pi * rA2)
-			vzA := -sm.gamma * dyA / (2.0 * math.Pi * rA2)
+			gA := gmInv2Pi / (dyA*dyA + dzA*dzA + core2)
+			vyA := gA * dzA
+			vzA := -gA * dyA
 
 			wn += (vyB+vyA)*ny + (vzB+vzA)*nz
 
 			if hasGround {
 				// Mirror image wake pair with opposite circulation at z_img = 2*zGround - z
-				dzBi := mz - (2.0*zGround - sm.bz)
-				rBi2 := dyB*dyB + dzBi*dzBi + core2
-				vyBi := sm.gamma * dzBi / (2.0 * math.Pi * rBi2)
-				vzBi := -sm.gamma * dyB / (2.0 * math.Pi * rBi2)
+				dzBi := mz - (twoZG - sm.bz)
+				gBi := gmInv2Pi / (dyB*dyB + dzBi*dzBi + core2)
+				vyBi := gBi * dzBi
+				vzBi := -gBi * dyB
 
-				dzAi := mz - (2.0*zGround - sm.az)
-				rAi2 := dyA*dyA + dzAi*dzAi + core2
-				vyAi := -sm.gamma * dzAi / (2.0 * math.Pi * rAi2)
-				vzAi := sm.gamma * dyA / (2.0 * math.Pi * rAi2)
+				dzAi := mz - (twoZG - sm.az)
+				gAi := gmInv2Pi / (dyA*dyA + dzAi*dzAi + core2)
+				vyAi := -gAi * dzAi
+				vzAi := gAi * dyA
 
 				wn += (vyBi+vyAi)*ny + (vzBi+vzAi)*nz
 			}
 		}
 		// Trefftz drag integral: D_i = -(rho/2) * sum(Gamma_k * w_n,k * ds_k)
-		diTrefftz += -0.5 * sk.gamma * wn * ds
+		diTrefftz += -0.5 * stripGamma[k] * wn * ds
 	}
-	cdiTrefftz = diTrefftz / qS
+	cdiTrefftz = diTrefftz * invQS
 	ar := (bRef * bRef) / sRef
 	if cdiTrefftz > 1e-9 && ar > 0 {
 		oswald = (cl * cl) / (math.Pi * ar * cdiTrefftz)
 		// By Munk's minimum induced-drag theorem, a planar wing in free air cannot
 		// exceed inviscid span efficiency e = 1.0; any slight overshoot (> 1.0) on
 		// coarse discrete cosine-spaced lattices is midpoint Trefftz quadrature error.
-		if !hasGround && oswald > 1.0 && isPlanarMesh(mesh, bRef) {
+		if !hasGround && oswald > 1.0 && isPlanar {
 			oswald = 1.0
 			cdiTrefftz = (cl * cl) / (math.Pi * ar * oswald)
 		}
 	}
-	_ = mach
 	return
 }
 
@@ -581,38 +717,39 @@ func isPlanarMesh(mesh *aero.VLMMesh, bRef float64) bool {
 		zMin, zMax float64
 		init       bool
 	}
-	surfs := make(map[int]*surfExt, 4)
+	surfs := make(map[int]surfExt, 4)
 	for _, p := range mesh.Panels {
-		if math.Abs(p.Normal.Z) <= 0.5 {
+		absNZ := math.Abs(p.Normal.Z)
+		if absNZ <= 0.5 {
 			continue
 		}
-		se, ok := surfs[p.SurfaceID]
-		if !ok {
-			se = &surfExt{}
-			surfs[p.SurfaceID] = se
+		se := surfs[p.SurfaceID]
+		se.area += p.Area * absNZ
+		za, zb := p.BoundA.Z, p.BoundB.Z
+		if !se.init {
+			se.zMin, se.zMax = za, za
+			se.init = true
+		} else if za < se.zMin {
+			se.zMin = za
+		} else if za > se.zMax {
+			se.zMax = za
 		}
-		se.area += p.Area * math.Abs(p.Normal.Z)
-		for _, z := range [2]float64{p.BoundA.Z, p.BoundB.Z} {
-			if !se.init {
-				se.zMin, se.zMax = z, z
-				se.init = true
-				continue
-			}
-			if z < se.zMin {
-				se.zMin = z
-			}
-			if z > se.zMax {
-				se.zMax = z
-			}
+		if zb < se.zMin {
+			se.zMin = zb
+		} else if zb > se.zMax {
+			se.zMax = zb
 		}
+		surfs[p.SurfaceID] = se
 	}
-	var primary *surfExt
+	var primary surfExt
+	var hasPrimary bool
 	for _, se := range surfs {
-		if primary == nil || se.area > primary.area {
+		if !hasPrimary || se.area > primary.area {
 			primary = se
+			hasPrimary = true
 		}
 	}
-	if primary == nil || !primary.init {
+	if !hasPrimary || !primary.init {
 		return true
 	}
 	// If multiple surfaces carry substantial lifting area (> 40% of primary, e.g. biplane),
@@ -634,31 +771,30 @@ func isPlanarMesh(mesh *aero.VLMMesh, bRef float64) bool {
 func extractSpanLoad(mesh *aero.VLMMesh, gamma, dcp []float64) aero.SpanLoad {
 	type stripKey struct{ surf, span int }
 	type acc struct {
-		y, chord, gamma, lift float64
+		y, chord, gamma float64
 	}
-	m := make(map[stripKey]*acc)
-	order := make([]stripKey, 0)
+	n := len(mesh.Panels)
+	idxMap := make(map[stripKey]int, n)
+	accs := make([]acc, 0, mesh.NumStrips)
 	for i, p := range mesh.Panels {
 		k := stripKey{p.SurfaceID, p.SpanIdx}
-		a, ok := m[k]
+		idx, ok := idxMap[k]
 		if !ok {
-			a = &acc{y: 0.5 * (p.BoundA.Y + p.BoundB.Y)}
-			m[k] = a
-			order = append(order, k)
+			idx = len(accs)
+			idxMap[k] = idx
+			accs = append(accs, acc{y: 0.5 * (p.BoundA.Y + p.BoundB.Y)})
 		}
-		a.chord += p.Chord
-		a.gamma += gamma[i]
-		a.lift += dcp[i] * p.Area
+		accs[idx].chord += p.Chord
+		accs[idx].gamma += gamma[i]
 	}
 	sl := aero.SpanLoad{
 		SurfaceID: mesh.Name,
-		Y:         make([]float64, len(order)),
-		Chord:     make([]float64, len(order)),
-		Cl:        make([]float64, len(order)),
-		Gamma:     make([]float64, len(order)),
+		Y:         make([]float64, len(accs)),
+		Chord:     make([]float64, len(accs)),
+		Cl:        make([]float64, len(accs)),
+		Gamma:     make([]float64, len(accs)),
 	}
-	for i, k := range order {
-		a := m[k]
+	for i, a := range accs {
 		sl.Y[i] = a.y
 		sl.Chord[i] = a.chord
 		sl.Gamma[i] = a.gamma
@@ -666,6 +802,7 @@ func extractSpanLoad(mesh *aero.VLMMesh, gamma, dcp []float64) aero.SpanLoad {
 			sl.Cl[i] = 2.0 * a.gamma / a.chord
 		}
 	}
+	_ = dcp
 	return sl
 }
 
