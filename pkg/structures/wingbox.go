@@ -155,6 +155,7 @@ type StructuralSizingResult struct {
 // with safety factor fs (1.5 ultimate), computing bending, shear, Bredt-Batho torsion,
 // skin buckling, fastener shear/bearing, and optional CLT composite Tsai-Wu FPF.
 func EvaluateWingbox(rev model.RevisionID, boxes []WingboxStationSpec, loads SpanLoadDiag, fs float64) StructuralSizingResult {
+	fs = finiteOr(fs, 1.5)
 	if fs <= 0 {
 		fs = 1.5
 	}
@@ -163,12 +164,15 @@ func EvaluateWingbox(rev model.RevisionID, boxes []WingboxStationSpec, loads Spa
 		MinOverallMoS: math.Inf(1),
 	}
 	n := len(boxes)
-	if n == 0 || len(loads.Y) != n {
+	if n == 0 || len(loads.Y) != n || len(loads.BendNm) != n || len(loads.ShearN) != n || len(loads.TorsionNm) != n {
 		res.MinOverallMoS = 0
 		return res
 	}
 
 	updateMin := func(mos float64) {
+		if math.IsNaN(mos) || math.IsInf(mos, 0) {
+			return
+		}
 		if mos < res.MinOverallMoS {
 			res.MinOverallMoS = mos
 		}
@@ -177,27 +181,46 @@ func EvaluateWingbox(rev model.RevisionID, boxes []WingboxStationSpec, loads Spa
 	var totalMass float64
 	for i, bx := range boxes {
 		mat := bx.Material
-		if mat.EModPa <= 0 {
+		if e := finiteOr(mat.EModPa, 0); e <= 0 {
 			mat = MatAl7075T6
+		} else {
+			mat.EModPa = e
+			if mat.RhoKgM3 = finiteOr(mat.RhoKgM3, 0); mat.RhoKgM3 <= 0 {
+				mat.RhoKgM3 = MatAl7075T6.RhoKgM3
+			}
+			if mat.Nu = finiteOr(mat.Nu, MatAl7075T6.Nu); mat.Nu <= -0.9 || mat.Nu >= 0.9 {
+				mat.Nu = MatAl7075T6.Nu
+			}
+			if mat.SigmaYield = finiteOr(mat.SigmaYield, 0); mat.SigmaYield <= 0 {
+				mat.SigmaYield = MatAl7075T6.SigmaYield
+			}
+			if mat.SigmaUlt = finiteOr(mat.SigmaUlt, 0); mat.SigmaUlt <= 0 {
+				mat.SigmaUlt = MatAl7075T6.SigmaUlt
+			}
+			if mat.TauUlt = finiteOr(mat.TauUlt, 0); mat.TauUlt <= 0 {
+				mat.TauUlt = MatAl7075T6.TauUlt
+			}
 		}
-		w := math.Max(bx.BoxWidthM, 0.05)
-		h := math.Max(bx.BoxHeightM, 0.02)
-		tu := math.Max(bx.SkinUpperM, 0.0008)
-		tl := math.Max(bx.SkinLowerM, 0.0008)
-		twf := math.Max(bx.SparWebFrontM, 0.001)
-		twr := math.Max(bx.SparWebRearM, 0.001)
+		yStation := finiteOr(bx.Y, 0)
+		w := math.Max(finiteOr(bx.BoxWidthM, 0.05), 0.05)
+		h := math.Max(finiteOr(bx.BoxHeightM, 0.02), 0.02)
+		tu := math.Max(finiteOr(bx.SkinUpperM, 0.0008), 0.0008)
+		tl := math.Max(finiteOr(bx.SkinLowerM, 0.0008), 0.0008)
+		twf := math.Max(finiteOr(bx.SparWebFrontM, 0.001), 0.001)
+		twr := math.Max(finiteOr(bx.SparWebRearM, 0.001), 0.001)
+		stringerArea := math.Max(finiteOr(bx.StringerArea, 0), 0)
 
 		// Second moment of area Iyy about mid-height + enclosed cell area.
-		aUpper := w*tu + bx.StringerArea
-		aLower := w*tl + bx.StringerArea
+		aUpper := w*tu + stringerArea
+		aLower := w*tl + stringerArea
 		iSkin := (aUpper + aLower) * (0.5 * h) * (0.5 * h)
 		iWeb := (twf + twr) * h * h * h / 12.0
 		iTot := math.Max(iSkin+iWeb, 1e-12)
 		aCell := w * h
 
-		mUlt := math.Abs(loads.BendNm[i]) * fs
-		vUlt := math.Abs(loads.ShearN[i]) * fs
-		tUlt := math.Abs(loads.TorsionNm[i]) * fs
+		mUlt := math.Abs(finiteOr(loads.BendNm[i], 0)) * fs
+		vUlt := math.Abs(finiteOr(loads.ShearN[i], 0)) * fs
+		tUlt := math.Abs(finiteOr(loads.TorsionNm[i], 0)) * fs
 
 		// Bending normal stress in upper (compression for +M) and lower (tension) skins.
 		sigUpper := mUlt * (0.5 * h) / iTot
@@ -206,7 +229,7 @@ func EvaluateWingbox(rev model.RevisionID, boxes []WingboxStationSpec, loads Spa
 		mosBendL := mat.SigmaUlt/math.Max(sigLower, 1.0) - 1.0
 
 		// Skin panel compression buckling: sigma_cr = kc * pi^2 * E / (12*(1-nu^2)) * (t/b)^2.
-		bPanel := bx.StringerPitch
+		bPanel := finiteOr(bx.StringerPitch, 0)
 		if bPanel <= 0 {
 			bPanel = math.Min(w/3.0, 0.18)
 		}
@@ -224,18 +247,18 @@ func EvaluateWingbox(rev model.RevisionID, boxes []WingboxStationSpec, loads Spa
 		mosSparR := mat.TauUlt/math.Max(tauRear, 1.0) - 1.0
 
 		res.Skins = append(res.Skins,
-			SkinPanelSizing{Side: "upper", StationY: bx.Y, GaugeM: tu, MaterialAMS: mat.AMSSpec, SigmaAppPa: sigUpper, MoSBend: mosBendU, MoSBuckle: mosBuckleU},
-			SkinPanelSizing{Side: "lower", StationY: bx.Y, GaugeM: tl, MaterialAMS: mat.AMSSpec, SigmaAppPa: sigLower, MoSBend: mosBendL, MoSBuckle: mosBendL},
+			SkinPanelSizing{Side: "upper", StationY: yStation, GaugeM: tu, MaterialAMS: mat.AMSSpec, SigmaAppPa: sigUpper, MoSBend: mosBendU, MoSBuckle: mosBuckleU},
+			SkinPanelSizing{Side: "lower", StationY: yStation, GaugeM: tl, MaterialAMS: mat.AMSSpec, SigmaAppPa: sigLower, MoSBend: mosBendL, MoSBuckle: mosBendL},
 		)
 		res.Spars = append(res.Spars,
-			SparSizing{Location: "front_spar", StationY: bx.Y, WebGaugeM: twf, CapAreaM2: 0.25 * bx.StringerArea, MaterialAMS: mat.AMSSpec, MoSShear: mosSparF},
-			SparSizing{Location: "rear_spar", StationY: bx.Y, WebGaugeM: twr, CapAreaM2: 0.25 * bx.StringerArea, MaterialAMS: mat.AMSSpec, MoSShear: mosSparR},
+			SparSizing{Location: "front_spar", StationY: yStation, WebGaugeM: twf, CapAreaM2: 0.25 * stringerArea, MaterialAMS: mat.AMSSpec, MoSShear: mosSparF},
+			SparSizing{Location: "rear_spar", StationY: yStation, WebGaugeM: twr, CapAreaM2: 0.25 * stringerArea, MaterialAMS: mat.AMSSpec, MoSShear: mosSparR},
 		)
 		res.Stringers = append(res.Stringers, StringerSizing{
-			StationY: bx.Y, PitchM: bPanel, AreaM2: bx.StringerArea, MaterialAMS: mat.AMSSpec, MoSCripple: mosBuckleU,
+			StationY: yStation, PitchM: bPanel, AreaM2: stringerArea, MaterialAMS: mat.AMSSpec, MoSCripple: mosBuckleU,
 		})
 		res.Ribs = append(res.Ribs, RibSizing{
-			Index: i, StationY: bx.Y, WebGaugeM: math.Max(0.0012, 0.6*twf),
+			Index: i, StationY: yStation, WebGaugeM: math.Max(0.0012, 0.6*twf),
 			FlangeWidthM: 0.025, LighteningDiaM: 0.45 * h, MaterialAMS: mat.AMSSpec, MoSCrush: mosSparF,
 		})
 
@@ -273,10 +296,12 @@ func EvaluateWingbox(rev model.RevisionID, boxes []WingboxStationSpec, loads Spa
 
 		// Optional composite laminate ply schedule & Tsai-Wu FPF index.
 		if mat.IsComposite {
-			twIdx := math.Pow(sigUpper/math.Max(mat.XcPa*0.45, 1e6), 2) + math.Pow(tauFront/math.Max(mat.SPa, 1e6), 2)
+			xc := math.Max(finiteOr(mat.XcPa, 0)*0.45, 1e6)
+			sAllow := math.Max(finiteOr(mat.SPa, 0), 1e6)
+			twIdx := math.Pow(sigUpper/xc, 2) + math.Pow(tauFront/sAllow, 2)
 			mosFPF := 1.0/math.Sqrt(math.Max(twIdx, 1e-6)) - 1.0
 			res.CompositeLaminates = append(res.CompositeLaminates, CompositeLaminate{
-				PartID: "upper_skin", StationY: bx.Y,
+				PartID: "upper_skin", StationY: yStation,
 				PlyAnglesDeg: []float64{0, 45, -45, 90, 90, -45, 45, 0},
 				PlyThickM: tu / 8.0, DropOffRatio: 0.04, MaterialAMS: mat.AMSSpec,
 				TsaiWuIndex: twIdx, MoSFPF: mosFPF,
@@ -292,11 +317,14 @@ func EvaluateWingbox(rev model.RevisionID, boxes []WingboxStationSpec, loads Spa
 		updateMin(mosFastBear)
 
 		if i < n-1 {
-			dy := boxes[i+1].Y - bx.Y
+			dy := math.Abs(finiteOr(boxes[i+1].Y, yStation) - yStation)
 			areaXsec := aUpper + aLower + h*(twf+twr)
 			totalMass += areaXsec * dy * mat.RhoKgM3
 		}
 	}
-	res.WingboxMassKg = totalMass
+	if math.IsInf(res.MinOverallMoS, 1) {
+		res.MinOverallMoS = 0
+	}
+	res.WingboxMassKg = finiteOr(totalMass, 0)
 	return res
 }

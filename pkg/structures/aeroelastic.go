@@ -8,12 +8,23 @@ import (
 // TheodorsenC evaluates the exact Theodorsen unsteady circulation function
 // C(k) = H1^(2)(k) / (H1^(2)(k) + i * H0^(2)(k)) using Bessel functions J0, J1, Y0, Y1.
 func TheodorsenC(k float64) complex128 {
-	if k <= 1e-8 {
+	if math.IsNaN(k) || k <= 1e-8 {
 		return complex(1.0, 0.0)
+	}
+	if math.IsInf(k, 1) || k > 1e6 {
+		return complex(0.5, 0.0)
 	}
 	h0 := complex(math.J0(k), -math.Y0(k))
 	h1 := complex(math.J1(k), -math.Y1(k))
-	return h1 / (h1 + complex(0, 1)*h0)
+	denom := h1 + complex(0, 1)*h0
+	if cmplx.Abs(denom) < 1e-30 {
+		return complex(0.5, 0.0)
+	}
+	res := h1 / denom
+	if cmplx.IsNaN(res) || cmplx.IsInf(res) {
+		return complex(0.5, 0.0)
+	}
+	return res
 }
 
 // DivergenceSpec defines parameters for cantilevered wing static torsional divergence & aileron reversal.
@@ -39,28 +50,33 @@ type StaticAeroelasticResult struct {
 // (exact uniform-wing eigenvalue q_D = (pi/2)^2 * GJ / (L^2 * e * c^2 * CL_alpha))
 // and aileron control reversal q_R.
 func ComputeStaticAeroelastic(spec DivergenceSpec, rho float64) StaticAeroelasticResult {
+	rho = finiteOr(rho, 1.225)
 	if rho <= 0 {
 		rho = 1.225
 	}
-	clA := math.Max(spec.CLAlpha, 1.0)
-	l := math.Max(spec.SpanHalfM, 0.1)
-	c := math.Max(spec.ChordM, 0.05)
+	clA := math.Max(finiteOr(spec.CLAlpha, 2.0*math.Pi), 1.0)
+	l := math.Max(finiteOr(spec.SpanHalfM, 0.1), 0.1)
+	c := math.Max(finiteOr(spec.ChordM, 0.05), 0.05)
+	gj := finiteOr(spec.GJ, 0)
+	eFrac := finiteOr(spec.EFrac, 0)
+	clDeltaA := finiteOr(spec.CLDeltaA, 0)
+	cmDeltaA := finiteOr(spec.CMDeltaA, 0)
 
 	var qD, vD, qR, vR float64
-	if spec.EFrac > 1e-6 && spec.GJ > 0 {
+	if eFrac > 1e-6 && gj > 0 {
 		// Exact 1st-mode cantilevered divergence dynamic pressure.
-		qD = (math.Pi * math.Pi / 4.0) * spec.GJ / (l * l * spec.EFrac * c * c * clA)
+		qD = (math.Pi * math.Pi / 4.0) * gj / (l * l * eFrac * c * c * clA)
 		vD = math.Sqrt(2.0 * qD / rho)
 	} else {
 		qD = math.Inf(1)
 		vD = math.Inf(1)
 	}
 
-	if spec.CMDeltaA < -1e-6 && spec.CLDeltaA > 1e-6 && spec.GJ > 0 {
+	if cmDeltaA < -1e-6 && clDeltaA > 1e-6 && gj > 0 {
 		// Effective torsional spring at 75% semi-span: K_theta = GJ / (0.75 * L).
-		kTheta := spec.GJ / (0.75 * l)
+		kTheta := gj / (0.75 * l)
 		sRef := l * c
-		qR = -(spec.CLDeltaA / spec.CMDeltaA) * kTheta / (sRef * c * clA)
+		qR = -(clDeltaA / cmDeltaA) * kTheta / (sRef * c * clA)
 		vR = math.Sqrt(2.0 * qR / rho)
 	} else {
 		qR = math.Inf(1)
@@ -120,10 +136,17 @@ func solve2DOFQuadratic(m11, m12, m21, m22, c11, c12, c21, c22, k11, k12, k21, k
 	a1 := c11*k22 + k11*c22 - c12*k21 - k12*c21
 	a0 := k11*k22 - k12*k21
 
-	if math.Abs(a4) < 1e-18 {
+	if math.IsNaN(a4) || math.IsInf(a4, 0) || math.Abs(a4) < 1e-18 {
 		return [2]complex128{}
 	}
-	p3, p2, p1, p0 := complex(a3/a4, 0), complex(a2/a4, 0), complex(a1/a4, 0), complex(a0/a4, 0)
+	c3, c2, c1, c0 := a3/a4, a2/a4, a1/a4, a0/a4
+	if math.IsNaN(c3) || math.IsInf(c3, 0) ||
+		math.IsNaN(c2) || math.IsInf(c2, 0) ||
+		math.IsNaN(c1) || math.IsInf(c1, 0) ||
+		math.IsNaN(c0) || math.IsInf(c0, 0) {
+		return [2]complex128{}
+	}
+	p3, p2, p1, p0 := complex(c3, 0), complex(c2, 0), complex(c1, 0), complex(c0, 0)
 	evalP := func(z complex128) complex128 {
 		return (((z+p3)*z+p2)*z+p1)*z + p0
 	}
@@ -144,6 +167,9 @@ func solve2DOFQuadratic(m11, m12, m21, m22, c11, c12, c21, c22, k11, k12, k21, k
 				continue
 			}
 			step := evalP(roots[i]) / denom
+			if cmplx.IsNaN(step) || cmplx.IsInf(step) {
+				continue
+			}
 			roots[i] -= step
 			if s := cmplx.Abs(step); s > maxStep {
 				maxStep = s
@@ -156,6 +182,9 @@ func solve2DOFQuadratic(m11, m12, m21, m22, c11, c12, c21, c22, k11, k12, k21, k
 	// Extract the 2 upper-half-plane (positive frequency) modes sorted by frequency.
 	var pos []complex128
 	for _, r := range roots {
+		if cmplx.IsNaN(r) || cmplx.IsInf(r) {
+			continue
+		}
 		if imag(r) >= 0 {
 			pos = append(pos, r)
 		}
@@ -175,20 +204,37 @@ func SolvePKFlutter2DOF(spec TypicalSectionSpec, vMin, vMax, vDive float64, nSte
 	if nSteps < 5 {
 		nSteps = 40
 	}
-	rho := spec.RhoKgM3
+	rho := finiteOr(spec.RhoKgM3, 1.225)
 	if rho <= 0 {
 		rho = 1.225
 	}
-	b := spec.SemiChordB
-	a := spec.AH
-	m := spec.MassPerSpan
-	sTh := spec.StaticUnbal
-	iTh := spec.InertiaEA
+	b := finiteOr(spec.SemiChordB, 0)
+	a := finiteOr(spec.AH, 0)
+	m := finiteOr(spec.MassPerSpan, 0)
+	sTh := finiteOr(spec.StaticUnbal, 0)
+	iTh := finiteOr(spec.InertiaEA, 0)
+	omegaH := math.Max(finiteOr(spec.OmegaH, 0), 0)
+	omegaTheta := math.Max(finiteOr(spec.OmegaTheta, 0), 0)
+	zetaH := finiteOr(spec.ZetaH, 0)
+	zetaTheta := finiteOr(spec.ZetaTheta, 0)
+	vMin = finiteOr(vMin, 1.0)
+	if vMin < 1.0 {
+		vMin = 1.0
+	}
+	vMax = finiteOr(vMax, vMin)
+	if vMax < vMin {
+		vMax = vMin
+	}
+	vDive = finiteOr(vDive, 0)
 
-	kh := m * spec.OmegaH * spec.OmegaH
-	kth := iTh * spec.OmegaTheta * spec.OmegaTheta
-	ch := 2.0 * spec.ZetaH * m * spec.OmegaH
-	cth := 2.0 * spec.ZetaTheta * iTh * spec.OmegaTheta
+	if b <= 0 || m <= 0 || iTh <= 0 {
+		return FlutterReport{}
+	}
+
+	kh := m * omegaH * omegaH
+	kth := iTh * omegaTheta * omegaTheta
+	ch := 2.0 * zetaH * m * omegaH
+	cth := 2.0 * zetaTheta * iTh * omegaTheta
 
 	// Non-circulatory Theodorsen added-mass terms (constant wrt k).
 	piRhoB2 := math.Pi * rho * b * b
@@ -200,7 +246,7 @@ func SolvePKFlutter2DOF(spec TypicalSectionSpec, vMin, vMax, vDive float64, nSte
 	report := FlutterReport{Points: make([]FlutterPoint, 0, nSteps*2)}
 	prevG := [2]float64{-1, -1}
 	prevV := vMin
-	prevW := [2]float64{spec.OmegaH, spec.OmegaTheta}
+	prevW := [2]float64{omegaH, omegaTheta}
 
 	for step := 0; step <= nSteps; step++ {
 		v := vMin + (vMax-vMin)*float64(step)/float64(nSteps)
@@ -212,7 +258,7 @@ func SolvePKFlutter2DOF(spec TypicalSectionSpec, vMin, vMax, vDive float64, nSte
 		for mode := 0; mode < 2; mode++ {
 			omega := prevW[mode]
 			if omega < 1.0 {
-				omega = spec.OmegaH
+				omega = math.Max(omegaH, 1.0)
 			}
 			var sRoot complex128
 			var kRed float64
@@ -250,34 +296,37 @@ func SolvePKFlutter2DOF(spec TypicalSectionSpec, vMin, vMax, vDive float64, nSte
 					kh+k11A, k12A, k21A, kth+k22A,
 				)
 				sRoot = roots[mode]
-				wNew := math.Max(imag(sRoot), 0.5)
-				if math.Abs(wNew-omega)/omega < 1e-4 {
+				wNew := math.Max(finiteOr(imag(sRoot), 0.5), 0.5)
+				if math.Abs(wNew-omega)/math.Max(omega, 1.0) < 1e-4 {
 					omega = wNew
 					break
 				}
 				omega = 0.5*omega + 0.5*wNew
 			}
 
-			gDamp := 2.0 * real(sRoot) / math.Max(imag(sRoot), 0.1)
+			sReal := finiteOr(real(sRoot), 0)
+			sImag := finiteOr(imag(sRoot), 0)
+			gDamp := finiteOr(2.0*sReal/math.Max(sImag, 0.1), 0)
+			kRed = finiteOr(kRed, 0)
 			report.Points = append(report.Points, FlutterPoint{
-				VelocityMS: v, Mode: mode, FreqRadS: imag(sRoot), DampingG: gDamp, ReducedK: kRed,
+				VelocityMS: v, Mode: mode, FreqRadS: sImag, DampingG: gDamp, ReducedK: kRed,
 			})
 			if step > 0 && !report.FoundFlutter && prevG[mode] <= 0 && gDamp > 0 {
-				frac := -prevG[mode] / (gDamp - prevG[mode])
+				frac := finiteOr(-prevG[mode]/(gDamp-prevG[mode]), 0)
 				report.FoundFlutter = true
 				report.FlutterSpeedMS = prevV + frac*(v-prevV)
-				report.FlutterFreqRadS = prevW[mode] + frac*(imag(sRoot)-prevW[mode])
+				report.FlutterFreqRadS = prevW[mode] + frac*(sImag-prevW[mode])
 			}
 			prevG[mode] = gDamp
-			prevW[mode] = imag(sRoot)
+			prevW[mode] = sImag
 		}
 		prevV = v
 	}
 
 	if report.FoundFlutter && vDive > 0 {
-		report.MarginPct = 100.0 * (report.FlutterSpeedMS/vDive - 1.0)
+		report.MarginPct = finiteOr(100.0*(report.FlutterSpeedMS/vDive-1.0), 0)
 	} else if !report.FoundFlutter && vDive > 0 {
-		report.MarginPct = 100.0 * (vMax/vDive - 1.0)
+		report.MarginPct = finiteOr(100.0*(vMax/vDive-1.0), 0)
 	}
 	return report
 }
