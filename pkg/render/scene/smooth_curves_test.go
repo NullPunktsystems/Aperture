@@ -42,9 +42,16 @@ func TestComputeSmoothNormals_CurvedRingAndCrispEdges(t *testing.T) {
 		const nSeg = 32
 		mb := &MeshBuffer{BBox: math3d.EmptyBBox3()}
 		pid := uint32(1)
-		ring0 := hwEllipseRing(0.0, 0.0, 0.0, 1.0, 1.0, nSeg)
-		ring1 := hwEllipseRing(2.0, 0.0, 0.0, 1.0, 1.0, nSeg)
-		appendLoftedRings(mb, [][]math3d.Vec3{ring0, ring1}, 1, &pid, false, false)
+		for i := 0; i < nSeg; i++ {
+			a0 := 2 * math.Pi * float64(i) / nSeg
+			a1 := 2 * math.Pi * float64(i+1) / nSeg
+			p00 := math3d.Vec3{X: 0, Y: math.Cos(a0), Z: math.Sin(a0)}
+			p01 := math3d.Vec3{X: 0, Y: math.Cos(a1), Z: math.Sin(a1)}
+			p11 := math3d.Vec3{X: 2, Y: math.Cos(a1), Z: math.Sin(a1)}
+			p10 := math3d.Vec3{X: 2, Y: math.Cos(a0), Z: math.Sin(a0)}
+			mb.AppendQuad(p00, p01, p11, p10, 1, pid)
+			pid++
+		}
 
 		mb.ComputeSmoothNormals(42.0)
 		assertValidSmoothNormals(t, mb, "cylinder")

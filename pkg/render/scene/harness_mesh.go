@@ -7,6 +7,7 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/pkg/busbridge"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/cadmesh"
 )
 
 const (
@@ -35,17 +36,20 @@ func BuildAvionicsHarnessParts(bayOriginCAD math3d.Vec3, payload *busbridge.Airf
 		}
 		boardPos[b.BoardID] = pos
 
-		mb := &MeshBuffer{BBox: math3d.EmptyBBox3()}
+		mb := cadmesh.BuildHardwareMesh(cadmesh.HardwareSpec{
+			Category: "avionics",
+			LengthM:  0.072,
+			WidthM:   0.052,
+			HeightM:  0.004,
+		}, pos, compID)
 		pid := uint32(1)
-		// Render PCB slab (70x50x2 mm nominal footprint) + 4 M3 standoffs beneath.
-		appendChamferedModule(mb, pos, 0.072, 0.052, 0.004, compID, &pid)
 		standoffOffsets := [4][2]float64{{-0.028, -0.020}, {0.028, -0.020}, {-0.028, 0.020}, {0.028, 0.020}}
 		for _, off := range standoffOffsets {
 			stPts := []math3d.Vec3{
 				{X: pos.X + off[0], Y: pos.Y + off[1], Z: pos.Z - 0.008},
 				{X: pos.X + off[0], Y: pos.Y + off[1], Z: pos.Z - 0.002},
 			}
-			appendSweptTube(mb, stPts, 0.0022, 6, compID, &pid, true, true)
+			cadmesh.AppendPipePolyline(mb, stPts, 0.0022, compID, &pid)
 		}
 		mb.ComputeBBox()
 		mb.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
@@ -89,7 +93,7 @@ func BuildAvionicsHarnessParts(bayOriginCAD math3d.Vec3, payload *busbridge.Airf
 
 		mb := &MeshBuffer{BBox: math3d.EmptyBBox3()}
 		pid := uint32(1)
-		appendSweptTube(mb, pts, radiusM, 10, compID, &pid, true, true)
+		cadmesh.AppendPipePolyline(mb, pts, radiusM, compID, &pid)
 		mb.ComputeBBox()
 		mb.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
 
@@ -109,12 +113,12 @@ func harnessBundleColor(bun busbridge.AirframeBundle3D) color.RGBA {
 	proto := strings.ToLower(strings.TrimSpace(bun.Protocol))
 	switch {
 	case strings.Contains(sig, "power") || strings.Contains(proto, "28v") || strings.Contains(proto, "power"):
-		return color.RGBA{R: 232, G: 93, B: 38, A: 255} // High-current 28V Signal Orange/Red
+		return color.RGBA{R: 232, G: 93, B: 38, A: 255}
 	case strings.Contains(sig, "rf") || bun.Shielded:
-		return color.RGBA{R: 214, G: 168, B: 56, A: 255} // Shielded Nomex/PEEK Amber
+		return color.RGBA{R: 214, G: 168, B: 56, A: 255}
 	case strings.Contains(proto, "can") || strings.Contains(proto, "arinc") || strings.Contains(proto, "1553"):
-		return color.RGBA{R: 48, G: 174, B: 196, A: 255} // Avionics Data Bus Cyan
+		return color.RGBA{R: 48, G: 174, B: 196, A: 255}
 	default:
-		return color.RGBA{R: 130, G: 146, B: 164, A: 255} // ETFE Slate Jacket
+		return color.RGBA{R: 130, G: 146, B: 164, A: 255}
 	}
 }

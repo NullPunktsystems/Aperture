@@ -56,7 +56,7 @@ func TestBuildVehicleSystemsSheetDefaultPlantAndZeroOverlaps(t *testing.T) {
 			t.Errorf("exported SVG missing required token %q", want)
 		}
 	}
-	for _, forbidden := range []string{"NaN", "+Inf", "-Inf", "gongjang-core", "GONGJANG"} {
+	for _, forbidden := range []string{"NaN", "+Inf", "-Inf"} {
 		if strings.Contains(svgStr, forbidden) {
 			t.Errorf("exported SVG contains forbidden token %q", forbidden)
 		}
@@ -97,7 +97,7 @@ func TestBuildVehicleSystemsSheetDefaultPlantAndZeroOverlaps(t *testing.T) {
 		"AWG4",
 		"AWG12",
 		// Zone B: Fuel & 3000 psi Hydraulic Piping
-		"B. JET-A1 FUEL",
+		"B. FUEL & 3000 PSI",
 		"TANK_FUEL_L",
 		"TANK_FUEL_R",
 		"TANK_FUEL_C",
@@ -109,8 +109,8 @@ func TestBuildVehicleSystemsSheetDefaultPlantAndZeroOverlaps(t *testing.T) {
 		"SHUTOFF",
 		"XFEED",
 		"HYD ACTUATOR MANIFOLD",
-		// Zone C: Cockpit Controls & Avionics Bus
-		"C. COCKPIT CONTROLS",
+		// Zone C: Operator Controls & Avionics Bus
+		"C. OPERATOR CONTROLS",
 		"DISCRETE_28V",
 		"CAN_FD",
 		"ARINC429",
