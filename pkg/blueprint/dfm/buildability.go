@@ -142,18 +142,39 @@ func wingBBox(w model.WingSpec) math3d.BBox3 {
 	if len(w.Sections) == 0 {
 		return math3d.BBox3{Min: w.OriginCAD, Max: w.OriginCAD}
 	}
+	allZero := true
+	for _, s := range w.Sections {
+		if math.Abs(s.Dihedral) >= 1e-9 {
+			allZero = false
+			break
+		}
+	}
 	bb := math3d.EmptyBBox3()
-	xAcc, zAcc := w.OriginCAD.X, w.OriginCAD.Z
+	xAcc, yAcc, zAcc := w.OriginCAD.X, w.OriginCAD.Y, w.OriginCAD.Z
 	for i, s := range w.Sections {
+		dih := s.Dihedral
+		if w.Role == "vstab" && allZero {
+			dih = math.Pi * 0.5
+		}
+		sinD, cosD := math.Sincos(dih)
 		if i > 0 {
-			dy := s.SpanY - w.Sections[i-1].SpanY
-			xAcc += dy * math.Tan(s.SweepRad)
-			zAcc += dy * math.Tan(s.Dihedral)
+			ds := s.SpanY - w.Sections[i-1].SpanY
+			sweep := s.SweepRad
+			if sweep < -1.45 {
+				sweep = -1.45
+			} else if sweep > 1.45 {
+				sweep = 1.45
+			}
+			xAcc += ds * math.Tan(sweep)
+			yAcc += ds * cosD
+			zAcc += ds * sinD
+		} else {
+			yAcc += s.SpanY * cosD
+			zAcc += s.SpanY * sinD
 		}
 		halfT := math.Max(0.06*s.Chord, 0.02)
-		yPos := w.OriginCAD.Y + s.SpanY
-		bb.Expand(math3d.Vec3{X: xAcc, Y: yPos, Z: zAcc - halfT})
-		bb.Expand(math3d.Vec3{X: xAcc + s.Chord, Y: yPos, Z: zAcc + halfT})
+		bb.Expand(math3d.Vec3{X: xAcc, Y: yAcc, Z: zAcc - halfT})
+		bb.Expand(math3d.Vec3{X: xAcc + s.Chord, Y: yAcc, Z: zAcc + halfT})
 	}
 	return bb
 }

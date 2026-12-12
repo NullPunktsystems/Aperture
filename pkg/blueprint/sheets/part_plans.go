@@ -169,8 +169,8 @@ func AircraftToFabricationParts(
 	for i, n := range m.Geometry.Nacelles {
 		id := nonEmpty(n.ID, fmt.Sprintf("NAC%02d", i+1))
 		name := nonEmpty(n.Name, id)
-		lenMM := math.Max(n.Length*1000.0, 400.0)
-		diaMM := math.Max(n.MaxDia*1000.0, 150.0)
+		lenMM := math.Max(finiteOr(n.Length, 0)*1000.0, 400.0)
+		diaMM := math.Max(finiteOr(n.MaxDia, 0)*1000.0, 150.0)
 		parts = append(parts, partplans.FabricationPart{
 			ID:             id,
 			Name:           "NACELLE " + strings.ToUpper(name),
@@ -192,9 +192,9 @@ func AircraftToFabricationParts(
 		for i, item := range hw.Items {
 			id := nonEmpty(item.ID, fmt.Sprintf("HW%02d", i+1))
 			name := nonEmpty(item.Name, id)
-			wMM := math.Max(item.LengthM*1000.0, 50.0)
-			hMM := math.Max(item.HeightM*1000.0, 40.0)
-			dMM := math.Max(item.WidthM*1000.0, 40.0)
+			wMM := math.Max(finiteOr(item.LengthM, 0)*1000.0, 50.0)
+			hMM := math.Max(finiteOr(item.HeightM, 0)*1000.0, 40.0)
+			dMM := math.Max(finiteOr(item.WidthM, 0)*1000.0, 40.0)
 			parts = append(parts, partplans.FabricationPart{
 				ID:             id,
 				Name:           "HARDWARE " + strings.ToUpper(name),
@@ -202,7 +202,7 @@ func AircraftToFabricationParts(
 				PartNumber:     fmt.Sprintf("%s-HW%03d", prefix, i+1),
 				Quantity:       1,
 				MaterialSpec:   matl,
-				MassKg:         item.DryMassKg,
+				MassKg:         finiteOr(item.DryMassKg, 0),
 				WidthMM:        wMM,
 				HeightMM:       hMM,
 				DepthMM:        dMM,
@@ -248,19 +248,23 @@ func fuselageDimsMM(f model.FuselageSpec) (lengthMM, maxWMM, maxHMM float64) {
 	if len(f.Sections) == 0 {
 		return 5000, 1000, 1000
 	}
-	minX, maxX := f.Sections[0].StationX, f.Sections[0].StationX
+	minX := finiteOr(f.Sections[0].StationX, 0)
+	maxX := minX
 	for _, s := range f.Sections {
-		if s.StationX < minX {
-			minX = s.StationX
+		sx := finiteOr(s.StationX, 0)
+		w := finiteOr(s.Width, 0) * 1000.0
+		h := finiteOr(s.Height, 0) * 1000.0
+		if sx < minX {
+			minX = sx
 		}
-		if s.StationX > maxX {
-			maxX = s.StationX
+		if sx > maxX {
+			maxX = sx
 		}
-		if s.Width*1000.0 > maxWMM {
-			maxWMM = s.Width * 1000.0
+		if w > maxWMM {
+			maxWMM = w
 		}
-		if s.Height*1000.0 > maxHMM {
-			maxHMM = s.Height * 1000.0
+		if h > maxHMM {
+			maxHMM = h
 		}
 	}
 	return math.Max((maxX-minX)*1000.0, 500.0), math.Max(maxWMM, 150.0), math.Max(maxHMM, 150.0)
@@ -271,9 +275,9 @@ func wingDimsMM(w model.WingSpec) (spanMM, rootMM, tipMM float64) {
 		return 3000, 1200, 600
 	}
 	s0, s1 := w.Sections[0], w.Sections[len(w.Sections)-1]
-	spanMM = math.Max(math.Abs(s1.SpanY-s0.SpanY)*1000.0, 300.0)
-	rootMM = math.Max(s0.Chord*1000.0, 150.0)
-	tipMM = math.Max(s1.Chord*1000.0, 80.0)
+	spanMM = math.Max(math.Abs(finiteOr(s1.SpanY, 0)-finiteOr(s0.SpanY, 0))*1000.0, 300.0)
+	rootMM = math.Max(finiteOr(s0.Chord, 0)*1000.0, 150.0)
+	tipMM = math.Max(finiteOr(s1.Chord, 0)*1000.0, 80.0)
 	return spanMM, rootMM, tipMM
 }
 

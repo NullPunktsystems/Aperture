@@ -29,7 +29,11 @@ func Generate(m *model.AircraftModel, joints []FastenerJointInput) ProductionBOM
 	}
 	prefix := m.Manufacturing.PartNumberPrefix
 	if prefix == "" {
-		prefix = "AS-" + strings.ToUpper(m.Meta.ID)
+		id := strings.ToUpper(strings.TrimSpace(m.Meta.ID))
+		if id == "" {
+			id = "AIRCRAFT"
+		}
+		prefix = "AS-" + id
 	}
 	matl := m.Structure.MaterialSpec
 	if matl == "" {

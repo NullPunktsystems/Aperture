@@ -157,22 +157,29 @@ func ExportModelTDP(ctx context.Context, m *model.AircraftModel, opts ExportOpti
 		}
 		inertia = st
 	}
-	totalWeightN := math.Max(inertia.MassKg, 1000.0) * 9.80665
+	massKg := inertia.MassKg
+	if math.IsNaN(massKg) || math.IsInf(massKg, 0) || massKg < 1000.0 {
+		massKg = 1000.0
+	}
+	totalWeightN := massKg * 9.80665
 
 	// 5. Evaluate real wingbox structural sizing via pkg/structures.
 	nLimit := m.Structure.NLimitPos
-	if nLimit <= 0 {
+	if math.IsNaN(nLimit) || math.IsInf(nLimit, 0) || nLimit <= 0 {
 		nLimit = 3.8
 	}
 	sf := m.Structure.SafetyFactor
-	if sf <= 0 {
+	if math.IsNaN(sf) || math.IsInf(sf, 0) || sf <= 0 {
 		sf = 1.5
 	}
 	structMat := resolveStructMaterial(m.Structure.MaterialSpec)
 
 	var sizing structures.StructuralSizingResult
 	if len(mainWingbox) >= 2 {
-		semiSpan := math.Max(mainWingbox[len(mainWingbox)-1].SpanY, 1.0)
+		semiSpan := mainWingbox[len(mainWingbox)-1].SpanY
+		if math.IsNaN(semiSpan) || math.IsInf(semiSpan, 0) || semiSpan < 1.0 {
+			semiSpan = 1.0
+		}
 		// Scale structural gauges realistically with aircraft gross weight & limit load.
 		loadScale := math.Sqrt(math.Max(1.0, (totalWeightN*nLimit)/45000.0))
 		boxes := make([]structures.WingboxStationSpec, len(mainWingbox))
@@ -216,12 +223,20 @@ func ExportModelTDP(ctx context.Context, m *model.AircraftModel, opts ExportOpti
 	// 6. Map real structural fastener joints & MoS into pkg/blueprint/bom and pkg/blueprint/dfm.
 	var fastenerInputs []bom.FastenerJointInput
 	for _, fj := range sizing.FastenerJoints {
+		shear := fj.ShearLoadN
+		if math.IsNaN(shear) || math.IsInf(shear, 0) || shear < 0 {
+			shear = 0
+		}
+		stackup := fj.StackupGripM
+		if math.IsNaN(stackup) || math.IsInf(stackup, 0) || stackup < 0.004 {
+			stackup = 0.004
+		}
 		fastenerInputs = append(fastenerInputs, bom.FastenerJointInput{
 			JointID:        fj.JointID,
 			Location:       "WINGBOX " + fj.JointID,
-			ShearLoadN:     math.Max(fj.ShearLoadN, 1000.0),
-			TensionLoadN:   0.1 * fj.ShearLoadN,
-			StackupThickM:  math.Max(fj.StackupGripM, 0.004),
+			ShearLoadN:     math.Max(shear, 1000.0),
+			TensionLoadN:   0.1 * shear,
+			StackupThickM:  stackup,
 			MinSheetThickM: 0.0025,
 			SheetMaterial:  structMat.Name,
 			FuelWetZone:    true,
