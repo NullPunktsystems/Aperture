@@ -134,7 +134,7 @@ func GenerateVnEnvelope(in VnInput) VnEnvelope {
 
 	// Pratt discrete gust alleviation factor.
 	muG := 2.0 * ws / (rho * mac * clAlpha * g0)
-	kg := 0.88 * muG / (5.3 + muG)
+	kg := finiteOr(0.88*muG/(5.3+muG), 0.88)
 
 	// FAR 25.341 altitude-scheduled U_de [m/s] (SL: 20.12@VB, 15.24@VC, 7.62@VD).
 	altScale := 1.0
@@ -146,7 +146,7 @@ func GenerateVnEnvelope(in VnInput) VnEnvelope {
 	udeB := 20.12 * altScale
 
 	dnGust := func(vEAS, ude float64) float64 {
-		return kg * ude * vEAS * clAlpha * rho0 / (2.0 * ws)
+		return finiteOr(kg*ude*vEAS*clAlpha*rho0/(2.0*ws), 0)
 	}
 	vb := math.Max(vs1*math.Sqrt(1.0+dnGust(vc*0.8, udeB)), vs1*1.3)
 
@@ -245,59 +245,75 @@ func IntegrateSpanLoads(surfaceID string, stations []SpanStationLoad, pts []Poin
 		return diag
 	}
 	const g0 = 9.80665
+	nz = finiteOr(nz, 1.0)
+	alphaRad = finiteOr(alphaRad, 0.0)
+	rollAccel = finiteOr(rollAccel, 0.0)
 	ca, sa := math.Cos(alphaRad), math.Sin(alphaRad)
 	wz := make([]float64, n)
 	tz := make([]float64, n)
 
 	for i, s := range stations {
-		diag.Y[i] = s.Y
-		xea := s.XeaFrac
+		y := finiteOr(s.Y, 0)
+		diag.Y[i] = y
+		chord := math.Max(finiteOr(s.Chord, 0), 0)
+		lift := finiteOr(s.LiftPerM, 0)
+		drag := finiteOr(s.DragPerM, 0)
+		mom := finiteOr(s.MomC4PerM, 0)
+		mass := finiteOr(s.MassPerM, 0)
+		xea := finiteOr(s.XeaFrac, 0)
 		if xea <= 0 {
 			xea = 0.38
 		}
-		xcg := s.XcgFrac
+		xcg := finiteOr(s.XcgFrac, 0)
 		if xcg <= 0 {
 			xcg = 0.42
 		}
 		// Net upward running load w_z(y) = aero normal - inertial relief.
-		wz[i] = s.LiftPerM*ca + s.DragPerM*sa - (nz*g0+rollAccel*s.Y)*s.MassPerM
+		wz[i] = finiteOr(lift*ca+drag*sa-(nz*g0+rollAccel*y)*mass, 0)
 		// Running torsion about elastic axis (nose-up positive).
-		tz[i] = s.MomC4PerM + s.LiftPerM*(xea-0.25)*s.Chord - nz*g0*s.MassPerM*(xea-xcg)*s.Chord
+		tz[i] = finiteOr(mom+lift*(xea-0.25)*chord-nz*g0*mass*(xea-xcg)*chord, 0)
 	}
 
 	// Tip-to-root shear & torsion integration.
 	for i := n - 2; i >= 0; i-- {
-		dy := stations[i+1].Y - stations[i].Y
-		diag.ShearN[i] = diag.ShearN[i+1] + 0.5*(wz[i]+wz[i+1])*dy
-		diag.TorsionNm[i] = diag.TorsionNm[i+1] + 0.5*(tz[i]+tz[i+1])*dy
+		dy := diag.Y[i+1] - diag.Y[i]
+		diag.ShearN[i] = finiteOr(diag.ShearN[i+1]+0.5*(wz[i]+wz[i+1])*dy, 0)
+		diag.TorsionNm[i] = finiteOr(diag.TorsionNm[i+1]+0.5*(tz[i]+tz[i+1])*dy, 0)
 		for _, p := range pts {
-			if p.Y > stations[i].Y && p.Y <= stations[i+1].Y {
-				diag.ShearN[i] += p.ForceZN
-				diag.TorsionNm[i] += p.TorqueNm
+			if math.IsNaN(p.Y) || math.IsInf(p.Y, 0) {
+				continue
+			}
+			if p.Y > diag.Y[i] && p.Y <= diag.Y[i+1] {
+				diag.ShearN[i] += finiteOr(p.ForceZN, 0)
+				diag.TorsionNm[i] += finiteOr(p.TorqueNm, 0)
 			}
 		}
 	}
 	// Tip-to-root bending moment integration.
 	for i := n - 2; i >= 0; i-- {
-		dy := stations[i+1].Y - stations[i].Y
-		diag.BendNm[i] = diag.BendNm[i+1] + 0.5*(diag.ShearN[i]+diag.ShearN[i+1])*dy
+		dy := diag.Y[i+1] - diag.Y[i]
+		diag.BendNm[i] = finiteOr(diag.BendNm[i+1]+0.5*(diag.ShearN[i]+diag.ShearN[i+1])*dy, 0)
 	}
 
 	// Root-to-tip cantilevered elastic bending deflection w(y) and twist theta(y).
 	slope := 0.0
 	for i := 1; i < n; i++ {
-		dy := stations[i].Y - stations[i-1].Y
-		if stations[i].EI > 1.0 && stations[i-1].EI > 1.0 {
-			k0 := diag.BendNm[i-1] / stations[i-1].EI
-			k1 := diag.BendNm[i] / stations[i].EI
+		dy := diag.Y[i] - diag.Y[i-1]
+		ei0 := finiteOr(stations[i-1].EI, 0)
+		ei1 := finiteOr(stations[i].EI, 0)
+		if ei0 > 1.0 && ei1 > 1.0 {
+			k0 := diag.BendNm[i-1] / ei0
+			k1 := diag.BendNm[i] / ei1
 			slopeNext := slope + 0.5*(k0+k1)*dy
-			diag.DeflectionM[i] = diag.DeflectionM[i-1] + 0.5*(slope+slopeNext)*dy
-			slope = slopeNext
+			diag.DeflectionM[i] = finiteOr(diag.DeflectionM[i-1]+0.5*(slope+slopeNext)*dy, 0)
+			slope = finiteOr(slopeNext, 0)
 		}
-		if stations[i].GJ > 1.0 && stations[i-1].GJ > 1.0 {
-			dt0 := diag.TorsionNm[i-1] / stations[i-1].GJ
-			dt1 := diag.TorsionNm[i] / stations[i].GJ
-			diag.TwistRad[i] = diag.TwistRad[i-1] + 0.5*(dt0+dt1)*dy
+		gj0 := finiteOr(stations[i-1].GJ, 0)
+		gj1 := finiteOr(stations[i].GJ, 0)
+		if gj0 > 1.0 && gj1 > 1.0 {
+			dt0 := diag.TorsionNm[i-1] / gj0
+			dt1 := diag.TorsionNm[i] / gj1
+			diag.TwistRad[i] = finiteOr(diag.TwistRad[i-1]+0.5*(dt0+dt1)*dy, 0)
 		}
 	}
 	return diag
