@@ -56,6 +56,10 @@ func main() {
 		runCheckClashCLI(ctx, args)
 		return
 
+	case "bom":
+		runBOMCLI(ctx, args)
+		return
+
 	case "info":
 		runToolCLI(ctx, args, "aircraft_inspect", nil)
 
@@ -470,6 +474,7 @@ Commands:
   export      Export STEP AP242+PMI, STL, OBJ, glTF, VSP3, AVL, JSBSim, CSV, MATLAB .mat
   import-step Inspect an ISO-10303-21 STEP AP214/AP242 file (schema, units, entities, bounds)
   check-clash Run 3D aircraft assembly interference and clearance check (--ref, --clearance)
+  bom         Export deterministic airframe Bill of Materials & CG rollup (--ref, --format json|csv|md)
   radar      Run military LO Stealth RCS, IR, AESA & BVR engagement analysis (--ref=5thgen|f16 --band=X)
   lidar      Run 905/1064/1550 nm LiDAR stealth LCS, BRDF, atmospheric extinction & Pd envelope (--coating, --sensor, --weather)
   evo        Run GPU/neural-surrogate generative part evolution (--part, --backend, --pop, --gens)

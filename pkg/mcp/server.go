@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/NullPunktsystems/Aperture/pkg/blueprint/bom"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cad"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/radar/lidar"
+	cadbom "github.com/NullPunktsystems/Gongjang-core/pkg/cad/bom"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
 	"math"
 	"strings"
@@ -629,6 +631,50 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 		}
 		res, _ := TextResult(rep)
 		return res
+
+	case "export_airframe_bom":
+		format, _ := args["format"].(string)
+		format = strings.ToLower(strings.TrimSpace(format))
+		if format == "" {
+			format = "json"
+		}
+		rep, bErr := bom.BuildAircraftCoreBOM(cur)
+		if bErr != nil {
+			return toDomainResult(&DomainError{
+				Code:    ErrInvalidParameter,
+				Message: bErr.Error(),
+			})
+		}
+		switch format {
+		case "json":
+			res, _ := TextResult(rep)
+			return res
+		case "csv":
+			res, _ := TextResult(map[string]any{
+				"format":             "csv",
+				"sha256":             rep.SHA256,
+				"total_unique_parts": rep.TotalUniqueParts,
+				"total_quantity":     rep.TotalQuantity,
+				"total_mass_kg":      rep.TotalMassKG,
+				"content":            cadbom.FormatCSV(rep),
+			})
+			return res
+		case "md":
+			res, _ := TextResult(map[string]any{
+				"format":             "md",
+				"sha256":             rep.SHA256,
+				"total_unique_parts": rep.TotalUniqueParts,
+				"total_quantity":     rep.TotalQuantity,
+				"total_mass_kg":      rep.TotalMassKG,
+				"content":            cadbom.FormatMarkdown(rep),
+			})
+			return res
+		default:
+			return toDomainResult(&DomainError{
+				Code:    ErrInvalidParameter,
+				Message: fmt.Sprintf("export_airframe_bom: unsupported format %q (expected json, csv, or md)", format),
+			})
+		}
 
 	case "wing_upsert":
 		return s.handleWingUpsert(ctx, cur, args)
