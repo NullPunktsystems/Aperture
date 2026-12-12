@@ -19,6 +19,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/evo/neural"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	coreide "github.com/NullPunktsystems/Gongjang-core/pkg/ui/ide"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
@@ -179,10 +180,12 @@ func (d *BottomDrawer) Layout(gtx layout.Context, th *theme.Theme) layout.Dimens
 // BottomDrawerGitTabTitle returns a responsive tab label for the Hardware Git / Comments
 // drawer tab so narrow viewports (e.g. 1024x700 where drawer width < 580dp) never clip.
 func BottomDrawerGitTabTitle(widthDp, commentCount int) string {
-	if widthDp < 580 {
-		return fmt.Sprintf("Git (%d)", commentCount)
-	}
-	return fmt.Sprintf("Hardware Git / Comments (%d)", commentCount)
+	return appbase.CompactLabel(
+		fmt.Sprintf("Hardware Git / Comments (%d)", commentCount),
+		fmt.Sprintf("Git (%d)", commentCount),
+		float32(widthDp),
+		580,
+	)
 }
 
 func drawerTabToIndex(tab app.BottomDrawerTab) int {

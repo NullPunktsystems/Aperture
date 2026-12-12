@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/radar/lidar"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
 	"math"
 	"strings"
 	"sync"
@@ -65,6 +66,8 @@ type Server struct {
 	runSeq      atomic.Uint64
 	initialized atomic.Bool
 	vehicleSys  *vehicleSystemsRuntime
+	uiPlaySrv   *mcpcore.Server
+	uiPlayTools map[string]bool
 }
 
 // NewServer creates a fully registered Aperture MCP server with all 52 tools,
@@ -266,7 +269,10 @@ func (s *Server) dispatch(ctx context.Context, req *Request) (any, *RPCError) {
 		return map[string]any{}, nil
 
 	case "tools/list":
-		return map[string]any{"tools": s.tools}, nil
+		s.mu.RLock()
+		tools := s.tools
+		s.mu.RUnlock()
+		return map[string]any{"tools": tools}, nil
 
 	case "tools/call":
 		var p struct {
@@ -282,7 +288,9 @@ func (s *Server) dispatch(ctx context.Context, req *Request) (any, *RPCError) {
 		if p.Arguments == nil {
 			p.Arguments = map[string]any{}
 		}
+		s.mu.RLock()
 		desc, ok := s.toolMap[p.Name]
+		s.mu.RUnlock()
 		if !ok {
 			return nil, &RPCError{Code: CodeInvalidParams, Message: fmt.Sprintf("unknown tool %q", p.Name)}
 		}
@@ -361,6 +369,9 @@ func (s *Server) dispatch(ctx context.Context, req *Request) (any, *RPCError) {
 }
 
 func (s *Server) callTool(ctx context.Context, desc ToolDescriptor, args map[string]any, progressToken any) *CallToolResult {
+	if s.isUIPlayTool(desc.Name) {
+		return s.callUIPlayTool(ctx, desc.Name, args)
+	}
 	// Handle async execution option if requested explicitly.
 	if execMap, ok := args["execution"].(map[string]any); ok {
 		if mode, _ := execMap["mode"].(string); mode == "async" && desc.Risk == RiskCompute {
