@@ -27,6 +27,9 @@ func loadNaraX1(tb testing.TB) (*model.AircraftModel, *hardware.HardwareLayout) 
 		tb.Fatalf("LoadProjectBundleFile(%q): %v", bundlePath, err)
 	}
 	m := bundle.Aircraft
+	if m.Revision == "" {
+		_ = m.Finalize()
+	}
 	hw := bundle.Hardware
 	if hw == nil {
 		hw = hardware.DefaultLayoutForModel(m)

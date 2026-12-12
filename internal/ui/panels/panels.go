@@ -75,6 +75,7 @@ func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 		"mcp_review":         &MCPReviewPanel{ctrl: ctrl},
 		"radar_rcs_polar":    &RadarRCSPolarPanel{ctrl: ctrl},
 		"radar_bvr_audit":    &RadarBVRAuditPanel{ctrl: ctrl},
+		"lidar_stealth":      NewLiDARStealthPanel(ctrl),
 		"evo_studio":         &EvoStudioPanel{ctrl: ctrl},
 	}
 }
