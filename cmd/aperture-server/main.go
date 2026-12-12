@@ -29,7 +29,7 @@ func main() {
 	seedRefs := flag.Bool("seed-refs", true, "Seed built-in reference aircraft (c172, b747, f16, hale, 5thgen)")
 	tlsCert := flag.String("tls-cert", "", "Optional TLS certificate PEM path")
 	tlsKey := flag.String("tls-key", "", "Optional TLS private key PEM path")
-	licensePath := flag.String("license", "", "Path to .nplic Enterprise license file (required when --dev-users is empty)")
+	licensePath := flag.String("license", "", "Path to signed Nullpunkt Enterprise .nplic license file (server_enabled=true)")
 	showVersion := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
 
@@ -51,7 +51,7 @@ func main() {
 		Users:          users,
 		SeedRefs:       *seedRefs,
 		Integrated:     false,
-		RequireLicense: strings.TrimSpace(*devUsers) == "",
+		RequireLicense: true,
 		LicensePath:    *licensePath,
 	})
 	if err != nil {
