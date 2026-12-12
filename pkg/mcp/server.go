@@ -68,6 +68,8 @@ type Server struct {
 	vehicleSys  *vehicleSystemsRuntime
 	uiPlaySrv   *mcpcore.Server
 	uiPlayTools map[string]bool
+	pluginSrv   *mcpcore.Server
+	pluginTools map[string]bool
 }
 
 // NewServer creates a fully registered Aperture MCP server with all 52 tools,
@@ -371,6 +373,9 @@ func (s *Server) dispatch(ctx context.Context, req *Request) (any, *RPCError) {
 func (s *Server) callTool(ctx context.Context, desc ToolDescriptor, args map[string]any, progressToken any) *CallToolResult {
 	if s.isUIPlayTool(desc.Name) {
 		return s.callUIPlayTool(ctx, desc.Name, args)
+	}
+	if s.isPluginTool(desc.Name) {
+		return s.callPluginTool(ctx, desc.Name, args)
 	}
 	// Handle async execution option if requested explicitly.
 	if execMap, ok := args["execution"].(map[string]any); ok {

@@ -44,6 +44,10 @@ func main() {
 		printUsage()
 		return
 
+	case "plugin":
+		runPluginCLI(ctx, args)
+		return
+
 	case "info":
 		runToolCLI(ctx, args, "aircraft_inspect", nil)
 
@@ -460,6 +464,7 @@ Commands:
   lidar      Run 905/1064/1550 nm LiDAR stealth LCS, BRDF, atmospheric extinction & Pd envelope (--coating, --sensor, --weather)
   evo        Run GPU/neural-surrogate generative part evolution (--part, --backend, --pop, --gens)
   materials  Search, inspect, import (MatML/FCMat/CSV/JSON), or export the 300+ aerospace material catalog
+  plugin     Manage sandboxed User Plugins (list|inspect|scaffold|run|enable|disable)
   self-check Run end-to-end health self-check across all 5 reference aircraft and runtime environment
   vv         Run V&V smoke verification check
 `, cliVersion)
