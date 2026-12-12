@@ -10,16 +10,16 @@ func TestCopilotFleetSyntheticAndLatency(t *testing.T) {
 
 	// Register 5 synthetic 5-member Pre-Norm ResNet-MLP ensembles matching production dims (h=48, b=2, e=5).
 	for i, sp := range canonicalCopilotSpecs {
-		inNames := make([]string, sp.inDim)
+		inNames := make([]string, sp.InputDim)
 		for j := range inNames {
 			inNames[j] = "x"
 		}
-		outNames := make([]string, sp.outDim)
+		outNames := make([]string, sp.OutputDim)
 		for j := range outNames {
 			outNames[j] = "y"
 		}
 		ens := NewResNetEnsemble(ResNetConfig{
-			Name:         string(sp.id),
+			Name:         string(sp.ID),
 			Version:      "1.0.0",
 			InputNames:   inNames,
 			OutputNames:  outNames,
@@ -28,8 +28,8 @@ func TestCopilotFleetSyntheticAndLatency(t *testing.T) {
 			EnsembleSize: 5,
 			Seed:         int64(100 + i),
 		})
-		if err := fleet.Register(sp.id, ens); err != nil {
-			t.Fatalf("Register(%s) failed: %v", sp.id, err)
+		if err := fleet.Register(CopilotModelID(sp.ID), ens); err != nil {
+			t.Fatalf("Register(%s) failed: %v", sp.ID, err)
 		}
 	}
 

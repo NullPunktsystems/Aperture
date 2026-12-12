@@ -5,11 +5,13 @@ import (
 	"errors"
 	"io/fs"
 	"path"
+
+	corefleet "github.com/NullPunktsystems/Gongjang-core/pkg/neural/fleet"
 )
 
 // ErrNotTrained is returned when a pretrained Colab L4 surrogate checkpoint
 // has not yet been dropped into pkg/evo/neural/weights/.
-var ErrNotTrained = errors.New("neural: pretrained surrogate weights not yet trained")
+var ErrNotTrained = corefleet.ErrNotTrained
 
 //go:embed weights/*.json.gz
 var pretrainedFS embed.FS

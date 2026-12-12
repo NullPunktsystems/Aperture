@@ -1,182 +1,325 @@
-// Package hardware provides Aperture's 3D aerospace hardware catalog,
-// internal/external subsystem packaging layouts, procedural watertight 3D
-// cutaway meshes, OML protrusion & pairwise clash auditing, built-up mass/CG/
-// inertia computation, and coupled aero-propulsive/RCS deltas.
+// Package hardware delegates Aperture's 3D hardware catalog, internal/external
+// packaging layouts, OML/AABB clash auditing, propulsion plumbing, built-up
+// mass/CG/inertia, coupled drag/RCS/thrust deltas, turbine cycle sizing, and
+// hardware control APIs to Gongjang-core/pkg/hardware via a thin AircraftModel
+// <-> Envelope adapter.
 package hardware
 
 import (
-	_ "embed"
-	"encoding/json"
-	"fmt"
+	"math"
 	"strings"
+
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	corehw "github.com/NullPunktsystems/Gongjang-core/pkg/hardware"
 )
 
-//go:embed defaults/hardware_catalog.json
-var catalogJSON []byte
-
-// Category classifies aerospace hardware subsystems.
-type Category string
+type (
+	Category                 = corehw.Category
+	MountType                = corehw.MountType
+	NozzleStyle              = corehw.NozzleStyle
+	CatalogEntry             = corehw.CatalogEntry
+	HardwareItem             = corehw.HardwareItem
+	HardwareLayout           = corehw.HardwareLayout
+	IssueKind                = corehw.IssueKind
+	PackagingIssue           = corehw.PackagingIssue
+	PackagingReport          = corehw.PackagingReport
+	CGEnvelopePoint          = corehw.CGEnvelopePoint
+	BuiltUpMassReport        = corehw.BuiltUpMassReport
+	CoupledAeroPropDeltas    = corehw.CoupledAeroPropDeltas
+	AirTunnelRoute           = corehw.AirTunnelRoute
+	ExhaustPlumeHazard       = corehw.ExhaustPlumeHazard
+	ExhaustRoute             = corehw.ExhaustRoute
+	FuelPipeRoute            = corehw.FuelPipeRoute
+	PropulsionPlumbingReport = corehw.PropulsionPlumbingReport
+	TurbineCycleParams       = corehw.TurbineCycleParams
+	TurbineCycleEstimate     = corehw.TurbineCycleEstimate
+)
 
 const (
-	CategoryEngine      Category = "engine"
-	CategoryInletNozzle Category = "inlet_nozzle"
-	CategoryFuel        Category = "fuel"
-	CategoryAvionics    Category = "avionics"
-	CategoryCockpit     Category = "cockpit"
-	CategoryWeapons     Category = "weapons"
-	CategoryGear        Category = "gear"
+	CategoryEngine      = corehw.CategoryEngine
+	CategoryInletNozzle = corehw.CategoryInletNozzle
+	CategoryFuel        = corehw.CategoryFuel
+	CategoryAvionics    = corehw.CategoryAvionics
+	CategoryCockpit     = corehw.CategoryCockpit
+	CategoryWeapons     = corehw.CategoryWeapons
+	CategoryGear        = corehw.CategoryGear
+
+	MountInternal = corehw.MountInternal
+	MountExternal = corehw.MountExternal
+
+	NozzleTurkeyFeather   = corehw.NozzleTurkeyFeather
+	NozzleStealth2D       = corehw.NozzleStealth2D
+	NozzleStealthSawtooth = corehw.NozzleStealthSawtooth
+	NozzleTVC3D           = corehw.NozzleTVC3D
+	NozzleHighBPRCowl     = corehw.NozzleHighBPRCowl
+	NozzleVTOL4Nozzle     = corehw.NozzleVTOL4Nozzle
+	NozzleTurboprop       = corehw.NozzleTurboprop
+	NozzlePistonProp      = corehw.NozzlePistonProp
+
+	IssueProtrusion     = corehw.IssueProtrusion
+	IssueClash          = corehw.IssueClash
+	IssuePowerDeficit   = corehw.IssuePowerDeficit
+	IssueThermalDeficit = corehw.IssueThermalDeficit
+	IssueInvalidData    = corehw.IssueInvalidData
 )
-
-// MountType indicates whether hardware is packaged inside the OML or carried externally.
-type MountType string
-
-const (
-	MountInternal MountType = "internal"
-	MountExternal MountType = "external"
-)
-
-// NozzleStyle identifies the procedural 3D exhaust/propulsor architecture for an engine.
-type NozzleStyle string
-
-const (
-	NozzleTurkeyFeather   NozzleStyle = "turkey_feather"
-	NozzleStealth2D       NozzleStyle = "stealth_2d"
-	NozzleStealthSawtooth NozzleStyle = "stealth_sawtooth"
-	NozzleTVC3D           NozzleStyle = "tvc_3d"
-	NozzleHighBPRCowl     NozzleStyle = "high_bpr_cowl"
-	NozzleVTOL4Nozzle     NozzleStyle = "vtol_4nozzle"
-	NozzleTurboprop       NozzleStyle = "turboprop"
-	NozzlePistonProp      NozzleStyle = "piston_prop"
-)
-
-// ValidNozzleStyle reports whether style is one of the canonical engine nozzle architectures.
-func ValidNozzleStyle(style NozzleStyle) bool {
-	switch style {
-	case NozzleTurkeyFeather,
-		NozzleStealth2D,
-		NozzleStealthSawtooth,
-		NozzleTVC3D,
-		NozzleHighBPRCowl,
-		NozzleVTOL4Nozzle,
-		NozzleTurboprop,
-		NozzlePistonProp:
-		return true
-	default:
-		return false
-	}
-}
-
-// CatalogEntry defines an industrial aerospace hardware item with nominal SI
-// dimensions, mass/fuel, propulsion, thermodynamic, electrical, thermal,
-// aerodynamic, and RCS specs.
-type CatalogEntry struct {
-	ID             string    `json:"id"`
-	Name           string    `json:"name"`
-	Category       Category  `json:"category"`
-	Mount          MountType `json:"mount"`
-	LengthM        float64   `json:"length_m"`
-	WidthM         float64   `json:"width_m"`
-	HeightM        float64   `json:"height_m"`
-	DryMassKg      float64   `json:"dry_mass_kg"`
-	FuelCapacityKg float64   `json:"fuel_capacity_kg"`
-	ThrustSLkN     float64   `json:"thrust_sl_kn"`
-	PowerGenKW     float64   `json:"power_gen_kw"`
-	PowerDrawKW    float64   `json:"power_draw_kw"`
-	HeatRejectKW   float64   `json:"heat_reject_kw"`
-	CoolingCapKW   float64   `json:"cooling_cap_kw"`
-	DragAreaM2     float64   `json:"drag_area_m2"`
-	RCSBoostDBsm   float64   `json:"rcs_boost_dbsm"`
-
-	// Optional OEM propulsion thermodynamic & dimensional specifications.
-	DryThrustKN     float64     `json:"dry_thrust_kn,omitempty"`
-	ABThrustKN      float64     `json:"ab_thrust_kn,omitempty"`
-	OPR             float64     `json:"opr,omitempty"`
-	BPR             float64     `json:"bpr,omitempty"`
-	FPR             float64     `json:"fpr,omitempty"`
-	LPCStages       int         `json:"lpc_stages,omitempty"`
-	HPCStages       int         `json:"hpc_stages,omitempty"`
-	MassFlowKgS     float64     `json:"mass_flow_kg_s,omitempty"`
-	CombustorTempK  float64     `json:"combustor_temp_k,omitempty"`
-	ABTempK         float64     `json:"ab_temp_k,omitempty"`
-	ABFuelAirRatio  float64     `json:"ab_fuel_air_ratio,omitempty"`
-	HPTPR           float64     `json:"hpt_pr,omitempty"`
-	LPTPR           float64     `json:"lpt_pr,omitempty"`
-	IdleThrottle    float64     `json:"idle_throttle,omitempty"`
-	TSFCDry         float64     `json:"tsfc_dry,omitempty"`
-	TSFCAB          float64     `json:"tsfc_ab,omitempty"`
-	ShaftPowerKW    float64     `json:"shaft_power_kw,omitempty"`
-	HydraulicLoad   float64     `json:"hydraulic_load,omitempty"`
-	AlternatorLoad  float64     `json:"alternator_load,omitempty"`
-	TVCMaxDeg       float64     `json:"tvc_max_deg,omitempty"`
-	NozzleStyle     NozzleStyle `json:"nozzle_style,omitempty"`
-	PropBlades      int         `json:"prop_blades,omitempty"`
-	PropDiamM       float64     `json:"prop_diam_m,omitempty"`
-	Manufacturer    string      `json:"manufacturer,omitempty"`
-	TypicalAircraft string      `json:"typical_aircraft,omitempty"`
-
-	// Optional intake/exhaust duct & fuel-line plumbing specifications.
-	CaptureAreaM2 float64 `json:"capture_area_m2,omitempty"`
-	DuctBendDeg   float64 `json:"duct_bend_deg,omitempty"`
-	DuctLengthM   float64 `json:"duct_length_m,omitempty"`
-	PipeODmm      float64 `json:"pipe_od_mm,omitempty"`
-
-	// Optional public OEM store, sensor, crew, and gear metadata.
-	StoreType      string  `json:"store_type,omitempty"`
-	ATAChapter     string  `json:"ata_chapter,omitempty"`
-	RangeKm        float64 `json:"range_km,omitempty"`
-	MaxMach        float64 `json:"max_mach,omitempty"`
-	WarheadKg      float64 `json:"warhead_kg,omitempty"`
-	CustomMeshPath string  `json:"custom_mesh_path,omitempty"`
-	DragIndex      float64 `json:"drag_index,omitempty"`
-	RCSM2          float64 `json:"rcs_m2,omitempty"`
-	MaxG           float64 `json:"max_g,omitempty"`
-	PowerKW        float64 `json:"power_kw,omitempty"`
-	TRModules      int     `json:"tr_modules,omitempty"`
-	CGFracX        float64 `json:"cg_frac_x,omitempty"`
-	Notes          string  `json:"notes,omitempty"`
-}
 
 var (
-	catalogEntries []CatalogEntry
-	catalogIndex   map[string]CatalogEntry
+	ValidNozzleStyle               = corehw.ValidNozzleStyle
+	Catalog                        = corehw.Catalog
+	Lookup                         = corehw.Lookup
+	ByCategory                     = corehw.ByCategory
+	ControlAPIForCatalogID         = corehw.ControlAPIForCatalogID
+	ControlAPIsForLayout           = corehw.ControlAPIsForLayout
+	ExportLayoutFirmwareC99        = corehw.ExportLayoutFirmwareC99
+	ControlAPIForEntry             = corehw.ControlAPIForEntry
+	EstimateCycleFromTurbineParams = corehw.EstimateCycleFromTurbineParams
 )
 
-func init() {
-	var list []CatalogEntry
-	if err := json.Unmarshal(catalogJSON, &list); err != nil {
-		panic(fmt.Sprintf("hardware: failed to parse embedded hardware_catalog.json: %v", err))
+// AircraftToEnvelope adapts an Aperture AircraftModel to a domain-agnostic
+// Gongjang-core hardware Envelope.
+func AircraftToEnvelope(m *model.AircraftModel) *corehw.Envelope {
+	if m == nil {
+		return nil
 	}
-	catalogEntries = list
-	catalogIndex = make(map[string]CatalogEntry, len(list))
-	for _, e := range list {
-		key := strings.ToLower(strings.TrimSpace(e.ID))
-		if _, dup := catalogIndex[key]; dup {
-			panic(fmt.Sprintf("hardware: duplicate catalog id %q in embedded hardware_catalog.json", e.ID))
+	env := &corehw.Envelope{
+		ID:             m.Meta.ID,
+		Name:           m.Meta.Name,
+		Classification: m.Meta.Classification,
+		MaterialSpec:   m.Structure.MaterialSpec,
+		Tags:           m.Meta.Tags,
+		SRef:           m.Ref.SRef,
+		CRef:           m.Ref.CRef,
+		BRef:           m.Ref.BRef,
+		MRCCAD:         m.Ref.MRCCAD,
+		NLimitPos:      m.Structure.NLimitPos,
+		Bodies:         make([]corehw.BodyEnvelope, 0, len(m.Geometry.Fuselages)),
+		Wings:          make([]corehw.SurfaceEnvelope, 0, len(m.Geometry.Wings)),
+		Nacelles:       make([]corehw.NacelleSpec, 0, len(m.Geometry.Nacelles)),
+		MassItems:      make([]corehw.MassItemSpec, 0, len(m.MassItems)),
+	}
+	for _, f := range m.Geometry.Fuselages {
+		secs := make([]corehw.BodySection, len(f.Sections))
+		for i, s := range f.Sections {
+			secs[i] = corehw.BodySection{
+				StationX: s.StationX,
+				CenterZ:  s.CenterZ,
+				Width:    s.Width,
+				Height:   s.Height,
+				ExpTop:   s.ExpTop,
+				ExpBot:   s.ExpBot,
+			}
 		}
-		catalogIndex[key] = e
+		env.Bodies = append(env.Bodies, corehw.BodyEnvelope{
+			ID:              f.ID,
+			Name:            f.Name,
+			Role:            f.Role,
+			OriginCAD:       f.OriginCAD,
+			Sections:        secs,
+			OpenAft:         f.OpenAft,
+			WallThicknessMM: f.EffectiveWallThicknessMM(),
+		})
 	}
+	for _, w := range m.Geometry.Wings {
+		secs := make([]corehw.SurfaceSection, len(w.Sections))
+		for i, s := range w.Sections {
+			secs[i] = corehw.SurfaceSection{
+				SpanY:       s.SpanY,
+				Chord:       s.Chord,
+				SweepRad:    s.SweepRad,
+				SweepFrac:   s.SweepFrac,
+				Dihedral:    s.Dihedral,
+				ThickMax:    s.Airfoil.ThickMax,
+				AirfoilCode: s.Airfoil.Code,
+				OffsetCAD:   s.OffsetCAD,
+			}
+		}
+		env.Wings = append(env.Wings, corehw.SurfaceEnvelope{
+			ID:              w.ID,
+			Name:            w.Name,
+			Role:            w.Role,
+			Symmetric:       w.Symmetric,
+			OriginCAD:       w.OriginCAD,
+			Sections:        secs,
+			SkinThicknessMM: w.EffectiveSkinThicknessMM(),
+		})
+	}
+	for _, n := range m.Geometry.Nacelles {
+		env.Nacelles = append(env.Nacelles, corehw.NacelleSpec{
+			ID:        n.ID,
+			OriginCAD: n.OriginCAD,
+			Length:    n.Length,
+			MaxDia:    n.MaxDia,
+			Symmetric: n.Symmetric,
+		})
+	}
+	for _, mi := range m.MassItems {
+		env.MassItems = append(env.MassItems, corehw.MassItemSpec{
+			ID:     mi.ID,
+			MassKg: mi.MassKg,
+			CGCAD:  mi.CGCAD,
+		})
+	}
+	return env
 }
 
-// Catalog returns a copy of all industrial aerospace hardware catalog entries.
-func Catalog() []CatalogEntry {
-	out := make([]CatalogEntry, len(catalogEntries))
-	copy(out, catalogEntries)
-	return out
-}
-
-// Lookup retrieves a CatalogEntry by canonical ID (case-insensitive).
-func Lookup(id string) (CatalogEntry, bool) {
-	e, ok := catalogIndex[strings.ToLower(strings.TrimSpace(id))]
-	return e, ok
-}
-
-// ByCategory returns all CatalogEntry items matching the specified Category.
-func ByCategory(cat Category) []CatalogEntry {
-	var out []CatalogEntry
-	for _, e := range catalogEntries {
-		if e.Category == cat {
-			out = append(out, e)
+// DefaultLayoutForModel generates a zero-protrusion, zero-clash default hardware
+// layout scaled to the exact fuselage & wing dimensions of m.
+func DefaultLayoutForModel(m *model.AircraftModel) *HardwareLayout {
+	env := AircraftToEnvelope(m)
+	if m != nil && env != nil && len(env.Bodies) > 0 && len(env.Bodies[0].Sections) >= 2 {
+		idLower := strings.ToLower(m.Meta.ID + " " + m.Meta.Name + " " + m.Meta.Classification + " " + strings.Join(m.Meta.Tags, " "))
+		if strings.Contains(idLower, "arrow-x1") || strings.Contains(idLower, "arrow_x1") || strings.Contains(idLower, "the-arrow") {
+			return buildArrowX1Layout(env.Bodies[0])
 		}
 	}
-	return out
+	return corehw.DefaultLayoutForEnvelope(env)
+}
+
+func buildArrowX1Layout(f corehw.BodyEnvelope) *HardwareLayout {
+	layout := &HardwareLayout{FuelFraction: 1.0}
+	x0 := f.OriginCAD.X + f.Sections[0].StationX
+	x1 := f.OriginCAD.X + f.Sections[len(f.Sections)-1].StationX
+	fLen := x1 - x0
+	if fLen <= 1e-4 {
+		return layout
+	}
+	margin := math.Max(0.03, math.Min(0.08, fLen*0.004))
+	addFitted := func(catID, instID string, fStart, fEnd, yOff float64, sym bool, zFrac, scale float64) *HardwareItem {
+		it, ok := corehw.FitItemInBody(f, catID, instID, x0+fStart*fLen, x0+fEnd*fLen, yOff, sym, zFrac, scale, margin)
+		if !ok {
+			return nil
+		}
+		layout.Items = append(layout.Items, it)
+		return &layout.Items[len(layout.Items)-1]
+	}
+	addFitted("aesa_an_apg_77", "nose_aesa_radar", 0.085, 0.145, 0, false, 0.0, 0.90)
+	addFitted("eots_irst_turret", "nose_eots", 0.155, 0.195, 0, false, -0.45, 0.90)
+	addFitted("aces_ii_cockpit", "pilot_cockpit", 0.205, 0.315, 0, false, 0.20, 0.95)
+	addFitted("retractable_nose_gear_bay", "nose_gear_bay", 0.325, 0.385, 0, false, -0.45, 0.90)
+	addFitted("np_board_fc_h7", "fc_h7_flight_computer", 0.395, 0.420, 0, false, 0.20, 0.90)
+	addFitted("avionics_ecs_rack", "avionics_ecs", 0.425, 0.475, 0, false, 0.10, 0.92)
+	addFitted("dsi_s_duct", "s_duct_inlet", 0.485, 0.595, 0.62, true, 0.0, 0.85)
+	if tankC := addFitted("fuselage_conformal_tank", "center_fuel_tank", 0.605, 0.665, 0, false, 0.0, 0.95); tankC != nil {
+		tankC.FuelCapacityKg = 2200.0
+	}
+	if tankLR := addFitted("fuselage_conformal_tank", "side_fuel_tanks", 0.672, 0.715, 0.62, true, 0.0, 0.65); tankLR != nil {
+		tankLR.FuelCapacityKg = 900.0
+	}
+	addFitted("fuel_pipe_manifold", "fuel_manifold", 0.720, 0.742, 0, false, -0.10, 0.85)
+	addFitted("pump_hyd_axial_piston_5000psi", "hyd_pump_5000psi", 0.748, 0.768, 0, false, -0.20, 0.85)
+	addFitted("manifold_block_6port_iso4401", "hyd_manifold_6port", 0.772, 0.790, 0, false, -0.15, 0.85)
+	addFitted("actuator_hyd_servo", "fcs_servo_actuators", 0.794, 0.812, 0.50, true, 0.10, 0.80)
+	addFitted("retractable_main_gear_bay", "main_gear_bay", 0.816, 0.848, 0.62, true, -0.35, 0.75)
+	addFitted("f414_ge_400", "main_engine", 0.855, 0.940, 0.58, true, 0.0, 0.88)
+	addFitted("tvc_2d_stealth_nozzle", "tvc_nozzle", 0.946, 0.985, 0.58, true, 0.0, 0.85)
+	for i := range layout.Items {
+		layout.Items[i].FuelFraction = layout.FuelFraction
+	}
+	return layout
+}
+
+// AuditPackaging audits internal OML containment (0.01 m clearance), pairwise
+// 3D AABB clashes, electrical power balance, and thermal cooling balance.
+func AuditPackaging(m *model.AircraftModel, layout *HardwareLayout) PackagingReport {
+	return corehw.AuditPackaging(AircraftToEnvelope(m), layout)
+}
+
+// AuditPackagingWithClearance runs the packaging audit with a custom inward OML clearance.
+func AuditPackagingWithClearance(m *model.AircraftModel, layout *HardwareLayout, clearanceM float64) PackagingReport {
+	return corehw.AuditPackagingWithClearance(AircraftToEnvelope(m), layout, clearanceM)
+}
+
+// ComputeBuiltUpMass computes airframe structural + hardware + fuel built-up mass,
+// CG, inertia tensor, and 5-point fuel-burn CG travel envelope.
+func ComputeBuiltUpMass(m *model.AircraftModel, layout *HardwareLayout, matID string) BuiltUpMassReport {
+	env := AircraftToEnvelope(m)
+	if env != nil && len(env.Bodies) > 1 {
+		kept := make([]corehw.BodyEnvelope, 0, len(env.Bodies))
+		for i, b := range env.Bodies {
+			role := strings.ToLower(strings.TrimSpace(b.Role))
+			isSecondary := i > 0 || (role != "" && role != "fuselage")
+			if isSecondary && bodyBuriedInEarlier(b, kept) {
+				continue
+			}
+			kept = append(kept, b)
+		}
+		env.Bodies = kept
+	}
+	return corehw.ComputeBuiltUpMass(env, layout, matID)
+}
+
+func bodyBuriedInEarlier(b corehw.BodyEnvelope, earlier []corehw.BodyEnvelope) bool {
+	if len(b.Sections) < 2 || len(earlier) == 0 {
+		return false
+	}
+	for _, s := range b.Sections {
+		x := b.OriginCAD.X + s.StationX
+		cz := b.OriginCAD.Z + s.CenterZ
+		hw := 0.5 * math.Abs(s.Width)
+		hh := 0.5 * math.Abs(s.Height)
+		pts := [5][3]float64{
+			{x, b.OriginCAD.Y, cz},
+			{x, b.OriginCAD.Y + hw, cz},
+			{x, b.OriginCAD.Y - hw, cz},
+			{x, b.OriginCAD.Y, cz + hh},
+			{x, b.OriginCAD.Y, cz - hh},
+		}
+		for _, pt := range pts {
+			insideAny := false
+			for _, prev := range earlier {
+				if ptInsideBody(prev, pt[0], pt[1], pt[2]) {
+					insideAny = true
+					break
+				}
+			}
+			if !insideAny {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func ptInsideBody(b corehw.BodyEnvelope, x, y, z float64) bool {
+	if len(b.Sections) < 2 {
+		return false
+	}
+	xl := x - b.OriginCAD.X
+	secs := b.Sections
+	if xl < secs[0].StationX-1e-6 || xl > secs[len(secs)-1].StationX+1e-6 {
+		return false
+	}
+	idx := 0
+	for i := 0; i < len(secs)-1; i++ {
+		if xl >= secs[i].StationX-1e-9 && xl <= secs[i+1].StationX+1e-9 {
+			idx = i
+			break
+		}
+	}
+	s0, s1 := secs[idx], secs[idx+1]
+	t := 0.0
+	if dx := s1.StationX - s0.StationX; math.Abs(dx) > 1e-9 {
+		t = math.Max(0, math.Min(1, (xl-s0.StationX)/dx))
+	}
+	hw := 0.5 * (s0.Width + t*(s1.Width-s0.Width))
+	hh := 0.5 * (s0.Height + t*(s1.Height-s0.Height))
+	if hw <= 1e-4 || hh <= 1e-4 {
+		return false
+	}
+	cz := b.OriginCAD.Z + s0.CenterZ + t*(s1.CenterZ-s0.CenterZ)
+	dy := (y - b.OriginCAD.Y) / hw
+	dz := (z - cz) / hh
+	return dy*dy+dz*dz <= 1.0+1e-6
+}
+
+// ComputeCoupledDeltas computes drag, wave drag, RCS, thrust-line moment,
+// installed T/W, and nose radome aperture deltas.
+func ComputeCoupledDeltas(m *model.AircraftModel, layout *HardwareLayout, mach float64) CoupledAeroPropDeltas {
+	return corehw.ComputeCoupledDeltas(AircraftToEnvelope(m), layout, mach)
+}
+
+// ComputePropulsionPlumbing evaluates engine intake tunnels, exhaust routes,
+// plume hazards, and auto-routed 3D fuel pipes.
+func ComputePropulsionPlumbing(m *model.AircraftModel, layout *HardwareLayout, mach float64) PropulsionPlumbingReport {
+	return corehw.ComputePropulsionPlumbing(AircraftToEnvelope(m), layout, mach)
 }

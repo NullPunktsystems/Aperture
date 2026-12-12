@@ -50,7 +50,7 @@ func TestSuiteStatusAndTypedInferenceAndConcurrency(t *testing.T) {
 	}
 
 	// An empty unpopulated suite should return ErrNotTrained cleanly.
-	empty := &Suite{models: make(map[ModelID]*ResNetEnsemble)}
+	empty := &Suite{}
 	if _, err := empty.PredictStealthRCS(StealthRCSInput{}); !errors.Is(err, ErrNotTrained) {
 		t.Fatalf("expected ErrNotTrained for empty suite stealth_rcs, got %v", err)
 	}

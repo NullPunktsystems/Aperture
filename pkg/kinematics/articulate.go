@@ -9,22 +9,6 @@ import (
 	"strings"
 )
 
-// RotatePointRodrigues rotates point p about the axis passing through origin in
-// direction axis by angleRad (radians, right-hand rule) using Rodrigues' formula.
-func RotatePointRodrigues(p, origin, axis math3d.Vec3, angleRad float64) math3d.Vec3 {
-	u := axis.Normalized()
-	if u.NormSq() == 0 || math.Abs(angleRad) == 0 {
-		return p
-	}
-	r := p.Sub(origin)
-	s, c := math.Sincos(angleRad)
-	// r' = r*cos(theta) + (u x r)*sin(theta) + u*(u.r)*(1 - cos(theta))
-	rot := r.Scale(c).
-		Add(u.Cross(r).Scale(s)).
-		Add(u.Scale(u.Dot(r) * (1.0 - c)))
-	return origin.Add(rot)
-}
-
 // RotateMeshRodrigues returns a new PanelMesh rotated about (origin, axis) by angleRad.
 func RotateMeshRodrigues(pm *mesh.PanelMesh, origin, axis math3d.Vec3, angleRad float64) *mesh.PanelMesh {
 	if pm == nil {

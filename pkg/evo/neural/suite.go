@@ -1,12 +1,13 @@
 package neural
 
 import (
-	"fmt"
 	"sync"
+
+	corefleet "github.com/NullPunktsystems/Gongjang-core/pkg/neural/fleet"
 )
 
 // ModelID identifies a domain model in Aperture's embedded multi-physics AI suite.
-type ModelID string
+type ModelID = corefleet.ModelID
 
 const (
 	ModelAirfoil           ModelID = "airfoil"
@@ -18,38 +19,18 @@ const (
 	ModelInverseDesigner   ModelID = "inverse_designer"
 )
 
-type suiteModelSpec struct {
-	id       ModelID
-	filename string
-	inDim    int
-	outDim   int
-}
-
-var canonicalSuiteSpecs = []suiteModelSpec{
-	{id: ModelAirfoil, filename: "airfoil_surrogate_v1.json.gz", inDim: 12, outDim: 6},
-	{id: ModelFighterWing, filename: "fighter_wing_surrogate_v1.json.gz", inDim: 10, outDim: 7},
-	{id: ModelStealthRCS, filename: "stealth_rcs_v1.json.gz", inDim: 12, outDim: 5},
-	{id: ModelPropulsionCycle, filename: "propulsion_cycle_v1.json.gz", inDim: 10, outDim: 6},
-	{id: ModelFBWAutotuner, filename: "fbw_autotuner_v1.json.gz", inDim: 14, outDim: 10},
-	{id: ModelStructuresFlutter, filename: "structures_flutter_v1.json.gz", inDim: 12, outDim: 5},
-	{id: ModelInverseDesigner, filename: "inverse_designer_v1.json.gz", inDim: 8, outDim: 12},
+var canonicalSuiteSpecs = []corefleet.ModelSpec{
+	{ID: ModelAirfoil, Domain: "airfoil", Filename: "airfoil_surrogate_v1.json.gz", InputDim: 12, OutputDim: 6},
+	{ID: ModelFighterWing, Domain: "fighter_wing", Filename: "fighter_wing_surrogate_v1.json.gz", InputDim: 10, OutputDim: 7},
+	{ID: ModelStealthRCS, Domain: "stealth_rcs", Filename: "stealth_rcs_v1.json.gz", InputDim: 12, OutputDim: 5},
+	{ID: ModelPropulsionCycle, Domain: "propulsion_cycle", Filename: "propulsion_cycle_v1.json.gz", InputDim: 10, OutputDim: 6},
+	{ID: ModelFBWAutotuner, Domain: "fbw_autotuner", Filename: "fbw_autotuner_v1.json.gz", InputDim: 14, OutputDim: 10},
+	{ID: ModelStructuresFlutter, Domain: "structures_flutter", Filename: "structures_flutter_v1.json.gz", InputDim: 12, OutputDim: 5},
+	{ID: ModelInverseDesigner, Domain: "inverse_designer", Filename: "inverse_designer_v1.json.gz", InputDim: 8, OutputDim: 12},
 }
 
 // ModelStatus reports the load state and validation metrics of one AI suite model.
-type ModelStatus struct {
-	ID           ModelID `json:"id"`
-	Filename     string  `json:"filename"`
-	Loaded       bool    `json:"loaded"`
-	Name         string  `json:"name,omitempty"`
-	Version      string  `json:"version,omitempty"`
-	TrainedOnGPU string  `json:"trained_on_gpu,omitempty"`
-	NumSamples   int     `json:"num_samples,omitempty"`
-	ValR2        float64 `json:"val_r2,omitempty"`
-	ValMAE       float64 `json:"val_mae,omitempty"`
-	Coverage95   float64 `json:"coverage_95,omitempty"`
-	InputDim     int     `json:"input_dim"`
-	OutputDim    int     `json:"output_dim"`
-}
+type ModelStatus = corefleet.ModelStatus
 
 // StealthRCSInput holds the 12 geometric and electromagnetic features for StealthRCS-v1.
 type StealthRCSInput struct {
@@ -238,25 +219,10 @@ type InverseDesignerOutput struct {
 	TotalStd      [12]float64 `json:"total_std"`
 }
 
-type lazyModelSlot struct {
-	filename string
-	once     sync.Once
-	ens      *ResNetEnsemble
-	err      error
-}
-
-func (ls *lazyModelSlot) load() (*ResNetEnsemble, error) {
-	ls.once.Do(func() {
-		ls.ens, ls.err = loadPretrainedGZ(ls.filename)
-	})
-	return ls.ens, ls.err
-}
-
-// Suite manages Aperture's thread-safe embedded multi-physics ResNet-MLP neural AI registry.
+// Suite manages Aperture's thread-safe embedded multi-physics ResNet-MLP neural AI registry,
+// backed by Gongjang-core/pkg/neural/fleet.
 type Suite struct {
-	mu     sync.RWMutex
-	models map[ModelID]*ResNetEnsemble
-	slots  map[ModelID]*lazyModelSlot
+	fleet *corefleet.Fleet
 }
 
 var (
@@ -274,13 +240,8 @@ func DefaultSuite() *Suite {
 }
 
 func newLazySuite() *Suite {
-	slots := make(map[ModelID]*lazyModelSlot, len(canonicalSuiteSpecs))
-	for _, spec := range canonicalSuiteSpecs {
-		slots[spec.id] = &lazyModelSlot{filename: spec.filename}
-	}
 	return &Suite{
-		models: make(map[ModelID]*ResNetEnsemble, len(canonicalSuiteSpecs)),
-		slots:  slots,
+		fleet: corefleet.NewFromFS(pretrainedFS, "weights", canonicalSuiteSpecs...),
 	}
 }
 
@@ -293,97 +254,35 @@ func NewSuite() *Suite {
 
 // WarmSuite concurrently loads all embedded canonical suite checkpoints that have not yet been loaded or overridden.
 func (s *Suite) WarmSuite() {
-	if len(s.slots) == 0 {
-		return
+	if s.fleet != nil {
+		s.fleet.Warm()
 	}
-	var wg sync.WaitGroup
-	for _, spec := range canonicalSuiteSpecs {
-		s.mu.RLock()
-		_, overridden := s.models[spec.id]
-		slot := s.slots[spec.id]
-		s.mu.RUnlock()
-		if overridden || slot == nil {
-			continue
-		}
-		wg.Add(1)
-		go func(ls *lazyModelSlot) {
-			defer wg.Done()
-			_, _ = ls.load()
-		}(slot)
-	}
-	wg.Wait()
 }
 
 // Register installs or replaces a trained ResNetEnsemble for a given ModelID.
 func (s *Suite) Register(id ModelID, ens *ResNetEnsemble) error {
-	if ens == nil {
-		return fmt.Errorf("neural: cannot register nil ensemble for %q", id)
+	if s.fleet == nil {
+		s.fleet = corefleet.NewFromFS(pretrainedFS, "weights", canonicalSuiteSpecs...)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.models == nil {
-		s.models = make(map[ModelID]*ResNetEnsemble, len(canonicalSuiteSpecs))
-	}
-	s.models[id] = ens
-	return nil
+	return s.fleet.Register(id, ens)
 }
 
 // Model returns the loaded ResNetEnsemble for id, lazily loading its embedded checkpoint if needed,
 // or ErrNotTrained if not yet embedded/registered.
 func (s *Suite) Model(id ModelID) (*ResNetEnsemble, error) {
-	s.mu.RLock()
-	ens, ok := s.models[id]
-	slot := s.slots[id]
-	s.mu.RUnlock()
-	if ok && ens != nil {
-		return ens, nil
+	if s.fleet == nil {
+		return nil, ErrNotTrained
 	}
-	if slot == nil {
-		return nil, fmt.Errorf("%w: %s", ErrNotTrained, id)
-	}
-	loaded, err := slot.load()
-	if err != nil || loaded == nil {
-		return nil, fmt.Errorf("%w: %s", ErrNotTrained, id)
-	}
-	return loaded, nil
+	return s.fleet.Model(id)
 }
 
 // LoadedSuiteStatus returns metadata and validation scores for every model in the canonical suite.
 // All embedded suite checkpoints are warmed concurrently before collecting status.
 func (s *Suite) LoadedSuiteStatus() []ModelStatus {
-	s.WarmSuite()
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]ModelStatus, 0, len(canonicalSuiteSpecs))
-	for _, spec := range canonicalSuiteSpecs {
-		st := ModelStatus{
-			ID:        spec.id,
-			Filename:  spec.filename,
-			InputDim:  spec.inDim,
-			OutputDim: spec.outDim,
-		}
-		ens := s.models[spec.id]
-		if ens == nil {
-			if slot := s.slots[spec.id]; slot != nil {
-				ens = slot.ens
-			}
-		}
-		if ens != nil {
-			ck := &ens.Checkpoint
-			st.Loaded = true
-			st.Name = ck.Name
-			st.Version = ck.Version
-			st.TrainedOnGPU = ck.TrainedOnGPU
-			st.NumSamples = ck.NumSamples
-			st.ValR2 = ck.ValR2
-			st.ValMAE = ck.ValMAE
-			st.Coverage95 = ck.Coverage95
-			st.InputDim = len(ck.InputNames)
-			st.OutputDim = len(ck.OutputNames)
-		}
-		out = append(out, st)
+	if s.fleet == nil {
+		return nil
 	}
-	return out
+	return s.fleet.Status()
 }
 
 // ForwardWithGrad runs inference and exact analytical input backpropagation on any loaded suite model.
@@ -392,12 +291,10 @@ func (s *Suite) ForwardWithGrad(
 	x []float64,
 	dLossDOut []float64,
 ) (ResNetPrediction, [][]float64, []float64, error) {
-	ens, err := s.Model(id)
-	if err != nil {
-		return ResNetPrediction{}, nil, nil, err
+	if s.fleet == nil {
+		return ResNetPrediction{}, nil, nil, ErrNotTrained
 	}
-	pred, jac, gradX := ens.ForwardWithGrad(x, dLossDOut)
-	return pred, jac, gradX, nil
+	return s.fleet.ForwardWithGrad(id, x, dLossDOut)
 }
 
 // PredictStealthRCS predicts multi-aspect RCS and planform alignment with epistemic uncertainty.
