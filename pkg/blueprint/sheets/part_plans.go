@@ -116,7 +116,11 @@ func AircraftToFabricationParts(
 		return nil
 	}
 	totalMass := resolveEffectiveAircraftMassKg(m, hw)
-	var parts []partplans.FabricationPart
+	hwCount := 0
+	if hw != nil {
+		hwCount = len(hw.Items)
+	}
+	parts := make([]partplans.FabricationPart, 0, len(m.Geometry.Fuselages)+len(m.Geometry.Wings)+len(m.Geometry.Nacelles)+hwCount+2)
 
 	for i, f := range m.Geometry.Fuselages {
 		id := nonEmpty(f.ID, fmt.Sprintf("FUS%02d", i+1))

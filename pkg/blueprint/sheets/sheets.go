@@ -65,6 +65,42 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 		return sc
 	}
 
+	// Pre-compute spar fractions once and pre-size scene edge/triangle slices.
+	fFrac := finiteOr(m.Structure.FrontSparFrac, 0.18)
+	rFrac := finiteOr(m.Structure.RearSparFrac, 0.65)
+	if fFrac <= 0 {
+		fFrac = 0.18
+	}
+	if rFrac <= fFrac {
+		rFrac = 0.65
+	}
+	var estEdges, estTris int
+	for _, w := range m.Geometry.Wings {
+		n := len(w.Sections)
+		if n < 2 {
+			continue
+		}
+		mult := 1
+		if w.Symmetric {
+			mult = 2
+		}
+		estEdges += mult * (n + 4*(n-1))
+		estTris += mult * 2 * (n - 1)
+	}
+	for _, f := range m.Geometry.Fuselages {
+		n := len(f.Sections)
+		estEdges += 4 * n
+		if n > 1 {
+			estEdges += 4 * (n - 1)
+			estTris += 4 * (n - 1)
+		}
+	}
+	sc.Edges = make([]hlr.Edge3D, 0, estEdges)
+	sc.Tris = make([]hlr.Tri3D, 0, estTris)
+
+	var dihBuf [8]float64
+	sidesBuf := [2]float64{1.0, -1.0}
+
 	// Wings (symmetric & asymmetric lifting surfaces, including vertical fins and canted tails).
 	for _, w := range m.Geometry.Wings {
 		if len(w.Sections) < 2 {
@@ -72,7 +108,12 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 		}
 		// Resolve per-section dihedral: Role=="vstab" with omitted dihedral defaults to +90 deg (+Z),
 		// and section 0 inherits section 1's dihedral when section 0 is 0.
-		dih := make([]float64, len(w.Sections))
+		var dih []float64
+		if len(w.Sections) <= len(dihBuf) {
+			dih = dihBuf[:len(w.Sections)]
+		} else {
+			dih = make([]float64, len(w.Sections))
+		}
 		allZero := true
 		for i, sec := range w.Sections {
 			dih[i] = finiteOr(sec.Dihedral, 0)
@@ -88,9 +129,9 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 			dih[0] = dih[1]
 		}
 
-		sides := []float64{1.0}
+		sides := sidesBuf[:1]
 		if w.Symmetric {
-			sides = []float64{1.0, -1.0}
+			sides = sidesBuf[:]
 		}
 		for _, sign := range sides {
 			sinD0, cosD0 := math.Sincos(dih[0])
@@ -125,17 +166,6 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 					sc.Edges = append(sc.Edges,
 						hlr.Edge3D{A: prevLE, B: le, Layer: standards.LayerOMLVisible},
 						hlr.Edge3D{A: prevTE, B: te, Layer: standards.LayerOMLVisible},
-					)
-					// Front & rear spar lines on IML layer.
-					fFrac := finiteOr(m.Structure.FrontSparFrac, 0.18)
-					rFrac := finiteOr(m.Structure.RearSparFrac, 0.65)
-					if fFrac <= 0 {
-						fFrac = 0.18
-					}
-					if rFrac <= fFrac {
-						rFrac = 0.65
-					}
-					sc.Edges = append(sc.Edges,
 						hlr.Edge3D{A: prevLE.Lerp(prevTE, fFrac), B: le.Lerp(te, fFrac), Layer: standards.LayerIMLVisible},
 						hlr.Edge3D{A: prevLE.Lerp(prevTE, rFrac), B: le.Lerp(te, rFrac), Layer: standards.LayerIMLVisible},
 					)
@@ -154,6 +184,7 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 		ox := finiteOr(f.OriginCAD.X, 0)
 		oy := finiteOr(f.OriginCAD.Y, 0)
 		oz := finiteOr(f.OriginCAD.Z, 0)
+		var ptop, pbot, prgt, plft math3d.Vec3
 		for i, s := range f.Sections {
 			x := ox + finiteOr(s.StationX, 0)
 			zc := oz + finiteOr(s.CenterZ, 0)
@@ -173,16 +204,6 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 				)
 			}
 			if i > 0 {
-				ps := f.Sections[i-1]
-				px := ox + finiteOr(ps.StationX, 0)
-				pzc := oz + finiteOr(ps.CenterZ, 0)
-				phw := 0.5 * math.Max(0, finiteOr(ps.Width, 0))
-				phh := 0.5 * math.Max(0, finiteOr(ps.Height, 0))
-				ptop := math3d.Vec3{X: px, Y: oy, Z: pzc + phh}
-				pbot := math3d.Vec3{X: px, Y: oy, Z: pzc - phh}
-				prgt := math3d.Vec3{X: px, Y: oy + phw, Z: pzc}
-				plft := math3d.Vec3{X: px, Y: oy - phw, Z: pzc}
-
 				sc.Edges = append(sc.Edges,
 					hlr.Edge3D{A: ptop, B: top, Layer: standards.LayerOMLVisible},
 					hlr.Edge3D{A: pbot, B: bot, Layer: standards.LayerOMLVisible},
@@ -196,6 +217,7 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 					hlr.Tri3D{A: pbot, B: plft, C: lft},
 				)
 			}
+			ptop, pbot, prgt, plft = top, bot, rgt, lft
 		}
 	}
 	return sc
@@ -303,7 +325,13 @@ func evalGAWingSides(w model.WingSpec) []gaWingSide {
 	if len(w.Sections) < 2 {
 		return nil
 	}
-	dih := make([]float64, len(w.Sections))
+	var dihBuf [8]float64
+	var dih []float64
+	if len(w.Sections) <= len(dihBuf) {
+		dih = dihBuf[:len(w.Sections)]
+	} else {
+		dih = make([]float64, len(w.Sections))
+	}
 	allZero := true
 	for i, sec := range w.Sections {
 		dih[i] = finiteOr(sec.Dihedral, 0)
@@ -319,9 +347,10 @@ func evalGAWingSides(w model.WingSpec) []gaWingSide {
 		dih[0] = dih[1]
 	}
 
-	sides := []float64{1.0}
+	sidesBuf := [2]float64{1.0, -1.0}
+	sides := sidesBuf[:1]
 	if w.Symmetric {
-		sides = []float64{1.0, -1.0}
+		sides = sidesBuf[:]
 	}
 	out := make([]gaWingSide, 0, len(sides))
 	for _, sign := range sides {
