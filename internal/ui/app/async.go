@@ -8,11 +8,13 @@ import (
 	"image/color"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/kinematics"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/app/async"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/materials"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -149,9 +151,27 @@ func (c *Controller) ActiveLayoutKey() string {
 	}
 }
 
+const (
+	asyncTaskPhysics = "bg-physics"
+	asyncTaskCycles  = "cycles-render"
+)
+
+var controllerAsyncRunners sync.Map // map[*Controller]*async.Runner
+
+func (c *Controller) asyncRunner() *async.Runner {
+	if v, ok := controllerAsyncRunners.Load(c); ok {
+		return v.(*async.Runner)
+	}
+	r := async.NewRunner(func() {
+		c.MarkDirty(DirtyLayout)
+	})
+	actual, _ := controllerAsyncRunners.LoadOrStore(c, r)
+	return actual.(*async.Runner)
+}
+
 // IsComputing reports whether a background physics solver refresh is currently running.
 func (c *Controller) IsComputing() bool {
-	return c.bgComputing.Load()
+	return c.bgComputing.Load() || c.asyncRunner().IsRunning(asyncTaskPhysics)
 }
 
 // CommitEditInteractive applies a reversible model.Command immediately on the UI thread,
@@ -179,61 +199,32 @@ func (c *Controller) CommitEditInteractive(cmd model.Command) error {
 }
 
 // ScheduleBackgroundRefresh debounces and executes heavy physics solvers
-// (Aero VLM, Structures, Radar RCS, Blueprint TDP, PLM) on a cancellable background goroutine.
+// (Aero VLM, Structures, Radar RCS, Blueprint TDP, PLM) via Gongjang-core/pkg/app/async.
 func (c *Controller) ScheduleBackgroundRefresh(debounce time.Duration) {
 	if debounce <= 0 {
 		debounce = 150 * time.Millisecond
 	}
-	c.bgMu.Lock()
-	if c.bgTimer != nil {
-		c.bgTimer.Stop()
-	}
-	if c.bgCancel != nil {
-		c.bgCancel()
-		c.bgCancel = nil
-	}
-	seq := c.bgSeq.Add(1)
 	c.bgComputing.Store(true)
-	c.bgTimer = time.AfterFunc(debounce, func() {
-		ctx, cancel := context.WithCancel(context.Background())
-		c.bgMu.Lock()
-		if c.bgSeq.Load() != seq {
-			c.bgMu.Unlock()
-			cancel()
-			return
-		}
-		c.bgCancel = cancel
-		c.bgMu.Unlock()
-
-		defer func() {
-			cancel()
-			if c.bgSeq.Load() == seq {
-				c.bgComputing.Store(false)
-				c.MarkDirty(DirtyLayout | DirtySceneAero | DirtyCharts)
-			}
-		}()
-
-		c.InitEvoDefaults()
-		c.RefreshLivePhysics(ctx)
+	c.asyncRunner().Submit(async.TaskSpec{
+		ID:       asyncTaskPhysics,
+		Label:    "Live Physics Refresh",
+		Debounce: debounce,
+		Run: func(ctx context.Context, _ async.ProgressReporter) error {
+			c.InitEvoDefaults()
+			c.RefreshLivePhysics(ctx)
+			return ctx.Err()
+		},
+		OnDone: func(_ async.TaskProgress, _ error) {
+			c.bgComputing.Store(false)
+			c.MarkDirty(DirtyLayout | DirtySceneAero | DirtyCharts)
+		},
 	})
-	c.bgMu.Unlock()
-	c.MarkDirty(DirtyLayout)
 }
 
 // CancelBackgroundRefresh cancels any pending or in-flight background physics refresh.
 func (c *Controller) CancelBackgroundRefresh() {
-	c.bgMu.Lock()
-	if c.bgTimer != nil {
-		c.bgTimer.Stop()
-		c.bgTimer = nil
-	}
-	if c.bgCancel != nil {
-		c.bgCancel()
-		c.bgCancel = nil
-	}
-	c.bgSeq.Add(1)
+	c.asyncRunner().Cancel(asyncTaskPhysics)
 	c.bgComputing.Store(false)
-	c.bgMu.Unlock()
 }
 
 func conciseAircraftDisplayName(name string) string {
@@ -791,23 +782,17 @@ func (c *Controller) CloseCyclesOverlay() {
 }
 
 // StartCyclesRender launches a non-blocking headless Blender Cycles render for
-// the active 3D scene and camera, cancelling any prior in-flight Cycles job.
+// the active 3D scene and camera via Gongjang-core/pkg/app/async, cancelling any prior job.
 func (c *Controller) StartCyclesRender(preset cycles.Preset) {
 	if preset == "" {
 		preset = cycles.PresetStudioDark
 	}
 	sc := c.Scene()
 
-	ctx, cancel := context.WithCancel(context.Background())
-
 	c.mu.Lock()
 	cam := c.Camera
-	if c.cyclesCancel != nil {
-		c.cyclesCancel()
-	}
 	c.cyclesSeq++
 	seq := c.cyclesSeq
-	c.cyclesCancel = cancel
 	c.CyclesRunning = true
 	c.CyclesOverlayOpen = true
 	c.CyclesPreset = preset
@@ -816,59 +801,64 @@ func (c *Controller) StartCyclesRender(preset cycles.Preset) {
 	c.mu.Unlock()
 	c.MarkDirty(DirtyLayout)
 
-	go func() {
-		defer cancel()
-		opts := cycles.DefaultOptions()
-		opts.Preset = preset
-		opts.Camera = cam
-		opts.Width = 1280
-		opts.Height = 720
-		opts.Samples = 48
-
-		res, err := cycles.RenderScene(ctx, sc, opts)
-
-		c.mu.Lock()
-		if c.cyclesSeq != seq {
-			c.mu.Unlock()
-			return
-		}
-		c.CyclesRunning = false
-		c.cyclesCancel = nil
-		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				c.CyclesStatus = "Render cancelled"
-				c.CyclesErr = ""
-			} else {
-				c.CyclesErr = err.Error()
-				c.CyclesStatus = "Cycles render failed"
+	var renderRes *cycles.Result
+	c.asyncRunner().Submit(async.TaskSpec{
+		ID:    asyncTaskCycles,
+		Label: "Cycles Studio Render",
+		Run: func(ctx context.Context, _ async.ProgressReporter) error {
+			opts := cycles.DefaultOptions()
+			opts.Preset = preset
+			opts.Camera = cam
+			opts.Width = 1280
+			opts.Height = 720
+			opts.Samples = 48
+			res, err := cycles.RenderScene(ctx, sc, opts)
+			if err != nil {
+				return err
 			}
+			renderRes = res
+			return nil
+		},
+		OnDone: func(_ async.TaskProgress, err error) {
+			c.mu.Lock()
+			if c.cyclesSeq != seq {
+				c.mu.Unlock()
+				return
+			}
+			c.CyclesRunning = false
+			if err != nil {
+				if errors.Is(err, context.Canceled) {
+					c.CyclesStatus = "Render cancelled"
+					c.CyclesErr = ""
+				} else {
+					c.CyclesErr = err.Error()
+					c.CyclesStatus = "Cycles render failed"
+				}
+				c.mu.Unlock()
+				c.MarkDirty(DirtyLayout)
+				return
+			}
+			c.CyclesPreview = renderRes.Image
+			c.CyclesResultPath = renderRes.PNGPath
+			c.CyclesErr = ""
+			c.CyclesStatus = fmt.Sprintf(
+				"%s | %s | %.1fs | %d tris",
+				preset,
+				renderRes.DeviceUsed,
+				renderRes.Duration.Seconds(),
+				renderRes.TriangleCount,
+			)
 			c.mu.Unlock()
+			c.LogConsole("CYCLES", "Rendered %s (%s, %.1fs) -> %s", preset, renderRes.DeviceUsed, renderRes.Duration.Seconds(), renderRes.PNGPath)
 			c.MarkDirty(DirtyLayout)
-			return
-		}
-		c.CyclesPreview = res.Image
-		c.CyclesResultPath = res.PNGPath
-		c.CyclesErr = ""
-		c.CyclesStatus = fmt.Sprintf(
-			"%s | %s | %.1fs | %d tris",
-			preset,
-			res.DeviceUsed,
-			res.Duration.Seconds(),
-			res.TriangleCount,
-		)
-		c.mu.Unlock()
-		c.LogConsole("CYCLES", "Rendered %s (%s, %.1fs) -> %s", preset, res.DeviceUsed, res.Duration.Seconds(), res.PNGPath)
-		c.MarkDirty(DirtyLayout)
-	}()
+		},
+	})
 }
 
 // CancelCyclesRender cancels any in-flight asynchronous Cycles Studio render.
 func (c *Controller) CancelCyclesRender() {
+	c.asyncRunner().Cancel(asyncTaskCycles)
 	c.mu.Lock()
-	if c.cyclesCancel != nil {
-		c.cyclesCancel()
-		c.cyclesCancel = nil
-	}
 	c.cyclesSeq++
 	c.CyclesRunning = false
 	c.CyclesStatus = "Render cancelled"
