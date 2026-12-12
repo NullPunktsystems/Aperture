@@ -124,6 +124,7 @@
     "items": [
       { "label": "Keyboard Shortcuts", "shortcut": "?", "command_id": "show_shortcuts" },
       { "label": "License & Activation...", "command_id": "license_settings" },
+      { "label": "Report Bug...", "command_id": "report_bug" },
       { "divider": true },
       { "label": "Log System Diagnostics to Console", "command_id": "help_diagnostics" }
     ]

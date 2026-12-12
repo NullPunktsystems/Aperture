@@ -235,6 +235,14 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			return s.licenseModal.Layout(gtx, s.th, s.ctrl)
 		}),
+
+		// Help -> Report Bug Modal Overlay
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			if s.bugReportModal == nil {
+				return layout.Dimensions{}
+			}
+			return s.bugReportModal.Layout(gtx, s.th)
+		}),
 	)
 }
 

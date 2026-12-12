@@ -614,6 +614,14 @@ func exerciseAdvancedMCPTools(t *testing.T, tmp string, called map[string]bool, 
 		t.Fatalf("import_step_inspect expected >=3 entities: %+v", stepOut)
 	}
 
+	// Reload a populated reference aircraft before assembly clash & BOM checks
+	// (section 15 above switched the active model to a 0-part blank canvas).
+	call("project_create", map[string]any{
+		"path":     filepath.Join(tmp, "clash_bom_audit.aperture"),
+		"name":     "5th-Gen Clash & BOM Audit",
+		"template": "5thgen_stealth",
+	})
+
 	called["check_assembly_clash"] = true
 	_, asmClashOut := call("check_assembly_clash", map[string]any{"min_clearance_mm": 5.0})
 	if ic, _ := asmClashOut["item_count"].(float64); ic < 1 {

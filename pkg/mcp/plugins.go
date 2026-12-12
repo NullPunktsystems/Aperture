@@ -84,30 +84,24 @@ func RegisterPluginTools(srv *mcpcore.Server, mgr *userplugin.Manager, prefix st
 	})
 }
 
-// RegisterPluginTools exposes Gongjang-core's 9 User Plugin Platform MCP tools
-// on this Aperture MCP Server backed by mgr.
+// RegisterPluginTools exposes Gongjang-core's User Plugin Platform MCP tools
+// and enabled user plugin MCPToolContribs on this Aperture MCP Server via
+// mcpcore.PluginToolBridge.
 func (s *Server) RegisterPluginTools(mgr *userplugin.Manager) error {
 	if s == nil {
 		return fmt.Errorf("mcp: nil Server")
 	}
-	if mgr == nil {
-		return fmt.Errorf("mcp: nil userplugin.Manager")
-	}
-	coreSrv := mcpcore.NewServer(mcpcore.ServerConfig{
-		Name:    s.name,
-		Version: s.version,
+	bridge, err := mcpcore.NewPluginToolBridge(s.name, s.version, mgr, func(srv *mcpcore.Server, m *userplugin.Manager) error {
+		return RegisterPluginTools(srv, m, "")
 	})
-	if err := RegisterPluginTools(coreSrv, mgr, ""); err != nil {
+	if err != nil {
 		return fmt.Errorf("mcp: register plugin tools: %w", err)
 	}
 
-	specs := coreSrv.Registry().List()
+	specs := bridge.Specs()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.pluginSrv = coreSrv
-	if s.pluginTools == nil {
-		s.pluginTools = make(map[string]bool, len(specs))
-	}
+	s.pluginBridge = bridge
 	for _, sp := range specs {
 		var schemaMap map[string]any
 		if len(sp.InputSchema) > 0 {
@@ -132,7 +126,6 @@ func (s *Server) RegisterPluginTools(mgr *userplugin.Manager) error {
 			s.tools = append(s.tools, td)
 		}
 		s.toolMap[td.Name] = td
-		s.pluginTools[td.Name] = true
 	}
 	sort.Slice(s.tools, func(i, j int) bool { return s.tools[i].Name < s.tools[j].Name })
 	return nil
@@ -140,28 +133,22 @@ func (s *Server) RegisterPluginTools(mgr *userplugin.Manager) error {
 
 func (s *Server) isPluginTool(name string) bool {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.pluginSrv != nil && s.pluginTools[name]
+	bridge := s.pluginBridge
+	s.mu.RUnlock()
+	return bridge != nil && bridge.HasTool(name)
 }
 
 func (s *Server) callPluginTool(ctx context.Context, name string, args map[string]any) *CallToolResult {
 	s.mu.RLock()
-	coreSrv := s.pluginSrv
+	bridge := s.pluginBridge
 	s.mu.RUnlock()
-	if coreSrv == nil {
+	if bridge == nil {
 		return ErrorResult(&DomainError{
 			Code:    ErrBackendUnavailable,
 			Message: "plugin manager not registered",
 		})
 	}
-	rawArgs, err := json.Marshal(args)
-	if err != nil {
-		return ErrorResult(&DomainError{
-			Code:    ErrInvalidParameter,
-			Message: err.Error(),
-		})
-	}
-	res, err := coreSrv.Registry().Call(ctx, name, rawArgs)
+	res, err := bridge.CallMap(ctx, name, args)
 	if err != nil {
 		return ErrorResult(&DomainError{
 			Code:    ErrInvalidParameter,

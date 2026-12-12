@@ -77,10 +77,9 @@ type Server struct {
 	runSeq      atomic.Uint64
 	initialized atomic.Bool
 	vehicleSys  *vehicleSystemsRuntime
-	uiPlaySrv   *mcpcore.Server
-	uiPlayTools map[string]bool
-	pluginSrv   *mcpcore.Server
-	pluginTools map[string]bool
+	uiPlaySrv    *mcpcore.Server
+	uiPlayTools  map[string]bool
+	pluginBridge *mcpcore.PluginToolBridge
 }
 
 // NewServer creates a fully registered Aperture MCP server with all 52 tools,

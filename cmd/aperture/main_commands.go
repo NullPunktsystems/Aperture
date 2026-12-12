@@ -546,6 +546,11 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 			s.licenseModal.Toggle()
 			s.ctrl.MarkDirty(uiapp.DirtyLayout)
 		}
+	case "report_bug":
+		if s.bugReportModal != nil {
+			s.bugReportModal.Open()
+			s.ctrl.MarkDirty(uiapp.DirtyLayout)
+		}
 	case "help_diagnostics":
 		snap := s.ctrl.Store.Snapshot()
 		s.ctrl.LogConsole("DIAG", "Model=%s Rev=%s Fus=%d Wings=%d Manifest=%s",
@@ -618,8 +623,8 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 		}
 		return
 	}
-	if s.ctrl.IsCmdPaletteOpen() || s.shortcutsModal.IsOpen() || s.licenseModal.IsOpen() {
-		// CommandPalette, ShortcutsModal, and LicenseModal handle Escape and text input while open.
+	if s.ctrl.IsCmdPaletteOpen() || s.shortcutsModal.IsOpen() || s.licenseModal.IsOpen() || (s.bugReportModal != nil && s.bugReportModal.IsOpen()) {
+		// CommandPalette, ShortcutsModal, LicenseModal, and BugReportModal handle Escape and text input while open.
 		return
 	}
 	if s.ctrl.LiveFlyActive {

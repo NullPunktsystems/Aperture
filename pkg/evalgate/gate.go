@@ -8,164 +8,67 @@
 // unlocked; calling any of those activates full cryptographic enforcement.
 package evalgate
 
-import (
-	"sync"
-	"testing"
+import "github.com/NullPunktsystems/Gongjang-core/pkg/license"
 
-	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
-)
+var defaultGate = license.NewProcessGate()
 
-var (
-	mu             sync.RWMutex
-	activeStatus   license.Status
-	initialized    bool
-	enforceInTests bool
-	flagPath       string
-)
-
-func shouldBypassInTestsLocked() bool {
-	return !initialized && !enforceInTests && testing.Testing()
-}
+// Gate returns the process-wide license.ProcessGate backing evalgate.
+func Gate() *license.ProcessGate { return defaultGate }
 
 // InitFromDiscovery locates and cryptographically verifies a .nplic license
 // using strict precedence (--license flag > NULLPUNKT_LICENSE > XDG default)
 // and installs the resulting status as the active process gate.
 func InitFromDiscovery(licenseFlag string) license.Status {
-	return InitFromDiscoveryWithOptions(licenseFlag, license.VerifyOptions{})
+	return defaultGate.InitFromDiscovery(licenseFlag)
 }
 
 // InitFromDiscoveryWithOptions behaves like InitFromDiscovery with explicit
 // VerifyOptions (clock, build timestamp, or keyring overrides).
 func InitFromDiscoveryWithOptions(licenseFlag string, opts license.VerifyOptions) license.Status {
-	st := license.Discover(licenseFlag, opts)
-	mu.Lock()
-	activeStatus = st
-	initialized = true
-	flagPath = licenseFlag
-	mu.Unlock()
-	return st
+	return defaultGate.InitFromDiscoveryWithOptions(licenseFlag, opts)
 }
 
 // SetStatus installs st as the active license status and enables enforcement.
-func SetStatus(st license.Status) {
-	mu.Lock()
-	activeStatus = st
-	initialized = true
-	mu.Unlock()
-}
+func SetStatus(st license.Status) { defaultGate.SetStatus(st) }
 
 // Reset clears the active license status back to its uninitialized state.
 // Intended for test cleanup via t.Cleanup(evalgate.Reset).
-func Reset() {
-	mu.Lock()
-	activeStatus = license.Status{}
-	initialized = false
-	enforceInTests = false
-	flagPath = ""
-	mu.Unlock()
-}
+func Reset() { defaultGate.Reset() }
 
 // EnforceInTests controls whether uninitialized `go test` runs enforce
 // Evaluation Mode instead of defaulting to unlocked.
-func EnforceInTests(enforce bool) {
-	mu.Lock()
-	enforceInTests = enforce
-	mu.Unlock()
-}
+func EnforceInTests(enforce bool) { defaultGate.EnforceInTests(enforce) }
 
 // LicenseFlagPath returns the explicit --license path passed to the most recent
 // InitFromDiscovery call, or "" when auto-discovery was used.
-func LicenseFlagPath() string {
-	mu.RLock()
-	p := flagPath
-	mu.RUnlock()
-	return p
-}
+func LicenseFlagPath() string { return defaultGate.LicenseFlagPath() }
 
 // Active returns the currently active license verification status.
-func Active() license.Status {
-	mu.RLock()
-	defer mu.RUnlock()
-
-	if shouldBypassInTestsLocked() {
-		return license.Status{
-			Code:     license.CodeOK,
-			Valid:    true,
-			Unlocked: true,
-			Source:   "go-test-default",
-			Message:  "unlocked for unit tests",
-			Payload: &license.Payload{
-				LicenseID:     "test-default",
-				Tier:          license.TierEnterprise,
-				Seats:         1,
-				ServerEnabled: true,
-			},
-		}
-	}
-
-	st := activeStatus
-	if st.Code == "" {
-		st.Code = license.CodeNoLicense
-		if st.Message == "" {
-			st.Message = "no license configured (evaluation mode)"
-		}
-	}
-	return st
-}
+func Active() license.Status { return defaultGate.Active() }
 
 // Allows reports whether the active license authorizes commercial feature f.
-func Allows(f license.Feature) bool {
-	return Active().Allows(f)
-}
+func Allows(f license.Feature) bool { return defaultGate.Allows(f) }
 
 // CheckFeature returns nil when the active license authorizes f, or a
 // descriptive error wrapping license.ErrLocked otherwise.
-func CheckFeature(f license.Feature) error {
-	st := Active()
-	if st.Allows(f) {
-		return nil
-	}
-	return license.ErrFeatureLocked(f, st)
-}
+func CheckFeature(f license.Feature) error { return defaultGate.CheckFeature(f) }
 
 // RequiresWatermark reports whether fabrication and drawing exports must carry
 // the mandatory ASME Y14.5 evaluation watermark.
-func RequiresWatermark() bool {
-	return Active().RequiresWatermark()
-}
+func RequiresWatermark() bool { return defaultGate.RequiresWatermark() }
 
 // WatermarkSVG stamps the ASME Y14.5 evaluation banner onto svg when
 // RequiresWatermark() is true; otherwise it returns svg unchanged.
-func WatermarkSVG(svg []byte) []byte {
-	if !RequiresWatermark() {
-		return svg
-	}
-	return license.StampWatermarkSVG(svg)
-}
+func WatermarkSVG(svg []byte) []byte { return defaultGate.WatermarkSVG(svg) }
 
 // WatermarkDXF stamps the evaluation banner onto dxf when RequiresWatermark()
 // is true; otherwise it returns dxf unchanged.
-func WatermarkDXF(dxf []byte) []byte {
-	if !RequiresWatermark() {
-		return dxf
-	}
-	return license.StampWatermarkDXF(dxf)
-}
+func WatermarkDXF(dxf []byte) []byte { return defaultGate.WatermarkDXF(dxf) }
 
 // WatermarkSTEP stamps the ISO 10303-21 evaluation comment onto step when
 // RequiresWatermark() is true; otherwise it returns step unchanged.
-func WatermarkSTEP(step []byte) []byte {
-	if !RequiresWatermark() {
-		return step
-	}
-	return license.StampWatermarkSTEP(step)
-}
+func WatermarkSTEP(step []byte) []byte { return defaultGate.WatermarkSTEP(step) }
 
 // WatermarkPDF stamps the PDF trailer evaluation comment onto pdf when
 // RequiresWatermark() is true; otherwise it returns pdf unchanged.
-func WatermarkPDF(pdf []byte) []byte {
-	if !RequiresWatermark() {
-		return pdf
-	}
-	return license.StampWatermarkPDFComment(pdf)
-}
+func WatermarkPDF(pdf []byte) []byte { return defaultGate.WatermarkPDF(pdf) }
