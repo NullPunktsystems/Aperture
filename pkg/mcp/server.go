@@ -615,6 +615,21 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 		res, _ := TextResult(summary)
 		return res
 
+	case "check_assembly_clash":
+		minClearanceMM := 5.0
+		if _, has := args["min_clearance_mm"]; has {
+			minClearanceMM = extractFloat(args["min_clearance_mm"])
+		}
+		rep, cErr := cad.CheckAircraftAssemblyClash(cur, minClearanceMM)
+		if cErr != nil {
+			return toDomainResult(&DomainError{
+				Code:    ErrInvalidParameter,
+				Message: cErr.Error(),
+			})
+		}
+		res, _ := TextResult(rep)
+		return res
+
 	case "wing_upsert":
 		return s.handleWingUpsert(ctx, cur, args)
 

@@ -5622,5 +5622,22 @@
       },
       "type": "object"
     }
+  },
+  {
+    "name": "check_assembly_clash",
+    "category": "geometry",
+    "risk": "compute",
+    "description": "Run deterministic 3D aircraft assembly interference and minimum-clearance checking across fuselages, wings, tails, nacelles, stores, and internal systems/fuel bays.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "min_clearance_mm": {
+          "description": "Minimum required clearance between non-intersecting components in millimeters (default 5.0)",
+          "type": "number",
+          "x-unit": "mm"
+        }
+      },
+      "type": "object"
+    }
   }
 ]

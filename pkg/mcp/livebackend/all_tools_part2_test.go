@@ -613,6 +613,12 @@ func exerciseAdvancedMCPTools(t *testing.T, tmp string, called map[string]bool, 
 	if ec, _ := stepOut["entity_count"].(float64); ec < 3 {
 		t.Fatalf("import_step_inspect expected >=3 entities: %+v", stepOut)
 	}
+
+	called["check_assembly_clash"] = true
+	_, asmClashOut := call("check_assembly_clash", map[string]any{"min_clearance_mm": 5.0})
+	if ic, _ := asmClashOut["item_count"].(float64); ic < 1 {
+		t.Fatalf("check_assembly_clash expected >=1 items: %+v", asmClashOut)
+	}
 }
 
 func verifyTDPZipContents(t *testing.T, zipPath string) {

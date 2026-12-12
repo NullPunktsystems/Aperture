@@ -60,8 +60,8 @@ func TestFormatMeasureUnits(t *testing.T) {
 	if got := FormatMeasureLength(2.5, units.SystemSI); got != "2.500 m" {
 		t.Errorf("SI >=1m = %q, want 2.500 m", got)
 	}
-	if got := FormatMeasureLength(0.25, units.SystemSI); got != "250.0 mm" {
-		t.Errorf("SI <1m = %q, want 250.0 mm", got)
+	if got := FormatMeasureLength(0.25, units.SystemSI); got != "250.00 mm" {
+		t.Errorf("SI <1m = %q, want 250.00 mm", got)
 	}
 	if got := FormatMeasureLength(0.3048, units.SystemAviation); got != "1.000 ft" {
 		t.Errorf("Aviation 0.3048m = %q, want 1.000 ft", got)
@@ -69,8 +69,8 @@ func TestFormatMeasureUnits(t *testing.T) {
 	if got := FormatMeasureLength(0.3048, units.SystemImperial); got != "1.000 ft" {
 		t.Errorf("Imperial 0.3048m = %q, want 1.000 ft", got)
 	}
-	if got := FormatMeasureDelta(-0.125, units.SystemSI); got != "-125.0 mm" {
-		t.Errorf("signed SI mm = %q, want -125.0 mm", got)
+	if got := FormatMeasureDelta(-0.125, units.SystemSI); got != "-125.00 mm" {
+		t.Errorf("signed SI mm = %q, want -125.00 mm", got)
 	}
 	if got := FormatMeasureDelta(1.5, units.SystemSI); got != "+1.500 m" {
 		t.Errorf("signed SI m = %q, want +1.500 m", got)
