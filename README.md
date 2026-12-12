@@ -10,7 +10,7 @@
 
 **Native Go + Vulkan aircraft CAD, aerodynamics, stealth, 6-DOF flight, neural optimization, and ISO blueprint IDE.**
 
-Built in Go with Gio + Hardware Vulkan 4× MSAA (no Electron) · **154** OEM/ATA & open-data hardware parts (**35** embedded Blender 5.1.1 3D models) · **326** aerospace materials · **12** embedded GPU-trained neural models · **108** MCP tools · ASME Y14.5 / ISO 128 SVG blueprints
+Built in Go with Gio + Hardware Vulkan 4× MSAA (no Electron) · **154** OEM/ATA & open-data hardware parts (**35** embedded Blender 5.1.1 3D models) · **326** aerospace materials · **12** embedded GPU-trained neural models · **109** MCP tools · ASME Y14.5 / ISO 128 SVG blueprints
 
 *Named for AESA radar arrays and the curved framing brackets in the icon.*
 
@@ -90,7 +90,7 @@ Every hardware assembly projects directly from its embedded Blender 5.1.1 3D mes
 ### Encrypted projects, team server, and AI-native MCP
 Create password-locked encrypted `.aperture` project vaults from the Start Screen, or connect desktop clients to `aperture-server` for shared Git-style branching, commits, and 3-way merges.
 
-Attach any MCP client to `aperture-mcp` (**108 typed tools** over `stdio` or HTTP/SSE) to query exact per-component 3D envelopes, signed OML/neighbor clearances, intake-to-engine-to-nozzle airflow and thermal plume reports, per-surface stability breakdowns, live cockpit/electrical/fluid plant control (`vehicle_systems_control`), AI copilot bug audits (`airframe_copilot_and_bugs`), 326-material catalog search, and one-shot `feasibility_summary` verdicts (`aircraft_certify_build`), render headless **Blender Cycles Studio** previews (`render_cycles_studio`), or propose edits as **3D ghost overlays**.
+Attach any MCP client to `aperture-mcp` (**109 typed tools** over `stdio` or HTTP/SSE) to query exact per-component 3D envelopes, signed OML/neighbor clearances, intake-to-engine-to-nozzle airflow and thermal plume reports, per-surface stability breakdowns, live cockpit/electrical/fluid plant control (`vehicle_systems_control`), AI copilot bug audits (`airframe_copilot_and_bugs`), 326-material catalog search, and one-shot `feasibility_summary` verdicts (`aircraft_certify_build`), render headless **Blender Cycles Studio** previews (`render_cycles_studio`), or propose edits as **3D ghost overlays**.
 
 ---
 
@@ -103,7 +103,8 @@ Measured on **AMD Ryzen 5 7600** (6C/12T), **AMD Radeon RX 9060 XT** (RADV Vulka
 | Operation | Measured Latency | Notes |
 | :--- | ---: | :--- |
 | `aperture-cli --help` cold start | **2.75 ms** | Pure Go (`CGO_ENABLED=0`), median of 5 runs |
-| `aperture-mcp` cold start + JSON-RPC init | **3.13 ms** | 108 registered MCP tools, median of 5 runs |
+| `aperture-mcp` cold start + JSON-RPC init | **3.13 ms** | 109 registered MCP tools, median of 5 runs |
+| Stripped binary size | **~45 MB** | Includes ~30 MB embedded local neural weights |
 | Native IDE Start Screen cold boot | **10.7 ms** | `NewControllerWithOptions` (`SkipDefaultBuild` + async evo init) |
 | Native IDE cold boot + open `nara_x1.aperture` | **477.5 ms** | Full `.aperture` load, integrated server, mesh build, and initial solvers |
 | Load `.aperture` project bundle from disk | **3.81 ms** | `925 KB` bundle with 22 hardware items and embedded 512 px decals |
@@ -179,7 +180,7 @@ go run ./cmd/aperture -ref=blank
 # Headless batch CLI (aero sweeps, stealth analysis, blueprints, optimization)
 go run ./cmd/aperture-cli --help
 
-# AI-native MCP server (108 tools; add --attach-ide for live 3D IPC, --human-mode for UI QA)
+# AI-native MCP server (109 tools; add --attach-ide for live 3D IPC, --human-mode for UI QA)
 go run ./cmd/aperture-mcp --stdio --attach-ide
 
 # Multi-physics exact dataset generator for Colab GPU surrogate training

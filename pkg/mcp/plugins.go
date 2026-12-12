@@ -68,9 +68,9 @@ func RegisterDefaultBuiltins(mgr *userplugin.Manager) {
 	)
 }
 
-// RegisterPluginTools registers Gongjang-core's 7 User Plugin Platform MCP tools
+// RegisterPluginTools registers Gongjang-core's 9 User Plugin Platform MCP tools
 // (plugins_list, plugins_inspect, plugins_enable, plugins_disable, plugins_reload,
-// plugins_run_command, plugins_scaffold) onto a Gongjang-core mcpcore.Server.
+// plugins_run_command, plugins_scaffold, etc.) onto a Gongjang-core mcpcore.Server.
 func RegisterPluginTools(srv *mcpcore.Server, mgr *userplugin.Manager, prefix string) error {
 	if srv == nil {
 		return fmt.Errorf("mcp: nil mcpcore.Server")
@@ -84,7 +84,7 @@ func RegisterPluginTools(srv *mcpcore.Server, mgr *userplugin.Manager, prefix st
 	})
 }
 
-// RegisterPluginTools exposes Gongjang-core's 7 User Plugin Platform MCP tools
+// RegisterPluginTools exposes Gongjang-core's 9 User Plugin Platform MCP tools
 // on this Aperture MCP Server backed by mgr.
 func (s *Server) RegisterPluginTools(mgr *userplugin.Manager) error {
 	if s == nil {
