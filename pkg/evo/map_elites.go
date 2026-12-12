@@ -79,16 +79,16 @@ func (c MAPElitesConfig) Normalized() MAPElitesConfig {
 		c.GradSteps = 6
 	}
 	c.GradientSteps = c.GradSteps
-	if c.GradStepSize <= 0 {
+	if !isFiniteF64(c.GradStepSize) || c.GradStepSize <= 0 || c.GradStepSize > 1.0 {
 		c.GradStepSize = 0.06
 	}
-	if c.MutationSigma <= 0 || c.MutationSigma > 1.0 {
+	if !isFiniteF64(c.MutationSigma) || c.MutationSigma <= 0 || c.MutationSigma > 1.0 {
 		c.MutationSigma = 0.25
 	}
 	if c.ExactVerifyPerIter < 2 {
 		c.ExactVerifyPerIter = 6
 	}
-	if c.UncertaintyWeight <= 0 {
+	if !isFiniteF64(c.UncertaintyWeight) || c.UncertaintyWeight <= 0 {
 		c.UncertaintyWeight = 0.35
 	}
 	return c
@@ -153,7 +153,7 @@ func RunMAPElites(
 	if meCfg.Iterations <= 0 && cfg.Generations > 0 {
 		meCfg.Iterations = cfg.Generations
 	}
-	if meCfg.MutationSigma <= 0 && cfg.MutationSigma > 0 {
+	if (!isFiniteF64(meCfg.MutationSigma) || meCfg.MutationSigma <= 0) && cfg.MutationSigma > 0 {
 		meCfg.MutationSigma = cfg.MutationSigma
 	}
 	meCfg = meCfg.Normalized()
@@ -204,10 +204,14 @@ func RunMAPElites(
 			}
 		}
 	}
-	if bxMax-bxMin < 1e-6 {
+	if !isFiniteF64(bxMin) || !isFiniteF64(bxMax) || bxMin > bxMax {
+		bxMin, bxMax = 0.0, 1.0
+	} else if bxMax-bxMin < 1e-6 {
 		bxMax = bxMin + 1.0
 	}
-	if byMax-byMin < 1e-6 {
+	if !isFiniteF64(byMin) || !isFiniteF64(byMax) || byMin > byMax {
+		byMin, byMax = 0.0, 1.0
+	} else if byMax-byMin < 1e-6 {
 		byMax = byMin + 1.0
 	}
 
@@ -218,18 +222,28 @@ func RunMAPElites(
 	}
 
 	insertArchive := func(c Candidate, sigma float64, gradRefined bool) {
-		if c.ConstraintViol > 1e5 {
+		if !isFiniteF64(c.ConstraintViol) || c.ConstraintViol > 1e5 || !isFiniteF64(c.ScalarScore) {
 			return
 		}
 		bx, by := extractBehavior(cfg.Part, c, meCfg.BehaviorAxes)
+		if !isFiniteF64(bx) || !isFiniteF64(by) {
+			return
+		}
+		if !isFiniteF64(sigma) || sigma < 0 {
+			sigma = 0
+		}
 		nx := clamp((bx-bxMin)/(bxMax-bxMin), 0.0, 0.999999)
 		ny := clamp((by-byMin)/(byMax-byMin), 0.0, 0.999999)
 		row := int(nx * float64(meCfg.GridRows))
 		col := int(ny * float64(meCfg.GridCols))
-		if row >= meCfg.GridRows {
+		if row < 0 {
+			row = 0
+		} else if row >= meCfg.GridRows {
 			row = meCfg.GridRows - 1
 		}
-		if col >= meCfg.GridCols {
+		if col < 0 {
+			col = 0
+		} else if col >= meCfg.GridCols {
 			col = meCfg.GridCols - 1
 		}
 		cur := grid[row][col]
@@ -269,10 +283,16 @@ func RunMAPElites(
 	trainX := make([][]float64, 0, len(exactCands)+meCfg.Iterations*meCfg.ExactVerifyPerIter)
 	trainY := make([][]float64, 0, len(exactCands)+meCfg.Iterations*meCfg.ExactVerifyPerIter)
 	appendTrain := func(c Candidate) {
-		if c.ConstraintViol > 1e5 {
+		if !isFiniteF64(c.ConstraintViol) || c.ConstraintViol > 1e5 || !isFiniteF64(c.ScalarScore) {
+			return
+		}
+		if len(c.Genome) != nVars || !allFiniteF64(c.Genome) {
 			return
 		}
 		bx, by := extractBehavior(cfg.Part, c, meCfg.BehaviorAxes)
+		if !isFiniteF64(bx) || !isFiniteF64(by) {
+			return
+		}
 		trainX = append(trainX, append([]float64(nil), c.Genome...))
 		trainY = append(trainY, []float64{c.ScalarScore, bx, by})
 	}
@@ -293,7 +313,7 @@ func RunMAPElites(
 
 		// Refit neural surrogate on all exact-verified evaluations so far
 		if len(trainX) >= 6 {
-			if m, ferr := ens.Fit(trainX, trainY, 24); ferr == nil {
+			if m, ferr := ens.Fit(trainX, trainY, 24); ferr == nil && isFiniteF64(m.R2) {
 				surrR2 = m.R2
 			}
 		}
@@ -325,13 +345,31 @@ func RunMAPElites(
 
 			mean, std := ens.Predict(c1)
 			surrEvals++
-			sigma := std[0]
-			acq := mean[0] + meCfg.UncertaintyWeight*sigma
+			var predScore, predBX, predBY, sigma float64
+			if len(mean) >= 3 {
+				predScore, predBX, predBY = mean[0], mean[1], mean[2]
+			}
+			if len(std) >= 1 && isFiniteF64(std[0]) && std[0] >= 0 {
+				sigma = std[0]
+			}
+			if !isFiniteF64(predScore) {
+				predScore = -1e18
+			}
+			if !isFiniteF64(predBX) {
+				predBX = 0
+			}
+			if !isFiniteF64(predBY) {
+				predBY = 0
+			}
+			acq := predScore + meCfg.UncertaintyWeight*sigma
+			if !isFiniteF64(acq) {
+				acq = -1e18
+			}
 			proposals = append(proposals, proposal{
 				genome:    c1,
-				predScore: mean[0],
-				predBX:    mean[1],
-				predBY:    mean[2],
+				predScore: predScore,
+				predBX:    predBX,
+				predBY:    predBY,
 				sigma:     sigma,
 				acq:       acq,
 			})
@@ -350,11 +388,22 @@ func RunMAPElites(
 			for step := 0; step < meCfg.GradSteps; step++ {
 				mean, std, gradX := ens.ScalarGrad(g, dScoreOnly)
 				surrEvals++
+				if len(gradX) < nVars || len(mean) < 3 || len(std) < 1 {
+					break
+				}
 				gradNorm := 0.0
+				validGrad := true
 				for d := 0; d < nVars; d++ {
+					if !isFiniteF64(gradX[d]) {
+						validGrad = false
+						break
+					}
 					span := prob.hi[d] - prob.lo[d]
 					scaled := gradX[d] * span
 					gradNorm += scaled * scaled
+				}
+				if !validGrad {
+					break
 				}
 				gradNorm = math.Sqrt(gradNorm)
 				if gradNorm < 1e-12 || !isFiniteF64(gradNorm) {
@@ -366,10 +415,18 @@ func RunMAPElites(
 					dir := (gradX[d] * span) / gradNorm
 					g[d] = clamp(g[d]+lr*dir*span, prob.lo[d], prob.hi[d])
 				}
-				proposals[i].predScore = mean[0]
-				proposals[i].predBX = mean[1]
-				proposals[i].predBY = mean[2]
-				proposals[i].sigma = std[0]
+				if isFiniteF64(mean[0]) {
+					proposals[i].predScore = mean[0]
+				}
+				if isFiniteF64(mean[1]) {
+					proposals[i].predBX = mean[1]
+				}
+				if isFiniteF64(mean[2]) {
+					proposals[i].predBY = mean[2]
+				}
+				if isFiniteF64(std[0]) && std[0] >= 0 {
+					proposals[i].sigma = std[0]
+				}
 			}
 			proposals[i].genome = g
 			proposals[i].gradRefined = true
@@ -408,7 +465,14 @@ func RunMAPElites(
 
 		// Stream progress event
 		allElites := collectGridCandidates(grid)
-		best := bestCandidate(allElites)
+		best := baseline
+		if len(allElites) > 0 {
+			best = bestCandidate(allElites)
+		}
+		saved := surrEvals - len(exactCands)
+		if saved < 0 {
+			saved = 0
+		}
 		ev := GenerationEvent{
 			Generation:         iter,
 			TotalGens:          meCfg.Iterations,
@@ -421,7 +485,7 @@ func RunMAPElites(
 			SurrogateEnabled:   true,
 			SurrogateR2:        surrR2,
 			ScreenedCandidates: meCfg.SurrogateBatchSize,
-			ExactEvalsSaved:    surrEvals - len(exactCands),
+			ExactEvalsSaved:    saved,
 			Message:            fmt.Sprintf("MAP-Elites %dx%d: %d cells filled", meCfg.GridRows, meCfg.GridCols, len(allElites)),
 		}
 		history = append(history, ev)
@@ -598,10 +662,13 @@ func collectGridCandidates(grid [][]*MAPElitesCell) []Candidate {
 }
 
 func mapElitesLHS(n int, lo, hi []float64, rng *rand.Rand) [][]float64 {
-	if n <= 0 {
+	d := len(lo)
+	if len(hi) < d {
+		d = len(hi)
+	}
+	if n <= 0 || d == 0 || rng == nil {
 		return nil
 	}
-	d := len(lo)
 	out := make([][]float64, n)
 	for i := range out {
 		out[i] = make([]float64, d)

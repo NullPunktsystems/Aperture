@@ -125,7 +125,7 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 			case ObjectiveLightWeight:
 				score = ld*1.0 - tr.CDWave*150.0 - frontalDBSM*0.20 - wingMassKg*0.025 - viol
 			}
-			return Candidate{
+			return sanitizeCandidate(Candidate{
 				ID:             id,
 				Part:           PartWingPlanform,
 				Generation:     gen,
@@ -142,7 +142,7 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 				},
 				ConstraintViol: viol,
 				ScalarScore:    score,
-			}
+			})
 		},
 	}
 }
@@ -226,7 +226,7 @@ func buildStealthTailProblem(baseModel *model.AircraftModel, cfg EvolutionConfig
 			if cfg.Objective == ObjectiveMinRCS {
 				score = audit.PlanformAlignmentScore*1.3 - frontalDBSM*1.8 - cornerPen
 			}
-			return Candidate{
+			return sanitizeCandidate(Candidate{
 				ID:             id,
 				Part:           PartStealthChineTail,
 				Generation:     gen,
@@ -242,7 +242,7 @@ func buildStealthTailProblem(baseModel *model.AircraftModel, cfg EvolutionConfig
 				},
 				ConstraintViol: cornerPen,
 				ScalarScore:    score,
-			}
+			})
 		},
 	}
 }
@@ -311,7 +311,7 @@ func buildSDuctNozzleProblem(baseModel *model.AircraftModel, cfg EvolutionConfig
 			case ObjectiveMaxRange:
 				score = etaR*140.0 + losShield*30.0 - irKwSr*1.5 - viol
 			}
-			return Candidate{
+			return sanitizeCandidate(Candidate{
 				ID:             id,
 				Part:           PartSDuctNozzle,
 				Generation:     gen,
@@ -326,7 +326,7 @@ func buildSDuctNozzleProblem(baseModel *model.AircraftModel, cfg EvolutionConfig
 				},
 				ConstraintViol: viol,
 				ScalarScore:    score,
-			}
+			})
 		},
 	}
 }
@@ -512,7 +512,7 @@ func buildFullAircraftProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 			case ObjectiveLightWeight:
 				score = ld*1.0 - frontalDBSM*0.25 - tsfcScaled*1.5 - wingMassKg*0.022 - viol
 			}
-			return Candidate{
+			return sanitizeCandidate(Candidate{
 				ID:             id,
 				Part:           PartFullAircraft,
 				Generation:     gen,
@@ -534,7 +534,7 @@ func buildFullAircraftProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 				},
 				ConstraintViol: viol,
 				ScalarScore:    score,
-			}
+			})
 		},
 	}
 }
@@ -543,7 +543,57 @@ func buildFullAircraftProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 // NSGA-II Multi-Objective Operators (Deterministic)
 // =============================================================================
 
+func candidateHasInvalidValues(c Candidate) bool {
+	if !isFiniteF64(c.ConstraintViol) || !isFiniteF64(c.ScalarScore) {
+		return true
+	}
+	for _, v := range c.Objectives {
+		if !isFiniteF64(v) {
+			return true
+		}
+	}
+	return false
+}
+
+func allFiniteF64(xs []float64) bool {
+	for _, v := range xs {
+		if !isFiniteF64(v) {
+			return false
+		}
+	}
+	return true
+}
+
+func sanitizeCandidate(c Candidate) Candidate {
+	if candidateHasInvalidValues(c) {
+		nObj := len(c.Objectives)
+		if nObj == 0 {
+			nObj = len(c.ObjectiveNames)
+		}
+		inv := invalidCandidate(c.ID, c.Part, c.Generation, c.Genome, nObj)
+		inv.ObjectiveNames = c.ObjectiveNames
+		return inv
+	}
+	for k, v := range c.Metrics {
+		if !isFiniteF64(v) {
+			c.Metrics[k] = 0
+		}
+	}
+	return c
+}
+
 func dominates(a, b Candidate) bool {
+	aInvalid := candidateHasInvalidValues(a)
+	bInvalid := candidateHasInvalidValues(b)
+	if aInvalid && bInvalid {
+		return false
+	}
+	if aInvalid {
+		return false
+	}
+	if bInvalid {
+		return true
+	}
 	if a.ConstraintViol < b.ConstraintViol-1e-9 {
 		return true
 	}
@@ -569,6 +619,7 @@ func assignNSGA2Ranks(pop []Candidate) {
 	}
 	domSet := make([][]int, n)
 	domCount := make([]int, n)
+	ranked := make([]bool, n)
 	var fronts [][]int
 	var f0 []int
 
@@ -585,6 +636,7 @@ func assignNSGA2Ranks(pop []Candidate) {
 		}
 		if domCount[p] == 0 {
 			pop[p].Rank = 0
+			ranked[p] = true
 			f0 = append(f0, p)
 		}
 	}
@@ -597,6 +649,7 @@ func assignNSGA2Ranks(pop []Candidate) {
 				domCount[q]--
 				if domCount[q] == 0 {
 					pop[q].Rank = r + 1
+					ranked[q] = true
 					next = append(next, q)
 				}
 			}
@@ -604,6 +657,17 @@ func assignNSGA2Ranks(pop []Candidate) {
 		if len(next) > 0 {
 			fronts = append(fronts, next)
 		}
+	}
+
+	var leftover []int
+	for i := 0; i < n; i++ {
+		if !ranked[i] {
+			pop[i].Rank = len(fronts)
+			leftover = append(leftover, i)
+		}
+	}
+	if len(leftover) > 0 {
+		fronts = append(fronts, leftover)
 	}
 
 	// Crowding distance per front
@@ -622,20 +686,38 @@ func assignNSGA2Ranks(pop []Candidate) {
 			continue
 		}
 		nObj := len(pop[front[0]].Objectives)
+		for _, idx := range front[1:] {
+			if len(pop[idx].Objectives) < nObj {
+				nObj = len(pop[idx].Objectives)
+			}
+		}
 		for obj := 0; obj < nObj; obj++ {
 			order := append([]int(nil), front...)
 			sort.Slice(order, func(i, j int) bool {
-				return pop[order[i]].Objectives[obj] < pop[order[j]].Objectives[obj]
+				vi := pop[order[i]].Objectives[obj]
+				vj := pop[order[j]].Objectives[obj]
+				fi := isFiniteF64(vi)
+				fj := isFiniteF64(vj)
+				if fi != fj {
+					return fi
+				}
+				if !fi {
+					return false
+				}
+				return vi < vj
 			})
 			pop[order[0]].CrowdingDist = math.Inf(1)
 			pop[order[m-1]].CrowdingDist = math.Inf(1)
 			span := pop[order[m-1]].Objectives[obj] - pop[order[0]].Objectives[obj]
-			if span < 1e-12 {
+			if !isFiniteF64(span) || span < 1e-12 {
 				continue
 			}
 			for k := 1; k < m-1; k++ {
 				if !math.IsInf(pop[order[k]].CrowdingDist, 1) {
-					pop[order[k]].CrowdingDist += (pop[order[k+1]].Objectives[obj] - pop[order[k-1]].Objectives[obj]) / span
+					diff := (pop[order[k+1]].Objectives[obj] - pop[order[k-1]].Objectives[obj]) / span
+					if isFiniteF64(diff) && diff >= 0 {
+						pop[order[k]].CrowdingDist += diff
+					}
 				}
 			}
 		}
@@ -643,6 +725,12 @@ func assignNSGA2Ranks(pop []Candidate) {
 }
 
 func tournamentSelect(pop []Candidate, rng *rand.Rand) Candidate {
+	if len(pop) == 0 {
+		return Candidate{}
+	}
+	if len(pop) == 1 || rng == nil {
+		return pop[0]
+	}
 	a := pop[rng.Intn(len(pop))]
 	b := pop[rng.Intn(len(pop))]
 	if a.Rank < b.Rank {
@@ -651,10 +739,26 @@ func tournamentSelect(pop []Candidate, rng *rand.Rand) Candidate {
 	if b.Rank < a.Rank {
 		return b
 	}
-	if a.CrowdingDist > b.CrowdingDist {
+	aCDValid := !math.IsNaN(a.CrowdingDist)
+	bCDValid := !math.IsNaN(b.CrowdingDist)
+	if aCDValid && bCDValid {
+		if a.CrowdingDist > b.CrowdingDist {
+			return a
+		}
+		if b.CrowdingDist > a.CrowdingDist {
+			return b
+		}
+	} else if aCDValid {
+		return a
+	} else if bCDValid {
+		return b
+	}
+	aScoreValid := isFiniteF64(a.ScalarScore)
+	bScoreValid := isFiniteF64(b.ScalarScore)
+	if aScoreValid && !bScoreValid {
 		return a
 	}
-	if b.CrowdingDist > a.CrowdingDist {
+	if !aScoreValid && bScoreValid {
 		return b
 	}
 	if a.ScalarScore >= b.ScalarScore {
@@ -665,13 +769,30 @@ func tournamentSelect(pop []Candidate, rng *rand.Rand) Candidate {
 
 func sbxCrossover(p1, p2, lo, hi []float64, prob, etaC float64, rng *rand.Rand) ([]float64, []float64) {
 	n := len(p1)
+	if len(p2) < n {
+		n = len(p2)
+	}
+	if len(lo) < n {
+		n = len(lo)
+	}
+	if len(hi) < n {
+		n = len(hi)
+	}
 	c1 := append([]float64(nil), p1...)
 	c2 := append([]float64(nil), p2...)
-	if rng.Float64() > prob {
+	if n == 0 || rng == nil || !isFiniteF64(prob) || rng.Float64() > prob {
 		return c1, c2
+	}
+	if !isFiniteF64(etaC) || etaC < 0 {
+		etaC = 15.0
 	}
 	for i := 0; i < n; i++ {
 		if rng.Float64() > 0.5 {
+			continue
+		}
+		if !isFiniteF64(p1[i]) || !isFiniteF64(p2[i]) {
+			c1[i] = clamp(p1[i], lo[i], hi[i])
+			c2[i] = clamp(p2[i], lo[i], hi[i])
 			continue
 		}
 		if math.Abs(p1[i]-p2[i]) < 1e-12 {
@@ -682,7 +803,7 @@ func sbxCrossover(p1, p2, lo, hi []float64, prob, etaC float64, rng *rand.Rand) 
 		if u <= 0.5 {
 			betaq = math.Pow(2.0*u, 1.0/(etaC+1.0))
 		} else {
-			betaq = math.Pow(1.0/(2.0*(1.0-u)), 1.0/(etaC+1.0))
+			betaq = math.Pow(1.0/math.Max(1e-12, 2.0*(1.0-u)), 1.0/(etaC+1.0))
 		}
 		v1 := 0.5 * ((1.0+betaq)*p1[i] + (1.0-betaq)*p2[i])
 		v2 := 0.5 * ((1.0-betaq)*p1[i] + (1.0+betaq)*p2[i])
@@ -697,10 +818,23 @@ func polyMutate(g, lo, hi []float64, prob, etaM float64, rng *rand.Rand) {
 }
 
 func polyMutateScaled(g, lo, hi []float64, prob, etaM, sigma float64, rng *rand.Rand) {
-	if sigma <= 0 {
+	if rng == nil || !isFiniteF64(prob) || prob <= 0 {
+		return
+	}
+	if !isFiniteF64(etaM) || etaM < 0 {
+		etaM = 20.0
+	}
+	if !isFiniteF64(sigma) || sigma <= 0 {
 		sigma = 0.25
 	}
-	for i := range g {
+	n := len(g)
+	if len(lo) < n {
+		n = len(lo)
+	}
+	if len(hi) < n {
+		n = len(hi)
+	}
+	for i := 0; i < n; i++ {
 		if rng.Float64() > prob {
 			continue
 		}
@@ -716,10 +850,16 @@ func polyMutateScaled(g, lo, hi []float64, prob, etaM, sigma float64, rng *rand.
 }
 
 func bestCandidate(pop []Candidate) Candidate {
+	if len(pop) == 0 {
+		return Candidate{}
+	}
 	best := pop[0]
+	bestFinite := isFiniteF64(best.ScalarScore)
 	for _, c := range pop[1:] {
-		if c.ScalarScore > best.ScalarScore {
+		cFinite := isFiniteF64(c.ScalarScore)
+		if cFinite && (!bestFinite || c.ScalarScore > best.ScalarScore) {
 			best = c
+			bestFinite = true
 		}
 	}
 	return best
@@ -744,12 +884,22 @@ func invalidCandidate(id string, part PartKind, gen int, g []float64, nObj int) 
 func clampGenome(g, lo, hi []float64) []float64 {
 	out := make([]float64, len(g))
 	for i := range g {
-		out[i] = clamp(g[i], lo[i], hi[i])
+		if i < len(lo) && i < len(hi) {
+			out[i] = clamp(g[i], lo[i], hi[i])
+		} else if isFiniteF64(g[i]) {
+			out[i] = g[i]
+		}
 	}
 	return out
 }
 
 func clamp(v, lo, hi float64) float64 {
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	if math.IsNaN(v) {
+		return lo
+	}
 	if v < lo {
 		return lo
 	}
