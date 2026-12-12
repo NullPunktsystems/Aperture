@@ -1,0 +1,755 @@
+package main
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"math"
+	"path/filepath"
+	"strings"
+
+	"gioui.org/f32"
+	"gioui.org/font"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
+	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
+)
+
+func (s *ideShell) layoutWorkbench(gtx layout.Context) {
+	// Ensure dynamic click slices match current manifest
+	if len(s.menuClicks) != len(s.appManifest.Menus) {
+		s.menuClicks = make([]widget.Clickable, len(s.appManifest.Menus))
+		s.menuAnchorX = make([]int, len(s.appManifest.Menus))
+	}
+	if len(s.docTabClicks) != len(s.appManifest.Workspaces) {
+		s.docTabClicks = make([]widget.Clickable, len(s.appManifest.Workspaces))
+	}
+	activeTab := s.ctrl.GetActiveDocTab()
+	if activeTab < 0 || activeTab >= len(s.appManifest.Workspaces) {
+		activeTab = 0
+		s.ctrl.SetActiveDocTab(0)
+	}
+	if activeTab >= 0 && activeTab < len(s.appManifest.Workspaces) {
+		s.ctrl.SetActiveWorkspaceTab(s.appManifest.Workspaces[activeTab].ID)
+	}
+
+	paint.FillShape(gtx.Ops, s.th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
+
+	winWidthDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
+	loopW := 310
+	if winWidthDp < 1280 {
+		loopW = 280
+	}
+	leftW := s.leftDockWidthDp
+	rightW := s.rightDockWidthDp
+	if winWidthDp < 1100 {
+		leftW = min(leftW, 228)
+		rightW = min(rightW, 272)
+	}
+	aircraftPickerX := 0
+	topMenus := resolveTopMenus(s.appManifest.Menus, s.ctrl, s.liveMesh)
+	for len(s.menuClicks) < len(topMenus) {
+		s.menuClicks = append(s.menuClicks, widget.Clickable{})
+	}
+	for len(s.menuAnchorX) < len(topMenus) {
+		s.menuAnchorX = append(s.menuAnchorX, 0)
+	}
+
+	// Main Stack: Viewport-First 4-Zone Workbench Shell + Backdrop/Dropdown Overlays
+	layout.Stack{}.Layout(gtx,
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				// ROW 1 (24dp): Compact Industrial Menu Bar + Preset + Docks + Theme
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.layoutMenuBar(gtx, topMenus, &aircraftPickerX)
+				}),
+				// ROW 2 (24dp): Dedicated Flush Workbench Tab Strip (All 9 Tabs)
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.layoutTabStrip(gtx, activeTab)
+				}),
+				// ROW 3: Viewport-First 4-Zone Desktop Engineering Body
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return s.layoutBody(gtx, activeTab, loopW, leftW, rightW)
+				}),
+				// ROW 4: 24dp Hairline-Segmented Status Bar
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.layoutStatusBar(gtx)
+				}),
+			)
+		}),
+
+		// Click-outside transparent backdrop to dismiss open menus/dropdowns
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			if s.openMenuIdx < 0 && !s.aircraftPickerOpen {
+				return layout.Dimensions{}
+			}
+			for s.backdropClk.Clicked(gtx) {
+				s.openMenuIdx = -1
+				s.aircraftPickerOpen = false
+			}
+			return s.backdropClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: gtx.Constraints.Max}
+			})
+		}),
+
+		// Active Menu Bar Dropdown Overlay
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			if s.openMenuIdx < 0 || s.openMenuIdx >= len(topMenus) {
+				return layout.Dimensions{}
+			}
+			mDef := topMenus[s.openMenuIdx]
+			items := make([]components.MenuItem, 0, len(mDef.Items))
+			for _, it := range mDef.Items {
+				itemDef := it
+				if itemDef.Divider {
+					items = append(items, components.MenuItem{Divider: true})
+					continue
+				}
+				items = append(items, components.MenuItem{
+					Label:    itemDef.Label,
+					Shortcut: itemDef.Shortcut,
+					Checked:  s.isCommandChecked(itemDef.CommandID),
+					Click:    s.getClick("menu_" + itemDef.CommandID),
+					OnClick: func() {
+						s.dispatchCommand(itemDef.CommandID)
+					},
+				})
+			}
+			xOff := s.menuAnchorX[s.openMenuIdx]
+			yOff := gtx.Dp(unit.Dp(24))
+			off := op.Offset(image.Pt(xOff, yOff)).Push(gtx.Ops)
+			dims := components.MenuDropdown(gtx, s.th, 256, items)
+			off.Pop()
+			return dims
+		}),
+
+		// Aircraft Picker Flat Dropdown Overlay (under toolbar picker)
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			if !s.aircraftPickerOpen {
+				return layout.Dimensions{}
+			}
+			items := make([]components.MenuItem, 0, len(aircraftOptions))
+			for _, opt := range aircraftOptions {
+				o := opt
+				items = append(items, components.MenuItem{
+					Label:   o.label,
+					Checked: s.ctrl.ActiveRefID == o.id,
+					Click:   s.getClick("acpick_" + o.id),
+					OnClick: func() {
+						s.dispatchCommand(o.cmdID)
+					},
+				})
+			}
+			off := op.Offset(image.Pt(max(gtx.Dp(unit.Dp(4)), aircraftPickerX), gtx.Dp(unit.Dp(24)))).Push(gtx.Ops)
+			dims := components.MenuDropdown(gtx, s.th, 240, items)
+			off.Pop()
+			return dims
+		}),
+
+		// Universal Ctrl+K Command Palette Overlay
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			return s.cmdPalette.Layout(gtx, s.th)
+		}),
+
+		// In-IDE Lock / Change Vault Password Modal Overlay
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			return s.startScreen.LayoutLockModal(gtx, s.th, s.ctrl)
+		}),
+
+		// File -> Import PCB (.np-board)… Modal Overlay
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutBoardImportModal(gtx)
+		}),
+
+		// Import 3D Reference Blueprint (PNG) Modal Overlay
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutBlueprintModal(gtx)
+		}),
+	)
+}
+
+func (s *ideShell) layoutMenuBar(gtx layout.Context, topMenus []schema.MenuDef, aircraftPickerX *int) layout.Dimensions {
+	barH := gtx.Dp(unit.Dp(24))
+	totalW := gtx.Constraints.Max.X
+	paint.FillShape(gtx.Ops, s.th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
+	paint.FillShape(gtx.Ops, s.th.Pal.BorderSubtle, clip.Rect{
+		Min: image.Pt(0, barH-1),
+		Max: image.Pt(totalW, barH),
+	}.Op())
+
+	mgtx := gtx
+	mgtx.Constraints = layout.Exact(image.Pt(totalW, barH))
+
+	curX := 0
+	leftChildren := make([]layout.FlexChild, 1+len(topMenus))
+	// Embedded 16x16dp Aperture monochrome icon
+	leftChildren[0] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		iconPx := gtx.Dp(unit.Dp(16))
+		padL := gtx.Dp(unit.Dp(8))
+		padR := gtx.Dp(unit.Dp(6))
+		curX += padL + iconPx + padR
+		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if s.appIconSize.X > 0 && s.appIconSize.Y > 0 {
+				sx := float32(iconPx) / float32(s.appIconSize.X)
+				sy := float32(iconPx) / float32(s.appIconSize.Y)
+				st := op.Affine(f32.Affine2D{}.Scale(f32.Pt(0, 0), f32.Pt(sx, sy))).Push(gtx.Ops)
+				s.appIconOp.Add(gtx.Ops)
+				paint.PaintOp{}.Add(gtx.Ops)
+				st.Pop()
+			}
+			return layout.Dimensions{Size: image.Pt(iconPx, iconPx)}
+		})
+	})
+
+	for i := 0; i < len(topMenus); i++ {
+		idx := i
+		lbl := topMenus[i].Label
+		leftChildren[1+i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			s.menuAnchorX[idx] = curX
+			dims := components.MenuBarItem(gtx, s.th, &s.menuClicks[idx], lbl, s.openMenuIdx == idx, func() {
+				if s.openMenuIdx == idx {
+					s.openMenuIdx = -1
+				} else {
+					s.openMenuIdx = idx
+				}
+				s.aircraftPickerOpen = false
+			})
+			curX += dims.Size.X
+			return dims
+		})
+	}
+
+	// Measure right-aligned cluster: Preset dropdown | Dock toggles | Theme switch
+	rightMacro := op.Record(gtx.Ops)
+	rgtx := gtx
+	rgtx.Constraints.Min = image.Point{}
+	rgtx.Constraints.Max = image.Pt(totalW, barH)
+	dockButtons := []struct {
+		id     string
+		label  string
+		active bool
+		cmd    string
+	}{
+		{"dock_exp", "Explorer", s.ctrl.ShowLeftDock, "toggle_left_dock"},
+		{"dock_loop", "Loop 2D", s.ctrl.ShowLoopEditor, "toggle_loop_editor"},
+		{"dock_dfm", "Console", s.ctrl.ShowBottomDock, "toggle_bottom_dock"},
+		{"dock_insp", "Inspector", s.ctrl.ShowRightDock, "toggle_right_dock"},
+	}
+	themeLbl := "Light"
+	if !s.th.Dark {
+		themeLbl = "Dark"
+	}
+	rightChildren := make([]layout.FlexChild, 6+len(dockButtons))
+	rightChildren[0] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return components.ToolButton(gtx, s.th, s.getClick("tb_cmd_palette"), "Search commands & parts (Ctrl+K)", s.ctrl.IsCmdPaletteOpen(), func() {
+			s.cmdPalette.Open()
+		})
+	})
+	rightChildren[1] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return components.ToolSep(gtx, s.th)
+	})
+	rightChildren[2] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return components.ToolButton(gtx, s.th, s.getClick("tb_aircraft_picker"), s.ctrl.ActiveAircraftShortName()+" ▾", s.aircraftPickerOpen, func() {
+			s.dispatchCommand("open_aircraft_picker")
+		})
+	})
+	rightChildren[3] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return components.ToolSep(gtx, s.th)
+	})
+	for i := 0; i < len(dockButtons); i++ {
+		b := dockButtons[i]
+		rightChildren[4+i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(1), Right: unit.Dp(1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, s.th, s.getClick(b.id), b.label, b.active, func() {
+					s.dispatchCommand(b.cmd)
+				})
+			})
+		})
+	}
+	rightChildren[4+len(dockButtons)] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return components.ToolSep(gtx, s.th)
+	})
+	rightChildren[5+len(dockButtons)] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return components.ToolButton(gtx, s.th, s.getClick("tb_theme_toggle"), themeLbl, false, func() {
+				s.dispatchCommand("toggle_theme")
+			})
+		})
+	})
+	rightDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx, rightChildren...)
+	rightCall := rightMacro.Stop()
+
+	// Draw left menus
+	layout.W.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, leftChildren...)
+	})
+
+	// Draw right cluster flush right and record exact Preset picker X anchor
+	rightStartX := max(curX+gtx.Dp(unit.Dp(8)), totalW-rightDims.Size.X)
+	*aircraftPickerX = min(rightStartX, max(gtx.Dp(unit.Dp(4)), totalW-gtx.Dp(unit.Dp(248))))
+	rOff := op.Offset(image.Pt(rightStartX, max(0, (barH-rightDims.Size.Y)/2))).Push(gtx.Ops)
+	rightCall.Add(gtx.Ops)
+	rOff.Pop()
+	return layout.Dimensions{Size: image.Pt(totalW, barH)}
+}
+
+func (s *ideShell) layoutTabStrip(gtx layout.Context, activeTab int) layout.Dimensions {
+	tabH := gtx.Dp(unit.Dp(24))
+	totalW := gtx.Constraints.Max.X
+	paint.FillShape(gtx.Ops, s.th.Pal.BgPanel, clip.Rect{Max: image.Pt(totalW, tabH)}.Op())
+	paint.FillShape(gtx.Ops, s.th.Pal.BorderSubtle, clip.Rect{
+		Min: image.Pt(0, tabH-1),
+		Max: image.Pt(totalW, tabH),
+	}.Op())
+
+	nTabs := min(len(s.appManifest.Workspaces), len(s.docTabClicks))
+	tabChildren := make([]layout.FlexChild, 2*nTabs+1)
+	for i := 0; i < nTabs; i++ {
+		idx := i
+		ws := s.appManifest.Workspaces[i]
+		isActive := activeTab == idx
+		tabChildren[2*i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return workbenchTabCell(gtx, s.th, &s.docTabClicks[idx], ws.Label, isActive, tabH, func() {
+				s.setDocTabByID(ws.ID)
+			})
+		})
+		tabChildren[2*i+1] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			paint.FillShape(gtx.Ops, s.th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, tabH)}.Op())
+			return layout.Dimensions{Size: image.Pt(1, tabH)}
+		})
+	}
+	tabChildren[2*nTabs] = layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, tabH)}
+	})
+
+	tgtx := gtx
+	tgtx.Constraints = layout.Exact(image.Pt(totalW, tabH))
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(tgtx, tabChildren...)
+}
+
+func (s *ideShell) layoutBody(gtx layout.Context, activeTab int, loopW int, leftW, rightW float32) layout.Dimensions {
+	var cols []layout.FlexChild
+
+	activeTabID := "3d"
+	if activeTab >= 0 && activeTab < len(s.appManifest.Workspaces) {
+		activeTabID = s.appManifest.Workspaces[activeTab].ID
+	}
+	activeKey := workspaceLayoutKey(activeTabID)
+	chrome := s.ctrl.ActiveTabChrome()
+
+	// Zone 0: Flush 36dp Docked Left CAD Tool Rail (context-aware via workspaces.json)
+	if chrome.ShowToolRail {
+		cols = append(cols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.toolRail.Layout(gtx, s.th)
+		}))
+	}
+
+	// Zone A: Left Dock (2D Cross-Section Loop Editor OR Interactive Feature Tree)
+	if s.ctrl.ShowLoopEditor {
+		wPx := gtx.Dp(unit.Dp(loopW))
+		cols = append(cols,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				lgtx := gtx
+				lgtx.Constraints.Min.X = wPx
+				lgtx.Constraints.Max.X = wPx
+				if p, ok := s.registry["loop_editor"]; ok && p != nil {
+					return p.Layout(lgtx, s.th)
+				}
+				return layout.Dimensions{Size: image.Pt(wPx, gtx.Constraints.Max.Y)}
+			}),
+			vHairline(s.th),
+		)
+	} else if s.ctrl.ShowLeftDock {
+		wPx := gtx.Dp(unit.Dp(leftW))
+		cols = append(cols,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				lgtx := gtx
+				lgtx.Constraints.Min.X = wPx
+				lgtx.Constraints.Max.X = wPx
+				return s.featureTree.Layout(lgtx, s.th)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				var dx int
+				dims := s.leftDockSplitter.LayoutVertical(gtx, s.th, &dx)
+				if dx != 0 {
+					pxPerDp := max(gtx.Metric.PxPerDp, 1)
+					s.leftDockWidthDp += float32(dx) / pxPerDp
+					if s.leftDockWidthDp < 160 {
+						s.leftDockWidthDp = 160
+					} else if s.leftDockWidthDp > 460 {
+						s.leftDockWidthDp = 460
+					}
+				}
+				return dims
+			}),
+		)
+	}
+
+	// Zone B: Center Column (Full-Canvas 3D Viewport / Active Workspace + Optional Bottom Dock)
+	cols = append(cols, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+		var centerRows []layout.FlexChild
+
+		// Center Active Document View (switches to clean vertical stack when center width < 680dp)
+		centerWidthDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
+		var activeLayout *dock.WorkspaceLayout
+		if centerWidthDp < 680 {
+			activeLayout = s.narrowLayoutCache[activeKey]
+		}
+		if activeLayout == nil {
+			activeLayout = s.layoutCache[activeKey]
+		}
+		if activeLayout == nil {
+			activeLayout = s.layoutCache["cad_viewport_only"]
+		}
+		centerRows = append(centerRows, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return activeLayout.Root.Layout(gtx, s.th, s.registry)
+		}))
+
+		// Zone C: Collapsible Bottom Engineering Console Drawer (context-aware via
+		// rt.ChromeForActiveTab(), shown on canvas tab or when explicitly expanded).
+		drawerExp, _ := s.ctrl.BottomDrawerState()
+		if chrome.IsCanvas || chrome.ShowBottomDrawer || drawerExp {
+			centerRows = append(centerRows,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.bottomDrawer.Layout(gtx, s.th)
+				}),
+			)
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, centerRows...)
+	}))
+
+	// Zone D: Sleek Full-Height Right-Hand Scrollable Parameter Inspector (~300dp)
+	if s.ctrl.ShowRightDock {
+		wPx := gtx.Dp(unit.Dp(rightW))
+		cols = append(cols,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				var dx int
+				dims := s.rightDockSplitter.LayoutVertical(gtx, s.th, &dx)
+				if dx != 0 {
+					pxPerDp := max(gtx.Metric.PxPerDp, 1)
+					s.rightDockWidthDp -= float32(dx) / pxPerDp
+					if s.rightDockWidthDp < 220 {
+						s.rightDockWidthDp = 220
+					} else if s.rightDockWidthDp > 520 {
+						s.rightDockWidthDp = 520
+					}
+				}
+				return dims
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				rgtx := gtx
+				rgtx.Constraints.Min.X = wPx
+				rgtx.Constraints.Max.X = wPx
+				if p, ok := s.registry["ide_propgrid"]; ok && p != nil {
+					return p.Layout(rgtx, s.th)
+				}
+				return layout.Dimensions{Size: image.Pt(wPx, gtx.Constraints.Max.Y)}
+			}),
+		)
+	}
+
+	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, cols...)
+}
+
+func (s *ideShell) layoutStatusBar(gtx layout.Context) layout.Dimensions {
+	barH := gtx.Dp(unit.Dp(24))
+	totalW := gtx.Constraints.Max.X
+	paint.FillShape(gtx.Ops, s.th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
+	paint.FillShape(gtx.Ops, s.th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(totalW, 1)}.Op())
+
+	fm := s.ctrl.LastMetrics()
+	ms := float64(fm.TotalNs) / 1e6
+	perfLabel := "Idle"
+	if s.smoothedFPS >= 1.0 {
+		perfLabel = fmt.Sprintf("%.1f ms · %.0f fps", ms, math.Round(s.smoothedFPS))
+	}
+
+	sgtx := gtx
+	sgtx.Constraints = layout.Exact(image.Pt(totalW, barH))
+
+	syncText := "Synced"
+	syncCol := s.th.Pal.TextSecondary
+	if s.ctrl.IsComputing() {
+		syncText = "Solving..."
+		syncCol = s.th.Pal.AccentPrimary
+	}
+
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(sgtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.StatusCell(gtx, s.th, s.ctrl.SelectedComponentLabel(), s.th.Pal.TextSecondary)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			bRep := s.ctrl.BuildabilitySnapshot()
+			bLabel := "BUILDABLE"
+			bCol := s.th.Pal.TextSecondary
+			switch bRep.Status {
+			case dfm.StatusUnbuildable:
+				bLabel = fmt.Sprintf("UNBUILDABLE (%d)", bRep.BlockerCount)
+				bCol = s.th.Pal.StatusCritical
+			case dfm.StatusWarnings:
+				bLabel = fmt.Sprintf("WARNINGS (%d)", bRep.WarningCount)
+				bCol = s.th.Pal.StatusCaution
+			}
+			return components.StatusCell(gtx, s.th, bLabel, bCol)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.StatusCell(gtx, s.th, "Drag: Orbit · R-Drag: Pan · Shift+Drag: Box · Scroll: Zoom · Del: Delete", color.NRGBA{})
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			lbl := s.ctrl.RenderBackendLabel
+			if lbl == "" {
+				lbl = "CPU: swrast (SSAA)"
+			}
+			col := s.th.Pal.TextSecondary
+			return components.StatusCell(gtx, s.th, lbl, col)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.StatusCell(gtx, s.th, fmt.Sprintf("Server: %s (%d)", s.ctrl.ServerLabel, s.ctrl.OnlineUsers), s.th.Pal.TextSecondary)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.StatusCell(gtx, s.th, "Units: "+s.th.Units.String(), color.NRGBA{})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if s.ctrl.Shading != swrast.ShadingPathTrace {
+				return layout.Dimensions{}
+			}
+			samples, hasGPU := s.ctrl.LiveRTProgress()
+			rtText := "RT CPU"
+			rtCol := s.th.Pal.TextMuted
+			if hasGPU {
+				if samples >= panels.LiveRTMaxSamples {
+					rtText = fmt.Sprintf("RT %d spp", panels.LiveRTMaxSamples)
+					rtCol = s.th.Pal.TextSecondary
+				} else {
+					rtText = fmt.Sprintf("RT %d/%d", samples, panels.LiveRTMaxSamples)
+					rtCol = s.th.Pal.AccentPrimary
+				}
+			}
+			return components.StatusCell(gtx, s.th, rtText, rtCol)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.StatusCell(gtx, s.th, perfLabel, color.NRGBA{})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.StatusCell(gtx, s.th, syncText, syncCol)
+		}),
+	)
+}
+
+func (s *ideShell) layoutBoardImportModal(gtx layout.Context) layout.Dimensions {
+	if !s.boardImportOpen {
+		return layout.Dimensions{}
+	}
+	applyBoardImport := func() {
+		p := strings.TrimSpace(s.boardImportPathEd.Text())
+		bp, err := uiapp.LoadBoardPackageFile(p)
+		if err != nil {
+			s.boardImportErr = err.Error()
+			return
+		}
+		if err := s.ctrl.ApplySyncedBoard(bp, "import:"+filepath.Base(p)); err != nil {
+			s.boardImportErr = err.Error()
+			return
+		}
+		s.boardImportErr = ""
+		s.boardImportOpen = false
+		s.ctrl.SetTextInputFocused(false)
+		s.ctrl.LogConsole("FILE", "Imported .np-board %s from %s", bp.ID, p)
+	}
+	for {
+		ev, ok := s.boardImportPathEd.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, isSubmit := ev.(widget.SubmitEvent); isSubmit {
+			applyBoardImport()
+		}
+	}
+	for s.boardImportBackdropClk.Clicked(gtx) {
+		s.boardImportOpen = false
+		s.boardImportErr = ""
+		s.ctrl.SetTextInputFocused(false)
+	}
+	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			paint.FillShape(gtx.Ops, color.NRGBA{R: 0, G: 0, B: 0, A: 140}, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			return s.boardImportBackdropClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: gtx.Constraints.Max}
+			})
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			modalW := min(gtx.Constraints.Max.X-gtx.Dp(unit.Dp(32)), gtx.Dp(unit.Dp(520)))
+			cgtx := gtx
+			cgtx.Constraints.Min.X = modalW
+			cgtx.Constraints.Max.X = modalW
+			return components.Card(cgtx, s.th, "IMPORT PCB (.NP-BOARD)", func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(s.th.Mat, "Enter path to a validated .np-board JSON file to mount standoffs, mass/power budget, and Iron-Bird rails:")
+						lbl.TextSize = unit.Sp(11.5)
+						lbl.Color = s.th.Pal.TextSecondary
+						return lbl.Layout(gtx)
+					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						h := gtx.Dp(unit.Dp(28))
+						egtx := gtx
+						egtx.Constraints.Min.Y = h
+						egtx.Constraints.Max.Y = h
+						rect := image.Rect(0, 0, egtx.Constraints.Max.X, h)
+						rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
+						paint.FillShape(gtx.Ops, s.th.Pal.BgCanvas, rr.Op(gtx.Ops))
+						ed := material.Editor(s.th.Mat, &s.boardImportPathEd, "/path/to/fc_primary_01.np-board")
+						ed.TextSize = unit.Sp(11.5)
+						ed.Color = s.th.Pal.TextPrimary
+						ed.HintColor = s.th.Pal.TextMuted
+						ed.Font.Typeface = font.Typeface("monospace")
+						layout.UniformInset(unit.Dp(5)).Layout(egtx, ed.Layout)
+						paint.FillShape(gtx.Ops, s.th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+						return layout.Dimensions{Size: image.Pt(egtx.Constraints.Max.X, h)}
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if s.boardImportErr == "" {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(s.th.Mat, s.boardImportErr)
+							lbl.TextSize = unit.Sp(11.0)
+							lbl.Color = s.th.Pal.StatusCritical
+							return lbl.Layout(gtx)
+						})
+					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.ActionButton(gtx, s.th, &s.boardImportApplyClk, "Import .np-board", true, color.NRGBA{}, applyBoardImport)
+							}),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.ActionButton(gtx, s.th, &s.boardImportCancelClk, "Cancel", false, color.NRGBA{}, func() {
+									s.boardImportOpen = false
+									s.boardImportErr = ""
+									s.ctrl.SetTextInputFocused(false)
+								})
+							}),
+						)
+					}),
+				)
+			})
+		}),
+	)
+}
+
+func (s *ideShell) layoutBlueprintModal(gtx layout.Context) layout.Dimensions {
+	if !s.bpModalOpen {
+		return layout.Dimensions{}
+	}
+	applyBPImport := func() {
+		p := strings.TrimSpace(s.bpPathEd.Text())
+		if err := s.ctrl.LoadBlueprintPlanePNG(p); err != nil {
+			s.bpModalErr = err.Error()
+			return
+		}
+		s.bpModalErr = ""
+		s.bpModalOpen = false
+		s.ctrl.SetTextInputFocused(false)
+	}
+	for {
+		ev, ok := s.bpPathEd.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, isSubmit := ev.(widget.SubmitEvent); isSubmit {
+			applyBPImport()
+		}
+	}
+	for s.bpBackdropClk.Clicked(gtx) {
+		s.bpModalOpen = false
+		s.bpModalErr = ""
+		s.ctrl.SetTextInputFocused(false)
+	}
+	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			paint.FillShape(gtx.Ops, color.NRGBA{R: 0, G: 0, B: 0, A: 140}, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			return s.bpBackdropClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: gtx.Constraints.Max}
+			})
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			modalW := min(gtx.Dp(unit.Dp(480)), max(gtx.Dp(unit.Dp(320)), gtx.Constraints.Max.X-gtx.Dp(unit.Dp(32))))
+			cgtx := gtx
+			cgtx.Constraints.Min.X = modalW
+			cgtx.Constraints.Max.X = modalW
+			return components.Card(cgtx, s.th, "IMPORT 3D REFERENCE BLUEPRINT (PNG)", func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(s.th.Mat, "Enter path to a local PNG 3-view/planform drawing to align onto the 1m 3D CAD ground grid:")
+						lbl.TextSize = unit.Sp(12)
+						lbl.Color = s.th.Pal.TextSecondary
+						return lbl.Layout(gtx)
+					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						h := gtx.Dp(unit.Dp(28))
+						egtx := gtx
+						egtx.Constraints.Min.Y = h
+						egtx.Constraints.Max.Y = h
+						rect := image.Rect(0, 0, egtx.Constraints.Max.X, h)
+						rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
+						paint.FillShape(gtx.Ops, s.th.Pal.BgCanvas, rr.Op(gtx.Ops))
+						ed := material.Editor(s.th.Mat, &s.bpPathEd, "/path/to/aircraft_3view.png")
+						ed.TextSize = unit.Sp(12)
+						ed.Color = s.th.Pal.TextPrimary
+						ed.HintColor = s.th.Pal.TextMuted
+						ed.Font.Typeface = font.Typeface("monospace")
+						layout.UniformInset(unit.Dp(5)).Layout(egtx, ed.Layout)
+						paint.FillShape(gtx.Ops, s.th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+						return layout.Dimensions{Size: image.Pt(egtx.Constraints.Max.X, h)}
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if s.bpModalErr == "" {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(s.th.Mat, s.bpModalErr)
+							lbl.TextSize = unit.Sp(12)
+							lbl.Color = s.th.Pal.StatusCritical
+							return lbl.Layout(gtx)
+						})
+					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.ActionButton(gtx, s.th, &s.bpApplyClk, "Load PNG Plane", true, color.NRGBA{}, applyBPImport)
+							}),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.ActionButton(gtx, s.th, &s.bpCancelClk, "Cancel", false, color.NRGBA{}, func() {
+									s.bpModalOpen = false
+									s.bpModalErr = ""
+									s.ctrl.SetTextInputFocused(false)
+								})
+							}),
+						)
+					}),
+				)
+			})
+		}),
+	)
+}

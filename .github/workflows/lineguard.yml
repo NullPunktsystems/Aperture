@@ -1,0 +1,15 @@
+name: Lineguard 1000-Line Cap
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lineguard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Enforce 1,000-line hard cap per source file
+        run: bash .githooks/pre-push

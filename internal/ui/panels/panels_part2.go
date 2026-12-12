@@ -1,0 +1,544 @@
+package panels
+
+import (
+	"fmt"
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/pick"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+	"image"
+	"image/color"
+	"math"
+	"os"
+	"time"
+)
+
+func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme, physW, physH int) {
+	p.renderMu.Lock()
+	p.lastW, p.lastH = physW, physH
+	p.renderMu.Unlock()
+	aspect := float64(physW) / float64(physH)
+	if p.lastAspect == 0 {
+		if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
+			p.ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, aspect)
+		}
+	}
+	p.lastAspect = aspect
+
+	area := clip.Rect{Max: image.Pt(physW, physH)}.Push(gtx.Ops)
+	event.Op(gtx.Ops, p)
+	now := gtx.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	focusGliding := p.ctrl.StepCameraGlide(now)
+	viewCubeGliding := p.ctrl.StepViewportCameraGlide(now)
+	liveFlying := p.ctrl.LiveFlyActive
+	if liveFlying {
+		dt := 1.0 / 60.0
+		if !p.lastFlyTime.IsZero() {
+			dt = now.Sub(p.lastFlyTime).Seconds()
+			if dt < 0.004 {
+				dt = 0.004
+			} else if dt > 0.05 {
+				dt = 0.05
+			}
+		}
+		p.lastFlyTime = now
+		p.ctrl.StepLiveFlight(dt)
+	} else {
+		p.lastFlyTime = time.Time{}
+	}
+
+	if p.ctxMenuOpen || p.addMenuOpen || p.hwMenuOpen || p.ctrl.IsCyclesOverlayOpen() || p.ctrl.IsFocusActive() {
+		for {
+			ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+			if !ok {
+				break
+			}
+			if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+				if p.ctxMenuOpen || p.addMenuOpen || p.hwMenuOpen || p.ctrl.IsCyclesOverlayOpen() {
+					p.ctxMenuOpen = false
+					p.addMenuOpen = false
+					p.SetHardwareMenuOpen(false)
+					p.ctrl.CloseCyclesOverlay()
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				} else if p.ctrl.UnfocusPart() {
+					focusGliding = true
+				}
+			}
+		}
+	}
+	if !p.ctrl.IsTextInputFocused() && !p.ctrl.IsLockModalOpen() {
+		for {
+			ev, ok := gtx.Event(key.Filter{Name: "F"})
+			if !ok {
+				break
+			}
+			if ke, ok := ev.(key.Event); ok && ke.State == key.Press && ke.Modifiers == 0 {
+				if p.ctrl.IsFocusActive() {
+					if p.ctrl.UnfocusPart() {
+						focusGliding = true
+					}
+				} else if p.ctrl.SelectedComp > 0 || p.ctrl.SelectedHardwareID != "" {
+					if p.ctrl.FocusSelectedPart() {
+						focusGliding = true
+					}
+				} else if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
+					p.ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
+					p.ctrl.MarkDirty(app.DirtyCamera)
+				}
+			}
+		}
+	}
+	gizmoDragDirty := false
+	for {
+		ev, ok := gtx.Event(ViewportPointerFilter(p))
+		if !ok {
+			break
+		}
+		if pe, ok := ev.(pointer.Event); ok {
+			switch pe.Kind {
+			case pointer.Press:
+				clickPt := image.Pt(int(pe.Position.X), int(pe.Position.Y))
+				if p.ctxMenuOpen && !clickPt.In(p.ctxMenuRect) {
+					p.ctxMenuOpen = false
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				}
+				p.dragging = true
+				p.gizmoAxis = -1
+				p.gizmoAltSymmetric = false
+				p.gizmoAccumM = 0
+				p.pressOnEmpty = false
+				p.dragMovedPx = 0
+				p.pressPos = pe.Position
+				p.marqueeActive = false
+				p.rightButtonDown = pe.Buttons.Contain(pointer.ButtonSecondary)
+				p.panMode = p.rightButtonDown || pe.Buttons.Contain(pointer.ButtonTertiary)
+				p.lastPos = pe.Position
+				if !p.panMode {
+					if pe.Modifiers.Contain(key.ModShift) {
+						p.marqueeActive = true
+						p.marqueeStart = pe.Position
+						p.marqueeEnd = pe.Position
+					} else if p.ctrl.Viewport.RulerActive || p.ctrl.ActiveTool == "measure" {
+						if pt3, ok := unprojectScreenToPlaneZ(p.ctrl.Camera, pe.Position, physW, physH, p.ctrl.Camera.Target.Z); ok {
+							vp := &p.ctrl.Viewport
+							vp.RulerActive = true
+							if !vp.RulerHasP0 || vp.RulerHasP1 {
+								vp.RulerP0 = pt3
+								vp.RulerHasP0 = true
+								vp.RulerHasP1 = false
+							} else {
+								vp.RulerP1 = pt3
+								vp.RulerHasP1 = true
+							}
+							p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
+						}
+					} else if p.ctrl.Viewport.EditWingNodes && p.tryBeginWingNodeDrag(pe.Position, physW, physH) {
+						// Wing 3D node drag started
+					} else if hit, ok := p.hitTestActiveGizmo(p.ctrl.Camera, pe.Position, physW, physH); ok {
+						p.beginGizmoDragAt(hit, pe.Position, physW, physH)
+					} else {
+						compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
+						hasSel := p.ctrl.SelectedComp > 0 || p.ctrl.SelectedHardwareID != ""
+						if axis, isGizmo := pick.IsGizmoComp(compID); isGizmo && hasSel {
+							p.beginGizmoDragAt(axis, pe.Position, physW, physH)
+						} else if compID != 0 {
+							alreadySelected := p.ctrl.SelectedComp == compID
+							p.SelectPickedComponent(compID)
+							if cur := p.ctrl.Store.Snapshot(); cur != nil {
+								sel := int(compID)
+								if sel >= 1 && sel <= len(cur.Geometry.Fuselages) && (alreadySelected || p.ctrl.ShowLoopEditor) {
+									p.selectNearestFuselageStationAndVert(sel-1, pe.Position, physW, physH)
+								}
+							}
+						} else {
+							p.pressOnEmpty = true
+						}
+					}
+				}
+			case pointer.Drag:
+				dxPx := float64(pe.Position.X - p.lastPos.X)
+				dyPx := float64(pe.Position.Y - p.lastPos.Y)
+				p.dragMovedPx += math.Hypot(dxPx, dyPx)
+				if p.marqueeActive {
+					p.marqueeEnd = pe.Position
+					p.lastPos = pe.Position
+					p.ctrl.MarkDirty(app.DirtyCamera)
+				} else if p.wingNodeDragIdx >= 0 {
+					p.lastPos = pe.Position
+					p.previewWingNodeDrag(pe.Position, physW, physH)
+				} else if p.gizmoAxis >= gizmoHitPlaneXY && p.gizmoAxis <= gizmoHitPlaneYZ {
+					fine := pe.Modifiers.Contain(key.ModShift)
+					normal := gizmoPlaneNormal(p.gizmoAxis, p.gizmoDragBasis)
+					if hitPt, ok := intersectScreenRayWithPlane(p.ctrl.Camera, pe.Position, physW, physH, p.gizmoDragOrigin, normal); ok {
+						if !p.gizmoPlaneHasHit {
+							p.gizmoPlaneStart = hitPt
+							p.gizmoPlaneHasHit = true
+						}
+						delta := hitPt.Sub(p.gizmoPlaneStart)
+						delta = delta.Sub(normal.Scale(delta.Dot(normal)))
+						if fine {
+							delta = delta.Scale(0.2)
+						}
+						p.gizmoAccumVec = delta
+					} else {
+						axA, axB := gizmoPlaneAxes(p.gizmoAxis)
+						dA := projectGizmoDirDelta(p.ctrl.Camera, p.gizmoDragOrigin, p.gizmoDragBasis[axA], dxPx, dyPx, physW, physH, fine)
+						dB := projectGizmoDirDelta(p.ctrl.Camera, p.gizmoDragOrigin, p.gizmoDragBasis[axB], dxPx, dyPx, physW, physH, fine)
+						p.gizmoAccumVec = p.gizmoAccumVec.Add(p.gizmoDragBasis[axA].Scale(dA)).Add(p.gizmoDragBasis[axB].Scale(dB))
+					}
+					p.lastPos = pe.Position
+					gizmoDragDirty = true
+				} else if isGizmoAxisHit(p.gizmoAxis) {
+					fine := pe.Modifiers.Contain(key.ModShift)
+					p.gizmoAltSymmetric = pe.Modifiers.Contain(key.ModAlt)
+					origin := p.gizmoDragOrigin
+					dir := gizmoAxisDir(p.gizmoAxis, p.gizmoDragBasis)
+					if p.gizmoMode == "rotate" {
+						dDeg := computeGizmoRingRotateDeg(p.ctrl.Camera, origin, dir, p.lastPos, pe.Position, physW, physH, fine)
+						p.gizmoAccumM += dDeg / 25.0
+					} else {
+						deltaM := projectGizmoDirDelta(
+							p.ctrl.Camera,
+							origin,
+							dir,
+							dxPx, dyPx,
+							physW, physH,
+							fine,
+						)
+						p.gizmoAccumM += deltaM
+					}
+					p.lastPos = pe.Position
+					gizmoDragDirty = true
+				} else if p.dragging {
+					p.ctrl.StopCameraGlide()
+					p.ctrl.StopViewportCameraGlide()
+					focusGliding = false
+					viewCubeGliding = false
+					if p.panMode {
+						wpp := p.ctrl.Camera.WorldPerPixel(physH, p.ctrl.Camera.Distance)
+						p.ctrl.Camera.PanWorld(dxPx*wpp, dyPx*wpp)
+					} else {
+						if p.ctrl.Camera.Proj == camera.Orthographic {
+							p.ctrl.Camera.Proj = camera.Perspective
+						}
+						const orbitRadPerPx = 0.0042
+						p.ctrl.Camera.Orbit(-dxPx*orbitRadPerPx, dyPx*orbitRadPerPx)
+					}
+					p.lastPos = pe.Position
+					p.ctrl.MarkDirty(app.DirtyCamera)
+				}
+			case pointer.Release:
+				if p.rightButtonDown && p.dragMovedPx <= 4.0 {
+					pos := image.Pt(int(pe.Position.X), int(pe.Position.Y))
+					compID, _ := p.pickAt(pos.X, pos.Y)
+					if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
+						compID = 0
+					}
+					if compID != 0 {
+						p.SelectPickedComponent(compID)
+						p.SetContextMenuOpen(true, pos, true)
+					} else {
+						p.SetContextMenuOpen(true, pos, false)
+					}
+				} else if p.marqueeActive {
+					p.marqueeEnd = pe.Position
+					p.marqueeActive = false
+					if math.Abs(float64(p.marqueeEnd.X-p.marqueeStart.X)) > 4 || math.Abs(float64(p.marqueeEnd.Y-p.marqueeStart.Y)) > 4 {
+						p.SelectInBox(p.marqueeStart, p.marqueeEnd, physW, physH)
+					}
+				} else if p.wingNodeDragIdx >= 0 {
+					p.finishWingNodeDrag(pe.Position, physW, physH, true)
+				} else if p.gizmoAxis >= 0 {
+					gizmoDragDirty = false
+					p.finishGizmoDrag(true)
+				} else if p.pressOnEmpty && p.dragMovedPx <= 4.0 {
+					if p.ctrl.SelectedComp != 0 || p.ctrl.SelectedHardwareID != "" {
+						p.ctrl.SelectedComp = 0
+						p.ctrl.SelectedHardwareID = ""
+						p.ctrl.RebuildScene()
+					}
+				}
+				p.dragging = false
+				p.panMode = false
+				p.rightButtonDown = false
+				p.pressOnEmpty = false
+				p.ctrl.MarkDirty(app.DirtyCamera)
+			case pointer.Cancel:
+				if p.wingNodeDragIdx >= 0 {
+					p.finishWingNodeDrag(pe.Position, physW, physH, false)
+				}
+				if p.gizmoAxis >= 0 {
+					gizmoDragDirty = false
+					p.finishGizmoDrag(false)
+				}
+				p.dragging = false
+				p.panMode = false
+				p.rightButtonDown = false
+				p.pressOnEmpty = false
+				p.marqueeActive = false
+				p.gizmoHoverAxis = gizmoHitNone
+				p.ctrl.MarkDirty(app.DirtyCamera)
+			case pointer.Leave:
+				if p.gizmoHoverAxis != gizmoHitNone {
+					p.gizmoHoverAxis = gizmoHitNone
+					p.ctrl.MarkDirty(app.DirtyCamera)
+				}
+			case pointer.Move:
+				if !p.dragging && p.gizmoAxis < 0 {
+					if hit, ok := p.hitTestActiveGizmo(p.ctrl.Camera, pe.Position, physW, physH); ok {
+						if p.gizmoHoverAxis != hit {
+							p.gizmoHoverAxis = hit
+							p.ctrl.MarkDirty(app.DirtyCamera)
+						}
+						p.ctrl.Viewport.HoverCompID = 0
+						p.ctrl.Viewport.HoverHardwareID = ""
+					} else {
+						if p.gizmoHoverAxis != gizmoHitNone {
+							p.gizmoHoverAxis = gizmoHitNone
+							p.ctrl.MarkDirty(app.DirtyCamera)
+						}
+						compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
+						if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
+							compID = 0
+						}
+						if compID != 0 {
+							if hwID := p.ctrl.ResolveHardwareIDByCompID(compID); hwID != "" {
+								p.ctrl.Viewport.HoverHardwareID = hwID
+								p.ctrl.Viewport.HoverCompID = 0
+							} else {
+								p.ctrl.Viewport.HoverCompID = compID
+								p.ctrl.Viewport.HoverHardwareID = ""
+							}
+						} else {
+							p.ctrl.Viewport.HoverCompID = 0
+							p.ctrl.Viewport.HoverHardwareID = ""
+						}
+					}
+				}
+			case pointer.Scroll:
+				if pe.Scroll.Y != 0 {
+					p.ctrl.StopCameraGlide()
+					p.ctrl.StopViewportCameraGlide()
+					focusGliding = false
+					viewCubeGliding = false
+					p.ctrl.Camera.Zoom(ViewportScrollZoomFactor(pe.Scroll.Y))
+					p.ctrl.MarkDirty(app.DirtyCamera)
+				}
+			}
+		}
+	}
+	if gizmoDragDirty && p.gizmoAxis >= 0 {
+		p.previewGizmoDrag()
+	}
+
+	p.renderMu.Lock()
+	interactive := p.dragging || p.panMode || p.gizmoAxis >= 0 || p.marqueeActive || p.ctrl.Animating || p.ctrl.HasPreviewModel() || focusGliding || viewCubeGliding || liveFlying
+	isPathTrace := p.ctrl.Shading == swrast.ShadingPathTrace
+	effectiveShading := p.ctrl.Shading
+	if isPathTrace && interactive {
+		effectiveShading = swrast.ShadingMatte
+		if p.vk != nil {
+			p.vk.ResetPathTraceAccum()
+		}
+	}
+	renderCam := p.ctrl.Camera
+	if liveFlying {
+		renderCam = p.ctrl.ChaseCamera(p.ctrl.Camera)
+	}
+	useSSAA := p.vk == nil && !interactive
+	useFXAA := p.vk == nil && interactive
+	renderScene := p.ctrl.SceneWithFocus(p.ctrl.Scene())
+	var fComp, fSym uint32
+	fDimQ := uint16(1000)
+	if renderScene != nil && (renderScene.FocusCompID != 0 || renderScene.FocusHardwareID != "") && renderScene.FocusDimAlpha > 0 && renderScene.FocusDimAlpha < 0.99 {
+		fComp = renderScene.FocusCompID
+		fSym = renderScene.FocusSymCompID
+		q := int(math.Round(float64(renderScene.FocusDimAlpha) * 1000.0))
+		if q < 0 {
+			q = 0
+		} else if q > 1000 {
+			q = 1000
+		}
+		fDimQ = uint16(q)
+	}
+	key := viewportCacheKey{
+		sceneVersion:    p.ctrl.SceneVersion(),
+		camera:          renderCam,
+		shading:         effectiveShading,
+		viewportShading: p.ctrl.ViewportShading,
+		colormap:        p.ctrl.Colormap,
+		showMachCone:    p.ctrl.ShowMachCone,
+		showRCSOverlay:  p.ctrl.ShowRCSOverlay,
+		sliceActive:     p.ctrl.SliceActive,
+		sliceX:          p.ctrl.SliceX,
+		focusCompID:     fComp,
+		focusSymCompID:  fSym,
+		focusDimQuant:   fDimQ,
+		physW:           physW,
+		physH:           physH,
+		darkTheme:       th.Dark,
+		ssaa2x:          useSSAA,
+		fxaa:            useFXAA,
+	}
+
+	usePathTracePass := effectiveShading == swrast.ShadingPathTrace
+	cyclesModalOpen := p.ctrl.IsCyclesOverlayOpen()
+	if usePathTracePass && p.vk != nil && (!p.cacheValid || p.cacheKey.shading != swrast.ShadingPathTrace) {
+		p.vk.ResetPathTraceAccum()
+	}
+	ptSamples := 0
+	if usePathTracePass && p.vk != nil {
+		ptSamples = p.vk.PathTraceSampleCount()
+	}
+	needPTAccum := usePathTracePass && p.vk != nil && !cyclesModalOpen && ptSamples < LiveRTMaxSamples
+	needRender := !p.cacheValid || p.cacheKey != key || needPTAccum || (p.vk == nil && p.fb == nil) || (p.vk != nil && p.vkImg == nil)
+	if needRender {
+		var slicePtr *[4]float32
+		if p.ctrl.SliceActive {
+			sp := [4]float32{1, 0, 0, -p.ctrl.SliceX}
+			slicePtr = &sp
+		}
+		opts := swrast.Options{
+			Width:        physW,
+			Height:       physH,
+			Camera:       renderCam,
+			Shading:      effectiveShading,
+			ColormapName: p.ctrl.Colormap,
+			ShowColorbar: effectiveShading == swrast.ShadingColormap,
+			ShowMarkers:  p.ctrl.Viewport.ShowCGNP,
+			ShowTriad:    true,
+			SlicePlane:   slicePtr,
+			DarkTheme:    th.Dark,
+			HalfRes:      false,
+			SSAA2x:       useSSAA,
+			FXAA:         useFXAA,
+		}
+		var outImg *image.RGBA
+		if p.vk != nil {
+			p.vk.SetViewportShadingMode(p.ctrl.ViewportShading)
+			if img, err := p.vk.Render(p.vkImg, renderScene, opts, p.ctrl.SceneVersion()); err == nil {
+				p.vkImg = img
+				outImg = img
+				if usePathTracePass {
+					ptSamples = p.vk.PathTraceSampleCount()
+				}
+			} else {
+				// Graceful runtime fallback to software rasterizer
+				fmt.Fprintf(os.Stderr, "[aperture/gpuvk] runtime fallback to CPU swrast: %v\n", err)
+				_ = p.vk.Close()
+				p.vk = nil
+				ptSamples = 0
+				p.ctrl.RenderBackendLabel = "CPU: swrast (SSAA)"
+			}
+		}
+		if outImg == nil {
+			if p.fb == nil || p.fb.Width != physW || p.fb.Height != physH {
+				p.fb = swrast.NewFramebuffer(physW, physH)
+			}
+			swrast.Render(p.fb, renderScene, opts)
+			outImg = p.fb.Image
+		}
+		p.cachedOp = paint.NewImageOp(outImg)
+		p.cacheKey = key
+		p.cacheValid = true
+	}
+	cachedOp := p.cachedOp
+	liveRTHasGPU := p.vk != nil
+	p.renderMu.Unlock()
+
+	if liveFlying || focusGliding || viewCubeGliding || (usePathTracePass && liveRTHasGPU && !cyclesModalOpen && ptSamples > 0 && ptSamples < LiveRTMaxSamples) {
+		gtx.Execute(op.InvalidateCmd{})
+	}
+
+	cachedOp.Add(gtx.Ops)
+	paint.PaintOp{}.Add(gtx.Ops)
+
+	// Draw translucent steel-blue 2D marquee selection box while Shift+Dragging
+	if p.marqueeActive {
+		x0 := int(math.Round(float64(min(p.marqueeStart.X, p.marqueeEnd.X))))
+		y0 := int(math.Round(float64(min(p.marqueeStart.Y, p.marqueeEnd.Y))))
+		x1 := int(math.Round(float64(max(p.marqueeStart.X, p.marqueeEnd.X))))
+		y1 := int(math.Round(float64(max(p.marqueeStart.Y, p.marqueeEnd.Y))))
+		if x0 < 0 {
+			x0 = 0
+		}
+		if y0 < 0 {
+			y0 = 0
+		}
+		if x1 > physW {
+			x1 = physW
+		}
+		if y1 > physH {
+			y1 = physH
+		}
+		if x1 > x0 && y1 > y0 {
+			fill := color.NRGBA{R: 59, G: 130, B: 246, A: 45}
+			border := color.NRGBA{R: 59, G: 130, B: 246, A: 255}
+			paint.FillShape(gtx.Ops, fill, clip.Rect{Min: image.Pt(x0, y0), Max: image.Pt(x1, y1)}.Op())
+			paint.FillShape(gtx.Ops, border, clip.Rect{Min: image.Pt(x0, y0), Max: image.Pt(x1, min(y0+1, y1))}.Op())
+			paint.FillShape(gtx.Ops, border, clip.Rect{Min: image.Pt(x0, max(y0, y1-1)), Max: image.Pt(x1, y1)}.Op())
+			paint.FillShape(gtx.Ops, border, clip.Rect{Min: image.Pt(x0, y0), Max: image.Pt(min(x0+1, x1), y1)}.Op())
+			paint.FillShape(gtx.Ops, border, clip.Rect{Min: image.Pt(max(x0, x1-1), y0), Max: image.Pt(x1, y1)}.Op())
+		}
+	}
+
+	if p.gizmoAxis >= 0 {
+		pointer.CursorGrabbing.Add(gtx.Ops)
+	} else if p.gizmoHoverAxis >= 0 {
+		pointer.CursorGrab.Add(gtx.Ops)
+	}
+
+	area.Pop()
+
+	if isPathTrace {
+		p.ctrl.SetLiveRTProgress(ptSamples, liveRTHasGPU)
+	} else {
+		p.ctrl.SetLiveRTProgress(0, false)
+	}
+	flightHUDActive := liveFlying || p.ctrl.Viewport.ShowFlightHUD
+	bottomReserved := 0
+	if !liveFlying && p.ctrl.ActiveWorkspace() == app.WorkspaceModel && physW >= 420 && physH >= 240 {
+		bottomReserved = gtx.Dp(unit.Dp(24))
+	}
+	if p.ctrl.Viewport.ShowSectionBar || p.ctrl.SliceActive {
+		bottomReserved += gtx.Dp(unit.Dp(28))
+	}
+
+	// Draw on-canvas 3D workstation overlays (ViewCube, Transform Gizmo, CG/NP, Vectors, Pipes, Hover HUD).
+	p.layoutViewportCanvasOverlays(gtx, th, renderCam, physW, physH, bottomReserved, flightHUDActive)
+
+	// Overlay Fighter Test-Flight HUD when Live Fly or Flight HUD toggle is active.
+	if flightHUDActive {
+		LayoutFlyViewportOverlay(gtx, th, p.ctrl)
+	}
+	if !liveFlying {
+		toolTopY := physH
+		if p.ctrl.ActiveWorkspace() == app.WorkspaceModel && physW >= 420 && physH >= 240 {
+			toolTopY = p.layoutFloatingHUD(gtx, th, physW, physH)
+		}
+		if p.ctrl.Viewport.ShowSectionBar || p.ctrl.SliceActive {
+			p.layoutSectionCutBar(gtx, th, physW, toolTopY)
+		}
+		if p.ctrl.IsFocusActive() && physW >= 360 && physH >= 180 {
+			p.layoutFocusPill(gtx, th, physW, physH)
+		}
+	}
+	if cyclesModalOpen && physW >= 360 && physH >= 240 {
+		p.layoutCyclesOverlay(gtx, th, physW, physH)
+	}
+	if p.ctxMenuOpen {
+		p.layoutContextMenu(gtx, th, physW, physH)
+	}
+}
