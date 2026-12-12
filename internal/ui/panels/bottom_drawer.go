@@ -75,13 +75,13 @@ func (d *BottomDrawer) RefreshNow() {
 	if d.ctrl == nil || d.ctrl.Store == nil {
 		return
 	}
-	cur := d.ctrl.Store.Snapshot()
+	cur, hw := d.ctrl.ModelAndHardwareSnapshot()
 	if cur == nil {
 		return
 	}
 	cfg := airframevcs.ScanConfig{
 		Model:    cur,
-		Layout:   d.ctrl.LiveHardware,
+		Layout:   hw,
 		Comments: d.ctrl.CommentStore(),
 	}
 	d.lastScan = airframevcs.ScanAirframeBugs(cfg)
@@ -263,7 +263,8 @@ func (d *BottomDrawer) buildProblems() ([]coreide.ProblemItem, map[string]math3d
 		})
 	}
 
-	for i, f := range d.ctrl.DFMFindings {
+	dfmFindings := d.ctrl.DFMFindingsSnapshot()
+	for i, f := range dfmFindings {
 		sev := strings.ToUpper(strings.TrimSpace(f.Severity))
 		if sev == "" {
 			sev = "WARN"
@@ -318,8 +319,9 @@ func (d *BottomDrawer) buildCopilotTelemetry() []coreide.TelemetryItem {
 }
 
 func (d *BottomDrawer) buildLogEntries() []coreide.LogEntry {
-	var logs []coreide.LogEntry
-	for _, a := range d.ctrl.Activity {
+	actSnap := d.ctrl.ActivitySnapshot()
+	logs := make([]coreide.LogEntry, 0, len(actSnap)+4)
+	for _, a := range actSnap {
 		logs = append(logs, coreide.LogEntry{
 			Timestamp: a.Time.Format("15:04:05"),
 			Source:    a.Source,
@@ -446,16 +448,16 @@ func (d *BottomDrawer) focusProblemPart(ruleID, partName string, anchor math3d.V
 		return
 	}
 	target := strings.ToLower(strings.TrimSpace(partName))
-	if d.ctrl.LiveHardware != nil && target != "" {
-		for _, it := range d.ctrl.LiveHardware.Items {
+	m, hw := d.ctrl.ModelAndHardwareSnapshot()
+	if hw != nil && target != "" {
+		for _, it := range hw.Items {
 			if strings.EqualFold(it.ID, partName) || strings.Contains(strings.ToLower(it.Name), target) {
 				d.ctrl.FocusFeature(0, it.ID, it.Name)
 				return
 			}
 		}
 	}
-	if d.ctrl.Store != nil && target != "" {
-		m := d.ctrl.Store.Snapshot()
+	if m != nil && target != "" {
 		for i, f := range m.Geometry.Fuselages {
 			if strings.EqualFold(f.ID, partName) || strings.Contains(strings.ToLower(f.Name), target) {
 				d.ctrl.FocusFeature(uint32(i+1), "", f.Name)
@@ -480,9 +482,10 @@ func (d *BottomDrawer) applyBugAutoFix(bugID string) {
 	if d.ctrl == nil || d.ctrl.Store == nil {
 		return
 	}
+	_, hw := d.ctrl.ModelAndHardwareSnapshot()
 	cmd := &airframeAutoFixCmd{
 		bugID:    bugID,
-		layout:   d.ctrl.LiveHardware,
+		layout:   hw,
 		comments: d.ctrl.CommentStore(),
 	}
 	if err := d.ctrl.CommitEdit(cmd); err != nil {
@@ -498,6 +501,9 @@ func (d *BottomDrawer) pinSelectedComment() {
 		return
 	}
 	cur := d.ctrl.Store.Snapshot()
+	if cur == nil {
+		return
+	}
 	partID := strings.TrimSpace(d.ctrl.SelectedComponentLabel())
 	if partID == "" {
 		partID = "wing_main"

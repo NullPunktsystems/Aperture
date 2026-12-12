@@ -8,7 +8,6 @@ import (
 	"image/color"
 	"math"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
@@ -51,9 +50,8 @@ func (w WorkspaceKind) Label() string {
 	}
 }
 
-// ActiveWorkspace maps the current EngineeringMode to its top-level workspace.
-func (c *Controller) ActiveWorkspace() WorkspaceKind {
-	switch c.Mode {
+func workspaceForMode(mode EngineeringMode) WorkspaceKind {
+	switch mode {
 	case ModeAero, ModeStructProp, ModeStealthRadar:
 		return WorkspaceAnalyze
 	case ModeFlightFBW:
@@ -65,6 +63,17 @@ func (c *Controller) ActiveWorkspace() WorkspaceKind {
 	default:
 		return WorkspaceModel
 	}
+}
+
+// ActiveWorkspace maps the current EngineeringMode to its top-level workspace.
+func (c *Controller) ActiveWorkspace() WorkspaceKind {
+	if c == nil {
+		return WorkspaceModel
+	}
+	c.mu.RLock()
+	mode := c.Mode
+	c.mu.RUnlock()
+	return workspaceForMode(mode)
 }
 
 // SetWorkspace switches to one of the 5 top-level workspaces while preserving
@@ -156,17 +165,13 @@ const (
 	asyncTaskCycles  = "cycles-render"
 )
 
-var controllerAsyncRunners sync.Map // map[*Controller]*async.Runner
-
 func (c *Controller) asyncRunner() *async.Runner {
-	if v, ok := controllerAsyncRunners.Load(c); ok {
-		return v.(*async.Runner)
-	}
-	r := async.NewRunner(func() {
-		c.MarkDirty(DirtyLayout)
+	c.runnerOnce.Do(func() {
+		c.runner = async.NewRunner(func() {
+			c.MarkDirty(DirtyLayout)
+		})
 	})
-	actual, _ := controllerAsyncRunners.LoadOrStore(c, r)
-	return actual.(*async.Runner)
+	return c.runner
 }
 
 // IsComputing reports whether a background physics solver refresh is currently running.
@@ -302,7 +307,8 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 		c.LiveRig = kinematics.DefaultRigForModel(cur)
 	}
 	rig := c.LiveRig
-	if c.Animating {
+	animating := c.Animating
+	if animating {
 		rig.StepAnimation(0.03, true)
 	} else {
 		for _, p := range rig.Parts {
@@ -367,7 +373,6 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 	for _, p := range rigSnap.Parts {
 		partByID[p.ID] = p
 	}
-	animating := c.Animating
 	out := make([]scene.MovingPartMesh, 0, len(artMeshes))
 	for _, am := range artMeshes {
 		if am.Mesh == nil {
@@ -684,7 +689,10 @@ func (c *Controller) SetHardwareSymmetric(id string, sym bool) bool {
 // coupled aero/prop/RCS deltas, live aero & radar coupling, and rebuilds the 3D scene.
 func (c *Controller) refreshHardwareCoupling(cur *model.AircraftModel) {
 	c.mu.RLock()
-	hwSnap := c.LiveHardware.Clone()
+	var hwSnap *hardware.HardwareLayout
+	if c.LiveHardware != nil {
+		hwSnap = c.LiveHardware.Clone()
+	}
 	mach := c.AeroMach
 	refID := c.ActiveRefID
 	band := c.RadarBand

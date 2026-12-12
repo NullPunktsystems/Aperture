@@ -107,6 +107,9 @@ func (jm *JobManager) Submit(
 		}
 	}
 
+	if parent == nil {
+		parent = context.Background()
+	}
 	if timeout <= 0 {
 		timeout = jm.budget.DefaultTimeout
 	}
@@ -127,6 +130,8 @@ func (jm *JobManager) Submit(
 		StartedAt: time.Now().UTC(),
 		cancel:    cancel,
 	}
+	snap := *rec
+	snap.cancel = nil
 
 	jm.mu.Lock()
 	jm.jobs[jobID] = rec
@@ -180,7 +185,7 @@ func (jm *JobManager) Submit(
 		jm.mu.Unlock()
 	}()
 
-	return rec, nil
+	return &snap, nil
 }
 
 // Get returns a snapshot copy of a JobRecord.

@@ -182,6 +182,12 @@ func buildCommand(env CommandEnvelope) (model.Command, error) {
 		if p.RootChord == nil && p.TipChord == nil {
 			return nil, fmt.Errorf("set_wing_chord requires root_chord_m or tip_chord_m")
 		}
+		if p.RootChord != nil && (math.IsNaN(*p.RootChord) || math.IsInf(*p.RootChord, 0) || *p.RootChord <= 0.05) {
+			return nil, fmt.Errorf("root_chord_m must be finite and > 0.05")
+		}
+		if p.TipChord != nil && (math.IsNaN(*p.TipChord) || math.IsInf(*p.TipChord, 0) || *p.TipChord <= 0.05) {
+			return nil, fmt.Errorf("tip_chord_m must be finite and > 0.05")
+		}
 		return &model.FuncCommand{
 			CmdID: "cmd:set_wing_chord",
 			Desc:  desc,
@@ -234,6 +240,9 @@ func buildCommand(env CommandEnvelope) (model.Command, error) {
 			targetRad = *p.DihedralDeg * math.Pi / 180.0
 		default:
 			return nil, fmt.Errorf("set_wing_dihedral requires dihedral_deg or dihedral_rad")
+		}
+		if math.IsNaN(targetRad) || math.IsInf(targetRad, 0) || math.Abs(targetRad) > math.Pi {
+			return nil, fmt.Errorf("dihedral angle out of physical range")
 		}
 		return &model.FuncCommand{
 			CmdID: "cmd:set_wing_dihedral",
@@ -323,6 +332,15 @@ func buildCommand(env CommandEnvelope) (model.Command, error) {
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
 			return nil, fmt.Errorf("invalid set_ref_geom payload: %w", err)
 		}
+		if p.SRef != nil && (math.IsNaN(*p.SRef) || math.IsInf(*p.SRef, 0) || *p.SRef <= 0) {
+			return nil, fmt.Errorf("s_ref must be finite and > 0")
+		}
+		if p.BRef != nil && (math.IsNaN(*p.BRef) || math.IsInf(*p.BRef, 0) || *p.BRef <= 0) {
+			return nil, fmt.Errorf("b_ref must be finite and > 0")
+		}
+		if p.CRef != nil && (math.IsNaN(*p.CRef) || math.IsInf(*p.CRef, 0) || *p.CRef <= 0) {
+			return nil, fmt.Errorf("c_ref must be finite and > 0")
+		}
 		return &model.FuncCommand{
 			CmdID: "cmd:set_ref_geom",
 			Desc:  desc,
@@ -350,6 +368,15 @@ func buildCommand(env CommandEnvelope) (model.Command, error) {
 		}
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
 			return nil, fmt.Errorf("invalid set_structure payload: %w", err)
+		}
+		if p.NLimitPos != nil && (math.IsNaN(*p.NLimitPos) || math.IsInf(*p.NLimitPos, 0) || *p.NLimitPos <= 0) {
+			return nil, fmt.Errorf("n_limit_pos must be finite and > 0")
+		}
+		if p.NLimitNeg != nil && (math.IsNaN(*p.NLimitNeg) || math.IsInf(*p.NLimitNeg, 0)) {
+			return nil, fmt.Errorf("n_limit_neg must be finite")
+		}
+		if p.SafetyFactor != nil && (math.IsNaN(*p.SafetyFactor) || math.IsInf(*p.SafetyFactor, 0) || *p.SafetyFactor <= 0) {
+			return nil, fmt.Errorf("safety_factor must be finite and > 0")
 		}
 		return &model.FuncCommand{
 			CmdID: "cmd:set_structure",

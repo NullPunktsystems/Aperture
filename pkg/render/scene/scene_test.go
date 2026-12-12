@@ -743,3 +743,76 @@ func TestExhaustTailpipeShroudHollow16PetalNozzle(t *testing.T) {
 		t.Fatalf("expected recessed central turbine exhaust cone tris >= 16, got %d", turbineConeTris)
 	}
 }
+
+func TestAirfoilInteriorProbesAndFuselageContourStationLoopTransform(t *testing.T) {
+	t.Parallel()
+
+	// 1. Interior airfoil probes (single-point and sub-interval) must NOT be zeroed at endpoints,
+	// whereas full [0, ..., 1] profiles still seal LE and TE to zero.
+	af := model.AirfoilSpec{Type: "naca4", Code: "2412"}
+	var zu1, zl1 [1]float64
+	evalAirfoilProfileInto(af, 2.0, []float64{0.70}, zu1[:], zl1[:])
+	if zu1[0] <= zl1[0] || math.Abs(zu1[0]-zl1[0]) < 0.05 {
+		t.Fatalf("expected non-zero cambered thickness at single interior probe u=0.70, got zu=%.5f zl=%.5f", zu1[0], zl1[0])
+	}
+
+	// Sub-interval LE slat profile [0.0, 0.07, 0.14] must seal LE (0.0) while preserving aft cove wall thickness at 0.14.
+	var zuSlat, zlSlat [3]float64
+	evalAirfoilProfileInto(af, 2.0, []float64{0.0, 0.07, 0.14}, zuSlat[:], zlSlat[:])
+	if zuSlat[0] != 0 || zlSlat[0] != 0 {
+		t.Fatalf("expected LE u=0 to close to 0, got zu=%.5f zl=%.5f", zuSlat[0], zlSlat[0])
+	}
+	if zuSlat[2]-zlSlat[2] < 0.10 {
+		t.Fatalf("expected non-pinched LE slat aft wall at u=0.14, got thickness %.5f", zuSlat[2]-zlSlat[2])
+	}
+
+	// Full [0.0, 0.5, 1.0] still closes both LE and TE to zero.
+	var zuFull, zlFull [3]float64
+	evalAirfoilProfileInto(af, 2.0, []float64{0.0, 0.5, 1.0}, zuFull[:], zlFull[:])
+	if zuFull[0] != 0 || zlFull[0] != 0 || zuFull[2] != 0 || zlFull[2] != 0 {
+		t.Fatalf("expected full chord endpoints [0,1] to close to 0, got LE=(%.5f,%.5f) TE=(%.5f,%.5f)",
+			zuFull[0], zlFull[0], zuFull[2], zlFull[2])
+	}
+
+	// 2. Open & closed freeform ContourYZ fuselage station loops honor OffsetY and RotateDeg.
+	contour := [][2]float64{
+		{0.0, 0.5},
+		{-0.4, 0.0},
+		{0.0, -0.5},
+		{0.4, 0.0},
+	}
+	fusClosed := model.FuselageSpec{
+		ID:        "fus_contour",
+		OriginCAD: math3d.Vec3{X: 2.0, Y: 0.0, Z: 0.0},
+		Sections: []model.FuselageSection{{
+			StationX:  3.0,
+			OffsetY:   1.5,
+			CenterZ:   0.2,
+			RotateDeg: 90.0,
+			ContourYZ: contour,
+		}},
+	}
+	closedLoop := BuildFuselageStationLoop(fusClosed, 0, 24)
+	if len(closedLoop) != 24 {
+		t.Fatalf("expected 24 closed loop points, got %d", len(closedLoop))
+	}
+	var sumY float64
+	for _, pt := range closedLoop {
+		sumY += pt.Y
+	}
+	meanY := sumY / float64(len(closedLoop))
+	if math.Abs(meanY-1.5) > 0.10 {
+		t.Fatalf("expected closed ContourYZ loop centered near OffsetY=1.5, got meanY=%.4f", meanY)
+	}
+
+	fusOpen := fusClosed
+	fusOpen.Role = "canopy"
+	openLoop := BuildFuselageStationLoop(fusOpen, 0, 16)
+	if len(openLoop) != 17 {
+		t.Fatalf("expected 17 open arc loop points, got %d", len(openLoop))
+	}
+	// With RotateDeg=90 and OffsetY=1.5, point 0 (0.0, 0.5) rotates to (-0.5, 0.0) + OffsetY(1.5) => Y < 1.05.
+	if openLoop[0].Y > 1.05 {
+		t.Fatalf("expected open ContourYZ arc point 0 to reflect RotateDeg=90 + OffsetY=1.5 (Y < 1.05), got %+v", openLoop[0])
+	}
+}

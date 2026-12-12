@@ -59,11 +59,19 @@ func (c *RunCache) GetByRunID(runID string) (*CachedRun, bool) {
 
 // Put stores a run in the cache, evicting the oldest entry if over capacity.
 func (c *RunCache) Put(r *CachedRun) {
+	if r == nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, exists := c.byKey[r.CacheKey]; !exists {
+	if old, exists := c.byKey[r.CacheKey]; exists {
+		if old != nil && old.RunID != r.RunID {
+			delete(c.byRunID, old.RunID)
+		}
+	} else {
 		if len(c.order) >= c.maxItems {
 			evictKey := c.order[0]
+			c.order[0] = ""
 			c.order = c.order[1:]
 			if old, ok := c.byKey[evictKey]; ok {
 				delete(c.byRunID, old.RunID)

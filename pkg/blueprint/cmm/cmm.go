@@ -30,7 +30,11 @@ func Generate(m *model.AircraftModel, pointsPerStation int) InspectionPackage {
 		tol = 0.25
 	}
 
-	var features []InspectionPoint
+	totalStations := 0
+	for _, w := range m.Geometry.Wings {
+		totalStations += len(w.Sections)
+	}
+	features := make([]InspectionPoint, 0, totalStations*pointsPerStation*2)
 	for _, w := range m.Geometry.Wings {
 		if len(w.Sections) == 0 {
 			continue
@@ -52,34 +56,44 @@ func Generate(m *model.AircraftModel, pointsPerStation int) InspectionPackage {
 			dih := finiteOrZero(sec.Dihedral)
 			if w.Role == "vstab" && allZero {
 				dih = math.Pi * 0.5
+			} else if si == 0 && len(w.Sections) >= 2 && math.Abs(dih) < 1e-9 && math.Abs(w.Sections[1].Dihedral) >= 1e-9 {
+				dih = finiteOrZero(w.Sections[1].Dihedral)
 			}
 			sinD, cosD := math.Sincos(dih)
+			ny, nz := -sinD, cosD
 			if si > 0 {
-				ds := spanY - finiteOrZero(w.Sections[si-1].SpanY)
+				prev := w.Sections[si-1]
+				ds := spanY - finiteOrZero(prev.SpanY)
 				sweep := finiteOrZero(sec.SweepRad)
 				if sweep < -1.45 {
 					sweep = -1.45
 				} else if sweep > 1.45 {
 					sweep = 1.45
 				}
-				xAcc += ds * math.Tan(sweep)
+				prevChord := math.Max(0, finiteOrZero(prev.Chord))
+				xAcc += ds*math.Tan(sweep) + finiteOrZero(sec.SweepFrac)*(prevChord-chord)
 				yAcc += ds * cosD
 				zAcc += ds * sinD
 			} else {
 				yAcc += spanY * cosD
 				zAcc += spanY * sinD
 			}
+			featUpper := fmt.Sprintf("%s_STA%02d_UPPER", w.ID, si)
+			featLower := fmt.Sprintf("%s_STA%02d_LOWER", w.ID, si)
+			normUpper := math3d.Vec3{Y: ny, Z: nz}
+			normLower := math3d.Vec3{Y: -ny, Z: -nz}
 			for i := 0; i < pointsPerStation; i++ {
 				xc := float64(i) / float64(pointsPerStation-1)
 				yt := 0.6 * (0.2969*math.Sqrt(xc) - 0.1260*xc - 0.3516*xc*xc + 0.2843*xc*xc*xc - 0.1015*xc*xc*xc*xc)
+				off := yt * chord
 				xMM := (xAcc + xc*chord) * 1000.0
-				yMM := yAcc * 1000.0
-				zUpperMM := (zAcc + yt*chord) * 1000.0
-				zLowerMM := (zAcc - yt*chord) * 1000.0
-				feat := fmt.Sprintf("%s_STA%02d", w.ID, si)
+				yUpperMM := (yAcc + ny*off) * 1000.0
+				zUpperMM := (zAcc + nz*off) * 1000.0
+				yLowerMM := (yAcc - ny*off) * 1000.0
+				zLowerMM := (zAcc - nz*off) * 1000.0
 				features = append(features,
-					InspectionPoint{FeatureID: feat + "_UPPER", DatumFrame: "A|B|C", PosMM: math3d.Vec3{X: xMM, Y: yMM, Z: zUpperMM}, Normal: math3d.Vec3{Z: 1}, TolPlusMM: tol, TolMinusMM: -tol, Method: "LASER_TRACKER"},
-					InspectionPoint{FeatureID: feat + "_LOWER", DatumFrame: "A|B|C", PosMM: math3d.Vec3{X: xMM, Y: yMM, Z: zLowerMM}, Normal: math3d.Vec3{Z: -1}, TolPlusMM: tol, TolMinusMM: -tol, Method: "LASER_TRACKER"},
+					InspectionPoint{FeatureID: featUpper, DatumFrame: "A|B|C", PosMM: math3d.Vec3{X: xMM, Y: yUpperMM, Z: zUpperMM}, Normal: normUpper, TolPlusMM: tol, TolMinusMM: -tol, Method: "LASER_TRACKER"},
+					InspectionPoint{FeatureID: featLower, DatumFrame: "A|B|C", PosMM: math3d.Vec3{X: xMM, Y: yLowerMM, Z: zLowerMM}, Normal: normLower, TolPlusMM: tol, TolMinusMM: -tol, Method: "LASER_TRACKER"},
 				)
 			}
 		}

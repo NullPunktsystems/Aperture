@@ -291,14 +291,27 @@ func newOpenRunSplines(
 		nPts := nArc + 1
 		rs.ySplines = make([]monoCubicSpline, nPts)
 		rs.zSplines = make([]monoCubicSpline, nPts)
+		tables := make([]contourArcTable, n)
+		hasTable := make([]bool, n)
+		for i, s := range secs {
+			if len(s.ContourYZ) >= 3 {
+				tables[i] = newContourArcTable(s.ContourYZ, false)
+				hasTable[i] = true
+			}
+		}
 		ys := make([]float64, n)
 		zs := make([]float64, n)
 		for k := 0; k <= nArc; k++ {
 			frac := float64(k) / float64(nArc)
 			for i, s := range secs {
-				stRad := startDegs[i] * math.Pi / 180.0
-				enRad := endDegs[i] * math.Pi / 180.0
-				ys[i], zs[i] = evaluateSectionArcPoint(s, frac, stRad, enRad, true)
+				if hasTable[i] {
+					y, z := tables[i].sample(frac)
+					ys[i], zs[i] = applySectionTransformYZ(s, y, z)
+				} else {
+					stRad := startDegs[i] * math.Pi / 180.0
+					enRad := endDegs[i] * math.Pi / 180.0
+					ys[i], zs[i] = evaluateSectionArcPoint(s, frac, stRad, enRad, true)
+				}
 			}
 			yCopy := append([]float64(nil), ys...)
 			zCopy := append([]float64(nil), zs...)

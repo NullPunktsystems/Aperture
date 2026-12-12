@@ -473,8 +473,8 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			ctrl.SyncDiscordPresence()
 
 			// Apply any IPC-requested theme or unit changes on the UI goroutine
-			if ctrl.PendingTheme != "" {
-				switch ctrl.PendingTheme {
+			if pendingTheme := ctrl.ConsumePendingTheme(); pendingTheme != "" {
+				switch pendingTheme {
 				case "dark":
 					if !th.Dark {
 						th.ToggleTheme()
@@ -486,11 +486,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				default:
 					th.ToggleTheme()
 				}
-				ctrl.PendingTheme = ""
 			}
-			if ctrl.PendingUnits {
+			if ctrl.ConsumePendingUnits() {
 				th.CycleUnits()
-				ctrl.PendingUnits = false
 			}
 			if focusID := ctrl.ConsumePendingFocusPanel(); focusID != "" {
 				pid := dock.PanelID(focusID)

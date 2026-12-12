@@ -394,9 +394,12 @@ func (s *Server) callTool(ctx context.Context, desc ToolDescriptor, args map[str
 		return s.callPluginTool(ctx, desc.Name, args)
 	}
 	// Handle async execution option if requested explicitly.
+	// Detach from the synchronous JSON-RPC request cancellation so the background job
+	// outlives HandleRequest's defer cancel() while remaining cancellable via job_cancel/Shutdown.
 	if execMap, ok := args["execution"].(map[string]any); ok {
 		if mode, _ := execMap["mode"].(string); mode == "async" && desc.Risk == RiskCompute {
-			rec, err := s.jobs.Submit(ctx, desc.Name, 0, progressToken, s.emitProgress, func(jctx context.Context, report func(float64, float64, string)) (*CallToolResult, error) {
+			jobParent := context.WithoutCancel(ctx)
+			rec, err := s.jobs.Submit(jobParent, desc.Name, 0, progressToken, s.emitProgress, func(jctx context.Context, report func(float64, float64, string)) (*CallToolResult, error) {
 				report(0, 1, "starting "+desc.Name)
 				res := s.executeToolSync(jctx, desc, args, progressToken)
 				report(1, 1, "completed "+desc.Name)
@@ -690,6 +693,32 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 				for i, w := range m.Geometry.Wings {
 					if w.ID == id {
 						m.Geometry.Wings = append(m.Geometry.Wings[:i], m.Geometry.Wings[i+1:]...)
+						RecomputeReferenceGeom(m)
+						return nil
+					}
+				}
+				for i, f := range m.Geometry.Fuselages {
+					if f.ID == id {
+						m.Geometry.Fuselages = append(m.Geometry.Fuselages[:i], m.Geometry.Fuselages[i+1:]...)
+						RecomputeReferenceGeom(m)
+						return nil
+					}
+				}
+				for i, n := range m.Geometry.Nacelles {
+					if n.ID == id {
+						m.Geometry.Nacelles = append(m.Geometry.Nacelles[:i], m.Geometry.Nacelles[i+1:]...)
+						return nil
+					}
+				}
+				for i, st := range m.Geometry.Stores {
+					if st.ID == id {
+						m.Geometry.Stores = append(m.Geometry.Stores[:i], m.Geometry.Stores[i+1:]...)
+						return nil
+					}
+				}
+				for i, p := range m.Propulsion {
+					if p.ID == id {
+						m.Propulsion = append(m.Propulsion[:i], m.Propulsion[i+1:]...)
 						return nil
 					}
 				}

@@ -680,7 +680,8 @@ func evalClosedSectionYZ(s model.FuselageSection, nSeg int, arcLenParam bool) []
 
 func evaluateSectionArcPoint(s model.FuselageSection, frac, startRad, endRad float64, open bool) (float64, float64) {
 	if len(s.ContourYZ) >= 3 {
-		return sampleContourYZ(s.ContourYZ, frac, !open)
+		y, z := sampleContourYZ(s.ContourYZ, frac, !open)
+		return applySectionTransformYZ(s, y, z)
 	}
 	th := startRad + frac*(endRad-startRad)
 	return EvaluateFuselageSectionPoint(s, th)
@@ -707,6 +708,26 @@ func BuildFuselageStationLoop(f model.FuselageSpec, stationIdx, nSeg int) []math
 	if !open && f.IsCanopy() {
 		open, startDeg, endDeg = true, 0.0, 180.0
 	}
+	hasContour := len(s.ContourYZ) >= 3
+	var tbl contourArcTable
+	if hasContour {
+		tbl = newContourArcTable(s.ContourYZ, !open)
+	}
+
+	offsetPoint := func(y, z float64) math3d.Vec3 {
+		dy := y - s.OffsetY
+		rad := math.Hypot(dy, z)
+		if rad > 1e-6 {
+			scale := (rad + outwardOffsetM) / rad
+			y = s.OffsetY + dy*scale
+			z *= scale
+		}
+		return math3d.Vec3{
+			X: f.OriginCAD.X + s.StationX,
+			Y: f.OriginCAD.Y + y,
+			Z: f.OriginCAD.Z + s.CenterZ + z,
+		}
+	}
 
 	if open {
 		startRad := startDeg * math.Pi / 180.0
@@ -714,37 +735,30 @@ func BuildFuselageStationLoop(f model.FuselageSpec, stationIdx, nSeg int) []math
 		pts := make([]math3d.Vec3, nSeg+1)
 		for k := 0; k <= nSeg; k++ {
 			frac := float64(k) / float64(nSeg)
-			y, z := evaluateSectionArcPoint(s, frac, startRad, endRad, true)
-			rad := math.Hypot(y, z)
-			if rad > 1e-6 {
-				scale := (rad + outwardOffsetM) / rad
-				y *= scale
-				z *= scale
+			var y, z float64
+			if hasContour {
+				y, z = tbl.sample(frac)
+				y, z = applySectionTransformYZ(s, y, z)
+			} else {
+				th := startRad + frac*(endRad-startRad)
+				y, z = EvaluateFuselageSectionPoint(s, th)
 			}
-			pts[k] = math3d.Vec3{
-				X: f.OriginCAD.X + s.StationX,
-				Y: f.OriginCAD.Y + y,
-				Z: f.OriginCAD.Z + s.CenterZ + z,
-			}
+			pts[k] = offsetPoint(y, z)
 		}
 		return pts
 	}
 
 	pts := make([]math3d.Vec3, nSeg)
 	for k := 0; k < nSeg; k++ {
-		th := 2.0 * math.Pi * float64(k) / float64(nSeg)
-		y, z := EvaluateFuselageSectionPoint(s, th)
-		rad := math.Hypot(y, z)
-		if rad > 1e-6 {
-			scale := (rad + outwardOffsetM) / rad
-			y *= scale
-			z *= scale
+		var y, z float64
+		if hasContour {
+			y, z = tbl.sample(-0.25 + float64(k)/float64(nSeg))
+			y, z = applySectionTransformYZ(s, y, z)
+		} else {
+			th := 2.0 * math.Pi * float64(k) / float64(nSeg)
+			y, z = EvaluateFuselageSectionPoint(s, th)
 		}
-		pts[k] = math3d.Vec3{
-			X: f.OriginCAD.X + s.StationX,
-			Y: f.OriginCAD.Y + y,
-			Z: f.OriginCAD.Z + s.CenterZ + z,
-		}
+		pts[k] = offsetPoint(y, z)
 	}
 	return pts
 }

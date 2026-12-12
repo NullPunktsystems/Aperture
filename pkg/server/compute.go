@@ -51,24 +51,43 @@ func executeCompute(ctx context.Context, domain ComputeDomain, m *model.Aircraft
 }
 
 func runComputeAero(ctx context.Context, m *model.AircraftModel, params map[string]any) (map[string]any, error) {
-	mach := paramFloat(params, "mach", 0.25)
+	mach := math.Max(0.01, paramFloat(params, "mach", 0.25))
 	alphaDeg := paramFloat(params, "alpha_deg", 4.0)
 	betaDeg := paramFloat(params, "beta_deg", 0.0)
 	altM := paramFloat(params, "altitude_m", 1500.0)
 	computeDerivs := paramBool(params, "compute_derivatives", true)
 
 	span := math.Max(2.0, m.Ref.BRef)
-	cRoot, cTip := m.Ref.CRef*1.15, m.Ref.CRef*0.85
+	cRoot := math.Max(0.1, m.Ref.CRef*1.15)
+	cTip := math.Max(0.05, m.Ref.CRef*0.85)
 	sweep := 0.0
 	if len(m.Geometry.Wings) > 0 && len(m.Geometry.Wings[0].Sections) >= 2 {
 		w := m.Geometry.Wings[0]
 		s0, s1 := w.Sections[0], w.Sections[len(w.Sections)-1]
-		cRoot, cTip = s0.Chord, s1.Chord
+		if s0.Chord > 0.02 {
+			cRoot = s0.Chord
+		}
+		if s1.Chord > 0.02 {
+			cTip = s1.Chord
+		}
 		sweep = s1.SweepRad
-		if w.Symmetric {
-			span = 2.0 * s1.SpanY
-		} else {
-			span = s1.SpanY
+		if sweep == 0 && s0.SweepRad != 0 {
+			sweep = s0.SweepRad
+		}
+		if math.IsNaN(sweep) || math.IsInf(sweep, 0) {
+			sweep = 0
+		} else if sweep < -1.45 {
+			sweep = -1.45
+		} else if sweep > 1.45 {
+			sweep = 1.45
+		}
+		ds := math.Abs(s1.SpanY - s0.SpanY)
+		if ds > 0.1 {
+			if w.Symmetric {
+				span = 2.0 * ds
+			} else {
+				span = ds
+			}
 		}
 	}
 
@@ -186,7 +205,13 @@ func serverCycleConfig(cycleType string) prop.CycleConfig {
 
 func runComputeStructures(m *model.AircraftModel, params map[string]any) (map[string]any, error) {
 	nz := paramFloat(params, "load_factor_nz", math.Max(3.8, m.Structure.NLimitPos))
+	if nz <= 0 {
+		nz = math.Max(3.8, m.Structure.NLimitPos)
+	}
 	sf := paramFloat(params, "safety_factor", 1.5)
+	if sf <= 0 {
+		sf = 1.5
+	}
 	altM := paramFloat(params, "altitude_m", 0.0)
 	st := (atmo.ISA1976{}).Sample(altM)
 	ms, err := buildMassModel(m).Compute()
@@ -444,11 +469,15 @@ func runComputeEvo(ctx context.Context, m *model.AircraftModel, params map[strin
 		partStr = string(evo.PartStealthChineTail)
 	}
 	popSize := paramInt(params, "population", 8)
-	if popSize > 128 {
+	if popSize < 2 {
+		popSize = 2
+	} else if popSize > 128 {
 		popSize = 128
 	}
 	gens := paramInt(params, "generations", 3)
-	if gens > 200 {
+	if gens < 1 {
+		gens = 1
+	} else if gens > 200 {
 		gens = 200
 	}
 	cfg := evo.EvolutionConfig{
@@ -503,6 +532,9 @@ func runComputeComp(m *model.AircraftModel, params map[string]any) (map[string]a
 		mach := paramFloat(params, "mach", 2.2)
 		altM := paramFloat(params, "altitude_m", 15000.0)
 		mats := thermal.AllMaterials()
+		if len(mats) == 0 {
+			return nil, fmt.Errorf("no thermal materials available")
+		}
 		baseMat := mats[0]
 		if len(mats) >= 3 {
 			baseMat = mats[2]
@@ -583,18 +615,23 @@ func paramFloat(params map[string]any, key string, def float64) float64 {
 	if !ok || v == nil {
 		return def
 	}
+	var out float64
 	switch x := v.(type) {
 	case float64:
-		return x
+		out = x
 	case float32:
-		return float64(x)
+		out = float64(x)
 	case int:
-		return float64(x)
+		out = float64(x)
 	case int64:
-		return float64(x)
+		out = float64(x)
 	default:
 		return def
 	}
+	if math.IsNaN(out) || math.IsInf(out, 0) {
+		return def
+	}
+	return out
 }
 
 func paramInt(params map[string]any, key string, def int) int {
@@ -606,8 +643,14 @@ func paramInt(params map[string]any, key string, def int) int {
 	case int:
 		return x
 	case int64:
+		if x < math.MinInt32 || x > math.MaxInt32 {
+			return def
+		}
 		return int(x)
 	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) || x < math.MinInt32 || x > math.MaxInt32 {
+			return def
+		}
 		return int(x)
 	default:
 		return def

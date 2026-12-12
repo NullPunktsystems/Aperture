@@ -160,9 +160,30 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 	// before assembling the payload so the deterministic ZIP is built once.
 	var extraSheets []*vector.SheetDocument
 	if cfg.ExtraSheetsFunc != nil {
-		extraSheets, err = cfg.ExtraSheetsFunc(m.Revision, prov, dfmReport)
+		rawExtra, err := cfg.ExtraSheetsFunc(m.Revision, prov, dfmReport)
 		if err != nil {
 			return nil, err
+		}
+		for _, doc := range rawExtra {
+			if doc != nil {
+				extraSheets = append(extraSheets, doc)
+			}
+		}
+	}
+
+	allSheets := sheetDocs
+	if len(extraSheets) > 0 {
+		allSheets = make([]*vector.SheetDocument, 0, len(sheetDocs)+len(extraSheets))
+		for _, doc := range sheetDocs {
+			if doc != nil {
+				allSheets = append(allSheets, doc)
+			}
+		}
+		allSheets = append(allSheets, extraSheets...)
+		totalSheets := len(allSheets)
+		for i, doc := range allSheets {
+			doc.TitleBlock.SheetNumber = i + 1
+			doc.TitleBlock.TotalSheets = totalSheets
 		}
 	}
 
@@ -170,36 +191,32 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 	cmmPkg := cmm.Generate(m, 8)
 
 	// 7. Assemble MIL-DTL-31000B payload map.
-	payload := make(map[string][]byte, (len(sheetDocs)+len(extraSheets))*3+len(flatParts)+16)
-	for _, doc := range sheetDocs {
+	payload := make(map[string][]byte, len(allSheets)*3+len(flatParts)+16)
+	for idx, doc := range allSheets {
+		if doc == nil {
+			continue
+		}
+		isExtra := idx >= len(sheetDocs)
 		pdfBytes, err := vector.ExportPDFA(doc)
 		if err != nil {
+			if isExtra {
+				return nil, fmt.Errorf("blueprint: export extra sheet pdf %s: %w", doc.SheetID, err)
+			}
 			return nil, err
 		}
 		dxfBytes, err := vector.ExportDXF(doc)
 		if err != nil {
+			if isExtra {
+				return nil, fmt.Errorf("blueprint: export extra sheet dxf %s: %w", doc.SheetID, err)
+			}
 			return nil, err
 		}
 		svgBytes, err := vector.ExportSVG(doc)
 		if err != nil {
+			if isExtra {
+				return nil, fmt.Errorf("blueprint: export extra sheet svg %s: %w", doc.SheetID, err)
+			}
 			return nil, err
-		}
-		payload["01_DRAWINGS_PDF/"+doc.SheetID+".pdf"] = pdfBytes
-		payload["02_DRAWINGS_DXF/"+doc.SheetID+".dxf"] = dxfBytes
-		payload["02_DRAWINGS_DXF/"+doc.SheetID+".svg"] = svgBytes
-	}
-	for _, doc := range extraSheets {
-		pdfBytes, err := vector.ExportPDFA(doc)
-		if err != nil {
-			return nil, fmt.Errorf("blueprint: export extra sheet pdf %s: %w", doc.SheetID, err)
-		}
-		dxfBytes, err := vector.ExportDXF(doc)
-		if err != nil {
-			return nil, fmt.Errorf("blueprint: export extra sheet dxf %s: %w", doc.SheetID, err)
-		}
-		svgBytes, err := vector.ExportSVG(doc)
-		if err != nil {
-			return nil, fmt.Errorf("blueprint: export extra sheet svg %s: %w", doc.SheetID, err)
 		}
 		payload["01_DRAWINGS_PDF/"+doc.SheetID+".pdf"] = pdfBytes
 		payload["02_DRAWINGS_DXF/"+doc.SheetID+".dxf"] = dxfBytes
@@ -308,7 +325,7 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 		RevisionID:     m.Revision,
 		ProvenanceHash: prov,
 		DFMStatus:      dfmReport.ReleaseStatus,
-		SheetSets:      len(sheetDocs),
+		SheetSets:      len(allSheets),
 	}
 	certJSON, err := json.MarshalIndent(certSummary, "", "  ")
 	if err != nil {
@@ -323,13 +340,6 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 	)
 	if err != nil {
 		return nil, err
-	}
-
-	allSheets := sheetDocs
-	if len(extraSheets) > 0 {
-		allSheets = make([]*vector.SheetDocument, len(sheetDocs)+len(extraSheets))
-		copy(allSheets, sheetDocs)
-		copy(allSheets[len(sheetDocs):], extraSheets)
 	}
 
 	return &TDPPackage{

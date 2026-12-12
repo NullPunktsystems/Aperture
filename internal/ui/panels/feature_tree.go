@@ -53,13 +53,14 @@ type FeatureTreePanel struct {
 	resetVisClick widget.Clickable
 	list          widget.List
 
-	rowClicks  map[string]*widget.Clickable
-	visClicks  map[string]*widget.Clickable
-	supClicks  map[string]*widget.Clickable
-	focClicks  map[string]*widget.Clickable
-	isoClicks  map[string]*widget.Clickable
-	cmtClicks  map[string]*widget.Clickable
-	lastFilter string
+	rowClicks     map[string]*widget.Clickable
+	visClicks     map[string]*widget.Clickable
+	supClicks     map[string]*widget.Clickable
+	focClicks     map[string]*widget.Clickable
+	isoClicks     map[string]*widget.Clickable
+	cmtClicks     map[string]*widget.Clickable
+	lastFilter    string
+	searchFocused bool
 }
 
 // NewFeatureTreePanel creates a retained-state Interactive Parametric Feature Tree panel.
@@ -154,9 +155,13 @@ func (p *FeatureTreePanel) layoutSearchBox(gtx layout.Context, th *theme.Theme) 
 		rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
 		paint.FillShape(gtx.Ops, th.Pal.BgCanvas, rr.Op(gtx.Ops))
 		borderCol := th.Pal.BorderSubtle
-		if gtx.Focused(&p.searchEd) {
+		focused := gtx.Focused(&p.searchEd)
+		if focused != p.searchFocused {
+			p.searchFocused = focused
+			p.ctrl.SetTextInputFocused(focused)
+		}
+		if focused {
 			borderCol = th.Pal.AccentPrimary
-			p.ctrl.SetTextInputFocused(true)
 		}
 		paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 
@@ -186,6 +191,10 @@ func (p *FeatureTreePanel) layoutSearchBox(gtx layout.Context, th *theme.Theme) 
 }
 
 func (p *FeatureTreePanel) buildRows(m *model.AircraftModel) []featureRow {
+	if p == nil || p.ctrl == nil || m == nil {
+		return nil
+	}
+	_, hw := p.ctrl.ModelAndHardwareSnapshot()
 	query := strings.ToLower(strings.TrimSpace(p.searchEd.Text()))
 	matches := func(parts ...string) bool {
 		if query == "" {
@@ -213,7 +222,7 @@ func (p *FeatureTreePanel) buildRows(m *model.AircraftModel) []featureRow {
 		compID := uint32(i + 1)
 		anchor := f.OriginCAD
 		if len(f.Sections) > 0 {
-			anchor.X = 0.5 * (f.Sections[0].StationX + f.Sections[len(f.Sections)-1].StationX)
+			anchor.X = f.OriginCAD.X + 0.5*(f.Sections[0].StationX+f.Sections[len(f.Sections)-1].StationX)
 		}
 		airframeRows = append(airframeRows, featureRow{
 			kind:       featureRowItem,
@@ -259,8 +268,8 @@ func (p *FeatureTreePanel) buildRows(m *model.AircraftModel) []featureRow {
 
 	// 2. Internal Hardware & Propulsion Subsystems
 	var hwRows []featureRow
-	if p.ctrl.LiveHardware != nil {
-		for _, it := range p.ctrl.LiveHardware.Items {
+	if hw != nil {
+		for _, it := range hw.Items {
 			key := "hw:" + it.ID
 			tag := strings.ToUpper(string(it.Category))
 			if len(tag) > 3 {
@@ -272,7 +281,11 @@ func (p *FeatureTreePanel) buildRows(m *model.AircraftModel) []featureRow {
 			if !matches(it.Name, it.ID, string(it.Category), it.CatalogID) {
 				continue
 			}
-			massKg := it.DryMassKg * float64(it.InstanceCount())
+			wetMass := it.DryMassKg
+			if it.FuelCapacityKg > 0 && it.FuelFraction > 0 {
+				wetMass += it.FuelCapacityKg * it.FuelFraction
+			}
+			massKg := wetMass * float64(it.InstanceCount())
 			hwRows = append(hwRows, featureRow{
 				kind:       featureRowItem,
 				key:        key,

@@ -294,9 +294,10 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 		fm := s.ctrl.LastMetrics()
 		var ms runtime.MemStats
 		runtime.ReadMemStats(&ms)
+		actSnap := s.ctrl.ActivitySnapshot()
 		recentAct := make([]string, 0, 8)
-		start := max(0, len(s.ctrl.Activity)-8)
-		for _, a := range s.ctrl.Activity[start:] {
+		start := max(0, len(actSnap)-8)
+		for _, a := range actSnap[start:] {
 			recentAct = append(recentAct, fmt.Sprintf("%s [%s] %s", a.Time.Format("15:04:05"), a.Source, a.Message))
 		}
 		resp.Result = map[string]any{
@@ -441,8 +442,7 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 			applied = append(applied, "camera="+p.CameraPreset)
 		}
 		if p.SelectComponent != nil {
-			s.ctrl.SelectedComp = *p.SelectComponent
-			s.ctrl.RebuildScene()
+			s.ctrl.SetComponentSelection(*p.SelectComponent, "")
 			applied = append(applied, fmt.Sprintf("select=%d", *p.SelectComponent))
 		}
 		if p.TriggerManeuver != "" {
@@ -460,17 +460,14 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 			applied = append(applied, fmt.Sprintf("slice=%v", s.ctrl.SliceActive))
 		}
 		if p.Theme != "" {
-			s.ctrl.PendingTheme = strings.ToLower(p.Theme)
-			s.ctrl.MarkDirty(app.DirtyTheme)
+			s.ctrl.SetPendingTheme(strings.ToLower(p.Theme))
 			applied = append(applied, "theme="+p.Theme)
 		} else if p.ToggleTheme {
-			s.ctrl.PendingTheme = "toggle"
-			s.ctrl.MarkDirty(app.DirtyTheme)
+			s.ctrl.SetPendingTheme("toggle")
 			applied = append(applied, "theme=toggle")
 		}
 		if p.CycleUnits {
-			s.ctrl.PendingUnits = true
-			s.ctrl.MarkDirty(app.DirtyTheme)
+			s.ctrl.RequestCycleUnits()
 			applied = append(applied, "units=cycle")
 		}
 		if p.RunEvoWing || p.RunEvoPart != "" {

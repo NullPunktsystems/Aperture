@@ -754,8 +754,12 @@ func evalAirfoilProfileInto(spec model.AirfoilSpec, chord float64, us, zUpper, z
 		zUpper[j] = yc + yt
 		zLower[j] = yc - yt
 	}
-	zUpper[0], zLower[0] = 0, 0
-	zUpper[n-1], zLower[n-1] = 0, 0
+	if us[0] <= 1e-9 {
+		zUpper[0], zLower[0] = 0, 0
+	}
+	if us[n-1] >= 1.0-1e-9 {
+		zUpper[n-1], zLower[n-1] = 0, 0
+	}
 }
 
 var wingChordBaseU = func() []float64 {

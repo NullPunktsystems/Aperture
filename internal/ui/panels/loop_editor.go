@@ -41,8 +41,7 @@ func NewLoopEditorPanel(ctrl *app.Controller) *LoopEditorPanel {
 		},
 		OnStationChange: func(stationIdx int) {
 			if p.ctrl != nil {
-				p.ctrl.ActiveStation = stationIdx
-				p.ctrl.MarkDirty(app.DirtySceneGeom)
+				p.ctrl.SetActiveStation(stationIdx)
 			}
 		},
 		OnPreview: func(stationIdx int, sec cse.Section) {
@@ -89,8 +88,14 @@ func (p *LoopEditorPanel) Title() string    { return "Cross-section Editor" }
 
 // Layout synchronizes the active fuselage stations into the shared CSE widget and renders it.
 func (p *LoopEditorPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	if p.ctrl != nil {
+	if p.ctrl != nil && p.ctrl.Store != nil {
 		m := p.ctrl.Store.Snapshot()
+		if m == nil {
+			p.editor.SetSections(nil, 0)
+			p.lastRev = ""
+			p.lastFus = -1
+			return p.editor.Layout(gtx, th)
+		}
 		fIdx := p.ctrl.ActiveFuselageIndex(m)
 		if fIdx < 0 || len(m.Geometry.Fuselages[fIdx].Sections) == 0 {
 			p.editor.SetSections(nil, 0)

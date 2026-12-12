@@ -334,6 +334,10 @@ func (c *Controller) RebuildScene() {
 	sel := c.SelectedComp
 	selHWID := c.SelectedHardwareID
 	gizmoMode := c.GizmoMode
+	mode := c.Mode
+	showLoopEditor := c.ShowLoopEditor
+	activeStation := c.ActiveStation
+	activeGizmoAxis := c.ActiveGizmoAxis
 	aeroSt := c.LiveAero
 	massSt := c.LiveMass
 	hwMass := c.LiveHWMass
@@ -462,22 +466,22 @@ func (c *Controller) RebuildScene() {
 			sceneSel = cid
 		}
 	}
-	if c.ActiveWorkspace() == WorkspaceModel {
+	if workspaceForMode(mode) == WorkspaceModel && cur != nil {
 		nFus := len(cur.Geometry.Fuselages)
 		if sel == 0 && selHWID != "" && hwLayout != nil {
 			if it := hwLayout.Find(selHWID); it != nil {
 				gizmo = &scene.GizmoState{
 					Visible:    true,
 					Origin:     it.PositionCAD,
-					ActiveAxis: c.ActiveGizmoAxis,
+					ActiveAxis: activeGizmoAxis,
 					Mode:       gizmoMode,
 				}
 			}
-		} else if c.ShowLoopEditor && nFus > 0 {
-			fIdx := c.ActiveFuselageIndex(cur)
+		} else if showLoopEditor && nFus > 0 {
+			fIdx := activeFuselageIndexFor(cur, sel)
 			f := cur.Geometry.Fuselages[fIdx]
 			if len(f.Sections) > 0 {
-				sIdx := c.ActiveStation
+				sIdx := activeStation
 				if sIdx < 0 || sIdx >= len(f.Sections) {
 					sIdx = len(f.Sections) / 2
 				}
@@ -485,7 +489,7 @@ func (c *Controller) RebuildScene() {
 				gizmo = &scene.GizmoState{
 					Visible:    true,
 					Origin:     math3d.Vec3{X: f.OriginCAD.X + sec.StationX, Y: f.OriginCAD.Y, Z: f.OriginCAD.Z + sec.CenterZ},
-					ActiveAxis: c.ActiveGizmoAxis,
+					ActiveAxis: activeGizmoAxis,
 					Mode:       gizmoMode,
 				}
 				stationLoops = scene.BuildAllFuselageStationLoops(f, 32)
@@ -507,11 +511,11 @@ func (c *Controller) RebuildScene() {
 				gizmo = &scene.GizmoState{
 					Visible:    true,
 					Origin:     origin,
-					ActiveAxis: c.ActiveGizmoAxis,
+					ActiveAxis: activeGizmoAxis,
 					Mode:       gizmoMode,
 				}
 				if len(f.Sections) > 0 {
-					sIdx := c.ActiveStation
+					sIdx := activeStation
 					if sIdx < 0 || sIdx >= len(f.Sections) {
 						sIdx = len(f.Sections) / 2
 					}
@@ -529,7 +533,7 @@ func (c *Controller) RebuildScene() {
 				gizmo = &scene.GizmoState{
 					Visible:    true,
 					Origin:     origin,
-					ActiveAxis: c.ActiveGizmoAxis,
+					ActiveAxis: activeGizmoAxis,
 					Mode:       gizmoMode,
 				}
 				if len(w.Sections) >= 2 {

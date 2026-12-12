@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // RiskClass classifies a tool's side-effect profile for IDE approval & MCP annotations.
@@ -53,16 +54,20 @@ func makeAnnotations(risk RiskClass) ToolAnnotations {
 //go:embed data/tools.json
 var toolsJSON []byte
 
-// ToolSchemaRegistry returns the complete, deterministically ordered registry of
-// all Aperture MCP tools with full JSON Schemas and SI x-unit annotations,
-// decoded from the embedded data/tools.json catalog.
-func ToolSchemaRegistry() []ToolDescriptor {
+var loadToolSchemaRegistry = sync.OnceValue(func() []ToolDescriptor {
 	reg, err := decodeToolSpecs(toolsJSON)
 	if err != nil {
 		panic(fmt.Sprintf("mcp: invalid data/tools.json: %v", err))
 	}
 	sort.Slice(reg, func(i, j int) bool { return reg[i].Name < reg[j].Name })
 	return reg
+})
+
+// ToolSchemaRegistry returns the complete, deterministically ordered registry of
+// all Aperture MCP tools with full JSON Schemas and SI x-unit annotations,
+// decoded from the embedded data/tools.json catalog.
+func ToolSchemaRegistry() []ToolDescriptor {
+	return append([]ToolDescriptor(nil), loadToolSchemaRegistry()...)
 }
 
 // ValidateToolArgs checks required fields and basic JSON Schema types against a ToolDescriptor.
