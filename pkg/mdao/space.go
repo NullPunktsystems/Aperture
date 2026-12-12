@@ -13,43 +13,19 @@ import (
 	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	coremdao "github.com/NullPunktsystems/Gongjang-core/pkg/mdao"
 )
 
 // VarType classifies an optimization variable.
-type VarType uint8
+type VarType = coremdao.VarType
 
 const (
-	VarContinuous VarType = iota
-	VarInteger
+	VarContinuous = coremdao.VarContinuous
+	VarInteger    = coremdao.VarInteger
 )
 
 // Variable defines one bounded design variable mapped to a field in AircraftModel.
-type Variable struct {
-	Name    string  `json:"name"`
-	Path    string  `json:"path"`
-	Type    VarType `json:"type"`
-	Min     float64 `json:"min"`
-	Max     float64 `json:"max"`
-	Unit    string  `json:"unit,omitempty"`
-	Nominal float64 `json:"nominal,omitempty"`
-}
-
-// Clamp enforces bounds and integer rounding if VarInteger.
-func (v Variable) Clamp(val float64) float64 {
-	if math.IsNaN(val) {
-		val = v.Min
-	}
-	if val < v.Min {
-		val = v.Min
-	}
-	if val > v.Max {
-		val = v.Max
-	}
-	if v.Type == VarInteger {
-		val = math.Round(val)
-	}
-	return val
-}
+type Variable = coremdao.Variable
 
 // DesignSpace holds the bounded design variables and maps normalized u in [0,1]^D
 // to physical values x and immutable *model.AircraftModel snapshots.
@@ -59,69 +35,28 @@ type DesignSpace struct {
 
 // NewDesignSpace validates variable definitions and returns a DesignSpace.
 func NewDesignSpace(vars []Variable) (*DesignSpace, error) {
-	if len(vars) == 0 {
-		return nil, errors.New("mdao: design space must have at least one variable")
+	cds, err := coremdao.NewDesignSpace(vars)
+	if err != nil {
+		return nil, err
 	}
-	seen := make(map[string]struct{}, len(vars))
-	cp := make([]Variable, len(vars))
-	for i, v := range vars {
-		if v.Name == "" {
-			v.Name = v.Path
-		}
-		if v.Name == "" {
-			return nil, fmt.Errorf("mdao: variable %d has empty name and path", i)
-		}
-		if _, dup := seen[v.Name]; dup {
-			return nil, fmt.Errorf("mdao: duplicate variable name %q", v.Name)
-		}
-		seen[v.Name] = struct{}{}
-		if math.IsNaN(v.Min) || math.IsNaN(v.Max) || v.Max <= v.Min {
-			return nil, fmt.Errorf("mdao: variable %q invalid bounds [%g, %g]", v.Name, v.Min, v.Max)
-		}
-		cp[i] = v
+	return &DesignSpace{Variables: cds.Variables}, nil
+}
+
+func (ds *DesignSpace) toCore() *coremdao.DesignSpace {
+	if ds == nil {
+		return nil
 	}
-	return &DesignSpace{Variables: cp}, nil
+	return &coremdao.DesignSpace{Variables: ds.Variables}
 }
 
 // Dim returns the dimensionality D of the design space.
-func (ds *DesignSpace) Dim() int { return len(ds.Variables) }
+func (ds *DesignSpace) Dim() int { return ds.toCore().Dim() }
 
 // Denormalize maps u in [0,1]^D to physical design vector x.
-func (ds *DesignSpace) Denormalize(u []float64) []float64 {
-	x := make([]float64, len(ds.Variables))
-	for i, v := range ds.Variables {
-		ui := 0.5
-		if i < len(u) {
-			ui = u[i]
-		}
-		if ui < 0 {
-			ui = 0
-		} else if ui > 1 {
-			ui = 1
-		}
-		x[i] = v.Clamp(v.Min + ui*(v.Max-v.Min))
-	}
-	return x
-}
+func (ds *DesignSpace) Denormalize(u []float64) []float64 { return ds.toCore().Denormalize(u) }
 
 // Normalize maps physical design vector x to u in [0,1]^D.
-func (ds *DesignSpace) Normalize(x []float64) []float64 {
-	u := make([]float64, len(ds.Variables))
-	for i, v := range ds.Variables {
-		xi := v.Nominal
-		if i < len(x) {
-			xi = x[i]
-		}
-		ui := (xi - v.Min) / (v.Max - v.Min)
-		if ui < 0 {
-			ui = 0
-		} else if ui > 1 {
-			ui = 1
-		}
-		u[i] = ui
-	}
-	return u
-}
+func (ds *DesignSpace) Normalize(x []float64) []float64 { return ds.toCore().Normalize(x) }
 
 // ApplyToModel clones base and applies all design variables in physical vector x
 // using deterministic ParameterPath lenses, returning a finalized AircraftModel.

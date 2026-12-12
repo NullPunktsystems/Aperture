@@ -1,10 +1,11 @@
 package neural
 
 import (
-	"fmt"
 	"math"
 	"sync"
 	"time"
+
+	corefleet "github.com/NullPunktsystems/Gongjang-core/pkg/neural/fleet"
 )
 
 // CopilotModelID identifies one of Aperture's 5 Always-On Airframe Neural Copilots.
@@ -18,19 +19,12 @@ const (
 	CopilotBayCritic        CopilotModelID = "bay_packaging_critic_v1"
 )
 
-type copilotSpec struct {
-	id       CopilotModelID
-	filename string
-	inDim    int
-	outDim   int
-}
-
-var canonicalCopilotSpecs = []copilotSpec{
-	{id: CopilotBugDoctor, filename: "airframe_bug_doctor_v1.json.gz", inDim: 12, outDim: 8},
-	{id: CopilotStabilityAdvisor, filename: "stability_trim_advisor_v1.json.gz", inDim: 10, outDim: 5},
-	{id: CopilotStealthAdvisor, filename: "stealth_rcs_advisor_v1.json.gz", inDim: 10, outDim: 5},
-	{id: CopilotFlutterOracle, filename: "structural_flutter_oracle_v1.json.gz", inDim: 10, outDim: 3},
-	{id: CopilotBayCritic, filename: "bay_packaging_critic_v1.json.gz", inDim: 10, outDim: 4},
+var canonicalCopilotSpecs = []corefleet.ModelSpec{
+	{ID: corefleet.ModelID(CopilotBugDoctor), Domain: "bug_doctor", Filename: "airframe_bug_doctor_v1.json.gz", InputDim: 12, OutputDim: 8},
+	{ID: corefleet.ModelID(CopilotStabilityAdvisor), Domain: "stability_trim", Filename: "stability_trim_advisor_v1.json.gz", InputDim: 10, OutputDim: 5},
+	{ID: corefleet.ModelID(CopilotStealthAdvisor), Domain: "stealth_rcs", Filename: "stealth_rcs_advisor_v1.json.gz", InputDim: 10, OutputDim: 5},
+	{ID: corefleet.ModelID(CopilotFlutterOracle), Domain: "structural_flutter", Filename: "structural_flutter_oracle_v1.json.gz", InputDim: 10, OutputDim: 3},
+	{ID: corefleet.ModelID(CopilotBayCritic), Domain: "bay_packaging", Filename: "bay_packaging_critic_v1.json.gz", InputDim: 10, OutputDim: 4},
 }
 
 // BugDoctorInput holds the 12 features for airframe_bug_doctor_v1.
@@ -211,11 +205,10 @@ type AirframeCopilotReport struct {
 	LatencyMicros       float64              `json:"latency_micros"`
 }
 
-// CopilotFleet manages Aperture's 5 Always-On Airframe Neural Copilots.
+// CopilotFleet manages Aperture's 5 Always-On Airframe Neural Copilots,
+// backed by Gongjang-core/pkg/neural/fleet.
 type CopilotFleet struct {
-	mu     sync.RWMutex
-	models map[CopilotModelID]*ResNetEnsemble
-	slots  map[CopilotModelID]*lazyModelSlot
+	fleet *corefleet.Fleet
 }
 
 var (
@@ -233,105 +226,40 @@ func DefaultCopilotFleet() *CopilotFleet {
 
 // NewCopilotFleet creates a new CopilotFleet wired to embedded weights/*.json.gz.
 func NewCopilotFleet() *CopilotFleet {
-	slots := make(map[CopilotModelID]*lazyModelSlot, len(canonicalCopilotSpecs))
-	for _, sp := range canonicalCopilotSpecs {
-		slots[sp.id] = &lazyModelSlot{filename: sp.filename}
-	}
 	return &CopilotFleet{
-		models: make(map[CopilotModelID]*ResNetEnsemble, len(canonicalCopilotSpecs)),
-		slots:  slots,
+		fleet: corefleet.NewFromFS(pretrainedFS, "weights", canonicalCopilotSpecs...),
 	}
 }
 
 // Register installs or replaces a trained ResNetEnsemble for a copilot model ID.
 func (f *CopilotFleet) Register(id CopilotModelID, ens *ResNetEnsemble) error {
-	if ens == nil {
-		return fmt.Errorf("neural: cannot register nil copilot ensemble for %q", id)
+	if f.fleet == nil {
+		f.fleet = corefleet.NewFromFS(pretrainedFS, "weights", canonicalCopilotSpecs...)
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.models == nil {
-		f.models = make(map[CopilotModelID]*ResNetEnsemble, len(canonicalCopilotSpecs))
-	}
-	f.models[id] = ens
-	return nil
+	return f.fleet.Register(corefleet.ModelID(id), ens)
 }
 
 // Model returns the loaded ResNetEnsemble for id or ErrNotTrained if absent.
 func (f *CopilotFleet) Model(id CopilotModelID) (*ResNetEnsemble, error) {
-	f.mu.RLock()
-	ens, ok := f.models[id]
-	slot := f.slots[id]
-	f.mu.RUnlock()
-	if ok && ens != nil {
-		return ens, nil
+	if f.fleet == nil {
+		return nil, ErrNotTrained
 	}
-	if slot == nil {
-		return nil, fmt.Errorf("%w: %s", ErrNotTrained, id)
-	}
-	loaded, err := slot.load()
-	if err != nil || loaded == nil {
-		return nil, fmt.Errorf("%w: %s", ErrNotTrained, id)
-	}
-	return loaded, nil
+	return f.fleet.Model(corefleet.ModelID(id))
 }
 
 // Warm loads all 5 embedded copilot checkpoints concurrently.
 func (f *CopilotFleet) Warm() {
-	var wg sync.WaitGroup
-	for _, sp := range canonicalCopilotSpecs {
-		f.mu.RLock()
-		_, overridden := f.models[sp.id]
-		slot := f.slots[sp.id]
-		f.mu.RUnlock()
-		if overridden || slot == nil {
-			continue
-		}
-		wg.Add(1)
-		go func(ls *lazyModelSlot) {
-			defer wg.Done()
-			_, _ = ls.load()
-		}(slot)
+	if f.fleet != nil {
+		f.fleet.Warm()
 	}
-	wg.Wait()
 }
 
 // Status returns load state and validation metrics for all 5 copilot models.
 func (f *CopilotFleet) Status() []ModelStatus {
-	f.Warm()
-	f.mu.RLock()
-	defer f.mu.RUnlock()
-
-	out := make([]ModelStatus, 0, len(canonicalCopilotSpecs))
-	for _, sp := range canonicalCopilotSpecs {
-		st := ModelStatus{
-			ID:        ModelID(sp.id),
-			Filename:  sp.filename,
-			InputDim:  sp.inDim,
-			OutputDim: sp.outDim,
-		}
-		ens := f.models[sp.id]
-		if ens == nil {
-			if slot := f.slots[sp.id]; slot != nil {
-				ens = slot.ens
-			}
-		}
-		if ens != nil {
-			ck := &ens.Checkpoint
-			st.Loaded = true
-			st.Name = ck.Name
-			st.Version = ck.Version
-			st.TrainedOnGPU = ck.TrainedOnGPU
-			st.NumSamples = ck.NumSamples
-			st.ValR2 = ck.ValR2
-			st.ValMAE = ck.ValMAE
-			st.Coverage95 = ck.Coverage95
-			st.InputDim = len(ck.InputNames)
-			st.OutputDim = len(ck.OutputNames)
-		}
-		out = append(out, st)
+	if f.fleet == nil {
+		return nil
 	}
-	return out
+	return f.fleet.Status()
 }
 
 // EvaluateAirframeCopilot runs all 5 Always-On Airframe Neural Copilots using

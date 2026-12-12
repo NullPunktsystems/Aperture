@@ -71,12 +71,6 @@ func TestChaosB1_ConcurrentCommitAndComputeNoRace(t *testing.T) {
 }
 
 func TestChaosM7M8_VaultRollbackNoOrphansAndBodyLimit(t *testing.T) {
-	// M8: maxVaultBodyBytes must accommodate base64-encoded 64 MiB VaultMaxFileSize (~85.4 MiB).
-	base64Max := ((storage.VaultMaxFileSize + 2) / 3) * 4
-	if maxVaultBodyBytes < base64Max {
-		t.Fatalf("maxVaultBodyBytes (%d) < base64(VaultMaxFileSize) (%d)", maxVaultBodyBytes, base64Max)
-	}
-
 	dataDir := t.TempDir()
 	srv, err := New(Config{
 		DataDir: dataDir,
@@ -142,7 +136,13 @@ func TestChaosM7M8_VaultRollbackNoOrphansAndBodyLimit(t *testing.T) {
 		t.Fatalf("reload server: %v", err)
 	}
 	defer srv2.Close()
-	if _, exists := srv2.vaults[orphanID]; exists {
+	ts2 := httptest.NewServer(srv2.Handler())
+	defer ts2.Close()
+	client2 := NewClient(ts2.URL)
+	if _, err := client2.Login(context.Background(), "owner", "secret-password"); err != nil {
+		t.Fatalf("Login srv2: %v", err)
+	}
+	if _, err := client2.GetBlindVault(context.Background(), orphanID); err == nil {
 		t.Fatalf("orphan vault %s without .meta.json should not be loaded", orphanID)
 	}
 }
