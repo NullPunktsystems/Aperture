@@ -68,10 +68,12 @@ type WorkstationViewportState struct {
 	AngleSnapDeg    float64 // 1, 5, 15, 45 (0 -> default 15)
 	AttachSnapNodes bool
 
-	// Interactive 2-Point 3D Ruler (MSR rail tool)
+	// Interactive 2-Point 3D Ruler / Caliper (MSR rail tool)
 	RulerActive bool
 	RulerP0     math3d.Vec3
 	RulerP1     math3d.Vec3
+	RulerLabelA string
+	RulerLabelB string
 	RulerHasP0  bool
 	RulerHasP1  bool
 
@@ -317,6 +319,61 @@ func (c *Controller) ResolvePartInspectInfo() PartInspectInfo {
 		}
 	}
 	return PartInspectInfo{}
+}
+
+// InspectPartByID resolves engineering inspection details (name and 3D pivot)
+// for a specific component or hardware ID without mutating selection state.
+func (c *Controller) InspectPartByID(compID uint32, hwID string) PartInspectInfo {
+	if c == nil {
+		return PartInspectInfo{}
+	}
+	if hwID != "" {
+		if info := c.inspectHardwareItem(hwID, false); info.Valid {
+			return info
+		}
+	}
+	if compID > 0 {
+		if info := c.inspectComponent(compID, false); info.Valid {
+			return info
+		}
+	}
+	return PartInspectInfo{}
+}
+
+// ToggleMeasureTool toggles the interactive 3D Measure / Caliper mode on or off.
+func (c *Controller) ToggleMeasureTool() bool {
+	if c == nil {
+		return false
+	}
+	active := !(c.Viewport.RulerActive || c.ActiveTool == "measure")
+	c.Viewport.RulerActive = active
+	if active {
+		c.ActiveTool = "measure"
+		c.SetRailTool("measure")
+		c.LogConsole("CALIPER", "3D Measure mode active: select two parts or 3D points")
+	} else {
+		c.ClearMeasureTool()
+		if c.ActiveTool == "measure" {
+			c.ActiveTool = "select"
+		}
+		c.SetRailTool("select")
+	}
+	c.MarkDirty(DirtyLayout | DirtyCamera)
+	return active
+}
+
+// ClearMeasureTool resets the active 3D caliper measurement endpoints.
+func (c *Controller) ClearMeasureTool() {
+	if c == nil {
+		return
+	}
+	c.Viewport.RulerHasP0 = false
+	c.Viewport.RulerHasP1 = false
+	c.Viewport.RulerP0 = math3d.Vec3{}
+	c.Viewport.RulerP1 = math3d.Vec3{}
+	c.Viewport.RulerLabelA = ""
+	c.Viewport.RulerLabelB = ""
+	c.MarkDirty(DirtyLayout | DirtyCamera)
 }
 
 func (c *Controller) inspectHardwareItem(hwID string, isHover bool) PartInspectInfo {

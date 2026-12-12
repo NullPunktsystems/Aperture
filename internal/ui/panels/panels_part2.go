@@ -131,18 +131,15 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 						p.marqueeStart = pe.Position
 						p.marqueeEnd = pe.Position
 					} else if p.ctrl.Viewport.RulerActive || p.ctrl.ActiveTool == "measure" {
-						if pt3, ok := unprojectScreenToPlaneZ(p.ctrl.Camera, pe.Position, physW, physH, p.ctrl.Camera.Target.Z); ok {
-							vp := &p.ctrl.Viewport
-							vp.RulerActive = true
-							if !vp.RulerHasP0 || vp.RulerHasP1 {
-								vp.RulerP0 = pt3
-								vp.RulerHasP0 = true
-								vp.RulerHasP1 = false
-							} else {
-								vp.RulerP1 = pt3
-								vp.RulerHasP1 = true
-							}
-							p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
+						compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
+						if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
+							compID = 0
+						}
+						if compID != 0 {
+							hwID := p.ctrl.ResolveHardwareIDByCompID(compID)
+							MeasurePickPart(p.ctrl, compID, hwID, th.Units)
+						} else if pt3, ok := unprojectScreenToPlaneZ(p.ctrl.Camera, pe.Position, physW, physH, p.ctrl.Camera.Target.Z); ok {
+							MeasurePickPoint(p.ctrl, pt3, "", th.Units)
 						}
 					} else if p.ctrl.Viewport.EditWingNodes && p.tryBeginWingNodeDrag(pe.Position, physW, physH) {
 						// Wing 3D node drag started

@@ -157,6 +157,8 @@ func (s *ideShell) isCommandChecked(cmdID string) bool {
 		return exp
 	case "toggle_right_dock":
 		return s.ctrl.ShowRightDock
+	case "tool_measure":
+		return s.ctrl.Viewport.RulerActive || s.ctrl.ActiveTool == "measure"
 	case "load_arrow_x1":
 		return s.ctrl.ActiveRefID == "arrow-x1"
 	case "load_5thgen":
@@ -312,7 +314,7 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 	case "tool_rotate":
 		s.ctrl.SetRailTool("rotate")
 	case "tool_measure":
-		s.ctrl.SetRailTool("measure")
+		s.ctrl.ToggleMeasureTool()
 	case "tool_section":
 		s.ctrl.SetRailTool("section")
 	case "tool_comment":
@@ -673,6 +675,7 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 			key.Filter{Name: key.NameTab},
 			key.Filter{Name: "G"},
 			key.Filter{Name: "R"},
+			key.Filter{Name: "M"},
 			key.Filter{Name: key.NameDeleteForward},
 			key.Filter{Name: key.NameDeleteBackward},
 			key.Filter{Name: "F"},
@@ -764,6 +767,10 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
 					s.ctrl.SetGizmoTool("rotate")
 				}
+			case "M":
+				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+					s.dispatchCommand("tool_measure")
+				}
 			case key.NameUpArrow:
 				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
 					s.ctrl.StepActiveStation(-1)
@@ -803,6 +810,8 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 			case key.NameEscape:
 				if s.pluginsModalOpen {
 					s.pluginsModalOpen = false
+				} else if s.ctrl.Viewport.RulerActive || s.ctrl.ActiveTool == "measure" {
+					s.ctrl.ToggleMeasureTool()
 				} else if s.openMenuIdx >= 0 || s.aircraftPickerOpen {
 					s.openMenuIdx = -1
 					s.aircraftPickerOpen = false

@@ -164,13 +164,14 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 	}
 	if !flightHUDActive {
 		p.layoutPartInspectHUD(gtx, th, pal, physW, physH)
+		p.layoutMeasureOverlayStrip(gtx, th, physW, physH)
 		aspect := float64(physW) / float64(max(1, physH))
 		vp := &p.ctrl.Viewport
 		p.ov.hud.Layout(gtx, th, coreoverlays.OverlayState{
 			Camera:          cam,
 			ShowOriginTriad: p.isSceneEmpty(),
 			Ruler: coreoverlays.RulerState{
-				Active: vp.RulerActive || p.ctrl.ActiveTool == "measure",
+				Active: (vp.RulerActive || p.ctrl.ActiveTool == "measure") && vp.RulerHasP0 && vp.RulerHasP1,
 				HasA:   vp.RulerHasP0,
 				HasB:   vp.RulerHasP1,
 				PointA: vp.RulerP0,
