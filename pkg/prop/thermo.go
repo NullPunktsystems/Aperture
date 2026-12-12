@@ -70,10 +70,10 @@ func evalPolyS0(c nasaPoly7, t float64) float64 {
 }
 
 func clampTemp(t float64) float64 {
-	if t < 150.0 {
+	if math.IsNaN(t) || math.IsInf(t, -1) || t < 150.0 {
 		return 150.0
 	}
-	if t > 3500.0 {
+	if math.IsInf(t, 1) || t > 3500.0 {
 		return 3500.0
 	}
 	return t
@@ -81,7 +81,7 @@ func clampTemp(t float64) float64 {
 
 // GasR returns the specific gas constant R(f) [J/(kg*K)] for air + fuel-air ratio f.
 func GasR(f float64, fuel FuelSpec) float64 {
-	if f <= 0 {
+	if math.IsNaN(f) || math.IsInf(f, -1) || f <= 0 {
 		return rAirDry
 	}
 	rProd := fuel.RProd
@@ -105,7 +105,7 @@ func GasCp(t, f float64, fuel FuelSpec) float64 {
 		cProd = prodHigh
 	}
 	cpAir := rAirDry * evalPolyCp(cAir, t)
-	if f <= 0 {
+	if math.IsNaN(f) || math.IsInf(f, -1) || f <= 0 {
 		return cpAir
 	}
 	phi := f / math.Max(fuel.FSt, 1e-4)
@@ -124,6 +124,9 @@ func GasCp(t, f float64, fuel FuelSpec) float64 {
 func GasGamma(t, f float64, fuel FuelSpec) float64 {
 	cp := GasCp(t, f, fuel)
 	r := GasR(f, fuel)
+	if cp <= r+1e-6 {
+		return 1.4
+	}
 	return cp / (cp - r)
 }
 
@@ -143,7 +146,7 @@ func GasEnthalpy(t, f float64, fuel FuelSpec) float64 {
 		h1000High := rAirDry * (evalPolyH(airHigh, 1000.0) - evalPolyH(airLow, tRef))
 		hAir += (h1000Low - h1000High)
 	}
-	if f <= 0 {
+	if math.IsNaN(f) || math.IsInf(f, -1) || f <= 0 {
 		return hAir
 	}
 	phi := f / math.Max(fuel.FSt, 1e-4)
@@ -176,7 +179,7 @@ func GasEntropy0(t, f float64, fuel FuelSpec) float64 {
 	if t > 1000.0 {
 		sAir += rAirDry * (evalPolyS0(airLow, 1000.0) - evalPolyS0(airHigh, 1000.0))
 	}
-	if f <= 0 {
+	if math.IsNaN(f) || math.IsInf(f, -1) || f <= 0 {
 		return sAir
 	}
 	phi := f / math.Max(fuel.FSt, 1e-4)
@@ -224,8 +227,9 @@ func TempFromEntropy0(sTarget, f float64, fuel FuelSpec, tGuess float64) float64
 
 // IsentropicTemp computes T2s for an isentropic pressure ratio pi = P2/P1.
 func IsentropicTemp(t1, pi, f float64, fuel FuelSpec) float64 {
-	if pi <= 0 {
-		return clampTemp(t1)
+	t1 = clampTemp(t1)
+	if math.IsNaN(pi) || math.IsInf(pi, 0) || pi <= 0 {
+		return t1
 	}
 	r := GasR(f, fuel)
 	s2 := GasEntropy0(t1, f, fuel) + r*math.Log(pi)
@@ -236,7 +240,11 @@ func IsentropicTemp(t1, pi, f float64, fuel FuelSpec) float64 {
 
 // TotalFromStatic computes stagnation (Tt, Pt) from static (Ts, Ps, Mach, f).
 func TotalFromStatic(ts, ps, mach, f float64, fuel FuelSpec) (tt, pt float64) {
-	if mach <= 0 {
+	ts = clampTemp(ts)
+	if math.IsNaN(ps) || math.IsInf(ps, 0) || ps < 0 {
+		ps = 0
+	}
+	if math.IsNaN(mach) || math.IsInf(mach, 0) || mach <= 0 {
 		return ts, ps
 	}
 	r := GasR(f, fuel)
@@ -251,13 +259,17 @@ func TotalFromStatic(ts, ps, mach, f float64, fuel FuelSpec) (tt, pt float64) {
 
 // StaticFromTotalMach computes static (Ts, Ps, velocity) from (Tt, Pt, Mach, f).
 func StaticFromTotalMach(tt, pt, mach, f float64, fuel FuelSpec) (ts, ps, vel float64) {
-	if mach <= 0 {
+	tt = clampTemp(tt)
+	if math.IsNaN(pt) || math.IsInf(pt, 0) || pt < 0 {
+		pt = 0
+	}
+	if math.IsNaN(mach) || math.IsInf(mach, 0) || mach <= 0 {
 		return tt, pt, 0
 	}
 	r := GasR(f, fuel)
 	ht := GasEnthalpy(tt, f, fuel)
 	g0 := GasGamma(tt, f, fuel)
-	ts = tt / (1.0 + 0.5*(g0-1.0)*mach*mach)
+	ts = clampTemp(tt / (1.0 + 0.5*(g0-1.0)*mach*mach))
 	for i := 0; i < 15; i++ {
 		g := GasGamma(ts, f, fuel)
 		hs := GasEnthalpy(ts, f, fuel)

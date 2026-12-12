@@ -128,8 +128,17 @@ func NewAeroDB(ref aero.RefGeometry, machAxis, alphaAxis, betaAxis, baseSlab []f
 // Lookup evaluates total aerodynamic coefficients and hinge moments into out
 // with ZERO heap allocations (< 2 us target).
 func (db *AeroDB) Lookup(in *AeroQuery, out *AeroCoeffs) error {
-	if db == nil || len(db.BaseSlab) == 0 {
+	if db == nil || in == nil || out == nil || len(db.BaseSlab) == 0 {
 		return errors.New("db: empty AeroDB")
+	}
+	nM, nA, nB := len(db.MachAxis), len(db.AlphaAxis), len(db.BetaAxis)
+	if nM == 0 || nA == 0 || nB == 0 || len(db.BaseSlab) < nM*nA*nB*6 {
+		return errors.New("db: invalid AeroDB tensor dimensions")
+	}
+	for _, v := range []float64{in.Mach, in.Alpha, in.Beta, in.PHat, in.QHat, in.RHat, in.AlphaDotHat, in.BetaDotHat, in.HeightAGL} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return errors.New("db: non-finite AeroQuery input")
+		}
 	}
 	var flags uint32
 
@@ -140,8 +149,6 @@ func (db *AeroDB) Lookup(in *AeroQuery, out *AeroCoeffs) error {
 		flags |= aero.AeroFlagExtrapolated
 	}
 
-	nA := len(db.AlphaAxis)
-	nB := len(db.BetaAxis)
 	slab := db.BaseSlab
 
 	// Trilinear interpolation over 8 corners for all 6 channels in one register-friendly loop
@@ -420,8 +427,8 @@ func bracketAxis(ax []float64, x float64) (i0, i1 int, t float64, clamped bool) 
 	if n <= 1 {
 		return 0, 0, 0, false
 	}
-	if x <= ax[0] {
-		return 0, 0, 0, x < ax[0]
+	if math.IsNaN(x) || x <= ax[0] {
+		return 0, 0, 0, math.IsNaN(x) || x < ax[0]
 	}
 	if x >= ax[n-1] {
 		return n - 1, n - 1, 0, x > ax[n-1]
@@ -435,7 +442,11 @@ func bracketAxis(ax []float64, x float64) (i0, i1 int, t float64, clamped bool) 
 			hi = mid
 		}
 	}
-	return lo, hi, (x - ax[lo]) / (ax[hi] - ax[lo]), false
+	denom := ax[hi] - ax[lo]
+	if denom <= 0 {
+		return lo, lo, 0, false
+	}
+	return lo, hi, (x - ax[lo]) / denom, false
 }
 
 func interp1(arr []float64, i0, i1 int, t float64) float64 {

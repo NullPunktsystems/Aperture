@@ -36,6 +36,17 @@ type TransonicResult struct {
 // EvaluateTransonic computes Korn M_dd, Lock fourth-power wave drag rise, AC shift,
 // and buffet boundary for a swept wing at (mach, cl).
 func EvaluateTransonic(mach, cl, tc, sweepQuarterC float64, supercritical bool) TransonicResult {
+	for _, v := range []float64{mach, cl, tc, sweepQuarterC} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return TransonicResult{}
+		}
+	}
+	if mach < 0 {
+		mach = 0
+	}
+	if tc < 0 {
+		tc = 0
+	}
 	kappaA := 0.87
 	if supercritical {
 		kappaA = 0.95
@@ -129,19 +140,7 @@ func ObliqueShock(m1, theta float64) (ObliqueShockResult, error) {
 	// Golden section search for maximum deflection betaMax
 	lo, hi := mu+1e-7, 0.5*math.Pi-1e-7
 	const phi = 0.6180339887498949
-	for i := 0; i < 45; i++ {
-		b1 := hi - phi*(hi-lo)
-		b2 := lo + phi*(hi-lo)
-		if thetaOfBeta(b1) < thetaOfBeta(b2) {
-			lo = b1
-		} else {
-			hi = b2
-		}
-	}
-	betaMax := 0.5 * (lo + hi)
-	thetaMax := thetaOfBeta(betaMax)
-	if theta > thetaMax {
-		// Detached bow shock: return normal shock state with Detached=true
+	detachedNormal := func() ObliqueShockResult {
 		m12 := m1 * m1
 		p2p1 := 1.0 + (2.0*gamma/(gamma+1.0))*(m12-1.0)
 		m2 := math.Sqrt((1.0 + 0.5*(gamma-1.0)*m12) / (gamma*m12 - 0.5*(gamma-1.0)))
@@ -155,7 +154,25 @@ func ObliqueShock(m1, theta float64) (ObliqueShockResult, error) {
 			T2OverT1: t2t1,
 			Pt2Over1: pt2pt1,
 			Detached: true,
-		}, nil
+		}
+	}
+	if lo >= hi {
+		return detachedNormal(), nil
+	}
+	for i := 0; i < 45; i++ {
+		b1 := hi - phi*(hi-lo)
+		b2 := lo + phi*(hi-lo)
+		if thetaOfBeta(b1) < thetaOfBeta(b2) {
+			lo = b1
+		} else {
+			hi = b2
+		}
+	}
+	betaMax := 0.5 * (lo + hi)
+	thetaMax := thetaOfBeta(betaMax)
+	if theta > thetaMax {
+		// Detached bow shock: return normal shock state with Detached=true
+		return detachedNormal(), nil
 	}
 
 	// Bracketed Newton-bisection on [mu, betaMax] for weak shock solution to < 1e-13
@@ -187,7 +204,7 @@ func ObliqueShock(m1, theta float64) (ObliqueShockResult, error) {
 	rho2rho1 := ((gamma + 1.0) * mn12) / (2.0 + (gamma-1.0)*mn12)
 	t2t1 := p2p1 / rho2rho1
 	mn2 := math.Sqrt((1.0 + 0.5*(gamma-1.0)*mn12) / (gamma*mn12 - 0.5*(gamma-1.0)))
-	m2 := mn2 / math.Sin(beta-theta)
+	m2 := mn2 / math.Max(1e-9, math.Sin(beta-theta))
 	pt2pt1 := math.Pow(rho2rho1, gamma/(gamma-1.0)) * math.Pow(1.0/p2p1, 1.0/(gamma-1.0))
 
 	return ObliqueShockResult{
@@ -507,6 +524,11 @@ type PolhamusResult struct {
 // PolhamusVortexLift computes slender-delta / LERX leading-edge suction vortex lift
 // with Wentz-Kohlman breakdown roll-off.
 func PolhamusVortexLift(alpha, kp, kv, sweepLE float64) PolhamusResult {
+	for _, v := range []float64{alpha, kp, kv, sweepLE} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return PolhamusResult{}
+		}
+	}
 	// Wentz-Kohlman empirical breakdown onset angle (rad) vs LE sweep (50..75 deg)
 	degLE := sweepLE * 180.0 / math.Pi
 	degBD := 12.0 + math.Max(0, math.Min(30.0, (degLE-50.0)*1.05))
@@ -544,6 +566,15 @@ func PolhamusVortexLift(alpha, kp, kv, sweepLE float64) PolhamusResult {
 // ViternaPostStall smoothly blends attached aerodynamic (cl, cd) into flat-plate
 // crossflow aerodynamics across [-180 deg, +180 deg] for 6-DOF spin/departure continuity.
 func ViternaPostStall(alpha, alphaStall, clStall, cdStall, ar float64) (cl, cd float64) {
+	if math.IsNaN(clStall) || math.IsInf(clStall, 0) {
+		clStall = 0
+	}
+	if math.IsNaN(cdStall) || math.IsInf(cdStall, 0) {
+		cdStall = 0
+	}
+	if math.IsNaN(ar) || math.IsInf(ar, 0) || ar < 0 {
+		ar = 0
+	}
 	if math.IsNaN(alpha) || math.IsInf(alpha, 0) || math.IsNaN(alphaStall) || math.IsInf(alphaStall, 0) {
 		return clStall, cdStall
 	}
@@ -591,6 +622,11 @@ func ViternaPostStall(alpha, alphaStall, clStall, cdStall, ar float64) (cl, cd f
 // DepartureMetrics computes fighter high-AoA dynamic directional stability (Cn_beta_dyn)
 // and Lateral Control Departure Parameter (LCDP).
 func DepartureMetrics(alpha, cnBeta, clBeta, cnDa, clDa, ixx, izz float64) (cnBetaDyn, lcdp float64) {
+	for _, v := range []float64{alpha, cnBeta, clBeta, cnDa, clDa, ixx, izz} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, 0
+		}
+	}
 	if ixx <= 0 {
 		ixx = 1.0
 	}

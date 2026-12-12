@@ -39,10 +39,16 @@ func MIL5008BRecovery(m0 float64) float64 {
 
 // NormalShockRecovery returns total pressure ratio Pt2/Pt1 across a normal shock at Mach m1.
 func NormalShockRecovery(m1, gamma float64) (piNS, m2 float64) {
+	if math.IsNaN(m1) || math.IsInf(m1, 0) {
+		return 1.0, 0
+	}
 	if m1 <= 1.0 {
-		return 1.0, m1
+		return 1.0, math.Max(0, m1)
 	}
 	g := gamma
+	if math.IsNaN(g) || math.IsInf(g, 0) || g <= 1.01 {
+		g = 1.4
+	}
 	m1sq := m1 * m1
 	t1 := ((g + 1.0) * m1sq) / ((g-1.0)*m1sq + 2.0)
 	t2 := (g + 1.0) / (2.0*g*m1sq - (g - 1.0))
@@ -55,11 +61,22 @@ func NormalShockRecovery(m1, gamma float64) (piNS, m2 float64) {
 // ObliqueShockWeak solves the weak oblique shock wave angle beta for deflection theta (rad)
 // at upstream Mach m1 and ratio of specific heats gamma. Returns (beta, m2, piObl, detached).
 func ObliqueShockWeak(m1, theta, gamma float64) (beta, m2, piObl float64, detached bool) {
-	if m1 <= 1.0 || theta <= 0 {
+	if math.IsNaN(m1) || math.IsInf(m1, 0) || math.IsNaN(theta) || math.IsInf(theta, 0) || m1 <= 1.0 || theta <= 0 {
+		if math.IsNaN(m1) || math.IsInf(m1, 0) || m1 < 0 {
+			m1 = 0
+		}
 		return 0.5 * math.Pi, m1, 1.0, false
 	}
 	mu := math.Asin(1.0 / m1)
 	g := gamma
+	if math.IsNaN(g) || math.IsInf(g, 0) || g <= 1.01 {
+		g = 1.4
+	}
+	lo, hi := mu+1e-6, 0.5*math.Pi-1e-6
+	if lo >= hi {
+		piNS, m2n := NormalShockRecovery(m1, g)
+		return 0.5 * math.Pi, m2n, piNS, true
+	}
 	thetaFn := func(b float64) float64 {
 		sb := math.Sin(b)
 		mn1sq := m1 * m1 * sb * sb
@@ -68,7 +85,6 @@ func ObliqueShockWeak(m1, theta, gamma float64) (beta, m2, piObl float64, detach
 		return math.Atan(num / den)
 	}
 	// Locate theta_max via golden-section search on [mu, pi/2].
-	lo, hi := mu+1e-6, 0.5*math.Pi-1e-6
 	const gr = 0.6180339887498949
 	a, b := lo, hi
 	for i := 0; i < 40; i++ {
@@ -186,6 +202,17 @@ type NozzleResult struct {
 
 // SolveNozzle computes nozzle expansion from (Tt7, Pt7, mDot, f) to ambient p0.
 func SolveNozzle(spec NozzleSpec, tt7, pt7, p0, mDot, f float64, fuel FuelSpec) NozzleResult {
+	for _, v := range []float64{tt7, pt7, p0, mDot, f} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return NozzleResult{}
+		}
+	}
+	if p0 < 0 {
+		p0 = 0
+	}
+	if mDot <= 0 || pt7 <= 0 || tt7 <= 0 {
+		return NozzleResult{Ts9: clampTemp(tt7), Ps9: p0}
+	}
 	cfg := spec.Cfg
 	if cfg <= 0 {
 		cfg = 0.98
@@ -273,7 +300,12 @@ func SolveNozzle(spec NozzleSpec, tt7, pt7, p0, mDot, f float64, fuel FuelSpec) 
 	for i := 0; i < 40; i++ {
 		mid := 0.5 * (lo + hi)
 		tsM, psM, vM := StaticFromTotalMach(tt7, pt9, mid, f, fuel)
-		arM := (mDot / ((psM / (r * tsM)) * vM)) / math.Max(a8, 1e-9)
+		denom := (psM / (r * tsM)) * vM
+		if denom <= 1e-12 || math.IsNaN(denom) {
+			hi = mid
+			continue
+		}
+		arM := (mDot / denom) / math.Max(a8, 1e-9)
 		if arM < targetAR {
 			lo = mid
 		} else {

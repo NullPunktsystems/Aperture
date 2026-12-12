@@ -104,7 +104,13 @@ func FitKriging(x [][]float64, y []float64, lengthScales []float64) (*Kriging, e
 	dim := len(x[0])
 	ls := make([]float64, dim)
 	if len(lengthScales) == dim {
-		copy(ls, lengthScales)
+		for d := 0; d < dim; d++ {
+			v := lengthScales[d]
+			if math.IsNaN(v) || math.IsInf(v, 0) || v <= 1e-12 {
+				v = 1.0
+			}
+			ls[d] = v
+		}
 	} else {
 		for d := 0; d < dim; d++ {
 			lo, hi := x[0][d], x[0][d]
@@ -153,6 +159,9 @@ func FitKriging(x [][]float64, y []float64, lengthScales []float64) (*Kriging, e
 	for i := 0; i < n; i++ {
 		oneRInvOne += rInvOne[i]
 		oneRInvY += rInvY[i]
+	}
+	if math.Abs(oneRInvOne) < 1e-15 {
+		return nil, errors.New("surrogate: degenerate Kriging correlation matrix")
 	}
 	mu := oneRInvY / oneRInvOne
 

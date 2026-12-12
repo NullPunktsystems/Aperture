@@ -90,7 +90,11 @@ func buildInviscidPanel(sec *aero.AirfoilSection) (*precomputedPanel, error) {
 	s := make([]float64, n)
 	leIdx := 0
 	minX := math.Inf(1)
+	maxX := math.Inf(-1)
 	for i, p := range pts {
+		if math.IsNaN(p.X) || math.IsInf(p.X, 0) || math.IsNaN(p.Y) || math.IsInf(p.Y, 0) {
+			return nil, errors.New("l1: non-finite airfoil coordinate")
+		}
 		x[i] = p.X
 		y[i] = p.Y
 		if i > 0 {
@@ -100,6 +104,12 @@ func buildInviscidPanel(sec *aero.AirfoilSection) (*precomputedPanel, error) {
 			minX = p.X
 			leIdx = i
 		}
+		if p.X > maxX {
+			maxX = p.X
+		}
+	}
+	if maxX-minX <= 1e-9 {
+		return nil, errors.New("l1: degenerate zero-chord airfoil section")
 	}
 
 	// Assemble (n+1) x (n+1) linear-vorticity streamfunction matrix:
@@ -247,6 +257,9 @@ func SolvePolar(ctx context.Context, sec *aero.AirfoilSection, mach, re float64,
 	if cfg.ForcedTripLow <= 0 {
 		cfg.ForcedTripLow = 1.0
 	}
+	if math.IsNaN(mach) || math.IsInf(mach, 0) || math.IsNaN(re) || math.IsInf(re, 0) {
+		return nil, errors.New("l1: non-finite Mach or Reynolds number")
+	}
 	if mach < 0 {
 		mach = 0
 	}
@@ -267,6 +280,9 @@ func SolvePolar(ctx context.Context, sec *aero.AirfoilSection, mach, re float64,
 		if ctx != nil && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if math.IsNaN(alpha) || math.IsInf(alpha, 0) {
+			return nil, errors.New("l1: non-finite angle of attack")
+		}
 		pts[idx] = solveSingleAlpha(panel, alpha, mach, re, cfg)
 		if o.Progress != nil {
 			o.Progress(model.ProgressEvent{
@@ -284,8 +300,10 @@ func SolvePolar(ctx context.Context, sec *aero.AirfoilSection, mach, re float64,
 		Mach:      mach,
 		Re:        re,
 		Points:    pts,
-		CdMin:     math.Inf(1),
-		ClMax:     math.Inf(-1),
+	}
+	if len(pts) > 0 {
+		res.CdMin = math.Inf(1)
+		res.ClMax = math.Inf(-1)
 	}
 
 	// Fit linear Cl_alpha and alpha_0L near alpha in [-4 deg, +6 deg]
