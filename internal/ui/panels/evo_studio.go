@@ -37,7 +37,7 @@ var evoPartOptions = [6]evoPartOption{
 	},
 	{
 		kind:     evo.PartWingPlanform,
-		title:    "Wing Planform & Stealth",
+		title:    "Wing Planform & LO",
 		subtitle: "Sweep, taper & span for lift + low radar signature",
 	},
 	{
@@ -52,7 +52,7 @@ var evoPartOptions = [6]evoPartOption{
 	},
 	{
 		kind:     evo.PartStealthChineTail,
-		title:    "Stealth Chine & Tail",
+		title:    "Chine & Tail Alignment",
 		subtitle: "V-tail cant angle & edge alignment for low RCS",
 	},
 	{
@@ -351,7 +351,7 @@ func (p *EvoStudioPanel) layoutStepHeader(gtx layout.Context, th *theme.Theme, s
 				rect := image.Rect(0, 0, sz, sz)
 				rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
 				paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
-				paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+				paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 				cgtx := gtx
 				cgtx.Constraints = layout.Exact(image.Pt(sz, sz))
 				return layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
@@ -393,7 +393,7 @@ func (p *EvoStudioPanel) layoutStep1Parts(gtx layout.Context, th *theme.Theme, s
 	return components.Card(gtx, th, "", func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return p.layoutStepHeader(gtx, th, "1", "What to Optimize", partDisplayName(st.Part), components.ToneAccent)
+				return p.layoutStepHeader(gtx, th, "1", "What to Optimize", partDisplayName(st.Part), components.ToneNeutral)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				twoCol := panelW >= 540

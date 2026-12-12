@@ -224,6 +224,11 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutBlueprintModal(gtx)
 		}),
+
+		// Help -> Keyboard Shortcuts Modal Overlay
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			return s.shortcutsModal.Layout(gtx, s.th, "APERTURE KEYBOARD SHORTCUTS", s.appManifest.Commands)
+		}),
 	)
 }
 

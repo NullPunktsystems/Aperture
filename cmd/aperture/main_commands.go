@@ -536,6 +536,9 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		} else if prop != nil {
 			s.ctrl.LogConsole("MCP", "Staged AI ghost proposal %s", prop.ID)
 		}
+	case "show_shortcuts":
+		s.shortcutsModal.Toggle()
+		s.ctrl.MarkDirty(uiapp.DirtyLayout)
 	case "help_diagnostics":
 		snap := s.ctrl.Store.Snapshot()
 		s.ctrl.LogConsole("DIAG", "Model=%s Rev=%s Fus=%d Wings=%d Manifest=%s",
@@ -608,8 +611,8 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 		}
 		return
 	}
-	if s.ctrl.IsCmdPaletteOpen() {
-		// CommandPalette handles Escape, Up, Down, Enter while open.
+	if s.ctrl.IsCmdPaletteOpen() || s.shortcutsModal.IsOpen() {
+		// CommandPalette and ShortcutsModal handle Escape and search input while open.
 		return
 	}
 	if s.ctrl.LiveFlyActive {

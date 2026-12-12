@@ -79,5 +79,6 @@
   { "id": "undo", "category": "EDIT", "title": "Undo Last Edit", "shortcut": "Ctrl+Z", "keywords": ["undo", "revert"] },
   { "id": "redo", "category": "EDIT", "title": "Redo Edit", "shortcut": "Ctrl+Y", "keywords": ["redo", "reapply"] },
   { "id": "save_project", "category": "FILE", "title": "Save Project", "shortcut": "Ctrl+S", "keywords": ["save", "project", "vault"] },
-  { "id": "plugins_manage", "category": "PLUGINS", "title": "Plugins: Manage User Plugins", "keywords": ["plugin", "plugins", "addons", "extensions", "observables", "optimize", "plm"] }
+  { "id": "plugins_manage", "category": "PLUGINS", "title": "Plugins: Manage User Plugins", "keywords": ["plugin", "plugins", "addons", "extensions", "observables", "optimize", "plm"] },
+  { "id": "show_shortcuts", "category": "HELP", "title": "Keyboard Shortcuts Reference", "shortcut": "?", "keywords": ["shortcuts", "keys", "hotkeys", "keybindings", "help"] }
 ]
