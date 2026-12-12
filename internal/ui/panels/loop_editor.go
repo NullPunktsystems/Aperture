@@ -73,6 +73,13 @@ func NewLoopEditorPanel(ctrl *app.Controller) *LoopEditorPanel {
 			fIdx := p.ctrl.ActiveFuselageIndex(m)
 			extrudeFuselageStation(p.ctrl, fIdx, stationIdx)
 		},
+		OnVertexFocus: func(activeVert, hoverVert int) {
+			if p.ctrl != nil && (p.ctrl.ActiveCSEVert != activeVert || p.ctrl.HoverCSEVert != hoverVert) {
+				p.ctrl.ActiveCSEVert = activeVert
+				p.ctrl.HoverCSEVert = hoverVert
+				p.ctrl.MarkDirty(app.DirtyCamera | app.DirtyLayout)
+			}
+		},
 	})
 	return p
 }
