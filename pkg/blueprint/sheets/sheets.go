@@ -75,8 +75,8 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 		dih := make([]float64, len(w.Sections))
 		allZero := true
 		for i, sec := range w.Sections {
-			dih[i] = sec.Dihedral
-			if math.Abs(sec.Dihedral) >= 1e-9 {
+			dih[i] = finiteOr(sec.Dihedral, 0)
+			if math.Abs(dih[i]) >= 1e-9 {
 				allZero = false
 			}
 		}
@@ -94,28 +94,29 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 		}
 		for _, sign := range sides {
 			sinD0, cosD0 := math.Sincos(dih[0])
-			xAcc := w.OriginCAD.X
-			yAcc := sign * (w.OriginCAD.Y + w.Sections[0].SpanY*cosD0)
-			zAcc := w.OriginCAD.Z + w.Sections[0].SpanY*sinD0
+			xAcc := finiteOr(w.OriginCAD.X, 0)
+			yAcc := sign * (finiteOr(w.OriginCAD.Y, 0) + finiteOr(w.Sections[0].SpanY, 0)*cosD0)
+			zAcc := finiteOr(w.OriginCAD.Z, 0) + finiteOr(w.Sections[0].SpanY, 0)*sinD0
 			var prevLE, prevTE math3d.Vec3
 			for i, sec := range w.Sections {
 				sinD, cosD := math.Sincos(dih[i])
+				chord := math.Max(0, finiteOr(sec.Chord, 0))
 				if i > 0 {
 					prev := w.Sections[i-1]
 					ds := finiteOr(sec.SpanY, 0) - finiteOr(prev.SpanY, 0)
 					sweepFrac := clampFloat(finiteOr(sec.SweepFrac, 0.0), 0.0, 1.0)
 					sweepRad := clampFloat(finiteOr(sec.SweepRad, 0.0), -1.45, 1.45)
 					dxRef := ds * math.Tan(sweepRad)
-					xAcc += dxRef + sweepFrac*(finiteOr(prev.Chord, 0)-finiteOr(sec.Chord, 0))
+					xAcc += dxRef + sweepFrac*(math.Max(0, finiteOr(prev.Chord, 0))-chord)
 					yAcc += sign * ds * cosD
 					zAcc += ds * sinD
 				}
-				twist := sec.TwistRad + w.Incidence
+				twist := finiteOr(sec.TwistRad, 0) + finiteOr(w.Incidence, 0)
 				st, ct := math.Sincos(twist)
-				teZr := -sec.Chord * st
+				teZr := -chord * st
 				le := math3d.Vec3{X: xAcc, Y: yAcc, Z: zAcc}
 				te := math3d.Vec3{
-					X: xAcc + sec.Chord*ct,
+					X: xAcc + chord*ct,
 					Y: yAcc - sign*teZr*sinD,
 					Z: zAcc + teZr*cosD,
 				}
@@ -126,8 +127,8 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 						hlr.Edge3D{A: prevTE, B: te, Layer: standards.LayerOMLVisible},
 					)
 					// Front & rear spar lines on IML layer.
-					fFrac := m.Structure.FrontSparFrac
-					rFrac := m.Structure.RearSparFrac
+					fFrac := finiteOr(m.Structure.FrontSparFrac, 0.18)
+					rFrac := finiteOr(m.Structure.RearSparFrac, 0.65)
 					if fFrac <= 0 {
 						fFrac = 0.18
 					}
@@ -150,15 +151,18 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 
 	// Fuselages (crown, keel, port/starboard chine + station rings).
 	for _, f := range m.Geometry.Fuselages {
+		ox := finiteOr(f.OriginCAD.X, 0)
+		oy := finiteOr(f.OriginCAD.Y, 0)
+		oz := finiteOr(f.OriginCAD.Z, 0)
 		for i, s := range f.Sections {
-			x := f.OriginCAD.X + s.StationX
-			zc := f.OriginCAD.Z + s.CenterZ
-			hw := 0.5 * s.Width
-			hh := 0.5 * s.Height
-			top := math3d.Vec3{X: x, Y: f.OriginCAD.Y, Z: zc + hh}
-			bot := math3d.Vec3{X: x, Y: f.OriginCAD.Y, Z: zc - hh}
-			rgt := math3d.Vec3{X: x, Y: f.OriginCAD.Y + hw, Z: zc}
-			lft := math3d.Vec3{X: x, Y: f.OriginCAD.Y - hw, Z: zc}
+			x := ox + finiteOr(s.StationX, 0)
+			zc := oz + finiteOr(s.CenterZ, 0)
+			hw := 0.5 * math.Max(0, finiteOr(s.Width, 0))
+			hh := 0.5 * math.Max(0, finiteOr(s.Height, 0))
+			top := math3d.Vec3{X: x, Y: oy, Z: zc + hh}
+			bot := math3d.Vec3{X: x, Y: oy, Z: zc - hh}
+			rgt := math3d.Vec3{X: x, Y: oy + hw, Z: zc}
+			lft := math3d.Vec3{X: x, Y: oy - hw, Z: zc}
 
 			if hw > 1e-4 || hh > 1e-4 {
 				sc.Edges = append(sc.Edges,
@@ -170,13 +174,14 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 			}
 			if i > 0 {
 				ps := f.Sections[i-1]
-				px := f.OriginCAD.X + ps.StationX
-				pzc := f.OriginCAD.Z + ps.CenterZ
-				phw, phh := 0.5*ps.Width, 0.5*ps.Height
-				ptop := math3d.Vec3{X: px, Y: f.OriginCAD.Y, Z: pzc + phh}
-				pbot := math3d.Vec3{X: px, Y: f.OriginCAD.Y, Z: pzc - phh}
-				prgt := math3d.Vec3{X: px, Y: f.OriginCAD.Y + phw, Z: pzc}
-				plft := math3d.Vec3{X: px, Y: f.OriginCAD.Y - phw, Z: pzc}
+				px := ox + finiteOr(ps.StationX, 0)
+				pzc := oz + finiteOr(ps.CenterZ, 0)
+				phw := 0.5 * math.Max(0, finiteOr(ps.Width, 0))
+				phh := 0.5 * math.Max(0, finiteOr(ps.Height, 0))
+				ptop := math3d.Vec3{X: px, Y: oy, Z: pzc + phh}
+				pbot := math3d.Vec3{X: px, Y: oy, Z: pzc - phh}
+				prgt := math3d.Vec3{X: px, Y: oy + phw, Z: pzc}
+				plft := math3d.Vec3{X: px, Y: oy - phw, Z: pzc}
 
 				sc.Edges = append(sc.Edges,
 					hlr.Edge3D{A: ptop, B: top, Layer: standards.LayerOMLVisible},
