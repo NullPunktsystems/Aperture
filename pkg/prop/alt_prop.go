@@ -14,6 +14,9 @@ type PistonSpec struct {
 
 // AvailablePower returns shaft power [W] at air density rho [kg/m^3], altitude altM [m], and throttle pla in [0,1].
 func (p PistonSpec) AvailablePower(rho, altM, pla float64) (powerW, fuelFlowKgS float64) {
+	if math.IsNaN(rho) || math.IsInf(rho, 0) || math.IsNaN(altM) || math.IsInf(altM, 0) || math.IsNaN(pla) || math.IsInf(pla, 0) || p.RatedPowerW <= 0 || rho <= 0 {
+		return 0, 0
+	}
 	if pla < 0 {
 		pla = 0
 	}
@@ -74,7 +77,12 @@ type BEMTResult struct {
 // air density rho [kg/m^3], angular speed omega [rad/s], and collective pitch offset deltaBetaRad [rad].
 func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResult {
 	n := len(spec.Stations)
-	if n == 0 || spec.NumBlades <= 0 || omega <= 1e-3 || spec.RadiusM <= spec.HubRadius {
+	for _, v := range []float64{v0, rho, omega, deltaBetaRad, spec.RadiusM, spec.HubRadius} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return BEMTResult{}
+		}
+	}
+	if n == 0 || spec.NumBlades <= 0 || omega <= 1e-3 || rho <= 0 || spec.RadiusM <= 0 || spec.RadiusM <= spec.HubRadius {
 		return BEMTResult{}
 	}
 	b := float64(spec.NumBlades)
@@ -260,18 +268,22 @@ func (b *BatteryPack2RC) Step(reqPowerW, tAmbK, dt float64) (deliveredW, vTerm, 
 	}
 	vTerm = vEff - currentA*r0
 	deliveredW = vTerm * currentA
-	if dt > 0 {
+	if dt > 0 && !math.IsNaN(dt) && !math.IsInf(dt, 0) {
 		b.SoC = math.Max(0.0, b.SoC-(currentA*dt)/(3600.0*math.Max(b.CapacityAh, 1e-3)))
 		if b.R1Ohm > 0 && b.C1F > 0 {
-			b.Vc1 += dt * (-b.Vc1/(b.R1Ohm*b.C1F) + currentA/b.C1F)
+			a1 := math.Exp(-dt / (b.R1Ohm * b.C1F))
+			b.Vc1 = b.Vc1*a1 + currentA*b.R1Ohm*(1.0-a1)
 		}
 		if b.R2Ohm > 0 && b.C2F > 0 {
-			b.Vc2 += dt * (-b.Vc2/(b.R2Ohm*b.C2F) + currentA/b.C2F)
+			a2 := math.Exp(-dt / (b.R2Ohm * b.C2F))
+			b.Vc2 = b.Vc2*a2 + currentA*b.R2Ohm*(1.0-a2)
 		}
 		cTh := defaultIfZero(b.ThermalCapJK, 50000.0)
 		hCool := defaultIfZero(b.CoolCoeffWK, 40.0)
 		qGen := currentA * currentA * r0
-		b.TempK += dt * (qGen - hCool*(b.TempK-tAmbK)) / cTh
+		tEq := tAmbK + qGen/hCool
+		aTh := math.Exp(-dt * hCool / cTh)
+		b.TempK = tEq + (b.TempK-tEq)*aTh
 	}
 	return deliveredW, vTerm, currentA
 }
@@ -289,7 +301,13 @@ type RocketSpec struct {
 
 // EvaluateRocket computes altitude-compensated thrust, Isp, and propellant flow.
 func (r *RocketSpec) EvaluateRocket(p0, pla, dt float64) (thrustN, ispS, mDot float64) {
-	if r.PropMassKg <= 0 || pla <= 0 {
+	if math.IsNaN(p0) || math.IsInf(p0, 0) || math.IsNaN(pla) || math.IsInf(pla, 0) || math.IsNaN(dt) || math.IsInf(dt, 0) {
+		return 0, 0, 0
+	}
+	if p0 < 0 {
+		p0 = 0
+	}
+	if r.PropMassKg <= 0 || r.MaxMDotKgS <= 0 || pla <= 0 {
 		return 0, 0, 0
 	}
 	th := pla

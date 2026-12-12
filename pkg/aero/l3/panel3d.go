@@ -51,7 +51,7 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 	if pm == nil || len(pm.Faces) == 0 {
 		return nil, errors.New("l3: empty PanelMesh")
 	}
-	for _, v := range []float64{cfg.Mach, cfg.Alpha, cfg.Beta, cfg.GMRESTol} {
+	for _, v := range []float64{cfg.Mach, cfg.Alpha, cfg.Beta, cfg.Re, cfg.GMRESTol} {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return nil, errors.New("l3: non-finite aerodynamic input parameter")
 		}

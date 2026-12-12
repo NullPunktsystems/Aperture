@@ -97,11 +97,20 @@ type Result struct {
 // Blasius (laminar) and Prandtl-Schlichting with Eckert Reference Temperature
 // (turbulent), roughness cutoff Re, and laminar-to-turbulent blending.
 func EckertSkinFriction(re, mach, charLen, roughK, lamFrac float64) (cf, reEff float64) {
-	if re < 1e3 {
+	if math.IsNaN(re) || math.IsInf(re, 0) || re < 1e3 {
 		re = 1e3
 	}
-	if roughK <= 0 {
+	if math.IsNaN(mach) || math.IsInf(mach, 0) || mach < 0 {
+		mach = 0
+	}
+	if math.IsNaN(charLen) || math.IsInf(charLen, 0) || charLen <= 0 {
+		charLen = 1.0
+	}
+	if math.IsNaN(roughK) || math.IsInf(roughK, 0) || roughK <= 0 {
 		roughK = 6.3e-6 // Smooth aerospace paint
+	}
+	if math.IsNaN(lamFrac) || math.IsInf(lamFrac, 0) {
+		lamFrac = 0
 	}
 	reCut := 38.21 * math.Pow(charLen/roughK, 1.053)
 	if mach >= 0.9 {
@@ -145,11 +154,18 @@ func EckertSkinFriction(re, mach, charLen, roughK, lamFrac float64) (cf, reEff f
 // Compute evaluates Level-0 parasite drag buildup and rapid subsonic slopes.
 func Compute(cfg Config, mach float64, state atmo.AtmoState) Result {
 	t0 := time.Now()
+	if math.IsNaN(mach) || math.IsInf(mach, 0) || mach < 0 {
+		mach = 0
+	}
 	sRef := cfg.SRef
-	if sRef <= 0 {
+	if math.IsNaN(sRef) || math.IsInf(sRef, 0) || sRef <= 0 {
 		sRef = 1.0
 	}
-	tas := mach * state.SpeedOfSound
+	aSound := state.SpeedOfSound
+	if math.IsNaN(aSound) || math.IsInf(aSound, 0) || aSound <= 0 {
+		aSound = atmo.A0
+	}
+	tas := mach * aSound
 	if tas < 1.0 {
 		tas = 1.0
 	}
@@ -158,18 +174,25 @@ func Compute(cfg Config, mach float64, state atmo.AtmoState) Result {
 	var cdComp float64
 	for _, c := range cfg.Components {
 		l := c.CharLength
-		if l <= 0 {
+		if math.IsNaN(l) || math.IsInf(l, 0) || l <= 0 {
 			l = 1.0
 		}
-		re := atmo.ReynoldsNumber(state.Rho, tas, l, state.Mu)
+		wetArea := c.WetArea
+		if math.IsNaN(wetArea) || math.IsInf(wetArea, 0) || wetArea < 0 {
+			wetArea = 0
+		}
+		re := 1e6
+		if state.Rho > 0 && state.Mu > 0 && !math.IsNaN(state.Rho) && !math.IsNaN(state.Mu) {
+			re = atmo.ReynoldsNumber(state.Rho, tas, l, state.Mu)
+		}
 		cf, reEff := EckertSkinFriction(re, mach, l, c.RoughnessK, c.LaminarFrac)
 
 		ff := componentFormFactor(c, mach)
 		q := c.InterferenceQ
-		if q <= 0 {
+		if math.IsNaN(q) || math.IsInf(q, 0) || q <= 0 {
 			q = 1.0
 		}
-		cdi := cf * ff * q * c.WetArea / sRef
+		cdi := cf * ff * q * wetArea / sRef
 		cdComp += cdi
 		breakout = append(breakout, ComponentDragBreakout{
 			Name:  c.Name,
@@ -177,19 +200,25 @@ func Compute(cfg Config, mach float64, state atmo.AtmoState) Result {
 			Cf:    cf,
 			FF:    ff,
 			Q:     q,
-			SWet:  c.WetArea,
+			SWet:  wetArea,
 			CD0:   cdi,
 		})
 	}
 
-	// Miscellaneous drag terms
+	// Miscellaneous drag terms (C1-blended transonic base drag across M in [0.95, 1.05])
 	var cdBase float64
 	if cfg.BaseArea > 0 {
+		kbSub := 0.139 + 0.419*(mach-0.161)*(mach-0.161)
+		kbSup := math.Max(0.04, 0.064+0.042*(mach-3.84)*(mach-3.84))
 		var kb float64
-		if mach < 1.0 {
-			kb = 0.139 + 0.419*(mach-0.161)*(mach-0.161)
+		if mach <= 0.95 {
+			kb = kbSub
+		} else if mach >= 1.05 {
+			kb = kbSup
 		} else {
-			kb = math.Max(0.04, 0.064+0.042*(mach-3.84)*(mach-3.84))
+			u := (mach - 0.95) / 0.10
+			w := u * u * (3.0 - 2.0*u)
+			kb = kbSub*(1.0-w) + kbSup*w
 		}
 		cdBase = kb * cfg.BaseArea / sRef
 	}
@@ -213,13 +242,23 @@ func Compute(cfg Config, mach float64, state atmo.AtmoState) Result {
 
 	// Rapid subsonic finite-wing lift curve slope (DATCOM / Lowry-Polhamus)
 	ar := cfg.AspectRatio
-	if ar <= 0 {
+	if math.IsNaN(ar) || math.IsInf(ar, 0) || ar <= 0 {
 		ar = 6.0
 	}
 	mSub := math.Min(mach, 0.85)
 	beta := math.Sqrt(math.Max(0.05, 1.0-mSub*mSub))
 	eta := 0.95
-	tanHalf := math.Tan(cfg.SweepQuarterC)
+	sweepQC := cfg.SweepQuarterC
+	if math.IsNaN(sweepQC) || math.IsInf(sweepQC, 0) {
+		sweepQC = 0
+	}
+	const maxSweep = 85.0 * math.Pi / 180.0
+	if sweepQC > maxSweep {
+		sweepQC = maxSweep
+	} else if sweepQC < -maxSweep {
+		sweepQC = -maxSweep
+	}
+	tanHalf := math.Tan(sweepQC)
 	sExpRatio := cfg.ExposedAreaRatio
 	if sExpRatio <= 0 {
 		sExpRatio = 0.88

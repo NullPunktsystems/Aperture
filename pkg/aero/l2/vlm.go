@@ -230,7 +230,11 @@ func Solve(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.Sol
 	// Helper to build RHS and evaluate forces/moments for a given (alpha, beta, pHat, qHat, rHat, controls)
 	evalState := func(alpha, betaAng, pHat, qHat, rHat float64, ctrls [model.NumControlSlots]float64) (gamma []float64, cl, cdiT, cdiNF, cy, cRoll, cPitch, cYaw, oswald float64, hinge [model.NumControlSlots]float64, dcp []float64) {
 		rhs := buildRHS(mesh, &soa, alpha, betaAng, pHat, qHat, rHat, ctrls)
-		gamma, _ = lu.Solve(rhs)
+		var solveErr error
+		gamma, solveErr = lu.Solve(rhs)
+		if solveErr != nil || len(gamma) != n {
+			gamma = make([]float64, n)
+		}
 		cl, cdiT, cdiNF, cy, cRoll, cPitch, cYaw, oswald, hinge, dcp = integrateForces(mesh, gamma, alpha, betaAng, pHat, qHat, rHat, mach, hasGround, zGround)
 		return
 	}
@@ -455,7 +459,11 @@ func integrateForces(mesh *aero.VLMMesh, gamma []float64, alpha, betaAng, pHat, 
 	for s := 0; s < model.NumControlSlots; s++ {
 		if ctrlArea[s] > 1e-9 {
 			cBar := ctrlChord[s] / ctrlArea[s]
-			hinge[s] /= (0.5 * ctrlArea[s] * cBar)
+			if cBar > 1e-9 {
+				hinge[s] /= (0.5 * ctrlArea[s] * cBar)
+			} else {
+				hinge[s] = 0
+			}
 		}
 	}
 
@@ -685,8 +693,23 @@ func BuildPlanformMesh(name string, span float64, nSpanHalf, nChord int, chordFn
 		eta1 := math.Abs(2.0 * y1 / span)
 		c0, c1 := chordFn(eta0), chordFn(eta1)
 		x0, x1 := xLEFn(eta0), xLEFn(eta1)
+		if math.IsNaN(c0) || math.IsInf(c0, 0) || c0 < 0 {
+			c0 = 0
+		}
+		if math.IsNaN(c1) || math.IsInf(c1, 0) || c1 < 0 {
+			c1 = 0
+		}
+		if math.IsNaN(x0) || math.IsInf(x0, 0) {
+			x0 = 0
+		}
+		if math.IsNaN(x1) || math.IsInf(x1, 0) {
+			x1 = 0
+		}
 		dy := y1 - y0
 		stripArea := 0.5 * (c0 + c1) * dy
+		if stripArea <= 1e-12 {
+			continue
+		}
 		sRef += stripArea
 		macNum += (c0*c0 + c0*c1 + c1*c1) * dy / 3.0
 

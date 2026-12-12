@@ -83,8 +83,10 @@ type EngineDeck struct {
 // ISAQuick provides a fast internal ISA 1976 T,P lookup for standalone deck generation
 // without importing pkg/atmo.
 func ISAQuick(altM float64) (t, p, rho float64) {
-	if altM < 0 {
+	if math.IsNaN(altM) || math.IsInf(altM, -1) || altM < 0 {
 		altM = 0
+	} else if math.IsInf(altM, 1) || altM > 80000.0 {
+		altM = 80000.0
 	}
 	if altM <= 11000.0 {
 		t = 288.15 - 0.0065*altM
@@ -145,7 +147,7 @@ func GenerateEngineDeck(ctx context.Context, cfg CycleConfig, grid DeckGrid) (*E
 // bracketIndex finds i such that axis[i] <= x <= axis[i+1] and local fraction t in [0, 1] (zero alloc).
 func bracketIndex(axis []float64, x float64) (i int, t float64) {
 	n := len(axis)
-	if x <= axis[0] {
+	if n < 2 || math.IsNaN(x) || x <= axis[0] {
 		return 0, 0
 	}
 	if x >= axis[n-1] {
@@ -160,7 +162,11 @@ func bracketIndex(axis []float64, x float64) (i int, t float64) {
 			hi = mid
 		}
 	}
-	t = (x - axis[lo]) / (axis[hi] - axis[lo])
+	denom := axis[hi] - axis[lo]
+	if denom <= 0 {
+		return lo, 0
+	}
+	t = (x - axis[lo]) / denom
 	return lo, t
 }
 
@@ -198,37 +204,67 @@ func (d *EngineDeck) Clone() PropulsionModel {
 
 // Evaluate performs zero-allocation installed thrust lookup, spool-lag update, and 2D/3D TVC resolution.
 func (d *EngineDeck) Evaluate(in *PropQuery, out *PropState) error {
-	if in.Dt <= 0 {
-		d.plaActual = in.PLA
+	if d == nil || in == nil || out == nil {
+		return ErrInvalidCycle
+	}
+	nM, nA, nP := len(d.Grid.Machs), len(d.Grid.AltsM), len(d.Grid.PLAs)
+	tot := nM * nA * nP
+	if nM < 2 || nA < 2 || nP < 2 || len(d.ThrustN) < tot || len(d.FuelFlow) < tot || len(d.GrossN) < tot {
+		return ErrInvalidCycle
+	}
+	plaCmd := in.PLA
+	if math.IsNaN(plaCmd) || math.IsInf(plaCmd, 0) {
+		plaCmd = d.Grid.PLAs[0]
+	}
+	if math.IsNaN(d.plaActual) || math.IsInf(d.plaActual, 0) {
+		d.plaActual = plaCmd
+	}
+	if in.Dt <= 0 || math.IsNaN(in.Dt) || math.IsInf(in.Dt, 0) {
+		d.plaActual = plaCmd
 	} else {
 		tau := d.TauAccelS
-		if in.PLA < d.plaActual {
+		if plaCmd < d.plaActual {
 			tau = d.TauDecelS
 		}
 		if tau <= 1e-4 {
-			d.plaActual = in.PLA
+			d.plaActual = plaCmd
 		} else {
 			// Altitude-scaled spool lag: tau_alt = tau * sqrt(theta)/delta.
-			theta := math.Max(0.5, in.Atmo.T/288.15)
-			delta := math.Max(0.05, in.Atmo.P/101325.0)
+			tAmb := in.Atmo.T
+			if math.IsNaN(tAmb) || math.IsInf(tAmb, 0) || tAmb <= 0 {
+				tAmb = 288.15
+			}
+			pAmb := in.Atmo.P
+			if math.IsNaN(pAmb) || math.IsInf(pAmb, 0) || pAmb <= 0 {
+				pAmb = 101325.0
+			}
+			theta := math.Max(0.5, tAmb/288.15)
+			delta := math.Max(0.05, pAmb/101325.0)
 			tauEff := tau * math.Sqrt(theta) / math.Pow(delta, 0.5)
 			alpha := 1.0 - math.Exp(-in.Dt/tauEff)
-			d.plaActual += alpha * (in.PLA - d.plaActual)
+			d.plaActual += alpha * (plaCmd - d.plaActual)
 		}
 	}
 
 	iM, tM := bracketIndex(d.Grid.Machs, in.Mach)
 	iA, tA := bracketIndex(d.Grid.AltsM, in.AltGeom)
 	iP, tP := bracketIndex(d.Grid.PLAs, d.plaActual)
-	nA, nP := len(d.Grid.AltsM), len(d.Grid.PLAs)
 
 	netN := trilinear(d.ThrustN, nA, nP, iM, iA, iP, tM, tA, tP)
 	fuelKgS := trilinear(d.FuelFlow, nA, nP, iM, iA, iP, tM, tA, tP)
 	grossN := trilinear(d.GrossN, nA, nP, iM, iA, iP, tM, tA, tP)
 
-	spoolFrac := 0.55 + 0.45*math.Min(1.0, math.Max(0.0, d.plaActual))
+	plaUnit := math.Min(1.0, math.Max(0.0, d.plaActual))
+	spoolFrac := 0.55 + 0.45*plaUnit
+	tvP, tvY := in.TVPitchRad, in.TVYawRad
+	if math.IsNaN(tvP) || math.IsInf(tvP, 0) {
+		tvP = 0
+	}
+	if math.IsNaN(tvY) || math.IsInf(tvY, 0) {
+		tvY = 0
+	}
 	fBody, mBody := ComputeThrustVectorForceMoment(
-		d.Nozzle, netN, in.TVPitchRad, in.TVYawRad, in.CGCAD, in.OmegaBody, spoolFrac,
+		d.Nozzle, netN, tvP, tvY, in.CGCAD, in.OmegaBody, spoolFrac,
 	)
 
 	out.ForceBody = fBody
@@ -242,7 +278,7 @@ func (d *EngineDeck) Evaluate(in *PropQuery, out *PropState) error {
 		out.TSFC = 0
 	}
 	out.N1Pct = 100.0 * spoolFrac
-	out.N2Pct = 100.0 * (0.60 + 0.40*math.Min(1.0, d.plaActual))
+	out.N2Pct = 100.0 * (0.60 + 0.40*plaUnit)
 	out.ABActive = d.plaActual > 1.02
 	out.Flags = 0
 	return nil

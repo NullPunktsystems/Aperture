@@ -170,7 +170,7 @@ func SolveBraytonPoint(cfg CycleConfig, m0, t0, p0, pla, bleedKgS, shaftPowerW f
 	fprEff := 1.0
 	bpr := 0.0
 	if cfg.Arch == ArchMixedTurbofanAB || cfg.Arch == ArchSeparateTurbofan {
-		bpr = cfg.BPR
+		bpr = math.Max(0, cfg.BPR)
 		fprEff = 1.0 + (math.Max(cfg.FPR, 1.05)-1.0)*math.Pow(spoolFrac, 1.6)/math.Pow(math.Max(theta2, 0.6), 0.25)
 	}
 	mDotCore := mDot0 / (1.0 + bpr)
@@ -254,7 +254,7 @@ func SolveBraytonPoint(cfg CycleConfig, m0, t0, p0, pla, bleedKgS, shaftPowerW f
 	h45s := h41 - (h41-h45)/etaHPT
 	t45s := TempFromEnthalpy(h45s, f41, fuel, tt45)
 	r41 := GasR(f41, fuel)
-	pt45 := pt4 * math.Exp((GasEntropy0(t45s, f41, fuel)-GasEntropy0(tt41, f41, fuel))/r41)
+	pt45 := math.Max(1e-6, pt4*math.Exp((GasEntropy0(t45s, f41, fuel)-GasEntropy0(tt41, f41, fuel))/r41))
 	addStation("4.5", "HPT Exit", tt45, pt45, tt45, pt45, 0.4, mDot41, f41)
 
 	// Station 5: LPT / Power turbine exit.
@@ -275,7 +275,7 @@ func SolveBraytonPoint(cfg CycleConfig, m0, t0, p0, pla, bleedKgS, shaftPowerW f
 		tt5 = TempFromEnthalpy(h5, f41, fuel, tt45*0.85)
 		h5s := h45 - (h45-h5)/etaLPT
 		t5s := TempFromEnthalpy(h5s, f41, fuel, tt5)
-		pt5 = pt45 * math.Exp((GasEntropy0(t5s, f41, fuel)-GasEntropy0(tt45, f41, fuel))/r41)
+		pt5 = math.Max(1e-6, pt45*math.Exp((GasEntropy0(t5s, f41, fuel)-GasEntropy0(tt45, f41, fuel))/r41))
 	} else {
 		tt5, pt5, h5 = tt45, pt45, h45
 	}

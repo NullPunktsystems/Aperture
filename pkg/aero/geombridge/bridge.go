@@ -257,6 +257,9 @@ func mainWingThickRatio(wings []*component.EvaluatedWing) float64 {
 
 // ConvertVLMMesh converts pkg/geom/mesh.VLMMesh into pkg/aero.VLMMesh with ControlSlot tagging.
 func ConvertVLMMesh(m *model.AircraftModel, gm *mesh.VLMMesh) *aero.VLMMesh {
+	if m == nil || gm == nil {
+		return &aero.VLMMesh{}
+	}
 	out := &aero.VLMMesh{
 		Name:   m.Meta.Name,
 		Ref:    m.Ref,
@@ -337,6 +340,11 @@ func ConvertVLMMesh(m *model.AircraftModel, gm *mesh.VLMMesh) *aero.VLMMesh {
 // EvaluateAircraftAero runs the full multi-fidelity pipeline (geom -> L0 + L2 + HighSpeed + optional L3)
 // on an AircraftModel and returns combined coefficients, derivatives, and 3D visualization buffers.
 func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow FlowCondition) (*AircraftAeroReport, error) {
+	for _, v := range []float64{flow.Mach, flow.AltitudeM, flow.AlphaRad, flow.BetaRad, flow.HeightAGL} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, errors.New("geombridge: non-finite FlowCondition input")
+		}
+	}
 	wings, fuses, err := BuildEvaluatedGeometry(m)
 	if err != nil {
 		return nil, err
@@ -378,11 +386,11 @@ func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow Flow
 		cdi *= scale * scale
 	}
 
-	// High-speed transonic / supersonic augmentation
+	// High-speed transonic / supersonic augmentation (evaluated continuously across Mcr)
 	mainTC := mainWingThickRatio(wings)
+	tr := highspeed.EvaluateTransonic(flow.Mach, cl, mainTC, l0Cfg.SweepQuarterC, m.Meta.Classification == "airliner")
 	var trPtr *highspeed.TransonicResult
-	if flow.Mach >= 0.65 {
-		tr := highspeed.EvaluateTransonic(flow.Mach, cl, mainTC, l0Cfg.SweepQuarterC, m.Meta.Classification == "airliner")
+	if flow.Mach >= 0.65 || tr.CDWave > 0 || tr.DeltaXacFrac > 0 {
 		trPtr = &tr
 		cdWave = tr.CDWave
 		cm += tr.DeltaCmTuck
