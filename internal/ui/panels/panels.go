@@ -191,6 +191,8 @@ type ViewportPanel struct {
 	hudRCS          widget.Clickable
 	hudLiveRT       widget.Clickable
 	focusUnfocus    widget.Clickable
+	measureClear    widget.Clickable
+	measureClose    widget.Clickable
 	cyclesPresets   [4]widget.Clickable
 	cyclesRerender  widget.Clickable
 	cyclesCancel    widget.Clickable

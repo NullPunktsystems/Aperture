@@ -39,7 +39,7 @@
   { "id": "tool_move", "category": "TOOL", "title": "Tool: Move Part (Translate Gizmo)", "shortcut": "G", "keywords": ["move", "translate", "gizmo", "tool"] },
   { "id": "tool_scale", "category": "TOOL", "title": "Tool: Scale Part (Resize Gizmo)", "shortcut": "S", "keywords": ["scale", "resize", "gizmo", "tool"] },
   { "id": "tool_rotate", "category": "TOOL", "title": "Tool: Rotate Part (Pitch/Roll/Yaw)", "shortcut": "R", "keywords": ["rotate", "angle", "gizmo", "tool"] },
-  { "id": "tool_measure", "category": "TOOL", "title": "Tool: 3D Measure Caliper", "keywords": ["measure", "distance", "caliper", "ruler"] },
+  { "id": "tool_measure", "category": "TOOL", "title": "Tool: 3D Measure / Caliper Distance", "shortcut": "M", "keywords": ["measure", "distance", "caliper", "ruler"] },
   { "id": "tool_section", "category": "TOOL", "title": "Tool: Section Cut Plane", "keywords": ["section", "slice", "cut", "plane"] },
   { "id": "tool_comment", "category": "TOOL", "title": "Tool: Spatial Review Notes", "keywords": ["notes", "comment", "review", "pin"] },
   { "id": "tool_checks", "category": "TOOL", "title": "Tool: Design Checks & DFM Scanner", "keywords": ["checks", "bugs", "dfm", "scanner", "problems"] },

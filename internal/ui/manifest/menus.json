@@ -112,6 +112,7 @@
       { "label": "AI Sweep-Opt Proposal (MCP)", "command_id": "mcp_propose_sweep" },
       { "divider": true },
       { "label": "Import 3D Blueprint Plane…", "command_id": "import_blueprint_plane" },
+      { "label": "Measure Distance", "shortcut": "M", "command_id": "tool_measure" },
       { "divider": true },
       { "label": "Plugins Manager...", "command_id": "plugins_manage" },
       { "divider": true },
