@@ -156,7 +156,7 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 	if p.ctrl.Viewport.EditWingNodes && !flightHUDActive {
 		p.drawWingNodeHandlesOverlay(gtx, th, cam, pal, physW, physH)
 	}
-	if !flightHUDActive {
+	if ShouldDrawCSERingsOverlay(p.ctrl, flightHUDActive) {
 		p.drawFuselageStationRingsOverlay(gtx, th, cam, pal, physW, physH)
 	}
 	if p.ctrl.GizmoOverlayVisible() && !flightHUDActive {

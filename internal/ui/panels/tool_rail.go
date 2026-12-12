@@ -46,16 +46,10 @@ func (r *ToolRail) activeRailID() string {
 	if r.ctrl.SliceActive {
 		return "section"
 	}
-	if exp, tab := r.ctrl.BottomDrawerState(); exp {
-		switch tab {
-		case app.DrawerTabProblems:
-			return "checks"
-		case app.DrawerTabGitComments:
-			return "comment"
-		}
-	}
 	active := r.ctrl.ActiveRailTool()
 	switch active {
+	case "":
+		return "select"
 	case "bugs":
 		return "checks"
 	case "cmd":

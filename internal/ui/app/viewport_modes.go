@@ -360,13 +360,6 @@ func (c *Controller) inspectComponent(compID uint32, isHover bool) PartInspectIn
 	if m == nil {
 		return PartInspectInfo{}
 	}
-	totalMass := c.LiveMass.MassKg
-	if totalMass <= 0 {
-		totalMass = c.LiveHWMass.TotalMassKg
-	}
-	if totalMass <= 0 {
-		totalMass = 12000
-	}
 
 	// Fuselages use component IDs 1..len(Fuselages)
 	if int(compID) >= 1 && int(compID) <= len(m.Geometry.Fuselages) {
@@ -388,7 +381,7 @@ func (c *Controller) inspectComponent(compID uint32, isHover bool) PartInspectIn
 			IsHover:  isHover,
 			Name:     name,
 			Material: mat,
-			MassKg:   totalMass * 0.28,
+			MassKg:   EstimateFuselageMassKg(f),
 			StationX: stX,
 			Pivot:    math3d.Vec3{X: stX, Y: f.OriginCAD.Y, Z: f.OriginCAD.Z},
 		}
@@ -405,10 +398,6 @@ func (c *Controller) inspectComponent(compID uint32, isHover bool) PartInspectIn
 				name = fmt.Sprintf("Wing %d", wIdx+1)
 			}
 			mat := "Ti-6Al-4V / CFRP"
-			massShare := 0.14
-			if strings.Contains(strings.ToLower(w.ID), "stab") || strings.Contains(strings.ToLower(w.ID), "tail") {
-				massShare = 0.045
-			}
 			rootChord := 2.4
 			if len(w.Sections) > 0 && w.Sections[0].Chord > 0.1 {
 				rootChord = w.Sections[0].Chord
@@ -419,7 +408,7 @@ func (c *Controller) inspectComponent(compID uint32, isHover bool) PartInspectIn
 				IsHover:  isHover,
 				Name:     name,
 				Material: mat,
-				MassKg:   totalMass * massShare,
+				MassKg:   EstimateWingMassKg(w),
 				StationX: stX,
 				Pivot:    math3d.Vec3{X: stX, Y: w.OriginCAD.Y, Z: w.OriginCAD.Z},
 			}

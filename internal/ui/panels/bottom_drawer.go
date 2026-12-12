@@ -130,13 +130,19 @@ func (d *BottomDrawer) Layout(gtx layout.Context, th *theme.Theme) layout.Dimens
 	logs := d.buildLogEntries()
 	cmts := d.ctrl.CommentStore().List()
 
+	scale := gtx.Metric.PxPerDp
+	if scale <= 0 {
+		scale = 1
+	}
+	widthDp := int(float32(w) / scale)
+
 	data := coreide.DrawerData{
 		Problems:  problems,
 		Telemetry: telemetry,
 		Logs:      logs,
 		ExtraTabs: []coreide.DrawerCustomTab{
 			{
-				Title: fmt.Sprintf("Hardware Git / Comments (%d)", len(cmts)),
+				Title: BottomDrawerGitTabTitle(widthDp, len(cmts)),
 				Layout: func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 					return d.layoutCommentsTab(gtx, th, cmts)
 				},
@@ -168,6 +174,15 @@ func (d *BottomDrawer) Layout(gtx layout.Context, th *theme.Theme) layout.Dimens
 	}
 	_ = dims
 	return layout.Dimensions{Size: image.Pt(w, totalH)}
+}
+
+// BottomDrawerGitTabTitle returns a responsive tab label for the Hardware Git / Comments
+// drawer tab so narrow viewports (e.g. 1024x700 where drawer width < 580dp) never clip.
+func BottomDrawerGitTabTitle(widthDp, commentCount int) string {
+	if widthDp < 580 {
+		return fmt.Sprintf("Git (%d)", commentCount)
+	}
+	return fmt.Sprintf("Hardware Git / Comments (%d)", commentCount)
 }
 
 func drawerTabToIndex(tab app.BottomDrawerTab) int {
