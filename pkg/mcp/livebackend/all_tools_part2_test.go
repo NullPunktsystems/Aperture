@@ -619,6 +619,12 @@ func exerciseAdvancedMCPTools(t *testing.T, tmp string, called map[string]bool, 
 	if ic, _ := asmClashOut["item_count"].(float64); ic < 1 {
 		t.Fatalf("check_assembly_clash expected >=1 items: %+v", asmClashOut)
 	}
+
+	called["export_airframe_bom"] = true
+	_, bomOut := call("export_airframe_bom", map[string]any{"format": "json"})
+	if sha, _ := bomOut["sha256"].(string); len(sha) != 64 {
+		t.Fatalf("export_airframe_bom expected 64-hex sha256: %+v", bomOut)
+	}
 }
 
 func verifyTDPZipContents(t *testing.T, zipPath string) {

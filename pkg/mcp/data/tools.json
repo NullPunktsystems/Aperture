@@ -5639,5 +5639,26 @@
       },
       "type": "object"
     }
+  },
+  {
+    "name": "export_airframe_bom",
+    "category": "blueprint",
+    "risk": "read",
+    "description": "Generate a deterministic airframe Bill of Materials (BOM) with mass/cost rollups, mass-weighted center of gravity, AS9100 compliance tags, and SHA-256 digest in JSON, RFC 4180 formula-safe CSV, or Markdown.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "format": {
+          "description": "Output format (json, csv, or md; default json)",
+          "enum": [
+            "json",
+            "csv",
+            "md"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
   }
 ]
