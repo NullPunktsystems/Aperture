@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 	"io/fs"
 	"math"
 	"path"
@@ -250,38 +251,14 @@ func LoadEmbeddedAssetMesh(
 		return nil, err
 	}
 
-	var totalVerts, totalIndices, totalTris int
+	bufs := make([]*MeshBuffer, 0, len(parts))
 	for _, p := range parts {
-		if p.Mesh == nil || len(p.Mesh.Indices) == 0 {
-			continue
+		if p.Mesh != nil && p.Mesh.TriangleCount() > 0 {
+			bufs = append(bufs, p.Mesh)
 		}
-		totalVerts += len(p.Mesh.Positions)
-		totalIndices += len(p.Mesh.Indices)
-		totalTris += len(p.Mesh.ComponentID)
 	}
-	out := &MeshBuffer{
-		Positions:   make([]float32, 0, totalVerts),
-		Normals:     make([]float32, 0, totalVerts),
-		Indices:     make([]uint32, 0, totalIndices),
-		ComponentID: make([]uint32, 0, totalTris),
-		PanelID:     make([]uint32, 0, totalTris),
-		BBox:        math3d.EmptyBBox3(),
-	}
-	for _, p := range parts {
-		if p.Mesh == nil || len(p.Mesh.Indices) == 0 {
-			continue
-		}
-		base := uint32(len(out.Positions) / 3)
-		out.Positions = append(out.Positions, p.Mesh.Positions...)
-		out.Normals = append(out.Normals, p.Mesh.Normals...)
-		for _, idx := range p.Mesh.Indices {
-			out.Indices = append(out.Indices, base+idx)
-		}
-		out.ComponentID = append(out.ComponentID, p.Mesh.ComponentID...)
-		out.PanelID = append(out.PanelID, p.Mesh.PanelID...)
-	}
-	out.ComputeBBox()
-	out.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+	out := gjscene.MergeBuffers(bufs...)
+	gjscene.RecalcSmoothNormals(out, 0)
 	return out, nil
 }
 

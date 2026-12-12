@@ -8,6 +8,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/busbridge"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/cadmesh"
+	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
 const (
@@ -52,7 +53,7 @@ func BuildAvionicsHarnessParts(bayOriginCAD math3d.Vec3, payload *busbridge.Airf
 			cadmesh.AppendPipePolyline(mb, stPts, 0.0022, compID, &pid)
 		}
 		mb.ComputeBBox()
-		mb.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+		gjscene.RecalcSmoothNormals(mb, 0)
 		parts = append(parts, MovingPartMesh{
 			Mesh:  mb,
 			Role:  "avionics_pcb",
@@ -95,7 +96,7 @@ func BuildAvionicsHarnessParts(bayOriginCAD math3d.Vec3, payload *busbridge.Airf
 		pid := uint32(1)
 		cadmesh.AppendPipePolyline(mb, pts, radiusM, compID, &pid)
 		mb.ComputeBBox()
-		mb.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+		gjscene.RecalcSmoothNormals(mb, 0)
 
 		parts = append(parts, MovingPartMesh{
 			Mesh:  mb,

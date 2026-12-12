@@ -213,7 +213,7 @@ func BuildHardwarePartsWithOptions(
 	parts = appendAutoPlumbingParts(parts, layout, &compID)
 	for i := range parts {
 		if parts[i].Mesh != nil && len(parts[i].Mesh.SmoothNormals) != len(parts[i].Mesh.Indices) {
-			parts[i].Mesh.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+			gjscene.RecalcSmoothNormals(parts[i].Mesh, 0)
 		}
 	}
 	return parts

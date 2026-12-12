@@ -8,6 +8,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mechatronics"
+	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
 // GenerateDefaultStructuralAssembly synthesizes a physically grounded internal
@@ -278,7 +279,7 @@ func BuildMechatronicsAssemblyParts(asm *mechatronics.StructuralAssembly) []Movi
 	}
 	if frameMB.TriangleCount() > 0 {
 		frameMB.ComputeBBox()
-		frameMB.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+		gjscene.RecalcSmoothNormals(frameMB, 0)
 		parts = append(parts, MovingPartMesh{
 			Mesh:  frameMB,
 			Role:  "hw_structural_frame",
@@ -301,7 +302,7 @@ func BuildMechatronicsAssemblyParts(asm *mechatronics.StructuralAssembly) []Movi
 	}
 	if fastMB.TriangleCount() > 0 {
 		fastMB.ComputeBBox()
-		fastMB.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+		gjscene.RecalcSmoothNormals(fastMB, 0)
 		parts = append(parts, MovingPartMesh{
 			Mesh:  fastMB,
 			Role:  "hw_fasteners",
@@ -330,7 +331,7 @@ func BuildMechatronicsAssemblyParts(asm *mechatronics.StructuralAssembly) []Movi
 			compID, &panelID, 0,
 		)
 		pcbMB.ComputeBBox()
-		pcbMB.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+		gjscene.RecalcSmoothNormals(pcbMB, 0)
 		parts = append(parts, MovingPartMesh{
 			Mesh:  pcbMB,
 			Role:  "hw_np_board",
@@ -354,7 +355,7 @@ func BuildMechatronicsAssemblyParts(asm *mechatronics.StructuralAssembly) []Movi
 	}
 	if jointMB.TriangleCount() > 0 {
 		jointMB.ComputeBBox()
-		jointMB.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+		gjscene.RecalcSmoothNormals(jointMB, 0)
 		parts = append(parts, MovingPartMesh{
 			Mesh:  jointMB,
 			Role:  "hw_actuator_eha",
