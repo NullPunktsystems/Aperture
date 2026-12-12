@@ -28,6 +28,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/vehiclesim"
 	"image"
 	"strings"
@@ -380,6 +381,7 @@ type Controller struct {
 	redoStack   []editRecord
 	editHistory *appbase.History[string]
 	toasts      *appbase.ToastQueue
+	pluginMgr   *userplugin.Manager
 
 	// Transient race-free interactive drag previews (never mutate Store.Snapshot in-place).
 	previewModel     *model.AircraftModel

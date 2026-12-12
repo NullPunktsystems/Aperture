@@ -187,6 +187,17 @@ func (cp *CommandPalette) buildCatalog() []PaletteAction {
 				dynamicRun[id] = func() { c.FocusFeature(0, hwID, hwName) }
 			}
 		}
+		dynamicDefs = append(dynamicDefs, schema.CommandDef{
+			ID:       "plugins_manage",
+			Category: "PLUGINS",
+			Title:    "Plugins: Manage User Plugins",
+			Keywords: []string{"plugin", "plugins", "extensions", "script", "scaffold"},
+		})
+		dynamicRun["plugins_manage"] = func() {
+			_ = c.PluginManager().Reload()
+			c.LogConsole("PLUGINS", "Opened User Plugins Manager (%d discovered)", len(c.PluginManager().List()))
+			c.MarkDirty(app.DirtyLayout)
+		}
 	}
 
 	var defs []schema.CommandDef

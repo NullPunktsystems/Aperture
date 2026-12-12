@@ -17,6 +17,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/mcp"
 	"github.com/NullPunktsystems/Aperture/pkg/mcp/livebackend"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore/uiplay"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
 )
 
 func main() {
@@ -32,8 +33,10 @@ func main() {
 		ideSocket = flag.String("socket", "", "Explicit IDE Unix socket path (auto-discovered if empty)")
 		project   = flag.String("project", "", "Optional .aperture project directory to open at startup")
 		maxJobs   = flag.Int("max-jobs", 4, "Maximum concurrent async compute jobs")
-		humanMode = flag.Bool("human-mode", false, "Enable Human-Interaction MCP Usability Testing Mode (ide_human_interact / ide_human_usability_audit)")
-		uiIPC     = flag.String("ui-ipc", "", "Optional live Aperture IDE Unix socket path to register real-user GUI playtest MCP tools (ui_*)")
+		humanMode  = flag.Bool("human-mode", false, "Enable Human-Interaction MCP Usability Testing Mode (ide_human_interact / ide_human_usability_audit)")
+		uiIPC      = flag.String("ui-ipc", "", "Optional live Aperture IDE Unix socket path to register real-user GUI playtest MCP tools (ui_*)")
+		enablePlug = flag.Bool("plugins", false, "Enable User Plugin Platform MCP tools (plugins_*)")
+		pluginsDir = flag.String("plugins-dir", "", "Optional extra user plugins directory (implies --plugins)")
 	)
 	flag.Parse()
 
@@ -85,7 +88,22 @@ func main() {
 		if err := srv.RegisterUIPlayTools(uiplay.NewIPCDriver(uiPlaySock)); err != nil {
 			log.Fatalf("aperture-mcp: register uiplay tools: %v", err)
 		}
-		log.Printf("aperture-mcp: registered 8 uiplay GUI tools via IPC %s", uiPlaySock)
+		log.Printf("aperture-mcp: registered 9 uiplay GUI tools via IPC %s", uiPlaySock)
+	}
+	if *enablePlug || *pluginsDir != "" {
+		roots := userplugin.DefaultPluginRoots(*project)
+		if *pluginsDir != "" {
+			roots = append([]string{*pluginsDir}, roots...)
+		}
+		mgr := userplugin.NewManager(userplugin.ManagerConfig{
+			AppID: "aperture",
+			Roots: roots,
+		})
+		_ = mgr.Discover()
+		if err := srv.RegisterPluginTools(mgr); err != nil {
+			log.Fatalf("aperture-mcp: register plugin tools: %v", err)
+		}
+		log.Printf("aperture-mcp: registered 7 user plugin MCP tools (%d discovered)", len(mgr.List()))
 	}
 
 	if *httpAddr != "" {
