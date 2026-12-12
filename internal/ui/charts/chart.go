@@ -1,13 +1,13 @@
 // Package charts delegates interactive GPU chart rendering to
-// github.com/Ingeniumware/gongjang-core/pkg/ui/charts.
+// github.com/NullPunktsystems/Gongjang-core/pkg/ui/charts.
 package charts
 
 import (
 	"gioui.org/layout"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/plot"
-	corecharts "github.com/Ingeniumware/gongjang-core/pkg/ui/charts"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/plot"
+	corecharts "github.com/NullPunktsystems/Gongjang-core/pkg/ui/charts"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
 type (

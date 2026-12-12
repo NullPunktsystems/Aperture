@@ -20,16 +20,16 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/Ingeniumware/aperture/internal/ui/app"
-	"github.com/Ingeniumware/aperture/internal/ui/charts"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/dock"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
-	"github.com/Ingeniumware/aperture/pkg/evo"
-	"github.com/Ingeniumware/gongjang-core/pkg/colab"
-	"github.com/Ingeniumware/aperture/pkg/evo/neural"
-	"github.com/Ingeniumware/aperture/pkg/evo/topology"
-	"github.com/Ingeniumware/gongjang-core/pkg/plot"
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/internal/ui/charts"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Aperture/pkg/evo"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/colab"
+	"github.com/NullPunktsystems/Aperture/pkg/evo/neural"
+	"github.com/NullPunktsystems/Aperture/pkg/evo/topology"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/plot"
 )
 
 type evoPartOption struct {

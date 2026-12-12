@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/internal/ui/manifest"
-	"github.com/Ingeniumware/gongjang-core/pkg/appkit"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/icons"
+	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/appkit"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/icons"
 )
 
 func TestEmbeddedManifestValidationAndSections(t *testing.T) {

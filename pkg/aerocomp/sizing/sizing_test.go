@@ -3,7 +3,7 @@ package sizing
 import (
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/refdata"
+	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 )
 
 func TestF16FighterConstraintEnvelope(t *testing.T) {

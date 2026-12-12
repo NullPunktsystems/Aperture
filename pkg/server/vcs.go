@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
 const (

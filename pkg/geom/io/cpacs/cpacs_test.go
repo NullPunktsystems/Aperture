@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/geom/io/cpacs"
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/aperture/pkg/radar/bridge"
-	"github.com/Ingeniumware/aperture/pkg/refdata"
+	"github.com/NullPunktsystems/Aperture/pkg/geom/io/cpacs"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/radar/bridge"
+	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 )
 
 func TestCPACSRoundTripInvarianceRef1ThroughRef5(t *testing.T) {

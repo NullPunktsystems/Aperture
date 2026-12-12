@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/coord"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/aperture/pkg/prop"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/coord"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/prop"
 )
 
 // linearAeroModel is a clean C172-class linear stability-derivative AeroProvider for 6-DOF V&V.

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Ingeniumware/aperture/pkg/hardware"
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Aperture/pkg/hardware"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 )
 
 // ViewportLayoutMode selects between Single 3D, 3D + Cockpit Live split, and Quad CAD views.

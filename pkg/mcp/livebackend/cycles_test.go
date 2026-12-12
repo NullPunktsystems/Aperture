@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/mcp"
-	"github.com/Ingeniumware/aperture/pkg/mcp/livebackend"
-	"github.com/Ingeniumware/aperture/pkg/render/cycles"
+	"github.com/NullPunktsystems/Aperture/pkg/mcp"
+	"github.com/NullPunktsystems/Aperture/pkg/mcp/livebackend"
+	"github.com/NullPunktsystems/Aperture/pkg/render/cycles"
 )
 
 func TestRenderCyclesStudioSchema(t *testing.T) {

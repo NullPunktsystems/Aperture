@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/bus"
-	"github.com/Ingeniumware/gongjang-core/pkg/mechatronics"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/bus"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mechatronics"
 )
 
 func TestApertureAndPeerPCBAppInstantCoSimViaCoreBus(t *testing.T) {

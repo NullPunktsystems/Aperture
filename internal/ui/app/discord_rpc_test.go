@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/discordrpc"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/discordrpc"
 )
 
 func TestDiscordRPCActivityFormattingAndLifecycle(t *testing.T) {

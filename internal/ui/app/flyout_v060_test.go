@@ -4,9 +4,9 @@ import (
 	"math"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/internal/ui/app"
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 func TestTranslatePreviewComponentInPlace(t *testing.T) {

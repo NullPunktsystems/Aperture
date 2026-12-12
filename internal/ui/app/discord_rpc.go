@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/discordrpc"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/discordrpc"
 )
 
 type discordRPCState struct {

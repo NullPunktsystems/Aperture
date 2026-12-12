@@ -5,12 +5,12 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/coord"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/aperture/pkg/refdata"
-	"github.com/Ingeniumware/gongjang-core/pkg/units"
-	"github.com/Ingeniumware/aperture/pkg/vv"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/coord"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/refdata"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/units"
+	"github.com/NullPunktsystems/Aperture/pkg/vv"
 )
 
 // TestPhase0CoordRoundTripBijectivity verifies CAD<->Body<->Stab<->Wind and

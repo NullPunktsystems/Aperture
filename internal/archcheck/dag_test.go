@@ -12,12 +12,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/uicheck"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/uicheck"
 )
 
 const (
-	modulePrefix   = "github.com/Ingeniumware/aperture/"
-	gongjangPrefix = "github.com/Ingeniumware/gongjang-core/"
+	modulePrefix   = "github.com/NullPunktsystems/Aperture/"
+	gongjangPrefix = "github.com/NullPunktsystems/Gongjang-core/"
 )
 
 func repoRoot(t *testing.T) string {
@@ -118,7 +118,7 @@ func TestArchitectureInvariants(t *testing.T) {
 	}
 
 	// 4. Layer 0 foundation packages (units, math3d, coord) now live in
-	// github.com/Ingeniumware/gongjang-core/pkg/{units,math3d,coord} and cannot
+	// github.com/NullPunktsystems/Gongjang-core/pkg/{units,math3d,coord} and cannot
 	// import Aperture packages by Go module DAG construction. Verify no
 	// remaining Aperture package re-introduces a local duplicate of them.
 	for _, forbidden := range []string{"pkg/units", "pkg/math3d", "pkg/coord"} {

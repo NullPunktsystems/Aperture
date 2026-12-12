@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Ingeniumware/aperture/pkg/airframevcs"
-	"github.com/Ingeniumware/aperture/pkg/evo/neural"
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/airframevcs"
+	"github.com/NullPunktsystems/Aperture/pkg/evo/neural"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 func (lb *LiveBackend) handleAirframeCopilotAndBugs(

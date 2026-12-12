@@ -5,9 +5,9 @@ import (
 	"math"
 	"strings"
 
-	"github.com/Ingeniumware/aperture/pkg/hardware"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/gongjang-core/pkg/mechatronics"
+	"github.com/NullPunktsystems/Aperture/pkg/hardware"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mechatronics"
 )
 
 // BuildHardwareMesh constructs a millimeter-accurate, outward-CCW-wound multi-part

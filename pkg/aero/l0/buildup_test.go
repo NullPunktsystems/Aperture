@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/atmo"
+	"github.com/NullPunktsystems/Aperture/pkg/atmo"
 )
 
 func TestLevel0DragBuildupC172Class(t *testing.T) {

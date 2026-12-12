@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/busbridge"
+	"github.com/NullPunktsystems/Aperture/pkg/busbridge"
 )
 
 func TestVehicleSystemsPlant_ColdToQuickStartAndFaultCoupling(t *testing.T) {

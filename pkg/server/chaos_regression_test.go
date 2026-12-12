@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/refdata"
-	"github.com/Ingeniumware/aperture/pkg/storage"
+	"github.com/NullPunktsystems/Aperture/pkg/refdata"
+	"github.com/NullPunktsystems/Aperture/pkg/storage"
 )
 
 func TestChaosB1_ConcurrentCommitAndComputeNoRace(t *testing.T) {

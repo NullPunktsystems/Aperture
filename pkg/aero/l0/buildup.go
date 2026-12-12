@@ -8,8 +8,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/Ingeniumware/aperture/pkg/atmo"
-	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/atmo"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
 type ComponentKind uint8

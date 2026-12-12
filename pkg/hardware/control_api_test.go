@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/hardware"
-	"github.com/Ingeniumware/aperture/pkg/refdata"
-	"github.com/Ingeniumware/gongjang-core/pkg/hwproto"
+	"github.com/NullPunktsystems/Aperture/pkg/hardware"
+	"github.com/NullPunktsystems/Aperture/pkg/refdata"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/hwproto"
 )
 
 func TestControlAPIsCoverAll154CatalogParts(t *testing.T) {

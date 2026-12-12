@@ -7,8 +7,8 @@ package kinematics
 import (
 	"math"
 
-	"github.com/Ingeniumware/aperture/pkg/geom/mesh"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/geom/mesh"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 // PartKind identifies the kinematic and aerodynamic category of a MovingPart.

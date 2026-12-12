@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/internal/ui/app"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 )
 
 func TestDebugControlXRayAndInvalidate(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/safety"
+	"github.com/NullPunktsystems/Aperture/pkg/safety"
 )
 
 func TestFTATriplexFBWExactAnalyticalAccuracy(t *testing.T) {

@@ -12,12 +12,12 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
-	uiapp "github.com/Ingeniumware/aperture/internal/ui/app"
-	"github.com/Ingeniumware/aperture/internal/ui/panels"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/schema"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
 func TestFlyoutV060VisualProofs(t *testing.T) {

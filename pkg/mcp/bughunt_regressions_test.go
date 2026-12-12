@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
 func TestBugHunt_M11_HTTPOriginExactHostCheck(t *testing.T) {

@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Ingeniumware/aperture/pkg/mcp"
-	"github.com/Ingeniumware/aperture/pkg/mcp/livebackend"
+	"github.com/NullPunktsystems/Aperture/pkg/mcp"
+	"github.com/NullPunktsystems/Aperture/pkg/mcp/livebackend"
 )
 
 func main() {

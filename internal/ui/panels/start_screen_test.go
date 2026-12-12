@@ -15,11 +15,11 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
-	"github.com/Ingeniumware/aperture/internal/ui/app"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
-	"github.com/Ingeniumware/aperture/internal/ui/panels"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
-	"github.com/Ingeniumware/aperture/pkg/storage"
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Aperture/pkg/storage"
 )
 
 func TestPasswordStrengthScoring(t *testing.T) {

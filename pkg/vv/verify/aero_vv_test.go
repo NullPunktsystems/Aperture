@@ -6,17 +6,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Ingeniumware/aperture/pkg/aero"
-	"github.com/Ingeniumware/aperture/pkg/aero/db"
-	"github.com/Ingeniumware/aperture/pkg/aero/highspeed"
-	"github.com/Ingeniumware/aperture/pkg/aero/l1"
-	"github.com/Ingeniumware/aperture/pkg/aero/l2"
-	"github.com/Ingeniumware/aperture/pkg/atmo"
-	"github.com/Ingeniumware/aperture/pkg/geom/airfoil"
-	"github.com/Ingeniumware/aperture/pkg/geom/mesh"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/aperture/pkg/refdata"
-	"github.com/Ingeniumware/aperture/pkg/vv"
+	"github.com/NullPunktsystems/Aperture/pkg/aero"
+	"github.com/NullPunktsystems/Aperture/pkg/aero/db"
+	"github.com/NullPunktsystems/Aperture/pkg/aero/highspeed"
+	"github.com/NullPunktsystems/Aperture/pkg/aero/l1"
+	"github.com/NullPunktsystems/Aperture/pkg/aero/l2"
+	"github.com/NullPunktsystems/Aperture/pkg/atmo"
+	"github.com/NullPunktsystems/Aperture/pkg/geom/airfoil"
+	"github.com/NullPunktsystems/Aperture/pkg/geom/mesh"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/refdata"
+	"github.com/NullPunktsystems/Aperture/pkg/vv"
 )
 
 func TestVV_ISA1976AndTurbulence(t *testing.T) {

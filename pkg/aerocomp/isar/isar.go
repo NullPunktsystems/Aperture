@@ -20,9 +20,9 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/aperture/pkg/radar/ram"
-	"github.com/Ingeniumware/aperture/pkg/radar/rcs"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/radar/ram"
+	"github.com/NullPunktsystems/Aperture/pkg/radar/rcs"
 )
 
 const speedOfLight = 299792458.0

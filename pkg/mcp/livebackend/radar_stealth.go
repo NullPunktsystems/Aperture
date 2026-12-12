@@ -3,10 +3,10 @@ package livebackend
 import (
 	"context"
 
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/aperture/pkg/radar/aesa"
-	radarbridge "github.com/Ingeniumware/aperture/pkg/radar/bridge"
-	"github.com/Ingeniumware/aperture/pkg/radar/rcs"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/radar/aesa"
+	radarbridge "github.com/NullPunktsystems/Aperture/pkg/radar/bridge"
+	"github.com/NullPunktsystems/Aperture/pkg/radar/rcs"
 )
 
 func bandToFreqHz(band string) float64 {

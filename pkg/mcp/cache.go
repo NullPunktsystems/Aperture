@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
 // CachedRun stores a deterministic solver output and its provenance metadata.

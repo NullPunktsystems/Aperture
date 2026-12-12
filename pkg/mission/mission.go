@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/Ingeniumware/aperture/pkg/prop"
+	"github.com/NullPunktsystems/Aperture/pkg/prop"
 )
 
 // AircraftPerfModel defines a lightweight drag-polar + thrust-callback performance model

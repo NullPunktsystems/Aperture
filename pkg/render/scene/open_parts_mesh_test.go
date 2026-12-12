@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/gongjang-core/pkg/mechatronics"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mechatronics"
 )
 
 func TestBuildOpenPartMeshAll38PartsValidWatertight(t *testing.T) {

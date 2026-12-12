@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/aero"
-	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/aero"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
 func buildSampleAeroDB(t *testing.T) *AeroDB {

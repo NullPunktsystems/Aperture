@@ -10,11 +10,11 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/Ingeniumware/aperture/pkg/aero/db"
-	"github.com/Ingeniumware/aperture/pkg/geom/component"
-	"github.com/Ingeniumware/aperture/pkg/mass"
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/aperture/pkg/structures"
+	"github.com/NullPunktsystems/Aperture/pkg/aero/db"
+	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
+	"github.com/NullPunktsystems/Aperture/pkg/mass"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/structures"
 )
 
 // SizingOptions configures coupled geometry + aero -> structures sizing.

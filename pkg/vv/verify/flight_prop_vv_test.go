@@ -4,12 +4,12 @@ import (
 	"math"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/flight"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/aperture/pkg/prop"
-	"github.com/Ingeniumware/aperture/pkg/refdata"
-	"github.com/Ingeniumware/aperture/pkg/structures"
-	"github.com/Ingeniumware/aperture/pkg/vv"
+	"github.com/NullPunktsystems/Aperture/pkg/flight"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/prop"
+	"github.com/NullPunktsystems/Aperture/pkg/refdata"
+	"github.com/NullPunktsystems/Aperture/pkg/structures"
+	"github.com/NullPunktsystems/Aperture/pkg/vv"
 )
 
 func TestVV_PropulsionCyclesAndInlet(t *testing.T) {

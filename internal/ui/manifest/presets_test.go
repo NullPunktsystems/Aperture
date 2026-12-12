@@ -3,7 +3,7 @@ package manifest_test
 import (
 	"testing"
 
-	"github.com/Ingeniumware/aperture/internal/ui/manifest"
+	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 )
 
 func TestPresetsAndLiveriesManifests(t *testing.T) {

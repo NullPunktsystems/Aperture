@@ -14,9 +14,9 @@ import (
 	"math"
 	"os"
 
-	"github.com/Ingeniumware/aperture/pkg/aero"
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/aperture/pkg/storage"
+	"github.com/NullPunktsystems/Aperture/pkg/aero"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/storage"
 )
 
 // AeroQuery is passed by pointer on the 6-DOF hot path (0 heap allocations).

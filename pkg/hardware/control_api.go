@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/controller"
-	"github.com/Ingeniumware/gongjang-core/pkg/hwproto"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/controller"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/hwproto"
 )
 
 // ControlAPIForCatalogID returns the authentic real-world hardware control API

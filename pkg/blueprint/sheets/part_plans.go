@@ -10,15 +10,15 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/hlr"
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/layout"
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
-	"github.com/Ingeniumware/aperture/pkg/geom/airfoil"
-	"github.com/Ingeniumware/aperture/pkg/hardware"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/aperture/pkg/model"
-	"github.com/Ingeniumware/aperture/pkg/render/scene"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/hlr"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/layout"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
+	"github.com/NullPunktsystems/Aperture/pkg/geom/airfoil"
+	"github.com/NullPunktsystems/Aperture/pkg/hardware"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 )
 
 // SheetConfig aliases Config for callers configuring per-part manufacturing sheets.

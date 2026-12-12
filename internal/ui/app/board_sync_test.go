@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/internal/ui/app"
-	"github.com/Ingeniumware/gongjang-core/pkg/mechatronics"
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mechatronics"
 )
 
 func TestControllerApplySyncedBoardUpdatesStandoffsMassAndHardware(t *testing.T) {

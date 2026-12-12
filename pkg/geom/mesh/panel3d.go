@@ -4,9 +4,9 @@ import (
 	"math"
 	"sort"
 
-	"github.com/Ingeniumware/aperture/pkg/geom/component"
-	"github.com/Ingeniumware/gongjang-core/pkg/geom/nurbs"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/geom/nurbs"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 // Edge tags a sharp trailing-edge segment for Kutta wake shedding in Level-3 3D panel solvers.

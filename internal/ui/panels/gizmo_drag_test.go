@@ -15,9 +15,9 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
-	"github.com/Ingeniumware/aperture/internal/ui/app"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
 func renderViewportFrame(t *testing.T, vp *ViewportPanel, th *theme.Theme, q *input.Router, sz image.Point) {

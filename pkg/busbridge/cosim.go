@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/appmesh"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/appmesh"
 )
 
 const (

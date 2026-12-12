@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Ingeniumware/aperture/pkg/busbridge"
-	"github.com/Ingeniumware/aperture/pkg/hardware"
-	"github.com/Ingeniumware/gongjang-core/pkg/appmesh"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/gongjang-core/pkg/mechatronics"
+	"github.com/NullPunktsystems/Aperture/pkg/busbridge"
+	"github.com/NullPunktsystems/Aperture/pkg/hardware"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/appmesh"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mechatronics"
 )
 
 const (

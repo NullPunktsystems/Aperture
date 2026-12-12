@@ -4,8 +4,8 @@ import (
 	"math"
 	"strings"
 
-	"github.com/Ingeniumware/aperture/pkg/evo/neural"
-	"github.com/Ingeniumware/aperture/pkg/hardware"
+	"github.com/NullPunktsystems/Aperture/pkg/evo/neural"
+	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 )
 
 // BuildCopilotInput derives the canonical 5-model AirframeCopilotInput feature

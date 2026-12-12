@@ -1,15 +1,11 @@
 // Package materials delegates Aperture's aerospace & engineering material
-// catalog, importers, and exporters to github.com/Ingeniumware/gongjang-core/pkg/materials.
+// catalog, importers, and exporters to github.com/NullPunktsystems/Gongjang-core/pkg/materials.
 package materials
 
 import (
-	"bytes"
 	"io"
-	"os"
-	"path/filepath"
-	"strings"
 
-	coremat "github.com/Ingeniumware/gongjang-core/pkg/materials"
+	coremat "github.com/NullPunktsystems/Gongjang-core/pkg/materials"
 )
 
 // MaxImportBytes bounds imported material files (8 MiB).
@@ -81,30 +77,11 @@ func ValidateImportPath(path string) (string, error) { return coremat.ValidateIm
 
 // ImportFile reads and parses a bounded material file (<= 8 MiB).
 func ImportFile(path string, format string) ([]Material, error) {
-	key := strings.ToLower(strings.TrimSpace(format))
-	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(path)))
-	if key == "matml" || key == "xml" || ((key == "" || key == "auto") && (ext == ".xml" || ext == ".matml")) {
-		clean, err := coremat.ValidateImportPath(path)
-		if err != nil {
-			return nil, err
-		}
-		f, err := os.Open(clean)
-		if err != nil {
-			return nil, err
-		}
-		defer f.Close()
-		return ImportMatML(f)
-	}
 	return coremat.ImportFile(path, format)
 }
 
 // ImportAuto dispatches to MatML, FCMat, CSV, or JSON based on format name or filename.
 func ImportAuto(formatOrName string, r io.Reader) ([]Material, error) {
-	key := strings.ToLower(strings.TrimSpace(formatOrName))
-	ext := strings.ToLower(filepath.Ext(key))
-	if key == "matml" || key == "xml" || ext == ".xml" || ext == ".matml" {
-		return ImportMatML(r)
-	}
 	return coremat.ImportAuto(formatOrName, r)
 }
 
@@ -115,19 +92,7 @@ func ImportJSON(r io.Reader) ([]Material, error) { return coremat.ImportJSON(r) 
 func ImportCSV(r io.Reader) ([]Material, error) { return coremat.ImportCSV(r) }
 
 // ImportMatML parses a MatML 3.1 XML document with XXE protection.
-// Normalizes standard MatML 3.1 <Material> tags for gongjang-core v0.8.0 compatibility.
-func ImportMatML(r io.Reader) ([]Material, error) {
-	raw, err := io.ReadAll(io.LimitReader(r, MaxImportBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(raw)) > MaxImportBytes {
-		return nil, ErrImportTooLarge
-	}
-	normalized := bytes.ReplaceAll(raw, []byte("<Material"), []byte("<EngineeringMaterial"))
-	normalized = bytes.ReplaceAll(normalized, []byte("</Material>"), []byte("</EngineeringMaterial>"))
-	return coremat.ImportMatML(bytes.NewReader(normalized))
-}
+func ImportMatML(r io.Reader) ([]Material, error) { return coremat.ImportMatML(r) }
 
 // ImportFCMat parses a FreeCAD .FCMat INI card with unit-aware quantity parsing.
 func ImportFCMat(r io.Reader) ([]Material, error) { return coremat.ImportFCMat(r) }

@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
 func TestVLMRejectsNonFiniteInputsAndDegenerateMesh(t *testing.T) {

@@ -5,8 +5,8 @@ import (
 	"math"
 	"strings"
 
-	"github.com/Ingeniumware/aperture/pkg/busbridge"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/busbridge"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 const (

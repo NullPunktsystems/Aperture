@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/hwvcs"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/hwvcs"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 // Severity classifies the engineering urgency of a spatial comment or bug card.

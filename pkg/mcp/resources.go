@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Ingeniumware/aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
 // ResourceDescriptor describes a concrete MCP resource.

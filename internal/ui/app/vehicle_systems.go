@@ -5,12 +5,12 @@ import (
 	"math"
 	"strings"
 
-	"github.com/Ingeniumware/aperture/pkg/flight"
-	"github.com/Ingeniumware/gongjang-core/pkg/controls"
-	"github.com/Ingeniumware/gongjang-core/pkg/fluidnet"
-	gjkin "github.com/Ingeniumware/gongjang-core/pkg/kinematics"
-	"github.com/Ingeniumware/gongjang-core/pkg/powernet"
-	"github.com/Ingeniumware/gongjang-core/pkg/vehiclesim"
+	"github.com/NullPunktsystems/Aperture/pkg/flight"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/controls"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fluidnet"
+	gjkin "github.com/NullPunktsystems/Gongjang-core/pkg/kinematics"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/powernet"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/vehiclesim"
 )
 
 // VehicleSystemsSnapshot is an immutable, race-free snapshot of the live

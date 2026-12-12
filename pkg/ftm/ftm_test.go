@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/pkg/ftm"
+	"github.com/NullPunktsystems/Aperture/pkg/ftm"
 )
 
 func TestIRIG106Ch10RoundTripTMATSAndCampbellFlutter(t *testing.T) {

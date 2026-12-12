@@ -4,7 +4,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Ingeniumware/aperture/internal/ui/assets"
+	"github.com/NullPunktsystems/Aperture/internal/ui/assets"
 )
 
 func TestAppIconImage(t *testing.T) {
