@@ -159,9 +159,9 @@ func TestExportVideoBundleProducesCompleteArticulatedManifest(t *testing.T) {
 		t.Fatalf("unexpected manifest counts: frames=%d surfaces=%d", len(mf.Frames), len(mf.Surfaces))
 	}
 
-	objBytes, err := os.ReadFile(filepath.Join(dir, "airframe.obj"))
+	objBytes, err := os.ReadFile(filepath.Join(dir, mf.OBJFile))
 	if err != nil {
-		t.Fatalf("read airframe.obj: %v", err)
+		t.Fatalf("read %s: %v", mf.OBJFile, err)
 	}
 	objText := string(objBytes)
 	for _, s := range mf.Surfaces {
