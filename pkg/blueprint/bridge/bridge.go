@@ -79,9 +79,11 @@ func ExportModelTDP(ctx context.Context, m *model.AircraftModel, opts ExportOpti
 	}
 
 	// 1. Evaluate exact NURBS B-Rep wings, watertight PanelMeshes, and wingbox sections.
-	var evalWings []*component.EvaluatedWing
-	var wingMeshes []*mesh.PanelMesh
-	var brepSolids []nurbs.BRepSolid
+	nWings := len(m.Geometry.Wings)
+	nFuselages := len(m.Geometry.Fuselages)
+	evalWings := make([]*component.EvaluatedWing, 0, nWings)
+	wingMeshes := make([]*mesh.PanelMesh, 0, nWings*2)
+	brepSolids := make([]nurbs.BRepSolid, 0, nWings+nFuselages)
 	var mainWingbox []component.WingboxSection
 
 	frontSpar := m.Structure.FrontSparFrac
@@ -114,7 +116,7 @@ func ExportModelTDP(ctx context.Context, m *model.AircraftModel, opts ExportOpti
 	}
 
 	// 2. Evaluate exact NURBS B-Rep fuselages.
-	var evalFuselages []*component.EvaluatedFuselage
+	evalFuselages := make([]*component.EvaluatedFuselage, 0, nFuselages)
 	for _, fSpec := range m.Geometry.Fuselages {
 		ef, err := component.EvaluateFuselage(fSpec, nCirc)
 		if err != nil {
@@ -131,6 +133,7 @@ func ExportModelTDP(ctx context.Context, m *model.AircraftModel, opts ExportOpti
 	mm := &mass.MassModel{
 		MAC:       math.Max(m.Ref.CRef, 0.1),
 		LEMACXCAD: m.Ref.MRCCAD.X - 0.25*math.Max(m.Ref.CRef, 0.1),
+		Items:     make([]mass.MassItem, 0, len(m.MassItems)),
 	}
 	for _, it := range m.MassItems {
 		locI := it.InertiaKgM2
@@ -221,7 +224,7 @@ func ExportModelTDP(ctx context.Context, m *model.AircraftModel, opts ExportOpti
 	}
 
 	// 6. Map real structural fastener joints & MoS into pkg/blueprint/bom and pkg/blueprint/dfm.
-	var fastenerInputs []bom.FastenerJointInput
+	fastenerInputs := make([]bom.FastenerJointInput, 0, len(sizing.FastenerJoints))
 	for _, fj := range sizing.FastenerJoints {
 		shear := fj.ShearLoadN
 		if math.IsNaN(shear) || math.IsInf(shear, 0) || shear < 0 {
@@ -244,7 +247,7 @@ func ExportModelTDP(ctx context.Context, m *model.AircraftModel, opts ExportOpti
 		})
 	}
 
-	auditIn := dfm.DefaultCleanAuditInput(fmt.Sprintf("AS-%s-00-000", m.Meta.ID), m.Structure.MaterialSpec)
+	auditIn := dfm.DefaultCleanAuditInput("AS-"+m.Meta.ID+"-00-000", m.Structure.MaterialSpec)
 	if len(sizing.Spars) > 0 {
 		auditIn.MinStructuralMoS = sizing.MinOverallMoS
 	}
@@ -260,6 +263,10 @@ func ExportModelTDP(ctx context.Context, m *model.AircraftModel, opts ExportOpti
 		}
 	}
 
+	// 7. Generate dedicated shop-floor per-part manufacturing plans inline via
+	// ExtraSheetsFunc so ExportTDP builds the deterministic MIL-DTL-31000B ZIP once
+	// without decompressing and re-deflating the entire archive.
+	var partPlans []*vector.SheetDocument
 	pkg, err := blueprint.ExportTDP(ctx, m, blueprint.TDPConfig{
 		SheetFormat:          opts.SheetFormat,
 		Units:                opts.Units,
@@ -270,51 +277,27 @@ func ExportModelTDP(ctx context.Context, m *model.AircraftModel, opts ExportOpti
 		WindTunnelScale:      opts.WindTunnelScale,
 		SigningKey:           opts.SigningKey,
 		VehiclePlant:         opts.VehiclePlant,
+		ExtraSheetsFunc: func(_ model.RevisionID, provHash model.ProvenanceHash, dfmReport dfm.Report) ([]*vector.SheetDocument, error) {
+			plans, genErr := sheets.GeneratePartPlans(m, opts.Hardware, sheets.SheetConfig{
+				Format:         opts.SheetFormat,
+				Units:          opts.Units,
+				Projection:     opts.Projection,
+				ReleaseStatus:  dfmReport.ReleaseStatus,
+				ProvenanceHash: string(provHash),
+				DFMSummary:     dfmReport.SummaryLine(),
+			})
+			if genErr != nil {
+				return nil, fmt.Errorf("blueprint/bridge: generate part plans: %w", genErr)
+			}
+			partPlans = plans
+			return plans, nil
+		},
 	})
 	if err != nil {
 		return nil, err
 	}
-
-	// 7. Generate dedicated shop-floor per-part manufacturing plans and append
-	// them to both the IDE Blueprints sheet list and the MIL-DTL-31000B TDP archive.
-	partPlans, err := sheets.GeneratePartPlans(m, opts.Hardware, sheets.SheetConfig{
-		Format:         opts.SheetFormat,
-		Units:          opts.Units,
-		Projection:     opts.Projection,
-		ReleaseStatus:  pkg.DFMReport.ReleaseStatus,
-		ProvenanceHash: string(pkg.ProvenanceHash),
-		DFMSummary:     pkg.DFMReport.SummaryLine(),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("blueprint/bridge: generate part plans: %w", err)
-	}
 	if len(partPlans) > 0 {
-		pkg.Sheets = append(pkg.Sheets, partPlans...)
 		renumberSheets(pkg.Sheets)
-
-		extraPayload := make(map[string][]byte, len(partPlans)*3)
-		for _, doc := range partPlans {
-			pdfBytes, err := vector.ExportPDFA(doc)
-			if err != nil {
-				return nil, fmt.Errorf("blueprint/bridge: export part plan pdf %s: %w", doc.SheetID, err)
-			}
-			dxfBytes, err := vector.ExportDXF(doc)
-			if err != nil {
-				return nil, fmt.Errorf("blueprint/bridge: export part plan dxf %s: %w", doc.SheetID, err)
-			}
-			svgBytes, err := vector.ExportSVG(doc)
-			if err != nil {
-				return nil, fmt.Errorf("blueprint/bridge: export part plan svg %s: %w", doc.SheetID, err)
-			}
-			extraPayload[fmt.Sprintf("01_DRAWINGS_PDF/%s.pdf", doc.SheetID)] = pdfBytes
-			extraPayload[fmt.Sprintf("02_DRAWINGS_DXF/%s.dxf", doc.SheetID)] = dxfBytes
-			extraPayload[fmt.Sprintf("02_DRAWINGS_DXF/%s.svg", doc.SheetID)] = svgBytes
-		}
-		updatedBundle, err := tdp.AppendToDeterministicZIP(pkg.Bundle, extraPayload, opts.SigningKey)
-		if err != nil {
-			return nil, fmt.Errorf("blueprint/bridge: append part plans to TDP: %w", err)
-		}
-		pkg.Bundle = updatedBundle
 	}
 
 	return &ModelTDPResult{

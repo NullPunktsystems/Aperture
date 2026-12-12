@@ -34,8 +34,9 @@ type TDPConfig struct {
 	FastenerJoints       []bom.FastenerJointInput
 	WindTunnelScale      float64
 	SigningKey           ed25519.PrivateKey
-	Livery               *livery.LiverySpec
-	VehiclePlant         *vehiclesim.VehiclePlant
+	Livery          *livery.LiverySpec
+	VehiclePlant    *vehiclesim.VehiclePlant
+	ExtraSheetsFunc func(revID model.RevisionID, provHash model.ProvenanceHash, dfmReport dfm.Report) ([]*vector.SheetDocument, error)
 }
 
 // TDPPackage is the complete in-memory and archived production TDP output.
@@ -99,7 +100,7 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 	if matl == "" {
 		matl = "AL 7075-T6"
 	}
-	var flatParts []flatpattern.FlatPattern
+	flatParts := make([]flatpattern.FlatPattern, 0, 4)
 	for i := 1; i <= 4; i++ {
 		chord := 0.60 - 0.08*float64(i-1)
 		part := flatpattern.PartSpec{
@@ -155,11 +156,21 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 		VehiclePlant:   cfg.VehiclePlant,
 	}, flatParts, plyBook)
 
+	// 5b. Optionally generate extra sheets (e.g., per-part manufacturing plans)
+	// before assembling the payload so the deterministic ZIP is built once.
+	var extraSheets []*vector.SheetDocument
+	if cfg.ExtraSheetsFunc != nil {
+		extraSheets, err = cfg.ExtraSheetsFunc(m.Revision, prov, dfmReport)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	// 6. CMM Inspection Pack.
 	cmmPkg := cmm.Generate(m, 8)
 
 	// 7. Assemble MIL-DTL-31000B payload map.
-	payload := make(map[string][]byte)
+	payload := make(map[string][]byte, (len(sheetDocs)+len(extraSheets))*3+len(flatParts)+16)
 	for _, doc := range sheetDocs {
 		pdfBytes, err := vector.ExportPDFA(doc)
 		if err != nil {
@@ -173,9 +184,26 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 		if err != nil {
 			return nil, err
 		}
-		payload[fmt.Sprintf("01_DRAWINGS_PDF/%s.pdf", doc.SheetID)] = pdfBytes
-		payload[fmt.Sprintf("02_DRAWINGS_DXF/%s.dxf", doc.SheetID)] = dxfBytes
-		payload[fmt.Sprintf("02_DRAWINGS_DXF/%s.svg", doc.SheetID)] = svgBytes
+		payload["01_DRAWINGS_PDF/"+doc.SheetID+".pdf"] = pdfBytes
+		payload["02_DRAWINGS_DXF/"+doc.SheetID+".dxf"] = dxfBytes
+		payload["02_DRAWINGS_DXF/"+doc.SheetID+".svg"] = svgBytes
+	}
+	for _, doc := range extraSheets {
+		pdfBytes, err := vector.ExportPDFA(doc)
+		if err != nil {
+			return nil, fmt.Errorf("blueprint: export extra sheet pdf %s: %w", doc.SheetID, err)
+		}
+		dxfBytes, err := vector.ExportDXF(doc)
+		if err != nil {
+			return nil, fmt.Errorf("blueprint: export extra sheet dxf %s: %w", doc.SheetID, err)
+		}
+		svgBytes, err := vector.ExportSVG(doc)
+		if err != nil {
+			return nil, fmt.Errorf("blueprint: export extra sheet svg %s: %w", doc.SheetID, err)
+		}
+		payload["01_DRAWINGS_PDF/"+doc.SheetID+".pdf"] = pdfBytes
+		payload["02_DRAWINGS_DXF/"+doc.SheetID+".dxf"] = dxfBytes
+		payload["02_DRAWINGS_DXF/"+doc.SheetID+".svg"] = svgBytes
 	}
 
 	// Exact B-Rep CAD + PMI + Wind-Tunnel models.
@@ -269,13 +297,20 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 	payload["08_CMM_QA_INSPECTION/INSPECTION_POINTS.csv"] = cmmCSV
 
 	// Certification Dossier summary stub linked to RevisionID & ProvenanceHash.
-	certJSON, err := json.MarshalIndent(map[string]any{
-		"aircraft_id":     m.Meta.ID,
-		"revision_id":     m.Revision,
-		"provenance_hash": prov,
-		"dfm_status":      dfmReport.ReleaseStatus,
-		"sheet_sets":      len(sheetDocs),
-	}, "", "  ")
+	certSummary := struct {
+		AircraftID     string                  `json:"aircraft_id"`
+		RevisionID     model.RevisionID        `json:"revision_id"`
+		ProvenanceHash model.ProvenanceHash    `json:"provenance_hash"`
+		DFMStatus      standards.ReleaseStatus `json:"dfm_status"`
+		SheetSets      int                     `json:"sheet_sets"`
+	}{
+		AircraftID:     m.Meta.ID,
+		RevisionID:     m.Revision,
+		ProvenanceHash: prov,
+		DFMStatus:      dfmReport.ReleaseStatus,
+		SheetSets:      len(sheetDocs),
+	}
+	certJSON, err := json.MarshalIndent(certSummary, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("blueprint: marshal certification summary: %w", err)
 	}
@@ -290,11 +325,18 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 		return nil, err
 	}
 
+	allSheets := sheetDocs
+	if len(extraSheets) > 0 {
+		allSheets = make([]*vector.SheetDocument, len(sheetDocs)+len(extraSheets))
+		copy(allSheets, sheetDocs)
+		copy(allSheets[len(sheetDocs):], extraSheets)
+	}
+
 	return &TDPPackage{
 		RevisionID:     m.Revision,
 		ProvenanceHash: prov,
 		DFMReport:      dfmReport,
-		Sheets:         sheetDocs,
+		Sheets:         allSheets,
 		BOM:            prodBOM,
 		PlyBook:        plyBook,
 		Nesting:        nest,
