@@ -1,0 +1,52 @@
+[
+  {
+    "id": "tdp_zip",
+    "label": "TDP Bundle",
+    "extension": ".zip",
+    "description": "MIL-DTL-31000B 19-sheet Technical Data Package",
+    "command_id": "export_tdp",
+    "primary": true
+  },
+  {
+    "id": "pdf",
+    "label": "PDF",
+    "extension": ".pdf",
+    "description": "ASME Y14.5 multi-sheet blueprint PDF",
+    "command_id": "export_pdf"
+  },
+  {
+    "id": "step",
+    "label": "STEP",
+    "extension": ".step",
+    "description": "ISO 10303-214 AP214 solid B-Rep CAD",
+    "command_id": "export_step"
+  },
+  {
+    "id": "iges",
+    "label": "IGES",
+    "extension": ".igs",
+    "description": "IGES 5.3 NURBS surface exchange",
+    "command_id": "export_iges"
+  },
+  {
+    "id": "gltf",
+    "label": "glTF",
+    "extension": ".glb",
+    "description": "PBR 3D mesh for visualization",
+    "command_id": "export_gltf"
+  },
+  {
+    "id": "3mf",
+    "label": "3MF",
+    "extension": ".3mf",
+    "description": "Additive manufacturing 3D mesh",
+    "command_id": "export_3mf"
+  },
+  {
+    "id": "stl",
+    "label": "STL",
+    "extension": ".stl",
+    "description": "Watertight triangulated print mesh",
+    "command_id": "export_stl"
+  }
+]

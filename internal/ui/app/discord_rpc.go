@@ -12,7 +12,6 @@ import (
 
 type discordRPCState struct {
 	mu           sync.Mutex
-	mgr          *discordrpc.Manager
 	sessionStart time.Time
 	lastDetails  string
 	lastState    string
@@ -26,81 +25,45 @@ func DiscordRPCDisabledByEnv() bool {
 	return v == "1" || v == "true" || v == "yes" || v == "on"
 }
 
-// InitDiscordRPC initializes the non-blocking Discord Rich Presence manager
-// with NullPunkt multi-app suite coordination.
+// InitDiscordRPC configures Discord Rich Presence on Controller.Runtime using
+// manifest.Discord (with Nullpunkt multi-app suite coordination).
 func (c *Controller) InitDiscordRPC(enabled bool, extraOpts ...discordrpc.Option) {
 	if c == nil {
 		return
 	}
-	opts := make([]discordrpc.Option, 0, 2+len(extraOpts))
-	opts = append(opts,
-		discordrpc.WithEnabled(enabled),
-		discordrpc.WithSuiteCoordination(discordrpc.SuiteConfig{
-			AppName:       "Aperture",
-			SuiteClientID: discordrpc.AppIDNullpunktSuite,
-		}),
-	)
-	opts = append(opts, extraOpts...)
-
-	mgr := discordrpc.NewManager(discordrpc.AppIDAperture, opts...)
-
+	var m = c.Runtime.Manifest
 	c.discord.mu.Lock()
-	old := c.discord.mgr
-	c.discord.mgr = mgr
 	c.discord.sessionStart = time.Now()
-	c.discord.lastDetails = ""
-	c.discord.lastState = ""
-	c.discord.lastProject = ""
 	c.discord.mu.Unlock()
-
-	if old != nil {
-		_ = old.Close()
-	}
+	c.ConfigureRuntime(m, enabled, extraOpts...)
 	c.SyncDiscordPresence()
 }
 
 // SetDiscordRPCEnabled toggles Discord Rich Presence at runtime.
 func (c *Controller) SetDiscordRPCEnabled(enabled bool) {
-	if c == nil {
+	if c == nil || c.Runtime == nil {
 		return
 	}
-	c.discord.mu.Lock()
-	mgr := c.discord.mgr
-	c.discord.mu.Unlock()
-	if mgr != nil {
-		mgr.SetEnabled(enabled)
-		if enabled {
-			c.SyncDiscordPresence()
-		}
+	c.Runtime.SetDiscordEnabled(enabled)
+	if enabled {
+		c.SyncDiscordPresence()
 	}
 }
 
 // DiscordRPCEnabled reports whether Discord Rich Presence is currently enabled.
 func (c *Controller) DiscordRPCEnabled() bool {
-	if c == nil {
+	if c == nil || c.Runtime == nil {
 		return false
 	}
-	c.discord.mu.Lock()
-	mgr := c.discord.mgr
-	c.discord.mu.Unlock()
-	if mgr == nil {
-		return false
-	}
-	return mgr.Enabled()
+	return c.Runtime.DiscordEnabled()
 }
 
-// CloseDiscordRPC shuts down the Discord Rich Presence IPC manager cleanly.
+// CloseDiscordRPC shuts down the Runtime's Discord Rich Presence IPC manager cleanly.
 func (c *Controller) CloseDiscordRPC() {
-	if c == nil {
+	if c == nil || c.Runtime == nil {
 		return
 	}
-	c.discord.mu.Lock()
-	mgr := c.discord.mgr
-	c.discord.mgr = nil
-	c.discord.mu.Unlock()
-	if mgr != nil {
-		_ = mgr.Close()
-	}
+	_ = c.Runtime.Close()
 }
 
 // BuildDiscordActivity constructs the current Discord Rich Presence payload
@@ -187,16 +150,10 @@ func (c *Controller) BuildDiscordActivity() discordrpc.Activity {
 	}
 }
 
-// SyncDiscordPresence pushes updated presence to the Discord IPC manager
-// only when the formatted Details, State, or Project have changed.
+// SyncDiscordPresence pushes updated presence to Controller.Runtime only when
+// the formatted Details, State, or Project have changed.
 func (c *Controller) SyncDiscordPresence() {
-	if c == nil {
-		return
-	}
-	c.discord.mu.Lock()
-	mgr := c.discord.mgr
-	c.discord.mu.Unlock()
-	if mgr == nil || !mgr.Enabled() {
+	if c == nil || c.Runtime == nil || !c.Runtime.DiscordEnabled() {
 		return
 	}
 	act := c.BuildDiscordActivity()
@@ -210,10 +167,9 @@ func (c *Controller) SyncDiscordPresence() {
 		c.discord.lastState = act.State
 		c.discord.lastProject = act.Project
 	}
-	mgr = c.discord.mgr
 	c.discord.mu.Unlock()
 
-	if changed && mgr != nil {
-		mgr.SetActivity(act)
+	if changed {
+		c.Runtime.UpdatePresence(act.Details, act.State, act.Project)
 	}
 }

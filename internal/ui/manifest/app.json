@@ -1,0 +1,17 @@
+{
+  "app_id": "aperture",
+  "display_name": "Nullpunkt Aperture",
+  "window_title": "Nullpunkt Aperture — Aerospace Engineering IDE",
+  "default_width_dp": 1440,
+  "default_height_dp": 900,
+  "min_width_dp": 960,
+  "min_height_dp": 640,
+  "discord": {
+    "app_id": "1581061604768751659",
+    "suite_client_id": "1581063260910657548",
+    "app_name": "Aperture",
+    "enabled_by_default": true
+  },
+  "first_run_hint": "Tip: Drag to orbit · Right-drag to pan · Click any part to edit · Press Ctrl+K to search",
+  "default_workspace_mode": "standard"
+}

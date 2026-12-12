@@ -1,0 +1,101 @@
+[
+  {
+    "id": "3d",
+    "label": "3D",
+    "command_id": "view_3d",
+    "is_canvas": true,
+    "show_tool_rail": true,
+    "show_split_switcher": true,
+    "show_explorer": false,
+    "show_inspector": true,
+    "show_bottom_drawer": true
+  },
+  {
+    "id": "aero",
+    "label": "Aero",
+    "command_id": "view_aero",
+    "is_canvas": false,
+    "show_tool_rail": false,
+    "show_split_switcher": false,
+    "show_explorer": false,
+    "show_inspector": true,
+    "show_bottom_drawer": false
+  },
+  {
+    "id": "prop",
+    "label": "Prop",
+    "command_id": "view_prop",
+    "is_canvas": false,
+    "show_tool_rail": false,
+    "show_split_switcher": false,
+    "show_explorer": false,
+    "show_inspector": true,
+    "show_bottom_drawer": false
+  },
+  {
+    "id": "struct",
+    "label": "Struct",
+    "command_id": "view_struct",
+    "is_canvas": false,
+    "show_tool_rail": false,
+    "show_split_switcher": false,
+    "show_explorer": false,
+    "show_inspector": true,
+    "show_bottom_drawer": false
+  },
+  {
+    "id": "stealth",
+    "label": "Stealth",
+    "command_id": "view_stealth",
+    "is_canvas": false,
+    "show_tool_rail": false,
+    "show_split_switcher": false,
+    "show_explorer": false,
+    "show_inspector": true,
+    "show_bottom_drawer": false
+  },
+  {
+    "id": "flight",
+    "label": "Flight",
+    "command_id": "view_fly",
+    "is_canvas": false,
+    "show_tool_rail": false,
+    "show_split_switcher": false,
+    "show_explorer": false,
+    "show_inspector": true,
+    "show_bottom_drawer": false
+  },
+  {
+    "id": "optimize",
+    "label": "Optimize",
+    "command_id": "view_optimize",
+    "is_canvas": false,
+    "show_tool_rail": false,
+    "show_split_switcher": false,
+    "show_explorer": false,
+    "show_inspector": true,
+    "show_bottom_drawer": false
+  },
+  {
+    "id": "blueprints",
+    "label": "Blueprints",
+    "command_id": "view_blueprint",
+    "is_canvas": false,
+    "show_tool_rail": false,
+    "show_split_switcher": false,
+    "show_explorer": false,
+    "show_inspector": true,
+    "show_bottom_drawer": false
+  },
+  {
+    "id": "plm",
+    "label": "PLM",
+    "command_id": "view_plm",
+    "is_canvas": false,
+    "show_tool_rail": false,
+    "show_split_switcher": false,
+    "show_explorer": false,
+    "show_inspector": true,
+    "show_bottom_drawer": false
+  }
+]

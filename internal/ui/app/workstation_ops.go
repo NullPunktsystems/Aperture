@@ -304,7 +304,7 @@ func (c *Controller) SetRailTool(tool string) {
 	case "comment":
 		c.OpenBottomDrawerTab(DrawerTabGitComments)
 		c.LogConsole("TOOL", "3D Comment mode — select any part or click + Pin Comment")
-	case "bugs":
+	case "bugs", "checks":
 		c.OpenBottomDrawerTab(DrawerTabProblems)
 		c.LogConsole("TOOL", "Opened Problems & Airframe Bug Scanner")
 	case "fly":
@@ -313,7 +313,7 @@ func (c *Controller) SetRailTool(tool string) {
 		} else {
 			c.StartLiveFlight()
 		}
-	case "cmd":
+	case "cmd", "search":
 		c.ToggleCmdPalette()
 	}
 	c.MarkDirty(DirtyLayout)
@@ -613,6 +613,9 @@ func (c *Controller) SetWorkspaceMode(mode WorkspaceMode) {
 	c.workstationMu.Unlock()
 
 	if mode == WorkspaceStandard {
+		if c.Runtime != nil {
+			c.Runtime.SetWorkspaceMode("standard")
+		}
 		c.ShowLeftDock = false
 		c.ShowRightDock = true
 		c.Viewport.ShowCGNP = false
@@ -622,6 +625,9 @@ func (c *Controller) SetWorkspaceMode(mode WorkspaceMode) {
 		c.Viewport.ShowSectionBar = false
 		c.LogConsole("VIEW", "Workspace mode: Standard (Clean)")
 	} else {
+		if c.Runtime != nil {
+			c.Runtime.SetWorkspaceMode("expert")
+		}
 		c.ShowLeftDock = true
 		c.ShowRightDock = true
 		c.LogConsole("VIEW", "Workspace mode: Expert (Full Dock)")

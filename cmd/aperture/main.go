@@ -30,10 +30,12 @@ import (
 
 	uiapp "github.com/Ingeniumware/aperture/internal/ui/app"
 	"github.com/Ingeniumware/aperture/internal/ui/assets"
+	"github.com/Ingeniumware/aperture/internal/ui/ipc"
+	"github.com/Ingeniumware/aperture/internal/ui/manifest"
+	"github.com/Ingeniumware/aperture/internal/ui/panels"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/gpuvk"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/dock"
-	"github.com/Ingeniumware/aperture/internal/ui/ipc"
-	"github.com/Ingeniumware/aperture/internal/ui/panels"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/schema"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
 	"github.com/Ingeniumware/aperture/pkg/blueprint/dfm"
@@ -123,30 +125,39 @@ func applyInitialMode(ctrl *uiapp.Controller, s string) {
 	case "analyze", "aero", "2":
 		ctrl.SetAnalyzeSubTab(0)
 		ctrl.ActiveDocTab = 1
+		ctrl.SetActiveWorkspaceTab("aero")
 	case "prop":
 		ctrl.SetAnalyzeSubTab(1)
 		ctrl.ActiveDocTab = 2
+		ctrl.SetActiveWorkspaceTab("prop")
 	case "struct", "struct_prop", "3":
 		ctrl.SetAnalyzeSubTab(2)
 		ctrl.ActiveDocTab = 3
+		ctrl.SetActiveWorkspaceTab("struct")
 	case "radar", "stealth", "stealth_radar", "7":
 		ctrl.SetAnalyzeSubTab(3)
 		ctrl.ActiveDocTab = 4
+		ctrl.SetActiveWorkspaceTab("stealth")
 	case "fly", "flight", "flight_fbw", "fbw", "4":
 		ctrl.SetWorkspace(uiapp.WorkspaceFly)
 		ctrl.ActiveDocTab = 5
+		ctrl.SetActiveWorkspaceTab("flight")
 	case "optimize", "evo", "evolution", "gpu", "8":
 		ctrl.SetWorkspace(uiapp.WorkspaceOptimize)
 		ctrl.ActiveDocTab = 6
-	case "export", "blueprint", "bp", "dfm", "tdp", "5":
+		ctrl.SetActiveWorkspaceTab("optimize")
+	case "export", "blueprint", "blueprints", "bp", "dfm", "tdp", "5":
 		ctrl.SetExportSubTab(0)
 		ctrl.ActiveDocTab = 7
+		ctrl.SetActiveWorkspaceTab("blueprints")
 	case "plm", "requirements", "req", "mcp", "ai_mcp", "ai", "6":
 		ctrl.SetExportSubTab(2)
 		ctrl.ActiveDocTab = 8
+		ctrl.SetActiveWorkspaceTab("plm")
 	default:
 		ctrl.SetWorkspace(uiapp.WorkspaceModel)
 		ctrl.ActiveDocTab = 0
+		ctrl.SetActiveWorkspaceTab("3d")
 	}
 }
 
@@ -231,8 +242,19 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	}
 	defer ctrl.WipeSecretsOnShutdown()
 
+	// Load modular JSON AppManifest (embedded defaults + optional user override)
+	appManifest, err := manifest.Load(opts.schemaPath)
+	if err != nil {
+		log.Printf("warning: manifest override failed (%v), falling back to embedded defaults", err)
+		appManifest, err = manifest.LoadDefault()
+		if err != nil {
+			return fmt.Errorf("load default app manifest: %w", err)
+		}
+	}
+
 	discordEnabled := !opts.noDiscordRPC && !uiapp.DiscordRPCDisabledByEnv()
-	ctrl.InitDiscordRPC(discordEnabled)
+	ctrl.ConfigureRuntime(appManifest, discordEnabled)
+	ctrl.SyncDiscordPresence()
 	defer ctrl.CloseDiscordRPC()
 
 	startScreen := panels.NewStartScreen("")
@@ -241,21 +263,17 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		ctrl.SetStartScreenOpen(true)
 	}
 
-	// Load declarative UI schema (embedded defaults + optional user override)
-	uiSchema, err := schema.LoadWithOverride(opts.schemaPath)
+	// Load legacy property-grid schema for existing inspector panels.
+	uiSchema, err := schema.LoadDefault()
 	if err != nil {
-		log.Printf("warning: ui schema override failed (%v), falling back to embedded defaults", err)
-		uiSchema, err = schema.LoadDefault()
-		if err != nil {
-			return fmt.Errorf("load default ui schema: %w", err)
-		}
+		return fmt.Errorf("load default ui schema: %w", err)
 	}
 	// Default to Viewport-First 3D modeling layout (80%+ full-canvas viewport):
 	// collapsible Left Explorer & Bottom Utility Dock start closed while Right Inspector is open.
 	ctrl.ShowLeftDock = false
 	ctrl.ShowBottomDock = false
 	ctrl.ShowRightDock = true
-	ctrl.LogConsole("UI", "Loaded schema (%s)", uiSchema.SourceLabel())
+	ctrl.LogConsole("UI", "Loaded manifest (%s)", appManifest.SourceLabel())
 
 	// Minecraft-style decoupled client-server bootstrap
 	srvCtx, srvCancel := context.WithCancel(context.Background())
@@ -528,13 +546,21 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	}
 
 	setDocTabByID := func(id string) {
-		for i, tab := range uiSchema.Workspaces.DocTabs {
-			if tab.ID == id {
+		normID := strings.ToLower(strings.TrimSpace(id))
+		switch normID {
+		case "fly":
+			normID = "flight"
+		case "blueprint":
+			normID = "blueprints"
+		}
+		for i, tab := range appManifest.Workspaces {
+			if tab.ID == normID {
 				ctrl.ActiveDocTab = i
 				break
 			}
 		}
-		switch id {
+		ctrl.SetActiveWorkspaceTab(normID)
+		switch normID {
 		case "3d":
 			ctrl.SetWorkspace(uiapp.WorkspaceModel)
 		case "aero":
@@ -545,11 +571,11 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			ctrl.SetAnalyzeSubTab(2)
 		case "stealth":
 			ctrl.SetAnalyzeSubTab(3)
-		case "fly":
+		case "flight":
 			ctrl.SetWorkspace(uiapp.WorkspaceFly)
 		case "optimize":
 			ctrl.SetWorkspace(uiapp.WorkspaceOptimize)
-		case "blueprint":
+		case "blueprints":
 			ctrl.SetExportSubTab(0)
 		case "plm":
 			ctrl.SetExportSubTab(2)
@@ -584,40 +610,26 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		case "toggle_mach":
 			return ctrl.ShowMachCone
 		case "workspace_standard":
-			ctrl.SetWorkspaceMode(uiapp.WorkspaceStandard)
+			return !ctrl.IsExpertWorkspace()
 		case "workspace_expert":
-			ctrl.SetWorkspaceMode(uiapp.WorkspaceExpert)
+			return ctrl.IsExpertWorkspace()
 		case "toggle_discord_rpc":
-			next := !ctrl.DiscordRPCEnabled()
-			ctrl.SetDiscordRPCEnabled(next)
-			if next {
-				ctrl.LogConsole("RPC", "Discord Rich Presence enabled")
-			} else {
-				ctrl.LogConsole("RPC", "Discord Rich Presence disabled")
-			}
+			return ctrl.DiscordRPCEnabled()
 		case "toggle_local_frame":
-			ctrl.Viewport.LocalFrame = !ctrl.Viewport.LocalFrame
-			ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
-		case "cycle_angle_snap":
-			ctrl.CycleAngleSnapDeg()
+			return ctrl.Viewport.LocalFrame
 		case "toggle_attach_snap":
-			ctrl.Viewport.AttachSnapNodes = !ctrl.Viewport.AttachSnapNodes
-			ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
-		case "import_blueprint_plane":
-			bpModalOpen = true
-			bpModalErr = ""
-			ctrl.SetTextInputFocused(true)
+			return ctrl.Viewport.AttachSnapNodes
 		case "toggle_left_dock":
 			return ctrl.ShowLeftDock
 		case "toggle_loop_editor":
 			return ctrl.ShowLoopEditor
 		case "toggle_bottom_dock":
-			return ctrl.ShowBottomDock
+			exp, _ := ctrl.BottomDrawerState()
+			return exp
 		case "toggle_right_dock":
 			return ctrl.ShowRightDock
 		case "load_arrow_x1":
-			_ = ctrl.LoadWorkstationPreset("arrow-x1")
-			ctrl.LogConsole("FILE", "Loaded The Arrow (Arrow-X1)")
+			return ctrl.ActiveRefID == "arrow-x1"
 		case "load_5thgen":
 			return ctrl.ActiveRefID == "5thgen"
 		case "load_f16":
@@ -714,6 +726,12 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		case "load_arrow_x1":
 			_ = ctrl.LoadWorkstationPreset("arrow-x1")
 			ctrl.LogConsole("FILE", "Loaded The Arrow (Arrow-X1)")
+		case "load_nara_x1":
+			_ = ctrl.LoadWorkstationPreset("nara-x1")
+			ctrl.LogConsole("FILE", "Loaded Nara-X1")
+		case "load_daphne_02":
+			_ = ctrl.LoadWorkstationPreset("daphne-02")
+			ctrl.LogConsole("FILE", "Loaded Daphne-02")
 		case "load_5thgen":
 			_ = ctrl.LoadReferenceAircraft("5thgen")
 			ctrl.LogConsole("FILE", "Loaded 5th-Gen Stealth Fighter")
@@ -735,6 +753,67 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			} else {
 				ctrl.LogConsole("TDP", "Exported TDP package to %s", path)
 			}
+		case "export_pdf", "export_step", "export_iges", "export_gltf", "export_3mf", "export_stl":
+			fmtID := strings.TrimPrefix(cmdID, "export_")
+			if path, err := ctrl.ExportFormatToTemp(fmtID); err != nil {
+				ctrl.LogConsole("EXPORT", "Export %s failed: %v", strings.ToUpper(fmtID), err)
+			} else {
+				ctrl.LogConsole("EXPORT", "Exported %s to %s", strings.ToUpper(fmtID), path)
+			}
+		case "ws_cockpit_live":
+			setDocTabByID("flight")
+			ctrl.RequestFocusPanel("cockpit_systems")
+		case "view_quad":
+			ctrl.QuadView = !ctrl.QuadView
+			ctrl.MarkDirty(uiapp.DirtyCamera | uiapp.DirtyLayout)
+			ctrl.LogConsole("VIEW", "Quad CAD 4-View: %v", ctrl.QuadView)
+		case "cockpit_quickstart":
+			_ = ctrl.VehicleQuickStart()
+		case "cockpit_cold_dark":
+			_ = ctrl.VehicleColdAndDark()
+		case "mat_search":
+			setDocTabByID("struct")
+			ctrl.LogConsole("MAT", "Opened 326-material aerospace database in Structures workbench")
+		case "tool_select":
+			ctrl.SetRailTool("select")
+		case "tool_move":
+			ctrl.SetRailTool("move")
+		case "tool_scale":
+			ctrl.SetRailTool("scale")
+		case "tool_rotate":
+			ctrl.SetRailTool("rotate")
+		case "tool_measure":
+			ctrl.SetRailTool("measure")
+		case "tool_section":
+			ctrl.SetRailTool("section")
+		case "tool_comment":
+			ctrl.SetRailTool("comment")
+		case "tool_checks":
+			ctrl.SetRailTool("checks")
+		case "tool_fly":
+			ctrl.SetRailTool("fly")
+		case "cmd_palette":
+			ctrl.SetRailTool("search")
+		case "shade_edges":
+			ctrl.ViewportShading = gpuvk.ShadingPBRWithEdges
+			ctrl.Shading = swrast.ShadingMatte
+			ctrl.ShowRCSOverlay = false
+			ctrl.RebuildScene()
+		case "shade_rt":
+			ctrl.ShowRCSOverlay = false
+			ctrl.Shading = swrast.ShadingPathTrace
+			ctrl.RebuildScene()
+		case "ai_copilot":
+			ctrl.OpenBottomDrawerTab(uiapp.DrawerTabCopilot)
+			ctrl.LogConsole("AI", "Triggered 5-Model Airframe Copilot evaluation")
+		case "ai_bug_scan":
+			ctrl.OpenBottomDrawerTab(uiapp.DrawerTabProblems)
+		case "trace_edit_pcb":
+			boardID := ctrl.SyncedBoardSnapshot().Mounted.Board.ID
+			if strings.TrimSpace(boardID) == "" {
+				boardID = "fc_primary_01"
+			}
+			ctrl.InvokeForeignApp("trace:edit_pcb", "np-board", boardID)
 		case "undo":
 			if err := ctrl.Undo(); err == nil {
 				ctrl.LogConsole("EDIT", "Undo applied")
@@ -779,12 +858,12 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			th.Units = units.SystemImperial
 			ctrl.MarkDirty(uiapp.DirtyTheme)
 		case "reload_schema":
-			if next, err := uiSchema.Reload(); err != nil {
-				ctrl.LogConsole("UI", "Schema reload failed: %v", err)
+			if nextM, err := manifest.Load(opts.schemaPath); err != nil {
+				ctrl.LogConsole("UI", "Manifest reload failed: %v", err)
 			} else {
-				uiSchema = next
-				panels.SetRegistrySchema(registry, uiSchema)
-				ctrl.LogConsole("UI", "Reloaded UI schema (%s)", uiSchema.SourceLabel())
+				appManifest = nextM
+				ctrl.ConfigureRuntime(appManifest, ctrl.DiscordRPCEnabled())
+				ctrl.LogConsole("UI", "Reloaded manifest (%s)", appManifest.SourceLabel())
 			}
 		case "workspace_standard":
 			ctrl.SetWorkspaceMode(uiapp.WorkspaceStandard)
@@ -927,11 +1006,41 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			}
 		case "help_diagnostics":
 			snap := ctrl.Store.Snapshot()
-			ctrl.LogConsole("DIAG", "Model=%s Rev=%s Fus=%d Wings=%d Schema=%s",
-				snap.Meta.Name, snap.Revision, len(snap.Geometry.Fuselages), len(snap.Geometry.Wings), uiSchema.SourceLabel())
+			ctrl.LogConsole("DIAG", "Model=%s Rev=%s Fus=%d Wings=%d Manifest=%s",
+				snap.Meta.Name, snap.Revision, len(snap.Geometry.Fuselages), len(snap.Geometry.Wings), appManifest.SourceLabel())
 		}
 		openMenuIdx = -1
 		aircraftPickerOpen = false
+	}
+
+	// Register all manifest commands, rail tools, and exports on appkit.Runtime.Commands
+	// so ToolRail, CommandPalette, ExportFormatBar, and top menus dispatch via CommandBus.
+	if ctrl.Runtime != nil && ctrl.Runtime.Commands != nil {
+		registerCmd := func(id string) {
+			if id == "" {
+				return
+			}
+			cid := id
+			ctrl.Runtime.Commands.RegisterToggle(cid, func() {
+				dispatchCommand(cid)
+			}, func() bool {
+				return isCommandChecked(cid)
+			})
+		}
+		for _, c := range appManifest.Commands {
+			registerCmd(c.ID)
+		}
+		for _, t := range appManifest.ToolRail {
+			registerCmd(t.CommandID)
+		}
+		for _, ex := range appManifest.Exports {
+			registerCmd(ex.CommandID)
+		}
+		for _, m := range appManifest.Menus {
+			for _, it := range m.Items {
+				registerCmd(it.CommandID)
+			}
+		}
 	}
 
 	// Workstation chrome panels (isolated retained-state widgets)
@@ -1239,18 +1348,21 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				}
 			}
 
-			// Ensure dynamic click slices match current schema
-			if len(menuClicks) != len(uiSchema.Menus) {
-				menuClicks = make([]widget.Clickable, len(uiSchema.Menus))
-				menuAnchorX = make([]int, len(uiSchema.Menus))
+			// Ensure dynamic click slices match current manifest
+			if len(menuClicks) != len(appManifest.Menus) {
+				menuClicks = make([]widget.Clickable, len(appManifest.Menus))
+				menuAnchorX = make([]int, len(appManifest.Menus))
 			}
-			if len(docTabClicks) != len(uiSchema.Workspaces.DocTabs) {
-				docTabClicks = make([]widget.Clickable, len(uiSchema.Workspaces.DocTabs))
+			if len(docTabClicks) != len(appManifest.Workspaces) {
+				docTabClicks = make([]widget.Clickable, len(appManifest.Workspaces))
 			}
 			activeTab := ctrl.GetActiveDocTab()
-			if activeTab < 0 || activeTab >= len(uiSchema.Workspaces.DocTabs) {
+			if activeTab < 0 || activeTab >= len(appManifest.Workspaces) {
 				activeTab = 0
 				ctrl.SetActiveDocTab(0)
+			}
+			if activeTab >= 0 && activeTab < len(appManifest.Workspaces) {
+				ctrl.SetActiveWorkspaceTab(appManifest.Workspaces[activeTab].ID)
 			}
 
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
@@ -1267,7 +1379,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				rightW = min(rightW, 272)
 			}
 			aircraftPickerX := 0
-			topMenus := appendForeignAppsMenu(injectApertureMenuItems(compactHeaderMenus(uiSchema.Menus), ctrl), liveMesh)
+			topMenus := resolveTopMenus(appManifest.Menus, ctrl, liveMesh)
 			for len(menuClicks) < len(topMenus) {
 				menuClicks = append(menuClicks, widget.Clickable{})
 			}
@@ -1419,30 +1531,15 @@ func run(w *gioapp.Window, opts launchOpts) error {
 								Max: image.Pt(totalW, tabH),
 							}.Op())
 
-							wsTabs := []struct {
-								id    string
-								label string
-							}{
-								{"3d", "3D"},
-								{"aero", "Aero"},
-								{"prop", "Prop"},
-								{"struct", "Struct"},
-								{"stealth", "Stealth"},
-								{"fly", "Flight"},
-								{"optimize", "Optimize"},
-								{"blueprint", "Blueprints"},
-								{"plm", "PLM"},
-							}
-							nTabs := min(len(wsTabs), len(docTabClicks))
+							nTabs := min(len(appManifest.Workspaces), len(docTabClicks))
 							tabChildren := make([]layout.FlexChild, 2*nTabs+1)
 							for i := 0; i < nTabs; i++ {
 								idx := i
-								tabID := wsTabs[i].id
-								tabLbl := wsTabs[i].label
+								ws := appManifest.Workspaces[i]
 								isActive := activeTab == idx
 								tabChildren[2*i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return workbenchTabCell(gtx, th, &docTabClicks[idx], tabLbl, isActive, tabH, func() {
-										setDocTabByID(tabID)
+									return workbenchTabCell(gtx, th, &docTabClicks[idx], ws.Label, isActive, tabH, func() {
+										setDocTabByID(ws.ID)
 									})
 								})
 								tabChildren[2*i+1] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1465,14 +1562,15 @@ func run(w *gioapp.Window, opts launchOpts) error {
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							var cols []layout.FlexChild
 
-							activeKey := "cad_viewport_only"
-							if activeTab >= 0 && activeTab < len(uiSchema.Workspaces.DocTabs) {
-								activeKey = uiSchema.Workspaces.DocTabs[activeTab].LayoutKey
+							activeTabID := "3d"
+							if activeTab >= 0 && activeTab < len(appManifest.Workspaces) {
+								activeTabID = appManifest.Workspaces[activeTab].ID
 							}
-							is3DWorkspace := activeKey == "cad_viewport_only"
+							activeKey := workspaceLayoutKey(activeTabID)
+							chrome := ctrl.ActiveTabChrome()
 
-							// Zone 0: Flush 36dp Docked Left CAD Tool Rail (3D CAD workspace only)
-							if is3DWorkspace {
+							// Zone 0: Flush 36dp Docked Left CAD Tool Rail (context-aware via workspaces.json)
+							if chrome.ShowToolRail {
 								cols = append(cols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return toolRail.Layout(gtx, th)
 								}))
@@ -1539,10 +1637,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 									return activeLayout.Root.Layout(gtx, th, registry)
 								}))
 
-								// Zone C: Collapsible Bottom Engineering Console Drawer (shown on 3D CAD tab,
-								// or on utility tabs only when explicitly expanded by the user).
+								// Zone C: Collapsible Bottom Engineering Console Drawer (context-aware via
+								// rt.ChromeForActiveTab(), shown on canvas tab or when explicitly expanded).
 								drawerExp, _ := ctrl.BottomDrawerState()
-								if is3DWorkspace || drawerExp {
+								if chrome.IsCanvas || chrome.ShowBottomDrawer || drawerExp {
 									centerRows = append(centerRows,
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 											return bottomDrawer.Layout(gtx, th)
@@ -1988,121 +2086,89 @@ func hHairline(th *theme.Theme) layout.FlexChild {
 	})
 }
 
-// compactHeaderMenus folds redundant secondary top-level menus (Simulation, Blueprint, Window)
-// into Analysis, Tools, and View so Row 1 stays clean and uncramped while keeping every item accessible.
-func compactHeaderMenus(menus []schema.MenuDef) []schema.MenuDef {
-	if len(menus) <= 7 {
-		return menus
+func workspaceLayoutKey(tabID string) string {
+	switch tabID {
+	case "aero":
+		return "aero"
+	case "prop":
+		return "prop"
+	case "struct":
+		return "struct_only"
+	case "stealth":
+		return "stealth_radar"
+	case "flight", "fly":
+		return "flight_fbw"
+	case "optimize":
+		return "evo"
+	case "blueprints", "blueprint":
+		return "blueprint"
+	case "plm":
+		return "export_plm"
+	default:
+		return "cad_viewport_only"
 	}
-	foldTarget := map[string]string{
-		"simulation": "analysis",
-		"blueprint":  "tools",
-		"blueprints": "tools",
-		"window":     "view",
-	}
-	out := make([]schema.MenuDef, 0, len(menus))
-	idxByKey := make(map[string]int, len(menus))
-	for _, m := range menus {
-		k := strings.ToLower(strings.TrimSpace(m.Label))
-		if _, fold := foldTarget[k]; fold {
-			continue
-		}
-		cp := m
-		cp.Items = append([]schema.MenuItemDef(nil), m.Items...)
-		idxByKey[k] = len(out)
-		out = append(out, cp)
-	}
-	for _, m := range menus {
-		k := strings.ToLower(strings.TrimSpace(m.Label))
-		dstKey, fold := foldTarget[k]
-		if !fold {
-			continue
-		}
-		if di, ok := idxByKey[dstKey]; ok {
-			if len(out[di].Items) > 0 && !out[di].Items[len(out[di].Items)-1].Divider {
-				out[di].Items = append(out[di].Items, schema.MenuItemDef{Divider: true})
-			}
-			out[di].Items = append(out[di].Items, m.Items...)
-		} else {
-			cp := m
-			cp.Items = append([]schema.MenuItemDef(nil), m.Items...)
-			idxByKey[k] = len(out)
-			out = append(out, cp)
-		}
-	}
-	return out
 }
 
-// injectApertureMenuItems adds File -> Import PCB (.np-board)…,
-// View -> Workspace (Standard / Expert), and Tools -> Discord Rich Presence.
-func injectApertureMenuItems(menus []schema.MenuDef, ctrl *uiapp.Controller) []schema.MenuDef {
+// resolveTopMenus binds dynamic labels (angle snap) and live cross-app mesh
+// entries into the manifest's Menus slice without mutating the base manifest.
+func resolveTopMenus(menus []schema.MenuDef, ctrl *uiapp.Controller, liveMesh *busbridge.LiveMesh) []schema.MenuDef {
 	out := make([]schema.MenuDef, len(menus))
-	isExpert := ctrl != nil && ctrl.IsExpertWorkspace()
-	rpcOn := ctrl != nil && ctrl.DiscordRPCEnabled()
-
 	for i, m := range menus {
 		cp := m
 		cp.Items = append([]schema.MenuItemDef(nil), m.Items...)
-		lbl := strings.ToLower(strings.TrimSpace(m.Label))
-		switch lbl {
-		case "file":
-			hasImport := false
-			for _, it := range cp.Items {
-				if it.CommandID == "import_np_board" {
-					hasImport = true
-					break
+		switch strings.ToLower(strings.TrimSpace(m.Label)) {
+		case "view":
+			for j := range cp.Items {
+				switch cp.Items[j].CommandID {
+				case "toggle_local_frame":
+					if ctrl != nil && ctrl.Viewport.LocalFrame {
+						cp.Items[j].Label = "Gizmo Frame: Local"
+					} else {
+						cp.Items[j].Label = "Gizmo Frame: Global"
+					}
+				case "cycle_angle_snap":
+					if ctrl != nil {
+						cp.Items[j].Label = fmt.Sprintf("Angle Snap: %.0f° (Cycle)", ctrl.EffectiveAngleSnapDeg())
+					}
 				}
 			}
-			if !hasImport {
-				cp.Items = append(cp.Items,
-					schema.MenuItemDef{Divider: true},
-					schema.MenuItemDef{
-						Label:     "Import PCB (.np-board)…",
-						CommandID: "import_np_board",
-					},
-				)
-			}
-		case "view":
-			stdLabel := "  Workspace: Standard (Clean)"
-			expLabel := "  Workspace: Expert (Full Dock)"
-			if isExpert {
-				expLabel = "✓ Workspace: Expert (Full Dock)"
-			} else {
-				stdLabel = "✓ Workspace: Standard (Clean)"
-			}
-			frameLbl := "  Gizmo Frame: Global"
-			if ctrl != nil && ctrl.Viewport.LocalFrame {
-				frameLbl = "✓ Gizmo Frame: Local"
-			}
-			snapLbl := fmt.Sprintf("  Angle Snap: %.0f° (Cycle)", ctrl.EffectiveAngleSnapDeg())
-			nodesLbl := "  Attachment Snap Nodes"
-			if ctrl != nil && ctrl.Viewport.AttachSnapNodes {
-				nodesLbl = "✓ Attachment Snap Nodes"
-			}
-			cp.Items = append(cp.Items,
-				schema.MenuItemDef{Divider: true},
-				schema.MenuItemDef{Label: frameLbl, CommandID: "toggle_local_frame"},
-				schema.MenuItemDef{Label: snapLbl, CommandID: "cycle_angle_snap"},
-				schema.MenuItemDef{Label: nodesLbl, CommandID: "toggle_attach_snap"},
-				schema.MenuItemDef{Divider: true},
-				schema.MenuItemDef{Label: stdLabel, CommandID: "workspace_standard"},
-				schema.MenuItemDef{Label: expLabel, CommandID: "workspace_expert"},
-			)
-		case "tools":
-			rpcLabel := "  Discord Rich Presence"
-			if rpcOn {
-				rpcLabel = "✓ Discord Rich Presence"
-			}
-			cp.Items = append(cp.Items,
-				schema.MenuItemDef{Divider: true},
-				schema.MenuItemDef{Label: "Import 3D Blueprint Plane…", CommandID: "import_blueprint_plane"},
-				schema.MenuItemDef{Divider: true},
-				schema.MenuItemDef{Label: rpcLabel, CommandID: "toggle_discord_rpc"},
-			)
+		case "apps":
+			cp.Items = buildForeignAppsMenuItems(liveMesh)
 		}
 		out[i] = cp
 	}
 	return out
+}
+
+func buildForeignAppsMenuItems(liveMesh *busbridge.LiveMesh) []schema.MenuItemDef {
+	var items []schema.MenuItemDef
+	if liveMesh != nil {
+		for _, fm := range liveMesh.CachedForeignMenus() {
+			tag := "OPEN"
+			if fm.Running {
+				tag = "LIVE"
+			}
+			items = append(items, schema.MenuItemDef{
+				Label:     fm.Label,
+				Shortcut:  tag,
+				CommandID: "appmesh:" + fm.ID,
+			})
+		}
+	}
+	if len(items) == 0 {
+		return []schema.MenuItemDef{{
+			Label:     "No sibling apps registered yet",
+			Shortcut:  "MESH",
+			CommandID: "appmesh:refresh",
+		}}
+	}
+	return append(items,
+		schema.MenuItemDef{Divider: true},
+		schema.MenuItemDef{
+			Label:     "Refresh Connected Apps",
+			CommandID: "appmesh:refresh",
+		},
+	)
 }
 
 // focusPanelInLayout switches the active tab of the leaf dock node containing target.
@@ -2127,44 +2193,6 @@ func focusPanelInLayout(wl *dock.WorkspaceLayout, target dock.PanelID) bool {
 		return walk(n.First) || walk(n.Second)
 	}
 	return walk(wl.Root)
-}
-
-// appendForeignAppsMenu adds a dynamic "Apps" top-bar menu populated from live
-// and installed sibling Nullpunkt applications registered on the appmesh.
-func appendForeignAppsMenu(menus []schema.MenuDef, liveMesh *busbridge.LiveMesh) []schema.MenuDef {
-	var items []schema.MenuItemDef
-	if liveMesh != nil {
-		for _, fm := range liveMesh.CachedForeignMenus() {
-			tag := "OPEN"
-			if fm.Running {
-				tag = "LIVE"
-			}
-			items = append(items, schema.MenuItemDef{
-				Label:     fm.Label,
-				Shortcut:  tag,
-				CommandID: "appmesh:" + fm.ID,
-			})
-		}
-	}
-	if len(items) == 0 {
-		items = append(items, schema.MenuItemDef{
-			Label:     "No sibling apps registered yet",
-			Shortcut:  "MESH",
-			CommandID: "appmesh:refresh",
-		})
-	} else {
-		items = append(items,
-			schema.MenuItemDef{Divider: true},
-			schema.MenuItemDef{
-				Label:     "Refresh Connected Apps",
-				CommandID: "appmesh:refresh",
-			},
-		)
-	}
-	return append(menus, schema.MenuDef{
-		Label: "Apps",
-		Items: items,
-	})
 }
 
 // workbenchTabCell renders a flush 0dp-radius industrial workbench tab cell inside the 26dp Row 2 strip.

@@ -134,7 +134,7 @@ func TestWorkstationChromeGPUScreenshots(t *testing.T) {
 								return layout.Dimensions{Size: image.Pt(iconPx, iconPx)}
 							})
 						}))
-						menus := compactHeaderMenus(uiSchema.Menus)
+						menus := resolveTopMenus(ctrl.Runtime.Manifest.Menus, ctrl, nil)
 						for i, m := range menus {
 							lbl := m.Label
 							clk := &clicks[i%8]
@@ -461,7 +461,7 @@ func TestWaveIApertureProofScreenshots(t *testing.T) {
 						return layout.Dimensions{Size: image.Pt(iconPx, iconPx)}
 					})
 				}))
-				menus := injectApertureMenuItems(compactHeaderMenus(uiSchema.Menus), ctrl)
+				menus := resolveTopMenus(ctrl.Runtime.Manifest.Menus, ctrl, nil)
 				for i, m := range menus {
 					lbl := m.Label
 					clk := &clicks[i%8]

@@ -21,6 +21,7 @@ import (
 	"github.com/Ingeniumware/aperture/pkg/kinematics"
 	"github.com/Ingeniumware/aperture/pkg/livery"
 	"github.com/Ingeniumware/aperture/pkg/mass"
+	"github.com/Ingeniumware/gongjang-core/pkg/appkit"
 	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 	"github.com/Ingeniumware/gongjang-core/pkg/mechatronics"
 	"github.com/Ingeniumware/aperture/pkg/model"
@@ -309,7 +310,10 @@ type Controller struct {
 	// Optional IPC-triggered UI actions applied on the next Gio frame
 	PendingTheme string // "dark" | "light" | ""
 
-	// Non-blocking Discord Rich Presence IPC manager
+	// Data-driven Nullpunkt runtime (manifest, CommandBus, Keymap, context-aware chrome, Discord RPC).
+	Runtime *appkit.Runtime
+
+	// Non-blocking Discord Rich Presence state (delegated to Runtime)
 	discord discordRPCState
 	PendingUnits bool
 
@@ -545,6 +549,7 @@ func NewControllerWithOptions(onInvalidate func(), opts ControllerOptions) (*Con
 	if c.CustomGPUName != "" {
 		c.RenderBackendLabel = c.FormatRenderBackendLabel("")
 	}
+	c.initDefaultRuntime()
 	c.initDefaultSyncedBoard()
 	c.initDefaultVehiclePlant()
 	c.ShowBuildabilityHighlight.Store(true)

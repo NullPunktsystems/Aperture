@@ -27,6 +27,7 @@ import (
 	"github.com/Ingeniumware/aperture/internal/ui/charts"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/dock"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/schema"
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
 	"github.com/Ingeniumware/aperture/pkg/aerocomp/isar"
 	bpbridge "github.com/Ingeniumware/aperture/pkg/blueprint/bridge"
@@ -1012,13 +1013,14 @@ func layerColor(st standards.LayerStyle, th *theme.Theme) color.NRGBA {
 	return th.Pal.TextPrimary
 }
 
-// BlueprintDFMPanel renders a flat DockHeader with Export TDP & Auto-Repair actions,
-// hairline summary rows, and a DenseGridTable of DFM findings.
+// BlueprintDFMPanel renders a unified ExportFormatBar driven by exports.json,
+// Auto-Repair action, hairline summary rows, and a DenseGridTable of DFM findings.
 type BlueprintDFMPanel struct {
-	ctrl      *app.Controller
-	btnExport widget.Clickable
-	btnRepair widget.Clickable
-	list      widget.List
+	ctrl         *app.Controller
+	exportClicks []widget.Clickable
+	btnExport    widget.Clickable
+	btnRepair    widget.Clickable
+	list         widget.List
 }
 
 func (p *BlueprintDFMPanel) ID() dock.PanelID { return "blueprint_dfm" }
@@ -1107,15 +1109,48 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 		},
 	}
 
+	var formats []schema.ExportFormatDef
+	selectedExport := "tdp_zip"
+	if p.ctrl != nil && p.ctrl.Runtime != nil {
+		if p.ctrl.Runtime.Manifest != nil {
+			formats = p.ctrl.Runtime.Manifest.Exports
+		}
+		if p.ctrl.Runtime.SelectedExportID != "" {
+			selectedExport = p.ctrl.Runtime.SelectedExportID
+		}
+	}
+	if len(p.exportClicks) < len(formats) {
+		p.exportClicks = make([]widget.Clickable, len(formats))
+	}
+
 	p.list.Axis = layout.Vertical
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return flatToolbar(gtx, th, 26,
+			return flatToolbar(gtx, th, 36,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnExport, exportLbl, true, func() {
-							_, _ = p.ctrl.ExportTDPToTemp()
+					if len(formats) == 0 {
+						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.ToolButton(gtx, th, &p.btnExport, exportLbl, true, func() {
+								_, _ = p.ctrl.ExportTDPToTemp()
+							})
 						})
+					}
+					return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ExportFormatBar(
+							gtx, th, formats, selectedExport, p.exportClicks, &p.btnExport,
+							func(id string) {
+								if p.ctrl != nil && p.ctrl.Runtime != nil {
+									p.ctrl.Runtime.SelectedExportID = id
+									p.ctrl.MarkDirty(app.DirtyLayout)
+								}
+							},
+							func(f schema.ExportFormatDef) {
+								if p.ctrl != nil && p.ctrl.Runtime != nil && p.ctrl.Runtime.Commands != nil && p.ctrl.Runtime.Commands.Dispatch(f.CommandID) {
+									return
+								}
+								_, _ = p.ctrl.ExportFormatToTemp(f.ID)
+							},
+						)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
