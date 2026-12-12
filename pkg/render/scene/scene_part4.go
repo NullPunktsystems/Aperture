@@ -293,14 +293,30 @@ func evalWingStationAtS(anchors []wingSectionAnchor, sFrac float64) wingStationS
 }
 
 func evalStationAirfoil(anchors []wingSectionAnchor, st wingStationSample, us []float64) ([]float64, []float64) {
+	n := len(us)
+	zu := make([]float64, n)
+	zl := make([]float64, n)
+	if n == 0 {
+		return zu, zl
+	}
 	a0, a1 := anchors[st.bayIdx], anchors[st.bayIdx+1]
-	zu0, zl0 := evalAirfoilProfile(a0.airfoil, a0.chord, us)
-	zu1, zl1 := evalAirfoilProfile(a1.airfoil, a1.chord, us)
-	zu := make([]float64, len(us))
-	zl := make([]float64, len(us))
+	evalAirfoilProfileInto(a0.airfoil, a0.chord, us, zu, zl)
+	if st.bayV <= 1e-9 {
+		return zu, zl
+	}
+	var stackU, stackL [64]float64
+	var zu1, zl1 []float64
+	if n <= len(stackU) {
+		zu1 = stackU[:n]
+		zl1 = stackL[:n]
+	} else {
+		zu1 = make([]float64, n)
+		zl1 = make([]float64, n)
+	}
+	evalAirfoilProfileInto(a1.airfoil, a1.chord, us, zu1, zl1)
 	for j := range us {
-		zu[j] = zu0[j] + st.bayV*(zu1[j]-zu0[j])
-		zl[j] = zl0[j] + st.bayV*(zl1[j]-zl0[j])
+		zu[j] += st.bayV * (zu1[j] - zu[j])
+		zl[j] += st.bayV * (zl1[j] - zl[j])
 	}
 	return zu, zl
 }

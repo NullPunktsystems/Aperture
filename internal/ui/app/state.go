@@ -21,6 +21,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
 	"github.com/NullPunktsystems/Aperture/pkg/structures"
 	structbridge "github.com/NullPunktsystems/Aperture/pkg/structures/bridge"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/app/async"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/appkit"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mechatronics"
@@ -395,6 +396,8 @@ type Controller struct {
 	cachedHWValid bool
 
 	// Non-blocking debounced background physics solver state (async.go)
+	runnerOnce  sync.Once
+	runner      *async.Runner
 	bgMu        sync.Mutex
 	bgTimer     *time.Timer
 	bgCancel    context.CancelFunc
@@ -690,27 +693,142 @@ func (c *Controller) GetActiveDocTab() int {
 	return v
 }
 
-// ActiveFuselageIndex returns the index of the currently selected fuselage,
-// or 0 if any fuselage exists in m, or -1 if the aircraft has no fuselages.
-func (c *Controller) ActiveFuselageIndex(m *model.AircraftModel) int {
+func activeFuselageIndexFor(m *model.AircraftModel, selectedComp uint32) int {
 	if m == nil || len(m.Geometry.Fuselages) == 0 {
 		return -1
 	}
-	if sel := int(c.SelectedComp); sel >= 1 && sel <= len(m.Geometry.Fuselages) {
+	if sel := int(selectedComp); sel >= 1 && sel <= len(m.Geometry.Fuselages) {
 		return sel - 1
 	}
 	return 0
 }
 
+// ActiveFuselageIndex returns the index of the currently selected fuselage,
+// or 0 if any fuselage exists in m, or -1 if the aircraft has no fuselages.
+func (c *Controller) ActiveFuselageIndex(m *model.AircraftModel) int {
+	if c == nil {
+		return activeFuselageIndexFor(m, 0)
+	}
+	c.mu.RLock()
+	sel := c.SelectedComp
+	c.mu.RUnlock()
+	return activeFuselageIndexFor(m, sel)
+}
+
+// SetPendingTheme schedules a theme switch ("dark" | "light" | "toggle") to be
+// consumed on the next Gio UI frame in a race-free manner.
+func (c *Controller) SetPendingTheme(theme string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.PendingTheme = theme
+	c.mu.Unlock()
+	c.MarkDirty(DirtyTheme)
+}
+
+// ConsumePendingTheme atomically reads and clears any pending IPC theme request.
+func (c *Controller) ConsumePendingTheme() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	t := c.PendingTheme
+	c.PendingTheme = ""
+	c.mu.Unlock()
+	return t
+}
+
+// RequestCycleUnits schedules a display-unit cycle for the next Gio UI frame.
+func (c *Controller) RequestCycleUnits() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.PendingUnits = true
+	c.mu.Unlock()
+	c.MarkDirty(DirtyTheme)
+}
+
+// ConsumePendingUnits atomically reads and clears any pending unit-cycle request.
+func (c *Controller) ConsumePendingUnits() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	u := c.PendingUnits
+	c.PendingUnits = false
+	c.mu.Unlock()
+	return u
+}
+
+// ActivitySnapshot returns a concurrency-safe copy of the controller's Activity log.
+func (c *Controller) ActivitySnapshot() []ActivityEntry {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	out := append([]ActivityEntry(nil), c.Activity...)
+	c.mu.RUnlock()
+	return out
+}
+
+// DFMFindingsSnapshot returns a concurrency-safe copy of live DFM findings.
+func (c *Controller) DFMFindingsSnapshot() []DFMFinding {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	out := append([]DFMFinding(nil), c.DFMFindings...)
+	c.mu.RUnlock()
+	return out
+}
+
+// SetComponentSelection updates SelectedComp / SelectedHardwareID under lock and rebuilds the scene.
+func (c *Controller) SetComponentSelection(compID uint32, hwID string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.SelectedComp = compID
+	c.SelectedHardwareID = hwID
+	c.mu.Unlock()
+	c.RebuildScene()
+	c.MarkDirty(DirtyLayout | DirtySceneGeom)
+}
+
+// SetActiveStation updates ActiveStation under lock and rebuilds the 3D station ring and gizmo.
+func (c *Controller) SetActiveStation(stationIdx int) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.ActiveStation == stationIdx {
+		c.mu.Unlock()
+		return
+	}
+	c.ActiveStation = stationIdx
+	c.mu.Unlock()
+	c.RebuildScene()
+	c.MarkDirty(DirtyLayout | DirtySceneGeom)
+}
+
 // SetLoopEditorOpen opens or closes the left-docked 2D Cross-Section Loop Editor
 // and refreshes the 3D scene so the glowing magenta station ring stays in sync.
 func (c *Controller) SetLoopEditorOpen(open bool) {
+	if c == nil {
+		return
+	}
+	var cur *model.AircraftModel
+	if c.Store != nil {
+		cur = c.Store.Snapshot()
+	}
+	c.mu.Lock()
 	c.ShowLoopEditor = open
 	if open {
 		c.ShowLeftDock = false
-		cur := c.Store.Snapshot()
-		if len(cur.Geometry.Fuselages) > 0 {
-			fIdx := c.ActiveFuselageIndex(cur)
+		if cur != nil && len(cur.Geometry.Fuselages) > 0 {
+			fIdx := activeFuselageIndexFor(cur, c.SelectedComp)
 			if fIdx >= 0 {
 				c.SelectedComp = uint32(fIdx + 1)
 				c.SelectedHardwareID = ""
@@ -723,31 +841,41 @@ func (c *Controller) SetLoopEditorOpen(open bool) {
 			}
 		}
 	}
+	c.mu.Unlock()
 	c.RebuildScene()
 	c.MarkDirty(DirtyLayout | DirtySceneGeom)
 }
 
 // ToggleLoopEditor toggles the interactive 2D Cross-Section Loop Editor.
 func (c *Controller) ToggleLoopEditor() {
-	c.SetLoopEditorOpen(!c.ShowLoopEditor)
+	if c == nil {
+		return
+	}
+	c.mu.RLock()
+	open := c.ShowLoopEditor
+	c.mu.RUnlock()
+	c.SetLoopEditorOpen(!open)
 }
 
 // StepActiveStation advances ActiveStation along the selected fuselage by delta
 // (-1 toward nose, +1 toward aft), clamps to [0, len(Sections)-1], and marks dirty.
 func (c *Controller) StepActiveStation(delta int) bool {
-	if c == nil || delta == 0 {
+	if c == nil || c.Store == nil || delta == 0 {
 		return false
 	}
 	cur := c.Store.Snapshot()
 	if cur == nil {
 		return false
 	}
-	fIdx := c.ActiveFuselageIndex(cur)
+	c.mu.Lock()
+	fIdx := activeFuselageIndexFor(cur, c.SelectedComp)
 	if fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
+		c.mu.Unlock()
 		return false
 	}
 	nSta := len(cur.Geometry.Fuselages[fIdx].Sections)
 	if nSta <= 1 {
+		c.mu.Unlock()
 		return false
 	}
 	idx := c.ActiveStation
@@ -763,9 +891,11 @@ func (c *Controller) StepActiveStation(delta int) bool {
 		next = nSta - 1
 	}
 	if next == idx {
+		c.mu.Unlock()
 		return false
 	}
 	c.ActiveStation = next
+	c.mu.Unlock()
 	c.RebuildScene()
 	c.MarkDirty(DirtyLayout | DirtyCamera)
 	return true

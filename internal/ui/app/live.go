@@ -168,7 +168,9 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	c.mu.Unlock()
 
 	c.RefreshLivePhysics(context.Background())
-	c.Camera.FitBBox(c.Scene().Primary.BBox)
+	if sc := c.Scene(); sc != nil && sc.Primary != nil {
+		c.Camera.FitBBox(sc.Primary.BBox)
+	}
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCamera | DirtyCharts)
 	return nil
 }

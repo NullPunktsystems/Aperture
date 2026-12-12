@@ -241,9 +241,14 @@ func (h *HTTPHandler) pruneExpiredLocked(now time.Time) {
 }
 
 func (h *HTTPHandler) handlePost(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 16*1024*1024))
+	const maxHTTPBodyBytes = 16 * 1024 * 1024
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxHTTPBodyBytes+1))
 	if err != nil {
 		http.Error(w, "read body failed", http.StatusBadRequest)
+		return
+	}
+	if len(body) > maxHTTPBodyBytes {
+		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 	var req Request
@@ -253,6 +258,16 @@ func (h *HTTPHandler) handlePost(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(&Response{
 			JSONRPC: "2.0",
 			Error:   &RPCError{Code: CodeParseError, Message: err.Error()},
+		})
+		return
+	}
+	if req.JSONRPC != "2.0" || req.Method == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(&Response{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Error:   &RPCError{Code: CodeInvalidRequest, Message: "invalid JSON-RPC 2.0 request"},
 		})
 		return
 	}
@@ -350,6 +365,7 @@ func (h *HTTPHandler) handleGetSSE(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		sess.mu.Lock()
 		delete(sess.subs, ch)
+		sess.lastUsed = time.Now()
 		sess.mu.Unlock()
 	}()
 

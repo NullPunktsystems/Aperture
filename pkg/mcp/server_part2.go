@@ -301,6 +301,9 @@ func (s *Server) handleOptimizeRun(ctx context.Context, cur *model.AircraftModel
 	seed := extractSeed(args)
 	maxEvals := 25
 	if me, ok := args["max_evaluations"].(float64); ok && !math.IsNaN(me) && !math.IsInf(me, 0) && me > 0 {
+		if me > 10000 {
+			me = 10000
+		}
 		maxEvals = int(me)
 	}
 	prov, cached := s.checkOrRecordProvenance(cur.Revision, "mdao."+alg, args, seed)
@@ -366,16 +369,23 @@ func (s *Server) handleDOESample(ctx context.Context, cur *model.AircraftModel, 
 	method, _ := args["method"].(string)
 	n := 16
 	if nf, ok := args["sample_count"].(float64); ok && !math.IsNaN(nf) && !math.IsInf(nf, 0) && nf > 0 {
+		if nf > 4096 {
+			nf = 4096
+		}
 		n = int(nf)
 	}
 	seed := extractSeed(args)
+	prov, cached := s.checkOrRecordProvenance(cur.Revision, "mdao.doe."+method, args, seed)
+	if cached != nil {
+		res, _ := TextResult(cached.Payload)
+		return res
+	}
 	var samples [][]float64
 	if method == "sobol" {
 		samples = mdao.SobolSequence(n, 2)
 	} else {
 		samples = mdao.LatinHypercube(n, 2, seed, 20)
 	}
-	prov, _ := s.checkOrRecordProvenance(cur.Revision, "mdao.doe."+method, args, seed)
 	payload := map[string]any{
 		"provenance":   prov,
 		"method":       method,
@@ -399,6 +409,11 @@ func (s *Server) handleDOESample(ctx context.Context, cur *model.AircraftModel, 
 func (s *Server) handleSensitivityAnalyze(ctx context.Context, cur *model.AircraftModel, args map[string]any) *CallToolResult {
 	method, _ := args["method"].(string)
 	seed := extractSeed(args)
+	prov, cached := s.checkOrRecordProvenance(cur.Revision, "mdao.sensitivity."+method, args, seed)
+	if cached != nil {
+		res, _ := TextResult(cached.Payload)
+		return res
+	}
 	prob, _, err := mdao.Ref1WingOptSmoke(seed)
 	if err != nil {
 		return ErrorResult(&DomainError{Code: ErrInvalidParameter, Message: err.Error()})
@@ -412,13 +427,21 @@ func (s *Server) handleSensitivityAnalyze(ctx context.Context, cur *model.Aircra
 	if err != nil {
 		return ErrorResult(&DomainError{Code: ErrSolverNonConv, Message: err.Error()})
 	}
-	prov, _ := s.checkOrRecordProvenance(cur.Revision, "mdao.sensitivity."+method, args, seed)
 	payload := map[string]any{
 		"provenance":   prov,
 		"method":       method,
 		"entries":      entries,
 		"artifact_uri": "aperture://runs/" + prov.RunID + "/mdao",
 	}
+	s.cache.Put(&CachedRun{
+		RunID:      prov.RunID,
+		CacheKey:   prov.CacheKey,
+		SolverID:   prov.SolverID,
+		RevisionID: cur.Revision,
+		Seed:       seed,
+		Payload:    payload,
+		CreatedAt:  s.clock(),
+	})
 	res, _ := TextResult(payload)
 	return res
 }

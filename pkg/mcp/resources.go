@@ -78,12 +78,18 @@ func (s *Server) readResource(ctx context.Context, uri string) ([]ResourceConten
 		if err != nil {
 			return nil, &RPCError{Code: CodeInternalError, Message: err.Error()}
 		}
+		if m == nil {
+			return nil, &RPCError{Code: CodeInvalidParams, Message: "no active aircraft model"}
+		}
 		return encodeJSON(m)
 
 	case "project/mass":
 		m, _, err := s.backend.CurrentModel(ctx)
 		if err != nil {
 			return nil, &RPCError{Code: CodeInternalError, Message: err.Error()}
+		}
+		if m == nil {
+			return nil, &RPCError{Code: CodeInvalidParams, Message: "no active aircraft model"}
 		}
 		total := 0.0
 		for _, item := range m.MassItems {

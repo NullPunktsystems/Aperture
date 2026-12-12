@@ -97,7 +97,10 @@ func (p *ViewportPanel) SelectInBox(start, end f32.Point, physW, physH int) bool
 		return sx >= float64(x0) && sx <= float64(x1) && sy >= float64(y0) && sy <= float64(y1)
 	}
 
-	cur := p.ctrl.Store.Snapshot()
+	cur, hw := p.ctrl.ModelAndHardwareSnapshot()
+	if cur == nil {
+		return false
+	}
 	for i, f := range cur.Geometry.Fuselages {
 		pt := f.OriginCAD
 		if len(f.Sections) > 0 {
@@ -105,9 +108,7 @@ func (p *ViewportPanel) SelectInBox(start, end f32.Point, physW, physH int) bool
 			pt = f.OriginCAD.Add(math3d.Vec3{X: mid.StationX, Y: 0, Z: mid.CenterZ})
 		}
 		if inBox(pt) {
-			p.ctrl.SelectedComp = uint32(i + 1)
-			p.ctrl.SelectedHardwareID = ""
-			p.ctrl.RebuildScene()
+			p.ctrl.SetComponentSelection(uint32(i+1), "")
 			return true
 		}
 	}
@@ -115,18 +116,14 @@ func (p *ViewportPanel) SelectInBox(start, end f32.Point, physW, physH int) bool
 	for i, w := range cur.Geometry.Wings {
 		pt := w.OriginCAD
 		if inBox(pt) || (w.Symmetric && inBox(math3d.Vec3{X: pt.X, Y: -pt.Y, Z: pt.Z})) {
-			p.ctrl.SelectedComp = uint32(nFus + i + 1)
-			p.ctrl.SelectedHardwareID = ""
-			p.ctrl.RebuildScene()
+			p.ctrl.SetComponentSelection(uint32(nFus+i+1), "")
 			return true
 		}
 	}
-	if hw := p.ctrl.LiveHardware; hw != nil {
+	if hw != nil {
 		for _, it := range hw.Items {
 			if inBox(it.PositionCAD) {
-				p.ctrl.SelectedComp = 0
-				p.ctrl.SelectedHardwareID = it.ID
-				p.ctrl.RebuildScene()
+				p.ctrl.SetComponentSelection(0, it.ID)
 				return true
 			}
 		}

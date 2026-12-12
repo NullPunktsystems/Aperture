@@ -3,6 +3,7 @@ package dfm
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
@@ -100,16 +101,24 @@ func fuselageHalfWidthAtX(f model.FuselageSpec, x float64) float64 {
 	if len(f.Sections) == 0 {
 		return 0.5
 	}
-	relX := x - f.OriginCAD.X
-	if relX <= f.Sections[0].StationX {
-		return 0.5 * f.Sections[0].Width
+	secs := f.Sections
+	for i := 1; i < len(secs); i++ {
+		if secs[i].StationX < secs[i-1].StationX {
+			secs = append([]model.FuselageSection(nil), f.Sections...)
+			sort.Slice(secs, func(a, b int) bool { return secs[a].StationX < secs[b].StationX })
+			break
+		}
 	}
-	last := f.Sections[len(f.Sections)-1]
+	relX := x - f.OriginCAD.X
+	if relX <= secs[0].StationX {
+		return 0.5 * secs[0].Width
+	}
+	last := secs[len(secs)-1]
 	if relX >= last.StationX {
 		return 0.5 * last.Width
 	}
-	for i := 1; i < len(f.Sections); i++ {
-		a, b := f.Sections[i-1], f.Sections[i]
+	for i := 1; i < len(secs); i++ {
+		a, b := secs[i-1], secs[i]
 		if relX <= b.StationX {
 			dx := b.StationX - a.StationX
 			t := 0.0
@@ -131,9 +140,10 @@ func fuselageBBox(f model.FuselageSpec) math3d.BBox3 {
 		x := f.OriginCAD.X + s.StationX
 		hw := math.Max(0.5*s.Width, 0.05)
 		hh := math.Max(0.5*s.Height, 0.05)
+		cy := f.OriginCAD.Y + s.OffsetY
 		cz := f.OriginCAD.Z + s.CenterZ
-		bb.Expand(math3d.Vec3{X: x, Y: f.OriginCAD.Y - hw, Z: cz - hh})
-		bb.Expand(math3d.Vec3{X: x, Y: f.OriginCAD.Y + hw, Z: cz + hh})
+		bb.Expand(math3d.Vec3{X: x, Y: cy - hw, Z: cz - hh})
+		bb.Expand(math3d.Vec3{X: x, Y: cy + hw, Z: cz + hh})
 	}
 	return bb
 }
@@ -155,17 +165,20 @@ func wingBBox(w model.WingSpec) math3d.BBox3 {
 		dih := s.Dihedral
 		if w.Role == "vstab" && allZero {
 			dih = math.Pi * 0.5
+		} else if i == 0 && len(w.Sections) >= 2 && math.Abs(dih) < 1e-9 && math.Abs(w.Sections[1].Dihedral) >= 1e-9 {
+			dih = w.Sections[1].Dihedral
 		}
 		sinD, cosD := math.Sincos(dih)
 		if i > 0 {
-			ds := s.SpanY - w.Sections[i-1].SpanY
+			prev := w.Sections[i-1]
+			ds := s.SpanY - prev.SpanY
 			sweep := s.SweepRad
 			if sweep < -1.45 {
 				sweep = -1.45
 			} else if sweep > 1.45 {
 				sweep = 1.45
 			}
-			xAcc += ds * math.Tan(sweep)
+			xAcc += ds*math.Tan(sweep) + s.SweepFrac*(prev.Chord-s.Chord)
 			yAcc += ds * cosD
 			zAcc += ds * sinD
 		} else {
@@ -173,8 +186,10 @@ func wingBBox(w model.WingSpec) math3d.BBox3 {
 			zAcc += s.SpanY * sinD
 		}
 		halfT := math.Max(0.06*s.Chord, 0.02)
-		bb.Expand(math3d.Vec3{X: xAcc, Y: yAcc, Z: zAcc - halfT})
-		bb.Expand(math3d.Vec3{X: xAcc + s.Chord, Y: yAcc, Z: zAcc + halfT})
+		dyT := math.Abs(sinD) * halfT
+		dzT := math.Abs(cosD) * halfT
+		bb.Expand(math3d.Vec3{X: xAcc, Y: yAcc - dyT, Z: zAcc - dzT})
+		bb.Expand(math3d.Vec3{X: xAcc + s.Chord, Y: yAcc + dyT, Z: zAcc + dzT})
 	}
 	return bb
 }

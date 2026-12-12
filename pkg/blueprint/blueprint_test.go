@@ -4,11 +4,18 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
+	"io"
+	"math"
+	"strings"
 	"testing"
 
-	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cmm"
+	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 func testAircraftModel() *model.AircraftModel {
@@ -142,5 +149,118 @@ func TestExportTDP_FullPipelineAndBitExactDeterminism(t *testing.T) {
 		if !have[req] {
 			t.Errorf("MIL-DTL-31000B TDP missing required file %q", req)
 		}
+	}
+}
+
+func TestCMMVStabNormals_DFMBuildability_AndExtraSheetsRenumbering(t *testing.T) {
+	m := testAircraftModel()
+
+	// 1. CMM inspection points on vertical stabilizer must probe laterally (±Y) rather than ±Z.
+	cmmPkg := cmm.Generate(m, 6)
+	var foundVStabUpper, foundVStabLower bool
+	for _, pt := range cmmPkg.Points {
+		if strings.HasPrefix(pt.FeatureID, "VSTAB_") && strings.HasSuffix(pt.FeatureID, "_UPPER") {
+			foundVStabUpper = true
+			if math.Abs(pt.Normal.Y+1.0) > 1e-6 || math.Abs(pt.Normal.Z) > 1e-6 {
+				t.Fatalf("expected VSTAB upper CMM normal (0,-1,0), got %+v", pt.Normal)
+			}
+		}
+		if strings.HasPrefix(pt.FeatureID, "VSTAB_") && strings.HasSuffix(pt.FeatureID, "_LOWER") {
+			foundVStabLower = true
+			if math.Abs(pt.Normal.Y-1.0) > 1e-6 || math.Abs(pt.Normal.Z) > 1e-6 {
+				t.Fatalf("expected VSTAB lower CMM normal (0,+1,0), got %+v", pt.Normal)
+			}
+		}
+	}
+	if !foundVStabUpper || !foundVStabLower {
+		t.Fatalf("expected VSTAB upper and lower CMM points, got upper=%v lower=%v", foundVStabUpper, foundVStabLower)
+	}
+
+	// 2. DFM buildability: vstab has non-zero lateral Y thickness, unsorted fuselage sections
+	// interpolate half-width properly, and a detached symmetric wing still triggers an unattached finding.
+	assy := dfm.AircraftToBuildAssembly(m, nil)
+	var vstabWidthY float64
+	for _, p := range assy.Parts {
+		if p.ID == "VSTAB" {
+			vstabWidthY = p.BoundsM.Max.Y - p.BoundsM.Min.Y
+		}
+	}
+	if vstabWidthY < 0.03 {
+		t.Fatalf("expected non-zero Y-thickness on vertical stabilizer BoundsM, got %.4f m", vstabWidthY)
+	}
+
+	detached, _ := m.Clone()
+	// Reverse fuselage section order to verify unsorted StationX resilience.
+	secs := detached.Geometry.Fuselages[0].Sections
+	secs[0], secs[2] = secs[2], secs[0]
+	detached.Geometry.Wings[0].OriginCAD.Y = 3.5 // detached far outboard of fuselage half-width
+	rep := dfm.EvaluateBuildability(detached, nil)
+	if rep.Status == dfm.StatusBuildable || len(rep.FailingComponentIDs) == 0 {
+		t.Fatalf("expected detached symmetric wing (OriginCAD.Y=3.5m) to fail buildability, got status=%s", rep.Status)
+	}
+
+	// 3. ExtraSheetsFunc nil-filtering + pre-export TotalSheets & provenance SheetSets stamping.
+	cfg := TDPConfig{
+		SheetFormat: standards.FormatISOA1,
+		Units:       standards.UnitsMM,
+		Projection:  standards.ProjectionThirdAngle,
+		ExtraSheetsFunc: func(rev model.RevisionID, prov model.ProvenanceHash, dfmRep dfm.Report) ([]*vector.SheetDocument, error) {
+			tb := standards.TitleBlockData{
+				Organization:   "APERTURE AEROSPACE",
+				DrawingTitle:   "EXTRA PART PLAN",
+				DrawingNumber:  "AS-FX01-99-001",
+				PartNumber:     "AS-FX01-99-100",
+				Revision:       "C",
+				ReleaseStatus:  dfmRep.ReleaseStatus,
+				Units:          standards.UnitsMM,
+				Projection:     standards.ProjectionThirdAngle,
+				SheetNumber:    1,
+				TotalSheets:    1,
+				RevisionID:     string(rev),
+				ProvenanceHash: string(prov),
+			}
+			extra := vector.NewSheetDocument("PART-EXTRA-01", 10, standards.FormatISOA1, tb)
+			return []*vector.SheetDocument{nil, extra}, nil
+		},
+	}
+	pkg, err := ExportTDP(context.Background(), m, cfg)
+	if err != nil {
+		t.Fatalf("ExportTDP with ExtraSheetsFunc: %v", err)
+	}
+	if len(pkg.Sheets) != 10 {
+		t.Fatalf("expected 10 sheets (9 base + 1 non-nil extra), got %d", len(pkg.Sheets))
+	}
+	for i, doc := range pkg.Sheets {
+		if doc.TitleBlock.SheetNumber != i+1 || doc.TitleBlock.TotalSheets != 10 {
+			t.Fatalf("sheet %d TitleBlock = %d/%d, want %d/10", i, doc.TitleBlock.SheetNumber, doc.TitleBlock.TotalSheets, i+1)
+		}
+	}
+	zr, err := zip.NewReader(bytes.NewReader(pkg.Bundle.ArchiveBytes), int64(len(pkg.Bundle.ArchiveBytes)))
+	if err != nil {
+		t.Fatalf("open TDP zip: %v", err)
+	}
+	var provSummary struct {
+		SheetSets int `json:"sheet_sets"`
+	}
+	var extraSVG string
+	for _, f := range zr.File {
+		switch f.Name {
+		case "09_CERTIFICATION_DOSSIER/PROVENANCE_SUMMARY.json":
+			rc, _ := f.Open()
+			raw, _ := io.ReadAll(rc)
+			_ = rc.Close()
+			_ = json.Unmarshal(raw, &provSummary)
+		case "02_DRAWINGS_DXF/PART-EXTRA-01.svg":
+			rc, _ := f.Open()
+			raw, _ := io.ReadAll(rc)
+			_ = rc.Close()
+			extraSVG = string(raw)
+		}
+	}
+	if provSummary.SheetSets != 10 {
+		t.Fatalf("PROVENANCE_SUMMARY.json sheet_sets = %d, want 10", provSummary.SheetSets)
+	}
+	if !strings.Contains(extraSVG, "10") {
+		t.Fatalf("expected exported PART-EXTRA-01.svg in ZIP to reflect 10 total sheets")
 	}
 }

@@ -409,16 +409,20 @@ func buildLiveAeroOverlay(meshBuf *scene.MeshBuffer, m *model.AircraftModel, aer
 
 	minV, maxV := float32(1e9), float32(-1e9)
 	hasPanel := len(aero.PanelDCp) > 0
+	posLen := len(meshBuf.Positions)
 	for i := 0; i < nTris; i++ {
 		i0 := int(meshBuf.Indices[3*i]) * 3
 		i1 := int(meshBuf.Indices[3*i+1]) * 3
 		i2 := int(meshBuf.Indices[3*i+2]) * 3
+		if i0 < 0 || i1 < 0 || i2 < 0 || i0+1 >= posLen || i1+1 >= posLen || i2+1 >= posLen {
+			continue
+		}
 		cx := float64(meshBuf.Positions[i0]+meshBuf.Positions[i1]+meshBuf.Positions[i2]) / 3.0
 		cy := float64(meshBuf.Positions[i0+1]+meshBuf.Positions[i1+1]+meshBuf.Positions[i2+1]) / 3.0
 
 		var v float32
 		if hasPanel {
-			eta := math.Abs(cy) / halfSpan
+			eta := math.Abs(cy) / math.Max(halfSpan, 1e-4)
 			if eta > 1.0 {
 				eta = 1.0
 			}
@@ -427,11 +431,11 @@ func buildLiveAeroOverlay(meshBuf *scene.MeshBuffer, m *model.AircraftModel, aer
 			xi := (cx - xLE) / math.Max(chord, 0.1)
 			if xi < 0 {
 				xi = 0
-			} else if xi > 0.999 {
-				xi = 0.999
+			} else if xi > 1.0 {
+				xi = 1.0
 			}
-			jSpan := int(eta * float64(nSpan-1))
-			iChord := int(xi * float64(nChord-1))
+			jSpan := min(nSpan-1, int(eta*float64(nSpan)))
+			iChord := min(nChord-1, int(xi*float64(nChord)))
 			// BuildPlanformMesh generates 2*nSpan spanwise strips (port + starboard), nChord chordwise
 			totalStrips := len(aero.PanelDCp) / max(nChord, 1)
 			var panelIdx int
