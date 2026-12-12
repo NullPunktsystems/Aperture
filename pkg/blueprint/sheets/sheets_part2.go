@@ -188,6 +188,7 @@ func stampAircraftGADetails(doc *vector.SheetDocument, m *model.AircraftModel) {
 	}
 	// Emit ISO 128 section-cut, signature-ink, and approval-stamp layers & aircraft GA callouts (chrome-flagged).
 	doc.AddLine(standards.LayerSectionCut, x0+12, y1-18, x0+42, y1-18)
+	doc.AddText(standards.LayerSectionCut, x0+44, y1-19, 2.8, vector.AlignLeft, "SEC 1-1", true)
 	doc.AddLine(standards.LayerSignatureInk, x1-68, y0+14, x1-44, y0+14)
 	doc.AddRect(standards.LayerApprovalStamp, x1-42, y0+10, 32, 10)
 	doc.AddText(standards.LayerApprovalStamp, x1-26, y0+13, 3.0, vector.AlignCenter, "RELEASED", true)
