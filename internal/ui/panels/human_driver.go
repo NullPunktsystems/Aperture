@@ -3,7 +3,6 @@ package panels
 import (
 	"image"
 	"math"
-	"sort"
 	"time"
 
 	"gioui.org/f32"
@@ -12,27 +11,55 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/pick"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/humanaudit"
 )
 
 // ScreenBBox holds the projected 2D screen-space bounding box of a 3D component
 // in both physical pixels and normalized [0,1] viewport coordinates.
-type ScreenBBox struct {
-	CompID  uint32  `json:"comp_id"`
-	ID      string  `json:"id"`
-	Kind    string  `json:"kind"` // "fuselage", "wing", or "hardware"
-	MinX    float64 `json:"min_x_px"`
-	MinY    float64 `json:"min_y_px"`
-	MaxX    float64 `json:"max_x_px"`
-	MaxY    float64 `json:"max_y_px"`
-	CenterX float64 `json:"center_x_px"`
-	CenterY float64 `json:"center_y_px"`
-	NormCX  float64 `json:"norm_cx"`
-	NormCY  float64 `json:"norm_cy"`
-	Visible bool    `json:"visible"`
-}
+type ScreenBBox = humanaudit.ScreenBBox
 
 const humanOrbitRadPerPx = 0.0042
+
+// viewportPickBuffer adapts ViewportPanel's live GPU/CPU pick buffer to humanaudit.PickBuffer.
+type viewportPickBuffer struct {
+	p *ViewportPanel
+}
+
+func (b viewportPickBuffer) PickAt(x, y int) (uint32, uint32) {
+	return b.p.pickAt(x, y)
+}
+
+func (b viewportPickBuffer) PickRect(x0, y0, x1, y1 int) ([]uint32, int, int) {
+	b.p.renderMu.Lock()
+	defer b.p.renderMu.Unlock()
+	if b.p.vk != nil {
+		return b.p.vk.PickRect(x0, y0, x1, y1)
+	}
+	if b.p.fb == nil || b.p.fb.Width <= 0 || b.p.fb.Height <= 0 {
+		return nil, 0, 0
+	}
+	cx0 := max(0, min(x0, x1))
+	cy0 := max(0, min(y0, y1))
+	cx1 := min(b.p.fb.Width-1, max(x0, x1))
+	cy1 := min(b.p.fb.Height-1, max(y0, y1))
+	if cx1 < cx0 || cy1 < cy0 {
+		return nil, 0, 0
+	}
+	rw := cx1 - cx0 + 1
+	rh := cy1 - cy0 + 1
+	out := make([]uint32, rw*rh)
+	for dy := 0; dy < rh; dy++ {
+		for dx := 0; dx < rw; dx++ {
+			cid, pid := b.p.fb.PickAt(cx0+dx, cy0+dy)
+			if cid != 0 {
+				out[dy*rw+dx] = pick.EncodePickID(cid, pid)
+			}
+		}
+	}
+	return out, rw, rh
+}
 
 // ViewportSize returns the most recent physical viewport dimensions, defaulting
 // to 960x540 before the first Gio frame has laid out the viewport.
@@ -243,7 +270,7 @@ func (p *ViewportPanel) PickMarquee(
 }
 
 // PickMarqueeMulti returns all components and hardware items whose pixels or
-// projected 2D screen bounding boxes fall inside the marquee rectangle.
+// projected 2D screen bounding boxes fall inside the marquee rectangle via humanaudit.
 func (p *ViewportPanel) PickMarqueeMulti(
 	x0f, y0f, x1f, y1f float32,
 	physW, physH int,
@@ -253,232 +280,59 @@ func (p *ViewportPanel) PickMarqueeMulti(
 		return nil, nil, 0
 	}
 	t0 := time.Now()
-	x0 := max(0, int(math.Floor(float64(min(x0f, x1f)))))
-	y0 := max(0, int(math.Floor(float64(min(y0f, y1f)))))
-	x1 := min(physW-1, int(math.Ceil(float64(max(x0f, x1f)))))
-	y1 := min(physH-1, int(math.Ceil(float64(max(y0f, y1f)))))
-	if x1 <= x0 || y1 <= y0 {
+	bounds, ok := humanaudit.NormalizeMarqueeBounds(x0f, y0f, x1f, y1f, physW, physH)
+	if !ok {
 		return nil, nil, 0
 	}
-
-	counts := make(map[uint32]int, 8)
-	p.renderMu.Lock()
-	if p.vk != nil {
-		ids, rw, rh := p.vk.PickRect(x0, y0, x1, y1)
-		if len(ids) == rw*rh && rw > 0 && rh > 0 {
-			stepX := max(1, rw/64)
-			stepY := max(1, rh/64)
-			for dy := 0; dy < rh; dy += stepY {
-				rowOff := dy * rw
-				for dx := 0; dx < rw; dx += stepX {
-					raw := ids[rowOff+dx]
-					if raw == 0 {
-						continue
-					}
-					cid, _ := pick.DecodePickID(raw)
-					if cid == 0 {
-						continue
-					}
-					if _, isGizmo := pick.IsGizmoComp(cid); isGizmo {
-						continue
-					}
-					counts[cid]++
-				}
-			}
-		}
-	} else if p.fb != nil {
-		stepX := max(1, (x1-x0)/64)
-		stepY := max(1, (y1-y0)/64)
-		for y := y0; y <= y1; y += stepY {
-			for x := x0; x <= x1; x += stepX {
-				cid, _ := p.fb.PickAt(x, y)
-				if cid == 0 {
-					continue
-				}
-				if _, isGizmo := pick.IsGizmoComp(cid); isGizmo {
-					continue
-				}
-				counts[cid]++
-			}
-		}
-	}
-	p.renderMu.Unlock()
-
-	// Union with projected 2D component and hardware bounding boxes whose
-	// center or bounding box falls within the marquee rectangle.
-	fx0, fy0, fx1, fy1 := float64(x0), float64(y0), float64(x1), float64(y1)
-	seenHW := make(map[string]bool)
-	for _, bb := range p.ProjectComponentScreenBBoxes(physW, physH, cam) {
-		centerInside := bb.CenterX >= fx0 && bb.CenterX <= fx1 && bb.CenterY >= fy0 && bb.CenterY <= fy1
-		boxContained := bb.MinX >= fx0 && bb.MaxX <= fx1 && bb.MinY >= fy0 && bb.MaxY <= fy1
-		if !centerInside && !boxContained {
-			continue
-		}
-		if bb.Kind == "hardware" {
-			if !seenHW[bb.ID] {
-				seenHW[bb.ID] = true
-				hwIDs = append(hwIDs, bb.ID)
-			}
-			continue
-		}
-		if bb.CompID != 0 {
-			if _, ok := counts[bb.CompID]; !ok {
-				counts[bb.CompID] = 0
-			}
-		}
-	}
-
-	if len(counts) > 0 {
-		compIDs = make([]uint32, 0, len(counts))
-		for cid := range counts {
-			compIDs = append(compIDs, cid)
-		}
-		sort.Slice(compIDs, func(i, j int) bool {
-			hi, hj := counts[compIDs[i]], counts[compIDs[j]]
-			if hi != hj {
-				return hi > hj
-			}
-			return compIDs[i] < compIDs[j]
-		})
-	}
+	bboxes := p.ProjectComponentScreenBBoxes(physW, physH, cam)
+	compIDs, hwIDs = humanaudit.MarqueePick(viewportPickBuffer{p: p}, bounds, bboxes)
 	return compIDs, hwIDs, float64(time.Since(t0).Microseconds()) / 1000.0
 }
 
 // ProjectComponentScreenBBoxes projects every fuselage, wing, and hardware item
-// into 2D screen-space bounding boxes for deterministic picking and marquee selection.
+// into 2D screen-space bounding boxes via humanaudit.ProjectScreenBBoxes.
 func (p *ViewportPanel) ProjectComponentScreenBBoxes(physW, physH int, cam camera.State) []ScreenBBox {
 	if p.ctrl == nil || physW < 2 || physH < 2 {
 		return nil
 	}
-	aspect := float64(physW) / float64(physH)
-	vpMat := cam.ViewProj(aspect)
-	halfW, halfH := float64(physW)*0.5, float64(physH)*0.5
-	projectPt := func(pt math3d.Vec3) (float64, float64, bool) {
-		cx, cy, _, cw := vpMat.TransformPoint(float32(pt.X), float32(pt.Y), float32(pt.Z))
-		if cw <= 1e-4 {
-			return 0, 0, false
-		}
-		sx := (float64(cx)/float64(cw) + 1.0) * halfW
-		sy := (1.0 - float64(cy)/float64(cw)) * halfH
-		return sx, sy, true
-	}
-
-	type acc struct {
-		minX, minY, maxX, maxY float64
-		count                  int
-	}
-	byComp := make(map[uint32]*acc, 8)
-	addCompPt := func(cid uint32, pt math3d.Vec3) {
-		sx, sy, ok := projectPt(pt)
-		if !ok {
-			return
-		}
-		a := byComp[cid]
-		if a == nil {
-			byComp[cid] = &acc{minX: sx, minY: sy, maxX: sx, maxY: sy, count: 1}
-			return
-		}
-		if sx < a.minX {
-			a.minX = sx
-		}
-		if sy < a.minY {
-			a.minY = sy
-		}
-		if sx > a.maxX {
-			a.maxX = sx
-		}
-		if sy > a.maxY {
-			a.maxY = sy
-		}
-		a.count++
-	}
-
-	if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
-		mb := sc.Primary
-		nTris := len(mb.Indices) / 3
-		step := max(1, nTris/2048)
-		for t := 0; t < nTris; t += step {
-			if t >= len(mb.ComponentID) {
-				break
-			}
-			cid := mb.ComponentID[t]
-			if cid == 0 {
-				continue
-			}
-			for k := range 3 {
-				vi := int(mb.Indices[3*t+k]) * 3
-				if vi+2 >= len(mb.Positions) {
-					continue
-				}
-				addCompPt(cid, math3d.Vec3{
-					X: float64(mb.Positions[vi]),
-					Y: float64(mb.Positions[vi+1]),
-					Z: float64(mb.Positions[vi+2]),
-				})
-			}
-		}
-	}
-
 	cur := p.ctrl.Store.Snapshot()
 	nFus := len(cur.Geometry.Fuselages)
-	out := make([]ScreenBBox, 0, nFus+len(cur.Geometry.Wings))
-	makeBBox := func(cid uint32, id, kind string, a *acc) ScreenBBox {
-		cx := 0.5 * (a.minX + a.maxX)
-		cy := 0.5 * (a.minY + a.maxY)
-		vis := a.maxX >= 0 && a.minX <= float64(physW) && a.maxY >= 0 && a.minY <= float64(physH)
-		return ScreenBBox{
-			CompID:  cid,
-			ID:      id,
-			Kind:    kind,
-			MinX:    a.minX,
-			MinY:    a.minY,
-			MaxX:    a.maxX,
-			MaxY:    a.maxY,
-			CenterX: cx,
-			CenterY: cy,
-			NormCX:  cx / float64(physW),
-			NormCY:  cy / float64(physH),
-			Visible: vis,
-		}
-	}
-
+	entities := make([]humanaudit.EntityMeta, 0, nFus+len(cur.Geometry.Wings))
 	for i, f := range cur.Geometry.Fuselages {
 		cid := uint32(i + 1)
-		a := byComp[cid]
-		if a == nil {
-			if pt, ok := p.compOriginByID(cid); ok {
-				addCompPt(cid, pt)
-				a = byComp[cid]
-			}
-		}
-		if a != nil {
-			out = append(out, makeBBox(cid, f.ID, "fuselage", a))
-		}
+		orig, _ := p.compOriginByID(cid)
+		entities = append(entities, humanaudit.EntityMeta{
+			CompID: cid,
+			ID:     f.ID,
+			Kind:   "fuselage",
+			Origin: orig,
+		})
 	}
 	for i, w := range cur.Geometry.Wings {
 		cid := uint32(nFus + i + 1)
-		a := byComp[cid]
-		if a == nil {
-			if pt, ok := p.compOriginByID(cid); ok {
-				addCompPt(cid, pt)
-				a = byComp[cid]
-			}
-		}
-		if a != nil {
-			out = append(out, makeBBox(cid, w.ID, "wing", a))
-		}
+		orig, _ := p.compOriginByID(cid)
+		entities = append(entities, humanaudit.EntityMeta{
+			CompID: cid,
+			ID:     w.ID,
+			Kind:   "wing",
+			Origin: orig,
+		})
 	}
 	if _, hw := p.ctrl.ModelAndHardwareSnapshot(); hw != nil {
 		for _, it := range hw.Items {
-			sx, sy, ok := projectPt(it.PositionCAD)
-			if !ok {
-				continue
-			}
-			a := &acc{minX: sx, minY: sy, maxX: sx, maxY: sy, count: 1}
-			out = append(out, makeBBox(0, it.ID, "hardware", a))
+			entities = append(entities, humanaudit.EntityMeta{
+				CompID: 0,
+				ID:     it.ID,
+				Kind:   "hardware",
+				Origin: it.PositionCAD,
+			})
 		}
 	}
-	return out
+	var primary *scene.MeshBuffer
+	if sc := p.ctrl.Scene(); sc != nil {
+		primary = sc.Primary
+	}
+	return humanaudit.ProjectScreenBBoxes(primary, entities, physW, physH, cam)
 }
 
 // ApplyMarqueeSelection commits a PickMarquee result to controller selection state.
@@ -526,7 +380,6 @@ func (p *ViewportPanel) HumanGizmoDrag(
 		gizmoScaleM = sc.Gizmo.Scale
 	}
 	if gizmoScaleM <= 0 {
-		// Match renderer gizmo scale formula: clamp(cam.Distance*0.10, 0.55, 2.0).
 		gizmoScaleM = math.Max(0.55, math.Min(2.0, p.ctrl.Camera.Distance*0.10))
 	}
 
@@ -552,24 +405,13 @@ func (p *ViewportPanel) HumanGizmoDrag(
 }
 
 // ProjectComponentScreenPos projects a 1-based component ID's world centroid to
-// physical viewport pixel coordinates for deterministic pick testing.
+// physical viewport pixel coordinates via humanaudit.ProjectWorldPoint.
 func (p *ViewportPanel) ProjectComponentScreenPos(compID uint32, physW, physH int) (int, int, bool) {
 	pt, ok := p.compOriginByID(compID)
-	if !ok || physW < 2 || physH < 2 {
+	if !ok {
 		return 0, 0, false
 	}
-	aspect := float64(physW) / float64(physH)
-	vp := p.ctrl.Camera.ViewProj(aspect)
-	cx, cy, _, cw := vp.TransformPoint(float32(pt.X), float32(pt.Y), float32(pt.Z))
-	if cw <= 1e-4 {
-		return 0, 0, false
-	}
-	sx := int(math.Round((float64(cx)/float64(cw) + 1.0) * float64(physW) * 0.5))
-	sy := int(math.Round((1.0 - float64(cy)/float64(cw)) * float64(physH) * 0.5))
-	if sx < 0 || sx >= physW || sy < 0 || sy >= physH {
-		return sx, sy, false
-	}
-	return sx, sy, true
+	return humanaudit.ProjectWorldPoint(pt, physW, physH, p.ctrl.Camera)
 }
 
 func (p *ViewportPanel) ensurePickBuffer(physW, physH int) {
@@ -586,97 +428,28 @@ func (p *ViewportPanel) selectedCompOrigin() (math3d.Vec3, bool) {
 }
 
 // FindPickablePixel locates a physical pixel on a rendered aircraft component
-// (preferring wings over fuselages) using the live GPU/CPU pick buffer, just
-// as a human aims the cursor at a visible wing surface.
+// (preferring wings over fuselages) via humanaudit.FindPickablePixel.
 func (p *ViewportPanel) FindPickablePixel(physW, physH int) (int, int, uint32) {
 	p.ensurePickBuffer(physW, physH)
 	cur := p.ctrl.Store.Snapshot()
 	nFus := len(cur.Geometry.Fuselages)
 
-	// 1. Try projected centroids of wings first, then fuselages.
-	candidates := make([]uint32, 0, len(cur.Geometry.Wings)+nFus)
+	preferred := make([]uint32, 0, len(cur.Geometry.Wings))
+	origins := make(map[uint32]math3d.Vec3, nFus+len(cur.Geometry.Wings))
 	for i := range cur.Geometry.Wings {
-		candidates = append(candidates, uint32(nFus+i+1))
+		cid := uint32(nFus + i + 1)
+		preferred = append(preferred, cid)
+		if pt, ok := p.compOriginByID(cid); ok {
+			origins[cid] = pt
+		}
 	}
 	for i := range cur.Geometry.Fuselages {
-		candidates = append(candidates, uint32(i+1))
-	}
-	for _, cid := range candidates {
-		if sx, sy, ok := p.ProjectComponentScreenPos(cid, physW, physH); ok {
-			if hit, _ := p.pickAt(sx, sy); hit != 0 {
-				if _, isGizmo := pick.IsGizmoComp(hit); !isGizmo {
-					return sx, sy, hit
-				}
-			}
+		cid := uint32(i + 1)
+		if pt, ok := p.compOriginByID(cid); ok {
+			origins[cid] = pt
 		}
 	}
-
-	// 2. Single-pass pick-buffer scan to find the centroid of a rendered wing (or any component).
-	p.renderMu.Lock()
-	defer p.renderMu.Unlock()
-	var bestWingX, bestWingY, bestWingN int
-	var bestWingID uint32
-	var bestAnyX, bestAnyY, bestAnyN int
-	var bestAnyID uint32
-
-	record := func(x, y int, cid uint32) {
-		if cid == 0 {
-			return
-		}
-		if _, isGizmo := pick.IsGizmoComp(cid); isGizmo {
-			return
-		}
-		if int(cid) > nFus {
-			if bestWingID == 0 || cid == bestWingID {
-				bestWingID = cid
-				bestWingX += x
-				bestWingY += y
-				bestWingN++
-			}
-		}
-		if bestAnyID == 0 || cid == bestAnyID {
-			bestAnyID = cid
-			bestAnyX += x
-			bestAnyY += y
-			bestAnyN++
-		}
-	}
-
-	if p.vk != nil {
-		ids, rw, rh := p.vk.PickRect(0, 0, physW-1, physH-1)
-		if len(ids) == rw*rh && rw > 0 && rh > 0 {
-			stepX := max(1, rw/96)
-			stepY := max(1, rh/96)
-			for dy := 0; dy < rh; dy += stepY {
-				rowOff := dy * rw
-				for dx := 0; dx < rw; dx += stepX {
-					raw := ids[rowOff+dx]
-					if raw == 0 {
-						continue
-					}
-					cid, _ := pick.DecodePickID(raw)
-					record(dx, dy, cid)
-				}
-			}
-		}
-	} else if p.fb != nil {
-		stepX := max(1, physW/96)
-		stepY := max(1, physH/96)
-		for y := 0; y < physH; y += stepY {
-			for x := 0; x < physW; x += stepX {
-				cid, _ := p.fb.PickAt(x, y)
-				record(x, y, cid)
-			}
-		}
-	}
-
-	if bestWingN > 0 {
-		return bestWingX / bestWingN, bestWingY / bestWingN, bestWingID
-	}
-	if bestAnyN > 0 {
-		return bestAnyX / bestAnyN, bestAnyY / bestAnyN, bestAnyID
-	}
-	return physW / 2, physH / 2, 0
+	return humanaudit.FindPickablePixel(viewportPickBuffer{p: p}, physW, physH, preferred, p.ctrl.Camera, origins)
 }
 
 func (p *ViewportPanel) compOriginByID(compID uint32) (math3d.Vec3, bool) {

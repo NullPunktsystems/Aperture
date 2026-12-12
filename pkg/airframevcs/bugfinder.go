@@ -4,11 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/hwvcs"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
@@ -76,23 +76,173 @@ type ScanReport struct {
 }
 
 // AutoFixResult reports the mutation performed by ApplyAirframeAutoFix.
-type AutoFixResult struct {
-	BugID      string `json:"bug_id"`
-	Applied    bool   `json:"applied"`
-	ActionDesc string `json:"action_desc"`
-}
+type AutoFixResult = hwvcs.AutoFixResult
 
 // Sentinel errors for auto-fix operations.
 var (
-	ErrNilScanConfig = errors.New("airframevcs: nil scan config or aircraft model")
-	ErrBugNotFound   = errors.New("airframevcs: bug id not found in current scan")
-	ErrNotAutoFixable = errors.New("airframevcs: bug does not support 1-click auto-fix")
+	ErrNilScanConfig  = errors.New("airframevcs: nil scan config or aircraft model")
+	ErrBugNotFound    = errors.New("airframevcs: bug id not found in current scan")
+	ErrNotAutoFixable = hwvcs.ErrBugNotFixable
 )
 
-// ScanAirframeBugs audits an airframe configuration across aerodynamic static
-// margin, intake-wing clearance, structural wing-root load margin, internal
-// hardware bay packaging/CG bounds, fuel-weight/MTOW sanity, and unresolved
-// BLOCKER spatial comments, returning ranked plain-English AirframeBug cards.
+type airframeScanCtx struct {
+	cfg       *ScanConfig
+	mainWing  *model.WingSpec
+	totalMass float64
+	fuelMass  float64
+	cgCAD     math3d.Vec3
+	smPct     float64
+	minClearM float64
+}
+
+var airframeBugRegistry = newAirframeBugRegistry()
+
+func newAirframeBugRegistry() *hwvcs.BugRegistry[airframeScanCtx] {
+	reg := hwvcs.NewBugRegistry[airframeScanCtx]()
+	_ = reg.Register(hwvcs.BugRule[airframeScanCtx]{
+		ID:       string(CatStability),
+		Source:   "AIRFRAME",
+		Category: string(CatStability),
+		Check: func(sc airframeScanCtx) []hwvcs.BugFinding {
+			var rep ScanReport
+			checkStaticMargin(&rep, sc.cfg.Model, sc.mainWing, sc.cgCAD, sc.smPct)
+			return toCoreFindings(rep.Bugs, string(CatStability))
+		},
+		Fix: func(sc *airframeScanCtx, _ hwvcs.BugFinding) (hwvcs.AutoFixResult, error) {
+			return autoFixStaticMargin(sc.cfg, sc.smPct)
+		},
+	})
+	_ = reg.Register(hwvcs.BugRule[airframeScanCtx]{
+		ID:       string(CatIntake),
+		Source:   "AIRFRAME",
+		Category: string(CatIntake),
+		Check: func(sc airframeScanCtx) []hwvcs.BugFinding {
+			var rep ScanReport
+			checkIntakeWingClearance(&rep, sc.cfg.Model, sc.mainWing, sc.minClearM)
+			return toCoreFindings(rep.Bugs, string(CatIntake))
+		},
+		Fix: func(sc *airframeScanCtx, bug hwvcs.BugFinding) (hwvcs.AutoFixResult, error) {
+			return autoFixIntakeClearance(sc.cfg, bug.TargetRef)
+		},
+	})
+	_ = reg.Register(hwvcs.BugRule[airframeScanCtx]{
+		ID:       string(CatStructure),
+		Source:   "AIRFRAME",
+		Category: string(CatStructure),
+		Check: func(sc airframeScanCtx) []hwvcs.BugFinding {
+			var rep ScanReport
+			checkWingRootStructure(&rep, sc.cfg.Model, sc.mainWing, sc.totalMass)
+			return toCoreFindings(rep.Bugs, string(CatStructure))
+		},
+		Fix: func(sc *airframeScanCtx, _ hwvcs.BugFinding) (hwvcs.AutoFixResult, error) {
+			return autoFixWingRootStructure(sc.cfg)
+		},
+	})
+	_ = reg.Register(hwvcs.BugRule[airframeScanCtx]{
+		ID:       string(CatPackaging),
+		Source:   "AIRFRAME",
+		Category: string(CatPackaging),
+		Check: func(sc airframeScanCtx) []hwvcs.BugFinding {
+			var rep ScanReport
+			checkHardwareBayAndCG(&rep, sc.cfg.Model, sc.cfg.Layout, sc.mainWing, sc.cgCAD)
+			return toCoreFindings(rep.Bugs, string(CatPackaging))
+		},
+		Fix: func(sc *airframeScanCtx, bug hwvcs.BugFinding) (hwvcs.AutoFixResult, error) {
+			if bug.ID == "bug-bay-thermal-deficit" {
+				return autoFixBayThermal(sc.cfg)
+			}
+			return autoFixBayPackagingItem(sc.cfg, bug.TargetRef, bug.ID)
+		},
+	})
+	_ = reg.Register(hwvcs.BugRule[airframeScanCtx]{
+		ID:       string(CatMassFuel),
+		Source:   "AIRFRAME",
+		Category: string(CatMassFuel),
+		Check: func(sc airframeScanCtx) []hwvcs.BugFinding {
+			var rep ScanReport
+			checkFuelAndMTOW(&rep, sc.cfg.Model, sc.totalMass, sc.fuelMass, sc.cgCAD)
+			return toCoreFindings(rep.Bugs, string(CatMassFuel))
+		},
+		Fix: func(sc *airframeScanCtx, _ hwvcs.BugFinding) (hwvcs.AutoFixResult, error) {
+			return autoFixFuelFraction(sc.cfg, sc.totalMass)
+		},
+	})
+	return reg
+}
+
+func buildAirframeScanCtx(cfg *ScanConfig) airframeScanCtx {
+	minClearM := cfg.MinClearanceM
+	if minClearM <= 0 || math.IsNaN(minClearM) || math.IsInf(minClearM, 0) {
+		minClearM = 0.12
+	}
+	mainWing := findMainWing(cfg.Model)
+	totalMass, fuelMass, cgCAD := computeMassAndCG(cfg.Model, cfg.Layout)
+	smPct := estimateStaticMarginPct(cfg.Model, mainWing, cgCAD)
+	if cfg.StaticMarginPct != nil && !math.IsNaN(*cfg.StaticMarginPct) && !math.IsInf(*cfg.StaticMarginPct, 0) {
+		smPct = *cfg.StaticMarginPct
+	}
+	return airframeScanCtx{
+		cfg:       cfg,
+		mainWing:  mainWing,
+		totalMass: totalMass,
+		fuelMass:  fuelMass,
+		cgCAD:     cgCAD,
+		smPct:     smPct,
+		minClearM: minClearM,
+	}
+}
+
+func toCoreFindings(bugs []AirframeBug, ruleCode string) []hwvcs.BugFinding {
+	out := make([]hwvcs.BugFinding, len(bugs))
+	for i, b := range bugs {
+		out[i] = hwvcs.BugFinding{
+			ID:             b.ID,
+			Source:         "AIRFRAME",
+			Category:       string(b.Category),
+			RuleCode:       ruleCode,
+			Severity:       b.Severity,
+			TargetRef:      b.PartID,
+			Anchor:         hwvcs.Vec3{X: b.AnchorCAD.X, Y: b.AnchorCAD.Y, Z: b.AnchorCAD.Z},
+			Title:          b.Title,
+			Summary:        b.Summary,
+			Recommendation: b.Recommendation,
+			MeasuredValue:  b.MeasuredValue,
+			TargetRange:    b.TargetRange,
+			Fixable:        b.Fixable,
+			AutoFixLabel:   b.AutoFixLabel,
+			ImpactScore:    b.ImpactScore,
+			CommentID:      b.CommentID,
+		}
+	}
+	return out
+}
+
+func fromCoreFinding(f hwvcs.BugFinding) AirframeBug {
+	id := f.ID
+	if f.Source == "COMMENT" && f.CommentID != "" {
+		id = "bug-blocker-comment-" + sanitizeID(f.CommentID)
+	}
+	return AirframeBug{
+		ID:             id,
+		Category:       BugCategory(f.Category),
+		Severity:       f.Severity,
+		ImpactScore:    f.ImpactScore,
+		PartID:         f.TargetRef,
+		AnchorCAD:      math3d.Vec3{X: f.Anchor.X, Y: f.Anchor.Y, Z: f.Anchor.Z},
+		Title:          f.Title,
+		Summary:        f.Summary,
+		Recommendation: f.Recommendation,
+		MeasuredValue:  f.MeasuredValue,
+		TargetRange:    f.TargetRange,
+		Fixable:        f.Fixable,
+		AutoFixLabel:   f.AutoFixLabel,
+		CommentID:      f.CommentID,
+	}
+}
+
+// ScanAirframeBugs audits an airframe configuration via Gongjang-core/pkg/hwvcs.BugRegistry
+// across aerodynamic static margin, intake-wing clearance, structural wing-root load margin,
+// internal hardware bay packaging/CG bounds, fuel-weight/MTOW sanity, and unresolved BLOCKER comments.
 func ScanAirframeBugs(cfg ScanConfig) ScanReport {
 	rep := ScanReport{
 		Pass: true,
@@ -102,104 +252,54 @@ func ScanAirframeBugs(cfg ScanConfig) ScanReport {
 		return rep
 	}
 
-	minClearM := cfg.MinClearanceM
-	if minClearM <= 0 || math.IsNaN(minClearM) || math.IsInf(minClearM, 0) {
-		minClearM = 0.12
+	sc := buildAirframeScanCtx(&cfg)
+	rep.TotalMassKg = sc.totalMass
+	rep.CGXCAD = sc.cgCAD.X
+	if sc.totalMass > 0 {
+		rep.FuelFraction = sc.fuelMass / sc.totalMass
 	}
+	rep.StaticMarginPct = sc.smPct
 
-	mainWing := findMainWing(cfg.Model)
-	totalMass, fuelMass, cgCAD := computeMassAndCG(cfg.Model, cfg.Layout)
-	rep.TotalMassKg = totalMass
-	rep.CGXCAD = cgCAD.X
-	if totalMass > 0 {
-		rep.FuelFraction = fuelMass / totalMass
+	var coreComments *hwvcs.CommentStore
+	if cfg.Comments != nil {
+		coreComments = &cfg.Comments.core
 	}
-
-	smPct := estimateStaticMarginPct(cfg.Model, mainWing, cgCAD)
-	if cfg.StaticMarginPct != nil && !math.IsNaN(*cfg.StaticMarginPct) && !math.IsInf(*cfg.StaticMarginPct, 0) {
-		smPct = *cfg.StaticMarginPct
-	}
-	rep.StaticMarginPct = smPct
-
-	// 1. Aerodynamic static margin check (2% <= SM <= 25% MAC).
-	checkStaticMargin(&rep, cfg.Model, mainWing, cgCAD, smPct)
-
-	// 2. Intake-wing geometric clearance check.
-	checkIntakeWingClearance(&rep, cfg.Model, mainWing, minClearM)
-
-	// 3. Structural wing-root load margin check.
-	checkWingRootStructure(&rep, cfg.Model, mainWing, totalMass)
-
-	// 4. Internal hardware bay collisions, protrusions, thermal/power, and CG bounds.
-	checkHardwareBayAndCG(&rep, cfg.Model, cfg.Layout, mainWing, cgCAD)
-
-	// 5. Fuel-weight / MTOW / thrust-to-weight sanity.
-	checkFuelAndMTOW(&rep, cfg.Model, totalMass, fuelMass, cgCAD)
-
-	// 6. Unresolved BLOCKER spatial comments.
-	checkBlockerComments(&rep, cfg.Comments)
-
-	slices.SortFunc(rep.Bugs, compareBugs)
-	for _, b := range rep.Bugs {
-		switch b.Severity {
-		case SeverityBlocker:
-			rep.BlockerCount++
-			rep.Pass = false
-		case SeverityBug:
-			rep.BugCount++
-			rep.Pass = false
-		case SeverityWarn:
-			rep.WarnCount++
-		}
+	coreRep := airframeBugRegistry.Scan(cfg.Model.Meta.ID, sc, coreComments)
+	rep.Pass = coreRep.Pass
+	rep.BlockerCount = coreRep.BlockerCount
+	rep.BugCount = coreRep.BugCount
+	rep.WarnCount = coreRep.WarnCount
+	rep.Bugs = make([]AirframeBug, len(coreRep.Findings))
+	for i, f := range coreRep.Findings {
+		rep.Bugs[i] = fromCoreFinding(f)
 	}
 	return rep
 }
 
 // ApplyAirframeAutoFix executes a deterministic 1-click auto-fix for the given
-// bugID on cfg.Model / cfg.Layout (mutating in place so callers can run on a
-// cloned model or directly in an undoable command).
+// bugID on cfg.Model / cfg.Layout via Gongjang-core/pkg/hwvcs.BugRegistry.
 func ApplyAirframeAutoFix(cfg *ScanConfig, bugID string) (AutoFixResult, error) {
 	if cfg == nil || cfg.Model == nil {
 		return AutoFixResult{}, ErrNilScanConfig
 	}
 
-	report := ScanAirframeBugs(*cfg)
-	var target *AirframeBug
-	for i := range report.Bugs {
-		if report.Bugs[i].ID == bugID {
-			target = &report.Bugs[i]
-			break
+	sc := buildAirframeScanCtx(cfg)
+	var coreComments *hwvcs.CommentStore
+	if cfg.Comments != nil {
+		coreComments = &cfg.Comments.core
+	}
+	coreRep := airframeBugRegistry.Scan(cfg.Model.Meta.ID, sc, coreComments)
+	for _, f := range coreRep.Findings {
+		ab := fromCoreFinding(f)
+		if ab.ID != bugID {
+			continue
 		}
+		if !f.Fixable {
+			return AutoFixResult{}, fmt.Errorf("%w: %q", ErrNotAutoFixable, bugID)
+		}
+		return airframeBugRegistry.ApplyFix(&sc, f)
 	}
-	if target == nil {
-		return AutoFixResult{}, fmt.Errorf("%w: %q", ErrBugNotFound, bugID)
-	}
-	if !target.Fixable {
-		return AutoFixResult{}, fmt.Errorf("%w: %q", ErrNotAutoFixable, bugID)
-	}
-
-	switch {
-	case bugID == "bug-static-margin-low" || bugID == "bug-static-margin-high":
-		return autoFixStaticMargin(cfg, report.StaticMarginPct)
-
-	case strings.HasPrefix(bugID, "bug-intake-clearance-"):
-		return autoFixIntakeClearance(cfg, target.PartID)
-
-	case bugID == "bug-wing-root-load":
-		return autoFixWingRootStructure(cfg)
-
-	case strings.HasPrefix(bugID, "bug-bay-clash-") || strings.HasPrefix(bugID, "bug-bay-protrusion-"):
-		return autoFixBayPackagingItem(cfg, target.PartID, bugID)
-
-	case bugID == "bug-bay-thermal-deficit":
-		return autoFixBayThermal(cfg)
-
-	case bugID == "bug-fuel-fraction-low" || bugID == "bug-fuel-fraction-high":
-		return autoFixFuelFraction(cfg, report.TotalMassKg)
-
-	default:
-		return AutoFixResult{}, fmt.Errorf("%w: %q", ErrNotAutoFixable, bugID)
-	}
+	return AutoFixResult{}, fmt.Errorf("%w: %q", ErrBugNotFound, bugID)
 }
 
 func checkStaticMargin(
@@ -550,31 +650,6 @@ func checkFuelAndMTOW(
 	}
 }
 
-func checkBlockerComments(rep *ScanReport, store *CommentStore) {
-	if store == nil {
-		return
-	}
-	for _, c := range store.OpenBlockers() {
-		title := c.Title
-		if title == "" {
-			title = fmt.Sprintf("Unresolved blocker on %s", c.PartID)
-		}
-		rep.Bugs = append(rep.Bugs, AirframeBug{
-			ID:             "bug-blocker-comment-" + sanitizeID(c.ID),
-			Category:       CatBlockerCmt,
-			Severity:       SeverityBlocker,
-			ImpactScore:    98.0,
-			PartID:         c.PartID,
-			AnchorCAD:      c.AnchorCAD,
-			Title:          title,
-			Summary:        fmt.Sprintf("[%s] %s", c.Author, c.Body),
-			Recommendation: "Inspect the pinned 3D part location and resolve the blocker thread once fixed.",
-			Fixable:        false,
-			CommentID:      c.ID,
-		})
-	}
-}
-
 func autoFixStaticMargin(cfg *ScanConfig, currentSM float64) (AutoFixResult, error) {
 	mainWing := findMainWing(cfg.Model)
 	mac := cfg.Model.Ref.CRef
@@ -883,17 +958,4 @@ func sanitizeID(s string) string {
 		return "part"
 	}
 	return b.String()
-}
-
-func compareBugs(a, b AirframeBug) int {
-	if ra, rb := a.Severity.Rank(), b.Severity.Rank(); ra != rb {
-		return rb - ra
-	}
-	if a.ImpactScore != b.ImpactScore {
-		if a.ImpactScore > b.ImpactScore {
-			return -1
-		}
-		return 1
-	}
-	return strings.Compare(a.ID, b.ID)
 }

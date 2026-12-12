@@ -199,46 +199,6 @@ func (p *ViewportPanel) drawWingNodeHandlesOverlay(
 	}
 }
 
-func (p *ViewportPanel) drawRuler3DOverlay(
-	gtx layout.Context,
-	th *theme.Theme,
-	cam camera.State,
-	pal cadOverlayPalette,
-	physW, physH int,
-) {
-	vp := &p.ctrl.Viewport
-	if !vp.RulerHasP0 {
-		drawCanvasTag(gtx, th, pal, "3D RULER · Click 2 points in viewport to measure", gtx.Dp(unit.Dp(12)), gtx.Dp(unit.Dp(48)), pal.signalOrange, physW, physH)
-		return
-	}
-	s0, ok0 := projectWorldToScreen(cam, vp.RulerP0, physW, physH)
-	if ok0 {
-		drawFilledCircle(gtx.Ops, s0, 5.0, pal.signalOrange)
-		drawCircleStroke(gtx.Ops, s0, 8.0, pal.inkPrimary, 1.5)
-	}
-	if !vp.RulerHasP1 {
-		drawCanvasTag(gtx, th, pal, fmt.Sprintf("P0 (%.2f, %.2f, %.2f m) · Click P1", vp.RulerP0.X, vp.RulerP0.Y, vp.RulerP0.Z), gtx.Dp(unit.Dp(12)), gtx.Dp(unit.Dp(48)), pal.signalOrange, physW, physH)
-		return
-	}
-	s1, ok1 := projectWorldToScreen(cam, vp.RulerP1, physW, physH)
-	if ok1 {
-		drawFilledCircle(gtx.Ops, s1, 5.0, pal.signalOrange)
-		drawCircleStroke(gtx.Ops, s1, 8.0, pal.inkPrimary, 1.5)
-	}
-	if ok0 && ok1 {
-		drawDashedLine(gtx.Ops, s0, s1, pal.signalOrange, 2.2, 6, 4)
-		d := vp.RulerP1.Sub(vp.RulerP0)
-		dist := d.Norm()
-		horiz := math.Hypot(d.X, d.Y)
-		elevDeg := math.Atan2(d.Z, math.Max(horiz, 1e-6)) * 180.0 / math.Pi
-		azDeg := math.Atan2(d.Y, d.X) * 180.0 / math.Pi
-		midX := int((s0.X + s1.X) * 0.5)
-		midY := int((s0.Y + s1.Y) * 0.5)
-		txt := fmt.Sprintf("%.3f m  |  Δ(%.2f, %.2f, %.2f)  |  EL %.1f° AZ %.1f°", dist, d.X, d.Y, d.Z, elevDeg, azDeg)
-		drawCanvasTag(gtx, th, pal, txt, midX+10, midY-14, pal.signalOrange, physW, physH)
-	}
-}
-
 func (p *ViewportPanel) drawBlueprintPlaneOverlay(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -476,31 +436,6 @@ func layoutMachinedSectionSlider(
 	paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Stroke{Path: clip.Rect(thumbRect).Path(), Width: 1}.Op())
 	fl.Layout(sgtx, layout.Horizontal, unit.Dp(thumbW))
 	return layout.Dimensions{Size: image.Pt(w, h)}, changed
-}
-
-func (p *ViewportPanel) drawSectionCutCanvasPlane(
-	gtx layout.Context,
-	th *theme.Theme,
-	cam camera.State,
-	pal cadOverlayPalette,
-	physW, physH int,
-) {
-	sc := p.ctrl.Scene()
-	var zMin, zMax float64 = -1.8, 2.2
-	if sc != nil && sc.Primary != nil && !sc.Primary.BBox.IsEmpty() {
-		zMin = sc.Primary.BBox.Min.Z - 0.4
-		zMax = sc.Primary.BBox.Max.Z + 0.4
-	}
-	sx := float64(p.ctrl.SliceX)
-	pBot, ok0 := projectWorldToScreen(cam, math3d.Vec3{X: sx, Y: 0, Z: zMin}, physW, physH)
-	pTop, ok1 := projectWorldToScreen(cam, math3d.Vec3{X: sx, Y: 0, Z: zMax}, physW, physH)
-	if !ok0 || !ok1 {
-		return
-	}
-	lineCol := pal.signalOrange
-	lineCol.A = 0xB0
-	drawDashedLine(gtx.Ops, pBot, pTop, lineCol, 1.4, 6, 4)
-	drawCanvasTag(gtx, th, pal, fmt.Sprintf("SEC X=%.2fm", sx), int(pTop.X)+6, int(pTop.Y)-10, pal.signalOrange, physW, physH)
 }
 
 // drawCGNPOverlay draws projected 3D CG (Signal Orange reticle) and Neutral Point (NP)

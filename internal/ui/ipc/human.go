@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/humanaudit"
 	"image"
 	"math"
 	"path/filepath"
@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	rpcErrHumanDisabled = -32010
+	rpcErrHumanDisabled = humanaudit.RPCErrHumanDisabled
 
 	maxHumanBatchSteps    = 64
 	maxHumanDragSteps     = 200
@@ -29,12 +29,7 @@ const (
 )
 
 // HumanCameraSnapshot captures camera pose in human-readable degrees and meters.
-type HumanCameraSnapshot struct {
-	Distance float64     `json:"distance"`
-	YawDeg   float64     `json:"yaw_deg"`
-	PitchDeg float64     `json:"pitch_deg"`
-	Target   math3d.Vec3 `json:"target"`
-}
+type HumanCameraSnapshot = humanaudit.CameraSnapshot
 
 // HumanEnergiesTelemetry holds physical mechanical, specific, battery, and fuel energies.
 type HumanEnergiesTelemetry struct {
@@ -65,23 +60,10 @@ type HumanPhysicsTelemetry struct {
 }
 
 // HumanScreenshotInfo describes a saved post-action viewport PNG and its non-blank check.
-type HumanScreenshotInfo struct {
-	Step           string  `json:"step,omitempty"`
-	Path           string  `json:"path"`
-	Width          int     `json:"width"`
-	Height         int     `json:"height"`
-	PNGBytes       int     `json:"png_bytes"`
-	NonBlank       bool    `json:"non_blank"`
-	PixelStdDev    float64 `json:"pixel_stddev"`
-	DistinctColors int     `json:"distinct_colors"`
-}
+type HumanScreenshotInfo = humanaudit.ScreenshotInfo
 
 // HumanActionResult records the outcome of a single injected human action.
-type HumanActionResult struct {
-	Action    string         `json:"action"`
-	LatencyMs float64        `json:"latency_ms"`
-	Details   map[string]any `json:"details,omitempty"`
-}
+type HumanActionResult = humanaudit.ActionResult
 
 // HumanTelemetryReport is returned by ide.human_interact with full viewport,
 // camera, selection, renderer, energy, and physics telemetry.
@@ -110,13 +92,7 @@ type HumanTelemetryReport struct {
 }
 
 // UsabilityAuditCheck is one PASS/FAIL row in ide.human_usability_audit.
-type UsabilityAuditCheck struct {
-	Name       string         `json:"name"`
-	Status     string         `json:"status"` // "PASS" or "FAIL"
-	Summary    string         `json:"summary"`
-	Measured   map[string]any `json:"measured"`
-	Thresholds map[string]any `json:"thresholds"`
-}
+type UsabilityAuditCheck = humanaudit.UsabilityCheck
 
 // HumanUsabilityAuditReport is returned by ide.human_usability_audit.
 type HumanUsabilityAuditReport struct {
@@ -262,7 +238,7 @@ func (s *Server) handleHumanInteract(req RPCRequest) RPCResponse {
 	img, frameMs, backend := s.renderViewportFrame(vp, physW, physH)
 	var shotInfo *HumanScreenshotInfo
 	if p.CaptureScreenshot {
-		info, err := saveAndAnalyzePNG(img, shotPath, "post_action")
+		info, err := humanaudit.SaveAndAnalyzePNG(img, shotPath, "post_action")
 		if err != nil {
 			resp.Error = &RPCError{Code: -32001, Message: "save screenshot: " + err.Error()}
 			return resp
@@ -331,7 +307,7 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	screenshots := make([]HumanScreenshotInfo, 0, 4)
 	screenshotErrors := []string{}
 	recordScreenshot := func(img *image.RGBA, path, step string) {
-		info, saveErr := saveAndAnalyzePNG(img, path, step)
+		info, saveErr := humanaudit.SaveAndAnalyzePNG(img, path, step)
 		if saveErr != nil {
 			screenshotErrors = append(screenshotErrors, fmt.Sprintf("%s: %v", step, saveErr))
 			return
@@ -667,20 +643,15 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 		},
 	})
 
-	passed := 0
-	for _, c := range checks {
-		if c.Status == "PASS" {
-			passed++
-		}
-	}
+	overallPass, passed, total := humanaudit.EvaluateChecks(checks)
 	s.ipcMu.Lock()
 	activeRefID := s.ctrl.ActiveRefID
 	s.ipcMu.Unlock()
 
 	report := HumanUsabilityAuditReport{
-		OverallPass:     passed == len(checks),
+		OverallPass:     overallPass,
 		PassedChecks:    passed,
-		TotalChecks:     len(checks),
+		TotalChecks:     total,
 		ActiveRefID:     activeRefID,
 		RendererBackend: backend,
 		FrameTimeMs:     frameMs,

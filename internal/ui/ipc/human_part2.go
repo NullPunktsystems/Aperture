@@ -8,6 +8,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/atmo"
 	"github.com/NullPunktsystems/Aperture/pkg/render"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/humanaudit"
 	"image"
 	"math"
 	"os"
@@ -29,7 +30,7 @@ func (s *Server) executeHumanAction(
 
 	switch kind {
 	case "click":
-		px, py := resolvePixelCoord(act.X, act.Y, act.Normalized, physW, physH)
+		px, py := humanaudit.ResolvePixelCoord(act.X, act.Y, act.Normalized, physW, physH)
 		_, _, _ = s.renderViewportFrame(vp, physW, physH)
 		compID := vp.PickAtPixel(px, py)
 		s.ipcMu.Lock()
@@ -43,9 +44,9 @@ func (s *Server) executeHumanAction(
 		details["gizmo_axis"] = axis
 
 	case "orbit_drag":
-		x0, y0 := resolveFloatCoord(act.X0, act.Y0, act.Normalized, physW, physH)
-		x1, y1 := resolveFloatCoord(act.X1, act.Y1, act.Normalized, physW, physH)
-		steps := clampDragSteps(act.Steps)
+		x0, y0 := humanaudit.ResolveFloatCoord(act.X0, act.Y0, act.Normalized, physW, physH)
+		x1, y1 := humanaudit.ResolveFloatCoord(act.X1, act.Y1, act.Normalized, physW, physH)
+		steps := humanaudit.ClampDragSteps(act.Steps, maxHumanDragSteps)
 		s.ipcMu.Lock()
 		vp.HumanOrbitDrag(x0, y0, x1, y1, steps)
 		s.ipcMu.Unlock()
@@ -54,9 +55,9 @@ func (s *Server) executeHumanAction(
 		details["dy_px"] = y1 - y0
 
 	case "pan_drag":
-		x0, y0 := resolveFloatCoord(act.X0, act.Y0, act.Normalized, physW, physH)
-		x1, y1 := resolveFloatCoord(act.X1, act.Y1, act.Normalized, physW, physH)
-		steps := clampDragSteps(act.Steps)
+		x0, y0 := humanaudit.ResolveFloatCoord(act.X0, act.Y0, act.Normalized, physW, physH)
+		x1, y1 := humanaudit.ResolveFloatCoord(act.X1, act.Y1, act.Normalized, physW, physH)
+		steps := humanaudit.ClampDragSteps(act.Steps, maxHumanDragSteps)
 		s.ipcMu.Lock()
 		vp.HumanPanDrag(x0, y0, x1, y1, steps, physH)
 		s.ipcMu.Unlock()
@@ -72,8 +73,8 @@ func (s *Server) executeHumanAction(
 		details["scroll_range_ok"] = rangeOK
 
 	case "marquee_select":
-		x0, y0 := resolveFloatCoord(act.X0, act.Y0, act.Normalized, physW, physH)
-		x1, y1 := resolveFloatCoord(act.X1, act.Y1, act.Normalized, physW, physH)
+		x0, y0 := humanaudit.ResolveFloatCoord(act.X0, act.Y0, act.Normalized, physW, physH)
+		x1, y1 := humanaudit.ResolveFloatCoord(act.X1, act.Y1, act.Normalized, physW, physH)
 		_, _, _ = s.renderViewportFrame(vp, physW, physH)
 		s.ipcMu.Lock()
 		cam := s.ctrl.Camera
@@ -773,3 +774,109 @@ func sanitizeScreenshotPath(raw, prefix string) (string, error) {
 	}
 	return safeFile, nil
 }
+
+func hasPathTraversal(p string) bool {
+	if strings.Contains(p, "\x00") {
+		return true
+	}
+	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func parseGizmoAxis(raw string) (int, error) {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "X", "0":
+		return 0, nil
+	case "Y", "1":
+		return 1, nil
+	case "Z", "2":
+		return 2, nil
+	default:
+		return -1, fmt.Errorf("invalid gizmo axis %q (expected X, Y, or Z)", raw)
+	}
+}
+
+func applyDocTab(ctrl *app.Controller, raw string) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "aero", "analyze", "2":
+		ctrl.SetAnalyzeSubTab(0)
+		ctrl.SetActiveDocTab(1)
+	case "prop":
+		ctrl.SetAnalyzeSubTab(1)
+		ctrl.SetActiveDocTab(2)
+	case "struct", "struct_prop", "3":
+		ctrl.SetAnalyzeSubTab(2)
+		ctrl.SetActiveDocTab(3)
+	case "radar", "stealth", "stealth_radar", "7":
+		ctrl.SetAnalyzeSubTab(3)
+		ctrl.SetActiveDocTab(4)
+	case "fly", "flight", "flight_fbw", "fbw", "4":
+		ctrl.SetWorkspace(app.WorkspaceFly)
+		ctrl.SetActiveDocTab(5)
+	case "evo", "optimize", "evolution", "gpu", "8":
+		ctrl.SetWorkspace(app.WorkspaceOptimize)
+		ctrl.SetActiveDocTab(6)
+	case "blueprint", "export", "bp", "dfm", "tdp", "5":
+		ctrl.SetExportSubTab(0)
+		ctrl.SetActiveDocTab(7)
+	case "plm", "requirements", "req", "mcp", "ai_mcp", "6":
+		ctrl.SetExportSubTab(2)
+		ctrl.SetActiveDocTab(8)
+	default:
+		ctrl.SetWorkspace(app.WorkspaceModel)
+		ctrl.SetActiveDocTab(0)
+	}
+}
+
+func applyShading(ctrl *app.Controller, raw string) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "wire", "hlr", "wireframe":
+		ctrl.ShowRCSOverlay = false
+		ctrl.Shading = swrast.ShadingWireframeHLR
+	case "cp", "colormap":
+		ctrl.ShowRCSOverlay = false
+		ctrl.Colormap = "coolwarm"
+		ctrl.Shading = swrast.ShadingColormap
+	case "rcs":
+		ctrl.ShowRCSOverlay = true
+		ctrl.Colormap = "turbo"
+		ctrl.Shading = swrast.ShadingColormap
+	case "xray", "x-ray", "cutaway":
+		ctrl.ShowRCSOverlay = false
+		ctrl.Shading = swrast.ShadingXRay
+	case "pathtrace", "raytrace", "rt", "live_rt":
+		ctrl.ShowRCSOverlay = false
+		ctrl.Shading = swrast.ShadingPathTrace
+	default:
+		ctrl.ShowRCSOverlay = false
+		ctrl.Shading = swrast.ShadingMatte
+	}
+	ctrl.RebuildScene()
+}
+
+func shadingName(mode swrast.ShadingMode, rcs bool) string {
+	switch mode {
+	case swrast.ShadingWireframeHLR:
+		return "wire"
+	case swrast.ShadingColormap:
+		if rcs {
+			return "rcs"
+		}
+		return "cp"
+	case swrast.ShadingXRay:
+		return "xray"
+	case swrast.ShadingPathTrace:
+		return "pathtrace"
+	default:
+		return "matte"
+	}
+}
+
+func passFail(ok bool) string          { return humanaudit.PassFail(ok) }
+func isFinite(v float64) bool          { return humanaudit.IsFinite(v) }
+func allFinite(vals ...float64) bool   { return humanaudit.AllFinite(vals...) }
+func sanitizeFinite(v float64) float64 { return humanaudit.SanitizeFinite(v) }
