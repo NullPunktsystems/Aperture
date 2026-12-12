@@ -85,8 +85,8 @@ func TestApertureUserPluginsEndToEndPanelCommandAndMCP(t *testing.T) {
 	if err := mcp.RegisterPluginTools(coreSrv, mgr, ""); err != nil {
 		t.Fatalf("mcp.RegisterPluginTools: %v", err)
 	}
-	if got := coreSrv.Registry().Len(); got != 7 {
-		t.Fatalf("registered plugin MCP tools = %d, want 7", got)
+	if got := coreSrv.Registry().Len(); got != 9 {
+		t.Fatalf("registered plugin MCP tools = %d, want 9", got)
 	}
 
 	listOut, err := coreSrv.Registry().Call(ctx, "plugins_list", json.RawMessage(`{}`))

@@ -41,6 +41,7 @@ func (p *UserPluginsPanel) syncManager() {
 		p.ctrl.LogConsole("PLUGINS", "%s", msg)
 		p.ctrl.PushToast(appbase.ToastInfo, msg, 3*time.Second)
 	})
+	p.core.SetModelJSONProvider(p.ctrl.ModelJSON)
 }
 
 // ID implements dock.Panel.

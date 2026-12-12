@@ -12,6 +12,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
 	"hash/fnv"
 	"math"
 	"strings"
@@ -36,6 +37,7 @@ func (c *Controller) CommitEdit(cmd model.Command) error {
 	c.mu.Unlock()
 	c.InitEvoDefaults()
 	c.RefreshLivePhysics(context.Background())
+	_, _ = c.DispatchPluginHook(context.Background(), userplugin.EventOnSolve, nil)
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
 	return nil
 }
@@ -78,6 +80,7 @@ func (c *Controller) Undo() error {
 	c.mu.Unlock()
 	c.InitEvoDefaults()
 	c.RefreshLivePhysics(context.Background())
+	_, _ = c.DispatchPluginHook(context.Background(), userplugin.EventOnSolve, nil)
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
 	return nil
 }
@@ -120,6 +123,7 @@ func (c *Controller) Redo() error {
 	c.mu.Unlock()
 	c.InitEvoDefaults()
 	c.RefreshLivePhysics(context.Background())
+	_, _ = c.DispatchPluginHook(context.Background(), userplugin.EventOnSolve, nil)
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
 	return nil
 }

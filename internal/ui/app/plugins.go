@@ -63,8 +63,9 @@ func (c *Controller) PluginScaffoldDir() string {
 	return filepath.Join(".", ".nullpunkt", "plugins")
 }
 
-// ModelJSON returns the current AircraftModel serialized as JSON for read-only
-// user plugin inspection and command/rule hooks.
+// ModelJSON returns the current AircraftModel serialized as JSON enriched with
+// top-level computed aircraft telemetry (static_margin_pct, mtow_kg, wingspan_m,
+// wing_area_m2, part_count) for user plugin scripts and lifecycle hooks.
 func (c *Controller) ModelJSON() json.RawMessage {
 	if c == nil || c.Store == nil {
 		return json.RawMessage(`{}`)
@@ -77,7 +78,35 @@ func (c *Controller) ModelJSON() json.RawMessage {
 	if err != nil {
 		return json.RawMessage(`{}`)
 	}
-	return raw
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return raw
+	}
+	c.mu.RLock()
+	smPct := 0.0
+	if c.LiveAero.CLAlpha > 1e-6 {
+		smPct = (-c.LiveAero.CmAlpha / c.LiveAero.CLAlpha) * 100.0
+	}
+	mtowKg := c.LiveMass.MassKg
+	if mtowKg <= 0 {
+		mtowKg = c.LiveHWMass.TotalMassKg
+	}
+	hwCount := 0
+	if c.LiveHardware != nil {
+		hwCount = len(c.LiveHardware.Items)
+	}
+	c.mu.RUnlock()
+
+	doc["static_margin_pct"] = smPct
+	doc["mtow_kg"] = mtowKg
+	doc["wingspan_m"] = snap.Ref.BRef
+	doc["wing_area_m2"] = snap.Ref.SRef
+	doc["part_count"] = len(snap.Geometry.Fuselages) + len(snap.Geometry.Wings) + hwCount
+	enriched, err := json.Marshal(doc)
+	if err != nil {
+		return raw
+	}
+	return enriched
 }
 
 // RunPluginCommand executes cmdID on pluginID against the live AircraftModel snapshot,
@@ -95,4 +124,44 @@ func (c *Controller) RunPluginCommand(ctx context.Context, pluginID, cmdID strin
 	c.LogConsole("PLUGINS", "Ran %s/%s (logs=%d, findings=%d)", pluginID, cmdID, len(res.Logs), len(res.Findings))
 	c.PushToast(appbase.ToastSuccess, fmt.Sprintf("Plugin %s/%s completed", pluginID, cmdID), 3*time.Second)
 	return res, nil
+}
+
+// DispatchPluginHook dispatches a lifecycle event (on_save, on_export, on_solve, etc.)
+// to all enabled Aperture plugins subscribing to event, with fault isolation.
+func (c *Controller) DispatchPluginHook(ctx context.Context, event userplugin.HookEvent, extra map[string]any) ([]userplugin.HookResult, error) {
+	if c == nil {
+		return nil, nil
+	}
+	c.mu.RLock()
+	mgr := c.pluginMgr
+	c.mu.RUnlock()
+	if mgr == nil {
+		return nil, nil
+	}
+	payload := c.ModelJSON()
+	if len(extra) > 0 {
+		var merged map[string]any
+		if err := json.Unmarshal(payload, &merged); err != nil || merged == nil {
+			merged = make(map[string]any, len(extra))
+		}
+		for k, v := range extra {
+			merged[k] = v
+		}
+		if raw, err := json.Marshal(merged); err == nil {
+			payload = raw
+		}
+	}
+	results, err := mgr.DispatchHook(ctx, event, payload)
+	if len(results) > 0 {
+		c.LogConsole("PLUGINS", "Dispatched %s hook -> %d result(s)", event, len(results))
+	}
+	return results, err
+}
+
+// NotifyPluginExport dispatches the on_export lifecycle hook after an export completes.
+func (c *Controller) NotifyPluginExport(ctx context.Context, format, outPath string) ([]userplugin.HookResult, error) {
+	return c.DispatchPluginHook(ctx, userplugin.EventOnExport, map[string]any{
+		"export_format": format,
+		"export_path":   outPath,
+	})
 }
