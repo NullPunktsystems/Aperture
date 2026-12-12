@@ -88,6 +88,13 @@ func SaveProject(dir string, manifest ProjectManifest, aircraft *model.AircraftM
 	if err != nil {
 		return err
 	}
+	if manifest.AircraftFile == "project.json" {
+		return errors.New("storage: aircraft_file cannot overwrite project.json")
+	}
+	manifestTarget, err := resolveProjectFile(dir, "project.json")
+	if err != nil {
+		return err
+	}
 	if manifest.Name == "" {
 		manifest.Name = aircraft.Meta.Name
 	}
@@ -119,7 +126,7 @@ func SaveProject(dir string, manifest ProjectManifest, aircraft *model.AircraftM
 		return err
 	}
 	mBytes = append(mBytes, '\n')
-	return os.WriteFile(filepath.Join(dir, "project.json"), mBytes, 0o644)
+	return os.WriteFile(manifestTarget, mBytes, 0o644)
 }
 
 // LoadProject reads a .aperture workspace directory (or single-file plaintext
@@ -142,7 +149,11 @@ func LoadProject(dir string) (ProjectManifest, *model.AircraftModel, error) {
 		}
 		return bundle.Manifest, bundle.Aircraft, nil
 	}
-	mBytes, err := readBoundedFile(filepath.Join(dir, "project.json"), 16<<20)
+	manifestTarget, err := resolveProjectFile(dir, "project.json")
+	if err != nil {
+		return ProjectManifest{}, nil, err
+	}
+	mBytes, err := readBoundedFile(manifestTarget, 16<<20)
 	if err != nil {
 		return ProjectManifest{}, nil, err
 	}
