@@ -25,12 +25,13 @@ const CodeLicenseRequired = -32001
 
 // ServerConfig configures an Aperture MCP Server instance.
 type ServerConfig struct {
-	Name      string
-	Version   string
-	Backend   EngineBackend
-	Budget    BudgetConfig
-	Clock     func() time.Time
-	HumanMode bool
+	Name                  string
+	Version               string
+	Backend               EngineBackend
+	Budget                BudgetConfig
+	Clock                 func() time.Time
+	HumanMode             bool
+	AllowLocalCLIDispatch bool
 }
 
 type sessionIDContextKey struct{}
@@ -64,8 +65,9 @@ type Server struct {
 	cache     *RunCache
 	tools     []ToolDescriptor
 	toolMap   map[string]ToolDescriptor
-	clock     func() time.Time
-	humanMode bool
+	clock                 func() time.Time
+	humanMode             bool
+	allowLocalCLIDispatch bool
 
 	mu          sync.RWMutex
 	subs        map[string]bool
@@ -112,8 +114,9 @@ func NewServer(cfg ServerConfig) *Server {
 		cache:     NewRunCache(512),
 		tools:     tools,
 		toolMap:   tmap,
-		clock:     cfg.Clock,
-		humanMode: cfg.HumanMode,
+		clock:                 cfg.Clock,
+		humanMode:             cfg.HumanMode,
+		allowLocalCLIDispatch: cfg.AllowLocalCLIDispatch,
 		subs:      make(map[string]bool),
 		inFlight:  make(map[inFlightKey]map[uint64]context.CancelFunc),
 	}
@@ -299,11 +302,13 @@ func (s *Server) dispatch(ctx context.Context, req *Request) (any, *RPCError) {
 		return map[string]any{"tools": tools}, nil
 
 	case "tools/call":
-		if err := evalgate.CheckFeature(license.FeatureMCP); err != nil {
-			st := evalgate.Active()
-			return nil, &RPCError{
-				Code:    CodeLicenseRequired,
-				Message: fmt.Sprintf("%s: %v", st.Code, err),
+		if !s.allowLocalCLIDispatch {
+			if err := evalgate.CheckFeature(license.FeatureMCP); err != nil {
+				st := evalgate.Active()
+				return nil, &RPCError{
+					Code:    CodeLicenseRequired,
+					Message: fmt.Sprintf("%s: %v", st.Code, err),
+				}
 			}
 		}
 		var p struct {

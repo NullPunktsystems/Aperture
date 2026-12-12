@@ -90,6 +90,16 @@ func TestMCPLicenseGate_EvaluationBlocksAndProUnlocks(t *testing.T) {
 		t.Fatalf("expected %s in error message, got %q", license.CodeNoLicense, resp.Error.Message)
 	}
 
+	// Local CLI dispatch bypasses the MCP transport gate so Free Evaluation CLI
+	// commands (watermarked TDP/STEP export, geometry inspect, deterministic aero)
+	// remain usable while FeatureNeural and FeatureOEMCatalog stay hard-locked.
+	cliSrv := NewServer(ServerConfig{Backend: NewHeadlessBackend(), AllowLocalCLIDispatch: true})
+	defer cliSrv.Shutdown()
+	cliResp := cliSrv.HandleRequest(ctx, callReq)
+	if cliResp.Error != nil {
+		t.Fatalf("expected AllowLocalCLIDispatch to succeed in evaluation mode, got error: %+v", cliResp.Error)
+	}
+
 	if _, err := neural.DefaultSuite().Model(neural.ModelAirfoil); !errors.Is(err, license.ErrLocked) {
 		t.Fatalf("expected neural inference locked in evaluation mode, got %v", err)
 	}

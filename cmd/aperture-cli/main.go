@@ -434,7 +434,7 @@ func execTool(ctx context.Context, proj, ref, tool string, params map[string]any
 			fatalf("load ref %s: %v", ref, err)
 		}
 	}
-	srv := mcp.NewServer(mcp.ServerConfig{Backend: lb})
+	srv := mcp.NewServer(mcp.ServerConfig{Backend: lb, AllowLocalCLIDispatch: true})
 	rawParams, _ := json.Marshal(map[string]any{"name": tool, "arguments": params})
 	resp := srv.HandleRequest(ctx, &mcp.Request{
 		JSONRPC: "2.0",

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/NullPunktsystems/Aperture/pkg/aero"
 	"github.com/NullPunktsystems/Aperture/pkg/aero/l1"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/evo/neural"
 	"github.com/NullPunktsystems/Aperture/pkg/evo/topology"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/airfoil"
@@ -13,6 +14,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/structures"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/colab"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/compute"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	"math"
 	"math/rand"
 	"sort"
@@ -430,6 +432,9 @@ func runLocalNSGA2(
 		surrWarmup = cfg.PopSize
 	}
 	if cfg.UseNeuralSurrogate {
+		if err := evalgate.CheckFeature(license.FeatureNeural); err != nil {
+			return nil, fmt.Errorf("evo neural surrogate: %w", err)
+		}
 		switch cfg.Part {
 		case PartAirfoilCST:
 			if p, err := neural.LoadPretrainedAirfoil(); err == nil && p != nil {
