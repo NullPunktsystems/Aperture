@@ -180,7 +180,7 @@ func buildArrowX1Layout(f corehw.BodyEnvelope) *HardwareLayout {
 	x0 := f.OriginCAD.X + f.Sections[0].StationX
 	x1 := f.OriginCAD.X + f.Sections[len(f.Sections)-1].StationX
 	fLen := x1 - x0
-	if fLen <= 1e-4 {
+	if !isFinite(fLen) || fLen <= 1e-4 {
 		return layout
 	}
 	margin := math.Max(0.03, math.Min(0.08, fLen*0.004))
@@ -233,9 +233,12 @@ func AuditPackagingWithClearance(m *model.AircraftModel, layout *HardwareLayout,
 // CG, inertia tensor, and 5-point fuel-burn CG travel envelope.
 func ComputeBuiltUpMass(m *model.AircraftModel, layout *HardwareLayout, matID string) BuiltUpMassReport {
 	env := AircraftToEnvelope(m)
-	if env != nil && len(env.Bodies) > 1 {
+	if env != nil && len(env.Bodies) > 0 {
 		kept := make([]corehw.BodyEnvelope, 0, len(env.Bodies))
 		for i, b := range env.Bodies {
+			if !bodyIsFinite(b) {
+				continue
+			}
 			role := strings.ToLower(strings.TrimSpace(b.Role))
 			isSecondary := i > 0 || (role != "" && role != "fuselage")
 			if isSecondary && bodyBuriedInEarlier(b, kept) {
@@ -248,11 +251,33 @@ func ComputeBuiltUpMass(m *model.AircraftModel, layout *HardwareLayout, matID st
 	return corehw.ComputeBuiltUpMass(env, layout, matID)
 }
 
+func bodyIsFinite(b corehw.BodyEnvelope) bool {
+	if !isFinite(b.OriginCAD.X) || !isFinite(b.OriginCAD.Y) || !isFinite(b.OriginCAD.Z) {
+		return false
+	}
+	for _, s := range b.Sections {
+		if !isFinite(s.StationX) || !isFinite(s.CenterZ) || !isFinite(s.Width) || !isFinite(s.Height) {
+			return false
+		}
+	}
+	return true
+}
+
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
 func bodyBuriedInEarlier(b corehw.BodyEnvelope, earlier []corehw.BodyEnvelope) bool {
 	if len(b.Sections) < 2 || len(earlier) == 0 {
 		return false
 	}
+	if !isFinite(b.OriginCAD.X) || !isFinite(b.OriginCAD.Y) || !isFinite(b.OriginCAD.Z) {
+		return false
+	}
 	for _, s := range b.Sections {
+		if !isFinite(s.StationX) || !isFinite(s.CenterZ) || !isFinite(s.Width) || !isFinite(s.Height) {
+			return false
+		}
 		x := b.OriginCAD.X + s.StationX
 		cz := b.OriginCAD.Z + s.CenterZ
 		hw := 0.5 * math.Abs(s.Width)
@@ -281,17 +306,36 @@ func bodyBuriedInEarlier(b corehw.BodyEnvelope, earlier []corehw.BodyEnvelope) b
 }
 
 func ptInsideBody(b corehw.BodyEnvelope, x, y, z float64) bool {
-	if len(b.Sections) < 2 {
+	if len(b.Sections) < 2 || !isFinite(x) || !isFinite(y) || !isFinite(z) {
+		return false
+	}
+	if !isFinite(b.OriginCAD.X) || !isFinite(b.OriginCAD.Y) || !isFinite(b.OriginCAD.Z) {
 		return false
 	}
 	xl := x - b.OriginCAD.X
 	secs := b.Sections
-	if xl < secs[0].StationX-1e-6 || xl > secs[len(secs)-1].StationX+1e-6 {
+	minX, maxX := secs[0].StationX, secs[0].StationX
+	for _, s := range secs {
+		if !isFinite(s.StationX) || !isFinite(s.CenterZ) || !isFinite(s.Width) || !isFinite(s.Height) {
+			return false
+		}
+		if s.StationX < minX {
+			minX = s.StationX
+		}
+		if s.StationX > maxX {
+			maxX = s.StationX
+		}
+	}
+	if xl < minX-1e-6 || xl > maxX+1e-6 {
 		return false
 	}
 	idx := 0
 	for i := 0; i < len(secs)-1; i++ {
-		if xl >= secs[i].StationX-1e-9 && xl <= secs[i+1].StationX+1e-9 {
+		lo, hi := secs[i].StationX, secs[i+1].StationX
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		if xl >= lo-1e-9 && xl <= hi+1e-9 {
 			idx = i
 			break
 		}
@@ -301,15 +345,15 @@ func ptInsideBody(b corehw.BodyEnvelope, x, y, z float64) bool {
 	if dx := s1.StationX - s0.StationX; math.Abs(dx) > 1e-9 {
 		t = math.Max(0, math.Min(1, (xl-s0.StationX)/dx))
 	}
-	hw := 0.5 * (s0.Width + t*(s1.Width-s0.Width))
-	hh := 0.5 * (s0.Height + t*(s1.Height-s0.Height))
-	if hw <= 1e-4 || hh <= 1e-4 {
+	hw := 0.5 * math.Abs(s0.Width+t*(s1.Width-s0.Width))
+	hh := 0.5 * math.Abs(s0.Height+t*(s1.Height-s0.Height))
+	if !isFinite(hw) || !isFinite(hh) || hw <= 1e-4 || hh <= 1e-4 {
 		return false
 	}
 	cz := b.OriginCAD.Z + s0.CenterZ + t*(s1.CenterZ-s0.CenterZ)
 	dy := (y - b.OriginCAD.Y) / hw
 	dz := (z - cz) / hh
-	return dy*dy+dz*dz <= 1.0+1e-6
+	return isFinite(dy) && isFinite(dz) && dy*dy+dz*dz <= 1.0+1e-6
 }
 
 // ComputeCoupledDeltas computes drag, wave drag, RCS, thrust-line moment,

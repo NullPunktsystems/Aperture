@@ -65,6 +65,9 @@ func BuildHardwareMeshes(layout *HardwareLayout, clashIDs map[string]bool) []Har
 		role := RoleForItem(it, isClash)
 		centers := it.InstanceCenters()
 		for idx, c := range centers {
+			if !isFinite(c.X) || !isFinite(c.Y) || !isFinite(c.Z) {
+				continue
+			}
 			signY := 1.0
 			if idx == 1 {
 				signY = -1.0
@@ -87,10 +90,17 @@ func BuildHardwareMeshes(layout *HardwareLayout, clashIDs map[string]bool) []Har
 	return out
 }
 
+func sanitizeMeshDim(v float64) float64 {
+	if !isFinite(v) || v < 0.05 {
+		return 0.05
+	}
+	return v
+}
+
 func buildItemPanelMesh(it HardwareItem, center math3d.Vec3, signY float64, compID, surfID uint32) *mesh.PanelMesh {
-	L := math.Max(it.LengthM, 0.05)
-	W := math.Max(it.WidthM, 0.05)
-	H := math.Max(it.HeightM, 0.05)
+	L := sanitizeMeshDim(it.LengthM)
+	W := sanitizeMeshDim(it.WidthM)
+	H := sanitizeMeshDim(it.HeightM)
 	catID := strings.ToLower(it.CatalogID)
 
 	switch it.Category {
