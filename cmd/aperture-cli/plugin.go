@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/NullPunktsystems/Aperture/pkg/mcp"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
 )
 
@@ -38,6 +39,7 @@ func runPluginCLI(ctx context.Context, args []string) {
 		Roots:        roots,
 		AllowExecRPC: *allowRPC,
 	})
+	mcp.RegisterDefaultBuiltins(mgr)
 	if err := mgr.Discover(); err != nil {
 		fatalf("discover plugins: %v", err)
 	}

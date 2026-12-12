@@ -8,9 +8,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NullPunktsystems/Aperture/pkg/mcp"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
 )
+
+// RegisterDefaultBuiltins delegates to pkg/mcp.RegisterDefaultBuiltins so
+// Aperture GUI, CLI, and MCP share one canonical built-in module registry.
+func RegisterDefaultBuiltins(mgr *userplugin.Manager) {
+	mcp.RegisterDefaultBuiltins(mgr)
+}
 
 // PluginManager returns Aperture's user plugin Manager (AppID "aperture"),
 // lazily discovering plugins from ~/.config/nullpunkt/plugins and <workspace>/.nullpunkt/plugins.
@@ -31,6 +38,13 @@ func (c *Controller) PluginManager() *userplugin.Manager {
 	mgr := userplugin.NewManager(userplugin.ManagerConfig{
 		AppID: "aperture",
 		Roots: userplugin.DefaultPluginRoots(wsDir),
+	})
+	RegisterDefaultBuiltins(mgr)
+	mgr.SetOnChange(func(_ string, _ bool) {
+		c.MarkDirty(DirtyLayout)
+		if c.onInvalidate != nil {
+			c.onInvalidate()
+		}
 	})
 	c.pluginMgr = mgr
 	c.mu.Unlock()

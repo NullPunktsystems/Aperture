@@ -519,14 +519,21 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		}
 	}
 	for ci, cat := range cats {
-		ck := kind + ":" + cat.Title
+		title := cat.Title
+		if strings.Contains(strings.ToLower(title), "stealth") {
+			if !p.ctrl.PluginManager().IsEnabled("observables-suite") {
+				continue
+			}
+			title = "Observables & RF"
+		}
+		ck := kind + ":" + title
 		defaultExp := cat.Expanded
 		if !p.ctrl.IsExpertWorkspace() {
-			tLow := strings.ToLower(cat.Title)
+			tLow := strings.ToLower(title)
 			defaultExp = ci == 0 || strings.Contains(tLow, "general") || strings.Contains(tLow, "scale") || strings.Contains(tLow, "dimension")
 		}
 		exp := p.isCatExpanded(ck, defaultExp)
-		rows = append(rows, gridRow{isCat: true, catK: ck, title: cat.Title, exp: exp})
+		rows = append(rows, gridRow{isCat: true, catK: ck, title: title, exp: exp})
 		if exp {
 			for ri, r := range cat.Rows {
 				rows = append(rows, gridRow{even: ri%2 == 1, def: r})

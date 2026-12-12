@@ -8,6 +8,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/appkit"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/icons"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 )
 
 func TestEmbeddedManifestValidationAndSections(t *testing.T) {
@@ -41,8 +42,8 @@ func TestEmbeddedManifestValidationAndSections(t *testing.T) {
 		t.Error("expected Discord.EnabledByDefault = true")
 	}
 
-	// Verify all 9 workspaces exist in exact order.
-	wantWS := []string{"3d", "aero", "prop", "struct", "stealth", "flight", "optimize", "blueprints", "plm"}
+	// Verify all 5 primary workspaces exist in exact order (4 default + 1 opt-in).
+	wantWS := []string{"design", "simulate", "flight", "optimize", "release"}
 	if len(m.Workspaces) != len(wantWS) {
 		t.Fatalf("len(Workspaces) = %d, want %d", len(m.Workspaces), len(wantWS))
 	}
@@ -50,6 +51,18 @@ func TestEmbeddedManifestValidationAndSections(t *testing.T) {
 		if m.Workspaces[i].ID != id {
 			t.Errorf("Workspaces[%d].ID = %q, want %q", i, m.Workspaces[i].ID, id)
 		}
+	}
+	// Verify VisibleWorkspaces shows only the 4 clean default tabs when opt-in built-ins are off.
+	defVis := schema.VisibleWorkspaces(m.Workspaces, func(string) bool { return false })
+	if len(defVis) != 4 || defVis[0].ID != "design" || defVis[1].ID != "simulate" || defVis[2].ID != "flight" || defVis[3].ID != "release" {
+		t.Fatalf("default VisibleWorkspaces = %+v, want [design simulate flight release]", defVis)
+	}
+	if len(defVis[1].SubTabs) != 3 {
+		t.Errorf("default Simulate sub_tabs = %d, want 3 (aero, prop, struct)", len(defVis[1].SubTabs))
+	}
+	allVis := schema.VisibleWorkspaces(m.Workspaces, func(string) bool { return true })
+	if len(allVis) != 5 || len(allVis[1].SubTabs) != 4 || len(allVis[4].SubTabs) != 2 {
+		t.Fatalf("all-enabled VisibleWorkspaces unexpected: len=%d simSub=%d relSub=%d", len(allVis), len(allVis[1].SubTabs), len(allVis[4].SubTabs))
 	}
 
 	// Verify all 10 tool rail items and shared gongjang-core icon registry hits.
@@ -142,7 +155,7 @@ func TestRuntimeChromeAndCommandBusCoverage(t *testing.T) {
 	}
 
 	// Non-canvas tabs automatically hide ToolRail and BottomDrawer.
-	for _, tabID := range []string{"aero", "prop", "struct", "stealth", "flight", "optimize", "blueprints", "plm"} {
+	for _, tabID := range []string{"simulate", "flight", "optimize", "release"} {
 		if !rt.SetActiveTab(tabID) {
 			t.Fatalf("SetActiveTab(%q) returned false", tabID)
 		}

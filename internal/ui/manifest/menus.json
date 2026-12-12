@@ -93,7 +93,7 @@
       { "label": "Aerodynamics & VLM Polars", "command_id": "view_aero" },
       { "label": "Propulsion & Brayton Cycle", "command_id": "view_prop" },
       { "label": "Structures, V-n & FSI", "command_id": "view_struct" },
-      { "label": "Stealth, RCS & BVR Audit", "command_id": "view_stealth" },
+      { "label": "Observables (RF / RCS / LiDAR)", "command_id": "view_stealth" },
       { "divider": true },
       { "label": "6-DOF Flight & FBW Studio", "command_id": "view_fly" },
       { "label": "Evolutionary / GPU Optimizer", "command_id": "view_optimize" },
@@ -112,6 +112,8 @@
       { "label": "AI Sweep-Opt Proposal (MCP)", "command_id": "mcp_propose_sweep" },
       { "divider": true },
       { "label": "Import 3D Blueprint Plane…", "command_id": "import_blueprint_plane" },
+      { "divider": true },
+      { "label": "Plugins Manager...", "command_id": "plugins_manage" },
       { "divider": true },
       { "label": "Discord Rich Presence", "command_id": "toggle_discord_rpc" }
     ]
