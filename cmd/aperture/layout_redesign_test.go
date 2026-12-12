@@ -155,3 +155,33 @@ func TestCleanFourTabLayoutAndBuiltinPlugins(t *testing.T) {
 		t.Fatalf("expected all 5 top workspaces visible after enabling evo-mdao-studio, got %d", len(visAll))
 	}
 }
+
+func TestAllWorkspacesVisualAuditScreenshots(t *testing.T) {
+	if os.Getenv("APERTURE_DC9_AUDIT") != "1" {
+		t.Skip("set APERTURE_DC9_AUDIT=1 to capture all 6 workspace audit PNGs")
+	}
+	s := newTestShell(t)
+	mgr := s.ctrl.PluginManager()
+
+	targets := []struct {
+		tabID   string
+		enable  string
+		outPath string
+	}{
+		{"aero", "", "/tmp/dc9_ap_aero.png"},
+		{"prop", "", "/tmp/dc9_ap_prop.png"},
+		{"struct", "", "/tmp/dc9_ap_struct.png"},
+		{"flight", "", "/tmp/dc9_ap_flight.png"},
+		{"blueprints", "", "/tmp/dc9_ap_release.png"},
+		{"optimize", "evo-mdao-studio", "/tmp/dc9_ap_optimize.png"},
+	}
+	for _, tgt := range targets {
+		if tgt.enable != "" {
+			if err := mgr.Enable(tgt.enable); err != nil {
+				t.Fatalf("Enable(%s): %v", tgt.enable, err)
+			}
+		}
+		s.setDocTabByID(tgt.tabID)
+		saveShellPNG(t, s, 1440, 900, tgt.outPath)
+	}
+}

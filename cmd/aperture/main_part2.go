@@ -60,6 +60,7 @@ type ideShell struct {
 	pluginsModalOpen   bool
 	pluginsBackdropClk widget.Clickable
 	pluginsCloseClk    widget.Clickable
+	shortcutsModal     components.ShortcutsModal
 
 	boardImportOpen        bool
 	boardImportPathEd      widget.Editor

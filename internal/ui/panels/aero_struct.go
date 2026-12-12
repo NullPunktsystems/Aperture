@@ -6,7 +6,9 @@ import (
 	"math"
 	"strings"
 
+	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -52,6 +54,53 @@ func toolbarLabel(gtx layout.Context, th *theme.Theme, text string) layout.Dimen
 		lbl.MaxLines = 1
 		lbl.Color = th.Pal.TextMuted
 		return lbl.Layout(gtx)
+	})
+}
+
+// neutralToggleButton renders a monochrome steel toggle/switch-bank button
+// (BgSelection + BorderStrong + TextPrimary when engaged) to avoid multi-orange
+// chrome spam in dense CAD toolbars.
+func neutralToggleButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, onClick func()) layout.Dimensions {
+	for clk.Clicked(gtx) {
+		if onClick != nil {
+			onClick()
+		}
+	}
+	bg := th.Pal.BgHeader
+	border := th.Pal.BorderSubtle
+	fg := th.Pal.TextSecondary
+	weight := font.Normal
+	if active {
+		bg = th.Pal.BgSelection
+		border = th.Pal.BorderStrong
+		fg = th.Pal.TextPrimary
+		weight = font.SemiBold
+	} else if clk.Hovered() {
+		bg = th.Pal.BgHover
+		border = th.Pal.BorderStrong
+		fg = th.Pal.TextPrimary
+	}
+	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		h := gtx.Dp(unit.Dp(20))
+		macro := op.Record(gtx.Ops)
+		lbl := material.Body2(th.Mat, label)
+		lbl.TextSize = unit.Sp(12)
+		lbl.Font.Weight = weight
+		lbl.MaxLines = 1
+		lbl.Color = fg
+		mgtx := gtx
+		mgtx.Constraints.Min = image.Point{}
+		textDims := layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7)}.Layout(mgtx, lbl.Layout)
+		textCall := macro.Stop()
+		sz := image.Pt(textDims.Size.X, h)
+		rr := clip.UniformRRect(image.Rectangle{Max: sz}, gtx.Dp(unit.Dp(1)))
+		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		yOff := opticalCenterY(h, textDims)
+		off := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
+		textCall.Add(gtx.Ops)
+		off.Pop()
+		return layout.Dimensions{Size: sz}
 	})
 }
 
@@ -429,7 +478,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 				idx := i
 				tb = append(tb, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.plaClicks[idx], plaLabels[idx], plaIdx == idx, func() {
+						return neutralToggleButton(gtx, th, &p.plaClicks[idx], plaLabels[idx], plaIdx == idx, func() {
 							p.ctrl.SetPropCondition(plaVals[idx], alt)
 						})
 					})
@@ -443,7 +492,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 				idx := i
 				tb = append(tb, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.altClicks[idx], altLabels[idx], altIdx == idx, func() {
+						return neutralToggleButton(gtx, th, &p.altClicks[idx], altLabels[idx], altIdx == idx, func() {
 							p.ctrl.SetPropCondition(pla, altVals[idx])
 						})
 					})
@@ -526,7 +575,7 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		qdVal = fmt.Sprintf("%.1f kPa", st.StaticAero.QDivergencePa/1000.0)
 	}
 
-	tabs := [6]string{"V-n Envelope", "Wingbox & Allowables", "Aeroelastic FSI", "Thermal Soak", "Constraint Sizing", "Materials (300+)"}
+	tabs := [6]string{"V-n", "Wingbox", "Flutter/FSI", "Thermal", "Sizing", "Materials"}
 	p.tabList.Axis = layout.Horizontal
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,

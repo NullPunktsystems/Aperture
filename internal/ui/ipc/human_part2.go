@@ -583,146 +583,52 @@ func (s *Server) resolveHumanViewportDims(w, h int, vp *panels.ViewportPanel) (i
 	return w, h, warn, nil
 }
 
-type tempRootPair struct {
-	raw      string
-	resolved string
-}
-
-func allowedTempRoots() ([]tempRootPair, error) {
-	candidates := []string{os.TempDir(), "/tmp"}
-	roots := make([]tempRootPair, 0, len(candidates))
-	seen := make(map[string]bool, len(candidates))
-	var firstErr error
-	for _, c := range candidates {
-		raw := filepath.Clean(c)
-		if raw == "" || !filepath.IsAbs(raw) {
-			continue
-		}
-		resolved, err := filepath.EvalSymlinks(raw)
-		if err != nil {
-			if firstErr == nil {
-				firstErr = fmt.Errorf("resolve temp root %q: %w", raw, err)
-			}
-			continue
-		}
-		resolved = filepath.Clean(resolved)
-		key := raw + "\x00" + resolved
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		roots = append(roots, tempRootPair{raw: raw, resolved: resolved})
-	}
-	if len(roots) == 0 {
-		if firstErr != nil {
-			return nil, firstErr
-		}
-		return nil, errors.New("no valid temp root available")
-	}
-	return roots, nil
-}
-
-func isWithinRoot(path, root string) bool {
-	if path == root {
-		return true
-	}
-	sep := string(filepath.Separator)
-	if !strings.HasSuffix(root, sep) {
-		root += sep
-	}
-	return strings.HasPrefix(path, root)
-}
-
-// verifyTempContainedPath checks that target is confined inside os.TempDir() or /tmp
-// and that no existing path component between the matched temp root and target is a
-// symlink or resolves outside that root. Must run BEFORE os.MkdirAll.
+// verifyTempContainedPath validates that target is inside an allowed temp root
+// via humanaudit.VerifyTempContainedPath and contains no symlink path components
+// below the matched temp root (must run before os.MkdirAll).
 func verifyTempContainedPath(target string) (string, error) {
-	roots, err := allowedTempRoots()
-	if err != nil {
-		return "", err
+	if humanaudit.HasPathTraversal(target) {
+		return "", fmt.Errorf("path traversal rejected in %q", target)
 	}
 	clean := filepath.Clean(target)
 	if !filepath.IsAbs(clean) {
 		return "", fmt.Errorf("expected absolute path, got %q", target)
 	}
-
-	var matchedRoot string
-	for _, r := range roots {
-		if isWithinRoot(clean, r.resolved) {
-			matchedRoot = r.resolved
-			break
+	for _, root := range humanaudit.AllowedTempRoots() {
+		if !humanaudit.IsWithinRoot(root, clean) {
+			continue
 		}
-	}
-	if matchedRoot == "" {
-		// Also accept an unresolved root prefix (e.g. /tmp -> /private/tmp on macOS)
-		// by rebasing onto its resolved root.
-		for _, r := range roots {
-			if isWithinRoot(clean, r.raw) {
-				rel, relErr := filepath.Rel(r.raw, clean)
-				if relErr != nil || hasPathTraversal(rel) {
-					return "", fmt.Errorf("path %q escapes allowed temp root %q", target, r.resolved)
+		rel, err := filepath.Rel(root, clean)
+		if err != nil || humanaudit.HasPathTraversal(rel) {
+			return "", fmt.Errorf("path %q escapes allowed temp root %q", target, root)
+		}
+		if rel != "." {
+			cur := root
+			for _, part := range strings.Split(rel, string(filepath.Separator)) {
+				cur = filepath.Join(cur, part)
+				fi, lErr := os.Lstat(cur)
+				if lErr != nil {
+					if os.IsNotExist(lErr) {
+						break
+					}
+					return "", fmt.Errorf("stat %q: %w", cur, lErr)
 				}
-				clean = filepath.Join(r.resolved, rel)
-				matchedRoot = r.resolved
-				break
-			}
-		}
-	}
-	if matchedRoot == "" {
-		return "", fmt.Errorf("path %q escapes allowed temp root %q", target, roots[0].resolved)
-	}
-
-	rel, err := filepath.Rel(matchedRoot, clean)
-	if err != nil || hasPathTraversal(rel) {
-		return "", fmt.Errorf("path %q escapes allowed temp root %q", target, matchedRoot)
-	}
-
-	// Walk every existing component from matchedRoot downward and reject symlinks before any mkdir.
-	cur := matchedRoot
-	if rel != "." {
-		for _, part := range strings.Split(rel, string(filepath.Separator)) {
-			cur = filepath.Join(cur, part)
-			fi, lErr := os.Lstat(cur)
-			if lErr != nil {
-				if os.IsNotExist(lErr) {
-					break
+				if fi.Mode()&os.ModeSymlink != 0 {
+					return "", fmt.Errorf("refusing symlink component %q", cur)
 				}
-				return "", fmt.Errorf("stat %q: %w", cur, lErr)
-			}
-			if fi.Mode()&os.ModeSymlink != 0 {
-				return "", fmt.Errorf("refusing symlink component %q", cur)
 			}
 		}
+		break
 	}
-
-	// Verify deepest existing ancestor resolves inside matchedRoot.
-	anc := clean
-	for {
-		if _, statErr := os.Lstat(anc); statErr == nil {
-			resolvedAnc, evalErr := filepath.EvalSymlinks(anc)
-			if evalErr != nil {
-				return "", fmt.Errorf("resolve ancestor %q: %w", anc, evalErr)
-			}
-			if !isWithinRoot(filepath.Clean(resolvedAnc), matchedRoot) {
-				return "", fmt.Errorf("resolved ancestor %q escapes temp root %q", resolvedAnc, matchedRoot)
-			}
-			break
-		}
-		parent := filepath.Dir(anc)
-		if parent == anc {
-			return "", fmt.Errorf("path %q has no existing ancestor inside temp root %q", target, matchedRoot)
-		}
-		anc = parent
-	}
-	return clean, nil
+	return humanaudit.VerifyTempContainedPath(clean)
 }
 
 func sanitizeOutputDir(raw string) (string, error) {
 	dir := strings.TrimSpace(raw)
 	if dir == "" {
-		dir = filepath.Join(os.TempDir(), "aperture-human-audit")
+		return humanaudit.SanitizeOutputDir("", "aperture-human-audit")
 	}
-	if hasPathTraversal(dir) {
+	if humanaudit.HasPathTraversal(dir) {
 		return "", fmt.Errorf("unsafe output_dir %q: path traversal rejected", raw)
 	}
 	clean := filepath.Clean(dir)
@@ -733,8 +639,9 @@ func sanitizeOutputDir(raw string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("unsafe output_dir %q: %w", raw, err)
 	}
-	if err := os.MkdirAll(safeDir, 0o755); err != nil {
-		return "", fmt.Errorf("create output_dir %q: %w", safeDir, err)
+	safeDir, err = humanaudit.SanitizeOutputDir(safeDir, "aperture-human-audit")
+	if err != nil {
+		return "", fmt.Errorf("unsafe output_dir %q: %w", raw, err)
 	}
 	fi, err := os.Lstat(safeDir)
 	if err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
@@ -752,7 +659,7 @@ func sanitizeScreenshotPath(raw, prefix string) (string, error) {
 		}
 		return filepath.Join(dir, fmt.Sprintf("%s_%d.png", prefix, time.Now().UnixNano())), nil
 	}
-	if hasPathTraversal(trimmed) {
+	if humanaudit.HasPathTraversal(trimmed) {
 		return "", fmt.Errorf("unsafe screenshot_path %q: path traversal rejected", raw)
 	}
 	clean := filepath.Clean(trimmed)
@@ -773,18 +680,6 @@ func sanitizeScreenshotPath(raw, prefix string) (string, error) {
 		return "", fmt.Errorf("refusing to overwrite symlink %q", safeFile)
 	}
 	return safeFile, nil
-}
-
-func hasPathTraversal(p string) bool {
-	if strings.Contains(p, "\x00") {
-		return true
-	}
-	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if seg == ".." {
-			return true
-		}
-	}
-	return false
 }
 
 func parseGizmoAxis(raw string) (int, error) {
@@ -811,7 +706,7 @@ func applyDocTab(ctrl *app.Controller, raw string) {
 	case "struct", "struct_prop", "3":
 		ctrl.SetAnalyzeSubTab(2)
 		ctrl.SetActiveDocTab(3)
-	case "radar", "stealth", "stealth_radar", "7":
+	case "radar", "stealth", "stealth_radar", "observables", "7":
 		ctrl.SetAnalyzeSubTab(3)
 		ctrl.SetActiveDocTab(4)
 	case "fly", "flight", "flight_fbw", "fbw", "4":

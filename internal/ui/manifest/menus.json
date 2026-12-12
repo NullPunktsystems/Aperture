@@ -121,6 +121,8 @@
   {
     "label": "Help",
     "items": [
+      { "label": "Keyboard Shortcuts", "shortcut": "?", "command_id": "show_shortcuts" },
+      { "divider": true },
       { "label": "Log System Diagnostics to Console", "command_id": "help_diagnostics" }
     ]
   },

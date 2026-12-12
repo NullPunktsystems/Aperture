@@ -89,16 +89,10 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 	}
 	bp := &p.ctrl.LiveBlueprint
 	sheetCounter := "0/0"
-	sheetTitleText := ""
 	var activeSheet *vector.SheetDocument
 	if len(bp.Sheets) > 0 && bp.ActiveSheet < len(bp.Sheets) {
 		activeSheet = bp.Sheets[bp.ActiveSheet]
 		sheetCounter = fmt.Sprintf("Sheet %d/%d", bp.ActiveSheet+1, len(bp.Sheets))
-		title := strings.TrimSpace(activeSheet.TitleBlock.DrawingTitle)
-		if title == "" {
-			title = strings.TrimSpace(activeSheet.SheetID)
-		}
-		sheetTitleText = title
 	}
 
 	// Global Escape key returns immediately from any per-part ISO blueprint to Sheet 1 (General Arrangement).
@@ -118,7 +112,7 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		}
 	}
 
-	statusTxt := sheetTitleText
+	statusTxt := ""
 	if p.hasHover && activeSheet != nil && p.hoverHitIdx >= 0 && p.hoverHitIdx < len(activeSheet.PartHitRegions) {
 		hr := activeSheet.PartHitRegions[p.hoverHitIdx]
 		statusTxt = fmt.Sprintf("Click -> ISO Blueprint: %s (%s)", hr.PartName, hr.PartNumber)
@@ -193,7 +187,7 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.ToolButton(gtx, th, &p.btnZoom100, "100%", math.Abs(p.zoom-1.0) < 0.01 && p.panX == 0 && p.panY == 0, func() {
+				return neutralToggleButton(gtx, th, &p.btnZoom100, "100%", math.Abs(p.zoom-1.0) < 0.01 && p.panX == 0 && p.panY == 0, func() {
 					p.zoom = 1.0
 					p.panX = 0
 					p.panY = 0
@@ -233,7 +227,7 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.ToolButton(gtx, th, &p.btnOML, "OML", p.showOML, func() {
+				return neutralToggleButton(gtx, th, &p.btnOML, "OML", p.showOML, func() {
 					p.showOML = !p.showOML
 					p.ctrl.MarkDirty(app.DirtyLayout)
 				})
@@ -241,7 +235,7 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.ToolButton(gtx, th, &p.btnDims, "Dims", p.showDims, func() {
+				return neutralToggleButton(gtx, th, &p.btnDims, "Dims", p.showDims, func() {
 					p.showDims = !p.showDims
 					p.ctrl.MarkDirty(app.DirtyLayout)
 				})
@@ -249,14 +243,14 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.ToolButton(gtx, th, &p.btnChrome, "Title", p.showChrome, func() {
+				return neutralToggleButton(gtx, th, &p.btnChrome, "Title", p.showChrome, func() {
 					p.showChrome = !p.showChrome
 					p.ctrl.MarkDirty(app.DirtyLayout)
 				})
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.ToolButton(gtx, th, &p.btnStruct, "Struct", p.showStruct, func() {
+			return neutralToggleButton(gtx, th, &p.btnStruct, "Struct", p.showStruct, func() {
 				p.showStruct = !p.showStruct
 				p.ctrl.MarkDirty(app.DirtyLayout)
 			})
