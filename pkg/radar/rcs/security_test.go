@@ -15,13 +15,11 @@ func TestSecurityCVESwarm2026006RCS(t *testing.T) {
 		}
 	}
 
-	// 2. Config.normalized sanitizes NaN/Inf FreqHz and EdgeRAMFactor.
-	cfg := (Config{FreqHz: math.NaN(), EdgeRAMFactor: math.Inf(1)}).normalized()
-	if math.IsNaN(cfg.FreqHz) || cfg.FreqHz <= 0 {
-		t.Errorf("normalized FreqHz invalid: %v", cfg.FreqHz)
-	}
-	if math.IsNaN(cfg.EdgeRAMFactor) || math.IsInf(cfg.EdgeRAMFactor, 0) || cfg.EdgeRAMFactor <= 0 {
-		t.Errorf("normalized EdgeRAMFactor invalid: %v", cfg.EdgeRAMFactor)
+	// 2. NewSolver sanitizes NaN/Inf FreqHz and EdgeRAMFactor without propagating NaN/Inf.
+	sanSolver := NewSolver(nil, Config{FreqHz: math.NaN(), EdgeRAMFactor: math.Inf(1)})
+	aspect := sanSolver.SolveAspect(0, 0, nil)
+	if math.IsNaN(aspect.TotalM2) || math.IsInf(aspect.TotalM2, 0) || math.IsNaN(aspect.TotalDBSM) || math.IsInf(aspect.TotalDBSM, 0) {
+		t.Errorf("SolveAspect with NaN/Inf config produced non-finite result: %+v", aspect)
 	}
 
 	// 3. Sweep360 clamps tiny stepDeg >= 0.5 and nSteps <= 720 (no OOM!).

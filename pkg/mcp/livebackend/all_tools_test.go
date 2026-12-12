@@ -43,11 +43,11 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 	}
 	listMap := listResp.Result.(map[string]any)
 	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
-	if len(descriptors) != 108 {
-		t.Fatalf("expected 108 registered MCP tools, got %d", len(descriptors))
+	if len(descriptors) != 109 {
+		t.Fatalf("expected 109 registered MCP tools, got %d", len(descriptors))
 	}
 
-	called := make(map[string]bool, 108)
+	called := make(map[string]bool, 109)
 	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
 		t.Helper()
 		ctr := callMCPTool(t, srv, name, args)
@@ -507,11 +507,19 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 	if engs, ok := bvrOut["engagements"].([]any); !ok || len(engs) == 0 {
 		t.Fatalf("radar_bvr_engagement missing engagements: %+v", bvrOut)
 	}
+	_, lidarOut := call("lidar_stealth_analyze", map[string]any{
+		"wavelength_nm": 1550.0,
+		"coating":       "black_ram",
+		"step_deg":      30.0,
+	})
+	if lidarOut["wavelength_nm"] == nil {
+		t.Fatalf("lidar_stealth_analyze missing wavelength_nm: %+v", lidarOut)
+	}
 
 	exerciseAdvancedMCPTools(t, tmp, called, call)
 
 	// =========================================================================
-	// Final Completeness Gate: Assert ALL 108 registered tools were exercised!
+	// Final Completeness Gate: Assert ALL 109 registered tools were exercised!
 	// =========================================================================
 	var missing []string
 	for _, td := range descriptors {
@@ -520,9 +528,9 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("coverage gap: %d/108 registered tools were NOT tested: %v", len(missing), missing)
+		t.Fatalf("coverage gap: %d/109 registered tools were NOT tested: %v", len(missing), missing)
 	}
-	if len(called) != 108 {
-		t.Fatalf("expected exactly 108 unique tools called, got %d", len(called))
+	if len(called) != 109 {
+		t.Fatalf("expected exactly 109 unique tools called, got %d", len(called))
 	}
 }

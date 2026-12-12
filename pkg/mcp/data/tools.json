@@ -5552,5 +5552,55 @@
       ],
       "type": "object"
     }
+  },
+  {
+    "name": "lidar_stealth_analyze",
+    "category": "radar",
+    "risk": "compute",
+    "description": "Compute 360-degree monostatic LiDAR laser cross section (LCS), BRDF hotspots, atmospheric extinction, and Neyman-Pearson detection range envelopes (Pd=50%/90%) across 905 nm, 1064 nm, and 1550 nm wavelengths.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "azimuth_step_deg": {
+          "description": "Azimuth sweep step angle (default 15 deg)",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "coating_id": {
+          "description": "Optical surface coating ID (bare_aluminum|ti_6al_4v|matte_primer|carbon_composite|lo_dark_matte|cnt_vantablack_absorber)",
+          "type": "string"
+        },
+        "elevation_deg": {
+          "description": "Look elevation angle (default 0 deg)",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "enable_self_shadowing": {
+          "description": "Enable facet-to-facet self-shadowing",
+          "type": "boolean"
+        },
+        "sensor_preset": {
+          "description": "LiDAR sensor preset",
+          "enum": [
+            "automotive_905",
+            "tactical_1064",
+            "eyesafe_1550"
+          ],
+          "type": "string"
+        },
+        "weather": {
+          "description": "Atmospheric visibility condition",
+          "enum": [
+            "clear",
+            "haze",
+            "maritime",
+            "rain",
+            "fog"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
   }
 ]

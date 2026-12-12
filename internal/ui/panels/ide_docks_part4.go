@@ -87,16 +87,9 @@ func (p *IDEPropertyGridPanel) wingStationsRows(th *theme.Theme, m *model.Aircra
 	}
 
 	if sIdx > 0 {
-		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider(fmt.Sprintf("ws_span_%d_%d", wIdx, sIdx))
-			components.SetSliderNorm(fl, sec.SpanY, spanLo, spanHi)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Span (m)", th.FormatLength(sec.SpanY), fl)
-			if ch {
-				v := components.SliderValue(fl, spanLo, spanHi)
-				EditWingStation(c, wIdx, sIdx, "Span", func(s *model.WingSection) { s.SpanY = v })
-			}
-			return d
-		})
+		rows = append(rows, p.flyoutSliderRow(th, fmt.Sprintf("ws_span_%d_%d", wIdx, sIdx), "Span (m)", th.FormatLength(sec.SpanY), sec.SpanY, spanLo, spanHi, func(v float64) {
+			EditWingStation(c, wIdx, sIdx, "Span", func(s *model.WingSection) { s.SpanY = v })
+		}))
 	} else {
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowText(gtx, th, "Span (m)", th.FormatLength(sec.SpanY)+" (Root)", true)
@@ -104,104 +97,45 @@ func (p *IDEPropertyGridPanel) wingStationsRows(th *theme.Theme, m *model.Aircra
 	}
 
 	rows = append(rows,
+		p.flyoutSliderRow(th, fmt.Sprintf("ws_chord_%d_%d", wIdx, sIdx), "Chord (m)", th.FormatLength(sec.Chord), sec.Chord, 0.10, 15.0, func(v float64) {
+			EditWingStation(c, wIdx, sIdx, "Chord", func(s *model.WingSection) { s.Chord = v })
+		}),
+		p.flyoutSliderRow(th, fmt.Sprintf("ws_sweep_%d_%d", wIdx, sIdx), "Sweep (°)", fmt.Sprintf("%.1f°", sweepDeg), sweepDeg, -75.0, 75.0, func(v float64) {
+			EditWingStation(c, wIdx, sIdx, "Sweep", func(s *model.WingSection) { s.SweepRad = v * math.Pi / 180.0 })
+		}),
+		p.flyoutSliderRow(th, fmt.Sprintf("ws_dih_%d_%d", wIdx, sIdx), "Dihedral (°)", fmt.Sprintf("%.1f°", dihDeg), dihDeg, -90.0, 90.0, func(v float64) {
+			EditWingStation(c, wIdx, sIdx, "Dihedral", func(s *model.WingSection) { s.Dihedral = v * math.Pi / 180.0 })
+		}),
+		p.flyoutSliderRow(th, fmt.Sprintf("ws_twist_%d_%d", wIdx, sIdx), "Twist (°)", fmt.Sprintf("%+.1f°", twistDeg), twistDeg, -20.0, 20.0, func(v float64) {
+			EditWingStation(c, wIdx, sIdx, "Twist", func(s *model.WingSection) { s.TwistRad = v * math.Pi / 180.0 })
+		}),
 		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider(fmt.Sprintf("ws_chord_%d_%d", wIdx, sIdx))
-			components.SetSliderNorm(fl, sec.Chord, 0.10, 15.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Chord (m)", th.FormatLength(sec.Chord), fl)
-			if ch {
-				v := components.SliderValue(fl, 0.10, 15.0)
-				EditWingStation(c, wIdx, sIdx, "Chord", func(s *model.WingSection) { s.Chord = v })
+			stepAirfoil := func(delta int) {
+				curIdx := 0
+				for i, pr := range airfoilPresets {
+					if pr.spec.Code == afCode {
+						curIdx = i
+						break
+					}
+				}
+				nextIdx := (curIdx + delta + len(airfoilPresets)) % len(airfoilPresets)
+				EditWingStation(c, wIdx, sIdx, "Airfoil", func(s *model.WingSection) { s.Airfoil = airfoilPresets[nextIdx].spec })
 			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider(fmt.Sprintf("ws_sweep_%d_%d", wIdx, sIdx))
-			components.SetSliderNorm(fl, sweepDeg, -75.0, 75.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Sweep (°)", fmt.Sprintf("%.1f°", sweepDeg), fl)
-			if ch {
-				rad := components.SliderValue(fl, -75.0, 75.0) * math.Pi / 180.0
-				EditWingStation(c, wIdx, sIdx, "Sweep", func(s *model.WingSection) { s.SweepRad = rad })
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider(fmt.Sprintf("ws_dih_%d_%d", wIdx, sIdx))
-			components.SetSliderNorm(fl, dihDeg, -90.0, 90.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Dihedral (°)", fmt.Sprintf("%.1f°", dihDeg), fl)
-			if ch {
-				rad := components.SliderValue(fl, -90.0, 90.0) * math.Pi / 180.0
-				EditWingStation(c, wIdx, sIdx, "Dihedral", func(s *model.WingSection) { s.Dihedral = rad })
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider(fmt.Sprintf("ws_twist_%d_%d", wIdx, sIdx))
-			components.SetSliderNorm(fl, twistDeg, -20.0, 20.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Twist (°)", fmt.Sprintf("%+.1f°", twistDeg), fl)
-			if ch {
-				rad := components.SliderValue(fl, -20.0, 20.0) * math.Pi / 180.0
-				EditWingStation(c, wIdx, sIdx, "Twist", func(s *model.WingSection) { s.TwistRad = rad })
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowStepper(gtx, th, "Airfoil", afCode, false,
 				p.click(fmt.Sprintf("ws_af_prev_%d_%d", wIdx, sIdx)),
 				p.click(fmt.Sprintf("ws_af_next_%d_%d", wIdx, sIdx)),
-				func() {
-					curIdx := 0
-					for i, pr := range airfoilPresets {
-						if pr.spec.Code == afCode {
-							curIdx = i
-							break
-						}
-					}
-					nextIdx := (curIdx - 1 + len(airfoilPresets)) % len(airfoilPresets)
-					EditWingStation(c, wIdx, sIdx, "Airfoil", func(s *model.WingSection) { s.Airfoil = airfoilPresets[nextIdx].spec })
-				},
-				func() {
-					curIdx := 0
-					for i, pr := range airfoilPresets {
-						if pr.spec.Code == afCode {
-							curIdx = i
-							break
-						}
-					}
-					nextIdx := (curIdx + 1) % len(airfoilPresets)
-					EditWingStation(c, wIdx, sIdx, "Airfoil", func(s *model.WingSection) { s.Airfoil = airfoilPresets[nextIdx].spec })
-				},
+				func() { stepAirfoil(-1) }, func() { stepAirfoil(1) },
 			)
 		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider(fmt.Sprintf("ws_offx_%d_%d", wIdx, sIdx))
-			components.SetSliderNorm(fl, sec.OffsetCAD.X, -5.0, 5.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Offset X (m)", fmt.Sprintf("%+.2f m", sec.OffsetCAD.X), fl)
-			if ch {
-				v := components.SliderValue(fl, -5.0, 5.0)
-				EditWingStation(c, wIdx, sIdx, "OffsetX", func(s *model.WingSection) { s.OffsetCAD.X = v })
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider(fmt.Sprintf("ws_offy_%d_%d", wIdx, sIdx))
-			components.SetSliderNorm(fl, sec.OffsetCAD.Y, -5.0, 5.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Offset Y (m)", fmt.Sprintf("%+.2f m", sec.OffsetCAD.Y), fl)
-			if ch {
-				v := components.SliderValue(fl, -5.0, 5.0)
-				EditWingStation(c, wIdx, sIdx, "OffsetY", func(s *model.WingSection) { s.OffsetCAD.Y = v })
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider(fmt.Sprintf("ws_offz_%d_%d", wIdx, sIdx))
-			components.SetSliderNorm(fl, sec.OffsetCAD.Z, -5.0, 5.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Offset Z (m)", fmt.Sprintf("%+.2f m", sec.OffsetCAD.Z), fl)
-			if ch {
-				v := components.SliderValue(fl, -5.0, 5.0)
-				EditWingStation(c, wIdx, sIdx, "OffsetZ", func(s *model.WingSection) { s.OffsetCAD.Z = v })
-			}
-			return d
-		},
+		p.flyoutSliderRow(th, fmt.Sprintf("ws_offx_%d_%d", wIdx, sIdx), "Offset X (m)", fmt.Sprintf("%+.2f m", sec.OffsetCAD.X), sec.OffsetCAD.X, -5.0, 5.0, func(v float64) {
+			EditWingStation(c, wIdx, sIdx, "OffsetX", func(s *model.WingSection) { s.OffsetCAD.X = v })
+		}),
+		p.flyoutSliderRow(th, fmt.Sprintf("ws_offy_%d_%d", wIdx, sIdx), "Offset Y (m)", fmt.Sprintf("%+.2f m", sec.OffsetCAD.Y), sec.OffsetCAD.Y, -5.0, 5.0, func(v float64) {
+			EditWingStation(c, wIdx, sIdx, "OffsetY", func(s *model.WingSection) { s.OffsetCAD.Y = v })
+		}),
+		p.flyoutSliderRow(th, fmt.Sprintf("ws_offz_%d_%d", wIdx, sIdx), "Offset Z (m)", fmt.Sprintf("%+.2f m", sec.OffsetCAD.Z), sec.OffsetCAD.Z, -5.0, 5.0, func(v float64) {
+			EditWingStation(c, wIdx, sIdx, "OffsetZ", func(s *model.WingSection) { s.OffsetCAD.Z = v })
+		}),
 	)
 	return rows
 }
@@ -260,33 +194,9 @@ func (p *IDEPropertyGridPanel) fuselageScaleRows(th *theme.Theme, m *model.Aircr
 	}
 
 	return []func(gtx layout.Context) layout.Dimensions{
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("fus_len_" + idTag)
-			components.SetSliderNorm(fl, fLen, 0.20, lenMax)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Length (X)", th.FormatLength(fLen), fl)
-			if ch {
-				c.SetFuselageAxisDimension(fIdx, 0, components.SliderValue(fl, 0.20, lenMax))
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("fus_wid_" + idTag)
-			components.SetSliderNorm(fl, maxW, 0.10, widMax)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Width (Y)", th.FormatLength(maxW), fl)
-			if ch {
-				c.SetFuselageAxisDimension(fIdx, 1, components.SliderValue(fl, 0.10, widMax))
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("fus_hgt_" + idTag)
-			components.SetSliderNorm(fl, maxH, 0.10, hgtMax)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Height (Z)", th.FormatLength(maxH), fl)
-			if ch {
-				c.SetFuselageAxisDimension(fIdx, 2, components.SliderValue(fl, 0.10, hgtMax))
-			}
-			return d
-		},
+		p.flyoutSliderRow(th, "fus_len_"+idTag, "Length (X)", th.FormatLength(fLen), fLen, 0.20, lenMax, func(v float64) { c.SetFuselageAxisDimension(fIdx, 0, v) }),
+		p.flyoutSliderRow(th, "fus_wid_"+idTag, "Width (Y)", th.FormatLength(maxW), maxW, 0.10, widMax, func(v float64) { c.SetFuselageAxisDimension(fIdx, 1, v) }),
+		p.flyoutSliderRow(th, "fus_hgt_"+idTag, "Height (Z)", th.FormatLength(maxH), maxH, 0.10, hgtMax, func(v float64) { c.SetFuselageAxisDimension(fIdx, 2, v) }),
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowStepper(gtx, th, "Uniform Scale", "−10% / +10%", false,
 				p.click("fus_usc_dec_"+idTag), p.click("fus_usc_inc_"+idTag),
@@ -294,54 +204,16 @@ func (p *IDEPropertyGridPanel) fuselageScaleRows(th *theme.Theme, m *model.Aircr
 				func() { c.ScaleFuselageUniform(fIdx, 1.10) },
 			)
 		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("fus_ox_" + idTag)
-			components.SetSliderNorm(fl, orig.X, origXLo, origXHi)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Origin X", fmt.Sprintf("%+.2f m", orig.X), fl)
-			if ch {
-				next := orig
-				next.X = components.SliderValue(fl, origXLo, origXHi)
-				c.SetFuselageOrigin(fIdx, next)
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("fus_oy_" + idTag)
-			components.SetSliderNorm(fl, orig.Y, origYLo, origYHi)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Origin Y", fmt.Sprintf("%+.2f m", orig.Y), fl)
-			if ch {
-				next := orig
-				next.Y = components.SliderValue(fl, origYLo, origYHi)
-				c.SetFuselageOrigin(fIdx, next)
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("fus_oz_" + idTag)
-			components.SetSliderNorm(fl, orig.Z, origZLo, origZHi)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Origin Z", fmt.Sprintf("%+.2f m", orig.Z), fl)
-			if ch {
-				next := orig
-				next.Z = components.SliderValue(fl, origZLo, origZHi)
-				c.SetFuselageOrigin(fIdx, next)
-			}
-			return d
-		},
+		p.flyoutSliderRow(th, "fus_ox_"+idTag, "Origin X", fmt.Sprintf("%+.2f m", orig.X), orig.X, origXLo, origXHi, func(v float64) { next := orig; next.X = v; c.SetFuselageOrigin(fIdx, next) }),
+		p.flyoutSliderRow(th, "fus_oy_"+idTag, "Origin Y", fmt.Sprintf("%+.2f m", orig.Y), orig.Y, origYLo, origYHi, func(v float64) { next := orig; next.Y = v; c.SetFuselageOrigin(fIdx, next) }),
+		p.flyoutSliderRow(th, "fus_oz_"+idTag, "Origin Z", fmt.Sprintf("%+.2f m", orig.Z), orig.Z, origZLo, origZHi, func(v float64) { next := orig; next.Z = v; c.SetFuselageOrigin(fIdx, next) }),
 		func(gtx layout.Context) layout.Dimensions {
 			curMM := f.EffectiveWallThicknessMM()
-			dispMM := curMM
-			valText := fmt.Sprintf("%.1f mm", curMM)
+			dispMM, valText := curMM, fmt.Sprintf("%.1f mm", curMM)
 			if curMM <= 0 {
-				dispMM = 8.0
-				valText = "Auto (8.0 mm)"
+				dispMM, valText = 8.0, "Auto (8.0 mm)"
 			}
-			fl := p.slider("fus_wall_mm_" + idTag)
-			components.SetSliderNorm(fl, dispMM, 1.5, 80.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Wall / Skin (mm)", valText, fl)
-			if ch {
-				c.SetFuselageWallThicknessMM(fIdx, components.SliderValue(fl, 1.5, 80.0))
-			}
-			return d
+			return p.flyoutSliderRow(th, "fus_wall_mm_"+idTag, "Wall / Skin (mm)", valText, dispMM, 1.5, 80.0, func(v float64) { c.SetFuselageWallThicknessMM(fIdx, v) })(gtx)
 		},
 	}
 }
@@ -349,21 +221,11 @@ func (p *IDEPropertyGridPanel) fuselageScaleRows(th *theme.Theme, m *model.Aircr
 func (p *IDEPropertyGridPanel) wingThicknessRow(th *theme.Theme, w model.WingSpec, wIdx int) func(gtx layout.Context) layout.Dimensions {
 	idTag := fmt.Sprintf("%d_%s", wIdx, w.ID)
 	curMM := w.EffectiveSkinThicknessMM()
-	dispMM := curMM
-	valText := fmt.Sprintf("%.1f mm", curMM)
+	dispMM, valText := curMM, fmt.Sprintf("%.1f mm", curMM)
 	if curMM <= 0 {
-		dispMM = 8.0
-		valText = "Auto (8.0 mm)"
+		dispMM, valText = 8.0, "Auto (8.0 mm)"
 	}
-	return func(gtx layout.Context) layout.Dimensions {
-		fl := p.slider("wing_skin_mm_" + idTag)
-		components.SetSliderNorm(fl, dispMM, 1.5, 80.0)
-		d, ch := components.FlyoutSliderRow(gtx, th, "Skin Gauge (mm)", valText, fl)
-		if ch {
-			p.ctrl.SetWingSkinThicknessMM(wIdx, components.SliderValue(fl, 1.5, 80.0))
-		}
-		return d
-	}
+	return p.flyoutSliderRow(th, "wing_skin_mm_"+idTag, "Skin Gauge (mm)", valText, dispMM, 1.5, 80.0, func(v float64) { p.ctrl.SetWingSkinThicknessMM(wIdx, v) })
 }
 
 func (p *IDEPropertyGridPanel) rotationRows(
@@ -373,39 +235,9 @@ func (p *IDEPropertyGridPanel) rotationRows(
 	onSet func(math3d.Vec3),
 ) []func(gtx layout.Context) layout.Dimensions {
 	return []func(gtx layout.Context) layout.Dimensions{
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("rot_x_" + keyPrefix)
-			components.SetSliderNorm(fl, rot.X, -180.0, 180.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Roll X (°)", fmt.Sprintf("%+.1f°", rot.X), fl)
-			if ch {
-				next := rot
-				next.X = components.SliderValue(fl, -180.0, 180.0)
-				onSet(next)
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("rot_y_" + keyPrefix)
-			components.SetSliderNorm(fl, rot.Y, -180.0, 180.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Pitch Y (°)", fmt.Sprintf("%+.1f°", rot.Y), fl)
-			if ch {
-				next := rot
-				next.Y = components.SliderValue(fl, -180.0, 180.0)
-				onSet(next)
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("rot_z_" + keyPrefix)
-			components.SetSliderNorm(fl, rot.Z, -180.0, 180.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Yaw Z (°)", fmt.Sprintf("%+.1f°", rot.Z), fl)
-			if ch {
-				next := rot
-				next.Z = components.SliderValue(fl, -180.0, 180.0)
-				onSet(next)
-			}
-			return d
-		},
+		p.flyoutSliderRow(th, "rot_x_"+keyPrefix, "Roll X (°)", fmt.Sprintf("%+.1f°", rot.X), rot.X, -180.0, 180.0, func(v float64) { next := rot; next.X = v; onSet(next) }),
+		p.flyoutSliderRow(th, "rot_y_"+keyPrefix, "Pitch Y (°)", fmt.Sprintf("%+.1f°", rot.Y), rot.Y, -180.0, 180.0, func(v float64) { next := rot; next.Y = v; onSet(next) }),
+		p.flyoutSliderRow(th, "rot_z_"+keyPrefix, "Yaw Z (°)", fmt.Sprintf("%+.1f°", rot.Z), rot.Z, -180.0, 180.0, func(v float64) { next := rot; next.Z = v; onSet(next) }),
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return components.CompactActionButton(gtx, th, p.click("rot_reset_"+keyPrefix), "Reset Rot", false, color.NRGBA{}, func() {

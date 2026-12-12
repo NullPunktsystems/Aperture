@@ -54,6 +54,24 @@ func main() {
 			"compute_area_dist":  true,
 		})
 
+	case "lidar":
+		fs := flag.NewFlagSet("lidar", flag.ExitOnError)
+		proj := fs.String("project", "", "Path to .aperture project directory")
+		ref := fs.String("ref", "5thgen", "Reference aircraft if --project omitted (c172|b747_100|f16_tp1538|hale_uav|5thgen)")
+		coating := fs.String("coating", "lo_dark_matte", "Optical coating ID (bare_aluminum|ti_6al_4v|matte_primer|carbon_composite|lo_dark_matte|cnt_vantablack_absorber)")
+		sensor := fs.String("sensor", "tactical_1064", "LiDAR sensor preset (automotive_905|tactical_1064|eyesafe_1550)")
+		weather := fs.String("weather", "clear", "Atmospheric condition (clear|haze|maritime|rain|fog)")
+		stepDeg := fs.Float64("step-deg", 15.0, "Azimuth sweep step (deg)")
+		elevDeg := fs.Float64("elevation-deg", 0.0, "Look elevation angle (deg)")
+		_ = fs.Parse(args)
+		execAndPrint(ctx, *proj, *ref, "lidar_stealth_analyze", map[string]any{
+			"coating_id":       *coating,
+			"sensor_preset":    *sensor,
+			"weather":          *weather,
+			"azimuth_step_deg": *stepDeg,
+			"elevation_deg":    *elevDeg,
+		})
+
 	case "aero":
 		fs := flag.NewFlagSet("aero", flag.ExitOnError)
 		proj := fs.String("project", "", "Path to .aperture project directory")
@@ -439,6 +457,7 @@ Commands:
   optimize   Run pure-Go MDAO optimization (--alg, --evals, --seed)
   export     Export STEP AP242+PMI, STL, OBJ, glTF, VSP3, AVL, JSBSim, CSV, MATLAB .mat
   radar      Run military LO Stealth RCS, IR, AESA & BVR engagement analysis (--ref=5thgen|f16 --band=X)
+  lidar      Run 905/1064/1550 nm LiDAR stealth LCS, BRDF, atmospheric extinction & Pd envelope (--coating, --sensor, --weather)
   evo        Run GPU/neural-surrogate generative part evolution (--part, --backend, --pop, --gens)
   materials  Search, inspect, import (MatML/FCMat/CSV/JSON), or export the 300+ aerospace material catalog
   self-check Run end-to-end health self-check across all 5 reference aircraft and runtime environment

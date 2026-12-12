@@ -7,8 +7,8 @@ import (
 
 func TestToolCatalogEmbedded(t *testing.T) {
 	reg := ToolSchemaRegistry()
-	if len(reg) != 108 {
-		t.Fatalf("tool count = %d, want 108", len(reg))
+	if len(reg) != 109 {
+		t.Fatalf("tool count = %d, want 109", len(reg))
 	}
 	seen := map[string]bool{}
 	names := make([]string, len(reg))

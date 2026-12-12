@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/radar/lidar"
 	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -520,6 +522,35 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 			"controls":   cur.Geometry.Controls,
 			"propulsion": cur.Propulsion,
 		})
+		return res
+
+	case "lidar_stealth_analyze":
+		coatingID, _ := args["coating_id"].(string)
+		sensorName, _ := args["sensor_preset"].(string)
+		weatherName, _ := args["weather"].(string)
+		stepDeg := extractFloat(args["azimuth_step_deg"])
+		elevDeg := extractFloat(args["elevation_deg"])
+		selfShadow, _ := args["enable_self_shadowing"].(bool)
+
+		sensor := lidar.PresetTactical1064()
+		switch strings.ToLower(strings.TrimSpace(sensorName)) {
+		case "automotive_905", "905":
+			sensor = lidar.PresetAutomotive905()
+		case "eyesafe_1550", "1550":
+			sensor = lidar.PresetEyeSafe1550()
+		}
+		atmoSpec := lidar.AtmospherePreset(lidar.WeatherCondition(strings.ToLower(strings.TrimSpace(weatherName))))
+		summary, lErr := lidar.ComputeAircraftLiDARStealth(cur, coatingID, lidar.DetectionConfig{
+			Sensor:              sensor,
+			Atmosphere:          atmoSpec,
+			AzimuthStepDeg:      stepDeg,
+			ElevationDeg:        elevDeg,
+			EnableSelfShadowing: selfShadow,
+		})
+		if lErr != nil {
+			return toDomainResult(lErr)
+		}
+		res, _ := TextResult(summary)
 		return res
 
 	case "wing_upsert":

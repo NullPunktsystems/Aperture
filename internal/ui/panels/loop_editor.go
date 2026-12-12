@@ -1,349 +1,421 @@
 package panels
 
 import (
-	"gioui.org/f32"
-	"gioui.org/font"
+	"fmt"
+	"math"
+
 	"gioui.org/layout"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/cse"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
-	"image"
-	"image/color"
 )
 
-const loopEditorVertexCount = 16
+const loopEditorVertexCount = cse.DefaultVertexCount
 
-// LoopEditorPanel implements Aperture's Flyout-inspired interactive 2D
-// Cross-Section Loop Editor docked on the left of the 3D viewport.
-// Editing any vertex or slider updates the fuselage station live and keeps
-// the glowing magenta 3D station ring synchronized in the viewport.
+// LoopEditorPanel implements Aperture's interactive 2D Cross-Section Loop Editor
+// backed by Gongjang-core/pkg/ui/cse.Editor.
 type LoopEditorPanel struct {
-	ctrl *app.Controller
-	list widget.List
-
-	// Top action controls
-	btnClose   widget.Clickable
-	btnCopy    widget.Clickable
-	btnPaste   widget.Clickable
-	btnApply   widget.Clickable
-	btnAuto    widget.Clickable
-	autoApply  bool
-	copiedSec  model.FuselageSection
-	hasCopied  bool
-	pendingSec *model.FuselageSection
-
-	// Station stepper & mirror toggles
-	btnPrevSta widget.Clickable
-	btnNextSta widget.Clickable
-	btnXMirror widget.Clickable
-	btnYMirror widget.Clickable
-	xMirror    bool
-	yMirror    bool
-
-	// Topology action buttons
-	btnDelSeg  widget.Clickable
-	btnSplit   widget.Clickable
-	btnExtrude widget.Clickable
-	btnAddLoop widget.Clickable
-
-	// Shape selector, open half-shell & sliders
-	shapeClicks [3]widget.Clickable
-	btnOpenLoop widget.Clickable
-	slWidth     widget.Float
-	slHeight    widget.Float
-	slStationX  widget.Float
-	slOffsetY   widget.Float
-	slCenterZ   widget.Float
-	slRotateDeg widget.Float
-	slExpTop    widget.Float
-	slExpBot    widget.Float
-	slArcStart  widget.Float
-	slArcEnd    widget.Float
-
-	// Flyout CSE Vertex & Material tools
-	selectedVerts  map[int]bool
-	marqueeActive  bool
-	marqueeStart   f32.Point
-	marqueeCurrent f32.Point
-	btnStraighten  widget.Clickable
-	btnMergeVerts  widget.Clickable
-	btnClearSel    widget.Clickable
-	btnNudgeYM     widget.Clickable
-	btnNudgeYP     widget.Clickable
-	btnNudgeZM     widget.Clickable
-	btnNudgeZP     widget.Clickable
-	blendTargetIdx int // 0=Circle, 1=Square, 2=Chine, 3=Super, 4=Clipboard
-	blendClicks    [5]widget.Clickable
-	slBlend        widget.Float
-	btnApplyBlend  widget.Clickable
-	matClicks      [3]widget.Clickable // Default | Glass | Hole
-
-	// Interactive 2D canvas pointer state
-	canvasTag       int
-	dragVert        int // -1 when idle
-	hoverVert       int // -1 when none
-	dragMirrorXIdx  int // -1 when none or on centerline
-	dragMirrorYIdx  int // -1 when none or on centerline
-	dragMirrorXYIdx int // -1 when none
-	dragIsCenterY   bool
-	dragIsCenterZ   bool
-	cursorValid     bool
-	cursorYM        float64
-	cursorZM        float64
-	dragPxPerM      float64
-	dragOrigFus     model.FuselageSpec
-	dragCurSec      model.FuselageSection
-	dragOrigPending *model.FuselageSection
-	dragFusIdx      int
-	dragStaIdx      int
-	dragDirty       bool
-	dragHasPreview  bool
-
-	// Interactive slider scrub preview state (coalesces slider drags into 1 Undo commit)
-	sliderActive  *widget.Float
-	sliderField   string
-	sliderFusIdx  int
-	sliderStaIdx  int
-	sliderOrigFus model.FuselageSpec
-	sliderCurSec  model.FuselageSection
-	sliderDirty   bool
+	ctrl    *app.Controller
+	editor  *cse.Editor
+	lastRev model.RevisionID
+	lastFus int
 }
 
 // NewLoopEditorPanel constructs an interactive 2D Cross-Section Loop Editor panel.
 func NewLoopEditorPanel(ctrl *app.Controller) *LoopEditorPanel {
-	return &LoopEditorPanel{
-		ctrl:            ctrl,
-		autoApply:       true,
-		xMirror:         true,
-		yMirror:         false,
-		dragVert:        -1,
-		hoverVert:       -1,
-		dragMirrorXIdx:  -1,
-		dragMirrorYIdx:  -1,
-		dragMirrorXYIdx: -1,
-	}
+	p := &LoopEditorPanel{ctrl: ctrl, lastFus: -1}
+	p.editor = cse.NewEditor(cse.Config{
+		Title:               "Cross-section Editor",
+		EmptyMessage:        "No fuselage in model. Use + Add Part -> Fuselage / Body to sculpt cross-section loops.",
+		StationEndLabels:    [3]string{"FWD", "MID", "AFT"},
+		VertexCount:         loopEditorVertexCount,
+		ShowClose:           true,
+		ShowTopologyActions: true,
+	}, cse.Callbacks{
+		OnClose: func() {
+			if p.ctrl != nil {
+				p.ctrl.SetLoopEditorOpen(false)
+			}
+		},
+		OnStationChange: func(stationIdx int) {
+			if p.ctrl != nil {
+				p.ctrl.ActiveStation = stationIdx
+				p.ctrl.MarkDirty(app.DirtySceneGeom)
+			}
+		},
+		OnPreview: func(stationIdx int, sec cse.Section) {
+			p.previewSection(stationIdx, sec)
+		},
+		OnCommit: func(stationIdx int, sec cse.Section, desc string) {
+			p.commitSection(stationIdx, sec, desc)
+		},
+		OnAddStation: func(stationIdx int) {
+			p.addStation(stationIdx)
+		},
+		OnDeleteStation: func(stationIdx int) {
+			p.deleteStation(stationIdx)
+		},
+		OnSplitStation: func(stationIdx int) {
+			if p.ctrl == nil {
+				return
+			}
+			m := p.ctrl.Store.Snapshot()
+			fIdx := p.ctrl.ActiveFuselageIndex(m)
+			splitFuselageAtStation(p.ctrl, fIdx, stationIdx)
+		},
+		OnExtrudeStation: func(stationIdx int) {
+			if p.ctrl == nil {
+				return
+			}
+			m := p.ctrl.Store.Snapshot()
+			fIdx := p.ctrl.ActiveFuselageIndex(m)
+			extrudeFuselageStation(p.ctrl, fIdx, stationIdx)
+		},
+	})
+	return p
 }
 
 func (p *LoopEditorPanel) ID() dock.PanelID { return "loop_editor" }
+func (p *LoopEditorPanel) Title() string    { return "Cross-section Editor" }
 
-func (p *LoopEditorPanel) Title() string { return "Cross-section Editor" }
-
-// Layout renders the full left-docked 2D Cross-Section Loop Editor.
+// Layout synchronizes the active fuselage stations into the shared CSE widget and renders it.
 func (p *LoopEditorPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	p.list.Axis = layout.Vertical
-	m := p.ctrl.Store.Snapshot()
-	fIdx := p.ctrl.ActiveFuselageIndex(m)
-
-	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
-
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		// Title bar: "Cross-section Editor" + crimson close button
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return p.layoutHeader(gtx, th)
-		}),
-		// Top utility bar: Copy | Paste | Apply | Auto
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return p.layoutUtilityBar(gtx, th, m, fIdx)
-		}),
-		// Scrollable editor body
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			if fIdx < 0 || len(m.Geometry.Fuselages[fIdx].Sections) == 0 {
-				return layout.Inset{Top: unit.Dp(16), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, "No fuselage in model. Use + Add Part -> Fuselage / Body to sculpt cross-section loops.")
-					lbl.TextSize = unit.Sp(13)
-					lbl.Color = th.Pal.TextSecondary
-					return lbl.Layout(gtx)
-				})
+	if p.ctrl != nil {
+		m := p.ctrl.Store.Snapshot()
+		fIdx := p.ctrl.ActiveFuselageIndex(m)
+		if fIdx < 0 || len(m.Geometry.Fuselages[fIdx].Sections) == 0 {
+			p.editor.SetSections(nil, 0)
+			p.lastRev = m.Revision
+			p.lastFus = -1
+		} else if m.Revision != p.lastRev || fIdx != p.lastFus {
+			fus := m.Geometry.Fuselages[fIdx]
+			secs := make([]cse.Section, len(fus.Sections))
+			for i, s := range fus.Sections {
+				secs[i] = fuselageSectionToCSE(s)
 			}
-			f := m.Geometry.Fuselages[fIdx]
-			nSta := len(f.Sections)
-			if p.ctrl.ActiveStation < 0 || p.ctrl.ActiveStation >= nSta {
-				p.ctrl.ActiveStation = nSta / 2
+			if p.ctrl.ActiveStation < 0 || p.ctrl.ActiveStation >= len(secs) {
+				p.ctrl.ActiveStation = len(secs) / 2
 			}
-			sIdx := p.ctrl.ActiveStation
-			sec := f.Sections[sIdx]
-			if p.dragVert >= 0 && p.dragDirty && fIdx == p.dragFusIdx && sIdx == p.dragStaIdx {
-				sec = p.dragCurSec
-			} else if p.sliderActive != nil && p.sliderDirty && fIdx == p.sliderFusIdx && sIdx == p.sliderStaIdx {
-				sec = p.sliderCurSec
-			} else if p.pendingSec != nil && !p.autoApply {
-				sec = *p.pendingSec
-			}
-
-			rows := []func(gtx layout.Context) layout.Dimensions{
-				// 1. Interactive 2D Polar/Cartesian Cross-Section Canvas
-				func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(8), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						h := gtx.Dp(unit.Dp(290))
-						cgtx := gtx
-						cgtx.Constraints.Min.Y = h
-						cgtx.Constraints.Max.Y = h
-						return p.layoutInteractiveCanvas(cgtx, th, f, fIdx, sIdx, sec)
-					})
-				},
-				// 2. Station Stepper + X/Y Mirror checkboxes
-				func(gtx layout.Context) layout.Dimensions {
-					return p.layoutStepperAndMirrorRow(gtx, th, sIdx, nSta)
-				},
-				// 3. 2x2 Topology Action Buttons
-				func(gtx layout.Context) layout.Dimensions {
-					return p.layoutTopologyActions(gtx, th, fIdx, sIdx)
-				},
-				// 4. Flyout Vertex Tools (Straighten, Merge (M), Blend, Vertex Coords) & Panel Material
-				func(gtx layout.Context) layout.Dimensions {
-					return p.layoutVertexAndMaterialTools(gtx, th, f, fIdx, sIdx, sec)
-				},
-				// 5. Shape selector (Ellipse | Chine | Super)
-				func(gtx layout.Context) layout.Dimensions {
-					return p.layoutShapeSelector(gtx, th, fIdx, sIdx, sec)
-				},
-				// 6. Scale / Offset / Rotate / Corner Flyout sliders
-				func(gtx layout.Context) layout.Dimensions {
-					return p.layoutStationSliders(gtx, th, fIdx, sIdx, sec)
-				},
-			}
-			dims := p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
-				return rows[i](gtx)
-			})
-			drawThinScrollbar(gtx, th, &p.list, len(rows), dims)
-			return dims
-		}),
-	)
+			p.editor.SetSections(secs, p.ctrl.ActiveStation)
+			p.lastRev = m.Revision
+			p.lastFus = fIdx
+		} else if p.editor.ActiveStation() != p.ctrl.ActiveStation {
+			p.editor.SetActiveStation(p.ctrl.ActiveStation)
+		}
+	}
+	return p.editor.Layout(gtx, th)
 }
 
-func (p *LoopEditorPanel) layoutHeader(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(32))
-	w := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
+func (p *LoopEditorPanel) previewSection(sIdx int, sec cse.Section) {
+	if p.ctrl == nil {
+		return
+	}
+	snap := p.ctrl.Store.Snapshot()
+	fIdx := p.ctrl.ActiveFuselageIndex(snap)
+	if fIdx < 0 || sIdx < 0 || sIdx >= len(snap.Geometry.Fuselages[fIdx].Sections) {
+		return
+	}
+	preview, err := snap.Clone()
+	if err != nil {
+		return
+	}
+	preview.Geometry.Fuselages[fIdx].Sections[sIdx] = cseSectionToFuselage(sec)
+	p.ctrl.SetPreviewModel(preview)
+}
 
-	hgtx := gtx
-	hgtx.Constraints = layout.Exact(image.Pt(w, h))
-	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, "Cross-section Editor")
-					lbl.TextSize = unit.Sp(13.5)
-					lbl.Font.Weight = font.SemiBold
-					lbl.MaxLines = 1
-					lbl.Color = th.Pal.TextPrimary
-					return lbl.Layout(gtx)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					for p.btnClose.Clicked(gtx) {
-						p.ctrl.SetLoopEditorOpen(false)
-					}
-					return p.btnClose.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						sz := gtx.Dp(unit.Dp(22))
-						rect := image.Rect(0, 0, sz, sz)
-						col := th.Pal.StatusCritical
-						if p.btnClose.Hovered() {
-							col.A = 0xDD
-						}
-						paint.FillShape(gtx.Ops, col, clip.UniformRRect(rect, gtx.Dp(unit.Dp(2))).Op(gtx.Ops))
-						cgtx := gtx
-						cgtx.Constraints = layout.Exact(rect.Max)
-						layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-							xLbl := material.Body2(th.Mat, "x")
-							xLbl.TextSize = unit.Sp(12)
-							xLbl.Font.Weight = font.Bold
-							xLbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
-							return xLbl.Layout(gtx)
-						})
-						return layout.Dimensions{Size: rect.Max}
-					})
-				}),
-			)
-		})
+func (p *LoopEditorPanel) commitSection(sIdx int, sec cse.Section, desc string) {
+	if p.ctrl == nil {
+		return
+	}
+	p.ctrl.SetPreviewModel(nil)
+	snap := p.ctrl.Store.Snapshot()
+	fIdx := p.ctrl.ActiveFuselageIndex(snap)
+	if fIdx < 0 || sIdx < 0 || sIdx >= len(snap.Geometry.Fuselages[fIdx].Sections) {
+		return
+	}
+	if desc == "" {
+		desc = "Edit Cross-Section"
+	}
+	editFuselageStationSorted(p.ctrl, fIdx, sIdx, desc, func(dst *model.FuselageSection) {
+		*dst = cseSectionToFuselage(sec)
 	})
 }
 
-func (p *LoopEditorPanel) layoutUtilityBar(gtx layout.Context, th *theme.Theme, m *model.AircraftModel, fIdx int) layout.Dimensions {
-	w := gtx.Constraints.Max.X
-	h := gtx.Dp(unit.Dp(38))
-	paint.FillShape(gtx.Ops, th.Pal.BgCategory, clip.Rect{Max: image.Pt(w, h)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
+func (p *LoopEditorPanel) addStation(sIdx int) {
+	if p.ctrl == nil {
+		return
+	}
+	snap := p.ctrl.Store.Snapshot()
+	fIdx := p.ctrl.ActiveFuselageIndex(snap)
+	if fIdx < 0 || fIdx >= len(snap.Geometry.Fuselages) {
+		return
+	}
+	splitFuselageAtStation(p.ctrl, fIdx, sIdx)
+}
 
-	bgtx := gtx
-	bgtx.Constraints = layout.Exact(image.Pt(w, h))
-	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.CompactActionButton(gtx, th, &p.btnCopy, "Copy", false, color.NRGBA{}, func() {
-							if fIdx >= 0 && fIdx < len(m.Geometry.Fuselages) {
-								sIdx := clampInt(p.ctrl.ActiveStation, 0, len(m.Geometry.Fuselages[fIdx].Sections)-1)
-								src := m.Geometry.Fuselages[fIdx].Sections[sIdx]
-								if p.pendingSec != nil && !p.autoApply {
-									src = *p.pendingSec
-								}
-								p.copiedSec = cloneFuselageSection(src)
-								p.hasCopied = true
-							}
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.CompactActionButton(gtx, th, &p.btnPaste, "Paste", p.hasCopied, color.NRGBA{}, func() {
-							if !p.hasCopied || fIdx < 0 {
-								return
-							}
-							sIdx := p.ctrl.ActiveStation
-							cp := cloneFuselageSection(p.copiedSec)
-							p.mutateStation(fIdx, sIdx, "Paste Cross-Section", func(s *model.FuselageSection) {
-								s.Width = cp.Width
-								s.Height = cp.Height
-								s.CenterZ = cp.CenterZ
-								s.Shape = cp.Shape
-								s.ExpTop = cp.ExpTop
-								s.ExpBot = cp.ExpBot
-								s.OpenLoop = cp.OpenLoop
-								s.OpenArcStartDeg = cp.OpenArcStartDeg
-								s.OpenArcEndDeg = cp.OpenArcEndDeg
-								if len(cp.ContourYZ) > 0 {
-									s.ContourYZ = append([][2]float64(nil), cp.ContourYZ...)
-								} else {
-									s.ContourYZ = nil
-								}
-							})
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.CompactActionButton(gtx, th, &p.btnApply, "Apply", false, th.Pal.AccentPrimary, func() {
-							if p.pendingSec != nil && fIdx >= 0 {
-								p.applyPending(fIdx)
-							} else {
-								p.ctrl.RebuildScene()
-							}
-						})
-					})
-				}),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return layout.Dimensions{}
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return compactCheckbox(gtx, th, &p.btnAuto, "Auto", p.autoApply, func() {
-						p.autoApply = !p.autoApply
-						if p.autoApply && p.pendingSec != nil && fIdx >= 0 {
-							p.applyPending(fIdx)
-						}
-					})
-				}),
-			)
-		})
-	})
+func (p *LoopEditorPanel) deleteStation(sIdx int) {
+	if p.ctrl == nil {
+		return
+	}
+	cur := p.ctrl.Store.Snapshot()
+	fIdx := p.ctrl.ActiveFuselageIndex(cur)
+	if fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
+		return
+	}
+	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
+	if len(orig.Sections) <= 2 || sIdx < 0 || sIdx >= len(orig.Sections) {
+		return
+	}
+	updated := cloneFuselageSpec(orig)
+	updated.Sections = append(updated.Sections[:sIdx], updated.Sections[sIdx+1:]...)
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("del-sta-%d-%d", fIdx, sIdx),
+		Desc:  fmt.Sprintf("Delete %s station %d", orig.Name, sIdx+1),
+		Paths: []string{"geometry.fuselages"},
+		DoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(updated)
+			}
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
+			}
+			return nil
+		},
+	}
+	if err := p.ctrl.CommitEditInteractive(cmd); err == nil {
+		p.ctrl.ActiveStation = clampInt(sIdx, 0, len(updated.Sections)-1)
+	}
+}
+
+func fuselageSectionToCSE(s model.FuselageSection) cse.Section {
+	out := cse.Section{
+		StationX:        s.StationX,
+		Width:           s.Width,
+		Height:          s.Height,
+		OffsetY:         s.OffsetY,
+		CenterZ:         s.CenterZ,
+		RotateDeg:       s.RotateDeg,
+		Shape:           s.Shape,
+		ExpTop:          s.ExpTop,
+		ExpBot:          s.ExpBot,
+		OpenLoop:        s.OpenLoop,
+		OpenArcStartDeg: s.OpenArcStartDeg,
+		OpenArcEndDeg:   s.OpenArcEndDeg,
+		PanelMaterial:   s.PanelMaterial,
+	}
+	if len(s.ContourYZ) > 0 {
+		out.ContourYZ = append([][2]float64(nil), s.ContourYZ...)
+	}
+	return out
+}
+
+func cseSectionToFuselage(s cse.Section) model.FuselageSection {
+	out := model.FuselageSection{
+		StationX:        s.StationX,
+		Width:           s.Width,
+		Height:          s.Height,
+		OffsetY:         s.OffsetY,
+		CenterZ:         s.CenterZ,
+		RotateDeg:       s.RotateDeg,
+		Shape:           s.Shape,
+		ExpTop:          s.ExpTop,
+		ExpBot:          s.ExpBot,
+		OpenLoop:        s.OpenLoop,
+		OpenArcStartDeg: s.OpenArcStartDeg,
+		OpenArcEndDeg:   s.OpenArcEndDeg,
+		PanelMaterial:   s.PanelMaterial,
+	}
+	if len(s.ContourYZ) > 0 {
+		out.ContourYZ = append([][2]float64(nil), s.ContourYZ...)
+	}
+	return out
+}
+
+func loopEditorContourPoints(sec model.FuselageSection, open bool, startDeg, endDeg float64) [][2]float64 {
+	cs := fuselageSectionToCSE(sec)
+	cs.OpenLoop = open
+	cs.OpenArcStartDeg = startDeg
+	cs.OpenArcEndDeg = endDeg
+	return cse.ContourPoints(cs, loopEditorVertexCount)
+}
+
+func applyFreeformVertexDrag(sec model.FuselageSection, open bool, startDeg, endDeg float64, idx int, yM, zM float64, xMirror, yMirror bool) model.FuselageSection {
+	cs := fuselageSectionToCSE(sec)
+	cs.OpenLoop = open
+	cs.OpenArcStartDeg = startDeg
+	cs.OpenArcEndDeg = endDeg
+	pts := cse.ContourPoints(cs, loopEditorVertexCount)
+	partners := cse.CaptureMirrorPartners(pts, idx)
+	updated := cse.ApplyVertexDrag(cs, idx, yM, zM, xMirror, yMirror, &partners)
+	return cseSectionToFuselage(updated)
+}
+
+func stationEndLabel(idx, total int) string {
+	switch {
+	case idx <= 0:
+		return "FWD"
+	case idx >= total-1:
+		return "AFT"
+	default:
+		return "MID"
+	}
+}
+
+func editFuselageStationSorted(ctrl *app.Controller, fIdx, sIdx int, field string, mut func(*model.FuselageSection)) {
+	cur := ctrl.Store.Snapshot()
+	if fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) || sIdx < 0 || sIdx >= len(cur.Geometry.Fuselages[fIdx].Sections) {
+		return
+	}
+	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
+	updated := cloneFuselageSpec(orig)
+	mut(&updated.Sections[sIdx])
+	newActive := updated.SortSections(sIdx)
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("edit-sta-%d-%d-%s", fIdx, sIdx, field),
+		Desc:  fmt.Sprintf("Edit %s station %d %s", orig.Name, sIdx+1, field),
+		Paths: []string{"geometry.fuselages"},
+		DoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(updated)
+			}
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
+			}
+			return nil
+		},
+	}
+	if err := ctrl.CommitEditInteractive(cmd); err == nil && newActive >= 0 {
+		ctrl.ActiveStation = newActive
+	}
+}
+
+func cloneFuselageSection(s model.FuselageSection) model.FuselageSection {
+	cp := s
+	if len(s.ContourYZ) > 0 {
+		cp.ContourYZ = append([][2]float64(nil), s.ContourYZ...)
+	}
+	return cp
+}
+
+func splitFuselageAtStation(ctrl *app.Controller, fIdx, sIdx int) {
+	cur := ctrl.Store.Snapshot()
+	if fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
+		return
+	}
+	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
+	if len(orig.Sections) < 2 {
+		return
+	}
+	sIdx = clampInt(sIdx, 0, len(orig.Sections)-1)
+	sec := orig.Sections[sIdx]
+	updated := cloneFuselageSpec(orig)
+	dx := 0.15
+	if sIdx+1 < len(orig.Sections) {
+		gap := orig.Sections[sIdx+1].StationX - sec.StationX
+		if gap < 0.005 {
+			return
+		}
+		dx = math.Min(dx, gap*0.45)
+	}
+	dup := cloneFuselageSection(sec)
+	dup.StationX = sec.StationX + dx
+	updated.Sections = append(updated.Sections[:sIdx+1], append([]model.FuselageSection{dup}, updated.Sections[sIdx+1:]...)...)
+	newActive := updated.SortSections(sIdx + 1)
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("split-fus-%d-%d", fIdx, sIdx),
+		Desc:  fmt.Sprintf("Split fuselage %s at station %d", orig.Name, sIdx+1),
+		Paths: []string{"geometry.fuselages"},
+		DoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(updated)
+			}
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
+			}
+			return nil
+		},
+	}
+	if err := ctrl.CommitEditInteractive(cmd); err == nil && newActive >= 0 {
+		ctrl.ActiveStation = newActive
+	}
+}
+
+func extrudeFuselageStation(ctrl *app.Controller, fIdx, sIdx int) {
+	cur := ctrl.Store.Snapshot()
+	if fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
+		return
+	}
+	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
+	if len(orig.Sections) == 0 {
+		return
+	}
+	updated := cloneFuselageSpec(orig)
+	if sIdx == 0 {
+		nose := updated.Sections[0]
+		ext := cloneFuselageSection(nose)
+		ext.StationX = nose.StationX - 0.75
+		ext.Width = math.Max(0.12, nose.Width*0.75)
+		ext.Height = math.Max(0.12, nose.Height*0.75)
+		for i := range ext.ContourYZ {
+			ext.ContourYZ[i][0] *= 0.75
+			ext.ContourYZ[i][1] *= 0.75
+		}
+		updated.Sections = append([]model.FuselageSection{ext}, updated.Sections...)
+	} else {
+		tail := updated.Sections[len(updated.Sections)-1]
+		ext := cloneFuselageSection(tail)
+		ext.StationX = tail.StationX + 0.85
+		ext.Width = math.Max(0.18, tail.Width*0.92)
+		ext.Height = math.Max(0.18, tail.Height*0.92)
+		for i := range ext.ContourYZ {
+			ext.ContourYZ[i][0] *= 0.92
+			ext.ContourYZ[i][1] *= 0.92
+		}
+		updated.Sections = append(updated.Sections, ext)
+	}
+	nextIdx := len(updated.Sections) - 1
+	if sIdx == 0 {
+		nextIdx = 0
+	}
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("extrude-fus-%d-%d", fIdx, sIdx),
+		Desc:  fmt.Sprintf("Extrude fuselage %s", orig.Name),
+		Paths: []string{"geometry.fuselages"},
+		DoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(updated)
+			}
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
+			}
+			return nil
+		},
+	}
+	if err := ctrl.CommitEditInteractive(cmd); err == nil {
+		ctrl.ActiveStation = nextIdx
+	}
+}
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }
