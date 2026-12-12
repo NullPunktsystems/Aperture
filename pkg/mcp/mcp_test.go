@@ -17,8 +17,8 @@ import (
 
 func TestToolSchemaRegistry106ToolsAndSIUnits(t *testing.T) {
 	reg := ToolSchemaRegistry()
-	if len(reg) != 108 {
-		t.Fatalf("expected exactly 108 registered MCP tools, got %d", len(reg))
+	if len(reg) != 109 {
+		t.Fatalf("expected exactly 109 registered MCP tools, got %d", len(reg))
 	}
 	seen := make(map[string]bool, len(reg))
 	for _, td := range reg {
@@ -97,7 +97,7 @@ func TestStdioTransportEndToEnd(t *testing.T) {
 	// 2. List tools
 	listResp := rpcCall(2, "tools/list", nil)
 	tools := listResp.Result.(map[string]any)["tools"].([]any)
-	if len(tools) != 108 {
+	if len(tools) != 109 {
 		t.Fatalf("expected 108 tools via tools/list, got %d", len(tools))
 	}
 

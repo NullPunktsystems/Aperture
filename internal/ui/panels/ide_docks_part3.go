@@ -79,75 +79,36 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropCategoryHeader(gtx, th, nil, "Scale & Dimensions", true, nil)
 		},
-		func(gtx layout.Context) layout.Dimensions {
-			maxLen := 12.0
-			if it.LengthM > 12.0 {
-				maxLen = 24.0
+		p.flyoutSliderRow(th, "sl_hw_len_"+itemID, "Length (X)", th.FormatLength(it.LengthM), it.LengthM, 0.05, max(12.0, math.Ceil(it.LengthM/12.0)*12.0), func(v float64) {
+			if v = math.Max(0.05, v); math.Abs(v-it.LengthM) > 1e-4 {
+				c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) { h.LengthM = v })
 			}
-			fl := p.slider("sl_hw_len_" + itemID)
-			components.SetSliderNorm(fl, it.LengthM, 0.05, maxLen)
-			dims, ch := components.FlyoutSliderRow(gtx, th, "Length (X)", th.FormatLength(it.LengthM), fl)
-			if ch {
-				v := math.Max(0.05, components.SliderValue(fl, 0.05, maxLen))
-				if math.Abs(v-it.LengthM) > 1e-4 {
-					c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) { h.LengthM = v })
-				}
+		}),
+		p.flyoutSliderRow(th, "sl_hw_wid_"+itemID, "Width (Y)", th.FormatLength(it.WidthM), it.WidthM, 0.05, max(6.0, math.Ceil(it.WidthM/6.0)*6.0), func(v float64) {
+			if v = math.Max(0.05, v); math.Abs(v-it.WidthM) > 1e-4 {
+				c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) { h.WidthM = v })
 			}
-			return dims
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			maxWid := 6.0
-			if it.WidthM > 6.0 {
-				maxWid = 12.0
+		}),
+		p.flyoutSliderRow(th, "sl_hw_hgt_"+itemID, "Height (Z)", th.FormatLength(it.HeightM), it.HeightM, 0.05, max(6.0, math.Ceil(it.HeightM/6.0)*6.0), func(v float64) {
+			if v = math.Max(0.05, v); math.Abs(v-it.HeightM) > 1e-4 {
+				c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) { h.HeightM = v })
 			}
-			fl := p.slider("sl_hw_wid_" + itemID)
-			components.SetSliderNorm(fl, it.WidthM, 0.05, maxWid)
-			dims, ch := components.FlyoutSliderRow(gtx, th, "Width (Y)", th.FormatLength(it.WidthM), fl)
-			if ch {
-				v := math.Max(0.05, components.SliderValue(fl, 0.05, maxWid))
-				if math.Abs(v-it.WidthM) > 1e-4 {
-					c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) { h.WidthM = v })
-				}
-			}
-			return dims
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			maxHgt := 6.0
-			if it.HeightM > 6.0 {
-				maxHgt = 12.0
-			}
-			fl := p.slider("sl_hw_hgt_" + itemID)
-			components.SetSliderNorm(fl, it.HeightM, 0.05, maxHgt)
-			dims, ch := components.FlyoutSliderRow(gtx, th, "Height (Z)", th.FormatLength(it.HeightM), fl)
-			if ch {
-				v := math.Max(0.05, components.SliderValue(fl, 0.05, maxHgt))
-				if math.Abs(v-it.HeightM) > 1e-4 {
-					c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) { h.HeightM = v })
-				}
-			}
-			return dims
-		},
+		}),
 		func(gtx layout.Context) layout.Dimensions {
 			baseLen := 1.0
 			if ent, ok := hardware.Lookup(it.CatalogID); ok && ent.LengthM > 0.05 {
 				baseLen = ent.LengthM
 			}
 			curScale := clampF64(it.LengthM/baseLen, 0.25, 3.0)
-			fl := p.slider("sl_hw_scale_" + itemID)
-			components.SetSliderNorm(fl, curScale*100.0, 25.0, 300.0)
-			dims, ch := components.FlyoutSliderRow(gtx, th, "Scale All", fmt.Sprintf("%.0f%%", curScale*100.0), fl)
-			if ch {
-				newScale := components.SliderValue(fl, 25.0, 300.0) / 100.0
-				ratio := newScale / math.Max(curScale, 1e-3)
-				if math.Abs(ratio-1.0) > 1e-3 {
+			return p.flyoutSliderRow(th, "sl_hw_scale_"+itemID, "Scale All", fmt.Sprintf("%.0f%%", curScale*100.0), curScale*100.0, 25.0, 300.0, func(v float64) {
+				if ratio := (v / 100.0) / math.Max(curScale, 1e-3); math.Abs(ratio-1.0) > 1e-3 {
 					c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) {
 						h.LengthM = math.Max(0.05, h.LengthM*ratio)
 						h.WidthM = math.Max(0.05, h.WidthM*ratio)
 						h.HeightM = math.Max(0.05, h.HeightM*ratio)
 					})
 				}
-			}
-			return dims
+			})(gtx)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropCategoryHeader(gtx, th, nil, "Rotation (Euler XYZ)", true, nil)
@@ -537,135 +498,33 @@ func (p *IDEPropertyGridPanel) turbineCustomizerRows(th *theme.Theme, it hardwar
 		func(gtx layout.Context) layout.Dimensions {
 			return components.FlyoutCategoryHeader(gtx, th, nil, "General & Compression", true, nil)
 		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("turb_diam_" + itemID)
-			components.SetSliderNorm(fl, p.turbParams.DiameterM, 0.25, 3.50)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Diameter (m)", fmt.Sprintf("%.2f m", p.turbParams.DiameterM), fl)
-			if ch {
-				p.turbParams.DiameterM = components.SliderValue(fl, 0.25, 3.50)
-				commitCycle()
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("turb_bpr_" + itemID)
-			components.SetSliderNorm(fl, p.turbParams.BPR, 0.0, 12.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Bypass Ratio", fmt.Sprintf("%.2f", p.turbParams.BPR), fl)
-			if ch {
-				p.turbParams.BPR = components.SliderValue(fl, 0.0, 12.0)
-				commitCycle()
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("turb_lpc_" + itemID)
-			components.SetSliderNorm(fl, float64(p.turbParams.LPCStages), 1.0, 6.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "LPC Stages", fmt.Sprintf("%d", p.turbParams.LPCStages), fl)
-			if ch {
-				p.turbParams.LPCStages = int(math.Round(components.SliderValue(fl, 1.0, 6.0)))
-				commitCycle()
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("turb_hpc_" + itemID)
-			components.SetSliderNorm(fl, float64(p.turbParams.HPCStages), 1.0, 14.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "HPC Stages", fmt.Sprintf("%d", p.turbParams.HPCStages), fl)
-			if ch {
-				p.turbParams.HPCStages = int(math.Round(components.SliderValue(fl, 1.0, 14.0)))
-				commitCycle()
-			}
-			return d
-		},
+		p.flyoutSliderRow(th, "turb_diam_"+itemID, "Diameter (m)", fmt.Sprintf("%.2f m", p.turbParams.DiameterM), p.turbParams.DiameterM, 0.25, 3.50, func(v float64) { p.turbParams.DiameterM = v; commitCycle() }),
+		p.flyoutSliderRow(th, "turb_bpr_"+itemID, "Bypass Ratio", fmt.Sprintf("%.2f", p.turbParams.BPR), p.turbParams.BPR, 0.0, 12.0, func(v float64) { p.turbParams.BPR = v; commitCycle() }),
+		p.flyoutSliderRow(th, "turb_lpc_"+itemID, "LPC Stages", fmt.Sprintf("%d", p.turbParams.LPCStages), float64(p.turbParams.LPCStages), 1.0, 6.0, func(v float64) { p.turbParams.LPCStages = int(math.Round(v)); commitCycle() }),
+		p.flyoutSliderRow(th, "turb_hpc_"+itemID, "HPC Stages", fmt.Sprintf("%d", p.turbParams.HPCStages), float64(p.turbParams.HPCStages), 1.0, 14.0, func(v float64) { p.turbParams.HPCStages = int(math.Round(v)); commitCycle() }),
 		func(gtx layout.Context) layout.Dimensions {
 			return components.FlyoutCategoryHeader(gtx, th, nil, "Combustor & Turbine", true, nil)
 		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("turb_t4_" + itemID)
-			components.SetSliderNorm(fl, p.turbParams.CombustorTempK, 1050.0, 2250.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Combustor Temp (K)", fmt.Sprintf("%.0f K", p.turbParams.CombustorTempK), fl)
-			if ch {
-				p.turbParams.CombustorTempK = components.SliderValue(fl, 1050.0, 2250.0)
-				commitCycle()
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("turb_idle_" + itemID)
-			components.SetSliderNorm(fl, p.turbIdleThrottle, 0.10, 0.50)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Idle Throttle", fmt.Sprintf("%.2f", p.turbIdleThrottle), fl)
-			if ch {
-				p.turbIdleThrottle = components.SliderValue(fl, 0.10, 0.50)
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("turb_hpt_" + itemID)
-			components.SetSliderNorm(fl, p.turbHPTPR, 0.15, 0.60)
-			d, ch := components.FlyoutSliderRow(gtx, th, "HPT PR", fmt.Sprintf("%.2f", p.turbHPTPR), fl)
-			if ch {
-				p.turbHPTPR = components.SliderValue(fl, 0.15, 0.60)
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("turb_lpt_" + itemID)
-			components.SetSliderNorm(fl, p.turbLPTPR, 0.15, 0.65)
-			d, ch := components.FlyoutSliderRow(gtx, th, "LPT PR", fmt.Sprintf("%.2f", p.turbLPTPR), fl)
-			if ch {
-				p.turbLPTPR = components.SliderValue(fl, 0.15, 0.65)
-			}
-			return d
-		},
+		p.flyoutSliderRow(th, "turb_t4_"+itemID, "Combustor Temp (K)", fmt.Sprintf("%.0f K", p.turbParams.CombustorTempK), p.turbParams.CombustorTempK, 1050.0, 2250.0, func(v float64) { p.turbParams.CombustorTempK = v; commitCycle() }),
+		p.flyoutSliderRow(th, "turb_idle_"+itemID, "Idle Throttle", fmt.Sprintf("%.2f", p.turbIdleThrottle), p.turbIdleThrottle, 0.10, 0.50, func(v float64) { p.turbIdleThrottle = v }),
+		p.flyoutSliderRow(th, "turb_hpt_"+itemID, "HPT PR", fmt.Sprintf("%.2f", p.turbHPTPR), p.turbHPTPR, 0.15, 0.60, func(v float64) { p.turbHPTPR = v }),
+		p.flyoutSliderRow(th, "turb_lpt_"+itemID, "LPT PR", fmt.Sprintf("%.2f", p.turbLPTPR), p.turbLPTPR, 0.15, 0.65, func(v float64) { p.turbLPTPR = v }),
 		func(gtx layout.Context) layout.Dimensions {
 			return components.FlyoutCategoryHeader(gtx, th, nil, "Utility Drive & Afterburner", true, nil)
 		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("turb_hyd_" + itemID)
-			components.SetSliderNorm(fl, p.turbHydraulic, 0.0, 1.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Hydraulic", fmt.Sprintf("%.2f", p.turbHydraulic), fl)
-			if ch {
-				p.turbHydraulic = components.SliderValue(fl, 0.0, 1.0)
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("turb_alt_" + itemID)
-			components.SetSliderNorm(fl, p.turbAlternator, 0.0, 1.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "Alternator", fmt.Sprintf("%.2f", p.turbAlternator), fl)
-			if ch {
-				p.turbAlternator = components.SliderValue(fl, 0.0, 1.0)
-				c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) {
-					h.PowerGenKW = 20.0 + p.turbAlternator*120.0
-				})
-			}
-			return d
-		},
+		p.flyoutSliderRow(th, "turb_hyd_"+itemID, "Hydraulic", fmt.Sprintf("%.2f", p.turbHydraulic), p.turbHydraulic, 0.0, 1.0, func(v float64) { p.turbHydraulic = v }),
+		p.flyoutSliderRow(th, "turb_alt_"+itemID, "Alternator", fmt.Sprintf("%.2f", p.turbAlternator), p.turbAlternator, 0.0, 1.0, func(v float64) {
+			p.turbAlternator = v
+			c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) { h.PowerGenKW = 20.0 + p.turbAlternator*120.0 })
+		}),
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowToggle(gtx, th, "Afterburner Enable", p.turbParams.Afterburner, false, p.click("turb_ab_en_"+itemID), func() {
 				p.turbParams.Afterburner = !p.turbParams.Afterburner
 				commitCycle()
 			})
 		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("turb_ab_t7_" + itemID)
-			components.SetSliderNorm(fl, p.turbParams.ABTempK, 1550.0, 2400.0)
-			d, ch := components.FlyoutSliderRow(gtx, th, "AB Temp (K)", fmt.Sprintf("%.0f K", p.turbParams.ABTempK), fl)
-			if ch {
-				p.turbParams.ABTempK = components.SliderValue(fl, 1550.0, 2400.0)
-				commitCycle()
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			fl := p.slider("turb_ab_far_" + itemID)
-			components.SetSliderNorm(fl, p.turbABFAR, 0.020, 0.120)
-			d, ch := components.FlyoutSliderRow(gtx, th, "AB FAR", fmt.Sprintf("%.3f", p.turbABFAR), fl)
-			if ch {
-				p.turbABFAR = components.SliderValue(fl, 0.020, 0.120)
-			}
-			return d
-		},
+		p.flyoutSliderRow(th, "turb_ab_t7_"+itemID, "AB Temp (K)", fmt.Sprintf("%.0f K", p.turbParams.ABTempK), p.turbParams.ABTempK, 1550.0, 2400.0, func(v float64) { p.turbParams.ABTempK = v; commitCycle() }),
+		p.flyoutSliderRow(th, "turb_ab_far_"+itemID, "AB FAR", fmt.Sprintf("%.3f", p.turbABFAR), p.turbABFAR, 0.020, 0.120, func(v float64) { p.turbABFAR = v }),
 		func(gtx layout.Context) layout.Dimensions {
 			return components.FlyoutCategoryHeader(gtx, th, nil, "Live Cycle Output", true, nil)
 		},

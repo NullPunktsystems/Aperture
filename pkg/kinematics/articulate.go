@@ -18,15 +18,8 @@ func RotateMeshRodrigues(pm *mesh.PanelMesh, origin, axis math3d.Vec3, angleRad 
 	if axis.NormSq() == 0 || math.Abs(angleRad) == 0 {
 		return out
 	}
-	u := axis.Normalized()
-	s, c := math.Sincos(angleRad)
-	oneMinusC := 1.0 - c
 	for i, p := range out.Vertices {
-		r := p.Sub(origin)
-		rot := r.Scale(c).
-			Add(u.Cross(r).Scale(s)).
-			Add(u.Scale(u.Dot(r) * oneMinusC))
-		out.Vertices[i] = origin.Add(rot)
+		out.Vertices[i] = RotatePointRodrigues(p, origin, axis, angleRad)
 	}
 	recomputeFaceNormalsAndAreas(out)
 	return out

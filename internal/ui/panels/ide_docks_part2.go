@@ -103,88 +103,41 @@ func (p *IDEStructurePanel) layoutLayers(gtx layout.Context, th *theme.Theme) la
 
 func (p *IDEStructurePanel) layoutMoving(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	c := p.ctrl
-	components.SetSliderNorm(&p.slFlap, c.FlapDeg, 0, 40)
-	components.SetSliderNorm(&p.slAil, c.AileronDeg, -25, 25)
-	components.SetSliderNorm(&p.slElev, c.ElevatorDeg, -25, 25)
-	components.SetSliderNorm(&p.slRud, c.RudderDeg, -30, 30)
-	components.SetSliderNorm(&p.slBay, c.BayDoorDeg, 0, 95)
-	components.SetSliderNorm(&p.slGear, c.GearDeploy01*100, 0, 100)
-	components.SetSliderNorm(&p.slCanopy, c.CanopyDeg, 0, 48)
-	components.SetSliderNorm(&p.slTVC, c.TVCPitchDeg, -20, 20)
-
-	rows := []func(gtx layout.Context) layout.Dimensions{
-		func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.PropRowSlider(gtx, th, "Flaps", fmt.Sprintf("%.0f°", c.FlapDeg), false, &p.slFlap)
-			if ch {
-				c.FlapDeg = components.SliderValue(&p.slFlap, 0, 40)
-				c.RebuildScene()
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.PropRowSlider(gtx, th, "Ailerons", fmt.Sprintf("%+.0f°", c.AileronDeg), true, &p.slAil)
-			if ch {
-				c.AileronDeg = components.SliderValue(&p.slAil, -25, 25)
-				c.RebuildScene()
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.PropRowSlider(gtx, th, "Elevator", fmt.Sprintf("%+.0f°", c.ElevatorDeg), false, &p.slElev)
-			if ch {
-				c.ElevatorDeg = components.SliderValue(&p.slElev, -25, 25)
-				c.RebuildScene()
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.PropRowSlider(gtx, th, "Rudder", fmt.Sprintf("%+.0f°", c.RudderDeg), true, &p.slRud)
-			if ch {
-				c.RudderDeg = components.SliderValue(&p.slRud, -30, 30)
-				c.RebuildScene()
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.PropRowSlider(gtx, th, "Bay Doors", fmt.Sprintf("%.0f°", c.BayDoorDeg), false, &p.slBay)
-			if ch {
-				c.BayDoorDeg = components.SliderValue(&p.slBay, 0, 95)
-				c.RebuildScene()
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.PropRowSlider(gtx, th, "Gear", fmt.Sprintf("%.0f%%", c.GearDeploy01*100), true, &p.slGear)
-			if ch {
-				c.GearDeploy01 = components.SliderValue(&p.slGear, 0, 100) / 100.0
-				c.RebuildScene()
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.PropRowSlider(gtx, th, "Canopy", fmt.Sprintf("%.0f°", c.CanopyDeg), false, &p.slCanopy)
-			if ch {
-				c.CanopyDeg = components.SliderValue(&p.slCanopy, 0, 48)
-				c.RebuildScene()
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.PropRowSlider(gtx, th, "TVC Pitch", fmt.Sprintf("%+.0f°", c.TVCPitchDeg), true, &p.slTVC)
-			if ch {
-				c.TVCPitchDeg = components.SliderValue(&p.slTVC, -20, 20)
-				c.RebuildScene()
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			return components.PropRowText(gtx, th, "Delta CD0 / RCS", fmt.Sprintf("%+.4f / +%.1f dB", c.LiveKinDeltas.DeltaCD0, c.LiveKinDeltas.DeltaRCSdB), false)
-		},
+	type moveSpec struct {
+		lbl, val string
+		cur, lo, hi float64
+		even bool
+		sl   *widget.Float
+		set  func(float64)
 	}
-	rows = append(rows, BuildControlMixerRows(th, c, &p.mixerDeck)...)
-	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
-		return rows[i](gtx)
+	specs := []moveSpec{
+		{"Flaps", fmt.Sprintf("%.0f°", c.FlapDeg), c.FlapDeg, 0, 40, false, &p.slFlap, func(v float64) { c.FlapDeg = v }},
+		{"Ailerons", fmt.Sprintf("%+.0f°", c.AileronDeg), c.AileronDeg, -25, 25, true, &p.slAil, func(v float64) { c.AileronDeg = v }},
+		{"Elevator", fmt.Sprintf("%+.0f°", c.ElevatorDeg), c.ElevatorDeg, -25, 25, false, &p.slElev, func(v float64) { c.ElevatorDeg = v }},
+		{"Rudder", fmt.Sprintf("%+.0f°", c.RudderDeg), c.RudderDeg, -30, 30, true, &p.slRud, func(v float64) { c.RudderDeg = v }},
+		{"Bay Doors", fmt.Sprintf("%.0f°", c.BayDoorDeg), c.BayDoorDeg, 0, 95, false, &p.slBay, func(v float64) { c.BayDoorDeg = v }},
+		{"Gear", fmt.Sprintf("%.0f%%", c.GearDeploy01*100), c.GearDeploy01 * 100, 0, 100, true, &p.slGear, func(v float64) { c.GearDeploy01 = v / 100.0 }},
+		{"Canopy", fmt.Sprintf("%.0f°", c.CanopyDeg), c.CanopyDeg, 0, 48, false, &p.slCanopy, func(v float64) { c.CanopyDeg = v }},
+		{"TVC Pitch", fmt.Sprintf("%+.0f°", c.TVCPitchDeg), c.TVCPitchDeg, -20, 20, true, &p.slTVC, func(v float64) { c.TVCPitchDeg = v }},
+	}
+	rows := make([]func(gtx layout.Context) layout.Dimensions, 0, len(specs)+1)
+	for _, s := range specs {
+		sp := s
+		components.SetSliderNorm(sp.sl, sp.cur, sp.lo, sp.hi)
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			d, ch := components.PropRowSlider(gtx, th, sp.lbl, sp.val, sp.even, sp.sl)
+			if ch {
+				sp.set(components.SliderValue(sp.sl, sp.lo, sp.hi))
+				c.RebuildScene()
+			}
+			return d
+		})
+	}
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		return components.PropRowText(gtx, th, "Delta CD0 / RCS", fmt.Sprintf("%+.4f / +%.1f dB", c.LiveKinDeltas.DeltaCD0, c.LiveKinDeltas.DeltaRCSdB), false)
 	})
+	rows = append(rows, BuildControlMixerRows(th, c, &p.mixerDeck)...)
+	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions { return rows[i](gtx) })
 }
 
 func (p *IDEStructurePanel) layoutHistory(gtx layout.Context, th *theme.Theme) layout.Dimensions {
@@ -300,6 +253,18 @@ func (p *IDEPropertyGridPanel) slider(key string) *widget.Float {
 		p.sliders[key] = f
 	}
 	return f
+}
+
+func (p *IDEPropertyGridPanel) flyoutSliderRow(th *theme.Theme, key, label, valText string, cur, lo, hi float64, onChange func(float64)) func(gtx layout.Context) layout.Dimensions {
+	return func(gtx layout.Context) layout.Dimensions {
+		fl := p.slider(key)
+		components.SetSliderNorm(fl, cur, lo, hi)
+		d, ch := components.FlyoutSliderRow(gtx, th, label, valText, fl)
+		if ch && onChange != nil {
+			onChange(components.SliderValue(fl, lo, hi))
+		}
+		return d
+	}
 }
 
 func (p *IDEPropertyGridPanel) isCatExpanded(key string, def bool) bool {
@@ -510,61 +475,11 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 				})
 			}})
 			rows = append(rows,
-				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
-					fl := p.slider("wing_pitch_" + idTag)
-					components.SetSliderNorm(fl, resp.Pitch, -1.0, 1.0)
-					d, ch := components.FlyoutSliderRow(gtx, th, "Pitch Response", fmt.Sprintf("%+.2f", resp.Pitch), fl)
-					if ch {
-						next := resp
-						next.Pitch = components.SliderValue(fl, -1.0, 1.0)
-						p.ctrl.SetWingControlResponses(wi, next)
-					}
-					return d
-				}},
-				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
-					fl := p.slider("wing_roll_" + idTag)
-					components.SetSliderNorm(fl, resp.Roll, -1.0, 1.0)
-					d, ch := components.FlyoutSliderRow(gtx, th, "Roll Response", fmt.Sprintf("%+.2f", resp.Roll), fl)
-					if ch {
-						next := resp
-						next.Roll = components.SliderValue(fl, -1.0, 1.0)
-						p.ctrl.SetWingControlResponses(wi, next)
-					}
-					return d
-				}},
-				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
-					fl := p.slider("wing_yaw_" + idTag)
-					components.SetSliderNorm(fl, resp.Yaw, -1.0, 1.0)
-					d, ch := components.FlyoutSliderRow(gtx, th, "Yaw Response", fmt.Sprintf("%+.2f", resp.Yaw), fl)
-					if ch {
-						next := resp
-						next.Yaw = components.SliderValue(fl, -1.0, 1.0)
-						p.ctrl.SetWingControlResponses(wi, next)
-					}
-					return d
-				}},
-				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
-					fl := p.slider("wing_flap_" + idTag)
-					components.SetSliderNorm(fl, resp.Flap, 0.0, 1.0)
-					d, ch := components.FlyoutSliderRow(gtx, th, "Flap Response", fmt.Sprintf("%.2f", resp.Flap), fl)
-					if ch {
-						next := resp
-						next.Flap = components.SliderValue(fl, 0.0, 1.0)
-						p.ctrl.SetWingControlResponses(wi, next)
-					}
-					return d
-				}},
-				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
-					fl := p.slider("wing_airbrake_" + idTag)
-					components.SetSliderNorm(fl, resp.Airbrake, 0.0, 1.0)
-					d, ch := components.FlyoutSliderRow(gtx, th, "Airbrake Response", fmt.Sprintf("%.2f", resp.Airbrake), fl)
-					if ch {
-						next := resp
-						next.Airbrake = components.SliderValue(fl, 0.0, 1.0)
-						p.ctrl.SetWingControlResponses(wi, next)
-					}
-					return d
-				}},
+				gridRow{custom: p.flyoutSliderRow(th, "wing_pitch_"+idTag, "Pitch Response", fmt.Sprintf("%+.2f", resp.Pitch), resp.Pitch, -1, 1, func(v float64) { next := resp; next.Pitch = v; p.ctrl.SetWingControlResponses(wi, next) })},
+				gridRow{custom: p.flyoutSliderRow(th, "wing_roll_"+idTag, "Roll Response", fmt.Sprintf("%+.2f", resp.Roll), resp.Roll, -1, 1, func(v float64) { next := resp; next.Roll = v; p.ctrl.SetWingControlResponses(wi, next) })},
+				gridRow{custom: p.flyoutSliderRow(th, "wing_yaw_"+idTag, "Yaw Response", fmt.Sprintf("%+.2f", resp.Yaw), resp.Yaw, -1, 1, func(v float64) { next := resp; next.Yaw = v; p.ctrl.SetWingControlResponses(wi, next) })},
+				gridRow{custom: p.flyoutSliderRow(th, "wing_flap_"+idTag, "Flap Response", fmt.Sprintf("%.2f", resp.Flap), resp.Flap, 0, 1, func(v float64) { next := resp; next.Flap = v; p.ctrl.SetWingControlResponses(wi, next) })},
+				gridRow{custom: p.flyoutSliderRow(th, "wing_airbrake_"+idTag, "Airbrake Response", fmt.Sprintf("%.2f", resp.Airbrake), resp.Airbrake, 0, 1, func(v float64) { next := resp; next.Airbrake = v; p.ctrl.SetWingControlResponses(wi, next) })},
 			)
 		}
 
@@ -588,46 +503,10 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		rows = append(rows, gridRow{isCat: true, catK: bpKey, title: "3D Reference Blueprint", exp: bpExp})
 		if bpExp {
 			rows = append(rows,
-				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
-					fl := p.slider("bp_opacity")
-					components.SetSliderNorm(fl, float64(bp.Opacity), 0.05, 1.0)
-					d, ch := components.FlyoutSliderRow(gtx, th, "Opacity", fmt.Sprintf("%.0f%%", bp.Opacity*100), fl)
-					if ch {
-						bp.Opacity = float32(components.SliderValue(fl, 0.05, 1.0))
-						p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
-					}
-					return d
-				}},
-				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
-					fl := p.slider("bp_scale")
-					components.SetSliderNorm(fl, bp.ScaleM, 2.0, 60.0)
-					d, ch := components.FlyoutSliderRow(gtx, th, "Scale (m)", fmt.Sprintf("%.1f m", bp.ScaleM), fl)
-					if ch {
-						bp.ScaleM = components.SliderValue(fl, 2.0, 60.0)
-						p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
-					}
-					return d
-				}},
-				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
-					fl := p.slider("bp_pos_x")
-					components.SetSliderNorm(fl, bp.Origin.X, -20.0, 20.0)
-					d, ch := components.FlyoutSliderRow(gtx, th, "Plane X", fmt.Sprintf("%+.2f m", bp.Origin.X), fl)
-					if ch {
-						bp.Origin.X = components.SliderValue(fl, -20.0, 20.0)
-						p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
-					}
-					return d
-				}},
-				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
-					fl := p.slider("bp_pos_z")
-					components.SetSliderNorm(fl, bp.Origin.Z, -10.0, 10.0)
-					d, ch := components.FlyoutSliderRow(gtx, th, "Plane Z", fmt.Sprintf("%+.2f m", bp.Origin.Z), fl)
-					if ch {
-						bp.Origin.Z = components.SliderValue(fl, -10.0, 10.0)
-						p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
-					}
-					return d
-				}},
+				gridRow{custom: p.flyoutSliderRow(th, "bp_opacity", "Opacity", fmt.Sprintf("%.0f%%", bp.Opacity*100), float64(bp.Opacity), 0.05, 1.0, func(v float64) { bp.Opacity = float32(v); p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera) })},
+				gridRow{custom: p.flyoutSliderRow(th, "bp_scale", "Scale (m)", fmt.Sprintf("%.1f m", bp.ScaleM), bp.ScaleM, 2.0, 60.0, func(v float64) { bp.ScaleM = v; p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera) })},
+				gridRow{custom: p.flyoutSliderRow(th, "bp_pos_x", "Plane X", fmt.Sprintf("%+.2f m", bp.Origin.X), bp.Origin.X, -20.0, 20.0, func(v float64) { bp.Origin.X = v; p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera) })},
+				gridRow{custom: p.flyoutSliderRow(th, "bp_pos_z", "Plane Z", fmt.Sprintf("%+.2f m", bp.Origin.Z), bp.Origin.Z, -10.0, 10.0, func(v float64) { bp.Origin.Z = v; p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera) })},
 				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return components.CompactActionButton(gtx, th, p.click("bp_clear"), "Hide Blueprint Plane", false, color.NRGBA{}, func() {

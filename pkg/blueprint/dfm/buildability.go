@@ -63,10 +63,63 @@ func AircraftToBuildAssembly(m *model.AircraftModel, hw *hardware.HardwareLayout
 }
 
 // EvaluateBuildability runs physical buildability and structural attachment checks
-// by adapting the AircraftModel into Gongjang-core/pkg/blueprint/dfm.
+// by adapting the AircraftModel into Gongjang-core/pkg/blueprint/dfm and enriching
+// detached-wing blockers with concrete numeric fuselage-attachment coordinates.
 func EvaluateBuildability(m *model.AircraftModel, hw *hardware.HardwareLayout) BuildabilityReport {
 	assy := AircraftToBuildAssembly(m, hw)
-	return coredfm.EvaluateBuildability(assy)
+	rep := coredfm.EvaluateBuildability(assy)
+	if m == nil || len(m.Geometry.Fuselages) == 0 {
+		return rep
+	}
+	wingByID := make(map[string]model.WingSpec, len(m.Geometry.Wings))
+	for i, w := range m.Geometry.Wings {
+		id := w.ID
+		if id == "" {
+			id = fmt.Sprintf("wing_%d", i)
+		}
+		wingByID[id] = w
+	}
+	for i := range rep.Findings {
+		f := &rep.Findings[i]
+		w, ok := wingByID[f.PartNumber]
+		if !ok || strings.Contains(f.RemediationHint, "origin_cad_m[1] <=") {
+			continue
+		}
+		xMid := w.OriginCAD.X
+		if len(w.Sections) > 0 {
+			xMid += 0.5 * w.Sections[0].Chord
+		}
+		hwY := fuselageHalfWidthAtX(m.Geometry.Fuselages[0], xMid)
+		targetY := math.Max(0.0, hwY-0.05)
+		f.RemediationHint = fmt.Sprintf("Move %s root inboard so origin_cad_m[1] <= %.2fm (fuselage half-width %.2fm at X=%.2fm)", f.PartNumber, targetY, hwY, xMid)
+	}
+	return rep
+}
+
+func fuselageHalfWidthAtX(f model.FuselageSpec, x float64) float64 {
+	if len(f.Sections) == 0 {
+		return 0.5
+	}
+	relX := x - f.OriginCAD.X
+	if relX <= f.Sections[0].StationX {
+		return 0.5 * f.Sections[0].Width
+	}
+	last := f.Sections[len(f.Sections)-1]
+	if relX >= last.StationX {
+		return 0.5 * last.Width
+	}
+	for i := 1; i < len(f.Sections); i++ {
+		a, b := f.Sections[i-1], f.Sections[i]
+		if relX <= b.StationX {
+			dx := b.StationX - a.StationX
+			t := 0.0
+			if dx > 1e-9 {
+				t = (relX - a.StationX) / dx
+			}
+			return 0.5 * (a.Width + t*(b.Width-a.Width))
+		}
+	}
+	return 0.5 * last.Width
 }
 
 func fuselageBBox(f model.FuselageSpec) math3d.BBox3 {

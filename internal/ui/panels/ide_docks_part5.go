@@ -1,12 +1,11 @@
 package panels
 
 import (
-	"context"
 	"fmt"
+	"math"
+	"strings"
+
 	"gioui.org/layout"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
@@ -18,50 +17,41 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/plm"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/ide"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
 	"image"
-	"math"
-	"strings"
 )
 
 func (p *IDEPropertyGridPanel) layoutMaterial(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	liv := p.ctrl.ActiveLivery
 	activeID := ""
 	decalCount := 0
-	fusMat, wingMat, tailMat := "Default", "Default", "Default"
+	resolveMat := func(role string) string {
+		if liv == nil {
+			return "Default"
+		}
+		if id := liv.ComponentMaterials[role]; id != "" {
+			if mat, ok := materials.Lookup(id); ok {
+				return mat.Name
+			}
+			return id
+		}
+		return "Default"
+	}
 	if liv != nil {
 		activeID = liv.ID
 		decalCount = len(liv.Decals)
-		if id := liv.ComponentMaterials["fuselage"]; id != "" {
-			if mat, ok := materials.Lookup(id); ok {
-				fusMat = mat.Name
-			} else {
-				fusMat = id
-			}
-		}
-		if id := liv.ComponentMaterials["main_wing"]; id != "" {
-			if mat, ok := materials.Lookup(id); ok {
-				wingMat = mat.Name
-			} else {
-				wingMat = id
-			}
-		}
-		if id := liv.ComponentMaterials["vstab"]; id != "" {
-			if mat, ok := materials.Lookup(id); ok {
-				tailMat = mat.Name
-			} else {
-				tailMat = id
-			}
-		}
 	}
-
-	presets := manifest.Liveries()
+	fusMat, wingMat, tailMat := resolveMat("fuselage"), resolveMat("main_wing"), resolveMat("vstab")
 
 	var rows []func(gtx layout.Context) layout.Dimensions
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 		return components.PropCategoryHeader(gtx, th, nil, "Livery Schemes", true, nil)
 	})
-	for _, pr := range presets {
+	for _, pr := range manifest.Liveries() {
 		preset := pr
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 			return components.TreeRow(gtx, th, p.click("liv_"+preset.ID), 0, false, false, activeID == preset.ID, "LIV", preset.Label, "", func() {
@@ -74,19 +64,13 @@ func (p *IDEPropertyGridPanel) layoutMaterial(gtx layout.Context, th *theme.Them
 			return components.PropCategoryHeader(gtx, th, nil, "Component Materials (Click to Cycle)", true, nil)
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return components.TreeRow(gtx, th, p.click("mat_fus"), 0, false, false, false, "FUS", "Fuselage", shortComponentName(fusMat), func() {
-				p.ctrl.CycleComponentMaterial("fuselage")
-			})
+			return components.TreeRow(gtx, th, p.click("mat_fus"), 0, false, false, false, "FUS", "Fuselage", shortComponentName(fusMat), func() { p.ctrl.CycleComponentMaterial("fuselage") })
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return components.TreeRow(gtx, th, p.click("mat_wng"), 0, false, false, false, "WNG", "Main Wing", shortComponentName(wingMat), func() {
-				p.ctrl.CycleComponentMaterial("main_wing")
-			})
+			return components.TreeRow(gtx, th, p.click("mat_wng"), 0, false, false, false, "WNG", "Main Wing", shortComponentName(wingMat), func() { p.ctrl.CycleComponentMaterial("main_wing") })
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return components.TreeRow(gtx, th, p.click("mat_tail"), 0, false, false, false, "EMP", "Vertical Tail", shortComponentName(tailMat), func() {
-				p.ctrl.CycleComponentMaterial("vstab")
-			})
+			return components.TreeRow(gtx, th, p.click("mat_tail"), 0, false, false, false, "EMP", "Vertical Tail", shortComponentName(tailMat), func() { p.ctrl.CycleComponentMaterial("vstab") })
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropCategoryHeader(gtx, th, nil, fmt.Sprintf("Markings (%d)", decalCount), true, nil)
@@ -110,35 +94,27 @@ func (p *IDEPropertyGridPanel) layoutMaterial(gtx layout.Context, th *theme.Them
 			})
 		},
 	)
-
-	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
-		return rows[i](gtx)
-	})
+	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions { return rows[i](gtx) })
 }
 
 func (p *IDEPropertyGridPanel) layoutPhysics(gtx layout.Context, th *theme.Theme, m *model.AircraftModel) layout.Dimensions {
-	c := p.ctrl
-	a := c.LiveAero
-	pr := c.LiveProp
+	c, a, pr := p.ctrl, p.ctrl.LiveAero, p.ctrl.LiveProp
 	sm := 8.0
 	if a.CLAlpha > 0.2 {
 		sm = -a.CmAlpha / a.CLAlpha * 100.0
 	}
-	flutter := "N/A"
-	minMoS := "N/A"
+	flutter, minMoS := "N/A", "N/A"
 	if c.LiveStruct != nil {
 		flutter = th.FormatSpeed(c.LiveStruct.Flutter.FlutterSpeedMS)
 		minMoS = fmt.Sprintf("%.2f", c.LiveStruct.Sizing.MinOverallMoS)
 	}
-	rcsFront := "N/A"
-	bvrDelta := "N/A"
+	rcsFront, bvrDelta := "N/A", "N/A"
 	if c.LiveRadar != nil && c.LiveRadar.RCS != nil {
 		rcsFront = fmt.Sprintf("%.1f dBsm", c.LiveRadar.RCS.Frontal.MedianDBSM)
 		if len(c.LiveRadar.Engagements) > 0 {
 			bvrDelta = fmt.Sprintf("%+.1f km", c.LiveRadar.Engagements[0].FirstLookDeltaKm)
 		}
 	}
-
 	type kv struct {
 		cat   bool
 		label string
@@ -178,7 +154,6 @@ func (p *IDEPropertyGridPanel) layoutPhysics(gtx layout.Context, th *theme.Theme
 		{label: "Thermal Cool/Heat", val: fmt.Sprintf("%.0f / %.0f kW", c.LiveHWPack.CoolingCapKW, c.LiveHWPack.HeatRejectKW)},
 		{label: "Packaging Clashes", val: fmt.Sprintf("%d issues", len(c.LiveHWPack.Issues))},
 	}
-
 	evenIdx := 0
 	return p.list.Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
 		it := items[i]
@@ -193,27 +168,25 @@ func (p *IDEPropertyGridPanel) layoutPhysics(gtx layout.Context, th *theme.Theme
 }
 
 // ============================================================================
-// 4. IDEUtilityPanel (Bottom Dock: Problems/DFM | Console | Requirements | Telemetry | MCP)
+// 4. IDEUtilityPanel (Bottom Dock delegating chrome to Gongjang-core/pkg/ui/ide)
 // ============================================================================
 
-// IDEUtilityPanel implements the Bottom Dock utility console with Problems/DFM,
-// Console log, Requirements verification, Telemetry, MCP status, and AI Copilot & Bugs.
+// IDEUtilityPanel implements the Bottom Dock utility console backed by
+// Gongjang-core/pkg/ui/ide.BottomDrawer for Problems/DFM, Telemetry, Console,
+// Requirements, MCP status, and AI Copilot & Bugs.
 type IDEUtilityPanel struct {
-	ctrl              *app.Controller
-	activeTab         int // 0=Problems/DFM, 1=Console, 2=Requirements, 3=Telemetry, 4=MCP, 5=AI Copilot & Bugs
-	tabClicks         [6]widget.Clickable
-	btnRepair         widget.Clickable
-	btnTDP            widget.Clickable
-	btnClear          widget.Clickable
-	chkBuildHighlight widget.Clickable
-	copilotCard       *CopilotBugsCard
-	list              widget.List
+	ctrl        *app.Controller
+	drawer      *ide.BottomDrawer
+	copilotCard *CopilotBugsCard
 }
 
 // NewIDEUtilityPanel creates the Bottom Dock utility panel.
 func NewIDEUtilityPanel(ctrl *app.Controller) *IDEUtilityPanel {
+	d := ide.NewBottomDrawer()
+	d.Open = true
 	return &IDEUtilityPanel{
 		ctrl:        ctrl,
+		drawer:      d,
 		copilotCard: NewCopilotBugsCard(ctrl),
 	}
 }
@@ -223,112 +196,53 @@ func (p *IDEUtilityPanel) ID() dock.PanelID { return "ide_utility" }
 func (p *IDEUtilityPanel) Title() string { return "Utility Console" }
 
 func (p *IDEUtilityPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	p.list.Axis = layout.Vertical
-	totalDFM := len(p.ctrl.DFMFindings) + len(p.ctrl.LiveHWPack.Issues)
-	bugCnt := 0
-	if p.copilotCard != nil {
-		bugCnt = p.copilotCard.BugCount()
+	if p.drawer == nil {
+		p.drawer = ide.NewBottomDrawer()
+		p.drawer.Open = true
 	}
-	tabs := []string{fmt.Sprintf("DFM (%d)", totalDFM), "Console", "Req", "Telemetry", "MCP", fmt.Sprintf("AI Copilot (%d)", bugCnt)}
+	if p.copilotCard == nil {
+		p.copilotCard = NewCopilotBugsCard(p.ctrl)
+	}
+	p.drawer.Open = true
+	scale := gtx.Metric.PxPerDp
+	if scale <= 0 {
+		scale = 1
+	}
+	availDp := int(float32(gtx.Constraints.Max.Y)/scale) - 28
+	if availDp > 60 {
+		p.drawer.HeightDp = availDp
+		p.drawer.MaxHeightDp = max(availDp, 420)
+	}
 
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		// Unified 24dp flat IDE tab strip on the left + contextual actions on the right (never clips!)
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			h := gtx.Dp(unit.Dp(24))
-			w := gtx.Constraints.Max.X
-			paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
-
-			bgtx := gtx
-			bgtx.Constraints.Min = image.Pt(w, 0)
-			bgtx.Constraints.Max = image.Pt(w, h)
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(bgtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Dimensions{Size: image.Pt(0, h)}
-				}),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return components.DocTabBar(gtx, th, tabs, p.activeTab, p.tabClicks[:], func(idx int) {
-						p.activeTab = idx
-						p.ctrl.MarkDirty(app.DirtyLayout)
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						switch p.activeTab {
-						case 1:
-							return components.ToolButton(gtx, th, &p.btnClear, "Clear", false, func() {
-								p.ctrl.ClearConsole()
-							})
-						case 0:
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.ToolButton(gtx, th, &p.btnRepair, "Repair", false, func() {
-										if err := p.ctrl.AutoRepairDFM(); err != nil {
-											p.ctrl.LogConsole("DFM", "Auto-Repair error: %v", err)
-										} else {
-											p.ctrl.LogConsole("DFM", "Auto-Repair completed — release checks updated")
-										}
-									})
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.ToolButton(gtx, th, &p.btnTDP, "TDP", false, func() {
-										if path, err := p.ctrl.ExportTDPToTemp(); err != nil {
-											p.ctrl.LogConsole("TDP", "Export failed: %v", err)
-										} else {
-											p.ctrl.LogConsole("TDP", "Exported TDP package to %s", path)
-										}
-									})
-								}),
-							)
-						default:
-							return components.ToolButton(gtx, th, &p.btnTDP, "TDP", false, func() {
-								if path, err := p.ctrl.ExportTDPToTemp(); err != nil {
-									p.ctrl.LogConsole("TDP", "Export failed: %v", err)
-								} else {
-									p.ctrl.LogConsole("TDP", "Exported TDP package to %s", path)
-								}
-							})
-						}
-					})
-				}),
-			)
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
-			if p.activeTab == 5 {
-				if p.copilotCard == nil {
-					p.copilotCard = NewCopilotBugsCard(p.ctrl)
-				}
-				return p.copilotCard.Layout(gtx, th)
+	data := ide.DrawerData{
+		Problems:  p.buildProblems(),
+		Telemetry: p.buildTelemetry(th),
+		Logs:      p.buildLogs(),
+		ExtraTabs: []ide.DrawerCustomTab{
+			{Title: "Req", Layout: p.layoutRequirements},
+			{Title: "MCP", Layout: p.layoutMCP},
+			{Title: fmt.Sprintf("AI Copilot (%d)", p.copilotCard.BugCount()), Layout: p.copilotCard.Layout},
+		},
+		OnAutoFix: func(_ ide.ProblemItem) {
+			if err := p.ctrl.AutoRepairDFM(); err != nil {
+				p.ctrl.LogConsole("DFM", "Auto-Repair error: %v", err)
+			} else {
+				p.ctrl.LogConsole("DFM", "Auto-Repair completed — release checks updated")
 			}
-			return p.list.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
-				switch p.activeTab {
-				case 1:
-					return p.layoutConsole(gtx, th)
-				case 2:
-					return p.layoutRequirements(gtx, th)
-				case 3:
-					return p.layoutTelemetry(gtx, th)
-				case 4:
-					return p.layoutMCP(gtx, th)
-				default:
-					return p.layoutProblems(gtx, th)
-				}
-			})
-		}),
-	)
+		},
+		OnClearLogs: func() { p.ctrl.ClearConsole() },
+	}
+	return p.drawer.Layout(gtx, th, data)
 }
 
-func (p *IDEUtilityPanel) layoutProblems(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+func (p *IDEUtilityPanel) buildProblems() []ide.ProblemItem {
 	bRep := p.ctrl.BuildabilitySnapshot()
 	seen := make(map[string]struct{}, len(bRep.Findings)+len(p.ctrl.DFMFindings))
-	var rows [][]components.TableCell
+	var out []ide.ProblemItem
 	for _, f := range bRep.Findings {
-		tone := components.ToneCaution
 		sev := "WARN"
 		if f.Severity == dfm.SeverityBlock {
-			tone = components.ToneCritical
-			sev = "BLOCK"
+			sev = "BLOCKER"
 		}
 		part := f.PartNumber
 		if part == "" {
@@ -336,32 +250,18 @@ func (p *IDEUtilityPanel) layoutProblems(gtx layout.Context, th *theme.Theme) la
 		}
 		key := f.RuleID + "|" + part + "|" + f.Message
 		seen[key] = struct{}{}
-		rows = append(rows, []components.TableCell{
-			{Text: sev, IsBadge: true, Tone: tone},
-			{Text: f.RuleID},
-			{Text: part},
-			{Text: f.Message},
-		})
+		out = append(out, ide.ProblemItem{ID: key, Source: "DFM", Severity: sev, Code: f.RuleID, Target: part, Message: f.Message, Fixable: true, FixLabel: "Repair"})
 	}
 	for _, f := range p.ctrl.DFMFindings {
 		key := f.RuleID + "|" + f.PartName + "|" + f.Message
 		if _, dup := seen[key]; dup {
 			continue
 		}
-		tone := components.ToneCaution
-		sev := strings.ToUpper(strings.TrimSpace(f.Severity))
-		if strings.Contains(sev, "BLOCK") || strings.Contains(sev, "FAIL") {
-			tone = components.ToneCritical
-			sev = "BLOCK"
-		} else if sev == "" {
-			sev = "WARN"
+		sev := "WARN"
+		if s := strings.ToUpper(f.Severity); strings.Contains(s, "BLOCK") || strings.Contains(s, "FAIL") {
+			sev = "BLOCKER"
 		}
-		rows = append(rows, []components.TableCell{
-			{Text: sev, IsBadge: true, Tone: tone},
-			{Text: f.RuleID},
-			{Text: f.PartName},
-			{Text: f.Message},
-		})
+		out = append(out, ide.ProblemItem{ID: key, Source: "DFM", Severity: sev, Code: f.RuleID, Target: f.PartName, Message: f.Message, Fixable: true, FixLabel: "Repair"})
 	}
 	for _, iss := range p.ctrl.LiveHWPack.Issues {
 		comp := iss.ItemID
@@ -369,56 +269,41 @@ func (p *IDEUtilityPanel) layoutProblems(gtx layout.Context, th *theme.Theme) la
 			comp = "Aircraft"
 		}
 		if iss.OtherItemID != "" {
-			comp = comp + " / " + iss.OtherItemID
+			comp += " / " + iss.OtherItemID
 		}
-		rows = append(rows, []components.TableCell{
-			{Text: "BLOCK", IsBadge: true, Tone: components.ToneCritical},
-			{Text: "HW-" + string(iss.Kind)},
-			{Text: comp},
-			{Text: iss.Message},
-		})
+		out = append(out, ide.ProblemItem{ID: "hw_" + comp + "_" + string(iss.Kind), Source: "HW", Severity: "BLOCKER", Code: "HW-" + string(iss.Kind), Target: comp, Message: iss.Message})
 	}
-	if len(rows) == 0 {
-		rows = append(rows, []components.TableCell{
-			{Text: "PASS", IsBadge: true, Tone: components.ToneNeutral},
-			{Text: "DFM-000"},
-			{Text: p.ctrl.ActiveAircraftShortName()},
-			{Text: "Zero manufacturability blockers — ready for TDP release"},
-		})
-	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return LayoutBuildabilityBanner(gtx, th, p.ctrl, &p.chkBuildHighlight)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.DenseGridTable(gtx, th,
-				[]string{"Severity", "Code", "Component", "Detail"},
-				[]float32{0.15, 0.16, 0.21, 0.48}, rows)
-		}),
-	)
+	return out
 }
 
-func (p *IDEUtilityPanel) layoutConsole(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+func (p *IDEUtilityPanel) buildTelemetry(th *theme.Theme) []ide.TelemetryItem {
+	lt := p.ctrl.LatestTelem
+	out := []ide.TelemetryItem{
+		{Category: "6-DOF Trim", Label: "Airspeed / Mach", Value: fmt.Sprintf("%s (M %.2f)", th.FormatSpeed(lt.Vtas), lt.Mach)},
+		{Category: "Body Axes", Label: "Alpha / Beta", Value: fmt.Sprintf("%.2f° / %.2f°", lt.Alpha*180/math.Pi, lt.Beta*180/math.Pi)},
+		{Category: "Normal Accel", Label: "Load Factor Nz", Value: fmt.Sprintf("%.2f g", lt.Nz)},
+		{Category: "Bode Loop", Label: "FBW Margins", Value: fmt.Sprintf("PM %.1f° · GM %.1f dB", p.ctrl.LiveFlight.Margins.PhaseMarginDeg, p.ctrl.LiveFlight.Margins.GainMarginDB)},
+	}
+	if p.ctrl.LiveFlight.HQ != nil {
+		for _, md := range p.ctrl.LiveFlight.HQ.Modes {
+			out = append(out, ide.TelemetryItem{
+				Category: fmt.Sprintf("Level %d", md.Level),
+				Label:    "Mode: " + md.Name,
+				Value:    fmt.Sprintf("ωn=%.2f rad/s · ζ=%.2f", md.OmegaN, md.Zeta),
+			})
+		}
+	}
+	return out
+}
+
+func (p *IDEUtilityPanel) buildLogs() []ide.LogEntry {
 	entries := p.ctrl.ConsoleSnapshot()
-	var rows [][]components.TableCell
-	for i := len(entries) - 1; i >= 0 && len(rows) < 40; i-- {
+	out := make([]ide.LogEntry, 0, min(40, len(entries)))
+	for i := len(entries) - 1; i >= 0 && len(out) < 40; i-- {
 		e := entries[i]
-		rows = append(rows, []components.TableCell{
-			{Text: e.Time.Format("15:04:05")},
-			{Text: e.Source, IsBadge: true, Tone: components.ToneAccent},
-			{Text: e.Message},
-		})
+		out = append(out, ide.LogEntry{Timestamp: e.Time.Format("15:04:05"), Source: e.Source, Level: "INFO", Message: e.Message})
 	}
-	if len(rows) == 0 {
-		rows = append(rows, []components.TableCell{
-			{Text: "--:--:--"},
-			{Text: "SYS", IsBadge: true, Tone: components.ToneNeutral},
-			{Text: "Console cleared"},
-		})
-	}
-	return components.DenseGridTable(gtx, th,
-		[]string{"Time", "Source", "Message"},
-		[]float32{0.12, 0.12, 0.76}, rows)
+	return out
 }
 
 func (p *IDEUtilityPanel) layoutRequirements(gtx layout.Context, th *theme.Theme) layout.Dimensions {
@@ -429,43 +314,17 @@ func (p *IDEUtilityPanel) layoutRequirements(gtx layout.Context, th *theme.Theme
 		if r.Status == plm.StatusPass {
 			tone = components.ToneNeutral
 		}
-		actualStr := fmt.Sprintf("%.2f %s", r.Actual, r.Requirement.Unit)
-		if !r.HasActual {
-			actualStr = "N/A"
+		actualStr := "N/A"
+		if r.HasActual {
+			actualStr = fmt.Sprintf("%.2f %s", r.Actual, r.Requirement.Unit)
 		}
 		rows = append(rows, []components.TableCell{
-			{Text: r.Requirement.ID},
-			{Text: r.Requirement.Title},
+			{Text: r.Requirement.ID}, {Text: r.Requirement.Title},
 			{Text: fmt.Sprintf("%s %.2f %s", r.Requirement.Op, r.Requirement.Target, r.Requirement.Unit)},
-			{Text: actualStr},
-			{Text: r.Status, IsBadge: true, Tone: tone},
+			{Text: actualStr}, {Text: r.Status, IsBadge: true, Tone: tone},
 		})
 	}
-	return components.DenseGridTable(gtx, th,
-		[]string{"ID", "Requirement", "Target", "Actual", "Status"},
-		[]float32{0.12, 0.36, 0.20, 0.18, 0.14}, rows)
-}
-
-func (p *IDEUtilityPanel) layoutTelemetry(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	lt := p.ctrl.LatestTelem
-	rows := [][]components.TableCell{
-		{{Text: "Airspeed / Mach"}, {Text: fmt.Sprintf("%s (M %.2f)", th.FormatSpeed(lt.Vtas), lt.Mach)}, {Text: "6-DOF Trim"}},
-		{{Text: "Alpha / Beta"}, {Text: fmt.Sprintf("%.2f° / %.2f°", lt.Alpha*180/math.Pi, lt.Beta*180/math.Pi)}, {Text: "Body Axes"}},
-		{{Text: "Load Factor Nz"}, {Text: fmt.Sprintf("%.2f g", lt.Nz)}, {Text: "Normal Accel"}},
-		{{Text: "FBW Margins"}, {Text: fmt.Sprintf("PM %.1f° · GM %.1f dB", p.ctrl.LiveFlight.Margins.PhaseMarginDeg, p.ctrl.LiveFlight.Margins.GainMarginDB)}, {Text: "Bode Loop"}},
-	}
-	if p.ctrl.LiveFlight.HQ != nil {
-		for _, md := range p.ctrl.LiveFlight.HQ.Modes {
-			rows = append(rows, []components.TableCell{
-				{Text: "Mode: " + md.Name},
-				{Text: fmt.Sprintf("ωn=%.2f rad/s · ζ=%.2f", md.OmegaN, md.Zeta)},
-				{Text: fmt.Sprintf("Level %d", md.Level)},
-			})
-		}
-	}
-	return components.DenseGridTable(gtx, th,
-		[]string{"Channel / Mode", "Live Value", "Category"},
-		[]float32{0.28, 0.44, 0.28}, rows)
+	return components.DenseGridTable(gtx, th, []string{"ID", "Requirement", "Target", "Actual", "Status"}, []float32{0.12, 0.36, 0.20, 0.18, 0.14}, rows)
 }
 
 func (p *IDEUtilityPanel) layoutMCP(gtx layout.Context, th *theme.Theme) layout.Dimensions {
@@ -480,13 +339,11 @@ func (p *IDEUtilityPanel) layoutMCP(gtx layout.Context, th *theme.Theme) layout.
 		}
 	}
 	rows := [][]components.TableCell{
-		{{Text: "MCP Tool Bridge"}, {Text: "84/84 LIVE", IsBadge: true, Tone: components.ToneNeutral}, {Text: "IPC Socket: " + sock}},
+		{{Text: "MCP Tool Bridge"}, {Text: "109/109 LIVE", IsBadge: true, Tone: components.ToneNeutral}, {Text: "IPC Socket: " + sock}},
 		{{Text: "Sync Server"}, {Text: "CONNECTED", IsBadge: true, Tone: components.ToneAccent}, {Text: fmt.Sprintf("%s (%d online)", p.ctrl.ServerLabel, p.ctrl.OnlineUsers)}},
 		{{Text: "AI Ghost Proposals"}, {Text: fmt.Sprintf("%d PENDING", pending), IsBadge: true, Tone: components.ToneNeutral}, {Text: "Use Tools -> AI Sweep-Opt Proposal to stage a 3D ghost diff"}},
 	}
-	return components.DenseGridTable(gtx, th,
-		[]string{"Subsystem", "Status", "Detail"},
-		[]float32{0.22, 0.18, 0.60}, rows)
+	return components.DenseGridTable(gtx, th, []string{"Subsystem", "Status", "Detail"}, []float32{0.22, 0.18, 0.60}, rows)
 }
 
 func drawThinScrollbar(gtx layout.Context, th *theme.Theme, list *widget.List, total int, dims layout.Dimensions) {
@@ -496,14 +353,10 @@ func drawThinScrollbar(gtx layout.Context, th *theme.Theme, list *widget.List, t
 	trackH := dims.Size.Y
 	visFrac := float32(max(1, list.Position.Count)) / float32(total)
 	thumbH := max(gtx.Dp(unit.Dp(18)), int(float32(trackH)*visFrac))
-	topFrac := float32(list.Position.First) / float32(max(1, total-list.Position.Count))
-	if topFrac > 1 {
-		topFrac = 1
-	}
+	topFrac := min(float32(1), float32(list.Position.First)/float32(max(1, total-list.Position.Count)))
 	thumbY := int(float32(trackH-thumbH) * topFrac)
 	sbW := gtx.Dp(unit.Dp(4))
-	sbRect := image.Rect(dims.Size.X-sbW-1, thumbY, dims.Size.X-1, thumbY+thumbH)
-	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect(sbRect).Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect(image.Rect(dims.Size.X-sbW-1, thumbY, dims.Size.X-1, thumbY+thumbH)).Op())
 }
 
 func clampF64(v, lo, hi float64) float64 {
@@ -555,6 +408,3 @@ func hwPackagingStatus(id string, pack hardware.PackagingReport) string {
 	}
 	return "OK"
 }
-
-// Ensure context import is used when Solve Now is triggered from panels if needed.
-var _ = context.Background

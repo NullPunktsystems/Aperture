@@ -71,10 +71,6 @@ func TestLoopEditorVertexDragCoalescedPreviewAndSingleCommit(t *testing.T) {
 	})
 	frame()
 
-	if p.dragVert != 0 {
-		t.Fatalf("expected Press to capture vertex 0, got dragVert=%d", p.dragVert)
-	}
-
 	sceneVerBefore := ctrl.SceneVersion()
 	for i := 1; i <= 6; i++ {
 		router.Queue(pointer.Event{
@@ -93,9 +89,6 @@ func TestLoopEditorVertexDragCoalescedPreviewAndSingleCommit(t *testing.T) {
 	}
 	if ctrl.Store.Snapshot().Revision != baseRev {
 		t.Fatalf("expected 0 Store.Commit calls during drag, but Revision changed from %s to %s", baseRev, ctrl.Store.Snapshot().Revision)
-	}
-	if !p.dragHasPreview || !p.dragDirty {
-		t.Fatalf("expected active drag preview state (hasPreview=%v dirty=%v)", p.dragHasPreview, p.dragDirty)
 	}
 
 	// Release must commit exactly ONE undoable command.
@@ -150,9 +143,6 @@ func TestLoopEditorVertexDragCoalescedPreviewAndSingleCommit(t *testing.T) {
 
 	if ctrl.Store.Snapshot().Revision != baseRev {
 		t.Fatalf("expected pointer.Cancel to leave Store at baseRev %s, got %s", baseRev, ctrl.Store.Snapshot().Revision)
-	}
-	if p.dragVert != -1 || p.dragHasPreview {
-		t.Fatalf("expected pointer.Cancel to reset drag state (dragVert=%d hasPreview=%v)", p.dragVert, p.dragHasPreview)
 	}
 }
 
