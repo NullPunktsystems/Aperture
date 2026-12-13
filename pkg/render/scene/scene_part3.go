@@ -313,18 +313,10 @@ func appendMixedOpenClosedFuselage(
 	}
 
 	if !spanOpen[0] {
-		if f.OpenNose {
-			appendFuselageEndShroud(mb, f, f.Sections[0], nSeg, false, compID, panelID)
-		} else {
-			appendClosedCap(mb, f, f.Sections[0], nSeg, false, compID, panelID)
-		}
+		appendFuselageEndCap(mb, f, f.Sections[0], nSeg, false, f.EffectiveFrontCapType(), compID, panelID)
 	}
 	if !spanOpen[n-2] {
-		if f.OpenAft {
-			appendFuselageEndShroud(mb, f, f.Sections[n-1], nSeg, true, compID, panelID)
-		} else {
-			appendClosedCap(mb, f, f.Sections[n-1], nSeg, true, compID, panelID)
-		}
+		appendFuselageEndCap(mb, f, f.Sections[n-1], nSeg, true, f.EffectiveRearCapType(), compID, panelID)
 	}
 }
 
@@ -378,11 +370,118 @@ func appendClosedCap(
 	*panelID++
 }
 
+func appendFuselageEndCap(
+	mb *MeshBuffer,
+	f model.FuselageSpec,
+	s model.FuselageSection,
+	nSeg int,
+	isAft bool,
+	capType string,
+	compID uint32,
+	panelID *uint32,
+) {
+	switch capType {
+	case model.FuselageCapOpen:
+		appendFuselageEndShroud(mb, f, s, nSeg, isAft, compID, panelID)
+	case model.FuselageCapPoint, model.FuselageCapRound, model.FuselageCapOgive:
+		var capLen float64
+		if isAft {
+			capLen = f.EffectiveRearCapLenM()
+		} else {
+			capLen = f.EffectiveFrontCapLenM()
+		}
+		if capLen > 1e-6 && model.FuselageSectionMaxRadius(s) > 1e-4 {
+			appendFuselageProfileCap(mb, f, s, nSeg, isAft, capType, capLen, compID, panelID)
+			return
+		}
+		appendClosedCap(mb, f, s, nSeg, isAft, compID, panelID)
+	default:
+		appendClosedCap(mb, f, s, nSeg, isAft, compID, panelID)
+	}
+}
+
+func appendFuselageProfileCap(
+	mb *MeshBuffer,
+	f model.FuselageSpec,
+	s model.FuselageSection,
+	nSeg int,
+	isAft bool,
+	capType string,
+	capLenM float64,
+	compID uint32,
+	panelID *uint32,
+) {
+	ts := model.FuselageCapSampleTs(capType)
+	if nSeg < 3 || len(ts) == 0 || capLenM <= 1e-6 {
+		return
+	}
+	rMax := model.FuselageSectionMaxRadius(s)
+	if rMax <= 1e-4 {
+		return
+	}
+	lOverR := capLenM / rMax
+	baseYZ := evalClosedSectionYZ(s, nSeg, fuselageHasContour(f))
+	poleLocalY, poleLocalZ := model.FuselageSectionLocalCenterYZ(s)
+	baseX := f.OriginCAD.X + s.StationX
+	baseY := f.OriginCAD.Y
+	baseZ := f.OriginCAD.Z + s.CenterZ
+
+	prev := make([]math3d.Vec3, nSeg)
+	for k := 0; k < nSeg; k++ {
+		prev[k] = math3d.Vec3{
+			X: baseX,
+			Y: baseY + baseYZ[k][0],
+			Z: baseZ + baseYZ[k][1],
+		}
+	}
+	cur := make([]math3d.Vec3, nSeg)
+
+	for _, t := range ts {
+		capSec := model.BuildFuselageCapSection(s, capType, capLenM, isAft, t)
+		x := f.OriginCAD.X + capSec.StationX
+		scale := model.FuselageCapProfileScale(capType, t, lOverR)
+		if t >= 1.0-1e-9 || scale <= 1e-6 {
+			pole := math3d.Vec3{
+				X: x,
+				Y: baseY + poleLocalY,
+				Z: baseZ + poleLocalZ,
+			}
+			pid := *panelID
+			for k := 0; k < nSeg; k++ {
+				kn := (k + 1) % nSeg
+				if isAft {
+					appendTri(mb, prev[k], prev[kn], pole, compID, pid)
+				} else {
+					appendTri(mb, pole, prev[kn], prev[k], compID, pid)
+				}
+			}
+			*panelID++
+			return
+		}
+		for k := 0; k < nSeg; k++ {
+			cur[k] = math3d.Vec3{
+				X: x,
+				Y: baseY + poleLocalY + scale*(baseYZ[k][0]-poleLocalY),
+				Z: baseZ + poleLocalZ + scale*(baseYZ[k][1]-poleLocalZ),
+			}
+		}
+		for k := 0; k < nSeg; k++ {
+			kn := (k + 1) % nSeg
+			if isAft {
+				appendQuad(mb, prev[k], prev[kn], cur[kn], cur[k], compID, panelID)
+			} else {
+				appendQuad(mb, cur[k], cur[kn], prev[kn], prev[k], compID, panelID)
+			}
+		}
+		prev, cur = cur, prev
+	}
+}
+
 func closedBayParams(f model.FuselageSpec, bayIdx int) []float64 {
 	subs := baySubdivisions(f, f.Sections[bayIdx], f.Sections[bayIdx+1], bayIdx)
 	ts := make([]float64, 0, subs+2)
-	addStartGuard := bayIdx == 0 && f.OpenNose
-	addEndGuard := bayIdx == len(f.Sections)-2 && f.OpenAft
+	addStartGuard := bayIdx == 0 && f.EffectiveFrontCapType() == model.FuselageCapOpen
+	addEndGuard := bayIdx == len(f.Sections)-2 && f.EffectiveRearCapType() == model.FuselageCapOpen
 	if addStartGuard && 0.015 < 1.0/float64(subs) {
 		ts = append(ts, 0.015)
 	}

@@ -208,7 +208,7 @@ func (p *ViewportPanel) previewGizmoDrag() {
 		return
 	}
 
-	qVal := QuantizeGizmoDelta(p.gizmoAccumM, p.gizmoMode, p.ctrl.SnapMode, p.ctrl.EffectiveAngleSnapDeg())
+	qVal := QuantizeGizmoDelta(p.gizmoAccumM, p.gizmoMode, p.effectiveGizmoSnap(p.gizmoMode), p.ctrl.EffectiveAngleSnapDeg())
 	if p.gizmoHasLastQVal && qVal == p.gizmoLastQVal {
 		return
 	}
@@ -315,7 +315,7 @@ func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 	comp := p.gizmoComp
 	hwID := p.gizmoHWID
 	mode := p.gizmoMode
-	qVal := QuantizeGizmoDelta(p.gizmoAccumM, mode, p.ctrl.SnapMode, p.ctrl.EffectiveAngleSnapDeg())
+	qVal := QuantizeGizmoDelta(p.gizmoAccumM, mode, p.effectiveGizmoSnap(mode), p.ctrl.EffectiveAngleSnapDeg())
 	qVec := math3d.Vec3{
 		X: QuantizeGizmoDelta(p.gizmoAccumVec.X, "move", p.ctrl.SnapMode),
 		Y: QuantizeGizmoDelta(p.gizmoAccumVec.Y, "move", p.ctrl.SnapMode),
@@ -339,6 +339,8 @@ func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 	altSym := p.gizmoAltSymmetric
 	p.gizmoAxis = -1
 	p.gizmoAltSymmetric = false
+	p.gizmoFreeRotate = false
+	p.gizmoShiftKeyHeld = false
 	p.gizmoComp = 0
 	p.gizmoHWID = ""
 	p.gizmoAccumM = 0
@@ -673,6 +675,28 @@ func (p *ViewportPanel) SimulateGizmoDrag(axis int, deltaM float64, commit bool)
 
 func (p *ViewportPanel) applyGizmoDrag(axis int, deltaM float64) {
 	p.SimulateGizmoDrag(axis, deltaM, true)
+}
+
+func (p *ViewportPanel) gizmoReadoutLabel(origin math3d.Vec3) string {
+	if p != nil && p.gizmoAxis >= 0 && p.gizmoMode == "rotate" {
+		qVal := QuantizeGizmoDelta(p.gizmoAccumM, "rotate", p.effectiveGizmoSnap("rotate"), p.ctrl.EffectiveAngleSnapDeg())
+		axisName := gizmoAxisLabel(p.gizmoAxis)
+		if p.gizmoFreeRotate {
+			return fmt.Sprintf("ROT %s %+.1f° FREE", axisName, qVal)
+		}
+		return fmt.Sprintf("ROT %s %+.1f°", axisName, qVal)
+	}
+	return fmt.Sprintf("PIVOT %.2f, %.2f, %.2f m", origin.X, origin.Y, origin.Z)
+}
+
+func (p *ViewportPanel) gizmoSnapLabel() string {
+	if p != nil && p.gizmoAxis >= 0 && p.gizmoMode == "rotate" && p.gizmoFreeRotate {
+		return "FREE"
+	}
+	if p == nil || p.ctrl == nil {
+		return "SNAP 5°"
+	}
+	return fmt.Sprintf("SNAP %.0f°", p.ctrl.EffectiveAngleSnapDeg())
 }
 
 func toolBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, fn func()) layout.FlexChild {

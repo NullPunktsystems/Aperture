@@ -144,6 +144,8 @@ type ViewportPanel struct {
 	gizmoHWID         string
 	gizmoMode         string // "move" | "scale" | "rotate"
 	gizmoAltSymmetric bool   // Alt held during scale drag for symmetric center-scale
+	gizmoFreeRotate   bool   // Shift held during rotate drag to bypass angle snap
+	gizmoShiftKeyHeld bool   // Live Shift key state tracked during active rotate drag
 	gizmoDragOrigin   math3d.Vec3
 	gizmoDragBasis    [3]math3d.Vec3
 	gizmoPlaneStart   math3d.Vec3

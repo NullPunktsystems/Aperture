@@ -167,9 +167,11 @@ type IDEPropertyGridPanel struct {
 	tabClicks [5]widget.Clickable
 	list      widget.List
 
-	catExpanded map[string]bool
-	clicks      map[string]*widget.Clickable
-	sliders     map[string]*widget.Float
+	catExpanded    map[string]bool
+	clicks         map[string]*widget.Clickable
+	sliders        map[string]*widget.Float
+	frontCapClicks [5]widget.Clickable
+	rearCapClicks  [5]widget.Clickable
 
 	// Airfoil tab state
 	afThickPct  float64
@@ -369,6 +371,14 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		rows = append(rows, gridRow{isCat: true, catK: fsKey, title: "Scale & Dimensions", exp: fsExp})
 		if fsExp {
 			for _, fn := range p.fuselageScaleRows(th, m, fIdx) {
+				rows = append(rows, gridRow{custom: fn})
+			}
+		}
+		capKey := "fus_end_caps"
+		capExp := p.isCatExpanded(capKey, true)
+		rows = append(rows, gridRow{isCat: true, catK: capKey, title: "End Caps", exp: capExp})
+		if capExp {
+			for _, fn := range p.fuselageEndCapRows(th, m, fIdx) {
 				rows = append(rows, gridRow{custom: fn})
 			}
 		}

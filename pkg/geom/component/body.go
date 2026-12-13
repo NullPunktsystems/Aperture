@@ -40,11 +40,15 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 		return nil, fmt.Errorf("component: fuselage %q requires at least 2 sections", spec.ID)
 	}
 	if !isFinite(spec.OriginCAD.X) || !isFinite(spec.OriginCAD.Y) || !isFinite(spec.OriginCAD.Z) ||
-		!isFinite(spec.OpenArcStartDeg) || !isFinite(spec.OpenArcEndDeg) || !isFinite(spec.ShellThicknessM) {
+		!isFinite(spec.OpenArcStartDeg) || !isFinite(spec.OpenArcEndDeg) || !isFinite(spec.ShellThicknessM) ||
+		!isFinite(spec.FrontCapLenM) || !isFinite(spec.RearCapLenM) {
 		return nil, fmt.Errorf("component: fuselage %q has non-finite parameter", spec.ID)
 	}
 	if spec.ShellThicknessM < 0 {
 		return nil, fmt.Errorf("component: fuselage %q shell_thickness_m must be >= 0 (got %g)", spec.ID, spec.ShellThicknessM)
+	}
+	if spec.FrontCapLenM < 0 || spec.RearCapLenM < 0 {
+		return nil, fmt.Errorf("component: fuselage %q cap lengths must be >= 0 (got front=%g, rear=%g)", spec.ID, spec.FrontCapLenM, spec.RearCapLenM)
 	}
 	for i, sec := range spec.Sections {
 		if !isFinite(sec.StationX) || !isFinite(sec.CenterZ) || !isFinite(sec.Width) ||
@@ -72,6 +76,7 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 	}
 
 	sections := resampleFuselageSections(spec.Sections)
+	sections = applyFuselageEndCapSections(spec, sections)
 	anyOpen := spec.OpenLoop
 	openMidDeg := 270.0
 	for _, sec := range sections {
@@ -393,6 +398,51 @@ func signPow(x, p float64) float64 {
 	return math.Pow(x, p)
 }
 
+func applySectionTransformYZBody(sec model.FuselageSection, y, z float64) (float64, float64) {
+	if sec.RotateDeg != 0 {
+		rad := sec.RotateDeg * math.Pi / 180.0
+		cr, sr := math.Cos(rad), math.Sin(rad)
+		y, z = y*cr-z*sr, y*sr+z*cr
+	}
+	return y + sec.OffsetY, z
+}
+
+func applyFuselageEndCapSections(spec model.FuselageSpec, sections []model.FuselageSection) []model.FuselageSection {
+	if len(sections) == 0 || spec.OpenLoop {
+		return sections
+	}
+	firstSec := sections[0]
+	lastSec := sections[len(sections)-1]
+
+	frontCap := spec.EffectiveFrontCapType()
+	frontLen := spec.EffectiveFrontCapLenM()
+	var frontTs []float64
+	if !firstSec.OpenLoop && model.FuselageCapHasLength(frontCap) && frontLen > 1e-6 && model.FuselageSectionMaxRadius(firstSec) > 1e-4 {
+		frontTs = model.FuselageCapSampleTs(frontCap)
+	}
+
+	rearCap := spec.EffectiveRearCapType()
+	rearLen := spec.EffectiveRearCapLenM()
+	var rearTs []float64
+	if !lastSec.OpenLoop && model.FuselageCapHasLength(rearCap) && rearLen > 1e-6 && model.FuselageSectionMaxRadius(lastSec) > 1e-4 {
+		rearTs = model.FuselageCapSampleTs(rearCap)
+	}
+
+	if len(frontTs) == 0 && len(rearTs) == 0 {
+		return sections
+	}
+
+	out := make([]model.FuselageSection, 0, len(frontTs)+len(sections)+len(rearTs))
+	for k := len(frontTs) - 1; k >= 0; k-- {
+		out = append(out, model.BuildFuselageCapSection(firstSec, frontCap, frontLen, false, frontTs[k]))
+	}
+	out = append(out, sections...)
+	for _, t := range rearTs {
+		out = append(out, model.BuildFuselageCapSection(lastSec, rearCap, rearLen, true, t))
+	}
+	return out
+}
+
 // evalFuselageCrossSectionPoint evaluates a single Y-Z ring point for freeform
 // ContourYZ, ellipse, superellipse, point, or stealth chine cross-sections.
 func evalFuselageCrossSectionPoint(sec model.FuselageSection, theta float64) (y, z float64) {
@@ -401,12 +451,13 @@ func evalFuselageCrossSectionPoint(sec model.FuselageSection, theta float64) (y,
 		if u < 0 {
 			u += 1.0
 		}
-		return sampleContourYZ(sec.ContourYZ, u, true)
+		y, z = sampleContourYZ(sec.ContourYZ, u, true)
+		return applySectionTransformYZBody(sec, y, z)
 	}
 	a := 0.5 * sec.Width
 	b := 0.5 * sec.Height
 	if sec.Shape == "point" || a <= 1e-12 || b <= 1e-12 {
-		return 0, 0
+		return applySectionTransformYZBody(sec, 0, 0)
 	}
 	ct, st := math.Cos(theta), math.Sin(theta)
 	if sec.Shape == "chine" {
@@ -427,7 +478,7 @@ func evalFuselageCrossSectionPoint(sec model.FuselageSection, theta float64) (y,
 		} else {
 			z = b * mag
 		}
-		return y, z
+		return applySectionTransformYZBody(sec, y, z)
 	}
 	exp := sec.ExpTop
 	if st < 0 {
@@ -437,7 +488,7 @@ func evalFuselageCrossSectionPoint(sec model.FuselageSection, theta float64) (y,
 		exp = 2.0
 	}
 	inv := 2.0 / exp
-	return a * signPow(ct, inv), b * signPow(st, inv)
+	return applySectionTransformYZBody(sec, a*signPow(ct, inv), b*signPow(st, inv))
 }
 
 // sampleContourYZ resamples a freeform 2D (Y, Z) contour by cumulative arc length.
@@ -838,13 +889,15 @@ func resampleFuselageSections(in []model.FuselageSection) []model.FuselageSectio
 				shape = "ellipse"
 			}
 			subSec := model.FuselageSection{
-				StationX: xs[i] + u*h,
-				CenterZ:  hermiteEval(czs[i], czs[i+1], mCZ[i], mCZ[i+1], h, u),
-				Width:    wVal,
-				Height:   hVal,
-				Shape:    shape,
-				ExpTop:   etVal,
-				ExpBot:   ebVal,
+				StationX:  xs[i] + u*h,
+				CenterZ:   hermiteEval(czs[i], czs[i+1], mCZ[i], mCZ[i+1], h, u),
+				OffsetY:   in[i].OffsetY + u*(in[i+1].OffsetY-in[i].OffsetY),
+				RotateDeg: in[i].RotateDeg + u*(in[i+1].RotateDeg-in[i].RotateDeg),
+				Width:     wVal,
+				Height:    hVal,
+				Shape:     shape,
+				ExpTop:    etVal,
+				ExpBot:    ebVal,
 			}
 			if hasContour {
 				blended := make([][2]float64, len(c0))

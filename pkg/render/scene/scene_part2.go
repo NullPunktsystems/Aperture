@@ -531,19 +531,13 @@ func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID
 				prev, cur = cur, prev
 			}
 		}
-		if f.OpenNose && f.OpenAft {
+		frontCap := f.EffectiveFrontCapType()
+		rearCap := f.EffectiveRearCapType()
+		if frontCap == model.FuselageCapOpen && rearCap == model.FuselageCapOpen {
 			appendOpenThroughTubeShrouds(mb, f, &rs, nSeg, compID, panelID)
 		} else {
-			if f.OpenNose {
-				appendFuselageEndShroud(mb, f, f.Sections[0], nSeg, false, compID, panelID)
-			} else {
-				appendClosedCap(mb, f, f.Sections[0], nSeg, false, compID, panelID)
-			}
-			if f.OpenAft {
-				appendFuselageEndShroud(mb, f, f.Sections[len(f.Sections)-1], nSeg, true, compID, panelID)
-			} else {
-				appendClosedCap(mb, f, f.Sections[len(f.Sections)-1], nSeg, true, compID, panelID)
-			}
+			appendFuselageEndCap(mb, f, f.Sections[0], nSeg, false, frontCap, compID, panelID)
+			appendFuselageEndCap(mb, f, f.Sections[len(f.Sections)-1], nSeg, true, rearCap, compID, panelID)
 		}
 		return
 	}

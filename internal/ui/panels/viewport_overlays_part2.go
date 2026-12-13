@@ -1,7 +1,6 @@
 package panels
 
 import (
-	"fmt"
 	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/pointer"
@@ -732,7 +731,8 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 		if p.ctrl.Viewport.LocalFrame {
 			frameLbl = "LOCAL"
 		}
-		snapLbl := fmt.Sprintf("SNAP %.0f°", p.ctrl.EffectiveAngleSnapDeg())
+		snapLbl := p.gizmoSnapLabel()
+		freeRotActive := p.gizmoAxis >= 0 && p.gizmoMode == "rotate" && p.gizmoFreeRotate
 		nodesLbl := "NODES"
 		if p.ctrl.Viewport.AttachSnapNodes {
 			nodesLbl = "NODES ON"
@@ -744,7 +744,7 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 		dims := layoutIndustrialHUDPlate(ngtx, th, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, fmt.Sprintf("PIVOT %.2f, %.2f, %.2f m", origin.X, origin.Y, origin.Z))
+					lbl := material.Body2(th.Mat, p.gizmoReadoutLabel(origin))
 					lbl.TextSize = unit.Sp(12)
 					lbl.Font.Weight = font.SemiBold
 					lbl.Color = pal.inkPrimary
@@ -758,7 +758,7 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.gizmoPrecisionBtn(gtx, th, pal, &p.ov.angleSnapClick, snapLbl, false, func() {
+					return p.gizmoPrecisionBtn(gtx, th, pal, &p.ov.angleSnapClick, snapLbl, freeRotActive, func() {
 						p.ctrl.CycleAngleSnapDeg()
 					})
 				}),

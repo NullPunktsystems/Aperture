@@ -178,6 +178,16 @@ func QuantizeGizmoDelta(raw float64, mode string, snap bool, angleSnapDeg ...flo
 	return raw
 }
 
+func (p *ViewportPanel) effectiveGizmoSnap(mode string) bool {
+	if p == nil || p.ctrl == nil || !p.ctrl.SnapMode {
+		return false
+	}
+	if mode == "rotate" && p.gizmoFreeRotate {
+		return false
+	}
+	return true
+}
+
 func (p *ViewportPanel) activeGizmoMode() string {
 	if p.ctrl == nil {
 		return "move"
@@ -320,6 +330,8 @@ func (p *ViewportPanel) beginGizmoDragAt(axis int, pos f32.Point, physW, physH i
 
 	p.gizmoAxis = axis
 	p.gizmoAltSymmetric = false
+	p.gizmoFreeRotate = false
+	p.gizmoShiftKeyHeld = false
 	p.gizmoComp = p.ctrl.SelectedComp
 	p.gizmoHWID = p.ctrl.SelectedHardwareID
 	p.gizmoMode = p.activeGizmoMode()

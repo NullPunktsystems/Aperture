@@ -175,8 +175,12 @@ type FuselageSpec struct {
 	OpenArcEndDeg   float64           `json:"open_arc_end_deg,omitempty"`
 	ShellThicknessM float64           `json:"shell_thickness_m,omitempty"` // Wall thickness for open half-shells (default 0.035m)
 	SkinThicknessMM float64           `json:"skin_thickness_mm,omitempty"` // Structural wall/skin gauge (mm), synced with ShellThicknessM
-	OpenAft         bool              `json:"open_aft,omitempty"`          // Omit aft cap and loft an inner exhaust shroud tunnel
-	OpenNose        bool              `json:"open_nose,omitempty"`         // Omit nose cap and loft an inner intake lip shroud
+	OpenAft          bool              `json:"open_aft,omitempty"`          // Omit aft cap and loft an inner exhaust shroud tunnel
+	OpenNose         bool              `json:"open_nose,omitempty"`         // Omit nose cap and loft an inner intake lip shroud
+	FrontCapType     string            `json:"front_cap_type,omitempty"`    // "", "open", "flat", "point", "round", "ogive"
+	RearCapType      string            `json:"rear_cap_type,omitempty"`     // "", "open", "flat", "point", "round", "ogive"
+	FrontCapLenM     float64           `json:"front_cap_len_m,omitempty"`
+	RearCapLenM      float64           `json:"rear_cap_len_m,omitempty"`
 }
 
 // SetWallThicknessMM sets both SkinThicknessMM and ShellThicknessM in sync.

@@ -86,6 +86,8 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				p.dragging = true
 				p.gizmoAxis = -1
 				p.gizmoAltSymmetric = false
+				p.gizmoFreeRotate = false
+				p.gizmoShiftKeyHeld = false
 				p.gizmoAccumM = 0
 				p.pressOnEmpty = false
 				p.dragMovedPx = 0
@@ -97,9 +99,20 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				p.lastPos = pe.Position
 				if !p.panMode {
 					if pe.Modifiers.Contain(key.ModShift) {
-						p.marqueeActive = true
-						p.marqueeStart = pe.Position
-						p.marqueeEnd = pe.Position
+						if !p.ctrl.Viewport.RulerActive && p.ctrl.ActiveTool != "measure" && p.activeGizmoMode() == "rotate" {
+							if hit, ok := p.hitTestActiveGizmo(p.ctrl.Camera, pe.Position, physW, physH); ok && isGizmoAxisHit(hit) {
+								p.beginGizmoDragAt(hit, pe.Position, physW, physH)
+								p.gizmoFreeRotate = true
+							} else {
+								p.marqueeActive = true
+								p.marqueeStart = pe.Position
+								p.marqueeEnd = pe.Position
+							}
+						} else {
+							p.marqueeActive = true
+							p.marqueeStart = pe.Position
+							p.marqueeEnd = pe.Position
+						}
 					} else if p.ctrl.Viewport.RulerActive || p.ctrl.ActiveTool == "measure" {
 						compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
 						if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
@@ -185,7 +198,8 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					origin := p.gizmoDragOrigin
 					dir := gizmoAxisDir(p.gizmoAxis, p.gizmoDragBasis)
 					if p.gizmoMode == "rotate" {
-						dDeg := computeGizmoRingRotateDeg(p.ctrl.Camera, origin, dir, p.lastPos, pe.Position, physW, physH, fine)
+						p.gizmoFreeRotate = p.gizmoShiftKeyHeld || fine
+						dDeg := computeGizmoRingRotateDeg(p.ctrl.Camera, origin, dir, p.lastPos, pe.Position, physW, physH, false)
 						p.gizmoAccumM += dDeg / 25.0
 					} else {
 						deltaM := projectGizmoDirDelta(
@@ -263,6 +277,9 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				} else if p.wingNodeDragIdx >= 0 {
 					p.finishWingNodeDrag(pe.Position, physW, physH, true)
 				} else if p.gizmoAxis >= 0 {
+					if p.gizmoMode == "rotate" {
+						p.gizmoFreeRotate = p.gizmoShiftKeyHeld || pe.Modifiers.Contain(key.ModShift)
+					}
 					gizmoDragDirty = false
 					p.finishGizmoDrag(true)
 				} else if p.pressOnEmpty && p.dragMovedPx <= 4.0 {
@@ -394,6 +411,24 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					focusGliding = false
 					viewCubeGliding = false
 					p.ctrl.Camera.Zoom(ViewportScrollZoomFactor(pe.Scroll.Y))
+					p.ctrl.MarkDirty(app.DirtyCamera)
+				}
+			}
+		}
+	}
+	if p.gizmoAxis >= 0 && p.gizmoMode == "rotate" {
+		const optMods = key.ModShift | key.ModCtrl | key.ModAlt | key.ModSuper
+		for {
+			ev, ok := gtx.Event(key.Filter{Focus: &p.focusTag, Name: key.NameShift, Optional: optMods})
+			if !ok {
+				break
+			}
+			if ke, ok := ev.(key.Event); ok {
+				nextFree := ke.State == key.Press
+				p.gizmoShiftKeyHeld = nextFree
+				if p.gizmoFreeRotate != nextFree {
+					p.gizmoFreeRotate = nextFree
+					gizmoDragDirty = true
 					p.ctrl.MarkDirty(app.DirtyCamera)
 				}
 			}
