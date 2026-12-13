@@ -208,23 +208,23 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	})
 	if p.condOpen {
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			dims, ch := components.PropRowSlider(gtx, th, "Altitude", fmt.Sprintf("%.0f m", a.AltM), false, &p.slAlt)
-			if ch {
-				p.ctrl.SetAeroAltM(components.SliderValue(&p.slAlt, 0.0, 25000.0))
+			dims, ev := components.PropRowSliderCoalesced(gtx, th, "Altitude", fmt.Sprintf("%.0f m", a.AltM), false, &p.slAlt, a.AltM, 0.0, 25000.0)
+			if ev.Changed || ev.DragEnd {
+				p.ctrl.SetAeroAltM(ev.Value)
 			}
 			return dims
 		})
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			dims, ch := components.PropRowSlider(gtx, th, "Airspeed (TAS)", fmt.Sprintf("%.1f m/s", a.VelocityMS), true, &p.slVel)
-			if ch {
-				p.ctrl.SetAeroVelocityMS(components.SliderValue(&p.slVel, 5.0, 1500.0))
+			dims, ev := components.PropRowSliderCoalesced(gtx, th, "Airspeed (TAS)", fmt.Sprintf("%.1f m/s", a.VelocityMS), true, &p.slVel, a.VelocityMS, 5.0, 1500.0)
+			if ev.Changed || ev.DragEnd {
+				p.ctrl.SetAeroVelocityMS(ev.Value)
 			}
 			return dims
 		})
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			dims, ch := components.PropRowSlider(gtx, th, "Mach Number", fmt.Sprintf("M %.2f", a.Mach), false, &p.slMach)
-			if ch {
-				p.ctrl.SetAeroMach(components.SliderValue(&p.slMach, 0.02, 5.00))
+			dims, ev := components.PropRowSliderCoalesced(gtx, th, "Mach Number", fmt.Sprintf("M %.2f", a.Mach), false, &p.slMach, a.Mach, 0.02, 5.00)
+			if ev.Changed || ev.DragEnd {
+				p.ctrl.SetAeroMach(ev.Value)
 			}
 			return dims
 		})
@@ -655,6 +655,7 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			case 4:
 				return p.layoutSizing(gtx, th)
 			case 5:
+				p.materials.OnTextInputFocus = p.ctrl.SetTextInputFocused
 				return p.materials.Layout(gtx, th)
 			default:
 				var xPos, yPos, xNeg, yNeg []float64

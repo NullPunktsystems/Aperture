@@ -545,10 +545,51 @@ func (c *Controller) CenterSelectedOnAxis(axis int) bool {
 		next := cloneFuselageSpec(orig)
 		switch axis {
 		case 0:
+			if len(next.Sections) > 0 {
+				midX := 0.5 * (next.Sections[0].StationX + next.Sections[len(next.Sections)-1].StationX)
+				for i := range next.Sections {
+					next.Sections[i].StationX -= midX
+				}
+			}
 			next.OriginCAD.X = 0
 		case 1:
+			if len(next.Sections) > 0 {
+				var sumY float64
+				for _, s := range next.Sections {
+					secY := s.OffsetY
+					if len(s.ContourYZ) >= 3 {
+						minY, maxY := s.ContourYZ[0][0], s.ContourYZ[0][0]
+						for _, pt := range s.ContourYZ[1:] {
+							if pt[0] < minY {
+								minY = pt[0]
+							}
+							if pt[0] > maxY {
+								maxY = pt[0]
+							}
+						}
+						secY += 0.5 * (minY + maxY)
+					}
+					sumY += secY
+				}
+				midY := sumY / float64(len(next.Sections))
+				for i := range next.Sections {
+					if len(next.Sections[i].ContourYZ) >= 3 && next.Sections[i].OffsetY == 0 {
+						for k := range next.Sections[i].ContourYZ {
+							next.Sections[i].ContourYZ[k][0] -= midY
+						}
+					} else {
+						next.Sections[i].OffsetY -= midY
+					}
+				}
+			}
 			next.OriginCAD.Y = 0
 		case 2:
+			if len(next.Sections) > 0 {
+				midZ := 0.5 * (next.Sections[0].CenterZ + next.Sections[len(next.Sections)-1].CenterZ)
+				for i := range next.Sections {
+					next.Sections[i].CenterZ -= midZ
+				}
+			}
 			next.OriginCAD.Z = 0
 		}
 		cmd := &model.FuncCommand{

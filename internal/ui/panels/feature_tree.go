@@ -365,16 +365,12 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 
 	if rowClk.Clicked(gtx) {
 		if row.hwID != "" {
-			p.ctrl.SelectedHardwareID = row.hwID
-			p.ctrl.SelectedComp = 0
+			p.ctrl.SetSelection(0, row.hwID, true)
 		} else if row.compID > 0 {
-			p.ctrl.SelectedComp = row.compID
-			p.ctrl.SelectedHardwareID = ""
+			p.ctrl.SetSelection(row.compID, "", true)
 		} else {
-			p.ctrl.SelectedHardwareID = row.key
-			p.ctrl.SelectedComp = 0
+			p.ctrl.SetSelection(0, row.key, true)
 		}
-		p.ctrl.RebuildScene()
 		p.ctrl.MarkDirty(app.DirtyLayout)
 	}
 

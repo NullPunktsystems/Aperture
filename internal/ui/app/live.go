@@ -200,7 +200,10 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	c.TVCPitchDeg = 0
 	c.SelectedComp = 0
 	c.clearMultiSelectionLocked()
+	c.undoStack = nil
+	c.redoStack = nil
 	c.Proposals = nil
+	c.physicsGen.Add(1)
 	c.mu.Unlock()
 
 	c.RefreshLivePhysics(context.Background())
@@ -256,7 +259,10 @@ func (c *Controller) SetModel(m *model.AircraftModel) error {
 	c.LiveRig = kinematics.DefaultRigForModel(cp)
 	c.LiveKinDeltas = kinematics.ComputePhysicsDeltas(cp, c.LiveRig)
 	c.baseHWCGValid = false
+	c.undoStack = nil
+	c.redoStack = nil
 	c.Proposals = nil
+	c.physicsGen.Add(1)
 	var hwSnap *hardware.HardwareLayout
 	if c.LiveHardware != nil {
 		hwSnap = c.LiveHardware.Clone()
@@ -533,6 +539,10 @@ func (c *Controller) SetFuselageOrigin(fIdx int, origin math3d.Vec3) bool {
 // RefreshLivePhysics runs live pkg/mass, pkg/geom, pkg/aero (L0+L2+HighSpeed),
 // pkg/prop, pkg/structures/bridge, pkg/flight/bridge, pkg/blueprint/bridge, and pkg/radar/bridge.
 func (c *Controller) RefreshLivePhysics(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	startGen := c.physicsGen.Load()
 	m := c.Store.Snapshot()
 	c.mu.RLock()
 	refID := c.ActiveRefID
@@ -594,7 +604,14 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	buildabilityRes := dfm.EvaluateBuildability(effM, hwSnap)
 	obsRes := c.computeObservablesSnapshot(ctx, effM, refID, hwDeltas.DeltaRCSdB)
 
+	if ctx.Err() != nil || c.physicsGen.Load() != startGen {
+		return
+	}
 	c.mu.Lock()
+	if ctx.Err() != nil || c.physicsGen.Load() != startGen {
+		c.mu.Unlock()
+		return
+	}
 	if c.LiveHardware == nil {
 		c.LiveHardware = hwSnap
 	}
@@ -622,48 +639,28 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	c.RebuildScene()
 }
 
-// SetAeroMach updates the interactive wind-tunnel Mach number and re-runs live aero + propulsion.
+// SetAeroMach updates the interactive wind-tunnel Mach number immediately and
+// schedules a debounced background VLM/aero/propulsion refresh off the UI thread.
 func (c *Controller) SetAeroMach(mach float64) {
 	if math.IsNaN(mach) || math.IsInf(mach, 0) {
 		return
 	}
 	mach = math.Max(0.02, math.Min(5.0, mach))
-	m := c.Store.Snapshot()
 	c.mu.Lock()
 	c.AeroMach = mach
-	aeroAltM := c.AeroAltM
-	refID := c.ActiveRefID
-	pla := c.PropPLA
-	altM := c.PropAltM
-	var hwSnap *hardware.HardwareLayout
-	if c.LiveHardware != nil {
-		hwSnap = c.LiveHardware.Clone()
+	altM := c.AeroAltM
+	aSound := atmo.DefaultISA().Sample(altM).SpeedOfSound
+	if aSound < 1.0 {
+		aSound = 340.294
 	}
-	hwMass := c.LiveHWMass
-	cgShiftX := 0.0
-	if c.baseHWCGValid && hwMass.TotalMassKg > 1.0 {
-		cgShiftX = hwMass.CG.X - c.baseHWCGX
-	}
+	c.LiveAero.Mach = mach
+	c.LiveAero.AltM = altM
+	c.LiveAero.VelocityMS = mach * aSound
+	c.physicsGen.Add(1)
 	c.mu.Unlock()
 
-	hwDeltas := hardware.ComputeCoupledDeltas(m, hwSnap, mach)
-	effM, usedBuiltUp := effectiveModelWithHardwareMass(m, hwSnap, hwMass)
-	aeroCGShiftX := cgShiftX
-	if usedBuiltUp {
-		aeroCGShiftX = 0
-	}
-	massSt := computeLiveMass(effM, hwSnap)
-	aeroRes := computeLiveAero(context.Background(), effM, mach, aeroAltM, hwDeltas, aeroCGShiftX, massSt.CGCAD, massSt.MassKg > 0)
-	propRes := computeLiveProp(effM, refID, hwSnap, mach, altM, pla)
-
-	c.mu.Lock()
-	c.LiveHWDeltas = hwDeltas
-	c.LiveAero = aeroRes
-	c.LiveProp = propRes
-	c.mu.Unlock()
-
-	c.RebuildScene()
-	c.MarkDirty(DirtySceneAero | DirtyCharts | DirtyLayout)
+	c.MarkDirty(DirtyLayout | DirtyCharts)
+	c.ScheduleBackgroundRefresh(120 * time.Millisecond)
 }
 
 // SetAeroAltM updates the active flight altitude (0..25000 m) and re-runs live aero + propulsion.

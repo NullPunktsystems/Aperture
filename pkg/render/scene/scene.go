@@ -237,6 +237,13 @@ func estimatePreviewMeshTriangles(m *model.AircraftModel) int {
 // mesh with live or parked control-surface deflections rotated around each
 // physically separated control surface's exact swept 3D hinge line.
 func BuildAircraftPreviewMeshWithControls(m *model.AircraftModel, defl ControlDeflections) *MeshBuffer {
+	return BuildAircraftPreviewMeshWithSkip(m, defl, nil)
+}
+
+// BuildAircraftPreviewMeshWithSkip constructs a 3D CAD preview mesh while skipping
+// any 1-based ComponentID present in skipCompIDs. ComponentIDs always advance in
+// canonical fuselage-then-wing order so hiding/suppressing parts never shifts IDs.
+func BuildAircraftPreviewMeshWithSkip(m *model.AircraftModel, defl ControlDeflections, skipCompIDs map[uint32]bool) *MeshBuffer {
 	if m == nil {
 		return &MeshBuffer{BBox: math3d.EmptyBBox3()}
 	}
@@ -254,50 +261,54 @@ func BuildAircraftPreviewMeshWithControls(m *model.AircraftModel, defl ControlDe
 	panelID := uint32(1)
 
 	for _, f := range m.Geometry.Fuselages {
-		appendOneFuse := func(fs model.FuselageSpec) {
-			startTri := mb.TriangleCount()
-			appendFuselage(mb, fs, compID, &panelID)
-			if fs.RotationDeg.X != 0 || fs.RotationDeg.Y != 0 || fs.RotationDeg.Z != 0 {
-				pivot := fs.OriginCAD
-				if len(fs.Sections) >= 2 {
-					cx := 0.5 * (fs.Sections[0].StationX + fs.Sections[len(fs.Sections)-1].StationX)
-					cz := 0.5 * (fs.Sections[0].CenterZ + fs.Sections[len(fs.Sections)-1].CenterZ)
-					pivot = math3d.Vec3{X: fs.OriginCAD.X + cx, Y: fs.OriginCAD.Y, Z: fs.OriginCAD.Z + cz}
+		if skipCompIDs == nil || !skipCompIDs[compID] {
+			appendOneFuse := func(fs model.FuselageSpec) {
+				startTri := mb.TriangleCount()
+				appendFuselage(mb, fs, compID, &panelID)
+				if fs.RotationDeg.X != 0 || fs.RotationDeg.Y != 0 || fs.RotationDeg.Z != 0 {
+					pivot := fs.OriginCAD
+					if len(fs.Sections) >= 2 {
+						cx := 0.5 * (fs.Sections[0].StationX + fs.Sections[len(fs.Sections)-1].StationX)
+						cz := 0.5 * (fs.Sections[0].CenterZ + fs.Sections[len(fs.Sections)-1].CenterZ)
+						pivot = math3d.Vec3{X: fs.OriginCAD.X + cx, Y: fs.OriginCAD.Y, Z: fs.OriginCAD.Z + cz}
+					}
+					rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), pivot, fs.RotationDeg, false)
 				}
-				rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), pivot, fs.RotationDeg, false)
 			}
-		}
-		appendOneFuse(f)
-		if f.Symmetric && math.Abs(f.OriginCAD.Y) > 1e-4 {
-			mir := f
-			mir.Symmetric = false
-			mir.OriginCAD = math3d.Vec3{X: f.OriginCAD.X, Y: -f.OriginCAD.Y, Z: f.OriginCAD.Z}
-			mir.RotationDeg = math3d.Vec3{X: -f.RotationDeg.X, Y: f.RotationDeg.Y, Z: -f.RotationDeg.Z}
-			appendOneFuse(mir)
+			appendOneFuse(f)
+			if f.Symmetric && math.Abs(f.OriginCAD.Y) > 1e-4 {
+				mir := f
+				mir.Symmetric = false
+				mir.OriginCAD = math3d.Vec3{X: f.OriginCAD.X, Y: -f.OriginCAD.Y, Z: f.OriginCAD.Z}
+				mir.RotationDeg = math3d.Vec3{X: -f.RotationDeg.X, Y: f.RotationDeg.Y, Z: -f.RotationDeg.Z}
+				appendOneFuse(mir)
+			}
 		}
 		compID++
 	}
 	for _, w := range m.Geometry.Wings {
-		if w.RadialCount >= 2 {
-			wSingle := w
-			wSingle.Symmetric = false
-			radialPivot := math3d.Vec3{X: w.OriginCAD.X, Y: 0, Z: 0}
-			for k := 0; k < w.RadialCount; k++ {
+		if skipCompIDs == nil || !skipCompIDs[compID] {
+			if w.RadialCount >= 2 {
+				wSingle := w
+				wSingle.Symmetric = false
+				radialPivot := math3d.Vec3{X: w.OriginCAD.X, Y: 0, Z: 0}
+				for k := 0; k < w.RadialCount; k++ {
+					startTri := mb.TriangleCount()
+					appendWingWithControls(mb, wSingle, compID, &panelID, defl)
+					if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
+						rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), w.OriginCAD, w.RotationDeg, false)
+					}
+					if k > 0 {
+						rollDeg := float64(k) * 360.0 / float64(w.RadialCount)
+						rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), radialPivot, math3d.Vec3{X: rollDeg}, false)
+					}
+				}
+			} else {
 				startTri := mb.TriangleCount()
-				appendWingWithControls(mb, wSingle, compID, &panelID, defl)
+				appendWingWithControls(mb, w, compID, &panelID, defl)
 				if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
-					rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), w.OriginCAD, w.RotationDeg, false)
+					rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), w.OriginCAD, w.RotationDeg, w.Symmetric)
 				}
-				if k > 0 {
-					rollDeg := float64(k) * 360.0 / float64(w.RadialCount)
-					rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), radialPivot, math3d.Vec3{X: rollDeg}, false)
-				}
-			}
-		} else {
-			startTri := mb.TriangleCount()
-			appendWingWithControls(mb, w, compID, &panelID, defl)
-			if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
-				rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), w.OriginCAD, w.RotationDeg, w.Symmetric)
 			}
 		}
 		compID++
@@ -742,6 +753,14 @@ func BuildFuselageStationLoop(f model.FuselageSpec, stationIdx, nSeg int) []math
 		tbl = newContourArcTable(s.ContourYZ, !open)
 	}
 
+	hasRot := f.RotationDeg.X != 0 || f.RotationDeg.Y != 0 || f.RotationDeg.Z != 0
+	pivot := f.OriginCAD
+	if hasRot && len(f.Sections) >= 2 {
+		cx := 0.5 * (f.Sections[0].StationX + f.Sections[len(f.Sections)-1].StationX)
+		cz := 0.5 * (f.Sections[0].CenterZ + f.Sections[len(f.Sections)-1].CenterZ)
+		pivot = math3d.Vec3{X: f.OriginCAD.X + cx, Y: f.OriginCAD.Y, Z: f.OriginCAD.Z + cz}
+	}
+
 	offsetPoint := func(y, z float64) math3d.Vec3 {
 		dy := y - s.OffsetY
 		rad := math.Hypot(dy, z)
@@ -750,11 +769,15 @@ func BuildFuselageStationLoop(f model.FuselageSpec, stationIdx, nSeg int) []math
 			y = s.OffsetY + dy*scale
 			z *= scale
 		}
-		return math3d.Vec3{
+		w := math3d.Vec3{
 			X: f.OriginCAD.X + s.StationX,
 			Y: f.OriginCAD.Y + y,
 			Z: f.OriginCAD.Z + s.CenterZ + z,
 		}
+		if hasRot {
+			w = model.RotatePointAboutEulerDeg(w, pivot, f.RotationDeg)
+		}
+		return w
 	}
 
 	if open {
@@ -791,14 +814,24 @@ func BuildFuselageStationLoop(f model.FuselageSpec, stationIdx, nSeg int) []math
 	return pts
 }
 
-// BuildAllFuselageStationLoops builds 3D station polylines for every station of f.
+// BuildAllFuselageStationLoops builds 3D station polylines for every station of f
+// (including mirrored loops when f.Symmetric is active and offset from Y=0).
 func BuildAllFuselageStationLoops(f model.FuselageSpec, nSeg int) [][]math3d.Vec3 {
 	if len(f.Sections) == 0 {
 		return nil
 	}
-	loops := make([][]math3d.Vec3, len(f.Sections))
+	loops := make([][]math3d.Vec3, 0, len(f.Sections)*2)
 	for i := range f.Sections {
-		loops[i] = BuildFuselageStationLoop(f, i, nSeg)
+		loops = append(loops, BuildFuselageStationLoop(f, i, nSeg))
+	}
+	if f.Symmetric && math.Abs(f.OriginCAD.Y) > 1e-4 {
+		mir := f
+		mir.Symmetric = false
+		mir.OriginCAD = math3d.Vec3{X: f.OriginCAD.X, Y: -f.OriginCAD.Y, Z: f.OriginCAD.Z}
+		mir.RotationDeg = math3d.Vec3{X: -f.RotationDeg.X, Y: f.RotationDeg.Y, Z: -f.RotationDeg.Z}
+		for i := range mir.Sections {
+			loops = append(loops, BuildFuselageStationLoop(mir, i, nSeg))
+		}
 	}
 	return loops
 }

@@ -179,20 +179,16 @@ type IDEPropertyGridPanel struct {
 	slAfCamber  widget.Float
 
 	// Parametric Turbine Customizer state (seeded from selected engine hardware)
-	turbSyncKey      string
-	turbPresetIdx    int
-	turbParams       hardware.TurbineCycleParams
-	turbIdleThrottle float64
-	turbHPTPR        float64
-	turbLPTPR        float64
-	turbHydraulic    float64
+	turbSyncKey   string
+	turbPresetIdx int
+	turbParams    hardware.TurbineCycleParams
 
 	// Direct Custom CAD Mesh (.STL / .OBJ) importer state for selected hardware/engine
 	cadMeshEd      widget.Editor
+	cadMeshFocused bool
 	cadMeshItemID  string
 	cadMeshStatus  string
 	turbAlternator float64
-	turbABFAR      float64
 
 	// Helper to reuse PropertyInspectorPanel's editWing / setFuselage* methods
 	editHelper  *PropertyInspectorPanel
@@ -248,10 +244,9 @@ func (p *IDEPropertyGridPanel) slider(key string) *widget.Float {
 func (p *IDEPropertyGridPanel) flyoutSliderRow(th *theme.Theme, key, label, valText string, cur, lo, hi float64, onChange func(float64)) func(gtx layout.Context) layout.Dimensions {
 	return func(gtx layout.Context) layout.Dimensions {
 		fl := p.slider(key)
-		components.SetSliderNorm(fl, cur, lo, hi)
-		d, ch := components.FlyoutSliderRow(gtx, th, label, valText, fl)
-		if ch && onChange != nil {
-			onChange(components.SliderValue(fl, lo, hi))
+		d, ev := components.FlyoutSliderRowCoalesced(gtx, th, label, valText, fl, cur, lo, hi)
+		if onChange != nil && ev.DragEnd {
+			onChange(ev.Value)
 		}
 		return d
 	}

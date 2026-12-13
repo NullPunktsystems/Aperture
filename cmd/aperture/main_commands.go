@@ -710,13 +710,13 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 			case "Z":
 				if ke.Modifiers.Contain(key.ModShortcut) {
 					s.dispatchCommand("undo")
-				} else if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+				} else if ke.Modifiers == key.ModShift && !s.ctrl.IsTextInputFocused() {
 					s.ctrl.CenterSelectedOnAxis(2)
 				}
 			case "Y":
 				if ke.Modifiers.Contain(key.ModShortcut) {
 					s.dispatchCommand("redo")
-				} else if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+				} else if ke.Modifiers == key.ModShift && !s.ctrl.IsTextInputFocused() {
 					s.ctrl.CenterSelectedOnAxis(1)
 				}
 			case "N":
@@ -775,7 +775,7 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 					s.ctrl.SetGizmoTool("rotate")
 				}
 			case "M":
-				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() && !s.ctrl.IsCSEFocused() {
 					if s.ctrl.SelectionCount() > 0 {
 						s.dispatchCommand("mirror_selected_y")
 					} else {
@@ -791,16 +791,24 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 					s.ctrl.StepActiveStation(+1)
 				}
 			case key.NameDeleteForward, key.NameDeleteBackward:
-				s.dispatchCommand("delete_selected")
+				if !s.ctrl.IsTextInputFocused() {
+					s.dispatchCommand("delete_selected")
+				}
 			case "F":
-				if ke.Modifiers == 0 {
-					s.dispatchCommand("cam_fit")
+				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+					if s.ctrl.IsFocusActive() {
+						s.ctrl.UnfocusPart()
+					} else if s.ctrl.SelectedComp > 0 || s.ctrl.SelectedHardwareID != "" {
+						s.ctrl.FocusSelectedPart()
+					} else {
+						s.dispatchCommand("cam_fit")
+					}
 				}
 			case "X":
-				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
-					if s.ctrl.SelectedComp > 0 || s.ctrl.SelectedHardwareID != "" {
-						s.ctrl.CenterSelectedOnAxis(0)
-					} else if s.ctrl.Shading == swrast.ShadingXRay {
+				if ke.Modifiers == key.ModShift && !s.ctrl.IsTextInputFocused() {
+					s.ctrl.CenterSelectedOnAxis(0)
+				} else if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+					if s.ctrl.Shading == swrast.ShadingXRay {
 						s.dispatchCommand("shade_solid")
 					} else {
 						s.dispatchCommand("shade_xray")
@@ -819,13 +827,18 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 			case key.NameF5:
 				s.dispatchCommand("solve_now")
 			case key.NameEscape:
+				vp, _ := s.registry["viewport"].(*panels.ViewportPanel)
 				if s.pluginsModalOpen {
 					s.pluginsModalOpen = false
-				} else if s.ctrl.Viewport.RulerActive || s.ctrl.ActiveTool == "measure" {
-					s.ctrl.ToggleMeasureTool()
+				} else if vp != nil && vp.DismissOpenPopups() {
+					// Closed viewport context menu / popover / Cycles overlay.
 				} else if s.openMenuIdx >= 0 || s.aircraftPickerOpen {
 					s.openMenuIdx = -1
 					s.aircraftPickerOpen = false
+				} else if s.ctrl.Viewport.RulerActive || s.ctrl.ActiveTool == "measure" {
+					s.ctrl.ToggleMeasureTool()
+				} else if s.ctrl.IsFocusActive() {
+					s.ctrl.UnfocusPart()
 				} else if selComp, selHW := s.ctrl.GetSelection(); selComp != 0 || selHW != "" {
 					s.ctrl.SetActiveGizmoAxis(-1)
 					s.ctrl.SetSelection(0, "", true)

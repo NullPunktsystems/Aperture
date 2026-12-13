@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"math"
 	"strings"
@@ -136,7 +135,8 @@ func (c *Controller) DeleteMassItem(idx int) bool {
 	return c.CommitEditInteractive(cmd) == nil
 }
 
-// SetHardwareDryMass updates DryMassKg on a placed HardwareItem and refreshes live physics.
+// SetHardwareDryMass updates DryMassKg on a placed HardwareItem with Undo/Redo support
+// and schedules background physics refresh.
 func (c *Controller) SetHardwareDryMass(itemID string, dryMassKg float64) bool {
 	if strings.TrimSpace(itemID) == "" || math.IsNaN(dryMassKg) || math.IsInf(dryMassKg, 0) {
 		return false
@@ -144,28 +144,9 @@ func (c *Controller) SetHardwareDryMass(itemID string, dryMassKg float64) bool {
 	if dryMassKg < 0.01 {
 		dryMassKg = 0.01
 	}
-	c.mu.RLock()
-	var hw *hardware.HardwareLayout
-	if c.LiveHardware != nil {
-		hw = c.LiveHardware.Clone()
-	}
-	c.mu.RUnlock()
-	if hw == nil {
-		return false
-	}
-	updated := false
-	for i := range hw.Items {
-		if hw.Items[i].ID == itemID {
-			hw.Items[i].DryMassKg = dryMassKg
-			updated = true
-			break
-		}
-	}
-	if !updated {
-		return false
-	}
-	c.SetHardwareLayout(hw)
-	return true
+	return c.UpdateHardwareItem(itemID, func(it *hardware.HardwareItem) {
+		it.DryMassKg = dryMassKg
+	})
 }
 
 func syncMRCFromMassItems(m *model.AircraftModel) {
@@ -255,7 +236,23 @@ func (c *Controller) UpdatePrimaryPropulsion(mut func(*model.PropulsionSpec)) bo
 	if c.CommitEditInteractive(cmd) != nil {
 		return false
 	}
-	c.RefreshLivePhysics(context.Background())
+	// Recompute fast algebraic propulsion cycle immediately; CommitEditInteractive
+	// already rebuilt the scene once and scheduled debounced background VLM/aero refresh.
+	updated := c.Store.Snapshot()
+	c.mu.RLock()
+	refID := c.ActiveRefID
+	mach := c.AeroMach
+	altM := c.PropAltM
+	pla := c.PropPLA
+	var hwSnap *hardware.HardwareLayout
+	if c.LiveHardware != nil {
+		hwSnap = c.LiveHardware.Clone()
+	}
+	c.mu.RUnlock()
+	propRes := computeLiveProp(updated, refID, hwSnap, mach, altM, pla)
+	c.mu.Lock()
+	c.LiveProp = propRes
+	c.mu.Unlock()
 	return true
 }
 

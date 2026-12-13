@@ -195,6 +195,7 @@ func (c *Controller) CommitEditInteractive(cmd model.Command) error {
 		Source:  "CAD",
 		Message: cmd.Description(),
 	})
+	c.physicsGen.Add(1)
 	c.mu.Unlock()
 	c.RebuildScene()
 	c.MarkDirty(DirtyLayout | DirtySceneGeom)
@@ -247,7 +248,6 @@ func (c *Controller) CommitCombinedEditInteractive(cmd model.Command, desc strin
 	})
 	c.mu.Unlock()
 	c.refreshHardwareCoupling(cur)
-	c.ScheduleBackgroundRefresh(150 * time.Millisecond)
 	return nil
 }
 
@@ -492,10 +492,16 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 // buildHardwareSceneMeshes converts a HardwareLayout into 3D scene.MovingPartMesh entries
 // for swrast/Vulkan X-Ray cutaway & external store rendering using procedural hardware/engine meshes.
 func buildHardwareSceneMeshes(layout *hardware.HardwareLayout, clashSet map[string]bool) []scene.MovingPartMesh {
+	return buildHardwareSceneMeshesWithSkip(layout, clashSet, nil)
+}
+
+func buildHardwareSceneMeshesWithSkip(layout *hardware.HardwareLayout, clashSet, skipHW map[string]bool) []scene.MovingPartMesh {
 	if layout == nil || len(layout.Items) == 0 {
 		return nil
 	}
-	return scene.BuildHardwareParts(layout, clashSet)
+	return scene.BuildHardwarePartsWithOptions(layout, clashSet, scene.HardwarePartsOptions{
+		SkipHardwareIDs: skipHW,
+	})
 }
 
 // defaultPlacementForCatalog picks a sensible initial CAD position and symmetry flag
@@ -656,45 +662,36 @@ func (c *Controller) UpdateHardwareItem(id string, mut func(*hardware.HardwareIt
 	}, nil)
 }
 
-// RemoveHardware removes a hardware item by ID, recomputes coupled physics, and rebuilds the 3D scene.
+// RemoveHardware removes a hardware item by ID with Undo/Redo support,
+// updates fast hardware coupling, rebuilds the 3D scene, and schedules background physics refresh.
 func (c *Controller) RemoveHardware(id string) bool {
-	cur := c.Store.Snapshot()
-	c.mu.Lock()
-	if c.LiveHardware == nil || !c.LiveHardware.Remove(id) {
-		c.mu.Unlock()
+	if id == "" {
 		return false
 	}
-	if c.SelectedHardwareID == id {
-		c.SelectedHardwareID = ""
-	}
-	c.Activity = append(c.Activity, ActivityEntry{
-		Time:    time.Now(),
-		Source:  "HW",
-		Message: fmt.Sprintf("Removed hardware %s", id),
-	})
-	c.mu.Unlock()
-
-	c.refreshHardwareCoupling(cur)
-	return true
+	return c.commitHardwareEdit(fmt.Sprintf("Removed hardware %s", id), func(layout *hardware.HardwareLayout) bool {
+		if !layout.Remove(id) {
+			return false
+		}
+		if c.SelectedHardwareID == id {
+			c.SelectedHardwareID = ""
+		}
+		return true
+	}, nil)
 }
 
-// MoveHardware translates a hardware item by delta in CAD meters, recomputes coupled physics,
-// and rebuilds the 3D scene.
+// MoveHardware translates a hardware item by delta in CAD meters with Undo/Redo support,
+// updates fast hardware coupling, rebuilds the 3D scene, and schedules background physics refresh.
 func (c *Controller) MoveHardware(id string, delta math3d.Vec3) bool {
-	cur := c.Store.Snapshot()
-	c.mu.Lock()
-	if c.LiveHardware == nil || !c.LiveHardware.Move(id, delta) {
-		c.mu.Unlock()
+	if id == "" {
 		return false
 	}
-	c.mu.Unlock()
-
-	c.refreshHardwareCoupling(cur)
-	return true
+	return c.commitHardwareEdit(fmt.Sprintf("Move hardware %s", id), func(layout *hardware.HardwareLayout) bool {
+		return layout.Move(id, delta)
+	}, nil)
 }
 
-// SetHardwareFuelFraction updates the global mission fuel fraction [0..1] across all fuel tanks,
-// recomputes built-up mass/CG/Static Margin, and rebuilds the 3D scene.
+// SetHardwareFuelFraction updates the global mission fuel fraction [0..1] across all fuel tanks
+// with Undo/Redo support and schedules background physics refresh.
 func (c *Controller) SetHardwareFuelFraction(frac float64) {
 	if frac < 0 {
 		frac = 0
@@ -703,57 +700,49 @@ func (c *Controller) SetHardwareFuelFraction(frac float64) {
 	}
 	cur := c.Store.Snapshot()
 	c.mu.Lock()
-	c.FuelFraction = frac
 	if c.LiveHardware == nil {
 		c.LiveHardware = hardware.DefaultLayoutForModel(cur)
 	}
-	c.LiveHardware.FuelFraction = frac
-	for i := range c.LiveHardware.Items {
-		c.LiveHardware.Items[i].FuelFraction = frac
-	}
+	c.FuelFraction = frac
 	c.mu.Unlock()
-
-	c.refreshHardwareCoupling(cur)
+	c.commitHardwareEdit(fmt.Sprintf("Set fuel level %.0f%%", frac*100.0), func(layout *hardware.HardwareLayout) bool {
+		layout.FuelFraction = frac
+		for i := range layout.Items {
+			layout.Items[i].FuelFraction = frac
+		}
+		return true
+	}, nil)
 }
 
-// SetHardwareSymmetric toggles Y-mirroring for a hardware item, recomputes coupled physics,
-// and rebuilds the 3D scene.
+// SetHardwareSymmetric toggles Y-mirroring for a hardware item with Undo/Redo support
+// and schedules background physics refresh.
 func (c *Controller) SetHardwareSymmetric(id string, sym bool) bool {
-	cur := c.Store.Snapshot()
-	c.mu.Lock()
-	if c.LiveHardware == nil {
-		c.mu.Unlock()
+	if id == "" {
 		return false
 	}
-	it := c.LiveHardware.Find(id)
-	if it == nil {
-		c.mu.Unlock()
-		return false
-	}
-	it.Symmetric = sym
-	c.mu.Unlock()
-
-	c.refreshHardwareCoupling(cur)
-	return true
+	return c.commitHardwareEdit(fmt.Sprintf("Toggle symmetry %s", id), func(layout *hardware.HardwareLayout) bool {
+		it := layout.Find(id)
+		if it == nil {
+			return false
+		}
+		it.Symmetric = sym
+		return true
+	}, nil)
 }
 
-// refreshHardwareCoupling recomputes hardware packaging audit, built-up mass/CG/inertia,
-// coupled aero/prop/RCS deltas, live aero & radar coupling, and rebuilds the 3D scene.
-func (c *Controller) refreshHardwareCoupling(cur *model.AircraftModel) {
+// updateFastHardwareCoupling recomputes lightweight packaging audit, built-up mass/CG,
+// and coupled hardware deltas without running synchronous UI-thread VLM/RCS or RebuildScene.
+func (c *Controller) updateFastHardwareCoupling(cur *model.AircraftModel) {
 	c.mu.RLock()
 	var hwSnap *hardware.HardwareLayout
 	if c.LiveHardware != nil {
 		hwSnap = c.LiveHardware.Clone()
 	}
 	mach := c.AeroMach
-	aeroAltM := c.AeroAltM
-	refID := c.ActiveRefID
 	matID := ""
 	if c.ActiveLivery != nil {
 		matID = c.ActiveLivery.ComponentMaterials["fuselage"]
 	}
-	baseCGX := c.baseHWCGX
-	baseCGValid := c.baseHWCGValid
 	c.mu.RUnlock()
 	if mach <= 0 {
 		mach = 0.65
@@ -761,31 +750,23 @@ func (c *Controller) refreshHardwareCoupling(cur *model.AircraftModel) {
 
 	packRep := hardware.AuditPackaging(cur, hwSnap)
 	massRep := hardware.ComputeBuiltUpMass(cur, hwSnap, matID)
-	cgShiftX := 0.0
-	if baseCGValid && massRep.TotalMassKg > 1.0 {
-		cgShiftX = massRep.CG.X - baseCGX
-	}
-	massSt := computeLiveMass(cur, hwSnap)
-	aeroCGShiftX := cgShiftX
-	if len(cur.MassItems) == 0 && massSt.MassKg > 0 {
-		aeroCGShiftX = 0
-	}
 	deltas := hardware.ComputeCoupledDeltas(cur, hwSnap, mach)
-	aeroRes := computeLiveAero(context.Background(), cur, mach, aeroAltM, deltas, aeroCGShiftX, massSt.CGCAD, massSt.MassKg > 0)
-	obsRes := c.computeObservablesSnapshot(context.Background(), cur, refID, deltas.DeltaRCSdB)
 
 	c.mu.Lock()
 	c.LiveHWPack = packRep
 	c.LiveHWMass = massRep
 	c.LiveHWDeltas = deltas
-	c.LiveAero = aeroRes
-	if obsRes != nil {
-		c.applyObservablesLocked(obsRes)
-	}
+	c.physicsGen.Add(1)
 	c.mu.Unlock()
+}
 
+// refreshHardwareCoupling updates fast hardware packaging/mass/deltas, rebuilds the 3D scene
+// once, and schedules heavy VLM/RCS/flight refresh off the UI thread.
+func (c *Controller) refreshHardwareCoupling(cur *model.AircraftModel) {
+	c.updateFastHardwareCoupling(cur)
 	c.RebuildScene()
-	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCharts)
+	c.ScheduleBackgroundRefresh(150 * time.Millisecond)
 }
 
 // CyclesStateSnapshot is a race-free snapshot of async Cycles Studio render state for the UI thread.

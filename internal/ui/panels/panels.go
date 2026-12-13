@@ -125,6 +125,13 @@ type ViewportPanel struct {
 	lastH       int
 	lastFlyTime time.Time
 
+	focusTag            int
+	hoverPickPos        f32.Point
+	hoverPickTime       time.Time
+	hoverPickPending    bool
+	hoverPickPendingPos f32.Point
+	hoverPickLastMove   time.Time
+
 	dragging          bool
 	panMode           bool
 	rightButtonDown   bool
@@ -284,6 +291,30 @@ func (p *ViewportPanel) ContextMenuOpen() bool {
 // ContextMenuState returns the current right-click menu state for tests.
 func (p *ViewportPanel) ContextMenuState() (open bool, pos image.Point, onPart bool, rect image.Rectangle) {
 	return p.ctxMenuOpen, p.ctxMenuPos, p.ctxMenuOnPart, p.ctxMenuRect
+}
+
+// DismissOpenPopups closes any open viewport context menu, add/hardware/mirror
+// popover, or Cycles Studio overlay and reports whether anything was dismissed.
+func (p *ViewportPanel) DismissOpenPopups() bool {
+	if p == nil {
+		return false
+	}
+	closed := false
+	if p.ctxMenuOpen || p.addMenuOpen || p.hwMenuOpen || p.mirrorMenuOpen {
+		p.ctxMenuOpen = false
+		p.addMenuOpen = false
+		p.mirrorMenuOpen = false
+		p.SetHardwareMenuOpen(false)
+		closed = true
+	}
+	if p.ctrl != nil && p.ctrl.IsCyclesOverlayOpen() {
+		p.ctrl.CloseCyclesOverlay()
+		closed = true
+	}
+	if closed && p.ctrl != nil {
+		p.ctrl.MarkDirty(app.DirtyLayout)
+	}
+	return closed
 }
 
 func (p *ViewportPanel) hwItemClick(id string) *widget.Clickable {

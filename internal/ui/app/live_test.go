@@ -211,6 +211,7 @@ func TestLiveHardwareCouplingAndXRayScene(t *testing.T) {
 	if ctrl.LiveHWMass.TotalMassKg <= baseMass {
 		t.Fatalf("expected total mass to increase after adding drop tank: %.1f -> %.1f", baseMass, ctrl.LiveHWMass.TotalMassKg)
 	}
+	ctrl.RefreshLivePhysics(context.Background())
 	if ctrl.LiveAero.CD0Total <= baseCD0 {
 		t.Fatalf("expected CD0 to increase after adding external drop tank: %.5f -> %.5f", baseCD0, ctrl.LiveAero.CD0Total)
 	}
@@ -235,6 +236,7 @@ func TestLiveHardwareCouplingAndXRayScene(t *testing.T) {
 	if ctrl.LiveHWMass.CG.X >= baseCGX {
 		t.Fatalf("expected CG.X to shift forward: %.3f -> %.3f", baseCGX, ctrl.LiveHWMass.CG.X)
 	}
+	ctrl.RefreshLivePhysics(context.Background())
 	if ctrl.LiveAero.CmAlpha == baseCmAlpha {
 		t.Fatalf("expected CmAlpha (Static Margin) to update after CG shift")
 	}

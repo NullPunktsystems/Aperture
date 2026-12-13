@@ -371,6 +371,8 @@ type Controller struct {
 	showStartScreen  atomic.Bool
 	showLockModal    atomic.Bool
 	textInputFocused atomic.Bool
+	cseFocused       atomic.Bool
+	physicsGen       atomic.Uint64
 	vaultSecret      *storage.SecretBuf
 
 	// Unified undo/redo timeline bridging immutable Store snapshots and LiveHardware edits.
@@ -622,6 +624,36 @@ func (c *Controller) SetTextInputFocused(focused bool) {
 // IsTextInputFocused reports whether a text editor currently holds keyboard focus.
 func (c *Controller) IsTextInputFocused() bool {
 	return c.textInputFocused.Load()
+}
+
+// SetCSEFocused records whether the 2D Cross-Section Editor canvas currently
+// holds keyboard focus so 'M' merges CSE vertices instead of triggering global Mirror/Measure.
+func (c *Controller) SetCSEFocused(focused bool) {
+	c.cseFocused.Store(focused)
+}
+
+// IsCSEFocused reports whether the 2D Cross-Section Editor canvas currently holds focus.
+func (c *Controller) IsCSEFocused() bool {
+	return c.cseFocused.Load()
+}
+
+// ActiveHardwareSnapshot returns a race-free clone of the active hardware layout
+// (preferring any transient preview layout over LiveHardware).
+func (c *Controller) ActiveHardwareSnapshot() *hardware.HardwareLayout {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	hw := c.previewHardware
+	if hw == nil {
+		hw = c.LiveHardware
+	}
+	var cp *hardware.HardwareLayout
+	if hw != nil {
+		cp = hw.Clone()
+	}
+	c.mu.RUnlock()
+	return cp
 }
 
 // SetGizmoTool switches the active 3D modeling tool ("select"|"move"|"scale"|"rotate"),

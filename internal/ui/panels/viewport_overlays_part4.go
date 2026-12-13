@@ -322,20 +322,24 @@ func fuselageStationWorldPoints(f model.FuselageSpec, sIdx int) ([]math3d.Vec3, 
 	hasRot := f.RotationDeg.X != 0 || f.RotationDeg.Y != 0 || f.RotationDeg.Z != 0
 	var pivot math3d.Vec3
 	if hasRot {
-		s0 := f.Sections[0]
-		sLast := f.Sections[len(f.Sections)-1]
-		pivot = math3d.Vec3{
-			X: f.OriginCAD.X + 0.5*(s0.StationX+sLast.StationX),
-			Y: f.OriginCAD.Y,
-			Z: f.OriginCAD.Z + 0.5*(s0.CenterZ+sLast.CenterZ),
-		}
+		pivot = app.FuselageRotationPivot(f)
 	}
+	hasContour := len(sec.ContourYZ) >= 3
 	out := make([]math3d.Vec3, len(pts2D))
 	for i, pt := range pts2D {
+		y, z := pt[0], pt[1]
+		if hasContour {
+			if sec.RotateDeg != 0 {
+				rad := sec.RotateDeg * math.Pi / 180.0
+				cr, sr := math.Cos(rad), math.Sin(rad)
+				y, z = y*cr-z*sr, y*sr+z*cr
+			}
+			y += sec.OffsetY
+		}
 		w := math3d.Vec3{
 			X: f.OriginCAD.X + sec.StationX,
-			Y: f.OriginCAD.Y + pt[0],
-			Z: f.OriginCAD.Z + sec.CenterZ + pt[1],
+			Y: f.OriginCAD.Y + y,
+			Z: f.OriginCAD.Z + sec.CenterZ + z,
 		}
 		if hasRot {
 			w = pivot.Add(rotateVec3EulerDeg(w.Sub(pivot), f.RotationDeg))
@@ -407,19 +411,38 @@ func (p *ViewportPanel) drawFuselageStationRingsOverlay(
 		return screenPts
 	}
 
+	var mirFus *model.FuselageSpec
+	if f.Symmetric && math.Abs(f.OriginCAD.Y) > 1e-4 {
+		mCopy := f
+		mCopy.Symmetric = false
+		mCopy.OriginCAD = math3d.Vec3{X: f.OriginCAD.X, Y: -f.OriginCAD.Y, Z: f.OriginCAD.Z}
+		mCopy.RotationDeg = math3d.Vec3{X: -f.RotationDeg.X, Y: f.RotationDeg.Y, Z: -f.RotationDeg.Z}
+		mirFus = &mCopy
+	}
+
 	// Draw faint wireframe loops for all non-active stations first.
 	for sIdx := 0; sIdx < nSta; sIdx++ {
 		if sIdx == activeSta {
 			continue
 		}
 		pts, open := fuselageStationWorldPoints(f, sIdx)
-		if len(pts) < 2 {
-			continue
+		if len(pts) >= 2 {
+			strokeRing(pts, open, inactiveCol, 1.2)
 		}
-		strokeRing(pts, open, inactiveCol, 1.2)
+		if mirFus != nil {
+			if mPts, mOpen := fuselageStationWorldPoints(*mirFus, sIdx); len(mPts) >= 2 {
+				strokeRing(mPts, mOpen, inactiveCol, 1.2)
+			}
+		}
 	}
 
-	// Draw the active station ring in bold Signal Orange.
+	// Draw the active station ring in bold Signal Orange (and symmetric mirror if applicable).
+	if mirFus != nil {
+		if mPts, mOpen := fuselageStationWorldPoints(*mirFus, activeSta); len(mPts) >= 2 {
+			strokeRing(mPts, mOpen, haloCol, 4.0)
+			strokeRing(mPts, mOpen, activeCol, 2.4)
+		}
+	}
 	activePts, activeOpen := fuselageStationWorldPoints(f, activeSta)
 	if len(activePts) < 2 {
 		return

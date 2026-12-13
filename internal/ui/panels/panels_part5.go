@@ -158,12 +158,16 @@ func (p *ViewportPanel) SelectInBox(start, end f32.Point, physW, physH int) bool
 
 // QuantizeGizmoDelta quantizes a raw drag delta when snap is enabled:
 // Move and Scale quantize to 0.05 m; Rotate converts meters-of-drag (25 deg/m)
-// and quantizes to 5 degrees (returning degrees for Rotate, meters for Move/Scale).
-func QuantizeGizmoDelta(raw float64, mode string, snap bool) float64 {
+// and quantizes to angleSnapDeg (defaulting to 5 degrees when omitted/non-positive).
+func QuantizeGizmoDelta(raw float64, mode string, snap bool, angleSnapDeg ...float64) float64 {
 	if mode == "rotate" {
 		deg := raw * 25.0
 		if snap {
-			deg = math.Round(deg/5.0) * 5.0
+			step := 5.0
+			if len(angleSnapDeg) > 0 && angleSnapDeg[0] > 0 {
+				step = angleSnapDeg[0]
+			}
+			deg = math.Round(deg/step) * step
 		}
 		return deg
 	}
@@ -268,7 +272,7 @@ func computeGizmoRingRotateDeg(cam camera.State, origin, axisDir math3d.Vec3, pr
 			// Perspective and Orthographic projections.
 			var viewVec math3d.Vec3
 			if cam.Proj == camera.Orthographic {
-				fwd, _, _ := cam.Basis()
+				_, _, fwd := cam.Basis()
 				viewVec = fwd.Scale(-1)
 			} else {
 				viewVec = cam.Eye().Sub(origin)
@@ -671,32 +675,37 @@ func applyHardwareGizmoTransform(orig hardware.HardwareItem, mode string, axis i
 	out := orig
 	switch mode {
 	case "scale":
+		var localShift math3d.Vec3
 		switch axis {
 		case gizmoHitAxisX:
 			newL := math.Max(0.05, orig.LengthM+qVal)
 			out.LengthM = newL
-			out.PositionCAD.X = orig.PositionCAD.X + 0.5*(newL-orig.LengthM)
+			localShift.X = 0.5 * (newL - orig.LengthM)
 		case gizmoHitAxisNegX:
 			newL := math.Max(0.05, orig.LengthM+qVal)
 			out.LengthM = newL
-			out.PositionCAD.X = orig.PositionCAD.X - 0.5*(newL-orig.LengthM)
+			localShift.X = -0.5 * (newL - orig.LengthM)
 		case gizmoHitAxisY:
 			newW := math.Max(0.05, orig.WidthM+qVal)
 			out.WidthM = newW
-			out.PositionCAD.Y = orig.PositionCAD.Y + 0.5*(newW-orig.WidthM)
+			localShift.Y = 0.5 * (newW - orig.WidthM)
 		case gizmoHitAxisNegY:
 			newW := math.Max(0.05, orig.WidthM+qVal)
 			out.WidthM = newW
-			out.PositionCAD.Y = orig.PositionCAD.Y - 0.5*(newW-orig.WidthM)
+			localShift.Y = -0.5 * (newW - orig.WidthM)
 		case gizmoHitAxisZ:
 			newH := math.Max(0.05, orig.HeightM+qVal)
 			out.HeightM = newH
-			out.PositionCAD.Z = orig.PositionCAD.Z + 0.5*(newH-orig.HeightM)
+			localShift.Z = 0.5 * (newH - orig.HeightM)
 		case gizmoHitAxisNegZ:
 			newH := math.Max(0.05, orig.HeightM+qVal)
 			out.HeightM = newH
-			out.PositionCAD.Z = orig.PositionCAD.Z - 0.5*(newH-orig.HeightM)
+			localShift.Z = -0.5 * (newH - orig.HeightM)
 		}
+		if orig.RotationDeg.X != 0 || orig.RotationDeg.Y != 0 || orig.RotationDeg.Z != 0 {
+			localShift = rotateVec3EulerDeg(localShift, orig.RotationDeg)
+		}
+		out.PositionCAD = orig.PositionCAD.Add(localShift)
 		return out, true
 	case "rotate":
 		worldDirs := [3]math3d.Vec3{{X: 1}, {Y: 1}, {Z: 1}}

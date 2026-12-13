@@ -566,30 +566,46 @@ func (p *IDEPropertyGridPanel) layoutAirfoil(gtx layout.Context, th *theme.Theme
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.PropRowSlider(gtx, th, "Thickness (t/c)", fmt.Sprintf("%.1f%%", p.afThickPct), true, &p.slAfThick)
-			if ch {
-				p.afThickPct = components.SliderValue(&p.slAfThick, 3.0, 20.0)
+			d, ev := components.PropRowSliderCoalesced(gtx, th, "Thickness (t/c)", fmt.Sprintf("%.1f%%", p.afThickPct), true, &p.slAfThick, p.afThickPct, 3.0, 20.0)
+			if ev.Changed || ev.DragEnd {
+				p.afThickPct = ev.Value
 				code := formatNACA4Code(p.afCamberPct, p.afThickPct)
-				p.editHelper.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
-					for i := range ws.Sections {
-						ws.Sections[i].Airfoil = model.AirfoilSpec{Type: "naca4", Code: code}
+				p.afSyncKey = fmt.Sprintf("%d|naca4|%s|", wIdx, code)
+				if ev.DragEnd {
+					p.ctrl.SetPreviewModel(nil)
+					p.editHelper.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
+						for i := range ws.Sections {
+							ws.Sections[i].Airfoil = model.AirfoilSpec{Type: "naca4", Code: code}
+						}
+					})
+				} else if preview, err := m.Clone(); err == nil && wIdx < len(preview.Geometry.Wings) {
+					for i := range preview.Geometry.Wings[wIdx].Sections {
+						preview.Geometry.Wings[wIdx].Sections[i].Airfoil = model.AirfoilSpec{Type: "naca4", Code: code}
 					}
-				})
-				p.afSyncKey = fmt.Sprintf("%d|naca4|%s", wIdx, code)
+					p.ctrl.SetPreviewModel(preview)
+				}
 			}
 			return d
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.PropRowSlider(gtx, th, "Max Camber", fmt.Sprintf("%.1f%%", p.afCamberPct), false, &p.slAfCamber)
-			if ch {
-				p.afCamberPct = components.SliderValue(&p.slAfCamber, 0.0, 6.0)
+			d, ev := components.PropRowSliderCoalesced(gtx, th, "Max Camber", fmt.Sprintf("%.1f%%", p.afCamberPct), false, &p.slAfCamber, p.afCamberPct, 0.0, 6.0)
+			if ev.Changed || ev.DragEnd {
+				p.afCamberPct = ev.Value
 				code := formatNACA4Code(p.afCamberPct, p.afThickPct)
-				p.editHelper.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
-					for i := range ws.Sections {
-						ws.Sections[i].Airfoil = model.AirfoilSpec{Type: "naca4", Code: code}
+				p.afSyncKey = fmt.Sprintf("%d|naca4|%s|", wIdx, code)
+				if ev.DragEnd {
+					p.ctrl.SetPreviewModel(nil)
+					p.editHelper.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
+						for i := range ws.Sections {
+							ws.Sections[i].Airfoil = model.AirfoilSpec{Type: "naca4", Code: code}
+						}
+					})
+				} else if preview, err := m.Clone(); err == nil && wIdx < len(preview.Geometry.Wings) {
+					for i := range preview.Geometry.Wings[wIdx].Sections {
+						preview.Geometry.Wings[wIdx].Sections[i].Airfoil = model.AirfoilSpec{Type: "naca4", Code: code}
 					}
-				})
-				p.afSyncKey = fmt.Sprintf("%d|naca4|%s", wIdx, code)
+					p.ctrl.SetPreviewModel(preview)
+				}
 			}
 			return d
 		},

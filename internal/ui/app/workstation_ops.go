@@ -168,91 +168,65 @@ func (c *Controller) ResetFeatureVisibility() {
 	c.MarkDirty(DirtyLayout | DirtySceneGeom)
 }
 
-// FilterModelForVisibility returns a filtered clone of m excluding hidden or suppressed
-// fuselages/wings when any override is active. When no overrides exist, it returns m directly.
-func (c *Controller) FilterModelForVisibility(m *model.AircraftModel) *model.AircraftModel {
-	if c == nil || m == nil {
-		return m
+// HiddenCompAndHardwareSets returns skip sets of 1-based airframe ComponentIDs
+// and hardware item IDs that are currently hidden or suppressed. Passing these
+// skip sets to the mesher instead of compacting model/hardware slices preserves
+// canonical ComponentIDs for all remaining visible parts.
+func (c *Controller) HiddenCompAndHardwareSets(m *model.AircraftModel, hw *hardware.HardwareLayout) (map[uint32]bool, map[string]bool) {
+	if c == nil {
+		return nil, nil
 	}
 	c.workstationMu.RLock()
 	if c.workstation == nil || (len(c.workstation.HiddenFeatures) == 0 && len(c.workstation.SuppressedFeatures) == 0) {
 		c.workstationMu.RUnlock()
-		return m
+		return nil, nil
 	}
-	hidden := make(map[string]bool, len(c.workstation.HiddenFeatures))
+	hidden := make(map[string]bool, len(c.workstation.HiddenFeatures)+len(c.workstation.SuppressedFeatures))
 	for k, v := range c.workstation.HiddenFeatures {
 		if v {
 			hidden[k] = true
 		}
 	}
-	suppressed := make(map[string]bool, len(c.workstation.SuppressedFeatures))
 	for k, v := range c.workstation.SuppressedFeatures {
-		if v {
-			suppressed[k] = true
-		}
-	}
-	c.workstationMu.RUnlock()
-
-	cp, err := m.Clone()
-	if err != nil {
-		return m
-	}
-	fus := make([]model.FuselageSpec, 0, len(cp.Geometry.Fuselages))
-	for i, f := range cp.Geometry.Fuselages {
-		k := fmt.Sprintf("fus:%d", i)
-		if hidden[k] || suppressed[k] {
-			continue
-		}
-		fus = append(fus, f)
-	}
-	wings := make([]model.WingSpec, 0, len(cp.Geometry.Wings))
-	for i, w := range cp.Geometry.Wings {
-		k := fmt.Sprintf("wing:%d", i)
-		if hidden[k] || suppressed[k] {
-			continue
-		}
-		wings = append(wings, w)
-	}
-	cp.Geometry.Fuselages = fus
-	cp.Geometry.Wings = wings
-	return cp
-}
-
-// FilterHardwareForVisibility returns a filtered clone of hw excluding hidden/suppressed hardware items.
-func (c *Controller) FilterHardwareForVisibility(hw *hardware.HardwareLayout) *hardware.HardwareLayout {
-	if c == nil || hw == nil {
-		return hw
-	}
-	c.workstationMu.RLock()
-	if c.workstation == nil || (len(c.workstation.HiddenFeatures) == 0 && len(c.workstation.SuppressedFeatures) == 0) {
-		c.workstationMu.RUnlock()
-		return hw
-	}
-	hidden := make(map[string]bool, len(c.workstation.HiddenFeatures))
-	for k, v := range c.workstation.HiddenFeatures {
 		if v {
 			hidden[k] = true
 		}
 	}
-	suppressed := make(map[string]bool, len(c.workstation.SuppressedFeatures))
-	for k, v := range c.workstation.SuppressedFeatures {
-		if v {
-			suppressed[k] = true
-		}
-	}
 	c.workstationMu.RUnlock()
 
-	cp := hw.Clone()
-	items := make([]hardware.HardwareItem, 0, len(cp.Items))
-	for _, it := range cp.Items {
-		k := "hw:" + it.ID
-		if hidden[k] || suppressed[k] {
-			continue
+	var skipComps map[uint32]bool
+	if m != nil {
+		nFus := len(m.Geometry.Fuselages)
+		for i := range m.Geometry.Fuselages {
+			if hidden[fmt.Sprintf("fus:%d", i)] {
+				if skipComps == nil {
+					skipComps = make(map[uint32]bool)
+				}
+				skipComps[uint32(i+1)] = true
+			}
 		}
-		items = append(items, it)
+		for i := range m.Geometry.Wings {
+			if hidden[fmt.Sprintf("wing:%d", i)] {
+				if skipComps == nil {
+					skipComps = make(map[uint32]bool)
+				}
+				skipComps[uint32(nFus+i+1)] = true
+			}
+		}
 	}
-	cp.Items = items
-	return cp
+
+	var skipHW map[string]bool
+	if hw != nil {
+		for _, it := range hw.Items {
+			if hidden["hw:"+it.ID] {
+				if skipHW == nil {
+					skipHW = make(map[string]bool)
+				}
+				skipHW[it.ID] = true
+			}
+		}
+	}
+	return skipComps, skipHW
 }
 
 // ActiveRailTool returns the currently highlighted left CAD tool rail ID.

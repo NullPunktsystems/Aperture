@@ -15,7 +15,6 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
 	"hash/fnv"
 	"math"
-	"strings"
 	"time"
 )
 
@@ -81,18 +80,18 @@ func (c *Controller) Undo() error {
 		c.LiveHardware = popped.hwBefore.Clone()
 	}
 	c.LiveRig = kinematics.DefaultRigForModel(cur)
+	c.physicsGen.Add(1)
 	c.mu.Unlock()
 	if isCombined {
-		c.refreshHardwareCoupling(cur)
+		c.updateFastHardwareCoupling(cur)
 	}
-	c.InitEvoDefaults()
-	c.RefreshLivePhysics(context.Background())
-	_, _ = c.DispatchPluginHook(context.Background(), userplugin.EventOnSolve, nil)
-	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
+	c.RebuildScene()
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCharts)
+	c.ScheduleBackgroundRefresh(120 * time.Millisecond)
 	return nil
 }
 
-// Redo reapplies the last undone model or hardware mutation and refreshes live physics.
+// Redo reapplies the last undone model or hardware mutation and schedules background physics refresh.
 func (c *Controller) Redo() error {
 	c.mu.Lock()
 	if n := len(c.redoStack); n > 0 && c.redoStack[n-1].kind == editKindHardware {
@@ -131,14 +130,14 @@ func (c *Controller) Redo() error {
 		c.LiveHardware = popped.hwAfter.Clone()
 	}
 	c.LiveRig = kinematics.DefaultRigForModel(cur)
+	c.physicsGen.Add(1)
 	c.mu.Unlock()
 	if isCombined {
-		c.refreshHardwareCoupling(cur)
+		c.updateFastHardwareCoupling(cur)
 	}
-	c.InitEvoDefaults()
-	c.RefreshLivePhysics(context.Background())
-	_, _ = c.DispatchPluginHook(context.Background(), userplugin.EventOnSolve, nil)
-	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
+	c.RebuildScene()
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCharts)
+	c.ScheduleBackgroundRefresh(120 * time.Millisecond)
 	return nil
 }
 
@@ -160,256 +159,6 @@ func (c *Controller) SetPreviewHardware(hw *hardware.HardwareLayout) {
 	c.mu.Unlock()
 	c.RebuildScene()
 	c.MarkDirty(DirtyLayout | DirtySceneGeom)
-}
-
-// TranslatePreviewComponentInPlace performs a sub-millisecond, race-free translation
-// of only the dragged component (or hardware part) directly on a shallow-cloned
-// Scene snapshot, bypassing full NURBS/BVH/DFM re-tessellation during GizmoMove drags.
-func (c *Controller) TranslatePreviewComponentInPlace(compID uint32, hwID string, delta math3d.Vec3) bool {
-	if c == nil || (compID == 0 && hwID == "") {
-		return false
-	}
-	c.mu.Lock()
-	base := c.previewBaseScene
-	if base == nil {
-		base = c.sceneSnap.Load()
-		if base == nil {
-			c.mu.Unlock()
-			return false
-		}
-		c.previewBaseScene = base
-	}
-	hwTargetCompID := uint32(0)
-	if hwID != "" && c.LiveHardware != nil {
-		hwTargetCompID = resolveCompIDInHardwareLayout(c.LiveHardware, hwID)
-	}
-	c.mu.Unlock()
-
-	sc := *base
-	dx, dy, dz := float32(delta.X), float32(delta.Y), float32(delta.Z)
-
-	if hwID != "" && len(base.HardwareParts) > 0 {
-		parts := make([]scene.MovingPartMesh, len(base.HardwareParts))
-		copy(parts, base.HardwareParts)
-		matched := false
-		for i := range parts {
-			mp := parts[i]
-			if mp.Mesh == nil {
-				continue
-			}
-			isMatch := (hwTargetCompID != 0 && hasMeshCompID(mp.Mesh, hwTargetCompID)) ||
-				strings.Contains(mp.Role, hwID)
-			if !isMatch {
-				continue
-			}
-			parts[i].Mesh = translateMeshAllVerts(mp.Mesh, dx, dy, dz)
-			matched = true
-		}
-		if !matched {
-			return false
-		}
-		sc.HardwareParts = parts
-	} else if compID > 0 && base.Primary != nil {
-		sc.Primary = translateMeshByCompID(base.Primary, compID, dx, dy, dz)
-	} else {
-		return false
-	}
-
-	if base.Gizmo != nil {
-		g := *base.Gizmo
-		g.Origin = g.Origin.Add(delta)
-		sc.Gizmo = &g
-	}
-	if len(base.ActiveLoop) > 0 {
-		loop := make([]math3d.Vec3, len(base.ActiveLoop))
-		for i, pt := range base.ActiveLoop {
-			loop[i] = pt.Add(delta)
-		}
-		sc.ActiveLoop = loop
-	}
-	if len(base.StationLoops) > 0 {
-		loops := make([][]math3d.Vec3, len(base.StationLoops))
-		for i, sl := range base.StationLoops {
-			cp := make([]math3d.Vec3, len(sl))
-			for j, pt := range sl {
-				cp[j] = pt.Add(delta)
-			}
-			loops[i] = cp
-		}
-		sc.StationLoops = loops
-	}
-
-	c.sceneSnap.Store(&sc)
-	c.sceneVersion.Add(1)
-	c.MarkDirty(DirtySceneGeom | DirtyCamera)
-	return true
-}
-
-// TranslatePreviewMultiInPlace performs a sub-millisecond, race-free translation
-// of multiple selected airframe components and/or hardware parts directly on a
-// shallow-cloned Scene snapshot during multi-part GizmoMove drags.
-func (c *Controller) TranslatePreviewMultiInPlace(compIDs []uint32, hwIDs []string, delta math3d.Vec3) bool {
-	if c == nil || (len(compIDs) == 0 && len(hwIDs) == 0) {
-		return false
-	}
-	c.mu.Lock()
-	base := c.previewBaseScene
-	if base == nil {
-		base = c.sceneSnap.Load()
-		if base == nil {
-			c.mu.Unlock()
-			return false
-		}
-		c.previewBaseScene = base
-	}
-	hwTargetCompIDs := make(map[uint32]bool, len(hwIDs)*2)
-	if len(hwIDs) > 0 && c.LiveHardware != nil {
-		for _, id := range hwIDs {
-			for _, cid := range resolveAllCompIDsInHardwareLayout(c.LiveHardware, id) {
-				hwTargetCompIDs[cid] = true
-			}
-		}
-	}
-	c.mu.Unlock()
-
-	sc := *base
-	dx, dy, dz := float32(delta.X), float32(delta.Y), float32(delta.Z)
-	movedAny := false
-
-	if len(compIDs) > 0 && base.Primary != nil {
-		compSet := make(map[uint32]bool, len(compIDs))
-		for _, cid := range compIDs {
-			if cid > 0 {
-				compSet[cid] = true
-			}
-		}
-		if len(compSet) > 0 {
-			sc.Primary = translateMeshByCompIDSet(base.Primary, compSet, dx, dy, dz)
-			movedAny = true
-		}
-	}
-
-	if len(hwIDs) > 0 && len(base.HardwareParts) > 0 {
-		parts := make([]scene.MovingPartMesh, len(base.HardwareParts))
-		copy(parts, base.HardwareParts)
-		for i := range parts {
-			mp := parts[i]
-			if mp.Mesh == nil {
-				continue
-			}
-			isMatch := false
-			for cid := range hwTargetCompIDs {
-				if hasMeshCompID(mp.Mesh, cid) {
-					isMatch = true
-					break
-				}
-			}
-			if !isMatch {
-				for _, id := range hwIDs {
-					if id != "" && strings.Contains(mp.Role, id) {
-						isMatch = true
-						break
-					}
-				}
-			}
-			if !isMatch {
-				continue
-			}
-			parts[i].Mesh = translateMeshAllVerts(mp.Mesh, dx, dy, dz)
-			movedAny = true
-		}
-		sc.HardwareParts = parts
-	}
-
-	if !movedAny {
-		return false
-	}
-	if base.Gizmo != nil {
-		g := *base.Gizmo
-		g.Origin = g.Origin.Add(delta)
-		sc.Gizmo = &g
-	}
-	c.sceneSnap.Store(&sc)
-	c.sceneVersion.Add(1)
-	c.MarkDirty(DirtySceneGeom | DirtyCamera)
-	return true
-}
-
-func translateMeshByCompIDSet(src *scene.MeshBuffer, compSet map[uint32]bool, dx, dy, dz float32) *scene.MeshBuffer {
-	cp := *src
-	pos := make([]float32, len(src.Positions))
-	copy(pos, src.Positions)
-	nVerts := len(pos) / 3
-	moved := make([]bool, nVerts)
-	nTris := min(len(src.ComponentID), len(src.Indices)/3)
-	for t := 0; t < nTris; t++ {
-		if !compSet[src.ComponentID[t]] {
-			continue
-		}
-		for k := 0; k < 3; k++ {
-			vi := int(src.Indices[t*3+k])
-			if vi >= 0 && vi < nVerts && !moved[vi] {
-				moved[vi] = true
-				pos[vi*3] += dx
-				pos[vi*3+1] += dy
-				pos[vi*3+2] += dz
-			}
-		}
-	}
-	cp.Positions = pos
-	cp.ComputeBBox()
-	return &cp
-}
-
-func hasMeshCompID(mb *scene.MeshBuffer, compID uint32) bool {
-	if mb == nil {
-		return false
-	}
-	for _, cid := range mb.ComponentID {
-		if cid == compID {
-			return true
-		}
-	}
-	return false
-}
-
-func translateMeshAllVerts(src *scene.MeshBuffer, dx, dy, dz float32) *scene.MeshBuffer {
-	cp := *src
-	pos := make([]float32, len(src.Positions))
-	for i := 0; i+2 < len(src.Positions); i += 3 {
-		pos[i] = src.Positions[i] + dx
-		pos[i+1] = src.Positions[i+1] + dy
-		pos[i+2] = src.Positions[i+2] + dz
-	}
-	cp.Positions = pos
-	cp.ComputeBBox()
-	return &cp
-}
-
-func translateMeshByCompID(src *scene.MeshBuffer, compID uint32, dx, dy, dz float32) *scene.MeshBuffer {
-	cp := *src
-	pos := make([]float32, len(src.Positions))
-	copy(pos, src.Positions)
-	nVerts := len(pos) / 3
-	moved := make([]bool, nVerts)
-	nTris := min(len(src.ComponentID), len(src.Indices)/3)
-	for t := 0; t < nTris; t++ {
-		if src.ComponentID[t] != compID {
-			continue
-		}
-		for k := 0; k < 3; k++ {
-			vi := int(src.Indices[t*3+k])
-			if vi >= 0 && vi < nVerts && !moved[vi] {
-				moved[vi] = true
-				pos[vi*3] += dx
-				pos[vi*3+1] += dy
-				pos[vi*3+2] += dz
-			}
-		}
-	}
-	cp.Positions = pos
-	cp.ComputeBBox()
-	return &cp
 }
 
 // HasPreviewModel reports whether a transient interactive drag preview is active.
@@ -532,21 +281,23 @@ func (c *Controller) RebuildScene() {
 	syncedBoardPos := c.SyncedBoard.PositionCAD
 	c.mu.RUnlock()
 
-	cur = c.FilterModelForVisibility(cur)
-	hwLayout = c.FilterHardwareForVisibility(hwLayout)
+	skipComps, skipHW := c.HiddenCompAndHardwareSets(cur, hwLayout)
 
 	var meshBuf *scene.MeshBuffer
 	if liveFlyActive || math.Abs(flapDeg) > 0.05 || math.Abs(aileronDeg) > 0.05 || math.Abs(elevatorDeg) > 0.05 || math.Abs(rudderDeg) > 0.05 {
-		meshBuf = scene.BuildAircraftPreviewMeshWithControls(cur, scene.ControlDeflections{
+		meshBuf = scene.BuildAircraftPreviewMeshWithSkip(cur, scene.ControlDeflections{
 			FlapDeg:       flapDeg,
 			SlatDeg:       slatDeg,
 			AileronDeg:    aileronDeg,
 			ElevatorDeg:   elevatorDeg,
 			RudderDeg:     rudderDeg,
 			SpeedbrakeDeg: speedbrakeDeg,
-		})
+		}, skipComps)
 	} else {
-		meshBuf = BuildLiveGeomMesh(cur)
+		meshBuf = scene.BuildAircraftPreviewMeshWithSkip(cur, scene.ControlDeflections{
+			FlapDeg: 3.0,
+			SlatDeg: 1.5,
+		}, skipComps)
 	}
 
 	var overlay *scene.AeroOverlay
@@ -578,13 +329,13 @@ func (c *Controller) RebuildScene() {
 	// Sync moving-parts kinematics rig and build articulated 3D meshes
 	movingMeshes := c.buildMovingPartSceneMeshes(cur)
 
-	// Reuse cached 3D hardware cutaway meshes when layout, clashes, and custom overrides are unchanged.
-	hwKey := hardwareCacheKey(hwLayout, clashSet)
+	// Reuse cached 3D hardware cutaway meshes when layout, clashes, visibility, and custom overrides are unchanged.
+	hwKey := hardwareCacheKey(hwLayout, clashSet, skipHW)
 	var hwMeshes []scene.MovingPartMesh
 	if cachedHWValid && hwKey == cachedHWKey {
 		hwMeshes = cachedHWParts
 	} else {
-		hwMeshes = buildHardwareSceneMeshes(hwLayout, clashSet)
+		hwMeshes = buildHardwareSceneMeshesWithSkip(hwLayout, clashSet, skipHW)
 		c.mu.Lock()
 		c.cachedHWParts = hwMeshes
 		c.cachedHWKey = hwKey
@@ -653,16 +404,7 @@ func (c *Controller) RebuildScene() {
 		} else if sel > 0 {
 			if int(sel) <= nFus {
 				f := cur.Geometry.Fuselages[sel-1]
-				origin := f.OriginCAD
-				if len(f.Sections) > 0 {
-					mid := f.Sections[len(f.Sections)/2]
-					origin = math3d.Vec3{X: f.OriginCAD.X + mid.StationX, Y: f.OriginCAD.Y, Z: f.OriginCAD.Z + mid.CenterZ}
-				}
-				bb := math3d.EmptyBBox3()
-				expandMeshBBox(&bb, meshBuf, sel)
-				if !bb.IsEmpty() {
-					origin = bb.Center()
-				}
+				origin := FuselageRotationPivot(f)
 				gizmo = &scene.GizmoState{
 					Visible:    true,
 					Origin:     origin,
@@ -680,11 +422,6 @@ func (c *Controller) RebuildScene() {
 			} else if wIdx := int(sel) - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
 				w := cur.Geometry.Wings[wIdx]
 				origin := w.OriginCAD
-				bb := math3d.EmptyBBox3()
-				expandMeshBBox(&bb, meshBuf, sel)
-				if !bb.IsEmpty() {
-					origin = bb.Center()
-				}
 				gizmo = &scene.GizmoState{
 					Visible:    true,
 					Origin:     origin,
@@ -850,7 +587,7 @@ func (c *Controller) ResolveCompIDByHardwareID(hwID string) uint32 {
 	return cid
 }
 
-func hardwareCacheKey(layout *hardware.HardwareLayout, clashSet map[string]bool) uint64 {
+func hardwareCacheKey(layout *hardware.HardwareLayout, clashSet, skipHW map[string]bool) uint64 {
 	h := fnv.New64a()
 	var buf [8]byte
 	writeU64 := func(v uint64) {
@@ -896,6 +633,7 @@ func hardwareCacheKey(layout *hardware.HardwareLayout, clashSet map[string]bool)
 		writeU64(math.Float64bits(it.CaptureAreaM2))
 		writeU64(math.Float64bits(it.DuctBendDeg))
 		writeBool(clashSet != nil && clashSet[it.ID])
+		writeBool(skipHW != nil && skipHW[it.ID])
 		writeStr(scene.GetCustomHardwareMeshOverride(it.ID))
 	}
 	return h.Sum64()

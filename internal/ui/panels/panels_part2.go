@@ -2,6 +2,7 @@ package panels
 
 import (
 	"fmt"
+	"gioui.org/f32"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -59,48 +60,10 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		p.lastFlyTime = time.Time{}
 	}
 
-	if p.ctxMenuOpen || p.addMenuOpen || p.hwMenuOpen || p.mirrorMenuOpen || p.ctrl.IsCyclesOverlayOpen() || p.ctrl.IsFocusActive() {
-		for {
-			ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
-			if !ok {
-				break
-			}
-			if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
-				if p.ctxMenuOpen || p.addMenuOpen || p.hwMenuOpen || p.mirrorMenuOpen || p.ctrl.IsCyclesOverlayOpen() {
-					p.ctxMenuOpen = false
-					p.addMenuOpen = false
-					p.mirrorMenuOpen = false
-					p.SetHardwareMenuOpen(false)
-					p.ctrl.CloseCyclesOverlay()
-					p.ctrl.MarkDirty(app.DirtyLayout)
-				} else if p.ctrl.UnfocusPart() {
-					focusGliding = true
-				}
-			}
-		}
-	}
-	if !p.ctrl.IsTextInputFocused() && !p.ctrl.IsLockModalOpen() {
-		for {
-			ev, ok := gtx.Event(key.Filter{Name: "F"})
-			if !ok {
-				break
-			}
-			if ke, ok := ev.(key.Event); ok && ke.State == key.Press && ke.Modifiers == 0 {
-				if p.ctrl.IsFocusActive() {
-					if p.ctrl.UnfocusPart() {
-						focusGliding = true
-					}
-				} else if p.ctrl.SelectedComp > 0 || p.ctrl.SelectedHardwareID != "" {
-					if p.ctrl.FocusSelectedPart() {
-						focusGliding = true
-					}
-				} else if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
-					p.ctrl.Camera.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
-					p.ctrl.MarkDirty(app.DirtyCamera)
-				}
-			}
-		}
-	}
+	// Global F (Focus Isolation) and Escape (popup/focus/selection dismissal) are
+	// handled authoritatively by cmd/aperture/main_commands.go so they fire once
+	// in strict priority order.
+	event.Op(gtx.Ops, &p.focusTag)
 	gizmoDragDirty := false
 	for {
 		ev, ok := gtx.Event(ViewportPointerFilter(p))
@@ -110,6 +73,9 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		if pe, ok := ev.(pointer.Event); ok {
 			switch pe.Kind {
 			case pointer.Press:
+				p.hoverPickPending = false
+				p.ctrl.SetCSEFocused(false)
+				gtx.Execute(key.FocusCmd{Tag: &p.focusTag})
 				clickPt := image.Pt(int(pe.Position.X), int(pe.Position.Y))
 				if p.ctxMenuOpen && !clickPt.In(p.ctxMenuRect) {
 					p.ctxMenuOpen = false
@@ -280,6 +246,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				p.pressOnEmpty = false
 				p.ctrl.MarkDirty(app.DirtyCamera)
 			case pointer.Cancel:
+				p.hoverPickPending = false
 				if p.wingNodeDragIdx >= 0 {
 					p.finishWingNodeDrag(pe.Position, physW, physH, false)
 				}
@@ -295,17 +262,21 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				p.gizmoHoverAxis = gizmoHitNone
 				p.ctrl.MarkDirty(app.DirtyCamera)
 			case pointer.Leave:
+				p.hoverPickPending = false
+				p.ctrl.Viewport.HoverCompID = 0
+				p.ctrl.Viewport.HoverHardwareID = ""
 				if p.gizmoHoverAxis != gizmoHitNone {
 					p.gizmoHoverAxis = gizmoHitNone
 					p.ctrl.MarkDirty(app.DirtyCamera)
 				}
 			case pointer.Move:
-				if !p.dragging && p.gizmoAxis < 0 {
+				if !p.dragging && !p.panMode && !p.marqueeActive && p.gizmoAxis < 0 {
 					if hit, ok := p.hitTestActiveGizmo(p.ctrl.Camera, pe.Position, physW, physH); ok {
 						if p.gizmoHoverAxis != hit {
 							p.gizmoHoverAxis = hit
 							p.ctrl.MarkDirty(app.DirtyCamera)
 						}
+						p.hoverPickPending = false
 						p.ctrl.Viewport.HoverCompID = 0
 						p.ctrl.Viewport.HoverHardwareID = ""
 					} else {
@@ -313,21 +284,14 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 							p.gizmoHoverAxis = gizmoHitNone
 							p.ctrl.MarkDirty(app.DirtyCamera)
 						}
-						compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
-						if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
-							compID = 0
-						}
-						if compID != 0 {
-							if hwID := p.ctrl.ResolveHardwareIDByCompID(compID); hwID != "" {
-								p.ctrl.Viewport.HoverHardwareID = hwID
-								p.ctrl.Viewport.HoverCompID = 0
-							} else {
-								p.ctrl.Viewport.HoverCompID = compID
-								p.ctrl.Viewport.HoverHardwareID = ""
-							}
+						p.hoverPickPending = true
+						p.hoverPickPendingPos = pe.Position
+						p.hoverPickLastMove = now
+						movedPx := math.Hypot(float64(pe.Position.X-p.hoverPickPos.X), float64(pe.Position.Y-p.hoverPickPos.Y))
+						if movedPx >= 6.0 && (p.hoverPickTime.IsZero() || now.Sub(p.hoverPickTime) >= 50*time.Millisecond) {
+							p.runHoverPick(pe.Position, now)
 						} else {
-							p.ctrl.Viewport.HoverCompID = 0
-							p.ctrl.Viewport.HoverHardwareID = ""
+							gtx.Execute(op.InvalidateCmd{At: now.Add(50 * time.Millisecond)})
 						}
 					}
 				}
@@ -341,6 +305,11 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					p.ctrl.MarkDirty(app.DirtyCamera)
 				}
 			}
+		}
+	}
+	if p.hoverPickPending && !p.dragging && !p.panMode && !p.marqueeActive && p.gizmoAxis < 0 {
+		if now.Sub(p.hoverPickLastMove) >= 50*time.Millisecond {
+			p.runHoverPick(p.hoverPickPendingPos, now)
 		}
 	}
 	if gizmoDragDirty && p.gizmoAxis >= 0 {
@@ -544,5 +513,27 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	}
 	if p.ctxMenuOpen {
 		p.layoutContextMenu(gtx, th, physW, physH)
+	}
+}
+
+func (p *ViewportPanel) runHoverPick(pos f32.Point, now time.Time) {
+	p.hoverPickPending = false
+	p.hoverPickPos = pos
+	p.hoverPickTime = now
+	compID, _ := p.pickAt(int(pos.X), int(pos.Y))
+	if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
+		compID = 0
+	}
+	if compID != 0 {
+		if hwID := p.ctrl.ResolveHardwareIDByCompID(compID); hwID != "" {
+			p.ctrl.Viewport.HoverHardwareID = hwID
+			p.ctrl.Viewport.HoverCompID = 0
+		} else {
+			p.ctrl.Viewport.HoverCompID = compID
+			p.ctrl.Viewport.HoverHardwareID = ""
+		}
+	} else {
+		p.ctrl.Viewport.HoverCompID = 0
+		p.ctrl.Viewport.HoverHardwareID = ""
 	}
 }

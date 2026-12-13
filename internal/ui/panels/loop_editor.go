@@ -47,6 +47,11 @@ func NewLoopEditorPanel(ctrl *app.Controller) *LoopEditorPanel {
 		OnPreview: func(stationIdx int, sec cse.Section) {
 			p.previewSection(stationIdx, sec)
 		},
+		OnCancelPreview: func() {
+			if p.ctrl != nil {
+				p.ctrl.SetPreviewModel(nil)
+			}
+		},
 		OnCommit: func(stationIdx int, sec cse.Section, desc string) {
 			p.commitSection(stationIdx, sec, desc)
 		},
@@ -79,6 +84,11 @@ func NewLoopEditorPanel(ctrl *app.Controller) *LoopEditorPanel {
 				p.ctrl.MarkDirty(app.DirtyCamera | app.DirtyLayout)
 			}
 		},
+		OnFocusChange: func(focused bool) {
+			if p.ctrl != nil {
+				p.ctrl.SetCSEFocused(focused)
+			}
+		},
 	})
 	return p
 }
@@ -105,7 +115,7 @@ func (p *LoopEditorPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 			fus := m.Geometry.Fuselages[fIdx]
 			secs := make([]cse.Section, len(fus.Sections))
 			for i, s := range fus.Sections {
-				secs[i] = fuselageSectionToCSE(s)
+				secs[i] = fuselageSectionToCSEForFuselage(fus, s)
 			}
 			if p.ctrl.ActiveStation < 0 || p.ctrl.ActiveStation >= len(secs) {
 				p.ctrl.ActiveStation = len(secs) / 2
@@ -202,6 +212,16 @@ func (p *LoopEditorPanel) deleteStation(sIdx int) {
 	if err := p.ctrl.CommitEditInteractive(cmd); err == nil {
 		p.ctrl.ActiveStation = clampInt(sIdx, 0, len(updated.Sections)-1)
 	}
+}
+
+func fuselageSectionToCSEForFuselage(f model.FuselageSpec, s model.FuselageSection) cse.Section {
+	out := fuselageSectionToCSE(s)
+	if open, startDeg, endDeg := f.EffectiveOpenArc(s); open {
+		out.OpenLoop = true
+		out.OpenArcStartDeg = startDeg
+		out.OpenArcEndDeg = endDeg
+	}
+	return out
 }
 
 func fuselageSectionToCSE(s model.FuselageSection) cse.Section {

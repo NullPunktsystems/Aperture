@@ -27,10 +27,12 @@ var importFormatOptions = [5]string{"auto", "json", "csv", "matml", "fcmat"}
 // MaterialsLibrarySection renders the searchable 300+ aerospace material catalog
 // and bounded MatML/FCMat/CSV/JSON importer inside the Structures inspector.
 type MaterialsLibrarySection struct {
-	inited       bool
-	searchEd     widget.Editor
-	importPathEd widget.Editor
-	importBtn    widget.Clickable
+	inited           bool
+	searchEd         widget.Editor
+	importPathEd     widget.Editor
+	textFocused      bool
+	OnTextInputFocus func(focused bool)
+	importBtn        widget.Clickable
 	clearBtn     widget.Clickable
 
 	catIdx    int
@@ -121,6 +123,13 @@ func (m *MaterialsLibrarySection) runImport(cat *materials.Catalog) {
 // Layout renders the searchable catalog, detail inspector, and file importer.
 func (m *MaterialsLibrarySection) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	m.ensureInit()
+	focused := gtx.Focused(&m.searchEd) || gtx.Focused(&m.importPathEd)
+	if focused != m.textFocused {
+		m.textFocused = focused
+		if m.OnTextInputFocus != nil {
+			m.OnTextInputFocus(focused)
+		}
+	}
 	cat := materials.DefaultCatalog()
 
 	if m.clearBtn.Clicked(gtx) {

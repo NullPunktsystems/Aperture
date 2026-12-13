@@ -46,11 +46,7 @@ func (p *ViewportPanel) selectedGizmoOrigin() (math3d.Vec3, bool) {
 			nFus := len(cur.Geometry.Fuselages)
 			if sel <= nFus {
 				f := cur.Geometry.Fuselages[sel-1]
-				if len(f.Sections) > 0 {
-					mid := f.Sections[len(f.Sections)/2]
-					return math3d.Vec3{X: f.OriginCAD.X + mid.StationX, Y: f.OriginCAD.Y, Z: f.OriginCAD.Z + mid.CenterZ}, true
-				}
-				return f.OriginCAD, true
+				return app.FuselageRotationPivot(f), true
 			}
 			if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
 				return cur.Geometry.Wings[wIdx].OriginCAD, true
@@ -744,6 +740,16 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 }
 
 func (p *ViewportPanel) selectedRotationDeg() math3d.Vec3 {
+	if p == nil || p.ctrl == nil {
+		return math3d.Vec3{}
+	}
+	if p.ctrl.SelectedHardwareID != "" {
+		if hw := p.ctrl.ActiveHardwareSnapshot(); hw != nil {
+			if it := hw.Find(p.ctrl.SelectedHardwareID); it != nil {
+				return it.RotationDeg
+			}
+		}
+	}
 	m := p.ctrl.Store.Snapshot()
 	if m == nil || p.ctrl.SelectedComp == 0 {
 		return math3d.Vec3{}

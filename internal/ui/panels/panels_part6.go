@@ -208,7 +208,7 @@ func (p *ViewportPanel) previewGizmoDrag() {
 		return
 	}
 
-	qVal := QuantizeGizmoDelta(p.gizmoAccumM, p.gizmoMode, p.ctrl.SnapMode)
+	qVal := QuantizeGizmoDelta(p.gizmoAccumM, p.gizmoMode, p.ctrl.SnapMode, p.ctrl.EffectiveAngleSnapDeg())
 	if p.gizmoHasLastQVal && qVal == p.gizmoLastQVal {
 		return
 	}
@@ -315,7 +315,7 @@ func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 	comp := p.gizmoComp
 	hwID := p.gizmoHWID
 	mode := p.gizmoMode
-	qVal := QuantizeGizmoDelta(p.gizmoAccumM, mode, p.ctrl.SnapMode)
+	qVal := QuantizeGizmoDelta(p.gizmoAccumM, mode, p.ctrl.SnapMode, p.ctrl.EffectiveAngleSnapDeg())
 	qVec := math3d.Vec3{
 		X: QuantizeGizmoDelta(p.gizmoAccumVec.X, "move", p.ctrl.SnapMode),
 		Y: QuantizeGizmoDelta(p.gizmoAccumVec.Y, "move", p.ctrl.SnapMode),
@@ -736,7 +736,7 @@ func unprojectScreenToPlaneZ(cam camera.State, pos f32.Point, w, h int, planeZ f
 		return math3d.Vec3{}, false
 	}
 	eye := cam.Eye()
-	fwd, right, up := cam.Basis()
+	right, up, fwd := cam.Basis()
 	ndcX := (float64(pos.X)/float64(w))*2.0 - 1.0
 	ndcY := 1.0 - (float64(pos.Y)/float64(h))*2.0
 	aspect := float64(w) / float64(h)

@@ -12,10 +12,11 @@ import (
 	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
-// HardwarePartsOptions controls optional diagnostic overlays emitted by
-// BuildHardwarePartsWithOptions.
+// HardwarePartsOptions controls optional diagnostic overlays and visibility
+// filtering emitted by BuildHardwarePartsWithOptions.
 type HardwarePartsOptions struct {
 	IncludeExhaustPlumes bool
+	SkipHardwareIDs      map[string]bool
 }
 
 // BuildHardwareMesh constructs a 3D MeshBuffer for a single HardwareItem centered at center.
@@ -86,6 +87,15 @@ func BuildHardwarePartsWithOptions(
 	compID := uint32(1000)
 
 	for _, it := range layout.Items {
+		centers := it.InstanceCenters()
+		itemCount := uint32(len(centers))
+		if itemCount == 0 {
+			itemCount = 1
+		}
+		if opts.SkipHardwareIDs != nil && opts.SkipHardwareIDs[it.ID] {
+			compID += itemCount
+			continue
+		}
 		isClash := clashIDs != nil && clashIDs[it.ID]
 		role := hardware.RoleForItem(it, isClash)
 		entry, _ := hardware.Lookup(it.CatalogID)
@@ -94,7 +104,6 @@ func BuildHardwarePartsWithOptions(
 		if customPath == "" {
 			customPath = strings.TrimSpace(entry.CustomMeshPath)
 		}
-		centers := it.InstanceCenters()
 		rots := it.InstanceRotations()
 
 		if it.Category == hardware.CategoryEngine && customPath == "" {

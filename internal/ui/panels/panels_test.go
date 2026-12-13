@@ -59,6 +59,7 @@ func TestAllPanelsLayoutAndViewportCachePerformance(t *testing.T) {
 
 	// Verify interactive Aero Mach, Prop, Flight Maneuver, Sweep-Opt Proposal, and Radar Band/RAM
 	ctrl.SetAeroMach(1.60)
+	ctrl.RefreshLivePhysics(context.Background())
 	if ctrl.LiveAero.CDWave <= 0 || ctrl.LiveAero.CD0Total <= 0 {
 		t.Fatalf("expected live supersonic wave drag & L0 CD0 at M=1.60, got CD0=%.4f CDw=%.4f", ctrl.LiveAero.CD0Total, ctrl.LiveAero.CDWave)
 	}
