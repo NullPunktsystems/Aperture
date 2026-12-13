@@ -90,16 +90,15 @@ func neutralToggleButton(gtx layout.Context, th *theme.Theme, clk *widget.Clicka
 		lbl.Color = fg
 		mgtx := gtx
 		mgtx.Constraints.Min = image.Point{}
-		textDims := layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7)}.Layout(mgtx, lbl.Layout)
+		textDims := layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7)}.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
+			return components.CenteredLabel(gtx, h, layout.Center, lbl)
+		})
 		textCall := macro.Stop()
 		sz := image.Pt(textDims.Size.X, h)
 		rr := clip.UniformRRect(image.Rectangle{Max: sz}, gtx.Dp(unit.Dp(1)))
 		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-		yOff := opticalCenterY(h, textDims)
-		off := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
 		textCall.Add(gtx.Ops)
-		off.Pop()
 		return layout.Dimensions{Size: sz}
 	})
 }

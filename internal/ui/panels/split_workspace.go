@@ -43,7 +43,6 @@ type viewportWorkspaceWidgets struct {
 	ovVectors   widget.Clickable
 	ovPipes     widget.Clickable
 	ovGizmo     widget.Clickable
-	ovSection   widget.Clickable
 	ovFlightHUD widget.Clickable
 
 	firstRunDismiss widget.Clickable
@@ -82,7 +81,6 @@ func (p *ViewportPanel) layoutViewportHeaderBar(gtx layout.Context, th *theme.Th
 
 	mode := c.Viewport.LayoutMode
 	flightHUDOn := c.Viewport.ShowFlightHUD || c.LiveFlyActive
-	sectionOn := c.Viewport.ShowSectionBar || c.SliceActive
 
 	layoutLeft := func(gtx layout.Context) layout.Dimensions {
 		return dockedShadingSegmented(gtx, th, stripH,
@@ -132,20 +130,6 @@ func (p *ViewportPanel) layoutViewportHeaderBar(gtx layout.Context, th *theme.Th
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return dockedToolButton(gtx, th, &p.ws.ovGizmo, "Gizmo", c.GizmoOverlayVisible(), stripH, func() {
 					c.SetGizmoOverlayVisible(!c.GizmoOverlayVisible())
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return dockedToolButton(gtx, th, &p.ws.ovSection, "Section", sectionOn, stripH, func() {
-					next := !sectionOn
-					c.Viewport.ShowSectionBar = next
-					c.SliceActive = next
-					if next {
-						minX, maxX := c.AirframeXBounds()
-						if float64(c.SliceX) <= minX || float64(c.SliceX) >= maxX {
-							c.SliceX = float32(minX + 0.48*(maxX-minX))
-						}
-					}
-					c.MarkDirty(app.DirtyCamera | app.DirtyLayout)
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -221,20 +205,11 @@ func (p *ViewportPanel) layoutFirstRunGuideBar(gtx layout.Context, th *theme.The
 	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(6)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				macro := op.Record(gtx.Ops)
-				mgtx := gtx
-				mgtx.Constraints.Min = image.Point{}
 				lbl := material.Body2(th.Mat, msg)
 				lbl.TextSize = unit.Sp(12)
 				lbl.Color = th.Pal.TextSecondary
 				lbl.MaxLines = 1
-				dims := lbl.Layout(mgtx)
-				call := macro.Stop()
-				yOff := opticalCenterY(barH, dims)
-				off := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
-				call.Add(gtx.Ops)
-				off.Pop()
-				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, barH)}
+				return components.CenteredLabel(gtx, barH, layout.W, lbl)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return dockedToolButton(gtx, th, &p.ws.firstRunDismiss, "Dismiss", false, barH, func() {

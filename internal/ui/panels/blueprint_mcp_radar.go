@@ -3,7 +3,6 @@ package panels
 import (
 	"fmt"
 	"gioui.org/f32"
-	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
@@ -17,7 +16,6 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"image"
-	"math"
 	"strings"
 )
 
@@ -29,7 +27,6 @@ type BlueprintSheetPanel struct {
 	btnPrev          widget.Clickable
 	btnNext          widget.Clickable
 	btnZoomFit       widget.Clickable
-	btnZoom100       widget.Clickable
 	btnZoomOut       widget.Clickable
 	btnZoomIn        widget.Clickable
 	btnOML           widget.Clickable
@@ -69,6 +66,31 @@ func (p *BlueprintSheetPanel) SetZoom(z float64) {
 	p.zoom = clampF64(z, 0.25, 16.0)
 }
 
+// IsISOSheetOpen reports whether a per-part ISO blueprint sheet (ActiveSheet > 0) is active.
+func (p *BlueprintSheetPanel) IsISOSheetOpen() bool {
+	if p == nil || p.ctrl == nil {
+		return false
+	}
+	bp := &p.ctrl.LiveBlueprint
+	return bp.ActiveSheet > 0 && len(bp.Sheets) > 0
+}
+
+// DismissISOSheet returns from a per-part ISO sheet to Sheet 1 (General Arrangement),
+// resetting zoom/pan/hover state. Returns true if an ISO sheet was dismissed.
+func (p *BlueprintSheetPanel) DismissISOSheet() bool {
+	if !p.IsISOSheetOpen() {
+		return false
+	}
+	p.ctrl.LiveBlueprint.ActiveSheet = 0
+	p.zoom = 1.0
+	p.panX = 0
+	p.panY = 0
+	p.hasHover = false
+	p.exportStatus = ""
+	p.ctrl.MarkDirty(app.DirtyLayout)
+	return true
+}
+
 func (p *BlueprintSheetPanel) layerVisible(layer standards.LayerID) bool {
 	s := strings.ToUpper(string(layer))
 	switch {
@@ -95,23 +117,6 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		sheetCounter = fmt.Sprintf("Sheet %d/%d", bp.ActiveSheet+1, len(bp.Sheets))
 	}
 
-	// Global Escape key returns immediately from any per-part ISO blueprint to Sheet 1 (General Arrangement).
-	for {
-		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
-		if !ok {
-			break
-		}
-		if ke, ok := ev.(key.Event); ok && ke.State == key.Press && bp.ActiveSheet != 0 && len(bp.Sheets) > 0 {
-			bp.ActiveSheet = 0
-			p.zoom = 1.0
-			p.panX = 0
-			p.panY = 0
-			p.hasHover = false
-			p.exportStatus = ""
-			p.ctrl.MarkDirty(app.DirtyLayout)
-		}
-	}
-
 	statusTxt := ""
 	if p.hasHover && activeSheet != nil && p.hoverHitIdx >= 0 && p.hoverHitIdx < len(activeSheet.PartHitRegions) {
 		hr := activeSheet.PartHitRegions[p.hoverHitIdx]
@@ -120,25 +125,25 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		statusTxt = p.exportStatus
 	}
 
-	toolbarChildren := make([]layout.FlexChild, 0, 22)
+	narrowToolbar := gtx.Constraints.Max.X < gtx.Dp(unit.Dp(760))
+	zipLabel := "HTML+SVG ZIP"
+	if narrowToolbar {
+		zipLabel = "ZIP"
+	}
+
+	navZoomChildren := make([]layout.FlexChild, 0, 12)
 	if bp.ActiveSheet > 0 {
-		toolbarChildren = append(toolbarChildren,
+		navZoomChildren = append(navZoomChildren,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return components.ToolButton(gtx, th, &p.btnBack, "<- Back (Esc)", true, func() {
-						bp.ActiveSheet = 0
-						p.zoom = 1.0
-						p.panX = 0
-						p.panY = 0
-						p.hasHover = false
-						p.exportStatus = ""
-						p.ctrl.MarkDirty(app.DirtyLayout)
+						p.DismissISOSheet()
 					})
 				})
 			}),
 		)
 	}
-	toolbarChildren = append(toolbarChildren,
+	navZoomChildren = append(navZoomChildren,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.ToolButton(gtx, th, &p.btnPrev, "<", false, func() {
 				if bp.ActiveSheet > 0 {
@@ -187,16 +192,6 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return neutralToggleButton(gtx, th, &p.btnZoom100, "100%", math.Abs(p.zoom-1.0) < 0.01 && p.panX == 0 && p.panY == 0, func() {
-					p.zoom = 1.0
-					p.panX = 0
-					p.panY = 0
-					p.ctrl.MarkDirty(app.DirtyLayout)
-				})
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return components.ToolButton(gtx, th, &p.btnZoomOut, "-", false, func() {
 					p.zoom = clampF64(p.zoom*0.8, 0.25, 16.0)
 					p.ctrl.MarkDirty(app.DirtyLayout)
@@ -224,7 +219,9 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 				p.ctrl.MarkDirty(app.DirtyLayout)
 			})
 		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
+	)
+
+	layerExportChildren := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return neutralToggleButton(gtx, th, &p.btnOML, "OML", p.showOML, func() {
@@ -267,7 +264,7 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.ToolButton(gtx, th, &p.btnExportHTMLZip, "HTML+SVG ZIP", false, func() {
+			return components.ToolButton(gtx, th, &p.btnExportHTMLZip, zipLabel, false, func() {
 				p.exportInteractiveBlueprintZip()
 				p.ctrl.MarkDirty(app.DirtyLayout)
 			})
@@ -290,13 +287,27 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 				})
 			})
 		}),
-	)
+	}
 
 	showIndex := len(bp.Sheets) > 1 && gtx.Constraints.Max.X >= gtx.Dp(unit.Dp(740))
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return flatToolbar(gtx, th, 30, toolbarChildren...)
+			if narrowToolbar {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return flatToolbar(gtx, th, 28, navZoomChildren...)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return flatToolbar(gtx, th, 28, layerExportChildren...)
+					}),
+				)
+			}
+			all := make([]layout.FlexChild, 0, len(navZoomChildren)+1+len(layerExportChildren))
+			all = append(all, navZoomChildren...)
+			all = append(all, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }))
+			all = append(all, layerExportChildren...)
+			return flatToolbar(gtx, th, 30, all...)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			if !showIndex {
@@ -358,7 +369,7 @@ func (p *BlueprintSheetPanel) layoutPartIndexSidebar(gtx layout.Context, th *the
 					p.ctrl.MarkDirty(app.DirtyLayout)
 				}
 				return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					rowH := gtx.Dp(unit.Dp(36))
+					rowH := gtx.Dp(unit.Dp(40))
 					cgtx := gtx
 					cgtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, rowH)
 					cgtx.Constraints.Max = image.Pt(gtx.Constraints.Max.X, rowH)
@@ -381,14 +392,14 @@ func (p *BlueprintSheetPanel) layoutPartIndexSidebar(gtx layout.Context, th *the
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								lbl := material.Body2(th.Mat, title)
-								lbl.TextSize = unit.Sp(11.5)
+								lbl.TextSize = unit.Sp(12)
 								lbl.MaxLines = 1
 								lbl.Color = th.Pal.TextPrimary
 								return lbl.Layout(gtx)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								lbl := material.Body2(th.Mat, sub)
-								lbl.TextSize = unit.Sp(10)
+								lbl.TextSize = unit.Sp(12)
 								lbl.MaxLines = 1
 								lbl.Color = th.Pal.TextMuted
 								return lbl.Layout(gtx)

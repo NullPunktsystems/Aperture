@@ -404,7 +404,7 @@
     "id": "mirror_selected_y",
     "category": "GEOMETRY",
     "title": "Mirror Selected Across Y (Left <-> Right)",
-    "shortcut": "M",
+    "shortcut": "Shift+M",
     "keywords": [
       "mirror",
       "symmetry",

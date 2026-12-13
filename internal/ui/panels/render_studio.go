@@ -544,7 +544,6 @@ func studioModeSegmented(
 	onSelect func(liveRT bool),
 ) layout.Dimensions {
 	btnH := max(20, stripH-gtx.Dp(unit.Dp(4)))
-	padY := (stripH - btnH) / 2
 	segBtn := func(clk *widget.Clickable, label string, active, liveRT bool) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			for clk.Clicked(gtx) {
@@ -579,22 +578,20 @@ func studioModeSegmented(
 			})
 		})
 	}
-	return layout.Inset{Top: unit.Dp(float32(padY) / max(gtx.Metric.PxPerDp, 1))}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		m := op.Record(gtx.Ops)
-		dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			segBtn(pbrClk, "Studio PBR", isPBR, false),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				sz := image.Pt(1, btnH)
-				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
-				return layout.Dimensions{Size: sz}
-			}),
-			segBtn(rtClk, "Live RT", !isPBR, true),
-		)
-		call := m.Stop()
-		call.Add(gtx.Ops)
-		paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect{Max: dims.Size}.Path(), Width: 1}.Op())
-		return dims
-	})
+	m := op.Record(gtx.Ops)
+	dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		segBtn(pbrClk, "Studio PBR", isPBR, false),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			sz := image.Pt(1, btnH)
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
+			return layout.Dimensions{Size: sz}
+		}),
+		segBtn(rtClk, "Live RT", !isPBR, true),
+	)
+	call := m.Stop()
+	call.Add(gtx.Ops)
+	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect{Max: dims.Size}.Path(), Width: 1}.Op())
+	return dims
 }
 
 func studioPrimaryCTA(
@@ -609,26 +606,23 @@ func studioPrimaryCTA(
 		onClick()
 	}
 	btnH := max(20, stripH-gtx.Dp(unit.Dp(4)))
-	padY := (stripH - btnH) / 2
-	return layout.Inset{Top: unit.Dp(float32(padY) / max(gtx.Metric.PxPerDp, 1))}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			m := op.Record(gtx.Ops)
-			lbl := material.Body2(th.Mat, label)
-			lbl.TextSize = unit.Sp(12)
-			lbl.Font.Weight = font.SemiBold
-			lbl.Color = color.NRGBA{R: 0x11, G: 0x12, B: 0x13, A: 0xFF}
-			if !th.Dark {
-				lbl.Color = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
-			}
-			dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.CenteredLabel(gtx, btnH, layout.W, lbl)
-			})
-			call := m.Stop()
-			sz := image.Pt(dims.Size.X, btnH)
-			rr := clip.UniformRRect(image.Rect(0, 0, sz.X, sz.Y), gtx.Dp(unit.Dp(1)))
-			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, rr.Op(gtx.Ops))
-			call.Add(gtx.Ops)
-			return layout.Dimensions{Size: sz}
+	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		m := op.Record(gtx.Ops)
+		lbl := material.Body2(th.Mat, label)
+		lbl.TextSize = unit.Sp(12)
+		lbl.Font.Weight = font.SemiBold
+		lbl.Color = color.NRGBA{R: 0x11, G: 0x12, B: 0x13, A: 0xFF}
+		if !th.Dark {
+			lbl.Color = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
+		}
+		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return components.CenteredLabel(gtx, btnH, layout.W, lbl)
 		})
+		call := m.Stop()
+		sz := image.Pt(dims.Size.X, btnH)
+		rr := clip.UniformRRect(image.Rect(0, 0, sz.X, sz.Y), gtx.Dp(unit.Dp(1)))
+		paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, rr.Op(gtx.Ops))
+		call.Add(gtx.Ops)
+		return layout.Dimensions{Size: sz}
 	})
 }

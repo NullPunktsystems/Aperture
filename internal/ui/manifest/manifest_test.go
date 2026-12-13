@@ -53,21 +53,14 @@ func TestEmbeddedManifestValidationAndSections(t *testing.T) {
 		t.Fatalf("all-enabled VisibleWorkspaces unexpected: len=%d simSub=%d relSub=%d", len(allVis), len(allVis[2].SubTabs), len(allVis[5].SubTabs))
 	}
 
-	// Verify all 10 tool rail items and shared gongjang-core icon registry hits.
-	if len(m.ToolRail) != 10 {
-		t.Fatalf("len(ToolRail) = %d, want 10", len(m.ToolRail))
+	// Verify all 8 tool rail items and shared gongjang-core icon registry hits.
+	if len(m.ToolRail) != 8 {
+		t.Fatalf("len(ToolRail) = %d, want 8", len(m.ToolRail))
 	}
-	var foundPinnedSearch bool
 	for _, it := range m.ToolRail {
 		if !icons.Has(it.Icon) {
 			t.Errorf("tool_rail item %q references unregistered icon %q", it.ID, it.Icon)
 		}
-		if it.ID == "search" && it.PinBottom {
-			foundPinnedSearch = true
-		}
-	}
-	if !foundPinnedSearch {
-		t.Error("expected tool_rail item 'search' with pin_bottom: true")
 	}
 
 	// Verify all 7 export formats and primary tdp_zip.
@@ -208,7 +201,7 @@ func TestManifestUserOverride(t *testing.T) {
 	if m.WindowTitle != "Custom Aperture Override" {
 		t.Errorf("WindowTitle = %q, want Custom Aperture Override", m.WindowTitle)
 	}
-	if len(m.ToolRail) != 10 {
+	if len(m.ToolRail) != 8 {
 		t.Errorf("expected base ToolRail preserved after partial override, got %d", len(m.ToolRail))
 	}
 }

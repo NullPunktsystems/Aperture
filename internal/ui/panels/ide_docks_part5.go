@@ -77,19 +77,51 @@ func (p *IDEPropertyGridPanel) layoutMaterial(gtx layout.Context, th *theme.Them
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				btnStar := func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, p.click("dec_star"), "+Star", false, func() { p.ctrl.AddLiveryDecal(livery.DecalStarAndBarsLowVis) })
+				}
+				btnRnd := func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, p.click("dec_rnd"), "+Roundel", false, func() { p.ctrl.AddLiveryDecal(livery.DecalRoundelTactical) })
+				}
+				btnChv := func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, p.click("dec_chv"), "+Chevron", false, func() { p.ctrl.AddLiveryDecal(livery.DecalTailChevron) })
+				}
+				btnClr := func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, p.click("dec_clr"), "Clear", false, func() { p.ctrl.ClearLiveryDecals() })
+				}
+				if gtx.Constraints.Max.X < gtx.Dp(unit.Dp(320)) {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, btnStar)
+								}),
+								layout.Rigid(btnRnd),
+							)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, btnChv)
+									}),
+									layout.Rigid(btnClr),
+								)
+							})
+						}),
+					)
+				}
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, p.click("dec_star"), "+Star", false, func() { p.ctrl.AddLiveryDecal(livery.DecalStarAndBarsLowVis) })
+						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, btnStar)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, p.click("dec_rnd"), "+Roundel", false, func() { p.ctrl.AddLiveryDecal(livery.DecalRoundelTactical) })
+						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, btnRnd)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, p.click("dec_chv"), "+Chevron", false, func() { p.ctrl.AddLiveryDecal(livery.DecalTailChevron) })
+						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, btnChv)
 					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, p.click("dec_clr"), "Clear", false, func() { p.ctrl.ClearLiveryDecals() })
-					}),
+					layout.Rigid(btnClr),
 				)
 			})
 		},

@@ -193,7 +193,6 @@ type IDEPropertyGridPanel struct {
 	// Helper to reuse PropertyInspectorPanel's editWing / setFuselage* methods
 	editHelper  *PropertyInspectorPanel
 	movingPanel *IDEStructurePanel
-	btnLoop2D   widget.Clickable
 }
 
 // NewIDEPropertyGridPanel creates the Right-hand Flyout-style parameter inspector panel.
@@ -291,24 +290,7 @@ func (p *IDEPropertyGridPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			extra := func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if p.activeTab == 0 && len(m.Geometry.Fuselages) > 0 {
-							return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return components.ToolButton(gtx, th, &p.btnLoop2D, "Loop 2D", p.ctrl.ShowLoopEditor, func() {
-									p.ctrl.ToggleLoopEditor()
-								})
-							})
-						}
-						return layout.Dimensions{}
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return LayoutFlyTopBarButton(gtx, th, p.ctrl)
-					}),
-				)
-			}
-			return components.DockHeader(gtx, th, hdrTitle, extra)
+			return components.DockHeader(gtx, th, hdrTitle, nil)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())

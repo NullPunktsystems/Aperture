@@ -404,71 +404,95 @@ func (p *TelemetryStripPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		playLabel = "Pause"
 	}
 
+	narrowToolbar := gtx.Constraints.Max.X < gtx.Dp(unit.Dp(580))
+	doubletLbl, pullUpLbl := "Pitch Doublet", "4g Pull-Up"
+	if narrowToolbar {
+		doubletLbl, pullUpLbl = "Doublet", "4g"
+	}
+
+	simControls := []layout.FlexChild{
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return LayoutFlyTopBarButton(gtx, th, p.ctrl)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.btnPlay, playLabel, p.ctrl.LiveFlight.SimRunning, func() {
+					p.ctrl.ToggleFlightPlay()
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.btnReset, "Reset", false, func() {
+					p.ctrl.ResetFlightTrim()
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.btnDoublet, doubletLbl, p.ctrl.LiveFlight.ActiveManeuver == "Pitch Doublet", func() {
+					p.ctrl.TriggerFlightManeuver("Pitch Doublet")
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.btnPullUp, pullUpLbl, p.ctrl.LiveFlight.ActiveManeuver == "4g Pull-Up", func() {
+					p.ctrl.TriggerFlightManeuver("4g Pull-Up")
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.ToolButton(gtx, th, &p.btnRoll, "Roll", p.ctrl.LiveFlight.ActiveManeuver == "Roll Input", func() {
+				p.ctrl.TriggerFlightManeuver("Roll Input")
+			})
+		}),
+	}
+
+	channelControls := []layout.FlexChild{
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.btnChNz, "Nz", p.channel == 0, func() {
+					p.channel = 0
+					p.ctrl.MarkDirty(app.DirtyCharts)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.btnChAlpha, "Alpha", p.channel == 1, func() {
+					p.channel = 1
+					p.ctrl.MarkDirty(app.DirtyCharts)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.ToolButton(gtx, th, &p.btnChMach, "Mach", p.channel == 2, func() {
+				p.channel = 2
+				p.ctrl.MarkDirty(app.DirtyCharts)
+			})
+		}),
+	}
+
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return flatToolbar(gtx, th, 26,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return LayoutFlyTopBarButton(gtx, th, p.ctrl)
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnPlay, playLabel, p.ctrl.LiveFlight.SimRunning, func() {
-							p.ctrl.ToggleFlightPlay()
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnReset, "Reset", false, func() {
-							p.ctrl.ResetFlightTrim()
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnDoublet, "Pitch Doublet", p.ctrl.LiveFlight.ActiveManeuver == "Pitch Doublet", func() {
-							p.ctrl.TriggerFlightManeuver("Pitch Doublet")
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnPullUp, "4g Pull-Up", p.ctrl.LiveFlight.ActiveManeuver == "4g Pull-Up", func() {
-							p.ctrl.TriggerFlightManeuver("4g Pull-Up")
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &p.btnRoll, "Roll", p.ctrl.LiveFlight.ActiveManeuver == "Roll Input", func() {
-						p.ctrl.TriggerFlightManeuver("Roll Input")
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnChNz, "Nz", p.channel == 0, func() {
-							p.channel = 0
-							p.ctrl.MarkDirty(app.DirtyCharts)
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &p.btnChAlpha, "Alpha", p.channel == 1, func() {
-							p.channel = 1
-							p.ctrl.MarkDirty(app.DirtyCharts)
-						})
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &p.btnChMach, "Mach", p.channel == 2, func() {
-						p.channel = 2
-						p.ctrl.MarkDirty(app.DirtyCharts)
-					})
-				}),
-			)
+			if narrowToolbar {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return flatToolbar(gtx, th, 26, simControls...)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return flatToolbar(gtx, th, 26, channelControls...)
+					}),
+				)
+			}
+			all := make([]layout.FlexChild, 0, len(simControls)+1+len(channelControls))
+			all = append(all, simControls...)
+			all = append(all, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }))
+			all = append(all, channelControls...)
+			return flatToolbar(gtx, th, 26, all...)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			hist := p.ctrl.TelemHistory

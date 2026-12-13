@@ -51,34 +51,28 @@ func SetRegistrySchema(reg map[dock.PanelID]dock.Panel, sc *schema.UISchema) {
 func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 	defSchema, _ := schema.LoadDefault()
 	return map[dock.PanelID]dock.Panel{
-		"viewport":           newViewportPanel(ctrl),
-		"render_studio":      NewRenderStudioPanel(ctrl),
-		"component_tree":     &ComponentTreePanel{ctrl: ctrl},
-		"property_inspector": &PropertyInspectorPanel{ctrl: ctrl},
-		"ide_explorer":       NewIDEExplorerPanel(ctrl, defSchema),
-		"loop_editor":        NewLoopEditorPanel(ctrl),
-		"ide_structure":      NewIDEStructurePanel(ctrl),
-		"ide_propgrid":       NewIDEPropertyGridPanel(ctrl, defSchema),
-		"ide_utility":        NewIDEUtilityPanel(ctrl),
-		"aero_deck":          &AeroDeckPanel{ctrl: ctrl},
-		"aero_polars":        &AeroPolarPanel{ctrl: ctrl},
-		"prop_schematic":     &PropSchematicPanel{ctrl: ctrl},
-		"struct_vn":          &StructVnPanel{ctrl: ctrl},
-		"flight_pfd":         &FlightPFDPanel{ctrl: ctrl},
-		"cockpit_systems":    NewCockpitSystemsPanel(ctrl),
-		"fcs_graph":          &FCSGraphPanel{ctrl: ctrl},
-		"ironbird_studio":    NewIronBirdBusPanel(ctrl),
-		"flight_telemetry":   &TelemetryStripPanel{ctrl: ctrl},
-		"flight_splane":      &SPlanePanel{ctrl: ctrl},
-		"blueprint_sheet":    &BlueprintSheetPanel{ctrl: ctrl, zoom: 1.0, showOML: true, showDims: true, showChrome: true, showStruct: true},
-		"blueprint_dfm":      &BlueprintDFMPanel{ctrl: ctrl},
-		"plm_requirements":   &PLMRequirementsPanel{ctrl: ctrl},
-		"mcp_review":         &MCPReviewPanel{ctrl: ctrl},
-		"radar_rcs_polar":    &RadarRCSPolarPanel{ctrl: ctrl},
-		"radar_bvr_audit":    &RadarBVRAuditPanel{ctrl: ctrl},
-		"lidar_stealth":      NewLiDARStealthPanel(ctrl),
-		"evo_studio":         &EvoStudioPanel{ctrl: ctrl},
-		"user_plugins":       NewUserPluginsPanel(ctrl),
+		"viewport":         newViewportPanel(ctrl),
+		"render_studio":    NewRenderStudioPanel(ctrl),
+		"loop_editor":      NewLoopEditorPanel(ctrl),
+		"ide_propgrid":     NewIDEPropertyGridPanel(ctrl, defSchema),
+		"aero_deck":        &AeroDeckPanel{ctrl: ctrl},
+		"aero_polars":      &AeroPolarPanel{ctrl: ctrl},
+		"prop_schematic":   &PropSchematicPanel{ctrl: ctrl},
+		"struct_vn":        &StructVnPanel{ctrl: ctrl},
+		"flight_pfd":       &FlightPFDPanel{ctrl: ctrl},
+		"cockpit_systems":  NewCockpitSystemsPanel(ctrl),
+		"fcs_graph":        &FCSGraphPanel{ctrl: ctrl},
+		"ironbird_studio":  NewIronBirdBusPanel(ctrl),
+		"flight_telemetry": &TelemetryStripPanel{ctrl: ctrl},
+		"flight_splane":    &SPlanePanel{ctrl: ctrl},
+		"blueprint_sheet":  &BlueprintSheetPanel{ctrl: ctrl, zoom: 1.0, showOML: true, showDims: true, showChrome: true, showStruct: true},
+		"blueprint_dfm":    &BlueprintDFMPanel{ctrl: ctrl},
+		"plm_requirements": &PLMRequirementsPanel{ctrl: ctrl},
+		"radar_rcs_polar":  &RadarRCSPolarPanel{ctrl: ctrl},
+		"radar_bvr_audit":  &RadarBVRAuditPanel{ctrl: ctrl},
+		"lidar_stealth":    NewLiDARStealthPanel(ctrl),
+		"evo_studio":       &EvoStudioPanel{ctrl: ctrl},
+		"user_plugins":     NewUserPluginsPanel(ctrl),
 	}
 }
 
@@ -186,25 +180,13 @@ type ViewportPanel struct {
 	ctxMenuRect   image.Rectangle
 	ctxMenuClicks [14]widget.Clickable
 
-	// Floating Flyout-style over-viewport HUD controls (retained widget state)
-	hudMove         widget.Clickable
-	hudScale        widget.Clickable
-	hudRotate       widget.Clickable
-	hudExtrude      widget.Clickable
+	// Docked bottom viewport tool strip controls (retained widget state)
 	hudAddPart      widget.Clickable
 	hudAddHardware  widget.Clickable
-	hudLoop2D       widget.Clickable
-	hudUndo         widget.Clickable
-	hudRedo         widget.Clickable
-	hudMirror       widget.Clickable
-	hudSnap         widget.Clickable
 	hudShaded       widget.Clickable
 	hudEdges        widget.Clickable
 	hudWire         widget.Clickable
 	hudXRay         widget.Clickable
-	hudFit          widget.Clickable
-	hudCp           widget.Clickable
-	hudRCS          widget.Clickable
 	focusUnfocus    widget.Clickable
 	measureClear    widget.Clickable
 	measureClose    widget.Clickable
@@ -215,13 +197,14 @@ type ViewportPanel struct {
 	cyclesImgPtr    *image.RGBA
 	cyclesImgOp     paint.ImageOp
 	addMenuOpen     bool
-	addPartClicks   [12]widget.Clickable
+	addPartClicks   [16]widget.Clickable
 	mirrorMenuOpen  bool
 	mirrorClicks    [4]widget.Clickable
 	hwMenuOpen      bool
 	hwCatTab        int
 	hwCatClicks     [6]widget.Clickable
 	hwSearchEd      widget.Editor
+	hwSearchFocused bool
 	hwSearchClear   widget.Clickable
 	hwMenuList      widget.List
 	hwItemClicks    map[string]*widget.Clickable
@@ -262,8 +245,11 @@ func (p *ViewportPanel) SetHardwareMenuOpen(open bool) {
 		p.addMenuOpen = false
 		p.ctxMenuOpen = false
 		p.mirrorMenuOpen = false
-	} else if p.ctrl != nil {
-		p.ctrl.SetTextInputFocused(false)
+	} else {
+		if p.hwSearchFocused && p.ctrl != nil {
+			p.ctrl.SetTextInputFocused(false)
+		}
+		p.hwSearchFocused = false
 	}
 }
 

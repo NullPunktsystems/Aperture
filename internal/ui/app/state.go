@@ -845,7 +845,9 @@ func (c *Controller) SetLoopEditorOpen(open bool) {
 	}
 	c.mu.Lock()
 	c.ShowLoopEditor = open
-	if open {
+	if !open {
+		c.SetCSEFocused(false)
+	} else {
 		c.ShowLeftDock = false
 		if cur != nil && len(cur.Geometry.Fuselages) > 0 {
 			fIdx := activeFuselageIndexFor(cur, c.SelectedComp)

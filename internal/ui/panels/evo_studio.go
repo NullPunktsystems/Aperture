@@ -444,7 +444,7 @@ func (p *EvoStudioPanel) layoutPartCard(gtx layout.Context, th *theme.Theme, idx
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							lbl := material.Body2(th.Mat, opt.title)
-							lbl.TextSize = unit.Sp(11.5)
+							lbl.TextSize = unit.Sp(12)
 							lbl.Font.Weight = font.SemiBold
 							lbl.MaxLines = 1
 							lbl.Color = th.Pal.TextPrimary
@@ -452,7 +452,7 @@ func (p *EvoStudioPanel) layoutPartCard(gtx layout.Context, th *theme.Theme, idx
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							sub := material.Body2(th.Mat, opt.subtitle)
-							sub.TextSize = unit.Sp(11.5)
+							sub.TextSize = unit.Sp(12)
 							sub.MaxLines = 2
 							sub.Color = th.Pal.TextSecondary
 							return layout.Inset{Top: unit.Dp(1)}.Layout(gtx, sub.Layout)

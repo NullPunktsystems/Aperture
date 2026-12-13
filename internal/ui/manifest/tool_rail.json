@@ -36,6 +36,7 @@
     "icon": "measure",
     "label": "Measure",
     "tooltip": "Measure Distance — Click two points",
+    "shortcut": "M",
     "command_id": "tool_measure",
     "separator_before": true
   },
@@ -60,21 +61,5 @@
     "label": "Checks",
     "tooltip": "Design Checks — Aero, clearance & DFM",
     "command_id": "tool_checks"
-  },
-  {
-    "id": "fly",
-    "icon": "fly",
-    "label": "Fly",
-    "tooltip": "Test Flight — 6-DOF flight & cockpit",
-    "command_id": "tool_fly"
-  },
-  {
-    "id": "search",
-    "icon": "search",
-    "label": "Search",
-    "tooltip": "Search Everything — Find any tool or preset",
-    "shortcut": "Ctrl+K",
-    "command_id": "cmd_palette",
-    "pin_bottom": true
   }
 ]

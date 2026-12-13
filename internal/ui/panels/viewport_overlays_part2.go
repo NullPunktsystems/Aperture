@@ -768,24 +768,6 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 						p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
 					})
 				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[0], "-X", colX, 0, -0.10)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[1], "+X", colX, 0, 0.10)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[2], "-Y", colY, 1, -0.10)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[3], "+Y", colY, 1, 0.10)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[4], "-Z", colZ, 2, -0.10)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.gizmoNudgeBtn(gtx, th, pal, &p.ov.nudgeClicks[5], "+Z", colZ, 2, 0.10)
-				}),
 			)
 		})
 		call := macro.Stop()

@@ -9,13 +9,6 @@
       { "divider": true },
       { "label": "New Blank Aircraft", "shortcut": "Ctrl+N", "command_id": "new_blank" },
       { "divider": true },
-      { "label": "Load The Arrow (Arrow-X1)", "command_id": "load_arrow_x1" },
-      { "label": "Load 5th-Gen Stealth Fighter", "command_id": "load_5thgen" },
-      { "label": "Load F-16 Supersonic Fighter", "command_id": "load_f16" },
-      { "label": "Load Boeing 747 Airliner", "command_id": "load_b747" },
-      { "label": "Load Cessna 172 Trainer", "command_id": "load_c172" },
-      { "label": "Load HALE UAV", "command_id": "load_hale" },
-      { "divider": true },
       { "label": "Export Technical Data Package (TDP)", "shortcut": "Ctrl+E", "command_id": "export_tdp" },
       { "divider": true },
       { "label": "Import PCB (.np-board)…", "command_id": "import_np_board" }
@@ -58,6 +51,7 @@
       { "label": "Toggle Supersonic Mach Cone", "command_id": "toggle_mach" },
       { "divider": true },
       { "label": "Toggle Left Dock (Explorer)", "command_id": "toggle_left_dock" },
+      { "label": "Toggle Loop 2D (Cross-Section Editor)", "shortcut": "Tab", "command_id": "toggle_loop_editor" },
       { "label": "Toggle Bottom Dock (Utility)", "command_id": "toggle_bottom_dock" },
       { "label": "Toggle Right Dock (Inspector)", "command_id": "toggle_right_dock" },
       { "divider": true },
@@ -83,7 +77,7 @@
       { "label": "Add Twin V-Tail", "command_id": "add_vtail" },
       { "label": "Add Forward Canard", "command_id": "add_canard" },
       { "divider": true },
-      { "label": "Mirror Selected Y (L<->R)", "shortcut": "M", "command_id": "mirror_selected_y" },
+      { "label": "Mirror Selected Y (L<->R)", "shortcut": "Shift+M", "command_id": "mirror_selected_y" },
       { "label": "Mirror Selected X (Fore<->Aft)", "command_id": "mirror_selected_x" },
       { "label": "Mirror Selected Z (Top<->Btm)", "command_id": "mirror_selected_z" },
       { "label": "Toggle Live Symmetry", "command_id": "toggle_mirror_symmetry" }
@@ -94,14 +88,6 @@
     "items": [
       { "label": "Solve All Physics Now", "shortcut": "F5", "command_id": "solve_now" },
       { "divider": true },
-      { "label": "Aerodynamics & VLM Polars", "command_id": "view_aero" },
-      { "label": "Propulsion & Brayton Cycle", "command_id": "view_prop" },
-      { "label": "Structures, V-n & FSI", "command_id": "view_struct" },
-      { "label": "Observables (RF / RCS / LiDAR)", "command_id": "view_stealth" },
-      { "divider": true },
-      { "label": "6-DOF Flight & FBW Studio", "command_id": "view_fly" },
-      { "label": "Evolutionary / GPU Optimizer", "command_id": "view_optimize" },
-      { "divider": true },
       { "label": "Trigger Pitch Doublet", "command_id": "sim_pitch_doublet" },
       { "label": "Reset Flight Trim", "command_id": "sim_reset_trim" }
     ]
@@ -109,11 +95,6 @@
   {
     "label": "Tools",
     "items": [
-      { "label": "3D CAD Viewport", "command_id": "view_3d" },
-      { "label": "Render Studio (PBR / Live RT)", "command_id": "view_studio" },
-      { "label": "Engineering Blueprints & DFM", "command_id": "view_blueprint" },
-      { "label": "Requirements & PLM Governance", "command_id": "view_plm" },
-      { "divider": true },
       { "label": "AI Sweep-Opt Proposal (MCP)", "command_id": "mcp_propose_sweep" },
       { "divider": true },
       { "label": "Import 3D Blueprint Plane…", "command_id": "import_blueprint_plane" },

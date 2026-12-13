@@ -35,7 +35,7 @@
   { "id": "add_fuselage", "category": "GEOMETRY", "title": "Add Fuselage Loft", "keywords": ["add", "fuselage", "body", "loft"] },
   { "id": "add_canopy", "category": "GEOMETRY", "title": "Add Canopy", "keywords": ["add", "canopy", "glass", "cockpit"] },
   { "id": "toggle_loop_editor", "category": "GEOMETRY", "title": "Toggle 2D Cross-Section Loop Editor", "keywords": ["loop", "2d", "cross", "section", "station"] },
-  { "id": "mirror_selected_y", "category": "GEOMETRY", "title": "Mirror Selected Across Y (Left <-> Right)", "shortcut": "M", "keywords": ["mirror", "symmetry", "flip", "left", "right", "y"] },
+  { "id": "mirror_selected_y", "category": "GEOMETRY", "title": "Mirror Selected Across Y (Left <-> Right)", "shortcut": "Shift+M", "keywords": ["mirror", "symmetry", "flip", "left", "right", "y"] },
   { "id": "mirror_selected_x", "category": "GEOMETRY", "title": "Mirror Selected Across X (Fore <-> Aft)", "keywords": ["mirror", "symmetry", "flip", "fore", "aft", "x"] },
   { "id": "mirror_selected_z", "category": "GEOMETRY", "title": "Mirror Selected Across Z (Top <-> Bottom)", "keywords": ["mirror", "symmetry", "flip", "top", "bottom", "z"] },
   { "id": "toggle_mirror_symmetry", "category": "GEOMETRY", "title": "Toggle Live Mirror Symmetry", "keywords": ["mirror", "symmetry", "live", "toggle"] },

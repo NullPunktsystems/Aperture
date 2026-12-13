@@ -96,6 +96,33 @@ func NewLoopEditorPanel(ctrl *app.Controller) *LoopEditorPanel {
 func (p *LoopEditorPanel) ID() dock.PanelID { return "loop_editor" }
 func (p *LoopEditorPanel) Title() string    { return "Cross-section Editor" }
 
+// HasSelectedVertices reports whether the embedded CSE has one or more selected vertices.
+func (p *LoopEditorPanel) HasSelectedVertices() bool {
+	return p != nil && p.editor != nil && p.editor.HasSelectedVertices()
+}
+
+// DeleteSelectedVertices deletes currently selected CSE vertices.
+func (p *LoopEditorPanel) DeleteSelectedVertices() bool {
+	if p == nil || p.editor == nil {
+		return false
+	}
+	return p.editor.DeleteSelectedVertices()
+}
+
+// ClearVertexSelection clears the CSE vertex selection without closing the dock.
+func (p *LoopEditorPanel) ClearVertexSelection() {
+	if p != nil && p.editor != nil {
+		p.editor.ClearSelection()
+	}
+}
+
+// SetSelectedVertices sets the selected CSE vertex indices (used by UI and tests).
+func (p *LoopEditorPanel) SetSelectedVertices(indices []int) {
+	if p != nil && p.editor != nil {
+		p.editor.SetSelectedVertices(indices)
+	}
+}
+
 // Layout synchronizes the active fuselage stations into the shared CSE widget and renders it.
 func (p *LoopEditorPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	if p.ctrl != nil && p.ctrl.Store != nil {

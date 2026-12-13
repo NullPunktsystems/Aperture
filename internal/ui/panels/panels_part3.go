@@ -11,10 +11,12 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"image"
 	"image/color"
@@ -81,29 +83,6 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 				c.MarkDirty(app.DirtyLayout)
 			})
 		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.hudMirror, "Mirror", p.mirrorMenuOpen, stripH, func() {
-				p.SetMirrorMenuOpen(!p.mirrorMenuOpen)
-				c.MarkDirty(app.DirtyLayout)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolSep(gtx, th, stripH)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.hudUndo, "Undo", false, stripH, func() {
-				if err := c.Undo(); err == nil {
-					c.LogConsole("EDIT", "Undo applied")
-				}
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.hudRedo, "Redo", false, stripH, func() {
-				if err := c.Redo(); err == nil {
-					c.LogConsole("EDIT", "Redo applied")
-				}
-			})
-		}),
 	)
 	leftCall := leftMacro.Stop()
 
@@ -150,18 +129,6 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 					c.Shading = swrast.ShadingXRay
 				}
 				c.RebuildScene()
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.hudFit, "Fit", false, stripH, func() {
-				if c.IsFocusActive() {
-					c.UnfocusPart()
-					return
-				}
-				if sc := c.Scene(); sc != nil && sc.Primary != nil {
-					c.Camera.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
-					c.MarkDirty(app.DirtyCamera)
-				}
 			})
 		}),
 	}
@@ -211,7 +178,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			{Label: "MIRROR SELECTED", IsHeader: true},
 			{
 				Label:    "Mirror Y (Left <-> Right)",
-				Shortcut: "M",
+				Shortcut: "Shift+M",
 				Click:    &p.mirrorClicks[0],
 				OnClick: func() {
 					c.MirrorSelected("Y")
@@ -246,7 +213,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 		}
 		popW := gtx.Dp(unit.Dp(230))
 		estH := gtx.Dp(unit.Dp(172))
-		popX := clampInt(centerX+gtx.Dp(unit.Dp(120)), 8, max(8, physW-popW-8))
+		popX := clampInt(centerX, 8, max(8, physW-popW-8))
 		popY := max(8, centerY-estH-gtx.Dp(unit.Dp(6)))
 		mOff := op.Offset(image.Pt(popX, popY)).Push(gtx.Ops)
 		mgtx := gtx
@@ -256,7 +223,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 		mOff.Pop()
 	}
 
-	// 4. Upward-opening "+ Add Part" Airframe Geometry Popover above Bottom-Center pill
+	// 4. Upward-opening "+ Add Part" Airframe Geometry Popover driven by manifest/parts.json
 	if p.addMenuOpen {
 		fitIfFirst := func(wasEmpty bool) {
 			if !wasEmpty {
@@ -271,128 +238,45 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			snap := c.Store.Snapshot()
 			return snap == nil || (len(snap.Geometry.Fuselages) == 0 && len(snap.Geometry.Wings) == 0)
 		}
-		items := []components.MenuItem{
-			{Label: "AIRFRAME PRIMITIVES", IsHeader: true},
-			{
-				Label:    "Fuselage Ring (32v Open)",
-				Shortcut: "CSE",
-				Click:    &p.addPartClicks[0],
-				OnClick: func() {
-					wasEmpty := isEmptyModel()
-					c.AddFuselageRingPrimitive(32, true)
-					fitIfFirst(wasEmpty)
-					p.addMenuOpen = false
-					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
-				},
-			},
-			{
-				Label:    "Fuselage Ring (16v)",
-				Shortcut: "CSE",
-				Click:    &p.addPartClicks[1],
-				OnClick: func() {
-					wasEmpty := isEmptyModel()
-					c.AddFuselageRingPrimitive(16, true)
-					fitIfFirst(wasEmpty)
-					p.addMenuOpen = false
-					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
-				},
-			},
-			{
-				Label:    "Fuselage Ring (64v)",
-				Shortcut: "CSE",
-				Click:    &p.addPartClicks[2],
-				OnClick: func() {
-					wasEmpty := isEmptyModel()
-					c.AddFuselageRingPrimitive(64, true)
-					fitIfFirst(wasEmpty)
-					p.addMenuOpen = false
-					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
-				},
-			},
-			{
-				Label:    "Closed Cylinder",
-				Shortcut: "CSE · FUEL",
-				Click:    &p.addPartClicks[3],
-				OnClick: func() {
-					wasEmpty := isEmptyModel()
-					c.AddFuselageRingPrimitive(32, false)
-					fitIfFirst(wasEmpty)
-					p.addMenuOpen = false
-					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
-				},
-			},
-			{
-				Label:    "Nose Cone",
-				Shortcut: "CSE",
-				Click:    &p.addPartClicks[4],
-				OnClick: func() {
-					wasEmpty := isEmptyModel()
-					c.AddNoseConePrimitive()
-					fitIfFirst(wasEmpty)
-					p.addMenuOpen = false
-					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
-				},
-			},
-			{
-				Label:    "Wing / Surface",
-				Shortcut: "FUEL · PAINT",
-				Click:    &p.addPartClicks[5],
-				OnClick: func() {
-					wasEmpty := isEmptyModel()
-					c.AddNeutralWingPrimitive()
-					fitIfFirst(wasEmpty)
-					p.addMenuOpen = false
-					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
-				},
-			},
-			{
-				Label:    "Horizontal Tail",
-				Shortcut: "PAINT",
-				Click:    &p.addPartClicks[7],
-				OnClick: func() {
-					wasEmpty := isEmptyModel()
-					c.AddWingPrimitive("hstab", "Horizontal Tail", 2.2, 1.4, 0.6, 0.35, 0.0, true, math3d.Vec3{})
-					fitIfFirst(wasEmpty)
-					p.addMenuOpen = false
-					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
-				},
-			},
-			{
-				Label:    "Vertical Fin",
-				Shortcut: "PAINT",
-				Click:    &p.addPartClicks[8],
-				OnClick: func() {
-					wasEmpty := isEmptyModel()
-					c.AddWingPrimitive("vstab", "Vertical Fin", 2.2, 1.8, 0.65, 0.52, math.Pi/2, false, math3d.Vec3{})
-					fitIfFirst(wasEmpty)
-					p.addMenuOpen = false
-					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
-				},
-			},
-			{
-				Label:    "Intake Duct",
-				Shortcut: "CSE",
-				Click:    &p.addPartClicks[9],
-				OnClick: func() {
-					wasEmpty := isEmptyModel()
-					c.AddIntakeDuctPrimitive()
-					fitIfFirst(wasEmpty)
-					p.addMenuOpen = false
-					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
-				},
-			},
-			{
-				Label:    "Drop Tank",
-				Shortcut: "FUEL · PAINT",
-				Click:    &p.addPartClicks[10],
-				OnClick: func() {
-					wasEmpty := isEmptyModel()
-					c.AddDropTankPrimitive()
-					fitIfFirst(wasEmpty)
-					p.addMenuOpen = false
-					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
-				},
-			},
+		var partCats []schema.PrimitiveCategory
+		if c.Runtime != nil && c.Runtime.Manifest != nil {
+			partCats = c.Runtime.Manifest.Parts
+		}
+		if len(partCats) == 0 {
+			if defM, err := manifest.LoadDefault(); err == nil && defM != nil {
+				partCats = defM.Parts
+			}
+		}
+		items := make([]components.MenuItem, 0, 16)
+		clickIdx := 0
+		for _, cat := range partCats {
+			if len(cat.Items) == 0 {
+				continue
+			}
+			items = append(items, components.MenuItem{
+				Label:    strings.ToUpper(cat.Category),
+				IsHeader: true,
+			})
+			for _, part := range cat.Items {
+				if clickIdx >= len(p.addPartClicks) {
+					break
+				}
+				partDef := part
+				clk := &p.addPartClicks[clickIdx]
+				clickIdx++
+				items = append(items, components.MenuItem{
+					Label:    partDef.Label,
+					Shortcut: strings.Join(partDef.Tags, " · "),
+					Click:    clk,
+					OnClick: func() {
+						wasEmpty := isEmptyModel()
+						spawnManifestPart(c, partDef)
+						fitIfFirst(wasEmpty)
+						p.addMenuOpen = false
+						c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+					},
+				})
+			}
 		}
 		popMacro := op.Record(gtx.Ops)
 		pgtx := gtx
@@ -400,7 +284,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 		pgtx.Constraints.Max = image.Pt(physW, physH)
 		popDims := components.MenuDropdown(pgtx, th, 268, items)
 		popCall := popMacro.Stop()
-		popX := clampInt(centerX+gtx.Dp(unit.Dp(180)), 8, max(8, physW-popDims.Size.X-8))
+		popX := clampInt(centerX, 8, max(8, physW-popDims.Size.X-8))
 		popY := max(8, centerY-popDims.Size.Y-gtx.Dp(unit.Dp(6)))
 		pOff := op.Offset(image.Pt(popX, popY)).Push(gtx.Ops)
 		popCall.Add(gtx.Ops)
@@ -462,14 +346,50 @@ func dockedShadingSegmented(
 	return layout.Dimensions{Size: image.Pt(w, stripH)}
 }
 
-// opticalCenterY computes the vertical offset that centers text by its cap-height/ascent
-// rather than full line-box height (which includes descender space and looks top-heavy).
-func opticalCenterY(containerH int, dims layout.Dimensions) int {
-	ascent := dims.Size.Y - dims.Baseline
-	if ascent <= 0 || ascent > dims.Size.Y {
-		ascent = dims.Size.Y
+func spawnManifestPart(c *app.Controller, part schema.PrimitiveItem) {
+	switch part.ID {
+	case "part_fus_ring_32":
+		c.AddFuselageRingPrimitive(32, true)
+	case "part_fus_ring_16":
+		c.AddFuselageRingPrimitive(16, true)
+	case "part_fus_ring_64":
+		c.AddFuselageRingPrimitive(64, true)
+	case "part_closed_cyl":
+		c.AddFuselageRingPrimitive(32, false)
+	case "part_nose_cone":
+		c.AddNoseConePrimitive()
+	case "part_wing_panel":
+		c.AddNeutralWingPrimitive()
+	case "part_hstab":
+		c.AddWingPrimitive("hstab", "Horizontal Tail", 2.2, 1.4, 0.6, 0.35, 0.0, true, math3d.Vec3{})
+	case "part_vfin":
+		c.AddWingPrimitive("vstab", "Vertical Fin", 2.2, 1.8, 0.65, 0.52, math.Pi/2, false, math3d.Vec3{})
+	case "part_intake_duct":
+		c.AddIntakeDuctPrimitive()
+	case "part_drop_tank":
+		c.AddDropTankPrimitive()
+	case "part_nacelle":
+		c.AddNacellePrimitive()
+	case "part_propeller":
+		c.AddPropellerPrimitive()
+	default:
+		switch part.CommandID {
+		case "add_fuselage":
+			c.AddFuselageRingPrimitive(32, true)
+		case "add_nosecone":
+			c.AddNoseConePrimitive()
+		case "add_wing":
+			c.AddNeutralWingPrimitive()
+		case "add_hstab":
+			c.AddWingPrimitive("hstab", "Horizontal Tail", 2.2, 1.4, 0.6, 0.35, 0.0, true, math3d.Vec3{})
+		case "add_tail":
+			c.AddWingPrimitive("vstab", "Vertical Fin", 2.2, 1.8, 0.65, 0.52, math.Pi/2, false, math3d.Vec3{})
+		case "add_nacelle":
+			c.AddNacellePrimitive()
+		case "add_propeller":
+			c.AddPropellerPrimitive()
+		}
 	}
-	return max(0, (containerH-ascent)/2)
 }
 
 func layoutSegCell(
@@ -499,7 +419,9 @@ func layoutSegCell(
 		}
 		mgtx := gtx
 		mgtx.Constraints.Min = image.Point{}
-		textDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(mgtx, lbl.Layout)
+		textDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
+			return components.CenteredLabel(gtx, segH, layout.Center, lbl)
+		})
 		textCall := macro.Stop()
 
 		w := textDims.Size.X
@@ -510,16 +432,13 @@ func layoutSegCell(
 		} else if clk.Hovered() {
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
 		}
-		yOff := opticalCenterY(segH, textDims)
-		off := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
 		textCall.Add(gtx.Ops)
-		off.Pop()
 		return layout.Dimensions{Size: image.Pt(w, segH)}
 	})
 }
 
 // dockedToolButton renders a flat 0dp-radius machined industrial CAD toolbar button
-// inside the flush 28dp bottom viewport tool strip.
+// inside the flush bottom viewport tool strip.
 func dockedToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, stripH int, onClick func()) layout.Dimensions {
 	if clk.Clicked(gtx) && onClick != nil {
 		onClick()
@@ -538,7 +457,9 @@ func dockedToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 		}
 		mgtx := gtx
 		mgtx.Constraints.Min = image.Point{}
-		textDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(mgtx, lbl.Layout)
+		textDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
+			return components.CenteredLabel(gtx, stripH, layout.Center, lbl)
+		})
 		textCall := macro.Stop()
 
 		w := textDims.Size.X
@@ -551,10 +472,7 @@ func dockedToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 		} else if clk.Hovered() {
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
 		}
-		yOff := opticalCenterY(h, textDims)
-		off := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
 		textCall.Add(gtx.Ops)
-		off.Pop()
 		return layout.Dimensions{Size: image.Pt(w, h)}
 	})
 }

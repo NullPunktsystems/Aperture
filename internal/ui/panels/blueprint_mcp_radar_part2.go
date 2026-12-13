@@ -732,41 +732,54 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 		p.exportClicks = make([]widget.Clickable, len(formats))
 	}
 
+	exportWidget := func(gtx layout.Context) layout.Dimensions {
+		if len(formats) == 0 {
+			return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.btnExport, exportLbl, true, func() {
+					_, _ = p.ctrl.ExportTDPToTemp()
+				})
+			})
+		}
+		return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return components.ExportFormatBar(
+				gtx, th, formats, selectedExport, p.exportClicks, &p.btnExport,
+				func(id string) {
+					if p.ctrl != nil && p.ctrl.Runtime != nil {
+						p.ctrl.Runtime.SelectedExportID = id
+						p.ctrl.MarkDirty(app.DirtyLayout)
+					}
+				},
+				func(f schema.ExportFormatDef) {
+					if p.ctrl != nil && p.ctrl.Runtime != nil && p.ctrl.Runtime.Commands != nil && p.ctrl.Runtime.Commands.Dispatch(f.CommandID) {
+						return
+					}
+					_, _ = p.ctrl.ExportFormatToTemp(f.ID)
+				},
+			)
+		})
+	}
+	repairWidget := func(gtx layout.Context) layout.Dimensions {
+		return components.ToolButton(gtx, th, &p.btnRepair, "Auto-Repair", false, func() {
+			_ = p.ctrl.AutoRepairDFM()
+		})
+	}
+
 	p.list.Axis = layout.Vertical
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if panelW < 460 {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return flatToolbar(gtx, th, 32, layout.Rigid(exportWidget))
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return flatToolbar(gtx, th, 30, layout.Rigid(repairWidget))
+					}),
+				)
+			}
 			return flatToolbar(gtx, th, 36,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if len(formats) == 0 {
-						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return components.ToolButton(gtx, th, &p.btnExport, exportLbl, true, func() {
-								_, _ = p.ctrl.ExportTDPToTemp()
-							})
-						})
-					}
-					return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ExportFormatBar(
-							gtx, th, formats, selectedExport, p.exportClicks, &p.btnExport,
-							func(id string) {
-								if p.ctrl != nil && p.ctrl.Runtime != nil {
-									p.ctrl.Runtime.SelectedExportID = id
-									p.ctrl.MarkDirty(app.DirtyLayout)
-								}
-							},
-							func(f schema.ExportFormatDef) {
-								if p.ctrl != nil && p.ctrl.Runtime != nil && p.ctrl.Runtime.Commands != nil && p.ctrl.Runtime.Commands.Dispatch(f.CommandID) {
-									return
-								}
-								_, _ = p.ctrl.ExportFormatToTemp(f.ID)
-							},
-						)
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &p.btnRepair, "Auto-Repair", false, func() {
-						_ = p.ctrl.AutoRepairDFM()
-					})
-				}),
+				layout.Rigid(exportWidget),
+				layout.Rigid(repairWidget),
 			)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

@@ -471,7 +471,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 			ColormapName: p.ctrl.Colormap,
 			ShowColorbar: effectiveShading == swrast.ShadingColormap,
 			ShowMarkers:  p.ctrl.Viewport.ShowCGNP,
-			ShowTriad:    true,
+			ShowTriad:    liveFlying,
 			SlicePlane:   slicePtr,
 			DarkTheme:    th.Dark,
 			HalfRes:      false,

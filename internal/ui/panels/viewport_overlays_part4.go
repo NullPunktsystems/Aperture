@@ -89,7 +89,26 @@ func (p *ViewportPanel) layoutPartInspectHUD(
 	})
 	call := macro.Stop()
 	if dims.Size.X > 0 {
-		off := op.Offset(image.Pt(gtx.Dp(unit.Dp(10)), gtx.Dp(unit.Dp(10)))).Push(gtx.Ops)
+		pillRows := 0
+		if p.ctrl.ShowLoopEditor {
+			if cur := p.ctrl.Store.Snapshot(); cur != nil {
+				if fIdx := p.ctrl.ActiveFuselageIndex(cur); fIdx >= 0 && len(cur.Geometry.Fuselages[fIdx].Sections) > 0 {
+					pillRows++
+				}
+			}
+		}
+		if focusSnap := p.ctrl.FocusSnapshot(); focusSnap.Active && !focusSnap.Exiting {
+			pillRows++
+		}
+		if p.ctrl.Viewport.RulerActive || p.ctrl.ActiveTool == "measure" {
+			pillRows++
+		}
+		topY := gtx.Dp(unit.Dp(10))
+		if pillRows > 0 {
+			topY = gtx.Dp(unit.Dp(12 + pillRows*42))
+		}
+		topY = min(topY, max(gtx.Dp(unit.Dp(10)), physH-dims.Size.Y-gtx.Dp(unit.Dp(10))))
+		off := op.Offset(image.Pt(gtx.Dp(unit.Dp(10)), topY)).Push(gtx.Ops)
 		call.Add(gtx.Ops)
 		off.Pop()
 	}

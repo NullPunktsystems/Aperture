@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/widget"
@@ -588,6 +589,11 @@ func (s *ideShell) registerCommands() {
 	}
 }
 
+type isoSheetDismissible interface {
+	IsISOSheetOpen() bool
+	DismissISOSheet() bool
+}
+
 func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 	if s.ctrl.IsLockModalOpen() {
 		for {
@@ -603,7 +609,7 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 		}
 		return
 	}
-	if s.boardImportOpen || s.bpModalOpen {
+	if s.boardImportOpen || s.bpModalOpen || s.pluginsModalOpen {
 		for {
 			ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
 			if !ok {
@@ -614,13 +620,14 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				s.boardImportErr = ""
 				s.bpModalOpen = false
 				s.bpModalErr = ""
+				s.pluginsModalOpen = false
 				s.ctrl.SetTextInputFocused(false)
 				s.ctrl.MarkDirty(uiapp.DirtyLayout)
 			}
 		}
 		return
 	}
-	if s.ctrl.IsCmdPaletteOpen() || s.shortcutsModal.IsOpen() || s.licenseModal.IsOpen() {
+	if s.ctrl.IsCmdPaletteOpen() || s.shortcutsModal.IsOpen() || (s.licenseModal != nil && s.licenseModal.IsOpen()) {
 		// CommandPalette, ShortcutsModal, and LicenseModal handle Escape and text input while open.
 		return
 	}
@@ -661,37 +668,58 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 		return
 	}
 
-	for {
-		ev, ok := gtx.Event(
+	textFocused := s.ctrl.IsTextInputFocused()
+	cseFocused := s.ctrl.IsCSEFocused()
+	isoPanel, _ := s.registry["blueprint_sheet"].(isoSheetDismissible)
+	isoOpen := isoPanel != nil && isoPanel.IsISOSheetOpen()
+
+	filters := make([]event.Filter, 0, 32)
+	filters = append(filters, key.Filter{Name: key.NameEscape})
+	if !textFocused {
+		filters = append(filters,
 			key.Filter{Name: "1", Required: key.ModShortcut},
 			key.Filter{Name: "2", Required: key.ModShortcut},
 			key.Filter{Name: "3", Required: key.ModShortcut},
 			key.Filter{Name: "4", Required: key.ModShortcut},
 			key.Filter{Name: "5", Required: key.ModShortcut},
-			key.Filter{Name: "Z", Optional: key.ModShortcut | key.ModShift},
-			key.Filter{Name: "Y", Optional: key.ModShortcut | key.ModShift},
 			key.Filter{Name: "N", Required: key.ModShortcut},
 			key.Filter{Name: "K", Required: key.ModShortcut},
-			key.Filter{Name: "S", Optional: key.ModShortcut | key.ModShift},
-			key.Filter{Name: "E", Optional: key.ModShortcut | key.ModShift},
-			key.Filter{Name: "W", Optional: key.ModShift},
-			key.Filter{Name: "A", Required: key.ModShift},
-			key.Filter{Name: "D", Required: key.ModShift},
-			key.Filter{Name: "Q", Required: key.ModShift},
-			key.Filter{Name: "B"},
-			key.Filter{Name: key.NameTab},
-			key.Filter{Name: "G"},
-			key.Filter{Name: "R"},
-			key.Filter{Name: "M"},
-			key.Filter{Name: key.NameDeleteForward},
-			key.Filter{Name: key.NameDeleteBackward},
-			key.Filter{Name: "F"},
-			key.Filter{Name: "X"},
-			key.Filter{Name: key.NameUpArrow},
-			key.Filter{Name: key.NameDownArrow},
 			key.Filter{Name: key.NameF5},
-			key.Filter{Name: key.NameEscape},
+			key.Filter{Name: "?", Optional: key.ModShift},
+			key.Filter{Name: "/", Required: key.ModShift},
 		)
+		if !isoOpen {
+			filters = append(filters,
+				key.Filter{Name: "Z", Optional: key.ModShortcut | key.ModShift},
+				key.Filter{Name: "Y", Optional: key.ModShortcut | key.ModShift},
+				key.Filter{Name: "S", Optional: key.ModShortcut | key.ModShift},
+				key.Filter{Name: "E", Optional: key.ModShortcut | key.ModShift},
+				key.Filter{Name: "W", Optional: key.ModShift},
+				key.Filter{Name: "A", Required: key.ModShift},
+				key.Filter{Name: "D", Required: key.ModShift},
+				key.Filter{Name: "Q", Required: key.ModShift},
+				key.Filter{Name: "B"},
+				key.Filter{Name: key.NameTab},
+				key.Filter{Name: "V"},
+				key.Filter{Name: "G"},
+				key.Filter{Name: "R"},
+				key.Filter{Name: "F"},
+				key.Filter{Name: "X", Optional: key.ModShift},
+				key.Filter{Name: key.NameUpArrow},
+				key.Filter{Name: key.NameDownArrow},
+			)
+			if !cseFocused {
+				filters = append(filters,
+					key.Filter{Name: "M", Optional: key.ModShift},
+					key.Filter{Name: key.NameDeleteForward},
+					key.Filter{Name: key.NameDeleteBackward},
+				)
+			}
+		}
+	}
+
+	for {
+		ev, ok := gtx.Event(filters...)
 		if !ok {
 			break
 		}
@@ -727,6 +755,10 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				s.dispatchCommand("new_blank")
 			case "K":
 				s.cmdPalette.Open()
+			case "?", "/":
+				if (ke.Name == "?" || ke.Modifiers.Contain(key.ModShift)) && !s.ctrl.IsTextInputFocused() {
+					s.dispatchCommand("show_shortcuts")
+				}
 			case "B":
 				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
 					s.ctrl.MirrorMode = !s.ctrl.MirrorMode
@@ -770,6 +802,10 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				if ke.Modifiers.Contain(key.ModShift) && !s.ctrl.IsTextInputFocused() {
 					s.ctrl.StepSelectedRotation(2, +1)
 				}
+			case "V":
+				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+					s.dispatchCommand("tool_select")
+				}
 			case "G":
 				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
 					s.ctrl.SetGizmoTool("move")
@@ -779,10 +815,10 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 					s.ctrl.SetGizmoTool("rotate")
 				}
 			case "M":
-				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() && !s.ctrl.IsCSEFocused() {
-					if s.ctrl.SelectionCount() > 0 {
+				if !s.ctrl.IsTextInputFocused() && !s.ctrl.IsCSEFocused() {
+					if ke.Modifiers == key.ModShift {
 						s.dispatchCommand("mirror_selected_y")
-					} else {
+					} else if ke.Modifiers == 0 {
 						s.dispatchCommand("tool_measure")
 					}
 				}
@@ -795,8 +831,16 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 					s.ctrl.StepActiveStation(+1)
 				}
 			case key.NameDeleteForward, key.NameDeleteBackward:
-				if !s.ctrl.IsTextInputFocused() && !s.ctrl.IsCSEFocused() {
-					s.dispatchCommand("delete_selected")
+				if !s.ctrl.IsTextInputFocused() {
+					if s.ctrl.ShowLoopEditor {
+						if lp, ok := s.registry["loop_editor"].(*panels.LoopEditorPanel); ok && lp != nil && lp.HasSelectedVertices() {
+							lp.DeleteSelectedVertices()
+							break
+						}
+					}
+					if !s.ctrl.IsCSEFocused() {
+						s.dispatchCommand("delete_selected")
+					}
 				}
 			case "F":
 				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
@@ -832,17 +876,39 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				s.dispatchCommand("solve_now")
 			case key.NameEscape:
 				vp, _ := s.registry["viewport"].(*panels.ViewportPanel)
-				if s.pluginsModalOpen {
-					s.pluginsModalOpen = false
+				lp, _ := s.registry["loop_editor"].(*panels.LoopEditorPanel)
+				if s.ctrl.IsTextInputFocused() {
+					gtx.Execute(key.FocusCmd{Tag: nil})
+					s.ctrl.SetTextInputFocused(false)
+					s.ctrl.MarkDirty(uiapp.DirtyLayout)
 				} else if vp != nil && vp.DismissOpenPopups() {
 					// Closed viewport context menu / popover / Cycles overlay.
 				} else if s.openMenuIdx >= 0 || s.aircraftPickerOpen {
 					s.openMenuIdx = -1
 					s.aircraftPickerOpen = false
+					s.ctrl.MarkDirty(uiapp.DirtyLayout)
+				} else if isoOpen && isoPanel.DismissISOSheet() {
+					// Returned Blueprint ISO sheet to Sheet 1.
+				} else if s.ctrl.ShowLoopEditor {
+					if lp != nil && lp.HasSelectedVertices() {
+						lp.ClearVertexSelection()
+						s.ctrl.MarkDirty(uiapp.DirtyLayout)
+					} else {
+						s.ctrl.SetLoopEditorOpen(false)
+					}
+				} else if s.ctrl.SliceActive || s.ctrl.Viewport.ShowSectionBar {
+					s.ctrl.SliceActive = false
+					s.ctrl.Viewport.ShowSectionBar = false
+					s.ctrl.MarkDirty(uiapp.DirtyCamera | uiapp.DirtyLayout)
+				} else if s.ctrl.Viewport.EditWingNodes {
+					s.ctrl.Viewport.EditWingNodes = false
+					s.ctrl.MarkDirty(uiapp.DirtyLayout)
 				} else if s.ctrl.Viewport.RulerActive || s.ctrl.ActiveTool == "measure" {
 					s.ctrl.ToggleMeasureTool()
 				} else if s.ctrl.IsFocusActive() {
 					s.ctrl.UnfocusPart()
+				} else if s.ctrl.ActiveTool != "" && s.ctrl.ActiveTool != "select" {
+					s.ctrl.SetRailTool("select")
 				} else if selComp, selHW := s.ctrl.GetSelection(); selComp != 0 || selHW != "" {
 					s.ctrl.SetActiveGizmoAxis(-1)
 					s.ctrl.SetSelection(0, "", true)

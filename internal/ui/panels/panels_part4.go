@@ -437,7 +437,10 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 	totalCatalog := len(hardware.Catalog())
 	query := p.hwSearchEd.Text()
 	entries := FilterHardwareCatalog(query, p.hwCatTab)
-	c.SetTextInputFocused(gtx.Focused(&p.hwSearchEd))
+	if focused := gtx.Focused(&p.hwSearchEd); focused != p.hwSearchFocused {
+		p.hwSearchFocused = focused
+		c.SetTextInputFocused(focused)
+	}
 
 	// Resolve active preview entry (preserve selection if present in filtered list, else first).
 	var selectedEntry hardware.CatalogEntry

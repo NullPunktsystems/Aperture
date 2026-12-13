@@ -84,6 +84,7 @@ type ideShell struct {
 	cmdPalette   *panels.CommandPalette
 
 	leftDockWidthDp   float32
+	loopDockWidthDp   float32
 	rightDockWidthDp  float32
 	leftDockSplitter  components.DragSplitter
 	rightDockSplitter components.DragSplitter
@@ -524,8 +525,8 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				}
 			}
 
-			s.handleGlobalKeys(gtx)
 			s.layoutWorkbench(gtx)
+			s.handleGlobalKeys(gtx)
 
 			frameID++
 			ctrl.RecordMetrics(uiapp.FrameMetrics{

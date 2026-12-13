@@ -266,7 +266,7 @@ func (c *CopilotBugsCard) layoutCopilotBanner(gtx layout.Context, th *theme.Them
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, fmt.Sprintf("Inference %.0f us  |  %d finding(s)", c.lastCop.LatencyMicros, len(c.lastScan.Bugs)))
-				lbl.TextSize = unit.Sp(11.5)
+				lbl.TextSize = unit.Sp(12)
 				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextSecondary
 				return lbl.Layout(gtx)
@@ -313,7 +313,7 @@ func (c *CopilotBugsCard) layoutSingleBugRow(gtx layout.Context, th *theme.Theme
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, b.Summary)
-						lbl.TextSize = unit.Sp(11)
+						lbl.TextSize = unit.Sp(12)
 						lbl.MaxLines = 2
 						lbl.Color = th.Pal.TextSecondary
 						return lbl.Layout(gtx)
@@ -371,7 +371,7 @@ func (c *CopilotBugsCard) layoutSingleCommentRow(gtx layout.Context, th *theme.T
 				coordStr := fmt.Sprintf("%s (%.1f, %.1f, %.1f m) — %s",
 					item.PartID, item.AnchorCAD.X, item.AnchorCAD.Y, item.AnchorCAD.Z, item.Title)
 				lbl := material.Body2(th.Mat, coordStr)
-				lbl.TextSize = unit.Sp(11.5)
+				lbl.TextSize = unit.Sp(12)
 				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextPrimary
 				return lbl.Layout(gtx)

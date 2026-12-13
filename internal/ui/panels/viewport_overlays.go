@@ -10,7 +10,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/widget"
 
-	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
@@ -27,7 +26,6 @@ type viewportOverlayWidgets struct {
 	secInc    widget.Clickable
 	secOff    widget.Clickable
 
-	nudgeClicks     [6]widget.Clickable // -X, +X, -Y, +Y, -Z, +Z
 	frameClick      widget.Clickable
 	angleSnapClick  widget.Clickable
 	attachSnapClick widget.Clickable
@@ -169,23 +167,13 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 		vp := &p.ctrl.Viewport
 		p.ov.hud.Layout(gtx, th, coreoverlays.OverlayState{
 			Camera:          cam,
-			ShowOriginTriad: p.isSceneEmpty(),
+			ShowOriginTriad: false,
 			Ruler: coreoverlays.RulerState{
 				Active: (vp.RulerActive || p.ctrl.ActiveTool == "measure") && vp.RulerHasP0 && vp.RulerHasP1,
 				HasA:   vp.RulerHasP0,
 				HasB:   vp.RulerHasP1,
 				PointA: vp.RulerP0,
 				PointB: vp.RulerP1,
-			},
-			SectionCut: coreoverlays.SectionCutState{
-				Active:  p.ctrl.SliceActive,
-				Axis:    "X",
-				OffsetM: float64(p.ctrl.SliceX),
-				OnDisable: func() {
-					p.ctrl.SliceActive = false
-					p.ctrl.Viewport.ShowSectionBar = false
-					p.ctrl.MarkDirty(app.DirtyCamera | app.DirtyLayout)
-				},
 			},
 			ViewCubeCB: coreoverlays.ViewCubeCallbacks{
 				OnSnapPreset: func(preset camera.Preset) {
