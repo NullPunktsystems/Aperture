@@ -49,20 +49,9 @@ func (p *IDEStructurePanel) layoutLayers(gtx layout.Context, th *theme.Theme) la
 				c.RebuildScene()
 			})
 		},
-		func(gtx layout.Context) layout.Dimensions {
-			isRCS := c.Shading == swrast.ShadingColormap && c.ShowRCSOverlay
-			return components.PropRowToggle(gtx, th, "RCS Overlay", isRCS, false, &p.togRCS, func() {
-				if isRCS {
-					c.ShowRCSOverlay = false
-					c.Shading = swrast.ShadingMatte
-				} else {
-					c.ShowRCSOverlay = true
-					c.Colormap = "turbo"
-					c.Shading = swrast.ShadingColormap
-				}
-				c.RebuildScene()
-			})
-		},
+	}
+	rows = appendObservablesViewportToggle(rows, p, th)
+	rows = append(rows,
 		func(gtx layout.Context) layout.Dimensions {
 			isXRay := c.Shading == swrast.ShadingXRay
 			return components.PropRowToggle(gtx, th, "X-Ray Cutaway", isXRay, true, &p.togXRay, func() {
@@ -96,7 +85,7 @@ func (p *IDEStructurePanel) layoutLayers(gtx layout.Context, th *theme.Theme) la
 				c.MarkDirty(app.DirtyTheme | app.DirtyCamera)
 			})
 		},
-	}
+	)
 	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		return rows[i](gtx)
 	})
@@ -135,7 +124,7 @@ func (p *IDEStructurePanel) layoutMoving(gtx layout.Context, th *theme.Theme) la
 		})
 	}
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-		return components.PropRowText(gtx, th, "Delta CD0 / RCS", fmt.Sprintf("%+.4f / +%.1f dB", c.LiveKinDeltas.DeltaCD0, c.LiveKinDeltas.DeltaRCSdB), false)
+		return kinematicsDeltaRow(gtx, th, c)
 	})
 	rows = append(rows, BuildControlMixerRows(th, c, &p.mixerDeck)...)
 	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions { return rows[i](gtx) })

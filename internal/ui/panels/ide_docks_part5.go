@@ -138,12 +138,9 @@ func (p *IDEPropertyGridPanel) layoutPhysics(gtx layout.Context, th *theme.Theme
 		{label: "Load Factor", val: fmt.Sprintf("+%.1f / %.1f g", m.Structure.NLimitPos, m.Structure.NLimitNeg)},
 	}
 	if c.ObservablesEnabled() && c.PluginManager().IsEnabled("observables-suite") {
-		items = append(items,
-			kv{cat: true, label: "Observables (RF / Optical)"},
-			kv{label: "Frontal Median RCS", val: rcsFront},
-			kv{label: "Detection Range Delta", val: bvrDelta},
-			kv{label: "Surface Coating", val: c.RadarRAMLabel()},
-		)
+		for _, r := range ideDockObservablesRows(rcsFront, bvrDelta, c.RadarRAMLabel()) {
+			items = append(items, kv{cat: r.cat, label: r.label, val: r.val})
+		}
 	}
 	items = append(items,
 		kv{cat: true, label: "6-DOF Flight & FBW"},

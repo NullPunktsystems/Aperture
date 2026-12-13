@@ -601,12 +601,13 @@ func (p *PropertyInspectorPanel) movingTabRows(gtx layout.Context, th *theme.The
 				clashTone = components.ToneCritical
 				clashBadge = "CLASH"
 			}
-			return components.KPIGrid(gtx, th, 2, []components.KPI{
+			kpis := []components.KPI{
 				{Label: "Delta CD0", Value: fmt.Sprintf("%+.4f", dCD0)},
 				{Label: "Delta CL_max", Value: fmt.Sprintf("%+.2f", dCLMax)},
-				{Label: "Delta RCS", Value: fmt.Sprintf("+%.1f dB", dRCS), Badge: "LIVE", Tone: rcsTone},
-				{Label: "Clearance", Value: fmt.Sprintf("%d Clashes", len(c.LiveClashes)), Badge: clashBadge, Tone: clashTone},
-			})
+			}
+			kpis = appendCadObservablesKPI(kpis, dRCS, rcsTone)
+			kpis = append(kpis, components.KPI{Label: "Clearance", Value: fmt.Sprintf("%d Clashes", len(c.LiveClashes)), Badge: clashBadge, Tone: clashTone})
+			return components.KPIGrid(gtx, th, 2, kpis)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.Card(gtx, th, "Control Surfaces", func(gtx layout.Context) layout.Dimensions {
@@ -658,7 +659,7 @@ func (p *PropertyInspectorPanel) movingTabRows(gtx layout.Context, th *theme.The
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Weapons Bay", fmt.Sprintf("%.0f deg", c.BayDoorDeg), &p.slBay, 0, 95)
+						dims, ch := components.SliderRow(gtx, th, "Payload Bay", fmt.Sprintf("%.0f deg", c.BayDoorDeg), &p.slBay, 0, 95)
 						if ch {
 							c.BayDoorDeg = components.SliderValue(&p.slBay, 0, 95)
 							c.RebuildScene()

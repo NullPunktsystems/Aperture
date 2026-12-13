@@ -85,13 +85,11 @@ func (p *EvoStudioPanel) layoutStep2GoalCompute(gtx layout.Context, th *theme.Th
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if panelW >= 540 {
-					labels := []string{
-						evoObjectiveOptions[0].label,
-						evoObjectiveOptions[1].label,
-						evoObjectiveOptions[2].label,
-						evoObjectiveOptions[3].label,
+					labels := make([]string, len(evoObjectiveOptions))
+					for i, opt := range evoObjectiveOptions {
+						labels[i] = opt.label
 					}
-					return components.SegmentedControlFull(gtx, th, labels, activeObj, p.objClicks[:], func(idx int) {
+					return components.SegmentedControlFull(gtx, th, labels, activeObj, p.objClicks[:len(evoObjectiveOptions)], func(idx int) {
 						if !st.Running && idx >= 0 && idx < len(evoObjectiveOptions) {
 							p.ctrl.SetEvoObjective(evoObjectiveOptions[idx].preset)
 						}
@@ -198,35 +196,37 @@ func (p *EvoStudioPanel) layoutStep2GoalCompute(gtx layout.Context, th *theme.Th
 					}
 					return d
 				}
-				slRCS := func(gtx layout.Context) layout.Dimensions {
-					d, ch := components.SliderRow(gtx, th, "Max Frontal RCS", fmt.Sprintf("%+.1f dBsm", st.MaxRCSdBsm), &p.slMaxRCS, -40.0, 20.0)
-					if ch && !st.Running {
-						p.ctrl.SetEvoMaxRCSdBsm(components.SliderValue(&p.slMaxRCS, -40.0, 20.0))
-					}
-					return d
-				}
+				slRCS := evoMaxRCSSliderWidget(p, th, st)
 
 				if panelW >= 540 {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					flexRows := []layout.FlexChild{
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return layoutTwoCol(gtx, slPop, slSig)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return layoutTwoCol(gtx, slGrad, slMach)
 						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					}
+					if slRCS != nil {
+						flexRows = append(flexRows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return layoutTwoCol(gtx, slSM, slRCS)
-						}),
-					)
+						}))
+					} else {
+						flexRows = append(flexRows, layout.Rigid(slSM))
+					}
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, flexRows...)
 				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				flexRows := []layout.FlexChild{
 					layout.Rigid(slPop),
 					layout.Rigid(slSig),
 					layout.Rigid(slGrad),
 					layout.Rigid(slMach),
 					layout.Rigid(slSM),
-					layout.Rigid(slRCS),
-				)
+				}
+				if slRCS != nil {
+					flexRows = append(flexRows, layout.Rigid(slRCS))
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, flexRows...)
 			}),
 		}
 
@@ -238,7 +238,7 @@ func (p *EvoStudioPanel) layoutStep2GoalCompute(gtx layout.Context, th *theme.Th
 				app.EvoBehaviorAxisOptions[2].Label,
 			}
 			if panelW < 520 {
-				axisLabels = []string{"L/D vs RCS", "Range vs Turn", "Mass vs SM"}
+				axisLabels = evoCompactAxisLabels
 			}
 			children = append(children,
 				layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
@@ -410,6 +410,12 @@ func layoutTwoCol(gtx layout.Context, left, right layout.Widget) layout.Dimensio
 }
 
 func (p *EvoStudioPanel) layoutObjectivePair(gtx layout.Context, th *theme.Theme, a, b, activeObj int, disabled bool) layout.Dimensions {
+	if a >= len(evoObjectiveOptions) {
+		return layout.Dimensions{}
+	}
+	if b >= len(evoObjectiveOptions) {
+		return p.layoutObjectivePill(gtx, th, a, activeObj == a, disabled)
+	}
 	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

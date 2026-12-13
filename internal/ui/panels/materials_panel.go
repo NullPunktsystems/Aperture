@@ -22,21 +22,6 @@ type matCatOption struct {
 	cat   materials.Category
 }
 
-var materialCategoryOptions = []matCatOption{
-	{label: "All", cat: ""},
-	{label: "Aluminum", cat: materials.CategoryAluminum},
-	{label: "Titanium", cat: materials.CategoryTitanium},
-	{label: "Superalloy", cat: materials.CategorySuperalloy},
-	{label: "Steel", cat: materials.CategorySteel},
-	{label: "Composite", cat: materials.CategoryComposite},
-	{label: "Core", cat: materials.CategoryCore},
-	{label: "Ceramic/TPS", cat: materials.CategoryCeramicTPS},
-	{label: "RAM/Stealth", cat: materials.CategoryRAMStealth},
-	{label: "Polymer", cat: materials.CategoryPolymerElastomer},
-	{label: "Copper/Refr", cat: materials.CategoryCopperRefractory},
-	{label: "Fastener", cat: materials.CategoryFastenerBearing},
-}
-
 var importFormatOptions = [5]string{"auto", "json", "csv", "matml", "fcmat"}
 
 // MaterialsLibrarySection renders the searchable 300+ aerospace material catalog
@@ -153,7 +138,7 @@ func (m *MaterialsLibrarySection) Layout(gtx layout.Context, th *theme.Theme) la
 			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layoutMaterialInput(gtx, th, &m.searchEd, "Search 300+ aerospace materials (name, AMS/CMH-17, Inconel, Ti, CFRP, RAM)...", 28)
+						return layoutMaterialInput(gtx, th, &m.searchEd, materialSearchPlaceholder, 28)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {

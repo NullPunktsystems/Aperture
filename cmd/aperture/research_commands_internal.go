@@ -24,6 +24,18 @@ func startupRefFlagUsage() string {
 	return "Initial reference aircraft: blank|c172|b747|f16|hale|5thgen"
 }
 
+func modeFlagUsage() string {
+	return "Initial document tab: model|3d|aero|prop|struct|stealth|fly|optimize|blueprint|plm"
+}
+
+func shadingFlagUsage() string {
+	return "Initial 3D shading: matte|pathtrace|wire|cp|rcs|xray"
+}
+
+func solveNowLogMessage() string {
+	return "Refreshed Aero/Prop/Struct/Flight/RCS physics"
+}
+
 func isDefaultStartupRef(refLower string) bool {
 	return refLower == "" || refLower == "f16" || refLower == "ref3_f16"
 }

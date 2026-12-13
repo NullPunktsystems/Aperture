@@ -130,9 +130,9 @@ func (p *PLMRequirementsPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowText(gtx, th, "Wingbox MoS", fmt.Sprintf("%+.2f (MMPDS)", minMoS), true)
 		},
-		func(gtx layout.Context) layout.Dimensions {
-			return components.PropRowText(gtx, th, "BVR Delta", fmt.Sprintf("%+.0f km (X-Band)", bvrDelta), false)
-		},
+	}
+	rows = appendPLMObservablesRow(rows, th, bvrDelta)
+	rows = append(rows,
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowText(gtx, th, "Active ECNs", fmt.Sprintf("%d (Rev %.8s)", len(ecns), string(m.Revision)), true)
 		},
@@ -159,7 +159,7 @@ func (p *PLMRequirementsPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 				ecnRows,
 			)
 		},
-	}
+	)
 
 	p.list.Axis = layout.Vertical
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,

@@ -160,17 +160,20 @@ func (p *AperturePlugin) RegisterExtensions(reg *ext.Registry) error {
 }
 
 func (p *AperturePlugin) Tabs() []gjapp.TabSpec {
-	return []gjapp.TabSpec{
+	tabs := []gjapp.TabSpec{
 		{ID: "3d", Label: "3D", Kind: gjapp.TabViewport3D},
 		{ID: "aero", Label: "Aero", Kind: gjapp.TabCustom},
 		{ID: "prop", Label: "Prop", Kind: gjapp.TabCustom},
 		{ID: "struct", Label: "Struct", Kind: gjapp.TabCustom},
-		{ID: "stealth", Label: "Stealth", Kind: gjapp.TabCustom},
-		{ID: "flight", Label: "Flight", Kind: gjapp.TabCustom},
-		{ID: "optimize", Label: "Optimize", Kind: gjapp.TabCustom},
-		{ID: "blueprints", Label: "Blueprints", Kind: gjapp.TabBlueprint},
-		{ID: "plm", Label: "PLM", Kind: gjapp.TabCustom},
 	}
+	tabs = append(tabs, observablesPluginTabs()...)
+	tabs = append(tabs,
+		gjapp.TabSpec{ID: "flight", Label: "Flight", Kind: gjapp.TabCustom},
+		gjapp.TabSpec{ID: "optimize", Label: "Optimize", Kind: gjapp.TabCustom},
+		gjapp.TabSpec{ID: "blueprints", Label: "Blueprints", Kind: gjapp.TabBlueprint},
+		gjapp.TabSpec{ID: "plm", Label: "PLM", Kind: gjapp.TabCustom},
+	)
+	return tabs
 }
 
 func (p *AperturePlugin) Scene() *gjscene.Scene {

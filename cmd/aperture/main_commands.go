@@ -490,7 +490,7 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.ctrl.RebuildScene()
 	case "solve_now":
 		s.ctrl.RefreshLivePhysics(context.Background())
-		s.ctrl.LogConsole("SOLVER", "Refreshed Aero/Prop/Struct/Flight/RCS physics")
+		s.ctrl.LogConsole("SOLVER", "%s", solveNowLogMessage())
 	case "sim_pitch_doublet":
 		s.ctrl.TriggerFlightManeuver("Pitch Doublet")
 		s.ctrl.LogConsole("SIM", "Executed 6-DOF Pitch Doublet maneuver")

@@ -40,22 +40,12 @@ func TestDefaultCatalogCountAndPhysicsInvariants(t *testing.T) {
 		}
 	}
 
-	// Verify all required aerospace families are represented.
+	// Verify all active aerospace families are represented.
 	counts := cat.CategoryCounts()
-	required := []materials.Category{
-		materials.CategoryAluminum,
-		materials.CategoryTitanium,
-		materials.CategorySuperalloy,
-		materials.CategorySteel,
-		materials.CategoryComposite,
-		materials.CategoryCore,
-		materials.CategoryCeramicTPS,
-		materials.CategoryRAMStealth,
-		materials.CategoryPolymerElastomer,
-		materials.CategoryCopperRefractory,
-		materials.CategoryFastenerBearing,
-	}
-	for _, c := range required {
+	for _, c := range materials.AllCategories() {
+		if c == materials.CategoryCustom {
+			continue
+		}
 		if counts[c] < 10 {
 			t.Errorf("category %q has too few materials: %d", c, counts[c])
 		}
@@ -98,11 +88,6 @@ func TestCatalogByIDAndSearch(t *testing.T) {
 			minHits:    5,
 		},
 		{
-			name:     "ram stealth absorbers",
-			category: materials.CategoryRAMStealth,
-			minHits:  15,
-		},
-		{
 			name:    "limited search",
 			query:   "al",
 			limit:   5,
@@ -114,6 +99,21 @@ func TestCatalogByIDAndSearch(t *testing.T) {
 			minTempK: 1800,
 			minHits:  5,
 		},
+	}
+	if cat.CategoryCounts()[materials.CategoryRAMStealth] > 0 {
+		tests = append(tests, struct {
+			name       string
+			query      string
+			category   materials.Category
+			minTempK   float64
+			maxDensity float64
+			limit      int
+			minHits    int
+		}{
+			name:     "ram stealth absorbers",
+			category: materials.CategoryRAMStealth,
+			minHits:  15,
+		})
 	}
 
 	for _, tt := range tests {

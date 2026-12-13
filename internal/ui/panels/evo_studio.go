@@ -29,49 +29,9 @@ type evoPartOption struct {
 	subtitle string
 }
 
-var evoPartOptions = [6]evoPartOption{
-	{
-		kind:     evo.PartFullAircraft,
-		title:    "Full Aircraft",
-		subtitle: "11-gene coupled wing, tail, fuselage, propulsion & CG",
-	},
-	{
-		kind:     evo.PartWingPlanform,
-		title:    "Wing Planform & LO",
-		subtitle: "Sweep, taper & span for lift + low radar signature",
-	},
-	{
-		kind:     evo.PartAirfoilCST,
-		title:    "Airfoil CST Section",
-		subtitle: "Cross-section camber & thickness for higher L/D",
-	},
-	{
-		kind:     evo.PartWingboxRibTopology,
-		title:    "SIMP Rib Topology",
-		subtitle: "Lightweight internal wingbox structure under load",
-	},
-	{
-		kind:     evo.PartStealthChineTail,
-		title:    "Chine & Tail Alignment",
-		subtitle: "V-tail cant angle & edge alignment for low RCS",
-	},
-	{
-		kind:     evo.PartSDuctNozzle,
-		title:    "S-Duct & Exhaust Nozzle",
-		subtitle: "Intake shielding & 2D nozzle shaping for low IR/RCS",
-	},
-}
-
 type evoObjectiveOption struct {
 	preset evo.ObjectivePreset
 	label  string
-}
-
-var evoObjectiveOptions = [4]evoObjectiveOption{
-	{preset: evo.ObjectiveBalanced, label: "Balanced"},
-	{preset: evo.ObjectiveMaxRange, label: "Max Range (L/D)"},
-	{preset: evo.ObjectiveMinRCS, label: "Min Radar (RCS)"},
-	{preset: evo.ObjectiveLightWeight, label: "Lightest Weight"},
 }
 
 var evoColabGPUs = [4]evo.ColabGPU{
@@ -88,8 +48,6 @@ var evoLoopPresets = [5]int{12, 25, 50, 100, 200}
 var evoArchiveBinPresets = [4]int{4, 6, 8, 10}
 
 var evoArchiveBinLabels = []string{"4x4", "6x6", "8x8", "10x10"}
-
-var evoInverseConfigLabels = []string{"Conventional", "Stealth V-Tail", "Canard Delta", "Forward Swept"}
 
 // EvoStudioPanel implements the Optimize workspace with full-aircraft & component
 // evolution, Differentiable MAP-Elites QD heatmap, Named Archetypes, Hall of Fame,
@@ -275,7 +233,7 @@ func (p *EvoStudioPanel) layoutAISuiteBadges(gtx layout.Context, th *theme.Theme
 		case neural.ModelFighterWing:
 			return "Wing"
 		case neural.ModelStealthRCS:
-			return "RCS"
+			return evoStealthModelLabel
 		case neural.ModelPropulsionCycle:
 			return "Prop"
 		case neural.ModelFBWAutotuner:

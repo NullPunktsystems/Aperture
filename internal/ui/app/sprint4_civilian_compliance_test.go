@@ -124,6 +124,17 @@ func TestSprint4_CommercialBinaryStringsAudit(t *testing.T) {
 		"ram_absorber",
 		"lidar_stealth_analyze",
 		"radar_bvr_engagement",
+		"Have Glass V",
+		"Carbonyl-Iron Silicone RAM",
+		"Stealth X-Band Advisor",
+		"Weapons Bay",
+		"Weapons & Gear",
+		"Weapons & Pods",
+		"Min Radar (RCS)",
+		"Deep Stealth",
+		"Stealth V-Tail",
+		"BVR Delta",
+		"RAM/Stealth",
 	}
 
 	for _, target := range []struct {

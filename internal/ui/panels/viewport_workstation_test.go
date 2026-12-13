@@ -23,9 +23,9 @@ import (
 )
 
 func TestWorkstationViewportModesAndOverlays(t *testing.T) {
-	arrow, err := refdata.ArrowX1()
+	arrow, err := refdata.Ref1C172()
 	if err != nil {
-		t.Fatalf("refdata.ArrowX1: %v", err)
+		t.Fatalf("refdata.Ref1C172: %v", err)
 	}
 	ctrl, err := app.NewControllerWithOptions(nil, app.ControllerOptions{SkipDefaultBuild: true})
 	if err != nil {

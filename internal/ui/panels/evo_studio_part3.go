@@ -321,7 +321,7 @@ func extractNamedArchetypes(res *evo.EvolutionResult) []namedArchetype {
 		out = append(out, namedArchetype{label: label, candidate: cand, row: r, col: col, hasCell: ok})
 	}
 	addItem("Max L/D", bestLD)
-	addItem("Deep Stealth", bestStealth)
+	addItem(evoArchetypeSecondLabel, bestStealth)
 	addItem("Lightest", lightest)
 	addItem("Balanced", balanced)
 
@@ -607,9 +607,9 @@ func (p *EvoStudioPanel) layoutSelectedNicheInspector(gtx layout.Context, th *th
 		{{Text: "Archive Cell"}, {Text: fmt.Sprintf("Row %d, Col %d", cell.Row, cell.Col)}},
 		{{Text: "Scalar Score"}, {Text: fmt.Sprintf("%.2f", c.ScalarScore)}},
 		{{Text: "L/D Ratio"}, {Text: fmt.Sprintf("%.2f", c.Metrics["L_D"])}},
-		{{Text: "Frontal RCS"}, {Text: fmt.Sprintf("%.1f dBsm", c.Metrics["frontal_rcs_dbsm"])}},
-		{{Text: "Epistemic Sigma"}, {Text: fmt.Sprintf("%.3f", cell.UncertaintySigma)}},
 	}
+	rows = appendEvoNicheObservablesRow(rows, c)
+	rows = append(rows, []components.TableCell{{Text: "Epistemic Sigma"}, {Text: fmt.Sprintf("%.3f", cell.UncertaintySigma)}})
 
 	return components.Card(gtx, th, "", func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -686,7 +686,7 @@ func (p *EvoStudioPanel) layoutHallOfFame(gtx layout.Context, th *theme.Theme, t
 				layout.Flexed(1.3, hofText(th, "Design ID", true)),
 				layout.Flexed(0.8, hofText(th, "Score", true)),
 				layout.Flexed(0.7, hofText(th, "L/D", true)),
-				layout.Flexed(0.9, hofText(th, "RCS", true)),
+				layout.Flexed(0.9, hofText(th, evoHOFMetricHeader, true)),
 				layout.Flexed(0.9, hofText(th, "Action", true)),
 			)
 		})
@@ -703,7 +703,7 @@ func (p *EvoStudioPanel) layoutHallOfFame(gtx layout.Context, th *theme.Theme, t
 					layout.Flexed(1.3, hofText(th, c.ID, false)),
 					layout.Flexed(0.8, hofText(th, fmt.Sprintf("%.2f", c.ScalarScore), false)),
 					layout.Flexed(0.7, hofText(th, fmt.Sprintf("%.1f", c.Metrics["L_D"]), false)),
-					layout.Flexed(0.9, hofText(th, fmt.Sprintf("%.1f", c.Metrics["frontal_rcs_dbsm"]), false)),
+					layout.Flexed(0.9, hofText(th, evoHOFMetricValue(c), false)),
 					layout.Flexed(0.9, func(gtx layout.Context) layout.Dimensions {
 						return components.ActionButton(gtx, th, &p.hofApplyClicks[idx], "Apply", false, color.NRGBA{}, func() {
 							_ = p.ctrl.ApplyEvoCandidate(c, fmt.Sprintf("Hall of Fame #%d", idx+1))
@@ -740,8 +740,8 @@ func hofText(th *theme.Theme, text string, header bool) layout.Widget {
 
 func (p *EvoStudioPanel) layoutParetoChart(gtx layout.Context, th *theme.Theme, res *evo.EvolutionResult) layout.Dimensions {
 	var xs, ys []float64
-	yLabel, yUnit := "Frontal RCS", "dBsm"
-	useMass := false
+	yLabel, yUnit, yMetricKey := evoParetoDefaultYAxis()
+	useMass := yMetricKey == "wing_mass_kg"
 
 	var cands []evo.Candidate
 	if res.MAPElites != nil && len(res.MAPElites.Cells) > 0 {
@@ -754,16 +754,17 @@ func (p *EvoStudioPanel) layoutParetoChart(gtx layout.Context, th *theme.Theme, 
 
 	for _, c := range cands {
 		ld := c.Metrics["L_D"]
-		rcsVal, hasRCS := c.Metrics["frontal_rcs_dbsm"]
-		if !hasRCS {
-			useMass = true
+		if !useMass {
+			if _, hasMetric := c.Metrics[yMetricKey]; !hasMetric {
+				useMass = true
+			}
 		}
 		if useMass {
 			xs = append(xs, ld)
 			ys = append(ys, c.Metrics["wing_mass_kg"])
 		} else {
 			xs = append(xs, ld)
-			ys = append(ys, rcsVal)
+			ys = append(ys, c.Metrics[yMetricKey])
 		}
 	}
 	if useMass {
@@ -771,7 +772,11 @@ func (p *EvoStudioPanel) layoutParetoChart(gtx layout.Context, th *theme.Theme, 
 	}
 	if len(xs) < 2 {
 		xs = []float64{res.Baseline.Metrics["L_D"], res.Best.Metrics["L_D"]}
-		ys = []float64{res.Baseline.Metrics["frontal_rcs_dbsm"], res.Best.Metrics["frontal_rcs_dbsm"]}
+		if useMass {
+			ys = []float64{res.Baseline.Metrics["wing_mass_kg"], res.Best.Metrics["wing_mass_kg"]}
+		} else {
+			ys = []float64{res.Baseline.Metrics[yMetricKey], res.Best.Metrics[yMetricKey]}
+		}
 	}
 
 	return charts.LayoutInteractive(gtx, th, &p.chartPareto, plot.PlotSpec{

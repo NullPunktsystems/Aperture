@@ -334,9 +334,9 @@ func (p *ViewportPanel) layoutContextMenu(gtx layout.Context, th *theme.Theme, p
 // HardwarePickerTabs lists the 6 clean category tabs covering all 93 OEM/ATA entries.
 var HardwarePickerTabs = [6]string{
 	"Engines",
-	"Weapons & Pods",
+	"Payloads & Pods",
 	"Seats & Cockpit",
-	"Radars & Avionics",
+	"Sensors & Avionics",
 	"Actuators & Gear",
 	"Power / Fuel / ECS",
 }

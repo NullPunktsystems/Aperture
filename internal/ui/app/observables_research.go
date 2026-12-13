@@ -4,16 +4,19 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"sort"
 
-	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/isar"
+	"github.com/NullPunktsystems/Aperture/pkg/evo"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	radarbridge "github.com/NullPunktsystems/Aperture/pkg/radar/bridge"
 	"github.com/NullPunktsystems/Aperture/pkg/radar/ram"
 	"github.com/NullPunktsystems/Aperture/pkg/radar/rcs"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
+	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
+	gjapp "github.com/NullPunktsystems/Gongjang-core/pkg/app"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
@@ -123,6 +126,34 @@ func (c *Controller) RadarRAMLabel() string {
 		return ""
 	}
 	return c.RadarRAMName
+}
+
+func observablesPluginTabs() []gjapp.TabSpec {
+	return []gjapp.TabSpec{{ID: "stealth", Label: "Stealth", Kind: gjapp.TabCustom}}
+}
+
+func defaultEvoBehaviorAxisOptions() [3]EvoBehaviorAxisOption {
+	return [3]EvoBehaviorAxisOption{
+		{Label: "L/D vs Stealth RCS", Axes: [2]string{"L_D", "neg_rcs"}},
+		{Label: "Range vs Turn Rate", Axes: [2]string{"L_D", "stealth_agility"}},
+		{Label: "Mass vs Static Margin", Axes: [2]string{"wing_mass_kg", "static_margin_pct"}},
+	}
+}
+
+func formatEvoResearchBestMetric(part evo.PartKind, ev evo.GenerationEvent) (string, bool) {
+	switch part {
+	case evo.PartFullAircraft, evo.PartWingPlanform:
+		if ld, ok := ev.BestMetrics["L_D"]; ok {
+			if rcsVal, ok2 := ev.BestMetrics["frontal_rcs_dbsm"]; ok2 {
+				return fmt.Sprintf("Best L/D %.1f · RCS %.1f dBsm", ld, rcsVal), true
+			}
+		}
+	case evo.PartStealthChineTail:
+		if rcsVal, ok := ev.BestMetrics["frontal_rcs_dbsm"]; ok {
+			return fmt.Sprintf("Frontal RCS %.1f dBsm", rcsVal), true
+		}
+	}
+	return "", false
 }
 
 // SetRadarConfig updates IEEE radar band and RAM coating and re-runs live RCS + BVR evaluation.

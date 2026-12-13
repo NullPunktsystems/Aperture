@@ -348,7 +348,7 @@ func (p *IDEExplorerPanel) layoutProjectTree(gtx layout.Context, th *theme.Theme
 				{"k_elev", "Elevators", fmt.Sprintf("%+.0f°", p.ctrl.ElevatorDeg)},
 				{"k_rud", "Rudder", fmt.Sprintf("%+.0f°", p.ctrl.RudderDeg)},
 				{"k_gear", "Landing Gear", fmt.Sprintf("%.0f%%", p.ctrl.GearDeploy01*100)},
-				{"k_bay", "Weapons Bay", fmt.Sprintf("%.0f°", p.ctrl.BayDoorDeg)},
+				{"k_bay", "Payload Bay", fmt.Sprintf("%.0f°", p.ctrl.BayDoorDeg)},
 				{"k_canopy", "Canopy", fmt.Sprintf("%.0f°", p.ctrl.CanopyDeg)},
 				{"k_tvc", "TVC Nozzle", fmt.Sprintf("%+.0f°", p.ctrl.TVCPitchDeg)},
 			}
@@ -482,7 +482,7 @@ func (p *IDEExplorerPanel) layoutPrimitives(gtx layout.Context, th *theme.Theme)
 		{"hw_cat_duct", "Inlets & Nozzles", []hardware.Category{hardware.CategoryInletNozzle}},
 		{"hw_cat_fuel", "Fuel & Energy", []hardware.Category{hardware.CategoryFuel}},
 		{"hw_cat_av", "Avionics & Cockpit", []hardware.Category{hardware.CategoryAvionics, hardware.CategoryCockpit}},
-		{"hw_cat_wpn", "Weapons & Gear", []hardware.Category{hardware.CategoryWeapons, hardware.CategoryGear}},
+		{"hw_cat_wpn", "Payloads & Gear", []hardware.Category{hardware.CategoryWeapons, hardware.CategoryGear}},
 	}
 	catalog := hardware.Catalog()
 	for _, grp := range hwGroups {
@@ -602,7 +602,7 @@ func executePrimitiveCommand(ctrl *app.Controller, cmdID string) {
 			ctrl.BayDoorDeg = 0
 		}
 		ctrl.RebuildScene()
-		ctrl.LogConsole("KIN", "Weapons bay doors set to %.0f°", ctrl.BayDoorDeg)
+		ctrl.LogConsole("KIN", "Payload bay doors set to %.0f°", ctrl.BayDoorDeg)
 	case "actuate_gear":
 		if ctrl.GearDeploy01 < 0.5 {
 			ctrl.GearDeploy01 = 1.0

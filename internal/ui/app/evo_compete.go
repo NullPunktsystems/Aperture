@@ -35,11 +35,7 @@ type EvoBehaviorAxisOption struct {
 }
 
 // EvoBehaviorAxisOptions enumerates the selectable MAP-Elites behavior descriptor pairs.
-var EvoBehaviorAxisOptions = [3]EvoBehaviorAxisOption{
-	{Label: "L/D vs Stealth RCS", Axes: [2]string{"L_D", "neg_rcs"}},
-	{Label: "Range vs Turn Rate", Axes: [2]string{"L_D", "stealth_agility"}},
-	{Label: "Mass vs Static Margin", Axes: [2]string{"wing_mass_kg", "static_margin_pct"}},
-}
+var EvoBehaviorAxisOptions = defaultEvoBehaviorAxisOptions()
 
 // LiveEvoState manages Mode 8 GPU/Colab Part Evolution & SIMP Topology Studio state.
 type LiveEvoState struct {
@@ -706,15 +702,11 @@ func buildEvoConfig(st LiveEvoState, mach float64) evo.EvolutionConfig {
 }
 
 func formatLiveBestMetric(part evo.PartKind, ev evo.GenerationEvent) string {
+	if s, ok := formatEvoResearchBestMetric(part, ev); ok {
+		return s
+	}
 	switch part {
-	case evo.PartFullAircraft, evo.PartWingPlanform:
-		if ld, ok := ev.BestMetrics["L_D"]; ok {
-			if rcsVal, ok2 := ev.BestMetrics["frontal_rcs_dbsm"]; ok2 {
-				return fmt.Sprintf("Best L/D %.1f · RCS %.1f dBsm", ld, rcsVal)
-			}
-			return fmt.Sprintf("Best L/D %.1f", ld)
-		}
-	case evo.PartAirfoilCST:
+	case evo.PartFullAircraft, evo.PartWingPlanform, evo.PartAirfoilCST:
 		if ld, ok := ev.BestMetrics["L_D"]; ok {
 			return fmt.Sprintf("Best L/D %.1f", ld)
 		}
@@ -723,8 +715,8 @@ func formatLiveBestMetric(part evo.PartKind, ev evo.GenerationEvent) string {
 			return fmt.Sprintf("Mass -%.0f%%", red)
 		}
 	case evo.PartStealthChineTail:
-		if rcsVal, ok := ev.BestMetrics["frontal_rcs_dbsm"]; ok {
-			return fmt.Sprintf("Frontal RCS %.1f dBsm", rcsVal)
+		if align, ok := ev.BestMetrics["planform_alignment_score"]; ok {
+			return fmt.Sprintf("Alignment %.1f", align)
 		}
 	case evo.PartSDuctNozzle:
 		if eta, ok := ev.BestMetrics["pressure_recovery"]; ok {

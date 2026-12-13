@@ -258,7 +258,7 @@ func DefaultRigForModel(m *model.AircraftModel) *RigState {
 			bayZ := fInfo.bellyZAt(bayStartX + 0.5*bayLen)
 			rig.AddPart(MovingPart{
 				ID:            "weapons_bay_doors",
-				Name:          "Internal Weapons Bay Doors",
+				Name:          "Internal Payload Bay Doors",
 				Kind:          KindWeaponsBayDoor,
 				ParentCompID:  fInfo.id,
 				HingeOrigin:   math3d.Vec3{X: bayStartX, Y: bayW + 0.04, Z: bayZ - 0.01},

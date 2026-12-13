@@ -85,14 +85,7 @@ func (p *EvoStudioPanel) layoutInverseDesigner(gtx layout.Context, th *theme.The
 					}
 					return d
 				}
-				slRCS := func(gtx layout.Context) layout.Dimensions {
-					d, ch := components.SliderRow(gtx, th, "Max Frontal RCS", fmt.Sprintf("%+.1f dBsm", in.TargetFrontalRCSDBSM), &p.slInvMaxRCS, -40, 15)
-					if ch {
-						in.TargetFrontalRCSDBSM = components.SliderValue(&p.slInvMaxRCS, -40, 15)
-						p.ctrl.SetInverseDesignerInput(in, minTW)
-					}
-					return d
-				}
+				slRCS := inverseMaxRCSSliderWidget(p, th, &in, minTW)
 				slTW := func(gtx layout.Context) layout.Dimensions {
 					d, ch := components.SliderRow(gtx, th, "Min T/W Ratio", fmt.Sprintf("%.2f", minTW), &p.slInvMinTW, 0.30, 1.50)
 					if ch {
@@ -111,20 +104,29 @@ func (p *EvoStudioPanel) layoutInverseDesigner(gtx layout.Context, th *theme.The
 				}
 
 				if panelW >= 540 {
+					if slRCS != nil {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTwoCol(gtx, slMach, slRange) }),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTwoCol(gtx, slPayload, slRCS) }),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTwoCol(gtx, slTW, slCeil) }),
+						)
+					}
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTwoCol(gtx, slMach, slRange) }),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTwoCol(gtx, slPayload, slRCS) }),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTwoCol(gtx, slTW, slCeil) }),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTwoCol(gtx, slPayload, slTW) }),
+						layout.Rigid(slCeil),
 					)
 				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				flexRows := []layout.FlexChild{
 					layout.Rigid(slMach),
 					layout.Rigid(slRange),
 					layout.Rigid(slPayload),
-					layout.Rigid(slRCS),
-					layout.Rigid(slTW),
-					layout.Rigid(slCeil),
-				)
+				}
+				if slRCS != nil {
+					flexRows = append(flexRows, layout.Rigid(slRCS))
+				}
+				flexRows = append(flexRows, layout.Rigid(slTW), layout.Rigid(slCeil))
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, flexRows...)
 			}),
 			layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -269,11 +271,11 @@ func buildComparisonRows(res *evo.EvolutionResult) [][]components.TableCell {
 	switch res.Part {
 	case evo.PartFullAircraft:
 		addPctRow("Lift-to-Drag (L/D)", b["L_D"], a["L_D"], "%.1f", true)
-		addDiffRow("Frontal RCS", b["frontal_rcs_dbsm"], a["frontal_rcs_dbsm"], "%.1f dBsm", "%+.1f dB", false)
+		appendEvoDiffObservablesRow(addDiffRow, b, a)
 		addPctRow("Overall Score", res.Baseline.ScalarScore, res.Best.ScalarScore, "%.2f", true)
 	case evo.PartWingPlanform:
 		addPctRow("Lift-to-Drag (L/D)", b["L_D"], a["L_D"], "%.1f", true)
-		addDiffRow("Frontal RCS", b["frontal_rcs_dbsm"], a["frontal_rcs_dbsm"], "%.1f dBsm", "%+.1f dB", false)
+		appendEvoDiffObservablesRow(addDiffRow, b, a)
 		addPctRow("Wing Mass", b["wing_mass_kg"], a["wing_mass_kg"], "%.0f kg", false)
 	case evo.PartAirfoilCST:
 		addPctRow("Lift-to-Drag (L/D)", b["L_D"], a["L_D"], "%.1f", true)
@@ -295,7 +297,7 @@ func buildComparisonRows(res *evo.EvolutionResult) [][]components.TableCell {
 			},
 		)
 	case evo.PartStealthChineTail:
-		addDiffRow("Frontal RCS", b["frontal_rcs_dbsm"], a["frontal_rcs_dbsm"], "%.1f dBsm", "%+.1f dB", false)
+		appendEvoDiffObservablesRow(addDiffRow, b, a)
 		addDiffRow("Edge Alignment", b["planform_alignment_score"], a["planform_alignment_score"], "%.1f", "%+.1f", true)
 		addDiffRow("Tail Cant Angle", b["cant_deg"], a["cant_deg"], "%.1f deg", "%+.1f deg", true)
 	case evo.PartSDuctNozzle:

@@ -44,11 +44,11 @@ func main() {
 
 	var opts launchOpts
 	flag.StringVar(&opts.sockPath, "ipc-socket", "", "Unix domain socket path for Live MCP Attached Mode")
-	flag.StringVar(&opts.mode, "mode", "model", "Initial document tab: model|3d|aero|prop|struct|stealth|fly|optimize|blueprint|plm")
+	flag.StringVar(&opts.mode, "mode", "model", modeFlagUsage())
 	flag.StringVar(&opts.ref, "ref", defaultStartupRefFlag(), startupRefFlagUsage())
 	flag.StringVar(&opts.openPath, "open", "", "Open a local .aperture project file or workspace directory")
 	flag.BoolVar(&opts.startScreen, "start", false, "Launch directly into the Aperture Start Screen")
-	flag.StringVar(&opts.shading, "shading", "matte", "Initial 3D shading: matte|pathtrace|wire|cp|rcs|xray")
+	flag.StringVar(&opts.shading, "shading", "matte", shadingFlagUsage())
 	flag.StringVar(&opts.serverURL, "server", "", "Remote enterprise aperture-server URL (empty = Minecraft-style local integrated server)")
 	flag.StringVar(&opts.token, "token", "", "Bearer session token for remote aperture-server")
 	flag.StringVar(&opts.user, "user", "", "Username (or user:pass) for remote aperture-server login")

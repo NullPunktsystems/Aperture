@@ -136,15 +136,9 @@ func (c *CopilotBugsCard) buildRows() []copilotRow {
 				c.lastCop.StabilityTrim.LongitudinalDampingRatio,
 				c.lastCop.StabilityTrim.RecCGShiftM),
 		},
-		copilotRow{
-			kind:  rowKindMetric,
-			even:  true,
-			label: "Stealth X-Band Advisor",
-			value: fmt.Sprintf("Frontal %.1f dBsm | Broadside %.1f dBsm | Edge Delta %+.1f deg",
-				c.lastCop.StealthAdvisor.FrontalXBandRCSDBSM,
-				c.lastCop.StealthAdvisor.BroadsideXBandRCSDBSM,
-				c.lastCop.StealthAdvisor.OptEdgeSweepDeltaDeg),
-		},
+	)
+	rows = appendCopilotObservablesRow(rows, c.lastCop)
+	rows = append(rows,
 		copilotRow{
 			kind:  rowKindMetric,
 			even:  false,

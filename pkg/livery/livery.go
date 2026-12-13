@@ -76,7 +76,7 @@ func ArrowX1Livery(finLogoPNG []byte) LiverySpec {
 	}
 	liv := base.Clone()
 	liv.ID = "arrow_x1_stealth_gold"
-	liv.Name = "Arrow-X1 Have Glass V + Gold Emblem"
+	liv.Name = "Arrow-X1 Slate Metallic + Gold Emblem"
 	liv.TailNumber = "ARW-01"
 	liv.Decals = nil
 	if len(finLogoPNG) > 0 {
