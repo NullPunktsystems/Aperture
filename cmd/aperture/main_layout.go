@@ -294,6 +294,12 @@ func (s *ideShell) layoutMenuBar(gtx layout.Context, topMenus []schema.MenuDef, 
 	rgtx := gtx
 	rgtx.Constraints.Min = image.Point{}
 	rgtx.Constraints.Max = image.Pt(totalW, barH)
+	compactHeader := totalW < gtx.Dp(unit.Dp(1180))
+	tightHeader := totalW < gtx.Dp(unit.Dp(960))
+	searchLabel := "Search commands & parts (Ctrl+K)"
+	if compactHeader {
+		searchLabel = "Ctrl+K"
+	}
 	dockButtons := []struct {
 		id     string
 		label  string
@@ -305,13 +311,19 @@ func (s *ideShell) layoutMenuBar(gtx layout.Context, topMenus []schema.MenuDef, 
 		{"dock_dfm", "Console", s.ctrl.ShowBottomDock, "toggle_bottom_dock"},
 		{"dock_insp", "Inspector", s.ctrl.ShowRightDock, "toggle_right_dock"},
 	}
+	if tightHeader {
+		dockButtons[0].label = "Exp"
+		dockButtons[1].label = "Loop"
+		dockButtons[2].label = "Log"
+		dockButtons[3].label = "Insp"
+	}
 	themeLbl := "Light"
 	if !s.th.Dark {
 		themeLbl = "Dark"
 	}
 	rightChildren := make([]layout.FlexChild, 6+len(dockButtons))
 	rightChildren[0] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return components.ToolButton(gtx, s.th, s.getClick("tb_cmd_palette"), "Search commands & parts (Ctrl+K)", s.ctrl.IsCmdPaletteOpen(), func() {
+		return components.ToolButton(gtx, s.th, s.getClick("tb_cmd_palette"), searchLabel, s.ctrl.IsCmdPaletteOpen(), func() {
 			s.cmdPalette.Open()
 		})
 	})

@@ -152,31 +152,60 @@ func (s *ideShell) isCommandChecked(cmdID string) bool {
 	case "load_hale":
 		return s.ctrl.ActiveRefID == "ref4_hale"
 	case "view_3d":
-		return s.ctrl.ActiveDocTab == 0
+		return s.activeLeafTabID() == "design"
 	case "view_studio":
-		return s.ctrl.ActiveDocTab == 1
+		return s.activeLeafTabID() == "studio"
 	case "view_aero":
-		return s.ctrl.ActiveDocTab == 1
+		return s.activeLeafTabID() == "aero"
 	case "view_prop":
-		return s.ctrl.ActiveDocTab == 2
+		return s.activeLeafTabID() == "prop"
 	case "view_struct":
-		return s.ctrl.ActiveDocTab == 3
+		return s.activeLeafTabID() == "struct"
 	case "view_stealth":
-		return s.ctrl.ActiveDocTab == 4
+		return s.activeLeafTabID() == "observables"
 	case "view_fly":
-		return s.ctrl.ActiveDocTab == 5
+		return s.activeLeafTabID() == "flight"
 	case "view_optimize":
-		return s.ctrl.ActiveDocTab == 6
+		return s.activeLeafTabID() == "optimize"
 	case "view_blueprint":
-		return s.ctrl.ActiveDocTab == 7
+		return s.activeLeafTabID() == "blueprints"
 	case "view_plm":
-		return s.ctrl.ActiveDocTab == 8
+		return s.activeLeafTabID() == "plm"
 	default:
 		if active, handled := s.isResearchCmdActive(cmdID); handled {
 			return active
 		}
 	}
 	return false
+}
+
+func (s *ideShell) activeLeafTabID() string {
+	if s.appManifest == nil || s.ctrl == nil {
+		return "design"
+	}
+	visibleWS := schema.VisibleWorkspaces(s.appManifest.Workspaces, s.ctrl.PluginManager().IsEnabled)
+	if len(visibleWS) == 0 {
+		visibleWS = s.appManifest.Workspaces
+	}
+	if len(visibleWS) == 0 {
+		return "design"
+	}
+	activeTab := s.ctrl.GetActiveDocTab()
+	if activeTab < 0 || activeTab >= len(visibleWS) {
+		activeTab = 0
+	}
+	curWS := visibleWS[activeTab]
+	if len(curWS.SubTabs) > 0 {
+		if want := s.activeSubTab[curWS.ID]; want != "" {
+			for _, st := range curWS.SubTabs {
+				if st.ID == want {
+					return st.ID
+				}
+			}
+		}
+		return curWS.SubTabs[0].ID
+	}
+	return curWS.ID
 }
 
 func (s *ideShell) dispatchCommand(cmdID string) {

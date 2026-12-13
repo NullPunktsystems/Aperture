@@ -38,6 +38,34 @@ func TestStudioTabAndCADDefaultShading(t *testing.T) {
 		t.Fatalf("expected Studio tab to keep right inspector open for live livery/material edits")
 	}
 
+	// Verify view_* menu checkmarks match active workspace/sub-tab without index collisions.
+	checkCases := []struct {
+		tabID string
+		want  string
+	}{
+		{"design", "view_3d"},
+		{"studio", "view_studio"},
+		{"aero", "view_aero"},
+		{"prop", "view_prop"},
+		{"struct", "view_struct"},
+		{"flight", "view_fly"},
+		{"blueprints", "view_blueprint"},
+		{"optimize", "view_optimize"},
+		{"plm", "view_plm"},
+	}
+	allViewCmds := []string{"view_3d", "view_studio", "view_aero", "view_prop", "view_struct", "view_stealth", "view_fly", "view_optimize", "view_blueprint", "view_plm"}
+	for _, tc := range checkCases {
+		s.setDocTabByID(tc.tabID)
+		for _, cmd := range allViewCmds {
+			got := s.isCommandChecked(cmd)
+			want := cmd == tc.want
+			if got != want {
+				t.Fatalf("tab %q: isCommandChecked(%q) = %v, want %v", tc.tabID, cmd, got, want)
+			}
+		}
+	}
+	s.setDocTabByID("studio")
+
 	// Smoke-layout Studio tab at 1440x900 and 1024x700 in both themes.
 	for _, sz := range [][2]int{{1440, 900}, {1024, 700}} {
 		for _, dark := range []bool{true, false} {
