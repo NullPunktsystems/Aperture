@@ -17,6 +17,7 @@ func (c *Controller) clearMultiSelectionLocked() {
 func (c *Controller) setSingleSelectionLocked(compID uint32, hwID string) {
 	if c.SelectedComp != compID || hwID != "" {
 		c.SelectedControlID = ""
+		c.Viewport.EditFuselageNodes = false
 	}
 	c.SelectedComp = compID
 	c.SelectedHardwareID = hwID
@@ -85,6 +86,7 @@ func (c *Controller) ToggleSelection(compID uint32, hwID string, rebuild bool) {
 		return
 	}
 	c.mu.Lock()
+	prevComp := c.SelectedComp
 	c.ensureMultiSelectionMapsLocked()
 	if hwID != "" {
 		if c.SelectedHardwareIDs[hwID] {
@@ -109,6 +111,9 @@ func (c *Controller) ToggleSelection(compID uint32, hwID string, rebuild bool) {
 			c.SelectedHardwareID = ""
 		}
 	}
+	if len(c.SelectedComps)+len(c.SelectedHardwareIDs) != 1 || c.SelectedComp != prevComp || c.SelectedHardwareID != "" {
+		c.Viewport.EditFuselageNodes = false
+	}
 	c.mu.Unlock()
 	if rebuild {
 		c.RebuildScene()
@@ -122,6 +127,7 @@ func (c *Controller) SetMultiSelection(compIDs []uint32, hwIDs []string, additiv
 		return
 	}
 	c.mu.Lock()
+	prevComp := c.SelectedComp
 	if !additive {
 		c.SelectedComp = 0
 		c.SelectedHardwareID = ""
@@ -161,6 +167,9 @@ func (c *Controller) SetMultiSelection(compIDs []uint32, hwIDs []string, additiv
 		c.SelectedHardwareID = firstHW
 	case c.SelectedComp == 0 && c.SelectedHardwareID == "":
 		c.pickPrimaryFromMultiLocked()
+	}
+	if len(c.SelectedComps)+len(c.SelectedHardwareIDs) != 1 || c.SelectedComp != prevComp || c.SelectedHardwareID != "" {
+		c.Viewport.EditFuselageNodes = false
 	}
 	c.mu.Unlock()
 	if rebuild {

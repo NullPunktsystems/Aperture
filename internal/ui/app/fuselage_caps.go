@@ -413,3 +413,145 @@ func (c *Controller) MoveFuselageStation(fIdx, sIdx int, dX, dZ float64) bool {
 	c.MarkDirty(DirtyLayout | DirtySceneGeom)
 	return true
 }
+
+// FuselageSectionEffectiveDims returns the effective (width, height) in meters
+// of a fuselage section, derived from ContourYZ bounds when present or Width/Height otherwise.
+func FuselageSectionEffectiveDims(sec model.FuselageSection) (width, height float64) {
+	if len(sec.ContourYZ) >= 3 {
+		minY, maxY := sec.ContourYZ[0][0], sec.ContourYZ[0][0]
+		minZ, maxZ := sec.ContourYZ[0][1], sec.ContourYZ[0][1]
+		for _, pt := range sec.ContourYZ[1:] {
+			if pt[0] < minY {
+				minY = pt[0]
+			}
+			if pt[0] > maxY {
+				maxY = pt[0]
+			}
+			if pt[1] < minZ {
+				minZ = pt[1]
+			}
+			if pt[1] > maxZ {
+				maxZ = pt[1]
+			}
+		}
+		return math.Max(MinFuselageEndTipDimM, maxY-minY), math.Max(MinFuselageEndTipDimM, maxZ-minZ)
+	}
+	return math.Max(MinFuselageEndTipDimM, sec.Width), math.Max(MinFuselageEndTipDimM, sec.Height)
+}
+
+// ResizeFuselageStationSpec resizes station sIdx to (newWidth, newHeight) in meters,
+// clamping both dimensions >= MinFuselageStationDimM (0.002 m) and scaling custom
+// ContourYZ vertices proportionally about the contour center.
+func ResizeFuselageStationSpec(orig model.FuselageSpec, sIdx int, newWidth, newHeight float64) (model.FuselageSpec, bool) {
+	if sIdx < 0 || sIdx >= len(orig.Sections) {
+		return orig, false
+	}
+	if math.IsNaN(newWidth) || math.IsInf(newWidth, 0) || math.IsNaN(newHeight) || math.IsInf(newHeight, 0) {
+		return orig, false
+	}
+	const maxStationDimM = 50.0
+	if newWidth < MinFuselageStationDimM {
+		newWidth = MinFuselageStationDimM
+	} else if newWidth > maxStationDimM {
+		newWidth = maxStationDimM
+	}
+	if newHeight < MinFuselageStationDimM {
+		newHeight = MinFuselageStationDimM
+	} else if newHeight > maxStationDimM {
+		newHeight = maxStationDimM
+	}
+
+	origW, origH := FuselageSectionEffectiveDims(orig.Sections[sIdx])
+	if math.Abs(newWidth-origW) < 1e-7 && math.Abs(newHeight-origH) < 1e-7 {
+		return orig, false
+	}
+
+	updated := cloneFuselageSpec(orig)
+	sec := &updated.Sections[sIdx]
+	sec.Width = newWidth
+	sec.Height = newHeight
+	if sec.Shape == "point" && (newWidth > MinFuselageStationDimM+1e-6 || newHeight > MinFuselageStationDimM+1e-6) {
+		sec.Shape = "ellipse"
+	}
+	if len(sec.ContourYZ) >= 3 {
+		minY, maxY := sec.ContourYZ[0][0], sec.ContourYZ[0][0]
+		minZ, maxZ := sec.ContourYZ[0][1], sec.ContourYZ[0][1]
+		for _, pt := range sec.ContourYZ[1:] {
+			if pt[0] < minY {
+				minY = pt[0]
+			}
+			if pt[0] > maxY {
+				maxY = pt[0]
+			}
+			if pt[1] < minZ {
+				minZ = pt[1]
+			}
+			if pt[1] > maxZ {
+				maxZ = pt[1]
+			}
+		}
+		cy := 0.5 * (minY + maxY)
+		cz := 0.5 * (minZ + maxZ)
+		curW := maxY - minY
+		curH := maxZ - minZ
+		scaleY := 1.0
+		if curW > 1e-9 {
+			scaleY = newWidth / curW
+		}
+		scaleZ := 1.0
+		if curH > 1e-9 {
+			scaleZ = newHeight / curH
+		}
+		for i := range sec.ContourYZ {
+			sec.ContourYZ[i][0] = cy + (sec.ContourYZ[i][0]-cy)*scaleY
+			sec.ContourYZ[i][1] = cz + (sec.ContourYZ[i][1]-cz)*scaleZ
+		}
+	}
+	return updated, true
+}
+
+// ResizeFuselageStation commits a 3D ring-perimeter width/height resize on station
+// sIdx of fuselage fIdx as a single Undo/Redo command.
+func (c *Controller) ResizeFuselageStation(fIdx, sIdx int, newWidth, newHeight float64) bool {
+	if c == nil || c.Store == nil {
+		return false
+	}
+	if c.HasPreviewModel() {
+		c.ClearPreview()
+	}
+	cur := c.Store.Snapshot()
+	if cur == nil || fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
+		return false
+	}
+	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
+	updated, ok := ResizeFuselageStationSpec(orig, sIdx, newWidth, newHeight)
+	if !ok {
+		return false
+	}
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("resize-fus-sta-%d-%d", fIdx, sIdx),
+		Desc:  fmt.Sprintf("Resize %s station %d", orig.Name, sIdx+1),
+		Paths: []string{"geometry.fuselages", "ref"},
+		DoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(updated)
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+	}
+	if err := c.CommitEditInteractive(cmd); err != nil {
+		return false
+	}
+	c.ActiveStation = sIdx
+	c.RebuildScene()
+	c.MarkDirty(DirtyLayout | DirtySceneGeom)
+	return true
+}

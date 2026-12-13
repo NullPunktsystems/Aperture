@@ -290,8 +290,13 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				} else if p.pressOnEmpty && p.dragMovedPx <= 4.0 {
 					p.ov.wingLastClickComp = 0
 					p.ov.wingLastClickTime = time.Time{}
+					p.ov.fuselageLastClickComp = 0
+					p.ov.fuselageLastClickTime = time.Time{}
 					if p.ctrl.Viewport.EditWingNodes {
 						p.ctrl.SetWingShapeMode(false)
+					}
+					if p.ctrl.Viewport.EditFuselageNodes {
+						p.ctrl.SetFuselageShapeMode(false)
 					}
 					if p.ctrl.SelectionCount() > 0 {
 						p.ctrl.SetSelection(0, "", true)
@@ -468,10 +473,21 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	useSSAA := p.vk == nil && !interactive
 	useFXAA := p.vk == nil && interactive
 	renderScene := p.ctrl.SceneWithFocus(p.ctrl.Scene())
-	if renderScene != nil && renderScene.Gizmo != nil && !p.ctrl.GizmoOverlayVisible() {
-		scCopy := *renderScene
-		scCopy.Gizmo = nil
-		renderScene = &scCopy
+	if renderScene != nil {
+		hideGizmo := renderScene.Gizmo != nil && !p.ctrl.GizmoOverlayVisible()
+		hideLoops := (len(renderScene.StationLoops) > 0 || len(renderScene.ActiveLoop) > 0) &&
+			(p.ctrl.FuselageHandlesVisible() || p.ctrl.ShowLoopEditor)
+		if hideGizmo || hideLoops {
+			scCopy := *renderScene
+			if hideGizmo {
+				scCopy.Gizmo = nil
+			}
+			if hideLoops {
+				scCopy.StationLoops = nil
+				scCopy.ActiveLoop = nil
+			}
+			renderScene = &scCopy
+		}
 	}
 	var fComp, fSym uint32
 	fDimQ := uint16(1000)
@@ -530,7 +546,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 			Shading:      effectiveShading,
 			ColormapName: p.ctrl.Colormap,
 			ShowColorbar: effectiveShading == swrast.ShadingColormap,
-			ShowMarkers:  p.ctrl.Viewport.ShowCGNP,
+			ShowMarkers:  p.ctrl.CGNPOverlayVisible(),
 			ShowTriad:    liveFlying,
 			SlicePlane:   slicePtr,
 			DarkTheme:    th.Dark,
@@ -609,7 +625,8 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 
 	if p.gizmoAxis >= 0 || p.wingNodeDragIdx >= 0 || p.fusNodeDragKind != "" {
 		pointer.CursorGrabbing.Add(gtx.Ops)
-	} else if p.gizmoHoverAxis >= 0 || p.stationNodeHoverKind == "cap_front" || p.stationNodeHoverKind == "cap_rear" || p.stationNodeHoverKind == "station" {
+	} else if p.gizmoHoverAxis >= 0 || p.stationNodeHoverKind == "cap_front" || p.stationNodeHoverKind == "cap_rear" ||
+		p.stationNodeHoverKind == "station" || p.stationNodeHoverKind == "ring_y" || p.stationNodeHoverKind == "ring_z" {
 		pointer.CursorGrab.Add(gtx.Ops)
 	} else if p.wingNodeHoverIdx >= 0 || p.stationNodeHoverKind != "" {
 		pointer.CursorPointer.Add(gtx.Ops)
@@ -663,14 +680,25 @@ func (p *ViewportPanel) handlePickedComponentPress(compID uint32, pos f32.Point,
 	isHW := p.ctrl.ResolveHardwareIDByCompID(compID) != ""
 	cur := p.ctrl.Store.Snapshot()
 	isWing := false
+	isFuselage := false
 	if !isHW && cur != nil {
-		wIdx := int(compID) - len(cur.Geometry.Fuselages) - 1
-		isWing = wIdx >= 0 && wIdx < len(cur.Geometry.Wings)
+		fIdx := int(compID) - 1
+		if fIdx >= 0 && fIdx < len(cur.Geometry.Fuselages) {
+			isFuselage = true
+		} else {
+			wIdx := int(compID) - len(cur.Geometry.Fuselages) - 1
+			isWing = wIdx >= 0 && wIdx < len(cur.Geometry.Wings)
+		}
 	}
 
 	p.SelectPickedComponent(compID)
 
 	if isWing {
+		p.ov.fuselageLastClickComp = 0
+		p.ov.fuselageLastClickTime = time.Time{}
+		if p.ctrl.Viewport.EditFuselageNodes {
+			p.ctrl.SetFuselageShapeMode(false)
+		}
 		dx := float64(pos.X - p.ov.wingLastClickPos.X)
 		dy := float64(pos.Y - p.ov.wingLastClickPos.Y)
 		if alreadySelected && p.ov.wingLastClickComp == compID && !p.ov.wingLastClickTime.IsZero() &&
@@ -692,11 +720,31 @@ func (p *ViewportPanel) handlePickedComponentPress(compID uint32, pos f32.Point,
 	if p.ctrl.Viewport.EditWingNodes {
 		p.ctrl.SetWingShapeMode(false)
 	}
-	if !isHW && cur != nil {
-		sel := int(compID)
-		if sel >= 1 && sel <= len(cur.Geometry.Fuselages) && (alreadySelected || p.ctrl.ShowLoopEditor) {
-			p.selectNearestFuselageStationAndVert(sel-1, pos, physW, physH)
+
+	if isFuselage {
+		dx := float64(pos.X - p.ov.fuselageLastClickPos.X)
+		dy := float64(pos.Y - p.ov.fuselageLastClickPos.Y)
+		if alreadySelected && p.ov.fuselageLastClickComp == compID && !p.ov.fuselageLastClickTime.IsZero() &&
+			now.Sub(p.ov.fuselageLastClickTime) <= 450*time.Millisecond && math.Hypot(dx, dy) <= 8.0 {
+			p.ctrl.SetFuselageShapeMode(true)
+			p.ov.fuselageLastClickComp = 0
+			p.ov.fuselageLastClickTime = time.Time{}
+			p.dragging = false
+			return
 		}
+		p.ov.fuselageLastClickComp = compID
+		p.ov.fuselageLastClickTime = now
+		p.ov.fuselageLastClickPos = pos
+		if alreadySelected || p.ctrl.ShowLoopEditor || p.ctrl.FuselageHandlesVisible() {
+			p.selectNearestFuselageStationAndVert(int(compID)-1, pos, physW, physH)
+		}
+		return
+	}
+
+	p.ov.fuselageLastClickComp = 0
+	p.ov.fuselageLastClickTime = time.Time{}
+	if p.ctrl.Viewport.EditFuselageNodes {
+		p.ctrl.SetFuselageShapeMode(false)
 	}
 }
 

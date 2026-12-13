@@ -353,3 +353,39 @@ func TestWingShapeModeKeysAndSectionDeleteUndo(t *testing.T) {
 			len(afterUndo.Geometry.Wings[0].Sections), origSecCount+1)
 	}
 }
+
+func TestFuselageShapeModeMutualExclusivityAndExitKeys(t *testing.T) {
+	s := newTestShell(t)
+	var router input.Router
+
+	snap := s.ctrl.Store.Snapshot()
+	if snap == nil || len(snap.Geometry.Fuselages) == 0 {
+		t.Fatalf("expected default aircraft with at least one fuselage")
+	}
+	s.ctrl.SetSelection(1, "", true)
+	s.ctrl.Viewport.ShowCGNP = true
+
+	// Default fuselage selection keeps Fuselage Shape Mode OFF, Transform Gizmo ON, CG/NP ON.
+	if s.ctrl.FuselageHandlesVisible() {
+		t.Fatalf("expected FuselageHandlesVisible() == false by default on fuselage selection")
+	}
+	if !s.ctrl.GizmoOverlayVisible() {
+		t.Fatalf("expected GizmoOverlayVisible() == true by default on fuselage selection")
+	}
+	if !s.ctrl.CGNPOverlayVisible() {
+		t.Fatalf("expected CGNPOverlayVisible() == true by default when ShowCGNP=true")
+	}
+
+	// Entering Fuselage Shape Mode hides the transform gizmo and CG/NP; G, S, R, and Esc each exit cleanly.
+	for _, k := range []key.Name{"G", "S", "R", key.NameEscape} {
+		s.ctrl.SetFuselageShapeMode(true)
+		if !s.ctrl.FuselageHandlesVisible() || s.ctrl.GizmoOverlayVisible() || s.ctrl.CGNPOverlayVisible() {
+			t.Fatalf("before %v: expected FuselageHandlesVisible=true, GizmoOverlayVisible=false, CGNPOverlayVisible=false", k)
+		}
+		pumpShellKey(s, &router, k, 0)
+		if s.ctrl.FuselageHandlesVisible() || !s.ctrl.GizmoOverlayVisible() || !s.ctrl.CGNPOverlayVisible() {
+			t.Fatalf("after %v: expected Fuselage Shape Mode off and gizmo+CG/NP restored (handles=%v, gizmo=%v, cgnp=%v)",
+				k, s.ctrl.FuselageHandlesVisible(), s.ctrl.GizmoOverlayVisible(), s.ctrl.CGNPOverlayVisible())
+		}
+	}
+}

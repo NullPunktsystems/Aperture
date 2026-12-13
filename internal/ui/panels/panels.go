@@ -135,7 +135,7 @@ type ViewportPanel struct {
 	pressPos             f32.Point
 	stationNodeHoverKind string
 	stationNodeHoverIdx  int
-	fusNodeDragKind      string // "", "station", "cap_front", "cap_rear"
+	fusNodeDragKind      string // "", "station", "cap_front", "cap_rear", "ring_y", "ring_z"
 	fusNodeDragFusIdx    int
 	fusNodeDragStaIdx    int
 	fusNodeDragStart     f32.Point
@@ -144,6 +144,7 @@ type ViewportPanel struct {
 	fusNodeDragMoved     bool
 	fusNodeDragPullLen   float64
 	fusNodeDragDroopZ    float64
+	fusNodeDragDimVal    float64
 	marqueeActive     bool
 	marqueeStart      f32.Point
 	marqueeEnd        f32.Point

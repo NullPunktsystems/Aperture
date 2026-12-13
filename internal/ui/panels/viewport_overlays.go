@@ -30,11 +30,15 @@ type viewportOverlayWidgets struct {
 	frameClick        widget.Clickable
 	angleSnapClick    widget.Clickable
 	attachSnapClick   widget.Clickable
-	wingShapeToggle   widget.Clickable
-	wingLastClickComp uint32
-	wingLastClickTime time.Time
-	wingLastClickPos  f32.Point
-	bpCachedImg       *image.NRGBA
+	wingShapeToggle       widget.Clickable
+	wingLastClickComp     uint32
+	wingLastClickTime     time.Time
+	wingLastClickPos      f32.Point
+	fuselageShapeToggle   widget.Clickable
+	fuselageLastClickComp uint32
+	fuselageLastClickTime time.Time
+	fuselageLastClickPos  f32.Point
+	bpCachedImg           *image.NRGBA
 	bpImageOp         paint.ImageOp
 }
 
@@ -153,16 +157,14 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 	if p.ctrl.Viewport.ShowVectors {
 		p.drawPhysicsVectorsOverlay(gtx, th, cam, pal, physW, physH)
 	}
-	if p.ctrl.Viewport.ShowCGNP {
+	if p.ctrl.CGNPOverlayVisible() {
 		p.drawCGNPOverlay(gtx, th, cam, pal, physW, physH)
 	}
 	if p.ctrl.WingHandlesVisible() && !flightHUDActive {
 		p.drawWingNodeHandlesOverlay(gtx, th, cam, pal, physW, physH)
 	}
-	if ShouldDrawCSERingsOverlay(p.ctrl, flightHUDActive) {
+	if ShouldDrawCSERingsOverlay(p.ctrl, flightHUDActive) || (p.ctrl.FuselageHandlesVisible() && !flightHUDActive) {
 		p.drawFuselageStationRingsOverlay(gtx, th, cam, pal, physW, physH)
-	} else if ShouldDrawFuselageCenterlineHandles(p.ctrl, flightHUDActive) {
-		p.drawFuselageCenterlineHandlesOverlay(gtx, th, cam, pal, physW, physH)
 	}
 	if p.ctrl.GizmoOverlayVisible() && !flightHUDActive {
 		p.drawTransformGizmoOverlay(gtx, th, cam, pal, physW, physH, bottomReservedPx)
@@ -172,6 +174,8 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 		p.layoutMeasureOverlayStrip(gtx, th, physW, physH)
 		if p.ctrl.SelectedWingIndex() >= 0 && !p.ctrl.HasMultiSelection() {
 			p.layoutWingShapeModeBar(gtx, th, pal, physW, physH)
+		} else if p.ctrl.SelectedFuselageIndex() >= 0 && !p.ctrl.HasMultiSelection() {
+			p.layoutFuselageShapeModeBar(gtx, th, pal, physW, physH)
 		}
 		aspect := float64(physW) / float64(max(1, physH))
 		vp := &p.ctrl.Viewport

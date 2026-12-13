@@ -20,6 +20,9 @@ const (
 	// stations (Sections[0] and Sections[last]) so users can close a nose or tail
 	// down to a watertight pole (<= 0.002 m) without stopping at a blunt 5 cm stub.
 	MinFuselageEndTipDimM = 0.001
+	// MinFuselageStationDimM is the minimum width/height (m) allowed when directly
+	// resizing any fuselage station (including extruded cap sections) via 3D handles.
+	MinFuselageStationDimM = 0.002
 )
 
 // EnsureMonotonicFuselageStations enforces strictly increasing StationX ordering
@@ -91,11 +94,15 @@ func SanitizePreviewModel(m *model.AircraftModel) {
 				}
 				continue
 			}
-			if math.IsNaN(s.Width) || math.IsInf(s.Width, 0) || s.Width < 0.05 {
+			if math.IsNaN(s.Width) || math.IsInf(s.Width, 0) || s.Width <= 0 {
 				s.Width = 0.05
+			} else if s.Width < MinFuselageStationDimM {
+				s.Width = MinFuselageStationDimM
 			}
-			if math.IsNaN(s.Height) || math.IsInf(s.Height, 0) || s.Height < 0.05 {
+			if math.IsNaN(s.Height) || math.IsInf(s.Height, 0) || s.Height <= 0 {
 				s.Height = 0.05
+			} else if s.Height < MinFuselageStationDimM {
+				s.Height = MinFuselageStationDimM
 			}
 		}
 	}

@@ -208,6 +208,23 @@ func (rs *fuselageRunSplines) evalClosedRingInto(origin math3d.Vec3, bay int, t 
 	x := rs.xs[bay] + t*(rs.xs[bay+1]-rs.xs[bay])
 	cz := rs.czSpline.evalBay(bay, t)
 
+	if (t <= 1e-9 && isSceneFuselagePoleSection(s0)) || (t >= 1.0-1e-9 && isSceneFuselagePoleSection(s1)) {
+		sec := s0
+		if t >= 1.0-1e-9 {
+			sec = s1
+		}
+		poleY, poleZ := model.FuselageSectionLocalCenterYZ(sec)
+		pole := math3d.Vec3{
+			X: origin.X + x,
+			Y: origin.Y + poleY,
+			Z: origin.Z + cz + poleZ,
+		}
+		for k := 0; k < nSeg; k++ {
+			pts[k] = pole
+		}
+		return
+	}
+
 	if rs.anyContour {
 		for k := 0; k < nSeg; k++ {
 			y := rs.ySplines[k].evalBay(bay, t)
@@ -519,26 +536,43 @@ func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID
 		rs.evalClosedRingInto(f.OriginCAD, 0, 0.0, nSeg, prev)
 		for i := 0; i < len(f.Sections)-1; i++ {
 			isHole := strings.EqualFold(f.Sections[i].PanelMaterial, "hole")
+			endIsPole := isSceneFuselagePoleSection(f.Sections[i+1])
+			var endPole math3d.Vec3
+			if endIsPole {
+				rs.evalClosedRingInto(f.OriginCAD, i, 1.0, nSeg, cur)
+				endPole, _ = ringCenterAndMaxRadius3D(cur)
+			}
 			ts := closedBayParams(f, i)
 			for _, t := range ts {
 				rs.evalClosedRingInto(f.OriginCAD, i, t, nSeg, cur)
 				if !isHole {
-					prevPole := isCollapsedRing3D(prev)
-					curPole := isCollapsedRing3D(cur)
+					prevPole := isCollapsedRing3D(prev) || isPoleRing3D(prev)
+					curPole := isCollapsedRing3D(cur) || isPoleRing3D(cur)
+					if prevPole && !curPole && t < 1.0 {
+						pole, _ := ringCenterAndMaxRadius3D(prev)
+						if !poleFanWellConditioned(pole, cur) {
+							continue
+						}
+					}
+					if endIsPole && !curPole && t < 1.0 && !poleFanWellConditioned(endPole, cur) {
+						continue
+					}
 					switch {
 					case prevPole && curPole:
 					case prevPole:
+						pole, _ := ringCenterAndMaxRadius3D(prev)
 						pid := *panelID
 						for k := 0; k < nSeg; k++ {
 							kn := (k + 1) % nSeg
-							appendTri(mb, prev[0], cur[kn], cur[k], compID, pid)
+							appendTri(mb, pole, cur[kn], cur[k], compID, pid)
 						}
 						*panelID++
 					case curPole:
+						pole, _ := ringCenterAndMaxRadius3D(cur)
 						pid := *panelID
 						for k := 0; k < nSeg; k++ {
 							kn := (k + 1) % nSeg
-							appendTri(mb, prev[k], prev[kn], cur[0], compID, pid)
+							appendTri(mb, prev[k], prev[kn], pole, compID, pid)
 						}
 						*panelID++
 					default:
@@ -563,4 +597,57 @@ func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID
 	}
 
 	appendMixedOpenClosedFuselage(mb, f, nSeg, compID, panelID)
+}
+
+func ringCenterAndMaxRadius3D(ring []math3d.Vec3) (math3d.Vec3, float64) {
+	if len(ring) == 0 {
+		return math3d.Vec3{}, 0
+	}
+	var sum math3d.Vec3
+	for _, p := range ring {
+		sum = sum.Add(p)
+	}
+	center := sum.Scale(1.0 / float64(len(ring)))
+	maxR := 0.0
+	for _, p := range ring {
+		if d := p.Dist(center); d > maxR {
+			maxR = d
+		}
+	}
+	return center, maxR
+}
+
+func isPoleRing3D(ring []math3d.Vec3) bool {
+	if len(ring) == 0 {
+		return false
+	}
+	_, maxR := ringCenterAndMaxRadius3D(ring)
+	return maxR <= sceneFuselagePoleMaxDimM
+}
+
+// poleFanWellConditioned reports whether a triangle fan connecting pole to ring
+// has all circumferential edges well above the 0.1 mm CAD hard-edge weld tolerance
+// and all triangle cross-product lengths safely above cadEdgeMinNormLen (1e-6),
+// preventing false open-boundary/non-manifold wireframe starbursts in EDGES mode.
+func poleFanWellConditioned(pole math3d.Vec3, ring []math3d.Vec3) bool {
+	n := len(ring)
+	if n < 3 {
+		return false
+	}
+	const (
+		minRingChordM   = 4e-4
+		minTriCrossNorm = 2e-5
+	)
+	for k := 0; k < n; k++ {
+		kn := (k + 1) % n
+		if ring[k].Dist(ring[kn]) < minRingChordM {
+			return false
+		}
+		e1 := ring[k].Sub(pole)
+		e2 := ring[kn].Sub(pole)
+		if e1.Cross(e2).Norm() < minTriCrossNorm {
+			return false
+		}
+	}
+	return true
 }

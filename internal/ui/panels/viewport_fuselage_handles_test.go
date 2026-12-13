@@ -7,8 +7,10 @@ import (
 	"gioui.org/f32"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 )
 
 func setupFuselageHandleViewport(t *testing.T) (*app.Controller, *ViewportPanel, int, int) {
@@ -55,8 +57,28 @@ func setupFuselageHandleViewport(t *testing.T) (*app.Controller, *ViewportPanel,
 func TestFuselageCenterlineHandlesVisibilityAndHitTest(t *testing.T) {
 	ctrl, vp, w, h := setupFuselageHandleViewport(t)
 
-	if !ShouldDrawFuselageCenterlineHandles(ctrl, false) {
-		t.Fatal("expected centerline handles visible when fuselage is selected even with ShowLoopEditor=false")
+	// In normal transform mode, fuselage sculpting handles are hidden and gizmo + CG/NP remain visible.
+	ctrl.Viewport.ShowCGNP = true
+	if ShouldDrawFuselageCenterlineHandles(ctrl, false) {
+		t.Fatal("expected fuselage handles hidden in normal Move/Scale/Rotate mode")
+	}
+	if !ctrl.GizmoOverlayVisible() {
+		t.Fatal("expected transform gizmo visible in normal mode")
+	}
+	if !ctrl.CGNPOverlayVisible() {
+		t.Fatal("expected CG/NP overlay visible in normal mode when ShowCGNP=true")
+	}
+
+	// Entering Fuselage Shape Mode shows handles and hides transform gizmo + CG/NP badges.
+	ctrl.SetFuselageShapeMode(true)
+	if !ctrl.FuselageHandlesVisible() || !ShouldDrawFuselageCenterlineHandles(ctrl, false) {
+		t.Fatal("expected fuselage handles visible in Fuselage Shape Mode")
+	}
+	if ctrl.GizmoOverlayVisible() {
+		t.Fatal("expected transform gizmo hidden in Fuselage Shape Mode")
+	}
+	if ctrl.CGNPOverlayVisible() {
+		t.Fatal("expected CG/NP overlay hidden in Fuselage Shape Mode")
 	}
 	if ShouldDrawFuselageCenterlineHandles(ctrl, true) {
 		t.Fatal("expected centerline handles hidden while flight HUD is active")
@@ -85,10 +107,10 @@ func TestFuselageCenterlineHandlesVisibilityAndHitTest(t *testing.T) {
 		t.Fatalf("station 1 hitTest = (%q, idx=%d, fIdx=%d, hit=%v), want station 1", kind, idx, fIdx, hit)
 	}
 
-	// Clearing selection hides centerline handles when Loop Editor is closed.
+	// Clearing selection exits Fuselage Shape Mode and hides handles.
 	ctrl.SetSelection(0, "", true)
-	if ShouldDrawFuselageCenterlineHandles(ctrl, false) {
-		t.Fatal("expected centerline handles hidden when nothing is selected")
+	if ctrl.Viewport.EditFuselageNodes || ShouldDrawFuselageCenterlineHandles(ctrl, false) {
+		t.Fatal("expected Fuselage Shape Mode cleared and handles hidden when nothing is selected")
 	}
 }
 
@@ -247,5 +269,158 @@ func TestViewportStationCenterlineDragClampAndUndo(t *testing.T) {
 	clamped := ctrl.Store.Snapshot().Geometry.Fuselages[0].Sections[1]
 	if clamped.StationX > 4.0-app.MinFuselageStationGapM+1e-9 {
 		t.Fatalf("station 1 inverted past neighbor: got X=%.6f", clamped.StationX)
+	}
+}
+
+func TestViewportCapStationPerimeterResizeClampAndUndo(t *testing.T) {
+	ctrl, vp, w, h := setupFuselageHandleViewport(t)
+
+	// Oblique 3/4 camera so both +Y and +Z axes project cleanly with non-zero screen vectors.
+	ctrl.Camera = camera.State{
+		Target:     math3d.Vec3{X: 4.0, Y: 0.0, Z: 0.0},
+		Distance:   8.0,
+		YawRad:     -math.Pi * 0.28,
+		PitchRad:   0.22,
+		FOVDeg:     40.0,
+		Proj:       camera.Perspective,
+		OrthoHalfH: 3.0,
+	}
+
+	// Extrude a 3-station rear cap and enter Fuselage Shape Mode.
+	if !ctrl.ExtrudeFuselageCap(0, true, 0.9, 0.0) {
+		t.Fatal("ExtrudeFuselageCap failed")
+	}
+	ctrl.SetFuselageShapeMode(true)
+
+	// Select the middle extruded cap station (index 4 of 6) and drag its +Y Width handle outward.
+	capMidIdx := 4
+	ctrl.SetActiveStation(capMidIdx)
+	f := ctrl.Store.Snapshot().Geometry.Fuselages[0]
+	origW := f.Sections[capMidIdx].Width
+	origH := f.Sections[capMidIdx].Height
+
+	posY, posZ, ok := fuselageStationPerimeterHandleWorldPositions(f, capMidIdx, math3d.Vec3{})
+	if !ok {
+		t.Fatal("fuselageStationPerimeterHandleWorldPositions returned false")
+	}
+	yp, okY := projectWorldToScreen(ctrl.Camera, posY, w, h)
+	zp, okZ := projectWorldToScreen(ctrl.Camera, posZ, w, h)
+	if !okY || !okZ {
+		t.Fatalf("failed to project perimeter handles: okY=%v okZ=%v", okY, okZ)
+	}
+	if kind, idx, fIdx, hit := vp.hitTestFuselageStationNodes(ctrl.Camera, yp, w, h); !hit || kind != "ring_y" || idx != capMidIdx || fIdx != 0 {
+		t.Fatalf("hitTest(+Y) = (%q, idx=%d, fIdx=%d, hit=%v), want ring_y at %d", kind, idx, fIdx, hit, capMidIdx)
+	}
+	if kind, idx, fIdx, hit := vp.hitTestFuselageStationNodes(ctrl.Camera, zp, w, h); !hit || kind != "ring_z" || idx != capMidIdx || fIdx != 0 {
+		t.Fatalf("hitTest(+Z) = (%q, idx=%d, fIdx=%d, hit=%v), want ring_z at %d", kind, idx, fIdx, hit, capMidIdx)
+	}
+
+	// 1. Drag +Y handle outward by +0.25m -> Width widens by ~0.50m with live preview and single Undo.
+	targetYWorld := posY.Add(math3d.Vec3{Y: 0.25})
+	targetYP, okTY := projectWorldToScreen(ctrl.Camera, targetYWorld, w, h)
+	if !okTY {
+		t.Fatal("failed to project +Y drag target")
+	}
+	if !vp.beginFuselageNodeDrag("ring_y", 0, capMidIdx, yp) {
+		t.Fatal("beginFuselageNodeDrag(ring_y) failed")
+	}
+	vp.previewFuselageNodeDrag(targetYP, w, h)
+	if !ctrl.HasPreviewModel() {
+		t.Fatal("expected live preview during +Y width drag")
+	}
+	prevW := ctrl.ActiveModelSnapshot().Geometry.Fuselages[0].Sections[capMidIdx].Width
+	if prevW <= origW+0.2 {
+		t.Fatalf("expected preview width > %.3f, got %.3f", origW+0.2, prevW)
+	}
+	vp.finishFuselageNodeDrag(targetYP, w, h, true)
+	afterW := ctrl.Store.Snapshot().Geometry.Fuselages[0].Sections[capMidIdx]
+	if afterW.Width <= origW+0.2 || math.Abs(afterW.Height-origH) > 1e-6 {
+		t.Fatalf("after +Y drag: got W=%.4f H=%.4f (orig W=%.4f H=%.4f)", afterW.Width, afterW.Height, origW, origH)
+	}
+	if err := ctrl.Undo(); err != nil {
+		t.Fatalf("Undo +Y resize: %v", err)
+	}
+	restoredW := ctrl.Store.Snapshot().Geometry.Fuselages[0].Sections[capMidIdx]
+	if math.Abs(restoredW.Width-origW) > 1e-9 || math.Abs(restoredW.Height-origH) > 1e-9 {
+		t.Fatalf("single Undo did not restore cap station: got (%.4f, %.4f), want (%.4f, %.4f)",
+			restoredW.Width, restoredW.Height, origW, origH)
+	}
+
+	// 2. Drag +Z handle far inward (-Z) -> clamps >= 0.002 m in both preview and commit, single Undo reverts.
+	f = ctrl.Store.Snapshot().Geometry.Fuselages[0]
+	_, posZ, _ = fuselageStationPerimeterHandleWorldPositions(f, capMidIdx, math3d.Vec3{})
+	zp, _ = projectWorldToScreen(ctrl.Camera, posZ, w, h)
+	inwardZWorld := posZ.Add(math3d.Vec3{Z: -2.5})
+	inwardZP, okTZ := projectWorldToScreen(ctrl.Camera, inwardZWorld, w, h)
+	if !okTZ {
+		t.Fatal("failed to project inward -Z drag target")
+	}
+	if !vp.beginFuselageNodeDrag("ring_z", 0, capMidIdx, zp) {
+		t.Fatal("beginFuselageNodeDrag(ring_z) failed")
+	}
+	vp.previewFuselageNodeDrag(inwardZP, w, h)
+	if !ctrl.HasPreviewModel() {
+		t.Fatal("expected live preview during +Z clamp drag")
+	}
+	prevClampedH := ctrl.ActiveModelSnapshot().Geometry.Fuselages[0].Sections[capMidIdx].Height
+	if prevClampedH < app.MinFuselageStationDimM-1e-9 || prevClampedH > app.MinFuselageStationDimM+1e-6 {
+		t.Fatalf("expected preview height clamped to %.4f m, got %.6f", app.MinFuselageStationDimM, prevClampedH)
+	}
+	vp.finishFuselageNodeDrag(inwardZP, w, h, true)
+	committedH := ctrl.Store.Snapshot().Geometry.Fuselages[0].Sections[capMidIdx].Height
+	if committedH < app.MinFuselageStationDimM-1e-9 || committedH > app.MinFuselageStationDimM+1e-6 {
+		t.Fatalf("expected committed height clamped to %.4f m, got %.6f", app.MinFuselageStationDimM, committedH)
+	}
+	if err := ctrl.Undo(); err != nil {
+		t.Fatalf("Undo +Z clamp resize: %v", err)
+	}
+	if got := ctrl.Store.Snapshot().Geometry.Fuselages[0].Sections[capMidIdx].Height; math.Abs(got-origH) > 1e-9 {
+		t.Fatalf("single Undo did not restore height: got %.4f, want %.4f", got, origH)
+	}
+}
+
+func TestClosedFuselagePoleNoStarburstEdgesInEDGESMode(t *testing.T) {
+	base := model.FuselageSpec{
+		ID:        "fus_pole_test",
+		Name:      "PoleTest",
+		OriginCAD: math3d.Vec3{},
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, CenterZ: 0.0, Width: 1.0, Height: 0.8, Shape: "ellipse"},
+			{StationX: 2.0, CenterZ: 0.0, Width: 1.2, Height: 1.0, Shape: "ellipse"},
+			{StationX: 4.0, CenterZ: 0.0, Width: 0.8, Height: 0.6, Shape: "ellipse"},
+		},
+	}
+	withFront, _, ok := app.BuildExtrudedFuselageCapSpec(base, false, 0.8, 0.0)
+	if !ok {
+		t.Fatal("BuildExtrudedFuselageCapSpec(front) failed")
+	}
+	withBoth, _, ok := app.BuildExtrudedFuselageCapSpec(withFront, true, 0.8, 0.0)
+	if !ok {
+		t.Fatal("BuildExtrudedFuselageCapSpec(rear) failed")
+	}
+	m := &model.AircraftModel{
+		Geometry: model.GeometryTree{
+			Fuselages: []model.FuselageSpec{withBoth},
+		},
+	}
+	mb := scene.BuildAircraftPreviewMesh(m)
+	edges := gpuvk.ExtractMeshCADHardEdges(mb, gpuvk.DefaultCADCreaseAngleDeg)
+
+	frontTipX := float32(withBoth.OriginCAD.X + withBoth.Sections[0].StationX)
+	rearTipX := float32(withBoth.OriginCAD.X + withBoth.Sections[len(withBoth.Sections)-1].StationX)
+	poleEdges := 0
+	for _, e := range edges {
+		nearFront := math.Abs(float64(e.A[0]-frontTipX)) < 0.01 || math.Abs(float64(e.B[0]-frontTipX)) < 0.01
+		nearRear := math.Abs(float64(e.A[0]-rearTipX)) < 0.01 || math.Abs(float64(e.B[0]-rearTipX)) < 0.01
+		if nearFront || nearRear {
+			poleEdges++
+		}
+	}
+	if poleEdges != 0 {
+		for i := 0; i < len(edges) && i < 6; i++ {
+			e := edges[i]
+			t.Logf("edge[%d]: A=%v B=%v boundary=%v crease=%v", i, e.A, e.B, e.IsBoundary, e.IsCrease)
+		}
+		t.Fatalf("expected 0 pole starburst edges near closed nose/tail tips in EDGES mode, got %d (total edges=%d)", poleEdges, len(edges))
 	}
 }

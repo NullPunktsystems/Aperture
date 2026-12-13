@@ -314,15 +314,19 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.ctrl.LogConsole("MAT", "Opened 326-material aerospace database in Structures workbench")
 	case "tool_select":
 		s.ctrl.SetWingShapeMode(false)
+		s.ctrl.SetFuselageShapeMode(false)
 		s.ctrl.SetRailTool("select")
 	case "tool_move":
 		s.ctrl.SetWingShapeMode(false)
+		s.ctrl.SetFuselageShapeMode(false)
 		s.ctrl.SetRailTool("move")
 	case "tool_scale":
 		s.ctrl.SetWingShapeMode(false)
+		s.ctrl.SetFuselageShapeMode(false)
 		s.ctrl.SetRailTool("scale")
 	case "tool_rotate":
 		s.ctrl.SetWingShapeMode(false)
+		s.ctrl.SetFuselageShapeMode(false)
 		s.ctrl.SetRailTool("rotate")
 	case "tool_measure":
 		s.ctrl.ToggleMeasureTool()
@@ -783,6 +787,7 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 					s.ctrl.StepSelectedRotation(1, -1)
 				} else if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
 					s.ctrl.SetWingShapeMode(false)
+					s.ctrl.SetFuselageShapeMode(false)
 					s.ctrl.SetGizmoTool("scale")
 				}
 			case "E":
@@ -814,11 +819,13 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 			case "G":
 				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
 					s.ctrl.SetWingShapeMode(false)
+					s.ctrl.SetFuselageShapeMode(false)
 					s.ctrl.SetGizmoTool("move")
 				}
 			case "R":
 				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
 					s.ctrl.SetWingShapeMode(false)
+					s.ctrl.SetFuselageShapeMode(false)
 					s.ctrl.SetGizmoTool("rotate")
 				}
 			case "M":
@@ -916,6 +923,8 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 					s.ctrl.MarkDirty(uiapp.DirtyCamera | uiapp.DirtyLayout)
 				} else if s.ctrl.Viewport.EditWingNodes {
 					s.ctrl.SetWingShapeMode(false)
+				} else if s.ctrl.Viewport.EditFuselageNodes {
+					s.ctrl.SetFuselageShapeMode(false)
 				} else if s.ctrl.Viewport.RulerActive || s.ctrl.ActiveTool == "measure" {
 					s.ctrl.ToggleMeasureTool()
 				} else if s.ctrl.IsFocusActive() {

@@ -63,9 +63,10 @@ type WorkstationViewportState struct {
 	ShowFlightHUD    bool
 
 	// Flyout 3D editing & precision controls
-	EditWingNodes   bool
-	HideWingNodes   bool
-	LocalFrame      bool
+	EditWingNodes     bool
+	HideWingNodes     bool
+	EditFuselageNodes bool
+	LocalFrame        bool
 	AngleSnapDeg    float64 // 1, 5, 15, 45 (0 -> default 15)
 	AttachSnapNodes bool
 
@@ -145,6 +146,7 @@ func (c *Controller) SetWingShapeMode(active bool) {
 	c.Viewport.EditWingNodes = active
 	c.Viewport.HideWingNodes = !active
 	if active {
+		c.Viewport.EditFuselageNodes = false
 		c.SetActiveGizmoAxis(-1)
 	}
 	c.RebuildScene()
@@ -161,9 +163,75 @@ func (c *Controller) ToggleWingShapeMode() bool {
 	return c.WingHandlesVisible()
 }
 
+// SelectedFuselageIndex returns the 0-based index of the currently selected fuselage,
+// or -1 if no single fuselage is selected.
+func (c *Controller) SelectedFuselageIndex() int {
+	if c == nil {
+		return -1
+	}
+	c.mu.RLock()
+	sel := c.SelectedComp
+	hwID := c.SelectedHardwareID
+	c.mu.RUnlock()
+	if sel == 0 || hwID != "" {
+		return -1
+	}
+	m := c.ActiveModelSnapshot()
+	if m == nil {
+		return -1
+	}
+	fIdx := int(sel) - 1
+	if fIdx < 0 || fIdx >= len(m.Geometry.Fuselages) {
+		return -1
+	}
+	return fIdx
+}
+
+// FuselageHandlesVisible reports whether direct 3D fuselage sculpting controls
+// (station rings, centerline/cap handles, and +Y/+Z perimeter handles) should
+// be rendered and hit-tested in Fuselage Shape Mode.
+func (c *Controller) FuselageHandlesVisible() bool {
+	return c != nil && c.Viewport.EditFuselageNodes && c.SelectedFuselageIndex() >= 0 && !c.HasMultiSelection()
+}
+
+// SetFuselageShapeMode explicitly enters or exits Fuselage Shape Mode, keeping
+// the transform gizmo and CG/NP badges mutually exclusive with direct fuselage sculpting.
+func (c *Controller) SetFuselageShapeMode(active bool) {
+	if c == nil {
+		return
+	}
+	if active && (c.SelectedFuselageIndex() < 0 || c.HasMultiSelection()) {
+		active = false
+	}
+	c.Viewport.EditFuselageNodes = active
+	if active {
+		c.Viewport.EditWingNodes = false
+		c.Viewport.HideWingNodes = true
+		c.SetActiveGizmoAxis(-1)
+	}
+	c.RebuildScene()
+	c.MarkDirty(DirtyLayout | DirtyCamera)
+}
+
+// ToggleFuselageShapeMode toggles Fuselage Shape Mode for the selected single
+// fuselage and returns whether Fuselage Shape Mode is now active.
+func (c *Controller) ToggleFuselageShapeMode() bool {
+	if c == nil {
+		return false
+	}
+	c.SetFuselageShapeMode(!c.FuselageHandlesVisible())
+	return c.FuselageHandlesVisible()
+}
+
 // GizmoOverlayVisible reports whether the on-canvas 3D transform gizmo overlay is enabled.
 func (c *Controller) GizmoOverlayVisible() bool {
-	return c != nil && !c.Viewport.HideGizmo && !c.WingHandlesVisible()
+	return c != nil && !c.Viewport.HideGizmo && !c.WingHandlesVisible() && !c.FuselageHandlesVisible()
+}
+
+// CGNPOverlayVisible reports whether CG/NP badges and 3D markers should render.
+// Suppressed while Fuselage Shape Mode is active so sculpting controls stay unobstructed.
+func (c *Controller) CGNPOverlayVisible() bool {
+	return c != nil && c.Viewport.ShowCGNP && !c.FuselageHandlesVisible()
 }
 
 // SetGizmoOverlayVisible enables or disables the on-canvas 3D transform gizmo overlay.
