@@ -321,38 +321,39 @@ func (s *Server) computeEnergiesAndPhysics() (HumanEnergiesTelemetry, HumanPhysi
 	defer s.ipcMu.Unlock()
 
 	cur := s.ctrl.Store.Snapshot()
-	massKg := s.ctrl.LiveHWMass.TotalMassKg
+	snap := s.ctrl.SnapshotLivePhysics()
+	massKg := snap.LiveHWMass.TotalMassKg
 	if massKg <= 0 || !isFinite(massKg) {
-		massKg = s.ctrl.LiveMass.MassKg
+		massKg = snap.LiveMass.MassKg
 	}
 	if massKg <= 0 || !isFinite(massKg) {
-		massKg = s.ctrl.LatestTelem.Mass
+		massKg = snap.LatestTelem.Mass
 	}
 	if massKg <= 0 || !isFinite(massKg) {
 		massKg = 1000.0
 	}
 
-	cgX := s.ctrl.LiveHWMass.CG.X
-	if !isFinite(cgX) || (cgX == 0 && s.ctrl.LiveMass.CGCAD.X != 0) {
-		cgX = s.ctrl.LiveMass.CGCAD.X
+	cgX := snap.LiveHWMass.CG.X
+	if !isFinite(cgX) || (cgX == 0 && snap.LiveMass.CGCAD.X != 0) {
+		cgX = snap.LiveMass.CGCAD.X
 	}
 
-	altM := s.ctrl.LatestTelem.PosLLA[2]
+	altM := snap.LatestTelem.PosLLA[2]
 	if !isFinite(altM) || altM < 0 {
-		altM = math.Max(0, s.ctrl.PropAltM)
+		altM = math.Max(0, snap.PropAltM)
 	}
 	isa := (atmo.ISA1976{}).Sample(altM)
 
-	vtas := s.ctrl.LatestTelem.Vtas
+	vtas := snap.LatestTelem.Vtas
 	if vtas <= 0 || !isFinite(vtas) {
-		mach := s.ctrl.AeroMach
+		mach := snap.AeroMach
 		if mach <= 0 || !isFinite(mach) {
 			mach = 0.5
 		}
 		vtas = mach * isa.SpeedOfSound
 	}
 
-	aero := s.ctrl.LiveAero
+	aero := snap.LiveAero
 	cl := aero.CruiseCL
 	if !isFinite(cl) {
 		cl = 0
@@ -370,9 +371,9 @@ func (s *Server) computeEnergiesAndPhysics() (HumanEnergiesTelemetry, HumanPhysi
 		staticMarginPct = (-aero.CmAlpha / aero.CLAlpha) * 100.0
 	}
 
-	thrustKN := s.ctrl.LiveProp.NetThrustKN
-	if (!isFinite(thrustKN) || thrustKN <= 0) && s.ctrl.LatestTelem.Thrust > 0 {
-		thrustKN = s.ctrl.LatestTelem.Thrust / 1000.0
+	thrustKN := snap.LiveProp.NetThrustKN
+	if (!isFinite(thrustKN) || thrustKN <= 0) && snap.LatestTelem.Thrust > 0 {
+		thrustKN = snap.LatestTelem.Thrust / 1000.0
 	}
 	if !isFinite(thrustKN) || thrustKN < 0 {
 		thrustKN = 0
@@ -395,17 +396,15 @@ func (s *Server) computeEnergiesAndPhysics() (HumanEnergiesTelemetry, HumanPhysi
 	etotMJ := ekMJ + epMJ
 	heM := altM + (vtas*vtas)/(2.0*stdGravityMPS2)
 
-	fuelKg := s.ctrl.LiveHWMass.FuelMassKg
+	fuelKg := snap.LiveHWMass.FuelMassKg
 	if !isFinite(fuelKg) || fuelKg < 0 {
 		fuelKg = 0
 	}
 	batteryKWh := 0.0
-	if hw := s.ctrl.LiveHardware; hw != nil {
-		for _, it := range hw.Items {
-			idLower := strings.ToLower(it.CatalogID + " " + it.Name)
-			if strings.Contains(idLower, "battery") {
-				batteryKWh += it.DryMassKg * float64(it.InstanceCount()) * batterySpecKWhPerKg
-			}
+	for _, it := range snap.HardwareCopy {
+		idLower := strings.ToLower(it.CatalogID + " " + it.Name)
+		if strings.Contains(idLower, "battery") {
+			batteryKWh += it.DryMassKg * float64(it.InstanceCount()) * batterySpecKWhPerKg
 		}
 	}
 	fuelEnergyMJ := fuelKg * jetAFuelLHV_MJPerKg
@@ -416,7 +415,7 @@ func (s *Server) computeEnergiesAndPhysics() (HumanEnergiesTelemetry, HumanPhysi
 	}
 
 	dfmBlockers := 0
-	for _, f := range s.ctrl.DFMFindings {
+	for _, f := range snap.DFMFindings {
 		if strings.EqualFold(f.Severity, "BLOCK") {
 			dfmBlockers++
 		}

@@ -11,6 +11,7 @@ import (
 	flightbridge "github.com/NullPunktsystems/Aperture/pkg/flight/bridge"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/kinematics"
+	"github.com/NullPunktsystems/Aperture/pkg/mass"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/prop"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
@@ -637,6 +638,45 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	c.mu.Unlock()
 
 	c.RebuildScene()
+}
+
+// LivePhysicsSnapshot is a race-free copy of live physics/telemetry/DFM fields
+// safe to read from IPC handlers while RefreshLivePhysics runs in the background.
+type LivePhysicsSnapshot struct {
+	LiveHWMass   hardware.BuiltUpMassReport
+	LiveMass     mass.InertiaState
+	LiveAero     LiveAeroState
+	LiveProp     LivePropState
+	LatestTelem  TelemetryFrame
+	PropAltM     float64
+	AeroMach     float64
+	DFMFindings  []DFMFinding
+	HardwareCopy []hardware.HardwareItem
+}
+
+// SnapshotLivePhysics returns a race-free snapshot of live physics and hardware data.
+func (c *Controller) SnapshotLivePhysics() LivePhysicsSnapshot {
+	if c == nil {
+		return LivePhysicsSnapshot{}
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	snap := LivePhysicsSnapshot{
+		LiveHWMass:  c.LiveHWMass,
+		LiveMass:    c.LiveMass,
+		LiveAero:    c.LiveAero,
+		LiveProp:    c.LiveProp,
+		LatestTelem: c.LatestTelem,
+		PropAltM:    c.PropAltM,
+		AeroMach:    c.AeroMach,
+	}
+	if len(c.DFMFindings) > 0 {
+		snap.DFMFindings = append([]DFMFinding(nil), c.DFMFindings...)
+	}
+	if c.LiveHardware != nil && len(c.LiveHardware.Items) > 0 {
+		snap.HardwareCopy = append([]hardware.HardwareItem(nil), c.LiveHardware.Items...)
+	}
+	return snap
 }
 
 // SetAeroMach updates the interactive wind-tunnel Mach number immediately and

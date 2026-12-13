@@ -126,6 +126,12 @@ func TestExportVideoBundleProducesCompleteArticulatedManifest(t *testing.T) {
 					},
 				},
 			},
+			Controls: []model.ControlSurfaceSpec{
+				{ID: "flap_main", ParentID: "main_wing", Type: "flap", Slot: model.SlotFlap, EtaIn: 0.12, EtaOut: 0.52, HingeFracIn: 0.72, HingeFracOut: 0.72, Symmetric: true},
+				{ID: "aileron_main", ParentID: "main_wing", Type: "aileron", Slot: model.SlotAileron, EtaIn: 0.58, EtaOut: 0.92, HingeFracIn: 0.74, HingeFracOut: 0.74, Symmetric: true, AntiSym: true},
+				{ID: "slat_main", ParentID: "main_wing", Type: "slat", Slot: model.SlotFlap, EtaIn: 0.12, EtaOut: 0.88, HingeFracIn: 0.16, HingeFracOut: 0.16, Symmetric: true},
+				{ID: "elev_hstab", ParentID: "hstab", Type: "elevator", Slot: model.SlotElevator, EtaIn: 0.08, EtaOut: 0.92, HingeFracIn: 0.68, HingeFracOut: 0.68, Symmetric: true},
+			},
 		},
 	}
 
