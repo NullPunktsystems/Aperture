@@ -55,15 +55,33 @@ func (p *ViewportPanel) ensureCockpitPanel() *CockpitSystemsPanel {
 	return p.ws.cockpitPanel
 }
 
-// layoutViewportHeaderBar renders the flush edge-to-edge machined viewport header bar
-// containing the 3-way view-mode switcher (Single 3D | 3D + Cockpit Live | Quad CAD)
+// layoutViewportCluster wraps a viewport sub-bar control group in a subtle
+// 2dp-radius Tier 2 pill container so Row 3 reads as floating canvas controls.
+func layoutViewportCluster(gtx layout.Context, th *theme.Theme, content layout.Widget) layout.Dimensions {
+	macro := op.Record(gtx.Ops)
+	cgtx := gtx
+	cgtx.Constraints.Min = image.Point{}
+	dims := layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2), Top: unit.Dp(1), Bottom: unit.Dp(1)}.Layout(cgtx, content)
+	call := macro.Stop()
+
+	rect := image.Rectangle{Max: dims.Size}
+	rad := gtx.Dp(unit.Dp(2))
+	rr := clip.UniformRRect(rect, rad)
+	paint.FillShape(gtx.Ops, th.Pal.BgHeader, rr.Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	call.Add(gtx.Ops)
+	return dims
+}
+
+// layoutViewportHeaderBar renders the 28dp inset viewport sub-bar containing
+// grouped pill clusters for the 3-way view-mode switcher (Single 3D | 3D + Cockpit Live | Quad CAD)
 // and the compact overlay toggle cluster (CG/NP, Vectors, Pipes/Harness, Gizmo).
 func (p *ViewportPanel) layoutViewportHeaderBar(gtx layout.Context, th *theme.Theme, physW int) int {
 	if p.ctrl == nil || physW < 260 {
 		return 0
 	}
 	c := p.ctrl
-	stripH := gtx.Dp(unit.Dp(26))
+	stripH := gtx.Dp(unit.Dp(28))
 	isNarrow := physW < gtx.Dp(unit.Dp(960))
 	lblSplit := "3D + Cockpit Live"
 	lblPipes := "Pipes/Harness"
@@ -82,73 +100,78 @@ func (p *ViewportPanel) layoutViewportHeaderBar(gtx layout.Context, th *theme.Th
 	}
 
 	layoutLeft := func(gtx layout.Context) layout.Dimensions {
-		return components.SegmentedControl(gtx, th,
-			[]string{"Single 3D", lblSplit, "Quad CAD"},
-			modeIdx,
-			p.ws.modeClicks[:],
-			components.SegmentedOpts{HeightDp: unit.Dp(22)},
-			func(idx int) {
-				switch idx {
-				case 0:
-					c.SetViewportLayoutMode(app.ViewModeSingle)
-				case 1:
-					c.SetViewportLayoutMode(app.ViewModeSplitCockpit)
-				case 2:
-					c.SetViewportLayoutMode(app.ViewModeQuadCAD)
-				}
-			},
-		)
+		return layoutViewportCluster(gtx, th, func(gtx layout.Context) layout.Dimensions {
+			return components.SegmentedControl(gtx, th,
+				[]string{"Single 3D", lblSplit, "Quad CAD"},
+				modeIdx,
+				p.ws.modeClicks[:],
+				components.SegmentedOpts{HeightDp: unit.Dp(20)},
+				func(idx int) {
+					switch idx {
+					case 0:
+						c.SetViewportLayoutMode(app.ViewModeSingle)
+					case 1:
+						c.SetViewportLayoutMode(app.ViewModeSplitCockpit)
+					case 2:
+						c.SetViewportLayoutMode(app.ViewModeQuadCAD)
+					}
+				},
+			)
+		})
 	}
 
 	layoutRight := func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.Button(gtx, th, &p.ws.ovCGNP, "CG/NP", components.ButtonGhost, components.ButtonCompact, c.Viewport.ShowCGNP, func() {
-						c.Viewport.ShowCGNP = !c.Viewport.ShowCGNP
-						c.MarkDirty(app.DirtyLayout)
+		return layoutViewportCluster(gtx, th, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.Button(gtx, th, &p.ws.ovCGNP, "CG/NP", components.ButtonGhost, components.ButtonCompact, c.Viewport.ShowCGNP, func() {
+							c.Viewport.ShowCGNP = !c.Viewport.ShowCGNP
+							c.MarkDirty(app.DirtyLayout)
+						})
 					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.Button(gtx, th, &p.ws.ovVectors, "Vectors", components.ButtonGhost, components.ButtonCompact, c.Viewport.ShowVectors, func() {
-						c.Viewport.ShowVectors = !c.Viewport.ShowVectors
-						c.MarkDirty(app.DirtyLayout)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.Button(gtx, th, &p.ws.ovVectors, "Vectors", components.ButtonGhost, components.ButtonCompact, c.Viewport.ShowVectors, func() {
+							c.Viewport.ShowVectors = !c.Viewport.ShowVectors
+							c.MarkDirty(app.DirtyLayout)
+						})
 					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.Button(gtx, th, &p.ws.ovPipes, lblPipes, components.ButtonGhost, components.ButtonCompact, c.Viewport.ShowPipesHarness, func() {
-						c.Viewport.ShowPipesHarness = !c.Viewport.ShowPipesHarness
-						c.MarkDirty(app.DirtyLayout)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.Button(gtx, th, &p.ws.ovPipes, lblPipes, components.ButtonGhost, components.ButtonCompact, c.Viewport.ShowPipesHarness, func() {
+							c.Viewport.ShowPipesHarness = !c.Viewport.ShowPipesHarness
+							c.MarkDirty(app.DirtyLayout)
+						})
 					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.Button(gtx, th, &p.ws.ovGizmo, "Gizmo", components.ButtonGhost, components.ButtonCompact, c.GizmoOverlayVisible(), func() {
-					c.SetGizmoOverlayVisible(!c.GizmoOverlayVisible())
-				})
-			}),
-		)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.Button(gtx, th, &p.ws.ovGizmo, "Gizmo", components.ButtonGhost, components.ButtonCompact, c.GizmoOverlayVisible(), func() {
+						c.SetGizmoOverlayVisible(!c.GizmoOverlayVisible())
+					})
+				}),
+			)
+		})
 	}
 
-	padX := gtx.Dp(unit.Dp(6))
-	singleRow := physW >= gtx.Dp(unit.Dp(720))
+	stripBg := th.Pal.BgCanvas
+	if th.Dark {
+		stripBg = color.NRGBA{R: 0x11, G: 0x14, B: 0x1B, A: 0xFF}
+	}
+
+	padX := gtx.Dp(unit.Dp(8))
+	singleRow := physW >= gtx.Dp(unit.Dp(740))
 	if singleRow {
-		paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(physW, stripH)}.Op())
+		paint.FillShape(gtx.Ops, stripBg, clip.Rect{Max: image.Pt(physW, stripH)}.Op())
 		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, stripH-1), Max: image.Pt(physW, stripH)}.Op())
 		hgtx := gtx
 		hgtx.Constraints = layout.Exact(image.Pt(physW, stripH))
-		layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
+		layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(layoutLeft),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.ToolSep(gtx, th)
-					})
-				}),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 				layout.Rigid(layoutRight),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
 			)
@@ -157,8 +180,7 @@ func (p *ViewportPanel) layoutViewportHeaderBar(gtx layout.Context, th *theme.Th
 	}
 
 	totalH := 2 * stripH
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(physW, totalH)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, stripH-1), Max: image.Pt(physW, stripH)}.Op())
+	paint.FillShape(gtx.Ops, stripBg, clip.Rect{Max: image.Pt(physW, totalH)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, totalH-1), Max: image.Pt(physW, totalH)}.Op())
 
 	r1Gtx := gtx

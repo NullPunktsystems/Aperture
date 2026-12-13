@@ -77,7 +77,9 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 			)
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return components.PropCategoryHeader(gtx, th, nil, "Scale & Dimensions", true, nil)
+			return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.PropCategoryHeader(gtx, th, nil, "Scale & Dimensions", true, nil)
+			})
 		},
 		p.flyoutSliderRow(th, "sl_hw_len_"+itemID, "Length (X)", th.FormatLength(it.LengthM), it.LengthM, 0.05, max(12.0, math.Ceil(it.LengthM/12.0)*12.0), func(v float64) {
 			if v = math.Max(0.05, v); math.Abs(v-it.LengthM) > 1e-4 {
@@ -111,7 +113,9 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 			})(gtx)
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return components.PropCategoryHeader(gtx, th, nil, "Rotation (Euler XYZ)", true, nil)
+			return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.PropCategoryHeader(gtx, th, nil, "Rotation (Euler XYZ)", true, nil)
+			})
 		},
 	)
 	rowFns = append(rowFns, p.rotationRows(th, "hw_"+itemID, it.RotationDeg, func(next math3d.Vec3) {
@@ -191,7 +195,9 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return components.PropCategoryHeader(gtx, th, nil, "Built-Up Mass, CG & Packaging", true, nil)
+			return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.PropCategoryHeader(gtx, th, nil, "Built-Up Mass, CG & Packaging", true, nil)
+			})
 		},
 	)
 	rowFns = append(rowFns, p.builtUpMassRows(th)...)
@@ -240,7 +246,9 @@ func (p *IDEPropertyGridPanel) customCADMeshRows(th *theme.Theme, it hardware.Ha
 	}
 	return []func(gtx layout.Context) layout.Dimensions{
 		func(gtx layout.Context) layout.Dimensions {
-			return components.PropCategoryHeader(gtx, th, nil, "Custom CAD Mesh (.STL / .OBJ)", true, nil)
+			return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.PropCategoryHeader(gtx, th, nil, "Custom CAD Mesh (.STL / .OBJ)", true, nil)
+			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			focused := gtx.Focused(&p.cadMeshEd)
@@ -263,8 +271,8 @@ func (p *IDEPropertyGridPanel) customCADMeshRows(th *theme.Theme, it hardware.Ha
 						return layout.Stack{}.Layout(gtx,
 							layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 								sz := gtx.Constraints.Min
-								paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: sz}.Op())
-								paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{
+								paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect{Max: sz}.Op())
+								paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{
 									Path:  clip.Rect{Max: sz}.Path(),
 									Width: 1,
 								}.Op())

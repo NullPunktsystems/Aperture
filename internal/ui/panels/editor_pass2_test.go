@@ -193,14 +193,14 @@ func TestRightClickPanDeadzone10PxOpensContextMenu(t *testing.T) {
 	sz := image.Pt(1024, 680)
 	renderViewportFrame(t, vp, th, &q, sz)
 
-	if rightClickPanDeadzonePx < 10.0 {
-		t.Fatalf("expected rightClickPanDeadzonePx >= 10.0, got %.1f", rightClickPanDeadzonePx)
+	if rightClickPanDeadzonePx < 5.0 {
+		t.Fatalf("expected rightClickPanDeadzonePx >= 5.0, got %.1f", rightClickPanDeadzonePx)
 	}
 
-	// Case 1: Right-press + 8px jitter + release -> zero camera pan, context menu opens.
+	// Case 1: Right-press + 4.2px jitter + release -> zero camera pan, context menu opens.
 	camBefore := ctrl.Camera.Target
 	p0 := canvasToWin(vp, sz, f32.Pt(420, 320))
-	pSmall := canvasToWin(vp, sz, f32.Pt(426, 325)) // hypot(6, 5) = 7.81px <= 10px
+	pSmall := canvasToWin(vp, sz, f32.Pt(423, 323)) // hypot(3, 3) = 4.24px <= 5px
 	q.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Position: p0, Buttons: pointer.ButtonSecondary})
 	renderViewportFrame(t, vp, th, &q, sz)
 	q.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: pSmall, Buttons: pointer.ButtonSecondary})
@@ -209,10 +209,10 @@ func TestRightClickPanDeadzone10PxOpensContextMenu(t *testing.T) {
 	renderViewportFrame(t, vp, th, &q, sz)
 
 	if ctrl.Camera.Target.Sub(camBefore).Norm() > 1e-6 {
-		t.Fatalf("right-click within 10px deadzone shifted camera target: before=%v after=%v", camBefore, ctrl.Camera.Target)
+		t.Fatalf("right-click within 5px deadzone shifted camera target: before=%v after=%v", camBefore, ctrl.Camera.Target)
 	}
 	if !vp.ContextMenuOpen() {
-		t.Fatalf("expected right-click within 10px deadzone to open context menu")
+		t.Fatalf("expected right-click within 5px deadzone to open context menu")
 	}
 
 	// Reset context menu.

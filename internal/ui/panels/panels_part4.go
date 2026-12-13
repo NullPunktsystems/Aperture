@@ -298,12 +298,17 @@ func (p *ViewportPanel) layoutContextMenu(gtx layout.Context, th *theme.Theme, p
 			break
 		}
 		clk := &p.ctxMenuClicks[i]
+		clicked := false
 		for clk.Clicked(gtx) {
 			p.ctxMenuOpen = false
 			if entries[i].onClick != nil {
 				entries[i].onClick()
 			}
 			c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+			clicked = true
+		}
+		if clicked {
+			gtx.Execute(op.InvalidateCmd{})
 		}
 		items = append(items, components.ContextMenuItem{
 			Label:  entries[i].label,

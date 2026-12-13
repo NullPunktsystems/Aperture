@@ -27,6 +27,11 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 )
 
+const (
+	menuBarHeightDp  = 26
+	tabStripHeightDp = 30
+)
+
 func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 	// Ensure dynamic click slices match current manifest
 	if len(s.menuClicks) != len(s.appManifest.Menus) {
@@ -100,11 +105,11 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 	layout.Stack{}.Layout(gtx,
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				// ROW 1 (24dp): Compact Industrial Menu Bar + Preset + Docks + Theme
+				// ROW 1 (26dp): Compact Industrial Menu Bar + Preset + Docks + Theme
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return s.layoutMenuBar(gtx, topMenus, &aircraftPickerX)
 				}),
-				// ROW 2 (24dp): Clean Primary Workspace Tab Strip (4 default tabs + opt-in built-ins)
+				// ROW 2 (30dp): Clean Primary Workspace Tab Strip (4 default tabs + opt-in built-ins)
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return s.layoutTabStrip(gtx, visibleWS, activeTab)
 				}),
@@ -138,19 +143,18 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 		}),
 
 		// Click-outside transparent backdrop to dismiss open menus/dropdowns.
-		// Exclude top 24dp menu bar strip so clicking another menu switches in 1 click.
+		// Strictly clipped below top 26dp menu bar strip so clicking or hovering
+		// another menu item switches in 1 click with zero obstruction.
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			if s.openMenuIdx < 0 && !s.aircraftPickerOpen {
 				return layout.Dimensions{}
 			}
-			for s.backdropClk.Clicked(gtx) {
-				s.openMenuIdx = -1
-				s.aircraftPickerOpen = false
-			}
-			return layout.Inset{Top: unit.Dp(24)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return s.backdropClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Dimensions{Size: gtx.Constraints.Max}
-				})
+			return components.MenuDismissBackdrop(gtx, gtx.Dp(unit.Dp(menuBarHeightDp)), &s.backdropClk, func() {
+				if s.openMenuIdx >= 0 || s.aircraftPickerOpen {
+					s.openMenuIdx = -1
+					s.aircraftPickerOpen = false
+					gtx.Execute(op.InvalidateCmd{})
+				}
 			})
 		}),
 
@@ -178,7 +182,7 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 				})
 			}
 			xOff := s.menuAnchorX[s.openMenuIdx]
-			yOff := gtx.Dp(unit.Dp(24))
+			yOff := gtx.Dp(unit.Dp(menuBarHeightDp))
 			off := op.Offset(image.Pt(xOff, yOff)).Push(gtx.Ops)
 			dims := components.MenuDropdown(gtx, s.th, 256, items)
 			off.Pop()
@@ -202,7 +206,7 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 					},
 				})
 			}
-			off := op.Offset(image.Pt(max(gtx.Dp(unit.Dp(4)), aircraftPickerX), gtx.Dp(unit.Dp(24)))).Push(gtx.Ops)
+			off := op.Offset(image.Pt(max(gtx.Dp(unit.Dp(4)), aircraftPickerX), gtx.Dp(unit.Dp(menuBarHeightDp)))).Push(gtx.Ops)
 			dims := components.MenuDropdown(gtx, s.th, 240, items)
 			off.Pop()
 			return dims
@@ -246,7 +250,7 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 }
 
 func (s *ideShell) layoutMenuBar(gtx layout.Context, topMenus []schema.MenuDef, aircraftPickerX *int) layout.Dimensions {
-	barH := gtx.Dp(unit.Dp(24))
+	barH := gtx.Dp(unit.Dp(menuBarHeightDp))
 	totalW := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, s.th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
 	paint.FillShape(gtx.Ops, s.th.Pal.BorderSubtle, clip.Rect{
@@ -283,20 +287,25 @@ func (s *ideShell) layoutMenuBar(gtx layout.Context, topMenus []schema.MenuDef, 
 		lbl := topMenus[i].Label
 		leftChildren[1+i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			s.menuAnchorX[idx] = curX
-			clicked := false
-			dims := components.MenuBarItem(gtx, s.th, &s.menuClicks[idx], lbl, s.openMenuIdx == idx, func() {
-				clicked = true
-				if s.openMenuIdx == idx {
-					s.openMenuIdx = -1
-				} else {
-					s.openMenuIdx = idx
-				}
-				s.aircraftPickerOpen = false
-			})
-			if !clicked && s.openMenuIdx >= 0 && s.openMenuIdx != idx && s.menuClicks[idx].Hovered() {
-				s.openMenuIdx = idx
-				s.aircraftPickerOpen = false
-			}
+			dims := components.MenuBarItemInteractive(
+				gtx, s.th, &s.menuClicks[idx], lbl,
+				s.openMenuIdx >= 0,
+				s.openMenuIdx == idx,
+				func() {
+					if s.openMenuIdx != idx || s.aircraftPickerOpen {
+						s.openMenuIdx = idx
+						s.aircraftPickerOpen = false
+						gtx.Execute(op.InvalidateCmd{})
+					}
+				},
+				func() {
+					if s.openMenuIdx >= 0 || s.aircraftPickerOpen {
+						s.openMenuIdx = -1
+						s.aircraftPickerOpen = false
+						gtx.Execute(op.InvalidateCmd{})
+					}
+				},
+			)
 			curX += dims.Size.X
 			return dims
 		})
@@ -394,31 +403,31 @@ func (s *ideShell) layoutMenuBar(gtx layout.Context, topMenus []schema.MenuDef, 
 }
 
 func (s *ideShell) layoutTabStrip(gtx layout.Context, visibleWS []schema.WorkspaceDef, activeTab int) layout.Dimensions {
-	tabH := gtx.Dp(unit.Dp(24))
+	tabH := gtx.Dp(unit.Dp(tabStripHeightDp))
 	totalW := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, s.th.Pal.BgPanel, clip.Rect{Max: image.Pt(totalW, tabH)}.Op())
+	stripBg := s.th.Pal.BgHeader
+	if s.th.Dark {
+		stripBg = color.NRGBA{R: 0x14, G: 0x17, B: 0x1E, A: 0xFF}
+	}
+	paint.FillShape(gtx.Ops, stripBg, clip.Rect{Max: image.Pt(totalW, tabH)}.Op())
 	paint.FillShape(gtx.Ops, s.th.Pal.BorderSubtle, clip.Rect{
 		Min: image.Pt(0, tabH-1),
 		Max: image.Pt(totalW, tabH),
 	}.Op())
 
 	nTabs := min(len(visibleWS), len(s.docTabClicks))
-	tabChildren := make([]layout.FlexChild, 2*nTabs+1)
+	tabChildren := make([]layout.FlexChild, nTabs+1)
 	for i := 0; i < nTabs; i++ {
 		idx := i
 		ws := visibleWS[i]
 		isActive := activeTab == idx
-		tabChildren[2*i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		tabChildren[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return workbenchTabCell(gtx, s.th, &s.docTabClicks[idx], ws.Label, isActive, tabH, func() {
 				s.setDocTabByID(ws.ID)
 			})
 		})
-		tabChildren[2*i+1] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			paint.FillShape(gtx.Ops, s.th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, tabH)}.Op())
-			return layout.Dimensions{Size: image.Pt(1, tabH)}
-		})
 	}
-	tabChildren[2*nTabs] = layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+	tabChildren[nTabs] = layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, tabH)}
 	})
 

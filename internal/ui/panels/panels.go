@@ -133,6 +133,7 @@ type ViewportPanel struct {
 	pressOnEmpty         bool
 	dragMovedPx          float64
 	pressPos             f32.Point
+	pressTime            time.Time
 	stationNodeHoverKind string
 	stationNodeHoverIdx  int
 	fusNodeDragKind      string // "", "station", "cap_front", "cap_rear", "ring_y", "ring_z"

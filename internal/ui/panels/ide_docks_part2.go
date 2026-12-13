@@ -2,11 +2,13 @@ package panels
 
 import (
 	"fmt"
+	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -16,6 +18,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+	"image"
 	"math"
 	"strings"
 )
@@ -252,15 +255,10 @@ func (p *IDEPropertyGridPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 			return components.DockHeader(gtx, th, hdrTitle, nil)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.SegmentedControl(gtx, th, []string{"Props", "Airfoil", "Paint", "Moving", "Phys"}, p.activeTab, p.tabClicks[:], components.SegmentedOpts{FullWidth: true, HeightDp: unit.Dp(22)}, func(idx int) {
-					p.activeTab = idx
-					p.ctrl.MarkDirty(app.DirtyLayout)
-				})
+			return layoutInspectorTabStrip(gtx, th, []string{"Props", "Airfoil", "Paint", "Moving", "Phys"}, p.activeTab, p.tabClicks[:], func(idx int) {
+				p.activeTab = idx
+				p.ctrl.MarkDirty(app.DirtyLayout)
 			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Divider(gtx, th)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
@@ -605,10 +603,16 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		if r.isCat {
 			ck := r.catK
 			exp := r.exp
-			return components.CategoryHeader(gtx, th, p.click("cat_"+ck), r.title, exp, func() {
-				p.catExpanded[ck] = !exp
-				p.ctrl.MarkDirty(app.DirtyLayout)
-			})
+			hdr := func(gtx layout.Context) layout.Dimensions {
+				return components.CategoryHeader(gtx, th, p.click("cat_"+ck), r.title, exp, func() {
+					p.catExpanded[ck] = !exp
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				})
+			}
+			if i > 0 {
+				return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, hdr)
+			}
+			return hdr(gtx)
 		}
 		if r.custom != nil {
 			return r.custom(gtx)
@@ -617,4 +621,75 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 	})
 	drawThinScrollbar(gtx, th, &p.list, len(rows), dims)
 	return dims
+}
+
+// layoutInspectorTabStrip renders clean underline tabs (2px Signal Orange bottom bar,
+// no clashing outer box) matching the Row 2 workspace tab language.
+func layoutInspectorTabStrip(
+	gtx layout.Context,
+	th *theme.Theme,
+	labels []string,
+	active int,
+	clicks []widget.Clickable,
+	onSelect func(int),
+) layout.Dimensions {
+	tabH := gtx.Dp(unit.Dp(28))
+	totalW := gtx.Constraints.Max.X
+	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, tabH)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
+		Min: image.Pt(0, tabH-1),
+		Max: image.Pt(totalW, tabH),
+	}.Op())
+
+	n := min(len(labels), len(clicks))
+	children := make([]layout.FlexChild, n)
+	for i := 0; i < n; i++ {
+		idx := i
+		lblText := labels[idx]
+		clk := &clicks[idx]
+		isActive := idx == active
+		children[idx] = layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			for clk.Clicked(gtx) {
+				if onSelect != nil {
+					onSelect(idx)
+				}
+			}
+			return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				w := gtx.Constraints.Max.X
+				rect := image.Rect(0, 0, w, tabH)
+				hovered := clk.Hovered()
+				if !isActive && hovered {
+					hoverBg := th.Pal.BgHover
+					hoverBg.A = 140
+					paint.FillShape(gtx.Ops, hoverBg, clip.Rect(rect).Op())
+				}
+				if isActive {
+					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
+						Min: image.Pt(0, tabH-2),
+						Max: image.Pt(w, tabH),
+					}.Op())
+				}
+				lbl := material.Body2(th.Mat, lblText)
+				lbl.TextSize = unit.Sp(12)
+				lbl.MaxLines = 1
+				if isActive {
+					lbl.Color = th.Pal.TextPrimary
+					lbl.Font.Weight = font.SemiBold
+				} else {
+					lbl.Color = th.Pal.TextSecondary
+					if hovered {
+						lbl.Color = th.Pal.TextPrimary
+					}
+					lbl.Font.Weight = font.Medium
+				}
+				cgtx := gtx
+				cgtx.Constraints = layout.Exact(image.Pt(w, tabH))
+				components.CenteredLabel(cgtx, tabH, layout.Center, lbl)
+				return layout.Dimensions{Size: image.Pt(w, tabH)}
+			})
+		})
+	}
+	tgtx := gtx
+	tgtx.Constraints = layout.Exact(image.Pt(totalW, tabH))
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(tgtx, children...)
 }

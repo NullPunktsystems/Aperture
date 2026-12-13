@@ -147,36 +147,45 @@ func focusPanelInLayout(wl *dock.WorkspaceLayout, target dock.PanelID) bool {
 	return walk(wl.Root)
 }
 
-// workbenchTabCell renders a flush 0dp-radius industrial workbench tab cell inside the 26dp Row 2 strip.
+// workbenchTabCell renders a clean borderless underline tab inside the 30dp Row 2 strip.
 func workbenchTabCell(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, tabH int, onClick func()) layout.Dimensions {
-	if clk.Clicked(gtx) && onClick != nil {
-		onClick()
+	for clk.Clicked(gtx) {
+		if onClick != nil {
+			onClick()
+		}
 	}
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		hovered := clk.Hovered()
 		macro := op.Record(gtx.Ops)
 		lbl := material.Body2(th.Mat, label)
-		lbl.TextSize = unit.Sp(12)
 		lbl.MaxLines = 1
 		if active {
+			lbl.TextSize = unit.Sp(12.5)
 			lbl.Color = th.Pal.TextPrimary
 			lbl.Font.Weight = font.SemiBold
 		} else {
+			lbl.TextSize = unit.Sp(12)
 			lbl.Color = th.Pal.TextSecondary
+			if hovered {
+				lbl.Color = th.Pal.TextPrimary
+			}
 			lbl.Font.Weight = font.Medium
 		}
 		mgtx := gtx
 		mgtx.Constraints.Min = image.Point{}
-		textDims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(mgtx, lbl.Layout)
+		textDims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(mgtx, lbl.Layout)
 		textCall := macro.Stop()
 
 		w := textDims.Size.X
 		h := tabH
 		rect := image.Rect(0, 0, w, h)
+		if !active && hovered {
+			hoverBg := th.Pal.BgHover
+			hoverBg.A = 140
+			paint.FillShape(gtx.Ops, hoverBg, clip.Rect(rect).Op())
+		}
 		if active {
-			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
 			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, h-2), Max: image.Pt(w, h)}.Op())
-		} else if clk.Hovered() {
-			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
 		}
 		ascent := textDims.Size.Y - textDims.Baseline
 		if ascent <= 0 || ascent > textDims.Size.Y {

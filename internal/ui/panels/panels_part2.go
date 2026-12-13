@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-const rightClickPanDeadzonePx = 10.0
+const rightClickPanDeadzonePx = 5.0
 
 func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme, physW, physH int) {
 	p.renderMu.Lock()
@@ -79,9 +79,23 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				p.ctrl.SetCSEFocused(false)
 				gtx.Execute(key.FocusCmd{Tag: &p.focusTag})
 				clickPt := image.Pt(int(pe.Position.X), int(pe.Position.Y))
-				if p.ctxMenuOpen && !clickPt.In(p.ctxMenuRect) {
-					p.ctxMenuOpen = false
-					p.ctrl.MarkDirty(app.DirtyLayout)
+				isSecondary := pe.Buttons.Contain(pointer.ButtonSecondary)
+				if !isSecondary {
+					dismissed := false
+					if p.ctxMenuOpen && !clickPt.In(p.ctxMenuRect) {
+						p.ctxMenuOpen = false
+						dismissed = true
+					}
+					if p.addMenuOpen || p.hwMenuOpen || p.mirrorMenuOpen {
+						p.addMenuOpen = false
+						p.mirrorMenuOpen = false
+						p.SetHardwareMenuOpen(false)
+						dismissed = true
+					}
+					if dismissed {
+						p.ctrl.MarkDirty(app.DirtyLayout)
+						gtx.Execute(op.InvalidateCmd{})
+					}
 				}
 				p.dragging = true
 				p.gizmoAxis = -1
@@ -92,8 +106,9 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				p.pressOnEmpty = false
 				p.dragMovedPx = 0
 				p.pressPos = pe.Position
+				p.pressTime = now
 				p.marqueeActive = false
-				p.rightButtonDown = pe.Buttons.Contain(pointer.ButtonSecondary)
+				p.rightButtonDown = isSecondary
 				p.rightPanStarted = false
 				p.panMode = p.rightButtonDown || pe.Buttons.Contain(pointer.ButtonTertiary)
 				p.lastPos = pe.Position
@@ -251,7 +266,8 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				}
 			case pointer.Release:
 				dispFromPress := math.Hypot(float64(pe.Position.X-p.pressPos.X), float64(pe.Position.Y-p.pressPos.Y))
-				if p.rightButtonDown && !p.rightPanStarted && dispFromPress <= rightClickPanDeadzonePx && p.dragMovedPx <= rightClickPanDeadzonePx {
+				isQuickRightClick := !p.pressTime.IsZero() && now.Sub(p.pressTime) < 280*time.Millisecond
+				if p.rightButtonDown && !p.rightPanStarted && dispFromPress <= rightClickPanDeadzonePx && (p.dragMovedPx <= rightClickPanDeadzonePx || isQuickRightClick) {
 					pos := image.Pt(int(pe.Position.X), int(pe.Position.Y))
 					compID, _ := p.pickAt(pos.X, pos.Y)
 					if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
@@ -263,6 +279,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					} else {
 						p.SetContextMenuOpen(true, pos, false)
 					}
+					gtx.Execute(op.InvalidateCmd{})
 				} else if p.marqueeActive {
 					p.marqueeEnd = pe.Position
 					p.marqueeActive = false
