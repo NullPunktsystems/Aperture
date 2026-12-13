@@ -33,7 +33,6 @@ type launchOpts struct {
 	gpuName       string
 	gpuVRAMGB     int
 	allowHumanMCP bool
-	noDiscordRPC  bool
 	licensePath   string
 }
 
@@ -58,7 +57,6 @@ func main() {
 	flag.StringVar(&opts.gpuName, "gpu-name", "", "Custom GPU hardware label override for status bar and hardware telemetry")
 	flag.IntVar(&opts.gpuVRAMGB, "gpu-vram", 0, "Optional custom GPU VRAM size in GB when -gpu-name is set")
 	flag.BoolVar(&opts.allowHumanMCP, "allow-human-mcp", false, "Allow external MCP human-interaction usability testing input injection")
-	flag.BoolVar(&opts.noDiscordRPC, "no-discord-rpc", false, "Disable Discord Rich Presence local IPC")
 	flag.StringVar(&opts.licensePath, "license", "", "Optional explicit path to .nplic offline license file")
 	flag.Parse()
 

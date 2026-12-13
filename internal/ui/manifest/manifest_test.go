@@ -29,18 +29,6 @@ func TestEmbeddedManifestValidationAndSections(t *testing.T) {
 	if m.DefaultWorkspaceMode != appkit.WorkspaceModeStandard {
 		t.Errorf("DefaultWorkspaceMode = %q, want standard", m.DefaultWorkspaceMode)
 	}
-	if m.Discord == nil {
-		t.Fatal("expected Discord manifest config")
-	}
-	if m.Discord.AppID != "1581061604768751659" {
-		t.Errorf("Discord.AppID = %q, want 1581061604768751659", m.Discord.AppID)
-	}
-	if m.Discord.SuiteClientID != "1581063260910657548" {
-		t.Errorf("Discord.SuiteClientID = %q, want 1581063260910657548", m.Discord.SuiteClientID)
-	}
-	if !m.Discord.EnabledByDefault {
-		t.Error("expected Discord.EnabledByDefault = true")
-	}
 
 	// Verify all 5 primary workspaces exist in exact order (4 default + 1 opt-in).
 	wantWS := []string{"design", "simulate", "flight", "optimize", "release"}
@@ -135,7 +123,7 @@ func TestRuntimeChromeAndCommandBusCoverage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadDefault: %v", err)
 	}
-	rt := appkit.NewRuntime(m, appkit.WithDisableDiscordRPC(true))
+	rt := appkit.NewRuntime(m)
 	defer rt.Close()
 
 	// Default tab ("3d") is canvas in Standard mode: ToolRail ON, BottomDrawer collapsed (Law 10).

@@ -23,7 +23,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/server"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/appmesh"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/bugreport"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mechatronics"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -63,7 +62,6 @@ type ideShell struct {
 	pluginsCloseClk    widget.Clickable
 	shortcutsModal     components.ShortcutsModal
 	licenseModal       *panels.LicenseModal
-	bugReportModal     *components.BugReportModal
 	licenseBadgeClk    widget.Clickable
 
 	boardImportOpen        bool
@@ -184,10 +182,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		}
 	}
 
-	discordEnabled := !opts.noDiscordRPC && !uiapp.DiscordRPCDisabledByEnv()
-	ctrl.ConfigureRuntime(appManifest, discordEnabled)
-	ctrl.SyncDiscordPresence()
-	defer ctrl.CloseDiscordRPC()
+	ctrl.ConfigureRuntime(appManifest)
 
 	startScreen := panels.NewStartScreen("")
 	// Launch Start Screen when invoked bare (no explicit -ref/-open and no -ipc-socket) or with -start=true.
@@ -434,40 +429,6 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		toolRail:          panels.NewToolRail(ctrl),
 		bottomDrawer:      panels.NewBottomDrawer(ctrl),
 		licenseModal:      panels.NewLicenseModal(),
-		bugReportModal: components.NewBugReportModal(components.BugReportModalConfig{
-			AppName:       "Aperture",
-			Product:       "aperture",
-			AppVersion:    "1.0.0",
-			DefaultAPIURL: uiapp.DefaultLicenseRefreshAPI,
-			LicenseTier: func() string {
-				st := ctrl.LicenseStatus()
-				if st.Payload != nil && st.Payload.Tier != "" {
-					return st.Payload.Tier
-				}
-				return "evaluation"
-			},
-			CollectDiagnostics: func() string {
-				snap := ctrl.Store.Snapshot()
-				var sb strings.Builder
-				fmt.Fprintf(&sb, "Model=%s Rev=%s Fus=%d Wings=%d\n",
-					snap.Meta.Name, snap.Revision, len(snap.Geometry.Fuselages), len(snap.Geometry.Wings))
-				logs := ctrl.ActivitySnapshot()
-				start := 0
-				if len(logs) > 20 {
-					start = len(logs) - 20
-				}
-				for _, a := range logs[start:] {
-					fmt.Fprintf(&sb, "[%s] %s: %s\n", a.Time.Format("15:04:05"), a.Source, a.Message)
-				}
-				return sb.String()
-			},
-			OnSubmitted: func(res *bugreport.Response) {
-				if res != nil {
-					ctrl.LogConsole("BUGREPORT", "Submitted %s (%s)", res.ReportID, res.Status)
-				}
-				ctrl.MarkDirty(uiapp.DirtyLayout)
-			},
-		}),
 		leftDockWidthDp:   240,
 		rightDockWidthDp:  300,
 	}
@@ -489,7 +450,6 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	for {
 		switch e := w.Event().(type) {
 		case gioapp.DestroyEvent:
-			ctrl.CloseDiscordRPC()
 			return e.Err
 		case gioapp.FrameEvent:
 			start := time.Now()
@@ -509,7 +469,6 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			lastFrameAt = start
 			gtx := gioapp.NewContext(&ops, e)
 			dirty := ctrl.ConsumeDirty()
-			ctrl.SyncDiscordPresence()
 
 			// Apply any IPC-requested theme or unit changes on the UI goroutine
 			if pendingTheme := ctrl.ConsumePendingTheme(); pendingTheme != "" {

@@ -15,7 +15,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/appkit"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/discordrpc"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 )
@@ -29,14 +28,13 @@ func (c *Controller) initDefaultRuntime() {
 			DefaultWorkspaceMode: appkit.WorkspaceModeStandard,
 		}
 	}
-	c.Runtime = appkit.NewRuntime(m, appkit.WithDisableDiscordRPC(true))
+	c.Runtime = appkit.NewRuntime(m)
 }
 
 // ConfigureRuntime replaces the Controller's appkit.Runtime with one backed by
-// the given AppManifest and Discord Rich Presence configuration, preserving any
-// previously registered CommandBus handlers, active tab, workspace mode, and
-// selected export format.
-func (c *Controller) ConfigureRuntime(m *schema.AppManifest, discordEnabled bool, extraDiscordOpts ...discordrpc.Option) {
+// the given AppManifest, preserving any previously registered CommandBus
+// handlers, active tab, workspace mode, and selected export format.
+func (c *Controller) ConfigureRuntime(m *schema.AppManifest) {
 	if c == nil {
 		return
 	}
@@ -52,7 +50,7 @@ func (c *Controller) ConfigureRuntime(m *schema.AppManifest, discordEnabled bool
 		}
 	}
 
-	c.discord.mu.Lock()
+	c.mu.Lock()
 	old := c.Runtime
 	var oldCmds *appkit.CommandBus
 	var oldTab, oldMode, oldExport string
@@ -63,14 +61,10 @@ func (c *Controller) ConfigureRuntime(m *schema.AppManifest, discordEnabled bool
 		oldExport = old.SelectedExportID
 	}
 
-	opts := make([]appkit.RuntimeOption, 0, 2)
+	opts := make([]appkit.RuntimeOption, 0, 1)
 	if oldMode == appkit.WorkspaceModeStandard || oldMode == appkit.WorkspaceModeExpert {
 		opts = append(opts, appkit.WithWorkspaceMode(oldMode))
 	}
-	dOpts := make([]discordrpc.Option, 0, 1+len(extraDiscordOpts))
-	dOpts = append(dOpts, discordrpc.WithEnabled(discordEnabled))
-	dOpts = append(dOpts, extraDiscordOpts...)
-	opts = append(opts, appkit.WithDiscordOptions(dOpts...))
 
 	rt := appkit.NewRuntime(m, opts...)
 	if oldCmds != nil {
@@ -83,10 +77,7 @@ func (c *Controller) ConfigureRuntime(m *schema.AppManifest, discordEnabled bool
 		rt.SelectedExportID = oldExport
 	}
 	c.Runtime = rt
-	c.discord.lastDetails = ""
-	c.discord.lastState = ""
-	c.discord.lastProject = ""
-	c.discord.mu.Unlock()
+	c.mu.Unlock()
 
 	if old != nil {
 		_ = old.Close()
