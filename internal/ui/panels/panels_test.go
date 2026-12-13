@@ -492,8 +492,7 @@ func TestGizmoMoveScaleRotateAndCancelPreservesRedo(t *testing.T) {
 	if err != nil || hw == nil {
 		t.Fatalf("AddHardwareFromCatalog(f110_ge_129): %v", err)
 	}
-	ctrl.SelectedComp = 0
-	ctrl.SelectedHardwareID = hw.ID
+	ctrl.SetSelection(0, hw.ID, false)
 	ctrl.SetGizmoTool("scale")
 	vp.SimulateGizmoDrag(0, -100.0, true)
 	updatedHW := ctrl.LiveHardware.Find(hw.ID)
@@ -863,8 +862,7 @@ func TestHitTestGizmo2DAndMultiPartScaleDrag(t *testing.T) {
 	if err != nil || hw == nil {
 		t.Fatalf("AddHardwareFromCatalog: %v", err)
 	}
-	ctrl.SelectedComp = 0
-	ctrl.SelectedHardwareID = hw.ID
+	ctrl.SetSelection(0, hw.ID, false)
 	origL, origW, origH := hw.LengthM, hw.WidthM, hw.HeightM
 	vp.SimulateGizmoDrag(0, 0.6, true)
 	vp.SimulateGizmoDrag(1, 0.3, true)
@@ -949,7 +947,7 @@ func TestRotateGizmoAndInspectorRollPitchYawAndThicknessUndoRedo(t *testing.T) {
 	if dims := propPanel.Layout(makeTestContext(356, 900), th); dims.Size.X <= 0 || dims.Size.Y <= 0 {
 		t.Fatalf("Inspector fuselage layout degenerate: %+v", dims.Size)
 	}
-	ctrl.SelectedComp = uint32(len(ctrl.Store.Snapshot().Geometry.Fuselages) + 1)
+	ctrl.SetSelection(uint32(len(ctrl.Store.Snapshot().Geometry.Fuselages)+1), "", false)
 	if dims := propPanel.Layout(makeTestContext(356, 900), th); dims.Size.X <= 0 || dims.Size.Y <= 0 {
 		t.Fatalf("Inspector wing layout degenerate: %+v", dims.Size)
 	}
@@ -959,8 +957,7 @@ func TestRotateGizmoAndInspectorRollPitchYawAndThicknessUndoRedo(t *testing.T) {
 	if err != nil || hw == nil {
 		t.Fatalf("AddHardwareFromCatalog(gun_m61a2_vulcan): %v", err)
 	}
-	ctrl.SelectedComp = 0
-	ctrl.SelectedHardwareID = hw.ID
+	ctrl.SetSelection(0, hw.ID, false)
 	ctrl.SetGizmoTool("rotate")
 	vp.SimulateGizmoDrag(0, 1.2, true) // +30 deg Roll X
 	vp.SimulateGizmoDrag(2, 1.8, true) // +45 deg Yaw Z
