@@ -590,6 +590,16 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		}
 	}
 
+	// Discrete Mass Items editor (lumped masses: battery, FC, payload, fuel)
+	dmKey := "discrete_mass_items"
+	dmExp := p.isCatExpanded(dmKey, len(m.MassItems) > 0)
+	rows = append(rows, gridRow{isCat: true, catK: dmKey, title: fmt.Sprintf("Discrete Mass Items (%d)", len(m.MassItems)), exp: dmExp})
+	if dmExp {
+		for _, fn := range p.discreteMassItemRows(th, m) {
+			rows = append(rows, gridRow{custom: fn})
+		}
+	}
+
 	// Always show live Built-Up Mass, CG & Packaging section
 	mbKey := "hw_mass_bal"
 	mbExp := p.isCatExpanded(mbKey, true)

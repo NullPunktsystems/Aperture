@@ -153,12 +153,25 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		vortexStatus = "BREAKDOWN"
 	}
 
+	trimStatus := "N/A"
+	if a.TrimSlotName != "" && a.TrimSlotName != "None" {
+		if a.TrimConverged {
+			trimStatus = fmt.Sprintf("%+.2f deg (%s)", a.TrimDeflDeg, a.TrimSlotName)
+		} else {
+			trimStatus = fmt.Sprintf("%+.2f deg (limit)", a.TrimDeflDeg)
+		}
+	}
+
 	perfProps := [][2]string{
 		{"Ref Area (SRef)", fmt.Sprintf("%.3f m2", a.SRefM2)},
 		{"Reynolds (Re)", fmt.Sprintf("%.2e", a.Reynolds)},
+		{"CG X (X_CG)", fmt.Sprintf("%.3f m", a.XCG)},
 		{"Neutral Point (X_NP)", fmt.Sprintf("%.3f m", a.XNP)},
 		{"Static Margin", fmt.Sprintf("%.1f%% MAC", a.StaticMarginPct)},
 		{"Cm0 (alpha=0)", fmt.Sprintf("%+.4f", a.Cm0)},
+		{"Trim Alpha", fmt.Sprintf("%.2f deg", a.TrimAlphaDeg)},
+		{"Trim Defl", trimStatus},
+		{"Trim CL", fmt.Sprintf("%.3f", a.TrimCL)},
 		{"Cn_beta", fmt.Sprintf("%+.4f /rad", a.CnBeta)},
 		{"Cl_beta", fmt.Sprintf("%+.4f /rad", a.ClBeta)},
 		{"Cruise CL", fmt.Sprintf("%.3f", a.CruiseCL)},
@@ -354,17 +367,18 @@ func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 // PropSchematicPanel renders flat propulsion controls, cycle key metrics,
 // and an aligned 1px-hairline SAE ARP755A station table.
 type PropSchematicPanel struct {
-	ctrl       *app.Controller
-	plaClicks  [3]widget.Clickable
-	altClicks  [3]widget.Clickable
-	catMetrics widget.Clickable
-	catSta     widget.Clickable
-	metricsOn  bool
-	staOn      bool
-	inited     bool
-	list       widget.List
-	chartTt    charts.State
-	chartPt    charts.State
+	ctrl           *app.Controller
+	propTypeClicks [5]widget.Clickable
+	plaClicks      [3]widget.Clickable
+	altClicks      [3]widget.Clickable
+	catMetrics     widget.Clickable
+	catSta         widget.Clickable
+	metricsOn      bool
+	staOn          bool
+	inited         bool
+	list           widget.List
+	chartTt        charts.State
+	chartPt        charts.State
 }
 
 func (p *PropSchematicPanel) ID() dock.PanelID { return "prop_schematic" }
@@ -394,31 +408,6 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 		altIdx = 2
 	}
 
-	abTag := "DRY"
-	if pr.ABActive {
-		abTag = "MAX AB"
-	}
-
-	bprStr, oprStr, t4Str := "—", "—", "—"
-	if len(m.Propulsion) > 0 {
-		ps := m.Propulsion[0]
-		if ps.BypassRatio > 0 {
-			bprStr = fmt.Sprintf("%.2f", ps.BypassRatio)
-		}
-		if ps.OPR > 0 {
-			oprStr = fmt.Sprintf("%.1f : 1", ps.OPR)
-		}
-		if ps.TITMaxK > 0 {
-			t4Str = fmt.Sprintf("%.0f K", ps.TITMaxK)
-		}
-	}
-	for _, st := range pr.Stations {
-		if st.StationID == "4" || st.StationID == "04" {
-			t4Str = fmt.Sprintf("%.0f K", st.Tt)
-			break
-		}
-	}
-
 	staRows := make([][]components.TableCell, 0, len(pr.Stations))
 	for _, st := range pr.Stations {
 		staRows = append(staRows, []components.TableCell{
@@ -430,22 +419,14 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 		})
 	}
 
-	altOpStr := "SL"
-	if pr.AltM >= 50 {
-		altOpStr = fmt.Sprintf("%.0f km", pr.AltM/1000.0)
-	}
-	metrics := [][2]string{
-		{"Thrust", fmt.Sprintf("%.1f kN (%s)", pr.NetThrustKN, abTag)},
-		{"TSFC", fmt.Sprintf("%.1f g/kNs  (%.3f kg/s)", pr.TSFCgPerKNs, pr.FuelFlowKgS)},
-		{"BPR", bprStr},
-		{"OPR", oprStr},
-		{"T4 (Turbine Inlet)", t4Str},
-		{"Operating Point", fmt.Sprintf("M %.2f · %s · %s", pr.Mach, altOpStr, shortEngineLabel(pr.EngineName))},
-	}
+	metrics := propulsionMetricsForState(pr, m)
 
 	var rows []layout.Widget
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-		return components.PropCategoryHeader(gtx, th, &p.catMetrics, "Cycle Performance — "+pr.EngineName, p.metricsOn, func() {
+		return propulsionTypeSelectorToolbar(gtx, th, p.ctrl, &p.propTypeClicks, pr)
+	})
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		return components.PropCategoryHeader(gtx, th, &p.catMetrics, "Cycle Performance: "+pr.EngineName, p.metricsOn, func() {
 			p.metricsOn = !p.metricsOn
 		})
 	})
@@ -458,7 +439,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 		}
 	}
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-		return components.PropCategoryHeader(gtx, th, &p.catSta, "Propulsion Cycle — SAE Stations 0..9", p.staOn, func() {
+		return components.PropCategoryHeader(gtx, th, &p.catSta, "Propulsion Cycle: SAE Stations / Notes", p.staOn, func() {
 			p.staOn = !p.staOn
 		})
 	})

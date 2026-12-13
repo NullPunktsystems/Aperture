@@ -10,6 +10,7 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/pkg/aero"
 	"github.com/NullPunktsystems/Aperture/pkg/aero/db"
+	"github.com/NullPunktsystems/Aperture/pkg/aero/geombridge"
 	"github.com/NullPunktsystems/Aperture/pkg/atmo"
 	"github.com/NullPunktsystems/Aperture/pkg/fcs"
 	"github.com/NullPunktsystems/Aperture/pkg/flight"
@@ -156,10 +157,14 @@ func BuildMassModelWithHardware(m *model.AircraftModel, hw *hardware.HardwareLay
 		GearPos:   0,
 	}
 	for _, it := range m.MassItems {
+		totalKg := it.MassKg
+		if it.FuelMassKg > 0 {
+			totalKg += it.FuelMassKg
+		}
 		mm.Items = append(mm.Items, mass.MassItem{
 			ID:       it.ID,
 			Category: it.Category,
-			MassKg:   it.MassKg,
+			MassKg:   totalKg,
 			PosCAD:   it.CGCAD,
 			LocalI:   it.InertiaKgM2,
 			Active:   true,
@@ -579,9 +584,26 @@ func BuildAeroDBForModel(m *model.AircraftModel) (*db.AeroDB, error) {
 		CLq: fillM(3.8), Cmq: fillM(-12.0), Clp: fillM(-0.45),
 		Cnp: fillM(-0.03), Clr: fillM(0.08), Cnr: fillM(-0.12),
 	}
-	adb.Controls.CLDelta[model.SlotElevator] = fillM(0.40)
-	adb.Controls.CmDelta[model.SlotElevator] = fillM(cmDe)
-	adb.Controls.ClDelta[model.SlotAileron] = fillM(-0.16)
+	effCtrls := geombridge.EffectiveControls(m)
+	hasElevon := false
+	for _, c := range effCtrls {
+		if c.Slot == model.SlotLeftElevon || c.Slot == model.SlotRightElevon {
+			hasElevon = true
+			break
+		}
+	}
+	if hasElevon {
+		adb.Controls.CLDelta[model.SlotLeftElevon] = fillM(0.20)
+		adb.Controls.CLDelta[model.SlotRightElevon] = fillM(0.20)
+		adb.Controls.CmDelta[model.SlotLeftElevon] = fillM(0.5 * cmDe)
+		adb.Controls.CmDelta[model.SlotRightElevon] = fillM(0.5 * cmDe)
+		adb.Controls.ClDelta[model.SlotLeftElevon] = fillM(0.08)
+		adb.Controls.ClDelta[model.SlotRightElevon] = fillM(-0.08)
+	} else {
+		adb.Controls.CLDelta[model.SlotElevator] = fillM(0.40)
+		adb.Controls.CmDelta[model.SlotElevator] = fillM(cmDe)
+		adb.Controls.ClDelta[model.SlotAileron] = fillM(-0.16)
+	}
 	adb.Controls.CYDelta[model.SlotRudder] = fillM(0.18)
 	adb.Controls.CnDelta[model.SlotRudder] = fillM(-0.075)
 	return adb, nil

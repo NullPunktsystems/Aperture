@@ -13,6 +13,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -556,6 +557,33 @@ func interpSurfaceY(pts []math3d.Vec2, x float64) float64 {
 		}
 	}
 	return pts[last].Y
+}
+
+// ImportSeligDatFromPath reads a Selig .dat airfoil file, validates it with ParseSelig,
+// and embeds the raw .dat text inline in AirfoilSpec.FileRef so saved projects remain portable.
+func ImportSeligDatFromPath(path string) (model.AirfoilSpec, error) {
+	rawBytes, err := os.ReadFile(path)
+	if err != nil {
+		return model.AirfoilSpec{}, fmt.Errorf("read selig .dat %q: %w", path, err)
+	}
+	rawText := strings.TrimSpace(string(rawBytes))
+	if rawText == "" {
+		return model.AirfoilSpec{}, fmt.Errorf("selig .dat %q is empty", path)
+	}
+	sec, err := ParseSelig(strings.NewReader(rawText))
+	if err != nil {
+		return model.AirfoilSpec{}, fmt.Errorf("parse selig .dat %q: %w", path, err)
+	}
+	code := strings.TrimSpace(sec.ID)
+	if code == "" {
+		code = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	}
+	return model.AirfoilSpec{
+		Type:     "selig",
+		Code:     code,
+		FileRef:  rawText,
+		ThickMax: sec.ThicknessRatio,
+	}, nil
 }
 
 func buildSection(id string, upper, lower []math3d.Vec2) *Section {

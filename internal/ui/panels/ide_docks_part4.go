@@ -14,7 +14,6 @@ import (
 	"image/color"
 	"math"
 	"os/exec"
-	"path/filepath"
 	"strings"
 )
 
@@ -552,26 +551,17 @@ func (p *IDEPropertyGridPanel) layoutAirfoil(gtx layout.Context, th *theme.Theme
 						if err != nil || path == "" {
 							return
 						}
-						sec, err := airfoil.FromSpec(model.AirfoilSpec{Type: "selig", FileRef: path}, 49)
+						spec, err := ImportSeligDatFromPath(path)
 						if err != nil {
 							p.ctrl.LogConsole("AIRFOIL", "Selig .dat import failed: %v", err)
 							return
 						}
-						code := strings.TrimSpace(sec.ID)
-						if code == "" {
-							code = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-						}
 						p.editHelper.editWing(wingIdx, "Selig Airfoil", func(ws *model.WingSpec) {
 							for k := range ws.Sections {
-								ws.Sections[k].Airfoil = model.AirfoilSpec{
-									Type:     "selig",
-									Code:     code,
-									FileRef:  path,
-									ThickMax: sec.ThicknessRatio,
-								}
+								ws.Sections[k].Airfoil = spec
 							}
 						})
-						p.ctrl.LogConsole("AIRFOIL", "Imported Selig .dat %s (t/c=%.1f%%)", code, sec.ThicknessRatio*100.0)
+						p.ctrl.LogConsole("AIRFOIL", "Imported Selig .dat %s (t/c=%.1f%%, embedded inline)", spec.Code, spec.ThickMax*100.0)
 					}()
 				})
 			})
@@ -628,6 +618,12 @@ func (p *IDEPropertyGridPanel) layoutAirfoil(gtx layout.Context, th *theme.Theme
 	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		return rows[i](gtx)
 	})
+}
+
+// ImportSeligDatFromPath reads a Selig .dat airfoil file, validates it with airfoil.ParseSelig,
+// and embeds the raw .dat text inline in AirfoilSpec.FileRef so saved projects remain portable.
+func ImportSeligDatFromPath(path string) (model.AirfoilSpec, error) {
+	return airfoil.ImportSeligDatFromPath(path)
 }
 
 func pickSeligDatFile() (string, error) {

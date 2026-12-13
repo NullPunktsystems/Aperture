@@ -16,6 +16,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/prop"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	structbridge "github.com/NullPunktsystems/Aperture/pkg/structures/bridge"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"math"
 	"strings"
 )
@@ -134,7 +135,7 @@ func finiteOrZero(v float64) float64 {
 	return v
 }
 
-func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach, altM float64, hwDeltas hardware.CoupledAeroPropDeltas, cgShiftX float64) LiveAeroState {
+func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach, altM float64, hwDeltas hardware.CoupledAeroPropDeltas, cgShiftX float64, liveCG math3d.Vec3, hasLiveCG bool) LiveAeroState {
 	mach = math.Max(0.02, math.Min(5.0, mach))
 	altM = math.Max(0.0, math.Min(25000.0, altM))
 	atmoSt := atmo.DefaultISA().Sample(altM)
@@ -156,7 +157,7 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach, altM flo
 	}
 
 	evalM := m
-	if cgShiftX != 0 || m.Ref.SRef <= 1e-6 || m.Ref.BRef <= 1e-6 || m.Ref.CRef <= 1e-6 {
+	if hasLiveCG || cgShiftX != 0 || m.Ref.SRef <= 1e-6 || m.Ref.BRef <= 1e-6 || m.Ref.CRef <= 1e-6 {
 		if cp, err := m.Clone(); err == nil {
 			origMRC := cp.Ref.MRCCAD
 			if cp.Ref.SRef <= 1e-6 || cp.Ref.BRef <= 1e-6 || cp.Ref.CRef <= 1e-6 {
@@ -165,7 +166,11 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach, altM flo
 					cp.Ref.MRCCAD = origMRC
 				}
 			}
-			cp.Ref.MRCCAD.X += cgShiftX
+			if hasLiveCG {
+				cp.Ref.MRCCAD = liveCG
+			} else {
+				cp.Ref.MRCCAD.X += cgShiftX
+			}
 			evalM = cp
 		}
 	}
@@ -175,6 +180,7 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach, altM flo
 
 	st.SRefM2 = finiteOrZero(evalM.Ref.SRef)
 	st.MAC = finiteOrZero(evalM.Ref.CRef)
+	st.XCG = finiteOrZero(evalM.Ref.MRCCAD.X)
 	st.Reynolds = finiteOrZero(atmoSt.Rho * velMS * evalM.Ref.CRef / math.Max(atmoSt.Mu, 1e-9))
 
 	rep, err := geombridge.EvaluateAircraftAero(ctx, evalM, geombridge.FlowCondition{
@@ -284,6 +290,21 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach, altM flo
 		st.CDTotal[i] = cd0 + cdw + cdi
 		if i == 1 {
 			st.Cm0 = finiteOrZero(sol.Cm)
+		}
+	}
+
+	if rep.VLMMesh != nil {
+		if trimRes, err := geombridge.SolveStaticTrimWithMesh(ctx, rep.VLMMesh, cd0+cdw, geombridge.FlowCondition{
+			Mach:      mach,
+			AltitudeM: altM,
+			AlphaRad:  4.0 * math.Pi / 180.0,
+		}); err == nil && trimRes != nil {
+			st.TrimAlphaDeg = finiteOrZero(trimRes.AlphaDeg)
+			st.TrimDeflDeg = finiteOrZero(trimRes.ControlDeflDeg)
+			st.TrimCL = finiteOrZero(trimRes.CLTrim)
+			st.TrimCD = finiteOrZero(trimRes.CDTrim)
+			st.TrimConverged = trimRes.Converged
+			st.TrimSlotName = trimRes.ControlName
 		}
 	}
 	return st
@@ -594,47 +615,21 @@ func computeLiveProp(m *model.AircraftModel, refID string, hw *hardware.Hardware
 	t0, p0, rho := prop.ISAQuick(altM)
 	a0 := math.Sqrt(1.4 * 287.05 * t0)
 	v0 := math.Max(mach*a0, 5.0)
+	if m != nil && len(m.Propulsion) > 0 {
+		primary := m.Propulsion[0]
+		typ := strings.ToLower(strings.TrimSpace(primary.Type))
+		switch {
+		case strings.Contains(typ, "electric"):
+			return computeElectricLiveProp(primary, mach, altM, pla, t0, rho, v0)
+		case strings.Contains(typ, "rocket"):
+			return computeRocketLiveProp(primary, mach, altM, pla, p0)
+		case strings.Contains(typ, "piston"):
+			return computePistonLiveProp(primary, primary.Name, mach, altM, pla, rho, v0)
+		}
+	}
 	cfg, isPiston := engineCycleForAircraft(m, refID, hw)
 	if isPiston {
-		piston := prop.PistonSpec{
-			RatedPowerW:  119312.0, // 160 hp
-			RatedRPM:     2700.0,
-			CriticalAltM: 0,
-			BSFCKgPerWs:  7.6e-8,
-		}
-		plaClamped := math.Min(math.Max(pla, 0.15), 1.0)
-		pwrW, mdotF := piston.AvailablePower(rho, altM, plaClamped)
-		bemt := prop.BEMTPropSpec{
-			NumBlades: 2, RadiusM: 0.95, HubRadius: 0.14,
-			Stations: []prop.BladeStation{
-				{RadiusM: 0.25, ChordM: 0.14, TwistRad: 0.62, ClAlpha: 5.7, Alpha0L: -0.03, Cd0: 0.012, ClMax: 1.4},
-				{RadiusM: 0.45, ChordM: 0.16, TwistRad: 0.44, ClAlpha: 5.7, Alpha0L: -0.03, Cd0: 0.011, ClMax: 1.4},
-				{RadiusM: 0.65, ChordM: 0.14, TwistRad: 0.33, ClAlpha: 5.7, Alpha0L: -0.03, Cd0: 0.010, ClMax: 1.4},
-				{RadiusM: 0.85, ChordM: 0.10, TwistRad: 0.25, ClAlpha: 5.7, Alpha0L: -0.03, Cd0: 0.010, ClMax: 1.4},
-			},
-		}
-		rpm := piston.RatedRPM * (0.55 + 0.45*plaClamped)
-		omega := rpm * 2.0 * math.Pi / 60.0
-		res := prop.SolveBEMT(bemt, math.Min(v0, 75.0), rho, omega, 0.0)
-		thrustN := math.Max(res.ThrustN, pwrW*0.78/math.Max(v0, 20.0))
-		tsfc := 0.0
-		if thrustN > 1 {
-			tsfc = (mdotF / thrustN) * 1e6 // g/(kN*s)
-		}
-		return LivePropState{
-			EngineName:   cfg.Name,
-			ArchLabel:    "Naturally Aspirated Piston + Ning BEMT Propeller",
-			Mach:         mach,
-			AltM:         altM,
-			PLA:          plaClamped,
-			IsPiston:     true,
-			NetThrustKN:  thrustN / 1000.0,
-			FuelFlowKgS:  mdotF,
-			TSFCgPerKNs:  tsfc,
-			ShaftPowerKW: pwrW / 1000.0,
-			PropEff:      res.Efficiency,
-			Note:         fmt.Sprintf("RPM=%.0f | J=%.2f | Cp=%.3f | Ct=%.3f", rpm, res.AdvanceRatio, res.CP, res.CT),
-		}
+		return computePistonLiveProp(model.PropulsionSpec{Name: cfg.Name, Type: "piston_prop", Count: 1}, cfg.Name, mach, altM, pla, rho, v0)
 	}
 
 	effPLA := pla
@@ -652,9 +647,16 @@ func computeLiveProp(m *model.AircraftModel, refID string, hw *hardware.Hardware
 			Note:       fmt.Sprintf("Cycle error: %v", err),
 		}
 	}
+	propType := "turbofan"
+	if cfg.Arch == prop.ArchTurboprop {
+		propType = "turboprop"
+	} else if cfg.Arch == prop.ArchTurbojet {
+		propType = "turbojet"
+	}
 	return LivePropState{
 		EngineName:   cfg.Name,
 		ArchLabel:    string(cfg.Arch),
+		PropType:     propType,
 		Mach:         mach,
 		AltM:         altM,
 		PLA:          effPLA,

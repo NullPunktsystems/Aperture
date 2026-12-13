@@ -130,7 +130,17 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 	}
 	rowFns = append(rowFns,
 		func(gtx layout.Context) layout.Dimensions {
-			return components.PropRowText(gtx, th, "Dry Mass", fmt.Sprintf("%.0f kg", it.DryMassKg*cnt), false)
+			maxDry := 50.0
+			if it.DryMassKg > 25.0 {
+				maxDry = it.DryMassKg * 2.0
+			}
+			fl := p.slider("sl_hw_drymass_" + itemID)
+			components.SetSliderNorm(fl, it.DryMassKg, 0.05, maxDry)
+			dims, ch := components.PropRowSlider(gtx, th, "Dry Mass", fmt.Sprintf("%.2f kg (x%.0f)", it.DryMassKg, cnt), false, fl)
+			if ch {
+				c.SetHardwareDryMass(itemID, components.SliderValue(fl, 0.05, maxDry))
+			}
+			return dims
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowText(gtx, th, "Thrust SL", fmt.Sprintf("%.1f kN", it.ThrustSLkN*cnt), true)

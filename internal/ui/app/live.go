@@ -32,11 +32,18 @@ type LiveAeroState struct {
 	SRefM2          float64
 	MAC             float64
 	Reynolds        float64
+	XCG             float64
 	XNP             float64
 	StaticMarginPct float64
 	Cm0             float64
 	CnBeta          float64
 	ClBeta          float64
+	TrimAlphaDeg    float64
+	TrimDeflDeg     float64
+	TrimCL          float64
+	TrimCD          float64
+	TrimConverged   bool
+	TrimSlotName    string
 	AlphaDeg        []float64
 	CL              []float64
 	CDi             []float64
@@ -68,16 +75,24 @@ type LiveAeroState struct {
 type LivePropState struct {
 	EngineName   string
 	ArchLabel    string
+	PropType     string
 	Mach         float64
 	AltM         float64
 	PLA          float64
 	IsPiston     bool
+	IsElectric   bool
+	IsRocket     bool
 	Stations     []prop.StationState
 	NetThrustKN  float64
 	FuelFlowKgS  float64
 	TSFCgPerKNs  float64
 	ShaftPowerKW float64
 	PropEff      float64
+	BatterySoC   float64
+	BatteryVoltV float64
+	BatteryCurrA float64
+	RocketIspS   float64
+	RocketBurnS  float64
 	ABActive     bool
 	Note         string
 }
@@ -558,7 +573,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	}
 
 	massSt := computeLiveMass(effM, hwSnap)
-	aeroRes := computeLiveAero(ctx, effM, mach, aeroAltM, hwDeltas, aeroCGShiftX)
+	aeroRes := computeLiveAero(ctx, effM, mach, aeroAltM, hwDeltas, aeroCGShiftX, massSt.CGCAD, massSt.MassKg > 0)
 	propRes := computeLiveProp(effM, refID, hwSnap, mach, altM, pla)
 
 	adb, _ := flightbridge.BuildAeroDBForModel(effM)
@@ -633,7 +648,8 @@ func (c *Controller) SetAeroMach(mach float64) {
 	if usedBuiltUp {
 		aeroCGShiftX = 0
 	}
-	aeroRes := computeLiveAero(context.Background(), effM, mach, aeroAltM, hwDeltas, aeroCGShiftX)
+	massSt := computeLiveMass(effM, hwSnap)
+	aeroRes := computeLiveAero(context.Background(), effM, mach, aeroAltM, hwDeltas, aeroCGShiftX, massSt.CGCAD, massSt.MassKg > 0)
 	propRes := computeLiveProp(effM, refID, hwSnap, mach, altM, pla)
 
 	c.mu.Lock()

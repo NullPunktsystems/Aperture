@@ -346,26 +346,36 @@ type GeometryTree struct {
 
 // MassItem defines a lumped or distributed mass entry in CAD coordinates.
 type MassItem struct {
-	ID         string      `json:"id"`
-	Name       string      `json:"name"`
-	Category   string      `json:"category"` // "structure", "propulsion", "systems", "fuel", "payload"
-	MassKg     float64     `json:"mass_kg"`
-	CGCAD      math3d.Vec3 `json:"cg_cad"`
+	ID          string      `json:"id"`
+	Name        string      `json:"name"`
+	Category    string      `json:"category"` // "structure", "propulsion", "systems", "fuel", "payload"
+	MassKg      float64     `json:"mass_kg"`
+	FuelMassKg  float64     `json:"fuel_mass_kg,omitempty"`
+	CGCAD       math3d.Vec3 `json:"cg_cad"`
 	InertiaKgM2 math3d.Mat3 `json:"inertia_kg_m2,omitempty"` // Local inertia about item CG (Body FRD)
 }
 
 // PropulsionSpec defines an engine installation and cycle parameters.
 type PropulsionSpec struct {
-	ID             string      `json:"id"`
-	Name           string      `json:"name"`
-	Type           string      `json:"type"` // "piston_prop", "turboprop", "turbojet", "turbofan", "electric"
-	Count          int         `json:"count"`
-	ThrustPointCAD math3d.Vec3 `json:"thrust_point_cad"`
-	MaxThrustN     float64     `json:"max_thrust_n"`
-	MaxABThrustN   float64     `json:"max_ab_thrust_n,omitempty"`
-	BypassRatio    float64     `json:"bypass_ratio,omitempty"`
-	OPR            float64     `json:"opr,omitempty"`
-	TITMaxK        float64     `json:"tit_max_k,omitempty"`
+	ID                string      `json:"id"`
+	Name              string      `json:"name"`
+	Type              string      `json:"type"` // "piston_prop", "turboprop", "turbojet", "turbofan", "electric", "rocket"
+	Count             int         `json:"count"`
+	ThrustPointCAD    math3d.Vec3 `json:"thrust_point_cad"`
+	MaxThrustN        float64     `json:"max_thrust_n"`
+	MaxABThrustN      float64     `json:"max_ab_thrust_n,omitempty"`
+	BypassRatio       float64     `json:"bypass_ratio,omitempty"`
+	OPR               float64     `json:"opr,omitempty"`
+	TITMaxK           float64     `json:"tit_max_k,omitempty"`
+	PowerW            float64     `json:"power_w,omitempty"`
+	PropDiamM         float64     `json:"prop_diam_m,omitempty"`
+	PropBlades        int         `json:"prop_blades,omitempty"`
+	BatteryCapacityAh float64     `json:"battery_capacity_ah,omitempty"`
+	BatteryCellsS     int         `json:"battery_cells_s,omitempty"`
+	IspS              float64     `json:"isp_s,omitempty"`
+	BurnTimeS         float64     `json:"burn_time_s,omitempty"`
+	PropMassKg        float64     `json:"prop_mass_kg,omitempty"`
+	IsSolid           bool        `json:"is_solid,omitempty"`
 }
 
 // StructureSpec defines structural envelope and wingbox sizing parameters.

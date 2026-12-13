@@ -563,6 +563,10 @@ func executePrimitiveCommand(ctrl *app.Controller, cmdID string) {
 		ctrl.AddWingPrimitive("canard", "Canard", 1.8, 1.4, 0.45, 0.55, 0.05, true, math3d.Vec3{X: 2.8, Y: 0.55, Z: 0.15})
 	case "add_fuselage":
 		ctrl.AddFuselagePrimitive()
+	case "add_nacelle":
+		ctrl.AddNacellePrimitive()
+	case "add_propeller":
+		ctrl.AddPropellerPrimitive()
 	case "actuate_aileron":
 		if ctrl.AileronDeg == 0 {
 			ctrl.AileronDeg = 15

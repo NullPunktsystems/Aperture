@@ -126,6 +126,8 @@ func SolveTrim(ac *Aircraft6DOF, req TrimRequest) (*TrimResult, error) {
 		inp.Controls[model.SlotElevator] = v[2]
 		inp.Controls[model.SlotAileron] = v[3]
 		inp.Controls[model.SlotRudder] = v[4]
+		inp.Controls[model.SlotLeftElevon] = v[2] - v[3]
+		inp.Controls[model.SlotRightElevon] = v[2] + v[3]
 		inp.PLA = v[5]
 		return st, inp
 	}

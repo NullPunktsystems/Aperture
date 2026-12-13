@@ -99,6 +99,22 @@
         "role": "fuel_tank",
         "meta": "External",
         "tags": ["CSE", "FUEL", "PAINT"]
+      },
+      {
+        "id": "part_nacelle",
+        "label": "Engine Nacelle",
+        "command_id": "add_nacelle",
+        "role": "nacelle",
+        "meta": "Sym",
+        "tags": ["PROP", "PAINT"]
+      },
+      {
+        "id": "part_propeller",
+        "label": "Propeller Drive",
+        "command_id": "add_propeller",
+        "role": "propeller",
+        "meta": "BEMT",
+        "tags": ["PROP", "ELECTRIC"]
       }
     ]
   }

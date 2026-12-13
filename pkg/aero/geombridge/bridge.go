@@ -269,6 +269,101 @@ func mainWingThickRatio(wings []*component.EvaluatedWing) float64 {
 	return 0.09
 }
 
+// EffectiveControls returns m.Geometry.Controls augmented with synthesized
+// ControlSurfaceSpec entries for any wing that enables ControlResponses
+// (TrailingEdge or LeadingEdge) without explicit Geometry.Controls covering it.
+func EffectiveControls(m *model.AircraftModel) []model.ControlSurfaceSpec {
+	if m == nil {
+		return nil
+	}
+	out := make([]model.ControlSurfaceSpec, 0, len(m.Geometry.Controls)+len(m.Geometry.Wings)*2)
+	out = append(out, m.Geometry.Controls...)
+	hasExplicit := make(map[string]bool, len(m.Geometry.Controls))
+	for _, c := range m.Geometry.Controls {
+		hasExplicit[c.ParentID] = true
+	}
+	const eps = 1e-4
+	for idx, w := range m.Geometry.Wings {
+		parentID := w.ID
+		if parentID == "" {
+			parentID = w.Name
+		}
+		if parentID == "" {
+			parentID = fmt.Sprintf("wing_%d", idx)
+		}
+		if hasExplicit[w.ID] || (w.Name != "" && hasExplicit[w.Name]) || (w.Role != "" && hasExplicit[w.Role]) {
+			continue
+		}
+		r := w.ControlResponses
+		if r.TrailingEdge {
+			hasPitch := math.Abs(r.Pitch) > eps
+			hasRoll := math.Abs(r.Roll) > eps
+			hasYaw := math.Abs(r.Yaw) > eps
+			hasFlap := r.Flap > eps
+			switch {
+			case hasPitch && hasRoll && w.Symmetric:
+				out = append(out,
+					model.ControlSurfaceSpec{
+						ID: parentID + "_elevon_l", ParentID: parentID, Type: "elevon",
+						Slot: model.SlotLeftElevon, EtaIn: 0.20, EtaOut: 0.92,
+						HingeFracIn: 0.72, HingeFracOut: 0.72,
+						MinDeflRad: -0.52, MaxDeflRad: 0.52, Symmetric: false, AntiSym: false,
+					},
+					model.ControlSurfaceSpec{
+						ID: parentID + "_elevon_r", ParentID: parentID, Type: "elevon",
+						Slot: model.SlotRightElevon, EtaIn: 0.20, EtaOut: 0.92,
+						HingeFracIn: 0.72, HingeFracOut: 0.72,
+						MinDeflRad: -0.52, MaxDeflRad: 0.52, Symmetric: false, AntiSym: false,
+					},
+				)
+			case hasPitch:
+				slot := model.SlotElevator
+				typ := "elevator"
+				if strings.EqualFold(w.Role, "canard") {
+					slot = model.SlotCanard
+					typ = "canard"
+				}
+				out = append(out, model.ControlSurfaceSpec{
+					ID: parentID + "_" + typ, ParentID: parentID, Type: typ,
+					Slot: slot, EtaIn: 0.08, EtaOut: 0.95,
+					HingeFracIn: 0.72, HingeFracOut: 0.72,
+					MinDeflRad: -0.52, MaxDeflRad: 0.52, Symmetric: w.Symmetric,
+				})
+			case hasRoll:
+				out = append(out, model.ControlSurfaceSpec{
+					ID: parentID + "_aileron", ParentID: parentID, Type: "aileron",
+					Slot: model.SlotAileron, EtaIn: 0.50, EtaOut: 0.95,
+					HingeFracIn: 0.74, HingeFracOut: 0.74,
+					MinDeflRad: -0.45, MaxDeflRad: 0.45, Symmetric: w.Symmetric, AntiSym: true,
+				})
+			case hasYaw:
+				out = append(out, model.ControlSurfaceSpec{
+					ID: parentID + "_rudder", ParentID: parentID, Type: "rudder",
+					Slot: model.SlotRudder, EtaIn: 0.08, EtaOut: 0.95,
+					HingeFracIn: 0.70, HingeFracOut: 0.70,
+					MinDeflRad: -0.52, MaxDeflRad: 0.52, Symmetric: w.Symmetric,
+				})
+			case hasFlap:
+				out = append(out, model.ControlSurfaceSpec{
+					ID: parentID + "_flap", ParentID: parentID, Type: "flap",
+					Slot: model.SlotFlap, EtaIn: 0.08, EtaOut: 0.55,
+					HingeFracIn: 0.75, HingeFracOut: 0.75,
+					MinDeflRad: 0.0, MaxDeflRad: 0.70, Symmetric: w.Symmetric,
+				})
+			}
+		}
+		if r.LeadingEdge {
+			out = append(out, model.ControlSurfaceSpec{
+				ID: parentID + "_slat", ParentID: parentID, Type: "slat",
+				Slot: model.SlotSlat, EtaIn: 0.12, EtaOut: 0.92,
+				HingeFracIn: 0.18, HingeFracOut: 0.18,
+				MinDeflRad: 0.0, MaxDeflRad: 0.45, Symmetric: w.Symmetric,
+			})
+		}
+	}
+	return out
+}
+
 // ConvertVLMMesh converts pkg/geom/mesh.VLMMesh into pkg/aero.VLMMesh with ControlSlot tagging.
 func ConvertVLMMesh(m *model.AircraftModel, gm *mesh.VLMMesh) *aero.VLMMesh {
 	if m == nil || gm == nil {
@@ -279,9 +374,10 @@ func ConvertVLMMesh(m *model.AircraftModel, gm *mesh.VLMMesh) *aero.VLMMesh {
 		Ref:    m.Ref,
 		Panels: make([]aero.VLMPanel, len(gm.Panels)),
 	}
+	effCtrls := EffectiveControls(m)
 	// Map ControlSurfaceID -> ControlSurfaceSpec
-	ctrlByID := make(map[string]model.ControlSurfaceSpec, len(m.Geometry.Controls))
-	for _, c := range m.Geometry.Controls {
+	ctrlByID := make(map[string]model.ControlSurfaceSpec, len(effCtrls))
+	for _, c := range effCtrls {
 		ctrlByID[c.ID] = c
 	}
 
@@ -375,7 +471,7 @@ func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow Flow
 		NChord:      4,
 		NSpanPerSeg: 8,
 		CosineChord: true,
-		Controls:    m.Geometry.Controls,
+		Controls:    EffectiveControls(m),
 	})
 	aeroVLM := ConvertVLMMesh(m, gmVLM)
 	l2Sol, err := l2.Solve(ctx, aeroVLM, l2.Config{
@@ -527,7 +623,7 @@ func BuildAircraftAeroDB(ctx context.Context, m *model.AircraftModel, altitudeM 
 		NChord:      3,
 		NSpanPerSeg: 6,
 		CosineChord: true,
-		Controls:    m.Geometry.Controls,
+		Controls:    EffectiveControls(m),
 	})
 	aeroVLM := ConvertVLMMesh(m, gmVLM)
 

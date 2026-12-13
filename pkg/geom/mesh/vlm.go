@@ -188,7 +188,15 @@ func BuildVLMMesh(wings []*component.EvaluatedWing, cfg VLMConfig) *VLMMesh {
 						var ctrlID string
 						var hingeLine [2]math3d.Vec3
 						for _, ctrl := range wingControls {
-							if !ctrl.Symmetric && sideSign < 0 {
+							if ctrl.Slot == model.SlotLeftElevon {
+								if sideSign > 0 {
+									continue
+								}
+							} else if ctrl.Slot == model.SlotRightElevon {
+								if sideSign < 0 {
+									continue
+								}
+							} else if !ctrl.Symmetric && sideSign < 0 {
 								continue
 							}
 							if etaMid < ctrl.EtaIn-1e-6 || etaMid > ctrl.EtaOut+1e-6 {
