@@ -339,6 +339,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 
 	layoutCache := map[string]*dock.WorkspaceLayout{
 		"cad_viewport_only": dock.DefaultLayout("cad_viewport_only"),
+		"render_studio": {
+			Mode: "render_studio",
+			Root: &dock.Node{ID: "studio", Tabs: []dock.PanelID{"render_studio"}},
+		},
 		"aero":              dock.DefaultLayout("aero"),
 		"prop":              dock.DefaultLayout("prop"),
 		"struct_only":       dock.DefaultLayout("struct_only"),
@@ -362,6 +366,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	// Responsive vertical-stack layouts for narrow tiled center panes (< 680dp)
 	narrowLayoutCache := map[string]*dock.WorkspaceLayout{
 		"cad_viewport_only": dock.DefaultLayout("cad_viewport_only"),
+		"render_studio": {
+			Mode: "render_studio",
+			Root: &dock.Node{ID: "studio", Tabs: []dock.PanelID{"render_studio"}},
+		},
 		"aero": {
 			Mode: "aero_narrow",
 			Root: &dock.Node{

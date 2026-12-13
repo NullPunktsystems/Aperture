@@ -39,6 +39,10 @@ func newTestShell(t *testing.T) *ideShell {
 	reg := panels.NewRegistry(ctrl)
 	layoutCache := map[string]*dock.WorkspaceLayout{
 		"cad_viewport_only": dock.DefaultLayout("cad_viewport_only"),
+		"render_studio": {
+			Mode: "render_studio",
+			Root: &dock.Node{ID: "studio", Tabs: []dock.PanelID{"render_studio"}},
+		},
 		"aero":              dock.DefaultLayout("aero"),
 		"prop":              dock.DefaultLayout("prop"),
 		"struct_only":       dock.DefaultLayout("struct_only"),
@@ -121,10 +125,10 @@ func TestCleanFourTabLayoutAndBuiltinPlugins(t *testing.T) {
 		}
 	}
 	vis := schema.VisibleWorkspaces(s.appManifest.Workspaces, mgr.IsEnabled)
-	if len(vis) != 4 {
-		t.Fatalf("default visible workspaces = %d, want 4 (Design | Simulate | Flight | Release)", len(vis))
+	if len(vis) != 5 {
+		t.Fatalf("default visible workspaces = %d, want 5 (Design | Studio | Simulate | Flight | Release)", len(vis))
 	}
-	if vis[0].Label != "Design" || vis[1].Label != "Simulate" || vis[2].Label != "Flight" || vis[3].Label != "Release" {
+	if vis[0].Label != "Design" || vis[1].Label != "Studio" || vis[2].Label != "Simulate" || vis[3].Label != "Flight" || vis[4].Label != "Release" {
 		t.Fatalf("unexpected default tab labels: %+v", vis)
 	}
 
@@ -140,22 +144,22 @@ func TestCleanFourTabLayoutAndBuiltinPlugins(t *testing.T) {
 		t.Fatalf("Enable(observables-suite): %v", err)
 	}
 	visObs := schema.VisibleWorkspaces(s.appManifest.Workspaces, mgr.IsEnabled)
-	if len(visObs) != 4 || len(visObs[1].SubTabs) != 4 || visObs[1].SubTabs[3].Label != "Observables" {
-		t.Fatalf("expected Simulate to reveal Observables sub-tab, got %+v", visObs[1].SubTabs)
+	if len(visObs) != 5 || len(visObs[2].SubTabs) != 4 || visObs[2].SubTabs[3].Label != "Observables" {
+		t.Fatalf("expected Simulate to reveal Observables sub-tab, got %+v", visObs[2].SubTabs)
 	}
 	s.setDocTabByID("observables")
 	saveShellPNG(t, s, 1440, 900, "/tmp/dc7_aperture_observables_enabled_dark.png")
 
 	// 3. Backward-compatibility check on all legacy tab IDs (auto-enables opt-in built-ins).
-	for _, legacyID := range []string{"3d", "aero", "prop", "struct", "stealth", "observables", "flight", "fly", "optimize", "blueprints", "plm"} {
+	for _, legacyID := range []string{"3d", "studio", "aero", "prop", "struct", "stealth", "observables", "flight", "fly", "optimize", "blueprints", "plm"} {
 		s.setDocTabByID(legacyID)
 	}
 	if !mgr.IsEnabled("evo-mdao-studio") || !mgr.IsEnabled("plm-compliance") {
 		t.Fatalf("expected legacy setDocTabByID(optimize/plm) to auto-enable built-in plugins")
 	}
 	visAll := schema.VisibleWorkspaces(s.appManifest.Workspaces, mgr.IsEnabled)
-	if len(visAll) != 5 {
-		t.Fatalf("expected all 5 top workspaces visible after enabling evo-mdao-studio, got %d", len(visAll))
+	if len(visAll) != 6 {
+		t.Fatalf("expected all 6 top workspaces visible after enabling evo-mdao-studio, got %d", len(visAll))
 	}
 }
 

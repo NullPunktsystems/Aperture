@@ -30,8 +30,8 @@ func TestEmbeddedManifestValidationAndSections(t *testing.T) {
 		t.Errorf("DefaultWorkspaceMode = %q, want standard", m.DefaultWorkspaceMode)
 	}
 
-	// Verify all 5 primary workspaces exist in exact order (4 default + 1 opt-in).
-	wantWS := []string{"design", "simulate", "flight", "optimize", "release"}
+	// Verify all 6 primary workspaces exist in exact order (5 default + 1 opt-in).
+	wantWS := []string{"design", "studio", "simulate", "flight", "optimize", "release"}
 	if len(m.Workspaces) != len(wantWS) {
 		t.Fatalf("len(Workspaces) = %d, want %d", len(m.Workspaces), len(wantWS))
 	}
@@ -40,17 +40,17 @@ func TestEmbeddedManifestValidationAndSections(t *testing.T) {
 			t.Errorf("Workspaces[%d].ID = %q, want %q", i, m.Workspaces[i].ID, id)
 		}
 	}
-	// Verify VisibleWorkspaces shows only the 4 clean default tabs when opt-in built-ins are off.
+	// Verify VisibleWorkspaces shows only the 5 clean default tabs when opt-in built-ins are off.
 	defVis := schema.VisibleWorkspaces(m.Workspaces, func(string) bool { return false })
-	if len(defVis) != 4 || defVis[0].ID != "design" || defVis[1].ID != "simulate" || defVis[2].ID != "flight" || defVis[3].ID != "release" {
-		t.Fatalf("default VisibleWorkspaces = %+v, want [design simulate flight release]", defVis)
+	if len(defVis) != 5 || defVis[0].ID != "design" || defVis[1].ID != "studio" || defVis[2].ID != "simulate" || defVis[3].ID != "flight" || defVis[4].ID != "release" {
+		t.Fatalf("default VisibleWorkspaces = %+v, want [design studio simulate flight release]", defVis)
 	}
-	if len(defVis[1].SubTabs) != 3 {
-		t.Errorf("default Simulate sub_tabs = %d, want 3 (aero, prop, struct)", len(defVis[1].SubTabs))
+	if len(defVis[2].SubTabs) != 3 {
+		t.Errorf("default Simulate sub_tabs = %d, want 3 (aero, prop, struct)", len(defVis[2].SubTabs))
 	}
 	allVis := schema.VisibleWorkspaces(m.Workspaces, func(string) bool { return true })
-	if len(allVis) != 5 || len(allVis[1].SubTabs) != 4 || len(allVis[4].SubTabs) != 2 {
-		t.Fatalf("all-enabled VisibleWorkspaces unexpected: len=%d simSub=%d relSub=%d", len(allVis), len(allVis[1].SubTabs), len(allVis[4].SubTabs))
+	if len(allVis) != 6 || len(allVis[2].SubTabs) != 4 || len(allVis[5].SubTabs) != 2 {
+		t.Fatalf("all-enabled VisibleWorkspaces unexpected: len=%d simSub=%d relSub=%d", len(allVis), len(allVis[2].SubTabs), len(allVis[5].SubTabs))
 	}
 
 	// Verify all 10 tool rail items and shared gongjang-core icon registry hits.

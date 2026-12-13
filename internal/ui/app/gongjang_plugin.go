@@ -69,7 +69,7 @@ func (p *AperturePlugin) RegisterExtensions(reg *ext.Registry) error {
 		&apertureMenuExt{
 			id:       "aperture.menu.toggle_shading",
 			menu:     "View",
-			label:    "Cycle Viewport Shading (SHADED | EDGES | WIRE)",
+			label:    "Cycle Viewport Shading (EDGES | SHADED | WIRE)",
 			shortcut: "Z",
 			fn: func(_ context.Context) error {
 				if p.Ctrl == nil {

@@ -516,7 +516,7 @@ func NewControllerWithOptions(onInvalidate func(), opts ControllerOptions) (*Con
 		Mode:            ModeCAD,
 		Camera:          camera.DefaultIso(),
 		Shading:         swrast.ShadingMatte,
-		ViewportShading: gpuvk.ShadingPBR,
+		ViewportShading: gpuvk.ShadingCADWithEdges,
 		Colormap:        "coolwarm",
 		SliceX:          6.0,
 		ShowMachCone:    false,

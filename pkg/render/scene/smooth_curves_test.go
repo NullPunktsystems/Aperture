@@ -239,7 +239,7 @@ func TestSmoothAxialLoftingAndResolution(t *testing.T) {
 		}
 
 		// Verify forward bulkhead (X=2.05) and aft bulkhead (X=4.5) have centerline vertices,
-		// and verify closed nose (X=0.0) and closed aft (X=10.0) endcaps emit triangle fans.
+		// and verify closed nose (X=0.0) and closed aft (X=10.0) endcaps emit ear-clipped caps.
 		var foundFwdBH, foundAftBH bool
 		var noseCapTris, aftCapTris int
 		for tri := 0; tri < mb.TriangleCount(); tri++ {
@@ -256,22 +256,22 @@ func TestSmoothAxialLoftingAndResolution(t *testing.T) {
 				if math.Abs(x0-4.5) < 1e-3 {
 					foundAftBH = true
 				}
-				if math.Abs(x0) < 1e-3 && math.Abs(x1) < 1e-3 && math.Abs(x2) < 1e-3 {
-					noseCapTris++
-				}
-				if math.Abs(x0-10.0) < 1e-3 && math.Abs(x1-10.0) < 1e-3 && math.Abs(x2-10.0) < 1e-3 {
-					aftCapTris++
-				}
+			}
+			if math.Abs(x0) < 1e-3 && math.Abs(x1) < 1e-3 && math.Abs(x2) < 1e-3 {
+				noseCapTris++
+			}
+			if math.Abs(x0-10.0) < 1e-3 && math.Abs(x1-10.0) < 1e-3 && math.Abs(x2-10.0) < 1e-3 {
+				aftCapTris++
 			}
 		}
 		if !foundFwdBH || !foundAftBH {
 			t.Fatalf("missing cockpit bulkhead center vertices: fwd=%v aft=%v", foundFwdBH, foundAftBH)
 		}
-		if noseCapTris < fuselageClosedSegs {
-			t.Fatalf("missing closed nose endcap triangles: got %d, want >= %d", noseCapTris, fuselageClosedSegs)
+		if noseCapTris < fuselageClosedSegs-2 {
+			t.Fatalf("missing closed nose endcap triangles: got %d, want >= %d", noseCapTris, fuselageClosedSegs-2)
 		}
-		if aftCapTris < fuselageClosedSegs {
-			t.Fatalf("missing closed aft endcap triangles: got %d, want >= %d", aftCapTris, fuselageClosedSegs)
+		if aftCapTris < fuselageClosedSegs-2 {
+			t.Fatalf("missing closed aft endcap triangles: got %d, want >= %d", aftCapTris, fuselageClosedSegs-2)
 		}
 	})
 

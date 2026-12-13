@@ -52,6 +52,7 @@ func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 	defSchema, _ := schema.LoadDefault()
 	return map[dock.PanelID]dock.Panel{
 		"viewport":           newViewportPanel(ctrl),
+		"render_studio":      NewRenderStudioPanel(ctrl),
 		"component_tree":     &ComponentTreePanel{ctrl: ctrl},
 		"property_inspector": &PropertyInspectorPanel{ctrl: ctrl},
 		"ide_explorer":       NewIDEExplorerPanel(ctrl, defSchema),
@@ -189,7 +190,6 @@ type ViewportPanel struct {
 	hudFit          widget.Clickable
 	hudCp           widget.Clickable
 	hudRCS          widget.Clickable
-	hudLiveRT       widget.Clickable
 	focusUnfocus    widget.Clickable
 	measureClear    widget.Clickable
 	measureClose    widget.Clickable

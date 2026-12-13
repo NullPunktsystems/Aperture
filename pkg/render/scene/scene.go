@@ -40,8 +40,9 @@ const (
 )
 
 const (
-	PanelFlagControlSurface = gjscene.PanelFlagControlSurface
-	PanelFlagHingeGroove    = gjscene.PanelFlagHingeGroove
+	PanelFlagControlSurface  = gjscene.PanelFlagControlSurface
+	PanelFlagHingeGroove     = gjscene.PanelFlagHingeGroove
+	PanelFlagCockpitInterior = gjscene.PanelFlagCockpitInterior
 )
 
 const (

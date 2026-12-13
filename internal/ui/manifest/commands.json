@@ -10,6 +10,7 @@
   { "id": "new_blank", "category": "PRESET", "title": "New Blank Aircraft", "shortcut": "Ctrl+N", "keywords": ["new", "empty", "blank", "start"] },
 
   { "id": "view_3d", "category": "WORKSPACE", "title": "Switch to 3D CAD Viewport", "shortcut": "Ctrl+1", "keywords": ["3d", "cad", "model", "viewport"] },
+  { "id": "view_studio", "category": "WORKSPACE", "title": "Workspace: Render Studio (PBR / Live RT)", "keywords": ["studio", "render", "pbr", "raytrace", "pathtrace", "cycles", "livery"] },
   { "id": "ws_cockpit_live", "category": "WORKSPACE", "title": "3D + Cockpit Live", "keywords": ["cockpit", "live", "systems", "avionics", "flight"] },
   { "id": "view_quad", "category": "VIEW", "title": "Quad CAD (4-View Orthographic + Iso)", "keywords": ["quad", "4-view", "ortho", "split"] },
   { "id": "tool_fly", "category": "VIEW", "title": "Flight HUD (Live 6-DOF Test-Flight)", "keywords": ["fly", "hud", "test", "flight", "6dof"] },

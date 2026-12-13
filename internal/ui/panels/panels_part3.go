@@ -105,25 +105,24 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	rgtx := gtx
 	rgtx.Constraints.Min = image.Point{}
 	rgtx.Constraints.Max = image.Pt(max(120, physW-8), stripH)
-	isShaded := c.Shading == swrast.ShadingMatte && c.ViewportShading == gpuvk.ShadingPBR
-	isEdges := c.Shading == swrast.ShadingMatte && c.ViewportShading == gpuvk.ShadingPBRWithEdges
+	isEdges := c.Shading == swrast.ShadingMatte && c.ViewportShading == gpuvk.ShadingCADWithEdges
+	isShaded := c.Shading == swrast.ShadingMatte && c.ViewportShading == gpuvk.ShadingCAD
 	isWire := c.Shading == swrast.ShadingWireframeHLR || (c.Shading == swrast.ShadingMatte && c.ViewportShading == gpuvk.ShadingWireframe)
 	isXRay := c.Shading == swrast.ShadingXRay
-	isLiveRT := c.Shading == swrast.ShadingPathTrace
 	rightChildren := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return dockedShadingSegmented(gtx, th, stripH,
-				[3]*widget.Clickable{&p.hudShaded, &p.hudEdges, &p.hudWire},
-				[3]string{"SHADED", "EDGES", "WIRE"},
-				[3]bool{isShaded, isEdges, isWire},
+				[3]*widget.Clickable{&p.hudEdges, &p.hudShaded, &p.hudWire},
+				[3]string{"EDGES", "SHADED", "WIRE"},
+				[3]bool{isEdges, isShaded, isWire},
 				func(idx int) {
 					c.ShowRCSOverlay = false
 					switch idx {
 					case 0:
-						c.ViewportShading = gpuvk.ShadingPBR
+						c.ViewportShading = gpuvk.ShadingCADWithEdges
 						c.Shading = swrast.ShadingMatte
 					case 1:
-						c.ViewportShading = gpuvk.ShadingPBRWithEdges
+						c.ViewportShading = gpuvk.ShadingCAD
 						c.Shading = swrast.ShadingMatte
 					case 2:
 						c.ViewportShading = gpuvk.ShadingWireframe
@@ -159,24 +158,6 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 				}
 			})
 		}),
-	}
-	if isLiveRT || c.IsExpertWorkspace() {
-		rightChildren = append(rightChildren,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return dockedToolSep(gtx, th, stripH)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return dockedToolButton(gtx, th, &p.hudLiveRT, "Live RT", isLiveRT, stripH, func() {
-					c.ShowRCSOverlay = false
-					if isLiveRT {
-						c.Shading = swrast.ShadingMatte
-					} else {
-						c.Shading = swrast.ShadingPathTrace
-					}
-					c.RebuildScene()
-				})
-			}),
-		)
 	}
 	rightDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx, rightChildren...)
 	rightCall := rightMacro.Stop()

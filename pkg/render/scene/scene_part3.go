@@ -1,10 +1,12 @@
 package scene
 
 import (
-	"github.com/NullPunktsystems/Aperture/pkg/model"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"math"
 	"strings"
+
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
 func appendMixedOpenClosedFuselage(
@@ -25,13 +27,19 @@ func appendMixedOpenClosedFuselage(
 		}
 		return 180.0, 360.0
 	}
+	appendCockpitQuad := func(a, b, c, d math3d.Vec3) {
+		pid := *panelID | gjscene.PanelFlagCockpitInterior
+		appendTri(mb, a, b, c, compID, pid)
+		appendTri(mb, a, c, d, compID, pid)
+		*panelID++
+	}
 	appendBulkhead := func(s model.FuselageSection, inner []math3d.Vec3, faceAft bool) {
 		center := math3d.Vec3{
 			X: f.OriginCAD.X + s.StationX,
 			Y: f.OriginCAD.Y,
 			Z: f.OriginCAD.Z + s.CenterZ,
 		}
-		pid := *panelID
+		pid := *panelID | gjscene.PanelFlagCockpitInterior
 		for k := 0; k < nArc; k++ {
 			if faceAft {
 				appendTri(mb, center, inner[k], inner[k+1], compID, pid)
@@ -111,7 +119,7 @@ func appendMixedOpenClosedFuselage(
 			Y: f.OriginCAD.Y,
 			Z: f.OriginCAD.Z + s.CenterZ,
 		}
-		pid := *panelID
+		pid := *panelID | gjscene.PanelFlagCockpitInterior
 		for k := 0; k < nArc; k++ {
 			if faceAft {
 				appendTri(mb, bulkheadCenter, sillIn[k], sillIn[k+1], compID, pid)
@@ -251,8 +259,8 @@ func appendMixedOpenClosedFuselage(
 				for k := 0; k < nArc; k++ {
 					// Outer skin (outward CCW)
 					appendQuad(mb, prevOut[k], prevOut[k+1], curOut[k+1], curOut[k], compID, panelID)
-					// Inner cockpit wall (inward CCW)
-					appendQuad(mb, prevIn[k+1], prevIn[k], curIn[k], curIn[k+1], compID, panelID)
+					// Inner cockpit wall (inward CCW, tagged as cockpit interior)
+					appendCockpitQuad(prevIn[k+1], prevIn[k], curIn[k], curIn[k+1])
 				}
 				// Longitudinal cockpit coaming rim caps + subtle inward trim flanges sealed to inner wall
 				appendQuad(mb, prevIn[0], prevOut[0], curOut[0], curIn[0], compID, panelID)
@@ -268,7 +276,7 @@ func appendMixedOpenClosedFuselage(
 
 				// Recessed inner cockpit tub floor spanning lower quarter points
 				if kR > kL {
-					appendQuad(mb, prevIn[kL], curIn[kL], curIn[kR], prevIn[kR], compID, panelID)
+					appendCockpitQuad(prevIn[kL], curIn[kL], curIn[kR], prevIn[kR])
 				}
 				prevOut, prevIn = curOut, curIn
 				pLFlange, pLRet = cLFlange, cLRet
@@ -330,7 +338,9 @@ func fuselageHasContour(f model.FuselageSpec) bool {
 }
 
 // appendClosedCap closes a closed fuselage nose (-X) or aft (+X) station ring
-// with an outward-CCW triangle fan to the section centerline.
+// using deterministic 2D ear-clipping triangulation so arbitrary convex or
+// concave cross-sections (V-notches, U-channels, twin lobes) cap cleanly with
+// outward-facing normals and zero overlapping/inverted triangles.
 func appendClosedCap(
 	mb *MeshBuffer,
 	f model.FuselageSpec,
@@ -344,11 +354,6 @@ func appendClosedCap(
 		return
 	}
 	x := f.OriginCAD.X + s.StationX
-	center := math3d.Vec3{
-		X: x,
-		Y: f.OriginCAD.Y,
-		Z: f.OriginCAD.Z + s.CenterZ,
-	}
 	yz := evalClosedSectionYZ(s, nSeg, fuselageHasContour(f))
 	ring := make([]math3d.Vec3, nSeg)
 	for k := 0; k < nSeg; k++ {
@@ -358,13 +363,16 @@ func appendClosedCap(
 			Z: f.OriginCAD.Z + s.CenterZ + yz[k][1],
 		}
 	}
+	tris := triangulatePolygonYZ(yz)
+	if len(tris) == 0 {
+		return
+	}
 	pid := *panelID
-	for k := 0; k < nSeg; k++ {
-		kn := (k + 1) % nSeg
+	for _, t := range tris {
 		if isAft {
-			appendTri(mb, center, ring[k], ring[kn], compID, pid)
+			appendTri(mb, ring[t[0]], ring[t[1]], ring[t[2]], compID, pid)
 		} else {
-			appendTri(mb, center, ring[kn], ring[k], compID, pid)
+			appendTri(mb, ring[t[0]], ring[t[2]], ring[t[1]], compID, pid)
 		}
 	}
 	*panelID++

@@ -33,6 +33,8 @@ func (s *ideShell) setDocTabByID(id string) {
 	switch normID {
 	case "3d", "model":
 		normID = "design"
+	case "render_studio":
+		normID = "studio"
 	case "fly":
 		normID = "flight"
 	case "blueprint":
@@ -151,6 +153,8 @@ func (s *ideShell) isCommandChecked(cmdID string) bool {
 		return s.ctrl.ActiveRefID == "ref4_hale"
 	case "view_3d":
 		return s.ctrl.ActiveDocTab == 0
+	case "view_studio":
+		return s.ctrl.ActiveDocTab == 1
 	case "view_aero":
 		return s.ctrl.ActiveDocTab == 1
 	case "view_prop":
@@ -421,6 +425,8 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.ctrl.AddCanopyPrimitive()
 	case "view_3d":
 		s.setDocTabByID("3d")
+	case "view_studio":
+		s.setDocTabByID("studio")
 	case "view_aero":
 		s.setDocTabByID("aero")
 	case "view_prop":

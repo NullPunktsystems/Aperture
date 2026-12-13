@@ -11,6 +11,17 @@
     "show_bottom_drawer": true
   },
   {
+    "id": "studio",
+    "label": "Studio",
+    "command_id": "view_studio",
+    "is_canvas": false,
+    "show_tool_rail": false,
+    "show_split_switcher": false,
+    "show_explorer": false,
+    "show_inspector": true,
+    "show_bottom_drawer": false
+  },
+  {
     "id": "simulate",
     "label": "Simulate",
     "command_id": "view_aero",

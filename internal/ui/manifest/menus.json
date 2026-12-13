@@ -106,6 +106,7 @@
     "label": "Tools",
     "items": [
       { "label": "3D CAD Viewport", "command_id": "view_3d" },
+      { "label": "Render Studio (PBR / Live RT)", "command_id": "view_studio" },
       { "label": "Engineering Blueprints & DFM", "command_id": "view_blueprint" },
       { "label": "Requirements & PLM Governance", "command_id": "view_plm" },
       { "divider": true },

@@ -80,6 +80,20 @@
     ]
   },
   {
+    "id": "view_studio",
+    "category": "WORKSPACE",
+    "title": "Workspace: Render Studio (PBR / Live RT)",
+    "keywords": [
+      "studio",
+      "render",
+      "pbr",
+      "raytrace",
+      "pathtrace",
+      "cycles",
+      "livery"
+    ]
+  },
+  {
     "id": "ws_cockpit_live",
     "category": "WORKSPACE",
     "title": "3D + Cockpit Live",
