@@ -43,6 +43,9 @@ const (
 	PanelFlagControlSurface  = gjscene.PanelFlagControlSurface
 	PanelFlagHingeGroove     = gjscene.PanelFlagHingeGroove
 	PanelFlagCockpitInterior = gjscene.PanelFlagCockpitInterior
+	PanelSubSurfaceShift     = gjscene.PanelSubSurfaceShift
+	PanelSubSurfaceMask      = gjscene.PanelSubSurfaceMask
+	PanelFlagSubSelected     = gjscene.PanelFlagSubSelected
 )
 
 const (
@@ -183,12 +186,13 @@ func BuildComponentNames(m *model.AircraftModel) map[uint32]string {
 // deflection angles (in degrees) applied to physically separated 3D wing/tail
 // control surfaces during mesh construction.
 type ControlDeflections struct {
-	FlapDeg       float64 // +deg = trailing-edge DOWN (-Z)
-	SlatDeg       float64 // +deg = leading-edge droop DOWN (-Z)
-	AileronDeg    float64 // +deg = Roll RIGHT (right TE UP +Z, left TE DOWN -Z)
-	ElevatorDeg   float64 // +deg = Pitch UP (aft hstab TE UP +Z, canard TE DOWN -Z)
-	RudderDeg     float64 // +deg = Yaw RIGHT (vstab / twin vtail TE RIGHT +Y)
-	SpeedbrakeDeg float64 // +deg = speedbrake UP
+	FlapDeg           float64 // +deg = trailing-edge DOWN (-Z)
+	SlatDeg           float64 // +deg = leading-edge droop DOWN (-Z)
+	AileronDeg        float64 // +deg = Roll RIGHT (right TE UP +Z, left TE DOWN -Z)
+	ElevatorDeg       float64 // +deg = Pitch UP (aft hstab TE UP +Z, canard TE DOWN -Z)
+	RudderDeg         float64 // +deg = Yaw RIGHT (vstab / twin vtail TE RIGHT +Y)
+	SpeedbrakeDeg     float64 // +deg = speedbrake UP
+	SelectedControlID string  // Optional ID of the currently selected control surface
 }
 
 // BuildAircraftPreviewMesh constructs a clean, watertight 3D CAD preview mesh

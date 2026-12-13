@@ -3,6 +3,7 @@ package scene
 import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 	"math"
 	"strings"
 )
@@ -80,6 +81,8 @@ const (
 )
 
 type wingControlSurfaceSpec struct {
+	id         string
+	selected   bool
 	kind       controlSurfaceKind
 	sStart     float64
 	sEnd       float64
@@ -87,6 +90,25 @@ type wingControlSurfaceSpec struct {
 	uHinge     float64
 	deflectDeg float64 // +deg: TE down (-N) or LE droop down (-N)
 	hingeFracs []float64
+}
+
+func controlSurfacePanelFlags(cs resolvedControlSurface) uint32 {
+	var code uint32
+	switch cs.kind {
+	case ctrlFlap:
+		code = 1
+	case ctrlAileron:
+		code = 2
+	case ctrlElevon, ctrlElevator, ctrlRudder, ctrlRuddervator, ctrlCanard:
+		code = 3
+	case ctrlSlat:
+		code = 4
+	}
+	flags := PanelFlagControlSurface | (code << gjscene.PanelSubSurfaceShift)
+	if cs.selected {
+		flags |= gjscene.PanelFlagSubSelected
+	}
+	return flags
 }
 
 type resolvedControlSurface struct {
@@ -279,6 +301,7 @@ func wingControlSurfaceSpecsFromModel(w model.WingSpec, controls []model.Control
 			hinges = []float64{s0 + 0.25*span, s0 + 0.75*span}
 		}
 		specs = append(specs, wingControlSurfaceSpec{
+			id:         c.ID,
 			kind:       kind,
 			sStart:     s0,
 			sEnd:       s1,
@@ -671,35 +694,36 @@ func appendControlSurfaceBody(
 		return uPts, lPts
 	}
 
+	ctrlFlags := controlSurfacePanelFlags(cs)
 	prevU, prevL := evalSection(sStops[0])
 	// Close inboard end-cap (facing inboard).
-	appendAirfoilCap(mb, prevU, prevL, false, sign, compID, panelID, PanelFlagControlSurface)
+	appendAirfoilCap(mb, prevU, prevL, false, sign, compID, panelID, ctrlFlags)
 
 	for si := 1; si < len(sStops); si++ {
 		curU, curL := evalSection(sStops[si])
 		nPts := len(curU)
 		for j := 0; j < nPts-1; j++ {
 			if sign > 0 {
-				appendQuadTagged(mb, prevU[j], prevU[j+1], curU[j+1], curU[j], compID, panelID, PanelFlagControlSurface)
-				appendQuadTagged(mb, curL[j], curL[j+1], prevL[j+1], prevL[j], compID, panelID, PanelFlagControlSurface)
+				appendQuadTagged(mb, prevU[j], prevU[j+1], curU[j+1], curU[j], compID, panelID, ctrlFlags)
+				appendQuadTagged(mb, curL[j], curL[j+1], prevL[j+1], prevL[j], compID, panelID, ctrlFlags)
 			} else {
-				appendQuadTagged(mb, curU[j], curU[j+1], prevU[j+1], prevU[j], compID, panelID, PanelFlagControlSurface)
-				appendQuadTagged(mb, prevL[j], prevL[j+1], curL[j+1], curL[j], compID, panelID, PanelFlagControlSurface)
+				appendQuadTagged(mb, curU[j], curU[j+1], prevU[j+1], prevU[j], compID, panelID, ctrlFlags)
+				appendQuadTagged(mb, prevL[j], prevL[j+1], curL[j+1], curL[j], compID, panelID, ctrlFlags)
 			}
 		}
 		// For LE slat, close the aft cove wall facing +X into the open slat air gap.
 		if cs.isLE {
 			last := nPts - 1
 			if sign > 0 {
-				appendQuadTagged(mb, prevU[last], prevL[last], curL[last], curU[last], compID, panelID, PanelFlagControlSurface)
+				appendQuadTagged(mb, prevU[last], prevL[last], curL[last], curU[last], compID, panelID, ctrlFlags)
 			} else {
-				appendQuadTagged(mb, curU[last], curL[last], prevL[last], prevU[last], compID, panelID, PanelFlagControlSurface)
+				appendQuadTagged(mb, curU[last], curL[last], prevL[last], prevU[last], compID, panelID, ctrlFlags)
 			}
 		}
 		prevU, prevL = curU, curL
 	}
 	// Close outboard end-cap (facing outboard).
-	appendAirfoilCap(mb, prevU, prevL, true, sign, compID, panelID, PanelFlagControlSurface)
+	appendAirfoilCap(mb, prevU, prevL, true, sign, compID, panelID, ctrlFlags)
 }
 
 // appendFlapTrackFairing emits a sleek 3D teardrop actuator canoe fairing on the
@@ -709,6 +733,7 @@ func appendFlapTrackFairing(
 	xRoot, yRoot, zRoot, chord, ny, nz, sign float64,
 	compID uint32,
 	panelID *uint32,
+	flags uint32,
 ) {
 	fairLen := math.Max(0.28, math.Min(0.85, chord*0.26))
 	halfW := math.Max(0.018, math.Min(0.055, chord*0.014))
@@ -755,9 +780,9 @@ func appendFlapTrackFairing(
 		for k := 0; k < nCirc; k++ {
 			kn := (k + 1) % nCirc
 			if sign > 0 {
-				appendQuadTagged(mb, r0[k], r1[k], r1[kn], r0[kn], compID, panelID, PanelFlagControlSurface)
+				appendQuadTagged(mb, r0[k], r1[k], r1[kn], r0[kn], compID, panelID, flags)
 			} else {
-				appendQuadTagged(mb, r0[kn], r1[kn], r1[k], r0[k], compID, panelID, PanelFlagControlSurface)
+				appendQuadTagged(mb, r0[kn], r1[kn], r1[k], r0[k], compID, panelID, flags)
 			}
 		}
 	}
@@ -771,6 +796,7 @@ func appendActuatorBlisterFairing(
 	xRoot, yRoot, zRoot, chord, ny, nz, surfOffset, outSign, halfW, height float64,
 	compID uint32,
 	panelID *uint32,
+	flags uint32,
 ) {
 	// Unit outward surface normal uOut = outSign * (0, ny, nz).
 	// Right-handed basis: uAx=(1,0,0), uSpan = uOut x uAx = (0, outZ, -outY), so uAx x uSpan = +uOut.
@@ -811,7 +837,7 @@ func appendActuatorBlisterFairing(
 		r0, r1 := rings[a], rings[a+1]
 		for k := 0; k < nDome; k++ {
 			// (+uAx) x (+uSpan) = +uOut (always strictly outward CCW on both port and starboard).
-			appendQuadTagged(mb, r0[k], r1[k], r1[k+1], r0[k+1], compID, panelID, PanelFlagControlSurface)
+			appendQuadTagged(mb, r0[k], r1[k], r1[k+1], r0[k+1], compID, panelID, flags)
 		}
 	}
 }

@@ -334,6 +334,7 @@ func (c *Controller) RebuildScene() {
 		syncedHarness = &cp
 	}
 	syncedBoardPos := c.SyncedBoard.PositionCAD
+	selectedControlID := c.SelectedControlID
 	c.mu.RUnlock()
 
 	skipComps, skipHW := c.HiddenCompAndHardwareSets(cur, hwLayout)
@@ -341,15 +342,18 @@ func (c *Controller) RebuildScene() {
 	var meshBuf *scene.MeshBuffer
 	if liveFlyActive || math.Abs(flapDeg) > 0.05 || math.Abs(aileronDeg) > 0.05 || math.Abs(elevatorDeg) > 0.05 || math.Abs(rudderDeg) > 0.05 {
 		meshBuf = scene.BuildAircraftPreviewMeshWithSkip(cur, scene.ControlDeflections{
-			FlapDeg:       flapDeg,
-			SlatDeg:       slatDeg,
-			AileronDeg:    aileronDeg,
-			ElevatorDeg:   elevatorDeg,
-			RudderDeg:     rudderDeg,
-			SpeedbrakeDeg: speedbrakeDeg,
+			FlapDeg:           flapDeg,
+			SlatDeg:           slatDeg,
+			AileronDeg:        aileronDeg,
+			ElevatorDeg:       elevatorDeg,
+			RudderDeg:         rudderDeg,
+			SpeedbrakeDeg:     speedbrakeDeg,
+			SelectedControlID: selectedControlID,
 		}, skipComps)
 	} else {
-		meshBuf = scene.BuildAircraftPreviewMeshWithSkip(cur, scene.ControlDeflections{}, skipComps)
+		meshBuf = scene.BuildAircraftPreviewMeshWithSkip(cur, scene.ControlDeflections{
+			SelectedControlID: selectedControlID,
+		}, skipComps)
 	}
 
 	var overlay *scene.AeroOverlay

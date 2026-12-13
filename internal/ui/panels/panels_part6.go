@@ -770,33 +770,39 @@ func unprojectScreenToPlaneZ(cam camera.State, pos f32.Point, w, h int, planeZ f
 	return rayOrigin.Add(rayDir.Scale(t)), true
 }
 
-func (p *ViewportPanel) tryBeginWingNodeDrag(pos f32.Point, physW, physH int) bool {
-	handles := p.selectedWingNodeHandles()
-	bestIdx := -1
-	bestDist := float32(18.0)
-	for i, h := range handles {
-		sp, ok := projectWorldToScreen(p.ctrl.Camera, h.pos3D, physW, physH)
-		if !ok {
-			continue
-		}
-		d := float32(math.Hypot(float64(sp.X-pos.X), float64(sp.Y-pos.Y)))
-		if d < bestDist {
-			bestDist = d
-			bestIdx = i
-		}
+func wingLocalAxes(rotDeg math3d.Vec3) (localX, localY, localZ math3d.Vec3) {
+	if rotDeg.X == 0 && rotDeg.Y == 0 && rotDeg.Z == 0 {
+		return math3d.Vec3{X: 1}, math3d.Vec3{Y: 1}, math3d.Vec3{Z: 1}
 	}
-	if bestIdx < 0 {
+	zero := math3d.Vec3{}
+	return model.RotatePointAboutEulerDeg(math3d.Vec3{X: 1}, zero, rotDeg),
+		model.RotatePointAboutEulerDeg(math3d.Vec3{Y: 1}, zero, rotDeg),
+		model.RotatePointAboutEulerDeg(math3d.Vec3{Z: 1}, zero, rotDeg)
+}
+
+func (p *ViewportPanel) tryBeginWingNodeDrag(pos f32.Point, physW, physH int) bool {
+	bestIdx, h, ok := p.hitTestWingNodeHandle(pos, physW, physH)
+	if !ok {
 		return false
 	}
+	if h.kind == "split" {
+		p.dragging = false
+		p.ctrl.InsertWingSectionAtBayMidpoint(h.wingIdx, h.secIdx)
+		return true
+	}
 	m := p.ctrl.Store.Snapshot()
-	if m == nil || handles[bestIdx].wingIdx < 0 || handles[bestIdx].wingIdx >= len(m.Geometry.Wings) {
+	if m == nil || h.wingIdx < 0 || h.wingIdx >= len(m.Geometry.Wings) {
 		return false
 	}
 	p.wingNodeDragIdx = bestIdx
-	p.wingNodeWingIdx = handles[bestIdx].wingIdx
-	p.wingNodeCur = handles[bestIdx]
+	p.wingNodeWingIdx = h.wingIdx
+	p.wingNodeCur = h
 	p.wingNodeOrigWing = cloneWingSpec(m.Geometry.Wings[p.wingNodeWingIdx])
+	p.wingNodeOrigCtrls = append([]model.ControlSurfaceSpec(nil), m.Geometry.Controls...)
 	p.wingNodeStartPos = pos
+	if h.kind == "ctrl_in" || h.kind == "ctrl_out" {
+		p.ctrl.SetSelectedControlID(h.ctrlID)
+	}
 	return true
 }
 
@@ -808,33 +814,109 @@ func (p *ViewportPanel) computeWingFromNodeDrag(pos f32.Point, physW, physH int)
 	}
 	dxPx := float64(pos.X - p.wingNodeStartPos.X)
 	dyPx := float64(pos.Y - p.wingNodeStartPos.Y)
-	dX := ProjectGizmoAxisDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, 0, dxPx, dyPx, physW, physH, false)
-	dY := ProjectGizmoAxisDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, 1, dxPx, dyPx, physW, physH, false)
-	dZ := ProjectGizmoAxisDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, 2, dxPx, dyPx, physW, physH, false)
+	localX, localY, localZ := wingLocalAxes(p.wingNodeOrigWing.RotationDeg)
+	dX := projectGizmoDirDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, localX, dxPx, dyPx, physW, physH, false)
+	dY := projectGizmoDirDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, localY, dxPx, dyPx, physW, physH, false)
+	dZ := projectGizmoDirDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, localZ, dxPx, dyPx, physW, physH, false)
 
 	switch p.wingNodeCur.kind {
 	case "te":
-		next.Sections[sIdx].Chord = math.Max(0.25, next.Sections[sIdx].Chord+dX)
+		next.Sections[sIdx].Chord = math.Max(0.05, p.wingNodeOrigWing.Sections[sIdx].Chord+dX)
+	case "tip":
+		dihedrals := effectiveWingDihedralsUI(p.wingNodeOrigWing)
+		sinD, cosD := math.Sincos(dihedrals[sIdx])
+		spanDir := localY.Scale(cosD).Add(localZ.Scale(sinD))
+		dSpan := projectGizmoDirDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, spanDir, dxPx, dyPx, physW, physH, false)
+		prevSpan := 0.0
+		if sIdx > 0 {
+			prevSpan = next.Sections[sIdx-1].SpanY
+		}
+		next.Sections[sIdx].SpanY = math.Max(prevSpan+0.15, p.wingNodeOrigWing.Sections[sIdx].SpanY+dSpan)
 	case "le":
 		if sIdx == 0 {
 			next.OriginCAD.X += dX
 			next.OriginCAD.Z += dZ
 		} else {
-			prev := next.Sections[sIdx-1]
-			newSpan := math.Max(prev.SpanY+0.25, next.Sections[sIdx].SpanY+dY)
+			origPrev := p.wingNodeOrigWing.Sections[sIdx-1]
+			origSec := p.wingNodeOrigWing.Sections[sIdx]
+			origDihedrals := effectiveWingDihedralsUI(p.wingNodeOrigWing)
+			origDih := origDihedrals[sIdx]
+			origDS := math.Max(0.10, origSec.SpanY-origPrev.SpanY)
+
+			var newSpan float64
+			if sIdx < len(next.Sections)-1 {
+				lo := origPrev.SpanY + 0.10
+				hi := p.wingNodeOrigWing.Sections[sIdx+1].SpanY - 0.10
+				if hi < lo {
+					hi = lo
+				}
+				newSpan = clampF64(origSec.SpanY+dY, lo, hi)
+			} else {
+				newSpan = math.Max(origPrev.SpanY+0.15, origSec.SpanY+dY)
+			}
 			next.Sections[sIdx].SpanY = newSpan
-			spanDelta := math.Max(0.25, newSpan-prev.SpanY)
-			baseX := math.Tan(prev.SweepRad) * math.Max(0.25, p.wingNodeOrigWing.Sections[sIdx].SpanY-prev.SpanY)
-			next.Sections[sIdx-1].SweepRad = clampF64(math.Atan2(baseX+dX, spanDelta), -1.1, 1.35)
+			newDS := math.Max(0.10, newSpan-origPrev.SpanY)
+
+			origSweep := origSec.SweepRad
+			if math.Abs(origSweep) < 1e-12 && math.Abs(origPrev.SweepRad) >= 1e-12 {
+				origSweep = origPrev.SweepRad
+			}
+			baseX := origDS * math.Tan(clampF64(origSweep, -1.35, 1.45))
+			next.Sections[sIdx].SweepRad = clampF64(math.Atan2(baseX+dX, newDS), -1.35, 1.45)
+
+			sinD, cosD := math.Sincos(origDih)
+			baseY := origDS * cosD
+			baseZ := origDS * sinD
+			newDih := clampF64(math.Atan2(baseZ+dZ, math.Max(0.05, baseY)), -math.Pi*0.49, math.Pi*0.50)
+			next.Sections[sIdx].Dihedral = newDih
+			if len(next.Sections) == 2 && sIdx == 1 {
+				if math.Abs(p.wingNodeOrigWing.Sections[0].Dihedral-p.wingNodeOrigWing.Sections[1].Dihedral) < 1e-6 ||
+					math.Abs(p.wingNodeOrigWing.Sections[0].Dihedral) < 1e-9 {
+					next.Sections[0].Dihedral = newDih
+				}
+			}
 		}
-	case "thick":
-		baseT := next.Sections[sIdx].Airfoil.ThickMax
-		if baseT <= 0 {
-			baseT = 0.08
-		}
-		next.Sections[sIdx].Airfoil.ThickMax = clampF64(baseT+dZ*0.15, 0.03, 0.22)
 	}
 	return next
+}
+
+func (p *ViewportPanel) computeControlEtaFromNodeDrag(pos f32.Point, physW, physH int) (etaIn, etaOut float64, ok bool) {
+	if p.wingNodeCur.kind != "ctrl_in" && p.wingNodeCur.kind != "ctrl_out" {
+		return 0, 0, false
+	}
+	var orig *model.ControlSurfaceSpec
+	for i := range p.wingNodeOrigCtrls {
+		if p.wingNodeOrigCtrls[i].ID == p.wingNodeCur.ctrlID {
+			orig = &p.wingNodeOrigCtrls[i]
+			break
+		}
+	}
+	if orig == nil {
+		return 0, 0, false
+	}
+	lePts, _, _, _, totalSpan := wingAnchorsUI(p.wingNodeOrigWing)
+	if len(lePts) < 2 || totalSpan <= 1e-4 {
+		return orig.EtaIn, orig.EtaOut, false
+	}
+	spanVec := lePts[len(lePts)-1].Sub(lePts[0])
+	if n := spanVec.Norm(); n > 1e-6 {
+		spanVec = spanVec.Scale(1.0 / n)
+	} else {
+		_, localY, _ := wingLocalAxes(p.wingNodeOrigWing.RotationDeg)
+		spanVec = localY
+	}
+	dxPx := float64(pos.X - p.wingNodeStartPos.X)
+	dyPx := float64(pos.Y - p.wingNodeStartPos.Y)
+	dSpan := projectGizmoDirDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, spanVec, dxPx, dyPx, physW, physH, false)
+	dEta := dSpan / totalSpan
+
+	etaIn, etaOut = orig.EtaIn, orig.EtaOut
+	if p.wingNodeCur.kind == "ctrl_in" {
+		etaIn = clampF64(orig.EtaIn+dEta, 0.02, orig.EtaOut-0.04)
+	} else {
+		etaOut = clampF64(orig.EtaOut+dEta, orig.EtaIn+0.04, 0.98)
+	}
+	return etaIn, etaOut, true
 }
 
 func (p *ViewportPanel) previewWingNodeDrag(pos f32.Point, physW, physH int) {
@@ -846,25 +928,57 @@ func (p *ViewportPanel) previewWingNodeDrag(pos f32.Point, physW, physH int) {
 	if err != nil {
 		return
 	}
+	if p.wingNodeCur.kind == "ctrl_in" || p.wingNodeCur.kind == "ctrl_out" {
+		if etaIn, etaOut, ok := p.computeControlEtaFromNodeDrag(pos, physW, physH); ok {
+			for i := range clone.Geometry.Controls {
+				if clone.Geometry.Controls[i].ID == p.wingNodeCur.ctrlID {
+					clone.Geometry.Controls[i].EtaIn = etaIn
+					clone.Geometry.Controls[i].EtaOut = etaOut
+					break
+				}
+			}
+			p.ctrl.SetPreviewModel(clone)
+		}
+		return
+	}
 	clone.Geometry.Wings[p.wingNodeWingIdx] = p.computeWingFromNodeDrag(pos, physW, physH)
 	p.ctrl.SetPreviewModel(clone)
 }
 
 func (p *ViewportPanel) finishWingNodeDrag(pos f32.Point, physW, physH int, commit bool) {
 	wIdx := p.wingNodeWingIdx
+	curHandle := p.wingNodeCur
 	orig := cloneWingSpec(p.wingNodeOrigWing)
+	isCtrl := curHandle.kind == "ctrl_in" || curHandle.kind == "ctrl_out"
+
 	var updated model.WingSpec
+	var nextEtaIn, nextEtaOut float64
+	var ctrlOK bool
 	if commit {
-		updated = p.computeWingFromNodeDrag(pos, physW, physH)
+		if isCtrl {
+			nextEtaIn, nextEtaOut, ctrlOK = p.computeControlEtaFromNodeDrag(pos, physW, physH)
+		} else {
+			updated = p.computeWingFromNodeDrag(pos, physW, physH)
+		}
 	}
 	p.ctrl.ClearPreview()
 	p.wingNodeDragIdx = -1
+	p.wingNodeOrigCtrls = nil
 	if !commit {
 		return
 	}
+	if isCtrl {
+		if ctrlOK {
+			p.ctrl.UpdateControlSurface(curHandle.ctrlID, fmt.Sprintf("Resize %s span", curHandle.ctrlID), func(s *model.ControlSurfaceSpec) {
+				s.EtaIn = nextEtaIn
+				s.EtaOut = nextEtaOut
+			})
+		}
+		return
+	}
 	cmd := &model.FuncCommand{
-		CmdID: fmt.Sprintf("wing-node-%d-%s", wIdx, p.wingNodeCur.label),
-		Desc:  fmt.Sprintf("Edit %s %s", orig.Name, p.wingNodeCur.label),
+		CmdID: fmt.Sprintf("wing-node-%d-%s", wIdx, curHandle.label),
+		Desc:  fmt.Sprintf("Edit %s %s", orig.Name, curHandle.label),
 		Paths: []string{"geometry.wings", "ref"},
 		DoFn: func(am *model.AircraftModel) error {
 			if wIdx < len(am.Geometry.Wings) {

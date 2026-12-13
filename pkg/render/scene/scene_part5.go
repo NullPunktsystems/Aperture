@@ -43,6 +43,7 @@ func appendWingWithControlsCore(
 					sGapFrac = maxSGap
 				}
 				sp.deflectDeg = resolveSurfaceDeflectionDeg(sp.kind, defl, sign)
+				sp.selected = defl.SelectedControlID != "" && sp.id == defl.SelectedControlID
 				rc := resolvedControlSurface{
 					wingControlSurfaceSpec: sp,
 					sMoveStart:             sp.sStart + sGapFrac,
@@ -122,6 +123,10 @@ func appendWingWithControlsCore(
 		curL := make([]math3d.Vec3, nChord)
 		prevSt := evalWingStationAtS(anchors, sStops[0])
 		evalStationPointsInto(prevSt, prevU, prevL)
+		if !w.Symmetric {
+			// Close inboard root cap on non-symmetric wings (e.g. vertical tail / single fin).
+			appendAirfoilCap(mb, prevU, prevL, false, sign, compID, panelID, 0)
+		}
 		for si := 1; si < len(sStops); si++ {
 			sMid := 0.5 * (sStops[si-1] + sStops[si])
 			curSt := evalWingStationAtS(anchors, sStops[si])
@@ -218,19 +223,20 @@ func appendWingWithControlsCore(
 				if cs.isLE {
 					continue
 				}
+				ctrlFlags := controlSurfacePanelFlags(cs)
 				for _, ff := range cs.hingeFracs {
 					if ff <= cs.sMoveStart || ff >= cs.sMoveEnd {
 						continue
 					}
 					st, _, zlH := evalFairing(ff, cs.uHinge)
 					if cs.kind == ctrlFlap {
-						appendFlapTrackFairing(mb, st.xs, st.ys+st.ny*zlH, st.zs+st.nz*zlH, st.chord, st.ny, st.nz, sign, compID, panelID)
+						appendFlapTrackFairing(mb, st.xs, st.ys+st.ny*zlH, st.zs+st.nz*zlH, st.chord, st.ny, st.nz, sign, compID, panelID, ctrlFlags)
 					} else if ctrlLayout.isVTail && !ctrlLayout.isVStab {
 						// Emit dual V-tail actuator blisters only at outboard/inboard third-points (max 2).
 						continue
 					} else {
 						hw := math.Max(0.015, math.Min(0.038, st.chord*0.012))
-						appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, -zlH, -1.0, hw, hw*0.52, compID, panelID)
+						appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, -zlH, -1.0, hw, hw*0.52, compID, panelID, ctrlFlags)
 					}
 				}
 				if ctrlLayout.isVTail && !ctrlLayout.isVStab {
@@ -239,8 +245,8 @@ func appendWingWithControlsCore(
 						ff := cs.sMoveStart + frac*span
 						st, zuH, zlH := evalFairing(ff, cs.uHinge)
 						hw := math.Max(0.020, math.Min(0.048, st.chord*0.016))
-						appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, -zlH, -1.0, hw, hw*0.56, compID, panelID)
-						appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, zuH, 1.0, hw*0.85, hw*0.44, compID, panelID)
+						appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, -zlH, -1.0, hw, hw*0.56, compID, panelID, ctrlFlags)
+						appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, zuH, 1.0, hw*0.85, hw*0.44, compID, panelID, ctrlFlags)
 					}
 				}
 			}

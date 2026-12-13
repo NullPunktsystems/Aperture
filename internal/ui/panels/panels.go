@@ -167,7 +167,9 @@ type ViewportPanel struct {
 	gizmoOrigWings    map[int]model.WingSpec
 	gizmoOrigHWs      map[string]hardware.HardwareItem
 	wingNodeDragIdx   int // -1 when idle
+	wingNodeHoverIdx  int // -1 when idle
 	wingNodeOrigWing  model.WingSpec
+	wingNodeOrigCtrls []model.ControlSurfaceSpec
 	wingNodeWingIdx   int
 	wingNodeCur       wingNodeHandle
 	wingNodeStartPos  f32.Point
@@ -507,7 +509,7 @@ func NewViewportPanel(ctrl *app.Controller) *ViewportPanel {
 }
 
 func newViewportPanel(ctrl *app.Controller) *ViewportPanel {
-	p := &ViewportPanel{ctrl: ctrl, gizmoAxis: -1, gizmoHoverAxis: -1, wingNodeDragIdx: -1}
+	p := &ViewportPanel{ctrl: ctrl, gizmoAxis: -1, gizmoHoverAxis: -1, wingNodeDragIdx: -1, wingNodeHoverIdx: -1}
 	p.ensureVulkan()
 	return p
 }

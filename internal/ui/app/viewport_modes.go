@@ -64,6 +64,7 @@ type WorkstationViewportState struct {
 
 	// Flyout 3D editing & precision controls
 	EditWingNodes   bool
+	HideWingNodes   bool
 	LocalFrame      bool
 	AngleSnapDeg    float64 // 1, 5, 15, 45 (0 -> default 15)
 	AttachSnapNodes bool
@@ -100,6 +101,39 @@ type PartInspectInfo struct {
 	MassKg   float64
 	StationX float64
 	Pivot    math3d.Vec3
+}
+
+// SelectedWingIndex returns the 0-based index of the currently selected wing,
+// or -1 if no wing is selected.
+func (c *Controller) SelectedWingIndex() int {
+	if c == nil {
+		return -1
+	}
+	c.mu.RLock()
+	sel := c.SelectedComp
+	hwID := c.SelectedHardwareID
+	c.mu.RUnlock()
+	if sel == 0 || hwID != "" {
+		return -1
+	}
+	m := c.ActiveModelSnapshot()
+	if m == nil {
+		return -1
+	}
+	wIdx := int(sel) - len(m.Geometry.Fuselages) - 1
+	if wIdx < 0 || wIdx >= len(m.Geometry.Wings) {
+		return -1
+	}
+	return wIdx
+}
+
+// WingHandlesVisible reports whether direct 3D wing shaping handles and control
+// surface boundary markers should be rendered and hit-tested in the viewport.
+func (c *Controller) WingHandlesVisible() bool {
+	if c == nil {
+		return false
+	}
+	return c.Viewport.EditWingNodes || (!c.Viewport.HideWingNodes && c.SelectedWingIndex() >= 0)
 }
 
 // GizmoOverlayVisible reports whether the on-canvas 3D transform gizmo overlay is enabled.
@@ -708,18 +742,17 @@ func wrapAngle180(deg float64) float64 {
 
 // SplitWingSpan inserts a new interpolated mid-span station into wing wIdx with single Undo.
 func (c *Controller) SplitWingSpan(wIdx int) bool {
-	if c == nil {
+	if c == nil || c.Store == nil {
 		return false
 	}
 	m := c.Store.Snapshot()
 	if m == nil || wIdx < 0 || wIdx >= len(m.Geometry.Wings) {
 		return false
 	}
-	orig := cloneWingSpec(m.Geometry.Wings[wIdx])
+	orig := m.Geometry.Wings[wIdx]
 	if len(orig.Sections) < 2 {
 		return false
 	}
-	// Split the widest span bay cleanly at its midpoint.
 	bestBay := len(orig.Sections) - 2
 	bestSpan := -1.0
 	for i := 0; i < len(orig.Sections)-1; i++ {
@@ -729,52 +762,7 @@ func (c *Controller) SplitWingSpan(wIdx int) bool {
 			bestBay = i
 		}
 	}
-	a, b := orig.Sections[bestBay], orig.Sections[bestBay+1]
-	mid := model.WingSection{
-		SpanY:     0.5 * (a.SpanY + b.SpanY),
-		Chord:     0.5 * (a.Chord + b.Chord),
-		SweepRad:  0.5 * (a.SweepRad + b.SweepRad),
-		Dihedral:  0.5 * (a.Dihedral + b.Dihedral),
-		TwistRad:  0.5 * (a.TwistRad + b.TwistRad),
-		Airfoil:   a.Airfoil,
-		SweepFrac: a.SweepFrac,
-		OffsetCAD: math3d.Vec3{
-			X: 0.5 * (a.OffsetCAD.X + b.OffsetCAD.X),
-			Y: 0.5 * (a.OffsetCAD.Y + b.OffsetCAD.Y),
-			Z: 0.5 * (a.OffsetCAD.Z + b.OffsetCAD.Z),
-		},
-	}
-	next := cloneWingSpec(orig)
-	secs := make([]model.WingSection, 0, len(orig.Sections)+1)
-	secs = append(secs, orig.Sections[:bestBay+1]...)
-	secs = append(secs, mid)
-	secs = append(secs, orig.Sections[bestBay+1:]...)
-	next.Sections = secs
-
-	cmd := &model.FuncCommand{
-		CmdID: fmt.Sprintf("split-wing-span-%d", wIdx),
-		Desc:  fmt.Sprintf("Split %s Span", orig.Name),
-		Paths: []string{"geometry.wings", "ref"},
-		DoFn: func(am *model.AircraftModel) error {
-			if wIdx < len(am.Geometry.Wings) {
-				am.Geometry.Wings[wIdx] = cloneWingSpec(next)
-				RecomputeReferenceGeom(am)
-			}
-			return nil
-		},
-		UndoFn: func(am *model.AircraftModel) error {
-			if wIdx < len(am.Geometry.Wings) {
-				am.Geometry.Wings[wIdx] = cloneWingSpec(orig)
-				RecomputeReferenceGeom(am)
-			}
-			return nil
-		},
-	}
-	if err := c.CommitEditInteractive(cmd); err == nil {
-		c.LogConsole("CAD", "Split %s span (%d stations)", orig.Name, len(next.Sections))
-		return true
-	}
-	return false
+	return c.InsertWingSectionAtBayMidpoint(wIdx, bestBay)
 }
 
 // SetWingFuelTank toggles the wet-wing internal fuel tank flag with single Undo.

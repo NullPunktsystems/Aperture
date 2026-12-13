@@ -3,6 +3,9 @@ package panels
 import (
 	"fmt"
 	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/airfoil"
@@ -12,6 +15,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/filedialog"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+	"image"
 	"image/color"
 	"math"
 	"strings"
@@ -748,6 +752,7 @@ func (p *IDEPropertyGridPanel) wingControlSurfaceRows(th *theme.Theme, m *model.
 		return rows
 	}
 
+	selCtrlID := p.ctrl.SelectedControlIDSnapshot()
 	for ci, csSpec := range wingCtrls {
 		cs := csSpec
 		idx := ci
@@ -760,48 +765,69 @@ func (p *IDEPropertyGridPanel) wingControlSurfaceRows(th *theme.Theme, m *model.
 				break
 			}
 		}
+		isSelCtrl := cs.ID != "" && cs.ID == selCtrlID
+		swatchCol := controlSurfaceAccentColor(cs.Type)
 
 		rows = append(rows,
 			func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return components.PropRowStepper(gtx, th, fmt.Sprintf("Control #%d", idx+1), controlSurfaceTypeLabel(cs.Type), idx%2 == 1,
-								p.click("cs_tprev_"+csTag), p.click("cs_tnext_"+csTag),
-								func() {
-									nextType := controlSurfaceTypes[(typeIdx+len(controlSurfaceTypes)-1)%len(controlSurfaceTypes)].key
-									p.ctrl.UpdateControlSurface(cs.ID, "Set control surface type", func(s *model.ControlSurfaceSpec) {
-										wasSlat := strings.EqualFold(s.Type, "slat")
-										s.Type = nextType
-										if nextType == "slat" && !wasSlat {
-											s.HingeFracIn, s.HingeFracOut = 0.16, 0.16
-										} else if nextType != "slat" && wasSlat {
-											s.HingeFracIn, s.HingeFracOut = 0.72, 0.72
-										}
+				hdrClick := p.click("cs_sel_" + csTag)
+				if hdrClick.Clicked(gtx) {
+					p.ctrl.SetSelectedControlID(cs.ID)
+				}
+				return hdrClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					macro := op.Record(gtx.Ops)
+					dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								wBar := max(3, gtx.Dp(unit.Dp(3)))
+								hBar := gtx.Dp(unit.Dp(20))
+								paint.FillShape(gtx.Ops, swatchCol, clip.Rect{Max: image.Pt(wBar, hBar)}.Op())
+								return layout.Dimensions{Size: image.Pt(wBar+gtx.Dp(unit.Dp(4)), hBar)}
+							}),
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return components.PropRowStepper(gtx, th, fmt.Sprintf("Control #%d", idx+1), controlSurfaceTypeLabel(cs.Type), idx%2 == 1,
+									p.click("cs_tprev_"+csTag), p.click("cs_tnext_"+csTag),
+									func() {
+										nextType := controlSurfaceTypes[(typeIdx+len(controlSurfaceTypes)-1)%len(controlSurfaceTypes)].key
+										p.ctrl.UpdateControlSurface(cs.ID, "Set control surface type", func(s *model.ControlSurfaceSpec) {
+											wasSlat := strings.EqualFold(s.Type, "slat")
+											s.Type = nextType
+											if nextType == "slat" && !wasSlat {
+												s.HingeFracIn, s.HingeFracOut = 0.16, 0.16
+											} else if nextType != "slat" && wasSlat {
+												s.HingeFracIn, s.HingeFracOut = 0.72, 0.72
+											}
+										})
+									},
+									func() {
+										nextType := controlSurfaceTypes[(typeIdx+1)%len(controlSurfaceTypes)].key
+										p.ctrl.UpdateControlSurface(cs.ID, "Set control surface type", func(s *model.ControlSurfaceSpec) {
+											wasSlat := strings.EqualFold(s.Type, "slat")
+											s.Type = nextType
+											if nextType == "slat" && !wasSlat {
+												s.HingeFracIn, s.HingeFracOut = 0.16, 0.16
+											} else if nextType != "slat" && wasSlat {
+												s.HingeFracIn, s.HingeFracOut = 0.72, 0.72
+											}
+										})
+									},
+								)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return components.CompactActionButton(gtx, th, p.click("cs_rm_"+csTag), "Remove", false, th.Pal.StatusCritical, func() {
+										p.ctrl.RemoveControlSurface(cs.ID)
 									})
-								},
-								func() {
-									nextType := controlSurfaceTypes[(typeIdx+1)%len(controlSurfaceTypes)].key
-									p.ctrl.UpdateControlSurface(cs.ID, "Set control surface type", func(s *model.ControlSurfaceSpec) {
-										wasSlat := strings.EqualFold(s.Type, "slat")
-										s.Type = nextType
-										if nextType == "slat" && !wasSlat {
-											s.HingeFracIn, s.HingeFracOut = 0.16, 0.16
-										} else if nextType != "slat" && wasSlat {
-											s.HingeFracIn, s.HingeFracOut = 0.72, 0.72
-										}
-									})
-								},
-							)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return components.CompactActionButton(gtx, th, p.click("cs_rm_"+csTag), "Remove", false, th.Pal.StatusCritical, func() {
-									p.ctrl.RemoveControlSurface(cs.ID)
 								})
-							})
-						}),
-					)
+							}),
+						)
+					})
+					call := macro.Stop()
+					if isSelCtrl && dims.Size.X > 0 && dims.Size.Y > 0 {
+						paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect{Max: dims.Size}.Op())
+					}
+					call.Add(gtx.Ops)
+					return dims
 				})
 			},
 			p.flyoutSliderRow(th, "cs_etain_"+csTag, "Span Start (%)", fmt.Sprintf("%.0f%%", cs.EtaIn*100.0), cs.EtaIn*100.0, 2.0, 92.0, func(v float64) {

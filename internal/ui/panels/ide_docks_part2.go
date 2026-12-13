@@ -457,12 +457,19 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								gtx.Constraints.Min.X = gtx.Constraints.Max.X
-								lbl := "Edit Wing Nodes"
-								if p.ctrl.Viewport.EditWingNodes {
-									lbl = "Editing Nodes"
+								visible := p.ctrl.WingHandlesVisible()
+								lbl := "Wing Handles: OFF"
+								if visible {
+									lbl = "Wing Handles: ON"
 								}
-								return components.CompactActionButton(gtx, th, p.click("wing_nodes_"+idTag), lbl, p.ctrl.Viewport.EditWingNodes, color.NRGBA{}, func() {
-									p.ctrl.Viewport.EditWingNodes = !p.ctrl.Viewport.EditWingNodes
+								return components.CompactActionButton(gtx, th, p.click("wing_nodes_"+idTag), lbl, visible, color.NRGBA{}, func() {
+									if visible {
+										p.ctrl.Viewport.HideWingNodes = true
+										p.ctrl.Viewport.EditWingNodes = false
+									} else {
+										p.ctrl.Viewport.HideWingNodes = false
+										p.ctrl.Viewport.EditWingNodes = true
+									}
 									p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
 								})
 							})

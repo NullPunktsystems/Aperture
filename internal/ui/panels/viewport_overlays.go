@@ -151,7 +151,7 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 	if p.ctrl.Viewport.ShowCGNP {
 		p.drawCGNPOverlay(gtx, th, cam, pal, physW, physH)
 	}
-	if p.ctrl.Viewport.EditWingNodes && !flightHUDActive {
+	if p.ctrl.WingHandlesVisible() && !flightHUDActive {
 		p.drawWingNodeHandlesOverlay(gtx, th, cam, pal, physW, physH)
 	}
 	if ShouldDrawCSERingsOverlay(p.ctrl, flightHUDActive) {

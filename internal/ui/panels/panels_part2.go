@@ -111,8 +111,8 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 						} else if pt3, ok := unprojectScreenToPlaneZ(p.ctrl.Camera, pe.Position, physW, physH, p.ctrl.Camera.Target.Z); ok {
 							MeasurePickPoint(p.ctrl, pt3, "", th.Units)
 						}
-					} else if p.ctrl.Viewport.EditWingNodes && p.tryBeginWingNodeDrag(pe.Position, physW, physH) {
-						// Wing 3D node drag started
+					} else if p.ctrl.WingHandlesVisible() && !(liveFlying || p.ctrl.Viewport.ShowFlightHUD) && p.tryBeginWingNodeDrag(pe.Position, physW, physH) {
+						// Wing 3D node drag or bay split handled
 					} else if hit, ok := p.hitTestActiveGizmo(p.ctrl.Camera, pe.Position, physW, physH); ok {
 						p.beginGizmoDragAt(hit, pe.Position, physW, physH)
 					} else if ShouldDrawCSERingsOverlay(p.ctrl, liveFlying || p.ctrl.Viewport.ShowFlightHUD) {
@@ -306,6 +306,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				p.pressOnEmpty = false
 				p.marqueeActive = false
 				p.gizmoHoverAxis = gizmoHitNone
+				p.wingNodeHoverIdx = -1
 				p.stationNodeHoverKind = ""
 				p.stationNodeHoverIdx = -1
 				p.ctrl.MarkDirty(app.DirtyCamera)
@@ -313,14 +314,34 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				p.hoverPickPending = false
 				p.ctrl.Viewport.HoverCompID = 0
 				p.ctrl.Viewport.HoverHardwareID = ""
-				if p.gizmoHoverAxis != gizmoHitNone || p.stationNodeHoverKind != "" {
+				if p.gizmoHoverAxis != gizmoHitNone || p.wingNodeHoverIdx >= 0 || p.stationNodeHoverKind != "" {
 					p.gizmoHoverAxis = gizmoHitNone
+					p.wingNodeHoverIdx = -1
 					p.stationNodeHoverKind = ""
 					p.stationNodeHoverIdx = -1
 					p.ctrl.MarkDirty(app.DirtyCamera)
 				}
 			case pointer.Move:
-				if !p.dragging && !p.panMode && !p.marqueeActive && p.gizmoAxis < 0 {
+				if !p.dragging && !p.panMode && !p.marqueeActive && p.gizmoAxis < 0 && p.wingNodeDragIdx < 0 {
+					if p.ctrl.WingHandlesVisible() && !(liveFlying || p.ctrl.Viewport.ShowFlightHUD) {
+						if idx, _, hitWing := p.hitTestWingNodeHandle(pe.Position, physW, physH); hitWing {
+							if p.wingNodeHoverIdx != idx || p.gizmoHoverAxis != gizmoHitNone || p.stationNodeHoverKind != "" {
+								p.wingNodeHoverIdx = idx
+								p.gizmoHoverAxis = gizmoHitNone
+								p.stationNodeHoverKind = ""
+								p.stationNodeHoverIdx = -1
+								p.ctrl.MarkDirty(app.DirtyCamera)
+							}
+							p.hoverPickPending = false
+							p.ctrl.Viewport.HoverCompID = 0
+							p.ctrl.Viewport.HoverHardwareID = ""
+							break
+						}
+					}
+					if p.wingNodeHoverIdx >= 0 {
+						p.wingNodeHoverIdx = -1
+						p.ctrl.MarkDirty(app.DirtyCamera)
+					}
 					if hit, ok := p.hitTestActiveGizmo(p.ctrl.Camera, pe.Position, physW, physH); ok {
 						if p.gizmoHoverAxis != hit || p.stationNodeHoverKind != "" {
 							p.gizmoHoverAxis = hit
@@ -547,11 +568,11 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		}
 	}
 
-	if p.gizmoAxis >= 0 {
+	if p.gizmoAxis >= 0 || p.wingNodeDragIdx >= 0 {
 		pointer.CursorGrabbing.Add(gtx.Ops)
 	} else if p.gizmoHoverAxis >= 0 {
 		pointer.CursorGrab.Add(gtx.Ops)
-	} else if p.stationNodeHoverKind != "" {
+	} else if p.wingNodeHoverIdx >= 0 || p.stationNodeHoverKind != "" {
 		pointer.CursorPointer.Add(gtx.Ops)
 	}
 

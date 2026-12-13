@@ -15,6 +15,9 @@ func (c *Controller) clearMultiSelectionLocked() {
 }
 
 func (c *Controller) setSingleSelectionLocked(compID uint32, hwID string) {
+	if c.SelectedComp != compID || hwID != "" {
+		c.SelectedControlID = ""
+	}
 	c.SelectedComp = compID
 	c.SelectedHardwareID = hwID
 	c.SelectedComps = nil

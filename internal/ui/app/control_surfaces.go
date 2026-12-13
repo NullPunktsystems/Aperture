@@ -113,6 +113,32 @@ func normalizeControlSurfaceSpec(cs *model.ControlSurfaceSpec) {
 	}
 }
 
+// SetSelectedControlID sets the active highlighted control surface ID and rebuilds the scene.
+func (c *Controller) SetSelectedControlID(id string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	changed := c.SelectedControlID != id
+	c.SelectedControlID = id
+	c.mu.Unlock()
+	if changed {
+		c.RebuildScene()
+		c.MarkDirty(DirtyLayout | DirtySceneGeom)
+	}
+}
+
+// SelectedControlIDSnapshot returns the currently selected control surface ID.
+func (c *Controller) SelectedControlIDSnapshot() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.RLock()
+	id := c.SelectedControlID
+	c.mu.RUnlock()
+	return id
+}
+
 // AddWingControlSurface appends a real ControlSurfaceSpec bound to wing wIdx
 // with Undo/Redo support.
 func (c *Controller) AddWingControlSurface(wIdx int, surfType string) (string, bool) {
@@ -159,6 +185,9 @@ func (c *Controller) AddWingControlSurface(wIdx int, surfType string) (string, b
 			return nil
 		},
 	}
+	c.mu.Lock()
+	c.SelectedControlID = spec.ID
+	c.mu.Unlock()
 	if err := c.CommitEditInteractive(cmd); err != nil {
 		return "", false
 	}
@@ -215,6 +244,9 @@ func (c *Controller) UpdateControlSurface(ctrlID, desc string, mut func(*model.C
 			return nil
 		},
 	}
+	c.mu.Lock()
+	c.SelectedControlID = ctrlID
+	c.mu.Unlock()
 	return c.CommitEditInteractive(cmd) == nil
 }
 
@@ -259,6 +291,11 @@ func (c *Controller) RemoveControlSurface(ctrlID string) bool {
 			return nil
 		},
 	}
+	c.mu.Lock()
+	if c.SelectedControlID == ctrlID {
+		c.SelectedControlID = ""
+	}
+	c.mu.Unlock()
 	if err := c.CommitEditInteractive(cmd); err != nil {
 		return false
 	}

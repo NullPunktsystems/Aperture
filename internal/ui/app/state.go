@@ -303,6 +303,7 @@ type Controller struct {
 	SelectedComp        uint32
 	SelectedComps       map[uint32]bool
 	SelectedHardwareIDs map[string]bool
+	SelectedControlID   string
 
 	// Optional IPC-triggered UI actions applied on the next Gio frame
 	PendingTheme string // "dark" | "light" | ""
