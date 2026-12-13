@@ -67,9 +67,9 @@ func TestControlMixer_SliderGainInvertAndFlaperonMixing(t *testing.T) {
 }
 
 func TestControlMixer_AddRemoveLinksAndDefaultF16(t *testing.T) {
-	f16, err := refdata.Ref3F16()
+	f16, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("Ref3F16: %v", err)
+		t.Fatalf("Ref2B747: %v", err)
 	}
 	mx := DefaultMixerForModel(f16)
 	if len(mx.Switches) < 4 {

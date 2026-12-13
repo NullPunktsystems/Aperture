@@ -10,13 +10,13 @@ import (
 )
 
 func TestDiffAirframesDelegatesToGongjangCoreDiff(t *testing.T) {
-	before, err := refdata.Ref3F16()
+	before, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("Ref3F16: %v", err)
+		t.Fatalf("Ref2B747: %v", err)
 	}
-	after, err := refdata.Ref3F16()
+	after, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("Ref3F16 clone: %v", err)
+		t.Fatalf("Ref2B747 clone: %v", err)
 	}
 	hwBefore := hardware.DefaultLayoutForModel(before)
 	hwAfter := hwBefore.Clone()

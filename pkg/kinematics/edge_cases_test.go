@@ -34,9 +34,9 @@ func assertPanelMeshFinite(t *testing.T, label string, pm *mesh.PanelMesh) {
 }
 
 func TestEdgeCases_MixerSaturationAndNaNInputs(t *testing.T) {
-	f16, err := refdata.Ref3F16()
+	f16, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("Ref3F16: %v", err)
+		t.Fatalf("Ref2B747: %v", err)
 	}
 	mx := DefaultMixerForModel(f16)
 	mx.AddCustomSlider("BadRange", math.NaN(), math.Inf(1))
@@ -107,9 +107,9 @@ func TestEdgeCases_MixerSaturationAndNaNInputs(t *testing.T) {
 }
 
 func TestEdgeCases_DirectRigMutationClampBypass(t *testing.T) {
-	f16, err := refdata.Ref3F16()
+	f16, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("Ref3F16: %v", err)
+		t.Fatalf("Ref2B747: %v", err)
 	}
 
 	// Reference rig pinned cleanly at MaxAngleDeg for every part.
@@ -182,9 +182,9 @@ func TestEdgeCases_DirectRigMutationClampBypass(t *testing.T) {
 }
 
 func TestEdgeCases_RotateMeshMalformedSpecsAndRace(t *testing.T) {
-	f16, err := refdata.Ref3F16()
+	f16, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("Ref3F16: %v", err)
+		t.Fatalf("Ref2B747: %v", err)
 	}
 	rig := DefaultRigForModel(f16)
 	meshes := BuildArticulatedMeshes(f16, rig)

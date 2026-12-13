@@ -5,7 +5,29 @@ import (
 	"testing"
 
 	"github.com/NullPunktsystems/Aperture/pkg/kinematics"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
+
+func loadCivilianTestJet(t *testing.T, ctrl *Controller) {
+	t.Helper()
+	m := defaultDemoAircraft()
+	m.MassItems = []model.MassItem{
+		{ID: "airframe", Name: "Airframe", Category: "structure", MassKg: 9500, CGCAD: math3d.Vec3{X: 7.2}},
+		{ID: "fuel", Name: "Jet-A Fuel", Category: "fuel", MassKg: 2500, CGCAD: math3d.Vec3{X: 7.2}},
+	}
+	if err := m.Finalize(); err != nil {
+		t.Fatalf("Finalize civilian test jet: %v", err)
+	}
+	if err := ctrl.SetModel(m); err != nil {
+		t.Fatalf("SetModel civilian test jet: %v", err)
+	}
+	ctrl.CancelBackgroundRefresh()
+	ctrl.LiveAero.CD0Total = 0.020
+	ctrl.LiveAero.CLAlpha = 4.6
+	ctrl.LiveAero.OswaldE = 0.82
+	ctrl.LiveProp.NetThrustKN = 95.0
+}
 
 func TestLiveFlight_AirborneTrimmedStepStaysFiniteAndFliesForward(t *testing.T) {
 	ctrl, err := NewController(nil)
@@ -49,6 +71,7 @@ func TestLiveFlight_FullThrottleAcceleratesAndPitchUpClimbs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewController: %v", err)
 	}
+	loadCivilianTestJet(t, ctrl)
 	ctrl.StartLiveFlight()
 
 	// Full afterburner acceleration test.
@@ -78,6 +101,7 @@ func TestLiveFlight_RunwayTakeoffAcceleratesAndLiftsOff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewController: %v", err)
 	}
+	loadCivilianTestJet(t, ctrl)
 	ctrl.StartLiveFlight()
 	ctrl.ResetLiveFlightRunway()
 

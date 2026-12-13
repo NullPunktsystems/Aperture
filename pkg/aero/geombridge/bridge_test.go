@@ -51,7 +51,7 @@ func TestRef1C172EndToEndAeroPipeline(t *testing.T) {
 func TestRef3F16SubsonicTransonicSupersonicPipeline(t *testing.T) {
 	f16, err := refdata.Ref3F16()
 	if err != nil {
-		t.Fatalf("Ref3F16: %v", err)
+		t.Skipf("Ref3F16 unavailable in commercial build: %v", err)
 	}
 	// Test supersonic M=1.6 with Area Rule wave drag + transonic M=0.9
 	repSup, err := EvaluateAircraftAero(context.Background(), f16, FlowCondition{
@@ -256,32 +256,23 @@ func TestVerticalFinSingleVStabYawAndRudder(t *testing.T) {
 }
 
 func TestOswaldBoundedAcrossReferenceAircraft(t *testing.T) {
-	cases := []struct {
-		name  string
-		build func() (*model.AircraftModel, error)
-	}{
-		{name: "c172", build: refdata.Ref1C172},
-		{name: "b747", build: refdata.Ref2B747},
-		{name: "f16", build: refdata.Ref3F16},
-		{name: "hale", build: refdata.Ref4HALE},
+	models, err := refdata.AllReferenceAircraft()
+	if err != nil {
+		t.Fatalf("AllReferenceAircraft: %v", err)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			m, err := tc.build()
-			if err != nil {
-				t.Fatalf("build(%s): %v", tc.name, err)
-			}
+	for _, m := range models {
+		t.Run(m.Meta.ID, func(t *testing.T) {
 			rep, err := EvaluateAircraftAero(context.Background(), m, FlowCondition{
 				Mach:      0.30,
 				AltitudeM: 3000,
 				AlphaRad:  4.0 * math.Pi / 180.0,
 			})
 			if err != nil {
-				t.Fatalf("EvaluateAircraftAero(%s): %v", tc.name, err)
+				t.Fatalf("EvaluateAircraftAero(%s): %v", m.Meta.ID, err)
 			}
-			t.Logf("%s: CL=%.4f CDi=%.5f OswaldE=%.4f", tc.name, rep.CL, rep.CDi, rep.OswaldE)
+			t.Logf("%s: CL=%.4f CDi=%.5f OswaldE=%.4f", m.Meta.ID, rep.CL, rep.CDi, rep.OswaldE)
 			if rep.OswaldE > 1.0+1e-9 || rep.OswaldE < 0.4 {
-				t.Errorf("%s OswaldE=%.4f out of physical bounds [0.4, 1.0]", tc.name, rep.OswaldE)
+				t.Errorf("%s OswaldE=%.4f out of physical bounds [0.4, 1.0]", m.Meta.ID, rep.OswaldE)
 			}
 		})
 	}
@@ -290,7 +281,7 @@ func TestOswaldBoundedAcrossReferenceAircraft(t *testing.T) {
 func TestF16TransonicSupersonicSmoothWaveDragAndCL(t *testing.T) {
 	m, err := refdata.Ref3F16()
 	if err != nil {
-		t.Fatalf("Ref3F16: %v", err)
+		t.Skipf("Ref3F16 unavailable in commercial build: %v", err)
 	}
 	machs := []float64{0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15, 1.20, 1.25, 1.60, 2.00, 2.40}
 	var prevCDW float64

@@ -25,3 +25,16 @@ var embeddedAssetsFS embed.FS
 func matchResearchAssetID(_ string) string {
 	return ""
 }
+
+func mapAssetForBuild(name string) string {
+	switch name {
+	case "turbofan_afterburner", "turbofan_stealth_2d", "turbofan_tvc_3d", "ramjet_scramjet":
+		return "turbofan_high_bpr"
+	case "caret_inlet_duct":
+		return "pitot_intake_duct"
+	case "aces_ii_cockpit", "refueling_probe":
+		return "avionics_ecs_rack"
+	default:
+		return name
+	}
+}

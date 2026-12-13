@@ -26,9 +26,9 @@ func TestVV_HeadlessRenderAndPlotDeterminism(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Pure-Go swrast 3D viewport bit-exact determinism & SSIM == 1.0
-	f16, err := refdata.Ref3F16()
+	f16, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("Ref3F16: %v", err)
+		t.Fatalf("Ref2B747: %v", err)
 	}
 	sc := &scene.Scene{
 		Primary: scene.BuildAircraftPreviewMesh(f16),

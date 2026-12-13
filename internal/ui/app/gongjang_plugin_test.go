@@ -57,7 +57,10 @@ func TestAperturePluginHostAndHeadlessRender(t *testing.T) {
 	}
 
 	tabs := plugin.Tabs()
-	wantLabels := []string{"3D", "Aero", "Prop", "Struct", "Stealth", "Flight", "Optimize", "Blueprints", "PLM"}
+	wantLabels := []string{"3D", "Aero", "Prop", "Struct", "Flight", "Optimize", "Blueprints", "PLM"}
+	if ctrl.ObservablesEnabled() {
+		wantLabels = []string{"3D", "Aero", "Prop", "Struct", "Stealth", "Flight", "Optimize", "Blueprints", "PLM"}
+	}
 	if len(tabs) != len(wantLabels) {
 		t.Fatalf("expected %d tabs, got %d", len(wantLabels), len(tabs))
 	}

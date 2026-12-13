@@ -9,25 +9,36 @@ import (
 func TestPresetsAndLiveriesManifests(t *testing.T) {
 	t.Parallel()
 
+	_, hasResearch := manifest.FindPreset("f16")
 	presets := manifest.Presets()
-	if len(presets) < 7 {
-		t.Fatalf("expected at least 7 presets, got %d", len(presets))
+	minPresets := 4
+	if hasResearch {
+		minPresets = 7
+	}
+	if len(presets) < minPresets {
+		t.Fatalf("expected at least %d presets, got %d", minPresets, len(presets))
 	}
 	startPresets := manifest.StartScreenPresets()
-	if len(startPresets) != 6 {
-		t.Fatalf("expected 6 start-screen presets, got %d", len(startPresets))
+	minStart := 3
+	if hasResearch {
+		minStart = 6
+	}
+	if len(startPresets) < minStart {
+		t.Fatalf("expected at least %d start-screen presets, got %d", minStart, len(startPresets))
 	}
 
 	aliasCases := map[string]string{
-		"blank":       "blank",
-		"new_blank":   "blank",
-		"arrow":       "arrow-x1",
-		"the_arrow":   "arrow-x1",
-		"ref5_5thgen": "5thgen",
-		"f16":         "ref3_f16",
-		"c172":        "ref1_c172",
-		"b747":        "ref2_b747",
-		"hale":        "ref4_hale",
+		"blank":     "blank",
+		"new_blank": "blank",
+		"c172":      "ref1_c172",
+		"b747":      "ref2_b747",
+		"hale":      "ref4_hale",
+	}
+	if hasResearch {
+		aliasCases["arrow"] = "arrow-x1"
+		aliasCases["the_arrow"] = "arrow-x1"
+		aliasCases["ref5_5thgen"] = "5thgen"
+		aliasCases["f16"] = "ref3_f16"
 	}
 	for alias, wantID := range aliasCases {
 		got, ok := manifest.FindPreset(alias)
@@ -47,8 +58,12 @@ func TestPresetsAndLiveriesManifests(t *testing.T) {
 	}
 
 	liveries := manifest.Liveries()
-	if len(liveries) != 6 {
-		t.Fatalf("expected 6 UI livery buttons, got %d", len(liveries))
+	wantLiveries := 4
+	if hasResearch {
+		wantLiveries = 6
+	}
+	if len(liveries) != wantLiveries {
+		t.Fatalf("expected %d UI livery buttons, got %d", wantLiveries, len(liveries))
 	}
 	for _, liv := range liveries {
 		if liv.ID == "" || liv.Label == "" || liv.ShortLabel == "" {

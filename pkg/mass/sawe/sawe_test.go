@@ -13,9 +13,9 @@ import (
 func TestSAWELedgerEnvelopeAndWeighingReconciliation(t *testing.T) {
 	t.Parallel()
 
-	f16, err := refdata.Ref3F16()
+	f16, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("Ref3F16: %v", err)
+		t.Fatalf("Ref2B747: %v", err)
 	}
 	hw := hardware.DefaultLayoutForModel(f16)
 	ledger, err := sawe.BuildFromAircraft(f16, hw)

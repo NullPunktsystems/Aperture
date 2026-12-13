@@ -276,7 +276,15 @@ func ResolveEmbeddedAssetForHardware(catalogID, category, nozzleStyle string) st
 		strings.Contains(id, "rotax") || strings.Contains(id, "emrax") ||
 		strings.Contains(id, "al_41")
 	if isEngineID && cat != "weapons" {
-		return resolveEngineEmbeddedAsset(id, noz)
+		return mapAssetForBuild(resolveEngineEmbeddedAsset(id, noz))
+	}
+
+	return mapAssetForBuild(resolveNonEngineEmbeddedAsset(id, cat))
+}
+
+func resolveNonEngineEmbeddedAsset(id, cat string) string {
+	if res := matchResearchAssetID(id); res != "" {
+		return res
 	}
 
 	switch {
@@ -329,7 +337,7 @@ func ResolveEmbeddedAssetForHardware(catalogID, category, nozzleStyle string) st
 		cat == "avionics" || cat == "weapons" || cat == "inlet_nozzle":
 		return "avionics_ecs_rack"
 	default:
-		return matchResearchAssetID(id)
+		return ""
 	}
 }
 

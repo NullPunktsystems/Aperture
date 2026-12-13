@@ -24,10 +24,14 @@ GAMMA = 1.4
 
 
 def find_avl() -> str:
-    for cand in ("/tmp/np-vv-tools/avl", shutil.which("avl") or ""):
+    home_cache = os.path.expanduser("~/.cache/nullpunkt/vv-tools/avl")
+    for cand in (home_cache, "/tmp/np-vv-tools/avl", shutil.which("avl") or ""):
         if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
             return cand
-    print("FAIL: missing required external oracle: MIT AVL 3.40b (/tmp/np-vv-tools/avl)", file=sys.stderr)
+    print(
+        f"FAIL: missing required external oracle: MIT AVL 3.40b ({home_cache} or /tmp/np-vv-tools/avl)",
+        file=sys.stderr,
+    )
     sys.exit(1)
 
 

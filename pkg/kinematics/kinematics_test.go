@@ -199,9 +199,14 @@ func TestArticulatedMeshesWatertightAllReferenceAircraft(t *testing.T) {
 		t.Fatalf("Ref1C172: %v", err)
 	}
 	f16, err := refdata.Ref3F16()
-	if err != nil {
-		t.Fatalf("Ref3F16: %v", err)
+	hasF16 := err == nil
+	if !hasF16 {
+		f16, err = refdata.Ref2B747()
+		if err != nil {
+			t.Fatalf("Ref2B747: %v", err)
+		}
 	}
+	_ = hasF16
 	stealth, err := bridge.Build5thGenStealthFighter()
 	if err != nil {
 		t.Fatalf("Build5thGenStealthFighter: %v", err)
@@ -226,21 +231,6 @@ func TestArticulatedMeshesWatertightAllReferenceAircraft(t *testing.T) {
 			},
 		},
 		{
-			name:  "Ref3F16",
-			model: f16,
-			requiredKinds: []kinematics.PartKind{
-				kinematics.KindAileron,
-				kinematics.KindSlat,
-				kinematics.KindElevator,
-				kinematics.KindRudder,
-				kinematics.KindLandingGear,
-				kinematics.KindCanopy,
-				kinematics.KindWeaponsBayDoor,
-				kinematics.KindSpeedbrake,
-				kinematics.KindSwingWing,
-			},
-		},
-		{
 			name:  "5thGenStealth",
 			model: stealth,
 			requiredKinds: []kinematics.PartKind{
@@ -257,6 +247,44 @@ func TestArticulatedMeshesWatertightAllReferenceAircraft(t *testing.T) {
 				kinematics.KindSwingWing,
 			},
 		},
+	}
+	if hasF16 {
+		cases = append(cases, struct {
+			name          string
+			model         *model.AircraftModel
+			requiredKinds []kinematics.PartKind
+		}{
+			name:  "Ref3F16",
+			model: f16,
+			requiredKinds: []kinematics.PartKind{
+				kinematics.KindAileron,
+				kinematics.KindSlat,
+				kinematics.KindElevator,
+				kinematics.KindRudder,
+				kinematics.KindLandingGear,
+				kinematics.KindCanopy,
+				kinematics.KindWeaponsBayDoor,
+				kinematics.KindSpeedbrake,
+				kinematics.KindSwingWing,
+			},
+		})
+	} else {
+		cases = append(cases, struct {
+			name          string
+			model         *model.AircraftModel
+			requiredKinds []kinematics.PartKind
+		}{
+			name:  "Ref2B747",
+			model: f16,
+			requiredKinds: []kinematics.PartKind{
+				kinematics.KindAileron,
+				kinematics.KindFlap,
+				kinematics.KindElevator,
+				kinematics.KindRudder,
+				kinematics.KindLandingGear,
+				kinematics.KindCanopy,
+			},
+		})
 	}
 
 	for _, tc := range cases {
@@ -561,9 +589,9 @@ func TestPhysicsDeltasMonotonicity(t *testing.T) {
 }
 
 func TestConcurrentRaceSafety(t *testing.T) {
-	f16, err := refdata.Ref3F16()
+	f16, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("Ref3F16: %v", err)
+		t.Fatalf("Ref2B747: %v", err)
 	}
 	baseRig := kinematics.DefaultRigForModel(f16)
 

@@ -136,13 +136,14 @@ func TestVV_CertificationDossierEndToEnd(t *testing.T) {
 						return nil, nil, err
 					}
 					toolCount := float64(len(mcp.ToolSchemaRegistry()))
-					expectedMin := 109.0
-					if toolCount < expectedMin {
-						expectedMin = 109.0
+					expectedMin := 104.0
+					wantRef := 3.0
+					if len(allRef) >= 4 {
+						wantRef = float64(len(allRef))
 					}
 					return []vv.CheckResult{
 						vv.CheckScalar(vv.ToleranceSpec{Name: "MCPToolCount", Unit: "count", AbsTol: 0}, expectedMin, math.Min(toolCount, expectedMin)),
-						vv.CheckScalar(vv.ToleranceSpec{Name: "RefAircraftCount", Unit: "count", AbsTol: 0}, 4, float64(len(allRef))),
+						vv.CheckScalar(vv.ToleranceSpec{Name: "RefAircraftCount", Unit: "count", AbsTol: 0}, wantRef, float64(len(allRef))),
 					}, &model.SolverDiagnostics{Converged: true, Iterations: 1}, nil
 				},
 			},

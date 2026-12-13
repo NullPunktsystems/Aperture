@@ -211,9 +211,9 @@ func TestEdgeCases_ConfigNormalizationAndZeroNegativeGenerations(t *testing.T) {
 }
 
 func TestEdgeCases_NilCallbacksEmptyArchiveAndMutateModel(t *testing.T) {
-	base, err := refdata.Ref3F16()
+	base, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("Ref3F16 failed: %v", err)
+		t.Fatalf("Ref2B747 failed: %v", err)
 	}
 
 	if _, err := RunEvolution(context.Background(), nil, EvolutionConfig{}, nil); err == nil {
@@ -343,9 +343,9 @@ func TestEdgeCases_SIMPTopologyZeroVolumeAndExtremeDensity(t *testing.T) {
 	}
 
 	// End-to-end RunEvolution(PartWingboxRibTopology) with extreme SIMPConfig & nil callback.
-	base, err := refdata.Ref3F16()
+	base, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("Ref3F16 failed: %v", err)
+		t.Fatalf("Ref2B747 failed: %v", err)
 	}
 	res, err := RunEvolution(context.Background(), base, EvolutionConfig{
 		Part:    PartWingboxRibTopology,
@@ -363,9 +363,9 @@ func TestEdgeCases_SIMPTopologyZeroVolumeAndExtremeDensity(t *testing.T) {
 }
 
 func TestEdgeCases_ConcurrentEvolutionRaceSafety(t *testing.T) {
-	base, err := refdata.Ref3F16()
+	base, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("Ref3F16 failed: %v", err)
+		t.Fatalf("Ref2B747 failed: %v", err)
 	}
 
 	var wg sync.WaitGroup

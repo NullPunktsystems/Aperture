@@ -8,9 +8,9 @@ import (
 )
 
 func TestMAPElitesFullAircraftCoEvolutionAndUndoRedo(t *testing.T) {
-	base, err := refdata.Ref3F16()
+	base, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("Ref3F16 failed: %v", err)
+		t.Fatalf("Ref2B747 failed: %v", err)
 	}
 
 	cfg := EvolutionConfig{

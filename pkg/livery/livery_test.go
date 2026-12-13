@@ -55,17 +55,22 @@ func countNonTransparentPixels(img *image.RGBA) int {
 }
 
 func TestPresetsValidAndComplete(t *testing.T) {
+	_, hasResearch := livery.PresetByID("have_glass_v")
 	presets := livery.Presets()
-	if len(presets) != 6 {
-		t.Fatalf("expected 6 built-in livery presets, got %d", len(presets))
+	wantCount := 3
+	if hasResearch {
+		wantCount = 6
+	}
+	if len(presets) != wantCount {
+		t.Fatalf("expected %d built-in livery presets, got %d", wantCount, len(presets))
 	}
 	wantIDs := []string{
-		"have_glass_v",
-		"compass_ghost",
-		"raptor_metallic",
 		"nasa_flight_test",
 		"factory_primer",
 		"commercial_airline",
+	}
+	if hasResearch {
+		wantIDs = append([]string{"have_glass_v", "compass_ghost", "raptor_metallic"}, wantIDs...)
 	}
 	for _, id := range wantIDs {
 		p, ok := livery.PresetByID(id)
@@ -124,13 +129,13 @@ func TestRasterizeAllBuiltInDecalsAndCustomPNG(t *testing.T) {
 }
 
 func TestSwrast3DRenderWithLiveryAndCustomLogo(t *testing.T) {
-	stealthAc, err := radarbridge.Build5thGenStealthFighter()
+	c172Ac, err := refdata.Ref1C172()
 	if err != nil {
-		t.Fatalf("Build5thGenStealthFighter: %v", err)
+		t.Fatalf("Ref1C172: %v", err)
 	}
-	f16Ac, err := refdata.Ref3F16()
+	b747Ac, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("Ref3F16: %v", err)
+		t.Fatalf("Ref2B747: %v", err)
 	}
 	logoPNG := makeSyntheticLogoPNG(t)
 
@@ -141,23 +146,45 @@ func TestSwrast3DRenderWithLiveryAndCustomLogo(t *testing.T) {
 		names    map[uint32]string
 	}{
 		{
-			name:     "5thGenStealthFighter_HaveGlassV_CustomLogo",
-			presetID: "have_glass_v",
-			mesh:     scene.BuildAircraftPreviewMesh(stealthAc),
-			names:    scene.BuildComponentNames(stealthAc),
+			name:     "Ref1C172_FactoryPrimer_CustomLogo",
+			presetID: "factory_primer",
+			mesh:     scene.BuildAircraftPreviewMesh(c172Ac),
+			names:    scene.BuildComponentNames(c172Ac),
 		},
 		{
-			name:     "Ref3F16_CompassGhost_CustomLogo",
-			presetID: "compass_ghost",
-			mesh:     scene.BuildAircraftPreviewMesh(f16Ac),
-			names:    scene.BuildComponentNames(f16Ac),
-		},
-		{
-			name:     "Ref3F16_CommercialAirline",
+			name:     "Ref2B747_CommercialAirline_CustomLogo",
 			presetID: "commercial_airline",
-			mesh:     scene.BuildAircraftPreviewMesh(f16Ac),
-			names:    scene.BuildComponentNames(f16Ac),
+			mesh:     scene.BuildAircraftPreviewMesh(b747Ac),
+			names:    scene.BuildComponentNames(b747Ac),
 		},
+	}
+	if _, hasResearch := livery.PresetByID("have_glass_v"); hasResearch {
+		if stealthAc, err := radarbridge.Build5thGenStealthFighter(); err == nil {
+			models = append(models, struct {
+				name     string
+				presetID string
+				mesh     *scene.MeshBuffer
+				names    map[uint32]string
+			}{
+				name:     "5thGenStealthFighter_HaveGlassV_CustomLogo",
+				presetID: "have_glass_v",
+				mesh:     scene.BuildAircraftPreviewMesh(stealthAc),
+				names:    scene.BuildComponentNames(stealthAc),
+			})
+		}
+		if f16Ac, err := refdata.Ref3F16(); err == nil {
+			models = append(models, struct {
+				name     string
+				presetID string
+				mesh     *scene.MeshBuffer
+				names    map[uint32]string
+			}{
+				name:     "Ref3F16_CompassGhost_CustomLogo",
+				presetID: "compass_ghost",
+				mesh:     scene.BuildAircraftPreviewMesh(f16Ac),
+				names:    scene.BuildComponentNames(f16Ac),
+			})
+		}
 	}
 
 	for _, tc := range models {
@@ -223,7 +250,10 @@ func TestSwrast3DRenderWithLiveryAndCustomLogo(t *testing.T) {
 func TestResolveMaterialDoesNotPaintCanopyOnFuselageSkin(t *testing.T) {
 	liv, ok := livery.PresetByID("have_glass_v")
 	if !ok {
-		t.Fatal("have_glass_v preset not found")
+		liv, ok = livery.PresetByID("factory_primer")
+		if !ok {
+			t.Fatal("factory_primer preset not found")
+		}
 	}
 	bbox := math3d.BBox3{
 		Min: math3d.Vec3{X: 0, Y: -2, Z: -1},

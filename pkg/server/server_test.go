@@ -22,11 +22,11 @@ func TestIntegratedServerAndAeroComputeSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Health: %v", err)
 	}
-	if health.Status != "ok" || health.ProjectCount < 5 {
+	if health.Status != "ok" || health.ProjectCount < 3 {
 		t.Fatalf("unexpected health: %+v", health)
 	}
 
-	res, err := client.Compute(ctx, "f16", ComputeAero, map[string]any{
+	res, err := client.Compute(ctx, "c172", ComputeAero, map[string]any{
 		"mach":      0.25,
 		"alpha_deg": 4.0,
 	})

@@ -50,3 +50,7 @@ func matchResearchAssetID(id string) string {
 	}
 	return ""
 }
+
+func mapAssetForBuild(name string) string {
+	return name
+}

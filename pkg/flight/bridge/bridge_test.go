@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/NullPunktsystems/Aperture/pkg/atmo"
@@ -144,6 +145,9 @@ func TestCoupledRef1Ref2Ref3TrimEigenmodesMissionEM(t *testing.T) {
 			req, build := tc.builder()
 			ca, err := build()
 			if err != nil {
+				if strings.Contains(err.Error(), "commercial build") {
+					t.Skipf("preset unavailable in commercial build: %v", err)
+				}
 				t.Fatalf("NewCoupledAircraft: %v", err)
 			}
 			ca.Sim.Flags.FlatEarth = true
@@ -261,6 +265,9 @@ func TestStepClosedLoop30sTrimStability(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m, err := tc.build()
 			if err != nil {
+				if strings.Contains(err.Error(), "commercial build") {
+					t.Skipf("preset unavailable in commercial build: %v", err)
+				}
 				t.Fatalf("build %s: %v", tc.name, err)
 			}
 			adb, err := BuildAeroDBForModel(m)
@@ -322,9 +329,9 @@ func TestStepClosedLoop30sTrimStability(t *testing.T) {
 }
 
 func TestStepClosedLoopEnvelopeProtection(t *testing.T) {
-	m, err := refdata.Ref3F16()
+	m, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("Ref3F16: %v", err)
+		t.Fatalf("Ref2B747: %v", err)
 	}
 	adb, err := BuildAeroDBForModel(m)
 	if err != nil {

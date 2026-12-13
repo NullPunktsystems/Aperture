@@ -11,9 +11,9 @@ import (
 )
 
 func TestStepClosedLoop_ControlClampAndNaNGuards(t *testing.T) {
-	m, err := refdata.Ref3F16()
+	m, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("Ref3F16: %v", err)
+		t.Fatalf("Ref2B747: %v", err)
 	}
 	adb, err := BuildAeroDBForModel(m)
 	if err != nil {
