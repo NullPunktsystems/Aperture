@@ -396,27 +396,6 @@ func closedBayParams(f model.FuselageSpec, bayIdx int) []float64 {
 	return ts
 }
 
-func insetClosedRing(outer []math3d.Vec3, centerY, centerZ, thick float64) []math3d.Vec3 {
-	inner := make([]math3d.Vec3, len(outer))
-	for k, p := range outer {
-		dy := p.Y - centerY
-		dz := p.Z - centerZ
-		rad := math.Hypot(dy, dz)
-		inset := math.Min(thick, rad*0.35)
-		yr, zr := dy, dz
-		if rad > 1e-6 && inset > 0 {
-			sc := (rad - inset) / rad
-			yr, zr = dy*sc, dz*sc
-		}
-		inner[k] = math3d.Vec3{
-			X: p.X,
-			Y: centerY + yr,
-			Z: centerZ + zr,
-		}
-	}
-	return inner
-}
-
 // appendOpenThroughTubeShrouds builds watertight aerodynamic nose and aft lips
 // bridged by a continuous end-to-end inner wall with zero interior gap.
 func appendOpenThroughTubeShrouds(
@@ -465,22 +444,13 @@ func appendOpenThroughTubeShrouds(
 	}
 	buildLipRings := func(s model.FuselageSection, thick float64, steps []lipStep) [][]math3d.Vec3 {
 		yz := evalClosedSectionYZ(s, nSeg, fuselageHasContour(f))
+		fullIn := insetClosedRingYZ(yz, thick)
 		rings := make([][]math3d.Vec3, len(steps))
-		for r := range steps {
+		for r, st := range steps {
 			rings[r] = make([]math3d.Vec3, nSeg)
-		}
-		for k := 0; k < nSeg; k++ {
-			y, z := yz[k][0], yz[k][1]
-			dy := y - s.OffsetY
-			rad := math.Hypot(dy, z)
-			insetLip := math.Min(thick, rad*0.35)
-			for r, st := range steps {
-				inset := insetLip * st.insetFrac
-				yr, zr := y, z
-				if rad > 1e-6 && inset > 0 {
-					sc := (rad - inset) / rad
-					yr, zr = s.OffsetY+dy*sc, z*sc
-				}
+			for k := 0; k < nSeg; k++ {
+				yr := yz[k][0] + st.insetFrac*(fullIn[k][0]-yz[k][0])
+				zr := yz[k][1] + st.insetFrac*(fullIn[k][1]-yz[k][1])
 				rings[r][k] = math3d.Vec3{
 					X: st.x,
 					Y: f.OriginCAD.Y + yr,
@@ -634,24 +604,18 @@ func appendFuselageEndShroud(
 	}
 
 	yz := evalClosedSectionYZ(s, nSeg, fuselageHasContour(f))
+	lipIn := insetClosedRingYZ(yz, thick)
+	deepIn := insetClosedRingYZ(yz, thick*1.20)
 	rings := make([][]math3d.Vec3, len(profile))
-	for r := range profile {
+	for r, pr := range profile {
 		rings[r] = make([]math3d.Vec3, nSeg)
-	}
-	for k := 0; k < nSeg; k++ {
-		y, z := yz[k][0], yz[k][1]
-		rad := math.Hypot(y, z)
-		insetLip := math.Min(thick, rad*0.35)
-		insetDeep := math.Min(thick*1.20, rad*0.42)
-		for r, pr := range profile {
-			inset := insetLip * pr.insetFrac
+		for k := 0; k < nSeg; k++ {
+			var yr, zr float64
 			if pr.useDeep {
-				inset = insetDeep
-			}
-			yr, zr := y, z
-			if rad > 1e-6 && inset > 0 {
-				sc := (rad - inset) / rad
-				yr, zr = y*sc, z*sc
+				yr, zr = deepIn[k][0], deepIn[k][1]
+			} else {
+				yr = yz[k][0] + pr.insetFrac*(lipIn[k][0]-yz[k][0])
+				zr = yz[k][1] + pr.insetFrac*(lipIn[k][1]-yz[k][1])
 			}
 			rings[r][k] = math3d.Vec3{
 				X: pr.x,

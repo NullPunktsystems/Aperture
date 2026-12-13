@@ -74,10 +74,9 @@
   {
     "label": "Geometry",
     "items": [
-      { "label": "Add Trapezoidal Wing", "command_id": "add_wing" },
+      { "label": "Add Wing / Surface", "command_id": "add_wing" },
       { "label": "Add Vertical Tail", "command_id": "add_tail" },
       { "label": "Add Fuselage Pod", "command_id": "add_fuselage" },
-      { "label": "Add Cockpit Canopy", "command_id": "add_canopy" },
       { "divider": true },
       { "label": "Add Delta Wing", "command_id": "add_delta_wing" },
       { "label": "Add Horizontal Stabilator", "command_id": "add_hstab" },

@@ -108,82 +108,17 @@ func editFuselageStation(ctrl *app.Controller, fIdx, sIdx int, field string, mut
 }
 
 func addFuselageStation(ctrl *app.Controller, fIdx, sIdx int) {
-	cur := ctrl.Store.Snapshot()
-	if fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) || len(cur.Geometry.Fuselages[fIdx].Sections) < 2 {
+	if ctrl == nil {
 		return
 	}
-	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
-	updated := cloneFuselageSpec(orig)
-	n := len(updated.Sections)
-	if sIdx >= n-1 {
-		sIdx = n - 2
-	}
-	a, b := updated.Sections[sIdx], updated.Sections[sIdx+1]
-	mid := model.FuselageSection{
-		StationX: 0.5 * (a.StationX + b.StationX),
-		CenterZ:  0.5 * (a.CenterZ + b.CenterZ),
-		Width:    0.5 * (a.Width + b.Width),
-		Height:   0.5 * (a.Height + b.Height),
-		Shape:    "superellipse",
-		ExpTop:   2.0,
-		ExpBot:   2.0,
-	}
-	updated.Sections = append(updated.Sections[:sIdx+1], append([]model.FuselageSection{mid}, updated.Sections[sIdx+1:]...)...)
-	cmd := &model.FuncCommand{
-		CmdID: fmt.Sprintf("add-sta-%d-%d", fIdx, sIdx),
-		Desc:  fmt.Sprintf("Add station to %s", orig.Name),
-		Paths: []string{"geometry.fuselages"},
-		DoFn: func(m *model.AircraftModel) error {
-			if fIdx < len(m.Geometry.Fuselages) {
-				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(updated)
-			}
-			return nil
-		},
-		UndoFn: func(m *model.AircraftModel) error {
-			if fIdx < len(m.Geometry.Fuselages) {
-				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
-			}
-			return nil
-		},
-	}
-	if err := ctrl.CommitEditInteractive(cmd); err == nil {
-		ctrl.ActiveStation = sIdx + 1
-	}
+	ctrl.SplitFuselageAtStation(fIdx, sIdx)
 }
 
 func deleteFuselageStation(ctrl *app.Controller, fIdx, sIdx int) {
-	cur := ctrl.Store.Snapshot()
-	if fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) || len(cur.Geometry.Fuselages[fIdx].Sections) <= 3 {
+	if ctrl == nil {
 		return
 	}
-	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
-	updated := cloneFuselageSpec(orig)
-	if sIdx <= 0 || sIdx >= len(updated.Sections)-1 {
-		return
-	}
-	updated.Sections = append(updated.Sections[:sIdx], updated.Sections[sIdx+1:]...)
-	cmd := &model.FuncCommand{
-		CmdID: fmt.Sprintf("del-sta-%d-%d", fIdx, sIdx),
-		Desc:  fmt.Sprintf("Remove station %d from %s", sIdx+1, orig.Name),
-		Paths: []string{"geometry.fuselages"},
-		DoFn: func(m *model.AircraftModel) error {
-			if fIdx < len(m.Geometry.Fuselages) {
-				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(updated)
-			}
-			return nil
-		},
-		UndoFn: func(m *model.AircraftModel) error {
-			if fIdx < len(m.Geometry.Fuselages) {
-				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
-			}
-			return nil
-		},
-	}
-	if err := ctrl.CommitEditInteractive(cmd); err == nil {
-		if ctrl.ActiveStation >= len(updated.Sections) {
-			ctrl.ActiveStation = len(updated.Sections) - 1
-		}
-	}
+	ctrl.DeleteFuselageStation(fIdx, sIdx)
 }
 
 func cloneWingSpec(w model.WingSpec) model.WingSpec {

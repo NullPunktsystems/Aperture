@@ -3,6 +3,7 @@ package panels
 import (
 	"math"
 
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -178,6 +179,10 @@ func scaleVecAroundCentroidAxis(pt, centroid math3d.Vec3, axis int, factor float
 }
 
 func applyFuselageGroupScale(orig model.FuselageSpec, centroid math3d.Vec3, axis int, factor float64) (model.FuselageSpec, bool) {
+	if math.IsNaN(factor) || math.IsInf(factor, 0) {
+		return orig, false
+	}
+	factor = math.Max(app.MinScaleFactor, factor)
 	if math.Abs(factor-1.0) < 1e-9 || len(orig.Sections) == 0 {
 		return orig, false
 	}
@@ -191,18 +196,29 @@ func applyFuselageGroupScale(orig model.FuselageSpec, centroid math3d.Vec3, axis
 		for i := range out.Sections {
 			out.Sections[i].StationX = cx + (orig.Sections[i].StationX-cx)*factor
 		}
+		app.EnsureMonotonicFuselageStations(&out, 0)
 	case 1:
 		for i := range out.Sections {
-			out.Sections[i].Width = math.Max(0.08, orig.Sections[i].Width*factor)
+			newW := math.Max(0.08, orig.Sections[i].Width*factor)
+			secFactor := factor
+			if orig.Sections[i].Width > 1e-4 {
+				secFactor = math.Max(app.MinScaleFactor, newW/orig.Sections[i].Width)
+			}
+			out.Sections[i].Width = newW
 			for k := range out.Sections[i].ContourYZ {
-				out.Sections[i].ContourYZ[k][0] = orig.Sections[i].ContourYZ[k][0] * factor
+				out.Sections[i].ContourYZ[k][0] = orig.Sections[i].ContourYZ[k][0] * secFactor
 			}
 		}
 	case 2:
 		for i := range out.Sections {
-			out.Sections[i].Height = math.Max(0.08, orig.Sections[i].Height*factor)
+			newH := math.Max(0.08, orig.Sections[i].Height*factor)
+			secFactor := factor
+			if orig.Sections[i].Height > 1e-4 {
+				secFactor = math.Max(app.MinScaleFactor, newH/orig.Sections[i].Height)
+			}
+			out.Sections[i].Height = newH
 			for k := range out.Sections[i].ContourYZ {
-				out.Sections[i].ContourYZ[k][1] = orig.Sections[i].ContourYZ[k][1] * factor
+				out.Sections[i].ContourYZ[k][1] = orig.Sections[i].ContourYZ[k][1] * secFactor
 			}
 		}
 	}
@@ -211,6 +227,10 @@ func applyFuselageGroupScale(orig model.FuselageSpec, centroid math3d.Vec3, axis
 }
 
 func applyWingGroupScale(orig model.WingSpec, centroid math3d.Vec3, axis int, factor float64) (model.WingSpec, bool) {
+	if math.IsNaN(factor) || math.IsInf(factor, 0) {
+		return orig, false
+	}
+	factor = math.Max(app.MinScaleFactor, factor)
 	if math.Abs(factor-1.0) < 1e-9 || len(orig.Sections) == 0 {
 		return orig, false
 	}
@@ -240,6 +260,10 @@ func applyWingGroupScale(orig model.WingSpec, centroid math3d.Vec3, axis int, fa
 }
 
 func applyHardwareGroupScale(orig hardware.HardwareItem, centroid math3d.Vec3, axis int, factor float64) (hardware.HardwareItem, bool) {
+	if math.IsNaN(factor) || math.IsInf(factor, 0) {
+		return orig, false
+	}
+	factor = math.Max(app.MinScaleFactor, factor)
 	if math.Abs(factor-1.0) < 1e-9 {
 		return orig, false
 	}
@@ -247,11 +271,11 @@ func applyHardwareGroupScale(orig hardware.HardwareItem, centroid math3d.Vec3, a
 	out.PositionCAD = scaleVecAroundCentroidAxis(orig.PositionCAD, centroid, axis, factor)
 	switch axis % 3 {
 	case 0:
-		out.LengthM = math.Max(0.05, orig.LengthM*factor)
+		out.LengthM = math.Max(math.Max(0.05, orig.LengthM*app.MinScaleFactor), orig.LengthM*factor)
 	case 1:
-		out.WidthM = math.Max(0.05, orig.WidthM*factor)
+		out.WidthM = math.Max(math.Max(0.05, orig.WidthM*app.MinScaleFactor), orig.WidthM*factor)
 	case 2:
-		out.HeightM = math.Max(0.05, orig.HeightM*factor)
+		out.HeightM = math.Max(math.Max(0.05, orig.HeightM*app.MinScaleFactor), orig.HeightM*factor)
 	}
 	return out, true
 }

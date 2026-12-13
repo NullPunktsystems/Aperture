@@ -121,7 +121,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 							if nKind == "station" {
 								p.ctrl.SetActiveStation(nIdx)
 							} else if nKind == "split" {
-								insertFuselageStationAtBayMidpoint(p.ctrl, fIdx, nIdx)
+								p.ctrl.InsertFuselageStationAtBayMidpoint(fIdx, nIdx)
 							}
 						} else {
 							compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))

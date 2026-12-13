@@ -142,3 +142,125 @@ func TestWingWithNoControlsRendersCleanZeroSeams(t *testing.T) {
 		t.Fatalf("expected configured flap ControlSurfaceSpec to deflect vertices when FlapDeg=25")
 	}
 }
+
+func TestCentripetalResamplingZeroOvershootOnUnevenControlPoints(t *testing.T) {
+	// Closed contour with extreme uneven vertex spacing (tiny 0.02m cluster adjacent
+	// to long 1.2m spans) that causes uniform/chord-scaled splines to loop/overshoot.
+	uneven := [][2]float64{
+		{0.00, 0.80},
+		{-0.015, 0.799},
+		{-0.03, 0.796},
+		{-0.95, 0.25},
+		{-1.00, 0.00},
+		{-0.95, -0.25},
+		{-0.02, -0.798},
+		{0.00, -0.80},
+		{0.02, -0.798},
+		{0.95, -0.25},
+		{1.00, 0.00},
+		{0.95, 0.25},
+		{0.03, 0.796},
+		{0.015, 0.799},
+	}
+	res := smoothResampleClosedContourYZ(uneven, 96)
+	if len(res) != 96 {
+		t.Fatalf("expected 96 resampled points, got %d", len(res))
+	}
+
+	// 1. Verify strictly positive CCW area (no loop inversion) and tight radial bounds (zero overshoot spikes).
+	if area2 := signedPolygonArea2YZ(res); area2 <= 0 {
+		t.Fatalf("resampled contour inverted winding: signed area2 = %.6f", area2)
+	}
+	for i, pt := range res {
+		if math.IsNaN(pt[0]) || math.IsNaN(pt[1]) {
+			t.Fatalf("non-finite resampled point at %d: %v", i, pt)
+		}
+		if math.Abs(pt[0]) > 1.08 || math.Abs(pt[1]) > 0.88 {
+			t.Fatalf("centripetal resampling overshot control envelope at %d: (%.4f, %.4f)", i, pt[0], pt[1])
+		}
+	}
+
+	// 2. Verify zero self-intersecting edges (zero overshoot loops).
+	n := len(res)
+	for i := 0; i < n; i++ {
+		in := (i + 1) % n
+		for j := i + 2; j < n; j++ {
+			if i == 0 && j == n-1 {
+				continue
+			}
+			jn := (j + 1) % n
+			if segmentsProperlyIntersect2D(res[i], res[in], res[j], res[jn]) {
+				t.Fatalf("overshoot self-intersection detected between edges %d-%d and %d-%d", i, in, j, jn)
+			}
+		}
+	}
+
+	// 3. Verify sharp 90-degree square corners remain crisp (zero rounding bulge outside [-1,1]).
+	square := [][2]float64{{1, 1}, {-1, 1}, {-1, -1}, {1, -1}}
+	resSq := smoothResampleClosedContourYZ(square, 64)
+	for i, pt := range resSq {
+		if math.Abs(pt[0]) > 1.001 || math.Abs(pt[1]) > 1.001 {
+			t.Fatalf("sharp square corner bulged at %d: %v", i, pt)
+		}
+	}
+}
+
+func TestInwardShellMiterClampNoSelfIntersectionOnConcaveAndSharpCorners(t *testing.T) {
+	// Concave V-notch + sharp 90-deg bottom corners with thick shell wall (0.14m).
+	concave := [][2]float64{
+		{0.0, 0.15},   // sharp concave V-notch dipping inward at top
+		{-0.55, 0.70}, // sharp upper-left peak
+		{-0.65, -0.55},
+		{0.65, -0.55},
+		{0.55, 0.70}, // sharp upper-right peak
+	}
+	res := smoothResampleClosedContourYZ(concave, 64)
+	inner := insetClosedRingYZ(res, 0.14)
+	if len(inner) != len(res) {
+		t.Fatalf("inner len %d != outer len %d", len(inner), len(res))
+	}
+
+	// Winding must remain strictly positive (same CCW orientation as outer ring).
+	outerArea := signedPolygonArea2YZ(res)
+	innerArea := signedPolygonArea2YZ(inner)
+	if outerArea <= 0 || innerArea <= 0 || innerArea >= outerArea {
+		t.Fatalf("invalid inner ring area: outer=%.4f inner=%.4f", outerArea, innerArea)
+	}
+
+	// Zero self-intersections on inner ring.
+	n := len(inner)
+	for i := 0; i < n; i++ {
+		in := (i + 1) % n
+		for j := i + 2; j < n; j++ {
+			if i == 0 && j == n-1 {
+				continue
+			}
+			jn := (j + 1) % n
+			if segmentsProperlyIntersect2D(inner[i], inner[in], inner[j], inner[jn]) {
+				t.Fatalf("clamped inward shell wall self-intersected between edges %d-%d and %d-%d", i, in, j, jn)
+			}
+		}
+	}
+
+	// Build full hollow tube mesh with this concave cross-section and verify finite non-degenerate output.
+	m := &model.AircraftModel{
+		Meta: model.AircraftMetadata{ID: "concave-hollow", Name: "Concave Hollow"},
+		Geometry: model.GeometryTree{
+			Fuselages: []model.FuselageSpec{{
+				ID:              "concave-1",
+				Name:            "Concave Tube",
+				OpenNose:        true,
+				OpenAft:         true,
+				ShellThicknessM: 0.10,
+				Sections: []model.FuselageSection{
+					{StationX: 0.0, Width: 1.3, Height: 1.25, ContourYZ: concave},
+					{StationX: 3.0, Width: 1.3, Height: 1.25, ContourYZ: concave},
+				},
+			}},
+		},
+	}
+	mb := BuildAircraftPreviewMesh(m)
+	if mb == nil || mb.TriangleCount() == 0 {
+		t.Fatalf("expected non-empty concave hollow tube mesh")
+	}
+}

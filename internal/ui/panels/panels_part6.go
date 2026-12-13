@@ -77,7 +77,7 @@ func (p *ViewportPanel) previewMultiGizmoAxis(axis int, mode string, qVal float6
 	}
 	centroid := p.gizmoDragOrigin
 	axisDir := gizmoAxisDir(axis, p.gizmoDragBasis)
-	scaleFactor := math.Max(0.1, 1.0+qVal*0.25)
+	scaleFactor := math.Max(app.MinScaleFactor, 1.0+qVal*0.25)
 
 	if len(p.gizmoOrigFuses) > 0 || len(p.gizmoOrigWings) > 0 {
 		if cur := p.ctrl.Store.Snapshot(); cur != nil {
@@ -540,7 +540,7 @@ func (p *ViewportPanel) commitMultiGizmoDrag(
 ) {
 	isPlanar := axis >= gizmoHitPlaneXY && axis <= gizmoHitPlaneYZ
 	axisDir := gizmoAxisDir(axis, basis)
-	scaleFactor := math.Max(0.1, 1.0+qVal*0.25)
+	scaleFactor := math.Max(app.MinScaleFactor, 1.0+qVal*0.25)
 
 	nextFuses := make(map[int]model.FuselageSpec, len(origFuses))
 	for fIdx, orig := range origFuses {

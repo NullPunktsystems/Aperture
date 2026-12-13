@@ -1,12 +1,103 @@
 package app
 
 import (
+	"math"
 	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
+
+const (
+	// MinScaleFactor is the minimum allowed Scale gizmo multiplier so geometry
+	// can never collapse to zero, invert, or detach endcaps during preview/commit.
+	MinScaleFactor = 0.05
+	// MinFuselageStationGapM is the minimum axial spacing between consecutive
+	// fuselage stations to guarantee strictly monotonic StationX ordering.
+	MinFuselageStationGapM = 0.005
+)
+
+// EnsureMonotonicFuselageStations enforces strictly increasing StationX ordering
+// (>= MinFuselageStationGapM between adjacent stations) so scale drags never
+// invert stations or detach endcap shrouds. anchorEnd < 0 anchors Sections[0],
+// anchorEnd > 0 anchors Sections[last], and anchorEnd == 0 preserves midpoint.
+func EnsureMonotonicFuselageStations(f *model.FuselageSpec, anchorEnd int) {
+	if f == nil || len(f.Sections) < 2 {
+		return
+	}
+	n := len(f.Sections)
+	for i := range f.Sections {
+		if math.IsNaN(f.Sections[i].StationX) || math.IsInf(f.Sections[i].StationX, 0) {
+			if i == 0 {
+				f.Sections[i].StationX = 0
+			} else {
+				f.Sections[i].StationX = f.Sections[i-1].StationX + MinFuselageStationGapM
+			}
+		}
+	}
+	if anchorEnd > 0 {
+		for i := n - 2; i >= 0; i-- {
+			maxAllowed := f.Sections[i+1].StationX - MinFuselageStationGapM
+			if f.Sections[i].StationX > maxAllowed {
+				f.Sections[i].StationX = maxAllowed
+			}
+		}
+		return
+	}
+	origMid := 0.5 * (f.Sections[0].StationX + f.Sections[n-1].StationX)
+	for i := 1; i < n; i++ {
+		minAllowed := f.Sections[i-1].StationX + MinFuselageStationGapM
+		if f.Sections[i].StationX < minAllowed {
+			f.Sections[i].StationX = minAllowed
+		}
+	}
+	if anchorEnd == 0 {
+		newMid := 0.5 * (f.Sections[0].StationX + f.Sections[n-1].StationX)
+		shift := origMid - newMid
+		if math.Abs(shift) > 1e-12 {
+			for i := range f.Sections {
+				f.Sections[i].StationX += shift
+			}
+		}
+	}
+}
+
+// SanitizePreviewModel guards transient interactive preview models against
+// non-monotonic fuselage stations or collapsed/negative dimensions before meshing.
+func SanitizePreviewModel(m *model.AircraftModel) {
+	if m == nil {
+		return
+	}
+	for fi := range m.Geometry.Fuselages {
+		f := &m.Geometry.Fuselages[fi]
+		EnsureMonotonicFuselageStations(f, -1)
+		for si := range f.Sections {
+			s := &f.Sections[si]
+			if math.IsNaN(s.Width) || math.IsInf(s.Width, 0) || s.Width < 0.05 {
+				s.Width = 0.05
+			}
+			if math.IsNaN(s.Height) || math.IsInf(s.Height, 0) || s.Height < 0.05 {
+				s.Height = 0.05
+			}
+		}
+	}
+	for wi := range m.Geometry.Wings {
+		w := &m.Geometry.Wings[wi]
+		for si := range w.Sections {
+			s := &w.Sections[si]
+			if math.IsNaN(s.Chord) || math.IsInf(s.Chord, 0) || s.Chord < 0.05 {
+				s.Chord = 0.05
+			}
+			if si > 0 {
+				minSpan := w.Sections[si-1].SpanY + 0.02
+				if math.IsNaN(s.SpanY) || math.IsInf(s.SpanY, 0) || s.SpanY < minSpan {
+					s.SpanY = minSpan
+				}
+			}
+		}
+	}
+}
 
 // TranslatePreviewComponentInPlace performs a sub-millisecond, race-free translation
 // of only the dragged component (or hardware part) directly on a shallow-cloned

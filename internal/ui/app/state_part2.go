@@ -73,11 +73,28 @@ func (c *Controller) Undo() error {
 		return err
 	}
 	c.mu.Lock()
+	c.previewModel = nil
+	c.previewHardware = nil
+	c.previewBaseScene = nil
 	if hasModelRec {
 		c.redoStack = append(c.redoStack, popped)
 	}
 	if isCombined && popped.hwBefore != nil {
 		c.LiveHardware = popped.hwBefore.Clone()
+	}
+	if cur != nil && len(cur.Geometry.Fuselages) > 0 {
+		fIdx := 0
+		if sel := int(c.SelectedComp); sel >= 1 && sel <= len(cur.Geometry.Fuselages) {
+			fIdx = sel - 1
+		}
+		nSta := len(cur.Geometry.Fuselages[fIdx].Sections)
+		if nSta == 0 {
+			c.ActiveStation = 0
+		} else if c.ActiveStation >= nSta {
+			c.ActiveStation = nSta - 1
+		} else if c.ActiveStation < 0 {
+			c.ActiveStation = 0
+		}
 	}
 	c.LiveRig = kinematics.DefaultRigForModel(cur)
 	c.physicsGen.Add(1)
@@ -123,11 +140,28 @@ func (c *Controller) Redo() error {
 		return err
 	}
 	c.mu.Lock()
+	c.previewModel = nil
+	c.previewHardware = nil
+	c.previewBaseScene = nil
 	if hasModelRec {
 		c.undoStack = append(c.undoStack, popped)
 	}
 	if isCombined && popped.hwAfter != nil {
 		c.LiveHardware = popped.hwAfter.Clone()
+	}
+	if cur != nil && len(cur.Geometry.Fuselages) > 0 {
+		fIdx := 0
+		if sel := int(c.SelectedComp); sel >= 1 && sel <= len(cur.Geometry.Fuselages) {
+			fIdx = sel - 1
+		}
+		nSta := len(cur.Geometry.Fuselages[fIdx].Sections)
+		if nSta == 0 {
+			c.ActiveStation = 0
+		} else if c.ActiveStation >= nSta {
+			c.ActiveStation = nSta - 1
+		} else if c.ActiveStation < 0 {
+			c.ActiveStation = 0
+		}
 	}
 	c.LiveRig = kinematics.DefaultRigForModel(cur)
 	c.physicsGen.Add(1)
@@ -162,6 +196,7 @@ func (c *Controller) ActiveModelSnapshot() *model.AircraftModel {
 // SetPreviewModel installs a transient cloned model for race-free interactive
 // gizmo/loop drag previews without mutating Store.Snapshot or touching Undo/Redo.
 func (c *Controller) SetPreviewModel(m *model.AircraftModel) {
+	SanitizePreviewModel(m)
 	c.mu.Lock()
 	c.previewModel = m
 	c.previewBaseScene = nil

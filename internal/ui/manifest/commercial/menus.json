@@ -223,7 +223,7 @@
     "label": "Geometry",
     "items": [
       {
-        "label": "Add Trapezoidal Wing",
+        "label": "Add Wing / Surface",
         "command_id": "add_wing"
       },
       {
@@ -233,10 +233,6 @@
       {
         "label": "Add Fuselage Pod",
         "command_id": "add_fuselage"
-      },
-      {
-        "label": "Add Cockpit Canopy",
-        "command_id": "add_canopy"
       },
       {
         "divider": true

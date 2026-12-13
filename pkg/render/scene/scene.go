@@ -679,11 +679,45 @@ func EvaluateFuselageSectionPoint(s model.FuselageSection, theta float64) (float
 	return applySectionTransformYZ(s, rx*signPow(ct, inv), rz*signPow(st, inv))
 }
 
+// centripetalCatmullRom2D evaluates a centripetal Catmull-Rom (alpha = 0.5)
+// cubic spline segment between p1 and p2 at normalized parameter u in [0, 1]
+// using Barry-Goldman recursion. Centripetal knot spacing (dt = sqrt(|dP|))
+// mathematically eliminates overshoot loops and cusps on unevenly spaced vertices.
+func centripetalCatmullRom2D(p0, p1, p2, p3 [2]float64, u float64) [2]float64 {
+	const minDist = 1e-12
+	d01 := math.Sqrt(math.Max(math.Hypot(p1[0]-p0[0], p1[1]-p0[1]), minDist))
+	d12 := math.Sqrt(math.Max(math.Hypot(p2[0]-p1[0], p2[1]-p1[1]), minDist))
+	d23 := math.Sqrt(math.Max(math.Hypot(p3[0]-p2[0], p3[1]-p2[1]), minDist))
+
+	t0 := 0.0
+	t1 := t0 + d01
+	t2 := t1 + d12
+	t3 := t2 + d23
+	t := t1 + u*(t2-t1)
+
+	lerp2 := func(a, b [2]float64, ta, tb float64) [2]float64 {
+		den := tb - ta
+		if math.Abs(den) < 1e-12 {
+			return a
+		}
+		w1 := (tb - t) / den
+		w2 := (t - ta) / den
+		return [2]float64{w1*a[0] + w2*b[0], w1*a[1] + w2*b[1]}
+	}
+
+	a1 := lerp2(p0, p1, t0, t1)
+	a2 := lerp2(p1, p2, t1, t2)
+	a3 := lerp2(p2, p3, t2, t3)
+	b1 := lerp2(a1, a2, t0, t2)
+	b2 := lerp2(a2, a3, t1, t3)
+	return lerp2(b1, b2, t1, t2)
+}
+
 // smoothResampleClosedContourYZ resamples a closed 2D (Y, Z) polygon onto a
-// dense smooth curve using corner-preserving Catmull-Rom tangents (splitting to
-// linear segments wherever the exterior turn angle exceeds 45 deg so sharp
-// chines/squares remain crisp while 16v/32v/64v smooth loops loft without
-// flat-band facet streaks).
+// dense smooth curve using corner-preserving centripetal Catmull-Rom (alpha = 0.5)
+// interpolation (splitting to linear tangents wherever the exterior turn angle
+// exceeds 45 deg so sharp chines/squares remain crisp while uneven control point
+// spacing never creates overshoot loops or shading spikes).
 func smoothResampleClosedContourYZ(pts [][2]float64, nSeg int) [][2]float64 {
 	clean := normalizeClosedContourYZ(pts)
 	n := len(clean)
@@ -720,25 +754,10 @@ func smoothResampleClosedContourYZ(pts [][2]float64, nSeg int) [][2]float64 {
 	}
 
 	sharp := make([]bool, n)
-	tx := make([]float64, n)
-	ty := make([]float64, n)
 	for i := 0; i < n; i++ {
 		prev := (i + n - 1) % n
 		dot := dirX[prev]*dirX[i] + dirY[prev]*dirY[i]
 		if dot < sharpCos || edgeLen[prev] <= 1e-12 || edgeLen[i] <= 1e-12 {
-			sharp[i] = true
-			continue
-		}
-		// Centripetal-weighted smooth unit tangent at vertex i.
-		pPrev := clean[prev]
-		pNext := clean[(i+1)%n]
-		vx := pNext[0] - pPrev[0]
-		vy := pNext[1] - pPrev[1]
-		vl := math.Hypot(vx, vy)
-		if vl > 1e-12 {
-			tx[i] = vx / vl
-			ty[i] = vy / vl
-		} else {
 			sharp[i] = true
 		}
 	}
@@ -746,32 +765,38 @@ func smoothResampleClosedContourYZ(pts [][2]float64, nSeg int) [][2]float64 {
 	subPerEdge := max(4, (256+n-1)/n)
 	dense := make([][2]float64, 0, n*subPerEdge)
 	for i := 0; i < n; i++ {
-		p0 := clean[i]
-		j := (i + 1) % n
-		p1 := clean[j]
 		l := edgeLen[i]
 		if l <= 1e-12 {
 			continue
 		}
-		m0x, m0y := p1[0]-p0[0], p1[1]-p0[1]
-		m1x, m1y := m0x, m0y
-		if !sharp[i] {
-			m0x, m0y = tx[i]*l, ty[i]*l
+		prev := (i + n - 1) % n
+		j := (i + 1) % n
+		next := (i + 2) % n
+
+		p0 := clean[prev]
+		p1 := clean[i]
+		p2 := clean[j]
+		p3 := clean[next]
+
+		if sharp[i] && sharp[j] {
+			for s := 0; s < subPerEdge; s++ {
+				u := float64(s) / float64(subPerEdge)
+				dense = append(dense, [2]float64{
+					p1[0] + u*(p2[0]-p1[0]),
+					p1[1] + u*(p2[1]-p1[1]),
+				})
+			}
+			continue
 		}
-		if !sharp[j] {
-			m1x, m1y = tx[j]*l, ty[j]*l
+		if sharp[i] {
+			p0 = [2]float64{2*p1[0] - p2[0], 2*p1[1] - p2[1]}
+		}
+		if sharp[j] {
+			p3 = [2]float64{2*p2[0] - p1[0], 2*p2[1] - p1[1]}
 		}
 		for s := 0; s < subPerEdge; s++ {
-			t := float64(s) / float64(subPerEdge)
-			t2 := t * t
-			t3 := t2 * t
-			h00 := 2*t3 - 3*t2 + 1
-			h10 := t3 - 2*t2 + t
-			h01 := -2*t3 + 3*t2
-			h11 := t3 - t2
-			y := h00*p0[0] + h10*m0x + h01*p1[0] + h11*m1x
-			z := h00*p0[1] + h10*m0y + h01*p1[1] + h11*m1y
-			dense = append(dense, [2]float64{y, z})
+			u := float64(s) / float64(subPerEdge)
+			dense = append(dense, centripetalCatmullRom2D(p0, p1, p2, p3, u))
 		}
 	}
 

@@ -552,7 +552,7 @@ func executePrimitiveCommand(ctrl *app.Controller, cmdID string) {
 		_ = ctrl.LoadReferenceAircraft("blank")
 		ctrl.LogConsole("CAD", "Created new blank aircraft")
 	case "add_wing":
-		ctrl.AddWingPrimitive("main_wing", "Wing", 4.2, 2.4, 1.0, 0.35, 0.05, true, math3d.Vec3{X: 6.0, Y: 0.6, Z: 0.0})
+		ctrl.AddNeutralWingPrimitive()
 	case "add_delta_wing":
 		ctrl.AddWingPrimitive("main_wing", "Delta Wing", 4.6, 5.8, 0.6, 0.91, 0.0, true, math3d.Vec3{X: 4.5, Y: 0.55, Z: 0.0})
 	case "add_hstab":

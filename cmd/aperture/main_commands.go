@@ -437,7 +437,7 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.th.ToggleTheme()
 		s.ctrl.MarkDirty(uiapp.DirtyTheme | uiapp.DirtyCamera)
 	case "add_wing":
-		s.ctrl.AddWingPrimitive("main_wing", "Wing", 4.2, 2.4, 1.0, 0.35, 0.05, true, math3d.Vec3{X: 6.0, Y: 0.6, Z: 0.0})
+		s.ctrl.AddNeutralWingPrimitive()
 	case "add_delta_wing":
 		s.ctrl.AddWingPrimitive("main_wing", "Delta Wing", 4.6, 5.8, 0.6, 0.91, 0.0, true, math3d.Vec3{X: 4.5, Y: 0.55, Z: 0.0})
 	case "add_hstab":
@@ -668,8 +668,8 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 			key.Filter{Name: "3", Required: key.ModShortcut},
 			key.Filter{Name: "4", Required: key.ModShortcut},
 			key.Filter{Name: "5", Required: key.ModShortcut},
-			key.Filter{Name: "Z", Optional: key.ModShortcut},
-			key.Filter{Name: "Y", Optional: key.ModShortcut},
+			key.Filter{Name: "Z", Optional: key.ModShortcut | key.ModShift},
+			key.Filter{Name: "Y", Optional: key.ModShortcut | key.ModShift},
 			key.Filter{Name: "N", Required: key.ModShortcut},
 			key.Filter{Name: "K", Required: key.ModShortcut},
 			key.Filter{Name: "S", Optional: key.ModShortcut | key.ModShift},
@@ -709,7 +709,11 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				s.dispatchCommand("view_blueprint")
 			case "Z":
 				if ke.Modifiers.Contain(key.ModShortcut) {
-					s.dispatchCommand("undo")
+					if ke.Modifiers.Contain(key.ModShift) {
+						s.dispatchCommand("redo")
+					} else {
+						s.dispatchCommand("undo")
+					}
 				} else if ke.Modifiers == key.ModShift && !s.ctrl.IsTextInputFocused() {
 					s.ctrl.CenterSelectedOnAxis(2)
 				}
@@ -791,7 +795,7 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 					s.ctrl.StepActiveStation(+1)
 				}
 			case key.NameDeleteForward, key.NameDeleteBackward:
-				if !s.ctrl.IsTextInputFocused() {
+				if !s.ctrl.IsTextInputFocused() && !s.ctrl.IsCSEFocused() {
 					s.dispatchCommand("delete_selected")
 				}
 			case "F":

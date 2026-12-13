@@ -61,17 +61,6 @@
           "ROCKET",
           "PAINT"
         ]
-      },
-      {
-        "id": "part_cockpit_canopy",
-        "label": "Cockpit Canopy",
-        "command_id": "add_canopy",
-        "role": "canopy",
-        "meta": "Glass",
-        "tags": [
-          "CSE",
-          "PAINT"
-        ]
       }
     ]
   },
@@ -80,10 +69,10 @@
     "items": [
       {
         "id": "part_wing_panel",
-        "label": "Wing Panel",
+        "label": "Wing / Surface",
         "command_id": "add_wing",
         "role": "main_wing",
-        "meta": "Sym",
+        "meta": "NACA 0012",
         "tags": [
           "FUEL",
           "PAINT"

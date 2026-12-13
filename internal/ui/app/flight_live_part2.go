@@ -138,13 +138,13 @@ func (c *Controller) StepLiveFlight(dt float64) {
 			c.LiveFly.hasBaseFluid = true
 		}
 		baseM := c.LiveFly.baseMassKg
-		if baseM < 500.0 {
-			baseM = math.Max(c.LiveFly.dryMassKg, 6000.0)
+		if baseM < 1.0 {
+			baseM = math.Max(c.LiveFly.dryMassKg, 1.0)
 		}
 		// Scale fuel-burn mass loss to this aircraft's own thrust-driven burn while
 		// still reflecting plant tank CG migration relative to spawn.
 		burnedKg := math.Max(0, c.LiveFly.initFuelKg-c.LiveFly.fuelKg)
-		totalM := math.Max(500.0, baseM-burnedKg)
+		totalM := math.Max(1.0, baseM-burnedKg)
 		c.LiveFly.ac6.MassKg = totalM
 		cgShiftFrac := clamp01F64(c.LiveFly.fuelKg / totalM)
 		c.LiveFly.ac6.CGCAD = math3d.Vec3{
@@ -422,6 +422,10 @@ func (c *Controller) updateLiveFlyTelemetryLocked(thrustN, dt float64) {
 	onGround := s.AltM <= 0.08
 	stallWarn := !onGround && (math.Abs(aoaDeg) > 19.0 || (tas < 48.0 && s.AltM > 5.0))
 
+	fuelPct := 0.0
+	if c.LiveFly.maxFuelKg > 1e-6 {
+		fuelPct = 100.0 * clamp01F64(c.LiveFly.fuelKg/c.LiveFly.maxFuelKg)
+	}
 	c.LiveFly.Telemetry = LiveFlyTelemetry{
 		SimTimeS:    s.TimeS,
 		AirspeedMS:  tas,
@@ -440,7 +444,8 @@ func (c *Controller) updateLiveFlyTelemetryLocked(thrustN, dt float64) {
 		ThrottlePct: c.LiveFly.Input.Throttle * 100.0,
 		Afterburner: c.LiveFly.Input.Throttle > 1.01,
 		ThrustKN:    thrustN / 1000.0,
-		FuelPct:     100.0 * clamp01F64(c.LiveFly.fuelKg/math.Max(c.LiveFly.maxFuelKg, 1.0)),
+		FuelKg:      c.LiveFly.fuelKg,
+		FuelPct:     fuelPct,
 		StallWarn:   stallWarn,
 		OnGround:    onGround,
 		PosNM:       s.LatRad,

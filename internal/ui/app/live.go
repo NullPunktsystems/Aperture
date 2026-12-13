@@ -253,7 +253,15 @@ func (c *Controller) SetModel(m *model.AircraftModel) error {
 	}
 	if modelChanged {
 		c.ActiveLivery = defaultLiveryForRef(nextID, cp)
-		c.LiveHardware = hardware.DefaultLayoutForModel(cp)
+		if isUnpoweredModel(cp, c.ActiveRefID, nil) {
+			c.LiveHardware = &hardware.HardwareLayout{FuelFraction: 1.0}
+			c.LiveProp = LivePropState{EngineName: "Unpowered", ArchLabel: "none"}
+			c.LiveMass = mass.InertiaState{}
+			c.LiveHWMass = hardware.BuiltUpMassReport{}
+			c.LiveHWDeltas = hardware.CoupledAeroPropDeltas{}
+		} else {
+			c.LiveHardware = hardware.DefaultLayoutForModel(cp)
+		}
 	} else if c.ActiveLivery == nil || c.ActiveLivery.ID == "blank" || c.ActiveLivery.ID == "nasa_flight_test" {
 		c.ActiveLivery = defaultLiveryForRef("", cp)
 	}

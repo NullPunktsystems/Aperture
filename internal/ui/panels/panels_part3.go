@@ -334,24 +334,12 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 				},
 			},
 			{
-				Label:    "Cockpit Canopy",
-				Shortcut: "CSE",
+				Label:    "Wing / Surface",
+				Shortcut: "FUEL · PAINT",
 				Click:    &p.addPartClicks[5],
 				OnClick: func() {
 					wasEmpty := isEmptyModel()
-					c.AddCanopyPrimitive()
-					fitIfFirst(wasEmpty)
-					p.addMenuOpen = false
-					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
-				},
-			},
-			{
-				Label:    "Wing Panel",
-				Shortcut: "FUEL · PAINT",
-				Click:    &p.addPartClicks[6],
-				OnClick: func() {
-					wasEmpty := isEmptyModel()
-					c.AddWingPrimitive("main_wing", "Wing Panel", 4.2, 2.4, 1.0, 0.35, 0.05, c.MirrorMode, math3d.Vec3{})
+					c.AddNeutralWingPrimitive()
 					fitIfFirst(wasEmpty)
 					p.addMenuOpen = false
 					c.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)

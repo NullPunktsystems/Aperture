@@ -3,6 +3,7 @@ package panels
 import (
 	"fmt"
 	"gioui.org/f32"
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
@@ -487,7 +488,7 @@ func applyFuselageGizmoTransform(orig model.FuselageSpec, fIdx int, mode string,
 }
 
 func applyFuselageGizmoTransformOpts(orig model.FuselageSpec, fIdx int, mode string, axis int, qVal float64, symmetricScale bool) (model.FuselageSpec, bool) {
-	if math.Abs(qVal) < 1e-9 || !isGizmoAxisHit(axis) || len(orig.Sections) == 0 {
+	if math.IsNaN(qVal) || math.IsInf(qVal, 0) || math.Abs(qVal) < 1e-9 || !isGizmoAxisHit(axis) || len(orig.Sections) == 0 {
 		return orig, false
 	}
 	out := cloneFuselageSpec(orig)
@@ -497,29 +498,38 @@ func applyFuselageGizmoTransformOpts(orig model.FuselageSpec, fIdx int, mode str
 		case gizmoHitAxisX, gizmoHitAxisNegX:
 			minX, maxX := fuselageBoundsX(orig)
 			origLen := math.Max(maxX-minX, 0.08)
-			newLen := math.Max(0.08, origLen+qVal)
-			factor := newLen / origLen
+			factor := math.Max(app.MinScaleFactor, (origLen+qVal)/origLen)
+			if origLen*factor < 0.08 {
+				factor = math.Max(app.MinScaleFactor, 0.08/origLen)
+			}
+			anchorEnd := -1
 			if symmetricScale {
+				anchorEnd = 0
 				cx := 0.5 * (minX + maxX)
 				for i := range out.Sections {
 					out.Sections[i].StationX = cx + (orig.Sections[i].StationX-cx)*factor
 				}
 			} else if axis == gizmoHitAxisX {
 				// Anchor nose (minX); stretch only aft (+X).
+				anchorEnd = -1
 				for i := range out.Sections {
 					out.Sections[i].StationX = minX + (orig.Sections[i].StationX-minX)*factor
 				}
 			} else {
 				// Anchor aft (maxX); stretch only nose (-X).
+				anchorEnd = +1
 				for i := range out.Sections {
 					out.Sections[i].StationX = maxX - (maxX-orig.Sections[i].StationX)*factor
 				}
 			}
+			app.EnsureMonotonicFuselageStations(&out, anchorEnd)
 		case gizmoHitAxisY, gizmoHitAxisNegY:
 			minY, maxY := fuselageBoundsY(orig)
 			origW := math.Max(maxY-minY, 0.08)
-			newW := math.Max(0.08, origW+qVal)
-			factor := newW / origW
+			factor := math.Max(app.MinScaleFactor, (origW+qVal)/origW)
+			if origW*factor < 0.08 {
+				factor = math.Max(app.MinScaleFactor, 0.08/origW)
+			}
 			// Centerline fuselages (OriginCAD.Y == 0) default to symmetric Y-scaling
 			// so stretching width never knocks the fuselage off the aircraft centerline.
 			symY := symmetricScale
@@ -536,16 +546,23 @@ func applyFuselageGizmoTransformOpts(orig model.FuselageSpec, fIdx int, mode str
 				}
 			}
 			for i := range out.Sections {
-				out.Sections[i].Width = math.Max(0.08, orig.Sections[i].Width*factor)
+				newW := math.Max(0.08, orig.Sections[i].Width*factor)
+				secFactor := factor
+				if orig.Sections[i].Width > 1e-4 {
+					secFactor = math.Max(app.MinScaleFactor, newW/orig.Sections[i].Width)
+				}
+				out.Sections[i].Width = newW
 				for k := range out.Sections[i].ContourYZ {
-					out.Sections[i].ContourYZ[k][0] = orig.Sections[i].ContourYZ[k][0] * factor
+					out.Sections[i].ContourYZ[k][0] = orig.Sections[i].ContourYZ[k][0] * secFactor
 				}
 			}
 		case gizmoHitAxisZ, gizmoHitAxisNegZ:
 			minZ, maxZ := fuselageBoundsZ(orig)
 			origH := math.Max(maxZ-minZ, 0.08)
-			newH := math.Max(0.08, origH+qVal)
-			factor := newH / origH
+			factor := math.Max(app.MinScaleFactor, (origH+qVal)/origH)
+			if origH*factor < 0.08 {
+				factor = math.Max(app.MinScaleFactor, 0.08/origH)
+			}
 			for i := range out.Sections {
 				if !symmetricScale {
 					cz := orig.OriginCAD.Z + orig.Sections[i].CenterZ
@@ -557,9 +574,14 @@ func applyFuselageGizmoTransformOpts(orig model.FuselageSpec, fIdx int, mode str
 						out.Sections[i].CenterZ = (maxZ - (maxZ-cz)*factor) - orig.OriginCAD.Z
 					}
 				}
-				out.Sections[i].Height = math.Max(0.08, orig.Sections[i].Height*factor)
+				newH := math.Max(0.08, orig.Sections[i].Height*factor)
+				secFactor := factor
+				if orig.Sections[i].Height > 1e-4 {
+					secFactor = math.Max(app.MinScaleFactor, newH/orig.Sections[i].Height)
+				}
+				out.Sections[i].Height = newH
 				for k := range out.Sections[i].ContourYZ {
-					out.Sections[i].ContourYZ[k][1] = orig.Sections[i].ContourYZ[k][1] * factor
+					out.Sections[i].ContourYZ[k][1] = orig.Sections[i].ContourYZ[k][1] * secFactor
 				}
 			}
 		}
@@ -617,7 +639,7 @@ func parseAirfoilThicknessRatio(code string) float64 {
 }
 
 func applyWingGizmoTransform(orig model.WingSpec, mode string, axis int, qVal float64) (model.WingSpec, bool) {
-	if math.Abs(qVal) < 1e-9 || !isGizmoAxisHit(axis) || len(orig.Sections) == 0 {
+	if math.IsNaN(qVal) || math.IsInf(qVal, 0) || math.Abs(qVal) < 1e-9 || !isGizmoAxisHit(axis) || len(orig.Sections) == 0 {
 		return orig, false
 	}
 	out := cloneWingSpec(orig)
@@ -626,8 +648,9 @@ func applyWingGizmoTransform(orig model.WingSpec, mode string, axis int, qVal fl
 		switch axis {
 		case gizmoHitAxisX, gizmoHitAxisNegX:
 			origRoot := math.Max(orig.Sections[0].Chord, 0.2)
-			newRoot := math.Max(0.05, origRoot+qVal)
-			factor := newRoot / origRoot
+			factor := math.Max(app.MinScaleFactor, (origRoot+qVal)/origRoot)
+			newRoot := math.Max(0.05, origRoot*factor)
+			factor = newRoot / origRoot
 			if axis == gizmoHitAxisNegX {
 				shift := math3d.Vec3{X: -(newRoot - origRoot)}
 				if orig.RotationDeg.X != 0 || orig.RotationDeg.Y != 0 || orig.RotationDeg.Z != 0 {
@@ -641,7 +664,10 @@ func applyWingGizmoTransform(orig model.WingSpec, mode string, axis int, qVal fl
 		case gizmoHitAxisY, gizmoHitAxisNegY:
 			last := len(orig.Sections) - 1
 			origSpan := math.Max(orig.Sections[last].SpanY, 0.2)
-			factor := math.Max(0.05, origSpan+qVal) / origSpan
+			factor := math.Max(app.MinScaleFactor, (origSpan+qVal)/origSpan)
+			if origSpan*factor < 0.05 {
+				factor = math.Max(app.MinScaleFactor, 0.05/origSpan)
+			}
 			for i := range out.Sections {
 				if i == 0 && orig.Sections[i].SpanY == 0 {
 					continue
@@ -680,36 +706,39 @@ func applyWingGizmoTransform(orig model.WingSpec, mode string, axis int, qVal fl
 }
 
 func applyHardwareGizmoTransform(orig hardware.HardwareItem, mode string, axis int, qVal float64) (hardware.HardwareItem, bool) {
-	if math.Abs(qVal) < 1e-9 || !isGizmoAxisHit(axis) {
+	if math.IsNaN(qVal) || math.IsInf(qVal, 0) || math.Abs(qVal) < 1e-9 || !isGizmoAxisHit(axis) {
 		return orig, false
 	}
 	out := orig
 	switch mode {
 	case "scale":
 		var localShift math3d.Vec3
+		minL := math.Max(0.05, orig.LengthM*app.MinScaleFactor)
+		minW := math.Max(0.05, orig.WidthM*app.MinScaleFactor)
+		minH := math.Max(0.05, orig.HeightM*app.MinScaleFactor)
 		switch axis {
 		case gizmoHitAxisX:
-			newL := math.Max(0.05, orig.LengthM+qVal)
+			newL := math.Max(minL, orig.LengthM+qVal)
 			out.LengthM = newL
 			localShift.X = 0.5 * (newL - orig.LengthM)
 		case gizmoHitAxisNegX:
-			newL := math.Max(0.05, orig.LengthM+qVal)
+			newL := math.Max(minL, orig.LengthM+qVal)
 			out.LengthM = newL
 			localShift.X = -0.5 * (newL - orig.LengthM)
 		case gizmoHitAxisY:
-			newW := math.Max(0.05, orig.WidthM+qVal)
+			newW := math.Max(minW, orig.WidthM+qVal)
 			out.WidthM = newW
 			localShift.Y = 0.5 * (newW - orig.WidthM)
 		case gizmoHitAxisNegY:
-			newW := math.Max(0.05, orig.WidthM+qVal)
+			newW := math.Max(minW, orig.WidthM+qVal)
 			out.WidthM = newW
 			localShift.Y = -0.5 * (newW - orig.WidthM)
 		case gizmoHitAxisZ:
-			newH := math.Max(0.05, orig.HeightM+qVal)
+			newH := math.Max(minH, orig.HeightM+qVal)
 			out.HeightM = newH
 			localShift.Z = 0.5 * (newH - orig.HeightM)
 		case gizmoHitAxisNegZ:
-			newH := math.Max(0.05, orig.HeightM+qVal)
+			newH := math.Max(minH, orig.HeightM+qVal)
 			out.HeightM = newH
 			localShift.Z = -0.5 * (newH - orig.HeightM)
 		}

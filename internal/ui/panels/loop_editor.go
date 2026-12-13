@@ -186,32 +186,7 @@ func (p *LoopEditorPanel) deleteStation(sIdx int) {
 	if fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
 		return
 	}
-	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
-	if len(orig.Sections) <= 2 || sIdx < 0 || sIdx >= len(orig.Sections) {
-		return
-	}
-	updated := cloneFuselageSpec(orig)
-	updated.Sections = append(updated.Sections[:sIdx], updated.Sections[sIdx+1:]...)
-	cmd := &model.FuncCommand{
-		CmdID: fmt.Sprintf("del-sta-%d-%d", fIdx, sIdx),
-		Desc:  fmt.Sprintf("Delete %s station %d", orig.Name, sIdx+1),
-		Paths: []string{"geometry.fuselages"},
-		DoFn: func(m *model.AircraftModel) error {
-			if fIdx < len(m.Geometry.Fuselages) {
-				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(updated)
-			}
-			return nil
-		},
-		UndoFn: func(m *model.AircraftModel) error {
-			if fIdx < len(m.Geometry.Fuselages) {
-				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
-			}
-			return nil
-		},
-	}
-	if err := p.ctrl.CommitEditInteractive(cmd); err == nil {
-		p.ctrl.ActiveStation = clampInt(sIdx, 0, len(updated.Sections)-1)
-	}
+	p.ctrl.DeleteFuselageStation(fIdx, sIdx)
 }
 
 func fuselageSectionToCSEForFuselage(f model.FuselageSpec, s model.FuselageSection) cse.Section {
@@ -337,91 +312,18 @@ func cloneFuselageSection(s model.FuselageSection) model.FuselageSection {
 	return cp
 }
 
-func interpolateFuselageSection(a, b model.FuselageSection, t float64) model.FuselageSection {
-	out := cloneFuselageSection(a)
-	out.StationX = a.StationX + t*(b.StationX-a.StationX)
-	out.CenterZ = a.CenterZ + t*(b.CenterZ-a.CenterZ)
-	out.OffsetY = a.OffsetY + t*(b.OffsetY-a.OffsetY)
-	out.Width = a.Width + t*(b.Width-a.Width)
-	out.Height = a.Height + t*(b.Height-a.Height)
-	out.RotateDeg = a.RotateDeg + t*(b.RotateDeg-a.RotateDeg)
-	if a.ExpTop > 0 && b.ExpTop > 0 {
-		out.ExpTop = a.ExpTop + t*(b.ExpTop-a.ExpTop)
-	}
-	if a.ExpBot > 0 && b.ExpBot > 0 {
-		out.ExpBot = a.ExpBot + t*(b.ExpBot-a.ExpBot)
-	}
-	if len(a.ContourYZ) >= 3 && len(a.ContourYZ) == len(b.ContourYZ) {
-		out.ContourYZ = make([][2]float64, len(a.ContourYZ))
-		for i := range a.ContourYZ {
-			out.ContourYZ[i][0] = a.ContourYZ[i][0] + t*(b.ContourYZ[i][0]-a.ContourYZ[i][0])
-			out.ContourYZ[i][1] = a.ContourYZ[i][1] + t*(b.ContourYZ[i][1]-a.ContourYZ[i][1])
-		}
-	}
-	return out
-}
-
 func insertFuselageStationAtBayMidpoint(ctrl *app.Controller, fIdx, bayIdx int) {
 	if ctrl == nil {
 		return
 	}
-	cur := ctrl.Store.Snapshot()
-	if cur == nil || fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
-		return
-	}
-	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
-	if len(orig.Sections) < 2 {
-		return
-	}
-	bayIdx = clampInt(bayIdx, 0, len(orig.Sections)-2)
-	a := orig.Sections[bayIdx]
-	b := orig.Sections[bayIdx+1]
-	if math.Abs(b.StationX-a.StationX) < 0.005 {
-		return
-	}
-	mid := interpolateFuselageSection(a, b, 0.5)
-	updated := cloneFuselageSpec(orig)
-	updated.Sections = append(updated.Sections[:bayIdx+1], append([]model.FuselageSection{mid}, updated.Sections[bayIdx+1:]...)...)
-	newActive := updated.SortSections(bayIdx + 1)
-	cmd := &model.FuncCommand{
-		CmdID: fmt.Sprintf("split-fus-%d-%d", fIdx, bayIdx),
-		Desc:  fmt.Sprintf("Split fuselage %s between stations %d-%d", orig.Name, bayIdx+1, bayIdx+2),
-		Paths: []string{"geometry.fuselages"},
-		DoFn: func(m *model.AircraftModel) error {
-			if fIdx < len(m.Geometry.Fuselages) {
-				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(updated)
-			}
-			return nil
-		},
-		UndoFn: func(m *model.AircraftModel) error {
-			if fIdx < len(m.Geometry.Fuselages) {
-				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
-			}
-			return nil
-		},
-	}
-	if err := ctrl.CommitEditInteractive(cmd); err == nil && newActive >= 0 {
-		ctrl.ActiveStation = newActive
-		ctrl.RebuildScene()
-		ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
-	}
+	ctrl.InsertFuselageStationAtBayMidpoint(fIdx, bayIdx)
 }
 
 func splitFuselageAtStation(ctrl *app.Controller, fIdx, sIdx int) {
-	cur := ctrl.Store.Snapshot()
-	if cur == nil || fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
+	if ctrl == nil {
 		return
 	}
-	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
-	if len(orig.Sections) < 2 {
-		return
-	}
-	sIdx = clampInt(sIdx, 0, len(orig.Sections)-1)
-	if sIdx+1 < len(orig.Sections) {
-		insertFuselageStationAtBayMidpoint(ctrl, fIdx, sIdx)
-		return
-	}
-	insertFuselageStationAtBayMidpoint(ctrl, fIdx, sIdx-1)
+	ctrl.SplitFuselageAtStation(fIdx, sIdx)
 }
 
 func extrudeFuselageStation(ctrl *app.Controller, fIdx, sIdx int) {

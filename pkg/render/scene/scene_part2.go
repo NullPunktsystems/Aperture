@@ -361,6 +361,7 @@ func (rs *fuselageRunSplines) evalOpenArcPair(
 		}
 	}
 
+	outerYZ := make([][2]float64, nArc+1)
 	for k := 0; k <= nArc; k++ {
 		var y, z float64
 		if rs.anyContour {
@@ -375,23 +376,19 @@ func (rs *fuselageRunSplines) evalOpenArcPair(
 				z += t * (z1 - z)
 			}
 		}
+		outerYZ[k] = [2]float64{y, z}
 		outer[k] = math3d.Vec3{
 			X: origin.X + x,
 			Y: origin.Y + y,
 			Z: origin.Z + cz + z,
 		}
-		rad := math.Hypot(y, z)
-		inset := math.Min(thickness, rad*0.45)
-		iy, iz := y, z
-		if rad > 1e-6 {
-			scale := (rad - inset) / rad
-			iy *= scale
-			iz *= scale
-		}
+	}
+	innerYZ := insetOpenArcYZ(outerYZ, thickness)
+	for k := 0; k <= nArc; k++ {
 		inner[k] = math3d.Vec3{
 			X: origin.X + x,
-			Y: origin.Y + iy,
-			Z: origin.Z + cz + iz,
+			Y: origin.Y + innerYZ[k][0],
+			Z: origin.Z + cz + innerYZ[k][1],
 		}
 	}
 	return outer, inner

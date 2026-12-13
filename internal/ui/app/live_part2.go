@@ -635,7 +635,47 @@ func cycleConfigFromPreset(p manifest.PropulsionPreset) (prop.CycleConfig, bool)
 	return cfg, false
 }
 
+// isUnpoweredModel reports whether m is a blank/scratch or wingless unpowered
+// airframe with no configured propulsion specs and no installed engine hardware.
+func isUnpoweredModel(m *model.AircraftModel, refID string, hw *hardware.HardwareLayout) bool {
+	if m == nil {
+		return false
+	}
+	if len(m.Propulsion) > 0 {
+		return false
+	}
+	if hw != nil {
+		for _, it := range hw.Items {
+			if it.Category == hardware.CategoryEngine || it.ThrustSLkN > 0 {
+				return false
+			}
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(refID), "blank") || strings.EqualFold(strings.TrimSpace(m.Meta.ID), "blank") {
+		return true
+	}
+	for _, tag := range m.Meta.Tags {
+		if strings.EqualFold(strings.TrimSpace(tag), "blank-scratch") {
+			return true
+		}
+	}
+	if len(m.Geometry.Wings) == 0 && !isBuiltInRefID(refID) {
+		return true
+	}
+	return false
+}
+
 func computeLiveProp(m *model.AircraftModel, refID string, hw *hardware.HardwareLayout, mach, altM, pla float64) LivePropState {
+	if isUnpoweredModel(m, refID, hw) {
+		return LivePropState{
+			EngineName:  "Unpowered",
+			ArchLabel:   "none",
+			Mach:        mach,
+			AltM:        altM,
+			PLA:         pla,
+			NetThrustKN: 0,
+		}
+	}
 	t0, p0, rho := prop.ISAQuick(altM)
 	a0 := math.Sqrt(1.4 * 287.05 * t0)
 	v0 := math.Max(mach*a0, 5.0)

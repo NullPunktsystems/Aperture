@@ -341,6 +341,14 @@ func cloneWingSpec(w model.WingSpec) model.WingSpec {
 	return cp
 }
 
+// AddNeutralWingPrimitive appends a single neutral rectangular lifting surface
+// (Symmetric: false, NACA 0012, Sweep = 0, Dihedral = 0, OriginCAD.Y = 0)
+// without any paired center gap. Users toggle Mirror Y for paired aircraft
+// wings or RadialCount for rocket fins.
+func (c *Controller) AddNeutralWingPrimitive() {
+	c.AddWingPrimitive("main_wing", "Wing", 2.4, 1.2, 1.2, 0.0, 0.0, false, math3d.Vec3{})
+}
+
 // AddWingPrimitive appends a new wing/tail/canard primitive dynamically attached to
 // the active primary fuselage (or origin on a 0-part blank canvas) with single Undo.
 func (c *Controller) AddWingPrimitive(role, name string, span, cRoot, cTip, sweepRad, dihedralRad float64, sym bool, _ math3d.Vec3) {

@@ -13,7 +13,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/render/cycles"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
@@ -280,9 +279,8 @@ func (p *ViewportPanel) layoutContextMenu(gtx layout.Context, th *theme.Theme, p
 		entries = append(entries,
 			menuEntry{label: "+ Add Fuselage", onClick: func() { c.AddFuselagePrimitive() }},
 			menuEntry{label: "+ Add Wing / Surface", onClick: func() {
-				c.AddWingPrimitive("main_wing", "Wing", 4.2, 2.4, 1.0, 0.35, 0.05, c.MirrorMode, math3d.Vec3{X: 6.0, Y: 0.6, Z: 0.0})
+				c.AddNeutralWingPrimitive()
 			}},
-			menuEntry{label: "+ Add Cockpit Canopy", onClick: func() { c.AddCanopyPrimitive() }},
 			menuEntry{label: "+ Hardware & Systems...", onClick: func() { p.SetHardwareMenuOpen(true) }},
 			menuEntry{label: "Reset Camera", onClick: func() {
 				c.Camera = camera.DefaultIso()
