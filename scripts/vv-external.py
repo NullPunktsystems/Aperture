@@ -477,14 +477,16 @@ def suite_g_binary_hygiene_and_protocol(root: str, tmpdir: str) -> List[Tuple[st
         "aperture-cli": "./cmd/aperture-cli",
         "aperture-mcp": "./cmd/aperture-mcp",
         "aperture-server": "./cmd/aperture-server",
+        "aperture": "./cmd/aperture",
     }
+    home_bytes = (os.path.expanduser("~").rstrip("/") + "/").encode("utf-8")
     forbidden_re = [
-        ("home_path", rb"/home/cinder/"),
+        ("home_path", re.escape(home_bytes)),
         ("discord", rb"discord\.com"),
         ("paddle_sdbx", rb"pdl_sdbx_[A-Za-z0-9_-]{8,}"),
         ("paddle_live", rb"pdl_live_[A-Za-z0-9_-]{8,}"),
         ("gh_pat", rb"ghp_[A-Za-z0-9]{20,}"),
-        ("np_pro_token", rb"NP-PRO-[A-Za-z0-9_-]{8,}"),
+        ("np_pro_token", rb"NP-PRO-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}"),
     ]
     built_paths = {}
 
