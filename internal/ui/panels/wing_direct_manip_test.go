@@ -61,8 +61,16 @@ func TestSelectedWingNodeHandlesVStabFiniteAndRotated(t *testing.T) {
 		},
 	}
 	ctrl, vp := newTestWingController(t, vstab, nil)
-	if !ctrl.WingHandlesVisible() {
-		t.Fatalf("expected WingHandlesVisible() == true by default when wing is selected")
+	if ctrl.WingHandlesVisible() {
+		t.Fatalf("expected WingHandlesVisible() == false by default when wing is selected")
+	}
+	if !ctrl.GizmoOverlayVisible() {
+		t.Fatalf("expected GizmoOverlayVisible() == true by default when wing is selected")
+	}
+	ctrl.SetWingShapeMode(true)
+	if !ctrl.WingHandlesVisible() || ctrl.GizmoOverlayVisible() {
+		t.Fatalf("expected Wing Shape Mode to enable handles and hide gizmo: handles=%v gizmo=%v",
+			ctrl.WingHandlesVisible(), ctrl.GizmoOverlayVisible())
 	}
 
 	handles := vp.selectedWingNodeHandles()
@@ -340,5 +348,138 @@ func TestControlSurfaceBoundaryDragClampsAndUndo(t *testing.T) {
 	restoredIn := ctrl.Store.Snapshot().Geometry.Controls[0]
 	if math.Abs(restoredIn.EtaIn-0.15) > 1e-6 {
 		t.Fatalf("Undo did not restore original EtaIn=0.15, got %v", restoredIn.EtaIn)
+	}
+}
+
+func TestIntermediateWingSectionSpanClampLEAndTE(t *testing.T) {
+	w := model.WingSpec{
+		ID:        "main_wing",
+		Name:      "Main Wing",
+		Role:      "main_wing",
+		Symmetric: true,
+		OriginCAD: math3d.Vec3{X: 4.0, Y: 0.0, Z: 0.0},
+		Sections: []model.WingSection{
+			{SpanY: 0.0, Chord: 3.0, SweepRad: 15.0 * math.Pi / 180.0, Dihedral: 0.0},
+			{SpanY: 2.5, Chord: 2.0, SweepRad: 15.0 * math.Pi / 180.0, Dihedral: 0.0},
+			{SpanY: 5.0, Chord: 1.0, SweepRad: 15.0 * math.Pi / 180.0, Dihedral: 0.0},
+		},
+	}
+	ctrl, vp := newTestWingController(t, w, nil)
+	ctrl.SetWingShapeMode(true)
+	const physW, physH = 800, 600
+
+	findHandle := func(kind string, secIdx int) (wingNodeHandle, f32.Point) {
+		for _, h := range vp.selectedWingNodeHandles() {
+			if h.kind == kind && h.secIdx == secIdx {
+				sp, ok := projectWorldToScreen(ctrl.Camera, h.pos3D, physW, physH)
+				if !ok {
+					t.Fatalf("failed to project %s sec %d", kind, secIdx)
+				}
+				return h, sp
+			}
+		}
+		t.Fatalf("handle %s sec %d not found", kind, secIdx)
+		return wingNodeHandle{}, f32.Point{}
+	}
+
+	// Click without dragging selects ActiveWingStation and does not push a no-op Undo command.
+	_, leStart := findHandle("le", 1)
+	if !vp.tryBeginWingNodeDrag(leStart, physW, physH) {
+		t.Fatalf("tryBeginWingNodeDrag failed on intermediate LE")
+	}
+	if ctrl.ActiveWingStation != 1 {
+		t.Fatalf("expected ActiveWingStation=1 after clicking S2 LE, got %d", ctrl.ActiveWingStation)
+	}
+	vp.finishWingNodeDrag(leStart, physW, physH, true)
+	if err := ctrl.Undo(); err == nil {
+		t.Fatalf("expected click-without-drag not to commit a no-op Undo command")
+	}
+
+	// Extreme +Y and -Y drags on both intermediate LE and TE handles must strictly stay in (prev, next).
+	for _, kind := range []string{"le", "te"} {
+		for _, deltaY := range []float64{25.0, -25.0} {
+			h, startPt := findHandle(kind, 1)
+			if !vp.tryBeginWingNodeDrag(startPt, physW, physH) {
+				t.Fatalf("tryBeginWingNodeDrag failed on intermediate %s", kind)
+			}
+			unitYPt, ok := projectWorldToScreen(ctrl.Camera, h.pos3D.Add(math3d.Vec3{Y: 1.0}), physW, physH)
+			if !ok {
+				t.Fatalf("failed to project unit +Y screen direction for %s", kind)
+			}
+			endPt := f32.Pt(
+				startPt.X+(unitYPt.X-startPt.X)*float32(deltaY),
+				startPt.Y+(unitYPt.Y-startPt.Y)*float32(deltaY),
+			)
+			vp.previewWingNodeDrag(endPt, physW, physH)
+			vp.finishWingNodeDrag(endPt, physW, physH, true)
+
+			secs := ctrl.Store.Snapshot().Geometry.Wings[0].Sections
+			if !(secs[0].SpanY < secs[1].SpanY && secs[1].SpanY < secs[2].SpanY) {
+				t.Fatalf("%s drag (dY=%v) inverted section order: %v, %v, %v",
+					kind, deltaY, secs[0].SpanY, secs[1].SpanY, secs[2].SpanY)
+			}
+			if math.Abs(secs[1].SpanY-2.5) < 0.5 {
+				t.Fatalf("%s drag (dY=%v) did not reposition intermediate section span: got %v",
+					kind, deltaY, secs[1].SpanY)
+			}
+			if err := ctrl.Undo(); err != nil {
+				t.Fatalf("Undo after %s drag failed: %v", kind, err)
+			}
+			if math.Abs(ctrl.Store.Snapshot().Geometry.Wings[0].Sections[1].SpanY-2.5) > 1e-6 {
+				t.Fatalf("Undo did not restore intermediate SpanY=2.5 after %s drag", kind)
+			}
+		}
+	}
+}
+
+func TestRemoveWingSectionAndUndo(t *testing.T) {
+	w := model.WingSpec{
+		ID:        "main_wing",
+		Name:      "Main Wing",
+		Role:      "main_wing",
+		Symmetric: true,
+		OriginCAD: math3d.Vec3{X: 4.0, Y: 0.0, Z: 0.0},
+		Sections: []model.WingSection{
+			{SpanY: 0.0, Chord: 3.0},
+			{SpanY: 2.5, Chord: 2.0},
+			{SpanY: 5.0, Chord: 1.0},
+		},
+	}
+	ctrl, _ := newTestWingController(t, w, nil)
+	ctrl.ActiveWingStation = 1
+
+	// Root and tip sections can never be removed.
+	if ctrl.RemoveWingSection(0, 0) {
+		t.Fatalf("expected RemoveWingSection to reject root section 0")
+	}
+	if ctrl.RemoveWingSection(0, 2) {
+		t.Fatalf("expected RemoveWingSection to reject tip section 2")
+	}
+
+	// Removing intermediate section 1 leaves root+tip and clamps ActiveWingStation.
+	if !ctrl.RemoveWingSection(0, 1) {
+		t.Fatalf("expected RemoveWingSection(0, 1) to succeed")
+	}
+	after := ctrl.Store.Snapshot().Geometry.Wings[0]
+	if len(after.Sections) != 2 {
+		t.Fatalf("expected 2 sections after removal, got %d", len(after.Sections))
+	}
+	if ctrl.ActiveWingStation != 0 {
+		t.Fatalf("expected ActiveWingStation=0 after removing S2, got %d", ctrl.ActiveWingStation)
+	}
+
+	// Undo restores the removed section cleanly.
+	if err := ctrl.Undo(); err != nil {
+		t.Fatalf("Undo RemoveWingSection failed: %v", err)
+	}
+	restored := ctrl.Store.Snapshot().Geometry.Wings[0]
+	if len(restored.Sections) != 3 {
+		t.Fatalf("expected 3 sections after Undo, got %d", len(restored.Sections))
+	}
+	if math.Abs(restored.Sections[1].SpanY-2.5) > 1e-6 {
+		t.Fatalf("expected restored S2 SpanY=2.5 after Undo, got %v", restored.Sections[1].SpanY)
+	}
+	if ctrl.ActiveWingStation < 0 || ctrl.ActiveWingStation >= len(restored.Sections) {
+		t.Fatalf("ActiveWingStation out of range after Undo: %d", ctrl.ActiveWingStation)
 	}
 }

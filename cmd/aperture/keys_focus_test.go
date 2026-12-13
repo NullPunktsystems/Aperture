@@ -289,3 +289,67 @@ func TestKeybindsVQuestionMarkAndMeasureNoMirrorCollision(t *testing.T) {
 		t.Fatalf("? key: expected shortcutsModal to open")
 	}
 }
+
+func TestWingShapeModeKeysAndSectionDeleteUndo(t *testing.T) {
+	s := newTestShell(t)
+	var router input.Router
+
+	snap := s.ctrl.Store.Snapshot()
+	if snap == nil || len(snap.Geometry.Wings) == 0 {
+		t.Fatalf("expected default aircraft with at least one wing")
+	}
+	wingCompID := uint32(len(snap.Geometry.Fuselages) + 1)
+	s.ctrl.SetSelection(wingCompID, "", true)
+
+	// Default wing selection keeps Wing Shape Mode OFF and Transform Gizmo ON.
+	if s.ctrl.WingHandlesVisible() {
+		t.Fatalf("expected WingHandlesVisible() == false by default on wing selection")
+	}
+	if !s.ctrl.GizmoOverlayVisible() {
+		t.Fatalf("expected GizmoOverlayVisible() == true by default on wing selection")
+	}
+
+	// Entering Wing Shape Mode hides the transform gizmo; G, S, R, and Esc each exit cleanly.
+	for _, k := range []key.Name{"G", "S", "R", key.NameEscape} {
+		s.ctrl.SetWingShapeMode(true)
+		if !s.ctrl.WingHandlesVisible() || s.ctrl.GizmoOverlayVisible() {
+			t.Fatalf("before %v: expected WingHandlesVisible=true, GizmoOverlayVisible=false", k)
+		}
+		pumpShellKey(s, &router, k, 0)
+		if s.ctrl.WingHandlesVisible() || !s.ctrl.GizmoOverlayVisible() {
+			t.Fatalf("after %v: expected Wing Shape Mode off and gizmo restored (handles=%v, gizmo=%v)",
+				k, s.ctrl.WingHandlesVisible(), s.ctrl.GizmoOverlayVisible())
+		}
+	}
+
+	// Split bay 0 to guarantee an intermediate section, then press Delete in Wing Shape Mode.
+	origWingCount := len(s.ctrl.Store.Snapshot().Geometry.Wings)
+	origSecCount := len(s.ctrl.Store.Snapshot().Geometry.Wings[0].Sections)
+	if !s.ctrl.InsertWingSectionAtBayMidpoint(0, 0) {
+		t.Fatalf("InsertWingSectionAtBayMidpoint failed")
+	}
+	if len(s.ctrl.Store.Snapshot().Geometry.Wings[0].Sections) != origSecCount+1 {
+		t.Fatalf("expected section count %d after split", origSecCount+1)
+	}
+	s.ctrl.SetWingShapeMode(true)
+	s.ctrl.ActiveWingStation = 1
+
+	pumpShellKey(s, &router, key.NameDeleteForward, 0)
+	afterDel := s.ctrl.Store.Snapshot()
+	if len(afterDel.Geometry.Wings) != origWingCount {
+		t.Fatalf("Delete in Wing Shape Mode removed whole wing: got %d wings, want %d",
+			len(afterDel.Geometry.Wings), origWingCount)
+	}
+	if len(afterDel.Geometry.Wings[0].Sections) != origSecCount {
+		t.Fatalf("expected Delete to remove only active intermediate section: got %d sections, want %d",
+			len(afterDel.Geometry.Wings[0].Sections), origSecCount)
+	}
+
+	// Ctrl+Z Undo restores the deleted intermediate section.
+	pumpShellKey(s, &router, "Z", key.ModShortcut)
+	afterUndo := s.ctrl.Store.Snapshot()
+	if len(afterUndo.Geometry.Wings[0].Sections) != origSecCount+1 {
+		t.Fatalf("expected Ctrl+Z Undo to restore deleted section: got %d, want %d",
+			len(afterUndo.Geometry.Wings[0].Sections), origSecCount+1)
+	}
+}

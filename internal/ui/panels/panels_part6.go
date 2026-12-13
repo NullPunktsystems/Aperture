@@ -770,42 +770,6 @@ func unprojectScreenToPlaneZ(cam camera.State, pos f32.Point, w, h int, planeZ f
 	return rayOrigin.Add(rayDir.Scale(t)), true
 }
 
-func wingLocalAxes(rotDeg math3d.Vec3) (localX, localY, localZ math3d.Vec3) {
-	if rotDeg.X == 0 && rotDeg.Y == 0 && rotDeg.Z == 0 {
-		return math3d.Vec3{X: 1}, math3d.Vec3{Y: 1}, math3d.Vec3{Z: 1}
-	}
-	zero := math3d.Vec3{}
-	return model.RotatePointAboutEulerDeg(math3d.Vec3{X: 1}, zero, rotDeg),
-		model.RotatePointAboutEulerDeg(math3d.Vec3{Y: 1}, zero, rotDeg),
-		model.RotatePointAboutEulerDeg(math3d.Vec3{Z: 1}, zero, rotDeg)
-}
-
-func (p *ViewportPanel) tryBeginWingNodeDrag(pos f32.Point, physW, physH int) bool {
-	bestIdx, h, ok := p.hitTestWingNodeHandle(pos, physW, physH)
-	if !ok {
-		return false
-	}
-	if h.kind == "split" {
-		p.dragging = false
-		p.ctrl.InsertWingSectionAtBayMidpoint(h.wingIdx, h.secIdx)
-		return true
-	}
-	m := p.ctrl.Store.Snapshot()
-	if m == nil || h.wingIdx < 0 || h.wingIdx >= len(m.Geometry.Wings) {
-		return false
-	}
-	p.wingNodeDragIdx = bestIdx
-	p.wingNodeWingIdx = h.wingIdx
-	p.wingNodeCur = h
-	p.wingNodeOrigWing = cloneWingSpec(m.Geometry.Wings[p.wingNodeWingIdx])
-	p.wingNodeOrigCtrls = append([]model.ControlSurfaceSpec(nil), m.Geometry.Controls...)
-	p.wingNodeStartPos = pos
-	if h.kind == "ctrl_in" || h.kind == "ctrl_out" {
-		p.ctrl.SetSelectedControlID(h.ctrlID)
-	}
-	return true
-}
-
 func (p *ViewportPanel) computeWingFromNodeDrag(pos f32.Point, physW, physH int) model.WingSpec {
 	next := cloneWingSpec(p.wingNodeOrigWing)
 	sIdx := p.wingNodeCur.secIdx
@@ -822,6 +786,14 @@ func (p *ViewportPanel) computeWingFromNodeDrag(pos f32.Point, physW, physH int)
 	switch p.wingNodeCur.kind {
 	case "te":
 		next.Sections[sIdx].Chord = math.Max(0.05, p.wingNodeOrigWing.Sections[sIdx].Chord+dX)
+		if sIdx > 0 && sIdx < len(next.Sections)-1 {
+			next.Sections[sIdx].SpanY = clampIntermediateWingSpan(
+				p.wingNodeOrigWing.Sections[sIdx-1].SpanY,
+				p.wingNodeOrigWing.Sections[sIdx].SpanY,
+				p.wingNodeOrigWing.Sections[sIdx+1].SpanY,
+				dY,
+			)
+		}
 	case "tip":
 		dihedrals := effectiveWingDihedralsUI(p.wingNodeOrigWing)
 		sinD, cosD := math.Sincos(dihedrals[sIdx])
@@ -845,12 +817,12 @@ func (p *ViewportPanel) computeWingFromNodeDrag(pos f32.Point, physW, physH int)
 
 			var newSpan float64
 			if sIdx < len(next.Sections)-1 {
-				lo := origPrev.SpanY + 0.10
-				hi := p.wingNodeOrigWing.Sections[sIdx+1].SpanY - 0.10
-				if hi < lo {
-					hi = lo
-				}
-				newSpan = clampF64(origSec.SpanY+dY, lo, hi)
+				newSpan = clampIntermediateWingSpan(
+					origPrev.SpanY,
+					origSec.SpanY,
+					p.wingNodeOrigWing.Sections[sIdx+1].SpanY,
+					dY,
+				)
 			} else {
 				newSpan = math.Max(origPrev.SpanY+0.15, origSec.SpanY+dY)
 			}
@@ -965,6 +937,9 @@ func (p *ViewportPanel) finishWingNodeDrag(pos f32.Point, physW, physH int, comm
 	p.wingNodeDragIdx = -1
 	p.wingNodeOrigCtrls = nil
 	if !commit {
+		return
+	}
+	if !isCtrl && math.Hypot(float64(pos.X-p.wingNodeStartPos.X), float64(pos.Y-p.wingNodeStartPos.Y)) < 2.0 {
 		return
 	}
 	if isCtrl {

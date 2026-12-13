@@ -129,3 +129,65 @@ func (c *Controller) InsertWingSectionAtBayMidpoint(wIdx, bayIdx int) bool {
 	c.LogConsole("CAD", "Split %s bay %d-%d (%d stations)", orig.Name, bayIdx+1, bayIdx+2, len(next.Sections))
 	return true
 }
+
+// RemoveWingSection deletes an intermediate wing section (never root or tip)
+// with single-Undo support and clamps ActiveWingStation to a valid index.
+func (c *Controller) RemoveWingSection(wIdx, secIdx int) bool {
+	if c == nil || c.Store == nil {
+		return false
+	}
+	if c.HasPreviewModel() {
+		c.ClearPreview()
+	}
+	cur := c.Store.Snapshot()
+	if cur == nil || wIdx < 0 || wIdx >= len(cur.Geometry.Wings) {
+		return false
+	}
+	orig := cloneWingSpec(cur.Geometry.Wings[wIdx])
+	if len(orig.Sections) <= 2 || secIdx <= 0 || secIdx >= len(orig.Sections)-1 {
+		return false
+	}
+
+	next := cloneWingSpec(orig)
+	secs := make([]model.WingSection, 0, len(orig.Sections)-1)
+	secs = append(secs, orig.Sections[:secIdx]...)
+	secs = append(secs, orig.Sections[secIdx+1:]...)
+	next.Sections = secs
+
+	prevActive := c.ActiveWingStation
+	nextActive := secIdx - 1
+	if nextActive < 0 {
+		nextActive = 0
+	} else if nextActive >= len(next.Sections) {
+		nextActive = len(next.Sections) - 1
+	}
+
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("remove-wing-sec-%d-%d-%d", wIdx, secIdx, len(next.Sections)),
+		Desc:  fmt.Sprintf("Remove %s section S%d", orig.Name, secIdx+1),
+		Paths: []string{"geometry.wings", "ref"},
+		DoFn: func(am *model.AircraftModel) error {
+			if wIdx < len(am.Geometry.Wings) {
+				am.Geometry.Wings[wIdx] = cloneWingSpec(next)
+				RecomputeReferenceGeom(am)
+			}
+			c.ActiveWingStation = nextActive
+			return nil
+		},
+		UndoFn: func(am *model.AircraftModel) error {
+			if wIdx < len(am.Geometry.Wings) {
+				am.Geometry.Wings[wIdx] = cloneWingSpec(orig)
+				RecomputeReferenceGeom(am)
+			}
+			c.ActiveWingStation = prevActive
+			return nil
+		},
+	}
+	if err := c.CommitEditInteractive(cmd); err != nil {
+		return false
+	}
+	c.RebuildScene()
+	c.MarkDirty(DirtyLayout | DirtySceneGeom)
+	c.LogConsole("CAD", "Removed %s section S%d (%d stations)", orig.Name, secIdx+1, len(next.Sections))
+	return true
+}

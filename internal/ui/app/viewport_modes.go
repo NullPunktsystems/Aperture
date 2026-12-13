@@ -130,18 +130,40 @@ func (c *Controller) SelectedWingIndex() int {
 // WingHandlesVisible reports whether direct 3D wing shaping handles and control
 // surface boundary markers should be rendered and hit-tested in the viewport.
 func (c *Controller) WingHandlesVisible() bool {
+	return c != nil && c.Viewport.EditWingNodes && c.SelectedWingIndex() >= 0 && !c.HasMultiSelection()
+}
+
+// SetWingShapeMode explicitly enters or exits Wing Shape Mode, keeping the
+// transform gizmo mutually exclusive with direct wing-node editing.
+func (c *Controller) SetWingShapeMode(active bool) {
+	if c == nil {
+		return
+	}
+	if active && (c.SelectedWingIndex() < 0 || c.HasMultiSelection()) {
+		active = false
+	}
+	c.Viewport.EditWingNodes = active
+	c.Viewport.HideWingNodes = !active
+	if active {
+		c.SetActiveGizmoAxis(-1)
+	}
+	c.RebuildScene()
+	c.MarkDirty(DirtyLayout | DirtyCamera)
+}
+
+// ToggleWingShapeMode toggles Wing Shape Mode for the selected single wing
+// and returns whether Wing Shape Mode is now active.
+func (c *Controller) ToggleWingShapeMode() bool {
 	if c == nil {
 		return false
 	}
-	return c.Viewport.EditWingNodes || (!c.Viewport.HideWingNodes && c.SelectedWingIndex() >= 0)
+	c.SetWingShapeMode(!c.WingHandlesVisible())
+	return c.WingHandlesVisible()
 }
 
 // GizmoOverlayVisible reports whether the on-canvas 3D transform gizmo overlay is enabled.
 func (c *Controller) GizmoOverlayVisible() bool {
-	if c == nil {
-		return false
-	}
-	return !c.Viewport.HideGizmo
+	return c != nil && !c.Viewport.HideGizmo && !c.WingHandlesVisible()
 }
 
 // SetGizmoOverlayVisible enables or disables the on-canvas 3D transform gizmo overlay.

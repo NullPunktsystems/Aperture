@@ -8,13 +8,18 @@ import (
 	"strings"
 
 	"gioui.org/f32"
+	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"gioui.org/widget/material"
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
@@ -269,16 +274,16 @@ func (p *ViewportPanel) selectedWingNodeHandles() []wingNodeHandle {
 func (p *ViewportPanel) hitTestWingNodeHandle(pos f32.Point, physW, physH int) (int, wingNodeHandle, bool) {
 	handles := p.selectedWingNodeHandles()
 	bestIdx := -1
-	bestDist := float32(16.0)
+	bestDist := float32(28.0)
 	for i, h := range handles {
 		sp, ok := projectWorldToScreen(p.ctrl.Camera, h.pos3D, physW, physH)
 		if !ok {
 			continue
 		}
 		d := float32(math.Hypot(float64(sp.X-pos.X), float64(sp.Y-pos.Y)))
-		hitR := float32(14.0)
+		hitR := float32(18.0)
 		if h.kind == "split" {
-			hitR = 12.0
+			hitR = 20.0
 		}
 		if d <= hitR && d < bestDist {
 			bestDist = d
@@ -301,7 +306,189 @@ func drawDiamondHandle(ops *op.Ops, center f32.Point, r float32, fill, border co
 	dia.Close()
 	spec := dia.End()
 	paint.FillShape(ops, fill, clip.Outline{Path: spec}.Op())
-	paint.FillShape(ops, border, clip.Stroke{Path: spec, Width: 1.5}.Op())
+	paint.FillShape(ops, border, clip.Stroke{Path: spec, Width: 2.0}.Op())
+}
+
+func drawSolidLine(ops *op.Ops, p0, p1 f32.Point, col color.NRGBA, width float32) {
+	var path clip.Path
+	path.Begin(ops)
+	path.MoveTo(p0)
+	path.LineTo(p1)
+	paint.FillShape(ops, col, clip.Stroke{Path: path.End(), Width: width}.Op())
+}
+
+func wingHandleTooltip(h wingNodeHandle, nSec int) string {
+	switch h.kind {
+	case "le":
+		if h.secIdx == 0 {
+			return "Root LE: Move X / Z"
+		}
+		if h.secIdx == nSec-1 {
+			return "Tip LE: Sweep / Dihedral"
+		}
+		return fmt.Sprintf("S%d LE: Sweep / Span / Dihedral", h.secIdx+1)
+	case "te":
+		if h.secIdx > 0 && h.secIdx < nSec-1 {
+			return fmt.Sprintf("S%d TE: Chord / Span", h.secIdx+1)
+		}
+		return "TE: Chord"
+	case "tip":
+		return "Tip: Span"
+	case "split":
+		return "+ Split"
+	default:
+		return h.label
+	}
+}
+
+func drawCanvasTagAvoidOverlap(
+	gtx layout.Context,
+	th *theme.Theme,
+	pal cadOverlayPalette,
+	text string,
+	x, y int,
+	accent color.NRGBA,
+	physW, physH int,
+	occupied *[]image.Rectangle,
+) bool {
+	if strings.TrimSpace(text) == "" {
+		return false
+	}
+	macro := op.Record(gtx.Ops)
+	tgtx := gtx
+	tgtx.Constraints.Min = image.Point{}
+	tgtx.Constraints.Max = image.Pt(max(80, physW-16), gtx.Dp(unit.Dp(24)))
+	lbl := material.Body2(th.Mat, text)
+	lbl.TextSize = unit.Sp(12)
+	lbl.Font.Weight = font.SemiBold
+	lbl.Color = pal.inkPrimary
+	lbl.MaxLines = 1
+	td := layout.Inset{Left: unit.Dp(7), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(tgtx, lbl.Layout)
+	call := macro.Stop()
+
+	w := td.Size.X
+	h := max(td.Size.Y, gtx.Dp(unit.Dp(20)))
+	px := clampInt(x, 6, max(6, physW-w-6))
+	py := clampInt(y, 6, max(6, physH-h-6))
+	placed := image.Rect(px-2, py-2, px+w+2, py+h+2)
+	if occupied != nil {
+		for _, r := range *occupied {
+			if !placed.Intersect(r).Empty() {
+				return false
+			}
+		}
+		*occupied = append(*occupied, placed)
+	}
+	off := op.Offset(image.Pt(px, py)).Push(gtx.Ops)
+	rect := image.Rect(0, 0, w, h)
+	paint.FillShape(gtx.Ops, pal.plateBg, clip.Rect(rect).Op())
+	paint.FillShape(gtx.Ops, accent, clip.Rect{Max: image.Pt(2, h)}.Op())
+	paint.FillShape(gtx.Ops, pal.plateBorder, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+	call.Add(gtx.Ops)
+	off.Pop()
+	return true
+}
+
+func (p *ViewportPanel) layoutWingShapeModeBar(
+	gtx layout.Context,
+	th *theme.Theme,
+	pal cadOverlayPalette,
+	physW, physH int,
+) {
+	if p == nil || p.ctrl == nil || physW < 300 || physH < 180 {
+		return
+	}
+	wIdx := p.ctrl.SelectedWingIndex()
+	if wIdx < 0 || p.ctrl.HasMultiSelection() {
+		return
+	}
+	m := p.ctrl.ActiveModelSnapshot()
+	if m == nil || wIdx >= len(m.Geometry.Wings) {
+		return
+	}
+	nSec := len(m.Geometry.Wings[wIdx].Sections)
+	if nSec < 2 {
+		return
+	}
+	activeIdx := clampInt(p.ctrl.ActiveWingStation, 0, nSec-1)
+	shapeOn := p.ctrl.WingHandlesVisible()
+
+	macro := op.Record(gtx.Ops)
+	pgtx := gtx
+	pgtx.Constraints.Min = image.Point{}
+	pgtx.Constraints.Max = image.Pt(max(180, physW-24), gtx.Dp(unit.Dp(40)))
+	dims := layoutIndustrialHUDPlate(pgtx, th, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if !shapeOn {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.ActionButton(gtx, th, &p.ov.wingShapeToggle, "Edit Shape", false, color.NRGBA{}, func() {
+							p.ctrl.SetWingShapeMode(true)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, "Double-click wing")
+							lbl.TextSize = unit.Sp(12)
+							lbl.Color = th.Pal.TextSecondary
+							lbl.MaxLines = 1
+							return lbl.Layout(gtx)
+						})
+					}),
+				)
+			}
+			title := fmt.Sprintf("WING SHAPE · S%d/%d", activeIdx+1, nSec)
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					w := max(2, gtx.Dp(unit.Dp(2)))
+					h := gtx.Dp(unit.Dp(14))
+					paint.FillShape(gtx.Ops, pal.signalOrange, clip.Rect{Max: image.Pt(w, h)}.Op())
+					return layout.Dimensions{Size: image.Pt(w, h)}
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: unit.Dp(7), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, title)
+						lbl.TextSize = unit.Sp(12)
+						lbl.Font.Weight = font.SemiBold
+						lbl.Color = th.Pal.TextPrimary
+						lbl.MaxLines = 1
+						return lbl.Layout(gtx)
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if physW < 640 {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, "Drag handles · + Split · Del removes section")
+						lbl.TextSize = unit.Sp(12)
+						lbl.Color = th.Pal.TextSecondary
+						lbl.MaxLines = 1
+						return lbl.Layout(gtx)
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.ActionButton(gtx, th, &p.ov.wingShapeToggle, "Done (Esc)", true, th.Pal.AccentPrimary, func() {
+						p.ctrl.SetWingShapeMode(false)
+					})
+				}),
+			)
+		})
+	})
+	call := macro.Stop()
+
+	topY := gtx.Dp(unit.Dp(12))
+	if p.ctrl.ShowLoopEditor {
+		topY = gtx.Dp(unit.Dp(54))
+	}
+	if p.ctrl.IsFocusActive() {
+		topY += gtx.Dp(unit.Dp(40))
+	}
+	barX := max(8, (physW-dims.Size.X)/2)
+	barY := min(topY, max(8, physH-dims.Size.Y-8))
+	off := op.Offset(image.Pt(barX, barY)).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	off.Pop()
 }
 
 func (p *ViewportPanel) drawWingNodeHandlesOverlay(
@@ -328,15 +515,22 @@ func (p *ViewportPanel) drawWingNodeHandlesOverlay(
 	if len(handles) == 0 {
 		return
 	}
-	haloCol := color.NRGBA{R: 0x0C, G: 0x0E, B: 0x10, A: 0xC8}
+	haloCol := color.NRGBA{R: 0x0C, G: 0x0E, B: 0x10, A: 0xD8}
+	brightRim := color.NRGBA{R: 0xF8, G: 0xFA, B: 0xFC, A: 0xFF}
 	selCtrlID := p.ctrl.SelectedControlIDSnapshot()
+	activeSec := clampInt(p.ctrl.ActiveWingStation, 0, len(w.Sections)-1)
 
 	// Draw wing section chords and spanwise LE/TE guide lines.
 	for i := range lePts {
 		a, okA := projectWorldToScreen(cam, lePts[i], physW, physH)
 		b, okB := projectWorldToScreen(cam, tePts[i], physW, physH)
 		if okA && okB {
-			drawDashedLine(gtx.Ops, a, b, pal.signalOrange, 1.3, 5, 3)
+			if i == activeSec {
+				drawSolidLine(gtx.Ops, a, b, haloCol, 4.6)
+				drawSolidLine(gtx.Ops, a, b, pal.signalOrange, 2.6)
+			} else {
+				drawDashedLine(gtx.Ops, a, b, pal.signalOrange, 1.3, 5, 3)
+			}
 		}
 		if i > 0 {
 			pLE, okPL := projectWorldToScreen(cam, lePts[i-1], physW, physH)
@@ -413,36 +607,74 @@ func (p *ViewportPanel) drawWingNodeHandlesOverlay(
 		}
 	}
 
-	// Draw interactive 3D handles.
+	// Pre-project handles so static section labels can avoid overlapping any handle.
+	projPts := make([]f32.Point, len(handles))
+	projOK := make([]bool, len(handles))
+	occupied := make([]image.Rectangle, 0, len(handles)*2)
 	for i, h := range handles {
 		pt, ok := projectWorldToScreen(cam, h.pos3D, physW, physH)
-		if !ok {
+		projPts[i] = pt
+		projOK[i] = ok
+		if ok {
+			pad := 12
+			if h.kind == "split" {
+				pad = 14
+			}
+			occupied = append(occupied, image.Rect(int(pt.X)-pad, int(pt.Y)-pad, int(pt.X)+pad, int(pt.Y)+pad))
+		}
+	}
+
+	type pendingTooltip struct {
+		text   string
+		x, y   int
+		accent color.NRGBA
+	}
+	var tooltip *pendingTooltip
+
+	// Draw interactive 3D handles.
+	for i, h := range handles {
+		if !projOK[i] {
 			continue
 		}
+		pt := projPts[i]
 		isDrag := p.wingNodeDragIdx == i
 		isHover := p.wingNodeHoverIdx == i
+		isActiveSec := (h.kind == "le" || h.kind == "te") && h.secIdx == activeSec
+
 		switch h.kind {
 		case "split":
-			r := float32(6.0)
+			half := 11
 			fillCol := pal.plateBg
-			strokeCol := pal.steelBlue
+			borderCol := pal.steelBlue
+			plusCol := pal.inkPrimary
 			if isHover {
-				r = 7.5
+				half = 12
 				fillCol = pal.steelBlue
-				strokeCol = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
+				borderCol = pal.signalOrange
+				plusCol = brightRim
 			}
-			drawFilledCircle(gtx.Ops, pt, r+1.4, haloCol)
-			drawFilledCircle(gtx.Ops, pt, r, fillCol)
-			drawCircleStroke(gtx.Ops, pt, r, strokeCol, 1.5)
+			haloBox := image.Rect(int(pt.X)-half-2, int(pt.Y)-half-2, int(pt.X)+half+2, int(pt.Y)+half+2)
+			paint.FillShape(gtx.Ops, haloCol, clip.UniformRRect(haloBox, 2).Op(gtx.Ops))
+			box := image.Rect(int(pt.X)-half, int(pt.Y)-half, int(pt.X)+half, int(pt.Y)+half)
+			paint.FillShape(gtx.Ops, fillCol, clip.UniformRRect(box, 1).Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: clip.UniformRRect(box, 1).Path(gtx.Ops), Width: 1.8}.Op())
 			var plus clip.Path
 			plus.Begin(gtx.Ops)
-			plus.MoveTo(f32.Pt(pt.X-3, pt.Y))
-			plus.LineTo(f32.Pt(pt.X+3, pt.Y))
-			plus.MoveTo(f32.Pt(pt.X, pt.Y-3))
-			plus.LineTo(f32.Pt(pt.X, pt.Y+3))
-			paint.FillShape(gtx.Ops, strokeCol, clip.Stroke{Path: plus.End(), Width: 1.5}.Op())
+			plus.MoveTo(f32.Pt(pt.X-5, pt.Y))
+			plus.LineTo(f32.Pt(pt.X+5, pt.Y))
+			plus.MoveTo(f32.Pt(pt.X, pt.Y-5))
+			plus.LineTo(f32.Pt(pt.X, pt.Y+5))
+			paint.FillShape(gtx.Ops, plusCol, clip.Stroke{Path: plus.End(), Width: 2.2}.Op())
+			if isHover {
+				tooltip = &pendingTooltip{
+					text:   wingHandleTooltip(h, len(w.Sections)),
+					x:      int(pt.X) + half + 6,
+					y:      int(pt.Y) - 10,
+					accent: pal.steelBlue,
+				}
+			}
 		case "ctrl_in", "ctrl_out":
-			r := float32(5.5)
+			r := float32(7.0)
 			fill := pal.amber
 			for _, cs := range m.Geometry.Controls {
 				if cs.ID == h.ctrlID {
@@ -452,42 +684,152 @@ func (p *ViewportPanel) drawWingNodeHandlesOverlay(
 			}
 			if h.ctrlID == selCtrlID || isHover || isDrag {
 				fill = pal.signalOrange
-				r = 7.0
+				r = 8.5
 			}
 			drawDiamondHandle(gtx.Ops, pt, r, fill, haloCol)
 			if isHover || isDrag {
-				drawCanvasTag(gtx, th, pal, h.label, int(pt.X)+10, int(pt.Y)-10, fill, physW, physH)
+				tooltip = &pendingTooltip{
+					text:   wingHandleTooltip(h, len(w.Sections)),
+					x:      int(pt.X) + 12,
+					y:      int(pt.Y) - 10,
+					accent: fill,
+				}
 			}
 		case "tip":
-			r := float32(6.0)
+			r := float32(8.5)
 			fill := pal.steelBlue
 			if isHover || isDrag {
-				r = 7.5
+				r = 10.5
 				fill = pal.signalOrange
 			}
 			drawDiamondHandle(gtx.Ops, pt, r, fill, haloCol)
 			if isHover || isDrag {
-				drawCanvasTag(gtx, th, pal, h.label, int(pt.X)+10, int(pt.Y)-10, fill, physW, physH)
+				drawDiamondHandle(gtx.Ops, pt, r+2.2, color.NRGBA{}, brightRim)
+				tooltip = &pendingTooltip{
+					text:   wingHandleTooltip(h, len(w.Sections)),
+					x:      int(pt.X) + 14,
+					y:      int(pt.Y) - 10,
+					accent: fill,
+				}
 			}
-		default: // "le", "te"
-			r := 5
+		case "le":
+			r := float32(7.5)
+			if isActiveSec {
+				r = 8.5
+			}
+			if isHover || isDrag {
+				r = 9.5
+			}
 			fill := pal.signalOrange
-			if h.kind == "te" {
-				fill = pal.amber
+			if isActiveSec {
+				drawCircleStroke(gtx.Ops, pt, r+3.0, brightRim, 1.8)
 			}
-			if isDrag {
-				r = 7
-				fill = color.NRGBA{R: 0xFF, G: 0xB0, B: 0x67, A: 0xFF}
-			} else if isHover {
-				r = 6
+			drawFilledCircle(gtx.Ops, pt, r+2.0, haloCol)
+			drawFilledCircle(gtx.Ops, pt, r, fill)
+			if isHover || isDrag {
+				drawCircleStroke(gtx.Ops, pt, r+0.5, brightRim, 1.6)
+				tooltip = &pendingTooltip{
+					text:   wingHandleTooltip(h, len(w.Sections)),
+					x:      int(pt.X) + int(r) + 8,
+					y:      int(pt.Y) - 10,
+					accent: fill,
+				}
+			} else {
+				secTag := fmt.Sprintf("S%d", h.secIdx+1)
+				if h.secIdx == 0 {
+					secTag = "ROOT"
+				} else if h.secIdx == len(w.Sections)-1 {
+					secTag = "TIP"
+				}
+				drawCanvasTagAvoidOverlap(gtx, th, pal, secTag, int(pt.X)+int(r)+6, int(pt.Y)-10, fill, physW, physH, &occupied)
 			}
-			box := image.Rect(int(pt.X)-r, int(pt.Y)-r, int(pt.X)+r, int(pt.Y)+r)
+		default: // "te"
+			half := 7
+			if isActiveSec {
+				half = 8
+			}
+			if isHover || isDrag {
+				half = 9
+			}
+			fill := pal.amber
+			if isActiveSec {
+				ring := image.Rect(int(pt.X)-half-3, int(pt.Y)-half-3, int(pt.X)+half+3, int(pt.Y)+half+3)
+				paint.FillShape(gtx.Ops, brightRim, clip.Stroke{Path: clip.Rect(ring).Path(), Width: 1.8}.Op())
+			}
+			box := image.Rect(int(pt.X)-half, int(pt.Y)-half, int(pt.X)+half, int(pt.Y)+half)
 			paint.FillShape(gtx.Ops, fill, clip.Rect(box).Op())
-			paint.FillShape(gtx.Ops, haloCol, clip.Stroke{Path: clip.Rect(box).Path(), Width: 1.5}.Op())
-			if isDrag || isHover || h.secIdx == 0 || h.secIdx == len(w.Sections)-1 {
-				drawCanvasTag(gtx, th, pal, h.label, int(pt.X)+8, int(pt.Y)-10, fill, physW, physH)
+			paint.FillShape(gtx.Ops, haloCol, clip.Stroke{Path: clip.Rect(box).Path(), Width: 2.0}.Op())
+			if isHover || isDrag {
+				rimBox := image.Rect(int(pt.X)-half-1, int(pt.Y)-half-1, int(pt.X)+half+1, int(pt.Y)+half+1)
+				paint.FillShape(gtx.Ops, brightRim, clip.Stroke{Path: clip.Rect(rimBox).Path(), Width: 1.5}.Op())
+				tooltip = &pendingTooltip{
+					text:   wingHandleTooltip(h, len(w.Sections)),
+					x:      int(pt.X) + half + 8,
+					y:      int(pt.Y) - 10,
+					accent: fill,
+				}
 			}
 		}
 	}
+
+	if tooltip != nil {
+		drawCanvasTag(gtx, th, pal, tooltip.text, tooltip.x, tooltip.y, tooltip.accent, physW, physH)
+	}
+}
+
+func wingLocalAxes(rotDeg math3d.Vec3) (localX, localY, localZ math3d.Vec3) {
+	if rotDeg.X == 0 && rotDeg.Y == 0 && rotDeg.Z == 0 {
+		return math3d.Vec3{X: 1}, math3d.Vec3{Y: 1}, math3d.Vec3{Z: 1}
+	}
+	zero := math3d.Vec3{}
+	return model.RotatePointAboutEulerDeg(math3d.Vec3{X: 1}, zero, rotDeg),
+		model.RotatePointAboutEulerDeg(math3d.Vec3{Y: 1}, zero, rotDeg),
+		model.RotatePointAboutEulerDeg(math3d.Vec3{Z: 1}, zero, rotDeg)
+}
+
+func (p *ViewportPanel) tryBeginWingNodeDrag(pos f32.Point, physW, physH int) bool {
+	bestIdx, h, ok := p.hitTestWingNodeHandle(pos, physW, physH)
+	if !ok {
+		return false
+	}
+	if h.kind == "split" {
+		p.dragging = false
+		p.ctrl.InsertWingSectionAtBayMidpoint(h.wingIdx, h.secIdx)
+		return true
+	}
+	m := p.ctrl.Store.Snapshot()
+	if m == nil || h.wingIdx < 0 || h.wingIdx >= len(m.Geometry.Wings) {
+		return false
+	}
+	p.wingNodeDragIdx = bestIdx
+	p.wingNodeWingIdx = h.wingIdx
+	p.wingNodeCur = h
+	p.wingNodeOrigWing = cloneWingSpec(m.Geometry.Wings[p.wingNodeWingIdx])
+	p.wingNodeOrigCtrls = append([]model.ControlSurfaceSpec(nil), m.Geometry.Controls...)
+	p.wingNodeStartPos = pos
+	if h.kind == "ctrl_in" || h.kind == "ctrl_out" {
+		p.ctrl.SetSelectedControlID(h.ctrlID)
+	} else if h.kind == "le" || h.kind == "te" || h.kind == "tip" {
+		p.ctrl.ActiveWingStation = h.secIdx
+		p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
+	}
+	return true
+}
+
+func clampIntermediateWingSpan(prevSpan, origSpan, nextSpan, dY float64) float64 {
+	gap := nextSpan - prevSpan
+	if gap <= 0 {
+		return origSpan
+	}
+	margin := math.Min(0.10, gap*0.25)
+	if margin <= 0 && gap > 2e-3 {
+		margin = 1e-3
+	}
+	lo := prevSpan + margin
+	hi := nextSpan - margin
+	if hi < lo {
+		return 0.5 * (prevSpan + nextSpan)
+	}
+	return clampF64(origSpan+dY, lo, hi)
 }
 

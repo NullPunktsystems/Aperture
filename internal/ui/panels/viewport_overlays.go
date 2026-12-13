@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/layout"
@@ -26,11 +27,15 @@ type viewportOverlayWidgets struct {
 	secInc    widget.Clickable
 	secOff    widget.Clickable
 
-	frameClick      widget.Clickable
-	angleSnapClick  widget.Clickable
-	attachSnapClick widget.Clickable
-	bpCachedImg     *image.NRGBA
-	bpImageOp       paint.ImageOp
+	frameClick        widget.Clickable
+	angleSnapClick    widget.Clickable
+	attachSnapClick   widget.Clickable
+	wingShapeToggle   widget.Clickable
+	wingLastClickComp uint32
+	wingLastClickTime time.Time
+	wingLastClickPos  f32.Point
+	bpCachedImg       *image.NRGBA
+	bpImageOp         paint.ImageOp
 }
 
 type cadOverlayPalette struct {
@@ -163,6 +168,9 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 	if !flightHUDActive {
 		p.layoutPartInspectHUD(gtx, th, pal, physW, physH)
 		p.layoutMeasureOverlayStrip(gtx, th, physW, physH)
+		if p.ctrl.SelectedWingIndex() >= 0 && !p.ctrl.HasMultiSelection() {
+			p.layoutWingShapeModeBar(gtx, th, pal, physW, physH)
+		}
 		aspect := float64(physW) / float64(max(1, physH))
 		vp := &p.ctrl.Viewport
 		p.ov.hud.Layout(gtx, th, coreoverlays.OverlayState{

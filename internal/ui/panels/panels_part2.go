@@ -126,17 +126,10 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 						} else {
 							compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
 							hasSel := p.ctrl.SelectionCount() > 0
-							if axis, isGizmo := pick.IsGizmoComp(compID); isGizmo && hasSel {
+							if axis, isGizmo := pick.IsGizmoComp(compID); isGizmo && hasSel && p.ctrl.GizmoOverlayVisible() {
 								p.beginGizmoDragAt(axis, pe.Position, physW, physH)
 							} else if compID != 0 {
-								alreadySelected := p.ctrl.SelectedComp == compID
-								p.SelectPickedComponent(compID)
-								if cur := p.ctrl.Store.Snapshot(); cur != nil {
-									sel := int(compID)
-									if sel >= 1 && sel <= len(cur.Geometry.Fuselages) && (alreadySelected || p.ctrl.ShowLoopEditor) {
-										p.selectNearestFuselageStationAndVert(sel-1, pe.Position, physW, physH)
-									}
-								}
+								p.handlePickedComponentPress(compID, pe.Position, now, physW, physH)
 							} else {
 								p.pressOnEmpty = true
 							}
@@ -144,17 +137,10 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					} else {
 						compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
 						hasSel := p.ctrl.SelectionCount() > 0
-						if axis, isGizmo := pick.IsGizmoComp(compID); isGizmo && hasSel {
+						if axis, isGizmo := pick.IsGizmoComp(compID); isGizmo && hasSel && p.ctrl.GizmoOverlayVisible() {
 							p.beginGizmoDragAt(axis, pe.Position, physW, physH)
 						} else if compID != 0 {
-							alreadySelected := p.ctrl.SelectedComp == compID
-							p.SelectPickedComponent(compID)
-							if cur := p.ctrl.Store.Snapshot(); cur != nil {
-								sel := int(compID)
-								if sel >= 1 && sel <= len(cur.Geometry.Fuselages) && (alreadySelected || p.ctrl.ShowLoopEditor) {
-									p.selectNearestFuselageStationAndVert(sel-1, pe.Position, physW, physH)
-								}
-							}
+							p.handlePickedComponentPress(compID, pe.Position, now, physW, physH)
 						} else {
 							p.pressOnEmpty = true
 						}
@@ -280,6 +266,11 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					gizmoDragDirty = false
 					p.finishGizmoDrag(true)
 				} else if p.pressOnEmpty && p.dragMovedPx <= 4.0 {
+					p.ov.wingLastClickComp = 0
+					p.ov.wingLastClickTime = time.Time{}
+					if p.ctrl.Viewport.EditWingNodes {
+						p.ctrl.SetWingShapeMode(false)
+					}
 					if p.ctrl.SelectionCount() > 0 {
 						p.ctrl.SetSelection(0, "", true)
 					}
@@ -434,6 +425,11 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	useSSAA := p.vk == nil && !interactive
 	useFXAA := p.vk == nil && interactive
 	renderScene := p.ctrl.SceneWithFocus(p.ctrl.Scene())
+	if renderScene != nil && renderScene.Gizmo != nil && !p.ctrl.GizmoOverlayVisible() {
+		scCopy := *renderScene
+		scCopy.Gizmo = nil
+		renderScene = &scCopy
+	}
 	var fComp, fSym uint32
 	fDimQ := uint16(1000)
 	if renderScene != nil && (renderScene.FocusCompID != 0 || renderScene.FocusHardwareID != "") && renderScene.FocusDimAlpha > 0 && renderScene.FocusDimAlpha < 0.99 {
@@ -616,6 +612,48 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	}
 	if p.ctxMenuOpen {
 		p.layoutContextMenu(gtx, th, physW, physH)
+	}
+}
+
+func (p *ViewportPanel) handlePickedComponentPress(compID uint32, pos f32.Point, now time.Time, physW, physH int) {
+	alreadySelected := p.ctrl.SelectedComp == compID
+	isHW := p.ctrl.ResolveHardwareIDByCompID(compID) != ""
+	cur := p.ctrl.Store.Snapshot()
+	isWing := false
+	if !isHW && cur != nil {
+		wIdx := int(compID) - len(cur.Geometry.Fuselages) - 1
+		isWing = wIdx >= 0 && wIdx < len(cur.Geometry.Wings)
+	}
+
+	p.SelectPickedComponent(compID)
+
+	if isWing {
+		dx := float64(pos.X - p.ov.wingLastClickPos.X)
+		dy := float64(pos.Y - p.ov.wingLastClickPos.Y)
+		if alreadySelected && p.ov.wingLastClickComp == compID && !p.ov.wingLastClickTime.IsZero() &&
+			now.Sub(p.ov.wingLastClickTime) <= 450*time.Millisecond && math.Hypot(dx, dy) <= 8.0 {
+			p.ctrl.SetWingShapeMode(true)
+			p.ov.wingLastClickComp = 0
+			p.ov.wingLastClickTime = time.Time{}
+			p.dragging = false
+			return
+		}
+		p.ov.wingLastClickComp = compID
+		p.ov.wingLastClickTime = now
+		p.ov.wingLastClickPos = pos
+		return
+	}
+
+	p.ov.wingLastClickComp = 0
+	p.ov.wingLastClickTime = time.Time{}
+	if p.ctrl.Viewport.EditWingNodes {
+		p.ctrl.SetWingShapeMode(false)
+	}
+	if !isHW && cur != nil {
+		sel := int(compID)
+		if sel >= 1 && sel <= len(cur.Geometry.Fuselages) && (alreadySelected || p.ctrl.ShowLoopEditor) {
+			p.selectNearestFuselageStationAndVert(sel-1, pos, physW, physH)
+		}
 	}
 }
 
