@@ -185,17 +185,17 @@ func (p *ViewportPanel) PickAtPixel(x, y int) uint32 {
 func (p *ViewportPanel) ApplyPickSelection(compID uint32) (isGizmo bool, gizmoAxis int) {
 	selComp, selHW := p.ctrl.GetSelection()
 	if axis, gizmo := pick.IsGizmoComp(compID); gizmo && selComp > 0 {
-		p.ctrl.ActiveGizmoAxis = axis
+		p.ctrl.SetActiveGizmoAxis(axis)
 		p.ctrl.RebuildScene()
 		return true, axis
 	}
 	if compID != 0 {
-		p.ctrl.ActiveGizmoAxis = -1
+		p.ctrl.SetActiveGizmoAxis(-1)
 		p.ctrl.SetSelection(compID, "", true)
 		return false, -1
 	}
 	if selComp != 0 || selHW != "" {
-		p.ctrl.ActiveGizmoAxis = -1
+		p.ctrl.SetActiveGizmoAxis(-1)
 		p.ctrl.SetSelection(0, "", true)
 	}
 	return false, -1
@@ -383,7 +383,7 @@ func (p *ViewportPanel) HumanGizmoDrag(
 		gizmoScaleM = math.Max(0.55, math.Min(2.0, p.ctrl.Camera.Distance*0.10))
 	}
 
-	p.ctrl.ActiveGizmoAxis = axis
+	p.ctrl.SetActiveGizmoAxis(axis)
 	deltaM = ProjectGizmoAxisDelta(
 		p.ctrl.Camera,
 		origin,
@@ -395,7 +395,7 @@ func (p *ViewportPanel) HumanGizmoDrag(
 		finePrecision,
 	)
 	p.applyGizmoDrag(axis, deltaM)
-	p.ctrl.ActiveGizmoAxis = -1
+	p.ctrl.SetActiveGizmoAxis(-1)
 	p.ctrl.RebuildScene()
 
 	if afterPos, hasAfter := p.selectedCompOrigin(); hasBefore && hasAfter {

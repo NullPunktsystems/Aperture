@@ -194,7 +194,7 @@ func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 	p.gizmoHasOrigFus = false
 	p.gizmoHasOrigWng = false
 	p.gizmoHasOrigHW = false
-	p.ctrl.ActiveGizmoAxis = -1
+	p.ctrl.SetActiveGizmoAxis(-1)
 
 	if commit && axis >= gizmoHitPlaneXY && axis <= gizmoHitPlaneYZ {
 		planeName := gizmoPlaneName(axis)

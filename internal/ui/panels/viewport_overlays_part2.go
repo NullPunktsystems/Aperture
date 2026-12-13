@@ -493,7 +493,7 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 
 	activeAxis := p.gizmoAxis
 	if activeAxis < 0 {
-		activeAxis = p.ctrl.ActiveGizmoAxis
+		activeAxis = p.ctrl.GetActiveGizmoAxis()
 	}
 	hoverAxis := p.gizmoHoverAxis
 	isHighlighted := func(hitID int) bool {

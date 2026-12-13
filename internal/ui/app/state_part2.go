@@ -311,6 +311,21 @@ func (c *Controller) ClearPreview() {
 	}
 }
 
+// SetActiveGizmoAxis updates the active 3D gizmo axis under c.mu.
+func (c *Controller) SetActiveGizmoAxis(axis int) {
+	c.mu.Lock()
+	c.activeGizmoAxis = axis
+	c.mu.Unlock()
+}
+
+// GetActiveGizmoAxis returns the active 3D gizmo axis under c.mu.
+func (c *Controller) GetActiveGizmoAxis() int {
+	c.mu.RLock()
+	axis := c.activeGizmoAxis
+	c.mu.RUnlock()
+	return axis
+}
+
 // RebuildScene constructs a fresh immutable 3D Scene from the active AircraftModel
 // via live pkg/geom meshing, live L2 VLM Cp overlay, and any pending AI ghost proposal.
 func (c *Controller) RebuildScene() {
@@ -337,7 +352,7 @@ func (c *Controller) RebuildScene() {
 	mode := c.Mode
 	showLoopEditor := c.ShowLoopEditor
 	activeStation := c.ActiveStation
-	activeGizmoAxis := c.ActiveGizmoAxis
+	activeGizmoAxis := c.activeGizmoAxis
 	aeroSt := c.LiveAero
 	massSt := c.LiveMass
 	hwMass := c.LiveHWMass

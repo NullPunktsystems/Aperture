@@ -247,7 +247,7 @@ func (p *ViewportPanel) gizmoNudgeBtn(
 	deltaM float64,
 ) layout.Dimensions {
 	if clk.Clicked(gtx) {
-		p.ctrl.ActiveGizmoAxis = axis
+		p.ctrl.SetActiveGizmoAxis(axis)
 		p.SimulateGizmoDrag(axis, deltaM, true)
 	}
 	return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

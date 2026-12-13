@@ -348,7 +348,7 @@ type Controller struct {
 	RotorSpinDeg      float64 // 0..360 deg spinning turbine/fan rotor phase
 	ActiveStation     int     // Selected fuselage station index for 2D/3D cross-section loop
 	ActiveWingStation int     // Selected wing spanwise station index
-	ActiveGizmoAxis   int     // -1=none, 0=X, 1=Y, 2=Z
+	activeGizmoAxis   int     // -1=none, 0=X, 1=Y, 2=Z (guarded by c.mu)
 	ActiveCSEVert     int     // Selected 2D Cross-Section Editor vertex index (-1=none)
 	HoverCSEVert      int     // Hovered 2D Cross-Section Editor vertex index (-1=none)
 
@@ -536,7 +536,7 @@ func NewControllerWithOptions(onInvalidate func(), opts ControllerOptions) (*Con
 		ControlMixer:    kinematics.DefaultMixerForModel(initial),
 		LiveHardware:    hardware.DefaultLayoutForModel(initial),
 		FuelFraction:    1.0,
-		ActiveGizmoAxis: -1,
+		activeGizmoAxis: -1,
 		ActiveCSEVert:   -1,
 		HoverCSEVert:    -1,
 		ShowLeftDock:    false,
