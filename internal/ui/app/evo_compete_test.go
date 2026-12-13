@@ -139,8 +139,8 @@ func TestApplyBestEvoCandidateNonBlocking(t *testing.T) {
 	}
 	applyElapsed := time.Since(t0)
 	// CommitEditInteractive rebuilds scene mesh synchronously and schedules heavy physics asynchronously.
-	if applyElapsed > 100*time.Millisecond {
-		t.Fatalf("ApplyBestEvoCandidate took %v (expected non-blocking interactive commit)", applyElapsed)
+	if applyElapsed > interactiveApplyBudget {
+		t.Fatalf("ApplyBestEvoCandidate took %v (expected <= %v non-blocking interactive commit)", applyElapsed, interactiveApplyBudget)
 	}
 	t.Logf("ApplyBestEvoCandidate() returned in %v", applyElapsed)
 
