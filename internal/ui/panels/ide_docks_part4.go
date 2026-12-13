@@ -7,8 +7,6 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/airfoil"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -224,91 +222,6 @@ func (p *IDEPropertyGridPanel) fuselageScaleRows(th *theme.Theme, m *model.Aircr
 			return p.flyoutSliderRow(th, "fus_wall_mm_"+idTag, "Wall / Skin (mm)", valText, dispMM, 1.5, 80.0, func(v float64) { c.SetFuselageWallThicknessMM(fIdx, v) })(gtx)
 		},
 	}
-}
-
-var (
-	fuselageCapTypes  = []string{model.FuselageCapOpen, model.FuselageCapFlat, model.FuselageCapPoint, model.FuselageCapRound, model.FuselageCapOgive}
-	fuselageCapLabels = []string{"Open", "Flat", "Point", "Round", "Ogive"}
-)
-
-func fuselageCapIndex(effectiveType string) int {
-	switch model.NormalizeFuselageCapType(effectiveType) {
-	case model.FuselageCapOpen:
-		return 0
-	case model.FuselageCapPoint:
-		return 2
-	case model.FuselageCapRound:
-		return 3
-	case model.FuselageCapOgive:
-		return 4
-	default:
-		return 1 // Flat (includes legacy closed default)
-	}
-}
-
-func fuselageCapLengthRange(sec model.FuselageSection, curLen float64) (lo, hi float64) {
-	lo = 0.05
-	if curLen > 0 && curLen < lo {
-		lo = 0.02
-	}
-	rMax := model.FuselageSectionMaxRadius(sec)
-	hi = math.Max(2.0, math.Max(rMax*6.0, curLen*1.5))
-	if hi > 20.0 {
-		hi = 20.0
-	}
-	return lo, hi
-}
-
-func (p *IDEPropertyGridPanel) fuselageEndCapRows(th *theme.Theme, m *model.AircraftModel, fIdx int) []func(gtx layout.Context) layout.Dimensions {
-	c := p.ctrl
-	f := m.Geometry.Fuselages[fIdx]
-	idTag := fmt.Sprintf("%d_%s", fIdx, f.ID)
-	frontType := f.EffectiveFrontCapType()
-	rearType := f.EffectiveRearCapType()
-	frontIdx := fuselageCapIndex(frontType)
-	rearIdx := fuselageCapIndex(rearType)
-
-	capSelectorRow := func(title string, activeIdx int, clicks []widget.Clickable, isRear bool) func(gtx layout.Context) layout.Dimensions {
-		return func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, title)
-						lbl.TextSize = unit.Sp(12)
-						lbl.Color = th.Pal.TextSecondary
-						lbl.MaxLines = 1
-						return layout.Inset{Bottom: unit.Dp(3)}.Layout(gtx, lbl.Layout)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.SegmentedControlFull(gtx, th, fuselageCapLabels, activeIdx, clicks, func(idx int) {
-							if idx >= 0 && idx < len(fuselageCapTypes) {
-								c.SetFuselageCapType(fIdx, isRear, fuselageCapTypes[idx])
-							}
-						})
-					}),
-				)
-			})
-		}
-	}
-
-	rows := make([]func(gtx layout.Context) layout.Dimensions, 0, 4)
-	rows = append(rows, capSelectorRow("Front Cap", frontIdx, p.frontCapClicks[:], false))
-	if model.FuselageCapHasLength(frontType) {
-		curLen := f.EffectiveFrontCapLenM()
-		lo, hi := fuselageCapLengthRange(f.Sections[0], curLen)
-		rows = append(rows, p.flyoutSliderRow(th, "fus_fcap_len_"+idTag, "Front Cap Length", th.FormatLength(curLen), curLen, lo, hi, func(v float64) {
-			c.SetFuselageCapLength(fIdx, false, v)
-		}))
-	}
-	rows = append(rows, capSelectorRow("Rear Cap", rearIdx, p.rearCapClicks[:], true))
-	if model.FuselageCapHasLength(rearType) {
-		curLen := f.EffectiveRearCapLenM()
-		lo, hi := fuselageCapLengthRange(f.Sections[len(f.Sections)-1], curLen)
-		rows = append(rows, p.flyoutSliderRow(th, "fus_rcap_len_"+idTag, "Rear Cap Length", th.FormatLength(curLen), curLen, lo, hi, func(v float64) {
-			c.SetFuselageCapLength(fIdx, true, v)
-		}))
-	}
-	return rows
 }
 
 func (p *IDEPropertyGridPanel) wingThicknessRow(th *theme.Theme, w model.WingSpec, wIdx int) func(gtx layout.Context) layout.Dimensions {

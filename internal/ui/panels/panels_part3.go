@@ -356,8 +356,6 @@ func spawnManifestPart(c *app.Controller, part schema.PrimitiveItem) {
 		c.AddFuselageRingPrimitive(64, true)
 	case "part_closed_cyl":
 		c.AddFuselageRingPrimitive(32, false)
-	case "part_nose_cone":
-		c.AddNoseConePrimitive()
 	case "part_wing_panel":
 		c.AddNeutralWingPrimitive()
 	case "part_hstab":
@@ -376,8 +374,6 @@ func spawnManifestPart(c *app.Controller, part schema.PrimitiveItem) {
 		switch part.CommandID {
 		case "add_fuselage":
 			c.AddFuselageRingPrimitive(32, true)
-		case "add_nosecone":
-			c.AddNoseConePrimitive()
 		case "add_wing":
 			c.AddNeutralWingPrimitive()
 		case "add_hstab":

@@ -33,14 +33,6 @@
         "role": "fuselage",
         "meta": "Capped",
         "tags": ["CSE", "FUEL", "PAINT"]
-      },
-      {
-        "id": "part_nose_cone",
-        "label": "Nose Cone",
-        "command_id": "add_nosecone",
-        "role": "nosecone",
-        "meta": "Von Karman",
-        "tags": ["CSE", "ROCKET", "PAINT"]
       }
     ]
   },

@@ -1,8 +1,10 @@
 package manifest_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
@@ -203,5 +205,62 @@ func TestManifestUserOverride(t *testing.T) {
 	}
 	if len(m.ToolRail) != 8 {
 		t.Errorf("expected base ToolRail preserved after partial override, got %d", len(m.ToolRail))
+	}
+}
+
+func TestNoseConeRemovedFromManifests(t *testing.T) {
+	m, err := manifest.LoadDefault()
+	if err != nil {
+		t.Fatalf("LoadDefault: %v", err)
+	}
+	for _, cat := range m.Parts {
+		for _, it := range cat.Items {
+			if it.ID == "part_nose_cone" || it.CommandID == "add_nosecone" || strings.EqualFold(it.Label, "Nose Cone") {
+				t.Errorf("LoadDefault().Parts still contains Nose Cone item: %+v", it)
+			}
+		}
+	}
+	for _, menu := range m.Menus {
+		for _, it := range menu.Items {
+			if it.CommandID == "add_nosecone" || strings.EqualFold(it.Label, "Nose Cone") {
+				t.Errorf("LoadDefault().Menus[%q] still contains Nose Cone item: %+v", menu.Label, it)
+			}
+		}
+	}
+
+	// Also validate both standard and commercial JSON files directly on disk.
+	for _, rel := range []string{"parts.json", filepath.Join("commercial", "parts.json")} {
+		data, err := os.ReadFile(rel)
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", rel, err)
+		}
+		var cats []schema.PrimitiveCategory
+		if err := json.Unmarshal(data, &cats); err != nil {
+			t.Fatalf("Unmarshal(%s): %v", rel, err)
+		}
+		for _, cat := range cats {
+			for _, it := range cat.Items {
+				if it.ID == "part_nose_cone" || it.CommandID == "add_nosecone" || strings.EqualFold(it.Label, "Nose Cone") {
+					t.Errorf("%s still contains Nose Cone item: %+v", rel, it)
+				}
+			}
+		}
+	}
+	for _, rel := range []string{"menus.json", filepath.Join("commercial", "menus.json")} {
+		data, err := os.ReadFile(rel)
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", rel, err)
+		}
+		var menus []schema.MenuDef
+		if err := json.Unmarshal(data, &menus); err != nil {
+			t.Fatalf("Unmarshal(%s): %v", rel, err)
+		}
+		for _, menu := range menus {
+			for _, it := range menu.Items {
+				if it.CommandID == "add_nosecone" || strings.EqualFold(it.Label, "Nose Cone") {
+					t.Errorf("%s[%q] still contains Nose Cone item: %+v", rel, menu.Label, it)
+				}
+			}
+		}
 	}
 }
