@@ -366,7 +366,6 @@ func (c *Controller) RebuildScene() {
 	for k, v := range c.LiveHWPack.ClashIDs {
 		clashSet[k] = v
 	}
-	radarRep := c.LiveRadar
 	showRCS := c.ShowRCSOverlay
 	showCone := c.ShowMachCone
 	var failingIDs []string
@@ -421,9 +420,10 @@ func (c *Controller) RebuildScene() {
 
 	var overlay *scene.AeroOverlay
 	if !(isPreview && (shading == swrast.ShadingMatte || shading == swrast.ShadingPathTrace)) {
-		if showRCS && radarRep != nil && radarRep.RCS != nil && len(radarRep.RCS.FacetHotspotDBSM) > 0 {
-			overlay = buildLiveRCSOverlay(meshBuf, radarRep.RCS.FacetHotspotDBSM)
-		} else {
+		if showRCS {
+			overlay = c.buildSceneRCSOverlay(meshBuf)
+		}
+		if overlay == nil {
 			overlay = buildLiveAeroOverlay(meshBuf, cur, aeroSt)
 		}
 	}

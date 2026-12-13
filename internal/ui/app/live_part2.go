@@ -588,7 +588,7 @@ func engineCycleForAircraft(m *model.AircraftModel, refID string, hw *hardware.H
 	}
 	preset, ok := manifest.FindPreset(refID)
 	if !ok {
-		preset, _ = manifest.FindPreset("ref3_f16")
+		preset, _ = manifest.FindPreset(defaultFallbackRefID())
 	}
 	return cycleConfigFromPreset(preset.Propulsion)
 }

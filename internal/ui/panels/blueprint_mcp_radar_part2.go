@@ -701,7 +701,7 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			if len(dfmRows) == 0 {
-				return textLinesPanel(gtx, th, []string{"Zero manufacturing blockers — ready for MIL-DTL-31000B TDP release."})
+				return textLinesPanel(gtx, th, []string{"Zero manufacturing blockers — ready for ASME Y14.5 / ISO 128 TDP release."})
 			}
 			if narrow {
 				return components.DenseGridTable(gtx, th,

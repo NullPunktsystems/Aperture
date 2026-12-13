@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -34,9 +33,6 @@ type ResourceContent struct {
 	Text     string `json:"text,omitempty"`
 	Blob     string `json:"blob,omitempty"`
 }
-
-//go:embed data/resources.json
-var resourcesJSON []byte
 
 var loadResourceCatalog = sync.OnceValue(func() (cat struct {
 	Static    []ResourceDescriptor `json:"static"`
@@ -143,7 +139,6 @@ func (s *Server) readResource(ctx context.Context, uri string) ([]ResourceConten
 			"reference_aircraft": []map[string]string{
 				{"id": "c172", "name": "Ref-1 Cessna 172 / Navion (GA)", "source": "Roskam / Nelson"},
 				{"id": "b747_100", "name": "Ref-2 Boeing 747-100 / NASA CRM (Transonic Transport)", "source": "NASA CR-2144"},
-				{"id": "f16_tp1538", "name": "Ref-3 F-16 Fighting Falcon (RSS Supersonic Fighter)", "source": "NASA TP-1538"},
 				{"id": "hale_uav", "name": "Ref-4 High-Aspect-Ratio HALE UAV", "source": "Goland / Low-Re"},
 			},
 		})
@@ -184,7 +179,7 @@ func (s *Server) readResource(ctx context.Context, uri string) ([]ResourceConten
 			return encodeJSON(map[string]any{
 				"revision_id": revID,
 				"tdp_section": sub,
-				"standard":    "MIL-DTL-31000B",
+				"standard":    "ASME Y14.5 / ISO 128 Engineering TDP",
 				"status":      "ready",
 			})
 		}

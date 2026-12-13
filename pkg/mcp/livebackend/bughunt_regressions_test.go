@@ -1,3 +1,5 @@
+//go:build internal_research
+
 package livebackend
 
 import (

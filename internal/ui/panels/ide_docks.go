@@ -378,26 +378,28 @@ func (p *IDEExplorerPanel) layoutProjectTree(gtx layout.Context, th *theme.Theme
 			}})
 		}
 
-		// Stealth / AESA
-		stealthExp := p.isExpanded("stealth", false)
-		rcsMeta := "N/A"
-		if p.ctrl.LiveRadar != nil && p.ctrl.LiveRadar.RCS != nil {
-			rcsMeta = fmt.Sprintf("%.1f dBsm", p.ctrl.LiveRadar.RCS.Frontal.MedianDBSM)
-		}
-		add(explorerRow{
-			key: "stealth", depth: 1, hasChildren: true, expanded: stealthExp,
-			tag: "RCS", label: "Stealth / AESA", meta: rcsMeta,
-			onClick: func() {
-				p.expanded["stealth"] = !stealthExp
-				p.ctrl.MarkDirty(app.DirtyLayout)
-			},
-		})
-		if stealthExp {
-			add(explorerRow{key: "st_ram", depth: 2, label: "RAM Coating", meta: p.ctrl.RadarRAMName})
-			add(explorerRow{key: "st_open", depth: 2, tag: "TAB", label: "Open Stealth Audit", onClick: func() {
-				p.ctrl.SetAnalyzeSubTab(3)
-				p.ctrl.ActiveDocTab = 4
-			}})
+		// Optional Observables (internal research builds only)
+		if p.ctrl.ObservablesEnabled() {
+			stealthExp := p.isExpanded("stealth", false)
+			rcsMeta := "N/A"
+			if v, ok := p.ctrl.RadarFrontalDBSM(); ok {
+				rcsMeta = fmt.Sprintf("%.1f dBsm", v)
+			}
+			add(explorerRow{
+				key: "stealth", depth: 1, hasChildren: true, expanded: stealthExp,
+				tag: "OBS", label: "Observables", meta: rcsMeta,
+				onClick: func() {
+					p.expanded["stealth"] = !stealthExp
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				},
+			})
+			if stealthExp {
+				add(explorerRow{key: "st_ram", depth: 2, label: "Surface Coating", meta: p.ctrl.RadarRAMLabel()})
+				add(explorerRow{key: "st_open", depth: 2, tag: "TAB", label: "Open Observables Audit", onClick: func() {
+					p.ctrl.SetAnalyzeSubTab(3)
+					p.ctrl.ActiveDocTab = 4
+				}})
+			}
 		}
 
 		// Materials

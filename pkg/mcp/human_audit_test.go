@@ -37,8 +37,8 @@ func TestRunHumanAuditKernelChecks(t *testing.T) {
 	if entries, _ := catCheck.Measured["catalog_entries"].(int); entries < 93 {
 		t.Errorf("catalog_spawn_all_categories_check catalog_entries = %d, want >= 93", entries)
 	}
-	if cats, _ := catCheck.Measured["categories_covered"].(int); cats != 7 {
-		t.Errorf("catalog_spawn_all_categories_check categories_covered = %d, want 7", cats)
+	if cats, _ := catCheck.Measured["categories_covered"].(int); cats != 6 {
+		t.Errorf("catalog_spawn_all_categories_check categories_covered = %d, want 6", cats)
 	}
 	if engines, _ := catCheck.Measured["engine_entries_checked"].(int); engines < 10 {
 		t.Errorf("catalog_spawn_all_categories_check engine_entries_checked = %d, want >= 10", engines)

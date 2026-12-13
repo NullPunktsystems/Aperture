@@ -1,19 +1,14 @@
 // Package refdata provides embedded, citation-backed aerospace Verification &
 // Validation (V&V) truth datasets and built-in validated Reference Aircraft
-// constructors (Ref-1 C172/Navion, Ref-2 B747-100/CRM, Ref-3 F-16 TP-1538,
-// Ref-4 HALE UAV).
+// constructors.
 package refdata
 
 import (
-	"embed"
 	"encoding/json"
 	"fmt"
 	"path"
 	"sort"
 )
-
-//go:embed data/*.json
-var embeddedFS embed.FS
 
 // ISA1976Constants holds the ISO 2533 / US Standard Atmosphere 1976 constants.
 type ISA1976Constants struct {
@@ -183,12 +178,14 @@ func LoadRefAircraftSpec(id string) (*RefAircraftSpec, error) {
 		file = "ref_aircraft_c172.json"
 	case "ref2", "b747", "crm", "ref2_airliner_b747_crm":
 		file = "ref_aircraft_b747.json"
-	case "ref3", "f16", "ref3_fighter_f16_tp1538":
-		file = "ref_aircraft_f16.json"
 	case "ref4", "hale", "uav", "ref4_hale_uav":
 		file = "ref_aircraft_hale.json"
 	default:
-		return nil, fmt.Errorf("refdata: unknown reference aircraft ID %q", id)
+		if rf, ok := researchRefSpecFile(id); ok {
+			file = rf
+		} else {
+			return nil, fmt.Errorf("refdata: unknown reference aircraft ID %q", id)
+		}
 	}
 	return loadJSON[RefAircraftSpec](file)
 }

@@ -7,23 +7,8 @@ import (
 	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
-	radarbridge "github.com/NullPunktsystems/Aperture/pkg/radar/bridge"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 )
-
-// builtinRefTemplates lists the canonical reference aircraft seeded in
-// integrated singleplayer mode and with --seed-refs.
-var builtinRefTemplates = []struct {
-	ID       string
-	Template string
-	Name     string
-}{
-	{ID: "c172", Template: "c172", Name: "Cessna 172S Skyhawk"},
-	{ID: "b747", Template: "b747", Name: "Boeing 747-100"},
-	{ID: "f16", Template: "f16", Name: "F-16 Fighting Falcon (NASA TP-1538)"},
-	{ID: "hale", Template: "hale", Name: "HALE Reconnaissance UAV"},
-	{ID: "5thgen", Template: "5thgen", Name: "5th-Gen Low-Observable Stealth Fighter"},
-}
 
 // buildTemplateModel constructs a finalized AircraftModel from a known template name.
 func buildTemplateModel(template, customName, customDesc string) (*model.AircraftModel, error) {
@@ -34,14 +19,14 @@ func buildTemplateModel(template, customName, customDesc string) (*model.Aircraf
 		ac, err = refdata.Ref1C172()
 	case "b747", "b747_100", "nasa_crm":
 		ac, err = refdata.Ref2B747()
-	case "f16", "f16_tp1538":
-		ac, err = refdata.Ref3F16()
 	case "hale", "hale_uav":
 		ac, err = refdata.Ref4HALE()
-	case "5thgen", "5thgen_stealth":
-		ac, err = radarbridge.Build5thGenStealthFighter()
 	default:
-		return nil, fmt.Errorf("unknown aircraft template %q (supported: c172, b747, f16, hale, 5thgen)", template)
+		var ok bool
+		ac, ok, err = buildResearchTemplateModel(template)
+		if !ok {
+			return nil, fmt.Errorf("unknown aircraft template %q (supported: %s)", template, supportedTemplatesHelp())
+		}
 	}
 	if err != nil {
 		return nil, err

@@ -6,7 +6,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/evo/neural"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/mesh"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
-	"github.com/NullPunktsystems/Aperture/pkg/radar/rcs"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"math"
 	"sort"
@@ -66,29 +65,6 @@ func mergeEvoPanelMeshes(meshes []*mesh.PanelMesh) *mesh.PanelMesh {
 	return out
 }
 
-func evalFrontalSectorDBSM(pm *mesh.PanelMesh, cfg rcs.Config) float64 {
-	if pm == nil || len(pm.Faces) == 0 {
-		return 0
-	}
-	solver := rcs.NewSolver(pm, cfg)
-	var sumM2 float64
-	validCount := 0
-	for _, azDeg := range frontalSectorAzDeg {
-		asp := solver.SolveAspect(azDeg*math.Pi/180.0, 0.0, nil)
-		if !isFiniteF64(asp.TotalDBSM) {
-			continue
-		}
-		clamped := clamp(asp.TotalDBSM, -120.0, 120.0)
-		sumM2 += math.Pow(10.0, clamped/10.0)
-		validCount++
-	}
-	if validCount == 0 || !isFiniteF64(sumM2) {
-		return 0
-	}
-	avgM2 := sumM2 / float64(validCount)
-	return 10.0 * math.Log10(math.Max(1e-12, avgM2))
-}
-
 func buildAircraftRCSMesh(m *model.AircraftModel) *mesh.PanelMesh {
 	wings, fuses, err := geombridge.BuildEvaluatedGeometry(m)
 	if err != nil {
@@ -130,9 +106,6 @@ func verifyBestWithRealPhysics(
 		AltitudeM: cfg.AltitudeM,
 		AlphaRad:  cfg.AlphaDeg * math.Pi / 180.0,
 	}
-	rcsCfg := rcs.DefaultConfig()
-	rcsCfg.EnableSBR = true
-	rcsCfg.EnableShadowing = true
 
 	evalReal := func(m *model.AircraftModel) (ld, rcsDBSM float64, ok bool) {
 		rep, err := geombridge.EvaluateAircraftAero(ctx, m, flow)
@@ -144,7 +117,7 @@ func verifyBestWithRealPhysics(
 			return 0, 0, false
 		}
 		realLD := rep.CL / rep.CD
-		realRCS := evalFrontalSectorDBSM(pm, rcsCfg)
+		realRCS := evalFrontalSectorDBSM(pm, true)
 		if !isFiniteF64(realLD) || !isFiniteF64(realRCS) {
 			return 0, 0, false
 		}

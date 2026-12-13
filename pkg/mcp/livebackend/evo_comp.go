@@ -9,17 +9,13 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/aero/l2"
 	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/airfoillab"
 	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/fsi"
-	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/isar"
 	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/sizing"
 	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/thermal"
 	"github.com/NullPunktsystems/Aperture/pkg/atmo"
 	"github.com/NullPunktsystems/Aperture/pkg/evo"
 	"github.com/NullPunktsystems/Aperture/pkg/evo/topology"
-	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
-	"github.com/NullPunktsystems/Aperture/pkg/geom/mesh"
 	"github.com/NullPunktsystems/Aperture/pkg/mcp"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
-	"github.com/NullPunktsystems/Aperture/pkg/radar/rcs"
 	"github.com/NullPunktsystems/Aperture/pkg/structures"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/colab"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/compute"
@@ -424,94 +420,6 @@ func (lb *LiveBackend) handleCompSizingConstraints(ctx context.Context, m *model
 		"optimal_tw":        diag.OptimalPoint.TWSL,
 		"feasible_envelope": diag.HasFeasibleRegion,
 		"evaluation":        eval,
-	}, nil
-}
-
-func (lb *LiveBackend) handleCompISARImage(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	nFreq := intArg(args, "n_freq", 16)
-	if nFreq < 1 || nFreq > maxISARFreqBins {
-		return nil, &mcp.DomainError{
-			Code:    mcp.ErrInvalidParameter,
-			Message: fmt.Sprintf("comp_isar_image: n_freq %d out of range [1, %d]", nFreq, maxISARFreqBins),
-		}
-	}
-	nAspect := intArg(args, "n_aspect", 16)
-	if nAspect < 1 || nAspect > maxISARAspectBins {
-		return nil, &mcp.DomainError{
-			Code:    mcp.ErrInvalidParameter,
-			Message: fmt.Sprintf("comp_isar_image: n_aspect %d out of range [1, %d]", nAspect, maxISARAspectBins),
-		}
-	}
-	topK := intArg(args, "top_k", 6)
-	if topK < 1 || topK > maxISARTopK {
-		return nil, &mcp.DomainError{
-			Code:    mcp.ErrInvalidParameter,
-			Message: fmt.Sprintf("comp_isar_image: top_k %d out of range [1, %d]", topK, maxISARTopK),
-		}
-	}
-
-	var meshes []*mesh.PanelMesh
-	compNames := map[uint32]string{}
-	for i, w := range m.Geometry.Wings {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		cid := uint32(i + 1)
-		compNames[cid] = w.ID
-		if ew, err := component.EvaluateWing(w, 19); err == nil {
-			if pm := mesh.BuildWingMesh(ew, cid, cid); pm != nil {
-				meshes = append(meshes, pm)
-			}
-		}
-	}
-	for i, f := range m.Geometry.Fuselages {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		cid := uint32(100 + i + 1)
-		compNames[cid] = f.ID
-		if ef, err := component.EvaluateFuselage(f, 16); err == nil {
-			if pm := buildFuselagePanelMesh(ef, cid, cid); pm != nil {
-				meshes = append(meshes, pm)
-			}
-		}
-	}
-	combined := mergePanelMeshes(meshes...)
-	if len(combined.Faces) == 0 {
-		combined = mesh.BuildSphereMesh(1.0, 10, 14)
-	}
-
-	cfg := isar.DefaultConfig()
-	cfg.CenterFreqHz = floatArg(args, "center_freq_hz", 10e9)
-	cfg.BandwidthHz = floatArg(args, "bandwidth_hz", 1.5e9)
-	cfg.CenterAzDeg = floatArg(args, "center_az_deg", 0.0)
-	cfg.ElDeg = floatArg(args, "el_deg", 0.0)
-	cfg.ApertureDeg = floatArg(args, "aperture_deg", 8.0)
-	cfg.NFreq = nFreq
-	cfg.NAspect = nAspect
-	cfg.TopK = topK
-	cfg.ComponentNames = compNames
-
-	solver := rcs.NewSolver(combined, rcs.DefaultConfig())
-	img, err := isar.Synthesize(ctx, solver, cfg)
-	if err != nil {
-		return nil, err
-	}
-
-	return map[string]any{
-		"revision_id":       m.Revision,
-		"center_freq_hz":    img.CenterFreqHz,
-		"bandwidth_hz":      img.BandwidthHz,
-		"range_res_m":       img.RangeResM,
-		"cross_range_res_m": img.CrossRangeResM,
-		"grid_nx":           len(img.DownRangeAxisM),
-		"grid_ny":           len(img.CrossRangeAxis),
-		"peak_dbsm":         sanitizeFinite(img.PeakDBSM, -80.0),
-		"hotspot_count":     len(img.Hotspots),
-		"hotspots":          img.Hotspots,
 	}, nil
 }
 

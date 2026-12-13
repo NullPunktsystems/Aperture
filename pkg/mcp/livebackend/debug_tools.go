@@ -28,7 +28,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/mcp"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/prop"
-	radarbridge "github.com/NullPunktsystems/Aperture/pkg/radar/bridge"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 	"github.com/NullPunktsystems/Aperture/pkg/render"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
@@ -170,12 +169,8 @@ func mapDebugAircraftKey(key string) string {
 	switch key {
 	case "b747":
 		return "b747_100"
-	case "f16":
-		return "f16_tp1538"
 	case "hale":
 		return "hale_uav"
-	case "5thgen":
-		return "5thgen_stealth"
 	default:
 		return "c172"
 	}
@@ -538,16 +533,9 @@ func (lb *LiveBackend) handleDebugPhysicsTrace(ctx context.Context, m *model.Air
 		}
 
 	case "radar_rcs":
-		cfg := buildRadarEvalCfg(m, map[string]any{"band": "X", "sweep_step_deg": 45.0})
-		rep, err := radarbridge.EvaluateFighterRadarStealth(ctx, m, cfg)
-		if err != nil {
+		if _, err := evalResearchDebugTraceRadar(ctx, m, metrics); err != nil {
 			return nil, err
 		}
-		stats.check(rep.RCS.Frontal.MeanDBSM, rep.RCS.Beam.MeanDBSM, rep.RCS.Rear.MeanDBSM, rep.RCS.AllAspect.MeanDBSM)
-		stats.check(rep.IRMWIR.NoseOn.TotalIntWsr, rep.IRLWIR.NoseOn.TotalIntWsr)
-		metrics["panel_count"] = rep.PanelCount
-		metrics["frontal_rcs_dbsm"] = rep.RCS.Frontal.MeanDBSM
-		metrics["ir_mwir_w_sr"] = rep.IRMWIR.NoseOn.TotalIntWsr
 
 	case "blueprint_dfm":
 		in := cleanDFMInput(m.Meta.ID+"-ASM-001", m.Structure.MaterialSpec)
@@ -600,17 +588,12 @@ func (lb *LiveBackend) handleDebugSelfCheck(ctx context.Context, _ *model.Aircra
 		}
 	}
 
-	type refEntry struct {
-		id     string
-		loader func() (*model.AircraftModel, error)
-	}
-	refs := []refEntry{
+	refs := []selfCheckRefEntry{
 		{"c172", refdata.Ref1C172},
 		{"b747", refdata.Ref2B747},
-		{"f16", refdata.Ref3F16},
 		{"hale", refdata.Ref4HALE},
-		{"5thgen", radarbridge.Build5thGenStealthFighter},
 	}
+	refs = append(refs, researchSelfCheckRefs()...)
 
 	overallPass := true
 	results := make([]map[string]any, 0, len(refs))
@@ -696,11 +679,9 @@ func (lb *LiveBackend) handleDebugSelfCheck(ctx context.Context, _ *model.Aircra
 			acPass = false
 		}
 
-		// 5. Radar RCS
+		// 5. Optional research radar check
 		if includeRadar {
-			cfg := buildRadarEvalCfg(ac, map[string]any{"band": "X", "sweep_step_deg": 60.0})
-			rep, rErr := radarbridge.EvaluateFighterRadarStealth(ctx, ac, cfg)
-			rcsOK := rErr == nil && rep.PanelCount > 0 && !math.IsNaN(rep.RCS.Frontal.MeanDBSM)
+			rcsOK := evalResearchSelfCheckRadar(ctx, ac)
 			checks["radar_rcs"] = rcsOK
 			if !rcsOK {
 				acPass = false

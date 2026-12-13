@@ -95,7 +95,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	openStartScreen := opts.startScreen || (!opts.refExplicit && !opts.openExplicit && strings.TrimSpace(opts.sockPath) == "")
 	openPath := strings.TrimSpace(opts.openPath)
 	refLower := strings.ToLower(strings.TrimSpace(opts.ref))
-	hasAltRef := openPath == "" && refLower != "" && refLower != "f16" && refLower != "ref3_f16"
+	hasAltRef := openPath == "" && !isDefaultStartupRef(refLower)
 
 	// Skip redundant default F-16 meshing/physics when immediately loading a specific
 	// project (-open), alternate reference aircraft (-ref), or the Start Screen (-start).

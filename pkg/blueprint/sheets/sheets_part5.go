@@ -241,12 +241,12 @@ func buildSet6KinematicsICD(m *model.AircraftModel, cfg Config, tb standards.Tit
 		rowY -= 7.0
 	}
 	if len(m.Geometry.Stores) > 0 {
-		occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: x0 + 15, Y: rowY - 6}, 2.4, vector.AlignLeft, "HARDPOINT LUG ICD: MIL-STD-8591 14-INCH / 30-INCH SUSPENSION LUGS & SWAYBRACE PADS")
+		occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: x0 + 15, Y: rowY - 6}, 2.4, vector.AlignLeft, "EXTERNAL POD MOUNT ICD: QUICK-RELEASE STRUCTURAL LUGS & SWAYBRACE PADS")
 		rowY -= 12
 	}
 	if isMilitaryFighterModel(m) {
 		occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, math3d.Vec2{X: x0 + 15, Y: rowY - 6}, 2.4, vector.AlignLeft,
-			"AESA RADAR BULKHEAD ICD: 18 DEG LO CANT, FLATNESS 0.10MM, EMI GASKET MIL-DTL-83528, PAO COOLING 12 KW")
+			"FORWARD AVIONICS BULKHEAD ICD: FLATNESS 0.10MM, EMI BONDING GASKET, LIQUID COOLING INTERFACE")
 	}
 	return doc
 }

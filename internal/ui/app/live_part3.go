@@ -16,9 +16,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/mass"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/prop"
-	radarbridge "github.com/NullPunktsystems/Aperture/pkg/radar/bridge"
-	"github.com/NullPunktsystems/Aperture/pkg/radar/ram"
-	"github.com/NullPunktsystems/Aperture/pkg/radar/rcs"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Aperture/pkg/structures"
@@ -29,7 +26,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
 )
 
 func computeLiveFlight(ctx context.Context, m *model.AircraftModel, refID string, hw *hardware.HardwareLayout, adb *db.AeroDB) (LiveFlightState, TelemetryFrame) {
@@ -302,7 +298,7 @@ func computeLiveVn(m *model.AircraftModel, clAlpha float64) structures.VnEnvelop
 }
 
 func computeLiveBlueprint(ctx context.Context, m *model.AircraftModel, hw *hardware.HardwareLayout) (LiveBlueprintState, []DFMFinding) {
-	// Primary coupled pipeline: pkg/geom + pkg/mass + pkg/structures -> MIL-DTL-31000B TDP
+	// Primary coupled pipeline: pkg/geom + pkg/mass + pkg/structures -> Engineering TDP
 	res, err := bpbridge.ExportModelTDP(ctx, m, bpbridge.ExportOptions{
 		SheetFormat:          standards.FormatISOA1,
 		Units:                standards.UnitsMM,
@@ -350,7 +346,7 @@ func computeLiveBlueprint(ctx context.Context, m *model.AircraftModel, hw *hardw
 	return bp, findings
 }
 
-// ExportTDPToTemp writes the active MIL-DTL-31000B TDP ZIP to a deterministic temp path.
+// ExportTDPToTemp writes the active Engineering TDP ZIP to a deterministic temp path.
 func (c *Controller) ExportTDPToTemp() (string, error) {
 	c.mu.RLock()
 	data := c.LiveBlueprint.TDPArchive
@@ -509,111 +505,6 @@ func buildLiveMarkers(m *model.AircraftModel, massSt mass.InertiaState, hwMass h
 	return []scene.Marker{
 		{Kind: scene.MarkerCG, Label: "CG", Position: cg, Color: color.RGBA{R: 234, G: 179, B: 8, A: 255}},
 		{Kind: scene.MarkerNP, Label: "NP", Position: np, Color: color.RGBA{R: 59, G: 130, B: 246, A: 255}},
-	}
-}
-
-func freqForBand(b ram.Band) float64 {
-	switch b {
-	case ram.BandVHF:
-		return 150e6
-	case ram.BandL:
-		return 1.3e9
-	case ram.BandS:
-		return 3.0e9
-	case ram.BandC:
-		return 6.0e9
-	case ram.BandKu:
-		return 15.0e9
-	default:
-		return 10.0e9 // X-Band
-	}
-}
-
-func ramStackForName(name string, freqHz float64) *ram.Stack {
-	switch name {
-	case "Ferrite":
-		return ram.CarbonylIronRAM(0.0022)
-	case "Salisbury":
-		return ram.SalisburyScreen(freqHz, 4.0)
-	case "Jaumann":
-		return ram.JaumannAbsorber(freqHz, 3)
-	case "Broadband":
-		return ram.BroadbandStealthRAM()
-	default:
-		return nil // PEC
-	}
-}
-
-func computeLiveRadar(ctx context.Context, m *model.AircraftModel, refID string, band ram.Band, ramName string, deltaRCSdB float64) *radarbridge.FighterEvalReport {
-	cfg := radarbridge.Default4thGenEvalConfig()
-	if refID == "5thgen" || refID == "ref5_5thgen" {
-		cfg = radarbridge.DefaultStealthEvalConfig()
-	}
-	cfg.FreqHz = freqForBand(band)
-	if ramName != "" {
-		if ramName == "PEC" {
-			cfg.RAMStack = nil
-			cfg.EdgeRAMFactor = 1.0
-		} else {
-			cfg.RAMStack = ramStackForName(ramName, cfg.FreqHz)
-			cfg.EdgeRAMFactor = 0.25
-		}
-	}
-	rep, err := radarbridge.EvaluateFighterRadarStealth(ctx, m, cfg)
-	if err != nil {
-		return nil
-	}
-	if rep != nil && rep.RCS != nil && deltaRCSdB > 1e-6 {
-		linScale := math.Pow(10.0, deltaRCSdB/10.0)
-		applySector := func(b *rcs.SectorBudget) {
-			b.MedianM2 *= linScale
-			b.MedianDBSM += deltaRCSdB
-			b.MeanM2 *= linScale
-			b.MeanDBSM += deltaRCSdB
-			b.PeakM2 *= linScale
-			b.PeakDBSM += deltaRCSdB
-		}
-		applySector(&rep.RCS.Frontal)
-		applySector(&rep.RCS.Beam)
-		applySector(&rep.RCS.Rear)
-		applySector(&rep.RCS.AllAspect)
-		for i := range rep.RCS.Samples {
-			rep.RCS.Samples[i].TotalM2 *= linScale
-			rep.RCS.Samples[i].TotalDBSM += deltaRCSdB
-		}
-	}
-	return rep
-}
-
-func buildLiveRCSOverlay(meshBuf *scene.MeshBuffer, hotspotDBSM []float32) *scene.AeroOverlay {
-	nTris := meshBuf.TriangleCount()
-	vals := make([]float32, nTris)
-	if nTris == 0 || len(hotspotDBSM) == 0 {
-		return &scene.AeroOverlay{Channel: scene.ChannelVorticity, Values: vals, PerPanel: true, MinVal: -50, MaxVal: 0}
-	}
-	for i := 0; i < nTris; i++ {
-		vals[i] = hotspotDBSM[i%len(hotspotDBSM)]
-	}
-	// Auto-scale [MinVal, MaxVal] to [p10, p99] of the active aircraft's actual dBsm distribution
-	// so both 4th-gen (+10 dBsm) and 5th-gen stealth (-55 dBsm) hot spots pop cleanly!
-	sorted := make([]float64, len(hotspotDBSM))
-	for i, v := range hotspotDBSM {
-		sorted[i] = float64(v)
-	}
-	sort.Float64s(sorted)
-	p10 := sorted[len(sorted)*10/100]
-	p99 := sorted[min(len(sorted)-1, len(sorted)*99/100)]
-	if p99-p10 < 12.0 {
-		mid := 0.5 * (p10 + p99)
-		p10 = mid - 6.0
-		p99 = mid + 6.0
-	}
-	return &scene.AeroOverlay{
-		Channel:  scene.ChannelVorticity, // Scalar hot-spot overlay rendered with Turbo LUT
-		Values:   vals,
-		PerPanel: true,
-		MinVal:   float32(p10),
-		MaxVal:   float32(p99),
 	}
 }
 

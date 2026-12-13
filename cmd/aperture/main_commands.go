@@ -19,20 +19,6 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/units"
 )
 
-var aircraftOptions = []struct {
-	id    string
-	label string
-	cmdID string
-}{
-	{"blank", "+ New Blank Aircraft", "new_blank"},
-	{"arrow-x1", "The Arrow (Arrow-X1)", "load_arrow_x1"},
-	{"5thgen", "5th-Gen Stealth Fighter", "load_5thgen"},
-	{"ref3_f16", "F-16 Supersonic Fighter", "load_f16"},
-	{"ref2_b747", "Boeing 747 Airliner", "load_b747"},
-	{"ref1_c172", "Cessna 172 Trainer", "load_c172"},
-	{"ref4_hale", "HALE UAV", "load_hale"},
-}
-
 func (s *ideShell) getClick(id string) *widget.Clickable {
 	c, ok := s.cmdClicks[id]
 	if !ok {
@@ -157,12 +143,6 @@ func (s *ideShell) isCommandChecked(cmdID string) bool {
 		return s.ctrl.ShowRightDock
 	case "tool_measure":
 		return s.ctrl.Viewport.RulerActive || s.ctrl.ActiveTool == "measure"
-	case "load_arrow_x1":
-		return s.ctrl.ActiveRefID == "arrow-x1"
-	case "load_5thgen":
-		return s.ctrl.ActiveRefID == "5thgen"
-	case "load_f16":
-		return s.ctrl.ActiveRefID == "ref3_f16"
 	case "load_b747":
 		return s.ctrl.ActiveRefID == "ref2_b747"
 	case "load_c172":
@@ -187,6 +167,10 @@ func (s *ideShell) isCommandChecked(cmdID string) bool {
 		return s.ctrl.ActiveDocTab == 7
 	case "view_plm":
 		return s.ctrl.ActiveDocTab == 8
+	default:
+		if active, handled := s.isResearchCmdActive(cmdID); handled {
+			return active
+		}
 	}
 	return false
 }
@@ -252,21 +236,12 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 	case "new_blank":
 		_ = s.ctrl.LoadReferenceAircraft("blank")
 		s.ctrl.LogConsole("FILE", "Created new blank aircraft")
-	case "load_arrow_x1":
-		_ = s.ctrl.LoadWorkstationPreset("arrow-x1")
-		s.ctrl.LogConsole("FILE", "Loaded The Arrow (Arrow-X1)")
 	case "load_nara_x1":
 		_ = s.ctrl.LoadWorkstationPreset("nara-x1")
 		s.ctrl.LogConsole("FILE", "Loaded Nara-X1")
 	case "load_daphne_02":
 		_ = s.ctrl.LoadWorkstationPreset("daphne-02")
 		s.ctrl.LogConsole("FILE", "Loaded Daphne-02")
-	case "load_5thgen":
-		_ = s.ctrl.LoadReferenceAircraft("5thgen")
-		s.ctrl.LogConsole("FILE", "Loaded 5th-Gen Stealth Fighter")
-	case "load_f16":
-		_ = s.ctrl.LoadReferenceAircraft("ref3_f16")
-		s.ctrl.LogConsole("FILE", "Loaded F-16 Supersonic Fighter")
 	case "load_b747":
 		_ = s.ctrl.LoadReferenceAircraft("ref2_b747")
 		s.ctrl.LogConsole("FILE", "Loaded Boeing 747 Airliner")
@@ -540,6 +515,8 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		snap := s.ctrl.Store.Snapshot()
 		s.ctrl.LogConsole("DIAG", "Model=%s Rev=%s Fus=%d Wings=%d Manifest=%s",
 			snap.Meta.Name, snap.Revision, len(snap.Geometry.Fuselages), len(snap.Geometry.Wings), s.appManifest.SourceLabel())
+	default:
+		s.execResearchCmd(cmdID)
 	}
 	s.openMenuIdx = -1
 	s.aircraftPickerOpen = false

@@ -107,7 +107,7 @@ func (p *AperturePlugin) RegisterExtensions(reg *ext.Registry) error {
 		&apertureMenuExt{
 			id:       "aperture.menu.export_tdp",
 			menu:     "Export",
-			label:    "Generate MIL-DTL-31000B Blueprint TDP",
+			label:    "Generate ASME Y14.5 / ISO 128 Blueprint TDP",
 			shortcut: "Ctrl+Shift+E",
 			fn: func(ctx context.Context) error {
 				if p.Ctrl == nil || p.Ctrl.Store == nil {

@@ -1,7 +1,7 @@
 // Command aperture-cli is Aperture's pure-Go headless batch/CI aerospace
 // engineering CLI mirroring MCP server capabilities for reproducible
 // aerodynamics, 6-DOF trim/mission, headless rendering, MDAO optimization,
-// MIL-DTL-31000B TDP blueprint export, and V&V certification.
+// ASME Y14.5 / ISO 128 TDP blueprint export, and V&V certification.
 package main
 
 import (
@@ -77,28 +77,10 @@ func main() {
 			"compute_area_dist":  true,
 		})
 
-	case "lidar":
-		fs := flag.NewFlagSet("lidar", flag.ExitOnError)
-		proj := fs.String("project", "", "Path to .aperture project directory")
-		ref := fs.String("ref", "5thgen", "Reference aircraft if --project omitted (c172|b747_100|f16_tp1538|hale_uav|5thgen)")
-		coating := fs.String("coating", "lo_dark_matte", "Optical coating ID (bare_aluminum|ti_6al_4v|matte_primer|carbon_composite|lo_dark_matte|cnt_vantablack_absorber)")
-		sensor := fs.String("sensor", "tactical_1064", "LiDAR sensor preset (automotive_905|tactical_1064|eyesafe_1550)")
-		weather := fs.String("weather", "clear", "Atmospheric condition (clear|haze|maritime|rain|fog)")
-		stepDeg := fs.Float64("step-deg", 15.0, "Azimuth sweep step (deg)")
-		elevDeg := fs.Float64("elevation-deg", 0.0, "Look elevation angle (deg)")
-		_ = fs.Parse(args)
-		execAndPrint(ctx, *proj, *ref, "lidar_stealth_analyze", map[string]any{
-			"coating_id":       *coating,
-			"sensor_preset":    *sensor,
-			"weather":          *weather,
-			"azimuth_step_deg": *stepDeg,
-			"elevation_deg":    *elevDeg,
-		})
-
 	case "aero":
 		fs := flag.NewFlagSet("aero", flag.ExitOnError)
 		proj := fs.String("project", "", "Path to .aperture project directory")
-		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted (c172|b747_100|f16_tp1538|hale_uav)")
+		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted (c172|b747_100|hale_uav)")
 		mach := fs.Float64("mach", 0.25, "Freestream Mach number")
 		alpha := fs.Float64("alpha", 4.0, "Angle of attack (deg)")
 		_ = fs.Parse(args)
@@ -163,7 +145,7 @@ func main() {
 	case "video":
 		fs := flag.NewFlagSet("video", flag.ExitOnError)
 		proj := fs.String("project", "", "Path to .aperture project file or workspace directory")
-		ref := fs.String("ref", "5thgen_stealth", "Reference aircraft if --project omitted")
+		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		out := fs.String("out", "showcase_360.mp4", "Output .mp4 file path (or bundle directory when --backend=bundle)")
 		backend := fs.String("backend", "colab", "Video render backend (colab|cycles|bundle)")
 		gpu := fs.String("gpu", "L4", "Google Colab GPU accelerator (T4|L4|G4|A100|H100)")
@@ -209,7 +191,7 @@ func main() {
 	case "mechatronics":
 		fs := flag.NewFlagSet("mechatronics", flag.ExitOnError)
 		proj := fs.String("project", "", "Path to .aperture project directory")
-		ref := fs.String("ref", "5thgen_stealth", "Reference aircraft if --project omitted")
+		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		action := fs.String("action", "inspect", "Action (inspect|auto_generate|add_fastener_circle|add_frame|add_joint)")
 		_ = fs.Parse(args)
 		execAndPrint(ctx, *proj, *ref, "mechatronics_assembly_edit", map[string]any{"action": *action})
@@ -217,8 +199,8 @@ func main() {
 	case "hwapi":
 		fs := flag.NewFlagSet("hwapi", flag.ExitOnError)
 		proj := fs.String("project", "", "Path to .aperture project directory")
-		ref := fs.String("ref", "5thgen_stealth", "Reference aircraft if --project omitted")
-		partID := fs.String("part", "", "Optional specific catalog part ID (e.g. f119_pw_100, rotax_915_is, np_motor_outrunner_80kv)")
+		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
+		partID := fs.String("part", "", "Optional specific catalog part ID (e.g. rotax_915_is, np_motor_outrunner_80kv)")
 		_ = fs.Parse(args)
 		execAndPrint(ctx, *proj, *ref, "hardware_control_api", map[string]any{
 			"catalog_id": *partID,
@@ -227,7 +209,7 @@ func main() {
 	case "controller":
 		fs := flag.NewFlagSet("controller", flag.ExitOnError)
 		proj := fs.String("project", "", "Path to .aperture project directory")
-		ref := fs.String("ref", "5thgen_stealth", "Reference aircraft if --project omitted")
+		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		scenario := fs.String("scenario", "multi_axis_check", "Iron-Bird bench scenario (multi_axis_check|step_pitch|step_roll|flap_sweep|brownout_stress)")
 		exportC99 := fs.Bool("export-c99", false, "Export standalone C99 firmware source + real hardware drivers instead of running bench test")
 		realDrivers := fs.Bool("real-drivers", true, "Include real-life hardware bus drivers (ARINC 429, MIL-STD-1553B, DroneCAN, DShot600, J1939, PWM, 4-20 mA)")
@@ -264,7 +246,7 @@ func main() {
 		fs := flag.NewFlagSet("tdp", flag.ExitOnError)
 		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
-		out := fs.String("out", "aircraft_TDP.zip", "Destination MIL-DTL-31000B TDP .zip path")
+		out := fs.String("out", "aircraft_TDP.zip", "Destination ASME Y14.5 / ISO 128 TDP .zip path")
 		_ = fs.Parse(args)
 		execAndPrint(ctx, *proj, *ref, "blueprint_export_tdp", map[string]any{
 			"output_path":      *out,
@@ -302,32 +284,11 @@ func main() {
 			execAndPrint(ctx, *proj, *ref, "project_export", map[string]any{"format": *format, "output_path": *out})
 		}
 
-	case "radar":
-		fs := flag.NewFlagSet("radar", flag.ExitOnError)
-		proj := fs.String("project", "", "Path to .aperture project directory")
-		ref := fs.String("ref", "5thgen", "Reference fighter if --project omitted (5thgen|f16|arrow-x1)")
-		band := fs.String("band", "X", "Radar band (L|S|C|X|Ku|Ka)")
-		alt := fs.Float64("alt", 10000.0, "Combat altitude (m)")
-		mach := fs.Float64("mach", 0.90, "Combat Mach number")
-		_ = fs.Parse(args)
-		refKey := *ref
-		if refKey == "f16" {
-			refKey = "f16_tp1538"
-		} else if refKey == "5thgen" {
-			refKey = "5thgen_stealth"
-		}
-		execAndPrint(ctx, *proj, refKey, "radar_bvr_engagement", map[string]any{
-			"band":       *band,
-			"altitude_m": *alt,
-			"mach":       *mach,
-			"apply_ram":  refKey == "5thgen_stealth" || refKey == "arrow-x1",
-		})
-
 	case "evo":
 		fs := flag.NewFlagSet("evo", flag.ExitOnError)
 		proj := fs.String("project", "", "Path to .aperture project directory")
-		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted (c172|b747_100|f16_tp1538|hale_uav|5thgen_stealth|arrow-x1)")
-		part := fs.String("part", "airfoil_cst", "Part to evolve (airfoil_cst|wing_planform|stealth_tail|sduct_nozzle)")
+		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted (c172|b747_100|hale_uav)")
+		part := fs.String("part", "airfoil_cst", "Part to evolve (airfoil_cst|wing_planform|sduct_nozzle)")
 		backend := fs.String("backend", "auto", "Compute backend (auto|cpu|local_gpu|colab_gpu)")
 		colabGPU := fs.String("colab-gpu", "L4", "Colab GPU accelerator (T4|L4|G4|A100|H100)")
 		pop := fs.Int("pop", 12, "NSGA-II population size")
@@ -350,8 +311,8 @@ func main() {
 
 	case "self-check":
 		fs := flag.NewFlagSet("self-check", flag.ExitOnError)
-		includeTDP := fs.Bool("tdp", true, "Include coupled MIL-DTL-31000B TDP verification")
-		includeRadar := fs.Bool("radar", true, "Include PO+SBR Radar/RCS verification")
+		includeTDP := fs.Bool("tdp", true, "Include coupled ASME Y14.5 / ISO 128 TDP verification")
+		includeRadar := fs.Bool("observables", false, "Include optional observables verification when enabled")
 		_ = fs.Parse(args)
 		execAndPrint(ctx, "", "c172", "debug_self_check", map[string]any{
 			"include_tdp":   *includeTDP,
@@ -363,6 +324,9 @@ func main() {
 		execAndPrint(ctx, "", "c172", "blueprint_validate_dfm", map[string]any{"strict_release_gate": true})
 
 	default:
+		if handleResearchSubcommand(ctx, sub, args) {
+			return
+		}
 		fmt.Fprintf(os.Stderr, "aperture-cli: unknown subcommand %q\n", sub)
 		printUsage()
 		os.Exit(1)
@@ -476,7 +440,7 @@ Commands:
   mechatronics Inspect/edit internal structural frames, ISO/AN fasteners, kinematic joints, and .np-board PCBs
   controller   Run Iron-Bird coupled controller + .np-board bench test or export standalone C99 firmware (--scenario, --export-c99)
   blueprint  Run 24-rule DFM manufacturing release gate
-  tdp        Export signed MIL-DTL-31000B Technical Data Package .zip (--out)
+  tdp        Export signed ASME Y14.5 / ISO 128 Technical Data Package .zip (--out)
   optimize   Run pure-Go MDAO optimization (--alg, --evals, --seed)
   export      Export STEP AP242+PMI, STL, OBJ, glTF, VSP3, AVL, JSBSim, CSV, MATLAB .mat
   import-step Inspect an ISO-10303-21 STEP AP214/AP242 file (schema, units, entities, bounds)
@@ -484,12 +448,10 @@ Commands:
   bom         Export deterministic airframe Bill of Materials & CG rollup (--ref, --format json|csv|md)
   license     Inspect offline license status or manually refresh token (status|refresh --token ...)
               Global flag: --license <path.nplic>
-  radar      Run military LO Stealth RCS, IR, AESA & BVR engagement analysis (--ref=5thgen|f16 --band=X)
-  lidar      Run 905/1064/1550 nm LiDAR stealth LCS, BRDF, atmospheric extinction & Pd envelope (--coating, --sensor, --weather)
-  evo        Run GPU/neural-surrogate generative part evolution (--part, --backend, --pop, --gens)
+%s  evo        Run GPU/neural-surrogate generative part evolution (--part, --backend, --pop, --gens)
   materials  Search, inspect, import (MatML/FCMat/CSV/JSON), or export the 300+ aerospace material catalog
   plugin     Manage sandboxed User Plugins (list|inspect|scaffold|run|enable|disable)
-  self-check Run end-to-end health self-check across all 5 reference aircraft and runtime environment
+  self-check Run end-to-end health self-check across reference aircraft and runtime environment
   vv         Run V&V smoke verification check
-`, cliVersion)
+`, cliVersion, researchUsageLines())
 }

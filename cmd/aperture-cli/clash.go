@@ -13,7 +13,7 @@ import (
 func runCheckClashCLI(ctx context.Context, args []string) {
 	fs := flag.NewFlagSet("check-clash", flag.ExitOnError)
 	proj := fs.String("project", "", "Path to .aperture project file or workspace directory")
-	ref := fs.String("ref", "arrow-x1", "Reference aircraft if --project omitted (arrow-x1|5thgen|f16_tp1538|c172|b747_100|hale_uav)")
+	ref := fs.String("ref", "c172", "Reference aircraft if --project omitted (c172|b747_100|hale_uav)")
 	clearance := fs.Float64("clearance", 5.0, "Minimum required assembly clearance in millimeters")
 	human := fs.Bool("human", false, "Print concise human-readable summary instead of JSON")
 	_ = fs.Parse(args)

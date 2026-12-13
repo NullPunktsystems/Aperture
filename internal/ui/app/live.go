@@ -13,8 +13,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/kinematics"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/prop"
-	radarbridge "github.com/NullPunktsystems/Aperture/pkg/radar/bridge"
-	"github.com/NullPunktsystems/Aperture/pkg/radar/ram"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 	"github.com/NullPunktsystems/Aperture/pkg/structures"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
@@ -133,17 +131,18 @@ type LiveBlueprintState struct {
 	LastExported string
 }
 
-var refModelFactories = map[string]func() (*model.AircraftModel, error){
-	"blank": func() (*model.AircraftModel, error) {
-		return buildCleanBlankStarterAircraft(), nil
-	},
-	"ref1_c172": refdata.Ref1C172,
-	"ref2_b747": refdata.Ref2B747,
-	"ref3_f16":  refdata.Ref3F16,
-	"ref4_hale": refdata.Ref4HALE,
-	"5thgen":    radarbridge.Build5thGenStealthFighter,
-	"arrow-x1":  refdata.ArrowX1,
-}
+var refModelFactories = func() map[string]func() (*model.AircraftModel, error) {
+	m := map[string]func() (*model.AircraftModel, error){
+		"blank": func() (*model.AircraftModel, error) {
+			return buildCleanBlankStarterAircraft(), nil
+		},
+		"ref1_c172": refdata.Ref1C172,
+		"ref2_b747": refdata.Ref2B747,
+		"ref4_hale": refdata.Ref4HALE,
+	}
+	registerResearchRefFactories(m)
+	return m
+}()
 
 // LoadReferenceAircraft switches the active workbench model to one of the
 // built-in validated reference aircraft defined in internal/ui/manifest/presets.json
@@ -151,15 +150,15 @@ var refModelFactories = map[string]func() (*model.AircraftModel, error){
 func (c *Controller) LoadReferenceAircraft(refID string) error {
 	preset, ok := manifest.FindPreset(refID)
 	if !ok {
-		preset, _ = manifest.FindPreset("ref3_f16")
+		preset, _ = manifest.FindPreset(defaultFallbackRefID())
 	}
 	canonicalID := preset.ID
 	if canonicalID == "" {
-		canonicalID = "ref3_f16"
+		canonicalID = defaultFallbackRefID()
 	}
 	factory, ok := refModelFactories[canonicalID]
 	if !ok {
-		factory = refdata.Ref3F16
+		factory = defaultFallbackRefModel
 	}
 	m, err := factory()
 	if err != nil {
@@ -168,7 +167,7 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	refID = canonicalID
 	defaultMach := preset.DefaultMach
 	if defaultMach <= 0 {
-		defaultMach = 0.85
+		defaultMach = defaultInitialMach()
 	}
 	defaultRAM := preset.DefaultRAM
 	if defaultRAM == "" {
@@ -182,7 +181,7 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	c.Store = store
 	c.ActiveRefID = refID
 	c.AeroMach = defaultMach
-	c.RadarRAMName = defaultRAM
+	c.setRadarRAMName(defaultRAM)
 	c.ActiveLivery = defaultLiveryForRef(refID, m)
 	c.LiveRig = kinematics.DefaultRigForModel(m)
 	c.LiveKinDeltas = kinematics.ComputePhysicsDeltas(m, c.LiveRig)
@@ -541,8 +540,6 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	aeroAltM := c.AeroAltM
 	pla := c.PropPLA
 	altM := c.PropAltM
-	band := c.RadarBand
-	ramName := c.RadarRAMName
 	var hwSnap *hardware.HardwareLayout
 	if c.LiveHardware != nil {
 		hwSnap = c.LiveHardware.Clone()
@@ -559,9 +556,6 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	}
 	if mach <= 0 {
 		mach = 0.65
-	}
-	if band == "" {
-		band = ram.BandX
 	}
 
 	hwPack := hardware.AuditPackaging(m, hwSnap)
@@ -598,7 +592,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	flightRes, initTelem := computeLiveFlight(ctx, effM, refID, hwSnap, adb)
 	bpRes, dfmFindings := computeLiveBlueprint(ctx, effM, hwSnap)
 	buildabilityRes := dfm.EvaluateBuildability(effM, hwSnap)
-	radarRes := computeLiveRadar(ctx, effM, refID, band, ramName, hwDeltas.DeltaRCSdB)
+	obsRes := c.computeObservablesSnapshot(ctx, effM, refID, hwDeltas.DeltaRCSdB)
 
 	c.mu.Lock()
 	if c.LiveHardware == nil {
@@ -621,7 +615,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	c.TelemHistory = seedTrimTelemetryHistory(&c.LiveFlight, initTelem)
 	c.LiveBlueprint = bpRes
 	c.LiveBuildability = buildabilityRes
-	c.LiveRadar = radarRes
+	c.applyObservablesLocked(obsRes)
 	c.DFMFindings = dfmFindings
 	c.mu.Unlock()
 
@@ -721,25 +715,6 @@ func (c *Controller) SetPropCondition(pla, altM float64) {
 	c.LiveProp = propRes
 	c.mu.Unlock()
 	c.MarkDirty(DirtyLayout)
-}
-
-// SetRadarConfig updates IEEE radar band and RAM coating and re-runs live RCS + BVR evaluation.
-func (c *Controller) SetRadarConfig(band ram.Band, ramName string) {
-	m := c.Store.Snapshot()
-	c.mu.Lock()
-	c.RadarBand = band
-	c.RadarRAMName = ramName
-	refID := c.ActiveRefID
-	deltaRCS := c.LiveHWDeltas.DeltaRCSdB
-	c.mu.Unlock()
-
-	rep := computeLiveRadar(context.Background(), m, refID, band, ramName, deltaRCS)
-	c.mu.Lock()
-	c.LiveRadar = rep
-	c.mu.Unlock()
-
-	c.RebuildScene()
-	c.MarkDirty(DirtyCharts | DirtySceneAero | DirtyLayout)
 }
 
 // ResetFlightTrim resets the Mode 4 6-DOF simulator to its trimmed equilibrium state.

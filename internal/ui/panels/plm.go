@@ -33,7 +33,6 @@ func evaluateLivePLM(ctrl *app.Controller) plm.VerificationReport {
 	m := ctrl.Store.Snapshot()
 	a := ctrl.LiveAero
 	st := ctrl.LiveStruct
-	rad := ctrl.LiveRadar
 
 	minMoS := 1.25
 	if st != nil {
@@ -41,11 +40,11 @@ func evaluateLivePLM(ctrl *app.Controller) plm.VerificationReport {
 	}
 	frontalRCS := -10.0
 	bvrDelta := 0.0
-	if rad != nil && rad.RCS != nil {
-		frontalRCS = rad.RCS.Frontal.MedianDBSM
-		if len(rad.Engagements) > 0 {
-			bvrDelta = rad.Engagements[0].FirstLookDeltaKm
-		}
+	if v, ok := ctrl.RadarFrontalDBSM(); ok {
+		frontalRCS = v
+	}
+	if d, ok := ctrl.RadarBVRDeltaKm(); ok {
+		bvrDelta = d
 	}
 	smPct := 8.0
 	if a.CLAlpha > 0.2 {
@@ -89,8 +88,8 @@ func (p *PLMRequirementsPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 		minMoS = p.ctrl.LiveStruct.Sizing.MinOverallMoS
 	}
 	bvrDelta := 0.0
-	if p.ctrl.LiveRadar != nil && len(p.ctrl.LiveRadar.Engagements) > 0 {
-		bvrDelta = p.ctrl.LiveRadar.Engagements[0].FirstLookDeltaKm
+	if d, ok := p.ctrl.RadarBVRDeltaKm(); ok {
+		bvrDelta = d
 	}
 
 	tableRows := make([][]components.TableCell, 0, len(rep.Results))

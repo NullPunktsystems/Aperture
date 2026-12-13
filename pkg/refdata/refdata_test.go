@@ -12,8 +12,8 @@ func TestEmbeddedDatasetsLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListDatasetNames: %v", err)
 	}
-	if len(names) != 8 {
-		t.Fatalf("expected 8 embedded JSON datasets, got %d: %v", len(names), names)
+	if len(names) != 7 && len(names) != 8 {
+		t.Fatalf("expected 7 (commercial) or 8 (internal_research) embedded JSON datasets, got %d: %v", len(names), names)
 	}
 
 	isa, err := LoadISA1976()
@@ -67,8 +67,8 @@ func TestReferenceAircraftConstructorsDeterministic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AllReferenceAircraft: %v", err)
 	}
-	if len(all) != 4 {
-		t.Fatalf("expected 4 reference aircraft, got %d", len(all))
+	if len(all) != 3 && len(all) != 4 {
+		t.Fatalf("expected 3 (commercial) or 4 (internal_research) reference aircraft, got %d", len(all))
 	}
 
 	seenRev := make(map[string]bool)

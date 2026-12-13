@@ -14,7 +14,7 @@ import (
 func runBOMCLI(ctx context.Context, args []string) {
 	fs := flag.NewFlagSet("bom", flag.ExitOnError)
 	proj := fs.String("project", "", "Path to .aperture project file or workspace directory")
-	ref := fs.String("ref", "arrow-x1", "Reference aircraft if --project omitted (arrow-x1|5thgen|f16_tp1538|c172|b747_100|hale_uav)")
+	ref := fs.String("ref", "c172", "Reference aircraft if --project omitted (c172|b747_100|hale_uav)")
 	format := fs.String("format", "json", "Output format: json|csv|md")
 	_ = fs.Parse(args)
 

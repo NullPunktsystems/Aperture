@@ -1,0 +1,829 @@
+[
+  {
+    "id": "load_nara_x1",
+    "category": "PRESET",
+    "title": "Load Nara-X1",
+    "keywords": [
+      "nara",
+      "x1",
+      "clean",
+      "aircraft"
+    ]
+  },
+  {
+    "id": "load_daphne_02",
+    "category": "PRESET",
+    "title": "Load Daphne-02",
+    "keywords": [
+      "daphne",
+      "02",
+      "forward",
+      "swept",
+      "clean"
+    ]
+  },
+  {
+    "id": "load_b747",
+    "category": "PRESET",
+    "title": "Load Boeing 747 Airliner",
+    "keywords": [
+      "b747",
+      "airliner",
+      "commercial"
+    ]
+  },
+  {
+    "id": "load_c172",
+    "category": "PRESET",
+    "title": "Load Cessna 172 Trainer",
+    "keywords": [
+      "c172",
+      "cessna",
+      "trainer",
+      "ga"
+    ]
+  },
+  {
+    "id": "load_hale",
+    "category": "PRESET",
+    "title": "Load HALE UAV",
+    "keywords": [
+      "hale",
+      "uav",
+      "drone",
+      "high",
+      "altitude"
+    ]
+  },
+  {
+    "id": "new_blank",
+    "category": "PRESET",
+    "title": "New Blank Aircraft",
+    "shortcut": "Ctrl+N",
+    "keywords": [
+      "new",
+      "empty",
+      "blank",
+      "start"
+    ]
+  },
+  {
+    "id": "view_3d",
+    "category": "WORKSPACE",
+    "title": "Switch to 3D CAD Viewport",
+    "shortcut": "Ctrl+1",
+    "keywords": [
+      "3d",
+      "cad",
+      "model",
+      "viewport"
+    ]
+  },
+  {
+    "id": "ws_cockpit_live",
+    "category": "WORKSPACE",
+    "title": "3D + Cockpit Live",
+    "keywords": [
+      "cockpit",
+      "live",
+      "systems",
+      "avionics",
+      "flight"
+    ]
+  },
+  {
+    "id": "view_quad",
+    "category": "VIEW",
+    "title": "Quad CAD (4-View Orthographic + Iso)",
+    "keywords": [
+      "quad",
+      "4-view",
+      "ortho",
+      "split"
+    ]
+  },
+  {
+    "id": "tool_fly",
+    "category": "VIEW",
+    "title": "Flight HUD (Live 6-DOF Test-Flight)",
+    "keywords": [
+      "fly",
+      "hud",
+      "test",
+      "flight",
+      "6dof"
+    ]
+  },
+  {
+    "id": "view_aero",
+    "category": "WORKSPACE",
+    "title": "Workspace: Aerodynamics (VLM / Polars)",
+    "shortcut": "Ctrl+2",
+    "keywords": [
+      "aero",
+      "lift",
+      "drag",
+      "cl",
+      "cd",
+      "polar"
+    ]
+  },
+  {
+    "id": "view_prop",
+    "category": "WORKSPACE",
+    "title": "Workspace: Propulsion Cycle",
+    "keywords": [
+      "propulsion",
+      "engine",
+      "turbofan",
+      "thrust"
+    ]
+  },
+  {
+    "id": "view_struct",
+    "category": "WORKSPACE",
+    "title": "Workspace: Structures & V-n Envelope",
+    "keywords": [
+      "structures",
+      "stress",
+      "spar",
+      "vn",
+      "flutter"
+    ]
+  },
+  {
+    "id": "view_fly",
+    "category": "WORKSPACE",
+    "title": "Workspace: Flight & FBW Control",
+    "shortcut": "Ctrl+3",
+    "keywords": [
+      "flight",
+      "fbw",
+      "stability",
+      "eigenmodes"
+    ]
+  },
+  {
+    "id": "view_optimize",
+    "category": "WORKSPACE",
+    "title": "Workspace: Optimize (MAP-Elites Evo)",
+    "shortcut": "Ctrl+4",
+    "keywords": [
+      "optimize",
+      "evo",
+      "gpu",
+      "neural",
+      "map-elites"
+    ]
+  },
+  {
+    "id": "view_blueprint",
+    "category": "WORKSPACE",
+    "title": "Workspace: Blueprints & DFM",
+    "shortcut": "Ctrl+5",
+    "keywords": [
+      "blueprint",
+      "iso",
+      "asme",
+      "drawing",
+      "dfm"
+    ]
+  },
+  {
+    "id": "view_plm",
+    "category": "WORKSPACE",
+    "title": "Workspace: PLM & Requirements",
+    "keywords": [
+      "plm",
+      "requirements",
+      "certification"
+    ]
+  },
+  {
+    "id": "cockpit_quickstart",
+    "category": "COCKPIT",
+    "title": "Quick-Start Ready",
+    "keywords": [
+      "cockpit",
+      "startup",
+      "engines",
+      "apu",
+      "generators",
+      "ready"
+    ]
+  },
+  {
+    "id": "cockpit_cold_dark",
+    "category": "COCKPIT",
+    "title": "Cold & Dark",
+    "keywords": [
+      "cockpit",
+      "shutdown",
+      "cold",
+      "dark",
+      "reset"
+    ]
+  },
+  {
+    "id": "sim_pitch_doublet",
+    "category": "FLIGHT",
+    "title": "Execute 6-DOF Pitch Doublet",
+    "keywords": [
+      "pitch",
+      "doublet",
+      "maneuver",
+      "stability"
+    ]
+  },
+  {
+    "id": "sim_reset_trim",
+    "category": "FLIGHT",
+    "title": "Reset 6-DOF Flight Trim",
+    "keywords": [
+      "reset",
+      "trim",
+      "level",
+      "flight"
+    ]
+  },
+  {
+    "id": "mat_search",
+    "category": "MATERIALS",
+    "title": "Search 326 Materials",
+    "keywords": [
+      "materials",
+      "alloy",
+      "titanium",
+      "composite",
+      "carbon",
+      "clean",
+      "ram"
+    ]
+  },
+  {
+    "id": "add_wing",
+    "category": "GEOMETRY",
+    "title": "Add Wing Surface",
+    "keywords": [
+      "add",
+      "wing",
+      "lifting",
+      "surface"
+    ]
+  },
+  {
+    "id": "add_delta_wing",
+    "category": "GEOMETRY",
+    "title": "Add Delta Wing",
+    "keywords": [
+      "add",
+      "delta",
+      "cranked",
+      "wing"
+    ]
+  },
+  {
+    "id": "add_canard",
+    "category": "GEOMETRY",
+    "title": "Add Forward Canards",
+    "keywords": [
+      "add",
+      "canard",
+      "foreplane"
+    ]
+  },
+  {
+    "id": "add_fuselage",
+    "category": "GEOMETRY",
+    "title": "Add Fuselage Loft",
+    "keywords": [
+      "add",
+      "fuselage",
+      "body",
+      "loft"
+    ]
+  },
+  {
+    "id": "add_canopy",
+    "category": "GEOMETRY",
+    "title": "Add Canopy",
+    "keywords": [
+      "add",
+      "canopy",
+      "glass",
+      "cockpit"
+    ]
+  },
+  {
+    "id": "toggle_loop_editor",
+    "category": "GEOMETRY",
+    "title": "Toggle 2D Cross-Section Loop Editor",
+    "keywords": [
+      "loop",
+      "2d",
+      "cross",
+      "section",
+      "station"
+    ]
+  },
+  {
+    "id": "tool_select",
+    "category": "TOOL",
+    "title": "Tool: Select Part",
+    "shortcut": "V",
+    "keywords": [
+      "select",
+      "pick",
+      "cursor",
+      "tool"
+    ]
+  },
+  {
+    "id": "tool_move",
+    "category": "TOOL",
+    "title": "Tool: Move Part (Translate Gizmo)",
+    "shortcut": "G",
+    "keywords": [
+      "move",
+      "translate",
+      "gizmo",
+      "tool"
+    ]
+  },
+  {
+    "id": "tool_scale",
+    "category": "TOOL",
+    "title": "Tool: Scale Part (Resize Gizmo)",
+    "shortcut": "S",
+    "keywords": [
+      "scale",
+      "resize",
+      "gizmo",
+      "tool"
+    ]
+  },
+  {
+    "id": "tool_rotate",
+    "category": "TOOL",
+    "title": "Tool: Rotate Part (Pitch/Roll/Yaw)",
+    "shortcut": "R",
+    "keywords": [
+      "rotate",
+      "angle",
+      "gizmo",
+      "tool"
+    ]
+  },
+  {
+    "id": "tool_measure",
+    "category": "TOOL",
+    "title": "Tool: 3D Measure / Caliper Distance",
+    "shortcut": "M",
+    "keywords": [
+      "measure",
+      "distance",
+      "caliper",
+      "ruler"
+    ]
+  },
+  {
+    "id": "tool_section",
+    "category": "TOOL",
+    "title": "Tool: Section Cut Plane",
+    "keywords": [
+      "section",
+      "slice",
+      "cut",
+      "plane"
+    ]
+  },
+  {
+    "id": "tool_comment",
+    "category": "TOOL",
+    "title": "Tool: Spatial Review Notes",
+    "keywords": [
+      "notes",
+      "comment",
+      "review",
+      "pin"
+    ]
+  },
+  {
+    "id": "tool_checks",
+    "category": "TOOL",
+    "title": "Tool: Design Checks & DFM Scanner",
+    "keywords": [
+      "checks",
+      "bugs",
+      "dfm",
+      "scanner",
+      "problems"
+    ]
+  },
+  {
+    "id": "shade_solid",
+    "category": "SHADING",
+    "title": "Shading: Shaded PBR (Vulkan 4x MSAA)",
+    "keywords": [
+      "shaded",
+      "pbr",
+      "matte",
+      "solid"
+    ]
+  },
+  {
+    "id": "shade_edges",
+    "category": "SHADING",
+    "title": "Shading: Shaded with CAD Hard Edges",
+    "keywords": [
+      "edges",
+      "solidworks",
+      "catia",
+      "crease"
+    ]
+  },
+  {
+    "id": "shade_wire",
+    "category": "SHADING",
+    "title": "Shading: CAD Wireframe (HLR)",
+    "shortcut": "W",
+    "keywords": [
+      "wireframe",
+      "hlr",
+      "lines"
+    ]
+  },
+  {
+    "id": "shade_xray",
+    "category": "SHADING",
+    "title": "Shading: X-Ray Cutaway",
+    "shortcut": "X",
+    "keywords": [
+      "xray",
+      "cutaway",
+      "internal",
+      "hardware"
+    ]
+  },
+  {
+    "id": "shade_cp",
+    "category": "SHADING",
+    "title": "Shading: Cp Aerodynamic Colormap",
+    "keywords": [
+      "cp",
+      "pressure",
+      "colormap",
+      "aero"
+    ]
+  },
+  {
+    "id": "shade_rt",
+    "category": "SHADING",
+    "title": "Shading: Live GPU Path Tracing (RT)",
+    "keywords": [
+      "raytrace",
+      "pathtrace",
+      "rt",
+      "gpu"
+    ]
+  },
+  {
+    "id": "cam_iso",
+    "category": "CAMERA",
+    "title": "Camera: Isometric 3/4 View",
+    "keywords": [
+      "camera",
+      "iso",
+      "perspective"
+    ]
+  },
+  {
+    "id": "cam_top",
+    "category": "CAMERA",
+    "title": "Camera: Top Planform View",
+    "keywords": [
+      "camera",
+      "top",
+      "planform"
+    ]
+  },
+  {
+    "id": "cam_front",
+    "category": "CAMERA",
+    "title": "Camera: Front Head-On View",
+    "keywords": [
+      "camera",
+      "front",
+      "nose"
+    ]
+  },
+  {
+    "id": "cam_side",
+    "category": "CAMERA",
+    "title": "Camera: Right Side Profile",
+    "keywords": [
+      "camera",
+      "side",
+      "profile"
+    ]
+  },
+  {
+    "id": "cam_fit",
+    "category": "CAMERA",
+    "title": "Camera: Fit Aircraft to Viewport",
+    "shortcut": "F",
+    "keywords": [
+      "fit",
+      "frame",
+      "zoom",
+      "all"
+    ]
+  },
+  {
+    "id": "toggle_slice",
+    "category": "VIEW",
+    "title": "Toggle 3D Section Cut Plane",
+    "keywords": [
+      "section",
+      "slice",
+      "cut",
+      "plane"
+    ]
+  },
+  {
+    "id": "ai_copilot",
+    "category": "AI COPILOT",
+    "title": "Run 5-Model Airframe Copilot",
+    "keywords": [
+      "ai",
+      "copilot",
+      "neural",
+      "models",
+      "stability",
+      "clean",
+      "flutter",
+      "bay"
+    ]
+  },
+  {
+    "id": "ai_bug_scan",
+    "category": "AI COPILOT",
+    "title": "Scan Airframe Bugs & DFM Blockers",
+    "keywords": [
+      "bugs",
+      "dfm",
+      "scanner",
+      "blockers",
+      "warnings"
+    ]
+  },
+  {
+    "id": "auto_repair_dfm",
+    "category": "DFM",
+    "title": "Auto-Repair DFM Buildability Issues",
+    "keywords": [
+      "dfm",
+      "repair",
+      "fix",
+      "buildability"
+    ]
+  },
+  {
+    "id": "solve_now",
+    "category": "SOLVER",
+    "title": "Recompute Live Physics Suite",
+    "shortcut": "F5",
+    "keywords": [
+      "solve",
+      "refresh",
+      "aero",
+      "struct",
+      "flight",
+      "aero"
+    ]
+  },
+  {
+    "id": "export_tdp",
+    "category": "BLUEPRINTS",
+    "title": "Export 19-Sheet TDP",
+    "shortcut": "Ctrl+E",
+    "keywords": [
+      "export",
+      "tdp",
+      "19",
+      "sheet",
+      "ASME Y14.5 / ISO 128",
+      "blueprint",
+      "zip"
+    ]
+  },
+  {
+    "id": "export_pdf",
+    "category": "BLUEPRINTS",
+    "title": "Export Blueprint PDF",
+    "keywords": [
+      "export",
+      "pdf",
+      "blueprint",
+      "drawing"
+    ]
+  },
+  {
+    "id": "export_step",
+    "category": "BLUEPRINTS",
+    "title": "Export STEP AP214 CAD",
+    "keywords": [
+      "export",
+      "step",
+      "cad",
+      "brep"
+    ]
+  },
+  {
+    "id": "export_iges",
+    "category": "BLUEPRINTS",
+    "title": "Export IGES NURBS",
+    "keywords": [
+      "export",
+      "iges",
+      "igs",
+      "nurbs"
+    ]
+  },
+  {
+    "id": "export_gltf",
+    "category": "BLUEPRINTS",
+    "title": "Export glTF / GLB 3D Mesh",
+    "keywords": [
+      "export",
+      "gltf",
+      "glb",
+      "mesh"
+    ]
+  },
+  {
+    "id": "export_3mf",
+    "category": "BLUEPRINTS",
+    "title": "Export 3MF Print Mesh",
+    "keywords": [
+      "export",
+      "3mf",
+      "print",
+      "mesh"
+    ]
+  },
+  {
+    "id": "export_stl",
+    "category": "BLUEPRINTS",
+    "title": "Export STL Mesh",
+    "keywords": [
+      "export",
+      "stl",
+      "print",
+      "mesh"
+    ]
+  },
+  {
+    "id": "trace_edit_pcb",
+    "category": "TRACE SYNC",
+    "title": "Edit PCB in Trace...",
+    "keywords": [
+      "trace",
+      "pcb",
+      "eda",
+      "cross",
+      "app",
+      "sync"
+    ]
+  },
+  {
+    "id": "import_np_board",
+    "category": "TRACE SYNC",
+    "title": "Import PCB (.np-board)...",
+    "keywords": [
+      "import",
+      "pcb",
+      "np-board",
+      "file"
+    ]
+  },
+  {
+    "id": "toggle_theme",
+    "category": "THEME",
+    "title": "Toggle Dark/Daylight",
+    "keywords": [
+      "theme",
+      "dark",
+      "light",
+      "daylight",
+      "graphite"
+    ]
+  },
+  {
+    "id": "toggle_left_dock",
+    "category": "DOCK",
+    "title": "Toggle Feature Tree Explorer",
+    "keywords": [
+      "explorer",
+      "feature",
+      "tree",
+      "left",
+      "dock"
+    ]
+  },
+  {
+    "id": "toggle_right_dock",
+    "category": "DOCK",
+    "title": "Toggle Parameter Inspector",
+    "keywords": [
+      "inspector",
+      "right",
+      "dock",
+      "properties"
+    ]
+  },
+  {
+    "id": "toggle_bottom_dock",
+    "category": "DOCK",
+    "title": "Toggle Bottom Console Drawer",
+    "keywords": [
+      "console",
+      "drawer",
+      "bottom",
+      "problems",
+      "events"
+    ]
+  },
+  {
+    "id": "undo",
+    "category": "EDIT",
+    "title": "Undo Last Edit",
+    "shortcut": "Ctrl+Z",
+    "keywords": [
+      "undo",
+      "revert"
+    ]
+  },
+  {
+    "id": "redo",
+    "category": "EDIT",
+    "title": "Redo Edit",
+    "shortcut": "Ctrl+Y",
+    "keywords": [
+      "redo",
+      "reapply"
+    ]
+  },
+  {
+    "id": "save_project",
+    "category": "FILE",
+    "title": "Save Project",
+    "shortcut": "Ctrl+S",
+    "keywords": [
+      "save",
+      "project",
+      "vault"
+    ]
+  },
+  {
+    "id": "plugins_manage",
+    "category": "PLUGINS",
+    "title": "Plugins: Manage User Plugins",
+    "keywords": [
+      "plugin",
+      "plugins",
+      "addons",
+      "extensions",
+      "observables",
+      "optimize",
+      "plm"
+    ]
+  },
+  {
+    "id": "show_shortcuts",
+    "category": "HELP",
+    "title": "Keyboard Shortcuts Reference",
+    "shortcut": "?",
+    "keywords": [
+      "shortcuts",
+      "keys",
+      "hotkeys",
+      "keybindings",
+      "help"
+    ]
+  },
+  {
+    "id": "license_settings",
+    "category": "HELP",
+    "title": "Offline License & Activation",
+    "keywords": [
+      "license",
+      "activation",
+      "nplic",
+      "token",
+      "pro",
+      "enterprise",
+      "watermark"
+    ]
+  }
+]

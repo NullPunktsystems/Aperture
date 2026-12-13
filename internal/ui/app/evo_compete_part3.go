@@ -6,17 +6,13 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/aero/l2"
 	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/airfoillab"
 	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/fsi"
-	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/isar"
 	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/sizing"
 	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/thermal"
 	"github.com/NullPunktsystems/Aperture/pkg/atmo"
 	"github.com/NullPunktsystems/Aperture/pkg/evo/neural"
 	"github.com/NullPunktsystems/Aperture/pkg/flight"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
-	radarbridge "github.com/NullPunktsystems/Aperture/pkg/radar/bridge"
-	"github.com/NullPunktsystems/Aperture/pkg/radar/rcs"
 	"github.com/NullPunktsystems/Aperture/pkg/structures"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"math"
 	"time"
 )
@@ -323,41 +319,4 @@ func (c *Controller) EnsureSizingDiagram() (*sizing.Diagram, *sizing.Evaluation)
 	c.LiveCompete.SizingRev = m.Revision
 	c.mu.Unlock()
 	return diag, eval
-}
-
-// EnsureISARImage lazily synthesizes a 2D Down-Range x Cross-Range ISAR scatterer image.
-func (c *Controller) EnsureISARImage() *isar.Image {
-	m := c.Store.Snapshot()
-	c.mu.RLock()
-	if c.LiveCompete.ISAR != nil && c.LiveCompete.ISARRev == m.Revision {
-		img := c.LiveCompete.ISAR
-		c.mu.RUnlock()
-		return img
-	}
-	c.mu.RUnlock()
-
-	cfg := isar.DefaultConfig()
-	cfg.NFreq = 32
-	cfg.NAspect = 32
-	cfg.TopK = 6
-
-	var img *isar.Image
-	if pm, err := radarbridge.BuildAircraftPanelMesh(m); err == nil && pm != nil {
-		solver := rcs.NewSolver(pm, rcs.DefaultConfig())
-		img, _ = isar.Synthesize(context.Background(), solver, cfg)
-	}
-	if img == nil {
-		// Deterministic aircraft scatterer fallback if mesh is degenerate
-		img, _ = isar.SynthesizeFromScatterers([]isar.PointScatterer{
-			{PosCAD: math3d.Vec3{X: 1.5, Y: 0, Z: 0}, RCSM2: 1.0, ComponentHint: "Nose Radome"},
-			{PosCAD: math3d.Vec3{X: 5.5, Y: 0.9, Z: 0}, RCSM2: 1.8, ComponentHint: "Intake Lip"},
-			{PosCAD: math3d.Vec3{X: 12.0, Y: 0, Z: 1.2}, RCSM2: 1.4, ComponentHint: "Vertical Tail Root"},
-		}, cfg)
-	}
-
-	c.mu.Lock()
-	c.LiveCompete.ISAR = img
-	c.LiveCompete.ISARRev = m.Revision
-	c.mu.Unlock()
-	return img
 }

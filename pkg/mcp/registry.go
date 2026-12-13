@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	_ "embed"
 	"fmt"
 	"sort"
 	"strings"
@@ -50,9 +49,6 @@ func makeAnnotations(risk RiskClass) ToolAnnotations {
 		return ToolAnnotations{}
 	}
 }
-
-//go:embed data/tools.json
-var toolsJSON []byte
 
 var loadToolSchemaRegistry = sync.OnceValue(func() []ToolDescriptor {
 	reg, err := decodeToolSpecs(toolsJSON)

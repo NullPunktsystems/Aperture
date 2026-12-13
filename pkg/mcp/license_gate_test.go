@@ -75,8 +75,8 @@ func TestMCPLicenseGate_EvaluationBlocksAndProUnlocks(t *testing.T) {
 	if listResp.Error != nil {
 		t.Fatalf("tools/list should succeed in evaluation mode: %+v", listResp.Error)
 	}
-	if tools, ok := listResp.Result.(map[string]any)["tools"].([]ToolDescriptor); !ok || len(tools) != 112 {
-		t.Fatalf("expected 112 tools in catalog, got %T len=%d", listResp.Result.(map[string]any)["tools"], len(tools))
+	if tools, ok := listResp.Result.(map[string]any)["tools"].([]ToolDescriptor); !ok || len(tools) != expectedCatalogToolCount() {
+		t.Fatalf("expected %d tools in catalog, got %T len=%d", expectedCatalogToolCount(), listResp.Result.(map[string]any)["tools"], len(tools))
 	}
 
 	resp := srv.HandleRequest(ctx, callReq)

@@ -49,9 +49,9 @@ func assertNoNonFiniteTokens(t *testing.T, name string, data []byte) {
 func TestExportModelTDP_BlankAircraft_SingleTube_And_ArrowX1(t *testing.T) {
 	t.Parallel()
 
-	arrow, err := refdata.ArrowX1()
+	arrow, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("refdata.ArrowX1: %v", err)
+		t.Fatalf("refdata.Ref2B747: %v", err)
 	}
 
 	singleTube := &model.AircraftModel{
@@ -91,10 +91,10 @@ func TestExportModelTDP_BlankAircraft_SingleTube_And_ArrowX1(t *testing.T) {
 			m:    singleTube,
 		},
 		{
-			name:        "ArrowX1",
+			name:        "Ref2B747",
 			m:           arrow,
 			expectSpars: true,
-			expectLOBOM: true,
+			expectLOBOM: false,
 		},
 	}
 

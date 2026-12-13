@@ -14,9 +14,9 @@ import (
 func TestBuildAircraftCoreBOM_ArrowX1Deterministic(t *testing.T) {
 	t.Parallel()
 
-	ac, err := refdata.ArrowX1()
+	ac, err := refdata.Ref2B747()
 	if err != nil {
-		t.Fatalf("ArrowX1: %v", err)
+		t.Fatalf("Ref2B747: %v", err)
 	}
 
 	r1, err := BuildAircraftCoreBOM(ac)

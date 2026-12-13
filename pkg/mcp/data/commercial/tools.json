@@ -1,0 +1,5376 @@
+[
+  {
+    "name": "aero_airfoil_polar",
+    "category": "aero",
+    "risk": "compute",
+    "description": "Run Level-1 2D viscous XFoil-class airfoil panel + integral boundary-layer solver across alpha, Re, and Mach.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "airfoil_id": {
+          "description": "Airfoil ID or NACA code",
+          "type": "string"
+        },
+        "alpha_deg": {
+          "description": "Angles of attack sweep",
+          "items": {
+            "type": "number",
+            "x-unit": "deg"
+          },
+          "type": "array"
+        },
+        "forced_trip_lower": {
+          "description": "Optional lower forced trip x/c",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "forced_trip_upper": {
+          "description": "Optional upper forced trip x/c",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "include_cp_cf": {
+          "description": "Include surface Cp(x) and Cf(x) distributions",
+          "type": "boolean"
+        },
+        "mach": {
+          "description": "Freestream Mach number",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "ncrit": {
+          "description": "e^N transition amplification factor",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "reynolds": {
+          "description": "Chord Reynolds number",
+          "type": "number",
+          "x-unit": "1"
+        }
+      },
+      "required": [
+        "airfoil_id",
+        "reynolds",
+        "mach",
+        "alpha_deg"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "aero_build_database",
+    "category": "aero",
+    "risk": "compute",
+    "description": "Build and cache a full aperture.aerodb.v1 multi-dimensional lookup tensor and surrogate for 6-DOF simulation.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "envelope": {
+          "description": "Mach/alpha/beta/altitude grid specification",
+          "type": "object"
+        },
+        "execution": {
+          "properties": {
+            "mode": {
+              "description": "Execution mode",
+              "enum": [
+                "auto",
+                "sync",
+                "async"
+              ],
+              "type": "string"
+            },
+            "seed": {
+              "description": "Deterministic RNG seed override",
+              "type": "integer",
+              "x-unit": "1"
+            },
+            "sync_timeout_ms": {
+              "description": "Synchronous wait timeout before returning JobHandle",
+              "type": "integer",
+              "x-unit": "1"
+            }
+          },
+          "type": "object"
+        },
+        "fidelity": {
+          "description": "Solver fidelity",
+          "enum": [
+            "l0",
+            "l2_vlm",
+            "l3_panel",
+            "hybrid_highspeed"
+          ],
+          "type": "string"
+        },
+        "set_active": {
+          "description": "Bind generated AeroDB as active 6-DOF database",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "envelope"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "aero_cfd_submit",
+    "category": "aero",
+    "risk": "external",
+    "description": "Submit asynchronous Level-4 external CFD run (SU2 or OpenFOAM) with live residual streaming and surface Cp/Cf ingestion.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "alpha_deg": {
+          "description": "Angle of attack",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "altitude_m": {
+          "description": "Geometric altitude",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "backend": {
+          "description": "External CFD solver",
+          "enum": [
+            "su2",
+            "openfoam"
+          ],
+          "type": "string"
+        },
+        "beta_deg": {
+          "description": "Sideslip angle",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "execution": {
+          "properties": {
+            "mode": {
+              "description": "Execution mode",
+              "enum": [
+                "auto",
+                "sync",
+                "async"
+              ],
+              "type": "string"
+            },
+            "seed": {
+              "description": "Deterministic RNG seed override",
+              "type": "integer",
+              "x-unit": "1"
+            },
+            "sync_timeout_ms": {
+              "description": "Synchronous wait timeout before returning JobHandle",
+              "type": "integer",
+              "x-unit": "1"
+            }
+          },
+          "type": "object"
+        },
+        "mach": {
+          "description": "Freestream Mach number",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "max_iterations": {
+          "description": "Maximum CFD iterations",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "mpi_ranks": {
+          "description": "MPI parallel ranks",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "residual_target": {
+          "description": "Convergence residual target",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "turbulence_model": {
+          "description": "Turbulence closure",
+          "enum": [
+            "euler",
+            "sa",
+            "sst"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "backend",
+        "mach",
+        "alpha_deg",
+        "altitude_m"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "aero_drag_buildup",
+    "category": "aero",
+    "risk": "compute",
+    "description": "Run Level-0 Raymer/DATCOM/Hoerner component parasitic drag buildup with Eckert reference-temperature Cf.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "altitude_m": {
+          "description": "Geometric altitude",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "excrescence_factor": {
+          "description": "Leakage and protuberance drag factor",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "gear_deployed": {
+          "description": "Include landing gear drag increment",
+          "type": "boolean"
+        },
+        "laminar_fraction_wing": {
+          "description": "Laminar boundary-layer fraction on lifting surfaces",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "mach": {
+          "description": "Freestream Mach number",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "speedbrake_fraction": {
+          "description": "Speedbrake deployment [0,1]",
+          "type": "number",
+          "x-unit": "1"
+        }
+      },
+      "required": [
+        "mach",
+        "altitude_m"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "aero_panel_run",
+    "category": "aero",
+    "risk": "compute",
+    "description": "Run Level-3 3D thick-body source-doublet panel solver for wing-body-nacelle interference and surface Cp distribution.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "alpha_deg": {
+          "description": "Angle of attack",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "beta_deg": {
+          "description": "Sideslip angle",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "gmres_tol": {
+          "description": "GMRES relative residual tolerance",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "mach": {
+          "description": "Freestream Mach number",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "mesh_resolution": {
+          "description": "3D panel resolution",
+          "enum": [
+            "coarse",
+            "medium",
+            "fine"
+          ],
+          "type": "string"
+        },
+        "solver": {
+          "description": "Linear solver",
+          "enum": [
+            "lu",
+            "gmres"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "mach",
+        "alpha_deg"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "aero_supersonic_wave_drag",
+    "category": "aero",
+    "risk": "compute",
+    "description": "Compute Eminton-Lord / Sears-Haack Supersonic Area Rule wave drag from Mach-cut A(x,theta) and Korn transonic M_dd.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "mach_list": {
+          "description": "Mach numbers to evaluate",
+          "items": {
+            "type": "number",
+            "x-unit": "1"
+          },
+          "type": "array"
+        },
+        "roll_cuts": {
+          "description": "Number of azimuthal Mach-plane roll angles theta",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "x_stations": {
+          "description": "Number of axial integration stations",
+          "type": "integer",
+          "x-unit": "1"
+        }
+      },
+      "required": [
+        "mach_list"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "aero_sweep",
+    "category": "aero",
+    "risk": "compute",
+    "description": "Run parallel multi-dimensional aerodynamic sweep over (Mach, alpha, beta, controls) at selected fidelity.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "alpha_deg": {
+          "description": "Angle of attack schedule",
+          "items": {
+            "type": "number",
+            "x-unit": "deg"
+          },
+          "type": "array"
+        },
+        "altitude_m": {
+          "description": "Geometric altitude",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "beta_deg": {
+          "description": "Sideslip schedule",
+          "items": {
+            "type": "number",
+            "x-unit": "deg"
+          },
+          "type": "array"
+        },
+        "control_matrix": {
+          "description": "Control surface deflection sweeps",
+          "type": "object"
+        },
+        "execution": {
+          "properties": {
+            "mode": {
+              "description": "Execution mode",
+              "enum": [
+                "auto",
+                "sync",
+                "async"
+              ],
+              "type": "string"
+            },
+            "seed": {
+              "description": "Deterministic RNG seed override",
+              "type": "integer",
+              "x-unit": "1"
+            },
+            "sync_timeout_ms": {
+              "description": "Synchronous wait timeout before returning JobHandle",
+              "type": "integer",
+              "x-unit": "1"
+            }
+          },
+          "type": "object"
+        },
+        "fidelity": {
+          "description": "Aerodynamic fidelity level",
+          "enum": [
+            "l0",
+            "l2_vlm",
+            "l3_panel",
+            "hybrid_highspeed"
+          ],
+          "type": "string"
+        },
+        "mach": {
+          "description": "Mach schedule",
+          "items": {
+            "type": "number",
+            "x-unit": "1"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "fidelity",
+        "mach",
+        "alpha_deg"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "aero_vlm_run",
+    "category": "aero",
+    "risk": "compute",
+    "description": "Run Level-2 3D Vortex Lattice Method (horseshoe/vortex-ring) with Trefftz CDi, viscous coupling, ground effect, and stability/control derivatives.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "alpha_deg": {
+          "description": "Angle of attack",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "altitude_m": {
+          "description": "Geometric altitude",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "beta_deg": {
+          "description": "Sideslip angle",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "compute_derivatives": {
+          "description": "Compute static, rotary, alpha-dot, control, and hinge derivatives",
+          "type": "boolean"
+        },
+        "controls_deg": {
+          "additionalProperties": {
+            "description": "Control deflection",
+            "type": "number",
+            "x-unit": "deg"
+          },
+          "type": "object"
+        },
+        "ground_height_m": {
+          "description": "Optional height AGL for image-vortex ground effect",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "mach": {
+          "description": "Freestream Mach number",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "panel_density": {
+          "description": "VLM panel mesh density",
+          "enum": [
+            "coarse",
+            "medium",
+            "fine"
+          ],
+          "type": "string"
+        },
+        "viscous_coupling": {
+          "description": "Enable Level-1 2D viscous strip-theory decambering",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mach",
+        "alpha_deg"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "aircraft_certify_build",
+    "category": "modeling",
+    "risk": "compute",
+    "description": "Run closed-loop aircraft build certification (DFM physical buildability, VLM aerodynamic stability, and 6-DOF cruise trim) and render a 1280x720 2x2 4-view visual contact sheet PNG with CG/AC markers and failing components highlighted crimson-red.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "cruise_alt_m": {
+          "description": "Optional cruise altitude in meters for aero stability and flight trim checks",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "cruise_mach": {
+          "description": "Optional cruise Mach number for aero stability and flight trim checks",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "output_dir": {
+          "description": "Optional temp-contained output directory for contact_sheet.png (defaults to <TempDir>/aperture-certify)",
+          "type": "string"
+        },
+        "return_inline_base64": {
+          "description": "Attach contact_sheet.png as an inline MCP image content block (default false)",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "aircraft_inspect",
+    "category": "geometry",
+    "risk": "read",
+    "description": "Inspect the active AircraftModel component tree, reference geometry (S_ref, b_ref, MAC), controls, engines, and mass status.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "component_ids": {
+          "description": "Optional subset of component IDs",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "detail": {
+          "description": "Output verbosity",
+          "enum": [
+            "summary",
+            "full"
+          ],
+          "type": "string"
+        },
+        "revision_id": {
+          "description": "Optional RevisionID",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "aircraft_new_blank",
+    "category": "modeling",
+    "risk": "mutate",
+    "description": "Create a clean, minimal blank starter aircraft from scratch (1 starter fuselage + 1 symmetric starter wing) via pkg/kinematics and initialize its default moving-parts rig.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "class": {
+          "description": "Aircraft classification for starter proportions (default ga)",
+          "enum": [
+            "aircraft",
+            "airliner",
+            "ga",
+            "uav"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Aircraft name (default 'Untitled Aircraft')",
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Optional commit rationale",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "airfoil_generate",
+    "category": "geometry",
+    "risk": "mutate",
+    "description": "Generate or import a 2D airfoil (NACA 4/5/6, Kulfan CST, biconvex, diamond, supercritical library, or Selig points).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "cst_lower": {
+          "description": "Lower surface Kulfan CST Bernstein weights",
+          "items": {
+            "type": "number",
+            "x-unit": "1"
+          },
+          "type": "array"
+        },
+        "cst_upper": {
+          "description": "Upper surface Kulfan CST Bernstein weights",
+          "items": {
+            "type": "number",
+            "x-unit": "1"
+          },
+          "type": "array"
+        },
+        "designation": {
+          "description": "Airfoil code e.g. 2412, SC(2)-0714",
+          "type": "string"
+        },
+        "id": {
+          "description": "Airfoil identifier",
+          "type": "string"
+        },
+        "max_t_loc": {
+          "description": "Chordwise location of max thickness",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "method": {
+          "description": "Generation method",
+          "enum": [
+            "naca4",
+            "naca5",
+            "naca6",
+            "cst",
+            "biconvex",
+            "diamond",
+            "library",
+            "selig_points"
+          ],
+          "type": "string"
+        },
+        "num_points": {
+          "description": "Discrete coordinate count",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "te_gap_ratio": {
+          "description": "Trailing-edge gap t_te/c",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "thickness_ratio": {
+          "description": "Maximum thickness-to-chord ratio t/c",
+          "type": "number",
+          "x-unit": "1"
+        }
+      },
+      "required": [
+        "id",
+        "method"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "airframe_copilot_and_bugs",
+    "category": "evo",
+    "risk": "mutate",
+    "description": "Run Aperture's Always-On 5-Model Airframe AI Copilot Fleet, unified airframe bug-finder with 1-click auto-fix, and spatial 3D part comments.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "action": {
+          "description": "Action to run (default scan)",
+          "enum": [
+            "scan",
+            "auto_fix",
+            "add_comment",
+            "resolve_comment",
+            "jump_to_comment"
+          ],
+          "type": "string"
+        },
+        "author": {
+          "description": "Author name for comment creation or resolution",
+          "type": "string"
+        },
+        "body": {
+          "description": "Body text for a spatial comment",
+          "type": "string"
+        },
+        "bug_id": {
+          "description": "Bug ID to auto-fix when action=auto_fix",
+          "type": "string"
+        },
+        "comment_id": {
+          "description": "Comment ID for resolve_comment or jump_to_comment",
+          "type": "string"
+        },
+        "part_id": {
+          "description": "Airframe part or bay ID (e.g. wing_main, engine_left, bay_avionics)",
+          "type": "string"
+        },
+        "severity": {
+          "description": "Spatial comment severity",
+          "enum": [
+            "INFO",
+            "WARN",
+            "BUG",
+            "BLOCKER"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "description": "Short title for a spatial comment",
+          "type": "string"
+        },
+        "x_m": {
+          "description": "m",
+          "type": "number",
+          "x-unit": "3D CAD anchor X coordinate in meters"
+        },
+        "y_m": {
+          "description": "m",
+          "type": "number",
+          "x-unit": "3D CAD anchor Y coordinate in meters"
+        },
+        "z_m": {
+          "description": "m",
+          "type": "number",
+          "x-unit": "3D CAD anchor Z coordinate in meters"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "allowables_query",
+    "category": "allowables",
+    "risk": "read",
+    "description": "Query MMPDS-15 / CMH-17 statistical A-Basis (T99/95) or B-Basis (T90/95) material allowables (Ftu, Fty, Fcy, Fsu, Et, Ec) at operating temperature (218..1000 K) and wet/dry environment, with optional statistical Margin of Safety.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "applied_stress_mpa": {
+          "description": "Optional applied stress in MPa to compute statistical Margin of Safety",
+          "type": "number",
+          "x-unit": "MPa"
+        },
+        "basis": {
+          "description": "Statistical basis (default A / T99/95)",
+          "enum": [
+            "A",
+            "B",
+            "A-Basis",
+            "B-Basis",
+            "T99/95",
+            "T90/95"
+          ],
+          "type": "string"
+        },
+        "failure_mode": {
+          "description": "Allowable strength mode for MoS calculation (default fty)",
+          "enum": [
+            "ftu",
+            "fty",
+            "fcy",
+            "fsu"
+          ],
+          "type": "string"
+        },
+        "material_id": {
+          "description": "Material ID or spec name (e.g. 'AMS 4045 Al 7075-T6', 'AMS 4037 Al 2024-T3', 'AMS 4911 Ti-6Al-4V', 'IM7/8552 CFRP Quasi-Iso', 'AMS 5596 Inconel 718')",
+          "type": "string"
+        },
+        "safety_factor": {
+          "description": "Optional safety factor for MoS calculation (default 1.5)",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "temp_k": {
+          "description": "Operating temperature in Kelvin [218..1000] (default 294.26 K RTD)",
+          "type": "number",
+          "x-unit": "K"
+        },
+        "wet": {
+          "description": "Apply elevated-temperature-wet (ETW) environmental knockdown (default false)",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "material_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "avionics_ima_afdx_audit",
+    "category": "flight",
+    "risk": "compute",
+    "description": "Validate IMA ARINC 653 time-and-space partition scheduling (exporting ARINC 653 XML) and compute deterministic ARINC 664 AFDX Virtual Link worst-case end-to-end latency bounds via Network Calculus.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "major_frame_ms": {
+          "description": "ARINC 653 major frame duration in ms (default 20.0)",
+          "type": "number",
+          "x-unit": "ms"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "blueprint_export_bom",
+    "category": "blueprint",
+    "risk": "external",
+    "description": "Export indented multi-level production Bill of Materials and load-driven AN/MS/NAS/Hi-Lok Fastener Schedule.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "format": {
+          "description": "Output format",
+          "enum": [
+            "csv",
+            "json",
+            "pdf"
+          ],
+          "type": "string"
+        },
+        "include_fastener_schedule": {
+          "description": "Include fastener grip-length and torque schedule",
+          "type": "boolean"
+        },
+        "output_path": {
+          "description": "Destination file path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "format",
+        "output_path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "blueprint_export_cmm",
+    "category": "blueprint",
+    "risk": "external",
+    "description": "Export Coordinate Measuring Machine (CMM) & Laser-Tracker QA inspection point clouds with profile tolerance bands (QIF 3.0 / DMIS / CSV).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "format": {
+          "description": "QA metrology format",
+          "enum": [
+            "qif",
+            "dmis",
+            "csv"
+          ],
+          "type": "string"
+        },
+        "include_datum_bores": {
+          "description": "Include hinge-line and 3-2-1 datum bore targets",
+          "type": "boolean"
+        },
+        "output_path": {
+          "description": "Destination file path",
+          "type": "string"
+        },
+        "point_spacing_m": {
+          "description": "Nominal OML inspection point spacing",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "format",
+        "output_path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "blueprint_export_cnc_dxf",
+    "category": "blueprint",
+    "risk": "external",
+    "description": "Export 1:1 unfolded CNC flat-pattern DXF R2018 files with bend allowances, reliefs, 3-2-1 tooling pins, and nested sheet layouts.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "kerf_mm": {
+          "description": "Cutting kerf width",
+          "type": "number",
+          "x-unit": "mm"
+        },
+        "nest_sheets": {
+          "description": "Run 2D nesting onto stock sheets",
+          "type": "boolean"
+        },
+        "output_dir": {
+          "description": "Destination directory for DXF files",
+          "type": "string"
+        },
+        "part_ids": {
+          "description": "Optional subset of parts",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sheet_stock_mm": {
+          "description": "Stock sheet dimensions [length_mm, width_mm]",
+          "items": {
+            "type": "number",
+            "x-unit": "mm"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "output_dir"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "blueprint_export_sheet",
+    "category": "blueprint",
+    "risk": "external",
+    "description": "Export specific ASME Y14.5-2018 production drawing sheet sets (GA, Lofting OML, Primary Structure, 1:1 Fabrication, Ply-Book, Kinematics/ICDs, Systems).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "format": {
+          "description": "Vector/raster output format",
+          "enum": [
+            "pdf_a1b",
+            "dxf_r2018",
+            "svg",
+            "png_preview"
+          ],
+          "type": "string"
+        },
+        "output_path": {
+          "description": "Destination path",
+          "type": "string"
+        },
+        "part_ids": {
+          "description": "Optional part filter",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "return_preview_base64": {
+          "description": "Return inline PNG preview",
+          "type": "boolean"
+        },
+        "sheet_format": {
+          "description": "Sheet size",
+          "enum": [
+            "iso_a0",
+            "iso_a1",
+            "iso_a2",
+            "iso_a3",
+            "ansi_c",
+            "ansi_d",
+            "ansi_e"
+          ],
+          "type": "string"
+        },
+        "sheet_set": {
+          "description": "Production sheet set",
+          "enum": [
+            "ga",
+            "lofting_oml",
+            "primary_structure",
+            "fabrication_1to1",
+            "composite_plybook",
+            "kinematics_icd",
+            "systems_routing"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "sheet_set",
+        "format",
+        "output_path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "blueprint_export_step_pmi",
+    "category": "blueprint",
+    "risk": "external",
+    "description": "Export exact trimmed NURBS B-Rep CAD assembly in STEP AP242 Ed.3 (ISO 10303-242) with embedded semantic PMI.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "include_internal_structure": {
+          "description": "Include spars, ribs, and bulkheads",
+          "type": "boolean"
+        },
+        "include_pmi": {
+          "description": "Embed semantic GD&T and datum PMI",
+          "type": "boolean"
+        },
+        "include_wind_tunnel_sting_cavity": {
+          "description": "Generate wind-tunnel sting-mount cavity",
+          "type": "boolean"
+        },
+        "output_path": {
+          "description": "Destination .stp/.step file",
+          "type": "string"
+        }
+      },
+      "required": [
+        "output_path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "blueprint_export_tdp",
+    "category": "blueprint",
+    "risk": "external",
+    "description": "Export a deterministic, SHA-256-signed ASME Y14.5 / ISO 128 Technical Data Package (.zip) with all 7 sheet sets, STEP AP242+PMI, 1:1 CNC DXFs, ply-book, BOM, and CMM pack.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "execution": {
+          "properties": {
+            "mode": {
+              "description": "Execution mode",
+              "enum": [
+                "auto",
+                "sync",
+                "async"
+              ],
+              "type": "string"
+            },
+            "seed": {
+              "description": "Deterministic RNG seed override",
+              "type": "integer",
+              "x-unit": "1"
+            },
+            "sync_timeout_ms": {
+              "description": "Synchronous wait timeout before returning JobHandle",
+              "type": "integer",
+              "x-unit": "1"
+            }
+          },
+          "type": "object"
+        },
+        "include_run_ids": {
+          "description": "Certification analysis RunIDs to bundle",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "output_path": {
+          "description": "Destination .zip path",
+          "type": "string"
+        },
+        "projection": {
+          "description": "Orthographic projection standard",
+          "enum": [
+            "third_angle",
+            "first_angle"
+          ],
+          "type": "string"
+        },
+        "require_dfm_pass": {
+          "description": "Hard-block export if DFM gate fails",
+          "type": "boolean"
+        },
+        "sheet_format": {
+          "description": "Drawing sheet size",
+          "enum": [
+            "iso_a0",
+            "iso_a1",
+            "iso_a2",
+            "iso_a3",
+            "ansi_c",
+            "ansi_d",
+            "ansi_e"
+          ],
+          "type": "string"
+        },
+        "units_drawing": {
+          "description": "Primary drawing display units",
+          "enum": [
+            "mm",
+            "in"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "output_path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "blueprint_validate_dfm",
+    "category": "blueprint",
+    "risk": "compute",
+    "description": "Run the 24-rule Design-for-Manufacturability (DFM-001..024) release gate prior to shop-floor blueprint generation.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "max_ply_dropoff_slope": {
+          "description": "Maximum composite ply drop-off ramp ratio",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "min_te_thickness_m": {
+          "description": "Minimum machinable trailing-edge thickness",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "revision_id": {
+          "description": "Optional RevisionID",
+          "type": "string"
+        },
+        "strict_release_gate": {
+          "description": "Fail on any blocking DFM violation",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "cert_physics_audit",
+    "category": "structures",
+    "risk": "compute",
+    "description": "Run FAR/CS 25.571 bird strike screening, FAR 25 Appendix C icing degradation & anti-ice power audit, NASA-STD-7009B CbA calibration-domain credit check, and deterministic RTCA DO-330 TQL-5 qualification pack generation.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "bird_mass_kg": {
+          "description": "Bird projectile mass in kg (default 1.81)",
+          "type": "number",
+          "x-unit": "kg"
+        },
+        "cba_aoa_deg": {
+          "description": "CbA query AoA in deg",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "cba_mach": {
+          "description": "CbA query Mach number",
+          "type": "number",
+          "x-unit": "Mach"
+        },
+        "impact_speed_m_s": {
+          "description": "Impact airspeed in m/s (default 160)",
+          "type": "number",
+          "x-unit": "m/s"
+        },
+        "skin_thickness_mm": {
+          "description": "Leading-edge skin thickness in mm (default 3.5)",
+          "type": "number",
+          "x-unit": "mm"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "combat_em_diagram",
+    "category": "flight",
+    "risk": "compute",
+    "description": "Compute aircraft Energy-Maneuverability Specific Excess Power Ps(M,h,Nz) contours, turn-rate doghouse, and corner velocity.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "altitude_m_list": {
+          "description": "Evaluation altitudes",
+          "items": {
+            "type": "number",
+            "x-unit": "m"
+          },
+          "type": "array"
+        },
+        "fuel_fraction": {
+          "description": "Combat fuel fraction",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "mach_max": {
+          "description": "Maximum Mach",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "mach_min": {
+          "description": "Minimum Mach",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "mach_steps": {
+          "description": "Mach grid resolution",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "nz_max_structural": {
+          "description": "Structural load factor ceiling",
+          "type": "number",
+          "x-unit": "g"
+        },
+        "pla": {
+          "description": "Power lever angle (1.0=Mil, 1.2=Max AB)",
+          "type": "number",
+          "x-unit": "1"
+        }
+      },
+      "required": [
+        "altitude_m_list",
+        "mach_min",
+        "mach_max"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "comp_aeroelastic_fsi",
+    "category": "aerocomp",
+    "risk": "compute",
+    "description": "Run coupled 2-way static aeroelastic FSI (L2 VLM <-> swept wingbox beam), inverse Jig-Twist design, aileron control effectiveness, and divergence q/qD screening.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "aileron_defl_deg": {
+          "description": "Aileron deflection for control effectiveness check (default 5.0 deg)",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "alpha_deg": {
+          "description": "Angle of attack (default 3.0 deg)",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "altitude_m": {
+          "description": "Geometric altitude (default 6000 m)",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "dynamic_q_pa": {
+          "description": "Optional explicit dynamic pressure override",
+          "type": "number",
+          "x-unit": "Pa"
+        },
+        "mach": {
+          "description": "Freestream Mach number (default 0.75)",
+          "type": "number",
+          "x-unit": "1"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "comp_airfoil_lab",
+    "category": "aerocomp",
+    "risk": "compute",
+    "description": "Run concurrent multi-airfoil 2D viscous comparison via L1 solver ((L/D)max, Cl_max, Cd_min, laminar bucket, x_tr/c) with optional Froude-Rankine/Conway actuator-disk propwash.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "airfoils": {
+          "description": "List of NACA airfoil codes (e.g. [\"0012\", \"2412\", \"4412\"])",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "alpha_deg": {
+          "description": "Angles of attack sweep",
+          "items": {
+            "type": "number",
+            "x-unit": "deg"
+          },
+          "type": "array"
+        },
+        "include_propwash": {
+          "description": "Also evaluate Froude-Rankine/Conway actuator-disk propwash sample",
+          "type": "boolean"
+        },
+        "mach": {
+          "description": "Freestream Mach number (default 0.20)",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "reynolds": {
+          "description": "Chord Reynolds number (default 3e6)",
+          "type": "number",
+          "x-unit": "1"
+        }
+      },
+      "required": [
+        "airfoils"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "comp_sizing_constraints",
+    "category": "aerocomp",
+    "risk": "compute",
+    "description": "Generate Raymer/SUAVE T/W vs W/S constraint diagram (stall, takeoff, landing, cruise, combat turn, climb Ps, ceiling, dash), optimal (W/S*, T/W*), and active aircraft design-point margins.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "cruise_alt_m": {
+          "description": "Design cruise altitude",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "cruise_mach": {
+          "description": "Design cruise Mach number",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "propulsion": {
+          "description": "Propulsion thrust-lapse model",
+          "enum": [
+            "piston_prop",
+            "turboprop",
+            "turbofan_high_bpr",
+            "turbofan_low_bpr",
+            "turbojet"
+          ],
+          "type": "string"
+        },
+        "takeoff_field_m": {
+          "description": "Balanced takeoff field length",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "turn_nz": {
+          "description": "Optional sustained combat turn load factor",
+          "type": "number",
+          "x-unit": "g"
+        },
+        "v_stall_m_s": {
+          "description": "Maximum stall speed at sea level",
+          "type": "number",
+          "x-unit": "m/s"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "comp_thermal_soak",
+    "category": "aerocomp",
+    "risk": "compute",
+    "description": "Compute supersonic/hypersonic aerodynamic heating (recovery Tr, convective hc, radiative equilibrium Teq, thermal stress) and screen Al/CFRP/Ti/Inconel/CMC materials across airframe zones.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "altitude_m": {
+          "description": "Flight altitude",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "mach": {
+          "description": "Flight Mach number",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "turbulent": {
+          "description": "Assume turbulent boundary layer (default true)",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mach",
+        "altitude_m"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "component_remove",
+    "category": "geometry",
+    "risk": "mutate",
+    "description": "Remove a wing, fuselage, control surface, store, or engine by ID.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "cascade": {
+          "description": "Also remove child control surfaces referencing this component",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "Component identifier to remove",
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Engineering rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "control_surface_upsert",
+    "category": "geometry",
+    "risk": "mutate",
+    "description": "Attach or update an articulated control surface (aileron, elevator, rudder, flap, slat, elevon, spoiler, speedbrake).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "chord_fraction": {
+          "description": "Control chord fraction (0,1]",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "control_slot": {
+          "description": "Canonical ControlSlot index [0..15] (auto-assigned from type if omitted: elevator/stabilator=0, aileron/flaperon=1, rudder=2, flap=3, slat=4, speedbrake=5, elevon=7, spoiler=9)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "eta_inboard": {
+          "description": "Inboard span fraction [0,1]",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "eta_outboard": {
+          "description": "Outboard span fraction [0,1]",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "id": {
+          "description": "Control surface identifier",
+          "type": "string"
+        },
+        "max_deflection_deg": {
+          "description": "Maximum deflection limit",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "max_rate_deg_s": {
+          "description": "Actuator rate limit",
+          "type": "number",
+          "x-unit": "deg/s"
+        },
+        "min_deflection_deg": {
+          "description": "Minimum deflection limit",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "parent_wing_id": {
+          "description": "Parent WingSpec ID",
+          "type": "string"
+        },
+        "symmetry_mode": {
+          "description": "Deflection symmetry",
+          "enum": [
+            "symmetric",
+            "antisymmetric",
+            "single"
+          ],
+          "type": "string"
+        },
+        "type": {
+          "description": "Surface type",
+          "enum": [
+            "aileron",
+            "elevator",
+            "elevon",
+            "flaperon",
+            "rudder",
+            "stabilator",
+            "plain_flap",
+            "slotted_flap",
+            "fowler_flap",
+            "slat",
+            "spoiler",
+            "speedbrake"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "parent_wing_id",
+        "type",
+        "eta_inboard",
+        "eta_outboard",
+        "chord_fraction",
+        "min_deflection_deg",
+        "max_deflection_deg"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "controller_bench_test",
+    "category": "flight",
+    "risk": "compute",
+    "description": "Compile a programmable real-time flight/actuator controller script and run a closed-loop Iron-Bird bench test coupled with physical kinematic actuators and a .np-board electrical/thermal model (voltage sag, brownout, MOSFET temps, oscilloscope telemetry).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "duration_s": {
+          "description": "Simulation duration in seconds (default 4.0)",
+          "type": "number",
+          "x-unit": "s"
+        },
+        "rate_hz": {
+          "description": "Control loop rate in Hz [50..1000] (default 200)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "scenario": {
+          "description": "Iron-Bird test scenario (default multi_axis_check)",
+          "enum": [
+            "multi_axis_check",
+            "step_pitch",
+            "step_roll",
+            "flap_sweep",
+            "brownout_stress"
+          ],
+          "type": "string"
+        },
+        "script": {
+          "description": "Controller script source (defaults to built-in 400Hz FBW PID + flap scheduling script)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "controller_export_c99",
+    "category": "flight",
+    "risk": "read",
+    "description": "Transpile a programmable flight/actuator controller script into clean, standalone MISRA-friendly C99 firmware source PLUS real-life hardware bus drivers (ARINC 429, MIL-STD-1553B, DroneCAN, DShot600, SAE J1939, CANopen CiA-402, 4-20 mA, PWM) bound to every installed engine, pump, valve, actuator, and sensor on the active aircraft.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "func_prefix": {
+          "description": "C99 identifier prefix (default np_ctrl)",
+          "type": "string"
+        },
+        "include_real_drivers": {
+          "description": "When true (default), also emit real-world C99 hardware driver header (np_hw_hal.h) and vehicle bus dispatch bound to every installed part",
+          "type": "boolean"
+        },
+        "rate_hz": {
+          "description": "Target real-time ISR loop rate in Hz (default 400)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "script": {
+          "description": "Controller script source (defaults to built-in FBW script)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "data_export_dataset",
+    "category": "blueprint",
+    "risk": "external",
+    "description": "Export maximum-depth raw engineering datasets (3D Cp/Cf fields, spanloads, AeroDB tensors, A/B/C/D matrices, propulsion stations, wingbox MoS, trajectories) to Parquet/CSV/JSON/MATLAB/VTK/JSBSim/DATCOM.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "dataset": {
+          "description": "Dataset slice",
+          "enum": [
+            "surface_field",
+            "spanload",
+            "aerodb_tensor",
+            "state_space_abcd",
+            "propulsion_stations",
+            "wingbox_mos",
+            "flutter_vgw",
+            "trajectory",
+            "pareto_archive",
+            "all_run_data"
+          ],
+          "type": "string"
+        },
+        "format": {
+          "description": "Export file format",
+          "enum": [
+            "parquet",
+            "csv",
+            "json",
+            "matlab_mat",
+            "vtk_vtu",
+            "aerodb_bin",
+            "jsbsim_xml",
+            "datcom"
+          ],
+          "type": "string"
+        },
+        "output_path": {
+          "description": "Destination file path",
+          "type": "string"
+        },
+        "run_id": {
+          "description": "RunID whose raw dataset will be exported",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "format",
+        "output_path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "debug_physics_trace",
+    "category": "debug",
+    "risk": "compute",
+    "description": "Run a deep diagnostic trace on any Aperture physics/CAD/manufacturing subsystem, scanning outputs for NaN/Inf, checking mesh watertightness, Euler characteristic, solver residuals, condition numbers, and elapsed microseconds.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "alpha_deg": {
+          "description": "Optional evaluation angle of attack",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "altitude_m": {
+          "description": "Optional evaluation geometric altitude",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "mach": {
+          "description": "Optional evaluation Mach number",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "subsystem": {
+          "description": "Target Aperture subsystem to trace",
+          "enum": [
+            "geom",
+            "aero_l0",
+            "aero_l1",
+            "aero_l2",
+            "aero_l3",
+            "highspeed",
+            "prop",
+            "structures",
+            "flight_6dof",
+            "radar_aero",
+            "blueprint_dfm"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "subsystem"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "debug_self_check",
+    "category": "debug",
+    "risk": "compute",
+    "description": "Run a fast end-to-end health diagnostic across all 5 reference aircraft (C172, B747, C172, HALE, 5th-Gen) and runtime environment (colab CLI, IDE IPC socket), returning a structured pass/fail health matrix.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "aircraft_filter": {
+          "description": "Optional subset of reference aircraft IDs (c172, b747, c172, hale, c172)",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "include_radar": {
+          "description": "Include PO+SBR Radar/Aero sweep verification (default true)",
+          "type": "boolean"
+        },
+        "include_tdp": {
+          "description": "Include coupled ASME Y14.5 / ISO 128 TDP export verification (default true)",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "doe_sample",
+    "category": "mdao",
+    "risk": "compute",
+    "description": "Generate and evaluate a Maximin Latin Hypercube or Sobol' Design of Experiments table with optional RBF/Kriging surrogate fit.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "execution": {
+          "properties": {
+            "mode": {
+              "description": "Execution mode",
+              "enum": [
+                "auto",
+                "sync",
+                "async"
+              ],
+              "type": "string"
+            },
+            "seed": {
+              "description": "Deterministic RNG seed override",
+              "type": "integer",
+              "x-unit": "1"
+            },
+            "sync_timeout_ms": {
+              "description": "Synchronous wait timeout before returning JobHandle",
+              "type": "integer",
+              "x-unit": "1"
+            }
+          },
+          "type": "object"
+        },
+        "fit_surrogate": {
+          "description": "Optional surrogate model fit",
+          "enum": [
+            "none",
+            "rbf",
+            "kriging"
+          ],
+          "type": "string"
+        },
+        "method": {
+          "description": "Sampling algorithm",
+          "enum": [
+            "lhs_maximin",
+            "sobol"
+          ],
+          "type": "string"
+        },
+        "metrics": {
+          "description": "Output metrics to record",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sample_count": {
+          "description": "Number of design points",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "variables": {
+          "items": {
+            "type": "object"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "method",
+        "sample_count",
+        "variables",
+        "metrics"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "engine_configure_cycle",
+    "category": "propulsion",
+    "risk": "mutate",
+    "description": "Configure a propulsion unit's thermodynamic cycle (turbojet, AB aircraft turbofan, high-BPR turbofan, turboprop, BEMT prop, electric, rocket), optionally seeded from an OEM hardware catalog engine, returning Brayton cycle and EstimateCycleFromTurbineParams sizing metrics.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "catalog_id": {
+          "description": "Optional OEM engine catalog_id to seed thermodynamic and nozzle defaults",
+          "type": "string"
+        },
+        "count": {
+          "description": "Number of engines",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "cycle_type": {
+          "description": "Propulsion cycle architecture",
+          "enum": [
+            "turbojet",
+            "turbofan_low_bpr_ab",
+            "turbofan_high_bpr",
+            "turboprop",
+            "piston_bemt",
+            "electric_bemt",
+            "rocket"
+          ],
+          "type": "string"
+        },
+        "design_point": {
+          "description": "Cycle parameters (mass_flow_kg_s, bpr, opr, fpr, tit_k, ab_temp_k, diameter_m, lpc_stages, hpc_stages, inlet_type, nozzle_type, tvc_max_deg)",
+          "type": "object"
+        },
+        "id": {
+          "description": "Engine identifier",
+          "type": "string"
+        },
+        "station_cad_m": {
+          "description": "Thrust application point in CAD frame",
+          "items": {
+            "type": "number",
+            "x-unit": "m"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "cycle_type",
+        "station_cad_m"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "engine_generate_deck",
+    "category": "propulsion",
+    "risk": "compute",
+    "description": "Generate installed thrust, TSFC, mass-flow, and station 0..9 thermodynamic EngineDeck over (Mach, altitude, PLA).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "altitude_m_grid": {
+          "description": "Altitude grid",
+          "items": {
+            "type": "number",
+            "x-unit": "m"
+          },
+          "type": "array"
+        },
+        "engine_id": {
+          "description": "Configured engine ID",
+          "type": "string"
+        },
+        "mach_grid": {
+          "description": "Mach grid",
+          "items": {
+            "type": "number",
+            "x-unit": "1"
+          },
+          "type": "array"
+        },
+        "pla_grid": {
+          "description": "Power Lever Angle grid (1.0=Mil, 1.2=Max AB)",
+          "items": {
+            "type": "number",
+            "x-unit": "1"
+          },
+          "type": "array"
+        },
+        "set_active": {
+          "description": "Bind generated EngineDeck as active propulsion deck",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "engine_id",
+        "mach_grid",
+        "altitude_m_grid"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "evo_apply_candidate",
+    "category": "evo",
+    "risk": "mutate",
+    "description": "Apply an evolved candidate's part genome to the active AircraftModel via an atomic undoable model.Command, returning the new RevisionID and diff summary.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "candidate_id": {
+          "description": "Optional candidate identifier",
+          "type": "string"
+        },
+        "genome": {
+          "description": "Evolved candidate gene vector",
+          "items": {
+            "type": "number",
+            "x-unit": "1"
+          },
+          "type": "array"
+        },
+        "part": {
+          "description": "Target part kind",
+          "enum": [
+            "airfoil_cst",
+            "wing_planform",
+            "clean_tail",
+            "sduct_nozzle"
+          ],
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Engineering rationale for applying evolved candidate",
+          "type": "string"
+        }
+      },
+      "required": [
+        "part",
+        "genome"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "evo_probe_hardware",
+    "category": "evo",
+    "risk": "read",
+    "description": "Probe local GPU compute hardware (Vulkan/ROCm/CUDA/Metal), google-colab-cli availability, and return deterministic compute routing recommendation.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "workload_score": {
+          "description": "Optional estimated workload score for routing preview",
+          "type": "integer",
+          "x-unit": "1"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "evo_run_part_evolution",
+    "category": "evo",
+    "risk": "compute",
+    "description": "Run multi-objective NSGA-II + optional 5-MLP neural-ensemble surrogate evolution for aircraft parts (airfoil_cst, wing_planform, clean_tail, sduct_nozzle) on CPU, local GPU, or Colab GPU.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "alpha_deg": {
+          "description": "Design point angle of attack",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "altitude_m": {
+          "description": "Design point geometric altitude",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "backend": {
+          "description": "Compute backend selection (default auto)",
+          "enum": [
+            "auto",
+            "cpu",
+            "local_gpu",
+            "colab_gpu"
+          ],
+          "type": "string"
+        },
+        "colab_gpu": {
+          "description": "Colab GPU accelerator when offloading",
+          "enum": [
+            "T4",
+            "L4",
+            "G4",
+            "A100",
+            "H100"
+          ],
+          "type": "string"
+        },
+        "flight_mach": {
+          "description": "Design point Mach number",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "generations": {
+          "description": "Number of evolutionary generations (default 8)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "part": {
+          "description": "Target aircraft subsystem to evolve",
+          "enum": [
+            "airfoil_cst",
+            "wing_planform",
+            "clean_tail",
+            "sduct_nozzle"
+          ],
+          "type": "string"
+        },
+        "population": {
+          "description": "NSGA-II population size (default 16)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "seed": {
+          "description": "Deterministic RNG seed (default 42)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "use_surrogate": {
+          "description": "Enable online 5-MLP neural-ensemble surrogate screening (default true)",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "part"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "evo_topology_optimize_rib",
+    "category": "evo",
+    "risk": "compute",
+    "description": "Run 2D Q4 FEM SIMP structural topology optimization with optional TPMS Gyroid lattice infill and extract closed 2D CNC lightening-hole contours.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "gyroid_infill": {
+          "description": "Apply TPMS Gyroid lattice infill mask to intermediate density zones",
+          "type": "boolean"
+        },
+        "load_case": {
+          "description": "Structural load case (default wing_rib)",
+          "enum": [
+            "wing_rib",
+            "cantilever",
+            "mbb"
+          ],
+          "type": "string"
+        },
+        "max_iter": {
+          "description": "Maximum Optimality Criteria iterations (default 30)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "nx": {
+          "description": "Finite element mesh count along X (default 24)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "ny": {
+          "description": "Finite element mesh count along Y (default 10)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "volume_frac": {
+          "description": "Target solid volume fraction in (0.15, 0.85) (default 0.45)",
+          "type": "number",
+          "x-unit": "1"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fcs_configure_laws",
+    "category": "flight",
+    "risk": "mutate",
+    "description": "Configure Fly-By-Wire / SAS control laws (PID, gain-scheduled CAS, LQR, NDI/INDI) and flight envelope protections.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "architecture": {
+          "description": "FCS control architecture",
+          "enum": [
+            "open_loop",
+            "sas_pid",
+            "cas_gain_scheduled",
+            "lqr",
+            "ndi",
+            "custom_graph"
+          ],
+          "type": "string"
+        },
+        "envelope_protections": {
+          "description": "alpha_max_deg, nz_max, nz_min, roll_rate_max_deg_s",
+          "type": "object"
+        },
+        "gain_schedules": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "graph": {
+          "description": "Typed FCSGraph block diagram",
+          "type": "object"
+        },
+        "rationale": {
+          "description": "Engineering rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "architecture"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fcs_stability_margins",
+    "category": "flight",
+    "risk": "compute",
+    "description": "Compute broken-loop Bode/Nyquist gain margin (dB), phase margin (deg), and crossover frequencies per MIL-DTL-9490.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "freq_max_rad_s": {
+          "description": "Maximum sweep frequency",
+          "type": "number",
+          "x-unit": "rad/s"
+        },
+        "freq_min_rad_s": {
+          "description": "Minimum sweep frequency",
+          "type": "number",
+          "x-unit": "rad/s"
+        },
+        "loop_break_channel": {
+          "description": "Loop break point",
+          "enum": [
+            "pitch_elevator",
+            "roll_aileron",
+            "yaw_rudder",
+            "all"
+          ],
+          "type": "string"
+        },
+        "points": {
+          "description": "Log-spaced frequency samples",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "trim_run_id": {
+          "description": "RunID of trim point",
+          "type": "string"
+        }
+      },
+      "required": [
+        "trim_run_id",
+        "loop_break_channel"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "flight_flying_qualities_audit",
+    "category": "flight",
+    "risk": "compute",
+    "description": "Audit eigenmodes and transient handling qualities against MIL-STD-1797A (Class I-IV, Cat A/B/C) or FAR Part 25.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "aircraft_class": {
+          "description": "MIL-STD-1797A aircraft class",
+          "enum": [
+            "I",
+            "II",
+            "III",
+            "IV"
+          ],
+          "type": "string"
+        },
+        "eigenmodes_run_id": {
+          "description": "RunID from flight_linearize_eigenmodes",
+          "type": "string"
+        },
+        "flight_phase": {
+          "description": "Flight phase category",
+          "enum": [
+            "A",
+            "B",
+            "C"
+          ],
+          "type": "string"
+        },
+        "standard": {
+          "description": "Handling qualities standard",
+          "enum": [
+            "mil_std_1797a",
+            "far25"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "eigenmodes_run_id",
+        "aircraft_class",
+        "flight_phase"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "flight_linearize_eigenmodes",
+    "category": "flight",
+    "risk": "compute",
+    "description": "Linearize 6-DOF EOM around a trim state into 12-state (A,B,C,D) matrices and classify Short Period, Phugoid, Dutch Roll, Roll, and Spiral modes.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "include_closed_loop_fcs": {
+          "description": "Include active FBW/SAS control laws in linearization",
+          "type": "boolean"
+        },
+        "perturbation_method": {
+          "description": "Jacobian differentiation scheme",
+          "enum": [
+            "central_diff",
+            "complex_step"
+          ],
+          "type": "string"
+        },
+        "trim_run_id": {
+          "description": "RunID of a converged flight_trim",
+          "type": "string"
+        }
+      },
+      "required": [
+        "trim_run_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "flight_simulate_maneuver",
+    "category": "flight",
+    "risk": "compute",
+    "description": "Run deterministic nonlinear 6-DOF time-domain maneuver simulation (step, doublet, 3-2-1-1, pull-up, roll, OEI, takeoff, landing) with optional turbulence.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "amplitude": {
+          "description": "Normalized input amplitude",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "axis": {
+          "description": "Excitation axis",
+          "enum": [
+            "pitch",
+            "roll",
+            "yaw",
+            "throttle"
+          ],
+          "type": "string"
+        },
+        "dt_s": {
+          "description": "Integrator time step",
+          "type": "number",
+          "x-unit": "s"
+        },
+        "duration_s": {
+          "description": "Simulation duration",
+          "type": "number",
+          "x-unit": "s"
+        },
+        "execution": {
+          "properties": {
+            "mode": {
+              "description": "Execution mode",
+              "enum": [
+                "auto",
+                "sync",
+                "async"
+              ],
+              "type": "string"
+            },
+            "seed": {
+              "description": "Deterministic RNG seed override",
+              "type": "integer",
+              "x-unit": "1"
+            },
+            "sync_timeout_ms": {
+              "description": "Synchronous wait timeout before returning JobHandle",
+              "type": "integer",
+              "x-unit": "1"
+            }
+          },
+          "type": "object"
+        },
+        "fcs_enabled": {
+          "description": "Enable closed-loop FCS",
+          "type": "boolean"
+        },
+        "integrator": {
+          "description": "Numerical integrator",
+          "enum": [
+            "rk4",
+            "dopri54",
+            "symplectic"
+          ],
+          "type": "string"
+        },
+        "maneuver": {
+          "description": "Maneuver profile",
+          "enum": [
+            "step",
+            "doublet",
+            "3211",
+            "pull_up",
+            "roll",
+            "oei_cut",
+            "takeoff",
+            "landing",
+            "custom_script"
+          ],
+          "type": "string"
+        },
+        "trim_run_id": {
+          "description": "Initial trim RunID",
+          "type": "string"
+        },
+        "turbulence": {
+          "description": "Dryden/von Karman turbulence config",
+          "type": "object"
+        }
+      },
+      "required": [
+        "maneuver",
+        "duration_s"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "flight_trim",
+    "category": "flight",
+    "risk": "compute",
+    "description": "Solve nonlinear 6-DOF trim (level, climb, coordinated turn, sideslip, or OEI V_MC) with Levenberg-Marquardt diagnostics.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "altitude_m": {
+          "description": "Geometric altitude",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "bank_deg": {
+          "description": "Bank angle",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "beta_deg": {
+          "description": "Target sideslip angle",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "eas_m_s": {
+          "description": "Target equivalent airspeed",
+          "type": "number",
+          "x-unit": "m/s"
+        },
+        "failed_engine_id": {
+          "description": "Inoperative engine ID for OEI V_MC",
+          "type": "string"
+        },
+        "fuel_fraction": {
+          "description": "Fuel fraction [0,1]",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "gamma_deg": {
+          "description": "Flight-path climb angle",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "load_factor_nz": {
+          "description": "Target load factor",
+          "type": "number",
+          "x-unit": "g"
+        },
+        "mach": {
+          "description": "Target Mach number",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "mode": {
+          "description": "Trim flight condition",
+          "enum": [
+            "level",
+            "climb",
+            "coordinated_turn",
+            "sideslip",
+            "oei_vmc"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "altitude_m"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "ftm_campbell_flutter",
+    "category": "flight",
+    "risk": "compute",
+    "description": "Verify IRIG-106 Chapter 10 telemetry packet encoding/decoding & TMATS metadata and run Hann-windowed Campbell spectral analysis to extract flutter modal frequency and damping ratio.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "inject_freq_hz": {
+          "description": "Modal excitation frequency in Hz (default 12.5)",
+          "type": "number",
+          "x-unit": "Hz"
+        },
+        "sample_rate_hz": {
+          "description": "Accelerometer sampling rate in Hz (default 200.0)",
+          "type": "number",
+          "x-unit": "Hz"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fuselage_upsert",
+    "category": "geometry",
+    "risk": "mutate",
+    "description": "Create or update a lofted fuselage, canopy, nacelle, or boom from axial cross-section stations in CAD coordinates (+X aft, +Y right, +Z up).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "description": "Unique fuselage identifier",
+          "type": "string"
+        },
+        "open_aft": {
+          "description": "Omit aft cap and loft an inner exhaust shroud tunnel",
+          "type": "boolean"
+        },
+        "open_loop": {
+          "description": "Loft entire body as a thin-walled open-arc half-shell",
+          "type": "boolean"
+        },
+        "open_nose": {
+          "description": "Omit nose cap and loft an inner intake lip shroud",
+          "type": "boolean"
+        },
+        "origin_cad_m": {
+          "description": "Nose origin in CAD frame [X,Y,Z] (+X aft, +Y right, +Z up)",
+          "items": {
+            "type": "number",
+            "x-unit": "m"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "rationale": {
+          "description": "Engineering rationale",
+          "type": "string"
+        },
+        "recompute_ref": {
+          "description": "Recompute aircraft reference geometry after upsert (default true)",
+          "type": "boolean"
+        },
+        "role": {
+          "description": "Body role (stored in fuselage Name)",
+          "enum": [
+            "fuselage",
+            "canopy",
+            "nacelle",
+            "boom",
+            "fairing"
+          ],
+          "type": "string"
+        },
+        "shell_thickness_m": {
+          "description": "Wall thickness for open-arc shells and end shrouds (default 0.035)",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "stations": {
+          "items": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "properties": {
+              "chine_angle_deg": {
+                "description": "Optional clean chine angle (>0 lofts sharp chine cross-section)",
+                "type": "number",
+                "x-unit": "deg"
+              },
+              "contour_yz": {
+                "description": "Optional freeform local [Y, Z] cross-section vertices in meters (>=3 points)",
+                "items": {
+                  "items": {
+                    "type": "number",
+                    "x-unit": "m"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "minItems": 3,
+                "type": "array"
+              },
+              "height_m": {
+                "description": "Full cross-section height",
+                "type": "number",
+                "x-unit": "m"
+              },
+              "open_arc_end_deg": {
+                "description": "End polar angle for open-arc station (default 360)",
+                "type": "number",
+                "x-unit": "deg"
+              },
+              "open_arc_start_deg": {
+                "description": "Start polar angle for open-arc station (default 180)",
+                "type": "number",
+                "x-unit": "deg"
+              },
+              "open_loop": {
+                "description": "Carve this station as an open-arc half-shell (e.g. recessed cockpit bay)",
+                "type": "boolean"
+              },
+              "superellipse_n": {
+                "description": "Superellipse shape exponent",
+                "type": "number",
+                "x-unit": "1"
+              },
+              "width_m": {
+                "description": "Full cross-section width",
+                "type": "number",
+                "x-unit": "m"
+              },
+              "x_m": {
+                "description": "Axial station X relative to origin_cad_m[0] (+X aft)",
+                "type": "number",
+                "x-unit": "m"
+              },
+              "z_center_m": {
+                "description": "Vertical spine offset Z relative to origin_cad_m[2] (+Z up)",
+                "type": "number",
+                "x-unit": "m"
+              }
+            },
+            "required": [
+              "x_m",
+              "width_m",
+              "height_m"
+            ],
+            "type": "object"
+          },
+          "minItems": 3,
+          "type": "array"
+        },
+        "symmetry": {
+          "description": "Symmetry plane (xz_mirror atomically upserts <id>_mirror at -Y when |origin_cad_m[1]| > 0.01)",
+          "enum": [
+            "none",
+            "xz_mirror"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "origin_cad_m",
+        "stations"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "geom_cpacs_export",
+    "category": "geometry",
+    "risk": "read",
+    "description": "Export the active AircraftModel to DLR CPACS v3.5 XML with persistent uIDs, wing sections/airfoils/sweep/dihedral, and fuselage loft stations.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "geometry_validate",
+    "category": "geometry",
+    "risk": "read",
+    "description": "Validate watertightness (Euler V-E+F=2), component interference, wetted area, MAC, and Mach-plane area distribution A(x,theta).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "area_dist_mach": {
+          "description": "Mach number for oblique area-rule cuts",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "check_interference": {
+          "description": "Run 3D component clash detection",
+          "type": "boolean"
+        },
+        "check_watertight": {
+          "description": "Verify Euler characteristic V-E+F=2",
+          "type": "boolean"
+        },
+        "compute_area_dist": {
+          "description": "Compute Mach-plane area distribution A(x,theta)",
+          "type": "boolean"
+        },
+        "revision_id": {
+          "description": "Optional RevisionID",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "hardware_audit_packaging",
+    "category": "hardware",
+    "risk": "read",
+    "description": "Run full 3D OML containment (protrusion), pairwise 3D AABB interference (clash), electrical power balance, and thermal ECS cooling audit on the active aircraft's hardware layout.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "clearance_m": {
+          "description": "Inward OML skin clearance margin in meters (default 0.01)",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "mach": {
+          "description": "Optional Mach number for coupled aero/prop/Aero summary (default 0.85)",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "material_id": {
+          "description": "Optional airframe structural material ID",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "hardware_catalog",
+    "category": "hardware",
+    "risk": "read",
+    "description": "List Aperture's 93-item industrial 3D aerospace OEM & ATA hardware catalog (OEM turbofans/turboprops/pistons with dry/AB thrust & NozzleStyle, S-ducts, TVC nozzles, fuel tanks, AESA radars, targeting pods, ejection seats, payload/racks, flight-control actuators, landing gear, APU/hydraulics/ECS) with SI dimensions, manufacturer, mass, thrust, electrical, thermal, drag, and Aero parameters.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "ata_chapter": {
+          "description": "Optional ATA chapter prefix/substring filter (e.g. '72', '27', '32')",
+          "type": "string"
+        },
+        "category": {
+          "description": "Optional hardware subsystem category filter",
+          "enum": [
+            "engine",
+            "inlet_nozzle",
+            "fuel",
+            "avionics",
+            "cockpit",
+            "payload",
+            "gear"
+          ],
+          "type": "string"
+        },
+        "manufacturer": {
+          "description": "Optional case-insensitive OEM manufacturer substring filter",
+          "type": "string"
+        },
+        "query": {
+          "description": "Optional case-insensitive free-text filter across id, name, manufacturer, typical_aircraft, store_type, and ata_chapter",
+          "type": "string"
+        },
+        "store_type": {
+          "description": "Optional store/subsystem type substring filter",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "hardware_control_api",
+    "category": "hardware",
+    "risk": "read",
+    "description": "Return authentic real-world hardware control APIs (bus protocol, wire addresses/labels/PGNs/DTIDs, update rates, ranges, OEM controller reference, and failsafe state) for a specific catalog part ID or for every installed part on the active aircraft.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "catalog_id": {
+          "description": "Optional catalog part ID (e.g. f119_pw_100, rotax_915_is, np_motor_outrunner_80kv, pump_hyd_axial_piston_5000psi, valve_solenoid_shutoff_28v); omit to inspect all parts installed on the active aircraft",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "hardware_layout",
+    "category": "hardware",
+    "risk": "read",
+    "description": "Inspect the active aircraft's placed internal and external 3D hardware layout, built-up structural/dry/fuel mass, CG travel ('potato') envelope, inertia tensor, and coupled aero-propulsive/Aero deltas.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "fuel_fraction": {
+          "description": "Optional mission fuel fraction override [0..1]",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "mach": {
+          "description": "Optional Mach number for coupled drag/wave-drag/thrust-line evaluation",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "material_id": {
+          "description": "Optional airframe structural material ID for built-up structural mass",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "hardware_place_or_move",
+    "category": "hardware",
+    "risk": "mutate",
+    "description": "Add a catalog hardware subsystem, move an existing item in CAD meters, remove an item, clear all items, toggle Y-symmetry, or set global fuel fraction, returning updated built-up mass/CG, packaging audit, and coupled aero/Aero deltas.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "action": {
+          "description": "Mutation action (defaults to add if catalog_id provided, else move)",
+          "enum": [
+            "add",
+            "move",
+            "remove",
+            "clear_all",
+            "set_fuel",
+            "set_symmetric"
+          ],
+          "type": "string"
+        },
+        "catalog_id": {
+          "description": "Canonical hardware catalog ID (required for action=add)",
+          "type": "string"
+        },
+        "delta_m": {
+          "description": "Relative CAD translation [dX, dY, dZ] in meters for action=move",
+          "items": {
+            "type": "number",
+            "x-unit": "m"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "fuel_fraction": {
+          "description": "Global mission fuel fraction [0..1] for action=set_fuel",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "id": {
+          "description": "Hardware instance ID (optional for add, required for move/remove/set_symmetric)",
+          "type": "string"
+        },
+        "mach": {
+          "description": "Optional Mach number for coupled deltas (default 0.85)",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "position_cad": {
+          "description": "Absolute CAD placement/center coordinates [X, Y, Z] in meters",
+          "items": {
+            "type": "number",
+            "x-unit": "m"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "symmetric": {
+          "description": "Mirror hardware item across Y=0 symmetry plane",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "ide_debug_control",
+    "category": "debug",
+    "risk": "mutate",
+    "description": "Drive the live running Aperture Gio IDE over IPC (switch mode/aircraft, select component, set shading/camera preset, toggle theme/units/mach-cone/slice, trigger 6-DOF maneuver).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "aircraft": {
+          "description": "Reference aircraft to load",
+          "enum": [
+            "c172",
+            "b747",
+            "c172",
+            "hale",
+            "c172",
+            "c172"
+          ],
+          "type": "string"
+        },
+        "camera_preset": {
+          "description": "3D viewport camera preset",
+          "enum": [
+            "iso",
+            "top",
+            "front",
+            "side",
+            "fit"
+          ],
+          "type": "string"
+        },
+        "cycle_units": {
+          "description": "Cycle display units (SI/imperial)",
+          "type": "boolean"
+        },
+        "mode": {
+          "description": "Target IDE workspace mode",
+          "enum": [
+            "cad",
+            "aero",
+            "struct",
+            "flight",
+            "blueprint",
+            "mcp",
+            "radar",
+            "evo"
+          ],
+          "type": "string"
+        },
+        "select_component": {
+          "description": "Component ID to select in the scene tree",
+          "type": "string"
+        },
+        "shading": {
+          "description": "3D viewport shading mode",
+          "enum": [
+            "matte",
+            "wire",
+            "cp",
+            "aero",
+            "xray",
+            "pathtrace"
+          ],
+          "type": "string"
+        },
+        "socket_path": {
+          "description": "Optional explicit Aperture IDE Unix socket path",
+          "type": "string"
+        },
+        "toggle_mach_cone": {
+          "description": "Toggle supersonic Mach cone overlay",
+          "type": "boolean"
+        },
+        "toggle_slice": {
+          "description": "Toggle axial cross-section slice overlay",
+          "type": "boolean"
+        },
+        "toggle_theme": {
+          "description": "Toggle dark/light IDE theme",
+          "type": "boolean"
+        },
+        "trigger_maneuver": {
+          "description": "Trigger live 6-DOF flight maneuver",
+          "enum": [
+            "reset",
+            "doublet",
+            "pullup",
+            "roll"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "ide_debug_screenshot",
+    "category": "debug",
+    "risk": "read",
+    "description": "Capture a live PNG screenshot of the running Aperture IDE viewport/window/sheet/plot over IPC (or headless software render fallback), returning multimodal image/png base64 and SHA-256 metadata.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "height_px": {
+          "description": "Image height in pixels (default 400)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "return_inline_base64": {
+          "description": "Return inline image/png content block (default true)",
+          "type": "boolean"
+        },
+        "socket_path": {
+          "description": "Optional explicit Aperture IDE Unix socket path",
+          "type": "string"
+        },
+        "target": {
+          "description": "Capture target (default viewport)",
+          "enum": [
+            "viewport",
+            "window",
+            "sheet",
+            "plot"
+          ],
+          "type": "string"
+        },
+        "view": {
+          "description": "Camera preset for headless fallback",
+          "enum": [
+            "iso",
+            "top",
+            "front",
+            "side",
+            "3view_ortho"
+          ],
+          "type": "string"
+        },
+        "width_px": {
+          "description": "Image width in pixels (default 640)",
+          "type": "integer",
+          "x-unit": "1"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "ide_debug_state",
+    "category": "debug",
+    "risk": "read",
+    "description": "Query live running Aperture Gio IDE state over Unix socket IPC (mode, aircraft, revision, camera, FrameMetrics, open panels, runtime memory, goroutines, recent errors), falling back gracefully to headless state.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "include_recent_errors": {
+          "description": "Include recent IDE error log entries (default true)",
+          "type": "boolean"
+        },
+        "include_runtime": {
+          "description": "Include Go runtime memory and goroutine telemetry (default true)",
+          "type": "boolean"
+        },
+        "socket_path": {
+          "description": "Optional explicit Aperture IDE Unix socket path (auto-discovered if omitted)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "ide_human_interact",
+    "category": "debug",
+    "risk": "mutate",
+    "description": "Human-Interaction MCP Mode: inject real mouse/scroll/drag/marquee/gizmo/keyboard/tab/shading actions through Aperture's live desktop viewport input pipeline (requires aperture-mcp --human-mode or human_mode: true AND aperture --allow-human-mcp), returning camera/selection/geometry deltas, Vulkan frame timing, post-action screenshot, and full mechanical/specific/fuel/battery energies and physics telemetry.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "action": {
+          "description": "Single human action to execute (alternative to actions array)",
+          "enum": [
+            "click",
+            "orbit_drag",
+            "pan_drag",
+            "scroll_zoom",
+            "marquee_select",
+            "gizmo_drag",
+            "key",
+            "switch_tab",
+            "set_shading",
+            "set_ref"
+          ],
+          "type": "string"
+        },
+        "actions": {
+          "description": "Ordered batch of human actions (max 64 steps)",
+          "items": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "properties": {
+              "action": {
+                "description": "Action type",
+                "enum": [
+                  "click",
+                  "orbit_drag",
+                  "pan_drag",
+                  "scroll_zoom",
+                  "marquee_select",
+                  "gizmo_drag",
+                  "key",
+                  "switch_tab",
+                  "set_shading",
+                  "set_ref"
+                ],
+                "type": "string"
+              },
+              "axis": {
+                "description": "3D gizmo drag axis",
+                "enum": [
+                  "X",
+                  "Y",
+                  "Z"
+                ],
+                "type": "string"
+              },
+              "dx_px": {
+                "description": "Gizmo drag horizontal pixel delta",
+                "type": "number",
+                "x-unit": "px"
+              },
+              "dy_px": {
+                "description": "Gizmo drag vertical pixel delta",
+                "type": "number",
+                "x-unit": "px"
+              },
+              "key": {
+                "description": "Keyboard shortcut to press",
+                "enum": [
+                  "Delete",
+                  "Backspace",
+                  "Ctrl+Z",
+                  "Ctrl+Y",
+                  "Esc",
+                  "F",
+                  "X",
+                  "W"
+                ],
+                "type": "string"
+              },
+              "normalized": {
+                "description": "Interpret x/y/x0/y0/x1/y1 as normalized [0..1] coordinates",
+                "type": "boolean"
+              },
+              "ref": {
+                "description": "Target reference aircraft for set_ref",
+                "enum": [
+                  "blank",
+                  "c172",
+                  "b747",
+                  "c172",
+                  "hale",
+                  "c172",
+                  "c172"
+                ],
+                "type": "string"
+              },
+              "scroll_y": {
+                "description": "Mouse wheel scroll delta (negative zooms in, positive zooms out)",
+                "type": "number",
+                "x-unit": "px"
+              },
+              "shading": {
+                "description": "Target shading mode for set_shading",
+                "enum": [
+                  "matte",
+                  "solid",
+                  "wire",
+                  "cp",
+                  "aero",
+                  "xray"
+                ],
+                "type": "string"
+              },
+              "shift": {
+                "description": "Hold Shift for 0.2x fine gizmo precision",
+                "type": "boolean"
+              },
+              "steps": {
+                "description": "Number of incremental drag steps (default 10, max 200)",
+                "type": "integer",
+                "x-unit": "1"
+              },
+              "tab": {
+                "description": "Target workspace tab for switch_tab",
+                "enum": [
+                  "cad",
+                  "aero",
+                  "prop",
+                  "struct",
+                  "radar",
+                  "fly",
+                  "evo",
+                  "blueprint",
+                  "plm"
+                ],
+                "type": "string"
+              },
+              "x": {
+                "description": "Click X coordinate (normalized [0..1] or viewport pixels)",
+                "type": "number",
+                "x-unit": "px"
+              },
+              "x0": {
+                "description": "Drag/marquee start X coordinate",
+                "type": "number",
+                "x-unit": "px"
+              },
+              "x1": {
+                "description": "Drag/marquee end X coordinate",
+                "type": "number",
+                "x-unit": "px"
+              },
+              "y": {
+                "description": "Click Y coordinate (normalized [0..1] or viewport pixels)",
+                "type": "number",
+                "x-unit": "px"
+              },
+              "y0": {
+                "description": "Drag/marquee start Y coordinate",
+                "type": "number",
+                "x-unit": "px"
+              },
+              "y1": {
+                "description": "Drag/marquee end Y coordinate",
+                "type": "number",
+                "x-unit": "px"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "axis": {
+          "description": "3D gizmo drag axis",
+          "enum": [
+            "X",
+            "Y",
+            "Z"
+          ],
+          "type": "string"
+        },
+        "capture_screenshot": {
+          "description": "Capture and save a post-action PNG screenshot with non-blank pixel variance check",
+          "type": "boolean"
+        },
+        "dx_px": {
+          "description": "Gizmo drag horizontal pixel delta",
+          "type": "number",
+          "x-unit": "px"
+        },
+        "dy_px": {
+          "description": "Gizmo drag vertical pixel delta",
+          "type": "number",
+          "x-unit": "px"
+        },
+        "height": {
+          "description": "Optional viewport height in pixels (max 2560)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "human_mode": {
+          "description": "Explicit opt-in flag when aperture-mcp was not launched with --human-mode",
+          "type": "boolean"
+        },
+        "key": {
+          "description": "Keyboard shortcut to press",
+          "enum": [
+            "Delete",
+            "Backspace",
+            "Ctrl+Z",
+            "Ctrl+Y",
+            "Esc",
+            "F",
+            "X",
+            "W"
+          ],
+          "type": "string"
+        },
+        "normalized": {
+          "description": "Interpret x/y/x0/y0/x1/y1 as normalized [0..1] coordinates",
+          "type": "boolean"
+        },
+        "ref": {
+          "description": "Target reference aircraft for set_ref",
+          "enum": [
+            "blank",
+            "c172",
+            "b747",
+            "c172",
+            "hale",
+            "c172",
+            "c172"
+          ],
+          "type": "string"
+        },
+        "screenshot_path": {
+          "description": "Optional PNG output path confined inside os.TempDir() (no '..' traversal or symlinks escaping os.TempDir())",
+          "type": "string"
+        },
+        "scroll_y": {
+          "description": "Mouse wheel scroll delta (negative zooms in, positive zooms out)",
+          "type": "number",
+          "x-unit": "px"
+        },
+        "shading": {
+          "description": "Target shading mode for set_shading",
+          "enum": [
+            "matte",
+            "solid",
+            "wire",
+            "cp",
+            "aero",
+            "xray"
+          ],
+          "type": "string"
+        },
+        "shift": {
+          "description": "Hold Shift for 0.2x fine gizmo precision",
+          "type": "boolean"
+        },
+        "socket_path": {
+          "description": "Optional explicit Aperture IDE Unix socket path (auto-discovered if omitted)",
+          "type": "string"
+        },
+        "steps": {
+          "description": "Number of incremental drag steps (default 10, max 200)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "tab": {
+          "description": "Target workspace tab for switch_tab",
+          "enum": [
+            "cad",
+            "aero",
+            "prop",
+            "struct",
+            "radar",
+            "fly",
+            "evo",
+            "blueprint",
+            "plm"
+          ],
+          "type": "string"
+        },
+        "width": {
+          "description": "Optional viewport width in pixels (max 2560)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "x": {
+          "description": "Click X coordinate (normalized [0..1] or viewport pixels)",
+          "type": "number",
+          "x-unit": "px"
+        },
+        "x0": {
+          "description": "Drag/marquee start X coordinate",
+          "type": "number",
+          "x-unit": "px"
+        },
+        "x1": {
+          "description": "Drag/marquee end X coordinate",
+          "type": "number",
+          "x-unit": "px"
+        },
+        "y": {
+          "description": "Click Y coordinate (normalized [0..1] or viewport pixels)",
+          "type": "number",
+          "x-unit": "px"
+        },
+        "y0": {
+          "description": "Drag/marquee start Y coordinate",
+          "type": "number",
+          "x-unit": "px"
+        },
+        "y1": {
+          "description": "Drag/marquee end Y coordinate",
+          "type": "number",
+          "x-unit": "px"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "ide_human_usability_audit",
+    "category": "debug",
+    "risk": "mutate",
+    "description": "Human-Interaction MCP Usability Audit: runs 7 scripted human playtest checks against the live Aperture desktop IDE plus 4 automated kernel/CAD QA gates (blank_empty_check, delete_all_zero_ghost_check, catalog_spawn_all_categories_check, blueprint_lossless_svg_check), returning an 11-check PASS/FAIL scorecard, energies & physics telemetry, and saved PNG paths.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "height": {
+          "description": "Optional audit viewport height in pixels (max 2560)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "human_mode": {
+          "description": "Explicit opt-in flag when aperture-mcp was not launched with --human-mode",
+          "type": "boolean"
+        },
+        "output_dir": {
+          "description": "Safe directory for audit PNG screenshots (default /tmp/aperture-human-audit)",
+          "type": "string"
+        },
+        "ref": {
+          "description": "Optional reference aircraft to load before running audit",
+          "enum": [
+            "blank",
+            "c172",
+            "b747",
+            "c172",
+            "hale",
+            "c172",
+            "c172"
+          ],
+          "type": "string"
+        },
+        "socket_path": {
+          "description": "Optional explicit Aperture IDE Unix socket path (auto-discovered if omitted)",
+          "type": "string"
+        },
+        "width": {
+          "description": "Optional audit viewport width in pixels (max 2560)",
+          "type": "integer",
+          "x-unit": "1"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "job_cancel",
+    "category": "jobs",
+    "risk": "mutate",
+    "description": "Cooperatively cancel an in-flight async compute job and save any MDAO checkpoint.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "job_id": {
+          "description": "JobHandle identifier to cancel",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "job_status",
+    "category": "jobs",
+    "risk": "read",
+    "description": "Query progress, ETA, and final result of an asynchronous compute job_id.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "include_result": {
+          "description": "Include full result payload when completed",
+          "type": "boolean"
+        },
+        "job_id": {
+          "description": "JobHandle identifier",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "kinematics_check_clash",
+    "category": "kinematics",
+    "risk": "compute",
+    "description": "Run swept-travel kinematic interference and clash detection across [0..1] articulation steps and report any collisions plus live PhysicsDeltas.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "steps": {
+          "description": "Number of swept travel steps across [0..1] (default 10)",
+          "type": "number",
+          "x-unit": "1"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "kinematics_list",
+    "category": "kinematics",
+    "risk": "read",
+    "description": "List all moving parts on the active aircraft's kinematics rig, including hinge origins, hinge axes, travel limits, current deflections/deployments, and live aerodynamic/Aero physics deltas.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "kinematics_set_deflection",
+    "category": "kinematics",
+    "risk": "mutate",
+    "description": "Set live deflection (deg) or normalized deployment [0..1] for one or more moving parts and return real-time aerodynamic/Aero PhysicsDeltas (DeltaCD0, DeltaCLMax, DeltaRCSdB, TVCPitchMomentNm).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "angle_deg": {
+          "description": "Deflection angle in degrees for part_id",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "animation_phase": {
+          "description": "Optional continuous animation phase in radians",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "part_id": {
+          "description": "Target moving-part ID (optional if values map is provided)",
+          "type": "string"
+        },
+        "travel_01": {
+          "description": "Normalized travel [0..1] (or [-1..1] for bi-directional parts) for part_id",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "values": {
+          "description": "Map of part_id -> angle_deg for batch updates",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "kinematics_upsert_part",
+    "category": "kinematics",
+    "risk": "mutate",
+    "description": "Create or update an articulated moving part (flap, aileron, elevator, elevon, flaperon, rudder, slat, speedbrake, landing_gear, weapons_bay_door, canopy, tvc_nozzle, swing_wing, prop_rotor) on the active kinematics rig.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "anti_sym": {
+          "description": "Deflect opposite on port/starboard (e.g. ailerons)",
+          "type": "boolean"
+        },
+        "chord_frac": {
+          "description": "Control surface chord fraction [0..1]",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "default_deg": {
+          "description": "Default neutral angle (deg)",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "dimensions_m": {
+          "description": "Mechanism dimensions [L, W, H/T] or gear [strutL, wheelR, tireW]",
+          "items": {
+            "type": "number",
+            "x-unit": "m"
+          },
+          "type": "array"
+        },
+        "hinge_axis": {
+          "description": "Unit hinge rotation axis in CAD frame [X,Y,Z]",
+          "items": {
+            "type": "number",
+            "x-unit": "1"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "hinge_origin_m": {
+          "description": "Hinge pivot origin in CAD frame [X,Y,Z]",
+          "items": {
+            "type": "number",
+            "x-unit": "m"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "id": {
+          "description": "Unique moving-part identifier",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Moving-part kinematic kind",
+          "enum": [
+            "aileron",
+            "elevator",
+            "elevon",
+            "flaperon",
+            "rudder",
+            "flap",
+            "slat",
+            "speedbrake",
+            "landing_gear",
+            "weapons_bay_door",
+            "canopy",
+            "tvc_nozzle",
+            "swing_wing",
+            "prop_rotor"
+          ],
+          "type": "string"
+        },
+        "max_angle_deg": {
+          "description": "Maximum deflection angle (deg)",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "min_angle_deg": {
+          "description": "Minimum deflection angle (deg)",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "name": {
+          "description": "Human-readable part name",
+          "type": "string"
+        },
+        "parent_comp_id": {
+          "description": "Parent wing or fuselage component ID",
+          "type": "string"
+        },
+        "rate_deg_per_s": {
+          "description": "Actuator slew rate (deg/s)",
+          "type": "number",
+          "x-unit": "deg/s"
+        },
+        "span_end_frac": {
+          "description": "Normalized outboard span end fraction [0..1]",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "span_start_frac": {
+          "description": "Normalized inboard span start fraction [0..1]",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "symmetric": {
+          "description": "Mirror part symmetrically across Y=0",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "livery_add_logo_decal",
+    "category": "livery",
+    "risk": "mutate",
+    "description": "Add a procedural civil/airline marking or custom PNG logo decal onto fuselage_side, wing_upper, wing_lower, or tail_fin for 3D PBR rendering.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "anchor_cad_m": {
+          "description": "Optional 3D anchor position in CAD frame [X,Y,Z]",
+          "items": {
+            "type": "number",
+            "x-unit": "m"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "height_m": {
+          "description": "Decal height in meters (default 0.6)",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "id": {
+          "description": "Optional unique decal identifier",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Decal marking type or custom_png_logo",
+          "enum": [
+            "star_and_bars_lowvis",
+            "star_and_bars_hivis",
+            "roundel_tactical",
+            "tail_chevron",
+            "danger_intake",
+            "tail_serial",
+            "airline_stripe",
+            "custom_png_logo"
+          ],
+          "type": "string"
+        },
+        "mirror_lr": {
+          "description": "Mirror decal symmetrically on port/starboard sides (default true)",
+          "type": "boolean"
+        },
+        "opacity": {
+          "description": "Decal opacity in [0,1] (default 0.95)",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "png_base64": {
+          "description": "Base64-encoded PNG image for kind=custom_png_logo",
+          "type": "string"
+        },
+        "png_path": {
+          "description": "Local filesystem path to PNG image for kind=custom_png_logo",
+          "type": "string"
+        },
+        "rotation_deg": {
+          "description": "In-plane rotation angle (deg)",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "surface": {
+          "description": "Target 3D projection surface",
+          "enum": [
+            "fuselage_side",
+            "wing_upper",
+            "wing_lower",
+            "tail_fin"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "description": "Optional text for tail_serial marking",
+          "type": "string"
+        },
+        "width_m": {
+          "description": "Decal width in meters (default 1.0)",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "kind",
+        "surface"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "livery_apply_preset",
+    "category": "livery",
+    "risk": "mutate",
+    "description": "Apply one of the 6 built-in aerospace livery presets (have_glass_v, compass_ghost, raptor_metallic, nasa_flight_test, factory_primer, commercial_airline) with optional tail number and squadron/airline name.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "preset_id": {
+          "description": "Built-in livery preset identifier",
+          "enum": [
+            "have_glass_v",
+            "compass_ghost",
+            "raptor_metallic",
+            "nasa_flight_test",
+            "factory_primer",
+            "commercial_airline"
+          ],
+          "type": "string"
+        },
+        "squadron_name": {
+          "description": "Optional custom squadron or airline name",
+          "type": "string"
+        },
+        "tail_number": {
+          "description": "Optional custom tail serial / registration number (e.g. AF 26-001)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "preset_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "mass_compute_cg_inertia",
+    "category": "structures",
+    "risk": "compute",
+    "description": "Compute total mass, 3D CG (CAD frame), full 3x3 inertia tensor (Body FRD), Class I/II breakdown, and fuel-burn CG envelope.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "compute_cg_envelope": {
+          "description": "Compute full fuel-burn CG travel envelope",
+          "type": "boolean"
+        },
+        "fuel_fraction": {
+          "description": "Fuel load fraction [0,1]",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "gear_deployed": {
+          "description": "Landing gear extended state",
+          "type": "boolean"
+        },
+        "payload_kg": {
+          "description": "Payload mass",
+          "type": "number",
+          "x-unit": "kg"
+        },
+        "revision_id": {
+          "description": "Optional RevisionID",
+          "type": "string"
+        },
+        "stores_loaded": {
+          "description": "Loaded external store IDs",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "mass_sawe_statement",
+    "category": "structures",
+    "risk": "read",
+    "description": "Generate a SAWE RP7/RP8 hierarchical Group Weight Statement with maturity uncertainty bounds, 3D parallel-axis inertia tensor, and BOW/ZFW/MTOW/MLW operational CG envelope.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "max_fuel_kg": {
+          "description": "Maximum usable fuel load in kg",
+          "type": "number",
+          "x-unit": "kg"
+        },
+        "max_payload_kg": {
+          "description": "Maximum useful payload mass in kg",
+          "type": "number",
+          "x-unit": "kg"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "material_assign",
+    "category": "livery",
+    "risk": "mutate",
+    "description": "Assign an aerospace material ID from pkg/materials to a component role (fuselage, main_wing, vstab, hstab, canopy, radome) on the active aircraft livery.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "material_id": {
+          "description": "Material identifier from material_catalog (e.g. al_7075_t6, have_glass_v_ram, cfrp_im7_8552)",
+          "type": "string"
+        },
+        "role": {
+          "description": "Target aircraft component role",
+          "enum": [
+            "fuselage",
+            "main_wing",
+            "vstab",
+            "hstab",
+            "canopy",
+            "radome"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "material_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "material_catalog",
+    "category": "livery",
+    "risk": "read",
+    "description": "List all 12 aerospace structural & coating PBR materials (AMS spec, AMS-STD-595 code, density, Young's modulus, yield strength, max temp K, RAM class, and PBR albedo/metallic/roughness).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "materials_catalog_search_and_import",
+    "category": "livery",
+    "risk": "mutate",
+    "description": "Search, inspect, import (MatML 3.1 XML, FreeCAD .FCMat INI, CSV, JSON), or export Aperture's 300+ verified aerospace & engineering material catalog (MIL-HDBK-5J/MMPDS, CMH-17/NCAMP, NIST MDR, NASA MAPTIS).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "action": {
+          "description": "Catalog action (default: search)",
+          "enum": [
+            "search",
+            "get",
+            "import",
+            "export",
+            "stats"
+          ],
+          "type": "string"
+        },
+        "category": {
+          "description": "Material family filter",
+          "enum": [
+            "all",
+            "aluminum",
+            "titanium",
+            "superalloy",
+            "steel",
+            "composite",
+            "core",
+            "ceramic_tps",
+            "ram_clean",
+            "polymer_elastomer",
+            "copper_refractory",
+            "fastener_bearing",
+            "custom"
+          ],
+          "type": "string"
+        },
+        "content": {
+          "description": "Inline MatML/FCMat/CSV/JSON payload for action=import (bounded <= 8 MiB)",
+          "type": "string"
+        },
+        "eval_temp_k": {
+          "description": "Optional temperature for derated strength evaluation on get",
+          "type": "number",
+          "x-unit": "K"
+        },
+        "format": {
+          "description": "Payload format for action=import or action=export",
+          "enum": [
+            "auto",
+            "json",
+            "csv",
+            "matml",
+            "fcmat"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Maximum number of results to return (default 25)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "material_id": {
+          "description": "Exact material ID for action=get (e.g. al_7075_t6, ti_6al_4v_annealed, cfrp_im7_8552_ud)",
+          "type": "string"
+        },
+        "max_density_kg_m3": {
+          "description": "Maximum density filter",
+          "type": "number",
+          "x-unit": "kg/m^3"
+        },
+        "min_temp_k": {
+          "description": "Minimum max service temperature filter",
+          "type": "number",
+          "x-unit": "K"
+        },
+        "path": {
+          "description": "Local file path for action=import (bounded <= 8 MiB, no path traversal)",
+          "type": "string"
+        },
+        "query": {
+          "description": "Free-text search across material ID, name, standard, source, or notes",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "mechatronics_assembly_edit",
+    "category": "hardware",
+    "risk": "mutate",
+    "description": "Inspect, auto-generate, or edit internal structural frames (bulkheads, wing spars, ribs, avionics trays), ISO/AN detail fasteners & bolt-circle patterns, kinematic motor/servo joints, and mounted .np-board PCBs with BOM & shear/tension safety factors.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "action": {
+          "description": "Assembly edit or inspection action (default inspect)",
+          "enum": [
+            "inspect",
+            "auto_generate",
+            "add_fastener_circle",
+            "add_frame",
+            "add_joint"
+          ],
+          "type": "string"
+        },
+        "count": {
+          "description": "Number of fasteners in pattern [1..64]",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "frame_kind": {
+          "description": "Structural frame member kind",
+          "enum": [
+            "bulkhead",
+            "wing_rib",
+            "wing_spar",
+            "stringer",
+            "avionics_tray"
+          ],
+          "type": "string"
+        },
+        "id": {
+          "description": "Component/pattern ID when adding",
+          "type": "string"
+        },
+        "joint_kind": {
+          "description": "Kinematic joint kind",
+          "enum": [
+            "fixed_bolt",
+            "revolute_motor",
+            "hinge_actuator",
+            "prismatic_linear",
+            "gimbal_2axis"
+          ],
+          "type": "string"
+        },
+        "length_mm": {
+          "description": "Fastener shank length in millimeters",
+          "type": "number",
+          "x-unit": "mm"
+        },
+        "material_id": {
+          "description": "Material ID (al_7075_t6, ti_6al_4v, steel_12_9, cfrp_im7)",
+          "type": "string"
+        },
+        "name": {
+          "description": "Display name when adding",
+          "type": "string"
+        },
+        "radius_m": {
+          "description": "Bolt circle radius in meters",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "standard_id": {
+          "description": "ISO/AN fastener ID (M2..M12, AN3..AN6, HL10-5, HL10-6, STANDOFF-M3)",
+          "type": "string"
+        },
+        "web_thickness_mm": {
+          "description": "Structural web thickness in mm",
+          "type": "number",
+          "x-unit": "mm"
+        },
+        "x_m": {
+          "description": "CAD X coordinate",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y_m": {
+          "description": "CAD Y coordinate",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "z_m": {
+          "description": "CAD Z coordinate",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "mission_analyze_profile",
+    "category": "flight",
+    "risk": "compute",
+    "description": "Analyze multi-segment mission profiles (takeoff, climb, cruise, dash, loiter, combat, descent, reserve, landing) and payload-range.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "compute_payload_range": {
+          "description": "Also generate full payload-range diagram",
+          "type": "boolean"
+        },
+        "segments": {
+          "items": {
+            "type": "object"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "segments"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "optimize_run",
+    "category": "mdao",
+    "risk": "compute",
+    "description": "Run single- or multi-objective MDAO optimization (Nelder-Mead, Powell, DE/JADE, NSGA-II, Kriging/RBF EGO) under engineering constraints.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "algorithm": {
+          "description": "Optimization algorithm",
+          "enum": [
+            "nelder_mead",
+            "powell",
+            "de",
+            "jade",
+            "nsga2",
+            "ego_kriging",
+            "ego_rbf"
+          ],
+          "type": "string"
+        },
+        "apply_best_as_proposal": {
+          "description": "Propose winning design as an IDE/workspace mutation",
+          "type": "boolean"
+        },
+        "constraints": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "execution": {
+          "properties": {
+            "mode": {
+              "description": "Execution mode",
+              "enum": [
+                "auto",
+                "sync",
+                "async"
+              ],
+              "type": "string"
+            },
+            "seed": {
+              "description": "Deterministic RNG seed override",
+              "type": "integer",
+              "x-unit": "1"
+            },
+            "sync_timeout_ms": {
+              "description": "Synchronous wait timeout before returning JobHandle",
+              "type": "integer",
+              "x-unit": "1"
+            }
+          },
+          "type": "object"
+        },
+        "fidelity": {
+          "description": "Aero fidelity",
+          "enum": [
+            "l0",
+            "l2_vlm",
+            "hybrid_highspeed"
+          ],
+          "type": "string"
+        },
+        "max_evaluations": {
+          "description": "Evaluation budget",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "objectives": {
+          "items": {
+            "type": "object"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "variables": {
+          "items": {
+            "type": "object"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "algorithm",
+        "variables",
+        "objectives"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "pareto_frontier_query",
+    "category": "mdao",
+    "risk": "read",
+    "description": "Filter, rank, and extract TOPSIS knee-point designs from a completed multi-objective MDAO RunID.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "filters": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "description": "Maximum returned Pareto designs",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "mdao_run_id": {
+          "description": "RunID of a completed NSGA-II or multi-objective run",
+          "type": "string"
+        },
+        "weights": {
+          "additionalProperties": {
+            "description": "Objective weight",
+            "type": "number",
+            "x-unit": "1"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "mdao_run_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "plm_ecn_create",
+    "category": "plm",
+    "risk": "mutate",
+    "description": "Create an Engineering Change Notice (ECN-0001, ...) in the PLM governance ledger linked to the current RevisionID and revision diff, with affected BOM parts, optional approval workflow transition, and JSON export.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "affected_parts": {
+          "description": "List of affected BOM part IDs or component names",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "author": {
+          "description": "ECN author identifier (default chief-engineer)",
+          "type": "string"
+        },
+        "description": {
+          "description": "Detailed technical change description",
+          "type": "string"
+        },
+        "from_revision": {
+          "description": "Baseline RevisionID (defaults to prior model revision)",
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Engineering justification or requirement ID",
+          "type": "string"
+        },
+        "title": {
+          "description": "Short ECN title",
+          "type": "string"
+        },
+        "transition_to": {
+          "description": "Optional target governance workflow state",
+          "enum": [
+            "Draft",
+            "InReview",
+            "Approved",
+            "Released"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "plm_requirements_verify",
+    "category": "plm",
+    "risk": "compute",
+    "description": "Evaluate the active aircraft against certification & mission requirements (Performance, Clean, Structures, Stability, Manufacturing) using live physics solvers, returning PASS/FAIL, margins, compliance %, and revision suspect-link flags.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "altitude_m": {
+          "description": "Optional cruise altitude in meters",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "baseline_revision": {
+          "description": "Optional previously verified RevisionID for suspect-link detection",
+          "type": "string"
+        },
+        "class": {
+          "description": "Optional aircraft class override: aircraft, airliner, ga, uav",
+          "type": "string"
+        },
+        "mach_cruise": {
+          "description": "Optional cruise Mach override for live evaluation",
+          "type": "number",
+          "x-unit": "1"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "plot_export",
+    "category": "visual",
+    "risk": "compute",
+    "description": "Render high-resolution 2D scientific engineering plots (polars, V-n, root-locus, Bode, Ps doghouse, Pareto front) as PNG or SVG.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "format": {
+          "description": "Output image format",
+          "enum": [
+            "png",
+            "svg"
+          ],
+          "type": "string"
+        },
+        "height_px": {
+          "description": "Plot height in pixels",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "plot_type": {
+          "description": "Scientific chart type",
+          "enum": [
+            "airfoil_polar",
+            "drag_polar",
+            "spanload",
+            "area_distribution",
+            "vn_envelope",
+            "wingbox_vmt",
+            "root_locus",
+            "bode",
+            "em_doghouse",
+            "payload_range",
+            "pareto_front",
+            "telemetry_strip"
+          ],
+          "type": "string"
+        },
+        "return_inline_base64": {
+          "description": "Return inline image content block",
+          "type": "boolean"
+        },
+        "run_ids": {
+          "description": "One or more RunIDs to plot/compare",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "theme": {
+          "description": "Color theme",
+          "enum": [
+            "dark",
+            "light_print"
+          ],
+          "type": "string"
+        },
+        "width_px": {
+          "description": "Plot width in pixels",
+          "type": "integer",
+          "x-unit": "1"
+        }
+      },
+      "required": [
+        "plot_type",
+        "run_ids"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "project_create",
+    "category": "workspace",
+    "risk": "mutate",
+    "description": "Create a new .aperture project workspace from scratch or a validated reference aircraft template.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "aircraft_class": {
+          "description": "Aircraft classification",
+          "enum": [
+            "ga",
+            "transport",
+            "aircraft",
+            "uav",
+            "supersonic_business",
+            "experimental"
+          ],
+          "type": "string"
+        },
+        "description": {
+          "description": "Optional project description",
+          "type": "string"
+        },
+        "name": {
+          "description": "Human-readable aircraft project name",
+          "type": "string"
+        },
+        "path": {
+          "description": "Target directory for the new .aperture workspace",
+          "type": "string"
+        },
+        "template": {
+          "description": "Reference aircraft template",
+          "enum": [
+            "blank",
+            "c172",
+            "b747_100",
+            "nasa_crm",
+            "c172",
+            "hale_uav",
+            "c172",
+            "c172"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "project_diff",
+    "category": "workspace",
+    "risk": "read",
+    "description": "Compute parametric, geometric, and mass/CG deltas between two revisions or snapshots.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "from_rev": {
+          "description": "Baseline RevisionID or snapshot label",
+          "type": "string"
+        },
+        "include_mass_delta": {
+          "description": "Include mass and CG delta calculation",
+          "type": "boolean"
+        },
+        "to_rev": {
+          "description": "Target RevisionID or snapshot label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from_rev",
+        "to_rev"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "project_export",
+    "category": "workspace",
+    "risk": "external",
+    "description": "Export aircraft geometry, aero decks, flight models, or certification reports (STEP/STL/VSP3/AVL/JSBSim/Report).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "format": {
+          "description": "Export format",
+          "enum": [
+            "step_ap214",
+            "step_ap242",
+            "stl",
+            "obj",
+            "gltf",
+            "vsp3",
+            "avl",
+            "jsbsim",
+            "report_md",
+            "report_pdf",
+            "report_json"
+          ],
+          "type": "string"
+        },
+        "include_run_ids": {
+          "description": "RunIDs to embed in report exports",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mesh_resolution": {
+          "description": "Surface tessellation density",
+          "enum": [
+            "coarse",
+            "medium",
+            "fine"
+          ],
+          "type": "string"
+        },
+        "output_path": {
+          "description": "Destination file path",
+          "type": "string"
+        },
+        "revision_id": {
+          "description": "Optional RevisionID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "format",
+        "output_path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "project_open",
+    "category": "workspace",
+    "risk": "read",
+    "description": "Open an existing .aperture project directory and load its active or pinned revision.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "path": {
+          "description": "Path to .aperture workspace directory",
+          "type": "string"
+        },
+        "revision_id": {
+          "description": "Optional historical RevisionID to pin",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "project_rollback",
+    "category": "workspace",
+    "risk": "mutate",
+    "description": "Restore workspace HEAD to a previous RevisionID or snapshot via an atomic undoable command.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "rationale": {
+          "description": "Engineering rationale for rollback",
+          "type": "string"
+        },
+        "target_rev": {
+          "description": "Target RevisionID or snapshot label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target_rev"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "project_snapshot",
+    "category": "workspace",
+    "risk": "mutate",
+    "description": "Tag the current immutable RevisionID with a named snapshot label and engineering notes.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "label": {
+          "description": "Unique snapshot label",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Engineering milestone notes",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "render_cycles_studio",
+    "category": "render",
+    "risk": "compute",
+    "description": "Render the active live aircraft (including airframe, hardware, air tunnels, fuel pipes, and 4,332-tri industrial CAD engines) with headless Blender 5.1+ Cycles Studio PBR (AgX, OIDN, 13 aerospace materials, 4 lighting presets).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "height": {
+          "description": "Output image height in pixels [320..3840] (default 720)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "output_path": {
+          "description": "Optional temp-contained destination .png path inside os.TempDir()",
+          "type": "string"
+        },
+        "pitch_deg": {
+          "description": "Optional camera elevation pitch angle in degrees",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "preset": {
+          "description": "Cycles studio lighting and material preset (default studio_dark)",
+          "enum": [
+            "studio_dark",
+            "hangar_daylight",
+            "tarmac_sunset",
+            "xray_cutaway"
+          ],
+          "type": "string"
+        },
+        "return_inline_base64": {
+          "description": "Attach rendered PNG as an inline MCP image content block (default false)",
+          "type": "boolean"
+        },
+        "samples": {
+          "description": "Cycles path-tracing sample count [16..512] (default 64)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "width": {
+          "description": "Output image width in pixels [320..3840] (default 1280)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "yaw_deg": {
+          "description": "Optional camera azimuth yaw angle in degrees",
+          "type": "number",
+          "x-unit": "deg"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "render_showcase_video",
+    "category": "render",
+    "risk": "compute",
+    "description": "Render a 360-degree orbital studio video of the active aircraft with full multi-axis aerodynamic control-surface articulation (flaps, slats, differential ailerons, elevators, twin V-tail ruddervators) using local Blender Cycles, Google Colab NVIDIA GPU (T4/L4/A100/H100), or self-contained bundle export.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "backend": {
+          "description": "Video render backend (default colab; use bundle for instant dry-run export)",
+          "enum": [
+            "colab",
+            "cycles",
+            "bundle"
+          ],
+          "type": "string"
+        },
+        "choreography": {
+          "description": "Camera orbit and control-surface animation sequence (default showcase_360)",
+          "enum": [
+            "showcase_360",
+            "control_sweep",
+            "turntable_360"
+          ],
+          "type": "string"
+        },
+        "colab_gpu": {
+          "description": "Google Colab GPU accelerator when backend=colab (default L4)",
+          "enum": [
+            "T4",
+            "L4",
+            "G4",
+            "A100",
+            "H100"
+          ],
+          "type": "string"
+        },
+        "duration_sec": {
+          "description": "Video duration in seconds [2..30] (default 8.0)",
+          "type": "number",
+          "x-unit": "s"
+        },
+        "fps": {
+          "description": "Output video frames per second [12..60] (default 30)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "height": {
+          "description": "Output video height in pixels [320..3840] (default 1080)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "include_gear": {
+          "description": "Include landing gear hardware during showcase orbit (default false)",
+          "type": "boolean"
+        },
+        "output_path": {
+          "description": "Optional temp-contained destination .mp4 path (or bundle directory when backend=bundle) inside os.TempDir()",
+          "type": "string"
+        },
+        "preset": {
+          "description": "Cycles studio lighting preset (default studio_dark)",
+          "enum": [
+            "studio_dark",
+            "hangar_daylight",
+            "tarmac_sunset",
+            "xray_cutaway"
+          ],
+          "type": "string"
+        },
+        "samples": {
+          "description": "Cycles path-tracing sample count per frame [16..512] (default 48)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "width": {
+          "description": "Output video width in pixels [320..3840] (default 1920)",
+          "type": "integer",
+          "x-unit": "1"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "render_viewport",
+    "category": "visual",
+    "risk": "compute",
+    "description": "Render deterministic 3D/orthographic CAD or Aero viewport (3-view, iso, Cp/Cf heatmap, streamlines, Mach cone, slice) as base64 PNG.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "backend": {
+          "description": "Render backend",
+          "enum": [
+            "auto",
+            "software",
+            "vulkan"
+          ],
+          "type": "string"
+        },
+        "colormap": {
+          "description": "Perceptual colormap",
+          "enum": [
+            "viridis",
+            "turbo",
+            "coolwarm"
+          ],
+          "type": "string"
+        },
+        "height_px": {
+          "description": "Image height in pixels",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "overlay": {
+          "description": "Visualization overlay",
+          "enum": [
+            "cad_matte",
+            "wireframe",
+            "cp_heatmap",
+            "cf_heatmap",
+            "streamlines",
+            "vortex_wake",
+            "mach_cone",
+            "internal_structure"
+          ],
+          "type": "string"
+        },
+        "return_inline_base64": {
+          "description": "Embed image/png content block in MCP response",
+          "type": "boolean"
+        },
+        "run_id": {
+          "description": "Aero RunID for Cp/Cf/streamline overlays",
+          "type": "string"
+        },
+        "show_annotations": {
+          "description": "Overlay CG/NP/AC/MAC markers and colorbar",
+          "type": "boolean"
+        },
+        "slice_x_m": {
+          "description": "Axial slice station for view=slice_x",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "view": {
+          "description": "Camera preset",
+          "enum": [
+            "3view_ortho",
+            "iso_front_right",
+            "iso_rear_left",
+            "top",
+            "front",
+            "side",
+            "slice_x",
+            "custom_camera"
+          ],
+          "type": "string"
+        },
+        "width_px": {
+          "description": "Image width in pixels",
+          "type": "integer",
+          "x-unit": "1"
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "safety_fta_evaluate",
+    "category": "plm",
+    "risk": "compute",
+    "description": "Run SAE ARP4754B / ARP4761A MOCUS Minimal-Cut-Set extraction and exact Inclusion-Exclusion Fault Tree Analysis (FTA) against regulatory failure probability budgets.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "severity": {
+          "description": "ARP4761A hazard severity (default catastrophic)",
+          "enum": [
+            "catastrophic",
+            "hazardous",
+            "major",
+            "minor",
+            "no_safety_effect"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "sensitivity_analyze",
+    "category": "mdao",
+    "risk": "compute",
+    "description": "Compute local finite-difference gradients/elasticities or global Saltelli-Jansen Sobol' S1/ST sensitivity indices.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "execution": {
+          "properties": {
+            "mode": {
+              "description": "Execution mode",
+              "enum": [
+                "auto",
+                "sync",
+                "async"
+              ],
+              "type": "string"
+            },
+            "seed": {
+              "description": "Deterministic RNG seed override",
+              "type": "integer",
+              "x-unit": "1"
+            },
+            "sync_timeout_ms": {
+              "description": "Synchronous wait timeout before returning JobHandle",
+              "type": "integer",
+              "x-unit": "1"
+            }
+          },
+          "type": "object"
+        },
+        "method": {
+          "description": "Sensitivity method",
+          "enum": [
+            "local_fd",
+            "sobol_global"
+          ],
+          "type": "string"
+        },
+        "metrics": {
+          "description": "Target engineering metrics",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sobol_base_n": {
+          "description": "Base sample size N for Saltelli N*(D+2) Sobol' matrix",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "step_rel": {
+          "description": "Relative perturbation step for local_fd",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "variables": {
+          "items": {
+            "type": "object"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "method",
+        "variables",
+        "metrics"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "sovereign_abac_audit",
+    "category": "plm",
+    "risk": "read",
+    "description": "Evaluate EU Dual-Use / ITAR / CUI Attribute-Based Access Control (ABAC) policy and verify a CMMC 2.0 / NIST 800-171 SHA-256 hash-chained tamper-evident audit ledger.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "clearance": {
+          "description": "Clearance tier (0=none, 1=CUI, 2=Secret)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "eu_person": {
+          "description": "Whether subject is an authorized EU person",
+          "type": "boolean"
+        },
+        "marking": {
+          "description": "Resource export-control marking",
+          "enum": [
+            "PUBLIC",
+            "CUI//SP-EXPT",
+            "EU-DUAL-USE",
+            "ITAR-USML",
+            "SECRET-ENCLAVE"
+          ],
+          "type": "string"
+        },
+        "nationality": {
+          "description": "ISO-3166 alpha-2 nationality (e.g. DE, FR, US)",
+          "type": "string"
+        },
+        "us_person": {
+          "description": "Whether subject is an authorized U.S. person",
+          "type": "boolean"
+        },
+        "user_id": {
+          "description": "Authenticated subject ID",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "store_upsert",
+    "category": "geometry",
+    "risk": "mutate",
+    "description": "Add or update external pylons, drop tanks, sensor pods, or payload stores.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "cd0_ref": {
+          "description": "Reference parasitic drag coefficient",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "diameter_m": {
+          "description": "Maximum diameter",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "fuel_mass_kg": {
+          "description": "Internal fuel mass if drop tank",
+          "type": "number",
+          "x-unit": "kg"
+        },
+        "id": {
+          "description": "Store identifier",
+          "type": "string"
+        },
+        "jettisonable": {
+          "description": "Whether store can be jettisoned in flight",
+          "type": "boolean"
+        },
+        "length_m": {
+          "description": "Store length",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "mass_kg": {
+          "description": "Store mass",
+          "type": "number",
+          "x-unit": "kg"
+        },
+        "station_cad_m": {
+          "description": "Mount station in CAD frame [X,Y,Z]",
+          "items": {
+            "type": "number",
+            "x-unit": "m"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "symmetry": {
+          "description": "Symmetry",
+          "enum": [
+            "xz_mirror",
+            "none"
+          ],
+          "type": "string"
+        },
+        "type": {
+          "description": "Store classification",
+          "enum": [
+            "drop_tank",
+            "pod",
+            "bomb",
+            "sensor_pod",
+            "pylon"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "station_cad_m",
+        "mass_kg",
+        "length_m",
+        "diameter_m"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "structures_flutter_screen",
+    "category": "structures",
+    "risk": "compute",
+    "description": "Run static torsional divergence, aileron control reversal, and modal p-k flutter screening against 1.15*V_D margin.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "altitude_m": {
+          "description": "Evaluation altitude",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "mach_sweep": {
+          "description": "Optional Mach sweep for transonic dip",
+          "items": {
+            "type": "number",
+            "x-unit": "1"
+          },
+          "type": "array"
+        },
+        "v_dive_eas_m_s": {
+          "description": "Design dive speed V_D (EAS)",
+          "type": "number",
+          "x-unit": "m/s"
+        },
+        "wing_id": {
+          "description": "Target wing ID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "wing_id",
+        "altitude_m",
+        "v_dive_eas_m_s"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "structures_vn_envelope",
+    "category": "structures",
+    "risk": "compute",
+    "description": "Generate FAR Part 23/25 or MIL-A-8861 V-n maneuver & discrete gust load factor envelope and corner load cases.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "altitude_m": {
+          "description": "Evaluation altitude",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "mass_kg": {
+          "description": "Evaluation aircraft mass",
+          "type": "number",
+          "x-unit": "kg"
+        },
+        "n_neg_limit": {
+          "description": "Negative limit load factor",
+          "type": "number",
+          "x-unit": "g"
+        },
+        "n_pos_limit": {
+          "description": "Positive limit load factor",
+          "type": "number",
+          "x-unit": "g"
+        },
+        "standard": {
+          "description": "Certification structural standard",
+          "enum": [
+            "far23",
+            "far25",
+            "mil_a_8861"
+          ],
+          "type": "string"
+        },
+        "v_cruise_eas_m_s": {
+          "description": "Design cruise speed V_C (EAS)",
+          "type": "number",
+          "x-unit": "m/s"
+        },
+        "v_dive_eas_m_s": {
+          "description": "Design dive speed V_D (EAS)",
+          "type": "number",
+          "x-unit": "m/s"
+        }
+      },
+      "required": [
+        "standard",
+        "altitude_m"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "structures_wingbox_check",
+    "category": "structures",
+    "risk": "compute",
+    "description": "Integrate spanwise aero+inertial V(y), M(y), T(y) loads and compute wingbox beam stresses, buckling, and Margin of Safety.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "altitude_m": {
+          "description": "Altitude",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "fuel_relief": {
+          "description": "Include wing fuel inertial bending relief",
+          "type": "boolean"
+        },
+        "load_factor_nz": {
+          "description": "Limit normal load factor",
+          "type": "number",
+          "x-unit": "g"
+        },
+        "mach": {
+          "description": "Mach number",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "material": {
+          "description": "Wingbox material specification",
+          "enum": [
+            "al_7075_t6",
+            "ti_6al_4v",
+            "cfrp_im7"
+          ],
+          "type": "string"
+        },
+        "safety_factor": {
+          "description": "Ultimate safety factor (default 1.5)",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "wing_id": {
+          "description": "Target wing ID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "wing_id",
+        "load_factor_nz",
+        "mach",
+        "altitude_m"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "sustainability_lca_run",
+    "category": "plm",
+    "risk": "compute",
+    "description": "Run ISO 14040/14044 cradle-to-grave Life Cycle Assessment (LCA) and ICAO Annex 16 Vol. III 2028 CO2 compliance across Jet-A, HEFA/PtL SAF, Green LH2, and Battery-Electric pathways.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "empty_mass_kg": {
+          "description": "Operating empty mass in kg",
+          "type": "number",
+          "x-unit": "kg"
+        },
+        "fuel_burn_kg_km": {
+          "description": "Cruise fuel burn rate in kg/km",
+          "type": "number",
+          "x-unit": "kg/km"
+        },
+        "mtom_kg": {
+          "description": "Maximum takeoff mass in kg",
+          "type": "number",
+          "x-unit": "kg"
+        },
+        "pathway": {
+          "description": "Fuel/energy carrier pathway (default ptl_saf)",
+          "enum": [
+            "jet_a",
+            "hefa_saf",
+            "ptl_saf",
+            "green_lh2",
+            "battery_electric"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "vehicle_systems_control",
+    "category": "flight",
+    "risk": "mutate",
+    "description": "Control and inspect Aperture's live closed-loop aircraft systems plant: cockpit switches, flap detents, flight/throttle axes, 28V electrical grid & circuit breakers, fuel & hydraulic piping, fault injection, twin turbofans, and articulated joints.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "action": {
+          "description": "Systems action to execute (default status)",
+          "enum": [
+            "status",
+            "quick_start",
+            "cold_and_dark",
+            "set_switch",
+            "set_detent",
+            "set_analog",
+            "pop_breaker",
+            "reset_breaker",
+            "inject_fault",
+            "step"
+          ],
+          "type": "string"
+        },
+        "axis": {
+          "description": "Analog axis ID for set_analog (throttle, throttle_l, throttle_r, pitch, roll, yaw, rudder, brake)",
+          "type": "string"
+        },
+        "breaker_id": {
+          "description": "Circuit breaker ID for pop_breaker / reset_breaker (e.g. AVIONICS_FC, MASTER_BATT, HYD_PUMP, FUEL_PUMP_L)",
+          "type": "string"
+        },
+        "detent_index": {
+          "description": "0-based detent index for set_detent (e.g. 0=0 deg, 1=15 deg, 2=30 deg)",
+          "type": "integer",
+          "x-unit": "1"
+        },
+        "dt_sec": {
+          "description": "Simulation duration in seconds for step (default 1.0, max 60.0)",
+          "type": "number",
+          "x-unit": "s"
+        },
+        "fault": {
+          "description": "Subsystem fault for inject_fault",
+          "enum": [
+            "rupture_hyd_pipe",
+            "sever_main_cable",
+            "fuel_shutoff",
+            "clear_faults"
+          ],
+          "type": "string"
+        },
+        "on": {
+          "description": "Target switch state for set_switch",
+          "type": "boolean"
+        },
+        "switch_id": {
+          "description": "Cockpit switch ID for set_switch (e.g. master_batt, avionics, gen_l, gen_r, fuel_pump_l, fuel_pump_r, crossfeed, hyd_pump, eng_start_l, eng_start_r, canopy, gear)",
+          "type": "string"
+        },
+        "value": {
+          "description": "Finite numeric axis value for set_analog",
+          "type": "number",
+          "x-unit": "1"
+        },
+        "widget_id": {
+          "description": "Rotary widget ID for set_detent (default flaps)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "wing_upsert",
+    "category": "geometry",
+    "risk": "mutate",
+    "description": "Create or update a multi-section lifting surface (main wing, H-tail, V-tail, canard, LERX, winglet) in CAD coordinates (+X aft, +Y right, +Z up).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "description": "Unique component identifier",
+          "type": "string"
+        },
+        "incidence_deg": {
+          "description": "Root incidence angle",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "origin_cad_m": {
+          "description": "Root leading-edge origin in CAD frame [X,Y,Z] (+X aft, +Y right, +Z up)",
+          "items": {
+            "type": "number",
+            "x-unit": "m"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "rationale": {
+          "description": "Engineering rationale shown in IDE ghost preview",
+          "type": "string"
+        },
+        "recompute_ref": {
+          "description": "Recompute aircraft reference geometry (S_ref, b_ref, MAC, moment_ref_cad) from primary wing (default true)",
+          "type": "boolean"
+        },
+        "role": {
+          "description": "Lifting surface role",
+          "enum": [
+            "main_wing",
+            "hstab",
+            "vstab",
+            "canard",
+            "vtail",
+            "lerx",
+            "winglet"
+          ],
+          "type": "string"
+        },
+        "sections": {
+          "items": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "properties": {
+              "airfoil_id": {
+                "description": "Airfoil identifier or NACA code",
+                "type": "string"
+              },
+              "chord_m": {
+                "description": "Local chord length",
+                "type": "number",
+                "x-unit": "m"
+              },
+              "dihedral_deg": {
+                "description": "Dihedral angle (deg from horizontal; vertical fin = 90; outward-canted twin tails = 65..82 with symmetry=xz_mirror and origin_cad_m[1] > 0)",
+                "type": "number",
+                "x-unit": "deg"
+              },
+              "span_m": {
+                "description": "Spanwise station distance along wing panel",
+                "type": "number",
+                "x-unit": "m"
+              },
+              "sweep_le_deg": {
+                "description": "Leading-edge sweep angle (negative down to -45 deg for forward-swept wings)",
+                "type": "number",
+                "x-unit": "deg"
+              },
+              "thickness_scale": {
+                "description": "Thickness ratio multiplier",
+                "type": "number",
+                "x-unit": "1"
+              },
+              "twist_deg": {
+                "description": "Geometric twist/washout",
+                "type": "number",
+                "x-unit": "deg"
+              }
+            },
+            "required": [
+              "span_m",
+              "chord_m",
+              "airfoil_id"
+            ],
+            "type": "object"
+          },
+          "minItems": 2,
+          "type": "array"
+        },
+        "symmetry": {
+          "description": "Symmetry plane (xz_mirror mirrors across Y=0 while honoring origin_cad_m[1])",
+          "enum": [
+            "xz_mirror",
+            "none"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "origin_cad_m",
+        "sections"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "import_step_inspect",
+    "category": "geometry",
+    "risk": "read",
+    "description": "Parse and inspect an ISO-10303-21 STEP AP214/AP242 CAD file or inline STEP payload, returning schema, units, entity/solid/triangle counts, and SI meter bounding box dimensions.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "path": {
+          "description": "Local path to a .step, .stp, or .p21 CAD file (<= 16 MiB)",
+          "type": "string"
+        },
+        "step_text": {
+          "description": "Inline ISO-10303-21 STEP AP214/AP242 ASCII payload",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "check_assembly_clash",
+    "category": "geometry",
+    "risk": "compute",
+    "description": "Run deterministic 3D aircraft assembly interference and minimum-clearance checking across fuselages, wings, tails, nacelles, stores, and internal systems/fuel bays.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "min_clearance_mm": {
+          "description": "Minimum required clearance between non-intersecting components in millimeters (default 5.0)",
+          "type": "number",
+          "x-unit": "mm"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "export_airframe_bom",
+    "category": "blueprint",
+    "risk": "read",
+    "description": "Generate a deterministic airframe Bill of Materials (BOM) with mass/cost rollups, mass-weighted center of gravity, AS9100 compliance tags, and SHA-256 digest in JSON, RFC 4180 formula-safe CSV, or Markdown.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "format": {
+          "description": "Output format (json, csv, or md; default json)",
+          "enum": [
+            "json",
+            "csv",
+            "md"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  }
+]

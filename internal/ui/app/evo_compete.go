@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/airfoillab"
 	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/fsi"
-	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/isar"
 	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/sizing"
 	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/thermal"
 	"github.com/NullPunktsystems/Aperture/pkg/evo"
@@ -179,8 +178,7 @@ type LiveCompeteState struct {
 	SizingEval *sizing.Evaluation
 	SizingRev  model.RevisionID
 
-	ISAR    *isar.Image
-	ISARRev model.RevisionID
+	researchISARState
 }
 
 // InitEvoDefaults initializes Mode 8 defaults and probes local GPU & colab-cli non-blockingly.

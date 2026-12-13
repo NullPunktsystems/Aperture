@@ -1,0 +1,132 @@
+[
+  {
+    "id": "blank",
+    "aliases": [
+      "new_blank",
+      "custom"
+    ],
+    "name": "Custom Blank",
+    "short_name": "Custom Blank",
+    "regime": "Scratch Canvas",
+    "notes": "Empty parametric canvas for sculpting from scratch",
+    "default_mach": 0.55,
+    "default_ram": "PEC",
+    "default_livery_id": "blank",
+    "default_livery_name": "Bare Aerospace Alloy",
+    "default_livery_scheme": "bare_metal",
+    "default_component_materials": {
+      "fuselage": "cad_primer_gray"
+    },
+    "propulsion": {
+      "name": "FJ44-Class Light Trainer Turbofan",
+      "arch": "separate_turbofan",
+      "fuel": "jet_a",
+      "inlet_type": "subsonic",
+      "inlet_pi_d_max": 0.985,
+      "nozzle_type": "convergent",
+      "nozzle_cfg": 0.98,
+      "nozzle_pi_n": 0.985,
+      "bypass_nozzle_type": "convergent",
+      "bypass_nozzle_cfg": 0.98,
+      "bypass_nozzle_pi_n": 0.985,
+      "design_mass_flow_kg_s": 28.0,
+      "bpr": 3.3,
+      "fpr": 1.65,
+      "opr": 16.0,
+      "tt4_max_k": 1380.0
+    },
+    "is_built_in": true,
+    "is_blank": true,
+    "show_on_start_screen": false
+  },
+  {
+    "id": "ref1_c172",
+    "aliases": [
+      "c172"
+    ],
+    "name": "Cessna 172",
+    "short_name": "Cessna 172",
+    "regime": "Subsonic GA",
+    "notes": "High-wing trainer",
+    "default_mach": 0.25,
+    "default_ram": "PEC",
+    "default_livery_id": "nasa_flight_test",
+    "default_livery_name": "NASA Flight-Test",
+    "default_livery_scheme": "nasa_flight_test",
+    "propulsion": {
+      "name": "Lycoming O-320 + McCauley BEMT Prop",
+      "is_piston_prop": true
+    },
+    "is_built_in": true,
+    "is_blank": false,
+    "show_on_start_screen": true
+  },
+  {
+    "id": "ref2_b747",
+    "aliases": [
+      "b747"
+    ],
+    "name": "Boeing 747",
+    "short_name": "Boeing 747",
+    "regime": "Transonic Widebody",
+    "notes": "4-engine heavy transport",
+    "default_mach": 0.85,
+    "default_ram": "PEC",
+    "default_livery_id": "commercial_airline",
+    "default_livery_name": "Commercial Airline",
+    "default_livery_scheme": "commercial_airline",
+    "propulsion": {
+      "name": "JT9D-7A High-BPR Turbofan (x4)",
+      "arch": "separate_turbofan",
+      "fuel": "jet_a",
+      "inlet_type": "subsonic",
+      "inlet_pi_d_max": 0.99,
+      "nozzle_type": "convergent",
+      "nozzle_cfg": 0.985,
+      "nozzle_pi_n": 0.99,
+      "bypass_nozzle_type": "convergent",
+      "bypass_nozzle_cfg": 0.985,
+      "bypass_nozzle_pi_n": 0.99,
+      "design_mass_flow_kg_s": 680.0,
+      "bpr": 5.0,
+      "fpr": 1.58,
+      "opr": 24.5,
+      "tt4_max_k": 1580.0
+    },
+    "is_built_in": true,
+    "is_blank": false,
+    "show_on_start_screen": true
+  },
+  {
+    "id": "ref4_hale",
+    "aliases": [
+      "hale"
+    ],
+    "name": "HALE UAV",
+    "short_name": "HALE UAV",
+    "regime": "High-Altitude",
+    "notes": "High-aspect endurance",
+    "default_mach": 0.65,
+    "default_ram": "PEC",
+    "default_livery_id": "nasa_flight_test",
+    "default_livery_name": "NASA Flight-Test",
+    "default_livery_scheme": "nasa_flight_test",
+    "propulsion": {
+      "name": "HALE High-Alt Turboprop",
+      "arch": "turboprop",
+      "fuel": "jet_a",
+      "inlet_type": "subsonic",
+      "inlet_pi_d_max": 0.98,
+      "nozzle_type": "convergent",
+      "nozzle_cfg": 0.98,
+      "nozzle_pi_n": 0.98,
+      "design_mass_flow_kg_s": 4.5,
+      "opr": 14.0,
+      "tt4_max_k": 1380.0,
+      "prop_eta": 0.82
+    },
+    "is_built_in": true,
+    "is_blank": false,
+    "show_on_start_screen": true
+  }
+]

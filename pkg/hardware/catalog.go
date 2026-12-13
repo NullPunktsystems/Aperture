@@ -7,6 +7,7 @@ package hardware
 
 import (
 	"math"
+	"regexp"
 	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
@@ -77,6 +78,8 @@ var (
 
 const evalCatalogSubsetLimit = 12
 
+var commercialForbiddenHWRE = regexp.MustCompile(`(?i)missile|ordnance|weapon|bomb|pylon|tactical|stealth`)
+
 // evalStarterCatalogIDs curates the 12-item Free Evaluation starter subset so civil
 // UAV and sounding-rocket builders have essential motors, batteries, FC, sensors, and tanks.
 var evalStarterCatalogIDs = []string{
@@ -84,30 +87,99 @@ var evalStarterCatalogIDs = []string{
 	"solid_state_battery_pack",
 	"np_board_fc_h7",
 	"rotax_915_is",
-	"sensor_imu_tactical_6dof",
+	"sensor_imu_civil_6dof",
 	"sensor_gnss_rtk_dualband",
 	"sensor_pitot_aoa_heated",
-	"np_gimbal_2axis_eo",
-	"gear_uav_tactical",
-	"hx_compact_uav_radiator",
-	"pump_uav_efi_fuel_highp",
-	"fuselage_conformal_tank",
+	"camera_gimbal_stabilized",
+	"gear_uav_civil",
+	"payload_pod_standard",
+	"sensor_fairing_eo",
+	"aux_fuel_battery_pod",
 }
 
-// OEMCatalog returns the full 154-item OEM/ATA hardware catalog when the active
+var civilianReplacementEntries = []CatalogEntry{
+	{
+		ID: "payload_pod_standard", Name: "Payload Pod", Category: CategoryAvionics,
+		Mount: MountExternal, LengthM: 0.90, WidthM: 0.22, HeightM: 0.22,
+		DryMassKg: 4.5, PowerDrawKW: 0.15, HeatRejectKW: 0.10, DragAreaM2: 0.038,
+		Notes: "Modular civilian instrumentation and telemetry payload pod with editable mass and drag.",
+	},
+	{
+		ID: "sensor_fairing_eo", Name: "Sensor Fairing", Category: CategoryAvionics,
+		Mount: MountExternal, LengthM: 0.55, WidthM: 0.18, HeightM: 0.16,
+		DryMassKg: 1.8, PowerDrawKW: 0.08, HeatRejectKW: 0.05, DragAreaM2: 0.024,
+		Notes: "Low-drag aerodynamic optical/multispectral sensor fairing for survey UAVs.",
+	},
+	{
+		ID: "camera_gimbal_stabilized", Name: "Camera Gimbal", Category: CategoryAvionics,
+		Mount: MountExternal, LengthM: 0.24, WidthM: 0.22, HeightM: 0.26,
+		DryMassKg: 1.4, PowerDrawKW: 0.06, HeatRejectKW: 0.04, DragAreaM2: 0.032,
+		Notes: "2-axis gyro-stabilized civilian mapping and inspection camera gimbal.",
+	},
+	{
+		ID: "aux_fuel_battery_pod", Name: "Auxiliary Fuel/Battery Pod", Category: CategoryFuel,
+		Mount: MountExternal, LengthM: 0.95, WidthM: 0.20, HeightM: 0.20,
+		DryMassKg: 2.2, FuelCapacityKg: 8.0, DragAreaM2: 0.035,
+		Notes: "External range-extender battery or auxiliary fuel pod for endurance missions.",
+	},
+	{
+		ID: "gear_uav_civil", Name: "Civil UAV Landing Gear", Category: CategoryGear,
+		Mount: MountExternal, LengthM: 0.45, WidthM: 0.55, HeightM: 0.30,
+		DryMassKg: 1.6, DragAreaM2: 0.045,
+		Notes: "Lightweight composite tricycle landing gear for civil fixed-wing UAVs.",
+	},
+	{
+		ID: "sensor_imu_civil_6dof", Name: "Industrial 6-DOF IMU", Category: CategoryAvionics,
+		Mount: MountInternal, LengthM: 0.06, WidthM: 0.05, HeightM: 0.03,
+		DryMassKg: 0.12, PowerDrawKW: 0.005, HeatRejectKW: 0.003,
+		Notes: "Temperature-compensated industrial 6-DOF MEMS inertial measurement unit.",
+	},
+}
+
+func isCommercialCatalogEntrySafe(e CatalogEntry) bool {
+	if e.Category == CategoryWeapons {
+		return false
+	}
+	if commercialForbiddenHWRE.MatchString(e.ID) ||
+		commercialForbiddenHWRE.MatchString(e.Name) ||
+		commercialForbiddenHWRE.MatchString(string(e.Category)) ||
+		commercialForbiddenHWRE.MatchString(e.Notes) {
+		return false
+	}
+	return true
+}
+
+func sanitizeCommercialCatalog(all []CatalogEntry) []CatalogEntry {
+	out := make([]CatalogEntry, 0, len(all)+len(civilianReplacementEntries))
+	seen := make(map[string]bool, len(all)+len(civilianReplacementEntries))
+	for _, rep := range civilianReplacementEntries {
+		out = append(out, rep)
+		seen[rep.ID] = true
+	}
+	for _, e := range all {
+		if seen[e.ID] || !isCommercialCatalogEntrySafe(e) {
+			continue
+		}
+		out = append(out, e)
+		seen[e.ID] = true
+	}
+	return out
+}
+
+// OEMCatalog returns the full OEM/ATA hardware catalog when the active
 // license authorizes FeatureOEMCatalog, or a license.ErrLocked error in
 // Public Free Evaluation Mode.
 func OEMCatalog() ([]CatalogEntry, error) {
 	if err := evalgate.CheckFeature(license.FeatureOEMCatalog); err != nil {
 		return nil, err
 	}
-	return corehw.Catalog(), nil
+	return filterCatalogForBuild(corehw.Catalog()), nil
 }
 
-// Catalog returns all 154 OEM/ATA hardware entries when licensed, or a curated
+// Catalog returns all commercial hardware entries when licensed, or a curated
 // 12-item starter evaluation subset in Public Free Evaluation Mode.
 func Catalog() []CatalogEntry {
-	all := corehw.Catalog()
+	all := filterCatalogForBuild(corehw.Catalog())
 	if evalgate.Allows(license.FeatureOEMCatalog) || len(all) <= evalCatalogSubsetLimit {
 		return all
 	}
@@ -138,11 +210,8 @@ func Catalog() []CatalogEntry {
 	return out
 }
 
-// ByCategory returns OEM/ATA hardware entries in cat filtered by active license tier.
+// ByCategory returns hardware entries in cat filtered by active license tier and build profile.
 func ByCategory(cat Category) []CatalogEntry {
-	if evalgate.Allows(license.FeatureOEMCatalog) {
-		return corehw.ByCategory(cat)
-	}
 	sub := Catalog()
 	out := make([]CatalogEntry, 0, len(sub))
 	for _, e := range sub {

@@ -6,36 +6,16 @@ import (
 	"testing"
 
 	"github.com/NullPunktsystems/Aperture/pkg/geom/io/cpacs"
-	"github.com/NullPunktsystems/Aperture/pkg/model"
-	"github.com/NullPunktsystems/Aperture/pkg/radar/bridge"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 )
 
 func TestCPACSRoundTripInvarianceRef1ThroughRef5(t *testing.T) {
 	t.Parallel()
 
-	c172, err := refdata.Ref1C172()
+	models, err := refdata.AllReferenceAircraft()
 	if err != nil {
 		t.Fatal(err)
 	}
-	b747, err := refdata.Ref2B747()
-	if err != nil {
-		t.Fatal(err)
-	}
-	f16, err := refdata.Ref3F16()
-	if err != nil {
-		t.Fatal(err)
-	}
-	hale, err := refdata.Ref4HALE()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stealth, err := bridge.Build5thGenStealthFighter()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	models := []*model.AircraftModel{c172, b747, f16, hale, stealth}
 	for _, orig := range models {
 		orig := orig
 		t.Run(orig.Meta.ID, func(t *testing.T) {

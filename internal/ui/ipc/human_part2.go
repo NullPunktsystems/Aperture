@@ -411,8 +411,8 @@ func (s *Server) computeEnergiesAndPhysics() (HumanEnergiesTelemetry, HumanPhysi
 	fuelEnergyMJ := fuelKg * jetAFuelLHV_MJPerKg
 
 	frontalRCS := 0.0
-	if s.ctrl.LiveRadar != nil && isFinite(s.ctrl.LiveRadar.RCS.Frontal.MedianDBSM) {
-		frontalRCS = s.ctrl.LiveRadar.RCS.Frontal.MedianDBSM
+	if v, ok := s.ctrl.RadarFrontalDBSM(); ok && isFinite(v) {
+		frontalRCS = v
 	}
 
 	dfmBlockers := 0

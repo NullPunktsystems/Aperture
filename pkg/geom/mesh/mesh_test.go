@@ -107,9 +107,9 @@ func TestWingWatertightVLMAndRebuildLatency(t *testing.T) {
 }
 
 func TestSymmetricWingAndVerticalFinMesh(t *testing.T) {
-	f16, err := refdata.Ref3F16()
+	f16, err := refdata.Ref1C172()
 	if err != nil {
-		t.Fatalf("Ref3F16 failed: %v", err)
+		t.Fatalf("Ref1C172 failed: %v", err)
 	}
 
 	assertFiniteWatertight := func(label string, pm *PanelMesh) {
@@ -176,13 +176,13 @@ func TestSymmetricWingAndVerticalFinMesh(t *testing.T) {
 						maxAbsY = a
 					}
 				}
-				if maxZ < wSpec.OriginCAD.Z+2.5 || maxAbsY > 0.5 {
-					t.Fatalf("F-16 vstab unexpected extents: maxZ=%g maxAbsY=%g", maxZ, maxAbsY)
+				if maxZ < wSpec.OriginCAD.Z+1.0 || maxAbsY > 0.5 {
+					t.Fatalf("vstab unexpected extents: maxZ=%g maxAbsY=%g", maxZ, maxAbsY)
 				}
 			}
 		}
 	}
-	for _, reqRole := range []string{"main_wing", "lerx", "hstab", "vstab"} {
+	for _, reqRole := range []string{"main_wing", "hstab", "vstab"} {
 		if !seenRoles[reqRole] {
 			t.Fatalf("expected F-16 to include role %q", reqRole)
 		}
@@ -252,44 +252,36 @@ func TestCreaseAngleNormalSplitting(t *testing.T) {
 }
 
 func TestWingTEEdgesPopulateUpperLowerFaces(t *testing.T) {
-	builders := []struct {
-		name string
-		fn   func() (*model.AircraftModel, error)
-	}{
-		{"c172", refdata.Ref1C172},
-		{"b747", refdata.Ref2B747},
-		{"f16", refdata.Ref3F16},
-		{"hale", refdata.Ref4HALE},
+	all, err := refdata.AllReferenceAircraft()
+	if err != nil {
+		t.Fatalf("AllReferenceAircraft: %v", err)
 	}
-	for _, b := range builders {
-		ac, err := b.fn()
-		if err != nil {
-			t.Fatalf("%s: %v", b.name, err)
-		}
+	for _, ac := range all {
+		name := ac.Meta.ID
 		ew, err := component.EvaluateWing(ac.Geometry.Wings[0], 33)
 		if err != nil {
-			t.Fatalf("%s EvaluateWing: %v", b.name, err)
+			t.Fatalf("%s EvaluateWing: %v", name, err)
 		}
 		shells := BuildFullWingMeshes(ew, 1, 1)
 		if len(shells) != 2 {
-			t.Fatalf("%s: got %d shells, want 2", b.name, len(shells))
+			t.Fatalf("%s: got %d shells, want 2", name, len(shells))
 		}
 		for sIdx, pm := range shells {
 			if len(pm.TEEdges) == 0 {
-				t.Fatalf("%s shell %d: empty TEEdges", b.name, sIdx)
+				t.Fatalf("%s shell %d: empty TEEdges", name, sIdx)
 			}
 			for ei, te := range pm.TEEdges {
 				if te.FaceUpper == te.FaceLower {
-					t.Fatalf("%s shell %d TEEdge[%d]: FaceUpper == FaceLower (%d)", b.name, sIdx, ei, te.FaceUpper)
+					t.Fatalf("%s shell %d TEEdge[%d]: FaceUpper == FaceLower (%d)", name, sIdx, ei, te.FaceUpper)
 				}
 				if int(te.FaceUpper) >= len(pm.Faces) || int(te.FaceLower) >= len(pm.Faces) {
 					t.Fatalf("%s shell %d TEEdge[%d]: face index out of range (%d, %d >= %d)",
-						b.name, sIdx, ei, te.FaceUpper, te.FaceLower, len(pm.Faces))
+						name, sIdx, ei, te.FaceUpper, te.FaceLower, len(pm.Faces))
 				}
 				nu := pm.Normals[te.FaceUpper]
 				nl := pm.Normals[te.FaceLower]
 				if nu.Z <= 0 || nl.Z >= 0 {
-					t.Fatalf("%s shell %d TEEdge[%d]: unexpected normals upper=%+v lower=%+v", b.name, sIdx, ei, nu, nl)
+					t.Fatalf("%s shell %d TEEdge[%d]: unexpected normals upper=%+v lower=%+v", name, sIdx, ei, nu, nl)
 				}
 			}
 		}

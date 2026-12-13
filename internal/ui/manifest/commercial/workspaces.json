@@ -1,0 +1,94 @@
+[
+  {
+    "id": "design",
+    "label": "Design",
+    "command_id": "view_3d",
+    "is_canvas": true,
+    "show_tool_rail": true,
+    "show_split_switcher": true,
+    "show_explorer": false,
+    "show_inspector": true,
+    "show_bottom_drawer": true
+  },
+  {
+    "id": "simulate",
+    "label": "Simulate",
+    "command_id": "view_aero",
+    "is_canvas": false,
+    "show_tool_rail": false,
+    "show_split_switcher": false,
+    "show_explorer": false,
+    "show_inspector": true,
+    "show_bottom_drawer": false,
+    "sub_tabs": [
+      {
+        "id": "aero",
+        "label": "Aerodynamics",
+        "command_id": "view_aero"
+      },
+      {
+        "id": "prop",
+        "label": "Propulsion",
+        "command_id": "view_prop"
+      },
+      {
+        "id": "struct",
+        "label": "Structures",
+        "command_id": "view_struct"
+      },
+      {
+        "id": "observables",
+        "label": "Observables",
+        "command_id": "view_clean",
+        "plugin_id": "observables-suite"
+      }
+    ]
+  },
+  {
+    "id": "flight",
+    "label": "Flight",
+    "command_id": "view_fly",
+    "is_canvas": false,
+    "show_tool_rail": false,
+    "show_split_switcher": false,
+    "show_explorer": false,
+    "show_inspector": true,
+    "show_bottom_drawer": false
+  },
+  {
+    "id": "optimize",
+    "label": "Optimize",
+    "command_id": "view_optimize",
+    "plugin_id": "evo-mdao-studio",
+    "is_canvas": false,
+    "show_tool_rail": false,
+    "show_split_switcher": false,
+    "show_explorer": false,
+    "show_inspector": true,
+    "show_bottom_drawer": false
+  },
+  {
+    "id": "release",
+    "label": "Release",
+    "command_id": "view_blueprint",
+    "is_canvas": false,
+    "show_tool_rail": false,
+    "show_split_switcher": false,
+    "show_explorer": false,
+    "show_inspector": true,
+    "show_bottom_drawer": false,
+    "sub_tabs": [
+      {
+        "id": "blueprints",
+        "label": "Drawings & DFM",
+        "command_id": "view_blueprint"
+      },
+      {
+        "id": "plm",
+        "label": "Compliance & PLM",
+        "command_id": "view_plm",
+        "plugin_id": "plm-compliance"
+      }
+    ]
+  }
+]

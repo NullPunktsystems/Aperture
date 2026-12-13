@@ -1,7 +1,6 @@
 package scene
 
 import (
-	"embed"
 	"errors"
 	"fmt"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -14,9 +13,6 @@ import (
 	"strings"
 	"sync"
 )
-
-//go:embed assets/*.obj.gz
-var embeddedAssetsFS embed.FS
 
 const (
 	maxImportedTriangles = 100_000
@@ -296,44 +292,9 @@ func ResolveEmbeddedAssetForHardware(catalogID, category, nozzleStyle string) st
 	case strings.Contains(id, "fuel_pipe_manifold") || strings.Contains(id, "fuel_manifold") ||
 		strings.Contains(id, "bleed_air_duct") || strings.Contains(id, "hydraulic_reservoir"):
 		return "fuel_manifold_pipes"
-	case strings.Contains(id, "iwb_") || strings.Contains(id, "weapons_bay"):
-		return "iwb_weapons_bay"
-	case strings.Contains(id, "jassm") || strings.Contains(id, "lrasm") ||
-		strings.Contains(id, "storm_shadow") || strings.Contains(id, "jsow"):
-		return "jassm_cruise"
-	case strings.Contains(id, "gbu39") || strings.Contains(id, "sdb"):
-		return "gbu39_sdb"
-	case strings.Contains(id, "jdam") || strings.Contains(id, "gbu31") ||
-		strings.Contains(id, "gbu32") || strings.Contains(id, "gbu38"):
-		return "jdam_gbu31"
-	case strings.Contains(id, "aim120") || strings.Contains(id, "amraam"):
-		return "aim120_amraam"
-	case strings.Contains(id, "aim9") || strings.Contains(id, "sidewinder") ||
-		strings.Contains(id, "iris_t") || strings.Contains(id, "hellfire") ||
-		strings.Contains(id, "brimstone"):
-		return "aim9x_sidewinder"
-	case strings.Contains(id, "meteor"):
-		return "meteor_bvraam"
-	case strings.Contains(id, "lau128") || strings.Contains(id, "lau129") ||
-		strings.Contains(id, "launch_rail") || strings.Contains(id, "wing_pylon_launcher") ||
-		strings.Contains(id, "bru61"):
-		return "lau128_rail"
-	case strings.Contains(id, "m61") || strings.Contains(id, "vulcan") ||
-		strings.Contains(id, "cannon") || strings.Contains(id, "gun"):
-		return "m61a2_vulcan"
 	case strings.Contains(id, "drop_tank") || strings.Contains(id, "370gal") ||
 		strings.Contains(id, "600gal") || strings.Contains(id, "drag_chute"):
 		return "drop_tank_370gal"
-	case strings.Contains(id, "eots") || strings.Contains(id, "irst") ||
-		strings.Contains(id, "flir") || strings.Contains(id, "sniper") ||
-		strings.Contains(id, "legion") || strings.Contains(id, "litening"):
-		return "eots_turret"
-	case strings.Contains(id, "aesa") || strings.Contains(id, "apg") ||
-		strings.Contains(id, "captor_e") || strings.Contains(id, "rbe2") ||
-		strings.Contains(id, "satcom") || strings.Contains(id, "radar"):
-		return "aesa_radar"
-	case strings.Contains(id, "tailhook") || strings.Contains(id, "arrest"):
-		return "tailhook_assembly"
 	case strings.Contains(id, "speedbrake") || strings.Contains(id, "airbrake"):
 		return "dorsal_speedbrake"
 	case strings.Contains(id, "refuel") || strings.Contains(id, "probe") ||
@@ -368,7 +329,7 @@ func ResolveEmbeddedAssetForHardware(catalogID, category, nozzleStyle string) st
 		cat == "avionics" || cat == "weapons" || cat == "inlet_nozzle":
 		return "avionics_ecs_rack"
 	default:
-		return ""
+		return matchResearchAssetID(id)
 	}
 }
 

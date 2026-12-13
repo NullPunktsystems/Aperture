@@ -1,3 +1,5 @@
+//go:build internal_research
+
 package panels_test
 
 import (

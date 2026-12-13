@@ -335,13 +335,12 @@ func (p *IDEPropertyGridPanel) bindProperty(th *theme.Theme, m *model.AircraftMo
 	case "mass.cg_x":
 		return th.FormatLength(massSt.CGCAD.X), massSt.CGCAD.X, false, nil, nil
 	case "rcs.frontal":
-		if c.LiveRadar != nil && c.LiveRadar.RCS != nil {
-			v := c.LiveRadar.RCS.Frontal.MedianDBSM
+		if v, ok := c.RadarFrontalDBSM(); ok {
 			return fmt.Sprintf("%.1f dBsm", v), v, false, nil, nil
 		}
 		return "N/A", 0, false, nil, nil
 	case "rcs.ram":
-		return c.RadarRAMName, 0, false, nil, nil
+		return c.RadarRAMLabel(), 0, false, nil, nil
 	case "mat.structure":
 		return shortComponentName(m.Structure.MaterialSpec), 0, false, nil, nil
 	case "mat.livery":

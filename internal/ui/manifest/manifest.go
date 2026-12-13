@@ -1,18 +1,11 @@
 package manifest
 
 import (
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
 )
-
-//go:embed presets.json
-var presetsJSON []byte
-
-//go:embed liveries.json
-var liveriesJSON []byte
 
 // PropulsionPreset describes the default propulsion cycle parameters for a reference aircraft.
 type PropulsionPreset struct {

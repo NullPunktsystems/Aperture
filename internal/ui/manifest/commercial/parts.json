@@ -1,0 +1,164 @@
+[
+  {
+    "category": "Fuselage Primitives",
+    "items": [
+      {
+        "id": "part_fus_ring_32",
+        "label": "Fuselage Ring (32v)",
+        "command_id": "add_fuselage",
+        "role": "fuselage",
+        "meta": "32v",
+        "tags": [
+          "CSE",
+          "FUEL",
+          "PAINT"
+        ]
+      },
+      {
+        "id": "part_fus_ring_16",
+        "label": "Fuselage Ring (16v)",
+        "command_id": "add_fuselage",
+        "role": "fuselage",
+        "meta": "16v",
+        "tags": [
+          "CSE",
+          "FUEL",
+          "PAINT"
+        ]
+      },
+      {
+        "id": "part_fus_ring_64",
+        "label": "Fuselage Ring (64v)",
+        "command_id": "add_fuselage",
+        "role": "fuselage",
+        "meta": "64v",
+        "tags": [
+          "CSE",
+          "FUEL",
+          "PAINT"
+        ]
+      },
+      {
+        "id": "part_closed_cyl",
+        "label": "Closed Cylinder",
+        "command_id": "add_fuselage",
+        "role": "fuselage",
+        "meta": "Capped",
+        "tags": [
+          "CSE",
+          "FUEL",
+          "PAINT"
+        ]
+      },
+      {
+        "id": "part_nose_cone",
+        "label": "Nose Cone",
+        "command_id": "add_nosecone",
+        "role": "nosecone",
+        "meta": "Von Karman",
+        "tags": [
+          "CSE",
+          "ROCKET",
+          "PAINT"
+        ]
+      },
+      {
+        "id": "part_cockpit_canopy",
+        "label": "Cockpit Canopy",
+        "command_id": "add_canopy",
+        "role": "canopy",
+        "meta": "Glass",
+        "tags": [
+          "CSE",
+          "PAINT"
+        ]
+      }
+    ]
+  },
+  {
+    "category": "Aerodynamic Surfaces",
+    "items": [
+      {
+        "id": "part_wing_panel",
+        "label": "Wing Panel",
+        "command_id": "add_wing",
+        "role": "main_wing",
+        "meta": "Sym",
+        "tags": [
+          "FUEL",
+          "PAINT"
+        ]
+      },
+      {
+        "id": "part_hstab",
+        "label": "Horizontal Tail",
+        "command_id": "add_hstab",
+        "role": "hstab",
+        "meta": "Sym",
+        "tags": [
+          "PAINT"
+        ]
+      },
+      {
+        "id": "part_vfin",
+        "label": "Vertical Fin",
+        "command_id": "add_tail",
+        "role": "vstab",
+        "meta": "90\u00b0",
+        "tags": [
+          "PAINT"
+        ]
+      }
+    ]
+  },
+  {
+    "category": "Propulsion & External Stores",
+    "items": [
+      {
+        "id": "part_intake_duct",
+        "label": "Intake Duct",
+        "command_id": "add_fuselage",
+        "role": "intake",
+        "meta": "Open",
+        "tags": [
+          "CSE",
+          "PAINT"
+        ]
+      },
+      {
+        "id": "part_drop_tank",
+        "label": "Drop Tank",
+        "command_id": "add_fuselage",
+        "role": "fuel_tank",
+        "meta": "External",
+        "tags": [
+          "CSE",
+          "FUEL",
+          "PAINT"
+        ]
+      },
+      {
+        "id": "part_nacelle",
+        "label": "Engine Nacelle",
+        "command_id": "add_nacelle",
+        "role": "nacelle",
+        "meta": "Sym",
+        "tags": [
+          "PROP",
+          "PAINT"
+        ]
+      },
+      {
+        "id": "part_propeller",
+        "label": "Propeller Drive",
+        "command_id": "add_propeller",
+        "role": "propeller",
+        "meta": "BEMT",
+        "tags": [
+          "PROP",
+          "ELECTRIC"
+        ]
+      }
+    ]
+  }
+]

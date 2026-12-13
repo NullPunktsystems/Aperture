@@ -1,3 +1,5 @@
+//go:build internal_research
+
 package panels_test
 
 import (
@@ -25,18 +27,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 )
-
-func makeTestContext(w, h int) layout.Context {
-	var ops op.Ops
-	return layout.Context{
-		Ops: &ops,
-		Metric: unit.Metric{
-			PxPerDp: 1,
-			PxPerSp: 1,
-		},
-		Constraints: layout.Exact(image.Pt(w, h)),
-	}
-}
 
 func TestAllPanelsLayoutAndViewportCachePerformance(t *testing.T) {
 	ctrl, err := app.NewController(nil)

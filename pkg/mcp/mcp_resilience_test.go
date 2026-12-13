@@ -16,8 +16,8 @@ func newResilienceTestServer(t *testing.T) (*Server, []string, int) {
 	t.Cleanup(srv.Shutdown)
 
 	nativeCount := len(ToolSchemaRegistry())
-	if nativeCount != 112 {
-		t.Fatalf("expected 112 native tools, got %d", nativeCount)
+	if nativeCount != expectedCatalogToolCount() {
+		t.Fatalf("expected %d native tools, got %d", expectedCatalogToolCount(), nativeCount)
 	}
 
 	mgr := userplugin.NewManager(userplugin.ManagerConfig{

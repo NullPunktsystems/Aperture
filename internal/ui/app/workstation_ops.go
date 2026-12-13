@@ -564,16 +564,16 @@ func (c *Controller) LoadWorkstationPreset(id string) error {
 				}
 			}
 		}
-		if err := c.LoadReferenceAircraft("5thgen"); err != nil {
+		if err := c.LoadReferenceAircraft(defaultWorkstationFallbackRefID()); err != nil {
 			return err
 		}
 		c.LogConsole("PRESET", "Loaded Nara-X1 reference configuration")
 		return nil
 	case "daphne-02", "daphne_02", "daphne":
-		if err := c.LoadReferenceAircraft("5thgen"); err != nil {
+		if err := c.LoadReferenceAircraft(defaultWorkstationFallbackRefID()); err != nil {
 			return err
 		}
-		c.LogConsole("PRESET", "Loaded Daphne-02 stealth configuration")
+		c.LogConsole("PRESET", "Loaded Daphne-02 reference configuration")
 		return nil
 	default:
 		return c.LoadReferenceAircraft(id)

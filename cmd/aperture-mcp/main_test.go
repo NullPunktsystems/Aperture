@@ -118,12 +118,12 @@ func TestAttachIDELiveSyncE2E(t *testing.T) {
 	// 4. hardware_place_or_move must sync hardware layout to live IDE Controller.
 	callTool(4, "hardware_place_or_move", map[string]any{
 		"action":       "add",
-		"catalog_id":   "aesa_an_apg_77",
-		"id":           "sync_radar_1",
+		"catalog_id":   "payload_pod_standard",
+		"id":           "sync_payload_1",
 		"position_cad": []float64{1.2, 0.0, 0.05},
 	})
-	if ctrl.LiveHardware == nil || ctrl.LiveHardware.Find("sync_radar_1") == nil {
-		t.Fatalf("expected hardware_place_or_move 'sync_radar_1' to sync into live IDE controller")
+	if ctrl.LiveHardware == nil || ctrl.LiveHardware.Find("sync_payload_1") == nil {
+		t.Fatalf("expected hardware_place_or_move 'sync_payload_1' to sync into live IDE controller")
 	}
 
 	// 5. Real physics tool (aero_drag_buildup) executes without backend_wire_pending.

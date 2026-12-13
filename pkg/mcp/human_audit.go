@@ -100,12 +100,12 @@ func runBlankEmptyCheck() UsabilityAuditCheck {
 }
 
 func runDeleteAllZeroGhostCheck() UsabilityAuditCheck {
-	ref, err := refdata.Ref3F16()
+	ref, err := refdata.Ref1C172()
 	if err != nil {
 		return UsabilityAuditCheck{
 			Name:    "delete_all_zero_ghost_check",
 			Status:  "FAIL",
-			Summary: fmt.Sprintf("load reference F-16 failed: %v", err),
+			Summary: fmt.Sprintf("load reference C172 failed: %v", err),
 		}
 	}
 	m, err := ref.Clone()
@@ -113,7 +113,7 @@ func runDeleteAllZeroGhostCheck() UsabilityAuditCheck {
 		return UsabilityAuditCheck{
 			Name:    "delete_all_zero_ghost_check",
 			Status:  "FAIL",
-			Summary: fmt.Sprintf("clone reference F-16 failed: %v", err),
+			Summary: fmt.Sprintf("clone reference C172 failed: %v", err),
 		}
 	}
 
@@ -186,7 +186,6 @@ func runCatalogSpawnAllCategoriesCheck() UsabilityAuditCheck {
 		hardware.CategoryFuel,
 		hardware.CategoryAvionics,
 		hardware.CategoryCockpit,
-		hardware.CategoryWeapons,
 		hardware.CategoryGear,
 	}
 
@@ -304,12 +303,12 @@ func runCatalogSpawnAllCategoriesCheck() UsabilityAuditCheck {
 }
 
 func runBlueprintLosslessSVGCheck() UsabilityAuditCheck {
-	ref, err := refdata.Ref3F16()
+	ref, err := refdata.Ref1C172()
 	if err != nil {
 		return UsabilityAuditCheck{
 			Name:    "blueprint_lossless_svg_check",
 			Status:  "FAIL",
-			Summary: fmt.Sprintf("load reference F-16 failed: %v", err),
+			Summary: fmt.Sprintf("load reference C172 failed: %v", err),
 		}
 	}
 	docs := sheets.GenerateAllSets(

@@ -1,0 +1,80 @@
+[
+  {
+    "id": "select",
+    "icon": "select",
+    "label": "Select",
+    "tooltip": "Select Part \u2014 Click or drag-select",
+    "shortcut": "V",
+    "command_id": "tool_select"
+  },
+  {
+    "id": "move",
+    "icon": "move",
+    "label": "Move",
+    "tooltip": "Move Part \u2014 Drag along X/Y/Z axes",
+    "shortcut": "G",
+    "command_id": "tool_move"
+  },
+  {
+    "id": "scale",
+    "icon": "scale",
+    "label": "Scale",
+    "tooltip": "Scale Part \u2014 Resize selected part",
+    "shortcut": "S",
+    "command_id": "tool_scale"
+  },
+  {
+    "id": "rotate",
+    "icon": "rotate",
+    "label": "Rotate",
+    "tooltip": "Rotate Part \u2014 Pitch, roll, yaw",
+    "shortcut": "R",
+    "command_id": "tool_rotate"
+  },
+  {
+    "id": "measure",
+    "icon": "measure",
+    "label": "Measure",
+    "tooltip": "Measure Distance \u2014 Click two points",
+    "command_id": "tool_measure",
+    "separator_before": true
+  },
+  {
+    "id": "section",
+    "icon": "section",
+    "label": "Section",
+    "tooltip": "Section Cut \u2014 Slice inside the airframe",
+    "command_id": "tool_section"
+  },
+  {
+    "id": "comment",
+    "icon": "comment",
+    "label": "Notes",
+    "tooltip": "Notes \u2014 Pin 3D spatial review comments",
+    "command_id": "tool_comment",
+    "separator_before": true
+  },
+  {
+    "id": "checks",
+    "icon": "checks",
+    "label": "Checks",
+    "tooltip": "Design Checks \u2014 Aero, clearance & DFM",
+    "command_id": "tool_checks"
+  },
+  {
+    "id": "fly",
+    "icon": "fly",
+    "label": "Fly",
+    "tooltip": "Test Flight \u2014 6-DOF flight & cockpit",
+    "command_id": "tool_fly"
+  },
+  {
+    "id": "search",
+    "icon": "search",
+    "label": "Search",
+    "tooltip": "Search Everything \u2014 Find any tool or preset",
+    "shortcut": "Ctrl+K",
+    "command_id": "cmd_palette",
+    "pin_bottom": true
+  }
+]

@@ -11,8 +11,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/geom/mesh"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/prop"
-	"github.com/NullPunktsystems/Aperture/pkg/radar/ir"
-	"github.com/NullPunktsystems/Aperture/pkg/radar/rcs"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"math"
 	"math/rand"
@@ -50,9 +48,6 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 	st := atmo.DefaultISA().Sample(cfg.AltitudeM)
 	_, baseFuses, _ := geombridge.BuildEvaluatedGeometry(baseModel)
 	baseSRef := baseModel.Ref.SRef
-	rcsCfg := rcs.DefaultConfig()
-	rcsCfg.EnableSBR = false // Fast PO + PTD multi-angle frontal sector evaluation during evolution
-	rcsCfg.EnableShadowing = false
 
 	return &problemSpec{
 		part:           PartWingPlanform,
@@ -103,7 +98,7 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 
 			// Mirrored full-wing multi-angle frontal sector RCS {-30, -15, 0, +15, +30} deg
 			pm := mergeEvoPanelMeshes(mesh.BuildFullWingMeshes(ew, 1, 1))
-			frontalDBSM := evalFrontalSectorDBSM(pm, rcsCfg)
+			frontalDBSM := evalFrontalSectorDBSM(pm, false)
 
 			// Minimum wing-area / wing-loading constraint relative to baseline
 			viol := 0.0
@@ -174,12 +169,6 @@ func buildStealthTailProblem(baseModel *model.AircraftModel, cfg EvolutionConfig
 	}
 	baseFusePM := mergeEvoPanelMeshes(fuseMeshes)
 
-	// Fast PO+PTD multi-angle frontal sector during NSGA-II; full SBR+Shadowing
-	// verification runs on the top Pareto candidates in verifyBestWithRealPhysics.
-	rcsCfg := rcs.DefaultConfig()
-	rcsCfg.EnableSBR = false
-	rcsCfg.EnableShadowing = false
-
 	return &problemSpec{
 		part:           PartStealthChineTail,
 		lo:             lo,
@@ -207,24 +196,18 @@ func buildStealthTailProblem(baseModel *model.AircraftModel, cfg EvolutionConfig
 			pm := mergeEvoPanelMeshes(parts)
 			frontalDBSM := 0.0
 			if pm != nil && len(pm.Faces) > 0 {
-				frontalDBSM = evalFrontalSectorDBSM(pm, rcsCfg)
+				frontalDBSM = evalFrontalSectorDBSM(pm, false)
 			}
-			audit := rcs.AuditStealth(cp, pm, rcs.AuditConfig{FreqHz: 10e9, FrontalBaseDBSM: frontalDBSM})
-			cornerPen := 0.0
-			for _, tc := range audit.TailCantChecks {
-				if tc.IsCornerRisk {
-					cornerPen += 25.0
-				}
-			}
-			// Penalize cant angles < 20 deg (dihedral corner reflector risk)
+			alignScore, cornerPen := evalPlanformAudit(cp, pm, frontalDBSM)
+			// Penalize cant angles < 20 deg
 			if g[0] < 20.0 {
 				cornerPen += (20.0 - g[0]) * 2.0
 			}
 
-			obj := []float64{frontalDBSM + cornerPen, -audit.PlanformAlignmentScore + cornerPen}
-			score := audit.PlanformAlignmentScore - frontalDBSM*1.2 - cornerPen
+			obj := []float64{frontalDBSM + cornerPen, -alignScore + cornerPen}
+			score := alignScore - frontalDBSM*1.2 - cornerPen
 			if cfg.Objective == ObjectiveMinRCS {
-				score = audit.PlanformAlignmentScore*1.3 - frontalDBSM*1.8 - cornerPen
+				score = alignScore*1.3 - frontalDBSM*1.8 - cornerPen
 			}
 			return sanitizeCandidate(Candidate{
 				ID:             id,
@@ -235,7 +218,7 @@ func buildStealthTailProblem(baseModel *model.AircraftModel, cfg EvolutionConfig
 				ObjectiveNames: []string{"frontal_rcs_dbsm", "neg_alignment_score"},
 				Metrics: map[string]float64{
 					"frontal_rcs_dbsm":         frontalDBSM,
-					"planform_alignment_score": audit.PlanformAlignmentScore,
+					"planform_alignment_score": alignScore,
 					"cant_deg":                 g[0],
 					"le_sweep_deg":             g[1],
 					"te_sweep_deg":             g[2],
@@ -252,9 +235,6 @@ func buildSDuctNozzleProblem(baseModel *model.AircraftModel, cfg EvolutionConfig
 	lo := []float64{0.4, 2.5, 1.0}
 	hi := []float64{1.6, 6.0, 4.5}
 	base := []float64{0.6, 3.0, 1.2} // Partially exposed duct + near-axisymmetric nozzle baseline
-
-	mwirSensor := ir.DefaultFighterIRST(ir.BandMWIR)
-	lwirSensor := ir.DefaultFighterIRST(ir.BandLWIR)
 
 	return &problemSpec{
 		part:           PartSDuctNozzle,
@@ -275,29 +255,7 @@ func buildSDuctNozzleProblem(baseModel *model.AircraftModel, cfg EvolutionConfig
 			// Compressor face LOS shielding fraction (1.0 when offsetR >= 1.05)
 			losShield := math.Min(1.0, offsetR/1.05)
 
-			// 2D stealth nozzle IR suppression (higher aspect ratio mixes exhaust plume faster & shields tailpipe)
-			nozzleType := ir.NozzleAxisymmetric
-			if nozzleAR >= 2.0 {
-				nozzleType = ir.NozzleStealth2D
-			}
-			mixFactor := 1.0 / (1.0 + 0.18*(nozzleAR-1.0))
-			irCfg := ir.TargetConfig{
-				AltM:           cfg.AltitudeM,
-				Mach:           cfg.FlightMach,
-				RelHumidity:    0.4,
-				WetAreaM2:      65.0,
-				SkinEmissivity: 0.65,
-				NozzleType:     nozzleType,
-				NozzleExitArea: 0.55 * mixFactor,
-				NozzleTempK:    820.0 - 35.0*(nozzleAR-1.0),
-				NozzleEmiss:    0.75,
-				PlumeTempK:     900.0 - 45.0*(nozzleAR-1.0),
-				PlumeLengthM:   4.5 * mixFactor,
-				PlumeEmiss:     0.18,
-			}
-			mwir := ir.EvaluateAspect(irCfg, mwirSensor, 180.0)
-			lwir := ir.EvaluateAspect(irCfg, lwirSensor, 180.0)
-			irKwSr := (mwir.TotalIntWsr + lwir.TotalIntWsr) * 1e-3
+			irKwSr := evalNozzleIRKwSr(cfg.AltitudeM, cfg.FlightMach, nozzleAR)
 
 			viol := 0.0
 			if losShield < 1.0 {
@@ -374,9 +332,6 @@ func buildFullAircraftProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 	st := atmo.DefaultISA().Sample(cfg.AltitudeM)
 	_, baseFuses, _ := geombridge.BuildEvaluatedGeometry(baseModel)
 	baseSRef := baseModel.Ref.SRef
-	rcsCfg := rcs.DefaultConfig()
-	rcsCfg.EnableSBR = false
-	rcsCfg.EnableShadowing = false
 
 	return &problemSpec{
 		part:           PartFullAircraft,
@@ -431,7 +386,7 @@ func buildFullAircraftProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 				}
 			}
 			pm := mergeEvoPanelMeshes(rcsParts)
-			frontalDBSM := evalFrontalSectorDBSM(pm, rcsCfg)
+			frontalDBSM := evalFrontalSectorDBSM(pm, false)
 			// Cant angle corner-reflector penalty
 			if g[6] < 20.0 {
 				frontalDBSM += (20.0 - g[6]) * 0.8

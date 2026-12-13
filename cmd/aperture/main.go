@@ -45,7 +45,7 @@ func main() {
 	var opts launchOpts
 	flag.StringVar(&opts.sockPath, "ipc-socket", "", "Unix domain socket path for Live MCP Attached Mode")
 	flag.StringVar(&opts.mode, "mode", "model", "Initial document tab: model|3d|aero|prop|struct|stealth|fly|optimize|blueprint|plm")
-	flag.StringVar(&opts.ref, "ref", "f16", "Initial reference aircraft: blank|c172|b747|f16|hale|5thgen")
+	flag.StringVar(&opts.ref, "ref", defaultStartupRefFlag(), startupRefFlagUsage())
 	flag.StringVar(&opts.openPath, "open", "", "Open a local .aperture project file or workspace directory")
 	flag.BoolVar(&opts.startScreen, "start", false, "Launch directly into the Aperture Start Screen")
 	flag.StringVar(&opts.shading, "shading", "matte", "Initial 3D shading: matte|pathtrace|wire|cp|rcs|xray")

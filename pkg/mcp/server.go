@@ -8,7 +8,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cad"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
-	"github.com/NullPunktsystems/Aperture/pkg/radar/lidar"
 	cadbom "github.com/NullPunktsystems/Gongjang-core/pkg/cad/bom"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
@@ -582,35 +581,6 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 		})
 		return res
 
-	case "lidar_stealth_analyze":
-		coatingID, _ := args["coating_id"].(string)
-		sensorName, _ := args["sensor_preset"].(string)
-		weatherName, _ := args["weather"].(string)
-		stepDeg := extractFloat(args["azimuth_step_deg"])
-		elevDeg := extractFloat(args["elevation_deg"])
-		selfShadow, _ := args["enable_self_shadowing"].(bool)
-
-		sensor := lidar.PresetTactical1064()
-		switch strings.ToLower(strings.TrimSpace(sensorName)) {
-		case "automotive_905", "905":
-			sensor = lidar.PresetAutomotive905()
-		case "eyesafe_1550", "1550":
-			sensor = lidar.PresetEyeSafe1550()
-		}
-		atmoSpec := lidar.AtmospherePreset(lidar.WeatherCondition(strings.ToLower(strings.TrimSpace(weatherName))))
-		summary, lErr := lidar.ComputeAircraftLiDARStealth(cur, coatingID, lidar.DetectionConfig{
-			Sensor:              sensor,
-			Atmosphere:          atmoSpec,
-			AzimuthStepDeg:      stepDeg,
-			ElevationDeg:        elevDeg,
-			EnableSelfShadowing: selfShadow,
-		})
-		if lErr != nil {
-			return toDomainResult(lErr)
-		}
-		res, _ := TextResult(summary)
-		return res
-
 	case "import_step_inspect":
 		stepText, _ := args["step_text"].(string)
 		path, _ := args["path"].(string)
@@ -769,6 +739,9 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 		return res
 
 	default:
+		if rRes, handled := handleResearchMCPTool(cur, desc.Name, args); handled {
+			return rRes
+		}
 		// Deterministic Wave 1 stub response carrying valid provenance for tools
 		// awaiting Wave 2 cross-package solver wiring (aero/prop/flight/render/blueprint).
 		seed := extractSeed(args)

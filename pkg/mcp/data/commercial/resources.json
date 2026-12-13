@@ -1,0 +1,103 @@
+{
+  "static": [
+    {
+      "uri": "aperture://project/model",
+      "name": "Active Aircraft Model",
+      "description": "Canonical JSON of active AircraftModel at HEAD RevisionID",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "aperture://project/mass",
+      "name": "Project Mass & CG",
+      "description": "Current mass breakdown, 3D CG, and inertia tensor",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "aperture://project/revisions",
+      "name": "Revision History",
+      "description": "Immutable revision DAG and named snapshots",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "aperture://standards/mil-std-1797a",
+      "name": "MIL-STD-1797A Criteria",
+      "description": "Machine-readable Level 1/2/3 flying qualities criteria tables",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "aperture://standards/far-25",
+      "name": "FAR Part 25 Criteria",
+      "description": "FAR 25 V-n gust/maneuver, OEI climb, and flutter margin rules",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "aperture://library/airfoils",
+      "name": "Airfoil Library",
+      "description": "Validated built-in airfoil catalog (NACA, SC(2), biconvex)",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "aperture://library/reference-aircraft",
+      "name": "Reference Aircraft Library",
+      "description": "Validated V&V reference aircraft (C172, B747-100, C172 TP-1538, HALE UAV)",
+      "mimeType": "application/json"
+    }
+  ],
+  "templates": [
+    {
+      "uriTemplate": "aperture://project/revisions/{rev_id}",
+      "name": "Aircraft Snapshot by Revision",
+      "mimeType": "application/json"
+    },
+    {
+      "uriTemplate": "aperture://runs/{run_id}/summary",
+      "name": "Solver Run Summary",
+      "mimeType": "application/json"
+    },
+    {
+      "uriTemplate": "aperture://runs/{run_id}/polars",
+      "name": "Aerodynamic Polars",
+      "mimeType": "application/json"
+    },
+    {
+      "uriTemplate": "aperture://runs/{run_id}/eigenmodes",
+      "name": "6-DOF Eigenmodes & (A,B,C,D)",
+      "mimeType": "application/json"
+    },
+    {
+      "uriTemplate": "aperture://runs/{run_id}/mdao",
+      "name": "MDAO Optimization Archive",
+      "mimeType": "application/json"
+    },
+    {
+      "uriTemplate": "aperture://tdp/{rev_id}/manifest",
+      "name": "ASME Y14.5 / ISO 128 TDP Manifest",
+      "mimeType": "application/json"
+    },
+    {
+      "uriTemplate": "aperture://tdp/{rev_id}/dfm-report",
+      "name": "DFM Release Gate Audit",
+      "mimeType": "application/json"
+    },
+    {
+      "uriTemplate": "aperture://tdp/{rev_id}/bom",
+      "name": "Production Bill of Materials",
+      "mimeType": "text/csv"
+    },
+    {
+      "uriTemplate": "aperture://tdp/{rev_id}/sheets/{id}",
+      "name": "Production Drawing Sheet",
+      "mimeType": "application/json"
+    },
+    {
+      "uriTemplate": "aperture://library/airfoils/{name}",
+      "name": "Airfoil Specification",
+      "mimeType": "application/json"
+    },
+    {
+      "uriTemplate": "aperture://library/reference-aircraft/{id}",
+      "name": "Reference Aircraft Specification",
+      "mimeType": "application/json"
+    }
+  ]
+}

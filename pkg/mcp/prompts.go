@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -32,9 +31,6 @@ type PromptGetResult struct {
 	Description string          `json:"description,omitempty"`
 	Messages    []PromptMessage `json:"messages"`
 }
-
-//go:embed data/prompts.json
-var promptsJSON []byte
 
 type promptSpec struct {
 	Name              string          `json:"name"`

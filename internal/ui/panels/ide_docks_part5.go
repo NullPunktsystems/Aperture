@@ -109,11 +109,11 @@ func (p *IDEPropertyGridPanel) layoutPhysics(gtx layout.Context, th *theme.Theme
 		minMoS = fmt.Sprintf("%.2f", c.LiveStruct.Sizing.MinOverallMoS)
 	}
 	rcsFront, bvrDelta := "N/A", "N/A"
-	if c.LiveRadar != nil && c.LiveRadar.RCS != nil {
-		rcsFront = fmt.Sprintf("%.1f dBsm", c.LiveRadar.RCS.Frontal.MedianDBSM)
-		if len(c.LiveRadar.Engagements) > 0 {
-			bvrDelta = fmt.Sprintf("%+.1f km", c.LiveRadar.Engagements[0].FirstLookDeltaKm)
-		}
+	if v, ok := c.RadarFrontalDBSM(); ok {
+		rcsFront = fmt.Sprintf("%.1f dBsm", v)
+	}
+	if d, ok := c.RadarBVRDeltaKm(); ok {
+		bvrDelta = fmt.Sprintf("%+.1f km", d)
 	}
 	type kv struct {
 		cat   bool
@@ -137,12 +137,12 @@ func (p *IDEPropertyGridPanel) layoutPhysics(gtx layout.Context, th *theme.Theme
 		{label: "Flutter Speed", val: flutter},
 		{label: "Load Factor", val: fmt.Sprintf("+%.1f / %.1f g", m.Structure.NLimitPos, m.Structure.NLimitNeg)},
 	}
-	if c.PluginManager().IsEnabled("observables-suite") {
+	if c.ObservablesEnabled() && c.PluginManager().IsEnabled("observables-suite") {
 		items = append(items,
-			kv{cat: true, label: "Observables (RF / LiDAR)"},
+			kv{cat: true, label: "Observables (RF / Optical)"},
 			kv{label: "Frontal Median RCS", val: rcsFront},
-			kv{label: "BVR First-Look", val: bvrDelta},
-			kv{label: "RAM Treatment", val: c.RadarRAMName},
+			kv{label: "Detection Range Delta", val: bvrDelta},
+			kv{label: "Surface Coating", val: c.RadarRAMLabel()},
 		)
 	}
 	items = append(items,

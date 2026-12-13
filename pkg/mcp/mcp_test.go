@@ -17,8 +17,8 @@ import (
 
 func TestToolSchemaRegistry106ToolsAndSIUnits(t *testing.T) {
 	reg := ToolSchemaRegistry()
-	if len(reg) != 112 {
-		t.Fatalf("expected exactly 112 registered MCP tools, got %d", len(reg))
+	if len(reg) != expectedCatalogToolCount() {
+		t.Fatalf("expected exactly %d registered MCP tools, got %d", expectedCatalogToolCount(), len(reg))
 	}
 	seen := make(map[string]bool, len(reg))
 	for _, td := range reg {
@@ -97,8 +97,8 @@ func TestStdioTransportEndToEnd(t *testing.T) {
 	// 2. List tools
 	listResp := rpcCall(2, "tools/list", nil)
 	tools := listResp.Result.(map[string]any)["tools"].([]any)
-	if len(tools) != 112 {
-		t.Fatalf("expected 112 tools via tools/list, got %d", len(tools))
+	if len(tools) != expectedCatalogToolCount() {
+		t.Fatalf("expected %d tools via tools/list, got %d", expectedCatalogToolCount(), len(tools))
 	}
 
 	// 3. Create project in temp dir + upsert wing + inspect
@@ -161,7 +161,7 @@ func TestStdioTransportEndToEnd(t *testing.T) {
 	if len(promptsResp.Result.(map[string]any)["prompts"].([]any)) != 5 {
 		t.Fatalf("expected 5 built-in prompts")
 	}
-	rpcCall(9, "prompts/get", map[string]any{"name": "design-supersonic-fighter", "arguments": map[string]string{"max_mach": "2.2"}})
+	rpcCall(9, "prompts/get", map[string]any{"name": "design-transonic-airliner", "arguments": map[string]string{"cruise_mach": "0.82"}})
 
 	_ = inW.Close()
 	<-done

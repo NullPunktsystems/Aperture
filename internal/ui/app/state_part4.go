@@ -262,9 +262,9 @@ func (c *Controller) DeleteSelectedComponent() bool {
 func defaultDemoAircraft() *model.AircraftModel {
 	m := &model.AircraftModel{
 		Meta: model.AircraftMetadata{
-			ID:             "aperture-ref3-f16",
-			Name:           "Aperture Ref-3 Supersonic Fighter",
-			Classification: "fighter",
+			ID:             "aperture-demo-ga",
+			Name:           "Aperture Reference General Aviation Aircraft",
+			Classification: "general_aviation",
 		},
 		Ref: model.ReferenceGeom{
 			SRef:   27.87,

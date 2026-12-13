@@ -35,7 +35,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/livery"
 	"github.com/NullPunktsystems/Aperture/pkg/mcp"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
-	radarbridge "github.com/NullPunktsystems/Aperture/pkg/radar/bridge"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/geom/nurbs"
@@ -75,8 +74,8 @@ func New() *LiveBackend {
 	return lb
 }
 
-// CreateProject overrides HeadlessBackend.CreateProject to load real validated
-// reference aircraft from pkg/refdata when template is c172/b747_100/f16_tp1538/hale_uav.
+// CreateProject overrides HeadlessBackend.CreateProject to load validated
+// reference aircraft from pkg/refdata when template is c172/b747_100/hale_uav.
 func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, class, desc string) (*model.AircraftModel, error) {
 	var refAc *model.AircraftModel
 	switch strings.ToLower(strings.TrimSpace(template)) {
@@ -84,14 +83,10 @@ func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, 
 		refAc, _ = refdata.Ref1C172()
 	case "b747", "b747_100", "ref2", "ref2_b747", "nasa_crm":
 		refAc, _ = refdata.Ref2B747()
-	case "f16", "f16_tp1538", "ref3", "ref3_f16":
-		refAc, _ = refdata.Ref3F16()
 	case "hale", "hale_uav", "ref4", "ref4_hale":
 		refAc, _ = refdata.Ref4HALE()
-	case "5thgen", "5thgen_stealth", "ref5", "ref5_5thgen":
-		refAc, _ = radarbridge.Build5thGenStealthFighter()
-	case "arrow-x1", "arrow_x1", "arrow", "the_arrow", "the arrow":
-		refAc, _ = refdata.ArrowX1()
+	default:
+		refAc = researchTemplateModel(template)
 	}
 	if refAc == nil {
 		cur, err := lb.HeadlessBackend.CreateProject(ctx, path, name, template, class, desc)
@@ -254,20 +249,6 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 	case "data_export_dataset":
 		return lb.handleDataExport(ctx, m, args)
 
-	// Military Radar, LO Stealth RCS, IR & BVR Engagement
-	case "stealth_rcs_sweep":
-		return lb.handleStealthRCSSweep(ctx, m, args)
-	case "stealth_planform_audit":
-		return lb.handleStealthPlanformAudit(ctx, m, args)
-	case "stealth_ir_signature":
-		return lb.handleStealthIRSignature(ctx, m, args)
-	case "radar_aesa_configure":
-		return lb.handleRadarAESAConfigure(ctx, m, args)
-	case "radar_detection_envelope":
-		return lb.handleRadarDetectionEnvelope(ctx, m, args)
-	case "radar_bvr_engagement":
-		return lb.handleRadarBVREngagement(ctx, m, args)
-
 	// App-Debugging & Deep Introspection
 	case "ide_debug_state":
 		return lb.handleIDEDebugState(ctx, m, args)
@@ -381,6 +362,10 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 		return lb.handleSovereignABACAudit(ctx, m, args)
 	case "airframe_copilot_and_bugs":
 		return lb.handleAirframeCopilotAndBugs(ctx, m, args)
+	default:
+		if res, ok, err := lb.dispatchResearchTool(ctx, name, m, args); ok {
+			return res, err
+		}
 	}
 	return nil, nil
 }

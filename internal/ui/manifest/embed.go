@@ -3,13 +3,8 @@
 package manifest
 
 import (
-	"embed"
-
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 )
-
-//go:embed *.json
-var FS embed.FS
 
 // LoadDefault loads the embedded Aperture AppManifest without user overrides.
 func LoadDefault() (*schema.AppManifest, error) {

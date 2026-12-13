@@ -1,0 +1,48 @@
+[
+  {
+    "label": "5-Model Copilot Fleet",
+    "format": "12 Neural Models Ready  |  5-Model Airframe Copilot %.1f us  |  Risk %.0f/100",
+    "args": [
+      "latency_us",
+      "design_risk_score"
+    ]
+  },
+  {
+    "label": "Stability & Trim",
+    "format": "SM %.1f%% MAC | Trim %.1f deg | Zeta %.2f | CG Shift %+.2f m",
+    "args": [
+      "static_margin_pct",
+      "trim_aoa_deg",
+      "long_damping_ratio",
+      "rec_cg_shift_m"
+    ]
+  },
+  {
+    "label": "Clean X-Band",
+    "format": "Frontal %.1f dBsm | Broadside %.1f dBsm | Edge Delta %+.1f deg",
+    "args": [
+      "frontal_xband_aero_dbsm",
+      "broadside_xband_aero_dbsm",
+      "opt_edge_sweep_delta_deg"
+    ]
+  },
+  {
+    "label": "Structural Flutter",
+    "format": "Flutter Margin %.2fx | Root Stress %.0f%% | Spar Delta %+.1f mm",
+    "args": [
+      "flutter_speed_margin",
+      "wing_root_von_mises_pct",
+      "opt_spar_cap_delta_mm"
+    ]
+  },
+  {
+    "label": "Bay Packaging Critic",
+    "format": "Packing %.0f/100 | Thermal/CG %.0f/100 | Nudge (%+.2f, %+.2f) m",
+    "args": [
+      "packing_efficiency_score",
+      "thermal_cg_balance_score",
+      "opt_bay_nudge_x_m",
+      "opt_bay_nudge_z_m"
+    ]
+  }
+]

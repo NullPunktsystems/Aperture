@@ -602,7 +602,7 @@ func (c *Controller) LockVaultAndReturnToStart() {
 	c.Activity = nil
 	c.DFMFindings = nil
 	c.LiveBlueprint = LiveBlueprintState{}
-	c.LiveRadar = nil
+	c.clearObservablesLocked()
 	c.LiveStruct = nil
 	if c.Ring != nil {
 		clear(c.Ring.buf)

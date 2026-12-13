@@ -1,0 +1,11 @@
+{
+  "app_id": "aperture",
+  "display_name": "Nullpunkt Aperture",
+  "window_title": "Nullpunkt Aperture \u2014 Aerospace Engineering IDE",
+  "default_width_dp": 1440,
+  "default_height_dp": 900,
+  "min_width_dp": 960,
+  "min_height_dp": 640,
+  "first_run_hint": "Tip: Drag to orbit \u00b7 Right-drag to pan \u00b7 Click any part to edit \u00b7 Press Ctrl+K to search",
+  "default_workspace_mode": "standard"
+}

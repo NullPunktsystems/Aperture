@@ -13,9 +13,9 @@ import (
 func TestInspectSTEP_RoundTripApertureExport(t *testing.T) {
 	t.Parallel()
 
-	ac, err := refdata.Ref3F16()
+	ac, err := refdata.Ref1C172()
 	if err != nil {
-		t.Fatalf("Ref3F16: %v", err)
+		t.Fatalf("Ref1C172: %v", err)
 	}
 	raw, err := ExportSTEPAP242(ac, STEPPMIOptions{
 		IncludePMI:               true,

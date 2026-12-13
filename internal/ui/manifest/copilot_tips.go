@@ -1,14 +1,10 @@
 package manifest
 
 import (
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"sync"
 )
-
-//go:embed copilot_tips.json
-var copilotTipsJSON []byte
 
 // CopilotTip is one row of the bottom-drawer Copilot tab: a label plus a
 // fmt format string whose verbs are filled from the named Args, in order.

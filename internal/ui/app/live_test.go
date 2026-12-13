@@ -80,17 +80,16 @@ func TestWave3StealthRadarStudioAnd5thGenRCSOverlay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewController failed: %v", err)
 	}
+	if !ctrl.ObservablesEnabled() {
+		t.Skip("observables/stealth suite disabled in commercial build")
+	}
 	if err := ctrl.LoadReferenceAircraft("5thgen"); err != nil {
 		t.Fatalf("LoadReferenceAircraft(5thgen) failed: %v", err)
 	}
-	rep := ctrl.LiveRadar
-	if rep == nil || rep.RCS == nil || len(rep.RCS.Samples) < 36 {
-		t.Fatalf("expected live 360-deg RCS sweep on 5thgen, got %+v", rep)
+	if front, ok := ctrl.RadarFrontalDBSM(); !ok || front > -15.0 {
+		t.Fatalf("expected low-observable frontal RCS on 5th-Gen fighter, got %.2f dBsm (ok=%v)", front, ok)
 	}
-	if rep.RCS.Frontal.MedianDBSM > -15.0 {
-		t.Fatalf("expected low-observable frontal RCS on 5th-Gen fighter, got %.2f dBsm", rep.RCS.Frontal.MedianDBSM)
-	}
-	if len(rep.Engagements) == 0 {
+	if _, ok := ctrl.RadarBVRDeltaKm(); !ok {
 		t.Fatalf("expected live BVR engagement duels on 5thgen")
 	}
 
@@ -186,19 +185,19 @@ func TestLiveHardwareCouplingAndXRayScene(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewController failed: %v", err)
 	}
-	if err := ctrl.LoadReferenceAircraft("5thgen"); err != nil {
-		t.Fatalf("LoadReferenceAircraft(5thgen) failed: %v", err)
+	if err := ctrl.LoadReferenceAircraft("ref1_c172"); err != nil {
+		t.Fatalf("LoadReferenceAircraft(ref1_c172) failed: %v", err)
 	}
-	if ctrl.LiveHardware == nil || len(ctrl.LiveHardware.Items) < 5 {
-		t.Fatalf("expected populated default hardware layout on 5thgen, got %+v", ctrl.LiveHardware)
+	if ctrl.LiveHardware == nil || len(ctrl.LiveHardware.Items) < 3 {
+		t.Fatalf("expected populated default hardware layout on ref1_c172, got %+v", ctrl.LiveHardware)
 	}
 	if len(ctrl.Scene().HardwareParts) == 0 {
-		t.Fatalf("expected Scene().HardwareParts populated on 5thgen")
+		t.Fatalf("expected Scene().HardwareParts populated on ref1_c172")
 	}
 
 	baseMass := ctrl.LiveHWMass.TotalMassKg
 	baseCD0 := ctrl.LiveAero.CD0Total
-	baseRCS := ctrl.LiveRadar.RCS.Frontal.MedianDBSM
+	baseRCS, hasRCS := ctrl.RadarFrontalDBSM()
 	baseCmAlpha := ctrl.LiveAero.CmAlpha
 
 	added, err := ctrl.AddHardwareFromCatalog("drop_tank_370gal")
@@ -211,8 +210,10 @@ func TestLiveHardwareCouplingAndXRayScene(t *testing.T) {
 	if ctrl.LiveAero.CD0Total <= baseCD0 {
 		t.Fatalf("expected CD0 to increase after adding external drop tank: %.5f -> %.5f", baseCD0, ctrl.LiveAero.CD0Total)
 	}
-	if ctrl.LiveRadar.RCS.Frontal.MedianDBSM <= baseRCS {
-		t.Fatalf("expected frontal RCS to increase after adding external drop tank: %.2f -> %.2f", baseRCS, ctrl.LiveRadar.RCS.Frontal.MedianDBSM)
+	if hasRCS {
+		if newRCS, ok := ctrl.RadarFrontalDBSM(); !ok || newRCS <= baseRCS {
+			t.Fatalf("expected frontal RCS to increase after adding external drop tank: %.2f -> %.2f", baseRCS, newRCS)
+		}
 	}
 
 	// Move engine forward and verify CG and Static Margin (CmAlpha) update immediately

@@ -11,7 +11,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/kinematics"
 	"github.com/NullPunktsystems/Aperture/pkg/mcp"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
-	radarbridge "github.com/NullPunktsystems/Aperture/pkg/radar/bridge"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/allowables"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/plm"
@@ -352,22 +351,7 @@ func (lb *LiveBackend) handlePLMRequirementsVerify(ctx context.Context, m *model
 		"dfm_hard_blocks":   float64(dfmRep.HardBlocks),
 	}
 
-	// Evaluate stealth RCS & BVR first-look for fighter class requirements.
-	lowCls := strings.ToLower(strings.TrimSpace(cls))
-	if lowCls == "fighter" || lowCls == "stealth_fighter" || lowCls == "5thgen" || lowCls == "5th_gen" {
-		cfg := buildRadarEvalCfg(m, map[string]any{
-			"mach":       machCruise,
-			"altitude_m": altM,
-		})
-		if radRep, err := radarbridge.EvaluateFighterRadarStealth(ctx, m, cfg); err == nil {
-			actuals["frontal_rcs_dbsm"] = radRep.RCS.Frontal.MeanDBSM
-			if len(radRep.Engagements) > 0 {
-				actuals["bvr_first_look_km"] = radRep.Engagements[0].FirstLookDeltaKm
-			} else {
-				actuals["bvr_first_look_km"] = 0.0
-			}
-		}
-	}
+	evalResearchPLMRadar(ctx, m, cls, machCruise, altM, actuals)
 
 	baselineRev, _ := args["baseline_revision"].(string)
 	if baselineRev == "" {

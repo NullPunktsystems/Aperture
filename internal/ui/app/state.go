@@ -12,9 +12,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/livery"
 	"github.com/NullPunktsystems/Aperture/pkg/mass"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
-	radarbridge "github.com/NullPunktsystems/Aperture/pkg/radar/bridge"
-	"github.com/NullPunktsystems/Aperture/pkg/radar/ram"
-	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 	"github.com/NullPunktsystems/Aperture/pkg/render/cycles"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Aperture/pkg/server"
@@ -284,8 +281,7 @@ type Controller struct {
 	AeroChartKind    int // 0=CL vs Alpha, 1=Drag Polar, 2=Spanload Cl(y)
 	PropPLA          float64
 	PropAltM         float64
-	RadarBand        ram.Band
-	RadarRAMName     string
+	researchObservablesState
 	LiveMass         mass.InertiaState
 	LiveAero         LiveAeroState
 	LiveProp         LivePropState
@@ -294,7 +290,6 @@ type Controller struct {
 	LiveFlight       LiveFlightState
 	LiveBlueprint    LiveBlueprintState
 	LiveBuildability dfm.BuildabilityReport
-	LiveRadar        *radarbridge.FighterEvalReport
 	ActiveLivery     *livery.LiverySpec
 	LiveEvo          LiveEvoState
 	LiveCompete      LiveCompeteState
@@ -506,22 +501,17 @@ func NewController(onInvalidate func()) (*Controller, error) {
 
 // NewControllerWithOptions initializes the IDE controller with optional cold-start fast-paths.
 func NewControllerWithOptions(onInvalidate func(), opts ControllerOptions) (*Controller, error) {
-	initial, err := refdata.Ref3F16()
-	if err != nil {
-		initial = defaultDemoAircraft()
-	}
+	initRefID, initial := defaultInitialRef()
 	store, err := model.NewStore(initial)
 	if err != nil {
 		return nil, err
 	}
 	c := &Controller{
 		Store:           store,
-		ActiveRefID:     "ref3_f16",
-		AeroMach:        0.85,
+		ActiveRefID:     initRefID,
+		AeroMach:        defaultInitialMach(),
 		PropPLA:         1.0,
 		PropAltM:        0.0,
-		RadarBand:       ram.BandX,
-		RadarRAMName:    "PEC",
 		Ring:            NewTelemetryRing(4096),
 		Mode:            ModeCAD,
 		Camera:          camera.DefaultIso(),
@@ -532,7 +522,7 @@ func NewControllerWithOptions(onInvalidate func(), opts ControllerOptions) (*Con
 		ShowMachCone:    false,
 		ServerLabel:     "Local Integrated",
 		OnlineUsers:     1,
-		ActiveLivery:    defaultLiveryForRef("ref3_f16", initial),
+		ActiveLivery:    defaultLiveryForRef(initRefID, initial),
 		LiveRig:         kinematics.DefaultRigForModel(initial),
 		ControlMixer:    kinematics.DefaultMixerForModel(initial),
 		LiveHardware:    hardware.DefaultLayoutForModel(initial),
@@ -551,6 +541,7 @@ func NewControllerWithOptions(onInvalidate func(), opts ControllerOptions) (*Con
 		CustomGPUVRAMGB: opts.CustomGPUVRAMGB,
 		onInvalidate:    onInvalidate,
 	}
+	c.initObservablesDefaults()
 	if c.CustomGPUName != "" {
 		c.RenderBackendLabel = c.FormatRenderBackendLabel("")
 	}

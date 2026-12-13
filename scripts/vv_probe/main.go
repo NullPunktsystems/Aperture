@@ -20,7 +20,6 @@ import (
 	geomio "github.com/NullPunktsystems/Aperture/pkg/geom/io"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/mesh"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
-	radarbridge "github.com/NullPunktsystems/Aperture/pkg/radar/bridge"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
@@ -51,16 +50,10 @@ func loadRefAircraft(ref string) (*model.AircraftModel, error) {
 		return refdata.Ref1C172()
 	case "b747", "b747_100", "ref2":
 		return refdata.Ref2B747()
-	case "f16", "f16_tp1538", "ref3":
-		return refdata.Ref3F16()
 	case "hale", "hale_uav", "ref4":
 		return refdata.Ref4HALE()
-	case "5thgen", "5thgen_stealth", "ref5":
-		return radarbridge.Build5thGenStealthFighter()
-	case "arrow-x1", "arrow":
-		return refdata.ArrowX1()
 	default:
-		return nil, fmt.Errorf("unknown ref aircraft %q", ref)
+		return loadResearchRefAircraft(strings.ToLower(strings.TrimSpace(ref)))
 	}
 }
 
@@ -98,7 +91,7 @@ type compAnalytical struct {
 
 func runCADAnalytical(args []string) {
 	fs := flag.NewFlagSet("cad-analytical", flag.ExitOnError)
-	ref := fs.String("ref", "f16", "Reference aircraft ID")
+	ref := fs.String("ref", "c172", "Reference aircraft ID")
 	stepOut := fs.String("step-out", "", "Output STEP AP242 path")
 	internal := fs.Bool("internal", false, "Include internal structural bay solids")
 	_ = fs.Parse(args)

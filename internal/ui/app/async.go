@@ -17,7 +17,6 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/materials"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
-	"github.com/NullPunktsystems/Aperture/pkg/radar/ram"
 	"github.com/NullPunktsystems/Aperture/pkg/render/cycles"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
@@ -696,8 +695,6 @@ func (c *Controller) refreshHardwareCoupling(cur *model.AircraftModel) {
 	mach := c.AeroMach
 	aeroAltM := c.AeroAltM
 	refID := c.ActiveRefID
-	band := c.RadarBand
-	ramName := c.RadarRAMName
 	matID := ""
 	if c.ActiveLivery != nil {
 		matID = c.ActiveLivery.ComponentMaterials["fuselage"]
@@ -707,9 +704,6 @@ func (c *Controller) refreshHardwareCoupling(cur *model.AircraftModel) {
 	c.mu.RUnlock()
 	if mach <= 0 {
 		mach = 0.65
-	}
-	if band == "" {
-		band = ram.BandX
 	}
 
 	packRep := hardware.AuditPackaging(cur, hwSnap)
@@ -725,15 +719,15 @@ func (c *Controller) refreshHardwareCoupling(cur *model.AircraftModel) {
 	}
 	deltas := hardware.ComputeCoupledDeltas(cur, hwSnap, mach)
 	aeroRes := computeLiveAero(context.Background(), cur, mach, aeroAltM, deltas, aeroCGShiftX, massSt.CGCAD, massSt.MassKg > 0)
-	radarRes := computeLiveRadar(context.Background(), cur, refID, band, ramName, deltas.DeltaRCSdB)
+	obsRes := c.computeObservablesSnapshot(context.Background(), cur, refID, deltas.DeltaRCSdB)
 
 	c.mu.Lock()
 	c.LiveHWPack = packRep
 	c.LiveHWMass = massRep
 	c.LiveHWDeltas = deltas
 	c.LiveAero = aeroRes
-	if radarRes != nil {
-		c.LiveRadar = radarRes
+	if obsRes != nil {
+		c.applyObservablesLocked(obsRes)
 	}
 	c.mu.Unlock()
 
