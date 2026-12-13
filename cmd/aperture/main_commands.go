@@ -142,8 +142,6 @@ func (s *ideShell) isCommandChecked(cmdID string) bool {
 		return !s.ctrl.IsExpertWorkspace()
 	case "workspace_expert":
 		return s.ctrl.IsExpertWorkspace()
-	case "toggle_discord_rpc":
-		return s.ctrl.DiscordRPCEnabled()
 	case "toggle_local_frame":
 		return s.ctrl.Viewport.LocalFrame
 	case "toggle_attach_snap":
@@ -393,21 +391,13 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 			s.ctrl.LogConsole("UI", "Manifest reload failed: %v", err)
 		} else {
 			s.appManifest = nextM
-			s.ctrl.ConfigureRuntime(s.appManifest, s.ctrl.DiscordRPCEnabled())
+			s.ctrl.ConfigureRuntime(s.appManifest)
 			s.ctrl.LogConsole("UI", "Reloaded manifest (%s)", s.appManifest.SourceLabel())
 		}
 	case "workspace_standard":
 		s.ctrl.SetWorkspaceMode(uiapp.WorkspaceStandard)
 	case "workspace_expert":
 		s.ctrl.SetWorkspaceMode(uiapp.WorkspaceExpert)
-	case "toggle_discord_rpc":
-		next := !s.ctrl.DiscordRPCEnabled()
-		s.ctrl.SetDiscordRPCEnabled(next)
-		if next {
-			s.ctrl.LogConsole("RPC", "Discord Rich Presence enabled")
-		} else {
-			s.ctrl.LogConsole("RPC", "Discord Rich Presence disabled")
-		}
 	case "toggle_local_frame":
 		s.ctrl.Viewport.LocalFrame = !s.ctrl.Viewport.LocalFrame
 		s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
@@ -546,11 +536,6 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 			s.licenseModal.Toggle()
 			s.ctrl.MarkDirty(uiapp.DirtyLayout)
 		}
-	case "report_bug":
-		if s.bugReportModal != nil {
-			s.bugReportModal.Open()
-			s.ctrl.MarkDirty(uiapp.DirtyLayout)
-		}
 	case "help_diagnostics":
 		snap := s.ctrl.Store.Snapshot()
 		s.ctrl.LogConsole("DIAG", "Model=%s Rev=%s Fus=%d Wings=%d Manifest=%s",
@@ -623,8 +608,8 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 		}
 		return
 	}
-	if s.ctrl.IsCmdPaletteOpen() || s.shortcutsModal.IsOpen() || s.licenseModal.IsOpen() || (s.bugReportModal != nil && s.bugReportModal.IsOpen()) {
-		// CommandPalette, ShortcutsModal, LicenseModal, and BugReportModal handle Escape and text input while open.
+	if s.ctrl.IsCmdPaletteOpen() || s.shortcutsModal.IsOpen() || s.licenseModal.IsOpen() {
+		// CommandPalette, ShortcutsModal, and LicenseModal handle Escape and text input while open.
 		return
 	}
 	if s.ctrl.LiveFlyActive {

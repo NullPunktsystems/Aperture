@@ -308,11 +308,8 @@ type Controller struct {
 	// Optional IPC-triggered UI actions applied on the next Gio frame
 	PendingTheme string // "dark" | "light" | ""
 
-	// Data-driven Nullpunkt runtime (manifest, CommandBus, Keymap, context-aware chrome, Discord RPC).
-	Runtime *appkit.Runtime
-
-	// Non-blocking Discord Rich Presence state (delegated to Runtime)
-	discord      discordRPCState
+	// Data-driven Nullpunkt runtime (manifest, CommandBus, Keymap, context-aware chrome).
+	Runtime      *appkit.Runtime
 	PendingUnits bool
 
 	// Modern 5-workspace sub-tab & interactive animation state

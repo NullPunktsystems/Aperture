@@ -55,6 +55,7 @@ func inspectTDPWatermarks(t *testing.T, zipBytes []byte) (svgWM, pdfWM, dxfWM, s
 		t.Fatalf("open TDP zip: %v", err)
 	}
 	wm := []byte(license.EvalWatermarkText)
+	wmASCII := []byte(license.EvalWatermarkASCII)
 	for _, f := range zr.File {
 		rc, err := f.Open()
 		if err != nil {
@@ -65,6 +66,7 @@ func inspectTDPWatermarks(t *testing.T, zipBytes []byte) (svgWM, pdfWM, dxfWM, s
 
 		lower := strings.ToLower(f.Name)
 		hasWM := bytes.Contains(data, wm)
+		hasASCIIWM := bytes.Contains(data, wmASCII)
 		switch {
 		case strings.HasSuffix(lower, ".svg") && hasWM:
 			svgWM = true
@@ -72,7 +74,7 @@ func inspectTDPWatermarks(t *testing.T, zipBytes []byte) (svgWM, pdfWM, dxfWM, s
 			pdfWM = true
 		case strings.HasSuffix(lower, ".dxf") && hasWM:
 			dxfWM = true
-		case (strings.HasSuffix(lower, ".stp") || strings.HasSuffix(lower, ".step")) && hasWM:
+		case (strings.HasSuffix(lower, ".stp") || strings.HasSuffix(lower, ".step")) && (hasWM || hasASCIIWM):
 			stepWM = true
 		}
 	}

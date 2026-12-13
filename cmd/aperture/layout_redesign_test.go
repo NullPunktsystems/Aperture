@@ -30,7 +30,7 @@ func newTestShell(t *testing.T) *ideShell {
 	if err != nil {
 		t.Fatalf("manifest.LoadDefault: %v", err)
 	}
-	ctrl.ConfigureRuntime(appManifest, false)
+	ctrl.ConfigureRuntime(appManifest)
 	ctrl.ShowLeftDock = false
 	ctrl.ShowBottomDock = false
 	ctrl.ShowRightDock = true

@@ -81,6 +81,5 @@
   { "id": "save_project", "category": "FILE", "title": "Save Project", "shortcut": "Ctrl+S", "keywords": ["save", "project", "vault"] },
   { "id": "plugins_manage", "category": "PLUGINS", "title": "Plugins: Manage User Plugins", "keywords": ["plugin", "plugins", "addons", "extensions", "observables", "optimize", "plm"] },
   { "id": "show_shortcuts", "category": "HELP", "title": "Keyboard Shortcuts Reference", "shortcut": "?", "keywords": ["shortcuts", "keys", "hotkeys", "keybindings", "help"] },
-  { "id": "license_settings", "category": "HELP", "title": "Offline License & Activation", "keywords": ["license", "activation", "nplic", "token", "pro", "enterprise", "watermark"] },
-  { "id": "report_bug", "category": "HELP", "title": "Report Bug...", "keywords": ["bug", "report", "issue", "crash", "feedback", "github", "help"] }
+  { "id": "license_settings", "category": "HELP", "title": "Offline License & Activation", "keywords": ["license", "activation", "nplic", "token", "pro", "enterprise", "watermark"] }
 ]
