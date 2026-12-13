@@ -676,10 +676,16 @@ func (p *ViewportPanel) drawFuselageCenterlineHandlesOverlay(
 			paint.FillShape(gtx.Ops, strokeCol, clip.Stroke{Path: plus.End(), Width: 1.8}.Op())
 
 			if isDrag {
-				lbl := fmt.Sprintf("%s L=%.2fm ΔZ=%+.2fm", tag, p.fusNodeDragPullLen, p.fusNodeDragDroopZ)
+				sharpLbl := app.FuselageCapSharpnessLabel(p.fusNodeDragSharpness)
+				lbl := fmt.Sprintf("%s L=%.2fm ΔZ=%+.2fm · %s · Wheel/Alt", tag, p.fusNodeDragPullLen, p.fusNodeDragDroopZ, sharpLbl)
 				drawCanvasTag(gtx, th, pal, lbl, int(hp.X)+14, int(hp.Y)-11, activeCol, physW, physH)
 			} else if isHov {
-				drawCanvasTag(gtx, th, pal, tag+" CAP (Click/Drag)", int(hp.X)+14, int(hp.Y)-11, pal.steelBlue, physW, physH)
+				isRear := kind == "cap_rear"
+				if _, capCount, _, _, _, hasCap := app.DetectFuselageEndCapRange(f, isRear); hasCap && capCount >= 1 {
+					drawCanvasTag(gtx, th, pal, tag+" TIP (Drag: Scale Cap · Wheel/Alt: Sharpness)", int(hp.X)+14, int(hp.Y)-11, pal.steelBlue, physW, physH)
+				} else {
+					drawCanvasTag(gtx, th, pal, tag+" CAP (Click/Drag · Wheel/Alt: Sharpness)", int(hp.X)+14, int(hp.Y)-11, pal.steelBlue, physW, physH)
+				}
 			}
 		}
 		drawEndHandle("cap_front", 0, frontW, "FRONT")
@@ -709,9 +715,19 @@ func (p *ViewportPanel) drawFuselageCenterlineHandlesOverlay(
 			drawCircleStroke(gtx.Ops, cp, 5.8, pal.inkPrimary, 1.8)
 		}
 		if isDrag {
-			sec := f.Sections[i]
-			lbl := fmt.Sprintf("STA %d X=%.2fm Z=%+.2fm", i+1, sec.StationX, sec.CenterZ)
-			drawCanvasTag(gtx, th, pal, lbl, int(cp.X)+14, int(cp.Y)-11, activeCol, physW, physH)
+			if p.fusNodeDragCapReshape {
+				tag := "FRONT"
+				if p.fusNodeDragCapIsRear {
+					tag = "REAR"
+				}
+				sharpLbl := app.FuselageCapSharpnessLabel(p.fusNodeDragSharpness)
+				lbl := fmt.Sprintf("%s L=%.2fm ΔZ=%+.2fm · %s · Wheel/Alt", tag, p.fusNodeDragPullLen, p.fusNodeDragDroopZ, sharpLbl)
+				drawCanvasTag(gtx, th, pal, lbl, int(cp.X)+14, int(cp.Y)-11, activeCol, physW, physH)
+			} else {
+				sec := f.Sections[i]
+				lbl := fmt.Sprintf("STA %d X=%.2fm Z=%+.2fm", i+1, sec.StationX, sec.CenterZ)
+				drawCanvasTag(gtx, th, pal, lbl, int(cp.X)+14, int(cp.Y)-11, activeCol, physW, physH)
+			}
 		} else if isHov {
 			drawCanvasTag(gtx, th, pal, fmt.Sprintf("STA %d (Drag X/Z)", i+1), int(cp.X)+14, int(cp.Y)-11, pal.amber, physW, physH)
 		}

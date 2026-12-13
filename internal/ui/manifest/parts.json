@@ -33,6 +33,14 @@
         "role": "fuselage",
         "meta": "Capped",
         "tags": ["CSE", "FUEL", "PAINT"]
+      },
+      {
+        "id": "part_sphere_pod",
+        "label": "Sphere / Pod",
+        "command_id": "add_fuselage",
+        "role": "fuselage",
+        "meta": "11-Sta",
+        "tags": ["CSE", "FUEL", "PAINT"]
       }
     ]
   },

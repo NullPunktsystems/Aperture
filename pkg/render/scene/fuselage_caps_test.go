@@ -6,6 +6,7 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 )
 
 func meshSignedVolume(mb *MeshBuffer) float64 {
@@ -219,5 +220,190 @@ func TestSceneFuselageTinyEndStationWatertightPoleClosure(t *testing.T) {
 				t.Fatalf("%s: expected positive outward signed volume, got %g", tc.name, vol)
 			}
 		})
+	}
+}
+
+func TestClosedRoundedNoseTailSingleVertexPoleAxialNormalAndZeroCreaseEdges(t *testing.T) {
+	// Build a closed 6-section cosine rounded nose + tail fuselage using 5 mm (0.005 m)
+	// end-station tips (exact pole collapse threshold) to verify:
+	// 1. Exactly 1 shared apex vertex per pole (zero duplicate pole vertices).
+	// 2. Zero flat tip-disk faces coplanar at the nose or tail tip X.
+	// 3. Exact analytical axial normals (-1,0,0) at nose and (+1,0,0) at tail.
+	// 4. Zero CAD hard/crease/boundary edges in EDGES mode across the pole ring and cap.
+	const (
+		nCap   = 6
+		capLen = 0.75
+		bodyW  = 1.2
+		bodyH  = 1.0
+	)
+	secs := make([]model.FuselageSection, 0, nCap*2+2)
+	for k := nCap; k >= 1; k-- {
+		tFrac := math.Sin(float64(k) * math.Pi / (2.0 * float64(nCap)))
+		if k == nCap {
+			tFrac = 1.0
+		}
+		r := math.Sqrt(math.Max(0, 1.0-tFrac*tFrac))
+		w, h := bodyW*r, bodyH*r
+		if k == nCap {
+			w, h = 0.005, 0.005
+		}
+		secs = append(secs, model.FuselageSection{
+			StationX: -tFrac * capLen,
+			Width:    w,
+			Height:   h,
+			Shape:    "ellipse",
+		})
+	}
+	secs = append(secs,
+		model.FuselageSection{StationX: 0.0, Width: bodyW, Height: bodyH, Shape: "ellipse"},
+		model.FuselageSection{StationX: 3.0, Width: bodyW, Height: bodyH, Shape: "ellipse"},
+	)
+	for k := 1; k <= nCap; k++ {
+		tFrac := math.Sin(float64(k) * math.Pi / (2.0 * float64(nCap)))
+		if k == nCap {
+			tFrac = 1.0
+		}
+		r := math.Sqrt(math.Max(0, 1.0-tFrac*tFrac))
+		w, h := bodyW*r, bodyH*r
+		if k == nCap {
+			w, h = 0.005, 0.005
+		}
+		secs = append(secs, model.FuselageSection{
+			StationX: 3.0 + tFrac*capLen,
+			Width:    w,
+			Height:   h,
+			Shape:    "ellipse",
+		})
+	}
+
+	m := &model.AircraftModel{
+		Geometry: model.GeometryTree{
+			Fuselages: []model.FuselageSpec{{
+				ID:       "rounded_5mm_pole",
+				Name:     "Rounded 5mm Pole",
+				Sections: secs,
+			}},
+		},
+	}
+	mb := BuildAircraftPreviewMesh(m)
+	if mb == nil || mb.TriangleCount() == 0 {
+		t.Fatal("expected non-empty rounded pole fuselage mesh")
+	}
+	if free := countSceneFreeEdges(mb); free != 0 {
+		t.Fatalf("expected 0 free edges (watertight), got %d", free)
+	}
+	if vol := meshSignedVolume(mb); vol <= 0 {
+		t.Fatalf("expected positive signed volume, got %g", vol)
+	}
+
+	frontX := float32(-capLen)
+	rearX := float32(3.0 + capLen)
+
+	// 1. Exactly 1 unique shared apex vertex at each pole in mb.Positions.
+	nVerts := len(mb.Positions) / 3
+	frontPoleVerts, rearPoleVerts := 0, 0
+	var frontPoleIdx, rearPoleIdx uint32
+	for vi := 0; vi < nVerts; vi++ {
+		x := mb.Positions[vi*3]
+		if math.Abs(float64(x-frontX)) < 1e-4 {
+			frontPoleVerts++
+			frontPoleIdx = uint32(vi)
+		}
+		if math.Abs(float64(x-rearX)) < 1e-4 {
+			rearPoleVerts++
+			rearPoleIdx = uint32(vi)
+		}
+	}
+	if frontPoleVerts != 1 || rearPoleVerts != 1 {
+		t.Fatalf("expected exactly 1 shared apex vertex per pole (zero duplicates), got front=%d rear=%d",
+			frontPoleVerts, rearPoleVerts)
+	}
+
+	// 2. Zero flat tip-disk faces and clean analytical axial normals (-1,0,0) / (+1,0,0) at apex corners.
+	frontFanTris, rearFanTris := 0, 0
+	for ti := 0; ti < mb.TriangleCount(); ti++ {
+		i0, i1, i2 := mb.Indices[ti*3], mb.Indices[ti*3+1], mb.Indices[ti*3+2]
+		x0, x1, x2 := mb.Positions[i0*3], mb.Positions[i1*3], mb.Positions[i2*3]
+		if math.Abs(float64(x0-frontX)) < 1e-4 && math.Abs(float64(x1-frontX)) < 1e-4 && math.Abs(float64(x2-frontX)) < 1e-4 {
+			t.Fatalf("found flat front tip-disk triangle %d at X=%.5f", ti, frontX)
+		}
+		if math.Abs(float64(x0-rearX)) < 1e-4 && math.Abs(float64(x1-rearX)) < 1e-4 && math.Abs(float64(x2-rearX)) < 1e-4 {
+			t.Fatalf("found flat rear tip-disk triangle %d at X=%.5f", ti, rearX)
+		}
+		for c, vi := range [3]uint32{i0, i1, i2} {
+			if vi == frontPoleIdx {
+				frontFanTris++
+				sn := mb.SmoothNormals[ti*3+c]
+				if sn[0] > -0.999 || math.Abs(float64(sn[1])) > 1e-3 || math.Abs(float64(sn[2])) > 1e-3 {
+					t.Fatalf("front pole tri %d SmoothNormal = %v, want (-1, 0, 0)", ti, sn)
+				}
+			}
+			if vi == rearPoleIdx {
+				rearFanTris++
+				sn := mb.SmoothNormals[ti*3+c]
+				if sn[0] < 0.999 || math.Abs(float64(sn[1])) > 1e-3 || math.Abs(float64(sn[2])) > 1e-3 {
+					t.Fatalf("rear pole tri %d SmoothNormal = %v, want (+1, 0, 0)", ti, sn)
+				}
+			}
+		}
+	}
+	if frontFanTris != fuselageClosedSegs || rearFanTris != fuselageClosedSegs {
+		t.Fatalf("expected %d-triangle single-pole fans, got front=%d rear=%d",
+			fuselageClosedSegs, frontFanTris, rearFanTris)
+	}
+
+	// 3. Zero EDGES crease/boundary edges anywhere on the smooth rounded nose/tail fuselage.
+	edges := gpuvk.ExtractMeshCADHardEdges(mb, gpuvk.DefaultCADCreaseAngleDeg)
+	if len(edges) != 0 {
+		for i := 0; i < len(edges) && i < 6; i++ {
+			t.Logf("unexpected CAD edge[%d]: A=%v B=%v boundary=%v crease=%v",
+				i, edges[i].A, edges[i].B, edges[i].IsBoundary, edges[i].IsCrease)
+		}
+		t.Fatalf("expected 0 EDGES crease/boundary edges on smooth rounded fuselage, got %d", len(edges))
+	}
+
+	// 4. Verify sharp pointed cone uses single shared apex vertex with per-wedge cone slope normals.
+	coneModel := &model.AircraftModel{
+		Geometry: model.GeometryTree{
+			Fuselages: []model.FuselageSpec{{
+				ID:           "sharp_cone",
+				FrontCapType: model.FuselageCapPoint,
+				FrontCapLenM: 1.5,
+				RearCapType:  model.FuselageCapPoint,
+				RearCapLenM:  1.5,
+				Sections: []model.FuselageSection{
+					{StationX: 0.0, Width: 1.0, Height: 1.0, Shape: "ellipse"},
+					{StationX: 2.0, Width: 1.0, Height: 1.0, Shape: "ellipse"},
+				},
+			}},
+		},
+	}
+	mbCone := BuildAircraftPreviewMesh(coneModel)
+	coneFrontVerts := 0
+	var coneFrontIdx uint32
+	for vi := 0; vi < len(mbCone.Positions)/3; vi++ {
+		if math.Abs(float64(mbCone.Positions[vi*3]-(-1.5))) < 1e-4 {
+			coneFrontVerts++
+			coneFrontIdx = uint32(vi)
+		}
+	}
+	if coneFrontVerts != 1 {
+		t.Fatalf("sharp cone expected 1 shared front apex vertex, got %d", coneFrontVerts)
+	}
+	checkedWedges := 0
+	for ti := 0; ti < mbCone.TriangleCount(); ti++ {
+		for c := 0; c < 3; c++ {
+			if mbCone.Indices[ti*3+c] == coneFrontIdx {
+				sn := mbCone.SmoothNormals[ti*3+c]
+				rad := math.Hypot(float64(sn[1]), float64(sn[2]))
+				if rad < 0.70 || sn[0] >= 0 {
+					t.Fatalf("sharp cone wedge %d apex normal = %v, expected outward cone slope normal", ti, sn)
+				}
+				checkedWedges++
+			}
+		}
+	}
+	if checkedWedges != fuselageClosedSegs {
+		t.Fatalf("expected %d sharp cone apex wedges, got %d", fuselageClosedSegs, checkedWedges)
 	}
 }

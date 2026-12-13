@@ -5,12 +5,14 @@ import (
 	"testing"
 
 	"gioui.org/f32"
+	"gioui.org/io/key"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 )
 
 func setupFuselageHandleViewport(t *testing.T) (*app.Controller, *ViewportPanel, int, int) {
@@ -122,14 +124,14 @@ func TestViewportFrontRearEndHandleClickDragCancelUndo(t *testing.T) {
 	fp, _ := projectWorldToScreen(ctrl.Camera, frontW, w, h)
 	rp, _ := projectWorldToScreen(ctrl.Camera, rearW, w, h)
 
-	// 1. Click Front handle (no drag) -> inserts 3 real editable sections (length = 0.75 * 0.5 = 0.375m), 1 Undo reverts.
+	// 1. Click Front handle (no drag) -> inserts 6 real editable sections (length = 0.75 * 0.5 = 0.375m), 1 Undo reverts.
 	if !vp.beginFuselageNodeDrag("cap_front", 0, 0, fp) {
 		t.Fatal("beginFuselageNodeDrag(cap_front) failed")
 	}
 	vp.finishFuselageNodeDrag(fp, w, h, true)
 	afterClick := ctrl.Store.Snapshot().Geometry.Fuselages[0]
-	if len(afterClick.Sections) != 6 {
-		t.Fatalf("front handle click: expected 6 sections, got %d", len(afterClick.Sections))
+	if len(afterClick.Sections) != 9 {
+		t.Fatalf("front handle click: expected 9 sections, got %d", len(afterClick.Sections))
 	}
 	if afterClick.Sections[0].Width > 0.002 || afterClick.Sections[0].Height > 0.002 {
 		t.Fatalf("front handle click tip must be <= 0.002m, got W=%g H=%g",
@@ -156,18 +158,18 @@ func TestViewportFrontRearEndHandleClickDragCancelUndo(t *testing.T) {
 		t.Fatal("expected live 3D preview model during rear cap drag")
 	}
 	prevFus := ctrl.ActiveModelSnapshot().Geometry.Fuselages[0]
-	if len(prevFus.Sections) != 6 {
-		t.Fatalf("expected 6 preview sections during drag, got %d", len(prevFus.Sections))
+	if len(prevFus.Sections) != 9 {
+		t.Fatalf("expected 9 preview sections during drag, got %d", len(prevFus.Sections))
 	}
 	vp.finishFuselageNodeDrag(tp, w, h, true)
 	if ctrl.HasPreviewModel() {
 		t.Fatal("expected preview cleared after commit")
 	}
 	committed := ctrl.Store.Snapshot().Geometry.Fuselages[0]
-	if len(committed.Sections) != 6 {
-		t.Fatalf("expected 6 committed sections after rear drag, got %d", len(committed.Sections))
+	if len(committed.Sections) != 9 {
+		t.Fatalf("expected 9 committed sections after rear drag, got %d", len(committed.Sections))
 	}
-	tip := committed.Sections[5]
+	tip := committed.Sections[8]
 	if tip.StationX <= 4.5 {
 		t.Fatalf("expected rear tip extended outward past 4.5m, got %.3f", tip.StationX)
 	}
@@ -286,14 +288,14 @@ func TestViewportCapStationPerimeterResizeClampAndUndo(t *testing.T) {
 		OrthoHalfH: 3.0,
 	}
 
-	// Extrude a 3-station rear cap and enter Fuselage Shape Mode.
+	// Extrude a 6-station rear cap and enter Fuselage Shape Mode.
 	if !ctrl.ExtrudeFuselageCap(0, true, 0.9, 0.0) {
 		t.Fatal("ExtrudeFuselageCap failed")
 	}
 	ctrl.SetFuselageShapeMode(true)
 
-	// Select the middle extruded cap station (index 4 of 6) and drag its +Y Width handle outward.
-	capMidIdx := 4
+	// Select an interior extruded cap station (index 5 of 9) and drag its +Y Width handle outward.
+	capMidIdx := 5
 	ctrl.SetActiveStation(capMidIdx)
 	f := ctrl.Store.Snapshot().Geometry.Fuselages[0]
 	origW := f.Sections[capMidIdx].Width
@@ -422,5 +424,118 @@ func TestClosedFuselagePoleNoStarburstEdgesInEDGESMode(t *testing.T) {
 			t.Logf("edge[%d]: A=%v B=%v boundary=%v crease=%v", i, e.A, e.B, e.IsBoundary, e.IsCrease)
 		}
 		t.Fatalf("expected 0 pole starburst edges near closed nose/tail tips in EDGES mode, got %d (total edges=%d)", poleEdges, len(edges))
+	}
+}
+
+func TestViewportProportionalTipDragWheelAltSharpnessAndSpherePod(t *testing.T) {
+	ctrl, vp, w, h := setupFuselageHandleViewport(t)
+
+	// 1. Extrude a 6-section rear cap and verify dragging cap_rear scales ALL 6 cap rings proportionally.
+	if !ctrl.ExtrudeFuselageCap(0, true, 0.8, 0.0) {
+		t.Fatal("ExtrudeFuselageCap failed")
+	}
+	ctrl.SetFuselageShapeMode(true)
+	before := cloneFuselageSpec(ctrl.Store.Snapshot().Geometry.Fuselages[0])
+	if len(before.Sections) != 9 {
+		t.Fatalf("expected 9 sections before proportional drag, got %d", len(before.Sections))
+	}
+
+	_, rearW, ok := fuselageEndHandleWorldPositions(before, math3d.Vec3{})
+	if !ok {
+		t.Fatal("fuselageEndHandleWorldPositions failed")
+	}
+	rp, okR := projectWorldToScreen(ctrl.Camera, rearW, w, h)
+	targetW := rearW.Add(math3d.Vec3{X: 0.8})
+	tp, okT := projectWorldToScreen(ctrl.Camera, targetW, w, h)
+	if !okR || !okT {
+		t.Fatal("failed to project rear tip handle or drag target")
+	}
+
+	if !vp.beginFuselageNodeDrag("cap_rear", 0, len(before.Sections)-1, rp) {
+		t.Fatal("beginFuselageNodeDrag(cap_rear reshape) failed")
+	}
+	if !vp.fusNodeDragCapReshape {
+		t.Fatal("expected proportional cap reshape mode for existing rear cap")
+	}
+	vp.previewFuselageNodeDrag(tp, w, h)
+	if !ctrl.HasPreviewModel() {
+		t.Fatal("expected live preview during proportional cap stretch")
+	}
+	vp.finishFuselageNodeDrag(tp, w, h, true)
+
+	after := ctrl.Store.Snapshot().Geometry.Fuselages[0]
+	if len(after.Sections) != 9 {
+		t.Fatalf("proportional drag must not add duplicate cap sections: got %d", len(after.Sections))
+	}
+	// Shoulder sits at index 2 (StationX=4.0). Every cap ring 3..8 must have moved outward proportionally.
+	for i := 3; i < len(after.Sections); i++ {
+		if after.Sections[i].StationX <= before.Sections[i].StationX+0.15 {
+			t.Fatalf("cap ring %d did not move proportionally with tip (before=%.4f after=%.4f)",
+				i, before.Sections[i].StationX, after.Sections[i].StationX)
+		}
+		if after.Sections[i].StationX <= after.Sections[i-1].StationX+app.MinFuselageStationGapM-1e-9 {
+			t.Fatalf("non-monotonic StationX at cap ring %d", i)
+		}
+	}
+	if err := ctrl.Undo(); err != nil {
+		t.Fatalf("Undo proportional stretch: %v", err)
+	}
+	if math.Abs(ctrl.Store.Snapshot().Geometry.Fuselages[0].Sections[8].StationX-before.Sections[8].StationX) > 1e-6 {
+		t.Fatal("single Undo did not restore proportional cap stretch")
+	}
+
+	// 2. Spawn Sphere / Pod via manifest part_sphere_pod and morph front hemisphere dome -> cone via Mouse Wheel + Alt.
+	ctrl.SetModel(&model.AircraftModel{})
+	spawnManifestPart(ctrl, schema.PrimitiveItem{ID: "part_sphere_pod", CommandID: "add_fuselage"})
+	ctrl.SetSelection(1, "", true)
+	ctrl.SetFuselageShapeMode(true)
+	pod := cloneFuselageSpec(ctrl.Store.Snapshot().Geometry.Fuselages[0])
+	if len(pod.Sections) != 11 {
+		t.Fatalf("spawnManifestPart(part_sphere_pod) expected 11 stations, got %d", len(pod.Sections))
+	}
+	frontW, _, ok := fuselageEndHandleWorldPositions(pod, math3d.Vec3{})
+	if !ok {
+		t.Fatal("fuselageEndHandleWorldPositions(pod) failed")
+	}
+	fp, okF := projectWorldToScreen(ctrl.Camera, frontW, w, h)
+	if !okF {
+		t.Fatal("failed to project pod front handle")
+	}
+	if !vp.beginFuselageNodeDrag("cap_front", 0, 0, fp) {
+		t.Fatal("beginFuselageNodeDrag(pod cap_front) failed")
+	}
+	// Wheel scroll steps sharpness smoothly toward POINT (1.00) with live preview.
+	for step := 0; step < 6; step++ {
+		if !vp.adjustFuselageCapDragSharpness(-120, w, h) {
+			t.Fatalf("adjustFuselageCapDragSharpness step %d failed", step)
+		}
+	}
+	if vp.fusNodeDragSharpness <= 0.70 {
+		t.Fatalf("expected wheel scroll to increase sharpness past 0.70, got %.3f", vp.fusNodeDragSharpness)
+	}
+	// Alt+Drag upward scrubs sharpness all the way to POINT (1.00).
+	vp.previewFuselageNodeDragWithMods(f32.Pt(fp.X, fp.Y-120), w, h, key.ModAlt)
+	if math.Abs(vp.fusNodeDragSharpness-1.0) > 1e-6 {
+		t.Fatalf("expected Alt+Drag upward to reach sharpness 1.00, got %.3f", vp.fusNodeDragSharpness)
+	}
+	if !ctrl.HasPreviewModel() {
+		t.Fatal("expected live preview while morphing sharpness")
+	}
+	vp.finishFuselageNodeDrag(f32.Pt(fp.X, fp.Y-120), w, h, true)
+
+	morphed := ctrl.Store.Snapshot().Geometry.Fuselages[0]
+	// Mid-cap ring (index 2 of 0..5) must have shrunk from dome radius toward sharp cone radius.
+	if morphed.Sections[2].Width >= pod.Sections[2].Width-0.15 {
+		t.Fatalf("expected morphed cone mid-ring narrower than dome (before=%.4f after=%.4f)",
+			pod.Sections[2].Width, morphed.Sections[2].Width)
+	}
+	// Single Ctrl+Z Undo restores exact original spherical pod.
+	if err := ctrl.Undo(); err != nil {
+		t.Fatalf("Undo pod sharpness morph: %v", err)
+	}
+	restoredPod := ctrl.Store.Snapshot().Geometry.Fuselages[0]
+	if math.Abs(restoredPod.Sections[2].Width-pod.Sections[2].Width) > 1e-6 {
+		t.Fatalf("single Undo did not restore Sphere / Pod width: got %.4f want %.4f",
+			restoredPod.Sections[2].Width, pod.Sections[2].Width)
 	}
 }

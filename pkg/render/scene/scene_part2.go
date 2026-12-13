@@ -42,13 +42,13 @@ func newMonoCubicSpline(x, y []float64) monoCubicSpline {
 		m[i] = (w1 + w2) / (w1/delta[i-1] + w2/delta[i])
 	}
 
-	// One-sided non-overshooting endpoint tangents.
+	// One-sided non-overshooting endpoint tangents (clamped at poles and shoulders).
 	if h[0] > 1e-9 && h[1] > 1e-9 {
 		m0 := ((2*h[0]+h[1])*delta[0] - h[0]*delta[1]) / (h[0] + h[1])
 		if m0*delta[0] <= 0 {
 			m0 = 0
-		} else if delta[0]*delta[1] <= 0 && math.Abs(m0) > 3*math.Abs(delta[0]) {
-			m0 = 3 * delta[0]
+		} else if math.Abs(m0) > 2.5*math.Abs(delta[0]) {
+			m0 = math.Copysign(2.5*math.Abs(delta[0]), delta[0])
 		}
 		m[0] = m0
 	} else if h[0] > 1e-9 {
@@ -60,15 +60,15 @@ func newMonoCubicSpline(x, y []float64) monoCubicSpline {
 		mn := ((2*h[last-1]+h[last-2])*delta[last-1] - h[last-1]*delta[last-2]) / (h[last-1] + h[last-2])
 		if mn*delta[last-1] <= 0 {
 			mn = 0
-		} else if delta[last-1]*delta[last-2] <= 0 && math.Abs(mn) > 3*math.Abs(delta[last-1]) {
-			mn = 3 * delta[last-1]
+		} else if math.Abs(mn) > 2.5*math.Abs(delta[last-1]) {
+			mn = math.Copysign(2.5*math.Abs(delta[last-1]), delta[last-1])
 		}
 		m[last] = mn
 	} else if h[last-1] > 1e-9 {
 		m[last] = delta[last-1]
 	}
 
-	// Fritsch-Carlson monotonicity clamp on every bay.
+	// Fritsch-Carlson monotonicity clamp + shoulder tangent guard on every bay.
 	for i := 0; i < n-1; i++ {
 		if h[i] <= 1e-9 || math.Abs(delta[i]) < 1e-12 {
 			m[i] = 0
@@ -84,6 +84,13 @@ func newMonoCubicSpline(x, y []float64) monoCubicSpline {
 		if beta < 0 {
 			beta = 0
 			m[i+1] = 0
+		}
+		if alpha == 0 && beta > 2.0 {
+			beta = 2.0
+			m[i+1] = beta * delta[i]
+		} else if beta == 0 && alpha > 2.0 {
+			alpha = 2.0
+			m[i] = alpha * delta[i]
 		}
 		if s2 := alpha*alpha + beta*beta; s2 > 9.0 {
 			tau := 3.0 / math.Sqrt(s2)
@@ -159,8 +166,13 @@ func newClosedRunSplines(secs []model.FuselageSection, nSeg int) fuselageRunSpli
 	anyContour := false
 	for i, s := range secs {
 		xs[i] = s.StationX
-		ws[i] = math.Max(0, s.Width)
-		hs[i] = math.Max(0, s.Height)
+		if (i == 0 || i == n-1) && isSceneFuselagePoleSection(s) {
+			ws[i] = 0
+			hs[i] = 0
+		} else {
+			ws[i] = math.Max(0, s.Width)
+			hs[i] = math.Max(0, s.Height)
+		}
 		czs[i] = s.CenterZ
 		if len(s.ContourYZ) >= 3 {
 			anyContour = true
@@ -177,7 +189,16 @@ func newClosedRunSplines(secs []model.FuselageSection, nSeg int) fuselageRunSpli
 	if anyContour {
 		secRings := make([][][2]float64, n)
 		for i, s := range secs {
-			secRings[i] = evalClosedSectionYZ(s, nSeg, true)
+			if (i == 0 || i == n-1) && isSceneFuselagePoleSection(s) {
+				py, pz := model.FuselageSectionLocalCenterYZ(s)
+				ring := make([][2]float64, nSeg)
+				for k := range ring {
+					ring[k] = [2]float64{py, pz}
+				}
+				secRings[i] = ring
+			} else {
+				secRings[i] = evalClosedSectionYZ(s, nSeg, true)
+			}
 		}
 		rs.ySplines = make([]monoCubicSpline, nSeg)
 		rs.zSplines = make([]monoCubicSpline, nSeg)
@@ -500,13 +521,148 @@ func appendCanopyFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, p
 	appendOpenShellLoft(mb, canopyShell, fuselageOpenSegs, 0.0, 180.0, compID, panelID)
 }
 
+// poleFanRecord tracks a single-shared-apex fuselage pole triangle fan so
+// analytical axial or per-wedge cone slope normals can be applied cleanly after
+// ComputeSmoothNormals without radial normal pinching streaks.
+type poleFanRecord struct {
+	startTri    int
+	triCount    int
+	poleVertIdx uint32
+	poleCorner  int
+	axialDir    math3d.Vec3
+	sharpCone   bool
+}
+
+func isSharpConePoleFan(pole math3d.Vec3, ring []math3d.Vec3, isAft bool) bool {
+	n := len(ring)
+	if n < 3 {
+		return false
+	}
+	axial := math3d.Vec3{X: -1}
+	if isAft {
+		axial = math3d.Vec3{X: 1}
+	}
+	var sumDot float64
+	valid := 0
+	for k := 0; k < n; k++ {
+		kn := (k + 1) % n
+		var p0, p1, p2 math3d.Vec3
+		if isAft {
+			p0, p1, p2 = ring[k], ring[kn], pole
+		} else {
+			p0, p1, p2 = pole, ring[kn], ring[k]
+		}
+		cr := p1.Sub(p0).Cross(p2.Sub(p0))
+		if l := cr.Norm(); l > 1e-12 {
+			sumDot += cr.Scale(1.0 / l).Dot(axial)
+			valid++
+		}
+	}
+	if valid == 0 {
+		return false
+	}
+	return (sumDot / float64(valid)) < 0.72
+}
+
+// appendPoleFan emits a watertight single-shared-apex triangle fan connecting
+// ring to pole (zero duplicate apex vertices, outward CCW winding).
+func appendPoleFan(
+	mb *MeshBuffer,
+	pole math3d.Vec3,
+	ring []math3d.Vec3,
+	isAft bool,
+	compID, panelID uint32,
+	forceSharp, forceRounded bool,
+	poleRecs *[]poleFanRecord,
+) {
+	nSeg := len(ring)
+	if nSeg < 3 {
+		return
+	}
+	axial := math3d.Vec3{X: -1}
+	poleCorner := 0
+	if isAft {
+		axial = math3d.Vec3{X: 1}
+		poleCorner = 2
+	}
+	sharpCone := false
+	switch {
+	case forceSharp:
+		sharpCone = true
+	case forceRounded:
+		sharpCone = false
+	default:
+		sharpCone = isSharpConePoleFan(pole, ring, isAft)
+	}
+
+	startTri := mb.TriangleCount()
+	poleVertIdx := uint32(len(mb.Positions) / 3)
+	mb.Positions = append(mb.Positions, float32(pole.X), float32(pole.Y), float32(pole.Z))
+	mb.Normals = append(mb.Normals, float32(axial.X), float32(axial.Y), float32(axial.Z))
+
+	for k := 0; k < nSeg; k++ {
+		kn := (k + 1) % nSeg
+		var p0, p1, p2 math3d.Vec3
+		if isAft {
+			p0, p1, p2 = ring[k], ring[kn], pole
+		} else {
+			p0, p1, p2 = pole, ring[kn], ring[k]
+		}
+		e1x, e1y, e1z := p1.X-p0.X, p1.Y-p0.Y, p1.Z-p0.Z
+		e2x, e2y, e2z := p2.X-p0.X, p2.Y-p0.Y, p2.Z-p0.Z
+		nx := e1y*e2z - e1z*e2y
+		ny := e1z*e2x - e1x*e2z
+		nz := e1x*e2y - e1y*e2x
+		var fnx, fny, fnz float32
+		if l := math.Sqrt(nx*nx + ny*ny + nz*nz); l > 1e-12 {
+			invL := 1.0 / l
+			fnx, fny, fnz = float32(nx*invL), float32(ny*invL), float32(nz*invL)
+		} else {
+			fnx, fny, fnz = float32(axial.X), float32(axial.Y), float32(axial.Z)
+		}
+
+		vBase := uint32(len(mb.Positions) / 3)
+		if isAft {
+			mb.Positions = append(mb.Positions,
+				float32(p0.X), float32(p0.Y), float32(p0.Z),
+				float32(p1.X), float32(p1.Y), float32(p1.Z),
+			)
+			mb.Normals = append(mb.Normals, fnx, fny, fnz, fnx, fny, fnz)
+			mb.Indices = append(mb.Indices, vBase, vBase+1, poleVertIdx)
+		} else {
+			mb.Positions = append(mb.Positions,
+				float32(p1.X), float32(p1.Y), float32(p1.Z),
+				float32(p2.X), float32(p2.Y), float32(p2.Z),
+			)
+			mb.Normals = append(mb.Normals, fnx, fny, fnz, fnx, fny, fnz)
+			mb.Indices = append(mb.Indices, poleVertIdx, vBase, vBase+1)
+		}
+		mb.ComponentID = append(mb.ComponentID, compID)
+		mb.PanelID = append(mb.PanelID, panelID)
+	}
+	if poleRecs != nil {
+		*poleRecs = append(*poleRecs, poleFanRecord{
+			startTri:    startTri,
+			triCount:    nSeg,
+			poleVertIdx: poleVertIdx,
+			poleCorner:  poleCorner,
+			axialDir:    axial,
+			sharpCone:   sharpCone,
+		})
+	}
+}
+
 // AppendFuselageMesh appends a single fuselage (closed, open-shell, mixed closed +
 // open-arc cockpit bay, open aft exhaust shroud, or open nose intake shroud) to mb.
 func AppendFuselageMesh(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID *uint32) {
-	appendFuselage(mb, f, compID, panelID)
+	appendFuselageWithPoleRecs(mb, f, compID, panelID, nil)
 }
 
 func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID *uint32) {
+	appendFuselageWithPoleRecs(mb, f, compID, panelID, nil)
+}
+
+func appendFuselageWithPoleRecs(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID *uint32, poleRecs *[]poleFanRecord) {
 	if len(f.Sections) < 2 {
 		return
 	}
@@ -562,18 +718,12 @@ func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID
 					case prevPole:
 						pole, _ := ringCenterAndMaxRadius3D(prev)
 						pid := *panelID
-						for k := 0; k < nSeg; k++ {
-							kn := (k + 1) % nSeg
-							appendTri(mb, pole, cur[kn], cur[k], compID, pid)
-						}
+						appendPoleFan(mb, pole, cur, false, compID, pid, false, false, poleRecs)
 						*panelID++
 					case curPole:
 						pole, _ := ringCenterAndMaxRadius3D(cur)
 						pid := *panelID
-						for k := 0; k < nSeg; k++ {
-							kn := (k + 1) % nSeg
-							appendTri(mb, prev[k], prev[kn], pole, compID, pid)
-						}
+						appendPoleFan(mb, pole, prev, true, compID, pid, false, false, poleRecs)
 						*panelID++
 					default:
 						for k := 0; k < nSeg; k++ {
@@ -590,13 +740,13 @@ func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID
 		if frontCap == model.FuselageCapOpen && rearCap == model.FuselageCapOpen {
 			appendOpenThroughTubeShrouds(mb, f, &rs, nSeg, compID, panelID)
 		} else {
-			appendFuselageEndCap(mb, f, f.Sections[0], nSeg, false, frontCap, compID, panelID)
-			appendFuselageEndCap(mb, f, f.Sections[len(f.Sections)-1], nSeg, true, rearCap, compID, panelID)
+			appendFuselageEndCapWithPoleRecs(mb, f, f.Sections[0], nSeg, false, frontCap, compID, panelID, poleRecs)
+			appendFuselageEndCapWithPoleRecs(mb, f, f.Sections[len(f.Sections)-1], nSeg, true, rearCap, compID, panelID, poleRecs)
 		}
 		return
 	}
 
-	appendMixedOpenClosedFuselage(mb, f, nSeg, compID, panelID)
+	appendMixedOpenClosedFuselage(mb, f, nSeg, compID, panelID, poleRecs)
 }
 
 func ringCenterAndMaxRadius3D(ring []math3d.Vec3) (math3d.Vec3, float64) {
@@ -622,7 +772,7 @@ func isPoleRing3D(ring []math3d.Vec3) bool {
 		return false
 	}
 	_, maxR := ringCenterAndMaxRadius3D(ring)
-	return maxR <= sceneFuselagePoleMaxDimM
+	return maxR <= 0.5*sceneFuselagePoleMaxDimM
 }
 
 // poleFanWellConditioned reports whether a triangle fan connecting pole to ring
@@ -635,8 +785,8 @@ func poleFanWellConditioned(pole math3d.Vec3, ring []math3d.Vec3) bool {
 		return false
 	}
 	const (
-		minRingChordM   = 4e-4
-		minTriCrossNorm = 2e-5
+		minRingChordM   = 3.5e-4
+		minTriCrossNorm = 5e-6
 	)
 	for k := 0; k < n; k++ {
 		kn := (k + 1) % n
@@ -650,4 +800,72 @@ func poleFanWellConditioned(pole math3d.Vec3, ring []math3d.Vec3) bool {
 		}
 	}
 	return true
+}
+
+func applyPoleNormalsAndSyncFlat(mb *MeshBuffer, poleRecs []poleFanRecord) {
+	if mb == nil || len(mb.SmoothNormals) != mb.TriangleCount()*3 {
+		return
+	}
+	nVerts := len(mb.Positions) / 3
+	if len(mb.Normals) == len(mb.Positions) && nVerts > 0 {
+		useCount := make([]uint16, nVerts)
+		for _, vi := range mb.Indices {
+			if int(vi) < nVerts && useCount[vi] < 2 {
+				useCount[vi]++
+			}
+		}
+		for cIdx, vi := range mb.Indices {
+			if int(vi) < nVerts && useCount[vi] == 1 {
+				sn := mb.SmoothNormals[cIdx]
+				b := int(vi) * 3
+				mb.Normals[b] = sn[0]
+				mb.Normals[b+1] = sn[1]
+				mb.Normals[b+2] = sn[2]
+			}
+		}
+	}
+	for _, rec := range poleRecs {
+		ax := [3]float32{
+			float32(rec.axialDir.X),
+			float32(rec.axialDir.Y),
+			float32(rec.axialDir.Z),
+		}
+		if b := int(rec.poleVertIdx) * 3; b+2 < len(mb.Normals) {
+			mb.Normals[b] = ax[0]
+			mb.Normals[b+1] = ax[1]
+			mb.Normals[b+2] = ax[2]
+		}
+		for t := rec.startTri; t < rec.startTri+rec.triCount && t < mb.TriangleCount(); t++ {
+			cIdx := t*3 + rec.poleCorner
+			if cIdx >= len(mb.SmoothNormals) {
+				continue
+			}
+			if !rec.sharpCone {
+				mb.SmoothNormals[cIdx] = ax
+				continue
+			}
+			i0 := int(mb.Indices[t*3]) * 3
+			i1 := int(mb.Indices[t*3+1]) * 3
+			i2 := int(mb.Indices[t*3+2]) * 3
+			if i0+2 >= len(mb.Positions) || i1+2 >= len(mb.Positions) || i2+2 >= len(mb.Positions) {
+				mb.SmoothNormals[cIdx] = ax
+				continue
+			}
+			e1x := float64(mb.Positions[i1] - mb.Positions[i0])
+			e1y := float64(mb.Positions[i1+1] - mb.Positions[i0+1])
+			e1z := float64(mb.Positions[i1+2] - mb.Positions[i0+2])
+			e2x := float64(mb.Positions[i2] - mb.Positions[i0])
+			e2y := float64(mb.Positions[i2+1] - mb.Positions[i0+1])
+			e2z := float64(mb.Positions[i2+2] - mb.Positions[i0+2])
+			nx := e1y*e2z - e1z*e2y
+			ny := e1z*e2x - e1x*e2z
+			nz := e1x*e2y - e1y*e2x
+			if l := math.Sqrt(nx*nx + ny*ny + nz*nz); l > 1e-12 {
+				invL := 1.0 / l
+				mb.SmoothNormals[cIdx] = [3]float32{float32(nx * invL), float32(ny * invL), float32(nz * invL)}
+			} else {
+				mb.SmoothNormals[cIdx] = ax
+			}
+		}
+	}
 }

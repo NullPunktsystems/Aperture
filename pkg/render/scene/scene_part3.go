@@ -15,6 +15,7 @@ func appendMixedOpenClosedFuselage(
 	nSeg int,
 	compID uint32,
 	panelID *uint32,
+	poleRecs *[]poleFanRecord,
 ) {
 	thickness := f.ShellThicknessM
 	if thickness <= 0 {
@@ -192,9 +193,8 @@ func appendMixedOpenClosedFuselage(
 					rs.evalClosedRingInto(f.OriginCAD, b, 1.0, nSeg, cur)
 					endPole, _ = ringCenterAndMaxRadius3D(cur)
 				}
-				subs := baySubdivisions(f, runSecs[b], runSecs[b+1], runStart+b)
-				for sub := 1; sub <= subs; sub++ {
-					t := float64(sub) / float64(subs)
+				ts := closedBayParamsForSections(f, runSecs[b], runSecs[b+1], runStart+b)
+				for _, t := range ts {
 					rs.evalClosedRingInto(f.OriginCAD, b, t, nSeg, cur)
 					prevPole := isCollapsedRing3D(prev) || isPoleRing3D(prev)
 					curPole := isCollapsedRing3D(cur) || isPoleRing3D(cur)
@@ -212,18 +212,12 @@ func appendMixedOpenClosedFuselage(
 					case prevPole:
 						pole, _ := ringCenterAndMaxRadius3D(prev)
 						pid := *panelID
-						for k := 0; k < nSeg; k++ {
-							kn := (k + 1) % nSeg
-							appendTri(mb, pole, cur[kn], cur[k], compID, pid)
-						}
+						appendPoleFan(mb, pole, cur, false, compID, pid, false, false, poleRecs)
 						*panelID++
 					case curPole:
 						pole, _ := ringCenterAndMaxRadius3D(cur)
 						pid := *panelID
-						for k := 0; k < nSeg; k++ {
-							kn := (k + 1) % nSeg
-							appendTri(mb, prev[k], prev[kn], pole, compID, pid)
-						}
+						appendPoleFan(mb, pole, prev, true, compID, pid, false, false, poleRecs)
 						*panelID++
 					default:
 						for k := 0; k < nSeg; k++ {
@@ -350,10 +344,10 @@ func appendMixedOpenClosedFuselage(
 	}
 
 	if !spanOpen[0] {
-		appendFuselageEndCap(mb, f, f.Sections[0], nSeg, false, f.EffectiveFrontCapType(), compID, panelID)
+		appendFuselageEndCapWithPoleRecs(mb, f, f.Sections[0], nSeg, false, f.EffectiveFrontCapType(), compID, panelID, poleRecs)
 	}
 	if !spanOpen[n-2] {
-		appendFuselageEndCap(mb, f, f.Sections[n-1], nSeg, true, f.EffectiveRearCapType(), compID, panelID)
+		appendFuselageEndCapWithPoleRecs(mb, f, f.Sections[n-1], nSeg, true, f.EffectiveRearCapType(), compID, panelID, poleRecs)
 	}
 }
 
@@ -366,7 +360,7 @@ func fuselageHasContour(f model.FuselageSpec) bool {
 	return false
 }
 
-const sceneFuselagePoleMaxDimM = 0.002
+const sceneFuselagePoleMaxDimM = 0.005
 
 func isCollapsedRing3D(ring []math3d.Vec3) bool {
 	if len(ring) == 0 {
@@ -386,9 +380,9 @@ func isSceneFuselagePoleSection(s model.FuselageSection) bool {
 		return true
 	}
 	if len(s.ContourYZ) >= 3 {
-		return model.FuselageSectionMaxRadius(s) <= sceneFuselagePoleMaxDimM
+		return 2.0*model.FuselageSectionMaxRadius(s) <= sceneFuselagePoleMaxDimM
 	}
-	return s.Width <= sceneFuselagePoleMaxDimM && s.Height <= sceneFuselagePoleMaxDimM
+	return math.Max(s.Width, s.Height) <= sceneFuselagePoleMaxDimM
 }
 
 func appendPoleFanCap(
@@ -399,6 +393,7 @@ func appendPoleFanCap(
 	isAft bool,
 	compID uint32,
 	panelID *uint32,
+	poleRecs *[]poleFanRecord,
 ) {
 	nSeg := len(ring)
 	if nSeg < 3 {
@@ -411,19 +406,12 @@ func appendPoleFanCap(
 		Z: f.OriginCAD.Z + s.CenterZ + poleLocalZ,
 	}
 	pid := *panelID
-	for k := 0; k < nSeg; k++ {
-		kn := (k + 1) % nSeg
-		if isAft {
-			appendTri(mb, ring[k], ring[kn], pole, compID, pid)
-		} else {
-			appendTri(mb, pole, ring[kn], ring[k], compID, pid)
-		}
-	}
+	appendPoleFan(mb, pole, ring, isAft, compID, pid, false, false, poleRecs)
 	*panelID++
 }
 
 // appendClosedCap closes a closed fuselage nose (-X) or aft (+X) station ring
-// using a clean watertight pole fan for tiny/pointed end stations (<= 2 mm) or
+// using a clean watertight pole fan for tiny/pointed end stations (<= 5 mm) or
 // deterministic 2D ear-clipping triangulation for arbitrary convex/concave rings.
 func appendClosedCap(
 	mb *MeshBuffer,
@@ -452,7 +440,7 @@ func appendClosedCap(
 	}
 	tris := triangulatePolygonYZ(yz)
 	if len(tris) == 0 {
-		appendPoleFanCap(mb, f, s, ring, isAft, compID, panelID)
+		appendPoleFanCap(mb, f, s, ring, isAft, compID, panelID, nil)
 		return
 	}
 	pid := *panelID
@@ -476,6 +464,20 @@ func appendFuselageEndCap(
 	compID uint32,
 	panelID *uint32,
 ) {
+	appendFuselageEndCapWithPoleRecs(mb, f, s, nSeg, isAft, capType, compID, panelID, nil)
+}
+
+func appendFuselageEndCapWithPoleRecs(
+	mb *MeshBuffer,
+	f model.FuselageSpec,
+	s model.FuselageSection,
+	nSeg int,
+	isAft bool,
+	capType string,
+	compID uint32,
+	panelID *uint32,
+	poleRecs *[]poleFanRecord,
+) {
 	switch capType {
 	case model.FuselageCapOpen:
 		appendFuselageEndShroud(mb, f, s, nSeg, isAft, compID, panelID)
@@ -487,7 +489,7 @@ func appendFuselageEndCap(
 			capLen = f.EffectiveFrontCapLenM()
 		}
 		if capLen > 1e-6 && model.FuselageSectionMaxRadius(s) > 1e-4 {
-			appendFuselageProfileCap(mb, f, s, nSeg, isAft, capType, capLen, compID, panelID)
+			appendFuselageProfileCap(mb, f, s, nSeg, isAft, capType, capLen, compID, panelID, poleRecs)
 			return
 		}
 		appendClosedCap(mb, f, s, nSeg, isAft, compID, panelID)
@@ -506,6 +508,7 @@ func appendFuselageProfileCap(
 	capLenM float64,
 	compID uint32,
 	panelID *uint32,
+	poleRecs *[]poleFanRecord,
 ) {
 	ts := model.FuselageCapSampleTs(capType)
 	if nSeg < 3 || len(ts) == 0 || capLenM <= 1e-6 {
@@ -521,6 +524,18 @@ func appendFuselageProfileCap(
 	baseX := f.OriginCAD.X + s.StationX
 	baseY := f.OriginCAD.Y
 	baseZ := f.OriginCAD.Z + s.CenterZ
+
+	endX := baseX - capLenM
+	if isAft {
+		endX = baseX + capLenM
+	}
+	endPole := math3d.Vec3{
+		X: endX,
+		Y: baseY + poleLocalY,
+		Z: baseZ + poleLocalZ,
+	}
+	forceSharp := capType == model.FuselageCapPoint
+	forceRounded := capType == model.FuselageCapRound
 
 	prev := make([]math3d.Vec3, nSeg)
 	for k := 0; k < nSeg; k++ {
@@ -543,14 +558,7 @@ func appendFuselageProfileCap(
 				Z: baseZ + poleLocalZ,
 			}
 			pid := *panelID
-			for k := 0; k < nSeg; k++ {
-				kn := (k + 1) % nSeg
-				if isAft {
-					appendTri(mb, prev[k], prev[kn], pole, compID, pid)
-				} else {
-					appendTri(mb, pole, prev[kn], prev[k], compID, pid)
-				}
-			}
+			appendPoleFan(mb, pole, prev, isAft, compID, pid, forceSharp, forceRounded, poleRecs)
 			*panelID++
 			return
 		}
@@ -560,6 +568,9 @@ func appendFuselageProfileCap(
 				Y: baseY + poleLocalY + scale*(baseYZ[k][0]-poleLocalY),
 				Z: baseZ + poleLocalZ + scale*(baseYZ[k][1]-poleLocalZ),
 			}
+		}
+		if !poleFanWellConditioned(endPole, cur) {
+			continue
 		}
 		for k := 0; k < nSeg; k++ {
 			kn := (k + 1) % nSeg
@@ -574,10 +585,35 @@ func appendFuselageProfileCap(
 }
 
 func closedBayParams(f model.FuselageSpec, bayIdx int) []float64 {
-	subs := baySubdivisions(f, f.Sections[bayIdx], f.Sections[bayIdx+1], bayIdx)
+	return closedBayParamsForSections(f, f.Sections[bayIdx], f.Sections[bayIdx+1], bayIdx)
+}
+
+func closedBayParamsForSections(f model.FuselageSpec, s0, s1 model.FuselageSection, bayIdx int) []float64 {
+	startPole := isSceneFuselagePoleSection(s0)
+	endPole := isSceneFuselagePoleSection(s1)
+	subs := baySubdivisions(f, s0, s1, bayIdx)
+	if (startPole || endPole) && subs < 12 {
+		subs = 12
+	}
 	ts := make([]float64, subs)
 	for sub := 1; sub <= subs; sub++ {
-		ts[sub-1] = float64(sub) / float64(subs)
+		u := float64(sub) / float64(subs)
+		switch {
+		case startPole && !endPole:
+			if sub == subs {
+				ts[sub-1] = 1.0
+			} else {
+				ts[sub-1] = 1.0 - math.Cos(u*(math.Pi*0.5))
+			}
+		case endPole && !startPole:
+			if sub == subs {
+				ts[sub-1] = 1.0
+			} else {
+				ts[sub-1] = math.Sin(u * (math.Pi * 0.5))
+			}
+		default:
+			ts[sub-1] = u
+		}
 	}
 	return ts
 }

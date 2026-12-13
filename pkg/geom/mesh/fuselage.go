@@ -22,13 +22,15 @@ func BuildFuselageMesh(ef *component.EvaluatedFuselage, compID, surfID uint32) *
 		rings[i] = r.Ring3D[:n]
 	}
 
-	startPole := isCollapsedRing(rings[0])
-	endPole := isCollapsedRing(rings[len(rings)-1])
+	startPole := isCollapsedRing(rings[0]) || isPoleRingMesh(rings[0])
+	endPole := isCollapsedRing(rings[len(rings)-1]) || isPoleRingMesh(rings[len(rings)-1])
 	if !startPole && !endPole {
 		return BuildClosedLoftMesh(rings, compID, surfID)
 	}
 	return buildPoleLoftMesh(rings, startPole, endPole, compID, surfID)
 }
+
+const meshFuselagePoleMaxRadiusM = 0.0025 // matches max(Width, Height) <= 0.005 m
 
 func isCollapsedRing(ring []math3d.Vec3) bool {
 	if len(ring) == 0 {
@@ -37,6 +39,19 @@ func isCollapsedRing(ring []math3d.Vec3) bool {
 	p0 := ring[0]
 	for _, p := range ring[1:] {
 		if p.Dist(p0) > 1e-7 {
+			return false
+		}
+	}
+	return true
+}
+
+func isPoleRingMesh(ring []math3d.Vec3) bool {
+	if len(ring) == 0 {
+		return false
+	}
+	c := ringCentroid(ring)
+	for _, p := range ring {
+		if p.Dist(c) > meshFuselagePoleMaxRadiusM {
 			return false
 		}
 	}
@@ -94,10 +109,16 @@ func buildPoleLoftMesh(rings [][]math3d.Vec3, startPole, endPole bool, compID, s
 	if startPole {
 		startPt = ringCentroid(rings[0])
 		lo = 1
+		for lo < hi-1 && (isCollapsedRing(rings[lo]) || isPoleRingMesh(rings[lo])) {
+			lo++
+		}
 	}
 	if endPole {
 		endPt = ringCentroid(rings[hi-1])
 		hi--
+		for hi-1 > lo && (isCollapsedRing(rings[hi-1]) || isPoleRingMesh(rings[hi-1])) {
+			hi--
+		}
 	}
 	if hi <= lo {
 		return BuildClosedLoftMesh(rings, compID, surfID)

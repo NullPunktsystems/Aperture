@@ -317,6 +317,8 @@ func spawnManifestPart(c *app.Controller, part schema.PrimitiveItem) {
 		c.AddFuselageRingPrimitive(64, true)
 	case "part_closed_cyl":
 		c.AddFuselageRingPrimitive(32, false)
+	case "part_sphere_pod":
+		c.AddSpherePodPrimitive()
 	case "part_wing_panel":
 		c.AddNeutralWingPrimitive()
 	case "part_hstab":

@@ -845,8 +845,13 @@ func resampleFuselageSections(in []model.FuselageSection) []model.FuselageSectio
 	for i, s := range in {
 		xs[i] = s.StationX
 		czs[i] = s.CenterZ
-		ws[i] = s.Width
-		hs[i] = s.Height
+		if (i == 0 || i == n-1) && isFuselagePoleSection(s) {
+			ws[i] = 0
+			hs[i] = 0
+		} else {
+			ws[i] = s.Width
+			hs[i] = s.Height
+		}
 		et := s.ExpTop
 		if et <= 0 {
 			et = 2.0
@@ -865,24 +870,55 @@ func resampleFuselageSections(in []model.FuselageSection) []model.FuselageSectio
 	mET := pchipSlopes(xs, etops)
 	mEB := pchipSlopes(xs, ebots)
 
+	hasAnyContour := false
+	for _, s := range in {
+		if len(s.ContourYZ) >= 3 {
+			hasAnyContour = true
+			break
+		}
+	}
+	var contourPts [][][2]float64
+	var contourMY, contourMZ [][]float64
+	if hasAnyContour {
+		mPts := 32
+		for _, s := range in {
+			if len(s.ContourYZ) > mPts {
+				mPts = len(s.ContourYZ)
+			}
+		}
+		contourPts = make([][][2]float64, n)
+		for i, s := range in {
+			if (i == 0 || i == n-1) && isFuselagePoleSection(s) {
+				py, pz := model.FuselageSectionLocalCenterYZ(s)
+				ring := make([][2]float64, mPts)
+				for k := range ring {
+					ring[k] = [2]float64{py, pz}
+				}
+				contourPts[i] = ring
+			} else {
+				contourPts[i] = sampleSectionContourForBlend(s, mPts)
+			}
+		}
+		contourMY = make([][]float64, mPts)
+		contourMZ = make([][]float64, mPts)
+		ys := make([]float64, n)
+		zs := make([]float64, n)
+		for k := 0; k < mPts; k++ {
+			for i := 0; i < n; i++ {
+				ys[i] = contourPts[i][k][0]
+				zs[i] = contourPts[i][k][1]
+			}
+			contourMY[k] = pchipSlopes(xs, ys)
+			contourMZ[k] = pchipSlopes(xs, zs)
+		}
+	}
+
 	const subDivs = 4
 	out := make([]model.FuselageSection, 0, (n-1)*subDivs+1)
 	for i := 0; i < n-1; i++ {
 		out = append(out, in[i])
 		h := xs[i+1] - xs[i]
 		hasContour := len(in[i].ContourYZ) >= 3 || len(in[i+1].ContourYZ) >= 3
-		var c0, c1 [][2]float64
-		if hasContour {
-			m := len(in[i].ContourYZ)
-			if len(in[i+1].ContourYZ) > m {
-				m = len(in[i+1].ContourYZ)
-			}
-			if m < 32 {
-				m = 32
-			}
-			c0 = sampleSectionContourForBlend(in[i], m)
-			c1 = sampleSectionContourForBlend(in[i+1], m)
-		}
 		for s := 1; s < subDivs; s++ {
 			u := float64(s) / float64(subDivs)
 			wVal := math.Max(0, hermiteEval(ws[i], ws[i+1], mW[i], mW[i+1], h, u))
@@ -906,12 +942,13 @@ func resampleFuselageSections(in []model.FuselageSection) []model.FuselageSectio
 				ExpTop:    etVal,
 				ExpBot:    ebVal,
 			}
-			if hasContour {
-				blended := make([][2]float64, len(c0))
-				for k := range c0 {
+			if hasContour && hasAnyContour {
+				mPts := len(contourPts[i])
+				blended := make([][2]float64, mPts)
+				for k := 0; k < mPts; k++ {
 					blended[k] = [2]float64{
-						c0[k][0] + u*(c1[k][0]-c0[k][0]),
-						c0[k][1] + u*(c1[k][1]-c0[k][1]),
+						hermiteEval(contourPts[i][k][0], contourPts[i+1][k][0], contourMY[k][i], contourMY[k][i+1], h, u),
+						hermiteEval(contourPts[i][k][1], contourPts[i+1][k][1], contourMZ[k][i], contourMZ[k][i+1], h, u),
 					}
 				}
 				subSec.ContourYZ = blended
@@ -936,57 +973,4 @@ func resampleFuselageSections(in []model.FuselageSection) []model.FuselageSectio
 	}
 	out = append(out, in[n-1])
 	return out
-}
-
-// pchipSlopes computes Fritsch-Carlson monotone piecewise cubic Hermite tangents.
-func pchipSlopes(x, y []float64) []float64 {
-	n := len(x)
-	m := make([]float64, n)
-	if n == 2 {
-		d := (y[1] - y[0]) / (x[1] - x[0])
-		m[0], m[1] = d, d
-		return m
-	}
-	h := make([]float64, n-1)
-	d := make([]float64, n-1)
-	for i := 0; i < n-1; i++ {
-		h[i] = x[i+1] - x[i]
-		d[i] = (y[i+1] - y[i]) / h[i]
-	}
-	for i := 1; i < n-1; i++ {
-		if d[i-1]*d[i] <= 0 {
-			m[i] = 0
-		} else {
-			w1 := 2.0*h[i] + h[i-1]
-			w2 := h[i] + 2.0*h[i-1]
-			m[i] = (w1 + w2) / (w1/d[i-1] + w2/d[i])
-		}
-	}
-	// Endpoint tangents with standard PCHIP monotonicity clamping
-	m0 := ((2.0*h[0]+h[1])*d[0] - h[0]*d[1]) / (h[0] + h[1])
-	if m0*d[0] <= 0 {
-		m0 = 0
-	} else if d[0]*d[1] <= 0 && math.Abs(m0) > 3.0*math.Abs(d[0]) {
-		m0 = 3.0 * d[0]
-	}
-	m[0] = m0
-
-	mn := ((2.0*h[n-2]+h[n-3])*d[n-2] - h[n-2]*d[n-3]) / (h[n-2] + h[n-3])
-	if mn*d[n-2] <= 0 {
-		mn = 0
-	} else if d[n-2]*d[n-3] <= 0 && math.Abs(mn) > 3.0*math.Abs(d[n-2]) {
-		mn = 3.0 * d[n-2]
-	}
-	m[n-1] = mn
-	return m
-}
-
-func hermiteEval(y0, y1, m0, m1, h, u float64) float64 {
-	u2 := u * u
-	u3 := u2 * u
-	h00 := 2*u3 - 3*u2 + 1
-	h10 := u3 - 2*u2 + u
-	h01 := -2*u3 + 3*u2
-	h11 := u3 - u2
-	return h00*y0 + h10*h*m0 + h01*y1 + h11*h*m1
 }

@@ -136,16 +136,26 @@ type ViewportPanel struct {
 	pressTime            time.Time
 	stationNodeHoverKind string
 	stationNodeHoverIdx  int
-	fusNodeDragKind      string // "", "station", "cap_front", "cap_rear", "ring_y", "ring_z"
-	fusNodeDragFusIdx    int
-	fusNodeDragStaIdx    int
-	fusNodeDragStart     f32.Point
-	fusNodeDragAnchor    math3d.Vec3
-	fusNodeDragOrigFus   model.FuselageSpec
-	fusNodeDragMoved     bool
-	fusNodeDragPullLen   float64
-	fusNodeDragDroopZ    float64
-	fusNodeDragDimVal    float64
+	fusNodeDragKind         string // "", "station", "cap_front", "cap_rear", "ring_y", "ring_z"
+	fusNodeDragFusIdx       int
+	fusNodeDragStaIdx       int
+	fusNodeDragStart        f32.Point
+	fusNodeDragLastPos      f32.Point
+	fusNodeDragLastPhysW    int
+	fusNodeDragLastPhysH    int
+	fusNodeDragAnchor       math3d.Vec3
+	fusNodeDragOrigFus      model.FuselageSpec
+	fusNodeDragMoved        bool
+	fusNodeDragPullLen      float64
+	fusNodeDragDroopZ       float64
+	fusNodeDragDimVal       float64
+	fusNodeDragCapReshape   bool
+	fusNodeDragCapIsRear    bool
+	fusNodeDragOrigCapLen   float64
+	fusNodeDragOrigDroopZ   float64
+	fusNodeDragSharpness    float64
+	fusNodeDragSharpEdited  bool
+	fusNodeDragSharpModHeld bool
 	marqueeActive     bool
 	marqueeStart      f32.Point
 	marqueeEnd        f32.Point

@@ -7,6 +7,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/font"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -32,6 +33,11 @@ func (p *ViewportPanel) beginFuselageNodeDrag(kind string, fIdx, staIdx int, pos
 		return false
 	}
 	var anchor math3d.Vec3
+	capReshape := false
+	capIsRear := false
+	origCapLen := 0.0
+	origCapDroopZ := 0.0
+	initSharpness := app.DefaultFuselageCapSharpness
 	switch kind {
 	case "station":
 		if staIdx < 0 || staIdx >= len(orig.Sections) {
@@ -39,6 +45,16 @@ func (p *ViewportPanel) beginFuselageNodeDrag(kind string, fIdx, staIdx int, pos
 		}
 		anchor = app.FuselageStationCenterWorld(orig, staIdx)
 		p.ctrl.SetActiveStation(staIdx)
+		if staIdx == 0 || staIdx == len(orig.Sections)-1 {
+			isRear := staIdx == len(orig.Sections)-1
+			if _, capCount, cLen, cDroop, estSharp, hasCap := app.DetectFuselageEndCapRange(orig, isRear); hasCap && capCount >= 2 {
+				capReshape = true
+				capIsRear = isRear
+				origCapLen = cLen
+				origCapDroopZ = cDroop
+				initSharpness = estSharp
+			}
+		}
 	case "cap_front":
 		frontW, _, ok := fuselageEndHandleWorldPositions(orig, math3d.Vec3{})
 		if !ok {
@@ -46,6 +62,13 @@ func (p *ViewportPanel) beginFuselageNodeDrag(kind string, fIdx, staIdx int, pos
 		}
 		anchor = frontW
 		staIdx = 0
+		capIsRear = false
+		if _, capCount, cLen, cDroop, estSharp, hasCap := app.DetectFuselageEndCapRange(orig, false); hasCap && capCount >= 1 {
+			capReshape = true
+			origCapLen = cLen
+			origCapDroopZ = cDroop
+			initSharpness = estSharp
+		}
 	case "cap_rear":
 		_, rearW, ok := fuselageEndHandleWorldPositions(orig, math3d.Vec3{})
 		if !ok {
@@ -53,6 +76,13 @@ func (p *ViewportPanel) beginFuselageNodeDrag(kind string, fIdx, staIdx int, pos
 		}
 		anchor = rearW
 		staIdx = len(orig.Sections) - 1
+		capIsRear = true
+		if _, capCount, cLen, cDroop, estSharp, hasCap := app.DetectFuselageEndCapRange(orig, true); hasCap && capCount >= 1 {
+			capReshape = true
+			origCapLen = cLen
+			origCapDroopZ = cDroop
+			initSharpness = estSharp
+		}
 	case "ring_y":
 		if staIdx < 0 || staIdx >= len(orig.Sections) {
 			return false
@@ -80,12 +110,65 @@ func (p *ViewportPanel) beginFuselageNodeDrag(kind string, fIdx, staIdx int, pos
 	p.fusNodeDragFusIdx = fIdx
 	p.fusNodeDragStaIdx = staIdx
 	p.fusNodeDragStart = pos
+	p.fusNodeDragLastPos = pos
 	p.fusNodeDragAnchor = anchor
 	p.fusNodeDragOrigFus = orig
 	p.fusNodeDragMoved = false
-	p.fusNodeDragPullLen = 0
-	p.fusNodeDragDroopZ = 0
+	p.fusNodeDragCapReshape = capReshape
+	p.fusNodeDragCapIsRear = capIsRear
+	p.fusNodeDragOrigCapLen = origCapLen
+	p.fusNodeDragOrigDroopZ = origCapDroopZ
+	p.fusNodeDragSharpness = initSharpness
+	p.fusNodeDragSharpEdited = false
+	p.fusNodeDragSharpModHeld = false
+	p.fusNodeDragPullLen = origCapLen
+	p.fusNodeDragDroopZ = origCapDroopZ
 	p.fusNodeDragDimVal = 0
+	return true
+}
+
+func (p *ViewportPanel) isFuselageCapTipDrag() bool {
+	if p == nil {
+		return false
+	}
+	return p.fusNodeDragKind == "cap_front" || p.fusNodeDragKind == "cap_rear" ||
+		(p.fusNodeDragKind == "station" && p.fusNodeDragCapReshape)
+}
+
+func (p *ViewportPanel) adjustFuselageCapDragSharpness(scrollY float32, physW, physH int) bool {
+	if !p.isFuselageCapTipDrag() || scrollY == 0 {
+		return false
+	}
+	step := -float64(scrollY) / 120.0 * 0.05
+	if math.Abs(step) < 0.05 {
+		if scrollY < 0 {
+			step = 0.05
+		} else {
+			step = -0.05
+		}
+	} else if step > 0.12 {
+		step = 0.12
+	} else if step < -0.12 {
+		step = -0.12
+	}
+	nextS := app.ClampFuselageCapSharpness(p.fusNodeDragSharpness + step)
+	if math.Abs(nextS-p.fusNodeDragSharpness) < 1e-6 && p.fusNodeDragSharpEdited {
+		return true
+	}
+	p.fusNodeDragSharpness = nextS
+	p.fusNodeDragSharpEdited = true
+	p.fusNodeDragMoved = true
+	w, h := physW, physH
+	if w <= 0 {
+		w = p.fusNodeDragLastPhysW
+	}
+	if h <= 0 {
+		h = p.fusNodeDragLastPhysH
+	}
+	if w > 0 && h > 0 {
+		p.previewFuselageNodeDragWithMods(p.fusNodeDragLastPos, w, h, 0)
+	}
+	p.ctrl.MarkDirty(app.DirtyCamera | app.DirtySceneGeom)
 	return true
 }
 
@@ -119,10 +202,36 @@ func (p *ViewportPanel) fuselageNodeDragDeltas(pos f32.Point, physW, physH int) 
 }
 
 func (p *ViewportPanel) previewFuselageNodeDrag(pos f32.Point, physW, physH int) {
+	p.previewFuselageNodeDragWithMods(pos, physW, physH, 0)
+}
+
+func (p *ViewportPanel) previewFuselageNodeDragWithMods(pos f32.Point, physW, physH int, mods key.Modifiers) {
 	if p == nil || p.ctrl == nil || p.fusNodeDragKind == "" {
 		return
 	}
-	if !p.fusNodeDragMoved {
+	prevPos := p.fusNodeDragLastPos
+	p.fusNodeDragLastPos = pos
+	p.fusNodeDragLastPhysW = physW
+	p.fusNodeDragLastPhysH = physH
+
+	sharpMod := p.isFuselageCapTipDrag() && (mods.Contain(key.ModAlt) || mods.Contain(key.ModCtrl))
+	if sharpMod {
+		dx := pos.X - prevPos.X
+		dy := pos.Y - prevPos.Y
+		// Freeze length/droop anchor while Alt/Ctrl is held so vertical movement scrubs sharpness cleanly.
+		p.fusNodeDragStart.X += dx
+		p.fusNodeDragStart.Y += dy
+		if math.Abs(float64(dy)) > 0.25 {
+			p.fusNodeDragSharpness = app.ClampFuselageCapSharpness(p.fusNodeDragSharpness - float64(dy)/280.0)
+			p.fusNodeDragSharpEdited = true
+			p.fusNodeDragMoved = true
+		}
+		p.fusNodeDragSharpModHeld = true
+	} else {
+		p.fusNodeDragSharpModHeld = false
+	}
+
+	if !p.fusNodeDragMoved && !p.fusNodeDragSharpEdited {
 		if math.Hypot(float64(pos.X-p.fusNodeDragStart.X), float64(pos.Y-p.fusNodeDragStart.Y)) < 4.0 {
 			return
 		}
@@ -133,6 +242,40 @@ func (p *ViewportPanel) previewFuselageNodeDrag(pos f32.Point, physW, physH int)
 		return
 	}
 	dX, dZ := p.fuselageNodeDragDeltas(pos, physW, physH)
+
+	if p.fusNodeDragCapReshape && p.isFuselageCapTipDrag() {
+		lenDelta := dX
+		if !p.fusNodeDragCapIsRear {
+			lenDelta = -dX
+		}
+		targetLen := p.fusNodeDragOrigCapLen + lenDelta
+		targetDroop := p.fusNodeDragOrigDroopZ + dZ
+		next, _, ok := app.ReshapeFuselageCapSpec(
+			p.fusNodeDragOrigFus,
+			p.fusNodeDragCapIsRear,
+			targetLen,
+			targetDroop,
+			p.fusNodeDragSharpness,
+			p.fusNodeDragSharpEdited,
+		)
+		if !ok {
+			p.ctrl.ClearPreview()
+			return
+		}
+		if _, _, effLen, effDroop, _, okDet := app.DetectFuselageEndCapRange(next, p.fusNodeDragCapIsRear); okDet {
+			p.fusNodeDragPullLen = effLen
+			p.fusNodeDragDroopZ = effDroop
+		} else {
+			p.fusNodeDragPullLen = math.Max(0, targetLen)
+			p.fusNodeDragDroopZ = targetDroop
+		}
+		if clone, err := cur.Clone(); err == nil {
+			clone.Geometry.Fuselages[p.fusNodeDragFusIdx] = next
+			p.ctrl.SetPreviewModel(clone)
+		}
+		return
+	}
+
 	switch p.fusNodeDragKind {
 	case "station":
 		next, ok := app.MoveFuselageStationSpec(p.fusNodeDragOrigFus, p.fusNodeDragStaIdx, dX, dZ)
@@ -150,13 +293,26 @@ func (p *ViewportPanel) previewFuselageNodeDrag(pos f32.Point, physW, physH int)
 		if !isRear {
 			pullLen = -dX
 		}
+		if pullLen < 0.02 && p.fusNodeDragSharpEdited {
+			endIdx := 0
+			if isRear {
+				endIdx = len(p.fusNodeDragOrigFus.Sections) - 1
+			}
+			pullLen = app.DefaultFuselageCapLength(p.fusNodeDragOrigFus.Sections[endIdx])
+		}
 		p.fusNodeDragPullLen = math.Max(0, pullLen)
 		p.fusNodeDragDroopZ = dZ
 		if pullLen < 0.02 {
 			p.ctrl.ClearPreview()
 			return
 		}
-		next, _, ok := app.BuildExtrudedFuselageCapSpec(p.fusNodeDragOrigFus, isRear, pullLen, dZ)
+		next, _, ok := app.BuildExtrudedFuselageCapSpecWithSharpness(
+			p.fusNodeDragOrigFus,
+			isRear,
+			pullLen,
+			dZ,
+			p.fusNodeDragSharpness,
+		)
 		if !ok {
 			p.ctrl.ClearPreview()
 			return
@@ -196,13 +352,19 @@ func (p *ViewportPanel) finishFuselageNodeDrag(pos f32.Point, physW, physH int, 
 	fIdx := p.fusNodeDragFusIdx
 	staIdx := p.fusNodeDragStaIdx
 	moved := p.fusNodeDragMoved
+	capReshape := p.fusNodeDragCapReshape
+	capIsRear := p.fusNodeDragCapIsRear
+	origCapLen := p.fusNodeDragOrigCapLen
+	origDroopZ := p.fusNodeDragOrigDroopZ
+	sharpness := p.fusNodeDragSharpness
+	sharpEdited := p.fusNodeDragSharpEdited
 	if !moved && math.Hypot(float64(pos.X-p.fusNodeDragStart.X), float64(pos.Y-p.fusNodeDragStart.Y)) >= 4.0 {
 		moved = true
 	}
 	var dX, dZ float64
 	var targetW, targetH float64
 	var hasRingDims bool
-	if commit && moved {
+	if commit && (moved || sharpEdited) {
 		if kind == "ring_y" || kind == "ring_z" {
 			targetW, targetH, hasRingDims = p.fuselageRingResizeTargetDims(pos, physW, physH)
 		} else {
@@ -215,11 +377,30 @@ func (p *ViewportPanel) finishFuselageNodeDrag(pos f32.Point, physW, physH int, 
 	p.fusNodeDragFusIdx = -1
 	p.fusNodeDragStaIdx = -1
 	p.fusNodeDragMoved = false
+	p.fusNodeDragCapReshape = false
+	p.fusNodeDragCapIsRear = false
+	p.fusNodeDragOrigCapLen = 0
+	p.fusNodeDragOrigDroopZ = 0
+	p.fusNodeDragSharpness = app.DefaultFuselageCapSharpness
+	p.fusNodeDragSharpEdited = false
+	p.fusNodeDragSharpModHeld = false
 	p.fusNodeDragPullLen = 0
 	p.fusNodeDragDroopZ = 0
 	p.fusNodeDragDimVal = 0
 
 	if !commit {
+		return
+	}
+	if capReshape && (kind == "cap_front" || kind == "cap_rear" || kind == "station") {
+		if !moved && !sharpEdited {
+			p.ctrl.SetActiveStation(staIdx)
+			return
+		}
+		lenDelta := dX
+		if !capIsRear {
+			lenDelta = -dX
+		}
+		p.ctrl.ReshapeFuselageCap(fIdx, capIsRear, origCapLen+lenDelta, origDroopZ+dZ, sharpness, sharpEdited)
 		return
 	}
 	switch kind {
@@ -229,16 +410,19 @@ func (p *ViewportPanel) finishFuselageNodeDrag(pos f32.Point, physW, physH int, 
 		}
 	case "cap_front", "cap_rear":
 		isRear := kind == "cap_rear"
-		if !moved {
-			p.ctrl.ExtrudeFuselageCap(fIdx, isRear, 0, 0)
+		if !moved && !sharpEdited {
+			p.ctrl.ExtrudeFuselageCapWithSharpness(fIdx, isRear, 0, 0, sharpness)
 			return
 		}
 		pullLen := dX
 		if !isRear {
 			pullLen = -dX
 		}
-		if pullLen >= 0.02 {
-			p.ctrl.ExtrudeFuselageCap(fIdx, isRear, pullLen, dZ)
+		if pullLen < 0.02 && sharpEdited {
+			pullLen = 0 // use default length with adjusted sharpness
+		}
+		if pullLen >= 0.02 || sharpEdited {
+			p.ctrl.ExtrudeFuselageCapWithSharpness(fIdx, isRear, pullLen, dZ, sharpness)
 		}
 	case "ring_y", "ring_z":
 		if moved && hasRingDims {

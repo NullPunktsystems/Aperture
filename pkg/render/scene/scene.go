@@ -259,12 +259,14 @@ func BuildAircraftPreviewMeshWithSkip(m *model.AircraftModel, defl ControlDeflec
 	}
 	compID := uint32(1)
 	panelID := uint32(1)
+	var poleRecs []poleFanRecord
 
 	for _, f := range m.Geometry.Fuselages {
 		if skipCompIDs == nil || !skipCompIDs[compID] {
 			appendOneFuse := func(fs model.FuselageSpec) {
 				startTri := mb.TriangleCount()
-				appendFuselage(mb, fs, compID, &panelID)
+				startPole := len(poleRecs)
+				appendFuselageWithPoleRecs(mb, fs, compID, &panelID, &poleRecs)
 				if fs.RotationDeg.X != 0 || fs.RotationDeg.Y != 0 || fs.RotationDeg.Z != 0 {
 					pivot := fs.OriginCAD
 					if len(fs.Sections) >= 2 {
@@ -273,6 +275,9 @@ func BuildAircraftPreviewMeshWithSkip(m *model.AircraftModel, defl ControlDeflec
 						pivot = math3d.Vec3{X: fs.OriginCAD.X + cx, Y: fs.OriginCAD.Y, Z: fs.OriginCAD.Z + cz}
 					}
 					rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), pivot, fs.RotationDeg, false)
+					for r := startPole; r < len(poleRecs); r++ {
+						poleRecs[r].axialDir = model.RotatePointEulerDeg(poleRecs[r].axialDir, fs.RotationDeg).Normalized()
+					}
 				}
 			}
 			appendOneFuse(f)
@@ -315,6 +320,9 @@ func BuildAircraftPreviewMeshWithSkip(m *model.AircraftModel, defl ControlDeflec
 	}
 	mb.ComputeBBox()
 	gjscene.RecalcSmoothNormals(mb, 0)
+	if len(poleRecs) > 0 {
+		applyPoleNormalsAndSyncFlat(mb, poleRecs)
+	}
 	return mb
 }
 

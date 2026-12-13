@@ -187,7 +187,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					p.previewWingNodeDrag(pe.Position, physW, physH)
 				} else if p.fusNodeDragKind != "" {
 					p.lastPos = pe.Position
-					p.previewFuselageNodeDrag(pe.Position, physW, physH)
+					p.previewFuselageNodeDragWithMods(pe.Position, physW, physH, pe.Modifiers)
 				} else if p.gizmoAxis >= gizmoHitPlaneXY && p.gizmoAxis <= gizmoHitPlaneYZ {
 					fine := pe.Modifiers.Contain(key.ModShift)
 					normal := gizmoPlaneNormal(p.gizmoAxis, p.gizmoDragBasis)
@@ -436,6 +436,10 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				}
 			case pointer.Scroll:
 				if pe.Scroll.Y != 0 {
+					if p.isFuselageCapTipDrag() {
+						p.adjustFuselageCapDragSharpness(pe.Scroll.Y, physW, physH)
+						break
+					}
 					p.ctrl.StopCameraGlide()
 					p.ctrl.StopViewportCameraGlide()
 					focusGliding = false

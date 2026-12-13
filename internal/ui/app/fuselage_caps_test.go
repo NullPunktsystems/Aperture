@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 )
 
 func TestSetFuselageEndCapUndoRedoAndOpenSync(t *testing.T) {
@@ -108,13 +110,13 @@ func TestExtrudeFuselageCapAndUndo(t *testing.T) {
 	}
 	ctrl.SetModel(base)
 
-	// 1. Default click extrusion on Front: length = 0.75 * endRadius (= 0.75 * 0.5 = 0.375), 3 stations, zero droop.
+	// 1. Default click extrusion on Front: length = 0.75 * endRadius (= 0.75 * 0.5 = 0.375), 6 stations, zero droop.
 	if !ctrl.ExtrudeFuselageCap(0, false, 0, 0) {
 		t.Fatalf("ExtrudeFuselageCap(front, default) returned false")
 	}
 	f1 := ctrl.Store.Snapshot().Geometry.Fuselages[0]
-	if len(f1.Sections) != 6 {
-		t.Fatalf("expected 6 sections after front extrusion, got %d", len(f1.Sections))
+	if len(f1.Sections) != 9 {
+		t.Fatalf("expected 9 sections after 6-section front extrusion, got %d", len(f1.Sections))
 	}
 	if f1.FrontCapType != "" || f1.FrontCapLenM != 0 {
 		t.Fatalf("expected legacy front cap fields cleared, got type=%q len=%g", f1.FrontCapType, f1.FrontCapLenM)
@@ -149,15 +151,15 @@ func TestExtrudeFuselageCapAndUndo(t *testing.T) {
 		t.Fatalf("expected 3 sections after Undo, got %d", len(fUndo.Sections))
 	}
 
-	// 3. Explicit drag extrusion on Rear with vertical droop (-0.30m) and ContourYZ preservation.
+	// 3. Explicit drag extrusion on Rear with vertical droop (-0.30m) and 6 cosine sections.
 	if !ctrl.ExtrudeFuselageCap(0, true, 1.2, -0.30) {
 		t.Fatalf("ExtrudeFuselageCap(rear, 1.2, -0.30) returned false")
 	}
 	f2 := ctrl.Store.Snapshot().Geometry.Fuselages[0]
-	if len(f2.Sections) != 6 {
-		t.Fatalf("expected 6 sections after rear extrusion, got %d", len(f2.Sections))
+	if len(f2.Sections) != 9 {
+		t.Fatalf("expected 9 sections after 6-section rear extrusion, got %d", len(f2.Sections))
 	}
-	tip := f2.Sections[5]
+	tip := f2.Sections[8]
 	if math.Abs(tip.StationX-5.2) > 1e-6 {
 		t.Fatalf("rear tip StationX = %.6f, want 5.2", tip.StationX)
 	}
@@ -167,10 +169,10 @@ func TestExtrudeFuselageCapAndUndo(t *testing.T) {
 	if tip.Width > 0.002 || tip.Height > 0.002 {
 		t.Fatalf("rear tip must close <= 0.002m, got W=%g H=%g", tip.Width, tip.Height)
 	}
-	// Intermediate k=1 (t=sin(30deg)=0.5, r=sqrt(0.75)=0.866025)
-	wantW1 := 0.8 * math.Sqrt(1.0-0.25)
-	if math.Abs(f2.Sections[3].Width-wantW1) > 1e-5 {
-		t.Fatalf("rear k=1 cosine taper Width = %.6f, want %.6f", f2.Sections[3].Width, wantW1)
+	// Intermediate k=2 (theta=30deg: t=sin(30deg)=0.5, r=sqrt(0.75)=0.866025) sits at index 4.
+	wantW2 := 0.8 * math.Sqrt(1.0-0.25)
+	if math.Abs(f2.Sections[4].Width-wantW2) > 1e-5 {
+		t.Fatalf("rear k=2 cosine taper Width = %.6f, want %.6f", f2.Sections[4].Width, wantW2)
 	}
 
 	// Undo rear cap.
@@ -233,5 +235,139 @@ func TestMoveFuselageStationClampingAndUndo(t *testing.T) {
 	sec0 := ctrl.Store.Snapshot().Geometry.Fuselages[0].Sections[0]
 	if math.Abs(sec0.StationX-(-1.5)) > 1e-9 || math.Abs(sec0.CenterZ-(-0.2)) > 1e-9 {
 		t.Fatalf("end station 0 drag failed: got (%.6f, %.6f)", sec0.StationX, sec0.CenterZ)
+	}
+}
+
+func TestProportionalWholeCapReshapeSharpnessAndUndo(t *testing.T) {
+	ctrl, err := NewControllerWithOptions(nil, ControllerOptions{AsyncEvoInit: false})
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	ctrl.SetModel(&model.AircraftModel{
+		Geometry: model.GeometryTree{
+			Fuselages: []model.FuselageSpec{{
+				ID:   "fus_cap_morph",
+				Name: "Cap Morph",
+				Sections: []model.FuselageSection{
+					{StationX: 0.0, Width: 1.0, Height: 1.0, Shape: "ellipse"},
+					{StationX: 3.0, Width: 1.0, Height: 1.0, Shape: "ellipse"},
+				},
+			}},
+		},
+	})
+
+	if !ctrl.ExtrudeFuselageCap(0, true, 0.8, 0.0) {
+		t.Fatal("ExtrudeFuselageCap(rear) failed")
+	}
+	origCap := cloneFuselageSpec(ctrl.Store.Snapshot().Geometry.Fuselages[0])
+	shIdx, capCount, origLen, _, estS, ok := DetectFuselageEndCapRange(origCap, true)
+	if !ok || shIdx != 1 || capCount != 6 || math.Abs(origLen-0.8) > 1e-5 || math.Abs(estS-0.5) > 0.05 {
+		t.Fatalf("DetectFuselageEndCapRange = (sh=%d, cnt=%d, len=%.4f, s=%.3f, ok=%v)", shIdx, capCount, origLen, estS, ok)
+	}
+
+	// 1. Proportionally double cap length from 0.8m to 1.6m -> every cap ring doubles its distance from shoulder.
+	if !ctrl.ReshapeFuselageCap(0, true, 1.6, 0.0, 0.5, false) {
+		t.Fatal("ReshapeFuselageCap(stretch) failed")
+	}
+	stretched := ctrl.Store.Snapshot().Geometry.Fuselages[0]
+	for k := 1; k <= capCount; k++ {
+		origDx := origCap.Sections[shIdx+k].StationX - origCap.Sections[shIdx].StationX
+		newDx := stretched.Sections[shIdx+k].StationX - stretched.Sections[shIdx].StationX
+		if math.Abs(newDx-2.0*origDx) > 1e-4 {
+			t.Fatalf("cap ring %d did not scale proportionally: got dx=%.5f want %.5f", k, newDx, 2.0*origDx)
+		}
+		if stretched.Sections[shIdx+k].StationX <= stretched.Sections[shIdx+k-1].StationX+MinFuselageStationGapM-1e-9 {
+			t.Fatalf("non-monotonic StationX at cap ring %d", k)
+		}
+	}
+	if err := ctrl.Undo(); err != nil {
+		t.Fatalf("Undo stretch: %v", err)
+	}
+
+	// 2. Morph sharpness from ROUND (0.5) -> OGIVE (0.75) -> POINT (1.0): radii at t=0.5 strictly decrease.
+	rRound := FuselageCapSharpnessProfile(0.5, 0.5)
+	rOgive := FuselageCapSharpnessProfile(0.5, 0.75)
+	rPoint := FuselageCapSharpnessProfile(0.5, 1.0)
+	if !(rRound > rOgive && rOgive > rPoint) {
+		t.Fatalf("expected strictly decreasing r(0.5) from round->ogive->point, got %.4f -> %.4f -> %.4f", rRound, rOgive, rPoint)
+	}
+	if !ctrl.ReshapeFuselageCap(0, true, 1.2, 0.0, 1.0, true) {
+		t.Fatal("ReshapeFuselageCap(point) failed")
+	}
+	cone := ctrl.Store.Snapshot().Geometry.Fuselages[0]
+	// On a linear cone (s=1.0), ring width is strictly linear in (1 - t): at k=3 (t=0.5), Width == 0.5m.
+	if math.Abs(cone.Sections[shIdx+3].Width-0.5) > 1e-4 {
+		t.Fatalf("point cone mid-ring width = %.5f, want 0.50000", cone.Sections[shIdx+3].Width)
+	}
+	// Single Undo restores exact rounded cap.
+	if err := ctrl.Undo(); err != nil {
+		t.Fatalf("Undo cone morph: %v", err)
+	}
+	restored := ctrl.Store.Snapshot().Geometry.Fuselages[0]
+	for i := range origCap.Sections {
+		if math.Abs(restored.Sections[i].StationX-origCap.Sections[i].StationX) > 1e-6 ||
+			math.Abs(restored.Sections[i].Width-origCap.Sections[i].Width) > 1e-6 {
+			t.Fatalf("single Undo did not restore station %d", i)
+		}
+	}
+}
+
+func TestAddSpherePodPrimitiveSmoothPolesAndSymmetry(t *testing.T) {
+	ctrl, err := NewControllerWithOptions(nil, ControllerOptions{AsyncEvoInit: false})
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	ctrl.SetModel(&model.AircraftModel{})
+	ctrl.AddSpherePodPrimitive()
+
+	snap := ctrl.Store.Snapshot()
+	if len(snap.Geometry.Fuselages) != 1 {
+		t.Fatalf("expected 1 fuselage after AddSpherePodPrimitive, got %d", len(snap.Geometry.Fuselages))
+	}
+	pod := snap.Geometry.Fuselages[0]
+	if len(pod.Sections) != 11 {
+		t.Fatalf("expected 11-station Sphere / Pod, got %d stations", len(pod.Sections))
+	}
+	if pod.OpenNose || pod.OpenAft {
+		t.Fatal("Sphere / Pod must be closed on both ends")
+	}
+	if pod.Sections[0].Shape != "point" || pod.Sections[10].Shape != "point" {
+		t.Fatalf("Sphere / Pod end stations must be poles, got front=%q rear=%q",
+			pod.Sections[0].Shape, pod.Sections[10].Shape)
+	}
+	// Verify symmetric radii and strictly single peak at equator (no flat cylinder waist).
+	for i := 0; i < 5; i++ {
+		j := 10 - i
+		if math.Abs(pod.Sections[i].StationX+pod.Sections[j].StationX) > 1e-9 {
+			t.Fatalf("asymmetric StationX[%d]=%.5f vs [%d]=%.5f", i, pod.Sections[i].StationX, j, pod.Sections[j].StationX)
+		}
+		if math.Abs(pod.Sections[i].Width-pod.Sections[j].Width) > 1e-9 ||
+			math.Abs(pod.Sections[i].Height-pod.Sections[j].Height) > 1e-9 {
+			t.Fatalf("asymmetric radii at %d vs %d", i, j)
+		}
+		if pod.Sections[i+1].Width <= pod.Sections[i].Width {
+			t.Fatalf("non-increasing front hemisphere radius at %d -> %d", i, i+1)
+		}
+	}
+	if pod.Sections[4].Width >= pod.Sections[5].Width || pod.Sections[6].Width >= pod.Sections[5].Width {
+		t.Fatal("Sphere / Pod must have a single equator peak with zero flat cylinder waist")
+	}
+
+	// Verify scene mesh has zero EDGES crease lines (true smooth poles, zero tip plugs).
+	mb := scene.BuildAircraftPreviewMesh(snap)
+	if edges := gpuvk.ExtractMeshCADHardEdges(mb, gpuvk.DefaultCADCreaseAngleDeg); len(edges) != 0 {
+		t.Fatalf("Sphere / Pod expected 0 CAD hard edges, got %d", len(edges))
+	}
+
+	// Single Undo removes the primitive cleanly.
+	if err := ctrl.Undo(); err != nil {
+		t.Fatalf("Undo AddSpherePodPrimitive: %v", err)
+	}
+	if got := len(ctrl.Store.Snapshot().Geometry.Fuselages); got != 0 {
+		t.Fatalf("expected 0 fuselages after Undo, got %d", got)
 	}
 }
