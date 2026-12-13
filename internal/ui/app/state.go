@@ -280,6 +280,7 @@ type Controller struct {
 	mu               sync.RWMutex
 	ActiveRefID      string
 	AeroMach         float64
+	AeroAltM         float64
 	AeroChartKind    int // 0=CL vs Alpha, 1=Drag Polar, 2=Spanload Cl(y)
 	PropPLA          float64
 	PropAltM         float64

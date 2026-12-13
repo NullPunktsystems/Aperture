@@ -200,6 +200,16 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 		}
 	}
 
+	if spec.RotationDeg.X != 0 || spec.RotationDeg.Y != 0 || spec.RotationDeg.Z != 0 {
+		for i := range stations {
+			stations[i].LE = model.RotatePointAboutEulerDeg(stations[i].LE, spec.OriginCAD, spec.RotationDeg)
+			stations[i].TE = model.RotatePointAboutEulerDeg(stations[i].TE, spec.OriginCAD, spec.RotationDeg)
+			for j := range stations[i].Ring3D {
+				stations[i].Ring3D[j] = model.RotatePointAboutEulerDeg(stations[i].Ring3D[j], spec.OriginCAD, spec.RotationDeg)
+			}
+		}
+	}
+
 	// Compute exact analytical planform metrics across all trapezoidal segments.
 	var halfArea, macNum, macXNum, macYNum, macZNum, halfWet float64
 	for i := 0; i < len(stations)-1; i++ {

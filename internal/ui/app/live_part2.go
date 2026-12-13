@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Aperture/pkg/aero/db"
+	"github.com/NullPunktsystems/Aperture/pkg/aero/geombridge"
 	"github.com/NullPunktsystems/Aperture/pkg/aero/highspeed"
-	"github.com/NullPunktsystems/Aperture/pkg/aero/l0"
 	"github.com/NullPunktsystems/Aperture/pkg/aero/l2"
 	"github.com/NullPunktsystems/Aperture/pkg/atmo"
 	flightbridge "github.com/NullPunktsystems/Aperture/pkg/flight/bridge"
@@ -113,246 +113,180 @@ func effectiveModelWithHardwareMass(
 }
 
 func computeLiveMass(m *model.AircraftModel, hw *hardware.HardwareLayout) mass.InertiaState {
+	if m == nil {
+		return mass.InertiaState{}
+	}
+	if len(m.MassItems) == 0 && (hw == nil || len(hw.Items) == 0) {
+		return mass.InertiaState{MassKg: 0, CGCAD: m.Ref.MRCCAD}
+	}
 	mm := flightbridge.BuildMassModelWithHardware(m, hw)
 	st, err := mm.Compute()
 	if err != nil || st.MassKg <= 0 {
-		return mass.InertiaState{MassKg: 11200.0, CGCAD: m.Ref.MRCCAD}
+		return mass.InertiaState{MassKg: 0, CGCAD: m.Ref.MRCCAD}
 	}
 	return st
 }
 
-func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach float64, hwDeltas hardware.CoupledAeroPropDeltas, cgShiftX float64) LiveAeroState {
-	span := m.Ref.BRef
-	if span <= 0.5 {
-		span = 10.0
+func finiteOrZero(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
 	}
-	cRoot := m.Ref.CRef * 1.25
-	cTip := m.Ref.CRef * 0.65
-	sweepRad := 0.0
-	if len(m.Geometry.Wings) > 0 && len(m.Geometry.Wings[0].Sections) >= 2 {
-		w0 := m.Geometry.Wings[0]
-		s0 := w0.Sections[0]
-		sLast := w0.Sections[len(w0.Sections)-1]
-		cRoot = math.Max(s0.Chord, 0.2)
-		cTip = math.Max(sLast.Chord, 0.1)
-		sweepRad = s0.SweepRad
-		if sweepRad == 0 && sLast.SweepRad != 0 {
-			sweepRad = sLast.SweepRad
-		}
+	return v
+}
+
+func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach, altM float64, hwDeltas hardware.CoupledAeroPropDeltas, cgShiftX float64) LiveAeroState {
+	mach = math.Max(0.02, math.Min(5.0, mach))
+	altM = math.Max(0.0, math.Min(25000.0, altM))
+	atmoSt := atmo.DefaultISA().Sample(altM)
+	velMS := mach * atmoSt.SpeedOfSound
+	alphas := []float64{-4, 0, 4, 8, 12}
+
+	st := LiveAeroState{
+		Mach:        mach,
+		AltM:        altM,
+		VelocityMS:  velMS,
+		AlphaDeg:    alphas,
+		CL:          make([]float64, len(alphas)),
+		CDi:         make([]float64, len(alphas)),
+		CDTotal:     make([]float64, len(alphas)),
+		PanelChordN: 4,
 	}
-	sweepTan := math.Tan(sweepRad)
-	halfSpan := span * 0.5
-	const nSpan, nChord = 8, 4
-	vlm := l2.BuildPlanformMesh(
-		m.Meta.ID,
-		span,
-		nSpan, nChord,
-		func(eta float64) float64 { return cRoot + (cTip-cRoot)*eta },
-		func(eta float64) float64 { return eta * halfSpan * sweepTan },
-	)
-	// Align VLM moment reference center with the aircraft's actual CG relative to
-	// the main wing root LE so Cm_alpha and Static Margin reflect true CG placement
-	// and live hardware/fuel CG shifts (including forward-swept wings where sweepTan < 0
-	// and dxCG can be negative relative to wing0.OriginCAD.X).
-	if len(m.Geometry.Wings) > 0 {
-		dxCG := (m.Ref.MRCCAD.X + cgShiftX) - m.Geometry.Wings[0].OriginCAD.X
-		tipLE := halfSpan * sweepTan
-		minX := math.Min(0, tipLE)
-		maxX := math.Max(cRoot, tipLE+cTip)
-		if dxCG >= minX-0.5*cRoot && dxCG <= maxX+0.5*cRoot {
-			vlm.Ref.MRCCAD.X = dxCG
-		}
+	if m == nil || len(m.Geometry.Wings) == 0 {
+		return st
 	}
 
-	// Level-0 parasite drag buildup at selected Mach
-	isa := atmo.DefaultISA()
-	atmoSt := isa.Sample(6000.0)
-	sRef := math.Max(m.Ref.SRef, 5.0)
-	ar := span * span / sRef
-	fuseLen := 12.0
-	fuseDiam := 1.4
-	if len(m.Geometry.Fuselages) > 0 && len(m.Geometry.Fuselages[0].Sections) >= 2 {
-		secs := m.Geometry.Fuselages[0].Sections
-		fuseLen = math.Max(secs[len(secs)-1].StationX-secs[0].StationX, 2.0)
-		for _, s := range secs {
-			if s.Width > fuseDiam {
-				fuseDiam = s.Width
+	evalM := m
+	if cgShiftX != 0 || m.Ref.SRef <= 1e-6 || m.Ref.BRef <= 1e-6 || m.Ref.CRef <= 1e-6 {
+		if cp, err := m.Clone(); err == nil {
+			origMRC := cp.Ref.MRCCAD
+			if cp.Ref.SRef <= 1e-6 || cp.Ref.BRef <= 1e-6 || cp.Ref.CRef <= 1e-6 {
+				RecomputeReferenceGeom(cp)
+				if origMRC.X != 0 || origMRC.Y != 0 || origMRC.Z != 0 {
+					cp.Ref.MRCCAD = origMRC
+				}
+			}
+			cp.Ref.MRCCAD.X += cgShiftX
+			evalM = cp
+		}
+	}
+	if evalM.Ref.SRef <= 1e-6 {
+		return st
+	}
+
+	st.SRefM2 = finiteOrZero(evalM.Ref.SRef)
+	st.MAC = finiteOrZero(evalM.Ref.CRef)
+	st.Reynolds = finiteOrZero(atmoSt.Rho * velMS * evalM.Ref.CRef / math.Max(atmoSt.Mu, 1e-9))
+
+	rep, err := geombridge.EvaluateAircraftAero(ctx, evalM, geombridge.FlowCondition{
+		Mach:      mach,
+		AltitudeM: altM,
+		AlphaRad:  4.0 * math.Pi / 180.0,
+	})
+	if err != nil || rep == nil {
+		return st
+	}
+
+	cd0 := finiteOrZero(rep.CD0 + hwDeltas.DeltaCD0)
+	cdw := finiteOrZero(rep.CDWave + hwDeltas.DeltaCDWave)
+	st.CruiseCL = finiteOrZero(rep.CL)
+	st.CruiseCDi = finiteOrZero(rep.CDi)
+	st.CD0Total = cd0
+	st.CD0Comp = finiteOrZero(rep.L0.CD0Comp)
+	st.CD0Leak = finiteOrZero(rep.L0.CD0LeakProt)
+	st.CDWave = cdw
+
+	// Convert inviscid VLM span efficiency to total aircraft Oswald e via
+	// Nita & Scholz fuselage-wing interference + viscous lift-dependent drag factor.
+	eInv := math.Min(finiteOrZero(rep.OswaldE), 1.0)
+	if eInv <= 0 {
+		eInv = finiteOrZero(rep.L0.OswaldE)
+	}
+	maxFuseDiam := 0.0
+	for _, f := range evalM.Geometry.Fuselages {
+		for _, s := range f.Sections {
+			if s.Width > maxFuseDiam {
+				maxFuseDiam = s.Width
 			}
 		}
 	}
-	absSweep := math.Abs(sweepRad)
-	l0Res := l0.Compute(l0.Config{
-		SRef:          sRef,
-		AspectRatio:   ar,
-		SweepQuarterC: absSweep,
-		SweepLE:       absSweep * 1.1,
-		Components: []l0.ComponentSpec{
-			{Name: "MainWing", Kind: l0.CompWing, WetArea: sRef * 2.04, CharLength: math.Max(m.Ref.CRef, 0.5), ThickRatio: 0.08, MaxThickXC: 0.35, SweepMaxThick: absSweep, InterferenceQ: 1.0},
-			{Name: "Fuselage", Kind: l0.CompFuselage, WetArea: math.Pi * fuseDiam * fuseLen * 0.78, CharLength: fuseLen, FinenessRatio: fuseLen / math.Max(fuseDiam, 0.2), InterferenceQ: 1.0},
-			{Name: "Empennage", Kind: l0.CompTail, WetArea: sRef * 0.45, CharLength: math.Max(m.Ref.CRef*0.5, 0.3), ThickRatio: 0.06, MaxThickXC: 0.30, SweepMaxThick: absSweep, InterferenceQ: 1.04},
-		},
-		LeakProtFrac: 0.05,
-	}, mach, atmoSt)
-
-	// High-speed transonic/supersonic wave drag & Polhamus vortex lift
-	tc := 0.09
-	supercrit := m.Meta.Classification == "airliner"
-	if m.Meta.Classification == "fighter" {
-		tc = 0.045
-		supercrit = true
+	dfOverB := 0.0
+	if evalM.Ref.BRef > 1e-6 && maxFuseDiam > 0 {
+		dfOverB = math.Min(maxFuseDiam/evalM.Ref.BRef, 0.35)
 	}
-	trRes := highspeed.EvaluateTransonic(mach, 0.35, tc, absSweep, supercrit)
-	cdWave := trRes.CDWave
-	if mach > 1.05 {
-		// Supersonic wave drag scaling for slender body + thin wing
-		beta := math.Sqrt(mach*mach - 1.0)
-		cdWave = math.Max(cdWave, 4.0*tc*tc/math.Max(beta, 0.35)*0.45)
-	}
-	polh := highspeed.PolhamusVortexLift(12.0*math.Pi/180.0, 2.2, 3.1, math.Max(absSweep, 0.35))
-
-	cd0Total := l0Res.CD0Total + hwDeltas.DeltaCD0
-	cdWaveTotal := cdWave + hwDeltas.DeltaCDWave
-	ldMax := l0Res.LDMax
-	if hwDeltas.DeltaCD0 > 0 && l0Res.CD0Total > 0 && cd0Total > 0 {
-		ldMax = l0Res.LDMax * math.Sqrt(l0Res.CD0Total/cd0Total)
-	}
-
-	// Prandtl-Glauert VLM Mach is clamped below 0.85 so linear potential panel method stays well-posed
-	vlmMach := math.Min(mach, 0.85)
-	alphas := []float64{-4, 0, 4, 8, 12}
-	st := LiveAeroState{
-		Mach:            mach,
-		AlphaDeg:        alphas,
-		CL:              make([]float64, len(alphas)),
-		CDi:             make([]float64, len(alphas)),
-		CDTotal:         make([]float64, len(alphas)),
-		CD0Total:        cd0Total,
-		CD0Comp:         l0Res.CD0Comp,
-		CD0Leak:         l0Res.CD0LeakProt,
-		LDMax:           ldMax,
-		Mdd:             trRes.Mdd,
-		CDWave:          cdWaveTotal,
-		InBuffet:        trRes.InBuffet,
-		PolhamusCLPot:   polh.CLPotential,
-		PolhamusCLVort:  polh.CLVortex,
-		VortexBreakdown: polh.VortexBreakdown,
-		PanelSpanN:      nSpan,
-		PanelChordN:     nChord,
-	}
-	// Fuselage-wing interference & viscous lift-dependent drag factor (Nita & Scholz)
-	// converts inviscid wing-alone VLM span efficiency into realistic total aircraft Oswald e.
-	dfOverB := math.Min(fuseDiam/math.Max(span, 1.0), 0.35)
 	kFuse := 1.0 - 2.0*dfOverB*dfOverB
 	kVisc := 0.90
-	if m.Meta.Classification == "uav" {
+	if evalM.Meta.Classification == "uav" {
 		kVisc = 0.93
 	}
-	// Compute horizontal tail / V-tail / canard longitudinal stability contribution
-	// so total aircraft CL_alpha, Cm_alpha, and Static Margin account for empennage
-	// (critical for forward-swept wings, conventional tailed aircraft, and canard layouts).
-	empDCLa, empDCma := computeEmpennageLongitudinalDerivs(m, sRef, vlm.Ref.CRef, cgShiftX)
+	eAircraft := math.Max(0.65, math.Min(0.96, eInv*kFuse*kVisc))
+	st.OswaldE = finiteOrZero(eAircraft)
 
+	ldMax := finiteOrZero(rep.L0.LDMax)
+	if hwDeltas.DeltaCD0 > 0 && rep.L0.CD0Total > 0 && cd0 > 0 {
+		ldMax = rep.L0.LDMax * math.Sqrt(rep.L0.CD0Total/cd0)
+	}
+	st.LDMax = finiteOrZero(ldMax)
+
+	if rep.Transonic != nil {
+		st.Mdd = finiteOrZero(rep.Transonic.Mdd)
+		st.InBuffet = rep.Transonic.InBuffet
+	}
+	if rep.Polhamus != nil {
+		st.PolhamusCLPot = finiteOrZero(rep.Polhamus.CLPotential)
+		st.PolhamusCLVort = finiteOrZero(rep.Polhamus.CLVortex)
+		st.VortexBreakdown = rep.Polhamus.VortexBreakdown
+	}
+	if rep.L2 != nil {
+		clAlpha := finiteOrZero(rep.L2.Derivs.CLAlpha)
+		cmAlpha := finiteOrZero(rep.L2.Derivs.CmAlpha)
+		st.CLAlpha = clAlpha
+		st.CmAlpha = cmAlpha
+		st.CnBeta = finiteOrZero(rep.L2.Derivs.CnBeta)
+		st.ClBeta = finiteOrZero(rep.L2.Derivs.ClBeta)
+		st.XNP = finiteOrZero(evalM.Ref.MRCCAD.X)
+		if math.Abs(clAlpha) > 1e-4 {
+			smFrac := -cmAlpha / clAlpha
+			st.StaticMarginPct = finiteOrZero(smFrac * 100.0)
+			st.XNP = finiteOrZero(evalM.Ref.MRCCAD.X + smFrac*evalM.Ref.CRef)
+		}
+		st.PanelDCp = rep.L2.PanelDCp
+		if len(rep.L2.PanelDCp) > 0 {
+			st.PanelSpanN = max(1, len(rep.L2.PanelDCp)/(2*st.PanelChordN))
+		}
+		st.SpanY = rep.L2.SpanLoad.Y
+		st.SpanCl = rep.L2.SpanLoad.Cl
+		st.ElapsedMs = float64(rep.L2.Diag.ElapsedNs) / 1e6
+	}
+
+	vlmMach := math.Min(0.82, mach)
 	for i, aDeg := range alphas {
-		sol, err := l2.Solve(ctx, vlm, l2.Config{
-			Formulation:   l2.FormHorseshoe,
-			Mach:          vlmMach,
-			Alpha:         aDeg * math.Pi / 180.0,
-			ComputeDerivs: i == 2,
-		})
-		if err != nil {
+		if i == 2 {
+			st.CL[i] = st.CruiseCL
+			st.CDi[i] = st.CruiseCDi
+			st.CDTotal[i] = cd0 + cdw + st.CruiseCDi
 			continue
 		}
-		eInv := math.Min(sol.OswaldE, 1.0)
-		if eInv <= 0 {
-			eInv = l0Res.OswaldE
+		if rep.VLMMesh == nil {
+			continue
 		}
-		eAircraft := math.Max(0.65, math.Min(0.96, eInv*kFuse*kVisc))
-		cdiAdj := sol.CDiTrefftz
-		if sol.OswaldE > 0 && eAircraft > 0 {
-			cdiAdj = sol.CDiTrefftz * (sol.OswaldE / eAircraft)
+		sol, err := l2.Solve(ctx, rep.VLMMesh, l2.Config{
+			Mach:          vlmMach,
+			Alpha:         aDeg * math.Pi / 180.0,
+			ComputeDerivs: false,
+		})
+		if err != nil || sol == nil {
+			continue
 		}
-		st.CL[i] = sol.CL
-		st.CDi[i] = cdiAdj
-		st.CDTotal[i] = cd0Total + cdWaveTotal + cdiAdj
-		if i == 2 {
-			st.CruiseCL = sol.CL
-			st.CruiseCDi = cdiAdj
-			st.OswaldE = eAircraft
-			st.CLAlpha = sol.Derivs.CLAlpha + empDCLa
-			st.CmAlpha = sol.Derivs.CmAlpha + empDCma
-			st.PanelDCp = sol.PanelDCp
-			st.SpanY = sol.SpanLoad.Y
-			st.SpanCl = sol.SpanLoad.Cl
-			st.ElapsedMs = float64(sol.Diag.ElapsedNs) / 1e6
+		cl := finiteOrZero(sol.CL)
+		cdi := finiteOrZero(sol.CDiTrefftz)
+		st.CL[i] = cl
+		st.CDi[i] = cdi
+		st.CDTotal[i] = cd0 + cdw + cdi
+		if i == 1 {
+			st.Cm0 = finiteOrZero(sol.Cm)
 		}
 	}
 	return st
-}
-
-// computeEmpennageLongitudinalDerivs evaluates the horizontal-projection CL_alpha and
-// Cm_alpha contributions of secondary lifting surfaces (hstab, vtail, canard) using
-// Helmbold finite-wing lift-curve slope and Roskam tail efficiency / downwash factors.
-func computeEmpennageLongitudinalDerivs(m *model.AircraftModel, sRef, cMAC, cgShiftX float64) (dCLa, dCma float64) {
-	if m == nil || len(m.Geometry.Wings) < 2 || sRef <= 0.1 || cMAC <= 0.1 {
-		return 0, 0
-	}
-	cgX := m.Ref.MRCCAD.X + cgShiftX
-	for idx := 1; idx < len(m.Geometry.Wings); idx++ {
-		w := m.Geometry.Wings[idx]
-		if len(w.Sections) < 2 {
-			continue
-		}
-		role := strings.ToLower(strings.TrimSpace(w.Role))
-		if role != "hstab" && role != "vtail" && role != "canard" {
-			continue
-		}
-		s0 := w.Sections[0]
-		sLast := w.Sections[len(w.Sections)-1]
-		cRoot := math.Max(s0.Chord, 0.1)
-		cTip := math.Max(sLast.Chord, 0.05)
-		halfSpan := math.Abs(sLast.SpanY - s0.SpanY)
-		if halfSpan <= 0.05 {
-			continue
-		}
-		dihedral := s0.Dihedral
-		if dihedral == 0 {
-			dihedral = sLast.Dihedral
-		}
-		cosD := math.Cos(dihedral)
-		cos2D := cosD * cosD
-		if cos2D < 0.05 {
-			continue
-		}
-		sweep := s0.SweepRad
-		if sweep == 0 {
-			sweep = sLast.SweepRad
-		}
-		mult := 1.0
-		if w.Symmetric {
-			mult = 2.0
-		}
-		area := mult * 0.5 * (cRoot + cTip) * halfSpan
-		effArea := area * cos2D
-		fullSpan := mult * halfSpan
-		ar := (fullSpan * fullSpan) / math.Max(area, 0.1)
-		tanSw := math.Tan(sweep)
-		clAlphaSurf := (2.0 * math.Pi * ar) / (2.0 + math.Sqrt(4.0+ar*ar*(1.0+tanSw*tanSw)))
-
-		xAC := w.OriginCAD.X + 0.25*cRoot + 0.45*halfSpan*tanSw
-		arm := xAC - cgX
-		if math.Abs(arm) < 0.05 {
-			continue
-		}
-		// Aft tail sees dynamic pressure loss + wing downwash (~0.85 * 0.56); forward canard sees clean/upwash flow.
-		effFactor := 0.48
-		if arm < 0 || role == "canard" {
-			effFactor = 0.95
-		}
-		surfCLa := effFactor * (effArea / sRef) * clAlphaSurf
-		dCLa += surfCLa
-		dCma -= surfCLa * (arm / cMAC)
-	}
-	return dCLa, dCma
 }
 
 func cycleFromPropulsionSpecs(specs []model.PropulsionSpec) (prop.CycleConfig, bool, bool) {

@@ -108,6 +108,8 @@ func neutralToggleButton(gtx layout.Context, th *theme.Theme, clk *widget.Clicka
 // and hairline-divided aerodynamic performance properties.
 type AeroDeckPanel struct {
 	ctrl         *app.Controller
+	slAlt        widget.Float
+	slVel        widget.Float
 	slMach       widget.Float
 	machClicks   [4]widget.Clickable
 	catCondClick widget.Clickable
@@ -128,13 +130,15 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		p.inited = true
 	}
 	a := p.ctrl.LiveAero
-	components.SetSliderNorm(&p.slMach, a.Mach, 0.15, 2.20)
+	components.SetSliderNorm(&p.slAlt, a.AltM, 0.0, 25000.0)
+	components.SetSliderNorm(&p.slVel, a.VelocityMS, 5.0, 1500.0)
+	components.SetSliderNorm(&p.slMach, a.Mach, 0.02, 5.00)
 
-	presets := [4]float64{0.25, 0.85, 1.20, 1.80}
-	presetLabels := [4]string{"0.25", "0.85", "1.20", "1.80"}
+	presets := [4]float64{0.06, 0.25, 0.85, 1.60}
+	presetLabels := [4]string{"0.06", "0.25", "0.85", "1.60"}
 	activePreset := -1
 	for i, m := range presets {
-		if math.Abs(a.Mach-m) < 0.04 {
+		if math.Abs(a.Mach-m) < 0.02 {
 			activePreset = i
 			break
 		}
@@ -148,20 +152,22 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	if a.VortexBreakdown {
 		vortexStatus = "BREAKDOWN"
 	}
-	sm := 0.0
-	if a.CLAlpha > 0.2 {
-		sm = -a.CmAlpha / a.CLAlpha * 100.0
-	}
 
 	perfProps := [][2]string{
+		{"Ref Area (SRef)", fmt.Sprintf("%.3f m2", a.SRefM2)},
+		{"Reynolds (Re)", fmt.Sprintf("%.2e", a.Reynolds)},
+		{"Neutral Point (X_NP)", fmt.Sprintf("%.3f m", a.XNP)},
+		{"Static Margin", fmt.Sprintf("%.1f%% MAC", a.StaticMarginPct)},
+		{"Cm0 (alpha=0)", fmt.Sprintf("%+.4f", a.Cm0)},
+		{"Cn_beta", fmt.Sprintf("%+.4f /rad", a.CnBeta)},
+		{"Cl_beta", fmt.Sprintf("%+.4f /rad", a.ClBeta)},
 		{"Cruise CL", fmt.Sprintf("%.3f", a.CruiseCL)},
 		{"(L/D) Max", fmt.Sprintf("%.1f", a.LDMax)},
 		{"CD0 Parasite", fmt.Sprintf("%.4f", a.CD0Total)},
 		{"CD Wave", fmt.Sprintf("%.4f", a.CDWave)},
-		{"Buffet Status", buffetStatus},
-		{"Static Margin", fmt.Sprintf("%.1f%% MAC", sm)},
 		{"Oswald e", fmt.Sprintf("%.3f", a.OswaldE)},
 		{"Drag Div Mdd", fmt.Sprintf("%.3f", a.Mdd)},
+		{"Buffet Status", buffetStatus},
 		{"Polhamus Vortex Lift", fmt.Sprintf("%.3f", a.PolhamusCLVort)},
 		{"Vortex Status", vortexStatus},
 	}
@@ -174,9 +180,23 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	})
 	if p.condOpen {
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			dims, ch := components.PropRowSlider(gtx, th, "Altitude", fmt.Sprintf("%.0f m", a.AltM), false, &p.slAlt)
+			if ch {
+				p.ctrl.SetAeroAltM(components.SliderValue(&p.slAlt, 0.0, 25000.0))
+			}
+			return dims
+		})
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			dims, ch := components.PropRowSlider(gtx, th, "Airspeed (TAS)", fmt.Sprintf("%.1f m/s", a.VelocityMS), true, &p.slVel)
+			if ch {
+				p.ctrl.SetAeroVelocityMS(components.SliderValue(&p.slVel, 5.0, 1500.0))
+			}
+			return dims
+		})
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 			dims, ch := components.PropRowSlider(gtx, th, "Mach Number", fmt.Sprintf("M %.2f", a.Mach), false, &p.slMach)
 			if ch {
-				p.ctrl.SetAeroMach(components.SliderValue(&p.slMach, 0.15, 2.20))
+				p.ctrl.SetAeroMach(components.SliderValue(&p.slMach, 0.02, 5.00))
 			}
 			return dims
 		})
@@ -284,9 +304,13 @@ func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 						Y:    ys,
 					})
 				}
+				reDisp := a.Reynolds
+				if reDisp <= 0 {
+					reDisp = 1e6
+				}
 				return charts.LayoutInteractive(gtx, th, &p.chartStates[3], plot.PlotSpec{
 					Kind:   plot.KindLine,
-					Title:  fmt.Sprintf("Airfoil Polar Lab (Re=3e6, M=%.2f | Best: %s)", lab.Mach, lab.Curves[lab.BestLDIndex].AirfoilName),
+					Title:  fmt.Sprintf("Airfoil Polar Lab (Re=%.2e, M=%.2f | Best: %s)", reDisp, lab.Mach, lab.Curves[lab.BestLDIndex].AirfoilName),
 					XAxis:  plot.AxisSpec{Label: "Alpha", Unit: "deg"},
 					YAxis:  plot.AxisSpec{Label: "Section Cl"},
 					Series: series,

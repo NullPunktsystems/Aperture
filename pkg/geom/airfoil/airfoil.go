@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"strconv"
 	"strings"
 
@@ -89,6 +90,20 @@ func FromSpec(spec model.AirfoilSpec, nPerSide int) (*Section, error) {
 			t = 0.06
 		}
 		return Diamond(t, 0.5, nPerSide)
+	case "selig":
+		ref := strings.TrimSpace(spec.FileRef)
+		if ref == "" {
+			return nil, errors.New("airfoil: selig airfoil requires FileRef path or inline .dat content")
+		}
+		if strings.Contains(ref, "\n") {
+			return ParseSelig(strings.NewReader(ref))
+		}
+		f, err := os.Open(ref)
+		if err != nil {
+			return nil, fmt.Errorf("airfoil: open selig .dat %q: %w", ref, err)
+		}
+		defer f.Close()
+		return ParseSelig(f)
 	default:
 		return nil, fmt.Errorf("airfoil: unsupported type %q", spec.Type)
 	}

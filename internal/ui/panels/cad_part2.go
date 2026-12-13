@@ -9,6 +9,7 @@ import (
 	"gioui.org/unit"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
+	"github.com/NullPunktsystems/Aperture/pkg/geom/airfoil"
 	"github.com/NullPunktsystems/Aperture/pkg/livery"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/materials"
@@ -327,8 +328,10 @@ func (p *PropertyInspectorPanel) airfoilTabRows(gtx layout.Context, th *theme.Th
 		wIdx = sel - nFus - 1
 	}
 	activeCode := "2412"
+	activeSpec := model.AirfoilSpec{Type: "naca4", Code: "0012"}
 	if wIdx < len(m.Geometry.Wings) && len(m.Geometry.Wings[wIdx].Sections) > 0 {
-		if c := m.Geometry.Wings[wIdx].Sections[0].Airfoil.Code; c != "" {
+		activeSpec = m.Geometry.Wings[wIdx].Sections[0].Airfoil
+		if c := activeSpec.Code; c != "" {
 			activeCode = c
 		}
 	}
@@ -341,7 +344,7 @@ func (p *PropertyInspectorPanel) airfoilTabRows(gtx layout.Context, th *theme.Th
 				h := gtx.Dp(unit.Dp(120))
 				gtx.Constraints.Min.Y = h
 				gtx.Constraints.Max.Y = h
-				return drawAirfoilCanvas(gtx, th, p.afThickPct/100.0, p.afCamberPct/100.0)
+				return drawAirfoilSpecCanvas(gtx, th, activeSpec, p.afThickPct/100.0, p.afCamberPct/100.0)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -415,6 +418,66 @@ func (p *PropertyInspectorPanel) airfoilTabRows(gtx layout.Context, th *theme.Th
 			})
 		}),
 	}
+}
+
+func drawAirfoilSpecCanvas(gtx layout.Context, th *theme.Theme, spec model.AirfoilSpec, fallbackTC, fallbackCamber float64) layout.Dimensions {
+	sec, err := airfoil.FromSpec(spec, 49)
+	if err != nil || sec == nil || len(sec.Upper) < 2 || len(sec.Lower) < 2 {
+		return drawAirfoilCanvas(gtx, th, fallbackTC, fallbackCamber)
+	}
+	sz := gtx.Constraints.Max
+	if sz.X < 40 || sz.Y < 40 {
+		return layout.Dimensions{Size: sz}
+	}
+	r := image.Rect(0, 0, sz.X, sz.Y)
+	rr := clip.UniformRRect(r, gtx.Dp(unit.Dp(2)))
+	paint.FillShape(gtx.Ops, th.Pal.BgCanvas, rr.Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	area := rr.Push(gtx.Ops)
+	defer area.Pop()
+
+	padX := float32(14)
+	chordPx := float32(sz.X) - 2*padX
+	cy := float32(sz.Y) * 0.54
+	maxAbsY := 0.08
+	for _, pt := range sec.Upper {
+		if a := math.Abs(pt.Y); a > maxAbsY {
+			maxAbsY = a
+		}
+	}
+	for _, pt := range sec.Lower {
+		if a := math.Abs(pt.Y); a > maxAbsY {
+			maxAbsY = a
+		}
+	}
+	scaleY := chordPx * 0.9
+	if maxScaleY := float32(sz.Y) * 0.42 / float32(maxAbsY); scaleY > maxScaleY {
+		scaleY = maxScaleY
+	}
+
+	var ch clip.Path
+	ch.Begin(gtx.Ops)
+	ch.MoveTo(f32.Pt(padX, cy))
+	ch.LineTo(f32.Pt(padX+chordPx, cy))
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: ch.End(), Width: 1}.Op())
+
+	var prof clip.Path
+	prof.Begin(gtx.Ops)
+	for i, pt := range sec.Upper {
+		p := f32.Pt(padX+float32(pt.X)*chordPx, cy-float32(pt.Y)*scaleY)
+		if i == 0 {
+			prof.MoveTo(p)
+		} else {
+			prof.LineTo(p)
+		}
+	}
+	for i := len(sec.Lower) - 1; i >= 0; i-- {
+		pt := sec.Lower[i]
+		prof.LineTo(f32.Pt(padX+float32(pt.X)*chordPx, cy-float32(pt.Y)*scaleY))
+	}
+	prof.Close()
+	paint.FillShape(gtx.Ops, th.Pal.TextPrimary, clip.Stroke{Path: prof.End(), Width: 1.8}.Op())
+	return layout.Dimensions{Size: sz}
 }
 
 func drawAirfoilCanvas(gtx layout.Context, th *theme.Theme, tc, camber float64) layout.Dimensions {

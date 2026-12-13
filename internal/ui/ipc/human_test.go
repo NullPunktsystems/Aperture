@@ -331,21 +331,16 @@ func TestBlankStarterPhysicsAndGeometrySanity(t *testing.T) {
 		}
 	}
 
-	// Realistic starter trainer thrust/mass/T/W (not 99.88 kN / T/W = 5.52).
+	// Honest empty blank canvas: 0 wings, 0 fuselages, 0 mass items -> 0 kg mass (no phantom fallback).
 	massKg := ctrl.LiveHWMass.TotalMassKg
 	if massKg <= 0 {
 		massKg = ctrl.LiveMass.MassKg
 	}
-	if massKg < 500 || massKg > 4500 {
-		t.Errorf("blank starter mass = %.1f kg, want realistic trainer range [500, 4500]", massKg)
+	if massKg != 0 {
+		t.Errorf("blank starter mass = %.1f kg, want 0.0 kg on empty blank canvas", massKg)
 	}
-	thrustKN := ctrl.LiveProp.NetThrustKN
-	if thrustKN <= 0 || thrustKN > 25.0 {
-		t.Errorf("blank starter thrust = %.2f kN, want realistic starter range (0, 25]", thrustKN)
-	}
-	tw := (thrustKN * 1000.0) / (massKg * 9.80665)
-	if tw <= 0.1 || tw > 1.2 {
-		t.Errorf("blank starter T/W = %.2f (thrust=%.2f kN, mass=%.1f kg), want (0.1, 1.2]", tw, thrustKN, massKg)
+	if ctrl.LiveAero.SRefM2 != 0 {
+		t.Errorf("blank starter SRef = %.3f m2, want 0.0 on empty blank canvas", ctrl.LiveAero.SRefM2)
 	}
 }
 

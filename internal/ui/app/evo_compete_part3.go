@@ -131,11 +131,16 @@ func (c *Controller) AutoRepairDFM() error {
 	return nil
 }
 
-// EnsureAirfoilLab lazily runs pkg/aerocomp/airfoillab.CompareAirfoils at the current Mach.
+// EnsureAirfoilLab lazily runs pkg/aerocomp/airfoillab.CompareAirfoils at the current Mach and Reynolds number.
 func (c *Controller) EnsureAirfoilLab() *airfoillab.ComparisonResult {
 	c.mu.RLock()
-	mach := math.Min(math.Max(c.AeroMach, 0.15), 0.75)
-	if c.LiveCompete.AirfoilLab != nil && math.Abs(c.LiveCompete.AirfoilMach-mach) < 0.02 {
+	mach := math.Min(math.Max(c.AeroMach, 0.02), 0.75)
+	re := c.LiveAero.Reynolds
+	if re <= 0 {
+		re = 1e6
+	}
+	re = math.Max(5e4, math.Min(5e7, re))
+	if c.LiveCompete.AirfoilLab != nil && math.Abs(c.LiveCompete.AirfoilMach-mach) < 0.02 && math.Abs(c.LiveCompete.AirfoilRe-re) <= 0.1*re {
 		res := c.LiveCompete.AirfoilLab
 		c.mu.RUnlock()
 		return res
@@ -148,13 +153,14 @@ func (c *Controller) EnsureAirfoilLab() *airfoillab.ComparisonResult {
 		{Type: "sc2", Code: "SC(2)-0714"},
 	}
 	alphas := []float64{-2, 0, 2, 4, 6, 8, 10, 12}
-	res, err := airfoillab.CompareAirfoils(context.Background(), specs, []float64{3e6}, mach, alphas)
+	res, err := airfoillab.CompareAirfoils(context.Background(), specs, []float64{re}, mach, alphas)
 	if err != nil {
 		return nil
 	}
 	c.mu.Lock()
 	c.LiveCompete.AirfoilLab = res
 	c.LiveCompete.AirfoilMach = mach
+	c.LiveCompete.AirfoilRe = re
 	c.mu.Unlock()
 	return res
 }

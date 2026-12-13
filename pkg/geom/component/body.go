@@ -129,6 +129,21 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 		ringPts[i] = pts
 	}
 
+	if spec.RotationDeg.X != 0 || spec.RotationDeg.Y != 0 || spec.RotationDeg.Z != 0 {
+		pivot := spec.OriginCAD
+		if len(spec.Sections) >= 2 {
+			cx := 0.5 * (spec.Sections[0].StationX + spec.Sections[len(spec.Sections)-1].StationX)
+			cz := 0.5 * (spec.Sections[0].CenterZ + spec.Sections[len(spec.Sections)-1].CenterZ)
+			pivot = math3d.Vec3{X: spec.OriginCAD.X + cx, Y: spec.OriginCAD.Y, Z: spec.OriginCAD.Z + cz}
+		}
+		for i := range rings {
+			for j := range rings[i].Ring3D {
+				rings[i].Ring3D[j] = model.RotatePointAboutEulerDeg(rings[i].Ring3D[j], pivot, spec.RotationDeg)
+			}
+			ringPts[i] = rings[i].Ring3D
+		}
+	}
+
 	// Integrate volume (frustum formula) and wetted area across axial stations.
 	var vol, wet, maxA float64
 	for i := 0; i < len(rings); i++ {

@@ -5,6 +5,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/geom/airfoil"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -12,6 +13,8 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"image/color"
 	"math"
+	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -512,12 +515,14 @@ func (p *IDEPropertyGridPanel) layoutAirfoil(gtx layout.Context, th *theme.Theme
 		wIdx = sel - nFus - 1
 	}
 	activeCode := "0012"
+	activeSpec := model.AirfoilSpec{Type: "naca4", Code: "0012"}
 	if wIdx < len(m.Geometry.Wings) && len(m.Geometry.Wings[wIdx].Sections) > 0 {
 		af := m.Geometry.Wings[wIdx].Sections[0].Airfoil
+		activeSpec = af
 		if af.Code != "" {
 			activeCode = af.Code
 		}
-		syncKey := fmt.Sprintf("%d|%s|%s", wIdx, af.Type, af.Code)
+		syncKey := fmt.Sprintf("%d|%s|%s|%s", wIdx, af.Type, af.Code, af.FileRef)
 		if p.afSyncKey != syncKey {
 			p.afSyncKey = syncKey
 			p.afThickPct, p.afCamberPct = parseNACA4Params(af)
@@ -532,11 +537,44 @@ func (p *IDEPropertyGridPanel) layoutAirfoil(gtx layout.Context, th *theme.Theme
 				h := gtx.Dp(unit.Dp(108))
 				gtx.Constraints.Min.Y = h
 				gtx.Constraints.Max.Y = h
-				return drawAirfoilCanvas(gtx, th, p.afThickPct/100.0, p.afCamberPct/100.0)
+				return drawAirfoilSpecCanvas(gtx, th, activeSpec, p.afThickPct/100.0, p.afCamberPct/100.0)
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowText(gtx, th, "Active Profile", activeCode, false)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.CompactActionButton(gtx, th, p.click("af_import_dat"), "Import .dat (Selig)...", false, th.Pal.AccentPrimary, func() {
+					wingIdx := wIdx
+					go func() {
+						path, err := pickSeligDatFile()
+						if err != nil || path == "" {
+							return
+						}
+						sec, err := airfoil.FromSpec(model.AirfoilSpec{Type: "selig", FileRef: path}, 49)
+						if err != nil {
+							p.ctrl.LogConsole("AIRFOIL", "Selig .dat import failed: %v", err)
+							return
+						}
+						code := strings.TrimSpace(sec.ID)
+						if code == "" {
+							code = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+						}
+						p.editHelper.editWing(wingIdx, "Selig Airfoil", func(ws *model.WingSpec) {
+							for k := range ws.Sections {
+								ws.Sections[k].Airfoil = model.AirfoilSpec{
+									Type:     "selig",
+									Code:     code,
+									FileRef:  path,
+									ThickMax: sec.ThicknessRatio,
+								}
+							}
+						})
+						p.ctrl.LogConsole("AIRFOIL", "Imported Selig .dat %s (t/c=%.1f%%)", code, sec.ThicknessRatio*100.0)
+					}()
+				})
+			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			d, ch := components.PropRowSlider(gtx, th, "Thickness (t/c)", fmt.Sprintf("%.1f%%", p.afThickPct), true, &p.slAfThick)
@@ -590,4 +628,22 @@ func (p *IDEPropertyGridPanel) layoutAirfoil(gtx layout.Context, th *theme.Theme
 	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		return rows[i](gtx)
 	})
+}
+
+func pickSeligDatFile() (string, error) {
+	if bin, err := exec.LookPath("zenity"); err == nil {
+		out, err := exec.Command(bin, "--file-selection", "--title=Import Selig Airfoil (.dat)", "--file-filter=Airfoil files (*.dat)|*.dat").Output()
+		if err == nil {
+			return strings.TrimSpace(string(out)), nil
+		}
+		return "", err
+	}
+	if bin, err := exec.LookPath("kdialog"); err == nil {
+		out, err := exec.Command(bin, "--getopenfilename", ".", "*.dat|Airfoil files").Output()
+		if err == nil {
+			return strings.TrimSpace(string(out)), nil
+		}
+		return "", err
+	}
+	return "", fmt.Errorf("no native file dialog (zenity or kdialog) available")
 }

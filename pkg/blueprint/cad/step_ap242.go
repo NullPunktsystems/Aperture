@@ -195,6 +195,14 @@ func wingNURBSControlNet(w model.WingSpec) ([2][4]math3d.Vec3, bool) {
 			{X: st.x + st.c, Y: st.y, Z: st.z},
 		}
 	}
+	if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
+		pivotMM := w.OriginCAD.Scale(1000.0)
+		for i := range net {
+			for j := range net[i] {
+				net[i][j] = model.RotatePointAboutEulerDeg(net[i][j], pivotMM, w.RotationDeg)
+			}
+		}
+	}
 	return net, true
 }
 

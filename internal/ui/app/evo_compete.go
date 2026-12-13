@@ -168,6 +168,7 @@ type LiveEvoSnapshot struct {
 type LiveCompeteState struct {
 	AirfoilLab  *airfoillab.ComparisonResult
 	AirfoilMach float64
+	AirfoilRe   float64
 
 	FSI         *fsi.Result
 	ThermalZone []*thermal.ZoneResult

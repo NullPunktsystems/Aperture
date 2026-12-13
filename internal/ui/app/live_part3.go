@@ -212,8 +212,8 @@ func stateToTelemetry(st flight.State6DOF, u flight.ControlInput, coupled *fligh
 	mach := tas / math.Max(at.SpeedOfSound, 200.0)
 	vcas := atmo.CASFromTAS(tas, at)
 
-	nz := 1.0
-	massKg := 11200.0
+	nz := 0.0
+	massKg := 0.0
 	thrustN := 0.0
 	if coupled != nil {
 		massKg = coupled.Inertia.MassKg
@@ -227,8 +227,10 @@ func stateToTelemetry(st flight.State6DOF, u flight.ControlInput, coupled *fligh
 				Controls: u.Controls,
 			}
 			_ = coupled.AeroDB.Lookup(&q, &coeffs)
-			liftN := qbar * math.Max(coupled.Model.Ref.SRef, 5.0) * coeffs.CL
-			nz = liftN / math.Max(massKg*9.80665, 1.0)
+			liftN := qbar * math.Max(coupled.Model.Ref.SRef, 1e-6) * coeffs.CL
+			if massKg > 0 {
+				nz = liftN / (massKg * 9.80665)
+			}
 		}
 		if coupled.Prop != nil {
 			var ps prop.PropState
@@ -266,11 +268,11 @@ func computeLiveVn(m *model.AircraftModel, clAlpha float64) structures.VnEnvelop
 	for _, it := range m.MassItems {
 		massKg += it.MassKg
 	}
-	if massKg <= 10 {
-		massKg = 11200.0
+	if massKg <= 0 || m.Ref.SRef <= 1e-6 {
+		return structures.VnEnvelope{}
 	}
-	if clAlpha <= 0.5 {
-		clAlpha = 4.8
+	if clAlpha <= 0.1 {
+		clAlpha = 4.5
 	}
 	std := structures.StdFAR23Normal
 	vc, vd := 60.0, 82.0
@@ -285,8 +287,8 @@ func computeLiveVn(m *model.AircraftModel, clAlpha float64) structures.VnEnvelop
 	return structures.GenerateVnEnvelope(structures.VnInput{
 		Standard:   std,
 		MassKg:     massKg,
-		WingAreaM2: math.Max(m.Ref.SRef, 5.0),
-		MAC:        math.Max(m.Ref.CRef, 0.5),
+		WingAreaM2: math.Max(m.Ref.SRef, 1e-4),
+		MAC:        math.Max(m.Ref.CRef, 0.05),
 		AltGeomM:   0,
 		RhoKgM3:    1.225,
 		CLAlpha:    clAlpha,

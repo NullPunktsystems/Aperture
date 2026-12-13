@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
+	"github.com/NullPunktsystems/Aperture/pkg/atmo"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
 	"github.com/NullPunktsystems/Aperture/pkg/fcs"
 	"github.com/NullPunktsystems/Aperture/pkg/flight"
@@ -26,6 +27,16 @@ import (
 // LiveAeroState holds live L0 + L2 VLM + High-Speed aerodynamic results for the active aircraft.
 type LiveAeroState struct {
 	Mach            float64
+	AltM            float64
+	VelocityMS      float64
+	SRefM2          float64
+	MAC             float64
+	Reynolds        float64
+	XNP             float64
+	StaticMarginPct float64
+	Cm0             float64
+	CnBeta          float64
+	ClBeta          float64
 	AlphaDeg        []float64
 	CL              []float64
 	CDi             []float64
@@ -502,6 +513,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	c.mu.RLock()
 	refID := c.ActiveRefID
 	mach := c.AeroMach
+	aeroAltM := c.AeroAltM
 	pla := c.PropPLA
 	altM := c.PropAltM
 	band := c.RadarBand
@@ -546,7 +558,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	}
 
 	massSt := computeLiveMass(effM, hwSnap)
-	aeroRes := computeLiveAero(ctx, effM, mach, hwDeltas, aeroCGShiftX)
+	aeroRes := computeLiveAero(ctx, effM, mach, aeroAltM, hwDeltas, aeroCGShiftX)
 	propRes := computeLiveProp(effM, refID, hwSnap, mach, altM, pla)
 
 	adb, _ := flightbridge.BuildAeroDBForModel(effM)
@@ -593,9 +605,14 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 
 // SetAeroMach updates the interactive wind-tunnel Mach number and re-runs live aero + propulsion.
 func (c *Controller) SetAeroMach(mach float64) {
+	if math.IsNaN(mach) || math.IsInf(mach, 0) {
+		return
+	}
+	mach = math.Max(0.02, math.Min(5.0, mach))
 	m := c.Store.Snapshot()
 	c.mu.Lock()
 	c.AeroMach = mach
+	aeroAltM := c.AeroAltM
 	refID := c.ActiveRefID
 	pla := c.PropPLA
 	altM := c.PropAltM
@@ -616,7 +633,7 @@ func (c *Controller) SetAeroMach(mach float64) {
 	if usedBuiltUp {
 		aeroCGShiftX = 0
 	}
-	aeroRes := computeLiveAero(context.Background(), effM, mach, hwDeltas, aeroCGShiftX)
+	aeroRes := computeLiveAero(context.Background(), effM, mach, aeroAltM, hwDeltas, aeroCGShiftX)
 	propRes := computeLiveProp(effM, refID, hwSnap, mach, altM, pla)
 
 	c.mu.Lock()
@@ -627,6 +644,36 @@ func (c *Controller) SetAeroMach(mach float64) {
 
 	c.RebuildScene()
 	c.MarkDirty(DirtySceneAero | DirtyCharts | DirtyLayout)
+}
+
+// SetAeroAltM updates the active flight altitude (0..25000 m) and re-runs live aero + propulsion.
+func (c *Controller) SetAeroAltM(altM float64) {
+	if math.IsNaN(altM) || math.IsInf(altM, 0) {
+		return
+	}
+	altM = math.Max(0.0, math.Min(25000.0, altM))
+	c.mu.Lock()
+	c.AeroAltM = altM
+	c.PropAltM = altM
+	mach := c.AeroMach
+	c.mu.Unlock()
+	c.SetAeroMach(mach)
+}
+
+// SetAeroVelocityMS updates the active true airspeed (m/s), converts to Mach at active ISA altitude,
+// and re-runs live aero + propulsion.
+func (c *Controller) SetAeroVelocityMS(velMS float64) {
+	if math.IsNaN(velMS) || math.IsInf(velMS, 0) || velMS <= 0 {
+		return
+	}
+	c.mu.RLock()
+	altM := c.AeroAltM
+	c.mu.RUnlock()
+	aSound := atmo.DefaultISA().Sample(altM).SpeedOfSound
+	if aSound < 1.0 {
+		aSound = 340.294
+	}
+	c.SetAeroMach(velMS / aSound)
 }
 
 // SetPropCondition updates throttle (PLA) and altitude (m) and re-runs live pkg/prop cycle.

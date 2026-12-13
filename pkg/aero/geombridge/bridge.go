@@ -46,6 +46,7 @@ type AircraftAeroReport struct {
 	Polhamus                     *highspeed.PolhamusResult
 	FieldMesh                    *aero.AeroFieldMesh
 	SpanLoad                     aero.SpanLoad
+	VLMMesh                      *aero.VLMMesh
 }
 
 // BuildEvaluatedGeometry evaluates all wings and fuselages of an AircraftModel.
@@ -74,8 +75,21 @@ func BuildEvaluatedGeometry(m *model.AircraftModel) ([]*component.EvaluatedWing,
 
 // BuildL0Config translates evaluated aircraft geometry into a Level-0 drag buildup config.
 func BuildL0Config(m *model.AircraftModel, wings []*component.EvaluatedWing, fuses []*component.EvaluatedFuselage) l0.Config {
+	sRef := m.Ref.SRef
+	if sRef <= 0 {
+		for _, ew := range wings {
+			if ew.Spec.Role == "main_wing" || ew.Spec.Role == "wing" {
+				sRef += ew.Metrics.PlanformArea
+			}
+		}
+		if sRef <= 0 {
+			for _, ew := range wings {
+				sRef += ew.Metrics.PlanformArea
+			}
+		}
+	}
 	cfg := l0.Config{
-		SRef:             m.Ref.SRef,
+		SRef:             sRef,
 		AspectRatio:      6.0,
 		ExposedAreaRatio: 0.88,
 		AirfoilClMax2D:   1.5,
@@ -107,7 +121,7 @@ func BuildL0Config(m *model.AircraftModel, wings []*component.EvaluatedWing, fus
 			Name:          ew.Spec.ID,
 			Kind:          kind,
 			WetArea:       ew.Metrics.WetArea,
-			CharLength:    math.Max(0.2, ew.Metrics.MAC),
+			CharLength:    math.Max(0.05, ew.Metrics.MAC),
 			ThickRatio:    tc,
 			MaxThickXC:    0.30,
 			SweepMaxThick: surfSweep,
@@ -141,7 +155,7 @@ func BuildL0Config(m *model.AircraftModel, wings []*component.EvaluatedWing, fus
 			Name:          name,
 			Kind:          l0.CompFuselage,
 			WetArea:       wetArea,
-			CharLength:    math.Max(0.5, ef.Length),
+			CharLength:    math.Max(0.05, ef.Length),
 			FinenessRatio: fineness,
 			InterferenceQ: interferenceQ,
 		})
@@ -351,6 +365,9 @@ func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow Flow
 	}
 	st := atmo.DefaultISA().Sample(flow.AltitudeM)
 	l0Cfg := BuildL0Config(m, wings, fuses)
+	if len(wings) == 0 || l0Cfg.SRef <= 1e-6 {
+		return &AircraftAeroReport{}, nil
+	}
 	l0Res := l0.Compute(l0Cfg, flow.Mach, st)
 
 	// Build & solve L2 VLM on all lifting surfaces (main wing, hstab, vstab/vtail) with controls
@@ -475,6 +492,7 @@ func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow Flow
 		Polhamus:  polPtr,
 		FieldMesh: fieldMesh,
 		SpanLoad:  l2Sol.SpanLoad,
+		VLMMesh:   aeroVLM,
 	}, nil
 }
 

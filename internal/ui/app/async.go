@@ -694,6 +694,7 @@ func (c *Controller) refreshHardwareCoupling(cur *model.AircraftModel) {
 		hwSnap = c.LiveHardware.Clone()
 	}
 	mach := c.AeroMach
+	aeroAltM := c.AeroAltM
 	refID := c.ActiveRefID
 	band := c.RadarBand
 	ramName := c.RadarRAMName
@@ -718,7 +719,7 @@ func (c *Controller) refreshHardwareCoupling(cur *model.AircraftModel) {
 		cgShiftX = massRep.CG.X - baseCGX
 	}
 	deltas := hardware.ComputeCoupledDeltas(cur, hwSnap, mach)
-	aeroRes := computeLiveAero(context.Background(), cur, mach, deltas, cgShiftX)
+	aeroRes := computeLiveAero(context.Background(), cur, mach, aeroAltM, deltas, cgShiftX)
 	radarRes := computeLiveRadar(context.Background(), cur, refID, band, ramName, deltas.DeltaRCSdB)
 
 	c.mu.Lock()

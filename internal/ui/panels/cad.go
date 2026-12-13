@@ -571,7 +571,7 @@ type PropertyInspectorPanel struct {
 	btnAddSec   widget.Clickable
 
 	// Airfoil tab
-	afPresetClicks [7]widget.Clickable
+	afPresetClicks []widget.Clickable
 	slAfThick      widget.Float
 	slAfCamber     widget.Float
 	afThickPct     float64
@@ -611,13 +611,20 @@ var airfoilPresets = []struct {
 	{"NACA 0012", model.AirfoilSpec{Type: "naca4", Code: "0012"}, 12, 0},
 	{"NACA 2412", model.AirfoilSpec{Type: "naca4", Code: "2412"}, 12, 2},
 	{"NACA 4412", model.AirfoilSpec{Type: "naca4", Code: "4412"}, 12, 4},
+	{"NACA 23012", model.AirfoilSpec{Type: "naca5", Code: "23012"}, 12, 1.8},
+	{"NACA 23112 (Reflex)", model.AirfoilSpec{Type: "naca5", Code: "23112"}, 12, 1.8},
+	{"NACA 24112 (Reflex)", model.AirfoilSpec{Type: "naca5", Code: "24112"}, 12, 2.0},
 	{"NACA 64A004", model.AirfoilSpec{Type: "naca6", Code: "64A004"}, 4, 0},
 	{"SC(2)-0714", model.AirfoilSpec{Type: "sc2", Code: "SC(2)-0714"}, 14, 2.5},
+	{"CST 12%", model.AirfoilSpec{Type: "cst", Code: "CST-12", UpperCST: []float64{0.18, 0.22, 0.16}, LowerCST: []float64{-0.18, -0.14, -0.10}}, 12, 1.2},
 	{"Biconvex 4%", model.AirfoilSpec{Type: "biconvex", Code: "04"}, 4, 0},
 	{"Diamond 4%", model.AirfoilSpec{Type: "diamond", Code: "04"}, 4, 0},
 }
 
 func (p *PropertyInspectorPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	if len(p.afPresetClicks) < len(airfoilPresets) {
+		p.afPresetClicks = make([]widget.Clickable, len(airfoilPresets))
+	}
 	if p.afThickPct == 0 {
 		p.afThickPct = 8.0
 	}
