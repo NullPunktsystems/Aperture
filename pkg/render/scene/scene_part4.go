@@ -76,6 +76,7 @@ const (
 	ctrlRudder
 	ctrlElevator
 	ctrlCanard
+	ctrlElevon
 )
 
 type wingControlSurfaceSpec struct {
@@ -128,61 +129,165 @@ func resolveSurfaceDeflectionDeg(kind controlSurfaceKind, defl ControlDeflection
 		// Twin V-tail ruddervators: Pitch UP lifts both TE (+Z => -ElevatorDeg);
 		// Yaw RIGHT deflects BOTH port & starboard TE RIGHT (+Y => +sign*RudderDeg).
 		return clampDeflectionDeg(sign*defl.RudderDeg - defl.ElevatorDeg)
+	case ctrlElevon:
+		// Elevons mix symmetric pitch (-ElevatorDeg) and differential roll (-sign*AileronDeg).
+		return clampDeflectionDeg(-defl.ElevatorDeg - sign*defl.AileronDeg)
 	default:
 		return 0
 	}
 }
 
-func (cl wingControlLayout) surfaceSpecs() []wingControlSurfaceSpec {
-	if cl.isMainWing {
-		return []wingControlSurfaceSpec{
-			{
-				kind: ctrlFlap, sStart: 0.16, sEnd: 0.54, isLE: false, uHinge: 0.72,
-				hingeFracs: []float64{0.22, 0.35, 0.48},
-			},
-			{
-				kind: ctrlAileron, sStart: 0.56, sEnd: 0.91, isLE: false, uHinge: 0.72,
-				hingeFracs: []float64{0.63, 0.76, 0.86},
-			},
-			{
-				kind: ctrlSlat, sStart: 0.18, sEnd: 0.88, isLE: true, uHinge: 0.14,
-				hingeFracs: []float64{0.28, 0.52, 0.76},
-			},
-		}
+func controlMatchesWing(c model.ControlSurfaceSpec, w model.WingSpec) bool {
+	pid := strings.TrimSpace(c.ParentID)
+	if pid == "" {
+		return false
 	}
-	if cl.isVStab {
-		return []wingControlSurfaceSpec{
-			{
-				kind: ctrlRudder, sStart: 0.12, sEnd: 0.90, isLE: false, uHinge: 0.70,
-				hingeFracs: []float64{0.26, 0.51, 0.76},
-			},
-		}
+	if w.ID != "" && strings.EqualFold(pid, strings.TrimSpace(w.ID)) {
+		return true
 	}
-	if cl.isVTail {
-		return []wingControlSurfaceSpec{
-			{
-				kind: ctrlRuddervator, sStart: 0.12, sEnd: 0.90, isLE: false, uHinge: 0.70,
-				hingeFracs: []float64{0.26, 0.51, 0.76},
-			},
-		}
+	if w.ID == "" && w.Name != "" && strings.EqualFold(pid, strings.TrimSpace(w.Name)) {
+		return true
 	}
-	if cl.isCanard {
-		return []wingControlSurfaceSpec{
-			{
-				kind: ctrlCanard, sStart: 0.14, sEnd: 0.88, isLE: false, uHinge: 0.70,
-				hingeFracs: []float64{0.28, 0.51, 0.74},
-			},
-		}
+	if w.ID == "" && w.Role != "" && strings.EqualFold(pid, strings.TrimSpace(w.Role)) {
+		return true
 	}
-	if cl.isHTail {
-		return []wingControlSurfaceSpec{
-			{
-				kind: ctrlElevator, sStart: 0.14, sEnd: 0.88, isLE: false, uHinge: 0.70,
-				hingeFracs: []float64{0.28, 0.51, 0.74},
-			},
+	return false
+}
+
+func controlSpecKind(c model.ControlSurfaceSpec, w model.WingSpec) (controlSurfaceKind, bool, bool) {
+	t := strings.ToLower(strings.TrimSpace(c.Type))
+	role := strings.ToLower(strings.TrimSpace(w.Role))
+	switch t {
+	case "flap", "flaperon":
+		return ctrlFlap, false, true
+	case "aileron":
+		return ctrlAileron, false, true
+	case "slat", "lef", "leading_edge_flap":
+		return ctrlSlat, true, true
+	case "elevon":
+		return ctrlElevon, false, true
+	case "ruddervator":
+		return ctrlRuddervator, false, true
+	case "canard":
+		return ctrlCanard, false, true
+	case "elevator":
+		if role == "canard" {
+			return ctrlCanard, false, true
 		}
+		if role == "vtail" {
+			return ctrlRuddervator, false, true
+		}
+		return ctrlElevator, false, true
+	case "rudder":
+		if role == "vtail" {
+			return ctrlRuddervator, false, true
+		}
+		return ctrlRudder, false, true
 	}
-	return nil
+	switch c.Slot {
+	case model.SlotFlap:
+		return ctrlFlap, false, true
+	case model.SlotAileron:
+		return ctrlAileron, false, true
+	case model.SlotSlat:
+		return ctrlSlat, true, true
+	case model.SlotLeftElevon, model.SlotRightElevon:
+		return ctrlElevon, false, true
+	case model.SlotCanard:
+		return ctrlCanard, false, true
+	case model.SlotElevator:
+		if role == "vtail" {
+			return ctrlRuddervator, false, true
+		}
+		return ctrlElevator, false, true
+	case model.SlotRudder:
+		if role == "vtail" {
+			return ctrlRuddervator, false, true
+		}
+		return ctrlRudder, false, true
+	}
+	return ctrlFlap, false, false
+}
+
+// wingControlSurfaceSpecsFromModel maps ONLY real user/model ControlSurfaceSpec
+// entries attached to wing w into physical 3D control-surface specs. Wings with
+// no configured Geometry.Controls return nil (zero hardcoded decorative lines).
+func wingControlSurfaceSpecsFromModel(w model.WingSpec, controls []model.ControlSurfaceSpec) []wingControlSurfaceSpec {
+	if len(controls) == 0 {
+		return nil
+	}
+	specs := make([]wingControlSurfaceSpec, 0, len(controls))
+	for _, c := range controls {
+		if !controlMatchesWing(c, w) {
+			continue
+		}
+		kind, isLE, ok := controlSpecKind(c, w)
+		if !ok {
+			continue
+		}
+		s0 := c.EtaIn
+		s1 := c.EtaOut
+		if math.IsNaN(s0) || math.IsInf(s0, 0) {
+			s0 = 0.15
+		}
+		if math.IsNaN(s1) || math.IsInf(s1, 0) {
+			s1 = 0.85
+		}
+		if s1 < s0 {
+			s0, s1 = s1, s0
+		}
+		s0 = math.Max(0.01, math.Min(0.96, s0))
+		s1 = math.Max(s0+0.02, math.Min(0.995, s1))
+
+		uHinge := 0.5 * (c.HingeFracIn + c.HingeFracOut)
+		if math.IsNaN(uHinge) || math.IsInf(uHinge, 0) || uHinge <= 0.01 || uHinge >= 0.99 {
+			if c.HingeFracIn > 0.01 && c.HingeFracIn < 0.99 {
+				uHinge = c.HingeFracIn
+			} else if isLE {
+				uHinge = 0.15
+			} else {
+				uHinge = 0.72
+			}
+		}
+		if isLE {
+			uHinge = math.Max(0.08, math.Min(0.38, uHinge))
+		} else {
+			uHinge = math.Max(0.35, math.Min(0.93, uHinge))
+		}
+
+		// Deduplicate overlapping identical span/edge entries (e.g. V-tail ruddervator
+		// pitch+yaw dual-slot entries or L/R elevon pair sharing the same wing span).
+		dup := false
+		for i := range specs {
+			if specs[i].isLE == isLE && math.Abs(specs[i].sStart-s0) < 0.015 && math.Abs(specs[i].sEnd-s1) < 0.015 {
+				if (specs[i].kind == ctrlElevator && kind == ctrlRudder) || (specs[i].kind == ctrlRudder && kind == ctrlElevator) {
+					specs[i].kind = ctrlRuddervator
+				}
+				dup = true
+				break
+			}
+		}
+		if dup {
+			continue
+		}
+
+		span := s1 - s0
+		var hinges []float64
+		if span >= 0.34 {
+			hinges = []float64{s0 + 0.16*span, s0 + 0.50*span, s0 + 0.84*span}
+		} else {
+			hinges = []float64{s0 + 0.25*span, s0 + 0.75*span}
+		}
+		specs = append(specs, wingControlSurfaceSpec{
+			kind:       kind,
+			sStart:     s0,
+			sEnd:       s1,
+			isLE:       isLE,
+			uHinge:     uHinge,
+			hingeFracs: hinges,
+		})
+	}
+	return specs
 }
 
 type wingSectionAnchor struct {
@@ -712,11 +817,11 @@ func appendActuatorBlisterFairing(
 }
 
 func appendWing(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32) {
-	appendWingWithControls(mb, w, compID, panelID, ControlDeflections{FlapDeg: 3.0, SlatDeg: 1.5})
+	appendWingWithControls(mb, w, nil, compID, panelID, ControlDeflections{})
 }
 
-func appendWingWithControls(mb *MeshBuffer, w model.WingSpec, compID uint32, panelID *uint32, defl ControlDeflections) {
-	appendWingWithControlsCore(mb, w, compID, panelID, defl, nil)
+func appendWingWithControls(mb *MeshBuffer, w model.WingSpec, controls []model.ControlSurfaceSpec, compID uint32, panelID *uint32, defl ControlDeflections) {
+	appendWingWithControlsCore(mb, w, controls, compID, panelID, defl, nil)
 }
 
 type controlSurfaceEmitFn func(

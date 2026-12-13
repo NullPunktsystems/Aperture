@@ -193,13 +193,9 @@ type ControlDeflections struct {
 
 // BuildAircraftPreviewMesh constructs a clean, watertight 3D CAD preview mesh
 // directly from a pkg/model.AircraftModel (fuselage lofts + multi-section wings
-// with physically separated 3D control surfaces in parked hydraulic droop)
-// so the Native UI, MCP render_viewport, and V&V tests work immediately.
+// with physically separated 3D control surfaces ONLY for configured Geometry.Controls).
 func BuildAircraftPreviewMesh(m *model.AircraftModel) *MeshBuffer {
-	return BuildAircraftPreviewMeshWithControls(m, ControlDeflections{
-		FlapDeg: 3.0,
-		SlatDeg: 1.5,
-	})
+	return BuildAircraftPreviewMeshWithControls(m, ControlDeflections{})
 }
 
 func estimatePreviewMeshTriangles(m *model.AircraftModel) int {
@@ -294,7 +290,7 @@ func BuildAircraftPreviewMeshWithSkip(m *model.AircraftModel, defl ControlDeflec
 				radialPivot := math3d.Vec3{X: w.OriginCAD.X, Y: 0, Z: 0}
 				for k := 0; k < w.RadialCount; k++ {
 					startTri := mb.TriangleCount()
-					appendWingWithControls(mb, wSingle, compID, &panelID, defl)
+					appendWingWithControls(mb, wSingle, m.Geometry.Controls, compID, &panelID, defl)
 					if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
 						rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), w.OriginCAD, w.RotationDeg, false)
 					}
@@ -305,7 +301,7 @@ func BuildAircraftPreviewMeshWithSkip(m *model.AircraftModel, defl ControlDeflec
 				}
 			} else {
 				startTri := mb.TriangleCount()
-				appendWingWithControls(mb, w, compID, &panelID, defl)
+				appendWingWithControls(mb, w, m.Geometry.Controls, compID, &panelID, defl)
 				if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
 					rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), w.OriginCAD, w.RotationDeg, w.Symmetric)
 				}
@@ -683,13 +679,117 @@ func EvaluateFuselageSectionPoint(s model.FuselageSection, theta float64) (float
 	return applySectionTransformYZ(s, rx*signPow(ct, inv), rz*signPow(st, inv))
 }
 
+// smoothResampleClosedContourYZ resamples a closed 2D (Y, Z) polygon onto a
+// dense smooth curve using corner-preserving Catmull-Rom tangents (splitting to
+// linear segments wherever the exterior turn angle exceeds 45 deg so sharp
+// chines/squares remain crisp while 16v/32v/64v smooth loops loft without
+// flat-band facet streaks).
+func smoothResampleClosedContourYZ(pts [][2]float64, nSeg int) [][2]float64 {
+	clean := normalizeClosedContourYZ(pts)
+	n := len(clean)
+	if n < 3 {
+		return clean
+	}
+	if nSeg < 3 {
+		nSeg = n
+	}
+	if nSeg <= n {
+		tbl := newContourArcTable(clean, true)
+		out := make([][2]float64, nSeg)
+		for k := 0; k < nSeg; k++ {
+			y, z := tbl.sample(float64(k) / float64(nSeg))
+			out[k] = [2]float64{y, z}
+		}
+		return out
+	}
+
+	const sharpCos = 0.7071067811865476 // cos(45 deg)
+	edgeLen := make([]float64, n)
+	dirX := make([]float64, n)
+	dirY := make([]float64, n)
+	for i := 0; i < n; i++ {
+		p0 := clean[i]
+		p1 := clean[(i+1)%n]
+		dx, dy := p1[0]-p0[0], p1[1]-p0[1]
+		l := math.Hypot(dx, dy)
+		edgeLen[i] = l
+		if l > 1e-12 {
+			dirX[i] = dx / l
+			dirY[i] = dy / l
+		}
+	}
+
+	sharp := make([]bool, n)
+	tx := make([]float64, n)
+	ty := make([]float64, n)
+	for i := 0; i < n; i++ {
+		prev := (i + n - 1) % n
+		dot := dirX[prev]*dirX[i] + dirY[prev]*dirY[i]
+		if dot < sharpCos || edgeLen[prev] <= 1e-12 || edgeLen[i] <= 1e-12 {
+			sharp[i] = true
+			continue
+		}
+		// Centripetal-weighted smooth unit tangent at vertex i.
+		pPrev := clean[prev]
+		pNext := clean[(i+1)%n]
+		vx := pNext[0] - pPrev[0]
+		vy := pNext[1] - pPrev[1]
+		vl := math.Hypot(vx, vy)
+		if vl > 1e-12 {
+			tx[i] = vx / vl
+			ty[i] = vy / vl
+		} else {
+			sharp[i] = true
+		}
+	}
+
+	subPerEdge := max(4, (256+n-1)/n)
+	dense := make([][2]float64, 0, n*subPerEdge)
+	for i := 0; i < n; i++ {
+		p0 := clean[i]
+		j := (i + 1) % n
+		p1 := clean[j]
+		l := edgeLen[i]
+		if l <= 1e-12 {
+			continue
+		}
+		m0x, m0y := p1[0]-p0[0], p1[1]-p0[1]
+		m1x, m1y := m0x, m0y
+		if !sharp[i] {
+			m0x, m0y = tx[i]*l, ty[i]*l
+		}
+		if !sharp[j] {
+			m1x, m1y = tx[j]*l, ty[j]*l
+		}
+		for s := 0; s < subPerEdge; s++ {
+			t := float64(s) / float64(subPerEdge)
+			t2 := t * t
+			t3 := t2 * t
+			h00 := 2*t3 - 3*t2 + 1
+			h10 := t3 - 2*t2 + t
+			h01 := -2*t3 + 3*t2
+			h11 := t3 - t2
+			y := h00*p0[0] + h10*m0x + h01*p1[0] + h11*m1x
+			z := h00*p0[1] + h10*m0y + h01*p1[1] + h11*m1y
+			dense = append(dense, [2]float64{y, z})
+		}
+	}
+
+	tbl := newContourArcTable(dense, true)
+	out := make([][2]float64, nSeg)
+	for k := 0; k < nSeg; k++ {
+		y, z := tbl.sample(float64(k) / float64(nSeg))
+		out[k] = [2]float64{y, z}
+	}
+	return out
+}
+
 func evalClosedSectionYZ(s model.FuselageSection, nSeg int, arcLenParam bool) [][2]float64 {
 	out := make([][2]float64, nSeg)
 	if len(s.ContourYZ) >= 3 {
-		tbl := newContourArcTable(s.ContourYZ, true)
-		for k := 0; k < nSeg; k++ {
-			y, z := tbl.sample(float64(k) / float64(nSeg))
-			y, z = applySectionTransformYZ(s, y, z)
+		pts := smoothResampleClosedContourYZ(s.ContourYZ, nSeg)
+		for k := 0; k < nSeg && k < len(pts); k++ {
+			y, z := applySectionTransformYZ(s, pts[k][0], pts[k][1])
 			out[k] = [2]float64{y, z}
 		}
 		return out

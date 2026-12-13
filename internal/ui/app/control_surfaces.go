@@ -1,0 +1,267 @@
+package app
+
+import (
+	"fmt"
+	"math"
+	"strings"
+
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+)
+
+func defaultControlSurfaceSpec(w model.WingSpec, surfType string, id string) model.ControlSurfaceSpec {
+	t := strings.ToLower(strings.TrimSpace(surfType))
+	deg := math.Pi / 180.0
+	spec := model.ControlSurfaceSpec{
+		ID:           id,
+		ParentID:     w.ID,
+		Type:         t,
+		Slot:         model.SlotFlap,
+		EtaIn:        0.12,
+		EtaOut:       0.52,
+		HingeFracIn:  0.72,
+		HingeFracOut: 0.72,
+		MinDeflRad:   -25.0 * deg,
+		MaxDeflRad:   25.0 * deg,
+		Symmetric:    w.Symmetric,
+		AntiSym:      false,
+	}
+	switch t {
+	case "flap":
+		spec.Slot = model.SlotFlap
+		spec.EtaIn, spec.EtaOut = 0.12, 0.52
+		spec.HingeFracIn, spec.HingeFracOut = 0.72, 0.72
+		spec.MinDeflRad, spec.MaxDeflRad = 0, 35.0*deg
+	case "aileron":
+		spec.Slot = model.SlotAileron
+		spec.EtaIn, spec.EtaOut = 0.56, 0.92
+		spec.HingeFracIn, spec.HingeFracOut = 0.74, 0.74
+		spec.AntiSym = true
+	case "elevator":
+		spec.Slot = model.SlotElevator
+		spec.EtaIn, spec.EtaOut = 0.08, 0.92
+		spec.HingeFracIn, spec.HingeFracOut = 0.68, 0.68
+	case "rudder":
+		spec.Slot = model.SlotRudder
+		spec.EtaIn, spec.EtaOut = 0.08, 0.92
+		spec.HingeFracIn, spec.HingeFracOut = 0.66, 0.66
+		spec.MinDeflRad, spec.MaxDeflRad = -30.0*deg, 30.0*deg
+	case "elevon":
+		spec.Slot = model.SlotElevator
+		spec.EtaIn, spec.EtaOut = 0.14, 0.88
+		spec.HingeFracIn, spec.HingeFracOut = 0.72, 0.72
+	case "slat":
+		spec.Slot = model.SlotFlap
+		spec.EtaIn, spec.EtaOut = 0.12, 0.88
+		spec.HingeFracIn, spec.HingeFracOut = 0.16, 0.16
+		spec.MinDeflRad, spec.MaxDeflRad = 0, 20.0*deg
+	default:
+		spec.Type = "flap"
+	}
+	return spec
+}
+
+func normalizeControlSurfaceSpec(cs *model.ControlSurfaceSpec) {
+	if cs == nil {
+		return
+	}
+	if cs.EtaIn < 0.02 {
+		cs.EtaIn = 0.02
+	}
+	if cs.EtaIn > 0.92 {
+		cs.EtaIn = 0.92
+	}
+	if cs.EtaOut < cs.EtaIn+0.04 {
+		cs.EtaOut = cs.EtaIn + 0.04
+	}
+	if cs.EtaOut > 0.98 {
+		cs.EtaOut = 0.98
+		if cs.EtaIn > cs.EtaOut-0.04 {
+			cs.EtaIn = cs.EtaOut - 0.04
+		}
+	}
+	t := strings.ToLower(strings.TrimSpace(cs.Type))
+	if t == "slat" {
+		if cs.HingeFracIn < 0.08 {
+			cs.HingeFracIn = 0.08
+		}
+		if cs.HingeFracIn > 0.32 {
+			cs.HingeFracIn = 0.32
+		}
+		cs.HingeFracOut = cs.HingeFracIn
+	} else {
+		if cs.HingeFracIn < 0.50 {
+			cs.HingeFracIn = 0.50
+		}
+		if cs.HingeFracIn > 0.90 {
+			cs.HingeFracIn = 0.90
+		}
+		cs.HingeFracOut = cs.HingeFracIn
+	}
+	switch t {
+	case "aileron":
+		cs.Slot = model.SlotAileron
+		cs.AntiSym = true
+	case "elevator", "elevon":
+		cs.Slot = model.SlotElevator
+		cs.AntiSym = false
+	case "rudder":
+		cs.Slot = model.SlotRudder
+		cs.AntiSym = false
+	case "flap", "slat":
+		cs.Slot = model.SlotFlap
+		cs.AntiSym = false
+	}
+}
+
+// AddWingControlSurface appends a real ControlSurfaceSpec bound to wing wIdx
+// with Undo/Redo support.
+func (c *Controller) AddWingControlSurface(wIdx int, surfType string) (string, bool) {
+	cur := c.Store.Snapshot()
+	if cur == nil || wIdx < 0 || wIdx >= len(cur.Geometry.Wings) {
+		return "", false
+	}
+	w := cur.Geometry.Wings[wIdx]
+	t := strings.ToLower(strings.TrimSpace(surfType))
+	if t == "" {
+		t = "flap"
+	}
+	baseID := fmt.Sprintf("%s-%s", w.ID, t)
+	newID := baseID
+	exists := func(id string) bool {
+		for _, cs := range cur.Geometry.Controls {
+			if cs.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+	for n := 2; exists(newID); n++ {
+		newID = fmt.Sprintf("%s-%d", baseID, n)
+	}
+	spec := defaultControlSurfaceSpec(w, t, newID)
+	normalizeControlSurfaceSpec(&spec)
+
+	cmd := &model.FuncCommand{
+		CmdID: "add-ctrl-" + newID,
+		Desc:  fmt.Sprintf("Add %s on %s", spec.Type, w.Name),
+		Paths: []string{"geometry.controls"},
+		DoFn: func(m *model.AircraftModel) error {
+			m.Geometry.Controls = append(m.Geometry.Controls, spec)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			for i := len(m.Geometry.Controls) - 1; i >= 0; i-- {
+				if m.Geometry.Controls[i].ID == spec.ID {
+					m.Geometry.Controls = append(m.Geometry.Controls[:i], m.Geometry.Controls[i+1:]...)
+					break
+				}
+			}
+			return nil
+		},
+	}
+	if err := c.CommitEditInteractive(cmd); err != nil {
+		return "", false
+	}
+	c.LogConsole("CAD", "Added %s (%d%%..%d%% span) on %s", spec.Type, int(math.Round(spec.EtaIn*100)), int(math.Round(spec.EtaOut*100)), w.Name)
+	return spec.ID, true
+}
+
+// UpdateControlSurface edits an existing ControlSurfaceSpec by ID with Undo/Redo.
+func (c *Controller) UpdateControlSurface(ctrlID, desc string, mut func(*model.ControlSurfaceSpec)) bool {
+	cur := c.Store.Snapshot()
+	if cur == nil || ctrlID == "" || mut == nil {
+		return false
+	}
+	idx := -1
+	for i, cs := range cur.Geometry.Controls {
+		if cs.ID == ctrlID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return false
+	}
+	oldSpec := cur.Geometry.Controls[idx]
+	newSpec := oldSpec
+	mut(&newSpec)
+	normalizeControlSurfaceSpec(&newSpec)
+	if newSpec == oldSpec {
+		return false
+	}
+	if desc == "" {
+		desc = fmt.Sprintf("Edit control surface %s", ctrlID)
+	}
+	cmd := &model.FuncCommand{
+		CmdID: "edit-ctrl-" + ctrlID,
+		Desc:  desc,
+		Paths: []string{"geometry.controls"},
+		DoFn: func(m *model.AircraftModel) error {
+			for i := range m.Geometry.Controls {
+				if m.Geometry.Controls[i].ID == ctrlID {
+					m.Geometry.Controls[i] = newSpec
+					break
+				}
+			}
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			for i := range m.Geometry.Controls {
+				if m.Geometry.Controls[i].ID == ctrlID {
+					m.Geometry.Controls[i] = oldSpec
+					break
+				}
+			}
+			return nil
+		},
+	}
+	return c.CommitEditInteractive(cmd) == nil
+}
+
+// RemoveControlSurface deletes a ControlSurfaceSpec by ID with Undo/Redo.
+func (c *Controller) RemoveControlSurface(ctrlID string) bool {
+	cur := c.Store.Snapshot()
+	if cur == nil || ctrlID == "" {
+		return false
+	}
+	idx := -1
+	for i, cs := range cur.Geometry.Controls {
+		if cs.ID == ctrlID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return false
+	}
+	removed := cur.Geometry.Controls[idx]
+	cmd := &model.FuncCommand{
+		CmdID: "rm-ctrl-" + ctrlID,
+		Desc:  fmt.Sprintf("Remove %s (%s)", removed.Type, removed.ID),
+		Paths: []string{"geometry.controls"},
+		DoFn: func(m *model.AircraftModel) error {
+			for i := range m.Geometry.Controls {
+				if m.Geometry.Controls[i].ID == ctrlID {
+					m.Geometry.Controls = append(m.Geometry.Controls[:i], m.Geometry.Controls[i+1:]...)
+					break
+				}
+			}
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			ins := idx
+			if ins > len(m.Geometry.Controls) {
+				ins = len(m.Geometry.Controls)
+			}
+			m.Geometry.Controls = append(m.Geometry.Controls, model.ControlSurfaceSpec{})
+			copy(m.Geometry.Controls[ins+1:], m.Geometry.Controls[ins:])
+			m.Geometry.Controls[ins] = removed
+			return nil
+		},
+	}
+	if err := c.CommitEditInteractive(cmd); err != nil {
+		return false
+	}
+	c.LogConsole("CAD", "Removed control surface %s (%s)", removed.Type, removed.ID)
+	return true
+}

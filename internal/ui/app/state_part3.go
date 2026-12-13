@@ -377,8 +377,7 @@ func (c *Controller) AddWingPrimitive(role, name string, span, cRoot, cTip, swee
 	}
 	if err := c.CommitEditInteractive(cmd); err == nil {
 		m := c.Store.Snapshot()
-		c.SelectedHardwareID = ""
-		c.SelectedComp = uint32(len(m.Geometry.Fuselages) + len(m.Geometry.Wings))
+		c.SetSelection(uint32(len(m.Geometry.Fuselages)+len(m.Geometry.Wings)), "", false)
 		c.ActiveWingStation = 0
 		c.RebuildScene()
 		c.LogConsole("CAD", "Added %s (%s)", newWing.Name, role)
@@ -520,8 +519,7 @@ func (c *Controller) commitNewFuselage(newFus model.FuselageSpec, cmdID string) 
 	}
 	if err := c.CommitEditInteractive(cmd); err == nil {
 		m := c.Store.Snapshot()
-		c.SelectedHardwareID = ""
-		c.SelectedComp = uint32(len(m.Geometry.Fuselages))
+		c.SetSelection(uint32(len(m.Geometry.Fuselages)), "", false)
 		c.ActiveStation = 0
 		c.RebuildScene()
 		c.LogConsole("CAD", "Added %s", newFus.Name)
@@ -585,8 +583,7 @@ func (c *Controller) AddCanopyPrimitive() {
 	}
 	if err := c.CommitEditInteractive(cmd); err == nil {
 		m := c.Store.Snapshot()
-		c.SelectedHardwareID = ""
-		c.SelectedComp = uint32(len(m.Geometry.Fuselages))
+		c.SetSelection(uint32(len(m.Geometry.Fuselages)), "", false)
 		c.ActiveStation = len(canopy.Sections) / 2
 		c.RebuildScene()
 		c.LogConsole("CAD", "Added %s (open half-shell)", canopy.Name)

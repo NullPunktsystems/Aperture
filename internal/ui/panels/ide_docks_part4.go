@@ -644,3 +644,206 @@ func ImportSeligDatFromPath(path string) (model.AirfoilSpec, error) {
 func pickSeligDatFile() (string, error) {
 	return filedialog.PickOpenFile("Import Selig Airfoil (.dat)", "Airfoil files (*.dat)", "*.dat")
 }
+
+var controlSurfaceTypes = []struct {
+	key   string
+	label string
+}{
+	{key: "flap", label: "Flap"},
+	{key: "aileron", label: "Aileron"},
+	{key: "elevator", label: "Elevator"},
+	{key: "rudder", label: "Rudder"},
+	{key: "elevon", label: "Elevon"},
+	{key: "slat", label: "Slat"},
+}
+
+func controlSurfaceTypeLabel(t string) string {
+	low := strings.ToLower(strings.TrimSpace(t))
+	for _, ct := range controlSurfaceTypes {
+		if ct.key == low {
+			return ct.label
+		}
+	}
+	if low == "" {
+		return "Flap"
+	}
+	return strings.ToUpper(low[:1]) + low[1:]
+}
+
+func (p *IDEPropertyGridPanel) wingControlSurfaceRows(th *theme.Theme, m *model.AircraftModel, wIdx int) []func(gtx layout.Context) layout.Dimensions {
+	if m == nil || wIdx < 0 || wIdx >= len(m.Geometry.Wings) {
+		return nil
+	}
+	w := m.Geometry.Wings[wIdx]
+	idTag := fmt.Sprintf("wing_%d_%s", wIdx, w.ID)
+	wi := wIdx
+
+	var wingCtrls []model.ControlSurfaceSpec
+	for _, cs := range m.Geometry.Controls {
+		if strings.EqualFold(cs.ParentID, w.ID) || (w.Name != "" && strings.EqualFold(cs.ParentID, w.Name)) {
+			wingCtrls = append(wingCtrls, cs)
+		}
+	}
+
+	var rows []func(gtx layout.Context) layout.Dimensions
+	rows = append(rows,
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							return components.CompactActionButton(gtx, th, p.click("add_cs_flap_"+idTag), "+ Flap", false, color.NRGBA{}, func() {
+								p.ctrl.AddWingControlSurface(wi, "flap")
+							})
+						})
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							return components.CompactActionButton(gtx, th, p.click("add_cs_ail_"+idTag), "+ Aileron", false, color.NRGBA{}, func() {
+								p.ctrl.AddWingControlSurface(wi, "aileron")
+							})
+						})
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							return components.CompactActionButton(gtx, th, p.click("add_cs_elevon_"+idTag), "+ Elevon", false, color.NRGBA{}, func() {
+								p.ctrl.AddWingControlSurface(wi, "elevon")
+							})
+						})
+					}),
+				)
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(2), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							return components.CompactActionButton(gtx, th, p.click("add_cs_elev_"+idTag), "+ Elevator", false, color.NRGBA{}, func() {
+								p.ctrl.AddWingControlSurface(wi, "elevator")
+							})
+						})
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							return components.CompactActionButton(gtx, th, p.click("add_cs_rud_"+idTag), "+ Rudder", false, color.NRGBA{}, func() {
+								p.ctrl.AddWingControlSurface(wi, "rudder")
+							})
+						})
+					}),
+				)
+			})
+		},
+	)
+
+	if len(wingCtrls) == 0 {
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Configured Controls", "None (clean wing)", true)
+		})
+		return rows
+	}
+
+	for ci, csSpec := range wingCtrls {
+		cs := csSpec
+		idx := ci
+		csTag := fmt.Sprintf("cs_%s_%d", cs.ID, idx)
+		tLow := strings.ToLower(strings.TrimSpace(cs.Type))
+		typeIdx := 0
+		for ti, ct := range controlSurfaceTypes {
+			if ct.key == tLow {
+				typeIdx = ti
+				break
+			}
+		}
+
+		rows = append(rows,
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return components.PropRowStepper(gtx, th, fmt.Sprintf("Control #%d", idx+1), controlSurfaceTypeLabel(cs.Type), idx%2 == 1,
+								p.click("cs_tprev_"+csTag), p.click("cs_tnext_"+csTag),
+								func() {
+									nextType := controlSurfaceTypes[(typeIdx+len(controlSurfaceTypes)-1)%len(controlSurfaceTypes)].key
+									p.ctrl.UpdateControlSurface(cs.ID, "Set control surface type", func(s *model.ControlSurfaceSpec) {
+										wasSlat := strings.EqualFold(s.Type, "slat")
+										s.Type = nextType
+										if nextType == "slat" && !wasSlat {
+											s.HingeFracIn, s.HingeFracOut = 0.16, 0.16
+										} else if nextType != "slat" && wasSlat {
+											s.HingeFracIn, s.HingeFracOut = 0.72, 0.72
+										}
+									})
+								},
+								func() {
+									nextType := controlSurfaceTypes[(typeIdx+1)%len(controlSurfaceTypes)].key
+									p.ctrl.UpdateControlSurface(cs.ID, "Set control surface type", func(s *model.ControlSurfaceSpec) {
+										wasSlat := strings.EqualFold(s.Type, "slat")
+										s.Type = nextType
+										if nextType == "slat" && !wasSlat {
+											s.HingeFracIn, s.HingeFracOut = 0.16, 0.16
+										} else if nextType != "slat" && wasSlat {
+											s.HingeFracIn, s.HingeFracOut = 0.72, 0.72
+										}
+									})
+								},
+							)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return components.CompactActionButton(gtx, th, p.click("cs_rm_"+csTag), "Remove", false, th.Pal.StatusCritical, func() {
+									p.ctrl.RemoveControlSurface(cs.ID)
+								})
+							})
+						}),
+					)
+				})
+			},
+			p.flyoutSliderRow(th, "cs_etain_"+csTag, "Span Start (%)", fmt.Sprintf("%.0f%%", cs.EtaIn*100.0), cs.EtaIn*100.0, 2.0, 92.0, func(v float64) {
+				p.ctrl.UpdateControlSurface(cs.ID, "Set control span start", func(s *model.ControlSurfaceSpec) {
+					s.EtaIn = v / 100.0
+				})
+			}),
+			p.flyoutSliderRow(th, "cs_etaout_"+csTag, "Span End (%)", fmt.Sprintf("%.0f%%", cs.EtaOut*100.0), cs.EtaOut*100.0, 8.0, 98.0, func(v float64) {
+				p.ctrl.UpdateControlSurface(cs.ID, "Set control span end", func(s *model.ControlSurfaceSpec) {
+					s.EtaOut = v / 100.0
+				})
+			}),
+		)
+
+		hinge := cs.HingeFracIn
+		if hinge <= 0 {
+			hinge = cs.HingeFracOut
+		}
+		if tLow == "slat" {
+			chordPct := hinge * 100.0
+			if chordPct < 8.0 || chordPct > 32.0 {
+				chordPct = 16.0
+			}
+			rows = append(rows, p.flyoutSliderRow(th, "cs_chord_"+csTag, "Chord (%)", fmt.Sprintf("%.0f%%", chordPct), chordPct, 8.0, 32.0, func(v float64) {
+				p.ctrl.UpdateControlSurface(cs.ID, "Set slat chord", func(s *model.ControlSurfaceSpec) {
+					s.HingeFracIn = v / 100.0
+					s.HingeFracOut = v / 100.0
+				})
+			}))
+		} else {
+			chordPct := (1.0 - hinge) * 100.0
+			if chordPct < 10.0 || chordPct > 50.0 {
+				chordPct = 28.0
+			}
+			rows = append(rows, p.flyoutSliderRow(th, "cs_chord_"+csTag, "Chord (%)", fmt.Sprintf("%.0f%%", chordPct), chordPct, 10.0, 50.0, func(v float64) {
+				p.ctrl.UpdateControlSurface(cs.ID, "Set control chord", func(s *model.ControlSurfaceSpec) {
+					hf := 1.0 - v/100.0
+					s.HingeFracIn = hf
+					s.HingeFracOut = hf
+				})
+			}))
+		}
+	}
+	return rows
+}

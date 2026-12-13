@@ -82,17 +82,22 @@ type LiveFlySession struct {
 	// Saved editor camera restored on StopLiveFlight.
 	savedCam      camera.State
 	hasSavedCam   bool
-	baseChaseDist float64
-	chaseYawLag   float64
-	chasePitchLag float64
-	dryMassKg     float64
-	baseCGCAD     math3d.Vec3
-	fuelKg        float64
-	maxFuelKg     float64
-	lastBuiltDefl map[string]float64
-	mixerModelID  string
-	lastSW1Val    float64
-	lastSW2Val    float64
+	baseChaseDist   float64
+	chaseYawLag     float64
+	chasePitchLag   float64
+	dryMassKg       float64
+	baseMassKg      float64
+	baseCGCAD       math3d.Vec3
+	baseFluidMassKg float64
+	baseFluidCG     [3]float64
+	hasBaseFluid    bool
+	initFuelKg      float64
+	fuelKg          float64
+	maxFuelKg       float64
+	lastBuiltDefl   map[string]float64
+	mixerModelID    string
+	lastSW1Val      float64
+	lastSW2Val      float64
 
 	// Persistent 6-DOF aircraft physics instance.
 	ac6  flight.Aircraft6DOF
@@ -318,13 +323,47 @@ func (c *Controller) initLiveFlightState(mode string, altM, tasMS, throttle, fla
 
 	ac6, aeroM, propM, fuelKg := c.buildLiveFlyPhysicsLocked(cur)
 
-	// Slight nose-up trim alpha in airborne flight so level flight holds altitude cleanly.
+	// Compute a steady level-flight trim point (alphaTrim, Cm0 decalage, and trim thrust/PLA)
+	// so neutral stick (de = 0) holds 1g unaccelerated level flight instead of nose-diving.
+	cruiseAltM := altM
+	cruiseTAS := tasMS
+	if mode != "airborne" || cruiseTAS <= 20.0 {
+		cruiseAltM = 1500.0
+		cruiseTAS = 185.0
+	}
+	atmoCruise := flight.StandardAtmo{}.Sample(cruiseAltM)
+	weightN := ac6.MassKg * 9.80665
+	// Ensure airborne spawn speed stays comfortably above stall speed for high wing-loading designs.
+	vMinSafe := math.Sqrt((2.0 * weightN) / math.Max(atmoCruise.Rho*aeroM.ref.SRef*0.65, 1.0))
+	if mode == "airborne" && vMinSafe > cruiseTAS {
+		cruiseTAS = clampF64App(vMinSafe, cruiseTAS, 320.0)
+		tasMS = cruiseTAS
+	}
+	qCruise := 0.5 * atmoCruise.Rho * cruiseTAS * cruiseTAS
+	qSCruise := math.Max(qCruise*aeroM.ref.SRef, 1.0)
+	cruiseAlpha := 0.03
+	for iter := 0; iter < 8; iter++ {
+		cl := aeroM.cl0 + aeroM.clAlpha*cruiseAlpha
+		cd := aeroM.cd0 + aeroM.kInd*cl*cl
+		clNeed := weightN/qSCruise - cd*math.Tan(cruiseAlpha)
+		cruiseAlpha = clampF64App((clNeed-aeroM.cl0)/math.Max(aeroM.clAlpha, 1.5), -0.05, 0.16)
+	}
+	// Horizontal-tail trim decalage so Cm(cruiseAlpha, de=0) == 0 identically.
+	aeroM.cm0 = -aeroM.cmAlpha * cruiseAlpha
+
 	alphaTrim := 0.0
-	if mode == "airborne" && tasMS > 20 {
-		atmo := flight.StandardAtmo{}.Sample(altM)
-		qbar := 0.5 * atmo.Rho * tasMS * tasMS
-		clNeed := (ac6.MassKg * 9.80665) / math.Max(qbar*aeroM.ref.SRef, 1.0)
-		alphaTrim = clampF64App((clNeed-aeroM.cl0)/math.Max(aeroM.clAlpha, 1.5), -0.05, 0.14)
+	initThrustN := 0.0
+	if mode == "airborne" && tasMS > 20.0 {
+		alphaTrim = cruiseAlpha
+		clTrim := aeroM.cl0 + aeroM.clAlpha*alphaTrim
+		cdTrim := aeroM.cd0 + aeroM.kInd*clTrim*clTrim
+		tNeed := (qSCruise * cdTrim) / math.Max(math.Cos(alphaTrim), 0.5)
+		machCruise := tasMS / math.Max(atmoCruise.SpeedOfSound, 1.0)
+		sigmaCruise := clampF64App(atmoCruise.Rho/1.225, 0.12, 1.15)
+		machFactor := 1.0 + 0.12*clampF64App(machCruise, 0, 1.6)
+		milThrustAtFlight := propM.maxMilThrustN * math.Pow(sigmaCruise, 0.7) * machFactor
+		throttle = clampF64App(tNeed/math.Max(milThrustAtFlight, 1.0), 0.02, 1.0)
+		initThrustN = tNeed
 	}
 
 	// Level attitude with pitch = alphaTrim so velocity is horizontal in NED.
@@ -348,8 +387,16 @@ func (c *Controller) initLiveFlightState(mode string, altM, tasMS, throttle, fla
 	c.LiveFly.ac6 = ac6
 	c.LiveFly.aero = aeroM
 	c.LiveFly.prop = propM
+	c.LiveFly.baseMassKg = ac6.MassKg
 	c.LiveFly.dryMassKg = math.Max(500.0, ac6.MassKg-fuelKg)
 	c.LiveFly.baseCGCAD = ac6.CGCAD
+	c.LiveFly.hasBaseFluid = false
+	if c.vehiclePlantSnap != nil {
+		c.LiveFly.baseFluidMassKg = c.vehiclePlantSnap.FluidMassKg
+		c.LiveFly.baseFluidCG = c.vehiclePlantSnap.FluidCG_M
+		c.LiveFly.hasBaseFluid = true
+	}
+	c.LiveFly.initFuelKg = fuelKg
 	c.LiveFly.fuelKg = fuelKg
 	c.LiveFly.maxFuelKg = math.Max(fuelKg, 100.0)
 	c.LiveFly.baseChaseDist = baseDist
@@ -370,7 +417,7 @@ func (c *Controller) initLiveFlightState(mode string, altM, tasMS, throttle, fla
 		OmegaBody: math3d.Vec3{},
 		Quat:      qInit,
 	}
-	c.updateLiveFlyTelemetryLocked(0, 0)
+	c.updateLiveFlyTelemetryLocked(initThrustN, 0)
 	c.Camera = c.chaseCameraLocked(c.Camera)
 	c.LiveFly.lastBuiltDefl = nil
 	axes := c.liveFlyAxes()
@@ -395,10 +442,24 @@ func (c *Controller) buildLiveFlyPhysicsLocked(cur *model.AircraftModel) (flight
 		ref.CRef = 3.45
 	}
 
-	// Coupled mass & inertia from LiveMass + LiveHWMass.
+	// Coupled mass & inertia from LiveMass + LiveHWMass + explicit Model.MassItems.
 	massKg := c.LiveMass.MassKg
 	if c.LiveHWMass.TotalMassKg > massKg {
 		massKg = c.LiveHWMass.TotalMassKg
+	}
+	if cur != nil && len(cur.MassItems) > 0 {
+		modelMass := 0.0
+		for _, mi := range cur.MassItems {
+			if mi.MassKg > 0 && !math.IsNaN(mi.MassKg) && !math.IsInf(mi.MassKg, 0) {
+				modelMass += mi.MassKg
+			}
+			if mi.FuelMassKg > 0 && !math.IsNaN(mi.FuelMassKg) && !math.IsInf(mi.FuelMassKg, 0) {
+				modelMass += mi.FuelMassKg
+			}
+		}
+		if modelMass > massKg {
+			massKg = modelMass
+		}
 	}
 	if massKg < 500.0 || math.IsNaN(massKg) || math.IsInf(massKg, 0) {
 		massKg = 9200.0
@@ -441,13 +502,19 @@ func (c *Controller) buildLiveFlyPhysicsLocked(cur *model.AircraftModel) (flight
 	if hwThrustN := c.LiveHWDeltas.TotalThrustSLkN * 1000.0; hwThrustN > maxThrustN {
 		maxThrustN = hwThrustN
 	}
-	// Ensure aircraft has enough thrust-to-weight to accelerate and take off cleanly.
+	// Ensure aircraft has enough thrust-to-weight to accelerate and take off cleanly
+	// without forcing lightweight airframes to carry fighter-class thrust.
 	minHealthyThrust := massKg * 9.80665 * 0.72
 	if maxThrustN < minHealthyThrust || math.IsNaN(maxThrustN) || math.IsInf(maxThrustN, 0) {
-		maxThrustN = math.Max(massKg*9.80665*0.95, 85000.0)
+		maxThrustN = math.Max(massKg*9.80665*0.95, 8000.0)
 	}
 
 	fuelKg := math.Max(c.LiveHWMass.FuelMassKg, massKg*0.24)
+
+	cmAlpha := -0.45
+	if sm := c.LiveAero.StaticMarginPct / 100.0; !math.IsNaN(sm) && !math.IsInf(sm, 0) && sm > 0.03 && sm < 0.35 {
+		cmAlpha = clampF64App(-sm*clAlpha, -0.85, -0.22)
+	}
 
 	aeroM := &liveFlyAeroModel{
 		ref:     ref,
@@ -455,6 +522,7 @@ func (c *Controller) buildLiveFlyPhysicsLocked(cur *model.AircraftModel) (flight
 		clAlpha: clAlpha,
 		cd0:     cd0,
 		kInd:    1.0 / (math.Pi * ar * oswaldE),
+		cmAlpha: cmAlpha,
 	}
 	propM := &liveFlyPropModel{
 		maxMilThrustN: maxThrustN,

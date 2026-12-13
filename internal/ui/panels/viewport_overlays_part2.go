@@ -25,32 +25,47 @@ func (p *ViewportPanel) selectedGizmoOrigin() (math3d.Vec3, bool) {
 	if p == nil || p.ctrl == nil {
 		return math3d.Vec3{}, false
 	}
+	sc := p.ctrl.Scene()
+	var meshBuf *scene.MeshBuffer
+	if sc != nil {
+		meshBuf = sc.Primary
+	}
+	cur := p.ctrl.ActiveModelSnapshot()
+	hw := p.ctrl.ActiveHardwareSnapshot()
 	if p.ctrl.HasMultiSelection() {
-		cur, hw := p.ctrl.ModelAndHardwareSnapshot()
-		var meshBuf *scene.MeshBuffer
-		if sc := p.ctrl.Scene(); sc != nil {
-			meshBuf = sc.Primary
-		}
 		if cen, ok := p.ctrl.SelectionCentroid(cur, hw, meshBuf); ok {
 			return cen, true
 		}
 	}
-	if p.ctrl.SelectedHardwareID != "" && p.ctrl.LiveHardware != nil {
-		if it := p.ctrl.LiveHardware.Find(p.ctrl.SelectedHardwareID); it != nil {
+	if p.ctrl.SelectedHardwareID != "" && hw != nil {
+		if it := hw.Find(p.ctrl.SelectedHardwareID); it != nil {
 			return it.PositionCAD, true
 		}
 	}
-	if p.ctrl.SelectedComp > 0 {
-		if cur := p.ctrl.Store.Snapshot(); cur != nil {
-			sel := int(p.ctrl.SelectedComp)
-			nFus := len(cur.Geometry.Fuselages)
-			if sel <= nFus {
-				f := cur.Geometry.Fuselages[sel-1]
-				return app.FuselageRotationPivot(f), true
+	if p.ctrl.SelectedComp > 0 && cur != nil {
+		sel := int(p.ctrl.SelectedComp)
+		nFus := len(cur.Geometry.Fuselages)
+		worldBasis := [3]math3d.Vec3{{X: 1}, {Y: 1}, {Z: 1}}
+		if sel <= nFus {
+			f := cur.Geometry.Fuselages[sel-1]
+			if p.ctrl.ShowLoopEditor && len(f.Sections) > 0 {
+				sIdx := clampInt(p.ctrl.ActiveStation, 0, len(f.Sections)-1)
+				return app.FuselageStationCenterWorld(f, sIdx), true
 			}
-			if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
-				return cur.Geometry.Wings[wIdx].OriginCAD, true
+			filterSideY := 0.0
+			if f.Symmetric && math.Abs(f.OriginCAD.Y) > 1e-4 {
+				filterSideY = f.OriginCAD.Y
 			}
+			if center, _, ok := app.ComponentOrientedBounds(meshBuf, p.ctrl.SelectedComp, worldBasis, filterSideY); ok {
+				return center, true
+			}
+			return app.FuselageRotationPivot(f), true
+		}
+		if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
+			if center, _, ok := app.ComponentOrientedBounds(meshBuf, p.ctrl.SelectedComp, worldBasis, 0); ok {
+				return center, true
+			}
+			return cur.Geometry.Wings[wIdx].OriginCAD, true
 		}
 	}
 	if info := p.ctrl.ResolvePartInspectInfo(); info.Valid && !info.IsHover {
@@ -77,28 +92,23 @@ func (p *ViewportPanel) resolveActiveGizmoGeometry(cam camera.State, physW, phys
 	sc := p.ctrl.Scene()
 	var origin math3d.Vec3
 	axisLen := clampF64(cam.Distance*0.13, 0.75, 2.6)
-	fromVisibleSceneGizmo := false
-	if sc != nil && sc.Gizmo != nil && sc.Gizmo.Visible {
-		origin = sc.Gizmo.Origin
-		if sc.Gizmo.Scale > 0 {
-			axisLen = sc.Gizmo.Scale
-		}
-		fromVisibleSceneGizmo = true
-	} else if pivot, ok := p.selectedGizmoOrigin(); ok {
+	fromLiveMesh := false
+	if sc != nil && sc.Gizmo != nil && sc.Gizmo.Scale > 0 {
+		axisLen = sc.Gizmo.Scale
+	}
+	if pivot, ok := p.selectedGizmoOrigin(); ok {
 		origin = pivot
+		fromLiveMesh = true
+	} else if sc != nil && sc.Gizmo != nil && sc.Gizmo.Visible {
+		origin = sc.Gizmo.Origin
 	} else if info := p.ctrl.ResolvePartInspectInfo(); info.Valid {
 		origin = info.Pivot
 	} else {
 		return activeGizmoGeometry{}
 	}
 
-	if !fromVisibleSceneGizmo && p.gizmoAxis >= 0 && p.gizmoMode == "move" {
+	if !fromLiveMesh && (sc == nil || sc.Gizmo == nil || !sc.Gizmo.Visible) && p.gizmoAxis >= 0 && p.gizmoMode == "move" {
 		origin = origin.Add(p.gizmoPreviewDelta)
-	}
-
-	oPt, ok := projectWorldToScreen(cam, origin, physW, physH)
-	if !ok {
-		return activeGizmoGeometry{}
 	}
 
 	mode := p.activeGizmoMode()
@@ -116,6 +126,24 @@ func (p *ViewportPanel) resolveActiveGizmoGeometry(cam camera.State, physW, phys
 				basis[i] = rotateVec3EulerDeg(basis[i], rot)
 			}
 		}
+	}
+
+	var scaleBoxCenter math3d.Vec3
+	var scaleHalf [3]float64
+	var okScaleBounds bool
+	if mode == "scale" {
+		scaleBoxCenter, scaleHalf, okScaleBounds = p.selectedPartBoundsForScale(basis)
+		if okScaleBounds {
+			origin = scaleBoxCenter
+		} else {
+			scaleBoxCenter = origin
+			scaleHalf = [3]float64{axisLen * 0.25, axisLen * 0.25, axisLen * 0.25}
+		}
+	}
+
+	oPt, ok := projectWorldToScreen(cam, origin, physW, physH)
+	if !ok {
+		return activeGizmoGeometry{}
 	}
 	g := activeGizmoGeometry{
 		valid:    true,
@@ -147,11 +175,8 @@ func (p *ViewportPanel) resolveActiveGizmoGeometry(cam camera.State, physW, phys
 	}
 
 	if g.isScale {
-		boxCenter, half, okBounds := p.selectedPartBoundsForScale()
-		if !okBounds {
-			boxCenter = origin
-			half = [3]float64{axisLen * 0.25, axisLen * 0.25, axisLen * 0.25}
-		}
+		boxCenter := scaleBoxCenter
+		half := scaleHalf
 		handleLen := clampF64(axisLen*0.58, 0.35, 1.35)
 		for k := 0; k < 6; k++ {
 			ax := k % 3
@@ -187,12 +212,24 @@ func (p *ViewportPanel) resolveActiveGizmoGeometry(cam camera.State, physW, phys
 	return g
 }
 
-func (p *ViewportPanel) selectedPartBoundsForScale() (math3d.Vec3, [3]float64, bool) {
+func (p *ViewportPanel) selectedPartBoundsForScale(basis [3]math3d.Vec3) (math3d.Vec3, [3]float64, bool) {
 	if p == nil || p.ctrl == nil {
 		return math3d.Vec3{}, [3]float64{}, false
 	}
-	if p.ctrl.SelectedHardwareID != "" && p.ctrl.LiveHardware != nil {
-		if it := p.ctrl.LiveHardware.Find(p.ctrl.SelectedHardwareID); it != nil {
+	sc := p.ctrl.Scene()
+	hw := p.ctrl.ActiveHardwareSnapshot()
+	if p.ctrl.SelectedHardwareID != "" && hw != nil {
+		if it := hw.Find(p.ctrl.SelectedHardwareID); it != nil {
+			if sc != nil && len(sc.HardwareParts) > 0 {
+				cid := p.ctrl.ResolveCompIDByHardwareID(it.ID)
+				filterSideY := 0.0
+				if it.Symmetric && math.Abs(it.PositionCAD.Y) > 1e-4 {
+					filterSideY = it.PositionCAD.Y
+				}
+				if center, half, ok := app.HardwareOrientedBounds(sc.HardwareParts, cid, it.ID, basis, filterSideY); ok {
+					return center, half, true
+				}
+			}
 			return it.PositionCAD, [3]float64{
 				math.Max(it.LengthM*0.5, 0.04),
 				math.Max(it.WidthM*0.5, 0.04),
@@ -200,12 +237,21 @@ func (p *ViewportPanel) selectedPartBoundsForScale() (math3d.Vec3, [3]float64, b
 			}, true
 		}
 	}
-	cur := p.ctrl.Store.Snapshot()
+	cur := p.ctrl.ActiveModelSnapshot()
 	if cur != nil && p.ctrl.SelectedComp > 0 {
 		sel := int(p.ctrl.SelectedComp)
 		nFus := len(cur.Geometry.Fuselages)
 		if sel <= nFus {
 			f := cur.Geometry.Fuselages[sel-1]
+			filterSideY := 0.0
+			if f.Symmetric && math.Abs(f.OriginCAD.Y) > 1e-4 {
+				filterSideY = f.OriginCAD.Y
+			}
+			if sc != nil && sc.Primary != nil {
+				if center, half, ok := app.ComponentOrientedBounds(sc.Primary, p.ctrl.SelectedComp, basis, filterSideY); ok {
+					return center, half, true
+				}
+			}
 			if len(f.Sections) > 0 {
 				minX, maxX := fuselageBoundsX(f)
 				minY, maxY := fuselageBoundsY(f)
@@ -214,6 +260,10 @@ func (p *ViewportPanel) selectedPartBoundsForScale() (math3d.Vec3, [3]float64, b
 					X: f.OriginCAD.X + 0.5*(minX+maxX),
 					Y: 0.5 * (minY + maxY),
 					Z: 0.5 * (minZ + maxZ),
+				}
+				if f.RotationDeg.X != 0 || f.RotationDeg.Y != 0 || f.RotationDeg.Z != 0 {
+					pivot := app.FuselageRotationPivot(f)
+					center = pivot.Add(rotateVec3EulerDeg(center.Sub(pivot), f.RotationDeg))
 				}
 				half := [3]float64{
 					math.Max(0.5*(maxX-minX), 0.05),
@@ -224,6 +274,11 @@ func (p *ViewportPanel) selectedPartBoundsForScale() (math3d.Vec3, [3]float64, b
 			}
 		} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
 			w := cur.Geometry.Wings[wIdx]
+			if sc != nil && sc.Primary != nil {
+				if center, half, ok := app.ComponentOrientedBounds(sc.Primary, p.ctrl.SelectedComp, basis, 0); ok {
+					return center, half, true
+				}
+			}
 			if len(w.Sections) > 0 {
 				maxChord := 0.2
 				maxSpan := 0.2
@@ -244,6 +299,9 @@ func (p *ViewportPanel) selectedPartBoundsForScale() (math3d.Vec3, [3]float64, b
 				if !w.Symmetric {
 					center.Y = w.OriginCAD.Y + maxSpan*0.5
 					halfY = maxSpan * 0.5
+				}
+				if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
+					center = w.OriginCAD.Add(rotateVec3EulerDeg(center.Sub(w.OriginCAD), w.RotationDeg))
 				}
 				return center, [3]float64{maxChord * 0.5, math.Max(halfY, 0.05), math.Max(maxChord*0.08, 0.05)}, true
 			}
@@ -750,7 +808,7 @@ func (p *ViewportPanel) selectedRotationDeg() math3d.Vec3 {
 			}
 		}
 	}
-	m := p.ctrl.Store.Snapshot()
+	m := p.ctrl.ActiveModelSnapshot()
 	if m == nil || p.ctrl.SelectedComp == 0 {
 		return math3d.Vec3{}
 	}

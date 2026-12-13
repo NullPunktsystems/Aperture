@@ -141,11 +141,30 @@ func (c *Controller) Redo() error {
 	return nil
 }
 
+// ActiveModelSnapshot returns the transient preview model during interactive
+// gizmo/CSE drags, falling back to the committed Store snapshot when idle.
+func (c *Controller) ActiveModelSnapshot() *model.AircraftModel {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	pm := c.previewModel
+	c.mu.RUnlock()
+	if pm != nil {
+		return pm
+	}
+	if c.Store != nil {
+		return c.Store.Snapshot()
+	}
+	return nil
+}
+
 // SetPreviewModel installs a transient cloned model for race-free interactive
 // gizmo/loop drag previews without mutating Store.Snapshot or touching Undo/Redo.
 func (c *Controller) SetPreviewModel(m *model.AircraftModel) {
 	c.mu.Lock()
 	c.previewModel = m
+	c.previewBaseScene = nil
 	c.mu.Unlock()
 	c.RebuildScene()
 	c.MarkDirty(DirtyLayout | DirtySceneGeom)
@@ -156,6 +175,7 @@ func (c *Controller) SetPreviewModel(m *model.AircraftModel) {
 func (c *Controller) SetPreviewHardware(hw *hardware.HardwareLayout) {
 	c.mu.Lock()
 	c.previewHardware = hw
+	c.previewBaseScene = nil
 	c.mu.Unlock()
 	c.RebuildScene()
 	c.MarkDirty(DirtyLayout | DirtySceneGeom)
@@ -294,10 +314,7 @@ func (c *Controller) RebuildScene() {
 			SpeedbrakeDeg: speedbrakeDeg,
 		}, skipComps)
 	} else {
-		meshBuf = scene.BuildAircraftPreviewMeshWithSkip(cur, scene.ControlDeflections{
-			FlapDeg: 3.0,
-			SlatDeg: 1.5,
-		}, skipComps)
+		meshBuf = scene.BuildAircraftPreviewMeshWithSkip(cur, scene.ControlDeflections{}, skipComps)
 	}
 
 	var overlay *scene.AeroOverlay
@@ -391,10 +408,9 @@ func (c *Controller) RebuildScene() {
 				if sIdx < 0 || sIdx >= len(f.Sections) {
 					sIdx = len(f.Sections) / 2
 				}
-				sec := f.Sections[sIdx]
 				gizmo = &scene.GizmoState{
 					Visible:    true,
-					Origin:     math3d.Vec3{X: f.OriginCAD.X + sec.StationX, Y: f.OriginCAD.Y, Z: f.OriginCAD.Z + sec.CenterZ},
+					Origin:     FuselageStationCenterWorld(f, sIdx),
 					ActiveAxis: activeGizmoAxis,
 					Mode:       gizmoMode,
 				}
@@ -402,9 +418,17 @@ func (c *Controller) RebuildScene() {
 				activeLoop = scene.BuildFuselageStationLoop(f, sIdx, 36)
 			}
 		} else if sel > 0 {
+			worldBasis := [3]math3d.Vec3{{X: 1}, {Y: 1}, {Z: 1}}
 			if int(sel) <= nFus {
 				f := cur.Geometry.Fuselages[sel-1]
 				origin := FuselageRotationPivot(f)
+				filterSideY := 0.0
+				if f.Symmetric && math.Abs(f.OriginCAD.Y) > 1e-4 {
+					filterSideY = f.OriginCAD.Y
+				}
+				if center, _, ok := ComponentOrientedBounds(meshBuf, sel, worldBasis, filterSideY); ok {
+					origin = center
+				}
 				gizmo = &scene.GizmoState{
 					Visible:    true,
 					Origin:     origin,
@@ -422,6 +446,9 @@ func (c *Controller) RebuildScene() {
 			} else if wIdx := int(sel) - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
 				w := cur.Geometry.Wings[wIdx]
 				origin := w.OriginCAD
+				if center, _, ok := ComponentOrientedBounds(meshBuf, sel, worldBasis, 0); ok {
+					origin = center
+				}
 				gizmo = &scene.GizmoState{
 					Visible:    true,
 					Origin:     origin,

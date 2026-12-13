@@ -53,6 +53,13 @@ func TestBuildArticulatedAircraftRigAndHingeDirections(t *testing.T) {
 					},
 				},
 			},
+			Controls: []model.ControlSurfaceSpec{
+				{ID: "flap", ParentID: "main_wing", Type: "flap", Slot: model.SlotFlap, EtaIn: 0.16, EtaOut: 0.54, HingeFracIn: 0.72, HingeFracOut: 0.72, Symmetric: true},
+				{ID: "aileron", ParentID: "main_wing", Type: "aileron", Slot: model.SlotAileron, EtaIn: 0.56, EtaOut: 0.91, HingeFracIn: 0.72, HingeFracOut: 0.72, Symmetric: true, AntiSym: true},
+				{ID: "slat", ParentID: "main_wing", Type: "slat", Slot: model.SlotSlat, EtaIn: 0.18, EtaOut: 0.88, HingeFracIn: 0.14, HingeFracOut: 0.14, Symmetric: true},
+				{ID: "elevator", ParentID: "hstab", Type: "elevator", Slot: model.SlotElevator, EtaIn: 0.14, EtaOut: 0.88, HingeFracIn: 0.70, HingeFracOut: 0.70, Symmetric: true},
+				{ID: "ruddervator", ParentID: "vtail", Type: "ruddervator", Slot: model.SlotRudder, EtaIn: 0.12, EtaOut: 0.90, HingeFracIn: 0.70, HingeFracOut: 0.70, Symmetric: true},
+			},
 		},
 	}
 

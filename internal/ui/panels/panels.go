@@ -132,12 +132,15 @@ type ViewportPanel struct {
 	hoverPickPendingPos f32.Point
 	hoverPickLastMove   time.Time
 
-	dragging          bool
-	panMode           bool
-	rightButtonDown   bool
-	pressOnEmpty      bool
-	dragMovedPx       float64
-	pressPos          f32.Point
+	dragging             bool
+	panMode              bool
+	rightButtonDown      bool
+	rightPanStarted      bool
+	pressOnEmpty         bool
+	dragMovedPx          float64
+	pressPos             f32.Point
+	stationNodeHoverKind string
+	stationNodeHoverIdx  int
 	marqueeActive     bool
 	marqueeStart      f32.Point
 	marqueeEnd        f32.Point

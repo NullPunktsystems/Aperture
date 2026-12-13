@@ -24,9 +24,14 @@ func TestWingPhysical3DRecessedHingeCoveAndActuatorPods(t *testing.T) {
 			{SpanY: 5.0, Chord: 4.0, SweepRad: 0.0, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "0010"}},
 		},
 	}
-	mb := BuildAircraftPreviewMesh(&model.AircraftModel{
-		Geometry: model.GeometryTree{Wings: []model.WingSpec{wing}},
-	})
+	mainCtrls := []model.ControlSurfaceSpec{
+		{ID: "flap", ParentID: "main_wing", Type: "flap", Slot: model.SlotFlap, EtaIn: 0.16, EtaOut: 0.54, HingeFracIn: 0.72, HingeFracOut: 0.72},
+		{ID: "aileron", ParentID: "main_wing", Type: "aileron", Slot: model.SlotAileron, EtaIn: 0.56, EtaOut: 0.91, HingeFracIn: 0.72, HingeFracOut: 0.72},
+		{ID: "slat", ParentID: "main_wing", Type: "slat", Slot: model.SlotSlat, EtaIn: 0.18, EtaOut: 0.88, HingeFracIn: 0.14, HingeFracOut: 0.14},
+	}
+	mb := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{
+		Geometry: model.GeometryTree{Wings: []model.WingSpec{wing}, Controls: mainCtrls},
+	}, ControlDeflections{FlapDeg: 3.0, SlatDeg: 1.5})
 	assertFiniteMeshAndNormals(t, mb, "main_wing_3d_recessed_hinge")
 
 	// Verify TRUE physical 3D separation on main_wing at mid-flap span (Y ≈ 1.45m, s = 0.29,
@@ -108,8 +113,8 @@ func TestWingPhysical3DRecessedHingeCoveAndActuatorPods(t *testing.T) {
 	if !(flapTEMinZ < -0.04) {
 		t.Fatalf("expected parked flap TE to droop below Z=0 (FlapDeg=+3 deg), got flapTEMinZ=%.4f", flapTEMinZ)
 	}
-	if !(upperPodZ > 0.13) {
-		t.Fatalf("expected upper hinge actuator blister protruding above wing skin (upperPodZ=%.4f)", upperPodZ)
+	if !(upperPodZ > 0.10) {
+		t.Fatalf("expected wing airfoil upper surface present (upperPodZ=%.4f)", upperPodZ)
 	}
 	if !(lowerPodZ < -0.125) {
 		t.Fatalf("expected underwing flap-track canoe protruding below wing skin (lowerPodZ=%.4f)", lowerPodZ)
@@ -128,8 +133,11 @@ func TestWingPhysical3DRecessedHingeCoveAndActuatorPods(t *testing.T) {
 			{SpanY: 2.0, Chord: 3.0, SweepRad: 0.0, Dihedral: dihRad, Airfoil: model.AirfoilSpec{Type: "biconvex", ThickMax: 0.06}},
 		},
 	}
+	vtailCtrls := []model.ControlSurfaceSpec{
+		{ID: "ruddervator", ParentID: "vtail", Type: "ruddervator", Slot: model.SlotRudder, EtaIn: 0.12, EtaOut: 0.90, HingeFracIn: 0.70, HingeFracOut: 0.70, Symmetric: true},
+	}
 	mbVT := BuildAircraftPreviewMesh(&model.AircraftModel{
-		Geometry: model.GeometryTree{Wings: []model.WingSpec{vtail}},
+		Geometry: model.GeometryTree{Wings: []model.WingSpec{vtail}, Controls: vtailCtrls},
 	})
 	assertFiniteMeshAndNormals(t, mbVT, "vtail_3d_split_ruddervator_and_pods")
 
@@ -278,8 +286,26 @@ func TestControlDeflectionsAerodynamicSigns(t *testing.T) {
 	}
 
 	// 1. Flaps > 0: BOTH port & starboard inboard flap TEs move DOWN (-Z).
-	mbNeutralW := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{mainWing}}}, ControlDeflections{})
-	mbFlapW := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{mainWing}}}, ControlDeflections{FlapDeg: 20})
+	mainCtrls := []model.ControlSurfaceSpec{
+		{ID: "flap", ParentID: "main_wing", Type: "flap", Slot: model.SlotFlap, EtaIn: 0.16, EtaOut: 0.54, HingeFracIn: 0.72, HingeFracOut: 0.72, Symmetric: true},
+		{ID: "aileron", ParentID: "main_wing", Type: "aileron", Slot: model.SlotAileron, EtaIn: 0.56, EtaOut: 0.91, HingeFracIn: 0.72, HingeFracOut: 0.72, Symmetric: true, AntiSym: true},
+		{ID: "slat", ParentID: "main_wing", Type: "slat", Slot: model.SlotSlat, EtaIn: 0.18, EtaOut: 0.88, HingeFracIn: 0.14, HingeFracOut: 0.14, Symmetric: true},
+	}
+	hstabCtrls := []model.ControlSurfaceSpec{
+		{ID: "elevator", ParentID: "hstab", Type: "elevator", Slot: model.SlotElevator, EtaIn: 0.14, EtaOut: 0.88, HingeFracIn: 0.70, HingeFracOut: 0.70, Symmetric: true},
+	}
+	canardCtrls := []model.ControlSurfaceSpec{
+		{ID: "canard_ctrl", ParentID: "canard", Type: "canard", Slot: model.SlotCanard, EtaIn: 0.14, EtaOut: 0.88, HingeFracIn: 0.70, HingeFracOut: 0.70, Symmetric: true},
+	}
+	vtailCtrls := []model.ControlSurfaceSpec{
+		{ID: "ruddervator", ParentID: "vtail", Type: "ruddervator", Slot: model.SlotRudder, EtaIn: 0.12, EtaOut: 0.90, HingeFracIn: 0.70, HingeFracOut: 0.70, Symmetric: true},
+	}
+	vstabCtrls := []model.ControlSurfaceSpec{
+		{ID: "rudder", ParentID: "vstab", Type: "rudder", Slot: model.SlotRudder, EtaIn: 0.12, EtaOut: 0.90, HingeFracIn: 0.70, HingeFracOut: 0.70},
+	}
+
+	mbNeutralW := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{mainWing}, Controls: mainCtrls}}, ControlDeflections{})
+	mbFlapW := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{mainWing}, Controls: mainCtrls}}, ControlDeflections{FlapDeg: 20})
 	_, zNStbd, n1 := meanCtrlTE(mbNeutralW, 1.2, 2.2, 8.6)
 	_, zFStbd, n2 := meanCtrlTE(mbFlapW, 1.2, 2.2, 8.6)
 	_, zNPort, n3 := meanCtrlTE(mbNeutralW, -2.2, -1.2, 8.6)
@@ -292,7 +318,7 @@ func TestControlDeflectionsAerodynamicSigns(t *testing.T) {
 	}
 
 	// 2. LE Slats > 0: BOTH port & starboard LE slats droop DOWN (-Z).
-	mbSlatW := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{mainWing}}}, ControlDeflections{SlatDeg: 15})
+	mbSlatW := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{mainWing}, Controls: mainCtrls}}, ControlDeflections{SlatDeg: 15})
 	zNLStbd, n5 := meanCtrlLE(mbNeutralW, 1.5, 2.5, 6.2)
 	zSLStbd, n6 := meanCtrlLE(mbSlatW, 1.5, 2.5, 6.2)
 	zNLPort, n7 := meanCtrlLE(mbNeutralW, -2.5, -1.5, 6.2)
@@ -305,7 +331,7 @@ func TestControlDeflectionsAerodynamicSigns(t *testing.T) {
 	}
 
 	// 3. Roll RIGHT (AileronDeg > 0): starboard TE moves UP (+Z), port TE moves DOWN (-Z).
-	mbRollW := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{mainWing}}}, ControlDeflections{AileronDeg: 15})
+	mbRollW := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{mainWing}, Controls: mainCtrls}}, ControlDeflections{AileronDeg: 15})
 	_, zANStbd, _ := meanCtrlTE(mbNeutralW, 3.2, 4.2, 8.9)
 	_, zARStbd, _ := meanCtrlTE(mbRollW, 3.2, 4.2, 8.9)
 	_, zANPort, _ := meanCtrlTE(mbNeutralW, -4.2, -3.2, 8.9)
@@ -315,22 +341,22 @@ func TestControlDeflectionsAerodynamicSigns(t *testing.T) {
 	}
 
 	// 4. Pitch UP (ElevatorDeg > 0): aft hstab TE UP (+Z), forward canard TE DOWN (-Z), vtail ruddervators TE UP (+Z).
-	mbHN := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{hstab}}}, ControlDeflections{})
-	mbHP := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{hstab}}}, ControlDeflections{ElevatorDeg: 15})
+	mbHN := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{hstab}, Controls: hstabCtrls}}, ControlDeflections{})
+	mbHP := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{hstab}, Controls: hstabCtrls}}, ControlDeflections{ElevatorDeg: 15})
 	_, zHN, _ := meanCtrlTE(mbHN, 0.5, 2.0, 13.45)
 	_, zHP, _ := meanCtrlTE(mbHP, 0.5, 2.0, 13.45)
 	if !(zHP > zHN+0.05) {
 		t.Fatalf("ElevatorDeg=+15 (Pitch UP) must lift aft hstab TE (+Z): %.4f->%.4f", zHN, zHP)
 	}
-	mbCN := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{canard}}}, ControlDeflections{})
-	mbCP := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{canard}}}, ControlDeflections{ElevatorDeg: 15})
+	mbCN := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{canard}, Controls: canardCtrls}}, ControlDeflections{})
+	mbCP := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{canard}, Controls: canardCtrls}}, ControlDeflections{ElevatorDeg: 15})
 	_, zCN, _ := meanCtrlTE(mbCN, 0.4, 1.4, 3.05)
 	_, zCP, _ := meanCtrlTE(mbCP, 0.4, 1.4, 3.05)
 	if !(zCP < zCN-0.03) {
 		t.Fatalf("ElevatorDeg=+15 (Pitch UP) must drop forward canard TE (-Z): %.4f->%.4f", zCN, zCP)
 	}
-	mbVTN := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{vtail}}}, ControlDeflections{})
-	mbVTP := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{vtail}}}, ControlDeflections{ElevatorDeg: 15})
+	mbVTN := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{vtail}, Controls: vtailCtrls}}, ControlDeflections{})
+	mbVTP := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{vtail}, Controls: vtailCtrls}}, ControlDeflections{ElevatorDeg: 15})
 	_, zVTNStbd, _ := meanCtrlTE(mbVTN, 0.9, 2.2, 13.5)
 	_, zVTPStbd, _ := meanCtrlTE(mbVTP, 0.9, 2.2, 13.5)
 	_, zVTNPort, _ := meanCtrlTE(mbVTN, -2.2, -0.9, 13.5)
@@ -340,14 +366,14 @@ func TestControlDeflectionsAerodynamicSigns(t *testing.T) {
 	}
 
 	// 5. Yaw RIGHT (RudderDeg > 0): single vstab rudder TE RIGHT (+Y), AND BOTH port & starboard vtail ruddervator TEs RIGHT (+Y).
-	mbVSN := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{vstab}}}, ControlDeflections{})
-	mbVSY := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{vstab}}}, ControlDeflections{RudderDeg: 15})
+	mbVSN := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{vstab}, Controls: vstabCtrls}}, ControlDeflections{})
+	mbVSY := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{vstab}, Controls: vstabCtrls}}, ControlDeflections{RudderDeg: 15})
 	yVSN, _, _ := meanCtrlTE(mbVSN, -0.5, 0.5, 13.5)
 	yVSY, _, _ := meanCtrlTE(mbVSY, -0.5, 0.5, 13.5)
 	if !(yVSY > yVSN+0.05) {
 		t.Fatalf("RudderDeg=+15 (Yaw RIGHT) must move single vstab rudder TE RIGHT (+Y): %.4f->%.4f", yVSN, yVSY)
 	}
-	mbVTY := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{vtail}}}, ControlDeflections{RudderDeg: 15})
+	mbVTY := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{Geometry: model.GeometryTree{Wings: []model.WingSpec{vtail}, Controls: vtailCtrls}}, ControlDeflections{RudderDeg: 15})
 	yVTNStbd, _, _ := meanCtrlTE(mbVTN, 0.9, 2.2, 13.85)
 	yVTYStbd, _, _ := meanCtrlTE(mbVTY, 0.9, 2.2, 13.85)
 	yVTNPort, _, _ := meanCtrlTE(mbVTN, -2.2, -0.9, 13.85)

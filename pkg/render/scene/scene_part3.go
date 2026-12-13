@@ -434,8 +434,13 @@ func appendOpenThroughTubeShrouds(
 		return
 	}
 
-	clampThick := func(s model.FuselageSection, minT float64) float64 {
-		t := math.Max(f.ShellThicknessM, minT)
+	clampThick := func(s model.FuselageSection, defT float64) float64 {
+		t := defT
+		if f.ShellThicknessM >= 0.012 {
+			t = f.ShellThicknessM
+		} else if f.ShellThicknessM > 0 {
+			t = math.Max(f.ShellThicknessM, defT)
+		}
 		maxT := math.Min(s.Width, s.Height) * 0.14
 		if maxT > 0.01 && t > maxT {
 			t = maxT
@@ -449,8 +454,10 @@ func appendOpenThroughTubeShrouds(
 
 	xNose := f.OriginCAD.X + s0.StationX
 	xAft := f.OriginCAD.X + sLast.StationX
-	xNoseThroat := math.Min(xNose+lipLenNose*0.35, xAft-1e-3)
-	xAftThroat := math.Max(xAft+lipLenAft*0.08, xNoseThroat+1e-3)
+	// Keep the inner throat lip crease > 50 deg against the cylindrical inner wall
+	// so 42-deg auto-smooth normal splitting isolates rim normals from the cavity wall.
+	xNoseThroat := math.Min(xNose-lipLenNose*0.16, xAft-1e-3)
+	xAftThroat := math.Max(xAft+lipLenAft*0.24, xNoseThroat+1e-3)
 
 	type lipStep struct {
 		x         float64
@@ -464,14 +471,15 @@ func appendOpenThroughTubeShrouds(
 		}
 		for k := 0; k < nSeg; k++ {
 			y, z := yz[k][0], yz[k][1]
-			rad := math.Hypot(y, z)
+			dy := y - s.OffsetY
+			rad := math.Hypot(dy, z)
 			insetLip := math.Min(thick, rad*0.35)
 			for r, st := range steps {
 				inset := insetLip * st.insetFrac
 				yr, zr := y, z
 				if rad > 1e-6 && inset > 0 {
 					sc := (rad - inset) / rad
-					yr, zr = y*sc, z*sc
+					yr, zr = s.OffsetY+dy*sc, z*sc
 				}
 				rings[r][k] = math3d.Vec3{
 					X: st.x,
@@ -485,9 +493,8 @@ func appendOpenThroughTubeShrouds(
 
 	noseRings := buildLipRings(s0, thickNose, []lipStep{
 		{x: xNose, insetFrac: 0.0},
-		{x: xNose - lipLenNose*0.32, insetFrac: 0.18},
-		{x: xNose - lipLenNose*0.38, insetFrac: 0.58},
-		{x: xNose - lipLenNose*0.16, insetFrac: 0.92},
+		{x: xNose - lipLenNose*0.28, insetFrac: 0.20},
+		{x: xNose - lipLenNose*0.34, insetFrac: 0.62},
 		{x: xNoseThroat, insetFrac: 1.00},
 	})
 	for r := 0; r < len(noseRings)-1; r++ {
@@ -500,8 +507,8 @@ func appendOpenThroughTubeShrouds(
 
 	aftRings := buildLipRings(sLast, thickAft, []lipStep{
 		{x: xAft, insetFrac: 0.0},
-		{x: xAft + lipLenAft*0.42, insetFrac: 0.42},
-		{x: xAft + lipLenAft*0.42, insetFrac: 0.78},
+		{x: xAft + lipLenAft*0.36, insetFrac: 0.36},
+		{x: xAft + lipLenAft*0.36, insetFrac: 0.78},
 		{x: xAftThroat, insetFrac: 1.00},
 	})
 	for r := 0; r < len(aftRings)-1; r++ {
@@ -534,7 +541,8 @@ func appendOpenThroughTubeShrouds(
 			}
 			thick := thickNose + u*(thickAft-thickNose)
 			cz := f.OriginCAD.Z + rs.czSpline.evalBay(i, t)
-			curIn := insetClosedRing(tmpOuter, f.OriginCAD.Y, cz, thick)
+			offY := f.Sections[i].OffsetY + t*(f.Sections[i+1].OffsetY-f.Sections[i].OffsetY)
+			curIn := insetClosedRing(tmpOuter, f.OriginCAD.Y+offY, cz, thick)
 			for k := 0; k < nSeg; k++ {
 				kn := (k + 1) % nSeg
 				appendQuad(mb, prevIn[kn], prevIn[k], curIn[k], curIn[kn], compID, panelID)
@@ -600,23 +608,27 @@ func appendFuselageEndShroud(
 	}
 	var profile []lipProfileRing
 	if isAft {
-		// Crisp 2-step beveled nozzle lip: outer 45-deg chamfer -> flat trailing rim -> inner bevel -> shroud tunnel
+		// Crisp beveled nozzle lip with > 50-deg inner throat crease so 42-deg auto-smooth
+		// cleanly splits rim normals from the cylindrical shroud tunnel.
+		xGuard := math.Max(xEnd-math.Min(0.03, depth*0.15), xDeep+1e-3)
 		profile = []lipProfileRing{
 			{x: xEnd, insetFrac: 0.0},
-			{x: xEnd + lipLen*0.42, insetFrac: 0.42},
-			{x: xEnd + lipLen*0.42, insetFrac: 0.78},
-			{x: xEnd + lipLen*0.08, insetFrac: 1.00},
+			{x: xEnd + lipLen*0.36, insetFrac: 0.36},
+			{x: xEnd + lipLen*0.36, insetFrac: 0.78},
+			{x: xEnd + lipLen*0.24, insetFrac: 1.00},
+			{x: xGuard, insetFrac: 1.00},
 			{x: xDeep, insetFrac: 1.00, useDeep: true},
 		}
 	} else {
-		// Smooth rounded aerodynamic intake cowl edge curving cleanly into the intake throat
-		xThroat := math.Min(xEnd+lipLen*0.35, xDeep-1e-3)
+		// Smooth rounded aerodynamic intake cowl edge with > 55-deg throat crease + guard ring.
+		xThroat := math.Min(xEnd-lipLen*0.16, xDeep-2e-3)
+		xGuard := math.Min(xEnd+math.Min(0.03, depth*0.15), xDeep-1e-3)
 		profile = []lipProfileRing{
 			{x: xEnd, insetFrac: 0.0},
-			{x: xEnd - lipLen*0.32, insetFrac: 0.18},
-			{x: xEnd - lipLen*0.38, insetFrac: 0.58},
-			{x: xEnd - lipLen*0.16, insetFrac: 0.92},
+			{x: xEnd - lipLen*0.28, insetFrac: 0.20},
+			{x: xEnd - lipLen*0.34, insetFrac: 0.62},
 			{x: xThroat, insetFrac: 1.00},
+			{x: xGuard, insetFrac: 1.00},
 			{x: xDeep, insetFrac: 1.00, useDeep: true},
 		}
 	}

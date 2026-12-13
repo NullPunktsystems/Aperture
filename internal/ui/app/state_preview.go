@@ -251,6 +251,151 @@ func FuselageRotationPivot(f model.FuselageSpec) math3d.Vec3 {
 	return f.OriginCAD
 }
 
+// FuselageStationCenterWorld returns the exact 3D world-space centerline point
+// of station sIdx on fuselage f, applying OriginCAD, OffsetY, CenterZ, and
+// RotationDeg around FuselageRotationPivot(f) matching pkg/render/scene.
+func FuselageStationCenterWorld(f model.FuselageSpec, sIdx int) math3d.Vec3 {
+	if len(f.Sections) == 0 {
+		return f.OriginCAD
+	}
+	if sIdx < 0 {
+		sIdx = 0
+	} else if sIdx >= len(f.Sections) {
+		sIdx = len(f.Sections) - 1
+	}
+	sec := f.Sections[sIdx]
+	pt := math3d.Vec3{
+		X: f.OriginCAD.X + sec.StationX,
+		Y: f.OriginCAD.Y + sec.OffsetY,
+		Z: f.OriginCAD.Z + sec.CenterZ,
+	}
+	if f.RotationDeg.X != 0 || f.RotationDeg.Y != 0 || f.RotationDeg.Z != 0 {
+		pivot := FuselageRotationPivot(f)
+		pt = model.RotatePointAboutEulerDeg(pt, pivot, f.RotationDeg)
+	}
+	return pt
+}
+
+// ComponentOrientedBounds computes the tight oriented bounding box center and
+// half-extents of compID's actual evaluated triangles in mb projected onto the
+// orthonormal basis [b0, b1, b2]. When filterSideY != 0, only triangles whose
+// centroid Y matches the sign of filterSideY are included (isolating the primary
+// body of a symmetric off-center fuselage/boom).
+func ComponentOrientedBounds(mb *scene.MeshBuffer, compID uint32, basis [3]math3d.Vec3, filterSideY float64) (math3d.Vec3, [3]float64, bool) {
+	if mb == nil || compID == 0 || len(mb.Positions) < 9 || len(mb.Indices) < 3 {
+		return math3d.Vec3{}, [3]float64{}, false
+	}
+	nVerts := len(mb.Positions) / 3
+	nTris := min(len(mb.ComponentID), len(mb.Indices)/3)
+	minP := [3]float64{1e30, 1e30, 1e30}
+	maxP := [3]float64{-1e30, -1e30, -1e30}
+	found := false
+	for t := 0; t < nTris; t++ {
+		if mb.ComponentID[t] != compID {
+			continue
+		}
+		i0, i1, i2 := int(mb.Indices[t*3]), int(mb.Indices[t*3+1]), int(mb.Indices[t*3+2])
+		if i0 < 0 || i0 >= nVerts || i1 < 0 || i1 >= nVerts || i2 < 0 || i2 >= nVerts {
+			continue
+		}
+		if filterSideY != 0 {
+			cy := (float64(mb.Positions[i0*3+1]) + float64(mb.Positions[i1*3+1]) + float64(mb.Positions[i2*3+1])) / 3.0
+			if (filterSideY > 0 && cy < -1e-4) || (filterSideY < 0 && cy > 1e-4) {
+				continue
+			}
+		}
+		idxs := [3]int{i0, i1, i2}
+		for _, vi := range idxs {
+			v := math3d.Vec3{
+				X: float64(mb.Positions[vi*3]),
+				Y: float64(mb.Positions[vi*3+1]),
+				Z: float64(mb.Positions[vi*3+2]),
+			}
+			for ax := 0; ax < 3; ax++ {
+				p := v.Dot(basis[ax])
+				if p < minP[ax] {
+					minP[ax] = p
+				}
+				if p > maxP[ax] {
+					maxP[ax] = p
+				}
+			}
+		}
+		found = true
+	}
+	if !found {
+		return math3d.Vec3{}, [3]float64{}, false
+	}
+	var center math3d.Vec3
+	var half [3]float64
+	for ax := 0; ax < 3; ax++ {
+		c := 0.5 * (minP[ax] + maxP[ax])
+		h := 0.5 * (maxP[ax] - minP[ax])
+		if h < 0.04 {
+			h = 0.04
+		}
+		half[ax] = h
+		center = center.Add(basis[ax].Scale(c))
+	}
+	return center, half, true
+}
+
+// HardwareOrientedBounds computes the tight oriented bounding box center and
+// half-extents of a hardware item's evaluated scene meshes projected onto basis.
+func HardwareOrientedBounds(parts []scene.MovingPartMesh, primaryCompID uint32, hwID string, basis [3]math3d.Vec3, filterSideY float64) (math3d.Vec3, [3]float64, bool) {
+	if len(parts) == 0 || (primaryCompID == 0 && hwID == "") {
+		return math3d.Vec3{}, [3]float64{}, false
+	}
+	minP := [3]float64{1e30, 1e30, 1e30}
+	maxP := [3]float64{-1e30, -1e30, -1e30}
+	found := false
+	for _, mp := range parts {
+		if mp.Mesh == nil || len(mp.Mesh.Positions) < 9 {
+			continue
+		}
+		isMatch := (primaryCompID != 0 && hasMeshCompID(mp.Mesh, primaryCompID)) ||
+			(primaryCompID == 0 && hwID != "" && strings.Contains(mp.Role, hwID))
+		if !isMatch {
+			continue
+		}
+		if filterSideY != 0 {
+			cy := mp.Mesh.BBox.Center().Y
+			if (filterSideY > 0 && cy < -1e-4) || (filterSideY < 0 && cy > 1e-4) {
+				continue
+			}
+		}
+		pos := mp.Mesh.Positions
+		for i := 0; i+2 < len(pos); i += 3 {
+			v := math3d.Vec3{X: float64(pos[i]), Y: float64(pos[i+1]), Z: float64(pos[i+2])}
+			for ax := 0; ax < 3; ax++ {
+				p := v.Dot(basis[ax])
+				if p < minP[ax] {
+					minP[ax] = p
+				}
+				if p > maxP[ax] {
+					maxP[ax] = p
+				}
+			}
+		}
+		found = true
+	}
+	if !found {
+		return math3d.Vec3{}, [3]float64{}, false
+	}
+	var center math3d.Vec3
+	var half [3]float64
+	for ax := 0; ax < 3; ax++ {
+		c := 0.5 * (minP[ax] + maxP[ax])
+		h := 0.5 * (maxP[ax] - minP[ax])
+		if h < 0.04 {
+			h = 0.04
+		}
+		half[ax] = h
+		center = center.Add(basis[ax].Scale(c))
+	}
+	return center, half, true
+}
+
 func translateMeshByCompIDSet(src *scene.MeshBuffer, compSet, symSet map[uint32]bool, dx, dy, dz float32) *scene.MeshBuffer {
 	cp := *src
 	pos := make([]float32, len(src.Positions))

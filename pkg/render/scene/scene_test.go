@@ -72,9 +72,14 @@ func TestAppendWing89DegDihedralNoBlowupAndMirroredOriginY(t *testing.T) {
 			{SpanY: 2.4, Chord: 1.0, SweepRad: 35 * deg2Rad, Dihedral: 89 * deg2Rad, SweepFrac: 0.0},
 		},
 	}
-	mb := BuildAircraftPreviewMesh(&model.AircraftModel{
-		Geometry: model.GeometryTree{Wings: []model.WingSpec{vtail}},
-	})
+	mb := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{
+		Geometry: model.GeometryTree{
+			Wings: []model.WingSpec{vtail},
+			Controls: []model.ControlSurfaceSpec{
+				{ID: "ruddervator", ParentID: "vtail", Type: "ruddervator", Slot: model.SlotRudder, EtaIn: 0.12, EtaOut: 0.90, HingeFracIn: 0.70, HingeFracOut: 0.70, Symmetric: true},
+			},
+		},
+	}, ControlDeflections{})
 	if mb.TriangleCount() == 0 {
 		t.Fatalf("expected non-empty vtail mesh")
 	}
@@ -572,9 +577,14 @@ func TestSymmetricVTailOutwardNormalsPortAndStarboard(t *testing.T) {
 		},
 	}
 
-	mb := BuildAircraftPreviewMesh(&model.AircraftModel{
-		Geometry: model.GeometryTree{Wings: []model.WingSpec{vtail}},
-	})
+	mb := BuildAircraftPreviewMeshWithControls(&model.AircraftModel{
+		Geometry: model.GeometryTree{
+			Wings: []model.WingSpec{vtail},
+			Controls: []model.ControlSurfaceSpec{
+				{ID: "ruddervator", ParentID: "vtail", Type: "ruddervator", Slot: model.SlotRudder, EtaIn: 0.12, EtaOut: 0.90, HingeFracIn: 0.70, HingeFracOut: 0.70, Symmetric: true},
+			},
+		},
+	}, ControlDeflections{})
 	assertFiniteMeshAndNormals(t, mb, "symmetric_vtail_56deg")
 
 	sinD, cosD := math.Sincos(dihRad)
@@ -674,7 +684,13 @@ func TestMainWingControlSurfaceFlagsAndFlapTrackFairings(t *testing.T) {
 		},
 	}
 	mb := BuildAircraftPreviewMesh(&model.AircraftModel{
-		Geometry: model.GeometryTree{Wings: []model.WingSpec{wing}},
+		Geometry: model.GeometryTree{
+			Wings: []model.WingSpec{wing},
+			Controls: []model.ControlSurfaceSpec{
+				{ID: "flap", ParentID: "main_wing", Type: "flap", Slot: model.SlotFlap, EtaIn: 0.16, EtaOut: 0.54, HingeFracIn: 0.72, HingeFracOut: 0.72, Symmetric: true},
+				{ID: "aileron", ParentID: "main_wing", Type: "aileron", Slot: model.SlotAileron, EtaIn: 0.56, EtaOut: 0.91, HingeFracIn: 0.72, HingeFracOut: 0.72, Symmetric: true, AntiSym: true},
+			},
+		},
 	})
 	assertFiniteMeshAndNormals(t, mb, "main_wing_control_surfaces")
 

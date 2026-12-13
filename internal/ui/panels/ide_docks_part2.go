@@ -520,6 +520,9 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 					p.ctrl.SetWingFuelTank(wi, !w.FuelTank)
 				})
 			}})
+			for _, fn := range p.wingControlSurfaceRows(th, m, wi) {
+				rows = append(rows, gridRow{custom: fn})
+			}
 			resp := w.ControlResponses
 			rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
 				return components.PropRowToggle(gtx, th, "Leading Edge Control", resp.LeadingEdge, true, p.click("wing_le_"+idTag), func() {

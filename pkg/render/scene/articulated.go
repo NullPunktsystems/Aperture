@@ -65,6 +65,8 @@ func controlKindString(k controlSurfaceKind) string {
 		return "ruddervator"
 	case ctrlCanard:
 		return "canard"
+	case ctrlElevon:
+		return "elevon"
 	default:
 		return "control"
 	}
@@ -181,6 +183,7 @@ func BuildArticulatedAircraftRig(m *model.AircraftModel) *ArticulatedAircraftRig
 		appendWingWithControlsCore(
 			staticMB,
 			w,
+			m.Geometry.Controls,
 			compID,
 			&panelID,
 			zeroDefl,

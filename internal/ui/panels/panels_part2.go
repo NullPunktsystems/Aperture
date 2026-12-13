@@ -23,6 +23,8 @@ import (
 	"time"
 )
 
+const rightClickPanDeadzonePx = 10.0
+
 func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme, physW, physH int) {
 	p.renderMu.Lock()
 	p.lastW, p.lastH = physW, physH
@@ -90,6 +92,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				p.pressPos = pe.Position
 				p.marqueeActive = false
 				p.rightButtonDown = pe.Buttons.Contain(pointer.ButtonSecondary)
+				p.rightPanStarted = false
 				p.panMode = p.rightButtonDown || pe.Buttons.Contain(pointer.ButtonTertiary)
 				p.lastPos = pe.Position
 				if !p.panMode {
@@ -112,6 +115,32 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 						// Wing 3D node drag started
 					} else if hit, ok := p.hitTestActiveGizmo(p.ctrl.Camera, pe.Position, physW, physH); ok {
 						p.beginGizmoDragAt(hit, pe.Position, physW, physH)
+					} else if ShouldDrawCSERingsOverlay(p.ctrl, liveFlying || p.ctrl.Viewport.ShowFlightHUD) {
+						if nKind, nIdx, fIdx, hitNode := p.hitTestFuselageStationNodes(p.ctrl.Camera, pe.Position, physW, physH); hitNode {
+							p.dragging = false
+							if nKind == "station" {
+								p.ctrl.SetActiveStation(nIdx)
+							} else if nKind == "split" {
+								insertFuselageStationAtBayMidpoint(p.ctrl, fIdx, nIdx)
+							}
+						} else {
+							compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
+							hasSel := p.ctrl.SelectionCount() > 0
+							if axis, isGizmo := pick.IsGizmoComp(compID); isGizmo && hasSel {
+								p.beginGizmoDragAt(axis, pe.Position, physW, physH)
+							} else if compID != 0 {
+								alreadySelected := p.ctrl.SelectedComp == compID
+								p.SelectPickedComponent(compID)
+								if cur := p.ctrl.Store.Snapshot(); cur != nil {
+									sel := int(compID)
+									if sel >= 1 && sel <= len(cur.Geometry.Fuselages) && (alreadySelected || p.ctrl.ShowLoopEditor) {
+										p.selectNearestFuselageStationAndVert(sel-1, pe.Position, physW, physH)
+									}
+								}
+							} else {
+								p.pressOnEmpty = true
+							}
+						}
 					} else {
 						compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
 						hasSel := p.ctrl.SelectionCount() > 0
@@ -186,14 +215,28 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					p.lastPos = pe.Position
 					gizmoDragDirty = true
 				} else if p.dragging {
-					p.ctrl.StopCameraGlide()
-					p.ctrl.StopViewportCameraGlide()
-					focusGliding = false
-					viewCubeGliding = false
 					if p.panMode {
+						if p.rightButtonDown && !p.rightPanStarted {
+							disp := math.Hypot(float64(pe.Position.X-p.pressPos.X), float64(pe.Position.Y-p.pressPos.Y))
+							if disp <= rightClickPanDeadzonePx && p.dragMovedPx <= rightClickPanDeadzonePx {
+								p.lastPos = pe.Position
+								continue
+							}
+							p.rightPanStarted = true
+							p.lastPos = pe.Position
+							continue
+						}
+						p.ctrl.StopCameraGlide()
+						p.ctrl.StopViewportCameraGlide()
+						focusGliding = false
+						viewCubeGliding = false
 						wpp := p.ctrl.Camera.WorldPerPixel(physH, p.ctrl.Camera.Distance)
 						p.ctrl.Camera.PanWorld(dxPx*wpp, dyPx*wpp)
 					} else {
+						p.ctrl.StopCameraGlide()
+						p.ctrl.StopViewportCameraGlide()
+						focusGliding = false
+						viewCubeGliding = false
 						if p.ctrl.Camera.Proj == camera.Orthographic {
 							p.ctrl.Camera.Proj = camera.Perspective
 						}
@@ -204,7 +247,8 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					p.ctrl.MarkDirty(app.DirtyCamera)
 				}
 			case pointer.Release:
-				if p.rightButtonDown && p.dragMovedPx <= 4.0 {
+				dispFromPress := math.Hypot(float64(pe.Position.X-p.pressPos.X), float64(pe.Position.Y-p.pressPos.Y))
+				if p.rightButtonDown && !p.rightPanStarted && dispFromPress <= rightClickPanDeadzonePx && p.dragMovedPx <= rightClickPanDeadzonePx {
 					pos := image.Pt(int(pe.Position.X), int(pe.Position.Y))
 					compID, _ := p.pickAt(pos.X, pos.Y)
 					if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
@@ -243,6 +287,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				p.dragging = false
 				p.panMode = false
 				p.rightButtonDown = false
+				p.rightPanStarted = false
 				p.pressOnEmpty = false
 				p.ctrl.MarkDirty(app.DirtyCamera)
 			case pointer.Cancel:
@@ -257,31 +302,66 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				p.dragging = false
 				p.panMode = false
 				p.rightButtonDown = false
+				p.rightPanStarted = false
 				p.pressOnEmpty = false
 				p.marqueeActive = false
 				p.gizmoHoverAxis = gizmoHitNone
+				p.stationNodeHoverKind = ""
+				p.stationNodeHoverIdx = -1
 				p.ctrl.MarkDirty(app.DirtyCamera)
 			case pointer.Leave:
 				p.hoverPickPending = false
 				p.ctrl.Viewport.HoverCompID = 0
 				p.ctrl.Viewport.HoverHardwareID = ""
-				if p.gizmoHoverAxis != gizmoHitNone {
+				if p.gizmoHoverAxis != gizmoHitNone || p.stationNodeHoverKind != "" {
 					p.gizmoHoverAxis = gizmoHitNone
+					p.stationNodeHoverKind = ""
+					p.stationNodeHoverIdx = -1
 					p.ctrl.MarkDirty(app.DirtyCamera)
 				}
 			case pointer.Move:
 				if !p.dragging && !p.panMode && !p.marqueeActive && p.gizmoAxis < 0 {
 					if hit, ok := p.hitTestActiveGizmo(p.ctrl.Camera, pe.Position, physW, physH); ok {
-						if p.gizmoHoverAxis != hit {
+						if p.gizmoHoverAxis != hit || p.stationNodeHoverKind != "" {
 							p.gizmoHoverAxis = hit
+							p.stationNodeHoverKind = ""
+							p.stationNodeHoverIdx = -1
 							p.ctrl.MarkDirty(app.DirtyCamera)
 						}
 						p.hoverPickPending = false
 						p.ctrl.Viewport.HoverCompID = 0
 						p.ctrl.Viewport.HoverHardwareID = ""
+					} else if ShouldDrawCSERingsOverlay(p.ctrl, liveFlying || p.ctrl.Viewport.ShowFlightHUD) {
+						if nKind, nIdx, _, hitNode := p.hitTestFuselageStationNodes(p.ctrl.Camera, pe.Position, physW, physH); hitNode {
+							if p.gizmoHoverAxis != gizmoHitNone || p.stationNodeHoverKind != nKind || p.stationNodeHoverIdx != nIdx {
+								p.gizmoHoverAxis = gizmoHitNone
+								p.stationNodeHoverKind = nKind
+								p.stationNodeHoverIdx = nIdx
+								p.ctrl.MarkDirty(app.DirtyCamera)
+							}
+							p.hoverPickPending = false
+						} else {
+							if p.gizmoHoverAxis != gizmoHitNone || p.stationNodeHoverKind != "" {
+								p.gizmoHoverAxis = gizmoHitNone
+								p.stationNodeHoverKind = ""
+								p.stationNodeHoverIdx = -1
+								p.ctrl.MarkDirty(app.DirtyCamera)
+							}
+							p.hoverPickPending = true
+							p.hoverPickPendingPos = pe.Position
+							p.hoverPickLastMove = now
+							movedPx := math.Hypot(float64(pe.Position.X-p.hoverPickPos.X), float64(pe.Position.Y-p.hoverPickPos.Y))
+							if movedPx >= 6.0 && (p.hoverPickTime.IsZero() || now.Sub(p.hoverPickTime) >= 50*time.Millisecond) {
+								p.runHoverPick(pe.Position, now)
+							} else {
+								gtx.Execute(op.InvalidateCmd{At: now.Add(50 * time.Millisecond)})
+							}
+						}
 					} else {
-						if p.gizmoHoverAxis != gizmoHitNone {
+						if p.gizmoHoverAxis != gizmoHitNone || p.stationNodeHoverKind != "" {
 							p.gizmoHoverAxis = gizmoHitNone
+							p.stationNodeHoverKind = ""
+							p.stationNodeHoverIdx = -1
 							p.ctrl.MarkDirty(app.DirtyCamera)
 						}
 						p.hoverPickPending = true
@@ -471,6 +551,8 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		pointer.CursorGrabbing.Add(gtx.Ops)
 	} else if p.gizmoHoverAxis >= 0 {
 		pointer.CursorGrab.Add(gtx.Ops)
+	} else if p.stationNodeHoverKind != "" {
+		pointer.CursorPointer.Add(gtx.Ops)
 	}
 
 	area.Pop()

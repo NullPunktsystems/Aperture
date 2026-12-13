@@ -352,6 +352,13 @@ func (p *ViewportPanel) beginGizmoDragAt(axis int, pos f32.Point, physW, physH i
 	}
 
 	multiComps, multiHWs := p.ctrl.SelectedSnapshots()
+	if len(multiComps)+len(multiHWs) == 1 {
+		if len(multiComps) == 1 && p.gizmoComp == 0 {
+			p.gizmoComp = multiComps[0]
+		} else if len(multiHWs) == 1 && p.gizmoHWID == "" {
+			p.gizmoHWID = multiHWs[0]
+		}
+	}
 	if len(multiComps)+len(multiHWs) > 1 {
 		p.gizmoMultiComps = multiComps
 		p.gizmoMultiHWIDs = multiHWs
@@ -622,7 +629,11 @@ func applyWingGizmoTransform(orig model.WingSpec, mode string, axis int, qVal fl
 			newRoot := math.Max(0.05, origRoot+qVal)
 			factor := newRoot / origRoot
 			if axis == gizmoHitAxisNegX {
-				out.OriginCAD.X = orig.OriginCAD.X - (newRoot - origRoot)
+				shift := math3d.Vec3{X: -(newRoot - origRoot)}
+				if orig.RotationDeg.X != 0 || orig.RotationDeg.Y != 0 || orig.RotationDeg.Z != 0 {
+					shift = rotateVec3EulerDeg(shift, orig.RotationDeg)
+				}
+				out.OriginCAD = orig.OriginCAD.Add(shift)
 			}
 			for i := range out.Sections {
 				out.Sections[i].Chord = math.Max(0.05, orig.Sections[i].Chord*factor)

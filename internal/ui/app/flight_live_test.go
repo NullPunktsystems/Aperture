@@ -122,7 +122,8 @@ func TestLiveFlight_RunwayTakeoffAcceleratesAndLiftsOff(t *testing.T) {
 		t.Fatalf("expected runway takeoff acceleration > 60 m/s, got %.2f m/s (alt=%.2f m, pitch=%.1f deg)", tel.AirspeedMS, tel.AltM, tel.PitchDeg)
 	}
 	if tel.AltM <= 2.0 {
-		t.Fatalf("expected aircraft to rotate and lift off runway (alt > 2m), got alt=%.2f m (tas=%.1f m/s, pitch=%.1f deg)", tel.AltM, tel.AirspeedMS, tel.PitchDeg)
+		t.Fatalf("expected aircraft to rotate and lift off runway (alt > 2m), got alt=%.2f m (tas=%.1f m/s, pitch=%.1f deg, mass=%.0f kg, sref=%.1f m2, thrust=%.1f kN)",
+			tel.AltM, tel.AirspeedMS, tel.PitchDeg, ctrl.LiveFly.ac6.MassKg, ctrl.LiveFly.aero.ref.SRef, tel.ThrustKN)
 	}
 }
 
@@ -232,4 +233,82 @@ func TestLiveFlight_YawRightTurnsRightAndNaNStateRecovers(t *testing.T) {
 			t.Fatalf("expected NaN VelBody.Y to recover cleanly, got airspeed=%v", ctrl2.LiveFly.Telemetry.AirspeedMS)
 		}
 	})
+}
+
+func TestLiveFlight_HandsOffHoldsLevelFlightWithoutNoseDive(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, ctrl *Controller)
+	}{
+		{
+			name:  "defaultDemoAircraft",
+			setup: func(t *testing.T, ctrl *Controller) {},
+		},
+		{
+			name:  "civilianTestJet",
+			setup: loadCivilianTestJet,
+		},
+		{
+			name: "shiftedOriginCustomAircraft",
+			setup: func(t *testing.T, ctrl *Controller) {
+				m := defaultDemoAircraft()
+				m.Meta.ID = "custom-shifted"
+				m.Ref.MRCCAD = math3d.Vec3{X: 2.2, Y: 0, Z: 0.1}
+				m.Ref.SRef = 14.5
+				m.Ref.BRef = 10.2
+				m.Ref.CRef = 1.6
+				m.MassItems = []model.MassItem{
+					{ID: "airframe", Name: "Airframe", Category: "structure", MassKg: 2600, CGCAD: math3d.Vec3{X: 2.2}},
+				}
+				if err := m.Finalize(); err != nil {
+					t.Fatalf("Finalize custom shifted aircraft: %v", err)
+				}
+				if err := ctrl.SetModel(m); err != nil {
+					t.Fatalf("SetModel custom shifted aircraft: %v", err)
+				}
+				ctrl.CancelBackgroundRefresh()
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl, err := NewController(nil)
+			if err != nil {
+				t.Fatalf("NewController: %v", err)
+			}
+			tc.setup(t, ctrl)
+			ctrl.StartLiveFlight()
+
+			alt0 := ctrl.LiveFly.Telemetry.AltM
+			tas0 := ctrl.LiveFly.Telemetry.AirspeedMS
+			minPitch := 90.0
+			minAlt := alt0
+			for i := 0; i < 600; i++ { // 10 seconds hands-off
+				ctrl.StepLiveFlight(1.0 / 60.0)
+				tel := ctrl.LiveFly.Telemetry
+				if tel.PitchDeg < minPitch {
+					minPitch = tel.PitchDeg
+				}
+				if tel.AltM < minAlt {
+					minAlt = tel.AltM
+				}
+			}
+			tel := ctrl.LiveFly.Telemetry
+			if math.Abs(tel.AltM-alt0) > 15.0 || minAlt < alt0-15.0 {
+				t.Fatalf("%s hands-off altitude drifted/dived: alt0=%.2f altEnd=%.2f minAlt=%.2f (vsi=%.2f m/s, pitch=%.2f deg)",
+					tc.name, alt0, tel.AltM, minAlt, tel.VSIMS, tel.PitchDeg)
+			}
+			if minPitch < -2.5 || math.Abs(tel.PitchDeg) > 10.0 {
+				t.Fatalf("%s hands-off pitched into nose-dive: minPitch=%.2f deg, endPitch=%.2f deg",
+					tc.name, minPitch, tel.PitchDeg)
+			}
+			if math.Abs(tel.VSIMS) > 2.5 {
+				t.Fatalf("%s hands-off vertical speed not level: VSI=%.2f m/s", tc.name, tel.VSIMS)
+			}
+			if math.Abs(tel.AirspeedMS-tas0) > 12.0 {
+				t.Fatalf("%s hands-off airspeed drifted excessively: tas0=%.2f tasEnd=%.2f", tc.name, tas0, tel.AirspeedMS)
+			}
+		})
+	}
 }

@@ -129,45 +129,49 @@ func (c *Controller) StepLiveFlight(dt float64) {
 		if plantSnap.Fluid != nil {
 			hydBar := plantSnap.Fluid.NodePressuresBar["hyd_manifold"]
 			hydOK = hydBar >= 100.0
-			var plantFuelKg float64
-			for _, tid := range []string{"tank_fuel_l", "tank_fuel_r", "tank_fuel_c"} {
-				if t, ok := plantSnap.Fluid.Tanks[tid]; ok {
-					plantFuelKg += t.MassKg()
-				}
-			}
-			if plantFuelKg > 0 {
-				c.LiveFly.fuelKg = plantFuelKg
-				if plantFuelKg > c.LiveFly.maxFuelKg {
-					c.LiveFly.maxFuelKg = plantFuelKg
-				}
-			}
 		}
-		// Couple live fluid mass and 3D CG shift into 6-DOF rigid-body inertia.
-		dryM := c.LiveFly.dryMassKg
-		if dryM < 500.0 {
-			dryM = 6000.0
+		// Couple live fluid mass burn and relative 3D CG migration into 6-DOF rigid-body
+		// inertia without injecting generic plant tank coordinates as a spurious CG offset.
+		if !c.LiveFly.hasBaseFluid {
+			c.LiveFly.baseFluidMassKg = plantSnap.FluidMassKg
+			c.LiveFly.baseFluidCG = plantSnap.FluidCG_M
+			c.LiveFly.hasBaseFluid = true
 		}
-		totalM := dryM + plantSnap.FluidMassKg
-		if totalM > 500.0 {
-			c.LiveFly.ac6.MassKg = totalM
-			c.LiveFly.ac6.CGCAD = math3d.Vec3{
-				X: (dryM*c.LiveFly.baseCGCAD.X + plantSnap.FluidMassKg*plantSnap.FluidCG_M[0]) / totalM,
-				Y: (dryM*c.LiveFly.baseCGCAD.Y + plantSnap.FluidMassKg*plantSnap.FluidCG_M[1]) / totalM,
-				Z: (dryM*c.LiveFly.baseCGCAD.Z + plantSnap.FluidMassKg*plantSnap.FluidCG_M[2]) / totalM,
-			}
+		baseM := c.LiveFly.baseMassKg
+		if baseM < 500.0 {
+			baseM = math.Max(c.LiveFly.dryMassKg, 6000.0)
 		}
-		// Couple live engine thrust & mid-air flameout into 6-DOF propulsion.
+		// Scale fuel-burn mass loss to this aircraft's own thrust-driven burn while
+		// still reflecting plant tank CG migration relative to spawn.
+		burnedKg := math.Max(0, c.LiveFly.initFuelKg-c.LiveFly.fuelKg)
+		totalM := math.Max(500.0, baseM-burnedKg)
+		c.LiveFly.ac6.MassKg = totalM
+		cgShiftFrac := clamp01F64(c.LiveFly.fuelKg / totalM)
+		c.LiveFly.ac6.CGCAD = math3d.Vec3{
+			X: c.LiveFly.baseCGCAD.X + cgShiftFrac*(plantSnap.FluidCG_M[0]-c.LiveFly.baseFluidCG[0]),
+			Y: c.LiveFly.baseCGCAD.Y + cgShiftFrac*(plantSnap.FluidCG_M[1]-c.LiveFly.baseFluidCG[1]),
+			Z: c.LiveFly.baseCGCAD.Z + cgShiftFrac*(plantSnap.FluidCG_M[2]-c.LiveFly.baseFluidCG[2]),
+		}
+		// Couple live engine availability & mid-air flameout into 6-DOF propulsion while
+		// preserving the active aircraft's own trimmed thrust sizing.
 		if c.LiveFly.prop != nil {
-			anyRunning := false
+			runningCount := 0
+			totalEngines := 0
 			for _, eng := range plant.Engines {
-				if eng != nil && eng.Running {
-					anyRunning = true
-					break
+				if eng != nil {
+					totalEngines++
+					if eng.Running {
+						runningCount++
+					}
 				}
 			}
 			c.LiveFly.prop.plantCoupled = true
-			c.LiveFly.prop.plantFlameout = !anyRunning
-			c.LiveFly.prop.plantThrustN = plantSnap.TotalThrustN
+			c.LiveFly.prop.plantFlameout = runningCount == 0
+			if totalEngines > 0 {
+				c.LiveFly.prop.plantAvailScale = float64(runningCount) / float64(totalEngines)
+			} else {
+				c.LiveFly.prop.plantAvailScale = 1.0
+			}
 		}
 		// Mirror spinning turbine rotor & secondary mechanisms from plant.Rig.
 		if plantSnap.Kinematics != nil {
@@ -506,6 +510,8 @@ type liveFlyAeroModel struct {
 	clAlpha   float64
 	cd0       float64
 	kInd      float64
+	cm0       float64
+	cmAlpha   float64
 	flapFrac  float64
 	brakeFrac float64
 	gearFrac  float64
@@ -540,8 +546,12 @@ func (a *liveFlyAeroModel) Lookup(in *flight.AeroQuery, out *flight.AeroCoeffs) 
 	cx := cl*sinA - cd*cosA
 	cz := -cl*cosA - cd*sinA
 
-	// Pitch, roll, yaw moments with crisp FBW/SAS rate damping for responsive flight feel.
-	cm := -0.45*alpha + 1.35*de - 11.5*in.QHat - 3.0*in.AlphaDotHat
+	// Pitch, roll, yaw moments with horizontal-tail trim decalage (cm0) and SAS rate damping.
+	cmAlpha := a.cmAlpha
+	if cmAlpha >= -0.05 {
+		cmAlpha = -0.45
+	}
+	cm := a.cm0 + cmAlpha*alpha + 1.35*de - 11.5*in.QHat - 3.0*in.AlphaDotHat
 	clRoll := -0.09*beta + 0.42*da - 0.52*in.PHat + 0.06*in.RHat
 	cnYaw := 0.18*beta + 0.14*dr - 0.28*in.RHat
 
@@ -558,12 +568,12 @@ func (a *liveFlyAeroModel) Lookup(in *flight.AeroQuery, out *flight.AeroCoeffs) 
 }
 
 type liveFlyPropModel struct {
-	maxMilThrustN float64
-	abMultiplier  float64
-	lastThrustN   float64
-	plantCoupled  bool
-	plantFlameout bool
-	plantThrustN  float64
+	maxMilThrustN   float64
+	abMultiplier    float64
+	lastThrustN     float64
+	plantCoupled    bool
+	plantFlameout   bool
+	plantAvailScale float64
 }
 
 func (p *liveFlyPropModel) Clone() prop.PropulsionModel {
@@ -598,22 +608,11 @@ func (p *liveFlyPropModel) Evaluate(in *prop.PropQuery, out *prop.PropState) err
 	}
 	// Mild ram-air recovery with Mach.
 	machFactor := 1.0 + 0.12*clampF64App(in.Mach, 0, 1.6)
-	thrust := p.maxMilThrustN * thrustFrac * math.Pow(sigma, 0.7) * machFactor
-	if p.plantCoupled && p.plantThrustN > 0 {
-		abBoost := 1.0
-		if pla > 1.0 {
-			abFrac := (pla - 1.0) / 0.15
-			abBoost = 1.0 + abFrac*(p.abMultiplier-1.0)
-		}
-		// Scale coupled plant thrust with afterburner boost when PLA > 1.0.
-		plantT := p.plantThrustN * abBoost * machFactor
-		if plantT > thrust {
-			thrust = plantT
-		} else if p.plantThrustN < p.maxMilThrustN*0.25 {
-			// Reflect spool-down / partial engine-out thrust loss.
-			thrust = plantT
-		}
+	avail := 1.0
+	if p.plantCoupled {
+		avail = clamp01F64(p.plantAvailScale)
 	}
+	thrust := p.maxMilThrustN * thrustFrac * math.Pow(sigma, 0.7) * machFactor * avail
 	p.lastThrustN = thrust
 	out.ForceBody = math3d.Vec3{X: thrust, Y: 0, Z: 0}
 	out.MomentBody = math3d.Vec3{}

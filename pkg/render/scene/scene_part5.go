@@ -9,6 +9,7 @@ import (
 func appendWingWithControlsCore(
 	mb *MeshBuffer,
 	w model.WingSpec,
+	controls []model.ControlSurfaceSpec,
 	compID uint32,
 	panelID *uint32,
 	defl ControlDeflections,
@@ -23,19 +24,15 @@ func appendWingWithControlsCore(
 		sides = []float64{1.0, -1.0}
 	}
 	ctrlLayout := resolveWingControlLayout(w.Role)
-	mainLowerFairingFracs := []float64{0.22, 0.36, 0.50, 0.68}
-	mainUpperBlisterFracs := []float64{0.22, 0.50, 0.74}
-	vtailBlisterFracs := []float64{0.34, 0.66}
-	htailLowerBlisterFracs := []float64{0.32, 0.64}
-	htailUpperBlisterFracs := []float64{0.48}
+	configuredSpecs := wingControlSurfaceSpecsFromModel(w, controls)
 
 	for _, sign := range sides {
 		anchors, totalSpan := buildWingAnchors(w, dihedrals, sign)
 
-		// Resolve physically separated control surfaces (22-28 mm chordwise cove gap, ~18 mm spanwise slot).
+		// Resolve physically separated control surfaces ONLY for real configured ControlSurfaceSpec entries.
 		var surfaces []resolvedControlSurface
-		if totalSpan > 0.15 {
-			specs := ctrlLayout.surfaceSpecs()
+		if totalSpan > 0.15 && len(configuredSpecs) > 0 {
+			specs := configuredSpecs
 			surfaces = make([]resolvedControlSurface, 0, len(specs))
 			for _, sp := range specs {
 				sMid := 0.5 * (sp.sStart + sp.sEnd)
@@ -210,40 +207,41 @@ func appendWingWithControlsCore(
 			}
 		}
 
-		// 3. Emit 3D aerodynamic actuator fairing canoes & hinge blisters across the hinge line.
-		if (ctrlLayout.isMainWing || ctrlLayout.isTail) && totalSpan > 1e-6 {
-			evalFairing := func(ff float64) (st wingStationSample, zuH, zlH float64) {
+		// 3. Emit 3D aerodynamic actuator fairings & hinge blisters ONLY for real configured TE control surfaces.
+		if len(surfaces) > 0 && totalSpan > 1e-6 {
+			evalFairing := func(ff, uH float64) (st wingStationSample, zuH, zlH float64) {
 				st = evalWingStationAtS(anchors, ff)
-				zu, zl := evalStationAirfoil(anchors, st, []float64{0.70})
+				zu, zl := evalStationAirfoil(anchors, st, []float64{uH})
 				return st, zu[0], zl[0]
 			}
-			if ctrlLayout.isMainWing {
-				for _, ff := range mainLowerFairingFracs {
-					st, _, zlH := evalFairing(ff)
-					appendFlapTrackFairing(mb, st.xs, st.ys+st.ny*zlH, st.zs+st.nz*zlH, st.chord, st.ny, st.nz, sign, compID, panelID)
+			for _, cs := range surfaces {
+				if cs.isLE {
+					continue
 				}
-				for _, ff := range mainUpperBlisterFracs {
-					st, zuH, _ := evalFairing(ff)
-					hw := math.Max(0.016, math.Min(0.042, st.chord*0.012))
-					appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, zuH, 1.0, hw, hw*0.54, compID, panelID)
+				for _, ff := range cs.hingeFracs {
+					if ff <= cs.sMoveStart || ff >= cs.sMoveEnd {
+						continue
+					}
+					st, _, zlH := evalFairing(ff, cs.uHinge)
+					if cs.kind == ctrlFlap {
+						appendFlapTrackFairing(mb, st.xs, st.ys+st.ny*zlH, st.zs+st.nz*zlH, st.chord, st.ny, st.nz, sign, compID, panelID)
+					} else if ctrlLayout.isVTail && !ctrlLayout.isVStab {
+						// Emit dual V-tail actuator blisters only at outboard/inboard third-points (max 2).
+						continue
+					} else {
+						hw := math.Max(0.015, math.Min(0.038, st.chord*0.012))
+						appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, -zlH, -1.0, hw, hw*0.52, compID, panelID)
+					}
 				}
-			} else if ctrlLayout.isVTail {
-				for _, ff := range vtailBlisterFracs {
-					st, zuH, zlH := evalFairing(ff)
-					hw := math.Max(0.020, math.Min(0.048, st.chord*0.016))
-					appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, -zlH, -1.0, hw, hw*0.56, compID, panelID)
-					appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, zuH, 1.0, hw*0.85, hw*0.44, compID, panelID)
-				}
-			} else if ctrlLayout.isHTail {
-				for _, ff := range htailLowerBlisterFracs {
-					st, _, zlH := evalFairing(ff)
-					hw := math.Max(0.018, math.Min(0.044, st.chord*0.015))
-					appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, -zlH, -1.0, hw, hw*0.58, compID, panelID)
-				}
-				for _, ff := range htailUpperBlisterFracs {
-					st, zuH, _ := evalFairing(ff)
-					hw := math.Max(0.015, math.Min(0.036, st.chord*0.012))
-					appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, zuH, 1.0, hw, hw*0.48, compID, panelID)
+				if ctrlLayout.isVTail && !ctrlLayout.isVStab {
+					span := cs.sMoveEnd - cs.sMoveStart
+					for _, frac := range [2]float64{0.30, 0.70} {
+						ff := cs.sMoveStart + frac*span
+						st, zuH, zlH := evalFairing(ff, cs.uHinge)
+						hw := math.Max(0.020, math.Min(0.048, st.chord*0.016))
+						appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, -zlH, -1.0, hw, hw*0.56, compID, panelID)
+						appendActuatorBlisterFairing(mb, st.xs, st.ys, st.zs, st.chord, st.ny, st.nz, zuH, 1.0, hw*0.85, hw*0.44, compID, panelID)
+					}
 				}
 			}
 		}
