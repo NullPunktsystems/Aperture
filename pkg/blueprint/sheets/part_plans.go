@@ -138,7 +138,7 @@ func AircraftToFabricationParts(
 			WidthMM:        lengthMM,
 			HeightMM:       maxHMM,
 			DepthMM:        maxWMM,
-			Contours:       rectContour("OML", lengthMM, maxHMM),
+			Contours:       fuselageBulkheadContours(f),
 			Dimensions:     []partplans.DimensionCallout{{Label: "LENGTH", ValueMM: lengthMM, TolPlusMM: 0.5, TolMinusMM: -0.5}, {Label: "MAX HEIGHT", ValueMM: maxHMM, TolPlusMM: 0.25, TolMinusMM: -0.25}},
 			ProcessRouting: []string{"5-AXIS CNC", "STRETCH FORM", "CMM QA"},
 		})
@@ -147,7 +147,7 @@ func AircraftToFabricationParts(
 	for i, w := range m.Geometry.Wings {
 		id := nonEmpty(w.ID, fmt.Sprintf("WNG%02d", i+1))
 		name := nonEmpty(w.Name, id)
-		spanMM, rootMM, tipMM := wingDimsMM(w)
+		spanMM, rootMM, _ := wingDimsMM(w)
 		qty := 1
 		if w.Symmetric {
 			qty = 2
@@ -164,7 +164,7 @@ func AircraftToFabricationParts(
 			WidthMM:        spanMM,
 			HeightMM:       rootMM,
 			DepthMM:        math.Max(rootMM*0.12, 20.0),
-			Contours:       trapContour("OML", spanMM, rootMM, tipMM),
+			Contours:       wingAirfoilRibContours(w, m.Structure),
 			Dimensions:     []partplans.DimensionCallout{{Label: "SEMI-SPAN", ValueMM: spanMM, TolPlusMM: 0.5, TolMinusMM: -0.5}, {Label: "ROOT CHORD", ValueMM: rootMM, TolPlusMM: 0.25, TolMinusMM: -0.25}},
 			ProcessRouting: []string{"5-AXIS CNC", "AUTOCLAVE", "NDT C-SCAN"},
 		})

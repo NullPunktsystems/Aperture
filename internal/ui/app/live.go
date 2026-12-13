@@ -44,7 +44,17 @@ type LiveAeroState struct {
 	TrimCD          float64
 	TrimConverged   bool
 	TrimSlotName    string
-	AlphaDeg        []float64
+	// Sounding rocket Barrowman / supersonic stability & drag fields
+	RocketMode               bool
+	RocketXCP                float64
+	RocketXCGWet             float64
+	RocketXCGDry             float64
+	RocketCaliberD           float64
+	RocketStaticMarginWetCal float64
+	RocketStaticMarginDryCal float64
+	RocketCDBase             float64
+	RocketCNAlpha            float64
+	AlphaDeg                 []float64
 	CL              []float64
 	CDi             []float64
 	CDTotal         []float64

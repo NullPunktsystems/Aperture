@@ -184,6 +184,21 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		{"Polhamus Vortex Lift", fmt.Sprintf("%.3f", a.PolhamusCLVort)},
 		{"Vortex Status", vortexStatus},
 	}
+	if a.RocketMode {
+		perfProps = [][2]string{
+			{"Aero Mode", "Barrowman Rocket"},
+			{"Center of Pressure (X_CP)", fmt.Sprintf("%.3f m", a.RocketXCP)},
+			{"CG Wet / Dry (X_CG)", fmt.Sprintf("%.3f / %.3f m", a.RocketXCGWet, a.RocketXCGDry)},
+			{"Static Margin Wet", fmt.Sprintf("%.2f cal", a.RocketStaticMarginWetCal)},
+			{"Static Margin Dry", fmt.Sprintf("%.2f cal", a.RocketStaticMarginDryCal)},
+			{"Body Caliber (D)", fmt.Sprintf("%.3f m", a.RocketCaliberD)},
+			{"CN_alpha Total", fmt.Sprintf("%.2f /rad", a.RocketCNAlpha)},
+			{"CD Base", fmt.Sprintf("%.4f", a.RocketCDBase)},
+			{"CD0 + Base", fmt.Sprintf("%.4f", a.CD0Total)},
+			{"CD Wave", fmt.Sprintf("%.4f", a.CDWave)},
+			{"Reynolds (Re)", fmt.Sprintf("%.2e", a.Reynolds)},
+		}
+	}
 
 	var rows []layout.Widget
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
@@ -373,6 +388,8 @@ type PropSchematicPanel struct {
 	altClicks      [3]widget.Clickable
 	catMetrics     widget.Clickable
 	catSta         widget.Clickable
+	solidClick     widget.Clickable
+	sizingSliders  map[string]*widget.Float
 	metricsOn      bool
 	staOn          bool
 	inited         bool
@@ -388,7 +405,11 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 	if !p.inited {
 		p.metricsOn = true
 		p.staOn = true
+		p.sizingSliders = make(map[string]*widget.Float)
 		p.inited = true
+	}
+	if p.sizingSliders == nil {
+		p.sizingSliders = make(map[string]*widget.Float)
 	}
 	pr := p.ctrl.LiveProp
 	pla := p.ctrl.PropPLA
@@ -437,6 +458,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 				return components.PropRowText(gtx, th, k, v, even)
 			})
 		}
+		rows = append(rows, propulsionSizingRows(th, p.ctrl, pr, m, p.sizingSliders, &p.solidClick)...)
 	}
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 		return components.PropCategoryHeader(gtx, th, &p.catSta, "Propulsion Cycle: SAE Stations / Notes", p.staOn, func() {

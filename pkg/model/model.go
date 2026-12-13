@@ -111,7 +111,8 @@ type WingSpec struct {
 	Name             string               `json:"name"`
 	Role             string               `json:"role"` // "main_wing", "hstab", "vstab", "canard", "vtail", "lerx", "winglet"
 	Symmetric        bool                 `json:"symmetric"`
-	OriginCAD        math3d.Vec3          `json:"origin_cad"` // Root leading-edge origin in CAD frame (m)
+	RadialCount      int                  `json:"radial_count,omitempty"` // N >= 2 equally spaced radial fins around X axis
+	OriginCAD        math3d.Vec3          `json:"origin_cad"`             // Root leading-edge origin in CAD frame (m)
 	RotationDeg      math3d.Vec3          `json:"rotation_deg,omitempty"`
 	Incidence        float64              `json:"incidence_rad"`
 	SkinThicknessMM  float64              `json:"skin_thickness_mm,omitempty"` // Structural skin gauge (mm)
@@ -159,10 +160,14 @@ type FuselageSection struct {
 
 // FuselageSpec defines a lofted body (fuselage, canopy, cockpit, external pod, intake).
 type FuselageSpec struct {
-	ID              string            `json:"id"`
-	Name            string            `json:"name"`
-	Role            string            `json:"role,omitempty"` // "fuselage", "canopy", "cockpit", "pod", "intake"
-	OriginCAD       math3d.Vec3       `json:"origin_cad"`
+	ID               string            `json:"id"`
+	Name             string            `json:"name"`
+	Role             string            `json:"role,omitempty"` // "fuselage", "canopy", "cockpit", "pod", "intake", "nosecone", "boom"
+	Symmetric        bool              `json:"symmetric,omitempty"`
+	NoseconeLaw      string            `json:"nosecone_law,omitempty"` // "conical", "tangent_ogive", "secant_ogive", "von_karman"
+	NoseconeLengthM  float64           `json:"nosecone_length_m,omitempty"`
+	NoseconeBaseDiaM float64           `json:"nosecone_base_dia_m,omitempty"`
+	OriginCAD        math3d.Vec3       `json:"origin_cad"`
 	RotationDeg     math3d.Vec3       `json:"rotation_deg,omitempty"`
 	Sections        []FuselageSection `json:"sections"`
 	OpenLoop        bool              `json:"open_loop,omitempty"`

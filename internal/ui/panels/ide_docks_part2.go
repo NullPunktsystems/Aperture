@@ -17,6 +17,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"image/color"
+	"math"
 	"strings"
 )
 
@@ -416,6 +417,63 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 			}) {
 				rows = append(rows, gridRow{custom: fn})
 			}
+			fCur := m.Geometry.Fuselages[fi]
+			fTag := fmt.Sprintf("fus_%d_%s", fi, fCur.ID)
+			rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+				return components.PropRowToggle(gtx, th, "Symmetric (Y Mirror)", fCur.Symmetric, false, p.click("fus_sym_"+fTag), func() {
+					p.ctrl.SetFuselageSymmetric(fi, !fCur.Symmetric)
+				})
+			}})
+			if strings.EqualFold(fCur.Role, "nosecone") || fCur.NoseconeLaw != "" {
+				laws := [4]string{"von_karman", "tangent_ogive", "secant_ogive", "conical"}
+				lawLabels := [4]string{"Von Karman", "Tangent Ogive", "Secant Ogive", "Conical"}
+				curLaw := fCur.NoseconeLaw
+				if curLaw == "" {
+					curLaw = "von_karman"
+				}
+				curIdx := 0
+				for i, l := range laws {
+					if strings.EqualFold(l, curLaw) {
+						curIdx = i
+						break
+					}
+				}
+				nLen := fCur.NoseconeLengthM
+				if nLen <= 0.02 && len(fCur.Sections) >= 2 {
+					nLen = math.Abs(fCur.Sections[len(fCur.Sections)-1].StationX - fCur.Sections[0].StationX)
+				}
+				if nLen <= 0.02 {
+					nLen = 0.45
+				}
+				nDia := fCur.NoseconeBaseDiaM
+				if nDia <= 0.01 && len(fCur.Sections) > 0 {
+					nDia = fCur.Sections[len(fCur.Sections)-1].Width
+				}
+				if nDia <= 0.01 {
+					nDia = 0.12
+				}
+				rows = append(rows,
+					gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+						return components.PropRowStepper(gtx, th, "Nosecone Law", lawLabels[curIdx], true,
+							p.click("nc_prev_"+fTag), p.click("nc_next_"+fTag),
+							func() {
+								nextIdx := (curIdx + len(laws) - 1) % len(laws)
+								p.ctrl.SetFuselageNosecone(fi, laws[nextIdx], nLen, nDia)
+							},
+							func() {
+								nextIdx := (curIdx + 1) % len(laws)
+								p.ctrl.SetFuselageNosecone(fi, laws[nextIdx], nLen, nDia)
+							},
+						)
+					}},
+					gridRow{custom: p.flyoutSliderRow(th, "nc_len_"+fTag, "Nosecone Length (m)", fmt.Sprintf("%.2f m", nLen), nLen, 0.05, 5.0, func(v float64) {
+						p.ctrl.SetFuselageNosecone(fi, curLaw, v, nDia)
+					})},
+					gridRow{custom: p.flyoutSliderRow(th, "nc_dia_"+fTag, "Base Diameter (m)", fmt.Sprintf("%.2f m", nDia), nDia, 0.03, 2.0, func(v float64) {
+						p.ctrl.SetFuselageNosecone(fi, curLaw, nLen, v)
+					})},
+				)
+			}
 		}
 	}
 	// Dedicated Flyout Wing Node Editor, Span Split, Fuel Tank & Control Responses
@@ -453,6 +511,25 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 						}),
 					)
 				})
+			}})
+			rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+				rc := w.RadialCount
+				if rc < 1 {
+					rc = 1
+				}
+				return components.PropRowStepper(gtx, th, "Radial Fins (1..8)", fmt.Sprintf("%d", rc), true,
+					p.click("wing_rad_prev_"+idTag), p.click("wing_rad_next_"+idTag),
+					func() {
+						if rc > 1 {
+							p.ctrl.SetWingRadialCount(wi, rc-1)
+						}
+					},
+					func() {
+						if rc < 8 {
+							p.ctrl.SetWingRadialCount(wi, rc+1)
+						}
+					},
+				)
 			}})
 			rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
 				return components.PropRowToggle(gtx, th, "Fuel Tank (Wet Wing)", w.FuelTank, false, p.click("wing_fuel_"+idTag), func() {

@@ -87,13 +87,30 @@ func BuildVLMMesh(wings []*component.EvaluatedWing, cfg VLMConfig) *VLMMesh {
 		surfID := uint32(surfIdx)
 		start := len(out.Panels)
 
-		sides := []float64{1.0}
-		if w.Spec.Symmetric {
-			sides = []float64{1.0, -1.0}
+		type surfCopy struct {
+			sideSign float64
+			rotRad   float64
 		}
+		var copies []surfCopy
+		if w.Spec.RadialCount >= 2 {
+			for k := 0; k < w.Spec.RadialCount; k++ {
+				copies = append(copies, surfCopy{
+					sideSign: 1.0,
+					rotRad:   2.0 * math.Pi * float64(k) / float64(w.Spec.RadialCount),
+				})
+			}
+		} else {
+			copies = []surfCopy{{sideSign: 1.0}}
+			if w.Spec.Symmetric {
+				copies = append(copies, surfCopy{sideSign: -1.0})
+			}
+		}
+		radialPivot := math3d.Vec3{X: w.Spec.OriginCAD.X, Y: 0, Z: 0}
 
 		totalSpan := w.Metrics.Span
-		if w.Spec.Symmetric {
+		if w.Spec.RadialCount >= 2 {
+			totalSpan /= float64(w.Spec.RadialCount)
+		} else if w.Spec.Symmetric {
 			totalSpan *= 0.5
 		}
 		if totalSpan <= 1e-12 {
@@ -110,7 +127,8 @@ func BuildVLMMesh(wings []*component.EvaluatedWing, cfg VLMConfig) *VLMMesh {
 			}
 		}
 
-		for _, sideSign := range sides {
+		for _, cp := range copies {
+			sideSign := cp.sideSign
 			for segIdx := 0; segIdx < len(w.Stations)-1; segIdx++ {
 				s0, s1 := w.Stations[segIdx], w.Stations[segIdx+1]
 				for j := 0; j < cfg.NSpanPerSeg; j++ {
@@ -134,6 +152,12 @@ func BuildVLMMesh(wings []*component.EvaluatedWing, cfg VLMConfig) *VLMMesh {
 					leB.Y *= sideSign
 					teA.Y *= sideSign
 					teB.Y *= sideSign
+					if cp.rotRad != 0 {
+						leA = component.RotatePointAboutXAxis(leA, radialPivot, cp.rotRad)
+						leB = component.RotatePointAboutXAxis(leB, radialPivot, cp.rotRad)
+						teA = component.RotatePointAboutXAxis(teA, radialPivot, cp.rotRad)
+						teB = component.RotatePointAboutXAxis(teB, radialPivot, cp.rotRad)
+					}
 
 					// Flat strip unit normal so camber offsets perpendicular to canted/vertical tails.
 					stripNorm := teB.Sub(leA).Cross(leB.Sub(teA)).Normalized()

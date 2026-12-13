@@ -30,6 +30,7 @@ type EvaluatedFuselage struct {
 	WetArea float64
 	Volume  float64
 	MaxArea float64
+	Mirror  *EvaluatedFuselage // Non-nil when Spec.Symmetric && |OriginCAD.Y| > 1e-4
 }
 
 // EvaluateFuselage evaluates a model.FuselageSpec into cross-section rings, NURBS loft,
@@ -178,7 +179,7 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 	}
 	length := math.Abs(rings[len(rings)-1].StationX - rings[0].StationX)
 
-	return &EvaluatedFuselage{
+	out := &EvaluatedFuselage{
 		Spec:    spec,
 		Rings:   rings,
 		Surface: surf,
@@ -200,7 +201,14 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 		WetArea: wet,
 		Volume:  vol,
 		MaxArea: maxA,
-	}, nil
+	}
+	if spec.Symmetric && math.Abs(spec.OriginCAD.Y) > 1e-4 {
+		if mir, err := EvaluateFuselage(MirroredFuselageSpec(spec), nCirc); err == nil {
+			out.Mirror = mir
+			out.BRep.BBox = out.BRep.BBox.Union(mir.BRep.BBox)
+		}
+	}
+	return out, nil
 }
 
 // FuelTank represents an internal triangulated fuel cavity in CAD coordinates

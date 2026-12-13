@@ -253,24 +253,51 @@ func BuildAircraftPreviewMeshWithControls(m *model.AircraftModel, defl ControlDe
 	panelID := uint32(1)
 
 	for _, f := range m.Geometry.Fuselages {
-		startTri := mb.TriangleCount()
-		appendFuselage(mb, f, compID, &panelID)
-		if f.RotationDeg.X != 0 || f.RotationDeg.Y != 0 || f.RotationDeg.Z != 0 {
-			pivot := f.OriginCAD
-			if len(f.Sections) >= 2 {
-				cx := 0.5 * (f.Sections[0].StationX + f.Sections[len(f.Sections)-1].StationX)
-				cz := 0.5 * (f.Sections[0].CenterZ + f.Sections[len(f.Sections)-1].CenterZ)
-				pivot = math3d.Vec3{X: f.OriginCAD.X + cx, Y: f.OriginCAD.Y, Z: f.OriginCAD.Z + cz}
+		appendOneFuse := func(fs model.FuselageSpec) {
+			startTri := mb.TriangleCount()
+			appendFuselage(mb, fs, compID, &panelID)
+			if fs.RotationDeg.X != 0 || fs.RotationDeg.Y != 0 || fs.RotationDeg.Z != 0 {
+				pivot := fs.OriginCAD
+				if len(fs.Sections) >= 2 {
+					cx := 0.5 * (fs.Sections[0].StationX + fs.Sections[len(fs.Sections)-1].StationX)
+					cz := 0.5 * (fs.Sections[0].CenterZ + fs.Sections[len(fs.Sections)-1].CenterZ)
+					pivot = math3d.Vec3{X: fs.OriginCAD.X + cx, Y: fs.OriginCAD.Y, Z: fs.OriginCAD.Z + cz}
+				}
+				rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), pivot, fs.RotationDeg, false)
 			}
-			rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), pivot, f.RotationDeg, false)
+		}
+		appendOneFuse(f)
+		if f.Symmetric && math.Abs(f.OriginCAD.Y) > 1e-4 {
+			mir := f
+			mir.Symmetric = false
+			mir.OriginCAD = math3d.Vec3{X: f.OriginCAD.X, Y: -f.OriginCAD.Y, Z: f.OriginCAD.Z}
+			mir.RotationDeg = math3d.Vec3{X: -f.RotationDeg.X, Y: f.RotationDeg.Y, Z: -f.RotationDeg.Z}
+			appendOneFuse(mir)
 		}
 		compID++
 	}
 	for _, w := range m.Geometry.Wings {
-		startTri := mb.TriangleCount()
-		appendWingWithControls(mb, w, compID, &panelID, defl)
-		if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
-			rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), w.OriginCAD, w.RotationDeg, w.Symmetric)
+		if w.RadialCount >= 2 {
+			wSingle := w
+			wSingle.Symmetric = false
+			radialPivot := math3d.Vec3{X: w.OriginCAD.X, Y: 0, Z: 0}
+			for k := 0; k < w.RadialCount; k++ {
+				startTri := mb.TriangleCount()
+				appendWingWithControls(mb, wSingle, compID, &panelID, defl)
+				if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
+					rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), w.OriginCAD, w.RotationDeg, false)
+				}
+				if k > 0 {
+					rollDeg := float64(k) * 360.0 / float64(w.RadialCount)
+					rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), radialPivot, math3d.Vec3{X: rollDeg}, false)
+				}
+			}
+		} else {
+			startTri := mb.TriangleCount()
+			appendWingWithControls(mb, w, compID, &panelID, defl)
+			if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
+				rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), w.OriginCAD, w.RotationDeg, w.Symmetric)
+			}
 		}
 		compID++
 	}

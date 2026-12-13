@@ -69,6 +69,9 @@ func BuildEvaluatedGeometry(m *model.AircraftModel) ([]*component.EvaluatedWing,
 			return nil, nil, fmt.Errorf("fuselage %q: %w", fs.ID, err)
 		}
 		fuses = append(fuses, ef)
+		if ef.Mirror != nil {
+			fuses = append(fuses, ef.Mirror)
+		}
 	}
 	return wings, fuses, nil
 }

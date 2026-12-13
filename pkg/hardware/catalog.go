@@ -77,6 +77,23 @@ var (
 
 const evalCatalogSubsetLimit = 12
 
+// evalStarterCatalogIDs curates the 12-item Free Evaluation starter subset so civil
+// UAV and sounding-rocket builders have essential motors, batteries, FC, sensors, and tanks.
+var evalStarterCatalogIDs = []string{
+	"np_motor_outrunner_80kv",
+	"solid_state_battery_pack",
+	"np_board_fc_h7",
+	"rotax_915_is",
+	"sensor_imu_tactical_6dof",
+	"sensor_gnss_rtk_dualband",
+	"sensor_pitot_aoa_heated",
+	"np_gimbal_2axis_eo",
+	"gear_uav_tactical",
+	"hx_compact_uav_radiator",
+	"pump_uav_efi_fuel_highp",
+	"fuselage_conformal_tank",
+}
+
 // OEMCatalog returns the full 154-item OEM/ATA hardware catalog when the active
 // license authorizes FeatureOEMCatalog, or a license.ErrLocked error in
 // Public Free Evaluation Mode.
@@ -87,14 +104,38 @@ func OEMCatalog() ([]CatalogEntry, error) {
 	return corehw.Catalog(), nil
 }
 
-// Catalog returns all 154 OEM/ATA hardware entries when licensed, or a limited
-// starter evaluation subset in Public Free Evaluation Mode.
+// Catalog returns all 154 OEM/ATA hardware entries when licensed, or a curated
+// 12-item starter evaluation subset in Public Free Evaluation Mode.
 func Catalog() []CatalogEntry {
 	all := corehw.Catalog()
 	if evalgate.Allows(license.FeatureOEMCatalog) || len(all) <= evalCatalogSubsetLimit {
 		return all
 	}
-	return all[:evalCatalogSubsetLimit]
+	byID := make(map[string]CatalogEntry, len(all))
+	for _, e := range all {
+		byID[e.ID] = e
+	}
+	out := make([]CatalogEntry, 0, evalCatalogSubsetLimit)
+	seen := make(map[string]bool, evalCatalogSubsetLimit)
+	for _, id := range evalStarterCatalogIDs {
+		if e, ok := byID[id]; ok && !seen[id] {
+			out = append(out, e)
+			seen[id] = true
+			if len(out) >= evalCatalogSubsetLimit {
+				return out
+			}
+		}
+	}
+	for _, e := range all {
+		if !seen[e.ID] {
+			out = append(out, e)
+			seen[e.ID] = true
+			if len(out) >= evalCatalogSubsetLimit {
+				break
+			}
+		}
+	}
+	return out
 }
 
 // ByCategory returns OEM/ATA hardware entries in cat filtered by active license tier.

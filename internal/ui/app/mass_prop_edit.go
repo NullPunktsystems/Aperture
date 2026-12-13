@@ -1,10 +1,12 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strings"
 
+	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/prop"
@@ -212,6 +214,201 @@ func (c *Controller) SetPropulsionType(propType string) bool {
 		},
 		UndoFn: func(m *model.AircraftModel) error {
 			m.Propulsion = append([]model.PropulsionSpec(nil), prev...)
+			return nil
+		},
+	}
+	return c.CommitEditInteractive(cmd) == nil
+}
+
+// UpdatePrimaryPropulsion mutates m.Propulsion[0] with Undo/Redo support and
+// immediately refreshes LiveProp and LiveAero (including rocket wet/dry CG shift).
+func (c *Controller) UpdatePrimaryPropulsion(mut func(*model.PropulsionSpec)) bool {
+	cur := c.Store.Snapshot()
+	if cur == nil || mut == nil {
+		return false
+	}
+	prev := append([]model.PropulsionSpec(nil), cur.Propulsion...)
+	var next model.PropulsionSpec
+	if len(cur.Propulsion) > 0 {
+		next = cur.Propulsion[0]
+	} else {
+		next = defaultPropulsionSpecForType("electric")
+	}
+	mut(&next)
+	cmd := &model.FuncCommand{
+		CmdID: "update-primary-propulsion",
+		Desc:  fmt.Sprintf("Update Propulsion %s", next.Name),
+		Paths: []string{"propulsion"},
+		DoFn: func(m *model.AircraftModel) error {
+			if len(m.Propulsion) == 0 {
+				m.Propulsion = []model.PropulsionSpec{next}
+			} else {
+				m.Propulsion[0] = next
+			}
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			m.Propulsion = append([]model.PropulsionSpec(nil), prev...)
+			return nil
+		},
+	}
+	if c.CommitEditInteractive(cmd) != nil {
+		return false
+	}
+	c.RefreshLivePhysics(context.Background())
+	return true
+}
+
+// AddNoseconePrimitive creates a parametric circular nosecone fuselage loft
+// using component.BuildNoseconeSections with Undo/Redo support.
+func (c *Controller) AddNoseconePrimitive(law string, lengthM, baseDiaM float64) bool {
+	cur := c.Store.Snapshot()
+	if cur == nil {
+		return false
+	}
+	if strings.TrimSpace(law) == "" {
+		law = "von_karman"
+	}
+	if lengthM <= 0.02 {
+		lengthM = 0.45
+	}
+	if baseDiaM <= 0.01 {
+		baseDiaM = 0.12
+	}
+	idx := len(cur.Geometry.Fuselages) + 1
+	nose := model.FuselageSpec{
+		ID:               fmt.Sprintf("nosecone_%d", idx),
+		Name:             fmt.Sprintf("Nosecone %d", idx),
+		Role:             "nosecone",
+		NoseconeLaw:      law,
+		NoseconeLengthM:  lengthM,
+		NoseconeBaseDiaM: baseDiaM,
+		OriginCAD:        math3d.Vec3{X: 0, Y: 0, Z: 0},
+		Sections:         component.BuildNoseconeSections(law, lengthM, baseDiaM, 17),
+	}
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("add-nosecone-%d", idx),
+		Desc:  fmt.Sprintf("Add %s (%s)", nose.Name, law),
+		Paths: []string{"geometry.fuselages", "ref"},
+		DoFn: func(m *model.AircraftModel) error {
+			m.Geometry.Fuselages = append(m.Geometry.Fuselages, nose)
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if len(m.Geometry.Fuselages) > 0 {
+				m.Geometry.Fuselages = m.Geometry.Fuselages[:len(m.Geometry.Fuselages)-1]
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+	}
+	return c.CommitEditInteractive(cmd) == nil
+}
+
+// SetFuselageNosecone regenerates nosecone loft stations for fuselage fIdx with Undo/Redo.
+func (c *Controller) SetFuselageNosecone(fIdx int, law string, lengthM, baseDiaM float64) bool {
+	cur := c.Store.Snapshot()
+	if cur == nil || fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
+		return false
+	}
+	if strings.TrimSpace(law) == "" {
+		law = "von_karman"
+	}
+	if lengthM <= 0.02 {
+		lengthM = 0.45
+	}
+	if baseDiaM <= 0.01 {
+		baseDiaM = 0.12
+	}
+	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
+	next := cloneFuselageSpec(orig)
+	next.Role = "nosecone"
+	next.NoseconeLaw = law
+	next.NoseconeLengthM = lengthM
+	next.NoseconeBaseDiaM = baseDiaM
+	next.Sections = component.BuildNoseconeSections(law, lengthM, baseDiaM, 17)
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("edit-nosecone-%d", fIdx),
+		Desc:  fmt.Sprintf("Edit Nosecone (%s, L=%.2fm, D=%.2fm)", law, lengthM, baseDiaM),
+		Paths: []string{"geometry.fuselages", "ref"},
+		DoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(next)
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
+			}
+			RecomputeReferenceGeom(m)
+			return nil
+		},
+	}
+	return c.CommitEditInteractive(cmd) == nil
+}
+
+// SetFuselageSymmetric toggles bilateral Y -> -Y mirroring on fuselage/boom fIdx with Undo/Redo.
+func (c *Controller) SetFuselageSymmetric(fIdx int, sym bool) bool {
+	cur := c.Store.Snapshot()
+	if cur == nil || fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
+		return false
+	}
+	prev := cur.Geometry.Fuselages[fIdx].Symmetric
+	if prev == sym {
+		return false
+	}
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("fus-sym-%d", fIdx),
+		Desc:  fmt.Sprintf("Set Fuselage Symmetric=%v", sym),
+		Paths: []string{"geometry.fuselages"},
+		DoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx].Symmetric = sym
+			}
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if fIdx < len(m.Geometry.Fuselages) {
+				m.Geometry.Fuselages[fIdx].Symmetric = prev
+			}
+			return nil
+		},
+	}
+	return c.CommitEditInteractive(cmd) == nil
+}
+
+// SetWingRadialCount sets RadialCount (1..8) on wing/fin wIdx with Undo/Redo support.
+func (c *Controller) SetWingRadialCount(wIdx, count int) bool {
+	cur := c.Store.Snapshot()
+	if cur == nil || wIdx < 0 || wIdx >= len(cur.Geometry.Wings) {
+		return false
+	}
+	if count < 1 {
+		count = 1
+	} else if count > 8 {
+		count = 8
+	}
+	prev := cur.Geometry.Wings[wIdx].RadialCount
+	if prev == count {
+		return false
+	}
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("wing-radial-%d", wIdx),
+		Desc:  fmt.Sprintf("Set Radial Fins = %d", count),
+		Paths: []string{"geometry.wings"},
+		DoFn: func(m *model.AircraftModel) error {
+			if wIdx < len(m.Geometry.Wings) {
+				m.Geometry.Wings[wIdx].RadialCount = count
+			}
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if wIdx < len(m.Geometry.Wings) {
+				m.Geometry.Wings[wIdx].RadialCount = prev
+			}
 			return nil
 		},
 	}

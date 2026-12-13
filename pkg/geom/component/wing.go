@@ -238,7 +238,9 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 
 	halfSpan := math.Abs(stations[len(stations)-1].SpanY - stations[0].SpanY)
 	mult := 1.0
-	if spec.Symmetric {
+	if spec.RadialCount >= 2 {
+		mult = float64(spec.RadialCount)
+	} else if spec.Symmetric {
 		mult = 2.0
 	}
 	totalArea := halfArea * mult
@@ -277,7 +279,33 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 	bbox := surfR.BBox()
 
 	var surfL *nurbs.NURBSSurface
-	if spec.Symmetric {
+	if spec.RadialCount >= 2 {
+		pivot := math3d.Vec3{X: spec.OriginCAD.X, Y: 0, Z: 0}
+		for k := 1; k < spec.RadialCount; k++ {
+			ang := 2.0 * math.Pi * float64(k) / float64(spec.RadialCount)
+			ringsK := make([][]math3d.Vec3, len(stations))
+			for i, st := range stations {
+				rot := make([]math3d.Vec3, len(st.Ring3D))
+				for j, p := range st.Ring3D {
+					rot[j] = RotatePointAboutXAxis(p, pivot, ang)
+				}
+				ringsK[i] = rot
+			}
+			surfK, err := nurbs.LoftSections(ringsK, 1, 3)
+			if err != nil {
+				return nil, err
+			}
+			faces = append(faces, nurbs.BRepFace{
+				ID:          fmt.Sprintf("%s_oml_fin_%d", spec.ID, k+1),
+				ComponentID: spec.ID,
+				Surface:     surfK,
+				OutwardSign: 1,
+				ProfileTol:  0.0005,
+				SurfaceRa:   1.6e-6,
+			})
+			bbox = bbox.Union(surfK.BBox())
+		}
+	} else if spec.Symmetric {
 		ringsL := make([][]math3d.Vec3, len(stations))
 		for i, st := range stations {
 			mir := make([]math3d.Vec3, len(st.Ring3D))

@@ -152,7 +152,32 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach, altM flo
 		CDTotal:     make([]float64, len(alphas)),
 		PanelChordN: 4,
 	}
-	if m == nil || len(m.Geometry.Wings) == 0 {
+	if m == nil {
+		return st
+	}
+	if geombridge.IsRocketModel(m) {
+		if rRes, ok := geombridge.EvaluateRocketBarrowman(m, mach, altM); ok && rRes != nil {
+			st.RocketMode = true
+			st.RocketXCP = finiteOrZero(rRes.XCP)
+			st.RocketXCGWet = finiteOrZero(rRes.XCGWet)
+			st.RocketXCGDry = finiteOrZero(rRes.XCGDry)
+			st.RocketCaliberD = finiteOrZero(rRes.CaliberD)
+			st.RocketStaticMarginWetCal = finiteOrZero(rRes.StaticMarginWetCal)
+			st.RocketStaticMarginDryCal = finiteOrZero(rRes.StaticMarginDryCal)
+			st.RocketCDBase = finiteOrZero(rRes.CDBase)
+			st.RocketCNAlpha = finiteOrZero(rRes.CNAlphaTotal)
+			st.XCG = st.RocketXCGWet
+			st.XNP = st.RocketXCP
+			st.SRefM2 = finiteOrZero(0.25 * math.Pi * rRes.CaliberD * rRes.CaliberD)
+			st.MAC = finiteOrZero(rRes.CaliberD)
+			st.Reynolds = finiteOrZero(atmoSt.Rho * velMS * rRes.CaliberD / math.Max(atmoSt.Mu, 1e-9))
+			st.CD0Total = finiteOrZero(rRes.CDFriction + rRes.CDBase)
+			st.CDWave = finiteOrZero(rRes.CDWave)
+			st.CLAlpha = st.RocketCNAlpha
+			return st
+		}
+	}
+	if len(m.Geometry.Wings) == 0 {
 		return st
 	}
 

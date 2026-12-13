@@ -230,16 +230,25 @@ func aircraftToCADAssemblyWithOptions(m *model.AircraftModel, opts STEPPMIOption
 			continue
 		}
 		pm := mesh.BuildFuselageMesh(ef, uint32(100+i+1), uint32(100+i+1))
-		tris := panelMeshToMMTriangles(pm)
-		if len(tris) == 0 {
-			continue
+		if tris := panelMeshToMMTriangles(pm); len(tris) > 0 {
+			parts = append(parts, cadexport.AssemblyPart{
+				ID:           id,
+				Name:         name,
+				MaterialSpec: m.Structure.MaterialSpec,
+				Triangles:    tris,
+			})
 		}
-		parts = append(parts, cadexport.AssemblyPart{
-			ID:           id,
-			Name:         name,
-			MaterialSpec: m.Structure.MaterialSpec,
-			Triangles:    tris,
-		})
+		if ef.Mirror != nil {
+			pmMir := mesh.BuildFuselageMesh(ef.Mirror, uint32(150+i+1), uint32(150+i+1))
+			if trisMir := panelMeshToMMTriangles(pmMir); len(trisMir) > 0 {
+				parts = append(parts, cadexport.AssemblyPart{
+					ID:           id + "_port",
+					Name:         name + " (Port)",
+					MaterialSpec: m.Structure.MaterialSpec,
+					Triangles:    trisMir,
+				})
+			}
+		}
 	}
 
 	// 2. Watertight wing / tail / canard / LERX shells (both starboard and port for symmetric wings).
@@ -287,9 +296,14 @@ func aircraftToCADAssemblyWithOptions(m *model.AircraftModel, opts STEPPMIOption
 			}
 			pID, pName := id, name
 			pNet, pHasNURBS := net, hasNURBS
-			if si == 1 {
-				pID = id + "_port"
-				pName = name + " (Port)"
+			if si > 0 {
+				if w.RadialCount >= 2 {
+					pID = fmt.Sprintf("%s_fin_%d", id, si+1)
+					pName = fmt.Sprintf("%s (Fin %d)", name, si+1)
+				} else {
+					pID = id + "_port"
+					pName = name + " (Port)"
+				}
 				pHasNURBS = false
 			}
 			parts = append(parts, cadexport.AssemblyPart{

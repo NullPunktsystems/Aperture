@@ -129,6 +129,200 @@ func propulsionMetricsForState(pr app.LivePropState, m *model.AircraftModel) [][
 	}
 }
 
+func propulsionSizingRows(th *theme.Theme, ctrl *app.Controller, pr app.LivePropState, m *model.AircraftModel, sliders map[string]*widget.Float, solidClk *widget.Clickable) []layout.Widget {
+	getSlider := func(key string) *widget.Float {
+		fl, ok := sliders[key]
+		if !ok {
+			fl = new(widget.Float)
+			sliders[key] = fl
+		}
+		return fl
+	}
+	var spec model.PropulsionSpec
+	if m != nil && len(m.Propulsion) > 0 {
+		spec = m.Propulsion[0]
+	}
+	var rows []layout.Widget
+	switch {
+	case pr.IsElectric || pr.PropType == "electric":
+		pwr := spec.PowerW
+		if pwr <= 0 {
+			pwr = 1200.0
+		}
+		diam := spec.PropDiamM
+		if diam <= 0 {
+			diam = 0.36
+		}
+		blades := spec.PropBlades
+		if blades < 2 {
+			blades = 2
+		}
+		capAh := spec.BatteryCapacityAh
+		if capAh <= 0 {
+			capAh = 10.0
+		}
+		cells := spec.BatteryCellsS
+		if cells < 3 {
+			cells = 6
+		}
+		rows = append(rows,
+			func(gtx layout.Context) layout.Dimensions {
+				fl := getSlider("prop_elec_pwr")
+				components.SetSliderNorm(fl, pwr, 100.0, 25000.0)
+				d, ch := components.PropRowSlider(gtx, th, "Motor Power", fmt.Sprintf("%.0f W", pwr), false, fl)
+				if ch {
+					v := components.SliderValue(fl, 100.0, 25000.0)
+					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.PowerW = v })
+				}
+				return d
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				fl := getSlider("prop_elec_diam")
+				components.SetSliderNorm(fl, diam, 0.15, 2.50)
+				d, ch := components.PropRowSlider(gtx, th, "Prop Diameter", fmt.Sprintf("%.2f m", diam), true, fl)
+				if ch {
+					v := components.SliderValue(fl, 0.15, 2.50)
+					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.PropDiamM = v })
+				}
+				return d
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				fl := getSlider("prop_elec_blades")
+				components.SetSliderNorm(fl, float64(blades), 2.0, 6.0)
+				d, ch := components.PropRowSlider(gtx, th, "Prop Blades", fmt.Sprintf("%d", blades), false, fl)
+				if ch {
+					v := int(components.SliderValue(fl, 2.0, 6.0) + 0.5)
+					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.PropBlades = v })
+				}
+				return d
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				fl := getSlider("prop_elec_cap")
+				components.SetSliderNorm(fl, capAh, 1.0, 100.0)
+				d, ch := components.PropRowSlider(gtx, th, "Battery Capacity", fmt.Sprintf("%.1f Ah", capAh), true, fl)
+				if ch {
+					v := components.SliderValue(fl, 1.0, 100.0)
+					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.BatteryCapacityAh = v })
+				}
+				return d
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				fl := getSlider("prop_elec_cells")
+				components.SetSliderNorm(fl, float64(cells), 3.0, 24.0)
+				d, ch := components.PropRowSlider(gtx, th, "Battery Cells", fmt.Sprintf("%dS", cells), false, fl)
+				if ch {
+					v := int(components.SliderValue(fl, 3.0, 24.0) + 0.5)
+					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.BatteryCellsS = v })
+				}
+				return d
+			},
+		)
+	case pr.IsPiston || pr.PropType == "piston_prop":
+		pwr := spec.PowerW
+		if pwr <= 0 {
+			pwr = 119312.0
+		}
+		diam := spec.PropDiamM
+		if diam <= 0 {
+			diam = 1.90
+		}
+		blades := spec.PropBlades
+		if blades < 2 {
+			blades = 2
+		}
+		rows = append(rows,
+			func(gtx layout.Context) layout.Dimensions {
+				fl := getSlider("prop_pist_pwr")
+				components.SetSliderNorm(fl, pwr, 5000.0, 400000.0)
+				d, ch := components.PropRowSlider(gtx, th, "Rated Power", fmt.Sprintf("%.1f kW", pwr/1000.0), false, fl)
+				if ch {
+					v := components.SliderValue(fl, 5000.0, 400000.0)
+					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.PowerW = v })
+				}
+				return d
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				fl := getSlider("prop_pist_diam")
+				components.SetSliderNorm(fl, diam, 0.40, 3.20)
+				d, ch := components.PropRowSlider(gtx, th, "Prop Diameter", fmt.Sprintf("%.2f m", diam), true, fl)
+				if ch {
+					v := components.SliderValue(fl, 0.40, 3.20)
+					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.PropDiamM = v })
+				}
+				return d
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				fl := getSlider("prop_pist_blades")
+				components.SetSliderNorm(fl, float64(blades), 2.0, 6.0)
+				d, ch := components.PropRowSlider(gtx, th, "Prop Blades", fmt.Sprintf("%d", blades), false, fl)
+				if ch {
+					v := int(components.SliderValue(fl, 2.0, 6.0) + 0.5)
+					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.PropBlades = v })
+				}
+				return d
+			},
+		)
+	case pr.IsRocket || pr.PropType == "rocket":
+		isp := spec.IspS
+		if isp <= 0 {
+			isp = 245.0
+		}
+		burn := spec.BurnTimeS
+		if burn <= 0 {
+			burn = 12.0
+		}
+		pmass := spec.PropMassKg
+		if pmass <= 0 {
+			pmass = 12.5
+		}
+		solid := spec.IsSolid
+		rows = append(rows,
+			func(gtx layout.Context) layout.Dimensions {
+				fl := getSlider("prop_rk_isp")
+				components.SetSliderNorm(fl, isp, 150.0, 460.0)
+				d, ch := components.PropRowSlider(gtx, th, "Specific Impulse", fmt.Sprintf("%.0f s", isp), false, fl)
+				if ch {
+					v := components.SliderValue(fl, 150.0, 460.0)
+					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.IspS = v })
+				}
+				return d
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				fl := getSlider("prop_rk_burn")
+				components.SetSliderNorm(fl, burn, 1.0, 180.0)
+				d, ch := components.PropRowSlider(gtx, th, "Burn Time", fmt.Sprintf("%.1f s", burn), true, fl)
+				if ch {
+					v := components.SliderValue(fl, 1.0, 180.0)
+					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.BurnTimeS = v })
+				}
+				return d
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				fl := getSlider("prop_rk_mass")
+				components.SetSliderNorm(fl, pmass, 0.2, 500.0)
+				d, ch := components.PropRowSlider(gtx, th, "Propellant Mass", fmt.Sprintf("%.1f kg", pmass), false, fl)
+				if ch {
+					v := components.SliderValue(fl, 0.2, 500.0)
+					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.PropMassKg = v })
+				}
+				return d
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				lbl := "Liquid Bipropellant"
+				if solid {
+					lbl = "Solid Grain"
+				}
+				return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, solidClk, "Grain Mode: "+lbl, solid, func() {
+						ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.IsSolid = !ps.IsSolid })
+					})
+				})
+			},
+		)
+	}
+	return rows
+}
+
 func (p *IDEPropertyGridPanel) discreteMassItemRows(th *theme.Theme, m *model.AircraftModel) []func(gtx layout.Context) layout.Dimensions {
 	c := p.ctrl
 	rows := []func(gtx layout.Context) layout.Dimensions{
