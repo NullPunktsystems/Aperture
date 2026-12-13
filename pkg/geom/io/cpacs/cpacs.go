@@ -238,7 +238,7 @@ func ImportXML(raw []byte) (*model.AircraftModel, error) {
 		for _, f := range am.Fuselages.Items {
 			secs := make([]model.FuselageSection, 0, len(f.Sections))
 			for _, s := range f.Sections {
-				if math.IsNaN(s.Width) || math.IsNaN(s.Height) {
+				if !allFinite(s.StationX, s.CenterZ, s.Width, s.Height) {
 					return nil, fmt.Errorf("cpacs: non-finite fuselage section in %q", f.UID)
 				}
 				secs = append(secs, model.FuselageSection{
@@ -248,6 +248,9 @@ func ImportXML(raw []byte) (*model.AircraftModel, error) {
 					Height:   s.Height,
 					Shape:    s.Shape,
 				})
+			}
+			if !allFinite(f.Origin.X, f.Origin.Y, f.Origin.Z) {
+				return nil, fmt.Errorf("cpacs: non-finite fuselage origin in %q", f.UID)
 			}
 			out.Geometry.Fuselages = append(out.Geometry.Fuselages, model.FuselageSpec{
 				ID:        f.UID,
@@ -261,8 +264,14 @@ func ImportXML(raw []byte) (*model.AircraftModel, error) {
 
 	if am.Wings != nil {
 		for _, w := range am.Wings.Items {
+			if !allFinite(w.Origin.X, w.Origin.Y, w.Origin.Z) {
+				return nil, fmt.Errorf("cpacs: non-finite wing origin in %q", w.UID)
+			}
 			secs := make([]model.WingSection, 0, len(w.Sections))
 			for _, s := range w.Sections {
+				if !allFinite(s.SpanY, s.Chord, s.TwistDeg, s.DihedralDeg, s.SweepDeg, s.SweepFrac) {
+					return nil, fmt.Errorf("cpacs: non-finite wing section in %q", w.UID)
+				}
 				const deg2rad = math.Pi / 180.0
 				secs = append(secs, model.WingSection{
 					SpanY:     s.SpanY,
@@ -292,4 +301,13 @@ func ImportXML(raw []byte) (*model.AircraftModel, error) {
 		return nil, fmt.Errorf("cpacs: finalize imported aircraft: %w", err)
 	}
 	return out, nil
+}
+
+func allFinite(vals ...float64) bool {
+	for _, v := range vals {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return false
+		}
+	}
+	return true
 }

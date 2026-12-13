@@ -441,6 +441,9 @@ func ParseSelig(r io.Reader) (*Section, error) {
 			x, errX := strconv.ParseFloat(fields[0], 64)
 			y, errY := strconv.ParseFloat(fields[1], 64)
 			if errX == nil && errY == nil {
+				if math.IsNaN(x) || math.IsInf(x, 0) || math.IsNaN(y) || math.IsInf(y, 0) {
+					return nil, errors.New("airfoil: non-finite coordinate in Selig .dat")
+				}
 				pts = append(pts, math3d.Vec2{X: x, Y: y})
 				continue
 			}
@@ -471,16 +474,24 @@ func ParseSelig(r io.Reader) (*Section, error) {
 		}
 	}
 	chord := maxX - minX
-	if chord <= 1e-12 {
-		return nil, errors.New("airfoil: zero chord in Selig .dat")
+	if math.IsNaN(chord) || math.IsInf(chord, 0) || chord <= 1e-12 {
+		return nil, errors.New("airfoil: invalid or non-finite chord in Selig .dat")
 	}
 	upper := make([]math3d.Vec2, 0, leIdx+1)
 	for i := leIdx; i >= 0; i-- {
-		upper = append(upper, math3d.Vec2{X: (pts[i].X - minX) / chord, Y: pts[i].Y / chord})
+		nx, ny := (pts[i].X-minX)/chord, pts[i].Y/chord
+		if math.IsNaN(nx) || math.IsInf(nx, 0) || math.IsNaN(ny) || math.IsInf(ny, 0) {
+			return nil, errors.New("airfoil: non-finite normalized coordinate in Selig .dat")
+		}
+		upper = append(upper, math3d.Vec2{X: nx, Y: ny})
 	}
 	lower := make([]math3d.Vec2, 0, len(pts)-leIdx)
 	for i := leIdx; i < len(pts); i++ {
-		lower = append(lower, math3d.Vec2{X: (pts[i].X - minX) / chord, Y: pts[i].Y / chord})
+		nx, ny := (pts[i].X-minX)/chord, pts[i].Y/chord
+		if math.IsNaN(nx) || math.IsInf(nx, 0) || math.IsNaN(ny) || math.IsInf(ny, 0) {
+			return nil, errors.New("airfoil: non-finite normalized coordinate in Selig .dat")
+		}
+		lower = append(lower, math3d.Vec2{X: nx, Y: ny})
 	}
 	if name == "" {
 		name = "SeligAirfoil"
