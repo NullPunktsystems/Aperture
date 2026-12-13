@@ -201,10 +201,7 @@ func TestMirrorSelectedPlanesAndSingleUndo(t *testing.T) {
 		t.Fatalf("offset pod: %v", err)
 	}
 
-	// Add an offset hardware item at Y=+1.5
-	if ctrl.LiveHardware == nil {
-		ctrl.LiveHardware = &hardware.HardwareLayout{}
-	}
+	// Add an offset hardware item at Y=+1.5 under ctrl.mu so background refresh cannot race.
 	hwItem := hardware.HardwareItem{
 		ID:          "pod_sensor_r",
 		Name:        "Right Pod Sensor",
@@ -212,10 +209,15 @@ func TestMirrorSelectedPlanesAndSingleUndo(t *testing.T) {
 		RotationDeg: math3d.Vec3{X: 10, Y: 5, Z: 25},
 		LengthM:     0.6, WidthM: 0.3, HeightM: 0.3,
 	}
+	ctrl.mu.Lock()
+	if ctrl.LiveHardware == nil {
+		ctrl.LiveHardware = &hardware.HardwareLayout{}
+	}
 	ctrl.LiveHardware.Items = append(ctrl.LiveHardware.Items, hwItem)
+	origHWCount := len(ctrl.LiveHardware.Items)
+	ctrl.mu.Unlock()
 
 	origFusCount := len(ctrl.Store.Snapshot().Geometry.Fuselages)
-	origHWCount := len(ctrl.LiveHardware.Items)
 
 	// Multi-select offset fuselage + offset hardware, then Mirror across Y=0
 	ctrl.SetMultiSelection([]uint32{uint32(podIdx + 1)}, []string{"pod_sensor_r"}, false, true)
@@ -230,10 +232,11 @@ func TestMirrorSelectedPlanesAndSingleUndo(t *testing.T) {
 	if math.Abs(mirFus.OriginCAD.Y+2.0) > 1e-6 || math.Abs(mirFus.RotationDeg.X+15) > 1e-6 || math.Abs(mirFus.RotationDeg.Z+30) > 1e-6 {
 		t.Fatalf("unexpected mirrored fuselage Y: origin=%v rot=%v", mirFus.OriginCAD, mirFus.RotationDeg)
 	}
-	if len(ctrl.LiveHardware.Items) != origHWCount+1 {
-		t.Fatalf("MirrorSelected(Y) hw count = %d, want %d", len(ctrl.LiveHardware.Items), origHWCount+1)
+	hwAfterY := ctrl.ActiveHardwareSnapshot()
+	if len(hwAfterY.Items) != origHWCount+1 {
+		t.Fatalf("MirrorSelected(Y) hw count = %d, want %d", len(hwAfterY.Items), origHWCount+1)
 	}
-	mirHW := ctrl.LiveHardware.Items[origHWCount]
+	mirHW := hwAfterY.Items[origHWCount]
 	if math.Abs(mirHW.PositionCAD.Y+1.5) > 1e-6 || math.Abs(mirHW.RotationDeg.X+10) > 1e-6 || math.Abs(mirHW.RotationDeg.Z+25) > 1e-6 {
 		t.Fatalf("unexpected mirrored hw Y: pos=%v rot=%v", mirHW.PositionCAD, mirHW.RotationDeg)
 	}
@@ -242,9 +245,10 @@ func TestMirrorSelectedPlanesAndSingleUndo(t *testing.T) {
 	if err := ctrl.Undo(); err != nil {
 		t.Fatalf("Undo MirrorSelected(Y): %v", err)
 	}
-	if len(ctrl.Store.Snapshot().Geometry.Fuselages) != origFusCount || len(ctrl.LiveHardware.Items) != origHWCount {
+	hwAfterUndoY := ctrl.ActiveHardwareSnapshot()
+	if len(ctrl.Store.Snapshot().Geometry.Fuselages) != origFusCount || len(hwAfterUndoY.Items) != origHWCount {
 		t.Fatalf("Undo did not restore counts: fus=%d/%d hw=%d/%d",
-			len(ctrl.Store.Snapshot().Geometry.Fuselages), origFusCount, len(ctrl.LiveHardware.Items), origHWCount)
+			len(ctrl.Store.Snapshot().Geometry.Fuselages), origFusCount, len(hwAfterUndoY.Items), origHWCount)
 	}
 
 	// Test Mirror X and Mirror Z + ToggleMirrorSelected
@@ -279,13 +283,13 @@ func TestMirrorSelectedPlanesAndSingleUndo(t *testing.T) {
 	if !ctrl.Store.Snapshot().Geometry.Fuselages[podIdx].Symmetric {
 		t.Fatalf("expected fuselage Symmetric=true after ToggleMirrorSelected")
 	}
-	if !ctrl.LiveHardware.Find("pod_sensor_r").Symmetric {
+	if !ctrl.ActiveHardwareSnapshot().Find("pod_sensor_r").Symmetric {
 		t.Fatalf("expected hardware Symmetric=true after ToggleMirrorSelected")
 	}
 	if err := ctrl.Undo(); err != nil {
 		t.Fatalf("Undo ToggleMirrorSelected: %v", err)
 	}
-	if ctrl.Store.Snapshot().Geometry.Fuselages[podIdx].Symmetric || ctrl.LiveHardware.Find("pod_sensor_r").Symmetric {
+	if ctrl.Store.Snapshot().Geometry.Fuselages[podIdx].Symmetric || ctrl.ActiveHardwareSnapshot().Find("pod_sensor_r").Symmetric {
 		t.Fatalf("Undo ToggleMirrorSelected did not restore Symmetric=false")
 	}
 }
