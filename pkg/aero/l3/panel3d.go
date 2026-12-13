@@ -246,6 +246,12 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 	cf := make([]float64, n)
 	machLoc := make([]float64, n)
 
+	var sumArea float64
+	for i := 0; i < n; i++ {
+		sumArea += pm.Areas[i]
+	}
+	avgArea := sumArea / math.Max(1.0, float64(n))
+
 	var fTot, mTot math3d.Vec3
 	for i := 0; i < n; i++ {
 		ni := pm.Normals[i]
@@ -257,7 +263,13 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 		e1 := refAxis.Sub(ni.Scale(refAxis.Dot(ni))).Normalized()
 		e2 := ni.Cross(e1).Normalized()
 
-		// Weighted least-squares fit of d(mu) = g1*du + g2*dv over smooth 1-ring neighbors
+		// Weighted least-squares fit of d(mu) = g1*du + g2*dv over smooth 1-ring neighbors.
+		// On tiny ear-clipped wingtip end-cap triangles (area << avgArea), skip sub-millimeter
+		// sliver centroid pairs so piecewise-constant doublet truncation noise is not amplified by 1/d.
+		minD2 := 1e-14
+		if pm.FaceIsTri[i] && pm.Areas[i] < 0.01*avgArea {
+			minD2 = math.Max(minD2, 0.01*avgArea)
+		}
 		var s11, s12, s22, b1, b2 float64
 		for _, nb := range adj[i] {
 			if ni.Dot(pm.Normals[nb]) < 0.25 {
@@ -267,7 +279,7 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 			du := dr.Dot(e1)
 			dv := dr.Dot(e2)
 			d2 := du*du + dv*dv
-			if d2 < 1e-14 {
+			if d2 < minD2 {
 				continue
 			}
 			w := 1.0 / d2

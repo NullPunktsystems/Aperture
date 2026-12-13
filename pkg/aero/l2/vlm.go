@@ -267,11 +267,16 @@ func Solve(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.Sol
 	hasGround := cfg.HeightAGL > 0 && cfg.HeightAGL < 2.0*math.Max(1.0, mesh.Ref.BRef)
 	zGround := -cfg.HeightAGL // In CAD (+Z up), ground plane lies at z = -HeightAGL
 
-	// Assemble N x N AIC matrix in parallel
+	// Assemble N x N AIC matrix in parallel.
+	// Apply Drela/AVL cross-surface vortex core regularization (rc_cross = 0.25 * span_j)
+	// when panel i and horseshoe j belong to different lifting surfaces (e.g. cruciform
+	// horizontal/vertical tail intersection or wing wake passing near an aft tail) so
+	// near-coincident filaments cannot produce a 1/r Biot-Savart singularity.
 	aic := make([]float64, n*n)
 	linalg.ParallelFor(ctx, 0, n, o.MaxWorkers, func(iStart, iEnd int) {
 		twoZG := 2.0 * zGround
 		for i := iStart; i < iEnd; i++ {
+			surfI := mesh.Panels[i].SurfaceID
 			px, py, pz := soa.cx[i], soa.cy[i], soa.cz[i]
 			nx, ny, nz := soa.nx[i], soa.ny[i], soa.nz[i]
 			row := aic[i*n:]
@@ -280,6 +285,14 @@ func Solve(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.Sol
 				bx, by, bz := soa.bx[j], soa.by[j], soa.bz[j]
 				r0x, r0y, r0z := soa.r0x[j], soa.r0y[j], soa.r0z[j]
 				rc2, rc2r02 := soa.rc2[j], soa.rc2r02[j]
+				if mesh.Panels[j].SurfaceID != surfI {
+					rcCross := 0.25 * math.Max(1e-3, mesh.Panels[j].Span)
+					rcCross2 := rcCross * rcCross
+					if rcCross2 > rc2 {
+						rc2 = rcCross2
+						rc2r02 = rcCross2 * (r0x*r0x + r0y*r0y + r0z*r0z)
+					}
+				}
 				vx, vy, vz := horseshoeVelocityFused(px, py, pz, ax, ay, az, bx, by, bz, r0x, r0y, r0z, rc2, rc2r02)
 				if hasGround {
 					// Mirror image horseshoe across z = zGround with opposite circulation;
