@@ -3,7 +3,6 @@ package panels
 import (
 	"fmt"
 	"gioui.org/f32"
-	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"gioui.org/widget"
@@ -706,15 +705,15 @@ func toolBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label s
 func toggleBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, fn func()) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return components.ActionButton(gtx, th, clk, label, active, color.NRGBA{}, fn)
+			return components.Button(gtx, th, clk, label, components.ButtonSecondary, components.ButtonStandard, active, fn)
 		})
 	})
 }
 
-func accentBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, bg color.NRGBA, fn func()) layout.FlexChild {
+func accentBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, _ color.NRGBA, fn func()) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return components.ActionButton(gtx, th, clk, label, true, bg, fn)
+			return components.Button(gtx, th, clk, label, components.ButtonPrimary, components.ButtonStandard, false, fn)
 		})
 	})
 }
@@ -738,13 +737,7 @@ func stepperRow(gtx layout.Context, th *theme.Theme, label, value string, decClk
 
 func sectionHeader(gtx layout.Context, th *theme.Theme, title string) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: unit.Dp(10), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, title)
-			lbl.TextSize = unit.Sp(12)
-			lbl.Font.Weight = font.SemiBold
-			lbl.Color = th.Pal.TextSecondary
-			return lbl.Layout(gtx)
-		})
+		return components.CategoryHeader(gtx, th, nil, title, true, nil)
 	})
 }
 

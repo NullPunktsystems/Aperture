@@ -11,7 +11,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
@@ -105,11 +104,8 @@ func (p *IDEExplorerPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Di
 	m := p.ctrl.Store.Snapshot()
 
 	hdrTitle := "Project Explorer"
-	switch p.activeTab {
-	case 1:
+	if p.activeTab == 1 {
 		hdrTitle = "Primitives Catalog"
-	case 2:
-		hdrTitle = "Cross-Section Loop 2D"
 	}
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -117,7 +113,7 @@ func (p *IDEExplorerPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Di
 			var extra layout.Widget
 			if p.activeTab == 0 && (p.ctrl.SelectedComp > 0 || p.ctrl.SelectedHardwareID != "") {
 				extra = func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &p.btnDel, "Del", false, func() {
+					return components.Button(gtx, th, &p.btnDel, "Del", components.ButtonDanger, components.ButtonCompact, false, func() {
 						if p.ctrl.SelectedHardwareID != "" {
 							p.ctrl.RemoveHardware(p.ctrl.SelectedHardwareID)
 						} else {
@@ -128,24 +124,23 @@ func (p *IDEExplorerPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Di
 			}
 			return components.DockHeader(gtx, th, hdrTitle, extra)
 		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
-			switch p.activeTab {
-			case 1:
-				return p.layoutPrimitives(gtx, th)
-			case 2:
-				return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return p.loopEditor.layoutCrossSectionEditor(gtx, th, m)
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.SegmentedControl(gtx, th, []string{"Project", "Primitives"}, p.activeTab, p.tabClicks[:2], components.SegmentedOpts{FullWidth: true, HeightDp: unit.Dp(22)}, func(idx int) {
+					p.activeTab = idx
+					p.ctrl.MarkDirty(app.DirtyLayout)
 				})
-			default:
-				return p.layoutProjectTree(gtx, th, m)
-			}
+			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.BottomTabStrip(gtx, th, []string{"Project", "Primitives", "Loop 2D"}, p.activeTab, p.tabClicks[:], func(idx int) {
-				p.activeTab = idx
-				p.ctrl.MarkDirty(app.DirtyLayout)
-			})
+			return components.Divider(gtx, th)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			if p.activeTab == 1 {
+				return p.layoutPrimitives(gtx, th)
+			}
+			return p.layoutProjectTree(gtx, th, m)
 		}),
 	)
 }
@@ -694,27 +689,24 @@ func (p *IDEStructurePanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.DockHeader(gtx, th, hdrTitle, func(gtx layout.Context) layout.Dimensions {
-				switch p.activeTab {
-				case 1:
-					animLbl := "Animate"
-					if p.ctrl.Animating {
-						animLbl = "Stop"
-					}
+			var extra layout.Widget
+			if p.activeTab == 1 {
+				animLbl := "Animate"
+				if p.ctrl.Animating {
+					animLbl = "Stop"
+				}
+				extra = func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return LayoutFlyTopBarButton(gtx, th, p.ctrl)
+								return components.Button(gtx, th, &p.btnAnimate, animLbl, components.ButtonSecondary, components.ButtonCompact, p.ctrl.Animating, func() {
+									p.ctrl.Animating = !p.ctrl.Animating
+									p.ctrl.MarkDirty(app.DirtySceneGeom | app.DirtyLayout)
+								})
 							})
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.ToolButton(gtx, th, &p.btnAnimate, animLbl, p.ctrl.Animating, func() {
-								p.ctrl.Animating = !p.ctrl.Animating
-								p.ctrl.MarkDirty(app.DirtySceneGeom | app.DirtyLayout)
-							})
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.ToolButton(gtx, th, &p.btnReset, "Reset", false, func() {
+							return components.Button(gtx, th, &p.btnReset, "Reset", components.ButtonGhost, components.ButtonCompact, false, func() {
 								p.ctrl.GearDeploy01 = 0
 								p.ctrl.FlapDeg = 0
 								p.ctrl.AileronDeg = 0
@@ -728,29 +720,9 @@ func (p *IDEStructurePanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 							})
 						}),
 					)
-				case 2:
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.ToolButton(gtx, th, &p.btnUndo, "Undo", false, func() { _ = p.ctrl.Undo() })
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.ToolButton(gtx, th, &p.btnRedo, "Redo", false, func() { _ = p.ctrl.Redo() })
-						}),
-					)
-				default:
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.ToolButton(gtx, th, &p.btnFit, "Reset View", false, func() {
-								p.ctrl.Camera.Snap(camera.PresetIso)
-								if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
-									p.ctrl.Camera.FitBBox(sc.Primary.BBox)
-								}
-								p.ctrl.MarkDirty(app.DirtyCamera)
-							})
-						}),
-					)
 				}
-			})
+			}
+			return components.DockHeader(gtx, th, hdrTitle, extra)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())

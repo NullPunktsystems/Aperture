@@ -167,7 +167,7 @@ func propulsionSizingRows(th *theme.Theme, ctrl *app.Controller, pr app.LiveProp
 		rows = append(rows,
 			func(gtx layout.Context) layout.Dimensions {
 				fl := getSlider("prop_elec_pwr")
-				d, ev := components.PropRowSliderCoalesced(gtx, th, "Motor Power", fmt.Sprintf("%.0f W", pwr), false, fl, pwr, 100.0, 25000.0)
+				d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Motor Power", fmt.Sprintf("%.0f W", pwr), fl, pwr, 100.0, 25000.0)
 				if ev.DragEnd {
 					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.PowerW = ev.Value })
 				}
@@ -175,7 +175,7 @@ func propulsionSizingRows(th *theme.Theme, ctrl *app.Controller, pr app.LiveProp
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				fl := getSlider("prop_elec_diam")
-				d, ev := components.PropRowSliderCoalesced(gtx, th, "Prop Diameter", fmt.Sprintf("%.2f m", diam), true, fl, diam, 0.15, 2.50)
+				d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Prop Diameter", fmt.Sprintf("%.2f m", diam), fl, diam, 0.15, 2.50)
 				if ev.DragEnd {
 					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.PropDiamM = ev.Value })
 				}
@@ -183,7 +183,7 @@ func propulsionSizingRows(th *theme.Theme, ctrl *app.Controller, pr app.LiveProp
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				fl := getSlider("prop_elec_blades")
-				d, ev := components.PropRowSliderCoalesced(gtx, th, "Prop Blades", fmt.Sprintf("%d", blades), false, fl, float64(blades), 2.0, 6.0)
+				d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Prop Blades", fmt.Sprintf("%d", blades), fl, float64(blades), 2.0, 6.0)
 				if ev.DragEnd {
 					v := int(ev.Value + 0.5)
 					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.PropBlades = v })
@@ -192,7 +192,7 @@ func propulsionSizingRows(th *theme.Theme, ctrl *app.Controller, pr app.LiveProp
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				fl := getSlider("prop_elec_cap")
-				d, ev := components.PropRowSliderCoalesced(gtx, th, "Battery Capacity", fmt.Sprintf("%.1f Ah", capAh), true, fl, capAh, 1.0, 100.0)
+				d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Battery Capacity", fmt.Sprintf("%.1f Ah", capAh), fl, capAh, 1.0, 100.0)
 				if ev.DragEnd {
 					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.BatteryCapacityAh = ev.Value })
 				}
@@ -200,7 +200,7 @@ func propulsionSizingRows(th *theme.Theme, ctrl *app.Controller, pr app.LiveProp
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				fl := getSlider("prop_elec_cells")
-				d, ev := components.PropRowSliderCoalesced(gtx, th, "Battery Cells", fmt.Sprintf("%dS", cells), false, fl, float64(cells), 3.0, 24.0)
+				d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Battery Cells", fmt.Sprintf("%dS", cells), fl, float64(cells), 3.0, 24.0)
 				if ev.DragEnd {
 					v := int(ev.Value + 0.5)
 					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.BatteryCellsS = v })
@@ -224,7 +224,7 @@ func propulsionSizingRows(th *theme.Theme, ctrl *app.Controller, pr app.LiveProp
 		rows = append(rows,
 			func(gtx layout.Context) layout.Dimensions {
 				fl := getSlider("prop_pist_pwr")
-				d, ev := components.PropRowSliderCoalesced(gtx, th, "Rated Power", fmt.Sprintf("%.1f kW", pwr/1000.0), false, fl, pwr, 5000.0, 400000.0)
+				d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Rated Power", fmt.Sprintf("%.1f kW", pwr/1000.0), fl, pwr, 5000.0, 400000.0)
 				if ev.DragEnd {
 					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.PowerW = ev.Value })
 				}
@@ -232,7 +232,7 @@ func propulsionSizingRows(th *theme.Theme, ctrl *app.Controller, pr app.LiveProp
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				fl := getSlider("prop_pist_diam")
-				d, ev := components.PropRowSliderCoalesced(gtx, th, "Prop Diameter", fmt.Sprintf("%.2f m", diam), true, fl, diam, 0.40, 3.20)
+				d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Prop Diameter", fmt.Sprintf("%.2f m", diam), fl, diam, 0.40, 3.20)
 				if ev.DragEnd {
 					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.PropDiamM = ev.Value })
 				}
@@ -240,7 +240,7 @@ func propulsionSizingRows(th *theme.Theme, ctrl *app.Controller, pr app.LiveProp
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				fl := getSlider("prop_pist_blades")
-				d, ev := components.PropRowSliderCoalesced(gtx, th, "Prop Blades", fmt.Sprintf("%d", blades), false, fl, float64(blades), 2.0, 6.0)
+				d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Prop Blades", fmt.Sprintf("%d", blades), fl, float64(blades), 2.0, 6.0)
 				if ev.DragEnd {
 					v := int(ev.Value + 0.5)
 					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.PropBlades = v })
@@ -265,7 +265,7 @@ func propulsionSizingRows(th *theme.Theme, ctrl *app.Controller, pr app.LiveProp
 		rows = append(rows,
 			func(gtx layout.Context) layout.Dimensions {
 				fl := getSlider("prop_rk_isp")
-				d, ev := components.PropRowSliderCoalesced(gtx, th, "Specific Impulse", fmt.Sprintf("%.0f s", isp), false, fl, isp, 150.0, 460.0)
+				d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Specific Impulse", fmt.Sprintf("%.0f s", isp), fl, isp, 150.0, 460.0)
 				if ev.DragEnd {
 					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.IspS = ev.Value })
 				}
@@ -273,7 +273,7 @@ func propulsionSizingRows(th *theme.Theme, ctrl *app.Controller, pr app.LiveProp
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				fl := getSlider("prop_rk_burn")
-				d, ev := components.PropRowSliderCoalesced(gtx, th, "Burn Time", fmt.Sprintf("%.1f s", burn), true, fl, burn, 1.0, 180.0)
+				d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Burn Time", fmt.Sprintf("%.1f s", burn), fl, burn, 1.0, 180.0)
 				if ev.DragEnd {
 					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.BurnTimeS = ev.Value })
 				}
@@ -281,7 +281,7 @@ func propulsionSizingRows(th *theme.Theme, ctrl *app.Controller, pr app.LiveProp
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				fl := getSlider("prop_rk_mass")
-				d, ev := components.PropRowSliderCoalesced(gtx, th, "Propellant Mass", fmt.Sprintf("%.1f kg", pmass), false, fl, pmass, 0.2, 500.0)
+				d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Propellant Mass", fmt.Sprintf("%.1f kg", pmass), fl, pmass, 0.2, 500.0)
 				if ev.DragEnd {
 					ctrl.UpdatePrimaryPropulsion(func(ps *model.PropulsionSpec) { ps.PropMassKg = ev.Value })
 				}

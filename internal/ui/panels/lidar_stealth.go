@@ -247,7 +247,7 @@ func (p *LiDARStealthPanel) LayoutSection(gtx layout.Context, th *theme.Theme) l
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.CompactActionButton(gtx, th, &p.btnRun, "Run LiDAR Stealth", false, color.NRGBA{}, func() {
+				return components.Button(gtx, th, &p.btnRun, "Run LiDAR Stealth", components.ButtonPrimary, components.ButtonCompact, false, func() {
 					_, _ = p.RunAnalysis()
 				})
 			})

@@ -54,23 +54,7 @@ func (p *ComponentTreePanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 	p.list.Axis = layout.Vertical
 
 	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			// Top Full-Width Segmented Switcher: Outline | Loop 2D
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.SegmentedControlFull(gtx, th, []string{"Outline", "Loop 2D"}, p.mode, p.modeClicks[:], func(idx int) {
-						p.mode = idx
-						p.ctrl.MarkDirty(app.DirtyLayout)
-					})
-				})
-			}),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				if p.mode == 1 {
-					return p.layoutCrossSectionEditor(gtx, th, m)
-				}
-				return p.layoutOutline(gtx, th, m)
-			}),
-		)
+		return p.layoutOutline(gtx, th, m)
 	})
 }
 
@@ -279,33 +263,33 @@ func (p *ComponentTreePanel) layoutCrossSectionEditor(gtx layout.Context, th *th
 		}),
 		// Sliders for active station
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			dims, ch := components.SliderRow(gtx, th, "Width", th.FormatLength(sec.Width), &p.slStaW, 0.05, 5.0)
-			if ch {
-				v := components.SliderValue(&p.slStaW, 0.05, 5.0)
+			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Width", th.FormatLength(sec.Width), &p.slStaW, sec.Width, 0.05, 5.0)
+			if ev.Changed || ev.DragEnd {
+				v := ev.Value
 				editFuselageStation(p.ctrl, fIdx, sIdx, "Width", func(s *model.FuselageSection) { s.Width = v })
 			}
 			return dims
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			dims, ch := components.SliderRow(gtx, th, "Height", th.FormatLength(sec.Height), &p.slStaH, 0.05, 4.5)
-			if ch {
-				v := components.SliderValue(&p.slStaH, 0.05, 4.5)
+			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Height", th.FormatLength(sec.Height), &p.slStaH, sec.Height, 0.05, 4.5)
+			if ev.Changed || ev.DragEnd {
+				v := ev.Value
 				editFuselageStation(p.ctrl, fIdx, sIdx, "Height", func(s *model.FuselageSection) { s.Height = v })
 			}
 			return dims
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			dims, ch := components.SliderRow(gtx, th, "Z Offset", th.FormatLength(sec.CenterZ), &p.slStaZ, -1.5, 1.5)
-			if ch {
-				v := components.SliderValue(&p.slStaZ, -1.5, 1.5)
+			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Z Offset", th.FormatLength(sec.CenterZ), &p.slStaZ, sec.CenterZ, -1.5, 1.5)
+			if ev.Changed || ev.DragEnd {
+				v := ev.Value
 				editFuselageStation(p.ctrl, fIdx, sIdx, "Z Offset", func(s *model.FuselageSection) { s.CenterZ = v })
 			}
 			return dims
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			dims, ch := components.SliderRow(gtx, th, "Chine Top", fmt.Sprintf("%.2f", expTop), &p.slStaExpTop, 0.5, 6.0)
-			if ch {
-				v := components.SliderValue(&p.slStaExpTop, 0.5, 6.0)
+			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Chine Top", fmt.Sprintf("%.2f", expTop), &p.slStaExpTop, expTop, 0.5, 6.0)
+			if ev.Changed || ev.DragEnd {
+				v := ev.Value
 				editFuselageStation(p.ctrl, fIdx, sIdx, "Chine Top", func(s *model.FuselageSection) {
 					s.Shape = "superellipse"
 					s.ExpTop = v
@@ -314,9 +298,9 @@ func (p *ComponentTreePanel) layoutCrossSectionEditor(gtx layout.Context, th *th
 			return dims
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			dims, ch := components.SliderRow(gtx, th, "Chine Bottom", fmt.Sprintf("%.2f", expBot), &p.slStaExpBot, 0.5, 6.0)
-			if ch {
-				v := components.SliderValue(&p.slStaExpBot, 0.5, 6.0)
+			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Chine Bottom", fmt.Sprintf("%.2f", expBot), &p.slStaExpBot, expBot, 0.5, 6.0)
+			if ev.Changed || ev.DragEnd {
+				v := ev.Value
 				editFuselageStation(p.ctrl, fIdx, sIdx, "Chine Bottom", func(s *model.FuselageSection) {
 					s.Shape = "superellipse"
 					s.ExpBot = v
@@ -643,12 +627,12 @@ func (p *PropertyInspectorPanel) Layout(gtx layout.Context, th *theme.Theme) lay
 				return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					if p.ctrl.CompactModel {
 						activeIdx := p.tab + 1 // -1->0(Parts), 0->1(Shape), 1->2(Airfoil), 2->3(Moving), 3->4(Paint)
-						return components.SegmentedControlFull(gtx, th, []string{"Parts", "Shape", "Airfoil", "Moving", "Paint"}, activeIdx, p.compactClicks[:], func(idx int) {
+						return components.SegmentedControl(gtx, th, []string{"Parts", "Shape", "Airfoil", "Moving", "Paint"}, activeIdx, p.compactClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
 							p.tab = idx - 1
 							p.ctrl.MarkDirty(app.DirtyLayout)
 						})
 					}
-					return components.SegmentedControlFull(gtx, th, []string{"Shape", "Airfoil", "Moving", "Paint"}, p.tab, p.tabClicks[:], func(idx int) {
+					return components.SegmentedControl(gtx, th, []string{"Shape", "Airfoil", "Moving", "Paint"}, p.tab, p.tabClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
 						p.tab = idx
 						p.ctrl.MarkDirty(app.DirtyLayout)
 					})

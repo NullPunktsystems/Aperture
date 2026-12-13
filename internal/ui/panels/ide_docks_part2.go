@@ -16,7 +16,6 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
-	"image/color"
 	"math"
 	"strings"
 )
@@ -25,20 +24,8 @@ func (p *IDEStructurePanel) layoutLayers(gtx layout.Context, th *theme.Theme) la
 	c := p.ctrl
 	rows := []func(gtx layout.Context) layout.Dimensions{
 		func(gtx layout.Context) layout.Dimensions {
-			isWire := c.Shading == swrast.ShadingWireframeHLR
-			return components.PropRowToggle(gtx, th, "3D Wireframe", isWire, false, &p.togWire, func() {
-				c.ShowRCSOverlay = false
-				if isWire {
-					c.Shading = swrast.ShadingMatte
-				} else {
-					c.Shading = swrast.ShadingWireframeHLR
-				}
-				c.RebuildScene()
-			})
-		},
-		func(gtx layout.Context) layout.Dimensions {
 			isCp := c.Shading == swrast.ShadingColormap && !c.ShowRCSOverlay
-			return components.PropRowToggle(gtx, th, "Cp Overlay", isCp, true, &p.togCp, func() {
+			return components.PropRowToggle(gtx, th, "Cp Overlay", isCp, false, &p.togCp, func() {
 				c.ShowRCSOverlay = false
 				if isCp {
 					c.Shading = swrast.ShadingMatte
@@ -53,36 +40,9 @@ func (p *IDEStructurePanel) layoutLayers(gtx layout.Context, th *theme.Theme) la
 	rows = appendObservablesViewportToggle(rows, p, th)
 	rows = append(rows,
 		func(gtx layout.Context) layout.Dimensions {
-			isXRay := c.Shading == swrast.ShadingXRay
-			return components.PropRowToggle(gtx, th, "X-Ray Cutaway", isXRay, true, &p.togXRay, func() {
-				c.ShowRCSOverlay = false
-				if isXRay {
-					c.Shading = swrast.ShadingMatte
-				} else {
-					c.Shading = swrast.ShadingXRay
-				}
-				c.RebuildScene()
-			})
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			return components.PropRowToggle(gtx, th, "Mach Cone", c.ShowMachCone, false, &p.togMach, func() {
+			return components.PropRowToggle(gtx, th, "Mach Cone", c.ShowMachCone, true, &p.togMach, func() {
 				c.ShowMachCone = !c.ShowMachCone
 				c.RebuildScene()
-			})
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			return components.PropRowToggle(gtx, th, "X-Slice Plane", c.SliceActive, false, &p.togSlice, func() {
-				c.SliceActive = !c.SliceActive
-				if sc := c.Scene(); sc != nil && sc.Primary != nil {
-					c.SliceX = float32((sc.Primary.BBox.Min.X + sc.Primary.BBox.Max.X) * 0.5)
-				}
-				c.MarkDirty(app.DirtyCamera)
-			})
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			return components.PropRowToggle(gtx, th, "Dark Theme", th.Dark, true, &p.togDark, func() {
-				th.ToggleTheme()
-				c.MarkDirty(app.DirtyTheme | app.DirtyCamera)
 			})
 		},
 	)
@@ -113,11 +73,10 @@ func (p *IDEStructurePanel) layoutMoving(gtx layout.Context, th *theme.Theme) la
 	rows := make([]func(gtx layout.Context) layout.Dimensions, 0, len(specs)+1)
 	for _, s := range specs {
 		sp := s
-		components.SetSliderNorm(sp.sl, sp.cur, sp.lo, sp.hi)
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.PropRowSlider(gtx, th, sp.lbl, sp.val, sp.even, sp.sl)
-			if ch {
-				sp.set(components.SliderValue(sp.sl, sp.lo, sp.hi))
+			d, ev := components.FlyoutSliderRowCoalesced(gtx, th, sp.lbl, sp.val, sp.sl, sp.cur, sp.lo, sp.hi)
+			if ev.Changed || ev.DragEnd {
+				sp.set(ev.Value)
 				c.RebuildScene()
 			}
 			return d
@@ -292,6 +251,17 @@ func (p *IDEPropertyGridPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.DockHeader(gtx, th, hdrTitle, nil)
 		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.SegmentedControl(gtx, th, []string{"Props", "Airfoil", "Paint", "Moving", "Phys"}, p.activeTab, p.tabClicks[:], components.SegmentedOpts{FullWidth: true, HeightDp: unit.Dp(22)}, func(idx int) {
+					p.activeTab = idx
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Divider(gtx, th)
+		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
 			switch p.activeTab {
@@ -306,12 +276,6 @@ func (p *IDEPropertyGridPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 			default:
 				return p.layoutSchemaPropertyGrid(gtx, th, m)
 			}
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.BottomTabStrip(gtx, th, []string{"Props", "Airfoil", "Paint", "Moving", "Phys"}, p.activeTab, p.tabClicks[:], func(idx int) {
-				p.activeTab = idx
-				p.ctrl.MarkDirty(app.DirtyLayout)
-			})
 		}),
 	)
 }
@@ -453,36 +417,10 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		if wfExp {
 			rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								gtx.Constraints.Min.X = gtx.Constraints.Max.X
-								visible := p.ctrl.WingHandlesVisible()
-								lbl := "Wing Handles: OFF"
-								if visible {
-									lbl = "Wing Handles: ON"
-								}
-								return components.CompactActionButton(gtx, th, p.click("wing_nodes_"+idTag), lbl, visible, color.NRGBA{}, func() {
-									if visible {
-										p.ctrl.Viewport.HideWingNodes = true
-										p.ctrl.Viewport.EditWingNodes = false
-									} else {
-										p.ctrl.Viewport.HideWingNodes = false
-										p.ctrl.Viewport.EditWingNodes = true
-									}
-									p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
-								})
-							})
-						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								gtx.Constraints.Min.X = gtx.Constraints.Max.X
-								return components.CompactActionButton(gtx, th, p.click("wing_split_"+idTag), "Split Wing Span", false, color.NRGBA{}, func() {
-									p.ctrl.SplitWingSpan(wi)
-								})
-							})
-						}),
-					)
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					return components.Button(gtx, th, p.click("wing_split_"+idTag), "Split Wing Span", components.ButtonSecondary, components.ButtonCompact, false, func() {
+						p.ctrl.SplitWingSpan(wi)
+					})
 				})
 			}})
 			rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
@@ -562,7 +500,7 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 				gridRow{custom: p.flyoutSliderRow(th, "bp_pos_z", "Plane Z", fmt.Sprintf("%+.2f m", bp.Origin.Z), bp.Origin.Z, -10.0, 10.0, func(v float64) { bp.Origin.Z = v; p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera) })},
 				gridRow{custom: func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.CompactActionButton(gtx, th, p.click("bp_clear"), "Hide Blueprint Plane", false, color.NRGBA{}, func() {
+						return components.Button(gtx, th, p.click("bp_clear"), "Hide Blueprint Plane", components.ButtonSecondary, components.ButtonCompact, false, func() {
 							bp.Active = false
 							p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
 						})
@@ -627,10 +565,9 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 						valText = "Auto (8.0 mm)"
 					}
 					fl := p.slider(fmt.Sprintf("nac_wall_%d_%s", nIdx, nSpec.ID))
-					components.SetSliderNorm(fl, dispMM, 1.5, 80.0)
-					d, ch := components.FlyoutSliderRow(gtx, th, "Wall / Skin (mm)", valText, fl)
-					if ch {
-						p.ctrl.SetNacelleWallThicknessMM(nIdx, components.SliderValue(fl, 1.5, 80.0))
+					d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Wall / Skin (mm)", valText, fl, dispMM, 1.5, 80.0)
+					if ev.DragEnd {
+						p.ctrl.SetNacelleWallThicknessMM(nIdx, ev.Value)
 					}
 					return d
 				}})
@@ -668,7 +605,7 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		if r.isCat {
 			ck := r.catK
 			exp := r.exp
-			return components.FlyoutCategoryHeader(gtx, th, p.click("cat_"+ck), r.title, exp, func() {
+			return components.CategoryHeader(gtx, th, p.click("cat_"+ck), r.title, exp, func() {
 				p.catExpanded[ck] = !exp
 				p.ctrl.MarkDirty(app.DirtyLayout)
 			})

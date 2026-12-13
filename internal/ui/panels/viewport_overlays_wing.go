@@ -422,7 +422,7 @@ func (p *ViewportPanel) layoutWingShapeModeBar(
 			if !shapeOn {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.ActionButton(gtx, th, &p.ov.wingShapeToggle, "Edit Shape", false, color.NRGBA{}, func() {
+						return components.Button(gtx, th, &p.ov.wingShapeToggle, "Edit Shape", components.ButtonSecondary, components.ButtonCompact, false, func() {
 							p.ctrl.SetWingShapeMode(true)
 						})
 					}),
@@ -468,7 +468,7 @@ func (p *ViewportPanel) layoutWingShapeModeBar(
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.ActionButton(gtx, th, &p.ov.wingShapeToggle, "Done (Esc)", true, th.Pal.AccentPrimary, func() {
+					return components.Button(gtx, th, &p.ov.wingShapeToggle, "Done (Esc)", components.ButtonPrimary, components.ButtonCompact, false, func() {
 						p.ctrl.SetWingShapeMode(false)
 					})
 				}),

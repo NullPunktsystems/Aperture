@@ -1,19 +1,12 @@
 package panels
 
 import (
-	"gioui.org/font"
 	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/kinematics"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
-	"image"
-	"image/color"
 	"strings"
 	"sync"
 )
@@ -89,76 +82,8 @@ func (w *flyOverlayWidgets) switchClick(id kinematics.InputChannel) *widget.Clic
 	return clk
 }
 
-// layoutMachinedFlyButton renders a razor-sharp machined aerospace CAD control button
-// (2dp bevel, muted dark/light fill, 1px hairline border, 2px left status indicator bar).
-func layoutMachinedFlyButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, onClick func()) layout.Dimensions {
-	if clk != nil {
-		for clk.Clicked(gtx) {
-			if onClick != nil {
-				onClick()
-			}
-		}
-	}
-
-	h := gtx.Dp(unit.Dp(24))
-
-	var bg, hoverBg, border, fg color.NRGBA
-	if active {
-		if th.Dark {
-			bg = color.NRGBA{R: 0x6E, G: 0x24, B: 0x24, A: 0xFF}
-			hoverBg = color.NRGBA{R: 0x7E, G: 0x2C, B: 0x2C, A: 0xFF}
-			border = color.NRGBA{R: 0xC9, G: 0x5B, B: 0x5B, A: 0xFF}
-			fg = color.NRGBA{R: 0xF8, G: 0xE5, B: 0xE5, A: 0xFF}
-		} else {
-			bg = color.NRGBA{R: 0xF5, G: 0xDC, B: 0xDC, A: 0xFF}
-			hoverBg = color.NRGBA{R: 0xEB, G: 0xCA, B: 0xCA, A: 0xFF}
-			border = color.NRGBA{R: 0xB8, G: 0x3B, B: 0x3B, A: 0xFF}
-			fg = color.NRGBA{R: 0x6E, G: 0x16, B: 0x16, A: 0xFF}
-		}
-	} else {
-		bg = th.Pal.BgElevated
-		hoverBg = th.Pal.BgHover
-		border = th.Pal.BorderStrong
-		fg = th.Pal.TextPrimary
-	}
-
-	draw := func(gtx layout.Context) layout.Dimensions {
-		fill := bg
-		if clk != nil && clk.Hovered() {
-			fill = hoverBg
-		}
-		macro := op.Record(gtx.Ops)
-		igtx := gtx
-		igtx.Constraints.Min = image.Pt(0, h)
-		igtx.Constraints.Max.Y = h
-		dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, label)
-				lbl.TextSize = unit.Sp(12)
-				lbl.Font.Weight = font.SemiBold
-				lbl.MaxLines = 1
-				lbl.Color = fg
-				return lbl.Layout(gtx)
-			})
-		})
-		call := macro.Stop()
-
-		w := max(dims.Size.X, gtx.Constraints.Min.X)
-		rect := image.Rect(0, 0, w, h)
-		paint.FillShape(gtx.Ops, fill, clip.Rect(rect).Op())
-		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
-		call.Add(gtx.Ops)
-		return layout.Dimensions{Size: rect.Max}
-	}
-
-	if clk == nil {
-		return draw(gtx)
-	}
-	return clk.Layout(gtx, draw)
-}
-
-// LayoutFlyTopBarButton renders the machined industrial "FLY" (or muted crimson "EXIT FLY"
-// when active) toggle button for the IDE top bar and flight docks.
+// LayoutFlyTopBarButton renders the canonical industrial "FLY" (or "EXIT FLY" Danger
+// when active) toggle button for the flight workspace.
 func LayoutFlyTopBarButton(gtx layout.Context, th *theme.Theme, ctrl *app.Controller) layout.Dimensions {
 	if ctrl == nil {
 		return layout.Dimensions{}
@@ -166,10 +91,12 @@ func LayoutFlyTopBarButton(gtx layout.Context, th *theme.Theme, ctrl *app.Contro
 	w := getFlyWidgets(ctrl)
 	active := ctrl.LiveFlyActive
 	lbl := "FLY"
+	variant := components.ButtonSecondary
 	if active {
 		lbl = "EXIT FLY"
+		variant = components.ButtonDanger
 	}
-	return layoutMachinedFlyButton(gtx, th, &w.btnFlyTop, lbl, active, func() {
+	return components.Button(gtx, th, &w.btnFlyTop, lbl, variant, components.ButtonCompact, active, func() {
 		ctrl.ToggleLiveFlight()
 	})
 }

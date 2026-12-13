@@ -197,9 +197,7 @@ type ViewportPanel struct {
 	// Docked bottom viewport tool strip controls (retained widget state)
 	hudAddPart      widget.Clickable
 	hudAddHardware  widget.Clickable
-	hudShaded       widget.Clickable
-	hudEdges        widget.Clickable
-	hudWire         widget.Clickable
+	hudShadingClicks [3]widget.Clickable
 	hudXRay         widget.Clickable
 	focusUnfocus    widget.Clickable
 	measureClear    widget.Clickable
@@ -587,9 +585,6 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	headerH := 0
 	if !p.ctrl.LiveFlyActive && physW >= 320 && physH >= 180 {
 		headerH = p.layoutViewportHeaderBar(gtx, th, physW)
-		if p.ctrl.ShowFirstRunGuide() && physW >= 420 && physH >= 220 {
-			headerH += p.layoutFirstRunGuideBar(gtx, th, physW, headerH)
-		}
 	}
 	bodyH := max(8, physH-headerH)
 	bodyOff := op.Offset(image.Pt(0, headerH)).Push(gtx.Ops)

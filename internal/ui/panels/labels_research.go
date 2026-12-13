@@ -144,9 +144,9 @@ func appendEvoDiffObservablesRow(addDiffRow func(string, float64, float64, strin
 
 func evoMaxRCSSliderWidget(p *EvoStudioPanel, th *theme.Theme, st app.LiveEvoSnapshot) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		d, ch := components.SliderRow(gtx, th, "Max Frontal RCS", fmt.Sprintf("%+.1f dBsm", st.MaxRCSdBsm), &p.slMaxRCS, -40.0, 20.0)
-		if ch && !st.Running {
-			p.ctrl.SetEvoMaxRCSdBsm(components.SliderValue(&p.slMaxRCS, -40.0, 20.0))
+		d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Max Frontal RCS", fmt.Sprintf("%+.1f dBsm", st.MaxRCSdBsm), &p.slMaxRCS, st.MaxRCSdBsm, -40.0, 20.0)
+		if (ev.Changed || ev.DragEnd) && !st.Running {
+			p.ctrl.SetEvoMaxRCSdBsm(ev.Value)
 		}
 		return d
 	}
@@ -154,9 +154,9 @@ func evoMaxRCSSliderWidget(p *EvoStudioPanel, th *theme.Theme, st app.LiveEvoSna
 
 func inverseMaxRCSSliderWidget(p *EvoStudioPanel, th *theme.Theme, in *neural.InverseDesignerInput, minTW float64) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		d, ch := components.SliderRow(gtx, th, "Max Frontal RCS", fmt.Sprintf("%+.1f dBsm", in.TargetFrontalRCSDBSM), &p.slInvMaxRCS, -40, 15)
-		if ch {
-			in.TargetFrontalRCSDBSM = components.SliderValue(&p.slInvMaxRCS, -40, 15)
+		d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Max Frontal RCS", fmt.Sprintf("%+.1f dBsm", in.TargetFrontalRCSDBSM), &p.slInvMaxRCS, in.TargetFrontalRCSDBSM, -40, 15)
+		if ev.Changed || ev.DragEnd {
+			in.TargetFrontalRCSDBSM = ev.Value
 			p.ctrl.SetInverseDesignerInput(*in, minTW)
 		}
 		return d

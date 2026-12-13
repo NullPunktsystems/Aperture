@@ -690,7 +690,7 @@ func LayoutFlyViewportOverlay(gtx layout.Context, th *theme.Theme, ctrl *app.Con
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layoutMachinedFlyButton(gtx, th, &w.btnExitFly, "EXIT FLY", true, func() {
+						return components.Button(gtx, th, &w.btnExitFly, "EXIT FLY", components.ButtonDanger, components.ButtonCompact, true, func() {
 							ctrl.StopLiveFlight()
 						})
 					}),
@@ -857,15 +857,14 @@ func BuildControlMixerRows(th *theme.Theme, ctrl *app.Controller, st *MixerDeckS
 		sl := mx.Sliders[i]
 		slID := sl.ID
 		slMin, slMax := sl.Min, sl.Max
-		even := i%2 == 1
+		slVal := sl.Value
 		fl := st.slider("sl_" + string(slID))
-		components.SetSliderNorm(fl, sl.Value, slMin, slMax)
 		lbl := fmt.Sprintf("%s · %s", strings.ToUpper(string(sl.ID)), sl.Name)
-		valTxt := fmt.Sprintf("%+.2f", sl.Value)
+		valTxt := fmt.Sprintf("%+.2f", slVal)
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.PropRowSlider(gtx, th, lbl, valTxt, even, fl)
-			if ch {
-				mx.SetSlider(slID, components.SliderValue(fl, slMin, slMax))
+			d, ev := components.FlyoutSliderRowCoalesced(gtx, th, lbl, valTxt, fl, slVal, slMin, slMax)
+			if ev.Changed || ev.DragEnd {
+				mx.SetSlider(slID, ev.Value)
 				ctrl.SyncMixerToRig(nil, 0, true)
 			}
 			return d

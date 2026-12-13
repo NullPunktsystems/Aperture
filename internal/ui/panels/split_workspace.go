@@ -35,17 +35,12 @@ type quadPaneCache struct {
 // viewportWorkspaceWidgets holds retained Gio state for the viewport header
 // mode switcher, overlay toggles, live Cockpit split pane, and Quad CAD caches.
 type viewportWorkspaceWidgets struct {
-	modeSingle widget.Clickable
-	modeSplit  widget.Clickable
-	modeQuad   widget.Clickable
+	modeClicks [3]widget.Clickable
 
-	ovCGNP      widget.Clickable
-	ovVectors   widget.Clickable
-	ovPipes     widget.Clickable
-	ovGizmo     widget.Clickable
-	ovFlightHUD widget.Clickable
-
-	firstRunDismiss widget.Clickable
+	ovCGNP    widget.Clickable
+	ovVectors widget.Clickable
+	ovPipes   widget.Clickable
+	ovGizmo   widget.Clickable
 
 	splitRatio   float64
 	splitDrag    components.DragSplitter
@@ -62,7 +57,7 @@ func (p *ViewportPanel) ensureCockpitPanel() *CockpitSystemsPanel {
 
 // layoutViewportHeaderBar renders the flush edge-to-edge machined viewport header bar
 // containing the 3-way view-mode switcher (Single 3D | 3D + Cockpit Live | Quad CAD)
-// and the on-canvas overlay toggle strip (CG/NP, Vectors, Pipes/Harness, Gizmo, Section, Flight HUD).
+// and the compact overlay toggle cluster (CG/NP, Vectors, Pipes/Harness, Gizmo).
 func (p *ViewportPanel) layoutViewportHeaderBar(gtx layout.Context, th *theme.Theme, physW int) int {
 	if p.ctrl == nil || physW < 260 {
 		return 0
@@ -72,25 +67,26 @@ func (p *ViewportPanel) layoutViewportHeaderBar(gtx layout.Context, th *theme.Th
 	isNarrow := physW < gtx.Dp(unit.Dp(960))
 	lblSplit := "3D + Cockpit Live"
 	lblPipes := "Pipes/Harness"
-	lblHUD := "Flight HUD"
 	if isNarrow {
 		lblSplit = "3D + Cockpit"
 		lblPipes = "Pipes"
-		lblHUD = "HUD"
 	}
 
 	mode := c.Viewport.LayoutMode
-	flightHUDOn := c.Viewport.ShowFlightHUD || c.LiveFlyActive
+	modeIdx := 0
+	switch mode {
+	case app.ViewModeSplitCockpit:
+		modeIdx = 1
+	case app.ViewModeQuadCAD:
+		modeIdx = 2
+	}
 
 	layoutLeft := func(gtx layout.Context) layout.Dimensions {
-		return dockedShadingSegmented(gtx, th, stripH,
-			[3]*widget.Clickable{&p.ws.modeSingle, &p.ws.modeSplit, &p.ws.modeQuad},
-			[3]string{"Single 3D", lblSplit, "Quad CAD"},
-			[3]bool{
-				mode == app.ViewModeSingle,
-				mode == app.ViewModeSplitCockpit,
-				mode == app.ViewModeQuadCAD,
-			},
+		return components.SegmentedControl(gtx, th,
+			[]string{"Single 3D", lblSplit, "Quad CAD"},
+			modeIdx,
+			p.ws.modeClicks[:],
+			components.SegmentedOpts{HeightDp: unit.Dp(22)},
 			func(idx int) {
 				switch idx {
 				case 0:
@@ -107,60 +103,54 @@ func (p *ViewportPanel) layoutViewportHeaderBar(gtx layout.Context, th *theme.Th
 	layoutRight := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return dockedToolButton(gtx, th, &p.ws.ovCGNP, "CG/NP", c.Viewport.ShowCGNP, stripH, func() {
-					c.Viewport.ShowCGNP = !c.Viewport.ShowCGNP
-					c.MarkDirty(app.DirtyLayout)
+				return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.Button(gtx, th, &p.ws.ovCGNP, "CG/NP", components.ButtonGhost, components.ButtonCompact, c.Viewport.ShowCGNP, func() {
+						c.Viewport.ShowCGNP = !c.Viewport.ShowCGNP
+						c.MarkDirty(app.DirtyLayout)
+					})
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return dockedToolButton(gtx, th, &p.ws.ovVectors, "Vectors", c.Viewport.ShowVectors, stripH, func() {
-					c.Viewport.ShowVectors = !c.Viewport.ShowVectors
-					c.MarkDirty(app.DirtyLayout)
+				return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.Button(gtx, th, &p.ws.ovVectors, "Vectors", components.ButtonGhost, components.ButtonCompact, c.Viewport.ShowVectors, func() {
+						c.Viewport.ShowVectors = !c.Viewport.ShowVectors
+						c.MarkDirty(app.DirtyLayout)
+					})
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return dockedToolButton(gtx, th, &p.ws.ovPipes, lblPipes, c.Viewport.ShowPipesHarness, stripH, func() {
-					c.Viewport.ShowPipesHarness = !c.Viewport.ShowPipesHarness
-					c.MarkDirty(app.DirtyLayout)
+				return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.Button(gtx, th, &p.ws.ovPipes, lblPipes, components.ButtonGhost, components.ButtonCompact, c.Viewport.ShowPipesHarness, func() {
+						c.Viewport.ShowPipesHarness = !c.Viewport.ShowPipesHarness
+						c.MarkDirty(app.DirtyLayout)
+					})
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return dockedToolSep(gtx, th, stripH)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return dockedToolButton(gtx, th, &p.ws.ovGizmo, "Gizmo", c.GizmoOverlayVisible(), stripH, func() {
+				return components.Button(gtx, th, &p.ws.ovGizmo, "Gizmo", components.ButtonGhost, components.ButtonCompact, c.GizmoOverlayVisible(), func() {
 					c.SetGizmoOverlayVisible(!c.GizmoOverlayVisible())
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return dockedToolSep(gtx, th, stripH)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return dockedToolButton(gtx, th, &p.ws.ovFlightHUD, lblHUD, flightHUDOn, stripH, func() {
-					if c.LiveFlyActive {
-						c.StopLiveFlight()
-						c.Viewport.ShowFlightHUD = false
-					} else {
-						c.Viewport.ShowFlightHUD = !c.Viewport.ShowFlightHUD
-					}
-					c.MarkDirty(app.DirtyLayout)
 				})
 			}),
 		)
 	}
 
-	padX := gtx.Dp(unit.Dp(4))
-	singleRow := physW >= gtx.Dp(unit.Dp(760))
+	padX := gtx.Dp(unit.Dp(6))
+	singleRow := physW >= gtx.Dp(unit.Dp(720))
 	if singleRow {
 		paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(physW, stripH)}.Op())
 		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, stripH-1), Max: image.Pt(physW, stripH)}.Op())
 		hgtx := gtx
 		hgtx.Constraints = layout.Exact(image.Pt(physW, stripH))
-		layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
+		layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(layoutLeft),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.ToolSep(gtx, th)
+					})
+				}),
 				layout.Rigid(layoutRight),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
 			)
 		})
 		return stripH
@@ -174,51 +164,15 @@ func (p *ViewportPanel) layoutViewportHeaderBar(gtx layout.Context, th *theme.Th
 	r1Gtx := gtx
 	r1Gtx.Constraints = layout.Exact(image.Pt(max(120, physW-2*padX), stripH))
 	r1Off := op.Offset(image.Pt(padX, 0)).Push(gtx.Ops)
-	layoutLeft(r1Gtx)
+	layout.W.Layout(r1Gtx, layoutLeft)
 	r1Off.Pop()
 
 	r2Gtx := gtx
 	r2Gtx.Constraints = layout.Exact(image.Pt(max(120, physW-2*padX), stripH))
 	r2Off := op.Offset(image.Pt(padX, stripH)).Push(gtx.Ops)
-	layoutRight(r2Gtx)
+	layout.W.Layout(r2Gtx, layoutRight)
 	r2Off.Pop()
 	return totalH
-}
-
-// layoutFirstRunGuideBar renders the calm 1-line dismissible onboarding hint bar
-// at the top of the 3D viewport in Standard mode (zero modal popup, zero orange spam).
-func (p *ViewportPanel) layoutFirstRunGuideBar(gtx layout.Context, th *theme.Theme, physW, yOff int) int {
-	barH := gtx.Dp(unit.Dp(26))
-	st := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
-	defer st.Pop()
-
-	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(physW, barH)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barH-1), Max: image.Pt(physW, barH)}.Op())
-
-	msg := "Start here: Click any part to edit · Drag to orbit · Scroll to zoom · Press Ctrl+K to find any tool"
-	if physW < gtx.Dp(unit.Dp(760)) {
-		msg = "Start here: Click part to edit · Drag to orbit · Ctrl+K for tools"
-	}
-
-	bgtx := gtx
-	bgtx.Constraints = layout.Exact(image.Pt(physW, barH))
-	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(6)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, msg)
-				lbl.TextSize = unit.Sp(12)
-				lbl.Color = th.Pal.TextSecondary
-				lbl.MaxLines = 1
-				return components.CenteredLabel(gtx, barH, layout.W, lbl)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return dockedToolButton(gtx, th, &p.ws.firstRunDismiss, "Dismiss", false, barH, func() {
-					p.ctrl.DismissFirstRunGuide()
-				})
-			}),
-		)
-	})
-	return barH
 }
 
 // layoutSplitCockpitWorkspace renders the live 3D Vulkan viewport alongside the live

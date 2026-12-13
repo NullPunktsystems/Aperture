@@ -476,89 +476,11 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 }
 
 func quietFeatureToggle(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, onClick func()) layout.Dimensions {
-	if clk.Clicked(gtx) && onClick != nil {
-		onClick()
-	}
-	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		w := gtx.Dp(unit.Dp(18))
-		h := gtx.Dp(unit.Dp(20))
-		lbl := material.Body2(th.Mat, label)
-		lbl.TextSize = unit.Sp(12)
-		lbl.Font.Typeface = font.Typeface("monospace")
-		lbl.MaxLines = 1
-		var bg, border color.NRGBA
-		if active {
-			bg = th.Pal.BgSelection
-			border = th.Pal.AccentPrimary
-			lbl.Color = th.Pal.AccentPrimary
-			lbl.Font.Weight = font.Bold
-		} else {
-			if clk.Hovered() {
-				bg = th.Pal.BgHover
-				border = th.Pal.BorderSubtle
-				lbl.Color = th.Pal.TextPrimary
-			} else {
-				lbl.Color = th.Pal.TextMuted
-			}
-		}
-		cgtx := gtx
-		cgtx.Constraints = layout.Exact(image.Pt(w, h))
-		return layout.Stack{Alignment: layout.Center}.Layout(cgtx,
-			layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-				rect := image.Rect(0, 0, w, h)
-				rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
-				if bg.A > 0 {
-					paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-				}
-				if border.A > 0 {
-					paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-				}
-				return layout.Dimensions{Size: image.Pt(w, h)}
-			}),
-			layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-				return lbl.Layout(gtx)
-			}),
-		)
-	})
+	return components.Button(gtx, th, clk, label, components.ButtonGhost, components.ButtonCompact, active, onClick)
 }
 
 func miniFeatureChip(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, onClick func()) layout.Dimensions {
-	if clk.Clicked(gtx) && onClick != nil {
-		onClick()
-	}
-	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		h := gtx.Dp(unit.Dp(20))
-		lbl := material.Body2(th.Mat, label)
-		lbl.TextSize = unit.Sp(12)
-		lbl.Font.Typeface = font.Typeface("monospace")
-		lbl.MaxLines = 1
-		bg := th.Pal.BgHeader
-		border := th.Pal.BorderSubtle
-		if active {
-			bg = th.Pal.BgSelection
-			border = th.Pal.AccentPrimary
-			lbl.Color = th.Pal.AccentPrimary
-			lbl.Font.Weight = font.Bold
-		} else {
-			if clk.Hovered() {
-				bg = th.Pal.BgHover
-				border = th.Pal.BorderStrong
-			}
-			lbl.Color = th.Pal.TextSecondary
-		}
-		return layout.Stack{Alignment: layout.Center}.Layout(gtx,
-			layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-				rect := image.Rect(0, 0, gtx.Constraints.Min.X, h)
-				rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
-				paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-				paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, h)}
-			}),
-			layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(5), Right: unit.Dp(5)}.Layout(gtx, lbl.Layout)
-			}),
-		)
-	})
+	return components.Button(gtx, th, clk, label, components.ButtonSecondary, components.ButtonCompact, active, onClick)
 }
 
 func formatMassBadge(kg float64) string {

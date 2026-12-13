@@ -54,7 +54,7 @@ func (p *EvoStudioPanel) layoutInverseDesigner(gtx layout.Context, th *theme.The
 				return p.fieldLabel(gtx, th, "Target Configuration Archetype")
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.SegmentedControlFull(gtx, th, evoInverseConfigLabels, cfgIdx, p.invCfgClicks[:], func(idx int) {
+				return components.SegmentedControl(gtx, th, evoInverseConfigLabels, cfgIdx, p.invCfgClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
 					in.ConfigTypeID = float64(idx)
 					p.ctrl.SetInverseDesignerInput(in, minTW)
 				})
@@ -62,42 +62,42 @@ func (p *EvoStudioPanel) layoutInverseDesigner(gtx layout.Context, th *theme.The
 			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				slMach := func(gtx layout.Context) layout.Dimensions {
-					d, ch := components.SliderRow(gtx, th, "Target Mach", fmt.Sprintf("M %.2f", in.CruiseMach), &p.slInvMach, 0.25, 2.50)
-					if ch {
-						in.CruiseMach = components.SliderValue(&p.slInvMach, 0.25, 2.50)
+					d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Target Mach", fmt.Sprintf("M %.2f", in.CruiseMach), &p.slInvMach, in.CruiseMach, 0.25, 2.50)
+					if ev.Changed || ev.DragEnd {
+						in.CruiseMach = ev.Value
 						p.ctrl.SetInverseDesignerInput(in, minTW)
 					}
 					return d
 				}
 				slRange := func(gtx layout.Context) layout.Dimensions {
-					d, ch := components.SliderRow(gtx, th, "Target Range", fmt.Sprintf("%.0f km", in.RangeKm), &p.slInvRange, 300, 10000)
-					if ch {
-						in.RangeKm = components.SliderValue(&p.slInvRange, 300, 10000)
+					d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Target Range", fmt.Sprintf("%.0f km", in.RangeKm), &p.slInvRange, in.RangeKm, 300, 10000)
+					if ev.Changed || ev.DragEnd {
+						in.RangeKm = ev.Value
 						p.ctrl.SetInverseDesignerInput(in, minTW)
 					}
 					return d
 				}
 				slPayload := func(gtx layout.Context) layout.Dimensions {
-					d, ch := components.SliderRow(gtx, th, "Payload", fmt.Sprintf("%.0f kg", in.PayloadKg), &p.slInvPayload, 200, 20000)
-					if ch {
-						in.PayloadKg = components.SliderValue(&p.slInvPayload, 200, 20000)
+					d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Payload", fmt.Sprintf("%.0f kg", in.PayloadKg), &p.slInvPayload, in.PayloadKg, 200, 20000)
+					if ev.Changed || ev.DragEnd {
+						in.PayloadKg = ev.Value
 						p.ctrl.SetInverseDesignerInput(in, minTW)
 					}
 					return d
 				}
 				slRCS := inverseMaxRCSSliderWidget(p, th, &in, minTW)
 				slTW := func(gtx layout.Context) layout.Dimensions {
-					d, ch := components.SliderRow(gtx, th, "Min T/W Ratio", fmt.Sprintf("%.2f", minTW), &p.slInvMinTW, 0.30, 1.50)
-					if ch {
-						minTW = components.SliderValue(&p.slInvMinTW, 0.30, 1.50)
+					d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Min T/W Ratio", fmt.Sprintf("%.2f", minTW), &p.slInvMinTW, minTW, 0.30, 1.50)
+					if ev.Changed || ev.DragEnd {
+						minTW = ev.Value
 						p.ctrl.SetInverseDesignerInput(in, minTW)
 					}
 					return d
 				}
 				slCeil := func(gtx layout.Context) layout.Dimensions {
-					d, ch := components.SliderRow(gtx, th, "Service Ceiling", fmt.Sprintf("%.1f km", in.ServiceCeilingKm), &p.slInvCeiling, 5, 22)
-					if ch {
-						in.ServiceCeilingKm = components.SliderValue(&p.slInvCeiling, 5, 22)
+					d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Service Ceiling", fmt.Sprintf("%.1f km", in.ServiceCeilingKm), &p.slInvCeiling, in.ServiceCeilingKm, 5, 22)
+					if ev.Changed || ev.DragEnd {
+						in.ServiceCeilingKm = ev.Value
 						p.ctrl.SetInverseDesignerInput(in, minTW)
 					}
 					return d

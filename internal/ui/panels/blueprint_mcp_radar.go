@@ -224,7 +224,7 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 	layerExportChildren := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return neutralToggleButton(gtx, th, &p.btnOML, "OML", p.showOML, func() {
+				return components.Button(gtx, th, &p.btnOML, "OML", components.ButtonSecondary, components.ButtonCompact, p.showOML, func() {
 					p.showOML = !p.showOML
 					p.ctrl.MarkDirty(app.DirtyLayout)
 				})
@@ -232,7 +232,7 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return neutralToggleButton(gtx, th, &p.btnDims, "Dims", p.showDims, func() {
+				return components.Button(gtx, th, &p.btnDims, "Dims", components.ButtonSecondary, components.ButtonCompact, p.showDims, func() {
 					p.showDims = !p.showDims
 					p.ctrl.MarkDirty(app.DirtyLayout)
 				})
@@ -240,14 +240,14 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return neutralToggleButton(gtx, th, &p.btnChrome, "Title", p.showChrome, func() {
+				return components.Button(gtx, th, &p.btnChrome, "Title", components.ButtonSecondary, components.ButtonCompact, p.showChrome, func() {
 					p.showChrome = !p.showChrome
 					p.ctrl.MarkDirty(app.DirtyLayout)
 				})
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return neutralToggleButton(gtx, th, &p.btnStruct, "Struct", p.showStruct, func() {
+			return components.Button(gtx, th, &p.btnStruct, "Struct", components.ButtonSecondary, components.ButtonCompact, p.showStruct, func() {
 				p.showStruct = !p.showStruct
 				p.ctrl.MarkDirty(app.DirtyLayout)
 			})

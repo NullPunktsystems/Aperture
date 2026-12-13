@@ -538,7 +538,7 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 						return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(2), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.SegmentedControlFull(gtx, th, HardwarePickerTabs[:3], p.hwCatTab, p.hwCatClicks[:3], func(idx int) {
+									return components.SegmentedControl(gtx, th, HardwarePickerTabs[:3], p.hwCatTab, p.hwCatClicks[:3], components.SegmentedOpts{FullWidth: true, HeightDp: unit.Dp(22)}, func(idx int) {
 										p.hwCatTab = idx
 										p.hwSearchEd.SetText("")
 										c.MarkDirty(app.DirtyLayout)
@@ -550,7 +550,7 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 										if p.hwCatTab >= 3 {
 											selRow2 = p.hwCatTab - 3
 										}
-										return components.SegmentedControlFull(gtx, th, HardwarePickerTabs[3:], selRow2, p.hwCatClicks[3:], func(idx int) {
+										return components.SegmentedControl(gtx, th, HardwarePickerTabs[3:], selRow2, p.hwCatClicks[3:], components.SegmentedOpts{FullWidth: true, HeightDp: unit.Dp(22)}, func(idx int) {
 											p.hwCatTab = idx + 3
 											p.hwSearchEd.SetText("")
 											c.MarkDirty(app.DirtyLayout)

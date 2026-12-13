@@ -3,7 +3,6 @@ package panels
 import (
 	"fmt"
 	"image"
-	"image/color"
 	"math"
 
 	"gioui.org/f32"
@@ -281,7 +280,7 @@ func (p *ViewportPanel) layoutFuselageShapeModeBar(
 			if !shapeOn {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.ActionButton(gtx, th, &p.ov.fuselageShapeToggle, "Edit Shape", false, color.NRGBA{}, func() {
+						return components.Button(gtx, th, &p.ov.fuselageShapeToggle, "Edit Shape", components.ButtonSecondary, components.ButtonCompact, false, func() {
 							p.ctrl.SetFuselageShapeMode(true)
 						})
 					}),
@@ -327,7 +326,7 @@ func (p *ViewportPanel) layoutFuselageShapeModeBar(
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.ActionButton(gtx, th, &p.ov.fuselageShapeToggle, "Done (Esc)", true, th.Pal.AccentPrimary, func() {
+					return components.Button(gtx, th, &p.ov.fuselageShapeToggle, "Done (Esc)", components.ButtonPrimary, components.ButtonCompact, false, func() {
 						p.ctrl.SetFuselageShapeMode(false)
 					})
 				}),

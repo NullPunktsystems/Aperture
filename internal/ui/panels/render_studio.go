@@ -3,7 +3,6 @@ package panels
 import (
 	"fmt"
 	"image"
-	"image/color"
 	"image/png"
 	"math"
 	"os"
@@ -67,8 +66,7 @@ type RenderStudioPanel struct {
 	dragButton pointer.Buttons
 	lastPos    f32.Point
 
-	modePBR    widget.Clickable
-	modeRT     widget.Clickable
+	modeClicks [2]widget.Clickable
 	camIso     widget.Clickable
 	camFront   widget.Clickable
 	camSide    widget.Clickable
@@ -362,11 +360,21 @@ func (p *RenderStudioPanel) layoutControlStrip(gtx layout.Context, th *theme.The
 	lgtx := gtx
 	lgtx.Constraints.Min = image.Point{}
 	lgtx.Constraints.Max = image.Pt(max(120, physW-12), stripH)
+	modeIdx := 0
+	if p.liveRT {
+		modeIdx = 1
+	}
 	leftChildren := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return studioModeSegmented(gtx, th, stripH, &p.modePBR, &p.modeRT, !p.liveRT, func(liveRT bool) {
-				p.SetLiveRT(liveRT)
-			})
+			return components.SegmentedControl(gtx, th,
+				[]string{"Studio PBR", "Live RT"},
+				modeIdx,
+				p.modeClicks[:],
+				components.SegmentedOpts{HeightDp: unit.Dp(22)},
+				func(idx int) {
+					p.SetLiveRT(idx == 1)
+				},
+			)
 		}),
 	}
 	if p.liveRT {
@@ -384,10 +392,10 @@ func (p *RenderStudioPanel) layoutControlStrip(gtx layout.Context, th *theme.The
 	}
 	leftChildren = append(leftChildren,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolSep(gtx, th, stripH)
+			return components.ToolSep(gtx, th)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.camIso, "Iso", false, stripH, func() {
+			return components.Button(gtx, th, &p.camIso, "Iso", components.ButtonGhost, components.ButtonCompact, false, func() {
 				p.cam = camera.DefaultIso()
 				if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
 					p.cam.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
@@ -396,7 +404,7 @@ func (p *RenderStudioPanel) layoutControlStrip(gtx layout.Context, th *theme.The
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.camFront, "Front", false, stripH, func() {
+			return components.Button(gtx, th, &p.camFront, "Front", components.ButtonGhost, components.ButtonCompact, false, func() {
 				p.cam.Snap(camera.PresetFront)
 				if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
 					p.cam.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
@@ -405,7 +413,7 @@ func (p *RenderStudioPanel) layoutControlStrip(gtx layout.Context, th *theme.The
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.camSide, "Side", false, stripH, func() {
+			return components.Button(gtx, th, &p.camSide, "Side", components.ButtonGhost, components.ButtonCompact, false, func() {
 				p.cam.Snap(camera.PresetRight)
 				if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
 					p.cam.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
@@ -414,7 +422,7 @@ func (p *RenderStudioPanel) layoutControlStrip(gtx layout.Context, th *theme.The
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.camTop, "Top", false, stripH, func() {
+			return components.Button(gtx, th, &p.camTop, "Top", components.ButtonGhost, components.ButtonCompact, false, func() {
 				p.cam.Snap(camera.PresetTop)
 				if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
 					p.cam.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
@@ -423,7 +431,7 @@ func (p *RenderStudioPanel) layoutControlStrip(gtx layout.Context, th *theme.The
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.camFit, "Fit", false, stripH, func() {
+			return components.Button(gtx, th, &p.camFit, "Fit", components.ButtonGhost, components.ButtonCompact, false, func() {
 				if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
 					p.cam.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
 					p.cacheValid = false
@@ -441,7 +449,7 @@ func (p *RenderStudioPanel) layoutControlStrip(gtx layout.Context, th *theme.The
 	rgtx.Constraints.Max = image.Pt(max(120, physW-12), stripH)
 	rightChildren := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.liveryPrev, "<", false, stripH, func() { cycleLivery(-1) })
+			return components.Button(gtx, th, &p.liveryPrev, "<", components.ButtonGhost, components.ButtonCompact, false, func() { cycleLivery(-1) })
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, activeLivLabel)
@@ -452,19 +460,19 @@ func (p *RenderStudioPanel) layoutControlStrip(gtx layout.Context, th *theme.The
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.liveryNext, ">", false, stripH, func() { cycleLivery(1) })
+			return components.Button(gtx, th, &p.liveryNext, ">", components.ButtonGhost, components.ButtonCompact, false, func() { cycleLivery(1) })
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolSep(gtx, th, stripH)
+			return components.ToolSep(gtx, th)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.cyclesBtn, "Cycles", false, stripH, func() {
+			return components.Button(gtx, th, &p.cyclesBtn, "Cycles", components.ButtonSecondary, components.ButtonCompact, false, func() {
 				p.ctrl.StartCyclesRender(cycles.PresetStudioDark)
 			})
 		}),
 		layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return studioPrimaryCTA(gtx, th, &p.savePNGBtn, "Save PNG", stripH, func() {
+			return components.Button(gtx, th, &p.savePNGBtn, "Save PNG", components.ButtonPrimary, components.ButtonCompact, false, func() {
 				p.saveSnapshotPNG()
 			})
 		}),
@@ -533,96 +541,4 @@ func (p *RenderStudioPanel) saveSnapshotPNG() {
 	}
 	p.lastSaveMsg = outPath
 	p.ctrl.LogConsole("STUDIO", "Saved Studio render -> %s", outPath)
-}
-
-func studioModeSegmented(
-	gtx layout.Context,
-	th *theme.Theme,
-	stripH int,
-	pbrClk, rtClk *widget.Clickable,
-	isPBR bool,
-	onSelect func(liveRT bool),
-) layout.Dimensions {
-	btnH := max(20, stripH-gtx.Dp(unit.Dp(4)))
-	segBtn := func(clk *widget.Clickable, label string, active, liveRT bool) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			for clk.Clicked(gtx) {
-				onSelect(liveRT)
-			}
-			return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				m := op.Record(gtx.Ops)
-				lbl := material.Body2(th.Mat, label)
-				lbl.TextSize = unit.Sp(12)
-				lbl.Color = th.Pal.TextSecondary
-				if active {
-					lbl.Font.Weight = font.SemiBold
-					lbl.Color = th.Pal.TextPrimary
-				}
-				dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.CenteredLabel(gtx, btnH, layout.W, lbl)
-				})
-				call := m.Stop()
-				sz := image.Pt(dims.Size.X, btnH)
-				bg := th.Pal.BgPanel
-				if active {
-					bg = th.Pal.BgSelection
-				} else if clk.Hovered() {
-					bg = th.Pal.BgElevated
-				}
-				paint.FillShape(gtx.Ops, bg, clip.Rect{Max: sz}.Op())
-				if active {
-					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, btnH-2), Max: sz}.Op())
-				}
-				call.Add(gtx.Ops)
-				return layout.Dimensions{Size: sz}
-			})
-		})
-	}
-	m := op.Record(gtx.Ops)
-	dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		segBtn(pbrClk, "Studio PBR", isPBR, false),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			sz := image.Pt(1, btnH)
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
-			return layout.Dimensions{Size: sz}
-		}),
-		segBtn(rtClk, "Live RT", !isPBR, true),
-	)
-	call := m.Stop()
-	call.Add(gtx.Ops)
-	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect{Max: dims.Size}.Path(), Width: 1}.Op())
-	return dims
-}
-
-func studioPrimaryCTA(
-	gtx layout.Context,
-	th *theme.Theme,
-	clk *widget.Clickable,
-	label string,
-	stripH int,
-	onClick func(),
-) layout.Dimensions {
-	for clk.Clicked(gtx) {
-		onClick()
-	}
-	btnH := max(20, stripH-gtx.Dp(unit.Dp(4)))
-	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		m := op.Record(gtx.Ops)
-		lbl := material.Body2(th.Mat, label)
-		lbl.TextSize = unit.Sp(12)
-		lbl.Font.Weight = font.SemiBold
-		lbl.Color = color.NRGBA{R: 0x11, G: 0x12, B: 0x13, A: 0xFF}
-		if !th.Dark {
-			lbl.Color = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
-		}
-		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return components.CenteredLabel(gtx, btnH, layout.W, lbl)
-		})
-		call := m.Stop()
-		sz := image.Pt(dims.Size.X, btnH)
-		rr := clip.UniformRRect(image.Rect(0, 0, sz.X, sz.Y), gtx.Dp(unit.Dp(1)))
-		paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, rr.Op(gtx.Ops))
-		call.Add(gtx.Ops)
-		return layout.Dimensions{Size: sz}
-	})
 }

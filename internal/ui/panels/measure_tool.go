@@ -14,6 +14,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	coremeasure "github.com/NullPunktsystems/Gongjang-core/pkg/cad/measure"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/units"
 )
@@ -205,13 +206,13 @@ func (p *ViewportPanel) layoutMeasureOverlayStrip(gtx layout.Context, th *theme.
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return neutralToggleButton(gtx, th, &p.measureClear, "Clear", false, func() {
+						return components.Button(gtx, th, &p.measureClear, "Clear", components.ButtonSecondary, components.ButtonCompact, false, func() {
 							ClearMeasure(p.ctrl)
 						})
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return neutralToggleButton(gtx, th, &p.measureClose, "Done", false, func() {
+					return components.Button(gtx, th, &p.measureClose, "Done", components.ButtonSecondary, components.ButtonCompact, false, func() {
 						if p.ctrl.Viewport.RulerActive || p.ctrl.ActiveTool == "measure" {
 							p.ctrl.ToggleMeasureTool()
 						}

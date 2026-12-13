@@ -120,7 +120,7 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 	if it.FuelCapacityKg > 0 {
 		rowFns = append(rowFns, func(gtx layout.Context) layout.Dimensions {
 			fl := p.slider("sl_hw_fuel_" + itemID)
-			dims, ev := components.PropRowSliderCoalesced(gtx, th, "Fuel Level", fmt.Sprintf("%.0f%%", fuelFrac*100.0), true, fl, fuelFrac*100.0, 0, 100)
+			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Fuel Level", fmt.Sprintf("%.0f%%", fuelFrac*100.0), fl, fuelFrac*100.0, 0, 100)
 			if ev.DragEnd {
 				c.SetPreviewHardware(nil)
 				c.SetHardwareFuelFraction(ev.Value / 100.0)
@@ -144,7 +144,7 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 				maxDry = it.DryMassKg * 2.0
 			}
 			fl := p.slider("sl_hw_drymass_" + itemID)
-			dims, ev := components.PropRowSliderCoalesced(gtx, th, "Dry Mass", fmt.Sprintf("%.2f kg (x%.0f)", it.DryMassKg, cnt), false, fl, it.DryMassKg, 0.05, maxDry)
+			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Dry Mass", fmt.Sprintf("%.2f kg (x%.0f)", it.DryMassKg, cnt), fl, it.DryMassKg, 0.05, maxDry)
 			if ev.DragEnd {
 				c.SetPreviewHardware(nil)
 				c.SetHardwareDryMass(itemID, ev.Value)
@@ -335,10 +335,9 @@ func (p *IDEPropertyGridPanel) builtUpMassRows(th *theme.Theme) []func(gtx layou
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			fl := p.slider("sl_global_fuel_frac")
-			components.SetSliderNorm(fl, fuelFrac*100.0, 0, 100)
-			dims, ch := components.FlyoutSliderRow(gtx, th, "Fuel Fraction", fmt.Sprintf("%.0f%%", fuelFrac*100.0), fl)
-			if ch {
-				c.SetHardwareFuelFraction(components.SliderValue(fl, 0, 100) / 100.0)
+			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Fuel Fraction", fmt.Sprintf("%.0f%%", fuelFrac*100.0), fl, fuelFrac*100.0, 0, 100)
+			if ev.Changed || ev.DragEnd {
+				c.SetHardwareFuelFraction(ev.Value / 100.0)
 			}
 			return dims
 		},
@@ -480,7 +479,7 @@ func (p *IDEPropertyGridPanel) turbineCustomizerRows(th *theme.Theme, it hardwar
 
 	rows := []func(gtx layout.Context) layout.Dimensions{
 		func(gtx layout.Context) layout.Dimensions {
-			return components.FlyoutCategoryHeader(gtx, th, nil, "Turbine Customizer", true, nil)
+			return components.CategoryHeader(gtx, th, nil, "Turbine Customizer", true, nil)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowStepper(gtx, th, "OEM Preset", presetLabel, false,
@@ -502,18 +501,18 @@ func (p *IDEPropertyGridPanel) turbineCustomizerRows(th *theme.Theme, it hardwar
 			)
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return components.FlyoutCategoryHeader(gtx, th, nil, "General & Compression", true, nil)
+			return components.CategoryHeader(gtx, th, nil, "General & Compression", true, nil)
 		},
 		p.flyoutSliderRow(th, "turb_diam_"+itemID, "Diameter (m)", fmt.Sprintf("%.2f m", p.turbParams.DiameterM), p.turbParams.DiameterM, 0.25, 3.50, func(v float64) { p.turbParams.DiameterM = v; commitCycle() }),
 		p.flyoutSliderRow(th, "turb_bpr_"+itemID, "Bypass Ratio", fmt.Sprintf("%.2f", p.turbParams.BPR), p.turbParams.BPR, 0.0, 12.0, func(v float64) { p.turbParams.BPR = v; commitCycle() }),
 		p.flyoutSliderRow(th, "turb_lpc_"+itemID, "LPC Stages", fmt.Sprintf("%d", p.turbParams.LPCStages), float64(p.turbParams.LPCStages), 1.0, 6.0, func(v float64) { p.turbParams.LPCStages = int(math.Round(v)); commitCycle() }),
 		p.flyoutSliderRow(th, "turb_hpc_"+itemID, "HPC Stages", fmt.Sprintf("%d", p.turbParams.HPCStages), float64(p.turbParams.HPCStages), 1.0, 14.0, func(v float64) { p.turbParams.HPCStages = int(math.Round(v)); commitCycle() }),
 		func(gtx layout.Context) layout.Dimensions {
-			return components.FlyoutCategoryHeader(gtx, th, nil, "Combustor & Turbine", true, nil)
+			return components.CategoryHeader(gtx, th, nil, "Combustor & Turbine", true, nil)
 		},
 		p.flyoutSliderRow(th, "turb_t4_"+itemID, "Combustor Temp (K)", fmt.Sprintf("%.0f K", p.turbParams.CombustorTempK), p.turbParams.CombustorTempK, 1050.0, 2250.0, func(v float64) { p.turbParams.CombustorTempK = v; commitCycle() }),
 		func(gtx layout.Context) layout.Dimensions {
-			return components.FlyoutCategoryHeader(gtx, th, nil, "Utility Drive & Afterburner", true, nil)
+			return components.CategoryHeader(gtx, th, nil, "Utility Drive & Afterburner", true, nil)
 		},
 		p.flyoutSliderRow(th, "turb_alt_"+itemID, "Alternator", fmt.Sprintf("%.2f", p.turbAlternator), p.turbAlternator, 0.0, 1.0, func(v float64) {
 			p.turbAlternator = v
@@ -527,7 +526,7 @@ func (p *IDEPropertyGridPanel) turbineCustomizerRows(th *theme.Theme, it hardwar
 		},
 		p.flyoutSliderRow(th, "turb_ab_t7_"+itemID, "AB Temp (K)", fmt.Sprintf("%.0f K", p.turbParams.ABTempK), p.turbParams.ABTempK, 1550.0, 2400.0, func(v float64) { p.turbParams.ABTempK = v; commitCycle() }),
 		func(gtx layout.Context) layout.Dimensions {
-			return components.FlyoutCategoryHeader(gtx, th, nil, "Live Cycle Output", true, nil)
+			return components.CategoryHeader(gtx, th, nil, "Live Cycle Output", true, nil)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowText(gtx, th, "Dry / AB Thrust", fmt.Sprintf("%.1f / %.1f kN", est.DryThrustKN, est.ABThrustKN), false)

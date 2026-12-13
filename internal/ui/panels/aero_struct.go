@@ -6,9 +6,7 @@ import (
 	"math"
 	"strings"
 
-	"gioui.org/font"
 	"gioui.org/layout"
-	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -54,52 +52,6 @@ func toolbarLabel(gtx layout.Context, th *theme.Theme, text string) layout.Dimen
 		lbl.MaxLines = 1
 		lbl.Color = th.Pal.TextMuted
 		return lbl.Layout(gtx)
-	})
-}
-
-// neutralToggleButton renders a monochrome steel toggle/switch-bank button
-// (BgSelection + BorderStrong + TextPrimary when engaged) to avoid multi-orange
-// chrome spam in dense CAD toolbars.
-func neutralToggleButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, onClick func()) layout.Dimensions {
-	for clk.Clicked(gtx) {
-		if onClick != nil {
-			onClick()
-		}
-	}
-	bg := th.Pal.BgHeader
-	border := th.Pal.BorderSubtle
-	fg := th.Pal.TextSecondary
-	weight := font.Normal
-	if active {
-		bg = th.Pal.BgSelection
-		border = th.Pal.BorderStrong
-		fg = th.Pal.TextPrimary
-		weight = font.SemiBold
-	} else if clk.Hovered() {
-		bg = th.Pal.BgHover
-		border = th.Pal.BorderStrong
-		fg = th.Pal.TextPrimary
-	}
-	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		h := gtx.Dp(unit.Dp(20))
-		macro := op.Record(gtx.Ops)
-		lbl := material.Body2(th.Mat, label)
-		lbl.TextSize = unit.Sp(12)
-		lbl.Font.Weight = weight
-		lbl.MaxLines = 1
-		lbl.Color = fg
-		mgtx := gtx
-		mgtx.Constraints.Min = image.Point{}
-		textDims := layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7)}.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
-			return components.CenteredLabel(gtx, h, layout.Center, lbl)
-		})
-		textCall := macro.Stop()
-		sz := image.Pt(textDims.Size.X, h)
-		rr := clip.UniformRRect(image.Rectangle{Max: sz}, gtx.Dp(unit.Dp(1)))
-		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-		textCall.Add(gtx.Ops)
-		return layout.Dimensions{Size: sz}
 	})
 }
 
@@ -207,21 +159,21 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	})
 	if p.condOpen {
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			dims, ev := components.PropRowSliderCoalesced(gtx, th, "Altitude", fmt.Sprintf("%.0f m", a.AltM), false, &p.slAlt, a.AltM, 0.0, 25000.0)
+			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Altitude", fmt.Sprintf("%.0f m", a.AltM), &p.slAlt, a.AltM, 0.0, 25000.0)
 			if ev.Changed || ev.DragEnd {
 				p.ctrl.SetAeroAltM(ev.Value)
 			}
 			return dims
 		})
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			dims, ev := components.PropRowSliderCoalesced(gtx, th, "Airspeed (TAS)", fmt.Sprintf("%.1f m/s", a.VelocityMS), true, &p.slVel, a.VelocityMS, 5.0, 1500.0)
+			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Airspeed (TAS)", fmt.Sprintf("%.1f m/s", a.VelocityMS), &p.slVel, a.VelocityMS, 5.0, 1500.0)
 			if ev.Changed || ev.DragEnd {
 				p.ctrl.SetAeroVelocityMS(ev.Value)
 			}
 			return dims
 		})
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			dims, ev := components.PropRowSliderCoalesced(gtx, th, "Mach Number", fmt.Sprintf("M %.2f", a.Mach), false, &p.slMach, a.Mach, 0.02, 5.00)
+			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Mach Number", fmt.Sprintf("M %.2f", a.Mach), &p.slMach, a.Mach, 0.02, 5.00)
 			if ev.Changed || ev.DragEnd {
 				p.ctrl.SetAeroMach(ev.Value)
 			}
@@ -504,7 +456,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 				idx := i
 				tb = append(tb, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return neutralToggleButton(gtx, th, &p.plaClicks[idx], plaLabels[idx], plaIdx == idx, func() {
+						return components.Button(gtx, th, &p.plaClicks[idx], plaLabels[idx], components.ButtonSecondary, components.ButtonCompact, plaIdx == idx, func() {
 							p.ctrl.SetPropCondition(plaVals[idx], alt)
 						})
 					})
@@ -518,7 +470,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 				idx := i
 				tb = append(tb, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return neutralToggleButton(gtx, th, &p.altClicks[idx], altLabels[idx], altIdx == idx, func() {
+						return components.Button(gtx, th, &p.altClicks[idx], altLabels[idx], components.ButtonSecondary, components.ButtonCompact, altIdx == idx, func() {
 							p.ctrl.SetPropCondition(pla, altVals[idx])
 						})
 					})

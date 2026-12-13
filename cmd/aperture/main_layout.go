@@ -137,7 +137,8 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 			)
 		}),
 
-		// Click-outside transparent backdrop to dismiss open menus/dropdowns
+		// Click-outside transparent backdrop to dismiss open menus/dropdowns.
+		// Exclude top 24dp menu bar strip so clicking another menu switches in 1 click.
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			if s.openMenuIdx < 0 && !s.aircraftPickerOpen {
 				return layout.Dimensions{}
@@ -146,8 +147,10 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 				s.openMenuIdx = -1
 				s.aircraftPickerOpen = false
 			}
-			return s.backdropClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Dimensions{Size: gtx.Constraints.Max}
+			return layout.Inset{Top: unit.Dp(24)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return s.backdropClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Dimensions{Size: gtx.Constraints.Max}
+				})
 			})
 		}),
 
@@ -280,7 +283,9 @@ func (s *ideShell) layoutMenuBar(gtx layout.Context, topMenus []schema.MenuDef, 
 		lbl := topMenus[i].Label
 		leftChildren[1+i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			s.menuAnchorX[idx] = curX
+			clicked := false
 			dims := components.MenuBarItem(gtx, s.th, &s.menuClicks[idx], lbl, s.openMenuIdx == idx, func() {
+				clicked = true
 				if s.openMenuIdx == idx {
 					s.openMenuIdx = -1
 				} else {
@@ -288,6 +293,10 @@ func (s *ideShell) layoutMenuBar(gtx layout.Context, topMenus []schema.MenuDef, 
 				}
 				s.aircraftPickerOpen = false
 			})
+			if !clicked && s.openMenuIdx >= 0 && s.openMenuIdx != idx && s.menuClicks[idx].Hovered() {
+				s.openMenuIdx = idx
+				s.aircraftPickerOpen = false
+			}
 			curX += dims.Size.X
 			return dims
 		})
@@ -328,7 +337,7 @@ func (s *ideShell) layoutMenuBar(gtx layout.Context, topMenus []schema.MenuDef, 
 	pickerRelX := 0
 	rightChildren := make([]layout.FlexChild, 6+len(dockButtons))
 	rightChildren[0] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		d := components.ToolButton(gtx, s.th, s.getClick("tb_cmd_palette"), searchLabel, s.ctrl.IsCmdPaletteOpen(), func() {
+		d := components.Button(gtx, s.th, s.getClick("tb_cmd_palette"), searchLabel, components.ButtonGhost, components.ButtonCompact, s.ctrl.IsCmdPaletteOpen(), func() {
 			s.cmdPalette.Open()
 		})
 		pickerRelX += d.Size.X
@@ -340,7 +349,7 @@ func (s *ideShell) layoutMenuBar(gtx layout.Context, topMenus []schema.MenuDef, 
 		return d
 	})
 	rightChildren[2] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return components.ToolButton(gtx, s.th, s.getClick("tb_aircraft_picker"), s.ctrl.ActiveAircraftShortName()+" ▾", s.aircraftPickerOpen, func() {
+		return components.Button(gtx, s.th, s.getClick("tb_aircraft_picker"), s.ctrl.ActiveAircraftShortName()+" ▾", components.ButtonGhost, components.ButtonCompact, s.aircraftPickerOpen, func() {
 			s.dispatchCommand("open_aircraft_picker")
 		})
 	})
@@ -351,7 +360,7 @@ func (s *ideShell) layoutMenuBar(gtx layout.Context, topMenus []schema.MenuDef, 
 		b := dockButtons[i]
 		rightChildren[4+i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(1), Right: unit.Dp(1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.ToolButton(gtx, s.th, s.getClick(b.id), b.label, b.active, func() {
+				return components.Button(gtx, s.th, s.getClick(b.id), b.label, components.ButtonGhost, components.ButtonCompact, b.active, func() {
 					s.dispatchCommand(b.cmd)
 				})
 			})
@@ -362,7 +371,7 @@ func (s *ideShell) layoutMenuBar(gtx layout.Context, topMenus []schema.MenuDef, 
 	})
 	rightChildren[5+len(dockButtons)] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return components.ToolButton(gtx, s.th, s.getClick("tb_theme_toggle"), themeLbl, false, func() {
+			return components.Button(gtx, s.th, s.getClick("tb_theme_toggle"), themeLbl, components.ButtonGhost, components.ButtonCompact, false, func() {
 				s.dispatchCommand("toggle_theme")
 			})
 		})
@@ -593,12 +602,12 @@ func (s *ideShell) layoutStatusBar(gtx layout.Context) layout.Dimensions {
 			return components.StatusCell(gtx, s.th, bLabel, bCol)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if totalW < gtx.Dp(unit.Dp(1100)) {
+			if totalW < gtx.Dp(unit.Dp(1380)) {
 				return layout.Dimensions{}
 			}
 			hint := "Drag: Orbit · R-Drag: Pan · Shift+Drag: Box · Scroll: Zoom · Del: Delete"
-			if totalW < gtx.Dp(unit.Dp(1440)) {
-				hint = "Drag: Orbit · R-Drag: Pan · Del: Delete"
+			if totalW < gtx.Dp(unit.Dp(1720)) {
+				hint = "Orbit: Drag · Pan: R-Drag · Del: Delete"
 			}
 			return components.StatusCell(gtx, s.th, hint, color.NRGBA{})
 		}),
@@ -610,10 +619,16 @@ func (s *ideShell) layoutStatusBar(gtx layout.Context) layout.Dimensions {
 			if lbl == "" {
 				lbl = "CPU: swrast (SSAA)"
 			}
+			if totalW < gtx.Dp(unit.Dp(1260)) && len(lbl) > 28 {
+				lbl = lbl[:25] + "..."
+			}
 			col := s.th.Pal.TextSecondary
 			return components.StatusCell(gtx, s.th, lbl, col)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if totalW < gtx.Dp(unit.Dp(1120)) {
+				return layout.Dimensions{}
+			}
 			return components.StatusCell(gtx, s.th, fmt.Sprintf("Server: %s (%d)", s.ctrl.ServerLabel, s.ctrl.OnlineUsers), s.th.Pal.TextSecondary)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -673,6 +688,7 @@ func (s *ideShell) layoutStatusBar(gtx layout.Context) layout.Dimensions {
 				return dims
 			})
 		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 	)
 }
 
@@ -763,11 +779,11 @@ func (s *ideShell) layoutBoardImportModal(gtx layout.Context) layout.Dimensions 
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.ActionButton(gtx, s.th, &s.boardImportApplyClk, "Import .np-board", true, color.NRGBA{}, applyBoardImport)
+								return components.Button(gtx, s.th, &s.boardImportApplyClk, "Import .np-board", components.ButtonPrimary, components.ButtonStandard, false, applyBoardImport)
 							}),
 							layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.ActionButton(gtx, s.th, &s.boardImportCancelClk, "Cancel", false, color.NRGBA{}, func() {
+								return components.Button(gtx, s.th, &s.boardImportCancelClk, "Cancel", components.ButtonSecondary, components.ButtonStandard, false, func() {
 									s.boardImportOpen = false
 									s.boardImportErr = ""
 									s.ctrl.SetTextInputFocused(false)
@@ -862,11 +878,11 @@ func (s *ideShell) layoutBlueprintModal(gtx layout.Context) layout.Dimensions {
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.ActionButton(gtx, s.th, &s.bpApplyClk, "Load PNG Plane", true, color.NRGBA{}, applyBPImport)
+								return components.Button(gtx, s.th, &s.bpApplyClk, "Load PNG Plane", components.ButtonPrimary, components.ButtonStandard, false, applyBPImport)
 							}),
 							layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.ActionButton(gtx, s.th, &s.bpCancelClk, "Cancel", false, color.NRGBA{}, func() {
+								return components.Button(gtx, s.th, &s.bpCancelClk, "Cancel", components.ButtonSecondary, components.ButtonStandard, false, func() {
 									s.bpModalOpen = false
 									s.bpModalErr = ""
 									s.ctrl.SetTextInputFocused(false)
@@ -921,7 +937,7 @@ func (s *ideShell) layoutPluginsModal(gtx layout.Context) layout.Dimensions {
 							return components.CenteredLabel(gtx, hdrH, layout.W, lbl)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.ToolButton(gtx, s.th, &s.pluginsCloseClk, "Close [Esc]", false, func() {
+							return components.Button(gtx, s.th, &s.pluginsCloseClk, "Close [Esc]", components.ButtonGhost, components.ButtonCompact, false, func() {
 								s.pluginsModalOpen = false
 							})
 						}),

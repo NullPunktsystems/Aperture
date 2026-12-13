@@ -16,7 +16,6 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"image"
-	"image/color"
 	"math"
 	"strings"
 )
@@ -73,7 +72,7 @@ func (p *IDEPropertyGridPanel) wingStationsRows(th *theme.Theme, m *model.Aircra
 			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactActionButton(gtx, th, p.click("ws_split"), "+ Split Station", false, th.Pal.AccentPrimary, func() {
+						return components.Button(gtx, th, p.click("ws_split"), "+ Split Station", components.ButtonSecondary, components.ButtonCompact, false, func() {
 							c.SelectedComp = wingCompID
 							c.SelectedHardwareID = ""
 							c.ExtrudeSelected()
@@ -83,7 +82,7 @@ func (p *IDEPropertyGridPanel) wingStationsRows(th *theme.Theme, m *model.Aircra
 						if nSta <= 2 {
 							return layout.Dimensions{}
 						}
-						return components.CompactActionButton(gtx, th, p.click("ws_remove"), "- Remove", false, th.Pal.StatusCritical, func() {
+						return components.Button(gtx, th, p.click("ws_remove"), "- Remove", components.ButtonDanger, components.ButtonCompact, false, func() {
 							RemoveWingStation(c, wIdx, sIdx)
 						})
 					}),
@@ -246,7 +245,7 @@ func (p *IDEPropertyGridPanel) rotationRows(
 		p.flyoutSliderRow(th, "rot_z_"+keyPrefix, "Yaw Z (°)", fmt.Sprintf("%+.1f°", rot.Z), rot.Z, -180.0, 180.0, func(v float64) { next := rot; next.Z = v; onSet(next) }),
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.CompactActionButton(gtx, th, p.click("rot_reset_"+keyPrefix), "Reset Rot", false, color.NRGBA{}, func() {
+				return components.Button(gtx, th, p.click("rot_reset_"+keyPrefix), "Reset Rot", components.ButtonSecondary, components.ButtonCompact, false, func() {
 					onSet(math3d.Vec3{})
 				})
 			})
@@ -267,10 +266,9 @@ func (p *IDEPropertyGridPanel) layoutPropRow(gtx layout.Context, th *theme.Theme
 	case "stepper":
 		if def.Max > def.Min && applyNum != nil {
 			fl := p.slider("sl_" + def.Key)
-			components.SetSliderNorm(fl, numVal, def.Min, def.Max)
-			dims, ch := components.FlyoutSliderRow(gtx, th, def.Label, textVal, fl)
-			if ch {
-				applyNum(components.SliderValue(fl, def.Min, def.Max))
+			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, def.Label, textVal, fl, numVal, def.Min, def.Max)
+			if ev.DragEnd {
+				applyNum(ev.Value)
 			}
 			return dims
 		}
@@ -293,10 +291,9 @@ func (p *IDEPropertyGridPanel) layoutPropRow(gtx layout.Context, th *theme.Theme
 		)
 	case "slider":
 		fl := p.slider("sl_" + def.Key)
-		components.SetSliderNorm(fl, numVal, def.Min, def.Max)
-		dims, ch := components.FlyoutSliderRow(gtx, th, def.Label, textVal, fl)
-		if ch && applyNum != nil {
-			applyNum(components.SliderValue(fl, def.Min, def.Max))
+		dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, def.Label, textVal, fl, numVal, def.Min, def.Max)
+		if ev.DragEnd && applyNum != nil {
+			applyNum(ev.Value)
 		}
 		return dims
 	default:
@@ -547,7 +544,7 @@ func (p *IDEPropertyGridPanel) layoutAirfoil(gtx layout.Context, th *theme.Theme
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.CompactActionButton(gtx, th, p.click("af_import_dat"), "Import .dat (Selig)...", false, th.Pal.AccentPrimary, func() {
+				return components.Button(gtx, th, p.click("af_import_dat"), "Import .dat (Selig)...", components.ButtonSecondary, components.ButtonCompact, false, func() {
 					wingIdx := wIdx
 					go func() {
 						path, err := pickSeligDatFile()
@@ -570,7 +567,7 @@ func (p *IDEPropertyGridPanel) layoutAirfoil(gtx layout.Context, th *theme.Theme
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			d, ev := components.PropRowSliderCoalesced(gtx, th, "Thickness (t/c)", fmt.Sprintf("%.1f%%", p.afThickPct), true, &p.slAfThick, p.afThickPct, 3.0, 20.0)
+			d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Thickness (t/c)", fmt.Sprintf("%.1f%%", p.afThickPct), &p.slAfThick, p.afThickPct, 3.0, 20.0)
 			if ev.Changed || ev.DragEnd {
 				p.afThickPct = ev.Value
 				code := formatNACA4Code(p.afCamberPct, p.afThickPct)
@@ -592,7 +589,7 @@ func (p *IDEPropertyGridPanel) layoutAirfoil(gtx layout.Context, th *theme.Theme
 			return d
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			d, ev := components.PropRowSliderCoalesced(gtx, th, "Max Camber", fmt.Sprintf("%.1f%%", p.afCamberPct), false, &p.slAfCamber, p.afCamberPct, 0.0, 6.0)
+			d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Max Camber", fmt.Sprintf("%.1f%%", p.afCamberPct), &p.slAfCamber, p.afCamberPct, 0.0, 6.0)
 			if ev.Changed || ev.DragEnd {
 				p.afCamberPct = ev.Value
 				code := formatNACA4Code(p.afCamberPct, p.afThickPct)
@@ -697,7 +694,7 @@ func (p *IDEPropertyGridPanel) wingControlSurfaceRows(th *theme.Theme, m *model.
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min.X = gtx.Constraints.Max.X
-							return components.CompactActionButton(gtx, th, p.click("add_cs_flap_"+idTag), "+ Flap", false, color.NRGBA{}, func() {
+							return components.Button(gtx, th, p.click("add_cs_flap_"+idTag), "+ Flap", components.ButtonSecondary, components.ButtonCompact, false, func() {
 								p.ctrl.AddWingControlSurface(wi, "flap")
 							})
 						})
@@ -705,7 +702,7 @@ func (p *IDEPropertyGridPanel) wingControlSurfaceRows(th *theme.Theme, m *model.
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min.X = gtx.Constraints.Max.X
-							return components.CompactActionButton(gtx, th, p.click("add_cs_ail_"+idTag), "+ Aileron", false, color.NRGBA{}, func() {
+							return components.Button(gtx, th, p.click("add_cs_ail_"+idTag), "+ Aileron", components.ButtonSecondary, components.ButtonCompact, false, func() {
 								p.ctrl.AddWingControlSurface(wi, "aileron")
 							})
 						})
@@ -713,7 +710,7 @@ func (p *IDEPropertyGridPanel) wingControlSurfaceRows(th *theme.Theme, m *model.
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min.X = gtx.Constraints.Max.X
-							return components.CompactActionButton(gtx, th, p.click("add_cs_elevon_"+idTag), "+ Elevon", false, color.NRGBA{}, func() {
+							return components.Button(gtx, th, p.click("add_cs_elevon_"+idTag), "+ Elevon", components.ButtonSecondary, components.ButtonCompact, false, func() {
 								p.ctrl.AddWingControlSurface(wi, "elevon")
 							})
 						})
@@ -727,7 +724,7 @@ func (p *IDEPropertyGridPanel) wingControlSurfaceRows(th *theme.Theme, m *model.
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min.X = gtx.Constraints.Max.X
-							return components.CompactActionButton(gtx, th, p.click("add_cs_elev_"+idTag), "+ Elevator", false, color.NRGBA{}, func() {
+							return components.Button(gtx, th, p.click("add_cs_elev_"+idTag), "+ Elevator", components.ButtonSecondary, components.ButtonCompact, false, func() {
 								p.ctrl.AddWingControlSurface(wi, "elevator")
 							})
 						})
@@ -735,7 +732,7 @@ func (p *IDEPropertyGridPanel) wingControlSurfaceRows(th *theme.Theme, m *model.
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min.X = gtx.Constraints.Max.X
-							return components.CompactActionButton(gtx, th, p.click("add_cs_rud_"+idTag), "+ Rudder", false, color.NRGBA{}, func() {
+							return components.Button(gtx, th, p.click("add_cs_rud_"+idTag), "+ Rudder", components.ButtonSecondary, components.ButtonCompact, false, func() {
 								p.ctrl.AddWingControlSurface(wi, "rudder")
 							})
 						})
@@ -815,7 +812,7 @@ func (p *IDEPropertyGridPanel) wingControlSurfaceRows(th *theme.Theme, m *model.
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return components.CompactActionButton(gtx, th, p.click("cs_rm_"+csTag), "Remove", false, th.Pal.StatusCritical, func() {
+									return components.Button(gtx, th, p.click("cs_rm_"+csTag), "Remove", components.ButtonDanger, components.ButtonCompact, false, func() {
 										p.ctrl.RemoveControlSurface(cs.ID)
 									})
 								})

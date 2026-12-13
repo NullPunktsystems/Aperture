@@ -204,7 +204,7 @@ func (p *EvoStudioPanel) layoutStudioHeader(gtx layout.Context, th *theme.Theme,
 	return components.Card(gtx, th, "", func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.SegmentedControlFull(gtx, th, []string{"Evolution Optimizer", "Mission Inverse Designer"}, p.activeTab, p.tabClicks[:], func(idx int) {
+				return components.SegmentedControl(gtx, th, []string{"Evolution Optimizer", "Mission Inverse Designer"}, p.activeTab, p.tabClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
 					p.activeTab = idx
 				})
 			}),

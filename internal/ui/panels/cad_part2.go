@@ -74,56 +74,56 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 			return components.Card(gtx, th, shortComponentName(f.Name), func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Length", th.FormatLength(fLen), &p.slFusLen, 3.0, 40.0)
-						if ch {
-							p.setFuselageLength(fIdx, components.SliderValue(&p.slFusLen, 3.0, 40.0))
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Length", th.FormatLength(fLen), &p.slFusLen, fLen, 3.0, 40.0)
+						if ev.Changed || ev.DragEnd {
+							p.setFuselageLength(fIdx, ev.Value)
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Max Radius", th.FormatLength(maxRad), &p.slFusRad, 0.2, 4.0)
-						if ch {
-							p.setFuselageRadius(fIdx, components.SliderValue(&p.slFusRad, 0.2, 4.0))
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Max Radius", th.FormatLength(maxRad), &p.slFusRad, maxRad, 0.2, 4.0)
+						if ev.Changed || ev.DragEnd {
+							p.setFuselageRadius(fIdx, ev.Value)
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Wall / Skin", wallLbl, &p.slWallMM, 1.5, 80.0)
-						if ch {
-							p.ctrl.SetFuselageWallThicknessMM(fIdx, components.SliderValue(&p.slWallMM, 1.5, 80.0))
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Wall / Skin", wallLbl, &p.slWallMM, dispWallMM, 1.5, 80.0)
+						if ev.Changed || ev.DragEnd {
+							p.ctrl.SetFuselageWallThicknessMM(fIdx, ev.Value)
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Roll X", fmt.Sprintf("%+.1f°", f.RotationDeg.X), &p.slRotX, -180.0, 180.0)
-						if ch {
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Roll X", fmt.Sprintf("%+.1f°", f.RotationDeg.X), &p.slRotX, f.RotationDeg.X, -180.0, 180.0)
+						if ev.Changed || ev.DragEnd {
 							next := f.RotationDeg
-							next.X = components.SliderValue(&p.slRotX, -180.0, 180.0)
+							next.X = ev.Value
 							p.ctrl.SetFuselageRotation(fIdx, next)
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Pitch Y", fmt.Sprintf("%+.1f°", f.RotationDeg.Y), &p.slRotY, -180.0, 180.0)
-						if ch {
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Pitch Y", fmt.Sprintf("%+.1f°", f.RotationDeg.Y), &p.slRotY, f.RotationDeg.Y, -180.0, 180.0)
+						if ev.Changed || ev.DragEnd {
 							next := f.RotationDeg
-							next.Y = components.SliderValue(&p.slRotY, -180.0, 180.0)
+							next.Y = ev.Value
 							p.ctrl.SetFuselageRotation(fIdx, next)
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Yaw Z", fmt.Sprintf("%+.1f°", f.RotationDeg.Z), &p.slRotZ, -180.0, 180.0)
-						if ch {
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Yaw Z", fmt.Sprintf("%+.1f°", f.RotationDeg.Z), &p.slRotZ, f.RotationDeg.Z, -180.0, 180.0)
+						if ev.Changed || ev.DragEnd {
 							next := f.RotationDeg
-							next.Z = components.SliderValue(&p.slRotZ, -180.0, 180.0)
+							next.Z = ev.Value
 							p.ctrl.SetFuselageRotation(fIdx, next)
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return components.CompactActionButton(gtx, th, &p.resetRotBtn, "Reset Rot", false, color.NRGBA{}, func() {
+							return components.Button(gtx, th, &p.resetRotBtn, "Reset Rot", components.ButtonSecondary, components.ButtonCompact, false, func() {
 								p.ctrl.SetFuselageRotation(fIdx, math3d.Vec3{})
 							})
 						})
@@ -171,33 +171,33 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 			return components.Card(gtx, th, shortComponentName(w.Name), func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Semi-Span", th.FormatLength(sLast.SpanY), &p.slSpan, 0.6, 25.0)
-						if ch {
-							v := components.SliderValue(&p.slSpan, 0.6, 25.0)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Semi-Span", th.FormatLength(sLast.SpanY), &p.slSpan, sLast.SpanY, 0.6, 25.0)
+						if ev.Changed || ev.DragEnd {
+							v := ev.Value
 							p.editWing(wIdx, "Span", func(ws *model.WingSpec) { ws.Sections[len(ws.Sections)-1].SpanY = v })
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Root Chord", th.FormatLength(s0.Chord), &p.slRootC, 0.4, 12.0)
-						if ch {
-							v := components.SliderValue(&p.slRootC, 0.4, 12.0)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Root Chord", th.FormatLength(s0.Chord), &p.slRootC, s0.Chord, 0.4, 12.0)
+						if ev.Changed || ev.DragEnd {
+							v := ev.Value
 							p.editWing(wIdx, "Root Chord", func(ws *model.WingSpec) { ws.Sections[0].Chord = v })
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Tip Chord", th.FormatLength(sLast.Chord), &p.slTipC, 0.2, 8.0)
-						if ch {
-							v := components.SliderValue(&p.slTipC, 0.2, 8.0)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Tip Chord", th.FormatLength(sLast.Chord), &p.slTipC, sLast.Chord, 0.2, 8.0)
+						if ev.Changed || ev.DragEnd {
+							v := ev.Value
 							p.editWing(wIdx, "Tip Chord", func(ws *model.WingSpec) { ws.Sections[len(ws.Sections)-1].Chord = v })
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Sweep", fmt.Sprintf("%.1f deg", sweepDeg), &p.slSweep, -20.0, 68.0)
-						if ch {
-							rad := components.SliderValue(&p.slSweep, -20.0, 68.0) * math.Pi / 180.0
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Sweep", fmt.Sprintf("%.1f deg", sweepDeg), &p.slSweep, sweepDeg, -20.0, 68.0)
+						if ev.Changed || ev.DragEnd {
+							rad := ev.Value * math.Pi / 180.0
 							p.editWing(wIdx, "Sweep", func(ws *model.WingSpec) {
 								for i := range ws.Sections {
 									ws.Sections[i].SweepRad = rad
@@ -207,9 +207,9 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Dihedral", fmt.Sprintf("%.1f deg", dihDeg), &p.slDih, -15.0, 90.0)
-						if ch {
-							rad := components.SliderValue(&p.slDih, -15.0, 90.0) * math.Pi / 180.0
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Dihedral", fmt.Sprintf("%.1f deg", dihDeg), &p.slDih, dihDeg, -15.0, 90.0)
+						if ev.Changed || ev.DragEnd {
+							rad := ev.Value * math.Pi / 180.0
 							p.editWing(wIdx, "Dihedral", func(ws *model.WingSpec) {
 								for i := range ws.Sections {
 									ws.Sections[i].Dihedral = rad
@@ -219,66 +219,66 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Tip Twist", fmt.Sprintf("%+.1f deg", twistDeg), &p.slTwist, -12.0, 12.0)
-						if ch {
-							rad := components.SliderValue(&p.slTwist, -12.0, 12.0) * math.Pi / 180.0
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Tip Twist", fmt.Sprintf("%+.1f deg", twistDeg), &p.slTwist, twistDeg, -12.0, 12.0)
+						if ev.Changed || ev.DragEnd {
+							rad := ev.Value * math.Pi / 180.0
 							p.editWing(wIdx, "Twist", func(ws *model.WingSpec) { ws.Sections[len(ws.Sections)-1].TwistRad = rad })
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Position X", th.FormatLength(w.OriginCAD.X), &p.slOrigX, 0.0, 25.0)
-						if ch {
-							v := components.SliderValue(&p.slOrigX, 0.0, 25.0)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Position X", th.FormatLength(w.OriginCAD.X), &p.slOrigX, w.OriginCAD.X, 0.0, 25.0)
+						if ev.Changed || ev.DragEnd {
+							v := ev.Value
 							p.editWing(wIdx, "Position X", func(ws *model.WingSpec) { ws.OriginCAD.X = v })
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Position Z", th.FormatLength(w.OriginCAD.Z), &p.slOrigZ, -3.0, 3.0)
-						if ch {
-							v := components.SliderValue(&p.slOrigZ, -3.0, 3.0)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Position Z", th.FormatLength(w.OriginCAD.Z), &p.slOrigZ, w.OriginCAD.Z, -3.0, 3.0)
+						if ev.Changed || ev.DragEnd {
+							v := ev.Value
 							p.editWing(wIdx, "Position Z", func(ws *model.WingSpec) { ws.OriginCAD.Z = v })
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Skin Gauge", skinLbl, &p.slWallMM, 1.5, 80.0)
-						if ch {
-							p.ctrl.SetWingSkinThicknessMM(wIdx, components.SliderValue(&p.slWallMM, 1.5, 80.0))
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Skin Gauge", skinLbl, &p.slWallMM, dispSkinMM, 1.5, 80.0)
+						if ev.Changed || ev.DragEnd {
+							p.ctrl.SetWingSkinThicknessMM(wIdx, ev.Value)
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Roll X", fmt.Sprintf("%+.1f°", w.RotationDeg.X), &p.slRotX, -180.0, 180.0)
-						if ch {
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Roll X", fmt.Sprintf("%+.1f°", w.RotationDeg.X), &p.slRotX, w.RotationDeg.X, -180.0, 180.0)
+						if ev.Changed || ev.DragEnd {
 							next := w.RotationDeg
-							next.X = components.SliderValue(&p.slRotX, -180.0, 180.0)
+							next.X = ev.Value
 							p.ctrl.SetWingRotation(wIdx, next)
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Pitch Y", fmt.Sprintf("%+.1f°", w.RotationDeg.Y), &p.slRotY, -180.0, 180.0)
-						if ch {
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Pitch Y", fmt.Sprintf("%+.1f°", w.RotationDeg.Y), &p.slRotY, w.RotationDeg.Y, -180.0, 180.0)
+						if ev.Changed || ev.DragEnd {
 							next := w.RotationDeg
-							next.Y = components.SliderValue(&p.slRotY, -180.0, 180.0)
+							next.Y = ev.Value
 							p.ctrl.SetWingRotation(wIdx, next)
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Yaw Z", fmt.Sprintf("%+.1f°", w.RotationDeg.Z), &p.slRotZ, -180.0, 180.0)
-						if ch {
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Yaw Z", fmt.Sprintf("%+.1f°", w.RotationDeg.Z), &p.slRotZ, w.RotationDeg.Z, -180.0, 180.0)
+						if ev.Changed || ev.DragEnd {
 							next := w.RotationDeg
-							next.Z = components.SliderValue(&p.slRotZ, -180.0, 180.0)
+							next.Z = ev.Value
 							p.ctrl.SetWingRotation(wIdx, next)
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return components.CompactActionButton(gtx, th, &p.resetRotBtn, "Reset Rot", false, color.NRGBA{}, func() {
+							return components.Button(gtx, th, &p.resetRotBtn, "Reset Rot", components.ButtonSecondary, components.ButtonCompact, false, func() {
 								p.ctrl.SetWingRotation(wIdx, math3d.Vec3{})
 							})
 						})
@@ -351,9 +351,9 @@ func (p *PropertyInspectorPanel) airfoilTabRows(gtx layout.Context, th *theme.Th
 			return components.Card(gtx, th, "Shape Parameters", func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Thickness (t/c)", fmt.Sprintf("%.1f%%", p.afThickPct), &p.slAfThick, 3.0, 20.0)
-						if ch {
-							p.afThickPct = components.SliderValue(&p.slAfThick, 3.0, 20.0)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Thickness (t/c)", fmt.Sprintf("%.1f%%", p.afThickPct), &p.slAfThick, p.afThickPct, 3.0, 20.0)
+						if ev.Changed || ev.DragEnd {
+							p.afThickPct = ev.Value
 							code := fmt.Sprintf("%d4%02d", int(math.Round(p.afCamberPct)), int(math.Round(p.afThickPct)))
 							p.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
 								for i := range ws.Sections {
@@ -364,9 +364,9 @@ func (p *PropertyInspectorPanel) airfoilTabRows(gtx layout.Context, th *theme.Th
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Max Camber", fmt.Sprintf("%.1f%%", p.afCamberPct), &p.slAfCamber, 0.0, 6.0)
-						if ch {
-							p.afCamberPct = components.SliderValue(&p.slAfCamber, 0.0, 6.0)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Max Camber", fmt.Sprintf("%.1f%%", p.afCamberPct), &p.slAfCamber, p.afCamberPct, 0.0, 6.0)
+						if ev.Changed || ev.DragEnd {
+							p.afCamberPct = ev.Value
 							code := fmt.Sprintf("%d4%02d", int(math.Round(p.afCamberPct)), int(math.Round(p.afThickPct)))
 							p.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
 								for i := range ws.Sections {
@@ -613,33 +613,33 @@ func (p *PropertyInspectorPanel) movingTabRows(gtx layout.Context, th *theme.The
 			return components.Card(gtx, th, "Control Surfaces", func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Flaps", fmt.Sprintf("%.0f deg", c.FlapDeg), &p.slFlap, 0, 40)
-						if ch {
-							c.FlapDeg = components.SliderValue(&p.slFlap, 0, 40)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Flaps", fmt.Sprintf("%.0f deg", c.FlapDeg), &p.slFlap, c.FlapDeg, 0, 40)
+						if ev.Changed || ev.DragEnd {
+							c.FlapDeg = ev.Value
 							c.RebuildScene()
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Ailerons", fmt.Sprintf("%+.0f deg", c.AileronDeg), &p.slAil, -25, 25)
-						if ch {
-							c.AileronDeg = components.SliderValue(&p.slAil, -25, 25)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Ailerons", fmt.Sprintf("%+.0f deg", c.AileronDeg), &p.slAil, c.AileronDeg, -25, 25)
+						if ev.Changed || ev.DragEnd {
+							c.AileronDeg = ev.Value
 							c.RebuildScene()
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Elevators", fmt.Sprintf("%+.0f deg", c.ElevatorDeg), &p.slElev, -25, 25)
-						if ch {
-							c.ElevatorDeg = components.SliderValue(&p.slElev, -25, 25)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Elevators", fmt.Sprintf("%+.0f deg", c.ElevatorDeg), &p.slElev, c.ElevatorDeg, -25, 25)
+						if ev.Changed || ev.DragEnd {
+							c.ElevatorDeg = ev.Value
 							c.RebuildScene()
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Rudder", fmt.Sprintf("%+.0f deg", c.RudderDeg), &p.slRud, -30, 30)
-						if ch {
-							c.RudderDeg = components.SliderValue(&p.slRud, -30, 30)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Rudder", fmt.Sprintf("%+.0f deg", c.RudderDeg), &p.slRud, c.RudderDeg, -30, 30)
+						if ev.Changed || ev.DragEnd {
+							c.RudderDeg = ev.Value
 							c.RebuildScene()
 						}
 						return dims
@@ -651,33 +651,33 @@ func (p *PropertyInspectorPanel) movingTabRows(gtx layout.Context, th *theme.The
 			return components.Card(gtx, th, "Mechanisms & Propulsion", func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Landing Gear", fmt.Sprintf("%.0f%%", c.GearDeploy01*100), &p.slGear, 0, 100)
-						if ch {
-							c.GearDeploy01 = components.SliderValue(&p.slGear, 0, 100) / 100.0
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Landing Gear", fmt.Sprintf("%.0f%%", c.GearDeploy01*100), &p.slGear, c.GearDeploy01*100, 0, 100)
+						if ev.Changed || ev.DragEnd {
+							c.GearDeploy01 = ev.Value / 100.0
 							c.RebuildScene()
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Payload Bay", fmt.Sprintf("%.0f deg", c.BayDoorDeg), &p.slBay, 0, 95)
-						if ch {
-							c.BayDoorDeg = components.SliderValue(&p.slBay, 0, 95)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Payload Bay", fmt.Sprintf("%.0f deg", c.BayDoorDeg), &p.slBay, c.BayDoorDeg, 0, 95)
+						if ev.Changed || ev.DragEnd {
+							c.BayDoorDeg = ev.Value
 							c.RebuildScene()
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "Canopy", fmt.Sprintf("%.0f deg", c.CanopyDeg), &p.slCanopy, 0, 48)
-						if ch {
-							c.CanopyDeg = components.SliderValue(&p.slCanopy, 0, 48)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Canopy", fmt.Sprintf("%.0f deg", c.CanopyDeg), &p.slCanopy, c.CanopyDeg, 0, 48)
+						if ev.Changed || ev.DragEnd {
+							c.CanopyDeg = ev.Value
 							c.RebuildScene()
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, "TVC Nozzle Pitch", fmt.Sprintf("%+.0f deg", c.TVCPitchDeg), &p.slTVC, -20, 20)
-						if ch {
-							c.TVCPitchDeg = components.SliderValue(&p.slTVC, -20, 20)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "TVC Nozzle Pitch", fmt.Sprintf("%+.0f deg", c.TVCPitchDeg), &p.slTVC, c.TVCPitchDeg, -20, 20)
+						if ev.Changed || ev.DragEnd {
+							c.TVCPitchDeg = ev.Value
 							c.RebuildScene()
 						}
 						return dims

@@ -140,40 +140,17 @@ func (p *ViewportPanel) drawBlueprintPlaneOverlay(
 func (p *ViewportPanel) gizmoNudgeBtn(
 	gtx layout.Context,
 	th *theme.Theme,
-	pal cadOverlayPalette,
+	_ cadOverlayPalette,
 	clk *widget.Clickable,
 	label string,
-	axisCol color.NRGBA,
+	_ color.NRGBA,
 	axis int,
 	deltaM float64,
 ) layout.Dimensions {
-	if clk.Clicked(gtx) {
-		p.ctrl.SetActiveGizmoAxis(axis)
-		p.SimulateGizmoDrag(axis, deltaM, true)
-	}
 	return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			h := gtx.Dp(unit.Dp(20))
-			macro := op.Record(gtx.Ops)
-			lbl := material.Body2(th.Mat, label)
-			lbl.TextSize = unit.Sp(12)
-			lbl.Font.Weight = font.SemiBold
-			lbl.Color = axisCol
-			lbl.MaxLines = 1
-			td := layout.Inset{Left: unit.Dp(5), Right: unit.Dp(5)}.Layout(gtx, lbl.Layout)
-			tCall := macro.Stop()
-			w := max(td.Size.X, gtx.Dp(unit.Dp(26)))
-			rect := image.Rect(0, 0, w, h)
-			bg := th.Pal.BgElevated
-			if clk.Hovered() {
-				bg = th.Pal.BgHover
-			}
-			paint.FillShape(gtx.Ops, bg, clip.Rect(rect).Op())
-			paint.FillShape(gtx.Ops, pal.plateBorder, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
-			off := op.Offset(image.Pt((w-td.Size.X)/2, max(0, (h-td.Size.Y)/2))).Push(gtx.Ops)
-			tCall.Add(gtx.Ops)
-			off.Pop()
-			return layout.Dimensions{Size: image.Pt(w, h)}
+		return components.Button(gtx, th, clk, label, components.ButtonSecondary, components.ButtonCompact, false, func() {
+			p.ctrl.SetActiveGizmoAxis(axis)
+			p.SimulateGizmoDrag(axis, deltaM, true)
 		})
 	})
 }
@@ -218,7 +195,7 @@ func (p *ViewportPanel) layoutSectionCutBar(gtx layout.Context, th *theme.Theme,
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.ov.secDec, "-0.25m", false, barH-4, func() {
+			return components.Button(gtx, th, &p.ov.secDec, "-0.25m", components.ButtonSecondary, components.ButtonCompact, false, func() {
 				next := clampF64(float64(p.ctrl.SliceX)-0.25, minX, maxX)
 				p.ctrl.SliceActive = true
 				p.ctrl.SliceX = float32(next)
@@ -237,7 +214,7 @@ func (p *ViewportPanel) layoutSectionCutBar(gtx layout.Context, th *theme.Theme,
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.ov.secInc, "+0.25m", false, barH-4, func() {
+			return components.Button(gtx, th, &p.ov.secInc, "+0.25m", components.ButtonSecondary, components.ButtonCompact, false, func() {
 				next := clampF64(float64(p.ctrl.SliceX)+0.25, minX, maxX)
 				p.ctrl.SliceActive = true
 				p.ctrl.SliceX = float32(next)
@@ -256,7 +233,7 @@ func (p *ViewportPanel) layoutSectionCutBar(gtx layout.Context, th *theme.Theme,
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return dockedToolButton(gtx, th, &p.ov.secOff, "OFF", false, barH-4, func() {
+			return components.Button(gtx, th, &p.ov.secOff, "OFF", components.ButtonGhost, components.ButtonCompact, false, func() {
 				p.ctrl.SliceActive = false
 				p.ctrl.Viewport.ShowSectionBar = false
 				p.ctrl.MarkDirty(app.DirtyCamera | app.DirtyLayout)
