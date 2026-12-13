@@ -37,6 +37,8 @@ func main() {
 		runCADAnalytical(os.Args[2:])
 	case "aero-bench":
 		runAeroBench(os.Args[2:])
+	case "physics-bench":
+		runPhysicsBench()
 	default:
 		fmt.Fprintf(os.Stderr, "unknown subcommand %q\n", os.Args[1])
 		os.Exit(1)

@@ -418,6 +418,163 @@ def suite_e_aero_external(root: str) -> List[Tuple[str, bool, str]]:
     return [("SuiteE:AeroExternal(AVL+M6+RH)", ok, "pass" if ok else f"exit={cp.returncode}")]
 
 
+def suite_f_analytical_physics(root: str) -> List[Tuple[str, bool, str]]:
+    results: List[Tuple[str, bool, str]] = []
+    go_cmd = find_go_cmd()
+    try:
+        cp = run_cmd(go_cmd + ["run", "./scripts/vv_probe", "physics-bench"], timeout=180, cwd=root)
+        if cp.returncode != 0:
+            raise RuntimeError(f"physics-bench exit {cp.returncode}: {cp.stderr.strip()}")
+        data = parse_json_output(cp.stdout, "physics-bench")
+        assert_all_finite(data, "physics-bench")
+
+        for row in data["rcs"]:
+            name = row["case"]
+            err_db = float(row["err_db"])
+            tol_db = 0.1 if "plate" in name else 2.5
+            results.append((
+                f"SuiteF:RCS:{name}",
+                err_db <= tol_db,
+                f"PO={row['po_dbsm']:.2f} vs exact={row['analytical_dbsm']:.2f} dBsm (err={err_db:.3f} dB)",
+            ))
+
+        st = data["structures"]
+        st_ok = float(st["defl_err_pct"]) < 1.0 and float(st["stress_err_pct"]) < 1.0
+        results.append((
+            "SuiteF:Structures:EulerBernoulli",
+            st_ok,
+            f"defl={st['defl_got_m']:.5f}m vs {st['defl_exact_m']:.5f}m ({st['defl_err_pct']:.3f}%), "
+            f"stress={st['stress_got_pa']/1e6:.2f} vs {st['stress_exact_pa']/1e6:.2f} MPa ({st['stress_err_pct']:.3f}%)",
+        ))
+
+        fl = data["flight_6dof"]
+        fl_ok = (
+            float(fl["cruise_30s_alt_m"]) < 0.05
+            and float(fl["cruise_30s_tas_ms"]) < 0.05
+            and float(fl["cruise_quat_drift"]) < 1e-9
+            and float(fl["glide_err_pct"]) < 1.0
+        )
+        results.append((
+            "SuiteF:Flight6DOF:Cruise+Glide",
+            fl_ok,
+            f"30s alt_drift={fl['cruise_30s_alt_m']:.2e}m tas_drift={fl['cruise_30s_tas_ms']:.2e}m/s "
+            f"glide_E_err={fl['glide_err_pct']:.5f}%",
+        ))
+    except Exception as exc:
+        results.append(("SuiteF:AnalyticalPhysics", False, str(exc)))
+    return results
+
+
+def suite_g_binary_hygiene_and_protocol(root: str, tmpdir: str) -> List[Tuple[str, bool, str]]:
+    results: List[Tuple[str, bool, str]] = []
+    go_cmd = find_go_cmd()
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    ldflags = os.environ.get(
+        "NULLPUNKT_BUILD_LDFLAGS",
+        f"-s -w -X github.com/NullPunktsystems/Gongjang-core/pkg/license.BuildTimestamp={stamp}",
+    )
+    bins = {
+        "aperture-cli": "./cmd/aperture-cli",
+        "aperture-mcp": "./cmd/aperture-mcp",
+        "aperture-server": "./cmd/aperture-server",
+    }
+    forbidden_re = [
+        ("home_path", rb"/home/cinder/"),
+        ("discord", rb"discord\.com"),
+        ("paddle_sdbx", rb"pdl_sdbx_[A-Za-z0-9_-]{8,}"),
+        ("paddle_live", rb"pdl_live_[A-Za-z0-9_-]{8,}"),
+        ("gh_pat", rb"ghp_[A-Za-z0-9]{20,}"),
+        ("np_pro_token", rb"NP-PRO-[A-Za-z0-9_-]{8,}"),
+    ]
+    built_paths = {}
+
+    for name, pkg in bins.items():
+        out_bin = os.path.join(tmpdir, name)
+        try:
+            cp = run_cmd(go_cmd + ["build", "-trimpath", "-ldflags", ldflags, "-o", out_bin, pkg], timeout=240, cwd=root)
+            if cp.returncode != 0:
+                raise RuntimeError(f"build {name} failed: {cp.stderr.strip()[:240]}")
+            built_paths[name] = out_bin
+            with open(out_bin, "rb") as f:
+                raw = f.read()
+            hits = [label for label, pat in forbidden_re if re.search(pat, raw)]
+            has_ts = bool(re.search(rb"20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ", raw))
+            ok = (len(hits) == 0) and has_ts
+            results.append((
+                f"SuiteG:ELF:{name}",
+                ok,
+                f"bytes={len(raw)} ts_burned={has_ts} forbidden_hits={hits}",
+            ))
+        except Exception as exc:
+            results.append((f"SuiteG:ELF:{name}", False, str(exc)))
+
+    # Live compiled aperture-mcp stdio JSON-RPC 2.0 check
+    if "aperture-mcp" in built_paths:
+        try:
+            proc = subprocess.Popen(
+                [built_paths["aperture-mcp"], "-stdio", "-license", "/nonexistent/vv-eval.nplic"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            assert proc.stdin and proc.stdout
+            def rpc(payload: str) -> dict:
+                proc.stdin.write(payload + "\n")
+                proc.stdin.flush()
+                line = proc.stdout.readline()
+                if not line:
+                    raise RuntimeError("aperture-mcp closed stdout unexpectedly")
+                return json.loads(line)
+
+            r_init = rpc('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","clientInfo":{"name":"vv","version":"1"}}}')
+            r_list = rpc('{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}')
+            r_bad = rpc('{malformed-json')
+            r_call = rpc('{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"aircraft_inspect","arguments":{}}}')
+            proc.stdin.close()
+            proc.wait(timeout=10)
+
+            n_tools = len(r_list.get("result", {}).get("tools", []))
+            bad_code = r_bad.get("error", {}).get("code")
+            call_code = r_call.get("error", {}).get("code")
+            ok = (r_init.get("error") is None) and (n_tools >= 90) and (bad_code == -32700) and (call_code == -32001)
+            results.append((
+                "SuiteG:MCP:StdioLive",
+                ok,
+                f"tools={n_tools} parse_err={bad_code} eval_gate_err={call_code}",
+            ))
+        except Exception as exc:
+            results.append(("SuiteG:MCP:StdioLive", False, str(exc)))
+
+    # Live compiled aperture-server refuses unlicensed startup
+    if "aperture-server" in built_paths:
+        try:
+            cp = run_cmd([
+                built_paths["aperture-server"],
+                "-listen", "127.0.0.1:0",
+                "-data", os.path.join(tmpdir, "srv-data"),
+                "-license", "/nonexistent/vv-eval.nplic",
+            ], timeout=30)
+            ok = cp.returncode != 0
+            results.append(("SuiteG:Server:RefuseEval", ok, f"rc={cp.returncode}"))
+        except Exception as exc:
+            results.append(("SuiteG:Server:RefuseEval", False, str(exc)))
+
+    # Cryptographic Pro unlock + Key-A Enterprise scope refusal + Key-B Enterprise startup
+    try:
+        cp = run_cmd(
+            go_cmd + ["test", "-race", "-run", "TestLicenseStdioAndServerEnforcement", "./pkg/mcp", "./pkg/server"],
+            timeout=120,
+            cwd=root,
+        )
+        ok = cp.returncode == 0
+        results.append(("SuiteG:CryptoLicenseE2E", ok, "Pro-unlock + KeyA-reject + KeyB-start PASS" if ok else cp.stdout[-200:]))
+    except Exception as exc:
+        results.append(("SuiteG:CryptoLicenseE2E", False, str(exc)))
+
+    return results
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Aperture fail-closed external V&V harness")
     ap.add_argument("--cli", required=True, help="Path to built aperture-cli binary")
@@ -442,6 +599,8 @@ def main() -> int:
         all_results.extend(suite_c_interop(cli, freecadcmd, tmpdir))
         all_results.extend(suite_d_solvers_and_license(cli))
         all_results.extend(suite_e_aero_external(root))
+        all_results.extend(suite_f_analytical_physics(root))
+        all_results.extend(suite_g_binary_hygiene_and_protocol(root, tmpdir))
 
     elapsed = time.monotonic() - t0
     passed = sum(1 for _, ok, _ in all_results if ok)
