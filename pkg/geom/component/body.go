@@ -106,6 +106,13 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 				endDeg = openMidDeg + 178.0
 			}
 			pts = buildOpenArcShellRing(spec, sec, x, cz, nArc, startDeg, endDeg)
+		} else if (i == 0 || i == len(sections)-1) && isFuselagePoleSection(sec) {
+			poleY, poleZ := model.FuselageSectionLocalCenterYZ(sec)
+			pole := math3d.Vec3{X: x, Y: spec.OriginCAD.Y + poleY, Z: cz + poleZ}
+			pts = make([]math3d.Vec3, nCirc+1)
+			for j := 0; j <= nCirc; j++ {
+				pts[j] = pole
+			}
 		} else {
 			pts = make([]math3d.Vec3, nCirc+1)
 			for j := 0; j <= nCirc; j++ {

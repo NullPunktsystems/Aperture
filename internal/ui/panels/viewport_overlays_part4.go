@@ -29,6 +29,64 @@ func ShouldDrawCSERingsOverlay(ctrl *app.Controller, flightHUDActive bool) bool 
 	return ctrl != nil && ctrl.ShowLoopEditor && !flightHUDActive
 }
 
+// ShouldDrawFuselageCenterlineHandles reports whether the fuselage centerline
+// station nodes, midpoint '+' split handles, and Front/Rear rounding end-handles
+// should be rendered and hit-tested in the 3D viewport.
+func ShouldDrawFuselageCenterlineHandles(ctrl *app.Controller, flightHUDActive bool) bool {
+	if ctrl == nil || flightHUDActive || ctrl.HasMultiSelection() {
+		return false
+	}
+	if ctrl.ShowLoopEditor {
+		cur := ctrl.ActiveModelSnapshot()
+		return cur != nil && len(cur.Geometry.Fuselages) > 0
+	}
+	if ctrl.SelectedHardwareID != "" || ctrl.SelectedComp == 0 {
+		return false
+	}
+	cur := ctrl.ActiveModelSnapshot()
+	if cur == nil {
+		return false
+	}
+	fIdx := int(ctrl.SelectedComp) - 1
+	return fIdx >= 0 && fIdx < len(cur.Geometry.Fuselages) && len(cur.Geometry.Fuselages[fIdx].Sections) > 0
+}
+
+func fuselageLocalAxes(rotDeg math3d.Vec3) (xAxis, yAxis, zAxis math3d.Vec3) {
+	xAxis = math3d.Vec3{X: 1}
+	yAxis = math3d.Vec3{Y: 1}
+	zAxis = math3d.Vec3{Z: 1}
+	if rotDeg.X != 0 || rotDeg.Y != 0 || rotDeg.Z != 0 {
+		zero := math3d.Vec3{}
+		xAxis = model.RotatePointAboutEulerDeg(xAxis, zero, rotDeg).Normalized()
+		yAxis = model.RotatePointAboutEulerDeg(yAxis, zero, rotDeg).Normalized()
+		zAxis = model.RotatePointAboutEulerDeg(zAxis, zero, rotDeg).Normalized()
+	}
+	return xAxis, yAxis, zAxis
+}
+
+func fuselageEndHandleOffsetM(f model.FuselageSpec, endIdx int) float64 {
+	n := len(f.Sections)
+	if n == 0 {
+		return 0.2
+	}
+	fuseLen := math.Abs(f.Sections[n-1].StationX - f.Sections[0].StationX)
+	endR := model.FuselageSectionMaxRadius(f.Sections[endIdx])
+	return clampF64(math.Max(endR*0.45, fuseLen*0.05), 0.12, 0.55)
+}
+
+func fuselageEndHandleWorldPositions(f model.FuselageSpec, moveDelta math3d.Vec3) (frontW, rearW math3d.Vec3, ok bool) {
+	n := len(f.Sections)
+	if n == 0 {
+		return math3d.Vec3{}, math3d.Vec3{}, false
+	}
+	axisX, _, _ := fuselageLocalAxes(f.RotationDeg)
+	noseW := app.FuselageStationCenterWorld(f, 0).Add(moveDelta)
+	tailW := app.FuselageStationCenterWorld(f, n-1).Add(moveDelta)
+	frontOff := fuselageEndHandleOffsetM(f, 0)
+	rearOff := fuselageEndHandleOffsetM(f, n-1)
+	return noseW.Sub(axisX.Scale(frontOff)), tailW.Add(axisX.Scale(rearOff)), true
+}
+
 // layoutPartInspectHUD renders the machined Hover / Selected Part HUD badge top-left
 // showing: Part Name · Material · Mass kg · Station X.
 func (p *ViewportPanel) layoutPartInspectHUD(
@@ -397,9 +455,9 @@ func (p *ViewportPanel) activeFuselageForStationOverlay() (model.FuselageSpec, i
 	return f, fIdx, moveDelta, true
 }
 
-// hitTestFuselageStationNodes tests clickable 3D centerline station nodes (to select
-// any station) and midpoint '+' insert nodes (to split/insert a station cleanly
-// between adjacent stations) while the Cross-Section Editor overlay is active.
+// hitTestFuselageStationNodes tests clickable/draggable 3D Front/Rear rounding
+// end-handles, centerline station nodes, and midpoint '+' split handles on the
+// active fuselage.
 func (p *ViewportPanel) hitTestFuselageStationNodes(cam camera.State, pos f32.Point, physW, physH int) (kind string, idx int, fIdx int, ok bool) {
 	if p == nil || p.ctrl == nil || physW < 2 || physH < 2 {
 		return "", -1, -1, false
@@ -408,6 +466,33 @@ func (p *ViewportPanel) hitTestFuselageStationNodes(cam camera.State, pos f32.Po
 	if !valid {
 		return "", -1, -1, false
 	}
+	px, py := float64(pos.X), float64(pos.Y)
+
+	// 1. Front & Rear rounding end-handles (highest priority on nose/tail centerline).
+	if frontW, rearW, hasEnds := fuselageEndHandleWorldPositions(f, moveDelta); hasEnds {
+		const endHitR = 13.0
+		bestKind := ""
+		bestIdx := -1
+		bestDist := endHitR + 1.0
+		if fp, okF := projectWorldToScreen(cam, frontW, physW, physH); okF {
+			if d := math.Hypot(px-float64(fp.X), py-float64(fp.Y)); d <= endHitR && d < bestDist {
+				bestKind = "cap_front"
+				bestIdx = 0
+				bestDist = d
+			}
+		}
+		if rp, okR := projectWorldToScreen(cam, rearW, physW, physH); okR {
+			if d := math.Hypot(px-float64(rp.X), py-float64(rp.Y)); d <= endHitR && d < bestDist {
+				bestKind = "cap_rear"
+				bestIdx = len(f.Sections) - 1
+				bestDist = d
+			}
+		}
+		if bestKind != "" {
+			return bestKind, bestIdx, fi, true
+		}
+	}
+
 	nSta := len(f.Sections)
 	centers := make([]math3d.Vec3, nSta)
 	screenPts := make([]f32.Point, nSta)
@@ -417,7 +502,6 @@ func (p *ViewportPanel) hitTestFuselageStationNodes(cam camera.State, pos f32.Po
 		screenPts[i], screenOK[i] = projectWorldToScreen(cam, centers[i], physW, physH)
 	}
 
-	px, py := float64(pos.X), float64(pos.Y)
 	const stationHitR = 13.0
 	bestKind := ""
 	bestIdx := -1
@@ -463,6 +547,145 @@ func (p *ViewportPanel) hitTestFuselageStationNodes(cam camera.State, pos f32.Po
 		return bestKind, bestIdx, fi, true
 	}
 	return "", -1, -1, false
+}
+
+func (p *ViewportPanel) drawFuselageCenterlineHandlesOverlay(
+	gtx layout.Context,
+	th *theme.Theme,
+	cam camera.State,
+	pal cadOverlayPalette,
+	physW, physH int,
+) ([]f32.Point, []bool) {
+	f, _, moveDelta, valid := p.activeFuselageForStationOverlay()
+	if !valid {
+		return nil, nil
+	}
+	nSta := len(f.Sections)
+	activeSta := clampInt(p.ctrl.ActiveStation, 0, nSta-1)
+
+	inactiveCol := color.NRGBA{R: 0xD8, G: 0xE2, B: 0xEE, A: 0x88}
+	if !th.Dark {
+		inactiveCol = color.NRGBA{R: 0x2F, G: 0x39, B: 0x48, A: 0x88}
+	}
+	activeCol := pal.signalOrange
+	haloCol := color.NRGBA{R: 0x0C, G: 0x0E, B: 0x10, A: 0xB8}
+
+	centers := make([]math3d.Vec3, nSta)
+	centerScr := make([]f32.Point, nSta)
+	centerOK := make([]bool, nSta)
+	for i := 0; i < nSta; i++ {
+		centers[i] = app.FuselageStationCenterWorld(f, i).Add(moveDelta)
+		centerScr[i], centerOK[i] = projectWorldToScreen(cam, centers[i], physW, physH)
+	}
+
+	for i := 0; i < nSta-1; i++ {
+		if !centerOK[i] || !centerOK[i+1] {
+			continue
+		}
+		drawDashedLine(gtx.Ops, centerScr[i], centerScr[i+1], inactiveCol, 1.4, 5, 4)
+		segPx := math.Hypot(float64(centerScr[i+1].X-centerScr[i].X), float64(centerScr[i+1].Y-centerScr[i].Y))
+		if segPx >= 28.0 {
+			midW := centers[i].Add(centers[i+1]).Scale(0.5)
+			if mp, ok := projectWorldToScreen(cam, midW, physW, physH); ok {
+				hovered := p.stationNodeHoverKind == "split" && p.stationNodeHoverIdx == i
+				r := float32(6.0)
+				fillCol := pal.plateBg
+				strokeCol := pal.steelBlue
+				if hovered {
+					r = 7.5
+					fillCol = pal.steelBlue
+					strokeCol = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
+				}
+				drawFilledCircle(gtx.Ops, mp, r+1.4, haloCol)
+				drawFilledCircle(gtx.Ops, mp, r, fillCol)
+				drawCircleStroke(gtx.Ops, mp, r, strokeCol, 1.5)
+				var plus clip.Path
+				plus.Begin(gtx.Ops)
+				plus.MoveTo(f32.Pt(mp.X-3, mp.Y))
+				plus.LineTo(f32.Pt(mp.X+3, mp.Y))
+				plus.MoveTo(f32.Pt(mp.X, mp.Y-3))
+				plus.LineTo(f32.Pt(mp.X, mp.Y+3))
+				paint.FillShape(gtx.Ops, strokeCol, clip.Stroke{Path: plus.End(), Width: 1.5}.Op())
+			}
+		}
+	}
+
+	// Front & Rear rounding end-handles ahead of Sections[0] and behind Sections[last].
+	if frontW, rearW, hasEnds := fuselageEndHandleWorldPositions(f, moveDelta); hasEnds {
+		drawEndHandle := func(kind string, anchorIdx int, handleW math3d.Vec3, tag string) {
+			hp, okH := projectWorldToScreen(cam, handleW, physW, physH)
+			if !okH {
+				return
+			}
+			if centerOK[anchorIdx] {
+				drawDashedLine(gtx.Ops, centerScr[anchorIdx], hp, pal.steelBlue, 1.4, 4, 3)
+			}
+			isDrag := p.fusNodeDragKind == kind
+			isHov := p.stationNodeHoverKind == kind
+			r := float32(6.8)
+			fillCol := pal.plateBg
+			strokeCol := pal.steelBlue
+			if isDrag {
+				r = 8.4
+				fillCol = activeCol
+				strokeCol = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
+			} else if isHov {
+				r = 8.0
+				fillCol = pal.steelBlue
+				strokeCol = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
+			}
+			drawFilledCircle(gtx.Ops, hp, r+1.5, haloCol)
+			drawFilledCircle(gtx.Ops, hp, r, fillCol)
+			drawCircleStroke(gtx.Ops, hp, r, strokeCol, 1.6)
+			// Crisp '+' glyph matching split nodes so affordance is instantly clear.
+			var plus clip.Path
+			plus.Begin(gtx.Ops)
+			plus.MoveTo(f32.Pt(hp.X-3.2, hp.Y))
+			plus.LineTo(f32.Pt(hp.X+3.2, hp.Y))
+			plus.MoveTo(f32.Pt(hp.X, hp.Y-3.2))
+			plus.LineTo(f32.Pt(hp.X, hp.Y+3.2))
+			paint.FillShape(gtx.Ops, strokeCol, clip.Stroke{Path: plus.End(), Width: 1.6}.Op())
+
+			if isDrag {
+				lbl := fmt.Sprintf("%s L=%.2fm ΔZ=%+.2fm", tag, p.fusNodeDragPullLen, p.fusNodeDragDroopZ)
+				drawCanvasTag(gtx, th, pal, lbl, int(hp.X)+12, int(hp.Y)-11, activeCol, physW, physH)
+			} else if isHov {
+				drawCanvasTag(gtx, th, pal, tag+" CAP (Click/Drag)", int(hp.X)+12, int(hp.Y)-11, pal.steelBlue, physW, physH)
+			}
+		}
+		drawEndHandle("cap_front", 0, frontW, "FRONT")
+		drawEndHandle("cap_rear", nSta-1, rearW, "REAR")
+	}
+
+	for i := 0; i < nSta; i++ {
+		if !centerOK[i] {
+			continue
+		}
+		cp := centerScr[i]
+		isAct := i == activeSta
+		isDrag := p.fusNodeDragKind == "station" && p.fusNodeDragStaIdx == i
+		isHov := p.stationNodeHoverKind == "station" && p.stationNodeHoverIdx == i
+		switch {
+		case isDrag || isAct:
+			drawFilledCircle(gtx.Ops, cp, 8.2, haloCol)
+			drawFilledCircle(gtx.Ops, cp, 5.8, activeCol)
+			drawFilledCircle(gtx.Ops, cp, 2.4, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF})
+		case isHov:
+			drawFilledCircle(gtx.Ops, cp, 7.6, haloCol)
+			drawFilledCircle(gtx.Ops, cp, 5.4, pal.amber)
+			drawFilledCircle(gtx.Ops, cp, 2.2, color.NRGBA{R: 0x0C, G: 0x0E, B: 0x10, A: 0xFF})
+		default:
+			drawFilledCircle(gtx.Ops, cp, 6.2, haloCol)
+			drawFilledCircle(gtx.Ops, cp, 4.4, pal.plateBg)
+			drawCircleStroke(gtx.Ops, cp, 4.4, pal.inkPrimary, 1.5)
+		}
+		if isDrag {
+			sec := f.Sections[i]
+			lbl := fmt.Sprintf("STA %d X=%.2fm Z=%+.2fm", i+1, sec.StationX, sec.CenterZ)
+			drawCanvasTag(gtx, th, pal, lbl, int(cp.X)+12, int(cp.Y)-11, activeCol, physW, physH)
+		}
+	}
+	return centerScr, centerOK
 }
 
 // drawFuselageStationRingsOverlay renders all fuselage station rings in 3D when the
@@ -572,74 +795,12 @@ func (p *ViewportPanel) drawFuselageStationRingsOverlay(
 	strokeRing(activePts, activeOpen, haloCol, 5.0)
 	activeScreen := strokeRing(activePts, activeOpen, activeCol, 3.2)
 
-	// Draw fuselage centerline spine + clickable station nodes for ALL stations + midpoint '+' split nodes.
-	centers := make([]math3d.Vec3, nSta)
-	centerScr := make([]f32.Point, nSta)
-	centerOK := make([]bool, nSta)
-	for i := 0; i < nSta; i++ {
-		centers[i] = app.FuselageStationCenterWorld(f, i).Add(moveDelta)
-		centerScr[i], centerOK[i] = projectWorldToScreen(cam, centers[i], physW, physH)
-	}
-	spineCol := inactiveCol
-	spineCol.A = 0x88
-	for i := 0; i < nSta-1; i++ {
-		if !centerOK[i] || !centerOK[i+1] {
-			continue
-		}
-		drawDashedLine(gtx.Ops, centerScr[i], centerScr[i+1], spineCol, 1.4, 5, 4)
-		segPx := math.Hypot(float64(centerScr[i+1].X-centerScr[i].X), float64(centerScr[i+1].Y-centerScr[i].Y))
-		if segPx >= 28.0 {
-			midW := centers[i].Add(centers[i+1]).Scale(0.5)
-			if mp, ok := projectWorldToScreen(cam, midW, physW, physH); ok {
-				hovered := p.stationNodeHoverKind == "split" && p.stationNodeHoverIdx == i
-				r := float32(6.0)
-				fillCol := pal.plateBg
-				strokeCol := pal.steelBlue
-				if hovered {
-					r = 7.5
-					fillCol = pal.steelBlue
-					strokeCol = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
-				}
-				drawFilledCircle(gtx.Ops, mp, r+1.4, haloCol)
-				drawFilledCircle(gtx.Ops, mp, r, fillCol)
-				drawCircleStroke(gtx.Ops, mp, r, strokeCol, 1.5)
-				// Crisp '+' glyph inside midpoint node.
-				var plus clip.Path
-				plus.Begin(gtx.Ops)
-				plus.MoveTo(f32.Pt(mp.X-3, mp.Y))
-				plus.LineTo(f32.Pt(mp.X+3, mp.Y))
-				plus.MoveTo(f32.Pt(mp.X, mp.Y-3))
-				plus.LineTo(f32.Pt(mp.X, mp.Y+3))
-				paint.FillShape(gtx.Ops, strokeCol, clip.Stroke{Path: plus.End(), Width: 1.5}.Op())
-			}
-		}
-	}
-	for i := 0; i < nSta; i++ {
-		if !centerOK[i] {
-			continue
-		}
-		cp := centerScr[i]
-		isAct := i == activeSta
-		isHov := p.stationNodeHoverKind == "station" && p.stationNodeHoverIdx == i
-		switch {
-		case isAct:
-			drawFilledCircle(gtx.Ops, cp, 8.2, haloCol)
-			drawFilledCircle(gtx.Ops, cp, 5.8, activeCol)
-			drawFilledCircle(gtx.Ops, cp, 2.4, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF})
-		case isHov:
-			drawFilledCircle(gtx.Ops, cp, 7.6, haloCol)
-			drawFilledCircle(gtx.Ops, cp, 5.4, pal.amber)
-			drawFilledCircle(gtx.Ops, cp, 2.2, color.NRGBA{R: 0x0C, G: 0x0E, B: 0x10, A: 0xFF})
-		default:
-			drawFilledCircle(gtx.Ops, cp, 6.2, haloCol)
-			drawFilledCircle(gtx.Ops, cp, 4.4, pal.plateBg)
-			drawCircleStroke(gtx.Ops, cp, 4.4, pal.inkPrimary, 1.5)
-		}
-	}
+	// Draw fuselage centerline spine, station nodes, midpoint '+' split nodes, and Front/Rear end-handles.
+	centerScr, centerOK := p.drawFuselageCenterlineHandlesOverlay(gtx, th, cam, pal, physW, physH)
 
 	// Render ONE clean compact station pill at the active ring center (zero L/R clutter).
 	var centerPt f32.Point
-	hasCenter := centerOK[activeSta]
+	hasCenter := activeSta < len(centerOK) && centerOK[activeSta]
 	if hasCenter {
 		centerPt = centerScr[activeSta]
 		staLbl := fmt.Sprintf("STA %d/%d · %s", activeSta+1, nSta, stationEndLabel(activeSta, nSta))

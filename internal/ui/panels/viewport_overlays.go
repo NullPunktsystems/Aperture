@@ -161,6 +161,8 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 	}
 	if ShouldDrawCSERingsOverlay(p.ctrl, flightHUDActive) {
 		p.drawFuselageStationRingsOverlay(gtx, th, cam, pal, physW, physH)
+	} else if ShouldDrawFuselageCenterlineHandles(p.ctrl, flightHUDActive) {
+		p.drawFuselageCenterlineHandlesOverlay(gtx, th, cam, pal, physW, physH)
 	}
 	if p.ctrl.GizmoOverlayVisible() && !flightHUDActive {
 		p.drawTransformGizmoOverlay(gtx, th, cam, pal, physW, physH, bottomReservedPx)

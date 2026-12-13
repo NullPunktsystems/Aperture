@@ -404,7 +404,11 @@ func (c *Controller) SetFuselageAxisDimension(fIdx, axis int, targetM float64) b
 		}
 		factor := newW / maxW
 		for i := range next.Sections {
-			next.Sections[i].Width = math.Max(0.05, orig.Sections[i].Width*factor)
+			minDim := 0.05
+			if i == 0 || i == len(next.Sections)-1 {
+				minDim = MinFuselageEndTipDimM
+			}
+			next.Sections[i].Width = math.Max(minDim, orig.Sections[i].Width*factor)
 			for k := range next.Sections[i].ContourYZ {
 				next.Sections[i].ContourYZ[k][0] *= factor
 			}
@@ -423,7 +427,11 @@ func (c *Controller) SetFuselageAxisDimension(fIdx, axis int, targetM float64) b
 		}
 		factor := newH / maxH
 		for i := range next.Sections {
-			next.Sections[i].Height = math.Max(0.05, orig.Sections[i].Height*factor)
+			minDim := 0.05
+			if i == 0 || i == len(next.Sections)-1 {
+				minDim = MinFuselageEndTipDimM
+			}
+			next.Sections[i].Height = math.Max(minDim, orig.Sections[i].Height*factor)
 			for k := range next.Sections[i].ContourYZ {
 				next.Sections[i].ContourYZ[k][1] *= factor
 			}
@@ -479,9 +487,13 @@ func (c *Controller) ScaleFuselageUniform(fIdx int, factor float64) bool {
 	}
 	meanZ /= float64(len(orig.Sections))
 	for i := range next.Sections {
+		minDim := 0.05
+		if i == 0 || i == len(next.Sections)-1 {
+			minDim = MinFuselageEndTipDimM
+		}
 		next.Sections[i].StationX = cx + (orig.Sections[i].StationX-cx)*factor
-		next.Sections[i].Width = math.Max(0.05, orig.Sections[i].Width*factor)
-		next.Sections[i].Height = math.Max(0.05, orig.Sections[i].Height*factor)
+		next.Sections[i].Width = math.Max(minDim, orig.Sections[i].Width*factor)
+		next.Sections[i].Height = math.Max(minDim, orig.Sections[i].Height*factor)
 		next.Sections[i].CenterZ = meanZ + (orig.Sections[i].CenterZ-meanZ)*factor
 		for k := range next.Sections[i].ContourYZ {
 			next.Sections[i].ContourYZ[k][0] *= factor

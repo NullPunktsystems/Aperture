@@ -16,6 +16,10 @@ const (
 	// MinFuselageStationGapM is the minimum axial spacing between consecutive
 	// fuselage stations to guarantee strictly monotonic StationX ordering.
 	MinFuselageStationGapM = 0.005
+	// MinFuselageEndTipDimM is the minimum width/height allowed on fuselage end
+	// stations (Sections[0] and Sections[last]) so users can close a nose or tail
+	// down to a watertight pole (<= 0.002 m) without stopping at a blunt 5 cm stub.
+	MinFuselageEndTipDimM = 0.001
 )
 
 // EnsureMonotonicFuselageStations enforces strictly increasing StationX ordering
@@ -74,6 +78,19 @@ func SanitizePreviewModel(m *model.AircraftModel) {
 		EnsureMonotonicFuselageStations(f, -1)
 		for si := range f.Sections {
 			s := &f.Sections[si]
+			if si == 0 || si == len(f.Sections)-1 {
+				if math.IsNaN(s.Width) || math.IsInf(s.Width, 0) || s.Width <= 0 {
+					s.Width = 0.05
+				} else if s.Width < MinFuselageEndTipDimM {
+					s.Width = MinFuselageEndTipDimM
+				}
+				if math.IsNaN(s.Height) || math.IsInf(s.Height, 0) || s.Height <= 0 {
+					s.Height = 0.05
+				} else if s.Height < MinFuselageEndTipDimM {
+					s.Height = MinFuselageEndTipDimM
+				}
+				continue
+			}
 			if math.IsNaN(s.Width) || math.IsInf(s.Width, 0) || s.Width < 0.05 {
 				s.Width = 0.05
 			}

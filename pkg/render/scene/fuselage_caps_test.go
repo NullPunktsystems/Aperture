@@ -111,3 +111,113 @@ func TestSceneFuselageEndCapsGeometryAndNormals(t *testing.T) {
 		t.Fatalf("expected positive signed volume for symmetric capped boom, got %g", meshSignedVolume(mbSym))
 	}
 }
+
+func countSceneFreeEdges(mb *MeshBuffer) int {
+	type vKey struct{ x, y, z int64 }
+	q := func(idx uint32) vKey {
+		b := int(idx) * 3
+		return vKey{
+			x: int64(math.Round(float64(mb.Positions[b]) * 1e5)),
+			y: int64(math.Round(float64(mb.Positions[b+1]) * 1e5)),
+			z: int64(math.Round(float64(mb.Positions[b+2]) * 1e5)),
+		}
+	}
+	type eKey struct{ a, b vKey }
+	edges := make(map[eKey]int, len(mb.Indices))
+	for i := 0; i+2 < len(mb.Indices); i += 3 {
+		v := [3]vKey{q(mb.Indices[i]), q(mb.Indices[i+1]), q(mb.Indices[i+2])}
+		for k := 0; k < 3; k++ {
+			a, b := v[k], v[(k+1)%3]
+			if a == b {
+				continue
+			}
+			edges[eKey{a, b}]++
+		}
+	}
+	free := 0
+	for ek, cnt := range edges {
+		if edges[eKey{ek.b, ek.a}] != cnt {
+			free++
+		}
+	}
+	return free
+}
+
+func TestSceneFuselageTinyEndStationWatertightPoleClosure(t *testing.T) {
+	contour := [][2]float64{
+		{0.0, 0.4},
+		{0.5, 0.0},
+		{0.0, -0.4},
+		{-0.5, 0.0},
+	}
+	tinyContour := [][2]float64{
+		{0.0, 0.0004},
+		{0.0005, 0.0},
+		{0.0, -0.0004},
+		{-0.0005, 0.0},
+	}
+
+	cases := []struct {
+		name string
+		spec model.FuselageSpec
+	}{
+		{
+			name: "parametric_1mm_ends",
+			spec: model.FuselageSpec{
+				ID:   "f_1mm",
+				Name: "1mm Ends",
+				Sections: []model.FuselageSection{
+					{StationX: 0.0, Width: 0.001, Height: 0.001, Shape: "ellipse"},
+					{StationX: 0.5, Width: 0.8, Height: 0.7, Shape: "ellipse"},
+					{StationX: 3.0, Width: 1.0, Height: 0.9, Shape: "ellipse"},
+					{StationX: 4.0, Width: 0.001, Height: 0.001, Shape: "ellipse"},
+				},
+			},
+		},
+		{
+			name: "parametric_zero_point_ends",
+			spec: model.FuselageSpec{
+				ID:   "f_zero",
+				Name: "Point Ends",
+				Sections: []model.FuselageSection{
+					{StationX: 0.0, Width: 0.0, Height: 0.0, Shape: "point"},
+					{StationX: 1.0, Width: 1.0, Height: 0.8, Shape: "ellipse"},
+					{StationX: 3.0, Width: 0.0, Height: 0.0, Shape: "point"},
+				},
+			},
+		},
+		{
+			name: "contour_1mm_ends",
+			spec: model.FuselageSpec{
+				ID:   "f_contour_1mm",
+				Name: "Contour 1mm Ends",
+				Sections: []model.FuselageSection{
+					{StationX: 0.0, CenterZ: -0.1, OffsetY: 0.05, Width: 0.001, Height: 0.001, ContourYZ: tinyContour},
+					{StationX: 1.0, CenterZ: 0.0, OffsetY: 0.05, Width: 1.0, Height: 0.8, ContourYZ: contour},
+					{StationX: 3.0, CenterZ: 0.0, OffsetY: 0.05, Width: 1.0, Height: 0.8, ContourYZ: contour},
+					{StationX: 3.8, CenterZ: 0.05, OffsetY: 0.05, Width: 0.001, Height: 0.001, ContourYZ: tinyContour},
+				},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &model.AircraftModel{
+				Geometry: model.GeometryTree{
+					Fuselages: []model.FuselageSpec{tc.spec},
+				},
+			}
+			mb := BuildAircraftPreviewMesh(m)
+			if mb.TriangleCount() == 0 {
+				t.Fatalf("%s: expected non-zero triangles", tc.name)
+			}
+			if free := countSceneFreeEdges(mb); free != 0 {
+				t.Fatalf("%s: expected 0 free edges (watertight pole closure), got %d", tc.name, free)
+			}
+			if vol := meshSignedVolume(mb); vol <= 0 {
+				t.Fatalf("%s: expected positive outward signed volume, got %g", tc.name, vol)
+			}
+		})
+	}
+}

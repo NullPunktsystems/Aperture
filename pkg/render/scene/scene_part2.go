@@ -523,9 +523,29 @@ func appendFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID
 			for _, t := range ts {
 				rs.evalClosedRingInto(f.OriginCAD, i, t, nSeg, cur)
 				if !isHole {
-					for k := 0; k < nSeg; k++ {
-						kn := (k + 1) % nSeg
-						appendQuad(mb, prev[k], prev[kn], cur[kn], cur[k], compID, panelID)
+					prevPole := isCollapsedRing3D(prev)
+					curPole := isCollapsedRing3D(cur)
+					switch {
+					case prevPole && curPole:
+					case prevPole:
+						pid := *panelID
+						for k := 0; k < nSeg; k++ {
+							kn := (k + 1) % nSeg
+							appendTri(mb, prev[0], cur[kn], cur[k], compID, pid)
+						}
+						*panelID++
+					case curPole:
+						pid := *panelID
+						for k := 0; k < nSeg; k++ {
+							kn := (k + 1) % nSeg
+							appendTri(mb, prev[k], prev[kn], cur[0], compID, pid)
+						}
+						*panelID++
+					default:
+						for k := 0; k < nSeg; k++ {
+							kn := (k + 1) % nSeg
+							appendQuad(mb, prev[k], prev[kn], cur[kn], cur[k], compID, panelID)
+						}
 					}
 				}
 				prev, cur = cur, prev

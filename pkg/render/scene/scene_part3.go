@@ -329,10 +329,65 @@ func fuselageHasContour(f model.FuselageSpec) bool {
 	return false
 }
 
+const sceneFuselagePoleMaxDimM = 0.002
+
+func isCollapsedRing3D(ring []math3d.Vec3) bool {
+	if len(ring) == 0 {
+		return false
+	}
+	p0 := ring[0]
+	for _, p := range ring[1:] {
+		if p.Dist(p0) > 1e-7 {
+			return false
+		}
+	}
+	return true
+}
+
+func isSceneFuselagePoleSection(s model.FuselageSection) bool {
+	if s.Shape == "point" {
+		return true
+	}
+	if len(s.ContourYZ) >= 3 {
+		return model.FuselageSectionMaxRadius(s) <= sceneFuselagePoleMaxDimM
+	}
+	return s.Width <= sceneFuselagePoleMaxDimM && s.Height <= sceneFuselagePoleMaxDimM
+}
+
+func appendPoleFanCap(
+	mb *MeshBuffer,
+	f model.FuselageSpec,
+	s model.FuselageSection,
+	ring []math3d.Vec3,
+	isAft bool,
+	compID uint32,
+	panelID *uint32,
+) {
+	nSeg := len(ring)
+	if nSeg < 3 {
+		return
+	}
+	poleLocalY, poleLocalZ := model.FuselageSectionLocalCenterYZ(s)
+	pole := math3d.Vec3{
+		X: f.OriginCAD.X + s.StationX,
+		Y: f.OriginCAD.Y + poleLocalY,
+		Z: f.OriginCAD.Z + s.CenterZ + poleLocalZ,
+	}
+	pid := *panelID
+	for k := 0; k < nSeg; k++ {
+		kn := (k + 1) % nSeg
+		if isAft {
+			appendTri(mb, ring[k], ring[kn], pole, compID, pid)
+		} else {
+			appendTri(mb, pole, ring[kn], ring[k], compID, pid)
+		}
+	}
+	*panelID++
+}
+
 // appendClosedCap closes a closed fuselage nose (-X) or aft (+X) station ring
-// using deterministic 2D ear-clipping triangulation so arbitrary convex or
-// concave cross-sections (V-notches, U-channels, twin lobes) cap cleanly with
-// outward-facing normals and zero overlapping/inverted triangles.
+// using a clean watertight pole fan for tiny/pointed end stations (<= 2 mm) or
+// deterministic 2D ear-clipping triangulation for arbitrary convex/concave rings.
 func appendClosedCap(
 	mb *MeshBuffer,
 	f model.FuselageSpec,
@@ -342,7 +397,7 @@ func appendClosedCap(
 	compID uint32,
 	panelID *uint32,
 ) {
-	if nSeg < 3 || (len(s.ContourYZ) < 3 && (s.Width <= 1e-4 || s.Height <= 1e-4)) {
+	if nSeg < 3 {
 		return
 	}
 	x := f.OriginCAD.X + s.StationX
@@ -355,8 +410,16 @@ func appendClosedCap(
 			Z: f.OriginCAD.Z + s.CenterZ + yz[k][1],
 		}
 	}
+	if isCollapsedRing3D(ring) {
+		return
+	}
+	if isSceneFuselagePoleSection(s) {
+		appendPoleFanCap(mb, f, s, ring, isAft, compID, panelID)
+		return
+	}
 	tris := triangulatePolygonYZ(yz)
 	if len(tris) == 0 {
+		appendPoleFanCap(mb, f, s, ring, isAft, compID, panelID)
 		return
 	}
 	pid := *panelID
