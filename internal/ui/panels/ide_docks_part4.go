@@ -9,11 +9,11 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/filedialog"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"image/color"
 	"math"
-	"os/exec"
 	"strings"
 )
 
@@ -627,19 +627,5 @@ func ImportSeligDatFromPath(path string) (model.AirfoilSpec, error) {
 }
 
 func pickSeligDatFile() (string, error) {
-	if bin, err := exec.LookPath("zenity"); err == nil {
-		out, err := exec.Command(bin, "--file-selection", "--title=Import Selig Airfoil (.dat)", "--file-filter=Airfoil files (*.dat)|*.dat").Output()
-		if err == nil {
-			return strings.TrimSpace(string(out)), nil
-		}
-		return "", err
-	}
-	if bin, err := exec.LookPath("kdialog"); err == nil {
-		out, err := exec.Command(bin, "--getopenfilename", ".", "*.dat|Airfoil files").Output()
-		if err == nil {
-			return strings.TrimSpace(string(out)), nil
-		}
-		return "", err
-	}
-	return "", fmt.Errorf("no native file dialog (zenity or kdialog) available")
+	return filedialog.PickOpenFile("Import Selig Airfoil (.dat)", "Airfoil files (*.dat)", "*.dat")
 }

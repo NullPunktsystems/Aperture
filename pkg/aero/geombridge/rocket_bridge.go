@@ -6,6 +6,8 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/pkg/aero/highspeed"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	coremass "github.com/NullPunktsystems/Gongjang-core/pkg/mass"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 // IsRocketModel reports whether m should activate Rocket Barrowman aero mode:
@@ -37,60 +39,47 @@ func IsRocketModel(m *model.AircraftModel) bool {
 }
 
 // ComputeRocketWetDryCG computes total Wet mass/X_CG (with fuel & rocket propellant)
-// and Dry burnout mass/X_CG (with fuel/propellant depleted) in CAD meters.
+// and Dry burnout mass/X_CG (with fuel/propellant depleted) via Gongjang-core/pkg/mass.
 func ComputeRocketWetDryCG(m *model.AircraftModel) (wetMassKg, wetCGX, dryMassKg, dryCGX float64) {
 	if m == nil {
 		return 0, 0, 0, 0
 	}
-	var wetMom, dryMom float64
+	items := make([]coremass.WetDryItem, 0, len(m.MassItems)+len(m.Propulsion))
 	for _, it := range m.MassItems {
-		isFuelCat := strings.EqualFold(strings.TrimSpace(it.Category), "fuel")
-		dry := it.MassKg
-		wet := it.MassKg
-		if it.FuelMassKg > 0 {
-			wet += it.FuelMassKg
-		}
-		if isFuelCat {
-			dry = 0
-		}
-		if dry > 0 {
-			dryMassKg += dry
-			dryMom += dry * it.CGCAD.X
-		}
-		if wet > 0 {
-			wetMassKg += wet
-			wetMom += wet * it.CGCAD.X
-		}
+		items = append(items, coremass.WetDryItem{
+			ID:         it.ID,
+			Name:       it.Name,
+			Category:   it.Category,
+			DryMassKg:  it.MassKg,
+			FuelMassKg: it.FuelMassKg,
+			CGCAD:      it.CGCAD,
+		})
 	}
-	// Include rocket motor propellant mass from PropulsionSpec.PropMassKg when present.
 	for _, ps := range m.Propulsion {
 		if ps.PropMassKg > 0 {
 			cnt := ps.Count
 			if cnt <= 0 {
 				cnt = 1
 			}
-			pm := ps.PropMassKg * float64(cnt)
 			px := ps.ThrustPointCAD.X
 			if px == 0 && len(m.Geometry.Fuselages) > 0 {
-				// Default aft motor CG near 85% of total vehicle length if ThrustPointCAD unset.
 				_, maxX := fuselageAxialExtent(m.Geometry.Fuselages)
 				px = 0.85 * maxX
 			}
-			wetMassKg += pm
-			wetMom += pm * px
+			items = append(items, coremass.WetDryItem{
+				ID:         ps.ID + "_prop",
+				Name:       ps.Name,
+				Category:   "fuel",
+				FuelMassKg: ps.PropMassKg * float64(cnt),
+				CGCAD:      math3d.Vec3{X: px, Y: ps.ThrustPointCAD.Y, Z: ps.ThrustPointCAD.Z},
+			})
 		}
 	}
-	if wetMassKg > 0 {
-		wetCGX = wetMom / wetMassKg
-	} else {
-		wetCGX = m.Ref.MRCCAD.X
+	sum := coremass.ComputeWetDryBalance(items)
+	if sum.WetMassKg <= 0 {
+		return 0, m.Ref.MRCCAD.X, 0, m.Ref.MRCCAD.X
 	}
-	if dryMassKg > 0 {
-		dryCGX = dryMom / dryMassKg
-	} else {
-		dryCGX = wetCGX
-	}
-	return wetMassKg, wetCGX, dryMassKg, dryCGX
+	return sum.WetMassKg, sum.WetCG.X, sum.DryMassKg, sum.DryCG.X
 }
 
 func fuselageAxialExtent(fuses []model.FuselageSpec) (minX, maxX float64) {

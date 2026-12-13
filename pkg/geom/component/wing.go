@@ -10,6 +10,7 @@ import (
 	"math"
 
 	"github.com/NullPunktsystems/Aperture/pkg/geom/airfoil"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/geom/loft"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/geom/nurbs"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -280,14 +281,13 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 
 	var surfL *nurbs.NURBSSurface
 	if spec.RadialCount >= 2 {
-		pivot := math3d.Vec3{X: spec.OriginCAD.X, Y: 0, Z: 0}
-		for k := 1; k < spec.RadialCount; k++ {
-			ang := 2.0 * math.Pi * float64(k) / float64(spec.RadialCount)
+		angles := loft.RadialRollAnglesDeg(spec.RadialCount)
+		for k := 1; k < len(angles); k++ {
 			ringsK := make([][]math3d.Vec3, len(stations))
 			for i, st := range stations {
 				rot := make([]math3d.Vec3, len(st.Ring3D))
 				for j, p := range st.Ring3D {
-					rot[j] = RotatePointAboutXAxis(p, pivot, ang)
+					rot[j] = loft.RotatePointAroundXAxisDeg(p, spec.OriginCAD.X, angles[k])
 				}
 				ringsK[i] = rot
 			}
@@ -310,7 +310,7 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 		for i, st := range stations {
 			mir := make([]math3d.Vec3, len(st.Ring3D))
 			for j, p := range st.Ring3D {
-				mir[j] = math3d.Vec3{X: p.X, Y: -p.Y, Z: p.Z}
+				mir[j] = loft.MirrorPointY(p)
 			}
 			ringsL[i] = mir
 		}

@@ -2,7 +2,6 @@ package panels
 
 import (
 	"fmt"
-	"strings"
 
 	"gioui.org/layout"
 	"gioui.org/unit"
@@ -325,72 +324,38 @@ func propulsionSizingRows(th *theme.Theme, ctrl *app.Controller, pr app.LiveProp
 
 func (p *IDEPropertyGridPanel) discreteMassItemRows(th *theme.Theme, m *model.AircraftModel) []func(gtx layout.Context) layout.Dimensions {
 	c := p.ctrl
-	rows := []func(gtx layout.Context) layout.Dimensions{
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.CompactActionButton(gtx, th, p.click("mass_add_item"), "+ Add Mass Item", false, th.Pal.AccentPrimary, func() {
-					defaultCG := m.Ref.MRCCAD
-					if defaultCG.X == 0 && defaultCG.Y == 0 && defaultCG.Z == 0 {
-						defaultCG = math3d.Vec3{X: 0.5, Y: 0, Z: 0}
-					}
-					c.AddMassItem(fmt.Sprintf("Battery / Payload %d", len(m.MassItems)+1), "payload", 1.0, 0.0, defaultCG)
-				})
-			})
+	entries := make([]components.DiscreteMassEntry, len(m.MassItems))
+	for i, it := range m.MassItems {
+		entries[i] = components.DiscreteMassEntry{
+			ID:         it.ID,
+			Name:       it.Name,
+			DryMassKg:  it.MassKg,
+			FuelMassKg: it.FuelMassKg,
+			CGCAD:      it.CGCAD,
+		}
+	}
+	return components.BuildDiscreteMassRows(th, entries, components.DiscreteMassHooks{
+		OnAdd: func() {
+			defaultCG := m.Ref.MRCCAD
+			if defaultCG.X == 0 && defaultCG.Y == 0 && defaultCG.Z == 0 {
+				defaultCG = math3d.Vec3{X: 0.5, Y: 0, Z: 0}
+			}
+			c.AddMassItem(fmt.Sprintf("Battery / Payload %d", len(m.MassItems)+1), "payload", 1.0, 0.0, defaultCG)
 		},
-	}
-	for i, item := range m.MassItems {
-		idx := i
-		it := item
-		key := fmt.Sprintf("mi_%d_%s", idx, strings.ReplaceAll(it.ID, " ", "_"))
-		maxKg := 50.0
-		if it.MassKg > 25.0 {
-			maxKg = it.MassKg * 2.0
-		}
-		maxFuelKg := 50.0
-		if it.FuelMassKg > 25.0 {
-			maxFuelKg = it.FuelMassKg * 2.0
-		}
-		rows = append(rows,
-			func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return components.PropRowText(gtx, th, it.Name, fmt.Sprintf("%.2f kg", it.MassKg+it.FuelMassKg), false)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.CompactActionButton(gtx, th, p.click(key+"_del"), "Delete", false, th.Pal.StatusCritical, func() {
-								c.DeleteMassItem(idx)
-							})
-						}),
-					)
-				})
-			},
-			p.flyoutSliderRow(th, key+"_dry", "Dry Mass (kg)", fmt.Sprintf("%.2f kg", it.MassKg), it.MassKg, 0.0, maxKg, func(v float64) {
-				next := it
-				next.MassKg = v
-				c.UpdateMassItem(idx, next)
-			}),
-			p.flyoutSliderRow(th, key+"_fuel", "Fuel / Wet (kg)", fmt.Sprintf("%.2f kg", it.FuelMassKg), it.FuelMassKg, 0.0, maxFuelKg, func(v float64) {
-				next := it
-				next.FuelMassKg = v
-				c.UpdateMassItem(idx, next)
-			}),
-			p.flyoutSliderRow(th, key+"_cgx", "CG X (m)", fmt.Sprintf("%+.2f m", it.CGCAD.X), it.CGCAD.X, -5.0, 25.0, func(v float64) {
-				next := it
-				next.CGCAD.X = v
-				c.UpdateMassItem(idx, next)
-			}),
-			p.flyoutSliderRow(th, key+"_cgy", "CG Y (m)", fmt.Sprintf("%+.2f m", it.CGCAD.Y), it.CGCAD.Y, -10.0, 10.0, func(v float64) {
-				next := it
-				next.CGCAD.Y = v
-				c.UpdateMassItem(idx, next)
-			}),
-			p.flyoutSliderRow(th, key+"_cgz", "CG Z (m)", fmt.Sprintf("%+.2f m", it.CGCAD.Z), it.CGCAD.Z, -5.0, 5.0, func(v float64) {
-				next := it
-				next.CGCAD.Z = v
-				c.UpdateMassItem(idx, next)
-			}),
-		)
-	}
-	return rows
+		OnDelete: func(idx int) {
+			c.DeleteMassItem(idx)
+		},
+		OnUpdate: func(idx int, next components.DiscreteMassEntry) {
+			if idx < 0 || idx >= len(m.MassItems) {
+				return
+			}
+			updated := m.MassItems[idx]
+			updated.MassKg = next.DryMassKg
+			updated.FuelMassKg = next.FuelMassKg
+			updated.CGCAD = next.CGCAD
+			c.UpdateMassItem(idx, updated)
+		},
+		Click:  p.click,
+		Slider: p.slider,
+	})
 }
