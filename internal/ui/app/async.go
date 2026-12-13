@@ -719,8 +719,12 @@ func (c *Controller) refreshHardwareCoupling(cur *model.AircraftModel) {
 		cgShiftX = massRep.CG.X - baseCGX
 	}
 	massSt := computeLiveMass(cur, hwSnap)
+	aeroCGShiftX := cgShiftX
+	if len(cur.MassItems) == 0 && massSt.MassKg > 0 {
+		aeroCGShiftX = 0
+	}
 	deltas := hardware.ComputeCoupledDeltas(cur, hwSnap, mach)
-	aeroRes := computeLiveAero(context.Background(), cur, mach, aeroAltM, deltas, cgShiftX, massSt.CGCAD, massSt.MassKg > 0)
+	aeroRes := computeLiveAero(context.Background(), cur, mach, aeroAltM, deltas, aeroCGShiftX, massSt.CGCAD, massSt.MassKg > 0)
 	radarRes := computeLiveRadar(context.Background(), cur, refID, band, ramName, deltas.DeltaRCSdB)
 
 	c.mu.Lock()

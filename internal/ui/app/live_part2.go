@@ -168,9 +168,8 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach, altM flo
 			}
 			if hasLiveCG {
 				cp.Ref.MRCCAD = liveCG
-			} else {
-				cp.Ref.MRCCAD.X += cgShiftX
 			}
+			cp.Ref.MRCCAD.X += cgShiftX
 			evalM = cp
 		}
 	}
