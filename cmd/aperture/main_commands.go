@@ -810,11 +810,9 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				} else if s.openMenuIdx >= 0 || s.aircraftPickerOpen {
 					s.openMenuIdx = -1
 					s.aircraftPickerOpen = false
-				} else if s.ctrl.SelectedComp != 0 || s.ctrl.SelectedHardwareID != "" {
-					s.ctrl.SelectedComp = 0
-					s.ctrl.SelectedHardwareID = ""
-					s.ctrl.ActiveGizmoAxis = -1
-					s.ctrl.RebuildScene()
+				} else if selComp, selHW := s.ctrl.GetSelection(); selComp != 0 || selHW != "" {
+					s.ctrl.SetActiveGizmoAxis(-1)
+					s.ctrl.SetSelection(0, "", true)
 				}
 			}
 		}

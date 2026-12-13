@@ -322,7 +322,7 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	s.ctrl.SetActiveDocTab(0)
 	s.ctrl.ShowRCSOverlay = false
 	s.ctrl.Shading = swrast.ShadingMatte
-	s.ctrl.ActiveGizmoAxis = -1
+	s.ctrl.SetActiveGizmoAxis(-1)
 	s.ctrl.SetSelection(0, "", true)
 	s.fitCameraLocked()
 	s.ipcMu.Unlock()

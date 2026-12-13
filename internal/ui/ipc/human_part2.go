@@ -202,7 +202,7 @@ func (s *Server) executeHumanKey(rawKey string, details map[string]any) (bool, e
 		return err == nil, nil
 
 	case "esc", "escape":
-		s.ctrl.ActiveGizmoAxis = -1
+		s.ctrl.SetActiveGizmoAxis(-1)
 		s.multiSelectedIDs = nil
 		s.ctrl.SetSelection(0, "", true)
 		details["cleared_selection"] = true

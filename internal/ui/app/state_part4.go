@@ -210,9 +210,8 @@ func (c *Controller) DeleteSelectedComponent() bool {
 			},
 		}
 		if err := c.CommitEditInteractive(cmd); err == nil {
-			c.SelectedComp = 0
-			c.ActiveGizmoAxis = -1
-			c.RebuildScene()
+			c.SetActiveGizmoAxis(-1)
+			c.SetSelection(0, "", true)
 			c.LogConsole("CAD", "Deleted %s", removed.Name)
 			return true
 		}
@@ -252,9 +251,8 @@ func (c *Controller) DeleteSelectedComponent() bool {
 		},
 	}
 	if err := c.CommitEditInteractive(cmd); err == nil {
-		c.SelectedComp = 0
-		c.ActiveGizmoAxis = -1
-		c.RebuildScene()
+		c.SetActiveGizmoAxis(-1)
+		c.SetSelection(0, "", true)
 		c.LogConsole("CAD", "Deleted %s", removed.Name)
 		return true
 	}

@@ -326,7 +326,7 @@ func (p *ViewportPanel) beginGizmoDragAt(axis int, pos f32.Point, physW, physH i
 			p.gizmoHasOrigWng = true
 		}
 	}
-	p.ctrl.ActiveGizmoAxis = axis
+	p.ctrl.SetActiveGizmoAxis(axis)
 	p.ctrl.RebuildScene()
 }
 
