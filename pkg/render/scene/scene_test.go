@@ -514,12 +514,12 @@ func TestOpenNoseAndOpenAftAerodynamicShroudLipsWatertight(t *testing.T) {
 	})
 	assertFiniteMeshAndNormals(t, mb, "open_nose_aft_lips")
 
-	// Aerodynamic lips should extend slightly beyond nominal [0.0, 4.0] stations.
-	if !(mb.BBox.Min.X < -0.005) {
-		t.Fatalf("expected rounded OpenNose intake cowl lip to protrude forward (Min.X < -0.005), got %.5f", mb.BBox.Min.X)
+	// Crisp 90-degree machined rims sit flush at nominal [0.0, 4.0] stations (zero protruding chamfer).
+	if math.Abs(mb.BBox.Min.X-0.0) > 1e-4 {
+		t.Fatalf("expected flush machined OpenNose rim at Min.X=0.0, got %.5f", mb.BBox.Min.X)
 	}
-	if !(mb.BBox.Max.X > 4.005) {
-		t.Fatalf("expected beveled OpenAft nozzle lip to protrude aft (Max.X > 4.005), got %.5f", mb.BBox.Max.X)
+	if math.Abs(mb.BBox.Max.X-4.0) > 1e-4 {
+		t.Fatalf("expected flush machined OpenAft rim at Max.X=4.0, got %.5f", mb.BBox.Max.X)
 	}
 
 	// Verify watertight directed edge pairing along both lip rims (every edge on the outer->lip->throat

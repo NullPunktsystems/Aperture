@@ -86,7 +86,24 @@ func insetClosedRingYZ(pts [][2]float64, thick float64) [][2]float64 {
 	bisZ := make([]float64, n)
 	dist := make([]float64, n)
 	const maxMiterRatio = 1.5
+	const smoothCosHalf = 0.9659258262890683 // cos(15 deg) -> exterior turn < 30 deg
+	allSmooth := true
+	maxCurvRatio := 0.0
+	minY, maxY := pts[0][0], pts[0][0]
+	minZ, maxZ := pts[0][1], pts[0][1]
 	for k := 0; k < n; k++ {
+		if pts[k][0] < minY {
+			minY = pts[k][0]
+		}
+		if pts[k][0] > maxY {
+			maxY = pts[k][0]
+		}
+		if pts[k][1] < minZ {
+			minZ = pts[k][1]
+		}
+		if pts[k][1] > maxZ {
+			maxZ = pts[k][1]
+		}
 		prev := (k + n - 1) % n
 		by := edgeNX[prev] + edgeNX[k]
 		bz := edgeNZ[prev] + edgeNZ[k]
@@ -106,15 +123,29 @@ func insetClosedRingYZ(pts [][2]float64, thick float64) [][2]float64 {
 			by, bz = edgeNX[k], edgeNZ[k]
 		}
 		bisY[k], bisZ[k] = by, bz
+		if denom <= smoothCosHalf {
+			allSmooth = false
+		}
 
 		d := thick * miter
 		// Clamp against local edge lengths at sharp corners so adjacent edges cannot collapse.
 		sinHalf := math.Sqrt(math.Max(0.0, 1.0-denom*denom))
-		if sinHalf > 0.05 {
+		if sinHalf > 1e-4 {
 			minEdge := math.Min(edgeLen[prev], edgeLen[k])
 			if minEdge > 1e-9 {
-				if maxCorner := (minEdge * 0.42) / sinHalf; d > maxCorner {
-					d = maxCorner
+				kn := (k + 1) % n
+				e0y, e0z := pts[k][0]-pts[prev][0], pts[k][1]-pts[prev][1]
+				e1y, e1z := pts[kn][0]-pts[k][0], pts[kn][1]-pts[k][1]
+				if inwardSign*(e0y*e1z-e0z*e1y) > 0 {
+					rCurv := minEdge / (2.0 * sinHalf)
+					if ratio := d / rCurv; ratio > maxCurvRatio {
+						maxCurvRatio = ratio
+					}
+				}
+				if sinHalf > 0.05 {
+					if maxCorner := (minEdge * 0.42) / sinHalf; d > maxCorner {
+						d = maxCorner
+					}
 				}
 			}
 		}
@@ -129,7 +160,47 @@ func insetClosedRingYZ(pts [][2]float64, thick float64) [][2]float64 {
 		dist[k] = d
 	}
 
-	for iter := 0; iter < 10; iter++ {
+	// On smooth high-aspect-ratio closed rings (e.g. W=2.0, H=0.4 ellipse where
+	// R_curv < thick), parallel normal offset crosses the evolute and collapses
+	// tip edges into sharp creases. Smoothly blend the ring toward an axis-aligned
+	// affine inset (preserving full wall thickness along both principal axes) so
+	// the inner wall stays convex, C1-smooth, and free of stray axial creases.
+	halfW := 0.5 * (maxY - minY)
+	halfH := 0.5 * (maxZ - minZ)
+	if allSmooth && maxCurvRatio > 0.45 && halfW > 1e-4 && halfH > 1e-4 {
+		alpha := math.Min(1.0, (maxCurvRatio-0.45)/0.55)
+		scaleY := 1.0 - math.Min(thick/halfW, 0.35)
+		scaleZ := 1.0 - math.Min(thick/halfH, 0.35)
+		aff := make([][2]float64, n)
+		for k := 0; k < n; k++ {
+			aff[k] = [2]float64{
+				cy + (pts[k][0]-cy)*scaleY,
+				cz + (pts[k][1]-cz)*scaleZ,
+			}
+		}
+		if alpha >= 1.0-1e-6 {
+			return aff
+		}
+		// Compute parallel offset for the remaining (1-alpha) weight, then blend smoothly.
+		par := make([][2]float64, n)
+		for k := 0; k < n; k++ {
+			par[k] = [2]float64{
+				pts[k][0] + bisY[k]*dist[k],
+				pts[k][1] + bisZ[k]*dist[k],
+			}
+		}
+		for k := 0; k < n; k++ {
+			out[k] = [2]float64{
+				(1.0-alpha)*par[k][0] + alpha*aff[k][0],
+				(1.0-alpha)*par[k][1] + alpha*aff[k][1],
+			}
+		}
+		if signedPolygonArea2YZ(out)*area2 > 0 {
+			return out
+		}
+	}
+
+	for iter := 0; iter < 12; iter++ {
 		for k := 0; k < n; k++ {
 			out[k] = [2]float64{
 				pts[k][0] + bisY[k]*dist[k],
@@ -229,8 +300,11 @@ func insetOpenArcYZ(pts [][2]float64, thick float64) [][2]float64 {
 
 	bisY := make([]float64, n)
 	bisZ := make([]float64, n)
+	capDist := make([]float64, n)
 	dist := make([]float64, n)
+	isSmooth := make([]bool, n)
 	const maxMiterRatio = 1.5
+	const smoothCosHalf = 0.9659258262890683
 	for k := 0; k < n; k++ {
 		var by, bz float64
 		miter := 1.0
@@ -261,15 +335,16 @@ func insetOpenArcYZ(pts [][2]float64, thick float64) [][2]float64 {
 			} else {
 				by, bz = edgeNX[k], edgeNZ[k]
 			}
+			isSmooth[k] = denom > smoothCosHalf
 		}
 		bisY[k], bisZ[k] = by, bz
 		d := thick * miter
 		if k > 0 && k < n-1 {
 			sinHalf := math.Sqrt(math.Max(0.0, 1.0-denom*denom))
-			if sinHalf > 0.05 {
+			if sinHalf > 1e-4 {
 				minEdge := math.Min(edgeLen[k-1], edgeLen[k])
 				if minEdge > 1e-9 {
-					if maxCorner := (minEdge * 0.42) / sinHalf; d > maxCorner {
+					if maxCorner := (minEdge * 0.30) / sinHalf; d > maxCorner {
 						d = maxCorner
 					}
 				}
@@ -278,10 +353,30 @@ func insetOpenArcYZ(pts [][2]float64, thick float64) [][2]float64 {
 		if rad > 1e-6 && d > rad*0.45 {
 			d = rad * 0.45
 		}
+		capDist[k] = d
 		dist[k] = d
 	}
 
-	for iter := 0; iter < 8; iter++ {
+	tmpDist := make([]float64, n)
+	smoothOpenDist := func(passes int) {
+		for p := 0; p < passes; p++ {
+			copy(tmpDist, dist)
+			for k := 1; k < n-1; k++ {
+				if !isSmooth[k] {
+					continue
+				}
+				v := 0.25*dist[k-1] + 0.5*dist[k] + 0.25*dist[k+1]
+				if v > capDist[k] {
+					v = capDist[k]
+				}
+				tmpDist[k] = v
+			}
+			copy(dist, tmpDist)
+		}
+	}
+	smoothOpenDist(24)
+
+	for iter := 0; iter < 10; iter++ {
 		for k := 0; k < n; k++ {
 			out[k] = [2]float64{
 				pts[k][0] + bisY[k]*dist[k],
@@ -332,18 +427,24 @@ func insetOpenArcYZ(pts [][2]float64, thick float64) [][2]float64 {
 			iy := out[k+1][0] - out[k][0]
 			iz := out[k+1][1] - out[k][1]
 			if iy*ey+iz*ez <= 0.15*l*l {
-				dist[k] *= 0.5
-				dist[k+1] *= 0.5
+				dist[k] *= 0.65
+				dist[k+1] *= 0.65
+				capDist[k] = math.Min(capDist[k], dist[k])
+				capDist[k+1] = math.Min(capDist[k+1], dist[k+1])
 				changed = true
 			}
 		}
 		for i := 0; i < nSeg; i++ {
 			for j := i + 2; j < nSeg; j++ {
 				if segmentsProperlyIntersect2D(out[i], out[i+1], out[j], out[j+1]) {
-					dist[i] *= 0.5
-					dist[i+1] *= 0.5
-					dist[j] *= 0.5
-					dist[j+1] *= 0.5
+					dist[i] *= 0.65
+					dist[i+1] *= 0.65
+					dist[j] *= 0.65
+					dist[j+1] *= 0.65
+					capDist[i] = math.Min(capDist[i], dist[i])
+					capDist[i+1] = math.Min(capDist[i+1], dist[i+1])
+					capDist[j] = math.Min(capDist[j], dist[j])
+					capDist[j+1] = math.Min(capDist[j+1], dist[j+1])
 					changed = true
 				}
 			}
@@ -351,6 +452,7 @@ func insetOpenArcYZ(pts [][2]float64, thick float64) [][2]float64 {
 		if !changed {
 			break
 		}
+		smoothOpenDist(6)
 	}
 	return out
 }
