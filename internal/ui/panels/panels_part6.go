@@ -20,6 +20,128 @@ import (
 	"strings"
 )
 
+func (p *ViewportPanel) isMultiGizmoDrag() bool {
+	return len(p.gizmoMultiComps)+len(p.gizmoMultiHWIDs) > 1
+}
+
+func (p *ViewportPanel) previewMultiGizmoMove(delta math3d.Vec3) {
+	if p.ctrl.TranslatePreviewMultiInPlace(p.gizmoMultiComps, p.gizmoMultiHWIDs, delta) {
+		return
+	}
+	if len(p.gizmoOrigFuses) > 0 || len(p.gizmoOrigWings) > 0 {
+		if cur := p.ctrl.Store.Snapshot(); cur != nil {
+			if clone, err := cur.Clone(); err == nil {
+				for fIdx, orig := range p.gizmoOrigFuses {
+					if fIdx < len(clone.Geometry.Fuselages) {
+						if next, ok := applyFuselageGizmoTranslateVec(orig, delta); ok {
+							clone.Geometry.Fuselages[fIdx] = next
+						} else {
+							clone.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
+						}
+					}
+				}
+				for wIdx, orig := range p.gizmoOrigWings {
+					if wIdx < len(clone.Geometry.Wings) {
+						if next, ok := applyWingGizmoTranslateVec(orig, delta); ok {
+							clone.Geometry.Wings[wIdx] = next
+						} else {
+							clone.Geometry.Wings[wIdx] = cloneWingSpec(orig)
+						}
+					}
+				}
+				p.ctrl.SetPreviewModel(clone)
+			}
+		}
+	}
+	if len(p.gizmoOrigHWs) > 0 && p.ctrl.LiveHardware != nil {
+		hwClone := p.ctrl.LiveHardware.Clone()
+		for id, orig := range p.gizmoOrigHWs {
+			if it := hwClone.Find(id); it != nil {
+				if next, ok := applyHardwareGizmoTranslateVec(orig, delta); ok {
+					*it = next
+				} else {
+					*it = orig
+				}
+			}
+		}
+		p.ctrl.SetPreviewHardware(hwClone)
+	}
+}
+
+func (p *ViewportPanel) previewMultiGizmoAxis(axis int, mode string, qVal float64) {
+	if mode == "move" && axis >= 0 && axis <= 2 {
+		delta := gizmoAxisDir(axis, p.gizmoDragBasis).Scale(qVal)
+		p.gizmoPreviewDelta = delta
+		p.previewMultiGizmoMove(delta)
+		return
+	}
+	centroid := p.gizmoDragOrigin
+	axisDir := gizmoAxisDir(axis, p.gizmoDragBasis)
+	scaleFactor := math.Max(0.1, 1.0+qVal*0.25)
+
+	if len(p.gizmoOrigFuses) > 0 || len(p.gizmoOrigWings) > 0 {
+		if cur := p.ctrl.Store.Snapshot(); cur != nil {
+			if clone, err := cur.Clone(); err == nil {
+				for fIdx, orig := range p.gizmoOrigFuses {
+					if fIdx >= len(clone.Geometry.Fuselages) {
+						continue
+					}
+					var next model.FuselageSpec
+					var ok bool
+					if mode == "rotate" {
+						next, ok = applyFuselageGizmoRotateAxis(orig, axisDir, qVal, &centroid)
+					} else {
+						next, ok = applyFuselageGroupScale(orig, centroid, axis, scaleFactor)
+					}
+					if ok {
+						clone.Geometry.Fuselages[fIdx] = next
+					} else {
+						clone.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
+					}
+				}
+				for wIdx, orig := range p.gizmoOrigWings {
+					if wIdx >= len(clone.Geometry.Wings) {
+						continue
+					}
+					var next model.WingSpec
+					var ok bool
+					if mode == "rotate" {
+						next, ok = applyWingGizmoRotateAxis(orig, axisDir, qVal, &centroid)
+					} else {
+						next, ok = applyWingGroupScale(orig, centroid, axis, scaleFactor)
+					}
+					if ok {
+						clone.Geometry.Wings[wIdx] = next
+					} else {
+						clone.Geometry.Wings[wIdx] = cloneWingSpec(orig)
+					}
+				}
+				p.ctrl.SetPreviewModel(clone)
+			}
+		}
+	}
+	if len(p.gizmoOrigHWs) > 0 && p.ctrl.LiveHardware != nil {
+		hwClone := p.ctrl.LiveHardware.Clone()
+		for id, orig := range p.gizmoOrigHWs {
+			if it := hwClone.Find(id); it != nil {
+				var next hardware.HardwareItem
+				var ok bool
+				if mode == "rotate" {
+					next, ok = applyHardwareGizmoRotateAxis(orig, axisDir, qVal, &centroid)
+				} else {
+					next, ok = applyHardwareGroupScale(orig, centroid, axis, scaleFactor)
+				}
+				if ok {
+					*it = next
+				} else {
+					*it = orig
+				}
+			}
+		}
+		p.ctrl.SetPreviewHardware(hwClone)
+	}
+}
+
 func (p *ViewportPanel) previewGizmoDrag() {
 	// Planar move drag (XY=3, XZ=4, YZ=5).
 	if p.gizmoAxis >= gizmoHitPlaneXY && p.gizmoAxis <= gizmoHitPlaneYZ {
@@ -34,6 +156,10 @@ func (p *ViewportPanel) previewGizmoDrag() {
 		p.gizmoHasLastQVec = true
 		p.gizmoLastQVec = qVec
 		p.gizmoPreviewDelta = qVec
+		if p.isMultiGizmoDrag() {
+			p.previewMultiGizmoMove(qVec)
+			return
+		}
 		if p.ctrl.TranslatePreviewComponentInPlace(p.gizmoComp, p.gizmoHWID, qVec) {
 			return
 		}
@@ -89,28 +215,36 @@ func (p *ViewportPanel) previewGizmoDrag() {
 	p.gizmoHasLastQVal = true
 	p.gizmoLastQVal = qVal
 
+	if p.isMultiGizmoDrag() {
+		p.previewMultiGizmoAxis(p.gizmoAxis, p.gizmoMode, qVal)
+		return
+	}
+
 	// Sub-millisecond 120+ FPS fast path for GizmoMove drags: translates only the
 	// dragged component's vertices in-place without NURBS/BVH/DFM re-tessellation.
+	// Uses gizmoAxisDir(axis, gizmoDragBasis) so Local-Frame moves follow the rotated arrow!
 	if p.gizmoMode == "move" && p.gizmoAxis >= 0 && p.gizmoAxis <= 2 {
-		var delta math3d.Vec3
-		switch p.gizmoAxis {
-		case 0:
-			delta.X = qVal
-		case 1:
-			delta.Y = qVal
-		case 2:
-			delta.Z = qVal
-		}
+		delta := gizmoAxisDir(p.gizmoAxis, p.gizmoDragBasis).Scale(qVal)
 		p.gizmoPreviewDelta = delta
 		if p.ctrl.TranslatePreviewComponentInPlace(p.gizmoComp, p.gizmoHWID, delta) {
 			return
 		}
 	}
 
+	axisDir := gizmoAxisDir(p.gizmoAxis, p.gizmoDragBasis)
 	if p.gizmoHasOrigHW && p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
 		hwClone := p.ctrl.LiveHardware.Clone()
 		if it := hwClone.Find(p.gizmoHWID); it != nil {
-			next, ok := applyHardwareGizmoTransform(p.gizmoOrigHW, p.gizmoMode, p.gizmoAxis, qVal)
+			var next hardware.HardwareItem
+			var ok bool
+			switch p.gizmoMode {
+			case "rotate":
+				next, ok = applyHardwareGizmoRotateAxis(p.gizmoOrigHW, axisDir, qVal, nil)
+			case "move":
+				next, ok = applyHardwareGizmoTranslateVec(p.gizmoOrigHW, axisDir.Scale(qVal))
+			default:
+				next, ok = applyHardwareGizmoTransform(p.gizmoOrigHW, p.gizmoMode, p.gizmoAxis, qVal)
+			}
 			if ok {
 				*it = next
 			} else {
@@ -132,7 +266,16 @@ func (p *ViewportPanel) previewGizmoDrag() {
 		if err != nil {
 			return
 		}
-		next, ok := applyFuselageGizmoTransformOpts(p.gizmoOrigFus, fIdx, p.gizmoMode, p.gizmoAxis, qVal, p.gizmoAltSymmetric)
+		var next model.FuselageSpec
+		var ok bool
+		switch p.gizmoMode {
+		case "rotate":
+			next, ok = applyFuselageGizmoRotateAxis(p.gizmoOrigFus, axisDir, qVal, nil)
+		case "move":
+			next, ok = applyFuselageGizmoTranslateVec(p.gizmoOrigFus, axisDir.Scale(qVal))
+		default:
+			next, ok = applyFuselageGizmoTransformOpts(p.gizmoOrigFus, fIdx, p.gizmoMode, p.gizmoAxis, qVal, p.gizmoAltSymmetric)
+		}
 		if ok {
 			clone.Geometry.Fuselages[fIdx] = next
 		} else {
@@ -147,7 +290,16 @@ func (p *ViewportPanel) previewGizmoDrag() {
 			if err != nil {
 				return
 			}
-			next, ok := applyWingGizmoTransform(p.gizmoOrigWing, p.gizmoMode, p.gizmoAxis, qVal)
+			var next model.WingSpec
+			var ok bool
+			switch p.gizmoMode {
+			case "rotate":
+				next, ok = applyWingGizmoRotateAxis(p.gizmoOrigWing, axisDir, qVal, nil)
+			case "move":
+				next, ok = applyWingGizmoTranslateVec(p.gizmoOrigWing, axisDir.Scale(qVal))
+			default:
+				next, ok = applyWingGizmoTransform(p.gizmoOrigWing, p.gizmoMode, p.gizmoAxis, qVal)
+			}
 			if ok {
 				clone.Geometry.Wings[wIdx] = next
 			} else {
@@ -172,6 +324,13 @@ func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 	origFus, hasFus := p.gizmoOrigFus, p.gizmoHasOrigFus
 	origWing, hasWing := p.gizmoOrigWing, p.gizmoHasOrigWng
 	origHW, hasHW := p.gizmoOrigHW, p.gizmoHasOrigHW
+	dragBasis := p.gizmoDragBasis
+	dragOrigin := p.gizmoDragOrigin
+	multiComps := p.gizmoMultiComps
+	multiHWs := p.gizmoMultiHWIDs
+	origFuses := p.gizmoOrigFuses
+	origWings := p.gizmoOrigWings
+	origHWs := p.gizmoOrigHWs
 
 	// Always restore the in-place preview before either reverting (Cancel)
 	// or committing ONE coalesced Undo command (Release). Never wipes Redo on Cancel!
@@ -194,7 +353,17 @@ func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 	p.gizmoHasOrigFus = false
 	p.gizmoHasOrigWng = false
 	p.gizmoHasOrigHW = false
+	p.gizmoMultiComps = nil
+	p.gizmoMultiHWIDs = nil
+	p.gizmoOrigFuses = nil
+	p.gizmoOrigWings = nil
+	p.gizmoOrigHWs = nil
 	p.ctrl.SetActiveGizmoAxis(-1)
+
+	if commit && len(multiComps)+len(multiHWs) > 1 {
+		p.commitMultiGizmoDrag(axis, mode, qVal, qVec, dragOrigin, dragBasis, origFuses, origWings, origHWs)
+		return
+	}
 
 	if commit && axis >= gizmoHitPlaneXY && axis <= gizmoHitPlaneYZ {
 		planeName := gizmoPlaneName(axis)
@@ -261,8 +430,19 @@ func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 		}
 	} else if commit && isGizmoAxisHit(axis) {
 		axisName := gizmoAxisLabel(axis)
+		axisDir := gizmoAxisDir(axis, dragBasis)
 		if hasHW && hwID != "" {
-			if next, ok := applyHardwareGizmoTransform(origHW, mode, axis, qVal); ok {
+			var next hardware.HardwareItem
+			var ok bool
+			switch mode {
+			case "rotate":
+				next, ok = applyHardwareGizmoRotateAxis(origHW, axisDir, qVal, nil)
+			case "move":
+				next, ok = applyHardwareGizmoTranslateVec(origHW, axisDir.Scale(qVal))
+			default:
+				next, ok = applyHardwareGizmoTransform(origHW, mode, axis, qVal)
+			}
+			if ok {
 				p.ctrl.UpdateHardwareItem(hwID, func(it *hardware.HardwareItem) {
 					*it = next
 				})
@@ -270,7 +450,17 @@ func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 			}
 		} else if hasFus && comp > 0 {
 			fIdx := int(comp) - 1
-			if next, ok := applyFuselageGizmoTransformOpts(origFus, fIdx, mode, axis, qVal, altSym); ok {
+			var next model.FuselageSpec
+			var ok bool
+			switch mode {
+			case "rotate":
+				next, ok = applyFuselageGizmoRotateAxis(origFus, axisDir, qVal, nil)
+			case "move":
+				next, ok = applyFuselageGizmoTranslateVec(origFus, axisDir.Scale(qVal))
+			default:
+				next, ok = applyFuselageGizmoTransformOpts(origFus, fIdx, mode, axis, qVal, altSym)
+			}
+			if ok {
 				cmd := &model.FuncCommand{
 					CmdID: fmt.Sprintf("gizmo-%s-fus-%d-%s", mode, fIdx, axisName),
 					Desc:  fmt.Sprintf("%s %s along %s", strings.ToUpper(mode[:1])+mode[1:], origFus.Name, axisName),
@@ -297,7 +487,17 @@ func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 			cur := p.ctrl.Store.Snapshot()
 			wIdx := int(comp) - len(cur.Geometry.Fuselages) - 1
 			if wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
-				if next, ok := applyWingGizmoTransform(origWing, mode, axis, qVal); ok {
+				var next model.WingSpec
+				var ok bool
+				switch mode {
+				case "rotate":
+					next, ok = applyWingGizmoRotateAxis(origWing, axisDir, qVal, nil)
+				case "move":
+					next, ok = applyWingGizmoTranslateVec(origWing, axisDir.Scale(qVal))
+				default:
+					next, ok = applyWingGizmoTransform(origWing, mode, axis, qVal)
+				}
+				if ok {
 					cmd := &model.FuncCommand{
 						CmdID: fmt.Sprintf("gizmo-%s-wing-%d-%s", mode, wIdx, axisName),
 						Desc:  fmt.Sprintf("%s %s along %s", strings.ToUpper(mode[:1])+mode[1:], origWing.Name, axisName),
@@ -325,6 +525,141 @@ func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 	}
 	p.ctrl.RebuildScene()
 	p.ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+}
+
+func (p *ViewportPanel) commitMultiGizmoDrag(
+	axis int,
+	mode string,
+	qVal float64,
+	qVec math3d.Vec3,
+	centroid math3d.Vec3,
+	basis [3]math3d.Vec3,
+	origFuses map[int]model.FuselageSpec,
+	origWings map[int]model.WingSpec,
+	origHWs map[string]hardware.HardwareItem,
+) {
+	isPlanar := axis >= gizmoHitPlaneXY && axis <= gizmoHitPlaneYZ
+	axisDir := gizmoAxisDir(axis, basis)
+	scaleFactor := math.Max(0.1, 1.0+qVal*0.25)
+
+	nextFuses := make(map[int]model.FuselageSpec, len(origFuses))
+	for fIdx, orig := range origFuses {
+		var next model.FuselageSpec
+		var ok bool
+		switch {
+		case isPlanar:
+			next, ok = applyFuselageGizmoTranslateVec(orig, qVec)
+		case mode == "move":
+			next, ok = applyFuselageGizmoTranslateVec(orig, axisDir.Scale(qVal))
+		case mode == "rotate":
+			next, ok = applyFuselageGizmoRotateAxis(orig, axisDir, qVal, &centroid)
+		default:
+			next, ok = applyFuselageGroupScale(orig, centroid, axis, scaleFactor)
+		}
+		if ok {
+			nextFuses[fIdx] = next
+		}
+	}
+
+	nextWings := make(map[int]model.WingSpec, len(origWings))
+	for wIdx, orig := range origWings {
+		var next model.WingSpec
+		var ok bool
+		switch {
+		case isPlanar:
+			next, ok = applyWingGizmoTranslateVec(orig, qVec)
+		case mode == "move":
+			next, ok = applyWingGizmoTranslateVec(orig, axisDir.Scale(qVal))
+		case mode == "rotate":
+			next, ok = applyWingGizmoRotateAxis(orig, axisDir, qVal, &centroid)
+		default:
+			next, ok = applyWingGroupScale(orig, centroid, axis, scaleFactor)
+		}
+		if ok {
+			nextWings[wIdx] = next
+		}
+	}
+
+	nextHWs := make(map[string]hardware.HardwareItem, len(origHWs))
+	for id, orig := range origHWs {
+		var next hardware.HardwareItem
+		var ok bool
+		switch {
+		case isPlanar:
+			next, ok = applyHardwareGizmoTranslateVec(orig, qVec)
+		case mode == "move":
+			next, ok = applyHardwareGizmoTranslateVec(orig, axisDir.Scale(qVal))
+		case mode == "rotate":
+			next, ok = applyHardwareGizmoRotateAxis(orig, axisDir, qVal, &centroid)
+		default:
+			next, ok = applyHardwareGroupScale(orig, centroid, axis, scaleFactor)
+		}
+		if ok {
+			nextHWs[id] = next
+		}
+	}
+
+	if len(nextFuses) == 0 && len(nextWings) == 0 && len(nextHWs) == 0 {
+		p.ctrl.RebuildScene()
+		p.ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+		return
+	}
+
+	totalChanged := len(nextFuses) + len(nextWings) + len(nextHWs)
+	desc := fmt.Sprintf("%s %d parts", strings.ToUpper(mode[:1])+mode[1:], totalChanged)
+
+	var cmd model.Command
+	if len(nextFuses) > 0 || len(nextWings) > 0 {
+		cmd = &model.FuncCommand{
+			CmdID: fmt.Sprintf("gizmo-multi-%s-%d", mode, totalChanged),
+			Desc:  desc,
+			Paths: []string{"geometry.fuselages", "geometry.wings", "ref"},
+			DoFn: func(m *model.AircraftModel) error {
+				for fIdx, nf := range nextFuses {
+					if fIdx < len(m.Geometry.Fuselages) {
+						m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(nf)
+					}
+				}
+				for wIdx, nw := range nextWings {
+					if wIdx < len(m.Geometry.Wings) {
+						m.Geometry.Wings[wIdx] = cloneWingSpec(nw)
+					}
+				}
+				app.RecomputeReferenceGeom(m)
+				return nil
+			},
+			UndoFn: func(m *model.AircraftModel) error {
+				for fIdx := range nextFuses {
+					if orig, ok := origFuses[fIdx]; ok && fIdx < len(m.Geometry.Fuselages) {
+						m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
+					}
+				}
+				for wIdx := range nextWings {
+					if orig, ok := origWings[wIdx]; ok && wIdx < len(m.Geometry.Wings) {
+						m.Geometry.Wings[wIdx] = cloneWingSpec(orig)
+					}
+				}
+				app.RecomputeReferenceGeom(m)
+				return nil
+			},
+		}
+	}
+
+	var hwMut func(*hardware.HardwareLayout) bool
+	if len(nextHWs) > 0 {
+		hwMut = func(layout *hardware.HardwareLayout) bool {
+			changed := false
+			for id, nh := range nextHWs {
+				if it := layout.Find(id); it != nil {
+					*it = nh
+					changed = true
+				}
+			}
+			return changed
+		}
+	}
+
+	_ = p.ctrl.CommitCombinedEditInteractive(cmd, desc, hwMut)
 }
 
 // SimulateGizmoDrag runs a full begin -> preview -> finish(commit) gizmo drag

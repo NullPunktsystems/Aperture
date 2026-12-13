@@ -82,7 +82,12 @@
       { "label": "Add Delta Wing", "command_id": "add_delta_wing" },
       { "label": "Add Horizontal Stabilator", "command_id": "add_hstab" },
       { "label": "Add Twin V-Tail", "command_id": "add_vtail" },
-      { "label": "Add Forward Canard", "command_id": "add_canard" }
+      { "label": "Add Forward Canard", "command_id": "add_canard" },
+      { "divider": true },
+      { "label": "Mirror Selected Y (L<->R)", "shortcut": "M", "command_id": "mirror_selected_y" },
+      { "label": "Mirror Selected X (Fore<->Aft)", "command_id": "mirror_selected_x" },
+      { "label": "Mirror Selected Z (Top<->Btm)", "command_id": "mirror_selected_z" },
+      { "label": "Toggle Live Symmetry", "command_id": "toggle_mirror_symmetry" }
     ]
   },
   {

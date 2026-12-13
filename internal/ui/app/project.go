@@ -228,6 +228,7 @@ func (c *Controller) ApplyProjectBundle(
 	c.baseHWCGValid = false
 	c.SelectedComp = 0
 	c.SelectedHardwareID = ""
+	c.clearMultiSelectionLocked()
 	c.showStartScreen.Store(false)
 	c.showLockModal.Store(false)
 	c.mu.Unlock()

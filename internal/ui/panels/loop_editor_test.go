@@ -246,24 +246,36 @@ func TestSingleSided6HandleFuselageScale(t *testing.T) {
 		t.Fatalf("-X scale bounds: [%.6f, %.6f], want [%.6f, %.6f]", minX, maxX, minX0-q, maxX0)
 	}
 
-	// +Y (axis 1): anchor minY, move maxY by +q
+	// +Y / -Y on a centerline fuselage (OriginCAD.Y == 0) scales symmetrically about Y=0
+	// so stretching fuselage width never knocks it off the aircraft centerline.
 	outPY, ok := applyFuselageGizmoTransform(orig, 0, "scale", gizmoHitAxisY, q)
 	if !ok {
 		t.Fatalf("+Y scale returned ok=false")
 	}
 	minY, maxY := fuselageBoundsY(outPY)
-	if math.Abs(minY-minY0) > 1e-6 || math.Abs(maxY-(maxY0+q)) > 1e-6 {
-		t.Fatalf("+Y scale bounds: [%.6f, %.6f], want [%.6f, %.6f]", minY, maxY, minY0, maxY0+q)
+	if math.Abs(minY-(minY0-q*0.5)) > 1e-6 || math.Abs(maxY-(maxY0+q*0.5)) > 1e-6 {
+		t.Fatalf("+Y centerline scale bounds: [%.6f, %.6f], want [%.6f, %.6f]", minY, maxY, minY0-q*0.5, maxY0+q*0.5)
 	}
 
-	// -Y (axis 7): anchor maxY, move minY by -q
-	outNY, ok := applyFuselageGizmoTransform(orig, 0, "scale", gizmoHitAxisNegY, q)
+	// +Y / -Y on an offset fuselage (OriginCAD.Y != 0) remains one-sided (anchors opposite wall).
+	origOff := cloneFuselageSpec(orig)
+	origOff.OriginCAD.Y = 2.0
+	minYOff0, maxYOff0 := fuselageBoundsY(origOff)
+	outPYOff, ok := applyFuselageGizmoTransform(origOff, 0, "scale", gizmoHitAxisY, q)
 	if !ok {
-		t.Fatalf("-Y scale returned ok=false")
+		t.Fatalf("+Y offset scale returned ok=false")
 	}
-	minY, maxY = fuselageBoundsY(outNY)
-	if math.Abs(maxY-maxY0) > 1e-6 || math.Abs(minY-(minY0-q)) > 1e-6 {
-		t.Fatalf("-Y scale bounds: [%.6f, %.6f], want [%.6f, %.6f]", minY, maxY, minY0-q, maxY0)
+	minY, maxY = fuselageBoundsY(outPYOff)
+	if math.Abs(minY-minYOff0) > 1e-6 || math.Abs(maxY-(maxYOff0+q)) > 1e-6 {
+		t.Fatalf("+Y offset scale bounds: [%.6f, %.6f], want [%.6f, %.6f]", minY, maxY, minYOff0, maxYOff0+q)
+	}
+	outNYOff, ok := applyFuselageGizmoTransform(origOff, 0, "scale", gizmoHitAxisNegY, q)
+	if !ok {
+		t.Fatalf("-Y offset scale returned ok=false")
+	}
+	minY, maxY = fuselageBoundsY(outNYOff)
+	if math.Abs(maxY-maxYOff0) > 1e-6 || math.Abs(minY-(minYOff0-q)) > 1e-6 {
+		t.Fatalf("-Y offset scale bounds: [%.6f, %.6f], want [%.6f, %.6f]", minY, maxY, minYOff0-q, maxYOff0)
 	}
 
 	// +Z (axis 2): anchor minZ, move maxZ by +q

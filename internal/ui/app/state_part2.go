@@ -50,12 +50,13 @@ func (c *Controller) Undo() error {
 		c.undoStack = c.undoStack[:n-1]
 		c.redoStack = append(c.redoStack, rec)
 		c.LiveHardware = rec.hwBefore.Clone()
-		c.SelectedHardwareID = rec.selBefore
+		c.setSingleSelectionLocked(0, rec.selBefore)
 		c.mu.Unlock()
 		c.refreshHardwareCoupling(c.Store.Snapshot())
 		return nil
 	}
-	hasModelRec := len(c.undoStack) > 0 && c.undoStack[len(c.undoStack)-1].kind == editKindModel
+	isCombined := len(c.undoStack) > 0 && c.undoStack[len(c.undoStack)-1].kind == editKindCombined
+	hasModelRec := len(c.undoStack) > 0 && (c.undoStack[len(c.undoStack)-1].kind == editKindModel || isCombined)
 	var popped editRecord
 	if hasModelRec {
 		popped = c.undoStack[len(c.undoStack)-1]
@@ -76,8 +77,14 @@ func (c *Controller) Undo() error {
 	if hasModelRec {
 		c.redoStack = append(c.redoStack, popped)
 	}
+	if isCombined && popped.hwBefore != nil {
+		c.LiveHardware = popped.hwBefore.Clone()
+	}
 	c.LiveRig = kinematics.DefaultRigForModel(cur)
 	c.mu.Unlock()
+	if isCombined {
+		c.refreshHardwareCoupling(cur)
+	}
 	c.InitEvoDefaults()
 	c.RefreshLivePhysics(context.Background())
 	_, _ = c.DispatchPluginHook(context.Background(), userplugin.EventOnSolve, nil)
@@ -93,12 +100,13 @@ func (c *Controller) Redo() error {
 		c.redoStack = c.redoStack[:n-1]
 		c.undoStack = append(c.undoStack, rec)
 		c.LiveHardware = rec.hwAfter.Clone()
-		c.SelectedHardwareID = rec.selAfter
+		c.setSingleSelectionLocked(0, rec.selAfter)
 		c.mu.Unlock()
 		c.refreshHardwareCoupling(c.Store.Snapshot())
 		return nil
 	}
-	hasModelRec := len(c.redoStack) > 0 && c.redoStack[len(c.redoStack)-1].kind == editKindModel
+	isCombined := len(c.redoStack) > 0 && c.redoStack[len(c.redoStack)-1].kind == editKindCombined
+	hasModelRec := len(c.redoStack) > 0 && (c.redoStack[len(c.redoStack)-1].kind == editKindModel || isCombined)
 	var popped editRecord
 	if hasModelRec {
 		popped = c.redoStack[len(c.redoStack)-1]
@@ -119,8 +127,14 @@ func (c *Controller) Redo() error {
 	if hasModelRec {
 		c.undoStack = append(c.undoStack, popped)
 	}
+	if isCombined && popped.hwAfter != nil {
+		c.LiveHardware = popped.hwAfter.Clone()
+	}
 	c.LiveRig = kinematics.DefaultRigForModel(cur)
 	c.mu.Unlock()
+	if isCombined {
+		c.refreshHardwareCoupling(cur)
+	}
 	c.InitEvoDefaults()
 	c.RefreshLivePhysics(context.Background())
 	_, _ = c.DispatchPluginHook(context.Background(), userplugin.EventOnSolve, nil)
@@ -229,6 +243,122 @@ func (c *Controller) TranslatePreviewComponentInPlace(compID uint32, hwID string
 	c.sceneVersion.Add(1)
 	c.MarkDirty(DirtySceneGeom | DirtyCamera)
 	return true
+}
+
+// TranslatePreviewMultiInPlace performs a sub-millisecond, race-free translation
+// of multiple selected airframe components and/or hardware parts directly on a
+// shallow-cloned Scene snapshot during multi-part GizmoMove drags.
+func (c *Controller) TranslatePreviewMultiInPlace(compIDs []uint32, hwIDs []string, delta math3d.Vec3) bool {
+	if c == nil || (len(compIDs) == 0 && len(hwIDs) == 0) {
+		return false
+	}
+	c.mu.Lock()
+	base := c.previewBaseScene
+	if base == nil {
+		base = c.sceneSnap.Load()
+		if base == nil {
+			c.mu.Unlock()
+			return false
+		}
+		c.previewBaseScene = base
+	}
+	hwTargetCompIDs := make(map[uint32]bool, len(hwIDs)*2)
+	if len(hwIDs) > 0 && c.LiveHardware != nil {
+		for _, id := range hwIDs {
+			for _, cid := range resolveAllCompIDsInHardwareLayout(c.LiveHardware, id) {
+				hwTargetCompIDs[cid] = true
+			}
+		}
+	}
+	c.mu.Unlock()
+
+	sc := *base
+	dx, dy, dz := float32(delta.X), float32(delta.Y), float32(delta.Z)
+	movedAny := false
+
+	if len(compIDs) > 0 && base.Primary != nil {
+		compSet := make(map[uint32]bool, len(compIDs))
+		for _, cid := range compIDs {
+			if cid > 0 {
+				compSet[cid] = true
+			}
+		}
+		if len(compSet) > 0 {
+			sc.Primary = translateMeshByCompIDSet(base.Primary, compSet, dx, dy, dz)
+			movedAny = true
+		}
+	}
+
+	if len(hwIDs) > 0 && len(base.HardwareParts) > 0 {
+		parts := make([]scene.MovingPartMesh, len(base.HardwareParts))
+		copy(parts, base.HardwareParts)
+		for i := range parts {
+			mp := parts[i]
+			if mp.Mesh == nil {
+				continue
+			}
+			isMatch := false
+			for cid := range hwTargetCompIDs {
+				if hasMeshCompID(mp.Mesh, cid) {
+					isMatch = true
+					break
+				}
+			}
+			if !isMatch {
+				for _, id := range hwIDs {
+					if id != "" && strings.Contains(mp.Role, id) {
+						isMatch = true
+						break
+					}
+				}
+			}
+			if !isMatch {
+				continue
+			}
+			parts[i].Mesh = translateMeshAllVerts(mp.Mesh, dx, dy, dz)
+			movedAny = true
+		}
+		sc.HardwareParts = parts
+	}
+
+	if !movedAny {
+		return false
+	}
+	if base.Gizmo != nil {
+		g := *base.Gizmo
+		g.Origin = g.Origin.Add(delta)
+		sc.Gizmo = &g
+	}
+	c.sceneSnap.Store(&sc)
+	c.sceneVersion.Add(1)
+	c.MarkDirty(DirtySceneGeom | DirtyCamera)
+	return true
+}
+
+func translateMeshByCompIDSet(src *scene.MeshBuffer, compSet map[uint32]bool, dx, dy, dz float32) *scene.MeshBuffer {
+	cp := *src
+	pos := make([]float32, len(src.Positions))
+	copy(pos, src.Positions)
+	nVerts := len(pos) / 3
+	moved := make([]bool, nVerts)
+	nTris := min(len(src.ComponentID), len(src.Indices)/3)
+	for t := 0; t < nTris; t++ {
+		if !compSet[src.ComponentID[t]] {
+			continue
+		}
+		for k := 0; k < 3; k++ {
+			vi := int(src.Indices[t*3+k])
+			if vi >= 0 && vi < nVerts && !moved[vi] {
+				moved[vi] = true
+				pos[vi*3] += dx
+				pos[vi*3+1] += dy
+				pos[vi*3+2] += dz
+			}
+		}
+	}
+	cp.Positions = pos
+	cp.ComputeBBox()
+	return &cp
 }
 
 func hasMeshCompID(mb *scene.MeshBuffer, compID uint32) bool {
@@ -348,6 +478,7 @@ func (c *Controller) RebuildScene() {
 	}
 	sel := c.SelectedComp
 	selHWID := c.SelectedHardwareID
+	selComps, selHWIDs := c.selectedSnapshotsLocked()
 	gizmoMode := c.GizmoMode
 	mode := c.Mode
 	showLoopEditor := c.ShowLoopEditor
@@ -483,7 +614,16 @@ func (c *Controller) RebuildScene() {
 	}
 	if workspaceForMode(mode) == WorkspaceModel && cur != nil {
 		nFus := len(cur.Geometry.Fuselages)
-		if sel == 0 && selHWID != "" && hwLayout != nil {
+		if len(selComps)+len(selHWIDs) > 1 {
+			if centroid, ok := computeSelectionCentroid(selComps, selHWIDs, cur, hwLayout, meshBuf); ok {
+				gizmo = &scene.GizmoState{
+					Visible:    true,
+					Origin:     centroid,
+					ActiveAxis: activeGizmoAxis,
+					Mode:       gizmoMode,
+				}
+			}
+		} else if sel == 0 && selHWID != "" && hwLayout != nil {
 			if it := hwLayout.Find(selHWID); it != nil {
 				gizmo = &scene.GizmoState{
 					Visible:    true,
@@ -600,6 +740,23 @@ func (c *Controller) RebuildScene() {
 		}
 	}
 
+	var sceneSelComps map[uint32]bool
+	if len(selComps)+len(selHWIDs) > 0 {
+		sceneSelComps = make(map[uint32]bool, len(selComps)+len(selHWIDs)*2)
+		for _, cid := range selComps {
+			if cid > 0 {
+				sceneSelComps[cid] = true
+			}
+		}
+		if hwLayout != nil {
+			for _, id := range selHWIDs {
+				for _, cid := range resolveAllCompIDsInHardwareLayout(hwLayout, id) {
+					sceneSelComps[cid] = true
+				}
+			}
+		}
+	}
+
 	sc := &scene.Scene{
 		Primary:             meshBuf,
 		Ghost:               ghost,
@@ -617,6 +774,7 @@ func (c *Controller) RebuildScene() {
 		FailingComponentIDs: failingIDs,
 		FailingComps:        scene.BuildFailingCompMap(cur, failingIDs),
 		SelectedComp:        sceneSel,
+		SelectedComps:       sceneSelComps,
 	}
 	c.sceneSnap.Store(sc)
 	c.sceneVersion.Add(1)

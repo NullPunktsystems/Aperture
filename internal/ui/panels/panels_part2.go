@@ -59,16 +59,17 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		p.lastFlyTime = time.Time{}
 	}
 
-	if p.ctxMenuOpen || p.addMenuOpen || p.hwMenuOpen || p.ctrl.IsCyclesOverlayOpen() || p.ctrl.IsFocusActive() {
+	if p.ctxMenuOpen || p.addMenuOpen || p.hwMenuOpen || p.mirrorMenuOpen || p.ctrl.IsCyclesOverlayOpen() || p.ctrl.IsFocusActive() {
 		for {
 			ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
 			if !ok {
 				break
 			}
 			if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
-				if p.ctxMenuOpen || p.addMenuOpen || p.hwMenuOpen || p.ctrl.IsCyclesOverlayOpen() {
+				if p.ctxMenuOpen || p.addMenuOpen || p.hwMenuOpen || p.mirrorMenuOpen || p.ctrl.IsCyclesOverlayOpen() {
 					p.ctxMenuOpen = false
 					p.addMenuOpen = false
+					p.mirrorMenuOpen = false
 					p.SetHardwareMenuOpen(false)
 					p.ctrl.CloseCyclesOverlay()
 					p.ctrl.MarkDirty(app.DirtyLayout)
@@ -147,7 +148,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 						p.beginGizmoDragAt(hit, pe.Position, physW, physH)
 					} else {
 						compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
-						hasSel := p.ctrl.SelectedComp > 0 || p.ctrl.SelectedHardwareID != ""
+						hasSel := p.ctrl.SelectionCount() > 0
 						if axis, isGizmo := pick.IsGizmoComp(compID); isGizmo && hasSel {
 							p.beginGizmoDragAt(axis, pe.Position, physW, physH)
 						} else if compID != 0 {
@@ -254,6 +255,14 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					p.marqueeActive = false
 					if math.Abs(float64(p.marqueeEnd.X-p.marqueeStart.X)) > 4 || math.Abs(float64(p.marqueeEnd.Y-p.marqueeStart.Y)) > 4 {
 						p.SelectInBox(p.marqueeStart, p.marqueeEnd, physW, physH)
+					} else {
+						compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
+						if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
+							compID = 0
+						}
+						if compID != 0 {
+							p.TogglePickedComponent(compID)
+						}
 					}
 				} else if p.wingNodeDragIdx >= 0 {
 					p.finishWingNodeDrag(pe.Position, physW, physH, true)
@@ -261,10 +270,8 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					gizmoDragDirty = false
 					p.finishGizmoDrag(true)
 				} else if p.pressOnEmpty && p.dragMovedPx <= 4.0 {
-					if p.ctrl.SelectedComp != 0 || p.ctrl.SelectedHardwareID != "" {
-						p.ctrl.SelectedComp = 0
-						p.ctrl.SelectedHardwareID = ""
-						p.ctrl.RebuildScene()
+					if p.ctrl.SelectionCount() > 0 {
+						p.ctrl.SetSelection(0, "", true)
 					}
 				}
 				p.dragging = false

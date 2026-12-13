@@ -117,8 +117,11 @@ func (c *Controller) ConsoleSnapshot() []ActivityEntry {
 	return out
 }
 
-// SelectedComponentLabel returns a concise label for the currently selected 3D component.
+// SelectedComponentLabel returns a concise label for the currently selected 3D component(s).
 func (c *Controller) SelectedComponentLabel() string {
+	if n := c.SelectionCount(); n > 1 {
+		return fmt.Sprintf("%d parts selected", n)
+	}
 	m := c.Store.Snapshot()
 	sel := int(c.SelectedComp)
 	if sel <= 0 {

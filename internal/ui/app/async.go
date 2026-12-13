@@ -202,6 +202,60 @@ func (c *Controller) CommitEditInteractive(cmd model.Command) error {
 	return nil
 }
 
+// CommitCombinedEditInteractive atomically commits a model.Command together with a
+// LiveHardware mutation in a single Undo/Redo entry.
+func (c *Controller) CommitCombinedEditInteractive(cmd model.Command, desc string, hwMut func(*hardware.HardwareLayout) bool) error {
+	if cmd == nil && hwMut == nil {
+		return nil
+	}
+	if hwMut == nil {
+		return c.CommitEditInteractive(cmd)
+	}
+	if cmd == nil {
+		c.commitHardwareEdit(desc, hwMut, nil)
+		return nil
+	}
+	cur, _, err := c.Store.Commit(cmd)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	var hwBefore, hwAfter *hardware.HardwareLayout
+	selBefore := c.SelectedHardwareID
+	if c.LiveHardware != nil {
+		hwBefore = c.LiveHardware.Clone()
+		hwMut(c.LiveHardware)
+		hwAfter = c.LiveHardware.Clone()
+	}
+	c.LiveRig = kinematics.DefaultRigForModel(cur)
+	if desc == "" {
+		desc = cmd.Description()
+	}
+	c.undoStack = append(c.undoStack, editRecord{
+		kind:      editKindCombined,
+		desc:      desc,
+		hwBefore:  hwBefore,
+		hwAfter:   hwAfter,
+		selBefore: selBefore,
+		selAfter:  c.SelectedHardwareID,
+	})
+	c.redoStack = c.redoStack[:0]
+	c.Activity = append(c.Activity, ActivityEntry{
+		Time:    time.Now(),
+		Source:  "CAD",
+		Message: desc,
+	})
+	c.mu.Unlock()
+	c.refreshHardwareCoupling(cur)
+	c.ScheduleBackgroundRefresh(150 * time.Millisecond)
+	return nil
+}
+
+// UpdateHardwareItems mutates multiple hardware items in a single Undo/Redo entry.
+func (c *Controller) UpdateHardwareItems(desc string, mut func(*hardware.HardwareLayout) bool) bool {
+	return c.commitHardwareEdit(desc, mut, nil)
+}
+
 // ScheduleBackgroundRefresh debounces and executes heavy physics solvers
 // (Aero VLM, Structures, Radar RCS, Blueprint TDP, PLM) via Gongjang-core/pkg/app/async.
 func (c *Controller) ScheduleBackgroundRefresh(debounce time.Duration) {
@@ -563,8 +617,7 @@ func (c *Controller) commitHardwareEdit(desc string, mut func(*hardware.Hardware
 	}
 	selAfter := c.SelectedHardwareID
 	if nextSel != nil && *nextSel != "" {
-		c.SelectedHardwareID = *nextSel
-		c.SelectedComp = 0
+		c.setSingleSelectionLocked(0, *nextSel)
 		selAfter = *nextSel
 	}
 	c.undoStack = append(c.undoStack, editRecord{

@@ -401,6 +401,57 @@
     ]
   },
   {
+    "id": "mirror_selected_y",
+    "category": "GEOMETRY",
+    "title": "Mirror Selected Across Y (Left <-> Right)",
+    "shortcut": "M",
+    "keywords": [
+      "mirror",
+      "symmetry",
+      "flip",
+      "left",
+      "right",
+      "y"
+    ]
+  },
+  {
+    "id": "mirror_selected_x",
+    "category": "GEOMETRY",
+    "title": "Mirror Selected Across X (Fore <-> Aft)",
+    "keywords": [
+      "mirror",
+      "symmetry",
+      "flip",
+      "fore",
+      "aft",
+      "x"
+    ]
+  },
+  {
+    "id": "mirror_selected_z",
+    "category": "GEOMETRY",
+    "title": "Mirror Selected Across Z (Top <-> Bottom)",
+    "keywords": [
+      "mirror",
+      "symmetry",
+      "flip",
+      "top",
+      "bottom",
+      "z"
+    ]
+  },
+  {
+    "id": "toggle_mirror_symmetry",
+    "category": "GEOMETRY",
+    "title": "Toggle Live Mirror Symmetry",
+    "keywords": [
+      "mirror",
+      "symmetry",
+      "live",
+      "toggle"
+    ]
+  },
+  {
     "id": "tool_section",
     "category": "TOOL",
     "title": "Tool: Section Cut Plane",

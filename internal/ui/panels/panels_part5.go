@@ -10,6 +10,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/pick"
 	"math"
+	"sort"
 	"strings"
 )
 
@@ -70,17 +71,38 @@ func (p *ViewportPanel) SelectInBox(start, end f32.Point, physW, physH int) bool
 		}
 	}
 	p.renderMu.Unlock()
-	var bestComp uint32
-	bestHits := 0
-	for cid, hits := range counts {
-		if hits > bestHits || (hits == bestHits && cid < bestComp) {
-			bestHits = hits
-			bestComp = cid
+	if len(counts) > 0 {
+		type hitEntry struct {
+			cid  uint32
+			hits int
 		}
-	}
-	if bestComp != 0 {
-		p.SelectPickedComponent(bestComp)
-		return true
+		ranked := make([]hitEntry, 0, len(counts))
+		for cid, hits := range counts {
+			ranked = append(ranked, hitEntry{cid: cid, hits: hits})
+		}
+		sort.Slice(ranked, func(i, j int) bool {
+			if ranked[i].hits != ranked[j].hits {
+				return ranked[i].hits > ranked[j].hits
+			}
+			return ranked[i].cid < ranked[j].cid
+		})
+		var airframeIDs []uint32
+		var hwIDs []string
+		seenHW := make(map[string]bool)
+		for _, e := range ranked {
+			if hwID := p.ctrl.ResolveHardwareIDByCompID(e.cid); hwID != "" {
+				if !seenHW[hwID] {
+					seenHW[hwID] = true
+					hwIDs = append(hwIDs, hwID)
+				}
+			} else {
+				airframeIDs = append(airframeIDs, e.cid)
+			}
+		}
+		if len(airframeIDs) > 0 || len(hwIDs) > 0 {
+			p.ctrl.SetMultiSelection(airframeIDs, hwIDs, false, true)
+			return true
+		}
 	}
 
 	// 2. Fallback: project component and hardware centers into screen space.
@@ -101,6 +123,8 @@ func (p *ViewportPanel) SelectInBox(start, end f32.Point, physW, physH int) bool
 	if cur == nil {
 		return false
 	}
+	var airframeIDs []uint32
+	var hwIDs []string
 	for i, f := range cur.Geometry.Fuselages {
 		pt := f.OriginCAD
 		if len(f.Sections) > 0 {
@@ -108,25 +132,26 @@ func (p *ViewportPanel) SelectInBox(start, end f32.Point, physW, physH int) bool
 			pt = f.OriginCAD.Add(math3d.Vec3{X: mid.StationX, Y: 0, Z: mid.CenterZ})
 		}
 		if inBox(pt) {
-			p.ctrl.SetComponentSelection(uint32(i+1), "")
-			return true
+			airframeIDs = append(airframeIDs, uint32(i+1))
 		}
 	}
 	nFus := len(cur.Geometry.Fuselages)
 	for i, w := range cur.Geometry.Wings {
 		pt := w.OriginCAD
 		if inBox(pt) || (w.Symmetric && inBox(math3d.Vec3{X: pt.X, Y: -pt.Y, Z: pt.Z})) {
-			p.ctrl.SetComponentSelection(uint32(nFus+i+1), "")
-			return true
+			airframeIDs = append(airframeIDs, uint32(nFus+i+1))
 		}
 	}
 	if hw != nil {
 		for _, it := range hw.Items {
 			if inBox(it.PositionCAD) {
-				p.ctrl.SetComponentSelection(0, it.ID)
-				return true
+				hwIDs = append(hwIDs, it.ID)
 			}
 		}
+	}
+	if len(airframeIDs) > 0 || len(hwIDs) > 0 {
+		p.ctrl.SetMultiSelection(airframeIDs, hwIDs, false, true)
+		return true
 	}
 	return false
 }
@@ -239,8 +264,15 @@ func computeGizmoRingRotateDeg(cam camera.State, origin, axisDir math3d.Vec3, pr
 				da += 2 * math.Pi
 			}
 			// Screen Y points downward, so clockwise screen motion is positive da;
-			// align sign with camera-facing direction of the rotation axis.
-			viewVec := cam.Eye().Sub(origin)
+			// align sign with camera-facing direction of the rotation axis in both
+			// Perspective and Orthographic projections.
+			var viewVec math3d.Vec3
+			if cam.Proj == camera.Orthographic {
+				fwd, _, _ := cam.Basis()
+				viewVec = fwd.Scale(-1)
+			} else {
+				viewVec = cam.Eye().Sub(origin)
+			}
 			if axisDir.Dot(viewVec) >= 0 {
 				da = -da
 			}
@@ -301,6 +333,11 @@ func (p *ViewportPanel) beginGizmoDragAt(axis int, pos f32.Point, physW, physH i
 	p.gizmoHasOrigFus = false
 	p.gizmoHasOrigWng = false
 	p.gizmoHasOrigHW = false
+	p.gizmoMultiComps = nil
+	p.gizmoMultiHWIDs = nil
+	p.gizmoOrigFuses = nil
+	p.gizmoOrigWings = nil
+	p.gizmoOrigHWs = nil
 
 	if axis >= gizmoHitPlaneXY && axis <= gizmoHitPlaneYZ && physW >= 2 && physH >= 2 {
 		normal := gizmoPlaneNormal(axis, p.gizmoDragBasis)
@@ -310,7 +347,36 @@ func (p *ViewportPanel) beginGizmoDragAt(axis int, pos f32.Point, physW, physH i
 		}
 	}
 
-	if p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
+	multiComps, multiHWs := p.ctrl.SelectedSnapshots()
+	if len(multiComps)+len(multiHWs) > 1 {
+		p.gizmoMultiComps = multiComps
+		p.gizmoMultiHWIDs = multiHWs
+		if cur := p.ctrl.Store.Snapshot(); cur != nil {
+			nFus := len(cur.Geometry.Fuselages)
+			for _, cid := range multiComps {
+				sel := int(cid)
+				if sel >= 1 && sel <= nFus {
+					if p.gizmoOrigFuses == nil {
+						p.gizmoOrigFuses = make(map[int]model.FuselageSpec)
+					}
+					p.gizmoOrigFuses[sel-1] = cloneFuselageSpec(cur.Geometry.Fuselages[sel-1])
+				} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
+					if p.gizmoOrigWings == nil {
+						p.gizmoOrigWings = make(map[int]model.WingSpec)
+					}
+					p.gizmoOrigWings[wIdx] = cloneWingSpec(cur.Geometry.Wings[wIdx])
+				}
+			}
+		}
+		if len(multiHWs) > 0 && p.ctrl.LiveHardware != nil {
+			p.gizmoOrigHWs = make(map[string]hardware.HardwareItem, len(multiHWs))
+			for _, id := range multiHWs {
+				if it := p.ctrl.LiveHardware.Find(id); it != nil {
+					p.gizmoOrigHWs[id] = *it
+				}
+			}
+		}
+	} else if p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
 		if it := p.ctrl.LiveHardware.Find(p.gizmoHWID); it != nil {
 			p.gizmoOrigHW = *it
 			p.gizmoHasOrigHW = true
@@ -346,9 +412,10 @@ func fuselageBoundsX(f model.FuselageSpec) (float64, float64) {
 func fuselageBoundsY(f model.FuselageSpec) (float64, float64) {
 	minY, maxY := math.Inf(1), math.Inf(-1)
 	for _, s := range f.Sections {
+		baseY := f.OriginCAD.Y + s.OffsetY
 		if len(s.ContourYZ) >= 3 {
 			for _, pt := range s.ContourYZ {
-				wy := f.OriginCAD.Y + pt[0]
+				wy := baseY + pt[0]
 				if wy < minY {
 					minY = wy
 				}
@@ -357,8 +424,8 @@ func fuselageBoundsY(f model.FuselageSpec) (float64, float64) {
 				}
 			}
 		} else {
-			lo := f.OriginCAD.Y - s.Width*0.5
-			hi := f.OriginCAD.Y + s.Width*0.5
+			lo := baseY - s.Width*0.5
+			hi := baseY + s.Width*0.5
 			if lo < minY {
 				minY = lo
 			}
@@ -442,7 +509,13 @@ func applyFuselageGizmoTransformOpts(orig model.FuselageSpec, fIdx int, mode str
 			origW := math.Max(maxY-minY, 0.08)
 			newW := math.Max(0.08, origW+qVal)
 			factor := newW / origW
-			if !symmetricScale {
+			// Centerline fuselages (OriginCAD.Y == 0) default to symmetric Y-scaling
+			// so stretching width never knocks the fuselage off the aircraft centerline.
+			symY := symmetricScale
+			if math.Abs(orig.OriginCAD.Y) < 1e-4 {
+				symY = !symmetricScale
+			}
+			if !symY {
 				if axis == gizmoHitAxisY {
 					// Anchor left wall (minY); stretch only right (+Y).
 					out.OriginCAD.Y = minY + (orig.OriginCAD.Y-minY)*factor
@@ -479,15 +552,12 @@ func applyFuselageGizmoTransformOpts(orig model.FuselageSpec, fIdx int, mode str
 				}
 			}
 		}
+		compensateRotatedFuselagePivot(orig, &out)
 		return out, true
 	case "rotate":
-		switch axis {
-		case 0:
-			out.RotationDeg.X = model.NormalizeAngleDeg(orig.RotationDeg.X + qVal)
-		case 1:
-			out.RotationDeg.Y = model.NormalizeAngleDeg(orig.RotationDeg.Y + qVal)
-		case 2:
-			out.RotationDeg.Z = model.NormalizeAngleDeg(orig.RotationDeg.Z + qVal)
+		worldDirs := [3]math3d.Vec3{{X: 1}, {Y: 1}, {Z: 1}}
+		if axis >= 0 && axis <= 2 {
+			out.RotationDeg = composeRotationEulerDeg(orig.RotationDeg, worldDirs[axis], qVal)
 		}
 		return out, true
 	default: // "move"
@@ -573,13 +643,9 @@ func applyWingGizmoTransform(orig model.WingSpec, mode string, axis int, qVal fl
 		}
 		return out, true
 	case "rotate":
-		switch axis {
-		case 0:
-			out.RotationDeg.X = model.NormalizeAngleDeg(orig.RotationDeg.X + qVal)
-		case 1:
-			out.RotationDeg.Y = model.NormalizeAngleDeg(orig.RotationDeg.Y + qVal)
-		case 2:
-			out.RotationDeg.Z = model.NormalizeAngleDeg(orig.RotationDeg.Z + qVal)
+		worldDirs := [3]math3d.Vec3{{X: 1}, {Y: 1}, {Z: 1}}
+		if axis >= 0 && axis <= 2 {
+			out.RotationDeg = composeRotationEulerDeg(orig.RotationDeg, worldDirs[axis], qVal)
 		}
 		return out, true
 	default: // "move"
@@ -633,13 +699,9 @@ func applyHardwareGizmoTransform(orig hardware.HardwareItem, mode string, axis i
 		}
 		return out, true
 	case "rotate":
-		switch axis {
-		case 0:
-			out.RotationDeg.X = model.NormalizeAngleDeg(orig.RotationDeg.X + qVal)
-		case 1:
-			out.RotationDeg.Y = model.NormalizeAngleDeg(orig.RotationDeg.Y + qVal)
-		case 2:
-			out.RotationDeg.Z = model.NormalizeAngleDeg(orig.RotationDeg.Z + qVal)
+		worldDirs := [3]math3d.Vec3{{X: 1}, {Y: 1}, {Z: 1}}
+		if axis >= 0 && axis <= 2 {
+			out.RotationDeg = composeRotationEulerDeg(orig.RotationDeg, worldDirs[axis], qVal)
 		}
 		return out, true
 	default: // "move"

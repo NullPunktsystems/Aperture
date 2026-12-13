@@ -199,6 +199,7 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	c.CanopyDeg = 0
 	c.TVCPitchDeg = 0
 	c.SelectedComp = 0
+	c.clearMultiSelectionLocked()
 	c.Proposals = nil
 	c.mu.Unlock()
 
@@ -333,8 +334,7 @@ func (c *Controller) GetSelection() (uint32, string) {
 // SetSelection updates the active selection under c.mu and optionally rebuilds the 3D scene.
 func (c *Controller) SetSelection(compID uint32, hwID string, rebuild bool) {
 	c.mu.Lock()
-	c.SelectedComp = compID
-	c.SelectedHardwareID = hwID
+	c.setSingleSelectionLocked(compID, hwID)
 	c.mu.Unlock()
 	if rebuild {
 		c.RebuildScene()

@@ -157,6 +157,11 @@ type ViewportPanel struct {
 	gizmoOrigWing     model.WingSpec
 	gizmoHasOrigHW    bool
 	gizmoOrigHW       hardware.HardwareItem
+	gizmoMultiComps   []uint32
+	gizmoMultiHWIDs   []string
+	gizmoOrigFuses    map[int]model.FuselageSpec
+	gizmoOrigWings    map[int]model.WingSpec
+	gizmoOrigHWs      map[string]hardware.HardwareItem
 	wingNodeDragIdx   int // -1 when idle
 	wingNodeOrigWing  model.WingSpec
 	wingNodeWingIdx   int
@@ -169,7 +174,7 @@ type ViewportPanel struct {
 	ctxMenuPos    image.Point
 	ctxMenuOnPart bool
 	ctxMenuRect   image.Rectangle
-	ctxMenuClicks [10]widget.Clickable
+	ctxMenuClicks [14]widget.Clickable
 
 	// Floating Flyout-style over-viewport HUD controls (retained widget state)
 	hudMove         widget.Clickable
@@ -201,6 +206,8 @@ type ViewportPanel struct {
 	cyclesImgOp     paint.ImageOp
 	addMenuOpen     bool
 	addPartClicks   [12]widget.Clickable
+	mirrorMenuOpen  bool
+	mirrorClicks    [4]widget.Clickable
 	hwMenuOpen      bool
 	hwCatTab        int
 	hwCatClicks     [6]widget.Clickable
@@ -224,6 +231,17 @@ func (p *ViewportPanel) SetAddMenuOpen(open bool) {
 	if open {
 		p.hwMenuOpen = false
 		p.ctxMenuOpen = false
+		p.mirrorMenuOpen = false
+	}
+}
+
+// SetMirrorMenuOpen opens or closes the docked Mirror tool popover.
+func (p *ViewportPanel) SetMirrorMenuOpen(open bool) {
+	p.mirrorMenuOpen = open
+	if open {
+		p.addMenuOpen = false
+		p.hwMenuOpen = false
+		p.ctxMenuOpen = false
 	}
 }
 
@@ -233,6 +251,7 @@ func (p *ViewportPanel) SetHardwareMenuOpen(open bool) {
 	if open {
 		p.addMenuOpen = false
 		p.ctxMenuOpen = false
+		p.mirrorMenuOpen = false
 	} else if p.ctrl != nil {
 		p.ctrl.SetTextInputFocused(false)
 	}
@@ -247,6 +266,7 @@ func (p *ViewportPanel) SetContextMenuOpen(open bool, pos image.Point, onPart bo
 		p.ctxMenuOnPart = onPart
 		p.addMenuOpen = false
 		p.hwMenuOpen = false
+		p.mirrorMenuOpen = false
 		if p.ctrl != nil {
 			p.ctrl.SetTextInputFocused(false)
 			p.ctrl.MarkDirty(app.DirtyLayout)
@@ -441,13 +461,23 @@ func (p *ViewportPanel) SelectPickedComponent(compID uint32) {
 		return
 	}
 	if hwID := p.ctrl.ResolveHardwareIDByCompID(compID); hwID != "" {
-		p.ctrl.SelectedComp = 0
-		p.ctrl.SelectedHardwareID = hwID
+		p.ctrl.SetSelection(0, hwID, true)
 	} else {
-		p.ctrl.SelectedComp = compID
-		p.ctrl.SelectedHardwareID = ""
+		p.ctrl.SetSelection(compID, "", true)
 	}
-	p.ctrl.RebuildScene()
+}
+
+// TogglePickedComponent toggles a picked 3D component or hardware item in the
+// multi-selection set (Shift+Click behavior).
+func (p *ViewportPanel) TogglePickedComponent(compID uint32) {
+	if p.ctrl == nil || compID == 0 {
+		return
+	}
+	if hwID := p.ctrl.ResolveHardwareIDByCompID(compID); hwID != "" {
+		p.ctrl.ToggleSelection(0, hwID, true)
+	} else {
+		p.ctrl.ToggleSelection(compID, "", true)
+	}
 }
 
 // NewViewportPanel constructs a 3D CAD/CAE viewport panel backed by Vulkan 4x MSAA

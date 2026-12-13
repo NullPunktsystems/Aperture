@@ -217,6 +217,7 @@ type editKind uint8
 const (
 	editKindModel editKind = iota
 	editKindHardware
+	editKindCombined
 )
 
 type editRecord struct {
@@ -298,8 +299,10 @@ type Controller struct {
 	Proposals        []*Proposal
 	Activity         []ActivityEntry
 	DFMFindings      []DFMFinding
-	AutoApproveMCP   bool
-	SelectedComp     uint32
+	AutoApproveMCP      bool
+	SelectedComp        uint32
+	SelectedComps       map[uint32]bool
+	SelectedHardwareIDs map[string]bool
 
 	// Optional IPC-triggered UI actions applied on the next Gio frame
 	PendingTheme string // "dark" | "light" | ""
@@ -778,11 +781,7 @@ func (c *Controller) SetComponentSelection(compID uint32, hwID string) {
 	if c == nil {
 		return
 	}
-	c.mu.Lock()
-	c.SelectedComp = compID
-	c.SelectedHardwareID = hwID
-	c.mu.Unlock()
-	c.RebuildScene()
+	c.SetSelection(compID, hwID, true)
 	c.MarkDirty(DirtyLayout | DirtySceneGeom)
 }
 

@@ -82,6 +82,12 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return dockedToolButton(gtx, th, &p.hudMirror, "Mirror", p.mirrorMenuOpen, stripH, func() {
+				p.SetMirrorMenuOpen(!p.mirrorMenuOpen)
+				c.MarkDirty(app.DirtyLayout)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return dockedToolSep(gtx, th, stripH)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -197,6 +203,57 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 
 		centerX = padX
 		centerY = row1Y
+	}
+
+	// 3b. Upward-opening CAD Mirror Tool Popover above docked bottom strip
+	if p.mirrorMenuOpen {
+		items := []components.MenuItem{
+			{Label: "MIRROR SELECTED", IsHeader: true},
+			{
+				Label:    "Mirror Y (Left <-> Right)",
+				Shortcut: "M",
+				Click:    &p.mirrorClicks[0],
+				OnClick: func() {
+					c.MirrorSelected("Y")
+					p.SetMirrorMenuOpen(false)
+				},
+			},
+			{
+				Label: "Mirror X (Fore <-> Aft)",
+				Click: &p.mirrorClicks[1],
+				OnClick: func() {
+					c.MirrorSelected("X")
+					p.SetMirrorMenuOpen(false)
+				},
+			},
+			{
+				Label: "Mirror Z (Top <-> Bottom)",
+				Click: &p.mirrorClicks[2],
+				OnClick: func() {
+					c.MirrorSelected("Z")
+					p.SetMirrorMenuOpen(false)
+				},
+			},
+			{Divider: true},
+			{
+				Label: "Toggle Live Symmetry",
+				Click: &p.mirrorClicks[3],
+				OnClick: func() {
+					c.ToggleMirrorSelected()
+					p.SetMirrorMenuOpen(false)
+				},
+			},
+		}
+		popW := gtx.Dp(unit.Dp(230))
+		estH := gtx.Dp(unit.Dp(172))
+		popX := clampInt(centerX+gtx.Dp(unit.Dp(120)), 8, max(8, physW-popW-8))
+		popY := max(8, centerY-estH-gtx.Dp(unit.Dp(6)))
+		mOff := op.Offset(image.Pt(popX, popY)).Push(gtx.Ops)
+		mgtx := gtx
+		mgtx.Constraints.Min = image.Point{}
+		mgtx.Constraints.Max = image.Pt(popW, max(120, centerY-8))
+		components.MenuDropdown(mgtx, th, popW, items)
+		mOff.Pop()
 	}
 
 	// 4. Upward-opening "+ Add Part" Airframe Geometry Popover above Bottom-Center pill

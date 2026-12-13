@@ -6,11 +6,16 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"math"
+	"slices"
 )
 
-// DuplicateSelectedComponent duplicates the selected fuselage, wing, or hardware
-// item with a +0.5m X offset and single Undo support.
+// DuplicateSelectedComponent duplicates the selected fuselage(s), wing(s), and/or
+// hardware item(s) with a +0.5m X offset in a single Undo command.
 func (c *Controller) DuplicateSelectedComponent() bool {
+	compIDs, hwIDs := c.SelectedSnapshots()
+	if len(compIDs)+len(hwIDs) > 1 {
+		return c.duplicateMultiSelection(compIDs, hwIDs)
+	}
 	sel := int(c.SelectedComp)
 	if sel == 0 && c.SelectedHardwareID != "" {
 		id := c.SelectedHardwareID
@@ -67,11 +72,7 @@ func (c *Controller) DuplicateSelectedComponent() bool {
 		}
 		if err := c.CommitEditInteractive(cmd); err == nil {
 			m := c.Store.Snapshot()
-			c.mu.Lock()
-			c.SelectedHardwareID = ""
-			c.SelectedComp = uint32(len(m.Geometry.Fuselages))
-			c.mu.Unlock()
-			c.RebuildScene()
+			c.SetSelection(uint32(len(m.Geometry.Fuselages)), "", true)
 			c.LogConsole("CAD", "Duplicated %s", src.Name)
 			return true
 		}
@@ -108,72 +109,230 @@ func (c *Controller) DuplicateSelectedComponent() bool {
 	}
 	if err := c.CommitEditInteractive(cmd); err == nil {
 		m := c.Store.Snapshot()
-		c.mu.Lock()
-		c.SelectedHardwareID = ""
-		c.SelectedComp = uint32(len(m.Geometry.Fuselages) + len(m.Geometry.Wings))
-		c.mu.Unlock()
-		c.RebuildScene()
+		c.SetSelection(uint32(len(m.Geometry.Fuselages)+len(m.Geometry.Wings)), "", true)
 		c.LogConsole("CAD", "Duplicated %s", src.Name)
 		return true
 	}
 	return false
 }
 
-// ToggleMirrorSelected flips the Symmetric flag of the currently selected wing or
-// hardware item with single Undo support.
-func (c *Controller) ToggleMirrorSelected() bool {
-	sel := int(c.SelectedComp)
-	if sel == 0 && c.SelectedHardwareID != "" {
-		id := c.SelectedHardwareID
-		return c.UpdateHardwareItem(id, func(it *hardware.HardwareItem) {
-			it.Symmetric = !it.Symmetric
-		})
-	}
-	if sel <= 0 {
-		return false
-	}
-
+func (c *Controller) duplicateMultiSelection(compIDs []uint32, hwIDs []string) bool {
 	cur := c.Store.Snapshot()
-	nFus := len(cur.Geometry.Fuselages)
-	wIdx := sel - nFus - 1
-	if wIdx < 0 || wIdx >= len(cur.Geometry.Wings) {
+	if cur == nil {
 		return false
 	}
-	oldSym := cur.Geometry.Wings[wIdx].Symmetric
-	newSym := !oldSym
-	name := cur.Geometry.Wings[wIdx].Name
+	nFus := len(cur.Geometry.Fuselages)
+	nWing := len(cur.Geometry.Wings)
 
-	cmd := &model.FuncCommand{
-		CmdID: fmt.Sprintf("mirror-wing-%s-%t", cur.Geometry.Wings[wIdx].ID, newSym),
-		Desc:  "Toggle Mirror " + name,
-		Paths: []string{"geometry.wings", "ref"},
-		DoFn: func(m *model.AircraftModel) error {
-			if wIdx < len(m.Geometry.Wings) {
-				m.Geometry.Wings[wIdx].Symmetric = newSym
-			}
-			RecomputeReferenceGeom(m)
-			return nil
-		},
-		UndoFn: func(m *model.AircraftModel) error {
-			if wIdx < len(m.Geometry.Wings) {
-				m.Geometry.Wings[wIdx].Symmetric = oldSym
-			}
-			RecomputeReferenceGeom(m)
-			return nil
-		},
+	var dupFuses []model.FuselageSpec
+	var dupWings []model.WingSpec
+	for _, cid := range compIDs {
+		sel := int(cid)
+		if sel >= 1 && sel <= nFus {
+			src := cur.Geometry.Fuselages[sel-1]
+			dup := cloneFuselageSpec(src)
+			idx := nFus + len(dupFuses) + 1
+			dup.ID = fmt.Sprintf("%s-copy-%d", src.ID, idx)
+			dup.Name = src.Name + " Copy"
+			dup.OriginCAD.X += 0.5
+			dupFuses = append(dupFuses, dup)
+		} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < nWing {
+			src := cur.Geometry.Wings[wIdx]
+			dup := cloneWingSpec(src)
+			idx := nWing + len(dupWings) + 1
+			dup.ID = fmt.Sprintf("%s-copy-%d", src.ID, idx)
+			dup.Name = src.Name + " Copy"
+			dup.OriginCAD.X += 0.5
+			dupWings = append(dupWings, dup)
+		}
 	}
-	if err := c.CommitEditInteractive(cmd); err == nil {
-		c.RebuildScene()
-		c.LogConsole("CAD", "Toggled mirror on %s -> %t", name, newSym)
-		return true
+
+	var cmd model.Command
+	if len(dupFuses) > 0 || len(dupWings) > 0 {
+		addedF := len(dupFuses)
+		addedW := len(dupWings)
+		cmd = &model.FuncCommand{
+			CmdID: fmt.Sprintf("dup-multi-%d-%d", addedF, addedW),
+			Desc:  fmt.Sprintf("Duplicate %d parts", addedF+addedW+len(hwIDs)),
+			Paths: []string{"geometry.fuselages", "geometry.wings", "ref"},
+			DoFn: func(m *model.AircraftModel) error {
+				for _, f := range dupFuses {
+					m.Geometry.Fuselages = append(m.Geometry.Fuselages, cloneFuselageSpec(f))
+				}
+				for _, w := range dupWings {
+					m.Geometry.Wings = append(m.Geometry.Wings, cloneWingSpec(w))
+				}
+				RecomputeReferenceGeom(m)
+				return nil
+			},
+			UndoFn: func(m *model.AircraftModel) error {
+				if addedF > 0 && len(m.Geometry.Fuselages) >= addedF {
+					m.Geometry.Fuselages = m.Geometry.Fuselages[:len(m.Geometry.Fuselages)-addedF]
+				}
+				if addedW > 0 && len(m.Geometry.Wings) >= addedW {
+					m.Geometry.Wings = m.Geometry.Wings[:len(m.Geometry.Wings)-addedW]
+				}
+				RecomputeReferenceGeom(m)
+				return nil
+			},
+		}
 	}
-	return false
+
+	var newHWIDs []string
+	var hwMut func(*hardware.HardwareLayout) bool
+	if len(hwIDs) > 0 {
+		hwMut = func(layout *hardware.HardwareLayout) bool {
+			changed := false
+			for _, id := range hwIDs {
+				src := layout.Find(id)
+				if src == nil {
+					continue
+				}
+				dup := *src
+				dup.PositionCAD.X += 0.5
+				dup.Name = src.Name + " Copy"
+				base := src.ID + "_copy"
+				newID := base
+				for n := 2; layout.Find(newID) != nil; n++ {
+					newID = fmt.Sprintf("%s_%d", base, n)
+				}
+				dup.ID = newID
+				layout.Items = append(layout.Items, dup)
+				newHWIDs = append(newHWIDs, newID)
+				changed = true
+			}
+			return changed
+		}
+	}
+
+	if cmd == nil && hwMut == nil {
+		return false
+	}
+	desc := fmt.Sprintf("Duplicate %d parts", len(dupFuses)+len(dupWings)+len(hwIDs))
+	if err := c.CommitCombinedEditInteractive(cmd, desc, hwMut); err != nil {
+		return false
+	}
+
+	m := c.Store.Snapshot()
+	newNFus := len(m.Geometry.Fuselages)
+	newNWing := len(m.Geometry.Wings)
+	var newCompIDs []uint32
+	for i := 0; i < len(dupFuses); i++ {
+		newCompIDs = append(newCompIDs, uint32(newNFus-len(dupFuses)+i+1))
+	}
+	for i := 0; i < len(dupWings); i++ {
+		newCompIDs = append(newCompIDs, uint32(newNFus+newNWing-len(dupWings)+i+1))
+	}
+	c.SetMultiSelection(newCompIDs, newHWIDs, false, true)
+	c.LogConsole("CAD", "Duplicated %d parts", len(newCompIDs)+len(newHWIDs))
+	return true
 }
 
-// DeleteSelectedComponent removes the currently selected fuselage or wing via an
-// undoable FuncCommand (supporting Ctrl+Z), clears SelectedComp, and rebuilds the scene.
+// ToggleMirrorSelected flips the Symmetric flag of all currently selected fuselages,
+// wings, and/or hardware items in a single Undo command.
+func (c *Controller) ToggleMirrorSelected() bool {
+	compIDs, hwIDs := c.SelectedSnapshots()
+	if len(compIDs) == 0 && len(hwIDs) == 0 {
+		return false
+	}
+	cur := c.Store.Snapshot()
+	if cur == nil {
+		return false
+	}
+	nFus := len(cur.Geometry.Fuselages)
+	nWing := len(cur.Geometry.Wings)
+
+	type idxSym struct {
+		idx    int
+		oldSym bool
+	}
+	var fusTargets []idxSym
+	var wingTargets []idxSym
+	for _, cid := range compIDs {
+		sel := int(cid)
+		if sel >= 1 && sel <= nFus {
+			fIdx := sel - 1
+			fusTargets = append(fusTargets, idxSym{idx: fIdx, oldSym: cur.Geometry.Fuselages[fIdx].Symmetric})
+		} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < nWing {
+			wingTargets = append(wingTargets, idxSym{idx: wIdx, oldSym: cur.Geometry.Wings[wIdx].Symmetric})
+		}
+	}
+
+	var cmd model.Command
+	if len(fusTargets) > 0 || len(wingTargets) > 0 {
+		cmd = &model.FuncCommand{
+			CmdID: fmt.Sprintf("mirror-toggle-%d-%d", len(fusTargets), len(wingTargets)),
+			Desc:  fmt.Sprintf("Toggle Mirror (%d part(s))", len(fusTargets)+len(wingTargets)+len(hwIDs)),
+			Paths: []string{"geometry.fuselages", "geometry.wings", "ref"},
+			DoFn: func(m *model.AircraftModel) error {
+				for _, ft := range fusTargets {
+					if ft.idx < len(m.Geometry.Fuselages) {
+						m.Geometry.Fuselages[ft.idx].Symmetric = !ft.oldSym
+					}
+				}
+				for _, wt := range wingTargets {
+					if wt.idx < len(m.Geometry.Wings) {
+						m.Geometry.Wings[wt.idx].Symmetric = !wt.oldSym
+					}
+				}
+				RecomputeReferenceGeom(m)
+				return nil
+			},
+			UndoFn: func(m *model.AircraftModel) error {
+				for _, ft := range fusTargets {
+					if ft.idx < len(m.Geometry.Fuselages) {
+						m.Geometry.Fuselages[ft.idx].Symmetric = ft.oldSym
+					}
+				}
+				for _, wt := range wingTargets {
+					if wt.idx < len(m.Geometry.Wings) {
+						m.Geometry.Wings[wt.idx].Symmetric = wt.oldSym
+					}
+				}
+				RecomputeReferenceGeom(m)
+				return nil
+			},
+		}
+	}
+
+	var hwMut func(*hardware.HardwareLayout) bool
+	if len(hwIDs) > 0 {
+		hwMut = func(layout *hardware.HardwareLayout) bool {
+			changed := false
+			for _, id := range hwIDs {
+				if it := layout.Find(id); it != nil {
+					it.Symmetric = !it.Symmetric
+					changed = true
+				}
+			}
+			return changed
+		}
+	}
+
+	if cmd == nil && hwMut == nil {
+		return false
+	}
+	desc := fmt.Sprintf("Toggle Live Symmetry (%d part(s))", len(fusTargets)+len(wingTargets)+len(hwIDs))
+	if err := c.CommitCombinedEditInteractive(cmd, desc, hwMut); err != nil {
+		return false
+	}
+	c.RebuildScene()
+	c.LogConsole("CAD", "%s", desc)
+	return true
+}
+
+// DeleteSelectedComponent removes all currently selected fuselages, wings, and/or
+// hardware items in a single undoable command (supporting Ctrl+Z), clears selection,
+// and rebuilds the scene.
 func (c *Controller) DeleteSelectedComponent() bool {
-	sel := int(c.SelectedComp)
+	compIDs, hwIDs := c.SelectedSnapshots()
+	if len(compIDs) == 0 && len(hwIDs) == 0 {
+		return false
+	}
+	if len(compIDs)+len(hwIDs) > 1 || (len(compIDs) == 0 && len(hwIDs) > 0) {
+		return c.deleteMultiSelection(compIDs, hwIDs)
+	}
+	sel := int(compIDs[0])
 	if sel <= 0 {
 		return false
 	}
@@ -257,6 +416,136 @@ func (c *Controller) DeleteSelectedComponent() bool {
 		return true
 	}
 	return false
+}
+
+func (c *Controller) deleteMultiSelection(compIDs []uint32, hwIDs []string) bool {
+	cur := c.Store.Snapshot()
+	if cur == nil {
+		return false
+	}
+	nFus := len(cur.Geometry.Fuselages)
+	nWing := len(cur.Geometry.Wings)
+
+	type indexedFus struct {
+		idx  int
+		spec model.FuselageSpec
+	}
+	type indexedWing struct {
+		idx  int
+		spec model.WingSpec
+	}
+	var fusIndices []int
+	var wingIndices []int
+	for _, cid := range compIDs {
+		sel := int(cid)
+		if sel >= 1 && sel <= nFus {
+			fusIndices = append(fusIndices, sel-1)
+		} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < nWing {
+			wingIndices = append(wingIndices, wIdx)
+		}
+	}
+	slices.Sort(fusIndices)
+	slices.Sort(wingIndices)
+
+	removedFuses := make([]indexedFus, 0, len(fusIndices))
+	for _, fIdx := range fusIndices {
+		removedFuses = append(removedFuses, indexedFus{idx: fIdx, spec: cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])})
+	}
+	removedWings := make([]indexedWing, 0, len(wingIndices))
+	for _, wIdx := range wingIndices {
+		removedWings = append(removedWings, indexedWing{idx: wIdx, spec: cloneWingSpec(cur.Geometry.Wings[wIdx])})
+	}
+
+	var cmd model.Command
+	if len(removedFuses) > 0 || len(removedWings) > 0 {
+		cmd = &model.FuncCommand{
+			CmdID: fmt.Sprintf("del-multi-%d-%d", len(removedFuses), len(removedWings)),
+			Desc:  fmt.Sprintf("Delete %d parts", len(removedFuses)+len(removedWings)+len(hwIDs)),
+			Paths: []string{"geometry.fuselages", "geometry.wings", "ref"},
+			DoFn: func(m *model.AircraftModel) error {
+				// Delete in reverse index order so earlier indices stay valid.
+				for i := len(removedFuses) - 1; i >= 0; i-- {
+					idx := removedFuses[i].idx
+					if idx >= 0 && idx < len(m.Geometry.Fuselages) {
+						m.Geometry.Fuselages = append(m.Geometry.Fuselages[:idx], m.Geometry.Fuselages[idx+1:]...)
+					}
+				}
+				for i := len(removedWings) - 1; i >= 0; i-- {
+					idx := removedWings[i].idx
+					if idx >= 0 && idx < len(m.Geometry.Wings) {
+						m.Geometry.Wings = append(m.Geometry.Wings[:idx], m.Geometry.Wings[idx+1:]...)
+					}
+				}
+				RecomputeReferenceGeom(m)
+				return nil
+			},
+			UndoFn: func(m *model.AircraftModel) error {
+				// Restore in ascending index order to recover original positions.
+				for _, rf := range removedFuses {
+					idx := rf.idx
+					if idx < 0 {
+						idx = 0
+					}
+					if idx > len(m.Geometry.Fuselages) {
+						idx = len(m.Geometry.Fuselages)
+					}
+					m.Geometry.Fuselages = append(m.Geometry.Fuselages, model.FuselageSpec{})
+					copy(m.Geometry.Fuselages[idx+1:], m.Geometry.Fuselages[idx:])
+					m.Geometry.Fuselages[idx] = cloneFuselageSpec(rf.spec)
+				}
+				for _, rw := range removedWings {
+					idx := rw.idx
+					if idx < 0 {
+						idx = 0
+					}
+					if idx > len(m.Geometry.Wings) {
+						idx = len(m.Geometry.Wings)
+					}
+					m.Geometry.Wings = append(m.Geometry.Wings, model.WingSpec{})
+					copy(m.Geometry.Wings[idx+1:], m.Geometry.Wings[idx:])
+					m.Geometry.Wings[idx] = cloneWingSpec(rw.spec)
+				}
+				RecomputeReferenceGeom(m)
+				return nil
+			},
+		}
+	}
+
+	var hwMut func(*hardware.HardwareLayout) bool
+	if len(hwIDs) > 0 {
+		removeSet := make(map[string]bool, len(hwIDs))
+		for _, id := range hwIDs {
+			removeSet[id] = true
+		}
+		hwMut = func(layout *hardware.HardwareLayout) bool {
+			kept := make([]hardware.HardwareItem, 0, len(layout.Items))
+			removedAny := false
+			for _, it := range layout.Items {
+				if removeSet[it.ID] {
+					removedAny = true
+					continue
+				}
+				kept = append(kept, it)
+			}
+			if !removedAny {
+				return false
+			}
+			layout.Items = kept
+			return true
+		}
+	}
+
+	if cmd == nil && hwMut == nil {
+		return false
+	}
+	desc := fmt.Sprintf("Delete %d parts", len(removedFuses)+len(removedWings)+len(hwIDs))
+	if err := c.CommitCombinedEditInteractive(cmd, desc, hwMut); err != nil {
+		return false
+	}
+	c.SetActiveGizmoAxis(-1)
+	c.SetSelection(0, "", true)
+	c.LogConsole("CAD", "Deleted %d parts", len(removedFuses)+len(removedWings)+len(hwIDs))
+	return true
 }
 
 func defaultDemoAircraft() *model.AircraftModel {

@@ -12,6 +12,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
@@ -23,6 +24,16 @@ import (
 func (p *ViewportPanel) selectedGizmoOrigin() (math3d.Vec3, bool) {
 	if p == nil || p.ctrl == nil {
 		return math3d.Vec3{}, false
+	}
+	if p.ctrl.HasMultiSelection() {
+		cur, hw := p.ctrl.ModelAndHardwareSnapshot()
+		var meshBuf *scene.MeshBuffer
+		if sc := p.ctrl.Scene(); sc != nil {
+			meshBuf = sc.Primary
+		}
+		if cen, ok := p.ctrl.SelectionCentroid(cur, hw, meshBuf); ok {
+			return cen, true
+		}
 	}
 	if p.ctrl.SelectedHardwareID != "" && p.ctrl.LiveHardware != nil {
 		if it := p.ctrl.LiveHardware.Find(p.ctrl.SelectedHardwareID); it != nil {
@@ -62,7 +73,7 @@ func (p *ViewportPanel) resolveActiveGizmoGeometry(cam camera.State, physW, phys
 	if !p.ctrl.GizmoOverlayVisible() {
 		return activeGizmoGeometry{}
 	}
-	hasSel := p.ctrl.SelectedComp > 0 || p.ctrl.SelectedHardwareID != ""
+	hasSel := p.ctrl.SelectionCount() > 0
 	if !hasSel {
 		return activeGizmoGeometry{}
 	}
@@ -94,12 +105,15 @@ func (p *ViewportPanel) resolveActiveGizmoGeometry(cam camera.State, physW, phys
 		return activeGizmoGeometry{}
 	}
 
+	mode := p.activeGizmoMode()
 	basis := [3]math3d.Vec3{
 		{X: 1},
 		{Y: 1},
 		{Z: 1},
 	}
-	if p.ctrl.Viewport.LocalFrame {
+	// Scale handles on a single part ALWAYS align to the part's local axes so
+	// Red +-X stretches length, Green +-Y width, and Blue +-Z height even when rotated.
+	if (p.ctrl.Viewport.LocalFrame || mode == "scale") && !p.ctrl.HasMultiSelection() {
 		rot := p.selectedRotationDeg()
 		if rot.X != 0 || rot.Y != 0 || rot.Z != 0 {
 			for i := 0; i < 3; i++ {
@@ -107,8 +121,6 @@ func (p *ViewportPanel) resolveActiveGizmoGeometry(cam camera.State, physW, phys
 			}
 		}
 	}
-
-	mode := p.activeGizmoMode()
 	g := activeGizmoGeometry{
 		valid:    true,
 		origin:   origin,

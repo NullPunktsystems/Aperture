@@ -360,15 +360,15 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 			s.ctrl.LogConsole("EDIT", "Redo applied")
 		}
 	case "delete_selected":
-		if s.ctrl.SelectedHardwareID != "" {
-			id := s.ctrl.SelectedHardwareID
-			if s.ctrl.RemoveHardware(id) {
-				s.ctrl.SelectedHardwareID = ""
-				s.ctrl.LogConsole("EDIT", "Deleted hardware %s", id)
-			}
-		} else if s.ctrl.SelectedComp > 0 {
-			s.ctrl.DeleteSelectedComponent()
-		}
+		s.ctrl.DeleteSelectedComponent()
+	case "mirror_selected_y":
+		s.ctrl.MirrorSelected("Y")
+	case "mirror_selected_x":
+		s.ctrl.MirrorSelected("X")
+	case "mirror_selected_z":
+		s.ctrl.MirrorSelected("Z")
+	case "toggle_mirror_symmetry":
+		s.ctrl.ToggleMirrorSelected()
 	case "auto_repair_dfm":
 		if err := s.ctrl.AutoRepairDFM(); err != nil {
 			s.ctrl.LogConsole("DFM", "Auto-Repair error: %v", err)
@@ -776,7 +776,11 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				}
 			case "M":
 				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
-					s.dispatchCommand("tool_measure")
+					if s.ctrl.SelectionCount() > 0 {
+						s.dispatchCommand("mirror_selected_y")
+					} else {
+						s.dispatchCommand("tool_measure")
+					}
 				}
 			case key.NameUpArrow:
 				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {

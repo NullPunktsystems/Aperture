@@ -264,14 +264,13 @@ func (p *ViewportPanel) layoutContextMenu(gtx layout.Context, th *theme.Theme, p
 		}
 		entries = append(entries,
 			menuEntry{label: "Duplicate", onClick: func() { c.DuplicateSelectedComponent() }},
-			menuEntry{label: "Toggle Mirror", onClick: func() { c.ToggleMirrorSelected() }},
+			menuEntry{label: "Mirror Y (L<->R)", onClick: func() { c.MirrorSelected("Y") }},
+			menuEntry{label: "Mirror X (Fore<->Aft)", onClick: func() { c.MirrorSelected("X") }},
+			menuEntry{label: "Mirror Z (Top<->Btm)", onClick: func() { c.MirrorSelected("Z") }},
+			menuEntry{label: "Toggle Live Symmetry", onClick: func() { c.ToggleMirrorSelected() }},
 			menuEntry{label: focusLabel, onClick: focusFn},
 			menuEntry{label: "Delete (Del)", danger: true, onClick: func() {
-				if c.SelectedHardwareID != "" {
-					c.RemoveHardware(c.SelectedHardwareID)
-				} else {
-					c.DeleteSelectedComponent()
-				}
+				c.DeleteSelectedComponent()
 			}},
 		)
 	} else {
