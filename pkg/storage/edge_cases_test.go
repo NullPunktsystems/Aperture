@@ -196,7 +196,7 @@ func TestStoragePathTraversalAndSymlinks(t *testing.T) {
 func TestVaultCorruptTruncatedAndWrongPassword(t *testing.T) {
 	// Fast iteration count for unit test speed; exercises real AEAD/header/KDF paths.
 	const testIter = uint32(1000)
-	password := "correct-passphrase-2026"
+	password := "correct-passphrase-2026" // gitleaks:allow
 	payload := []byte(`{"schema":"aperture.bundle.v1","secret":"alpha"}`)
 
 	blob, err := sealVaultWithIterations(payload, password, testIter, testIter)

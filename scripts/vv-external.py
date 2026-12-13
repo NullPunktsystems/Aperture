@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+"""Fail-closed external ground-truth V&V harness for Aperture.
+
+Suites:
+  A: FreeCAD 1.1.4 / OpenCASCADE BRepCheck_Analyzer + per-solid BOP check +
+     0 free edges + independent parametric/analytical volume/area parity
+     (ZERO mesh self-comparison!) across fighter, airliner, and internal-bay assemblies.
+  B: MIL-DTL-31000B TDP ZIP integrity (100% SVG XML, DXF structure, PDF 1.4,
+     and 00_MANIFEST/SHA256SUMS.txt byte-for-byte hash verification).
+  C: Multi-format CAD/Aero interop (binary STL + FreeCAD Mesh.read, OBJ,
+     glTF JSON, VSP3 XML, AVL, JSBSim XML).
+  D: Full-stack aperture-cli aerospace solvers & Eval Mode license gate proof.
+  E: External Aerodynamics Physics Validation (MIT AVL 3.40b + ONERA M6 AGARD
+     AR-138 + Exact Supersonic Rankine-Hugoniot & Prandtl-Meyer).
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+from typing import Any, List, Tuple
+
+
+def find_oracle(name: str, nix_glob: str) -> str:
+    found = shutil.which(name)
+    if found:
+        return found
+    matches = sorted(glob.glob(nix_glob), reverse=True)
+    for m in matches:
+        if os.path.isfile(m) and os.access(m, os.X_OK):
+            return m
+    print(f"FAIL: missing required external oracle: {name} (searched PATH and {nix_glob})", file=sys.stderr)
+    sys.exit(1)
+
+
+def find_go_cmd() -> List[str]:
+    if shutil.which("go"):
+        return ["go"]
+    if shutil.which("nix"):
+        return ["nix", "develop", "--command", "go"]
+    print("FAIL: missing go toolchain", file=sys.stderr)
+    sys.exit(1)
+
+
+def run_cmd(cmd: List[str], timeout: int = 180, cwd: str | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        cmd,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def parse_json_output(raw: str, label: str) -> Any:
+    text = raw.strip()
+    if not text:
+        raise RuntimeError(f"{label}: empty JSON output")
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        idx = text.find("{")
+        if idx >= 0:
+            return json.loads(text[idx:])
+        raise
+
+
+def assert_all_finite(obj: Any, path: str = "$") -> None:
+    if isinstance(obj, float):
+        if math.isnan(obj) or math.isinf(obj):
+            raise RuntimeError(f"non-finite float at {path}: {obj}")
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            assert_all_finite(v, f"{path}.{k}")
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            assert_all_finite(v, f"{path}[{i}]")
+
+
+def run_freecad_script(freecadcmd: str, script_body: str, timeout: int = 180) -> dict:
+    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as tf:
+        tf.write(script_body)
+        script_path = tf.name
+    try:
+        cp = run_cmd([freecadcmd, script_path], timeout=timeout)
+        combined = cp.stdout + "\n" + cp.stderr
+        for line in combined.splitlines():
+            if line.startswith("VV_JSON:"):
+                return json.loads(line[len("VV_JSON:"):])
+        raise RuntimeError(
+            f"freecadcmd exited {cp.returncode} without VV_JSON marker\n"
+            f"STDOUT:\n{cp.stdout[-1200:]}\nSTDERR:\n{cp.stderr[-1200:]}"
+        )
+    finally:
+        if os.path.exists(script_path):
+            os.unlink(script_path)
+
+
+def suite_a_step_opencascade(
+    root: str, cli: str, freecadcmd: str, tmpdir: str, full: bool
+) -> List[Tuple[str, bool, str]]:
+    results: List[Tuple[str, bool, str]] = []
+    go_cmd = find_go_cmd()
+    # Test fighter/stealth OML, swept airliner OML, AND multi-bay internal structure assembly.
+    cases = [
+        ("f16", False),
+        ("b747", False),
+        ("arrow-x1", False),
+        ("f16", True),  # multi-bay internal structural frame assembly
+    ]
+    if full:
+        cases.extend([("5thgen", False), ("c172", False)])
+
+    for ref, internal in cases:
+        tag = f"{ref}+internal" if internal else ref
+        label = f"SuiteA:STEP:{tag}"
+        try:
+            step_path = os.path.join(tmpdir, f"{tag}.step")
+            probe_args = go_cmd + [
+                "run", "./scripts/vv_probe", "cad-analytical",
+                "-ref", ref, "-step-out", step_path,
+            ]
+            if internal:
+                probe_args.append("-internal")
+            pr_cp = run_cmd(probe_args, cwd=root)
+            if pr_cp.returncode != 0:
+                raise RuntimeError(f"vv_probe cad-analytical failed: {pr_cp.stderr.strip()}")
+            ana = parse_json_output(pr_cp.stdout, f"cad-analytical:{tag}")
+            assert_all_finite(ana, f"cad-analytical:{tag}")
+
+            with open(step_path, "rb") as f:
+                raw_step = f.read()
+            if len(raw_step) < 500:
+                raise RuntimeError(f"STEP file too small ({len(raw_step)} bytes)")
+            if any(b >= 128 for b in raw_step):
+                raise RuntimeError("STEP file contains non-ASCII bytes (must be pure 7-bit ASCII)")
+
+            fc_script = f"""
+import json, Part
+
+sh = Part.read({step_path!r})
+edge_counts = {{}}
+for face in sh.Faces:
+    for e in face.Edges:
+        h = e.hashCode(10000000)
+        edge_counts[h] = edge_counts.get(h, 0) + 1
+free_edges = sum(1 for c in edge_counts.values() if c == 1)
+
+out = {{
+    "is_null": bool(sh.isNull()),
+    "is_valid": bool(sh.isValid()),
+    "num_solids": len(sh.Solids),
+    "num_shells": len(sh.Shells),
+    "num_faces": len(sh.Faces),
+    "free_edges": int(free_edges),
+    "total_vol_m3": float(sh.Volume) / 1e9,
+    "total_area_m2": float(sh.Area) / 1e6,
+    "check_basic_err": "",
+    "bop_errors": [],
+    "bbox_mm": [
+        float(sh.BoundBox.XLength),
+        float(sh.BoundBox.YLength),
+        float(sh.BoundBox.ZLength),
+    ],
+}}
+try:
+    sh.check(False)
+except Exception as exc:
+    out["check_basic_err"] = str(exc)
+
+for idx, sol in enumerate(sh.Solids):
+    if not sol.isValid():
+        out["bop_errors"].append(f"solid[{{idx}}] isValid=False")
+    try:
+        sol.check(True)
+    except Exception as exc:
+        out["bop_errors"].append(f"solid[{{idx}}] check(True): {{exc}}")
+
+print("VV_JSON:" + json.dumps(out))
+"""
+            fc = run_freecad_script(freecadcmd, fc_script)
+            if fc["is_null"] or not fc["is_valid"] or fc["check_basic_err"]:
+                raise RuntimeError(f"OpenCASCADE basic check failed: {fc}")
+            if fc["num_solids"] < 1 or fc["total_vol_m3"] <= 0:
+                raise RuntimeError(f"expected >=1 positive-volume solid: {fc}")
+            if fc["num_shells"] != fc["num_solids"] or fc["free_edges"] != 0:
+                raise RuntimeError(f"open shell / free edges detected: shells={fc['num_shells']} solids={fc['num_solids']} free_edges={fc['free_edges']}")
+            if fc["bop_errors"]:
+                raise RuntimeError(f"BOP errors ({len(fc['bop_errors'])}): {fc['bop_errors'][:2]}")
+
+            ana_vol = float(ana["analytical_total_vol_m3"])
+            vol_delta_pct = abs(fc["total_vol_m3"] - ana_vol) / max(ana_vol, 1e-9) * 100.0
+            # Internal-structure mode adds bay prisms on top of OML analytical volume, so only check OML parity when !internal.
+            if not internal and vol_delta_pct > 5.0:
+                raise RuntimeError(
+                    f"OCCT vol={fc['total_vol_m3']:.4f} m3 vs independent analytical={ana_vol:.4f} m3 (delta={vol_delta_pct:.2f}% > 5%)"
+                )
+            bx, by, bz = fc["bbox_mm"]
+            if bx < 1000.0 or by < 1000.0 or bz < 300.0:
+                raise RuntimeError(f"unexpected small BBox mm: ({bx:.1f}, {by:.1f}, {bz:.1f})")
+
+            # Verify Evaluation Mode STEP watermark is pure 7-bit ASCII.
+            if not internal and ref == "f16":
+                eval_step = os.path.join(tmpdir, "f16_eval.step")
+                eval_cp = run_cmd([
+                    cli, "--license", "/nonexistent/vv-eval-check.nplic",
+                    "export", "-ref", ref, "-format", "step_ap242", "-out", eval_step,
+                ])
+                if eval_cp.returncode != 0:
+                    raise RuntimeError(f"eval-mode STEP export failed: {eval_cp.stderr.strip()}")
+                with open(eval_step, "rb") as f:
+                    eval_raw = f.read()
+                if any(b >= 128 for b in eval_raw) or b"EVALUATION" not in eval_raw:
+                    raise RuntimeError("eval-mode STEP watermark invalid or non-ASCII")
+
+            results.append((
+                label, True,
+                f"solids={fc['num_solids']} free_edges=0 bop_err=0 "
+                f"occt_vol={fc['total_vol_m3']:.3f}m3 vs ana={ana_vol:.3f}m3 (delta={vol_delta_pct:.2f}%)",
+            ))
+        except Exception as exc:
+            results.append((label, False, str(exc)))
+    return results
+
+
+def suite_b_tdp_integrity(cli: str, tmpdir: str, full: bool) -> List[Tuple[str, bool, str]]:
+    results: List[Tuple[str, bool, str]] = []
+    refs = ["5thgen", "f16", "b747"] if full else ["f16"]
+
+    for ref in refs:
+        label = f"SuiteB:TDP:{ref}"
+        try:
+            zip_path = os.path.join(tmpdir, f"{ref}_tdp.zip")
+            cp = run_cmd([cli, "tdp", "-ref", ref, "-out", zip_path])
+            if cp.returncode != 0:
+                raise RuntimeError(f"tdp export failed ({cp.returncode}): {cp.stderr.strip()}")
+
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                names = zf.namelist()
+                manifest_name = next((n for n in names if n.endswith("SHA256SUMS.txt")), None)
+                if not manifest_name:
+                    raise RuntimeError("missing 00_MANIFEST/SHA256SUMS.txt in TDP zip")
+
+                verified_hashes = 0
+                for line in zf.read(manifest_name).decode("utf-8").splitlines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    parts = line.split(None, 1)
+                    if len(parts) != 2:
+                        raise RuntimeError(f"malformed SHA256SUMS line: {line}")
+                    want_hex, rel = parts[0].strip(), parts[1].strip().lstrip("*")
+                    if rel not in names:
+                        raise RuntimeError(f"SHA256SUMS references missing entry: {rel}")
+                    got_hex = hashlib.sha256(zf.read(rel)).hexdigest()
+                    if got_hex != want_hex:
+                        raise RuntimeError(f"SHA-256 mismatch for {rel}: got {got_hex}, want {want_hex}")
+                    verified_hashes += 1
+                if verified_hashes == 0:
+                    raise RuntimeError("SHA256SUMS.txt contained 0 hashes")
+
+                svg_count = dxf_count = pdf_count = 0
+                for n in names:
+                    low = n.lower()
+                    data = zf.read(n)
+                    if low.endswith(".svg"):
+                        ET.fromstring(data)
+                        svg_count += 1
+                    elif low.endswith(".dxf"):
+                        txt = data.decode("utf-8", errors="strict")
+                        if len(txt.splitlines()) % 2 != 0:
+                            raise RuntimeError(f"DXF {n} has odd line count")
+                        if "SECTION" not in txt or "ENTITIES" not in txt or "EOF" not in txt:
+                            raise RuntimeError(f"DXF {n} missing SECTION/ENTITIES/EOF")
+                        if re.search(r"\b(NaN|Inf|-Inf|\+Inf)\b", txt):
+                            raise RuntimeError(f"DXF {n} contains NaN/Inf")
+                        dxf_count += 1
+                    elif low.endswith(".pdf"):
+                        if not data.startswith(b"%PDF-") or b"%%EOF" not in data[-1024:]:
+                            raise RuntimeError(f"PDF {n} missing %PDF- header or %%EOF trailer")
+                        pdf_count += 1
+
+                if svg_count < 1 or dxf_count < 1 or pdf_count < 1:
+                    raise RuntimeError(f"incomplete TDP artifacts: svg={svg_count} dxf={dxf_count} pdf={pdf_count}")
+
+            results.append((label, True, f"sha256={verified_hashes} svg={svg_count} dxf={dxf_count} pdf={pdf_count}"))
+        except Exception as exc:
+            results.append((label, False, str(exc)))
+    return results
+
+
+def suite_c_interop(cli: str, freecadcmd: str, tmpdir: str) -> List[Tuple[str, bool, str]]:
+    results: List[Tuple[str, bool, str]] = []
+    try:
+        stl_path = os.path.join(tmpdir, "f16.stl")
+        cp = run_cmd([cli, "export", "-ref", "f16", "-format", "stl", "-out", stl_path])
+        if cp.returncode != 0:
+            raise RuntimeError(f"stl export failed: {cp.stderr.strip()}")
+        with open(stl_path, "rb") as f:
+            raw = f.read()
+        tri_count = struct.unpack("<I", raw[80:84])[0]
+        if tri_count <= 0 or len(raw) != 84 + 50 * tri_count:
+            raise RuntimeError(f"STL size mismatch: len={len(raw)}, tris={tri_count}")
+        fc_mesh = run_freecad_script(freecadcmd, f"""
+import json, Mesh
+m = Mesh.read({stl_path!r})
+print("VV_JSON:" + json.dumps({{"facets": int(m.CountFacets), "points": int(m.CountPoints)}}))
+""")
+        if fc_mesh["facets"] != tri_count:
+            raise RuntimeError(f"FreeCAD Mesh.read facets={fc_mesh['facets']} != binary STL tris={tri_count}")
+        results.append(("SuiteC:STL+FreeCAD", True, f"tris={tri_count} points={fc_mesh['points']}"))
+    except Exception as exc:
+        results.append(("SuiteC:STL+FreeCAD", False, str(exc)))
+
+    for fmt, fname in [("obj", "f16.obj"), ("gltf", "f16.gltf"), ("vsp3", "f16.vsp3"), ("avl", "f16.avl"), ("jsbsim", "f16.xml")]:
+        label = f"SuiteC:{fmt.upper()}"
+        try:
+            out_path = os.path.join(tmpdir, fname)
+            cp = run_cmd([cli, "export", "-ref", "f16", "-format", fmt, "-out", out_path])
+            if cp.returncode != 0:
+                raise RuntimeError(f"export {fmt} failed: {cp.stderr.strip()}")
+            with open(out_path, "rb") as f:
+                raw = f.read()
+            txt = raw.decode("utf-8", errors="strict")
+            if len(raw) < 32 or re.search(r"\b(NaN|Inf|-Inf|\+Inf)\b", txt):
+                raise RuntimeError(f"{fmt} output invalid or non-finite")
+            if fmt == "obj" and ("\nv " not in ("\n" + txt) or "\nf " not in ("\n" + txt)):
+                raise RuntimeError("OBJ missing v/f records")
+            elif fmt == "gltf":
+                doc = json.loads(txt)
+                if "asset" not in doc or "meshes" not in doc:
+                    raise RuntimeError("glTF missing asset/meshes")
+            elif fmt in ("vsp3", "jsbsim"):
+                ET.fromstring(raw)
+            elif fmt == "avl" and ("SURFACE" not in txt or "SECTION" not in txt):
+                raise RuntimeError("AVL missing SURFACE/SECTION")
+            results.append((label, True, f"bytes={len(raw)}"))
+        except Exception as exc:
+            results.append((label, False, str(exc)))
+    return results
+
+
+def suite_d_solvers_and_license(cli: str) -> List[Tuple[str, bool, str]]:
+    results: List[Tuple[str, bool, str]] = []
+    checks = [
+        ("info", [cli, "info", "-ref", "f16"]),
+        ("validate", [cli, "validate", "-ref", "f16"]),
+        ("aero", [cli, "aero", "-ref", "f16", "-mach", "0.8", "-alpha", "3.0"]),
+        ("trim", [cli, "trim", "-ref", "c172", "-alt", "1500", "-eas", "55"]),
+        ("mission", [cli, "mission", "-ref", "c172"]),
+        ("radar", [cli, "radar", "-ref", "5thgen", "-band", "X"]),
+        ("lidar", [cli, "lidar", "-ref", "5thgen"]),
+        ("blueprint", [cli, "blueprint", "-ref", "f16"]),
+        ("check-clash", [cli, "check-clash", "-ref", "f16"]),
+        ("bom", [cli, "bom", "-ref", "f16", "-format", "json"]),
+        ("materials", [cli, "materials", "stats"]),
+        ("controller", [cli, "controller", "-ref", "5thgen", "-scenario", "step_pitch"]),
+        ("vv", [cli, "vv"]),
+    ]
+    for name, cmd in checks:
+        label = f"SuiteD:{name}"
+        try:
+            cp = run_cmd(cmd)
+            if cp.returncode != 0:
+                raise RuntimeError(f"exit {cp.returncode}: {cp.stderr.strip()[:240]}")
+            if name != "vv":
+                data = parse_json_output(cp.stdout, name)
+                assert_all_finite(data, name)
+                if name == "validate" and not data.get("valid"):
+                    raise RuntimeError("validate valid=false")
+                if name == "check-clash" and data.get("item_count", 0) < 1:
+                    raise RuntimeError(f"check-clash item_count={data.get('item_count')}")
+                if name == "bom" and len(str(data.get("sha256", ""))) != 64:
+                    raise RuntimeError("bom missing 64-hex sha256")
+                if name == "controller" and not data.get("pass"):
+                    raise RuntimeError("controller bench pass=false")
+                if name == "materials" and data.get("total_materials", 0) < 100:
+                    raise RuntimeError(f"materials total_materials={data.get('total_materials')}")
+            results.append((label, True, "ok"))
+        except Exception as exc:
+            results.append((label, False, str(exc)))
+
+    try:
+        cp = run_cmd([cli, "--license", "/nonexistent/vv-eval-check.nplic", "license", "status"])
+        if cp.returncode != 0:
+            raise RuntimeError(f"license status exit {cp.returncode}: {cp.stderr.strip()}")
+        st = parse_json_output(cp.stdout, "license_status")
+        if st.get("valid") is not False or st.get("unlocked") is not False:
+            raise RuntimeError(f"expected Eval Mode (valid=false, unlocked=false), got {st}")
+        results.append(("SuiteD:license-eval-gate", True, f"code={st.get('code')}"))
+    except Exception as exc:
+        results.append(("SuiteD:license-eval-gate", False, str(exc)))
+    return results
+
+
+def suite_e_aero_external(root: str) -> List[Tuple[str, bool, str]]:
+    script = os.path.join(root, "scripts", "vv-aero-external.py")
+    cp = run_cmd([sys.executable, script], timeout=240, cwd=root)
+    if cp.stdout:
+        print(cp.stdout, end="")
+    if cp.stderr:
+        print(cp.stderr, end="", file=sys.stderr)
+    ok = cp.returncode == 0
+    return [("SuiteE:AeroExternal(AVL+M6+RH)", ok, "pass" if ok else f"exit={cp.returncode}")]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Aperture fail-closed external V&V harness")
+    ap.add_argument("--cli", required=True, help="Path to built aperture-cli binary")
+    ap.add_argument("--full", action="store_true", help="Run full 5-aircraft + 3-TDP external suite")
+    ap.add_argument("--fast", action="store_true", help="Run fast pre-commit subset (default)")
+    args = ap.parse_args()
+
+    full = bool(args.full)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    cli = os.path.abspath(args.cli)
+    if not os.path.isfile(cli) or not os.access(cli, os.X_OK):
+        print(f"FAIL: aperture-cli binary not executable: {cli}", file=sys.stderr)
+        return 1
+
+    freecadcmd = find_oracle("freecadcmd", "/nix/store/*freecad*/bin/freecadcmd")
+    t0 = time.monotonic()
+    all_results: List[Tuple[str, bool, str]] = []
+
+    with tempfile.TemporaryDirectory(prefix="aperture-vv-") as tmpdir:
+        all_results.extend(suite_a_step_opencascade(root, cli, freecadcmd, tmpdir, full))
+        all_results.extend(suite_b_tdp_integrity(cli, tmpdir, full))
+        all_results.extend(suite_c_interop(cli, freecadcmd, tmpdir))
+        all_results.extend(suite_d_solvers_and_license(cli))
+        all_results.extend(suite_e_aero_external(root))
+
+    elapsed = time.monotonic() - t0
+    passed = sum(1 for _, ok, _ in all_results if ok)
+    failed = len(all_results) - passed
+
+    print(f"\n=== Aperture External V&V Summary ({'FULL' if full else 'FAST'}, {elapsed:.1f}s) ===")
+    for name, ok, detail in all_results:
+        print(f"  [{'PASS' if ok else 'FAIL'}] {name:<32} {detail}")
+    print(f"Result: {passed}/{len(all_results)} passed, {failed} failed")
+    return 0 if failed == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

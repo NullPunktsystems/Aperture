@@ -15,6 +15,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/NullPunktsystems/Aperture/pkg/aero"
@@ -78,16 +79,16 @@ func New() *LiveBackend {
 // reference aircraft from pkg/refdata when template is c172/b747_100/f16_tp1538/hale_uav.
 func (lb *LiveBackend) CreateProject(ctx context.Context, path, name, template, class, desc string) (*model.AircraftModel, error) {
 	var refAc *model.AircraftModel
-	switch template {
-	case "c172":
+	switch strings.ToLower(strings.TrimSpace(template)) {
+	case "c172", "ref1", "ref1_c172", "ref1_ga_c172_navion", "cessna172":
 		refAc, _ = refdata.Ref1C172()
-	case "b747_100", "nasa_crm":
+	case "b747", "b747_100", "ref2", "ref2_b747", "nasa_crm":
 		refAc, _ = refdata.Ref2B747()
-	case "f16_tp1538":
+	case "f16", "f16_tp1538", "ref3", "ref3_f16":
 		refAc, _ = refdata.Ref3F16()
-	case "hale_uav":
+	case "hale", "hale_uav", "ref4", "ref4_hale":
 		refAc, _ = refdata.Ref4HALE()
-	case "5thgen", "5thgen_stealth":
+	case "5thgen", "5thgen_stealth", "ref5", "ref5_5thgen":
 		refAc, _ = radarbridge.Build5thGenStealthFighter()
 	case "arrow-x1", "arrow_x1", "arrow", "the_arrow", "the arrow":
 		refAc, _ = refdata.ArrowX1()

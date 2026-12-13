@@ -10,8 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
+	"github.com/NullPunktsystems/Aperture/pkg/geom/mesh"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 func sampleAircraft() *model.AircraftModel {
@@ -53,7 +55,9 @@ func TestSTEPAP242_IGES_WindTunnel3MF_VSP3(t *testing.T) {
 	for _, tok := range []string{
 		"ISO-10303-21;",
 		"AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF",
-		"B_SPLINE_SURFACE_WITH_KNOTS",
+		"CLOSED_SHELL",
+		"ADVANCED_FACE",
+		"EDGE_CURVE",
 		"MANIFOLD_SOLID_BREP",
 		"NEXT_ASSEMBLY_USAGE_OCCURRENCE",
 		"DATUM_SYSTEM",
@@ -163,5 +167,61 @@ func TestVerticalStabilizerAndOutboardVTailFiniteSTEPAndClash(t *testing.T) {
 			(strings.HasPrefix(f.ItemB, "VTAIL_TWIN") && f.ItemA == "AVIONICS_AFT") {
 			t.Fatalf("false centerline clash between outboard symmetric V-tail and centerline mass item: %+v", f)
 		}
+	}
+}
+
+func TestSTEPAP242_WatertightAssemblyTrianglesAndVolumeParity(t *testing.T) {
+	m := sampleAircraft()
+	asm := aircraftToCADAssembly(m)
+
+	// sampleAircraft has 1 fuselage + 1 symmetric wing (2 watertight shells) = 3 solid parts.
+	if len(asm.Parts) != 3 {
+		t.Fatalf("expected 3 watertight assembly parts (fuselage + starboard/port wing), got %d", len(asm.Parts))
+	}
+
+	ef, err := component.EvaluateFuselage(m.Geometry.Fuselages[0], 24)
+	if err != nil {
+		t.Fatalf("EvaluateFuselage: %v", err)
+	}
+	fusMesh := mesh.BuildFuselageMesh(ef, 101, 101)
+	if fusMesh == nil || !fusMesh.IsWatertight() {
+		t.Fatalf("fuselage mesh must be watertight")
+	}
+
+	ew, err := component.EvaluateWing(m.Geometry.Wings[0], 41)
+	if err != nil {
+		t.Fatalf("EvaluateWing: %v", err)
+	}
+	wingMesh := mesh.BuildWingMesh(ew, 1, 1)
+	if wingMesh == nil || !wingMesh.IsWatertight() {
+		t.Fatalf("wing mesh must be watertight")
+	}
+
+	wantVolM3 := fusMesh.Volume() + 2.0*wingMesh.Volume()
+	wantAreaM2 := fusMesh.WetArea() + 2.0*wingMesh.WetArea()
+
+	var gotVolMM3, gotAreaMM2 float64
+	for _, p := range asm.Parts {
+		if len(p.Triangles) == 0 {
+			t.Fatalf("part %q missing watertight triangles", p.ID)
+		}
+		var partVol float64
+		for _, tr := range p.Triangles {
+			partVol += tr.A.Dot(tr.B.Cross(tr.C)) / 6.0
+			gotAreaMM2 += 0.5 * tr.B.Sub(tr.A).Cross(tr.C.Sub(tr.A)).Norm()
+		}
+		if partVol <= 0 {
+			t.Fatalf("part %q signed volume = %g mm^3, want > 0", p.ID, partVol)
+		}
+		gotVolMM3 += partVol
+	}
+
+	gotVolM3 := gotVolMM3 / 1e9
+	gotAreaM2 := gotAreaMM2 / 1e6
+	if rel := math.Abs(gotVolM3-wantVolM3) / wantVolM3; rel > 1e-3 {
+		t.Fatalf("STEP assembly volume mismatch: got %.6f m^3, want %.6f m^3 (rel=%.5f)", gotVolM3, wantVolM3, rel)
+	}
+	if rel := math.Abs(gotAreaM2-wantAreaM2) / wantAreaM2; rel > 1e-3 {
+		t.Fatalf("STEP assembly area mismatch: got %.6f m^2, want %.6f m^2 (rel=%.5f)", gotAreaM2, wantAreaM2, rel)
 	}
 }

@@ -72,12 +72,12 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 
 	sections := resampleFuselageSections(spec.Sections)
 	anyOpen := spec.OpenLoop
-	if !anyOpen {
-		for _, sec := range sections {
-			if sec.OpenLoop {
-				anyOpen = true
-				break
-			}
+	openMidDeg := 270.0
+	for _, sec := range sections {
+		if isOpen, sDeg, eDeg := spec.EffectiveOpenArc(sec); isOpen {
+			anyOpen = true
+			openMidDeg = 0.5 * (sDeg + eDeg)
+			break
 		}
 	}
 	nArc := nCirc / 2
@@ -94,7 +94,11 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 		var pts []math3d.Vec3
 
 		if anyOpen {
-			_, startDeg, endDeg := spec.EffectiveOpenArc(sec)
+			isOpen, startDeg, endDeg := spec.EffectiveOpenArc(sec)
+			if !isOpen && endDeg-startDeg >= 356.0 {
+				startDeg = openMidDeg - 178.0
+				endDeg = openMidDeg + 178.0
+			}
 			pts = buildOpenArcShellRing(spec, sec, x, cz, nArc, startDeg, endDeg)
 		} else {
 			pts = make([]math3d.Vec3, nCirc+1)
@@ -477,6 +481,11 @@ func buildOpenArcShellRing(
 	nArc int,
 	startDeg, endDeg float64,
 ) []math3d.Vec3 {
+	if endDeg-startDeg >= 356.0 {
+		// Prevent a pinched non-manifold seam where outer[0] == outer[nArc] on
+		// closed stations of a fuselage that also contains open-loop cockpit bays.
+		endDeg = startDeg + 356.0
+	}
 	startRad := startDeg * math.Pi / 180.0
 	endRad := endDeg * math.Pi / 180.0
 
@@ -485,7 +494,7 @@ func buildOpenArcShellRing(
 	for k := 0; k <= nArc; k++ {
 		frac := float64(k) / float64(nArc)
 		var y, z float64
-		if len(sec.ContourYZ) >= 3 {
+		if len(sec.ContourYZ) >= 3 && sec.OpenLoop && sec.OpenArcStartDeg == 0 && sec.OpenArcEndDeg == 0 {
 			y, z = sampleContourYZ(sec.ContourYZ, frac, false)
 		} else {
 			theta := startRad + frac*(endRad-startRad)
@@ -544,6 +553,40 @@ func buildOpenArcShellRing(
 		sign = -1.0
 	}
 
+	inner := make([][2]float64, nArc+1)
+	// Use consistent centroid-radial shrink across near-closed arcs and custom
+	// non-convex contours so transitioning between closed stations and open bays
+	// never flips inner-wall offset direction and self-intersects.
+	useRadialShrink := endDeg-startDeg >= 240.0 || len(sec.ContourYZ) >= 3
+	if !useRadialShrink {
+		for k := 0; k <= nArc; k++ {
+			inner[k] = [2]float64{
+				outer[k][0] + sign*tEff*normals[k][0],
+				outer[k][1] + sign*tEff*normals[k][1],
+			}
+		}
+		if polylineSelfIntersects2D(inner) || polylinesIntersect2D(outer, inner) {
+			useRadialShrink = true
+		}
+	}
+	if useRadialShrink {
+		scale := 0.90
+		if maxR > 1e-9 {
+			scale = 1.0 - tEff/maxR
+		}
+		if scale < 0.55 {
+			scale = 0.55
+		} else if scale > 0.90 {
+			scale = 0.90
+		}
+		for k := 0; k <= nArc; k++ {
+			inner[k] = [2]float64{
+				cY + scale*(outer[k][0]-cY),
+				cZ + scale*(outer[k][1]-cZ),
+			}
+		}
+	}
+
 	pts := make([]math3d.Vec3, 0, 2*(nArc+1)+1)
 	for k := 0; k <= nArc; k++ {
 		pts = append(pts, math3d.Vec3{
@@ -553,16 +596,50 @@ func buildOpenArcShellRing(
 		})
 	}
 	for k := nArc; k >= 0; k-- {
-		iy := outer[k][0] + sign*tEff*normals[k][0]
-		iz := outer[k][1] + sign*tEff*normals[k][1]
 		pts = append(pts, math3d.Vec3{
 			X: x,
-			Y: spec.OriginCAD.Y + iy,
-			Z: cz + iz,
+			Y: spec.OriginCAD.Y + inner[k][0],
+			Z: cz + inner[k][1],
 		})
 	}
 	pts = append(pts, pts[0])
 	return pts
+}
+
+func segProperIntersect2D(a, b, c, d [2]float64) bool {
+	cross := func(p, q, r [2]float64) float64 {
+		return (q[0]-p[0])*(r[1]-p[1]) - (q[1]-p[1])*(r[0]-p[0])
+	}
+	const eps = 1e-12
+	d1 := cross(a, b, c)
+	d2 := cross(a, b, d)
+	d3 := cross(c, d, a)
+	d4 := cross(c, d, b)
+	return ((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) &&
+		((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps))
+}
+
+func polylineSelfIntersects2D(pts [][2]float64) bool {
+	n := len(pts) - 1
+	for i := 0; i < n; i++ {
+		for j := i + 2; j < n; j++ {
+			if segProperIntersect2D(pts[i], pts[i+1], pts[j], pts[j+1]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func polylinesIntersect2D(a, b [][2]float64) bool {
+	for i := 0; i+1 < len(a); i++ {
+		for j := 0; j+1 < len(b); j++ {
+			if segProperIntersect2D(a[i], a[i+1], b[j], b[j+1]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func sampleSectionContourForBlend(sec model.FuselageSection, m int) [][2]float64 {
@@ -596,8 +673,80 @@ func sampleSectionContourForBlend(sec model.FuselageSection, m int) [][2]float64
 // crisp nose/tail endpoints.
 func resampleFuselageSections(in []model.FuselageSection) []model.FuselageSection {
 	n := len(in)
-	if n < 2 || n > 12 {
+	if n < 2 {
 		return in
+	}
+	// Even when n > 12 (dense sculpted fuselages like 5thgen), insert smooth
+	// transition rings across any open/closed cockpit-bay boundary so the outer
+	// wall arc does not jump discontinuously across the inner wall.
+	if n > 12 {
+		hasTransition := false
+		for i := 0; i < n-1; i++ {
+			if in[i].OpenLoop != in[i+1].OpenLoop {
+				hasTransition = true
+				break
+			}
+		}
+		if !hasTransition {
+			return in
+		}
+		out := make([]model.FuselageSection, 0, n+12)
+		const transDivs = 4
+		for i := 0; i < n-1; i++ {
+			out = append(out, in[i])
+			if in[i].OpenLoop == in[i+1].OpenLoop {
+				continue
+			}
+			hasContour := len(in[i].ContourYZ) >= 3 || len(in[i+1].ContourYZ) >= 3
+			var c0, c1 [][2]float64
+			if hasContour {
+				m := max(32, max(len(in[i].ContourYZ), len(in[i+1].ContourYZ)))
+				c0 = sampleSectionContourForBlend(in[i], m)
+				c1 = sampleSectionContourForBlend(in[i+1], m)
+			}
+			s0, e0 := in[i].OpenArcStartDeg, in[i].OpenArcEndDeg
+			s1, e1 := in[i+1].OpenArcStartDeg, in[i+1].OpenArcEndDeg
+			if !in[i].OpenLoop {
+				mid := 0.5 * (s1 + e1)
+				s0, e0 = mid-178.0, mid+178.0
+			}
+			if !in[i+1].OpenLoop {
+				mid := 0.5 * (s0 + e0)
+				s1, e1 = mid-178.0, mid+178.0
+			}
+			for s := 1; s < transDivs; s++ {
+				u := float64(s) / float64(transDivs)
+				shape := in[i].Shape
+				if in[i].Shape == "chine" || in[i+1].Shape == "chine" {
+					shape = "chine"
+				}
+				sub := model.FuselageSection{
+					StationX:        in[i].StationX + u*(in[i+1].StationX-in[i].StationX),
+					CenterZ:         in[i].CenterZ + u*(in[i+1].CenterZ-in[i].CenterZ),
+					Width:           in[i].Width + u*(in[i+1].Width-in[i].Width),
+					Height:          in[i].Height + u*(in[i+1].Height-in[i].Height),
+					Shape:           shape,
+					ExpTop:          in[i].ExpTop + u*(in[i+1].ExpTop-in[i].ExpTop),
+					ExpBot:          in[i].ExpBot + u*(in[i+1].ExpBot-in[i].ExpBot),
+					OpenLoop:        true,
+					OpenArcStartDeg: s0 + u*(s1-s0),
+					OpenArcEndDeg:   e0 + u*(e1-e0),
+				}
+				if hasContour {
+					blended := make([][2]float64, len(c0))
+					for k := range c0 {
+						blended[k] = [2]float64{
+							c0[k][0] + u*(c1[k][0]-c0[k][0]),
+							c0[k][1] + u*(c1[k][1]-c0[k][1]),
+						}
+					}
+					sub.ContourYZ = blended
+				}
+				out = append(out, sub)
+			}
+		}
+		out = append(out, in[n-1])
+		return out
 	}
 	// Verify strictly increasing StationX; if not, keep original sections untouched.
 	for i := 1; i < n; i++ {
@@ -684,10 +833,20 @@ func resampleFuselageSections(in []model.FuselageSection) []model.FuselageSectio
 				}
 				subSec.ContourYZ = blended
 			}
-			if in[i].OpenLoop && in[i+1].OpenLoop {
+			if in[i].OpenLoop || in[i+1].OpenLoop {
 				subSec.OpenLoop = true
-				subSec.OpenArcStartDeg = in[i].OpenArcStartDeg + u*(in[i+1].OpenArcStartDeg-in[i].OpenArcStartDeg)
-				subSec.OpenArcEndDeg = in[i].OpenArcEndDeg + u*(in[i+1].OpenArcEndDeg-in[i].OpenArcEndDeg)
+				s0, e0 := in[i].OpenArcStartDeg, in[i].OpenArcEndDeg
+				s1, e1 := in[i+1].OpenArcStartDeg, in[i+1].OpenArcEndDeg
+				if !in[i].OpenLoop {
+					mid := 0.5 * (s1 + e1)
+					s0, e0 = mid-179.5, mid+179.5
+				}
+				if !in[i+1].OpenLoop {
+					mid := 0.5 * (s0 + e0)
+					s1, e1 = mid-179.5, mid+179.5
+				}
+				subSec.OpenArcStartDeg = s0 + u*(s1-s0)
+				subSec.OpenArcEndDeg = e0 + u*(e1-e0)
 			}
 			out = append(out, subSec)
 		}

@@ -156,16 +156,16 @@ func TestWatermarkHelpers(t *testing.T) {
 	// Unlocked (default test mode): unchanged.
 	if bytes.Contains(WatermarkSVG(svg), []byte(license.EvalWatermarkText)) ||
 		bytes.Contains(WatermarkDXF(dxf), []byte(license.EvalWatermarkText)) ||
-		bytes.Contains(WatermarkSTEP(step), []byte(license.EvalWatermarkText)) ||
+		bytes.Contains(WatermarkSTEP(step), []byte(license.EvalWatermarkASCII)) ||
 		bytes.Contains(WatermarkPDF(pdf), []byte(license.EvalWatermarkText)) {
 		t.Fatalf("unlocked mode must not stamp watermarks")
 	}
 
-	// Evaluation Mode: all 4 stamped.
+	// Evaluation Mode: all 4 stamped (STEP uses 7-bit ASCII ISO 10303-21 watermark).
 	EnforceInTests(true)
 	if !bytes.Contains(WatermarkSVG(svg), []byte(license.EvalWatermarkText)) ||
 		!bytes.Contains(WatermarkDXF(dxf), []byte(license.EvalWatermarkText)) ||
-		!bytes.Contains(WatermarkSTEP(step), []byte(license.EvalWatermarkText)) ||
+		!bytes.Contains(WatermarkSTEP(step), []byte(license.EvalWatermarkASCII)) ||
 		!bytes.Contains(WatermarkPDF(pdf), []byte(license.EvalWatermarkText)) {
 		t.Fatalf("evaluation mode must stamp watermarks on SVG, DXF, STEP, and PDF")
 	}

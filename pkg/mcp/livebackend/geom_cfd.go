@@ -38,18 +38,7 @@ func vec3Arg(args map[string]any, key string) math3d.Vec3 {
 }
 
 func buildFuselagePanelMesh(ef *component.EvaluatedFuselage, compID, surfID uint32) *mesh.PanelMesh {
-	if ef == nil || len(ef.Rings) < 2 {
-		return nil
-	}
-	rings := make([][]math3d.Vec3, len(ef.Rings))
-	for i, r := range ef.Rings {
-		n := len(r.Ring3D)
-		if n > 3 && r.Ring3D[0].Dist(r.Ring3D[n-1]) < 1e-9 {
-			n--
-		}
-		rings[i] = r.Ring3D[:n]
-	}
-	return mesh.BuildClosedLoftMesh(rings, compID, surfID)
+	return mesh.BuildFuselageMesh(ef, compID, surfID)
 }
 
 func mergePanelMeshes(meshes ...*mesh.PanelMesh) *mesh.PanelMesh {

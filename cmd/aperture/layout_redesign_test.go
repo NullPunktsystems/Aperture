@@ -105,6 +105,9 @@ func saveShellPNG(t *testing.T, s *ideShell, w, h int, outPath string) {
 }
 
 func TestCleanFourTabLayoutAndBuiltinPlugins(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", tmp)
+	t.Setenv("HOME", tmp)
 	s := newTestShell(t)
 	mgr := s.ctrl.PluginManager()
 
