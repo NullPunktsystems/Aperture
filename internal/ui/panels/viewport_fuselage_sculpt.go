@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"runtime"
 	"sync"
+	"weak"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
@@ -56,23 +58,29 @@ type fuselageSculptState struct {
 
 var (
 	fuselageSculptMu     sync.Mutex
-	fuselageSculptStates = make(map[*ViewportPanel]*fuselageSculptState)
+	fuselageSculptStates = make(map[weak.Pointer[ViewportPanel]]*fuselageSculptState)
 )
 
 func (p *ViewportPanel) sculptState() *fuselageSculptState {
 	if p == nil {
 		return &fuselageSculptState{loopGizmoMode: "move"}
 	}
+	wp := weak.Make(p)
 	fuselageSculptMu.Lock()
 	defer fuselageSculptMu.Unlock()
-	st, ok := fuselageSculptStates[p]
+	st, ok := fuselageSculptStates[wp]
 	if !ok {
 		st = &fuselageSculptState{
 			loopGizmoMode: "move",
 			modalFusIdx:   -1,
 			modalStaIdx:   -1,
 		}
-		fuselageSculptStates[p] = st
+		fuselageSculptStates[wp] = st
+		runtime.AddCleanup(p, func(key weak.Pointer[ViewportPanel]) {
+			fuselageSculptMu.Lock()
+			delete(fuselageSculptStates, key)
+			fuselageSculptMu.Unlock()
+		}, wp)
 	}
 	return st
 }

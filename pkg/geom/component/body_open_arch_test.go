@@ -1,6 +1,7 @@
 package component
 
 import (
+	"fmt"
 	"math"
 	"sync"
 	"testing"
@@ -95,7 +96,8 @@ func TestEvaluateFuselageOpenArchConcurrentRaceFree(t *testing.T) {
 				return
 			}
 			if got.WetArea != base.WetArea || got.Volume != base.Volume || len(got.Rings) != len(base.Rings) {
-				errs <- err
+				errs <- fmt.Errorf("concurrent EvaluateFuselage mismatch: wet=%g vs %g, vol=%g vs %g, rings=%d vs %d",
+					got.WetArea, base.WetArea, got.Volume, base.Volume, len(got.Rings), len(base.Rings))
 			}
 		}()
 	}
