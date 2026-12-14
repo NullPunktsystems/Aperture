@@ -141,7 +141,7 @@ func (p *MCPReviewPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return components.ToolButton(gtx, th, &p.btnPreviewOpt, "Preview Sweep-Opt", true, func() {
+							return components.ToolButton(gtx, th, &p.btnPreviewOpt, "Preview Sweep-Opt", pending == nil, func() {
 								_, _ = p.ctrl.CreateSweepOptProposal()
 							})
 						})

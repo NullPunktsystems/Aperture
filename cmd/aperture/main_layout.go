@@ -86,12 +86,23 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 	}
 	loopW := s.loopDockWidthDp
 	leftW := s.leftDockWidthDp
-	rightW := s.rightDockWidthDp
-	if winWidthDp < 1100 {
-		loopW = min(loopW, 280)
-		leftW = min(leftW, 228)
-		rightW = min(rightW, 272)
+	leftUsedDp := float32(0)
+	if s.ctrl.ActiveTabChrome().ShowToolRail {
+		leftUsedDp += 36
 	}
+	if s.ctrl.ShowLoopEditor {
+		if winWidthDp < 1100 {
+			loopW = min(loopW, 280)
+		}
+		leftUsedDp += loopW + dockSplitterHitDp
+	} else if s.ctrl.ShowLeftDock {
+		if winWidthDp < 1100 {
+			leftW = min(leftW, 228)
+		}
+		leftUsedDp += leftW + dockSplitterHitDp
+	}
+	s.rightDockWidthDp = clampRightDockWidthDp(s.rightDockWidthDp, winWidthDp, leftUsedDp)
+	rightW := s.rightDockWidthDp
 	aircraftPickerX := 0
 	topMenus := resolveTopMenus(s.appManifest.Menus, s.ctrl, s.liveMesh)
 	for len(s.menuClicks) < len(topMenus) {
@@ -311,90 +322,21 @@ func (s *ideShell) layoutMenuBar(gtx layout.Context, topMenus []schema.MenuDef, 
 		})
 	}
 
-	// Measure right-aligned cluster: Preset dropdown | Dock toggles | Theme switch
-	rightMacro := op.Record(gtx.Ops)
-	rgtx := gtx
-	rgtx.Constraints.Min = image.Point{}
-	rgtx.Constraints.Max = image.Pt(totalW, barH)
-	compactHeader := totalW < gtx.Dp(unit.Dp(1180))
-	tightHeader := totalW < gtx.Dp(unit.Dp(960))
-	searchLabel := "Search commands & parts (Ctrl+K)"
-	if compactHeader {
-		searchLabel = "Ctrl+K"
-	}
-	dockButtons := []struct {
-		id     string
-		label  string
-		active bool
-		cmd    string
-	}{
-		{"dock_exp", "Explorer", s.ctrl.ShowLeftDock, "toggle_left_dock"},
-		{"dock_loop", "Loop 2D", s.ctrl.ShowLoopEditor, "toggle_loop_editor"},
-		{"dock_dfm", "Console", s.ctrl.ShowBottomDock, "toggle_bottom_dock"},
-		{"dock_insp", "Inspector", s.ctrl.ShowRightDock, "toggle_right_dock"},
-	}
-	if tightHeader {
-		dockButtons[0].label = "Exp"
-		dockButtons[1].label = "Loop"
-		dockButtons[2].label = "Log"
-		dockButtons[3].label = "Insp"
-	}
-	themeLbl := "Light"
-	if !s.th.Dark {
-		themeLbl = "Dark"
-	}
-	pickerRelX := 0
-	rightChildren := make([]layout.FlexChild, 6+len(dockButtons))
-	rightChildren[0] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		d := components.Button(gtx, s.th, s.getClick("tb_cmd_palette"), searchLabel, components.ButtonGhost, components.ButtonCompact, s.ctrl.IsCmdPaletteOpen(), func() {
-			s.cmdPalette.Open()
-		})
-		pickerRelX += d.Size.X
-		return d
-	})
-	rightChildren[1] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		d := components.ToolSep(gtx, s.th)
-		pickerRelX += d.Size.X
-		return d
-	})
-	rightChildren[2] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return components.Button(gtx, s.th, s.getClick("tb_aircraft_picker"), s.ctrl.ActiveAircraftShortName()+" ▾", components.ButtonGhost, components.ButtonCompact, s.aircraftPickerOpen, func() {
-			s.dispatchCommand("open_aircraft_picker")
-		})
-	})
-	rightChildren[3] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return components.ToolSep(gtx, s.th)
-	})
-	for i := 0; i < len(dockButtons); i++ {
-		b := dockButtons[i]
-		rightChildren[4+i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(1), Right: unit.Dp(1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.Button(gtx, s.th, s.getClick(b.id), b.label, components.ButtonGhost, components.ButtonCompact, b.active, func() {
-					s.dispatchCommand(b.cmd)
-				})
-			})
-		})
-	}
-	rightChildren[4+len(dockButtons)] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return components.ToolSep(gtx, s.th)
-	})
-	rightChildren[5+len(dockButtons)] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return components.Button(gtx, s.th, s.getClick("tb_theme_toggle"), themeLbl, components.ButtonGhost, components.ButtonCompact, false, func() {
-				s.dispatchCommand("toggle_theme")
-			})
-		})
-	})
-	rightDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx, rightChildren...)
-	rightCall := rightMacro.Stop()
-
-	// Draw left menus
+	// Draw left menus first so we know exact remaining width for the right cluster.
 	layout.W.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, leftChildren...)
 	})
 
+	// Measure right-aligned cluster with progressive compression so Explorer | Loop 2D | Console | Inspector | Light
+	// NEVER clips off the right edge at 1280px-1920px (or narrower), even with long aircraft preset names.
+	availRightW := max(0, totalW-curX-gtx.Dp(unit.Dp(8)))
+	rightCall, rightDims, pickerRelX := s.buildMenuBarRightCluster(gtx, totalW, barH, availRightW)
+
 	// Draw right cluster flush right and record exact Preset picker X anchor
-	rightStartX := max(curX+gtx.Dp(unit.Dp(8)), totalW-rightDims.Size.X)
+	rightStartX := totalW - rightDims.Size.X
+	if rightStartX < curX+gtx.Dp(unit.Dp(4)) {
+		rightStartX = max(0, totalW-rightDims.Size.X)
+	}
 	*aircraftPickerX = min(rightStartX+pickerRelX, max(gtx.Dp(unit.Dp(4)), totalW-gtx.Dp(unit.Dp(248))))
 	rOff := op.Offset(image.Pt(rightStartX, max(0, (barH-rightDims.Size.Y)/2))).Push(gtx.Ops)
 	rightCall.Add(gtx.Ops)
@@ -464,7 +406,7 @@ func (s *ideShell) layoutBody(gtx layout.Context, activeLeafID string, loopW, le
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				var dx int
-				dims := s.leftDockSplitter.LayoutVertical(gtx, s.th, &dx)
+				dims := layoutVerticalSplitter6dp(gtx, s, &s.leftDockSplitter, &dx)
 				if dx != 0 {
 					pxPerDp := max(gtx.Metric.PxPerDp, 1)
 					s.loopDockWidthDp += float32(dx) / pxPerDp
@@ -488,7 +430,7 @@ func (s *ideShell) layoutBody(gtx layout.Context, activeLeafID string, loopW, le
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				var dx int
-				dims := s.leftDockSplitter.LayoutVertical(gtx, s.th, &dx)
+				dims := layoutVerticalSplitter6dp(gtx, s, &s.leftDockSplitter, &dx)
 				if dx != 0 {
 					pxPerDp := max(gtx.Metric.PxPerDp, 1)
 					s.leftDockWidthDp += float32(dx) / pxPerDp
@@ -520,7 +462,7 @@ func (s *ideShell) layoutBody(gtx layout.Context, activeLeafID string, loopW, le
 			activeLayout = s.layoutCache["cad_viewport_only"]
 		}
 		centerRows = append(centerRows, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return activeLayout.Root.Layout(gtx, s.th, s.registry)
+			return s.layoutDockNode(gtx, activeLayout.Root)
 		}))
 
 		// Zone C: Collapsible Bottom Engineering Console Drawer (context-aware via
@@ -536,21 +478,26 @@ func (s *ideShell) layoutBody(gtx layout.Context, activeLeafID string, loopW, le
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, centerRows...)
 	}))
 
-	// Zone D: Sleek Full-Height Right-Hand Scrollable Parameter Inspector (~300dp)
+	// Zone D: Sleek Full-Height Right-Hand Scrollable Parameter Inspector (>= 280dp)
 	if s.ctrl.ShowRightDock {
-		wPx := gtx.Dp(unit.Dp(rightW))
+		winWidthDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
+		leftUsedDp := float32(0)
+		if chrome.ShowToolRail {
+			leftUsedDp += 36
+		}
+		if s.ctrl.ShowLoopEditor {
+			leftUsedDp += loopW + dockSplitterHitDp
+		} else if s.ctrl.ShowLeftDock {
+			leftUsedDp += leftW + dockSplitterHitDp
+		}
+		wPx := gtx.Dp(unit.Dp(clampRightDockWidthDp(rightW, winWidthDp, leftUsedDp)))
 		cols = append(cols,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				var dx int
-				dims := s.rightDockSplitter.LayoutVertical(gtx, s.th, &dx)
+				dims := layoutVerticalSplitter6dp(gtx, s, &s.rightDockSplitter, &dx)
 				if dx != 0 {
 					pxPerDp := max(gtx.Metric.PxPerDp, 1)
-					s.rightDockWidthDp -= float32(dx) / pxPerDp
-					if s.rightDockWidthDp < 220 {
-						s.rightDockWidthDp = 220
-					} else if s.rightDockWidthDp > 520 {
-						s.rightDockWidthDp = 520
-					}
+					s.rightDockWidthDp = clampRightDockWidthDp(s.rightDockWidthDp-float32(dx)/pxPerDp, winWidthDp, leftUsedDp)
 				}
 				return dims
 			}),
@@ -593,9 +540,6 @@ func (s *ideShell) layoutStatusBar(gtx layout.Context) layout.Dimensions {
 	}
 
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(sgtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.StatusCell(gtx, s.th, s.ctrl.SelectedComponentLabel(), s.th.Pal.TextSecondary)
-		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			bRep := s.ctrl.BuildabilitySnapshot()
 			bLabel := "BUILDABLE"

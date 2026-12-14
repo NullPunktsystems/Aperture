@@ -89,7 +89,9 @@ func (p *IDEStructurePanel) layoutMoving(gtx layout.Context, th *theme.Theme) la
 		return kinematicsDeltaRow(gtx, th, c)
 	})
 	rows = append(rows, BuildControlMixerRows(th, c, &p.mixerDeck)...)
-	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions { return rows[i](gtx) })
+	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+		return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, rows[i])
+	})
 }
 
 func (p *IDEStructurePanel) layoutHistory(gtx layout.Context, th *theme.Theme) layout.Dimensions {
@@ -249,10 +251,17 @@ func (p *IDEPropertyGridPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 	case 4:
 		hdrTitle = "Live Physics"
 	}
+	inspectInfo := p.ctrl.ResolvePartInspectInfo()
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.DockHeader(gtx, th, hdrTitle, nil)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !inspectInfo.Valid {
+				return layout.Dimensions{}
+			}
+			return layoutInspectorSelectionMetaBar(gtx, th, inspectInfo, p.activeTab == 0)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layoutInspectorTabStrip(gtx, th, []string{"Props", "Airfoil", "Paint", "Moving", "Phys"}, p.activeTab, p.tabClicks[:], func(idx int) {
@@ -600,27 +609,56 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 
 	dims := p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		r := rows[i]
-		if r.isCat {
-			ck := r.catK
-			exp := r.exp
-			hdr := func(gtx layout.Context) layout.Dimensions {
-				return components.CategoryHeader(gtx, th, p.click("cat_"+ck), r.title, exp, func() {
-					p.catExpanded[ck] = !exp
-					p.ctrl.MarkDirty(app.DirtyLayout)
-				})
+		return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if r.isCat {
+				ck := r.catK
+				exp := r.exp
+				hdr := func(gtx layout.Context) layout.Dimensions {
+					return components.CategoryHeader(gtx, th, p.click("cat_"+ck), r.title, exp, func() {
+						p.catExpanded[ck] = !exp
+						p.ctrl.MarkDirty(app.DirtyLayout)
+					})
+				}
+				if i > 0 {
+					return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, hdr)
+				}
+				return hdr(gtx)
 			}
-			if i > 0 {
-				return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, hdr)
+			if r.custom != nil {
+				return r.custom(gtx)
 			}
-			return hdr(gtx)
-		}
-		if r.custom != nil {
-			return r.custom(gtx)
-		}
-		return p.layoutPropRow(gtx, th, m, fIdx, wIdx, r.def, r.even)
+			return p.layoutPropRow(gtx, th, m, fIdx, wIdx, r.def, r.even)
+		})
 	})
 	drawThinScrollbar(gtx, th, &p.list, len(rows), dims)
 	return dims
+}
+
+// layoutInspectorSelectionMetaBar renders the single-home passive selection readout
+// (Material · Mass · Station X) inside the Right Inspector header so it never floats
+// over the 3D viewport or duplicates in the bottom status bar.
+func layoutInspectorSelectionMetaBar(gtx layout.Context, th *theme.Theme, info app.PartInspectInfo, titleHasPartName bool) layout.Dimensions {
+	barH := gtx.Dp(unit.Dp(22))
+	w := gtx.Constraints.Max.X
+	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, barH)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
+		Min: image.Pt(0, barH-1),
+		Max: image.Pt(w, barH),
+	}.Op())
+	meta := fmt.Sprintf("%s · %.1f kg · X=%.2fm", info.Material, info.MassKg, info.StationX)
+	if !titleHasPartName && strings.TrimSpace(info.Name) != "" {
+		meta = fmt.Sprintf("%s · %s · %.1f kg", info.Name, info.Material, info.MassKg)
+	}
+	mgtx := gtx
+	mgtx.Constraints = layout.Exact(image.Pt(w, barH))
+	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
+		lbl := material.Body2(th.Mat, meta)
+		lbl.TextSize = unit.Sp(12)
+		lbl.Color = th.Pal.TextSecondary
+		lbl.MaxLines = 1
+		return components.CenteredLabel(gtx, barH, layout.W, lbl)
+	})
+	return layout.Dimensions{Size: image.Pt(w, barH)}
 }
 
 // layoutInspectorTabStrip renders clean underline tabs (2px Signal Orange bottom bar,

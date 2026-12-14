@@ -601,20 +601,17 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 							}
 							rowH := gtx.Dp(unit.Dp(44))
 							isSelected := ent.ID == p.hwSelectedID
-							return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								rect := image.Rect(0, 0, leftColW, rowH)
-								if isSelected {
-									paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
-									paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(gtx.Dp(unit.Dp(2)), rowH)}.Op())
-								} else if clk.Hovered() {
-									paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
-								} else if idx%2 == 1 {
-									paint.FillShape(gtx.Ops, th.Pal.BgRowAlt, clip.Rect(rect).Op())
-								}
-								if idx < len(entries)-1 {
-									paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(leftColW, rowH)}.Op())
-								}
-
+							if !isSelected && idx%2 == 1 {
+								paint.FillShape(gtx.Ops, th.Pal.BgRowAlt, clip.Rect{Max: image.Pt(leftColW, rowH)}.Op())
+							}
+							rowGtx := gtx
+							rowGtx.Constraints.Min.X = leftColW
+							rowGtx.Constraints.Max.X = leftColW
+							dims := components.SelectableListRow(rowGtx, th, clk, components.SelectableListRowOpts{
+								Selected: isSelected,
+								HeightDp: unit.Dp(44),
+								PadH:     unit.Dp(10),
+							}, func(gtx layout.Context) layout.Dimensions {
 								spec := fmt.Sprintf("%.0f kg · %.1fm", ent.DryMassKg, ent.LengthM)
 								if ent.ThrustSLkN > 0 {
 									spec = fmt.Sprintf("%.0f kN · %.0f kg", ent.ThrustSLkN, ent.DryMassKg)
@@ -636,9 +633,7 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 								}
 								subLine := strings.Join(metaParts, " · ")
 
-								rgtx := gtx
-								rgtx.Constraints = layout.Exact(rect.Max)
-								layout.Inset{Left: unit.Dp(10), Right: unit.Dp(12), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 									return layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceBetween}.Layout(gtx,
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 											return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -673,8 +668,11 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 										}),
 									)
 								})
-								return layout.Dimensions{Size: rect.Max}
 							})
+							if idx < len(entries)-1 {
+								paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(leftColW, rowH)}.Op())
+							}
+							return dims
 						})
 						drawThinScrollbar(gtx, th, &p.hwMenuList, len(entries), listDims)
 						if p.hwMenuList.Position.First+p.hwMenuList.Position.Count < len(entries) && listDims.Size.Y > 24 {

@@ -2,6 +2,9 @@ package panels
 
 import (
 	"fmt"
+	"image"
+	"time"
+
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -13,14 +16,11 @@ import (
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/charts"
 	"github.com/NullPunktsystems/Aperture/pkg/evo"
-	"github.com/NullPunktsystems/Aperture/pkg/evo/neural"
 	"github.com/NullPunktsystems/Aperture/pkg/evo/topology"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/colab"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
-	"image"
-	"time"
 )
 
 type evoPartOption struct {
@@ -43,16 +43,13 @@ var evoColabGPUs = [4]evo.ColabGPU{
 
 var evoColabGPULabels = []string{"T4", "L4", "A100", "H100"}
 
-var evoLoopPresets = [5]int{12, 25, 50, 100, 200}
-
 var evoArchiveBinPresets = [4]int{4, 6, 8, 10}
 
 var evoArchiveBinLabels = []string{"4x4", "6x6", "8x8", "10x10"}
 
 // EvoStudioPanel implements the Optimize workspace with full-aircraft & component
 // evolution, Differentiable MAP-Elites QD heatmap, Named Archetypes, Hall of Fame,
-// Pareto trade-off chart, neural active-learning telemetry, and Mission-to-Airframe
-// Inverse Designer.
+// Pareto trade-off chart, inline telemetry, and Mission-to-Airframe Inverse Designer.
 type EvoStudioPanel struct {
 	ctrl *app.Controller
 
@@ -60,13 +57,10 @@ type EvoStudioPanel struct {
 	activeTab int
 	tabClicks [2]widget.Clickable
 
-	// Step 1 & Step 2 controls
+	// Setup controls
 	partClicks         [6]widget.Clickable
 	algoClicks         [2]widget.Clickable
 	objClicks          [4]widget.Clickable
-	loopPresetClicks   [5]widget.Clickable
-	btnLoopMinus       widget.Clickable
-	btnLoopPlus        widget.Clickable
 	archiveBinClicks   [4]widget.Clickable
 	behaviorAxisClicks [3]widget.Clickable
 	computeClicks      [2]widget.Clickable
@@ -76,7 +70,7 @@ type EvoStudioPanel struct {
 	btnRun             widget.Clickable
 	btnCancel          widget.Clickable
 
-	// Step 2 machined sliders
+	// Machined sliders (single Evolution Loops control; zero duplicate steppers/presets)
 	slGenerations widget.Float
 	slPopSize     widget.Float
 	slMutSigma    widget.Float
@@ -85,7 +79,7 @@ type EvoStudioPanel struct {
 	slStaticMarg  widget.Float
 	slMaxRCS      widget.Float
 
-	// Step 3 Results & MAP-Elites interactive state
+	// Results & MAP-Elites interactive state
 	heatmapTag      int
 	heatmapRect     image.Rectangle
 	selectedCellRow int
@@ -113,7 +107,15 @@ type EvoStudioPanel struct {
 	btnSynthesize   widget.Clickable
 	btnApplyInverse widget.Clickable
 
-	list widget.List
+	// Resizable workspace splitters
+	setupSplitRatio   float64
+	setupSplit        components.DragSplitter
+	archiveSplitRatio float64
+	archiveSplit      components.DragSplitter
+
+	list      widget.List
+	leftList  widget.List
+	rightList widget.List
 
 	cachedSimpPtr *topology.SIMPResult
 	cachedSimpW   int
@@ -132,6 +134,64 @@ func (p *EvoStudioPanel) SetActiveSection(tab int) {
 		tab = 0
 	}
 	p.activeTab = tab
+}
+
+// SetSetupSplitRatio sets the preferred left setup pane ratio in [0.28, 0.62].
+func (p *EvoStudioPanel) SetSetupSplitRatio(r float64) {
+	p.setupSplitRatio = clampF64(r, 0.28, 0.62)
+}
+
+// ClampSetupSplitWidth computes the clamped left setup pane pixel width so neither
+// the setup controls nor the results pane collapses or clips.
+func (p *EvoStudioPanel) ClampSetupSplitWidth(availPx int, pxPerDp float32) int {
+	if pxPerDp <= 0 {
+		pxPerDp = 1
+	}
+	if p.setupSplitRatio <= 0 {
+		p.setupSplitRatio = 0.42
+	}
+	minLeft := int(300 * pxPerDp)
+	minRight := int(360 * pxPerDp)
+	maxLeft := availPx - minRight
+	if maxLeft < minLeft {
+		maxLeft = minLeft
+	}
+	lo := max(minLeft, int(float64(availPx)*0.28))
+	hi := min(maxLeft, int(float64(availPx)*0.62))
+	if hi < lo {
+		hi = lo
+	}
+	w := clampInt(int(float64(availPx)*p.setupSplitRatio), lo, hi)
+	if availPx > 0 {
+		p.setupSplitRatio = clampF64(float64(w)/float64(availPx), 0.28, 0.62)
+	}
+	return max(1, w)
+}
+
+// SetArchiveSplitRatio sets the preferred MAP-Elites heatmap vs inspector split ratio.
+func (p *EvoStudioPanel) SetArchiveSplitRatio(r float64) {
+	p.archiveSplitRatio = clampF64(r, 0.38, 0.72)
+}
+
+// ClampArchiveSplitWidth computes the clamped MAP-Elites heatmap width in pixels.
+func (p *EvoStudioPanel) ClampArchiveSplitWidth(availPx int, pxPerDp float32) int {
+	if pxPerDp <= 0 {
+		pxPerDp = 1
+	}
+	if p.archiveSplitRatio <= 0 {
+		p.archiveSplitRatio = 0.57
+	}
+	minPane := int(220 * pxPerDp)
+	lo := max(minPane, int(float64(availPx)*0.38))
+	hi := min(availPx-minPane, int(float64(availPx)*0.72))
+	if hi < lo {
+		hi = lo
+	}
+	w := clampInt(int(float64(availPx)*p.archiveSplitRatio), lo, hi)
+	if availPx > 0 {
+		p.archiveSplitRatio = clampF64(float64(w)/float64(availPx), 0.38, 0.72)
+	}
+	return max(1, w)
 }
 
 // SelectMAPElitesCell selects a specific (row, col) cell in the 2D MAP-Elites archive.
@@ -160,186 +220,110 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(100 * time.Millisecond)})
 	}
 
-	panelW := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
+	pxPerDp := max(gtx.Metric.PxPerDp, 1)
+	panelW := float32(gtx.Constraints.Max.X) / pxPerDp
 
-	var sections []layout.Widget
-	sections = append(sections, func(gtx layout.Context) layout.Dimensions {
-		return p.layoutStudioHeader(gtx, th, st, panelW)
-	})
-
-	if p.activeTab == 1 {
-		sections = append(sections, func(gtx layout.Context) layout.Dimensions {
-			return p.layoutInverseDesigner(gtx, th, st, panelW)
-		})
-	} else {
-		sections = append(sections,
-			func(gtx layout.Context) layout.Dimensions {
-				return p.layoutStep1Parts(gtx, th, st, panelW)
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				return p.layoutStep2GoalCompute(gtx, th, st, panelW)
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				return p.layoutLiveTelemetryBar(gtx, th, st, panelW)
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				return p.layoutStep3Results(gtx, th, st, panelW)
-			},
-		)
-	}
-
-	p.list.Axis = layout.Vertical
-	return layout.UniformInset(unit.Dp(10)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return p.list.Layout(gtx, len(sections), func(gtx layout.Context, i int) layout.Dimensions {
-			bottom := unit.Dp(10)
-			if i == len(sections)-1 {
-				bottom = unit.Dp(4)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return p.layoutStudioHeader(gtx, th)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			if p.activeTab == 1 {
+				p.list.Axis = layout.Vertical
+				return p.list.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+					return p.layoutInverseDesigner(gtx, th, st, panelW)
+				})
 			}
-			return layout.Inset{Bottom: bottom}.Layout(gtx, sections[i])
-		})
-	})
-}
 
-func (p *EvoStudioPanel) layoutStudioHeader(gtx layout.Context, th *theme.Theme, st app.LiveEvoSnapshot, panelW float32) layout.Dimensions {
-	return components.Card(gtx, th, "", func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.SegmentedControl(gtx, th, []string{"Evolution Optimizer", "Mission Inverse Designer"}, p.activeTab, p.tabClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
-					p.activeTab = idx
-				})
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return p.layoutAISuiteBadges(gtx, th, st.SuiteStatus, panelW)
-			}),
-		)
-	})
-}
+			// Wide layout: resizable 2-pane CAD split (Setup | Draggable Splitter | Results & Archive).
+			if panelW >= 820 {
+				splitW := max(6, gtx.Dp(unit.Dp(6)))
+				availPx := max(2, gtx.Constraints.Max.X-splitW)
+				leftW := p.ClampSetupSplitWidth(availPx, pxPerDp)
+				rightW := max(1, availPx-leftW)
+				leftDp := float32(leftW) / pxPerDp
+				rightDp := float32(rightW) / pxPerDp
 
-func (p *EvoStudioPanel) layoutAISuiteBadges(gtx layout.Context, th *theme.Theme, statuses []neural.ModelStatus, panelW float32) layout.Dimensions {
-	if len(statuses) == 0 {
-		return layout.Dimensions{}
-	}
-	loadedCount := 0
-	for _, s := range statuses {
-		if s.Loaded {
-			loadedCount++
-		}
-	}
-	shortName := func(id neural.ModelID) string {
-		switch id {
-		case neural.ModelAirfoil:
-			return "Airfoil"
-		case neural.ModelFighterWing:
-			return "Wing"
-		case neural.ModelStealthRCS:
-			return evoStealthModelLabel
-		case neural.ModelPropulsionCycle:
-			return "Prop"
-		case neural.ModelFBWAutotuner:
-			return "FBW"
-		case neural.ModelStructuresFlutter:
-			return "Struct"
-		case neural.ModelInverseDesigner:
-			return "Inverse"
-		default:
-			return string(id)
-		}
-	}
-
-	perRow := 7
-	if panelW < 620 {
-		perRow = 4
-	}
-	if panelW < 420 {
-		perRow = 3
-	}
-
-	var rows []layout.FlexChild
-	rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		lbl := material.Body2(th.Mat, fmt.Sprintf("AI Suite Models (%d/%d Loaded)", loadedCount, len(statuses)))
-		lbl.TextSize = unit.Sp(12)
-		lbl.Font.Weight = font.Medium
-		lbl.MaxLines = 1
-		lbl.Color = th.Pal.TextSecondary
-		return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, lbl.Layout)
-	}))
-
-	for i := 0; i < len(statuses); i += perRow {
-		end := min(i+perRow, len(statuses))
-		slice := statuses[i:end]
-		isLast := end >= len(statuses)
-		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			bot := unit.Dp(4)
-			if isLast {
-				bot = 0
-			}
-			return layout.Inset{Bottom: bot}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return (&layout.List{Axis: layout.Horizontal, Alignment: layout.Middle}).Layout(gtx, len(slice), func(gtx layout.Context, j int) layout.Dimensions {
-					modelSt := slice[j]
-					rightPad := unit.Dp(4)
-					if j == len(slice)-1 {
-						rightPad = 0
-					}
-					tone := components.ToneNeutral
-					tag := shortName(modelSt.ID) + ": Physics"
-					if modelSt.Loaded {
-						if modelSt.ValR2 > 0 {
-							tag = fmt.Sprintf("%s R2=%.2f", shortName(modelSt.ID), modelSt.ValR2)
-						} else {
-							tag = shortName(modelSt.ID) + ": Ready"
-						}
-					}
-					return layout.Inset{Right: rightPad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.Badge(gtx, th, tag, tone)
-					})
-				})
-			})
-		}))
-	}
-
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
-}
-
-func (p *EvoStudioPanel) layoutStepHeader(gtx layout.Context, th *theme.Theme, stepNum, title string, badgeText string, badgeTone components.Tone) layout.Dimensions {
-	return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				sz := gtx.Dp(unit.Dp(20))
-				rect := image.Rect(0, 0, sz, sz)
-				rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
-				paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
-				paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-				cgtx := gtx
-				cgtx.Constraints = layout.Exact(image.Pt(sz, sz))
-				return layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, stepNum)
-					lbl.TextSize = unit.Sp(12)
-					lbl.Font.Weight = font.Bold
-					lbl.Color = th.Pal.TextPrimary
-					return lbl.Layout(gtx)
-				})
-			}),
-			layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body1(th.Mat, title)
-				lbl.TextSize = unit.Sp(12.5)
-				lbl.Font.Weight = font.SemiBold
-				lbl.MaxLines = 1
-				lbl.Color = th.Pal.TextPrimary
-				return lbl.Layout(gtx)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if badgeText == "" {
-					return layout.Dimensions{}
+				leftSections := []layout.Widget{
+					func(gtx layout.Context) layout.Dimensions {
+						return p.layoutTargetSection(gtx, th, st, leftDp)
+					},
+					func(gtx layout.Context) layout.Dimensions {
+						return p.layoutSolverSection(gtx, th, st, leftDp)
+					},
 				}
-				return components.Badge(gtx, th, badgeText, badgeTone)
-			}),
-		)
-	})
+				rightSections := []layout.Widget{
+					func(gtx layout.Context) layout.Dimensions {
+						return p.layoutLiveTelemetryBar(gtx, th, st)
+					},
+					func(gtx layout.Context) layout.Dimensions {
+						return p.layoutResultsSection(gtx, th, st, rightDp)
+					},
+				}
+
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						cgtx := gtx
+						cgtx.Constraints.Min = image.Pt(leftW, gtx.Constraints.Max.Y)
+						cgtx.Constraints.Max = image.Pt(leftW, gtx.Constraints.Max.Y)
+						p.leftList.Axis = layout.Vertical
+						return p.leftList.Layout(cgtx, len(leftSections), func(gtx layout.Context, i int) layout.Dimensions {
+							return leftSections[i](gtx)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						var dx int
+						dims := p.setupSplit.LayoutVertical(gtx, th, &dx)
+						if dx != 0 && availPx > 0 {
+							p.setupSplitRatio = clampF64(p.setupSplitRatio+float64(dx)/float64(availPx), 0.28, 0.62)
+							p.ClampSetupSplitWidth(availPx, pxPerDp)
+							p.ctrl.MarkDirty(app.DirtyLayout)
+						}
+						return dims
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						p.rightList.Axis = layout.Vertical
+						return p.rightList.Layout(gtx, len(rightSections), func(gtx layout.Context, i int) layout.Dimensions {
+							return rightSections[i](gtx)
+						})
+					}),
+				)
+			}
+
+			// Narrow layout: single vertical scrollable column.
+			sections := []layout.Widget{
+				func(gtx layout.Context) layout.Dimensions {
+					return p.layoutTargetSection(gtx, th, st, panelW)
+				},
+				func(gtx layout.Context) layout.Dimensions {
+					return p.layoutSolverSection(gtx, th, st, panelW)
+				},
+				func(gtx layout.Context) layout.Dimensions {
+					return p.layoutLiveTelemetryBar(gtx, th, st)
+				},
+				func(gtx layout.Context) layout.Dimensions {
+					return p.layoutResultsSection(gtx, th, st, panelW)
+				},
+			}
+			p.list.Axis = layout.Vertical
+			return p.list.Layout(gtx, len(sections), func(gtx layout.Context, i int) layout.Dimensions {
+				return sections[i](gtx)
+			})
+		}),
+	)
 }
 
-func (p *EvoStudioPanel) layoutStep1Parts(gtx layout.Context, th *theme.Theme, st app.LiveEvoSnapshot, panelW float32) layout.Dimensions {
+func (p *EvoStudioPanel) layoutStudioHeader(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	return flatToolbar(gtx, th, 32,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return components.SegmentedControl(gtx, th, []string{"Evolution Optimizer", "Mission Inverse Designer"}, p.activeTab, p.tabClicks[:], components.SegmentedOpts{FullWidth: true, HeightDp: unit.Dp(24)}, func(idx int) {
+				p.activeTab = idx
+			})
+		}),
+	)
+}
+
+func (p *EvoStudioPanel) layoutTargetSection(gtx layout.Context, th *theme.Theme, st app.LiveEvoSnapshot, panelW float32) layout.Dimensions {
 	activeIdx := 0
 	for i, opt := range evoPartOptions {
 		if st.Part == opt.kind {
@@ -348,59 +332,47 @@ func (p *EvoStudioPanel) layoutStep1Parts(gtx layout.Context, th *theme.Theme, s
 		}
 	}
 
-	return components.Card(gtx, th, "", func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return p.layoutStepHeader(gtx, th, "1", "What to Optimize", partDisplayName(st.Part), components.ToneNeutral)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				twoCol := panelW >= 540
-				if !twoCol {
-					return (&layout.List{Axis: layout.Vertical}).Layout(gtx, len(evoPartOptions), func(gtx layout.Context, idx int) layout.Dimensions {
-						bottom := unit.Dp(6)
-						if idx == len(evoPartOptions)-1 {
-							bottom = 0
-						}
-						return layout.Inset{Bottom: bottom}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return p.layoutPartCard(gtx, th, idx, activeIdx == idx, st.Running)
-						})
-					})
-				}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, fmt.Sprintf("Target Component (%s)", partDisplayName(st.Part)), true, nil)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			twoCol := panelW >= 540
+			if !twoCol {
+				return (&layout.List{Axis: layout.Vertical}).Layout(gtx, len(evoPartOptions), func(gtx layout.Context, idx int) layout.Dimensions {
+					return p.layoutPartRow(gtx, th, idx, activeIdx == idx, st.Running)
+				})
+			}
 
-				var rows []layout.FlexChild
-				for i := 0; i < len(evoPartOptions); i += 2 {
-					leftIdx := i
-					rightIdx := i + 1
-					isLastRow := rightIdx >= len(evoPartOptions)-1
-					rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						bottom := unit.Dp(6)
-						if isLastRow {
-							bottom = 0
-						}
-						return layout.Inset{Bottom: bottom}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-									return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return p.layoutPartCard(gtx, th, leftIdx, activeIdx == leftIdx, st.Running)
-									})
-								}),
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-									if rightIdx >= len(evoPartOptions) {
-										return layout.Dimensions{}
-									}
-									return p.layoutPartCard(gtx, th, rightIdx, activeIdx == rightIdx, st.Running)
-								}),
-							)
-						})
-					}))
-				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
-			}),
-		)
-	})
+			var rows []layout.FlexChild
+			for i := 0; i < len(evoPartOptions); i += 2 {
+				leftIdx := i
+				rightIdx := i + 1
+				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return p.layoutPartRow(gtx, th, leftIdx, activeIdx == leftIdx, st.Running)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							sz := image.Pt(1, gtx.Dp(unit.Dp(42)))
+							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
+							return layout.Dimensions{Size: sz}
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							if rightIdx >= len(evoPartOptions) {
+								return layout.Dimensions{}
+							}
+							return p.layoutPartRow(gtx, th, rightIdx, activeIdx == rightIdx, st.Running)
+						}),
+					)
+				}))
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+		}),
+	)
 }
 
-func (p *EvoStudioPanel) layoutPartCard(gtx layout.Context, th *theme.Theme, idx int, selected, disabled bool) layout.Dimensions {
+func (p *EvoStudioPanel) layoutPartRow(gtx layout.Context, th *theme.Theme, idx int, selected, disabled bool) layout.Dimensions {
 	opt := evoPartOptions[idx]
 	clk := &p.partClicks[idx]
 	for clk.Clicked(gtx) {
@@ -409,69 +381,34 @@ func (p *EvoStudioPanel) layoutPartCard(gtx layout.Context, th *theme.Theme, idx
 		}
 	}
 
-	bg := th.Pal.BgPanel
-	border := th.Pal.BorderSubtle
-	borderW := float32(1)
-	if selected {
-		bg = th.Pal.BgSelection
-		border = th.Pal.AccentPrimary
-		borderW = 1.5
-	} else if clk.Hovered() && !disabled {
-		bg = th.Pal.BgHover
-	}
-
-	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		macro := op.Record(gtx.Ops)
-		dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(5), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+	dims := components.SelectableListRow(gtx, th, clk, components.SelectableListRowOpts{
+		Selected: selected,
+		HeightDp: unit.Dp(42),
+		PadH:     unit.Dp(10),
+		Disabled: disabled,
+	}, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						sz := gtx.Dp(unit.Dp(12))
-						outer := clip.UniformRRect(image.Rect(0, 0, sz, sz), gtx.Dp(unit.Dp(1)))
-						ringCol := th.Pal.BorderStrong
-						if selected {
-							ringCol = th.Pal.AccentPrimary
-						}
-						paint.FillShape(gtx.Ops, ringCol, clip.Stroke{Path: outer.Path(gtx.Ops), Width: 1}.Op())
-						if selected {
-							pad := gtx.Dp(unit.Dp(3))
-							paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect(image.Rect(pad, pad, sz-pad, sz-pad)).Op())
-						}
-						return layout.Dimensions{Size: image.Pt(sz, sz)}
-					})
+					lbl := material.Body2(th.Mat, opt.title)
+					lbl.TextSize = unit.Sp(12)
+					lbl.Font.Weight = font.SemiBold
+					lbl.MaxLines = 1
+					lbl.Color = th.Pal.TextPrimary
+					return lbl.Layout(gtx)
 				}),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, opt.title)
-							lbl.TextSize = unit.Sp(12)
-							lbl.Font.Weight = font.SemiBold
-							lbl.MaxLines = 1
-							lbl.Color = th.Pal.TextPrimary
-							return lbl.Layout(gtx)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							sub := material.Body2(th.Mat, opt.subtitle)
-							sub.TextSize = unit.Sp(12)
-							sub.MaxLines = 2
-							sub.Color = th.Pal.TextSecondary
-							return layout.Inset{Top: unit.Dp(1)}.Layout(gtx, sub.Layout)
-						}),
-					)
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					sub := material.Body2(th.Mat, opt.subtitle)
+					sub.TextSize = unit.Sp(12)
+					sub.MaxLines = 1
+					sub.Color = th.Pal.TextSecondary
+					return sub.Layout(gtx)
 				}),
 			)
 		})
-		call := macro.Stop()
-
-		w := max(dims.Size.X, gtx.Constraints.Max.X)
-		rect := image.Rect(0, 0, w, dims.Size.Y)
-		rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(2)))
-		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-		if selected && rect.Dy() > 2 {
-			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(1, 1), Max: image.Pt(3, rect.Max.Y-1)}.Op())
-		}
-		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: borderW}.Op())
-		call.Add(gtx.Ops)
-		return layout.Dimensions{Size: rect.Max}
 	})
+	if dims.Size.X > 0 && dims.Size.Y > 0 {
+		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, dims.Size.Y-1), Max: dims.Size}.Op())
+	}
+	return dims
 }

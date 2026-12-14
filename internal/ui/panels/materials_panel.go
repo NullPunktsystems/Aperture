@@ -210,22 +210,15 @@ func (m *MaterialsLibrarySection) layoutCatalogRow(
 ) layout.Dimensions {
 	h := gtx.Dp(unit.Dp(24))
 	w := gtx.Constraints.Max.X
-	bg := th.Pal.BgCanvas
-	if even {
-		bg = th.Pal.BgPanel
+	if even && !selected {
+		paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(w, h)}.Op())
 	}
-	if selected {
-		bg = th.Pal.BgHeader
-	}
-	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		rect := image.Rect(0, 0, w, h)
-		paint.FillShape(gtx.Ops, bg, clip.Rect(rect).Op())
-		if selected {
-			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(gtx.Dp(unit.Dp(3)), h)}.Op())
-		}
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
-
-		components.HRow(gtx, h, unit.Dp(8),
+	dims := components.SelectableListRow(gtx, th, clk, components.SelectableListRowOpts{
+		Selected: selected,
+		HeightDp: unit.Dp(24),
+		PadH:     unit.Dp(8),
+	}, func(gtx layout.Context) layout.Dimensions {
+		return components.HRow(gtx, h, 0,
 			layout.Flexed(2.2, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, item.Name)
 				lbl.TextSize = unit.Sp(12)
@@ -249,8 +242,9 @@ func (m *MaterialsLibrarySection) layoutCatalogRow(
 				return compactCellLabel(gtx, th, h, fmt.Sprintf("%.0f K", item.MaxServiceTempK))
 			}),
 		)
-		return layout.Dimensions{Size: image.Pt(w, h)}
 	})
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
+	return dims
 }
 
 func compactCellLabel(gtx layout.Context, th *theme.Theme, h int, text string) layout.Dimensions {

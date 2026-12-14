@@ -24,240 +24,239 @@ import (
 	"sort"
 )
 
-func (p *EvoStudioPanel) layoutStep3Results(gtx layout.Context, th *theme.Theme, st app.LiveEvoSnapshot, panelW float32) layout.Dimensions {
-	badgeText := ""
-	badgeTone := components.ToneNeutral
+func (p *EvoStudioPanel) layoutResultsSection(gtx layout.Context, th *theme.Theme, st app.LiveEvoSnapshot, panelW float32) layout.Dimensions {
+	title := "Results & MAP-Elites Archive"
 	if st.Running {
-		badgeText = "RUNNING"
-		badgeTone = components.ToneAccent
+		title = "Results & MAP-Elites Archive (Running)"
 	} else if st.AppliedNote != "" {
-		badgeText = "APPLIED"
-		badgeTone = components.ToneNeutral
+		title = "Results & MAP-Elites Archive (Applied)"
 	} else if st.Result != nil {
-		badgeText = "READY TO APPLY"
-		badgeTone = components.ToneNeutral
+		title = "Results & MAP-Elites Archive (Ready)"
 	}
 
-	return components.Card(gtx, th, "", func(gtx layout.Context) layout.Dimensions {
-		children := []layout.FlexChild{
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return p.layoutStepHeader(gtx, th, "3", "Results, MAP-Elites Archive & Apply", badgeText, badgeTone)
-			}),
-		}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, title, true, nil)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(8), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				var children []layout.FlexChild
 
-		if st.LastError != "" {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return p.layoutInlineBanner(gtx, th, "Optimization failed: "+st.LastError, components.ToneCritical)
-			}))
-		} else if st.StatusNote != "" {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return p.layoutInlineBanner(gtx, th, st.StatusNote, components.ToneCaution)
-			}))
-		}
+				if st.LastError != "" {
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return p.layoutInlineBanner(gtx, th, "Optimization failed: "+st.LastError, components.ToneCritical)
+					}))
+				} else if st.StatusNote != "" {
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return p.layoutInlineBanner(gtx, th, st.StatusNote, components.ToneCaution)
+					}))
+				}
 
-		if st.Running {
-			if len(st.LiveHistory) >= 2 {
+				if st.Running {
+					if len(st.LiveHistory) >= 2 {
+						children = append(children,
+							layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								h := gtx.Dp(unit.Dp(200))
+								cgtx := gtx
+								cgtx.Constraints.Min.Y = h
+								cgtx.Constraints.Max.Y = h
+								return p.layoutHistoryChart(cgtx, th, partDisplayName(st.Part), st.LiveHistory)
+							}),
+						)
+					} else {
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, "Evaluating candidate designs in the background; the 3D viewport stays interactive.")
+							lbl.TextSize = unit.Sp(12)
+							lbl.Color = th.Pal.TextSecondary
+							return lbl.Layout(gtx)
+						}))
+					}
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+				}
+
+				if st.Result == nil {
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, "Configure target, loops, and constraints, then click Run to build the MAP-Elites archive and compare Before vs After performance.")
+						lbl.TextSize = unit.Sp(12)
+						lbl.Color = th.Pal.TextSecondary
+						return lbl.Layout(gtx)
+					}))
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+				}
+
+				res := st.Result
+
+				// 1. Named Archetype Champions Strip
+				archetypes := extractNamedArchetypes(res)
+				if len(archetypes) > 0 {
+					children = append(children,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return p.layoutArchetypeStrip(gtx, th, archetypes, panelW)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+					)
+				}
+
+				// 2. Interactive 2D MAP-Elites Quality-Diversity Heatmap + Selected Niche Inspector
+				if res.MAPElites != nil && res.MAPElites.Rows > 0 && res.MAPElites.Cols > 0 {
+					children = append(children,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return p.layoutMAPElitesSection(gtx, th, res.MAPElites, panelW)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+					)
+				}
+
+				// 3. Before vs After Comparison Table
+				headers := []string{"Metric", "Before", "After", "Change"}
+				weights := []float32{1.45, 0.85, 0.85, 0.95}
+				if panelW < 420 {
+					weights = []float32{1.25, 0.80, 0.80, 1.0}
+				}
+				rows := buildComparisonRows(res)
 				children = append(children,
-					layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						h := gtx.Dp(unit.Dp(200))
-						cgtx := gtx
-						cgtx.Constraints.Min.Y = h
-						cgtx.Constraints.Max.Y = h
-						return p.layoutHistoryChart(cgtx, th, partDisplayName(st.Part), st.LiveHistory)
+						return components.DataTable(gtx, th, headers, weights, rows)
 					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
 				)
-			} else {
+
+				// 4. Hall of Fame (Top-5 Designs)
+				hof := extractHallOfFame(res, 5)
+				if len(hof) > 0 {
+					children = append(children,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return p.layoutHallOfFame(gtx, th, hof)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+					)
+				}
+
+				// 5. SIMP topology heatmap (when applicable)
+				if res.TopologyResult != nil && len(res.TopologyResult.Densities) > 0 {
+					children = append(children,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return p.layoutSIMPHeatmap(gtx, th, res.TopologyResult, "Optimized Rib Structure")
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+					)
+				}
+
+				// 6. Convergence + Pareto Trade-off Charts
+				hasHistory := len(res.History) >= 2
+				hasPareto := len(res.ParetoFront) >= 2 || (res.MAPElites != nil && len(res.MAPElites.Cells) >= 2)
+				if hasHistory || hasPareto {
+					children = append(children,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							convWidget := func(gtx layout.Context) layout.Dimensions {
+								h := gtx.Dp(unit.Dp(210))
+								cgtx := gtx
+								cgtx.Constraints.Min.Y = h
+								cgtx.Constraints.Max.Y = h
+								return p.layoutHistoryChart(cgtx, th, partDisplayName(res.Part), res.History)
+							}
+							paretoWidget := func(gtx layout.Context) layout.Dimensions {
+								h := gtx.Dp(unit.Dp(210))
+								cgtx := gtx
+								cgtx.Constraints.Min.Y = h
+								cgtx.Constraints.Max.Y = h
+								return p.layoutParetoChart(cgtx, th, res)
+							}
+							if hasHistory && hasPareto && panelW >= 720 {
+								return layoutTwoCol(gtx, convWidget, paretoWidget)
+							}
+							var cRows []layout.FlexChild
+							if hasHistory {
+								cRows = append(cRows, layout.Rigid(convWidget))
+							}
+							if hasHistory && hasPareto {
+								cRows = append(cRows, layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout))
+							}
+							if hasPareto {
+								cRows = append(cRows, layout.Rigid(paretoWidget))
+							}
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx, cRows...)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+					)
+				}
+
+				if st.AppliedNote != "" {
+					children = append(children,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return p.layoutInlineBanner(gtx, th, st.AppliedNote, components.ToneNeutral)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+					)
+				}
+				if st.ExportNote != "" {
+					children = append(children,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return p.layoutInlineBanner(gtx, th, st.ExportNote, components.ToneNeutral)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+					)
+				}
+
+				// 7. Action Row: Apply Best | Revert | Export JSON | Reset
 				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, "Evaluating candidate designs in the background — the 3D viewport stays interactive.")
-					lbl.TextSize = unit.Sp(12)
-					lbl.Color = th.Pal.TextSecondary
-					return lbl.Layout(gtx)
+					applyLabel := "Apply Best to Aircraft"
+					applyPrimary := true
+					if st.AppliedNote != "" {
+						applyLabel = "Apply Best Again"
+						applyPrimary = false
+					}
+					row1 := func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1.3, func(gtx layout.Context) layout.Dimensions {
+								gtxA := gtx
+								gtxA.Constraints.Min.X = gtx.Constraints.Max.X
+								return components.ActionButton(gtxA, th, &p.btnApply, applyLabel, applyPrimary, color.NRGBA{}, func() {
+									_ = p.ctrl.ApplyBestEvoCandidate()
+								})
+							}),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								gtxB := gtx
+								gtxB.Constraints.Min.X = gtx.Constraints.Max.X
+								return components.ActionButton(gtxB, th, &p.btnRevert, "Revert to Baseline", false, color.NRGBA{}, func() {
+									_ = p.ctrl.RevertEvoToBaseline()
+								})
+							}),
+						)
+					}
+					row2 := func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								gtxE := gtx
+								gtxE.Constraints.Min.X = gtx.Constraints.Max.X
+								return components.ActionButton(gtxE, th, &p.btnExportJSON, "Export Genome JSON", false, color.NRGBA{}, func() {
+									_, _ = p.ctrl.ExportEvoGenomeJSON(res.Best)
+								})
+							}),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								gtxR := gtx
+								gtxR.Constraints.Min.X = gtx.Constraints.Max.X
+								return components.ActionButton(gtxR, th, &p.btnReset, "Reset / Discard", false, color.NRGBA{}, func() {
+									p.hasSelectedCell = false
+									p.ctrl.ResetEvo()
+								})
+							}),
+						)
+					}
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(row1),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+						layout.Rigid(row2),
+					)
 				}))
-			}
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-		}
 
-		if st.Result == nil {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, "Configure loop count, algorithm, and constraints above, then click Run to build the MAP-Elites archive and compare Before vs After performance.")
-				lbl.TextSize = unit.Sp(12)
-				lbl.Color = th.Pal.TextSecondary
-				return lbl.Layout(gtx)
-			}))
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-		}
-
-		res := st.Result
-
-		// 1. Named Archetype Champions Strip
-		archetypes := extractNamedArchetypes(res)
-		if len(archetypes) > 0 {
-			children = append(children,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.layoutArchetypeStrip(gtx, th, archetypes, panelW)
-				}),
-				layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-			)
-		}
-
-		// 2. Interactive 2D MAP-Elites Quality-Diversity Heatmap + Selected Niche Inspector
-		if res.MAPElites != nil && res.MAPElites.Rows > 0 && res.MAPElites.Cols > 0 {
-			children = append(children,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.layoutMAPElitesSection(gtx, th, res.MAPElites, panelW)
-				}),
-				layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-			)
-		}
-
-		// 3. Before vs After Comparison Table
-		headers := []string{"Metric", "Before", "After", "Change"}
-		weights := []float32{1.45, 0.85, 0.85, 0.95}
-		if panelW < 420 {
-			weights = []float32{1.25, 0.80, 0.80, 1.0}
-		}
-		rows := buildComparisonRows(res)
-		children = append(children,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.DataTable(gtx, th, headers, weights, rows)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-		)
-
-		// 4. Hall of Fame (Top-5 Designs)
-		hof := extractHallOfFame(res, 5)
-		if len(hof) > 0 {
-			children = append(children,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.layoutHallOfFame(gtx, th, hof)
-				}),
-				layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-			)
-		}
-
-		// 5. SIMP topology heatmap (when applicable)
-		if res.TopologyResult != nil && len(res.TopologyResult.Densities) > 0 {
-			children = append(children,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.layoutSIMPHeatmap(gtx, th, res.TopologyResult, "Optimized Rib Structure")
-				}),
-				layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-			)
-		}
-
-		// 6. Convergence + Pareto Trade-off Charts (side-by-side on wide, stacked on narrow)
-		hasHistory := len(res.History) >= 2
-		hasPareto := len(res.ParetoFront) >= 2 || (res.MAPElites != nil && len(res.MAPElites.Cells) >= 2)
-		if hasHistory || hasPareto {
-			children = append(children,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					convWidget := func(gtx layout.Context) layout.Dimensions {
-						h := gtx.Dp(unit.Dp(210))
-						cgtx := gtx
-						cgtx.Constraints.Min.Y = h
-						cgtx.Constraints.Max.Y = h
-						return p.layoutHistoryChart(cgtx, th, partDisplayName(res.Part), res.History)
-					}
-					paretoWidget := func(gtx layout.Context) layout.Dimensions {
-						h := gtx.Dp(unit.Dp(210))
-						cgtx := gtx
-						cgtx.Constraints.Min.Y = h
-						cgtx.Constraints.Max.Y = h
-						return p.layoutParetoChart(cgtx, th, res)
-					}
-					if hasHistory && hasPareto && panelW >= 720 {
-						return layoutTwoCol(gtx, convWidget, paretoWidget)
-					}
-					var cRows []layout.FlexChild
-					if hasHistory {
-						cRows = append(cRows, layout.Rigid(convWidget))
-					}
-					if hasHistory && hasPareto {
-						cRows = append(cRows, layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout))
-					}
-					if hasPareto {
-						cRows = append(cRows, layout.Rigid(paretoWidget))
-					}
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, cRows...)
-				}),
-				layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-			)
-		}
-
-		if st.AppliedNote != "" {
-			children = append(children,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.layoutInlineBanner(gtx, th, st.AppliedNote, components.ToneNeutral)
-				}),
-				layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-			)
-		}
-		if st.ExportNote != "" {
-			children = append(children,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.layoutInlineBanner(gtx, th, st.ExportNote, components.ToneAccent)
-				}),
-				layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-			)
-		}
-
-		// 7. Action Row: Apply Best | Undo / Revert | Export JSON | Reset
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			applyLabel := "Apply Best to Aircraft"
-			applyPrimary := true
-			if st.AppliedNote != "" {
-				applyLabel = "Apply Best Again"
-				applyPrimary = false
-			}
-			row1 := func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1.3, func(gtx layout.Context) layout.Dimensions {
-						gtxA := gtx
-						gtxA.Constraints.Min.X = gtx.Constraints.Max.X
-						return components.ActionButton(gtxA, th, &p.btnApply, applyLabel, applyPrimary, color.NRGBA{}, func() {
-							_ = p.ctrl.ApplyBestEvoCandidate()
-						})
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						gtxB := gtx
-						gtxB.Constraints.Min.X = gtx.Constraints.Max.X
-						return components.ActionButton(gtxB, th, &p.btnRevert, "Revert to Baseline", false, color.NRGBA{}, func() {
-							_ = p.ctrl.RevertEvoToBaseline()
-						})
-					}),
-				)
-			}
-			row2 := func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						gtxE := gtx
-						gtxE.Constraints.Min.X = gtx.Constraints.Max.X
-						return components.ActionButton(gtxE, th, &p.btnExportJSON, "Export Genome JSON", false, color.NRGBA{}, func() {
-							_, _ = p.ctrl.ExportEvoGenomeJSON(res.Best)
-						})
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						gtxR := gtx
-						gtxR.Constraints.Min.X = gtx.Constraints.Max.X
-						return components.ActionButton(gtxR, th, &p.btnReset, "Reset / Discard", false, color.NRGBA{}, func() {
-							p.hasSelectedCell = false
-							p.ctrl.ResetEvo()
-						})
-					}),
-				)
-			}
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(row1),
-				layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-				layout.Rigid(row2),
-			)
-		}))
-
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-	})
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+			})
+		}),
+	)
 }
 
 type namedArchetype struct {
@@ -427,12 +426,33 @@ func (p *EvoStudioPanel) layoutMAPElitesSection(gtx layout.Context, th *theme.Th
 		}),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if panelW >= 680 {
+			if panelW >= 620 {
+				pxPerDp := max(gtx.Metric.PxPerDp, 1)
+				splitW := max(6, gtx.Dp(unit.Dp(6)))
+				availPx := max(2, gtx.Constraints.Max.X-splitW)
+				leftW := p.ClampArchiveSplitWidth(availPx, pxPerDp)
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-					layout.Flexed(1.15, func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, gridWidget)
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						cgtx := gtx
+						cgtx.Constraints.Min.X = leftW
+						cgtx.Constraints.Max.X = leftW
+						return gridWidget(cgtx)
 					}),
-					layout.Flexed(0.85, inspectorWidget),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						cgtx := gtx
+						cgtx.Constraints.Max.Y = gtx.Dp(unit.Dp(260))
+						var dx int
+						dims := p.archiveSplit.LayoutVertical(cgtx, th, &dx)
+						if dx != 0 && availPx > 0 {
+							p.archiveSplitRatio = clampF64(p.archiveSplitRatio+float64(dx)/float64(availPx), 0.38, 0.72)
+							p.ClampArchiveSplitWidth(availPx, pxPerDp)
+							p.ctrl.MarkDirty(app.DirtyLayout)
+						}
+						return dims
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, inspectorWidget)
+					}),
 				)
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -611,36 +631,34 @@ func (p *EvoStudioPanel) layoutSelectedNicheInspector(gtx layout.Context, th *th
 	rows = appendEvoNicheObservablesRow(rows, c)
 	rows = append(rows, []components.TableCell{{Text: "Epistemic Sigma"}, {Text: fmt.Sprintf("%.3f", cell.UncertaintySigma)}})
 
-	return components.Card(gtx, th, "", func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, "Selected Niche Inspector")
-						lbl.TextSize = unit.Sp(12.5)
-						lbl.Font.Weight = font.SemiBold
-						lbl.Color = th.Pal.TextPrimary
-						return lbl.Layout(gtx)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.Badge(gtx, th, verifyTag, verifyTone)
-					}),
-				)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.DataTable(gtx, th, []string{"Field", "Value"}, []float32{1.0, 1.1}, rows)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				gtxBtn := gtx
-				gtxBtn.Constraints.Min.X = gtx.Constraints.Max.X
-				return components.ActionButton(gtxBtn, th, &p.btnApplyNiche, "Apply Selected Niche", false, color.NRGBA{}, func() {
-					_ = p.ctrl.ApplyEvoCandidate(cell.Candidate, cell.Archetype)
-				})
-			}),
-		)
-	})
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, "Selected Niche Inspector")
+					lbl.TextSize = unit.Sp(12)
+					lbl.Font.Weight = font.SemiBold
+					lbl.Color = th.Pal.TextPrimary
+					return lbl.Layout(gtx)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.Badge(gtx, th, verifyTag, verifyTone)
+				}),
+			)
+		}),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.DataTable(gtx, th, []string{"Field", "Value"}, []float32{1.0, 1.1}, rows)
+		}),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtxBtn := gtx
+			gtxBtn.Constraints.Min.X = gtx.Constraints.Max.X
+			return components.ActionButton(gtxBtn, th, &p.btnApplyNiche, "Apply Selected Niche", false, color.NRGBA{}, func() {
+				_ = p.ctrl.ApplyEvoCandidate(cell.Candidate, cell.Archetype)
+			})
+		}),
+	)
 }
 
 func extractHallOfFame(res *evo.EvolutionResult, maxN int) []evo.Candidate {
@@ -675,7 +693,7 @@ func extractHallOfFame(res *evo.EvolutionResult, maxN int) []evo.Candidate {
 func (p *EvoStudioPanel) layoutHallOfFame(gtx layout.Context, th *theme.Theme, top []evo.Candidate) layout.Dimensions {
 	var rows []layout.FlexChild
 	rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return p.fieldLabel(gtx, th, "Hall of Fame — Top-5 Designs")
+		return p.fieldLabel(gtx, th, "Hall of Fame - Top-5 Designs")
 	}))
 
 	// Header

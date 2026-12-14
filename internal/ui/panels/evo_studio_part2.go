@@ -2,9 +2,12 @@ package panels
 
 import (
 	"fmt"
+	"image"
+	"image/color"
+	"math"
+
 	"gioui.org/font"
 	"gioui.org/layout"
-	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -13,12 +16,9 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/evo"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
-	"image"
-	"image/color"
-	"math"
 )
 
-func (p *EvoStudioPanel) layoutStep2GoalCompute(gtx layout.Context, th *theme.Theme, st app.LiveEvoSnapshot, panelW float32) layout.Dimensions {
+func (p *EvoStudioPanel) layoutSolverSection(gtx layout.Context, th *theme.Theme, st app.LiveEvoSnapshot, panelW float32) layout.Dimensions {
 	activeObj := 0
 	for i, o := range evoObjectiveOptions {
 		if st.Objective == o.preset {
@@ -50,7 +50,7 @@ func (p *EvoStudioPanel) layoutStep2GoalCompute(gtx layout.Context, th *theme.Th
 		}
 	}
 
-	// Sync sliders when user is not dragging
+	// Sync sliders when user is not dragging.
 	components.SetSliderNorm(&p.slGenerations, float64(st.Generations), 5, 500)
 	components.SetSliderNorm(&p.slPopSize, float64(st.PopSize), 8, 128)
 	components.SetSliderNorm(&p.slMutSigma, st.MutationSigma, 0.03, 0.50)
@@ -59,311 +59,271 @@ func (p *EvoStudioPanel) layoutStep2GoalCompute(gtx layout.Context, th *theme.Th
 	components.SetSliderNorm(&p.slStaticMarg, st.MinStaticMarginPct, -5.0, 25.0)
 	components.SetSliderNorm(&p.slMaxRCS, st.MaxRCSdBsm, -40.0, 20.0)
 
-	algoBadge := fmt.Sprintf("%d loops · Pop %d", st.Generations, st.PopSize)
-
-	return components.Card(gtx, th, "", func(gtx layout.Context) layout.Dimensions {
-		children := []layout.FlexChild{
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return p.layoutStepHeader(gtx, th, "2", "Solver, Loops & Constraints", algoBadge, components.ToneNeutral)
-			}),
-			// Algorithm mode: MAP-Elites (QD) vs NSGA-II / ES
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return p.fieldLabel(gtx, th, "Search Algorithm")
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.SegmentedControl(gtx, th, []string{"MAP-Elites (QD)", "NSGA-II / ES"}, algoIdx, p.algoClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
-					if !st.Running {
-						p.ctrl.SetEvoUseMAPElites(idx == 0)
-					}
-				})
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-
-			// Optimization Goal
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return p.fieldLabel(gtx, th, "Optimization Goal")
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if panelW >= 540 {
-					labels := make([]string, len(evoObjectiveOptions))
-					for i, opt := range evoObjectiveOptions {
-						labels[i] = opt.label
-					}
-					return components.SegmentedControl(gtx, th, labels, activeObj, p.objClicks[:len(evoObjectiveOptions)], components.SegmentedOpts{FullWidth: true}, func(idx int) {
-						if !st.Running && idx >= 0 && idx < len(evoObjectiveOptions) {
-							p.ctrl.SetEvoObjective(evoObjectiveOptions[idx].preset)
-						}
-					})
-				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	children := []layout.FlexChild{
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, "Solver & Constraints", true, nil)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				inner := []layout.FlexChild{
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return p.layoutObjectivePair(gtx, th, 0, 1, activeObj, st.Running)
+						return p.fieldLabel(gtx, th, "Search Algorithm")
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.SegmentedControl(gtx, th, []string{"MAP-Elites (QD)", "NSGA-II / ES"}, algoIdx, p.algoClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
+							if !st.Running {
+								p.ctrl.SetEvoUseMAPElites(idx == 0)
+							}
 						})
 					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return p.layoutObjectivePair(gtx, th, 2, 3, activeObj, st.Running)
-					}),
-				)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-
-			// Evolution Loops (Generations): Quick presets + stepper + slider
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return p.fieldLabel(gtx, th, "Evolution Loops (5..500)")
+						return p.fieldLabel(gtx, th, "Optimization Goal")
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						if panelW >= 540 {
+							labels := make([]string, len(evoObjectiveOptions))
+							for i, opt := range evoObjectiveOptions {
+								labels[i] = opt.label
+							}
+							return components.SegmentedControl(gtx, th, labels, activeObj, p.objClicks[:len(evoObjectiveOptions)], components.SegmentedOpts{FullWidth: true}, func(idx int) {
+								if !st.Running && idx >= 0 && idx < len(evoObjectiveOptions) {
+									p.ctrl.SetEvoObjective(evoObjectiveOptions[idx].preset)
+								}
+							})
+						}
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.Button(gtx, th, &p.btnLoopMinus, "-5", components.ButtonSecondary, components.ButtonCompact, false, func() {
-									if !st.Running {
-										p.ctrl.SetEvoGenerations(st.Generations - 5)
-									}
+								return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return p.layoutObjectivePair(gtx, th, 0, 1, activeObj, st.Running)
 								})
 							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.Button(gtx, th, &p.btnLoopPlus, "+5", components.ButtonSecondary, components.ButtonCompact, false, func() {
+								return p.layoutObjectivePair(gtx, th, 2, 3, activeObj, st.Running)
+							}),
+						)
+					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+
+					// Single clean Evolution Loops control (replaces stacked stepper + presets + slider).
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Evolution Loops", fmt.Sprintf("%d loops", st.Generations), &p.slGenerations, float64(st.Generations), 5, 500)
+						if (ev.Changed || ev.DragEnd) && !st.Running {
+							p.ctrl.SetEvoGenerations(int(math.Round(ev.Value)))
+						}
+						return d
+					}),
+
+					// Hyperparameter & constraint sliders
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						slPop := func(gtx layout.Context) layout.Dimensions {
+							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Population Size", fmt.Sprintf("%d", st.PopSize), &p.slPopSize, float64(st.PopSize), 8, 128)
+							if (ev.Changed || ev.DragEnd) && !st.Running {
+								p.ctrl.SetEvoPopSize(int(math.Round(ev.Value)))
+							}
+							return d
+						}
+						slSig := func(gtx layout.Context) layout.Dimensions {
+							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Mutation Sigma", fmt.Sprintf("%.2f", st.MutationSigma), &p.slMutSigma, st.MutationSigma, 0.03, 0.50)
+							if (ev.Changed || ev.DragEnd) && !st.Running {
+								p.ctrl.SetEvoMutationSigma(ev.Value)
+							}
+							return d
+						}
+						slGrad := func(gtx layout.Context) layout.Dimensions {
+							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Surrogate Gradient Steps", fmt.Sprintf("%d", st.GradientSteps), &p.slGradSteps, float64(st.GradientSteps), 0, 16)
+							if (ev.Changed || ev.DragEnd) && !st.Running {
+								p.ctrl.SetEvoGradientSteps(int(math.Round(ev.Value)))
+							}
+							return d
+						}
+						slMach := func(gtx layout.Context) layout.Dimensions {
+							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Target Mach", fmt.Sprintf("M %.2f", st.TargetMach), &p.slTargetMach, st.TargetMach, 0.25, 2.50)
+							if (ev.Changed || ev.DragEnd) && !st.Running {
+								p.ctrl.SetEvoTargetMach(ev.Value)
+							}
+							return d
+						}
+						slSM := func(gtx layout.Context) layout.Dimensions {
+							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Min Static Margin", fmt.Sprintf("%+.1f%% MAC", st.MinStaticMarginPct), &p.slStaticMarg, st.MinStaticMarginPct, -5.0, 25.0)
+							if (ev.Changed || ev.DragEnd) && !st.Running {
+								p.ctrl.SetEvoMinStaticMarginPct(ev.Value)
+							}
+							return d
+						}
+						slRCS := evoMaxRCSSliderWidget(p, th, st)
+
+						if panelW >= 540 {
+							flexRows := []layout.FlexChild{
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layoutTwoCol(gtx, slPop, slSig)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layoutTwoCol(gtx, slGrad, slMach)
+								}),
+							}
+							if slRCS != nil {
+								flexRows = append(flexRows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layoutTwoCol(gtx, slSM, slRCS)
+								}))
+							} else {
+								flexRows = append(flexRows, layout.Rigid(slSM))
+							}
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx, flexRows...)
+						}
+						flexRows := []layout.FlexChild{
+							layout.Rigid(slPop),
+							layout.Rigid(slSig),
+							layout.Rigid(slGrad),
+							layout.Rigid(slMach),
+							layout.Rigid(slSM),
+						}
+						if slRCS != nil {
+							flexRows = append(flexRows, layout.Rigid(slRCS))
+						}
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, flexRows...)
+					}),
+				}
+
+				if st.UseMAPElites && st.Part != evo.PartWingboxRibTopology {
+					axisLabels := []string{
+						app.EvoBehaviorAxisOptions[0].Label,
+						app.EvoBehaviorAxisOptions[1].Label,
+						app.EvoBehaviorAxisOptions[2].Label,
+					}
+					if panelW < 520 {
+						axisLabels = evoCompactAxisLabels
+					}
+					inner = append(inner,
+						layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return p.fieldLabel(gtx, th, "MAP-Elites Archive Grid")
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.SegmentedControl(gtx, th, evoArchiveBinLabels, activeBinIdx, p.archiveBinClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
+								if !st.Running && idx >= 0 && idx < len(evoArchiveBinPresets) {
+									p.ctrl.SetEvoArchiveBins(evoArchiveBinPresets[idx])
+								}
+							})
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return p.fieldLabel(gtx, th, "Behavior Space Axes")
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.SegmentedControl(gtx, th, axisLabels, st.BehaviorAxesIdx, p.behaviorAxisClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
+								if !st.Running {
+									p.ctrl.SetEvoBehaviorAxes(idx)
+								}
+							})
+						}),
+					)
+				}
+
+				inner = append(inner,
+					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								lbl := material.Body2(th.Mat, fmt.Sprintf("Deterministic RNG Seed: %d", st.Seed))
+								lbl.TextSize = unit.Sp(12)
+								lbl.Color = th.Pal.TextSecondary
+								return lbl.Layout(gtx)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.Button(gtx, th, &p.btnRandomSeed, "Randomize", components.ButtonSecondary, components.ButtonCompact, false, func() {
 									if !st.Running {
-										p.ctrl.SetEvoGenerations(st.Generations + 5)
+										p.ctrl.RandomizeEvoSeed()
 									}
 								})
 							}),
 						)
 					}),
-				)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				presetIdx := -1
-				labels := make([]string, len(evoLoopPresets))
-				for i, n := range evoLoopPresets {
-					labels[i] = fmt.Sprintf("%d", n)
-					if st.Generations == n {
-						presetIdx = i
-					}
-				}
-				return components.SegmentedControl(gtx, th, labels, presetIdx, p.loopPresetClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
-					if !st.Running && idx >= 0 && idx < len(evoLoopPresets) {
-						p.ctrl.SetEvoGenerations(evoLoopPresets[idx])
-					}
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Generations / Iterations", fmt.Sprintf("%d loops", st.Generations), &p.slGenerations, float64(st.Generations), 5, 500)
-				if (ev.Changed || ev.DragEnd) && !st.Running {
-					p.ctrl.SetEvoGenerations(int(math.Round(ev.Value)))
-				}
-				return d
-			}),
-
-			// Two-column hyperparameter sliders on wide panels
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				slPop := func(gtx layout.Context) layout.Dimensions {
-					d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Population Size", fmt.Sprintf("%d", st.PopSize), &p.slPopSize, float64(st.PopSize), 8, 128)
-					if (ev.Changed || ev.DragEnd) && !st.Running {
-						p.ctrl.SetEvoPopSize(int(math.Round(ev.Value)))
-					}
-					return d
-				}
-				slSig := func(gtx layout.Context) layout.Dimensions {
-					d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Mutation Sigma", fmt.Sprintf("%.2f", st.MutationSigma), &p.slMutSigma, st.MutationSigma, 0.03, 0.50)
-					if (ev.Changed || ev.DragEnd) && !st.Running {
-						p.ctrl.SetEvoMutationSigma(ev.Value)
-					}
-					return d
-				}
-				slGrad := func(gtx layout.Context) layout.Dimensions {
-					d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Surrogate Gradient Steps", fmt.Sprintf("%d", st.GradientSteps), &p.slGradSteps, float64(st.GradientSteps), 0, 16)
-					if (ev.Changed || ev.DragEnd) && !st.Running {
-						p.ctrl.SetEvoGradientSteps(int(math.Round(ev.Value)))
-					}
-					return d
-				}
-				slMach := func(gtx layout.Context) layout.Dimensions {
-					d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Target Mach", fmt.Sprintf("M %.2f", st.TargetMach), &p.slTargetMach, st.TargetMach, 0.25, 2.50)
-					if (ev.Changed || ev.DragEnd) && !st.Running {
-						p.ctrl.SetEvoTargetMach(ev.Value)
-					}
-					return d
-				}
-				slSM := func(gtx layout.Context) layout.Dimensions {
-					d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Min Static Margin", fmt.Sprintf("%+.1f%% MAC", st.MinStaticMarginPct), &p.slStaticMarg, st.MinStaticMarginPct, -5.0, 25.0)
-					if (ev.Changed || ev.DragEnd) && !st.Running {
-						p.ctrl.SetEvoMinStaticMarginPct(ev.Value)
-					}
-					return d
-				}
-				slRCS := evoMaxRCSSliderWidget(p, th, st)
-
-				if panelW >= 540 {
-					flexRows := []layout.FlexChild{
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layoutTwoCol(gtx, slPop, slSig)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layoutTwoCol(gtx, slGrad, slMach)
-						}),
-					}
-					if slRCS != nil {
-						flexRows = append(flexRows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layoutTwoCol(gtx, slSM, slRCS)
-						}))
-					} else {
-						flexRows = append(flexRows, layout.Rigid(slSM))
-					}
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, flexRows...)
-				}
-				flexRows := []layout.FlexChild{
-					layout.Rigid(slPop),
-					layout.Rigid(slSig),
-					layout.Rigid(slGrad),
-					layout.Rigid(slMach),
-					layout.Rigid(slSM),
-				}
-				if slRCS != nil {
-					flexRows = append(flexRows, layout.Rigid(slRCS))
-				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, flexRows...)
-			}),
-		}
-
-		// MAP-Elites Archive Grid & Behavior Axes selectors
-		if st.UseMAPElites && st.Part != evo.PartWingboxRibTopology {
-			axisLabels := []string{
-				app.EvoBehaviorAxisOptions[0].Label,
-				app.EvoBehaviorAxisOptions[1].Label,
-				app.EvoBehaviorAxisOptions[2].Label,
-			}
-			if panelW < 520 {
-				axisLabels = evoCompactAxisLabels
-			}
-			children = append(children,
-				layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.fieldLabel(gtx, th, "MAP-Elites Archive Grid")
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.SegmentedControl(gtx, th, evoArchiveBinLabels, activeBinIdx, p.archiveBinClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
-						if !st.Running && idx >= 0 && idx < len(evoArchiveBinPresets) {
-							p.ctrl.SetEvoArchiveBins(evoArchiveBinPresets[idx])
-						}
-					})
-				}),
-				layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.fieldLabel(gtx, th, "Behavior Space Axes")
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.SegmentedControl(gtx, th, axisLabels, st.BehaviorAxesIdx, p.behaviorAxisClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
-						if !st.Running {
-							p.ctrl.SetEvoBehaviorAxes(idx)
-						}
-					})
-				}),
-			)
-		}
-
-		// Seed row + Compute backend
-		children = append(children,
-			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, fmt.Sprintf("Deterministic RNG Seed: %d", st.Seed))
-						lbl.TextSize = unit.Sp(12)
-						lbl.Color = th.Pal.TextSecondary
-						return lbl.Layout(gtx)
+					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return p.fieldLabel(gtx, th, "Compute Backend")
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.Button(gtx, th, &p.btnRandomSeed, "Randomize Seed", components.ButtonSecondary, components.ButtonCompact, false, func() {
-							if !st.Running {
-								p.ctrl.RandomizeEvoSeed()
+						return components.SegmentedControl(gtx, th, []string{"Local (Fast)", "Google Colab GPU"}, computeIdx, p.computeClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
+							if st.Running {
+								return
+							}
+							if idx == 1 {
+								p.ctrl.SetEvoBackend(evo.BackendColabGPU)
+							} else {
+								p.ctrl.SetEvoBackend(evo.BackendAuto)
 							}
 						})
 					}),
 				)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return p.fieldLabel(gtx, th, "Compute Backend")
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.SegmentedControl(gtx, th, []string{"Local (Fast)", "Google Colab GPU"}, computeIdx, p.computeClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
-					if st.Running {
-						return
-					}
-					if idx == 1 {
-						p.ctrl.SetEvoBackend(evo.BackendColabGPU)
-					} else {
-						p.ctrl.SetEvoBackend(evo.BackendAuto)
-					}
-				})
-			}),
-		)
 
-		if !isColab {
-			hwNote := "Runs locally on multi-core CPU."
-			if st.GPUProbe.Available && st.GPUProbe.DeviceName != "" {
-				vramGB := st.GPUProbe.VRAMBytes / (1024 * 1024 * 1024)
-				if vramGB > 0 {
-					hwNote = fmt.Sprintf("Local hardware: %s (%d GB VRAM)", st.GPUProbe.DeviceName, vramGB)
+				if !isColab {
+					hwNote := "Local multi-core CPU"
+					if st.GPUProbe.Available && st.GPUProbe.DeviceName != "" {
+						vramGB := st.GPUProbe.VRAMBytes / (1024 * 1024 * 1024)
+						if vramGB > 0 {
+							hwNote = fmt.Sprintf("Local: %s (%d GB VRAM)", st.GPUProbe.DeviceName, vramGB)
+						} else {
+							hwNote = fmt.Sprintf("Local: %s", st.GPUProbe.DeviceName)
+						}
+					}
+					inner = append(inner, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, hwNote)
+						lbl.TextSize = unit.Sp(12)
+						lbl.MaxLines = 1
+						lbl.Color = th.Pal.TextMuted
+						return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, lbl.Layout)
+					}))
 				} else {
-					hwNote = fmt.Sprintf("Local hardware: %s", st.GPUProbe.DeviceName)
-				}
-			}
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, hwNote)
-				lbl.TextSize = unit.Sp(12)
-				lbl.MaxLines = 1
-				lbl.Color = th.Pal.TextSecondary
-				return layout.Inset{Top: unit.Dp(5)}.Layout(gtx, lbl.Layout)
-			}))
-		} else {
-			children = append(children,
-				layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return p.fieldLabel(gtx, th, "Colab GPU Tier")
+					inner = append(inner,
+						layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									return p.fieldLabel(gtx, th, "Colab GPU Tier")
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									if st.ColabAvail {
+										return components.Badge(gtx, th, "CLI Ready", components.ToneNeutral)
+									}
+									return components.Badge(gtx, th, "Local Fallback", components.ToneCaution)
+								}),
+							)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if st.ColabAvail {
-								return components.Badge(gtx, th, "CLI Ready", components.ToneNeutral)
-							}
-							return components.Badge(gtx, th, "Local Fallback", components.ToneCaution)
+							return components.SegmentedControl(gtx, th, evoColabGPULabels, activeGPU, p.gpuClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
+								if !st.Running && idx >= 0 && idx < len(evoColabGPUs) {
+									p.ctrl.SetEvoColabGPU(evoColabGPUs[idx])
+								}
+							})
 						}),
 					)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.SegmentedControl(gtx, th, evoColabGPULabels, activeGPU, p.gpuClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
-						if !st.Running && idx >= 0 && idx < len(evoColabGPUs) {
-							p.ctrl.SetEvoColabGPU(evoColabGPUs[idx])
-						}
-					})
-				}),
-			)
-		}
+				}
 
-		// AI Surrogate toggle + Run / Progress
-		children = append(children,
-			layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return p.layoutSurrogateToggle(gtx, th, st.UseSurrogate, st.Running)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return p.layoutRunOrProgress(gtx, th, st)
-			}),
-		)
+				inner = append(inner,
+					layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.PropRowToggle(gtx, th, "AI Surrogate Speed-Up", st.UseSurrogate, false, &p.btnSurrogate, func() {
+							if !st.Running {
+								p.ctrl.SetEvoUseSurrogate(!st.UseSurrogate)
+							}
+						})
+					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return p.layoutRunOrProgress(gtx, th, st)
+					}),
+				)
 
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-	})
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, inner...)
+			})
+		}),
+	}
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
-func (p *EvoStudioPanel) layoutLiveTelemetryBar(gtx layout.Context, th *theme.Theme, st app.LiveEvoSnapshot, panelW float32) layout.Dimensions {
+func (p *EvoStudioPanel) layoutLiveTelemetryBar(gtx layout.Context, th *theme.Theme, st app.LiveEvoSnapshot) layout.Dimensions {
 	totalGens := st.TotalGens
 	if totalGens <= 0 {
 		totalGens = st.Generations
@@ -376,28 +336,32 @@ func (p *EvoStudioPanel) layoutLiveTelemetryBar(gtx layout.Context, th *theme.Th
 	if st.SurrogateR2 > 0 {
 		speedupStr = fmt.Sprintf("%.1fx (R2=%.2f)", speedup, st.SurrogateR2)
 	}
-	sigmaStr := "—"
+	sigmaStr := "-"
 	if st.EpistemicSigma > 0 {
 		sigmaStr = fmt.Sprintf("%.3f", st.EpistemicSigma)
 	}
 
-	kpis := []components.KPI{
-		{Label: "Generation", Value: fmt.Sprintf("%d / %d", st.CurrentGen, totalGens)},
-		{Label: "Evaluations", Value: fmt.Sprintf("%d", st.TotalEvals)},
-		{Label: "Surrogate Speedup", Value: speedupStr, Tone: components.ToneAccent},
-		{Label: "Epistemic Sigma", Value: sigmaStr},
-		{Label: "Exact Verified", Value: fmt.Sprintf("%d", st.ExactEvals), Tone: components.ToneNeutral},
-	}
-	cols := 5
-	if panelW < 680 {
-		cols = 3
-	}
-	if panelW < 420 {
-		cols = 2
-	}
-	return components.Card(gtx, th, "Live Telemetry & Neural Active Learning", func(gtx layout.Context) layout.Dimensions {
-		return components.KPIGrid(gtx, th, cols, kpis)
+	line := fmt.Sprintf("Gen %d/%d  |  Evals %d  |  Speedup %s  |  Sigma %s  |  Exact %d",
+		st.CurrentGen, totalGens, st.TotalEvals, speedupStr, sigmaStr, st.ExactEvals)
+
+	h := gtx.Dp(unit.Dp(28))
+	sz := image.Pt(gtx.Constraints.Max.X, h)
+	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: sz}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: sz}.Op())
+
+	cgtx := gtx
+	cgtx.Constraints = layout.Exact(sz)
+	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, line)
+			lbl.Font.Typeface = "monospace"
+			lbl.TextSize = unit.Sp(12)
+			lbl.MaxLines = 1
+			lbl.Color = th.Pal.TextSecondary
+			return lbl.Layout(gtx)
+		})
 	})
+	return layout.Dimensions{Size: sz}
 }
 
 func layoutTwoCol(gtx layout.Context, left, right layout.Widget) layout.Dimensions {
@@ -439,74 +403,6 @@ func (p *EvoStudioPanel) layoutObjectivePill(gtx layout.Context, th *theme.Theme
 	})
 }
 
-func (p *EvoStudioPanel) layoutSurrogateToggle(gtx layout.Context, th *theme.Theme, enabled, disabled bool) layout.Dimensions {
-	for p.btnSurrogate.Clicked(gtx) {
-		if !disabled {
-			p.ctrl.SetEvoUseSurrogate(!enabled)
-		}
-	}
-	return p.btnSurrogate.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		macro := op.Record(gtx.Ops)
-		dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(7), Bottom: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(9)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						sz := gtx.Dp(unit.Dp(16))
-						rect := image.Rect(0, 0, sz, sz)
-						rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
-						if enabled {
-							paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, rr.Op(gtx.Ops))
-							cgtx := gtx
-							cgtx.Constraints = layout.Exact(image.Pt(sz, sz))
-							return layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-								lbl := material.Body2(th.Mat, "X")
-								lbl.TextSize = unit.Sp(12)
-								lbl.Font.Weight = font.Bold
-								lbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
-								return lbl.Layout(gtx)
-							})
-						}
-						paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
-						paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1.5}.Op())
-						return layout.Dimensions{Size: image.Pt(sz, sz)}
-					})
-				}),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, "Use AI Surrogate Speed-Up")
-							lbl.TextSize = unit.Sp(12)
-							lbl.Font.Weight = font.Medium
-							lbl.MaxLines = 1
-							lbl.Color = th.Pal.TextPrimary
-							return lbl.Layout(gtx)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							sub := material.Body2(th.Mat, "Screens 10x more designs per loop with deep ensemble UCB + exact physics verification")
-							sub.TextSize = unit.Sp(12)
-							sub.MaxLines = 2
-							sub.Color = th.Pal.TextSecondary
-							return layout.Inset{Top: unit.Dp(1)}.Layout(gtx, sub.Layout)
-						}),
-					)
-				}),
-			)
-		})
-		call := macro.Stop()
-		w := max(dims.Size.X, gtx.Constraints.Max.X)
-		rect := image.Rect(0, 0, w, dims.Size.Y)
-		rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(2)))
-		bg := th.Pal.BgPanel
-		if p.btnSurrogate.Hovered() && !disabled {
-			bg = th.Pal.BgHover
-		}
-		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-		call.Add(gtx.Ops)
-		return layout.Dimensions{Size: rect.Max}
-	})
-}
-
 func (p *EvoStudioPanel) layoutRunOrProgress(gtx layout.Context, th *theme.Theme, st app.LiveEvoSnapshot) layout.Dimensions {
 	if !st.Running {
 		gtxBtn := gtx
@@ -516,7 +412,9 @@ func (p *EvoStudioPanel) layoutRunOrProgress(gtx layout.Context, th *theme.Theme
 			modeTag = "NSGA-II"
 		}
 		label := fmt.Sprintf("Run %s (%d Loops)", modeTag, st.Generations)
-		return components.ActionButton(gtxBtn, th, &p.btnRun, label, true, color.NRGBA{}, func() {
+		// Max 1 Signal Orange CTA per view: yield primary highlight to Apply Best when unapplied results are ready.
+		runPrimary := st.Result == nil || st.AppliedNote != ""
+		return components.ActionButton(gtxBtn, th, &p.btnRun, label, runPrimary, color.NRGBA{}, func() {
 			p.ctrl.StartEvo()
 		})
 	}

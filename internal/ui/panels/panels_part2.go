@@ -684,9 +684,6 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		if p.ctrl.Viewport.ShowSectionBar || p.ctrl.SliceActive {
 			p.layoutSectionCutBar(gtx, th, physW, toolTopY)
 		}
-		if p.ctrl.IsFocusActive() && physW >= 360 && physH >= 180 {
-			p.layoutFocusPill(gtx, th, physW, physH)
-		}
 	}
 	if cyclesModalOpen && physW >= 360 && physH >= 240 {
 		p.layoutCyclesOverlay(gtx, th, physW, physH)

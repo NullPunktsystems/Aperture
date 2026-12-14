@@ -4,15 +4,24 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
+	"strings"
 	"time"
 
 	"gioui.org/f32"
+	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/unit"
 	"gioui.org/widget"
+	"gioui.org/widget/material"
 
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	coreoverlays "github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport/overlays"
 )
@@ -170,13 +179,7 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 		p.drawTransformGizmoOverlay(gtx, th, cam, pal, physW, physH, bottomReservedPx)
 	}
 	if !flightHUDActive {
-		p.layoutPartInspectHUD(gtx, th, pal, physW, physH)
-		p.layoutMeasureOverlayStrip(gtx, th, physW, physH)
-		if p.ctrl.SelectedWingIndex() >= 0 && !p.ctrl.HasMultiSelection() {
-			p.layoutWingShapeModeBar(gtx, th, pal, physW, physH)
-		} else if p.ctrl.SelectedFuselageIndex() >= 0 && !p.ctrl.HasMultiSelection() {
-			p.layoutFuselageShapeModeBar(gtx, th, pal, physW, physH)
-		}
+		p.layoutTopOverlayStack(gtx, th, pal, physW, physH, flightHUDActive)
 		aspect := float64(physW) / float64(max(1, physH))
 		vp := &p.ctrl.Viewport
 		p.ov.hud.Layout(gtx, th, coreoverlays.OverlayState{
@@ -319,4 +322,381 @@ func (p *ViewportPanel) drawSectionCutCanvasPlane(
 	lineCol.A = 0xB0
 	drawDashedLine(gtx.Ops, pBot, pTop, lineCol, 1.4, 6, 4)
 	drawCanvasTag(gtx, th, pal, fmt.Sprintf("SEC X=%.2fm", sx), int(pTop.X)+6, int(pTop.Y)-10, pal.signalOrange, physW, physH)
+}
+
+// TopOverlayKind identifies an entry in the single top-left contextual viewport overlay stack.
+type TopOverlayKind uint8
+
+const (
+	TopOverlayNone TopOverlayKind = iota
+	TopOverlayFocus
+	TopOverlayCaliper
+	TopOverlayWingShape
+	TopOverlayFuselageShape
+)
+
+// TopOverlaySlot describes the placed pixel rectangle of one top-left viewport overlay bar.
+type TopOverlaySlot struct {
+	Kind TopOverlayKind
+	Rect image.Rectangle
+}
+
+func overlayDpToPx(dpVal int, pxPerDp float32) int {
+	if pxPerDp <= 0 {
+		pxPerDp = 1
+	}
+	return int(math.Round(float64(dpVal) * float64(pxPerDp)))
+}
+
+// ViewCubeSafeRect returns the exact pixel bounding box reserved by the top-right ViewCube
+// overlay (matching Gongjang-core/pkg/ui/viewport/overlays.ViewCube.Layout).
+func ViewCubeSafeRect(physW, physH int, pxPerDp float32) image.Rectangle {
+	if physW < 300 || physH < 200 {
+		return image.Rectangle{}
+	}
+	boxW := overlayDpToPx(164, pxPerDp)
+	cubeH := overlayDpToPx(74, pxPerDp)
+	btnH := overlayDpToPx(24, pxPerDp)
+	boxH := cubeH + 2*btnH + 2
+	marginR := overlayDpToPx(10, pxPerDp)
+	marginT := overlayDpToPx(10, pxPerDp)
+	ox := max(4, physW-boxW-marginR)
+	oy := marginT
+	return image.Rect(ox, oy, ox+boxW, oy+boxH)
+}
+
+// ComputeTopOverlayMaxWidth returns the maximum pixel width available for top-left
+// viewport overlays while remaining strictly left of the ViewCube safe zone.
+func ComputeTopOverlayMaxWidth(physW, physH int, pxPerDp float32) int {
+	marginL := overlayDpToPx(10, pxPerDp)
+	vc := ViewCubeSafeRect(physW, physH, pxPerDp)
+	if !vc.Empty() {
+		gutter := overlayDpToPx(10, pxPerDp)
+		return max(0, vc.Min.X-marginL-gutter)
+	}
+	return max(0, physW-2*marginL)
+}
+
+// ResolveActiveTopOverlayModes returns the ordered list of top-left viewport overlay
+// bars active for the current controller state. It enforces strict exclusivity for the
+// contextual tool/mode bar (at most ONE of Caliper, Wing Shape, or Fuselage Shape) and
+// excludes passive SELECTED readouts (which live in the Right Inspector header).
+func ResolveActiveTopOverlayModes(ctrl *app.Controller, flightHUDActive bool) []TopOverlayKind {
+	if ctrl == nil || flightHUDActive {
+		return nil
+	}
+	var modes []TopOverlayKind
+	if snap := ctrl.FocusSnapshot(); snap.Active && !snap.Exiting {
+		modes = append(modes, TopOverlayFocus)
+	}
+	switch {
+	case ctrl.Viewport.RulerActive || ctrl.ActiveTool == "measure":
+		modes = append(modes, TopOverlayCaliper)
+	case ctrl.SelectedWingIndex() >= 0 && !ctrl.HasMultiSelection():
+		wIdx := ctrl.SelectedWingIndex()
+		if m := ctrl.ActiveModelSnapshot(); m != nil && wIdx < len(m.Geometry.Wings) && len(m.Geometry.Wings[wIdx].Sections) >= 2 {
+			modes = append(modes, TopOverlayWingShape)
+		}
+	case ctrl.SelectedFuselageIndex() >= 0 && !ctrl.HasMultiSelection():
+		fIdx := ctrl.SelectedFuselageIndex()
+		if m := ctrl.ActiveModelSnapshot(); m != nil && fIdx < len(m.Geometry.Fuselages) && len(m.Geometry.Fuselages[fIdx].Sections) > 0 {
+			modes = append(modes, TopOverlayFuselageShape)
+		}
+	}
+	return modes
+}
+
+// ComputeTopOverlayRects computes deterministic, non-overlapping pixel rectangles for all
+// active top-left viewport overlays, strictly bounded left of ViewCubeSafeRect.
+func ComputeTopOverlayRects(
+	ctrl *app.Controller,
+	physW, physH int,
+	pxPerDp float32,
+	flightHUDActive bool,
+	measuredWidths []int,
+	rowHeightPx int,
+) []TopOverlaySlot {
+	modes := ResolveActiveTopOverlayModes(ctrl, flightHUDActive)
+	if len(modes) == 0 {
+		return nil
+	}
+	maxW := ComputeTopOverlayMaxWidth(physW, physH, pxPerDp)
+	if maxW <= 0 {
+		return nil
+	}
+	x := overlayDpToPx(10, pxPerDp)
+	y := overlayDpToPx(10, pxPerDp)
+	gap := overlayDpToPx(6, pxPerDp)
+	h := rowHeightPx
+	if h <= 0 {
+		h = overlayDpToPx(32, pxPerDp)
+	}
+	maxBottom := max(y+h, physH-overlayDpToPx(8, pxPerDp))
+	slots := make([]TopOverlaySlot, 0, len(modes))
+	for i, kind := range modes {
+		w := maxW
+		if i < len(measuredWidths) && measuredWidths[i] > 0 && measuredWidths[i] < maxW {
+			w = measuredWidths[i]
+		}
+		if y+h > maxBottom {
+			break
+		}
+		slots = append(slots, TopOverlaySlot{
+			Kind: kind,
+			Rect: image.Rect(x, y, x+w, y+h),
+		})
+		y += h + gap
+	}
+	return slots
+}
+
+// layoutTopOverlayStack routes all top viewport overlays through a single top-left
+// docked vertical stack strictly bounded left of the ViewCube safe zone.
+func (p *ViewportPanel) layoutTopOverlayStack(
+	gtx layout.Context,
+	th *theme.Theme,
+	pal cadOverlayPalette,
+	physW, physH int,
+	flightHUDActive bool,
+) {
+	if p == nil || p.ctrl == nil || th == nil {
+		return
+	}
+	modes := ResolveActiveTopOverlayModes(p.ctrl, flightHUDActive)
+	if len(modes) == 0 {
+		return
+	}
+	pxPerDp := max(gtx.Metric.PxPerDp, 1)
+	maxW := ComputeTopOverlayMaxWidth(physW, physH, pxPerDp)
+	if maxW < gtx.Dp(unit.Dp(120)) {
+		return
+	}
+	x := gtx.Dp(unit.Dp(10))
+	y := gtx.Dp(unit.Dp(10))
+	gap := gtx.Dp(unit.Dp(6))
+	maxH := gtx.Dp(unit.Dp(36))
+	maxBottom := max(y+maxH, physH-gtx.Dp(unit.Dp(8)))
+
+	for _, kind := range modes {
+		macro := op.Record(gtx.Ops)
+		pgtx := gtx
+		pgtx.Constraints.Min = image.Point{}
+		pgtx.Constraints.Max = image.Pt(maxW, maxH)
+		var dims layout.Dimensions
+		switch kind {
+		case TopOverlayFocus:
+			dims = p.layoutFocusOverlayPlate(pgtx, th)
+		case TopOverlayCaliper:
+			dims = p.layoutCaliperOverlayPlate(pgtx, th)
+		case TopOverlayWingShape:
+			dims = p.layoutWingShapeModeBarPlate(pgtx, th, pal, maxW)
+		case TopOverlayFuselageShape:
+			dims = p.layoutFuselageShapeModeBarPlate(pgtx, th, pal, maxW)
+		}
+		call := macro.Stop()
+		if dims.Size.X <= 0 || dims.Size.Y <= 0 {
+			continue
+		}
+		if y+dims.Size.Y > maxBottom {
+			break
+		}
+		clampedW := min(dims.Size.X, maxW)
+		off := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+		cl := clip.Rect{Max: image.Pt(clampedW, dims.Size.Y)}.Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		cl.Pop()
+		off.Pop()
+		y += dims.Size.Y + gap
+	}
+}
+
+func (p *ViewportPanel) layoutFocusOverlayPlate(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	c := p.ctrl
+	snap := c.FocusSnapshot()
+	if !snap.Active || snap.Exiting {
+		return layout.Dimensions{}
+	}
+	partName := strings.TrimSpace(snap.Label)
+	if partName == "" {
+		partName = "Selected Part"
+	}
+	msg := "FOCUSED: " + partName
+	accent := th.Pal.AccentPrimary
+	return layoutIndustrialHUDPlate(gtx, th, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					w := max(2, gtx.Dp(unit.Dp(2)))
+					h := gtx.Dp(unit.Dp(14))
+					paint.FillShape(gtx.Ops, accent, clip.Rect{Max: image.Pt(w, h)}.Op())
+					return layout.Dimensions{Size: image.Pt(w, h)}
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: unit.Dp(7), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, msg)
+						lbl.TextSize = unit.Sp(12)
+						lbl.Font.Weight = font.SemiBold
+						lbl.MaxLines = 1
+						lbl.Color = th.Pal.TextPrimary
+						return lbl.Layout(gtx)
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &p.focusUnfocus, "Unfocus (Esc)", false, func() {
+						c.UnfocusPart()
+					})
+				}),
+			)
+		})
+	})
+}
+
+func (p *ViewportPanel) layoutCaliperOverlayPlate(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	vp := &p.ctrl.Viewport
+	var readoutText string
+	switch {
+	case vp.RulerHasP0 && vp.RulerHasP1:
+		r := ComputeMeasureDelta(vp.RulerP0, vp.RulerP1, vp.RulerLabelA, vp.RulerLabelB)
+		readoutText = FormatMeasureSummary(r, th.Units)
+	case vp.RulerHasP0:
+		if vp.RulerLabelA != "" {
+			readoutText = fmt.Sprintf("CALIPER A: %s -> Select 2nd part or point", vp.RulerLabelA)
+		} else {
+			readoutText = fmt.Sprintf("CALIPER A: (%.2f, %.2f, %.2f m) -> Select 2nd part or point", vp.RulerP0.X, vp.RulerP0.Y, vp.RulerP0.Z)
+		}
+	default:
+		readoutText = "CALIPER: Select 2 parts or 3D points (M / Esc)"
+	}
+	return layoutIndustrialHUDPlate(gtx, th, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(4), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, readoutText)
+						lbl.TextSize = unit.Sp(12)
+						lbl.Font.Typeface = font.Typeface("monospace")
+						lbl.Font.Weight = font.SemiBold
+						lbl.MaxLines = 1
+						lbl.Color = th.Pal.TextPrimary
+						return lbl.Layout(gtx)
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.Button(gtx, th, &p.measureClear, "Clear", components.ButtonSecondary, components.ButtonCompact, false, func() {
+							ClearMeasure(p.ctrl)
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.Button(gtx, th, &p.measureClose, "Done", components.ButtonSecondary, components.ButtonCompact, false, func() {
+						if p.ctrl.Viewport.RulerActive || p.ctrl.ActiveTool == "measure" {
+							p.ctrl.ToggleMeasureTool()
+						}
+					})
+				}),
+			)
+		})
+	})
+}
+
+func (p *ViewportPanel) layoutFuselageShapeModeBarPlate(
+	gtx layout.Context,
+	th *theme.Theme,
+	pal cadOverlayPalette,
+	maxW int,
+) layout.Dimensions {
+	fIdx := p.ctrl.SelectedFuselageIndex()
+	if fIdx < 0 || p.ctrl.HasMultiSelection() {
+		return layout.Dimensions{}
+	}
+	m := p.ctrl.ActiveModelSnapshot()
+	if m == nil || fIdx >= len(m.Geometry.Fuselages) {
+		return layout.Dimensions{}
+	}
+	nSta := len(m.Geometry.Fuselages[fIdx].Sections)
+	if nSta == 0 {
+		return layout.Dimensions{}
+	}
+	activeIdx := clampInt(p.ctrl.ActiveStation, 0, nSta-1)
+	shapeOn := p.ctrl.FuselageHandlesVisible()
+	showHints := maxW >= gtx.Dp(unit.Dp(520))
+
+	return layoutIndustrialHUDPlate(gtx, th, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if !shapeOn {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						w := max(2, gtx.Dp(unit.Dp(2)))
+						h := gtx.Dp(unit.Dp(14))
+						paint.FillShape(gtx.Ops, pal.signalOrange, clip.Rect{Max: image.Pt(w, h)}.Op())
+						return layout.Dimensions{Size: image.Pt(w, h)}
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(7), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, "FUSELAGE")
+							lbl.TextSize = unit.Sp(12)
+							lbl.Font.Weight = font.SemiBold
+							lbl.Color = th.Pal.TextPrimary
+							lbl.MaxLines = 1
+							return lbl.Layout(gtx)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.Button(gtx, th, &p.ov.fuselageShapeToggle, "Edit Shape", components.ButtonSecondary, components.ButtonCompact, false, func() {
+							p.ctrl.SetFuselageShapeMode(true)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if maxW < gtx.Dp(unit.Dp(340)) {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, "Double-click fuselage")
+							lbl.TextSize = unit.Sp(12)
+							lbl.Color = th.Pal.TextSecondary
+							lbl.MaxLines = 1
+							return lbl.Layout(gtx)
+						})
+					}),
+				)
+			}
+			title := fmt.Sprintf("FUSELAGE SHAPE · STA %d/%d", activeIdx+1, nSta)
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					w := max(2, gtx.Dp(unit.Dp(2)))
+					h := gtx.Dp(unit.Dp(14))
+					paint.FillShape(gtx.Ops, pal.signalOrange, clip.Rect{Max: image.Pt(w, h)}.Op())
+					return layout.Dimensions{Size: image.Pt(w, h)}
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: unit.Dp(7), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, title)
+						lbl.TextSize = unit.Sp(12)
+						lbl.Font.Weight = font.SemiBold
+						lbl.Color = th.Pal.TextPrimary
+						lbl.MaxLines = 1
+						return lbl.Layout(gtx)
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if !showHints {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, "Drag nodes · W/H ring handles · + Split")
+						lbl.TextSize = unit.Sp(12)
+						lbl.Color = th.Pal.TextSecondary
+						lbl.MaxLines = 1
+						return lbl.Layout(gtx)
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.Button(gtx, th, &p.ov.fuselageShapeToggle, "Done (Esc)", components.ButtonPrimary, components.ButtonCompact, false, func() {
+						p.ctrl.SetFuselageShapeMode(false)
+					})
+				}),
+			)
+		})
+	})
 }

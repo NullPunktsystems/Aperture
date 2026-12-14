@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"gioui.org/font"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -197,21 +198,50 @@ func (p *ViewportPanel) layoutViewportHeaderBar(gtx layout.Context, th *theme.Th
 	return totalH
 }
 
+// ClampSplitWorkspaceWidths computes clamped left/right pane widths and ratio for a
+// draggable vertical split workspace (e.g., 3D + Cockpit Live) so neither pane collapses.
+func ClampSplitWorkspaceWidths(bodyW, splitW int, ratio float64, pxPerDp float32) (vpW, rightW int, clampedRatio float64) {
+	if pxPerDp <= 0 {
+		pxPerDp = 1
+	}
+	if ratio <= 0 {
+		ratio = 0.50
+	}
+	availW := max(2, bodyW-splitW)
+	minPanePx := int(math.Round(220.0 * float64(pxPerDp)))
+	lo := 0.25
+	hi := 0.75
+	if availW > 2*minPanePx {
+		minR := float64(minPanePx) / float64(availW)
+		if minR > lo {
+			lo = minR
+		}
+		if 1.0-minR < hi {
+			hi = 1.0 - minR
+		}
+	}
+	if lo > hi {
+		clampedRatio = 0.50
+	} else {
+		clampedRatio = clampF64(ratio, lo, hi)
+	}
+	vpW = clampInt(int(math.Round(float64(availW)*clampedRatio)), 1, max(1, availW-1))
+	rightW = max(1, availW-vpW)
+	return vpW, rightW, clampedRatio
+}
+
 // layoutSplitCockpitWorkspace renders the live 3D Vulkan viewport alongside the live
-// interactive CockpitSystemsPanel separated by a draggable industrial DragSplitter.
+// interactive CockpitSystemsPanel separated by a draggable 6dp industrial DragSplitter.
 func (p *ViewportPanel) layoutSplitCockpitWorkspace(gtx layout.Context, th *theme.Theme, bodyW, bodyH int) {
 	if bodyW < 420 || bodyH < 180 {
 		p.layoutSingle3DCanvas(gtx, th, bodyW, bodyH)
 		return
 	}
 
-	if p.ws.splitRatio <= 0 {
-		p.ws.splitRatio = 0.50
-	}
-	splitW := gtx.Dp(unit.Dp(5))
+	splitW := max(6, gtx.Dp(unit.Dp(6)))
+	vpW, cockpitW, clamped := ClampSplitWorkspaceWidths(bodyW, splitW, p.ws.splitRatio, max(gtx.Metric.PxPerDp, 1))
+	p.ws.splitRatio = clamped
 	availW := max(2, bodyW-splitW)
-	vpW := clampInt(int(float64(availW)*p.ws.splitRatio), int(float64(availW)*0.25), int(float64(availW)*0.75))
-	cockpitW := max(1, availW-vpW)
 
 	// Left pane: Live 3D Vulkan viewport.
 	vpClip := clip.Rect{Max: image.Pt(vpW, bodyH)}.Push(gtx.Ops)
@@ -220,15 +250,18 @@ func (p *ViewportPanel) layoutSplitCockpitWorkspace(gtx layout.Context, th *them
 	p.layoutSingle3DCanvas(vpGtx, th, vpW, bodyH)
 	vpClip.Pop()
 
-	// Draggable 5dp vertical splitter with 1px hairline at rest / 2px Signal Orange on hover/drag.
+	// Draggable 6dp vertical splitter with CursorColResize and 1px hairline at rest / 2px Signal Orange on hover/drag.
 	spOff := op.Offset(image.Pt(vpW, 0)).Push(gtx.Ops)
+	spClip := clip.Rect{Max: image.Pt(splitW, bodyH)}.Push(gtx.Ops)
+	pointer.CursorColResize.Add(gtx.Ops)
 	spGtx := gtx
 	spGtx.Constraints = layout.Exact(image.Pt(splitW, bodyH))
 	var dx int
 	p.ws.splitDrag.LayoutVertical(spGtx, th, &dx)
 	if dx != 0 && availW > 0 {
-		p.ws.splitRatio = clampF64(p.ws.splitRatio+float64(dx)/float64(availW), 0.25, 0.75)
+		_, _, p.ws.splitRatio = ClampSplitWorkspaceWidths(bodyW, splitW, p.ws.splitRatio+float64(dx)/float64(availW), max(gtx.Metric.PxPerDp, 1))
 	}
+	spClip.Pop()
 	spOff.Pop()
 
 	// Right pane: Live interactive Cockpit & Vehicle Systems Studio.

@@ -2,6 +2,9 @@ package panels
 
 import (
 	"fmt"
+	"image"
+	"strings"
+
 	"gioui.org/f32"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
@@ -10,13 +13,17 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
-	"image"
-	"strings"
+)
+
+const (
+	blueprintIndexDefaultDp float32 = 224
+	blueprintIndexMinDp     float32 = 160
+	blueprintIndexMaxDp     float32 = 420
+	blueprintCanvasMinDp    float32 = 280
 )
 
 // BlueprintSheetPanel renders Mode 5 Blueprint Studio live pkg/blueprint/vector.SheetDocument
@@ -36,17 +43,19 @@ type BlueprintSheetPanel struct {
 	btnExportSVG     widget.Clickable
 	btnExportHTMLZip widget.Clickable
 
-	zoom         float64
-	panX         float64
-	panY         float64
-	canvasTag    int
-	panning      bool
-	pressPos     f32.Point
-	lastPos      f32.Point
-	dragMoved    bool
-	hasHover     bool
-	hoverHitIdx  int
-	exportStatus string
+	zoom        float64
+	panX        float64
+	panY        float64
+	canvasTag   int
+	panning     bool
+	pressPos    f32.Point
+	lastPos     f32.Point
+	dragMoved   bool
+	hasHover    bool
+	hoverHitIdx int
+
+	indexWidthDp float32
+	indexSplit   components.DragSplitter
 
 	partList   widget.List
 	partClicks []widget.Clickable
@@ -66,12 +75,45 @@ func (p *BlueprintSheetPanel) SetZoom(z float64) {
 	p.zoom = clampF64(z, 0.25, 16.0)
 }
 
+// SetIndexWidthDp sets the preferred ISO Blueprints sidebar width in dp (clamped during layout).
+func (p *BlueprintSheetPanel) SetIndexWidthDp(dp float32) {
+	p.indexWidthDp = dp
+}
+
+// ClampIndexWidth computes the clamped ISO Blueprints sidebar pixel width for a given total width,
+// guaranteeing neither the drawing canvas nor the sheet list collapses or clips.
+func (p *BlueprintSheetPanel) ClampIndexWidth(totalPx int, pxPerDp float32) int {
+	if pxPerDp <= 0 {
+		pxPerDp = 1
+	}
+	wDp := p.indexWidthDp
+	if wDp <= 0 {
+		wDp = blueprintIndexDefaultDp
+	}
+	totalDp := float32(totalPx) / pxPerDp
+	maxAllowedDp := totalDp - blueprintCanvasMinDp - 6
+	if maxAllowedDp > blueprintIndexMaxDp {
+		maxAllowedDp = blueprintIndexMaxDp
+	}
+	if maxAllowedDp < blueprintIndexMinDp {
+		maxAllowedDp = blueprintIndexMinDp
+	}
+	if wDp < blueprintIndexMinDp {
+		wDp = blueprintIndexMinDp
+	}
+	if wDp > maxAllowedDp {
+		wDp = maxAllowedDp
+	}
+	p.indexWidthDp = wDp
+	return max(1, int(wDp*pxPerDp))
+}
+
 // IsISOSheetOpen reports whether a per-part ISO blueprint sheet (ActiveSheet > 0) is active.
 func (p *BlueprintSheetPanel) IsISOSheetOpen() bool {
 	if p == nil || p.ctrl == nil {
 		return false
 	}
-	bp := &p.ctrl.LiveBlueprint
+	bp := p.ctrl.BlueprintSnapshot()
 	return bp.ActiveSheet > 0 && len(bp.Sheets) > 0
 }
 
@@ -81,38 +123,50 @@ func (p *BlueprintSheetPanel) DismissISOSheet() bool {
 	if !p.IsISOSheetOpen() {
 		return false
 	}
-	p.ctrl.LiveBlueprint.ActiveSheet = 0
+	p.selectSheet(0)
+	return true
+}
+
+func (p *BlueprintSheetPanel) selectSheet(idx int) {
+	if p.ctrl == nil {
+		return
+	}
+	p.ctrl.SelectBlueprintSheet(idx)
 	p.zoom = 1.0
 	p.panX = 0
 	p.panY = 0
 	p.hasHover = false
-	p.exportStatus = ""
+	p.ctrl.ClearBlueprintExportStatus()
 	p.ctrl.MarkDirty(app.DirtyLayout)
-	return true
 }
 
-func (p *BlueprintSheetPanel) layerVisible(layer standards.LayerID) bool {
-	s := strings.ToUpper(string(layer))
-	switch {
-	case strings.Contains(s, "BORDER"), strings.Contains(s, "TITLE"), strings.Contains(s, "NOTE"):
-		return p.showChrome
-	case strings.Contains(s, "DIM"), strings.Contains(s, "GDT"), strings.Contains(s, "ANNO"), strings.Contains(s, "CALLOUT"):
-		return p.showDims
-	case strings.Contains(s, "CENTER"), strings.Contains(s, "STRUCT"), strings.Contains(s, "SPAR"), strings.Contains(s, "RIB"), strings.Contains(s, "FASTENER"), strings.Contains(s, "SECTION"), strings.Contains(s, "HIDDEN"):
-		return p.showStruct
-	default:
-		return p.showOML
+func (p *BlueprintSheetPanel) layerMask() app.BlueprintLayerMask {
+	var m app.BlueprintLayerMask
+	if p.showOML {
+		m |= app.BlueprintLayerOML
 	}
+	if p.showDims {
+		m |= app.BlueprintLayerDims
+	}
+	if p.showChrome {
+		m |= app.BlueprintLayerChrome
+	}
+	if p.showStruct {
+		m |= app.BlueprintLayerStruct
+	}
+	return m
 }
 
 func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	if p.zoom <= 0 {
 		p.zoom = 1.0
 	}
-	bp := &p.ctrl.LiveBlueprint
+	bp := p.ctrl.BlueprintSnapshot()
+	asyncSt := p.ctrl.BlueprintAsyncState()
+
 	sheetCounter := "0/0"
 	var activeSheet *vector.SheetDocument
-	if len(bp.Sheets) > 0 && bp.ActiveSheet < len(bp.Sheets) {
+	if len(bp.Sheets) > 0 && bp.ActiveSheet >= 0 && bp.ActiveSheet < len(bp.Sheets) {
 		activeSheet = bp.Sheets[bp.ActiveSheet]
 		sheetCounter = fmt.Sprintf("Sheet %d/%d", bp.ActiveSheet+1, len(bp.Sheets))
 	}
@@ -121,8 +175,10 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 	if p.hasHover && activeSheet != nil && p.hoverHitIdx >= 0 && p.hoverHitIdx < len(activeSheet.PartHitRegions) {
 		hr := activeSheet.PartHitRegions[p.hoverHitIdx]
 		statusTxt = fmt.Sprintf("Click -> ISO Blueprint: %s (%s)", hr.PartName, hr.PartNumber)
-	} else if p.exportStatus != "" {
-		statusTxt = p.exportStatus
+	} else if asyncSt.ExportStatus != "" {
+		statusTxt = asyncSt.ExportStatus
+	} else if asyncSt.SheetRendering {
+		statusTxt = "Rendering sheet…"
 	}
 
 	narrowToolbar := gtx.Constraints.Max.X < gtx.Dp(unit.Dp(760))
@@ -147,10 +203,7 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.ToolButton(gtx, th, &p.btnPrev, "<", false, func() {
 				if bp.ActiveSheet > 0 {
-					bp.ActiveSheet--
-					p.hasHover = false
-					p.exportStatus = ""
-					p.ctrl.MarkDirty(app.DirtyLayout)
+					p.selectSheet(bp.ActiveSheet - 1)
 				}
 			})
 		}),
@@ -172,10 +225,7 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.ToolButton(gtx, th, &p.btnNext, ">", false, func() {
 				if bp.ActiveSheet+1 < len(bp.Sheets) {
-					bp.ActiveSheet++
-					p.hasHover = false
-					p.exportStatus = ""
-					p.ctrl.MarkDirty(app.DirtyLayout)
+					p.selectSheet(bp.ActiveSheet + 1)
 				}
 			})
 		}),
@@ -257,16 +307,14 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return components.ToolButton(gtx, th, &p.btnExportSVG, "SVG", false, func() {
 					if activeSheet != nil {
-						p.exportActiveSheetSVG(activeSheet)
-						p.ctrl.MarkDirty(app.DirtyLayout)
+						p.ctrl.StartExportSheetSVGAsync(activeSheet)
 					}
 				})
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.ToolButton(gtx, th, &p.btnExportHTMLZip, zipLabel, false, func() {
-				p.exportInteractiveBlueprintZip()
-				p.ctrl.MarkDirty(app.DirtyLayout)
+				p.ctrl.StartExportInteractiveZipAsync()
 			})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -289,7 +337,7 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		}),
 	}
 
-	showIndex := len(bp.Sheets) > 1 && gtx.Constraints.Max.X >= gtx.Dp(unit.Dp(740))
+	showIndex := len(bp.Sheets) > 1 && gtx.Constraints.Max.X >= gtx.Dp(unit.Dp(540))
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -311,27 +359,29 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			if !showIndex {
-				return p.layoutBlueprintCanvas(gtx, th, bp, activeSheet)
+				return p.layoutBlueprintCanvas(gtx, th, &bp, activeSheet)
 			}
+			pxPerDp := max(gtx.Metric.PxPerDp, 1)
+			idxW := p.ClampIndexWidth(gtx.Constraints.Max.X, pxPerDp)
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return p.layoutBlueprintCanvas(gtx, th, bp, activeSheet)
+					return p.layoutBlueprintCanvas(gtx, th, &bp, activeSheet)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					w := gtx.Dp(unit.Dp(1))
-					if w < 1 {
-						w = 1
+					var dx int
+					dims := p.indexSplit.LayoutVertical(gtx, th, &dx)
+					if dx != 0 {
+						p.indexWidthDp -= float32(dx) / pxPerDp
+						p.ClampIndexWidth(gtx.Constraints.Max.X, pxPerDp)
+						p.ctrl.MarkDirty(app.DirtyLayout)
 					}
-					sz := image.Pt(w, gtx.Constraints.Max.Y)
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
-					return layout.Dimensions{Size: sz}
+					return dims
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					idxW := gtx.Dp(unit.Dp(224))
 					cgtx := gtx
 					cgtx.Constraints.Min = image.Pt(idxW, gtx.Constraints.Max.Y)
 					cgtx.Constraints.Max = image.Pt(idxW, gtx.Constraints.Max.Y)
-					return p.layoutPartIndexSidebar(cgtx, th, bp)
+					return p.layoutPartIndexSidebar(cgtx, th, &bp)
 				}),
 			)
 		}),
@@ -360,25 +410,15 @@ func (p *BlueprintSheetPanel) layoutPartIndexSidebar(gtx layout.Context, th *the
 				active := bp.ActiveSheet == i
 				click := &p.partClicks[i]
 				for click.Clicked(gtx) {
-					bp.ActiveSheet = i
-					p.zoom = 1.0
-					p.panX = 0
-					p.panY = 0
-					p.hasHover = false
-					p.exportStatus = ""
-					p.ctrl.MarkDirty(app.DirtyLayout)
+					p.selectSheet(i)
 				}
-				return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					rowH := gtx.Dp(unit.Dp(40))
-					cgtx := gtx
-					cgtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, rowH)
-					cgtx.Constraints.Max = image.Pt(gtx.Constraints.Max.X, rowH)
-					if active {
-						paint.FillShape(cgtx.Ops, th.Pal.BgSelection, clip.Rect{Max: cgtx.Constraints.Max}.Op())
-						paint.FillShape(cgtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(gtx.Dp(unit.Dp(2)), rowH)}.Op())
-					}
-					// Bottom 1px hairline separator.
-					paint.FillShape(cgtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(cgtx.Constraints.Max.X, rowH)}.Op())
+				return components.SelectableListRow(gtx, th, click, components.SelectableListRowOpts{
+					Selected: active,
+					HeightDp: unit.Dp(40),
+					PadH:     unit.Dp(8),
+				}, func(gtx layout.Context) layout.Dimensions {
+					rowH := gtx.Constraints.Max.Y
+					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(-gtx.Dp(unit.Dp(8)), rowH-1), Max: image.Pt(gtx.Constraints.Max.X+gtx.Dp(unit.Dp(8)), rowH)}.Op())
 
 					title := strings.TrimSpace(sh.TitleBlock.DrawingTitle)
 					title = strings.TrimPrefix(title, "PART PLAN - ")
@@ -388,7 +428,7 @@ func (p *BlueprintSheetPanel) layoutPartIndexSidebar(gtx layout.Context, th *the
 					}
 					sub := fmt.Sprintf("%02d · %s · %s", i+1, sh.TitleBlock.PartNumber, sh.TitleBlock.ScaleLabel)
 
-					return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								lbl := material.Body2(th.Mat, title)

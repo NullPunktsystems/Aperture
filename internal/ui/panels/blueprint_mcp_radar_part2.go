@@ -2,6 +2,10 @@ package panels
 
 import (
 	"fmt"
+	"image"
+	"image/color"
+	"math"
+
 	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/event"
@@ -14,20 +18,12 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
-	bpbridge "github.com/NullPunktsystems/Aperture/pkg/blueprint/bridge"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
-	"image"
-	"image/color"
-	"math"
-	"os"
-	"path/filepath"
-	"strconv"
-	"strings"
 )
 
 func (p *BlueprintSheetPanel) layoutBlueprintCanvas(gtx layout.Context, th *theme.Theme, bp *app.LiveBlueprintState, activeSheet *vector.SheetDocument) layout.Dimensions {
@@ -117,13 +113,7 @@ func (p *BlueprintSheetPanel) layoutBlueprintCanvas(gtx layout.Context, th *them
 					targetID := sh.PartHitRegions[hitIdx].TargetSheetID
 					for si, cand := range bp.Sheets {
 						if cand != nil && cand.SheetID == targetID {
-							bp.ActiveSheet = si
-							p.zoom = 1.0
-							p.panX = 0
-							p.panY = 0
-							p.hasHover = false
-							p.exportStatus = ""
-							p.ctrl.MarkDirty(app.DirtyLayout)
+							p.selectSheet(si)
 							break
 						}
 					}
@@ -191,179 +181,111 @@ func (p *BlueprintSheetPanel) layoutBlueprintCanvas(gtx layout.Context, th *them
 		paint.FillShape(gtx.Ops, hoverStroke, clip.Stroke{Path: hcp.End(), Width: 1.5}.Op())
 	}
 
-	// Collect unique visible layers first, then stroke/fill per layer sequentially.
-	layerSeen := make(map[standards.LayerID]bool)
-	layerOrder := make([]standards.LayerID, 0, 12)
-	addLayer := func(lid standards.LayerID) {
-		if !layerSeen[lid] && p.layerVisible(lid) {
-			layerSeen[lid] = true
-			layerOrder = append(layerOrder, lid)
-		}
+	// Request cached off-thread compiled draw-list keyed by (modelRev, sheetID, size, theme, layers, scaleBucket).
+	scaleBucket := int(math.Round(scale*20.0)) * 50
+	if scaleBucket < 50 {
+		scaleBucket = 50
 	}
-	for _, ln := range sh.Lines {
-		addLayer(ln.Layer)
+	drawKey := app.BlueprintDrawKey{
+		ModelRev:   p.ctrl.BlueprintModelRevision(),
+		SheetID:    sh.SheetID,
+		WidthPx:    sz.X,
+		HeightPx:   sz.Y,
+		DarkTheme:  th.Dark,
+		LayerMask:  p.layerMask(),
+		ScaleMilli: scaleBucket,
 	}
-	for _, pl := range sh.Polylines {
-		addLayer(pl.Layer)
-	}
-	for _, c := range sh.Circles {
-		addLayer(c.Layer)
-	}
-	for _, a := range sh.Arcs {
-		addLayer(a.Layer)
-	}
-	for _, bz := range sh.Beziers {
-		addLayer(bz.Layer)
-	}
-	for _, tx := range sh.Texts {
-		addLayer(tx.Layer)
+	dl, pending := p.ctrl.RequestBlueprintDrawList(drawKey, sh, scale, th.Pal.TextPrimary)
+
+	if dl != nil {
+		p.paintBlueprintDrawList(gtx, th, dl, sz, scale, toPt)
+	} else if pending {
+		// Quiet monochrome inline status while background sheet build completes.
+		cgtx := gtx
+		cgtx.Constraints = layout.Exact(sz)
+		layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, "Rendering sheet…")
+			lbl.TextSize = unit.Sp(12)
+			lbl.Color = th.Pal.TextMuted
+			return lbl.Layout(gtx)
+		})
 	}
 
-	for _, lid := range layerOrder {
-		st := standards.StyleForLayer(lid)
-		col := layerColor(st, th)
-		widthMM, dashMM := blueprintLayerStrokeSpec(st)
-		var dashPx []float32
-		if len(dashMM) > 0 {
-			dashPx = make([]float32, len(dashMM))
-			for i, d := range dashMM {
-				px := float32(d * scale)
-				minPx := float32(2.2)
-				if i%2 == 1 {
-					minPx = 1.6
-				}
-				if px < minPx {
-					px = minPx
-				}
-				dashPx[i] = px
-			}
-		}
+	viewClip.Pop()
+	return layout.Dimensions{Size: sz}
+}
 
-		// 1. Render filled polygons first (arrowheads, CG target quadrants, graphic scale bar blocks).
-		var fillPath clip.Path
-		fillPath.Begin(gtx.Ops)
-		hasFill := false
-		for _, pl := range sh.Polylines {
-			if pl.Layer != lid || !pl.Filled || len(pl.Points) < 3 {
-				continue
+func (p *BlueprintSheetPanel) paintBlueprintDrawList(
+	gtx layout.Context,
+	th *theme.Theme,
+	dl *app.BlueprintDrawList,
+	sz image.Point,
+	scale float64,
+	toPt func(xMM, yMM float64) f32.Point,
+) {
+	pxPerSp := float64(gtx.Metric.PxPerSp)
+	if pxPerSp <= 0 {
+		pxPerSp = 1.0
+	}
+
+	for i := range dl.Layers {
+		ld := &dl.Layers[i]
+		col := ld.Color
+
+		if len(ld.FillPolys) > 0 {
+			var fillPath clip.Path
+			fillPath.Begin(gtx.Ops)
+			for _, poly := range ld.FillPolys {
+				fillPath.MoveTo(toPt(poly[0][0], poly[0][1]))
+				for _, pt := range poly[1:] {
+					fillPath.LineTo(toPt(pt[0], pt[1]))
+				}
+				fillPath.Close()
 			}
-			fillPath.MoveTo(toPt(pl.Points[0].X, pl.Points[0].Y))
-			for _, pt := range pl.Points[1:] {
-				fillPath.LineTo(toPt(pt.X, pt.Y))
-			}
-			fillPath.Close()
-			hasFill = true
-		}
-		if hasFill {
 			paint.FillShape(gtx.Ops, col, clip.Outline{Path: fillPath.End()}.Op())
-		} else {
-			_ = fillPath.End()
 		}
 
-		// 2. Render stroked geometry (with real dashed / dash-dot patterns when configured).
-		var cp clip.Path
-		cp.Begin(gtx.Ops)
-		hasSeg := false
-		for _, ln := range sh.Lines {
-			if ln.Layer != lid {
-				continue
+		if len(ld.StrokeSegs) > 0 || len(ld.OpenPolys) > 0 || len(ld.ClosedPolys) > 0 || len(ld.Beziers) > 0 {
+			var cp clip.Path
+			cp.Begin(gtx.Ops)
+			for _, seg := range ld.StrokeSegs {
+				cp.MoveTo(toPt(seg[0][0], seg[0][1]))
+				cp.LineTo(toPt(seg[1][0], seg[1][1]))
 			}
-			addStyledSegment(&cp, toPt(ln.A.X, ln.A.Y), toPt(ln.B.X, ln.B.Y), dashPx)
-			hasSeg = true
-		}
-		for _, pl := range sh.Polylines {
-			if pl.Layer != lid || pl.Filled || len(pl.Points) < 2 {
-				continue
-			}
-			if len(dashPx) > 0 {
-				for i := 0; i < len(pl.Points)-1; i++ {
-					addStyledSegment(&cp, toPt(pl.Points[i].X, pl.Points[i].Y), toPt(pl.Points[i+1].X, pl.Points[i+1].Y), dashPx)
-				}
-				if pl.Closed {
-					addStyledSegment(&cp, toPt(pl.Points[len(pl.Points)-1].X, pl.Points[len(pl.Points)-1].Y), toPt(pl.Points[0].X, pl.Points[0].Y), dashPx)
-				}
-			} else {
-				cp.MoveTo(toPt(pl.Points[0].X, pl.Points[0].Y))
-				for _, pt := range pl.Points[1:] {
-					cp.LineTo(toPt(pt.X, pt.Y))
-				}
-				if pl.Closed {
-					cp.Close()
+			for _, poly := range ld.OpenPolys {
+				cp.MoveTo(toPt(poly[0][0], poly[0][1]))
+				for _, pt := range poly[1:] {
+					cp.LineTo(toPt(pt[0], pt[1]))
 				}
 			}
-			hasSeg = true
-		}
-		for _, c := range sh.Circles {
-			if c.Layer != lid || c.Radius <= 0 {
-				continue
-			}
-			segs := clampInt(int(math.Ceil(math.Max(32, c.Radius*scale*0.6))), 32, 256)
-			for i := 0; i <= segs; i++ {
-				ang := float64(i) * 2.0 * math.Pi / float64(segs)
-				pt := toPt(c.Center.X+c.Radius*math.Cos(ang), c.Center.Y+c.Radius*math.Sin(ang))
-				if i == 0 {
-					cp.MoveTo(pt)
-				} else {
-					cp.LineTo(pt)
+			for _, poly := range ld.ClosedPolys {
+				cp.MoveTo(toPt(poly[0][0], poly[0][1]))
+				for _, pt := range poly[1:] {
+					cp.LineTo(toPt(pt[0], pt[1]))
 				}
+				cp.Close()
 			}
-			cp.Close()
-			hasSeg = true
-		}
-		for _, a := range sh.Arcs {
-			if a.Layer != lid || a.Radius <= 0 {
-				continue
+			for _, bz := range ld.Beziers {
+				cp.MoveTo(toPt(bz[0][0], bz[0][1]))
+				cp.CubeTo(toPt(bz[1][0], bz[1][1]), toPt(bz[2][0], bz[2][1]), toPt(bz[3][0], bz[3][1]))
 			}
-			sweep := a.EndRad - a.StartRad
-			segs := clampInt(int(math.Ceil(math.Max(20, math.Abs(sweep)*a.Radius*scale*0.18))), 20, 192)
-			for i := 0; i <= segs; i++ {
-				ang := a.StartRad + sweep*float64(i)/float64(segs)
-				pt := toPt(a.Center.X+a.Radius*math.Cos(ang), a.Center.Y+a.Radius*math.Sin(ang))
-				if i == 0 {
-					cp.MoveTo(pt)
-				} else {
-					cp.LineTo(pt)
-				}
-			}
-			hasSeg = true
-		}
-		for _, bz := range sh.Beziers {
-			if bz.Layer != lid {
-				continue
-			}
-			cp.MoveTo(toPt(bz.P0.X, bz.P0.Y))
-			cp.CubeTo(toPt(bz.P1.X, bz.P1.Y), toPt(bz.P2.X, bz.P2.Y), toPt(bz.P3.X, bz.P3.Y))
-			hasSeg = true
-		}
-		if hasSeg {
-			wPx := float32(clampF64(widthMM*scale*1.55, 0.80, 4.8))
-			if lid == standards.LayerOMLVisible {
-				wPx = float32(clampF64(widthMM*scale*1.90, 1.75, 5.2))
-			} else if lid == standards.LayerIMLVisible || lid == standards.LayerTitleBlock {
-				wPx = float32(clampF64(widthMM*scale*1.45, 1.05, 3.2))
+
+			wPx := float32(clampF64(ld.WidthMM*scale*1.55, 0.80, 4.8))
+			if ld.LayerID == standards.LayerOMLVisible {
+				wPx = float32(clampF64(ld.WidthMM*scale*1.90, 1.75, 5.2))
+			} else if ld.LayerID == standards.LayerIMLVisible || ld.LayerID == standards.LayerTitleBlock {
+				wPx = float32(clampF64(ld.WidthMM*scale*1.45, 1.05, 3.2))
 			}
 			paint.FillShape(gtx.Ops, col, clip.Stroke{Path: cp.End(), Width: wPx}.Op())
-		} else {
-			_ = cp.End()
 		}
 
-		// 3. Render sheet Texts crisply: use native antialiased Gio typography for horizontal
-		// legible labels (>= 5.5 px) and a dedicated proportional thin-stroke pass for rotated
-		// or tiny annotations so text never blurs or blobs at Fit (100%) or zoomed (200-800%).
-		for _, tx := range sh.Texts {
-			if tx.Layer != lid || tx.Content == "" {
-				continue
-			}
-			hPx := tx.HeightMM * scale
-			if hPx < 1.5 {
-				continue
-			}
-			if math.Abs(tx.AngleRad) < 1e-4 && hPx >= 5.5 && th != nil && th.Mat != nil && th.Mat.Shaper != nil {
-				pt := toPt(tx.Pos.X, tx.Pos.Y)
-				pxPerSp := float64(gtx.Metric.PxPerSp)
-				if pxPerSp <= 0 {
-					pxPerSp = 1.0
+		if len(ld.HorizTexts) > 0 && th != nil && th.Mat != nil && th.Mat.Shaper != nil {
+			for _, tx := range ld.HorizTexts {
+				hPx := tx.HeightMM * scale
+				if hPx < 1.5 {
+					continue
 				}
+				pt := toPt(tx.PosMM[0], tx.PosMM[1])
 				spSize := float32(clampF64((hPx*1.16)/pxPerSp, 4.5, 96.0))
 				macro := op.Record(gtx.Ops)
 				tgtx := gtx
@@ -393,232 +315,22 @@ func (p *BlueprintSheetPanel) layoutBlueprintCanvas(gtx layout.Context, th *them
 				off := op.Offset(image.Pt(int(math.Round(float64(drawX))), int(math.Round(float64(drawY))))).Push(gtx.Ops)
 				call.Add(gtx.Ops)
 				off.Pop()
-				continue
 			}
+		}
 
-			// Dedicated crisp thin vector-stroke pass for rotated dimensions & tiny text.
+		if len(ld.StrokedTextPolys) > 0 {
 			var tp clip.Path
 			tp.Begin(gtx.Ops)
-			hasTxtSeg := false
-			for _, poly := range vector.StrokeText(tx) {
-				if len(poly) < 2 {
-					continue
-				}
-				tp.MoveTo(toPt(poly[0].X, poly[0].Y))
+			for _, poly := range ld.StrokedTextPolys {
+				tp.MoveTo(toPt(poly[0][0], poly[0][1]))
 				for _, pt := range poly[1:] {
-					tp.LineTo(toPt(pt.X, pt.Y))
+					tp.LineTo(toPt(pt[0], pt[1]))
 				}
-				hasTxtSeg = true
 			}
-			if hasTxtSeg {
-				twPx := float32(clampF64(hPx*0.11, 0.72, 2.1))
-				paint.FillShape(gtx.Ops, col, clip.Stroke{Path: tp.End(), Width: twPx}.Op())
-			} else {
-				_ = tp.End()
-			}
+			twPx := float32(clampF64(ld.StrokedTextHMax*scale*0.11, 0.72, 2.1))
+			paint.FillShape(gtx.Ops, col, clip.Stroke{Path: tp.End(), Width: twPx}.Op())
 		}
 	}
-
-	viewClip.Pop()
-	return layout.Dimensions{Size: sz}
-}
-
-func blueprintLayerStrokeSpec(st standards.LayerStyle) (float64, []float64) {
-	switch st.ID {
-	case standards.LayerOMLVisible:
-		return 0.70, nil
-	case standards.LayerIMLVisible:
-		return 0.35, nil
-	case standards.LayerHidden:
-		return 0.20, []float64{3.0, 1.5}
-	case standards.LayerCenterline:
-		return 0.18, []float64{10.0, 1.5, 2.0, 1.5}
-	case standards.LayerSectionCut:
-		return 0.45, []float64{12.0, 2.0, 2.0, 2.0}
-	case standards.LayerDimGDT:
-		return 0.22, nil
-	case standards.LayerHatch:
-		return 0.18, nil
-	case standards.LayerTitleBlock:
-		return 0.35, nil
-	default:
-		return st.WidthMM, st.DashMM
-	}
-}
-
-func addStyledSegment(cp *clip.Path, a, b f32.Point, dashPx []float32) {
-	if len(dashPx) == 0 {
-		cp.MoveTo(a)
-		cp.LineTo(b)
-		return
-	}
-	dx := float64(b.X - a.X)
-	dy := float64(b.Y - a.Y)
-	dist := math.Hypot(dx, dy)
-	if dist < 0.5 {
-		return
-	}
-	ux, uy := dx/dist, dy/dist
-	pos := 0.0
-	idx := 0
-	for pos < dist {
-		seg := float64(dashPx[idx%len(dashPx)])
-		next := math.Min(dist, pos+seg)
-		if idx%2 == 0 {
-			cp.MoveTo(f32.Pt(a.X+float32(ux*pos), a.Y+float32(uy*pos)))
-			cp.LineTo(f32.Pt(a.X+float32(ux*next), a.Y+float32(uy*next)))
-		}
-		pos = next
-		idx++
-	}
-}
-
-func (p *BlueprintSheetPanel) exportInteractiveBlueprintZip() {
-	if p.ctrl == nil {
-		p.exportStatus = "No active aircraft model"
-		return
-	}
-	m, hw := p.ctrl.ModelAndHardwareSnapshot()
-	if m == nil {
-		p.exportStatus = "No active aircraft model"
-		return
-	}
-	zipBytes, err := bpbridge.ExportInteractiveBlueprintZip(m, hw)
-	if err != nil {
-		p.exportStatus = fmt.Sprintf("HTML+SVG ZIP error: %v", err)
-		return
-	}
-	outDir := os.TempDir()
-	if p.ctrl.ProjectPath != "" {
-		if dir := filepath.Dir(p.ctrl.ProjectPath); dir != "" && dir != "." {
-			if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
-				outDir = dir
-			}
-		}
-	}
-	name := fmt.Sprintf("aperture_%s_iso_blueprints.zip", sanitizeBlueprintSheetID(m.Meta.ID))
-	outPath := filepath.Join(outDir, name)
-	if err := os.WriteFile(outPath, zipBytes, 0o644); err != nil {
-		p.exportStatus = fmt.Sprintf("ZIP write failed: %v", err)
-		return
-	}
-	p.exportStatus = fmt.Sprintf("Exported %s (%d KB)", outPath, max(1, len(zipBytes)/1024))
-}
-
-func (p *BlueprintSheetPanel) exportActiveSheetSVG(sh *vector.SheetDocument) {
-	svgBytes, err := vector.ExportSVG(sh)
-	if err != nil {
-		p.exportStatus = fmt.Sprintf("SVG error: %v", err)
-		return
-	}
-	outDir := os.TempDir()
-	if p.ctrl != nil && p.ctrl.ProjectPath != "" {
-		if dir := filepath.Dir(p.ctrl.ProjectPath); dir != "" && dir != "." {
-			if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
-				outDir = dir
-			}
-		}
-	}
-	name := fmt.Sprintf("aperture_blueprint_%s.svg", sanitizeBlueprintSheetID(sh.SheetID))
-	outPath := filepath.Join(outDir, name)
-	if err := os.WriteFile(outPath, svgBytes, 0o644); err != nil {
-		p.exportStatus = fmt.Sprintf("SVG write failed: %v", err)
-		return
-	}
-	p.exportStatus = fmt.Sprintf("Exported %s (%d KB)", outPath, max(1, len(svgBytes)/1024))
-}
-
-func (p *BlueprintSheetPanel) exportAllSheetsSVG(sheets []*vector.SheetDocument) {
-	if len(sheets) == 0 {
-		p.exportStatus = "No sheets to export"
-		return
-	}
-	baseDir := os.TempDir()
-	if p.ctrl != nil && p.ctrl.ProjectPath != "" {
-		if dir := filepath.Dir(p.ctrl.ProjectPath); dir != "" && dir != "." {
-			if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
-				baseDir = dir
-			}
-		}
-	}
-	targetDir := filepath.Join(baseDir, "aperture_blueprints_svg")
-	if err := os.MkdirAll(targetDir, 0o755); err != nil {
-		p.exportStatus = fmt.Sprintf("SVG dir failed: %v", err)
-		return
-	}
-	// Prune stale *.svg files before exporting fresh per-part plans.
-	if entries, err := os.ReadDir(targetDir); err == nil {
-		for _, entry := range entries {
-			if !entry.IsDir() && strings.HasSuffix(strings.ToLower(entry.Name()), ".svg") {
-				_ = os.Remove(filepath.Join(targetDir, entry.Name()))
-			}
-		}
-	}
-	if p.ctrl != nil {
-		if m, hw := p.ctrl.ModelAndHardwareSnapshot(); m != nil {
-			written, err := bpbridge.ExportPartPlanSVGs(targetDir, m, hw)
-			if err != nil {
-				p.exportStatus = fmt.Sprintf("Part-plan SVG error: %v", err)
-				return
-			}
-			p.exportStatus = fmt.Sprintf("Exported %d part-plan SVGs -> %s", len(written), targetDir)
-			return
-		}
-	}
-	exported := 0
-	for i, sh := range sheets {
-		if sh == nil {
-			continue
-		}
-		svgBytes, err := vector.ExportSVG(sh)
-		if err != nil {
-			p.exportStatus = fmt.Sprintf("SVG error (sheet %d): %v", i+1, err)
-			return
-		}
-		name := fmt.Sprintf("%02d_%s.svg", i+1, sanitizeBlueprintSheetID(sh.SheetID))
-		if err := os.WriteFile(filepath.Join(targetDir, name), svgBytes, 0o644); err != nil {
-			p.exportStatus = fmt.Sprintf("SVG write failed: %v", err)
-			return
-		}
-		exported++
-	}
-	p.exportStatus = fmt.Sprintf("Exported %d SVGs -> %s", exported, targetDir)
-}
-
-func sanitizeBlueprintSheetID(id string) string {
-	var b strings.Builder
-	for _, r := range strings.TrimSpace(id) {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('_')
-		}
-	}
-	res := strings.Trim(b.String(), "_")
-	if res == "" {
-		return "sheet"
-	}
-	return res
-}
-
-func layerColor(st standards.LayerStyle, th *theme.Theme) color.NRGBA {
-	hexStr := st.ScreenHex
-	if !th.Dark && st.PrintHex != "" {
-		hexStr = st.PrintHex
-	}
-	hexStr = strings.TrimPrefix(strings.TrimSpace(hexStr), "#")
-	if len(hexStr) == 6 {
-		if v, err := strconv.ParseUint(hexStr, 16, 32); err == nil {
-			return color.NRGBA{
-				R: uint8((v >> 16) & 0xFF),
-				G: uint8((v >> 8) & 0xFF),
-				B: uint8(v & 0xFF),
-				A: 0xFF,
-			}
-		}
-	}
-	return th.Pal.TextPrimary
 }
 
 // BlueprintDFMPanel renders a unified ExportFormatBar driven by exports.json,
@@ -636,13 +348,15 @@ func (p *BlueprintDFMPanel) ID() dock.PanelID { return "blueprint_dfm" }
 func (p *BlueprintDFMPanel) Title() string { return "DFM Gate & TDP Export" }
 
 func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	bp := p.ctrl.LiveBlueprint
+	bp, findings := p.ctrl.BlueprintAndDFMSnapshot()
+	asyncSt := p.ctrl.BlueprintAsyncState()
+
 	panelW := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
 	narrow := panelW < 280
 
 	hardBlocks, warns := 0, 0
-	dfmRows := make([][]components.TableCell, 0, len(p.ctrl.DFMFindings))
-	for _, f := range p.ctrl.DFMFindings {
+	dfmRows := make([][]components.TableCell, 0, len(findings))
+	for _, f := range findings {
 		tone := components.ToneCaution
 		sevLabel := "WARN"
 		if f.Severity == "BLOCK" || f.Severity == "HARD_BLOCK" || f.Severity == "HARD_FAIL" {
@@ -686,6 +400,17 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 		exportLbl = "Export TDP"
 	}
 
+	inlineStatus := ""
+	if asyncSt.DFMRunning && asyncSt.DFMStatus != "" {
+		inlineStatus = asyncSt.DFMStatus
+	} else if asyncSt.ExportRunning && asyncSt.ExportStatus != "" {
+		inlineStatus = asyncSt.ExportStatus
+	} else if asyncSt.DFMStatus != "" {
+		inlineStatus = asyncSt.DFMStatus
+	} else if asyncSt.ExportStatus != "" {
+		inlineStatus = asyncSt.ExportStatus
+	}
+
 	rows := []layout.Widget{
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowText(gtx, th, "DFM Gate", gateSummary, false)
@@ -696,12 +421,20 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowText(gtx, th, "Standard", stdStr, false)
 		},
+	}
+	if inlineStatus != "" {
+		stCopy := inlineStatus
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowText(gtx, th, "Status", stCopy, true)
+		})
+	}
+	rows = append(rows,
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropCategoryHeader(gtx, th, nil, fmt.Sprintf("DFM Findings (%d)", len(dfmRows)), true, nil)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			if len(dfmRows) == 0 {
-				return textLinesPanel(gtx, th, []string{"Zero manufacturing blockers — ready for ASME Y14.5 / ISO 128 TDP release."})
+				return textLinesPanel(gtx, th, []string{"Zero manufacturing blockers: ready for ASME Y14.5 / ISO 128 TDP release."})
 			}
 			if narrow {
 				return components.DenseGridTable(gtx, th,
@@ -716,7 +449,7 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 				dfmRows,
 			)
 		},
-	}
+	)
 
 	var formats []schema.ExportFormatDef
 	selectedExport := "tdp_zip"
@@ -736,7 +469,7 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 		if len(formats) == 0 {
 			return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return components.ToolButton(gtx, th, &p.btnExport, exportLbl, true, func() {
-					_, _ = p.ctrl.ExportTDPToTemp()
+					p.ctrl.StartExportFormatAsync("tdp_zip")
 				})
 			})
 		}
@@ -750,17 +483,20 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 					}
 				},
 				func(f schema.ExportFormatDef) {
-					if p.ctrl != nil && p.ctrl.Runtime != nil && p.ctrl.Runtime.Commands != nil && p.ctrl.Runtime.Commands.Dispatch(f.CommandID) {
-						return
-					}
-					_, _ = p.ctrl.ExportFormatToTemp(f.ID)
+					p.ctrl.StartExportFormatAsync(f.ID)
 				},
 			)
 		})
 	}
+	repairLbl := "Auto-Repair"
+	if asyncSt.DFMRunning {
+		repairLbl = "Repairing…"
+	}
 	repairWidget := func(gtx layout.Context) layout.Dimensions {
-		return components.ToolButton(gtx, th, &p.btnRepair, "Auto-Repair", false, func() {
-			_ = p.ctrl.AutoRepairDFM()
+		return components.ToolButton(gtx, th, &p.btnRepair, repairLbl, false, func() {
+			if !asyncSt.DFMRunning {
+				p.ctrl.StartAutoRepairDFMAsync()
+			}
 		})
 	}
 

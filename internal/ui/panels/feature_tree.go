@@ -3,7 +3,6 @@ package panels
 import (
 	"fmt"
 	"image"
-	"image/color"
 	"strings"
 
 	"gioui.org/font"
@@ -378,37 +377,25 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			rowH := gtx.Dp(unit.Dp(26))
 			w := gtx.Constraints.Max.X
-			bg := color.NRGBA{}
-			if row.selected {
-				bg = th.Pal.BgSelection
-			} else if rowClk.Hovered() {
-				bg = th.Pal.BgHover
-			}
-			if bg.A > 0 {
-				paint.FillShape(gtx.Ops, bg, clip.Rect{Max: image.Pt(w, rowH)}.Op())
-			}
-			if row.selected {
-				paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(gtx.Dp(unit.Dp(2)), rowH)}.Op())
-			}
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(w, rowH)}.Op())
-
-			return components.HRow(gtx, rowH, 0,
+			dims := components.HRow(gtx, rowH, 0,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return rowClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, row.label)
-							lbl.TextSize = unit.Sp(12)
-							lbl.MaxLines = 1
-							if row.hidden || row.suppressed {
-								lbl.Color = th.Pal.TextMuted
-							} else if row.selected {
-								lbl.Color = th.Pal.TextPrimary
-								lbl.Font.Weight = font.SemiBold
-							} else {
-								lbl.Color = th.Pal.TextPrimary
-							}
-							return components.CenteredLabel(gtx, rowH, layout.W, lbl)
-						})
+					return components.SelectableListRow(gtx, th, rowClk, components.SelectableListRowOpts{
+						Selected: row.selected,
+						HeightDp: unit.Dp(26),
+						PadH:     unit.Dp(6),
+					}, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, row.label)
+						lbl.TextSize = unit.Sp(12)
+						lbl.MaxLines = 1
+						if row.hidden || row.suppressed {
+							lbl.Color = th.Pal.TextMuted
+						} else if row.selected {
+							lbl.Color = th.Pal.TextPrimary
+							lbl.Font.Weight = font.SemiBold
+						} else {
+							lbl.Color = th.Pal.TextPrimary
+						}
+						return components.CenteredLabel(gtx, rowH, layout.W, lbl)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -435,6 +422,8 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 					})
 				}),
 			)
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(w, rowH)}.Op())
+			return dims
 		}),
 		// Quick inline actions strip (Focus | Isolate | Comment) shown directly under the selected feature.
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {

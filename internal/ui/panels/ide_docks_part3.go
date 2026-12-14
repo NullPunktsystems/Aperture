@@ -203,7 +203,7 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 	rowFns = append(rowFns, p.builtUpMassRows(th)...)
 
 	dims := p.list.Layout(gtx, len(rowFns), func(gtx layout.Context, i int) layout.Dimensions {
-		return rowFns[i](gtx)
+		return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, rowFns[i])
 	})
 	drawThinScrollbar(gtx, th, &p.list, len(rowFns), dims)
 	return dims

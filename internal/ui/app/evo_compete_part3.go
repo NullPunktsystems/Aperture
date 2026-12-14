@@ -79,7 +79,9 @@ func (c *Controller) AutoRepairDFM() error {
 	oldRear := cur.Structure.RearSparFrac
 	oldSF := cur.Structure.SafetyFactor
 	oldMat := cur.Structure.MaterialSpec
+	c.mu.RLock()
 	oldDFM := c.LiveBlueprint.DFMSummary
+	c.mu.RUnlock()
 
 	cmd := &model.FuncCommand{
 		CmdID: "dfm-auto-repair",

@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -261,4 +262,101 @@ func TestEvoStudioProofScreenshots(t *testing.T) {
 	thDark := theme.New()
 	renderPanelShot(func(gtx layout.Context) layout.Dimensions { return fcsPanel.Layout(gtx, thDark) },
 		"fcs_autofbw_dark_1366x768.png", 1366, 768, true)
+}
+
+func TestOptimizeAndReleaseSplittersAndDeslop(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+	defer ctrl.ResetEvo()
+
+	reg := panels.NewRegistry(ctrl)
+	bpPanel, ok := reg["blueprint_sheet"].(*panels.BlueprintSheetPanel)
+	if !ok {
+		t.Fatalf("expected *panels.BlueprintSheetPanel, got %T", reg["blueprint_sheet"])
+	}
+	dfmPanel := reg["blueprint_dfm"]
+	evoPanel, ok := reg["evo_studio"].(*panels.EvoStudioPanel)
+	if !ok {
+		t.Fatalf("expected *panels.EvoStudioPanel, got %T", reg["evo_studio"])
+	}
+
+	// 1. Release ISO Blueprints splitter clamping prevents zero-width collapse and clipping.
+	bpPanel.SetIndexWidthDp(40)
+	if w := bpPanel.ClampIndexWidth(1200, 1); w < 160 {
+		t.Fatalf("expected index width clamped >= 160px, got %d", w)
+	}
+	bpPanel.SetIndexWidthDp(900)
+	if w := bpPanel.ClampIndexWidth(1200, 1); w > 420 {
+		t.Fatalf("expected index width clamped <= 420px, got %d", w)
+	}
+	bpPanel.SetIndexWidthDp(500)
+	if w := bpPanel.ClampIndexWidth(560, 1); w > 560-280 {
+		t.Fatalf("expected narrow index width to preserve >=280px canvas, got %d", w)
+	}
+
+	// 2. Optimize setup & archive splitters clamp cleanly.
+	evoPanel.SetSetupSplitRatio(0.05)
+	if w := evoPanel.ClampSetupSplitWidth(1200, 1); w < 300 {
+		t.Fatalf("expected setup left width >= 300px, got %d", w)
+	}
+	evoPanel.SetSetupSplitRatio(0.95)
+	if w := evoPanel.ClampSetupSplitWidth(1200, 1); w > 1200-360 {
+		t.Fatalf("expected setup left width to leave >=360px right pane, got %d", w)
+	}
+	evoPanel.SetArchiveSplitRatio(0.05)
+	if w := evoPanel.ClampArchiveSplitWidth(800, 1); w < 220 {
+		t.Fatalf("expected archive heatmap width >= 220px, got %d", w)
+	}
+	evoPanel.SetArchiveSplitRatio(0.95)
+	if w := evoPanel.ClampArchiveSplitWidth(800, 1); w > 800-220 {
+		t.Fatalf("expected archive heatmap width to leave >=220px inspector, got %d", w)
+	}
+
+	// 3. Layout BlueprintSheetPanel and BlueprintDFMPanel in Dark & Light themes (<16ms per frame).
+	for _, dark := range []bool{true, false} {
+		th := theme.New()
+		if !dark {
+			th.ToggleTheme()
+		}
+		for _, sz := range []image.Point{{1280, 800}, {600, 700}} {
+			t0 := time.Now()
+			dims := bpPanel.Layout(makeTestContext(sz.X, sz.Y), th)
+			if dims.Size.X <= 0 || dims.Size.Y <= 0 {
+				t.Fatalf("blueprint_sheet dark=%v sz=%v degenerate dims %v", dark, sz, dims.Size)
+			}
+			if dur := time.Since(t0); dur > 50*time.Millisecond {
+				t.Fatalf("blueprint_sheet Layout took %v (expected non-blocking)", dur)
+			}
+			dims = dfmPanel.Layout(makeTestContext(sz.X, sz.Y), th)
+			if dims.Size.X <= 0 || dims.Size.Y <= 0 {
+				t.Fatalf("blueprint_dfm dark=%v sz=%v degenerate dims %v", dark, sz, dims.Size)
+			}
+		}
+	}
+
+	// 4. Verify Optimize source has single Evolution Loops control and zero AI-slop chrome.
+	banned := []string{
+		"AI Suite Models",
+		"What to Optimize",
+		"Solver, Loops & Constraints",
+		"Results, MAP-Elites Archive & Apply",
+		"evoLoopPresets",
+		"btnLoopMinus",
+		"btnLoopPlus",
+	}
+	for _, fname := range []string{"evo_studio.go", "evo_studio_part2.go", "evo_studio_part3.go", "evo_studio_part4.go"} {
+		raw, readErr := os.ReadFile(fname)
+		if readErr != nil {
+			t.Fatalf("ReadFile(%s): %v", fname, readErr)
+		}
+		src := string(raw)
+		for _, bad := range banned {
+			if strings.Contains(src, bad) {
+				t.Fatalf("%s still contains removed AI-slop / duplicate control %q", fname, bad)
+			}
+		}
+	}
 }

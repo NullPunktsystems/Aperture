@@ -283,6 +283,7 @@ func (c *Controller) ScheduleBackgroundRefresh(debounce time.Duration) {
 func (c *Controller) CancelBackgroundRefresh() {
 	c.asyncRunner().Cancel(asyncTaskPhysics)
 	c.bgComputing.Store(false)
+	c.CancelBlueprintAsync()
 }
 
 func conciseAircraftDisplayName(name string) string {

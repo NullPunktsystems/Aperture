@@ -397,6 +397,8 @@ type Controller struct {
 	// Non-blocking debounced background physics solver state (async.go)
 	runnerOnce  sync.Once
 	runner      *async.Runner
+	bpAsyncOnce sync.Once
+	bpAsync     *blueprintAsyncState
 	bgMu        sync.Mutex
 	bgTimer     *time.Timer
 	bgCancel    context.CancelFunc

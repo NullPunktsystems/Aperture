@@ -389,44 +389,60 @@ func drawCanvasTagAvoidOverlap(
 	return true
 }
 
-func (p *ViewportPanel) layoutWingShapeModeBar(
+func (p *ViewportPanel) layoutWingShapeModeBarPlate(
 	gtx layout.Context,
 	th *theme.Theme,
 	pal cadOverlayPalette,
-	physW, physH int,
-) {
-	if p == nil || p.ctrl == nil || physW < 300 || physH < 180 {
-		return
+	maxW int,
+) layout.Dimensions {
+	if p == nil || p.ctrl == nil {
+		return layout.Dimensions{}
 	}
 	wIdx := p.ctrl.SelectedWingIndex()
 	if wIdx < 0 || p.ctrl.HasMultiSelection() {
-		return
+		return layout.Dimensions{}
 	}
 	m := p.ctrl.ActiveModelSnapshot()
 	if m == nil || wIdx >= len(m.Geometry.Wings) {
-		return
+		return layout.Dimensions{}
 	}
 	nSec := len(m.Geometry.Wings[wIdx].Sections)
 	if nSec < 2 {
-		return
+		return layout.Dimensions{}
 	}
 	activeIdx := clampInt(p.ctrl.ActiveWingStation, 0, nSec-1)
 	shapeOn := p.ctrl.WingHandlesVisible()
+	showHints := maxW >= gtx.Dp(unit.Dp(520))
 
-	macro := op.Record(gtx.Ops)
-	pgtx := gtx
-	pgtx.Constraints.Min = image.Point{}
-	pgtx.Constraints.Max = image.Pt(max(180, physW-24), gtx.Dp(unit.Dp(40)))
-	dims := layoutIndustrialHUDPlate(pgtx, th, func(gtx layout.Context) layout.Dimensions {
+	return layoutIndustrialHUDPlate(gtx, th, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			if !shapeOn {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						w := max(2, gtx.Dp(unit.Dp(2)))
+						h := gtx.Dp(unit.Dp(14))
+						paint.FillShape(gtx.Ops, pal.signalOrange, clip.Rect{Max: image.Pt(w, h)}.Op())
+						return layout.Dimensions{Size: image.Pt(w, h)}
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(7), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, "WING")
+							lbl.TextSize = unit.Sp(12)
+							lbl.Font.Weight = font.SemiBold
+							lbl.Color = th.Pal.TextPrimary
+							lbl.MaxLines = 1
+							return lbl.Layout(gtx)
+						})
+					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.Button(gtx, th, &p.ov.wingShapeToggle, "Edit Shape", components.ButtonSecondary, components.ButtonCompact, false, func() {
 							p.ctrl.SetWingShapeMode(true)
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if maxW < gtx.Dp(unit.Dp(340)) {
+							return layout.Dimensions{}
+						}
 						return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							lbl := material.Body2(th.Mat, "Double-click wing")
 							lbl.TextSize = unit.Sp(12)
@@ -456,7 +472,7 @@ func (p *ViewportPanel) layoutWingShapeModeBar(
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if physW < 640 {
+					if !showHints {
 						return layout.Dimensions{}
 					}
 					return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -475,20 +491,6 @@ func (p *ViewportPanel) layoutWingShapeModeBar(
 			)
 		})
 	})
-	call := macro.Stop()
-
-	topY := gtx.Dp(unit.Dp(12))
-	if p.ctrl.ShowLoopEditor {
-		topY = gtx.Dp(unit.Dp(54))
-	}
-	if p.ctrl.IsFocusActive() {
-		topY += gtx.Dp(unit.Dp(40))
-	}
-	barX := max(8, (physW-dims.Size.X)/2)
-	barY := min(topY, max(8, physH-dims.Size.Y-8))
-	off := op.Offset(image.Pt(barX, barY)).Push(gtx.Ops)
-	call.Add(gtx.Ops)
-	off.Pop()
 }
 
 func (p *ViewportPanel) drawWingNodeHandlesOverlay(

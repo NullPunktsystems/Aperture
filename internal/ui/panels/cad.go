@@ -124,16 +124,13 @@ func (p *ComponentTreePanel) layoutOutline(gtx layout.Context, th *theme.Theme, 
 					p.ctrl.MarkDirty(app.DirtyLayout)
 				}
 
-				return p.itemClicks[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						if isSelected {
-							r := image.Rect(0, 0, gtx.Constraints.Max.X, gtx.Dp(unit.Dp(40)))
-							rr := clip.UniformRRect(r, gtx.Dp(unit.Dp(2)))
-							paint.FillShape(gtx.Ops, th.Pal.BgSelection, rr.Op(gtx.Ops))
-							paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(2, r.Max.Y)}.Op())
-							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-						}
-						return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.SelectableListRow(gtx, th, &p.itemClicks[i], components.SelectableListRowOpts{
+						Selected: isSelected,
+						HeightDp: unit.Dp(42),
+						PadH:     unit.Dp(10),
+					}, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									lbl := material.Body2(th.Mat, title)

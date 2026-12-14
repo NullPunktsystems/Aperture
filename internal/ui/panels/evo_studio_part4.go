@@ -39,148 +39,144 @@ func (p *EvoStudioPanel) layoutInverseDesigner(gtx layout.Context, th *theme.The
 	components.SetSliderNorm(&p.slInvMinTW, minTW, 0.30, 1.50)
 	components.SetSliderNorm(&p.slInvCeiling, in.ServiceCeilingKm, 5, 22)
 
-	return components.Card(gtx, th, "", func(gtx layout.Context) layout.Dimensions {
-		children := []layout.FlexChild{
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				badge := "InverseDesigner-v1"
-				tone := components.ToneAccent
-				if st.InverseSource != "" {
-					badge = st.InverseSource
-					tone = components.ToneNeutral
-				}
-				return p.layoutStepHeader(gtx, th, "AI", "Mission-to-Airframe Inverse Designer", badge, tone)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return p.fieldLabel(gtx, th, "Target Configuration Archetype")
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.SegmentedControl(gtx, th, evoInverseConfigLabels, cfgIdx, p.invCfgClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
-					in.ConfigTypeID = float64(idx)
-					p.ctrl.SetInverseDesignerInput(in, minTW)
-				})
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				slMach := func(gtx layout.Context) layout.Dimensions {
-					d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Target Mach", fmt.Sprintf("M %.2f", in.CruiseMach), &p.slInvMach, in.CruiseMach, 0.25, 2.50)
-					if ev.Changed || ev.DragEnd {
-						in.CruiseMach = ev.Value
-						p.ctrl.SetInverseDesignerInput(in, minTW)
-					}
-					return d
-				}
-				slRange := func(gtx layout.Context) layout.Dimensions {
-					d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Target Range", fmt.Sprintf("%.0f km", in.RangeKm), &p.slInvRange, in.RangeKm, 300, 10000)
-					if ev.Changed || ev.DragEnd {
-						in.RangeKm = ev.Value
-						p.ctrl.SetInverseDesignerInput(in, minTW)
-					}
-					return d
-				}
-				slPayload := func(gtx layout.Context) layout.Dimensions {
-					d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Payload", fmt.Sprintf("%.0f kg", in.PayloadKg), &p.slInvPayload, in.PayloadKg, 200, 20000)
-					if ev.Changed || ev.DragEnd {
-						in.PayloadKg = ev.Value
-						p.ctrl.SetInverseDesignerInput(in, minTW)
-					}
-					return d
-				}
-				slRCS := inverseMaxRCSSliderWidget(p, th, &in, minTW)
-				slTW := func(gtx layout.Context) layout.Dimensions {
-					d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Min T/W Ratio", fmt.Sprintf("%.2f", minTW), &p.slInvMinTW, minTW, 0.30, 1.50)
-					if ev.Changed || ev.DragEnd {
-						minTW = ev.Value
-						p.ctrl.SetInverseDesignerInput(in, minTW)
-					}
-					return d
-				}
-				slCeil := func(gtx layout.Context) layout.Dimensions {
-					d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Service Ceiling", fmt.Sprintf("%.1f km", in.ServiceCeilingKm), &p.slInvCeiling, in.ServiceCeilingKm, 5, 22)
-					if ev.Changed || ev.DragEnd {
-						in.ServiceCeilingKm = ev.Value
-						p.ctrl.SetInverseDesignerInput(in, minTW)
-					}
-					return d
+	headerTitle := "Mission-to-Airframe Inverse Designer"
+	if st.InverseSource != "" {
+		headerTitle = fmt.Sprintf("Mission-to-Airframe Inverse Designer (%s)", st.InverseSource)
+	}
+	synthPrimary := st.InverseOutput == nil
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, nil, headerTitle, true, nil)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(8), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				children := []layout.FlexChild{
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return p.fieldLabel(gtx, th, "Target Configuration Archetype")
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.SegmentedControl(gtx, th, evoInverseConfigLabels, cfgIdx, p.invCfgClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
+							in.ConfigTypeID = float64(idx)
+							p.ctrl.SetInverseDesignerInput(in, minTW)
+						})
+					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						slMach := func(gtx layout.Context) layout.Dimensions {
+							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Target Mach", fmt.Sprintf("M %.2f", in.CruiseMach), &p.slInvMach, in.CruiseMach, 0.25, 2.50)
+							if ev.Changed || ev.DragEnd {
+								in.CruiseMach = ev.Value
+								p.ctrl.SetInverseDesignerInput(in, minTW)
+							}
+							return d
+						}
+						slRange := func(gtx layout.Context) layout.Dimensions {
+							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Target Range", fmt.Sprintf("%.0f km", in.RangeKm), &p.slInvRange, in.RangeKm, 300, 10000)
+							if ev.Changed || ev.DragEnd {
+								in.RangeKm = ev.Value
+								p.ctrl.SetInverseDesignerInput(in, minTW)
+							}
+							return d
+						}
+						slPayload := func(gtx layout.Context) layout.Dimensions {
+							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Payload", fmt.Sprintf("%.0f kg", in.PayloadKg), &p.slInvPayload, in.PayloadKg, 200, 20000)
+							if ev.Changed || ev.DragEnd {
+								in.PayloadKg = ev.Value
+								p.ctrl.SetInverseDesignerInput(in, minTW)
+							}
+							return d
+						}
+						slRCS := inverseMaxRCSSliderWidget(p, th, &in, minTW)
+						slTW := func(gtx layout.Context) layout.Dimensions {
+							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Min T/W Ratio", fmt.Sprintf("%.2f", minTW), &p.slInvMinTW, minTW, 0.30, 1.50)
+							if ev.Changed || ev.DragEnd {
+								minTW = ev.Value
+								p.ctrl.SetInverseDesignerInput(in, minTW)
+							}
+							return d
+						}
+						slCeil := func(gtx layout.Context) layout.Dimensions {
+							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Service Ceiling", fmt.Sprintf("%.1f km", in.ServiceCeilingKm), &p.slInvCeiling, in.ServiceCeilingKm, 5, 22)
+							if ev.Changed || ev.DragEnd {
+								in.ServiceCeilingKm = ev.Value
+								p.ctrl.SetInverseDesignerInput(in, minTW)
+							}
+							return d
+						}
+
+						if panelW >= 540 {
+							if slRCS != nil {
+								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTwoCol(gtx, slMach, slRange) }),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTwoCol(gtx, slPayload, slRCS) }),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTwoCol(gtx, slTW, slCeil) }),
+								)
+							}
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTwoCol(gtx, slMach, slRange) }),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTwoCol(gtx, slPayload, slTW) }),
+								layout.Rigid(slCeil),
+							)
+						}
+						flexRows := []layout.FlexChild{
+							layout.Rigid(slMach),
+							layout.Rigid(slRange),
+							layout.Rigid(slPayload),
+						}
+						if slRCS != nil {
+							flexRows = append(flexRows, layout.Rigid(slRCS))
+						}
+						flexRows = append(flexRows, layout.Rigid(slTW), layout.Rigid(slCeil))
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, flexRows...)
+					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						gtxS := gtx
+						gtxS.Constraints.Min.X = gtx.Constraints.Max.X
+						return components.ActionButton(gtxS, th, &p.btnSynthesize, "Synthesize Airframe", synthPrimary, color.NRGBA{}, func() {
+							p.ctrl.SynthesizeInverseAirframe(in, minTW)
+						})
+					}),
 				}
 
-				if panelW >= 540 {
-					if slRCS != nil {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTwoCol(gtx, slMach, slRange) }),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTwoCol(gtx, slPayload, slRCS) }),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTwoCol(gtx, slTW, slCeil) }),
-						)
-					}
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTwoCol(gtx, slMach, slRange) }),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTwoCol(gtx, slPayload, slTW) }),
-						layout.Rigid(slCeil),
+				if st.InverseNote != "" {
+					children = append(children,
+						layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return p.layoutInlineBanner(gtx, th, st.InverseNote, components.ToneNeutral)
+						}),
 					)
 				}
-				flexRows := []layout.FlexChild{
-					layout.Rigid(slMach),
-					layout.Rigid(slRange),
-					layout.Rigid(slPayload),
+
+				if st.InverseOutput != nil {
+					out := *st.InverseOutput
+					specRows := [][]components.TableCell{
+						{{Text: "Length"}, {Text: fmt.Sprintf("%.1f m", out.LengthM)}, {Text: "Wingspan"}, {Text: fmt.Sprintf("%.1f m", out.SpanM)}},
+						{{Text: "Wing Area"}, {Text: fmt.Sprintf("%.1f m²", out.SRefM2)}, {Text: "LE Sweep"}, {Text: fmt.Sprintf("%+.1f deg", out.LESweepDeg)}},
+						{{Text: "Taper / t/c"}, {Text: fmt.Sprintf("%.2f / %.1f%%", out.Taper, out.TCRoot*100)}, {Text: "V-Tail Cant"}, {Text: fmt.Sprintf("%.1f deg", out.VTailCantDeg)}},
+						{{Text: "Total Thrust"}, {Text: fmt.Sprintf("%.0f kN", out.ThrustTotalKN)}, {Text: "BPR / CG"}, {Text: fmt.Sprintf("%.2f / %.0f%%", out.BPR, out.CGPctMAC*100)}},
+					}
+					children = append(children,
+						layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.DataTable(gtx, th, []string{"Param", "Value", "Param", "Value"}, []float32{1, 1, 1, 1}, specRows)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							gtxA := gtx
+							gtxA.Constraints.Min.X = gtx.Constraints.Max.X
+							return components.ActionButton(gtxA, th, &p.btnApplyInverse, "Apply Synthesized Airframe to 3D Model", true, color.NRGBA{}, func() {
+								_ = p.ctrl.ApplyInverseAirframe(out)
+							})
+						}),
+					)
 				}
-				if slRCS != nil {
-					flexRows = append(flexRows, layout.Rigid(slRCS))
-				}
-				flexRows = append(flexRows, layout.Rigid(slTW), layout.Rigid(slCeil))
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, flexRows...)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				gtxS := gtx
-				gtxS.Constraints.Min.X = gtx.Constraints.Max.X
-				return components.ActionButton(gtxS, th, &p.btnSynthesize, "Synthesize Airframe", true, color.NRGBA{}, func() {
-					p.ctrl.SynthesizeInverseAirframe(in, minTW)
-				})
-			}),
-		}
 
-		if st.InverseNote != "" {
-			children = append(children,
-				layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.layoutInlineBanner(gtx, th, st.InverseNote, components.ToneNeutral)
-				}),
-			)
-		}
-
-		if st.InverseOutput != nil {
-			out := *st.InverseOutput
-			kpis := []components.KPI{
-				{Label: "Length", Value: fmt.Sprintf("%.1f m", out.LengthM)},
-				{Label: "Wingspan", Value: fmt.Sprintf("%.1f m", out.SpanM)},
-				{Label: "Wing Area", Value: fmt.Sprintf("%.1f m²", out.SRefM2)},
-				{Label: "LE Sweep", Value: fmt.Sprintf("%+.1f deg", out.LESweepDeg)},
-				{Label: "Taper / t/c", Value: fmt.Sprintf("%.2f / %.1f%%", out.Taper, out.TCRoot*100)},
-				{Label: "V-Tail Cant", Value: fmt.Sprintf("%.1f deg", out.VTailCantDeg)},
-				{Label: "Total Thrust", Value: fmt.Sprintf("%.0f kN", out.ThrustTotalKN)},
-				{Label: "BPR / CG", Value: fmt.Sprintf("%.2f / %.0f%%", out.BPR, out.CGPctMAC*100)},
-			}
-			cols := 4
-			if panelW < 540 {
-				cols = 2
-			}
-			children = append(children,
-				layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.KPIGrid(gtx, th, cols, kpis)
-				}),
-				layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					gtxA := gtx
-					gtxA.Constraints.Min.X = gtx.Constraints.Max.X
-					return components.ActionButton(gtxA, th, &p.btnApplyInverse, "Apply Synthesized Airframe to 3D Model", true, color.NRGBA{}, func() {
-						_ = p.ctrl.ApplyInverseAirframe(out)
-					})
-				}),
-			)
-		}
-
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-	})
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+			})
+		}),
+	)
 }
 
 func (p *EvoStudioPanel) fieldLabel(gtx layout.Context, th *theme.Theme, text string) layout.Dimensions {
@@ -314,7 +310,7 @@ func buildComparisonRows(res *evo.EvolutionResult) [][]components.TableCell {
 	}
 	rows = append(rows, []components.TableCell{
 		{Text: "Run Time"},
-		{Text: "—"},
+		{Text: "-"},
 		{Text: elapsedStr},
 		{Text: string(res.BackendUsed), IsBadge: true, Tone: components.ToneNeutral},
 	})
@@ -332,7 +328,7 @@ func (p *EvoStudioPanel) layoutHistoryChart(gtx layout.Context, th *theme.Theme,
 	}
 	return charts.LayoutInteractive(gtx, th, &p.chartConv, plot.PlotSpec{
 		Kind:  plot.KindLine,
-		Title: fmt.Sprintf("Optimization Progress — %s", title),
+		Title: fmt.Sprintf("Optimization Progress - %s", title),
 		XAxis: plot.AxisSpec{Label: "Loop / Gen"},
 		YAxis: plot.AxisSpec{Label: "Score"},
 		Series: []plot.SeriesData{
