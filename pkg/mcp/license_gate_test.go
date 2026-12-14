@@ -147,6 +147,83 @@ func TestMCPLicenseGate_EvaluationBlocksAndProUnlocks(t *testing.T) {
 	}
 }
 
+func TestMCPLicenseGate_TrialProAndTrialEntAndExpired(t *testing.T) {
+	evalgate.Reset()
+	t.Cleanup(evalgate.Reset)
+
+	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	kid := "mcp-trial-test-v1"
+	verifyAt := func(raw []byte, at time.Time) license.Status {
+		return license.VerifyBytes(raw, license.VerifyOptions{
+			Now:       at,
+			BuildTime: now.Add(-48 * time.Hour),
+			Keyring: license.Keyring{
+				kid: {KID: kid, PubKey: pub, KeyClass: license.KeyClassOnlinePro},
+			},
+		})
+	}
+
+	trialProRaw, err := license.Sign(priv, kid, license.Payload{
+		LicenseID:  "LIC-MCP-TRIAL-PRO",
+		Tier:       license.TierTrialPro,
+		Seats:      1,
+		IssuedAt:   now.Format(time.RFC3339),
+		ValidUntil: now.Add(14 * 24 * time.Hour).Format(time.RFC3339),
+		AccountID:  "usr_mcp_trial",
+	})
+	if err != nil {
+		t.Fatalf("sign trial_pro: %v", err)
+	}
+	trialEntRaw, err := license.Sign(priv, kid, license.Payload{
+		LicenseID:     "LIC-MCP-TRIAL-ENT",
+		Tier:          license.TierTrialEnt,
+		Seats:         4,
+		IssuedAt:      now.Format(time.RFC3339),
+		ValidUntil:    now.Add(30 * 24 * time.Hour).Format(time.RFC3339),
+		ServerEnabled: true,
+		AccountID:     "usr_mcp_ent",
+		OrgID:         "org_mcp_ent",
+	})
+	if err != nil {
+		t.Fatalf("sign trial_ent: %v", err)
+	}
+
+	srv := NewServer(ServerConfig{Backend: NewHeadlessBackend()})
+	defer srv.Shutdown()
+	ctx := context.Background()
+	callReq := &Request{
+		JSONRPC: "2.0",
+		ID:      json.RawMessage(`1`),
+		Method:  "tools/call",
+		Params:  mustJSON(t, map[string]any{"name": "aircraft_inspect", "arguments": map[string]any{}}),
+	}
+
+	// Active 14-day trial_pro unlocks MCP tools/call.
+	evalgate.SetStatus(verifyAt(trialProRaw, now.Add(24*time.Hour)))
+	if resp := srv.HandleRequest(ctx, callReq); resp.Error != nil {
+		t.Fatalf("active trial_pro must unlock MCP tools/call, got %+v", resp.Error)
+	}
+
+	// Expired trial_pro blocks MCP tools/call with CodeLicenseRequired.
+	evalgate.SetStatus(verifyAt(trialProRaw, now.Add(15*24*time.Hour)))
+	if resp := srv.HandleRequest(ctx, callReq); resp.Error == nil || resp.Error.Code != CodeLicenseRequired {
+		t.Fatalf("expired trial_pro must block MCP tools/call with CodeLicenseRequired, got %+v", resp)
+	}
+
+	// Active 30-day trial_ent unlocks MCP tools/call and FeatureCollabServer.
+	evalgate.SetStatus(verifyAt(trialEntRaw, now.Add(24*time.Hour)))
+	if resp := srv.HandleRequest(ctx, callReq); resp.Error != nil {
+		t.Fatalf("active trial_ent must unlock MCP tools/call, got %+v", resp.Error)
+	}
+	if !evalgate.Allows(license.FeatureCollabServer) {
+		t.Fatalf("active trial_ent must unlock FeatureCollabServer")
+	}
+}
+
 func TestMCPLicenseGate_InstantOfflineReload(t *testing.T) {
 	evalgate.Reset()
 	t.Cleanup(evalgate.Reset)

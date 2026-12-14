@@ -230,3 +230,93 @@ func TestApertureCLI_BatchCommandsUnlockWithProLicenseAndReload(t *testing.T) {
 		}
 	})
 }
+
+func TestApertureCLI_HybridTrialAndAirGappedTiers(t *testing.T) {
+	isolateEvalEnv(t)
+	ctx := context.Background()
+
+	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	kid := "cli-hybrid-v1"
+	writeLic := func(name string, p license.Payload) string {
+		raw, err := license.Sign(priv, kid, p)
+		if err != nil {
+			t.Fatalf("sign %s: %v", name, err)
+		}
+		path := filepath.Join(t.TempDir(), name+".nplic")
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return path
+	}
+	optsAt := func(at time.Time) license.VerifyOptions {
+		return license.VerifyOptions{
+			Now:       at,
+			BuildTime: now.Add(-48 * time.Hour),
+			Keyring: license.Keyring{
+				kid: {KID: kid, PubKey: pub, KeyClass: license.KeyClassOnlinePro},
+			},
+		}
+	}
+
+	trialProPath := writeLic("trial_pro", license.Payload{
+		LicenseID:  "LIC-CLI-TRIAL-PRO",
+		Tier:       license.TierTrialPro,
+		Seats:      1,
+		IssuedAt:   now.Format(time.RFC3339),
+		ValidUntil: now.Add(14 * 24 * time.Hour).Format(time.RFC3339),
+		AccountID:  "usr_cli_trial",
+	})
+	trialEntPath := writeLic("trial_ent", license.Payload{
+		LicenseID:     "LIC-CLI-TRIAL-ENT",
+		Tier:          license.TierTrialEnt,
+		Seats:         4,
+		IssuedAt:      now.Format(time.RFC3339),
+		ValidUntil:    now.Add(30 * 24 * time.Hour).Format(time.RFC3339),
+		ServerEnabled: true,
+		AccountID:     "usr_cli_ent",
+		OrgID:         "org_cli_ent",
+	})
+	airgapPath := writeLic("airgap_pro", license.Payload{
+		LicenseID:  "LIC-CLI-AIRGAP",
+		Tier:       license.TierPro,
+		Seats:      1,
+		IssuedAt:   now.Format(time.RFC3339),
+		ValidUntil: now.Add(180 * 24 * time.Hour).Format(time.RFC3339),
+	})
+
+	t.Run("active_trial_pro_unlocks_batch_cli", func(t *testing.T) {
+		opts := optsAt(now.Add(24 * time.Hour))
+		var stdout, stderr bytes.Buffer
+		if code := runWithVerifyOptions(ctx, []string{"--license", trialProPath, "aero", "--ref", "c172", "--mach", "0.2", "--alpha", "2.0"}, &opts, &stdout, &stderr); code != 0 {
+			t.Fatalf("expected trial_pro to unlock aero, exit=%d stderr=%q", code, stderr.String())
+		}
+	})
+
+	t.Run("expired_trial_pro_blocks_batch_cli", func(t *testing.T) {
+		opts := optsAt(now.Add(15 * 24 * time.Hour))
+		var stdout, stderr bytes.Buffer
+		if code := runWithVerifyOptions(ctx, []string{"--license", trialProPath, "aero", "--ref", "c172", "--mach", "0.2", "--alpha", "2.0"}, &opts, &stdout, &stderr); code == 0 {
+			t.Fatalf("expected expired trial_pro to block aero, stdout=%q", stdout.String())
+		}
+	})
+
+	t.Run("active_trial_ent_unlocks_batch_cli", func(t *testing.T) {
+		opts := optsAt(now.Add(24 * time.Hour))
+		var stdout, stderr bytes.Buffer
+		if code := runWithVerifyOptions(ctx, []string{"--license", trialEntPath, "aero", "--ref", "c172", "--mach", "0.2", "--alpha", "2.0"}, &opts, &stdout, &stderr); code != 0 {
+			t.Fatalf("expected trial_ent to unlock aero, exit=%d stderr=%q", code, stderr.String())
+		}
+	})
+
+	t.Run("airgapped_static_nplic_unlocks_batch_cli", func(t *testing.T) {
+		opts := optsAt(now.Add(24 * time.Hour))
+		var stdout, stderr bytes.Buffer
+		if code := runWithVerifyOptions(ctx, []string{"--license", airgapPath, "aero", "--ref", "c172", "--mach", "0.2", "--alpha", "2.0"}, &opts, &stdout, &stderr); code != 0 {
+			t.Fatalf("expected air-gapped static .nplic to unlock aero, exit=%d stderr=%q", code, stderr.String())
+		}
+	})
+}

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"image"
 	"strings"
 	"testing"
@@ -13,12 +15,15 @@ import (
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license/authclient"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
-func TestTopBarFreeEvalPillVisibilityAndClick(t *testing.T) {
+func TestTopBarLicenseStatusPillStatesAndTriggers(t *testing.T) {
 	evalgate.Reset()
 	t.Cleanup(evalgate.Reset)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("NULLPUNKT_LICENSE", "")
 
 	ctrl, err := uiapp.NewControllerWithOptions(nil, uiapp.ControllerOptions{
 		SkipDefaultBuild: true,
@@ -36,48 +41,109 @@ func TestTopBarFreeEvalPillVisibilityAndClick(t *testing.T) {
 		licenseModal: panels.NewLicenseModal(),
 	}
 
+	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	var ops op.Ops
-	gtx := layout.Context{
-		Ops:         &ops,
-		Constraints: layout.Exact(image.Pt(200, 26)),
-		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+	newGtx := func() layout.Context {
+		ops.Reset()
+		return layout.Context{
+			Ops:         &ops,
+			Now:         now,
+			Constraints: layout.Exact(image.Pt(220, 26)),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		}
 	}
 
-	// 1. Free evaluation mode (no valid .nplic): pill renders with non-zero size.
+	// 1. Unlicensed: renders SIGN IN pill and trigger opens ActivationModal.
 	evalgate.Gate().SetStatus(license.Status{Code: license.CodeNoLicense, Valid: false})
-	dims := shell.layoutFreeEvalPill(gtx, 26)
-	if dims.Size.X <= 0 || dims.Size.Y <= 0 {
-		t.Fatalf("expected non-empty FREE pill in Free-Eval mode, got %v", dims.Size)
+	if dims := shell.layoutLicenseStatusPill(newGtx()); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("expected non-empty SIGN IN pill when unlicensed, got %v", dims.Size)
 	}
-
-	// 2. Clicking the FREE pill opens the License modal.
-	shell.freeEvalPillClk.Click()
-	ops.Reset()
-	_ = shell.layoutFreeEvalPill(gtx, 26)
-	if !shell.licenseModal.IsOpen() {
-		t.Fatalf("expected clicking FREE pill to open LicenseModal")
+	shell.licenseModal.HandleStatusTrigger(ctrl)
+	if !shell.licenseModal.IsModalOpen() || shell.licenseModal.IsPopoverOpen() {
+		t.Fatalf("expected unlicensed trigger to open ActivationModal")
 	}
+	shell.licenseModal.Close()
 
-	// 3. Valid Pro license: FREE pill is completely hidden.
+	// 2. Active 14-day trial_pro: renders TRIAL pill and trigger opens AccountPopover.
 	evalgate.Gate().SetStatus(license.Status{
-		Code:    license.CodeOK,
-		Valid:   true,
-		Payload: &license.Payload{Tier: license.TierPro, Seats: 1},
+		Code:     license.CodeOK,
+		Valid:    true,
+		Unlocked: true,
+		Payload: &license.Payload{
+			Tier:       license.TierTrialPro,
+			Seats:      1,
+			AccountID:  "usr_trial_01",
+			ValidUntil: now.Add(14 * 24 * time.Hour).Format(time.RFC3339),
+		},
 	})
-	ops.Reset()
-	if dims := shell.layoutFreeEvalPill(gtx, 26); dims.Size != (image.Point{}) {
-		t.Fatalf("expected FREE pill hidden under Pro license, got %v", dims.Size)
+	if dims := shell.layoutLicenseStatusPill(newGtx()); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("expected non-empty TRIAL pill, got %v", dims.Size)
+	}
+	shell.licenseModal.HandleStatusTrigger(ctrl)
+	if !shell.licenseModal.IsPopoverOpen() || shell.licenseModal.IsModalOpen() {
+		t.Fatalf("expected active trial trigger to open AccountPopover")
+	}
+	shell.licenseModal.Close()
+
+	// 3. Expired trial_pro: trigger opens ActivationModal.
+	evalgate.Gate().SetStatus(license.Status{
+		Code:  license.CodeExpired,
+		Valid: false,
+		Payload: &license.Payload{
+			Tier:       license.TierTrialPro,
+			AccountID:  "usr_trial_01",
+			ValidUntil: now.Add(-24 * time.Hour).Format(time.RFC3339),
+		},
+	})
+	if dims := shell.layoutLicenseStatusPill(newGtx()); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("expected non-empty pill when trial expired, got %v", dims.Size)
+	}
+	shell.licenseModal.HandleStatusTrigger(ctrl)
+	if !shell.licenseModal.IsModalOpen() {
+		t.Fatalf("expected expired trial trigger to open ActivationModal")
+	}
+	shell.licenseModal.Close()
+
+	// 4. Active Pro and Enterprise licenses: pill renders and trigger opens AccountPopover.
+	for _, tier := range []string{license.TierPro, license.TierEnterprise} {
+		evalgate.Gate().SetStatus(license.Status{
+			Code:     license.CodeOK,
+			Valid:    true,
+			Unlocked: true,
+			Payload: &license.Payload{
+				Tier:          tier,
+				Seats:         4,
+				AccountID:     "usr_paid_01",
+				ServerEnabled: tier == license.TierEnterprise,
+				ValidUntil:    now.Add(180 * 24 * time.Hour).Format(time.RFC3339),
+			},
+		})
+		if dims := shell.layoutLicenseStatusPill(newGtx()); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+			t.Fatalf("expected non-empty pill for tier %s, got %v", tier, dims.Size)
+		}
+		shell.licenseModal.HandleStatusTrigger(ctrl)
+		if !shell.licenseModal.IsPopoverOpen() {
+			t.Fatalf("expected active %s trigger to open AccountPopover", tier)
+		}
+		shell.licenseModal.Close()
 	}
 
-	// 4. Valid Enterprise license: FREE pill is completely hidden.
+	// 5. Air-gapped static .nplic (AccountID == ""): zero desktop session & zero network on RefreshAccountLicense.
 	evalgate.Gate().SetStatus(license.Status{
-		Code:    license.CodeOK,
-		Valid:   true,
-		Payload: &license.Payload{Tier: license.TierEnterprise, Seats: 10},
+		Code:     license.CodeOK,
+		Valid:    true,
+		Unlocked: true,
+		Payload: &license.Payload{
+			Tier:       license.TierPro,
+			Seats:      1,
+			ValidUntil: now.Add(365 * 24 * time.Hour).Format(time.RFC3339),
+		},
 	})
-	ops.Reset()
-	if dims := shell.layoutFreeEvalPill(gtx, 26); dims.Size != (image.Point{}) {
-		t.Fatalf("expected FREE pill hidden under Enterprise license, got %v", dims.Size)
+	if ctrl.HasDesktopSession() {
+		t.Fatalf("expected HasDesktopSession() == false for air-gapped static .nplic")
+	}
+	if _, err := ctrl.RefreshAccountLicense(context.Background()); !errors.Is(err, authclient.ErrAirGapped) {
+		t.Fatalf("expected ErrAirGapped on RefreshAccountLicense without desktop session, got %v", err)
 	}
 }
 

@@ -63,7 +63,6 @@ type ideShell struct {
 	shortcutsModal     components.ShortcutsModal
 	licenseModal       *panels.LicenseModal
 	licenseBadgeClk    widget.Clickable
-	freeEvalPillClk    widget.Clickable
 
 	boardImportOpen        bool
 	boardImportPathEd      widget.Editor
@@ -485,6 +484,20 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	}
 	s.cmdPalette = panels.NewCommandPalette(ctrl, s.dispatchCommand)
 	s.registerCommands()
+
+	if st := ctrl.LicenseStatus(); isFreeEvalLicenseStatus(st) {
+		s.licenseModal.SetBlocking(false)
+		s.licenseModal.Open()
+	}
+	if ctrl.HasDesktopSession() {
+		go func() {
+			rctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if _, err := ctrl.RefreshAccountLicense(rctx); err == nil {
+				w.Invalidate()
+			}
+		}()
+	}
 
 	var ops op.Ops
 	var frameID uint64

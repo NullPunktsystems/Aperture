@@ -434,3 +434,135 @@ func TestCommercialMatrix_HardwareCatalogAndInstantOfflineReload(t *testing.T) {
 		t.Fatalf("Free Eval hardware.ByID(%q) must return ErrLicenseRequired, got %v", nonStarterID, err)
 	}
 }
+
+func TestCommercialMatrix_HybridTiersAndAirGapped(t *testing.T) {
+	evalgate.Reset()
+	t.Cleanup(evalgate.Reset)
+
+	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate ed25519 key: %v", err)
+	}
+	kid := "hybrid-matrix-v1"
+	verifyOpts := func(at time.Time) license.VerifyOptions {
+		return license.VerifyOptions{
+			Now:       at,
+			BuildTime: now.Add(-48 * time.Hour),
+			Keyring: license.Keyring{
+				kid: {KID: kid, PubKey: pub, KeyClass: license.KeyClassOnlinePro},
+			},
+		}
+	}
+	signPayload := func(p license.Payload) []byte {
+		raw, err := license.Sign(priv, kid, p)
+		if err != nil {
+			t.Fatalf("sign %s: %v", p.Tier, err)
+		}
+		return raw
+	}
+
+	// 1. Unauthenticated blocked state.
+	evalgate.EnforceInTests(true)
+	if evalgate.Allows(evalgate.FeatureCADExport) || evalgate.Allows(license.FeatureMCP) || evalgate.Allows(license.FeatureCollabServer) {
+		t.Fatalf("unauthenticated state must block commercial features")
+	}
+	if !evalgate.RequiresWatermark() {
+		t.Fatalf("unauthenticated state must require watermark")
+	}
+
+	// 2. Active 14-day trial_pro: unlocked, no watermark, no collab server.
+	trialProRaw := signPayload(license.Payload{
+		LicenseID:     "LIC-TRIAL-PRO-001",
+		Tier:          license.TierTrialPro,
+		Seats:         1,
+		IssuedAt:      now.Format(time.RFC3339),
+		ValidUntil:    now.Add(14 * 24 * time.Hour).Format(time.RFC3339),
+		ServerEnabled: false,
+		AccountID:     "usr_trial_pro",
+	})
+	stTrialPro := license.VerifyBytes(trialProRaw, verifyOpts(now.Add(24*time.Hour)))
+	if !stTrialPro.Valid || stTrialPro.Code != license.CodeOK || !stTrialPro.IsTrial() || !stTrialPro.IsAccountBacked() {
+		t.Fatalf("expected valid account-backed trial_pro, got %+v", stTrialPro)
+	}
+	evalgate.SetStatus(stTrialPro)
+	if !evalgate.Allows(evalgate.FeatureCADExport) || !evalgate.Allows(license.FeatureMCP) || !evalgate.Allows(license.FeatureOEMCatalog) {
+		t.Fatalf("active 14-day trial_pro must unlock CAD, MCP, and OEM catalog")
+	}
+	if evalgate.Allows(license.FeatureCollabServer) {
+		t.Fatalf("trial_pro must not unlock FeatureCollabServer")
+	}
+	if evalgate.RequiresWatermark() {
+		t.Fatalf("active 14-day trial_pro must not require watermark")
+	}
+
+	// 3. Expired trial_pro: blocked and watermarked.
+	stTrialProExpired := license.VerifyBytes(trialProRaw, verifyOpts(now.Add(15*24*time.Hour)))
+	if stTrialProExpired.Valid || stTrialProExpired.Code != license.CodeExpired {
+		t.Fatalf("expected CodeExpired for expired trial_pro, got %+v", stTrialProExpired)
+	}
+	evalgate.SetStatus(stTrialProExpired)
+	if evalgate.Allows(evalgate.FeatureCADExport) || evalgate.Allows(license.FeatureMCP) {
+		t.Fatalf("expired trial_pro must block commercial features")
+	}
+	if !evalgate.RequiresWatermark() {
+		t.Fatalf("expired trial_pro must require watermark")
+	}
+
+	// 4. Active 30-day trial_ent: unlocked including FeatureCollabServer.
+	trialEntRaw := signPayload(license.Payload{
+		LicenseID:     "LIC-TRIAL-ENT-001",
+		Tier:          license.TierTrialEnt,
+		Seats:         4,
+		IssuedAt:      now.Format(time.RFC3339),
+		ValidUntil:    now.Add(30 * 24 * time.Hour).Format(time.RFC3339),
+		ServerEnabled: true,
+		AccountID:     "usr_trial_ent",
+		OrgID:         "org_trial_ent",
+	})
+	stTrialEnt := license.VerifyBytes(trialEntRaw, verifyOpts(now.Add(24*time.Hour)))
+	if !stTrialEnt.Valid || stTrialEnt.Code != license.CodeOK || !stTrialEnt.IsTrial() || !stTrialEnt.IsAccountBacked() {
+		t.Fatalf("expected valid account-backed trial_ent, got %+v", stTrialEnt)
+	}
+	evalgate.SetStatus(stTrialEnt)
+	if !evalgate.Allows(evalgate.FeatureCADExport) || !evalgate.Allows(license.FeatureCollabServer) {
+		t.Fatalf("active 30-day trial_ent must unlock CAD and FeatureCollabServer")
+	}
+	if evalgate.RequiresWatermark() {
+		t.Fatalf("active 30-day trial_ent must not require watermark")
+	}
+
+	// 5. Active Pro (account-backed): unlocked, no FeatureCollabServer.
+	proRaw := signPayload(license.Payload{
+		LicenseID:     "LIC-PRO-ACC-001",
+		Tier:          license.TierPro,
+		Seats:         1,
+		IssuedAt:      now.Format(time.RFC3339),
+		ValidUntil:    now.Add(180 * 24 * time.Hour).Format(time.RFC3339),
+		ServerEnabled: false,
+		AccountID:     "usr_pro_paid",
+	})
+	stPro := license.VerifyBytes(proRaw, verifyOpts(now.Add(24*time.Hour)))
+	evalgate.SetStatus(stPro)
+	if !evalgate.Allows(evalgate.FeatureCADExport) || evalgate.Allows(license.FeatureCollabServer) {
+		t.Fatalf("active Pro must unlock CAD and keep FeatureCollabServer locked")
+	}
+
+	// 6. Air-gapped static .nplic (AccountID == "" and OrgID == ""): unlocked offline.
+	airgapRaw := signPayload(license.Payload{
+		LicenseID:     "LIC-AIRGAP-001",
+		Tier:          license.TierPro,
+		Seats:         1,
+		IssuedAt:      now.Format(time.RFC3339),
+		ValidUntil:    now.Add(180 * 24 * time.Hour).Format(time.RFC3339),
+		ServerEnabled: false,
+	})
+	stAirgap := license.VerifyBytes(airgapRaw, verifyOpts(now.Add(24*time.Hour)))
+	if !stAirgap.Valid || stAirgap.IsAccountBacked() {
+		t.Fatalf("expected valid air-gapped static .nplic with IsAccountBacked==false, got %+v", stAirgap)
+	}
+	evalgate.SetStatus(stAirgap)
+	if !evalgate.Allows(evalgate.FeatureCADExport) || !evalgate.Allows(license.FeatureMCP) || evalgate.RequiresWatermark() {
+		t.Fatalf("air-gapped static .nplic must unlock commercial features with zero watermark")
+	}
+}

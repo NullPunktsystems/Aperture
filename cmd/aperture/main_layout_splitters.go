@@ -144,10 +144,10 @@ func (s *ideShell) buildMenuBarRightCluster(gtx layout.Context, totalW, barH, av
 		rgtx.Constraints.Max = image.Pt(totalW, barH)
 		pickerRelX := 0
 		rightChildren := make([]layout.FlexChild, 0, 7+len(dockButtons))
-		if s.ctrl != nil && isFreeEvalLicenseStatus(s.ctrl.LicenseStatus()) {
+		if s.ctrl != nil && s.licenseModal != nil {
 			rightChildren = append(rightChildren,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					d := s.layoutFreeEvalPill(gtx, barH)
+					d := s.layoutLicenseStatusPill(gtx)
 					pickerRelX += d.Size.X
 					return d
 				}),

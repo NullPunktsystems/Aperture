@@ -2,16 +2,47 @@ package app
 
 import (
 	"context"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license/authclient"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 )
 
 // DefaultLicenseRefreshAPI is the default endpoint used only when the user
-// explicitly triggers a manual license refresh from the License modal.
+// explicitly triggers a manual license refresh or account-backed sign-in.
 const DefaultLicenseRefreshAPI = license.DefaultRefreshAPIURL
+
+// DefaultLicensePortalURL is the default Nullpunkt account portal URL opened
+// during interactive browser PKCE login and account management.
+const DefaultLicensePortalURL = "https://nullpunkt.xenoo.dev/account.html"
+
+func envOrDefault(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
+}
+
+// PortalAccountURL returns the configured Nullpunkt account portal URL.
+func (c *Controller) PortalAccountURL() string {
+	return envOrDefault("NULLPUNKT_PORTAL_URL", DefaultLicensePortalURL)
+}
+
+// PortalSeatsURL returns the configured Nullpunkt Enterprise seat management URL.
+func (c *Controller) PortalSeatsURL() string {
+	return envOrDefault("NULLPUNKT_PORTAL_SEATS_URL", strings.TrimRight(c.PortalAccountURL(), "#")+"#seats")
+}
+
+func (c *Controller) authClient() *authclient.Client {
+	return authclient.New(authclient.Config{
+		PortalBaseURL: c.PortalAccountURL(),
+		APIBaseURL:    envOrDefault("NULLPUNKT_API_URL", DefaultLicenseRefreshAPI),
+	})
+}
 
 func (c *Controller) licenseActions() *license.LicenseActions {
 	return license.NewLicenseActions(license.LicenseActionsConfig{
@@ -60,6 +91,71 @@ func (c *Controller) ImportLicenseBytes(raw []byte) (license.Status, string, err
 // file to the active license destination without any network I/O.
 func (c *Controller) ImportLicenseFile(path string) (license.Status, string, error) {
 	return c.licenseActions().ImportFile(path)
+}
+
+// HasDesktopSession reports whether a local desktop refresh credential exists
+// for an account-backed license. Air-gapped static .nplic files return false.
+func (c *Controller) HasDesktopSession() bool {
+	if c == nil {
+		return false
+	}
+	return c.authClient().HasDesktopSession()
+}
+
+// SignInWithAccount launches Gongjang-core's loopback PKCE browser sign-in flow,
+// verifies and persists the signed .nplic, reloads evalgate, and marks layout dirty.
+func (c *Controller) SignInWithAccount(ctx context.Context) (*authclient.LoginResult, error) {
+	res, err := c.authClient().Login(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.ReloadLicenseFromDisk()
+	if c != nil {
+		tier := res.Session.Tier
+		if tier == "" && res.Status.Payload != nil {
+			tier = res.Status.Payload.Tier
+		}
+		c.LogConsole("LICENSE", "Account sign-in complete (tier=%s)", tier)
+		c.MarkDirty(DirtyLayout)
+	}
+	return res, nil
+}
+
+// RefreshAccountLicense refreshes an existing account-backed license via
+// Gongjang-core authclient ONLY when a stored desktop session exists. Air-gapped
+// static .nplic installations return authclient.ErrAirGapped with zero network I/O.
+func (c *Controller) RefreshAccountLicense(ctx context.Context) (*authclient.LoginResult, error) {
+	if !c.HasDesktopSession() {
+		return nil, authclient.ErrAirGapped
+	}
+	res, err := c.authClient().RefreshSilent(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.ReloadLicenseFromDisk()
+	if c != nil {
+		tier := res.Session.Tier
+		if tier == "" && res.Status.Payload != nil {
+			tier = res.Status.Payload.Tier
+		}
+		c.LogConsole("LICENSE", "Account license refreshed (tier=%s)", tier)
+		c.MarkDirty(DirtyLayout)
+	}
+	return res, nil
+}
+
+// SignOutAccount deletes the local desktop refresh credential and cached
+// account-backed .nplic, then reloads offline discovery state.
+func (c *Controller) SignOutAccount() error {
+	if err := c.authClient().SignOut(); err != nil {
+		return err
+	}
+	c.ReloadLicenseFromDisk()
+	if c != nil {
+		c.LogConsole("LICENSE", "Signed out of desktop account session")
+		c.MarkDirty(DirtyLayout)
+	}
+	return nil
 }
 
 // RequestLicenseModal asks the desktop shell to open the offline License modal

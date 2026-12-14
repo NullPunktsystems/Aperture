@@ -10,7 +10,6 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/font"
-	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -359,65 +358,14 @@ func formatStatusBarPerfLabel(frameMs, smoothedFPS float64) string {
 	return "Idle"
 }
 
-// layoutFreeEvalPill renders the single compact green FREE pill directly next to
-// "Search commands & parts (Ctrl+K)" in the top bar when running in Free Evaluation
-// mode (no valid .nplic). Completely hidden when Pro or Enterprise is active.
-func (s *ideShell) layoutFreeEvalPill(gtx layout.Context, barH int) layout.Dimensions {
-	if s.ctrl == nil || !isFreeEvalLicenseStatus(s.ctrl.LicenseStatus()) {
+// layoutLicenseStatusPill renders Gongjang-core's compact top-bar licenseui.StatusPill
+// directly next to "Search commands & parts (Ctrl+K)" in the top bar.
+func (s *ideShell) layoutLicenseStatusPill(gtx layout.Context) layout.Dimensions {
+	if s.ctrl == nil || s.licenseModal == nil || s.th == nil {
 		return layout.Dimensions{}
 	}
-	for s.freeEvalPillClk.Clicked(gtx) {
-		if s.licenseModal != nil {
-			s.licenseModal.Open()
-			s.ctrl.MarkDirty(uiapp.DirtyLayout)
-		}
-	}
-	hovered := s.freeEvalPillClk.Hovered()
-	fillCol := color.NRGBA{R: 0x10, G: 0x38, B: 0x24, A: 0xFF}
-	borderCol := color.NRGBA{R: 0x22, G: 0xC5, B: 0x5E, A: 0xD0}
-	textCol := color.NRGBA{R: 0x6E, G: 0xE7, B: 0xB7, A: 0xFF}
-	if hovered {
-		fillCol = color.NRGBA{R: 0x16, G: 0x4E, B: 0x32, A: 0xFF}
-	}
-	if !s.th.Dark {
-		fillCol = color.NRGBA{R: 0xE6, G: 0xF7, B: 0xED, A: 0xFF}
-		borderCol = color.NRGBA{R: 0x15, G: 0x80, B: 0x3D, A: 0xCC}
-		textCol = color.NRGBA{R: 0x14, G: 0x53, B: 0x2D, A: 0xFF}
-		if hovered {
-			fillCol = color.NRGBA{R: 0xD1, G: 0xF0, B: 0xDF, A: 0xFF}
-		}
-	}
-	pillH := min(max(1, barH-gtx.Dp(unit.Dp(4))), gtx.Dp(unit.Dp(20)))
-	padX := unit.Dp(7)
-	radius := gtx.Dp(unit.Dp(3))
-
 	return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return s.freeEvalPillClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			macro := op.Record(gtx.Ops)
-			lbl := material.Body2(s.th.Mat, "FREE")
-			lbl.TextSize = unit.Sp(12)
-			lbl.Font.Weight = font.SemiBold
-			lbl.Color = textCol
-			lbl.MaxLines = 1
-			lgtx := gtx
-			lgtx.Constraints.Min = image.Point{}
-			txtDims := layout.Inset{Left: padX, Right: padX}.Layout(lgtx, lbl.Layout)
-			txtCall := macro.Stop()
-
-			sz := image.Pt(txtDims.Size.X, max(pillH, txtDims.Size.Y))
-			rect := image.Rect(0, 0, sz.X, sz.Y)
-			rr := clip.UniformRRect(rect, radius)
-			paint.FillShape(gtx.Ops, fillCol, rr.Op(gtx.Ops))
-			paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-			offY := max(0, (sz.Y-txtDims.Size.Y)/2)
-			off := op.Offset(image.Pt(0, offY)).Push(gtx.Ops)
-			txtCall.Add(gtx.Ops)
-			off.Pop()
-			if hovered {
-				pointer.CursorPointer.Add(gtx.Ops)
-			}
-			return layout.Dimensions{Size: sz}
-		})
+		return s.licenseModal.LayoutStatusPill(gtx, s.th, s.ctrl)
 	})
 }
 
@@ -688,8 +636,7 @@ func (s *ideShell) layoutStatusBar(gtx layout.Context) layout.Dimensions {
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			for s.licenseBadgeClk.Clicked(gtx) {
 				if s.licenseModal != nil {
-					s.licenseModal.Open()
-					s.ctrl.MarkDirty(uiapp.DirtyLayout)
+					s.licenseModal.HandleStatusTrigger(s.ctrl)
 				}
 			}
 			licLabel, licSev := license.FormatEditionBadge(s.ctrl.LicenseStatus())
