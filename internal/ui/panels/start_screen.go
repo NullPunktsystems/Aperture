@@ -32,6 +32,7 @@ type StartScreen struct {
 
 	mu           sync.Mutex
 	ctrl         *app.Controller
+	headerRight  func(gtx layout.Context, th *theme.Theme) layout.Dimensions
 	draftName    string
 	draftPass    string
 	draftConfirm string
@@ -61,10 +62,20 @@ func NewStartScreen(projectsDir string) *StartScreen {
 
 	s := &StartScreen{projectsDir: projectsDir}
 	s.hub = startscreen.New(startscreen.Config{
-		AppName:   "APERTURE",
-		FileExt:   ".aperture",
-		Subtitle:  "Project Manager",
-		Templates: templates,
+		AppName:    "APERTURE",
+		FileExt:    ".aperture",
+		Subtitle:   "Project Hub",
+		StorageDir: projectsDir,
+		Templates:  templates,
+		HeaderRight: func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+			s.mu.Lock()
+			fn := s.headerRight
+			s.mu.Unlock()
+			if fn == nil {
+				return layout.Dimensions{}
+			}
+			return fn(gtx, th)
+		},
 		OnOpenLocal: func(entry startscreen.ProjectEntry) error {
 			ctrl := s.boundCtrl()
 			if ctrl == nil {
@@ -91,6 +102,39 @@ func NewStartScreen(projectsDir string) *StartScreen {
 			}
 			ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
 			return err
+		},
+		OnRenameProject: func(entry startscreen.ProjectEntry, newName string) error {
+			if _, err := app.RenameLocalProject(s.projectsDir, entry.Path, newName); err != nil {
+				return err
+			}
+			s.RefreshProjects()
+			if ctrl := s.boundCtrl(); ctrl != nil {
+				ctrl.MarkDirty(app.DirtyLayout)
+			}
+			return nil
+		},
+		OnDuplicateProject: func(entry startscreen.ProjectEntry) error {
+			if _, err := app.DuplicateLocalProject(s.projectsDir, entry.Path); err != nil {
+				return err
+			}
+			s.RefreshProjects()
+			if ctrl := s.boundCtrl(); ctrl != nil {
+				ctrl.MarkDirty(app.DirtyLayout)
+			}
+			return nil
+		},
+		OnDeleteProject: func(entry startscreen.ProjectEntry) error {
+			if err := app.DeleteLocalProject(s.projectsDir, entry.Path); err != nil {
+				return err
+			}
+			s.RefreshProjects()
+			if ctrl := s.boundCtrl(); ctrl != nil {
+				ctrl.MarkDirty(app.DirtyLayout)
+			}
+			return nil
+		},
+		OnRevealProject: func(entry startscreen.ProjectEntry) error {
+			return app.RevealLocalProjectDir(s.projectsDir, entry.Path)
 		},
 		OnUnlock: func(entry startscreen.ProjectEntry, password string) error {
 			ctrl := s.boundCtrl()
@@ -139,6 +183,14 @@ func NewStartScreen(projectsDir string) *StartScreen {
 func (s *StartScreen) bindCtrl(ctrl *app.Controller) {
 	s.mu.Lock()
 	s.ctrl = ctrl
+	s.mu.Unlock()
+}
+
+// SetHeaderRight registers an optional right-aligned status widget (such as the
+// live license/account StatusPill) rendered inside the Start Screen top bar.
+func (s *StartScreen) SetHeaderRight(fn func(gtx layout.Context, th *theme.Theme) layout.Dimensions) {
+	s.mu.Lock()
+	s.headerRight = fn
 	s.mu.Unlock()
 }
 

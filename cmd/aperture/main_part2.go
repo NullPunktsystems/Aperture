@@ -506,19 +506,23 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	}
 	s.cmdPalette = panels.NewCommandPalette(ctrl, s.dispatchCommand)
 	s.registerCommands()
+	startScreen.SetHeaderRight(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+		if s.licenseModal == nil {
+			return layout.Dimensions{}
+		}
+		return s.licenseModal.LayoutStatusPill(gtx, th, ctrl)
+	})
 
 	configureStartupLicenseGate(ctrl, s.licenseModal, time.Now().UTC())
+	refreshDoneCh := make(chan struct{}, 1)
 	if ctrl.HasDesktopSession() {
 		go func() {
 			rctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			if res, err := ctrl.RefreshAccountLicense(rctx); err == nil {
-				if res != nil {
-					if res.Status.InPaymentGrace(time.Now().UTC()) {
-						s.licenseModal.OpenGrace()
-					} else {
-						s.licenseModal.OpenGiftIfUnseen(res.Status)
-					}
+			if _, err := ctrl.RefreshAccountLicense(rctx); err == nil {
+				select {
+				case refreshDoneCh <- struct{}{}:
+				default:
 				}
 				w.Invalidate()
 			}
@@ -533,6 +537,11 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		case gioapp.DestroyEvent:
 			return e.Err
 		case gioapp.FrameEvent:
+			select {
+			case <-refreshDoneCh:
+				configureStartupLicenseGate(ctrl, s.licenseModal, time.Now().UTC())
+			default:
+			}
 			start := time.Now()
 			gtx := gioapp.NewContext(&ops, e)
 			fps, idleAt, scheduleIdle := s.fps.OnFrame(start)
@@ -572,7 +581,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				if ctrl.ConsumeLicenseModalRequest() && s.licenseModal != nil {
 					s.licenseModal.Open()
 				}
-				if s.licenseModal != nil && s.licenseModal.IsOpen() {
+				if s.licenseModal != nil && s.licenseModal.IsModalOpen() {
 					s.licenseModal.Layout(gtx, th, ctrl)
 				} else {
 					layout.Stack{}.Layout(gtx,
