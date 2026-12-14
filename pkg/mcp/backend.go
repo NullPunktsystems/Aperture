@@ -366,6 +366,8 @@ func discoverIDESocketIn(goos, runtimeDir, tempDir string, uid int) (string, err
 	if td := strings.TrimSpace(tempDir); td != "" {
 		if goos != "windows" && uid >= 0 {
 			patterns = append(patterns, filepath.Join(td, fmt.Sprintf("aperture-%d", uid), "ide-*.sock"))
+		} else {
+			patterns = append(patterns, filepath.Join(td, "aperture-local", "ide-*.sock"))
 		}
 		patterns = append(patterns, filepath.Join(td, "aperture", "ide-*.sock"))
 	}

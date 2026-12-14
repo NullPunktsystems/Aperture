@@ -48,10 +48,29 @@ func TestDiscoverIDESocketIn(t *testing.T) {
 		}
 	})
 
-	t.Run("finds aperture dir under tempDir on windows", func(t *testing.T) {
+	t.Run("finds aperture-local dir under tempDir on windows", func(t *testing.T) {
 		t.Parallel()
 		tmpDir := t.TempDir()
-		want := filepath.Join(tmpDir, "aperture", "ide-303.sock")
+		want := filepath.Join(tmpDir, "aperture-local", "ide-303.sock")
+		if err := os.MkdirAll(filepath.Dir(want), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(want, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := discoverIDESocketIn("windows", "", tmpDir, -1)
+		if err != nil {
+			t.Fatalf("discoverIDESocketIn: %v", err)
+		}
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("falls back to aperture dir under tempDir on windows", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		want := filepath.Join(tmpDir, "aperture", "ide-304.sock")
 		if err := os.MkdirAll(filepath.Dir(want), 0o700); err != nil {
 			t.Fatal(err)
 		}
