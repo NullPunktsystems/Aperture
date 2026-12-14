@@ -30,16 +30,34 @@ type LocalProjectEntry struct {
 	ModTime   time.Time
 }
 
-// DefaultProjectsDir returns ~/.local/share/aperture/projects (honoring XDG_DATA_HOME).
+// DefaultProjectsDir returns the platform-idiomatic local projects directory
+// (honoring XDG_DATA_HOME when explicitly set).
 func DefaultProjectsDir() string {
-	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+	cfgDir, _ := os.UserConfigDir()
+	homeDir, _ := os.UserHomeDir()
+	return defaultProjectsDirFor(runtime.GOOS, os.Getenv("XDG_DATA_HOME"), cfgDir, homeDir)
+}
+
+func defaultProjectsDirFor(goos, xdgDataHome, configDir, homeDir string) string {
+	if xdg := strings.TrimSpace(xdgDataHome); xdg != "" {
 		return filepath.Join(xdg, "aperture", "projects")
 	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return filepath.Join(".", ".aperture-projects")
+	cfg := strings.TrimSpace(configDir)
+	home := strings.TrimSpace(homeDir)
+	switch goos {
+	case "windows", "darwin":
+		if cfg != "" {
+			return filepath.Join(cfg, "Aperture", "projects")
+		}
+		if home != "" {
+			return filepath.Join(home, "Aperture", "projects")
+		}
+	default:
+		if home != "" {
+			return filepath.Join(home, ".local", "share", "aperture", "projects")
+		}
 	}
-	return filepath.Join(home, ".local", "share", "aperture", "projects")
+	return filepath.Join(".", ".aperture-projects")
 }
 
 // SlugifyProjectName converts a human project name into a safe filesystem slug.

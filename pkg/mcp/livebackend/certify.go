@@ -14,6 +14,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/aero/geombridge"
@@ -706,7 +707,7 @@ type certifyTempRoot struct {
 
 func certifyAllowedTempRoots() ([]certifyTempRoot, error) {
 	candidates := []string{os.TempDir()}
-	if os.TempDir() != "/tmp" {
+	if runtime.GOOS != "windows" && os.TempDir() != "/tmp" {
 		candidates = append(candidates, "/tmp")
 	}
 	roots := make([]certifyTempRoot, 0, len(candidates))

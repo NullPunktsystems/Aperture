@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -351,17 +352,30 @@ func NewIDEAttachedBackendWithBase(socketPath string, base EngineBackend) *IDEAt
 	}
 }
 
-// DiscoverIDESocket locates an active Aperture IDE Unix socket in XDG_RUNTIME_DIR.
+// DiscoverIDESocket locates an active Aperture IDE Unix socket in XDG_RUNTIME_DIR
+// or the platform temporary directory fallback.
 func DiscoverIDESocket() (string, error) {
-	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
-	if runtimeDir == "" {
-		runtimeDir = os.TempDir()
+	return discoverIDESocketIn(runtime.GOOS, os.Getenv("XDG_RUNTIME_DIR"), os.TempDir(), os.Getuid())
+}
+
+func discoverIDESocketIn(goos, runtimeDir, tempDir string, uid int) (string, error) {
+	var patterns []string
+	if rd := strings.TrimSpace(runtimeDir); rd != "" {
+		patterns = append(patterns, filepath.Join(rd, "aperture", "ide-*.sock"))
 	}
-	matches, err := filepath.Glob(filepath.Join(runtimeDir, "aperture", "ide-*.sock"))
-	if err != nil || len(matches) == 0 {
-		return "", errors.New("mcp: no running Aperture IDE socket found in XDG_RUNTIME_DIR/aperture")
+	if td := strings.TrimSpace(tempDir); td != "" {
+		if goos != "windows" && uid >= 0 {
+			patterns = append(patterns, filepath.Join(td, fmt.Sprintf("aperture-%d", uid), "ide-*.sock"))
+		}
+		patterns = append(patterns, filepath.Join(td, "aperture", "ide-*.sock"))
 	}
-	return matches[0], nil
+	for _, pat := range patterns {
+		matches, err := filepath.Glob(pat)
+		if err == nil && len(matches) > 0 {
+			return matches[0], nil
+		}
+	}
+	return "", errors.New("mcp: no running Aperture IDE socket found")
 }
 
 func (b *IDEAttachedBackend) Mode() BackendMode { return ModeIDEAttached }

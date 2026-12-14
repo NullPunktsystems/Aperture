@@ -1,0 +1,157 @@
+name: Release Builds (Cross-Platform)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version label (defaults to tag or short SHA)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux/amd64
+            os: ubuntu-latest
+            artifact: aperture-linux-amd64
+            cc: ""
+          - target: windows/amd64
+            os: windows-latest
+            artifact: aperture-windows-amd64
+            cc: ""
+          - target: darwin/arm64
+            os: macos-14
+            artifact: aperture-darwin-arm64
+            cc: ""
+          # darwin/amd64 cross-compiles natively on macos-14 via Xcode clang -arch x86_64
+          # with CGO_ENABLED=1 so Gio Objective-C/Metal compiles with full Apple SDK support.
+          - target: darwin/amd64
+            os: macos-14
+            artifact: aperture-darwin-amd64
+            cc: "clang -arch x86_64"
+
+    steps:
+      - name: Checkout Aperture
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go 1.26
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: true
+
+      - name: Install Linux GUI and Vulkan dev libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libvulkan-dev \
+            vulkan-headers \
+            libgl1-mesa-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libxcursor-dev \
+            libxfixes-dev \
+            libxi-dev \
+            libfontconfig1-dev \
+            libfreetype-dev \
+            pkg-config
+
+      - name: Configure private Nullpunkt module access
+        shell: bash
+        env:
+          # Configure CORE_REPO_TOKEN in repository secrets with read access to
+          # github.com/NullPunktsystems/Gongjang-core (falls back to GITHUB_TOKEN).
+          MODULE_TOKEN: ${{ secrets.CORE_REPO_TOKEN || github.token }}
+        run: |
+          go env -w GOPRIVATE="github.com/NullPunktsystems/*"
+          git config --global url."https://x-access-token:${MODULE_TOKEN}@github.com/NullPunktsystems/".insteadOf "https://github.com/NullPunktsystems/"
+
+      - name: Resolve release version and build timestamp
+        id: meta
+        shell: bash
+        run: |
+          if [[ -n "${{ inputs.version }}" ]]; then
+            VER="${{ inputs.version }}"
+          elif [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            VER="${GITHUB_REF_NAME}"
+          else
+            VER="0.0.0-${GITHUB_SHA::7}"
+          fi
+          TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "timestamp=${TS}" >> "$GITHUB_OUTPUT"
+
+      - name: Build, verify hygiene, and package release
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          NULLPUNKT_BUILD_TIMESTAMP: ${{ steps.meta.outputs.timestamp }}
+          CC: ${{ matrix.cc }}
+        run: |
+          chmod +x scripts/build-release.sh
+          ./scripts/build-release.sh --target "${{ matrix.target }}" --version "$VERSION" --out-dir dist
+
+      - name: Upload target release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  release:
+    name: Combine Checksums and Publish Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all target artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+
+      - name: Combine and verify SHA256SUMS.txt
+        shell: bash
+        run: |
+          mkdir -p release-dist
+          find release-artifacts -type f \( -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} release-dist/ \;
+          (
+            cd release-dist
+            LC_ALL=C sha256sum *.tar.gz *.zip | sort -k2 > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+          cat release-dist/SHA256SUMS.txt
+
+      - name: Upload combined release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aperture-release-bundle
+          path: release-dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          gh release create "$TAG" release-dist/* \
+            --title "Aperture ${TAG}" \
+            --generate-notes
