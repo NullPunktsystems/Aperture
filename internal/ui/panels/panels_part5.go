@@ -182,7 +182,7 @@ func (p *ViewportPanel) effectiveGizmoSnap(mode string) bool {
 	if p == nil || p.ctrl == nil || !p.ctrl.SnapMode {
 		return false
 	}
-	if mode == "rotate" && p.gizmoFreeRotate {
+	if p.isGizmoFineActive() {
 		return false
 	}
 	return true
@@ -298,10 +298,7 @@ func computeGizmoRingRotateDeg(cam camera.State, origin, axisDir math3d.Vec3, pr
 	} else {
 		dDeg = float64(curPos.X-prevPos.X) * 0.45
 	}
-	if fine {
-		dDeg *= 0.2
-	}
-	return dDeg
+	return applyFineDelta(dDeg, fine)
 }
 
 func (p *ViewportPanel) beginGizmoDrag(axis int) {
@@ -331,6 +328,7 @@ func (p *ViewportPanel) beginGizmoDragAt(axis int, pos f32.Point, physW, physH i
 	p.gizmoAxis = axis
 	p.gizmoAltSymmetric = false
 	p.gizmoFreeRotate = false
+	p.gizmoFineDrag = false
 	p.gizmoShiftKeyHeld = false
 	p.gizmoComp = p.ctrl.SelectedComp
 	p.gizmoHWID = p.ctrl.SelectedHardwareID
