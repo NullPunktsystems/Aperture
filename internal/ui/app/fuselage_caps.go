@@ -620,3 +620,161 @@ func (c *Controller) ResizeFuselageStationBottom(fIdx, sIdx int, dBot float64) b
 		orig, updated,
 	)
 }
+
+// MoveFuselageStationXYZSpec shifts station sIdx by (dX, dY, dZ) in local fuselage
+// coordinates, clamping StationX between neighboring stations so loops never invert.
+func MoveFuselageStationXYZSpec(orig model.FuselageSpec, sIdx int, dX, dY, dZ float64) (model.FuselageSpec, bool) {
+	if sIdx < 0 || sIdx >= len(orig.Sections) {
+		return orig, false
+	}
+	if math.IsNaN(dX) || math.IsInf(dX, 0) {
+		dX = 0
+	}
+	if math.IsNaN(dY) || math.IsInf(dY, 0) {
+		dY = 0
+	}
+	if math.IsNaN(dZ) || math.IsInf(dZ, 0) {
+		dZ = 0
+	}
+	newX := orig.Sections[sIdx].StationX + dX
+	if sIdx > 0 {
+		minX := orig.Sections[sIdx-1].StationX + MinFuselageStationGapM
+		if newX < minX {
+			newX = minX
+		}
+	}
+	if sIdx < len(orig.Sections)-1 {
+		maxX := orig.Sections[sIdx+1].StationX - MinFuselageStationGapM
+		if newX > maxX {
+			newX = maxX
+		}
+	}
+	newY := orig.Sections[sIdx].OffsetY + dY
+	newZ := orig.Sections[sIdx].CenterZ + dZ
+	if math.Abs(newX-orig.Sections[sIdx].StationX) < 1e-9 &&
+		math.Abs(newY-orig.Sections[sIdx].OffsetY) < 1e-9 &&
+		math.Abs(newZ-orig.Sections[sIdx].CenterZ) < 1e-9 {
+		return orig, false
+	}
+	updated := cloneFuselageSpec(orig)
+	updated.Sections[sIdx].StationX = newX
+	updated.Sections[sIdx].OffsetY = newY
+	updated.Sections[sIdx].CenterZ = newZ
+	return updated, true
+}
+
+// MoveFuselageStationXYZ commits a 3D XYZ station loop translation as a single Undo/Redo command.
+func (c *Controller) MoveFuselageStationXYZ(fIdx, sIdx int, dX, dY, dZ float64) bool {
+	if c == nil || c.Store == nil {
+		return false
+	}
+	if c.HasPreviewModel() {
+		c.ClearPreview()
+	}
+	cur := c.Store.Snapshot()
+	if cur == nil || fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
+		return false
+	}
+	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
+	updated, ok := MoveFuselageStationXYZSpec(orig, sIdx, dX, dY, dZ)
+	if !ok {
+		return false
+	}
+	return c.commitFuselageStationUpdate(
+		fIdx, sIdx,
+		fmt.Sprintf("move-fus-sta-xyz-%d-%d", fIdx, sIdx),
+		fmt.Sprintf("Move %s station %d (XYZ)", orig.Name, sIdx+1),
+		orig, updated,
+	)
+}
+
+// ScaleFuselageStationSpec scales station sIdx width by scaleY and height by scaleZ.
+func ScaleFuselageStationSpec(orig model.FuselageSpec, sIdx int, scaleY, scaleZ float64) (model.FuselageSpec, bool) {
+	if sIdx < 0 || sIdx >= len(orig.Sections) {
+		return orig, false
+	}
+	if math.IsNaN(scaleY) || math.IsInf(scaleY, 0) || math.IsNaN(scaleZ) || math.IsInf(scaleZ, 0) {
+		return orig, false
+	}
+	if scaleY <= 0 {
+		scaleY = 0.01
+	}
+	if scaleZ <= 0 {
+		scaleZ = 0.01
+	}
+	origW, origH := FuselageSectionEffectiveDims(orig.Sections[sIdx])
+	return ResizeFuselageStationSpec(orig, sIdx, origW*scaleY, origH*scaleZ)
+}
+
+// ScaleFuselageStation commits a 3D station loop scale as a single Undo/Redo command.
+func (c *Controller) ScaleFuselageStation(fIdx, sIdx int, scaleY, scaleZ float64) bool {
+	if c == nil || c.Store == nil {
+		return false
+	}
+	if c.HasPreviewModel() {
+		c.ClearPreview()
+	}
+	cur := c.Store.Snapshot()
+	if cur == nil || fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
+		return false
+	}
+	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
+	updated, ok := ScaleFuselageStationSpec(orig, sIdx, scaleY, scaleZ)
+	if !ok {
+		return false
+	}
+	return c.commitFuselageStationUpdate(
+		fIdx, sIdx,
+		fmt.Sprintf("scale-fus-sta-%d-%d", fIdx, sIdx),
+		fmt.Sprintf("Scale %s station %d", orig.Name, sIdx+1),
+		orig, updated,
+	)
+}
+
+// RotateFuselageStationSpec rotates station sIdx cross-section roll (RotateDeg) by dDeg.
+func RotateFuselageStationSpec(orig model.FuselageSpec, sIdx int, dDeg float64) (model.FuselageSpec, bool) {
+	if sIdx < 0 || sIdx >= len(orig.Sections) {
+		return orig, false
+	}
+	if math.IsNaN(dDeg) || math.IsInf(dDeg, 0) || math.Abs(dDeg) < 1e-6 {
+		return orig, false
+	}
+	nextDeg := orig.Sections[sIdx].RotateDeg + dDeg
+	for nextDeg > 180.0 {
+		nextDeg -= 360.0
+	}
+	for nextDeg < -180.0 {
+		nextDeg += 360.0
+	}
+	if math.Abs(nextDeg-orig.Sections[sIdx].RotateDeg) < 1e-6 {
+		return orig, false
+	}
+	updated := cloneFuselageSpec(orig)
+	updated.Sections[sIdx].RotateDeg = nextDeg
+	return updated, true
+}
+
+// RotateFuselageStation commits a 3D station loop rotation as a single Undo/Redo command.
+func (c *Controller) RotateFuselageStation(fIdx, sIdx int, dDeg float64) bool {
+	if c == nil || c.Store == nil {
+		return false
+	}
+	if c.HasPreviewModel() {
+		c.ClearPreview()
+	}
+	cur := c.Store.Snapshot()
+	if cur == nil || fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) {
+		return false
+	}
+	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
+	updated, ok := RotateFuselageStationSpec(orig, sIdx, dDeg)
+	if !ok {
+		return false
+	}
+	return c.commitFuselageStationUpdate(
+		fIdx, sIdx,
+		fmt.Sprintf("rot-fus-sta-%d-%d", fIdx, sIdx),
+		fmt.Sprintf("Rotate %s station %d", orig.Name, sIdx+1),
+		orig, updated,
+	)
+}

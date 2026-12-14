@@ -485,6 +485,11 @@ func (p *ViewportPanel) hitTestFuselageStationNodes(cam camera.State, pos f32.Po
 		return bestKind, bestIdx, fi, true
 	}
 
+	// 3b. Active-station 3D XYZ loop gizmo (Move/Scale/Rotate) in Fuselage Shape Mode.
+	if gKind, gIdx, gFIdx, hitGiz := p.hitTestActiveLoopGizmo(cam, pos, physW, physH); hitGiz {
+		return gKind, gIdx, gFIdx, true
+	}
+
 	const splitHitR = 11.0
 	bestDist = splitHitR + 1.0
 	for i := 0; i < nSta-1; i++ {
@@ -639,6 +644,10 @@ func (p *ViewportPanel) drawFuselageCenterlineHandlesOverlay(
 		drawEndHandle("cap_rear", nSta-1, rearW, "REAR")
 	}
 
+	fineTag := ""
+	if tag := fuselageFineModeTag(p.sculptState().dragFine); tag != "" {
+		fineTag = " [" + tag + "]"
+	}
 	for i := 0; i < nSta; i++ {
 		if !centerOK[i] {
 			continue
@@ -647,26 +656,29 @@ func (p *ViewportPanel) drawFuselageCenterlineHandlesOverlay(
 		isAct := i == activeSta
 		isDrag := p.fusNodeDragKind == "station" && p.fusNodeDragStaIdx == i
 		isHov := p.stationNodeHoverKind == "station" && p.stationNodeHoverIdx == i
+		nodeLbl := fmt.Sprintf("%d", i)
 		switch {
 		case isDrag || isAct:
-			drawFilledCircle(gtx.Ops, cp, 9.8, haloCol)
-			drawFilledCircle(gtx.Ops, cp, 7.2, activeCol)
-			drawFilledCircle(gtx.Ops, cp, 2.8, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF})
+			drawFilledCircle(gtx.Ops, cp, 12.2, haloCol)
+			drawFilledCircle(gtx.Ops, cp, 10.0, activeCol)
+			drawCircleStroke(gtx.Ops, cp, 10.0, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}, 1.8)
+			drawCenteredGizmoBadgeText(gtx, th, nodeLbl, cp, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF})
 		case isHov:
-			drawFilledCircle(gtx.Ops, cp, 9.2, haloCol)
-			drawFilledCircle(gtx.Ops, cp, 6.8, pal.amber)
-			drawFilledCircle(gtx.Ops, cp, 2.4, color.NRGBA{R: 0x0C, G: 0x0E, B: 0x10, A: 0xFF})
+			drawFilledCircle(gtx.Ops, cp, 11.4, haloCol)
+			drawFilledCircle(gtx.Ops, cp, 9.2, pal.amber)
+			drawCenteredGizmoBadgeText(gtx, th, nodeLbl, cp, color.NRGBA{R: 0x0C, G: 0x0E, B: 0x10, A: 0xFF})
 		default:
-			drawFilledCircle(gtx.Ops, cp, 7.8, haloCol)
-			drawFilledCircle(gtx.Ops, cp, 5.8, pal.plateBg)
-			drawCircleStroke(gtx.Ops, cp, 5.8, pal.inkPrimary, 1.8)
+			drawFilledCircle(gtx.Ops, cp, 10.2, haloCol)
+			drawFilledCircle(gtx.Ops, cp, 8.4, pal.plateBg)
+			drawCircleStroke(gtx.Ops, cp, 8.4, pal.inkPrimary, 1.6)
+			drawCenteredGizmoBadgeText(gtx, th, nodeLbl, cp, pal.inkPrimary)
 		}
 		if isDrag {
 			sec := f.Sections[i]
-			lbl := fmt.Sprintf("STA %d X=%.2fm Z=%+.2fm", i+1, sec.StationX, sec.CenterZ)
+			lbl := fmt.Sprintf("STA %d X=%.3fm Z=%+.3fm%s", i, sec.StationX, sec.CenterZ, fineTag)
 			drawCanvasTag(gtx, th, pal, lbl, int(cp.X)+14, int(cp.Y)-11, activeCol, physW, physH)
 		} else if isHov {
-			drawCanvasTag(gtx, th, pal, fmt.Sprintf("STA %d (Drag X/Z)", i+1), int(cp.X)+14, int(cp.Y)-11, pal.amber, physW, physH)
+			drawCanvasTag(gtx, th, pal, fmt.Sprintf("STA %d (Drag X/Z)", i), int(cp.X)+14, int(cp.Y)-11, pal.amber, physW, physH)
 		}
 	}
 	return centerScr, centerOK
@@ -732,8 +744,9 @@ func (p *ViewportPanel) drawFuselageStationRingsOverlay(
 			path.LineTo(screenPts[next])
 			hasSeg = true
 		}
+		spec := path.End()
 		if hasSeg {
-			paint.FillShape(gtx.Ops, col, clip.Stroke{Path: path.End(), Width: width}.Op())
+			paint.FillShape(gtx.Ops, col, clip.Stroke{Path: spec, Width: width}.Op())
 		}
 		return screenPts
 	}
@@ -779,8 +792,11 @@ func (p *ViewportPanel) drawFuselageStationRingsOverlay(
 	strokeRing(activePts, activeOpen, haloCol, 5.4)
 	activeScreen := strokeRing(activePts, activeOpen, activeCol, 3.2)
 
-	// Draw fuselage centerline spine, station nodes, midpoint '+' split nodes, and Front/Rear end-handles.
+	// Draw fuselage centerline spine, numbered station nodes, midpoint '+' split nodes, and Front/Rear end-handles.
 	centerScr, centerOK := p.drawFuselageCenterlineHandlesOverlay(gtx, th, cam, pal, physW, physH)
+
+	// Draw local 3D XYZ Move/Scale/Rotate gizmo at the active station loop center.
+	p.drawActiveLoopGizmoOverlay(gtx, th, cam, pal, physW, physH)
 
 	// Draw +Y Width, +Z Top, and -Z Bottom outer-perimeter resize handles on the active station.
 	if posY, posTop, posBot, hasPerim := fuselageStationPerimeterHandleWorldPositions(f, activeSta, moveDelta); hasPerim {
@@ -815,7 +831,11 @@ func (p *ViewportPanel) drawFuselageStationRingsOverlay(
 			drawCenteredGizmoBadgeText(gtx, th, badge, hp, textCol)
 
 			if isDrag {
-				lbl := fmt.Sprintf("%s %s=%.3fm", axisTag, dimPrefix, p.fusNodeDragDimVal)
+				fineTag := ""
+				if tag := fuselageFineModeTag(p.sculptState().dragFine); tag != "" {
+					fineTag = " [" + tag + "]"
+				}
+				lbl := fmt.Sprintf("%s %s=%.3fm%s", axisTag, dimPrefix, p.fusNodeDragDimVal, fineTag)
 				drawCanvasTag(gtx, th, pal, lbl, int(hp.X)+14, int(hp.Y)-11, activeCol, physW, physH)
 			} else if isHov {
 				drawCanvasTag(gtx, th, pal, axisTag+" (Drag)", int(hp.X)+14, int(hp.Y)-11, pal.amber, physW, physH)
