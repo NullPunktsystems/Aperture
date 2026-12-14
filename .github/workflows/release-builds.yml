@@ -68,9 +68,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libwayland-dev \
             libxkbcommon-dev \
+            libxkbcommon-x11-dev \
             libvulkan-dev \
             libgl1-mesa-dev \
+            libegl1-mesa-dev \
+            libgles2-mesa-dev \
             libx11-dev \
+            libx11-xcb-dev \
             libxcb1-dev \
             libxcursor-dev \
             libxfixes-dev \
@@ -110,6 +114,7 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
           NULLPUNKT_BUILD_TIMESTAMP: ${{ steps.meta.outputs.timestamp }}
           CC: ${{ matrix.cc }}
+          CGO_CFLAGS: ${{ runner.os == 'Linux' && format('-ffile-prefix-map={0}=.', github.workspace) || '' }}
         run: |
           chmod +x scripts/build-release.sh
           ./scripts/build-release.sh --target "${{ matrix.target }}" --version "$VERSION" --out-dir dist
