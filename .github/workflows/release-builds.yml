@@ -31,13 +31,13 @@ jobs:
             artifact: aperture-windows-amd64
             cc: ""
           - target: darwin/arm64
-            os: macos-14
+            os: macos-latest
             artifact: aperture-darwin-arm64
             cc: ""
-          # darwin/amd64 cross-compiles natively on macos-14 via Xcode clang -arch x86_64
+          # darwin/amd64 cross-compiles natively on macos-latest via Xcode clang -arch x86_64
           # with CGO_ENABLED=1 so Gio Objective-C/Metal compiles with full Apple SDK support.
           - target: darwin/amd64
-            os: macos-14
+            os: macos-latest
             artifact: aperture-darwin-amd64
             cc: "clang -arch x86_64"
 
@@ -61,7 +61,6 @@ jobs:
             libwayland-dev \
             libxkbcommon-dev \
             libvulkan-dev \
-            vulkan-headers \
             libgl1-mesa-dev \
             libx11-dev \
             libxcb1-dev \
@@ -152,6 +151,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          gh release create "$TAG" release-dist/* \
-            --title "Aperture ${TAG}" \
-            --generate-notes
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" release-dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Aperture ${TAG}" \
+              --generate-notes
+          fi
