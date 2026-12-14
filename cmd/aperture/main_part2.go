@@ -110,6 +110,9 @@ func configureStartupLicenseGate(ctrl *uiapp.Controller, modal *panels.LicenseMo
 		modal.OpenGrace()
 		return
 	}
+	if modal.OpenGiftIfUnseen(st) {
+		return
+	}
 	modal.Close()
 }
 
@@ -509,8 +512,12 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			rctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			if res, err := ctrl.RefreshAccountLicense(rctx); err == nil {
-				if res != nil && res.Status.InPaymentGrace(time.Now().UTC()) {
-					s.licenseModal.OpenGrace()
+				if res != nil {
+					if res.Status.InPaymentGrace(time.Now().UTC()) {
+						s.licenseModal.OpenGrace()
+					} else {
+						s.licenseModal.OpenGiftIfUnseen(res.Status)
+					}
 				}
 				w.Invalidate()
 			}

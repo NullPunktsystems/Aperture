@@ -16,6 +16,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license/authclient"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/licenseui"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
@@ -216,6 +217,50 @@ func TestStartupLicenseGate_BlockingLoginScreenVsActiveIDE(t *testing.T) {
 	}
 	if dims := graceModal.Layout(ggtx, th, ctrl); dims.Size.X == 0 || dims.Size.Y == 0 {
 		t.Fatalf("expected non-zero PaymentGraceModal layout")
+	}
+
+	// Active license with unseen GiftID opens GiftModal once; after MarkGiftSeen, launches straight into IDE.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	evalgate.Gate().SetStatus(license.Status{
+		Code:     license.CodeOK,
+		Valid:    true,
+		Unlocked: true,
+		Payload: &license.Payload{
+			Tier:        license.TierPro,
+			Seats:       1,
+			AccountID:   "usr_gift",
+			Apps:        []string{license.BundleStandard},
+			ValidUntil:  now.Add(365 * 24 * time.Hour).Format(time.RFC3339),
+			GiftID:      "gift_aperture_001",
+			GiftMessage: "Welcome to Nullpunkt Pro!",
+			Infinite:    true,
+		},
+	})
+	giftModal := panels.NewLicenseModal()
+	configureStartupLicenseGate(ctrl, giftModal, now)
+	if !giftModal.IsGiftOpen() || giftModal.IsModalOpen() || giftModal.IsGraceOpen() {
+		t.Fatalf("expected GiftModal open for unseen GiftID")
+	}
+	var giftOps op.Ops
+	giftGtx := layout.Context{
+		Ops:         &giftOps,
+		Now:         now,
+		Constraints: layout.Exact(image.Pt(1280, 800)),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+	}
+	if dims := giftModal.Layout(giftGtx, th, ctrl); dims.Size.X == 0 || dims.Size.Y == 0 {
+		t.Fatalf("expected non-zero GiftModal layout")
+	}
+	if err := licenseui.MarkGiftSeen("gift_aperture_001"); err != nil {
+		t.Fatalf("MarkGiftSeen: %v", err)
+	}
+	seenModal := panels.NewLicenseModal()
+	configureStartupLicenseGate(ctrl, seenModal, now)
+	if seenModal.IsOpen() {
+		t.Fatalf("expected seen GiftID to launch straight into IDE without GiftModal")
+	}
+	if err := ctrl.AckGiftAccount(context.Background(), "gift_aperture_001"); !errors.Is(err, authclient.ErrAirGapped) {
+		t.Fatalf("expected ErrAirGapped on AckGiftAccount without desktop session, got %v", err)
 	}
 
 	// Active trial_pro, pro, enterprise, and air-gapped static .nplic launch straight into IDE.

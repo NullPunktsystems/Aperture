@@ -160,6 +160,16 @@ func (c *Controller) SignOutAccount() error {
 	return nil
 }
 
+// AckGiftAccount acknowledges an in-app gift notification via Gongjang-core
+// authclient when a desktop account session exists (returns authclient.ErrAirGapped
+// with zero network I/O for air-gapped static .nplic files).
+func (c *Controller) AckGiftAccount(ctx context.Context, giftID string) error {
+	if !c.HasDesktopSession() {
+		return authclient.ErrAirGapped
+	}
+	return c.authClient().AckGift(ctx, giftID)
+}
+
 // RequestLicenseModal asks the desktop shell to open the offline License modal
 // on the next UI frame without blocking the caller.
 func (c *Controller) RequestLicenseModal() {

@@ -16,13 +16,14 @@ import (
 )
 
 // LicenseModal thinly adapts Gongjang-core's shared pkg/ui/licenseui
-// (StatusPill, ActivationModal, PaymentGraceModal, and AccountPopover) to
-// Aperture's Controller.
+// (StatusPill, ActivationModal, PaymentGraceModal, GiftModal, and AccountPopover)
+// to Aperture's Controller.
 type LicenseModal struct {
 	ctrl    *uiapp.Controller
 	pill    *licenseui.StatusPill
 	modal   *licenseui.ActivationModal
 	grace   *licenseui.PaymentGraceModal
+	gift    *licenseui.GiftModal
 	popover *licenseui.AccountPopover
 }
 
@@ -54,13 +55,21 @@ func NewLicenseModal() *LicenseModal {
 			if m.ctrl == nil {
 				return nil, fmt.Errorf("controller unavailable")
 			}
-			return m.ctrl.SignInWithAccount(ctx)
+			res, err := m.ctrl.SignInWithAccount(ctx)
+			if err == nil && res != nil {
+				m.OpenGiftIfUnseen(res.Status)
+			}
+			return res, err
 		},
 		OnRefresh: func(ctx context.Context) (*authclient.LoginResult, error) {
 			if m.ctrl == nil {
 				return nil, fmt.Errorf("controller unavailable")
 			}
-			return m.ctrl.RefreshAccountLicense(ctx)
+			res, err := m.ctrl.RefreshAccountLicense(ctx)
+			if err == nil && res != nil {
+				m.OpenGiftIfUnseen(res.Status)
+			}
+			return res, err
 		},
 		OnSignOut: func() error {
 			if m.ctrl == nil {
@@ -86,9 +95,16 @@ func NewLicenseModal() *LicenseModal {
 			}
 			return m.ctrl.ReloadLicenseFromDisk()
 		},
+		OnAckGift: func(ctx context.Context, giftID string) error {
+			if m.ctrl == nil {
+				return fmt.Errorf("controller unavailable")
+			}
+			return m.ctrl.AckGiftAccount(ctx, giftID)
+		},
 	}
 	m.modal = licenseui.NewActivationModal(cfg)
 	m.grace = licenseui.NewPaymentGraceModal(cfg)
+	m.gift = licenseui.NewGiftModal(cfg)
 	m.popover = licenseui.NewAccountPopover(cfg)
 	return m
 }
@@ -97,10 +113,11 @@ func isLicenseActive(st license.Status) bool {
 	return st.AllowsApp(evalgate.AppID, evalgate.InStandardBundle)
 }
 
-// IsOpen reports whether ActivationModal, PaymentGraceModal, or AccountPopover is visible.
+// IsOpen reports whether ActivationModal, PaymentGraceModal, GiftModal, or AccountPopover is visible.
 func (m *LicenseModal) IsOpen() bool {
 	return m != nil && ((m.modal != nil && m.modal.IsOpen()) ||
 		(m.grace != nil && m.grace.IsOpen()) ||
+		(m.gift != nil && m.gift.IsOpen()) ||
 		(m.popover != nil && m.popover.IsOpen()))
 }
 
@@ -112,6 +129,11 @@ func (m *LicenseModal) IsModalOpen() bool {
 // IsGraceOpen reports whether the dismissible PaymentGraceModal is currently visible.
 func (m *LicenseModal) IsGraceOpen() bool {
 	return m != nil && m.grace != nil && m.grace.IsOpen()
+}
+
+// IsGiftOpen reports whether the one-time GiftModal is currently visible.
+func (m *LicenseModal) IsGiftOpen() bool {
+	return m != nil && m.gift != nil && m.gift.IsOpen()
 }
 
 // IsPopoverOpen reports whether the AccountPopover is currently visible.
@@ -159,7 +181,19 @@ func (m *LicenseModal) OpenGrace() {
 	}
 }
 
-// Close hides ActivationModal, PaymentGraceModal, and AccountPopover.
+// OpenGiftIfUnseen opens the one-time GiftModal when st carries an unseen GiftID.
+func (m *LicenseModal) OpenGiftIfUnseen(st license.Status) bool {
+	if m == nil || m.gift == nil || !m.gift.ShouldOpen(st) {
+		return false
+	}
+	if m.popover != nil {
+		m.popover.Close()
+	}
+	m.gift.Open()
+	return true
+}
+
+// Close hides ActivationModal, PaymentGraceModal, GiftModal, and AccountPopover.
 func (m *LicenseModal) Close() {
 	if m == nil {
 		return
@@ -169,6 +203,9 @@ func (m *LicenseModal) Close() {
 	}
 	if m.grace != nil {
 		m.grace.Close()
+	}
+	if m.gift != nil {
+		m.gift.Close()
 	}
 	if m.popover != nil {
 		m.popover.Close()
@@ -244,7 +281,7 @@ func (m *LicenseModal) LayoutStatusPill(gtx layout.Context, th *theme.Theme, ctr
 	return dims
 }
 
-// Layout renders the ActivationModal, PaymentGraceModal, or AccountPopover overlay when open.
+// Layout renders ActivationModal, PaymentGraceModal, GiftModal, or AccountPopover when open.
 func (m *LicenseModal) Layout(gtx layout.Context, th *theme.Theme, ctrl *uiapp.Controller) layout.Dimensions {
 	if m == nil || th == nil || ctrl == nil {
 		return layout.Dimensions{}
@@ -255,6 +292,9 @@ func (m *LicenseModal) Layout(gtx layout.Context, th *theme.Theme, ctrl *uiapp.C
 	}
 	if m.grace != nil && m.grace.IsOpen() {
 		return m.grace.Layout(gtx, th)
+	}
+	if m.gift != nil && m.gift.IsOpen() {
+		return m.gift.Layout(gtx, th)
 	}
 	if m.popover != nil && m.popover.IsOpen() {
 		return m.popover.Layout(gtx, th)
