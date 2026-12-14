@@ -576,8 +576,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 					s.licenseModal.Layout(gtx, th, ctrl)
 				} else {
 					layout.Stack{}.Layout(gtx,
-						layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-							return startScreen.Layout(gtx, th, ctrl)
+						layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+							sgtx := gtx
+							sgtx.Constraints.Min = sgtx.Constraints.Max
+							return startScreen.Layout(sgtx, th, ctrl)
 						}),
 						layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 							if s.licenseModal == nil {
