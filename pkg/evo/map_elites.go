@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/compute"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/evo/neural"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
@@ -141,6 +142,9 @@ func RunMAPElites(
 	meCfg MAPElitesConfig,
 	onProgress ProgressFunc,
 ) (*EvolutionResult, error) {
+	if err := evalgate.CheckFeature(evalgate.FeatureOptimize); err != nil {
+		return nil, fmt.Errorf("evo map-elites: %w", err)
+	}
 	if baseModel == nil {
 		return nil, fmt.Errorf("evo: nil base AircraftModel")
 	}

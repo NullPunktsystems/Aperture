@@ -9,6 +9,8 @@
 package evalgate
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"sync"
@@ -40,21 +42,44 @@ const FreeEvalReferenceModelID = "ref1_ga_c172_navion"
 var (
 	defaultGate = license.NewProcessGate()
 
-	freeEvalRefOnce sync.Once
-	freeEvalRefRev  model.RevisionID
-	freeEvalRefErr  error
+	freeEvalRefOnce   sync.Once
+	freeEvalRefDigest string
+	freeEvalRefErr    error
 )
 
-func canonicalFreeEvalReferenceRevision() (model.RevisionID, error) {
+func freeEvalReferenceDigest(m *model.AircraftModel) (string, error) {
+	if m == nil {
+		return "", fmt.Errorf("evalgate: nil AircraftModel")
+	}
+	cp := *m
+	cp.Revision = ""
+	cp.ParentRev = ""
+	if cp.Schema == "" {
+		cp.Schema = model.SchemaAircraft
+	}
+	// Ignore display-only project name/description overrides applied when
+	// opening a reference template; hash all engineering geometry, mass,
+	// propulsion, structure, FCS, manufacturing, and Meta.ID.
+	cp.Meta.Name = ""
+	cp.Meta.Description = ""
+	raw, err := model.CanonicalJSON(cp)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func canonicalFreeEvalReferenceDigest() (string, error) {
 	freeEvalRefOnce.Do(func() {
 		ref, err := refdata.Ref1C172()
 		if err != nil {
 			freeEvalRefErr = err
 			return
 		}
-		freeEvalRefRev, freeEvalRefErr = ref.ComputeRevision()
+		freeEvalRefDigest, freeEvalRefErr = freeEvalReferenceDigest(ref)
 	})
-	return freeEvalRefRev, freeEvalRefErr
+	return freeEvalRefDigest, freeEvalRefErr
 }
 
 // Gate returns the process-wide license.ProcessGate backing evalgate.
@@ -113,20 +138,20 @@ func CheckFeature(f license.Feature) error {
 
 // IsFreeEvalReferenceModel reports whether m is the exact, unmodified built-in
 // Cessna 172 / Navion reference aircraft (ref1_ga_c172_navion). Any geometry,
-// mass, propulsion, metadata, or spoofed-ID modification returns false.
+// mass, propulsion, structure, manufacturing, or spoofed-ID modification returns false.
 func IsFreeEvalReferenceModel(m *model.AircraftModel) bool {
 	if m == nil || m.Meta.ID != FreeEvalReferenceModelID {
 		return false
 	}
-	wantRev, err := canonicalFreeEvalReferenceRevision()
-	if err != nil || wantRev == "" {
+	wantDigest, err := canonicalFreeEvalReferenceDigest()
+	if err != nil || wantDigest == "" {
 		return false
 	}
-	gotRev, err := m.ComputeRevision()
-	if err != nil || gotRev == "" {
+	gotDigest, err := freeEvalReferenceDigest(m)
+	if err != nil || gotDigest == "" {
 		return false
 	}
-	return gotRev == wantRev
+	return gotDigest == wantDigest
 }
 
 // CheckSTEPOrDXFExport enforces FeatureCADExport for STEP AP242 and 1:1 DXF

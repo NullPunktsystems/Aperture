@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/livery"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -36,6 +37,9 @@ func renderVideoColab(
 	norm VideoOptions,
 	start time.Time,
 ) (*VideoResult, error) {
+	if err := evalgate.CheckFeature(evalgate.FeatureStudioRender); err != nil {
+		return nil, err
+	}
 	if norm.OutPath == "" {
 		return nil, fmt.Errorf("%w: OutPath (.mp4) is required for Colab video render", ErrInvalidOptions)
 	}

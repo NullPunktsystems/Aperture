@@ -5,8 +5,11 @@
 package cycles
 
 import (
+	"context"
 	"strings"
 
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
+	corescene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/studio"
 )
 
@@ -55,8 +58,15 @@ var (
 	ValidateOptions = studio.ValidateOptions
 	ExportSceneOBJ  = studio.ExportSceneOBJ
 	ResolveCamera   = studio.ResolveCamera
-	RenderScene     = studio.RenderScene
 )
+
+// RenderScene executes a headless Blender Cycles PBR studio render gated by FeatureStudioRender.
+func RenderScene(ctx context.Context, sc *corescene.Scene, opts Options) (*Result, error) {
+	if err := evalgate.CheckFeature(evalgate.FeatureStudioRender); err != nil {
+		return nil, err
+	}
+	return studio.RenderScene(ctx, sc, opts)
+}
 
 func parseDeviceUsed(stdout string) string {
 	for _, line := range strings.Split(stdout, "\n") {

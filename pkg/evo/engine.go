@@ -34,6 +34,9 @@ type problemSpec struct {
 // evolutionary part optimization (NSGA-II + optional online 5-MLP neural
 // ensemble UCB screening) or 2D SIMP structural topology optimization.
 func RunEvolution(ctx context.Context, baseModel *model.AircraftModel, cfg EvolutionConfig, onProgress ProgressFunc) (*EvolutionResult, error) {
+	if err := evalgate.CheckFeature(evalgate.FeatureOptimize); err != nil {
+		return nil, fmt.Errorf("evo optimize: %w", err)
+	}
 	if baseModel == nil {
 		return nil, fmt.Errorf("evo: nil base AircraftModel")
 	}

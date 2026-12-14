@@ -6,27 +6,29 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"io"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cad"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 )
 
-func makeValidProStatusForBlueprint(t *testing.T) license.Status {
+func makeSignedStatusForBlueprint(t *testing.T, tier, keyClass string) license.Status {
 	t.Helper()
 	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
-	kid := "bp-pro-test-v1"
+	kid := "bp-" + string(tier) + "-test-v1"
 	raw, err := license.Sign(priv, kid, license.Payload{
-		LicenseID:     "LIC-BP-PRO-001",
-		Tier:          license.TierPro,
+		LicenseID:     "LIC-BP-" + string(tier) + "-001",
+		Tier:          tier,
 		Seats:         1,
 		IssuedAt:      now.Add(-24 * time.Hour).Format(time.RFC3339),
 		ValidUntil:    now.Add(180 * 24 * time.Hour).Format(time.RFC3339),
@@ -39,11 +41,11 @@ func makeValidProStatusForBlueprint(t *testing.T) license.Status {
 		Now:       now,
 		BuildTime: now.Add(-48 * time.Hour),
 		Keyring: license.Keyring{
-			kid: {KID: kid, PubKey: pub, KeyClass: license.KeyClassOnlinePro},
+			kid: {KID: kid, PubKey: pub, KeyClass: keyClass},
 		},
 	})
 	if !st.Valid || st.Code != license.CodeOK {
-		t.Fatalf("expected valid Pro status, got %+v", st)
+		t.Fatalf("expected valid %s status, got %+v", tier, st)
 	}
 	return st
 }
@@ -90,20 +92,38 @@ func TestExportTDP_EvaluationWatermarkAndProUnlock(t *testing.T) {
 		t.Fatalf("Ref1C172: %v", err)
 	}
 
-	// 1. Evaluation Mode: SVG, PDF, DXF, and STEP must all carry the ASME Y14.5 evaluation watermark.
+	// 1. Free Evaluation Mode: ASME Y14.5 / TDP bundle is strictly locked (no reference-model exception).
+	// Unmodified built-in Ref1C172 is allowed for STEP AP242 and 1:1 DXF flat patterns only.
 	evalgate.EnforceInTests(true)
+	if _, err := ExportTDP(context.Background(), ac, TDPConfig{AllowPrototypeWaiver: true}); !errors.Is(err, evalgate.ErrLicenseRequired) {
+		t.Fatalf("expected ExportTDP to return ErrLicenseRequired in Free Eval, got %v", err)
+	}
+	stepBytes, err := cad.ExportSTEPAP242(ac, cad.STEPPMIOptions{})
+	if err != nil {
+		t.Fatalf("expected unmodified Ref1C172 STEP AP242 to succeed in Free Eval, got %v", err)
+	}
+	if !bytes.Contains(stepBytes, []byte(license.EvalWatermarkASCII)) {
+		t.Fatalf("expected Free Eval Ref1C172 STEP AP242 to carry ASCII evaluation comment")
+	}
+	dxfs, err := ExportFlatPatternsDXF(ac)
+	if err != nil || len(dxfs) == 0 {
+		t.Fatalf("expected unmodified Ref1C172 1:1 DXF to succeed in Free Eval, got len=%d err=%v", len(dxfs), err)
+	}
+
+	// 2. Enterprise Evaluation trial (eval_ent): unlocks TDP while stamping ASME Y14.5 watermarks.
+	evalgate.SetStatus(makeSignedStatusForBlueprint(t, license.TierEvalEnt, license.KeyClassOfflineMaster))
 	evalPkg, err := ExportTDP(context.Background(), ac, TDPConfig{AllowPrototypeWaiver: true})
 	if err != nil {
-		t.Fatalf("ExportTDP (eval): %v", err)
+		t.Fatalf("ExportTDP (eval_ent): %v", err)
 	}
 	svgWM, pdfWM, dxfWM, stepWM := inspectTDPWatermarks(t, evalPkg.Bundle.ArchiveBytes)
 	if !svgWM || !pdfWM || !dxfWM || !stepWM {
-		t.Fatalf("expected evaluation watermarks on all formats, got svg=%v pdf=%v dxf=%v step=%v",
+		t.Fatalf("expected eval_ent watermarks on all formats, got svg=%v pdf=%v dxf=%v step=%v",
 			svgWM, pdfWM, dxfWM, stepWM)
 	}
 
-	// 2. Valid Pro .nplic: all exports must be completely clean (zero watermarks).
-	evalgate.SetStatus(makeValidProStatusForBlueprint(t))
+	// 3. Valid Pro .nplic: all exports must be completely clean (zero watermarks).
+	evalgate.SetStatus(makeSignedStatusForBlueprint(t, license.TierPro, license.KeyClassOnlinePro))
 	proPkg, err := ExportTDP(context.Background(), ac, TDPConfig{AllowPrototypeWaiver: true})
 	if err != nil {
 		t.Fatalf("ExportTDP (pro): %v", err)

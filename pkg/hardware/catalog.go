@@ -6,6 +6,7 @@
 package hardware
 
 import (
+	"fmt"
 	"math"
 	"regexp"
 	"strings"
@@ -220,6 +221,24 @@ func ByCategory(cat Category) []CatalogEntry {
 		}
 	}
 	return out
+}
+
+// ByID returns the commercial hardware catalog entry for id, enforcing
+// FeatureOEMCatalog for items outside the 12-item Free Evaluation starter subset.
+func ByID(id string) (CatalogEntry, error) {
+	for _, e := range Catalog() {
+		if e.ID == id {
+			return e, nil
+		}
+	}
+	if !evalgate.Allows(license.FeatureOEMCatalog) {
+		for _, e := range filterCatalogForBuild(corehw.Catalog()) {
+			if e.ID == id {
+				return CatalogEntry{}, evalgate.CheckFeature(license.FeatureOEMCatalog)
+			}
+		}
+	}
+	return CatalogEntry{}, fmt.Errorf("hardware: unknown catalog item %q", id)
 }
 
 // AircraftToEnvelope adapts an Aperture AircraftModel to a domain-agnostic

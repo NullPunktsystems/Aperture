@@ -66,6 +66,9 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 	if m == nil {
 		return nil, fmt.Errorf("blueprint: nil AircraftModel")
 	}
+	if err := evalgate.CheckASMETDPExport(); err != nil {
+		return nil, err
+	}
 	if m.Revision == "" {
 		if err := m.Finalize(); err != nil {
 			return nil, err
@@ -101,25 +104,7 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 	if matl == "" {
 		matl = "AL 7075-T6"
 	}
-	flatParts := make([]flatpattern.FlatPattern, 0, 4)
-	for i := 1; i <= 4; i++ {
-		chord := 0.60 - 0.08*float64(i-1)
-		part := flatpattern.PartSpec{
-			PartNumber:   fmt.Sprintf("AS-%s-RIB-%02d", safeID, i),
-			Name:         fmt.Sprintf("WING RIB STA %d", i),
-			MaterialSpec: matl,
-			ThicknessM:   0.002,
-			WebLengthM:   chord,
-			WebHeightM:   0.18 * chord,
-			Bends: []flatpattern.BendSpec{
-				{ID: "B-BOT", Direction: "UP", AngleDeg: 90, InsideRadiusM: 0.0085, FlangeLengthM: 0.024, KFactor: 0.42},
-				{ID: "B-TOP", Direction: "UP", AngleDeg: 90, InsideRadiusM: 0.0085, FlangeLengthM: 0.024, KFactor: 0.42},
-			},
-			AddReliefs:      true,
-			AddToolingHoles: true,
-		}
-		flatParts = append(flatParts, flatpattern.Unfold(part))
-	}
+	flatParts := buildWingboxFlatPatterns(safeID, matl)
 	nest := flatpattern.NestParts(flatParts, 2438.4, 1219.2, 1.5, true)
 
 	// 2. Composite Ply-Book.
@@ -354,6 +339,70 @@ func ExportTDP(ctx context.Context, m *model.AircraftModel, cfg TDPConfig) (*TDP
 		CMM:            cmmPkg,
 		Bundle:         bundle,
 	}, nil
+}
+
+func buildWingboxFlatPatterns(safeID, matl string) []flatpattern.FlatPattern {
+	flatParts := make([]flatpattern.FlatPattern, 0, 4)
+	for i := 1; i <= 4; i++ {
+		chord := 0.60 - 0.08*float64(i-1)
+		part := flatpattern.PartSpec{
+			PartNumber:   fmt.Sprintf("AS-%s-RIB-%02d", safeID, i),
+			Name:         fmt.Sprintf("WING RIB STA %d", i),
+			MaterialSpec: matl,
+			ThicknessM:   0.002,
+			WebLengthM:   chord,
+			WebHeightM:   0.18 * chord,
+			Bends: []flatpattern.BendSpec{
+				{ID: "B-BOT", Direction: "UP", AngleDeg: 90, InsideRadiusM: 0.0085, FlangeLengthM: 0.024, KFactor: 0.42},
+				{ID: "B-TOP", Direction: "UP", AngleDeg: 90, InsideRadiusM: 0.0085, FlangeLengthM: 0.024, KFactor: 0.42},
+			},
+			AddReliefs:      true,
+			AddToolingHoles: true,
+		}
+		flatParts = append(flatParts, flatpattern.Unfold(part))
+	}
+	return flatParts
+}
+
+// ExportFlatPatternsDXF exports 1:1 CNC flat-pattern DXF files keyed by
+// filename. In Free Evaluation Mode this is permitted only for the exact
+// unmodified built-in Cessna 172 reference model; user or modified models
+// require FeatureCADExport.
+func ExportFlatPatternsDXF(m *model.AircraftModel) (map[string][]byte, error) {
+	if m == nil {
+		return nil, fmt.Errorf("blueprint: nil AircraftModel")
+	}
+	if err := evalgate.CheckSTEPOrDXFExport(m); err != nil {
+		return nil, err
+	}
+	if m.Revision == "" {
+		if err := m.Finalize(); err != nil {
+			return nil, err
+		}
+	}
+	prov, err := model.ComputeProvenanceHash(model.ProvenanceInput{
+		AircraftRev:   m.Revision,
+		SolverID:      "pkg/blueprint/flatpattern_dxf",
+		SolverVersion: "1.0.0",
+	})
+	if err != nil {
+		return nil, err
+	}
+	safeID := sanitizeFilenameSlug(m.Meta.ID)
+	matl := m.Structure.MaterialSpec
+	if matl == "" {
+		matl = "AL 7075-T6"
+	}
+	flatParts := buildWingboxFlatPatterns(safeID, matl)
+	out := make(map[string][]byte, len(flatParts))
+	for _, fp := range flatParts {
+		cncDXF, err := flatpattern.ExportPartCNC1To1DXF(fp, string(m.Revision), string(prov))
+		if err != nil {
+			return nil, err
+		}
+		out[sanitizeFilenameSlug(fp.PartNumber)+"_1to1.dxf"] = evalgate.WatermarkDXF(cncDXF)
+	}
+	return out, nil
 }
 
 // sanitizeFilenameSlug converts an arbitrary aircraft or part identifier into a

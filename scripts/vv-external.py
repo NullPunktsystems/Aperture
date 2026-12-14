@@ -111,41 +111,37 @@ def run_freecad_script(freecadcmd: str, script_body: str, timeout: int = 180) ->
 
 
 def suite_a_step_opencascade(
-    root: str, cli: str, freecadcmd: str, tmpdir: str, full: bool, internal_research: bool = False
+    probe: str, freecadcmd: str, tmpdir: str, full: bool, internal_research: bool = False
 ) -> List[Tuple[str, bool, str]]:
     results: List[Tuple[str, bool, str]] = []
-    go_cmd = find_go_cmd()
     if internal_research:
         cases = [
-            ("f16", False),
-            ("b747", False),
-            ("arrow-x1", False),
-            ("f16", True),  # multi-bay internal structural frame assembly
+            ("f16", False, True),
+            ("b747", False, True),
+            ("arrow-x1", False, True),
+            ("f16", True, True),  # multi-bay internal structural frame assembly
         ]
         if full:
-            cases.extend([("5thgen", False), ("c172", False)])
+            cases.extend([("5thgen", False, True), ("c172", False, False)])
     else:
         cases = [
-            ("c172", False),
-            ("b747", False),
-            ("hale_uav", False),
-            ("c172", True),  # multi-bay internal structural frame assembly
+            ("c172", False, False),  # Free Evaluation Mode: 1 unmodified ref model allowed
+            ("b747", False, True),
+            ("hale_uav", False, True),
+            ("c172", True, True),    # multi-bay internal structural frame assembly
         ]
-    primary_ref = "f16" if internal_research else "c172"
-    probe_tags = ["-tags", "internal_research"] if internal_research else []
 
-    for ref, internal in cases:
+    for ref, internal, pro_test in cases:
         tag = f"{ref}+internal" if internal else ref
         label = f"SuiteA:STEP:{tag}"
         try:
             step_path = os.path.join(tmpdir, f"{tag}.step")
-            probe_args = go_cmd + ["run"] + probe_tags + [
-                "./scripts/vv_probe", "cad-analytical",
-                "-ref", ref, "-step-out", step_path,
-            ]
+            probe_args = [probe, "cad-analytical", "-ref", ref, "-step-out", step_path]
             if internal:
                 probe_args.append("-internal")
-            pr_cp = run_cmd(probe_args, cwd=root)
+            if pro_test:
+                probe_args.append("-pro-test")
+            pr_cp = run_cmd(probe_args)
             if pr_cp.returncode != 0:
                 raise RuntimeError(f"vv_probe cad-analytical failed: {pr_cp.stderr.strip()}")
             ana = parse_json_output(pr_cp.stdout, f"cad-analytical:{tag}")
@@ -157,6 +153,8 @@ def suite_a_step_opencascade(
                 raise RuntimeError(f"STEP file too small ({len(raw_step)} bytes)")
             if any(b >= 128 for b in raw_step):
                 raise RuntimeError("STEP file contains non-ASCII bytes (must be pure 7-bit ASCII)")
+            if not pro_test and b"EVALUATION" not in raw_step:
+                raise RuntimeError("eval-mode STEP watermark missing on c172")
 
             fc_script = f"""
 import json, Part
@@ -222,20 +220,6 @@ print("VV_JSON:" + json.dumps(out))
             if bx < 1000.0 or by < 1000.0 or bz < 300.0:
                 raise RuntimeError(f"unexpected small BBox mm: ({bx:.1f}, {by:.1f}, {bz:.1f})")
 
-            # Verify Evaluation Mode STEP watermark is pure 7-bit ASCII.
-            if not internal and ref == primary_ref:
-                eval_step = os.path.join(tmpdir, f"{primary_ref}_eval.step")
-                eval_cp = run_cmd([
-                    cli, "--license", "/nonexistent/vv-eval-check.nplic",
-                    "export", "-ref", ref, "-format", "step_ap242", "-out", eval_step,
-                ])
-                if eval_cp.returncode != 0:
-                    raise RuntimeError(f"eval-mode STEP export failed: {eval_cp.stderr.strip()}")
-                with open(eval_step, "rb") as f:
-                    eval_raw = f.read()
-                if any(b >= 128 for b in eval_raw) or b"EVALUATION" not in eval_raw:
-                    raise RuntimeError("eval-mode STEP watermark invalid or non-ASCII")
-
             results.append((
                 label, True,
                 f"solids={fc['num_solids']} free_edges=0 bop_err=0 "
@@ -243,10 +227,22 @@ print("VV_JSON:" + json.dumps(out))
             ))
         except Exception as exc:
             results.append((label, False, str(exc)))
+
+    # Verify Free Evaluation Mode blocks non-whitelisted models (b747) on STEP AP242.
+    try:
+        locked_step = os.path.join(tmpdir, "b747_eval_locked.step")
+        lock_cp = run_cmd([probe, "cad-analytical", "-ref", "b747", "-step-out", locked_step])
+        if lock_cp.returncode == 0:
+            raise RuntimeError("expected b747 STEP AP242 to be blocked in Free Evaluation Mode")
+        if "cad_export" not in lock_cp.stderr and "feature locked" not in lock_cp.stderr:
+            raise RuntimeError(f"unexpected eval-lock error: {lock_cp.stderr.strip()[:200]}")
+        results.append(("SuiteA:EvalLock:b747", True, "locked in Free Eval (cad_export)"))
+    except Exception as exc:
+        results.append(("SuiteA:EvalLock:b747", False, str(exc)))
     return results
 
 
-def suite_b_tdp_integrity(cli: str, tmpdir: str, full: bool, internal_research: bool = False) -> List[Tuple[str, bool, str]]:
+def suite_b_tdp_integrity(probe: str, tmpdir: str, full: bool, internal_research: bool = False) -> List[Tuple[str, bool, str]]:
     results: List[Tuple[str, bool, str]] = []
     if internal_research:
         refs = ["5thgen", "f16", "b747"] if full else ["f16"]
@@ -257,7 +253,7 @@ def suite_b_tdp_integrity(cli: str, tmpdir: str, full: bool, internal_research: 
         label = f"SuiteB:TDP:{ref}"
         try:
             zip_path = os.path.join(tmpdir, f"{ref}_tdp.zip")
-            cp = run_cmd([cli, "tdp", "-ref", ref, "-out", zip_path])
+            cp = run_cmd([probe, "tdp", "-pro-test", "-ref", ref, "-out", zip_path])
             if cp.returncode != 0:
                 raise RuntimeError(f"tdp export failed ({cp.returncode}): {cp.stderr.strip()}")
 
@@ -315,12 +311,12 @@ def suite_b_tdp_integrity(cli: str, tmpdir: str, full: bool, internal_research: 
     return results
 
 
-def suite_c_interop(cli: str, freecadcmd: str, tmpdir: str, internal_research: bool = False) -> List[Tuple[str, bool, str]]:
+def suite_c_interop(probe: str, freecadcmd: str, tmpdir: str, internal_research: bool = False) -> List[Tuple[str, bool, str]]:
     results: List[Tuple[str, bool, str]] = []
     ref = "f16" if internal_research else "c172"
     try:
         stl_path = os.path.join(tmpdir, f"{ref}.stl")
-        cp = run_cmd([cli, "export", "-ref", ref, "-format", "stl", "-out", stl_path])
+        cp = run_cmd([probe, "export", "-pro-test", "-ref", ref, "-format", "stl", "-out", stl_path])
         if cp.returncode != 0:
             raise RuntimeError(f"stl export failed: {cp.stderr.strip()}")
         with open(stl_path, "rb") as f:
@@ -343,7 +339,7 @@ print("VV_JSON:" + json.dumps({{"facets": int(m.CountFacets), "points": int(m.Co
         label = f"SuiteC:{fmt.upper()}"
         try:
             out_path = os.path.join(tmpdir, fname)
-            cp = run_cmd([cli, "export", "-ref", ref, "-format", fmt, "-out", out_path])
+            cp = run_cmd([probe, "export", "-pro-test", "-ref", ref, "-format", fmt, "-out", out_path])
             if cp.returncode != 0:
                 raise RuntimeError(f"export {fmt} failed: {cp.stderr.strip()}")
             with open(out_path, "rb") as f:
@@ -367,37 +363,37 @@ print("VV_JSON:" + json.dumps({{"facets": int(m.CountFacets), "points": int(m.Co
     return results
 
 
-def suite_d_solvers_and_license(cli: str, internal_research: bool = False) -> List[Tuple[str, bool, str]]:
+def suite_d_solvers_and_license(cli: str, probe: str, internal_research: bool = False) -> List[Tuple[str, bool, str]]:
     results: List[Tuple[str, bool, str]] = []
     if internal_research:
         checks = [
             ("info", [cli, "info", "-ref", "f16"]),
             ("validate", [cli, "validate", "-ref", "f16"]),
-            ("aero", [cli, "aero", "-ref", "f16", "-mach", "0.8", "-alpha", "3.0"]),
-            ("trim", [cli, "trim", "-ref", "c172", "-alt", "1500", "-eas", "55"]),
-            ("mission", [cli, "mission", "-ref", "c172"]),
-            ("radar", [cli, "radar", "-ref", "5thgen", "-band", "X"]),
-            ("lidar", [cli, "lidar", "-ref", "5thgen"]),
-            ("blueprint", [cli, "blueprint", "-ref", "f16"]),
-            ("check-clash", [cli, "check-clash", "-ref", "f16"]),
-            ("bom", [cli, "bom", "-ref", "f16", "-format", "json"]),
-            ("materials", [cli, "materials", "stats"]),
-            ("controller", [cli, "controller", "-ref", "5thgen", "-scenario", "step_pitch"]),
-            ("vv", [cli, "vv"]),
+            ("aero", [probe, "solver", "-pro-test", "-cmd", "aero", "-ref", "f16", "-mach", "0.8", "-alpha", "3.0"]),
+            ("trim", [probe, "solver", "-pro-test", "-cmd", "trim", "-ref", "c172", "-alt", "1500", "-eas", "55"]),
+            ("mission", [probe, "solver", "-pro-test", "-cmd", "mission", "-ref", "c172"]),
+            ("radar", [probe, "solver", "-pro-test", "-cmd", "radar", "-ref", "5thgen", "-band", "X"]),
+            ("lidar", [probe, "solver", "-pro-test", "-cmd", "lidar", "-ref", "5thgen"]),
+            ("blueprint", [probe, "solver", "-pro-test", "-cmd", "blueprint", "-ref", "f16"]),
+            ("check-clash", [probe, "solver", "-pro-test", "-cmd", "check-clash", "-ref", "f16"]),
+            ("bom", [probe, "solver", "-pro-test", "-cmd", "bom", "-ref", "f16"]),
+            ("materials", [probe, "solver", "-pro-test", "-cmd", "materials"]),
+            ("controller", [probe, "solver", "-pro-test", "-cmd", "controller", "-ref", "5thgen", "-scenario", "step_pitch"]),
+            ("vv", [probe, "solver", "-pro-test", "-cmd", "vv"]),
         ]
     else:
         checks = [
             ("info", [cli, "info", "-ref", "c172"]),
             ("validate", [cli, "validate", "-ref", "c172"]),
-            ("aero", [cli, "aero", "-ref", "b747", "-mach", "0.78", "-alpha", "2.5"]),
-            ("trim", [cli, "trim", "-ref", "c172", "-alt", "1500", "-eas", "55"]),
-            ("mission", [cli, "mission", "-ref", "hale_uav"]),
-            ("blueprint", [cli, "blueprint", "-ref", "c172"]),
-            ("check-clash", [cli, "check-clash", "-ref", "c172"]),
-            ("bom", [cli, "bom", "-ref", "c172", "-format", "json"]),
-            ("materials", [cli, "materials", "stats"]),
-            ("controller", [cli, "controller", "-ref", "c172", "-scenario", "step_pitch"]),
-            ("vv", [cli, "vv"]),
+            ("aero", [probe, "solver", "-pro-test", "-cmd", "aero", "-ref", "b747", "-mach", "0.78", "-alpha", "2.5"]),
+            ("trim", [probe, "solver", "-pro-test", "-cmd", "trim", "-ref", "c172", "-alt", "1500", "-eas", "55"]),
+            ("mission", [probe, "solver", "-pro-test", "-cmd", "mission", "-ref", "hale_uav"]),
+            ("blueprint", [probe, "solver", "-pro-test", "-cmd", "blueprint", "-ref", "c172"]),
+            ("check-clash", [probe, "solver", "-pro-test", "-cmd", "check-clash", "-ref", "c172"]),
+            ("bom", [probe, "solver", "-pro-test", "-cmd", "bom", "-ref", "c172"]),
+            ("materials", [probe, "solver", "-pro-test", "-cmd", "materials"]),
+            ("controller", [probe, "solver", "-pro-test", "-cmd", "controller", "-ref", "c172", "-scenario", "step_pitch"]),
+            ("vv", [probe, "solver", "-pro-test", "-cmd", "vv"]),
         ]
     for name, cmd in checks:
         label = f"SuiteD:{name}"
@@ -446,12 +442,10 @@ def suite_e_aero_external(root: str) -> List[Tuple[str, bool, str]]:
     return [("SuiteE:AeroExternal(AVL+M6+RH)", ok, "pass" if ok else f"exit={cp.returncode}")]
 
 
-def suite_f_analytical_physics(root: str, internal_research: bool = False) -> List[Tuple[str, bool, str]]:
+def suite_f_analytical_physics(probe: str, internal_research: bool = False) -> List[Tuple[str, bool, str]]:
     results: List[Tuple[str, bool, str]] = []
-    go_cmd = find_go_cmd()
-    probe_tags = ["-tags", "internal_research"] if internal_research else []
     try:
-        cp = run_cmd(go_cmd + ["run"] + probe_tags + ["./scripts/vv_probe", "physics-bench"], timeout=180, cwd=root)
+        cp = run_cmd([probe, "physics-bench"], timeout=180)
         if cp.returncode != 0:
             raise RuntimeError(f"physics-bench exit {cp.returncode}: {cp.stderr.strip()}")
         data = parse_json_output(cp.stdout, "physics-bench")
@@ -628,12 +622,25 @@ def main() -> int:
     all_results: List[Tuple[str, bool, str]] = []
 
     with tempfile.TemporaryDirectory(prefix="aperture-vv-") as tmpdir:
-        all_results.extend(suite_a_step_opencascade(root, cli, freecadcmd, tmpdir, full, internal_research))
-        all_results.extend(suite_b_tdp_integrity(cli, tmpdir, full, internal_research))
-        all_results.extend(suite_c_interop(cli, freecadcmd, tmpdir, internal_research))
-        all_results.extend(suite_d_solvers_and_license(cli, internal_research))
+        go_cmd = find_go_cmd()
+        probe_tags = ["-tags", "internal_research"] if internal_research else []
+        probe = os.path.join(tmpdir, "vv_probe")
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        probe_ldflags = os.environ.get(
+            "NULLPUNKT_BUILD_LDFLAGS",
+            f"-X github.com/NullPunktsystems/Gongjang-core/pkg/license.BuildTimestamp={stamp}",
+        )
+        build_cp = run_cmd(go_cmd + ["build"] + probe_tags + ["-ldflags", probe_ldflags, "-o", probe, "./scripts/vv_probe"], timeout=180, cwd=root)
+        if build_cp.returncode != 0:
+            print(f"FAIL: build vv_probe failed: {build_cp.stderr.strip()}", file=sys.stderr)
+            return 1
+
+        all_results.extend(suite_a_step_opencascade(probe, freecadcmd, tmpdir, full, internal_research))
+        all_results.extend(suite_b_tdp_integrity(probe, tmpdir, full, internal_research))
+        all_results.extend(suite_c_interop(probe, freecadcmd, tmpdir, internal_research))
+        all_results.extend(suite_d_solvers_and_license(cli, probe, internal_research))
         all_results.extend(suite_e_aero_external(root))
-        all_results.extend(suite_f_analytical_physics(root, internal_research))
+        all_results.extend(suite_f_analytical_physics(probe, internal_research))
         all_results.extend(suite_g_binary_hygiene_and_protocol(root, tmpdir))
 
     elapsed = time.monotonic() - t0

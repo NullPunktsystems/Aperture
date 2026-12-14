@@ -13,6 +13,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/bom"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/sheets"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/tdp"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
@@ -63,6 +64,9 @@ func ExportModelTDP(ctx context.Context, m *model.AircraftModel, opts ExportOpti
 	}
 	if m == nil {
 		return nil, fmt.Errorf("blueprint/bridge: nil AircraftModel")
+	}
+	if err := evalgate.CheckASMETDPExport(); err != nil {
+		return nil, err
 	}
 	if m.Revision == "" {
 		if err := m.Finalize(); err != nil {

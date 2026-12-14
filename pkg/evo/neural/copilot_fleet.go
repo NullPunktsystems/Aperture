@@ -5,6 +5,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	corefleet "github.com/NullPunktsystems/Gongjang-core/pkg/neural/fleet"
 )
 
@@ -202,6 +204,7 @@ type AirframeCopilotReport struct {
 	TrainedModelsLoaded int                  `json:"trained_models_loaded"`
 	TotalModels         int                  `json:"total_models"`
 	UsingFallback       bool                 `json:"using_fallback"`
+	LicenseLocked       bool                 `json:"license_locked,omitempty"`
 	LatencyMicros       float64              `json:"latency_micros"`
 }
 
@@ -265,7 +268,11 @@ func (f *CopilotFleet) Register(id CopilotModelID, ens *ResNetEnsemble) error {
 }
 
 // Model returns the loaded ResNetEnsemble for id or ErrNotTrained if absent.
+// Returns evalgate.ErrLicenseRequired when FeatureNeural is locked.
 func (f *CopilotFleet) Model(id CopilotModelID) (*ResNetEnsemble, error) {
+	if err := evalgate.CheckFeature(license.FeatureNeural); err != nil {
+		return nil, err
+	}
 	fl := f.getFleet()
 	if fl == nil {
 		return nil, ErrNotTrained
@@ -301,7 +308,8 @@ func (f *CopilotFleet) Evaluate(in AirframeCopilotInput) AirframeCopilotReport {
 	start := time.Now()
 	in = sanitizeCopilotInput(in)
 	rep := AirframeCopilotReport{
-		TotalModels: len(canonicalCopilotSpecs),
+		TotalModels:   len(canonicalCopilotSpecs),
+		LicenseLocked: !evalgate.Allows(license.FeatureNeural),
 	}
 
 	if ens, err := f.Model(CopilotBugDoctor); err == nil {

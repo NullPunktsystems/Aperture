@@ -38,6 +38,12 @@ func main() {
 		runAeroBench(os.Args[2:])
 	case "physics-bench":
 		runPhysicsBench()
+	case "tdp":
+		runProTDP(os.Args[2:])
+	case "export":
+		runProExport(os.Args[2:])
+	case "solver":
+		runProSolver(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown subcommand %q\n", os.Args[1])
 		os.Exit(1)
@@ -94,7 +100,10 @@ func runCADAnalytical(args []string) {
 	ref := fs.String("ref", "c172", "Reference aircraft ID")
 	stepOut := fs.String("step-out", "", "Output STEP AP242 path")
 	internal := fs.Bool("internal", false, "Include internal structural bay solids")
+	proTest := fs.Bool("pro-test", false, "Use ephemeral cryptographic Pro license")
 	_ = fs.Parse(args)
+
+	initVVEvalgate(*proTest)
 
 	ac, err := loadRefAircraft(*ref)
 	if err != nil {

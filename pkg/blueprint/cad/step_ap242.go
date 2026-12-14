@@ -436,6 +436,9 @@ func ExportSTEPAP242(m *model.AircraftModel, opts STEPPMIOptions) ([]byte, error
 	if m == nil {
 		return nil, fmt.Errorf("cad: nil AircraftModel")
 	}
+	if err := evalgate.CheckSTEPOrDXFExport(m); err != nil {
+		return nil, err
+	}
 	raw, err := cadexport.ExportSTEPAP242(aircraftToCADAssemblyWithOptions(m, opts), opts)
 	if err != nil {
 		return nil, err

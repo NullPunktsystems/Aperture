@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/cadexport"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -22,6 +23,9 @@ func xmlEscapeString(s string) string {
 func ExportIGES(m *model.AircraftModel) ([]byte, error) {
 	if m == nil {
 		return nil, fmt.Errorf("cad: nil AircraftModel")
+	}
+	if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
+		return nil, err
 	}
 	return cadexport.ExportIGES(aircraftToCADAssembly(m))
 }
@@ -104,6 +108,9 @@ func ExportWindTunnelSTL(m *model.AircraftModel, opts WindTunnelModelOptions) ([
 	if m == nil {
 		return nil, fmt.Errorf("cad: nil AircraftModel")
 	}
+	if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
+		return nil, err
+	}
 	label := fmt.Sprintf("Aperture Wind-Tunnel STL (scale=%.4f, stingD=%.1fmm)", opts.ScaleFactor, opts.StingDiameterMM)
 	return cadexport.ExportSTL(label, buildWindTunnelMesh(m, opts))
 }
@@ -112,6 +119,9 @@ func ExportWindTunnelSTL(m *model.AircraftModel, opts WindTunnelModelOptions) ([
 func ExportWindTunnel3MF(m *model.AircraftModel, opts WindTunnelModelOptions) ([]byte, error) {
 	if m == nil {
 		return nil, fmt.Errorf("cad: nil AircraftModel")
+	}
+	if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
+		return nil, err
 	}
 	meta := map[string]string{
 		"StingDiameterMM": fmt.Sprintf("%.2f", opts.StingDiameterMM),
@@ -123,6 +133,9 @@ func ExportWindTunnel3MF(m *model.AircraftModel, opts WindTunnelModelOptions) ([
 func ExportOpenVSP3(m *model.AircraftModel) ([]byte, error) {
 	if m == nil {
 		return nil, fmt.Errorf("cad: nil AircraftModel")
+	}
+	if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
+		return nil, err
 	}
 	var b bytes.Buffer
 	b.WriteString(`<?xml version="1.0"?>` + "\n<Vsp_Geometry>\n  <Version>5</Version>\n  <Vehicle>\n")

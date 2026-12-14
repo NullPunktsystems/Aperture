@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/livery"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -191,6 +192,9 @@ func ExportVideoBundle(
 	liv *livery.LiverySpec,
 	opts VideoOptions,
 ) (*VideoBundleInfo, error) {
+	if err := evalgate.CheckFeature(evalgate.FeatureStudioRender); err != nil {
+		return nil, err
+	}
 	if m == nil {
 		return nil, ErrEmptyScene
 	}
@@ -263,6 +267,9 @@ func RenderVideo(
 	liv *livery.LiverySpec,
 	opts VideoOptions,
 ) (*VideoResult, error) {
+	if err := evalgate.CheckFeature(evalgate.FeatureStudioRender); err != nil {
+		return nil, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("cycles video: %w", err)
 	}

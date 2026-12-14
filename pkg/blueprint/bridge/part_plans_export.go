@@ -18,6 +18,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/composite"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/sheets"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/flatpattern"
@@ -134,6 +135,9 @@ func ExportPartPlanSVGs(
 	if m == nil {
 		return nil, errors.New("blueprint/bridge: nil AircraftModel")
 	}
+	if err := evalgate.CheckASMETDPExport(); err != nil {
+		return nil, err
+	}
 	cfg := sheets.SheetConfig{
 		Format:        standards.FormatISOA1,
 		Units:         standards.UnitsMM,
@@ -184,6 +188,9 @@ func ExportPartPlanSVGs(
 func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.HardwareLayout) ([]byte, error) {
 	if m == nil {
 		return nil, errors.New("blueprint/bridge: nil AircraftModel")
+	}
+	if err := evalgate.CheckASMETDPExport(); err != nil {
+		return nil, err
 	}
 	cfg := sheets.SheetConfig{
 		Format:        standards.FormatISOA1,
