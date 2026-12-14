@@ -160,7 +160,8 @@ type ViewportPanel struct {
 	gizmoMode         string // "move" | "scale" | "rotate"
 	gizmoAltSymmetric bool   // Alt held during scale drag for symmetric center-scale
 	gizmoFreeRotate   bool   // Shift held during rotate drag to bypass angle snap
-	gizmoShiftKeyHeld bool   // Live Shift key state tracked during active rotate drag
+	gizmoFineDrag     bool   // Shift held during any gizmo drag for fine precision
+	gizmoShiftKeyHeld bool   // Live Shift key state tracked during active drag
 	gizmoDragOrigin   math3d.Vec3
 	gizmoDragBasis    [3]math3d.Vec3
 	gizmoPlaneStart   math3d.Vec3
@@ -185,6 +186,7 @@ type ViewportPanel struct {
 	gizmoOrigHWs      map[string]hardware.HardwareItem
 	wingNodeDragIdx   int // -1 when idle
 	wingNodeHoverIdx  int // -1 when idle
+	wingNodeFineDrag  bool
 	wingNodeOrigWing  model.WingSpec
 	wingNodeOrigCtrls []model.ControlSurfaceSpec
 	wingNodeWingIdx   int
@@ -428,10 +430,7 @@ func projectGizmoDirDelta(cam camera.State, origin, dir math3d.Vec3, dxPx, dyPx 
 		denom = minDenom
 	}
 	deltaM := projPx / denom
-	if finePrecision {
-		deltaM *= 0.2
-	}
-	return deltaM
+	return applyFineDelta(deltaM, finePrecision)
 }
 
 // HitTestGizmo2D performs a 2D screen-space hit test against the projected X, Y, Z

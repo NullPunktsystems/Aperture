@@ -1,6 +1,7 @@
 package panels
 
 import (
+	"fmt"
 	"image"
 	"math"
 
@@ -150,9 +151,21 @@ func (p *ViewportPanel) beginFuselageNodeDrag(kind string, fIdx, staIdx int, pos
 		}
 		anchor = posBot
 		p.ctrl.SetActiveStation(staIdx)
+	case "loop_move_x", "loop_move_y", "loop_move_z", "loop_scale_y", "loop_scale_z", "loop_rotate":
+		if staIdx < 0 || staIdx >= len(orig.Sections) {
+			return false
+		}
+		anchor = app.FuselageStationCenterWorld(orig, staIdx)
+		p.ctrl.SetActiveStation(staIdx)
 	default:
 		return false
 	}
+	st := p.sculptState()
+	st.dragFine = false
+	st.dragReadout = ""
+	st.dragDeltaX, st.dragDeltaY, st.dragDeltaZ = 0, 0, 0
+	st.dragScaleY, st.dragScaleZ = 1.0, 1.0
+	st.dragRotDeg = 0
 	p.fusNodeDragKind = kind
 	p.fusNodeDragFusIdx = fIdx
 	p.fusNodeDragStaIdx = staIdx
@@ -168,7 +181,7 @@ func (p *ViewportPanel) beginFuselageNodeDrag(kind string, fIdx, staIdx int, pos
 	return true
 }
 
-func (p *ViewportPanel) fuselageRingWidthTarget(pos f32.Point, physW, physH int) (targetW, origH float64, ok bool) {
+func (p *ViewportPanel) fuselageRingWidthTarget(pos f32.Point, physW, physH int, fine bool) (targetW, origH float64, ok bool) {
 	if p.fusNodeDragStaIdx < 0 || p.fusNodeDragStaIdx >= len(p.fusNodeDragOrigFus.Sections) {
 		return 0, 0, false
 	}
@@ -176,31 +189,42 @@ func (p *ViewportPanel) fuselageRingWidthTarget(pos f32.Point, physW, physH int)
 	dyPx := float64(pos.Y - p.fusNodeDragStart.Y)
 	_, axisY, _ := fuselageLocalAxes(p.fusNodeDragOrigFus.RotationDeg)
 	origW, origH := app.FuselageSectionEffectiveDims(p.fusNodeDragOrigFus.Sections[p.fusNodeDragStaIdx])
-	dY := projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisY, dxPx, dyPx, physW, physH, false)
+	dY := applyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisY, dxPx, dyPx, physW, physH, false), fine)
+	dY = applySnapOrFine(dY, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
 	return math.Max(app.MinFuselageStationDimM, origW+2.0*dY), origH, true
 }
 
-func (p *ViewportPanel) fuselageRingVerticalDelta(pos f32.Point, physW, physH int) float64 {
+func (p *ViewportPanel) fuselageRingVerticalDelta(pos f32.Point, physW, physH int, fine bool) float64 {
 	dxPx := float64(pos.X - p.fusNodeDragStart.X)
 	dyPx := float64(pos.Y - p.fusNodeDragStart.Y)
 	_, _, axisZ := fuselageLocalAxes(p.fusNodeDragOrigFus.RotationDeg)
-	return projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisZ, dxPx, dyPx, physW, physH, false)
+	dZ := applyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisZ, dxPx, dyPx, physW, physH, false), fine)
+	return applySnapOrFine(dZ, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
 }
 
-func (p *ViewportPanel) fuselageNodeDragDeltas(pos f32.Point, physW, physH int) (dX, dZ float64) {
+func (p *ViewportPanel) fuselageNodeDragDeltas(pos f32.Point, physW, physH int, fine bool) (dX, dZ float64) {
 	dxPx := float64(pos.X - p.fusNodeDragStart.X)
 	dyPx := float64(pos.Y - p.fusNodeDragStart.Y)
 	axisX, _, axisZ := fuselageLocalAxes(p.fusNodeDragOrigFus.RotationDeg)
-	dX = projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisX, dxPx, dyPx, physW, physH, false)
-	dZ = projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisZ, dxPx, dyPx, physW, physH, false)
+	dX = applyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisX, dxPx, dyPx, physW, physH, false), fine)
+	dZ = applyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisZ, dxPx, dyPx, physW, physH, false), fine)
+	dX = applySnapOrFine(dX, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
+	dZ = applySnapOrFine(dZ, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
 	return dX, dZ
+}
+
+func (p *ViewportPanel) fuselageLoopAxisDelta(pos f32.Point, physW, physH int, axisDir math3d.Vec3, fine bool) float64 {
+	dxPx := float64(pos.X - p.fusNodeDragStart.X)
+	dyPx := float64(pos.Y - p.fusNodeDragStart.Y)
+	raw := applyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisDir, dxPx, dyPx, physW, physH, false), fine)
+	return applySnapOrFine(raw, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
 }
 
 func (p *ViewportPanel) previewFuselageNodeDrag(pos f32.Point, physW, physH int) {
 	p.previewFuselageNodeDragWithMods(pos, physW, physH, 0)
 }
 
-func (p *ViewportPanel) previewFuselageNodeDragWithMods(pos f32.Point, physW, physH int, _ key.Modifiers) {
+func (p *ViewportPanel) previewFuselageNodeDragWithMods(pos f32.Point, physW, physH int, mods key.Modifiers) {
 	if p == nil || p.ctrl == nil || p.fusNodeDragKind == "" {
 		return
 	}
@@ -214,10 +238,18 @@ func (p *ViewportPanel) previewFuselageNodeDragWithMods(pos f32.Point, physW, ph
 	if cur == nil || p.fusNodeDragFusIdx < 0 || p.fusNodeDragFusIdx >= len(cur.Geometry.Fuselages) {
 		return
 	}
+	fine := p.gizmoShiftKeyHeld || isShiftFineDrag(mods)
+	st := p.sculptState()
+	st.dragFine = fine
+	fineSuffix := ""
+	if tag := fineModeTag(fine); tag != "" {
+		fineSuffix = " [" + tag + "]"
+	}
 
 	switch p.fusNodeDragKind {
 	case "station":
-		dX, dZ := p.fuselageNodeDragDeltas(pos, physW, physH)
+		dX, dZ := p.fuselageNodeDragDeltas(pos, physW, physH, fine)
+		st.dragDeltaX, st.dragDeltaY, st.dragDeltaZ = dX, 0, dZ
 		next, ok := app.MoveFuselageStationSpec(p.fusNodeDragOrigFus, p.fusNodeDragStaIdx, dX, dZ)
 		if !ok {
 			p.ctrl.ClearPreview()
@@ -229,7 +261,8 @@ func (p *ViewportPanel) previewFuselageNodeDragWithMods(pos f32.Point, physW, ph
 		}
 	case "cap_front", "cap_rear":
 		isRear := p.fusNodeDragKind == "cap_rear"
-		dX, _ := p.fuselageNodeDragDeltas(pos, physW, physH)
+		dX, _ := p.fuselageNodeDragDeltas(pos, physW, physH, fine)
+		st.dragDeltaX = dX
 		lenDelta := dX
 		if !isRear {
 			lenDelta = -dX
@@ -247,7 +280,7 @@ func (p *ViewportPanel) previewFuselageNodeDragWithMods(pos f32.Point, physW, ph
 			p.ctrl.SetPreviewModel(clone)
 		}
 	case "ring_y":
-		targetW, origH, okDims := p.fuselageRingWidthTarget(pos, physW, physH)
+		targetW, origH, okDims := p.fuselageRingWidthTarget(pos, physW, physH, fine)
 		if !okDims {
 			p.ctrl.ClearPreview()
 			return
@@ -263,7 +296,8 @@ func (p *ViewportPanel) previewFuselageNodeDragWithMods(pos f32.Point, physW, ph
 			p.ctrl.SetPreviewModel(clone)
 		}
 	case "ring_z_top":
-		dZ := p.fuselageRingVerticalDelta(pos, physW, physH)
+		dZ := p.fuselageRingVerticalDelta(pos, physW, physH, fine)
+		st.dragDeltaZ = dZ
 		next, ok := app.ResizeFuselageStationTopSpec(p.fusNodeDragOrigFus, p.fusNodeDragStaIdx, dZ)
 		if !ok {
 			p.ctrl.ClearPreview()
@@ -275,13 +309,84 @@ func (p *ViewportPanel) previewFuselageNodeDragWithMods(pos f32.Point, physW, ph
 			p.ctrl.SetPreviewModel(clone)
 		}
 	case "ring_z_bot":
-		dZ := p.fuselageRingVerticalDelta(pos, physW, physH)
+		dZ := p.fuselageRingVerticalDelta(pos, physW, physH, fine)
+		st.dragDeltaZ = dZ
 		next, ok := app.ResizeFuselageStationBottomSpec(p.fusNodeDragOrigFus, p.fusNodeDragStaIdx, dZ)
 		if !ok {
 			p.ctrl.ClearPreview()
 			return
 		}
 		p.fusNodeDragDimVal = next.Sections[p.fusNodeDragStaIdx].Height
+		if clone, err := cur.Clone(); err == nil {
+			clone.Geometry.Fuselages[p.fusNodeDragFusIdx] = next
+			p.ctrl.SetPreviewModel(clone)
+		}
+	case "loop_move_x", "loop_move_y", "loop_move_z":
+		axisX, axisY, axisZ := fuselageLocalAxes(p.fusNodeDragOrigFus.RotationDeg)
+		var dX, dY, dZ float64
+		switch p.fusNodeDragKind {
+		case "loop_move_x":
+			dX = p.fuselageLoopAxisDelta(pos, physW, physH, axisX, fine)
+		case "loop_move_y":
+			dY = p.fuselageLoopAxisDelta(pos, physW, physH, axisY, fine)
+		case "loop_move_z":
+			dZ = p.fuselageLoopAxisDelta(pos, physW, physH, axisZ, fine)
+		}
+		st.dragDeltaX, st.dragDeltaY, st.dragDeltaZ = dX, dY, dZ
+		next, ok := app.MoveFuselageStationXYZSpec(p.fusNodeDragOrigFus, p.fusNodeDragStaIdx, dX, dY, dZ)
+		if !ok {
+			p.ctrl.ClearPreview()
+			return
+		}
+		sec := next.Sections[p.fusNodeDragStaIdx]
+		st.dragReadout = fmt.Sprintf("STA %d X=%.3fm Y=%+.3fm Z=%+.3fm%s", p.fusNodeDragStaIdx, sec.StationX, sec.OffsetY, sec.CenterZ, fineSuffix)
+		if clone, err := cur.Clone(); err == nil {
+			clone.Geometry.Fuselages[p.fusNodeDragFusIdx] = next
+			p.ctrl.SetPreviewModel(clone)
+		}
+	case "loop_scale_y", "loop_scale_z":
+		_, axisY, axisZ := fuselageLocalAxes(p.fusNodeDragOrigFus.RotationDeg)
+		origW, origH := app.FuselageSectionEffectiveDims(p.fusNodeDragOrigFus.Sections[p.fusNodeDragStaIdx])
+		sY, sZ := 1.0, 1.0
+		if p.fusNodeDragKind == "loop_scale_y" {
+			dY := p.fuselageLoopAxisDelta(pos, physW, physH, axisY, fine)
+			if origW > 1e-4 {
+				sY = math.Max(0.05, (origW+2.0*dY)/origW)
+			}
+		} else {
+			dZ := p.fuselageLoopAxisDelta(pos, physW, physH, axisZ, fine)
+			if origH > 1e-4 {
+				sZ = math.Max(0.05, (origH+2.0*dZ)/origH)
+			}
+		}
+		st.dragScaleY, st.dragScaleZ = sY, sZ
+		next, ok := app.ScaleFuselageStationSpec(p.fusNodeDragOrigFus, p.fusNodeDragStaIdx, sY, sZ)
+		if !ok {
+			p.ctrl.ClearPreview()
+			return
+		}
+		sec := next.Sections[p.fusNodeDragStaIdx]
+		st.dragReadout = fmt.Sprintf("SCALE STA %d W=%.3fm H=%.3fm%s", p.fusNodeDragStaIdx, sec.Width, sec.Height, fineSuffix)
+		if clone, err := cur.Clone(); err == nil {
+			clone.Geometry.Fuselages[p.fusNodeDragFusIdx] = next
+			p.ctrl.SetPreviewModel(clone)
+		}
+	case "loop_rotate":
+		dxPx := float64(pos.X - p.fusNodeDragStart.X)
+		dDeg := applyFineDelta(dxPx*0.45, fine)
+		if !fine && p.ctrl.SnapMode {
+			dDeg = math.Round(dDeg/fuselageLoopRotSnapDeg) * fuselageLoopRotSnapDeg
+		} else if fine {
+			dDeg = math.Round(dDeg*10.0) / 10.0
+		}
+		st.dragRotDeg = dDeg
+		next, ok := app.RotateFuselageStationSpec(p.fusNodeDragOrigFus, p.fusNodeDragStaIdx, dDeg)
+		if !ok {
+			p.ctrl.ClearPreview()
+			return
+		}
+		sec := next.Sections[p.fusNodeDragStaIdx]
+		st.dragReadout = fmt.Sprintf("ROT STA %d %.1f deg%s", p.fusNodeDragStaIdx, sec.RotateDeg, fineSuffix)
 		if clone, err := cur.Clone(); err == nil {
 			clone.Geometry.Fuselages[p.fusNodeDragFusIdx] = next
 			p.ctrl.SetPreviewModel(clone)
@@ -300,22 +405,53 @@ func (p *ViewportPanel) finishFuselageNodeDrag(pos f32.Point, physW, physH int, 
 	origCapType := p.fusNodeDragOrigCapType
 	origCapLen := p.fusNodeDragOrigCapLen
 	origFus := p.fusNodeDragOrigFus
+	st := p.sculptState()
+	fine := st.dragFine
 	if !moved && math.Hypot(float64(pos.X-p.fusNodeDragStart.X), float64(pos.Y-p.fusNodeDragStart.Y)) >= 4.0 {
 		moved = true
 	}
 
-	var dX, dZ float64
+	var dX, dY, dZ float64
 	var targetW, origH float64
 	var hasRingW bool
 	var ringDZ float64
+	scaleY, scaleZ := st.dragScaleY, st.dragScaleZ
+	rotDeg := st.dragRotDeg
 	if commit && moved {
 		switch kind {
 		case "ring_y":
-			targetW, origH, hasRingW = p.fuselageRingWidthTarget(pos, physW, physH)
+			targetW, origH, hasRingW = p.fuselageRingWidthTarget(pos, physW, physH, fine)
 		case "ring_z_top", "ring_z_bot":
-			ringDZ = p.fuselageRingVerticalDelta(pos, physW, physH)
+			ringDZ = p.fuselageRingVerticalDelta(pos, physW, physH, fine)
+		case "loop_move_x", "loop_move_y", "loop_move_z":
+			axisX, axisY, axisZ := fuselageLocalAxes(origFus.RotationDeg)
+			switch kind {
+			case "loop_move_x":
+				dX = p.fuselageLoopAxisDelta(pos, physW, physH, axisX, fine)
+			case "loop_move_y":
+				dY = p.fuselageLoopAxisDelta(pos, physW, physH, axisY, fine)
+			case "loop_move_z":
+				dZ = p.fuselageLoopAxisDelta(pos, physW, physH, axisZ, fine)
+			}
+		case "loop_scale_y", "loop_scale_z":
+			_, axisY, axisZ := fuselageLocalAxes(origFus.RotationDeg)
+			ow, oh := app.FuselageSectionEffectiveDims(origFus.Sections[staIdx])
+			scaleY, scaleZ = 1.0, 1.0
+			if kind == "loop_scale_y" && ow > 1e-4 {
+				scaleY = math.Max(0.05, (ow+2.0*p.fuselageLoopAxisDelta(pos, physW, physH, axisY, fine))/ow)
+			} else if kind == "loop_scale_z" && oh > 1e-4 {
+				scaleZ = math.Max(0.05, (oh+2.0*p.fuselageLoopAxisDelta(pos, physW, physH, axisZ, fine))/oh)
+			}
+		case "loop_rotate":
+			dxPx := float64(pos.X - p.fusNodeDragStart.X)
+			rotDeg = applyFineDelta(dxPx*0.45, fine)
+			if !fine && p.ctrl.SnapMode {
+				rotDeg = math.Round(rotDeg/fuselageLoopRotSnapDeg) * fuselageLoopRotSnapDeg
+			} else if fine {
+				rotDeg = math.Round(rotDeg*10.0) / 10.0
+			}
 		default:
-			dX, dZ = p.fuselageNodeDragDeltas(pos, physW, physH)
+			dX, dZ = p.fuselageNodeDragDeltas(pos, physW, physH, fine)
 		}
 	}
 
@@ -329,6 +465,8 @@ func (p *ViewportPanel) finishFuselageNodeDrag(pos f32.Point, physW, physH int, 
 	p.fusNodeDragCapType = ""
 	p.fusNodeDragPullLen = 0
 	p.fusNodeDragDimVal = 0
+	st.dragFine = false
+	st.dragReadout = ""
 
 	if !commit {
 		return
@@ -367,6 +505,18 @@ func (p *ViewportPanel) finishFuselageNodeDrag(pos f32.Point, physW, physH int, 
 	case "ring_z_bot":
 		if moved {
 			p.ctrl.ResizeFuselageStationBottom(fIdx, staIdx, ringDZ)
+		}
+	case "loop_move_x", "loop_move_y", "loop_move_z":
+		if moved {
+			p.ctrl.MoveFuselageStationXYZ(fIdx, staIdx, dX, dY, dZ)
+		}
+	case "loop_scale_y", "loop_scale_z":
+		if moved {
+			p.ctrl.ScaleFuselageStation(fIdx, staIdx, scaleY, scaleZ)
+		}
+	case "loop_rotate":
+		if moved {
+			p.ctrl.RotateFuselageStation(fIdx, staIdx, rotDeg)
 		}
 	}
 }
@@ -409,6 +559,15 @@ func (p *ViewportPanel) layoutFuselageShapeActiveRow(
 		capSelIdx = 0
 	}
 
+	st := p.sculptState()
+	gizmoModeIdx := 0
+	switch p.LoopGizmoMode() {
+	case "scale":
+		gizmoModeIdx = 1
+	case "rotate":
+		gizmoModeIdx = 2
+	}
+
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			w := max(2, gtx.Dp(unit.Dp(2)))
@@ -424,6 +583,38 @@ func (p *ViewportPanel) layoutFuselageShapeActiveRow(
 				lbl.Color = th.Pal.TextPrimary
 				lbl.MaxLines = 1
 				return lbl.Layout(gtx)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.SegmentedControl(
+					gtx,
+					th,
+					[]string{"Move", "Scale", "Rot"},
+					gizmoModeIdx,
+					st.gizmoModeClicks[:],
+					components.SegmentedOpts{HeightDp: unit.Dp(22)},
+					func(idx int) {
+						modes := []string{"move", "scale", "rotate"}
+						if idx >= 0 && idx < len(modes) {
+							p.SetLoopGizmoMode(modes[idx])
+						}
+					},
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.Button(gtx, th, &st.btnSplit, "Split", components.ButtonSecondary, components.ButtonCompact, false, func() {
+					p.ctrl.SplitFuselageAtStation(fIdx, activeIdx)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.Button(gtx, th, &st.btnExtrude, "Extrude (E)", components.ButtonSecondary, components.ButtonCompact, false, func() {
+					p.ctrl.ExtrudeFuselageStation(fIdx, activeIdx)
+				})
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -455,7 +646,7 @@ func (p *ViewportPanel) layoutFuselageShapeActiveRow(
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, "Drag X/Z · W/T/B")
+				lbl := material.Body2(th.Mat, "E Extrude · S Scale · R Rot · M Merge")
 				lbl.TextSize = unit.Sp(12)
 				lbl.Color = th.Pal.TextSecondary
 				lbl.MaxLines = 1

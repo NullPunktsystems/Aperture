@@ -15,6 +15,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
 	"hash/fnv"
 	"math"
+	"sync"
 	"time"
 )
 
@@ -260,9 +261,26 @@ func (c *Controller) GetActiveGizmoAxis() int {
 	return axis
 }
 
+// InvalidateHardwareCache clears the cached 3D hardware mesh slice so the next
+// RebuildScene call reconstructs all hardware meshes from scratch.
+func (c *Controller) InvalidateHardwareCache() {
+	c.mu.Lock()
+	c.cachedHWValid = false
+	c.cachedHWParts = nil
+	c.cachedHWKey = 0
+	c.mu.Unlock()
+}
+
 // RebuildScene constructs a fresh immutable 3D Scene from the active AircraftModel
 // via live pkg/geom meshing, live L2 VLM Cp overlay, and any pending AI ghost proposal.
 func (c *Controller) RebuildScene() {
+	c.RebuildSceneWithWorkers(0)
+}
+
+// RebuildSceneWithWorkers constructs a fresh immutable 3D Scene using up to
+// workers goroutines (workers <= 0 defaults to runtime.GOMAXPROCS(0); workers == 1
+// runs strictly sequentially). Output is bit-for-bit identical for all worker counts.
+func (c *Controller) RebuildSceneWithWorkers(workers int) {
 	c.mu.RLock()
 	isPreview := c.previewModel != nil
 	cur := c.previewModel
@@ -273,10 +291,10 @@ func (c *Controller) RebuildScene() {
 	cachedHWParts := c.cachedHWParts
 	cachedHWKey := c.cachedHWKey
 	cachedHWValid := c.cachedHWValid
-	var ghost *scene.MeshBuffer
+	var ghostCandidate *model.AircraftModel
 	for i := len(c.Proposals) - 1; i >= 0; i-- {
 		if c.Proposals[i].Status == ProposalPending && c.Proposals[i].Candidate != nil {
-			ghost = BuildLiveGeomMesh(c.Proposals[i].Candidate)
+			ghostCandidate = c.Proposals[i].Candidate
 			break
 		}
 	}
@@ -339,31 +357,103 @@ func (c *Controller) RebuildScene() {
 
 	skipComps, skipHW := c.HiddenCompAndHardwareSets(cur, hwLayout)
 
-	var meshBuf *scene.MeshBuffer
+	defl := scene.ControlDeflections{
+		SelectedControlID: selectedControlID,
+	}
 	if liveFlyActive || math.Abs(flapDeg) > 0.05 || math.Abs(aileronDeg) > 0.05 || math.Abs(elevatorDeg) > 0.05 || math.Abs(rudderDeg) > 0.05 {
-		meshBuf = scene.BuildAircraftPreviewMeshWithSkip(cur, scene.ControlDeflections{
-			FlapDeg:           flapDeg,
-			SlatDeg:           slatDeg,
-			AileronDeg:        aileronDeg,
-			ElevatorDeg:       elevatorDeg,
-			RudderDeg:         rudderDeg,
-			SpeedbrakeDeg:     speedbrakeDeg,
-			SelectedControlID: selectedControlID,
-		}, skipComps)
-	} else {
-		meshBuf = scene.BuildAircraftPreviewMeshWithSkip(cur, scene.ControlDeflections{
-			SelectedControlID: selectedControlID,
-		}, skipComps)
+		defl.FlapDeg = flapDeg
+		defl.SlatDeg = slatDeg
+		defl.AileronDeg = aileronDeg
+		defl.ElevatorDeg = elevatorDeg
+		defl.RudderDeg = rudderDeg
+		defl.SpeedbrakeDeg = speedbrakeDeg
 	}
 
-	var overlay *scene.AeroOverlay
-	if !(isPreview && (shading == swrast.ShadingMatte || shading == swrast.ShadingPathTrace)) {
-		if showRCS {
-			overlay = c.buildSceneRCSOverlay(meshBuf)
+	// Reuse cached 3D hardware cutaway meshes when layout, clashes, visibility, and custom overrides are unchanged.
+	hwKey := hardwareCacheKey(hwLayout, clashSet, skipHW)
+	needHWBuild := !(cachedHWValid && hwKey == cachedHWKey)
+
+	var (
+		meshBuf      *scene.MeshBuffer
+		ghost        *scene.MeshBuffer
+		overlay      *scene.AeroOverlay
+		movingMeshes []scene.MovingPartMesh
+		hwMeshes     []scene.MovingPartMesh
+		harnessParts []scene.MovingPartMesh
+	)
+
+	buildPrimaryAndOverlay := func() {
+		meshBuf = scene.BuildAircraftPreviewMeshWithWorkers(cur, defl, skipComps, workers)
+		if !(isPreview && (shading == swrast.ShadingMatte || shading == swrast.ShadingPathTrace)) {
+			if showRCS {
+				overlay = c.buildSceneRCSOverlay(meshBuf)
+			}
+			if overlay == nil {
+				overlay = buildLiveAeroOverlay(meshBuf, cur, aeroSt)
+			}
 		}
-		if overlay == nil {
-			overlay = buildLiveAeroOverlay(meshBuf, cur, aeroSt)
+	}
+
+	if workers == 1 {
+		buildPrimaryAndOverlay()
+		if ghostCandidate != nil {
+			ghost = scene.BuildAircraftPreviewMeshWithWorkers(ghostCandidate, scene.ControlDeflections{}, nil, 1)
 		}
+		movingMeshes = c.buildMovingPartSceneMeshes(cur)
+		if needHWBuild {
+			hwMeshes = buildHardwareSceneMeshesWithSkipWorkers(hwLayout, clashSet, skipHW, 1)
+		} else {
+			hwMeshes = cachedHWParts
+		}
+		if syncedHarness != nil {
+			harnessParts = scene.BuildAvionicsHarnessParts(syncedBoardPos, syncedHarness)
+		}
+	} else {
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			movingMeshes = c.buildMovingPartSceneMeshes(cur)
+		}()
+		if needHWBuild {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				hwMeshes = buildHardwareSceneMeshesWithSkipWorkers(hwLayout, clashSet, skipHW, workers)
+			}()
+		} else {
+			hwMeshes = cachedHWParts
+		}
+		if ghostCandidate != nil {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				ghost = scene.BuildAircraftPreviewMeshWithWorkers(ghostCandidate, scene.ControlDeflections{}, nil, workers)
+			}()
+		}
+		if syncedHarness != nil {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				harnessParts = scene.BuildAvionicsHarnessParts(syncedBoardPos, syncedHarness)
+			}()
+		}
+		buildPrimaryAndOverlay()
+		wg.Wait()
+	}
+
+	if needHWBuild {
+		c.mu.Lock()
+		c.cachedHWParts = hwMeshes
+		c.cachedHWKey = hwKey
+		c.cachedHWValid = true
+		c.mu.Unlock()
+	}
+	if len(harnessParts) > 0 {
+		combined := make([]scene.MovingPartMesh, 0, len(hwMeshes)+len(harnessParts))
+		combined = append(combined, hwMeshes...)
+		combined = append(combined, harnessParts...)
+		hwMeshes = combined
 	}
 
 	var cones []scene.MachCone
@@ -380,32 +470,6 @@ func (c *Controller) RebuildScene() {
 			HalfAngle: float32(math.Asin(1.0 / mCone)),
 			Length:    length,
 		}}
-	}
-
-	// Sync moving-parts kinematics rig and build articulated 3D meshes
-	movingMeshes := c.buildMovingPartSceneMeshes(cur)
-
-	// Reuse cached 3D hardware cutaway meshes when layout, clashes, visibility, and custom overrides are unchanged.
-	hwKey := hardwareCacheKey(hwLayout, clashSet, skipHW)
-	var hwMeshes []scene.MovingPartMesh
-	if cachedHWValid && hwKey == cachedHWKey {
-		hwMeshes = cachedHWParts
-	} else {
-		hwMeshes = buildHardwareSceneMeshesWithSkip(hwLayout, clashSet, skipHW)
-		c.mu.Lock()
-		c.cachedHWParts = hwMeshes
-		c.cachedHWKey = hwKey
-		c.cachedHWValid = true
-		c.mu.Unlock()
-	}
-	if syncedHarness != nil {
-		harnessParts := scene.BuildAvionicsHarnessParts(syncedBoardPos, syncedHarness)
-		if len(harnessParts) > 0 {
-			combined := make([]scene.MovingPartMesh, 0, len(hwMeshes)+len(harnessParts))
-			combined = append(combined, hwMeshes...)
-			combined = append(combined, harnessParts...)
-			hwMeshes = combined
-		}
 	}
 
 	// Build 3D XYZ Gizmo + Station Cross-Section Loops + Wing Control-Point Handles

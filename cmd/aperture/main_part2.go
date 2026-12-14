@@ -63,6 +63,7 @@ type ideShell struct {
 	shortcutsModal     components.ShortcutsModal
 	licenseModal       *panels.LicenseModal
 	licenseBadgeClk    widget.Clickable
+	freeEvalPillClk    widget.Clickable
 
 	boardImportOpen        bool
 	boardImportPathEd      widget.Editor
@@ -90,6 +91,39 @@ type ideShell struct {
 	rightDockSplitter components.DragSplitter
 
 	smoothedFPS float64
+	fps         fpsTracker
+}
+
+const fpsIdleTimeout = 500 * time.Millisecond
+
+type fpsTracker struct {
+	lastFrameAt time.Time
+	smoothedFPS float64
+}
+
+// OnFrame updates the EMA-smoothed FPS while frames actively render and schedules
+// a single op.InvalidateCmd deadline (>500ms) so the readout transitions cleanly to
+// Idle after inactivity without burning GPU in a continuous redraw loop.
+func (f *fpsTracker) OnFrame(now time.Time) (fps float64, idleAt time.Time, scheduleIdle bool) {
+	if !f.lastFrameAt.IsZero() {
+		dt := now.Sub(f.lastFrameAt)
+		if dt > 100*time.Microsecond && dt <= fpsIdleTimeout {
+			instFPS := 1.0 / dt.Seconds()
+			if f.smoothedFPS <= 0 {
+				f.smoothedFPS = instFPS
+			} else {
+				f.smoothedFPS = f.smoothedFPS*0.85 + instFPS*0.15
+			}
+			f.lastFrameAt = now
+			return f.smoothedFPS, now.Add(fpsIdleTimeout + 20*time.Millisecond), true
+		}
+		f.smoothedFPS = 0
+		f.lastFrameAt = now
+		return 0, time.Time{}, false
+	}
+	f.lastFrameAt = now
+	f.smoothedFPS = 0
+	return 0, time.Time{}, false
 }
 
 func run(w *gioapp.Window, opts launchOpts) error {
@@ -454,7 +488,6 @@ func run(w *gioapp.Window, opts launchOpts) error {
 
 	var ops op.Ops
 	var frameID uint64
-	var lastFrameAt time.Time
 
 	for {
 		switch e := w.Event().(type) {
@@ -462,21 +495,12 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			return e.Err
 		case gioapp.FrameEvent:
 			start := time.Now()
-			if !lastFrameAt.IsZero() {
-				dt := start.Sub(lastFrameAt).Seconds()
-				if dt > 1e-4 && dt < 0.6 {
-					instFPS := 1.0 / dt
-					if s.smoothedFPS <= 0 {
-						s.smoothedFPS = instFPS
-					} else {
-						s.smoothedFPS = s.smoothedFPS*0.85 + instFPS*0.15
-					}
-				} else {
-					s.smoothedFPS = 0
-				}
-			}
-			lastFrameAt = start
 			gtx := gioapp.NewContext(&ops, e)
+			fps, idleAt, scheduleIdle := s.fps.OnFrame(start)
+			s.smoothedFPS = fps
+			if scheduleIdle {
+				gtx.Execute(op.InvalidateCmd{At: idleAt})
+			}
 			dirty := ctrl.ConsumeDirty()
 
 			// Apply any IPC-requested theme or unit changes on the UI goroutine

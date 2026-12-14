@@ -732,7 +732,7 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 			frameLbl = "LOCAL"
 		}
 		snapLbl := p.gizmoSnapLabel()
-		freeRotActive := p.gizmoAxis >= 0 && p.gizmoMode == "rotate" && p.gizmoFreeRotate
+		fineActive := p.gizmoAxis >= 0 && p.isGizmoFineActive()
 		nodesLbl := "NODES"
 		if p.ctrl.Viewport.AttachSnapNodes {
 			nodesLbl = "NODES ON"
@@ -758,7 +758,7 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.gizmoPrecisionBtn(gtx, th, pal, &p.ov.angleSnapClick, snapLbl, freeRotActive, func() {
+					return p.gizmoPrecisionBtn(gtx, th, pal, &p.ov.angleSnapClick, snapLbl, fineActive, func() {
 						p.ctrl.CycleAngleSnapDeg()
 					})
 				}),
