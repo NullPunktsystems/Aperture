@@ -22,30 +22,38 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Pin Linux builds to ubuntu-22.04 (glibc 2.35) so binaries run out-of-the-box
+          # on Ubuntu 22.04/24.04 LTS, Debian 12+, Fedora, and Arch without patchelf.
+          # Fall back to ubuntu-24.04 (max_glibc: "2.39") only if GitHub retires ubuntu-22.04.
           - target: linux/amd64
-            os: ubuntu-latest
+            os: ubuntu-22.04
             artifact: aperture-linux-amd64
             cc: ""
+            max_glibc: "2.35"
           - target: windows/amd64
             os: windows-latest
             artifact: aperture-windows-amd64
             cc: ""
+            max_glibc: ""
           - target: darwin/arm64
             os: macos-latest
             artifact: aperture-darwin-arm64
             cc: ""
+            max_glibc: ""
           # darwin/amd64 cross-compiles natively on macos-latest via Xcode clang -arch x86_64
           # with CGO_ENABLED=1 so Gio Objective-C/Metal compiles with full Apple SDK support.
           - target: darwin/amd64
             os: macos-latest
             artifact: aperture-darwin-amd64
             cc: "clang -arch x86_64"
+            max_glibc: ""
 
     steps:
       - name: Checkout Aperture
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Go 1.26
         uses: actions/setup-go@v5
@@ -105,6 +113,39 @@ jobs:
         run: |
           chmod +x scripts/build-release.sh
           ./scripts/build-release.sh --target "${{ matrix.target }}" --version "$VERSION" --out-dir dist
+
+      - name: Verify Linux GUI binary GLIBC symbol version ceiling
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          MAX_GLIBC: ${{ matrix.max_glibc }}
+        run: |
+          set -euo pipefail
+          ARCHIVE="$(ls -1 dist/aperture-*-linux-amd64.tar.gz)"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          tar -xzf "$ARCHIVE" -C "$TMP_DIR"
+          python3 - "$TMP_DIR/aperture" "$MAX_GLIBC" <<'PY'
+          import re, subprocess, sys
+          bin_path, max_str = sys.argv[1], sys.argv[2]
+          max_ver = tuple(int(x) for x in max_str.split("."))
+          out = subprocess.check_output(["readelf", "-V", bin_path], text=True)
+          vers = sorted({
+              tuple(int(p) for p in m.split("."))
+              for m in re.findall(r"GLIBC_([0-9]+\.[0-9]+(?:\.[0-9]+)?)", out)
+          })
+          if not vers:
+              print(f"GLIBC check PASS: {bin_path} has no versioned GLIBC symbols (static)")
+              sys.exit(0)
+          highest = vers[-1]
+          highest_str = ".".join(map(str, highest))
+          print(f"Linux GUI binary GLIBC versions (top 5): {['GLIBC_' + '.'.join(map(str, v)) for v in vers[-5:]]}")
+          print(f"Max required symbol version: GLIBC_{highest_str} (ceiling: GLIBC_{max_str})")
+          if highest > max_ver:
+              print(f"ERROR: GLIBC_{highest_str} exceeds ceiling GLIBC_{max_str}", file=sys.stderr)
+              sys.exit(1)
+          print(f"GLIBC check PASS: GLIBC_{highest_str} <= GLIBC_{max_str}")
+          PY
 
       - name: Upload target release artifacts
         uses: actions/upload-artifact@v4
