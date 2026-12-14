@@ -95,6 +95,24 @@ type ideShell struct {
 
 const fpsIdleTimeout = 500 * time.Millisecond
 
+func configureStartupLicenseGate(ctrl *uiapp.Controller, modal *panels.LicenseModal, now time.Time) {
+	if ctrl == nil || modal == nil {
+		return
+	}
+	st := ctrl.LicenseStatus()
+	if isFreeEvalLicenseStatus(st) {
+		modal.SetBlocking(true)
+		modal.Open()
+		return
+	}
+	modal.SetBlocking(false)
+	if st.InPaymentGrace(now) {
+		modal.OpenGrace()
+		return
+	}
+	modal.Close()
+}
+
 type fpsTracker struct {
 	lastFrameAt time.Time
 	smoothedFPS float64
@@ -485,15 +503,15 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	s.cmdPalette = panels.NewCommandPalette(ctrl, s.dispatchCommand)
 	s.registerCommands()
 
-	if st := ctrl.LicenseStatus(); isFreeEvalLicenseStatus(st) {
-		s.licenseModal.SetBlocking(false)
-		s.licenseModal.Open()
-	}
+	configureStartupLicenseGate(ctrl, s.licenseModal, time.Now().UTC())
 	if ctrl.HasDesktopSession() {
 		go func() {
 			rctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			if _, err := ctrl.RefreshAccountLicense(rctx); err == nil {
+			if res, err := ctrl.RefreshAccountLicense(rctx); err == nil {
+				if res != nil && res.Status.InPaymentGrace(time.Now().UTC()) {
+					s.licenseModal.OpenGrace()
+				}
 				w.Invalidate()
 			}
 		}()

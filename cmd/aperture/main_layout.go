@@ -20,6 +20,7 @@ import (
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -348,7 +349,7 @@ func (s *ideShell) layoutMenuBar(gtx layout.Context, topMenus []schema.MenuDef, 
 }
 
 func isFreeEvalLicenseStatus(st license.Status) bool {
-	return !st.Valid || st.Code != license.CodeOK
+	return !st.AllowsApp(evalgate.AppID, evalgate.InStandardBundle)
 }
 
 func formatStatusBarPerfLabel(frameMs, smoothedFPS float64) string {

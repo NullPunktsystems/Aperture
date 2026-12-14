@@ -35,12 +35,23 @@ const (
 	FeatureOptimize     license.Feature = "optimize"      // Evolution Optimizer, Mission Inverse Designer, MAP-Elites, sweeps
 )
 
+// AppID and InStandardBundle identify Aperture within Gongjang-core's generic
+// multi-app license scoping without leaking domain names into Gongjang-core.
+const (
+	AppID            = "aperture"
+	InStandardBundle = true
+)
+
 // FreeEvalReferenceModelID is the single canonical built-in civil reference model
 // permitted to export watertight STEP AP242 and 1:1 DXF in Free Evaluation Mode.
 const FreeEvalReferenceModelID = "ref1_ga_c172_navion"
 
 var (
-	defaultGate = license.NewProcessGate()
+	defaultGate = func() *license.ProcessGate {
+		g := license.NewProcessGate()
+		g.SetAppIdentity(AppID, InStandardBundle)
+		return g
+	}()
 
 	freeEvalRefOnce   sync.Once
 	freeEvalRefDigest string
@@ -121,7 +132,7 @@ func Allows(f license.Feature) bool {
 	switch f {
 	case FeatureCADExport, FeatureStudioRender, FeatureAeroReport, FeatureBatchCLI, FeatureOptimize:
 		st := defaultGate.Active()
-		return st.Valid && st.Unlocked && st.Code == license.CodeOK && st.Payload != nil
+		return st.AllowsApp(AppID, InStandardBundle)
 	default:
 		return defaultGate.Allows(f)
 	}

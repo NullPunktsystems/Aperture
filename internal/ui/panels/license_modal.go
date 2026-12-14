@@ -8,6 +8,7 @@ import (
 	"gioui.org/layout"
 
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license/authclient"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/licenseui"
@@ -15,23 +16,29 @@ import (
 )
 
 // LicenseModal thinly adapts Gongjang-core's shared pkg/ui/licenseui
-// (StatusPill, ActivationModal, and AccountPopover) to Aperture's Controller.
+// (StatusPill, ActivationModal, PaymentGraceModal, and AccountPopover) to
+// Aperture's Controller.
 type LicenseModal struct {
 	ctrl    *uiapp.Controller
 	pill    *licenseui.StatusPill
 	modal   *licenseui.ActivationModal
+	grace   *licenseui.PaymentGraceModal
 	popover *licenseui.AccountPopover
 }
 
 // NewLicenseModal constructs a retained LicenseModal backed by Gongjang-core's
 // shared licenseui controls.
 func NewLicenseModal() *LicenseModal {
+	pill := licenseui.NewStatusPill()
+	pill.SetAppIdentity(evalgate.AppID, evalgate.InStandardBundle)
 	m := &LicenseModal{
-		pill: licenseui.NewStatusPill(),
+		pill: pill,
 	}
 	var nilCtrl *uiapp.Controller
 	cfg := licenseui.Config{
 		AppName:          "Aperture",
+		AppID:            evalgate.AppID,
+		InStandardBundle: evalgate.InStandardBundle,
 		PortalAccountURL: nilCtrl.PortalAccountURL(),
 		PortalSeatsURL:   nilCtrl.PortalSeatsURL(),
 		Status: func() license.Status {
@@ -81,22 +88,30 @@ func NewLicenseModal() *LicenseModal {
 		},
 	}
 	m.modal = licenseui.NewActivationModal(cfg)
+	m.grace = licenseui.NewPaymentGraceModal(cfg)
 	m.popover = licenseui.NewAccountPopover(cfg)
 	return m
 }
 
 func isLicenseActive(st license.Status) bool {
-	return st.Valid && st.Code == license.CodeOK && st.Payload != nil
+	return st.AllowsApp(evalgate.AppID, evalgate.InStandardBundle)
 }
 
-// IsOpen reports whether either the ActivationModal or AccountPopover is visible.
+// IsOpen reports whether ActivationModal, PaymentGraceModal, or AccountPopover is visible.
 func (m *LicenseModal) IsOpen() bool {
-	return m != nil && ((m.modal != nil && m.modal.IsOpen()) || (m.popover != nil && m.popover.IsOpen()))
+	return m != nil && ((m.modal != nil && m.modal.IsOpen()) ||
+		(m.grace != nil && m.grace.IsOpen()) ||
+		(m.popover != nil && m.popover.IsOpen()))
 }
 
 // IsModalOpen reports whether the ActivationModal is currently visible.
 func (m *LicenseModal) IsModalOpen() bool {
 	return m != nil && m.modal != nil && m.modal.IsOpen()
+}
+
+// IsGraceOpen reports whether the dismissible PaymentGraceModal is currently visible.
+func (m *LicenseModal) IsGraceOpen() bool {
+	return m != nil && m.grace != nil && m.grace.IsOpen()
 }
 
 // IsPopoverOpen reports whether the AccountPopover is currently visible.
@@ -112,7 +127,7 @@ func (m *LicenseModal) SetBlocking(blocking bool) {
 	}
 }
 
-// Open displays the ActivationModal and closes the AccountPopover if open.
+// Open displays the ActivationModal and closes AccountPopover/PaymentGraceModal if open.
 func (m *LicenseModal) Open() {
 	if m == nil {
 		return
@@ -120,18 +135,40 @@ func (m *LicenseModal) Open() {
 	if m.popover != nil {
 		m.popover.Close()
 	}
+	if m.grace != nil {
+		m.grace.Close()
+	}
 	if m.modal != nil {
 		m.modal.Open()
 	}
 }
 
-// Close hides both the ActivationModal and AccountPopover.
+// OpenGrace displays the dismissible 3-day PaymentGraceModal startup popup.
+func (m *LicenseModal) OpenGrace() {
+	if m == nil {
+		return
+	}
+	if m.popover != nil {
+		m.popover.Close()
+	}
+	if m.modal != nil {
+		m.modal.Close()
+	}
+	if m.grace != nil {
+		m.grace.Open()
+	}
+}
+
+// Close hides ActivationModal, PaymentGraceModal, and AccountPopover.
 func (m *LicenseModal) Close() {
 	if m == nil {
 		return
 	}
 	if m.modal != nil {
 		m.modal.Close()
+	}
+	if m.grace != nil {
+		m.grace.Close()
 	}
 	if m.popover != nil {
 		m.popover.Close()
@@ -207,7 +244,7 @@ func (m *LicenseModal) LayoutStatusPill(gtx layout.Context, th *theme.Theme, ctr
 	return dims
 }
 
-// Layout renders the AccountPopover or ActivationModal overlay when open.
+// Layout renders the ActivationModal, PaymentGraceModal, or AccountPopover overlay when open.
 func (m *LicenseModal) Layout(gtx layout.Context, th *theme.Theme, ctrl *uiapp.Controller) layout.Dimensions {
 	if m == nil || th == nil || ctrl == nil {
 		return layout.Dimensions{}
@@ -215,6 +252,9 @@ func (m *LicenseModal) Layout(gtx layout.Context, th *theme.Theme, ctrl *uiapp.C
 	m.ctrl = ctrl
 	if m.modal != nil && m.modal.IsOpen() {
 		return m.modal.Layout(gtx, th)
+	}
+	if m.grace != nil && m.grace.IsOpen() {
+		return m.grace.Layout(gtx, th)
 	}
 	if m.popover != nil && m.popover.IsOpen() {
 		return m.popover.Layout(gtx, th)

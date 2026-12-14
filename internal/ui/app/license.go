@@ -39,8 +39,10 @@ func (c *Controller) PortalSeatsURL() string {
 
 func (c *Controller) authClient() *authclient.Client {
 	return authclient.New(authclient.Config{
-		PortalBaseURL: c.PortalAccountURL(),
-		APIBaseURL:    envOrDefault("NULLPUNKT_API_URL", DefaultLicenseRefreshAPI),
+		AppID:            evalgate.AppID,
+		InStandardBundle: evalgate.InStandardBundle,
+		PortalBaseURL:    c.PortalAccountURL(),
+		APIBaseURL:       envOrDefault("NULLPUNKT_API_URL", DefaultLicenseRefreshAPI),
 	})
 }
 
