@@ -136,26 +136,20 @@ type ViewportPanel struct {
 	pressTime            time.Time
 	stationNodeHoverKind string
 	stationNodeHoverIdx  int
-	fusNodeDragKind         string // "", "station", "cap_front", "cap_rear", "ring_y", "ring_z"
-	fusNodeDragFusIdx       int
-	fusNodeDragStaIdx       int
-	fusNodeDragStart        f32.Point
-	fusNodeDragLastPos      f32.Point
-	fusNodeDragLastPhysW    int
-	fusNodeDragLastPhysH    int
-	fusNodeDragAnchor       math3d.Vec3
-	fusNodeDragOrigFus      model.FuselageSpec
-	fusNodeDragMoved        bool
-	fusNodeDragPullLen      float64
-	fusNodeDragDroopZ       float64
-	fusNodeDragDimVal       float64
-	fusNodeDragCapReshape   bool
-	fusNodeDragCapIsRear    bool
-	fusNodeDragOrigCapLen   float64
-	fusNodeDragOrigDroopZ   float64
-	fusNodeDragSharpness    float64
-	fusNodeDragSharpEdited  bool
-	fusNodeDragSharpModHeld bool
+	fusNodeDragKind        string // "", "station", "cap_front", "cap_rear", "ring_y", "ring_z_top", "ring_z_bot"
+	fusNodeDragFusIdx      int
+	fusNodeDragStaIdx      int
+	fusNodeDragStart       f32.Point
+	fusNodeDragAnchor      math3d.Vec3
+	fusNodeDragOrigFus     model.FuselageSpec
+	fusNodeDragMoved       bool
+	fusNodeDragOrigCapType string
+	fusNodeDragOrigCapLen  float64
+	fusNodeDragCapType     string
+	fusNodeDragPullLen     float64
+	fusNodeDragDimVal      float64
+	fusCapTargetRear       bool
+	fusCapLastActiveSta    int
 	marqueeActive     bool
 	marqueeStart      f32.Point
 	marqueeEnd        f32.Point
@@ -530,7 +524,16 @@ func NewViewportPanel(ctrl *app.Controller) *ViewportPanel {
 }
 
 func newViewportPanel(ctrl *app.Controller) *ViewportPanel {
-	p := &ViewportPanel{ctrl: ctrl, gizmoAxis: -1, gizmoHoverAxis: -1, wingNodeDragIdx: -1, wingNodeHoverIdx: -1}
+	p := &ViewportPanel{
+		ctrl:                ctrl,
+		gizmoAxis:           -1,
+		gizmoHoverAxis:      -1,
+		wingNodeDragIdx:     -1,
+		wingNodeHoverIdx:    -1,
+		fusNodeDragFusIdx:   -1,
+		fusNodeDragStaIdx:   -1,
+		fusCapLastActiveSta: -1,
+	}
 	p.ensureVulkan()
 	return p
 }

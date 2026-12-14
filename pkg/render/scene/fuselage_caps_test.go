@@ -2,6 +2,7 @@ package scene
 
 import (
 	"math"
+	"sort"
 	"testing"
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -405,5 +406,269 @@ func TestClosedRoundedNoseTailSingleVertexPoleAxialNormalAndZeroCreaseEdges(t *t
 	}
 	if checkedWedges != fuselageClosedSegs {
 		t.Fatalf("expected %d sharp cone apex wedges, got %d", fuselageClosedSegs, checkedWedges)
+	}
+}
+
+type axialRingSlice struct {
+	x    float64
+	maxR float64
+}
+
+func extractAxialRingProfile(mb *MeshBuffer, centerY, centerZ float64) []axialRingSlice {
+	type bucket struct {
+		sumX float64
+		cnt  int
+		maxR float64
+	}
+	buckets := make(map[int64]*bucket)
+	nVerts := len(mb.Positions) / 3
+	for vi := 0; vi < nVerts; vi++ {
+		x := float64(mb.Positions[vi*3])
+		y := float64(mb.Positions[vi*3+1])
+		z := float64(mb.Positions[vi*3+2])
+		r := math.Hypot(y-centerY, z-centerZ)
+		key := int64(math.Round(x * 2e4)) // 0.05 mm quantization
+		b := buckets[key]
+		if b == nil {
+			b = &bucket{}
+			buckets[key] = b
+		}
+		b.sumX += x
+		b.cnt++
+		if r > b.maxR {
+			b.maxR = r
+		}
+	}
+	out := make([]axialRingSlice, 0, len(buckets))
+	for _, b := range buckets {
+		out = append(out, axialRingSlice{x: b.sumX / float64(b.cnt), maxR: b.maxR})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].x < out[j].x })
+	return out
+}
+
+func verifySceneZeroNippleEnd(t *testing.T, label string, rings []axialRingSlice) {
+	t.Helper()
+	if len(rings) < 3 {
+		t.Fatalf("%s: expected >= 3 axial rings, got %d", label, len(rings))
+	}
+	if rings[0].maxR > 1e-4 {
+		t.Fatalf("%s: pole ring maxR = %g, want 0", label, rings[0].maxR)
+	}
+	dxPole := math.Abs(rings[1].x - rings[0].x)
+	drPole := rings[1].maxR - rings[0].maxR
+	angleDeg := math.Atan2(drPole, dxPole) * 180.0 / math.Pi
+	if angleDeg < 80.0 {
+		t.Fatalf("%s: final ring-to-pole angle = %.2f deg (dx=%g, dr=%g), want >= 80 deg", label, angleDeg, dxPole, drPole)
+	}
+	prevSlope := math.Inf(1)
+	for i := 1; i < len(rings); i++ {
+		dx := math.Abs(rings[i].x - rings[i-1].x)
+		dr := rings[i].maxR - rings[i-1].maxR
+		if dx <= 1e-6 {
+			t.Fatalf("%s: degenerate axial step at ring %d (dx=%g)", label, i, dx)
+		}
+		if dr < -1e-4 {
+			t.Fatalf("%s: non-monotonic radius at ring %d: r=%g < prev=%g", label, i, rings[i].maxR, rings[i-1].maxR)
+		}
+		slope := dr / dx
+		if slope > prevSlope+1e-2 {
+			t.Fatalf("%s: convexity/inflection violation at ring %d: slope %.4f > prev %.4f (nipple)", label, i, slope, prevSlope)
+		}
+		prevSlope = slope
+	}
+}
+
+func TestSceneZeroNippleRoundOgiveCapsAndSpherePod(t *testing.T) {
+	baseSecs := []model.FuselageSection{
+		{StationX: 0.0, Width: 1.0, Height: 1.0, Shape: "ellipse"},
+		{StationX: 3.0, Width: 1.0, Height: 1.0, Shape: "ellipse"},
+	}
+	sphereSecs := make([]model.FuselageSection, 11)
+	for i := 0; i < 11; i++ {
+		phi := -math.Pi*0.5 + math.Pi*float64(i)/10.0
+		dia := 1.2 * math.Cos(phi)
+		shape := "ellipse"
+		if i == 0 || i == 10 {
+			dia = 0.005
+			shape = "point"
+		}
+		sphereSecs[i] = model.FuselageSection{
+			StationX: 0.6 * math.Sin(phi),
+			Width:    dia,
+			Height:   dia,
+			Shape:    shape,
+		}
+	}
+
+	cases := []struct {
+		name      string
+		spec      model.FuselageSpec
+		frontX    float64
+		rearX     float64
+		frontEndX float64
+		rearStart float64
+	}{
+		{
+			name: "round_caps",
+			spec: model.FuselageSpec{
+				ID:           "round_caps",
+				FrontCapType: model.FuselageCapRound,
+				FrontCapLenM: 0.75,
+				RearCapType:  model.FuselageCapRound,
+				RearCapLenM:  0.75,
+				Sections:     baseSecs,
+			},
+			frontX:    -0.75,
+			rearX:     3.75,
+			frontEndX: 0.0,
+			rearStart: 3.0,
+		},
+		{
+			name: "ogive_caps",
+			spec: model.FuselageSpec{
+				ID:           "ogive_caps",
+				FrontCapType: model.FuselageCapOgive,
+				FrontCapLenM: 1.1,
+				RearCapType:  model.FuselageCapOgive,
+				RearCapLenM:  1.1,
+				Sections:     baseSecs,
+			},
+			frontX:    -1.1,
+			rearX:     4.1,
+			frontEndX: 0.0,
+			rearStart: 3.0,
+		},
+		{
+			name: "sphere_pod",
+			spec: model.FuselageSpec{
+				ID:       "sphere_pod",
+				Sections: sphereSecs,
+			},
+			frontX:    -0.6,
+			rearX:     0.6,
+			frontEndX: 0.0,
+			rearStart: 0.0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &model.AircraftModel{
+				Geometry: model.GeometryTree{Fuselages: []model.FuselageSpec{tc.spec}},
+			}
+			mb := BuildAircraftPreviewMesh(m)
+			if free := countSceneFreeEdges(mb); free != 0 {
+				t.Fatalf("expected 0 free edges, got %d", free)
+			}
+			if vol := meshSignedVolume(mb); vol <= 0 {
+				t.Fatalf("expected positive signed volume, got %g", vol)
+			}
+
+			allRings := extractAxialRingProfile(mb, 0, 0)
+			var frontRings, rearRings []axialRingSlice
+			for _, r := range allRings {
+				if r.x <= tc.frontEndX+1e-4 {
+					frontRings = append(frontRings, r)
+				}
+			}
+			for i := len(allRings) - 1; i >= 0; i-- {
+				if allRings[i].x >= tc.rearStart-1e-4 {
+					rearRings = append(rearRings, allRings[i])
+				}
+			}
+			verifySceneZeroNippleEnd(t, tc.name+"/front", frontRings)
+			verifySceneZeroNippleEnd(t, tc.name+"/rear", rearRings)
+
+			// Verify smooth axial pole normals (-1,0,0) and (+1,0,0) at the single shared apex vertices.
+			frontVerts, rearVerts := 0, 0
+			var frontIdx, rearIdx uint32
+			for vi := 0; vi < len(mb.Positions)/3; vi++ {
+				x := float64(mb.Positions[vi*3])
+				r := math.Hypot(float64(mb.Positions[vi*3+1]), float64(mb.Positions[vi*3+2]))
+				if math.Abs(x-tc.frontX) < 1e-4 && r < 1e-4 {
+					frontVerts++
+					frontIdx = uint32(vi)
+				}
+				if math.Abs(x-tc.rearX) < 1e-4 && r < 1e-4 {
+					rearVerts++
+					rearIdx = uint32(vi)
+				}
+			}
+			if frontVerts != 1 || rearVerts != 1 {
+				t.Fatalf("expected 1 shared apex vertex per pole, got front=%d rear=%d", frontVerts, rearVerts)
+			}
+			frontFans, rearFans := 0, 0
+			for ti := 0; ti < mb.TriangleCount(); ti++ {
+				for c := 0; c < 3; c++ {
+					vi := mb.Indices[ti*3+c]
+					if vi == frontIdx {
+						frontFans++
+						sn := mb.SmoothNormals[ti*3+c]
+						if sn[0] > -0.999 || math.Abs(float64(sn[1])) > 1e-3 || math.Abs(float64(sn[2])) > 1e-3 {
+							t.Fatalf("front pole SmoothNormal = %v, want (-1,0,0)", sn)
+						}
+					}
+					if vi == rearIdx {
+						rearFans++
+						sn := mb.SmoothNormals[ti*3+c]
+						if sn[0] < 0.999 || math.Abs(float64(sn[1])) > 1e-3 || math.Abs(float64(sn[2])) > 1e-3 {
+							t.Fatalf("rear pole SmoothNormal = %v, want (+1,0,0)", sn)
+						}
+					}
+				}
+			}
+			if frontFans != fuselageClosedSegs || rearFans != fuselageClosedSegs {
+				t.Fatalf("expected %d pole fan tris per end, got front=%d rear=%d", fuselageClosedSegs, frontFans, rearFans)
+			}
+
+			edges := gpuvk.ExtractMeshCADHardEdges(mb, gpuvk.DefaultCADCreaseAngleDeg)
+			if len(edges) != 0 {
+				t.Fatalf("expected 0 EDGES crease/boundary edges on smooth %s, got %d", tc.name, len(edges))
+			}
+		})
+	}
+}
+
+func TestSceneSharpConePointCapLinearTaper(t *testing.T) {
+	m := &model.AircraftModel{
+		Geometry: model.GeometryTree{
+			Fuselages: []model.FuselageSpec{{
+				ID:           "point_cone_linear",
+				FrontCapType: model.FuselageCapPoint,
+				FrontCapLenM: 1.2,
+				RearCapType:  model.FuselageCapPoint,
+				RearCapLenM:  0.8,
+				Sections: []model.FuselageSection{
+					{StationX: 0.0, Width: 1.0, Height: 1.0, Shape: "ellipse"},
+					{StationX: 2.0, Width: 1.0, Height: 1.0, Shape: "ellipse"},
+				},
+			}},
+		},
+	}
+	mb := BuildAircraftPreviewMesh(m)
+	if free := countSceneFreeEdges(mb); free != 0 {
+		t.Fatalf("expected 0 free edges on point cap, got %d", free)
+	}
+	const baseR = 0.5
+	rings := extractAxialRingProfile(mb, 0, 0)
+	checkedFront, checkedRear := 0, 0
+	for _, r := range rings {
+		if r.x < -1e-4 {
+			want := baseR * (1.0 - (0.0-r.x)/1.2)
+			if math.Abs(r.maxR-want) > 2e-4 {
+				t.Fatalf("front point cap at X=%.4f: maxR=%.5f, want linear %.5f (zero bulge)", r.x, r.maxR, want)
+			}
+			checkedFront++
+		} else if r.x > 2.0+1e-4 {
+			want := baseR * (1.0 - (r.x-2.0)/0.8)
+			if math.Abs(r.maxR-want) > 2e-4 {
+				t.Fatalf("rear point cap at X=%.4f: maxR=%.5f, want linear %.5f (zero bulge)", r.x, r.maxR, want)
+			}
+			checkedRear++
+		}
+	}
+	if checkedFront < 3 || checkedRear < 3 {
+		t.Fatalf("expected >= 3 sampled rings per point cap, got front=%d rear=%d", checkedFront, checkedRear)
 	}
 }

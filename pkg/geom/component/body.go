@@ -423,29 +423,29 @@ func applyFuselageEndCapSections(spec model.FuselageSpec, sections []model.Fusel
 
 	frontCap := spec.EffectiveFrontCapType()
 	frontLen := spec.EffectiveFrontCapLenM()
-	var frontTs []float64
+	var frontUs []float64
 	if !firstSec.OpenLoop && model.FuselageCapHasLength(frontCap) && frontLen > 1e-6 && model.FuselageSectionMaxRadius(firstSec) > 1e-4 {
-		frontTs = model.FuselageCapSampleTs(frontCap)
+		frontUs = model.FuselageCapSampleUs(frontCap)
 	}
 
 	rearCap := spec.EffectiveRearCapType()
 	rearLen := spec.EffectiveRearCapLenM()
-	var rearTs []float64
+	var rearUs []float64
 	if !lastSec.OpenLoop && model.FuselageCapHasLength(rearCap) && rearLen > 1e-6 && model.FuselageSectionMaxRadius(lastSec) > 1e-4 {
-		rearTs = model.FuselageCapSampleTs(rearCap)
+		rearUs = model.FuselageCapSampleUs(rearCap)
 	}
 
-	if len(frontTs) == 0 && len(rearTs) == 0 {
+	if len(frontUs) == 0 && len(rearUs) == 0 {
 		return sections
 	}
 
-	out := make([]model.FuselageSection, 0, len(frontTs)+len(sections)+len(rearTs))
-	for k := len(frontTs) - 1; k >= 0; k-- {
-		out = append(out, model.BuildFuselageCapSection(firstSec, frontCap, frontLen, false, frontTs[k]))
+	out := make([]model.FuselageSection, 0, len(frontUs)+len(sections)+len(rearUs))
+	for k := len(frontUs) - 1; k >= 0; k-- {
+		out = append(out, model.BuildFuselageCapSectionParametric(firstSec, frontCap, frontLen, false, frontUs[k]))
 	}
 	out = append(out, sections...)
-	for _, t := range rearTs {
-		out = append(out, model.BuildFuselageCapSection(lastSec, rearCap, rearLen, true, t))
+	for _, u := range rearUs {
+		out = append(out, model.BuildFuselageCapSectionParametric(lastSec, rearCap, rearLen, true, u))
 	}
 	return out
 }
@@ -913,18 +913,25 @@ func resampleFuselageSections(in []model.FuselageSection) []model.FuselageSectio
 		}
 	}
 
+	frontPole := buildParametricPoleBay(in, xs, ws, hs, mW, mH, false)
+	rearPole := buildParametricPoleBay(in, xs, ws, hs, mW, mH, true)
+
 	const subDivs = 4
 	out := make([]model.FuselageSection, 0, (n-1)*subDivs+1)
 	for i := 0; i < n-1; i++ {
 		out = append(out, in[i])
 		h := xs[i+1] - xs[i]
 		hasContour := len(in[i].ContourYZ) >= 3 || len(in[i+1].ContourYZ) >= 3
+		useFrontPole := i == 0 && frontPole.active
+		useRearPole := i == n-2 && rearPole.active && !useFrontPole
 		for s := 1; s < subDivs; s++ {
 			u := float64(s) / float64(subDivs)
-			wVal := math.Max(0, hermiteEval(ws[i], ws[i+1], mW[i], mW[i+1], h, u))
-			hVal := math.Max(0, hermiteEval(hs[i], hs[i+1], mH[i], mH[i+1], h, u))
-			etVal := math.Max(0.5, hermiteEval(etops[i], etops[i+1], mET[i], mET[i+1], h, u))
-			ebVal := math.Max(0.5, hermiteEval(ebots[i], ebots[i+1], mEB[i], mEB[i+1], h, u))
+			xVal, czVal, wVal, hVal, xFrac := evalResampledBayValues(
+				i, n, h, u, useFrontPole, useRearPole, frontPole, rearPole,
+				xs, czs, ws, hs, mCZ, mW, mH,
+			)
+			etVal := math.Max(0.5, hermiteEval(etops[i], etops[i+1], mET[i], mET[i+1], h, xFrac))
+			ebVal := math.Max(0.5, hermiteEval(ebots[i], ebots[i+1], mEB[i], mEB[i+1], h, xFrac))
 			shape := "superellipse"
 			if in[i].Shape == "chine" || in[i+1].Shape == "chine" {
 				shape = "chine"
@@ -932,10 +939,10 @@ func resampleFuselageSections(in []model.FuselageSection) []model.FuselageSectio
 				shape = "ellipse"
 			}
 			subSec := model.FuselageSection{
-				StationX:  xs[i] + u*h,
-				CenterZ:   hermiteEval(czs[i], czs[i+1], mCZ[i], mCZ[i+1], h, u),
-				OffsetY:   in[i].OffsetY + u*(in[i+1].OffsetY-in[i].OffsetY),
-				RotateDeg: in[i].RotateDeg + u*(in[i+1].RotateDeg-in[i].RotateDeg),
+				StationX:  xVal,
+				CenterZ:   czVal,
+				OffsetY:   in[i].OffsetY + xFrac*(in[i+1].OffsetY-in[i].OffsetY),
+				RotateDeg: in[i].RotateDeg + xFrac*(in[i+1].RotateDeg-in[i].RotateDeg),
 				Width:     wVal,
 				Height:    hVal,
 				Shape:     shape,
@@ -943,15 +950,10 @@ func resampleFuselageSections(in []model.FuselageSection) []model.FuselageSectio
 				ExpBot:    ebVal,
 			}
 			if hasContour && hasAnyContour {
-				mPts := len(contourPts[i])
-				blended := make([][2]float64, mPts)
-				for k := 0; k < mPts; k++ {
-					blended[k] = [2]float64{
-						hermiteEval(contourPts[i][k][0], contourPts[i+1][k][0], contourMY[k][i], contourMY[k][i+1], h, u),
-						hermiteEval(contourPts[i][k][1], contourPts[i+1][k][1], contourMZ[k][i], contourMZ[k][i+1], h, u),
-					}
-				}
-				subSec.ContourYZ = blended
+				subSec.ContourYZ = evalResampledBayContour(
+					i, n, h, u, useFrontPole, useRearPole, frontPole, rearPole,
+					contourPts, contourMY, contourMZ,
+				)
 			}
 			if in[i].OpenLoop || in[i+1].OpenLoop {
 				subSec.OpenLoop = true
@@ -965,8 +967,8 @@ func resampleFuselageSections(in []model.FuselageSection) []model.FuselageSectio
 					mid := 0.5 * (s0 + e0)
 					s1, e1 = mid-179.5, mid+179.5
 				}
-				subSec.OpenArcStartDeg = s0 + u*(s1-s0)
-				subSec.OpenArcEndDeg = e0 + u*(e1-e0)
+				subSec.OpenArcStartDeg = s0 + xFrac*(s1-s0)
+				subSec.OpenArcEndDeg = e0 + xFrac*(e1-e0)
 			}
 			out = append(out, subSec)
 		}

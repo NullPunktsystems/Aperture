@@ -436,10 +436,6 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				}
 			case pointer.Scroll:
 				if pe.Scroll.Y != 0 {
-					if p.isFuselageCapTipDrag() {
-						p.adjustFuselageCapDragSharpness(pe.Scroll.Y, physW, physH)
-						break
-					}
 					p.ctrl.StopCameraGlide()
 					p.ctrl.StopViewportCameraGlide()
 					focusGliding = false
@@ -647,7 +643,8 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	if p.gizmoAxis >= 0 || p.wingNodeDragIdx >= 0 || p.fusNodeDragKind != "" {
 		pointer.CursorGrabbing.Add(gtx.Ops)
 	} else if p.gizmoHoverAxis >= 0 || p.stationNodeHoverKind == "cap_front" || p.stationNodeHoverKind == "cap_rear" ||
-		p.stationNodeHoverKind == "station" || p.stationNodeHoverKind == "ring_y" || p.stationNodeHoverKind == "ring_z" {
+		p.stationNodeHoverKind == "station" || p.stationNodeHoverKind == "ring_y" ||
+		p.stationNodeHoverKind == "ring_z_top" || p.stationNodeHoverKind == "ring_z_bot" {
 		pointer.CursorGrab.Add(gtx.Ops)
 	} else if p.wingNodeHoverIdx >= 0 || p.stationNodeHoverKind != "" {
 		pointer.CursorPointer.Add(gtx.Ops)

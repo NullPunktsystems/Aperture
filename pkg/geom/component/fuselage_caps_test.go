@@ -228,3 +228,232 @@ func TestEvaluateFuselageTinyEndStationPoleClosure(t *testing.T) {
 		})
 	}
 }
+
+func countEvaluatedRingMeshFreeEdges(ef *EvaluatedFuselage) int {
+	type vKey struct{ x, y, z int64 }
+	q := func(p math3d.Vec3) vKey {
+		return vKey{
+			x: int64(math.Round(p.X * 1e5)),
+			y: int64(math.Round(p.Y * 1e5)),
+			z: int64(math.Round(p.Z * 1e5)),
+		}
+	}
+	type eKey struct{ a, b vKey }
+	edges := make(map[eKey]int)
+	addTri := func(a, b, c math3d.Vec3) {
+		vs := [3]vKey{q(a), q(b), q(c)}
+		if vs[0] == vs[1] || vs[1] == vs[2] || vs[2] == vs[0] {
+			return
+		}
+		for k := 0; k < 3; k++ {
+			edges[eKey{vs[k], vs[(k+1)%3]}]++
+		}
+	}
+	for i := 0; i < len(ef.Rings)-1; i++ {
+		r0 := ef.Rings[i].Ring3D
+		r1 := ef.Rings[i+1].Ring3D
+		nSeg := len(r0) - 1
+		for j := 0; j < nSeg; j++ {
+			p00, p01 := r0[j], r0[j+1]
+			p10, p11 := r1[j], r1[j+1]
+			addTri(p00, p10, p11)
+			addTri(p00, p11, p01)
+		}
+	}
+	free := 0
+	for ek, cnt := range edges {
+		if edges[eKey{ek.b, ek.a}] != cnt {
+			free++
+		}
+	}
+	return free
+}
+
+func checkConvexZeroNippleCapProfile(t *testing.T, label string, xs, rs []float64) {
+	t.Helper()
+	if len(xs) < 3 {
+		t.Fatalf("%s: expected >= 3 profile rings, got %d", label, len(xs))
+	}
+	// xs, rs ordered from pole (index 0, r=0) outward to shoulder (last index, r=R).
+	if rs[0] > 1e-6 {
+		t.Fatalf("%s: pole radius = %g, want 0", label, rs[0])
+	}
+	// Final ring-to-pole slope angle must be >= 80 deg (no conical nipple).
+	dxPole := math.Abs(xs[1] - xs[0])
+	drPole := rs[1] - rs[0]
+	angleDeg := math.Atan2(drPole, dxPole) * 180.0 / math.Pi
+	if angleDeg < 80.0 {
+		t.Fatalf("%s: final ring-to-pole angle = %.2f deg (dx=%g, dr=%g), want >= 80 deg", label, angleDeg, dxPole, drPole)
+	}
+	prevSlope := math.Inf(1)
+	for i := 1; i < len(xs); i++ {
+		dx := math.Abs(xs[i] - xs[i-1])
+		dr := rs[i] - rs[i-1]
+		if dx <= 1e-9 {
+			t.Fatalf("%s: non-positive axial step at ring %d (dx=%g)", label, i, dx)
+		}
+		if dr < -1e-9 {
+			t.Fatalf("%s: non-monotonic radius at ring %d: r[%d]=%g < r[%d]=%g", label, i, i, rs[i], i-1, rs[i-1])
+		}
+		slope := dr / dx
+		if slope > prevSlope+1e-6 {
+			t.Fatalf("%s: convexity/inflection violation at ring %d: slope %.4f > prev %.4f (nipple)", label, i, slope, prevSlope)
+		}
+		prevSlope = slope
+	}
+}
+
+func TestEvaluateFuselageZeroNippleCapsAndSpherePod(t *testing.T) {
+	roundSpec := baseCylinderFuselage()
+	roundSpec.FrontCapType = model.FuselageCapRound
+	roundSpec.FrontCapLenM = 0.75
+	roundSpec.RearCapType = model.FuselageCapRound
+	roundSpec.RearCapLenM = 0.75
+
+	ogiveSpec := baseCylinderFuselage()
+	ogiveSpec.FrontCapType = model.FuselageCapOgive
+	ogiveSpec.FrontCapLenM = 1.2
+	ogiveSpec.RearCapType = model.FuselageCapOgive
+	ogiveSpec.RearCapLenM = 1.5
+
+	sphereSecs := make([]model.FuselageSection, 11)
+	for i := 0; i < 11; i++ {
+		phi := -math.Pi*0.5 + math.Pi*float64(i)/10.0
+		dia := 1.2 * math.Cos(phi)
+		shape := "ellipse"
+		if i == 0 || i == 10 {
+			dia = 0.005
+			shape = "point"
+		}
+		sphereSecs[i] = model.FuselageSection{
+			StationX: 0.6 * math.Sin(phi),
+			Width:    dia,
+			Height:   dia,
+			Shape:    shape,
+		}
+	}
+	sphereSpec := model.FuselageSpec{
+		ID:       "sphere_pod_zero_nipple",
+		Name:     "Sphere / Pod",
+		Sections: sphereSecs,
+	}
+
+	cases := []struct {
+		name      string
+		spec      model.FuselageSpec
+		frontEndX float64
+		rearStart float64
+	}{
+		{name: "round_caps", spec: roundSpec, frontEndX: 0.0, rearStart: 4.0},
+		{name: "ogive_caps", spec: ogiveSpec, frontEndX: 0.0, rearStart: 4.0},
+		{name: "sphere_pod", spec: sphereSpec, frontEndX: 0.0, rearStart: 0.0},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ef, err := EvaluateFuselage(tc.spec, 24)
+			if err != nil {
+				t.Fatalf("EvaluateFuselage: %v", err)
+			}
+			if ef.Surface == nil || len(ef.BRep.Faces) == 0 {
+				t.Fatalf("expected valid NURBS surface and BRep faces")
+			}
+			if free := countEvaluatedRingMeshFreeEdges(ef); free != 0 {
+				t.Fatalf("expected 0 free edges on closed BRep/ring loft, got %d", free)
+			}
+
+			ringMaxR := func(r FuselageRing3D) float64 {
+				if len(r.Ring3D) <= 1 {
+					return 0
+				}
+				var sum math3d.Vec3
+				pts := r.Ring3D[:len(r.Ring3D)-1]
+				for _, p := range pts {
+					sum = sum.Add(p)
+				}
+				c := sum.Scale(1.0 / float64(len(pts)))
+				maxR := 0.0
+				for _, p := range pts {
+					if d := p.Dist(c); d > maxR {
+						maxR = d
+					}
+				}
+				return maxR
+			}
+
+			var fxs, frs []float64
+			for _, r := range ef.Rings {
+				if r.StationX <= tc.frontEndX+1e-9 {
+					fxs = append(fxs, r.StationX)
+					frs = append(frs, ringMaxR(r))
+				}
+			}
+			checkConvexZeroNippleCapProfile(t, tc.name+"/front", fxs, frs)
+
+			var rxs, rrs []float64
+			for i := len(ef.Rings) - 1; i >= 0; i-- {
+				r := ef.Rings[i]
+				if r.StationX >= tc.rearStart-1e-9 {
+					rxs = append(rxs, r.StationX)
+					rrs = append(rrs, ringMaxR(r))
+				}
+			}
+			checkConvexZeroNippleCapProfile(t, tc.name+"/rear", rxs, rrs)
+		})
+	}
+}
+
+func TestEvaluateFuselageSharpConePointCapLinearTaper(t *testing.T) {
+	spec := baseCylinderFuselage()
+	spec.FrontCapType = model.FuselageCapPoint
+	spec.FrontCapLenM = 1.2
+	spec.RearCapType = model.FuselageCapPoint
+	spec.RearCapLenM = 0.9
+
+	ef, err := EvaluateFuselage(spec, 24)
+	if err != nil {
+		t.Fatalf("EvaluateFuselage(point): %v", err)
+	}
+	if free := countEvaluatedRingMeshFreeEdges(ef); free != 0 {
+		t.Fatalf("expected 0 free edges on point-capped fuselage, got %d", free)
+	}
+	const baseR = 0.5 // Width = 1.0, Height = 0.8
+	for _, r := range ef.Rings {
+		rad := 0.5 * math.Max(r.Width, r.Height)
+		if r.StationX < 0.0-1e-9 {
+			want := baseR * (1.0 - (0.0-r.StationX)/1.2)
+			if math.Abs(rad-want) > 1e-9 {
+				t.Fatalf("front point cap at X=%.4f: r=%.6f, want linear %.6f", r.StationX, rad, want)
+			}
+		} else if r.StationX > 4.0+1e-9 {
+			want := baseR * (1.0 - (r.StationX-4.0)/0.9)
+			if math.Abs(rad-want) > 1e-9 {
+				t.Fatalf("rear point cap at X=%.4f: r=%.6f, want linear %.6f", r.StationX, rad, want)
+			}
+		}
+	}
+
+	// Multi-station linear cone must also preserve straight taper with zero bulge.
+	coneSpec := model.FuselageSpec{
+		ID: "linear_cone",
+		Sections: []model.FuselageSection{
+			{StationX: 0.0, Width: 0.0, Height: 0.0, Shape: "point"},
+			{StationX: 0.5, Width: 0.5, Height: 0.5, Shape: "ellipse"},
+			{StationX: 1.0, Width: 1.0, Height: 1.0, Shape: "ellipse"},
+			{StationX: 2.0, Width: 1.0, Height: 1.0, Shape: "ellipse"},
+		},
+	}
+	efCone, err := EvaluateFuselage(coneSpec, 24)
+	if err != nil {
+		t.Fatalf("EvaluateFuselage(linear_cone): %v", err)
+	}
+	for _, r := range efCone.Rings {
+		if r.StationX <= 0.5+1e-9 {
+			want := 0.5 * r.StationX
+			rad := 0.5 * r.Width
+			if math.Abs(rad-want) > 1e-9 {
+				t.Fatalf("linear cone bay at X=%.4f: r=%.6f, want %.6f (zero bulge)", r.StationX, rad, want)
+			}
+		}
+	}
+}

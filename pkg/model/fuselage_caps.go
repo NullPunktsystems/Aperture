@@ -225,22 +225,94 @@ func FuselageCapSampleTs(capType string) []float64 {
 	}
 }
 
-// BuildFuselageCapSection constructs a scaled cross-section ring for a fuselage
-// end cap at normalized axial parameter t in [0, 1] (t=0 at endSec, t=1 at pole).
-func BuildFuselageCapSection(endSec FuselageSection, capType string, capLenM float64, isRear bool, t float64) FuselageSection {
-	rMax := FuselageSectionMaxRadius(endSec)
-	lOverR := 1.01
-	if rMax > 1e-6 && !math.IsNaN(capLenM) && !math.IsInf(capLenM, 0) && capLenM > 0 {
-		lOverR = capLenM / rMax
+// FuselageCapEvalParametric evaluates a parametric fuselage end-cap profile
+// (xFrac(u), rScale(u)) for u in [0, 1] (u=0 at end section shoulder, u=1 at pole).
+// Round and Ogive enforce exact dr/du(0) = 0 (G1 shoulder), exact dx/du(1) = 0
+// (90-degree pole tangent, zero conical nipple), and strict monotonic convexity.
+func FuselageCapEvalParametric(capType string, u, lengthOverRadius float64) (xFrac, rScale float64) {
+	if math.IsNaN(u) || math.IsInf(u, 0) || u <= 0 {
+		return 0.0, 1.0
 	}
-	scale := FuselageCapProfileScale(capType, t, lOverR)
+	if u >= 1 {
+		return 1.0, 0.0
+	}
+	switch NormalizeFuselageCapType(capType) {
+	case FuselageCapRound:
+		ang := u * (math.Pi * 0.5)
+		return math.Sin(ang), math.Cos(ang)
+	case FuselageCapOgive:
+		// Strictly convex cubic Hermite / Bezier with control polygon
+		// (0,1)-(a/3,1)-(1,b/3)-(1,0), 0.4 < a,b < 2.5: sleeker than Round with
+		// exact G1 shoulder (dr/du=0) and exact 90-degree pole tangent (dx/du=0).
+		L := lengthOverRadius
+		if math.IsNaN(L) || math.IsInf(L, 0) || L < 1.0 {
+			L = 1.0
+		}
+		tL := math.Min(1.0, math.Max(0.0, (L-1.0)*0.5))
+		a := 1.15
+		b := 0.85 + 0.15*tL
+		u2 := u * u
+		u3 := u2 * u
+		xFrac = (u3-2*u2+u)*a + (-2*u3 + 3*u2)
+		rScale = (2*u3 - 3*u2 + 1) - b*(u3-u2)
+		if xFrac < 0 {
+			xFrac = 0
+		} else if xFrac > 1 {
+			xFrac = 1
+		}
+		if rScale < 0 {
+			rScale = 0
+		} else if rScale > 1 {
+			rScale = 1
+		}
+		return xFrac, rScale
+	case FuselageCapPoint:
+		return u, 1.0 - u
+	default:
+		return 0.0, 1.0
+	}
+}
 
+// FuselageCapSampleUs returns strictly increasing parametric cap sample values
+// u in (0, 1] ending at 1.0 (the pole) for profile-bearing cap types, or nil otherwise.
+func FuselageCapSampleUs(capType string) []float64 {
+	switch NormalizeFuselageCapType(capType) {
+	case FuselageCapRound:
+		const n = 16
+		us := make([]float64, n)
+		for k := 1; k <= n; k++ {
+			if k == n {
+				us[k-1] = 1.0
+			} else {
+				us[k-1] = float64(k) / float64(n)
+			}
+		}
+		return us
+	case FuselageCapOgive:
+		const n = 16
+		us := make([]float64, n)
+		for k := 1; k <= n; k++ {
+			if k == n {
+				us[k-1] = 1.0
+			} else {
+				us[k-1] = 1.0 - math.Pow(1.0-float64(k)/float64(n), 1.25)
+			}
+		}
+		return us
+	case FuselageCapPoint:
+		return []float64{0.25, 0.5, 0.75, 1.0}
+	default:
+		return nil
+	}
+}
+
+func buildFuselageCapSectionScaled(endSec FuselageSection, capLenM float64, isRear bool, xFrac, scale float64) FuselageSection {
 	sec := endSec
 	sec.OpenLoop = false
 	if isRear {
-		sec.StationX = endSec.StationX + t*capLenM
+		sec.StationX = endSec.StationX + xFrac*capLenM
 	} else {
-		sec.StationX = endSec.StationX - t*capLenM
+		sec.StationX = endSec.StationX - xFrac*capLenM
 	}
 	sec.Width = endSec.Width * scale
 	sec.Height = endSec.Height * scale
@@ -263,4 +335,29 @@ func BuildFuselageCapSection(endSec FuselageSection, capType string, capLenM flo
 		sec.ContourYZ = contour
 	}
 	return sec
+}
+
+// BuildFuselageCapSectionParametric constructs a cross-section ring for a fuselage
+// end cap at parametric u in [0, 1] (u=0 at endSec, u=1 at pole) using
+// FuselageCapEvalParametric.
+func BuildFuselageCapSectionParametric(endSec FuselageSection, capType string, capLenM float64, isRear bool, u float64) FuselageSection {
+	rMax := FuselageSectionMaxRadius(endSec)
+	lOverR := 1.01
+	if rMax > 1e-6 && !math.IsNaN(capLenM) && !math.IsInf(capLenM, 0) && capLenM > 0 {
+		lOverR = capLenM / rMax
+	}
+	xFrac, scale := FuselageCapEvalParametric(capType, u, lOverR)
+	return buildFuselageCapSectionScaled(endSec, capLenM, isRear, xFrac, scale)
+}
+
+// BuildFuselageCapSection constructs a scaled cross-section ring for a fuselage
+// end cap at normalized axial parameter t in [0, 1] (t=0 at endSec, t=1 at pole).
+func BuildFuselageCapSection(endSec FuselageSection, capType string, capLenM float64, isRear bool, t float64) FuselageSection {
+	rMax := FuselageSectionMaxRadius(endSec)
+	lOverR := 1.01
+	if rMax > 1e-6 && !math.IsNaN(capLenM) && !math.IsInf(capLenM, 0) && capLenM > 0 {
+		lOverR = capLenM / rMax
+	}
+	scale := FuselageCapProfileScale(capType, t, lOverR)
+	return buildFuselageCapSectionScaled(endSec, capLenM, isRear, t, scale)
 }

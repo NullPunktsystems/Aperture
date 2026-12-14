@@ -193,7 +193,7 @@ func appendMixedOpenClosedFuselage(
 					rs.evalClosedRingInto(f.OriginCAD, b, 1.0, nSeg, cur)
 					endPole, _ = ringCenterAndMaxRadius3D(cur)
 				}
-				ts := closedBayParamsForSections(f, runSecs[b], runSecs[b+1], runStart+b)
+				ts := rs.poleBayParams(f, b, runStart+b)
 				for _, t := range ts {
 					rs.evalClosedRingInto(f.OriginCAD, b, t, nSeg, cur)
 					prevPole := isCollapsedRing3D(prev) || isPoleRing3D(prev)
@@ -212,12 +212,16 @@ func appendMixedOpenClosedFuselage(
 					case prevPole:
 						pole, _ := ringCenterAndMaxRadius3D(prev)
 						pid := *panelID
-						appendPoleFan(mb, pole, cur, false, compID, pid, false, false, poleRecs)
+						forceSharp := b == 0 && rs.frontPole.active && !rs.frontPole.rounded
+						forceRounded := b == 0 && rs.frontPole.active && rs.frontPole.rounded
+						appendPoleFan(mb, pole, cur, false, compID, pid, forceSharp, forceRounded, poleRecs)
 						*panelID++
 					case curPole:
 						pole, _ := ringCenterAndMaxRadius3D(cur)
 						pid := *panelID
-						appendPoleFan(mb, pole, prev, true, compID, pid, false, false, poleRecs)
+						forceSharp := b == len(runSecs)-2 && rs.rearPole.active && !rs.rearPole.rounded
+						forceRounded := b == len(runSecs)-2 && rs.rearPole.active && rs.rearPole.rounded
+						appendPoleFan(mb, pole, prev, true, compID, pid, forceSharp, forceRounded, poleRecs)
 						*panelID++
 					default:
 						for k := 0; k < nSeg; k++ {
@@ -510,8 +514,8 @@ func appendFuselageProfileCap(
 	panelID *uint32,
 	poleRecs *[]poleFanRecord,
 ) {
-	ts := model.FuselageCapSampleTs(capType)
-	if nSeg < 3 || len(ts) == 0 || capLenM <= 1e-6 {
+	us := model.FuselageCapSampleUs(capType)
+	if nSeg < 3 || len(us) == 0 || capLenM <= 1e-6 {
 		return
 	}
 	rMax := model.FuselageSectionMaxRadius(s)
@@ -535,7 +539,7 @@ func appendFuselageProfileCap(
 		Z: baseZ + poleLocalZ,
 	}
 	forceSharp := capType == model.FuselageCapPoint
-	forceRounded := capType == model.FuselageCapRound
+	forceRounded := capType == model.FuselageCapRound || capType == model.FuselageCapOgive
 
 	prev := make([]math3d.Vec3, nSeg)
 	for k := 0; k < nSeg; k++ {
@@ -547,11 +551,13 @@ func appendFuselageProfileCap(
 	}
 	cur := make([]math3d.Vec3, nSeg)
 
-	for _, t := range ts {
-		capSec := model.BuildFuselageCapSection(s, capType, capLenM, isAft, t)
-		x := f.OriginCAD.X + capSec.StationX
-		scale := model.FuselageCapProfileScale(capType, t, lOverR)
-		if t >= 1.0-1e-9 || scale <= 1e-6 {
+	for _, u := range us {
+		xFrac, scale := model.FuselageCapEvalParametric(capType, u, lOverR)
+		x := baseX - xFrac*capLenM
+		if isAft {
+			x = baseX + xFrac*capLenM
+		}
+		if u >= 1.0-1e-9 || scale <= 1e-6 {
 			pole := math3d.Vec3{
 				X: x,
 				Y: baseY + poleLocalY,

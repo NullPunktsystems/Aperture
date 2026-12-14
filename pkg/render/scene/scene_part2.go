@@ -152,6 +152,8 @@ type fuselageRunSplines struct {
 	wSpline    monoCubicSpline
 	hSpline    monoCubicSpline
 	czSpline   monoCubicSpline
+	frontPole  sceneParametricPoleBay
+	rearPole   sceneParametricPoleBay
 	anyContour bool
 	ySplines   []monoCubicSpline
 	zSplines   []monoCubicSpline
@@ -178,12 +180,17 @@ func newClosedRunSplines(secs []model.FuselageSection, nSeg int) fuselageRunSpli
 			anyContour = true
 		}
 	}
+	wSpline := newMonoCubicSpline(xs, ws)
+	hSpline := newMonoCubicSpline(xs, hs)
+	czSpline := newMonoCubicSpline(xs, czs)
 	rs := fuselageRunSplines{
 		secs:       secs,
 		xs:         xs,
-		wSpline:    newMonoCubicSpline(xs, ws),
-		hSpline:    newMonoCubicSpline(xs, hs),
-		czSpline:   newMonoCubicSpline(xs, czs),
+		wSpline:    wSpline,
+		hSpline:    hSpline,
+		czSpline:   czSpline,
+		frontPole:  buildSceneParametricPoleBay(secs, xs, ws, hs, wSpline.m, hSpline.m, false),
+		rearPole:   buildSceneParametricPoleBay(secs, xs, ws, hs, wSpline.m, hSpline.m, true),
 		anyContour: anyContour,
 	}
 	if anyContour {
@@ -224,10 +231,50 @@ func (rs *fuselageRunSplines) evalClosedRing(origin math3d.Vec3, bay int, t floa
 	return pts
 }
 
+func (rs *fuselageRunSplines) poleBayParams(f model.FuselageSpec, bay, globalBayIdx int) []float64 {
+	useFront := bay == 0 && rs.frontPole.active
+	useRear := bay == len(rs.secs)-2 && rs.rearPole.active && !useFront
+	if useFront || useRear {
+		rounded := (useFront && rs.frontPole.rounded) || (useRear && rs.rearPole.rounded)
+		subs := 12
+		if !rounded {
+			subs = baySubdivisions(f, rs.secs[bay], rs.secs[bay+1], globalBayIdx)
+		}
+		us := make([]float64, subs)
+		for sub := 1; sub <= subs; sub++ {
+			if sub == subs {
+				us[sub-1] = 1.0
+			} else {
+				us[sub-1] = float64(sub) / float64(subs)
+			}
+		}
+		return us
+	}
+	return closedBayParamsForSections(f, rs.secs[bay], rs.secs[bay+1], globalBayIdx)
+}
+
 func (rs *fuselageRunSplines) evalClosedRingInto(origin math3d.Vec3, bay int, t float64, nSeg int, pts []math3d.Vec3) {
 	s0, s1 := rs.secs[bay], rs.secs[bay+1]
-	x := rs.xs[bay] + t*(rs.xs[bay+1]-rs.xs[bay])
-	cz := rs.czSpline.evalBay(bay, t)
+	hBay := rs.xs[bay+1] - rs.xs[bay]
+	useFrontPole := bay == 0 && rs.frontPole.active
+	useRearPole := bay == len(rs.secs)-2 && rs.rearPole.active && !useFrontPole
+
+	var x, cz, xFrac float64
+	switch {
+	case useFrontPole:
+		xFrac = rs.frontPole.evalXFrac(t)
+		x = rs.xs[0] + hBay*xFrac
+		cz = rs.frontPole.evalCenter(t, rs.czSpline.y[0], rs.czSpline.y[1], rs.czSpline.m[1], hBay, false)
+	case useRearPole:
+		v := 1.0 - t
+		xFrac = 1.0 - rs.rearPole.evalXFrac(v)
+		x = rs.xs[bay+1] - hBay*rs.rearPole.evalXFrac(v)
+		cz = rs.rearPole.evalCenter(v, rs.czSpline.y[bay+1], rs.czSpline.y[bay], rs.czSpline.m[bay], hBay, true)
+	default:
+		xFrac = t
+		x = rs.xs[bay] + t*hBay
+		cz = rs.czSpline.evalBay(bay, t)
+	}
 
 	if (t <= 1e-9 && isSceneFuselagePoleSection(s0)) || (t >= 1.0-1e-9 && isSceneFuselagePoleSection(s1)) {
 		sec := s0
@@ -248,8 +295,19 @@ func (rs *fuselageRunSplines) evalClosedRingInto(origin math3d.Vec3, bay int, t 
 
 	if rs.anyContour {
 		for k := 0; k < nSeg; k++ {
-			y := rs.ySplines[k].evalBay(bay, t)
-			z := rs.zSplines[k].evalBay(bay, t)
+			var y, z float64
+			switch {
+			case useFrontPole:
+				y = rs.frontPole.evalContourCoord(t, rs.ySplines[k].y[0], rs.ySplines[k].y[1], rs.ySplines[k].m[1], hBay, false)
+				z = rs.frontPole.evalContourCoord(t, rs.zSplines[k].y[0], rs.zSplines[k].y[1], rs.zSplines[k].m[1], hBay, false)
+			case useRearPole:
+				v := 1.0 - t
+				y = rs.rearPole.evalContourCoord(v, rs.ySplines[k].y[bay+1], rs.ySplines[k].y[bay], rs.ySplines[k].m[bay], hBay, true)
+				z = rs.rearPole.evalContourCoord(v, rs.zSplines[k].y[bay+1], rs.zSplines[k].y[bay], rs.zSplines[k].m[bay], hBay, true)
+			default:
+				y = rs.ySplines[k].evalBay(bay, t)
+				z = rs.zSplines[k].evalBay(bay, t)
+			}
 			pts[k] = math3d.Vec3{
 				X: origin.X + x,
 				Y: origin.Y + y,
@@ -259,10 +317,21 @@ func (rs *fuselageRunSplines) evalClosedRingInto(origin math3d.Vec3, bay int, t 
 		return
 	}
 
-	w := math.Max(0, rs.wSpline.evalBay(bay, t))
-	h := math.Max(0, rs.hSpline.evalBay(bay, t))
-	expTop := lerpExp(s0.ExpTop, s1.ExpTop, t)
-	expBot := lerpExp(s0.ExpBot, s1.ExpBot, t)
+	var w, h float64
+	switch {
+	case useFrontPole:
+		w = math.Max(0, rs.wSpline.y[1]*rs.frontPole.evalScale(t, rs.frontPole.kW))
+		h = math.Max(0, rs.hSpline.y[1]*rs.frontPole.evalScale(t, rs.frontPole.kH))
+	case useRearPole:
+		v := 1.0 - t
+		w = math.Max(0, rs.wSpline.y[bay]*rs.rearPole.evalScale(v, rs.rearPole.kW))
+		h = math.Max(0, rs.hSpline.y[bay]*rs.rearPole.evalScale(v, rs.rearPole.kH))
+	default:
+		w = math.Max(0, rs.wSpline.evalBay(bay, t))
+		h = math.Max(0, rs.hSpline.evalBay(bay, t))
+	}
+	expTop := lerpExp(s0.ExpTop, s1.ExpTop, xFrac)
+	expBot := lerpExp(s0.ExpBot, s1.ExpBot, xFrac)
 	sec0 := model.FuselageSection{
 		StationX: x,
 		CenterZ:  cz,
@@ -272,12 +341,12 @@ func (rs *fuselageRunSplines) evalClosedRingInto(origin math3d.Vec3, bay int, t 
 		ExpTop:   expTop,
 		ExpBot:   expBot,
 	}
-	blendShape := s0.Shape != s1.Shape && t > 0 && t < 1
+	blendShape := s0.Shape != s1.Shape && xFrac > 0 && xFrac < 1
 	var sec1 model.FuselageSection
 	if blendShape {
 		sec1 = sec0
 		sec1.Shape = s1.Shape
-	} else if t >= 1 {
+	} else if xFrac >= 1 {
 		sec0.Shape = s1.Shape
 	}
 
@@ -286,8 +355,8 @@ func (rs *fuselageRunSplines) evalClosedRingInto(origin math3d.Vec3, bay int, t 
 		y, z := EvaluateFuselageSectionPoint(sec0, th)
 		if blendShape {
 			y1, z1 := EvaluateFuselageSectionPoint(sec1, th)
-			y += t * (y1 - y)
-			z += t * (z1 - z)
+			y += xFrac * (y1 - y)
+			z += xFrac * (z1 - z)
 		}
 		pts[k] = math3d.Vec3{
 			X: origin.X + x,
@@ -698,7 +767,7 @@ func appendFuselageWithPoleRecs(mb *MeshBuffer, f model.FuselageSpec, compID uin
 				rs.evalClosedRingInto(f.OriginCAD, i, 1.0, nSeg, cur)
 				endPole, _ = ringCenterAndMaxRadius3D(cur)
 			}
-			ts := closedBayParams(f, i)
+			ts := rs.poleBayParams(f, i, i)
 			for _, t := range ts {
 				rs.evalClosedRingInto(f.OriginCAD, i, t, nSeg, cur)
 				if !isHole {
@@ -718,12 +787,16 @@ func appendFuselageWithPoleRecs(mb *MeshBuffer, f model.FuselageSpec, compID uin
 					case prevPole:
 						pole, _ := ringCenterAndMaxRadius3D(prev)
 						pid := *panelID
-						appendPoleFan(mb, pole, cur, false, compID, pid, false, false, poleRecs)
+						forceSharp := i == 0 && rs.frontPole.active && !rs.frontPole.rounded
+						forceRounded := i == 0 && rs.frontPole.active && rs.frontPole.rounded
+						appendPoleFan(mb, pole, cur, false, compID, pid, forceSharp, forceRounded, poleRecs)
 						*panelID++
 					case curPole:
 						pole, _ := ringCenterAndMaxRadius3D(cur)
 						pid := *panelID
-						appendPoleFan(mb, pole, prev, true, compID, pid, false, false, poleRecs)
+						forceSharp := i == len(f.Sections)-2 && rs.rearPole.active && !rs.rearPole.rounded
+						forceRounded := i == len(f.Sections)-2 && rs.rearPole.active && rs.rearPole.rounded
+						appendPoleFan(mb, pole, prev, true, compID, pid, forceSharp, forceRounded, poleRecs)
 						*panelID++
 					default:
 						for k := 0; k < nSeg; k++ {
@@ -785,8 +858,8 @@ func poleFanWellConditioned(pole math3d.Vec3, ring []math3d.Vec3) bool {
 		return false
 	}
 	const (
-		minRingChordM   = 3.5e-4
-		minTriCrossNorm = 5e-6
+		minRingChordM   = 2.5e-4
+		minTriCrossNorm = 2e-6
 	)
 	for k := 0; k < n; k++ {
 		kn := (k + 1) % n

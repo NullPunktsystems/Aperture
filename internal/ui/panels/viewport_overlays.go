@@ -44,6 +44,8 @@ type viewportOverlayWidgets struct {
 	wingLastClickTime     time.Time
 	wingLastClickPos      f32.Point
 	fuselageShapeToggle   widget.Clickable
+	fusCapEndToggle       widget.Clickable
+	fusCapTypeClicks      [4]widget.Clickable
 	fuselageLastClickComp uint32
 	fuselageLastClickTime time.Time
 	fuselageLastClickPos  f32.Point
@@ -709,41 +711,7 @@ func (p *ViewportPanel) layoutFuselageShapeModeBarPlate(
 				)
 			}
 			title := fmt.Sprintf("FUSELAGE SHAPE · STA %d/%d", activeIdx+1, nSta)
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					w := max(2, gtx.Dp(unit.Dp(2)))
-					h := gtx.Dp(unit.Dp(14))
-					paint.FillShape(gtx.Ops, pal.signalOrange, clip.Rect{Max: image.Pt(w, h)}.Op())
-					return layout.Dimensions{Size: image.Pt(w, h)}
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: unit.Dp(7), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, title)
-						lbl.TextSize = unit.Sp(12)
-						lbl.Font.Weight = font.SemiBold
-						lbl.Color = th.Pal.TextPrimary
-						lbl.MaxLines = 1
-						return lbl.Layout(gtx)
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if !showHints {
-						return layout.Dimensions{}
-					}
-					return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, "Drag nodes · W/H ring handles · + Split")
-						lbl.TextSize = unit.Sp(12)
-						lbl.Color = th.Pal.TextSecondary
-						lbl.MaxLines = 1
-						return lbl.Layout(gtx)
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.Button(gtx, th, &p.ov.fuselageShapeToggle, "Done (Esc)", components.ButtonPrimary, components.ButtonCompact, false, func() {
-						p.ctrl.SetFuselageShapeMode(false)
-					})
-				}),
-			)
+			return p.layoutFuselageShapeActiveRow(gtx, th, pal, m.Geometry.Fuselages[fIdx], fIdx, activeIdx, nSta, title, showHints)
 		})
 	})
 }
