@@ -2,10 +2,17 @@
 
 package main
 
-import "context"
+import (
+	"context"
+	"io"
+)
 
-func handleResearchSubcommand(_ context.Context, _ string, _ []string) bool {
+func isResearchSubcommand(_ string) bool {
 	return false
+}
+
+func handleResearchSubcommand(_ context.Context, _ string, _ []string, _, _ io.Writer) (bool, int) {
+	return false, 0
 }
 
 func researchUsageLines() string {

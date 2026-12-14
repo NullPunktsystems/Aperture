@@ -5,12 +5,18 @@ package main
 import (
 	"context"
 	"flag"
+	"io"
 )
 
-func handleResearchSubcommand(ctx context.Context, subcmd string, args []string) bool {
+func isResearchSubcommand(subcmd string) bool {
+	return subcmd == "lidar" || subcmd == "radar"
+}
+
+func handleResearchSubcommand(ctx context.Context, subcmd string, args []string, stdout, stderr io.Writer) (bool, int) {
 	switch subcmd {
 	case "lidar":
-		fs := flag.NewFlagSet("lidar", flag.ExitOnError)
+		fs := flag.NewFlagSet("lidar", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "5thgen", "Reference aircraft if --project omitted (c172|b747_100|f16_tp1538|hale_uav|5thgen)")
 		coating := fs.String("coating", "lo_dark_matte", "Optical coating ID (bare_aluminum|ti_6al_4v|matte_primer|carbon_composite|lo_dark_matte|cnt_vantablack_absorber)")
@@ -18,39 +24,42 @@ func handleResearchSubcommand(ctx context.Context, subcmd string, args []string)
 		weather := fs.String("weather", "clear", "Atmospheric condition (clear|haze|maritime|rain|fog)")
 		stepDeg := fs.Float64("step-deg", 15.0, "Azimuth sweep step (deg)")
 		elevDeg := fs.Float64("elevation-deg", 0.0, "Look elevation angle (deg)")
-		_ = fs.Parse(args)
-		execAndPrint(ctx, *proj, *ref, "lidar_stealth_analyze", map[string]any{
+		if err := fs.Parse(args); err != nil {
+			return true, 2
+		}
+		return true, execAndPrint(ctx, *proj, *ref, "lidar_stealth_analyze", map[string]any{
 			"coating_id":       *coating,
 			"sensor_preset":    *sensor,
 			"weather":          *weather,
 			"azimuth_step_deg": *stepDeg,
 			"elevation_deg":    *elevDeg,
-		})
-		return true
+		}, stdout, stderr)
 
 	case "radar":
-		fs := flag.NewFlagSet("radar", flag.ExitOnError)
+		fs := flag.NewFlagSet("radar", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "5thgen", "Reference fighter if --project omitted (5thgen|f16|arrow-x1)")
 		band := fs.String("band", "X", "Radar band (L|S|C|X|Ku|Ka)")
 		alt := fs.Float64("alt", 10000.0, "Combat altitude (m)")
 		mach := fs.Float64("mach", 0.90, "Combat Mach number")
-		_ = fs.Parse(args)
+		if err := fs.Parse(args); err != nil {
+			return true, 2
+		}
 		refKey := *ref
 		if refKey == "f16" {
 			refKey = "f16_tp1538"
 		} else if refKey == "5thgen" {
 			refKey = "5thgen_stealth"
 		}
-		execAndPrint(ctx, *proj, refKey, "radar_bvr_engagement", map[string]any{
+		return true, execAndPrint(ctx, *proj, refKey, "radar_bvr_engagement", map[string]any{
 			"band":       *band,
 			"altitude_m": *alt,
 			"mach":       *mach,
 			"apply_ram":  refKey == "5thgen_stealth" || refKey == "arrow-x1",
-		})
-		return true
+		}, stdout, stderr)
 	}
-	return false
+	return false, 0
 }
 
 func researchUsageLines() string {

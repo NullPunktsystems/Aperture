@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 
@@ -22,128 +23,182 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/render/cycles"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/colab"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 )
 
 const cliVersion = "1.0.0-wave2"
 
 func main() {
-	licPath, cliArgs := extractGlobalLicenseFlag(os.Args[1:])
-	if len(cliArgs) < 1 {
-		printUsage()
-		os.Exit(1)
-	}
-	evalgate.InitFromDiscovery(licPath)
+	os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
+}
 
-	ctx := context.Background()
+func run(ctx context.Context, rawArgs []string, stdout, stderr io.Writer) int {
+	return runWithVerifyOptions(ctx, rawArgs, nil, stdout, stderr)
+}
+
+func runWithVerifyOptions(ctx context.Context, rawArgs []string, opts *license.VerifyOptions, stdout, stderr io.Writer) int {
+	licPath, cliArgs := extractGlobalLicenseFlag(rawArgs)
+	if len(cliArgs) < 1 {
+		printUsage(stderr)
+		return 1
+	}
+	if opts != nil {
+		evalgate.InitFromDiscoveryWithOptions(licPath, *opts)
+	} else {
+		evalgate.InitFromDiscovery(licPath)
+	}
+	return dispatchCLI(ctx, cliArgs, stdout, stderr)
+}
+
+func isBatchCLISubcommand(sub string) bool {
+	switch sub {
+	case "plugin", "import-step", "check-clash", "bom",
+		"aero", "trim", "mission", "render", "video",
+		"mechatronics", "hwapi", "controller",
+		"blueprint", "tdp", "optimize", "export", "evo",
+		"materials", "self-check", "vv":
+		return true
+	default:
+		return isResearchSubcommand(sub)
+	}
+}
+
+func dispatchCLI(ctx context.Context, cliArgs []string, stdout, stderr io.Writer) int {
 	sub := cliArgs[0]
 	args := cliArgs[1:]
 
+	if isBatchCLISubcommand(sub) {
+		if err := evalgate.CheckFeature(evalgate.FeatureBatchCLI); err != nil {
+			fmt.Fprintln(stderr, evalgate.FormatCLILockedError(sub, err))
+			return 1
+		}
+	}
+
 	switch sub {
 	case "version", "--version", "-v":
-		fmt.Printf("aperture-cli %s (%s/%s, %s)\n", cliVersion, runtime.GOOS, runtime.GOARCH, runtime.Version())
-		return
+		fmt.Fprintf(stdout, "aperture-cli %s (%s/%s, %s)\n", cliVersion, runtime.GOOS, runtime.GOARCH, runtime.Version())
+		return 0
 
 	case "help", "--help", "-h":
-		printUsage()
-		return
+		printUsage(stderr)
+		return 0
 
 	case "plugin":
 		runPluginCLI(ctx, args)
-		return
+		return 0
 
 	case "import-step":
 		runImportSTEPCLI(args)
-		return
+		return 0
 
 	case "check-clash":
 		runCheckClashCLI(ctx, args)
-		return
+		return 0
 
 	case "bom":
 		runBOMCLI(ctx, args)
-		return
+		return 0
 
 	case "license":
-		runLicenseCLI(ctx, args)
-		return
+		return runLicenseCLI(ctx, args, stdout, stderr)
 
 	case "info":
-		runToolCLI(ctx, args, "aircraft_inspect", nil)
+		return runToolCLI(ctx, args, "aircraft_inspect", nil, stdout, stderr)
 
 	case "validate":
-		runToolCLI(ctx, args, "geometry_validate", map[string]any{
+		return runToolCLI(ctx, args, "geometry_validate", map[string]any{
 			"check_watertight":   true,
 			"check_interference": true,
 			"compute_area_dist":  true,
-		})
+		}, stdout, stderr)
 
 	case "aero":
-		fs := flag.NewFlagSet("aero", flag.ExitOnError)
+		fs := flag.NewFlagSet("aero", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted (c172|b747_100|hale_uav)")
 		mach := fs.Float64("mach", 0.25, "Freestream Mach number")
 		alpha := fs.Float64("alpha", 4.0, "Angle of attack (deg)")
-		_ = fs.Parse(args)
-		execAndPrint(ctx, *proj, *ref, "aero_vlm_run", map[string]any{
+		if err := fs.Parse(args); err != nil {
+			return 2
+		}
+		return execAndPrint(ctx, *proj, *ref, "aero_vlm_run", map[string]any{
 			"mach":                *mach,
 			"alpha_deg":           *alpha,
 			"compute_derivatives": true,
-		})
+		}, stdout, stderr)
 
 	case "trim":
-		fs := flag.NewFlagSet("trim", flag.ExitOnError)
+		fs := flag.NewFlagSet("trim", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		alt := fs.Float64("alt", 1500.0, "Altitude (m)")
 		eas := fs.Float64("eas", 55.0, "Equivalent airspeed (m/s)")
-		_ = fs.Parse(args)
-		execAndPrint(ctx, *proj, *ref, "flight_trim", map[string]any{
+		if err := fs.Parse(args); err != nil {
+			return 2
+		}
+		return execAndPrint(ctx, *proj, *ref, "flight_trim", map[string]any{
 			"mode":       "level",
 			"altitude_m": *alt,
 			"eas_m_s":    *eas,
-		})
+		}, stdout, stderr)
 
 	case "mission":
-		fs := flag.NewFlagSet("mission", flag.ExitOnError)
+		fs := flag.NewFlagSet("mission", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
-		_ = fs.Parse(args)
-		execAndPrint(ctx, *proj, *ref, "mission_analyze_profile", map[string]any{
+		if err := fs.Parse(args); err != nil {
+			return 2
+		}
+		return execAndPrint(ctx, *proj, *ref, "mission_analyze_profile", map[string]any{
 			"segments": []map[string]any{{"type": "cruise", "range_m": 400000.0}},
-		})
+		}, stdout, stderr)
 
 	case "render":
-		fs := flag.NewFlagSet("render", flag.ExitOnError)
+		fs := flag.NewFlagSet("render", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		view := fs.String("view", "iso_front_right", "Camera preset (3view_ortho|iso_front_right|top|front|side)")
 		out := fs.String("out", "viewport.png", "Output PNG file path")
 		w := fs.Int("width", 1280, "Width px")
 		h := fs.Int("height", 720, "Height px")
-		_ = fs.Parse(args)
-		res := execTool(ctx, *proj, *ref, "render_viewport", map[string]any{
+		if err := fs.Parse(args); err != nil {
+			return 2
+		}
+		res, err := execTool(ctx, *proj, *ref, "render_viewport", map[string]any{
 			"view":                 *view,
 			"width_px":             float64(*w),
 			"height_px":            float64(*h),
 			"return_inline_base64": true,
 		})
+		if err != nil {
+			fmt.Fprintf(stderr, "aperture-cli: %v\n", err)
+			return 1
+		}
 		for _, blk := range res.Content {
 			if blk.Type == "image" {
 				raw, err := base64.StdEncoding.DecodeString(blk.Data)
 				if err != nil {
-					fatalf("decode png: %v", err)
+					fmt.Fprintf(stderr, "aperture-cli: decode png: %v\n", err)
+					return 1
 				}
 				if err := os.WriteFile(*out, raw, 0o644); err != nil {
-					fatalf("write %s: %v", *out, err)
+					fmt.Fprintf(stderr, "aperture-cli: write %s: %v\n", *out, err)
+					return 1
 				}
-				fmt.Printf("rendered %s (%d bytes)\n", *out, len(raw))
-				return
+				fmt.Fprintf(stdout, "rendered %s (%d bytes)\n", *out, len(raw))
+				return 0
 			}
 		}
-		fatalf("render_viewport returned no image block")
+		fmt.Fprintf(stderr, "aperture-cli: render_viewport returned no image block\n")
+		return 1
 
 	case "video":
-		fs := flag.NewFlagSet("video", flag.ExitOnError)
+		fs := flag.NewFlagSet("video", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		proj := fs.String("project", "", "Path to .aperture project file or workspace directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		out := fs.String("out", "showcase_360.mp4", "Output .mp4 file path (or bundle directory when --backend=bundle)")
@@ -157,7 +212,9 @@ func main() {
 		dur := fs.Float64("duration", 8.0, "Duration in seconds (2..30)")
 		spp := fs.Int("samples", 48, "Cycles path-tracing samples per frame (16..512)")
 		gear := fs.Bool("gear", false, "Include landing gear hardware during orbit")
-		_ = fs.Parse(args)
+		if err := fs.Parse(args); err != nil {
+			return 2
+		}
 
 		ac, hw, liv := loadVideoTarget(ctx, *proj, *ref)
 		opts := cycles.DefaultVideoOptions()
@@ -174,40 +231,48 @@ func main() {
 		opts.IncludeGear = *gear
 		opts.OnProgress = func(frame, total int, stage string) {
 			if frame > 0 {
-				fmt.Printf("[video] %s frame %d/%d\n", stage, frame, total)
+				fmt.Fprintf(stdout, "[video] %s frame %d/%d\n", stage, frame, total)
 			} else {
-				fmt.Printf("[video] stage=%s (%d frames)\n", stage, total)
+				fmt.Fprintf(stdout, "[video] stage=%s (%d frames)\n", stage, total)
 			}
 		}
 
 		res, err := cycles.RenderVideo(ctx, ac, hw, liv, opts)
 		if err != nil {
-			fatalf("video render failed: %v", err)
+			fmt.Fprintf(stderr, "aperture-cli: video render failed: %v\n", err)
+			return 1
 		}
 		raw, _ := json.MarshalIndent(res, "", "  ")
-		fmt.Println(string(raw))
-		return
+		fmt.Fprintln(stdout, string(raw))
+		return 0
 
 	case "mechatronics":
-		fs := flag.NewFlagSet("mechatronics", flag.ExitOnError)
+		fs := flag.NewFlagSet("mechatronics", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		action := fs.String("action", "inspect", "Action (inspect|auto_generate|add_fastener_circle|add_frame|add_joint)")
-		_ = fs.Parse(args)
-		execAndPrint(ctx, *proj, *ref, "mechatronics_assembly_edit", map[string]any{"action": *action})
+		if err := fs.Parse(args); err != nil {
+			return 2
+		}
+		return execAndPrint(ctx, *proj, *ref, "mechatronics_assembly_edit", map[string]any{"action": *action}, stdout, stderr)
 
 	case "hwapi":
-		fs := flag.NewFlagSet("hwapi", flag.ExitOnError)
+		fs := flag.NewFlagSet("hwapi", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		partID := fs.String("part", "", "Optional specific catalog part ID (e.g. rotax_915_is, np_motor_outrunner_80kv)")
-		_ = fs.Parse(args)
-		execAndPrint(ctx, *proj, *ref, "hardware_control_api", map[string]any{
+		if err := fs.Parse(args); err != nil {
+			return 2
+		}
+		return execAndPrint(ctx, *proj, *ref, "hardware_control_api", map[string]any{
 			"catalog_id": *partID,
-		})
+		}, stdout, stderr)
 
 	case "controller":
-		fs := flag.NewFlagSet("controller", flag.ExitOnError)
+		fs := flag.NewFlagSet("controller", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		scenario := fs.String("scenario", "multi_axis_check", "Iron-Bird bench scenario (multi_axis_check|step_pitch|step_roll|flap_sweep|brownout_stress)")
@@ -215,77 +280,88 @@ func main() {
 		realDrivers := fs.Bool("real-drivers", true, "Include real-life hardware bus drivers (ARINC 429, MIL-STD-1553B, DroneCAN, DShot600, J1939, PWM, 4-20 mA)")
 		prefix := fs.String("prefix", "np_ctrl", "C99 function prefix when --export-c99 is set")
 		scriptPath := fs.String("script", "", "Optional controller script file path")
-		_ = fs.Parse(args)
+		if err := fs.Parse(args); err != nil {
+			return 2
+		}
 		src := ""
 		if *scriptPath != "" {
 			b, err := os.ReadFile(*scriptPath)
 			if err != nil {
-				fatalf("read controller script %s: %v", *scriptPath, err)
+				fmt.Fprintf(stderr, "aperture-cli: read controller script %s: %v\n", *scriptPath, err)
+				return 1
 			}
 			src = string(b)
 		}
 		if *exportC99 {
-			execAndPrint(ctx, *proj, *ref, "controller_export_c99", map[string]any{
+			return execAndPrint(ctx, *proj, *ref, "controller_export_c99", map[string]any{
 				"script":               src,
 				"func_prefix":          *prefix,
 				"include_real_drivers": *realDrivers,
-			})
-		} else {
-			execAndPrint(ctx, *proj, *ref, "controller_bench_test", map[string]any{
-				"script":     src,
-				"scenario":   *scenario,
-				"duration_s": 4.0,
-				"rate_hz":    200,
-			})
+			}, stdout, stderr)
 		}
+		return execAndPrint(ctx, *proj, *ref, "controller_bench_test", map[string]any{
+			"script":     src,
+			"scenario":   *scenario,
+			"duration_s": 4.0,
+			"rate_hz":    200,
+		}, stdout, stderr)
 
 	case "blueprint":
-		runToolCLI(ctx, args, "blueprint_validate_dfm", map[string]any{"strict_release_gate": true})
+		return runToolCLI(ctx, args, "blueprint_validate_dfm", map[string]any{"strict_release_gate": true}, stdout, stderr)
 
 	case "tdp":
-		fs := flag.NewFlagSet("tdp", flag.ExitOnError)
+		fs := flag.NewFlagSet("tdp", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		out := fs.String("out", "aircraft_TDP.zip", "Destination ASME Y14.5 / ISO 128 TDP .zip path")
-		_ = fs.Parse(args)
-		execAndPrint(ctx, *proj, *ref, "blueprint_export_tdp", map[string]any{
+		if err := fs.Parse(args); err != nil {
+			return 2
+		}
+		return execAndPrint(ctx, *proj, *ref, "blueprint_export_tdp", map[string]any{
 			"output_path":      *out,
 			"require_dfm_pass": true,
-		})
+		}, stdout, stderr)
 
 	case "optimize":
-		fs := flag.NewFlagSet("optimize", flag.ExitOnError)
+		fs := flag.NewFlagSet("optimize", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		alg := fs.String("alg", "ego_kriging", "Algorithm (nelder_mead|powell|de|jade|nsga2|ego_kriging)")
 		evals := fs.Int("evals", 25, "Max evaluations")
 		seed := fs.Int("seed", 1337, "Deterministic RNG seed")
-		_ = fs.Parse(args)
-		execAndPrint(ctx, *proj, *ref, "optimize_run", map[string]any{
+		if err := fs.Parse(args); err != nil {
+			return 2
+		}
+		return execAndPrint(ctx, *proj, *ref, "optimize_run", map[string]any{
 			"algorithm":       *alg,
 			"variables":       []map[string]any{{"path": "wings[main].aspect_ratio", "min": 6.0, "max": 11.0}},
 			"objectives":      []map[string]any{{"metric": "aero.ld_cruise", "direction": "maximize"}},
 			"max_evaluations": float64(*evals),
 			"execution":       map[string]any{"seed": float64(*seed)},
-		})
+		}, stdout, stderr)
 
 	case "export":
-		fs := flag.NewFlagSet("export", flag.ExitOnError)
+		fs := flag.NewFlagSet("export", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		format := fs.String("format", "step_ap242", "Format (step_ap242|stl|obj|gltf|vsp3|avl|jsbsim|csv|matlab_mat)")
 		out := fs.String("out", "export.out", "Output file path")
-		_ = fs.Parse(args)
-		if *format == "step_ap242" {
-			execAndPrint(ctx, *proj, *ref, "blueprint_export_step_pmi", map[string]any{"output_path": *out, "include_pmi": true})
-		} else if *format == "csv" || *format == "matlab_mat" {
-			execAndPrint(ctx, *proj, *ref, "data_export_dataset", map[string]any{"run_id": "latest", "format": *format, "output_path": *out})
-		} else {
-			execAndPrint(ctx, *proj, *ref, "project_export", map[string]any{"format": *format, "output_path": *out})
+		if err := fs.Parse(args); err != nil {
+			return 2
 		}
+		if *format == "step_ap242" {
+			return execAndPrint(ctx, *proj, *ref, "blueprint_export_step_pmi", map[string]any{"output_path": *out, "include_pmi": true}, stdout, stderr)
+		} else if *format == "csv" || *format == "matlab_mat" {
+			return execAndPrint(ctx, *proj, *ref, "data_export_dataset", map[string]any{"run_id": "latest", "format": *format, "output_path": *out}, stdout, stderr)
+		}
+		return execAndPrint(ctx, *proj, *ref, "project_export", map[string]any{"format": *format, "output_path": *out}, stdout, stderr)
 
 	case "evo":
-		fs := flag.NewFlagSet("evo", flag.ExitOnError)
+		fs := flag.NewFlagSet("evo", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted (c172|b747_100|hale_uav)")
 		part := fs.String("part", "airfoil_cst", "Part to evolve (airfoil_cst|wing_planform|sduct_nozzle)")
@@ -295,8 +371,10 @@ func main() {
 		gens := fs.Int("gens", 6, "Number of generations")
 		seed := fs.Int("seed", 42, "Deterministic RNG seed")
 		surrogate := fs.Bool("surrogate", true, "Enable 5-MLP neural-ensemble surrogate screening")
-		_ = fs.Parse(args)
-		execAndPrint(ctx, *proj, *ref, "evo_run_part_evolution", map[string]any{
+		if err := fs.Parse(args); err != nil {
+			return 2
+		}
+		return execAndPrint(ctx, *proj, *ref, "evo_run_part_evolution", map[string]any{
 			"part":          *part,
 			"backend":       *backend,
 			"colab_gpu":     *colabGPU,
@@ -304,32 +382,36 @@ func main() {
 			"generations":   float64(*gens),
 			"seed":          float64(*seed),
 			"use_surrogate": *surrogate,
-		})
+		}, stdout, stderr)
 
 	case "materials":
 		runMaterialsCLI(args)
+		return 0
 
 	case "self-check":
-		fs := flag.NewFlagSet("self-check", flag.ExitOnError)
+		fs := flag.NewFlagSet("self-check", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		includeTDP := fs.Bool("tdp", true, "Include coupled ASME Y14.5 / ISO 128 TDP verification")
 		includeRadar := fs.Bool("observables", false, "Include optional observables verification when enabled")
-		_ = fs.Parse(args)
-		execAndPrint(ctx, "", "c172", "debug_self_check", map[string]any{
+		if err := fs.Parse(args); err != nil {
+			return 2
+		}
+		return execAndPrint(ctx, "", "c172", "debug_self_check", map[string]any{
 			"include_tdp":   *includeTDP,
 			"include_radar": *includeRadar,
-		})
+		}, stdout, stderr)
 
 	case "vv":
-		fmt.Println("aperture-cli vv: running deterministic Ref-1 MDAO + DFM + geometry smoke verification...")
-		execAndPrint(ctx, "", "c172", "blueprint_validate_dfm", map[string]any{"strict_release_gate": true})
+		fmt.Fprintln(stdout, "aperture-cli vv: running deterministic Ref-1 MDAO + DFM + geometry smoke verification...")
+		return execAndPrint(ctx, "", "c172", "blueprint_validate_dfm", map[string]any{"strict_release_gate": true}, stdout, stderr)
 
 	default:
-		if handleResearchSubcommand(ctx, sub, args) {
-			return
+		if handled, code := handleResearchSubcommand(ctx, sub, args, stdout, stderr); handled {
+			return code
 		}
-		fmt.Fprintf(os.Stderr, "aperture-cli: unknown subcommand %q\n", sub)
-		printUsage()
-		os.Exit(1)
+		fmt.Fprintf(stderr, "aperture-cli: unknown subcommand %q\n", sub)
+		printUsage(stderr)
+		return 1
 	}
 }
 
@@ -364,41 +446,50 @@ func loadVideoTarget(ctx context.Context, proj, ref string) (*model.AircraftMode
 	return ac, hardware.DefaultLayoutForModel(ac), nil
 }
 
-func runToolCLI(ctx context.Context, args []string, tool string, params map[string]any) {
-	fs := flag.NewFlagSet(tool, flag.ExitOnError)
+func runToolCLI(ctx context.Context, args []string, tool string, params map[string]any, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet(tool, flag.ContinueOnError)
+	fs.SetOutput(stderr)
 	proj := fs.String("project", "", "Path to .aperture project directory")
 	ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
-	_ = fs.Parse(args)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
 	if params == nil {
 		params = map[string]any{}
 	}
-	execAndPrint(ctx, *proj, *ref, tool, params)
+	return execAndPrint(ctx, *proj, *ref, tool, params, stdout, stderr)
 }
 
-func execAndPrint(ctx context.Context, proj, ref, tool string, params map[string]any) {
-	res := execTool(ctx, proj, ref, tool, params)
+func execAndPrint(ctx context.Context, proj, ref, tool string, params map[string]any, stdout, stderr io.Writer) int {
+	res, err := execTool(ctx, proj, ref, tool, params)
+	if err != nil {
+		fmt.Fprintf(stderr, "aperture-cli: %v\n", err)
+		return 1
+	}
 	for _, blk := range res.Content {
 		if blk.Type == "text" {
-			fmt.Println(blk.Text)
+			fmt.Fprintln(stdout, blk.Text)
 		}
 	}
 	if res.IsError {
-		os.Exit(2)
+		return 2
 	}
+	return 0
 }
 
-func execTool(ctx context.Context, proj, ref, tool string, params map[string]any) *mcp.CallToolResult {
+func execTool(ctx context.Context, proj, ref, tool string, params map[string]any) (*mcp.CallToolResult, error) {
 	lb := livebackend.New()
 	if proj != "" {
 		if _, err := lb.OpenProject(ctx, proj); err != nil {
-			fatalf("open project %s: %v", proj, err)
+			return nil, fmt.Errorf("open project %s: %w", proj, err)
 		}
 	} else if ref != "" {
 		if _, err := lb.CreateProject(ctx, "", "Ref-"+ref, ref, "", ""); err != nil {
-			fatalf("load ref %s: %v", ref, err)
+			return nil, fmt.Errorf("load ref %s: %w", ref, err)
 		}
 	}
 	srv := mcp.NewServer(mcp.ServerConfig{Backend: lb, AllowLocalCLIDispatch: true})
+	defer srv.Shutdown()
 	rawParams, _ := json.Marshal(map[string]any{"name": tool, "arguments": params})
 	resp := srv.HandleRequest(ctx, &mcp.Request{
 		JSONRPC: "2.0",
@@ -407,14 +498,14 @@ func execTool(ctx context.Context, proj, ref, tool string, params map[string]any
 		Params:  rawParams,
 	})
 	if resp.Error != nil {
-		fatalf("rpc error %d: %s", resp.Error.Code, resp.Error.Message)
+		return nil, fmt.Errorf("rpc error %d: %s", resp.Error.Code, resp.Error.Message)
 	}
 	ctr, ok := resp.Result.(*mcp.CallToolResult)
 	if !ok {
 		raw, _ := model.CanonicalJSON(resp.Result)
-		return &mcp.CallToolResult{Content: []mcp.ContentBlock{{Type: "text", Text: string(raw)}}}
+		return &mcp.CallToolResult{Content: []mcp.ContentBlock{{Type: "text", Text: string(raw)}}}, nil
 	}
-	return ctr
+	return ctr, nil
 }
 
 func fatalf(format string, a ...any) {
@@ -422,8 +513,8 @@ func fatalf(format string, a ...any) {
 	os.Exit(1)
 }
 
-func printUsage() {
-	fmt.Fprintf(os.Stderr, `aperture-cli %s — Aperture Headless Aerospace Engineering CLI
+func printUsage(w io.Writer) {
+	fmt.Fprintf(w, `aperture-cli %s — Aperture Headless Aerospace Engineering CLI
 
 Usage:
   aperture-cli <command> [flags]

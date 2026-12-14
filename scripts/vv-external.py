@@ -428,6 +428,23 @@ def suite_d_solvers_and_license(cli: str, probe: str, internal_research: bool = 
         results.append(("SuiteD:license-eval-gate", True, f"code={st.get('code')}"))
     except Exception as exc:
         results.append(("SuiteD:license-eval-gate", False, str(exc)))
+
+    try:
+        gated_cmds = ("tdp", "export", "aero", "trim", "mission", "optimize", "evo", "render", "video")
+        for sub in gated_cmds:
+            cp = run_cmd([cli, "--license", "/nonexistent/vv-eval-check.nplic", sub])
+            if cp.returncode == 0:
+                raise RuntimeError(f"{sub}: exited 0 in Eval Mode (expected non-zero)")
+            if cp.stdout.strip():
+                raise RuntimeError(f"{sub}: expected empty stdout when locked, got {cp.stdout.strip()[:120]!r}")
+            err_lines = [ln for ln in cp.stderr.splitlines() if ln.strip()]
+            if len(err_lines) != 1:
+                raise RuntimeError(f"{sub}: expected single-line stderr, got {len(err_lines)} lines: {cp.stderr!r}")
+            if "--license" not in err_lines[0] or "NULLPUNKT_LICENSE" not in err_lines[0]:
+                raise RuntimeError(f"{sub}: stderr missing --license/NULLPUNKT_LICENSE: {err_lines[0]!r}")
+        results.append(("SuiteD:cli-batch-eval-gate", True, f"gated={len(gated_cmds)}"))
+    except Exception as exc:
+        results.append(("SuiteD:cli-batch-eval-gate", False, str(exc)))
     return results
 
 

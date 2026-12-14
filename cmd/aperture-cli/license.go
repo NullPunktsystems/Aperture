@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"os"
+	"io"
 
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
@@ -16,11 +16,9 @@ func extractGlobalLicenseFlag(raw []string) (string, []string) {
 	return license.ExtractGlobalLicenseFlag(raw)
 }
 
-func runLicenseCLI(ctx context.Context, args []string) {
-	if code := license.RunLicenseCLI(ctx, evalgate.Gate(), args, license.CLIConfig{
+func runLicenseCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return license.RunLicenseCLI(ctx, evalgate.Gate(), args, license.CLIConfig{
 		AppName:       "aperture-cli",
 		DefaultAPIURL: defaultLicenseRefreshAPI,
-	}, os.Stdout, os.Stderr); code != 0 {
-		os.Exit(code)
-	}
+	}, stdout, stderr)
 }
