@@ -11,6 +11,7 @@ import (
 	"time"
 
 	gioapp "gioui.org/app"
+	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/paint"
 	"gioui.org/widget"
@@ -565,9 +566,27 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				focusPanelInLayout(narrowLayoutCache["flight_fbw"], pid)
 			}
 
-			// Render Start Screen when active (bypasses 4-zone IDE workbench).
+			// Render Start Screen when active (bypasses 4-zone IDE workbench),
+			// gating with the blocking Login Screen or startup Grace/Gift popups.
 			if ctrl.IsStartScreenOpen() {
-				startScreen.Layout(gtx, th, ctrl)
+				if ctrl.ConsumeLicenseModalRequest() && s.licenseModal != nil {
+					s.licenseModal.Open()
+				}
+				if s.licenseModal != nil && s.licenseModal.IsOpen() {
+					s.licenseModal.Layout(gtx, th, ctrl)
+				} else {
+					layout.Stack{}.Layout(gtx,
+						layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+							return startScreen.Layout(gtx, th, ctrl)
+						}),
+						layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+							if s.licenseModal == nil {
+								return layout.Dimensions{}
+							}
+							return s.licenseModal.Layout(gtx, th, ctrl)
+						}),
+					)
+				}
 				frameID++
 				ctrl.RecordMetrics(uiapp.FrameMetrics{
 					FrameID:    frameID,
