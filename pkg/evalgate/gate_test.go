@@ -7,9 +7,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 )
 
@@ -168,5 +171,128 @@ func TestWatermarkHelpers(t *testing.T) {
 		!bytes.Contains(WatermarkSTEP(step), []byte(license.EvalWatermarkASCII)) ||
 		!bytes.Contains(WatermarkPDF(pdf), []byte(license.EvalWatermarkText)) {
 		t.Fatalf("evaluation mode must stamp watermarks on SVG, DXF, STEP, and PDF")
+	}
+}
+
+func TestApertureCommercialFeatureContract(t *testing.T) {
+	Reset()
+	t.Cleanup(Reset)
+
+	apertureFeatures := []license.Feature{
+		FeatureCADExport,
+		FeatureStudioRender,
+		FeatureAeroReport,
+		FeatureBatchCLI,
+		FeatureOptimize,
+	}
+
+	// Uninitialized go test mode allows all features.
+	for _, f := range apertureFeatures {
+		if !Allows(f) {
+			t.Fatalf("uninitialized test mode must allow %s", f)
+		}
+		if err := CheckFeature(f); err != nil {
+			t.Fatalf("uninitialized test mode CheckFeature(%s) = %v", f, err)
+		}
+	}
+
+	// Free Evaluation Mode locks all Aperture commercial features.
+	EnforceInTests(true)
+	for _, f := range apertureFeatures {
+		if Allows(f) {
+			t.Fatalf("Free Evaluation must block %s", f)
+		}
+		err := CheckFeature(f)
+		if !errors.Is(err, ErrLicenseRequired) || !errors.Is(err, license.ErrLocked) {
+			t.Fatalf("CheckFeature(%s) must wrap ErrLicenseRequired/license.ErrLocked, got %v", f, err)
+		}
+	}
+	if err := CheckASMETDPExport(); !errors.Is(err, ErrLicenseRequired) {
+		t.Fatalf("CheckASMETDPExport must return ErrLicenseRequired in Free Eval, got %v", err)
+	}
+
+	// Reference model proof-of-quality exception: exact Ref1C172 allowed, any edit or spoof rejected.
+	c172, err := refdata.Ref1C172()
+	if err != nil {
+		t.Fatalf("Ref1C172: %v", err)
+	}
+	if !IsFreeEvalReferenceModel(c172) {
+		t.Fatalf("expected unmodified Ref1C172 to match IsFreeEvalReferenceModel")
+	}
+	if err := CheckSTEPOrDXFExport(c172); err != nil {
+		t.Fatalf("expected unmodified Ref1C172 STEP/DXF export to be allowed in Free Eval, got %v", err)
+	}
+
+	modified, err := c172.Clone()
+	if err != nil {
+		t.Fatalf("Clone: %v", err)
+	}
+	modified.Geometry.Wings[0].Sections[1].SpanY += 0.25
+	if IsFreeEvalReferenceModel(modified) {
+		t.Fatalf("modified Ref1C172 must not match IsFreeEvalReferenceModel")
+	}
+	if err := CheckSTEPOrDXFExport(modified); !errors.Is(err, ErrLicenseRequired) {
+		t.Fatalf("modified Ref1C172 STEP/DXF export must be locked, got %v", err)
+	}
+
+	spoofed := &model.AircraftModel{
+		Meta: model.AircraftMetadata{ID: FreeEvalReferenceModelID},
+	}
+	if IsFreeEvalReferenceModel(spoofed) {
+		t.Fatalf("spoofed Meta.ID must not match IsFreeEvalReferenceModel")
+	}
+	if err := CheckSTEPOrDXFExport(spoofed); !errors.Is(err, ErrLicenseRequired) {
+		t.Fatalf("spoofed model STEP/DXF export must be locked, got %v", err)
+	}
+
+	b747, err := refdata.Ref2B747()
+	if err != nil {
+		t.Fatalf("Ref2B747: %v", err)
+	}
+	if IsFreeEvalReferenceModel(b747) {
+		t.Fatalf("Ref2B747 must not match IsFreeEvalReferenceModel")
+	}
+	if err := CheckSTEPOrDXFExport(b747); !errors.Is(err, ErrLicenseRequired) {
+		t.Fatalf("Ref2B747 STEP/DXF export must be locked in Free Eval, got %v", err)
+	}
+
+	// Valid Pro license unlocks all Aperture commercial features and modified models.
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	proSt, _, _ := makeTestSignedStatus(t, license.KeyClassOnlinePro, license.Payload{
+		LicenseID:  "LIC-PRO-CONTRACT-001",
+		Tier:       license.TierPro,
+		Seats:      1,
+		IssuedAt:   now.Add(-24 * time.Hour).Format(time.RFC3339),
+		ValidUntil: now.Add(90 * 24 * time.Hour).Format(time.RFC3339),
+	}, now)
+	SetStatus(proSt)
+	for _, f := range apertureFeatures {
+		if !Allows(f) {
+			t.Fatalf("Pro license must unlock %s", f)
+		}
+	}
+	if err := CheckSTEPOrDXFExport(modified); err != nil {
+		t.Fatalf("Pro license must unlock modified STEP/DXF export, got %v", err)
+	}
+	if err := CheckASMETDPExport(); err != nil {
+		t.Fatalf("Pro license must unlock ASME TDP export, got %v", err)
+	}
+
+	// FormatCLILockedError formatting contract.
+	msg := FormatCLILockedError("aero", ErrLicenseRequired)
+	if strings.ContainsAny(msg, "\r\n") {
+		t.Fatalf("FormatCLILockedError must be single-line, got %q", msg)
+	}
+	for _, tok := range []string{"aero", "--license", "NULLPUNKT_LICENSE", "~/.config/nullpunkt/license.nplic"} {
+		if !strings.Contains(msg, tok) {
+			t.Fatalf("FormatCLILockedError missing %q in %q", tok, msg)
+		}
+	}
+
+	// Reload re-runs discovery using current LicenseFlagPath without error.
+	tmpMissing := filepath.Join(t.TempDir(), "missing.nplic")
+	_ = InitFromDiscovery(tmpMissing)
+	if st := Reload(); st.Valid || st.Code != license.CodeNoLicense {
+		t.Fatalf("expected Reload on missing file to stay unlicensed, got %+v", st)
 	}
 }

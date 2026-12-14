@@ -8,9 +8,54 @@
 // unlocked; calling any of those activates full cryptographic enforcement.
 package evalgate
 
-import "github.com/NullPunktsystems/Gongjang-core/pkg/license"
+import (
+	"fmt"
+	"strings"
+	"sync"
 
-var defaultGate = license.NewProcessGate()
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/refdata"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
+)
+
+// ErrLicenseRequired is Aperture's canonical sentinel error for locked commercial
+// capabilities. It aliases license.ErrLocked so errors.Is matches both.
+var ErrLicenseRequired = license.ErrLocked
+
+// Aperture-specific commercial features (in addition to Gongjang-core's
+// license.FeatureMCP, license.FeatureOEMCatalog, license.FeatureNeural,
+// license.FeatureCollabServer).
+const (
+	FeatureCADExport    license.Feature = "cad_export"    // User/modified STEP AP242, 1:1 DXF, IGES, STL/3MF/OpenVSP3, ASME Y14.5 / TDP
+	FeatureStudioRender license.Feature = "studio_render" // Studio GPU Raytracing / Cycles & Video export
+	FeatureAeroReport   license.Feature = "aero_report"   // CSV/JSON/MATLAB polar exports & aero/stability reports
+	FeatureBatchCLI     license.Feature = "batch_cli"     // aperture-cli commercial batch pipelines
+	FeatureOptimize     license.Feature = "optimize"      // Evolution Optimizer, Mission Inverse Designer, MAP-Elites, sweeps
+)
+
+// FreeEvalReferenceModelID is the single canonical built-in civil reference model
+// permitted to export watertight STEP AP242 and 1:1 DXF in Free Evaluation Mode.
+const FreeEvalReferenceModelID = "ref1_ga_c172_navion"
+
+var (
+	defaultGate = license.NewProcessGate()
+
+	freeEvalRefOnce sync.Once
+	freeEvalRefRev  model.RevisionID
+	freeEvalRefErr  error
+)
+
+func canonicalFreeEvalReferenceRevision() (model.RevisionID, error) {
+	freeEvalRefOnce.Do(func() {
+		ref, err := refdata.Ref1C172()
+		if err != nil {
+			freeEvalRefErr = err
+			return
+		}
+		freeEvalRefRev, freeEvalRefErr = ref.ComputeRevision()
+	})
+	return freeEvalRefRev, freeEvalRefErr
+}
 
 // Gate returns the process-wide license.ProcessGate backing evalgate.
 func Gate() *license.ProcessGate { return defaultGate }
@@ -47,11 +92,86 @@ func LicenseFlagPath() string { return defaultGate.LicenseFlagPath() }
 func Active() license.Status { return defaultGate.Active() }
 
 // Allows reports whether the active license authorizes commercial feature f.
-func Allows(f license.Feature) bool { return defaultGate.Allows(f) }
+func Allows(f license.Feature) bool {
+	switch f {
+	case FeatureCADExport, FeatureStudioRender, FeatureAeroReport, FeatureBatchCLI, FeatureOptimize:
+		st := defaultGate.Active()
+		return st.Valid && st.Unlocked && st.Code == license.CodeOK && st.Payload != nil
+	default:
+		return defaultGate.Allows(f)
+	}
+}
 
 // CheckFeature returns nil when the active license authorizes f, or a
-// descriptive error wrapping license.ErrLocked otherwise.
-func CheckFeature(f license.Feature) error { return defaultGate.CheckFeature(f) }
+// descriptive error wrapping license.ErrLocked (ErrLicenseRequired) otherwise.
+func CheckFeature(f license.Feature) error {
+	if Allows(f) {
+		return nil
+	}
+	return license.ErrFeatureLocked(f, defaultGate.Active())
+}
+
+// IsFreeEvalReferenceModel reports whether m is the exact, unmodified built-in
+// Cessna 172 / Navion reference aircraft (ref1_ga_c172_navion). Any geometry,
+// mass, propulsion, metadata, or spoofed-ID modification returns false.
+func IsFreeEvalReferenceModel(m *model.AircraftModel) bool {
+	if m == nil || m.Meta.ID != FreeEvalReferenceModelID {
+		return false
+	}
+	wantRev, err := canonicalFreeEvalReferenceRevision()
+	if err != nil || wantRev == "" {
+		return false
+	}
+	gotRev, err := m.ComputeRevision()
+	if err != nil || gotRev == "" {
+		return false
+	}
+	return gotRev == wantRev
+}
+
+// CheckSTEPOrDXFExport enforces FeatureCADExport for STEP AP242 and 1:1 DXF
+// exports, permitting only the exact unmodified built-in Cessna 172 reference
+// model in Free Evaluation Mode.
+func CheckSTEPOrDXFExport(m *model.AircraftModel) error {
+	if Allows(FeatureCADExport) {
+		return nil
+	}
+	if IsFreeEvalReferenceModel(m) {
+		return nil
+	}
+	return fmt.Errorf(
+		"%w: Free Evaluation Mode permits STEP AP242 and 1:1 DXF export only for the unmodified built-in Cessna 172 reference model (%s); activate an offline .nplic license to export user or modified models",
+		CheckFeature(FeatureCADExport),
+		FreeEvalReferenceModelID,
+	)
+}
+
+// CheckASMETDPExport enforces FeatureCADExport for ASME Y14.5 / ISO 128
+// drawings and Technical Data Package (TDP) bundles with no Free Evaluation exception.
+func CheckASMETDPExport() error {
+	return CheckFeature(FeatureCADExport)
+}
+
+// FormatCLILockedError formats a concise single-line CLI stderr message for a
+// locked commercial command without stack traces or multi-line output.
+func FormatCLILockedError(cmd string, _ error) string {
+	sub := strings.Join(strings.Fields(cmd), " ")
+	prefix := "aperture-cli"
+	if sub != "" {
+		prefix = "aperture-cli " + sub
+	}
+	return fmt.Sprintf(
+		"%s: requires a valid offline Nullpunkt license (pass --license <path>, set NULLPUNKT_LICENSE, or place ~/.config/nullpunkt/license.nplic)",
+		prefix,
+	)
+}
+
+// Reload re-runs offline license discovery using the current --license flag path
+// (or NULLPUNKT_LICENSE / XDG default) so placing a valid .nplic file unlocks
+// immediately without restarting or making network calls.
+func Reload() license.Status {
+	return InitFromDiscovery(LicenseFlagPath())
+}
 
 // RequiresWatermark reports whether fabrication and drawing exports must carry
 // the mandatory ASME Y14.5 evaluation watermark.
