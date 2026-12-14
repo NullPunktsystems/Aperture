@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"math"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
@@ -287,14 +289,22 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.ctrl.LogConsole("FILE", "Loaded HALE UAV")
 	case "export_tdp":
 		if path, err := s.ctrl.ExportTDPToTemp(); err != nil {
-			s.ctrl.LogConsole("TDP", "Export failed: %v", err)
+			if errors.Is(err, evalgate.ErrLicenseRequired) {
+				s.ctrl.NotifyLicenseRequired("TDP", "ASME Y14.5 / ISO 128 TDP export requires an offline .nplic license.")
+			} else {
+				s.ctrl.LogConsole("TDP", "Export failed: %v", err)
+			}
 		} else {
 			s.ctrl.LogConsole("TDP", "Exported TDP package to %s", path)
 		}
-	case "export_pdf", "export_step", "export_iges", "export_gltf", "export_3mf", "export_stl":
+	case "export_pdf", "export_step", "export_dxf", "export_iges", "export_gltf", "export_3mf", "export_stl":
 		fmtID := strings.TrimPrefix(cmdID, "export_")
 		if path, err := s.ctrl.ExportFormatToTemp(fmtID); err != nil {
-			s.ctrl.LogConsole("EXPORT", "Export %s failed: %v", strings.ToUpper(fmtID), err)
+			if errors.Is(err, evalgate.ErrLicenseRequired) {
+				s.ctrl.NotifyLicenseRequired("EXPORT", err.Error())
+			} else {
+				s.ctrl.LogConsole("EXPORT", "Export %s failed: %v", strings.ToUpper(fmtID), err)
+			}
 		} else {
 			s.ctrl.LogConsole("EXPORT", "Exported %s to %s", strings.ToUpper(fmtID), path)
 		}

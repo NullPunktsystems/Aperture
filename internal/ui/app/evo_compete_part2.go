@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"github.com/NullPunktsystems/Aperture/pkg/aero/highspeed"
 	"github.com/NullPunktsystems/Aperture/pkg/atmo"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/evo"
 	"github.com/NullPunktsystems/Aperture/pkg/evo/neural"
 	"github.com/NullPunktsystems/Aperture/pkg/fcs"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"math"
 	"os"
@@ -23,6 +25,13 @@ import (
 // StartEvo launches evolutionary optimization asynchronously in a cancelable background goroutine.
 // It returns immediately (<1ms) so the Gio UI and 3D Vulkan viewport never freeze.
 func (c *Controller) StartEvo() bool {
+	if err := evalgate.CheckFeature(evalgate.FeatureOptimize); err != nil {
+		c.mu.Lock()
+		c.LiveEvo.LastError = "Offline .nplic license required for Evolution Optimizer & MAP-Elites."
+		c.mu.Unlock()
+		c.NotifyLicenseRequired("EVO", "Evolution Optimizer, MAP-Elites, and sweeps require an offline .nplic license.")
+		return false
+	}
 	m := c.Store.Snapshot()
 	c.mu.Lock()
 	if c.LiveEvo.Running {
@@ -216,6 +225,13 @@ func (c *Controller) ResetEvo() {
 
 // RunEvolutionNow executes pkg/evo.RunEvolution synchronously for headless CLI/IPC callers.
 func (c *Controller) RunEvolutionNow() (*evo.EvolutionResult, error) {
+	if err := evalgate.CheckFeature(evalgate.FeatureOptimize); err != nil {
+		c.mu.Lock()
+		c.LiveEvo.LastError = err.Error()
+		c.mu.Unlock()
+		c.MarkDirty(DirtyLayout | DirtyCharts)
+		return nil, err
+	}
 	m := c.Store.Snapshot()
 	c.mu.Lock()
 	c.ensureEvoDefaultsLocked()
@@ -314,6 +330,13 @@ func (c *Controller) RevertEvoToBaseline() error {
 // ExportEvoGenomeJSON writes the selected candidate genome and metrics as formatted JSON
 // inside a temp-contained directory and records the export path on LiveEvoState.
 func (c *Controller) ExportEvoGenomeJSON(cand evo.Candidate) (string, error) {
+	if err := evalgate.CheckFeature(evalgate.FeatureAeroReport); err != nil {
+		c.mu.Lock()
+		c.LiveEvo.ExportNote = "Offline .nplic license required to export JSON/CSV reports."
+		c.mu.Unlock()
+		c.NotifyLicenseRequired("EXPORT", "CSV/JSON polar and genome report exports require an offline .nplic license.")
+		return "", err
+	}
 	if len(cand.Genome) == 0 && cand.Topology == nil {
 		return "", fmt.Errorf("candidate has no genome to export")
 	}
@@ -366,6 +389,14 @@ func (c *Controller) ExportEvoGenomeJSON(cand evo.Candidate) (string, error) {
 // neural.DefaultSuite().GenerateInverseAirframe, falling back to exact physics-based
 // Breguet/Raymer sizing closure when InverseDesigner-v1 weights are not yet embedded.
 func (c *Controller) SynthesizeInverseAirframe(in neural.InverseDesignerInput, minTW float64) (neural.InverseDesignerOutput, string) {
+	if err := evalgate.CheckFeature(evalgate.FeatureOptimize); err != nil {
+		c.mu.Lock()
+		c.ensureEvoDefaultsLocked()
+		c.LiveEvo.InverseNote = "Offline .nplic license required for Mission Inverse Designer."
+		c.mu.Unlock()
+		c.NotifyLicenseRequired("EVO", "Mission Inverse Designer requires an offline .nplic license.")
+		return neural.InverseDesignerOutput{}, "Locked (Free Evaluation)"
+	}
 	if minTW < 0.25 {
 		minTW = 0.25
 	} else if minTW > 1.80 {
@@ -609,6 +640,10 @@ func (c *Controller) ApplyInverseAirframe(out neural.InverseDesignerOutput) erro
 // FBWAutotuner-v1 weights are not yet embedded), commits them undoably to m.FCS.Gains,
 // and refreshes live 6-DOF eigenmodes and Bode stability margins immediately.
 func (c *Controller) AutoTuneFBW() (*FBWAutoTuneResult, error) {
+	if err := evalgate.CheckFeature(license.FeatureNeural); err != nil {
+		c.NotifyLicenseRequired("AI", "AI Auto-FBW Tune requires an offline .nplic license.")
+		return nil, err
+	}
 	m := c.Store.Snapshot()
 	c.mu.RLock()
 	massKg := math.Max(500.0, c.LiveMass.MassKg)

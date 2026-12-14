@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	bpbridge "github.com/NullPunktsystems/Aperture/pkg/blueprint/bridge"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
 )
@@ -351,6 +352,14 @@ func (c *Controller) StartExportSheetSVGAsync(sheet *vector.SheetDocument) {
 	if c == nil || sheet == nil {
 		return
 	}
+	if err := evalgate.CheckASMETDPExport(); err != nil {
+		st := c.blueprintAsync()
+		st.mu.Lock()
+		st.exportStatus = "Offline .nplic license required for ASME/ISO SVG export"
+		st.mu.Unlock()
+		c.NotifyLicenseRequired("EXPORT", "ASME Y14.5 / ISO 128 SVG blueprint export requires an offline .nplic license.")
+		return
+	}
 	outDir := c.blueprintExportDir()
 	sheetID := sheet.SheetID
 	c.startBlueprintExportJob("Exporting SVG…", func(ctx context.Context) (string, error) {
@@ -376,6 +385,14 @@ func (c *Controller) StartExportSheetSVGAsync(sheet *vector.SheetDocument) {
 // StartExportInteractiveZipAsync exports the offline interactive HTML+SVG ZIP off-thread.
 func (c *Controller) StartExportInteractiveZipAsync() {
 	if c == nil {
+		return
+	}
+	if err := evalgate.CheckASMETDPExport(); err != nil {
+		st := c.blueprintAsync()
+		st.mu.Lock()
+		st.exportStatus = "Offline .nplic license required for ASME/ISO blueprint ZIP export"
+		st.mu.Unlock()
+		c.NotifyLicenseRequired("EXPORT", "ASME Y14.5 / ISO 128 blueprint ZIP export requires an offline .nplic license.")
 		return
 	}
 	m, hw := c.ModelAndHardwareSnapshot()
@@ -415,6 +432,28 @@ func (c *Controller) StartExportFormatAsync(formatID string) {
 		return
 	}
 	id := strings.ToLower(strings.TrimSpace(formatID))
+	var gateErr error
+	var notice string
+	switch id {
+	case "step", "dxf":
+		var snap = c.Store.Snapshot()
+		gateErr = evalgate.CheckSTEPOrDXFExport(snap)
+		notice = "Free Evaluation permits STEP AP242 & 1:1 DXF only on the unmodified Cessna 172 reference model. Activate .nplic to export user models."
+	case "", "tdp_zip":
+		gateErr = evalgate.CheckASMETDPExport()
+		notice = "ASME Y14.5 / ISO 128 TDP export requires an offline .nplic license."
+	default:
+		gateErr = evalgate.CheckFeature(evalgate.FeatureCADExport)
+		notice = fmt.Sprintf("%s CAD export requires an offline .nplic license.", strings.ToUpper(id))
+	}
+	if gateErr != nil {
+		st := c.blueprintAsync()
+		st.mu.Lock()
+		st.exportStatus = notice
+		st.mu.Unlock()
+		c.NotifyLicenseRequired("EXPORT", notice)
+		return
+	}
 	label := "Exporting TDP…"
 	switch id {
 	case "pdf":

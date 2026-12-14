@@ -9,6 +9,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/aero/highspeed"
 	"github.com/NullPunktsystems/Aperture/pkg/aero/l2"
 	"github.com/NullPunktsystems/Aperture/pkg/atmo"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	flightbridge "github.com/NullPunktsystems/Aperture/pkg/flight/bridge"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/mass"
@@ -25,6 +26,10 @@ import (
 // sweep by +4 deg to reduce transonic/supersonic wave drag, showing a live translucent violet
 // 3D ghost overlay and real computed delta-CD0/CDw readout.
 func (c *Controller) CreateSweepOptProposal() (*Proposal, error) {
+	if err := evalgate.CheckFeature(evalgate.FeatureOptimize); err != nil {
+		c.NotifyLicenseRequired("EVO", "Wing sweep optimization requires an offline .nplic license.")
+		return nil, err
+	}
 	cur := c.Store.Snapshot()
 	if len(cur.Geometry.Wings) == 0 || len(cur.Geometry.Wings[0].Sections) < 2 {
 		return nil, fmt.Errorf("active aircraft has no main wing to optimize")

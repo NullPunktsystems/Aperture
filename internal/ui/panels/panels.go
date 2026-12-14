@@ -223,6 +223,7 @@ type ViewportPanel struct {
 	hwSearchEd      widget.Editor
 	hwSearchFocused bool
 	hwSearchClear   widget.Clickable
+	hwLicenseBtn    widget.Clickable
 	hwMenuList      widget.List
 	hwItemClicks    map[string]*widget.Clickable
 	hwSelectedID    string

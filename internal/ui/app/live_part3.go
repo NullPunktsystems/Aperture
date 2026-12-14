@@ -2,12 +2,14 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Aperture/pkg/aero/db"
 	"github.com/NullPunktsystems/Aperture/pkg/atmo"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint"
 	bpbridge "github.com/NullPunktsystems/Aperture/pkg/blueprint/bridge"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/fcs"
 	"github.com/NullPunktsystems/Aperture/pkg/flight"
 	flightbridge "github.com/NullPunktsystems/Aperture/pkg/flight/bridge"
@@ -319,6 +321,14 @@ func computeLiveBlueprint(ctx context.Context, m *model.AircraftModel, hw *hardw
 		})
 	}
 	if err != nil || pkg == nil {
+		if errors.Is(err, evalgate.ErrLicenseRequired) {
+			if complete, cErr := bpbridge.BuildCompleteDrawingSet(m, hw); cErr == nil && len(complete) > 0 {
+				return LiveBlueprintState{
+					Sheets:     complete,
+					DFMSummary: "Free Evaluation Mode (activate .nplic to export ASME TDP)",
+				}, nil
+			}
+		}
 		return LiveBlueprintState{DFMSummary: fmt.Sprintf("Blueprint error: %v", err)}, nil
 	}
 	allSheets := pkg.Sheets
@@ -348,6 +358,9 @@ func computeLiveBlueprint(ctx context.Context, m *model.AircraftModel, hw *hardw
 
 // ExportTDPToTemp writes the active Engineering TDP ZIP to a deterministic temp path.
 func (c *Controller) ExportTDPToTemp() (string, error) {
+	if err := evalgate.CheckASMETDPExport(); err != nil {
+		return "", err
+	}
 	c.mu.RLock()
 	data := c.LiveBlueprint.TDPArchive
 	sha := c.LiveBlueprint.TDPSHA256

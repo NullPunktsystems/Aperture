@@ -9,6 +9,7 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cad"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	geomio "github.com/NullPunktsystems/Aperture/pkg/geom/io"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/mesh"
@@ -140,6 +141,9 @@ func (c *Controller) ExportFormatToTemp(formatID string) (string, error) {
 
 	switch id {
 	case "pdf":
+		if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
+			return "", err
+		}
 		c.mu.RLock()
 		var firstSheet *vector.SheetDocument
 		if len(c.LiveBlueprint.Sheets) > 0 {
@@ -151,19 +155,49 @@ func (c *Controller) ExportFormatToTemp(formatID string) (string, error) {
 		}
 		data, err = vector.ExportPDFA(firstSheet)
 		ext = ".pdf"
+	case "dxf":
+		if err := evalgate.CheckSTEPOrDXFExport(m); err != nil {
+			return "", err
+		}
+		c.mu.RLock()
+		var firstSheet *vector.SheetDocument
+		if len(c.LiveBlueprint.Sheets) > 0 {
+			firstSheet = c.LiveBlueprint.Sheets[0]
+		}
+		c.mu.RUnlock()
+		if firstSheet == nil {
+			return "", fmt.Errorf("no blueprint sheet generated yet")
+		}
+		data, err = vector.ExportDXF(firstSheet)
+		ext = ".dxf"
 	case "step":
+		if err := evalgate.CheckSTEPOrDXFExport(m); err != nil {
+			return "", err
+		}
 		data, err = cad.ExportSTEPAP242(m, cad.STEPPMIOptions{})
 		ext = ".step"
 	case "iges":
+		if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
+			return "", err
+		}
 		data, err = cad.ExportIGES(m)
 		ext = ".igs"
 	case "stl":
+		if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
+			return "", err
+		}
 		data, err = cad.ExportWindTunnelSTL(m, cad.WindTunnelModelOptions{})
 		ext = ".stl"
 	case "3mf":
+		if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
+			return "", err
+		}
 		data, err = cad.ExportWindTunnel3MF(m, cad.WindTunnelModelOptions{})
 		ext = ".3mf"
 	case "gltf":
+		if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
+			return "", err
+		}
 		pm := buildCombinedExportMesh(m)
 		var buf bytes.Buffer
 		err = geomio.WriteGLTF2(&buf, pm, baseID)

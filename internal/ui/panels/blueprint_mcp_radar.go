@@ -13,6 +13,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
@@ -40,8 +41,9 @@ type BlueprintSheetPanel struct {
 	btnDims          widget.Clickable
 	btnChrome        widget.Clickable
 	btnStruct        widget.Clickable
-	btnExportSVG     widget.Clickable
-	btnExportHTMLZip widget.Clickable
+	btnExportSVG       widget.Clickable
+	btnExportHTMLZip   widget.Clickable
+	btnActivateLicense widget.Clickable
 
 	zoom        float64
 	panX        float64
@@ -339,7 +341,7 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 
 	showIndex := len(bp.Sheets) > 1 && gtx.Constraints.Max.X >= gtx.Dp(unit.Dp(540))
 
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	topChildren := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if narrowToolbar {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -357,6 +359,18 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 			all = append(all, layerExportChildren...)
 			return flatToolbar(gtx, th, 30, all...)
 		}),
+	}
+	if !evalgate.Allows(evalgate.FeatureCADExport) {
+		topChildren = append(topChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutLicenseNoticeStrip(
+				gtx, th,
+				"Free Evaluation: ASME/ISO blueprint & user-model CAD exports require .nplic (unmodified Cessna 172 STEP/DXF unlocked).",
+				&p.btnActivateLicense,
+				func() { p.ctrl.RequestLicenseModal() },
+			)
+		}))
+	}
+	topChildren = append(topChildren,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			if !showIndex {
 				return p.layoutBlueprintCanvas(gtx, th, &bp, activeSheet)
@@ -386,6 +400,7 @@ func (p *BlueprintSheetPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 			)
 		}),
 	)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, topChildren...)
 }
 
 func (p *BlueprintSheetPanel) layoutPartIndexSidebar(gtx layout.Context, th *theme.Theme, bp *app.LiveBlueprintState) layout.Dimensions {

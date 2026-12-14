@@ -15,6 +15,7 @@ import (
 	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/charts"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/evo"
 	"github.com/NullPunktsystems/Aperture/pkg/evo/topology"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/colab"
@@ -104,8 +105,9 @@ type EvoStudioPanel struct {
 	slInvMaxRCS     widget.Float
 	slInvMinTW      widget.Float
 	slInvCeiling    widget.Float
-	btnSynthesize   widget.Clickable
-	btnApplyInverse widget.Clickable
+	btnSynthesize      widget.Clickable
+	btnApplyInverse    widget.Clickable
+	btnActivateLicense widget.Clickable
 
 	// Resizable workspace splitters
 	setupSplitRatio   float64
@@ -223,10 +225,22 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 	pxPerDp := max(gtx.Metric.PxPerDp, 1)
 	panelW := float32(gtx.Constraints.Max.X) / pxPerDp
 
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	evoChildren := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return p.layoutStudioHeader(gtx, th)
 		}),
+	}
+	if !evalgate.Allows(evalgate.FeatureOptimize) {
+		evoChildren = append(evoChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutLicenseNoticeStrip(
+				gtx, th,
+				"Free Evaluation: Evolution Optimizer, Mission Inverse Designer, and sweeps require an offline .nplic license.",
+				&p.btnActivateLicense,
+				func() { p.ctrl.RequestLicenseModal() },
+			)
+		}))
+	}
+	evoChildren = append(evoChildren,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			if p.activeTab == 1 {
 				p.list.Axis = layout.Vertical
@@ -311,6 +325,7 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 			})
 		}),
 	)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, evoChildren...)
 }
 
 func (p *EvoStudioPanel) layoutStudioHeader(gtx layout.Context, th *theme.Theme) layout.Dimensions {

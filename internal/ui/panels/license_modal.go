@@ -7,6 +7,7 @@ import (
 	"gioui.org/layout"
 
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
@@ -28,7 +29,10 @@ func NewLicenseModal() *LicenseModal {
 		AppName:       "Aperture",
 		DefaultAPIURL: uiapp.DefaultLicenseRefreshAPI,
 		FeaturesSummary: func(st license.Status) string {
-			return fmt.Sprintf("MCP=%v  Neural=%v  OEM Catalog=%v",
+			return fmt.Sprintf("CAD=%v  Studio=%v  Optimize=%v  MCP=%v  AI=%v  OEM=%v",
+				evalgate.Allows(evalgate.FeatureCADExport),
+				evalgate.Allows(evalgate.FeatureStudioRender),
+				evalgate.Allows(evalgate.FeatureOptimize),
 				st.Allows(license.FeatureMCP),
 				st.Allows(license.FeatureNeural),
 				st.Allows(license.FeatureOEMCatalog),

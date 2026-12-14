@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/kinematics"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/app/async"
@@ -827,6 +828,10 @@ func (c *Controller) CloseCyclesOverlay() {
 // StartCyclesRender launches a non-blocking headless Blender Cycles render for
 // the active 3D scene and camera via Gongjang-core/pkg/app/async, cancelling any prior job.
 func (c *Controller) StartCyclesRender(preset cycles.Preset) {
+	if err := evalgate.CheckFeature(evalgate.FeatureStudioRender); err != nil {
+		c.NotifyLicenseRequired("STUDIO", "Studio Cycles rendering & video export require an offline .nplic license.")
+		return
+	}
 	if preset == "" {
 		preset = cycles.PresetStudioDark
 	}

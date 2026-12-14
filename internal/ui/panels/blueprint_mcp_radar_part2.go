@@ -18,6 +18,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -336,11 +337,12 @@ func (p *BlueprintSheetPanel) paintBlueprintDrawList(
 // BlueprintDFMPanel renders a unified ExportFormatBar driven by exports.json,
 // Auto-Repair action, hairline summary rows, and a DenseGridTable of DFM findings.
 type BlueprintDFMPanel struct {
-	ctrl         *app.Controller
-	exportClicks []widget.Clickable
-	btnExport    widget.Clickable
-	btnRepair    widget.Clickable
-	list         widget.List
+	ctrl               *app.Controller
+	exportClicks       []widget.Clickable
+	btnExport          widget.Clickable
+	btnRepair          widget.Clickable
+	btnActivateLicense widget.Clickable
+	list               widget.List
 }
 
 func (p *BlueprintDFMPanel) ID() dock.PanelID { return "blueprint_dfm" }
@@ -501,7 +503,7 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 	}
 
 	p.list.Axis = layout.Vertical
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	dfmChildren := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if panelW < 460 {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -518,12 +520,23 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 				layout.Rigid(repairWidget),
 			)
 		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
-				return rows[i](gtx)
-			})
-		}),
-	)
+	}
+	if !evalgate.Allows(evalgate.FeatureCADExport) {
+		dfmChildren = append(dfmChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutLicenseNoticeStrip(
+				gtx, th,
+				"Free Evaluation: STEP/DXF unlocked on unmodified Cessna 172; .nplic unlocks user CAD & ASME TDP.",
+				&p.btnActivateLicense,
+				func() { p.ctrl.RequestLicenseModal() },
+			)
+		}))
+	}
+	dfmChildren = append(dfmChildren, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+		return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+			return rows[i](gtx)
+		})
+	}))
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, dfmChildren...)
 }
 
 // MCPReviewPanel renders Mode 6 AI/MCP live IPC status, tool namespaces diagnostics,

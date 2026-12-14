@@ -11,6 +11,7 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cad"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/livery"
 	apscene "github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	gjapp "github.com/NullPunktsystems/Gongjang-core/pkg/app"
@@ -405,6 +406,9 @@ func (e *apertureSTEPExporter) Export(ctx context.Context, targetPath string) er
 	if snap == nil {
 		return fmt.Errorf("aperture: nil aircraft snapshot")
 	}
+	if err := evalgate.CheckSTEPOrDXFExport(snap); err != nil {
+		return err
+	}
 	raw, err := cad.ExportSTEPAP242(snap, cad.STEPPMIOptions{})
 	if err != nil {
 		return err
@@ -438,6 +442,9 @@ func (e *apertureBlueprintZIPExporter) Export(ctx context.Context, targetPath st
 	snap := e.ctrl.Store.Snapshot()
 	if snap == nil {
 		return fmt.Errorf("aperture: nil aircraft snapshot")
+	}
+	if err := evalgate.CheckASMETDPExport(); err != nil {
+		return err
 	}
 	pkg, err := blueprint.ExportTDP(ctx, snap, blueprint.TDPConfig{AllowPrototypeWaiver: true})
 	if err != nil {

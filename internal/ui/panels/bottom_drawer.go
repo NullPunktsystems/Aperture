@@ -16,8 +16,10 @@ import (
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Aperture/pkg/airframevcs"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/evo/neural"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -42,10 +44,11 @@ type BottomDrawer struct {
 	commentClicks map[string]*widget.Clickable
 	resolveClicks map[string]*widget.Clickable
 
-	lastRev   model.RevisionID
-	lastScan  airframevcs.ScanReport
-	lastCop   neural.AirframeCopilotReport
-	hasCached bool
+	lastRev      model.RevisionID
+	lastScan     airframevcs.ScanReport
+	lastCop      neural.AirframeCopilotReport
+	lastUnlocked bool
+	hasCached    bool
 }
 
 // NewBottomDrawer creates a retained-state Collapsible Bottom Engineering Console Drawer.
@@ -85,9 +88,15 @@ func (d *BottomDrawer) RefreshNow() {
 		Comments: d.ctrl.CommentStore(),
 	}
 	d.lastScan = airframevcs.ScanAirframeBugs(cfg)
-	copIn := airframevcs.BuildCopilotInput(cfg, d.lastScan)
-	d.lastCop = neural.EvaluateAirframeCopilot(copIn)
+	unlocked := evalgate.Allows(license.FeatureNeural)
+	if unlocked {
+		copIn := airframevcs.BuildCopilotInput(cfg, d.lastScan)
+		d.lastCop = neural.EvaluateAirframeCopilot(copIn)
+	} else {
+		d.lastCop = neural.AirframeCopilotReport{}
+	}
 	d.lastRev = cur.Revision
+	d.lastUnlocked = unlocked
 	d.hasCached = true
 }
 
@@ -99,7 +108,8 @@ func (d *BottomDrawer) ensureFresh() {
 	if cur == nil {
 		return
 	}
-	if !d.hasCached || cur.Revision != d.lastRev {
+	unlocked := evalgate.Allows(license.FeatureNeural)
+	if !d.hasCached || cur.Revision != d.lastRev || unlocked != d.lastUnlocked {
 		d.RefreshNow()
 	}
 }
@@ -284,6 +294,15 @@ func (d *BottomDrawer) buildProblems() ([]coreide.ProblemItem, map[string]math3d
 }
 
 func (d *BottomDrawer) buildCopilotTelemetry() []coreide.TelemetryItem {
+	if !evalgate.Allows(license.FeatureNeural) {
+		return []coreide.TelemetryItem{
+			{
+				Category: "LICENSE",
+				Label:    "AI Copilot & 22 Surrogates",
+				Value:    "Locked in Free Evaluation — activate offline .nplic via Help -> License Settings",
+			},
+		}
+	}
 	latencyUs := d.lastCop.LatencyMicros
 	if latencyUs <= 0 {
 		latencyUs = 79.3

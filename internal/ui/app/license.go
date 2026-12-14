@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 )
 
 // DefaultLicenseRefreshAPI is the default endpoint used only when the user
@@ -58,4 +60,40 @@ func (c *Controller) ImportLicenseBytes(raw []byte) (license.Status, string, err
 // file to the active license destination without any network I/O.
 func (c *Controller) ImportLicenseFile(path string) (license.Status, string, error) {
 	return c.licenseActions().ImportFile(path)
+}
+
+// RequestLicenseModal asks the desktop shell to open the offline License modal
+// on the next UI frame without blocking the caller.
+func (c *Controller) RequestLicenseModal() {
+	if c == nil {
+		return
+	}
+	c.licenseModalRequested.Store(true)
+	c.MarkDirty(DirtyLayout)
+}
+
+// ConsumeLicenseModalRequest reports whether a UI action requested the License
+// modal and resets the pending flag atomically.
+func (c *Controller) ConsumeLicenseModalRequest() bool {
+	if c == nil {
+		return false
+	}
+	return c.licenseModalRequested.Swap(false)
+}
+
+// NotifyLicenseRequired records a quiet non-blocking notice and requests the
+// offline .nplic activation modal when a locked commercial action is triggered.
+func (c *Controller) NotifyLicenseRequired(source, detail string) {
+	if c == nil {
+		return
+	}
+	if source == "" {
+		source = "LICENSE"
+	}
+	if detail == "" {
+		detail = "This feature requires an offline Nullpunkt .nplic license."
+	}
+	c.LogConsole(source, "%s", detail)
+	c.PushToast(appbase.ToastInfo, detail, 5*time.Second)
+	c.RequestLicenseModal()
 }

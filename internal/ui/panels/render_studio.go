@@ -23,6 +23,7 @@ import (
 	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/render/cycles"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
@@ -74,8 +75,9 @@ type RenderStudioPanel struct {
 	camFit     widget.Clickable
 	liveryPrev widget.Clickable
 	liveryNext widget.Clickable
-	cyclesBtn  widget.Clickable
-	savePNGBtn widget.Clickable
+	cyclesBtn          widget.Clickable
+	savePNGBtn         widget.Clickable
+	btnActivateLicense widget.Clickable
 
 	lastSaveMsg string
 }
@@ -106,6 +108,15 @@ func (p *RenderStudioPanel) Close() error {
 
 // SetLiveRT switches between Studio PBR 4x MSAA (false) and Live GPU Path Tracing (true).
 func (p *RenderStudioPanel) SetLiveRT(on bool) {
+	if on && !evalgate.Allows(evalgate.FeatureStudioRender) {
+		p.renderMu.Lock()
+		p.liveRT = false
+		p.renderMu.Unlock()
+		if p.ctrl != nil {
+			p.ctrl.NotifyLicenseRequired("STUDIO", "Studio GPU Raytracing & Cycles require an offline .nplic license.")
+		}
+		return
+	}
 	p.renderMu.Lock()
 	if p.liveRT != on {
 		p.liveRT = on
@@ -209,14 +220,25 @@ func (p *RenderStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 	}
 	p.ensureCameraFitted()
 
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	children := []layout.FlexChild{
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return p.layoutCanvas(gtx, th)
 		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return p.layoutControlStrip(gtx, th, stripH)
-		}),
-	)
+	}
+	if !evalgate.Allows(evalgate.FeatureStudioRender) {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutLicenseNoticeStrip(
+				gtx, th,
+				"Free Evaluation: Studio GPU Raytracing, Cycles & Video export require an offline .nplic license.",
+				&p.btnActivateLicense,
+				func() { p.ctrl.RequestLicenseModal() },
+			)
+		}))
+	}
+	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return p.layoutControlStrip(gtx, th, stripH)
+	}))
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
 func (p *RenderStudioPanel) layoutCanvas(gtx layout.Context, th *theme.Theme) layout.Dimensions {
@@ -230,7 +252,7 @@ func (p *RenderStudioPanel) layoutCanvas(gtx layout.Context, th *theme.Theme) la
 
 	interactive := p.dragging
 	effectiveShading := swrast.ShadingMatte
-	if p.liveRT && !interactive {
+	if p.liveRT && !interactive && evalgate.Allows(evalgate.FeatureStudioRender) {
 		effectiveShading = swrast.ShadingPathTrace
 	}
 	renderScene := p.ctrl.SceneWithFocus(p.ctrl.Scene())

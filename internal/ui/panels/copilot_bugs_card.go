@@ -14,9 +14,11 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/airframevcs"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/evo/neural"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
@@ -47,14 +49,16 @@ type CopilotBugsCard struct {
 	ctrl     *app.Controller
 	comments *airframevcs.CommentStore
 
-	lastRev   model.RevisionID
-	lastScan  airframevcs.ScanReport
-	lastCop   neural.AirframeCopilotReport
-	hasCached bool
+	lastRev      model.RevisionID
+	lastScan     airframevcs.ScanReport
+	lastCop      neural.AirframeCopilotReport
+	lastUnlocked bool
+	hasCached    bool
 
-	rowList       widget.List
-	btnRefresh    widget.Clickable
-	btnAddNote    widget.Clickable
+	rowList            widget.List
+	btnRefresh         widget.Clickable
+	btnAddNote         widget.Clickable
+	btnActivateLicense widget.Clickable
 	fixClicks     map[string]*widget.Clickable
 	focusClicks   map[string]*widget.Clickable
 	resolveClicks map[string]*widget.Clickable
@@ -95,9 +99,15 @@ func (c *CopilotBugsCard) RefreshNow() {
 		Comments: c.comments,
 	}
 	c.lastScan = airframevcs.ScanAirframeBugs(cfg)
-	copIn := airframevcs.BuildCopilotInput(cfg, c.lastScan)
-	c.lastCop = neural.EvaluateAirframeCopilot(copIn)
+	unlocked := evalgate.Allows(license.FeatureNeural)
+	if unlocked {
+		copIn := airframevcs.BuildCopilotInput(cfg, c.lastScan)
+		c.lastCop = neural.EvaluateAirframeCopilot(copIn)
+	} else {
+		c.lastCop = neural.AirframeCopilotReport{}
+	}
 	c.lastRev = cur.Revision
+	c.lastUnlocked = unlocked
 	c.hasCached = true
 }
 
@@ -109,7 +119,8 @@ func (c *CopilotBugsCard) ensureFresh() {
 	if cur == nil {
 		return
 	}
-	if !c.hasCached || cur.Revision != c.lastRev {
+	unlocked := evalgate.Allows(license.FeatureNeural)
+	if !c.hasCached || cur.Revision != c.lastRev || unlocked != c.lastUnlocked {
 		c.RefreshNow()
 	}
 }
@@ -124,40 +135,44 @@ func (c *CopilotBugsCard) buildRows() []copilotRow {
 	cmts := c.comments.List()
 	rows := make([]copilotRow, 0, 8+len(c.lastScan.Bugs)+len(cmts))
 
+	if evalgate.Allows(license.FeatureNeural) {
+		rows = append(rows,
+			copilotRow{kind: rowKindHeader, label: "ALWAYS-ON 5-MODEL AIRFRAME COPILOT"},
+			copilotRow{
+				kind:  rowKindMetric,
+				even:  false,
+				label: "Stability & Trim Advisor",
+				value: fmt.Sprintf("SM %.1f%% MAC | Trim %.1f deg | Zeta %.2f | CG Shift %+.2f m",
+					c.lastCop.StabilityTrim.StaticMarginPct,
+					c.lastCop.StabilityTrim.TrimAoADeg,
+					c.lastCop.StabilityTrim.LongitudinalDampingRatio,
+					c.lastCop.StabilityTrim.RecCGShiftM),
+			},
+		)
+		rows = appendCopilotObservablesRow(rows, c.lastCop)
+		rows = append(rows,
+			copilotRow{
+				kind:  rowKindMetric,
+				even:  false,
+				label: "Structural Flutter Oracle",
+				value: fmt.Sprintf("Flutter Margin %.2fx | Root Stress %.0f%% | Spar Delta %+.1f mm",
+					c.lastCop.FlutterOracle.FlutterSpeedMargin,
+					c.lastCop.FlutterOracle.WingRootVonMisesRatio*100.0,
+					c.lastCop.FlutterOracle.OptSparCapDeltaMM),
+			},
+			copilotRow{
+				kind:  rowKindMetric,
+				even:  true,
+				label: "Bay Packaging Critic",
+				value: fmt.Sprintf("Packing %.0f/100 | Thermal/CG %.0f/100 | Nudge (%+.2f, %+.2f) m",
+					c.lastCop.BayCritic.PackingEfficiencyScore,
+					c.lastCop.BayCritic.ThermalCGBalanceScore,
+					c.lastCop.BayCritic.OptBayNudgeXM,
+					c.lastCop.BayCritic.OptBayNudgeZM),
+			},
+		)
+	}
 	rows = append(rows,
-		copilotRow{kind: rowKindHeader, label: "ALWAYS-ON 5-MODEL AIRFRAME COPILOT"},
-		copilotRow{
-			kind:  rowKindMetric,
-			even:  false,
-			label: "Stability & Trim Advisor",
-			value: fmt.Sprintf("SM %.1f%% MAC | Trim %.1f deg | Zeta %.2f | CG Shift %+.2f m",
-				c.lastCop.StabilityTrim.StaticMarginPct,
-				c.lastCop.StabilityTrim.TrimAoADeg,
-				c.lastCop.StabilityTrim.LongitudinalDampingRatio,
-				c.lastCop.StabilityTrim.RecCGShiftM),
-		},
-	)
-	rows = appendCopilotObservablesRow(rows, c.lastCop)
-	rows = append(rows,
-		copilotRow{
-			kind:  rowKindMetric,
-			even:  false,
-			label: "Structural Flutter Oracle",
-			value: fmt.Sprintf("Flutter Margin %.2fx | Root Stress %.0f%% | Spar Delta %+.1f mm",
-				c.lastCop.FlutterOracle.FlutterSpeedMargin,
-				c.lastCop.FlutterOracle.WingRootVonMisesRatio*100.0,
-				c.lastCop.FlutterOracle.OptSparCapDeltaMM),
-		},
-		copilotRow{
-			kind:  rowKindMetric,
-			even:  true,
-			label: "Bay Packaging Critic",
-			value: fmt.Sprintf("Packing %.0f/100 | Thermal/CG %.0f/100 | Nudge (%+.2f, %+.2f) m",
-				c.lastCop.BayCritic.PackingEfficiencyScore,
-				c.lastCop.BayCritic.ThermalCGBalanceScore,
-				c.lastCop.BayCritic.OptBayNudgeXM,
-				c.lastCop.BayCritic.OptBayNudgeZM),
-		},
 		copilotRow{kind: rowKindHeader, label: fmt.Sprintf("AIRFRAME BUG-FINDER (%d)", len(c.lastScan.Bugs))},
 	)
 
@@ -194,10 +209,22 @@ func (c *CopilotBugsCard) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 	c.rowList.Axis = layout.Vertical
 	rows := c.buildRows()
 
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return c.layoutCopilotBanner(gtx, th)
 		}),
+	}
+	if !evalgate.Allows(license.FeatureNeural) {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutLicenseNoticeStrip(
+				gtx, th,
+				"Free Evaluation: 5-Model AI Copilot & 22 local AI surrogates require an offline .nplic license.",
+				&c.btnActivateLicense,
+				func() { c.ctrl.RequestLicenseModal() },
+			)
+		}))
+	}
+	children = append(children,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return c.rowList.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 				row := rows[i]
@@ -227,6 +254,7 @@ func (c *CopilotBugsCard) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 			})
 		}),
 	)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
 func (c *CopilotBugsCard) layoutCopilotBanner(gtx layout.Context, th *theme.Theme) layout.Dimensions {

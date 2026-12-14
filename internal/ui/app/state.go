@@ -368,10 +368,11 @@ type Controller struct {
 	ProjectName      string
 	RemoteVaultID    string
 	RemoteVaultRev   int64
-	projectEncrypted atomic.Bool
-	showStartScreen  atomic.Bool
-	showLockModal    atomic.Bool
-	textInputFocused atomic.Bool
+	projectEncrypted      atomic.Bool
+	showStartScreen       atomic.Bool
+	showLockModal         atomic.Bool
+	licenseModalRequested atomic.Bool
+	textInputFocused      atomic.Bool
 	cseFocused       atomic.Bool
 	physicsGen       atomic.Uint64
 	vaultSecret      *storage.SecretBuf

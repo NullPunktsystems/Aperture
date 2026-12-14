@@ -11,8 +11,10 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/render/cycles"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
@@ -481,10 +483,15 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 	pgtx.Constraints.Min = image.Pt(popW, popMaxH)
 	pgtx.Constraints.Max = image.Pt(popW, popMaxH)
 
+	oemUnlocked := evalgate.Allows(license.FeatureOEMCatalog)
 	countBadge := fmt.Sprintf("%d / %d", len(entries), totalCatalog)
 	searchHint := fmt.Sprintf("Search %d OEM/ATA items...", totalCatalog)
+	if !oemUnlocked {
+		countBadge = fmt.Sprintf("%d / %d (Eval)", len(entries), totalCatalog)
+		searchHint = fmt.Sprintf("Search %d starter items...", totalCatalog)
+	}
 
-	dims := layout.Flex{Axis: layout.Vertical}.Layout(pgtx,
+	popChildren := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.DockHeader(gtx, th, "Hardware & Systems", func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, countBadge)
@@ -495,6 +502,21 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 				return lbl.Layout(gtx)
 			})
 		}),
+	}
+	if !oemUnlocked {
+		popChildren = append(popChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutLicenseNoticeStrip(
+				gtx, th,
+				"Free Evaluation includes 12 starter hardware items. Activate .nplic for the full 123-item OEM catalog.",
+				&p.hwLicenseBtn,
+				func() {
+					p.SetHardwareMenuOpen(false)
+					c.RequestLicenseModal()
+				},
+			)
+		}))
+	}
+	popChildren = append(popChildren,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			bodyH := gtx.Constraints.Max.Y
 			layoutLeftCol := func(gtx layout.Context) layout.Dimensions {
@@ -702,18 +724,17 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 					rgtx.Constraints = layout.Exact(image.Pt(rightColW, bodyH))
 					if !hasSelected {
 						paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(rightColW, bodyH)}.Op())
-						return layout.Center.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, "Select an item to preview")
-							lbl.TextSize = unit.Sp(12)
-							lbl.Color = th.Pal.TextMuted
-							return lbl.Layout(gtx)
-						})
+						lbl := material.Body2(th.Mat, "Select an item to preview")
+						lbl.TextSize = unit.Sp(12)
+						lbl.Color = th.Pal.TextMuted
+						return components.CenteredLabel(rgtx, bodyH, layout.Center, lbl)
 					}
 					return p.hwPrev.Layout(rgtx, th, selectedEntry, p.addHardwareEntry)
 				}),
 			)
 		}),
 	)
+	dims := layout.Flex{Axis: layout.Vertical}.Layout(pgtx, popChildren...)
 	popCall := popMacro.Stop()
 
 	box := image.Rect(0, 0, popW, dims.Size.Y)

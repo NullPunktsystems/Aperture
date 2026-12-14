@@ -255,6 +255,9 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 
 		// Help -> Offline License & Activation Modal Overlay
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			if s.ctrl.ConsumeLicenseModalRequest() && s.licenseModal != nil {
+				s.licenseModal.Open()
+			}
 			return s.licenseModal.Layout(gtx, s.th, s.ctrl)
 		}),
 	)
