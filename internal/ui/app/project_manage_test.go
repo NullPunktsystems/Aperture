@@ -19,7 +19,7 @@ func TestLocalProjectManageLifecycleAndPathGuards(t *testing.T) {
 		t.Fatalf("write orig: %v", err)
 	}
 
-	// Path traversal / outside-dir guards must fail closed.
+	// Path traversal / outside-dir / symlink-escape guards must fail closed.
 	if _, err := RenameLocalProject(dir, outsideFile, "pwned"); err == nil {
 		t.Fatal("expected RenameLocalProject to reject outside file")
 	}
@@ -28,6 +28,19 @@ func TestLocalProjectManageLifecycleAndPathGuards(t *testing.T) {
 	}
 	if err := DeleteLocalProject(dir, outsideFile); err == nil {
 		t.Fatal("expected DeleteLocalProject to reject outside file")
+	}
+	symlinkEscape := filepath.Join(dir, "symlink-escape.aperture")
+	if err := os.Symlink(outsideFile, symlinkEscape); err != nil {
+		t.Fatalf("create symlink escape: %v", err)
+	}
+	if _, err := RenameLocalProject(dir, symlinkEscape, "pwned"); err == nil {
+		t.Fatal("expected RenameLocalProject to reject symlink escaping projects dir")
+	}
+	if _, err := DuplicateLocalProject(dir, symlinkEscape); err == nil {
+		t.Fatal("expected DuplicateLocalProject to reject symlink escaping projects dir")
+	}
+	if err := DeleteLocalProject(dir, symlinkEscape); err == nil {
+		t.Fatal("expected DeleteLocalProject to reject symlink escaping projects dir")
 	}
 
 	// Duplicate creates alpha-copy.aperture with identical bytes.

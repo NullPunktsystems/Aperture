@@ -28,13 +28,23 @@ func envOrDefault(key, def string) string {
 }
 
 // PortalAccountURL returns the configured Nullpunkt account portal URL.
-func (c *Controller) PortalAccountURL() string {
+func PortalAccountURL() string {
 	return envOrDefault("NULLPUNKT_PORTAL_URL", DefaultLicensePortalURL)
 }
 
 // PortalSeatsURL returns the configured Nullpunkt Enterprise seat management URL.
+func PortalSeatsURL() string {
+	return envOrDefault("NULLPUNKT_PORTAL_SEATS_URL", strings.TrimRight(PortalAccountURL(), "#")+"#seats")
+}
+
+// PortalAccountURL returns the configured Nullpunkt account portal URL.
+func (c *Controller) PortalAccountURL() string {
+	return PortalAccountURL()
+}
+
+// PortalSeatsURL returns the configured Nullpunkt Enterprise seat management URL.
 func (c *Controller) PortalSeatsURL() string {
-	return envOrDefault("NULLPUNKT_PORTAL_SEATS_URL", strings.TrimRight(c.PortalAccountURL(), "#")+"#seats")
+	return PortalSeatsURL()
 }
 
 func (c *Controller) authClient() *authclient.Client {

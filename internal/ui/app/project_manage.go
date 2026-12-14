@@ -98,7 +98,7 @@ func DuplicateLocalProject(projectsDir, srcPath string) (string, error) {
 		return "", errors.New("could not allocate unique duplicate filename")
 	}
 
-	srcFi, err := os.Stat(absSrc)
+	srcFi, err := os.Lstat(absSrc)
 	if err != nil {
 		return "", fmt.Errorf("stat source project: %w", err)
 	}

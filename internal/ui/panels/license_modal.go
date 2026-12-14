@@ -35,13 +35,12 @@ func NewLicenseModal() *LicenseModal {
 	m := &LicenseModal{
 		pill: pill,
 	}
-	var nilCtrl *uiapp.Controller
 	cfg := licenseui.Config{
 		AppName:          "Aperture",
 		AppID:            evalgate.AppID,
 		InStandardBundle: evalgate.InStandardBundle,
-		PortalAccountURL: nilCtrl.PortalAccountURL(),
-		PortalSeatsURL:   nilCtrl.PortalSeatsURL(),
+		PortalAccountURL: uiapp.PortalAccountURL(),
+		PortalSeatsURL:   uiapp.PortalSeatsURL(),
 		Status: func() license.Status {
 			if m.ctrl == nil {
 				return license.Status{Code: license.CodeNoLicense}
@@ -263,13 +262,28 @@ func (m *LicenseModal) HandleStatusTrigger(ctrl *uiapp.Controller) {
 	}
 }
 
+// SetPopoverTopOffsetDp configures the AccountPopover top anchor offset in dp
+// (default 38dp when dp <= 0).
+func (m *LicenseModal) SetPopoverTopOffsetDp(dp int) {
+	if m != nil && m.popover != nil {
+		m.popover.SetTopOffsetDp(dp)
+	}
+}
+
 // LayoutStatusPill renders Gongjang-core's compact top-bar licenseui.StatusPill
 // and dispatches click triggers to AccountPopover (active) or ActivationModal (inactive).
 func (m *LicenseModal) LayoutStatusPill(gtx layout.Context, th *theme.Theme, ctrl *uiapp.Controller) layout.Dimensions {
+	return m.LayoutStatusPillSized(gtx, th, ctrl, 0)
+}
+
+// LayoutStatusPillSized renders Gongjang-core's compact top-bar licenseui.StatusPill
+// at heightDp (or default 26dp when heightDp <= 0) and dispatches click triggers.
+func (m *LicenseModal) LayoutStatusPillSized(gtx layout.Context, th *theme.Theme, ctrl *uiapp.Controller, heightDp int) layout.Dimensions {
 	if m == nil || m.pill == nil || th == nil || ctrl == nil {
 		return layout.Dimensions{}
 	}
 	m.ctrl = ctrl
+	m.pill.SetHeightDp(heightDp)
 	now := gtx.Now
 	if now.IsZero() {
 		now = time.Now()

@@ -503,6 +503,14 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	if img := assets.AppIconImage(); img != nil {
 		s.appIconOp = paint.NewImageOp(img)
 		s.appIconSize = img.Bounds().Size()
+		if s.appIconSize.X > 0 && s.appIconSize.Y > 0 {
+			startScreen.SetAppIcon(func(gtx layout.Context, sizePx int) layout.Dimensions {
+				if sizePx <= 0 {
+					return layout.Dimensions{}
+				}
+				return widget.Image{Src: s.appIconOp, Fit: widget.Contain}.Layout(gtx)
+			})
+		}
 	}
 	s.cmdPalette = panels.NewCommandPalette(ctrl, s.dispatchCommand)
 	s.registerCommands()
@@ -510,7 +518,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		if s.licenseModal == nil {
 			return layout.Dimensions{}
 		}
-		return s.licenseModal.LayoutStatusPill(gtx, th, ctrl)
+		return s.licenseModal.LayoutStatusPillSized(gtx, th, ctrl, 30)
 	})
 
 	configureStartupLicenseGate(ctrl, s.licenseModal, time.Now().UTC())
@@ -578,6 +586,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			// Render Start Screen when active (bypasses 4-zone IDE workbench),
 			// gating with the blocking Login Screen or startup Grace/Gift popups.
 			if ctrl.IsStartScreenOpen() {
+				if s.licenseModal != nil {
+					s.licenseModal.SetPopoverTopOffsetDp(54)
+				}
 				if ctrl.ConsumeLicenseModalRequest() && s.licenseModal != nil {
 					s.licenseModal.Open()
 				}
@@ -617,6 +628,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				}
 			}
 
+			if s.licenseModal != nil {
+				s.licenseModal.SetPopoverTopOffsetDp(36)
+			}
 			s.layoutWorkbench(gtx)
 			s.handleGlobalKeys(gtx)
 

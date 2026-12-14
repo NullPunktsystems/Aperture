@@ -33,6 +33,7 @@ type StartScreen struct {
 	mu           sync.Mutex
 	ctrl         *app.Controller
 	headerRight  func(gtx layout.Context, th *theme.Theme) layout.Dimensions
+	appIcon      func(gtx layout.Context, sizePx int) layout.Dimensions
 	draftName    string
 	draftPass    string
 	draftConfirm string
@@ -67,6 +68,15 @@ func NewStartScreen(projectsDir string) *StartScreen {
 		Subtitle:   "Project Hub",
 		StorageDir: projectsDir,
 		Templates:  templates,
+		AppIcon: func(gtx layout.Context, sizePx int) layout.Dimensions {
+			s.mu.Lock()
+			fn := s.appIcon
+			s.mu.Unlock()
+			if fn == nil {
+				return layout.Dimensions{}
+			}
+			return fn(gtx, sizePx)
+		},
 		HeaderRight: func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 			s.mu.Lock()
 			fn := s.headerRight
@@ -191,6 +201,14 @@ func (s *StartScreen) bindCtrl(ctrl *app.Controller) {
 func (s *StartScreen) SetHeaderRight(fn func(gtx layout.Context, th *theme.Theme) layout.Dimensions) {
 	s.mu.Lock()
 	s.headerRight = fn
+	s.mu.Unlock()
+}
+
+// SetAppIcon registers an optional application logo renderer (drawn at sizePx x sizePx)
+// in the Start Screen top bar.
+func (s *StartScreen) SetAppIcon(fn func(gtx layout.Context, sizePx int) layout.Dimensions) {
+	s.mu.Lock()
+	s.appIcon = fn
 	s.mu.Unlock()
 }
 
