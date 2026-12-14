@@ -20,41 +20,10 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
-// Shared Shift Fine-Precision constants (matching Shared Contract #1).
 const (
-	fuselageFineDragScale     = 0.2
-	fuselageFinePrecisionStep = 0.001 // 1 mm in meters
-	fuselageLinearSnapStepM   = 0.05
-	fuselageLoopRotSnapDeg    = 5.0
+	fuselageLinearSnapStepM = 0.05
+	fuselageLoopRotSnapDeg  = 5.0
 )
-
-func fuselageIsShiftFineDrag(mods key.Modifiers) bool {
-	return mods.Contain(key.ModShift)
-}
-
-func fuselageApplyFineDelta(delta float64, fine bool) float64 {
-	if fine {
-		return delta * fuselageFineDragScale
-	}
-	return delta
-}
-
-func fuselageApplySnapOrFine(val, step float64, snapEnabled, fine bool) float64 {
-	if fine {
-		return math.Round(val/fuselageFinePrecisionStep) * fuselageFinePrecisionStep
-	}
-	if snapEnabled && step > 0 {
-		return math.Round(val/step) * step
-	}
-	return val
-}
-
-func fuselageFineModeTag(fine bool) string {
-	if fine {
-		return "FINE"
-	}
-	return ""
-}
 
 type fuselageSculptState struct {
 	loopGizmoMode   string // "move" | "scale" | "rotate"
@@ -399,10 +368,10 @@ func (p *ViewportPanel) previewFuselageModalOp(pos f32.Point, physW, physH int, 
 	if cur == nil || st.modalFusIdx < 0 || st.modalFusIdx >= len(cur.Geometry.Fuselages) {
 		return
 	}
-	fine := fuselageIsShiftFineDrag(mods)
+	fine := p.gizmoShiftKeyHeld || isShiftFineDrag(mods)
 	st.modalFine = fine
 	fineTag := ""
-	if tag := fuselageFineModeTag(fine); tag != "" {
+	if tag := fineModeTag(fine); tag != "" {
 		fineTag = " [" + tag + "]"
 	}
 	dxPx := float64(pos.X - st.modalStartPos.X)
@@ -414,10 +383,10 @@ func (p *ViewportPanel) previewFuselageModalOp(pos f32.Point, physW, physH int, 
 	switch st.modalKind {
 	case "extrude":
 		axisX, _, axisZ := fuselageLocalAxes(st.modalOrigFus.RotationDeg)
-		dX := fuselageApplyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, st.modalAnchor, axisX, dxPx, dyPx, physW, physH, false), fine)
-		dZ := fuselageApplyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, st.modalAnchor, axisZ, dxPx, dyPx, physW, physH, false), fine)
-		dX = fuselageApplySnapOrFine(dX, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
-		dZ = fuselageApplySnapOrFine(dZ, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
+		dX := applyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, st.modalAnchor, axisX, dxPx, dyPx, physW, physH, false), fine)
+		dZ := applyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, st.modalAnchor, axisZ, dxPx, dyPx, physW, physH, false), fine)
+		dX = applySnapOrFine(dX, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
+		dZ = applySnapOrFine(dZ, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
 		st.dragDeltaX, st.dragDeltaY, st.dragDeltaZ = dX, 0, dZ
 		next, ok := app.MoveFuselageStationXYZSpec(st.modalOrigFus, st.modalStaIdx, dX, 0, dZ)
 		if !ok {
@@ -431,7 +400,7 @@ func (p *ViewportPanel) previewFuselageModalOp(pos f32.Point, physW, physH int, 
 			p.ctrl.SetPreviewModel(clone)
 		}
 	case "scale":
-		factor := math.Exp(fuselageApplyFineDelta(dxPx*0.008-dyPx*0.006, fine))
+		factor := math.Exp(applyFineDelta(dxPx*0.008-dyPx*0.006, fine))
 		factor = clampF64(factor, 0.05, 10.0)
 		sY, sZ := factor, factor
 		axisLbl := "YZ"
@@ -455,7 +424,7 @@ func (p *ViewportPanel) previewFuselageModalOp(pos f32.Point, physW, physH int, 
 			p.ctrl.SetPreviewModel(clone)
 		}
 	case "rotate":
-		dDeg := fuselageApplyFineDelta(dxPx*0.45, fine)
+		dDeg := applyFineDelta(dxPx*0.45, fine)
 		if !fine && p.ctrl.SnapMode {
 			dDeg = math.Round(dDeg/fuselageLoopRotSnapDeg) * fuselageLoopRotSnapDeg
 		} else if fine {

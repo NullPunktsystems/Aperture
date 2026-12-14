@@ -189,8 +189,8 @@ func (p *ViewportPanel) fuselageRingWidthTarget(pos f32.Point, physW, physH int,
 	dyPx := float64(pos.Y - p.fusNodeDragStart.Y)
 	_, axisY, _ := fuselageLocalAxes(p.fusNodeDragOrigFus.RotationDeg)
 	origW, origH := app.FuselageSectionEffectiveDims(p.fusNodeDragOrigFus.Sections[p.fusNodeDragStaIdx])
-	dY := fuselageApplyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisY, dxPx, dyPx, physW, physH, false), fine)
-	dY = fuselageApplySnapOrFine(dY, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
+	dY := applyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisY, dxPx, dyPx, physW, physH, false), fine)
+	dY = applySnapOrFine(dY, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
 	return math.Max(app.MinFuselageStationDimM, origW+2.0*dY), origH, true
 }
 
@@ -198,26 +198,26 @@ func (p *ViewportPanel) fuselageRingVerticalDelta(pos f32.Point, physW, physH in
 	dxPx := float64(pos.X - p.fusNodeDragStart.X)
 	dyPx := float64(pos.Y - p.fusNodeDragStart.Y)
 	_, _, axisZ := fuselageLocalAxes(p.fusNodeDragOrigFus.RotationDeg)
-	dZ := fuselageApplyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisZ, dxPx, dyPx, physW, physH, false), fine)
-	return fuselageApplySnapOrFine(dZ, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
+	dZ := applyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisZ, dxPx, dyPx, physW, physH, false), fine)
+	return applySnapOrFine(dZ, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
 }
 
 func (p *ViewportPanel) fuselageNodeDragDeltas(pos f32.Point, physW, physH int, fine bool) (dX, dZ float64) {
 	dxPx := float64(pos.X - p.fusNodeDragStart.X)
 	dyPx := float64(pos.Y - p.fusNodeDragStart.Y)
 	axisX, _, axisZ := fuselageLocalAxes(p.fusNodeDragOrigFus.RotationDeg)
-	dX = fuselageApplyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisX, dxPx, dyPx, physW, physH, false), fine)
-	dZ = fuselageApplyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisZ, dxPx, dyPx, physW, physH, false), fine)
-	dX = fuselageApplySnapOrFine(dX, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
-	dZ = fuselageApplySnapOrFine(dZ, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
+	dX = applyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisX, dxPx, dyPx, physW, physH, false), fine)
+	dZ = applyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisZ, dxPx, dyPx, physW, physH, false), fine)
+	dX = applySnapOrFine(dX, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
+	dZ = applySnapOrFine(dZ, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
 	return dX, dZ
 }
 
 func (p *ViewportPanel) fuselageLoopAxisDelta(pos f32.Point, physW, physH int, axisDir math3d.Vec3, fine bool) float64 {
 	dxPx := float64(pos.X - p.fusNodeDragStart.X)
 	dyPx := float64(pos.Y - p.fusNodeDragStart.Y)
-	raw := fuselageApplyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisDir, dxPx, dyPx, physW, physH, false), fine)
-	return fuselageApplySnapOrFine(raw, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
+	raw := applyFineDelta(projectGizmoDirDelta(p.ctrl.Camera, p.fusNodeDragAnchor, axisDir, dxPx, dyPx, physW, physH, false), fine)
+	return applySnapOrFine(raw, fuselageLinearSnapStepM, p.ctrl.SnapMode, fine)
 }
 
 func (p *ViewportPanel) previewFuselageNodeDrag(pos f32.Point, physW, physH int) {
@@ -238,11 +238,11 @@ func (p *ViewportPanel) previewFuselageNodeDragWithMods(pos f32.Point, physW, ph
 	if cur == nil || p.fusNodeDragFusIdx < 0 || p.fusNodeDragFusIdx >= len(cur.Geometry.Fuselages) {
 		return
 	}
-	fine := fuselageIsShiftFineDrag(mods)
+	fine := p.gizmoShiftKeyHeld || isShiftFineDrag(mods)
 	st := p.sculptState()
 	st.dragFine = fine
 	fineSuffix := ""
-	if tag := fuselageFineModeTag(fine); tag != "" {
+	if tag := fineModeTag(fine); tag != "" {
 		fineSuffix = " [" + tag + "]"
 	}
 
@@ -373,7 +373,7 @@ func (p *ViewportPanel) previewFuselageNodeDragWithMods(pos f32.Point, physW, ph
 		}
 	case "loop_rotate":
 		dxPx := float64(pos.X - p.fusNodeDragStart.X)
-		dDeg := fuselageApplyFineDelta(dxPx*0.45, fine)
+		dDeg := applyFineDelta(dxPx*0.45, fine)
 		if !fine && p.ctrl.SnapMode {
 			dDeg = math.Round(dDeg/fuselageLoopRotSnapDeg) * fuselageLoopRotSnapDeg
 		} else if fine {
@@ -444,7 +444,7 @@ func (p *ViewportPanel) finishFuselageNodeDrag(pos f32.Point, physW, physH int, 
 			}
 		case "loop_rotate":
 			dxPx := float64(pos.X - p.fusNodeDragStart.X)
-			rotDeg = fuselageApplyFineDelta(dxPx*0.45, fine)
+			rotDeg = applyFineDelta(dxPx*0.45, fine)
 			if !fine && p.ctrl.SnapMode {
 				rotDeg = math.Round(rotDeg/fuselageLoopRotSnapDeg) * fuselageLoopRotSnapDeg
 			} else if fine {

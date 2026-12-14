@@ -645,7 +645,7 @@ func (p *ViewportPanel) drawFuselageCenterlineHandlesOverlay(
 	}
 
 	fineTag := ""
-	if tag := fuselageFineModeTag(p.sculptState().dragFine); tag != "" {
+	if tag := fineModeTag(p.sculptState().dragFine); tag != "" {
 		fineTag = " [" + tag + "]"
 	}
 	for i := 0; i < nSta; i++ {
@@ -832,7 +832,7 @@ func (p *ViewportPanel) drawFuselageStationRingsOverlay(
 
 			if isDrag {
 				fineTag := ""
-				if tag := fuselageFineModeTag(p.sculptState().dragFine); tag != "" {
+				if tag := fineModeTag(p.sculptState().dragFine); tag != "" {
 					fineTag = " [" + tag + "]"
 				}
 				lbl := fmt.Sprintf("%s %s=%.3fm%s", axisTag, dimPrefix, p.fusNodeDragDimVal, fineTag)
