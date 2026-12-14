@@ -498,11 +498,16 @@ func buildHardwareSceneMeshes(layout *hardware.HardwareLayout, clashSet map[stri
 }
 
 func buildHardwareSceneMeshesWithSkip(layout *hardware.HardwareLayout, clashSet, skipHW map[string]bool) []scene.MovingPartMesh {
+	return buildHardwareSceneMeshesWithSkipWorkers(layout, clashSet, skipHW, 0)
+}
+
+func buildHardwareSceneMeshesWithSkipWorkers(layout *hardware.HardwareLayout, clashSet, skipHW map[string]bool, workers int) []scene.MovingPartMesh {
 	if layout == nil || len(layout.Items) == 0 {
 		return nil
 	}
 	return scene.BuildHardwarePartsWithOptions(layout, clashSet, scene.HardwarePartsOptions{
 		SkipHardwareIDs: skipHW,
+		Workers:         workers,
 	})
 }
 
