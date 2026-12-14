@@ -47,6 +47,28 @@ func TestTopOverlayStrictExclusivityAndViewCubeSafeZone(t *testing.T) {
 		t.Fatalf("expected [TopOverlayFuselageShape] when fuselage selected without Caliper, got %v", modes)
 	}
 
+	// ShowLoopEditor active without Caliper -> TopOverlayLoopEditor replaces FuselageShape exclusively.
+	ctrl.ShowLoopEditor = true
+	modes = ResolveActiveTopOverlayModes(ctrl, false)
+	if len(modes) != 1 || modes[0] != TopOverlayLoopEditor {
+		t.Fatalf("expected [TopOverlayLoopEditor] when ShowLoopEditor=true without Caliper, got %v", modes)
+	}
+	if vcRect := ViewCubeSafeRect(1024, 700, 1.0); !vcRect.Empty() {
+		loopSlots := ComputeTopOverlayRects(ctrl, 1024, 700, 1.0, false, []int{1024}, 0)
+		if len(loopSlots) != 1 || loopSlots[0].Kind != TopOverlayLoopEditor || loopSlots[0].Rect.Max.X >= vcRect.Min.X {
+			t.Fatalf("expected LoopEditor slot strictly left of ViewCube %v, got %+v", vcRect, loopSlots)
+		}
+	}
+
+	// ShowLoopEditor + Caliper active simultaneously -> Caliper wins exclusively.
+	ctrl.ActiveTool = "measure"
+	ctrl.Viewport.RulerActive = true
+	modes = ResolveActiveTopOverlayModes(ctrl, false)
+	if len(modes) != 1 || modes[0] != TopOverlayCaliper {
+		t.Fatalf("expected strict exclusivity [TopOverlayCaliper] when ShowLoopEditor + Caliper active, got %v", modes)
+	}
+	ctrl.ShowLoopEditor = false
+
 	// Flight HUD active -> zero contextual top overlays.
 	if got := ResolveActiveTopOverlayModes(ctrl, true); len(got) != 0 {
 		t.Fatalf("expected no top overlays while flightHUDActive=true, got %v", got)

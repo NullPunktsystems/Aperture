@@ -1,14 +1,11 @@
 package panels
 
 import (
-	"fmt"
-	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
-	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -25,36 +22,7 @@ import (
 func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, physW, physH int) int {
 	c := p.ctrl
 
-	// 1. Top-Center station indicator when 2D Cross-Section Loop Editor is active
-	if c.ShowLoopEditor {
-		cur := c.Store.Snapshot()
-		if fIdx := c.ActiveFuselageIndex(cur); fIdx >= 0 && len(cur.Geometry.Fuselages[fIdx].Sections) > 0 {
-			f := cur.Geometry.Fuselages[fIdx]
-			sIdx := clampInt(c.ActiveStation, 0, len(f.Sections)-1)
-			sec := f.Sections[sIdx]
-			msg := fmt.Sprintf("Editing station: %d / %d (X=%.2fm · %s) · ↑/↓ step", sIdx+1, len(f.Sections), sec.StationX, stationEndLabel(sIdx, len(f.Sections)))
-			macro := op.Record(gtx.Ops)
-			tgtx := gtx
-			tgtx.Constraints.Min = image.Point{}
-			tgtx.Constraints.Max = image.Pt(physW-32, gtx.Dp(unit.Dp(32)))
-			dims := layoutIndustrialHUDPlate(tgtx, th, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, msg)
-					lbl.TextSize = unit.Sp(12)
-					lbl.Font.Weight = font.SemiBold
-					lbl.MaxLines = 1
-					lbl.Color = th.Pal.TextPrimary
-					return lbl.Layout(gtx)
-				})
-			})
-			call := macro.Stop()
-			off := op.Offset(image.Pt((physW-dims.Size.X)/2, gtx.Dp(unit.Dp(10)))).Push(gtx.Ops)
-			call.Add(gtx.Ops)
-			off.Pop()
-		}
-	}
-
-	// 2. Flush Edge-to-Edge Docked 26dp Industrial CAD Tool Strip anchored at viewport bottom edge:
+	// Flush Edge-to-Edge Docked 26dp Industrial CAD Tool Strip anchored at viewport bottom edge:
 	// Left Tool Rail owns Select/Move/Scale/Rotate/Measure/Section; this single 26dp strip holds
 	// mesh/add actions on the left and view shading toggles on the right (zero duplicate tools).
 	stripH := gtx.Dp(unit.Dp(26))
@@ -367,61 +335,4 @@ func layoutIndustrialHUDPlate(gtx layout.Context, th *theme.Theme, content layou
 	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 	call.Add(gtx.Ops)
 	return dims
-}
-
-func (p *ViewportPanel) layoutFocusPill(gtx layout.Context, th *theme.Theme, physW, physH int) {
-	c := p.ctrl
-	snap := c.FocusSnapshot()
-	if !snap.Active || snap.Exiting {
-		return
-	}
-	partName := strings.TrimSpace(snap.Label)
-	if partName == "" {
-		partName = "Selected Part"
-	}
-	msg := "FOCUSED: " + partName
-	accent := th.Pal.AccentPrimary
-
-	macro := op.Record(gtx.Ops)
-	pgtx := gtx
-	pgtx.Constraints.Min = image.Point{}
-	pgtx.Constraints.Max = image.Pt(max(160, physW-32), gtx.Dp(unit.Dp(40)))
-	dims := layoutIndustrialHUDPlate(pgtx, th, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					w := max(2, gtx.Dp(unit.Dp(2)))
-					h := gtx.Dp(unit.Dp(14))
-					paint.FillShape(gtx.Ops, accent, clip.Rect{Max: image.Pt(w, h)}.Op())
-					return layout.Dimensions{Size: image.Pt(w, h)}
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: unit.Dp(7), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, msg)
-						lbl.TextSize = unit.Sp(12)
-						lbl.Font.Weight = font.SemiBold
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextPrimary
-						return lbl.Layout(gtx)
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &p.focusUnfocus, "Unfocus (Esc)", false, func() {
-						c.UnfocusPart()
-					})
-				}),
-			)
-		})
-	})
-	call := macro.Stop()
-
-	topY := gtx.Dp(unit.Dp(12))
-	if c.ShowLoopEditor {
-		topY = gtx.Dp(unit.Dp(54))
-	}
-	pillX := max(8, (physW-dims.Size.X)/2)
-	pillY := min(topY, max(8, physH-dims.Size.Y-8))
-	off := op.Offset(image.Pt(pillX, pillY)).Push(gtx.Ops)
-	call.Add(gtx.Ops)
-	off.Pop()
 }

@@ -331,6 +331,7 @@ const (
 	TopOverlayNone TopOverlayKind = iota
 	TopOverlayFocus
 	TopOverlayCaliper
+	TopOverlayLoopEditor
 	TopOverlayWingShape
 	TopOverlayFuselageShape
 )
@@ -392,6 +393,12 @@ func ResolveActiveTopOverlayModes(ctrl *app.Controller, flightHUDActive bool) []
 	switch {
 	case ctrl.Viewport.RulerActive || ctrl.ActiveTool == "measure":
 		modes = append(modes, TopOverlayCaliper)
+	case ctrl.ShowLoopEditor:
+		if cur := ctrl.Store.Snapshot(); cur != nil {
+			if fIdx := ctrl.ActiveFuselageIndex(cur); fIdx >= 0 && len(cur.Geometry.Fuselages[fIdx].Sections) > 0 {
+				modes = append(modes, TopOverlayLoopEditor)
+			}
+		}
 	case ctrl.SelectedWingIndex() >= 0 && !ctrl.HasMultiSelection():
 		wIdx := ctrl.SelectedWingIndex()
 		if m := ctrl.ActiveModelSnapshot(); m != nil && wIdx < len(m.Geometry.Wings) && len(m.Geometry.Wings[wIdx].Sections) >= 2 {
@@ -488,6 +495,8 @@ func (p *ViewportPanel) layoutTopOverlayStack(
 			dims = p.layoutFocusOverlayPlate(pgtx, th)
 		case TopOverlayCaliper:
 			dims = p.layoutCaliperOverlayPlate(pgtx, th)
+		case TopOverlayLoopEditor:
+			dims = p.layoutLoopEditorOverlayPlate(pgtx, th, pal)
 		case TopOverlayWingShape:
 			dims = p.layoutWingShapeModeBarPlate(pgtx, th, pal, maxW)
 		case TopOverlayFuselageShape:
@@ -508,6 +517,44 @@ func (p *ViewportPanel) layoutTopOverlayStack(
 		off.Pop()
 		y += dims.Size.Y + gap
 	}
+}
+
+func (p *ViewportPanel) layoutLoopEditorOverlayPlate(gtx layout.Context, th *theme.Theme, pal cadOverlayPalette) layout.Dimensions {
+	c := p.ctrl
+	cur := c.Store.Snapshot()
+	if cur == nil {
+		return layout.Dimensions{}
+	}
+	fIdx := c.ActiveFuselageIndex(cur)
+	if fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) || len(cur.Geometry.Fuselages[fIdx].Sections) == 0 {
+		return layout.Dimensions{}
+	}
+	f := cur.Geometry.Fuselages[fIdx]
+	sIdx := clampInt(c.ActiveStation, 0, len(f.Sections)-1)
+	sec := f.Sections[sIdx]
+	msg := fmt.Sprintf("Editing station: %d / %d (X=%.2fm · %s) · ↑/↓ step", sIdx+1, len(f.Sections), sec.StationX, stationEndLabel(sIdx, len(f.Sections)))
+	return layoutIndustrialHUDPlate(gtx, th, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(10), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					w := max(2, gtx.Dp(unit.Dp(2)))
+					h := gtx.Dp(unit.Dp(14))
+					paint.FillShape(gtx.Ops, pal.signalOrange, clip.Rect{Max: image.Pt(w, h)}.Op())
+					return layout.Dimensions{Size: image.Pt(w, h)}
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, msg)
+						lbl.TextSize = unit.Sp(12)
+						lbl.Font.Weight = font.SemiBold
+						lbl.MaxLines = 1
+						lbl.Color = th.Pal.TextPrimary
+						return lbl.Layout(gtx)
+					})
+				}),
+			)
+		})
+	})
 }
 
 func (p *ViewportPanel) layoutFocusOverlayPlate(gtx layout.Context, th *theme.Theme) layout.Dimensions {
