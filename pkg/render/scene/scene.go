@@ -202,37 +202,6 @@ func BuildAircraftPreviewMesh(m *model.AircraftModel) *MeshBuffer {
 	return BuildAircraftPreviewMeshWithControls(m, ControlDeflections{})
 }
 
-func estimatePreviewMeshTriangles(m *model.AircraftModel) int {
-	if m == nil {
-		return 0
-	}
-	est := 0
-	for _, f := range m.Geometry.Fuselages {
-		nSec := len(f.Sections)
-		if nSec < 2 {
-			continue
-		}
-		if f.IsCanopy() || f.OpenLoop {
-			est += (nSec-1)*6*fuselageOpenSegs*4 + fuselageOpenSegs*8
-		} else {
-			est += (nSec-1)*6*fuselageClosedSegs*2 + fuselageClosedSegs*16
-		}
-	}
-	for _, w := range m.Geometry.Wings {
-		nSec := len(w.Sections)
-		if nSec < 2 {
-			continue
-		}
-		sides := 1
-		if w.Symmetric {
-			sides = 2
-		}
-		// Fixed wingbox + control surfaces + clevis brackets + fairings.
-		est += sides * ((nSec*wingSpanSubdivs+8)*wingAirfoilChordPts*4 + 2400)
-	}
-	return est
-}
-
 // BuildAircraftPreviewMeshWithControls constructs a watertight 3D CAD preview
 // mesh with live or parked control-surface deflections rotated around each
 // physically separated control surface's exact swept 3D hinge line.
@@ -244,86 +213,7 @@ func BuildAircraftPreviewMeshWithControls(m *model.AircraftModel, defl ControlDe
 // any 1-based ComponentID present in skipCompIDs. ComponentIDs always advance in
 // canonical fuselage-then-wing order so hiding/suppressing parts never shifts IDs.
 func BuildAircraftPreviewMeshWithSkip(m *model.AircraftModel, defl ControlDeflections, skipCompIDs map[uint32]bool) *MeshBuffer {
-	if m == nil {
-		return &MeshBuffer{BBox: math3d.EmptyBBox3()}
-	}
-	estTris := estimatePreviewMeshTriangles(m)
-	mb := &MeshBuffer{
-		RevisionID:  string(m.Revision),
-		Positions:   make([]float32, 0, estTris*9),
-		Normals:     make([]float32, 0, estTris*9),
-		Indices:     make([]uint32, 0, estTris*3),
-		ComponentID: make([]uint32, 0, estTris),
-		PanelID:     make([]uint32, 0, estTris),
-		BBox:        math3d.EmptyBBox3(),
-	}
-	compID := uint32(1)
-	panelID := uint32(1)
-	var poleRecs []poleFanRecord
-
-	for _, f := range m.Geometry.Fuselages {
-		if skipCompIDs == nil || !skipCompIDs[compID] {
-			appendOneFuse := func(fs model.FuselageSpec) {
-				startTri := mb.TriangleCount()
-				startPole := len(poleRecs)
-				appendFuselageWithPoleRecs(mb, fs, compID, &panelID, &poleRecs)
-				if fs.RotationDeg.X != 0 || fs.RotationDeg.Y != 0 || fs.RotationDeg.Z != 0 {
-					pivot := fs.OriginCAD
-					if len(fs.Sections) >= 2 {
-						cx := 0.5 * (fs.Sections[0].StationX + fs.Sections[len(fs.Sections)-1].StationX)
-						cz := 0.5 * (fs.Sections[0].CenterZ + fs.Sections[len(fs.Sections)-1].CenterZ)
-						pivot = math3d.Vec3{X: fs.OriginCAD.X + cx, Y: fs.OriginCAD.Y, Z: fs.OriginCAD.Z + cz}
-					}
-					rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), pivot, fs.RotationDeg, false)
-					for r := startPole; r < len(poleRecs); r++ {
-						poleRecs[r].axialDir = model.RotatePointEulerDeg(poleRecs[r].axialDir, fs.RotationDeg).Normalized()
-					}
-				}
-			}
-			appendOneFuse(f)
-			if f.Symmetric && math.Abs(f.OriginCAD.Y) > 1e-4 {
-				mir := f
-				mir.Symmetric = false
-				mir.OriginCAD = math3d.Vec3{X: f.OriginCAD.X, Y: -f.OriginCAD.Y, Z: f.OriginCAD.Z}
-				mir.RotationDeg = math3d.Vec3{X: -f.RotationDeg.X, Y: f.RotationDeg.Y, Z: -f.RotationDeg.Z}
-				appendOneFuse(mir)
-			}
-		}
-		compID++
-	}
-	for _, w := range m.Geometry.Wings {
-		if skipCompIDs == nil || !skipCompIDs[compID] {
-			if w.RadialCount >= 2 {
-				wSingle := w
-				wSingle.Symmetric = false
-				radialPivot := math3d.Vec3{X: w.OriginCAD.X, Y: 0, Z: 0}
-				for k := 0; k < w.RadialCount; k++ {
-					startTri := mb.TriangleCount()
-					appendWingWithControls(mb, wSingle, m.Geometry.Controls, compID, &panelID, defl)
-					if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
-						rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), w.OriginCAD, w.RotationDeg, false)
-					}
-					if k > 0 {
-						rollDeg := float64(k) * 360.0 / float64(w.RadialCount)
-						rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), radialPivot, math3d.Vec3{X: rollDeg}, false)
-					}
-				}
-			} else {
-				startTri := mb.TriangleCount()
-				appendWingWithControls(mb, w, m.Geometry.Controls, compID, &panelID, defl)
-				if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
-					rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), w.OriginCAD, w.RotationDeg, w.Symmetric)
-				}
-			}
-		}
-		compID++
-	}
-	mb.ComputeBBox()
-	gjscene.RecalcSmoothNormals(mb, 0)
-	if len(poleRecs) > 0 {
-		applyPoleNormalsAndSyncFlat(mb, poleRecs)
-	}
-	return mb
+	return BuildAircraftPreviewMeshWithWorkers(m, defl, skipCompIDs, 0)
 }
 
 func rotateMeshBufferAbout(mb *MeshBuffer, pivot, rotDeg math3d.Vec3) {

@@ -17,6 +17,8 @@ import (
 type HardwarePartsOptions struct {
 	IncludeExhaustPlumes bool
 	SkipHardwareIDs      map[string]bool
+	// Workers controls per-item parallel mesh generation (<=0 uses runtime.GOMAXPROCS(0), 1 runs sequentially).
+	Workers int
 }
 
 // BuildHardwareMesh constructs a 3D MeshBuffer for a single HardwareItem centered at center.
@@ -73,8 +75,157 @@ func BuildHardwareParts(layout *hardware.HardwareLayout, clashIDs map[string]boo
 	return BuildHardwarePartsWithOptions(layout, clashIDs, HardwarePartsOptions{})
 }
 
+type hardwareItemJob struct {
+	item       hardware.HardwareItem
+	baseCompID uint32
+}
+
+func buildHardwareItemParts(
+	it hardware.HardwareItem,
+	baseCompID uint32,
+	clashIDs map[string]bool,
+	opts HardwarePartsOptions,
+) []MovingPartMesh {
+	centers := it.InstanceCenters()
+	isClash := clashIDs != nil && clashIDs[it.ID]
+	role := hardware.RoleForItem(it, isClash)
+	entry, _ := hardware.Lookup(it.CatalogID)
+
+	customPath := strings.TrimSpace(GetCustomHardwareMeshOverride(it.ID))
+	if customPath == "" {
+		customPath = strings.TrimSpace(entry.CustomMeshPath)
+	}
+	rots := it.InstanceRotations()
+	compID := baseCompID
+	var out []MovingPartMesh
+
+	if it.Category == hardware.CategoryEngine && customPath == "" {
+		for idx, c := range centers {
+			rot := rots[idx]
+			single := it
+			single.PositionCAD = c
+			single.RotationDeg = rot
+			single.Symmetric = false
+			engParts := BuildEngineParts(single, entry, compID)
+			for i := range engParts {
+				if isClash {
+					engParts[i].Role = role
+					engParts[i].Color = color.RGBA{}
+				}
+			}
+			out = append(out, engParts...)
+			if isJetHardwareEngine(it, entry) && (isClash || opts.IncludeExhaustPlumes) {
+				if plumePart, ok := buildExhaustPlumePart(single, c, compID, isClash); ok {
+					out = append(out, plumePart)
+				}
+			}
+			compID++
+		}
+		ensureSmoothNormals(out)
+		return out
+	}
+
+	if customPath == "" {
+		if spec, ok := mechatronics.LookupOpenPart(it.CatalogID); ok {
+			opRole := role
+			var opCol color.RGBA
+			if !isClash {
+				opRole = OpenPartRole(spec)
+				opCol = OpenPartColor(spec)
+			}
+			for idx, c := range centers {
+				single := it
+				single.PositionCAD = c
+				single.RotationDeg = rots[idx]
+				single.Symmetric = false
+				mb := buildHardwareMeshWithEntry(single, entry, c, compID)
+				if mb != nil && mb.TriangleCount() > 0 {
+					out = append(out, MovingPartMesh{
+						Mesh:     mb,
+						Role:     opRole,
+						Color:    opCol,
+						External: it.Mount == hardware.MountExternal,
+					})
+				}
+				compID++
+			}
+			ensureSmoothNormals(out)
+			return out
+		}
+		if assetName := ResolveEmbeddedAssetForHardware(it.CatalogID, string(it.Category), string(entry.NozzleStyle)); assetName != "" {
+			L := math.Max(it.LengthM, 0.05)
+			W := math.Max(it.WidthM, 0.05)
+			H := math.Max(it.HeightM, 0.05)
+			external := it.Mount == hardware.MountExternal
+			allLoaded := true
+			var itemParts []MovingPartMesh
+			for idx, c := range centers {
+				embParts, err := LoadEmbeddedAssetParts(assetName, math3d.Vec3{X: L, Y: W, Z: H}, c, rots[idx], baseCompID+uint32(idx), external)
+				if err != nil || len(embParts) == 0 {
+					allLoaded = false
+					break
+				}
+				for i := range embParts {
+					if isClash {
+						embParts[i].Role = role
+						embParts[i].Color = color.RGBA{}
+					} else if assetName == "exhaust_nozzle_cd" && embParts[i].Role == "hw_engine_nozzle" {
+						embParts[i].Role = "hw_exhaust_shroud"
+					}
+				}
+				itemParts = append(itemParts, embParts...)
+			}
+			if allLoaded && len(itemParts) > 0 {
+				ensureSmoothNormals(itemParts)
+				return itemParts
+			}
+		}
+	}
+
+	catID := strings.ToLower(strings.TrimSpace(it.CatalogID))
+	if !isClash {
+		switch {
+		case strings.Contains(catID, "exhaust_tailpipe_shroud") || strings.Contains(catID, "tailpipe"):
+			role = "hw_exhaust_shroud"
+		case strings.Contains(catID, "intake_duct") || strings.Contains(catID, "s_duct_dsi"):
+			role = "hw_inlet_duct"
+		case strings.Contains(catID, "fuel_pipe_manifold") || strings.Contains(catID, "fuel_manifold"):
+			role = "hw_fuel_pipe"
+		}
+	}
+
+	for idx, c := range centers {
+		single := it
+		single.PositionCAD = c
+		single.RotationDeg = rots[idx]
+		single.Symmetric = false
+		mb := buildHardwareMeshWithEntry(single, entry, c, compID)
+		if mb == nil || mb.TriangleCount() == 0 {
+			continue
+		}
+		out = append(out, MovingPartMesh{
+			Mesh:     mb,
+			Role:     role,
+			External: it.Mount == hardware.MountExternal,
+		})
+		compID++
+	}
+	ensureSmoothNormals(out)
+	return out
+}
+
+func ensureSmoothNormals(parts []MovingPartMesh) {
+	for i := range parts {
+		if parts[i].Mesh != nil && len(parts[i].Mesh.SmoothNormals) != len(parts[i].Mesh.Indices) {
+			gjscene.RecalcSmoothNormals(parts[i].Mesh, 0)
+		}
+	}
+}
+
 // BuildHardwarePartsWithOptions builds renderable MovingPartMesh slices for
 // every item in layout with configurable diagnostic overlay options.
+// Per-item mesh generation and smooth-normal computation run in parallel into
+// index-addressed slots and merge in canonical layout order for bit-for-bit determinism.
 func BuildHardwarePartsWithOptions(
 	layout *hardware.HardwareLayout,
 	clashIDs map[string]bool,
@@ -83,12 +234,11 @@ func BuildHardwarePartsWithOptions(
 	if layout == nil || len(layout.Items) == 0 {
 		return nil
 	}
-	parts := make([]MovingPartMesh, 0, len(layout.Items)*2)
-	compID := uint32(1000)
 
+	jobs := make([]hardwareItemJob, 0, len(layout.Items))
+	compID := uint32(1000)
 	for _, it := range layout.Items {
-		centers := it.InstanceCenters()
-		itemCount := uint32(len(centers))
+		itemCount := uint32(len(it.InstanceCenters()))
 		if itemCount == 0 {
 			itemCount = 1
 		}
@@ -96,134 +246,36 @@ func BuildHardwarePartsWithOptions(
 			compID += itemCount
 			continue
 		}
-		isClash := clashIDs != nil && clashIDs[it.ID]
-		role := hardware.RoleForItem(it, isClash)
-		entry, _ := hardware.Lookup(it.CatalogID)
-
-		customPath := strings.TrimSpace(GetCustomHardwareMeshOverride(it.ID))
-		if customPath == "" {
-			customPath = strings.TrimSpace(entry.CustomMeshPath)
-		}
-		rots := it.InstanceRotations()
-
-		if it.Category == hardware.CategoryEngine && customPath == "" {
-			for idx, c := range centers {
-				rot := rots[idx]
-				single := it
-				single.PositionCAD = c
-				single.RotationDeg = rot
-				single.Symmetric = false
-				engParts := BuildEngineParts(single, entry, compID)
-				for i := range engParts {
-					if isClash {
-						engParts[i].Role = role
-						engParts[i].Color = color.RGBA{}
-					}
-				}
-				parts = append(parts, engParts...)
-				if isJetHardwareEngine(it, entry) && (isClash || opts.IncludeExhaustPlumes) {
-					if plumePart, ok := buildExhaustPlumePart(single, c, compID, isClash); ok {
-						parts = append(parts, plumePart)
-					}
-				}
-				compID++
-			}
-			continue
-		}
-
-		if customPath == "" {
-			if spec, ok := mechatronics.LookupOpenPart(it.CatalogID); ok {
-				opRole := role
-				var opCol color.RGBA
-				if !isClash {
-					opRole = OpenPartRole(spec)
-					opCol = OpenPartColor(spec)
-				}
-				for idx, c := range centers {
-					single := it
-					single.PositionCAD = c
-					single.RotationDeg = rots[idx]
-					single.Symmetric = false
-					mb := buildHardwareMeshWithEntry(single, entry, c, compID)
-					if mb != nil && mb.TriangleCount() > 0 {
-						parts = append(parts, MovingPartMesh{
-							Mesh:     mb,
-							Role:     opRole,
-							Color:    opCol,
-							External: it.Mount == hardware.MountExternal,
-						})
-					}
-					compID++
-				}
-				continue
-			}
-			if assetName := ResolveEmbeddedAssetForHardware(it.CatalogID, string(it.Category), string(entry.NozzleStyle)); assetName != "" {
-				L := math.Max(it.LengthM, 0.05)
-				W := math.Max(it.WidthM, 0.05)
-				H := math.Max(it.HeightM, 0.05)
-				external := it.Mount == hardware.MountExternal
-				allLoaded := true
-				var itemParts []MovingPartMesh
-				baseCompID := compID
-				for idx, c := range centers {
-					embParts, err := LoadEmbeddedAssetParts(assetName, math3d.Vec3{X: L, Y: W, Z: H}, c, rots[idx], baseCompID+uint32(idx), external)
-					if err != nil || len(embParts) == 0 {
-						allLoaded = false
-						break
-					}
-					for i := range embParts {
-						if isClash {
-							embParts[i].Role = role
-							embParts[i].Color = color.RGBA{}
-						} else if assetName == "exhaust_nozzle_cd" && embParts[i].Role == "hw_engine_nozzle" {
-							embParts[i].Role = "hw_exhaust_shroud"
-						}
-					}
-					itemParts = append(itemParts, embParts...)
-				}
-				if allLoaded && len(itemParts) > 0 {
-					parts = append(parts, itemParts...)
-					compID += uint32(len(centers))
-					continue
-				}
-			}
-		}
-
-		catID := strings.ToLower(strings.TrimSpace(it.CatalogID))
-		if !isClash {
-			switch {
-			case strings.Contains(catID, "exhaust_tailpipe_shroud") || strings.Contains(catID, "tailpipe"):
-				role = "hw_exhaust_shroud"
-			case strings.Contains(catID, "intake_duct") || strings.Contains(catID, "s_duct_dsi"):
-				role = "hw_inlet_duct"
-			case strings.Contains(catID, "fuel_pipe_manifold") || strings.Contains(catID, "fuel_manifold"):
-				role = "hw_fuel_pipe"
-			}
-		}
-
-		for idx, c := range centers {
-			single := it
-			single.PositionCAD = c
-			single.RotationDeg = rots[idx]
-			single.Symmetric = false
-			mb := buildHardwareMeshWithEntry(single, entry, c, compID)
-			if mb == nil || mb.TriangleCount() == 0 {
-				continue
-			}
-			parts = append(parts, MovingPartMesh{
-				Mesh:     mb,
-				Role:     role,
-				External: it.Mount == hardware.MountExternal,
-			})
-			compID++
-		}
+		jobs = append(jobs, hardwareItemJob{
+			item:       it,
+			baseCompID: compID,
+		})
+		compID += itemCount
 	}
 
+	slotParts := make([][]MovingPartMesh, len(jobs))
+	runIndexedParallel(len(jobs), opts.Workers, func(i int) {
+		slotParts[i] = buildHardwareItemParts(jobs[i].item, jobs[i].baseCompID, clashIDs, opts)
+	})
+
+	total := 0
+	for _, sp := range slotParts {
+		total += len(sp)
+	}
+	parts := make([]MovingPartMesh, 0, total)
+	for _, sp := range slotParts {
+		parts = append(parts, sp...)
+	}
+
+	plumbingStart := len(parts)
 	parts = appendAutoPlumbingParts(parts, layout, &compID)
-	for i := range parts {
-		if parts[i].Mesh != nil && len(parts[i].Mesh.SmoothNormals) != len(parts[i].Mesh.Indices) {
-			gjscene.RecalcSmoothNormals(parts[i].Mesh, 0)
-		}
+	if len(parts) > plumbingStart {
+		plumbing := parts[plumbingStart:]
+		runIndexedParallel(len(plumbing), opts.Workers, func(i int) {
+			if plumbing[i].Mesh != nil && len(plumbing[i].Mesh.SmoothNormals) != len(plumbing[i].Mesh.Indices) {
+				gjscene.RecalcSmoothNormals(plumbing[i].Mesh, 0)
+			}
+		})
 	}
 	return parts
 }
