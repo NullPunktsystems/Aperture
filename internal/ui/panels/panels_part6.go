@@ -144,10 +144,12 @@ func (p *ViewportPanel) previewMultiGizmoAxis(axis int, mode string, qVal float6
 func (p *ViewportPanel) previewGizmoDrag() {
 	// Planar move drag (XY=3, XZ=4, YZ=5).
 	if p.gizmoAxis >= gizmoHitPlaneXY && p.gizmoAxis <= gizmoHitPlaneYZ {
+		fine := p.isGizmoFineActive()
+		snap := p.effectiveGizmoSnap("move")
 		qVec := math3d.Vec3{
-			X: QuantizeGizmoDelta(p.gizmoAccumVec.X, "move", p.ctrl.SnapMode),
-			Y: QuantizeGizmoDelta(p.gizmoAccumVec.Y, "move", p.ctrl.SnapMode),
-			Z: QuantizeGizmoDelta(p.gizmoAccumVec.Z, "move", p.ctrl.SnapMode),
+			X: applySnapOrFine(p.gizmoAccumVec.X, 0.05, snap, fine),
+			Y: applySnapOrFine(p.gizmoAccumVec.Y, 0.05, snap, fine),
+			Z: applySnapOrFine(p.gizmoAccumVec.Z, 0.05, snap, fine),
 		}
 		if p.gizmoHasLastQVec && qVec == p.gizmoLastQVec {
 			return
@@ -207,7 +209,14 @@ func (p *ViewportPanel) previewGizmoDrag() {
 		return
 	}
 
-	qVal := QuantizeGizmoDelta(p.gizmoAccumM, p.gizmoMode, p.effectiveGizmoSnap(p.gizmoMode), p.ctrl.EffectiveAngleSnapDeg())
+	fine := p.isGizmoFineActive()
+	snap := p.effectiveGizmoSnap(p.gizmoMode)
+	var qVal float64
+	if p.gizmoMode == "rotate" {
+		qVal = QuantizeGizmoDelta(p.gizmoAccumM, p.gizmoMode, snap, p.ctrl.EffectiveAngleSnapDeg())
+	} else {
+		qVal = applySnapOrFine(p.gizmoAccumM, 0.05, snap, fine)
+	}
 	if p.gizmoHasLastQVal && qVal == p.gizmoLastQVal {
 		return
 	}
@@ -314,11 +323,19 @@ func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 	comp := p.gizmoComp
 	hwID := p.gizmoHWID
 	mode := p.gizmoMode
-	qVal := QuantizeGizmoDelta(p.gizmoAccumM, mode, p.effectiveGizmoSnap(mode), p.ctrl.EffectiveAngleSnapDeg())
+	fine := p.isGizmoFineActive()
+	snap := p.effectiveGizmoSnap(mode)
+	var qVal float64
+	if mode == "rotate" {
+		qVal = QuantizeGizmoDelta(p.gizmoAccumM, mode, snap, p.ctrl.EffectiveAngleSnapDeg())
+	} else {
+		qVal = applySnapOrFine(p.gizmoAccumM, 0.05, snap, fine)
+	}
+	moveSnap := p.effectiveGizmoSnap("move")
 	qVec := math3d.Vec3{
-		X: QuantizeGizmoDelta(p.gizmoAccumVec.X, "move", p.ctrl.SnapMode),
-		Y: QuantizeGizmoDelta(p.gizmoAccumVec.Y, "move", p.ctrl.SnapMode),
-		Z: QuantizeGizmoDelta(p.gizmoAccumVec.Z, "move", p.ctrl.SnapMode),
+		X: applySnapOrFine(p.gizmoAccumVec.X, 0.05, moveSnap, fine),
+		Y: applySnapOrFine(p.gizmoAccumVec.Y, 0.05, moveSnap, fine),
+		Z: applySnapOrFine(p.gizmoAccumVec.Z, 0.05, moveSnap, fine),
 	}
 	origFus, hasFus := p.gizmoOrigFus, p.gizmoHasOrigFus
 	origWing, hasWing := p.gizmoOrigWing, p.gizmoHasOrigWng
@@ -339,6 +356,7 @@ func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 	p.gizmoAxis = -1
 	p.gizmoAltSymmetric = false
 	p.gizmoFreeRotate = false
+	p.gizmoFineDrag = false
 	p.gizmoShiftKeyHeld = false
 	p.gizmoComp = 0
 	p.gizmoHWID = ""
@@ -676,28 +694,6 @@ func (p *ViewportPanel) applyGizmoDrag(axis int, deltaM float64) {
 	p.SimulateGizmoDrag(axis, deltaM, true)
 }
 
-func (p *ViewportPanel) gizmoReadoutLabel(origin math3d.Vec3) string {
-	if p != nil && p.gizmoAxis >= 0 && p.gizmoMode == "rotate" {
-		qVal := QuantizeGizmoDelta(p.gizmoAccumM, "rotate", p.effectiveGizmoSnap("rotate"), p.ctrl.EffectiveAngleSnapDeg())
-		axisName := gizmoAxisLabel(p.gizmoAxis)
-		if p.gizmoFreeRotate {
-			return fmt.Sprintf("ROT %s %+.1f° FREE", axisName, qVal)
-		}
-		return fmt.Sprintf("ROT %s %+.1f°", axisName, qVal)
-	}
-	return fmt.Sprintf("PIVOT %.2f, %.2f, %.2f m", origin.X, origin.Y, origin.Z)
-}
-
-func (p *ViewportPanel) gizmoSnapLabel() string {
-	if p != nil && p.gizmoAxis >= 0 && p.gizmoMode == "rotate" && p.gizmoFreeRotate {
-		return "FREE"
-	}
-	if p == nil || p.ctrl == nil {
-		return "SNAP 5°"
-	}
-	return fmt.Sprintf("SNAP %.0f°", p.ctrl.EffectiveAngleSnapDeg())
-}
-
 func toolBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, fn func()) layout.FlexChild {
 	return toggleBtn(gtx, th, clk, label, false, fn)
 }
@@ -795,10 +791,12 @@ func (p *ViewportPanel) computeWingFromNodeDrag(pos f32.Point, physW, physH int)
 	}
 	dxPx := float64(pos.X - p.wingNodeStartPos.X)
 	dyPx := float64(pos.Y - p.wingNodeStartPos.Y)
+	fine := p.wingNodeFineDrag || p.gizmoShiftKeyHeld
+	snap := p.ctrl != nil && p.ctrl.SnapMode
 	localX, localY, localZ := wingLocalAxes(p.wingNodeOrigWing.RotationDeg)
-	dX := projectGizmoDirDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, localX, dxPx, dyPx, physW, physH, false)
-	dY := projectGizmoDirDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, localY, dxPx, dyPx, physW, physH, false)
-	dZ := projectGizmoDirDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, localZ, dxPx, dyPx, physW, physH, false)
+	dX := applySnapOrFine(projectGizmoDirDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, localX, dxPx, dyPx, physW, physH, fine), 0.05, snap, fine)
+	dY := applySnapOrFine(projectGizmoDirDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, localY, dxPx, dyPx, physW, physH, fine), 0.05, snap, fine)
+	dZ := applySnapOrFine(projectGizmoDirDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, localZ, dxPx, dyPx, physW, physH, fine), 0.05, snap, fine)
 
 	switch p.wingNodeCur.kind {
 	case "te":
@@ -815,7 +813,7 @@ func (p *ViewportPanel) computeWingFromNodeDrag(pos f32.Point, physW, physH int)
 		dihedrals := effectiveWingDihedralsUI(p.wingNodeOrigWing)
 		sinD, cosD := math.Sincos(dihedrals[sIdx])
 		spanDir := localY.Scale(cosD).Add(localZ.Scale(sinD))
-		dSpan := projectGizmoDirDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, spanDir, dxPx, dyPx, physW, physH, false)
+		dSpan := applySnapOrFine(projectGizmoDirDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, spanDir, dxPx, dyPx, physW, physH, fine), 0.05, snap, fine)
 		prevSpan := 0.0
 		if sIdx > 0 {
 			prevSpan = next.Sections[sIdx-1].SpanY
@@ -896,7 +894,8 @@ func (p *ViewportPanel) computeControlEtaFromNodeDrag(pos f32.Point, physW, phys
 	}
 	dxPx := float64(pos.X - p.wingNodeStartPos.X)
 	dyPx := float64(pos.Y - p.wingNodeStartPos.Y)
-	dSpan := projectGizmoDirDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, spanVec, dxPx, dyPx, physW, physH, false)
+	fine := p.wingNodeFineDrag || p.gizmoShiftKeyHeld
+	dSpan := projectGizmoDirDelta(p.ctrl.Camera, p.wingNodeCur.pos3D, spanVec, dxPx, dyPx, physW, physH, fine)
 	dEta := dSpan / totalSpan
 
 	etaIn, etaOut = orig.EtaIn, orig.EtaOut
@@ -952,6 +951,7 @@ func (p *ViewportPanel) finishWingNodeDrag(pos f32.Point, physW, physH int, comm
 	}
 	p.ctrl.ClearPreview()
 	p.wingNodeDragIdx = -1
+	p.wingNodeFineDrag = false
 	p.wingNodeOrigCtrls = nil
 	if !commit {
 		return

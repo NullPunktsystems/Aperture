@@ -486,27 +486,30 @@ func (p *ViewportPanel) drawPipesHarnessOverlay(
 	}
 
 	drawRoute := func(pts []math3d.Vec3, col color.NRGBA) {
-		var path clip.Path
-		path.Begin(gtx.Ops)
-		started := false
+		screenPts := make([]f32.Point, 0, len(pts))
 		for _, wpt := range pts {
-			spt, ok := projectWorldToScreen(cam, wpt, physW, physH)
-			if !ok {
-				continue
+			if spt, ok := projectWorldToScreen(cam, wpt, physW, physH); ok {
+				screenPts = append(screenPts, spt)
 			}
-			if !started {
-				path.MoveTo(spt)
-				started = true
-			} else {
+		}
+		if len(screenPts) == 0 {
+			return
+		}
+		if len(screenPts) >= 2 {
+			var path clip.Path
+			path.Begin(gtx.Ops)
+			path.MoveTo(screenPts[0])
+			for _, spt := range screenPts[1:] {
 				path.LineTo(spt)
 			}
+			spec := path.End()
+			paint.FillShape(gtx.Ops, col, clip.Stroke{Path: spec, Width: 2.0}.Op())
+		}
+		for _, spt := range screenPts {
 			paint.FillShape(gtx.Ops, col, clip.Rect{
 				Min: image.Pt(int(spt.X)-3, int(spt.Y)-3),
 				Max: image.Pt(int(spt.X)+3, int(spt.Y)+3),
 			}.Op())
-		}
-		if started {
-			paint.FillShape(gtx.Ops, col, clip.Stroke{Path: path.End(), Width: 2.0}.Op())
 		}
 	}
 

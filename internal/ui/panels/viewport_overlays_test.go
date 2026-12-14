@@ -156,3 +156,29 @@ func TestTopOverlayStackAndInspectorRenderAt280dp(t *testing.T) {
 		t.Fatalf("inspector dimensions = %v, want (280, 720)", dims.Size)
 	}
 }
+
+func TestPipesHarnessOverlayNoPanic(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	ctrl.Viewport.ShowPipesHarness = true
+	th := theme.New()
+	vp := NewViewportPanel(ctrl)
+
+	cam := ctrl.Camera
+	var ops op.Ops
+	gtx := layout.Context{
+		Ops:         &ops,
+		Constraints: layout.Exact(image.Pt(1280, 720)),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+	}
+	vp.layoutViewportCanvasOverlays(gtx, th, cam, 1280, 720, 28, false)
+
+	// Edge case: camera far behind the aircraft so route points clip behind the near plane.
+	camBehind := cam
+	camBehind.Target.X = -500
+	camBehind.Distance = 5
+	ops.Reset()
+	vp.layoutViewportCanvasOverlays(gtx, th, camBehind, 1280, 720, 28, false)
+}

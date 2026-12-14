@@ -143,7 +143,16 @@ func (s *ideShell) buildMenuBarRightCluster(gtx layout.Context, totalW, barH, av
 		rgtx.Constraints.Min = image.Point{}
 		rgtx.Constraints.Max = image.Pt(totalW, barH)
 		pickerRelX := 0
-		rightChildren := make([]layout.FlexChild, 0, 6+len(dockButtons))
+		rightChildren := make([]layout.FlexChild, 0, 7+len(dockButtons))
+		if s.ctrl != nil && isFreeEvalLicenseStatus(s.ctrl.LicenseStatus()) {
+			rightChildren = append(rightChildren,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					d := s.layoutFreeEvalPill(gtx, barH)
+					pickerRelX += d.Size.X
+					return d
+				}),
+			)
+		}
 		if !tier.hideSearch {
 			rightChildren = append(rightChildren,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {

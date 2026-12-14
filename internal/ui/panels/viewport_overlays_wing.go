@@ -775,7 +775,11 @@ func (p *ViewportPanel) drawWingNodeHandlesOverlay(
 	}
 
 	if tooltip != nil {
-		drawCanvasTag(gtx, th, pal, tooltip.text, tooltip.x, tooltip.y, tooltip.accent, physW, physH)
+		txt := tooltip.text
+		if p.wingNodeDragIdx >= 0 && (p.wingNodeFineDrag || p.gizmoShiftKeyHeld) {
+			txt += " · " + fineModeTag(true)
+		}
+		drawCanvasTag(gtx, th, pal, txt, tooltip.x, tooltip.y, tooltip.accent, physW, physH)
 	}
 }
 
@@ -804,6 +808,7 @@ func (p *ViewportPanel) tryBeginWingNodeDrag(pos f32.Point, physW, physH int) bo
 		return false
 	}
 	p.wingNodeDragIdx = bestIdx
+	p.wingNodeFineDrag = false
 	p.wingNodeWingIdx = h.wingIdx
 	p.wingNodeCur = h
 	p.wingNodeOrigWing = cloneWingSpec(m.Geometry.Wings[p.wingNodeWingIdx])
