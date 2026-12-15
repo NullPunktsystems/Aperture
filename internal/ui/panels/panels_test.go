@@ -3,6 +3,7 @@
 package panels_test
 
 import (
+	"context"
 	"image"
 	"math"
 	"testing"
@@ -10,9 +11,6 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/io/pointer"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/unit"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
