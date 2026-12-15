@@ -9,7 +9,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -133,7 +132,7 @@ func (p *ComponentTreePanel) layoutOutline(gtx layout.Context, th *theme.Theme, 
 						return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									lbl := material.Body2(th.Mat, title)
+									lbl := panelLabel(th, title)
 									lbl.TextSize = unit.Sp(12.5)
 									lbl.MaxLines = 1
 									if isSelected {
@@ -143,7 +142,7 @@ func (p *ComponentTreePanel) layoutOutline(gtx layout.Context, th *theme.Theme, 
 									return lbl.Layout(gtx)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									sub := material.Body2(th.Mat, meta)
+									sub := panelLabel(th, meta)
 									sub.TextSize = unit.Sp(12)
 									sub.MaxLines = 1
 									sub.Color = th.Pal.TextSecondary
@@ -170,7 +169,7 @@ func (p *ComponentTreePanel) layoutOutline(gtx layout.Context, th *theme.Theme, 
 					return components.Card(gtx, th, "", func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								lbl := material.Body2(th.Mat, "Requirements")
+								lbl := panelLabel(th, "Requirements")
 								lbl.TextSize = unit.Sp(12)
 								lbl.Color = th.Pal.TextSecondary
 								return lbl.Layout(gtx)
@@ -235,7 +234,7 @@ func (p *ComponentTreePanel) layoutCrossSectionEditor(gtx layout.Context, th *th
 						}
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, fmt.Sprintf("Loop %d/%d  (X=%.2fm)", sIdx+1, nSta, sec.StationX))
+						lbl := panelLabel(th, fmt.Sprintf("Loop %d/%d  (X=%.2fm)", sIdx+1, nSta, sec.StationX))
 						lbl.TextSize = unit.Sp(12)
 						lbl.Font.Weight = font.SemiBold
 						lbl.Color = th.Pal.TextPrimary

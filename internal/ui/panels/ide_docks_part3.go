@@ -7,7 +7,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -280,7 +279,7 @@ func (p *IDEPropertyGridPanel) customCADMeshRows(th *theme.Theme, it hardware.Ha
 							}),
 							layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 								return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									ed := material.Editor(th.Mat, &p.cadMeshEd, "/path/to/engine.stl or .obj")
+									ed := panelEditor(th, &p.cadMeshEd, "/path/to/engine.stl or .obj")
 									ed.TextSize = unit.Sp(12)
 									ed.Color = th.Pal.TextPrimary
 									ed.HintColor = th.Pal.TextMuted
@@ -312,7 +311,7 @@ func (p *IDEPropertyGridPanel) customCADMeshRows(th *theme.Theme, it hardware.Ha
 							return layout.Dimensions{}
 						}
 						return layout.Inset{Top: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, p.cadMeshStatus)
+							lbl := panelLabel(th, p.cadMeshStatus)
 							lbl.TextSize = unit.Sp(12)
 							lbl.Color = th.Pal.TextSecondary
 							return lbl.Layout(gtx)

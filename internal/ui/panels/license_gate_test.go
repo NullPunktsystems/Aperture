@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/io/input"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -139,5 +140,140 @@ func TestPanelsLicenseGate_QuietNoticesAndOfflineUnlock(t *testing.T) {
 	proTelemetry := drawer.buildCopilotTelemetry()
 	if len(proTelemetry) == 0 || proTelemetry[0].Category == "LICENSE" {
 		t.Fatalf("expected unlocked AI Copilot telemetry after Pro unlock, got %+v", proTelemetry)
+	}
+}
+
+func TestLicenseModalEditorStatusPillVisibilityAndZeroRedraws(t *testing.T) {
+	evalgate.Reset()
+	t.Cleanup(evalgate.Reset)
+
+	ctrl, err := app.NewControllerWithOptions(nil, app.ControllerOptions{
+		SkipDefaultBuild: true,
+		AsyncEvoInit:     false,
+	})
+	if err != nil {
+		t.Fatalf("NewControllerWithOptions: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+
+	th := theme.New()
+	modal := NewLicenseModal()
+	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+
+	hiddenCases := []struct {
+		name string
+		st   license.Status
+	}{
+		{
+			name: "active pro",
+			st: license.Status{
+				Code: license.CodeOK, Valid: true, Unlocked: true,
+				Payload: &license.Payload{Tier: license.TierPro, AccountID: "usr_p", ValidUntil: now.Add(180 * 24 * time.Hour).Format(time.RFC3339)},
+			},
+		},
+		{
+			name: "active enterprise",
+			st: license.Status{
+				Code: license.CodeOK, Valid: true, Unlocked: true,
+				Payload: &license.Payload{Tier: license.TierEnterprise, OrgID: "org_e", ValidUntil: now.Add(180 * 24 * time.Hour).Format(time.RFC3339)},
+			},
+		},
+		{
+			name: "infinite pro",
+			st: license.Status{
+				Code: license.CodeOK, Valid: true, Unlocked: true,
+				Payload: &license.Payload{Tier: license.TierPro, AccountID: "usr_inf", Infinite: true, ValidUntil: now.Add(365 * 24 * time.Hour).Format(time.RFC3339)},
+			},
+		},
+		{
+			name: "active trial",
+			st: license.Status{
+				Code: license.CodeOK, Valid: true, Unlocked: true,
+				Payload: &license.Payload{Tier: license.TierTrialPro, AccountID: "usr_t", ValidUntil: now.Add(14 * 24 * time.Hour).Format(time.RFC3339)},
+			},
+		},
+		{
+			name: "offline nplic",
+			st: license.Status{
+				Code: license.CodeOK, Valid: true, Unlocked: true,
+				Payload: &license.Payload{Tier: license.TierPro, ValidUntil: now.Add(365 * 24 * time.Hour).Format(time.RFC3339)},
+			},
+		},
+	}
+
+	for _, tc := range hiddenCases {
+		evalgate.SetStatus(tc.st)
+		if modal.ShouldShowStatusPillInEditor(ctrl, now) {
+			t.Fatalf("%s: ShouldShowStatusPillInEditor = true, want false", tc.name)
+		}
+		var router input.Router
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      router.Source(),
+			Now:         now,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Constraints{Max: image.Pt(240, 32)},
+		}
+		dims := modal.LayoutEditorStatusPill(gtx, th, ctrl)
+		router.Frame(&ops)
+		if dims.Size != (image.Point{}) {
+			t.Fatalf("%s: LayoutEditorStatusPill = %v, want (0,0)", tc.name, dims.Size)
+		}
+		if wakeup, ok := router.WakeupTime(); ok {
+			t.Fatalf("%s: hidden LayoutEditorStatusPill scheduled redraw at %v", tc.name, wakeup)
+		}
+
+		// Start Screen pill stays visible at 30dp.
+		var startOps op.Ops
+		var startRouter input.Router
+		startGtx := layout.Context{
+			Ops:         &startOps,
+			Source:      startRouter.Source(),
+			Now:         now,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Constraints{Max: image.Pt(240, 36)},
+		}
+		if startDims := modal.LayoutStatusPillSized(startGtx, th, ctrl, 30); startDims.Size.X <= 0 || startDims.Size.Y != 30 {
+			t.Fatalf("%s: Start Screen LayoutStatusPillSized(..., 30) = %v, want visible 30dp pill", tc.name, startDims.Size)
+		}
+	}
+
+	shownCases := []struct {
+		name string
+		st   license.Status
+	}{
+		{name: "free plan", st: license.Status{Code: license.CodeNoLicense}},
+		{name: "expired", st: license.Status{Code: license.CodeExpired}},
+		{
+			name: "payment grace",
+			st: license.Status{
+				Code: license.CodeOK, Valid: true, Unlocked: true,
+				Payload: &license.Payload{
+					Tier:          license.TierPro,
+					AccountID:     "usr_g",
+					PaymentStatus: "past_due",
+					ValidUntil:    now.Add(-2 * time.Hour).Format(time.RFC3339),
+					GraceUntil:    now.Add(70 * time.Hour).Format(time.RFC3339),
+				},
+			},
+		},
+	}
+
+	for _, tc := range shownCases {
+		evalgate.SetStatus(tc.st)
+		if !modal.ShouldShowStatusPillInEditor(ctrl, now) {
+			t.Fatalf("%s: ShouldShowStatusPillInEditor = false, want true", tc.name)
+		}
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Now:         now,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Constraints{Max: image.Pt(240, 32)},
+		}
+		if dims := modal.LayoutEditorStatusPill(gtx, th, ctrl); dims.Size.X <= 0 || dims.Size.Y != 26 {
+			t.Fatalf("%s: LayoutEditorStatusPill = %v, want visible 26dp pill", tc.name, dims.Size)
+		}
 	}
 }

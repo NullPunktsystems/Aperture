@@ -360,13 +360,18 @@ func formatStatusBarPerfLabel(frameMs, smoothedFPS float64) string {
 }
 
 // layoutLicenseStatusPill renders Gongjang-core's compact top-bar licenseui.StatusPill
-// directly next to "Search commands & parts (Ctrl+K)" in the top bar.
+// directly next to "Search commands & parts (Ctrl+K)" in the Editor/Workbench top bar
+// only when the license requires user attention (FREE PLAN or warning/grace state).
+// When hidden, it returns zero dimensions without applying the trailing inset gap.
 func (s *ideShell) layoutLicenseStatusPill(gtx layout.Context) layout.Dimensions {
 	if s.ctrl == nil || s.licenseModal == nil || s.th == nil {
 		return layout.Dimensions{}
 	}
+	if !s.licenseModal.ShouldShowStatusPillInEditor(s.ctrl, gtx.Now) {
+		return s.licenseModal.LayoutEditorStatusPill(gtx, s.th, s.ctrl)
+	}
 	return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return s.licenseModal.LayoutStatusPill(gtx, s.th, s.ctrl)
+		return s.licenseModal.LayoutEditorStatusPill(gtx, s.th, s.ctrl)
 	})
 }
 

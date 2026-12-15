@@ -17,7 +17,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
@@ -188,7 +187,7 @@ func (hp *hwPreview3D) Layout(
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			// Title & ID header
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, ent.Name)
+				lbl := panelLabel(th, ent.Name)
 				lbl.TextSize = unit.Sp(13)
 				lbl.Font.Weight = font.SemiBold
 				lbl.Color = th.Pal.TextPrimary
@@ -301,7 +300,7 @@ func (hp *hwPreview3D) layoutViewportBox(
 	hgtx := gtx
 	hgtx.Constraints.Min = image.Point{}
 	hgtx.Constraints.Max = image.Pt(w-8, h)
-	lbl := material.Body2(th.Mat, hint)
+	lbl := panelLabel(th, hint)
 	lbl.TextSize = unit.Sp(12)
 	lbl.Color = th.Pal.TextMuted
 	lbl.MaxLines = 1
@@ -324,20 +323,20 @@ func hwSpecRow(gtx layout.Context, th *theme.Theme, label, val string) layout.Di
 
 	return components.HRow(gtx, rowH, 0,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, label)
+			lbl := panelLabel(th, label)
 			lbl.TextSize = unit.Sp(12)
 			lbl.Color = th.Pal.TextMuted
 			lbl.MaxLines = 1
-			dims := components.CenteredLabel(gtx, rowH, layout.W, lbl)
+			dims := panelCenteredLabel(gtx, rowH, layout.W, lbl)
 			return layout.Dimensions{Size: image.Pt(max(dims.Size.X, gtx.Dp(unit.Dp(86))), dims.Size.Y)}
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, val)
+			lbl := panelLabel(th, val)
 			lbl.TextSize = unit.Sp(12)
 			lbl.Font.Weight = font.Medium
 			lbl.Color = th.Pal.TextPrimary
 			lbl.MaxLines = 1
-			return components.CenteredLabel(gtx, rowH, layout.E, lbl)
+			return panelCenteredLabel(gtx, rowH, layout.E, lbl)
 		}),
 	)
 }

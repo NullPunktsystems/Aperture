@@ -10,7 +10,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
@@ -379,11 +378,11 @@ func (d *BottomDrawer) layoutCommentsTab(gtx layout.Context, th *theme.Theme, cm
 			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barH-1), Max: image.Pt(w, barH)}.Op())
 			return components.HRow(gtx, barH, unit.Dp(8),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, fmt.Sprintf("%d 3D part review threads", len(cmts)))
+					lbl := panelLabel(th, fmt.Sprintf("%d 3D part review threads", len(cmts)))
 					lbl.TextSize = unit.Sp(12)
 					lbl.Color = th.Pal.TextMuted
 					lbl.MaxLines = 1
-					return components.CenteredLabel(gtx, barH, layout.W, lbl)
+					return panelCenteredLabel(gtx, barH, layout.W, lbl)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return components.ToolButton(gtx, th, &d.pinCmtClick, "+ Pin Comment", false, func() {
@@ -400,14 +399,14 @@ func (d *BottomDrawer) layoutCommentsTab(gtx layout.Context, th *theme.Theme, cm
 					rev = string(snap.Revision)
 				}
 				return layout.Inset{Top: unit.Dp(10), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, fmt.Sprintf("Branch main @ %s  |  No 3D part comments pinned yet.", rev))
+					lbl := panelLabel(th, fmt.Sprintf("Branch main @ %s  |  No 3D part comments pinned yet.", rev))
 					lbl.TextSize = unit.Sp(12)
 					lbl.Color = th.Pal.TextSecondary
 					return lbl.Layout(gtx)
 				})
 			}
 			d.commentList.Axis = layout.Vertical
-			return material.List(th.Mat, &d.commentList).Layout(gtx, len(cmts), func(gtx layout.Context, idx int) layout.Dimensions {
+			return panelScrollList(gtx, th, &d.commentList, len(cmts), func(gtx layout.Context, idx int) layout.Dimensions {
 				item := cmts[idx]
 				rowClk := d.clickFor(d.commentClicks, "cmt:"+item.ID)
 				resClk := d.clickFor(d.resolveClicks, "res:"+item.ID)
@@ -431,7 +430,7 @@ func (d *BottomDrawer) layoutCommentsTab(gtx layout.Context, th *theme.Theme, cm
 							return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								txt := fmt.Sprintf("[%s] %s (%.1f, %.1f, %.1f m) — %s",
 									item.PartID, item.Title, item.AnchorCAD.X, item.AnchorCAD.Y, item.AnchorCAD.Z, item.Author)
-								lbl := material.Body2(th.Mat, txt)
+								lbl := panelLabel(th, txt)
 								lbl.TextSize = unit.Sp(12)
 								if item.Status == airframevcs.StatusResolved {
 									lbl.Color = th.Pal.TextMuted
@@ -439,7 +438,7 @@ func (d *BottomDrawer) layoutCommentsTab(gtx layout.Context, th *theme.Theme, cm
 									lbl.Color = th.Pal.TextPrimary
 								}
 								lbl.MaxLines = 1
-								return components.CenteredLabel(gtx, h, layout.W, lbl)
+								return panelCenteredLabel(gtx, h, layout.W, lbl)
 							})
 						})
 					}),

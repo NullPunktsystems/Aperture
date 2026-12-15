@@ -11,14 +11,13 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/charts"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/plot"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/plot"
 )
 
 // flatToolbar renders a crisp desktop IDE toolbar strip with BgHeader fill,
@@ -47,7 +46,7 @@ func flatToolbar(gtx layout.Context, th *theme.Theme, heightDp int, children ...
 // toolbarLabel renders a compact 12sp muted toolbar prefix label.
 func toolbarLabel(gtx layout.Context, th *theme.Theme, text string) layout.Dimensions {
 	return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		lbl := material.Body2(th.Mat, text)
+		lbl := panelLabel(th, text)
 		lbl.TextSize = unit.Sp(12)
 		lbl.MaxLines = 1
 		lbl.Color = th.Pal.TextMuted

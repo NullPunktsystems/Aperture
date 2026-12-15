@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	gioui.org v0.10.3
-	github.com/NullPunktsystems/Gongjang-core v1.23.1
+	github.com/NullPunktsystems/Gongjang-core v1.25.0
 )
 
 require (
@@ -17,6 +17,3 @@ require (
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.32.0 // indirect
 )
-
-// Local Stage 1 Gongjang-core (4efb21c); switch to `go get github.com/NullPunktsystems/Gongjang-core@v1.24.0` once Gate 0 push is approved.
-replace github.com/NullPunktsystems/Gongjang-core => /mnt/bigdrive/Projects/gongjang-core

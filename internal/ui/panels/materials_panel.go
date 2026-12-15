@@ -10,7 +10,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"github.com/NullPunktsystems/Aperture/pkg/materials"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -33,7 +32,7 @@ type MaterialsLibrarySection struct {
 	textFocused      bool
 	OnTextInputFocus func(focused bool)
 	importBtn        widget.Clickable
-	clearBtn     widget.Clickable
+	clearBtn         widget.Clickable
 
 	catIdx    int
 	catList   widget.List
@@ -220,11 +219,11 @@ func (m *MaterialsLibrarySection) layoutCatalogRow(
 	}, func(gtx layout.Context) layout.Dimensions {
 		return components.HRow(gtx, h, 0,
 			layout.Flexed(2.2, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, item.Name)
+				lbl := panelLabel(th, item.Name)
 				lbl.TextSize = unit.Sp(12)
 				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextPrimary
-				return components.CenteredLabel(gtx, h, layout.W, lbl)
+				return panelCenteredLabel(gtx, h, layout.W, lbl)
 			}),
 			layout.Flexed(1.0, func(gtx layout.Context) layout.Dimensions {
 				return compactCellLabel(gtx, th, h, string(item.Category))
@@ -248,11 +247,11 @@ func (m *MaterialsLibrarySection) layoutCatalogRow(
 }
 
 func compactCellLabel(gtx layout.Context, th *theme.Theme, h int, text string) layout.Dimensions {
-	lbl := material.Body2(th.Mat, text)
+	lbl := panelLabel(th, text)
 	lbl.TextSize = unit.Sp(12)
 	lbl.MaxLines = 1
 	lbl.Color = th.Pal.TextMuted
-	return components.CenteredLabel(gtx, h, layout.W, lbl)
+	return panelCenteredLabel(gtx, h, layout.W, lbl)
 }
 
 func (m *MaterialsLibrarySection) layoutDetailAndImporter(
@@ -326,7 +325,7 @@ func (m *MaterialsLibrarySection) layoutDetailAndImporter(
 	if m.importMsg != "" {
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, m.importMsg)
+				lbl := panelLabel(th, m.importMsg)
 				lbl.TextSize = unit.Sp(12)
 				lbl.Color = th.Pal.TextSecondary
 				if m.importIsErr {
@@ -356,7 +355,7 @@ func layoutMaterialInput(gtx layout.Context, th *theme.Theme, ed *widget.Editor,
 	bgtx := gtx
 	bgtx.Constraints = layout.Exact(image.Pt(w, h))
 	return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
-		e := material.Editor(th.Mat, ed, hint)
+		e := panelEditor(th, ed, hint)
 		e.TextSize = unit.Sp(12)
 		e.Color = th.Pal.TextPrimary
 		e.HintColor = th.Pal.TextMuted

@@ -8,7 +8,6 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
-	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/charts"
 	"github.com/NullPunktsystems/Aperture/pkg/evo"
@@ -180,7 +179,7 @@ func (p *EvoStudioPanel) layoutInverseDesigner(gtx layout.Context, th *theme.The
 }
 
 func (p *EvoStudioPanel) fieldLabel(gtx layout.Context, th *theme.Theme, text string) layout.Dimensions {
-	lbl := material.Body2(th.Mat, text)
+	lbl := panelLabel(th, text)
 	lbl.TextSize = unit.Sp(12)
 	lbl.Font.Weight = font.Medium
 	lbl.MaxLines = 1
@@ -193,7 +192,7 @@ func (p *EvoStudioPanel) layoutInlineBanner(gtx layout.Context, th *theme.Theme,
 	return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		macro := op.Record(gtx.Ops)
 		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, msg)
+			lbl := panelLabel(th, msg)
 			lbl.TextSize = unit.Sp(12)
 			lbl.Color = fg
 			return lbl.Layout(gtx)
@@ -400,43 +399,36 @@ func (p *EvoStudioPanel) layoutSIMPHeatmap(gtx layout.Context, th *theme.Theme, 
 }
 
 // machinedHeatmapColor maps normalized fitness t in [0..1] onto a muted industrial
-// slate-steel -> teal -> machined-amber ramp (zero neon SaaS colors).
+// palette ramp derived from theme tokens (zero hardcoded colors).
 func machinedHeatmapColor(t float64, dark bool) color.NRGBA {
 	if math.IsNaN(t) || t < 0 {
 		t = 0
 	} else if t > 1 {
 		t = 1
 	}
-	// 4-stop industrial Viridis/amber ramp
-	type stop struct{ r, g, b float64 }
-	stops := [4]stop{
-		{0x28, 0x36, 0x4A}, // low: steel slate
-		{0x2D, 0x62, 0x7A}, // mid-low: deep industrial teal
-		{0x8E, 0x7B, 0x3E}, // mid-high: machined bronze
-		{0xD6, 0xA4, 0x3A}, // high: machined CAD amber
-	}
+	pal := theme.PrecisionDark()
 	if !dark {
-		stops = [4]stop{
-			{0xC8, 0xD3, 0xE0},
-			{0x76, 0xA4, 0xB8},
-			{0xC4, 0x9B, 0x45},
-			{0xB8, 0x73, 0x14},
-		}
+		pal = theme.TechnicalDaylight()
+	}
+	stops := [4]color.NRGBA{
+		pal.BgElevated,
+		pal.BorderStrong,
+		pal.StatusCaution,
+		pal.AccentPrimary,
 	}
 	pos := t * float64(len(stops)-1)
 	i0 := int(math.Floor(pos))
 	if i0 >= len(stops)-1 {
-		s := stops[len(stops)-1]
-		return color.NRGBA{R: uint8(s.r), G: uint8(s.g), B: uint8(s.b), A: 0xFF}
+		return stops[len(stops)-1]
 	}
 	f := pos - float64(i0)
 	a, b := stops[i0], stops[i0+1]
-	return color.NRGBA{
-		R: uint8(a.r + (b.r-a.r)*f),
-		G: uint8(a.g + (b.g-a.g)*f),
-		B: uint8(a.b + (b.b-a.b)*f),
-		A: 0xFF,
-	}
+	var out color.NRGBA
+	out.R = uint8(float64(a.R) + (float64(b.R)-float64(a.R))*f)
+	out.G = uint8(float64(a.G) + (float64(b.G)-float64(a.G))*f)
+	out.B = uint8(float64(a.B) + (float64(b.B)-float64(a.B))*f)
+	out.A = 0xFF
+	return out
 }
 
 func isFinite(v float64) bool {

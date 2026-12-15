@@ -6,7 +6,6 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -719,7 +718,7 @@ func stepperRow(gtx layout.Context, th *theme.Theme, label, value string, decClk
 		return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, label+": "+value)
+					lbl := panelLabel(th, label+": "+value)
 					lbl.TextSize = unit.Sp(12.5)
 					lbl.Color = th.Pal.TextPrimary
 					return lbl.Layout(gtx)
@@ -738,7 +737,7 @@ func sectionHeader(gtx layout.Context, th *theme.Theme, title string) layout.Fle
 }
 
 func textLinesPanel(gtx layout.Context, th *theme.Theme, lines []string) layout.Dimensions {
-	lbl := material.Body2(th.Mat, strings.Join(lines, "\n"))
+	lbl := panelLabel(th, strings.Join(lines, "\n"))
 	lbl.TextSize = unit.Sp(12.5)
 	lbl.Color = th.Pal.TextPrimary
 	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, lbl.Layout)

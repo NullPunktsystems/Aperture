@@ -270,6 +270,39 @@ func (m *LicenseModal) SetPopoverTopOffsetDp(dp int) {
 	}
 }
 
+// ShouldShowStatusPillInEditor reports whether StatusPill should be rendered in
+// the main Editor/Workbench top bar for ctrl's current license status.
+func (m *LicenseModal) ShouldShowStatusPillInEditor(ctrl *uiapp.Controller, now time.Time) bool {
+	if m == nil || m.pill == nil || ctrl == nil {
+		return false
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	return m.pill.ShouldShowInEditor(ctrl.LicenseStatus(), now)
+}
+
+// LayoutEditorStatusPill renders Gongjang-core's compact top-bar licenseui.StatusPill
+// in the Editor/Workbench header only when ShouldShowInEditor is true (FREE PLAN
+// and actionable warning/degraded states). When hidden, it returns zero dimensions
+// with zero idle redraws.
+func (m *LicenseModal) LayoutEditorStatusPill(gtx layout.Context, th *theme.Theme, ctrl *uiapp.Controller) layout.Dimensions {
+	if m == nil || m.pill == nil || th == nil || ctrl == nil {
+		return layout.Dimensions{}
+	}
+	m.ctrl = ctrl
+	m.pill.SetHeightDp(0)
+	now := gtx.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	dims, clicked := m.pill.LayoutInEditor(gtx, th, ctrl.LicenseStatus(), now)
+	if clicked {
+		m.HandleStatusTrigger(ctrl)
+	}
+	return dims
+}
+
 // LayoutStatusPill renders Gongjang-core's compact top-bar licenseui.StatusPill
 // and dispatches click triggers to AccountPopover (active) or ActivationModal (inactive).
 func (m *LicenseModal) LayoutStatusPill(gtx layout.Context, th *theme.Theme, ctrl *uiapp.Controller) layout.Dimensions {
