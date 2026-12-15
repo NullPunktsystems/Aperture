@@ -1,12 +1,14 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"math"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -22,8 +24,10 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/filedialog"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/workbench"
@@ -143,7 +147,14 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 		Modal:       s.activeModalSlot(),
 	}
 
-	wb.Layout(gtx, s.th, frame)
+	layout.Stack{}.Layout(gtx,
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			return wb.Layout(gtx, s.th, frame)
+		}),
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutToastOverlay(gtx)
+		}),
+	)
 }
 
 func (s *ideShell) syncWorkbenchDocks(wb *workbench.Shell, winWidthDp float32, drawerExp bool) {
@@ -508,6 +519,11 @@ func (s *ideShell) activeModalSlot() workbench.SlotFunc {
 			return s.licenseModal.Layout(gtx, th, s.ctrl)
 		}
 	}
+	if s.pendingConfirm != nil {
+		return func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+			return s.layoutConfirmModal(gtx, th)
+		}
+	}
 	if s.ctrl != nil && s.ctrl.IsLockModalOpen() {
 		return func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 			return s.startScreen.LayoutLockModal(gtx, th, s.ctrl)
@@ -575,6 +591,14 @@ func (s *ideShell) layoutBoardImportModal(gtx layout.Context) layout.Dimensions 
 	if !s.boardImportOpen {
 		return layout.Dimensions{}
 	}
+	s.pendingMu.Lock()
+	if s.pendingBoardPath != "" {
+		s.boardImportPathEd.SetText(s.pendingBoardPath)
+		s.pendingBoardPath = ""
+		s.boardImportErr = ""
+	}
+	s.pendingMu.Unlock()
+
 	applyBoardImport := func() {
 		p := strings.TrimSpace(s.boardImportPathEd.Text())
 		bp, err := uiapp.LoadBoardPackageFile(p)
@@ -588,7 +612,6 @@ func (s *ideShell) layoutBoardImportModal(gtx layout.Context) layout.Dimensions 
 		}
 		s.boardImportErr = ""
 		s.boardImportOpen = false
-		s.ctrl.SetTextInputFocused(false)
 		s.ctrl.LogConsole("FILE", "Imported .np-board %s from %s", bp.ID, p)
 	}
 	for {
@@ -603,7 +626,6 @@ func (s *ideShell) layoutBoardImportModal(gtx layout.Context) layout.Dimensions 
 	for s.boardImportBackdropClk.Clicked(gtx) {
 		s.boardImportOpen = false
 		s.boardImportErr = ""
-		s.ctrl.SetTextInputFocused(false)
 	}
 	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
@@ -620,38 +642,49 @@ func (s *ideShell) layoutBoardImportModal(gtx layout.Context) layout.Dimensions 
 			return components.Card(cgtx, s.th, "IMPORT PCB (.NP-BOARD)", func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(s.th.Mat, "Enter path to a validated .np-board JSON file to mount standoffs, mass/power budget, and Iron-Bird rails:")
-						lbl.TextSize = unit.Sp(12)
+						lbl := components.Label(s.th, "Enter path to a validated .np-board JSON file to mount standoffs, mass/power budget, and Iron-Bird rails:")
 						lbl.Color = s.th.Pal.TextSecondary
-						return lbl.Layout(gtx)
+						return lbl.Layout(gtx, s.th)
 					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						h := gtx.Dp(unit.Dp(28))
-						egtx := gtx
-						egtx.Constraints.Min.Y = h
-						egtx.Constraints.Max.Y = h
-						rect := image.Rect(0, 0, egtx.Constraints.Max.X, h)
-						rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
-						paint.FillShape(gtx.Ops, s.th.Pal.BgCanvas, rr.Op(gtx.Ops))
-						ed := material.Editor(s.th.Mat, &s.boardImportPathEd, "/path/to/fc_primary_01.np-board")
-						ed.TextSize = unit.Sp(12)
-						ed.Color = s.th.Pal.TextPrimary
-						ed.HintColor = s.th.Pal.TextMuted
-						ed.Font.Typeface = font.Typeface("monospace")
-						layout.UniformInset(unit.Dp(5)).Layout(egtx, ed.Layout)
-						paint.FillShape(gtx.Ops, s.th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-						return layout.Dimensions{Size: image.Pt(egtx.Constraints.Max.X, h)}
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return components.TextInput(gtx, s.th, &s.boardImportPathEd, "/path/to/fc_primary_01.np-board", components.TextInputOpts{
+									Monospace: true,
+									HeightDp:  28,
+								})
+							}),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.Button(gtx, s.th, &s.boardImportBrowseClk, "Browse...", components.ButtonSecondary, components.ButtonStandard, false, func() {
+									go func() {
+										p, err := pickOpenFile("Select PCB Package (.np-board)", "Nullpunkt Board (*.np-board *.json)", "*.np-board *.json")
+										if err != nil {
+											if errors.Is(err, filedialog.ErrCanceled) {
+												return
+											}
+											s.ctrl.LogConsole("FILE", "Browse .np-board failed: %v", err)
+											s.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("Browse failed: %v", err), 5*time.Second)
+											return
+										}
+										s.pendingMu.Lock()
+										s.pendingBoardPath = p
+										s.pendingMu.Unlock()
+										s.ctrl.MarkDirty(uiapp.DirtyLayout)
+									}()
+								})
+							}),
+						)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if s.boardImportErr == "" {
 							return layout.Dimensions{}
 						}
 						return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(s.th.Mat, s.boardImportErr)
-							lbl.TextSize = unit.Sp(12)
+							lbl := components.Label(s.th, s.boardImportErr)
 							lbl.Color = s.th.Pal.StatusCritical
-							return lbl.Layout(gtx)
+							return lbl.Layout(gtx, s.th)
 						})
 					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
@@ -665,7 +698,6 @@ func (s *ideShell) layoutBoardImportModal(gtx layout.Context) layout.Dimensions 
 								return components.Button(gtx, s.th, &s.boardImportCancelClk, "Cancel", components.ButtonSecondary, components.ButtonStandard, false, func() {
 									s.boardImportOpen = false
 									s.boardImportErr = ""
-									s.ctrl.SetTextInputFocused(false)
 								})
 							}),
 						)
@@ -680,6 +712,14 @@ func (s *ideShell) layoutBlueprintModal(gtx layout.Context) layout.Dimensions {
 	if !s.bpModalOpen {
 		return layout.Dimensions{}
 	}
+	s.pendingMu.Lock()
+	if s.pendingBPPath != "" {
+		s.bpPathEd.SetText(s.pendingBPPath)
+		s.pendingBPPath = ""
+		s.bpModalErr = ""
+	}
+	s.pendingMu.Unlock()
+
 	applyBPImport := func() {
 		p := strings.TrimSpace(s.bpPathEd.Text())
 		if err := s.ctrl.LoadBlueprintPlanePNG(p); err != nil {
@@ -688,7 +728,6 @@ func (s *ideShell) layoutBlueprintModal(gtx layout.Context) layout.Dimensions {
 		}
 		s.bpModalErr = ""
 		s.bpModalOpen = false
-		s.ctrl.SetTextInputFocused(false)
 	}
 	for {
 		ev, ok := s.bpPathEd.Update(gtx)
@@ -702,7 +741,6 @@ func (s *ideShell) layoutBlueprintModal(gtx layout.Context) layout.Dimensions {
 	for s.bpBackdropClk.Clicked(gtx) {
 		s.bpModalOpen = false
 		s.bpModalErr = ""
-		s.ctrl.SetTextInputFocused(false)
 	}
 	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
@@ -719,38 +757,49 @@ func (s *ideShell) layoutBlueprintModal(gtx layout.Context) layout.Dimensions {
 			return components.Card(cgtx, s.th, "IMPORT 3D REFERENCE BLUEPRINT (PNG)", func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(s.th.Mat, "Enter path to a local PNG 3-view/planform drawing to align onto the 1m 3D CAD ground grid:")
-						lbl.TextSize = unit.Sp(12)
+						lbl := components.Label(s.th, "Enter path to a local PNG 3-view/planform drawing to align onto the 1m 3D CAD ground grid:")
 						lbl.Color = s.th.Pal.TextSecondary
-						return lbl.Layout(gtx)
+						return lbl.Layout(gtx, s.th)
 					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						h := gtx.Dp(unit.Dp(28))
-						egtx := gtx
-						egtx.Constraints.Min.Y = h
-						egtx.Constraints.Max.Y = h
-						rect := image.Rect(0, 0, egtx.Constraints.Max.X, h)
-						rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
-						paint.FillShape(gtx.Ops, s.th.Pal.BgCanvas, rr.Op(gtx.Ops))
-						ed := material.Editor(s.th.Mat, &s.bpPathEd, "/path/to/aircraft_3view.png")
-						ed.TextSize = unit.Sp(12)
-						ed.Color = s.th.Pal.TextPrimary
-						ed.HintColor = s.th.Pal.TextMuted
-						ed.Font.Typeface = font.Typeface("monospace")
-						layout.UniformInset(unit.Dp(5)).Layout(egtx, ed.Layout)
-						paint.FillShape(gtx.Ops, s.th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-						return layout.Dimensions{Size: image.Pt(egtx.Constraints.Max.X, h)}
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return components.TextInput(gtx, s.th, &s.bpPathEd, "/path/to/aircraft_3view.png", components.TextInputOpts{
+									Monospace: true,
+									HeightDp:  28,
+								})
+							}),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.Button(gtx, s.th, &s.bpBrowseClk, "Browse...", components.ButtonSecondary, components.ButtonStandard, false, func() {
+									go func() {
+										p, err := pickOpenFile("Select 3D Reference Blueprint (PNG)", "PNG Image (*.png)", "*.png")
+										if err != nil {
+											if errors.Is(err, filedialog.ErrCanceled) {
+												return
+											}
+											s.ctrl.LogConsole("FILE", "Browse blueprint PNG failed: %v", err)
+											s.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("Browse failed: %v", err), 5*time.Second)
+											return
+										}
+										s.pendingMu.Lock()
+										s.pendingBPPath = p
+										s.pendingMu.Unlock()
+										s.ctrl.MarkDirty(uiapp.DirtyLayout)
+									}()
+								})
+							}),
+						)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if s.bpModalErr == "" {
 							return layout.Dimensions{}
 						}
 						return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(s.th.Mat, s.bpModalErr)
-							lbl.TextSize = unit.Sp(12)
+							lbl := components.Label(s.th, s.bpModalErr)
 							lbl.Color = s.th.Pal.StatusCritical
-							return lbl.Layout(gtx)
+							return lbl.Layout(gtx, s.th)
 						})
 					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
@@ -764,7 +813,6 @@ func (s *ideShell) layoutBlueprintModal(gtx layout.Context) layout.Dimensions {
 								return components.Button(gtx, s.th, &s.bpCancelClk, "Cancel", components.ButtonSecondary, components.ButtonStandard, false, func() {
 									s.bpModalOpen = false
 									s.bpModalErr = ""
-									s.ctrl.SetTextInputFocused(false)
 								})
 							}),
 						)

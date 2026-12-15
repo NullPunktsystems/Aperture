@@ -55,16 +55,22 @@ func (s *ideShell) isResearchCmdActive(cmdID string) (bool, bool) {
 func (s *ideShell) execResearchCmd(cmdID string) bool {
 	switch cmdID {
 	case "load_arrow_x1":
-		_ = s.ctrl.LoadWorkstationPreset("arrow-x1")
-		s.ctrl.LogConsole("FILE", "Loaded The Arrow (Arrow-X1)")
+		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load The Arrow (Arrow-X1)?", "Discard & Load", func() {
+			_ = s.ctrl.LoadWorkstationPreset("arrow-x1")
+			s.ctrl.LogConsole("FILE", "Loaded The Arrow (Arrow-X1)")
+		})
 		return true
 	case "load_5thgen":
-		_ = s.ctrl.LoadReferenceAircraft("5thgen")
-		s.ctrl.LogConsole("FILE", "Loaded 5th-Gen Stealth Fighter")
+		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load 5th-Gen Stealth Fighter?", "Discard & Load", func() {
+			_ = s.ctrl.LoadReferenceAircraft("5thgen")
+			s.ctrl.LogConsole("FILE", "Loaded 5th-Gen Stealth Fighter")
+		})
 		return true
 	case "load_f16":
-		_ = s.ctrl.LoadReferenceAircraft("ref3_f16")
-		s.ctrl.LogConsole("FILE", "Loaded F-16 Supersonic Fighter")
+		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load F-16 Supersonic Fighter?", "Discard & Load", func() {
+			_ = s.ctrl.LoadReferenceAircraft("ref3_f16")
+			s.ctrl.LogConsole("FILE", "Loaded F-16 Supersonic Fighter")
+		})
 		return true
 	}
 	return false

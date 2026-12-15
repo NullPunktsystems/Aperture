@@ -9,11 +9,32 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+	"gioui.org/widget"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
+
+type stubEditorPanel struct {
+	ed            widget.Editor
+	mounted       bool
+	requestFocus  bool
+}
+
+func (p *stubEditorPanel) ID() dock.PanelID { return "ide_propgrid" }
+func (p *stubEditorPanel) Title() string    { return "Stub Inspector" }
+func (p *stubEditorPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	if !p.mounted {
+		return layout.Dimensions{}
+	}
+	if p.requestFocus {
+		p.requestFocus = false
+		gtx.Execute(key.FocusCmd{Tag: &p.ed})
+	}
+	return components.TextInput(gtx, th, &p.ed, "stub", components.TextInputOpts{HeightDp: 28})
+}
 
 type stubISOSheetPanel struct {
 	open bool
@@ -85,7 +106,6 @@ func TestCSEDeleteKeyDeletesVerticesNotFuselage(t *testing.T) {
 	// Select a CSE vertex, then simulate clicking a CSE checkbox so canvas focus is false.
 	lp.SetSelectedVertices([]int{2})
 	s.ctrl.SetCSEFocused(false)
-	s.ctrl.SetTextInputFocused(false)
 	if !lp.HasSelectedVertices() {
 		t.Fatalf("expected CSE vertex to be selected before Del")
 	}
@@ -120,6 +140,8 @@ func TestEscPriorityOrder(t *testing.T) {
 
 	isoStub := &stubISOSheetPanel{open: true}
 	s.registry["blueprint_sheet"] = isoStub
+	edPanel := &stubEditorPanel{mounted: true}
+	s.registry["ide_propgrid"] = edPanel
 	vp := s.registry["viewport"].(*panels.ViewportPanel)
 	lp := s.registry["loop_editor"].(*panels.LoopEditorPanel)
 
@@ -148,7 +170,6 @@ func TestEscPriorityOrder(t *testing.T) {
 	wb := s.ensureWorkbench()
 	wb.SetOpenMenu(0)
 	vp.SetAddMenuOpen(true)
-	s.ctrl.SetTextInputFocused(true)
 	s.pluginsModalOpen = true
 
 	// 1. Layer 3 Plugins modal closes first (and opening it closes any open menu via workbench.Shell).
@@ -161,20 +182,32 @@ func TestEscPriorityOrder(t *testing.T) {
 	}
 
 	// 2. Layer 2 top menu closes before Layer 1 text input & viewport popup.
-	s.ctrl.SetTextInputFocused(true)
+	edPanel.requestFocus = true
+	ops.Reset()
+	gtx.Ops = &ops
+	s.layoutWorkbench(gtx)
+	s.handleGlobalKeys(gtx)
+	router.Frame(&ops)
+
 	vp.SetAddMenuOpen(true)
 	wb.SetOpenMenu(0)
 	pumpShellKey(s, &router, key.NameEscape, 0)
 	if wb.OpenMenu() != -1 {
 		t.Fatalf("step 2: expected top menu to close on Esc, got %d", wb.OpenMenu())
 	}
-	if !s.ctrl.IsTextInputFocused() {
+	if !s.isTextInputFocused() {
 		t.Fatalf("step 2: expected text input focus to remain intact while closing Layer 2 top menu")
 	}
 
 	// 3. Layer 1 text input focus clears before viewport popup.
 	pumpShellKey(s, &router, key.NameEscape, 0)
-	if s.ctrl.IsTextInputFocused() {
+	// Run one layout frame so FocusCmd{Tag: nil} takes effect on the router.
+	ops.Reset()
+	gtx.Ops = &ops
+	s.layoutWorkbench(gtx)
+	s.handleGlobalKeys(gtx)
+	router.Frame(&ops)
+	if s.isTextInputFocused() {
 		t.Fatalf("step 3: expected Esc to dismiss active text input")
 	}
 	if !vp.DismissOpenPopups() {

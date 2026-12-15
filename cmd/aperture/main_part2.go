@@ -8,6 +8,7 @@ import (
 	"log"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	gioapp "gioui.org/app"
@@ -64,10 +65,19 @@ type ideShell struct {
 	pluginsCloseClk    widget.Clickable
 	shortcutsModal     components.ShortcutsModal
 	licenseModal       *panels.LicenseModal
+	confirmModal       components.ConfirmModal
+	pendingConfirm     *pendingConfirmAction
+	forceClosing       bool
+	onWindowClose      func()
+
+	pendingMu        sync.Mutex
+	pendingBoardPath string
+	pendingBPPath    string
 
 	boardImportOpen        bool
 	boardImportPathEd      widget.Editor
 	boardImportErr         string
+	boardImportBrowseClk   widget.Clickable
 	boardImportApplyClk    widget.Clickable
 	boardImportCancelClk   widget.Clickable
 	boardImportBackdropClk widget.Clickable
@@ -75,9 +85,12 @@ type ideShell struct {
 	bpModalOpen   bool
 	bpPathEd      widget.Editor
 	bpModalErr    string
+	bpBrowseClk   widget.Clickable
 	bpApplyClk    widget.Clickable
 	bpCancelClk   widget.Clickable
 	bpBackdropClk widget.Clickable
+
+	toastCloseClks map[uint64]*widget.Clickable
 
 	featureTree  *panels.FeatureTreePanel
 	toolRail     *panels.ToolRail
@@ -115,10 +128,16 @@ func configureStartupLicenseGate(ctrl *uiapp.Controller, modal *panels.LicenseMo
 	}
 	st := ctrl.LicenseStatus()
 	if isFreeEvalLicenseStatus(st) {
+		modal.SetAllowFreeEvaluation(true)
+		modal.SetOnContinueFree(func() {
+			ctrl.MarkDirty(uiapp.DirtyLayout)
+		})
 		modal.SetBlocking(true)
 		modal.Open()
 		return
 	}
+	modal.SetAllowFreeEvaluation(false)
+	modal.SetOnContinueFree(nil)
 	modal.SetBlocking(false)
 	if st.InPaymentGrace(now) {
 		modal.OpenGrace()
@@ -553,6 +572,12 @@ func run(w *gioapp.Window, opts launchOpts) error {
 
 	for {
 		switch e := w.Event().(type) {
+		case *gioapp.ClosingEvent:
+			if !s.forceClosing && !ctrl.IsStartScreenOpen() && ctrl.Dirty() {
+				e.Abort()
+				s.requestWindowClose()
+				w.Invalidate()
+			}
 		case gioapp.DestroyEvent:
 			return e.Err
 		case gioapp.FrameEvent:
@@ -611,6 +636,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 							sgtx := gtx
 							sgtx.Constraints.Min = sgtx.Constraints.Max
 							return startScreen.Layout(sgtx, th, ctrl)
+						}),
+						layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+							return s.layoutToastOverlay(gtx)
 						}),
 						layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 							if s.licenseModal == nil {
