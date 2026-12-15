@@ -322,3 +322,66 @@ func TestUnsavedChangesConfirmModalGuards(t *testing.T) {
 		t.Fatalf("expected confirming requestWindowClose to invoke close and set forceClosing")
 	}
 }
+
+func TestOpenEncryptedProjectQueuesUnlockOnUIThread(t *testing.T) {
+	origOpen := pickOpenFile
+	t.Cleanup(func() {
+		pickOpenFile = origOpen
+	})
+
+	s := newTestShell(t)
+	tmpDir := t.TempDir()
+	encPath := filepath.Join(tmpDir, "secret_vault.aperture")
+	if err := s.ctrl.CreateNewProjectLocal("Secret Vault", "ref1_c172", encPath, true, "top-secret-passphrase"); err != nil {
+		t.Fatalf("CreateNewProjectLocal encrypted: %v", err)
+	}
+	s.ctrl.SetStartScreenOpen(false)
+
+	var pickerReturned atomic.Bool
+	pickOpenFile = func(_, _, _ string) (string, error) {
+		defer pickerReturned.Store(true)
+		return encPath, nil
+	}
+
+	s.dispatchCommand("open_project")
+
+	// Pump startScreen.Layout concurrently on the UI goroutine while the background
+	// goroutine opens the encrypted vault and queues pendingUnlock.
+	var ops op.Ops
+	deadline := time.Now().Add(3 * time.Second)
+	applied := false
+	for time.Now().Before(deadline) {
+		ops.Reset()
+		gtx := layout.Context{
+			Ops:         &ops,
+			Now:         time.Now(),
+			Constraints: layout.Exact(image.Pt(1280, 800)),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		}
+		s.pendingMu.Lock()
+		hadPending := s.pendingUnlock != nil
+		s.pendingMu.Unlock()
+		s.applyPendingUnlockTarget()
+		s.startScreen.Layout(gtx, s.th, s.ctrl)
+		if hadPending {
+			applied = true
+		}
+		if applied && pickerReturned.Load() && s.ctrl.IsStartScreenOpen() {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !applied {
+		t.Fatalf("expected encrypted open_project to queue pendingUnlock for UI-goroutine drain")
+	}
+	if !s.ctrl.IsStartScreenOpen() {
+		t.Fatalf("expected Start Screen open for encrypted vault unlock")
+	}
+	s.pendingMu.Lock()
+	remaining := s.pendingUnlock
+	s.pendingMu.Unlock()
+	if remaining != nil {
+		t.Fatalf("expected pendingUnlock drained on UI goroutine, still %+v", remaining)
+	}
+}
+

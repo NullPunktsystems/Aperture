@@ -76,6 +76,16 @@ func (s *ideShell) requestWindowClose() {
 	)
 }
 
+func (s *ideShell) applyPendingUnlockTarget() {
+	s.pendingMu.Lock()
+	target := s.pendingUnlock
+	s.pendingUnlock = nil
+	s.pendingMu.Unlock()
+	if target != nil && s.startScreen != nil {
+		s.startScreen.SelectUnlockTarget(*target, "")
+	}
+}
+
 func (s *ideShell) startOpenProjectDialog() {
 	go func() {
 		path, err := pickOpenFile("Open Aperture Project", "Aperture Project (*.aperture)", "*.aperture")
@@ -89,13 +99,13 @@ func (s *ideShell) startOpenProjectDialog() {
 		}
 		if err := s.ctrl.OpenLocalProject(path, ""); err != nil {
 			if errors.Is(err, storage.ErrVaultLocked) {
-				if s.startScreen != nil {
-					s.startScreen.SelectUnlockTarget(uiapp.LocalProjectEntry{
-						Name:      strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)),
-						Path:      path,
-						Encrypted: true,
-					}, "")
+				s.pendingMu.Lock()
+				s.pendingUnlock = &uiapp.LocalProjectEntry{
+					Name:      strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)),
+					Path:      path,
+					Encrypted: true,
 				}
+				s.pendingMu.Unlock()
 				s.ctrl.SetStartScreenOpen(true)
 				s.ctrl.PushToast(appbase.ToastInfo, "Encrypted vault selected; enter passphrase to unlock", 5*time.Second)
 				s.ctrl.MarkDirty(uiapp.DirtyLayout)

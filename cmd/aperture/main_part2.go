@@ -73,6 +73,7 @@ type ideShell struct {
 	pendingMu        sync.Mutex
 	pendingBoardPath string
 	pendingBPPath    string
+	pendingUnlock    *uiapp.LocalProjectEntry
 
 	boardImportOpen        bool
 	boardImportPathEd      widget.Editor
@@ -622,6 +623,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			// Render Start Screen when active (bypasses 4-zone IDE workbench),
 			// gating with the blocking Login Screen or startup Grace/Gift popups.
 			if ctrl.IsStartScreenOpen() {
+				s.applyPendingUnlockTarget()
 				if s.licenseModal != nil {
 					s.licenseModal.SetPopoverTopOffsetDp(54)
 				}
