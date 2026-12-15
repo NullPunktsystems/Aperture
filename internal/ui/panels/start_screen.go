@@ -2,17 +2,29 @@ package panels
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"gioui.org/layout"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
+	"github.com/NullPunktsystems/Aperture/pkg/storage"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/filedialog"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/startscreen"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+)
+
+var (
+	pickOpenFile = filedialog.PickOpenFile
+	pickSaveFile = filedialog.PickSaveFile
 )
 
 const (
@@ -30,13 +42,14 @@ type StartScreen struct {
 	projectsDir string
 	hub         *startscreen.Hub
 
-	mu           sync.Mutex
-	ctrl         *app.Controller
-	headerRight  func(gtx layout.Context, th *theme.Theme) layout.Dimensions
-	appIcon      func(gtx layout.Context, sizePx int) layout.Dimensions
-	draftName    string
-	draftPass    string
-	draftConfirm string
+	mu            sync.Mutex
+	ctrl          *app.Controller
+	headerRight   func(gtx layout.Context, th *theme.Theme) layout.Dimensions
+	appIcon       func(gtx layout.Context, sizePx int) layout.Dimensions
+	pendingUnlock *startscreen.ProjectEntry
+	draftName     string
+	draftPass     string
+	draftConfirm  string
 }
 
 // NewStartScreen initializes the Start Screen and scans the local projects directory.
@@ -166,6 +179,55 @@ func NewStartScreen(projectsDir string) *StartScreen {
 		},
 		OnRefresh: func() []startscreen.ProjectEntry {
 			return toStartScreenEntries(app.ScanLocalProjects(s.projectsDir))
+		},
+		OnOpenFile: func() {
+			ctrl := s.boundCtrl()
+			if ctrl == nil {
+				return
+			}
+			go func() {
+				path, err := pickOpenFile("Open Aperture Project", "Aperture Project (*.aperture)", "*.aperture")
+				if err != nil {
+					if errors.Is(err, filedialog.ErrCanceled) {
+						return
+					}
+					ctrl.PushToast(appbase.ToastError, fmt.Sprintf("Open project failed: %v", err), 5*time.Second)
+					return
+				}
+				path = strings.TrimSpace(path)
+				if path == "" {
+					return
+				}
+				queueUnlock := func() {
+					entry := startscreen.ProjectEntry{
+						Name:      strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)),
+						Path:      path,
+						Encrypted: true,
+					}
+					if fi, statErr := os.Stat(path); statErr == nil {
+						entry.Modified = fi.ModTime()
+						entry.SizeBytes = fi.Size()
+					}
+					s.mu.Lock()
+					s.pendingUnlock = &entry
+					s.mu.Unlock()
+					ctrl.MarkDirty(app.DirtyLayout)
+				}
+				if locked, encErr := storage.IsEncryptedVaultFile(path); encErr == nil && locked {
+					queueUnlock()
+					return
+				}
+				if err := ctrl.OpenLocalProject(path, ""); err != nil {
+					if errors.Is(err, storage.ErrVaultLocked) {
+						queueUnlock()
+						return
+					}
+					ctrl.PushToast(appbase.ToastError, fmt.Sprintf("Open project failed: %v", err), 5*time.Second)
+					return
+				}
+				ctrl.PushToast(appbase.ToastSuccess, fmt.Sprintf("Opened %s", filepath.Base(path)), 3*time.Second)
+				ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+			}()
 		},
 		OnBlankWorkspace: func() error {
 			ctrl := s.boundCtrl()
@@ -300,6 +362,13 @@ func ShortenPath(p string, maxRunes int) string {
 // Layout renders the full-bleed industrial Aperture Project Manager via startscreen.Hub.
 func (s *StartScreen) Layout(gtx layout.Context, th *theme.Theme, ctrl *app.Controller) layout.Dimensions {
 	s.bindCtrl(ctrl)
+	s.mu.Lock()
+	pending := s.pendingUnlock
+	s.pendingUnlock = nil
+	s.mu.Unlock()
+	if pending != nil {
+		s.hub.OpenUnlockPrompt(*pending, "")
+	}
 	return s.hub.Layout(gtx, th)
 }
 

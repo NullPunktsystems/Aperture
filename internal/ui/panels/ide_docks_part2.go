@@ -20,6 +20,7 @@ import (
 	"image"
 	"math"
 	"strings"
+	"sync"
 )
 
 func (p *IDEStructurePanel) layoutLayers(gtx layout.Context, th *theme.Theme) layout.Dimensions {
@@ -147,11 +148,14 @@ type IDEPropertyGridPanel struct {
 	turbParams    hardware.TurbineCycleParams
 
 	// Direct Custom CAD Mesh (.STL / .OBJ) importer state for selected hardware/engine
-	cadMeshEd      widget.Editor
-	cadMeshFocused bool
-	cadMeshItemID  string
-	cadMeshStatus  string
-	turbAlternator float64
+	cadMeshEd          widget.Editor
+	cadMeshItemID      string
+	cadMeshStatus      string
+	cadMeshPickMu      sync.Mutex
+	cadMeshPendingPath string
+	cadMeshPendingItem string
+	cadMeshPendingErr  string
+	turbAlternator     float64
 
 	// Helper to reuse PropertyInspectorPanel's editWing / setFuselage* methods
 	editHelper  *PropertyInspectorPanel

@@ -1,12 +1,14 @@
 package panels
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,8 +29,10 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/filedialog"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
@@ -539,27 +543,47 @@ func (p *RenderStudioPanel) saveSnapshotPNG() {
 	p.renderMu.Unlock()
 	if img == nil {
 		p.ctrl.LogConsole("STUDIO", "No rendered Studio frame available to save")
+		p.ctrl.PushToast(appbase.ToastWarning, "No rendered Studio frame available to save", 3*time.Second)
 		return
 	}
-	dir := ""
-	if p.ctrl.ProjectPath != "" {
-		dir = filepath.Dir(p.ctrl.ProjectPath)
-	}
-	if dir == "" {
-		dir = os.TempDir()
-	}
-	name := fmt.Sprintf("aperture_studio_%s.png", time.Now().Format("20060102_150405"))
-	outPath := filepath.Join(dir, name)
-	f, err := os.Create(outPath)
-	if err != nil {
-		p.ctrl.LogConsole("STUDIO", "Save PNG failed: %v", err)
-		return
-	}
-	defer f.Close()
-	if err := png.Encode(f, img); err != nil {
-		p.ctrl.LogConsole("STUDIO", "Encode PNG failed: %v", err)
-		return
-	}
-	p.lastSaveMsg = outPath
-	p.ctrl.LogConsole("STUDIO", "Saved Studio render -> %s", outPath)
+	defaultName := fmt.Sprintf("aperture_studio_%s.png", time.Now().Format("20060102_150405"))
+	go func() {
+		outPath, err := pickSaveFile("Save Studio Render (PNG)", defaultName, "PNG Image (*.png)", "*.png")
+		if err != nil {
+			if errors.Is(err, filedialog.ErrCanceled) {
+				return
+			}
+			p.ctrl.LogConsole("STUDIO", "Save PNG failed: %v", err)
+			p.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("Save PNG failed: %v", err), 5*time.Second)
+			return
+		}
+		outPath = strings.TrimSpace(outPath)
+		if outPath == "" {
+			return
+		}
+		f, err := os.Create(outPath)
+		if err != nil {
+			p.ctrl.LogConsole("STUDIO", "Save PNG failed: %v", err)
+			p.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("Save PNG failed: %v", err), 5*time.Second)
+			return
+		}
+		encErr := png.Encode(f, img)
+		closeErr := f.Close()
+		if encErr != nil {
+			p.ctrl.LogConsole("STUDIO", "Encode PNG failed: %v", encErr)
+			p.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("Encode PNG failed: %v", encErr), 5*time.Second)
+			return
+		}
+		if closeErr != nil {
+			p.ctrl.LogConsole("STUDIO", "Close PNG failed: %v", closeErr)
+			p.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("Save PNG failed: %v", closeErr), 5*time.Second)
+			return
+		}
+		p.renderMu.Lock()
+		p.lastSaveMsg = outPath
+		p.renderMu.Unlock()
+		p.ctrl.LogConsole("STUDIO", "Saved Studio render -> %s", outPath)
+		p.ctrl.PushToast(appbase.ToastSuccess, fmt.Sprintf("Saved Studio render: %s", filepath.Base(outPath)), 4*time.Second)
+		p.ctrl.MarkDirty(app.DirtyLayout)
+	}()
 }

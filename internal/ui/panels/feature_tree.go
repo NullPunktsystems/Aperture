@@ -56,9 +56,8 @@ type FeatureTreePanel struct {
 	supClicks     map[string]*widget.Clickable
 	focClicks     map[string]*widget.Clickable
 	isoClicks     map[string]*widget.Clickable
-	cmtClicks     map[string]*widget.Clickable
-	lastFilter    string
-	searchFocused bool
+	cmtClicks  map[string]*widget.Clickable
+	lastFilter string
 }
 
 // NewFeatureTreePanel creates a retained-state Interactive Parametric Feature Tree panel.
@@ -153,12 +152,7 @@ func (p *FeatureTreePanel) layoutSearchBox(gtx layout.Context, th *theme.Theme) 
 		rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
 		paint.FillShape(gtx.Ops, th.Pal.BgCanvas, rr.Op(gtx.Ops))
 		borderCol := th.Pal.BorderSubtle
-		focused := gtx.Focused(&p.searchEd)
-		if focused != p.searchFocused {
-			p.searchFocused = focused
-			p.ctrl.SetTextInputFocused(focused)
-		}
-		if focused {
+		if gtx.Focused(&p.searchEd) {
 			borderCol = th.Pal.AccentPrimary
 		}
 		paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())

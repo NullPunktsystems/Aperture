@@ -605,7 +605,6 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			case 4:
 				return p.layoutSizing(gtx, th)
 			case 5:
-				p.materials.OnTextInputFocus = p.ctrl.SetTextInputFocused
 				return p.materials.Layout(gtx, th)
 			default:
 				var xPos, yPos, xNeg, yNeg []float64

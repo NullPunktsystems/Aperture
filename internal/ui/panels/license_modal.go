@@ -102,6 +102,12 @@ func NewLicenseModal() *LicenseModal {
 		},
 	}
 	m.modal = licenseui.NewActivationModal(cfg)
+	m.modal.AllowFreeEvaluation = true
+	m.modal.OnContinueFree = func() {
+		if m.ctrl != nil {
+			m.ctrl.MarkDirty(uiapp.DirtyLayout)
+		}
+	}
 	m.grace = licenseui.NewPaymentGraceModal(cfg)
 	m.gift = licenseui.NewGiftModal(cfg)
 	m.popover = licenseui.NewAccountPopover(cfg)
@@ -145,6 +151,22 @@ func (m *LicenseModal) IsPopoverOpen() bool {
 func (m *LicenseModal) SetBlocking(blocking bool) {
 	if m != nil && m.modal != nil {
 		m.modal.SetBlocking(blocking)
+	}
+}
+
+// SetAllowFreeEvaluation toggles whether the ActivationModal permits continuing
+// in offline Free Evaluation mode without an active license.
+func (m *LicenseModal) SetAllowFreeEvaluation(allow bool) {
+	if m != nil && m.modal != nil {
+		m.modal.AllowFreeEvaluation = allow
+	}
+}
+
+// SetOnContinueFree registers the callback invoked when the user continues in
+// Free Evaluation mode from the ActivationModal.
+func (m *LicenseModal) SetOnContinueFree(fn func()) {
+	if m != nil && m.modal != nil {
+		m.modal.OnContinueFree = fn
 	}
 }
 

@@ -1,6 +1,7 @@
 package panels
 
 import (
+	"errors"
 	"fmt"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
@@ -12,11 +13,14 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/filedialog"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"math"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th *theme.Theme, it hardware.HardwareItem) layout.Dimensions {
@@ -250,11 +254,17 @@ func (p *IDEPropertyGridPanel) customCADMeshRows(th *theme.Theme, it hardware.Ha
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			focused := gtx.Focused(&p.cadMeshEd)
-			if focused != p.cadMeshFocused {
-				p.cadMeshFocused = focused
-				c.SetTextInputFocused(focused)
+			p.cadMeshPickMu.Lock()
+			if p.cadMeshPendingPath != "" && (p.cadMeshPendingItem == "" || p.cadMeshPendingItem == itemID) {
+				p.cadMeshEd.SetText(p.cadMeshPendingPath)
+				p.cadMeshPendingPath = ""
+				p.cadMeshPendingItem = ""
 			}
+			if p.cadMeshPendingErr != "" {
+				p.cadMeshStatus = p.cadMeshPendingErr
+				p.cadMeshPendingErr = ""
+			}
+			p.cadMeshPickMu.Unlock()
 			for {
 				ev, ok := p.cadMeshEd.Update(gtx)
 				if !ok {
@@ -267,23 +277,55 @@ func (p *IDEPropertyGridPanel) customCADMeshRows(th *theme.Theme, it hardware.Ha
 			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Stack{}.Layout(gtx,
-							layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-								sz := gtx.Constraints.Min
-								paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect{Max: sz}.Op())
-								paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{
-									Path:  clip.Rect{Max: sz}.Path(),
-									Width: 1,
-								}.Op())
-								return layout.Dimensions{Size: sz}
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return layout.Stack{}.Layout(gtx,
+									layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+										sz := gtx.Constraints.Min
+										paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect{Max: sz}.Op())
+										paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{
+											Path:  clip.Rect{Max: sz}.Path(),
+											Width: 1,
+										}.Op())
+										return layout.Dimensions{Size: sz}
+									}),
+									layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+										return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											ed := panelEditor(th, &p.cadMeshEd, "/path/to/engine.stl or .obj")
+											ed.TextSize = unit.Sp(12)
+											ed.Color = th.Pal.TextPrimary
+											ed.HintColor = th.Pal.TextMuted
+											return ed.Layout(gtx)
+										})
+									}),
+								)
 							}),
-							layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-								return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									ed := panelEditor(th, &p.cadMeshEd, "/path/to/engine.stl or .obj")
-									ed.TextSize = unit.Sp(12)
-									ed.Color = th.Pal.TextPrimary
-									ed.HintColor = th.Pal.TextMuted
-									return ed.Layout(gtx)
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return components.Button(gtx, th, p.click("hw_cad_browse_"+itemID), "Browse...", components.ButtonSecondary, components.ButtonCompact, false, func() {
+										targetItem := itemID
+										go func() {
+											picked, err := pickOpenFile("Select Custom Hardware Mesh", "3D Mesh (*.stl *.obj)", "*.stl *.obj")
+											if err != nil {
+												if errors.Is(err, filedialog.ErrCanceled) {
+													return
+												}
+												p.cadMeshPickMu.Lock()
+												p.cadMeshPendingErr = fmt.Sprintf("Browse error: %v", err)
+												p.cadMeshPickMu.Unlock()
+												c.PushToast(appbase.ToastError, fmt.Sprintf("Mesh picker failed: %v", err), 4*time.Second)
+												return
+											}
+											if strings.TrimSpace(picked) == "" {
+												return
+											}
+											p.cadMeshPickMu.Lock()
+											p.cadMeshPendingPath = picked
+											p.cadMeshPendingItem = targetItem
+											p.cadMeshPickMu.Unlock()
+											c.MarkDirty(app.DirtyLayout)
+										}()
+									})
 								})
 							}),
 						)
