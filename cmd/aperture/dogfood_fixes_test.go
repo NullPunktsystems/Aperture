@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/io/input"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -43,21 +44,43 @@ func TestTopBarLicenseStatusPillStatesAndTriggers(t *testing.T) {
 	}
 
 	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
-	var ops op.Ops
-	newGtx := func() layout.Context {
-		ops.Reset()
-		return layout.Context{
+	runEditorPill := func() (layout.Dimensions, bool) {
+		var router input.Router
+		var ops op.Ops
+		gtx := layout.Context{
 			Ops:         &ops,
+			Source:      router.Source(),
 			Now:         now,
-			Constraints: layout.Exact(image.Pt(220, 26)),
+			Constraints: layout.Constraints{Max: image.Pt(220, 26)},
 			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
 		}
+		dims := shell.layoutLicenseStatusPill(gtx)
+		router.Frame(&ops)
+		_, wakeup := router.WakeupTime()
+		return dims, wakeup
+	}
+	runStartScreenPill := func() layout.Dimensions {
+		var router input.Router
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      router.Source(),
+			Now:         now,
+			Constraints: layout.Constraints{Max: image.Pt(240, 36)},
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		}
+		dims := shell.licenseModal.LayoutStatusPillSized(gtx, th, ctrl, 30)
+		router.Frame(&ops)
+		return dims
 	}
 
-	// 1. Unlicensed: renders SIGN IN pill and trigger opens ActivationModal.
+	// 1. Unlicensed (FREE PLAN): visible in Editor & Start Screen, trigger opens ActivationModal.
 	evalgate.Gate().SetStatus(license.Status{Code: license.CodeNoLicense, Valid: false})
-	if dims := shell.layoutLicenseStatusPill(newGtx()); dims.Size.X <= 0 || dims.Size.Y <= 0 {
-		t.Fatalf("expected non-empty SIGN IN pill when unlicensed, got %v", dims.Size)
+	if dims, _ := runEditorPill(); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("expected visible FREE PLAN pill in editor when unlicensed, got %v", dims.Size)
+	}
+	if dims := runStartScreenPill(); dims.Size.X <= 0 || dims.Size.Y != 30 {
+		t.Fatalf("expected 30dp Start Screen pill when unlicensed, got %v", dims.Size)
 	}
 	shell.licenseModal.HandleStatusTrigger(ctrl)
 	if !shell.licenseModal.IsModalOpen() || shell.licenseModal.IsPopoverOpen() {
@@ -65,28 +88,33 @@ func TestTopBarLicenseStatusPillStatesAndTriggers(t *testing.T) {
 	}
 	shell.licenseModal.Close()
 
-	// 2. Active 14-day trial_pro: renders TRIAL pill and trigger opens AccountPopover.
+	// 2. Payment grace (PAYMENT DUE): visible in Editor & Start Screen, trigger opens AccountPopover.
 	evalgate.Gate().SetStatus(license.Status{
 		Code:     license.CodeOK,
 		Valid:    true,
 		Unlocked: true,
 		Payload: &license.Payload{
-			Tier:       license.TierTrialPro,
-			Seats:      1,
-			AccountID:  "usr_trial_01",
-			ValidUntil: now.Add(14 * 24 * time.Hour).Format(time.RFC3339),
+			Tier:          license.TierPro,
+			Seats:         1,
+			AccountID:     "usr_grace_01",
+			PaymentStatus: "past_due",
+			ValidUntil:    now.Add(-2 * time.Hour).Format(time.RFC3339),
+			GraceUntil:    now.Add(70 * time.Hour).Format(time.RFC3339),
 		},
 	})
-	if dims := shell.layoutLicenseStatusPill(newGtx()); dims.Size.X <= 0 || dims.Size.Y <= 0 {
-		t.Fatalf("expected non-empty TRIAL pill, got %v", dims.Size)
+	if dims, _ := runEditorPill(); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("expected visible PAYMENT DUE pill in editor during grace, got %v", dims.Size)
+	}
+	if dims := runStartScreenPill(); dims.Size.X <= 0 || dims.Size.Y != 30 {
+		t.Fatalf("expected 30dp Start Screen pill during grace, got %v", dims.Size)
 	}
 	shell.licenseModal.HandleStatusTrigger(ctrl)
 	if !shell.licenseModal.IsPopoverOpen() || shell.licenseModal.IsModalOpen() {
-		t.Fatalf("expected active trial trigger to open AccountPopover")
+		t.Fatalf("expected grace trigger to open AccountPopover")
 	}
 	shell.licenseModal.Close()
 
-	// 3. Expired trial_pro: trigger opens ActivationModal.
+	// 3. Expired trial_pro: visible in Editor & Start Screen, trigger opens ActivationModal.
 	evalgate.Gate().SetStatus(license.Status{
 		Code:  license.CodeExpired,
 		Valid: false,
@@ -96,8 +124,8 @@ func TestTopBarLicenseStatusPillStatesAndTriggers(t *testing.T) {
 			ValidUntil: now.Add(-24 * time.Hour).Format(time.RFC3339),
 		},
 	})
-	if dims := shell.layoutLicenseStatusPill(newGtx()); dims.Size.X <= 0 || dims.Size.Y <= 0 {
-		t.Fatalf("expected non-empty pill when trial expired, got %v", dims.Size)
+	if dims, _ := runEditorPill(); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("expected visible pill in editor when trial expired, got %v", dims.Size)
 	}
 	shell.licenseModal.HandleStatusTrigger(ctrl)
 	if !shell.licenseModal.IsModalOpen() {
@@ -105,41 +133,104 @@ func TestTopBarLicenseStatusPillStatesAndTriggers(t *testing.T) {
 	}
 	shell.licenseModal.Close()
 
-	// 4. Active Pro and Enterprise licenses: pill renders and trigger opens AccountPopover.
-	for _, tier := range []string{license.TierPro, license.TierEnterprise} {
-		evalgate.Gate().SetStatus(license.Status{
-			Code:     license.CodeOK,
-			Valid:    true,
-			Unlocked: true,
-			Payload: &license.Payload{
-				Tier:          tier,
-				Seats:         4,
-				AccountID:     "usr_paid_01",
-				ServerEnabled: tier == license.TierEnterprise,
-				ValidUntil:    now.Add(180 * 24 * time.Hour).Format(time.RFC3339),
+	// 4. Normal active states (TRIAL, PRO, ENTERPRISE, PRO infinite, OFFLINE .NPLIC):
+	// hidden in Editor/Workbench with zero inset gap and zero idle redraws, while Start Screen keeps showing them.
+	hiddenEditorCases := []struct {
+		name string
+		st   license.Status
+	}{
+		{
+			name: "active trial_pro",
+			st: license.Status{
+				Code:     license.CodeOK,
+				Valid:    true,
+				Unlocked: true,
+				Payload: &license.Payload{
+					Tier:       license.TierTrialPro,
+					Seats:      1,
+					AccountID:  "usr_trial_01",
+					ValidUntil: now.Add(14 * 24 * time.Hour).Format(time.RFC3339),
+				},
 			},
-		})
-		if dims := shell.layoutLicenseStatusPill(newGtx()); dims.Size.X <= 0 || dims.Size.Y <= 0 {
-			t.Fatalf("expected non-empty pill for tier %s, got %v", tier, dims.Size)
+		},
+		{
+			name: "active pro",
+			st: license.Status{
+				Code:     license.CodeOK,
+				Valid:    true,
+				Unlocked: true,
+				Payload: &license.Payload{
+					Tier:       license.TierPro,
+					Seats:      4,
+					AccountID:  "usr_paid_01",
+					ValidUntil: now.Add(180 * 24 * time.Hour).Format(time.RFC3339),
+				},
+			},
+		},
+		{
+			name: "active enterprise",
+			st: license.Status{
+				Code:     license.CodeOK,
+				Valid:    true,
+				Unlocked: true,
+				Payload: &license.Payload{
+					Tier:          license.TierEnterprise,
+					Seats:         4,
+					AccountID:     "usr_paid_01",
+					ServerEnabled: true,
+					ValidUntil:    now.Add(180 * 24 * time.Hour).Format(time.RFC3339),
+				},
+			},
+		},
+		{
+			name: "infinite pro",
+			st: license.Status{
+				Code:     license.CodeOK,
+				Valid:    true,
+				Unlocked: true,
+				Payload: &license.Payload{
+					Tier:       license.TierPro,
+					Seats:      1,
+					AccountID:  "usr_founder_01",
+					Infinite:   true,
+					ValidUntil: now.Add(365 * 24 * time.Hour).Format(time.RFC3339),
+				},
+			},
+		},
+		{
+			name: "offline nplic",
+			st: license.Status{
+				Code:     license.CodeOK,
+				Valid:    true,
+				Unlocked: true,
+				Payload: &license.Payload{
+					Tier:       license.TierPro,
+					Seats:      1,
+					ValidUntil: now.Add(365 * 24 * time.Hour).Format(time.RFC3339),
+				},
+			},
+		},
+	}
+	for _, tc := range hiddenEditorCases {
+		evalgate.Gate().SetStatus(tc.st)
+		dims, wakeup := runEditorPill()
+		if dims.Size != (image.Point{}) {
+			t.Fatalf("%s: expected zero-size hidden editor pill (no inset gap), got %v", tc.name, dims.Size)
+		}
+		if wakeup {
+			t.Fatalf("%s: expected zero op.InvalidateCmd redraws when editor pill is hidden", tc.name)
+		}
+		if startDims := runStartScreenPill(); startDims.Size.X <= 0 || startDims.Size.Y != 30 {
+			t.Fatalf("%s: expected 30dp Start Screen pill to remain visible, got %v", tc.name, startDims.Size)
 		}
 		shell.licenseModal.HandleStatusTrigger(ctrl)
-		if !shell.licenseModal.IsPopoverOpen() {
-			t.Fatalf("expected active %s trigger to open AccountPopover", tier)
+		if !shell.licenseModal.IsPopoverOpen() || shell.licenseModal.IsModalOpen() {
+			t.Fatalf("%s: expected active trigger to open AccountPopover", tc.name)
 		}
 		shell.licenseModal.Close()
 	}
 
 	// 5. Air-gapped static .nplic (AccountID == ""): zero desktop session & zero network on RefreshAccountLicense.
-	evalgate.Gate().SetStatus(license.Status{
-		Code:     license.CodeOK,
-		Valid:    true,
-		Unlocked: true,
-		Payload: &license.Payload{
-			Tier:       license.TierPro,
-			Seats:      1,
-			ValidUntil: now.Add(365 * 24 * time.Hour).Format(time.RFC3339),
-		},
-	})
 	if ctrl.HasDesktopSession() {
 		t.Fatalf("expected HasDesktopSession() == false for air-gapped static .nplic")
 	}
