@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
@@ -27,24 +26,7 @@ func CallIDEIPC(ctx context.Context, socketPath, method string, params map[strin
 	if params == nil {
 		params = map[string]any{}
 	}
-	sock, res, err := ideIPCClient.CallAt(ctx, socketPath, method, params)
-	if err != nil {
-		var rpcErr *mcpcore.RPCError
-		if errors.As(err, &rpcErr) {
-			return sock, nil, &RPCError{Code: rpcErr.Code, Message: rpcErr.Message, Data: rpcErr.Data}
-		}
-		var domErr *mcpcore.DomainError
-		if errors.As(err, &domErr) {
-			return sock, nil, &DomainError{
-				Code:        domErr.Code,
-				Message:     domErr.Message,
-				Details:     domErr.Details,
-				Remediation: domErr.Remediation,
-			}
-		}
-		return sock, nil, err
-	}
-	return sock, res, nil
+	return ideIPCClient.CallAt(ctx, socketPath, method, params)
 }
 
 // QueryIDEDebugState calls ide.debug_state over the live IDE Unix socket.

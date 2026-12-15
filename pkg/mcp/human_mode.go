@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
 )
 
 func (s *Server) handleHumanModeTool(ctx context.Context, ipcMethod string, args map[string]any) *CallToolResult {
@@ -23,13 +25,7 @@ func (s *Server) handleHumanModeTool(ctx context.Context, ipcMethod string, args
 		}
 	}
 
-	ipcParams := make(map[string]any, len(args))
-	for k, v := range args {
-		if k == "socket_path" || k == "human_mode" {
-			continue
-		}
-		ipcParams[k] = v
-	}
+	ipcParams := mcpcore.StripHumanArgs(args)
 
 	resolvedSock, result, err := CallIDEIPC(ctx, sockPath, ipcMethod, ipcParams)
 	if err != nil {

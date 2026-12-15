@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore/packs"
@@ -98,69 +97,17 @@ func (s *Server) RegisterPluginTools(mgr *userplugin.Manager) error {
 		return fmt.Errorf("mcp: register plugin tools: %w", err)
 	}
 
-	specs := bridge.Specs()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pluginBridge = bridge
-	for _, sp := range specs {
-		var schemaMap map[string]any
-		if len(sp.InputSchema) > 0 {
-			_ = json.Unmarshal(sp.InputSchema, &schemaMap)
+	for _, sp := range bridge.Specs() {
+		name := sp.Name
+		if err := s.core.RegisterTool(sp, func(ctx context.Context, rawArgs json.RawMessage) (any, error) {
+			res, err := bridge.Call(ctx, name, rawArgs)
+			if err != nil {
+				return ErrorResult(&DomainError{Code: ErrInvalidParameter, Message: err.Error()}), nil
+			}
+			return TextResult(res)
+		}); err != nil {
+			return fmt.Errorf("mcp: register plugin tool %q: %w", name, err)
 		}
-		if schemaMap == nil {
-			schemaMap = map[string]any{"type": "object", "properties": map[string]any{}}
-		}
-		risk := RiskMutate
-		if sp.Name == "plugins_list" || sp.Name == "plugins_inspect" {
-			risk = RiskRead
-		}
-		td := ToolDescriptor{
-			Name:        sp.Name,
-			Category:    "plugins",
-			Risk:        risk,
-			Description: sp.Description,
-			InputSchema: schemaMap,
-			Annotations: makeAnnotations(risk),
-		}
-		if _, exists := s.toolMap[td.Name]; !exists {
-			s.tools = append(s.tools, td)
-		}
-		s.toolMap[td.Name] = td
 	}
-	sort.Slice(s.tools, func(i, j int) bool { return s.tools[i].Name < s.tools[j].Name })
 	return nil
-}
-
-func (s *Server) isPluginTool(name string) bool {
-	s.mu.RLock()
-	bridge := s.pluginBridge
-	s.mu.RUnlock()
-	return bridge != nil && bridge.HasTool(name)
-}
-
-func (s *Server) callPluginTool(ctx context.Context, name string, args map[string]any) *CallToolResult {
-	s.mu.RLock()
-	bridge := s.pluginBridge
-	s.mu.RUnlock()
-	if bridge == nil {
-		return ErrorResult(&DomainError{
-			Code:    ErrBackendUnavailable,
-			Message: "plugin manager not registered",
-		})
-	}
-	res, err := bridge.CallMap(ctx, name, args)
-	if err != nil {
-		return ErrorResult(&DomainError{
-			Code:    ErrInvalidParameter,
-			Message: err.Error(),
-		})
-	}
-	out, err := TextResult(res)
-	if err != nil {
-		return ErrorResult(&DomainError{
-			Code:    ErrBackendUnavailable,
-			Message: err.Error(),
-		})
-	}
-	return out
 }

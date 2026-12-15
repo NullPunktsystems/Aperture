@@ -7,95 +7,8 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport"
 )
-
-// mat3 stores a 3x3 rotation matrix in row-major order.
-type mat3 [9]float64
-
-func eulerDegToMat3(deg math3d.Vec3) mat3 {
-	rx := deg.X * math.Pi / 180.0
-	ry := deg.Y * math.Pi / 180.0
-	rz := deg.Z * math.Pi / 180.0
-	sx, cx := math.Sincos(rx)
-	sy, cy := math.Sincos(ry)
-	sz, cz := math.Sincos(rz)
-	// R = Rz(rz) * Ry(ry) * Rx(rx), matching model.RotatePointAboutEulerDeg.
-	return mat3{
-		cz * cy, cz*sy*sx - sz*cx, cz*sy*cx + sz*sx,
-		sz * cy, sz*sy*sx + cz*cx, sz*sy*cx - cz*sx,
-		-sy, cy * sx, cy * cx,
-	}
-}
-
-func axisAngleDegToMat3(axis math3d.Vec3, deg float64) mat3 {
-	n := axis.Norm()
-	if n < 1e-12 || math.Abs(deg) < 1e-12 {
-		return mat3{1, 0, 0, 0, 1, 0, 0, 0, 1}
-	}
-	ux, uy, uz := axis.X/n, axis.Y/n, axis.Z/n
-	s, c := math.Sincos(deg * math.Pi / 180.0)
-	t := 1.0 - c
-	return mat3{
-		t*ux*ux + c, t*ux*uy - s*uz, t*ux*uz + s*uy,
-		t*ux*uy + s*uz, t*uy*uy + c, t*uy*uz - s*ux,
-		t*ux*uz - s*uy, t*uy*uz + s*ux, t*uz*uz + c,
-	}
-}
-
-func mulMat3(a, b mat3) mat3 {
-	var out mat3
-	for r := 0; r < 3; r++ {
-		for c := 0; c < 3; c++ {
-			out[r*3+c] = a[r*3+0]*b[0*3+c] + a[r*3+1]*b[1*3+c] + a[r*3+2]*b[2*3+c]
-		}
-	}
-	return out
-}
-
-func mat3MulVec(m mat3, v math3d.Vec3) math3d.Vec3 {
-	return math3d.Vec3{
-		X: m[0]*v.X + m[1]*v.Y + m[2]*v.Z,
-		Y: m[3]*v.X + m[4]*v.Y + m[5]*v.Z,
-		Z: m[6]*v.X + m[7]*v.Y + m[8]*v.Z,
-	}
-}
-
-func mat3ToEulerDeg(m mat3) math3d.Vec3 {
-	sinY := clampF64(-m[6], -1.0, 1.0)
-	y := math.Asin(sinY)
-	var x, z float64
-	if math.Abs(sinY) < 0.999999 {
-		x = math.Atan2(m[7], m[8])
-		z = math.Atan2(m[3], m[0])
-	} else {
-		// Gimbal-lock pole (|pitch| == 90 deg): fix roll = 0 and solve yaw cleanly.
-		x = 0
-		z = math.Atan2(-m[1], m[4])
-	}
-	const radToDeg = 180.0 / math.Pi
-	return math3d.Vec3{
-		X: model.NormalizeAngleDeg(x * radToDeg),
-		Y: model.NormalizeAngleDeg(y * radToDeg),
-		Z: model.NormalizeAngleDeg(z * radToDeg),
-	}
-}
-
-// composeRotationEulerDeg composes a rotation of deltaDeg around axisDir onto
-// origDeg using 3x3 rotation matrices (R_new = R_delta * R_orig), eliminating
-// Euler gimbal lock on 90-degree-rotated parts.
-func composeRotationEulerDeg(origDeg, axisDir math3d.Vec3, deltaDeg float64) math3d.Vec3 {
-	if math.Abs(deltaDeg) < 1e-9 || axisDir.Norm() < 1e-12 {
-		return origDeg
-	}
-	rOrig := eulerDegToMat3(origDeg)
-	rDelta := axisAngleDegToMat3(axisDir, deltaDeg)
-	return mat3ToEulerDeg(mulMat3(rDelta, rOrig))
-}
-
-func rotatePointAroundAxisDeg(pt, pivot, axisDir math3d.Vec3, deltaDeg float64) math3d.Vec3 {
-	rDelta := axisAngleDegToMat3(axisDir, deltaDeg)
-	return pivot.Add(mat3MulVec(rDelta, pt.Sub(pivot)))
-}
 
 // fuselageScenePivot returns the exact world-space rotation pivot used by
 // scene.go when rotating a FuselageSpec by RotationDeg.
@@ -131,12 +44,11 @@ func applyFuselageGizmoRotateAxis(orig model.FuselageSpec, axisDir math3d.Vec3, 
 		return orig, false
 	}
 	out := cloneFuselageSpec(orig)
-	out.RotationDeg = composeRotationEulerDeg(orig.RotationDeg, axisDir, deltaDeg)
+	out.RotationDeg = viewport.ComposeRotationEulerDeg(orig.RotationDeg, axisDir, deltaDeg)
 	if groupPivot != nil {
 		origPivot := fuselageScenePivot(orig)
-		newPivot := rotatePointAroundAxisDeg(origPivot, *groupPivot, axisDir, deltaDeg)
-		delta := newPivot.Sub(origPivot)
-		out.OriginCAD = out.OriginCAD.Add(delta)
+		newPivot := viewport.RotatePointAroundAxisDeg(origPivot, *groupPivot, axisDir, deltaDeg)
+		out.OriginCAD = out.OriginCAD.Add(newPivot.Sub(origPivot))
 	}
 	return out, true
 }
@@ -146,9 +58,9 @@ func applyWingGizmoRotateAxis(orig model.WingSpec, axisDir math3d.Vec3, deltaDeg
 		return orig, false
 	}
 	out := cloneWingSpec(orig)
-	out.RotationDeg = composeRotationEulerDeg(orig.RotationDeg, axisDir, deltaDeg)
+	out.RotationDeg = viewport.ComposeRotationEulerDeg(orig.RotationDeg, axisDir, deltaDeg)
 	if groupPivot != nil {
-		out.OriginCAD = rotatePointAroundAxisDeg(orig.OriginCAD, *groupPivot, axisDir, deltaDeg)
+		out.OriginCAD = viewport.RotatePointAroundAxisDeg(orig.OriginCAD, *groupPivot, axisDir, deltaDeg)
 	}
 	return out, true
 }
@@ -158,24 +70,11 @@ func applyHardwareGizmoRotateAxis(orig hardware.HardwareItem, axisDir math3d.Vec
 		return orig, false
 	}
 	out := orig
-	out.RotationDeg = composeRotationEulerDeg(orig.RotationDeg, axisDir, deltaDeg)
+	out.RotationDeg = viewport.ComposeRotationEulerDeg(orig.RotationDeg, axisDir, deltaDeg)
 	if groupPivot != nil {
-		out.PositionCAD = rotatePointAroundAxisDeg(orig.PositionCAD, *groupPivot, axisDir, deltaDeg)
+		out.PositionCAD = viewport.RotatePointAroundAxisDeg(orig.PositionCAD, *groupPivot, axisDir, deltaDeg)
 	}
 	return out, true
-}
-
-func scaleVecAroundCentroidAxis(pt, centroid math3d.Vec3, axis int, factor float64) math3d.Vec3 {
-	off := pt.Sub(centroid)
-	switch axis % 3 {
-	case 0:
-		off.X *= factor
-	case 1:
-		off.Y *= factor
-	case 2:
-		off.Z *= factor
-	}
-	return centroid.Add(off)
 }
 
 func applyFuselageGroupScale(orig model.FuselageSpec, centroid math3d.Vec3, axis int, factor float64) (model.FuselageSpec, bool) {
@@ -188,7 +87,7 @@ func applyFuselageGroupScale(orig model.FuselageSpec, centroid math3d.Vec3, axis
 	}
 	out := cloneFuselageSpec(orig)
 	origPivot := fuselageScenePivot(orig)
-	newPivot := scaleVecAroundCentroidAxis(origPivot, centroid, axis, factor)
+	newPivot := viewport.ScaleVecAroundCentroidAxis(origPivot, centroid, axis, factor)
 	switch axis % 3 {
 	case 0:
 		minX, maxX := fuselageBoundsX(orig)
@@ -235,7 +134,7 @@ func applyWingGroupScale(orig model.WingSpec, centroid math3d.Vec3, axis int, fa
 		return orig, false
 	}
 	out := cloneWingSpec(orig)
-	out.OriginCAD = scaleVecAroundCentroidAxis(orig.OriginCAD, centroid, axis, factor)
+	out.OriginCAD = viewport.ScaleVecAroundCentroidAxis(orig.OriginCAD, centroid, axis, factor)
 	switch axis % 3 {
 	case 0:
 		for i := range out.Sections {
@@ -268,7 +167,7 @@ func applyHardwareGroupScale(orig hardware.HardwareItem, centroid math3d.Vec3, a
 		return orig, false
 	}
 	out := orig
-	out.PositionCAD = scaleVecAroundCentroidAxis(orig.PositionCAD, centroid, axis, factor)
+	out.PositionCAD = viewport.ScaleVecAroundCentroidAxis(orig.PositionCAD, centroid, axis, factor)
 	switch axis % 3 {
 	case 0:
 		out.LengthM = math.Max(math.Max(0.05, orig.LengthM*app.MinScaleFactor), orig.LengthM*factor)

@@ -9,6 +9,10 @@ import (
 	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
+func cross2DYZ(a, b, c [2]float64) float64 {
+	return (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0])
+}
+
 func TestTriangulatePolygonYZ_ConcaveVNotch(t *testing.T) {
 	// Concave V-notch dorsal groove: top center pulled deep below (0, 0) centroid.
 	// A naive centroid fan to (0, 0) would create overlapping/inverted triangles.

@@ -325,12 +325,9 @@ func renderVideoLocalCycles(
 	if norm.OutPath == "" {
 		return nil, fmt.Errorf("%w: OutPath (.mp4) is required for video render", ErrInvalidOptions)
 	}
-	absOut, err := filepath.Abs(norm.OutPath)
+	absOut, err := corevideo.PrepareOutputMP4Path(norm.OutPath)
 	if err != nil {
-		return nil, fmt.Errorf("cycles video: resolve output path: %w", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(absOut), 0o755); err != nil {
-		return nil, fmt.Errorf("cycles video: create output dir: %w", err)
+		return nil, fmt.Errorf("cycles video: %w", err)
 	}
 	norm.OutPath = absOut
 

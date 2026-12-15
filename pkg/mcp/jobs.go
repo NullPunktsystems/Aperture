@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
@@ -29,30 +28,19 @@ func DefaultBudgetConfig() BudgetConfig {
 	}
 }
 
-// JobState represents the lifecycle state of an async MCP compute job.
-type JobState string
+// JobState and JobRecord alias Gongjang-core/pkg/mcpcore async job types.
+type (
+	JobState  = mcpcore.JobState
+	JobRecord = mcpcore.JobRecord
+)
 
 const (
 	JobQueued    JobState = "queued"
-	JobRunning   JobState = JobState(mcpcore.JobRunning)
-	JobCompleted JobState = JobState(mcpcore.JobCompleted)
-	JobFailed    JobState = JobState(mcpcore.JobFailed)
-	JobCancelled JobState = JobState(mcpcore.JobCancelled)
+	JobRunning   JobState = mcpcore.JobRunning
+	JobCompleted JobState = mcpcore.JobCompleted
+	JobFailed    JobState = mcpcore.JobFailed
+	JobCancelled JobState = mcpcore.JobCancelled
 )
-
-// JobRecord tracks an async long-running tool execution.
-type JobRecord struct {
-	JobID     string          `json:"job_id"`
-	RunID     string          `json:"run_id"`
-	ToolName  string          `json:"tool_name"`
-	Status    JobState        `json:"status"`
-	Progress  float64         `json:"progress"`
-	Message   string          `json:"message,omitempty"`
-	StartedAt time.Time       `json:"started_at"`
-	EndedAt   time.Time       `json:"ended_at,omitempty"`
-	Result    *CallToolResult `json:"result,omitempty"`
-	ErrMsg    string          `json:"error,omitempty"`
-}
 
 // ProgressEmitter delivers MCP notifications/progress messages to the client.
 type ProgressEmitter func(token any, progress, total float64, message string)
@@ -99,39 +87,20 @@ func (jm *JobManager) Submit(
 			emit(progressToken, prog, total, msg)
 		})
 	}
-
-	rec, err := jm.core.Submit(parent, toolName, timeout, func(ctx context.Context) (*mcpcore.CallToolResult, error) {
-		res, err := fn(ctx, func(prog, total float64, msg string) {
+	rec, err := jm.core.Submit(parent, toolName, timeout, func(ctx context.Context) (*CallToolResult, error) {
+		return fn(ctx, func(prog, total float64, msg string) {
 			mcpcore.ReportProgress(ctx, prog, total, msg)
 		})
-		if err != nil {
-			return nil, err
-		}
-		return toCoreCallToolResult(res), nil
 	})
 	if err != nil {
-		var domErr *mcpcore.DomainError
-		if errors.As(err, &domErr) {
-			return nil, &DomainError{
-				Code:        domErr.Code,
-				Message:     domErr.Message,
-				Details:     domErr.Details,
-				Remediation: domErr.Remediation,
-			}
-		}
 		return nil, err
 	}
-	out := fromCoreJobRecord(rec)
-	return &out, nil
+	return &rec, nil
 }
 
 // Get returns a snapshot copy of a JobRecord.
 func (jm *JobManager) Get(jobID string) (JobRecord, bool) {
-	rec, ok := jm.core.Get(jobID)
-	if !ok {
-		return JobRecord{}, false
-	}
-	return fromCoreJobRecord(rec), true
+	return jm.core.Get(jobID)
 }
 
 // Cancel cooperatively cancels a running job.
@@ -142,57 +111,4 @@ func (jm *JobManager) Cancel(jobID string) bool {
 // CancelAll cancels every active job (used during session shutdown).
 func (jm *JobManager) CancelAll() {
 	jm.core.CancelAll()
-}
-
-func toCoreCallToolResult(res *CallToolResult) *mcpcore.CallToolResult {
-	if res == nil {
-		return nil
-	}
-	blocks := make([]mcpcore.ContentBlock, len(res.Content))
-	for i, b := range res.Content {
-		blocks[i] = mcpcore.ContentBlock{
-			Type:     b.Type,
-			Text:     b.Text,
-			Data:     b.Data,
-			MimeType: b.MimeType,
-		}
-	}
-	return &mcpcore.CallToolResult{
-		Content: blocks,
-		IsError: res.IsError,
-	}
-}
-
-func fromCoreCallToolResult(res *mcpcore.CallToolResult) *CallToolResult {
-	if res == nil {
-		return nil
-	}
-	blocks := make([]ContentBlock, len(res.Content))
-	for i, b := range res.Content {
-		blocks[i] = ContentBlock{
-			Type:     b.Type,
-			Text:     b.Text,
-			Data:     b.Data,
-			MimeType: b.MimeType,
-		}
-	}
-	return &CallToolResult{
-		Content: blocks,
-		IsError: res.IsError,
-	}
-}
-
-func fromCoreJobRecord(rec mcpcore.JobRecord) JobRecord {
-	return JobRecord{
-		JobID:     rec.JobID,
-		RunID:     rec.RunID,
-		ToolName:  rec.ToolName,
-		Status:    JobState(rec.Status),
-		Progress:  rec.Progress,
-		Message:   rec.Message,
-		StartedAt: rec.StartedAt,
-		EndedAt:   rec.EndedAt,
-		Result:    fromCoreCallToolResult(rec.Result),
-		ErrMsg:    rec.ErrMsg,
-	}
 }

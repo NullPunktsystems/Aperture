@@ -610,6 +610,7 @@ func TestWaveIApertureProofScreenshots(t *testing.T) {
 	renderWorkspace("aperture_workstation_dark.png", 1440, 900, true, true)
 	renderWorkspace("aperture_workstation_light.png", 1440, 900, false, true)
 	renderWorkspace("aperture_workstation_1024_dark.png", 1024, 700, true, true)
+	renderWorkspace("aperture_workstation_1024_light.png", 1024, 700, false, true)
 }
 
 func testWorkbenchTabCell(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, tabH int) layout.Dimensions {

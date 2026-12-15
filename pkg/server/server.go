@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -45,13 +44,13 @@ type Server struct {
 func (s *Server) NewIntegratedClient() *Client {
 	c := s.Server.NewIntegratedClient()
 	c.SetVaultFormat(apertureVaultFormat())
-	return &Client{Client: c}
+	return &Client{TypedClient: coresrv.NewTypedClient[model.AircraftModel, storage.ProjectBundle](c)}
 }
 
-// Client wraps Gongjang-core/pkg/server.Client with Aperture's typed
+// Client wraps Gongjang-core/pkg/server.TypedClient with Aperture's typed
 // AircraftModel and ProjectBundle helpers.
 type Client struct {
-	*coresrv.Client
+	*coresrv.TypedClient[model.AircraftModel, storage.ProjectBundle]
 }
 
 func apertureVaultFormat() vault.Format {
@@ -66,157 +65,12 @@ func apertureVaultFormat() vault.Format {
 func NewClient(baseURL string) *Client {
 	c := coresrv.NewClient(baseURL)
 	c.SetVaultFormat(apertureVaultFormat())
-	return &Client{Client: c}
-}
-
-func decodeProjectSnapshot(snap *coresrv.ProjectSnapshot) *ProjectSnapshot {
-	if snap == nil {
-		return nil
-	}
-	out := &ProjectSnapshot{ProjectSnapshot: *snap}
-	if len(snap.Document) > 0 {
-		var ac model.AircraftModel
-		if err := json.Unmarshal(snap.Document, &ac); err == nil {
-			out.Model = &ac
-		}
-	}
-	return out
-}
-
-// CreateProject creates a new project on the server from a template or AircraftModel.
-func (c *Client) CreateProject(ctx context.Context, req CreateProjectRequest) (*ProjectSnapshot, error) {
-	coreReq := coresrv.CreateProjectRequest{
-		ID:          req.ID,
-		Name:        req.Name,
-		Template:    req.Template,
-		Description: req.Description,
-	}
-	if req.Model != nil {
-		raw, err := json.Marshal(req.Model)
-		if err != nil {
-			return nil, fmt.Errorf("server: marshal aircraft model: %w", err)
-		}
-		coreReq.Document = raw
-	}
-	snap, err := c.Client.CreateProject(ctx, coreReq)
-	if err != nil {
-		return nil, err
-	}
-	return decodeProjectSnapshot(snap), nil
-}
-
-// GetSnapshot retrieves the current project snapshot and decodes its AircraftModel.
-func (c *Client) GetSnapshot(ctx context.Context, projectID string) (*ProjectSnapshot, error) {
-	snap, err := c.Client.GetSnapshot(ctx, projectID)
-	if err != nil {
-		return nil, err
-	}
-	return decodeProjectSnapshot(snap), nil
-}
-
-// GetProject is an alias for GetSnapshot.
-func (c *Client) GetProject(ctx context.Context, projectID string) (*ProjectSnapshot, error) {
-	return c.GetSnapshot(ctx, projectID)
-}
-
-// PushCommit pushes a typed AircraftModel snapshot or command commit to a project branch.
-func (c *Client) PushCommit(ctx context.Context, projectID string, req CreateCommitRequest) (*CreateCommitResponse, error) {
-	coreReq := coresrv.CreateCommitRequest{
-		Branch:   req.Branch,
-		ParentID: req.ParentID,
-		Message:  req.Message,
-		Command:  req.Command,
-	}
-	if req.Snapshot != nil {
-		raw, err := json.Marshal(req.Snapshot)
-		if err != nil {
-			return nil, fmt.Errorf("server: marshal snapshot: %w", err)
-		}
-		coreReq.Snapshot = raw
-	}
-	return c.Client.PushCommit(ctx, projectID, coreReq)
+	return &Client{TypedClient: coresrv.NewTypedClient[model.AircraftModel, storage.ProjectBundle](c)}
 }
 
 // ComputeAero triggers server-side aerodynamic compute on projectID.
 func (c *Client) ComputeAero(ctx context.Context, projectID string, params map[string]any) (*ComputeResult, error) {
 	return c.Client.Compute(ctx, projectID, ComputeAero, params)
-}
-
-func marshalBundle(bundle *storage.ProjectBundle) ([]byte, error) {
-	if bundle == nil {
-		return nil, errors.New("server: nil ProjectBundle")
-	}
-	return json.Marshal(bundle)
-}
-
-func unmarshalBundle(plain []byte) (*storage.ProjectBundle, error) {
-	var b storage.ProjectBundle
-	if err := json.Unmarshal(plain, &b); err != nil {
-		return nil, fmt.Errorf("server: decode ProjectBundle: %w", err)
-	}
-	return &b, nil
-}
-
-// CreateEncryptedVault seals bundle client-side with password and uploads the opaque blob.
-func (c *Client) CreateEncryptedVault(ctx context.Context, bundle *storage.ProjectBundle, password string) (*BlindVaultSummary, error) {
-	raw, err := marshalBundle(bundle)
-	if err != nil {
-		return nil, err
-	}
-	return c.Client.CreateEncryptedVault(ctx, raw, password)
-}
-
-// CreateEncryptedVaultWithSecret seals bundle client-side with secret and uploads the opaque blob.
-func (c *Client) CreateEncryptedVaultWithSecret(ctx context.Context, bundle *storage.ProjectBundle, secret *storage.SecretBuf) (*BlindVaultSummary, error) {
-	raw, err := marshalBundle(bundle)
-	if err != nil {
-		return nil, err
-	}
-	return c.Client.CreateEncryptedVaultWithSecret(ctx, raw, secret)
-}
-
-// UpdateEncryptedVault seals bundle client-side with password and replaces vaultID using OCC.
-func (c *Client) UpdateEncryptedVault(ctx context.Context, vaultID string, expectedRev int64, bundle *storage.ProjectBundle, password string) (*BlindVaultSummary, error) {
-	raw, err := marshalBundle(bundle)
-	if err != nil {
-		return nil, err
-	}
-	return c.Client.UpdateEncryptedVault(ctx, vaultID, expectedRev, raw, password)
-}
-
-// UpdateEncryptedVaultWithSecret seals bundle client-side with secret and replaces vaultID using OCC.
-func (c *Client) UpdateEncryptedVaultWithSecret(ctx context.Context, vaultID string, expectedRev int64, bundle *storage.ProjectBundle, secret *storage.SecretBuf) (*BlindVaultSummary, error) {
-	raw, err := marshalBundle(bundle)
-	if err != nil {
-		return nil, err
-	}
-	return c.Client.UpdateEncryptedVaultWithSecret(ctx, vaultID, expectedRev, raw, secret)
-}
-
-// LoadEncryptedVault downloads vaultID and decrypts it client-side into a ProjectBundle.
-func (c *Client) LoadEncryptedVault(ctx context.Context, vaultID, password string) (*storage.ProjectBundle, int64, error) {
-	plain, rev, err := c.Client.LoadEncryptedVault(ctx, vaultID, password)
-	if err != nil {
-		return nil, 0, err
-	}
-	b, err := unmarshalBundle(plain)
-	if err != nil {
-		return nil, 0, err
-	}
-	return b, rev, nil
-}
-
-// LoadEncryptedVaultWithSecret downloads vaultID and decrypts it client-side using secret.
-func (c *Client) LoadEncryptedVaultWithSecret(ctx context.Context, vaultID string, secret *storage.SecretBuf) (*storage.ProjectBundle, int64, error) {
-	plain, rev, err := c.Client.LoadEncryptedVaultWithSecret(ctx, vaultID, secret)
-	if err != nil {
-		return nil, 0, err
-	}
-	b, err := unmarshalBundle(plain)
-	if err != nil {
-		return nil, 0, err
-	}
-	return b, rev, nil
 }
 
 type apertureDomainAdapter struct {

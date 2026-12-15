@@ -15,6 +15,7 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/pkg/mcp"
 	"github.com/NullPunktsystems/Aperture/pkg/mcp/livebackend"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
 )
 
 type mcpToolCallFn func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any)
@@ -44,7 +45,7 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 		t.Fatalf("tools/list RPC error: %+v", listResp.Error)
 	}
 	listMap := listResp.Result.(map[string]any)
-	descriptors := listMap["tools"].([]mcp.ToolDescriptor)
+	descriptors := listMap["tools"].([]mcpcore.ToolSpec)
 	if len(descriptors) != 112 {
 		t.Fatalf("expected 112 registered MCP tools, got %d", len(descriptors))
 	}

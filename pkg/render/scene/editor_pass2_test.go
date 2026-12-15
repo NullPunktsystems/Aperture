@@ -168,7 +168,7 @@ func TestCentripetalResamplingZeroOvershootOnUnevenControlPoints(t *testing.T) {
 	}
 
 	// 1. Verify strictly positive CCW area (no loop inversion) and tight radial bounds (zero overshoot spikes).
-	if area2 := signedPolygonArea2YZ(res); area2 <= 0 {
+	if area2 := polygonSignedAreaYZ(res); area2 <= 0 {
 		t.Fatalf("resampled contour inverted winding: signed area2 = %.6f", area2)
 	}
 	for i, pt := range res {
@@ -221,8 +221,8 @@ func TestInwardShellMiterClampNoSelfIntersectionOnConcaveAndSharpCorners(t *test
 	}
 
 	// Winding must remain strictly positive (same CCW orientation as outer ring).
-	outerArea := signedPolygonArea2YZ(res)
-	innerArea := signedPolygonArea2YZ(inner)
+	outerArea := polygonSignedAreaYZ(res)
+	innerArea := polygonSignedAreaYZ(inner)
 	if outerArea <= 0 || innerArea <= 0 || innerArea >= outerArea {
 		t.Fatalf("invalid inner ring area: outer=%.4f inner=%.4f", outerArea, innerArea)
 	}
@@ -263,4 +263,19 @@ func TestInwardShellMiterClampNoSelfIntersectionOnConcaveAndSharpCorners(t *test
 	if mb == nil || mb.TriangleCount() == 0 {
 		t.Fatalf("expected non-empty concave hollow tube mesh")
 	}
+}
+
+func segmentsProperlyIntersect2D(a, b, c, d [2]float64) bool {
+	if math.Max(a[0], b[0]) < math.Min(c[0], d[0])-1e-9 ||
+		math.Max(c[0], d[0]) < math.Min(a[0], b[0])-1e-9 ||
+		math.Max(a[1], b[1]) < math.Min(c[1], d[1])-1e-9 ||
+		math.Max(c[1], d[1]) < math.Min(a[1], b[1])-1e-9 {
+		return false
+	}
+	d1 := cross2DYZ(a, b, c)
+	d2 := cross2DYZ(a, b, d)
+	d3 := cross2DYZ(c, d, a)
+	d4 := cross2DYZ(c, d, b)
+	return ((d1 > 1e-12 && d2 < -1e-12) || (d1 < -1e-12 && d2 > 1e-12)) &&
+		((d3 > 1e-12 && d4 < -1e-12) || (d3 < -1e-12 && d4 > 1e-12))
 }

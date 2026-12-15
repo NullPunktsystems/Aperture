@@ -6,19 +6,20 @@ import (
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport"
 )
 
 const (
 	// FocusDimTargetAlpha is the subtle studio ghost opacity applied to non-focused
 	// aircraft parts while Part Focus Isolation is active.
-	FocusDimTargetAlpha float32 = 0.08
+	FocusDimTargetAlpha = viewport.FocusDimTargetAlpha
 
 	// FocusGlideDuration is the smooth easeOutCubic camera & opacity glide duration.
-	FocusGlideDuration = 350 * time.Millisecond
+	FocusGlideDuration = viewport.FocusGlideDuration
 )
 
 // FocusSnapshot is an immutable snapshot of a Controller's Part Focus Isolation state.
@@ -34,107 +35,45 @@ type FocusSnapshot struct {
 	ReturnCamera camera.State
 }
 
-type focusState struct {
-	active       bool
-	exiting      bool
-	compID       uint32
-	symCompID    uint32
-	hardwareID   string
-	label        string
-	dimAlpha     float32
-	returnCam    camera.State
-	camStart     camera.State
-	camTarget    camera.State
-	alphaStart   float32
-	alphaTarget  float32
-	animStart    time.Time
-	animDur      time.Duration
-	animating    bool
-}
-
-func (c *Controller) getFocusStateLocked() *focusState {
-	if c.focus == nil {
-		c.focus = &focusState{dimAlpha: 1.0}
-	}
-	return c.focus
-}
-
 // FocusSnapshot returns a race-free snapshot of the current Part Focus Isolation state.
 func (c *Controller) FocusSnapshot() FocusSnapshot {
 	if c == nil {
 		return FocusSnapshot{DimAlpha: 1.0}
 	}
-	c.focusMu.Lock()
-	defer c.focusMu.Unlock()
-	st := c.focus
-	if st == nil {
-		return FocusSnapshot{DimAlpha: 1.0}
-	}
+	s := c.focus.Snapshot()
 	return FocusSnapshot{
-		Active:       st.active,
-		Exiting:      st.exiting,
-		CompID:       st.compID,
-		SymCompID:    st.symCompID,
-		HardwareID:   st.hardwareID,
-		Label:        st.label,
-		DimAlpha:     st.dimAlpha,
-		Animating:    st.animating,
-		ReturnCamera: st.returnCam,
+		Active:       s.Active,
+		Exiting:      s.Exiting,
+		CompID:       s.CompID,
+		SymCompID:    s.SymCompID,
+		HardwareID:   s.ItemID,
+		Label:        s.Label,
+		DimAlpha:     s.DimAlpha,
+		Animating:    s.Animating,
+		ReturnCamera: s.ReturnCamera,
 	}
 }
 
-// IsFocusActive reports whether Part Focus Isolation is currently active (including while gliding out).
+// IsFocusActive reports whether Part Focus Isolation is currently active (not gliding out).
 func (c *Controller) IsFocusActive() bool {
-	if c == nil {
-		return false
-	}
-	c.focusMu.Lock()
-	defer c.focusMu.Unlock()
-	st := c.focus
-	return st != nil && st.active && !st.exiting
+	return c != nil && c.focus.Active()
 }
 
 // IsFocusAnimating reports whether a smooth focus or unfocus camera glide is in progress.
 func (c *Controller) IsFocusAnimating() bool {
-	if c == nil {
-		return false
-	}
-	c.focusMu.Lock()
-	defer c.focusMu.Unlock()
-	st := c.focus
-	return st != nil && st.animating
+	return c != nil && c.focus.Animating()
 }
 
 // StopCameraGlide cancels any in-progress camera glide while preserving the current
-// camera pose and focus isolation state (for example when the user orbits manually).
+// camera pose and focus isolation state.
 func (c *Controller) StopCameraGlide() {
-	if c == nil {
-		return
+	if c != nil {
+		c.focus.StopGlide()
 	}
-	c.focusMu.Lock()
-	st := c.focus
-	if st == nil || !st.animating {
-		c.focusMu.Unlock()
-		return
-	}
-	st.animating = false
-	if st.exiting {
-		st.active = false
-		st.exiting = false
-		st.compID = 0
-		st.symCompID = 0
-		st.hardwareID = ""
-		st.label = ""
-		st.dimAlpha = 1.0
-	} else if st.active {
-		st.dimAlpha = FocusDimTargetAlpha
-	}
-	c.focusMu.Unlock()
 }
 
 // FocusSelectedPart smoothly glides the camera onto the currently selected
-// airframe component or hardware item while fading the rest of the build out
-// to a subtle studio ghost (1.0 -> 0.08). Returns false if nothing is selected.
+// airframe component or hardware item while fading non-focused parts to a ghost.
 func (c *Controller) FocusSelectedPart() bool {
 	return c.focusSelectedPartAt(time.Now())
 }
@@ -171,41 +110,22 @@ func (c *Controller) focusSelectedPartAt(now time.Time) bool {
 	c.mu.RLock()
 	curCam := c.Camera
 	c.mu.RUnlock()
-	diag := bbox.Max.Sub(bbox.Min).Norm()
-	dist := math.Max(1.1, diag*1.45)
-	targetCam := curCam
-	targetCam.Target = bbox.Center()
-	targetCam.Distance = dist
-	targetCam.OrthoHalfH = math.Max(0.6, diag*0.65)
 
-	c.focusMu.Lock()
-	fs := c.getFocusStateLocked()
-	if !fs.active {
-		fs.returnCam = curCam
-		fs.dimAlpha = 1.0
+	if !c.focus.Focus(curCam, viewport.FocusTarget{
+		BBox:      bbox,
+		CompID:    focusCompID,
+		SymCompID: symCompID,
+		ItemID:    selHWID,
+		Label:     label,
+	}, now) {
+		return false
 	}
-	fs.active = true
-	fs.exiting = false
-	fs.compID = focusCompID
-	fs.symCompID = symCompID
-	fs.hardwareID = selHWID
-	fs.label = label
-	fs.camStart = curCam
-	fs.camTarget = targetCam
-	fs.alphaStart = fs.dimAlpha
-	fs.alphaTarget = FocusDimTargetAlpha
-	fs.animStart = now
-	fs.animDur = FocusGlideDuration
-	fs.animating = true
-	c.focusMu.Unlock()
-
 	c.MarkDirty(DirtyCamera | DirtyLayout)
 	return true
 }
 
 // UnfocusPart smoothly glides the camera back to the saved pre-focus pose while
-// fading the rest of the aircraft back in (0.08 -> 1.0). Returns false if focus
-// is not currently active.
+// restoring full opacity.
 func (c *Controller) UnfocusPart() bool {
 	return c.unfocusPartAt(time.Now())
 }
@@ -218,77 +138,22 @@ func (c *Controller) unfocusPartAt(now time.Time) bool {
 	curCam := c.Camera
 	c.mu.RUnlock()
 
-	c.focusMu.Lock()
-	fs := c.focus
-	if fs == nil || !fs.active || fs.exiting {
-		c.focusMu.Unlock()
+	if !c.focus.Unfocus(curCam, now) {
 		return false
 	}
-	fs.exiting = true
-	fs.camStart = curCam
-	fs.camTarget = fs.returnCam
-	fs.alphaStart = fs.dimAlpha
-	fs.alphaTarget = 1.0
-	fs.animStart = now
-	fs.animDur = FocusGlideDuration
-	fs.animating = true
-	c.focusMu.Unlock()
-
 	c.MarkDirty(DirtyCamera | DirtyLayout)
 	return true
 }
 
 // StepCameraGlide advances any active focus/unfocus camera and opacity glide to now.
-// It returns true while the animation is still running so the viewport schedules
-// another frame at display refresh rate.
 func (c *Controller) StepCameraGlide(now time.Time) bool {
 	if c == nil {
 		return false
 	}
-	c.focusMu.Lock()
-	fs := c.focus
-	if fs == nil || !fs.animating {
-		c.focusMu.Unlock()
+	nextCam, updated, stillAnimating := c.focus.Step(now)
+	if !updated {
 		return false
 	}
-
-	durSec := fs.animDur.Seconds()
-	if durSec <= 1e-6 {
-		durSec = FocusGlideDuration.Seconds()
-	}
-	u := now.Sub(fs.animStart).Seconds() / durSec
-	if u < 0 {
-		u = 0
-	}
-	done := u >= 1.0
-	if done {
-		u = 1.0
-	}
-	// Smooth easeOutCubic curve
-	inv := 1.0 - u
-	ease := 1.0 - inv*inv*inv
-
-	nextCam := lerpCameraState(fs.camStart, fs.camTarget, ease)
-	nextAlpha := fs.alphaStart + float32(ease)*(fs.alphaTarget-fs.alphaStart)
-	fs.dimAlpha = nextAlpha
-
-	if done {
-		nextCam = fs.camTarget
-		fs.dimAlpha = fs.alphaTarget
-		fs.animating = false
-		if fs.exiting {
-			fs.active = false
-			fs.exiting = false
-			fs.compID = 0
-			fs.symCompID = 0
-			fs.hardwareID = ""
-			fs.label = ""
-			fs.dimAlpha = 1.0
-		}
-	}
-	stillAnimating := fs.animating
-	c.focusMu.Unlock()
-
 	c.mu.Lock()
 	c.Camera = nextCam
 	c.mu.Unlock()
@@ -297,8 +162,7 @@ func (c *Controller) StepCameraGlide(now time.Time) bool {
 }
 
 // SceneWithFocus returns sc unchanged when Part Focus Isolation is inactive, or
-// a shallow copy of sc populated with FocusCompID, FocusSymCompID, FocusHardwareID,
-// and FocusDimAlpha when focus dimming is active.
+// a shallow copy populated with focus dimming fields when active.
 func (c *Controller) SceneWithFocus(sc *scene.Scene) *scene.Scene {
 	if sc == nil || c == nil {
 		return sc
@@ -313,27 +177,6 @@ func (c *Controller) SceneWithFocus(sc *scene.Scene) *scene.Scene {
 	cp.FocusHardwareID = snap.HardwareID
 	cp.FocusDimAlpha = snap.DimAlpha
 	return &cp
-}
-
-func lerpCameraState(a, b camera.State, t float64) camera.State {
-	out := b
-	out.Target = math3d.Vec3{
-		X: a.Target.X + (b.Target.X-a.Target.X)*t,
-		Y: a.Target.Y + (b.Target.Y-a.Target.Y)*t,
-		Z: a.Target.Z + (b.Target.Z-a.Target.Z)*t,
-	}
-	// Shortest-arc angular interpolation for yaw
-	dYaw := math.Mod(b.YawRad-a.YawRad+math.Pi, 2*math.Pi)
-	if dYaw < 0 {
-		dYaw += 2 * math.Pi
-	}
-	dYaw -= math.Pi
-	out.YawRad = a.YawRad + dYaw*t
-	out.PitchRad = a.PitchRad + (b.PitchRad-a.PitchRad)*t
-	out.Distance = a.Distance + (b.Distance-a.Distance)*t
-	out.OrthoHalfH = a.OrthoHalfH + (b.OrthoHalfH-a.OrthoHalfH)*t
-	out.FOVDeg = a.FOVDeg + (b.FOVDeg-a.FOVDeg)*t
-	return out
 }
 
 func computeSelectedPartFocusTarget(
@@ -358,7 +201,6 @@ func computeSelectedPartFocusTarget(
 				if label == "" {
 					label = it.ID
 				}
-				// Prefer exact mesh bbox from HardwareParts when available.
 				if sc != nil {
 					for _, hp := range sc.HardwareParts {
 						if hp.Mesh == nil || len(hp.Mesh.ComponentID) == 0 {

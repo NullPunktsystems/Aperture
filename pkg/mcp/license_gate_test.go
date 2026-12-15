@@ -16,6 +16,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/evo/neural"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
 )
 
 func makeSignedProStatusForMCP(t *testing.T) license.Status {
@@ -77,7 +78,7 @@ func TestMCPLicenseGate_EvaluationBlocksAndProUnlocks(t *testing.T) {
 	if listResp.Error != nil {
 		t.Fatalf("tools/list should succeed in evaluation mode: %+v", listResp.Error)
 	}
-	tools, ok := listResp.Result.(map[string]any)["tools"].([]ToolDescriptor)
+	tools, ok := listResp.Result.(map[string]any)["tools"].([]mcpcore.ToolSpec)
 	if !ok || len(tools) != expectedCatalogToolCount() {
 		t.Fatalf("expected %d tools in catalog, got %T len=%d", expectedCatalogToolCount(), listResp.Result.(map[string]any)["tools"], len(tools))
 	}

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
 )
 
@@ -39,9 +40,9 @@ func newResilienceTestServer(t *testing.T) (*Server, []string, int) {
 	if !ok {
 		t.Fatalf("tools/list result is %T, want map[string]any", resp.Result)
 	}
-	descs, ok := resMap["tools"].([]ToolDescriptor)
+	descs, ok := resMap["tools"].([]mcpcore.ToolSpec)
 	if !ok {
-		t.Fatalf("tools/list tools field is %T, want []ToolDescriptor", resMap["tools"])
+		t.Fatalf("tools/list tools field is %T, want []mcpcore.ToolSpec", resMap["tools"])
 	}
 
 	pluginCount := len(descs) - nativeCount

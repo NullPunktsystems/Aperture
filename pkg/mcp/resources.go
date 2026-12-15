@@ -8,31 +8,15 @@ import (
 	"sync"
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
 )
 
-// ResourceDescriptor describes a concrete MCP resource.
-type ResourceDescriptor struct {
-	URI         string `json:"uri"`
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	MimeType    string `json:"mimeType,omitempty"`
-}
-
-// ResourceTemplate describes an MCP URI template.
-type ResourceTemplate struct {
-	URITemplate string `json:"uriTemplate"`
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	MimeType    string `json:"mimeType,omitempty"`
-}
-
-// ResourceContent is returned by resources/read.
-type ResourceContent struct {
-	URI      string `json:"uri"`
-	MimeType string `json:"mimeType,omitempty"`
-	Text     string `json:"text,omitempty"`
-	Blob     string `json:"blob,omitempty"`
-}
+// ResourceDescriptor, ResourceTemplate, and ResourceContent alias mcpcore types.
+type (
+	ResourceDescriptor = mcpcore.ResourceSpec
+	ResourceTemplate   = mcpcore.ResourceTemplate
+	ResourceContent    = mcpcore.ResourceContents
+)
 
 var loadResourceCatalog = sync.OnceValue(func() (cat struct {
 	Static    []ResourceDescriptor `json:"static"`

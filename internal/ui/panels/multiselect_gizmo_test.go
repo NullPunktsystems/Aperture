@@ -16,6 +16,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport"
 )
 
 func TestSelectInBoxMultiSelection(t *testing.T) {
@@ -99,8 +100,8 @@ func TestMultiPartGizmoMoveAndSingleUndo(t *testing.T) {
 func TestMatrixComposedRotationNoGimbalLock(t *testing.T) {
 	// Cylinder pitched 90 deg around Y (standing upright vertically)
 	origDeg := math3d.Vec3{X: 0, Y: 90, Z: 0}
-	rotX := composeRotationEulerDeg(origDeg, math3d.Vec3{X: 1, Y: 0, Z: 0}, 30)
-	rotZ := composeRotationEulerDeg(origDeg, math3d.Vec3{X: 0, Y: 0, Z: 1}, 30)
+	rotX := viewport.ComposeRotationEulerDeg(origDeg, math3d.Vec3{X: 1, Y: 0, Z: 0}, 30)
+	rotZ := viewport.ComposeRotationEulerDeg(origDeg, math3d.Vec3{X: 0, Y: 0, Z: 1}, 30)
 
 	// Test vector along local +X (which points along world -Z after Ry=90)
 	// and local +Y (world +Y) to verify X-ring and Z-ring produce distinct orthogonal world rotations!
@@ -110,8 +111,8 @@ func TestMatrixComposedRotationNoGimbalLock(t *testing.T) {
 
 	// Expected via direct Rodrigues composition: R_delta * (R_orig * v)
 	vOrig := model.RotatePointEulerDeg(v, origDeg)
-	wantX := mat3MulVec(axisAngleDegToMat3(math3d.Vec3{X: 1}, 30), vOrig)
-	wantZ := mat3MulVec(axisAngleDegToMat3(math3d.Vec3{Z: 1}, 30), vOrig)
+	wantX := viewport.Mat3MulVec(viewport.AxisAngleDegToMat3(math3d.Vec3{X: 1}, 30), vOrig)
+	wantZ := viewport.Mat3MulVec(viewport.AxisAngleDegToMat3(math3d.Vec3{Z: 1}, 30), vOrig)
 
 	if pX.Sub(wantX).Norm() > 1e-6 {
 		t.Fatalf("X-ring rotation mismatch: got %v, want %v (rotX=%v)", pX, wantX, rotX)

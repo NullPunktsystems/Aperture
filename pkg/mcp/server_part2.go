@@ -6,6 +6,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/mdao"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
 	"math"
 	"strconv"
 	"strings"
@@ -296,7 +297,7 @@ func extractVec3(v any) math3d.Vec3 {
 	return math3d.Vec3{}
 }
 
-func (s *Server) handleOptimizeRun(ctx context.Context, cur *model.AircraftModel, args map[string]any, progressToken any) *CallToolResult {
+func (s *Server) handleOptimizeRun(ctx context.Context, cur *model.AircraftModel, args map[string]any) *CallToolResult {
 	alg, _ := args["algorithm"].(string)
 	seed := extractSeed(args)
 	maxEvals := 25
@@ -318,7 +319,7 @@ func (s *Server) handleOptimizeRun(ctx context.Context, cur *model.AircraftModel
 		return ErrorResult(&DomainError{Code: ErrInvalidParameter, Message: err.Error()})
 	}
 	prob.ProgressFn = func(ev model.ProgressEvent) {
-		s.emitProgress(progressToken, float64(ev.Completed), float64(ev.Total), ev.Stage)
+		mcpcore.ReportProgress(ctx, float64(ev.Completed), float64(ev.Total), ev.Stage)
 	}
 
 	var optRes mdao.OptResult
@@ -478,15 +479,7 @@ func (s *Server) checkOrRecordProvenance(rev model.RevisionID, solverID string, 
 }
 
 func (s *Server) notifyResourceUpdated(uri string) {
-	s.mu.RLock()
-	subscribed := s.subs[uri]
-	s.mu.RUnlock()
-	if subscribed {
-		s.emit(Notification{
-			Method: "notifications/resources/updated",
-			Params: map[string]any{"uri": uri},
-		})
-	}
+	s.core.NotifyResourceUpdated(uri)
 }
 
 func extractSeed(args map[string]any) uint64 {
