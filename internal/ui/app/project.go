@@ -251,7 +251,6 @@ func (c *Controller) ApplyProjectBundle(
 	c.showLockModal.Store(false)
 	c.mu.Unlock()
 
-	c.RebuildScene()
 	c.RefreshLivePhysics(context.Background())
 	if sc := c.Scene(); sc != nil && sc.Primary != nil {
 		c.Camera.FitBBox(sc.Primary.BBox)

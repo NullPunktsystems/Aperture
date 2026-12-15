@@ -388,7 +388,9 @@ func (s *Suite) PredictStealthRCS(in StealthRCSInput) (StealthRCSOutput, error) 
 	if err != nil {
 		return StealthRCSOutput{}, err
 	}
-	return decodeStealthRCS(sanitizePrediction(ens.Predict(sanitizeVecInPlace(in.Vector())))), nil
+	var pred ResNetPrediction
+	ens.PredictInto(sanitizeVecInPlace(in.Vector()), &pred)
+	return decodeStealthRCS(sanitizePrediction(pred)), nil
 }
 
 // PredictStealthRCSWithGrad predicts StealthRCS along with exact input Jacobian and scalar gradient.
@@ -424,7 +426,9 @@ func (s *Suite) PredictPropulsionCycle(in PropulsionCycleInput) (PropulsionCycle
 	if err != nil {
 		return PropulsionCycleOutput{}, err
 	}
-	pred := sanitizePrediction(ens.Predict(sanitizeVecInPlace(in.Vector())))
+	var rawPred ResNetPrediction
+	ens.PredictInto(sanitizeVecInPlace(in.Vector()), &rawPred)
+	pred := sanitizePrediction(rawPred)
 	var out PropulsionCycleOutput
 	if len(pred.Mean) >= 6 {
 		out.DryThrustKN = sanitizeFloat(pred.Mean[0])
@@ -445,7 +449,9 @@ func (s *Suite) SynthesizeFBWGains(in FBWAutotunerInput) (FBWAutotunerOutput, er
 	if err != nil {
 		return FBWAutotunerOutput{}, err
 	}
-	pred := sanitizePrediction(ens.Predict(sanitizeVecInPlace(in.Vector())))
+	var rawPred ResNetPrediction
+	ens.PredictInto(sanitizeVecInPlace(in.Vector()), &rawPred)
+	pred := sanitizePrediction(rawPred)
 	var out FBWAutotunerOutput
 	if len(pred.Mean) >= 10 {
 		out.SPZeta = sanitizeFloat(pred.Mean[0])
@@ -470,7 +476,9 @@ func (s *Suite) PredictStructuresFlutter(in StructuresFlutterInput) (StructuresF
 	if err != nil {
 		return StructuresFlutterOutput{}, err
 	}
-	pred := sanitizePrediction(ens.Predict(sanitizeVecInPlace(in.Vector())))
+	var rawPred ResNetPrediction
+	ens.PredictInto(sanitizeVecInPlace(in.Vector()), &rawPred)
+	pred := sanitizePrediction(rawPred)
 	var out StructuresFlutterOutput
 	if len(pred.Mean) >= 5 {
 		out.WingboxMassKg = sanitizeFloat(pred.Mean[0])
@@ -490,7 +498,9 @@ func (s *Suite) GenerateInverseAirframe(in InverseDesignerInput) (InverseDesigne
 	if err != nil {
 		return InverseDesignerOutput{}, err
 	}
-	pred := sanitizePrediction(ens.Predict(sanitizeVecInPlace(in.Vector())))
+	var rawPred ResNetPrediction
+	ens.PredictInto(sanitizeVecInPlace(in.Vector()), &rawPred)
+	pred := sanitizePrediction(rawPred)
 	var out InverseDesignerOutput
 	if len(pred.Mean) >= 12 {
 		out.LengthM = sanitizeFloat(pred.Mean[0])

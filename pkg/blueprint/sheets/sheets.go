@@ -18,6 +18,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/vehiclesim"
 	"math"
 	"strings"
+	"sync"
 )
 
 // Config controls drawing format, units, projection, and provenance stamping.
@@ -275,24 +276,129 @@ func GenerateAllSets(m *model.AircraftModel, cfg Config, flatParts []flatpattern
 	}
 
 	scene := BuildAircraftScene(m)
-	return []*vector.SheetDocument{
-		buildSet1GA(m, scene, cfg, baseTB(1, "GENERAL ARRANGEMENT & DATUM CONTROL", "00")),
-		buildSet2LoftOML(m, cfg, baseTB(2, "MASTER LOFTING & OML/IML ORDINATE TABLES", "51")),
-		buildSet3PrimaryStructure(m, scene, cfg, baseTB(3, "PRIMARY STRUCTURAL ARRANGEMENT - WINGBOX & FUSELAGE", "57")),
-		buildSet4FlatPatterns(m, cfg, baseTB(4, "SHOP-FLOOR 1:1 FABRICATION & CNC FLAT PATTERNS", "57"), flatParts),
-		buildSet5CompositePlyBook(m, cfg, baseTB(5, "COMPOSITE PLY-BOOK & AUTOCLAVE LAYUP PACK", "57"), plyBook),
-		buildSet6KinematicsICD(m, cfg, baseTB(6, "MECHANICAL KINEMATICS & INTERFACE CONTROL (ICD)", "27")),
-		buildSet7SystemsRouting(m, cfg, baseTB(7, "SYSTEMS INSTALLATION, FUEL & HARNESS ROUTING", "24")),
-		buildSet8ExteriorLivery(m, scene, cfg, baseTB(8, "EXTERIOR FINISH, PAINT, RAM & LIVERY MARKING SPECIFICATION", "11")),
-		BuildVehicleSystemsSheet(
+	out := make([]*vector.SheetDocument, 9)
+	var wg sync.WaitGroup
+	wg.Add(9)
+	go func() {
+		defer wg.Done()
+		out[0] = buildSet1GA(m, scene, cfg, baseTB(1, "GENERAL ARRANGEMENT & DATUM CONTROL", "00"))
+	}()
+	go func() {
+		defer wg.Done()
+		out[1] = buildSet2LoftOML(m, cfg, baseTB(2, "MASTER LOFTING & OML/IML ORDINATE TABLES", "51"))
+	}()
+	go func() {
+		defer wg.Done()
+		out[2] = buildSet3PrimaryStructure(m, scene, cfg, baseTB(3, "PRIMARY STRUCTURAL ARRANGEMENT - WINGBOX & FUSELAGE", "57"))
+	}()
+	go func() {
+		defer wg.Done()
+		out[3] = buildSet4FlatPatterns(m, cfg, baseTB(4, "SHOP-FLOOR 1:1 FABRICATION & CNC FLAT PATTERNS", "57"), flatParts)
+	}()
+	go func() {
+		defer wg.Done()
+		out[4] = buildSet5CompositePlyBook(m, cfg, baseTB(5, "COMPOSITE PLY-BOOK & AUTOCLAVE LAYUP PACK", "57"), plyBook)
+	}()
+	go func() {
+		defer wg.Done()
+		out[5] = buildSet6KinematicsICD(m, cfg, baseTB(6, "MECHANICAL KINEMATICS & INTERFACE CONTROL (ICD)", "27"))
+	}()
+	go func() {
+		defer wg.Done()
+		out[6] = buildSet7SystemsRouting(m, cfg, baseTB(7, "SYSTEMS INSTALLATION, FUEL & HARNESS ROUTING", "24"))
+	}()
+	go func() {
+		defer wg.Done()
+		out[7] = buildSet8ExteriorLivery(m, scene, cfg, baseTB(8, "EXTERIOR FINISH, PAINT, RAM & LIVERY MARKING SPECIFICATION", "11"))
+	}()
+	go func() {
+		defer wg.Done()
+		out[8] = BuildVehicleSystemsSheet(
 			m,
 			cfg.VehiclePlant,
 			WithVehicleSystemsSheetID(VehicleSystemsSheetID),
 			WithVehicleSystemsSheetNumber(9),
 			WithVehicleSystemsConfig(cfg),
 			WithVehicleSystemsTitleBlock(baseTB(9, "VEHICLE SYSTEMS - 28V POWER, FLUID/HYD, COCKPIT BUS & KINEMATICS", "24")),
-		),
+		)
+	}()
+	wg.Wait()
+	return out
+}
+
+// GenerateMasterGAAndSystems builds only Set 1 (General Arrangement) and Set 9
+// (Vehicle Systems Schematic) in parallel for per-part interactive blueprint packs,
+// avoiding wasted HLR projections on unused master sets.
+func GenerateMasterGAAndSystems(m *model.AircraftModel, cfg Config) (ga *vector.SheetDocument, sys *vector.SheetDocument) {
+	if m == nil {
+		return nil, nil
 	}
+	if cfg.Format == "" {
+		cfg.Format = standards.FormatISOA1
+	}
+	if cfg.Units == "" {
+		cfg.Units = standards.UnitsDualMM
+	}
+	if cfg.ReleaseStatus == "" {
+		cfg.ReleaseStatus = standards.ReleaseProduction
+	}
+	if cfg.DFMSummary == "" {
+		cfg.DFMSummary = "PASS (0 BLOCKS)"
+	}
+
+	prefix := m.Manufacturing.PartNumberPrefix
+	if prefix == "" {
+		prefix = "AS-" + sanitizePrefix(m.Meta.ID)
+	}
+	totalMass := resolveEffectiveAircraftMassKg(m, cfg.Hardware)
+	matl := m.Structure.MaterialSpec
+	if matl == "" {
+		matl = "AL 7075-T651 AMS 4078"
+	}
+
+	baseTB := func(set int, title, ata string) standards.TitleBlockData {
+		return standards.TitleBlockData{
+			Organization:   "APERTURE AEROSPACE",
+			CageCode:       nonEmpty(m.Manufacturing.CageCode, "0A3R0"),
+			DrawingTitle:   title,
+			DrawingNumber:  fmt.Sprintf("%s-%s-%02d-001", prefix, ata, set),
+			PartNumber:     fmt.Sprintf("%s-%s-100", prefix, ata),
+			Revision:       "C",
+			ReleaseStatus:  cfg.ReleaseStatus,
+			ScaleLabel:     "1:20",
+			Units:          cfg.Units,
+			Projection:     cfg.Projection,
+			MassKg:         totalMass,
+			MaterialSpec:   matl,
+			FinishSpec:     "MIL-A-8625 TYPE II + MIL-PRF-23377",
+			SheetNumber:    set,
+			TotalSheets:    9,
+			RevisionID:     string(m.Revision),
+			ProvenanceHash: cfg.ProvenanceHash,
+			DFMSummary:     cfg.DFMSummary,
+		}
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		scene := BuildAircraftScene(m)
+		ga = buildSet1GA(m, scene, cfg, baseTB(1, "GENERAL ARRANGEMENT & DATUM CONTROL", "00"))
+	}()
+	go func() {
+		defer wg.Done()
+		sys = BuildVehicleSystemsSheet(
+			m,
+			cfg.VehiclePlant,
+			WithVehicleSystemsSheetID(VehicleSystemsSheetID),
+			WithVehicleSystemsSheetNumber(9),
+			WithVehicleSystemsConfig(cfg),
+			WithVehicleSystemsTitleBlock(baseTB(9, "VEHICLE SYSTEMS - 28V POWER, FLUID/HYD, COCKPIT BUS & KINEMATICS", "24")),
+		)
+	}()
+	wg.Wait()
+	return ga, sys
 }
 
 type gaWingStation3D struct {

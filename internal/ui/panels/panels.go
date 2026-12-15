@@ -84,6 +84,10 @@ type viewportCacheKey struct {
 	colormap        string
 	showMachCone    bool
 	showRCSOverlay  bool
+	showMarkers     bool
+	showTriad       bool
+	hideGizmo       bool
+	hideLoops       bool
 	sliceActive     bool
 	sliceX          float32
 	focusCompID     uint32
@@ -119,12 +123,13 @@ type ViewportPanel struct {
 	lastH       int
 	lastFlyTime time.Time
 
-	focusTag            int
-	hoverPickPos        f32.Point
-	hoverPickTime       time.Time
-	hoverPickPending    bool
-	hoverPickPendingPos f32.Point
-	hoverPickLastMove   time.Time
+	focusTag               int
+	hoverPickPos           f32.Point
+	hoverPickTime          time.Time
+	hoverPickPending       bool
+	hoverPickWakeScheduled bool
+	hoverPickPendingPos    f32.Point
+	hoverPickLastMove      time.Time
 
 	dragging             bool
 	panMode              bool

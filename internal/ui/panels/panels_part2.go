@@ -82,7 +82,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					gtx.Execute(op.InvalidateCmd{})
 					continue
 				}
-				p.hoverPickPending = false
+				p.clearHoverPickPending()
 				p.ctrl.SetCSEFocused(false)
 				gtx.Execute(key.FocusCmd{Tag: &p.focusTag})
 				clickPt := image.Pt(int(pe.Position.X), int(pe.Position.Y))
@@ -348,7 +348,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				p.pressOnEmpty = false
 				p.ctrl.MarkDirty(app.DirtyCamera)
 			case pointer.Cancel:
-				p.hoverPickPending = false
+				p.clearHoverPickPending()
 				if p.HasActiveFuselageModal() {
 					p.finishFuselageModalOp(false)
 				}
@@ -374,7 +374,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				p.stationNodeHoverIdx = -1
 				p.ctrl.MarkDirty(app.DirtyCamera)
 			case pointer.Leave:
-				p.hoverPickPending = false
+				p.clearHoverPickPending()
 				p.ctrl.Viewport.HoverCompID = 0
 				p.ctrl.Viewport.HoverHardwareID = ""
 				if p.gizmoHoverAxis != gizmoHitNone || p.wingNodeHoverIdx >= 0 || p.stationNodeHoverKind != "" {
@@ -403,7 +403,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 								p.stationNodeHoverIdx = -1
 								p.ctrl.MarkDirty(app.DirtyCamera)
 							}
-							p.hoverPickPending = false
+							p.clearHoverPickPending()
 							p.ctrl.Viewport.HoverCompID = 0
 							p.ctrl.Viewport.HoverHardwareID = ""
 							break
@@ -420,7 +420,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 							p.stationNodeHoverIdx = -1
 							p.ctrl.MarkDirty(app.DirtyCamera)
 						}
-						p.hoverPickPending = false
+						p.clearHoverPickPending()
 						p.ctrl.Viewport.HoverCompID = 0
 						p.ctrl.Viewport.HoverHardwareID = ""
 					} else if ShouldDrawFuselageCenterlineHandles(p.ctrl, liveFlying || p.ctrl.Viewport.ShowFlightHUD) {
@@ -431,7 +431,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 								p.stationNodeHoverIdx = nIdx
 								p.ctrl.MarkDirty(app.DirtyCamera)
 							}
-							p.hoverPickPending = false
+							p.clearHoverPickPending()
 						} else {
 							if p.gizmoHoverAxis != gizmoHitNone || p.stationNodeHoverKind != "" {
 								p.gizmoHoverAxis = gizmoHitNone
@@ -445,7 +445,8 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 							movedPx := math.Hypot(float64(pe.Position.X-p.hoverPickPos.X), float64(pe.Position.Y-p.hoverPickPos.Y))
 							if movedPx >= 6.0 && (p.hoverPickTime.IsZero() || now.Sub(p.hoverPickTime) >= 50*time.Millisecond) {
 								p.runHoverPick(pe.Position, now)
-							} else {
+							} else if !p.hoverPickWakeScheduled {
+								p.hoverPickWakeScheduled = true
 								gtx.Execute(op.InvalidateCmd{At: now.Add(50 * time.Millisecond)})
 							}
 						}
@@ -462,7 +463,8 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 						movedPx := math.Hypot(float64(pe.Position.X-p.hoverPickPos.X), float64(pe.Position.Y-p.hoverPickPos.Y))
 						if movedPx >= 6.0 && (p.hoverPickTime.IsZero() || now.Sub(p.hoverPickTime) >= 50*time.Millisecond) {
 							p.runHoverPick(pe.Position, now)
-						} else {
+						} else if !p.hoverPickWakeScheduled {
+							p.hoverPickWakeScheduled = true
 							gtx.Execute(op.InvalidateCmd{At: now.Add(50 * time.Millisecond)})
 						}
 					}
@@ -511,6 +513,9 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	if p.hoverPickPending && !p.dragging && !p.panMode && !p.marqueeActive && p.gizmoAxis < 0 && p.fusNodeDragKind == "" {
 		if now.Sub(p.hoverPickLastMove) >= 50*time.Millisecond {
 			p.runHoverPick(p.hoverPickPendingPos, now)
+		} else {
+			p.hoverPickWakeScheduled = true
+			gtx.Execute(op.InvalidateCmd{At: p.hoverPickLastMove.Add(50 * time.Millisecond)})
 		}
 	}
 	if gizmoDragDirty && p.gizmoAxis >= 0 {
@@ -534,9 +539,10 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	useSSAA := p.vk == nil && !interactive
 	useFXAA := p.vk == nil && interactive
 	renderScene := p.ctrl.SceneWithFocus(p.ctrl.Scene())
+	var hideGizmo, hideLoops bool
 	if renderScene != nil {
-		hideGizmo := renderScene.Gizmo != nil && !p.ctrl.GizmoOverlayVisible()
-		hideLoops := (len(renderScene.StationLoops) > 0 || len(renderScene.ActiveLoop) > 0) &&
+		hideGizmo = renderScene.Gizmo != nil && !p.ctrl.GizmoOverlayVisible()
+		hideLoops = (len(renderScene.StationLoops) > 0 || len(renderScene.ActiveLoop) > 0) &&
 			(p.ctrl.FuselageHandlesVisible() || p.ctrl.ShowLoopEditor)
 		if hideGizmo || hideLoops {
 			scCopy := *renderScene
@@ -571,6 +577,10 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		colormap:        p.ctrl.Colormap,
 		showMachCone:    p.ctrl.ShowMachCone,
 		showRCSOverlay:  p.ctrl.ShowRCSOverlay,
+		showMarkers:     p.ctrl.CGNPOverlayVisible(),
+		showTriad:       liveFlying,
+		hideGizmo:       hideGizmo,
+		hideLoops:       hideLoops,
 		sliceActive:     p.ctrl.SliceActive,
 		sliceX:          p.ctrl.SliceX,
 		focusCompID:     fComp,
@@ -618,7 +628,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		var outImg *image.RGBA
 		if p.vk != nil {
 			p.vk.SetViewportShadingMode(p.ctrl.ViewportShading)
-			if img, err := p.vk.Render(p.vkImg, renderScene, opts, p.ctrl.SceneVersion()); err == nil {
+			if img, err := p.vk.Render(p.vkImg, renderScene, opts, p.ctrl.GeomVersion()); err == nil {
 				p.vkImg = img
 				outImg = img
 				if usePathTracePass {
@@ -811,8 +821,13 @@ func (p *ViewportPanel) handlePickedComponentPress(compID uint32, pos f32.Point,
 	}
 }
 
-func (p *ViewportPanel) runHoverPick(pos f32.Point, now time.Time) {
+func (p *ViewportPanel) clearHoverPickPending() {
 	p.hoverPickPending = false
+	p.hoverPickWakeScheduled = false
+}
+
+func (p *ViewportPanel) runHoverPick(pos f32.Point, now time.Time) {
+	p.clearHoverPickPending()
 	p.hoverPickPos = pos
 	p.hoverPickTime = now
 	compID, _ := p.pickAt(int(pos.X), int(pos.Y))

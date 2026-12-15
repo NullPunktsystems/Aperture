@@ -16,10 +16,12 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/prop"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 	"github.com/NullPunktsystems/Aperture/pkg/structures"
+	structbridge "github.com/NullPunktsystems/Aperture/pkg/structures/bridge"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"math"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -352,7 +354,7 @@ func (c *Controller) SetSelection(compID uint32, hwID string, rebuild bool) {
 	c.setSingleSelectionLocked(compID, hwID)
 	c.mu.Unlock()
 	if rebuild {
-		c.RebuildScene()
+		c.rebuildSceneSelectionOnly()
 	}
 }
 
@@ -589,8 +591,28 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 		mach = 0.65
 	}
 
-	hwPack := hardware.AuditPackaging(m, hwSnap)
-	hwMass := hardware.ComputeBuiltUpMass(m, hwSnap, matID)
+	// Phase A: run independent hardware packaging, built-up mass, and coupled delta audits in parallel.
+	var (
+		hwPack   hardware.PackagingReport
+		hwMass   hardware.BuiltUpMassReport
+		hwDeltas hardware.CoupledAeroPropDeltas
+		wgA      sync.WaitGroup
+	)
+	wgA.Add(3)
+	go func() {
+		defer wgA.Done()
+		hwPack = hardware.AuditPackaging(m, hwSnap)
+	}()
+	go func() {
+		defer wgA.Done()
+		hwMass = hardware.ComputeBuiltUpMass(m, hwSnap, matID)
+	}()
+	go func() {
+		defer wgA.Done()
+		hwDeltas = hardware.ComputeCoupledDeltas(m, hwSnap, mach)
+	}()
+	wgA.Wait()
+
 	if !baseCGValid && hwMass.TotalMassKg > 1.0 {
 		baseCGX = hwMass.CG.X
 		baseCGValid = true
@@ -599,7 +621,6 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	if baseCGValid && hwMass.TotalMassKg > 1.0 {
 		cgShiftX = hwMass.CG.X - baseCGX
 	}
-	hwDeltas := hardware.ComputeCoupledDeltas(m, hwSnap, mach)
 
 	effM, usedBuiltUp := effectiveModelWithHardwareMass(m, hwSnap, hwMass)
 	aeroCGShiftX := cgShiftX
@@ -608,22 +629,64 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	}
 
 	massSt := computeLiveMass(effM, hwSnap)
-	aeroRes := computeLiveAero(ctx, effM, mach, aeroAltM, hwDeltas, aeroCGShiftX, massSt.CGCAD, massSt.MassKg > 0)
-	propRes := computeLiveProp(effM, refID, hwSnap, mach, altM, pla)
 
-	adb, _ := flightbridge.BuildAeroDBForModel(effM)
-	structRep := computeLiveStructures(ctx, effM, adb)
+	// Phase B: run independent physics, structures, flight, blueprint, buildability, and observables in parallel.
+	var (
+		aeroRes         LiveAeroState
+		propRes         LivePropState
+		structRep       *structbridge.AircraftStructuresReport
+		flightRes       LiveFlightState
+		initTelem       TelemetryFrame
+		bpRes           LiveBlueprintState
+		dfmFindings     []DFMFinding
+		buildabilityRes dfm.BuildabilityReport
+		obsRes          any
+		wgB             sync.WaitGroup
+	)
+	wgB.Add(6)
+	go func() {
+		defer wgB.Done()
+		aeroRes = computeLiveAero(ctx, effM, mach, aeroAltM, hwDeltas, aeroCGShiftX, massSt.CGCAD, massSt.MassKg > 0)
+	}()
+	go func() {
+		defer wgB.Done()
+		propRes = computeLiveProp(effM, refID, hwSnap, mach, altM, pla)
+	}()
+	go func() {
+		defer wgB.Done()
+		adb, _ := flightbridge.BuildAeroDBForModel(effM)
+		var wgSF sync.WaitGroup
+		wgSF.Add(2)
+		go func() {
+			defer wgSF.Done()
+			structRep = computeLiveStructures(ctx, effM, adb)
+		}()
+		go func() {
+			defer wgSF.Done()
+			flightRes, initTelem = computeLiveFlight(ctx, effM, refID, hwSnap, adb)
+		}()
+		wgSF.Wait()
+	}()
+	go func() {
+		defer wgB.Done()
+		bpRes, dfmFindings = computeLiveBlueprint(ctx, effM, hwSnap)
+	}()
+	go func() {
+		defer wgB.Done()
+		buildabilityRes = dfm.EvaluateBuildability(effM, hwSnap)
+	}()
+	go func() {
+		defer wgB.Done()
+		obsRes = c.computeObservablesSnapshot(ctx, effM, refID, hwDeltas.DeltaRCSdB)
+	}()
+	wgB.Wait()
+
 	var vnRes structures.VnEnvelope
 	if structRep != nil && len(structRep.Vn.ManeuverPos) > 0 {
 		vnRes = structRep.Vn
 	} else {
 		vnRes = computeLiveVn(effM, aeroRes.CLAlpha)
 	}
-
-	flightRes, initTelem := computeLiveFlight(ctx, effM, refID, hwSnap, adb)
-	bpRes, dfmFindings := computeLiveBlueprint(ctx, effM, hwSnap)
-	buildabilityRes := dfm.EvaluateBuildability(effM, hwSnap)
-	obsRes := c.computeObservablesSnapshot(ctx, effM, refID, hwDeltas.DeltaRCSdB)
 
 	if ctx.Err() != nil || c.physicsGen.Load() != startGen {
 		return

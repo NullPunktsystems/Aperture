@@ -238,6 +238,7 @@ func (c *Controller) ClearPreview() {
 		if base != nil {
 			c.sceneSnap.Store(base)
 			c.sceneVersion.Add(1)
+			c.geomVersion.Add(1)
 			c.MarkDirty(DirtyLayout | DirtySceneGeom)
 		} else {
 			c.RebuildScene()
@@ -271,16 +272,64 @@ func (c *Controller) InvalidateHardwareCache() {
 	c.mu.Unlock()
 }
 
+func primaryMeshCacheKey(m *model.AircraftModel, defl scene.ControlDeflections, skipComps map[uint32]bool, isPreview bool) (uint64, bool) {
+	if isPreview || m == nil || m.Revision == "" {
+		return 0, false
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(m.Revision))
+	var fbuf [8]byte
+	writeF64 := func(v float64) {
+		binary.LittleEndian.PutUint64(fbuf[:], math.Float64bits(v))
+		_, _ = h.Write(fbuf[:])
+	}
+	writeF64(defl.FlapDeg)
+	writeF64(defl.SlatDeg)
+	writeF64(defl.AileronDeg)
+	writeF64(defl.ElevatorDeg)
+	writeF64(defl.RudderDeg)
+	writeF64(defl.SpeedbrakeDeg)
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(defl.SelectedControlID))
+	if len(skipComps) > 0 {
+		// Accumulate hidden component IDs order-independently via XOR + sum.
+		var xorAcc, sumAcc uint64
+		for cid, skip := range skipComps {
+			if skip {
+				v := uint64(cid) + 1
+				xorAcc ^= v * 0x9e3779b97f4a7c15
+				sumAcc += v
+			}
+		}
+		binary.LittleEndian.PutUint64(fbuf[:], xorAcc)
+		_, _ = h.Write(fbuf[:])
+		binary.LittleEndian.PutUint64(fbuf[:], sumAcc)
+		_, _ = h.Write(fbuf[:])
+	}
+	return h.Sum64(), true
+}
+
 // RebuildScene constructs a fresh immutable 3D Scene from the active AircraftModel
 // via live pkg/geom meshing, live L2 VLM Cp overlay, and any pending AI ghost proposal.
 func (c *Controller) RebuildScene() {
-	c.RebuildSceneWithWorkers(0)
+	c.rebuildSceneWithWorkers(0, false)
+}
+
+// rebuildSceneSelectionOnly updates scene selection and gizmo state while keeping
+// geomVersion stable when primary/hardware geometry is unchanged so gpuvk can
+// reuse extracted CAD hard edges across pure selection clicks.
+func (c *Controller) rebuildSceneSelectionOnly() {
+	c.rebuildSceneWithWorkers(0, true)
 }
 
 // RebuildSceneWithWorkers constructs a fresh immutable 3D Scene using up to
 // workers goroutines (workers <= 0 defaults to runtime.GOMAXPROCS(0); workers == 1
 // runs strictly sequentially). Output is bit-for-bit identical for all worker counts.
 func (c *Controller) RebuildSceneWithWorkers(workers int) {
+	c.rebuildSceneWithWorkers(workers, false)
+}
+
+func (c *Controller) rebuildSceneWithWorkers(workers int, selectionOnly bool) {
 	c.mu.RLock()
 	isPreview := c.previewModel != nil
 	cur := c.previewModel
@@ -291,6 +340,9 @@ func (c *Controller) RebuildSceneWithWorkers(workers int) {
 	cachedHWParts := c.cachedHWParts
 	cachedHWKey := c.cachedHWKey
 	cachedHWValid := c.cachedHWValid
+	cachedPrimaryMesh := c.cachedPrimaryMesh
+	cachedPrimaryKey := c.cachedPrimaryKey
+	cachedPrimaryValid := c.cachedPrimaryValid
 	var ghostCandidate *model.AircraftModel
 	for i := len(c.Proposals) - 1; i >= 0; i-- {
 		if c.Proposals[i].Status == ProposalPending && c.Proposals[i].Candidate != nil {
@@ -373,6 +425,10 @@ func (c *Controller) RebuildSceneWithWorkers(workers int) {
 	hwKey := hardwareCacheKey(hwLayout, clashSet, skipHW)
 	needHWBuild := !(cachedHWValid && hwKey == cachedHWKey)
 
+	// Reuse cached primary airframe OML mesh when Revision, control deflections, and hidden components are unchanged.
+	primaryKey, canCachePrimary := primaryMeshCacheKey(cur, defl, skipComps, isPreview)
+	needPrimaryBuild := !(canCachePrimary && cachedPrimaryValid && primaryKey == cachedPrimaryKey && cachedPrimaryMesh != nil)
+
 	var (
 		meshBuf      *scene.MeshBuffer
 		ghost        *scene.MeshBuffer
@@ -383,7 +439,11 @@ func (c *Controller) RebuildSceneWithWorkers(workers int) {
 	)
 
 	buildPrimaryAndOverlay := func() {
-		meshBuf = scene.BuildAircraftPreviewMeshWithWorkers(cur, defl, skipComps, workers)
+		if needPrimaryBuild {
+			meshBuf = scene.BuildAircraftPreviewMeshWithWorkers(cur, defl, skipComps, workers)
+		} else {
+			meshBuf = cachedPrimaryMesh
+		}
 		if !(isPreview && (shading == swrast.ShadingMatte || shading == swrast.ShadingPathTrace)) {
 			if showRCS {
 				overlay = c.buildSceneRCSOverlay(meshBuf)
@@ -442,11 +502,18 @@ func (c *Controller) RebuildSceneWithWorkers(workers int) {
 		wg.Wait()
 	}
 
-	if needHWBuild {
+	if needHWBuild || (canCachePrimary && needPrimaryBuild && meshBuf != nil) {
 		c.mu.Lock()
-		c.cachedHWParts = hwMeshes
-		c.cachedHWKey = hwKey
-		c.cachedHWValid = true
+		if needHWBuild {
+			c.cachedHWParts = hwMeshes
+			c.cachedHWKey = hwKey
+			c.cachedHWValid = true
+		}
+		if canCachePrimary && needPrimaryBuild && meshBuf != nil {
+			c.cachedPrimaryMesh = meshBuf
+			c.cachedPrimaryKey = primaryKey
+			c.cachedPrimaryValid = true
+		}
 		c.mu.Unlock()
 	}
 	if len(harnessParts) > 0 {
@@ -645,6 +712,9 @@ func (c *Controller) RebuildSceneWithWorkers(workers int) {
 	}
 	c.sceneSnap.Store(sc)
 	c.sceneVersion.Add(1)
+	if !selectionOnly || needPrimaryBuild || needHWBuild || isPreview || c.geomVersion.Load() == 0 {
+		c.geomVersion.Add(1)
+	}
 	c.MarkDirty(DirtySceneGeom | DirtySceneAero)
 }
 
