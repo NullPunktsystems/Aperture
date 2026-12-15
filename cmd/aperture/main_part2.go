@@ -30,6 +30,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/workbench"
 )
 
 type ideShell struct {
@@ -48,22 +49,21 @@ type ideShell struct {
 	appIconOp   paint.ImageOp
 	appIconSize image.Point
 
-	openMenuIdx        int
-	aircraftPickerOpen bool
-	menuClicks         []widget.Clickable
-	menuAnchorX        []int
-	cmdClicks          map[string]*widget.Clickable
-	docTabClicks       []widget.Clickable
-	subTabClicks       []widget.Clickable
-	activeSubTab       map[string]string
-	backdropClk        widget.Clickable
+	wb                     *workbench.Shell
+	leftDockMode           string
+	explorerWidthDp        int
+	loopWidthDp            int
+	aircraftPickerOpen     bool
+	aircraftPickerBackdrop widget.Clickable
+	cmdClicks              map[string]*widget.Clickable
+	subTabClicks           []widget.Clickable
+	activeSubTab           map[string]string
 
 	pluginsModalOpen   bool
 	pluginsBackdropClk widget.Clickable
 	pluginsCloseClk    widget.Clickable
 	shortcutsModal     components.ShortcutsModal
 	licenseModal       *panels.LicenseModal
-	licenseBadgeClk    widget.Clickable
 
 	boardImportOpen        bool
 	boardImportPathEd      widget.Editor
@@ -84,14 +84,27 @@ type ideShell struct {
 	bottomDrawer *panels.BottomDrawer
 	cmdPalette   *panels.CommandPalette
 
-	leftDockWidthDp   float32
-	loopDockWidthDp   float32
-	rightDockWidthDp  float32
-	leftDockSplitter  components.DragSplitter
-	rightDockSplitter components.DragSplitter
-
 	smoothedFPS float64
 	fps         fpsTracker
+}
+
+func (s *ideShell) ensureWorkbench() *workbench.Shell {
+	if s.wb != nil {
+		return s.wb
+	}
+	s.wb = workbench.New(workbench.ShellConfig{
+		Left:              workbench.DockSpec{DefaultDp: 240, MinDp: 160, MaxDp: 520, Open: false},
+		Right:             workbench.DockSpec{DefaultDp: 300, MinDp: 280, MaxDp: 520, Open: true},
+		Bottom:            workbench.DockSpec{DefaultDp: 190, MinDp: 120, MaxDp: 460, Open: false},
+		MinCenterWidthDp:  360,
+		MinCenterHeightDp: 180,
+		OnMenuStateChange: func(openIdx int) {
+			if openIdx >= 0 {
+				s.aircraftPickerOpen = false
+			}
+		},
+	})
+	return s.wb
 }
 
 const fpsIdleTimeout = 500 * time.Millisecond
@@ -487,15 +500,13 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		registry:          registry,
 		layoutCache:       layoutCache,
 		narrowLayoutCache: narrowLayoutCache,
-		openMenuIdx:       -1,
 		cmdClicks:         make(map[string]*widget.Clickable),
 		featureTree:       panels.NewFeatureTreePanel(ctrl),
 		toolRail:          panels.NewToolRail(ctrl),
 		bottomDrawer:      panels.NewBottomDrawer(ctrl),
 		licenseModal:      panels.NewLicenseModal(),
-		leftDockWidthDp:   240,
-		rightDockWidthDp:  300,
 	}
+	s.ensureWorkbench()
 	s.boardImportPathEd.SingleLine = true
 	s.boardImportPathEd.Submit = true
 	s.bpPathEd.SingleLine = true
@@ -629,7 +640,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			}
 
 			if s.licenseModal != nil {
-				s.licenseModal.SetPopoverTopOffsetDp(36)
+				s.licenseModal.SetPopoverTopOffsetDp(56)
 			}
 			s.layoutWorkbench(gtx)
 			s.handleGlobalKeys(gtx)

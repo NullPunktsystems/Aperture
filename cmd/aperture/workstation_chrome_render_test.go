@@ -190,7 +190,7 @@ func TestWorkstationChromeGPUScreenshots(t *testing.T) {
 							clk := &clicks[16+i]
 							children = append(children,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return workbenchTabCell(gtx, th, clk, lbl, active, tabH, nil)
+									return testWorkbenchTabCell(gtx, th, clk, lbl, active, tabH)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, tabH)}.Op())
@@ -520,7 +520,7 @@ func TestWaveIApertureProofScreenshots(t *testing.T) {
 					clk := &clicks[16+i]
 					children = append(children,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return workbenchTabCell(gtx, th, clk, lbl, active, tabH, nil)
+							return testWorkbenchTabCell(gtx, th, clk, lbl, active, tabH)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, tabH)}.Op())
@@ -610,4 +610,27 @@ func TestWaveIApertureProofScreenshots(t *testing.T) {
 	renderWorkspace("aperture_workstation_dark.png", 1440, 900, true, true)
 	renderWorkspace("aperture_workstation_light.png", 1440, 900, false, true)
 	renderWorkspace("aperture_workstation_1024_dark.png", 1024, 700, true, true)
+}
+
+func testWorkbenchTabCell(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, tabH int) layout.Dimensions {
+	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		lbl := components.Label(th, label)
+		lbl.TextSize = unit.Sp(12)
+		lbl.MaxLines = 1
+		if active {
+			lbl.Color = th.Pal.TextPrimary
+		} else {
+			lbl.Color = th.Pal.TextSecondary
+		}
+		mgtx := gtx
+		mgtx.Constraints.Min = image.Point{}
+		dims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
+			return components.CenteredText(gtx, th, tabH, layout.Center, lbl)
+		})
+		w := dims.Size.X
+		if active {
+			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, tabH-2), Max: image.Pt(w, tabH)}.Op())
+		}
+		return layout.Dimensions{Size: image.Pt(w, tabH)}
+	})
 }

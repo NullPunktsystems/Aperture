@@ -145,38 +145,45 @@ func TestEscPriorityOrder(t *testing.T) {
 	router.Frame(&ops)
 
 	lp.SetSelectedVertices([]int{1})
-	s.openMenuIdx = 0
+	wb := s.ensureWorkbench()
+	wb.SetOpenMenu(0)
 	vp.SetAddMenuOpen(true)
 	s.ctrl.SetTextInputFocused(true)
 	s.pluginsModalOpen = true
 
-	// 1. Plugins modal closes first.
+	// 1. Layer 3 Plugins modal closes first (and opening it closes any open menu via workbench.Shell).
 	pumpShellKey(s, &router, key.NameEscape, 0)
 	if s.pluginsModalOpen {
 		t.Fatalf("step 1: expected pluginsModalOpen to close on Esc")
 	}
-	// Re-arm text input focus because closing plugins modal clears it; verify text input priority directly.
+	if wb.OpenMenu() != -1 {
+		t.Fatalf("step 1: expected workbench.Shell modal gating to close open menu, got %d", wb.OpenMenu())
+	}
+
+	// 2. Layer 2 top menu closes before Layer 1 text input & viewport popup.
 	s.ctrl.SetTextInputFocused(true)
+	vp.SetAddMenuOpen(true)
+	wb.SetOpenMenu(0)
+	pumpShellKey(s, &router, key.NameEscape, 0)
+	if wb.OpenMenu() != -1 {
+		t.Fatalf("step 2: expected top menu to close on Esc, got %d", wb.OpenMenu())
+	}
+	if !s.ctrl.IsTextInputFocused() {
+		t.Fatalf("step 2: expected text input focus to remain intact while closing Layer 2 top menu")
+	}
+
+	// 3. Layer 1 text input focus clears before viewport popup.
 	pumpShellKey(s, &router, key.NameEscape, 0)
 	if s.ctrl.IsTextInputFocused() {
-		t.Fatalf("step 2: expected Esc to dismiss active text input")
+		t.Fatalf("step 3: expected Esc to dismiss active text input")
 	}
 	if !vp.DismissOpenPopups() {
-		t.Fatalf("step 2: expected viewport popup to remain open while dismissing text input")
+		t.Fatalf("step 3: expected viewport popup to remain open while dismissing text input")
 	}
 	vp.SetAddMenuOpen(true)
 
-	// 3. Viewport popup closes before top menu.
+	// 4. Viewport popup closes before Blueprint ISO sheet.
 	pumpShellKey(s, &router, key.NameEscape, 0)
-	if s.openMenuIdx != 0 {
-		t.Fatalf("step 3: expected top menu to remain open while closing viewport popup")
-	}
-
-	// 4. Top menu closes before Blueprint ISO sheet.
-	pumpShellKey(s, &router, key.NameEscape, 0)
-	if s.openMenuIdx != -1 {
-		t.Fatalf("step 4: expected top menu to close on Esc")
-	}
 	if !isoStub.IsISOSheetOpen() {
 		t.Fatalf("step 4: expected Blueprint ISO sheet to remain open")
 	}

@@ -129,7 +129,16 @@ func (d *BottomDrawer) Layout(gtx layout.Context, th *theme.Theme) layout.Dimens
 	}
 	totalH := gtx.Dp(unit.Dp(bottomDrawerCollapsedDp))
 	if expanded {
-		totalH = gtx.Dp(unit.Dp(d.core.HeightDp))
+		if gtx.Constraints.Min.Y > 0 && gtx.Constraints.Min.Y == gtx.Constraints.Max.Y {
+			totalH = gtx.Constraints.Max.Y
+			scale := gtx.Metric.PxPerDp
+			if scale <= 0 {
+				scale = 1
+			}
+			d.core.HeightDp = max(bottomDrawerCollapsedDp, int(float32(totalH)/scale))
+		} else {
+			totalH = gtx.Dp(unit.Dp(d.core.HeightDp))
+		}
 	}
 	w := gtx.Constraints.Max.X
 	dgtx := gtx
