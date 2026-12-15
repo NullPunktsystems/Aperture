@@ -11,7 +11,6 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
-	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/evo"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -225,7 +224,7 @@ func (p *EvoStudioPanel) layoutSolverSection(gtx layout.Context, th *theme.Theme
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								lbl := material.Body2(th.Mat, fmt.Sprintf("Deterministic RNG Seed: %d", st.Seed))
+								lbl := panelLabel(th, fmt.Sprintf("Deterministic RNG Seed: %d", st.Seed))
 								lbl.TextSize = unit.Sp(12)
 								lbl.Color = th.Pal.TextSecondary
 								return lbl.Layout(gtx)
@@ -268,7 +267,7 @@ func (p *EvoStudioPanel) layoutSolverSection(gtx layout.Context, th *theme.Theme
 						}
 					}
 					inner = append(inner, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, hwNote)
+						lbl := panelLabel(th, hwNote)
 						lbl.TextSize = unit.Sp(12)
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextMuted
@@ -353,7 +352,7 @@ func (p *EvoStudioPanel) layoutLiveTelemetryBar(gtx layout.Context, th *theme.Th
 	cgtx.Constraints = layout.Exact(sz)
 	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, line)
+			lbl := panelLabel(th, line)
 			lbl.Font.Typeface = "monospace"
 			lbl.TextSize = unit.Sp(12)
 			lbl.MaxLines = 1
@@ -443,7 +442,7 @@ func (p *EvoStudioPanel) layoutRunOrProgress(gtx layout.Context, th *theme.Theme
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, statusLine)
+					lbl := panelLabel(th, statusLine)
 					lbl.TextSize = unit.Sp(12)
 					lbl.Font.Weight = font.Medium
 					lbl.MaxLines = 1

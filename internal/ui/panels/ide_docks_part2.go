@@ -8,7 +8,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -57,11 +56,11 @@ func (p *IDEStructurePanel) layoutLayers(gtx layout.Context, th *theme.Theme) la
 func (p *IDEStructurePanel) layoutMoving(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	c := p.ctrl
 	type moveSpec struct {
-		lbl, val string
+		lbl, val    string
 		cur, lo, hi float64
-		even bool
-		sl   *widget.Float
-		set  func(float64)
+		even        bool
+		sl          *widget.Float
+		set         func(float64)
 	}
 	specs := []moveSpec{
 		{"Flaps", fmt.Sprintf("%.0f°", c.FlapDeg), c.FlapDeg, 0, 40, false, &p.slFlap, func(v float64) { c.FlapDeg = v }},
@@ -652,11 +651,11 @@ func layoutInspectorSelectionMetaBar(gtx layout.Context, th *theme.Theme, info a
 	mgtx := gtx
 	mgtx.Constraints = layout.Exact(image.Pt(w, barH))
 	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
-		lbl := material.Body2(th.Mat, meta)
+		lbl := panelLabel(th, meta)
 		lbl.TextSize = unit.Sp(12)
 		lbl.Color = th.Pal.TextSecondary
 		lbl.MaxLines = 1
-		return components.CenteredLabel(gtx, barH, layout.W, lbl)
+		return panelCenteredLabel(gtx, barH, layout.W, lbl)
 	})
 	return layout.Dimensions{Size: image.Pt(w, barH)}
 }
@@ -707,7 +706,7 @@ func layoutInspectorTabStrip(
 						Max: image.Pt(w, tabH),
 					}.Op())
 				}
-				lbl := material.Body2(th.Mat, lblText)
+				lbl := panelLabel(th, lblText)
 				lbl.TextSize = unit.Sp(12)
 				lbl.MaxLines = 1
 				if isActive {
@@ -722,7 +721,7 @@ func layoutInspectorTabStrip(
 				}
 				cgtx := gtx
 				cgtx.Constraints = layout.Exact(image.Pt(w, tabH))
-				components.CenteredLabel(cgtx, tabH, layout.Center, lbl)
+				panelCenteredLabel(cgtx, tabH, layout.Center, lbl)
 				return layout.Dimensions{Size: image.Pt(w, tabH)}
 			})
 		})

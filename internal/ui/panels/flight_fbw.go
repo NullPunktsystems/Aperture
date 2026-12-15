@@ -13,14 +13,13 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/charts"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/plot"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/plot"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/units"
 )
 
@@ -659,7 +658,7 @@ func drawOverlayText(gtx layout.Context, th *theme.Theme, s string, x, y int, si
 	cgtx := gtx
 	cgtx.Constraints.Min = image.Point{}
 	cgtx.Constraints.Max = image.Pt(max(1, gtx.Constraints.Max.X-x), max(1, gtx.Constraints.Max.Y-y))
-	lbl := material.Body2(th.Mat, s)
+	lbl := panelLabel(th, s)
 	lbl.TextSize = size
 	lbl.Color = col
 	lbl.MaxLines = 1

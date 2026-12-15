@@ -9,7 +9,6 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
-	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
@@ -21,7 +20,6 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"image"
-	"image/color"
 	"strings"
 	"time"
 )
@@ -31,7 +29,9 @@ func (p *ViewportPanel) layoutCyclesOverlay(gtx layout.Context, th *theme.Theme,
 	snap := c.CyclesSnapshot()
 
 	// Dim backdrop scrim
-	paint.FillShape(gtx.Ops, color.NRGBA{R: 6, G: 9, B: 14, A: 175}, clip.Rect{Max: image.Pt(physW, physH)}.Op())
+	scrim := th.Pal.BgCanvas
+	scrim.A = 175
+	paint.FillShape(gtx.Ops, scrim, clip.Rect{Max: image.Pt(physW, physH)}.Op())
 
 	pad := gtx.Dp(unit.Dp(24))
 	cardW := min(max(320, physW-2*pad), gtx.Dp(unit.Dp(960)))
@@ -95,7 +95,7 @@ func (p *ViewportPanel) layoutCyclesOverlay(gtx layout.Context, th *theme.Theme,
 				topRow := func(gtx layout.Context) layout.Dimensions {
 					children := []layout.FlexChild{
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, "Cycles Studio")
+							lbl := panelLabel(th, "Cycles Studio")
 							lbl.TextSize = unit.Sp(13)
 							lbl.Font.Weight = font.SemiBold
 							lbl.Color = th.Pal.TextPrimary
@@ -173,7 +173,7 @@ func (p *ViewportPanel) layoutCyclesOverlay(gtx layout.Context, th *theme.Theme,
 					imgClip.Pop()
 				}
 				if snap.Running {
-					badge := material.Body2(th.Mat, "Rendering...")
+					badge := panelLabel(th, "Rendering...")
 					badge.TextSize = unit.Sp(12)
 					badge.Font.Weight = font.SemiBold
 					badge.Color = th.Pal.TextPrimary
@@ -198,7 +198,7 @@ func (p *ViewportPanel) layoutCyclesOverlay(gtx layout.Context, th *theme.Theme,
 			}
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: unit.Dp(24), Right: unit.Dp(24)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, msg)
+					lbl := panelLabel(th, msg)
 					lbl.TextSize = unit.Sp(13)
 					lbl.Color = msgCol
 					return lbl.Layout(gtx)
@@ -219,7 +219,7 @@ func (p *ViewportPanel) layoutCyclesOverlay(gtx layout.Context, th *theme.Theme,
 				footerText = "Blender 5.1+ Cycles Studio PBR"
 			}
 			return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(6), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, footerText)
+				lbl := panelLabel(th, footerText)
 				lbl.TextSize = unit.Sp(12)
 				lbl.Color = th.Pal.TextSecondary
 				lbl.MaxLines = 1
@@ -494,7 +494,7 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 	popChildren := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.DockHeader(gtx, th, "Hardware & Systems", func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, countBadge)
+				lbl := panelLabel(th, countBadge)
 				lbl.TextSize = unit.Sp(12)
 				lbl.Font.Weight = font.SemiBold
 				lbl.Color = th.Pal.AccentPrimary
@@ -541,7 +541,7 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 							layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(sgtx, func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-										ed := material.Editor(th.Mat, &p.hwSearchEd, searchHint)
+										ed := panelEditor(th, &p.hwSearchEd, searchHint)
 										ed.TextSize = unit.Sp(12)
 										ed.Color = th.Pal.TextPrimary
 										ed.HintColor = th.Pal.TextMuted
@@ -595,7 +595,7 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						if len(entries) == 0 {
 							return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								lbl := material.Body2(th.Mat, "No hardware matches search filter")
+								lbl := panelLabel(th, "No hardware matches search filter")
 								lbl.TextSize = unit.Sp(12)
 								lbl.Color = th.Pal.TextMuted
 								return lbl.Layout(gtx)
@@ -660,7 +660,7 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 											return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 												layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-													lbl := material.Body2(th.Mat, ent.Name)
+													lbl := panelLabel(th, ent.Name)
 													lbl.TextSize = unit.Sp(12)
 													lbl.Font.Weight = font.Medium
 													if isSelected {
@@ -672,7 +672,7 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 												}),
 												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 													return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-														lbl := material.Body2(th.Mat, spec)
+														lbl := panelLabel(th, spec)
 														lbl.TextSize = unit.Sp(12)
 														lbl.MaxLines = 1
 														lbl.Color = th.Pal.TextSecondary
@@ -682,7 +682,7 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 											)
 										}),
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											lbl := material.Body2(th.Mat, subLine)
+											lbl := panelLabel(th, subLine)
 											lbl.TextSize = unit.Sp(12)
 											lbl.MaxLines = 1
 											lbl.Color = th.Pal.TextMuted
@@ -724,10 +724,10 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 					rgtx.Constraints = layout.Exact(image.Pt(rightColW, bodyH))
 					if !hasSelected {
 						paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(rightColW, bodyH)}.Op())
-						lbl := material.Body2(th.Mat, "Select an item to preview")
+						lbl := panelLabel(th, "Select an item to preview")
 						lbl.TextSize = unit.Sp(12)
 						lbl.Color = th.Pal.TextMuted
-						return components.CenteredLabel(rgtx, bodyH, layout.Center, lbl)
+						return panelCenteredLabel(rgtx, bodyH, layout.Center, lbl)
 					}
 					return p.hwPrev.Layout(rgtx, th, selectedEntry, p.addHardwareEntry)
 				}),

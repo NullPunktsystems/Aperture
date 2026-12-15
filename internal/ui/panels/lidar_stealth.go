@@ -13,7 +13,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/radar/lidar"
@@ -257,7 +256,7 @@ func (p *LiDARStealthPanel) LayoutSection(gtx layout.Context, th *theme.Theme) l
 	if p.lastErr != "" {
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, p.lastErr)
+				lbl := panelLabel(th, p.lastErr)
 				lbl.TextSize = unit.Sp(12)
 				lbl.Color = th.Pal.StatusCritical
 				return lbl.Layout(gtx)
@@ -290,7 +289,7 @@ func (p *LiDARStealthPanel) layoutButtonRow(
 		children := make([]layout.FlexChild, 0, count+1)
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Dp(unit.Dp(84))
-			lbl := material.Body2(th.Mat, label)
+			lbl := panelLabel(th, label)
 			lbl.TextSize = unit.Sp(12)
 			lbl.Color = th.Pal.TextSecondary
 			return lbl.Layout(gtx)

@@ -15,7 +15,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
@@ -157,10 +156,7 @@ func (p *ViewportPanel) layoutViewportHeaderBar(gtx layout.Context, th *theme.Th
 		})
 	}
 
-	stripBg := th.Pal.BgCanvas
-	if th.Dark {
-		stripBg = color.NRGBA{R: 0x11, G: 0x14, B: 0x1B, A: 0xFF}
-	}
+	stripBg := th.Pal.BgHeader
 
 	padX := gtx.Dp(unit.Dp(8))
 	singleRow := physW >= gtx.Dp(unit.Dp(740))
@@ -468,7 +464,7 @@ func drawQuadPaneBadge(gtx layout.Context, th *theme.Theme, pal cadOverlayPalett
 	tgtx := gtx
 	tgtx.Constraints.Min = image.Point{}
 	tgtx.Constraints.Max = image.Pt(200, gtx.Dp(unit.Dp(24)))
-	lbl := material.Body2(th.Mat, title)
+	lbl := panelLabel(th, title)
 	lbl.TextSize = unit.Sp(12)
 	lbl.Font.Weight = font.SemiBold
 	lbl.Color = pal.inkPrimary

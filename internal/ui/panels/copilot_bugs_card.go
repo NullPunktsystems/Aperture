@@ -10,7 +10,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/airframevcs"
@@ -59,9 +58,9 @@ type CopilotBugsCard struct {
 	btnRefresh         widget.Clickable
 	btnAddNote         widget.Clickable
 	btnActivateLicense widget.Clickable
-	fixClicks     map[string]*widget.Clickable
-	focusClicks   map[string]*widget.Clickable
-	resolveClicks map[string]*widget.Clickable
+	fixClicks          map[string]*widget.Clickable
+	focusClicks        map[string]*widget.Clickable
+	resolveClicks      map[string]*widget.Clickable
 }
 
 // NewCopilotBugsCard creates a retained-state AI Copilot & Spatial Bug-Finder card.
@@ -235,7 +234,7 @@ func (c *CopilotBugsCard) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 					return components.PropRowText(gtx, th, row.label, row.value, row.even)
 				case rowKindEmpty:
 					return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, row.label)
+						lbl := panelLabel(th, row.label)
 						lbl.TextSize = unit.Sp(12)
 						if row.nominal {
 							lbl.Color = th.Pal.TextPrimary
@@ -293,7 +292,7 @@ func (c *CopilotBugsCard) layoutCopilotBanner(gtx layout.Context, th *theme.Them
 				})
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, fmt.Sprintf("Inference %.0f us  |  %d finding(s)", c.lastCop.LatencyMicros, len(c.lastScan.Bugs)))
+				lbl := panelLabel(th, fmt.Sprintf("Inference %.0f us  |  %d finding(s)", c.lastCop.LatencyMicros, len(c.lastScan.Bugs)))
 				lbl.TextSize = unit.Sp(12)
 				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextSecondary
@@ -333,14 +332,14 @@ func (c *CopilotBugsCard) layoutSingleBugRow(gtx layout.Context, th *theme.Theme
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						title := fmt.Sprintf("[%s] %s", b.PartID, b.Title)
-						lbl := material.Body2(th.Mat, title)
+						lbl := panelLabel(th, title)
 						lbl.TextSize = unit.Sp(12)
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextPrimary
 						return lbl.Layout(gtx)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, b.Summary)
+						lbl := panelLabel(th, b.Summary)
 						lbl.TextSize = unit.Sp(12)
 						lbl.MaxLines = 2
 						lbl.Color = th.Pal.TextSecondary
@@ -398,7 +397,7 @@ func (c *CopilotBugsCard) layoutSingleCommentRow(gtx layout.Context, th *theme.T
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				coordStr := fmt.Sprintf("%s (%.1f, %.1f, %.1f m) — %s",
 					item.PartID, item.AnchorCAD.X, item.AnchorCAD.Y, item.AnchorCAD.Z, item.Title)
-				lbl := material.Body2(th.Mat, coordStr)
+				lbl := panelLabel(th, coordStr)
 				lbl.TextSize = unit.Sp(12)
 				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextPrimary

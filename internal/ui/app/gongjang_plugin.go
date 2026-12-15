@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"image/color"
 	"math"
 	"os"
 	"path/filepath"
@@ -20,6 +19,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
 // AperturePlugin adapts Aperture's aerospace Controller to the Gongjang Core
@@ -247,9 +247,10 @@ func (p *AperturePlugin) StatusBar() gjapp.StatusBarSnapshot {
 		badge = "BUILDABLE"
 	}
 	statusOK := summary.Buildable
-	accent := color.NRGBA{R: 0x8B, G: 0x95, B: 0xA5, A: 255}
+	pal := theme.PrecisionDark()
+	accent := pal.TextMuted
 	if !statusOK {
-		accent = color.NRGBA{R: 0xD4, G: 0x58, B: 0x58, A: 255}
+		accent = pal.StatusCritical
 	}
 
 	p.Ctrl.mu.RLock()
@@ -274,10 +275,10 @@ type apertureMenuExt struct {
 	fn                        func(ctx context.Context) error
 }
 
-func (m *apertureMenuExt) ID() string                       { return m.id }
-func (m *apertureMenuExt) Menu() string                     { return m.menu }
-func (m *apertureMenuExt) Label() string                    { return m.label }
-func (m *apertureMenuExt) Shortcut() string                 { return m.shortcut }
+func (m *apertureMenuExt) ID() string                        { return m.id }
+func (m *apertureMenuExt) Menu() string                      { return m.menu }
+func (m *apertureMenuExt) Label() string                     { return m.label }
+func (m *apertureMenuExt) Shortcut() string                  { return m.shortcut }
 func (m *apertureMenuExt) Execute(ctx context.Context) error { return m.fn(ctx) }
 
 type apertureCADLiveryRenderer struct {
@@ -465,8 +466,8 @@ type apertureTelemetryPanel struct {
 	ctrl *Controller
 }
 
-func (p *apertureTelemetryPanel) ID() string        { return "aperture.panel.telemetry" }
-func (p *apertureTelemetryPanel) Title() string     { return "AIRCRAFT TELEMETRY" }
+func (p *apertureTelemetryPanel) ID() string          { return "aperture.panel.telemetry" }
+func (p *apertureTelemetryPanel) Title() string       { return "AIRCRAFT TELEMETRY" }
 func (p *apertureTelemetryPanel) Zone() ext.PanelZone { return ext.ZoneInspector }
 func (p *apertureTelemetryPanel) Build(b ext.PanelBuilder) {
 	if b == nil || p.ctrl == nil {

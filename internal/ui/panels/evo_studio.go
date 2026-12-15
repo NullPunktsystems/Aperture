@@ -12,7 +12,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/charts"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
@@ -98,13 +97,13 @@ type EvoStudioPanel struct {
 	btnReset        widget.Clickable
 
 	// Inverse Airframe Designer controls
-	invCfgClicks    [4]widget.Clickable
-	slInvMach       widget.Float
-	slInvRange      widget.Float
-	slInvPayload    widget.Float
-	slInvMaxRCS     widget.Float
-	slInvMinTW      widget.Float
-	slInvCeiling    widget.Float
+	invCfgClicks       [4]widget.Clickable
+	slInvMach          widget.Float
+	slInvRange         widget.Float
+	slInvPayload       widget.Float
+	slInvMaxRCS        widget.Float
+	slInvMinTW         widget.Float
+	slInvCeiling       widget.Float
 	btnSynthesize      widget.Clickable
 	btnApplyInverse    widget.Clickable
 	btnActivateLicense widget.Clickable
@@ -405,7 +404,7 @@ func (p *EvoStudioPanel) layoutPartRow(gtx layout.Context, th *theme.Theme, idx 
 		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, opt.title)
+					lbl := panelLabel(th, opt.title)
 					lbl.TextSize = unit.Sp(12)
 					lbl.Font.Weight = font.SemiBold
 					lbl.MaxLines = 1
@@ -413,7 +412,7 @@ func (p *EvoStudioPanel) layoutPartRow(gtx layout.Context, th *theme.Theme, idx 
 					return lbl.Layout(gtx)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					sub := material.Body2(th.Mat, opt.subtitle)
+					sub := panelLabel(th, opt.subtitle)
 					sub.TextSize = unit.Sp(12)
 					sub.MaxLines = 1
 					sub.Color = th.Pal.TextSecondary

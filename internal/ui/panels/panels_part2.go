@@ -17,7 +17,6 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"image"
-	"image/color"
 	"math"
 	"os"
 	"time"
@@ -675,8 +674,9 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 			y1 = physH
 		}
 		if x1 > x0 && y1 > y0 {
-			fill := color.NRGBA{R: 59, G: 130, B: 246, A: 45}
-			border := color.NRGBA{R: 59, G: 130, B: 246, A: 255}
+			border := th.Pal.AccentPrimary
+			fill := border
+			fill.A = 45
 			paint.FillShape(gtx.Ops, fill, clip.Rect{Min: image.Pt(x0, y0), Max: image.Pt(x1, y1)}.Op())
 			paint.FillShape(gtx.Ops, border, clip.Rect{Min: image.Pt(x0, y0), Max: image.Pt(x1, min(y0+1, y1))}.Op())
 			paint.FillShape(gtx.Ops, border, clip.Rect{Min: image.Pt(x0, max(y0, y1-1)), Max: image.Pt(x1, y1)}.Op())

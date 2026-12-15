@@ -11,7 +11,6 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
-	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/charts"
 	"github.com/NullPunktsystems/Aperture/pkg/evo"
@@ -66,7 +65,7 @@ func (p *EvoStudioPanel) layoutResultsSection(gtx layout.Context, th *theme.Them
 						)
 					} else {
 						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, "Evaluating candidate designs in the background; the 3D viewport stays interactive.")
+							lbl := panelLabel(th, "Evaluating candidate designs in the background; the 3D viewport stays interactive.")
 							lbl.TextSize = unit.Sp(12)
 							lbl.Color = th.Pal.TextSecondary
 							return lbl.Layout(gtx)
@@ -77,7 +76,7 @@ func (p *EvoStudioPanel) layoutResultsSection(gtx layout.Context, th *theme.Them
 
 				if st.Result == nil {
 					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, "Configure target, loops, and constraints, then click Run to build the MAP-Elites archive and compare Before vs After performance.")
+						lbl := panelLabel(th, "Configure target, loops, and constraints, then click Run to build the MAP-Elites archive and compare Before vs After performance.")
 						lbl.TextSize = unit.Sp(12)
 						lbl.Color = th.Pal.TextSecondary
 						return lbl.Layout(gtx)
@@ -593,7 +592,7 @@ func (p *EvoStudioPanel) layoutMAPElitesHeatmap(gtx layout.Context, th *theme.Th
 				star.LineTo(f32.Pt(cx, cy+rad))
 				star.LineTo(f32.Pt(cx-rad*0.75, cy))
 				star.Close()
-				starCol := color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
+				starCol := th.Pal.TextPrimary
 				paint.FillShape(gtx.Ops, starCol, clip.Outline{Path: star.End()}.Op())
 			}
 		}
@@ -635,7 +634,7 @@ func (p *EvoStudioPanel) layoutSelectedNicheInspector(gtx layout.Context, th *th
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, "Selected Niche Inspector")
+					lbl := panelLabel(th, "Selected Niche Inspector")
 					lbl.TextSize = unit.Sp(12)
 					lbl.Font.Weight = font.SemiBold
 					lbl.Color = th.Pal.TextPrimary
@@ -743,7 +742,7 @@ func (p *EvoStudioPanel) layoutHallOfFame(gtx layout.Context, th *theme.Theme, t
 
 func hofText(th *theme.Theme, text string, header bool) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		lbl := material.Body2(th.Mat, text)
+		lbl := panelLabel(th, text)
 		lbl.TextSize = unit.Sp(12)
 		lbl.MaxLines = 1
 		if header {

@@ -11,7 +11,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -120,7 +119,7 @@ func (p *FeatureTreePanel) Layout(gtx layout.Context, th *theme.Theme) layout.Di
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
 			if len(rows) == 0 {
 				return layout.Inset{Top: unit.Dp(12), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, "No features match filter.")
+					lbl := panelLabel(th, "No features match filter.")
 					lbl.TextSize = unit.Sp(12)
 					lbl.Color = th.Pal.TextMuted
 					return lbl.Layout(gtx)
@@ -169,7 +168,7 @@ func (p *FeatureTreePanel) layoutSearchBox(gtx layout.Context, th *theme.Theme) 
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(bgtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					ed := material.Editor(th.Mat, &p.searchEd, "Filter features & parts...")
+					ed := panelEditor(th, &p.searchEd, "Filter features & parts...")
 					ed.TextSize = unit.Sp(12)
 					ed.Color = th.Pal.TextPrimary
 					ed.HintColor = th.Pal.TextMuted
@@ -348,7 +347,7 @@ func (p *FeatureTreePanel) layoutSectionHeader(gtx layout.Context, th *theme.The
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
 	return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		lbl := material.Body2(th.Mat, title)
+		lbl := panelLabel(th, title)
 		lbl.TextSize = unit.Sp(12)
 		lbl.Font.Weight = font.SemiBold
 		lbl.Color = th.Pal.TextSecondary
@@ -384,7 +383,7 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 						HeightDp: unit.Dp(26),
 						PadH:     unit.Dp(6),
 					}, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, row.label)
+						lbl := panelLabel(th, row.label)
 						lbl.TextSize = unit.Sp(12)
 						lbl.MaxLines = 1
 						if row.hidden || row.suppressed {
@@ -395,17 +394,17 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 						} else {
 							lbl.Color = th.Pal.TextPrimary
 						}
-						return components.CenteredLabel(gtx, rowH, layout.W, lbl)
+						return panelCenteredLabel(gtx, rowH, layout.W, lbl)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, formatMassBadge(row.massKg))
+						lbl := panelLabel(th, formatMassBadge(row.massKg))
 						lbl.TextSize = unit.Sp(12)
 						lbl.Font.Typeface = font.Typeface("monospace")
 						lbl.Color = th.Pal.TextMuted
 						lbl.MaxLines = 1
-						return components.CenteredLabel(gtx, rowH, layout.E, lbl)
+						return panelCenteredLabel(gtx, rowH, layout.E, lbl)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {

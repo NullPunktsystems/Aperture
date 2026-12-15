@@ -20,7 +20,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
@@ -67,14 +66,14 @@ type RenderStudioPanel struct {
 	dragButton pointer.Buttons
 	lastPos    f32.Point
 
-	modeClicks [2]widget.Clickable
-	camIso     widget.Clickable
-	camFront   widget.Clickable
-	camSide    widget.Clickable
-	camTop     widget.Clickable
-	camFit     widget.Clickable
-	liveryPrev widget.Clickable
-	liveryNext widget.Clickable
+	modeClicks         [2]widget.Clickable
+	camIso             widget.Clickable
+	camFront           widget.Clickable
+	camSide            widget.Clickable
+	camTop             widget.Clickable
+	camFit             widget.Clickable
+	liveryPrev         widget.Clickable
+	liveryNext         widget.Clickable
 	cyclesBtn          widget.Clickable
 	savePNGBtn         widget.Clickable
 	btnActivateLicense widget.Clickable
@@ -404,11 +403,11 @@ func (p *RenderStudioPanel) layoutControlStrip(gtx layout.Context, th *theme.The
 			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				txt := fmt.Sprintf("RT %d/%d spp", ptSamples, LiveRTMaxSamples)
-				lbl := material.Body2(th.Mat, txt)
+				lbl := panelLabel(th, txt)
 				lbl.TextSize = unit.Sp(12)
 				lbl.Font.Typeface = font.Typeface("monospace")
 				lbl.Color = th.Pal.TextSecondary
-				return components.CenteredLabel(gtx, stripH, layout.W, lbl)
+				return panelCenteredLabel(gtx, stripH, layout.W, lbl)
 			}),
 		)
 	}
@@ -474,11 +473,11 @@ func (p *RenderStudioPanel) layoutControlStrip(gtx layout.Context, th *theme.The
 			return components.Button(gtx, th, &p.liveryPrev, "<", components.ButtonGhost, components.ButtonCompact, false, func() { cycleLivery(-1) })
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, activeLivLabel)
+			lbl := panelLabel(th, activeLivLabel)
 			lbl.TextSize = unit.Sp(12)
 			lbl.Color = th.Pal.TextSecondary
 			return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.CenteredLabel(gtx, stripH, layout.W, lbl)
+				return panelCenteredLabel(gtx, stripH, layout.W, lbl)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
