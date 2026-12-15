@@ -12,6 +12,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/cse"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport"
 )
 
 func TestOrthoGizmoRingRotateUsesViewForwardNotCameraRight(t *testing.T) {
@@ -40,23 +41,23 @@ func TestOrthoGizmoRingRotateUsesViewForwardNotCameraRight(t *testing.T) {
 	curPos := f32.Pt(400, 380)  // below center -> +90 deg clockwise on screen
 
 	// Axis pointing toward camera (-fwd): ortho and perspective MUST agree on sign.
-	dPerspToward := computeGizmoRingRotateDeg(persp, origin, fwd.Scale(-1), prevPos, curPos, 800, 600, false)
-	dOrthoToward := computeGizmoRingRotateDeg(ortho, origin, fwd.Scale(-1), prevPos, curPos, 800, 600, false)
+	dPerspToward := viewport.ComputeGizmoRingRotateDeg(persp, origin, fwd.Scale(-1), prevPos, curPos, 800, 600, false)
+	dOrthoToward := viewport.ComputeGizmoRingRotateDeg(ortho, origin, fwd.Scale(-1), prevPos, curPos, 800, 600, false)
 	if dPerspToward*dOrthoToward <= 0 {
 		t.Fatalf("ortho rotate sign mismatch for axis=-fwd: persp=%.2f ortho=%.2f", dPerspToward, dOrthoToward)
 	}
 	// Axis pointing away from camera (+fwd): sign MUST flip relative to -fwd.
-	dOrthoAway := computeGizmoRingRotateDeg(ortho, origin, fwd, prevPos, curPos, 800, 600, false)
+	dOrthoAway := viewport.ComputeGizmoRingRotateDeg(ortho, origin, fwd, prevPos, curPos, 800, 600, false)
 	if dOrthoAway*dOrthoToward >= 0 {
 		t.Fatalf("ortho rotate did not flip sign for +fwd vs -fwd: +fwd=%.2f -fwd=%.2f", dOrthoAway, dOrthoToward)
 	}
 
-	// Verify unprojectScreenToPlaneZ uses (right, up, fwd) correctly:
+	// Verify UnprojectScreenToPlaneZ uses (right, up, fwd) correctly:
 	// moving right in screen X must move along camera-right, not camera-up/fwd.
-	pLeft, okL := unprojectScreenToPlaneZ(ortho, f32.Pt(300, 300), 800, 600, 0)
-	pRight, okR := unprojectScreenToPlaneZ(ortho, f32.Pt(500, 300), 800, 600, 0)
+	pLeft, okL := viewport.UnprojectScreenToPlaneZ(ortho, f32.Pt(300, 300), 800, 600, 0)
+	pRight, okR := viewport.UnprojectScreenToPlaneZ(ortho, f32.Pt(500, 300), 800, 600, 0)
 	if !okL || !okR {
-		t.Fatalf("unprojectScreenToPlaneZ failed for orthographic camera")
+		t.Fatalf("UnprojectScreenToPlaneZ failed for orthographic camera")
 	}
 	dxWorld := pRight.Sub(pLeft)
 	if dxWorld.Dot(right) <= 0.5*dxWorld.Norm() {

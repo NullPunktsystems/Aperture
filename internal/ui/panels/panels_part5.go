@@ -8,146 +8,33 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/render/pick"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport"
 	"math"
-	"sort"
 	"strings"
 )
 
-// SelectInBox selects the best matching airframe component or hardware item
-// inside the dragged 2D screen-space marquee rectangle.
+// SelectInBox selects all airframe components and hardware items inside the
+// dragged 2D screen-space marquee rectangle via humanaudit.MarqueePick.
 func (p *ViewportPanel) SelectInBox(start, end f32.Point, physW, physH int) bool {
 	if p.ctrl == nil || physW < 2 || physH < 2 {
 		return false
 	}
-	x0 := max(0, int(math.Floor(float64(min(start.X, end.X)))))
-	y0 := max(0, int(math.Floor(float64(min(start.Y, end.Y)))))
-	x1 := min(physW-1, int(math.Ceil(float64(max(start.X, end.X)))))
-	y1 := min(physH-1, int(math.Ceil(float64(max(start.Y, end.Y)))))
-	if x1 <= x0 || y1 <= y0 {
-		return false
-	}
-
-	// 1. Sample the hardware (single-pass PickRect) or software pick buffer across the marquee box.
-	counts := make(map[uint32]int, 8)
-	p.renderMu.Lock()
-	if p.vk != nil {
-		ids, rw, rh := p.vk.PickRect(x0, y0, x1, y1)
-		if len(ids) == rw*rh && rw > 0 && rh > 0 {
-			stepX := max(1, rw/64)
-			stepY := max(1, rh/64)
-			for dy := 0; dy < rh; dy += stepY {
-				rowOff := dy * rw
-				for dx := 0; dx < rw; dx += stepX {
-					raw := ids[rowOff+dx]
-					if raw == 0 {
-						continue
-					}
-					cid, _ := pick.DecodePickID(raw)
-					if cid == 0 {
-						continue
-					}
-					if _, isGizmo := pick.IsGizmoComp(cid); isGizmo {
-						continue
-					}
-					counts[cid]++
-				}
-			}
-		}
-	} else if p.fb != nil {
-		stepX := max(1, (x1-x0)/64)
-		stepY := max(1, (y1-y0)/64)
-		for y := y0; y <= y1; y += stepY {
-			for x := x0; x <= x1; x += stepX {
-				cid, _ := p.fb.PickAt(x, y)
-				if cid == 0 {
-					continue
-				}
-				if _, isGizmo := pick.IsGizmoComp(cid); isGizmo {
-					continue
-				}
-				counts[cid]++
-			}
-		}
-	}
-	p.renderMu.Unlock()
-	if len(counts) > 0 {
-		type hitEntry struct {
-			cid  uint32
-			hits int
-		}
-		ranked := make([]hitEntry, 0, len(counts))
-		for cid, hits := range counts {
-			ranked = append(ranked, hitEntry{cid: cid, hits: hits})
-		}
-		sort.Slice(ranked, func(i, j int) bool {
-			if ranked[i].hits != ranked[j].hits {
-				return ranked[i].hits > ranked[j].hits
-			}
-			return ranked[i].cid < ranked[j].cid
-		})
-		var airframeIDs []uint32
-		var hwIDs []string
-		seenHW := make(map[string]bool)
-		for _, e := range ranked {
-			if hwID := p.ctrl.ResolveHardwareIDByCompID(e.cid); hwID != "" {
-				if !seenHW[hwID] {
-					seenHW[hwID] = true
-					hwIDs = append(hwIDs, hwID)
-				}
-			} else {
-				airframeIDs = append(airframeIDs, e.cid)
-			}
-		}
-		if len(airframeIDs) > 0 || len(hwIDs) > 0 {
-			p.ctrl.SetMultiSelection(airframeIDs, hwIDs, false, true)
-			return true
-		}
-	}
-
-	// 2. Fallback: project component and hardware centers into screen space.
-	aspect := float64(physW) / float64(physH)
-	vp := p.ctrl.Camera.ViewProj(aspect)
-	halfW, halfH := float64(physW)*0.5, float64(physH)*0.5
-	inBox := func(pt math3d.Vec3) bool {
-		cx, cy, _, cw := vp.TransformPoint(float32(pt.X), float32(pt.Y), float32(pt.Z))
-		if cw <= 1e-4 {
-			return false
-		}
-		sx := (float64(cx)/float64(cw) + 1.0) * halfW
-		sy := (1.0 - float64(cy)/float64(cw)) * halfH
-		return sx >= float64(x0) && sx <= float64(x1) && sy >= float64(y0) && sy <= float64(y1)
-	}
-
-	cur, hw := p.ctrl.ModelAndHardwareSnapshot()
-	if cur == nil {
-		return false
-	}
+	compIDs, hwIDs, _ := p.PickMarqueeMulti(start.X, start.Y, end.X, end.Y, physW, physH, p.ctrl.Camera)
 	var airframeIDs []uint32
-	var hwIDs []string
-	for i, f := range cur.Geometry.Fuselages {
-		pt := f.OriginCAD
-		if len(f.Sections) > 0 {
-			mid := f.Sections[len(f.Sections)/2]
-			pt = f.OriginCAD.Add(math3d.Vec3{X: mid.StationX, Y: 0, Z: mid.CenterZ})
-		}
-		if inBox(pt) {
-			airframeIDs = append(airframeIDs, uint32(i+1))
+	seenHW := make(map[string]bool, len(hwIDs))
+	for _, id := range hwIDs {
+		if id != "" {
+			seenHW[id] = true
 		}
 	}
-	nFus := len(cur.Geometry.Fuselages)
-	for i, w := range cur.Geometry.Wings {
-		pt := w.OriginCAD
-		if inBox(pt) || (w.Symmetric && inBox(math3d.Vec3{X: pt.X, Y: -pt.Y, Z: pt.Z})) {
-			airframeIDs = append(airframeIDs, uint32(nFus+i+1))
-		}
-	}
-	if hw != nil {
-		for _, it := range hw.Items {
-			if inBox(it.PositionCAD) {
-				hwIDs = append(hwIDs, it.ID)
+	for _, cid := range compIDs {
+		if hwID := p.ctrl.ResolveHardwareIDByCompID(cid); hwID != "" {
+			if !seenHW[hwID] {
+				seenHW[hwID] = true
+				hwIDs = append(hwIDs, hwID)
 			}
+		} else {
+			airframeIDs = append(airframeIDs, cid)
 		}
 	}
 	if len(airframeIDs) > 0 || len(hwIDs) > 0 {
@@ -161,21 +48,7 @@ func (p *ViewportPanel) SelectInBox(start, end f32.Point, physW, physH int) bool
 // Move and Scale quantize to 0.05 m; Rotate converts meters-of-drag (25 deg/m)
 // and quantizes to angleSnapDeg (defaulting to 5 degrees when omitted/non-positive).
 func QuantizeGizmoDelta(raw float64, mode string, snap bool, angleSnapDeg ...float64) float64 {
-	if mode == "rotate" {
-		deg := raw * 25.0
-		if snap {
-			step := 5.0
-			if len(angleSnapDeg) > 0 && angleSnapDeg[0] > 0 {
-				step = angleSnapDeg[0]
-			}
-			deg = math.Round(deg/step) * step
-		}
-		return deg
-	}
-	if snap {
-		return math.Round(raw/0.05) * 0.05
-	}
-	return raw
+	return viewport.QuantizeGizmoDelta(raw, mode, snap, angleSnapDeg...)
 }
 
 func (p *ViewportPanel) effectiveGizmoSnap(mode string) bool {
@@ -214,91 +87,6 @@ func (p *ViewportPanel) SetGizmoHoverAxis(axis int) {
 		return
 	}
 	p.gizmoHoverAxis = axis
-}
-
-func gizmoPlaneAxes(hitID int) (int, int) {
-	switch hitID {
-	case gizmoHitPlaneXY:
-		return 0, 1
-	case gizmoHitPlaneXZ:
-		return 0, 2
-	case gizmoHitPlaneYZ:
-		return 1, 2
-	default:
-		return 0, 1
-	}
-}
-
-func gizmoPlaneName(hitID int) string {
-	switch hitID {
-	case gizmoHitPlaneXY:
-		return "XY"
-	case gizmoHitPlaneXZ:
-		return "XZ"
-	case gizmoHitPlaneYZ:
-		return "YZ"
-	default:
-		return "XY"
-	}
-}
-
-func intersectScreenRayWithPlane(cam camera.State, pos f32.Point, w, h int, planeOrigin, planeNormal math3d.Vec3) (math3d.Vec3, bool) {
-	if w <= 0 || h <= 0 {
-		return math3d.Vec3{}, false
-	}
-	ndcX := (float64(pos.X)/float64(w))*2.0 - 1.0
-	ndcY := 1.0 - (float64(pos.Y)/float64(h))*2.0
-	aspect := float64(w) / float64(h)
-	rayOrigin, rayDir := cam.RayFromNDC(ndcX, ndcY, aspect)
-
-	denom := rayDir.Dot(planeNormal)
-	if math.Abs(denom) < 1e-4 {
-		return math3d.Vec3{}, false
-	}
-	t := planeOrigin.Sub(rayOrigin).Dot(planeNormal) / denom
-	if cam.Proj != camera.Orthographic && t <= 0 {
-		return math3d.Vec3{}, false
-	}
-	return rayOrigin.Add(rayDir.Scale(t)), true
-}
-
-func computeGizmoRingRotateDeg(cam camera.State, origin, axisDir math3d.Vec3, prevPos, curPos f32.Point, physW, physH int, fine bool) float64 {
-	oPt, ok := projectWorldToScreen(cam, origin, physW, physH)
-	var dDeg float64
-	if ok {
-		rPrev := math.Hypot(float64(prevPos.X-oPt.X), float64(prevPos.Y-oPt.Y))
-		rCur := math.Hypot(float64(curPos.X-oPt.X), float64(curPos.Y-oPt.Y))
-		if rPrev >= 8.0 && rCur >= 8.0 {
-			a0 := math.Atan2(float64(prevPos.Y-oPt.Y), float64(prevPos.X-oPt.X))
-			a1 := math.Atan2(float64(curPos.Y-oPt.Y), float64(curPos.X-oPt.X))
-			da := a1 - a0
-			for da > math.Pi {
-				da -= 2 * math.Pi
-			}
-			for da < -math.Pi {
-				da += 2 * math.Pi
-			}
-			// Screen Y points downward, so clockwise screen motion is positive da;
-			// align sign with camera-facing direction of the rotation axis in both
-			// Perspective and Orthographic projections.
-			var viewVec math3d.Vec3
-			if cam.Proj == camera.Orthographic {
-				_, _, fwd := cam.Basis()
-				viewVec = fwd.Scale(-1)
-			} else {
-				viewVec = cam.Eye().Sub(origin)
-			}
-			if axisDir.Dot(viewVec) >= 0 {
-				da = -da
-			}
-			dDeg = da * 180.0 / math.Pi
-		} else {
-			dDeg = float64(curPos.X-prevPos.X) * 0.45
-		}
-	} else {
-		dDeg = float64(curPos.X-prevPos.X) * 0.45
-	}
-	return applyFineDelta(dDeg, fine)
 }
 
 func (p *ViewportPanel) beginGizmoDrag(axis int) {
@@ -356,7 +144,7 @@ func (p *ViewportPanel) beginGizmoDragAt(axis int, pos f32.Point, physW, physH i
 
 	if axis >= gizmoHitPlaneXY && axis <= gizmoHitPlaneYZ && physW >= 2 && physH >= 2 {
 		normal := gizmoPlaneNormal(axis, p.gizmoDragBasis)
-		if hitPt, ok := intersectScreenRayWithPlane(p.ctrl.Camera, pos, physW, physH, p.gizmoDragOrigin, normal); ok {
+		if hitPt, ok := viewport.IntersectScreenRayWithPlane(p.ctrl.Camera, pos, physW, physH, p.gizmoDragOrigin, normal); ok {
 			p.gizmoPlaneStart = hitPt
 			p.gizmoPlaneHasHit = true
 		}
@@ -600,7 +388,7 @@ func applyFuselageGizmoTransformOpts(orig model.FuselageSpec, fIdx int, mode str
 	case "rotate":
 		worldDirs := [3]math3d.Vec3{{X: 1}, {Y: 1}, {Z: 1}}
 		if axis >= 0 && axis <= 2 {
-			out.RotationDeg = composeRotationEulerDeg(orig.RotationDeg, worldDirs[axis], qVal)
+			out.RotationDeg = viewport.ComposeRotationEulerDeg(orig.RotationDeg, worldDirs[axis], qVal)
 		}
 		return out, true
 	default: // "move"
@@ -696,7 +484,7 @@ func applyWingGizmoTransform(orig model.WingSpec, mode string, axis int, qVal fl
 	case "rotate":
 		worldDirs := [3]math3d.Vec3{{X: 1}, {Y: 1}, {Z: 1}}
 		if axis >= 0 && axis <= 2 {
-			out.RotationDeg = composeRotationEulerDeg(orig.RotationDeg, worldDirs[axis], qVal)
+			out.RotationDeg = viewport.ComposeRotationEulerDeg(orig.RotationDeg, worldDirs[axis], qVal)
 		}
 		return out, true
 	default: // "move"
@@ -760,7 +548,7 @@ func applyHardwareGizmoTransform(orig hardware.HardwareItem, mode string, axis i
 	case "rotate":
 		worldDirs := [3]math3d.Vec3{{X: 1}, {Y: 1}, {Z: 1}}
 		if axis >= 0 && axis <= 2 {
-			out.RotationDeg = composeRotationEulerDeg(orig.RotationDeg, worldDirs[axis], qVal)
+			out.RotationDeg = viewport.ComposeRotationEulerDeg(orig.RotationDeg, worldDirs[axis], qVal)
 		}
 		return out, true
 	default: // "move"
