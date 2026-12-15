@@ -312,6 +312,7 @@ packages:
   - libwayland-cursor0
   - libwayland-egl1
   - libxkbcommon0
+  - libxkbcommon-x11-0
   - libx11-6
   - libx11-xcb1
   - libxcursor1
@@ -386,6 +387,7 @@ packages:
   - libwayland-cursor
   - libwayland-egl
   - libxkbcommon
+  - libxkbcommon-x11
   - libX11
   - libX11-xcb
   - libXcursor
