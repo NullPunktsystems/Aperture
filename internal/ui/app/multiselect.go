@@ -116,7 +116,7 @@ func (c *Controller) ToggleSelection(compID uint32, hwID string, rebuild bool) {
 	}
 	c.mu.Unlock()
 	if rebuild {
-		c.RebuildScene()
+		c.rebuildSceneSelectionOnly()
 	}
 	c.MarkDirty(DirtyLayout | DirtySceneGeom)
 }
@@ -173,7 +173,7 @@ func (c *Controller) SetMultiSelection(compIDs []uint32, hwIDs []string, additiv
 	}
 	c.mu.Unlock()
 	if rebuild {
-		c.RebuildScene()
+		c.rebuildSceneSelectionOnly()
 	}
 	c.MarkDirty(DirtyLayout | DirtySceneGeom)
 }

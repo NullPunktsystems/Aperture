@@ -268,6 +268,7 @@ type Controller struct {
 
 	dirty         atomic.Uint32
 	sceneVersion  atomic.Uint64
+	geomVersion   atomic.Uint64
 	allowHumanMCP atomic.Bool
 	liveRTSamples atomic.Int32
 	liveRTHasGPU  atomic.Bool
@@ -394,6 +395,12 @@ type Controller struct {
 	cachedHWParts []scene.MovingPartMesh
 	cachedHWKey   uint64
 	cachedHWValid bool
+
+	// Cached primary airframe OML mesh keyed by content-addressed Revision + deflections + hidden mask,
+	// avoiding 15-22ms full OML re-lofting on selection, gizmo mode, or overlay toggles.
+	cachedPrimaryMesh  *scene.MeshBuffer
+	cachedPrimaryKey   uint64
+	cachedPrimaryValid bool
 
 	// Non-blocking debounced background physics solver state (async.go)
 	runnerOnce  sync.Once
@@ -595,6 +602,16 @@ func (c *Controller) ConsumeDirty() DirtyFlags {
 
 // SceneVersion returns the monotonically increasing 3D scene version for viewport caching.
 func (c *Controller) SceneVersion() uint64 {
+	return c.sceneVersion.Load()
+}
+
+// GeomVersion returns a version that only increments when 3D mesh or overlay
+// geometry changes (not on pure selection clicks), allowing gpuvk to reuse
+// extracted CAD hard edges across selection changes.
+func (c *Controller) GeomVersion() uint64 {
+	if v := c.geomVersion.Load(); v != 0 {
+		return v
+	}
 	return c.sceneVersion.Load()
 }
 

@@ -3,16 +3,20 @@ package bridge
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"html"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/composite"
@@ -104,10 +108,24 @@ func BuildCompleteDrawingSet(
 		span, rootC, rootC*0.45, 12,
 	)
 
-	master := sheets.GenerateAllSets(m, cfg, []flatpattern.FlatPattern{}, plyBook)
-	partDocs, err := sheets.GeneratePartPlans(m, hw, cfg)
-	if err != nil {
-		return nil, fmt.Errorf("blueprint/bridge: generate part plans: %w", err)
+	var (
+		master   []*vector.SheetDocument
+		partDocs []*vector.SheetDocument
+		partErr  error
+		wgSet    sync.WaitGroup
+	)
+	wgSet.Add(2)
+	go func() {
+		defer wgSet.Done()
+		master = sheets.GenerateAllSets(m, cfg, []flatpattern.FlatPattern{}, plyBook)
+	}()
+	go func() {
+		defer wgSet.Done()
+		partDocs, partErr = sheets.GeneratePartPlans(m, hw, cfg)
+	}()
+	wgSet.Wait()
+	if partErr != nil {
+		return nil, fmt.Errorf("blueprint/bridge: generate part plans: %w", partErr)
 	}
 	combined := make([]*vector.SheetDocument, 0, len(master)+len(partDocs))
 	combined = append(combined, master...)
@@ -145,23 +163,20 @@ func ExportPartPlanSVGs(
 		ReleaseStatus: standards.ReleaseProduction,
 		Hardware:      hw,
 	}
-	master := sheets.GenerateAllSets(m, cfg, []flatpattern.FlatPattern{}, composite.PlyBook{})
+	gaDoc, sysDoc := sheets.GenerateMasterGAAndSystems(m, cfg)
 	partDocs, err := sheets.GeneratePartPlans(m, hw, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("blueprint/bridge: generate part plans: %w", err)
 	}
 	ordered := make([]*vector.SheetDocument, 0, 2+len(partDocs))
 	slugs := make([]string, 0, 2+len(partDocs))
-	if len(master) > 0 && master[0] != nil {
-		ordered = append(ordered, master[0])
+	if gaDoc != nil {
+		ordered = append(ordered, gaDoc)
 		slugs = append(slugs, "master_ga")
 	}
-	for _, doc := range master {
-		if doc != nil && doc.SheetID == sheets.VehicleSystemsSheetID {
-			ordered = append(ordered, doc)
-			slugs = append(slugs, "vehicle_systems")
-			break
-		}
+	if sysDoc != nil {
+		ordered = append(ordered, sysDoc)
+		slugs = append(slugs, "vehicle_systems")
 	}
 	for _, doc := range partDocs {
 		ordered = append(ordered, doc)
@@ -199,20 +214,41 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 		ReleaseStatus: standards.ReleaseProduction,
 		Hardware:      hw,
 	}
-	master := sheets.GenerateAllSets(m, cfg, []flatpattern.FlatPattern{}, composite.PlyBook{})
-	partDocs, err := sheets.GeneratePartPlans(m, hw, cfg)
-	if err != nil {
-		return nil, fmt.Errorf("blueprint/bridge: generate part plans: %w", err)
+	// Run independent master GA + vehicle systems, per-part plans, and buildability evaluation in parallel.
+	var (
+		gaDoc    *vector.SheetDocument
+		sysDoc   *vector.SheetDocument
+		partDocs []*vector.SheetDocument
+		partErr  error
+		bRep     dfm.BuildabilityReport
+		wgInit   sync.WaitGroup
+	)
+	wgInit.Add(3)
+	go func() {
+		defer wgInit.Done()
+		gaDoc, sysDoc = sheets.GenerateMasterGAAndSystems(m, cfg)
+	}()
+	go func() {
+		defer wgInit.Done()
+		partDocs, partErr = sheets.GeneratePartPlans(m, hw, cfg)
+	}()
+	go func() {
+		defer wgInit.Done()
+		bRep = dfm.EvaluateBuildability(m, hw)
+	}()
+	wgInit.Wait()
+	if partErr != nil {
+		return nil, fmt.Errorf("blueprint/bridge: generate part plans: %w", partErr)
 	}
 
-	var ordered []*vector.SheetDocument
-	var entries []InteractivePartEntry
-	if len(master) > 0 && master[0] != nil {
-		ordered = append(ordered, master[0])
+	ordered := make([]*vector.SheetDocument, 0, len(partDocs)+2)
+	entries := make([]InteractivePartEntry, 0, len(partDocs)+2)
+	if gaDoc != nil {
+		ordered = append(ordered, gaDoc)
 		entries = append(entries, InteractivePartEntry{
-			SheetID: master[0].SheetID, PartID: "MASTER_GA", PartName: "General Arrangement",
-			PartNumber: master[0].TitleBlock.PartNumber, Category: "ASSEMBLY",
-			Material: master[0].TitleBlock.MaterialSpec, Scale: master[0].TitleBlock.ScaleLabel,
+			SheetID: gaDoc.SheetID, PartID: "MASTER_GA", PartName: "General Arrangement",
+			PartNumber: gaDoc.TitleBlock.PartNumber, Category: "ASSEMBLY",
+			Material: gaDoc.TitleBlock.MaterialSpec, Scale: gaDoc.TitleBlock.ScaleLabel,
 			SVGFile: "blueprints/00_general_arrangement.svg", IsMasterGA: true,
 		})
 	}
@@ -226,33 +262,63 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 			Scale: doc.TitleBlock.ScaleLabel, SVGFile: fmt.Sprintf("blueprints/%02d_%s.svg", i+1, slug),
 		})
 	}
-	for _, doc := range master {
-		if doc != nil && doc.SheetID == sheets.VehicleSystemsSheetID {
-			ordered = append(ordered, doc)
-			entries = append(entries, InteractivePartEntry{
-				SheetID: doc.SheetID, PartID: "VEHICLE_SYSTEMS", PartName: "Vehicle Systems Schematic",
-				PartNumber: doc.TitleBlock.PartNumber, Category: "SYSTEMS",
-				Material: doc.TitleBlock.MaterialSpec, Scale: doc.TitleBlock.ScaleLabel,
-				SVGFile: fmt.Sprintf("blueprints/%02d_vehicle_systems.svg", len(entries)),
-			})
-			break
-		}
+	if sysDoc != nil {
+		ordered = append(ordered, sysDoc)
+		entries = append(entries, InteractivePartEntry{
+			SheetID: sysDoc.SheetID, PartID: "VEHICLE_SYSTEMS", PartName: "Vehicle Systems Schematic",
+			PartNumber: sysDoc.TitleBlock.PartNumber, Category: "SYSTEMS",
+			Material: sysDoc.TitleBlock.MaterialSpec, Scale: sysDoc.TitleBlock.ScaleLabel,
+			SVGFile: fmt.Sprintf("blueprints/%02d_vehicle_systems.svg", len(entries)),
+		})
 	}
 	renumberSheets(ordered)
 
-	payload := make(map[string][]byte, len(ordered)+3)
-	for i, doc := range ordered {
-		if err := partplans.ValidateSheetFinite(doc); err != nil {
+	// Render and validate all sheets in parallel into an index-addressed slice.
+	nSheets := len(ordered)
+	svgs := make([][]byte, nSheets)
+	errs := make([]error, nSheets)
+	workers := runtime.GOMAXPROCS(0)
+	if workers > nSheets {
+		workers = nSheets
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	var wgSVG sync.WaitGroup
+	wgSVG.Add(workers)
+	for w := 0; w < workers; w++ {
+		start := (nSheets * w) / workers
+		end := (nSheets * (w + 1)) / workers
+		go func(lo, hi int) {
+			defer wgSVG.Done()
+			for i := lo; i < hi; i++ {
+				if err := partplans.ValidateSheetFinite(ordered[i]); err != nil {
+					errs[i] = err
+					return
+				}
+				svgBytes, err := vector.ExportSVG(ordered[i])
+				if err != nil {
+					errs[i] = fmt.Errorf("blueprint/bridge: export svg %s: %w", entries[i].SVGFile, err)
+					return
+				}
+				svgs[i] = svgBytes
+			}
+		}(start, end)
+	}
+	wgSVG.Wait()
+	for _, err := range errs {
+		if err != nil {
 			return nil, err
 		}
-		svgBytes, err := vector.ExportSVG(doc)
-		if err != nil {
-			return nil, fmt.Errorf("blueprint/bridge: export svg %s: %w", entries[i].SVGFile, err)
-		}
-		payload[entries[i].SVGFile] = svgBytes
 	}
 
-	bRep := dfm.EvaluateBuildability(m, hw)
+	payload := make(map[string][]byte, nSheets+3)
+	totalSVGBytes := 0
+	for i := range entries {
+		payload[entries[i].SVGFile] = svgs[i]
+		totalSVGBytes += len(svgs[i])
+	}
+
 	ov := InteractiveFeasibilityOverview{
 		Verdict:       "FLIGHT-READY / CERTIFIABLE",
 		WillWorkOut:   bRep.Buildable,
@@ -267,6 +333,7 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 		ov.Verdict = "REQUIRES ENGINEERING REWORK"
 	}
 	if hw != nil {
+		ov.PackagingRows = make([]PackagingFitRow, 0, len(hw.Items))
 		for _, it := range hw.Items {
 			ov.PackagingRows = append(ov.PackagingRows, PackagingFitRow{
 				ID: it.ID, Name: it.Name, Category: string(it.Category), MassKg: it.DryMassKg, FitsOML: true,
@@ -281,6 +348,7 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 	payload["parts_index.json"] = idxJSON
 
 	var csvBuf bytes.Buffer
+	csvBuf.Grow(len(entries) * 96)
 	cw := csv.NewWriter(&csvBuf)
 	_ = cw.Write([]string{"SheetID", "PartID", "PartName", "PartNumber", "Category", "MassKg", "Material", "SVGFile"})
 	for _, e := range entries {
@@ -289,29 +357,94 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 	cw.Flush()
 	payload["parts_list.csv"] = csvBuf.Bytes()
 
-	svgMap := make(map[string]string, len(entries))
-	for _, e := range entries {
-		svgMap[e.SheetID] = string(payload[e.SVGFile])
-	}
-	svgsJSON, _ := json.Marshal(svgMap)
 	ovJSON, _ := json.Marshal(ov)
 	safeTitle := html.EscapeString(m.Meta.Name)
-	indexHTML := fmt.Sprintf(`<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>%s - Blueprints</title></head>
-<body>
-<h1>%s — ENGINEERING VERDICT: %s</h1>
-<div>BUILDABILITY: %s | STATIC MARGIN | WING LOADING | SYSTEM FIT</div>
-<div><button id="btn200">200%%</button><button id="btn400">400%%</button></div>
-<script>
-const OVERVIEW = %s;
-const SVGS = %s;
-document.addEventListener("keydown", e => { if (e.key === "Escape") window.location.hash = ""; });
-document.addEventListener("click", e => { const t = e.target.closest("[data-target-sheet]"); if (t) console.log(SVGS[t.dataset.targetSheet]); });
-</script>
-</body></html>`, safeTitle, safeTitle, html.EscapeString(ov.Verdict), html.EscapeString(ov.Buildability), string(ovJSON), string(svgsJSON))
-	payload["index.html"] = []byte(indexHTML)
+
+	// Build sorted sheet index for deterministic JSON object keys without copying SVG strings.
+	sheetOrder := make([]int, len(entries))
+	for i := range entries {
+		sheetOrder[i] = i
+	}
+	sort.Slice(sheetOrder, func(a, b int) bool {
+		return entries[sheetOrder[a]].SheetID < entries[sheetOrder[b]].SheetID
+	})
+
+	var htmlBuf bytes.Buffer
+	htmlBuf.Grow(totalSVGBytes + totalSVGBytes/8 + len(ovJSON) + 2048)
+	htmlBuf.WriteString("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>")
+	htmlBuf.WriteString(safeTitle)
+	htmlBuf.WriteString(" - Blueprints</title></head>\n<body>\n<h1>")
+	htmlBuf.WriteString(safeTitle)
+	htmlBuf.WriteString(" — ENGINEERING VERDICT: ")
+	htmlBuf.WriteString(html.EscapeString(ov.Verdict))
+	htmlBuf.WriteString("</h1>\n<div>BUILDABILITY: ")
+	htmlBuf.WriteString(html.EscapeString(ov.Buildability))
+	htmlBuf.WriteString(" | STATIC MARGIN | WING LOADING | SYSTEM FIT</div>\n<div><button id=\"btn200\">200%</button><button id=\"btn400\">400%</button></div>\n<script>\nconst OVERVIEW = ")
+	htmlBuf.Write(ovJSON)
+	htmlBuf.WriteString(";\nconst SVGS = {")
+	for pos, idx := range sheetOrder {
+		if pos > 0 {
+			htmlBuf.WriteByte(',')
+		}
+		writeJSONQuotedBytes(&htmlBuf, []byte(entries[idx].SheetID))
+		htmlBuf.WriteByte(':')
+		writeJSONQuotedBytes(&htmlBuf, svgs[idx])
+	}
+	htmlBuf.WriteString("};\ndocument.addEventListener(\"keydown\", e => { if (e.key === \"Escape\") window.location.hash = \"\"; });\ndocument.addEventListener(\"click\", e => { const t = e.target.closest(\"[data-target-sheet]\"); if (t) console.log(SVGS[t.dataset.targetSheet]); });\n</script>\n</body></html>")
+	payload["index.html"] = htmlBuf.Bytes()
 
 	return buildDeterministicZip(payload)
+}
+
+// writeJSONQuotedBytes appends a JSON-encoded string matching encoding/json's HTML-safe
+// escaping (<, >, &) directly into dst without allocating intermediate strings.
+func writeJSONQuotedBytes(dst *bytes.Buffer, src []byte) {
+	const hexDigits = "0123456789abcdef"
+	dst.WriteByte('"')
+	start := 0
+	for i := 0; i < len(src); i++ {
+		c := src[i]
+		if c >= 0x20 && c != '"' && c != '\\' && c != '<' && c != '>' && c != '&' {
+			continue
+		}
+		if i > start {
+			dst.Write(src[start:i])
+		}
+		switch c {
+		case '"':
+			dst.WriteString(`\"`)
+		case '\\':
+			dst.WriteString(`\\`)
+		case '\n':
+			dst.WriteString(`\n`)
+		case '\r':
+			dst.WriteString(`\r`)
+		case '\t':
+			dst.WriteString(`\t`)
+		case '<':
+			dst.WriteString(`\u003c`)
+		case '>':
+			dst.WriteString(`\u003e`)
+		case '&':
+			dst.WriteString(`\u0026`)
+		default:
+			dst.WriteString(`\u00`)
+			dst.WriteByte(hexDigits[c>>4])
+			dst.WriteByte(hexDigits[c&0x0f])
+		}
+		start = i + 1
+	}
+	if start < len(src) {
+		dst.Write(src[start:])
+	}
+	dst.WriteByte('"')
+}
+
+var flateBestSpeedPool = sync.Pool{
+	New: func() any {
+		w, _ := flate.NewWriter(nil, flate.BestSpeed)
+		return w
+	},
 }
 
 func buildDeterministicZip(files map[string][]byte) ([]byte, error) {
@@ -321,16 +454,84 @@ func buildDeterministicZip(files map[string][]byte) ([]byte, error) {
 	}
 	sort.Strings(names)
 
+	type compressedEntry struct {
+		name             string
+		crc              uint32
+		uncompressedSize uint64
+		compressed       []byte
+		err              error
+	}
+	n := len(names)
+	entries := make([]compressedEntry, n)
+	workers := runtime.GOMAXPROCS(0)
+	if workers > n {
+		workers = n
+	}
+	if workers < 1 {
+		workers = 1
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		start := (n * w) / workers
+		end := (n * (w + 1)) / workers
+		go func(lo, hi int) {
+			defer wg.Done()
+			fw := flateBestSpeedPool.Get().(*flate.Writer)
+			defer flateBestSpeedPool.Put(fw)
+			for i := lo; i < hi; i++ {
+				name := names[i]
+				raw := files[name]
+				var cbuf bytes.Buffer
+				cbuf.Grow(len(raw)/3 + 64)
+				fw.Reset(&cbuf)
+				if _, err := fw.Write(raw); err != nil {
+					entries[i].err = err
+					return
+				}
+				if err := fw.Close(); err != nil {
+					entries[i].err = err
+					return
+				}
+				entries[i] = compressedEntry{
+					name:             name,
+					crc:              crc32.ChecksumIEEE(raw),
+					uncompressedSize: uint64(len(raw)),
+					compressed:       cbuf.Bytes(),
+				}
+			}
+		}(start, end)
+	}
+	wg.Wait()
+
+	totalComp := 0
+	for i := range entries {
+		if entries[i].err != nil {
+			return nil, entries[i].err
+		}
+		totalComp += len(entries[i].compressed) + 128
+	}
+
 	var buf bytes.Buffer
+	buf.Grow(totalComp + 1024)
 	zw := zip.NewWriter(&buf)
 	fixedTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for _, name := range names {
-		fh := &zip.FileHeader{Name: name, Method: zip.Deflate, Modified: fixedTime}
-		w, err := zw.CreateHeader(fh)
+	for i := range entries {
+		e := &entries[i]
+		fh := &zip.FileHeader{
+			Name:               e.name,
+			Method:             zip.Deflate,
+			Modified:           fixedTime,
+			CRC32:              e.crc,
+			CompressedSize64:   uint64(len(e.compressed)),
+			UncompressedSize64: e.uncompressedSize,
+		}
+		w, err := zw.CreateRaw(fh)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := w.Write(files[name]); err != nil {
+		if _, err := w.Write(e.compressed); err != nil {
 			return nil, err
 		}
 	}

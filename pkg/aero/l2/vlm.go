@@ -313,7 +313,7 @@ func Solve(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.Sol
 	}
 
 	// Single LU factorization reused for base flow + all stability/rotary/control derivatives!
-	lu, err := linalg.FactorLU(n, aic)
+	lu, err := linalg.FactorLUInPlace(n, aic)
 	if err != nil {
 		return nil, err
 	}

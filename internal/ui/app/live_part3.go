@@ -22,12 +22,14 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Aperture/pkg/structures"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/materials"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"image/color"
 	"math"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 func computeLiveFlight(ctx context.Context, m *model.AircraftModel, refID string, hw *hardware.HardwareLayout, adb *db.AeroDB) (LiveFlightState, TelemetryFrame) {
@@ -300,19 +302,36 @@ func computeLiveVn(m *model.AircraftModel, clAlpha float64) structures.VnEnvelop
 }
 
 func computeLiveBlueprint(ctx context.Context, m *model.AircraftModel, hw *hardware.HardwareLayout) (LiveBlueprintState, []DFMFinding) {
-	// Primary coupled pipeline: pkg/geom + pkg/mass + pkg/structures -> Engineering TDP
-	res, err := bpbridge.ExportModelTDP(ctx, m, bpbridge.ExportOptions{
-		SheetFormat:          standards.FormatISOA1,
-		Units:                standards.UnitsMM,
-		Projection:           standards.ProjectionThirdAngle,
-		AllowPrototypeWaiver: true,
-		AirfoilPoints:        41,
-		FuselageCircPoints:   24,
-	})
+	// Run TDP export and complete per-part drawing set generation concurrently.
+	var (
+		res      *bpbridge.ModelTDPResult
+		err      error
+		complete []*vector.SheetDocument
+		cErr     error
+		wg       sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		res, err = bpbridge.ExportModelTDP(ctx, m, bpbridge.ExportOptions{
+			SheetFormat:          standards.FormatISOA1,
+			Units:                standards.UnitsMM,
+			Projection:           standards.ProjectionThirdAngle,
+			AllowPrototypeWaiver: true,
+			AirfoilPoints:        41,
+			FuselageCircPoints:   24,
+		})
+	}()
+	go func() {
+		defer wg.Done()
+		complete, cErr = bpbridge.BuildCompleteDrawingSet(m, hw)
+	}()
+	wg.Wait()
+
 	var pkg *blueprint.TDPPackage
 	if err == nil && res != nil && res.Package != nil {
 		pkg = res.Package
-	} else {
+	} else if !errors.Is(err, evalgate.ErrLicenseRequired) {
 		pkg, err = blueprint.ExportTDP(ctx, m, blueprint.TDPConfig{
 			SheetFormat:          standards.FormatISOA1,
 			Units:                standards.UnitsMM,
@@ -322,7 +341,7 @@ func computeLiveBlueprint(ctx context.Context, m *model.AircraftModel, hw *hardw
 	}
 	if err != nil || pkg == nil {
 		if errors.Is(err, evalgate.ErrLicenseRequired) {
-			if complete, cErr := bpbridge.BuildCompleteDrawingSet(m, hw); cErr == nil && len(complete) > 0 {
+			if cErr == nil && len(complete) > 0 {
 				return LiveBlueprintState{
 					Sheets:     complete,
 					DFMSummary: "Free Evaluation Mode (activate .nplic to export ASME TDP)",
@@ -332,7 +351,7 @@ func computeLiveBlueprint(ctx context.Context, m *model.AircraftModel, hw *hardw
 		return LiveBlueprintState{DFMSummary: fmt.Sprintf("Blueprint error: %v", err)}, nil
 	}
 	allSheets := pkg.Sheets
-	if complete, cErr := bpbridge.BuildCompleteDrawingSet(m, hw); cErr == nil && len(complete) > 0 {
+	if cErr == nil && len(complete) > 0 {
 		allSheets = complete
 	}
 	bp := LiveBlueprintState{

@@ -312,9 +312,10 @@ func (f *CopilotFleet) Evaluate(in AirframeCopilotInput) AirframeCopilotReport {
 		LicenseLocked: !evalgate.Allows(license.FeatureNeural),
 	}
 
+	var pred ResNetPrediction
 	if ens, err := f.Model(CopilotBugDoctor); err == nil {
-		p := ens.Predict(in.BugDoctor.Vector())
-		rep.BugDoctor = decodeBugDoctor(p)
+		ens.PredictInto(in.BugDoctor.Vector(), &pred)
+		rep.BugDoctor = decodeBugDoctor(pred)
 		rep.TrainedModelsLoaded++
 	} else {
 		rep.BugDoctor = fallbackBugDoctor(in.BugDoctor)
@@ -322,8 +323,8 @@ func (f *CopilotFleet) Evaluate(in AirframeCopilotInput) AirframeCopilotReport {
 	}
 
 	if ens, err := f.Model(CopilotStabilityAdvisor); err == nil {
-		p := ens.Predict(in.StabilityTrim.Vector())
-		rep.StabilityTrim = decodeStabilityTrim(p)
+		ens.PredictInto(in.StabilityTrim.Vector(), &pred)
+		rep.StabilityTrim = decodeStabilityTrim(pred)
 		rep.TrainedModelsLoaded++
 	} else {
 		rep.StabilityTrim = fallbackStabilityTrim(in.StabilityTrim)
@@ -331,8 +332,8 @@ func (f *CopilotFleet) Evaluate(in AirframeCopilotInput) AirframeCopilotReport {
 	}
 
 	if ens, err := f.Model(CopilotStealthAdvisor); err == nil {
-		p := ens.Predict(in.StealthAdvisor.Vector())
-		rep.StealthAdvisor = decodeStealthAdvisor(p)
+		ens.PredictInto(in.StealthAdvisor.Vector(), &pred)
+		rep.StealthAdvisor = decodeStealthAdvisor(pred)
 		rep.TrainedModelsLoaded++
 	} else {
 		rep.StealthAdvisor = fallbackStealthAdvisor(in.StealthAdvisor)
@@ -340,8 +341,8 @@ func (f *CopilotFleet) Evaluate(in AirframeCopilotInput) AirframeCopilotReport {
 	}
 
 	if ens, err := f.Model(CopilotFlutterOracle); err == nil {
-		p := ens.Predict(in.FlutterOracle.Vector())
-		rep.FlutterOracle = decodeFlutterOracle(p)
+		ens.PredictInto(in.FlutterOracle.Vector(), &pred)
+		rep.FlutterOracle = decodeFlutterOracle(pred)
 		rep.TrainedModelsLoaded++
 	} else {
 		rep.FlutterOracle = fallbackFlutterOracle(in.FlutterOracle)
@@ -349,8 +350,8 @@ func (f *CopilotFleet) Evaluate(in AirframeCopilotInput) AirframeCopilotReport {
 	}
 
 	if ens, err := f.Model(CopilotBayCritic); err == nil {
-		p := ens.Predict(in.BayCritic.Vector())
-		rep.BayCritic = decodeBayCritic(p)
+		ens.PredictInto(in.BayCritic.Vector(), &pred)
+		rep.BayCritic = decodeBayCritic(pred)
 		rep.TrainedModelsLoaded++
 	} else {
 		rep.BayCritic = fallbackBayCritic(in.BayCritic)
