@@ -4,12 +4,14 @@ package livebackend
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/isar"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/mesh"
+	"github.com/NullPunktsystems/Aperture/pkg/mcp"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	radarbridge "github.com/NullPunktsystems/Aperture/pkg/radar/bridge"
 	"github.com/NullPunktsystems/Aperture/pkg/radar/rcs"
@@ -66,6 +68,15 @@ func (lb *LiveBackend) handleCompISARImage(ctx context.Context, m *model.Aircraf
 	nFreq := intArg(args, "n_freq", 32)
 	nAspect := intArg(args, "n_aspect", 32)
 	topK := intArg(args, "top_k", 5)
+	if nFreq < 1 || nFreq > 256 {
+		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: fmt.Sprintf("comp_isar_image: n_freq=%d out of bounds [1, 256]", nFreq)}
+	}
+	if nAspect < 1 || nAspect > 256 {
+		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: fmt.Sprintf("comp_isar_image: n_aspect=%d out of bounds [1, 256]", nAspect)}
+	}
+	if topK < 1 || topK > 64 {
+		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: fmt.Sprintf("comp_isar_image: top_k=%d out of bounds [1, 64]", topK)}
+	}
 
 	var meshes []*mesh.PanelMesh
 	compNames := make(map[uint32]string)

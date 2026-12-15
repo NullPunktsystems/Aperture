@@ -13,7 +13,6 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/compute"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	radarbridge "github.com/NullPunktsystems/Aperture/pkg/radar/bridge"
-	"github.com/NullPunktsystems/Aperture/pkg/radar/rcs"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 )
 
@@ -403,16 +402,12 @@ func Test5thGenEvoNeverDegradesRealPhysics(t *testing.T) {
 		AltitudeM: 10000.0,
 		AlphaRad:  2.0 * math.Pi / 180.0,
 	}
-	rcsCfg := rcs.DefaultConfig()
-	rcsCfg.EnableSBR = true
-	rcsCfg.EnableShadowing = true
-
 	baseAero, err := geombridge.EvaluateAircraftAero(context.Background(), base, flow)
 	if err != nil {
 		t.Fatalf("base aero: %v", err)
 	}
 	baseLD := baseAero.CL / baseAero.CD
-	baseRCS := evalFrontalSectorDBSM(buildAircraftRCSMesh(base), rcsCfg)
+	baseRCS := evalFrontalSectorDBSM(buildAircraftRCSMesh(base), true)
 	t.Logf("5thgen baseline real: L/D=%.3f, frontalRCS=%.2f dBsm", baseLD, baseRCS)
 
 	for _, part := range []PartKind{PartWingPlanform, PartStealthChineTail, PartAirfoilCST} {
@@ -444,7 +439,7 @@ func Test5thGenEvoNeverDegradesRealPhysics(t *testing.T) {
 				t.Fatalf("applied aero: %v", err)
 			}
 			gotLD := gotAero.CL / gotAero.CD
-			gotRCS := evalFrontalSectorDBSM(buildAircraftRCSMesh(applied), rcsCfg)
+			gotRCS := evalFrontalSectorDBSM(buildAircraftRCSMesh(applied), true)
 			t.Logf("5thgen %s Apply Best (%s): real L/D %.3f->%.3f, real frontal RCS %.2f->%.2f dBsm",
 				part, res.Best.ID, baseLD, gotLD, baseRCS, gotRCS)
 

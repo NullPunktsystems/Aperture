@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"errors"
 	"io"
 
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
@@ -40,20 +39,11 @@ func toCoreColStore(cs *ColumnStore) *colstore.ColumnStore {
 
 // WriteColumnStore serializes cs via Gongjang-core/pkg/storage/colstore.
 func WriteColumnStore(w io.Writer, cs *ColumnStore) error {
-	if w == nil {
-		return errors.New("storage: nil writer")
-	}
-	if cs == nil {
-		return errors.New("storage: nil ColumnStore")
-	}
 	return colstore.Write(w, toCoreColStore(cs))
 }
 
 // ReadColumnStore parses and verifies a binary columnar stream via Gongjang-core/pkg/storage/colstore.
 func ReadColumnStore(r io.Reader) (*ColumnStore, error) {
-	if r == nil {
-		return nil, errors.New("storage: nil reader")
-	}
 	coreCS, err := colstore.Read(r)
 	if err != nil {
 		return nil, err
@@ -71,12 +61,6 @@ func ExportCSV(w io.Writer, cs *ColumnStore) error {
 	if err := evalgate.CheckFeature(evalgate.FeatureAeroReport); err != nil {
 		return err
 	}
-	if w == nil {
-		return errors.New("storage: nil writer")
-	}
-	if cs == nil {
-		return errors.New("storage: nil ColumnStore")
-	}
 	return colstore.ExportCSV(w, toCoreColStore(cs))
 }
 
@@ -85,12 +69,6 @@ func ExportJSON(w io.Writer, cs *ColumnStore) error {
 	if err := evalgate.CheckFeature(evalgate.FeatureAeroReport); err != nil {
 		return err
 	}
-	if w == nil {
-		return errors.New("storage: nil writer")
-	}
-	if cs == nil {
-		return errors.New("storage: nil ColumnStore")
-	}
 	return colstore.ExportJSON(w, toCoreColStore(cs))
 }
 
@@ -98,12 +76,6 @@ func ExportJSON(w io.Writer, cs *ColumnStore) error {
 func ExportMATLABv5(w io.Writer, cs *ColumnStore) error {
 	if err := evalgate.CheckFeature(evalgate.FeatureAeroReport); err != nil {
 		return err
-	}
-	if w == nil {
-		return errors.New("storage: nil writer")
-	}
-	if cs == nil {
-		return errors.New("storage: nil ColumnStore")
 	}
 	return colstore.ExportMATLABv5(w, toCoreColStore(cs))
 }

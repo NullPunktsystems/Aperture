@@ -18,9 +18,7 @@ import (
 	"time"
 )
 
-// CodeLicenseRequired is the JSON-RPC 2.0 application error code returned when
-// tools/call is invoked without a valid Nullpunkt license authorizing MCP.
-const CodeLicenseRequired = -32001
+var withSessionID = mcpcore.WithSessionID
 
 // ServerConfig configures an Aperture MCP Server instance.
 type ServerConfig struct {
@@ -33,56 +31,25 @@ type ServerConfig struct {
 	AllowLocalCLIDispatch bool
 }
 
-type sessionIDContextKey struct{}
-
-func withSessionID(ctx context.Context, sessionID string) context.Context {
-	if sessionID == "" {
-		return ctx
-	}
-	return context.WithValue(ctx, sessionIDContextKey{}, sessionID)
-}
-
-func sessionIDFromContext(ctx context.Context) string {
-	if ctx == nil {
-		return ""
-	}
-	id, _ := ctx.Value(sessionIDContextKey{}).(string)
-	return id
-}
-
-type inFlightKey struct {
-	sessionID string
-	reqID     string
-}
-
-// Server implements the MCP 2025-03-26 JSON-RPC 2.0 protocol engine.
+// Server implements the MCP 2025-03-26 JSON-RPC 2.0 protocol engine backed by
+// Gongjang-core/pkg/mcpcore.Server.
 type Server struct {
-	name      string
-	version   string
-	backend   EngineBackend
-	jobs      *JobManager
-	cache     *RunCache
-	tools     []ToolDescriptor
-	toolMap   map[string]ToolDescriptor
+	core                  *mcpcore.Server
+	name                  string
+	version               string
+	backend               EngineBackend
+	cache                 *RunCache
 	clock                 func() time.Time
 	humanMode             bool
 	allowLocalCLIDispatch bool
 
-	mu          sync.RWMutex
-	subs        map[string]bool
-	inFlight    map[inFlightKey]map[uint64]context.CancelFunc
-	inFlightSeq atomic.Uint64
-	notifyFn    func(Notification)
-	runSeq      atomic.Uint64
-	initialized atomic.Bool
-	vehicleSys  *vehicleSystemsRuntime
-	uiPlaySrv    *mcpcore.Server
-	uiPlayTools  map[string]bool
-	pluginBridge *mcpcore.PluginToolBridge
+	mu         sync.RWMutex
+	runSeq     atomic.Uint64
+	vehicleSys *vehicleSystemsRuntime
 }
 
-// NewServer creates a fully registered Aperture MCP server with all 52 tools,
-// aperture:// resources, and 5 industrial prompt templates.
+// NewServer creates a fully registered Aperture MCP server with all domain tools,
+// aperture:// resources, and industrial prompt templates.
 func NewServer(cfg ServerConfig) *Server {
 	if cfg.Name == "" {
 		cfg.Name = "aperture-mcp"
@@ -99,352 +66,130 @@ func NewServer(cfg ServerConfig) *Server {
 	if cfg.Clock == nil {
 		cfg.Clock = func() time.Time { return time.Now().UTC() }
 	}
-	tools := ToolSchemaRegistry()
-	tmap := make(map[string]ToolDescriptor, len(tools))
-	for _, td := range tools {
-		tmap[td.Name] = td
+	var beforeCall func(ctx context.Context, toolName string, args json.RawMessage) *RPCError
+	if !cfg.AllowLocalCLIDispatch {
+		beforeCall = func(_ context.Context, _ string, _ json.RawMessage) *RPCError {
+			if err := evalgate.CheckFeature(license.FeatureMCP); err != nil {
+				st := evalgate.Active()
+				return &RPCError{
+					Code:    CodeLicenseRequired,
+					Message: fmt.Sprintf("%s: %v", st.Code, err),
+				}
+			}
+			return nil
+		}
 	}
-	return &Server{
-		name:      cfg.Name,
-		version:   cfg.Version,
-		backend:   cfg.Backend,
-		jobs:      NewJobManager(cfg.Budget),
-		cache:     NewRunCache(512),
-		tools:     tools,
-		toolMap:   tmap,
+	coreSrv := mcpcore.NewServer(mcpcore.ServerConfig{
+		Name:    cfg.Name,
+		Version: cfg.Version,
+		ServerInfo: map[string]any{
+			"mode": cfg.Backend.Mode(),
+		},
+		Budget: mcpcore.BudgetConfig{
+			MaxConcurrentJobs: cfg.Budget.MaxConcurrentJobs,
+			DefaultTimeout:    cfg.Budget.DefaultTimeout,
+			MaxTimeout:        cfg.Budget.MaxTimeout,
+		},
+		HumanMode:         cfg.HumanMode,
+		BeforeToolCall:    beforeCall,
+		ProgressURIPrefix: "aperture://runs/",
+	})
+	s := &Server{
+		core:                  coreSrv,
+		name:                  cfg.Name,
+		version:               cfg.Version,
+		backend:               cfg.Backend,
+		cache:                 NewRunCache(512),
 		clock:                 cfg.Clock,
 		humanMode:             cfg.HumanMode,
 		allowLocalCLIDispatch: cfg.AllowLocalCLIDispatch,
-		subs:      make(map[string]bool),
-		inFlight:  make(map[inFlightKey]map[uint64]context.CancelFunc),
+	}
+	s.registerCatalog()
+	return s
+}
+
+func (s *Server) registerCatalog() {
+	for _, desc := range ToolSchemaRegistry() {
+		d := desc
+		schemaRaw, _ := json.Marshal(d.InputSchema)
+		spec := mcpcore.ToolSpec{
+			Name:        d.Name,
+			Description: d.Description,
+			InputSchema: schemaRaw,
+			Annotations: map[string]any{
+				"readOnlyHint":    d.Annotations.ReadOnlyHint,
+				"destructiveHint": d.Annotations.DestructiveHint,
+				"idempotentHint":  d.Annotations.IdempotentHint,
+				"openWorldHint":   d.Annotations.OpenWorldHint,
+			},
+		}
+		var opts []mcpcore.ToolOption
+		if d.Risk == RiskCompute {
+			opts = append(opts, mcpcore.Async())
+		}
+		_ = s.core.RegisterTool(spec, func(ctx context.Context, rawArgs json.RawMessage) (any, error) {
+			var args map[string]any
+			if len(rawArgs) > 0 {
+				if err := json.Unmarshal(rawArgs, &args); err != nil {
+					return nil, &RPCError{Code: CodeInvalidParams, Message: "invalid tools/call arguments: " + err.Error()}
+				}
+			}
+			if args == nil {
+				args = map[string]any{}
+			}
+			if err := ValidateToolArgs(d, args); err != nil {
+				return ErrorResult(&DomainError{Code: ErrInvalidParameter, Message: err.Error()}), nil
+			}
+			return s.executeToolSync(ctx, d, args), nil
+		}, opts...)
+	}
+	for _, res := range StaticResources() {
+		r := res
+		_ = s.core.RegisterResource(r, func(ctx context.Context, uri string) ([]ResourceContent, error) {
+			return s.readResource(ctx, uri)
+		})
+	}
+	for _, tmpl := range ResourceTemplates() {
+		t := tmpl
+		_ = s.core.RegisterResourceTemplate(t, func(ctx context.Context, uri string, _ map[string]string) ([]ResourceContent, error) {
+			return s.readResource(ctx, uri)
+		})
+	}
+	for _, pr := range BuiltinPrompts() {
+		p := pr
+		_ = s.core.RegisterPrompt(p, func(_ context.Context, args map[string]string) (*PromptGetResult, error) {
+			return renderPrompt(p.Name, args)
+		})
 	}
 }
 
 // SetNotifier binds a transport-level notification callback (for progress & resource updates).
 func (s *Server) SetNotifier(fn func(Notification)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.notifyFn = fn
+	s.core.SetNotifier(fn)
 }
 
 // Shutdown cancels all in-flight requests and async jobs cleanly.
 func (s *Server) Shutdown() {
-	s.jobs.CancelAll()
-	s.mu.Lock()
-	for _, entries := range s.inFlight {
-		for _, cancel := range entries {
-			cancel()
-		}
-	}
-	s.inFlight = make(map[inFlightKey]map[uint64]context.CancelFunc)
-	s.mu.Unlock()
-}
-
-func (s *Server) emit(n Notification) {
-	n.JSONRPC = "2.0"
-	s.mu.RLock()
-	fn := s.notifyFn
-	s.mu.RUnlock()
-	if fn != nil {
-		fn(n)
-	}
-}
-
-func (s *Server) emitProgress(token any, progress, total float64, msg string) {
-	if token == nil {
-		return
-	}
-	s.emit(Notification{
-		Method: "notifications/progress",
-		Params: map[string]any{
-			"progressToken": token,
-			"progress":      progress,
-			"total":         total,
-			"message":       msg,
-		},
-	})
+	s.core.Shutdown()
 }
 
 // HandleRaw parses a single JSON-RPC 2.0 request frame and returns the response
 // (or nil for notifications).
 func (s *Server) HandleRaw(ctx context.Context, raw []byte) (*Response, error) {
-	var req Request
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return &Response{
-			JSONRPC: "2.0",
-			Error:   &RPCError{Code: CodeParseError, Message: "parse error: " + err.Error()},
-		}, nil
-	}
-	if req.JSONRPC != "2.0" || req.Method == "" {
-		return &Response{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Error:   &RPCError{Code: CodeInvalidRequest, Message: "invalid JSON-RPC 2.0 request"},
-		}, nil
-	}
-	return s.HandleRequest(ctx, &req), nil
+	return s.core.HandleRaw(ctx, raw), nil
 }
 
 // HandleRequest dispatches a parsed JSON-RPC 2.0 request or notification.
 func (s *Server) HandleRequest(ctx context.Context, req *Request) *Response {
-	if req == nil {
-		return &Response{
-			JSONRPC: "2.0",
-			Error:   &RPCError{Code: CodeInvalidRequest, Message: "invalid JSON-RPC 2.0 request: nil request"},
-		}
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if req.IsNotification() {
-		s.handleNotification(ctx, req)
-		return nil
-	}
-
-	key := inFlightKey{
-		sessionID: sessionIDFromContext(ctx),
-		reqID:     string(req.ID),
-	}
-	seq := s.inFlightSeq.Add(1)
-	reqCtx, cancel := context.WithCancel(ctx)
-	s.mu.Lock()
-	if s.inFlight[key] == nil {
-		s.inFlight[key] = make(map[uint64]context.CancelFunc)
-	}
-	s.inFlight[key][seq] = cancel
-	s.mu.Unlock()
-	defer func() {
-		cancel()
-		s.mu.Lock()
-		if entries := s.inFlight[key]; entries != nil {
-			delete(entries, seq)
-			if len(entries) == 0 {
-				delete(s.inFlight, key)
-			}
-		}
-		s.mu.Unlock()
-	}()
-
-	res, rpcErr := s.dispatch(reqCtx, req)
-	if rpcErr != nil {
-		return &Response{JSONRPC: "2.0", ID: req.ID, Error: rpcErr}
-	}
-	return &Response{JSONRPC: "2.0", ID: req.ID, Result: res}
+	return s.core.HandleRequest(ctx, req)
 }
 
-func (s *Server) handleNotification(ctx context.Context, req *Request) {
-	if req == nil {
-		return
-	}
-	switch req.Method {
-	case "notifications/initialized":
-		s.initialized.Store(true)
-	case "notifications/cancelled":
-		var p struct {
-			RequestID json.RawMessage `json:"requestId"`
-		}
-		if err := json.Unmarshal(req.Params, &p); err == nil {
-			key := inFlightKey{
-				sessionID: sessionIDFromContext(ctx),
-				reqID:     string(p.RequestID),
-			}
-			s.mu.RLock()
-			entries := s.inFlight[key]
-			cancels := make([]context.CancelFunc, 0, len(entries))
-			for _, cancel := range entries {
-				cancels = append(cancels, cancel)
-			}
-			s.mu.RUnlock()
-			for _, cancel := range cancels {
-				cancel()
-			}
-		}
-	}
-}
-
-func (s *Server) dispatch(ctx context.Context, req *Request) (any, *RPCError) {
-	switch req.Method {
-	case "initialize":
-		var p struct {
-			ProtocolVersion string `json:"protocolVersion"`
-		}
-		_ = json.Unmarshal(req.Params, &p)
-		ver := ProtocolVersionLatest
-		if p.ProtocolVersion == ProtocolVersionCompat {
-			ver = ProtocolVersionCompat
-		}
-		return map[string]any{
-			"protocolVersion": ver,
-			"capabilities": map[string]any{
-				"tools":       map[string]any{"listChanged": false},
-				"resources":   map[string]any{"subscribe": true, "listChanged": true},
-				"prompts":     map[string]any{"listChanged": false},
-				"logging":     map[string]any{},
-				"completions": map[string]any{},
-			},
-			"serverInfo": map[string]any{
-				"name":    s.name,
-				"version": s.version,
-				"mode":    s.backend.Mode(),
-			},
-		}, nil
-
-	case "ping":
-		return map[string]any{}, nil
-
-	case "tools/list":
-		s.mu.RLock()
-		tools := make([]ToolDescriptor, len(s.tools))
-		copy(tools, s.tools)
-		s.mu.RUnlock()
-		return map[string]any{"tools": tools}, nil
-
-	case "tools/call":
-		if !s.allowLocalCLIDispatch {
-			if err := evalgate.CheckFeature(license.FeatureMCP); err != nil {
-				st := evalgate.Active()
-				return nil, &RPCError{
-					Code:    CodeLicenseRequired,
-					Message: fmt.Sprintf("%s: %v", st.Code, err),
-				}
-			}
-		}
-		var p struct {
-			Name      string         `json:"name"`
-			Arguments map[string]any `json:"arguments"`
-			Meta      struct {
-				ProgressToken any `json:"progressToken"`
-			} `json:"_meta"`
-		}
-		if err := json.Unmarshal(req.Params, &p); err != nil {
-			return nil, &RPCError{Code: CodeInvalidParams, Message: "invalid tools/call params: " + err.Error()}
-		}
-		if p.Arguments == nil {
-			p.Arguments = map[string]any{}
-		}
-		s.mu.RLock()
-		desc, ok := s.toolMap[p.Name]
-		s.mu.RUnlock()
-		if !ok {
-			return nil, &RPCError{Code: CodeInvalidParams, Message: fmt.Sprintf("unknown tool %q", p.Name)}
-		}
-		if err := ValidateToolArgs(desc, p.Arguments); err != nil {
-			return ErrorResult(&DomainError{Code: ErrInvalidParameter, Message: err.Error()}), nil
-		}
-		return s.callTool(ctx, desc, p.Arguments, p.Meta.ProgressToken), nil
-
-	case "resources/list":
-		return map[string]any{"resources": StaticResources()}, nil
-
-	case "resources/templates/list":
-		return map[string]any{"resourceTemplates": ResourceTemplates()}, nil
-
-	case "resources/read":
-		var p struct {
-			URI string `json:"uri"`
-		}
-		if err := json.Unmarshal(req.Params, &p); err != nil || p.URI == "" {
-			return nil, &RPCError{Code: CodeInvalidParams, Message: "resources/read requires uri"}
-		}
-		contents, err := s.readResource(ctx, p.URI)
-		if err != nil {
-			if re, ok := err.(*RPCError); ok {
-				return nil, re
-			}
-			return nil, &RPCError{Code: CodeInternalError, Message: err.Error()}
-		}
-		return map[string]any{"contents": contents}, nil
-
-	case "resources/subscribe":
-		var p struct {
-			URI string `json:"uri"`
-		}
-		if err := json.Unmarshal(req.Params, &p); err != nil || p.URI == "" {
-			return nil, &RPCError{Code: CodeInvalidParams, Message: "resources/subscribe requires uri"}
-		}
-		s.mu.Lock()
-		s.subs[p.URI] = true
-		s.mu.Unlock()
-		return map[string]any{}, nil
-
-	case "resources/unsubscribe":
-		var p struct {
-			URI string `json:"uri"`
-		}
-		_ = json.Unmarshal(req.Params, &p)
-		s.mu.Lock()
-		delete(s.subs, p.URI)
-		s.mu.Unlock()
-		return map[string]any{}, nil
-
-	case "prompts/list":
-		return map[string]any{"prompts": BuiltinPrompts()}, nil
-
-	case "prompts/get":
-		var p struct {
-			Name      string            `json:"name"`
-			Arguments map[string]string `json:"arguments"`
-		}
-		if err := json.Unmarshal(req.Params, &p); err != nil || p.Name == "" {
-			return nil, &RPCError{Code: CodeInvalidParams, Message: "prompts/get requires name"}
-		}
-		res, err := renderPrompt(p.Name, p.Arguments)
-		if err != nil {
-			if re, ok := err.(*RPCError); ok {
-				return nil, re
-			}
-			return nil, &RPCError{Code: CodeInternalError, Message: err.Error()}
-		}
-		return res, nil
-
-	default:
-		return nil, &RPCError{Code: CodeMethodNotFound, Message: fmt.Sprintf("method %q not found", req.Method)}
-	}
-}
-
-func (s *Server) callTool(ctx context.Context, desc ToolDescriptor, args map[string]any, progressToken any) *CallToolResult {
-	if s.isUIPlayTool(desc.Name) {
-		return s.callUIPlayTool(ctx, desc.Name, args)
-	}
-	if s.isPluginTool(desc.Name) {
-		return s.callPluginTool(ctx, desc.Name, args)
-	}
-	// Handle async execution option if requested explicitly.
-	// Detach from the synchronous JSON-RPC request cancellation so the background job
-	// outlives HandleRequest's defer cancel() while remaining cancellable via job_cancel/Shutdown.
-	if execMap, ok := args["execution"].(map[string]any); ok {
-		if mode, _ := execMap["mode"].(string); mode == "async" && desc.Risk == RiskCompute {
-			jobParent := context.WithoutCancel(ctx)
-			rec, err := s.jobs.Submit(jobParent, desc.Name, 0, progressToken, s.emitProgress, func(jctx context.Context, report func(float64, float64, string)) (*CallToolResult, error) {
-				report(0, 1, "starting "+desc.Name)
-				res := s.executeToolSync(jctx, desc, args, progressToken)
-				report(1, 1, "completed "+desc.Name)
-				return res, nil
-			})
-			if err != nil {
-				if de, ok := err.(*DomainError); ok {
-					return ErrorResult(de)
-				}
-				return ErrorResult(&DomainError{Code: ErrBudgetExceeded, Message: err.Error()})
-			}
-			out, _ := TextResult(map[string]any{
-				"status":       rec.Status,
-				"job_id":       rec.JobID,
-				"run_id":       rec.RunID,
-				"progress_uri": "aperture://runs/" + rec.RunID + "/summary",
-			})
-			return out
-		}
-	}
-	return s.executeToolSync(ctx, desc, args, progressToken)
-}
-
-func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args map[string]any, progressToken any) *CallToolResult {
+func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args map[string]any) *CallToolResult {
 	// Job utilities do not require an open aircraft model.
 	switch desc.Name {
 	case "job_status":
 		id, _ := args["job_id"].(string)
-		rec, ok := s.jobs.Get(id)
+		rec, ok := s.core.Jobs().Get(id)
 		if !ok {
 			return ErrorResult(&DomainError{Code: ErrJobNotFound, Message: fmt.Sprintf("job %q not found", id)})
 		}
@@ -453,7 +198,7 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 
 	case "job_cancel":
 		id, _ := args["job_id"].(string)
-		ok := s.jobs.Cancel(id)
+		ok := s.core.Jobs().Cancel(id)
 		if !ok {
 			return ErrorResult(&DomainError{Code: ErrJobNotFound, Message: fmt.Sprintf("job %q not found", id)})
 		}
@@ -721,7 +466,7 @@ func (s *Server) executeToolSync(ctx context.Context, desc ToolDescriptor, args 
 		return res
 
 	case "optimize_run":
-		return s.handleOptimizeRun(ctx, cur, args, progressToken)
+		return s.handleOptimizeRun(ctx, cur, args)
 
 	case "doe_sample":
 		return s.handleDOESample(ctx, cur, args)

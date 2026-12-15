@@ -4,33 +4,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
 )
 
-// PromptArgument describes one typed argument to an MCP prompt template.
-type PromptArgument struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Required    bool   `json:"required,omitempty"`
-}
-
-// PromptDescriptor is returned by prompts/list.
-type PromptDescriptor struct {
-	Name        string           `json:"name"`
-	Description string           `json:"description,omitempty"`
-	Arguments   []PromptArgument `json:"arguments,omitempty"`
-}
-
-// PromptMessage is one role/content message returned by prompts/get.
-type PromptMessage struct {
-	Role    string       `json:"role"`
-	Content ContentBlock `json:"content"`
-}
-
-// PromptGetResult is the response payload for prompts/get.
-type PromptGetResult struct {
-	Description string          `json:"description,omitempty"`
-	Messages    []PromptMessage `json:"messages"`
-}
+// Prompt types alias Gongjang-core/pkg/mcpcore prompt types.
+type (
+	PromptArgument   = mcpcore.PromptArgument
+	PromptDescriptor = mcpcore.PromptSpec
+	PromptMessage    = mcpcore.PromptMessage
+	PromptGetResult  = mcpcore.PromptResult
+)
 
 type promptSpec struct {
 	Name              string          `json:"name"`

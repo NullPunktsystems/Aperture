@@ -51,29 +51,13 @@ type (
 	BlindVaultRecord     = coresrv.BlindVaultRecord
 )
 
-// ProjectSnapshot wraps coresrv.ProjectSnapshot with a decoded AircraftModel.
-type ProjectSnapshot struct {
-	coresrv.ProjectSnapshot
-	Model *model.AircraftModel `json:"model,omitempty"`
-}
-
-// CreateProjectRequest is Aperture's typed payload for POST /api/v1/projects.
-type CreateProjectRequest struct {
-	ID          string               `json:"id,omitempty"`
-	Name        string               `json:"name"`
-	Template    string               `json:"template,omitempty"`
-	Description string               `json:"description,omitempty"`
-	Model       *model.AircraftModel `json:"model,omitempty"`
-}
-
-// CreateCommitRequest is Aperture's typed payload for POST /api/v1/projects/{id}/commits.
-type CreateCommitRequest struct {
-	Branch   string               `json:"branch"`
-	ParentID string               `json:"parent_id,omitempty"`
-	Message  string               `json:"message"`
-	Snapshot *model.AircraftModel `json:"snapshot,omitempty"`
-	Command  *CommandEnvelope     `json:"command,omitempty"`
-}
+// ProjectSnapshot, CreateProjectRequest, and CreateCommitRequest alias
+// Gongjang-core/pkg/server generic typed payloads bound to model.AircraftModel.
+type (
+	ProjectSnapshot      = coresrv.TypedProjectSnapshot[model.AircraftModel]
+	CreateProjectRequest = coresrv.TypedCreateProjectRequest[model.AircraftModel]
+	CreateCommitRequest  = coresrv.TypedCreateCommitRequest[model.AircraftModel]
+)
 
 const (
 	RoleAdmin    = coresrv.RoleAdmin

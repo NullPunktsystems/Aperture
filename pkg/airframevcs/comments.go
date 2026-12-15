@@ -150,14 +150,7 @@ func (s *CommentStore) List() []SpatialComment {
 
 // ByPart returns all comments pinned to the specified part ID.
 func (s *CommentStore) ByPart(partID string) []SpatialComment {
-	ref := strings.TrimSpace(partID)
-	if ref == "" {
-		return []SpatialComment{}
-	}
-	return fromCoreComments(s.core.Filter(hwvcs.Filter{
-		Kind: hwvcs.TargetPart,
-		Ref:  ref,
-	}))
+	return fromCoreComments(s.core.ByTarget(hwvcs.TargetPart, partID))
 }
 
 // Near returns all comments within radiusM of centerCAD in 3D.
@@ -175,11 +168,16 @@ func (s *CommentStore) OpenBlockers() []SpatialComment {
 
 // JumpToComment returns the 3D FocusTarget for a stored comment ID.
 func (s *CommentStore) JumpToComment(commentID string) (FocusTarget, error) {
-	c, ok := s.Get(commentID)
-	if !ok {
-		return FocusTarget{}, fmt.Errorf("%w: %q", ErrCommentNotFound, commentID)
+	f, err := s.core.JumpTo(commentID, 2.2)
+	if err != nil {
+		return FocusTarget{}, err
 	}
-	return c.FocusTarget(), nil
+	return FocusTarget{
+		PartID:       f.Ref,
+		AnchorCAD:    math3d.Vec3{X: f.Anchor.X, Y: f.Anchor.Y, Z: f.Anchor.Z},
+		CameraRadius: f.Radius,
+		Label:        f.Label,
+	}, nil
 }
 
 // MarshalJSON serializes the stored comments as a JSON array.

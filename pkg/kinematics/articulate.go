@@ -4,6 +4,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/mesh"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	gjmesh "github.com/NullPunktsystems/Gongjang-core/pkg/geom/mesh"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"math"
 	"strings"
@@ -11,39 +12,13 @@ import (
 
 // RotateMeshRodrigues returns a new PanelMesh rotated about (origin, axis) by angleRad.
 func RotateMeshRodrigues(pm *mesh.PanelMesh, origin, axis math3d.Vec3, angleRad float64) *mesh.PanelMesh {
-	if pm == nil {
-		return &mesh.PanelMesh{}
-	}
-	out := clonePanelMesh(pm)
-	if !isFinite(angleRad) || !isFiniteVec3(origin) || !isFiniteVec3(axis) || axis.NormSq() == 0 || math.Abs(angleRad) == 0 {
-		return out
-	}
-	for i, p := range out.Vertices {
-		out.Vertices[i] = RotatePointRodrigues(p, origin, axis, angleRad)
-	}
-	recomputeFaceNormalsAndAreas(out)
-	return out
+	return gjmesh.RotateMeshRodrigues(pm, origin, axis, angleRad)
 }
 
 // MirrorMeshY reflects a PanelMesh across the Y=0 symmetry plane (Y -> -Y) and
 // flips face winding so outward CCW normals, IsWatertight(), and Volume() > 0 are preserved.
 func MirrorMeshY(pm *mesh.PanelMesh) *mesh.PanelMesh {
-	if pm == nil {
-		return &mesh.PanelMesh{}
-	}
-	out := clonePanelMesh(pm)
-	for i, p := range out.Vertices {
-		out.Vertices[i] = math3d.Vec3{X: p.X, Y: -p.Y, Z: p.Z}
-	}
-	for i, f := range out.Faces {
-		if out.FaceIsTri[i] {
-			out.Faces[i] = [4]uint32{f[0], f[2], f[1], f[1]}
-		} else {
-			out.Faces[i] = [4]uint32{f[0], f[3], f[2], f[1]}
-		}
-	}
-	recomputeFaceNormalsAndAreas(out)
-	return out
+	return gjmesh.MirrorMeshY(pm)
 }
 
 // BuildArticulatedMeshes generates watertight 3D articulated geometry for every

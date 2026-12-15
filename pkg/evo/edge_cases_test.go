@@ -4,12 +4,14 @@ import (
 	"context"
 	"math"
 	"math/rand"
+	randv2 "math/rand/v2"
 	"sync"
 	"testing"
 
 	"github.com/NullPunktsystems/Aperture/pkg/evo/neural"
 	"github.com/NullPunktsystems/Aperture/pkg/evo/topology"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/optim"
 )
 
 func TestEdgeCases_NaNInfFitnessAndNSGA2Operators(t *testing.T) {
@@ -201,12 +203,13 @@ func TestEdgeCases_ConfigNormalizationAndZeroNegativeGenerations(t *testing.T) {
 		t.Fatalf("MAPElitesConfig.Normalized produced invalid config: %+v", me)
 	}
 
-	// mapElitesLHS edge cases.
-	if got := mapElitesLHS(0, []float64{0}, []float64{1}, rand.New(rand.NewSource(1))); got != nil {
+	// optim.LatinHypercube edge cases.
+	rng2 := randv2.New(randv2.NewPCG(1, 2))
+	if got := optim.LatinHypercube(0, []float64{0}, []float64{1}, rng2); got != nil {
 		t.Fatalf("expected nil LHS for n=0, got %v", got)
 	}
-	if got := mapElitesLHS(4, []float64{0, 0}, []float64{1}, nil); got != nil {
-		t.Fatalf("expected nil LHS for nil rng, got %v", got)
+	if got := optim.LatinHypercube(4, nil, nil, rng2); got != nil {
+		t.Fatalf("expected nil LHS for empty bounds, got %v", got)
 	}
 }
 
