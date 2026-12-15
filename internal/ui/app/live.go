@@ -203,8 +203,7 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	c.TVCPitchDeg = 0
 	c.SelectedComp = 0
 	c.clearMultiSelectionLocked()
-	c.undoStack = nil
-	c.redoStack = nil
+	c.resetUndoAndDirtyLocked()
 	c.Proposals = nil
 	c.physicsGen.Add(1)
 	c.mu.Unlock()
@@ -270,8 +269,7 @@ func (c *Controller) SetModel(m *model.AircraftModel) error {
 	c.LiveRig = kinematics.DefaultRigForModel(cp)
 	c.LiveKinDeltas = kinematics.ComputePhysicsDeltas(cp, c.LiveRig)
 	c.baseHWCGValid = false
-	c.undoStack = nil
-	c.redoStack = nil
+	c.resetUndoAndDirtyLocked()
 	c.Proposals = nil
 	c.physicsGen.Add(1)
 	var hwSnap *hardware.HardwareLayout

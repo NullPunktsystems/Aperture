@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cad"
@@ -17,6 +18,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/appkit"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 )
 
@@ -114,21 +116,94 @@ func (c *Controller) ActiveTabChrome() appkit.TabChrome {
 	return c.Runtime.ChromeForActiveTab()
 }
 
+// ExportSpec returns the default filename, native file dialog filter label,
+// and glob pattern for the given export format ID.
+func (c *Controller) ExportSpec(formatID string) (defaultName, filterLabel, pattern string, err error) {
+	baseID := "aperture_aircraft"
+	if c != nil && c.Store != nil {
+		if m := c.Store.Snapshot(); m != nil && strings.TrimSpace(m.Meta.ID) != "" {
+			baseID = strings.TrimSpace(m.Meta.ID)
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(formatID)) {
+	case "", "tdp", "tdp_zip":
+		return baseID + "_TDP.zip", "Technical Data Package (*.zip)", "*.zip", nil
+	case "pdf":
+		return baseID + "_export.pdf", "PDF Blueprint (*.pdf)", "*.pdf", nil
+	case "dxf":
+		return baseID + "_export.dxf", "DXF Drawing (*.dxf)", "*.dxf", nil
+	case "step":
+		return baseID + "_export.step", "STEP AP242 CAD (*.step)", "*.step", nil
+	case "iges":
+		return baseID + "_export.igs", "IGES NURBS (*.igs)", "*.igs", nil
+	case "gltf":
+		return baseID + "_export.gltf", "glTF 2.0 Mesh (*.gltf)", "*.gltf", nil
+	case "3mf":
+		return baseID + "_export.3mf", "3MF Print Mesh (*.3mf)", "*.3mf", nil
+	case "stl":
+		return baseID + "_export.stl", "STL Mesh (*.stl)", "*.stl", nil
+	default:
+		return "", "", "", fmt.Errorf("unsupported export format %q", formatID)
+	}
+}
+
+// CheckExportLicense runs the exact evalgate license check for formatID before
+// opening any save dialog or writing an export file.
+func (c *Controller) CheckExportLicense(formatID string) error {
+	if c == nil || c.Store == nil {
+		return fmt.Errorf("controller not initialized")
+	}
+	switch strings.ToLower(strings.TrimSpace(formatID)) {
+	case "", "tdp", "tdp_zip":
+		return evalgate.CheckASMETDPExport()
+	case "step", "dxf":
+		return evalgate.CheckSTEPOrDXFExport(c.Store.Snapshot())
+	case "pdf", "iges", "stl", "3mf", "gltf":
+		return evalgate.CheckFeature(evalgate.FeatureCADExport)
+	default:
+		return fmt.Errorf("unsupported export format %q", formatID)
+	}
+}
+
 // ExportFormatToTemp exports the active aircraft in the requested manifest
-// export format ("tdp_zip", "pdf", "step", "iges", "gltf", "3mf", "stl") to a
+// export format ("tdp_zip", "pdf", "step", "dxf", "iges", "gltf", "3mf", "stl") to a
 // deterministic temp file and records the exported path in LiveBlueprint.
 func (c *Controller) ExportFormatToTemp(formatID string) (string, error) {
 	if c == nil || c.Store == nil {
 		return "", fmt.Errorf("controller not initialized")
 	}
 	id := strings.ToLower(strings.TrimSpace(formatID))
-	if id == "" || id == "tdp_zip" {
+	if id == "" || id == "tdp" || id == "tdp_zip" {
 		return c.ExportTDPToTemp()
+	}
+	defaultName, _, _, err := c.ExportSpec(id)
+	if err != nil {
+		return "", err
+	}
+	return c.ExportFormatToPath(id, filepath.Join(os.TempDir(), defaultName))
+}
+
+// ExportFormatToPath exports the active aircraft in formatID to the caller-provided
+// outPath, updates LiveBlueprint.LastExported, logs to console, and pushes a toast.
+func (c *Controller) ExportFormatToPath(formatID, outPath string) (string, error) {
+	if c == nil || c.Store == nil {
+		return "", fmt.Errorf("controller not initialized")
+	}
+	outPath = strings.TrimSpace(outPath)
+	if outPath == "" {
+		return "", fmt.Errorf("export path must not be empty")
+	}
+	id := strings.ToLower(strings.TrimSpace(formatID))
+	if id == "" || id == "tdp" || id == "tdp_zip" {
+		return c.ExportTDPToPath(outPath)
 	}
 
 	m := c.Store.Snapshot()
 	if m == nil {
 		return "", fmt.Errorf("no active aircraft model")
+	}
+	if err := c.CheckExportLicense(id); err != nil {
+		return "", err
 	}
 	baseID := strings.TrimSpace(m.Meta.ID)
 	if baseID == "" {
@@ -136,14 +211,10 @@ func (c *Controller) ExportFormatToTemp(formatID string) (string, error) {
 	}
 
 	var data []byte
-	var ext string
 	var err error
 
 	switch id {
 	case "pdf":
-		if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
-			return "", err
-		}
 		c.mu.RLock()
 		var firstSheet *vector.SheetDocument
 		if len(c.LiveBlueprint.Sheets) > 0 {
@@ -154,11 +225,7 @@ func (c *Controller) ExportFormatToTemp(formatID string) (string, error) {
 			return "", fmt.Errorf("no blueprint sheet generated yet")
 		}
 		data, err = vector.ExportPDFA(firstSheet)
-		ext = ".pdf"
 	case "dxf":
-		if err := evalgate.CheckSTEPOrDXFExport(m); err != nil {
-			return "", err
-		}
 		c.mu.RLock()
 		var firstSheet *vector.SheetDocument
 		if len(c.LiveBlueprint.Sheets) > 0 {
@@ -169,40 +236,19 @@ func (c *Controller) ExportFormatToTemp(formatID string) (string, error) {
 			return "", fmt.Errorf("no blueprint sheet generated yet")
 		}
 		data, err = vector.ExportDXF(firstSheet)
-		ext = ".dxf"
 	case "step":
-		if err := evalgate.CheckSTEPOrDXFExport(m); err != nil {
-			return "", err
-		}
 		data, err = cad.ExportSTEPAP242(m, cad.STEPPMIOptions{})
-		ext = ".step"
 	case "iges":
-		if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
-			return "", err
-		}
 		data, err = cad.ExportIGES(m)
-		ext = ".igs"
 	case "stl":
-		if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
-			return "", err
-		}
 		data, err = cad.ExportWindTunnelSTL(m, cad.WindTunnelModelOptions{})
-		ext = ".stl"
 	case "3mf":
-		if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
-			return "", err
-		}
 		data, err = cad.ExportWindTunnel3MF(m, cad.WindTunnelModelOptions{})
-		ext = ".3mf"
 	case "gltf":
-		if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
-			return "", err
-		}
 		pm := buildCombinedExportMesh(m)
 		var buf bytes.Buffer
 		err = geomio.WriteGLTF2(&buf, pm, baseID)
 		data = buf.Bytes()
-		ext = ".gltf"
 	default:
 		return "", fmt.Errorf("unsupported export format %q", formatID)
 	}
@@ -210,7 +256,6 @@ func (c *Controller) ExportFormatToTemp(formatID string) (string, error) {
 		return "", err
 	}
 
-	outPath := filepath.Join(os.TempDir(), fmt.Sprintf("%s_export%s", baseID, ext))
 	if err := os.WriteFile(outPath, data, 0o644); err != nil {
 		return "", err
 	}
@@ -218,6 +263,7 @@ func (c *Controller) ExportFormatToTemp(formatID string) (string, error) {
 	c.LiveBlueprint.LastExported = outPath
 	c.mu.Unlock()
 	c.LogConsole("EXPORT", "Exported %s to %s (%d KB)", strings.ToUpper(id), outPath, max(1, len(data)/1024))
+	c.PushToast(appbase.ToastSuccess, fmt.Sprintf("Exported %s to %s", strings.ToUpper(id), filepath.Base(outPath)), 4*time.Second)
 	c.MarkDirty(DirtyLayout)
 	return outPath, nil
 }

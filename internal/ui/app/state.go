@@ -27,6 +27,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/vehiclesim"
 	"image"
@@ -228,6 +229,8 @@ type editRecord struct {
 	hwAfter   *hardware.HardwareLayout
 	selBefore string
 	selAfter  string
+	beforeRev uint64
+	afterRev  uint64
 }
 
 // DFMFinding represents one manufacturing rule finding for Blueprint Studio 2D<->3D sync.
@@ -373,14 +376,17 @@ type Controller struct {
 	showStartScreen       atomic.Bool
 	showLockModal         atomic.Bool
 	licenseModalRequested atomic.Bool
-	textInputFocused      atomic.Bool
-	cseFocused       atomic.Bool
+	wave1FocusBridge      atomic.Bool // temporary Wave 1 bridge for pre-Wave-2B cmd/aperture tests; deleted in Wave 3
+	cseFocused            atomic.Bool
 	physicsGen       atomic.Uint64
 	vaultSecret      *storage.SecretBuf
 
 	// Unified undo/redo timeline bridging immutable Store snapshots and LiveHardware edits.
 	undoStack   []editRecord
 	redoStack   []editRecord
+	nextEditRev uint64
+	currentRev  uint64
+	savedRev    uint64
 	editHistory *appbase.History[string]
 	toasts      *appbase.ToastQueue
 	pluginMgr   *userplugin.Manager
@@ -635,15 +641,20 @@ func (c *Controller) LiveRTProgress() (samples int, hasGPU bool) {
 	return int(c.liveRTSamples.Load()), c.liveRTHasGPU.Load()
 }
 
-// SetTextInputFocused records whether a text editor currently holds keyboard focus
-// so single-letter global shortcuts (G/S/R/E/F/X/W) do not intercept typing.
+// SetTextInputFocused is a temporary Wave 1 compilation & test bridge; deleted in Wave 3
+// once panels/ and cmd/aperture/ migrate to components.AnyTextInputFocused.
 func (c *Controller) SetTextInputFocused(focused bool) {
-	c.textInputFocused.Store(focused)
+	c.wave1FocusBridge.Store(focused)
 }
 
-// IsTextInputFocused reports whether a text editor currently holds keyboard focus.
+// TextInputFocused reports whether any tracked text editor currently holds keyboard focus.
+func (c *Controller) TextInputFocused() bool {
+	return components.AnyTextInputFocused() || c.wave1FocusBridge.Load()
+}
+
+// IsTextInputFocused reports whether any tracked text editor currently holds keyboard focus.
 func (c *Controller) IsTextInputFocused() bool {
-	return c.textInputFocused.Load()
+	return components.AnyTextInputFocused() || c.wave1FocusBridge.Load()
 }
 
 // SetCSEFocused records whether the 2D Cross-Section Editor canvas currently

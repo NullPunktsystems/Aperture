@@ -3,7 +3,9 @@
     "label": "File",
     "items": [
       { "label": "Start Screen / New Project", "command_id": "start_screen" },
+      { "label": "Open Project…", "shortcut": "Ctrl+O", "command_id": "open_project" },
       { "label": "Save Project (.aperture)", "shortcut": "Ctrl+S", "command_id": "save_project" },
+      { "label": "Save Project As…", "shortcut": "Ctrl+Shift+S", "command_id": "save_project_as" },
       { "label": "Lock / Change Vault Password", "command_id": "lock_vault_password" },
       { "label": "Lock Vault & Return to Start", "command_id": "lock_and_return_start" },
       { "divider": true },
