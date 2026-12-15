@@ -56,6 +56,10 @@ runtime libraries and zero Go, Nix, or compiler toolchains:
 ./scripts/vm/vm-create.sh --distro fedora
 ```
 
+### Minimal Linux Runtime Requirements
+
+Minimal and headless Linux cloud images must include `libxkbcommon-x11-0` (Ubuntu/Debian) or `libxkbcommon-x11` (Fedora) alongside Wayland, X11, Mesa, and Vulkan runtime libraries to satisfy Gio's Linux X11+Wayland dynamic link set (`vm-create.sh` provisions this automatically).
+
 ### Interactive Graphical Desktop Session
 
 Boot a graphical desktop VM with VirtIO-GPU, auto-login (`tester`), and a shared
