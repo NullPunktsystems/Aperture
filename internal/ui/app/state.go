@@ -376,7 +376,6 @@ type Controller struct {
 	showStartScreen       atomic.Bool
 	showLockModal         atomic.Bool
 	licenseModalRequested atomic.Bool
-	wave1FocusBridge      atomic.Bool // temporary Wave 1 bridge for pre-Wave-2B cmd/aperture tests; deleted in Wave 3
 	cseFocused            atomic.Bool
 	physicsGen       atomic.Uint64
 	vaultSecret      *storage.SecretBuf
@@ -641,20 +640,14 @@ func (c *Controller) LiveRTProgress() (samples int, hasGPU bool) {
 	return int(c.liveRTSamples.Load()), c.liveRTHasGPU.Load()
 }
 
-// SetTextInputFocused is a temporary Wave 1 compilation & test bridge; deleted in Wave 3
-// once panels/ and cmd/aperture/ migrate to components.AnyTextInputFocused.
-func (c *Controller) SetTextInputFocused(focused bool) {
-	c.wave1FocusBridge.Store(focused)
-}
-
 // TextInputFocused reports whether any tracked text editor currently holds keyboard focus.
 func (c *Controller) TextInputFocused() bool {
-	return components.AnyTextInputFocused() || c.wave1FocusBridge.Load()
+	return components.AnyTextInputFocused()
 }
 
 // IsTextInputFocused reports whether any tracked text editor currently holds keyboard focus.
 func (c *Controller) IsTextInputFocused() bool {
-	return components.AnyTextInputFocused() || c.wave1FocusBridge.Load()
+	return components.AnyTextInputFocused()
 }
 
 // SetCSEFocused records whether the 2D Cross-Section Editor canvas currently
