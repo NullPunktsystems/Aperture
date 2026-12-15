@@ -8,7 +8,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
@@ -36,11 +35,11 @@ func layoutLicenseNoticeStrip(
 	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(sgtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, msg)
+				lbl := components.Label(th, msg)
 				lbl.TextSize = unit.Sp(12)
 				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextSecondary
-				return components.CenteredLabel(gtx, h, layout.W, lbl)
+				return components.CenteredText(gtx, th, h, layout.W, lbl)
 			}),
 			layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {

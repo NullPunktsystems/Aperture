@@ -406,7 +406,7 @@ func (d *BottomDrawer) layoutCommentsTab(gtx layout.Context, th *theme.Theme, cm
 				})
 			}
 			d.commentList.Axis = layout.Vertical
-			return panelScrollList(gtx, &d.commentList, len(cmts), func(gtx layout.Context, idx int) layout.Dimensions {
+			return panelScrollList(gtx, th, &d.commentList, len(cmts), func(gtx layout.Context, idx int) layout.Dimensions {
 				item := cmts[idx]
 				rowClk := d.clickFor(d.commentClicks, "cmt:"+item.ID)
 				resClk := d.clickFor(d.resolveClicks, "res:"+item.ID)

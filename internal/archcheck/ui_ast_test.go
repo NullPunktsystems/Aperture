@@ -216,13 +216,6 @@ func checkUIASTDir(root string) ([]uiASTViolation, error) {
 			rel = path
 		}
 		relSlash := filepath.ToSlash(rel)
-		// Temporary Gate-0 deferral: np-vv Gate 0 protects *license*.go files.
-		// Follow-up in the next authorized license wave: swap the 2 lines in
-		// panels/license_notice.go (material.Body2 -> panelLabel, CenteredLabel -> panelCenteredLabel)
-		// and remove this deferral.
-		if relSlash == "panels/license_notice.go" {
-			return nil
-		}
 		viols, err := checkUIASTFile(path, nil)
 		if err != nil {
 			return fmt.Errorf("parse %s: %w", rel, err)
