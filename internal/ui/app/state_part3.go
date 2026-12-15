@@ -29,6 +29,14 @@ func (c *Controller) DecideProposal(id string, accept bool) error {
 		}
 		c.mu.Lock()
 		target.Status = ProposalAccepted
+		beforeRev, afterRev := c.advanceRevLocked()
+		c.undoStack = append(c.undoStack, editRecord{
+			kind:      editKindModel,
+			desc:      target.Cmd.Description(),
+			beforeRev: beforeRev,
+			afterRev:  afterRev,
+		})
+		c.redoStack = c.redoStack[:0]
 		c.Activity = append(c.Activity, ActivityEntry{
 			Time: time.Now(), Source: "USER",
 			Message: fmt.Sprintf("Accepted %s -> %s", id, c.Store.Snapshot().Revision),

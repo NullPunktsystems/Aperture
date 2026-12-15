@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -15,6 +16,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
@@ -88,20 +90,50 @@ func TestFeatureTreeFocusReset_FuselageAnchorOrigin_AndFuelMass(t *testing.T) {
 		t.Fatalf("expected wet fuel tank mass = 810.0 kg, got %.4f", tankMassKg)
 	}
 
-	// 3. Search editor focus -> blur transition must reset ctrl.IsTextInputFocused() back to false.
-	gtx := testGTX(320, 480)
-	_ = ft.Layout(gtx, th)
-	// Request focus on ft.searchEd, run a frame to apply focus, then clear focus and run another frame.
-	gtx2 := testGTX(320, 480)
-	gtx2.Execute(key.FocusCmd{Tag: &ft.searchEd})
-	_ = ft.Layout(gtx2, th)
-	// Simulate focus active then lost.
-	ft.searchFocused = true
-	ctrl.SetTextInputFocused(true)
-	gtx3 := testGTX(320, 480)
-	_ = ft.Layout(gtx3, th)
-	if ctrl.IsTextInputFocused() {
-		t.Fatalf("expected IsTextInputFocused() to reset to false when searchEd is no longer focused")
+	// 3. Per-frame focus tracker: focusing searchEd sets AnyTextInputFocused() /
+	// ctrl.IsTextInputFocused() to true, and unmounting restores it to false.
+	var router input.Router
+	frame := func(mount bool) {
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      router.Source(),
+			Constraints: layout.Exact(image.Pt(320, 480)),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		}
+		components.ResetTextInputFocus()
+		if mount {
+			_ = ft.Layout(gtx, th)
+		}
+		router.Frame(&ops)
+	}
+	frame(true)
+	if components.AnyTextInputFocused() || ctrl.IsTextInputFocused() {
+		t.Fatalf("expected unfocused searchEd to report false")
+	}
+	// Focus ft.searchEd on frame 1 (Execute schedules focus for next frame),
+	// then render frame 2 where gtx.Focused(&ft.searchEd) is true.
+	{
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      router.Source(),
+			Constraints: layout.Exact(image.Pt(320, 480)),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		}
+		components.ResetTextInputFocus()
+		gtx.Execute(key.FocusCmd{Tag: &ft.searchEd})
+		_ = ft.Layout(gtx, th)
+		router.Frame(&ops)
+	}
+	frame(true)
+	if !components.AnyTextInputFocused() || !ctrl.IsTextInputFocused() {
+		t.Fatalf("expected focused searchEd to report AnyTextInputFocused() == true")
+	}
+	// Unmount the panel on the next frame: per-frame reset must restore focus to false.
+	frame(false)
+	if components.AnyTextInputFocused() || ctrl.IsTextInputFocused() {
+		t.Fatalf("expected unmounting focused editor to restore AnyTextInputFocused() to false")
 	}
 }
 

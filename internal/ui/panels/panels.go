@@ -226,10 +226,9 @@ type ViewportPanel struct {
 	mirrorClicks    [4]widget.Clickable
 	hwMenuOpen      bool
 	hwCatTab        int
-	hwCatClicks     [6]widget.Clickable
-	hwSearchEd      widget.Editor
-	hwSearchFocused bool
-	hwSearchClear   widget.Clickable
+	hwCatClicks   [6]widget.Clickable
+	hwSearchEd    widget.Editor
+	hwSearchClear widget.Clickable
 	hwLicenseBtn    widget.Clickable
 	hwMenuList      widget.List
 	hwItemClicks    map[string]*widget.Clickable
@@ -270,11 +269,6 @@ func (p *ViewportPanel) SetHardwareMenuOpen(open bool) {
 		p.addMenuOpen = false
 		p.ctxMenuOpen = false
 		p.mirrorMenuOpen = false
-	} else {
-		if p.hwSearchFocused && p.ctrl != nil {
-			p.ctrl.SetTextInputFocused(false)
-		}
-		p.hwSearchFocused = false
 	}
 }
 
@@ -289,7 +283,6 @@ func (p *ViewportPanel) SetContextMenuOpen(open bool, pos image.Point, onPart bo
 		p.hwMenuOpen = false
 		p.mirrorMenuOpen = false
 		if p.ctrl != nil {
-			p.ctrl.SetTextInputFocused(false)
 			p.ctrl.MarkDirty(app.DirtyLayout)
 		}
 	} else if p.ctrl != nil {

@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"math"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"gioui.org/io/event"
 	"gioui.org/io/key"
@@ -13,11 +15,11 @@ import (
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
-	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/units"
 )
@@ -239,7 +241,6 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 	case "import_np_board":
 		s.boardImportOpen = true
 		s.boardImportErr = ""
-		s.ctrl.SetTextInputFocused(true)
 		s.ctrl.MarkDirty(uiapp.DirtyLayout)
 		s.ensureWorkbench().CloseMenu()
 		s.aircraftPickerOpen = false
@@ -252,16 +253,33 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.startScreen.RefreshProjects()
 		s.ctrl.SetStartScreenOpen(true)
 		s.ctrl.MarkDirty(uiapp.DirtyLayout)
+	case "open_project":
+		s.confirmIfDirty(
+			"Unsaved Changes",
+			"You have unsaved changes. Discard them and open another project?",
+			"Discard & Open",
+			s.startOpenProjectDialog,
+		)
 	case "save_project":
-		go func() {
-			dest, err := s.ctrl.SaveActiveProject(context.Background())
-			if err != nil {
-				s.ctrl.LogConsole("FILE", "Save project failed: %v", err)
-			} else {
-				s.ctrl.LogConsole("FILE", "Saved project to %s", dest)
-			}
-			s.ctrl.MarkDirty(uiapp.DirtyLayout)
-		}()
+		if !s.ctrl.HasProjectPath() {
+			s.startSaveProjectAsDialog()
+		} else {
+			go func() {
+				dest, err := s.ctrl.SaveActiveProject(context.Background())
+				if err != nil {
+					s.ctrl.LogConsole("FILE", "Save project failed: %v", err)
+					s.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("Save failed: %v", err), 5*time.Second)
+				} else {
+					s.ctrl.LogConsole("FILE", "Saved project to %s", dest)
+					s.ctrl.PushToast(appbase.ToastSuccess, fmt.Sprintf("Saved %s", filepath.Base(dest)), 4*time.Second)
+				}
+				s.ctrl.MarkDirty(uiapp.DirtyLayout)
+			}()
+		}
+	case "save_project_as":
+		s.startSaveProjectAsDialog()
+	case "quit", "exit", "close_window":
+		s.requestWindowClose()
 	case "lock_vault_password":
 		s.ctrl.SetLockModalOpen(true)
 		s.ctrl.MarkDirty(uiapp.DirtyLayout)
@@ -270,44 +288,39 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.ctrl.LockVaultAndReturnToStart()
 		s.startScreen.RefreshProjects()
 	case "new_blank":
-		_ = s.ctrl.LoadReferenceAircraft("blank")
-		s.ctrl.LogConsole("FILE", "Created new blank aircraft")
+		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and create a new blank aircraft?", "Discard & New", func() {
+			_ = s.ctrl.LoadReferenceAircraft("blank")
+			s.ctrl.LogConsole("FILE", "Created new blank aircraft")
+		})
 	case "load_nara_x1":
-		_ = s.ctrl.LoadWorkstationPreset("nara-x1")
-		s.ctrl.LogConsole("FILE", "Loaded Nara-X1")
+		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load Nara-X1?", "Discard & Load", func() {
+			_ = s.ctrl.LoadWorkstationPreset("nara-x1")
+			s.ctrl.LogConsole("FILE", "Loaded Nara-X1")
+		})
 	case "load_daphne_02":
-		_ = s.ctrl.LoadWorkstationPreset("daphne-02")
-		s.ctrl.LogConsole("FILE", "Loaded Daphne-02")
+		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load Daphne-02?", "Discard & Load", func() {
+			_ = s.ctrl.LoadWorkstationPreset("daphne-02")
+			s.ctrl.LogConsole("FILE", "Loaded Daphne-02")
+		})
 	case "load_b747":
-		_ = s.ctrl.LoadReferenceAircraft("ref2_b747")
-		s.ctrl.LogConsole("FILE", "Loaded Boeing 747 Airliner")
+		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load Boeing 747 Airliner?", "Discard & Load", func() {
+			_ = s.ctrl.LoadReferenceAircraft("ref2_b747")
+			s.ctrl.LogConsole("FILE", "Loaded Boeing 747 Airliner")
+		})
 	case "load_c172":
-		_ = s.ctrl.LoadReferenceAircraft("ref1_c172")
-		s.ctrl.LogConsole("FILE", "Loaded Cessna 172 Trainer")
+		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load Cessna 172 Trainer?", "Discard & Load", func() {
+			_ = s.ctrl.LoadReferenceAircraft("ref1_c172")
+			s.ctrl.LogConsole("FILE", "Loaded Cessna 172 Trainer")
+		})
 	case "load_hale":
-		_ = s.ctrl.LoadReferenceAircraft("ref4_hale")
-		s.ctrl.LogConsole("FILE", "Loaded HALE UAV")
+		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load HALE UAV?", "Discard & Load", func() {
+			_ = s.ctrl.LoadReferenceAircraft("ref4_hale")
+			s.ctrl.LogConsole("FILE", "Loaded HALE UAV")
+		})
 	case "export_tdp":
-		if path, err := s.ctrl.ExportTDPToTemp(); err != nil {
-			if errors.Is(err, evalgate.ErrLicenseRequired) {
-				s.ctrl.NotifyLicenseRequired("TDP", "ASME Y14.5 / ISO 128 TDP export requires an offline .nplic license.")
-			} else {
-				s.ctrl.LogConsole("TDP", "Export failed: %v", err)
-			}
-		} else {
-			s.ctrl.LogConsole("TDP", "Exported TDP package to %s", path)
-		}
+		s.startExportDialog("tdp")
 	case "export_pdf", "export_step", "export_dxf", "export_iges", "export_gltf", "export_3mf", "export_stl":
-		fmtID := strings.TrimPrefix(cmdID, "export_")
-		if path, err := s.ctrl.ExportFormatToTemp(fmtID); err != nil {
-			if errors.Is(err, evalgate.ErrLicenseRequired) {
-				s.ctrl.NotifyLicenseRequired("EXPORT", err.Error())
-			} else {
-				s.ctrl.LogConsole("EXPORT", "Export %s failed: %v", strings.ToUpper(fmtID), err)
-			}
-		} else {
-			s.ctrl.LogConsole("EXPORT", "Exported %s to %s", strings.ToUpper(fmtID), path)
-		}
+		s.startExportDialog(strings.TrimPrefix(cmdID, "export_"))
 	case "ws_cockpit_live":
 		s.setDocTabByID("flight")
 		s.ctrl.RequestFocusPanel("cockpit_systems")
@@ -436,7 +449,6 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 	case "import_blueprint_plane":
 		s.bpModalOpen = true
 		s.bpModalErr = ""
-		s.ctrl.SetTextInputFocused(true)
 	case "toggle_left_dock":
 		s.ctrl.ShowLeftDock = !s.ctrl.ShowLeftDock
 		if s.ctrl.ShowLeftDock {
@@ -639,14 +651,13 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				s.bpModalOpen = false
 				s.bpModalErr = ""
 				s.pluginsModalOpen = false
-				s.ctrl.SetTextInputFocused(false)
 				s.ctrl.MarkDirty(uiapp.DirtyLayout)
 			}
 		}
 		return
 	}
-	if s.ctrl.IsCmdPaletteOpen() || s.shortcutsModal.IsOpen() || (s.licenseModal != nil && s.licenseModal.IsOpen()) {
-		// CommandPalette, ShortcutsModal, and LicenseModal handle Escape and text input while open.
+	if s.pendingConfirm != nil || s.ctrl.IsCmdPaletteOpen() || s.shortcutsModal.IsOpen() || (s.licenseModal != nil && s.licenseModal.IsOpen()) {
+		// ConfirmModal, CommandPalette, ShortcutsModal, and LicenseModal handle Escape and text input while open.
 		return
 	}
 	if s.ctrl.LiveFlyActive {
@@ -686,12 +697,12 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 		return
 	}
 
-	textFocused := s.ctrl.IsTextInputFocused()
+	textFocused := s.isTextInputFocused()
 	cseFocused := s.ctrl.IsCSEFocused()
 	isoPanel, _ := s.registry["blueprint_sheet"].(isoSheetDismissible)
 	isoOpen := isoPanel != nil && isoPanel.IsISOSheetOpen()
 
-	filters := make([]event.Filter, 0, 32)
+	filters := make([]event.Filter, 0, 34)
 	filters = append(filters, key.Filter{Name: key.NameEscape})
 	if !textFocused {
 		filters = append(filters,
@@ -701,6 +712,8 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 			key.Filter{Name: "4", Required: key.ModShortcut},
 			key.Filter{Name: "5", Required: key.ModShortcut},
 			key.Filter{Name: "N", Required: key.ModShortcut},
+			key.Filter{Name: "O", Required: key.ModShortcut},
+			key.Filter{Name: "Q", Required: key.ModShortcut},
 			key.Filter{Name: "K", Required: key.ModShortcut},
 			key.Filter{Name: key.NameF5},
 			key.Filter{Name: "?", Optional: key.ModShift},
@@ -760,31 +773,35 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 					} else {
 						s.dispatchCommand("undo")
 					}
-				} else if ke.Modifiers == key.ModShift && !s.ctrl.IsTextInputFocused() {
+				} else if ke.Modifiers == key.ModShift && !textFocused {
 					s.ctrl.CenterSelectedOnAxis(2)
 				}
 			case "Y":
 				if ke.Modifiers.Contain(key.ModShortcut) {
 					s.dispatchCommand("redo")
-				} else if ke.Modifiers == key.ModShift && !s.ctrl.IsTextInputFocused() {
+				} else if ke.Modifiers == key.ModShift && !textFocused {
 					s.ctrl.CenterSelectedOnAxis(1)
 				}
 			case "N":
 				s.dispatchCommand("new_blank")
+			case "O":
+				if ke.Modifiers.Contain(key.ModShortcut) {
+					s.dispatchCommand("open_project")
+				}
 			case "K":
 				s.cmdPalette.Open()
 			case "?", "/":
-				if (ke.Name == "?" || ke.Modifiers.Contain(key.ModShift)) && !s.ctrl.IsTextInputFocused() {
+				if (ke.Name == "?" || ke.Modifiers.Contain(key.ModShift)) && !textFocused {
 					s.dispatchCommand("show_shortcuts")
 				}
 			case "B":
-				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+				if ke.Modifiers == 0 && !textFocused {
 					s.ctrl.MirrorMode = !s.ctrl.MirrorMode
 					s.ctrl.MarkDirty(uiapp.DirtyLayout)
 					s.ctrl.LogConsole("CAD", "Symmetry (Mirror) = %v", s.ctrl.MirrorMode)
 				}
 			case key.NameTab:
-				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+				if ke.Modifiers == 0 && !textFocused {
 					m := s.ctrl.Store.Snapshot()
 					if m != nil && s.ctrl.ActiveFuselageIndex(m) >= 0 {
 						s.ctrl.SetLoopEditorOpen(!s.ctrl.ShowLoopEditor)
@@ -792,10 +809,14 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				}
 			case "S":
 				if ke.Modifiers.Contain(key.ModShortcut) {
-					s.dispatchCommand("save_project")
-				} else if ke.Modifiers.Contain(key.ModShift) && !s.ctrl.IsTextInputFocused() {
+					if ke.Modifiers.Contain(key.ModShift) {
+						s.dispatchCommand("save_project_as")
+					} else {
+						s.dispatchCommand("save_project")
+					}
+				} else if ke.Modifiers.Contain(key.ModShift) && !textFocused {
 					s.ctrl.StepSelectedRotation(1, -1)
-				} else if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+				} else if ke.Modifiers == 0 && !textFocused {
 					s.ctrl.SetWingShapeMode(false)
 					s.ctrl.SetFuselageShapeMode(false)
 					s.ctrl.SetGizmoTool("scale")
@@ -803,43 +824,45 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 			case "E":
 				if ke.Modifiers.Contain(key.ModShortcut) {
 					s.dispatchCommand("export_tdp")
-				} else if ke.Modifiers.Contain(key.ModShift) && !s.ctrl.IsTextInputFocused() {
+				} else if ke.Modifiers.Contain(key.ModShift) && !textFocused {
 					s.ctrl.StepSelectedRotation(0, +1)
-				} else if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+				} else if ke.Modifiers == 0 && !textFocused {
 					if s.ctrl.ExtrudeSelected() {
 						s.ctrl.LogConsole("CAD", "Extruded selected component")
 					}
 				}
 			case "Q":
-				if ke.Modifiers.Contain(key.ModShift) && !s.ctrl.IsTextInputFocused() {
+				if ke.Modifiers.Contain(key.ModShortcut) {
+					s.dispatchCommand("quit")
+				} else if ke.Modifiers.Contain(key.ModShift) && !textFocused {
 					s.ctrl.StepSelectedRotation(0, -1)
 				}
 			case "A":
-				if ke.Modifiers.Contain(key.ModShift) && !s.ctrl.IsTextInputFocused() {
+				if ke.Modifiers.Contain(key.ModShift) && !textFocused {
 					s.ctrl.StepSelectedRotation(2, -1)
 				}
 			case "D":
-				if ke.Modifiers.Contain(key.ModShift) && !s.ctrl.IsTextInputFocused() {
+				if ke.Modifiers.Contain(key.ModShift) && !textFocused {
 					s.ctrl.StepSelectedRotation(2, +1)
 				}
 			case "V":
-				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+				if ke.Modifiers == 0 && !textFocused {
 					s.dispatchCommand("tool_select")
 				}
 			case "G":
-				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+				if ke.Modifiers == 0 && !textFocused {
 					s.ctrl.SetWingShapeMode(false)
 					s.ctrl.SetFuselageShapeMode(false)
 					s.ctrl.SetGizmoTool("move")
 				}
 			case "R":
-				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+				if ke.Modifiers == 0 && !textFocused {
 					s.ctrl.SetWingShapeMode(false)
 					s.ctrl.SetFuselageShapeMode(false)
 					s.ctrl.SetGizmoTool("rotate")
 				}
 			case "M":
-				if !s.ctrl.IsTextInputFocused() && !s.ctrl.IsCSEFocused() {
+				if !textFocused && !s.ctrl.IsCSEFocused() {
 					if ke.Modifiers == key.ModShift {
 						s.dispatchCommand("mirror_selected_y")
 					} else if ke.Modifiers == 0 {
@@ -847,15 +870,15 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 					}
 				}
 			case key.NameUpArrow:
-				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+				if ke.Modifiers == 0 && !textFocused {
 					s.ctrl.StepActiveStation(-1)
 				}
 			case key.NameDownArrow:
-				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+				if ke.Modifiers == 0 && !textFocused {
 					s.ctrl.StepActiveStation(+1)
 				}
 			case key.NameDeleteForward, key.NameDeleteBackward:
-				if !s.ctrl.IsTextInputFocused() {
+				if !textFocused {
 					if s.ctrl.ShowLoopEditor {
 						if lp, ok := s.registry["loop_editor"].(*panels.LoopEditorPanel); ok && lp != nil && lp.HasSelectedVertices() {
 							lp.DeleteSelectedVertices()
@@ -874,7 +897,7 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 					}
 				}
 			case "F":
-				if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+				if ke.Modifiers == 0 && !textFocused {
 					if s.ctrl.IsFocusActive() {
 						s.ctrl.UnfocusPart()
 					} else if s.ctrl.SelectedComp > 0 || s.ctrl.SelectedHardwareID != "" {
@@ -884,9 +907,9 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 					}
 				}
 			case "X":
-				if ke.Modifiers == key.ModShift && !s.ctrl.IsTextInputFocused() {
+				if ke.Modifiers == key.ModShift && !textFocused {
 					s.ctrl.CenterSelectedOnAxis(0)
-				} else if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+				} else if ke.Modifiers == 0 && !textFocused {
 					if s.ctrl.Shading == swrast.ShadingXRay {
 						s.dispatchCommand("shade_solid")
 					} else {
@@ -894,9 +917,9 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 					}
 				}
 			case "W":
-				if ke.Modifiers.Contain(key.ModShift) && !s.ctrl.IsTextInputFocused() {
+				if ke.Modifiers.Contain(key.ModShift) && !textFocused {
 					s.ctrl.StepSelectedRotation(1, +1)
-				} else if ke.Modifiers == 0 && !s.ctrl.IsTextInputFocused() {
+				} else if ke.Modifiers == 0 && !textFocused {
 					if s.ctrl.Shading == swrast.ShadingWireframeHLR {
 						s.dispatchCommand("shade_solid")
 					} else {
@@ -913,9 +936,8 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 					wb.CloseMenu()
 					s.aircraftPickerOpen = false
 					s.ctrl.MarkDirty(uiapp.DirtyLayout)
-				} else if s.ctrl.IsTextInputFocused() {
+				} else if textFocused {
 					gtx.Execute(key.FocusCmd{Tag: nil})
-					s.ctrl.SetTextInputFocused(false)
 					s.ctrl.MarkDirty(uiapp.DirtyLayout)
 				} else if vp != nil && vp.DismissOpenPopups() {
 					// Closed viewport context menu / popover / Cycles overlay.

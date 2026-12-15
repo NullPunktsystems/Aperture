@@ -54,6 +54,16 @@ func (c *Controller) ActiveToasts() []appbase.Toast {
 	return q.Active()
 }
 
+// DismissToast removes a toast notification by ID and marks layout dirty.
+func (c *Controller) DismissToast(id uint64) {
+	q := c.ToastQueue()
+	if q == nil {
+		return
+	}
+	q.Dismiss(id)
+	c.MarkDirty(DirtyLayout)
+}
+
 // LoadUserPreferences loads persisted Aperture workstation preferences via appbase.
 func LoadUserPreferences(path string) (appbase.Preferences, error) {
 	return appbase.LoadPreferences(path)

@@ -18,6 +18,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/server"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
 )
 
@@ -181,6 +182,34 @@ func (c *Controller) IsProjectEncrypted() bool {
 	return c.projectEncrypted.Load()
 }
 
+// HasProjectPath reports whether the active project has an associated local file
+// path or remote vault ID (as opposed to an unsaved scratch workspace).
+func (c *Controller) HasProjectPath() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.RLock()
+	has := strings.TrimSpace(c.ProjectPath) != "" || strings.TrimSpace(c.RemoteVaultID) != ""
+	c.mu.RUnlock()
+	return has
+}
+
+// DefaultProjectSaveName returns a safe default filename ("<slug>.aperture") for Save As dialogs.
+func (c *Controller) DefaultProjectSaveName() string {
+	var name string
+	if c != nil {
+		c.mu.RLock()
+		name = strings.TrimSpace(c.ProjectName)
+		c.mu.RUnlock()
+		if name == "" && c.Store != nil {
+			if snap := c.Store.Snapshot(); snap != nil {
+				name = strings.TrimSpace(snap.Meta.Name)
+			}
+		}
+	}
+	return SlugifyProjectName(name) + ".aperture"
+}
+
 func (c *Controller) replaceVaultSecretLocked(next *storage.SecretBuf) {
 	if c.vaultSecret != nil && c.vaultSecret != next {
 		c.vaultSecret.Destroy()
@@ -247,6 +276,7 @@ func (c *Controller) ApplyProjectBundle(
 	c.SelectedComp = 0
 	c.SelectedHardwareID = ""
 	c.clearMultiSelectionLocked()
+	c.resetUndoAndDirtyLocked()
 	c.showStartScreen.Store(false)
 	c.showLockModal.Store(false)
 	c.mu.Unlock()
@@ -272,8 +302,14 @@ func (c *Controller) CreateNewProjectLocal(
 	if cleanName == "" {
 		cleanName = "Untitled Airframe"
 	}
-	if strings.TrimSpace(targetPath) == "" {
+	targetPath = strings.TrimSpace(targetPath)
+	if targetPath == "" {
 		targetPath = filepath.Join(DefaultProjectsDir(), SlugifyProjectName(cleanName)+".aperture")
+	}
+	if _, err := os.Lstat(targetPath); err == nil {
+		return fmt.Errorf("project %q already exists at %s; choose a different name", cleanName, targetPath)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect project path: %w", err)
 	}
 	if err := c.LoadReferenceAircraft(templateID); err != nil {
 		return err
@@ -309,6 +345,7 @@ func (c *Controller) CreateNewProjectLocal(
 		c.mu.Lock()
 		c.replaceVaultSecretLocked(sb)
 		c.projectEncrypted.Store(true)
+		c.resetUndoAndDirtyLocked()
 		c.showStartScreen.Store(false)
 		c.mu.Unlock()
 		c.LogConsole("VAULT", "Created encrypted project vault: %s", targetPath)
@@ -319,6 +356,7 @@ func (c *Controller) CreateNewProjectLocal(
 		c.mu.Lock()
 		c.replaceVaultSecretLocked(nil)
 		c.projectEncrypted.Store(false)
+		c.resetUndoAndDirtyLocked()
 		c.showStartScreen.Store(false)
 		c.mu.Unlock()
 		c.LogConsole("FILE", "Created project: %s", targetPath)
@@ -380,6 +418,7 @@ func (c *Controller) CreateNewProjectRemote(
 		c.projectEncrypted.Store(true)
 		c.RemoteVaultID = sum.VaultID
 		c.RemoteVaultRev = sum.Revision
+		c.resetUndoAndDirtyLocked()
 		c.showStartScreen.Store(false)
 		c.mu.Unlock()
 		c.LogConsole("VAULT", "Created remote blind vault %s (rev %d)", sum.VaultID, sum.Revision)
@@ -399,6 +438,7 @@ func (c *Controller) CreateNewProjectRemote(
 	c.projectEncrypted.Store(false)
 	c.RemoteVaultID = ""
 	c.RemoteVaultRev = 0
+	c.resetUndoAndDirtyLocked()
 	c.showStartScreen.Store(false)
 	c.mu.Unlock()
 	c.LogConsole("SERVER", "Created remote project %s (%s)", projSnap.Name, projSnap.ID)
@@ -513,6 +553,7 @@ func (c *Controller) SaveActiveProject(ctx context.Context) (string, error) {
 		c.mu.Lock()
 		c.RemoteVaultRev = sum.Revision
 		c.mu.Unlock()
+		c.MarkSaved()
 		return fmt.Sprintf("remote:%s@r%d", sum.VaultID, sum.Revision), nil
 	}
 
@@ -533,6 +574,7 @@ func (c *Controller) SaveActiveProject(ctx context.Context) (string, error) {
 		if err := storage.SaveProjectEncryptedWithSecret(localPath, bundle, sb); err != nil {
 			return "", err
 		}
+		c.MarkSaved()
 		_, _ = c.DispatchPluginHook(ctx, userplugin.EventOnSave, map[string]any{"path": localPath, "encrypted": true})
 		return localPath, nil
 	}
@@ -540,8 +582,60 @@ func (c *Controller) SaveActiveProject(ctx context.Context) (string, error) {
 	if err := storage.SaveProjectBundleFile(localPath, bundle); err != nil {
 		return "", err
 	}
+	c.MarkSaved()
 	_, _ = c.DispatchPluginHook(ctx, userplugin.EventOnSave, map[string]any{"path": localPath, "encrypted": false})
 	return localPath, nil
+}
+
+// SaveActiveProjectAs saves the active project to targetPath (appending ".aperture"
+// if absent), updates the active local ProjectPath, clears dirty state, and pushes a toast.
+func (c *Controller) SaveActiveProjectAs(ctx context.Context, targetPath string) (string, error) {
+	if c == nil || c.Store == nil {
+		return "", errors.New("app: controller not initialized")
+	}
+	targetPath = strings.TrimSpace(targetPath)
+	if targetPath == "" {
+		return "", errors.New("app: save path must not be empty")
+	}
+	if !strings.HasSuffix(strings.ToLower(targetPath), ".aperture") {
+		targetPath += ".aperture"
+	}
+
+	bundle := c.BuildProjectBundle()
+
+	c.mu.RLock()
+	enc := c.projectEncrypted.Load()
+	sb := c.vaultSecret
+	c.mu.RUnlock()
+
+	if enc {
+		if sb == nil || sb.Destroyed() {
+			return "", storage.ErrVaultLocked
+		}
+		if err := storage.SaveProjectEncryptedWithSecret(targetPath, bundle, sb); err != nil {
+			return "", err
+		}
+	} else {
+		if err := storage.SaveProjectBundleFile(targetPath, bundle); err != nil {
+			return "", err
+		}
+	}
+
+	c.mu.Lock()
+	c.ProjectPath = targetPath
+	c.RemoteVaultID = ""
+	c.RemoteVaultRev = 0
+	c.mu.Unlock()
+
+	c.MarkSaved()
+	_, _ = c.DispatchPluginHook(ctx, userplugin.EventOnSave, map[string]any{"path": targetPath, "encrypted": enc})
+	if enc {
+		c.LogConsole("VAULT", "Saved encrypted project vault to %s", targetPath)
+	} else {
+		c.LogConsole("FILE", "Saved project to %s", targetPath)
+	}
+	c.PushToast(appbase.ToastSuccess, fmt.Sprintf("Saved %s", filepath.Base(targetPath)), 4*time.Second)
+	return targetPath, nil
 }
 
 // SetOrChangeVaultPassword encrypts the active project (or rotates its password)

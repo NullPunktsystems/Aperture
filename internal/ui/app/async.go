@@ -189,7 +189,13 @@ func (c *Controller) CommitEditInteractive(cmd model.Command) error {
 	}
 	c.mu.Lock()
 	c.LiveRig = kinematics.DefaultRigForModel(cur)
-	c.undoStack = append(c.undoStack, editRecord{kind: editKindModel, desc: cmd.Description()})
+	beforeRev, afterRev := c.advanceRevLocked()
+	c.undoStack = append(c.undoStack, editRecord{
+		kind:      editKindModel,
+		desc:      cmd.Description(),
+		beforeRev: beforeRev,
+		afterRev:  afterRev,
+	})
 	c.redoStack = c.redoStack[:0]
 	c.Activity = append(c.Activity, ActivityEntry{
 		Time:    time.Now(),
@@ -233,6 +239,7 @@ func (c *Controller) CommitCombinedEditInteractive(cmd model.Command, desc strin
 	if desc == "" {
 		desc = cmd.Description()
 	}
+	beforeRev, afterRev := c.advanceRevLocked()
 	c.undoStack = append(c.undoStack, editRecord{
 		kind:      editKindCombined,
 		desc:      desc,
@@ -240,6 +247,8 @@ func (c *Controller) CommitCombinedEditInteractive(cmd model.Command, desc strin
 		hwAfter:   hwAfter,
 		selBefore: selBefore,
 		selAfter:  c.SelectedHardwareID,
+		beforeRev: beforeRev,
+		afterRev:  afterRev,
 	})
 	c.redoStack = c.redoStack[:0]
 	c.Activity = append(c.Activity, ActivityEntry{
@@ -591,6 +600,7 @@ func (c *Controller) AddHardwareFromCatalog(catalogID string) (*hardware.Hardwar
 		c.ShowRCSOverlay = false
 		c.Shading = swrast.ShadingXRay
 	}
+	beforeRev, afterRev := c.advanceRevLocked()
 	c.undoStack = append(c.undoStack, editRecord{
 		kind:      editKindHardware,
 		desc:      fmt.Sprintf("Add %s", added.Name),
@@ -598,6 +608,8 @@ func (c *Controller) AddHardwareFromCatalog(catalogID string) (*hardware.Hardwar
 		hwAfter:   c.LiveHardware.Clone(),
 		selBefore: selBefore,
 		selAfter:  added.ID,
+		beforeRev: beforeRev,
+		afterRev:  afterRev,
 	})
 	c.redoStack = c.redoStack[:0]
 	c.Activity = append(c.Activity, ActivityEntry{
@@ -633,6 +645,7 @@ func (c *Controller) commitHardwareEdit(desc string, mut func(*hardware.Hardware
 		c.setSingleSelectionLocked(0, *nextSel)
 		selAfter = *nextSel
 	}
+	beforeRev, afterRev := c.advanceRevLocked()
 	c.undoStack = append(c.undoStack, editRecord{
 		kind:      editKindHardware,
 		desc:      desc,
@@ -640,6 +653,8 @@ func (c *Controller) commitHardwareEdit(desc string, mut func(*hardware.Hardware
 		hwAfter:   c.LiveHardware.Clone(),
 		selBefore: selBefore,
 		selAfter:  selAfter,
+		beforeRev: beforeRev,
+		afterRev:  afterRev,
 	})
 	c.redoStack = c.redoStack[:0]
 	c.Activity = append(c.Activity, ActivityEntry{

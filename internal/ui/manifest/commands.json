@@ -83,7 +83,9 @@
   { "id": "toggle_bottom_dock", "category": "DOCK", "title": "Toggle Bottom Console Drawer", "keywords": ["console", "drawer", "bottom", "problems", "events"] },
   { "id": "undo", "category": "EDIT", "title": "Undo Last Edit", "shortcut": "Ctrl+Z", "keywords": ["undo", "revert"] },
   { "id": "redo", "category": "EDIT", "title": "Redo Edit", "shortcut": "Ctrl+Y", "keywords": ["redo", "reapply"] },
+  { "id": "open_project", "category": "FILE", "title": "Open Project…", "shortcut": "Ctrl+O", "keywords": ["open", "project", "load", "file", "aperture"] },
   { "id": "save_project", "category": "FILE", "title": "Save Project", "shortcut": "Ctrl+S", "keywords": ["save", "project", "vault"] },
+  { "id": "save_project_as", "category": "FILE", "title": "Save Project As…", "shortcut": "Ctrl+Shift+S", "keywords": ["save", "as", "project", "file", "aperture"] },
   { "id": "plugins_manage", "category": "PLUGINS", "title": "Plugins: Manage User Plugins", "keywords": ["plugin", "plugins", "addons", "extensions", "observables", "optimize", "plm"] },
   { "id": "show_shortcuts", "category": "HELP", "title": "Keyboard Shortcuts Reference", "shortcut": "?", "keywords": ["shortcuts", "keys", "hotkeys", "keybindings", "help"] },
   { "id": "license_settings", "category": "HELP", "title": "Offline License & Activation", "keywords": ["license", "activation", "nplic", "token", "pro", "enterprise", "watermark"] }

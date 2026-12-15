@@ -25,11 +25,14 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/materials"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"image/color"
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 )
 
 func computeLiveFlight(ctx context.Context, m *model.AircraftModel, refID string, hw *hardware.HardwareLayout, adb *db.AeroDB) (LiveFlightState, TelemetryFrame) {
@@ -375,31 +378,54 @@ func computeLiveBlueprint(ctx context.Context, m *model.AircraftModel, hw *hardw
 	return bp, findings
 }
 
-// ExportTDPToTemp writes the active Engineering TDP ZIP to a deterministic temp path.
-func (c *Controller) ExportTDPToTemp() (string, error) {
+// ExportTDPToPath writes the active Engineering TDP ZIP to outPath, updates
+// LiveBlueprint.LastExported, logs to console, and pushes a toast.
+func (c *Controller) ExportTDPToPath(outPath string) (string, error) {
+	if c == nil || c.Store == nil {
+		return "", fmt.Errorf("controller not initialized")
+	}
+	outPath = strings.TrimSpace(outPath)
+	if outPath == "" {
+		return "", fmt.Errorf("export path must not be empty")
+	}
 	if err := evalgate.CheckASMETDPExport(); err != nil {
 		return "", err
 	}
 	c.mu.RLock()
 	data := c.LiveBlueprint.TDPArchive
-	sha := c.LiveBlueprint.TDPSHA256
 	c.mu.RUnlock()
 	if len(data) == 0 {
 		return "", fmt.Errorf("no TDP archive built yet")
 	}
-	shaShort := sha
-	if len(shaShort) > 12 {
-		shaShort = shaShort[:12]
-	}
-	outPath := filepath.Join(os.TempDir(), fmt.Sprintf("%s_TDP_%s.zip", c.Store.Snapshot().Meta.ID, shaShort))
 	if err := os.WriteFile(outPath, data, 0o644); err != nil {
 		return "", err
 	}
 	c.mu.Lock()
 	c.LiveBlueprint.LastExported = outPath
 	c.mu.Unlock()
+	c.LogConsole("EXPORT", "Exported TDP to %s (%d KB)", outPath, max(1, len(data)/1024))
+	c.PushToast(appbase.ToastSuccess, fmt.Sprintf("Exported TDP to %s", filepath.Base(outPath)), 4*time.Second)
 	c.MarkDirty(DirtyLayout)
 	return outPath, nil
+}
+
+// ExportTDPToTemp writes the active Engineering TDP ZIP to a deterministic temp path.
+func (c *Controller) ExportTDPToTemp() (string, error) {
+	if c == nil || c.Store == nil {
+		return "", fmt.Errorf("controller not initialized")
+	}
+	if err := evalgate.CheckASMETDPExport(); err != nil {
+		return "", err
+	}
+	c.mu.RLock()
+	sha := c.LiveBlueprint.TDPSHA256
+	c.mu.RUnlock()
+	shaShort := sha
+	if len(shaShort) > 12 {
+		shaShort = shaShort[:12]
+	}
+	outPath := filepath.Join(os.TempDir(), fmt.Sprintf("%s_TDP_%s.zip", c.Store.Snapshot().Meta.ID, shaShort))
+	return c.ExportTDPToPath(outPath)
 }
 
 // buildLiveAeroOverlay projects live L2 VLM PanelDCp values spatially onto the 3D MeshBuffer
@@ -591,6 +617,7 @@ func (c *Controller) ApplyLiveryPreset(presetID string) {
 	cp := liv.Clone()
 	c.mu.Lock()
 	c.ActiveLivery = &cp
+	c.advanceRevLocked()
 	c.mu.Unlock()
 	c.RebuildScene()
 	c.MarkDirty(DirtySceneGeom | DirtyLayout)
@@ -625,6 +652,7 @@ func (c *Controller) CycleComponentMaterial(role string) {
 		c.ActiveLivery.ComponentMaterials["hstab"] = nextID
 		c.ActiveLivery.ComponentMaterials["vtail"] = nextID
 	}
+	c.advanceRevLocked()
 	c.mu.Unlock()
 	c.RebuildScene()
 	c.MarkDirty(DirtySceneGeom | DirtyLayout)
@@ -710,6 +738,7 @@ func (c *Controller) AddLiveryDecal(kind string) {
 		c.ActiveLivery = &liv
 	}
 	c.ActiveLivery.Decals = append(c.ActiveLivery.Decals, d)
+	c.advanceRevLocked()
 	c.mu.Unlock()
 	c.RebuildScene()
 	c.MarkDirty(DirtySceneGeom | DirtyLayout)

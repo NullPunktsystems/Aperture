@@ -19,6 +19,53 @@ import (
 	"time"
 )
 
+// Dirty reports whether the active project has unsaved edits relative to the last save or load.
+func (c *Controller) Dirty() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.RLock()
+	dirty := c.currentRev != c.savedRev
+	c.mu.RUnlock()
+	return dirty
+}
+
+// MarkSaved records the current edit revision as saved so Dirty() returns false.
+func (c *Controller) MarkSaved() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.savedRev = c.currentRev
+	c.mu.Unlock()
+}
+
+// MarkUnsaved advances the edit revision for non-undoable mutations (e.g. livery or material edits).
+func (c *Controller) MarkUnsaved() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.advanceRevLocked()
+	c.mu.Unlock()
+}
+
+func (c *Controller) advanceRevLocked() (before, after uint64) {
+	before = c.currentRev
+	c.nextEditRev++
+	after = c.nextEditRev
+	c.currentRev = after
+	return before, after
+}
+
+func (c *Controller) resetUndoAndDirtyLocked() {
+	c.undoStack = nil
+	c.redoStack = nil
+	c.editHistory = nil
+	c.currentRev = 0
+	c.savedRev = 0
+}
+
 // CommitEdit applies a reversible model.Command to Store and refreshes all live physics.
 func (c *Controller) CommitEdit(cmd model.Command) error {
 	cur, _, err := c.Store.Commit(cmd)
@@ -27,7 +74,13 @@ func (c *Controller) CommitEdit(cmd model.Command) error {
 	}
 	c.mu.Lock()
 	c.LiveRig = kinematics.DefaultRigForModel(cur)
-	c.undoStack = append(c.undoStack, editRecord{kind: editKindModel, desc: cmd.Description()})
+	beforeRev, afterRev := c.advanceRevLocked()
+	c.undoStack = append(c.undoStack, editRecord{
+		kind:      editKindModel,
+		desc:      cmd.Description(),
+		beforeRev: beforeRev,
+		afterRev:  afterRev,
+	})
 	c.redoStack = c.redoStack[:0]
 	c.Activity = append(c.Activity, ActivityEntry{
 		Time:    time.Now(),
@@ -49,6 +102,7 @@ func (c *Controller) Undo() error {
 		rec := c.undoStack[n-1]
 		c.undoStack = c.undoStack[:n-1]
 		c.redoStack = append(c.redoStack, rec)
+		c.currentRev = rec.beforeRev
 		c.LiveHardware = rec.hwBefore.Clone()
 		c.setSingleSelectionLocked(0, rec.selBefore)
 		c.mu.Unlock()
@@ -79,6 +133,9 @@ func (c *Controller) Undo() error {
 	c.previewBaseScene = nil
 	if hasModelRec {
 		c.redoStack = append(c.redoStack, popped)
+		c.currentRev = popped.beforeRev
+	} else {
+		c.advanceRevLocked()
 	}
 	if isCombined && popped.hwBefore != nil {
 		c.LiveHardware = popped.hwBefore.Clone()
@@ -116,6 +173,7 @@ func (c *Controller) Redo() error {
 		rec := c.redoStack[n-1]
 		c.redoStack = c.redoStack[:n-1]
 		c.undoStack = append(c.undoStack, rec)
+		c.currentRev = rec.afterRev
 		c.LiveHardware = rec.hwAfter.Clone()
 		c.setSingleSelectionLocked(0, rec.selAfter)
 		c.mu.Unlock()
@@ -146,6 +204,9 @@ func (c *Controller) Redo() error {
 	c.previewBaseScene = nil
 	if hasModelRec {
 		c.undoStack = append(c.undoStack, popped)
+		c.currentRev = popped.afterRev
+	} else {
+		c.advanceRevLocked()
 	}
 	if isCombined && popped.hwAfter != nil {
 		c.LiveHardware = popped.hwAfter.Clone()

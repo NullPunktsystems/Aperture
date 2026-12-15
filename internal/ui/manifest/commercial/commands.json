@@ -840,6 +840,19 @@
     ]
   },
   {
+    "id": "open_project",
+    "category": "FILE",
+    "title": "Open Project\u2026",
+    "shortcut": "Ctrl+O",
+    "keywords": [
+      "open",
+      "project",
+      "load",
+      "file",
+      "aperture"
+    ]
+  },
+  {
     "id": "save_project",
     "category": "FILE",
     "title": "Save Project",
@@ -848,6 +861,19 @@
       "save",
       "project",
       "vault"
+    ]
+  },
+  {
+    "id": "save_project_as",
+    "category": "FILE",
+    "title": "Save Project As\u2026",
+    "shortcut": "Ctrl+Shift+S",
+    "keywords": [
+      "save",
+      "as",
+      "project",
+      "file",
+      "aperture"
     ]
   },
   {

@@ -313,7 +313,6 @@ func (c *Controller) SetCmdPaletteOpen(open bool) {
 	ws := c.workstationStateLocked()
 	ws.CmdPaletteOpen = open
 	c.workstationMu.Unlock()
-	c.SetTextInputFocused(open)
 	c.MarkDirty(DirtyLayout)
 }
 
