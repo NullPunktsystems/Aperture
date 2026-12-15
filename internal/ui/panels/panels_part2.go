@@ -16,6 +16,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/pick"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport"
 	"image"
 	"math"
 	"os"
@@ -158,7 +159,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 						if compID != 0 {
 							hwID := p.ctrl.ResolveHardwareIDByCompID(compID)
 							MeasurePickPart(p.ctrl, compID, hwID, th.Units)
-						} else if pt3, ok := unprojectScreenToPlaneZ(p.ctrl.Camera, pe.Position, physW, physH, p.ctrl.Camera.Target.Z); ok {
+						} else if pt3, ok := viewport.UnprojectScreenToPlaneZ(p.ctrl.Camera, pe.Position, physW, physH, p.ctrl.Camera.Target.Z); ok {
 							MeasurePickPoint(p.ctrl, pt3, "", th.Units)
 						}
 					} else if p.ctrl.WingHandlesVisible() && !(liveFlying || p.ctrl.Viewport.ShowFlightHUD) && p.tryBeginWingNodeDrag(pe.Position, physW, physH) {
@@ -216,7 +217,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				} else if p.gizmoAxis >= gizmoHitPlaneXY && p.gizmoAxis <= gizmoHitPlaneYZ {
 					fine := p.setGizmoFineDrag(pe.Modifiers)
 					normal := gizmoPlaneNormal(p.gizmoAxis, p.gizmoDragBasis)
-					if hitPt, ok := intersectScreenRayWithPlane(p.ctrl.Camera, pe.Position, physW, physH, p.gizmoDragOrigin, normal); ok {
+					if hitPt, ok := viewport.IntersectScreenRayWithPlane(p.ctrl.Camera, pe.Position, physW, physH, p.gizmoDragOrigin, normal); ok {
 						if !p.gizmoPlaneHasHit {
 							p.gizmoPlaneStart = hitPt
 							p.gizmoPlaneHasHit = true
@@ -228,7 +229,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 						}
 						p.gizmoAccumVec = delta
 					} else {
-						axA, axB := gizmoPlaneAxes(p.gizmoAxis)
+						axA, axB := viewport.GizmoPlaneAxes(p.gizmoAxis)
 						dA := projectGizmoDirDelta(p.ctrl.Camera, p.gizmoDragOrigin, p.gizmoDragBasis[axA], dxPx, dyPx, physW, physH, fine)
 						dB := projectGizmoDirDelta(p.ctrl.Camera, p.gizmoDragOrigin, p.gizmoDragBasis[axB], dxPx, dyPx, physW, physH, fine)
 						p.gizmoAccumVec = p.gizmoAccumVec.Add(p.gizmoDragBasis[axA].Scale(dA)).Add(p.gizmoDragBasis[axB].Scale(dB))
@@ -241,7 +242,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					origin := p.gizmoDragOrigin
 					dir := gizmoAxisDir(p.gizmoAxis, p.gizmoDragBasis)
 					if p.gizmoMode == "rotate" {
-						dDeg := computeGizmoRingRotateDeg(p.ctrl.Camera, origin, dir, p.lastPos, pe.Position, physW, physH, false)
+						dDeg := viewport.ComputeGizmoRingRotateDeg(p.ctrl.Camera, origin, dir, p.lastPos, pe.Position, physW, physH, false)
 						p.gizmoAccumM += dDeg / 25.0
 					} else {
 						deltaM := projectGizmoDirDelta(
@@ -665,34 +666,13 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	cachedOp.Add(gtx.Ops)
 	paint.PaintOp{}.Add(gtx.Ops)
 
-	// Draw translucent steel-blue 2D marquee selection box while Shift+Dragging
+	// Draw translucent 2D marquee selection box while Shift+Dragging
 	if p.marqueeActive {
-		x0 := int(math.Round(float64(min(p.marqueeStart.X, p.marqueeEnd.X))))
-		y0 := int(math.Round(float64(min(p.marqueeStart.Y, p.marqueeEnd.Y))))
-		x1 := int(math.Round(float64(max(p.marqueeStart.X, p.marqueeEnd.X))))
-		y1 := int(math.Round(float64(max(p.marqueeStart.Y, p.marqueeEnd.Y))))
-		if x0 < 0 {
-			x0 = 0
-		}
-		if y0 < 0 {
-			y0 = 0
-		}
-		if x1 > physW {
-			x1 = physW
-		}
-		if y1 > physH {
-			y1 = physH
-		}
-		if x1 > x0 && y1 > y0 {
-			border := th.Pal.AccentPrimary
-			fill := border
-			fill.A = 45
-			paint.FillShape(gtx.Ops, fill, clip.Rect{Min: image.Pt(x0, y0), Max: image.Pt(x1, y1)}.Op())
-			paint.FillShape(gtx.Ops, border, clip.Rect{Min: image.Pt(x0, y0), Max: image.Pt(x1, min(y0+1, y1))}.Op())
-			paint.FillShape(gtx.Ops, border, clip.Rect{Min: image.Pt(x0, max(y0, y1-1)), Max: image.Pt(x1, y1)}.Op())
-			paint.FillShape(gtx.Ops, border, clip.Rect{Min: image.Pt(x0, y0), Max: image.Pt(min(x0+1, x1), y1)}.Op())
-			paint.FillShape(gtx.Ops, border, clip.Rect{Min: image.Pt(max(x0, x1-1), y0), Max: image.Pt(x1, y1)}.Op())
-		}
+		viewport.DrawMarqueeOverlay(gtx, th, viewport.MarqueeState{
+			Active:  true,
+			Start:   p.marqueeStart,
+			Current: p.marqueeEnd,
+		})
 	}
 
 	if p.gizmoAxis >= 0 || p.wingNodeDragIdx >= 0 || p.fusNodeDragKind != "" {

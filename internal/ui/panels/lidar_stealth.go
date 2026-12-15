@@ -4,7 +4,6 @@ package panels
 
 import (
 	"fmt"
-	"image/color"
 	"math"
 	"strings"
 

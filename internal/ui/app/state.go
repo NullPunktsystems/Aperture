@@ -20,6 +20,7 @@ import (
 	structbridge "github.com/NullPunktsystems/Aperture/pkg/structures/bridge"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/app/async"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/appkit"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mechatronics"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
@@ -302,8 +303,7 @@ type Controller struct {
 	DFMFindings      []DFMFinding
 	AutoApproveMCP      bool
 	SelectedComp        uint32
-	SelectedComps       map[uint32]bool
-	SelectedHardwareIDs map[string]bool
+	multiSel            appkit.MultiSelection
 	SelectedControlID   string
 
 	// Optional IPC-triggered UI actions applied on the next Gio frame
@@ -424,9 +424,8 @@ type Controller struct {
 	cyclesCancel      context.CancelFunc
 	cyclesSeq         uint64
 
-	// Per-controller Part Focus Isolation state (guarded by focusMu; never hold focusMu while acquiring mu).
-	focusMu sync.Mutex
-	focus   *focusState
+	// Per-controller Part Focus Isolation controller (internally concurrency-safe; never hold while acquiring mu).
+	focus viewport.FocusController
 
 	// Live cross-app .np-board synchronization & Trace bridge state (guarded by mu).
 	SyncedBoard              mechatronics.MountedBoard

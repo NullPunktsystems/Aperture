@@ -7,6 +7,7 @@ import (
 	"gioui.org/f32"
 	"gioui.org/io/key"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport"
 )
 
 // Shared Contract #1: Unified Shift Fine-Precision Mode constants & helpers.
@@ -99,7 +100,7 @@ func (p *ViewportPanel) gizmoReadoutLabel(origin math3d.Vec3) string {
 			return fmt.Sprintf("ROT %s %+.1f°", axisName, qVal)
 		}
 		if p.gizmoAxis >= gizmoHitPlaneXY && p.gizmoAxis <= gizmoHitPlaneYZ {
-			plane := gizmoPlaneName(p.gizmoAxis)
+			plane := viewport.GizmoPlaneName(p.gizmoAxis)
 			snap := p.effectiveGizmoSnap("move")
 			qVec := math3d.Vec3{
 				X: applySnapOrFine(p.gizmoAccumVec.X, 0.05, snap, fine),

@@ -1,8 +1,6 @@
 package app
 
 import (
-	"slices"
-
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
@@ -10,8 +8,7 @@ import (
 )
 
 func (c *Controller) clearMultiSelectionLocked() {
-	c.SelectedComps = nil
-	c.SelectedHardwareIDs = nil
+	c.multiSel.Clear()
 }
 
 func (c *Controller) setSingleSelectionLocked(compID uint32, hwID string) {
@@ -21,62 +18,15 @@ func (c *Controller) setSingleSelectionLocked(compID uint32, hwID string) {
 	}
 	c.SelectedComp = compID
 	c.SelectedHardwareID = hwID
-	c.SelectedComps = nil
-	c.SelectedHardwareIDs = nil
-	if compID > 0 {
-		c.SelectedComps = map[uint32]bool{compID: true}
-	}
-	if hwID != "" {
-		c.SelectedHardwareIDs = map[string]bool{hwID: true}
-	}
+	c.multiSel.SetSingle(compID, hwID)
 }
 
-// ensureMultiSelectionMapsLocked migrates any single SelectedComp/SelectedHardwareID
-// into SelectedComps/SelectedHardwareIDs so direct field assignments stay consistent.
-func (c *Controller) ensureMultiSelectionMapsLocked() {
-	if c.SelectedComps == nil {
-		c.SelectedComps = make(map[uint32]bool)
+// syncMultiFromPrimaryLocked migrates any direct SelectedComp/SelectedHardwareID
+// field assignment into multiSel so legacy callers stay consistent.
+func (c *Controller) syncMultiFromPrimaryLocked() {
+	if c.multiSel.Count() == 0 && (c.SelectedComp > 0 || c.SelectedHardwareID != "") {
+		c.multiSel.SetSingle(c.SelectedComp, c.SelectedHardwareID)
 	}
-	if c.SelectedHardwareIDs == nil {
-		c.SelectedHardwareIDs = make(map[string]bool)
-	}
-	if c.SelectedComp > 0 {
-		c.SelectedComps[c.SelectedComp] = true
-	}
-	if c.SelectedHardwareID != "" {
-		c.SelectedHardwareIDs[c.SelectedHardwareID] = true
-	}
-}
-
-func (c *Controller) pickPrimaryFromMultiLocked() {
-	if len(c.SelectedComps) > 0 {
-		var best uint32
-		for cid := range c.SelectedComps {
-			if cid > 0 && (best == 0 || cid < best) {
-				best = cid
-			}
-		}
-		if best > 0 {
-			c.SelectedComp = best
-			c.SelectedHardwareID = ""
-			return
-		}
-	}
-	if len(c.SelectedHardwareIDs) > 0 {
-		var best string
-		for id := range c.SelectedHardwareIDs {
-			if id != "" && (best == "" || id < best) {
-				best = id
-			}
-		}
-		if best != "" {
-			c.SelectedComp = 0
-			c.SelectedHardwareID = best
-			return
-		}
-	}
-	c.SelectedComp = 0
-	c.SelectedHardwareID = ""
 }
 
 // ToggleSelection toggles a component or hardware item in the multi-selection set
@@ -87,31 +37,10 @@ func (c *Controller) ToggleSelection(compID uint32, hwID string, rebuild bool) {
 	}
 	c.mu.Lock()
 	prevComp := c.SelectedComp
-	c.ensureMultiSelectionMapsLocked()
-	if hwID != "" {
-		if c.SelectedHardwareIDs[hwID] {
-			delete(c.SelectedHardwareIDs, hwID)
-			if c.SelectedHardwareID == hwID {
-				c.pickPrimaryFromMultiLocked()
-			}
-		} else {
-			c.SelectedHardwareIDs[hwID] = true
-			c.SelectedHardwareID = hwID
-			c.SelectedComp = 0
-		}
-	} else if compID > 0 {
-		if c.SelectedComps[compID] {
-			delete(c.SelectedComps, compID)
-			if c.SelectedComp == compID {
-				c.pickPrimaryFromMultiLocked()
-			}
-		} else {
-			c.SelectedComps[compID] = true
-			c.SelectedComp = compID
-			c.SelectedHardwareID = ""
-		}
-	}
-	if len(c.SelectedComps)+len(c.SelectedHardwareIDs) != 1 || c.SelectedComp != prevComp || c.SelectedHardwareID != "" {
+	c.syncMultiFromPrimaryLocked()
+	c.multiSel.Toggle(compID, hwID)
+	c.SelectedComp, c.SelectedHardwareID = c.multiSel.Primary()
+	if c.multiSel.Count() != 1 || c.SelectedComp != prevComp || c.SelectedHardwareID != "" {
 		c.Viewport.EditFuselageNodes = false
 	}
 	c.mu.Unlock()
@@ -128,47 +57,12 @@ func (c *Controller) SetMultiSelection(compIDs []uint32, hwIDs []string, additiv
 	}
 	c.mu.Lock()
 	prevComp := c.SelectedComp
-	if !additive {
-		c.SelectedComp = 0
-		c.SelectedHardwareID = ""
-		c.SelectedComps = make(map[uint32]bool, len(compIDs))
-		c.SelectedHardwareIDs = make(map[string]bool, len(hwIDs))
-	} else {
-		c.ensureMultiSelectionMapsLocked()
+	if additive {
+		c.syncMultiFromPrimaryLocked()
 	}
-
-	var firstComp uint32
-	for _, cid := range compIDs {
-		if cid == 0 {
-			continue
-		}
-		c.SelectedComps[cid] = true
-		if firstComp == 0 {
-			firstComp = cid
-		}
-	}
-	var firstHW string
-	for _, id := range hwIDs {
-		if id == "" {
-			continue
-		}
-		c.SelectedHardwareIDs[id] = true
-		if firstHW == "" {
-			firstHW = id
-		}
-	}
-
-	switch {
-	case firstComp > 0:
-		c.SelectedComp = firstComp
-		c.SelectedHardwareID = ""
-	case firstHW != "":
-		c.SelectedComp = 0
-		c.SelectedHardwareID = firstHW
-	case c.SelectedComp == 0 && c.SelectedHardwareID == "":
-		c.pickPrimaryFromMultiLocked()
-	}
-	if len(c.SelectedComps)+len(c.SelectedHardwareIDs) != 1 || c.SelectedComp != prevComp || c.SelectedHardwareID != "" {
+	c.multiSel.SetMulti(compIDs, hwIDs, additive)
+	c.SelectedComp, c.SelectedHardwareID = c.multiSel.Primary()
+	if c.multiSel.Count() != 1 || c.SelectedComp != prevComp || c.SelectedHardwareID != "" {
 		c.Viewport.EditFuselageNodes = false
 	}
 	c.mu.Unlock()
@@ -179,37 +73,14 @@ func (c *Controller) SetMultiSelection(compIDs []uint32, hwIDs []string, additiv
 }
 
 func (c *Controller) selectedSnapshotsLocked() ([]uint32, []string) {
-	compSet := make(map[uint32]bool, len(c.SelectedComps)+1)
-	for cid, on := range c.SelectedComps {
-		if on && cid > 0 {
-			compSet[cid] = true
+	comps, hws := c.multiSel.Snapshots()
+	if len(comps) == 0 && len(hws) == 0 {
+		if c.SelectedComp > 0 {
+			comps = []uint32{c.SelectedComp}
+		} else if c.SelectedHardwareID != "" {
+			hws = []string{c.SelectedHardwareID}
 		}
 	}
-	if len(compSet) == 0 && len(c.SelectedHardwareIDs) == 0 && c.SelectedComp > 0 {
-		compSet[c.SelectedComp] = true
-	}
-
-	hwSet := make(map[string]bool, len(c.SelectedHardwareIDs)+1)
-	for id, on := range c.SelectedHardwareIDs {
-		if on && id != "" {
-			hwSet[id] = true
-		}
-	}
-	if len(compSet) == 0 && len(hwSet) == 0 && c.SelectedHardwareID != "" {
-		hwSet[c.SelectedHardwareID] = true
-	}
-
-	comps := make([]uint32, 0, len(compSet))
-	for cid := range compSet {
-		comps = append(comps, cid)
-	}
-	slices.Sort(comps)
-
-	hws := make([]string, 0, len(hwSet))
-	for id := range hwSet {
-		hws = append(hws, id)
-	}
-	slices.Sort(hws)
 	return comps, hws
 }
 
@@ -227,12 +98,7 @@ func (c *Controller) SelectedSnapshots() ([]uint32, []string) {
 
 // SelectionCount returns the total number of distinct selected airframe and hardware parts.
 func (c *Controller) SelectionCount() int {
-	if c == nil {
-		return 0
-	}
-	c.mu.RLock()
-	comps, hws := c.selectedSnapshotsLocked()
-	c.mu.RUnlock()
+	comps, hws := c.SelectedSnapshots()
 	return len(comps) + len(hws)
 }
 
@@ -248,8 +114,8 @@ func (c *Controller) IsComponentSelected(compID uint32) bool {
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	if len(c.SelectedComps) > 0 || len(c.SelectedHardwareIDs) > 0 {
-		return c.SelectedComps[compID]
+	if c.multiSel.Count() > 0 {
+		return c.multiSel.IsCompSelected(compID)
 	}
 	return c.SelectedComp == compID
 }
@@ -261,8 +127,8 @@ func (c *Controller) IsHardwareSelected(hwID string) bool {
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	if len(c.SelectedComps) > 0 || len(c.SelectedHardwareIDs) > 0 {
-		return c.SelectedHardwareIDs[hwID]
+	if c.multiSel.Count() > 0 {
+		return c.multiSel.IsItemSelected(hwID)
 	}
 	return c.SelectedHardwareID == hwID
 }
@@ -281,13 +147,13 @@ func computeSelectionCentroid(comps []uint32, hws []string, m *model.AircraftMod
 	if len(comps) == 0 && len(hws) == 0 {
 		return math3d.Vec3{}, false
 	}
+	var sel, _ = comps, hws
 	var sum math3d.Vec3
 	count := 0
 	if m != nil {
 		nFus := len(m.Geometry.Fuselages)
-		for _, cid := range comps {
-			pt, ok := componentCenter3D(m, meshBuf, cid, nFus)
-			if ok {
+		for _, cid := range sel {
+			if pt, ok := componentCenter3D(m, meshBuf, cid, nFus); ok {
 				sum = sum.Add(pt)
 				count++
 			}

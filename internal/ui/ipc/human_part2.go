@@ -101,7 +101,7 @@ func (s *Server) executeHumanAction(
 		details["pick_rect_ms"] = ms
 
 	case "gizmo_drag":
-		axis, err := parseGizmoAxis(act.Axis)
+		axis, err := humanaudit.ParseGizmoAxis(act.Axis)
 		if err != nil {
 			return HumanActionResult{}, false, "", err
 		}
@@ -171,75 +171,56 @@ func (s *Server) executeHumanAction(
 }
 
 func (s *Server) executeHumanKey(rawKey string, details map[string]any) (bool, error) {
-	k := strings.ToLower(strings.TrimSpace(rawKey))
-	details["key"] = rawKey
-
 	s.ipcMu.Lock()
 	defer s.ipcMu.Unlock()
 
-	switch k {
-	case "delete", "backspace":
-		if _, hwID := s.ctrl.GetSelection(); hwID != "" {
-			removed := s.ctrl.RemoveHardware(hwID)
-			if removed {
-				s.ctrl.SetSelection(0, "", false)
+	mutated, keyDetails, err := humanaudit.DispatchKeyAction(rawKey, humanaudit.KeyDispatchHandlers{
+		OnDelete: func(d map[string]any) bool {
+			if _, hwID := s.ctrl.GetSelection(); hwID != "" {
+				removed := s.ctrl.RemoveHardware(hwID)
+				if removed {
+					s.ctrl.SetSelection(0, "", false)
+				}
+				d["deleted_hardware"] = removed
+				return removed
 			}
-			details["deleted_hardware"] = removed
-			return removed, nil
-		}
-		deleted := s.ctrl.DeleteSelectedComponent()
-		details["deleted_component"] = deleted
-		return deleted, nil
-
-	case "ctrl+z":
-		err := s.ctrl.Undo()
-		details["undone"] = err == nil
-		return err == nil, nil
-
-	case "ctrl+y":
-		err := s.ctrl.Redo()
-		details["redone"] = err == nil
-		return err == nil, nil
-
-	case "esc", "escape":
-		s.ctrl.SetActiveGizmoAxis(-1)
-		s.multiSelectedIDs = nil
-		s.ctrl.SetSelection(0, "", true)
-		details["cleared_selection"] = true
-		return false, nil
-
-	case "f":
-		s.fitCameraLocked()
-		details["fitted"] = true
-		return false, nil
-
-	case "x":
-		if s.ctrl.Shading == swrast.ShadingXRay {
+			deleted := s.ctrl.DeleteSelectedComponent()
+			d["deleted_component"] = deleted
+			return deleted
+		},
+		OnUndo: s.ctrl.Undo,
+		OnRedo: s.ctrl.Redo,
+		OnEscape: func() {
+			s.ctrl.SetActiveGizmoAxis(-1)
+			s.multiSelectedIDs = nil
+			s.ctrl.SetSelection(0, "", true)
+		},
+		OnFitCamera: s.fitCameraLocked,
+		OnToggleXRay: func() bool {
 			s.ctrl.ShowRCSOverlay = false
-			s.ctrl.Shading = swrast.ShadingMatte
-		} else {
+			if s.ctrl.Shading == swrast.ShadingXRay {
+				s.ctrl.Shading = swrast.ShadingMatte
+			} else {
+				s.ctrl.Shading = swrast.ShadingXRay
+			}
+			s.ctrl.RebuildScene()
+			return s.ctrl.Shading == swrast.ShadingXRay
+		},
+		OnToggleWireframe: func() bool {
 			s.ctrl.ShowRCSOverlay = false
-			s.ctrl.Shading = swrast.ShadingXRay
-		}
-		s.ctrl.RebuildScene()
-		details["xray"] = s.ctrl.Shading == swrast.ShadingXRay
-		return false, nil
-
-	case "w":
-		if s.ctrl.Shading == swrast.ShadingWireframeHLR {
-			s.ctrl.ShowRCSOverlay = false
-			s.ctrl.Shading = swrast.ShadingMatte
-		} else {
-			s.ctrl.ShowRCSOverlay = false
-			s.ctrl.Shading = swrast.ShadingWireframeHLR
-		}
-		s.ctrl.RebuildScene()
-		details["wireframe"] = s.ctrl.Shading == swrast.ShadingWireframeHLR
-		return false, nil
-
-	default:
-		return false, fmt.Errorf("unsupported key %q (allowed: Delete, Backspace, Ctrl+Z, Ctrl+Y, Esc, F, X, W)", rawKey)
+			if s.ctrl.Shading == swrast.ShadingWireframeHLR {
+				s.ctrl.Shading = swrast.ShadingMatte
+			} else {
+				s.ctrl.Shading = swrast.ShadingWireframeHLR
+			}
+			s.ctrl.RebuildScene()
+			return s.ctrl.Shading == swrast.ShadingWireframeHLR
+		},
+	})
+	for k, v := range keyDetails {
+		details[k] = v
 	}
+	return mutated, err
 }
 
 func (s *Server) fitCameraLocked() {
@@ -679,19 +660,6 @@ func sanitizeScreenshotPath(raw, prefix string) (string, error) {
 		return "", fmt.Errorf("refusing to overwrite symlink %q", safeFile)
 	}
 	return safeFile, nil
-}
-
-func parseGizmoAxis(raw string) (int, error) {
-	switch strings.ToUpper(strings.TrimSpace(raw)) {
-	case "X", "0":
-		return 0, nil
-	case "Y", "1":
-		return 1, nil
-	case "Z", "2":
-		return 2, nil
-	default:
-		return -1, fmt.Errorf("invalid gizmo axis %q (expected X, Y, or Z)", raw)
-	}
 }
 
 func applyDocTab(ctrl *app.Controller, raw string) {

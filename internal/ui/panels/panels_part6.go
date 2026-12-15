@@ -10,9 +10,9 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport"
 	"image/color"
 	"math"
 	"strings"
@@ -384,7 +384,7 @@ func (p *ViewportPanel) finishGizmoDrag(commit bool) {
 	}
 
 	if commit && axis >= gizmoHitPlaneXY && axis <= gizmoHitPlaneYZ {
-		planeName := gizmoPlaneName(axis)
+		planeName := viewport.GizmoPlaneName(axis)
 		if hasHW && hwID != "" {
 			if next, ok := applyHardwareGizmoTranslateVec(origHW, qVec); ok {
 				p.ctrl.UpdateHardwareItem(hwID, func(it *hardware.HardwareItem) {
@@ -741,45 +741,6 @@ func textLinesPanel(gtx layout.Context, th *theme.Theme, lines []string) layout.
 	lbl.TextSize = unit.Sp(12.5)
 	lbl.Color = th.Pal.TextPrimary
 	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, lbl.Layout)
-}
-
-func unprojectScreenToPlaneZ(cam camera.State, pos f32.Point, w, h int, planeZ float64) (math3d.Vec3, bool) {
-	if w <= 0 || h <= 0 {
-		return math3d.Vec3{}, false
-	}
-	eye := cam.Eye()
-	right, up, fwd := cam.Basis()
-	ndcX := (float64(pos.X)/float64(w))*2.0 - 1.0
-	ndcY := 1.0 - (float64(pos.Y)/float64(h))*2.0
-	aspect := float64(w) / float64(h)
-
-	var rayOrigin, rayDir math3d.Vec3
-	if cam.Proj == camera.Orthographic {
-		halfH := cam.OrthoHalfH
-		if halfH <= 0.1 {
-			halfH = 6.0
-		}
-		halfW := halfH * aspect
-		rayOrigin = eye.Add(right.Scale(ndcX * halfW)).Add(up.Scale(ndcY * halfH))
-		rayDir = fwd
-	} else {
-		fovRad := cam.FOVDeg * math.Pi / 180.0
-		if fovRad <= 0.05 {
-			fovRad = 40.0 * math.Pi / 180.0
-		}
-		tanHalf := math.Tan(fovRad * 0.5)
-		rayOrigin = eye
-		rawDir := fwd.Add(right.Scale(ndcX * aspect * tanHalf)).Add(up.Scale(ndcY * tanHalf))
-		rayDir = rawDir.Scale(1.0 / math.Max(rawDir.Norm(), 1e-9))
-	}
-	if math.Abs(rayDir.Z) < 1e-5 {
-		return cam.Target, true
-	}
-	t := (planeZ - rayOrigin.Z) / rayDir.Z
-	if t <= 0 {
-		return cam.Target, false
-	}
-	return rayOrigin.Add(rayDir.Scale(t)), true
 }
 
 func (p *ViewportPanel) computeWingFromNodeDrag(pos f32.Point, physW, physH int) model.WingSpec {
