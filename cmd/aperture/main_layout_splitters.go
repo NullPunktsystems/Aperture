@@ -7,16 +7,12 @@ import (
 	"sync"
 
 	"gioui.org/layout"
-	"gioui.org/op"
 	"gioui.org/unit"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 )
 
 const (
-	minRightDockWidthDp  = 280
-	maxRightDockWidthDp  = 520
-	minCenterViewportDp  = 360
 	dockSplitterHitDp    = 6
 	minSplitPaneWidthDp  = 220
 	minSplitPaneHeightDp = 140
@@ -31,26 +27,6 @@ func getDockNodeSplitter(n *dock.Node) *components.DragSplitter {
 	sp := &components.DragSplitter{}
 	actual, _ := dockNodeSplitters.LoadOrStore(n, sp)
 	return actual.(*components.DragSplitter)
-}
-
-func clampRightDockWidthDp(widthDp, winWidthDp, leftUsedDp float32) float32 {
-	if widthDp < minRightDockWidthDp {
-		widthDp = minRightDockWidthDp
-	}
-	maxW := float32(maxRightDockWidthDp)
-	if winWidthDp > 0 {
-		avail := winWidthDp - leftUsedDp - minCenterViewportDp
-		if avail < minRightDockWidthDp {
-			avail = minRightDockWidthDp
-		}
-		if avail < maxW {
-			maxW = avail
-		}
-	}
-	if widthDp > maxW {
-		widthDp = maxW
-	}
-	return widthDp
 }
 
 func clampDockSplitRatio(ratio float32, totalPx, minFirstPx, minSecondPx int) float32 {
@@ -92,140 +68,6 @@ func truncateMenuLabel(s string, maxRunes int) string {
 	return string(r[:maxRunes-1]) + "…"
 }
 
-type headerTier struct {
-	searchLbl   string
-	presetRunes int
-	shortDocks  bool
-	hideSearch  bool
-}
-
-// buildMenuBarRightCluster measures the right-aligned header cluster with progressive
-// compression so Explorer | Loop 2D | Console | Inspector | Light never clips off-screen.
-func (s *ideShell) buildMenuBarRightCluster(gtx layout.Context, totalW, barH, availRightW int) (op.CallOp, layout.Dimensions, int) {
-	themeLbl := "Light"
-	if !s.th.Dark {
-		themeLbl = "Dark"
-	}
-	rawAircraftName := s.ctrl.ActiveAircraftShortName()
-	tiers := []headerTier{
-		{searchLbl: "Search commands & parts (Ctrl+K)", presetRunes: 22, shortDocks: false},
-		{searchLbl: "Ctrl+K", presetRunes: 18, shortDocks: false},
-		{searchLbl: "Ctrl+K", presetRunes: 12, shortDocks: true},
-		{searchLbl: "", presetRunes: 10, shortDocks: true, hideSearch: true},
-	}
-	startTier := 0
-	if totalW < gtx.Dp(unit.Dp(1560)) {
-		startTier = 1
-	}
-
-	build := func(tier headerTier) (op.CallOp, layout.Dimensions, int) {
-		dockButtons := []struct {
-			id     string
-			label  string
-			active bool
-			cmd    string
-		}{
-			{"dock_exp", "Explorer", s.ctrl.ShowLeftDock, "toggle_left_dock"},
-			{"dock_loop", "Loop 2D", s.ctrl.ShowLoopEditor, "toggle_loop_editor"},
-			{"dock_dfm", "Console", s.ctrl.ShowBottomDock, "toggle_bottom_dock"},
-			{"dock_insp", "Inspector", s.ctrl.ShowRightDock, "toggle_right_dock"},
-		}
-		if tier.shortDocks {
-			dockButtons[0].label = "Exp"
-			dockButtons[1].label = "Loop"
-			dockButtons[2].label = "Log"
-			dockButtons[3].label = "Insp"
-		}
-		presetLbl := truncateMenuLabel(rawAircraftName, tier.presetRunes) + " ▾"
-
-		macro := op.Record(gtx.Ops)
-		rgtx := gtx
-		rgtx.Constraints.Min = image.Point{}
-		rgtx.Constraints.Max = image.Pt(totalW, barH)
-		pickerRelX := 0
-		rightChildren := make([]layout.FlexChild, 0, 7+len(dockButtons))
-		if s.ctrl != nil && s.licenseModal != nil {
-			rightChildren = append(rightChildren,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					d := s.layoutLicenseStatusPill(gtx)
-					pickerRelX += d.Size.X
-					return d
-				}),
-			)
-		}
-		if !tier.hideSearch {
-			rightChildren = append(rightChildren,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					d := components.Button(gtx, s.th, s.getClick("tb_cmd_palette"), tier.searchLbl, components.ButtonGhost, components.ButtonCompact, s.ctrl.IsCmdPaletteOpen(), func() {
-						s.cmdPalette.Open()
-					})
-					pickerRelX += d.Size.X
-					return d
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					d := components.ToolSep(gtx, s.th)
-					pickerRelX += d.Size.X
-					return d
-				}),
-			)
-		}
-		rightChildren = append(rightChildren,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.Button(gtx, s.th, s.getClick("tb_aircraft_picker"), presetLbl, components.ButtonGhost, components.ButtonCompact, s.aircraftPickerOpen, func() {
-					s.dispatchCommand("open_aircraft_picker")
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.ToolSep(gtx, s.th)
-			}),
-		)
-		for i := 0; i < len(dockButtons); i++ {
-			b := dockButtons[i]
-			rightChildren = append(rightChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(1), Right: unit.Dp(1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.Button(gtx, s.th, s.getClick(b.id), b.label, components.ButtonGhost, components.ButtonCompact, b.active, func() {
-						s.dispatchCommand(b.cmd)
-					})
-				})
-			}))
-		}
-		rightChildren = append(rightChildren,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.ToolSep(gtx, s.th)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.Button(gtx, s.th, s.getClick("tb_theme_toggle"), themeLbl, components.ButtonGhost, components.ButtonCompact, false, func() {
-						s.dispatchCommand("toggle_theme")
-					})
-				})
-			}),
-		)
-		dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx, rightChildren...)
-		call := macro.Stop()
-		return call, dims, pickerRelX
-	}
-
-	var rightCall op.CallOp
-	var rightDims layout.Dimensions
-	var pickerRelX int
-	for ti := startTier; ti < len(tiers); ti++ {
-		rightCall, rightDims, pickerRelX = build(tiers[ti])
-		if rightDims.Size.X <= availRightW || ti == len(tiers)-1 {
-			break
-		}
-	}
-	return rightCall, rightDims, pickerRelX
-}
-
-func layoutVerticalSplitter6dp(gtx layout.Context, s *ideShell, sp *components.DragSplitter, deltaPx *int) layout.Dimensions {
-	return sp.LayoutVertical(gtx, s.th, deltaPx)
-}
-
-func layoutHorizontalSplitter6dp(gtx layout.Context, s *ideShell, sp *components.DragSplitter, deltaPx *int) layout.Dimensions {
-	return sp.LayoutHorizontal(gtx, s.th, deltaPx)
-}
-
 // layoutDockNode recursively renders a dock.Node split tree with draggable 6dp resize
 // splitters and clamped min/max pane sizes (used by Simulate, Flight, and Release splits).
 func (s *ideShell) layoutDockNode(gtx layout.Context, n *dock.Node) layout.Dimensions {
@@ -252,7 +94,7 @@ func (s *ideShell) layoutDockNode(gtx layout.Context, n *dock.Node) layout.Dimen
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				var dy int
-				dims := layoutHorizontalSplitter6dp(gtx, s, sp, &dy)
+				dims := sp.LayoutHorizontal(gtx, s.th, &dy)
 				if dy != 0 && avail > 0 {
 					n.Ratio = clampDockSplitRatio(n.Ratio+float32(dy)/float32(avail), avail, minPane, minPane)
 				}
@@ -280,7 +122,7 @@ func (s *ideShell) layoutDockNode(gtx layout.Context, n *dock.Node) layout.Dimen
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			var dx int
-			dims := layoutVerticalSplitter6dp(gtx, s, sp, &dx)
+			dims := sp.LayoutVertical(gtx, s.th, &dx)
 			if dx != 0 && avail > 0 {
 				n.Ratio = clampDockSplitRatio(n.Ratio+float32(dx)/float32(avail), avail, minPane, minPane)
 			}

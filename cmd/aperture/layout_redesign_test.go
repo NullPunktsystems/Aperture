@@ -60,15 +60,14 @@ func newTestShell(t *testing.T) *ideShell {
 		registry:          reg,
 		layoutCache:       layoutCache,
 		narrowLayoutCache: layoutCache,
-		openMenuIdx:       -1,
 		cmdClicks:         make(map[string]*widget.Clickable),
 		activeSubTab:      make(map[string]string),
 		featureTree:       panels.NewFeatureTreePanel(ctrl),
 		toolRail:          panels.NewToolRail(ctrl),
 		bottomDrawer:      panels.NewBottomDrawer(ctrl),
-		leftDockWidthDp:   248,
-		rightDockWidthDp:  310,
+		licenseModal:      panels.NewLicenseModal(),
 	}
+	s.ensureWorkbench()
 	s.cmdPalette = panels.NewCommandPalette(ctrl, s.dispatchCommand)
 	return s
 }

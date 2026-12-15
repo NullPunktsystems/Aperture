@@ -7,32 +7,44 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
-	"gioui.org/widget"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 )
 
 func TestRightDockWidthClamping(t *testing.T) {
 	cases := []struct {
 		name     string
-		wantMin  float32
-		widthDp  float32
-		winW     float32
-		leftUsed float32
+		reqWidth int
+		winW     int
+		openLeft bool
+		wantMin  int
+		wantMax  int
 	}{
-		{"below_min_clamped_to_280", 280, 180, 1280, 36},
-		{"narrow_window_keeps_280", 280, 260, 1024, 36},
-		{"wide_window_clamps_max_520", 280, 800, 1920, 36},
-		{"respects_center_viewport_budget", 280, 500, 1024, 276},
+		{"below_min_clamped_to_280", 180, 1280, false, 280, 520},
+		{"narrow_window_keeps_280", 260, 1024, false, 280, 520},
+		{"wide_window_clamps_max_520", 800, 1920, false, 280, 520},
+		{"respects_center_viewport_budget", 500, 1024, true, 280, 520},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := clampRightDockWidthDp(tc.widthDp, tc.winW, tc.leftUsed)
-			if got < tc.wantMin {
-				t.Fatalf("clampRightDockWidthDp(%.0f, %.0f, %.0f) = %.1f, want >= %.1f",
-					tc.widthDp, tc.winW, tc.leftUsed, got, tc.wantMin)
+			shell := newTestShell(t)
+			wb := shell.ensureWorkbench()
+			shell.ctrl.ShowLeftDock = tc.openLeft
+			shell.ctrl.ShowRightDock = true
+			wb.SetRightWidthDp(tc.reqWidth)
+
+			var ops op.Ops
+			gtx := layout.Context{
+				Ops:         &ops,
+				Constraints: layout.Exact(image.Pt(tc.winW, 768)),
+				Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
 			}
-			if got > maxRightDockWidthDp {
-				t.Fatalf("clampRightDockWidthDp = %.1f, want <= %d", got, maxRightDockWidthDp)
+			shell.layoutWorkbench(gtx)
+			m := wb.LastMetrics()
+			if wb.RightWidthDp() < tc.wantMin || wb.RightWidthDp() > tc.wantMax {
+				t.Fatalf("RightWidthDp() = %d, want [%d, %d]", wb.RightWidthDp(), tc.wantMin, tc.wantMax)
+			}
+			if m.Center.Dx() < 360 {
+				t.Fatalf("winW=%d: center width = %d, want >= 360", tc.winW, m.Center.Dx())
 			}
 		})
 	}
@@ -75,6 +87,7 @@ func TestSimulateDockSplitRatioClamping(t *testing.T) {
 
 func TestHeaderMenuBarNoRightEdgeClipping(t *testing.T) {
 	shell := newTestShell(t)
+	wb := shell.ensureWorkbench()
 	ctrl := shell.ctrl
 	// Stress-test with an unusually long aircraft preset name.
 	m, err := ctrl.Store.Snapshot().Clone()
@@ -84,23 +97,20 @@ func TestHeaderMenuBarNoRightEdgeClipping(t *testing.T) {
 	m.Meta.Name = "Supersonic Long-Range Twin-Engine Aerospace Demonstrator Mk-IV"
 	ctrl.SetModel(m)
 
-	topMenus := resolveTopMenus(shell.appManifest.Menus, ctrl, nil)
-	shell.menuClicks = make([]widget.Clickable, len(topMenus))
-	shell.menuAnchorX = make([]int, len(topMenus))
 	for _, w := range []int{1280, 1440, 1920} {
 		var ops op.Ops
 		gtx := layout.Context{
 			Ops:         &ops,
-			Constraints: layout.Exact(image.Pt(w, 26)),
+			Constraints: layout.Exact(image.Pt(w, 720)),
 			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
 		}
-		pickerX := 0
-		dims := shell.layoutMenuBar(gtx, topMenus, &pickerX)
-		if dims.Size.X != w || dims.Size.Y != 26 {
-			t.Fatalf("w=%d: layoutMenuBar dims = %v, want (%d, 26)", w, dims.Size, w)
+		shell.layoutWorkbench(gtx)
+		metrics := wb.LastMetrics()
+		if metrics.MenuBar.Dx() != w || metrics.MenuBar.Dy() != menuBarHeightDp {
+			t.Fatalf("w=%d: MenuBar = %v, want (%d, %d)", w, metrics.MenuBar.Size(), w, menuBarHeightDp)
 		}
-		if pickerX < 0 || pickerX >= w {
-			t.Fatalf("w=%d: aircraftPickerX=%d out of bounds [0, %d)", w, pickerX, w)
+		if metrics.TabStrip.Dx() != w || metrics.TabStrip.Dy() != tabStripHeightDp {
+			t.Fatalf("w=%d: TabStrip = %v, want (%d, %d)", w, metrics.TabStrip.Size(), w, tabStripHeightDp)
 		}
 	}
 

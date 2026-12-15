@@ -163,7 +163,7 @@ func TestApertureUIV2ProofScreenshots(t *testing.T) {
 					clk := &clicks[16+i]
 					children = append(children,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return workbenchTabCell(gtx, th, clk, lbl, active, tabH, nil)
+							return testWorkbenchTabCell(gtx, th, clk, lbl, active, tabH)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, tabH)}.Op())

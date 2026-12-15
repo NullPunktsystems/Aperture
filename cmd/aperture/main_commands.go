@@ -213,7 +213,7 @@ func (s *ideShell) activeLeafTabID() string {
 
 func (s *ideShell) dispatchCommand(cmdID string) {
 	if strings.HasPrefix(cmdID, "appmesh:") {
-		s.openMenuIdx = -1
+		s.ensureWorkbench().CloseMenu()
 		s.aircraftPickerOpen = false
 		targetMenuID := strings.TrimPrefix(cmdID, "appmesh:")
 		if s.liveMesh == nil {
@@ -241,12 +241,12 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.boardImportErr = ""
 		s.ctrl.SetTextInputFocused(true)
 		s.ctrl.MarkDirty(uiapp.DirtyLayout)
-		s.openMenuIdx = -1
+		s.ensureWorkbench().CloseMenu()
 		s.aircraftPickerOpen = false
 		return
 	case "open_aircraft_picker":
 		s.aircraftPickerOpen = !s.aircraftPickerOpen
-		s.openMenuIdx = -1
+		s.ensureWorkbench().CloseMenu()
 		return
 	case "start_screen":
 		s.startScreen.RefreshProjects()
@@ -572,7 +572,7 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 	default:
 		s.execResearchCmd(cmdID)
 	}
-	s.openMenuIdx = -1
+	s.ensureWorkbench().CloseMenu()
 	s.aircraftPickerOpen = false
 }
 
@@ -908,16 +908,17 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 			case key.NameEscape:
 				vp, _ := s.registry["viewport"].(*panels.ViewportPanel)
 				lp, _ := s.registry["loop_editor"].(*panels.LoopEditorPanel)
-				if s.ctrl.IsTextInputFocused() {
+				wb := s.ensureWorkbench()
+				if wb.OpenMenu() >= 0 || s.aircraftPickerOpen {
+					wb.CloseMenu()
+					s.aircraftPickerOpen = false
+					s.ctrl.MarkDirty(uiapp.DirtyLayout)
+				} else if s.ctrl.IsTextInputFocused() {
 					gtx.Execute(key.FocusCmd{Tag: nil})
 					s.ctrl.SetTextInputFocused(false)
 					s.ctrl.MarkDirty(uiapp.DirtyLayout)
 				} else if vp != nil && vp.DismissOpenPopups() {
 					// Closed viewport context menu / popover / Cycles overlay.
-				} else if s.openMenuIdx >= 0 || s.aircraftPickerOpen {
-					s.openMenuIdx = -1
-					s.aircraftPickerOpen = false
-					s.ctrl.MarkDirty(uiapp.DirtyLayout)
 				} else if isoOpen && isoPanel.DismissISOSheet() {
 					// Returned Blueprint ISO sheet to Sheet 1.
 				} else if s.ctrl.ShowLoopEditor {

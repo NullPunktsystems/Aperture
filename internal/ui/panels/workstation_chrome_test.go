@@ -114,11 +114,11 @@ func TestWorkstationChromeWidgetsAndOps(t *testing.T) {
 	pal.Close()
 	_ = lastDispatched
 
-	// 4. Collapsible Bottom Engineering Console Drawer (26dp collapsed / 150dp expanded)
+	// 4. Collapsible Bottom Engineering Console Drawer (26dp collapsed / 190dp expanded standalone)
 	drawer := NewBottomDrawer(ctrl)
 	ctrl.SetBottomDrawerExpanded(false)
 	dCtx := gtx
-	dCtx.Constraints = layout.Exact(image.Pt(900, 300))
+	dCtx.Constraints = layout.Constraints{Max: image.Pt(900, 300)}
 	collapsedDims := drawer.Layout(dCtx, th)
 	if collapsedDims.Size.Y != bottomDrawerCollapsedDp {
 		t.Fatalf("collapsed drawer height = %d, want %d", collapsedDims.Size.Y, bottomDrawerCollapsedDp)
@@ -139,5 +139,11 @@ func TestWorkstationChromeWidgetsAndOps(t *testing.T) {
 		if expDims.Size.Y != bottomDrawerExpandedDp {
 			t.Fatalf("expanded drawer tab %d height = %d, want %d", tb, expDims.Size.Y, bottomDrawerExpandedDp)
 		}
+	}
+	// Exact dock-allocated height from workbench.Shell is honored when expanded.
+	dockCtx := gtx
+	dockCtx.Constraints = layout.Exact(image.Pt(900, 260))
+	if dockDims := drawer.Layout(dockCtx, th); dockDims.Size.Y != 260 {
+		t.Fatalf("docked drawer height = %d, want 260", dockDims.Size.Y)
 	}
 }
