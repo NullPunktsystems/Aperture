@@ -117,3 +117,34 @@ func TestFlutterMarginsAndAutoSizeStiffness(t *testing.T) {
 		})
 	}
 }
+
+func TestSizeAircraftStructuresHonorsModelParams(t *testing.T) {
+	m, err := refdata.Ref1C172()
+	if err != nil {
+		t.Fatalf("Ref1C172: %v", err)
+	}
+	adb, err := fbridge.BuildAeroDBForModel(m)
+	if err != nil {
+		t.Fatalf("BuildAeroDBForModel: %v", err)
+	}
+
+	m.Structure.NLimitPos = 6.0
+	m.Structure.NLimitNeg = -3.0
+	m.Structure.FrontSparFrac = 0.15
+	m.Structure.RearSparFrac = 0.72
+	m.Structure.SafetyFactor = 1.75
+
+	rep, err := SizeAircraftStructures(context.Background(), m, adb, SizingOptions{AutoSizeMoS: true})
+	if err != nil {
+		t.Fatalf("SizeAircraftStructures: %v", err)
+	}
+	if rep.Vn.NMax < 5.9 || rep.Vn.NMax > 6.1 {
+		t.Fatalf("expected Vn.NMax ~6.0 from m.Structure.NLimitPos, got %.2f", rep.Vn.NMax)
+	}
+	if rep.Vn.UltimateFS != 1.75 {
+		t.Fatalf("expected Vn.UltimateFS=1.75 from m.Structure.SafetyFactor, got %.2f", rep.Vn.UltimateFS)
+	}
+	if rep.Sizing.MinOverallMoS < 0 {
+		t.Fatalf("expected non-negative AutoSizeMoS, got %.3f", rep.Sizing.MinOverallMoS)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Aperture/pkg/airframevcs"
@@ -144,12 +145,14 @@ func (c *Controller) ToggleFeatureSuppressed(key, label string) bool {
 		label = key
 	}
 	if next {
-		c.LogConsole("TREE", "Suppressed feature %s", label)
+		c.LogConsole("TREE", "Suppressed feature %s (excluded from physics & DFM)", label)
 	} else {
-		c.LogConsole("TREE", "Unsuppressed feature %s", label)
+		c.LogConsole("TREE", "Unsuppressed feature %s (restored to physics & DFM)", label)
 	}
+	c.physicsGen.Add(1)
 	c.RebuildScene()
-	c.MarkDirty(DirtyLayout | DirtySceneGeom)
+	c.ScheduleBackgroundRefresh(120 * time.Millisecond)
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
 	return next
 }
 
@@ -160,12 +163,17 @@ func (c *Controller) ResetFeatureVisibility() {
 	}
 	c.workstationMu.Lock()
 	ws := c.workstationStateLocked()
+	hadSuppressed := len(ws.SuppressedFeatures) > 0
 	clear(ws.HiddenFeatures)
 	clear(ws.SuppressedFeatures)
 	ws.IsolatedFeatureKey = ""
 	c.workstationMu.Unlock()
+	if hadSuppressed {
+		c.physicsGen.Add(1)
+		c.ScheduleBackgroundRefresh(120 * time.Millisecond)
+	}
 	c.RebuildScene()
-	c.MarkDirty(DirtyLayout | DirtySceneGeom)
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
 }
 
 // HiddenCompAndHardwareSets returns skip sets of 1-based airframe ComponentIDs

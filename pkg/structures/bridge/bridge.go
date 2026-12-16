@@ -19,8 +19,11 @@ import (
 
 // SizingOptions configures coupled geometry + aero -> structures sizing.
 type SizingOptions struct {
-	FrontSparFrac float64                  // Default 0.20
-	RearSparFrac  float64                  // Default 0.65
+	FrontSparFrac float64                  // Default: m.Structure.FrontSparFrac or 0.20
+	RearSparFrac  float64                  // Default: m.Structure.RearSparFrac or 0.65
+	NLimitPos     float64                  // Optional positive limit load factor override (0 = model/standard)
+	NLimitNeg     float64                  // Optional negative limit load factor override (0 = model/standard)
+	SafetyFactor  float64                  // Optional ultimate safety factor override (0 = model or 1.5)
 	CruiseMach    float64                  // Default auto from classification
 	DesignAltM    float64                  // Default 0 m (sea-level worst-case q)
 	Material      *structures.MaterialSpec // Optional override
@@ -69,9 +72,15 @@ func SizeAircraftStructures(
 	}
 	fSpar := opts.FrontSparFrac
 	if math.IsNaN(fSpar) || math.IsInf(fSpar, 0) || fSpar <= 0 || fSpar >= 0.95 {
+		fSpar = m.Structure.FrontSparFrac
+	}
+	if math.IsNaN(fSpar) || math.IsInf(fSpar, 0) || fSpar <= 0 || fSpar >= 0.95 {
 		fSpar = 0.20
 	}
 	rSpar := opts.RearSparFrac
+	if math.IsNaN(rSpar) || math.IsInf(rSpar, 0) || rSpar <= fSpar || rSpar > 0.98 {
+		rSpar = m.Structure.RearSparFrac
+	}
 	if math.IsNaN(rSpar) || math.IsInf(rSpar, 0) || rSpar <= fSpar || rSpar > 0.98 {
 		rSpar = math.Min(0.95, math.Max(0.65, fSpar+0.15))
 	}
@@ -116,11 +125,34 @@ func SizeAircraftStructures(
 		mat = sanitizeMaterial(*opts.Material)
 	}
 
+	nLimPos := opts.NLimitPos
+	if math.IsNaN(nLimPos) || math.IsInf(nLimPos, 0) || nLimPos <= 0 {
+		nLimPos = m.Structure.NLimitPos
+	}
+	if math.IsNaN(nLimPos) || math.IsInf(nLimPos, 0) || nLimPos <= 0 {
+		nLimPos = 0
+	}
+	nLimNeg := opts.NLimitNeg
+	if math.IsNaN(nLimNeg) || math.IsInf(nLimNeg, 0) || nLimNeg >= 0 {
+		nLimNeg = m.Structure.NLimitNeg
+	}
+	if math.IsNaN(nLimNeg) || math.IsInf(nLimNeg, 0) || nLimNeg >= 0 {
+		nLimNeg = 0
+	}
+
 	vn := structures.GenerateVnEnvelope(structures.VnInput{
 		Standard: std, MassKg: massKg, WingAreaM2: m.Ref.SRef, MAC: m.Ref.CRef,
 		AltGeomM: opts.DesignAltM, RhoKgM3: 1.225, CLAlpha: 4.8,
 		CLMaxPos: 1.6, CLMaxNeg: 1.0, VCEAS: vc, VDEAS: vd,
+		CustomNMax: nLimPos, CustomNMin: nLimNeg,
 	})
+	sf := opts.SafetyFactor
+	if math.IsNaN(sf) || math.IsInf(sf, 0) || sf < 1.0 {
+		sf = m.Structure.SafetyFactor
+	}
+	if !math.IsNaN(sf) && !math.IsInf(sf, 0) && sf >= 1.0 && sf <= 4.0 {
+		vn.UltimateFS = sf
+	}
 
 	// Query real AeroDB.Spanload at the critical PHAA/nMax maneuvering point.
 	qDyn := 0.5 * 1.225 * vn.VA * vn.VA

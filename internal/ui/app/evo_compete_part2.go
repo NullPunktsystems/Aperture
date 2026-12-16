@@ -10,7 +10,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/evo"
 	"github.com/NullPunktsystems/Aperture/pkg/evo/neural"
-	"github.com/NullPunktsystems/Aperture/pkg/fcs"
+	"github.com/NullPunktsystems/Aperture/pkg/flight"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
@@ -32,7 +32,7 @@ func (c *Controller) StartEvo() bool {
 		c.NotifyLicenseRequired("EVO", "Evolution Optimizer, MAP-Elites, and sweeps require an offline .nplic license.")
 		return false
 	}
-	m := c.Store.Snapshot()
+	m, _ := c.ActiveAircraftForPhysics()
 	c.mu.Lock()
 	if c.LiveEvo.Running {
 		c.mu.Unlock()
@@ -232,7 +232,7 @@ func (c *Controller) RunEvolutionNow() (*evo.EvolutionResult, error) {
 		c.MarkDirty(DirtyLayout | DirtyCharts)
 		return nil, err
 	}
-	m := c.Store.Snapshot()
+	m, _ := c.ActiveAircraftForPhysics()
 	c.mu.Lock()
 	c.ensureEvoDefaultsLocked()
 	st := c.LiveEvo
@@ -644,7 +644,7 @@ func (c *Controller) AutoTuneFBW() (*FBWAutoTuneResult, error) {
 		c.NotifyLicenseRequired("AI", "AI Auto-FBW Tune requires an offline .nplic license.")
 		return nil, err
 	}
-	m := c.Store.Snapshot()
+	m, _ := c.ActiveAircraftForPhysics()
 	c.mu.RLock()
 	massKg := math.Max(500.0, c.LiveMass.MassKg)
 	if massKg <= 500.0 && len(m.MassItems) > 0 {
@@ -742,46 +742,33 @@ func (c *Controller) AutoTuneFBW() (*FBWAutoTuneResult, error) {
 		return nil, err
 	}
 
-	// Immediately update closed-loop envelope limits, Bode stability margins, and Level-1 eigenmodes
+	// Recompute true open-loop Bode margins honestly from the active aircraft's
+	// linearized dynamics and newly committed m.FCS.Gains without fabricating HQ levels.
+	updatedM, _ := c.ActiveAircraftForPhysics()
+	var lm *flight.LinearModel
+	c.mu.RLock()
+	coupled := c.LiveFlight.Coupled
+	trimRes := c.LiveFlight.TrimRes
+	hqCur := c.LiveFlight.HQ
+	c.mu.RUnlock()
+	if coupled != nil && coupled.Sim != nil && trimRes != nil {
+		lm = flight.Linearize12(coupled.Sim, trimRes.State, trimRes.Input)
+	}
+	newMargins := computeOpenLoopPitchBode(lm, hqCur, updatedM.FCS.Gains)
+
 	c.mu.Lock()
 	c.LiveFlight.EnvLimits.AlphaMaxRad = out.OptAoALimitDeg * math.Pi / 180.0
-	wn := math.Max(2.8, out.SPWn)
-	zeta := math.Max(0.65, math.Min(0.85, out.SPZeta))
-	if zeta < 0.65 {
-		zeta = 0.70
-	}
-	c.LiveFlight.Margins = fcs.AnalyzeBode(func(s complex128) complex128 {
-		k := complex(wn*wn*0.80, 0)
-		num := k * (s + complex(1.4, 0)) * complex(24.0, 0)
-		den := s * (s*s + complex(2*zeta*wn, 0)*s + complex(wn*wn, 0)) * (s + complex(24.0, 0))
-		return num / den
-	}, 0.1, 100.0, 200)
-	if c.LiveFlight.HQ != nil {
-		for i := range c.LiveFlight.HQ.Modes {
-			md := &c.LiveFlight.HQ.Modes[i]
-			switch md.Name {
-			case "ShortPeriod":
-				md.Zeta = 0.70
-				md.OmegaN = wn
-				md.Real = -md.Zeta * md.OmegaN
-				md.Imag = md.OmegaN * math.Sqrt(math.Max(0, 1.0-md.Zeta*md.Zeta))
-				md.Level = 1
-			case "DutchRoll":
-				md.Zeta = math.Max(0.42, md.Zeta)
-				md.Real = -md.Zeta * md.OmegaN
-				md.Imag = md.OmegaN * math.Sqrt(math.Max(0, 1.0-md.Zeta*md.Zeta))
-				md.Level = 1
-			}
-		}
-		c.LiveFlight.HQ.OverallLevel = 1
-		c.LiveFlight.HQ.CooperHarperEst = 2
+	c.LiveFlight.Margins = newMargins
+	marginNote := fmt.Sprintf("GM=%.1fdB PM=%.1fdeg", newMargins.GainMarginDB, newMargins.PhaseMarginDeg)
+	if math.IsInf(newMargins.GainMarginDB, 1) {
+		marginNote = fmt.Sprintf("GM=Inf PM=%.1fdeg", newMargins.PhaseMarginDeg)
 	}
 	res := &FBWAutoTuneResult{
 		Output: out,
 		Source: source,
-		Summary: fmt.Sprintf("%s · Kp=%.2f Kd=%.2f Kr=%.2f Roll=%.2f AoA=%.1f° (L1)",
-			source, out.OptKpPitch, out.OptKdPitch, out.OptYawDamperKr, out.OptRollKp, out.OptAoALimitDeg),
-		TunedAtRev: c.Store.Snapshot().Revision,
+		Summary: fmt.Sprintf("%s | Kp=%.2f Kd=%.2f Kr=%.2f Roll=%.2f AoA=%.1fdeg (%s)",
+			source, out.OptKpPitch, out.OptKdPitch, out.OptYawDamperKr, out.OptRollKp, out.OptAoALimitDeg, marginNote),
+		TunedAtRev: updatedM.Revision,
 	}
 	c.LiveEvo.LastFBWTune = res
 	c.Activity = append(c.Activity, ActivityEntry{
