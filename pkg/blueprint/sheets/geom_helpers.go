@@ -89,6 +89,53 @@ func sortedFuselageSections(in []model.FuselageSection) []model.FuselageSection 
 	return out
 }
 
+func expandFuselageCapSections(f model.FuselageSpec) []model.FuselageSection {
+	secs := sortedFuselageSections(f.Sections)
+	if len(secs) < 2 {
+		return secs
+	}
+	firstSec := secs[0]
+	lastSec := secs[len(secs)-1]
+
+	frontCap := f.EffectiveFrontCapType()
+	frontLen := f.EffectiveFrontCapLenM()
+	var frontUs []float64
+	if !firstSec.OpenLoop && model.FuselageCapHasLength(frontCap) && frontLen > 1e-6 && model.FuselageSectionMaxRadius(firstSec) > 1e-4 {
+		frontUs = model.FuselageCapSampleUs(frontCap)
+	}
+
+	rearCap := f.EffectiveRearCapType()
+	rearLen := f.EffectiveRearCapLenM()
+	var rearUs []float64
+	if !lastSec.OpenLoop && model.FuselageCapHasLength(rearCap) && rearLen > 1e-6 && model.FuselageSectionMaxRadius(lastSec) > 1e-4 {
+		rearUs = model.FuselageCapSampleUs(rearCap)
+	}
+
+	if len(frontUs) == 0 && len(rearUs) == 0 {
+		return secs
+	}
+	out := make([]model.FuselageSection, 0, len(frontUs)+len(secs)+len(rearUs))
+	for k := len(frontUs) - 1; k >= 0; k-- {
+		out = append(out, model.BuildFuselageCapSectionParametric(firstSec, frontCap, frontLen, false, frontUs[k]))
+	}
+	out = append(out, secs...)
+	for _, u := range rearUs {
+		out = append(out, model.BuildFuselageCapSectionParametric(lastSec, rearCap, rearLen, true, u))
+	}
+	return out
+}
+
+func rotatePointAroundXAxis(p math3d.Vec3, axisY, axisZ, angleRad float64) math3d.Vec3 {
+	s, c := math.Sincos(angleRad)
+	dy := p.Y - axisY
+	dz := p.Z - axisZ
+	return math3d.Vec3{
+		X: p.X,
+		Y: axisY + dy*c - dz*s,
+		Z: axisZ + dy*s + dz*c,
+	}
+}
+
 func sampleFuselageCrossSectionMM(f model.FuselageSpec, s model.FuselageSection, nPts int) ([]math3d.Vec2, bool) {
 	if len(s.ContourYZ) >= 3 {
 		pts := make([]math3d.Vec2, 0, len(s.ContourYZ))
