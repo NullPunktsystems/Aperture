@@ -131,7 +131,7 @@ func AircraftToFabricationParts(
 			Name:           "FUSELAGE " + strings.ToUpper(name),
 			Category:       "FUSELAGE",
 			PartNumber:     fmt.Sprintf("%s-FUS%02d", prefix, i+1),
-			Quantity:       1,
+			Quantity:       fuselageCopyCount(f),
 			MaterialSpec:   matl,
 			ThicknessMM:    2.0,
 			MassKg:         totalMass * 0.25,
@@ -148,10 +148,7 @@ func AircraftToFabricationParts(
 		id := nonEmpty(w.ID, fmt.Sprintf("WNG%02d", i+1))
 		name := nonEmpty(w.Name, id)
 		spanMM, rootMM, _ := wingDimsMM(w)
-		qty := 1
-		if w.Symmetric {
-			qty = 2
-		}
+		qty := wingCopyCount(w)
 		parts = append(parts, partplans.FabricationPart{
 			ID:             id,
 			Name:           "WING " + strings.ToUpper(name),
@@ -164,7 +161,7 @@ func AircraftToFabricationParts(
 			WidthMM:        spanMM,
 			HeightMM:       rootMM,
 			DepthMM:        math.Max(rootMM*0.12, 20.0),
-			Contours:       wingAirfoilRibContours(w, m.Structure),
+			Contours:       wingAirfoilRibContours(w, m.Structure, m.Geometry.Controls...),
 			Dimensions:     []partplans.DimensionCallout{{Label: "SEMI-SPAN", ValueMM: spanMM, TolPlusMM: 0.5, TolMinusMM: -0.5}, {Label: "ROOT CHORD", ValueMM: rootMM, TolPlusMM: 0.25, TolMinusMM: -0.25}},
 			ProcessRouting: []string{"5-AXIS CNC", "AUTOCLAVE", "NDT C-SCAN"},
 		})
@@ -270,6 +267,12 @@ func fuselageDimsMM(f model.FuselageSpec) (lengthMM, maxWMM, maxHMM float64) {
 		if h > maxHMM {
 			maxHMM = h
 		}
+	}
+	if model.FuselageCapHasLength(f.EffectiveFrontCapType()) {
+		minX -= f.EffectiveFrontCapLenM()
+	}
+	if model.FuselageCapHasLength(f.EffectiveRearCapType()) {
+		maxX += f.EffectiveRearCapLenM()
 	}
 	return math.Max((maxX-minX)*1000.0, 500.0), math.Max(maxWMM, 150.0), math.Max(maxHMM, 150.0)
 }

@@ -37,7 +37,7 @@ func buildSet1GA(m *model.AircraftModel, scene hlr.Scene3D, cfg Config, tb stand
 			Name:          nonEmpty(f.Name, f.ID),
 			Category:      "fuselage",
 			Material:      mat,
-			Qty:           1,
+			Qty:           fuselageCopyCount(f),
 			TargetSheetID: FuselagePartSheetID(i, f),
 			Scene:         sc,
 		})
@@ -51,10 +51,7 @@ func buildSet1GA(m *model.AircraftModel, scene hlr.Scene3D, cfg Config, tb stand
 		if len(sc.Edges) == 0 && len(sc.Tris) == 0 {
 			continue
 		}
-		qty := 1
-		if w.Symmetric {
-			qty = 2
-		}
+		qty := wingCopyCount(w)
 		parts = append(parts, ga.ViewMesh{
 			PartID:        nonEmpty(w.ID, fmt.Sprintf("wing_%d", i+1)),
 			PartNumber:    fmt.Sprintf("%s-WNG%02d", prefix, i+1),
