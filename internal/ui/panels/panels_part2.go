@@ -88,15 +88,23 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				gtx.Execute(key.FocusCmd{Tag: &p.focusTag})
 				clickPt := image.Pt(int(pe.Position.X), int(pe.Position.Y))
 				isSecondary := pe.Buttons.Contain(pointer.ButtonSecondary)
+				if isSecondary && (p.gizmoAxis >= 0 || p.isPointHandleDragActive() || p.wingNodeDragIdx >= 0 || p.fusNodeDragKind != "") {
+					p.CancelActiveGizmoDrag()
+					gizmoDragDirty = false
+					gtx.Execute(op.InvalidateCmd{})
+					continue
+				}
+				b2 := getPanelB2(p)
 				if !isSecondary {
 					dismissed := false
 					if p.ctxMenuOpen && !clickPt.In(p.ctxMenuRect) {
 						p.ctxMenuOpen = false
 						dismissed = true
 					}
-					if p.addMenuOpen || p.hwMenuOpen || p.mirrorMenuOpen {
+					if p.addMenuOpen || p.hwMenuOpen || p.mirrorMenuOpen || b2.alignMenuOpen {
 						p.addMenuOpen = false
 						p.mirrorMenuOpen = false
+						b2.alignMenuOpen = false
 						p.SetHardwareMenuOpen(false)
 						dismissed = true
 					}
@@ -152,20 +160,26 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 							p.marqueeEnd = pe.Position
 						}
 					} else if p.ctrl.Viewport.RulerActive || p.ctrl.ActiveTool == "measure" {
-						compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
-						if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
-							compID = 0
-						}
-						if compID != 0 {
-							hwID := p.ctrl.ResolveHardwareIDByCompID(compID)
-							MeasurePickPart(p.ctrl, compID, hwID, th.Units)
-						} else if pt3, ok := viewport.UnprojectScreenToPlaneZ(p.ctrl.Camera, pe.Position, physW, physH, p.ctrl.Camera.Target.Z); ok {
-							MeasurePickPoint(p.ctrl, pt3, "", th.Units)
+						if snapPt, snapKind, okSnap := SnapMeasurePointToScene(p.ctrl.Camera, pe.Position, physW, physH, p.ctrl.Scene(), 12.0); okSnap {
+							MeasurePickPoint(p.ctrl, snapPt, snapKind, th.Units)
+						} else {
+							compID, _ := p.pickAt(int(pe.Position.X), int(pe.Position.Y))
+							if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
+								compID = 0
+							}
+							if compID != 0 {
+								hwID := p.ctrl.ResolveHardwareIDByCompID(compID)
+								MeasurePickPart(p.ctrl, compID, hwID, th.Units)
+							} else if pt3, ok := viewport.UnprojectScreenToPlaneZ(p.ctrl.Camera, pe.Position, physW, physH, p.ctrl.Camera.Target.Z); ok {
+								MeasurePickPoint(p.ctrl, pt3, "", th.Units)
+							}
 						}
 					} else if p.ctrl.WingHandlesVisible() && !(liveFlying || p.ctrl.Viewport.ShowFlightHUD) && p.tryBeginWingNodeDrag(pe.Position, physW, physH) {
 						// Wing 3D node drag or bay split handled
 					} else if hit, ok := p.hitTestActiveGizmo(p.ctrl.Camera, pe.Position, physW, physH); ok {
 						p.beginGizmoDragAt(hit, pe.Position, physW, physH)
+					} else if hitH, okH := p.hitTestViewportPointHandles(p.ctrl.Camera, pe.Position, physW, physH); okH && !(liveFlying || p.ctrl.Viewport.ShowFlightHUD) {
+						p.beginPointHandleDrag(hitH, pe.Position, physW, physH)
 					} else if ShouldDrawFuselageCenterlineHandles(p.ctrl, liveFlying || p.ctrl.Viewport.ShowFlightHUD) {
 						if nKind, nIdx, fIdx, hitNode := p.hitTestFuselageStationNodes(p.ctrl.Camera, pe.Position, physW, physH); hitNode {
 							p.dragging = false
@@ -201,6 +215,12 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				st := p.sculptState()
 				st.lastCursorPos = pe.Position
 				st.hasCursorPos = true
+				if pe.Buttons.Contain(pointer.ButtonSecondary) && (p.gizmoAxis >= 0 || p.isPointHandleDragActive() || p.wingNodeDragIdx >= 0 || p.fusNodeDragKind != "") {
+					p.CancelActiveGizmoDrag()
+					gizmoDragDirty = false
+					gtx.Execute(op.InvalidateCmd{})
+					continue
+				}
 				dxPx := float64(pe.Position.X - p.lastPos.X)
 				dyPx := float64(pe.Position.Y - p.lastPos.Y)
 				p.dragMovedPx += math.Hypot(dxPx, dyPx)
@@ -208,6 +228,9 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					p.marqueeEnd = pe.Position
 					p.lastPos = pe.Position
 					p.ctrl.MarkDirty(app.DirtyCamera)
+				} else if p.isPointHandleDragActive() {
+					p.lastPos = pe.Position
+					p.previewPointHandleDrag(pe.Position, physW, physH, isShiftFineDrag(pe.Modifiers))
 				} else if p.wingNodeDragIdx >= 0 {
 					p.lastPos = pe.Position
 					p.previewWingNodeDragWithMods(pe.Position, physW, physH, pe.Modifiers)
@@ -319,6 +342,8 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 							p.TogglePickedComponent(compID)
 						}
 					}
+				} else if p.isPointHandleDragActive() {
+					p.finishPointHandleDrag(true)
 				} else if p.wingNodeDragIdx >= 0 {
 					p.finishWingNodeDragWithMods(pe.Position, physW, physH, true, pe.Modifiers)
 				} else if p.fusNodeDragKind != "" {
@@ -358,6 +383,9 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				}
 				if p.fusNodeDragKind != "" {
 					p.finishFuselageNodeDrag(pe.Position, physW, physH, false)
+				}
+				if p.isPointHandleDragActive() {
+					p.finishPointHandleDrag(false)
 				}
 				if p.gizmoAxis >= 0 {
 					gizmoDragDirty = false
@@ -482,14 +510,23 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 			}
 		}
 	}
-	if p.isAnyHandleDragActive() {
+	if p.isAnyHandleDragActive() || p.isPointHandleDragActive() {
 		const optMods = key.ModShift | key.ModCtrl | key.ModAlt | key.ModSuper
 		for {
-			ev, ok := gtx.Event(key.Filter{Focus: &p.focusTag, Name: key.NameShift, Optional: optMods})
+			ev, ok := gtx.Event(
+				key.Filter{Focus: &p.focusTag, Name: key.NameShift, Optional: optMods},
+				key.Filter{Focus: &p.focusTag, Name: key.NameEscape, Optional: optMods},
+			)
 			if !ok {
 				break
 			}
 			if ke, ok := ev.(key.Event); ok {
+				if ke.Name == key.NameEscape && ke.State == key.Press {
+					p.CancelActiveGizmoDrag()
+					gizmoDragDirty = false
+					gtx.Execute(op.InvalidateCmd{})
+					continue
+				}
 				nextFine := ke.State == key.Press
 				p.gizmoShiftKeyHeld = nextFine
 				if p.gizmoAxis >= 0 {
@@ -594,6 +631,25 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		fxaa:            useFXAA,
 	}
 
+	if effectiveShading == swrast.ShadingColormap && renderScene != nil {
+		if fm := GetActiveAeroFieldMesh(p.ctrl); fm != nil {
+			if ov := BuildAeroFieldMeshCpOverlay(renderScene.Primary, fm); ov != nil {
+				scCopy := *renderScene
+				scCopy.Aero = ov
+				renderScene = &scCopy
+			}
+		} else if aeroSt, _ := p.ctrl.LiveAeroMassSnapshot(); len(aeroSt.PanelDCp) == 0 && renderScene.Aero != nil {
+			scCopy := *renderScene
+			scCopy.Aero = nil
+			renderScene = &scCopy
+		}
+	}
+	slicePtr, sliceAxis, slicePos := ComputeSectionSlicePlane(p.ctrl)
+	b2Slice := getPanelB2(p)
+	panelB2Mu.Lock()
+	sliceChanged := b2Slice.lastSliceAxis != sliceAxis || b2Slice.lastSlicePos != slicePos
+	panelB2Mu.Unlock()
+
 	usePathTracePass := effectiveShading == swrast.ShadingPathTrace
 	cyclesModalOpen := p.ctrl.IsCyclesOverlayOpen()
 	if usePathTracePass && p.vk != nil && (!p.cacheValid || p.cacheKey.shading != swrast.ShadingPathTrace) {
@@ -604,13 +660,12 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		ptSamples = p.vk.PathTraceSampleCount()
 	}
 	needPTAccum := usePathTracePass && p.vk != nil && !cyclesModalOpen && ptSamples < LiveRTMaxSamples
-	needRender := !p.cacheValid || p.cacheKey != key || needPTAccum || (p.vk == nil && p.fb == nil) || (p.vk != nil && p.vkImg == nil)
+	needRender := !p.cacheValid || p.cacheKey != key || sliceChanged || needPTAccum || (p.vk == nil && p.fb == nil) || (p.vk != nil && p.vkImg == nil)
 	if needRender {
-		var slicePtr *[4]float32
-		if p.ctrl.SliceActive {
-			sp := [4]float32{1, 0, 0, -p.ctrl.SliceX}
-			slicePtr = &sp
-		}
+		panelB2Mu.Lock()
+		b2Slice.lastSliceAxis = sliceAxis
+		b2Slice.lastSlicePos = slicePos
+		panelB2Mu.Unlock()
 		opts := swrast.Options{
 			Width:        physW,
 			Height:       physH,
@@ -705,6 +760,11 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	}
 
 	// Draw on-canvas 3D workstation overlays (ViewCube, Transform Gizmo, CG/NP, Vectors, Pipes, Hover HUD).
+	if !flightHUDActive {
+		palB2 := makeCADOverlayPalette(th)
+		p.drawThreeViewPlanesOverlay(gtx, renderCam, palB2, physW, physH)
+		p.drawMassAndPointHandlesOverlay(gtx, th, renderCam, palB2, physW, physH)
+	}
 	p.layoutViewportCanvasOverlays(gtx, th, renderCam, physW, physH, bottomReserved, flightHUDActive)
 
 	// Overlay Fighter Test-Flight HUD when Live Fly or Flight HUD toggle is active.

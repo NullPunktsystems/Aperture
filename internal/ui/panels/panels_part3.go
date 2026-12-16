@@ -9,8 +9,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
@@ -36,18 +34,36 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	lgtx := gtx
 	lgtx.Constraints.Min = image.Point{}
 	lgtx.Constraints.Max = image.Pt(max(120, physW-8), stripH)
+	b2 := getPanelB2(p)
 	leftDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(lgtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return components.Button(gtx, th, &p.hudAddPart, lblAddPart, components.ButtonSecondary, components.ButtonCompact, p.addMenuOpen, func() {
+					b2.alignMenuOpen = false
 					p.SetAddMenuOpen(!p.addMenuOpen)
 					c.MarkDirty(app.DirtyLayout)
 				})
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Button(gtx, th, &p.hudAddHardware, lblAddHW, components.ButtonSecondary, components.ButtonCompact, p.hwMenuOpen, func() {
-				p.SetHardwareMenuOpen(!p.hwMenuOpen)
+			return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.Button(gtx, th, &p.hudAddHardware, lblAddHW, components.ButtonSecondary, components.ButtonCompact, p.hwMenuOpen, func() {
+					b2.alignMenuOpen = false
+					p.SetHardwareMenuOpen(!p.hwMenuOpen)
+					c.MarkDirty(app.DirtyLayout)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Button(gtx, th, &b2.alignBtn, "Align", components.ButtonSecondary, components.ButtonCompact, b2.alignMenuOpen, func() {
+				next := !b2.alignMenuOpen
+				b2.alignMenuOpen = next
+				if next {
+					p.addMenuOpen = false
+					p.hwMenuOpen = false
+					p.mirrorMenuOpen = false
+					p.ctxMenuOpen = false
+				}
 				c.MarkDirty(app.DirtyLayout)
 			})
 		}),
@@ -58,18 +74,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	rgtx := gtx
 	rgtx.Constraints.Min = image.Point{}
 	rgtx.Constraints.Max = image.Pt(max(120, physW-8), stripH)
-	isEdges := c.Shading == swrast.ShadingMatte && c.ViewportShading == gpuvk.ShadingCADWithEdges
-	isShaded := c.Shading == swrast.ShadingMatte && c.ViewportShading == gpuvk.ShadingCAD
-	isWire := c.Shading == swrast.ShadingWireframeHLR || (c.Shading == swrast.ShadingMatte && c.ViewportShading == gpuvk.ShadingWireframe)
-	isXRay := c.Shading == swrast.ShadingXRay
-	shadingIdx := -1
-	if isEdges {
-		shadingIdx = 0
-	} else if isShaded {
-		shadingIdx = 1
-	} else if isWire {
-		shadingIdx = 2
-	}
+	_, shadingIdx, isXRay := ResolveUnifiedShading(c)
 	rightChildren := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.SegmentedControl(gtx, th,
@@ -78,19 +83,14 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 				p.hudShadingClicks[:],
 				components.SegmentedOpts{HeightDp: unit.Dp(22)},
 				func(idx int) {
-					c.ShowRCSOverlay = false
 					switch idx {
 					case 0:
-						c.ViewportShading = gpuvk.ShadingCADWithEdges
-						c.Shading = swrast.ShadingMatte
+						SetViewportShading(c, UnifiedShadingEdges)
 					case 1:
-						c.ViewportShading = gpuvk.ShadingCAD
-						c.Shading = swrast.ShadingMatte
+						SetViewportShading(c, UnifiedShadingShaded)
 					case 2:
-						c.ViewportShading = gpuvk.ShadingWireframe
-						c.Shading = swrast.ShadingWireframeHLR
+						SetViewportShading(c, UnifiedShadingWire)
 					}
-					c.RebuildScene()
 				},
 			)
 		}),
@@ -99,13 +99,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.Button(gtx, th, &p.hudXRay, "X-Ray", components.ButtonSecondary, components.ButtonCompact, isXRay, func() {
-				c.ShowRCSOverlay = false
-				if isXRay {
-					c.Shading = swrast.ShadingMatte
-				} else {
-					c.Shading = swrast.ShadingXRay
-				}
-				c.RebuildScene()
+				ToggleXRayShading(c)
 			})
 		}),
 	}
@@ -147,6 +141,47 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 
 		centerX = padX
 		centerY = row1Y
+	}
+
+	// 3a. Upward-opening 1-Click Align / Center Popover (#46)
+	if b2.alignMenuOpen {
+		items := []components.MenuItem{
+			{Label: "ALIGN SELECTED", IsHeader: true},
+			{
+				Label: "Center Y = 0",
+				Click: &b2.alignClicks[0],
+				OnClick: func() {
+					AlignSelectedCenterY0(c)
+					b2.alignMenuOpen = false
+				},
+			},
+			{
+				Label: "Align Nose X = 0",
+				Click: &b2.alignClicks[1],
+				OnClick: func() {
+					AlignSelectedNoseX0(c)
+					b2.alignMenuOpen = false
+				},
+			},
+			{
+				Label: "Match Parent Diameter",
+				Click: &b2.alignClicks[2],
+				OnClick: func() {
+					MatchSelectedParentDiameter(c)
+					b2.alignMenuOpen = false
+				},
+			},
+		}
+		popW := gtx.Dp(unit.Dp(210))
+		estH := gtx.Dp(unit.Dp(132))
+		popX := clampInt(centerX, 8, max(8, physW-popW-8))
+		popY := max(8, centerY-estH-gtx.Dp(unit.Dp(6)))
+		aOff := op.Offset(image.Pt(popX, popY)).Push(gtx.Ops)
+		agtx := gtx
+		agtx.Constraints.Min = image.Point{}
+		agtx.Constraints.Max = image.Pt(popW, max(100, centerY-8))
+		components.MenuDropdown(agtx, th, popW, items)
+		aOff.Pop()
 	}
 
 	// 3b. Upward-opening CAD Mirror Tool Popover above docked bottom strip
