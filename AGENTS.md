@@ -36,3 +36,14 @@ nix develop --command go test -race -count=1 ./...
 ## Mandatory Skill Maintenance Rule
 
 Whenever you add, rename, or change packages, CLI flags, MCP tools, UI schemas, Vulkan shaders, physics invariants, or security boundaries, update the corresponding skill in `/mnt/bigdrive/Projects/Docs/apps/aperture/` (and this `AGENTS.md` if top-level routing changes) in the same milestone. Reviewers (`@professor`) audit for stale skills and block merges when skills drift from code.
+
+## Mandatory Internal AI Training & Benchmark Rule
+
+All internal AI training scripts (`train_aero.py`, `aperture/`, `trace/`), unified **Aero** checkpoints (`Docs/ai/models/aero_v*.json.gz`), and automated benchmark + SVG scorecard code live exclusively in `/mnt/bigdrive/Projects/Docs/ai/`. Whenever you train or update any neural model or weights in Aperture, run:
+
+```bash
+cd /mnt/bigdrive/Projects/Docs
+nix develop --command python3 ai/benchmarks/run_ai_benchmarks.py --record --label "<version-or-change>"
+```
+
+and inspect `Docs/ai/benchmarks/README.md` plus the 4 generated SVG graphics in `Docs/ai/benchmarks/graphics/` before committing.
