@@ -59,35 +59,7 @@ func SolveStaticTrimWithMesh(ctx context.Context, aeroVLM *aero.VLMMesh, cd0 flo
 	if aeroVLM == nil || len(aeroVLM.Panels) == 0 {
 		return &StaticTrimResult{}, nil
 	}
-	hasSlot := make(map[model.ControlSlot]bool)
-	for _, p := range aeroVLM.Panels {
-		if p.ControlSlot >= 0 && p.ControlSlot < model.NumControlSlots {
-			hasSlot[model.ControlSlot(p.ControlSlot)] = true
-		}
-	}
-
-	var slots []model.ControlSlot
-	primarySlot := model.SlotElevator
-	slotName := "None"
-	switch {
-	case hasSlot[model.SlotElevator]:
-		slots = []model.ControlSlot{model.SlotElevator}
-		primarySlot = model.SlotElevator
-		slotName = "Elevator"
-	case hasSlot[model.SlotLeftElevon] || hasSlot[model.SlotRightElevon]:
-		if hasSlot[model.SlotLeftElevon] {
-			slots = append(slots, model.SlotLeftElevon)
-		}
-		if hasSlot[model.SlotRightElevon] {
-			slots = append(slots, model.SlotRightElevon)
-		}
-		primarySlot = model.SlotLeftElevon
-		slotName = "Elevons"
-	case hasSlot[model.SlotCanard]:
-		slots = []model.ControlSlot{model.SlotCanard}
-		primarySlot = model.SlotCanard
-		slotName = "Canard"
-	}
+	slots, primarySlot, slotName := detectPitchTrimSlots(aeroVLM)
 
 	alphaRad := flow.AlphaRad
 	if alphaRad == 0 {

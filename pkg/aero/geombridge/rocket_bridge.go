@@ -125,6 +125,8 @@ func EvaluateRocketBarrowman(m *model.AircraftModel, mach, altM float64) (*highs
 		if fMaxD > maxDia {
 			maxDia = fMaxD
 		}
+		frontCap := f.EffectiveFrontCapType()
+		frontCapLen := f.EffectiveFrontCapLenM()
 		isNose := strings.EqualFold(f.Role, "nosecone") || f.NoseconeLaw != ""
 		if isNose && len(f.Sections) >= 2 {
 			noseLaw = f.NoseconeLaw
@@ -135,20 +137,36 @@ func EvaluateRocketBarrowman(m *model.AircraftModel, mach, altM float64) (*highs
 			if l > noseLen {
 				noseLen = l
 			}
-		} else if len(f.Sections) >= 2 {
-			// Detect non-nose transitions (shoulders / boattails).
-			for i := 0; i < len(f.Sections)-1; i++ {
-				s0, s1 := f.Sections[i], f.Sections[i+1]
-				d0 := 0.5 * (s0.Width + s0.Height)
-				d1 := 0.5 * (s1.Width + s1.Height)
-				dx := s1.StationX - s0.StationX
-				if dx > 1e-4 && d0 > 1e-4 && d1 > 1e-4 && math.Abs(d1-d0) > 1e-3 {
-					transitions = append(transitions, highspeed.RocketTransitionSpec{
-						XStartM: (f.OriginCAD.X + s0.StationX) - minX,
-						LengthM: dx,
-						Dia1M:   d0,
-						Dia2M:   d1,
-					})
+		} else {
+			// Honor explicit FuselageSpec front nose cap (FrontCapType / FrontCapLenM) (#99).
+			if noseLen <= 1e-4 && frontCapLen > 1e-4 && model.FuselageCapHasLength(frontCap) {
+				noseLen = frontCapLen
+				switch frontCap {
+				case model.FuselageCapPoint:
+					noseLaw = "conical"
+				case model.FuselageCapOgive:
+					noseLaw = "tangent_ogive"
+				case model.FuselageCapRound:
+					noseLaw = "von_karman"
+				}
+				minX = math.Min(minX, f.OriginCAD.X+f.Sections[0].StationX-frontCapLen)
+				totalLen = math.Max(maxX-minX, 0.1)
+			}
+			if len(f.Sections) >= 2 {
+				// Detect non-nose transitions (shoulders / boattails).
+				for i := 0; i < len(f.Sections)-1; i++ {
+					s0, s1 := f.Sections[i], f.Sections[i+1]
+					d0 := 0.5 * (s0.Width + s0.Height)
+					d1 := 0.5 * (s1.Width + s1.Height)
+					dx := s1.StationX - s0.StationX
+					if dx > 1e-4 && d0 > 1e-4 && d1 > 1e-4 && math.Abs(d1-d0) > 1e-3 {
+						transitions = append(transitions, highspeed.RocketTransitionSpec{
+							XStartM: (f.OriginCAD.X + s0.StationX) - minX,
+							LengthM: dx,
+							Dia1M:   d0,
+							Dia2M:   d1,
+						})
+					}
 				}
 			}
 		}
@@ -233,4 +251,126 @@ func EvaluateRocketBarrowman(m *model.AircraftModel, mach, altM float64) (*highs
 	res.XCGWet = wetCGX
 	res.XCGDry = dryCGX
 	return &res, true
+}
+
+// RocketAlphaPoint holds one angle-of-attack point of a rocket CN(alpha) polar (#99).
+type RocketAlphaPoint struct {
+	AlphaDeg float64 `json:"alpha_deg"`
+	CN       float64 `json:"cn"`
+	CA       float64 `json:"ca"`
+	CL       float64 `json:"cl"`
+	CD       float64 `json:"cd"`
+	CM       float64 `json:"cm"`
+}
+
+// RocketMachPoint holds one Mach point of rocket CD(M) and X_CP(M) curves (#99).
+type RocketMachPoint struct {
+	Mach               float64 `json:"mach"`
+	CNAlpha            float64 `json:"cn_alpha"`
+	CDTotal            float64 `json:"cd_total"`
+	CDFriction         float64 `json:"cd_friction"`
+	CDBase             float64 `json:"cd_base"`
+	CDWave             float64 `json:"cd_wave"`
+	XCPM               float64 `json:"x_cp_m"`
+	StaticMarginWetCal float64 `json:"static_margin_wet_cal"`
+	StaticMarginDryCal float64 `json:"static_margin_dry_cal"`
+}
+
+// RocketPolarSweep bundles Rocket-mode CN(alpha), CD(M), and X_CP(M) curves (#99).
+type RocketPolarSweep struct {
+	RefMach    float64            `json:"ref_mach"`
+	AltitudeM  float64            `json:"altitude_m"`
+	CaliberDM  float64            `json:"caliber_d_m"`
+	XCGWetM    float64            `json:"x_cg_wet_m"`
+	XCGDryM    float64            `json:"x_cg_dry_m"`
+	AlphaCurve []RocketAlphaPoint `json:"alpha_curve"`
+	MachCurve  []RocketMachPoint  `json:"mach_curve"`
+}
+
+// EvaluateRocketPolarSweep generates Rocket-mode CN(alpha) (Barrowman linear + Jorgensen
+// crossflow viscous normal force) and CD(M), X_CP(M) Mach sweeps (#99).
+func EvaluateRocketPolarSweep(m *model.AircraftModel, altM float64, alphasDeg, machs []float64) (*RocketPolarSweep, bool) {
+	if m == nil || len(m.Geometry.Fuselages) == 0 {
+		return nil, false
+	}
+	if !finiteFloat(altM) || altM < 0 {
+		altM = 0
+	}
+	if len(alphasDeg) == 0 {
+		alphasDeg = []float64{-12, -8, -4, 0, 2, 4, 6, 8, 10, 12, 16, 20}
+	}
+	if len(machs) == 0 {
+		machs = []float64{0.2, 0.4, 0.6, 0.8, 0.95, 1.05, 1.2, 1.5, 2.0, 2.5, 3.0}
+	}
+
+	refMach := 0.50
+	refRes, ok := EvaluateRocketBarrowman(m, refMach, altM)
+	if !ok || refRes == nil {
+		return nil, false
+	}
+	minX, maxX := fuselageAxialExtent(m.Geometry.Fuselages)
+	totalLen := math.Max(maxX-minX, 0.1)
+	d := math.Max(refRes.CaliberD, 1e-3)
+	aRef := 0.25 * math.Pi * d * d
+	planformBody := d * totalLen
+	// Jorgensen crossflow drag coefficient Cd_c ~ 1.2 for circular cylinder at subsonic Re.
+	const cdCrossflow = 1.2
+	smWetCal := refRes.StaticMarginWetCal
+
+	alphaCurve := make([]RocketAlphaPoint, len(alphasDeg))
+	for i, aDeg := range alphasDeg {
+		if !finiteFloat(aDeg) {
+			aDeg = 0
+		}
+		aRad := aDeg * math.Pi / 180.0
+		sinA, cosA := math.Sin(aRad), math.Cos(aRad)
+		cnLin := refRes.CNAlphaTotal * sinA * cosA
+		cnVisc := cdCrossflow * (planformBody / aRef) * sinA * math.Abs(sinA)
+		cn := cnLin + cnVisc
+		ca := refRes.CDTotal
+		cl := cn*cosA - ca*sinA
+		cd := ca*cosA + cn*sinA
+		// Pitching moment about wet CG referenced to caliber D: Cm = -CN * (X_CP - X_CG) / D.
+		cm := -cn * smWetCal
+		alphaCurve[i] = RocketAlphaPoint{
+			AlphaDeg: aDeg,
+			CN:       cn,
+			CA:       ca,
+			CL:       cl,
+			CD:       cd,
+			CM:       cm,
+		}
+	}
+
+	machCurve := make([]RocketMachPoint, 0, len(machs))
+	for _, mach := range machs {
+		if !finiteFloat(mach) || mach <= 0 {
+			continue
+		}
+		r, okM := EvaluateRocketBarrowman(m, mach, altM)
+		if !okM || r == nil {
+			continue
+		}
+		machCurve = append(machCurve, RocketMachPoint{
+			Mach:               mach,
+			CNAlpha:            r.CNAlphaTotal,
+			CDTotal:            r.CDTotal,
+			CDFriction:         r.CDFriction,
+			CDBase:             r.CDBase,
+			CDWave:             r.CDWave,
+			XCPM:               r.XCP,
+			StaticMarginWetCal: r.StaticMarginWetCal,
+			StaticMarginDryCal: r.StaticMarginDryCal,
+		})
+	}
+
+	return &RocketPolarSweep{
+		RefMach:    refMach,
+		AltitudeM:  altM,
+		CaliberDM:  refRes.CaliberD,
+		XCGWetM:    refRes.XCGWet,
+		XCGDryM:    refRes.XCGDry,
+		AlphaCurve: alphaCurve,
+		MachCurve:  machCurve,
+	}, true
 }
