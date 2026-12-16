@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +10,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/storage"
 )
 
 func resolveProjectInDir(projectsDir, targetPath string) (string, string, error) {
@@ -50,7 +54,8 @@ func resolveProjectInDir(projectsDir, targetPath string) (string, string, error)
 }
 
 // RenameLocalProject renames a .aperture file strictly inside projectsDir to a
-// slug derived from newName, refusing to overwrite an existing project.
+// slug derived from newName, atomically synchronizing Manifest.Name and
+// Aircraft.Meta.Name for plaintext bundles, and refusing to overwrite an existing project.
 func RenameLocalProject(projectsDir, oldPath, newName string) (string, error) {
 	absDir, absOld, err := resolveProjectInDir(projectsDir, oldPath)
 	if err != nil {
@@ -62,15 +67,173 @@ func RenameLocalProject(projectsDir, oldPath, newName string) (string, error) {
 	}
 	slug := SlugifyProjectName(trimmed)
 	newPath := filepath.Join(absDir, slug+".aperture")
+	if newPath != absOld {
+		if _, err := os.Lstat(newPath); err == nil {
+			return "", fmt.Errorf("a project named %q already exists", slug)
+		}
+	}
+
+	enc, _ := storage.IsEncryptedVaultFile(absOld)
+	if !enc {
+		if bundle, loadErr := storage.LoadProjectBundleFile(absOld); loadErr == nil && bundle != nil && bundle.Aircraft != nil {
+			bundle.Manifest.Name = trimmed
+			bundle.Aircraft.Meta.Name = trimmed
+			bundle.Aircraft.Revision = ""
+			data, err := storage.MarshalProjectBundle(bundle)
+			if err != nil {
+				return "", fmt.Errorf("marshal renamed project: %w", err)
+			}
+			perm := os.FileMode(0o600)
+			if fi, statErr := os.Lstat(absOld); statErr == nil {
+				perm = fi.Mode().Perm()
+			}
+			if err := writeFileAtomicFsync(newPath, data, perm); err != nil {
+				return "", fmt.Errorf("write renamed project: %w", err)
+			}
+			if newPath != absOld {
+				_ = os.Remove(absOld)
+			}
+			return newPath, nil
+		}
+	}
+
 	if newPath == absOld {
 		return absOld, nil
-	}
-	if _, err := os.Lstat(newPath); err == nil {
-		return "", fmt.Errorf("a project named %q already exists", slug)
 	}
 	if err := os.Rename(absOld, newPath); err != nil {
 		return "", fmt.Errorf("rename project: %w", err)
 	}
+	return newPath, nil
+}
+
+// HumanProjectTitle resolves a consistent human-readable project title from
+// manifest/controller name, aircraft metadata name, or fallback file path.
+func HumanProjectTitle(projectName, aircraftName, fallbackPath string) string {
+	if s := strings.TrimSpace(projectName); s != "" {
+		return s
+	}
+	if s := strings.TrimSpace(aircraftName); s != "" {
+		return s
+	}
+	if p := strings.TrimSpace(fallbackPath); p != "" {
+		stem := strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
+		stem = strings.TrimSpace(stem)
+		if stem != "" {
+			return stem
+		}
+	}
+	return "Untitled Airframe"
+}
+
+// HumanProjectTitle returns the active project's human-readable title.
+func (c *Controller) HumanProjectTitle() string {
+	if c == nil {
+		return "Untitled Airframe"
+	}
+	c.mu.RLock()
+	projName := c.ProjectName
+	projPath := c.ProjectPath
+	st := c.Store
+	c.mu.RUnlock()
+	var acName string
+	if st != nil {
+		if snap := st.Snapshot(); snap != nil {
+			acName = snap.Meta.Name
+		}
+	}
+	return HumanProjectTitle(projName, acName, projPath)
+}
+
+// RenameActiveProject atomically synchronizes Controller.ProjectName,
+// Aircraft.Meta.Name, and Manifest.Name (and renames/re-saves the local
+// .aperture file when ProjectPath is set).
+func (c *Controller) RenameActiveProject(ctx context.Context, newName string) (string, error) {
+	if c == nil || c.Store == nil {
+		return "", errors.New("app: controller not initialized")
+	}
+	trimmed := strings.TrimSpace(newName)
+	if trimmed == "" {
+		return "", errors.New("project name is required")
+	}
+
+	prevSnap := c.Store.Snapshot()
+	prevACName := ""
+	if prevSnap != nil {
+		prevACName = prevSnap.Meta.Name
+	}
+	if prevACName != trimmed {
+		cmd := &model.FuncCommand{
+			CmdID: "project.rename",
+			Desc:  fmt.Sprintf("Rename project to %s", trimmed),
+			Paths: []string{"meta.name"},
+			DoFn: func(m *model.AircraftModel) error {
+				m.Meta.Name = trimmed
+				return nil
+			},
+			UndoFn: func(m *model.AircraftModel) error {
+				m.Meta.Name = prevACName
+				return nil
+			},
+		}
+		if _, _, err := c.Store.Commit(cmd); err != nil {
+			return "", err
+		}
+	}
+
+	c.mu.Lock()
+	oldPath := strings.TrimSpace(c.ProjectPath)
+	enc := c.projectEncrypted.Load()
+	sb := c.vaultSecret
+	c.ProjectName = trimmed
+	c.mu.Unlock()
+
+	if oldPath == "" {
+		c.MarkDirty(DirtyLayout)
+		return "", nil
+	}
+
+	dir := filepath.Dir(oldPath)
+	newPath := filepath.Join(dir, SlugifyProjectName(trimmed)+".aperture")
+	if newPath != oldPath {
+		if _, err := os.Lstat(newPath); err == nil {
+			return "", fmt.Errorf("a project named %q already exists", SlugifyProjectName(trimmed))
+		}
+	}
+
+	bundle := c.BuildProjectBundle()
+	bundle.Manifest.Name = trimmed
+	if bundle.Aircraft != nil {
+		bundle.Aircraft.Meta.Name = trimmed
+	}
+
+	if enc {
+		if sb == nil || sb.Destroyed() {
+			return "", storage.ErrVaultLocked
+		}
+		if err := storage.SaveProjectEncryptedWithSecret(newPath, bundle, sb); err != nil {
+			return "", err
+		}
+	} else {
+		data, err := storage.MarshalProjectBundle(bundle)
+		if err != nil {
+			return "", err
+		}
+		if err := writeFileAtomicFsync(newPath, data, 0o600); err != nil {
+			return "", err
+		}
+	}
+
+	if newPath != oldPath {
+		_ = os.Remove(oldPath)
+		_ = os.Remove(AutosavePathFor(oldPath))
+	}
+
+	c.mu.Lock()
+	c.ProjectPath = newPath
+	c.mu.Unlock()
+	c.CleanupAutosave()
+	c.MarkSaved()
+	c.MarkDirty(DirtyLayout)
 	return newPath, nil
 }
 

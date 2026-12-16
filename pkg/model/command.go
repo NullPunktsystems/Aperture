@@ -172,13 +172,18 @@ type HistoryNode struct {
 	Children []RevisionID
 }
 
+// MaxHistorySteps is the hard default cap on retained revisions in Store.
+const MaxHistorySteps = 128
+
 // Store holds the active immutable AircraftModel snapshot (lock-free reads) and
 // a branching command-sourced undo/redo history (mutex-protected writes).
 type Store struct {
-	current   atomic.Pointer[AircraftModel]
-	mu        sync.Mutex
-	nodes     map[RevisionID]*HistoryNode
-	redoStack []RevisionID
+	current    atomic.Pointer[AircraftModel]
+	mu         sync.Mutex
+	nodes      map[RevisionID]*HistoryNode
+	order      []RevisionID
+	redoStack  []RevisionID
+	maxHistory int
 }
 
 // NewStore initializes a Store from a root AircraftModel snapshot.
@@ -194,7 +199,9 @@ func NewStore(initial *AircraftModel) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{
-		nodes: make(map[RevisionID]*HistoryNode),
+		nodes:      make(map[RevisionID]*HistoryNode),
+		order:      []RevisionID{cp.Revision},
+		maxHistory: MaxHistorySteps,
 	}
 	s.nodes[cp.Revision] = &HistoryNode{
 		Rev:   cp.Revision,
@@ -202,6 +209,85 @@ func NewStore(initial *AircraftModel) (*Store, error) {
 	}
 	s.current.Store(cp)
 	return s, nil
+}
+
+// SetMaxHistory overrides the maximum retained history nodes (clamped to [1, MaxHistorySteps]).
+func (s *Store) SetMaxHistory(n int) {
+	if s == nil {
+		return
+	}
+	if n < 1 {
+		n = 1
+	} else if n > MaxHistorySteps {
+		n = MaxHistorySteps
+	}
+	s.mu.Lock()
+	s.maxHistory = n
+	if cur := s.current.Load(); cur != nil {
+		s.pruneHistoryLocked(cur.Revision)
+	}
+	s.mu.Unlock()
+}
+
+// HistoryLen returns the number of revision nodes currently retained in Store.
+func (s *Store) HistoryLen() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	n := len(s.nodes)
+	s.mu.Unlock()
+	return n
+}
+
+func (s *Store) pruneHistoryLocked(activeRev RevisionID) {
+	limit := s.maxHistory
+	if limit <= 0 {
+		limit = MaxHistorySteps
+	}
+	if len(s.nodes) <= limit {
+		return
+	}
+	protected := make(map[RevisionID]bool, len(s.redoStack)+1)
+	if activeRev != "" {
+		protected[activeRev] = true
+	}
+	for _, r := range s.redoStack {
+		protected[r] = true
+	}
+	for len(s.nodes) > limit && len(s.order) > 0 {
+		victimIdx := -1
+		for i, rev := range s.order {
+			if !protected[rev] {
+				victimIdx = i
+				break
+			}
+		}
+		if victimIdx < 0 {
+			break
+		}
+		victimRev := s.order[victimIdx]
+		s.order = append(s.order[:victimIdx], s.order[victimIdx+1:]...)
+		victim, ok := s.nodes[victimRev]
+		if !ok {
+			continue
+		}
+		delete(s.nodes, victimRev)
+		for _, childRev := range victim.Children {
+			if child, exists := s.nodes[childRev]; exists && child.Parent == victimRev {
+				child.Parent = ""
+			}
+		}
+		if parent, exists := s.nodes[victim.Parent]; exists {
+			filtered := parent.Children[:0]
+			for _, cr := range parent.Children {
+				if cr != victimRev {
+					filtered = append(filtered, cr)
+				}
+			}
+			parent.Children = filtered
+		}
+	}
 }
 
 // Snapshot returns the current immutable AircraftModel without acquiring any lock.
@@ -257,7 +343,16 @@ func (s *Store) Commit(cmd Command) (*AircraftModel, DiffSummary, error) {
 	if parentNode, ok := s.nodes[prev.Revision]; ok {
 		parentNode.Children = append(parentNode.Children, next.Revision)
 	}
+	// Move or append next.Revision to the most-recent end of s.order.
+	for i, r := range s.order {
+		if r == next.Revision {
+			s.order = append(s.order[:i], s.order[i+1:]...)
+			break
+		}
+	}
+	s.order = append(s.order, next.Revision)
 	s.redoStack = s.redoStack[:0]
+	s.pruneHistoryLocked(next.Revision)
 	s.current.Store(next)
 	return next, diff, nil
 }
