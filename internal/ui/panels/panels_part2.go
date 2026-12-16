@@ -711,6 +711,11 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 			outImg = p.fb.Image
 		}
 		p.cachedOp = paint.NewImageOp(outImg)
+		p.blurSeq++
+		if blurred := p.blurCache.Get(outImg, p.blurSeq); blurred != nil {
+			p.cachedBlurOp = paint.NewImageOp(blurred)
+			p.cachedBlurSize = image.Pt(physW, physH)
+		}
 		p.cacheKey = key
 		p.cacheValid = true
 	}
@@ -757,10 +762,10 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	flightHUDActive := liveFlying || p.ctrl.Viewport.ShowFlightHUD
 	bottomReserved := 0
 	if !liveFlying && p.ctrl.ActiveWorkspace() == app.WorkspaceModel && physW >= 420 && physH >= 240 {
-		bottomReserved = gtx.Dp(unit.Dp(24))
+		bottomReserved = gtx.Dp(unit.Dp(48))
 	}
 	if p.ctrl.Viewport.ShowSectionBar || p.ctrl.SliceActive {
-		bottomReserved += gtx.Dp(unit.Dp(28))
+		bottomReserved += gtx.Dp(unit.Dp(40))
 	}
 
 	// Draw on-canvas 3D workstation overlays (ViewCube, Transform Gizmo, CG/NP, Vectors, Pipes, Hover HUD).

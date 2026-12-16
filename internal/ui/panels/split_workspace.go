@@ -55,22 +55,16 @@ func (p *ViewportPanel) ensureCockpitPanel() *CockpitSystemsPanel {
 	return p.ws.cockpitPanel
 }
 
-// layoutViewportCluster wraps a viewport sub-bar control group in a subtle
-// 2dp-radius Tier 2 pill container so Row 3 reads as floating canvas controls.
+// layoutViewportCluster wraps a viewport sub-bar control group in a floating
+// Liquid Glass capsule container.
 func layoutViewportCluster(gtx layout.Context, th *theme.Theme, content layout.Widget) layout.Dimensions {
-	macro := op.Record(gtx.Ops)
 	cgtx := gtx
 	cgtx.Constraints.Min = image.Point{}
-	dims := layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2), Top: unit.Dp(1), Bottom: unit.Dp(1)}.Layout(cgtx, content)
-	call := macro.Stop()
-
-	rect := image.Rectangle{Max: dims.Size}
-	rad := gtx.Dp(unit.Dp(2))
-	rr := clip.UniformRRect(rect, rad)
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-	call.Add(gtx.Ops)
-	return dims
+	return components.GlassSurface(cgtx, th, components.GlassOpts{
+		Radius:   th.RadiusPill,
+		NoShadow: true,
+		Padding:  layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(2), Bottom: unit.Dp(2)},
+	}, content)
 }
 
 // layoutViewportHeaderBar renders the 28dp inset viewport sub-bar containing
@@ -81,7 +75,7 @@ func (p *ViewportPanel) layoutViewportHeaderBar(gtx layout.Context, th *theme.Th
 		return 0
 	}
 	c := p.ctrl
-	stripH := gtx.Dp(unit.Dp(28))
+	stripH := gtx.Dp(unit.Dp(34))
 	isNarrow := physW < gtx.Dp(unit.Dp(960))
 	lblSplit := "3D + Cockpit Live"
 	lblPipes := "Pipes/Harness"
@@ -156,13 +150,12 @@ func (p *ViewportPanel) layoutViewportHeaderBar(gtx layout.Context, th *theme.Th
 		})
 	}
 
-	stripBg := th.Pal.BgHeader
+	stripBg := th.Pal.BgWindow
 
 	padX := gtx.Dp(unit.Dp(8))
 	singleRow := physW >= gtx.Dp(unit.Dp(740))
 	if singleRow {
 		paint.FillShape(gtx.Ops, stripBg, clip.Rect{Max: image.Pt(physW, stripH)}.Op())
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, stripH-1), Max: image.Pt(physW, stripH)}.Op())
 		hgtx := gtx
 		hgtx.Constraints = layout.Exact(image.Pt(physW, stripH))
 		layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
@@ -178,7 +171,6 @@ func (p *ViewportPanel) layoutViewportHeaderBar(gtx layout.Context, th *theme.Th
 
 	totalH := 2 * stripH
 	paint.FillShape(gtx.Ops, stripBg, clip.Rect{Max: image.Pt(physW, totalH)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, totalH-1), Max: image.Pt(physW, totalH)}.Op())
 
 	r1Gtx := gtx
 	r1Gtx.Constraints = layout.Exact(image.Pt(max(120, physW-2*padX), stripH))
@@ -383,25 +375,31 @@ func (p *ViewportPanel) renderQuadPane(
 }
 
 func drawQuadPaneBadge(gtx layout.Context, th *theme.Theme, pal cadOverlayPalette, title string, accent color.NRGBA) {
-	macro := op.Record(gtx.Ops)
+	off := op.Offset(image.Pt(gtx.Dp(unit.Dp(8)), gtx.Dp(unit.Dp(8)))).Push(gtx.Ops)
 	tgtx := gtx
 	tgtx.Constraints.Min = image.Point{}
-	tgtx.Constraints.Max = image.Pt(200, gtx.Dp(unit.Dp(24)))
-	lbl := panelLabel(th, title)
-	lbl.TextSize = unit.Sp(12)
-	lbl.Font.Weight = font.SemiBold
-	lbl.Color = pal.inkPrimary
-	lbl.MaxLines = 1
-	td := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(7), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(tgtx, lbl.Layout)
-	call := macro.Stop()
-
-	w := td.Size.X
-	h := max(td.Size.Y, gtx.Dp(unit.Dp(20)))
-	off := op.Offset(image.Pt(gtx.Dp(unit.Dp(8)), gtx.Dp(unit.Dp(8)))).Push(gtx.Ops)
-	rect := image.Rect(0, 0, w, h)
-	paint.FillShape(gtx.Ops, pal.plateBg, clip.Rect(rect).Op())
-	paint.FillShape(gtx.Ops, accent, clip.Rect{Max: image.Pt(2, h)}.Op())
-	paint.FillShape(gtx.Ops, pal.plateBorder, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
-	call.Add(gtx.Ops)
+	tgtx.Constraints.Max = image.Pt(220, gtx.Dp(unit.Dp(26)))
+	components.GlassSurface(tgtx, th, components.GlassOpts{
+		Radius:   th.RadiusPill,
+		NoShadow: true,
+		Padding:  layout.Inset{Left: unit.Dp(8), Right: unit.Dp(9), Top: unit.Dp(3), Bottom: unit.Dp(3)},
+	}, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				dot := max(4, gtx.Dp(unit.Dp(6)))
+				paint.FillShape(gtx.Ops, accent, clip.UniformRRect(image.Rect(0, 0, dot, dot), dot/2).Op(gtx.Ops))
+				return layout.Dimensions{Size: image.Pt(dot, dot)}
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				lbl := panelLabel(th, title)
+				lbl.TextSize = unit.Sp(12)
+				lbl.Font.Weight = font.SemiBold
+				lbl.Color = pal.inkPrimary
+				lbl.MaxLines = 1
+				return lbl.Layout(gtx)
+			}),
+		)
+	})
 	off.Pop()
 }

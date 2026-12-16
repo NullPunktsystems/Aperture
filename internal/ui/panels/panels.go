@@ -115,10 +115,14 @@ type ViewportPanel struct {
 	vkTried     bool
 	vkImg       *image.RGBA
 	fb          *swrast.Framebuffer
-	cacheValid  bool
-	cacheKey    viewportCacheKey
-	cachedOp    paint.ImageOp
-	lastAspect  float64
+	cacheValid     bool
+	cacheKey       viewportCacheKey
+	cachedOp       paint.ImageOp
+	blurCache      swrast.BackdropBlurCache
+	blurSeq        uint64
+	cachedBlurOp   paint.ImageOp
+	cachedBlurSize image.Point
+	lastAspect     float64
 	lastW       int
 	lastH       int
 	lastFlyTime time.Time

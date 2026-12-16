@@ -483,10 +483,11 @@ func (p *ViewportPanel) layoutTopOverlayStack(
 	x := gtx.Dp(unit.Dp(10))
 	y := gtx.Dp(unit.Dp(10))
 	gap := gtx.Dp(unit.Dp(6))
-	maxH := gtx.Dp(unit.Dp(36))
+	maxH := gtx.Dp(unit.Dp(40))
 	maxBottom := max(y+maxH, physH-gtx.Dp(unit.Dp(8)))
 
 	for _, kind := range modes {
+		pos := image.Pt(x, y)
 		macro := op.Record(gtx.Ops)
 		pgtx := gtx
 		pgtx.Constraints.Min = image.Point{}
@@ -494,15 +495,15 @@ func (p *ViewportPanel) layoutTopOverlayStack(
 		var dims layout.Dimensions
 		switch kind {
 		case TopOverlayFocus:
-			dims = p.layoutFocusOverlayPlate(pgtx, th)
+			dims = p.layoutFocusOverlayPlate(pgtx, th, pos)
 		case TopOverlayCaliper:
-			dims = p.layoutCaliperOverlayPlate(pgtx, th)
+			dims = p.layoutCaliperOverlayPlate(pgtx, th, pos)
 		case TopOverlayLoopEditor:
-			dims = p.layoutLoopEditorOverlayPlate(pgtx, th, pal)
+			dims = p.layoutLoopEditorOverlayPlate(pgtx, th, pal, pos)
 		case TopOverlayWingShape:
-			dims = p.layoutWingShapeModeBarPlate(pgtx, th, pal, maxW)
+			dims = p.layoutWingShapeModeBarPlate(pgtx, th, pal, maxW, pos)
 		case TopOverlayFuselageShape:
-			dims = p.layoutFuselageShapeModeBarPlate(pgtx, th, pal, maxW)
+			dims = p.layoutFuselageShapeModeBarPlate(pgtx, th, pal, maxW, pos)
 		}
 		call := macro.Stop()
 		if dims.Size.X <= 0 || dims.Size.Y <= 0 {
@@ -521,7 +522,7 @@ func (p *ViewportPanel) layoutTopOverlayStack(
 	}
 }
 
-func (p *ViewportPanel) layoutLoopEditorOverlayPlate(gtx layout.Context, th *theme.Theme, pal cadOverlayPalette) layout.Dimensions {
+func (p *ViewportPanel) layoutLoopEditorOverlayPlate(gtx layout.Context, th *theme.Theme, pal cadOverlayPalette, offset image.Point) layout.Dimensions {
 	c := p.ctrl
 	cur := c.Store.Snapshot()
 	if cur == nil {
@@ -535,7 +536,7 @@ func (p *ViewportPanel) layoutLoopEditorOverlayPlate(gtx layout.Context, th *the
 	sIdx := clampInt(c.ActiveStation, 0, len(f.Sections)-1)
 	sec := f.Sections[sIdx]
 	msg := fmt.Sprintf("Editing station: %d / %d (X=%.2fm · %s) · ↑/↓ step", sIdx+1, len(f.Sections), sec.StationX, stationEndLabel(sIdx, len(f.Sections)))
-	return layoutIndustrialHUDPlate(gtx, th, func(gtx layout.Context) layout.Dimensions {
+	return p.layoutGlassHUDPlate(gtx, th, offset, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(10), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -559,7 +560,7 @@ func (p *ViewportPanel) layoutLoopEditorOverlayPlate(gtx layout.Context, th *the
 	})
 }
 
-func (p *ViewportPanel) layoutFocusOverlayPlate(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+func (p *ViewportPanel) layoutFocusOverlayPlate(gtx layout.Context, th *theme.Theme, offset image.Point) layout.Dimensions {
 	c := p.ctrl
 	snap := c.FocusSnapshot()
 	if !snap.Active || snap.Exiting {
@@ -571,7 +572,7 @@ func (p *ViewportPanel) layoutFocusOverlayPlate(gtx layout.Context, th *theme.Th
 	}
 	msg := "FOCUSED: " + partName
 	accent := th.Pal.AccentPrimary
-	return layoutIndustrialHUDPlate(gtx, th, func(gtx layout.Context) layout.Dimensions {
+	return p.layoutGlassHUDPlate(gtx, th, offset, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -600,7 +601,7 @@ func (p *ViewportPanel) layoutFocusOverlayPlate(gtx layout.Context, th *theme.Th
 	})
 }
 
-func (p *ViewportPanel) layoutCaliperOverlayPlate(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+func (p *ViewportPanel) layoutCaliperOverlayPlate(gtx layout.Context, th *theme.Theme, offset image.Point) layout.Dimensions {
 	vp := &p.ctrl.Viewport
 	var readoutText string
 	switch {
@@ -616,7 +617,7 @@ func (p *ViewportPanel) layoutCaliperOverlayPlate(gtx layout.Context, th *theme.
 	default:
 		readoutText = "CALIPER: Select 2 parts or 3D points (M / Esc)"
 	}
-	return layoutIndustrialHUDPlate(gtx, th, func(gtx layout.Context) layout.Dimensions {
+	return p.layoutGlassHUDPlate(gtx, th, offset, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(4), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -654,6 +655,7 @@ func (p *ViewportPanel) layoutFuselageShapeModeBarPlate(
 	th *theme.Theme,
 	pal cadOverlayPalette,
 	maxW int,
+	offset image.Point,
 ) layout.Dimensions {
 	fIdx := p.ctrl.SelectedFuselageIndex()
 	if fIdx < 0 || p.ctrl.HasMultiSelection() {
@@ -671,7 +673,7 @@ func (p *ViewportPanel) layoutFuselageShapeModeBarPlate(
 	shapeOn := p.ctrl.FuselageHandlesVisible()
 	showHints := maxW >= gtx.Dp(unit.Dp(520))
 
-	return layoutIndustrialHUDPlate(gtx, th, func(gtx layout.Context) layout.Dimensions {
+	return p.layoutGlassHUDPlate(gtx, th, offset, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			if !shapeOn {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,

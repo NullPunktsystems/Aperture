@@ -157,15 +157,18 @@ func (p *ViewportPanel) gizmoNudgeBtn(
 	})
 }
 
-// layoutSectionCutBar renders the toggleable flush bottom Multi-Axis Section Cut
-// (`X` / `Y` / `Z`) slider bar directly above the docked bottom viewport tool strip (#55).
+// layoutSectionCutBar renders the toggleable floating Liquid Glass Multi-Axis Section Cut
+// (`X` / `Y` / `Z`) slider bar directly above the floating bottom viewport toolbar (#55).
 func (p *ViewportPanel) layoutSectionCutBar(gtx layout.Context, th *theme.Theme, physW, barY int) int {
 	if p.ctrl == nil || (!p.ctrl.Viewport.ShowSectionBar && !p.ctrl.SliceActive) {
 		return 0
 	}
 	pal := makeCADOverlayPalette(th)
 	b2 := getPanelB2(p)
-	barH := gtx.Dp(unit.Dp(28))
+	barH := gtx.Dp(unit.Dp(32))
+	marginX := gtx.Dp(unit.Dp(12))
+	marginGap := gtx.Dp(unit.Dp(8))
+	barW := max(200, physW-2*marginX)
 	axis := GetSectionCutAxis(p.ctrl)
 	minV, maxV, curV := GetSectionCutBounds(p.ctrl, axis)
 	spanV := maxV - minV
@@ -178,80 +181,81 @@ func (p *ViewportPanel) layoutSectionCutBar(gtx layout.Context, th *theme.Theme,
 		p.ov.secSlider.Value = norm
 	}
 
-	off := op.Offset(image.Pt(0, max(0, barY-barH))).Push(gtx.Ops)
+	pos := image.Pt(marginX, max(0, barY-barH-marginGap))
+	off := op.Offset(pos).Push(gtx.Ops)
 	defer off.Pop()
 
-	rect := image.Rect(0, 0, physW, barH)
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect(rect).Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect{Max: image.Pt(physW, 1)}.Op())
-	paint.FillShape(gtx.Ops, pal.signalOrange, clip.Rect{Max: image.Pt(3, barH)}.Op())
-
-	components.HRow(gtx, barH, unit.Dp(10),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, "SECTION "+axis.Label())
-			lbl.TextSize = unit.Sp(12)
-			lbl.Font.Weight = font.SemiBold
-			lbl.Color = pal.signalOrange
-			lbl.MaxLines = 1
-			return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.CenteredLabel(gtx, barH, layout.W, lbl)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.SegmentedControl(gtx, th,
-					[]string{"X", "Y", "Z"},
-					int(axis),
-					b2.secAxisClicks[:],
-					components.SegmentedOpts{HeightDp: unit.Dp(20)},
-					func(idx int) {
-						SetSectionCutAxis(p.ctrl, SectionCutAxis(idx))
-					},
-				)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Button(gtx, th, &p.ov.secDec, "-0.25m", components.ButtonSecondary, components.ButtonCompact, false, func() {
-				next := clampF64(curV-0.25, minV, maxV)
-				SetSectionCutPosition(p.ctrl, axis, float32(next))
-			})
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				dims, changed := layoutMachinedSectionSlider(gtx, th, pal, &p.ov.secSlider)
-				if changed {
-					next := minV + float64(p.ov.secSlider.Value)*spanV
+	sgtx := gtx
+	sgtx.Constraints = layout.Exact(image.Pt(barW, barH))
+	opts := p.glassBackdropOpts(th.RadiusCard, pos, false)
+	components.GlassSurface(sgtx, th, opts, func(gtx layout.Context) layout.Dimensions {
+		return components.HRow(gtx, barH, unit.Dp(10),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, "SECTION "+axis.Label())
+				lbl.TextSize = unit.Sp(12)
+				lbl.Font.Weight = font.SemiBold
+				lbl.Color = pal.signalOrange
+				lbl.MaxLines = 1
+				return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.CenteredLabel(gtx, barH, layout.W, lbl)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.SegmentedControl(gtx, th,
+						[]string{"X", "Y", "Z"},
+						int(axis),
+						b2.secAxisClicks[:],
+						components.SegmentedOpts{HeightDp: unit.Dp(20)},
+						func(idx int) {
+							SetSectionCutAxis(p.ctrl, SectionCutAxis(idx))
+						},
+					)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.Button(gtx, th, &p.ov.secDec, "-0.25m", components.ButtonSecondary, components.ButtonCompact, false, func() {
+					next := clampF64(curV-0.25, minV, maxV)
 					SetSectionCutPosition(p.ctrl, axis, float32(next))
-				}
-				return dims
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Button(gtx, th, &p.ov.secInc, "+0.25m", components.ButtonSecondary, components.ButtonCompact, false, func() {
-				next := clampF64(curV+0.25, minV, maxV)
-				SetSectionCutPosition(p.ctrl, axis, float32(next))
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			txt := fmt.Sprintf("%s = %5.2f / %.2f m", axis.Label(), curV, maxV)
-			lbl := material.Body2(th.Mat, txt)
-			lbl.TextSize = unit.Sp(12)
-			lbl.Font.Weight = font.SemiBold
-			lbl.Color = pal.inkPrimary
-			lbl.MaxLines = 1
-			return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.CenteredLabel(gtx, barH, layout.E, lbl)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Button(gtx, th, &p.ov.secOff, "OFF", components.ButtonGhost, components.ButtonCompact, false, func() {
-				p.ctrl.SliceActive = false
-				p.ctrl.Viewport.ShowSectionBar = false
-				p.ctrl.MarkDirty(app.DirtyCamera | app.DirtyLayout)
-			})
-		}),
-	)
-	return barH
+				})
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					dims, changed := layoutMachinedSectionSlider(gtx, th, pal, &p.ov.secSlider)
+					if changed {
+						next := minV + float64(p.ov.secSlider.Value)*spanV
+						SetSectionCutPosition(p.ctrl, axis, float32(next))
+					}
+					return dims
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.Button(gtx, th, &p.ov.secInc, "+0.25m", components.ButtonSecondary, components.ButtonCompact, false, func() {
+					next := clampF64(curV+0.25, minV, maxV)
+					SetSectionCutPosition(p.ctrl, axis, float32(next))
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				txt := fmt.Sprintf("%s = %5.2f / %.2f m", axis.Label(), curV, maxV)
+				lbl := material.Body2(th.Mat, txt)
+				lbl.TextSize = unit.Sp(12)
+				lbl.Font.Weight = font.SemiBold
+				lbl.Color = pal.inkPrimary
+				lbl.MaxLines = 1
+				return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.CenteredLabel(gtx, barH, layout.E, lbl)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.Button(gtx, th, &p.ov.secOff, "OFF", components.ButtonGhost, components.ButtonCompact, false, func() {
+					p.ctrl.SliceActive = false
+					p.ctrl.Viewport.ShowSectionBar = false
+					p.ctrl.MarkDirty(app.DirtyCamera | app.DirtyLayout)
+				})
+			}),
+		)
+	})
+	return barH + marginGap
 }
 
 func layoutMachinedSectionSlider(
@@ -263,8 +267,7 @@ func layoutMachinedSectionSlider(
 	h := gtx.Dp(unit.Dp(20))
 	w := max(gtx.Dp(unit.Dp(80)), gtx.Constraints.Max.X)
 	trackH := gtx.Dp(unit.Dp(4))
-	thumbW := gtx.Dp(unit.Dp(8))
-	thumbH := gtx.Dp(unit.Dp(14))
+	thumbSz := gtx.Dp(unit.Dp(14))
 
 	changed := fl.Update(gtx)
 	val := fl.Value
@@ -279,17 +282,19 @@ func layoutMachinedSectionSlider(
 	cy := h / 2
 	trackY0 := cy - trackH/2
 	trackY1 := trackY0 + trackH
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, trackY0), Max: image.Pt(w, trackY1)}.Op())
+	trackRad := trackH / 2
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.UniformRRect(image.Rect(0, trackY0, w, trackY1), trackRad).Op(gtx.Ops))
 	fillW := int(float32(w) * val)
 	if fillW > 0 {
-		paint.FillShape(gtx.Ops, pal.signalOrange, clip.Rect{Min: image.Pt(0, trackY0), Max: image.Pt(fillW, trackY1)}.Op())
+		paint.FillShape(gtx.Ops, pal.signalOrange, clip.UniformRRect(image.Rect(0, trackY0, fillW, trackY1), trackRad).Op(gtx.Ops))
 	}
-	tx := clampInt(fillW-thumbW/2, 0, max(0, w-thumbW))
-	ty := (h - thumbH) / 2
-	thumbRect := image.Rect(tx, ty, tx+thumbW, ty+thumbH)
-	paint.FillShape(gtx.Ops, pal.signalOrange, clip.Rect(thumbRect).Op())
-	paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Stroke{Path: clip.Rect(thumbRect).Path(), Width: 1}.Op())
-	fl.Layout(sgtx, layout.Horizontal, unit.Dp(thumbW))
+	tx := clampInt(fillW-thumbSz/2, 0, max(0, w-thumbSz))
+	ty := (h - thumbSz) / 2
+	thumbRect := image.Rect(tx, ty, tx+thumbSz, ty+thumbSz)
+	thumbRR := clip.UniformRRect(thumbRect, thumbSz/2)
+	paint.FillShape(gtx.Ops, th.Pal.TextPrimary, thumbRR.Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, pal.signalOrange, clip.Stroke{Path: thumbRR.Path(gtx.Ops), Width: 1.5}.Op())
+	fl.Layout(sgtx, layout.Horizontal, unit.Dp(thumbSz))
 	return layout.Dimensions{Size: image.Pt(w, h)}, changed
 }
 

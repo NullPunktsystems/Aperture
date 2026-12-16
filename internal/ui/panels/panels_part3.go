@@ -3,8 +3,6 @@ package panels
 import (
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
@@ -20,10 +18,11 @@ import (
 func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, physW, physH int) int {
 	c := p.ctrl
 
-	// Flush Edge-to-Edge Docked 26dp Industrial CAD Tool Strip anchored at viewport bottom edge:
-	// Left Tool Rail owns Select/Move/Scale/Rotate/Measure/Section; this single 26dp strip holds
-	// mesh/add actions on the left and view shading toggles on the right (zero duplicate tools).
-	stripH := gtx.Dp(unit.Dp(26))
+	// Floating Liquid Glass capsule toolbar anchored above the viewport bottom edge:
+	// Left Tool Rail owns Select/Move/Scale/Rotate/Measure/Section; these two frosted
+	// glass pills hold mesh/add actions on the left and view shading toggles on the right.
+	pillPad := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(4)}
+	maxInnerH := gtx.Dp(unit.Dp(26))
 	isNarrow := physW < gtx.Dp(unit.Dp(760))
 	lblAddPart, lblAddHW := "+ Part", "+ Hardware"
 	if isNarrow {
@@ -33,7 +32,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	leftMacro := op.Record(gtx.Ops)
 	lgtx := gtx
 	lgtx.Constraints.Min = image.Point{}
-	lgtx.Constraints.Max = image.Pt(max(120, physW-8), stripH)
+	lgtx.Constraints.Max = image.Pt(max(120, physW-32), maxInnerH)
 	b2 := getPanelB2(p)
 	leftDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(lgtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -73,7 +72,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	rightMacro := op.Record(gtx.Ops)
 	rgtx := gtx
 	rgtx.Constraints.Min = image.Point{}
-	rgtx.Constraints.Max = image.Pt(max(120, physW-8), stripH)
+	rgtx.Constraints.Max = image.Pt(max(120, physW-32), maxInnerH)
 	_, shadingIdx, isXRay := ResolveUnifiedShading(c)
 	rightChildren := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -106,39 +105,46 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	rightDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx, rightChildren...)
 	rightCall := rightMacro.Stop()
 
-	padX := gtx.Dp(unit.Dp(6))
-	singleRow := leftDims.Size.X+rightDims.Size.X+2*padX+gtx.Dp(unit.Dp(8)) <= physW
+	padX := gtx.Dp(unit.Dp(12))
+	marginB := gtx.Dp(unit.Dp(10))
+	padH := gtx.Dp(unit.Dp(16))
+	padV := gtx.Dp(unit.Dp(8))
+	leftPillW := leftDims.Size.X + padH
+	leftPillH := leftDims.Size.Y + padV
+	rightPillW := rightDims.Size.X + padH
+	rightPillH := rightDims.Size.Y + padV
+	pillH := max(leftPillH, rightPillH)
+	singleRow := leftPillW+rightPillW+2*padX+gtx.Dp(unit.Dp(12)) <= physW
+
+	drawGlassPill := func(pos image.Point, call op.CallOp, dims layout.Dimensions) {
+		off := op.Offset(pos).Push(gtx.Ops)
+		pgtx := gtx
+		pgtx.Constraints.Min = image.Point{}
+		pgtx.Constraints.Max = image.Pt(max(1, physW-pos.X), max(1, physH-pos.Y))
+		opts := p.glassBackdropOpts(th.RadiusPill, pos, false)
+		opts.Padding = pillPad
+		components.GlassSurface(pgtx, th, opts, func(gtx layout.Context) layout.Dimensions {
+			call.Add(gtx.Ops)
+			return dims
+		})
+		off.Pop()
+	}
+
 	var centerX, centerY int
 	if singleRow {
-		barY := max(0, physH-stripH)
-		paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Min: image.Pt(0, barY), Max: image.Pt(physW, physH)}.Op())
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barY), Max: image.Pt(physW, barY+1)}.Op())
-
-		lOff := op.Offset(image.Pt(padX, barY+max(0, (stripH-leftDims.Size.Y)/2))).Push(gtx.Ops)
-		leftCall.Add(gtx.Ops)
-		lOff.Pop()
-
-		rOff := op.Offset(image.Pt(max(padX, physW-rightDims.Size.X-padX), barY+max(0, (stripH-rightDims.Size.Y)/2))).Push(gtx.Ops)
-		rightCall.Add(gtx.Ops)
-		rOff.Pop()
-
+		barY := max(0, physH-pillH-marginB)
+		leftPos := image.Pt(padX, barY+max(0, (pillH-leftPillH)/2))
+		rightPos := image.Pt(max(padX, physW-rightPillW-padX), barY+max(0, (pillH-rightPillH)/2))
+		drawGlassPill(leftPos, leftCall, leftDims)
+		drawGlassPill(rightPos, rightCall, rightDims)
 		centerX = padX
 		centerY = barY
 	} else {
-		row1Y := max(0, physH-2*stripH)
-		row2Y := max(0, physH-stripH)
-		paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Min: image.Pt(0, row1Y), Max: image.Pt(physW, physH)}.Op())
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, row1Y), Max: image.Pt(physW, row1Y+1)}.Op())
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, row2Y), Max: image.Pt(physW, row2Y+1)}.Op())
-
-		rOff := op.Offset(image.Pt(padX, row1Y+max(0, (stripH-rightDims.Size.Y)/2))).Push(gtx.Ops)
-		rightCall.Add(gtx.Ops)
-		rOff.Pop()
-
-		lOff := op.Offset(image.Pt(padX, row2Y+max(0, (stripH-leftDims.Size.Y)/2))).Push(gtx.Ops)
-		leftCall.Add(gtx.Ops)
-		lOff.Pop()
-
+		rowGap := gtx.Dp(unit.Dp(6))
+		row2Y := max(0, physH-leftPillH-marginB)
+		row1Y := max(0, row2Y-rightPillH-rowGap)
+		drawGlassPill(image.Pt(padX, row1Y), rightCall, rightDims)
+		drawGlassPill(image.Pt(padX, row2Y), leftCall, leftDims)
 		centerX = padX
 		centerY = row1Y
 	}
@@ -373,20 +379,30 @@ func spawnManifestPart(c *app.Controller, part schema.PrimitiveItem) {
 	}
 }
 
-// layoutIndustrialHUDPlate renders a crisp 1dp-radius machined industrial CAD bar
-// with a flat dark graphite surface and 1px steel border (zero rounded SaaS pills).
-func layoutIndustrialHUDPlate(gtx layout.Context, th *theme.Theme, content layout.Widget) layout.Dimensions {
-	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, content)
-	call := macro.Stop()
+func (p *ViewportPanel) glassBackdropOpts(radius unit.Dp, offset image.Point, elevated bool) components.GlassOpts {
+	p.renderMu.Lock()
+	blurOp := p.cachedBlurOp
+	blurSz := p.cachedBlurSize
+	p.renderMu.Unlock()
+	return components.GlassOpts{
+		Radius:           radius,
+		Elevated:         elevated,
+		BackdropOp:       blurOp,
+		BackdropFullSize: blurSz,
+		BackdropOffset:   offset,
+	}
+}
 
-	bg := th.Pal.BgHeader
-	bg.A = 0xF2
-	border := th.Pal.BorderStrong
-	rad := gtx.Dp(unit.Dp(1))
-	rr := clip.UniformRRect(image.Rectangle{Max: dims.Size}, rad)
-	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-	call.Add(gtx.Ops)
-	return dims
+func (p *ViewportPanel) layoutGlassHUDPlate(gtx layout.Context, th *theme.Theme, offset image.Point, content layout.Widget) layout.Dimensions {
+	opts := p.glassBackdropOpts(th.RadiusPill, offset, false)
+	opts.Padding = layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}
+	return components.GlassSurface(gtx, th, opts, content)
+}
+
+// layoutIndustrialHUDPlate renders a floating Liquid Glass capsule plate for viewport HUD bars.
+func layoutIndustrialHUDPlate(gtx layout.Context, th *theme.Theme, content layout.Widget) layout.Dimensions {
+	return components.GlassSurface(gtx, th, components.GlassOpts{
+		Radius:  th.RadiusPill,
+		Padding: layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)},
+	}, content)
 }

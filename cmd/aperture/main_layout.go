@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
 	"math"
 	"path/filepath"
 	"strings"
@@ -17,7 +16,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
@@ -358,9 +356,12 @@ func (s *ideShell) layoutWorkbenchCenter(
 	rows = append(rows, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 		var cols []layout.FlexChild
 		if chrome.ShowToolRail {
-			cols = append(cols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.toolRail.Layout(gtx, th)
-			}))
+			cols = append(cols,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.toolRail.Layout(gtx, th)
+				}),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			)
 		}
 		cols = append(cols, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			centerWidthDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
@@ -380,9 +381,12 @@ func (s *ideShell) layoutWorkbenchCenter(
 	}))
 
 	if !drawerExp && (chrome.IsCanvas || chrome.ShowBottomDrawer) {
-		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.bottomDrawer.Layout(gtx, th)
-		}))
+		rows = append(rows,
+			layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return s.bottomDrawer.Layout(gtx, th)
+			}),
+		)
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
@@ -651,7 +655,7 @@ func (s *ideShell) layoutBoardImportModal(gtx layout.Context) layout.Dimensions 
 	}
 	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-			paint.FillShape(gtx.Ops, color.NRGBA{R: 0, G: 0, B: 0, A: 140}, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			paint.FillShape(gtx.Ops, s.th.Pal.GlassShadow, clip.Rect{Max: gtx.Constraints.Max}.Op())
 			return s.boardImportBackdropClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Dimensions{Size: gtx.Constraints.Max}
 			})
@@ -766,7 +770,7 @@ func (s *ideShell) layoutBlueprintModal(gtx layout.Context) layout.Dimensions {
 	}
 	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-			paint.FillShape(gtx.Ops, color.NRGBA{R: 0, G: 0, B: 0, A: 140}, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			paint.FillShape(gtx.Ops, s.th.Pal.GlassShadow, clip.Rect{Max: gtx.Constraints.Max}.Op())
 			return s.bpBackdropClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Dimensions{Size: gtx.Constraints.Max}
 			})
@@ -859,7 +863,7 @@ func (s *ideShell) layoutPluginsModal(gtx layout.Context) layout.Dimensions {
 	}
 	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-			paint.FillShape(gtx.Ops, color.NRGBA{R: 0, G: 0, B: 0, A: 140}, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			paint.FillShape(gtx.Ops, s.th.Pal.GlassShadow, clip.Rect{Max: gtx.Constraints.Max}.Op())
 			return s.pluginsBackdropClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Dimensions{Size: gtx.Constraints.Max}
 			})
@@ -869,36 +873,38 @@ func (s *ideShell) layoutPluginsModal(gtx layout.Context) layout.Dimensions {
 			modalH := min(gtx.Dp(unit.Dp(560)), max(gtx.Dp(unit.Dp(320)), gtx.Constraints.Max.Y-gtx.Dp(unit.Dp(64))))
 			mgtx := gtx
 			mgtx.Constraints = layout.Exact(image.Pt(modalW, modalH))
-			rect := image.Rect(0, 0, modalW, modalH)
-			paint.FillShape(gtx.Ops, s.th.Pal.BgPanel, clip.Rect(rect).Op())
-			paint.FillShape(gtx.Ops, s.th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
-			return layout.Flex{Axis: layout.Vertical}.Layout(mgtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					hdrH := gtx.Dp(unit.Dp(28))
-					paint.FillShape(gtx.Ops, s.th.Pal.BgHeader, clip.Rect{Max: image.Pt(modalW, hdrH)}.Op())
-					paint.FillShape(gtx.Ops, s.th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, hdrH-1), Max: image.Pt(modalW, hdrH)}.Op())
-					return components.HRow(gtx, hdrH, unit.Dp(10),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(s.th.Mat, "PLUGINS & MODULES MANAGER")
-							lbl.TextSize = unit.Sp(12)
-							lbl.Font.Weight = font.SemiBold
-							lbl.Color = s.th.Pal.TextPrimary
-							return components.CenteredLabel(gtx, hdrH, layout.W, lbl)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.Button(gtx, s.th, &s.pluginsCloseClk, "Close [Esc]", components.ButtonGhost, components.ButtonCompact, false, func() {
-								s.pluginsModalOpen = false
-							})
-						}),
-					)
-				}),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					if p, ok := s.registry["user_plugins"]; ok && p != nil {
-						return p.Layout(gtx, s.th)
-					}
-					return layout.Dimensions{Size: gtx.Constraints.Max}
-				}),
-			)
+			return components.GlassSurface(mgtx, s.th, components.GlassOpts{
+				Radius:   s.th.RadiusCard,
+				Elevated: true,
+			}, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						hdrH := gtx.Dp(unit.Dp(34))
+						return components.HRow(gtx, hdrH, unit.Dp(12),
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								lbl := components.Label(s.th, "PLUGINS & MODULES MANAGER")
+								lbl.TextSize = unit.Sp(12)
+								lbl.Font.Weight = font.SemiBold
+								lbl.Color = s.th.Pal.TextPrimary
+								return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return lbl.Layout(gtx, s.th)
+								})
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.Button(gtx, s.th, &s.pluginsCloseClk, "Close [Esc]", components.ButtonGhost, components.ButtonCompact, false, func() {
+									s.pluginsModalOpen = false
+								})
+							}),
+						)
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						if p, ok := s.registry["user_plugins"]; ok && p != nil {
+							return p.Layout(gtx, s.th)
+						}
+						return layout.Dimensions{Size: gtx.Constraints.Max}
+					}),
+				)
+			})
 		}),
 	)
 }

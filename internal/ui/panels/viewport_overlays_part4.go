@@ -14,6 +14,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"image"
 	"image/color"
@@ -311,11 +312,16 @@ func drawCanvasTag(
 	px := clampInt(x, 6, max(6, physW-w-6))
 	py := clampInt(y, 6, max(6, physH-h-6))
 	off := op.Offset(image.Pt(px, py)).Push(gtx.Ops)
-	rect := image.Rect(0, 0, w, h)
-	paint.FillShape(gtx.Ops, pal.plateBg, clip.Rect(rect).Op())
-	paint.FillShape(gtx.Ops, accent, clip.Rect{Max: image.Pt(2, h)}.Op())
-	paint.FillShape(gtx.Ops, pal.plateBorder, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
-	call.Add(gtx.Ops)
+	tagGtx := gtx
+	tagGtx.Constraints = layout.Exact(image.Pt(w, h))
+	components.GlassSurface(tagGtx, th, components.GlassOpts{
+		Radius:   th.RadiusRow,
+		NoShadow: true,
+	}, func(gtx layout.Context) layout.Dimensions {
+		paint.FillShape(gtx.Ops, accent, clip.Rect{Max: image.Pt(2, h)}.Op())
+		call.Add(gtx.Ops)
+		return layout.Dimensions{Size: image.Pt(w, h)}
+	})
 	off.Pop()
 }
 
