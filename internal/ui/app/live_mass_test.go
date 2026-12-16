@@ -100,3 +100,32 @@ func TestLiveMass_UnifiedAdditiveSAWEAndCGPreservation(t *testing.T) {
 		t.Fatalf("SetFuselageAxisDimension reset MRCCAD.X from %.4f to %.4f", beforeMRC.X, afterMRC.X)
 	}
 }
+
+func TestLiveMass_AddHardwareFromCatalogOnRef1C172IncreasesRollupMass(t *testing.T) {
+	ctrl, err := NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.CancelBackgroundRefresh()
+	if err := ctrl.LoadReferenceAircraft("ref1_c172"); err != nil {
+		t.Fatalf("LoadReferenceAircraft(ref1_c172): %v", err)
+	}
+	ctrl.CancelBackgroundRefresh()
+	beforeMass := ctrl.LiveMassRollup().Inertia.MassKg
+	if beforeMass <= 0 {
+		t.Fatalf("expected positive ref1_c172 baseline rollup mass, got %.3f", beforeMass)
+	}
+
+	added, err := ctrl.AddHardwareFromCatalog("payload_pod_standard")
+	if err != nil || added == nil {
+		t.Fatalf("AddHardwareFromCatalog(payload_pod_standard) failed: %v", err)
+	}
+	ctrl.CancelBackgroundRefresh()
+	ctrl.RefreshLivePhysics(context.Background())
+
+	afterMass := ctrl.LiveMassRollup().Inertia.MassKg
+	if afterMass <= beforeMass {
+		t.Fatalf("expected AddHardwareFromCatalog on ref1_c172 to increase LiveMassRollup().Inertia.MassKg: before=%.3f after=%.3f",
+			beforeMass, afterMass)
+	}
+}

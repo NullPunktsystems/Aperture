@@ -236,6 +236,7 @@ func (c *Controller) ApplySyncedBoard(bp mechatronics.BoardPackage, source strin
 		c.LiveHardware = &hardware.HardwareLayout{FuelFraction: 1.0}
 	}
 	upsertBoardHardwareItem(c.LiveHardware, mb, totalMassG/1000.0, powerW/1000.0)
+	c.setHardwareAutoDefault(false)
 	hwSnap := c.LiveHardware.Clone()
 	c.cachedHWValid = false
 	st := c.Store
@@ -580,6 +581,7 @@ func (c *Controller) ApplySyncedHarness(payload busbridge.AirframeHarnessPayload
 		bayOrigin = math3d.Vec3{X: 2.1, Y: 0.0, Z: 0.05}
 	}
 	upsertHarnessHardwareItem(c.LiveHardware, bayOrigin, cloned, harnessMassG/1000.0)
+	c.setHardwareAutoDefault(false)
 	hwSnap := c.LiveHardware.Clone()
 	c.cachedHWValid = false
 	st := c.Store

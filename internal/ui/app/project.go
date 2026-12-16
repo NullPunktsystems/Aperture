@@ -268,8 +268,10 @@ func (c *Controller) ApplyProjectBundle(
 	}
 	if bundle.Hardware != nil {
 		c.LiveHardware = bundle.Hardware.Clone()
+		c.setHardwareAutoDefault(false)
 	} else {
 		c.LiveHardware = hardware.DefaultLayoutForModel(bundle.Aircraft)
+		c.setHardwareAutoDefault(true)
 	}
 	c.LiveRig = kinematics.DefaultRigForModel(bundle.Aircraft)
 	c.baseHWCGValid = false
