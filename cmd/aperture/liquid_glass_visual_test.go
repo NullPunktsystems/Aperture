@@ -23,11 +23,15 @@ func TestLiquidGlassVisualCapture(t *testing.T) {
 		tabID     string
 		showLeft  bool
 		showRight bool
+		selectID  uint32
+		openCmd   bool
 	}
 	views := []viewCase{
 		{name: "start_screen", startOpen: true},
 		{name: "design_inspector", startOpen: false, tabID: "design", showLeft: false, showRight: true},
 		{name: "design_explorer_inspector", startOpen: false, tabID: "design", showLeft: true, showRight: true},
+		{name: "design_selected_pivot", startOpen: false, tabID: "design", showLeft: false, showRight: true, selectID: 1},
+		{name: "design_cmd_palette", startOpen: false, tabID: "design", showLeft: false, showRight: true, openCmd: true},
 		{name: "simulate", startOpen: false, tabID: "simulate", showLeft: true, showRight: false},
 		{name: "release", startOpen: false, tabID: "release", showLeft: true, showRight: false},
 	}
@@ -48,6 +52,12 @@ func TestLiquidGlassVisualCapture(t *testing.T) {
 			for _, v := range views {
 				shell.ctrl.ShowLeftDock = v.showLeft
 				shell.ctrl.ShowRightDock = v.showRight
+				shell.ctrl.SetSelection(v.selectID, "", false)
+				if v.openCmd {
+					shell.cmdPalette.Open()
+				} else {
+					shell.cmdPalette.Close()
+				}
 				shell.ctrl.SetStartScreenOpen(v.startOpen)
 				if v.tabID != "" {
 					shell.setDocTabByID(v.tabID)
@@ -91,6 +101,12 @@ func TestLiquidGlassVisualCapture(t *testing.T) {
 			for _, v := range views {
 				shell.ctrl.ShowLeftDock = v.showLeft
 				shell.ctrl.ShowRightDock = v.showRight
+				shell.ctrl.SetSelection(v.selectID, "", false)
+				if v.openCmd {
+					shell.cmdPalette.Open()
+				} else {
+					shell.cmdPalette.Close()
+				}
 				shell.ctrl.SetStartScreenOpen(v.startOpen)
 				if v.tabID != "" {
 					shell.setDocTabByID(v.tabID)

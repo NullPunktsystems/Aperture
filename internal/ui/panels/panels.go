@@ -120,6 +120,7 @@ type ViewportPanel struct {
 	cachedOp       paint.ImageOp
 	blurCache        swrast.BackdropBlurCache
 	blurSeq          uint64
+	cachedBlurImg    *image.RGBA
 	cachedBlurOp     paint.ImageOp
 	cachedBlurSize   image.Point
 	floatingShell    bool
@@ -217,7 +218,8 @@ type ViewportPanel struct {
 	hudAddPart      widget.Clickable
 	hudAddHardware  widget.Clickable
 	hudShadingClicks [3]widget.Clickable
-	hudXRay         widget.Clickable
+	hudXRay          widget.Clickable
+	hudConsole       widget.Clickable
 	focusUnfocus    widget.Clickable
 	measureClear    widget.Clickable
 	measureClose    widget.Clickable
@@ -603,6 +605,21 @@ func (p *ViewportPanel) CachedBackdrop() (paint.ImageOp, image.Point) {
 	blurSz := p.cachedBlurSize
 	p.renderMu.Unlock()
 	return blurOp, blurSz
+}
+
+// CachedBackdropRGBA returns the cached 1/4-res blurred RGBA image, its
+// monotonic render version, and full viewport pixel size for Snell's Law
+// Liquid Glass lens compositing with 0 ms idle CPU/GPU cost.
+func (p *ViewportPanel) CachedBackdropRGBA() (*image.RGBA, uint64, image.Point) {
+	if p == nil {
+		return nil, 0, image.Point{}
+	}
+	p.renderMu.Lock()
+	img := p.cachedBlurImg
+	ver := p.blurSeq
+	sz := p.cachedBlurSize
+	p.renderMu.Unlock()
+	return img, ver, sz
 }
 
 // SetFloatingShellOverlay configures whether the outer workbench shell hosts

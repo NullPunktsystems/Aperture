@@ -39,6 +39,8 @@ type viewportOverlayWidgets struct {
 	frameClick        widget.Clickable
 	angleSnapClick    widget.Clickable
 	attachSnapClick   widget.Clickable
+	gizmoPivotValid   bool
+	gizmoPivotOrigin  math3d.Vec3
 	wingShapeToggle       widget.Clickable
 	wingLastClickComp     uint32
 	wingLastClickTime     time.Time
@@ -157,6 +159,7 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 	if p.ctrl == nil || physW < 200 || physH < 160 {
 		return
 	}
+	p.ov.gizmoPivotValid = false
 	pal := makeCADOverlayPalette(th)
 
 	if p.ctrl.Viewport.BlueprintPlane.Active && p.ctrl.Viewport.BlueprintPlane.Image != nil {
@@ -189,8 +192,11 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 			hudTopY = gtx.Dp(unit.Dp(52))
 		}
 		blurOp, blurSz := p.CachedBackdrop()
+		blurImg, blurVer, _ := p.CachedBackdropRGBA()
 		p.ov.hud.Cube.SetBackdrop(coreoverlays.ViewCubeOpts{
 			BackdropOp:       blurOp,
+			BackdropImg:      blurImg,
+			BackdropVersion:  blurVer,
 			BackdropFullSize: blurSz,
 			RightOffsetPx:    p.rightInsetPx,
 			TopOffsetPx:      hudTopY,

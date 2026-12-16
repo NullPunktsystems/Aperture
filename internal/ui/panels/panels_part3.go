@@ -164,39 +164,37 @@ func (p *ViewportPanel) LayoutFloatingBottomPrimary(gtx layout.Context, th *them
 	}
 	c := p.ctrl
 	b2 := getPanelB2(p)
-	return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.Button(gtx, th, &p.hudAddPart, "+ Part", components.ButtonGhost, components.ButtonCompact, p.addMenuOpen, func() {
-					b2.alignMenuOpen = false
-					p.SetAddMenuOpen(!p.addMenuOpen)
-					c.MarkDirty(app.DirtyLayout)
-				})
-			}),
-			layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.Button(gtx, th, &p.hudAddHardware, "+ Hardware", components.ButtonGhost, components.ButtonCompact, p.hwMenuOpen, func() {
-					b2.alignMenuOpen = false
-					p.SetHardwareMenuOpen(!p.hwMenuOpen)
-					c.MarkDirty(app.DirtyLayout)
-				})
-			}),
-			layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.Button(gtx, th, &b2.alignBtn, "Align", components.ButtonGhost, components.ButtonCompact, b2.alignMenuOpen, func() {
-					next := !b2.alignMenuOpen
-					b2.alignMenuOpen = next
-					if next {
-						p.addMenuOpen = false
-						p.hwMenuOpen = false
-						p.mirrorMenuOpen = false
-						p.ctxMenuOpen = false
-					}
-					c.MarkDirty(app.DirtyLayout)
-				})
-			}),
-		)
-	})
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Button(gtx, th, &p.hudAddPart, "+ Part", components.ButtonGhost, components.ButtonCompact, p.addMenuOpen, func() {
+				b2.alignMenuOpen = false
+				p.SetAddMenuOpen(!p.addMenuOpen)
+				c.MarkDirty(app.DirtyLayout)
+			})
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Button(gtx, th, &p.hudAddHardware, "+ Hardware", components.ButtonGhost, components.ButtonCompact, p.hwMenuOpen, func() {
+				b2.alignMenuOpen = false
+				p.SetHardwareMenuOpen(!p.hwMenuOpen)
+				c.MarkDirty(app.DirtyLayout)
+			})
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Button(gtx, th, &b2.alignBtn, "Align", components.ButtonGhost, components.ButtonCompact, b2.alignMenuOpen, func() {
+				next := !b2.alignMenuOpen
+				b2.alignMenuOpen = next
+				if next {
+					p.addMenuOpen = false
+					p.hwMenuOpen = false
+					p.mirrorMenuOpen = false
+					p.ctxMenuOpen = false
+				}
+				c.MarkDirty(app.DirtyLayout)
+			})
+		}),
+	)
 }
 
 // LayoutFloatingBottomSecondary renders the view shading and console group
@@ -214,7 +212,7 @@ func (p *ViewportPanel) LayoutFloatingBottomSecondary(gtx layout.Context, th *th
 				[]string{"EDGES", "SHADED", "WIRE"},
 				shadingIdx,
 				p.hudShadingClicks[:],
-				components.SegmentedOpts{HeightDp: unit.Dp(24)},
+				components.SegmentedOpts{HeightDp: unit.Dp(26)},
 				func(idx int) {
 					switch idx {
 					case 0:
@@ -238,15 +236,13 @@ func (p *ViewportPanel) LayoutFloatingBottomSecondary(gtx layout.Context, th *th
 	}
 	if onToggleConsole != nil {
 		children = append(children,
-			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.Button(gtx, th, &p.ov.frameClick, "Console", components.ButtonGhost, components.ButtonCompact, consoleOpen, onToggleConsole)
+				return components.Button(gtx, th, &p.hudConsole, "Console", components.ButtonGhost, components.ButtonCompact, consoleOpen, onToggleConsole)
 			}),
 		)
 	}
-	return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
-	})
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }
 
 func (p *ViewportPanel) layoutFloatingHUDPopovers(gtx layout.Context, th *theme.Theme, physW, physH, centerX, centerY int) {
@@ -483,6 +479,8 @@ func spawnManifestPart(c *app.Controller, part schema.PrimitiveItem) {
 
 func (p *ViewportPanel) glassBackdropOpts(radius unit.Dp, offset image.Point, elevated bool) components.GlassOpts {
 	p.renderMu.Lock()
+	blurImg := p.cachedBlurImg
+	blurVer := p.blurSeq
 	blurOp := p.cachedBlurOp
 	blurSz := p.cachedBlurSize
 	p.renderMu.Unlock()
@@ -491,6 +489,8 @@ func (p *ViewportPanel) glassBackdropOpts(radius unit.Dp, offset image.Point, el
 		Elevated:         elevated,
 		Clear:            !elevated,
 		BackdropOp:       blurOp,
+		BackdropImg:      blurImg,
+		BackdropVersion:  blurVer,
 		BackdropFullSize: blurSz,
 		BackdropOffset:   offset,
 	}

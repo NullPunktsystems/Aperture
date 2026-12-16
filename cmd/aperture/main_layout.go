@@ -17,6 +17,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/internal/ui/assets"
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
@@ -141,7 +142,24 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 	}
 
 	frame := workbench.Frame{
-		Menus:     s.buildWorkbenchMenus(),
+		Menus: s.buildWorkbenchMenus(),
+		AppIcon: func(gtx layout.Context, sizePx int) layout.Dimensions {
+			if sizePx <= 0 {
+				return layout.Dimensions{}
+			}
+			if s.appIconSize.X <= 0 || s.appIconSize.Y <= 0 {
+				if img := assets.AppIconImage(); img != nil {
+					s.appIconOp = paint.NewImageOp(img)
+					s.appIconSize = img.Bounds().Size()
+				}
+			}
+			if s.appIconSize.X <= 0 || s.appIconSize.Y <= 0 {
+				return layout.Dimensions{}
+			}
+			igtx := gtx
+			igtx.Constraints = layout.Exact(image.Pt(sizePx, sizePx))
+			return widget.Image{Src: s.appIconOp, Fit: widget.Contain}.Layout(igtx)
+		},
 		Tabs:      tabs,
 		ActiveTab: activeTab,
 		OnSelectTab: func(idx int) {
@@ -179,6 +197,7 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 	}
 	if floatingOverlay && vp != nil {
 		frame.BackdropProvider = vp.CachedBackdrop
+		frame.BackdropRGBAProvider = vp.CachedBackdropRGBA
 		frame.TopLeftSlot = vp.LayoutFloatingTopLeftControls
 		frame.TopRightSlot = func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 			return s.layoutFloatingTopRightControls(gtx, th)
@@ -188,6 +207,7 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 				return s.toolRail.Layout(gtx, th)
 			}
 		}
+		frame.BottomLeftSlot = vp.LayoutFloatingBottomLeft
 		frame.BottomCenterSlot = vp.LayoutFloatingBottomPrimary
 		frame.BottomSecondarySlot = func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 			return vp.LayoutFloatingBottomSecondary(gtx, th, drawerExp, func() {
