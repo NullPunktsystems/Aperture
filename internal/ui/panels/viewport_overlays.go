@@ -191,11 +191,14 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 		if p.floatingShell {
 			hudTopY = gtx.Dp(unit.Dp(52))
 		}
-		blurOp, blurSz := p.CachedBackdrop()
-		sharpImg, frostedImg, blurVer, _ := p.CachedBackdropSources()
+		sharpImg, frostedImg, blurVer, blurSz := p.CachedBackdropSources()
 		cubeBackdrop := sharpImg
 		if cubeBackdrop == nil {
 			cubeBackdrop = frostedImg
+		}
+		var blurOp paint.ImageOp
+		if cubeBackdrop == nil {
+			blurOp, blurSz = p.CachedBackdrop()
 		}
 		p.ov.hud.Cube.SetBackdrop(coreoverlays.ViewCubeOpts{
 			BackdropOp:       blurOp,

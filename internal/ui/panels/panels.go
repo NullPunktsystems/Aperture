@@ -120,6 +120,7 @@ type ViewportPanel struct {
 	cachedOp       paint.ImageOp
 	blurCache        swrast.BackdropBlurCache
 	blurSeq          uint64
+	cachedBlurOpSeq  uint64
 	cachedSharpImg   *image.RGBA
 	cachedBlurImg    *image.RGBA
 	cachedBlurOp     paint.ImageOp
@@ -602,6 +603,10 @@ func (p *ViewportPanel) CachedBackdrop() (paint.ImageOp, image.Point) {
 		return paint.ImageOp{}, image.Point{}
 	}
 	p.renderMu.Lock()
+	if p.cachedBlurImg != nil && p.cachedBlurOpSeq != p.blurSeq {
+		p.cachedBlurOp = paint.NewImageOp(p.cachedBlurImg)
+		p.cachedBlurOpSeq = p.blurSeq
+	}
 	blurOp := p.cachedBlurOp
 	blurSz := p.cachedBlurSize
 	p.renderMu.Unlock()
