@@ -2,6 +2,8 @@ package panels
 
 import (
 	"fmt"
+	"math"
+	"strings"
 
 	"gioui.org/layout"
 	"gioui.org/unit"
@@ -351,4 +353,438 @@ func (p *IDEPropertyGridPanel) discreteMassItemRows(th *theme.Theme, m *model.Ai
 		Click:  p.click,
 		Slider: p.slider,
 	})
+}
+
+// ThrustPointGizmoTarget describes one Propulsion[i].ThrustPointCAD handle so
+// Stage 2 can wire propulsion thrust origins directly into B2's 3D viewport
+// gizmo drag system (#92).
+type ThrustPointGizmoTarget struct {
+	Index       int
+	ID          string
+	Name        string
+	Type        string
+	PositionCAD math3d.Vec3
+}
+
+// ThrustPointGizmoTargets returns all Propulsion[0..N] thrust application
+// points in CAD coordinates for 3D viewport gizmo registration (#92).
+func ThrustPointGizmoTargets(m *model.AircraftModel) []ThrustPointGizmoTarget {
+	if m == nil || len(m.Propulsion) == 0 {
+		return nil
+	}
+	out := make([]ThrustPointGizmoTarget, len(m.Propulsion))
+	for i, ps := range m.Propulsion {
+		name := strings.TrimSpace(ps.Name)
+		if name == "" {
+			name = fmt.Sprintf("Propulsion %d", i+1)
+		}
+		out[i] = ThrustPointGizmoTarget{
+			Index:       i,
+			ID:          ps.ID,
+			Name:        name,
+			Type:        ps.Type,
+			PositionCAD: ps.ThrustPointCAD,
+		}
+	}
+	return out
+}
+
+// ApplyThrustPointDrag commits a new ThrustPointCAD position for
+// m.Propulsion[idx] with Undo/Redo support (#92 Stage-2 gizmo drag callback).
+func ApplyThrustPointDrag(ctrl *app.Controller, idx int, pos math3d.Vec3) bool {
+	if ctrl == nil || idx < 0 {
+		return false
+	}
+	if math.IsNaN(pos.X) || math.IsInf(pos.X, 0) ||
+		math.IsNaN(pos.Y) || math.IsInf(pos.Y, 0) ||
+		math.IsNaN(pos.Z) || math.IsInf(pos.Z, 0) {
+		return false
+	}
+	return UpdatePropulsionUnit(ctrl, idx, func(ps *model.PropulsionSpec) {
+		ps.ThrustPointCAD = pos
+	})
+}
+
+func defaultUnitSpecForType(propType string, nextOrdinal int) model.PropulsionSpec {
+	t := strings.ToLower(strings.TrimSpace(propType))
+	id := fmt.Sprintf("prop_unit_%d", nextOrdinal)
+	switch t {
+	case "electric":
+		return model.PropulsionSpec{
+			ID:                id,
+			Name:              fmt.Sprintf("Electric Motor %d", nextOrdinal),
+			Type:              "electric",
+			Count:             1,
+			MaxThrustN:        25.0,
+			PowerW:            600.0,
+			PropDiamM:         0.3556,
+			PropBlades:        2,
+			BatteryCapacityAh: 5.0,
+			BatteryCellsS:     6,
+		}
+	case "piston_prop":
+		return model.PropulsionSpec{
+			ID:         id,
+			Name:       fmt.Sprintf("Piston Engine %d", nextOrdinal),
+			Type:       "piston_prop",
+			Count:      1,
+			MaxThrustN: 2400.0,
+			PowerW:     119312.0,
+			PropDiamM:  1.90,
+			PropBlades: 2,
+		}
+	case "turboprop":
+		return model.PropulsionSpec{
+			ID:         id,
+			Name:       fmt.Sprintf("Turboprop %d", nextOrdinal),
+			Type:       "turboprop",
+			Count:      1,
+			MaxThrustN: 9000.0,
+			PowerW:     650000.0,
+			OPR:        14.0,
+			TITMaxK:    1350.0,
+			PropDiamM:  2.60,
+			PropBlades: 4,
+		}
+	case "rocket":
+		return model.PropulsionSpec{
+			ID:         id,
+			Name:       fmt.Sprintf("Rocket Stage %d", nextOrdinal),
+			Type:       "rocket",
+			Count:      1,
+			MaxThrustN: 3000.0,
+			IspS:       245.0,
+			BurnTimeS:  10.0,
+			PropMassKg: 12.5,
+			IsSolid:    true,
+		}
+	default:
+		return model.PropulsionSpec{
+			ID:          id,
+			Name:        fmt.Sprintf("Turbofan %d", nextOrdinal),
+			Type:        "turbofan",
+			Count:       1,
+			MaxThrustN:  85000.0,
+			BypassRatio: 5.0,
+			OPR:         32.0,
+			TITMaxK:     1600.0,
+		}
+	}
+}
+
+// AddPropulsionUnit appends a new propulsion unit or rocket stage to
+// m.Propulsion with full Undo/Redo support (#92).
+func AddPropulsionUnit(ctrl *app.Controller, propType string) bool {
+	if ctrl == nil {
+		return false
+	}
+	cur := ctrl.Store.Snapshot()
+	if cur == nil {
+		return false
+	}
+	prev := append([]model.PropulsionSpec(nil), cur.Propulsion...)
+	spec := defaultUnitSpecForType(propType, len(cur.Propulsion)+1)
+	if len(cur.Propulsion) > 0 {
+		last := cur.Propulsion[len(cur.Propulsion)-1]
+		if spec.Type == "rocket" {
+			spec.ThrustPointCAD = math3d.Vec3{X: last.ThrustPointCAD.X + 0.5, Y: 0, Z: 0}
+		} else {
+			yOff := last.ThrustPointCAD.Y
+			if math.Abs(yOff) < 0.05 {
+				yOff = 1.5
+			} else {
+				yOff = -yOff
+			}
+			spec.ThrustPointCAD = math3d.Vec3{X: last.ThrustPointCAD.X, Y: yOff, Z: last.ThrustPointCAD.Z}
+		}
+	}
+	cmd := &model.FuncCommand{
+		CmdID: "add-propulsion-unit",
+		Desc:  fmt.Sprintf("Add Propulsion Unit: %s", spec.Name),
+		Paths: []string{"propulsion"},
+		DoFn: func(m *model.AircraftModel) error {
+			m.Propulsion = append(append([]model.PropulsionSpec(nil), prev...), spec)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			m.Propulsion = append([]model.PropulsionSpec(nil), prev...)
+			return nil
+		},
+	}
+	return ctrl.CommitEditInteractive(cmd) == nil
+}
+
+// DeletePropulsionUnit removes m.Propulsion[idx] with Undo/Redo support (#92).
+func DeletePropulsionUnit(ctrl *app.Controller, idx int) bool {
+	if ctrl == nil || idx < 0 {
+		return false
+	}
+	cur := ctrl.Store.Snapshot()
+	if cur == nil || idx >= len(cur.Propulsion) {
+		return false
+	}
+	prev := append([]model.PropulsionSpec(nil), cur.Propulsion...)
+	removedName := prev[idx].Name
+	cmd := &model.FuncCommand{
+		CmdID: "delete-propulsion-unit",
+		Desc:  fmt.Sprintf("Delete Propulsion Unit: %s", removedName),
+		Paths: []string{"propulsion"},
+		DoFn: func(m *model.AircraftModel) error {
+			next := make([]model.PropulsionSpec, 0, len(prev)-1)
+			next = append(next, prev[:idx]...)
+			next = append(next, prev[idx+1:]...)
+			m.Propulsion = next
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			m.Propulsion = append([]model.PropulsionSpec(nil), prev...)
+			return nil
+		},
+	}
+	return ctrl.CommitEditInteractive(cmd) == nil
+}
+
+// ReorderPropulsionUnit moves m.Propulsion[fromIdx] to toIdx with Undo/Redo (#92).
+func ReorderPropulsionUnit(ctrl *app.Controller, fromIdx, toIdx int) bool {
+	if ctrl == nil || fromIdx == toIdx {
+		return false
+	}
+	cur := ctrl.Store.Snapshot()
+	if cur == nil || fromIdx < 0 || fromIdx >= len(cur.Propulsion) || toIdx < 0 || toIdx >= len(cur.Propulsion) {
+		return false
+	}
+	prev := append([]model.PropulsionSpec(nil), cur.Propulsion...)
+	cmd := &model.FuncCommand{
+		CmdID: "reorder-propulsion-unit",
+		Desc:  fmt.Sprintf("Reorder Propulsion %d -> %d", fromIdx+1, toIdx+1),
+		Paths: []string{"propulsion"},
+		DoFn: func(m *model.AircraftModel) error {
+			next := append([]model.PropulsionSpec(nil), prev...)
+			item := next[fromIdx]
+			next = append(next[:fromIdx], next[fromIdx+1:]...)
+			rear := append([]model.PropulsionSpec{item}, next[toIdx:]...)
+			m.Propulsion = append(next[:toIdx], rear...)
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			m.Propulsion = append([]model.PropulsionSpec(nil), prev...)
+			return nil
+		},
+	}
+	return ctrl.CommitEditInteractive(cmd) == nil
+}
+
+// UpdatePropulsionUnit mutates m.Propulsion[idx] with Undo/Redo support (#92).
+func UpdatePropulsionUnit(ctrl *app.Controller, idx int, mut func(*model.PropulsionSpec)) bool {
+	if ctrl == nil || mut == nil || idx < 0 {
+		return false
+	}
+	if idx == 0 {
+		return ctrl.UpdatePrimaryPropulsion(mut)
+	}
+	cur := ctrl.Store.Snapshot()
+	if cur == nil || idx >= len(cur.Propulsion) {
+		return false
+	}
+	prev := append([]model.PropulsionSpec(nil), cur.Propulsion...)
+	nextSpec := cur.Propulsion[idx]
+	mut(&nextSpec)
+	cmd := &model.FuncCommand{
+		CmdID: fmt.Sprintf("update-propulsion-%d", idx),
+		Desc:  fmt.Sprintf("Update Propulsion %s", nextSpec.Name),
+		Paths: []string{"propulsion"},
+		DoFn: func(m *model.AircraftModel) error {
+			next := append([]model.PropulsionSpec(nil), prev...)
+			if idx < len(next) {
+				next[idx] = nextSpec
+			}
+			m.Propulsion = next
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			m.Propulsion = append([]model.PropulsionSpec(nil), prev...)
+			return nil
+		},
+	}
+	return ctrl.CommitEditInteractive(cmd) == nil
+}
+
+// PropulsionListState holds retained UI widget state for the multi-engine /
+// multi-stage Propulsion[0..N] list and ThrustPointCAD editor (#92).
+type PropulsionListState struct {
+	inited    bool
+	open      bool
+	Selected  int
+	catClk    widget.Clickable
+	addClk    widget.Clickable
+	upClk     widget.Clickable
+	downClk   widget.Clickable
+	delClk    widget.Clickable
+	rowClicks []widget.Clickable
+	cntMinus  widget.Clickable
+	cntPlus   widget.Clickable
+	posMinus  [3]widget.Clickable
+	posPlus   [3]widget.Clickable
+}
+
+// LayoutRows returns the collapsible Propulsion[0..N] list + ThrustPointCAD
+// editor rows using Gongjang-core SelectableListRow and PropRowStepperEditable.
+func (s *PropulsionListState) LayoutRows(th *theme.Theme, ctrl *app.Controller, pr app.LivePropState, m *model.AircraftModel) []layout.Widget {
+	if !s.inited {
+		s.open = true
+		s.inited = true
+	}
+	var units []model.PropulsionSpec
+	if m != nil {
+		units = m.Propulsion
+	}
+	if s.Selected >= len(units) {
+		s.Selected = len(units) - 1
+	}
+	if s.Selected < 0 {
+		s.Selected = 0
+	}
+	for len(s.rowClicks) < len(units) {
+		s.rowClicks = append(s.rowClicks, widget.Clickable{})
+	}
+
+	headerTitle := fmt.Sprintf("Multi-Engine / Stages (%d)", len(units))
+	rows := []layout.Widget{
+		func(gtx layout.Context) layout.Dimensions {
+			return components.PropCategoryHeader(gtx, th, &s.catClk, headerTitle, s.open, func() {
+				s.open = !s.open
+			})
+		},
+	}
+	if !s.open {
+		return rows
+	}
+
+	addType := pr.PropType
+	if addType == "" {
+		addType = "electric"
+	}
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		return flatToolbar(gtx, th, 26,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &s.addClk, "+ Add Unit", false, func() {
+						if AddPropulsionUnit(ctrl, addType) {
+							s.Selected = len(units)
+						}
+					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &s.upClk, "Up", false, func() {
+						if s.Selected > 0 && ReorderPropulsionUnit(ctrl, s.Selected, s.Selected-1) {
+							s.Selected--
+						}
+					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &s.downClk, "Down", false, func() {
+						if s.Selected+1 < len(units) && ReorderPropulsionUnit(ctrl, s.Selected, s.Selected+1) {
+							s.Selected++
+						}
+					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &s.delClk, "Delete", false, func() {
+					if len(units) > 0 && DeletePropulsionUnit(ctrl, s.Selected) {
+						if s.Selected > 0 {
+							s.Selected--
+						}
+					}
+				})
+			}),
+		)
+	})
+
+	for i, ps := range units {
+		idx := i
+		unitSpec := ps
+		selected := idx == s.Selected
+		label := strings.TrimSpace(unitSpec.Name)
+		if label == "" {
+			label = fmt.Sprintf("Unit %d (%s)", idx+1, unitSpec.Type)
+		}
+		cnt := unitSpec.Count
+		if cnt <= 0 {
+			cnt = 1
+		}
+		detail := fmt.Sprintf("%dx %s | (%.2f, %.2f, %.2f)m", cnt, unitSpec.Type,
+			unitSpec.ThrustPointCAD.X, unitSpec.ThrustPointCAD.Y, unitSpec.ThrustPointCAD.Z)
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			if s.rowClicks[idx].Clicked(gtx) {
+				s.Selected = idx
+			}
+			return components.SelectableTextRow(gtx, th, &s.rowClicks[idx],
+				fmt.Sprintf("[%d] %s", idx+1, label), detail, selected)
+		})
+	}
+
+	if len(units) > 0 && s.Selected >= 0 && s.Selected < len(units) {
+		sel := units[s.Selected]
+		selIdx := s.Selected
+		cnt := sel.Count
+		if cnt <= 0 {
+			cnt = 1
+		}
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return components.PropRowStepperEditable(
+				gtx, th, "Unit Count", fmt.Sprintf("%d", cnt), false,
+				&s.cntMinus, &s.cntPlus, float64(cnt), 1, 16, 1, "",
+				func() {
+					if cnt > 1 {
+						UpdatePropulsionUnit(ctrl, selIdx, func(ps *model.PropulsionSpec) { ps.Count = cnt - 1 })
+					}
+				},
+				func() {
+					if cnt < 16 {
+						UpdatePropulsionUnit(ctrl, selIdx, func(ps *model.PropulsionSpec) { ps.Count = cnt + 1 })
+					}
+				},
+				func(v float64) {
+					n := int(clampF(math.Round(v), 1, 16))
+					UpdatePropulsionUnit(ctrl, selIdx, func(ps *model.PropulsionSpec) { ps.Count = n })
+				},
+			)
+		})
+
+		axes := [3]struct {
+			label string
+			val   float64
+			set   func(pos math3d.Vec3, v float64) math3d.Vec3
+		}{
+			{"ThrustPoint X", sel.ThrustPointCAD.X, func(p math3d.Vec3, v float64) math3d.Vec3 { p.X = v; return p }},
+			{"ThrustPoint Y", sel.ThrustPointCAD.Y, func(p math3d.Vec3, v float64) math3d.Vec3 { p.Y = v; return p }},
+			{"ThrustPoint Z", sel.ThrustPointCAD.Z, func(p math3d.Vec3, v float64) math3d.Vec3 { p.Z = v; return p }},
+		}
+		for aIdx, ax := range axes {
+			axisIdx := aIdx
+			axis := ax
+			even := axisIdx%2 == 0
+			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+				return components.PropRowStepperEditable(
+					gtx, th, axis.label, fmt.Sprintf("%.2f m", axis.val), even,
+					&s.posMinus[axisIdx], &s.posPlus[axisIdx], axis.val, -60.0, 60.0, 0.0, "m",
+					func() {
+						ApplyThrustPointDrag(ctrl, selIdx, axis.set(sel.ThrustPointCAD, axis.val-0.10))
+					},
+					func() {
+						ApplyThrustPointDrag(ctrl, selIdx, axis.set(sel.ThrustPointCAD, axis.val+0.10))
+					},
+					func(v float64) {
+						ApplyThrustPointDrag(ctrl, selIdx, axis.set(sel.ThrustPointCAD, clampF(v, -60.0, 60.0)))
+					},
+				)
+			})
+		}
+	}
+	return rows
 }
