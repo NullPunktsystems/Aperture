@@ -14,6 +14,7 @@ type liveMassState struct {
 	rollup           mass.UnifiedMassRollup
 	fuselageArealGm2 float64
 	wingArealGm2     float64
+	hwAutoDefault    bool
 }
 
 var (
@@ -48,6 +49,27 @@ func (c *Controller) clearLiveMassRollup() {
 		st.rollup = mass.UnifiedMassRollup{}
 	}
 	liveMassMu.Unlock()
+}
+
+func (c *Controller) setHardwareAutoDefault(autoDefault bool) {
+	if c == nil {
+		return
+	}
+	liveMassMu.Lock()
+	c.liveMassEntryLocked().hwAutoDefault = autoDefault
+	liveMassMu.Unlock()
+}
+
+func (c *Controller) isHardwareAutoDefault() bool {
+	if c == nil {
+		return false
+	}
+	liveMassMu.RLock()
+	defer liveMassMu.RUnlock()
+	if st, ok := liveMassStore[c]; ok {
+		return st.hwAutoDefault
+	}
+	return false
 }
 
 // LiveMassRollup returns a race-free copy of the active unified additive mass rollup.
@@ -111,8 +133,18 @@ func (c *Controller) OMLArealDensity() (fuselageGm2, wingGm2 float64) {
 	return 0, 0
 }
 
-func (c *Controller) buildLiveMassRollup(m *model.AircraftModel, hw *hardware.HardwareLayout, matID string) mass.UnifiedMassRollup {
+func (c *Controller) buildLiveMassRollup(m *model.AircraftModel, hw *hardware.HardwareLayout, matID string) (mass.UnifiedMassRollup, bool) {
 	fusGm2, wingGm2 := c.OMLArealDensity()
+	effHW := hw
+	hwIncluded := hw != nil && len(hw.Items) > 0
+	// When LoadReferenceAircraft/SetModel auto-populates an illustrative
+	// DefaultLayoutForModel on a preset/model that already defines explicit
+	// MassItems, avoid double-counting auto-default hardware on top of those
+	// MassItems until the user explicitly installs/sets a hardware layout.
+	if c.isHardwareAutoDefault() && m != nil && len(m.MassItems) > 0 {
+		effHW = nil
+		hwIncluded = false
+	}
 	opts := mass.RollupOptions{
 		OML: mass.OMLMassOptions{
 			MaterialID:              matID,
@@ -122,7 +154,7 @@ func (c *Controller) buildLiveMassRollup(m *model.AircraftModel, hw *hardware.Ha
 		FuelFraction:  -1,
 		EnvelopeSteps: 10,
 	}
-	return mass.BuildUnifiedMassRollup(m, hw, opts)
+	return mass.BuildUnifiedMassRollup(m, effHW, opts), hwIncluded
 }
 
 // effectiveModelWithUnifiedMass aligns an ephemeral AircraftModel's MRCCAD (and
