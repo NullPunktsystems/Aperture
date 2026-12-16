@@ -81,19 +81,17 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 		if n < 2 {
 			continue
 		}
-		mult := 1
-		if w.Symmetric {
-			mult = 2
-		}
+		mult := wingCopyCount(w)
 		estEdges += mult * (n + 4*(n-1))
 		estTris += mult * 2 * (n - 1)
 	}
 	for _, f := range m.Geometry.Fuselages {
 		n := len(f.Sections)
-		estEdges += 4 * n
+		mult := fuselageCopyCount(f)
+		estEdges += mult * 4 * n
 		if n > 1 {
-			estEdges += 4 * (n - 1)
-			estTris += 4 * (n - 1)
+			estEdges += mult * 4 * (n - 1)
+			estTris += mult * 4 * (n - 1)
 		}
 	}
 	sc.Edges = make([]hlr.Edge3D, 0, estEdges)
@@ -130,15 +128,17 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 			dih[0] = dih[1]
 		}
 
-		sides := sidesBuf[:1]
-		if w.Symmetric {
-			sides = sidesBuf[:]
+		hasRot := w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0
+		origin := math3d.Vec3{
+			X: finiteOr(w.OriginCAD.X, 0),
+			Y: finiteOr(w.OriginCAD.Y, 0),
+			Z: finiteOr(w.OriginCAD.Z, 0),
 		}
-		for _, sign := range sides {
+		emitWingCopy := func(sign float64, radialAngle float64) {
 			sinD0, cosD0 := math.Sincos(dih[0])
-			xAcc := finiteOr(w.OriginCAD.X, 0)
-			yAcc := sign * (finiteOr(w.OriginCAD.Y, 0) + finiteOr(w.Sections[0].SpanY, 0)*cosD0)
-			zAcc := finiteOr(w.OriginCAD.Z, 0) + finiteOr(w.Sections[0].SpanY, 0)*sinD0
+			xAcc := origin.X
+			yAcc := sign * (origin.Y + finiteOr(w.Sections[0].SpanY, 0)*cosD0)
+			zAcc := origin.Z + finiteOr(w.Sections[0].SpanY, 0)*sinD0
 			var prevLE, prevTE math3d.Vec3
 			for i, sec := range w.Sections {
 				sinD, cosD := math.Sincos(dih[i])
@@ -162,6 +162,19 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 					Y: yAcc - sign*teZr*sinD,
 					Z: zAcc + teZr*cosD,
 				}
+				if hasRot {
+					rot := w.RotationDeg
+					piv := math3d.Vec3{X: origin.X, Y: sign * origin.Y, Z: origin.Z}
+					if sign < 0 {
+						rot = math3d.Vec3{X: -rot.X, Y: rot.Y, Z: -rot.Z}
+					}
+					le = model.RotatePointAboutEulerDeg(le, piv, rot)
+					te = model.RotatePointAboutEulerDeg(te, piv, rot)
+				}
+				if radialAngle != 0 {
+					le = rotatePointAroundXAxis(le, origin.Y, origin.Z, radialAngle)
+					te = rotatePointAroundXAxis(te, origin.Y, origin.Z, radialAngle)
+				}
 				sc.Edges = append(sc.Edges, hlr.Edge3D{A: le, B: te, Layer: standards.LayerIMLVisible})
 				if i > 0 {
 					sc.Edges = append(sc.Edges,
@@ -178,47 +191,85 @@ func BuildAircraftScene(m *model.AircraftModel) hlr.Scene3D {
 				prevLE, prevTE = le, te
 			}
 		}
+		if w.RadialCount >= 2 {
+			for k := 0; k < w.RadialCount; k++ {
+				ang := 2.0 * math.Pi * float64(k) / float64(w.RadialCount)
+				emitWingCopy(1.0, ang)
+			}
+		} else {
+			sides := sidesBuf[:1]
+			if w.Symmetric {
+				sides = sidesBuf[:]
+			}
+			for _, sign := range sides {
+				emitWingCopy(sign, 0)
+			}
+		}
 	}
 
-	// Fuselages (crown, keel, port/starboard chine + station rings).
+	// Fuselages (crown, keel, port/starboard chine + station rings, honoring end caps, twin booms & RotationDeg).
 	for _, f := range m.Geometry.Fuselages {
+		secs := expandFuselageCapSections(f)
+		if len(secs) == 0 {
+			continue
+		}
 		ox := finiteOr(f.OriginCAD.X, 0)
 		oy := finiteOr(f.OriginCAD.Y, 0)
 		oz := finiteOr(f.OriginCAD.Z, 0)
-		var ptop, pbot, prgt, plft math3d.Vec3
-		for i, s := range f.Sections {
-			x := ox + finiteOr(s.StationX, 0)
-			zc := oz + finiteOr(s.CenterZ, 0)
-			hw := 0.5 * math.Max(0, finiteOr(s.Width, 0))
-			hh := 0.5 * math.Max(0, finiteOr(s.Height, 0))
-			top := math3d.Vec3{X: x, Y: oy, Z: zc + hh}
-			bot := math3d.Vec3{X: x, Y: oy, Z: zc - hh}
-			rgt := math3d.Vec3{X: x, Y: oy + hw, Z: zc}
-			lft := math3d.Vec3{X: x, Y: oy - hw, Z: zc}
+		hasRot := f.RotationDeg.X != 0 || f.RotationDeg.Y != 0 || f.RotationDeg.Z != 0
+		fSides := sidesBuf[:1]
+		if f.Symmetric && math.Abs(oy) > 1e-4 {
+			fSides = sidesBuf[:]
+		}
+		for _, sign := range fSides {
+			curY := sign * oy
+			piv := math3d.Vec3{X: ox, Y: curY, Z: oz}
+			rot := f.RotationDeg
+			if sign < 0 {
+				rot = math3d.Vec3{X: -rot.X, Y: rot.Y, Z: -rot.Z}
+			}
+			xform := func(p math3d.Vec3) math3d.Vec3 {
+				if hasRot {
+					return model.RotatePointAboutEulerDeg(p, piv, rot)
+				}
+				return p
+			}
+			var ptop, pbot, prgt, plft math3d.Vec3
+			for i, s := range secs {
+				x := ox + finiteOr(s.StationX, 0)
+				yc := curY + sign*finiteOr(s.OffsetY, 0)
+				zc := oz + finiteOr(s.CenterZ, 0)
+				hw := 0.5 * math.Max(0, finiteOr(s.Width, 0))
+				hh := 0.5 * math.Max(0, finiteOr(s.Height, 0))
+				top := xform(math3d.Vec3{X: x, Y: yc, Z: zc + hh})
+				bot := xform(math3d.Vec3{X: x, Y: yc, Z: zc - hh})
+				rgt := xform(math3d.Vec3{X: x, Y: yc + hw, Z: zc})
+				lft := xform(math3d.Vec3{X: x, Y: yc - hw, Z: zc})
 
-			if hw > 1e-4 || hh > 1e-4 {
-				sc.Edges = append(sc.Edges,
-					hlr.Edge3D{A: top, B: rgt, Layer: standards.LayerIMLVisible},
-					hlr.Edge3D{A: rgt, B: bot, Layer: standards.LayerIMLVisible},
-					hlr.Edge3D{A: bot, B: lft, Layer: standards.LayerIMLVisible},
-					hlr.Edge3D{A: lft, B: top, Layer: standards.LayerIMLVisible},
-				)
+				if hw > 1e-4 || hh > 1e-4 {
+					sc.Edges = append(sc.Edges,
+						hlr.Edge3D{A: top, B: rgt, Layer: standards.LayerIMLVisible},
+						hlr.Edge3D{A: rgt, B: bot, Layer: standards.LayerIMLVisible},
+						hlr.Edge3D{A: bot, B: lft, Layer: standards.LayerIMLVisible},
+						hlr.Edge3D{A: lft, B: top, Layer: standards.LayerIMLVisible},
+					)
+				}
+				if i > 0 {
+					sc.Edges = append(sc.Edges,
+						hlr.Edge3D{A: ptop, B: top, Layer: standards.LayerOMLVisible},
+						hlr.Edge3D{A: pbot, B: bot, Layer: standards.LayerOMLVisible},
+						hlr.Edge3D{A: prgt, B: rgt, Layer: standards.LayerOMLVisible},
+						hlr.Edge3D{A: plft, B: lft, Layer: standards.LayerOMLVisible},
+					)
+					sc.Tris = append(sc.Tris,
+						hlr.Tri3D{A: ptop, B: top, C: rgt},
+						hlr.Tri3D{A: ptop, B: rgt, C: prgt},
+						hlr.Tri3D{A: pbot, B: lft, C: bot},
+						hlr.Tri3D{A: pbot, B: plft, C: lft},
+					)
+				}
+				ptop, pbot, prgt, plft = top, bot, rgt, lft
 			}
-			if i > 0 {
-				sc.Edges = append(sc.Edges,
-					hlr.Edge3D{A: ptop, B: top, Layer: standards.LayerOMLVisible},
-					hlr.Edge3D{A: pbot, B: bot, Layer: standards.LayerOMLVisible},
-					hlr.Edge3D{A: prgt, B: rgt, Layer: standards.LayerOMLVisible},
-					hlr.Edge3D{A: plft, B: lft, Layer: standards.LayerOMLVisible},
-				)
-				sc.Tris = append(sc.Tris,
-					hlr.Tri3D{A: ptop, B: top, C: rgt},
-					hlr.Tri3D{A: ptop, B: rgt, C: prgt},
-					hlr.Tri3D{A: pbot, B: lft, C: bot},
-					hlr.Tri3D{A: pbot, B: plft, C: lft},
-				)
-			}
-			ptop, pbot, prgt, plft = top, bot, rgt, lft
 		}
 	}
 	return sc
@@ -453,17 +504,17 @@ func evalGAWingSides(w model.WingSpec) []gaWingSide {
 		dih[0] = dih[1]
 	}
 
-	sidesBuf := [2]float64{1.0, -1.0}
-	sides := sidesBuf[:1]
-	if w.Symmetric {
-		sides = sidesBuf[:]
+	hasRot := w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0
+	origin := math3d.Vec3{
+		X: finiteOr(w.OriginCAD.X, 0),
+		Y: finiteOr(w.OriginCAD.Y, 0),
+		Z: finiteOr(w.OriginCAD.Z, 0),
 	}
-	out := make([]gaWingSide, 0, len(sides))
-	for _, sign := range sides {
+	buildSide := func(sign, radialAngle float64) gaWingSide {
 		sinD0, cosD0 := math.Sincos(dih[0])
-		xAcc := finiteOr(w.OriginCAD.X, 0)
-		yAcc := sign * (finiteOr(w.OriginCAD.Y, 0) + finiteOr(w.Sections[0].SpanY, 0)*cosD0)
-		zAcc := finiteOr(w.OriginCAD.Z, 0) + finiteOr(w.Sections[0].SpanY, 0)*sinD0
+		xAcc := origin.X
+		yAcc := sign * (origin.Y + finiteOr(w.Sections[0].SpanY, 0)*cosD0)
+		zAcc := origin.Z + finiteOr(w.Sections[0].SpanY, 0)*sinD0
 		sts := make([]gaWingStation3D, 0, len(w.Sections))
 		for i, sec := range w.Sections {
 			sinD, cosD := math.Sincos(dih[i])
@@ -487,6 +538,19 @@ func evalGAWingSides(w model.WingSpec) []gaWingSide {
 				Y: yAcc - sign*teZr*sinD,
 				Z: zAcc + teZr*cosD,
 			}
+			if hasRot {
+				rot := w.RotationDeg
+				piv := math3d.Vec3{X: origin.X, Y: sign * origin.Y, Z: origin.Z}
+				if sign < 0 {
+					rot = math3d.Vec3{X: -rot.X, Y: rot.Y, Z: -rot.Z}
+				}
+				le = model.RotatePointAboutEulerDeg(le, piv, rot)
+				te = model.RotatePointAboutEulerDeg(te, piv, rot)
+			}
+			if radialAngle != 0 {
+				le = rotatePointAroundXAxis(le, origin.Y, origin.Z, radialAngle)
+				te = rotatePointAroundXAxis(te, origin.Y, origin.Z, radialAngle)
+			}
 			af := sampleAirfoilSection(sec.Airfoil)
 			tc := finiteOr(af.ThicknessRatio, 0.10)
 			if tc < 0.02 {
@@ -503,13 +567,30 @@ func evalGAWingSides(w model.WingSpec) []gaWingSide {
 				thickRatio: tc,
 			})
 		}
-		out = append(out, gaWingSide{sign: sign, stations: sts})
+		return gaWingSide{sign: sign, stations: sts}
+	}
+	if w.RadialCount >= 2 {
+		out := make([]gaWingSide, 0, w.RadialCount)
+		for k := 0; k < w.RadialCount; k++ {
+			ang := 2.0 * math.Pi * float64(k) / float64(w.RadialCount)
+			out = append(out, buildSide(1.0, ang))
+		}
+		return out
+	}
+	sidesBuf := [2]float64{1.0, -1.0}
+	sides := sidesBuf[:1]
+	if w.Symmetric {
+		sides = sidesBuf[:]
+	}
+	out := make([]gaWingSide, 0, len(sides))
+	for _, sign := range sides {
+		out = append(out, buildSide(sign, 0))
 	}
 	return out
 }
 
 func sampleGAFuselage(f model.FuselageSpec) []gaFusSample {
-	secs := sortedFuselageSections(f.Sections)
+	secs := expandFuselageCapSections(f)
 	out := make([]gaFusSample, 0, len(secs))
 	ox := finiteOr(f.OriginCAD.X, 0)
 	oy := finiteOr(f.OriginCAD.Y, 0)

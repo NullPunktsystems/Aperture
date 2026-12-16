@@ -190,6 +190,7 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	c.LiveKinDeltas = kinematics.ComputePhysicsDeltas(m, c.LiveRig)
 	c.LiveClashes = nil
 	c.LiveHardware = hardware.DefaultLayoutForModel(m)
+	c.setHardwareAutoDefault(true)
 	c.FuelFraction = 1.0
 	c.SelectedHardwareID = ""
 	c.baseHWCGValid = false
@@ -256,12 +257,15 @@ func (c *Controller) SetModel(m *model.AircraftModel) error {
 		c.ActiveLivery = defaultLiveryForRef(nextID, cp)
 		if isUnpoweredModel(cp, c.ActiveRefID, nil) {
 			c.LiveHardware = &hardware.HardwareLayout{FuelFraction: 1.0}
+			c.setHardwareAutoDefault(false)
 			c.LiveProp = LivePropState{EngineName: "Unpowered", ArchLabel: "none"}
 			c.LiveMass = mass.InertiaState{}
 			c.LiveHWMass = hardware.BuiltUpMassReport{}
 			c.LiveHWDeltas = hardware.CoupledAeroPropDeltas{}
+			c.clearLiveMassRollup()
 		} else {
 			c.LiveHardware = hardware.DefaultLayoutForModel(cp)
+			c.setHardwareAutoDefault(true)
 		}
 	} else if c.ActiveLivery == nil || c.ActiveLivery.ID == "blank" || c.ActiveLivery.ID == "nasa_flight_test" {
 		c.ActiveLivery = defaultLiveryForRef("", cp)
@@ -306,6 +310,7 @@ func (c *Controller) SetHardwareLayout(hw *hardware.HardwareLayout) {
 	cloned := hw.Clone()
 	c.mu.Lock()
 	c.LiveHardware = cloned
+	c.setHardwareAutoDefault(false)
 	c.FuelFraction = cloned.FuelFraction
 	st := c.Store
 	c.mu.Unlock()
@@ -446,14 +451,14 @@ func (c *Controller) SetFuselageAxisDimension(fIdx, axis int, targetM float64) b
 			if fIdx < len(m.Geometry.Fuselages) {
 				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(next)
 			}
-			RecomputeReferenceGeom(m)
+			recomputeRefGeomPreservingCG(m)
 			return nil
 		},
 		UndoFn: func(m *model.AircraftModel) error {
 			if fIdx < len(m.Geometry.Fuselages) {
 				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
 			}
-			RecomputeReferenceGeom(m)
+			recomputeRefGeomPreservingCG(m)
 			return nil
 		},
 	}
@@ -509,14 +514,14 @@ func (c *Controller) ScaleFuselageUniform(fIdx int, factor float64) bool {
 			if fIdx < len(m.Geometry.Fuselages) {
 				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(next)
 			}
-			RecomputeReferenceGeom(m)
+			recomputeRefGeomPreservingCG(m)
 			return nil
 		},
 		UndoFn: func(m *model.AircraftModel) error {
 			if fIdx < len(m.Geometry.Fuselages) {
 				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
 			}
-			RecomputeReferenceGeom(m)
+			recomputeRefGeomPreservingCG(m)
 			return nil
 		},
 	}
@@ -543,14 +548,14 @@ func (c *Controller) SetFuselageOrigin(fIdx int, origin math3d.Vec3) bool {
 			if fIdx < len(m.Geometry.Fuselages) {
 				m.Geometry.Fuselages[fIdx].OriginCAD = origin
 			}
-			RecomputeReferenceGeom(m)
+			recomputeRefGeomPreservingCG(m)
 			return nil
 		},
 		UndoFn: func(m *model.AircraftModel) error {
 			if fIdx < len(m.Geometry.Fuselages) {
 				m.Geometry.Fuselages[fIdx].OriginCAD = orig
 			}
-			RecomputeReferenceGeom(m)
+			recomputeRefGeomPreservingCG(m)
 			return nil
 		},
 	}
@@ -585,6 +590,8 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	if hwSnap == nil {
 		hwSnap = hardware.DefaultLayoutForModel(m)
 	}
+	origHW := hwSnap
+	m, hwSnap = c.ActiveAircraftForPhysicsFrom(m, hwSnap)
 	if mach <= 0 {
 		mach = 0.65
 	}
@@ -620,13 +627,17 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 		cgShiftX = hwMass.CG.X - baseCGX
 	}
 
-	effM, usedBuiltUp := effectiveModelWithHardwareMass(m, hwSnap, hwMass)
+	rollup, hwIncluded := c.buildLiveMassRollup(m, hwSnap, matID)
+	if len(m.MassItems) == 0 && rollup.HasMass {
+		syncBuiltUpReportWithRollup(&hwMass, rollup)
+	}
+	effM, usedUnified := effectiveModelWithUnifiedMass(m, rollup)
 	aeroCGShiftX := cgShiftX
-	if usedBuiltUp {
+	if usedUnified && hwIncluded {
 		aeroCGShiftX = 0
 	}
 
-	massSt := computeLiveMass(effM, hwSnap)
+	massSt := rollup.Inertia
 
 	// Phase B: run independent physics, structures, flight, blueprint, buildability, and observables in parallel.
 	var (
@@ -695,7 +706,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 		return
 	}
 	if c.LiveHardware == nil {
-		c.LiveHardware = hwSnap
+		c.LiveHardware = origHW
 	}
 	if baseCGValid && !c.baseHWCGValid {
 		c.baseHWCGX = baseCGX
@@ -705,6 +716,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	c.LiveHWMass = hwMass
 	c.LiveHWDeltas = hwDeltas
 	c.LiveMass = massSt
+	c.storeLiveMassRollup(rollup)
 	c.LiveAero = aeroRes
 	c.LiveProp = propRes
 	c.LiveStruct = structRep
@@ -724,15 +736,17 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 // LivePhysicsSnapshot is a race-free copy of live physics/telemetry/DFM fields
 // safe to read from IPC handlers while RefreshLivePhysics runs in the background.
 type LivePhysicsSnapshot struct {
-	LiveHWMass   hardware.BuiltUpMassReport
-	LiveMass     mass.InertiaState
-	LiveAero     LiveAeroState
-	LiveProp     LivePropState
-	LatestTelem  TelemetryFrame
-	PropAltM     float64
-	AeroMach     float64
-	DFMFindings  []DFMFinding
-	HardwareCopy []hardware.HardwareItem
+	LiveHWMass     hardware.BuiltUpMassReport
+	LiveMass       mass.InertiaState
+	LiveSAWE       mass.SAWEBreakdownTable
+	LiveCGEnvelope mass.CGEnvelopeReport
+	LiveAero       LiveAeroState
+	LiveProp       LivePropState
+	LatestTelem    TelemetryFrame
+	PropAltM       float64
+	AeroMach       float64
+	DFMFindings    []DFMFinding
+	HardwareCopy   []hardware.HardwareItem
 }
 
 // SnapshotLivePhysics returns a race-free snapshot of live physics and hardware data.
@@ -740,16 +754,19 @@ func (c *Controller) SnapshotLivePhysics() LivePhysicsSnapshot {
 	if c == nil {
 		return LivePhysicsSnapshot{}
 	}
+	rollup := c.LiveMassRollup()
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	snap := LivePhysicsSnapshot{
-		LiveHWMass:  c.LiveHWMass,
-		LiveMass:    c.LiveMass,
-		LiveAero:    c.LiveAero,
-		LiveProp:    c.LiveProp,
-		LatestTelem: c.LatestTelem,
-		PropAltM:    c.PropAltM,
-		AeroMach:    c.AeroMach,
+		LiveHWMass:     c.LiveHWMass,
+		LiveMass:       c.LiveMass,
+		LiveSAWE:       rollup.SAWE,
+		LiveCGEnvelope: rollup.CGEnvelope,
+		LiveAero:       c.LiveAero,
+		LiveProp:       c.LiveProp,
+		LatestTelem:    c.LatestTelem,
+		PropAltM:       c.PropAltM,
+		AeroMach:       c.AeroMach,
 	}
 	if len(c.DFMFindings) > 0 {
 		snap.DFMFindings = append([]DFMFinding(nil), c.DFMFindings...)

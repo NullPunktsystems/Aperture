@@ -28,6 +28,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"image/color"
 	"math"
+	"math/cmplx"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,6 +54,12 @@ func computeLiveFlight(ctx context.Context, m *model.AircraftModel, refID string
 		lf.EnvLimits.AlphaMaxRad = 16.0 * math.Pi / 180.0
 		lf.EnvLimits.RollRateMax = 35.0 * math.Pi / 180.0
 		lf.EnvLimits.VmoMS = 225.0
+	}
+
+	if m.FCS.Gains != nil {
+		if aoaLim, ok := m.FCS.Gains["aoa_limit_deg"]; ok && !math.IsNaN(aoaLim) && !math.IsInf(aoaLim, 0) && aoaLim >= 5.0 && aoaLim <= 45.0 {
+			lf.EnvLimits.AlphaMaxRad = aoaLim * math.Pi / 180.0
+		}
 	}
 
 	if adb == nil {
@@ -82,22 +89,7 @@ func computeLiveFlight(ctx context.Context, m *model.AircraftModel, refID string
 		return lf, TelemetryFrame{}
 	}
 
-	fcsGraph := &fcs.FCSGraph{
-		Name: "PitchSAS",
-		Nodes: []fcs.BlockNode{
-			{ID: "q", Type: fcs.BlockInput, Signal: "q"},
-			{ID: "stick", Type: fcs.BlockInput, Signal: "stick_pitch"},
-			{ID: "kq", Type: fcs.BlockGain, Param0: -0.25},
-			{ID: "sum", Type: fcs.BlockSum, Signs: []float64{1, 1}},
-			{ID: "de", Type: fcs.BlockOutput, Signal: "de_cmd"},
-		},
-		Edges: []fcs.SignalEdge{
-			{FromID: "q", ToID: "kq"},
-			{FromID: "stick", ToID: "sum"},
-			{FromID: "kq", ToID: "sum"},
-			{FromID: "sum", ToID: "de"},
-		},
-	}
+	fcsGraph := buildFCSGraphFromModel(m)
 
 	coupled, err := flightbridge.NewCoupledAircraft(m, adb, deck, fcsGraph)
 	if err != nil {
@@ -118,7 +110,7 @@ func computeLiveFlight(ctx context.Context, m *model.AircraftModel, refID string
 		trimReq = flight.TrimRequest{Mode: flight.TrimLevelCruise, TAS: 140.0, AltM: 3000.0}
 	}
 
-	trimRes, _, hq, err := coupled.TrimAndAudit(trimReq)
+	trimRes, lm, hq, err := coupled.TrimAndAudit(trimReq)
 	if err != nil {
 		lf.TrimError = err.Error()
 	} else {
@@ -129,28 +121,213 @@ func computeLiveFlight(ctx context.Context, m *model.AircraftModel, refID string
 		lf.ActiveManeuver = "Trim"
 	}
 
-	// Compute live broken-loop Bode Gain/Phase stability margins from pkg/fcs
-	wn := 3.2
-	zeta := 0.65
+	// Compute true broken-loop Bode Gain/Phase/Delay stability margins from the
+	// linearized 6-DOF longitudinal plant (lm.ALon, lm.B) and active m.FCS.Gains.
+	lf.Margins = computeOpenLoopPitchBode(lm, hq, m.FCS.Gains)
+
+	tf := stateToTelemetry(lf.SimState, lf.SimControl, coupled)
+	return lf, tf
+}
+
+func fcsGainOrDefault(gains map[string]float64, key string, def, lo, hi float64) float64 {
+	if gains == nil {
+		return def
+	}
+	v, ok := gains[key]
+	if !ok || math.IsNaN(v) || math.IsInf(v, 0) {
+		return def
+	}
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+// buildFCSGraphFromModel constructs a 3-axis FCSGraph wired directly to m.FCS.Gains
+// (kp_pitch, kd_pitch, roll_kp, yaw_damper_kr) matching flightbridge.StepClosedLoop ports.
+func buildFCSGraphFromModel(m *model.AircraftModel) *fcs.FCSGraph {
+	var gains map[string]float64
+	arch := "sas"
+	if m != nil {
+		gains = m.FCS.Gains
+		if strings.TrimSpace(m.FCS.Architecture) != "" {
+			arch = strings.ToLower(strings.TrimSpace(m.FCS.Architecture))
+		}
+	}
+	kpPitch := fcsGainOrDefault(gains, "kp_pitch", 0.50, 0.05, 10.0)
+	kdPitch := fcsGainOrDefault(gains, "kd_pitch", 0.25, 0.0, 5.0)
+	rollKp := fcsGainOrDefault(gains, "roll_kp", 0.60, 0.05, 10.0)
+	yawKr := fcsGainOrDefault(gains, "yaw_damper_kr", 0.20, 0.0, 5.0)
+	rollKd := 0.15 * rollKp
+	if arch == "mechanical" && len(gains) == 0 {
+		kpPitch, kdPitch, rollKp, rollKd, yawKr = 1.0, 0.0, 1.0, 0.0, 0.0
+	}
+	return &fcs.FCSGraph{
+		Name: "ApertureFCS_" + arch,
+		Nodes: []fcs.BlockNode{
+			{ID: "stick_pitch", Type: fcs.BlockInput, Signal: "stick_pitch"},
+			{ID: "q", Type: fcs.BlockInput, Signal: "q"},
+			{ID: "kp_pitch", Type: fcs.BlockGain, Param0: kpPitch},
+			{ID: "kd_pitch", Type: fcs.BlockGain, Param0: -kdPitch},
+			{ID: "sum_pitch", Type: fcs.BlockSum, Signs: []float64{1, 1}},
+			{ID: "de_cmd", Type: fcs.BlockOutput, Signal: "de_cmd"},
+
+			{ID: "stick_roll", Type: fcs.BlockInput, Signal: "stick_roll"},
+			{ID: "p", Type: fcs.BlockInput, Signal: "p"},
+			{ID: "kp_roll", Type: fcs.BlockGain, Param0: rollKp},
+			{ID: "kd_roll", Type: fcs.BlockGain, Param0: -rollKd},
+			{ID: "sum_roll", Type: fcs.BlockSum, Signs: []float64{1, 1}},
+			{ID: "da_cmd", Type: fcs.BlockOutput, Signal: "da_cmd"},
+
+			{ID: "pedal_yaw", Type: fcs.BlockInput, Signal: "pedal_yaw"},
+			{ID: "r", Type: fcs.BlockInput, Signal: "r"},
+			{ID: "kr_yaw", Type: fcs.BlockGain, Param0: -yawKr},
+			{ID: "sum_yaw", Type: fcs.BlockSum, Signs: []float64{1, 1}},
+			{ID: "dr_cmd", Type: fcs.BlockOutput, Signal: "dr_cmd"},
+		},
+		Edges: []fcs.SignalEdge{
+			{FromID: "stick_pitch", ToID: "kp_pitch"},
+			{FromID: "q", ToID: "kd_pitch"},
+			{FromID: "kp_pitch", ToID: "sum_pitch"},
+			{FromID: "kd_pitch", ToID: "sum_pitch"},
+			{FromID: "sum_pitch", ToID: "de_cmd"},
+
+			{FromID: "stick_roll", ToID: "kp_roll"},
+			{FromID: "p", ToID: "kd_roll"},
+			{FromID: "kp_roll", ToID: "sum_roll"},
+			{FromID: "kd_roll", ToID: "sum_roll"},
+			{FromID: "sum_roll", ToID: "da_cmd"},
+
+			{FromID: "pedal_yaw", ToID: "sum_yaw"},
+			{FromID: "r", ToID: "kr_yaw"},
+			{FromID: "kr_yaw", ToID: "sum_yaw"},
+			{FromID: "sum_yaw", ToID: "dr_cmd"},
+		},
+	}
+}
+
+// computeOpenLoopPitchBode evaluates the true broken-loop pitch transfer function
+// L(s) = G_act(s) * (-Kd * G_{q/de}(s) - Kp * G_{theta/de}(s)) from the linearized
+// 4-state longitudinal plant (ALon, BLon) and active FCS gains.
+func computeOpenLoopPitchBode(lm *flight.LinearModel, hq *flight.HQReport, gains map[string]float64) fcs.StabilityMargins {
+	kp := fcsGainOrDefault(gains, "kp_pitch", 0.50, 0.05, 10.0)
+	kd := fcsGainOrDefault(gains, "kd_pitch", 0.25, 0.0, 5.0)
+	const actOmega = 20.0
+
+	if lm != nil && lm.ALon != nil && lm.B != nil && lm.ALon.Rows == 4 && lm.ALon.Cols == 4 && lm.B.Rows >= 8 && lm.B.Cols >= 1 {
+		var aLon [4][4]float64
+		for r := 0; r < 4; r++ {
+			for col := 0; col < 4; col++ {
+				v := lm.ALon.At(r, col)
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					v = 0
+				}
+				aLon[r][col] = v
+			}
+		}
+		// Longitudinal state order in Linearize12: [u(0), w(2), q(4), theta(7)], input 0 = elevator de.
+		bIdx := [4]int{0, 2, 4, 7}
+		var bLon [4]float64
+		bNorm := 0.0
+		for r, idx := range bIdx {
+			v := lm.B.At(idx, 0)
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				v = 0
+			}
+			bLon[r] = v
+			bNorm += math.Abs(v)
+		}
+		if bNorm > 1e-8 {
+			return fcs.AnalyzeBode(func(s complex128) complex128 {
+				x, ok := solve4x4Complex(s, aLon, bLon)
+				if !ok {
+					return 0
+				}
+				act := complex(actOmega, 0) / (s + complex(actOmega, 0))
+				l := act * (complex(-kd, 0)*x[2] + complex(-kp, 0)*x[3])
+				if math.IsNaN(real(l)) || math.IsNaN(imag(l)) || math.IsInf(real(l), 0) || math.IsInf(imag(l), 0) {
+					return 0
+				}
+				return l
+			}, 0.1, 100.0, 200)
+		}
+	}
+
+	// Fallback when linear plant is unavailable (e.g., trim did not converge):
+	// short-period pitch-rate/attitude transfer function driven by actual HQ modes and FCS gains.
+	wn := 3.0
+	zeta := 0.50
 	if hq != nil {
 		for _, md := range hq.Modes {
-			if md.Name == "ShortPeriod" && md.OmegaN > 0.2 {
+			if md.Name == "ShortPeriod" && !math.IsNaN(md.OmegaN) && md.OmegaN > 0.1 {
 				wn = md.OmegaN
-				zeta = math.Max(md.Zeta, 0.25)
+				if !math.IsNaN(md.Zeta) && !math.IsInf(md.Zeta, 0) {
+					zeta = md.Zeta
+				}
 				break
 			}
 		}
 	}
-	lf.Margins = fcs.AnalyzeBode(func(s complex128) complex128 {
-		// Standard pitch-loop L(s) = K * (s + z) / (s * (s^2 + 2*zeta*wn*s + wn^2)) * act(20/(s+20))
-		k := complex(wn*wn*0.85, 0)
-		num := k * (s + complex(1.2, 0)) * complex(20.0, 0)
-		den := s * (s*s + complex(2*zeta*wn, 0)*s + complex(wn*wn, 0)) * (s + complex(20.0, 0))
-		return num / den
+	return fcs.AnalyzeBode(func(s complex128) complex128 {
+		act := complex(actOmega, 0) / (s + complex(actOmega, 0))
+		plantDen := s*s + complex(2*zeta*wn, 0)*s + complex(wn*wn, 0)
+		gQ := complex(wn*wn, 0) * (s + complex(1.0, 0)) / plantDen
+		gTheta := gQ / s
+		l := act * (complex(kd, 0)*gQ + complex(kp, 0)*gTheta)
+		if cmplx.IsNaN(l) || cmplx.IsInf(l) {
+			return 0
+		}
+		return l
 	}, 0.1, 100.0, 200)
+}
 
-	tf := stateToTelemetry(lf.SimState, lf.SimControl, coupled)
-	return lf, tf
+// solve4x4Complex solves (s*I - A) * x = b using Gaussian elimination with partial pivoting.
+func solve4x4Complex(s complex128, a [4][4]float64, b [4]float64) ([4]complex128, bool) {
+	var m [4][5]complex128
+	for i := 0; i < 4; i++ {
+		for j := 0; j < 4; j++ {
+			m[i][j] = complex(-a[i][j], 0)
+			if i == j {
+				m[i][j] += s
+			}
+		}
+		m[i][4] = complex(b[i], 0)
+	}
+	for col := 0; col < 4; col++ {
+		piv := col
+		maxMag := cmplx.Abs(m[col][col])
+		for row := col + 1; row < 4; row++ {
+			if mag := cmplx.Abs(m[row][col]); mag > maxMag {
+				maxMag = mag
+				piv = row
+			}
+		}
+		if maxMag < 1e-14 || math.IsNaN(maxMag) {
+			return [4]complex128{}, false
+		}
+		if piv != col {
+			m[col], m[piv] = m[piv], m[col]
+		}
+		diag := m[col][col]
+		for row := col + 1; row < 4; row++ {
+			f := m[row][col] / diag
+			for k := col; k < 5; k++ {
+				m[row][k] -= f * m[col][k]
+			}
+		}
+	}
+	var x [4]complex128
+	for i := 3; i >= 0; i-- {
+		sum := m[i][4]
+		for j := i + 1; j < 4; j++ {
+			sum -= m[i][j] * x[j]
+		}
+		x[i] = sum / m[i][i]
+	}
+	return x, true
 }
 
 // seedTrimTelemetryHistory generates a 2.0 s (21-sample) baseline 6-DOF RK4

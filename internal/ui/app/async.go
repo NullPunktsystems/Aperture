@@ -233,6 +233,7 @@ func (c *Controller) CommitCombinedEditInteractive(cmd model.Command, desc strin
 	if c.LiveHardware != nil {
 		hwBefore = c.LiveHardware.Clone()
 		hwMut(c.LiveHardware)
+		c.setHardwareAutoDefault(false)
 		hwAfter = c.LiveHardware.Clone()
 	}
 	c.LiveRig = kinematics.DefaultRigForModel(cur)
@@ -593,6 +594,7 @@ func (c *Controller) AddHardwareFromCatalog(catalogID string) (*hardware.Hardwar
 		c.mu.Unlock()
 		return nil, err
 	}
+	c.setHardwareAutoDefault(false)
 	added := *it
 	c.SelectedHardwareID = added.ID
 	c.SelectedComp = 0
@@ -640,6 +642,7 @@ func (c *Controller) commitHardwareEdit(desc string, mut func(*hardware.Hardware
 		c.mu.Unlock()
 		return false
 	}
+	c.setHardwareAutoDefault(false)
 	selAfter := c.SelectedHardwareID
 	if nextSel != nil && *nextSel != "" {
 		c.setSingleSelectionLocked(0, *nextSel)

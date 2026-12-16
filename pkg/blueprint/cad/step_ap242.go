@@ -141,6 +141,132 @@ func aircraftToCADAssembly(m *model.AircraftModel) cadexport.Assembly {
 	return aircraftToCADAssemblyWithOptions(m, STEPPMIOptions{})
 }
 
+func buildCADFuselageMesh(f model.FuselageSpec, ef *component.EvaluatedFuselage, compID, surfID uint32) *mesh.PanelMesh {
+	if ef == nil || len(ef.Rings) < 2 {
+		return nil
+	}
+	frontOpen := f.EffectiveFrontCapType() == model.FuselageCapOpen
+	rearOpen := f.EffectiveRearCapType() == model.FuselageCapOpen
+	if !frontOpen && !rearOpen {
+		return mesh.BuildFuselageMesh(ef, compID, surfID)
+	}
+	return buildOpenEndedFuselageLoft(ef, !frontOpen, !rearOpen, compID, surfID)
+}
+
+func buildOpenEndedFuselageLoft(ef *component.EvaluatedFuselage, capFront, capRear bool, compID, surfID uint32) *mesh.PanelMesh {
+	rings := make([][]math3d.Vec3, 0, len(ef.Rings))
+	for _, r := range ef.Rings {
+		n := len(r.Ring3D)
+		if n > 3 && r.Ring3D[0].Dist(r.Ring3D[n-1]) < 1e-9 {
+			n--
+		}
+		if n < 3 {
+			continue
+		}
+		rings = append(rings, r.Ring3D[:n])
+	}
+	if len(rings) < 2 {
+		return nil
+	}
+	nLoop := len(rings[0])
+	for _, r := range rings[1:] {
+		if len(r) != nLoop {
+			return mesh.BuildFuselageMesh(ef, compID, surfID)
+		}
+	}
+
+	pm := &mesh.PanelMesh{
+		Vertices: make([]math3d.Vec3, 0, len(rings)*nLoop+2),
+	}
+	ringBase := make([]uint32, len(rings))
+	for i, r := range rings {
+		ringBase[i] = uint32(len(pm.Vertices))
+		pm.Vertices = append(pm.Vertices, r...)
+	}
+
+	appendQuad := func(v0, v1, v2, v3 uint32) {
+		p0, p1, p2, p3 := pm.Vertices[v0], pm.Vertices[v1], pm.Vertices[v2], pm.Vertices[v3]
+		c := p2.Sub(p0).Cross(p3.Sub(p1))
+		pm.Faces = append(pm.Faces, [4]uint32{v0, v1, v2, v3})
+		pm.FaceIsTri = append(pm.FaceIsTri, false)
+		pm.Normals = append(pm.Normals, c.Normalized())
+		pm.Areas = append(pm.Areas, 0.5*c.Norm())
+		pm.ComponentID = append(pm.ComponentID, compID)
+		pm.SurfaceID = append(pm.SurfaceID, surfID)
+	}
+	appendTri := func(v0, v1, v2 uint32) {
+		p0, p1, p2 := pm.Vertices[v0], pm.Vertices[v1], pm.Vertices[v2]
+		c := p1.Sub(p0).Cross(p2.Sub(p0))
+		pm.Faces = append(pm.Faces, [4]uint32{v0, v1, v2, v2})
+		pm.FaceIsTri = append(pm.FaceIsTri, true)
+		pm.Normals = append(pm.Normals, c.Normalized())
+		pm.Areas = append(pm.Areas, 0.5*c.Norm())
+		pm.ComponentID = append(pm.ComponentID, compID)
+		pm.SurfaceID = append(pm.SurfaceID, surfID)
+	}
+	ringCentroid := func(ring []math3d.Vec3) math3d.Vec3 {
+		var c math3d.Vec3
+		for _, p := range ring {
+			c = c.Add(p)
+		}
+		return c.Scale(1.0 / float64(len(ring)))
+	}
+
+	// Determine outward radial orientation from the first loft strip.
+	c0 := ringCentroid(rings[0])
+	c1 := ringCentroid(rings[1])
+	midAxis := c0.Lerp(c1, 0.5)
+	flip := false
+	{
+		p0, p1, p2, p3 := rings[0][0], rings[0][1%nLoop], rings[1][1%nLoop], rings[1][0]
+		nrm := p2.Sub(p0).Cross(p3.Sub(p1))
+		faceCenter := p0.Add(p1).Add(p2).Add(p3).Scale(0.25)
+		if nrm.Dot(faceCenter.Sub(midAxis)) < 0 {
+			flip = true
+		}
+	}
+
+	for r := 0; r < len(rings)-1; r++ {
+		b0, b1 := ringBase[r], ringBase[r+1]
+		for j := 0; j < nLoop; j++ {
+			jn := (j + 1) % nLoop
+			if flip {
+				appendQuad(b0+uint32(j), b1+uint32(j), b1+uint32(jn), b0+uint32(jn))
+			} else {
+				appendQuad(b0+uint32(j), b0+uint32(jn), b1+uint32(jn), b1+uint32(j))
+			}
+		}
+	}
+
+	if capFront {
+		vStart := uint32(len(pm.Vertices))
+		pm.Vertices = append(pm.Vertices, ringCentroid(rings[0]))
+		bFirst := ringBase[0]
+		for j := 0; j < nLoop; j++ {
+			jn := (j + 1) % nLoop
+			if flip {
+				appendTri(vStart, bFirst+uint32(j), bFirst+uint32(jn))
+			} else {
+				appendTri(vStart, bFirst+uint32(jn), bFirst+uint32(j))
+			}
+		}
+	}
+	if capRear {
+		vEnd := uint32(len(pm.Vertices))
+		pm.Vertices = append(pm.Vertices, ringCentroid(rings[len(rings)-1]))
+		bLast := ringBase[len(rings)-1]
+		for j := 0; j < nLoop; j++ {
+			jn := (j + 1) % nLoop
+			if flip {
+				appendTri(vEnd, bLast+uint32(jn), bLast+uint32(j))
+			} else {
+				appendTri(vEnd, bLast+uint32(j), bLast+uint32(jn))
+			}
+		}
+	}
+	return pm
+}
+
 func aircraftToCADAssemblyWithOptions(m *model.AircraftModel, opts STEPPMIOptions) cadexport.Assembly {
 	parts := make([]cadexport.AssemblyPart, 0,
 		len(m.Geometry.Fuselages)+len(m.Geometry.Wings)*2+
@@ -160,7 +286,7 @@ func aircraftToCADAssemblyWithOptions(m *model.AircraftModel, opts STEPPMIOption
 		if err != nil {
 			continue
 		}
-		pm := mesh.BuildFuselageMesh(ef, uint32(100+i+1), uint32(100+i+1))
+		pm := buildCADFuselageMesh(f, ef, uint32(100+i+1), uint32(100+i+1))
 		if tris := panelMeshToMMTriangles(pm); len(tris) > 0 {
 			parts = append(parts, cadexport.AssemblyPart{
 				ID:           id,
@@ -170,7 +296,7 @@ func aircraftToCADAssemblyWithOptions(m *model.AircraftModel, opts STEPPMIOption
 			})
 		}
 		if ef.Mirror != nil {
-			pmMir := mesh.BuildFuselageMesh(ef.Mirror, uint32(150+i+1), uint32(150+i+1))
+			pmMir := buildCADFuselageMesh(f, ef.Mirror, uint32(150+i+1), uint32(150+i+1))
 			if trisMir := panelMeshToMMTriangles(pmMir); len(trisMir) > 0 {
 				parts = append(parts, cadexport.AssemblyPart{
 					ID:           id + "_port",

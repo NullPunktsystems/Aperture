@@ -133,26 +133,36 @@ func TestTopBarLicenseStatusPillStatesAndTriggers(t *testing.T) {
 	}
 	shell.licenseModal.Close()
 
-	// 4. Normal active states (TRIAL, PRO, ENTERPRISE, PRO infinite, OFFLINE .NPLIC):
+	// 3b. Active trial_pro: visible in Editor & Start Screen (Gongjang-core v1.28.2+), trigger opens AccountPopover.
+	evalgate.Gate().SetStatus(license.Status{
+		Code:     license.CodeOK,
+		Valid:    true,
+		Unlocked: true,
+		Payload: &license.Payload{
+			Tier:       license.TierTrialPro,
+			Seats:      1,
+			AccountID:  "usr_trial_01",
+			ValidUntil: now.Add(14 * 24 * time.Hour).Format(time.RFC3339),
+		},
+	})
+	if dims, _ := runEditorPill(); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("active trial_pro: expected visible pill in editor, got %v", dims.Size)
+	}
+	if startDims := runStartScreenPill(); startDims.Size.X <= 0 || startDims.Size.Y != 30 {
+		t.Fatalf("active trial_pro: expected 30dp Start Screen pill to remain visible, got %v", startDims.Size)
+	}
+	shell.licenseModal.HandleStatusTrigger(ctrl)
+	if !shell.licenseModal.IsPopoverOpen() || shell.licenseModal.IsModalOpen() {
+		t.Fatalf("active trial_pro: expected active trigger to open AccountPopover")
+	}
+	shell.licenseModal.Close()
+
+	// 4. Normal active paid states (PRO, ENTERPRISE, PRO infinite, OFFLINE .NPLIC):
 	// hidden in Editor/Workbench with zero inset gap and zero idle redraws, while Start Screen keeps showing them.
 	hiddenEditorCases := []struct {
 		name string
 		st   license.Status
 	}{
-		{
-			name: "active trial_pro",
-			st: license.Status{
-				Code:     license.CodeOK,
-				Valid:    true,
-				Unlocked: true,
-				Payload: &license.Payload{
-					Tier:       license.TierTrialPro,
-					Seats:      1,
-					AccountID:  "usr_trial_01",
-					ValidUntil: now.Add(14 * 24 * time.Hour).Format(time.RFC3339),
-				},
-			},
-		},
 		{
 			name: "active pro",
 			st: license.Status{

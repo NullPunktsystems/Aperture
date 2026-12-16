@@ -57,12 +57,12 @@ func TestFuselageInspectorOmitsEndCapRowsAndNoseConeCommands(t *testing.T) {
 		}
 	}
 
-	// Verify removed Nose Cone primitive commands are no-ops.
+	// Verify Nose Cone primitive commands (#65) add parametric nosecone fuselages.
 	beforeFus := len(ctrl.Store.Snapshot().Geometry.Fuselages)
 	executePrimitiveCommand(ctrl, "add_nosecone")
 	spawnManifestPart(ctrl, schema.PrimitiveItem{ID: "part_nose_cone", Label: "Nose Cone", CommandID: "add_nosecone"})
 	afterFus := len(ctrl.Store.Snapshot().Geometry.Fuselages)
-	if afterFus != beforeFus {
-		t.Errorf("removed nosecone commands modified fuselage count: before=%d after=%d", beforeFus, afterFus)
+	if afterFus != beforeFus+2 {
+		t.Errorf("add_nosecone commands expected +2 nosecone fuselages: before=%d after=%d", beforeFus, afterFus)
 	}
 }

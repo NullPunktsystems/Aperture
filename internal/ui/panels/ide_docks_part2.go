@@ -9,6 +9,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -554,18 +555,74 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		}
 	}
 
-	// Nacelles wall thickness & rotation controls when NacelleSpecs exist
+	// Nacelles & Propellers transform, propeller geometry, wall thickness, rotation & delete controls
 	if len(m.Geometry.Nacelles) > 0 {
 		nacKey := "nacelles_thick_rot"
-		nacExp := p.isCatExpanded(nacKey, false)
-		rows = append(rows, gridRow{isCat: true, catK: nacKey, title: fmt.Sprintf("Nacelles (%d)", len(m.Geometry.Nacelles)), exp: nacExp})
+		selNacIdx, isNacSel := p.ctrl.ResolveNacelleIndex(p.ctrl.SelectedComp)
+		nacExp := p.isCatExpanded(nacKey, isNacSel)
+		rows = append(rows, gridRow{isCat: true, catK: nacKey, title: fmt.Sprintf("Nacelles & Props (%d)", len(m.Geometry.Nacelles)), exp: nacExp})
 		if nacExp {
 			for ni, nac := range m.Geometry.Nacelles {
 				nIdx := ni
 				nSpec := nac
+				nTag := fmt.Sprintf("nac_%d_%s", nIdx, nSpec.ID)
 				rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
-					return components.PropRowText(gtx, th, "Nacelle", shortComponentName(nSpec.Name), false)
+					return components.PropRowText(gtx, th, "Nacelle", shortComponentName(nSpec.Name), nIdx == selNacIdx)
 				}})
+				rows = append(rows, gridRow{custom: p.flyoutSliderRow(th, nTag+"_ox", "Origin X (m)", fmt.Sprintf("%.2f m", nSpec.OriginCAD.X), nSpec.OriginCAD.X, -5.0, 25.0, func(v float64) {
+					orig := nSpec.OriginCAD
+					orig.X = v
+					p.ctrl.SetNacelleOrigin(nIdx, orig)
+				})})
+				rows = append(rows, gridRow{custom: p.flyoutSliderRow(th, nTag+"_oy", "Origin Y (m)", fmt.Sprintf("%.2f m", nSpec.OriginCAD.Y), nSpec.OriginCAD.Y, -10.0, 10.0, func(v float64) {
+					orig := nSpec.OriginCAD
+					orig.Y = v
+					p.ctrl.SetNacelleOrigin(nIdx, orig)
+				})})
+				rows = append(rows, gridRow{custom: p.flyoutSliderRow(th, nTag+"_oz", "Origin Z (m)", fmt.Sprintf("%.2f m", nSpec.OriginCAD.Z), nSpec.OriginCAD.Z, -5.0, 5.0, func(v float64) {
+					orig := nSpec.OriginCAD
+					orig.Z = v
+					p.ctrl.SetNacelleOrigin(nIdx, orig)
+				})})
+				if pSpec, ok := component.PropellerSpecFromNacelle(nSpec); ok {
+					rows = append(rows, gridRow{custom: p.flyoutSliderRow(th, nTag+"_pdia", "Prop Diameter (m)", fmt.Sprintf("%.2f m", pSpec.DiameterM), pSpec.DiameterM, 0.10, 4.0, func(v float64) {
+						p.ctrl.UpdatePropellerParams(nIdx, v, pSpec.PitchM, pSpec.Blades, pSpec.SpinnerDiaM, pSpec.Config)
+					})})
+					rows = append(rows, gridRow{custom: p.flyoutSliderRow(th, nTag+"_ppit", "Prop Pitch (m)", fmt.Sprintf("%.2f m", pSpec.PitchM), pSpec.PitchM, 0.05, 4.0, func(v float64) {
+						p.ctrl.UpdatePropellerParams(nIdx, pSpec.DiameterM, v, pSpec.Blades, pSpec.SpinnerDiaM, pSpec.Config)
+					})})
+					rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+						return components.PropRowStepper(gtx, th, "Blades", fmt.Sprintf("%d", pSpec.Blades), true,
+							p.click(nTag+"_bld_dec"), p.click(nTag+"_bld_inc"),
+							func() {
+								if pSpec.Blades > 2 {
+									p.ctrl.UpdatePropellerParams(nIdx, pSpec.DiameterM, pSpec.PitchM, pSpec.Blades-1, pSpec.SpinnerDiaM, pSpec.Config)
+								}
+							},
+							func() {
+								if pSpec.Blades < 8 {
+									p.ctrl.UpdatePropellerParams(nIdx, pSpec.DiameterM, pSpec.PitchM, pSpec.Blades+1, pSpec.SpinnerDiaM, pSpec.Config)
+								}
+							})
+					}})
+					rows = append(rows, gridRow{custom: p.flyoutSliderRow(th, nTag+"_pspin", "Spinner Dia (m)", fmt.Sprintf("%.2f m", pSpec.SpinnerDiaM), pSpec.SpinnerDiaM, 0.03, 0.80, func(v float64) {
+						p.ctrl.UpdatePropellerParams(nIdx, pSpec.DiameterM, pSpec.PitchM, pSpec.Blades, v, pSpec.Config)
+					})})
+					rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+						nextCfg := component.PropConfigPusher
+						if pSpec.Config == component.PropConfigPusher {
+							nextCfg = component.PropConfigTractor
+						}
+						return components.PropRowStepper(gtx, th, "Mount", strings.ToUpper(pSpec.Config), true,
+							p.click(nTag+"_cfg_l"), p.click(nTag+"_cfg_r"),
+							func() {
+								p.ctrl.UpdatePropellerParams(nIdx, pSpec.DiameterM, pSpec.PitchM, pSpec.Blades, pSpec.SpinnerDiaM, nextCfg)
+							},
+							func() {
+								p.ctrl.UpdatePropellerParams(nIdx, pSpec.DiameterM, pSpec.PitchM, pSpec.Blades, pSpec.SpinnerDiaM, nextCfg)
+							})
+					}})
+				}
 				rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
 					curMM := nSpec.EffectiveWallThicknessMM()
 					dispMM := curMM
@@ -581,11 +638,18 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 					}
 					return d
 				}})
-				for _, fn := range p.rotationRows(th, fmt.Sprintf("nac_%d_%s", nIdx, nSpec.ID), nSpec.RotationDeg, func(next math3d.Vec3) {
+				for _, fn := range p.rotationRows(th, nTag, nSpec.RotationDeg, func(next math3d.Vec3) {
 					p.ctrl.SetNacelleRotation(nIdx, next)
 				}) {
 					rows = append(rows, gridRow{custom: fn})
 				}
+				rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(2), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.Button(gtx, th, p.click(nTag+"_del"), "Delete "+shortComponentName(nSpec.Name), components.ButtonDanger, components.ButtonCompact, false, func() {
+							p.ctrl.DeleteNacelle(nIdx)
+						})
+					})
+				}})
 			}
 		}
 	}

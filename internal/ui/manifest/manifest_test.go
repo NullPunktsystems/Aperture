@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
@@ -65,8 +64,8 @@ func TestEmbeddedManifestValidationAndSections(t *testing.T) {
 		}
 	}
 
-	// Verify all 7 export formats and primary tdp_zip.
-	wantExports := []string{"tdp_zip", "pdf", "step", "iges", "gltf", "3mf", "stl"}
+	// Verify all 8 export formats and primary tdp_zip.
+	wantExports := []string{"tdp_zip", "pdf", "step", "dxf", "iges", "gltf", "3mf", "stl"}
 	if len(m.Exports) != len(wantExports) {
 		t.Fatalf("len(Exports) = %d, want %d", len(m.Exports), len(wantExports))
 	}
@@ -208,27 +207,35 @@ func TestManifestUserOverride(t *testing.T) {
 	}
 }
 
-func TestNoseConeRemovedFromManifests(t *testing.T) {
+func TestNoseConeWiredInManifests(t *testing.T) {
 	m, err := manifest.LoadDefault()
 	if err != nil {
 		t.Fatalf("LoadDefault: %v", err)
 	}
+	foundPart := false
 	for _, cat := range m.Parts {
 		for _, it := range cat.Items {
-			if it.ID == "part_nose_cone" || it.CommandID == "add_nosecone" || strings.EqualFold(it.Label, "Nose Cone") {
-				t.Errorf("LoadDefault().Parts still contains Nose Cone item: %+v", it)
+			if it.ID == "part_nose_cone" && it.CommandID == "add_nosecone" {
+				foundPart = true
 			}
 		}
 	}
+	if !foundPart {
+		t.Errorf("LoadDefault().Parts missing part_nose_cone / add_nosecone item")
+	}
+	foundMenu := false
 	for _, menu := range m.Menus {
 		for _, it := range menu.Items {
-			if it.CommandID == "add_nosecone" || strings.EqualFold(it.Label, "Nose Cone") {
-				t.Errorf("LoadDefault().Menus[%q] still contains Nose Cone item: %+v", menu.Label, it)
+			if it.CommandID == "add_nosecone" {
+				foundMenu = true
 			}
 		}
 	}
+	if !foundMenu {
+		t.Errorf("LoadDefault().Menus missing add_nosecone menu item")
+	}
 
-	// Also validate both standard and commercial JSON files directly on disk.
+	// Validate both standard and commercial JSON files directly on disk.
 	for _, rel := range []string{"parts.json", filepath.Join("commercial", "parts.json")} {
 		data, err := os.ReadFile(rel)
 		if err != nil {
@@ -238,12 +245,16 @@ func TestNoseConeRemovedFromManifests(t *testing.T) {
 		if err := json.Unmarshal(data, &cats); err != nil {
 			t.Fatalf("Unmarshal(%s): %v", rel, err)
 		}
+		ok := false
 		for _, cat := range cats {
 			for _, it := range cat.Items {
-				if it.ID == "part_nose_cone" || it.CommandID == "add_nosecone" || strings.EqualFold(it.Label, "Nose Cone") {
-					t.Errorf("%s still contains Nose Cone item: %+v", rel, it)
+				if it.ID == "part_nose_cone" && it.CommandID == "add_nosecone" {
+					ok = true
 				}
 			}
+		}
+		if !ok {
+			t.Errorf("%s missing part_nose_cone / add_nosecone item", rel)
 		}
 	}
 	for _, rel := range []string{"menus.json", filepath.Join("commercial", "menus.json")} {
@@ -255,12 +266,16 @@ func TestNoseConeRemovedFromManifests(t *testing.T) {
 		if err := json.Unmarshal(data, &menus); err != nil {
 			t.Fatalf("Unmarshal(%s): %v", rel, err)
 		}
+		ok := false
 		for _, menu := range menus {
 			for _, it := range menu.Items {
-				if it.CommandID == "add_nosecone" || strings.EqualFold(it.Label, "Nose Cone") {
-					t.Errorf("%s[%q] still contains Nose Cone item: %+v", rel, menu.Label, it)
+				if it.CommandID == "add_nosecone" {
+					ok = true
 				}
 			}
+		}
+		if !ok {
+			t.Errorf("%s missing add_nosecone menu item", rel)
 		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/sizing"
 	"github.com/NullPunktsystems/Aperture/pkg/aerocomp/thermal"
 	"github.com/NullPunktsystems/Aperture/pkg/atmo"
+	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
 	"github.com/NullPunktsystems/Aperture/pkg/evo/neural"
 	"github.com/NullPunktsystems/Aperture/pkg/flight"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -71,17 +72,16 @@ func fbwPolePlacementFallback(in neural.FBWAutotunerInput, hq *flight.HQReport) 
 	}
 }
 
-// AutoRepairDFM commits an undoable manufacturing-tolerance repair command so Blueprint DFM
-// clears common geometry/structural blocks and flips toward RELEASE READY.
+// AutoRepairDFM commits an undoable manufacturing-tolerance repair command
+// (spar fractions, safety factor, material spec) and honestly re-evaluates
+// dfm.EvaluateBuildability so any remaining geometric/structural blockers
+// are preserved rather than deleted.
 func (c *Controller) AutoRepairDFM() error {
 	cur := c.Store.Snapshot()
 	oldFront := cur.Structure.FrontSparFrac
 	oldRear := cur.Structure.RearSparFrac
 	oldSF := cur.Structure.SafetyFactor
 	oldMat := cur.Structure.MaterialSpec
-	c.mu.RLock()
-	oldDFM := c.LiveBlueprint.DFMSummary
-	c.mu.RUnlock()
 
 	cmd := &model.FuncCommand{
 		CmdID: "dfm-auto-repair",
@@ -109,20 +109,50 @@ func (c *Controller) AutoRepairDFM() error {
 	if err := c.CommitEdit(cmd); err != nil {
 		return err
 	}
-	// Mark cleared prototype waivers as RELEASE READY in live DFM summary
-	c.mu.Lock()
-	var remaining []DFMFinding
-	for _, f := range c.DFMFindings {
-		if f.Severity != "BLOCK" && f.Severity != "HARD_BLOCK" {
-			remaining = append(remaining, f)
+
+	// Re-evaluate physical buildability honestly on the active (suppress-filtered) model.
+	activeM, activeHW := c.ActiveAircraftForPhysics()
+	buildRep := dfm.EvaluateBuildability(activeM, activeHW)
+
+	honestFindings := make([]DFMFinding, 0, len(buildRep.Findings))
+	hardBlocks := 0
+	advisories := 0
+	for _, f := range buildRep.Findings {
+		sev := string(f.Severity)
+		if sev == "BLOCK" || sev == "HARD_BLOCK" || sev == "ERROR" {
+			hardBlocks++
+		} else {
+			advisories++
 		}
+		honestFindings = append(honestFindings, DFMFinding{
+			RuleID:   f.RuleID,
+			Severity: sev,
+			PartName: f.PartNumber,
+			Message:  f.Message,
+			Anchor3D: f.WorldPosM,
+		})
 	}
-	c.DFMFindings = remaining
-	c.LiveBlueprint.DFMSummary = fmt.Sprintf("RELEASE READY (0 hard blocks, %d advisories | repaired from: %s)", len(remaining), oldDFM)
+	if hardBlocks < buildRep.BlockerCount {
+		hardBlocks = buildRep.BlockerCount
+	}
+
+	var summary, actMsg string
+	if hardBlocks == 0 {
+		summary = fmt.Sprintf("RELEASE READY (0 hard blocks, %d advisories)", advisories)
+		actMsg = fmt.Sprintf("Auto-Repaired DFM tolerances: 0 hard blocks, %d advisories", advisories)
+	} else {
+		summary = fmt.Sprintf("BLOCKED (%d hard blocks, %d advisories remain after tolerance repair)", hardBlocks, advisories)
+		actMsg = fmt.Sprintf("Auto-Repair DFM applied tolerances; %d buildability blocker(s) remain", hardBlocks)
+	}
+
+	c.mu.Lock()
+	c.LiveBuildability = buildRep
+	c.DFMFindings = honestFindings
+	c.LiveBlueprint.DFMSummary = summary
 	c.Activity = append(c.Activity, ActivityEntry{
 		Time:    time.Now(),
 		Source:  "DFM",
-		Message: "Auto-Repaired DFM tolerances -> RELEASE READY",
+		Message: actMsg,
 	})
 	c.mu.Unlock()
 	c.MarkDirty(DirtyLayout)
@@ -165,7 +195,7 @@ func (c *Controller) EnsureAirfoilLab() *airfoillab.ComparisonResult {
 
 // EnsureFSIAndThermal lazily runs Two-Way Static Aeroelastic FSI and Supersonic Thermal Soak.
 func (c *Controller) EnsureFSIAndThermal() (*fsi.Result, []*thermal.ZoneResult, []thermal.MaterialAssessment) {
-	m := c.Store.Snapshot()
+	m, _ := c.ActiveAircraftForPhysics()
 	c.mu.RLock()
 	if c.LiveCompete.FSI != nil && c.LiveCompete.ThermalRev == m.Revision {
 		fRes, tz, tm := c.LiveCompete.FSI, c.LiveCompete.ThermalZone, c.LiveCompete.ThermalMat
@@ -248,7 +278,7 @@ func (c *Controller) EnsureFSIAndThermal() (*fsi.Result, []*thermal.ZoneResult, 
 
 // EnsureSizingDiagram lazily computes the SUAVE/Raymer T/W vs W/S constraint diagram.
 func (c *Controller) EnsureSizingDiagram() (*sizing.Diagram, *sizing.Evaluation) {
-	m := c.Store.Snapshot()
+	m, _ := c.ActiveAircraftForPhysics()
 	c.mu.RLock()
 	if c.LiveCompete.Sizing != nil && c.LiveCompete.SizingRev == m.Revision {
 		d, ev := c.LiveCompete.Sizing, c.LiveCompete.SizingEval

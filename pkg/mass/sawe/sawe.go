@@ -148,7 +148,9 @@ func BuildFromAircraft(m *model.AircraftModel, hw *hardware.HardwareLayout) (*Le
 		}
 		area := estimateWingArea(w)
 		mult := 1.0
-		if w.Symmetric {
+		if w.RadialCount > 1 {
+			mult = float64(w.RadialCount)
+		} else if w.Symmetric {
 			mult = 2.0
 		}
 		area *= mult
@@ -158,7 +160,15 @@ func BuildFromAircraft(m *model.AircraftModel, hw *hardware.HardwareLayout) (*Le
 			grp = GroupWing
 			arealDensity = 34.0 // kg/m^2 primary carry-through wingbox
 		}
-		massKg := math.Max(8.0, area*arealDensity)
+		if tMM := w.EffectiveSkinThicknessMM(); tMM > 0 {
+			arealDensity = 2.04 * (tMM / 1000.0) * 2780.0
+		} else if area < 2.0 {
+			arealDensity = 1.6 // light UAV/rocket composite shell
+		}
+		massKg := area * arealDensity
+		if massKg <= 0 || math.IsNaN(massKg) || math.IsInf(massKg, 0) {
+			continue
+		}
 		cg := estimateWingCG(w)
 		items = append(items, Item{
 			ID:       "struct_" + w.ID,
@@ -186,9 +196,25 @@ func BuildFromAircraft(m *model.AircraftModel, hw *hardware.HardwareLayout) (*Le
 				maxPerim = p
 			}
 		}
-		wet := math.Max(1.0, 0.72*length*maxPerim)
-		massKg := math.Max(25.0, wet*24.0)
-		cg := math3d.Vec3{X: 0.5 * (x0 + x1), Y: f.OriginCAD.Y, Z: f.OriginCAD.Z}
+		wet := math.Max(0.05, 0.72*length*maxPerim)
+		if f.Symmetric && math.Abs(f.OriginCAD.Y) > 1e-4 {
+			wet *= 2.0
+		}
+		arealDensity := 24.0
+		if tMM := f.EffectiveWallThicknessMM(); tMM > 0 {
+			arealDensity = (tMM / 1000.0) * 2780.0
+		} else if wet < 3.0 {
+			arealDensity = 1.4 // light UAV/rocket fuselage shell
+		}
+		massKg := wet * arealDensity
+		if massKg <= 0 || math.IsNaN(massKg) || math.IsInf(massKg, 0) {
+			continue
+		}
+		cgY := f.OriginCAD.Y
+		if f.Symmetric && math.Abs(cgY) > 1e-4 {
+			cgY = 0
+		}
+		cg := math3d.Vec3{X: 0.5 * (x0 + x1), Y: cgY, Z: f.OriginCAD.Z}
 		items = append(items, Item{
 			ID:       "struct_" + f.ID,
 			Name:     f.Name + " Fuselage Shell & Frames",
@@ -252,6 +278,65 @@ func BuildFromAircraft(m *model.AircraftModel, hw *hardware.HardwareLayout) (*Le
 				}
 			}
 		}
+	}
+
+	// 4. Discrete Mass Items & 3D Stores (when not already covered by built-up defaults).
+	for _, st := range m.Geometry.Stores {
+		if st.MassKg <= 0 || math.IsNaN(st.MassKg) || math.IsInf(st.MassKg, 0) || !st.MountCAD.IsFinite() {
+			continue
+		}
+		mult := 1.0
+		cg := st.MountCAD
+		if st.Symmetric && math.Abs(st.MountCAD.Y) > 1e-4 {
+			mult = 2.0
+			cg.Y = 0
+		}
+		items = append(items, Item{
+			ID:       "store_" + st.ID,
+			Name:     st.Name,
+			Group:    GroupUsefulLoad,
+			MassKg:   st.MassKg * mult,
+			CGCAD:    cg,
+			Maturity: MaturityVendorGuaranteed,
+			TargetKg: st.MassKg * mult,
+		})
+	}
+	for _, ps := range m.Propulsion {
+		if ps.PropMassKg <= 0 || math.IsNaN(ps.PropMassKg) || math.IsInf(ps.PropMassKg, 0) {
+			continue
+		}
+		cnt := ps.Count
+		if cnt <= 0 {
+			cnt = 1
+		}
+		pos := ps.ThrustPointCAD
+		if !pos.IsFinite() {
+			pos = math3d.Vec3{}
+		}
+		frac := 0.15
+		if ps.IsSolid {
+			frac = 0.18
+		}
+		dryKg := math.Max(0.05, ps.PropMassKg*frac) * float64(cnt)
+		items = append(items, Item{
+			ID:       ps.ID + "_dry",
+			Name:     ps.Name + " Motor Casing",
+			Group:    GroupPropulsion,
+			MassKg:   dryKg,
+			CGCAD:    pos,
+			Maturity: MaturityVendorGuaranteed,
+			TargetKg: dryKg,
+		})
+		propKg := ps.PropMassKg * float64(cnt)
+		items = append(items, Item{
+			ID:       ps.ID + "_prop",
+			Name:     ps.Name + " Propellant",
+			Group:    GroupUsefulLoad,
+			MassKg:   propKg,
+			CGCAD:    pos,
+			Maturity: MaturityWeighed,
+			TargetKg: propKg,
+		})
 	}
 
 	return EvaluateLedger(m.Meta.Name, items)

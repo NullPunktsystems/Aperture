@@ -101,16 +101,8 @@ func evalHingeLine(anchors []wingSectionAnchor, cs resolvedControlSurface) (orig
 
 	n0 := 0.5 * (zu0[0] + zl0[0])
 	n1 := 0.5 * (zu1[0] + zl1[0])
-	h0 := math3d.Vec3{
-		X: st0.xs + cs.uHinge*st0.chord,
-		Y: st0.ys + st0.ny*n0,
-		Z: st0.zs + st0.nz*n0,
-	}
-	h1 := math3d.Vec3{
-		X: st1.xs + cs.uHinge*st1.chord,
-		Y: st1.ys + st1.ny*n1,
-		Z: st1.zs + st1.nz*n1,
-	}
+	h0 := st0.localToCAD(cs.uHinge*st0.chord, n0)
+	h1 := st1.localToCAD(cs.uHinge*st1.chord, n1)
 
 	rawAxis := h1.Sub(h0)
 	if rawAxis.Norm() < 1e-6 {

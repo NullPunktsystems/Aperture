@@ -235,6 +235,10 @@
         "command_id": "add_fuselage"
       },
       {
+        "label": "Add Nose Cone (Von Karman)",
+        "command_id": "add_nosecone"
+      },
+      {
         "divider": true
       },
       {
