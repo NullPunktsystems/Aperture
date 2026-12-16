@@ -98,6 +98,27 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 	}
 
 	activeKey := workspaceLayoutKey(activeLeafID)
+	floatingOverlay := activeKey == "cad_viewport_only" && !s.ctrl.LiveFlyActive
+	vp, _ := s.registry["viewport"].(*panels.ViewportPanel)
+	if vp != nil {
+		leftInsetPx := 0
+		rightInsetPx := 0
+		if floatingOverlay {
+			marginPx := gtx.Dp(unit.Dp(12))
+			gapPx := gtx.Dp(unit.Dp(8))
+			chrome := s.ctrl.ActiveTabChrome()
+			if chrome.ShowToolRail {
+				leftInsetPx = marginPx + gtx.Dp(unit.Dp(44)) + gapPx
+			}
+			if s.ctrl.ShowLeftDock || s.ctrl.ShowLoopEditor {
+				leftInsetPx = max(leftInsetPx, marginPx+gtx.Dp(unit.Dp(44))+gapPx) + gtx.Dp(unit.Dp(wb.LeftWidthDp())) + gapPx
+			}
+			if s.ctrl.ShowRightDock {
+				rightInsetPx = marginPx + gtx.Dp(unit.Dp(wb.RightWidthDp())) + gapPx
+			}
+		}
+		vp.SetFloatingShellOverlay(floatingOverlay, leftInsetPx, rightInsetPx)
+	}
 
 	var bottomSlot workbench.SlotFunc
 	if drawerExp {
@@ -149,11 +170,30 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 		},
 		Bottom: bottomSlot,
 		Center: func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-			return s.layoutWorkbenchCenter(gtx, th, curWS, activeSubIdx, activeKey, drawerExp)
+			return s.layoutWorkbenchCenter(gtx, th, curWS, activeSubIdx, activeKey, drawerExp, floatingOverlay)
 		},
-		StatusItems: s.buildWorkbenchStatusItems(),
-		Popover:     popoverSlot,
-		Modal:       s.activeModalSlot(),
+		StatusItems:     s.buildWorkbenchStatusItems(),
+		Popover:         popoverSlot,
+		Modal:           s.activeModalSlot(),
+		FloatingOverlay: floatingOverlay,
+	}
+	if floatingOverlay && vp != nil {
+		frame.BackdropProvider = vp.CachedBackdrop
+		frame.TopLeftSlot = vp.LayoutFloatingTopLeftControls
+		frame.TopRightSlot = func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+			return s.layoutFloatingTopRightControls(gtx, th)
+		}
+		if s.ctrl.ActiveTabChrome().ShowToolRail {
+			frame.LeftRailSlot = func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+				return s.toolRail.Layout(gtx, th)
+			}
+		}
+		frame.BottomCenterSlot = vp.LayoutFloatingBottomPrimary
+		frame.BottomSecondarySlot = func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+			return vp.LayoutFloatingBottomSecondary(gtx, th, drawerExp, func() {
+				s.dispatchCommand("toggle_bottom_dock")
+			})
+		}
 	}
 
 	layout.Stack{}.Layout(gtx,
@@ -326,6 +366,40 @@ func (s *ideShell) buildWorkbenchHeaderActions(winWidthDp float32, drawerExp boo
 	return actions
 }
 
+func (s *ideShell) layoutFloatingTopRightControls(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	themeLbl := "Light"
+	if !th.Dark {
+		themeLbl = "Dark"
+	}
+	return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.Button(gtx, th, s.getClick("tb_cmd_palette"), "Ctrl+K", components.ButtonGhost, components.ButtonCompact, s.ctrl.IsCmdPaletteOpen(), func() {
+					s.cmdPalette.Open()
+				})
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.Button(gtx, th, s.getClick("dock_exp"), "Explorer", components.ButtonGhost, components.ButtonCompact, s.ctrl.ShowLeftDock, func() {
+					s.dispatchCommand("toggle_left_dock")
+				})
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.Button(gtx, th, s.getClick("dock_insp"), "Inspector", components.ButtonGhost, components.ButtonCompact, s.ctrl.ShowRightDock, func() {
+					s.dispatchCommand("toggle_right_dock")
+				})
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.Button(gtx, th, s.getClick("tb_theme_toggle"), themeLbl, components.ButtonGhost, components.ButtonCompact, false, func() {
+					s.dispatchCommand("toggle_theme")
+				})
+			}),
+		)
+	})
+}
+
 func (s *ideShell) layoutWorkbenchCenter(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -333,8 +407,16 @@ func (s *ideShell) layoutWorkbenchCenter(
 	activeSubIdx int,
 	activeKey string,
 	drawerExp bool,
+	floatingOverlay bool,
 ) layout.Dimensions {
 	chrome := s.ctrl.ActiveTabChrome()
+	if floatingOverlay {
+		activeLayout := s.layoutCache[activeKey]
+		if activeLayout == nil {
+			activeLayout = s.layoutCache["cad_viewport_only"]
+		}
+		return s.layoutDockNode(gtx, activeLayout.Root)
+	}
 	var rows []layout.FlexChild
 	if len(curWS.SubTabs) > 1 {
 		if len(s.subTabClicks) < len(curWS.SubTabs) {
@@ -415,54 +497,13 @@ func (s *ideShell) buildWorkbenchStatusItems() []workbench.StatusItem {
 
 	backendLbl := s.ctrl.RenderBackendLabel
 	if backendLbl == "" {
-		backendLbl = "CPU: swrast (SSAA)"
+		backendLbl = "CPU: swrast"
 	}
 	backendShort := backendLbl
-	if len(backendShort) > 28 {
-		backendShort = backendShort[:25] + "..."
+	if len(backendShort) > 26 {
+		backendShort = backendShort[:23] + "..."
 	}
-
-	licLabel, licSev := license.FormatEditionBadge(s.ctrl.LicenseStatus())
-	licTone := components.ToneNeutral
-	switch licSev {
-	case "warn":
-		licTone = components.ToneCaution
-	case "critical":
-		licTone = components.ToneCritical
-	}
-
-	items := make([]workbench.StatusItem, 0, 9)
-	items = append(items,
-		workbench.StatusItem{
-			Label:    bLabel,
-			Priority: 0,
-			Tone:     bTone,
-		},
-		workbench.StatusItem{
-			Label:      "Drag: Orbit · R-Drag: Pan · Shift+Drag: Box · Scroll: Zoom · Del: Delete",
-			ShortLabel: "Orbit: Drag · Pan: R-Drag · Del: Delete",
-			Priority:   1,
-			MinWidthDp: 1380,
-		},
-		workbench.StatusItem{
-			Label:      backendLbl,
-			ShortLabel: backendShort,
-			Priority:   1,
-			AlignRight: true,
-		},
-		workbench.StatusItem{
-			Label:      fmt.Sprintf("Server: %s (%d)", s.ctrl.ServerLabel, s.ctrl.OnlineUsers),
-			Priority:   1,
-			MinWidthDp: 1120,
-			AlignRight: true,
-		},
-		workbench.StatusItem{
-			Label:      "Units: " + s.th.Units.String(),
-			ShortLabel: s.th.Units.String(),
-			Priority:   0,
-			AlignRight: true,
-		},
-	)
+	gpuPerf := backendShort + " · " + perfLabel
 	if s.ctrl.Shading == swrast.ShadingPathTrace {
 		samples, hasGPU := s.ctrl.LiveRTProgress()
 		rtText := "RT CPU"
@@ -473,36 +514,39 @@ func (s *ideShell) buildWorkbenchStatusItems() []workbench.StatusItem {
 				rtText = fmt.Sprintf("RT %d/%d", samples, panels.LiveRTMaxSamples)
 			}
 		}
-		items = append(items, workbench.StatusItem{
-			Label:      rtText,
-			Priority:   0,
-			AlignRight: true,
-		})
+		gpuPerf = backendShort + " · " + rtText
 	}
-	items = append(items,
-		workbench.StatusItem{
-			Label:      perfLabel,
-			Priority:   0,
+
+	unitsSync := s.th.Units.String() + " · " + syncText
+	licLabel, licSev := license.FormatEditionBadge(s.ctrl.LicenseStatus())
+	if licSev == "warn" || licSev == "critical" {
+		unitsSync += " · " + licLabel
+	}
+
+	return []workbench.StatusItem{
+		{
+			Label:    bLabel,
+			Priority: 0,
+			Tone:     bTone,
+		},
+		{
+			Label:      gpuPerf,
+			ShortLabel: perfLabel,
+			Priority:   1,
 			AlignRight: true,
 		},
-		workbench.StatusItem{
-			Label:      syncText,
+		{
+			Label:      unitsSync,
+			ShortLabel: s.th.Units.String(),
 			Priority:   0,
 			AlignRight: true,
-		},
-		workbench.StatusItem{
-			Label:      licLabel,
-			Priority:   0,
-			AlignRight: true,
-			Tone:       licTone,
 			OnClick: func() {
 				if s.licenseModal != nil {
 					s.licenseModal.HandleStatusTrigger(s.ctrl)
 				}
 			},
 		},
-	)
-	return items
+	}
 }
 
 func (s *ideShell) layoutAircraftPickerPopover(gtx layout.Context, th *theme.Theme) layout.Dimensions {

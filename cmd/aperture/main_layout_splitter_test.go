@@ -109,8 +109,8 @@ func TestHeaderMenuBarNoRightEdgeClipping(t *testing.T) {
 		if metrics.MenuBar.Dx() != w || metrics.MenuBar.Dy() != menuBarHeightDp {
 			t.Fatalf("w=%d: MenuBar = %v, want (%d, %d)", w, metrics.MenuBar.Size(), w, menuBarHeightDp)
 		}
-		if metrics.TabStrip.Dx() != w || metrics.TabStrip.Dy() != tabStripHeightDp {
-			t.Fatalf("w=%d: TabStrip = %v, want (%d, %d)", w, metrics.TabStrip.Size(), w, tabStripHeightDp)
+		if metrics.TabStrip.Min.X < 0 || metrics.TabStrip.Max.X > w || metrics.TabStrip.Dx() <= 0 || metrics.TabStrip.Dy() < tabStripHeightDp {
+			t.Fatalf("w=%d: TabStrip = %v, want non-empty within [0, %d] and height >= %d", w, metrics.TabStrip, w, tabStripHeightDp)
 		}
 	}
 

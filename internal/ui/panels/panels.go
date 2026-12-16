@@ -118,11 +118,14 @@ type ViewportPanel struct {
 	cacheValid     bool
 	cacheKey       viewportCacheKey
 	cachedOp       paint.ImageOp
-	blurCache      swrast.BackdropBlurCache
-	blurSeq        uint64
-	cachedBlurOp   paint.ImageOp
-	cachedBlurSize image.Point
-	lastAspect     float64
+	blurCache        swrast.BackdropBlurCache
+	blurSeq          uint64
+	cachedBlurOp     paint.ImageOp
+	cachedBlurSize   image.Point
+	floatingShell    bool
+	leftInsetPx      int
+	rightInsetPx     int
+	lastAspect       float64
 	lastW       int
 	lastH       int
 	lastFlyTime time.Time
@@ -589,6 +592,31 @@ func (p *ViewportPanel) ID() dock.PanelID { return "viewport" }
 
 func (p *ViewportPanel) Title() string { return "3D Viewport" }
 
+// CachedBackdrop returns the cached 1/4-res blurred viewport backdrop and its
+// full viewport pixel size for zero-cost Liquid Glass overlay compositing.
+func (p *ViewportPanel) CachedBackdrop() (paint.ImageOp, image.Point) {
+	if p == nil {
+		return paint.ImageOp{}, image.Point{}
+	}
+	p.renderMu.Lock()
+	blurOp := p.cachedBlurOp
+	blurSz := p.cachedBlurSize
+	p.renderMu.Unlock()
+	return blurOp, blurSz
+}
+
+// SetFloatingShellOverlay configures whether the outer workbench shell hosts
+// floating Liquid Glass sidebars/pills over a full-bleed 3D viewport, along
+// with safe left/right pixel insets so viewport HUDs and ViewCube never collide.
+func (p *ViewportPanel) SetFloatingShellOverlay(active bool, leftInsetPx, rightInsetPx int) {
+	if p == nil {
+		return
+	}
+	p.floatingShell = active
+	p.leftInsetPx = max(0, leftInsetPx)
+	p.rightInsetPx = max(0, rightInsetPx)
+}
+
 func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	p.renderMu.Lock()
 	p.ensureVulkan()
@@ -599,7 +627,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	}
 
 	headerH := 0
-	if !p.ctrl.LiveFlyActive && physW >= 320 && physH >= 180 {
+	if !p.floatingShell && !p.ctrl.LiveFlyActive && physW >= 320 && physH >= 180 {
 		headerH = p.layoutViewportHeaderBar(gtx, th, physW)
 	}
 	bodyH := max(8, physH-headerH)

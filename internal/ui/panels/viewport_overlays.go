@@ -184,6 +184,17 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 		p.layoutTopOverlayStack(gtx, th, pal, physW, physH, flightHUDActive)
 		aspect := float64(physW) / float64(max(1, physH))
 		vp := &p.ctrl.Viewport
+		hudTopY := 0
+		if p.floatingShell {
+			hudTopY = gtx.Dp(unit.Dp(52))
+		}
+		blurOp, blurSz := p.CachedBackdrop()
+		p.ov.hud.Cube.SetBackdrop(coreoverlays.ViewCubeOpts{
+			BackdropOp:       blurOp,
+			BackdropFullSize: blurSz,
+			RightOffsetPx:    p.rightInsetPx,
+			TopOffsetPx:      hudTopY,
+		})
 		p.ov.hud.Layout(gtx, th, coreoverlays.OverlayState{
 			Camera:          cam,
 			ShowOriginTriad: false,
@@ -476,12 +487,16 @@ func (p *ViewportPanel) layoutTopOverlayStack(
 		return
 	}
 	pxPerDp := max(gtx.Metric.PxPerDp, 1)
-	maxW := ComputeTopOverlayMaxWidth(physW, physH, pxPerDp)
+	safeW := max(200, physW-p.leftInsetPx-p.rightInsetPx)
+	maxW := ComputeTopOverlayMaxWidth(safeW, physH, pxPerDp)
 	if maxW < gtx.Dp(unit.Dp(120)) {
 		return
 	}
-	x := gtx.Dp(unit.Dp(10))
+	x := gtx.Dp(unit.Dp(10)) + p.leftInsetPx
 	y := gtx.Dp(unit.Dp(10))
+	if p.floatingShell {
+		y = gtx.Dp(unit.Dp(58))
+	}
 	gap := gtx.Dp(unit.Dp(6))
 	maxH := gtx.Dp(unit.Dp(40))
 	maxBottom := max(y+maxH, physH-gtx.Dp(unit.Dp(8)))

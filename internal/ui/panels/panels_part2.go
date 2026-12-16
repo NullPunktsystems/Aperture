@@ -783,7 +783,13 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	if !liveFlying {
 		toolTopY := physH
 		if p.ctrl.ActiveWorkspace() == app.WorkspaceModel && physW >= 420 && physH >= 240 {
-			toolTopY = p.layoutFloatingHUD(gtx, th, physW, physH)
+			if p.floatingShell {
+				toolTopY = max(0, physH-gtx.Dp(unit.Dp(58)))
+				popX := max(gtx.Dp(unit.Dp(12))+p.leftInsetPx, (physW+p.leftInsetPx-p.rightInsetPx-gtx.Dp(unit.Dp(420)))/2)
+				p.layoutFloatingHUDPopovers(gtx, th, physW, physH, popX, toolTopY)
+			} else {
+				toolTopY = p.layoutFloatingHUD(gtx, th, physW, physH)
+			}
 		}
 		if p.ctrl.Viewport.ShowSectionBar || p.ctrl.SliceActive {
 			p.layoutSectionCutBar(gtx, th, physW, toolTopY)

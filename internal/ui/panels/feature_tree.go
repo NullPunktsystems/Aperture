@@ -142,21 +142,22 @@ func (p *FeatureTreePanel) Layout(gtx layout.Context, th *theme.Theme) layout.Di
 					return p.layoutSearchBox(gtx, th)
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
 					if len(rows) == 0 {
-						return layout.Inset{Top: unit.Dp(12), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Top: unit.Dp(12), Left: unit.Dp(14), Right: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							lbl := panelLabel(th, "No features match filter.")
 							lbl.TextSize = unit.Sp(12)
 							lbl.Color = th.Pal.TextMuted
 							return lbl.Layout(gtx)
 						})
 					}
-					return p.list.Layout(gtx, len(rows), func(gtx layout.Context, idx int) layout.Dimensions {
-						row := rows[idx]
-						if row.kind == featureRowSection {
-							return p.layoutSectionHeader(gtx, th, row.label)
-						}
-						return p.layoutFeatureRow(gtx, th, row)
+					return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Bottom: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return p.list.Layout(gtx, len(rows), func(gtx layout.Context, idx int) layout.Dimensions {
+							row := rows[idx]
+							if row.kind == featureRowSection {
+								return p.layoutSectionHeader(gtx, th, row.label)
+							}
+							return p.layoutFeatureRow(gtx, th, row)
+						})
 					})
 				}),
 			)
@@ -168,32 +169,29 @@ func (p *FeatureTreePanel) Layout(gtx layout.Context, th *theme.Theme) layout.Di
 }
 
 func (p *FeatureTreePanel) layoutSearchBox(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(32))
-	w := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(w, h)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
-
 	if p.searchEd.Text() != p.lastFilter {
 		p.lastFilter = p.searchEd.Text()
 		p.ctrl.MarkDirty(app.DirtyLayout)
 	}
 
-	return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		boxH := gtx.Dp(unit.Dp(24))
+	return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		boxH := gtx.Dp(unit.Dp(28))
 		rect := image.Rect(0, 0, gtx.Constraints.Max.X, boxH)
-		rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
-		paint.FillShape(gtx.Ops, th.Pal.BgCanvas, rr.Op(gtx.Ops))
-		borderCol := th.Pal.BorderSubtle
-		if components.TrackEditorFocus(gtx, &p.searchEd) {
-			borderCol = th.Pal.AccentPrimary
+		rad := gtx.Dp(th.RadiusInput)
+		if rad <= 0 {
+			rad = gtx.Dp(unit.Dp(8))
 		}
-		paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		rr := clip.UniformRRect(rect, rad)
+		paint.FillShape(gtx.Ops, th.Pal.BgControl, rr.Op(gtx.Ops))
+		if components.TrackEditorFocus(gtx, &p.searchEd) {
+			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1.5}.Op())
+		}
 
 		bgtx := gtx
 		bgtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, boxH))
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(bgtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					ed := panelEditor(th, &p.searchEd, "Filter features & parts...")
 					ed.TextSize = unit.Sp(12)
 					ed.Color = th.Pal.TextPrimary
@@ -371,11 +369,7 @@ func (p *FeatureTreePanel) buildRows(m *model.AircraftModel) []featureRow {
 }
 
 func (p *FeatureTreePanel) layoutSectionHeader(gtx layout.Context, th *theme.Theme, title string) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(22))
-	w := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
-	return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Top: unit.Dp(10), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		lbl := panelLabel(th, title)
 		lbl.TextSize = unit.Sp(12)
 		lbl.Font.Weight = font.SemiBold
@@ -467,7 +461,6 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 					})
 				}),
 			)
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(w, rowH)}.Op())
 			return dims
 		}),
 		// Quick inline actions strip (Focus | Isolate | Comment) shown directly under the selected feature.
@@ -478,13 +471,11 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 			focClk := p.clickFor(p.focClicks, row.key)
 			isoClk := p.clickFor(p.isoClicks, row.key)
 			cmtClk := p.clickFor(p.cmtClicks, row.key)
-			stripH := gtx.Dp(unit.Dp(26))
+			stripH := gtx.Dp(unit.Dp(28))
 			w := gtx.Constraints.Max.X
-			paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, stripH)}.Op())
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, stripH-1), Max: image.Pt(w, stripH)}.Op())
 			sgtx := gtx
 			sgtx.Constraints = layout.Exact(image.Pt(w, stripH))
-			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(sgtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(4)}.Layout(sgtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return miniFeatureChip(gtx, th, focClk, "Focus", false, func() {

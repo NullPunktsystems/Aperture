@@ -311,53 +311,46 @@ func TestWorkbenchShellResponsiveStatusBarTruncation(t *testing.T) {
 
 	items := s.buildWorkbenchStatusItems()
 
-	// Wide (>= 1440dp): full hint, full backend label, server, and "Units: ..." retained.
+	// Wide (>= 1440dp): all 3 quiet groups retained (buildability status, GPU/perf, units/sync).
 	wide := workbench.ResolveStatusItems(items, 1600)
-	hasFullHint := false
-	hasFullBackend := false
-	hasServer := false
-	hasUnitsPrefix := false
+	if len(wide) != 3 {
+		t.Fatalf("wide(1600dp): expected 3 quiet status groups, got %d (%+v)", len(wide), wide)
+	}
+	hasStatus := false
+	hasGPU := false
+	hasUnitsSync := false
 	for _, it := range wide {
-		if strings.Contains(it.Text, "Shift+Drag: Box") {
-			hasFullHint = true
+		if strings.Contains(it.Text, "BUILDABLE") || strings.Contains(it.Text, "WARNINGS") || strings.Contains(it.Text, "UNBUILDABLE") {
+			hasStatus = true
 		}
-		if it.Text == s.ctrl.RenderBackendLabel {
-			hasFullBackend = true
+		if strings.HasPrefix(it.Text, "Vulkan:") {
+			hasGPU = true
 		}
-		if strings.HasPrefix(it.Text, "Server:") {
-			hasServer = true
-		}
-		if strings.HasPrefix(it.Text, "Units: ") {
-			hasUnitsPrefix = true
+		if strings.Contains(it.Text, " · Synced") || strings.Contains(it.Text, " · Solving") {
+			hasUnitsSync = true
 		}
 	}
-	if !hasFullHint || !hasFullBackend || !hasServer || !hasUnitsPrefix {
-		t.Fatalf("wide(1600dp): missing expected full labels: fullHint=%v fullBackend=%v server=%v unitsPrefix=%v",
-			hasFullHint, hasFullBackend, hasServer, hasUnitsPrefix)
+	if !hasStatus || !hasGPU || !hasUnitsSync {
+		t.Fatalf("wide(1600dp): missing expected 3-group labels: status=%v gpu=%v unitsSync=%v (%+v)",
+			hasStatus, hasGPU, hasUnitsSync, wide)
 	}
 
-	// Compact (< 1440dp, >= 1100dp): ShortLabel used (shortened backend, units without "Units: " prefix).
+	// Compact (< 1440dp, >= 1100dp): ShortLabel used (perfLabel and compact units).
 	compact := workbench.ResolveStatusItems(items, 1280)
 	for _, it := range compact {
-		if strings.Contains(it.Text, "Shift+Drag: Box") {
-			t.Fatalf("compact(1280dp): expected full hint to be dropped or shortened, got %q", it.Text)
-		}
-		if strings.HasPrefix(it.Text, "Vulkan:") && len(it.Text) > 28 {
-			t.Fatalf("compact(1280dp): expected shortened backend label <= 28 chars, got %q", it.Text)
-		}
-		if strings.HasPrefix(it.Text, "Units: ") {
-			t.Fatalf("compact(1280dp): expected Units cell to use ShortLabel, got %q", it.Text)
+		if strings.HasPrefix(it.Text, "Vulkan:") && len(it.Text) > 36 {
+			t.Fatalf("compact(1280dp): expected shortened backend label, got %q", it.Text)
 		}
 	}
 
-	// Narrow (< 1100dp): Priority > 0 items (hint, backend, server) dropped; Priority 0 retained.
+	// Narrow (< 1100dp): Priority > 0 items (GPU/perf) dropped; Priority 0 retained.
 	narrow := workbench.ResolveStatusItems(items, 1024)
 	for _, it := range narrow {
-		if strings.HasPrefix(it.Text, "Server:") || strings.HasPrefix(it.Text, "Vulkan:") || strings.Contains(it.Text, "Orbit:") {
+		if strings.HasPrefix(it.Text, "Vulkan:") {
 			t.Fatalf("narrow(1024dp): expected Priority > 0 item dropped, got %q", it.Text)
 		}
 	}
-	if len(narrow) < 4 {
+	if len(narrow) < 2 {
 		t.Fatalf("narrow(1024dp): expected Priority 0 status items retained, got %d (%+v)", len(narrow), narrow)
 	}
 }

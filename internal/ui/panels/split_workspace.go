@@ -67,6 +67,51 @@ func layoutViewportCluster(gtx layout.Context, th *theme.Theme, content layout.W
 	}, content)
 }
 
+// LayoutFloatingTopLeftControls renders the compact borderless inner content for the
+// workbench's TopLeftSlot floating glass pill (Single 3D | Quad + CG/NP | Gizmo).
+func (p *ViewportPanel) LayoutFloatingTopLeftControls(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	if p == nil || p.ctrl == nil {
+		return layout.Dimensions{}
+	}
+	c := p.ctrl
+	modeIdx := 0
+	if c.Viewport.LayoutMode == app.ViewModeQuadCAD {
+		modeIdx = 1
+	}
+	return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.SegmentedControl(gtx, th,
+					[]string{"Single 3D", "Quad"},
+					modeIdx,
+					p.ws.modeClicks[:2],
+					components.SegmentedOpts{HeightDp: unit.Dp(22)},
+					func(idx int) {
+						if idx == 1 {
+							c.SetViewportLayoutMode(app.ViewModeQuadCAD)
+						} else {
+							c.SetViewportLayoutMode(app.ViewModeSingle)
+						}
+					},
+				)
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.Button(gtx, th, &p.ws.ovCGNP, "CG/NP", components.ButtonGhost, components.ButtonCompact, c.Viewport.ShowCGNP, func() {
+					c.Viewport.ShowCGNP = !c.Viewport.ShowCGNP
+					c.MarkDirty(app.DirtyLayout)
+				})
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.Button(gtx, th, &p.ws.ovGizmo, "Gizmo", components.ButtonGhost, components.ButtonCompact, c.GizmoOverlayVisible(), func() {
+					c.SetGizmoOverlayVisible(!c.GizmoOverlayVisible())
+				})
+			}),
+		)
+	})
+}
+
 // layoutViewportHeaderBar renders the 28dp inset viewport sub-bar containing
 // grouped pill clusters for the 3-way view-mode switcher (Single 3D | 3D + Cockpit Live | Quad CAD)
 // and the compact overlay toggle cluster (CG/NP, Vectors, Pipes/Harness, Gizmo).

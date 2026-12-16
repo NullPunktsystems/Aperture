@@ -106,7 +106,10 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	rightCall := rightMacro.Stop()
 
 	padX := gtx.Dp(unit.Dp(12))
-	marginB := gtx.Dp(unit.Dp(10))
+	safeL := padX + p.leftInsetPx
+	safeR := max(safeL+160, physW-padX-p.rightInsetPx)
+	availW := max(160, safeR-safeL)
+	marginB := gtx.Dp(unit.Dp(12))
 	padH := gtx.Dp(unit.Dp(16))
 	padV := gtx.Dp(unit.Dp(8))
 	leftPillW := leftDims.Size.X + padH
@@ -114,7 +117,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	rightPillW := rightDims.Size.X + padH
 	rightPillH := rightDims.Size.Y + padV
 	pillH := max(leftPillH, rightPillH)
-	singleRow := leftPillW+rightPillW+2*padX+gtx.Dp(unit.Dp(12)) <= physW
+	singleRow := leftPillW+rightPillW+gtx.Dp(unit.Dp(12)) <= availW
 
 	drawGlassPill := func(pos image.Point, call op.CallOp, dims layout.Dimensions) {
 		off := op.Offset(pos).Push(gtx.Ops)
@@ -133,22 +136,120 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	var centerX, centerY int
 	if singleRow {
 		barY := max(0, physH-pillH-marginB)
-		leftPos := image.Pt(padX, barY+max(0, (pillH-leftPillH)/2))
-		rightPos := image.Pt(max(padX, physW-rightPillW-padX), barY+max(0, (pillH-rightPillH)/2))
+		leftPos := image.Pt(safeL, barY+max(0, (pillH-leftPillH)/2))
+		rightPos := image.Pt(max(safeL, safeR-rightPillW), barY+max(0, (pillH-rightPillH)/2))
 		drawGlassPill(leftPos, leftCall, leftDims)
 		drawGlassPill(rightPos, rightCall, rightDims)
-		centerX = padX
+		centerX = safeL
 		centerY = barY
 	} else {
 		rowGap := gtx.Dp(unit.Dp(6))
 		row2Y := max(0, physH-leftPillH-marginB)
 		row1Y := max(0, row2Y-rightPillH-rowGap)
-		drawGlassPill(image.Pt(padX, row1Y), rightCall, rightDims)
-		drawGlassPill(image.Pt(padX, row2Y), leftCall, leftDims)
-		centerX = padX
+		drawGlassPill(image.Pt(safeL, row1Y), rightCall, rightDims)
+		drawGlassPill(image.Pt(safeL, row2Y), leftCall, leftDims)
+		centerX = safeL
 		centerY = row1Y
 	}
 
+	p.layoutFloatingHUDPopovers(gtx, th, physW, physH, centerX, centerY)
+	return centerY
+}
+
+// LayoutFloatingBottomPrimary renders the primary creation/align action group
+// (+ Part, + Hardware, Align) for the workbench's floating BottomCenterSlot capsule.
+func (p *ViewportPanel) LayoutFloatingBottomPrimary(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	if p == nil || p.ctrl == nil {
+		return layout.Dimensions{}
+	}
+	c := p.ctrl
+	b2 := getPanelB2(p)
+	return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.Button(gtx, th, &p.hudAddPart, "+ Part", components.ButtonSecondary, components.ButtonCompact, p.addMenuOpen, func() {
+					b2.alignMenuOpen = false
+					p.SetAddMenuOpen(!p.addMenuOpen)
+					c.MarkDirty(app.DirtyLayout)
+				})
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.Button(gtx, th, &p.hudAddHardware, "+ Hardware", components.ButtonSecondary, components.ButtonCompact, p.hwMenuOpen, func() {
+					b2.alignMenuOpen = false
+					p.SetHardwareMenuOpen(!p.hwMenuOpen)
+					c.MarkDirty(app.DirtyLayout)
+				})
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.Button(gtx, th, &b2.alignBtn, "Align", components.ButtonSecondary, components.ButtonCompact, b2.alignMenuOpen, func() {
+					next := !b2.alignMenuOpen
+					b2.alignMenuOpen = next
+					if next {
+						p.addMenuOpen = false
+						p.hwMenuOpen = false
+						p.mirrorMenuOpen = false
+						p.ctxMenuOpen = false
+					}
+					c.MarkDirty(app.DirtyLayout)
+				})
+			}),
+		)
+	})
+}
+
+// LayoutFloatingBottomSecondary renders the view shading and console group
+// (EDGES | SHADED | WIRE, X-Ray, Console) for the workbench's separate
+// floating BottomSecondarySlot capsule.
+func (p *ViewportPanel) LayoutFloatingBottomSecondary(gtx layout.Context, th *theme.Theme, consoleOpen bool, onToggleConsole func()) layout.Dimensions {
+	if p == nil || p.ctrl == nil {
+		return layout.Dimensions{}
+	}
+	c := p.ctrl
+	_, shadingIdx, isXRay := ResolveUnifiedShading(c)
+	children := []layout.FlexChild{
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.SegmentedControl(gtx, th,
+				[]string{"EDGES", "SHADED", "WIRE"},
+				shadingIdx,
+				p.hudShadingClicks[:],
+				components.SegmentedOpts{HeightDp: unit.Dp(24)},
+				func(idx int) {
+					switch idx {
+					case 0:
+						SetViewportShading(c, UnifiedShadingEdges)
+					case 1:
+						SetViewportShading(c, UnifiedShadingShaded)
+					case 2:
+						SetViewportShading(c, UnifiedShadingWire)
+					}
+				},
+			)
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Button(gtx, th, &p.hudXRay, "X-Ray", components.ButtonSecondary, components.ButtonCompact, isXRay, func() {
+				ToggleXRayShading(c)
+			})
+		}),
+	}
+	if onToggleConsole != nil {
+		children = append(children,
+			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.Button(gtx, th, &p.ov.frameClick, "Console", components.ButtonGhost, components.ButtonCompact, consoleOpen, onToggleConsole)
+			}),
+		)
+	}
+	return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+	})
+}
+
+func (p *ViewportPanel) layoutFloatingHUDPopovers(gtx layout.Context, th *theme.Theme, physW, physH, centerX, centerY int) {
+	c := p.ctrl
+	b2 := getPanelB2(p)
 	// 3a. Upward-opening 1-Click Align / Center Popover (#46)
 	if b2.alignMenuOpen {
 		items := []components.MenuItem{
@@ -328,7 +429,6 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	if p.hwMenuOpen {
 		p.layoutHardwarePickerPopover(gtx, th, physW, physH, centerX, centerY)
 	}
-	return centerY
 }
 
 func spawnManifestPart(c *app.Controller, part schema.PrimitiveItem) {
@@ -387,6 +487,7 @@ func (p *ViewportPanel) glassBackdropOpts(radius unit.Dp, offset image.Point, el
 	return components.GlassOpts{
 		Radius:           radius,
 		Elevated:         elevated,
+		Clear:            !elevated,
 		BackdropOp:       blurOp,
 		BackdropFullSize: blurSz,
 		BackdropOffset:   offset,

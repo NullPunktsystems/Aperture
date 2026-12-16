@@ -16,19 +16,20 @@ import (
 func TestLiquidGlassVisualCapture(t *testing.T) {
 	outDir := os.Getenv("APERTURE_GLASS_SCREENSHOT_DIR")
 	shell := newTestShell(t)
-	shell.ctrl.ShowLeftDock = true
-	shell.ctrl.ShowRightDock = true
 
 	type viewCase struct {
 		name      string
 		startOpen bool
 		tabID     string
+		showLeft  bool
+		showRight bool
 	}
 	views := []viewCase{
 		{name: "start_screen", startOpen: true},
-		{name: "design_viewport", startOpen: false, tabID: "design"},
-		{name: "simulate", startOpen: false, tabID: "simulate"},
-		{name: "release", startOpen: false, tabID: "release"},
+		{name: "design_inspector", startOpen: false, tabID: "design", showLeft: false, showRight: true},
+		{name: "design_explorer_inspector", startOpen: false, tabID: "design", showLeft: true, showRight: true},
+		{name: "simulate", startOpen: false, tabID: "simulate", showLeft: true, showRight: false},
+		{name: "release", startOpen: false, tabID: "release", showLeft: true, showRight: false},
 	}
 	themes := []struct {
 		name string
@@ -45,6 +46,8 @@ func TestLiquidGlassVisualCapture(t *testing.T) {
 				shell.th.ToggleTheme()
 			}
 			for _, v := range views {
+				shell.ctrl.ShowLeftDock = v.showLeft
+				shell.ctrl.ShowRightDock = v.showRight
 				shell.ctrl.SetStartScreenOpen(v.startOpen)
 				if v.tabID != "" {
 					shell.setDocTabByID(v.tabID)
@@ -86,6 +89,8 @@ func TestLiquidGlassVisualCapture(t *testing.T) {
 				shell.th.ToggleTheme()
 			}
 			for _, v := range views {
+				shell.ctrl.ShowLeftDock = v.showLeft
+				shell.ctrl.ShowRightDock = v.showRight
 				shell.ctrl.SetStartScreenOpen(v.startOpen)
 				if v.tabID != "" {
 					shell.setDocTabByID(v.tabID)
