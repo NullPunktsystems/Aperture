@@ -198,6 +198,7 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 	if floatingOverlay && vp != nil {
 		frame.BackdropProvider = vp.CachedBackdrop
 		frame.BackdropRGBAProvider = vp.CachedBackdropRGBA
+		frame.BackdropSourcesProvider = vp.CachedBackdropSources
 		frame.TopLeftSlot = vp.LayoutFloatingTopLeftControls
 		frame.TopRightSlot = func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 			return s.layoutFloatingTopRightControls(gtx, th)

@@ -8,7 +8,6 @@ import (
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
@@ -281,7 +280,15 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 						cgtx.Constraints.Max = image.Pt(leftW, gtx.Constraints.Max.Y)
 						p.leftList.Axis = layout.Vertical
 						return p.leftList.Layout(cgtx, len(leftSections), func(gtx layout.Context, i int) layout.Dimensions {
-							return leftSections[i](gtx)
+							bottom := unit.Dp(8)
+							if i == len(leftSections)-1 {
+								bottom = unit.Dp(16)
+							}
+							top := unit.Dp(0)
+							if i == 0 {
+								top = unit.Dp(8)
+							}
+							return layout.Inset{Top: top, Bottom: bottom, Left: unit.Dp(12), Right: unit.Dp(10)}.Layout(gtx, leftSections[i])
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -297,7 +304,11 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						p.rightList.Axis = layout.Vertical
 						return p.rightList.Layout(gtx, len(rightSections), func(gtx layout.Context, i int) layout.Dimensions {
-							return rightSections[i](gtx)
+							bottom := unit.Dp(0)
+							if i == len(rightSections)-1 {
+								bottom = unit.Dp(16)
+							}
+							return layout.Inset{Bottom: bottom}.Layout(gtx, rightSections[i])
 						})
 					}),
 				)
@@ -306,16 +317,22 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 			// Narrow layout: single vertical scrollable column.
 			sections := []layout.Widget{
 				func(gtx layout.Context) layout.Dimensions {
-					return p.layoutTargetSection(gtx, th, st, panelW)
+					return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return p.layoutTargetSection(gtx, th, st, panelW)
+					})
 				},
 				func(gtx layout.Context) layout.Dimensions {
-					return p.layoutSolverSection(gtx, th, st, panelW)
+					return layout.Inset{Bottom: unit.Dp(8), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return p.layoutSolverSection(gtx, th, st, panelW)
+					})
 				},
 				func(gtx layout.Context) layout.Dimensions {
 					return p.layoutLiveTelemetryBar(gtx, th, st)
 				},
 				func(gtx layout.Context) layout.Dimensions {
-					return p.layoutResultsSection(gtx, th, st, panelW)
+					return layout.Inset{Bottom: unit.Dp(16)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return p.layoutResultsSection(gtx, th, st, panelW)
+					})
 				},
 			}
 			p.list.Axis = layout.Vertical
@@ -346,32 +363,30 @@ func (p *EvoStudioPanel) layoutTargetSection(gtx layout.Context, th *theme.Theme
 		}
 	}
 
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.PropCategoryHeader(gtx, th, nil, fmt.Sprintf("Target Component (%s)", partDisplayName(st.Part)), true, nil)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			twoCol := panelW >= 540
-			if !twoCol {
-				return (&layout.List{Axis: layout.Vertical}).Layout(gtx, len(evoPartOptions), func(gtx layout.Context, idx int) layout.Dimensions {
-					return p.layoutPartRow(gtx, th, idx, activeIdx == idx, st.Running)
+	return components.TonalCard(gtx, th, layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(8), Bottom: unit.Dp(8)}, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.PropCategoryHeader(gtx, th, nil, fmt.Sprintf("Target Component (%s)", partDisplayName(st.Part)), true, nil)
 				})
-			}
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				twoCol := panelW >= 540
+				if !twoCol {
+					return (&layout.List{Axis: layout.Vertical}).Layout(gtx, len(evoPartOptions), func(gtx layout.Context, idx int) layout.Dimensions {
+						return p.layoutPartRow(gtx, th, idx, activeIdx == idx, st.Running)
+					})
+				}
 
-			var rows []layout.FlexChild
-			for i := 0; i < len(evoPartOptions); i += 2 {
-				leftIdx := i
-				rightIdx := i + 1
-				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				pairCount := (len(evoPartOptions) + 1) / 2
+				return (&layout.List{Axis: layout.Vertical}).Layout(gtx, pairCount, func(gtx layout.Context, row int) layout.Dimensions {
+					leftIdx := row * 2
+					rightIdx := leftIdx + 1
 					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							return p.layoutPartRow(gtx, th, leftIdx, activeIdx == leftIdx, st.Running)
 						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							sz := image.Pt(1, gtx.Dp(unit.Dp(42)))
-							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
-							return layout.Dimensions{Size: sz}
-						}),
+						layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							if rightIdx >= len(evoPartOptions) {
 								return layout.Dimensions{}
@@ -379,11 +394,10 @@ func (p *EvoStudioPanel) layoutTargetSection(gtx layout.Context, th *theme.Theme
 							return p.layoutPartRow(gtx, th, rightIdx, activeIdx == rightIdx, st.Running)
 						}),
 					)
-				}))
-			}
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
-		}),
-	)
+				})
+			}),
+		)
+	})
 }
 
 func (p *EvoStudioPanel) layoutPartRow(gtx layout.Context, th *theme.Theme, idx int, selected, disabled bool) layout.Dimensions {
@@ -395,10 +409,10 @@ func (p *EvoStudioPanel) layoutPartRow(gtx layout.Context, th *theme.Theme, idx 
 		}
 	}
 
-	dims := components.SelectableListRow(gtx, th, clk, components.SelectableListRowOpts{
+	return components.SelectableListRow(gtx, th, clk, components.SelectableListRowOpts{
 		Selected: selected,
 		HeightDp: unit.Dp(42),
-		PadH:     unit.Dp(10),
+		PadH:     unit.Dp(8),
 		Disabled: disabled,
 	}, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -421,8 +435,4 @@ func (p *EvoStudioPanel) layoutPartRow(gtx layout.Context, th *theme.Theme, idx 
 			)
 		})
 	})
-	if dims.Size.X > 0 && dims.Size.Y > 0 {
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, dims.Size.Y-1), Max: dims.Size}.Op())
-	}
-	return dims
 }

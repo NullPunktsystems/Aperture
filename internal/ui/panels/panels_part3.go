@@ -479,6 +479,7 @@ func spawnManifestPart(c *app.Controller, part schema.PrimitiveItem) {
 
 func (p *ViewportPanel) glassBackdropOpts(radius unit.Dp, offset image.Point, elevated bool) components.GlassOpts {
 	p.renderMu.Lock()
+	sharpImg := p.cachedSharpImg
 	blurImg := p.cachedBlurImg
 	blurVer := p.blurSeq
 	blurOp := p.cachedBlurOp
@@ -490,6 +491,7 @@ func (p *ViewportPanel) glassBackdropOpts(radius unit.Dp, offset image.Point, el
 		Clear:            !elevated,
 		BackdropOp:       blurOp,
 		BackdropImg:      blurImg,
+		SharpBackdropImg: sharpImg,
 		BackdropVersion:  blurVer,
 		BackdropFullSize: blurSz,
 		BackdropOffset:   offset,

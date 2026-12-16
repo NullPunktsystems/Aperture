@@ -5,7 +5,9 @@ import (
 	"image"
 	"strings"
 
+	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
@@ -13,6 +15,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport"
 )
@@ -109,10 +112,77 @@ func (hp *hwPreview3D) Layout(
 		{Label: "ATA Chapter", Value: ataStr},
 		{Label: "OEM", Value: oemStr},
 	}
-	return hp.preview.LayoutSpecCard(gtx, th, ent.Name, rows, "Add to Aircraft", &hp.addClick, func() {
-		if onAdd != nil {
-			onAdd(ent)
-		}
+
+	paneW := gtx.Constraints.Max.X
+	paneH := gtx.Constraints.Max.Y
+	if paneW < 120 || paneH < 120 {
+		return layout.Dimensions{Size: image.Pt(paneW, paneH)}
+	}
+	pgtx := gtx
+	pgtx.Constraints = layout.Exact(image.Pt(paneW, paneH))
+	return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(pgtx, func(gtx layout.Context) layout.Dimensions {
+		innerW := gtx.Constraints.Max.X
+		prevH := clampInt(gtx.Dp(unit.Dp(168)), gtx.Dp(unit.Dp(104)), max(gtx.Dp(unit.Dp(104)), gtx.Constraints.Max.Y-gtx.Dp(unit.Dp(188))))
+
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				lbl := panelLabel(th, ent.Name)
+				lbl.TextSize = unit.Sp(13)
+				lbl.Font.Weight = font.SemiBold
+				lbl.Color = th.Pal.TextPrimary
+				lbl.MaxLines = 1
+				return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, lbl.Layout)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				prevSz := image.Pt(innerW, prevH)
+				vgtx := gtx
+				vgtx.Constraints = layout.Exact(prevSz)
+				return clipRoundedCard(vgtx, th, prevSz, func(gtx layout.Context) layout.Dimensions {
+					return hp.preview.Layout(gtx, th)
+				})
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.TonalCard(gtx, th, layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(6), Bottom: unit.Dp(6)}, func(gtx layout.Context) layout.Dimensions {
+					return (&layout.List{Axis: layout.Vertical}).Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+						r := rows[i]
+						rowH := gtx.Dp(unit.Dp(20))
+						rgtx := gtx
+						rgtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, rowH))
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								lbl := panelLabel(th, r.Label)
+								lbl.TextSize = unit.Sp(12)
+								lbl.Color = th.Pal.TextMuted
+								lbl.MaxLines = 1
+								return panelCenteredLabel(gtx, rowH, layout.W, lbl)
+							}),
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								val := panelLabel(th, r.Value)
+								val.TextSize = unit.Sp(12)
+								val.Color = th.Pal.TextPrimary
+								val.Font.Weight = font.Medium
+								val.MaxLines = 1
+								return panelCenteredLabel(gtx, rowH, layout.E, val)
+							}),
+						)
+					})
+				})
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(innerW, gtx.Constraints.Max.Y)}
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				bgtx := gtx
+				bgtx.Constraints.Min.X = innerW
+				bgtx.Constraints.Max.X = innerW
+				return components.Button(bgtx, th, &hp.addClick, "Add to Aircraft", components.ButtonPrimary, components.ButtonStandard, false, func() {
+					if onAdd != nil {
+						onAdd(ent)
+					}
+				})
+			}),
+		)
 	})
 }
 

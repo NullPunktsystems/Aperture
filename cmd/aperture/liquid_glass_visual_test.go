@@ -11,6 +11,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
 )
 
 func TestLiquidGlassVisualCapture(t *testing.T) {
@@ -18,22 +19,54 @@ func TestLiquidGlassVisualCapture(t *testing.T) {
 	shell := newTestShell(t)
 
 	type viewCase struct {
-		name      string
-		startOpen bool
-		tabID     string
-		showLeft  bool
-		showRight bool
-		selectID  uint32
-		openCmd   bool
+		name        string
+		startOpen   bool
+		tabID       string
+		showLeft    bool
+		showRight   bool
+		selectID    uint32
+		openCmd     bool
+		openHW      bool
+		openAddPart bool
+		zoomClose   bool
 	}
 	views := []viewCase{
 		{name: "start_screen", startOpen: true},
 		{name: "design_inspector", startOpen: false, tabID: "design", showLeft: false, showRight: true},
+		{name: "design_refraction_zoom", startOpen: false, tabID: "design", showLeft: false, showRight: true, zoomClose: true},
 		{name: "design_explorer_inspector", startOpen: false, tabID: "design", showLeft: true, showRight: true},
 		{name: "design_selected_pivot", startOpen: false, tabID: "design", showLeft: false, showRight: true, selectID: 1},
+		{name: "design_hardware_modal", startOpen: false, tabID: "design", showLeft: false, showRight: true, openHW: true},
+		{name: "design_add_part", startOpen: false, tabID: "design", showLeft: false, showRight: true, openAddPart: true},
 		{name: "design_cmd_palette", startOpen: false, tabID: "design", showLeft: false, showRight: true, openCmd: true},
+		{name: "optimize", startOpen: false, tabID: "optimize", showLeft: false, showRight: false},
 		{name: "simulate", startOpen: false, tabID: "simulate", showLeft: true, showRight: false},
 		{name: "release", startOpen: false, tabID: "release", showLeft: true, showRight: false},
+	}
+	baseCam := shell.ctrl.Camera
+	applyView := func(v viewCase) {
+		shell.ctrl.ShowLeftDock = v.showLeft
+		shell.ctrl.ShowRightDock = v.showRight
+		shell.ctrl.SetSelection(v.selectID, "", false)
+		if v.openCmd {
+			shell.cmdPalette.Open()
+		} else {
+			shell.cmdPalette.Close()
+		}
+		if vp, _ := shell.registry["viewport"].(*panels.ViewportPanel); vp != nil {
+			vp.SetHardwareMenuOpen(v.openHW)
+			vp.SetAddMenuOpen(v.openAddPart)
+		}
+		shell.ctrl.Camera = baseCam
+		if v.zoomClose {
+			shell.ctrl.Camera.Distance = baseCam.Distance * 0.48
+			shell.ctrl.Camera.YawRad = baseCam.YawRad + 0.32
+			shell.ctrl.Camera.PitchRad = baseCam.PitchRad - 0.14
+		}
+		shell.ctrl.SetStartScreenOpen(v.startOpen)
+		if v.tabID != "" {
+			shell.setDocTabByID(v.tabID)
+		}
 	}
 	themes := []struct {
 		name string
@@ -50,18 +83,7 @@ func TestLiquidGlassVisualCapture(t *testing.T) {
 				shell.th.ToggleTheme()
 			}
 			for _, v := range views {
-				shell.ctrl.ShowLeftDock = v.showLeft
-				shell.ctrl.ShowRightDock = v.showRight
-				shell.ctrl.SetSelection(v.selectID, "", false)
-				if v.openCmd {
-					shell.cmdPalette.Open()
-				} else {
-					shell.cmdPalette.Close()
-				}
-				shell.ctrl.SetStartScreenOpen(v.startOpen)
-				if v.tabID != "" {
-					shell.setDocTabByID(v.tabID)
-				}
+				applyView(v)
 				var ops op.Ops
 				gtx := layout.Context{
 					Ops:         &ops,
@@ -99,18 +121,7 @@ func TestLiquidGlassVisualCapture(t *testing.T) {
 				shell.th.ToggleTheme()
 			}
 			for _, v := range views {
-				shell.ctrl.ShowLeftDock = v.showLeft
-				shell.ctrl.ShowRightDock = v.showRight
-				shell.ctrl.SetSelection(v.selectID, "", false)
-				if v.openCmd {
-					shell.cmdPalette.Open()
-				} else {
-					shell.cmdPalette.Close()
-				}
-				shell.ctrl.SetStartScreenOpen(v.startOpen)
-				if v.tabID != "" {
-					shell.setDocTabByID(v.tabID)
-				}
+				applyView(v)
 				// Render two frames so cached Vulkan/swrast viewport + blur settle.
 				for frame := 0; frame < 2; frame++ {
 					var ops op.Ops

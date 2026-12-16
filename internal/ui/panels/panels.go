@@ -120,6 +120,7 @@ type ViewportPanel struct {
 	cachedOp       paint.ImageOp
 	blurCache        swrast.BackdropBlurCache
 	blurSeq          uint64
+	cachedSharpImg   *image.RGBA
 	cachedBlurImg    *image.RGBA
 	cachedBlurOp     paint.ImageOp
 	cachedBlurSize   image.Point
@@ -620,6 +621,23 @@ func (p *ViewportPanel) CachedBackdropRGBA() (*image.RGBA, uint64, image.Point) 
 	sz := p.cachedBlurSize
 	p.renderMu.Unlock()
 	return img, ver, sz
+}
+
+// CachedBackdropSources returns the direct zero-copy sharp rendered viewport
+// framebuffer, the cached lightly frosted backdrop, the monotonic render
+// version, and full viewport pixel size for V4 Snell's Law Liquid Glass optics
+// (0 ms idle CPU/GPU cost).
+func (p *ViewportPanel) CachedBackdropSources() (sharp, frosted *image.RGBA, version uint64, fullSize image.Point) {
+	if p == nil {
+		return nil, nil, 0, image.Point{}
+	}
+	p.renderMu.Lock()
+	sharp = p.cachedSharpImg
+	frosted = p.cachedBlurImg
+	version = p.blurSeq
+	fullSize = p.cachedBlurSize
+	p.renderMu.Unlock()
+	return sharp, frosted, version, fullSize
 }
 
 // SetFloatingShellOverlay configures whether the outer workbench shell hosts
