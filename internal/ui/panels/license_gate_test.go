@@ -186,13 +186,6 @@ func TestLicenseModalEditorStatusPillVisibilityAndZeroRedraws(t *testing.T) {
 			},
 		},
 		{
-			name: "active trial",
-			st: license.Status{
-				Code: license.CodeOK, Valid: true, Unlocked: true,
-				Payload: &license.Payload{Tier: license.TierTrialPro, AccountID: "usr_t", ValidUntil: now.Add(14 * 24 * time.Hour).Format(time.RFC3339)},
-			},
-		},
-		{
 			name: "offline nplic",
 			st: license.Status{
 				Code: license.CodeOK, Valid: true, Unlocked: true,
@@ -244,6 +237,13 @@ func TestLicenseModalEditorStatusPillVisibilityAndZeroRedraws(t *testing.T) {
 		st   license.Status
 	}{
 		{name: "free plan", st: license.Status{Code: license.CodeNoLicense}},
+		{
+			name: "active trial",
+			st: license.Status{
+				Code: license.CodeOK, Valid: true, Unlocked: true,
+				Payload: &license.Payload{Tier: license.TierTrialPro, AccountID: "usr_t", ValidUntil: now.Add(14 * 24 * time.Hour).Format(time.RFC3339)},
+			},
+		},
 		{name: "expired", st: license.Status{Code: license.CodeExpired}},
 		{
 			name: "payment grace",

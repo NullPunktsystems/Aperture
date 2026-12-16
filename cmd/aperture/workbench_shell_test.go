@@ -113,7 +113,7 @@ func TestWorkbenchShellStatusPillVisibilityAndZeroIdleRedraws(t *testing.T) {
 		return dims, wakeup
 	}
 
-	// Visible cases: FREE PLAN and PAYMENT DUE.
+	// Visible cases: FREE PLAN, active TRIAL, and PAYMENT DUE.
 	visibleCases := []struct {
 		name string
 		st   license.Status
@@ -121,6 +121,19 @@ func TestWorkbenchShellStatusPillVisibilityAndZeroIdleRedraws(t *testing.T) {
 		{
 			name: "free_plan",
 			st:   license.Status{Code: license.CodeNoLicense, Valid: false},
+		},
+		{
+			name: "active_trial",
+			st: license.Status{
+				Code:     license.CodeOK,
+				Valid:    true,
+				Unlocked: true,
+				Payload: &license.Payload{
+					Tier:       license.TierTrialPro,
+					AccountID:  "usr_trial",
+					ValidUntil: now.Add(14 * 24 * time.Hour).Format(time.RFC3339),
+				},
+			},
 		},
 		{
 			name: "payment_due_grace",
@@ -150,7 +163,7 @@ func TestWorkbenchShellStatusPillVisibilityAndZeroIdleRedraws(t *testing.T) {
 		})
 	}
 
-	// Hidden cases: Active Pro, Enterprise, Trial, Offline -> zero dimensions & 0 idle redraws.
+	// Hidden cases: Active Pro, Enterprise, Offline -> zero dimensions & 0 idle redraws.
 	hiddenCases := []struct {
 		name string
 		st   license.Status
@@ -178,19 +191,6 @@ func TestWorkbenchShellStatusPillVisibilityAndZeroIdleRedraws(t *testing.T) {
 					Tier:       license.TierEnterprise,
 					OrgID:      "org_ent",
 					ValidUntil: now.Add(180 * 24 * time.Hour).Format(time.RFC3339),
-				},
-			},
-		},
-		{
-			name: "active_trial",
-			st: license.Status{
-				Code:     license.CodeOK,
-				Valid:    true,
-				Unlocked: true,
-				Payload: &license.Payload{
-					Tier:       license.TierTrialPro,
-					AccountID:  "usr_trial",
-					ValidUntil: now.Add(14 * 24 * time.Hour).Format(time.RFC3339),
 				},
 			},
 		},
