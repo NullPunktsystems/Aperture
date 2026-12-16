@@ -46,11 +46,29 @@ func defaultControlSurfaceSpec(w model.WingSpec, surfType string, id string) mod
 		spec.HingeFracIn, spec.HingeFracOut = 0.66, 0.66
 		spec.MinDeflRad, spec.MaxDeflRad = -30.0*deg, 30.0*deg
 	case "elevon":
-		spec.Slot = model.SlotElevator
+		spec.Slot = model.SlotRightElevon
 		spec.EtaIn, spec.EtaOut = 0.14, 0.88
 		spec.HingeFracIn, spec.HingeFracOut = 0.72, 0.72
-	case "slat":
+		spec.Symmetric = false
+	case "ruddervator":
+		spec.Slot = model.SlotAux0
+		spec.EtaIn, spec.EtaOut = 0.08, 0.92
+		spec.HingeFracIn, spec.HingeFracOut = 0.70, 0.70
+		spec.MinDeflRad, spec.MaxDeflRad = -30.0*deg, 30.0*deg
+	case "split_rudder", "drag_rudder", "split_drag_rudder":
+		spec.Type = "split_rudder"
+		spec.Slot = model.SlotLeftSpoiler
+		spec.EtaIn, spec.EtaOut = 0.65, 0.96
+		spec.HingeFracIn, spec.HingeFracOut = 0.75, 0.75
+		spec.MinDeflRad, spec.MaxDeflRad = 0, 45.0*deg
+	case "crow":
+		spec.Type = "crow"
 		spec.Slot = model.SlotFlap
+		spec.EtaIn, spec.EtaOut = 0.12, 0.55
+		spec.HingeFracIn, spec.HingeFracOut = 0.72, 0.72
+		spec.MinDeflRad, spec.MaxDeflRad = 0, 35.0*deg
+	case "slat":
+		spec.Slot = model.SlotSlat
 		spec.EtaIn, spec.EtaOut = 0.12, 0.88
 		spec.HingeFracIn, spec.HingeFracOut = 0.16, 0.16
 		spec.MinDeflRad, spec.MaxDeflRad = 0, 20.0*deg
@@ -101,14 +119,32 @@ func normalizeControlSurfaceSpec(cs *model.ControlSurfaceSpec) {
 	case "aileron":
 		cs.Slot = model.SlotAileron
 		cs.AntiSym = true
-	case "elevator", "elevon":
+	case "elevator":
 		cs.Slot = model.SlotElevator
+		cs.AntiSym = false
+	case "elevon":
+		if cs.Slot != model.SlotLeftElevon && cs.Slot != model.SlotRightElevon {
+			cs.Slot = model.SlotRightElevon
+		}
+		cs.AntiSym = false
+	case "ruddervator":
+		if cs.Slot != model.SlotAux0 && cs.Slot != model.SlotAux1 {
+			cs.Slot = model.SlotAux0
+		}
+		cs.AntiSym = false
+	case "split_rudder", "drag_rudder", "split_drag_rudder":
+		if cs.Slot != model.SlotLeftSpoiler && cs.Slot != model.SlotRightSpoiler {
+			cs.Slot = model.SlotLeftSpoiler
+		}
 		cs.AntiSym = false
 	case "rudder":
 		cs.Slot = model.SlotRudder
 		cs.AntiSym = false
-	case "flap", "slat":
+	case "flap", "crow":
 		cs.Slot = model.SlotFlap
+		cs.AntiSym = false
+	case "slat":
+		cs.Slot = model.SlotSlat
 		cs.AntiSym = false
 	}
 }
@@ -164,6 +200,52 @@ func (c *Controller) AddWingControlSurface(wIdx int, surfType string) (string, b
 	for n := 2; exists(newID); n++ {
 		newID = fmt.Sprintf("%s-%d", baseID, n)
 	}
+	if t == "elevon" && w.Symmetric {
+		leftID := newID + "-l"
+		rightID := newID + "-r"
+		for n := 2; exists(leftID) || exists(rightID); n++ {
+			leftID = fmt.Sprintf("%s-%d-l", baseID, n)
+			rightID = fmt.Sprintf("%s-%d-r", baseID, n)
+		}
+		leftSpec := defaultControlSurfaceSpec(w, t, leftID)
+		leftSpec.Slot = model.SlotLeftElevon
+		leftSpec.Symmetric = false
+		normalizeControlSurfaceSpec(&leftSpec)
+		rightSpec := defaultControlSurfaceSpec(w, t, rightID)
+		rightSpec.Slot = model.SlotRightElevon
+		rightSpec.Symmetric = false
+		normalizeControlSurfaceSpec(&rightSpec)
+
+		cmd := &model.FuncCommand{
+			CmdID: "add-ctrl-" + leftID,
+			Desc:  fmt.Sprintf("Add paired elevons on %s", w.Name),
+			Paths: []string{"geometry.controls"},
+			DoFn: func(m *model.AircraftModel) error {
+				m.Geometry.Controls = append(m.Geometry.Controls, leftSpec, rightSpec)
+				return nil
+			},
+			UndoFn: func(m *model.AircraftModel) error {
+				filtered := m.Geometry.Controls[:0]
+				for _, cs := range m.Geometry.Controls {
+					if cs.ID == leftSpec.ID || cs.ID == rightSpec.ID {
+						continue
+					}
+					filtered = append(filtered, cs)
+				}
+				m.Geometry.Controls = filtered
+				return nil
+			},
+		}
+		c.mu.Lock()
+		c.SelectedControlID = leftSpec.ID
+		c.mu.Unlock()
+		if err := c.CommitEditInteractive(cmd); err != nil {
+			return "", false
+		}
+		c.LogConsole("CAD", "Added paired elevons (%d%%..%d%% span) on %s", int(math.Round(leftSpec.EtaIn*100)), int(math.Round(leftSpec.EtaOut*100)), w.Name)
+		return leftSpec.ID, true
+	}
+
 	spec := defaultControlSurfaceSpec(w, t, newID)
 	normalizeControlSurfaceSpec(&spec)
 

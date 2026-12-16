@@ -36,8 +36,8 @@ type FlowCondition struct {
 
 // AircraftAeroReport bundles multi-fidelity aero results and visualization buffers.
 type AircraftAeroReport struct {
-	CL, CD, CD0, CDi, CDWave, CY float64
-	Cl, Cm, Cn                   float64
+	CL, CD, CD0, CDBase, CDi, CDWave, CY float64
+	Cl, Cm, Cn                           float64
 	OswaldE                      float64
 	L0                           l0.Result
 	L2                           *l2.Solution
@@ -319,6 +319,13 @@ func EffectiveControls(m *model.AircraftModel) []model.ControlSurfaceSpec {
 						MinDeflRad: -0.52, MaxDeflRad: 0.52, Symmetric: false, AntiSym: false,
 					},
 				)
+			case hasPitch && hasYaw && w.Symmetric:
+				out = append(out, model.ControlSurfaceSpec{
+					ID: parentID + "_ruddervator", ParentID: parentID, Type: "ruddervator",
+					Slot: model.SlotAux0, EtaIn: 0.08, EtaOut: 0.95,
+					HingeFracIn: 0.70, HingeFracOut: 0.70,
+					MinDeflRad: -0.52, MaxDeflRad: 0.52, Symmetric: true, AntiSym: false,
+				})
 			case hasPitch:
 				slot := model.SlotElevator
 				typ := "elevator"
@@ -406,7 +413,29 @@ func ConvertVLMMesh(m *model.AircraftModel, gm *mesh.VLMMesh) *aero.VLMMesh {
 		gain := 1.0
 		if ctrl, ok := ctrlByID[p.ControlSurfaceID]; ok {
 			slot = int(ctrl.Slot)
+			ctrlType := strings.ToLower(strings.TrimSpace(ctrl.Type))
 			switch {
+			case ctrlType == "elevon":
+				if yMid < 0 {
+					slot = int(model.SlotLeftElevon)
+				} else {
+					slot = int(model.SlotRightElevon)
+				}
+				gain = 1.0
+			case ctrlType == "ruddervator":
+				if yMid < 0 {
+					slot = int(model.SlotAux0)
+				} else {
+					slot = int(model.SlotAux1)
+				}
+				gain = 1.0
+			case ctrlType == "split_rudder" || ctrlType == "drag_rudder" || ctrlType == "split_drag_rudder":
+				if yMid < 0 {
+					slot = int(model.SlotLeftSpoiler)
+				} else {
+					slot = int(model.SlotRightSpoiler)
+				}
+				gain = 1.0
 			case ctrl.Slot == model.SlotRudder:
 				// +delta_r = TE left (Cn_dr < 0): right/centerline fin uses -1, left V-tail fin uses +1.
 				if yMid < -1e-3 {
@@ -512,31 +541,9 @@ func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow Flow
 		cm += tr.DeltaCmTuck
 	}
 	if flow.Mach >= 1.02 && len(fuses) > 0 {
-		// Build fuselage watertight mesh and compute Eminton-Lord Area Rule wave drag,
+		// Multi-body Eminton-Lord Area Rule wave drag across all fuselages/booms (#101),
 		// smoothly blended from transonic Lock wave drag across M in [1.02, 1.18].
-		rings := make([][]math3d.Vec3, len(fuses[0].Rings))
-		for i, r := range fuses[0].Rings {
-			rings[i] = r.Ring3D
-		}
-		fusePM := mesh.BuildClosedLoftMesh(rings, 0, 0)
-		nX := 33
-		xs := make([]float64, nX)
-		x0 := fuses[0].Spec.OriginCAD.X
-		for i := 0; i < nX; i++ {
-			xs[i] = x0 + fuses[0].Length*float64(i)/float64(nX-1)
-		}
-		evalMach := math.Max(1.05, flow.Mach)
-		gDist := mesh.ComputeAreaDistribution(fusePM, evalMach, []float64{0, math.Pi / 2}, xs)
-		aDist := aero.AreaDistribution{
-			Mach:       gDist.Mach,
-			RollAngles: gDist.RollAngles,
-			XStations:  gDist.XStations,
-			Areas:      gDist.Areas,
-			MaxArea:    gDist.MaxArea,
-			Length:     gDist.Length,
-			Volume:     gDist.Volume,
-		}
-		if _, cdwSup, er := highspeed.EmintonLordWaveDrag(aDist, m.Ref.SRef); er == nil && cdwSup > 0 {
+		if cdwSup := ComputeMultiBodyWaveDrag(fuses, m.Ref.SRef, flow.Mach); cdwSup > 0 {
 			u := math.Max(0.0, math.Min(1.0, (flow.Mach-1.02)/0.16))
 			blend := u * u * (3.0 - 2.0*u)
 			cdWave = (1.0-blend)*cdWave + blend*math.Max(cdWave, cdwSup)
@@ -573,10 +580,12 @@ func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow Flow
 		fieldMesh = vlmToAeroFieldMesh(aeroVLM, l2Sol)
 	}
 
+	cdBase := ComputeCapBaseDrag(fuses, l0Cfg.SRef, flow.Mach)
 	return &AircraftAeroReport{
 		CL:        cl,
-		CD:        l0Res.CD0Total + cdi + cdWave,
-		CD0:       l0Res.CD0Total,
+		CD:        l0Res.CD0Total + cdBase + cdi + cdWave,
+		CD0:       l0Res.CD0Total + cdBase,
+		CDBase:    cdBase,
 		CDi:       cdi,
 		CDWave:    cdWave,
 		CY:        l2Sol.CY,
