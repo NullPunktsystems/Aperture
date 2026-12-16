@@ -196,6 +196,7 @@ func (c *Controller) CommitEditInteractive(cmd model.Command) error {
 		beforeRev: beforeRev,
 		afterRev:  afterRev,
 	})
+	c.trimUndoStackLocked()
 	c.redoStack = c.redoStack[:0]
 	c.Activity = append(c.Activity, ActivityEntry{
 		Time:    time.Now(),
@@ -251,6 +252,7 @@ func (c *Controller) CommitCombinedEditInteractive(cmd model.Command, desc strin
 		beforeRev: beforeRev,
 		afterRev:  afterRev,
 	})
+	c.trimUndoStackLocked()
 	c.redoStack = c.redoStack[:0]
 	c.Activity = append(c.Activity, ActivityEntry{
 		Time:    time.Now(),
@@ -323,13 +325,13 @@ func (c *Controller) ActiveAircraftShortName() string {
 	if preset, ok := manifest.FindPreset(refID); ok && preset.ShortName != "" {
 		return preset.ShortName
 	}
+	if projName != "" {
+		return conciseAircraftDisplayName(projName)
+	}
 	if st != nil {
 		if snap := st.Snapshot(); snap != nil && strings.TrimSpace(snap.Meta.Name) != "" {
 			return conciseAircraftDisplayName(snap.Meta.Name)
 		}
-	}
-	if projName != "" {
-		return conciseAircraftDisplayName(projName)
 	}
 	return "Aircraft"
 }
@@ -613,6 +615,7 @@ func (c *Controller) AddHardwareFromCatalog(catalogID string) (*hardware.Hardwar
 		beforeRev: beforeRev,
 		afterRev:  afterRev,
 	})
+	c.trimUndoStackLocked()
 	c.redoStack = c.redoStack[:0]
 	c.Activity = append(c.Activity, ActivityEntry{
 		Time:    time.Now(),
@@ -659,6 +662,7 @@ func (c *Controller) commitHardwareEdit(desc string, mut func(*hardware.Hardware
 		beforeRev: beforeRev,
 		afterRev:  afterRev,
 	})
+	c.trimUndoStackLocked()
 	c.redoStack = c.redoStack[:0]
 	c.Activity = append(c.Activity, ActivityEntry{
 		Time:    time.Now(),
@@ -716,27 +720,15 @@ func (c *Controller) MoveHardware(id string, delta math3d.Vec3) bool {
 }
 
 // SetHardwareFuelFraction updates the global mission fuel fraction [0..1] across all fuel tanks
-// with Undo/Redo support and schedules background physics refresh.
+// with coalesced Undo/Redo support (rapid consecutive drags merge into one undo step)
+// and schedules background physics refresh.
 func (c *Controller) SetHardwareFuelFraction(frac float64) {
 	if frac < 0 {
 		frac = 0
 	} else if frac > 1 {
 		frac = 1
 	}
-	cur := c.Store.Snapshot()
-	c.mu.Lock()
-	if c.LiveHardware == nil {
-		c.LiveHardware = hardware.DefaultLayoutForModel(cur)
-	}
-	c.FuelFraction = frac
-	c.mu.Unlock()
-	c.commitHardwareEdit(fmt.Sprintf("Set fuel level %.0f%%", frac*100.0), func(layout *hardware.HardwareLayout) bool {
-		layout.FuelFraction = frac
-		for i := range layout.Items {
-			layout.Items[i].FuelFraction = frac
-		}
-		return true
-	}, nil)
+	c.setFuelFractionCoalesced(frac, time.Now())
 }
 
 // SetHardwareSymmetric toggles Y-mirroring for a hardware item with Undo/Redo support

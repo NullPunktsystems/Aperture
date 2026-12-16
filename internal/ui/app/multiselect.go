@@ -11,10 +11,26 @@ func (c *Controller) clearMultiSelectionLocked() {
 	c.multiSel.Clear()
 }
 
+func (c *Controller) isWingCompIDLocked(compID uint32) bool {
+	if compID == 0 || c.Store == nil {
+		return false
+	}
+	m := c.Store.Snapshot()
+	if m == nil {
+		return false
+	}
+	nFus := len(m.Geometry.Fuselages)
+	sel := int(compID)
+	return sel > nFus && sel <= nFus+len(m.Geometry.Wings)
+}
+
 func (c *Controller) setSingleSelectionLocked(compID uint32, hwID string) {
 	if c.SelectedComp != compID || hwID != "" {
 		c.SelectedControlID = ""
 		c.Viewport.EditFuselageNodes = false
+	}
+	if hwID != "" || !c.isWingCompIDLocked(compID) {
+		c.Viewport.EditWingNodes = false
 	}
 	c.SelectedComp = compID
 	c.SelectedHardwareID = hwID
@@ -43,6 +59,9 @@ func (c *Controller) ToggleSelection(compID uint32, hwID string, rebuild bool) {
 	if c.multiSel.Count() != 1 || c.SelectedComp != prevComp || c.SelectedHardwareID != "" {
 		c.Viewport.EditFuselageNodes = false
 	}
+	if c.multiSel.Count() != 1 || c.SelectedHardwareID != "" || !c.isWingCompIDLocked(c.SelectedComp) {
+		c.Viewport.EditWingNodes = false
+	}
 	c.mu.Unlock()
 	if rebuild {
 		c.rebuildSceneSelectionOnly()
@@ -64,6 +83,9 @@ func (c *Controller) SetMultiSelection(compIDs []uint32, hwIDs []string, additiv
 	c.SelectedComp, c.SelectedHardwareID = c.multiSel.Primary()
 	if c.multiSel.Count() != 1 || c.SelectedComp != prevComp || c.SelectedHardwareID != "" {
 		c.Viewport.EditFuselageNodes = false
+	}
+	if c.multiSel.Count() != 1 || c.SelectedHardwareID != "" || !c.isWingCompIDLocked(c.SelectedComp) {
+		c.Viewport.EditWingNodes = false
 	}
 	c.mu.Unlock()
 	if rebuild {

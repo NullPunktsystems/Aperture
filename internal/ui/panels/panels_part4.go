@@ -263,15 +263,24 @@ func (p *ViewportPanel) layoutContextMenu(gtx layout.Context, th *theme.Theme, p
 			focusLabel = "Unfocus (Esc)"
 			focusFn = func() { c.UnfocusPart() }
 		}
+		lockLabel := "Lock Part"
+		if c.IsSelectionLocked() {
+			lockLabel = "Unlock Part"
+		}
 		entries = append(entries,
-			menuEntry{label: "Duplicate", onClick: func() { c.DuplicateSelectedComponent() }},
+			menuEntry{label: "Duplicate (Ctrl+D)", onClick: func() { c.DuplicateSelectedComponent() }},
 			menuEntry{label: "Mirror Y (L<->R)", onClick: func() { c.MirrorSelected("Y") }},
 			menuEntry{label: "Mirror X (Fore<->Aft)", onClick: func() { c.MirrorSelected("X") }},
 			menuEntry{label: "Mirror Z (Top<->Btm)", onClick: func() { c.MirrorSelected("Z") }},
 			menuEntry{label: "Toggle Live Symmetry", onClick: func() { c.ToggleMirrorSelected() }},
 			menuEntry{label: focusLabel, onClick: focusFn},
+			menuEntry{label: lockLabel, onClick: func() {
+				if keyStr, lbl, ok := c.FeatureKeyForSelection(); ok {
+					c.ToggleFeatureLocked(keyStr, lbl)
+				}
+			}},
 			menuEntry{label: "Delete (Del)", danger: true, onClick: func() {
-				c.DeleteSelectedComponent()
+				c.DeleteSelectedIfUnlocked()
 			}},
 		)
 	} else {
@@ -490,12 +499,24 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 	popChildren := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.DockHeader(gtx, th, "Hardware & Systems", func(gtx layout.Context) layout.Dimensions {
-				lbl := panelLabel(th, countBadge)
-				lbl.TextSize = unit.Sp(12)
-				lbl.Font.Weight = font.SemiBold
-				lbl.Color = th.Pal.AccentPrimary
-				lbl.MaxLines = 1
-				return lbl.Layout(gtx)
+				st := p.b3State()
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						lbl := panelLabel(th, countBadge)
+						lbl.TextSize = unit.Sp(12)
+						lbl.Font.Weight = font.SemiBold
+						lbl.Color = th.Pal.AccentPrimary
+						lbl.MaxLines = 1
+						return lbl.Layout(gtx)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &st.hwPopoverClose, "Close", false, func() {
+							p.SetHardwareMenuOpen(false)
+							c.MarkDirty(app.DirtyLayout)
+						})
+					}),
+				)
 			})
 		}),
 	}
@@ -527,7 +548,7 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 							rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
 							paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
 							borderCol := th.Pal.BorderSubtle
-							if gtx.Focused(&p.hwSearchEd) {
+							if components.TrackEditorFocus(gtx, &p.hwSearchEd) {
 								borderCol = th.Pal.AccentPrimary
 							}
 							paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
@@ -736,9 +757,11 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 	box := image.Rect(0, 0, popW, dims.Size.Y)
 	popX := clampInt(centerX+gtx.Dp(unit.Dp(120)), 8, max(8, physW-popW-8))
 	popY := max(8, centerY-dims.Size.Y-gtx.Dp(unit.Dp(6)))
+	screenRect := image.Rect(popX, popY, popX+popW, popY+dims.Size.Y)
 	pOff := op.Offset(image.Pt(popX, popY)).Push(gtx.Ops)
 	paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(box).Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(box).Path(), Width: 1}.Op())
+	p.absorbHardwarePopoverBackgroundInput(gtx, box, screenRect)
 	popCall.Add(gtx.Ops)
 	pOff.Pop()
 }

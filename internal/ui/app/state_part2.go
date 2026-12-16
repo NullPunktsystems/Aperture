@@ -611,7 +611,7 @@ func (c *Controller) rebuildSceneWithWorkers(workers int, selectionOnly bool) {
 			sceneSel = cid
 		}
 	}
-	if workspaceForMode(mode) == WorkspaceModel && cur != nil {
+	if workspaceForMode(mode) == WorkspaceModel && cur != nil && !c.IsSelectionLocked() {
 		nFus := len(cur.Geometry.Fuselages)
 		if len(selComps)+len(selHWIDs) > 1 {
 			if centroid, ok := computeSelectionCentroid(selComps, selHWIDs, cur, hwLayout, meshBuf); ok {
