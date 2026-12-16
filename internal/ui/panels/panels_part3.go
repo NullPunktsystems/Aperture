@@ -37,7 +37,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	leftDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(lgtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.Button(gtx, th, &p.hudAddPart, lblAddPart, components.ButtonSecondary, components.ButtonCompact, p.addMenuOpen, func() {
+				return components.Button(gtx, th, &p.hudAddPart, lblAddPart, components.ButtonGhost, components.ButtonCompact, p.addMenuOpen, func() {
 					b2.alignMenuOpen = false
 					p.SetAddMenuOpen(!p.addMenuOpen)
 					c.MarkDirty(app.DirtyLayout)
@@ -46,7 +46,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.Button(gtx, th, &p.hudAddHardware, lblAddHW, components.ButtonSecondary, components.ButtonCompact, p.hwMenuOpen, func() {
+				return components.Button(gtx, th, &p.hudAddHardware, lblAddHW, components.ButtonGhost, components.ButtonCompact, p.hwMenuOpen, func() {
 					b2.alignMenuOpen = false
 					p.SetHardwareMenuOpen(!p.hwMenuOpen)
 					c.MarkDirty(app.DirtyLayout)
@@ -54,7 +54,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Button(gtx, th, &b2.alignBtn, "Align", components.ButtonSecondary, components.ButtonCompact, b2.alignMenuOpen, func() {
+			return components.Button(gtx, th, &b2.alignBtn, "Align", components.ButtonGhost, components.ButtonCompact, b2.alignMenuOpen, func() {
 				next := !b2.alignMenuOpen
 				b2.alignMenuOpen = next
 				if next {
@@ -167,7 +167,7 @@ func (p *ViewportPanel) LayoutFloatingBottomPrimary(gtx layout.Context, th *them
 	return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.Button(gtx, th, &p.hudAddPart, "+ Part", components.ButtonSecondary, components.ButtonCompact, p.addMenuOpen, func() {
+				return components.Button(gtx, th, &p.hudAddPart, "+ Part", components.ButtonGhost, components.ButtonCompact, p.addMenuOpen, func() {
 					b2.alignMenuOpen = false
 					p.SetAddMenuOpen(!p.addMenuOpen)
 					c.MarkDirty(app.DirtyLayout)
@@ -175,7 +175,7 @@ func (p *ViewportPanel) LayoutFloatingBottomPrimary(gtx layout.Context, th *them
 			}),
 			layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.Button(gtx, th, &p.hudAddHardware, "+ Hardware", components.ButtonSecondary, components.ButtonCompact, p.hwMenuOpen, func() {
+				return components.Button(gtx, th, &p.hudAddHardware, "+ Hardware", components.ButtonGhost, components.ButtonCompact, p.hwMenuOpen, func() {
 					b2.alignMenuOpen = false
 					p.SetHardwareMenuOpen(!p.hwMenuOpen)
 					c.MarkDirty(app.DirtyLayout)
@@ -183,7 +183,7 @@ func (p *ViewportPanel) LayoutFloatingBottomPrimary(gtx layout.Context, th *them
 			}),
 			layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.Button(gtx, th, &b2.alignBtn, "Align", components.ButtonSecondary, components.ButtonCompact, b2.alignMenuOpen, func() {
+				return components.Button(gtx, th, &b2.alignBtn, "Align", components.ButtonGhost, components.ButtonCompact, b2.alignMenuOpen, func() {
 					next := !b2.alignMenuOpen
 					b2.alignMenuOpen = next
 					if next {
