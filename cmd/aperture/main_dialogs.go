@@ -17,6 +17,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
@@ -65,6 +66,9 @@ func (s *ideShell) requestWindowClose() {
 		"Discard & Quit",
 		func() {
 			s.forceClosing = true
+			if s.ctrl != nil {
+				s.ctrl.StopAutosave(true)
+			}
 			if s.onWindowClose != nil {
 				s.onWindowClose()
 				return
@@ -115,6 +119,8 @@ func (s *ideShell) startOpenProjectDialog() {
 			s.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("Open failed: %v", err), 5*time.Second)
 			return
 		}
+		panels.SyncThreeViewFromBundle(s.ctrl)
+		s.RecordRecentProject(path)
 		s.ctrl.SetStartScreenOpen(false)
 		s.ctrl.LogConsole("FILE", "Opened project %s", path)
 		s.ctrl.PushToast(appbase.ToastSuccess, fmt.Sprintf("Opened %s", filepath.Base(path)), 4*time.Second)
@@ -134,12 +140,14 @@ func (s *ideShell) startSaveProjectAsDialog() {
 			s.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("Save As failed: %v", err), 5*time.Second)
 			return
 		}
+		_ = panels.SyncThreeViewToBundle(s.ctrl)
 		dest, err := s.ctrl.SaveActiveProjectAs(context.Background(), path)
 		if err != nil {
 			s.ctrl.LogConsole("FILE", "Save As failed: %v", err)
 			s.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("Save As failed: %v", err), 5*time.Second)
 			return
 		}
+		s.RecordRecentProject(dest)
 		s.ctrl.LogConsole("FILE", "Saved project to %s", dest)
 		s.ctrl.MarkDirty(uiapp.DirtyLayout)
 	}()

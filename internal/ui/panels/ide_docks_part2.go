@@ -135,13 +135,23 @@ type IDEPropertyGridPanel struct {
 	catExpanded map[string]bool
 	clicks      map[string]*widget.Clickable
 	sliders     map[string]*widget.Float
+	enums       map[string]*components.PropEnumState
 
 	// Airfoil tab state
-	afThickPct  float64
-	afCamberPct float64
-	afSyncKey   string
-	slAfThick   widget.Float
-	slAfCamber  widget.Float
+	afThickPct       float64
+	afCamberPct      float64
+	afCamberPosPct   float64
+	afSyncKey        string
+	afTargetStation  int
+	afStatus         string
+	afCodeEd         widget.Editor
+	afImportMu       sync.Mutex
+	afPendingSpec    *model.AirfoilSpec
+	afPendingWing    int
+	afPendingStation int
+	afPendingErr     string
+	slAfThick        widget.Float
+	slAfCamber       widget.Float
 
 	// Parametric Turbine Customizer state (seeded from selected engine hardware)
 	turbSyncKey   string
@@ -166,15 +176,18 @@ type IDEPropertyGridPanel struct {
 // NewIDEPropertyGridPanel creates the Right-hand Flyout-style parameter inspector panel.
 func NewIDEPropertyGridPanel(ctrl *app.Controller, sc *schema.UISchema) *IDEPropertyGridPanel {
 	return &IDEPropertyGridPanel{
-		ctrl:        ctrl,
-		sc:          sc,
-		afThickPct:  8.0,
-		afCamberPct: 2.0,
-		catExpanded: make(map[string]bool),
-		clicks:      make(map[string]*widget.Clickable),
-		sliders:     make(map[string]*widget.Float),
-		editHelper:  &PropertyInspectorPanel{ctrl: ctrl},
-		movingPanel: NewIDEStructurePanel(ctrl),
+		ctrl:            ctrl,
+		sc:              sc,
+		afThickPct:      8.0,
+		afCamberPct:     2.0,
+		afCamberPosPct:  40.0,
+		afTargetStation: -1,
+		catExpanded:     make(map[string]bool),
+		clicks:          make(map[string]*widget.Clickable),
+		sliders:         make(map[string]*widget.Float),
+		enums:           make(map[string]*components.PropEnumState),
+		editHelper:      &PropertyInspectorPanel{ctrl: ctrl},
+		movingPanel:     NewIDEStructurePanel(ctrl),
 	}
 }
 
@@ -242,7 +255,10 @@ func (p *IDEPropertyGridPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 		p.movingPanel = NewIDEStructurePanel(p.ctrl)
 	}
 	p.list.Axis = layout.Vertical
-	m := p.ctrl.Store.Snapshot()
+	m := p.ctrl.ActiveModelSnapshot()
+	if m == nil {
+		m = p.ctrl.Store.Snapshot()
+	}
 
 	hdrTitle := p.ctrl.SelectedComponentLabel()
 	switch p.activeTab {
@@ -292,29 +308,15 @@ func (p *IDEPropertyGridPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 }
 
 func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *theme.Theme, m *model.AircraftModel) layout.Dimensions {
-	if p.ctrl.SelectedHardwareID != "" && p.ctrl.LiveHardware != nil {
-		if it := p.ctrl.LiveHardware.Find(p.ctrl.SelectedHardwareID); it != nil {
+	hwSnap := p.ctrl.ActiveHardwareSnapshot()
+	if hwSnap == nil {
+		hwSnap = p.ctrl.LiveHardware
+	}
+	kind, fIdx, wIdx := ResolveInspectorTarget(m, p.ctrl.SelectedComp, p.ctrl.SelectedHardwareID, hwSnap)
+	if kind == "hardware" {
+		if it := hwSnap.Find(p.ctrl.SelectedHardwareID); it != nil {
 			return p.layoutHardwarePropertyGrid(gtx, th, *it)
 		}
-	}
-
-	sel := int(p.ctrl.SelectedComp)
-	nFus := len(m.Geometry.Fuselages)
-
-	kind := "aircraft"
-	fIdx := -1
-	wIdx := -1
-	if sel >= 1 && sel <= nFus {
-		kind = "fuselage"
-		fIdx = sel - 1
-	} else if sel > nFus && sel-nFus-1 < len(m.Geometry.Wings) {
-		kind = "wing"
-		wIdx = sel - nFus - 1
-	} else if len(m.Geometry.Wings) > 0 {
-		// Default to main wing when nothing explicitly selected so the engineer
-		// immediately sees rich editable wing + aircraft parameters.
-		kind = "wing"
-		wIdx = 0
 	}
 
 	var cats []schema.PropCategoryDef
@@ -326,6 +328,7 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 	default:
 		cats = p.sc.PropertyGrid.Aircraft
 	}
+	cats = FilterSchemaCategories(kind, cats)
 
 	type gridRow struct {
 		isCat  bool
@@ -337,7 +340,18 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		custom func(gtx layout.Context) layout.Dimensions
 	}
 	var rows []gridRow
-	// Dedicated Scale & Dimensions + Rotation section for any selected fuselage, canopy, or nacelle
+	// True Aircraft Overview summary when nothing specific is selected
+	if kind == "aircraft" {
+		ovKey := "aircraft_overview"
+		ovExp := p.isCatExpanded(ovKey, true)
+		rows = append(rows, gridRow{isCat: true, catK: ovKey, title: "Aircraft Overview", exp: ovExp})
+		if ovExp {
+			for _, fn := range p.aircraftOverviewSummaryRows(th, m) {
+				rows = append(rows, gridRow{custom: fn})
+			}
+		}
+	}
+	// Dedicated Scale & Dimensions, Nose/Tail Caps, and Rotation section for any selected fuselage, canopy, or nacelle
 	if kind == "fuselage" && fIdx >= 0 && fIdx < len(m.Geometry.Fuselages) && len(m.Geometry.Fuselages[fIdx].Sections) > 0 {
 		fsKey := "fus_scale_dims"
 		fsExp := p.isCatExpanded(fsKey, true)
@@ -347,15 +361,32 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 				rows = append(rows, gridRow{custom: fn})
 			}
 		}
+		capKey := "fus_nose_tail_caps"
+		capExp := p.isCatExpanded(capKey, true)
+		rows = append(rows, gridRow{isCat: true, catK: capKey, title: "Nose & Tail Caps", exp: capExp})
+		if capExp {
+			for _, fn := range p.fuselageCapRows(th, m, fIdx) {
+				rows = append(rows, gridRow{custom: fn})
+			}
+		}
 		rotKey := "fus_rotation"
 		rotExp := p.isCatExpanded(rotKey, p.ctrl.IsExpertWorkspace())
 		rows = append(rows, gridRow{isCat: true, catK: rotKey, title: "Rotation (Euler XYZ)", exp: rotExp})
 		if rotExp {
 			f := m.Geometry.Fuselages[fIdx]
 			fi := fIdx
-			for _, fn := range p.rotationRows(th, fmt.Sprintf("fus_%d_%s", fi, f.ID), f.RotationDeg, func(next math3d.Vec3) {
-				p.ctrl.SetFuselageRotation(fi, next)
-			}) {
+			for _, fn := range p.rotationRowsPreview(th, fmt.Sprintf("fus_%d_%s", fi, f.ID), f.RotationDeg,
+				func(next math3d.Vec3) {
+					p.previewModelEdit(func(pm *model.AircraftModel) {
+						if fi < len(pm.Geometry.Fuselages) {
+							pm.Geometry.Fuselages[fi].RotationDeg = next
+						}
+					})
+				},
+				func(next math3d.Vec3) {
+					p.ctrl.SetFuselageRotation(fi, next)
+				},
+			) {
 				rows = append(rows, gridRow{custom: fn})
 			}
 			fCur := m.Geometry.Fuselages[fi]
@@ -407,10 +438,10 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 							},
 						)
 					}},
-					gridRow{custom: p.flyoutSliderRow(th, "nc_len_"+fTag, "Nosecone Length (m)", fmt.Sprintf("%.2f m", nLen), nLen, 0.05, 5.0, func(v float64) {
+					gridRow{custom: p.flyoutSliderRow(th, "nc_len_"+fTag, "Nosecone Length (m)", fmt.Sprintf("%.3f m", nLen), nLen, MinInspectorDimM, 5.0, func(v float64) {
 						p.ctrl.SetFuselageNosecone(fi, curLaw, v, nDia)
 					})},
-					gridRow{custom: p.flyoutSliderRow(th, "nc_dia_"+fTag, "Base Diameter (m)", fmt.Sprintf("%.2f m", nDia), nDia, 0.03, 2.0, func(v float64) {
+					gridRow{custom: p.flyoutSliderRow(th, "nc_dia_"+fTag, "Base Diameter (m)", fmt.Sprintf("%.3f m", nDia), nDia, MinInspectorDimM, 2.0, func(v float64) {
 						p.ctrl.SetFuselageNosecone(fi, curLaw, nLen, v)
 					})},
 				)
@@ -461,28 +492,6 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 			for _, fn := range p.wingControlSurfaceRows(th, m, wi) {
 				rows = append(rows, gridRow{custom: fn})
 			}
-			resp := w.ControlResponses
-			rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
-				return components.PropRowToggle(gtx, th, "Leading Edge Control", resp.LeadingEdge, true, p.click("wing_le_"+idTag), func() {
-					next := resp
-					next.LeadingEdge = !next.LeadingEdge
-					p.ctrl.SetWingControlResponses(wi, next)
-				})
-			}})
-			rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
-				return components.PropRowToggle(gtx, th, "Trailing Edge Control", resp.TrailingEdge, false, p.click("wing_te_"+idTag), func() {
-					next := resp
-					next.TrailingEdge = !next.TrailingEdge
-					p.ctrl.SetWingControlResponses(wi, next)
-				})
-			}})
-			rows = append(rows,
-				gridRow{custom: p.flyoutSliderRow(th, "wing_pitch_"+idTag, "Pitch Response", fmt.Sprintf("%+.2f", resp.Pitch), resp.Pitch, -1, 1, func(v float64) { next := resp; next.Pitch = v; p.ctrl.SetWingControlResponses(wi, next) })},
-				gridRow{custom: p.flyoutSliderRow(th, "wing_roll_"+idTag, "Roll Response", fmt.Sprintf("%+.2f", resp.Roll), resp.Roll, -1, 1, func(v float64) { next := resp; next.Roll = v; p.ctrl.SetWingControlResponses(wi, next) })},
-				gridRow{custom: p.flyoutSliderRow(th, "wing_yaw_"+idTag, "Yaw Response", fmt.Sprintf("%+.2f", resp.Yaw), resp.Yaw, -1, 1, func(v float64) { next := resp; next.Yaw = v; p.ctrl.SetWingControlResponses(wi, next) })},
-				gridRow{custom: p.flyoutSliderRow(th, "wing_flap_"+idTag, "Flap Response", fmt.Sprintf("%.2f", resp.Flap), resp.Flap, 0, 1, func(v float64) { next := resp; next.Flap = v; p.ctrl.SetWingControlResponses(wi, next) })},
-				gridRow{custom: p.flyoutSliderRow(th, "wing_airbrake_"+idTag, "Airbrake Response", fmt.Sprintf("%.2f", resp.Airbrake), resp.Airbrake, 0, 1, func(v float64) { next := resp; next.Airbrake = v; p.ctrl.SetWingControlResponses(wi, next) })},
-			)
 		}
 
 		wrKey := "wing_rot_thick"
@@ -490,9 +499,18 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		rows = append(rows, gridRow{isCat: true, catK: wrKey, title: "Rotation & Skin Gauge", exp: wrExp})
 		if wrExp {
 			rows = append(rows, gridRow{custom: p.wingThicknessRow(th, w, wi)})
-			for _, fn := range p.rotationRows(th, fmt.Sprintf("wing_%d_%s", wi, w.ID), w.RotationDeg, func(next math3d.Vec3) {
-				p.ctrl.SetWingRotation(wi, next)
-			}) {
+			for _, fn := range p.rotationRowsPreview(th, fmt.Sprintf("wing_%d_%s", wi, w.ID), w.RotationDeg,
+				func(next math3d.Vec3) {
+					p.previewModelEdit(func(pm *model.AircraftModel) {
+						if wi < len(pm.Geometry.Wings) {
+							pm.Geometry.Wings[wi].RotationDeg = next
+						}
+					})
+				},
+				func(next math3d.Vec3) {
+					p.ctrl.SetWingRotation(wi, next)
+				},
+			) {
 				rows = append(rows, gridRow{custom: fn})
 			}
 		}
@@ -585,10 +603,10 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 					p.ctrl.SetNacelleOrigin(nIdx, orig)
 				})})
 				if pSpec, ok := component.PropellerSpecFromNacelle(nSpec); ok {
-					rows = append(rows, gridRow{custom: p.flyoutSliderRow(th, nTag+"_pdia", "Prop Diameter (m)", fmt.Sprintf("%.2f m", pSpec.DiameterM), pSpec.DiameterM, 0.10, 4.0, func(v float64) {
+					rows = append(rows, gridRow{custom: p.flyoutSliderRow(th, nTag+"_pdia", "Prop Diameter (m)", fmt.Sprintf("%.3f m", pSpec.DiameterM), pSpec.DiameterM, MinInspectorDimM, 4.0, func(v float64) {
 						p.ctrl.UpdatePropellerParams(nIdx, v, pSpec.PitchM, pSpec.Blades, pSpec.SpinnerDiaM, pSpec.Config)
 					})})
-					rows = append(rows, gridRow{custom: p.flyoutSliderRow(th, nTag+"_ppit", "Prop Pitch (m)", fmt.Sprintf("%.2f m", pSpec.PitchM), pSpec.PitchM, 0.05, 4.0, func(v float64) {
+					rows = append(rows, gridRow{custom: p.flyoutSliderRow(th, nTag+"_ppit", "Prop Pitch (m)", fmt.Sprintf("%.3f m", pSpec.PitchM), pSpec.PitchM, MinInspectorDimM, 4.0, func(v float64) {
 						p.ctrl.UpdatePropellerParams(nIdx, pSpec.DiameterM, v, pSpec.Blades, pSpec.SpinnerDiaM, pSpec.Config)
 					})})
 					rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {
@@ -605,7 +623,7 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 								}
 							})
 					}})
-					rows = append(rows, gridRow{custom: p.flyoutSliderRow(th, nTag+"_pspin", "Spinner Dia (m)", fmt.Sprintf("%.2f m", pSpec.SpinnerDiaM), pSpec.SpinnerDiaM, 0.03, 0.80, func(v float64) {
+					rows = append(rows, gridRow{custom: p.flyoutSliderRow(th, nTag+"_pspin", "Spinner Dia (m)", fmt.Sprintf("%.3f m", pSpec.SpinnerDiaM), pSpec.SpinnerDiaM, MinInspectorDimM, 0.80, func(v float64) {
 						p.ctrl.UpdatePropellerParams(nIdx, pSpec.DiameterM, pSpec.PitchM, pSpec.Blades, v, pSpec.Config)
 					})})
 					rows = append(rows, gridRow{custom: func(gtx layout.Context) layout.Dimensions {

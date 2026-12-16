@@ -14,6 +14,7 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/charts"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/plot"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
@@ -341,20 +342,29 @@ func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 // PropSchematicPanel renders flat propulsion controls, cycle key metrics,
 // and an aligned 1px-hairline SAE ARP755A station table.
 type PropSchematicPanel struct {
-	ctrl           *app.Controller
-	propTypeClicks [5]widget.Clickable
-	plaClicks      [3]widget.Clickable
-	altClicks      [3]widget.Clickable
-	catMetrics     widget.Clickable
-	catSta         widget.Clickable
-	solidClick     widget.Clickable
-	sizingSliders  map[string]*widget.Float
-	metricsOn      bool
-	staOn          bool
-	inited         bool
-	list           widget.List
-	chartTt        charts.State
-	chartPt        charts.State
+	ctrl            *app.Controller
+	propTypeClicks  [5]widget.Clickable
+	plaClicks       [3]widget.Clickable
+	altClicks       [3]widget.Clickable
+	catMetrics      widget.Clickable
+	catSta          widget.Clickable
+	solidClick      widget.Clickable
+	propChartToggle widget.Clickable
+	showAltPropPlot bool
+	sizingSliders   map[string]*widget.Float
+	propList        PropulsionListState
+	uavCard         ElectricUAVCardState
+	metricsOn       bool
+	staOn           bool
+	inited          bool
+	list            widget.List
+	chartTt         charts.State
+	chartPt         charts.State
+}
+
+// NewPropSchematicPanel creates a PropSchematicPanel bound to ctrl.
+func NewPropSchematicPanel(ctrl *app.Controller) *PropSchematicPanel {
+	return &PropSchematicPanel{ctrl: ctrl}
 }
 
 func (p *PropSchematicPanel) ID() dock.PanelID { return "prop_schematic" }
@@ -419,6 +429,10 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 		}
 		rows = append(rows, propulsionSizingRows(th, p.ctrl, pr, m, p.sizingSliders, &p.solidClick)...)
 	}
+	if pr.IsElectric || pr.PropType == "electric" {
+		rows = append(rows, p.uavCard.LayoutRows(th, p.ctrl, pr, m, p.propList.Selected)...)
+	}
+	rows = append(rows, p.propList.LayoutRows(th, p.ctrl, pr, m)...)
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 		return components.PropCategoryHeader(gtx, th, &p.catSta, "Propulsion Cycle: SAE Stations / Notes", p.staOn, func() {
 			p.staOn = !p.staOn
@@ -442,17 +456,20 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 	altLabels := [3]string{"Sea Level", "10 km", "15 km"}
 	altVals := [3]float64{0.0, 10000.0, 15000.0}
 
-	// Build live SAE station Tt & Pt profile series for the lower propulsion chart
-	staX := make([]float64, 0, len(pr.Stations))
-	staLabels := make([]string, 0, len(pr.Stations))
-	staT := make([]float64, 0, len(pr.Stations))
-	staP := make([]float64, 0, len(pr.Stations))
-	for i, st := range pr.Stations {
-		staX = append(staX, float64(i))
-		staLabels = append(staLabels, st.StationID)
-		staT = append(staT, st.Tt)
-		staP = append(staP, st.Pt/1000.0)
+	var uavParams *ElectricUAVSizingParams
+	if pr.IsElectric || pr.PropType == "electric" {
+		var selSpec model.PropulsionSpec
+		if m != nil && len(m.Propulsion) > 0 {
+			idx := p.propList.Selected
+			if idx < 0 || idx >= len(m.Propulsion) {
+				idx = 0
+			}
+			selSpec = m.Propulsion[idx]
+		}
+		up := p.uavCard.Params(selSpec, pr, p.ctrl.LiveAero.VelocityMS)
+		uavParams = &up
 	}
+	chartBundle := BuildPropulsionCharts(pr, m, p.propList.Selected, uavParams)
 
 	p.list.Axis = layout.Vertical
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -465,7 +482,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 				tb = append(tb, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return components.Button(gtx, th, &p.plaClicks[idx], plaLabels[idx], components.ButtonSecondary, components.ButtonCompact, plaIdx == idx, func() {
-							p.ctrl.SetPropCondition(plaVals[idx], alt)
+							p.ctrl.SetPropConditionAsync(plaVals[idx], alt, nil)
 						})
 					})
 				}))
@@ -479,7 +496,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 				tb = append(tb, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return components.Button(gtx, th, &p.altClicks[idx], altLabels[idx], components.ButtonSecondary, components.ButtonCompact, altIdx == idx, func() {
-							p.ctrl.SetPropCondition(pla, altVals[idx])
+							p.ctrl.SetPropConditionAsync(pla, altVals[idx], nil)
 						})
 					})
 				}))
@@ -497,34 +514,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 			return layout.Dimensions{Size: sz}
 		}),
 		layout.Flexed(0.44, func(gtx layout.Context) layout.Dimensions {
-			if len(staX) < 2 {
-				return textLinesPanel(gtx, th, []string{"Computing SAE station thermodynamic profile..."})
-			}
-			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-				layout.Flexed(0.5, func(gtx layout.Context) layout.Dimensions {
-					return charts.LayoutInteractive(gtx, th, &p.chartTt, plot.PlotSpec{
-						Kind:   plot.KindLine,
-						Title:  "SAE Station Total Temperature",
-						XAxis:  plot.AxisSpec{Label: "SAE Station", TickLabels: staLabels},
-						YAxis:  plot.AxisSpec{Label: "Tt", Unit: "K"},
-						Series: []plot.SeriesData{{Name: "Tt (K)", X: staX, Y: staT}},
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					sz := image.Pt(1, gtx.Constraints.Max.Y)
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
-					return layout.Dimensions{Size: sz}
-				}),
-				layout.Flexed(0.5, func(gtx layout.Context) layout.Dimensions {
-					return charts.LayoutInteractive(gtx, th, &p.chartPt, plot.PlotSpec{
-						Kind:   plot.KindLine,
-						Title:  "SAE Station Total Pressure",
-						XAxis:  plot.AxisSpec{Label: "SAE Station", TickLabels: staLabels},
-						YAxis:  plot.AxisSpec{Label: "Pt", Unit: "kPa"},
-						Series: []plot.SeriesData{{Name: "Pt (kPa)", X: staX, Y: staP}},
-					})
-				}),
-			)
+			return LayoutPropulsionCharts(gtx, th, chartBundle, &p.chartTt, &p.chartPt, &p.propChartToggle, &p.showAltPropPlot)
 		}),
 	)
 }
@@ -614,7 +604,7 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			case 4:
 				return p.layoutSizing(gtx, th)
 			case 5:
-				return p.materials.Layout(gtx, th)
+				return p.materials.LayoutWithController(gtx, th, p.ctrl)
 			default:
 				var xPos, yPos, xNeg, yNeg []float64
 				for _, pt := range vn.ManeuverPos {

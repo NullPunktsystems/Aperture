@@ -220,6 +220,7 @@ const (
 	editKindModel editKind = iota
 	editKindHardware
 	editKindCombined
+	editKindB5
 )
 
 type editRecord struct {
@@ -389,6 +390,8 @@ type Controller struct {
 	editHistory *appbase.History[string]
 	toasts      *appbase.ToastQueue
 	pluginMgr   *userplugin.Manager
+	b5Once      sync.Once
+	b5          *b5State
 
 	// Transient race-free interactive drag previews (never mutate Store.Snapshot in-place).
 	previewModel     *model.AircraftModel

@@ -12,6 +12,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/aero/geombridge"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -19,6 +20,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"strings"
 )
 
 func drawProjected3DRing(
@@ -155,22 +157,23 @@ func (p *ViewportPanel) gizmoNudgeBtn(
 	})
 }
 
-// layoutSectionCutBar renders the toggleable flush bottom Section Cut X-Station slider bar
-// (`X = 0..L m`) directly above the docked bottom viewport tool strip.
+// layoutSectionCutBar renders the toggleable flush bottom Multi-Axis Section Cut
+// (`X` / `Y` / `Z`) slider bar directly above the docked bottom viewport tool strip (#55).
 func (p *ViewportPanel) layoutSectionCutBar(gtx layout.Context, th *theme.Theme, physW, barY int) int {
 	if p.ctrl == nil || (!p.ctrl.Viewport.ShowSectionBar && !p.ctrl.SliceActive) {
 		return 0
 	}
 	pal := makeCADOverlayPalette(th)
+	b2 := getPanelB2(p)
 	barH := gtx.Dp(unit.Dp(28))
-	minX, maxX := p.ctrl.AirframeXBounds()
-	spanX := maxX - minX
-	if spanX < 0.5 {
-		spanX = 16.0
-		maxX = minX + spanX
+	axis := GetSectionCutAxis(p.ctrl)
+	minV, maxV, curV := GetSectionCutBounds(p.ctrl, axis)
+	spanV := maxV - minV
+	if spanV < 0.5 {
+		spanV = 16.0
+		maxV = minV + spanV
 	}
-	curX := clampF64(float64(p.ctrl.SliceX), minX, maxX)
-	norm := float32((curX - minX) / spanX)
+	norm := float32((curV - minV) / spanV)
 	if !p.ov.secSlider.Dragging() {
 		p.ov.secSlider.Value = norm
 	}
@@ -185,44 +188,52 @@ func (p *ViewportPanel) layoutSectionCutBar(gtx layout.Context, th *theme.Theme,
 
 	components.HRow(gtx, barH, unit.Dp(10),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, "SECTION CUT X")
+			lbl := material.Body2(th.Mat, "SECTION "+axis.Label())
 			lbl.TextSize = unit.Sp(12)
 			lbl.Font.Weight = font.SemiBold
 			lbl.Color = pal.signalOrange
 			lbl.MaxLines = 1
-			return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return components.CenteredLabel(gtx, barH, layout.W, lbl)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.SegmentedControl(gtx, th,
+					[]string{"X", "Y", "Z"},
+					int(axis),
+					b2.secAxisClicks[:],
+					components.SegmentedOpts{HeightDp: unit.Dp(20)},
+					func(idx int) {
+						SetSectionCutAxis(p.ctrl, SectionCutAxis(idx))
+					},
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.Button(gtx, th, &p.ov.secDec, "-0.25m", components.ButtonSecondary, components.ButtonCompact, false, func() {
-				next := clampF64(float64(p.ctrl.SliceX)-0.25, minX, maxX)
-				p.ctrl.SliceActive = true
-				p.ctrl.SliceX = float32(next)
-				p.ctrl.MarkDirty(app.DirtyCamera | app.DirtyLayout)
+				next := clampF64(curV-0.25, minV, maxV)
+				SetSectionCutPosition(p.ctrl, axis, float32(next))
 			})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				dims, changed := layoutMachinedSectionSlider(gtx, th, pal, &p.ov.secSlider)
 				if changed {
-					p.ctrl.SliceActive = true
-					p.ctrl.SliceX = float32(minX + float64(p.ov.secSlider.Value)*spanX)
-					p.ctrl.MarkDirty(app.DirtyCamera | app.DirtyLayout)
+					next := minV + float64(p.ov.secSlider.Value)*spanV
+					SetSectionCutPosition(p.ctrl, axis, float32(next))
 				}
 				return dims
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.Button(gtx, th, &p.ov.secInc, "+0.25m", components.ButtonSecondary, components.ButtonCompact, false, func() {
-				next := clampF64(float64(p.ctrl.SliceX)+0.25, minX, maxX)
-				p.ctrl.SliceActive = true
-				p.ctrl.SliceX = float32(next)
-				p.ctrl.MarkDirty(app.DirtyCamera | app.DirtyLayout)
+				next := clampF64(curV+0.25, minV, maxV)
+				SetSectionCutPosition(p.ctrl, axis, float32(next))
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			txt := fmt.Sprintf("X = %5.2f / %.2f m", curX, maxX)
+			txt := fmt.Sprintf("%s = %5.2f / %.2f m", axis.Label(), curV, maxV)
 			lbl := material.Body2(th.Mat, txt)
 			lbl.TextSize = unit.Sp(12)
 			lbl.Font.Weight = font.SemiBold
@@ -282,8 +293,111 @@ func layoutMachinedSectionSlider(
 	return layout.Dimensions{Size: image.Pt(w, h)}, changed
 }
 
+// HonestCGNPReadout holds strictly real, solver-backed CG / NP / Rocket X_CP
+// overlay values with zero fabricated fallback numbers (#85).
+type HonestCGNPReadout struct {
+	HasCG            bool
+	CG               math3d.Vec3
+	MassKg           float64
+	HasNP            bool
+	NP               math3d.Vec3
+	StaticMarginPct  float64
+	RocketMode       bool
+	RocketXCP        float64
+	RocketCaliberD   float64
+	RocketSMWetCal   float64
+	RocketSMDryCal   float64
+	CGTag            string
+	NPTag            string
+}
+
+// ResolveHonestCGAndNP computes real CG, NP (or Rocket X_CP & static margin in calibers)
+// strictly from live solver and mass state without fabricated fallback numbers (#85).
+func ResolveHonestCGAndNP(c *app.Controller) HonestCGNPReadout {
+	if c == nil {
+		return HonestCGNPReadout{}
+	}
+	aeroSt, massSt := c.LiveAeroMassSnapshot()
+	var out HonestCGNPReadout
+
+	if massSt.MassKg > 0 && vec3IsFinite(massSt.CGCAD) {
+		out.HasCG = true
+		out.CG = massSt.CGCAD
+		out.MassKg = massSt.MassKg
+	} else if c.LiveHWMass.TotalMassKg > 0 && vec3IsFinite(c.LiveHWMass.CG) {
+		out.HasCG = true
+		out.CG = c.LiveHWMass.CG
+		out.MassKg = c.LiveHWMass.TotalMassKg
+	}
+
+	m := c.Store.Snapshot()
+	isRocket := aeroSt.RocketMode || (m != nil && geombridge.IsRocketModel(m))
+	if isRocket {
+		out.RocketMode = true
+		xcp := aeroSt.RocketXCP
+		smWet := aeroSt.RocketStaticMarginWetCal
+		smDry := aeroSt.RocketStaticMarginDryCal
+		calD := aeroSt.RocketCaliberD
+		if (calD <= 0 || xcp == 0) && m != nil {
+			mach := aeroSt.Mach
+			if mach <= 0 {
+				mach = 0.5
+			}
+			if res, ok := geombridge.EvaluateRocketBarrowman(m, mach, aeroSt.AltM); ok && res != nil {
+				xcp = res.XCP
+				smWet = res.StaticMarginWetCal
+				smDry = res.StaticMarginDryCal
+				calD = res.CaliberD
+			}
+		}
+		if calD > 0 && !math.IsNaN(xcp) && !math.IsInf(xcp, 0) {
+			out.HasNP = true
+			out.RocketXCP = xcp
+			out.RocketCaliberD = calD
+			out.RocketSMWetCal = smWet
+			out.RocketSMDryCal = smDry
+			out.NP = math3d.Vec3{X: xcp, Y: out.CG.Y, Z: out.CG.Z}
+			if math.Abs(smDry-smWet) >= 0.05 {
+				out.NPTag = fmt.Sprintf("CP  X=%.2fm · %.2f cal (dry %.2f)", xcp, smWet, smDry)
+			} else {
+				out.NPTag = fmt.Sprintf("CP  X=%.2fm · %.2f cal", xcp, smWet)
+			}
+		}
+	} else if out.HasCG {
+		if aeroSt.CLAlpha > 0.2 && aeroSt.CmAlpha != 0 {
+			smFrac := clampF64(-aeroSt.CmAlpha/aeroSt.CLAlpha, -0.5, 0.8)
+			mac := aeroSt.MAC
+			if mac <= 0 && m != nil && len(m.Geometry.Wings) > 0 {
+				w := m.Geometry.Wings[0]
+				if len(w.Sections) >= 2 && w.Sections[0].Chord > 0.1 {
+					cr := w.Sections[0].Chord
+					ct := w.Sections[len(w.Sections)-1].Chord
+					taper := ct / cr
+					mac = 0.67 * cr * (1 + taper + taper*taper) / math.Max(0.2, 1+taper)
+				}
+			}
+			if mac > 0 {
+				out.HasNP = true
+				out.StaticMarginPct = smFrac * 100.0
+				out.NP = math3d.Vec3{X: out.CG.X + smFrac*mac, Y: out.CG.Y, Z: out.CG.Z}
+				out.NPTag = fmt.Sprintf("NP  X=%.2fm · SM %+.1f%%", out.NP.X, out.StaticMarginPct)
+			}
+		} else if aeroSt.XNP != 0 && aeroSt.MAC > 0 {
+			out.HasNP = true
+			out.StaticMarginPct = aeroSt.StaticMarginPct
+			out.NP = math3d.Vec3{X: aeroSt.XNP, Y: out.CG.Y, Z: out.CG.Z}
+			out.NPTag = fmt.Sprintf("NP  X=%.2fm · SM %+.1f%%", out.NP.X, out.StaticMarginPct)
+		}
+	}
+
+	if out.HasCG {
+		out.CGTag = fmt.Sprintf("CG  X=%.2fm · %.0f kg", out.CG.X, out.MassKg)
+	}
+	return out
+}
+
 // drawCGNPOverlay draws projected 3D CG (Signal Orange reticle) and Neutral Point (NP)
-// markers connected by a dashed static-margin line.
+// or Rocket Center of Pressure (X_CP in calibers) strictly from live solver data (#85).
 func (p *ViewportPanel) drawCGNPOverlay(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -291,16 +405,24 @@ func (p *ViewportPanel) drawCGNPOverlay(
 	pal cadOverlayPalette,
 	physW, physH int,
 ) {
-	cg, np, massKg, smPct := p.resolveCGAndNP()
-	cgPt, okCG := projectWorldToScreen(cam, cg, physW, physH)
-	npPt, okNP := projectWorldToScreen(cam, np, physW, physH)
+	ro := ResolveHonestCGAndNP(p.ctrl)
+	if !ro.HasCG && !ro.HasNP {
+		return
+	}
+	var cgPt, npPt f32.Point
+	var okCG, okNP bool
+	if ro.HasCG {
+		cgPt, okCG = projectWorldToScreen(cam, ro.CG, physW, physH)
+	}
+	if ro.HasNP {
+		npPt, okNP = projectWorldToScreen(cam, ro.NP, physW, physH)
+	}
 	if okCG && okNP {
 		connCol := pal.inkSecondary
 		connCol.A = 0xAA
 		drawDashedLine(gtx.Ops, cgPt, npPt, connCol, 1.4, 5, 4)
 	}
 	if okCG {
-		// Signal Orange CG reticle (circle + crosshair + center square).
 		drawCircleStroke(gtx.Ops, cgPt, 9.0, pal.signalOrange, 2.0)
 		var cross clip.Path
 		cross.Begin(gtx.Ops)
@@ -315,7 +437,6 @@ func (p *ViewportPanel) drawCGNPOverlay(
 		}.Op())
 		tagX := int(cgPt.X) - 188
 		tagY := int(cgPt.Y) + 46
-		// Keep CG readout badge clear of the active transform gizmo Z-axis arrow.
 		if p.ctrl.GizmoOverlayVisible() {
 			if info := p.ctrl.ResolvePartInspectInfo(); info.Valid {
 				if gPt, okG := projectWorldToScreen(cam, info.Pivot, physW, physH); okG {
@@ -328,15 +449,9 @@ func (p *ViewportPanel) drawCGNPOverlay(
 				}
 			}
 		}
-		drawCanvasTag(
-			gtx, th, pal,
-			fmt.Sprintf("CG  X=%.2fm · %.0f kg", cg.X, massKg),
-			tagX, tagY,
-			pal.signalOrange, physW, physH,
-		)
+		drawCanvasTag(gtx, th, pal, ro.CGTag, tagX, tagY, pal.signalOrange, physW, physH)
 	}
 	if okNP {
-		// Steel-blue NP diamond reticle.
 		const r = float32(8.0)
 		var dia clip.Path
 		dia.Begin(gtx.Ops)
@@ -346,51 +461,12 @@ func (p *ViewportPanel) drawCGNPOverlay(
 		dia.LineTo(f32.Pt(npPt.X-r, npPt.Y))
 		dia.Close()
 		paint.FillShape(gtx.Ops, pal.steelBlue, clip.Stroke{Path: dia.End(), Width: 2.0}.Op())
-		drawCanvasTag(
-			gtx, th, pal,
-			fmt.Sprintf("NP  X=%.2fm · SM %+.1f%%", np.X, smPct),
-			int(npPt.X)+18, int(npPt.Y)+16,
-			pal.steelBlue, physW, physH,
-		)
+		drawCanvasTag(gtx, th, pal, ro.NPTag, int(npPt.X)+18, int(npPt.Y)+16, pal.steelBlue, physW, physH)
 	}
 }
 
-func (p *ViewportPanel) resolveCGAndNP() (cg, np math3d.Vec3, massKg, smPct float64) {
-	c := p.ctrl
-	minX, maxX := c.AirframeXBounds()
-	midX := minX + 0.52*(maxX-minX)
-
-	cg = c.LiveMass.CGCAD
-	massKg = c.LiveMass.MassKg
-	if massKg <= 0 {
-		cg = c.LiveHWMass.CG
-		massKg = c.LiveHWMass.TotalMassKg
-	}
-	if massKg <= 0 {
-		massKg = 14800
-		cg = math3d.Vec3{X: midX, Y: 0, Z: 0.05}
-	}
-
-	mac := 3.4
-	if m := c.Store.Snapshot(); m != nil && len(m.Geometry.Wings) > 0 {
-		w := m.Geometry.Wings[0]
-		if len(w.Sections) >= 2 && w.Sections[0].Chord > 0.2 {
-			cr := w.Sections[0].Chord
-			ct := w.Sections[len(w.Sections)-1].Chord
-			taper := ct / cr
-			mac = 0.67 * cr * (1 + taper + taper*taper) / math.Max(0.2, 1+taper)
-		}
-	}
-	smFrac := 0.065
-	if c.LiveAero.CLAlpha > 0.2 && c.LiveAero.CmAlpha != 0 {
-		smFrac = clampF64(-c.LiveAero.CmAlpha/c.LiveAero.CLAlpha, -0.15, 0.35)
-	}
-	np = math3d.Vec3{X: cg.X + smFrac*mac, Y: cg.Y, Z: cg.Z}
-	smPct = smFrac * 100.0
-	return cg, np, massKg, smPct
-}
-
-// drawPhysicsVectorsOverlay draws live scaled Lift, Drag, Thrust, and Weight 3D force arrows.
+// drawPhysicsVectorsOverlay draws live scaled Lift, Drag, Thrust, and Weight 3D force
+// arrows strictly from real solver/mass state (zero fabricated fallback values) (#85).
 func (p *ViewportPanel) drawPhysicsVectorsOverlay(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -398,28 +474,28 @@ func (p *ViewportPanel) drawPhysicsVectorsOverlay(
 	pal cadOverlayPalette,
 	physW, physH int,
 ) {
-	cg, _, massKg, _ := p.resolveCGAndNP()
-	weightKN := massKg * 9.80665 / 1000.0
+	ro := ResolveHonestCGAndNP(p.ctrl)
+	aeroSt, _ := p.ctrl.LiveAeroMassSnapshot()
+	if !ro.HasCG {
+		return
+	}
+	weightKN := ro.MassKg * 9.80665 / 1000.0
 	liftKN := weightKN
-	if p.ctrl.LiveFlyActive && p.ctrl.LiveFly.Telemetry.GLoad != 0 {
-		liftKN = weightKN * math.Max(0.2, p.ctrl.LiveFly.Telemetry.GLoad)
+	if p.ctrl.LiveFlyActive && p.ctrl.LiveFly.Telemetry.GLoad > 0 {
+		liftKN = weightKN * p.ctrl.LiveFly.Telemetry.GLoad
 	}
-	ld := p.ctrl.LiveAero.LDMax
-	if ld < 2.0 {
-		ld = 9.2
+	var dragKN float64
+	if aeroSt.LDMax > 0.1 {
+		dragKN = liftKN / aeroSt.LDMax
 	}
-	dragKN := liftKN / ld
 	thrustKN := p.ctrl.LiveProp.NetThrustKN
 	if p.ctrl.LiveFlyActive && p.ctrl.LiveFly.Telemetry.ThrustKN > 0 {
 		thrustKN = p.ctrl.LiveFly.Telemetry.ThrustKN
 	}
-	if thrustKN <= 0.1 {
-		thrustKN = math.Max(dragKN*1.15, 85.0)
-	}
 
 	minX, maxX := p.ctrl.AirframeXBounds()
-	noseOrigin := math3d.Vec3{X: minX + 1.2, Y: 0, Z: cg.Z}
-	tailOrigin := math3d.Vec3{X: maxX - 0.3, Y: 0, Z: cg.Z}
+	noseOrigin := math3d.Vec3{X: minX + 1.2, Y: 0, Z: ro.CG.Z}
+	tailOrigin := math3d.Vec3{X: maxX - 0.3, Y: 0, Z: ro.CG.Z}
 
 	scaleLen := func(kn float64) float64 {
 		return clampF64(1.6+kn/95.0, 1.6, 3.6)
@@ -434,11 +510,18 @@ func (p *ViewportPanel) drawPhysicsVectorsOverlay(
 		offX   int
 		offY   int
 	}
-	forces := []forceVec{
-		{cg, math3d.Vec3{Z: 1}, scaleLen(liftKN), pal.steelBlue, fmt.Sprintf("LIFT  %.1f kN", liftKN), 10, -14},
-		{cg, math3d.Vec3{Z: -1}, scaleLen(weightKN) * 0.9, pal.slate, fmt.Sprintf("WEIGHT  %.1f kN", weightKN), 10, -4},
-		{tailOrigin, math3d.Vec3{X: 1}, scaleLen(dragKN) * 1.15, pal.amber, fmt.Sprintf("DRAG  %.1f kN", dragKN), 10, -10},
-		{noseOrigin, math3d.Vec3{X: -1}, scaleLen(thrustKN), pal.signalOrange, fmt.Sprintf("THRUST  %.1f kN", thrustKN), -120, -24},
+	forces := make([]forceVec, 0, 4)
+	if weightKN > 0 {
+		forces = append(forces,
+			forceVec{ro.CG, math3d.Vec3{Z: 1}, scaleLen(liftKN), pal.steelBlue, fmt.Sprintf("LIFT  %.1f kN", liftKN), 10, -14},
+			forceVec{ro.CG, math3d.Vec3{Z: -1}, scaleLen(weightKN) * 0.9, pal.slate, fmt.Sprintf("WEIGHT  %.1f kN", weightKN), 10, -4},
+		)
+	}
+	if dragKN > 0 {
+		forces = append(forces, forceVec{tailOrigin, math3d.Vec3{X: 1}, scaleLen(dragKN) * 1.15, pal.amber, fmt.Sprintf("DRAG  %.1f kN", dragKN), 10, -10})
+	}
+	if thrustKN > 0 {
+		forces = append(forces, forceVec{noseOrigin, math3d.Vec3{X: -1}, scaleLen(thrustKN), pal.signalOrange, fmt.Sprintf("THRUST  %.1f kN", thrustKN), -120, -24})
 	}
 
 	for _, fv := range forces {
@@ -452,8 +535,44 @@ func (p *ViewportPanel) drawPhysicsVectorsOverlay(
 	}
 }
 
+// BuildHardwareRoutingPolylines computes real 3D fuel, hydraulic, and 28V avionics
+// routing polylines strictly from installed hardware items (zero fabricated static pipes) (#85).
+func BuildHardwareRoutingPolylines(c *app.Controller) (fuelPts, hydPts, busPts []math3d.Vec3) {
+	if c == nil {
+		return nil, nil, nil
+	}
+	hw := c.ActiveHardwareSnapshot()
+	if hw == nil || len(hw.Items) == 0 {
+		return nil, nil, nil
+	}
+	for _, it := range hw.Items {
+		if !vec3IsFinite(it.PositionCAD) {
+			continue
+		}
+		cat := strings.ToLower(string(it.Category) + " " + it.Name + " " + it.CatalogID)
+		switch {
+		case strings.Contains(cat, "fuel") || strings.Contains(cat, "tank") || strings.Contains(cat, "engine") || strings.Contains(cat, "turbo") || strings.Contains(cat, "prop") || strings.Contains(cat, "motor"):
+			fuelPts = append(fuelPts, it.PositionCAD)
+		case strings.Contains(cat, "hyd") || strings.Contains(cat, "actuat") || strings.Contains(cat, "gear") || strings.Contains(cat, "brake"):
+			hydPts = append(hydPts, it.PositionCAD)
+		case strings.Contains(cat, "avion") || strings.Contains(cat, "radar") || strings.Contains(cat, "cockpit") || strings.Contains(cat, "eots") || strings.Contains(cat, "bus") || strings.Contains(cat, "battery") || strings.Contains(cat, "pcb"):
+			busPts = append(busPts, it.PositionCAD)
+		}
+	}
+	if len(fuelPts) < 2 {
+		fuelPts = nil
+	}
+	if len(hydPts) < 2 {
+		hydPts = nil
+	}
+	if len(busPts) < 2 {
+		busPts = nil
+	}
+	return fuelPts, hydPts, busPts
+}
+
 // drawPipesHarnessOverlay draws projected internal fuel, hydraulic, and 28V avionics harness
-// routing lines between installed hardware subsystems.
+// routing lines strictly between actual installed hardware subsystems (#85).
 func (p *ViewportPanel) drawPipesHarnessOverlay(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -461,50 +580,29 @@ func (p *ViewportPanel) drawPipesHarnessOverlay(
 	pal cadOverlayPalette,
 	physW, physH, bottomReservedPx int,
 ) {
-	minX, maxX := p.ctrl.AirframeXBounds()
-	spanX := maxX - minX
-	if spanX < 1.0 {
-		spanX = 15.0
-	}
-
-	// Build deterministic 3D spine bus points from hardware or canonical fuselage stations.
-	fuelPts := []math3d.Vec3{
-		{X: minX + 0.38*spanX, Y: 0, Z: 0.15},
-		{X: minX + 0.56*spanX, Y: 0.35, Z: 0.05},
-		{X: minX + 0.84*spanX, Y: 0.42, Z: 0.0},
-	}
-	hydPts := []math3d.Vec3{
-		{X: minX + 0.45*spanX, Y: -0.25, Z: -0.15},
-		{X: minX + 0.62*spanX, Y: -1.65, Z: -0.05},
-		{X: minX + 0.88*spanX, Y: -0.55, Z: 0.10},
-	}
-	busPts := []math3d.Vec3{
-		{X: minX + 0.12*spanX, Y: 0, Z: 0.05},
-		{X: minX + 0.28*spanX, Y: 0, Z: 0.35},
-		{X: minX + 0.52*spanX, Y: 0, Z: 0.22},
-		{X: minX + 0.78*spanX, Y: 0, Z: 0.18},
-	}
+	fuelPts, hydPts, busPts := BuildHardwareRoutingPolylines(p.ctrl)
 
 	drawRoute := func(pts []math3d.Vec3, col color.NRGBA) {
+		if len(pts) < 2 {
+			return
+		}
 		screenPts := make([]f32.Point, 0, len(pts))
 		for _, wpt := range pts {
 			if spt, ok := projectWorldToScreen(cam, wpt, physW, physH); ok {
 				screenPts = append(screenPts, spt)
 			}
 		}
-		if len(screenPts) == 0 {
+		if len(screenPts) < 2 {
 			return
 		}
-		if len(screenPts) >= 2 {
-			var path clip.Path
-			path.Begin(gtx.Ops)
-			path.MoveTo(screenPts[0])
-			for _, spt := range screenPts[1:] {
-				path.LineTo(spt)
-			}
-			spec := path.End()
-			paint.FillShape(gtx.Ops, col, clip.Stroke{Path: spec, Width: 2.0}.Op())
+		var path clip.Path
+		path.Begin(gtx.Ops)
+		path.MoveTo(screenPts[0])
+		for _, spt := range screenPts[1:] {
+			path.LineTo(spt)
 		}
+		spec := path.End()
+		paint.FillShape(gtx.Ops, col, clip.Stroke{Path: spec, Width: 2.0}.Op())
 		for _, spt := range screenPts {
 			paint.FillShape(gtx.Ops, col, clip.Rect{
 				Min: image.Pt(int(spt.X)-3, int(spt.Y)-3),
@@ -517,8 +615,11 @@ func (p *ViewportPanel) drawPipesHarnessOverlay(
 	drawRoute(hydPts, pal.amber)
 	drawRoute(busPts, pal.signalOrange)
 
-	// Compact bottom-right legend plate (zero green).
 	legY := max(60, physH-bottomReservedPx-gtx.Dp(unit.Dp(34)))
 	legX := max(12, physW-gtx.Dp(unit.Dp(268)))
+	if len(fuelPts) == 0 && len(hydPts) == 0 && len(busPts) == 0 {
+		drawCanvasTag(gtx, th, pal, "ROUTING · NO HARDWARE INSTALLED", legX, legY, pal.slate, physW, physH)
+		return
+	}
 	drawCanvasTag(gtx, th, pal, "ROUTING · 28V BUS · HYD · FUEL", legX, legY, pal.signalOrange, physW, physH)
 }

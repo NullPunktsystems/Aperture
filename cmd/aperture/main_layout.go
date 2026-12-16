@@ -41,6 +41,7 @@ const (
 
 func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 	wb := s.ensureWorkbench()
+	s.ensurePreferencesLoaded()
 	visibleWS := schema.VisibleWorkspaces(s.appManifest.Workspaces, s.ctrl.PluginManager().IsEnabled)
 	if len(visibleWS) == 0 {
 		visibleWS = s.appManifest.Workspaces
@@ -52,6 +53,7 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 	}
 	curWS := visibleWS[activeTab]
 	s.ctrl.SetActiveWorkspaceTab(curWS.ID)
+	s.onWorkspaceTabChanged(curWS.ID)
 
 	activeLeafID := curWS.ID
 	activeSubIdx := 0
@@ -77,6 +79,11 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 
 	if s.ctrl.ConsumeLicenseModalRequest() && s.licenseModal != nil {
 		s.licenseModal.Open()
+	}
+	if s.ctrl.ConsumePendingCameraFit() {
+		if sc := s.ctrl.Scene(); sc != nil && sc.Primary != nil {
+			s.ctrl.Camera.FitBBox(sc.Primary.BBox)
+		}
 	}
 
 	winWidthDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
@@ -104,6 +111,10 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 	var popoverSlot workbench.SlotFunc
 	if s.aircraftPickerOpen {
 		popoverSlot = s.layoutAircraftPickerPopover
+	} else if tplPop := s.activeTemplatesPopover(); tplPop != nil {
+		popoverSlot = tplPop
+	} else if uhPop := s.activeUndoHistoryPopover(); uhPop != nil {
+		popoverSlot = uhPop
 	} else if s.licenseModal != nil && s.licenseModal.IsPopoverOpen() {
 		popoverSlot = func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 			return s.licenseModal.Layout(gtx, th, s.ctrl)
@@ -160,6 +171,9 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 func (s *ideShell) syncWorkbenchDocks(wb *workbench.Shell, winWidthDp float32, drawerExp bool) {
 	if s.explorerWidthDp <= 0 {
 		s.explorerWidthDp = 240
+		if winWidthDp < 1080 {
+			s.explorerWidthDp = 210
+		}
 	}
 	if s.loopWidthDp <= 0 {
 		s.loopWidthDp = 310
@@ -196,6 +210,7 @@ func (s *ideShell) syncWorkbenchDocks(wb *workbench.Shell, winWidthDp float32, d
 	wb.SetLeftOpen(s.ctrl.ShowLoopEditor || s.ctrl.ShowLeftDock)
 	wb.SetRightOpen(s.ctrl.ShowRightDock)
 	wb.SetBottomOpen(drawerExp)
+	s.maybePersistDockWidths(wb)
 }
 
 func (s *ideShell) buildWorkbenchMenus() []workbench.MenuSpec {
@@ -224,7 +239,7 @@ func (s *ideShell) buildWorkbenchMenus() []workbench.MenuSpec {
 			Items:   items,
 		})
 	}
-	return menus
+	return s.augmentWorkbenchMenus(menus)
 }
 
 func (s *ideShell) buildWorkbenchHeaderActions(winWidthDp float32, drawerExp bool) []workbench.HeaderActionSpec {
@@ -247,7 +262,7 @@ func (s *ideShell) buildWorkbenchHeaderActions(winWidthDp float32, drawerExp boo
 		themeLbl = "Dark"
 	}
 
-	return []workbench.HeaderActionSpec{
+	actions := []workbench.HeaderActionSpec{
 		{
 			Priority:   2,
 			MinWidthDp: 1320,
@@ -307,6 +322,10 @@ func (s *ideShell) buildWorkbenchHeaderActions(winWidthDp float32, drawerExp boo
 			},
 		},
 	}
+	if histAct, ok := s.undoHistoryHeaderAction(); ok {
+		actions = append(actions, histAct)
+	}
+	return actions
 }
 
 func (s *ideShell) layoutWorkbenchCenter(
@@ -523,6 +542,9 @@ func (s *ideShell) activeModalSlot() workbench.SlotFunc {
 		return func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 			return s.layoutConfirmModal(gtx, th)
 		}
+	}
+	if cr := s.activeCrashRecoveryModal(); cr != nil {
+		return cr
 	}
 	if s.ctrl != nil && s.ctrl.IsLockModalOpen() {
 		return func(gtx layout.Context, th *theme.Theme) layout.Dimensions {

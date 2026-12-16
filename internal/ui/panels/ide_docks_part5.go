@@ -152,6 +152,7 @@ func (p *IDEPropertyGridPanel) layoutPhysics(gtx layout.Context, th *theme.Theme
 		label string
 		val   string
 	}
+	propHdr, propRows := BuildPropulsionPhysicsKPIs(pr)
 	items := []kv{
 		{cat: true, label: "Aerodynamics (L0 / L2 VLM)"},
 		{label: "Design Mach", val: fmt.Sprintf("M %.2f", a.Mach)},
@@ -160,15 +161,17 @@ func (p *IDEPropertyGridPanel) layoutPhysics(gtx layout.Context, th *theme.Theme
 		{label: "CD Wave", val: fmt.Sprintf("%.4f", a.CDWave)},
 		{label: "CL_alpha", val: fmt.Sprintf("%.2f /rad", a.CLAlpha)},
 		{label: "Static Margin", val: fmt.Sprintf("%.1f%% MAC", sm)},
-		{cat: true, label: "Propulsion (Brayton)"},
-		{label: "Net Thrust", val: fmt.Sprintf("%.1f kN", pr.NetThrustKN)},
-		{label: "TSFC", val: fmt.Sprintf("%.1f g/kN·s", pr.TSFCgPerKNs)},
-		{label: "Afterburner", val: fmt.Sprintf("%v", pr.ABActive)},
-		{cat: true, label: "Structures & FSI"},
-		{label: "Wingbox Min MoS", val: minMoS},
-		{label: "Flutter Speed", val: flutter},
-		{label: "Load Factor", val: fmt.Sprintf("+%.1f / %.1f g", m.Structure.NLimitPos, m.Structure.NLimitNeg)},
+		{cat: true, label: propHdr},
 	}
+	for _, r := range propRows {
+		items = append(items, kv{label: r[0], val: r[1]})
+	}
+	items = append(items,
+		kv{cat: true, label: "Structures & FSI"},
+		kv{label: "Wingbox Min MoS", val: minMoS},
+		kv{label: "Flutter Speed", val: flutter},
+		kv{label: "Load Factor", val: fmt.Sprintf("+%.1f / %.1f g", m.Structure.NLimitPos, m.Structure.NLimitNeg)},
+	)
 	if c.ObservablesEnabled() && c.PluginManager().IsEnabled("observables-suite") {
 		for _, r := range ideDockObservablesRows(rcsFront, bvrDelta, c.RadarRAMLabel()) {
 			items = append(items, kv{cat: r.cat, label: r.label, val: r.val})

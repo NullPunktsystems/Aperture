@@ -349,12 +349,11 @@ func cloneWingSpec(w model.WingSpec) model.WingSpec {
 	return cp
 }
 
-// AddNeutralWingPrimitive appends a single neutral rectangular lifting surface
-// (Symmetric: false, NACA 0012, Sweep = 0, Dihedral = 0, OriginCAD.Y = 0)
-// without any paired center gap. Users toggle Mirror Y for paired aircraft
-// wings or RadialCount for rocket fins.
+// AddNeutralWingPrimitive appends a symmetric rectangular lifting surface
+// (Symmetric: true, NACA 0012, Sweep = 0, Dihedral = 0) attached to the primary
+// fuselage or origin on a blank canvas.
 func (c *Controller) AddNeutralWingPrimitive() {
-	c.AddWingPrimitive("main_wing", "Wing", 2.4, 1.2, 1.2, 0.0, 0.0, false, math3d.Vec3{})
+	c.AddWingPrimitive("main_wing", "Wing", 2.4, 1.2, 1.2, 0.0, 0.0, true, math3d.Vec3{})
 }
 
 // AddWingPrimitive appends a new wing/tail/canard primitive dynamically attached to
@@ -610,6 +609,9 @@ func (c *Controller) AddCanopyPrimitive() {
 // (or last) cross-section station +0.5m aft, or splits the active (or last) span
 // segment of the currently selected wing into two stations. Single Undo.
 func (c *Controller) ExtrudeSelected() bool {
+	if c.IsSelectionLocked() {
+		return false
+	}
 	sel := int(c.SelectedComp)
 	if sel <= 0 {
 		return false

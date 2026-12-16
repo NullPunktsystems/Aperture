@@ -82,17 +82,18 @@ func (s *ideShell) setDocTabByID(id string) {
 		}
 	}
 	s.ctrl.SetActiveWorkspaceTab(matchedWSID)
+	s.onWorkspaceTabChanged(matchedWSID)
 	switch normID {
 	case "design":
 		s.ctrl.SetWorkspace(uiapp.WorkspaceModel)
 	case "simulate", "aero":
-		s.ctrl.SetAnalyzeSubTab(0)
+		s.ctrl.SelectSimulateSubTabAsync(0, nil)
 	case "prop":
-		s.ctrl.SetAnalyzeSubTab(1)
+		s.ctrl.SelectSimulateSubTabAsync(1, nil)
 	case "struct":
-		s.ctrl.SetAnalyzeSubTab(2)
+		s.ctrl.SelectSimulateSubTabAsync(2, nil)
 	case "observables":
-		s.ctrl.SetAnalyzeSubTab(3)
+		s.ctrl.SelectSimulateSubTabAsync(3, nil)
 	case "flight":
 		s.ctrl.SetWorkspace(uiapp.WorkspaceFly)
 	case "optimize":
@@ -265,11 +266,13 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 			s.startSaveProjectAsDialog()
 		} else {
 			go func() {
+				_ = panels.SyncThreeViewToBundle(s.ctrl)
 				dest, err := s.ctrl.SaveActiveProject(context.Background())
 				if err != nil {
 					s.ctrl.LogConsole("FILE", "Save project failed: %v", err)
 					s.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("Save failed: %v", err), 5*time.Second)
 				} else {
+					s.RecordRecentProject(dest)
 					s.ctrl.LogConsole("FILE", "Saved project to %s", dest)
 					s.ctrl.PushToast(appbase.ToastSuccess, fmt.Sprintf("Saved %s", filepath.Base(dest)), 4*time.Second)
 				}
@@ -289,7 +292,7 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.startScreen.RefreshProjects()
 	case "new_blank":
 		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and create a new blank aircraft?", "Discard & New", func() {
-			_ = s.ctrl.LoadReferenceAircraft("blank")
+			s.ctrl.NewProjectAsync("blank", func(error) { s.ctrl.ClearSyncedBoard() })
 			s.ctrl.LogConsole("FILE", "Created new blank aircraft")
 		})
 	case "load_nara_x1":
@@ -304,17 +307,17 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		})
 	case "load_b747":
 		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load Boeing 747 Airliner?", "Discard & Load", func() {
-			_ = s.ctrl.LoadReferenceAircraft("ref2_b747")
+			s.ctrl.LoadPresetAsync("ref2_b747", nil)
 			s.ctrl.LogConsole("FILE", "Loaded Boeing 747 Airliner")
 		})
 	case "load_c172":
 		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load Cessna 172 Trainer?", "Discard & Load", func() {
-			_ = s.ctrl.LoadReferenceAircraft("ref1_c172")
+			s.ctrl.LoadPresetAsync("ref1_c172", nil)
 			s.ctrl.LogConsole("FILE", "Loaded Cessna 172 Trainer")
 		})
 	case "load_hale":
 		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load HALE UAV?", "Discard & Load", func() {
-			_ = s.ctrl.LoadReferenceAircraft("ref4_hale")
+			s.ctrl.LoadPresetAsync("ref4_hale", nil)
 			s.ctrl.LogConsole("FILE", "Loaded HALE UAV")
 		})
 	case "export_tdp":
@@ -364,12 +367,10 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 	case "cmd_palette":
 		s.ctrl.SetRailTool("search")
 	case "shade_edges":
-		s.ctrl.ViewportShading = gpuvk.ShadingPBRWithEdges
-		s.ctrl.Shading = swrast.ShadingMatte
-		s.ctrl.ShowRCSOverlay = false
-		s.ctrl.RebuildScene()
+		panels.SetViewportShading(s.ctrl, panels.UnifiedShadingEdges)
 	case "shade_rt":
 		s.ctrl.ShowRCSOverlay = false
+		s.ctrl.ViewportShading = gpuvk.ShadingPBRWithEdges
 		s.ctrl.Shading = swrast.ShadingPathTrace
 		s.ctrl.RebuildScene()
 	case "ai_copilot":
@@ -384,15 +385,15 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		}
 		s.ctrl.InvokeForeignApp("trace:edit_pcb", "np-board", boardID)
 	case "undo":
-		if err := s.ctrl.Undo(); err == nil {
+		if err := s.ctrl.UndoAny(); err == nil {
 			s.ctrl.LogConsole("EDIT", "Undo applied")
 		}
 	case "redo":
-		if err := s.ctrl.Redo(); err == nil {
+		if err := s.ctrl.RedoAny(); err == nil {
 			s.ctrl.LogConsole("EDIT", "Redo applied")
 		}
 	case "delete_selected":
-		s.ctrl.DeleteSelectedComponent()
+		s.ctrl.DeleteSelectedIfUnlocked()
 	case "mirror_selected_y":
 		s.ctrl.MirrorSelected("Y")
 	case "mirror_selected_x":
@@ -410,21 +411,26 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 	case "theme_dark":
 		if !s.th.Dark {
 			s.th.ToggleTheme()
+			_ = s.SavePreferencesNow()
 			s.ctrl.MarkDirty(uiapp.DirtyTheme | uiapp.DirtyCamera)
 		}
 	case "theme_light":
 		if s.th.Dark {
 			s.th.ToggleTheme()
+			_ = s.SavePreferencesNow()
 			s.ctrl.MarkDirty(uiapp.DirtyTheme | uiapp.DirtyCamera)
 		}
 	case "units_si":
 		s.th.Units = units.SystemSI
+		_ = s.SavePreferencesNow()
 		s.ctrl.MarkDirty(uiapp.DirtyTheme)
 	case "units_aviation":
 		s.th.Units = units.SystemAviation
+		_ = s.SavePreferencesNow()
 		s.ctrl.MarkDirty(uiapp.DirtyTheme)
 	case "units_imperial":
 		s.th.Units = units.SystemImperial
+		_ = s.SavePreferencesNow()
 		s.ctrl.MarkDirty(uiapp.DirtyTheme)
 	case "reload_schema":
 		if nextM, err := manifest.Load(s.opts.schemaPath); err != nil {
@@ -436,8 +442,10 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		}
 	case "workspace_standard":
 		s.ctrl.SetWorkspaceMode(uiapp.WorkspaceStandard)
+		_ = s.SavePreferencesNow()
 	case "workspace_expert":
 		s.ctrl.SetWorkspaceMode(uiapp.WorkspaceExpert)
+		_ = s.SavePreferencesNow()
 	case "toggle_local_frame":
 		s.ctrl.Viewport.LocalFrame = !s.ctrl.Viewport.LocalFrame
 		s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
@@ -462,10 +470,10 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		exp, _ := s.ctrl.BottomDrawerState()
 		s.ctrl.SetBottomDrawerExpanded(!exp)
 	case "toggle_right_dock":
-		s.ctrl.ShowRightDock = !s.ctrl.ShowRightDock
-		s.ctrl.MarkDirty(uiapp.DirtyLayout)
+		s.onUserToggleRightDock()
 	case "toggle_theme":
 		s.th.ToggleTheme()
+		_ = s.SavePreferencesNow()
 		s.ctrl.MarkDirty(uiapp.DirtyTheme | uiapp.DirtyCamera)
 	case "add_wing":
 		s.ctrl.AddNeutralWingPrimitive()
@@ -507,27 +515,20 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.pluginsModalOpen = !s.pluginsModalOpen
 		s.ctrl.MarkDirty(uiapp.DirtyLayout)
 	case "shade_solid":
-		s.ctrl.ShowRCSOverlay = false
-		s.ctrl.Shading = swrast.ShadingMatte
-		s.ctrl.RebuildScene()
+		panels.SetViewportShading(s.ctrl, panels.UnifiedShadingShaded)
 	case "shade_wire":
-		s.ctrl.ShowRCSOverlay = false
-		s.ctrl.Shading = swrast.ShadingWireframeHLR
-		s.ctrl.RebuildScene()
+		panels.SetViewportShading(s.ctrl, panels.UnifiedShadingWire)
 	case "shade_cp":
-		s.ctrl.ShowRCSOverlay = false
 		s.ctrl.Colormap = "coolwarm"
-		s.ctrl.Shading = swrast.ShadingColormap
-		s.ctrl.RebuildScene()
+		panels.SetViewportShading(s.ctrl, panels.UnifiedShadingColormap)
 	case "shade_rcs":
 		s.ctrl.ShowRCSOverlay = true
 		s.ctrl.Colormap = "turbo"
+		s.ctrl.ViewportShading = gpuvk.ShadingPBRWithEdges
 		s.ctrl.Shading = swrast.ShadingColormap
 		s.ctrl.RebuildScene()
 	case "shade_xray":
-		s.ctrl.ShowRCSOverlay = false
-		s.ctrl.Shading = swrast.ShadingXRay
-		s.ctrl.RebuildScene()
+		panels.SetViewportShading(s.ctrl, panels.UnifiedShadingXRay)
 	case "cam_iso":
 		s.ctrl.Camera.Snap(camera.PresetIso)
 		s.ctrl.MarkDirty(uiapp.DirtyCamera)
@@ -555,7 +556,7 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.ctrl.ShowMachCone = !s.ctrl.ShowMachCone
 		s.ctrl.RebuildScene()
 	case "solve_now":
-		s.ctrl.RefreshLivePhysics(context.Background())
+		s.ctrl.TriggerFullPhysicsRebuildAsync(nil)
 		s.ctrl.LogConsole("SOLVER", "%s", solveNowLogMessage())
 	case "sim_pitch_doublet":
 		s.ctrl.TriggerFlightManeuver("Pitch Doublet")
@@ -582,7 +583,9 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.ctrl.LogConsole("DIAG", "Model=%s Rev=%s Fus=%d Wings=%d Manifest=%s",
 			snap.Meta.Name, snap.Revision, len(snap.Geometry.Fuselages), len(snap.Geometry.Wings), s.appManifest.SourceLabel())
 	default:
-		s.execResearchCmd(cmdID)
+		if !s.dispatchB3Command(cmdID) {
+			s.execResearchCmd(cmdID)
+		}
 	}
 	s.ensureWorkbench().CloseMenu()
 	s.aircraftPickerOpen = false
@@ -727,7 +730,8 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				key.Filter{Name: "E", Optional: key.ModShortcut | key.ModShift},
 				key.Filter{Name: "W", Optional: key.ModShift},
 				key.Filter{Name: "A", Required: key.ModShift},
-				key.Filter{Name: "D", Required: key.ModShift},
+				key.Filter{Name: "D", Optional: key.ModShortcut | key.ModShift},
+				key.Filter{Name: key.NameF2},
 				key.Filter{Name: "Q", Required: key.ModShift},
 				key.Filter{Name: "B"},
 				key.Filter{Name: key.NameTab},
@@ -842,8 +846,14 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 					s.ctrl.StepSelectedRotation(2, -1)
 				}
 			case "D":
-				if ke.Modifiers.Contain(key.ModShift) && !textFocused {
+				if ke.Modifiers.Contain(key.ModShortcut) && !textFocused {
+					s.dispatchCommand("duplicate_selected")
+				} else if ke.Modifiers.Contain(key.ModShift) && !textFocused {
 					s.ctrl.StepSelectedRotation(2, +1)
+				}
+			case key.NameF2:
+				if ke.Modifiers == 0 && !textFocused {
+					s.dispatchCommand("rename_selected")
 				}
 			case "V":
 				if ke.Modifiers == 0 && !textFocused {
@@ -910,21 +920,13 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				if ke.Modifiers == key.ModShift && !textFocused {
 					s.ctrl.CenterSelectedOnAxis(0)
 				} else if ke.Modifiers == 0 && !textFocused {
-					if s.ctrl.Shading == swrast.ShadingXRay {
-						s.dispatchCommand("shade_solid")
-					} else {
-						s.dispatchCommand("shade_xray")
-					}
+					panels.ToggleXRayShading(s.ctrl)
 				}
 			case "W":
 				if ke.Modifiers.Contain(key.ModShift) && !textFocused {
 					s.ctrl.StepSelectedRotation(1, +1)
 				} else if ke.Modifiers == 0 && !textFocused {
-					if s.ctrl.Shading == swrast.ShadingWireframeHLR {
-						s.dispatchCommand("shade_solid")
-					} else {
-						s.dispatchCommand("shade_wire")
-					}
+					panels.ToggleWireframeShading(s.ctrl)
 				}
 			case key.NameF5:
 				s.dispatchCommand("solve_now")
@@ -932,13 +934,22 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				vp, _ := s.registry["viewport"].(*panels.ViewportPanel)
 				lp, _ := s.registry["loop_editor"].(*panels.LoopEditorPanel)
 				wb := s.ensureWorkbench()
-				if wb.OpenMenu() >= 0 || s.aircraftPickerOpen {
+				if vp != nil && vp.CancelActiveGizmoDrag() {
+					// Cancelled in-progress 3D gizmo/handle drag.
+				} else if s.dismissWave3Popovers() {
+					s.ctrl.MarkDirty(uiapp.DirtyLayout)
+				} else if wb.OpenMenu() >= 0 || s.aircraftPickerOpen {
 					wb.CloseMenu()
 					s.aircraftPickerOpen = false
 					s.ctrl.MarkDirty(uiapp.DirtyLayout)
 				} else if textFocused {
+					if s.featureTree != nil {
+						s.featureTree.DismissPopups()
+					}
 					gtx.Execute(key.FocusCmd{Tag: nil})
 					s.ctrl.MarkDirty(uiapp.DirtyLayout)
+				} else if s.featureTree != nil && s.featureTree.DismissPopups() {
+					// Closed Feature Tree context menu / rename / comment input.
 				} else if vp != nil && vp.DismissOpenPopups() {
 					// Closed viewport context menu / popover / Cycles overlay.
 				} else if isoOpen && isoPanel.DismissISOSheet() {

@@ -374,6 +374,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				log.Printf("warning: failed opening -open=%s: %v", openPath, err)
 			}
 		} else {
+			panels.SyncThreeViewFromBundle(ctrl)
 			ctrl.SetStartScreenOpen(false)
 			builtCustomTarget = true
 		}
@@ -545,6 +546,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	}
 	s.cmdPalette = panels.NewCommandPalette(ctrl, s.dispatchCommand)
 	s.registerCommands()
+	s.initWave3Seams()
 	startScreen.SetHeaderRight(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 		if s.licenseModal == nil {
 			return layout.Dimensions{}

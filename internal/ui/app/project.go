@@ -2,8 +2,11 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,15 +15,120 @@ import (
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
+	"github.com/NullPunktsystems/Aperture/pkg/airframevcs"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/kinematics"
 	"github.com/NullPunktsystems/Aperture/pkg/livery"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/server"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mechatronics"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
 )
+
+const (
+	bundleKeyControlMixer = "b5.control_mixer"
+	bundleKeyCustomMeshes = "b5.custom_meshes"
+	bundleKeyThreeView    = "b5.three_view"
+	bundleKeyMasks        = "b5.masks"
+	bundleKeyComments     = "b5.comments"
+	bundleKeyAeroProp     = "b5.aero_prop"
+	bundleKeyBoardSync    = "b5.board_sync"
+
+	// MaxEmbeddedMeshBytes caps embedded STL/OBJ payload size per mesh asset (16 MiB).
+	MaxEmbeddedMeshBytes = 16 << 20
+	// MaxThreeViewPNGBytes caps embedded 3-view reference PNG payload size per plane (8 MiB).
+	MaxThreeViewPNGBytes = 8 << 20
+)
+
+// CustomMeshAsset stores a custom imported .STL or .OBJ mesh reference and optional embedded bytes.
+type CustomMeshAsset struct {
+	ID         string      `json:"id"`
+	Name       string      `json:"name"`
+	Format     string      `json:"format"` // "stl" | "obj"
+	SourcePath string      `json:"source_path,omitempty"`
+	DataBase64 string      `json:"data_base64,omitempty"`
+	Transform  [16]float64 `json:"transform,omitempty"`
+}
+
+// ValidateCustomMeshAsset checks format, path traversal, and embedded byte size bounds.
+func ValidateCustomMeshAsset(a CustomMeshAsset) error {
+	if strings.TrimSpace(a.ID) == "" {
+		return errors.New("app: custom mesh id is required")
+	}
+	f := strings.ToLower(strings.TrimSpace(a.Format))
+	if f != "stl" && f != "obj" {
+		return fmt.Errorf("app: unsupported custom mesh format %q (must be stl or obj)", a.Format)
+	}
+	if p := strings.TrimSpace(a.SourcePath); p != "" {
+		if strings.ContainsAny(p, "\x00\r\n") {
+			return errors.New("app: invalid control character in custom mesh path")
+		}
+		clean := filepath.ToSlash(filepath.Clean(p))
+		for _, seg := range strings.Split(clean, "/") {
+			if seg == ".." {
+				return fmt.Errorf("app: path traversal rejected in custom mesh path %q", p)
+			}
+		}
+	}
+	if a.DataBase64 != "" {
+		if base64.StdEncoding.DecodedLen(len(a.DataBase64)) > MaxEmbeddedMeshBytes+4 {
+			return fmt.Errorf("app: custom mesh %q exceeds %d byte limit", a.ID, MaxEmbeddedMeshBytes)
+		}
+		raw, err := base64.StdEncoding.DecodeString(a.DataBase64)
+		if err != nil {
+			return fmt.Errorf("app: invalid base64 in custom mesh %q: %w", a.ID, err)
+		}
+		if len(raw) > MaxEmbeddedMeshBytes {
+			return fmt.Errorf("app: custom mesh %q exceeds %d byte limit", a.ID, MaxEmbeddedMeshBytes)
+		}
+	}
+	return nil
+}
+
+// ThreeViewPlane stores a calibrated 3-view reference PNG plane for CAD tracing (Stage-2 B2 seam).
+type ThreeViewPlane struct {
+	View          string  `json:"view"` // "top" | "side" | "front"
+	Name          string  `json:"name,omitempty"`
+	PNGDataBase64 string  `json:"png_data_base64,omitempty"`
+	WidthPx       int     `json:"width_px,omitempty"`
+	HeightPx      int     `json:"height_px,omitempty"`
+	OriginX       float64 `json:"origin_x,omitempty"`
+	OriginY       float64 `json:"origin_y,omitempty"`
+	OriginZ       float64 `json:"origin_z,omitempty"`
+	ScaleMPerPx   float64 `json:"scale_m_per_px,omitempty"`
+	Opacity       float64 `json:"opacity,omitempty"`
+	Visible       bool    `json:"visible"`
+}
+
+// ThreeViewOverlayBundle holds calibrated 3-view reference planes serialized in .aperture bundles.
+type ThreeViewOverlayBundle struct {
+	Visible bool             `json:"visible"`
+	Planes  []ThreeViewPlane `json:"planes,omitempty"`
+}
+
+type aeroPropSettingsBundle struct {
+	AeroMach     float64 `json:"aero_mach"`
+	AeroAltM     float64 `json:"aero_alt_m"`
+	PropPLA      float64 `json:"prop_pla"`
+	PropAltM     float64 `json:"prop_alt_m"`
+	FuelFraction float64 `json:"fuel_fraction"`
+}
+
+type workstationMaskBundle struct {
+	Hidden     map[string]bool `json:"hidden,omitempty"`
+	Suppressed map[string]bool `json:"suppressed,omitempty"`
+}
+
+type boardSyncBundle struct {
+	Board     mechatronics.MountedBoard       `json:"board"`
+	Standoffs []mechatronics.FastenerInstance `json:"standoffs,omitempty"`
+	Source    string                          `json:"source,omitempty"`
+	Summary   string                          `json:"summary,omitempty"`
+	MassG     float64                         `json:"mass_g,omitempty"`
+	PowerW    float64                         `json:"power_w,omitempty"`
+}
 
 // LocalProjectEntry describes a discovered .aperture project on disk.
 type LocalProjectEntry struct {
@@ -110,6 +218,15 @@ func ScanLocalProjects(dir string) []LocalProjectEntry {
 		}
 		enc, _ := storage.IsEncryptedVaultFile(fullPath)
 		displayName := strings.TrimSuffix(name, filepath.Ext(name))
+		if !enc && !fi.IsDir() {
+			if b, loadErr := storage.LoadProjectBundleFile(fullPath); loadErr == nil && b != nil {
+				var acName string
+				if b.Aircraft != nil {
+					acName = b.Aircraft.Meta.Name
+				}
+				displayName = HumanProjectTitle(b.Manifest.Name, acName, fullPath)
+			}
+		}
 		out = append(out, LocalProjectEntry{
 			Name:      displayName,
 			Path:      fullPath,
@@ -124,10 +241,15 @@ func ScanLocalProjects(dir string) []LocalProjectEntry {
 	return out
 }
 
-// BuildProjectBundle snapshots the active aircraft, hardware, livery, and settings.
+// BuildProjectBundle snapshots the active aircraft, hardware, livery, and all #87 project state.
 func (c *Controller) BuildProjectBundle() *storage.ProjectBundle {
 	c.mu.RLock()
 	snap := c.Store.Snapshot()
+	if snap != nil {
+		if cp, err := snap.Clone(); err == nil {
+			snap = cp
+		}
+	}
 	var hw *hardware.HardwareLayout
 	if c.LiveHardware != nil {
 		hw = c.LiveHardware.Clone()
@@ -137,11 +259,93 @@ func (c *Controller) BuildProjectBundle() *storage.ProjectBundle {
 		cp := c.ActiveLivery.Clone()
 		liv = &cp
 	}
-	name := c.ProjectName
-	if strings.TrimSpace(name) == "" {
-		name = snap.Meta.Name
+	name := HumanProjectTitle(c.ProjectName, snap.Meta.Name, c.ProjectPath)
+	mixer := c.ControlMixer
+	aeroProp := aeroPropSettingsBundle{
+		AeroMach:     c.AeroMach,
+		AeroAltM:     c.AeroAltM,
+		PropPLA:      c.PropPLA,
+		PropAltM:     c.PropAltM,
+		FuelFraction: c.FuelFraction,
 	}
+	boardPayload := boardSyncBundle{
+		Board:     c.SyncedBoard,
+		Standoffs: append([]mechatronics.FastenerInstance(nil), c.SyncedStandoffs...),
+		Source:    c.BoardSyncSource,
+		Summary:   c.LastBoardSyncSummary,
+		MassG:     c.SyncedBoardMassG,
+		PowerW:    c.SyncedBoardPowerW,
+	}
+	hasBoard := strings.TrimSpace(c.SyncedBoard.Board.ID) != "" || len(c.SyncedStandoffs) > 0 || strings.TrimSpace(c.BoardSyncSource) != ""
 	c.mu.RUnlock()
+
+	st := c.ensureB5State()
+	st.mu.RLock()
+	meshes := append([]CustomMeshAsset(nil), st.customMeshes...)
+	threeView := ThreeViewOverlayBundle{
+		Visible: st.threeView.Visible,
+		Planes:  append([]ThreeViewPlane(nil), st.threeView.Planes...),
+	}
+	st.mu.RUnlock()
+
+	c.workstationMu.RLock()
+	var masks workstationMaskBundle
+	var commentStore *airframevcs.CommentStore
+	if c.workstation != nil {
+		if len(c.workstation.HiddenFeatures) > 0 {
+			masks.Hidden = make(map[string]bool, len(c.workstation.HiddenFeatures))
+			for k, v := range c.workstation.HiddenFeatures {
+				if v {
+					masks.Hidden[k] = true
+				}
+			}
+		}
+		if len(c.workstation.SuppressedFeatures) > 0 {
+			masks.Suppressed = make(map[string]bool, len(c.workstation.SuppressedFeatures))
+			for k, v := range c.workstation.SuppressedFeatures {
+				if v {
+					masks.Suppressed[k] = true
+				}
+			}
+		}
+		commentStore = c.workstation.Comments
+	}
+	c.workstationMu.RUnlock()
+
+	settings := make(map[string]string, 7)
+	if mixer != nil {
+		if b, err := json.Marshal(mixer); err == nil {
+			settings[bundleKeyControlMixer] = string(b)
+		}
+	}
+	if len(meshes) > 0 {
+		if b, err := json.Marshal(meshes); err == nil {
+			settings[bundleKeyCustomMeshes] = string(b)
+		}
+	}
+	if threeView.Visible || len(threeView.Planes) > 0 {
+		if b, err := json.Marshal(threeView); err == nil {
+			settings[bundleKeyThreeView] = string(b)
+		}
+	}
+	if len(masks.Hidden) > 0 || len(masks.Suppressed) > 0 {
+		if b, err := json.Marshal(masks); err == nil {
+			settings[bundleKeyMasks] = string(b)
+		}
+	}
+	if commentStore != nil && len(commentStore.List()) > 0 {
+		if b, err := json.Marshal(commentStore); err == nil {
+			settings[bundleKeyComments] = string(b)
+		}
+	}
+	if b, err := json.Marshal(aeroProp); err == nil {
+		settings[bundleKeyAeroProp] = string(b)
+	}
+	if hasBoard {
+		if b, err := json.Marshal(boardPayload); err == nil {
+			settings[bundleKeyBoardSync] = string(b)
+		}
+	}
 
 	return &storage.ProjectBundle{
 		Schema: storage.SchemaProjectBundle,
@@ -153,6 +357,7 @@ func (c *Controller) BuildProjectBundle() *storage.ProjectBundle {
 		Aircraft: snap,
 		Hardware: hw,
 		Livery:   liv,
+		Settings: settings,
 		SavedAt:  time.Now().UTC(),
 	}
 }
@@ -252,10 +457,7 @@ func (c *Controller) ApplyProjectBundle(
 	c.Store = store
 	c.ActiveRefID = customRefIDForModel(bundle.Aircraft)
 	c.ProjectPath = localPath
-	c.ProjectName = bundle.Manifest.Name
-	if c.ProjectName == "" {
-		c.ProjectName = bundle.Aircraft.Meta.Name
-	}
+	c.ProjectName = HumanProjectTitle(bundle.Manifest.Name, bundle.Aircraft.Meta.Name, localPath)
 	c.projectEncrypted.Store(encrypted)
 	c.RemoteVaultID = remoteVaultID
 	c.RemoteVaultRev = remoteVaultRev
@@ -274,6 +476,44 @@ func (c *Controller) ApplyProjectBundle(
 		c.setHardwareAutoDefault(true)
 	}
 	c.LiveRig = kinematics.DefaultRigForModel(bundle.Aircraft)
+	c.ControlMixer = kinematics.DefaultMixerForModel(bundle.Aircraft)
+	if raw, ok := bundle.Settings[bundleKeyControlMixer]; ok && strings.TrimSpace(raw) != "" {
+		var mx kinematics.ControlMixer
+		if err := json.Unmarshal([]byte(raw), &mx); err == nil {
+			c.ControlMixer = &mx
+		}
+	}
+	if raw, ok := bundle.Settings[bundleKeyAeroProp]; ok && strings.TrimSpace(raw) != "" {
+		var ap aeroPropSettingsBundle
+		if err := json.Unmarshal([]byte(raw), &ap); err == nil {
+			if !math.IsNaN(ap.AeroMach) && !math.IsInf(ap.AeroMach, 0) && ap.AeroMach > 0 {
+				c.AeroMach = math.Max(0.02, math.Min(5.0, ap.AeroMach))
+			}
+			if !math.IsNaN(ap.AeroAltM) && !math.IsInf(ap.AeroAltM, 0) {
+				c.AeroAltM = math.Max(0.0, math.Min(25000.0, ap.AeroAltM))
+			}
+			if !math.IsNaN(ap.PropPLA) && !math.IsInf(ap.PropPLA, 0) {
+				c.PropPLA = math.Max(0.0, math.Min(1.5, ap.PropPLA))
+			}
+			if !math.IsNaN(ap.PropAltM) && !math.IsInf(ap.PropAltM, 0) {
+				c.PropAltM = math.Max(0.0, math.Min(25000.0, ap.PropAltM))
+			}
+			if !math.IsNaN(ap.FuelFraction) && !math.IsInf(ap.FuelFraction, 0) {
+				c.FuelFraction = math.Max(0.0, math.Min(1.0, ap.FuelFraction))
+			}
+		}
+	}
+	if raw, ok := bundle.Settings[bundleKeyBoardSync]; ok && strings.TrimSpace(raw) != "" {
+		var bs boardSyncBundle
+		if err := json.Unmarshal([]byte(raw), &bs); err == nil {
+			c.SyncedBoard = bs.Board
+			c.SyncedStandoffs = append([]mechatronics.FastenerInstance(nil), bs.Standoffs...)
+			c.BoardSyncSource = bs.Source
+			c.LastBoardSyncSummary = bs.Summary
+			c.SyncedBoardMassG = bs.MassG
+			c.SyncedBoardPowerW = bs.PowerW
+		}
+	}
 	c.baseHWCGValid = false
 	c.SelectedComp = 0
 	c.SelectedHardwareID = ""
@@ -282,6 +522,8 @@ func (c *Controller) ApplyProjectBundle(
 	c.showStartScreen.Store(false)
 	c.showLockModal.Store(false)
 	c.mu.Unlock()
+
+	c.restoreB5BundleExtras(bundle.Settings)
 
 	c.RefreshLivePhysics(context.Background())
 	if sc := c.Scene(); sc != nil && sc.Primary != nil {
@@ -576,6 +818,7 @@ func (c *Controller) SaveActiveProject(ctx context.Context) (string, error) {
 		if err := storage.SaveProjectEncryptedWithSecret(localPath, bundle, sb); err != nil {
 			return "", err
 		}
+		c.CleanupAutosave()
 		c.MarkSaved()
 		_, _ = c.DispatchPluginHook(ctx, userplugin.EventOnSave, map[string]any{"path": localPath, "encrypted": true})
 		return localPath, nil
@@ -584,6 +827,7 @@ func (c *Controller) SaveActiveProject(ctx context.Context) (string, error) {
 	if err := storage.SaveProjectBundleFile(localPath, bundle); err != nil {
 		return "", err
 	}
+	c.CleanupAutosave()
 	c.MarkSaved()
 	_, _ = c.DispatchPluginHook(ctx, userplugin.EventOnSave, map[string]any{"path": localPath, "encrypted": false})
 	return localPath, nil
@@ -629,6 +873,7 @@ func (c *Controller) SaveActiveProjectAs(ctx context.Context, targetPath string)
 	c.RemoteVaultRev = 0
 	c.mu.Unlock()
 
+	c.CleanupAutosave()
 	c.MarkSaved()
 	_, _ = c.DispatchPluginHook(ctx, userplugin.EventOnSave, map[string]any{"path": targetPath, "encrypted": enc})
 	if enc {
@@ -703,6 +948,8 @@ func (c *Controller) SetOrChangeVaultPassword(ctx context.Context, newPassword s
 // history and telemetry buffers, replaces active in-memory aircraft geometry with an
 // empty blank stub, triggers runtime.GC(), and returns to the Start Screen.
 func (c *Controller) LockVaultAndReturnToStart() {
+	c.StopAutosave(true)
+	c.CancelAllAsyncWorkers()
 	c.mu.Lock()
 	c.replaceVaultSecretLocked(nil)
 	c.ProjectPath = ""
@@ -735,6 +982,8 @@ func (c *Controller) LockVaultAndReturnToStart() {
 
 // WipeSecretsOnShutdown destroys any active off-heap SecretBuf on application exit.
 func (c *Controller) WipeSecretsOnShutdown() {
+	c.StopAutosave(true)
+	c.CancelAllAsyncWorkers()
 	c.mu.Lock()
 	c.replaceVaultSecretLocked(nil)
 	c.mu.Unlock()
