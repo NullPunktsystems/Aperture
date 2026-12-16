@@ -776,7 +776,7 @@ func layoutInspectorTabStrip(
 	clicks []widget.Clickable,
 	onSelect func(int),
 ) layout.Dimensions {
-	return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(4), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return components.SegmentedControl(gtx, th, labels, active, clicks, components.SegmentedOpts{
 			FullWidth: true,
 			HeightDp:  unit.Dp(26),
