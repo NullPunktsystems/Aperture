@@ -19,7 +19,14 @@ func (s *Server) CodeModeRegistry() (*codemode.Registry, error) {
 	if s == nil || s.core == nil {
 		return nil, errors.New("mcp: nil server")
 	}
-	return s.core.ToCodeModeRegistry(s.codeModeOptions()...)
+	reg, err := s.core.ToCodeModeRegistry(s.codeModeOptions()...)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.registerAeroPolicyTools(reg); err != nil {
+		return nil, err
+	}
+	return reg, nil
 }
 
 // CodeModeMCPServer builds a Gongjang-core Code-Mode (or Classic) MCP server
@@ -27,6 +34,10 @@ func (s *Server) CodeModeRegistry() (*codemode.Registry, error) {
 func (s *Server) CodeModeMCPServer(cfg codemodemcp.ServerConfig) (*codemodemcp.Server, error) {
 	if s == nil || s.core == nil {
 		return nil, errors.New("mcp: nil server")
+	}
+	reg, err := s.CodeModeRegistry()
+	if err != nil {
+		return nil, err
 	}
 	if strings.TrimSpace(cfg.AppName) == "" {
 		cfg.AppName = s.name
@@ -37,7 +48,7 @@ func (s *Server) CodeModeMCPServer(cfg codemodemcp.ServerConfig) (*codemodemcp.S
 	if cfg.Mode == "" {
 		cfg.Mode = codemodemcp.ModeCodeMode
 	}
-	return s.core.NewCodeModeMCPServer(cfg, s.codeModeOptions()...)
+	return codemodemcp.NewServer(reg, cfg), nil
 }
 
 // CodeModeCLIRunner builds a Gongjang-core CLI runner backed by all tools

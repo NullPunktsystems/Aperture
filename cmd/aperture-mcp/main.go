@@ -41,6 +41,7 @@ func main() {
 		httpAddr    = flag.String("http", "", "Serve Streamable HTTP/SSE on address (e.g. 127.0.0.1:8765); disables stdio")
 		authToken   = flag.String("auth-token", os.Getenv("APERTURE_MCP_TOKEN"), "Bearer auth token for Streamable HTTP transport")
 		modeFlag    = flag.String("mode", string(codemodemcp.ModeClassic), "MCP server mode: classic (default, full catalog) or codemode (3-tool search/execute/info)")
+		enablePlan  = flag.Bool("enable-plan", false, "Enable JS-free multi-step plan tool in Code-Mode MCP server")
 		readOnly    = flag.Bool("read-only", false, "Block mutating tools and allow only read-only/compute tools")
 		attachIDE   = flag.Bool("attach-ide", false, "Attach to a running Aperture Native IDE via Unix domain socket")
 		ideSocket   = flag.String("socket", "", "Explicit IDE Unix socket path (auto-discovered if empty)")
@@ -187,6 +188,7 @@ func main() {
 		ReadOnly:          *readOnly,
 		TierLabel:         string(licSt.Code),
 		ClassicUseAliases: true,
+		EnablePlanTool:    *enablePlan,
 	})
 	if err != nil {
 		log.Fatalf("aperture-mcp: init codemode server: %v", err)

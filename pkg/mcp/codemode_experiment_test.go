@@ -76,8 +76,9 @@ func TestCodeModeCatalogAndTokenSavings(t *testing.T) {
 		t.Fatalf("CodeModeRegistry: %v", err)
 	}
 	catalog := mcp.ToolSchemaRegistry()
-	if reg.Len() != len(catalog) {
-		t.Fatalf("ported tool count mismatch: got %d, want %d", reg.Len(), len(catalog))
+	wantMin := len(catalog) + mcp.AeroPolicyExtraToolCount
+	if reg.Len() != wantMin {
+		t.Fatalf("ported tool count mismatch: got %d, want %d (catalog=%d + aero_policy=%d)", reg.Len(), wantMin, len(catalog), mcp.AeroPolicyExtraToolCount)
 	}
 	for _, td := range catalog {
 		if _, ok := reg.Get(td.Name); !ok {
