@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
+	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	corehw "github.com/NullPunktsystems/Gongjang-core/pkg/hardware"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
@@ -268,51 +269,63 @@ func AircraftToEnvelope(m *model.AircraftModel) *corehw.Envelope {
 		Nacelles:       make([]corehw.NacelleSpec, 0, len(m.Geometry.Nacelles)),
 		MassItems:      make([]corehw.MassItemSpec, 0, len(m.MassItems)),
 	}
-	for _, f := range m.Geometry.Fuselages {
-		secs := make([]corehw.BodySection, len(f.Sections))
-		for i, s := range f.Sections {
-			secs[i] = corehw.BodySection{
-				StationX: s.StationX,
-				CenterZ:  s.CenterZ,
-				Width:    s.Width,
-				Height:   s.Height,
-				ExpTop:   s.ExpTop,
-				ExpBot:   s.ExpBot,
+	for _, rawF := range m.Geometry.Fuselages {
+		for _, f := range component.ExpandFuselageSpecs(rawF) {
+			rollRad := f.RotationDeg.X * math.Pi / 180.0
+			cosR, sinR := math.Abs(math.Cos(rollRad)), math.Abs(math.Sin(rollRad))
+			secs := make([]corehw.BodySection, len(f.Sections))
+			for i, s := range f.Sections {
+				w, h := s.Width, s.Height
+				if math.Abs(f.RotationDeg.X) > 1e-6 {
+					w = s.Width*cosR + s.Height*sinR
+					h = s.Width*sinR + s.Height*cosR
+				}
+				secs[i] = corehw.BodySection{
+					StationX: s.StationX,
+					CenterZ:  s.CenterZ,
+					Width:    w,
+					Height:   h,
+					ExpTop:   s.ExpTop,
+					ExpBot:   s.ExpBot,
+				}
 			}
+			env.Bodies = append(env.Bodies, corehw.BodyEnvelope{
+				ID:              f.ID,
+				Name:            f.Name,
+				Role:            f.Role,
+				OriginCAD:       f.OriginCAD,
+				Sections:        secs,
+				OpenAft:         f.OpenAft,
+				WallThicknessMM: f.EffectiveWallThicknessMM(),
+			})
 		}
-		env.Bodies = append(env.Bodies, corehw.BodyEnvelope{
-			ID:              f.ID,
-			Name:            f.Name,
-			Role:            f.Role,
-			OriginCAD:       f.OriginCAD,
-			Sections:        secs,
-			OpenAft:         f.OpenAft,
-			WallThicknessMM: f.EffectiveWallThicknessMM(),
-		})
 	}
-	for _, w := range m.Geometry.Wings {
-		secs := make([]corehw.SurfaceSection, len(w.Sections))
-		for i, s := range w.Sections {
-			secs[i] = corehw.SurfaceSection{
-				SpanY:       s.SpanY,
-				Chord:       s.Chord,
-				SweepRad:    s.SweepRad,
-				SweepFrac:   s.SweepFrac,
-				Dihedral:    s.Dihedral,
-				ThickMax:    s.Airfoil.ThickMax,
-				AirfoilCode: s.Airfoil.Code,
-				OffsetCAD:   s.OffsetCAD,
+	for _, rawW := range m.Geometry.Wings {
+		for _, w := range component.ExpandWingRadialSpecs(rawW) {
+			rollRad := w.RotationDeg.X * math.Pi / 180.0
+			secs := make([]corehw.SurfaceSection, len(w.Sections))
+			for i, s := range w.Sections {
+				secs[i] = corehw.SurfaceSection{
+					SpanY:       s.SpanY,
+					Chord:       s.Chord,
+					SweepRad:    s.SweepRad,
+					SweepFrac:   s.SweepFrac,
+					Dihedral:    s.Dihedral + rollRad,
+					ThickMax:    s.Airfoil.ThickMax,
+					AirfoilCode: s.Airfoil.Code,
+					OffsetCAD:   s.OffsetCAD,
+				}
 			}
+			env.Wings = append(env.Wings, corehw.SurfaceEnvelope{
+				ID:              w.ID,
+				Name:            w.Name,
+				Role:            w.Role,
+				Symmetric:       w.Symmetric,
+				OriginCAD:       w.OriginCAD,
+				Sections:        secs,
+				SkinThicknessMM: w.EffectiveSkinThicknessMM(),
+			})
 		}
-		env.Wings = append(env.Wings, corehw.SurfaceEnvelope{
-			ID:              w.ID,
-			Name:            w.Name,
-			Role:            w.Role,
-			Symmetric:       w.Symmetric,
-			OriginCAD:       w.OriginCAD,
-			Sections:        secs,
-			SkinThicknessMM: w.EffectiveSkinThicknessMM(),
-		})
 	}
 	for _, n := range m.Geometry.Nacelles {
 		env.Nacelles = append(env.Nacelles, corehw.NacelleSpec{

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,15 +8,11 @@ import (
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
+	bpbridge "github.com/NullPunktsystems/Aperture/pkg/blueprint/bridge"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cad"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
-	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
-	geomio "github.com/NullPunktsystems/Aperture/pkg/geom/io"
-	"github.com/NullPunktsystems/Aperture/pkg/geom/mesh"
-	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/appkit"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 )
@@ -205,37 +200,20 @@ func (c *Controller) ExportFormatToPath(formatID, outPath string) (string, error
 	if err := c.CheckExportLicense(id); err != nil {
 		return "", err
 	}
-	baseID := strings.TrimSpace(m.Meta.ID)
-	if baseID == "" {
-		baseID = "aperture_aircraft"
-	}
-
 	var data []byte
 	var err error
 
 	switch id {
 	case "pdf":
 		c.mu.RLock()
-		var firstSheet *vector.SheetDocument
-		if len(c.LiveBlueprint.Sheets) > 0 {
-			firstSheet = c.LiveBlueprint.Sheets[0]
-		}
+		sheets := append([]*vector.SheetDocument(nil), c.LiveBlueprint.Sheets...)
 		c.mu.RUnlock()
-		if firstSheet == nil {
+		if len(sheets) == 0 {
 			return "", fmt.Errorf("no blueprint sheet generated yet")
 		}
-		data, err = vector.ExportPDFA(firstSheet)
+		data, err = bpbridge.ExportMultiSheetPDF(sheets)
 	case "dxf":
-		c.mu.RLock()
-		var firstSheet *vector.SheetDocument
-		if len(c.LiveBlueprint.Sheets) > 0 {
-			firstSheet = c.LiveBlueprint.Sheets[0]
-		}
-		c.mu.RUnlock()
-		if firstSheet == nil {
-			return "", fmt.Errorf("no blueprint sheet generated yet")
-		}
-		data, err = vector.ExportDXF(firstSheet)
+		data, err = bpbridge.ExportModelDXF1To1(m)
 	case "step":
 		data, err = cad.ExportSTEPAP242(m, cad.STEPPMIOptions{})
 	case "iges":
@@ -245,10 +223,7 @@ func (c *Controller) ExportFormatToPath(formatID, outPath string) (string, error
 	case "3mf":
 		data, err = cad.ExportWindTunnel3MF(m, cad.WindTunnelModelOptions{})
 	case "gltf":
-		pm := buildCombinedExportMesh(m)
-		var buf bytes.Buffer
-		err = geomio.WriteGLTF2(&buf, pm, baseID)
-		data = buf.Bytes()
+		data, err = cad.ExportGLTF(m)
 	default:
 		return "", fmt.Errorf("unsupported export format %q", formatID)
 	}
@@ -266,43 +241,4 @@ func (c *Controller) ExportFormatToPath(formatID, outPath string) (string, error
 	c.PushToast(appbase.ToastSuccess, fmt.Sprintf("Exported %s to %s", strings.ToUpper(id), filepath.Base(outPath)), 4*time.Second)
 	c.MarkDirty(DirtyLayout)
 	return outPath, nil
-}
-
-func buildCombinedExportMesh(m *model.AircraftModel) *mesh.PanelMesh {
-	out := &mesh.PanelMesh{}
-	if m == nil {
-		return out
-	}
-	appendMesh := func(src *mesh.PanelMesh) {
-		if src == nil || len(src.Vertices) == 0 {
-			return
-		}
-		base := uint32(len(out.Vertices))
-		out.Vertices = append(out.Vertices, src.Vertices...)
-		for _, f := range src.Faces {
-			out.Faces = append(out.Faces, [4]uint32{f[0] + base, f[1] + base, f[2] + base, f[3] + base})
-		}
-		out.FaceIsTri = append(out.FaceIsTri, src.FaceIsTri...)
-		out.Normals = append(out.Normals, src.Normals...)
-		out.Areas = append(out.Areas, src.Areas...)
-		out.ComponentID = append(out.ComponentID, src.ComponentID...)
-		out.SurfaceID = append(out.SurfaceID, src.SurfaceID...)
-	}
-	for i, f := range m.Geometry.Fuselages {
-		if ef, err := component.EvaluateFuselage(f, 24); err == nil && ef != nil && len(ef.Rings) >= 2 {
-			rings := make([][]math3d.Vec3, len(ef.Rings))
-			for r, ring := range ef.Rings {
-				rings[r] = ring.Ring3D
-			}
-			appendMesh(mesh.BuildClosedLoftMesh(rings, uint32(i+1), 1))
-		}
-	}
-	for i, w := range m.Geometry.Wings {
-		if ew, err := component.EvaluateWing(w, 25); err == nil && ew != nil {
-			for _, wm := range mesh.BuildFullWingMeshes(ew, uint32(len(m.Geometry.Fuselages)+i+1), 1) {
-				appendMesh(wm)
-			}
-		}
-	}
-	return out
 }

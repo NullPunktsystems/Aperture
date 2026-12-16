@@ -152,7 +152,7 @@ func (c *Controller) RunAeroSweep(ctx context.Context) (*geombridge.AeroPolarSwe
 	if c == nil || c.Store == nil {
 		return nil, nil
 	}
-	m := c.Store.Snapshot()
+	m, _ := c.ActiveAircraftForPhysics()
 	if m == nil {
 		return nil, nil
 	}
@@ -201,12 +201,25 @@ func (c *Controller) LastAeroSweepSnapshot() *geombridge.AeroPolarSweepResult {
 	return nil
 }
 
+// LastCoupledTrimSnapshot returns the most recent RunCoupled1gTrim result for UI/export consumers.
+func (c *Controller) LastCoupledTrimSnapshot() *geombridge.CoupledTrimResult {
+	if c == nil {
+		return nil
+	}
+	aeroSweepMu.RLock()
+	defer aeroSweepMu.RUnlock()
+	if sess, ok := aeroSweepSessions[c]; ok {
+		return sess.lastTrim
+	}
+	return nil
+}
+
 // RunCoupled1gTrim solves L = W and Cm = 0 simultaneously on the active aircraft model (#94).
 func (c *Controller) RunCoupled1gTrim(ctx context.Context, massKg, airspeedMS float64) (*geombridge.CoupledTrimResult, error) {
 	if c == nil || c.Store == nil {
 		return nil, nil
 	}
-	m := c.Store.Snapshot()
+	m, _ := c.ActiveAircraftForPhysics()
 	if m == nil {
 		return nil, nil
 	}
@@ -258,7 +271,7 @@ func (c *Controller) RunActiveWingAirfoilLab(ctx context.Context, wingIdx int) (
 	if c == nil || c.Store == nil {
 		return nil, nil
 	}
-	m := c.Store.Snapshot()
+	m, _ := c.ActiveAircraftForPhysics()
 	if m == nil {
 		return nil, nil
 	}

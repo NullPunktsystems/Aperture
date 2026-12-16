@@ -586,6 +586,8 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	if hwSnap == nil {
 		hwSnap = hardware.DefaultLayoutForModel(m)
 	}
+	origHW := hwSnap
+	m, hwSnap = c.ActiveAircraftForPhysicsFrom(m, hwSnap)
 	if mach <= 0 {
 		mach = 0.65
 	}
@@ -698,7 +700,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 		return
 	}
 	if c.LiveHardware == nil {
-		c.LiveHardware = hwSnap
+		c.LiveHardware = origHW
 	}
 	if baseCGValid && !c.baseHWCGValid {
 		c.baseHWCGX = baseCGX

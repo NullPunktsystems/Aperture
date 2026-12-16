@@ -64,8 +64,8 @@ func TestEmbeddedManifestValidationAndSections(t *testing.T) {
 		}
 	}
 
-	// Verify all 7 export formats and primary tdp_zip.
-	wantExports := []string{"tdp_zip", "pdf", "step", "iges", "gltf", "3mf", "stl"}
+	// Verify all 8 export formats and primary tdp_zip.
+	wantExports := []string{"tdp_zip", "pdf", "step", "dxf", "iges", "gltf", "3mf", "stl"}
 	if len(m.Exports) != len(wantExports) {
 		t.Fatalf("len(Exports) = %d, want %d", len(m.Exports), len(wantExports))
 	}

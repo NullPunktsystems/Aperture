@@ -70,6 +70,7 @@ type PolarPointRow struct {
 	CL       float64 `json:"cl"`
 	CDTotal  float64 `json:"cd_total"`
 	CDi      float64 `json:"cd_i"`
+	Cm       float64 `json:"cm,omitempty"`
 	LOverD   float64 `json:"l_over_d"`
 }
 
@@ -313,6 +314,29 @@ func (c *Controller) BuildAeroPolarsExport() AeroPolarsExport {
 			LOverD:   ld,
 		})
 	}
+	if sweep := c.LastAeroSweepSnapshot(); sweep != nil && len(sweep.Points) > 0 {
+		if len(pts) == 0 {
+			for _, sp := range sweep.Points {
+				pts = append(pts, PolarPointRow{
+					AlphaDeg: finiteOrZero(sp.AlphaDeg),
+					CL:       finiteOrZero(sp.CL),
+					CDTotal:  finiteOrZero(sp.CD),
+					CDi:      finiteOrZero(sp.CDi),
+					Cm:       finiteOrZero(sp.Cm),
+					LOverD:   finiteOrZero(sp.LD),
+				})
+			}
+		} else {
+			for i := range pts {
+				for _, sp := range sweep.Points {
+					if math.Abs(sp.AlphaDeg-pts[i].AlphaDeg) < 0.05 {
+						pts[i].Cm = finiteOrZero(sp.Cm)
+						break
+					}
+				}
+			}
+		}
+	}
 	return AeroPolarsExport{
 		SchemaVersion: "aperture.aero_polars.v1",
 		ModelName:     mName,
@@ -392,6 +416,34 @@ func (c *Controller) BuildStabilityExport() StabilityExport {
 		DelayMarginS:             finiteOrZero(fl.Margins.DelayMarginS),
 		MIL9490Pass:              fl.Margins.MIL9490Pass,
 	}
+	if sweep := c.LastAeroSweepSnapshot(); sweep != nil {
+		sm := sweep.Stability
+		if out.CLAlpha == 0 && sm.CLAlpha != 0 {
+			out.CLAlpha = finiteOrZero(sm.CLAlpha)
+		}
+		if out.CmAlpha == 0 && sm.CmAlpha != 0 {
+			out.CmAlpha = finiteOrZero(sm.CmAlpha)
+		}
+		if out.CnBeta == 0 && sm.CnBeta != 0 {
+			out.CnBeta = finiteOrZero(sm.CnBeta)
+		}
+		if out.ClBeta == 0 && sm.ClBeta != 0 {
+			out.ClBeta = finiteOrZero(sm.ClBeta)
+		}
+		if out.XNP == 0 && sm.XNPM != 0 {
+			out.XNP = finiteOrZero(sm.XNPM)
+		}
+		if out.StaticMarginPct == 0 && sm.StaticMarginPct != 0 {
+			out.StaticMarginPct = finiteOrZero(sm.StaticMarginPct)
+		}
+	}
+	if tr := c.LastCoupledTrimSnapshot(); tr != nil && tr.Converged {
+		out.TrimAlphaDeg = finiteOrZero(tr.AlphaDeg)
+		out.TrimDeflDeg = finiteOrZero(tr.ControlDeflDeg)
+		out.TrimCL = finiteOrZero(tr.CLTrim)
+		out.TrimCD = finiteOrZero(tr.CDTrim)
+		out.TrimConverged = true
+	}
 	if fl.HQ != nil {
 		out.HQLevel = fl.HQ.OverallLevel
 		out.CooperHarper = fl.HQ.CooperHarperEst
@@ -427,6 +479,48 @@ func (c *Controller) BuildSAWEMassExport() SAWEMassExport {
 	if m != nil {
 		mName = m.Meta.Name
 		revID = string(m.Revision)
+	}
+	if sawe := c.LiveSAWEBreakdown(); len(sawe.Rows) > 0 || sawe.TotalMassKg > 0 {
+		rows := make([]SAWEMassRow, 0, len(sawe.Rows))
+		for _, r := range sawe.Rows {
+			rows = append(rows, SAWEMassRow{
+				ID:       r.ID,
+				Name:     r.Name,
+				Category: r.Group,
+				Source:   r.Source,
+				MassKg:   finiteOrZero(r.MassKg),
+				PctMTOW:  finiteOrZero(r.PctMTOW),
+				Xm:       finiteOrZero(r.CGCAD.X),
+				Ym:       finiteOrZero(r.CGCAD.Y),
+				Zm:       finiteOrZero(r.CGCAD.Z),
+				Ixx:      finiteOrZero(r.IxxKgM2),
+				Iyy:      finiteOrZero(r.IyyKgM2),
+				Izz:      finiteOrZero(r.IzzKgM2),
+				Ixz:      finiteOrZero(r.IxzKgM2),
+			})
+		}
+		byGroup := make(map[string]float64, len(sawe.Groups))
+		for _, g := range sawe.Groups {
+			byGroup[g.Group] = finiteOrZero(g.MassKg)
+		}
+		return SAWEMassExport{
+			SchemaVersion: "aperture.sawe_mass.v1",
+			ModelName:     mName,
+			RevisionID:    revID,
+			TotalMassKg:   finiteOrZero(sawe.TotalMassKg),
+			FuelKg:        finiteOrZero(sawe.FuelMassKg),
+			PayloadKg:     finiteOrZero(sawe.PayloadKg),
+			CGCAD:         [3]float64{finiteOrZero(sawe.CGCAD.X), finiteOrZero(sawe.CGCAD.Y), finiteOrZero(sawe.CGCAD.Z)},
+			CGPctMAC:      finiteOrZero(sawe.CGPctMAC),
+			Ixx:           finiteOrZero(sawe.IxxKgM2),
+			Iyy:           finiteOrZero(sawe.IyyKgM2),
+			Izz:           finiteOrZero(sawe.IzzKgM2),
+			Ixy:           finiteOrZero(lm.I.At(0, 1)),
+			Ixz:           finiteOrZero(sawe.IxzKgM2),
+			Iyz:           finiteOrZero(lm.I.At(1, 2)),
+			ByGroupKg:     byGroup,
+			Items:         rows,
+		}
 	}
 	totalKg := finiteOrZero(lm.MassKg)
 	var rows []SAWEMassRow
