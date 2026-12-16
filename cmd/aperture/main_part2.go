@@ -545,6 +545,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	}
 	s.cmdPalette = panels.NewCommandPalette(ctrl, s.dispatchCommand)
 	s.registerCommands()
+	s.initWave3Seams()
 	startScreen.SetHeaderRight(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 		if s.licenseModal == nil {
 			return layout.Dimensions{}

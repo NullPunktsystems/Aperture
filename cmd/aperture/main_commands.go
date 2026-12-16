@@ -87,13 +87,13 @@ func (s *ideShell) setDocTabByID(id string) {
 	case "design":
 		s.ctrl.SetWorkspace(uiapp.WorkspaceModel)
 	case "simulate", "aero":
-		s.ctrl.SetAnalyzeSubTab(0)
+		s.ctrl.SelectSimulateSubTabAsync(0, nil)
 	case "prop":
-		s.ctrl.SetAnalyzeSubTab(1)
+		s.ctrl.SelectSimulateSubTabAsync(1, nil)
 	case "struct":
-		s.ctrl.SetAnalyzeSubTab(2)
+		s.ctrl.SelectSimulateSubTabAsync(2, nil)
 	case "observables":
-		s.ctrl.SetAnalyzeSubTab(3)
+		s.ctrl.SelectSimulateSubTabAsync(3, nil)
 	case "flight":
 		s.ctrl.SetWorkspace(uiapp.WorkspaceFly)
 	case "optimize":
@@ -291,8 +291,7 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.startScreen.RefreshProjects()
 	case "new_blank":
 		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and create a new blank aircraft?", "Discard & New", func() {
-			_ = s.ctrl.LoadReferenceAircraft("blank")
-			s.ctrl.ClearSyncedBoard()
+			s.ctrl.NewProjectAsync("blank", func(error) { s.ctrl.ClearSyncedBoard() })
 			s.ctrl.LogConsole("FILE", "Created new blank aircraft")
 		})
 	case "load_nara_x1":
@@ -307,17 +306,17 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		})
 	case "load_b747":
 		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load Boeing 747 Airliner?", "Discard & Load", func() {
-			_ = s.ctrl.LoadReferenceAircraft("ref2_b747")
+			s.ctrl.LoadPresetAsync("ref2_b747", nil)
 			s.ctrl.LogConsole("FILE", "Loaded Boeing 747 Airliner")
 		})
 	case "load_c172":
 		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load Cessna 172 Trainer?", "Discard & Load", func() {
-			_ = s.ctrl.LoadReferenceAircraft("ref1_c172")
+			s.ctrl.LoadPresetAsync("ref1_c172", nil)
 			s.ctrl.LogConsole("FILE", "Loaded Cessna 172 Trainer")
 		})
 	case "load_hale":
 		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load HALE UAV?", "Discard & Load", func() {
-			_ = s.ctrl.LoadReferenceAircraft("ref4_hale")
+			s.ctrl.LoadPresetAsync("ref4_hale", nil)
 			s.ctrl.LogConsole("FILE", "Loaded HALE UAV")
 		})
 	case "export_tdp":
@@ -387,11 +386,11 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		}
 		s.ctrl.InvokeForeignApp("trace:edit_pcb", "np-board", boardID)
 	case "undo":
-		if err := s.ctrl.Undo(); err == nil {
+		if err := s.ctrl.UndoAny(); err == nil {
 			s.ctrl.LogConsole("EDIT", "Undo applied")
 		}
 	case "redo":
-		if err := s.ctrl.Redo(); err == nil {
+		if err := s.ctrl.RedoAny(); err == nil {
 			s.ctrl.LogConsole("EDIT", "Redo applied")
 		}
 	case "delete_selected":
@@ -565,7 +564,7 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.ctrl.ShowMachCone = !s.ctrl.ShowMachCone
 		s.ctrl.RebuildScene()
 	case "solve_now":
-		s.ctrl.RefreshLivePhysics(context.Background())
+		s.ctrl.TriggerFullPhysicsRebuildAsync(nil)
 		s.ctrl.LogConsole("SOLVER", "%s", solveNowLogMessage())
 	case "sim_pitch_doublet":
 		s.ctrl.TriggerFlightManeuver("Pitch Doublet")
@@ -929,21 +928,13 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				if ke.Modifiers == key.ModShift && !textFocused {
 					s.ctrl.CenterSelectedOnAxis(0)
 				} else if ke.Modifiers == 0 && !textFocused {
-					if s.ctrl.Shading == swrast.ShadingXRay {
-						s.dispatchCommand("shade_solid")
-					} else {
-						s.dispatchCommand("shade_xray")
-					}
+					panels.ToggleXRayShading(s.ctrl)
 				}
 			case "W":
 				if ke.Modifiers.Contain(key.ModShift) && !textFocused {
 					s.ctrl.StepSelectedRotation(1, +1)
 				} else if ke.Modifiers == 0 && !textFocused {
-					if s.ctrl.Shading == swrast.ShadingWireframeHLR {
-						s.dispatchCommand("shade_solid")
-					} else {
-						s.dispatchCommand("shade_wire")
-					}
+					panels.ToggleWireframeShading(s.ctrl)
 				}
 			case key.NameF5:
 				s.dispatchCommand("solve_now")
@@ -951,7 +942,9 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				vp, _ := s.registry["viewport"].(*panels.ViewportPanel)
 				lp, _ := s.registry["loop_editor"].(*panels.LoopEditorPanel)
 				wb := s.ensureWorkbench()
-				if wb.OpenMenu() >= 0 || s.aircraftPickerOpen {
+				if vp != nil && vp.CancelActiveGizmoDrag() {
+					// Cancelled in-progress 3D gizmo/handle drag.
+				} else if wb.OpenMenu() >= 0 || s.aircraftPickerOpen {
 					wb.CloseMenu()
 					s.aircraftPickerOpen = false
 					s.ctrl.MarkDirty(uiapp.DirtyLayout)

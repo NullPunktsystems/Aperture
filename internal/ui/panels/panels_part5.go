@@ -94,7 +94,7 @@ func (p *ViewportPanel) beginGizmoDrag(axis int) {
 }
 
 func (p *ViewportPanel) beginGizmoDragAt(axis int, pos f32.Point, physW, physH int) {
-	if p.ctrl == nil || (!isGizmoAxisHit(axis) && (axis < gizmoHitPlaneXY || axis > gizmoHitPlaneYZ)) {
+	if p.ctrl == nil || p.ctrl.IsSelectionLocked() || (!isGizmoAxisHit(axis) && (axis < gizmoHitPlaneXY || axis > gizmoHitPlaneYZ)) {
 		return
 	}
 	p.ctrl.CancelBackgroundRefresh()

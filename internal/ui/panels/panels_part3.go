@@ -290,6 +290,21 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 				})
 			}
 		}
+		if h := getVPTplHooks(p); h != nil {
+			h.mu.Lock()
+			onTpl := h.onAddPartTpl
+			h.mu.Unlock()
+			if onTpl != nil {
+				items = append(items, components.MenuItem{Divider: true}, components.MenuItem{
+					Label: "Template Library...",
+					Click: &h.addPartClick,
+					OnClick: func() {
+						p.addMenuOpen = false
+						onTpl()
+					},
+				})
+			}
+		}
 		popMacro := op.Record(gtx.Ops)
 		pgtx := gtx
 		pgtx.Constraints.Min = image.Point{}

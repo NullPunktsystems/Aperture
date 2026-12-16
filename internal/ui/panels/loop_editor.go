@@ -320,6 +320,21 @@ func (p *LoopEditorPanel) layoutLoopActionStrip(
 					p.SetCSEUnderlayEnabled(!underlayOn)
 				})
 			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				h := getLPTplHooks(p)
+				if h == nil {
+					return layout.Dimensions{}
+				}
+				h.mu.Lock()
+				onTpl := h.onLoopTpl
+				h.mu.Unlock()
+				if onTpl == nil {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.Button(gtx, th, &h.loopClick, "Templates", components.ButtonSecondary, components.ButtonCompact, false, onTpl)
+				})
+			}),
 		)
 	})
 }

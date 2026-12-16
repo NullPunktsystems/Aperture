@@ -482,7 +482,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 				tb = append(tb, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return components.Button(gtx, th, &p.plaClicks[idx], plaLabels[idx], components.ButtonSecondary, components.ButtonCompact, plaIdx == idx, func() {
-							p.ctrl.SetPropCondition(plaVals[idx], alt)
+							p.ctrl.SetPropConditionAsync(plaVals[idx], alt, nil)
 						})
 					})
 				}))
@@ -496,7 +496,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 				tb = append(tb, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return components.Button(gtx, th, &p.altClicks[idx], altLabels[idx], components.ButtonSecondary, components.ButtonCompact, altIdx == idx, func() {
-							p.ctrl.SetPropCondition(pla, altVals[idx])
+							p.ctrl.SetPropConditionAsync(pla, altVals[idx], nil)
 						})
 					})
 				}))
@@ -604,7 +604,7 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			case 4:
 				return p.layoutSizing(gtx, th)
 			case 5:
-				return p.materials.Layout(gtx, th)
+				return p.materials.LayoutWithController(gtx, th, p.ctrl)
 			default:
 				var xPos, yPos, xNeg, yNeg []float64
 				for _, pt := range vn.ManeuverPos {

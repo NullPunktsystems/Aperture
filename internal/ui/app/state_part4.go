@@ -325,6 +325,10 @@ func (c *Controller) ToggleMirrorSelected() bool {
 // hardware items in a single undoable command (supporting Ctrl+Z), clears selection,
 // and rebuilds the scene.
 func (c *Controller) DeleteSelectedComponent() bool {
+	if c.IsSelectionLocked() {
+		c.LogConsole("LOCK", "Selection is locked — unlock (L) before deleting")
+		return false
+	}
 	compIDs, hwIDs := c.SelectedSnapshots()
 	if len(compIDs) == 0 && len(hwIDs) == 0 {
 		return false

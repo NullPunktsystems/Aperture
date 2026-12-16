@@ -106,6 +106,8 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 	var popoverSlot workbench.SlotFunc
 	if s.aircraftPickerOpen {
 		popoverSlot = s.layoutAircraftPickerPopover
+	} else if tplPop := s.activeTemplatesPopover(); tplPop != nil {
+		popoverSlot = tplPop
 	} else if uhPop := s.activeUndoHistoryPopover(); uhPop != nil {
 		popoverSlot = uhPop
 	} else if s.licenseModal != nil && s.licenseModal.IsPopoverOpen() {
