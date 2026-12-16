@@ -6,9 +6,9 @@ import (
 	"strings"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
+	"github.com/NullPunktsystems/Aperture/pkg/aero"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/kinematics"
-	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
 const (
@@ -186,16 +186,6 @@ func (c *Controller) loadPresetOrTemplateAsync(refID string, clearProjectPath bo
 		if defaultRAM == "" {
 			defaultRAM = "PEC"
 		}
-		store, err := model.NewStore(m)
-		if err != nil {
-			if c.isLatestLaneGen(AsyncLaneProjectLoad, gen) {
-				c.bgComputing.Store(false)
-			}
-			if onDone != nil {
-				onDone(err)
-			}
-			return
-		}
 
 		liv := defaultLiveryForRef(canonicalID, m)
 		rig := kinematics.DefaultRigForModel(m)
@@ -218,7 +208,14 @@ func (c *Controller) loadPresetOrTemplateAsync(refID string, clearProjectPath bo
 			}
 			return
 		}
-		c.Store = store
+		if err := c.Store.Reset(m); err != nil {
+			c.bgComputing.Store(false)
+			c.mu.Unlock()
+			if onDone != nil {
+				onDone(err)
+			}
+			return
+		}
 		c.ActiveRefID = canonicalID
 		if clearProjectPath {
 			c.ProjectPath = ""
@@ -262,15 +259,33 @@ func (c *Controller) loadPresetOrTemplateAsync(refID string, clearProjectPath bo
 			}
 			return
 		}
-		if sc := c.Scene(); sc != nil && sc.Primary != nil {
-			c.Camera.FitBBox(sc.Primary.BBox)
-		}
+		c.ensureB5State().pendingCameraFit.Store(true)
 		c.bgComputing.Store(false)
 		c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCamera | DirtyCharts)
 		if onDone != nil {
 			onDone(nil)
 		}
 	})
+}
+
+// ConsumePendingCameraFit atomically consumes a deferred UI-thread camera FitBBox
+// request produced by background preset/project loads (#88).
+func (c *Controller) ConsumePendingCameraFit() bool {
+	if c == nil {
+		return false
+	}
+	return c.ensureB5State().pendingCameraFit.Swap(false)
+}
+
+// AeroFieldMesh returns the latest live VLM/L3 AeroFieldMesh computed by RefreshLivePhysics (#85).
+func (c *Controller) AeroFieldMesh() *aero.AeroFieldMesh {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	fm := c.LiveAero.FieldMesh
+	c.mu.RUnlock()
+	return fm
 }
 
 // SetPropConditionAsync updates PropPLA and PropAltM immediately on the UI thread

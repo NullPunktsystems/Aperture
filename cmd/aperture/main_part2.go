@@ -374,6 +374,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				log.Printf("warning: failed opening -open=%s: %v", openPath, err)
 			}
 		} else {
+			panels.SyncThreeViewFromBundle(ctrl)
 			ctrl.SetStartScreenOpen(false)
 			builtCustomTarget = true
 		}

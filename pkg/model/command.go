@@ -211,6 +211,40 @@ func NewStore(initial *AircraftModel) (*Store, error) {
 	return s, nil
 }
 
+// Reset atomically replaces the store's active model and clears its history DAG
+// in-place under lock, keeping concurrent lock-free Snapshot() callers race-free.
+// All prior undo/redo history nodes are discarded cleanly.
+func (s *Store) Reset(initial *AircraftModel) error {
+	if s == nil {
+		return errors.New("model: cannot reset nil Store")
+	}
+	if initial == nil {
+		return errors.New("model: cannot reset with nil initial model")
+	}
+	cp, err := initial.Clone()
+	if err != nil {
+		return err
+	}
+	if err := cp.Finalize(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if s.maxHistory <= 0 {
+		s.maxHistory = MaxHistorySteps
+	}
+	s.nodes = map[RevisionID]*HistoryNode{
+		cp.Revision: {
+			Rev:   cp.Revision,
+			Model: cp,
+		},
+	}
+	s.order = []RevisionID{cp.Revision}
+	s.redoStack = s.redoStack[:0]
+	s.current.Store(cp)
+	s.mu.Unlock()
+	return nil
+}
+
 // SetMaxHistory overrides the maximum retained history nodes (clamped to [1, MaxHistorySteps]).
 func (s *Store) SetMaxHistory(n int) {
 	if s == nil {

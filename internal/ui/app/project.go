@@ -245,6 +245,11 @@ func ScanLocalProjects(dir string) []LocalProjectEntry {
 func (c *Controller) BuildProjectBundle() *storage.ProjectBundle {
 	c.mu.RLock()
 	snap := c.Store.Snapshot()
+	if snap != nil {
+		if cp, err := snap.Clone(); err == nil {
+			snap = cp
+		}
+	}
 	var hw *hardware.HardwareLayout
 	if c.LiveHardware != nil {
 		hw = c.LiveHardware.Clone()

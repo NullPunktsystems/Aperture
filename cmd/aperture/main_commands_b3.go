@@ -13,6 +13,7 @@ import (
 
 	"gioui.org/layout"
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
@@ -492,6 +493,7 @@ func (s *ideShell) dispatchB3Command(cmdID string) bool {
 				s.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("Open recent failed: %v", err), 5*time.Second)
 				return
 			}
+			panels.SyncThreeViewFromBundle(s.ctrl)
 			s.RecordRecentProject(target)
 			s.ctrl.LogConsole("FILE", "Opened recent project %s", filepath.Base(target))
 		})

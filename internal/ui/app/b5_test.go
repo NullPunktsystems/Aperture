@@ -478,10 +478,14 @@ func TestB5_ProjectBundleFullRoundTripAndLegacyCompat(t *testing.T) {
 
 	// Backward compatibility: load legacy bundle with Settings == nil.
 	legacyPath := filepath.Join(dir, "legacy.aperture")
+	legacyAC, err := ctrl.Store.Snapshot().Clone()
+	if err != nil {
+		t.Fatalf("Clone legacy aircraft: %v", err)
+	}
 	legacyBundle := &storage.ProjectBundle{
 		Schema:   storage.SchemaProjectBundle,
 		Manifest: storage.ProjectManifest{Schema: model.SchemaProject, Name: "Legacy Airframe"},
-		Aircraft: ctrl.Store.Snapshot(),
+		Aircraft: legacyAC,
 		Settings: nil,
 	}
 	if err := storage.SaveProjectBundleFile(legacyPath, legacyBundle); err != nil {

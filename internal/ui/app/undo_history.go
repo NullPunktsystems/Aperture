@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
@@ -72,12 +73,14 @@ type b5State struct {
 	autosaveRunning bool
 	lastAutosaveRev uint64
 	recoveryPath    string
+	preAutosaveHook func()
 
 	// #88 Cancellable background worker lanes.
-	workersMu    sync.Mutex
-	workerCancel map[string]context.CancelFunc
-	workerGen    map[string]uint64
-	workerWG     sync.WaitGroup
+	workersMu        sync.Mutex
+	workerCancel     map[string]context.CancelFunc
+	workerGen        map[string]uint64
+	workerWG         sync.WaitGroup
+	pendingCameraFit atomic.Bool
 }
 
 func (c *Controller) ensureB5State() *b5State {

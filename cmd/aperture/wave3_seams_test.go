@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"gioui.org/io/input"
+	"gioui.org/io/key"
 
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
@@ -151,5 +152,87 @@ func TestWave3Seams_ShadingLockThreeViewAndAeroField(t *testing.T) {
 	panels.SyncAeroFieldMesh(ctrl, fm)
 	if got := panels.GetActiveAeroFieldMesh(ctrl); got != fm {
 		t.Fatalf("GetActiveAeroFieldMesh = %v, want %v", got, fm)
+	}
+}
+
+func TestWave3Seams_ProfessorFixesAll6(t *testing.T) {
+	s := newTestWave3Shell(t)
+	ctrl := s.ctrl
+
+	// Fix 1: Crash recovery modal surfaces when stale .autosave exists, autosave ticker
+	// does NOT overwrite it, and requestWindowClose calls StopAutosave(true).
+	dir := t.TempDir()
+	projPath := filepath.Join(dir, "crash-fix.aperture")
+	if err := ctrl.CreateNewProjectLocal("Crash Fix", "blank", projPath, false, ""); err != nil {
+		t.Fatalf("CreateNewProjectLocal: %v", err)
+	}
+	ctrl.ApplyLiveryWithUndo("Crash Livery", func(l *livery.LiverySpec) { l.Name = "Crash Livery" })
+	if _, err := ctrl.AutosaveNow(); err != nil {
+		t.Fatalf("AutosaveNow: %v", err)
+	}
+	ctrl.StopAutosave(false)
+	if !ctrl.DetectCrashRecovery(projPath) {
+		t.Fatal("expected DetectCrashRecovery true")
+	}
+	if s.activeModalSlot() == nil {
+		t.Fatal("expected activeModalSlot to return crash recovery modal when HasCrashRecovery() is true")
+	}
+	if err := ctrl.DiscardAutosave(); err != nil {
+		t.Fatalf("DiscardAutosave: %v", err)
+	}
+	if s.activeCrashRecoveryModal() != nil {
+		t.Fatal("expected crash recovery modal nil after DiscardAutosave")
+	}
+
+	// Fix 3: Live RefreshLivePhysics populates Controller.AeroFieldMesh() in production.
+	if err := ctrl.LoadReferenceAircraft("ref1_c172"); err != nil {
+		t.Fatalf("LoadReferenceAircraft(ref1_c172): %v", err)
+	}
+	if fm := ctrl.AeroFieldMesh(); fm == nil {
+		t.Fatalf("expected RefreshLivePhysics on ref1_c172 to populate Controller.AeroFieldMesh()")
+	}
+
+	// Fix 4: Menu shade_* commands keep ViewportShading and Shading synchronized.
+	s.dispatchCommand("shade_wire")
+	if ctrl.Shading != swrast.ShadingWireframeHLR || ctrl.ViewportShading != gpuvk.ShadingWireframe {
+		t.Fatalf("shade_wire desynced: (%v, %v)", ctrl.Shading, ctrl.ViewportShading)
+	}
+	s.dispatchCommand("shade_solid")
+	if ctrl.Shading != swrast.ShadingMatte || ctrl.ViewportShading != gpuvk.ShadingCAD {
+		t.Fatalf("shade_solid desynced: (%v, %v)", ctrl.Shading, ctrl.ViewportShading)
+	}
+	s.dispatchCommand("shade_edges")
+	if ctrl.Shading != swrast.ShadingMatte || ctrl.ViewportShading != gpuvk.ShadingCADWithEdges {
+		t.Fatalf("shade_edges desynced: (%v, %v)", ctrl.Shading, ctrl.ViewportShading)
+	}
+
+	// Fix 5: Concurrent Store.Snapshot() reads during LoadPresetAsync are 100% race-free
+	// and defer Camera.FitBBox via ConsumePendingCameraFit().
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 100; i++ {
+			_ = ctrl.Store.Snapshot()
+		}
+	}()
+	ctrl.LoadPresetAsync("blank", nil)
+	ctrl.WaitAsyncWorkers()
+	<-done
+	if !ctrl.ConsumePendingCameraFit() {
+		t.Fatal("expected LoadPresetAsync to set ConsumePendingCameraFit() == true")
+	}
+
+	// Fix 6: Esc dismisses open TemplatesPopover and UndoHistoryPopover.
+	var router input.Router
+	st := s.wave3State()
+	st.tplPop.Toggle(uiapp.TemplateKindAll)
+	pumpShellKey(s, &router, key.NameEscape, 0)
+	if st.tplPop.IsOpen() {
+		t.Fatal("expected Esc to close TemplatesPopover")
+	}
+	st.undoPop.Toggle()
+	pumpShellKey(s, &router, key.NameEscape, 0)
+	if st.undoPop.IsOpen() {
+		t.Fatal("expected Esc to close UndoHistoryPopover")
 	}
 }

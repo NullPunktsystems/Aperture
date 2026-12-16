@@ -80,6 +80,11 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 	if s.ctrl.ConsumeLicenseModalRequest() && s.licenseModal != nil {
 		s.licenseModal.Open()
 	}
+	if s.ctrl.ConsumePendingCameraFit() {
+		if sc := s.ctrl.Scene(); sc != nil && sc.Primary != nil {
+			s.ctrl.Camera.FitBBox(sc.Primary.BBox)
+		}
+	}
 
 	winWidthDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
 	drawerExp, _ := s.ctrl.BottomDrawerState()
@@ -537,6 +542,9 @@ func (s *ideShell) activeModalSlot() workbench.SlotFunc {
 		return func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 			return s.layoutConfirmModal(gtx, th)
 		}
+	}
+	if cr := s.activeCrashRecoveryModal(); cr != nil {
+		return cr
 	}
 	if s.ctrl != nil && s.ctrl.IsLockModalOpen() {
 		return func(gtx layout.Context, th *theme.Theme) layout.Dimensions {

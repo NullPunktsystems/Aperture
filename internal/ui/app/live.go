@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
+	"github.com/NullPunktsystems/Aperture/pkg/aero"
 	"github.com/NullPunktsystems/Aperture/pkg/atmo"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
 	"github.com/NullPunktsystems/Aperture/pkg/fcs"
@@ -79,6 +80,7 @@ type LiveAeroState struct {
 	PanelDCp        []float64
 	PanelSpanN      int
 	PanelChordN     int
+	FieldMesh       *aero.AeroFieldMesh
 	ElapsedMs       float64
 }
 

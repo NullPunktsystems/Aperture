@@ -190,6 +190,7 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach, altM flo
 	cdw := finiteOrZero(rep.CDWave + hwDeltas.DeltaCDWave)
 	st.CruiseCL = finiteOrZero(rep.CL)
 	st.CruiseCDi = finiteOrZero(rep.CDi)
+	st.FieldMesh = rep.FieldMesh
 	st.CD0Total = cd0
 	st.CD0Comp = finiteOrZero(rep.L0.CD0Comp)
 	st.CD0Leak = finiteOrZero(rep.L0.CD0LeakProt)

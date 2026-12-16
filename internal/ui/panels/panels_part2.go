@@ -632,7 +632,11 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	}
 
 	if effectiveShading == swrast.ShadingColormap && renderScene != nil {
-		if fm := GetActiveAeroFieldMesh(p.ctrl); fm != nil {
+		fm := GetActiveAeroFieldMesh(p.ctrl)
+		if fm == nil {
+			fm = p.ctrl.AeroFieldMesh()
+		}
+		if fm != nil {
 			if ov := BuildAeroFieldMeshCpOverlay(renderScene.Primary, fm); ov != nil {
 				scCopy := *renderScene
 				scCopy.Aero = ov

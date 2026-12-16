@@ -266,6 +266,7 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 			s.startSaveProjectAsDialog()
 		} else {
 			go func() {
+				_ = panels.SyncThreeViewToBundle(s.ctrl)
 				dest, err := s.ctrl.SaveActiveProject(context.Background())
 				if err != nil {
 					s.ctrl.LogConsole("FILE", "Save project failed: %v", err)
@@ -366,12 +367,10 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 	case "cmd_palette":
 		s.ctrl.SetRailTool("search")
 	case "shade_edges":
-		s.ctrl.ViewportShading = gpuvk.ShadingPBRWithEdges
-		s.ctrl.Shading = swrast.ShadingMatte
-		s.ctrl.ShowRCSOverlay = false
-		s.ctrl.RebuildScene()
+		panels.SetViewportShading(s.ctrl, panels.UnifiedShadingEdges)
 	case "shade_rt":
 		s.ctrl.ShowRCSOverlay = false
+		s.ctrl.ViewportShading = gpuvk.ShadingPBRWithEdges
 		s.ctrl.Shading = swrast.ShadingPathTrace
 		s.ctrl.RebuildScene()
 	case "ai_copilot":
@@ -516,27 +515,20 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.pluginsModalOpen = !s.pluginsModalOpen
 		s.ctrl.MarkDirty(uiapp.DirtyLayout)
 	case "shade_solid":
-		s.ctrl.ShowRCSOverlay = false
-		s.ctrl.Shading = swrast.ShadingMatte
-		s.ctrl.RebuildScene()
+		panels.SetViewportShading(s.ctrl, panels.UnifiedShadingShaded)
 	case "shade_wire":
-		s.ctrl.ShowRCSOverlay = false
-		s.ctrl.Shading = swrast.ShadingWireframeHLR
-		s.ctrl.RebuildScene()
+		panels.SetViewportShading(s.ctrl, panels.UnifiedShadingWire)
 	case "shade_cp":
-		s.ctrl.ShowRCSOverlay = false
 		s.ctrl.Colormap = "coolwarm"
-		s.ctrl.Shading = swrast.ShadingColormap
-		s.ctrl.RebuildScene()
+		panels.SetViewportShading(s.ctrl, panels.UnifiedShadingColormap)
 	case "shade_rcs":
 		s.ctrl.ShowRCSOverlay = true
 		s.ctrl.Colormap = "turbo"
+		s.ctrl.ViewportShading = gpuvk.ShadingPBRWithEdges
 		s.ctrl.Shading = swrast.ShadingColormap
 		s.ctrl.RebuildScene()
 	case "shade_xray":
-		s.ctrl.ShowRCSOverlay = false
-		s.ctrl.Shading = swrast.ShadingXRay
-		s.ctrl.RebuildScene()
+		panels.SetViewportShading(s.ctrl, panels.UnifiedShadingXRay)
 	case "cam_iso":
 		s.ctrl.Camera.Snap(camera.PresetIso)
 		s.ctrl.MarkDirty(uiapp.DirtyCamera)
@@ -944,6 +936,8 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				wb := s.ensureWorkbench()
 				if vp != nil && vp.CancelActiveGizmoDrag() {
 					// Cancelled in-progress 3D gizmo/handle drag.
+				} else if s.dismissWave3Popovers() {
+					s.ctrl.MarkDirty(uiapp.DirtyLayout)
 				} else if wb.OpenMenu() >= 0 || s.aircraftPickerOpen {
 					wb.CloseMenu()
 					s.aircraftPickerOpen = false

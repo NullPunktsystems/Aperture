@@ -105,10 +105,29 @@ func (c *Controller) AutosavePath() string {
 	return filepath.Join(dir, scratchAutosaveFilename)
 }
 
+// SetPreAutosaveHook registers a callback invoked before AutosaveNow builds the
+// ProjectBundle (used to flush UI-side 3-view calibration state into the bundle).
+func (c *Controller) SetPreAutosaveHook(fn func()) {
+	if c == nil {
+		return
+	}
+	st := c.ensureB5State()
+	st.mu.Lock()
+	st.preAutosaveHook = fn
+	st.mu.Unlock()
+}
+
 // AutosaveNow atomically writes the active project bundle to its .aperture.autosave path.
 func (c *Controller) AutosaveNow() (string, error) {
 	if c == nil || c.Store == nil {
 		return "", errors.New("app: controller not initialized")
+	}
+	st := c.ensureB5State()
+	st.mu.RLock()
+	preHook := st.preAutosaveHook
+	st.mu.RUnlock()
+	if preHook != nil {
+		preHook()
 	}
 	dst := c.AutosavePath()
 	bundle := c.BuildProjectBundle()
@@ -136,7 +155,6 @@ func (c *Controller) AutosaveNow() (string, error) {
 		}
 	}
 
-	st := c.ensureB5State()
 	st.mu.Lock()
 	st.lastAutosaveRev = curRev
 	st.mu.Unlock()
@@ -170,7 +188,7 @@ func (c *Controller) StartAutosave(interval time.Duration) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if !c.Dirty() {
+				if c.HasCrashRecovery() || !c.Dirty() {
 					continue
 				}
 				c.mu.RLock()
