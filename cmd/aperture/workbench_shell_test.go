@@ -338,8 +338,8 @@ func TestWorkbenchShellResponsiveStatusBarTruncation(t *testing.T) {
 	// Compact (< 1440dp, >= 1100dp): ShortLabel used (perfLabel and compact units).
 	compact := workbench.ResolveStatusItems(items, 1280)
 	for _, it := range compact {
-		if strings.HasPrefix(it.Text, "Vulkan:") && len(it.Text) > 36 {
-			t.Fatalf("compact(1280dp): expected shortened backend label, got %q", it.Text)
+		if strings.HasPrefix(it.Text, "Vulkan:") {
+			t.Fatalf("compact(1280dp): expected GPU item to use compact ShortLabel, got %q", it.Text)
 		}
 	}
 

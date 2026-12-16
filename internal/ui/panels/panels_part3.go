@@ -97,9 +97,9 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 			return components.ToolSep(gtx, th)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Button(gtx, th, &p.hudXRay, "X-Ray", components.ButtonSecondary, components.ButtonCompact, isXRay, func() {
+			return components.Button(gtx, th, &p.hudXRay, "X-Ray", components.ButtonGhost, components.ButtonCompact, isXRay, func() {
 				ToggleXRayShading(c)
-			})
+			}, components.ButtonOpts{AccentTint: true})
 		}),
 	}
 	rightDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx, rightChildren...)
@@ -227,11 +227,13 @@ func (p *ViewportPanel) LayoutFloatingBottomSecondary(gtx layout.Context, th *th
 				},
 			)
 		}),
-		layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Button(gtx, th, &p.hudXRay, "X-Ray", components.ButtonSecondary, components.ButtonCompact, isXRay, func() {
+			return components.ToolSep(gtx, th)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Button(gtx, th, &p.hudXRay, "X-Ray", components.ButtonGhost, components.ButtonCompact, isXRay, func() {
 				ToggleXRayShading(c)
-			})
+			}, components.ButtonOpts{AccentTint: true})
 		}),
 	}
 	if onToggleConsole != nil {

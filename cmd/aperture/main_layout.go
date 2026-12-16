@@ -108,10 +108,10 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 			gapPx := gtx.Dp(unit.Dp(8))
 			chrome := s.ctrl.ActiveTabChrome()
 			if chrome.ShowToolRail {
-				leftInsetPx = marginPx + gtx.Dp(unit.Dp(44)) + gapPx
+				leftInsetPx = marginPx + gtx.Dp(unit.Dp(42)) + gapPx
 			}
 			if s.ctrl.ShowLeftDock || s.ctrl.ShowLoopEditor {
-				leftInsetPx = max(leftInsetPx, marginPx+gtx.Dp(unit.Dp(44))+gapPx) + gtx.Dp(unit.Dp(wb.LeftWidthDp())) + gapPx
+				leftInsetPx = max(leftInsetPx, marginPx+gtx.Dp(unit.Dp(42))+gapPx) + gtx.Dp(unit.Dp(wb.LeftWidthDp())) + gapPx
 			}
 			if s.ctrl.ShowRightDock {
 				rightInsetPx = marginPx + gtx.Dp(unit.Dp(wb.RightWidthDp())) + gapPx
@@ -499,11 +499,7 @@ func (s *ideShell) buildWorkbenchStatusItems() []workbench.StatusItem {
 	if backendLbl == "" {
 		backendLbl = "CPU: swrast"
 	}
-	backendShort := backendLbl
-	if len(backendShort) > 26 {
-		backendShort = backendShort[:23] + "..."
-	}
-	gpuPerf := backendShort + " · " + perfLabel
+	gpuPerf := backendLbl + " · " + perfLabel
 	if s.ctrl.Shading == swrast.ShadingPathTrace {
 		samples, hasGPU := s.ctrl.LiveRTProgress()
 		rtText := "RT CPU"
@@ -514,7 +510,7 @@ func (s *ideShell) buildWorkbenchStatusItems() []workbench.StatusItem {
 				rtText = fmt.Sprintf("RT %d/%d", samples, panels.LiveRTMaxSamples)
 			}
 		}
-		gpuPerf = backendShort + " · " + rtText
+		gpuPerf = backendLbl + " · " + rtText
 	}
 
 	unitsSync := s.th.Units.String() + " · " + syncText
