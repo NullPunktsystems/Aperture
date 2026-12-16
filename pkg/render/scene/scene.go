@@ -138,6 +138,16 @@ func BuildFailingCompMap(m *model.AircraftModel, failingIDs []string) map[uint32
 		}
 		compID++
 	}
+	for i, n := range m.Geometry.Nacelles {
+		nid := strings.ToLower(strings.TrimSpace(n.ID))
+		fallback := fmt.Sprintf("nacelle_%d", i)
+		if _, ok := want[nid]; ok && nid != "" {
+			out[compID] = true
+		} else if _, ok := want[fallback]; ok {
+			out[compID] = true
+		}
+		compID++
+	}
 	if len(out) == 0 {
 		return nil
 	}
@@ -175,6 +185,14 @@ func BuildComponentNames(m *model.AircraftModel) map[uint32]string {
 		}
 		if name == "" {
 			name = "main_wing"
+		}
+		out[compID] = name
+		compID++
+	}
+	for _, n := range m.Geometry.Nacelles {
+		name := n.ID
+		if name == "" {
+			name = "nacelle"
 		}
 		out[compID] = name
 		compID++

@@ -318,6 +318,7 @@ type wingSectionAnchor struct {
 	sFrac   float64
 	x, y, z float64
 	chord   float64
+	twist   float64 // rad: WingSpec.Incidence + WingSection.TwistRad
 	ny, nz  float64
 	airfoil model.AirfoilSpec
 }
@@ -325,9 +326,25 @@ type wingSectionAnchor struct {
 type wingStationSample struct {
 	xs, ys, zs float64
 	chord      float64
+	twist      float64
 	ny, nz     float64
 	bayIdx     int
 	bayV       float64
+}
+
+func (st wingStationSample) localToCAD(xc, zc float64) math3d.Vec3 {
+	xr := xc
+	zr := zc
+	if st.twist != 0 {
+		sinTw, cosTw := math.Sincos(st.twist)
+		xr = xc*cosTw + zc*sinTw
+		zr = -xc*sinTw + zc*cosTw
+	}
+	return math3d.Vec3{
+		X: st.xs + xr,
+		Y: st.ys + st.ny*zr,
+		Z: st.zs + st.nz*zr,
+	}
 }
 
 func buildWingAnchors(w model.WingSpec, dihedrals []float64, sign float64) ([]wingSectionAnchor, float64) {
@@ -363,6 +380,10 @@ func buildWingAnchors(w model.WingSpec, dihedrals []float64, sign float64) ([]wi
 		if totalSpan > 1e-6 {
 			sFrac = (sec.SpanY - spanStart) / totalSpan
 		}
+		twist := w.Incidence + sec.TwistRad
+		if math.IsNaN(twist) || math.IsInf(twist, 0) {
+			twist = 0
+		}
 		anchors[i] = wingSectionAnchor{
 			spanY:   sec.SpanY,
 			sFrac:   sFrac,
@@ -370,6 +391,7 @@ func buildWingAnchors(w model.WingSpec, dihedrals []float64, sign float64) ([]wi
 			y:       yLE + sign*sec.OffsetCAD.Y,
 			z:       zLE + sec.OffsetCAD.Z,
 			chord:   sec.Chord,
+			twist:   twist,
 			ny:      -sign * sinN,
 			nz:      cosN,
 			airfoil: sec.Airfoil,
@@ -413,6 +435,7 @@ func evalWingStationAtS(anchors []wingSectionAnchor, sFrac float64) wingStationS
 		ys:     a0.y + v*(a1.y-a0.y),
 		zs:     a0.z + v*(a1.z-a0.z),
 		chord:  a0.chord + v*(a1.chord-a0.chord),
+		twist:  a0.twist + v*(a1.twist-a0.twist),
 		ny:     ny,
 		nz:     nz,
 		bayIdx: bay,
@@ -454,9 +477,9 @@ func evalStationPoints(anchors []wingSectionAnchor, st wingStationSample, us []f
 	uPts = make([]math3d.Vec3, len(us))
 	lPts = make([]math3d.Vec3, len(us))
 	for j, u := range us {
-		px := st.xs + u*st.chord
-		uPts[j] = math3d.Vec3{X: px, Y: st.ys + st.ny*zu[j], Z: st.zs + st.nz*zu[j]}
-		lPts[j] = math3d.Vec3{X: px, Y: st.ys + st.ny*zl[j], Z: st.zs + st.nz*zl[j]}
+		xc := u * st.chord
+		uPts[j] = st.localToCAD(xc, zu[j])
+		lPts[j] = st.localToCAD(xc, zl[j])
 	}
 	return uPts, lPts
 }
@@ -560,15 +583,21 @@ func appendHingeClevisBracket(
 		uMin = math.Max(0.45, cs.uCove-0.018)
 		uMax = math.Min(0.96, cs.uMoveEdge+0.022)
 	}
-	xMid := st.xs + 0.5*(uMin+uMax)*st.chord
+	xcMid := 0.5 * (uMin + uMax) * st.chord
 	hx := 0.5 * (uMax - uMin) * st.chord
 	hy := math.Max(0.009, math.Min(0.016, st.chord*0.0045))
 	hz := math.Max(0.006, math.Min(0.024, halfT*0.46))
 
 	ex := math3d.Vec3{X: 1, Y: 0, Z: 0}
 	ez := math3d.Vec3{X: 0, Y: st.ny, Z: st.nz}.Normalized()
+	if st.twist != 0 {
+		sinTw, cosTw := math.Sincos(st.twist)
+		exTw := ex.Scale(cosTw).Sub(ez.Scale(sinTw)).Normalized()
+		ezTw := ex.Scale(sinTw).Add(ez.Scale(cosTw)).Normalized()
+		ex, ez = exTw, ezTw
+	}
 	ey := ez.Cross(ex).Normalized() // ex x ey = ez (right-handed)
-	center := math3d.Vec3{X: xMid, Y: st.ys + st.ny*zc, Z: st.zs + st.nz*zc}
+	center := st.localToCAD(xcMid, zc)
 	appendOrientedBox(mb, center, ex, ey, ez, hx, hy, hz, compID, panelID, PanelFlagHingeGroove)
 }
 
@@ -625,11 +654,7 @@ func appendControlSurfaceBody(
 			dn := nLocal - nHinge
 			rx := dx*cosT + dn*sinT
 			rn := -dx*sinT + dn*cosT
-			return math3d.Vec3{
-				X: xHinge + rx,
-				Y: st.ys + st.ny*(nHinge+rn),
-				Z: st.zs + st.nz*(nHinge+rn),
-			}
+			return st.localToCAD((xHinge-st.xs)+rx, nHinge+rn)
 		}
 
 		if !cs.isLE {

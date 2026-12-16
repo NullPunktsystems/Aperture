@@ -19,11 +19,20 @@ func runIndexedParallel(n, workers int, fn func(i int)) {
 	compute.RunIndexedParallel(n, workers, fn)
 }
 
+type previewCompKind uint8
+
+const (
+	previewCompFuselage previewCompKind = iota
+	previewCompWing
+	previewCompNacelle
+)
+
 type previewCompJob struct {
-	compID uint32
-	isWing bool
-	fuse   model.FuselageSpec
-	wing   model.WingSpec
+	compID  uint32
+	kind    previewCompKind
+	fuse    model.FuselageSpec
+	wing    model.WingSpec
+	nacelle model.NacelleSpec
 }
 
 type previewCompResult struct {
@@ -43,7 +52,18 @@ func estimatePreviewMeshTriangles(m *model.AircraftModel) int {
 	for _, w := range m.Geometry.Wings {
 		est += estimateWingTriangles(w)
 	}
+	for _, n := range m.Geometry.Nacelles {
+		est += estimateNacelleTriangles(n)
+	}
 	return est
+}
+
+func estimateNacelleTriangles(n model.NacelleSpec) int {
+	sides := 1
+	if n.Symmetric && math.Abs(n.OriginCAD.Y) > 1e-4 {
+		sides = 2
+	}
+	return sides * 3200
 }
 
 func estimateFuselageTriangles(f model.FuselageSpec) int {
@@ -81,9 +101,12 @@ func buildPreviewComponentJob(
 	defl ControlDeflections,
 ) previewCompResult {
 	var estTris int
-	if job.isWing {
+	switch job.kind {
+	case previewCompWing:
 		estTris = estimateWingTriangles(job.wing)
-	} else {
+	case previewCompNacelle:
+		estTris = estimateNacelleTriangles(job.nacelle)
+	default:
 		estTris = estimateFuselageTriangles(job.fuse)
 	}
 	mb := &MeshBuffer{
@@ -97,7 +120,8 @@ func buildPreviewComponentJob(
 	localPanelID := uint32(0)
 	var poleRecs []poleFanRecord
 
-	if !job.isWing {
+	switch job.kind {
+	case previewCompFuselage:
 		f := job.fuse
 		appendOneFuse := func(fs model.FuselageSpec) {
 			startTri := mb.TriangleCount()
@@ -124,7 +148,7 @@ func buildPreviewComponentJob(
 			mir.RotationDeg = math3d.Vec3{X: -f.RotationDeg.X, Y: f.RotationDeg.Y, Z: -f.RotationDeg.Z}
 			appendOneFuse(mir)
 		}
-	} else {
+	case previewCompWing:
 		w := job.wing
 		if w.RadialCount >= 2 {
 			wSingle := w
@@ -148,6 +172,8 @@ func buildPreviewComponentJob(
 				rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), w.OriginCAD, w.RotationDeg, w.Symmetric)
 			}
 		}
+	case previewCompNacelle:
+		appendNacelleWithPoleRecs(mb, job.nacelle, job.compID, &localPanelID, &poleRecs)
 	}
 
 	// Each component owns a unique ComponentID, and ComputeSmoothNormals buckets
@@ -162,7 +188,7 @@ func buildPreviewComponentJob(
 	return previewCompResult{
 		mb:         mb,
 		panelCount: localPanelID,
-		isWing:     job.isWing,
+		isWing:     job.kind == previewCompWing,
 	}
 }
 
@@ -181,13 +207,13 @@ func BuildAircraftPreviewMeshWithWorkers(
 		return &MeshBuffer{BBox: math3d.EmptyBBox3()}
 	}
 
-	jobs := make([]previewCompJob, 0, len(m.Geometry.Fuselages)+len(m.Geometry.Wings))
+	jobs := make([]previewCompJob, 0, len(m.Geometry.Fuselages)+len(m.Geometry.Wings)+len(m.Geometry.Nacelles))
 	compID := uint32(1)
 	for _, f := range m.Geometry.Fuselages {
 		if skipCompIDs == nil || !skipCompIDs[compID] {
 			jobs = append(jobs, previewCompJob{
 				compID: compID,
-				isWing: false,
+				kind:   previewCompFuselage,
 				fuse:   f,
 			})
 		}
@@ -197,8 +223,18 @@ func BuildAircraftPreviewMeshWithWorkers(
 		if skipCompIDs == nil || !skipCompIDs[compID] {
 			jobs = append(jobs, previewCompJob{
 				compID: compID,
-				isWing: true,
+				kind:   previewCompWing,
 				wing:   w,
+			})
+		}
+		compID++
+	}
+	for _, n := range m.Geometry.Nacelles {
+		if skipCompIDs == nil || !skipCompIDs[compID] {
+			jobs = append(jobs, previewCompJob{
+				compID:  compID,
+				kind:    previewCompNacelle,
+				nacelle: n,
 			})
 		}
 		compID++

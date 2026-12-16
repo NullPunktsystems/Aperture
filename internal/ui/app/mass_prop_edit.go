@@ -300,7 +300,13 @@ func (c *Controller) AddNoseconePrimitive(law string, lengthM, baseDiaM float64)
 			return nil
 		},
 	}
-	return c.CommitEditInteractive(cmd) == nil
+	if c.CommitEditInteractive(cmd) != nil {
+		return false
+	}
+	c.SelectedHardwareID = ""
+	c.SelectedComp = uint32(idx)
+	c.RebuildScene()
+	return true
 }
 
 // SetFuselageNosecone regenerates nosecone loft stations for fuselage fIdx with Undo/Redo.
@@ -389,8 +395,19 @@ func (c *Controller) SetWingRadialCount(wIdx, count int) bool {
 		count = 8
 	}
 	prev := cur.Geometry.Wings[wIdx].RadialCount
+	prevOrigin := cur.Geometry.Wings[wIdx].OriginCAD
 	if prev == count {
 		return false
+	}
+	nextOrigin := prevOrigin
+	if count >= 2 {
+		wCopy := cur.Geometry.Wings[wIdx]
+		wCopy.RadialCount = count
+		rBody := component.LocalBodyRadiusAtX(cur.Geometry.Fuselages, wCopy.OriginCAD.X)
+		if rBody > 1e-6 {
+			wCopy = component.OffsetRadialFinOutsideBody(wCopy, rBody)
+			nextOrigin = wCopy.OriginCAD
+		}
 	}
 	cmd := &model.FuncCommand{
 		CmdID: fmt.Sprintf("wing-radial-%d", wIdx),
@@ -399,12 +416,14 @@ func (c *Controller) SetWingRadialCount(wIdx, count int) bool {
 		DoFn: func(m *model.AircraftModel) error {
 			if wIdx < len(m.Geometry.Wings) {
 				m.Geometry.Wings[wIdx].RadialCount = count
+				m.Geometry.Wings[wIdx].OriginCAD = nextOrigin
 			}
 			return nil
 		},
 		UndoFn: func(m *model.AircraftModel) error {
 			if wIdx < len(m.Geometry.Wings) {
 				m.Geometry.Wings[wIdx].RadialCount = prev
+				m.Geometry.Wings[wIdx].OriginCAD = prevOrigin
 			}
 			return nil
 		},
@@ -512,50 +531,16 @@ func (c *Controller) AddNacellePrimitive() bool {
 			return nil
 		},
 	}
-	return c.CommitEditInteractive(cmd) == nil
-}
-
-// AddPropellerPrimitive adds a propeller nacelle + electric BEMT propulsion spec if none exists.
-func (c *Controller) AddPropellerPrimitive() bool {
-	cur := c.Store.Snapshot()
-	if cur == nil {
+	if c.CommitEditInteractive(cmd) != nil {
 		return false
 	}
-	idx := len(cur.Geometry.Nacelles) + 1
-	nac := model.NacelleSpec{
-		ID:         fmt.Sprintf("propeller_%d", idx),
-		Name:       fmt.Sprintf("Propeller Drive %d", idx),
-		OriginCAD:  math3d.Vec3{X: 0.0, Y: 0.0, Z: 0.0},
-		Length:     0.35,
-		InletDia:   0.14,
-		MaxDia:     0.18,
-		ExitDia:    0.12,
-		InletType:  "pitot",
-		NozzleType: "convergent",
-		Symmetric:  false,
-	}
-	hadProp := len(cur.Propulsion) > 0
-	prevProp := append([]model.PropulsionSpec(nil), cur.Propulsion...)
-	cmd := &model.FuncCommand{
-		CmdID: fmt.Sprintf("add-propeller-%d", idx),
-		Desc:  fmt.Sprintf("Add %s", nac.Name),
-		Paths: []string{"geometry.nacelles", "propulsion"},
-		DoFn: func(m *model.AircraftModel) error {
-			m.Geometry.Nacelles = append(m.Geometry.Nacelles, nac)
-			if !hadProp {
-				m.Propulsion = []model.PropulsionSpec{defaultPropulsionSpecForType("electric")}
-			}
-			return nil
-		},
-		UndoFn: func(m *model.AircraftModel) error {
-			if len(m.Geometry.Nacelles) > 0 {
-				m.Geometry.Nacelles = m.Geometry.Nacelles[:len(m.Geometry.Nacelles)-1]
-			}
-			m.Propulsion = append([]model.PropulsionSpec(nil), prevProp...)
-			return nil
-		},
-	}
-	return c.CommitEditInteractive(cmd) == nil
+	c.SelectNacelle(idx - 1)
+	return true
+}
+
+// AddPropellerPrimitive adds a parametric 3D propeller nacelle + electric BEMT propulsion spec if none exists.
+func (c *Controller) AddPropellerPrimitive() bool {
+	return c.AddParametricPropeller(0.45, 0.27, 2, 0.08, component.PropConfigTractor)
 }
 
 func buildScaledBEMTProp(diamM float64, blades int) prop.BEMTPropSpec {
