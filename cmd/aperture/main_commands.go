@@ -82,6 +82,7 @@ func (s *ideShell) setDocTabByID(id string) {
 		}
 	}
 	s.ctrl.SetActiveWorkspaceTab(matchedWSID)
+	s.onWorkspaceTabChanged(matchedWSID)
 	switch normID {
 	case "design":
 		s.ctrl.SetWorkspace(uiapp.WorkspaceModel)
@@ -270,6 +271,7 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 					s.ctrl.LogConsole("FILE", "Save project failed: %v", err)
 					s.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("Save failed: %v", err), 5*time.Second)
 				} else {
+					s.RecordRecentProject(dest)
 					s.ctrl.LogConsole("FILE", "Saved project to %s", dest)
 					s.ctrl.PushToast(appbase.ToastSuccess, fmt.Sprintf("Saved %s", filepath.Base(dest)), 4*time.Second)
 				}
@@ -290,6 +292,7 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 	case "new_blank":
 		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and create a new blank aircraft?", "Discard & New", func() {
 			_ = s.ctrl.LoadReferenceAircraft("blank")
+			s.ctrl.ClearSyncedBoard()
 			s.ctrl.LogConsole("FILE", "Created new blank aircraft")
 		})
 	case "load_nara_x1":
@@ -392,7 +395,7 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 			s.ctrl.LogConsole("EDIT", "Redo applied")
 		}
 	case "delete_selected":
-		s.ctrl.DeleteSelectedComponent()
+		s.ctrl.DeleteSelectedIfUnlocked()
 	case "mirror_selected_y":
 		s.ctrl.MirrorSelected("Y")
 	case "mirror_selected_x":
@@ -410,21 +413,26 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 	case "theme_dark":
 		if !s.th.Dark {
 			s.th.ToggleTheme()
+			_ = s.SavePreferencesNow()
 			s.ctrl.MarkDirty(uiapp.DirtyTheme | uiapp.DirtyCamera)
 		}
 	case "theme_light":
 		if s.th.Dark {
 			s.th.ToggleTheme()
+			_ = s.SavePreferencesNow()
 			s.ctrl.MarkDirty(uiapp.DirtyTheme | uiapp.DirtyCamera)
 		}
 	case "units_si":
 		s.th.Units = units.SystemSI
+		_ = s.SavePreferencesNow()
 		s.ctrl.MarkDirty(uiapp.DirtyTheme)
 	case "units_aviation":
 		s.th.Units = units.SystemAviation
+		_ = s.SavePreferencesNow()
 		s.ctrl.MarkDirty(uiapp.DirtyTheme)
 	case "units_imperial":
 		s.th.Units = units.SystemImperial
+		_ = s.SavePreferencesNow()
 		s.ctrl.MarkDirty(uiapp.DirtyTheme)
 	case "reload_schema":
 		if nextM, err := manifest.Load(s.opts.schemaPath); err != nil {
@@ -436,8 +444,10 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		}
 	case "workspace_standard":
 		s.ctrl.SetWorkspaceMode(uiapp.WorkspaceStandard)
+		_ = s.SavePreferencesNow()
 	case "workspace_expert":
 		s.ctrl.SetWorkspaceMode(uiapp.WorkspaceExpert)
+		_ = s.SavePreferencesNow()
 	case "toggle_local_frame":
 		s.ctrl.Viewport.LocalFrame = !s.ctrl.Viewport.LocalFrame
 		s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
@@ -462,10 +472,10 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		exp, _ := s.ctrl.BottomDrawerState()
 		s.ctrl.SetBottomDrawerExpanded(!exp)
 	case "toggle_right_dock":
-		s.ctrl.ShowRightDock = !s.ctrl.ShowRightDock
-		s.ctrl.MarkDirty(uiapp.DirtyLayout)
+		s.onUserToggleRightDock()
 	case "toggle_theme":
 		s.th.ToggleTheme()
+		_ = s.SavePreferencesNow()
 		s.ctrl.MarkDirty(uiapp.DirtyTheme | uiapp.DirtyCamera)
 	case "add_wing":
 		s.ctrl.AddNeutralWingPrimitive()
@@ -582,7 +592,9 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.ctrl.LogConsole("DIAG", "Model=%s Rev=%s Fus=%d Wings=%d Manifest=%s",
 			snap.Meta.Name, snap.Revision, len(snap.Geometry.Fuselages), len(snap.Geometry.Wings), s.appManifest.SourceLabel())
 	default:
-		s.execResearchCmd(cmdID)
+		if !s.dispatchB3Command(cmdID) {
+			s.execResearchCmd(cmdID)
+		}
 	}
 	s.ensureWorkbench().CloseMenu()
 	s.aircraftPickerOpen = false
@@ -727,7 +739,8 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				key.Filter{Name: "E", Optional: key.ModShortcut | key.ModShift},
 				key.Filter{Name: "W", Optional: key.ModShift},
 				key.Filter{Name: "A", Required: key.ModShift},
-				key.Filter{Name: "D", Required: key.ModShift},
+				key.Filter{Name: "D", Optional: key.ModShortcut | key.ModShift},
+				key.Filter{Name: key.NameF2},
 				key.Filter{Name: "Q", Required: key.ModShift},
 				key.Filter{Name: "B"},
 				key.Filter{Name: key.NameTab},
@@ -842,8 +855,14 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 					s.ctrl.StepSelectedRotation(2, -1)
 				}
 			case "D":
-				if ke.Modifiers.Contain(key.ModShift) && !textFocused {
+				if ke.Modifiers.Contain(key.ModShortcut) && !textFocused {
+					s.dispatchCommand("duplicate_selected")
+				} else if ke.Modifiers.Contain(key.ModShift) && !textFocused {
 					s.ctrl.StepSelectedRotation(2, +1)
+				}
+			case key.NameF2:
+				if ke.Modifiers == 0 && !textFocused {
+					s.dispatchCommand("rename_selected")
 				}
 			case "V":
 				if ke.Modifiers == 0 && !textFocused {
@@ -937,8 +956,13 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 					s.aircraftPickerOpen = false
 					s.ctrl.MarkDirty(uiapp.DirtyLayout)
 				} else if textFocused {
+					if s.featureTree != nil {
+						s.featureTree.DismissPopups()
+					}
 					gtx.Execute(key.FocusCmd{Tag: nil})
 					s.ctrl.MarkDirty(uiapp.DirtyLayout)
+				} else if s.featureTree != nil && s.featureTree.DismissPopups() {
+					// Closed Feature Tree context menu / rename / comment input.
 				} else if vp != nil && vp.DismissOpenPopups() {
 					// Closed viewport context menu / popover / Cycles overlay.
 				} else if isoOpen && isoPanel.DismissISOSheet() {

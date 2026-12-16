@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"strings"
+	"time"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -39,6 +40,7 @@ type featureRow struct {
 	selected   bool
 	hidden     bool
 	suppressed bool
+	locked     bool
 }
 
 // FeatureTreePanel renders Aperture's SOLIDWORKS/NX-grade Interactive Parametric
@@ -54,22 +56,45 @@ type FeatureTreePanel struct {
 	rowClicks     map[string]*widget.Clickable
 	visClicks     map[string]*widget.Clickable
 	supClicks     map[string]*widget.Clickable
+	lockClicks    map[string]*widget.Clickable
 	focClicks     map[string]*widget.Clickable
 	isoClicks     map[string]*widget.Clickable
-	cmtClicks  map[string]*widget.Clickable
-	lastFilter string
+	cmtClicks     map[string]*widget.Clickable
+	rowMenuTags   map[string]*uint8
+	lastFilter    string
+	lastClickKey  string
+	lastClickTime time.Time
+
+	renameKey          string
+	renameEd           widget.Editor
+	renameFocusPending bool
+
+	ctxMenuOpen    bool
+	ctxMenuKey     string
+	ctxMenuPos     image.Point
+	ctxMenuRect    image.Rectangle
+	ctxMenuClicks  [8]widget.Clickable
+	ctxBackdropClk widget.Clickable
+
+	commentKey          string
+	commentEd           widget.Editor
+	commentFocusPending bool
+	commentPostClk      widget.Clickable
+	commentCancelClk    widget.Clickable
 }
 
 // NewFeatureTreePanel creates a retained-state Interactive Parametric Feature Tree panel.
 func NewFeatureTreePanel(ctrl *app.Controller) *FeatureTreePanel {
 	p := &FeatureTreePanel{
-		ctrl:      ctrl,
-		rowClicks: make(map[string]*widget.Clickable),
-		visClicks: make(map[string]*widget.Clickable),
-		supClicks: make(map[string]*widget.Clickable),
-		focClicks: make(map[string]*widget.Clickable),
-		isoClicks: make(map[string]*widget.Clickable),
-		cmtClicks: make(map[string]*widget.Clickable),
+		ctrl:        ctrl,
+		rowClicks:   make(map[string]*widget.Clickable),
+		visClicks:   make(map[string]*widget.Clickable),
+		supClicks:   make(map[string]*widget.Clickable),
+		lockClicks:  make(map[string]*widget.Clickable),
+		focClicks:   make(map[string]*widget.Clickable),
+		isoClicks:   make(map[string]*widget.Clickable),
+		cmtClicks:   make(map[string]*widget.Clickable),
+		rowMenuTags: make(map[string]*uint8),
 	}
 	p.searchEd.SingleLine = true
 	p.searchEd.Submit = false
@@ -103,34 +128,41 @@ func (p *FeatureTreePanel) Layout(gtx layout.Context, th *theme.Theme) layout.Di
 	m := p.ctrl.Store.Snapshot()
 	rows := p.buildRows(m)
 
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.DockHeader(gtx, th, "FEATURE TREE", func(gtx layout.Context) layout.Dimensions {
-				return components.ToolButton(gtx, th, &p.resetVisClick, "Show All", false, func() {
-					p.ctrl.ResetFeatureVisibility()
-				})
-			})
+	return layout.Stack{}.Layout(gtx,
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.DockHeader(gtx, th, "FEATURE TREE", func(gtx layout.Context) layout.Dimensions {
+						return components.ToolButton(gtx, th, &p.resetVisClick, "Show All", false, func() {
+							p.ctrl.ResetFeatureVisibility()
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return p.layoutSearchBox(gtx, th)
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
+					if len(rows) == 0 {
+						return layout.Inset{Top: unit.Dp(12), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							lbl := panelLabel(th, "No features match filter.")
+							lbl.TextSize = unit.Sp(12)
+							lbl.Color = th.Pal.TextMuted
+							return lbl.Layout(gtx)
+						})
+					}
+					return p.list.Layout(gtx, len(rows), func(gtx layout.Context, idx int) layout.Dimensions {
+						row := rows[idx]
+						if row.kind == featureRowSection {
+							return p.layoutSectionHeader(gtx, th, row.label)
+						}
+						return p.layoutFeatureRow(gtx, th, row)
+					})
+				}),
+			)
 		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return p.layoutSearchBox(gtx, th)
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
-			if len(rows) == 0 {
-				return layout.Inset{Top: unit.Dp(12), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := panelLabel(th, "No features match filter.")
-					lbl.TextSize = unit.Sp(12)
-					lbl.Color = th.Pal.TextMuted
-					return lbl.Layout(gtx)
-				})
-			}
-			return p.list.Layout(gtx, len(rows), func(gtx layout.Context, idx int) layout.Dimensions {
-				row := rows[idx]
-				if row.kind == featureRowSection {
-					return p.layoutSectionHeader(gtx, th, row.label)
-				}
-				return p.layoutFeatureRow(gtx, th, row)
-			})
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			return p.layoutFeatureContextMenu(gtx, th, rows)
 		}),
 	)
 }
@@ -152,7 +184,7 @@ func (p *FeatureTreePanel) layoutSearchBox(gtx layout.Context, th *theme.Theme) 
 		rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
 		paint.FillShape(gtx.Ops, th.Pal.BgCanvas, rr.Op(gtx.Ops))
 		borderCol := th.Pal.BorderSubtle
-		if gtx.Focused(&p.searchEd) {
+		if components.TrackEditorFocus(gtx, &p.searchEd) {
 			borderCol = th.Pal.AccentPrimary
 		}
 		paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
@@ -227,6 +259,7 @@ func (p *FeatureTreePanel) buildRows(m *model.AircraftModel) []featureRow {
 			selected:   p.ctrl.SelectedComp == compID && p.ctrl.SelectedHardwareID == "",
 			hidden:     p.ctrl.IsFeatureHidden(key),
 			suppressed: p.ctrl.IsFeatureSuppressed(key),
+			locked:     p.ctrl.IsFeatureLocked(key),
 		})
 	}
 	for i, w := range m.Geometry.Wings {
@@ -248,6 +281,7 @@ func (p *FeatureTreePanel) buildRows(m *model.AircraftModel) []featureRow {
 			selected:   p.ctrl.SelectedComp == compID && p.ctrl.SelectedHardwareID == "",
 			hidden:     p.ctrl.IsFeatureHidden(key),
 			suppressed: p.ctrl.IsFeatureSuppressed(key),
+			locked:     p.ctrl.IsFeatureLocked(key),
 		})
 	}
 	if len(airframeRows) > 0 {
@@ -289,6 +323,7 @@ func (p *FeatureTreePanel) buildRows(m *model.AircraftModel) []featureRow {
 				selected:   p.ctrl.SelectedHardwareID == it.ID,
 				hidden:     p.ctrl.IsFeatureHidden(key),
 				suppressed: p.ctrl.IsFeatureSuppressed(key),
+				locked:     p.ctrl.IsFeatureLocked(key),
 			})
 		}
 	}
@@ -300,36 +335,36 @@ func (p *FeatureTreePanel) buildRows(m *model.AircraftModel) []featureRow {
 		rows = append(rows, hwRows...)
 	}
 
-	// 3. Mounted Trace PCB Assembly
+	// 3. Mounted Trace PCB Assembly (only shown when a real board is mounted)
 	boardSnap := p.ctrl.SyncedBoardSnapshot()
 	boardID := strings.TrimSpace(boardSnap.Mounted.Board.ID)
 	boardName := strings.TrimSpace(boardSnap.Mounted.Board.Name)
-	if boardID == "" {
-		boardID = "fc_primary_01"
-	}
-	if boardName == "" {
-		boardName = "Flight Controller PCB (Trace)"
-	}
-	pcbKey := "pcb:" + boardID
-	if matches(boardName, boardID, "pcb", "trace", "avionics") {
-		pcbMass := boardSnap.TotalMassG / 1000.0
-		if pcbMass <= 0 {
-			pcbMass = 0.42
+	if boardID != "" {
+		if boardName == "" {
+			boardName = "Flight Controller PCB (Trace)"
 		}
-		rows = append(rows,
-			featureRow{kind: featureRowSection, label: "MOUNTED TRACE PCB (1)"},
-			featureRow{
-				kind:       featureRowItem,
-				key:        pcbKey,
-				tag:        "PCB",
-				label:      boardName,
-				massKg:     pcbMass,
-				anchor:     boardSnap.Mounted.PositionCAD,
-				selected:   p.ctrl.SelectedHardwareID == pcbKey,
-				hidden:     p.ctrl.IsFeatureHidden(pcbKey),
-				suppressed: p.ctrl.IsFeatureSuppressed(pcbKey),
-			},
-		)
+		pcbKey := "pcb:" + boardID
+		if matches(boardName, boardID, "pcb", "trace", "avionics") {
+			pcbMass := boardSnap.TotalMassG / 1000.0
+			if pcbMass <= 0 {
+				pcbMass = 0.42
+			}
+			rows = append(rows,
+				featureRow{kind: featureRowSection, label: "MOUNTED TRACE PCB (1)"},
+				featureRow{
+					kind:       featureRowItem,
+					key:        pcbKey,
+					tag:        "PCB",
+					label:      boardName,
+					massKg:     pcbMass,
+					anchor:     boardSnap.Mounted.PositionCAD,
+					selected:   p.ctrl.SelectedHardwareID == pcbKey,
+					hidden:     p.ctrl.IsFeatureHidden(pcbKey),
+					suppressed: p.ctrl.IsFeatureSuppressed(pcbKey),
+					locked:     p.ctrl.IsFeatureLocked(pcbKey),
+				},
+			)
+		}
 	}
 
 	return rows
@@ -354,14 +389,21 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 	rowClk := p.clickFor(p.rowClicks, row.key)
 	visClk := p.clickFor(p.visClicks, row.key)
 	supClk := p.clickFor(p.supClicks, row.key)
+	lockClk := p.clickFor(p.lockClicks, row.key)
 
 	if rowClk.Clicked(gtx) {
-		if row.hwID != "" {
-			p.ctrl.SetSelection(0, row.hwID, true)
-		} else if row.compID > 0 {
-			p.ctrl.SetSelection(row.compID, "", true)
+		now := gtx.Now
+		if now.IsZero() {
+			now = time.Now()
+		}
+		if p.lastClickKey == row.key && now.Sub(p.lastClickTime) < 450*time.Millisecond {
+			p.lastClickKey = ""
+			p.selectRow(row)
+			p.StartRename(row.key, row.label)
 		} else {
-			p.ctrl.SetSelection(0, row.key, true)
+			p.lastClickKey = row.key
+			p.lastClickTime = now
+			p.selectRow(row)
 		}
 		p.ctrl.MarkDirty(app.DirtyLayout)
 	}
@@ -370,8 +412,12 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			rowH := gtx.Dp(unit.Dp(26))
 			w := gtx.Constraints.Max.X
+			p.handleRowRightClick(gtx, row, image.Rect(0, 0, w, rowH))
 			dims := components.HRow(gtx, rowH, 0,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					if p.renameKey == row.key {
+						return p.layoutInlineRenameRow(gtx, th, rowH)
+					}
 					return components.SelectableListRow(gtx, th, rowClk, components.SelectableListRowOpts{
 						Selected: row.selected,
 						HeightDp: unit.Dp(26),
@@ -402,8 +448,14 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return quietFeatureToggle(gtx, th, visClk, "V", row.hidden, func() {
+					return quietFeatureToggle(gtx, th, visClk, "V", !row.hidden, func() {
 						p.ctrl.ToggleFeatureHidden(row.key, row.label)
+					})
+				}),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(1)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return quietFeatureToggle(gtx, th, lockClk, "L", row.locked, func() {
+						p.ctrl.ToggleFeatureLocked(row.key, row.label)
 					})
 				}),
 				layout.Rigid(layout.Spacer{Width: unit.Dp(1)}.Layout),
@@ -441,18 +493,24 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return miniFeatureChip(gtx, th, isoClk, "Isolate", p.ctrl.IsFocusActive(), func() {
+						return miniFeatureChip(gtx, th, isoClk, "Isolate", p.ctrl.IsFeatureIsolated(row.compID, row.hwID), func() {
 							p.ctrl.IsolateFeature(row.compID, row.hwID, row.label)
 						})
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return miniFeatureChip(gtx, th, cmtClk, "Comment", false, func() {
-							p.ctrl.PinFeatureComment(row.label, row.anchor, "Review "+row.label)
+						return miniFeatureChip(gtx, th, cmtClk, "Comment", p.commentKey == row.key, func() {
+							p.OpenCommentInput(row.key)
 						})
 					}),
 				)
 			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if p.commentKey != row.key {
+				return layout.Dimensions{}
+			}
+			return p.layoutInlineCommentInput(gtx, th, row)
 		}),
 	)
 }

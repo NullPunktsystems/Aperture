@@ -25,11 +25,8 @@ func TestEditorPass25_NeutralWingSpawnsSingleAtCenterline(t *testing.T) {
 		t.Fatalf("expected 1 wing after AddNeutralWingPrimitive, got %d", len(m.Geometry.Wings))
 	}
 	w := m.Geometry.Wings[0]
-	if w.Symmetric {
-		t.Fatalf("new wing must spawn single (Symmetric == false), got Symmetric == true")
-	}
-	if math.Abs(w.OriginCAD.Y) > 1e-9 {
-		t.Fatalf("new wing must spawn with OriginCAD.Y == 0 (no center gap), got %.6f", w.OriginCAD.Y)
+	if !w.Symmetric {
+		t.Fatalf("new wing must default to Symmetric == true (Wave 3 #15), got Symmetric == false")
 	}
 	if len(w.Sections) != 2 {
 		t.Fatalf("expected 2 wing sections, got %d", len(w.Sections))

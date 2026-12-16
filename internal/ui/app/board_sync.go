@@ -150,6 +150,10 @@ func cloneBoardPackage(bp mechatronics.BoardPackage) mechatronics.BoardPackage {
 }
 
 func (c *Controller) initDefaultSyncedBoard() {
+	if c.shouldSkipDefaultSyncedBoard() {
+		c.initEmptySyncedBoardLocked()
+		return
+	}
 	bp := mechatronics.DefaultFlightControllerBoard()
 	mb := mechatronics.MountedBoard{
 		InstanceID:  bp.ID,
@@ -280,6 +284,16 @@ func (c *Controller) SyncedBoardSnapshot() SyncedBoardState {
 		return SyncedBoardState{}
 	}
 	c.mu.RLock()
+	if c.isBlankDefaultBoardLocked() {
+		lm := c.liveMesh
+		snap := SyncedBoardState{
+			HILBusVoltV:          c.LiveHILBusVoltV,
+			HILActuatorAuthority: c.LiveHILActuatorAuthority,
+			MeshActive:           lm != nil,
+		}
+		c.mu.RUnlock()
+		return snap
+	}
 	mb := c.SyncedBoard
 	mb.Board = cloneBoardPackage(mb.Board)
 	standoffs := append([]mechatronics.FastenerInstance(nil), c.SyncedStandoffs...)
