@@ -11,6 +11,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/materials"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
@@ -26,11 +27,17 @@ var importFormatOptions = [5]string{"auto", "json", "csv", "matml", "fcmat"}
 // MaterialsLibrarySection renders the searchable 300+ aerospace material catalog
 // and bounded MatML/FCMat/CSV/JSON importer inside the Structures inspector.
 type MaterialsLibrarySection struct {
+	ctrl         *app.Controller
 	inited       bool
 	searchEd     widget.Editor
 	importPathEd widget.Editor
 	importBtn    widget.Clickable
 	clearBtn     widget.Clickable
+
+	applyAirframeBtn widget.Clickable
+	applyPartBtn     widget.Clickable
+	applyMsg         string
+	applyIsErr       bool
 
 	catIdx    int
 	catList   widget.List
@@ -115,6 +122,18 @@ func (m *MaterialsLibrarySection) runImport(cat *materials.Catalog) {
 	}
 	m.importMsg = fmt.Sprintf("Imported %d material(s) (%d total in catalog).", len(parsed), cat.Count())
 	m.importIsErr = false
+}
+
+// SetController binds an app.Controller so "Apply to Airframe / Selected Part"
+// actions can commit material selections directly.
+func (m *MaterialsLibrarySection) SetController(ctrl *app.Controller) {
+	m.ctrl = ctrl
+}
+
+// LayoutWithController binds ctrl and renders the MaterialsLibrarySection.
+func (m *MaterialsLibrarySection) LayoutWithController(gtx layout.Context, th *theme.Theme, ctrl *app.Controller) layout.Dimensions {
+	m.ctrl = ctrl
+	return m.Layout(gtx, th)
 }
 
 // Layout renders the searchable catalog, detail inspector, and file importer.
@@ -260,6 +279,50 @@ func (m *MaterialsLibrarySection) layoutDetailAndImporter(
 			func(gtx layout.Context) layout.Dimensions {
 				return components.PropCategoryHeader(gtx, th, nil, fmt.Sprintf("Selected: %s (%s)", sel.Name, sel.Standard), true, nil)
 			},
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.Button(gtx, th, &m.applyAirframeBtn, "Apply to Airframe", components.ButtonPrimary, components.ButtonCompact, m.ctrl == nil, func() {
+								if ApplyMaterialToAirframe(m.ctrl, sel) {
+									m.applyMsg = "Applied " + sel.Name + " to Airframe"
+									m.applyIsErr = false
+								} else {
+									m.applyMsg = "Unable to apply material to airframe"
+									m.applyIsErr = true
+								}
+							})
+						}),
+						layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.Button(gtx, th, &m.applyPartBtn, "Apply to Selected Part", components.ButtonSecondary, components.ButtonCompact, m.ctrl == nil, func() {
+								if target, ok := ApplyMaterialToSelectedPart(m.ctrl, sel); ok {
+									m.applyMsg = fmt.Sprintf("Applied %s to %s", sel.Name, target)
+									m.applyIsErr = false
+								} else {
+									m.applyMsg = "Select a part or airframe to apply material"
+									m.applyIsErr = true
+								}
+							})
+						}),
+					)
+				})
+			},
+		)
+		if m.applyMsg != "" {
+			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := panelLabel(th, m.applyMsg)
+					lbl.TextSize = unit.Sp(12)
+					lbl.Color = th.Pal.TextSecondary
+					if m.applyIsErr {
+						lbl.Color = th.Pal.StatusCritical
+					}
+					return lbl.Layout(gtx)
+				})
+			})
+		}
+		rows = append(rows,
 			func(gtx layout.Context) layout.Dimensions {
 				return components.PropRowText(gtx, th, "ID / Source", fmt.Sprintf("%s · %s", sel.ID, sel.Source), false)
 			},

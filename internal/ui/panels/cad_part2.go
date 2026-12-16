@@ -55,8 +55,8 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 				maxRad = s.Width * 0.5
 			}
 		}
-		components.SetSliderNorm(&p.slFusLen, fLen, 3.0, 40.0)
-		components.SetSliderNorm(&p.slFusRad, maxRad, 0.2, 4.0)
+		components.SetSliderNorm(&p.slFusLen, fLen, MinInspectorDimM, 40.0)
+		components.SetSliderNorm(&p.slFusRad, maxRad, MinInspectorDimM, 4.0)
 
 		curWallMM := f.EffectiveWallThicknessMM()
 		dispWallMM := curWallMM
@@ -74,14 +74,14 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 			return components.Card(gtx, th, shortComponentName(f.Name), func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Length", th.FormatLength(fLen), &p.slFusLen, fLen, 3.0, 40.0)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Length", th.FormatLength(fLen), &p.slFusLen, fLen, MinInspectorDimM, 40.0)
 						if ev.Changed || ev.DragEnd {
 							p.setFuselageLength(fIdx, ev.Value)
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Max Radius", th.FormatLength(maxRad), &p.slFusRad, maxRad, 0.2, 4.0)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Max Radius", th.FormatLength(maxRad), &p.slFusRad, maxRad, MinInspectorDimM, 4.0)
 						if ev.Changed || ev.DragEnd {
 							p.setFuselageRadius(fIdx, ev.Value)
 						}
@@ -134,10 +134,31 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 		return rows
 	}
 
-	// Wing sculptor (selected wing or main wing)
-	wIdx := 0
+	// Wing sculptor (only when a wing is explicitly selected; otherwise show Aircraft Overview)
+	wIdx := -1
 	if sel > nFus && sel-nFus-1 < len(m.Geometry.Wings) {
 		wIdx = sel - nFus - 1
+	}
+	if wIdx < 0 {
+		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Card(gtx, th, "Aircraft Overview", func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.PropRowText(gtx, th, "Aircraft", p.ctrl.ActiveAircraftShortName(), false)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.PropRowText(gtx, th, "Fuselages", fmt.Sprintf("%d", len(m.Geometry.Fuselages)), true)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.PropRowText(gtx, th, "Wings", fmt.Sprintf("%d", len(m.Geometry.Wings)), false)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.PropRowText(gtx, th, "Controls", fmt.Sprintf("%d", len(m.Geometry.Controls)), true)
+					}),
+				)
+			})
+		}))
+		return rows
 	}
 	if wIdx < len(m.Geometry.Wings) && len(m.Geometry.Wings[wIdx].Sections) >= 2 {
 		w := m.Geometry.Wings[wIdx]
@@ -147,9 +168,9 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 		dihDeg := sLast.Dihedral * 180 / math.Pi
 		twistDeg := sLast.TwistRad * 180 / math.Pi
 
-		components.SetSliderNorm(&p.slSpan, sLast.SpanY, 0.6, 25.0)
-		components.SetSliderNorm(&p.slRootC, s0.Chord, 0.4, 12.0)
-		components.SetSliderNorm(&p.slTipC, sLast.Chord, 0.2, 8.0)
+		components.SetSliderNorm(&p.slSpan, sLast.SpanY, MinInspectorDimM, 25.0)
+		components.SetSliderNorm(&p.slRootC, s0.Chord, MinInspectorDimM, 12.0)
+		components.SetSliderNorm(&p.slTipC, sLast.Chord, MinInspectorDimM, 8.0)
 		components.SetSliderNorm(&p.slSweep, sweepDeg, -20.0, 68.0)
 		components.SetSliderNorm(&p.slDih, dihDeg, -15.0, 90.0)
 		components.SetSliderNorm(&p.slTwist, twistDeg, -12.0, 12.0)
@@ -171,25 +192,25 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 			return components.Card(gtx, th, shortComponentName(w.Name), func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Semi-Span", th.FormatLength(sLast.SpanY), &p.slSpan, sLast.SpanY, 0.6, 25.0)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Semi-Span", th.FormatLength(sLast.SpanY), &p.slSpan, sLast.SpanY, MinInspectorDimM, 25.0)
 						if ev.Changed || ev.DragEnd {
-							v := ev.Value
+							v := math.Max(MinInspectorDimM, ev.Value)
 							p.editWing(wIdx, "Span", func(ws *model.WingSpec) { ws.Sections[len(ws.Sections)-1].SpanY = v })
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Root Chord", th.FormatLength(s0.Chord), &p.slRootC, s0.Chord, 0.4, 12.0)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Root Chord", th.FormatLength(s0.Chord), &p.slRootC, s0.Chord, MinInspectorDimM, 12.0)
 						if ev.Changed || ev.DragEnd {
-							v := ev.Value
+							v := math.Max(MinInspectorDimM, ev.Value)
 							p.editWing(wIdx, "Root Chord", func(ws *model.WingSpec) { ws.Sections[0].Chord = v })
 						}
 						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Tip Chord", th.FormatLength(sLast.Chord), &p.slTipC, sLast.Chord, 0.2, 8.0)
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Tip Chord", th.FormatLength(sLast.Chord), &p.slTipC, sLast.Chord, MinInspectorDimM, 8.0)
 						if ev.Changed || ev.DragEnd {
-							v := ev.Value
+							v := math.Max(MinInspectorDimM, ev.Value)
 							p.editWing(wIdx, "Tip Chord", func(ws *model.WingSpec) { ws.Sections[len(ws.Sections)-1].Chord = v })
 						}
 						return dims
@@ -197,11 +218,9 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Sweep", fmt.Sprintf("%.1f deg", sweepDeg), &p.slSweep, sweepDeg, -20.0, 68.0)
 						if ev.Changed || ev.DragEnd {
-							rad := ev.Value * math.Pi / 180.0
+							v := ev.Value
 							p.editWing(wIdx, "Sweep", func(ws *model.WingSpec) {
-								for i := range ws.Sections {
-									ws.Sections[i].SweepRad = rad
-								}
+								ApplyWingSweepDelta(ws, v)
 							})
 						}
 						return dims
@@ -209,11 +228,9 @@ func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Them
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Dihedral", fmt.Sprintf("%.1f deg", dihDeg), &p.slDih, dihDeg, -15.0, 90.0)
 						if ev.Changed || ev.DragEnd {
-							rad := ev.Value * math.Pi / 180.0
+							v := ev.Value
 							p.editWing(wIdx, "Dihedral", func(ws *model.WingSpec) {
-								for i := range ws.Sections {
-									ws.Sections[i].Dihedral = rad
-								}
+								ApplyWingDihedralDelta(ws, v)
 							})
 						}
 						return dims
@@ -349,17 +366,21 @@ func (p *PropertyInspectorPanel) airfoilTabRows(gtx layout.Context, th *theme.Th
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.Card(gtx, th, "Shape Parameters", func(gtx layout.Context) layout.Dimensions {
+				if !IsNACA4Airfoil(activeSpec) {
+					return components.PropRowText(gtx, th, "NACA 4 Sliders", "Protected ("+activeSpec.Type+")", false)
+				}
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Thickness (t/c)", fmt.Sprintf("%.1f%%", p.afThickPct), &p.slAfThick, p.afThickPct, 3.0, 20.0)
 						if ev.Changed || ev.DragEnd {
 							p.afThickPct = ev.Value
-							code := fmt.Sprintf("%d4%02d", int(math.Round(p.afCamberPct)), int(math.Round(p.afThickPct)))
-							p.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
-								for i := range ws.Sections {
-									ws.Sections[i].Airfoil = model.AirfoilSpec{Type: "naca4", Code: code}
-								}
-							})
+							if next, ok := ApplyNACA4Params(activeSpec, p.afCamberPct, 40.0, p.afThickPct, false); ok {
+								p.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
+									for i := range ws.Sections {
+										ws.Sections[i].Airfoil = next
+									}
+								})
+							}
 						}
 						return dims
 					}),
@@ -367,12 +388,13 @@ func (p *PropertyInspectorPanel) airfoilTabRows(gtx layout.Context, th *theme.Th
 						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Max Camber", fmt.Sprintf("%.1f%%", p.afCamberPct), &p.slAfCamber, p.afCamberPct, 0.0, 6.0)
 						if ev.Changed || ev.DragEnd {
 							p.afCamberPct = ev.Value
-							code := fmt.Sprintf("%d4%02d", int(math.Round(p.afCamberPct)), int(math.Round(p.afThickPct)))
-							p.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
-								for i := range ws.Sections {
-									ws.Sections[i].Airfoil = model.AirfoilSpec{Type: "naca4", Code: code}
-								}
-							})
+							if next, ok := ApplyNACA4Params(activeSpec, p.afCamberPct, 40.0, p.afThickPct, false); ok {
+								p.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
+									for i := range ws.Sections {
+										ws.Sections[i].Airfoil = next
+									}
+								})
+							}
 						}
 						return dims
 					}),

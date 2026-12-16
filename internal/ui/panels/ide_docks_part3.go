@@ -59,24 +59,42 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return components.PropRowStepper(gtx, th, "Position X", fmt.Sprintf("%.2f m", it.PositionCAD.X), false,
+			return components.PropRowStepperEditable(gtx, th, "Position X", fmt.Sprintf("%.3f m", it.PositionCAD.X), false,
 				p.click("hw_dec_x_"+itemID), p.click("hw_inc_x_"+itemID),
-				func() { c.MoveHardware(itemID, math3d.Vec3{X: -0.20}) },
-				func() { c.MoveHardware(itemID, math3d.Vec3{X: 0.20}) },
+				it.PositionCAD.X, -50.0, 50.0, it.PositionCAD.X, "m",
+				func() { c.MoveHardware(itemID, math3d.Vec3{X: -0.001}) },
+				func() { c.MoveHardware(itemID, math3d.Vec3{X: 0.001}) },
+				func(v float64) {
+					if d := v - it.PositionCAD.X; math.Abs(d) > 1e-6 {
+						c.MoveHardware(itemID, math3d.Vec3{X: d})
+					}
+				},
 			)
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return components.PropRowStepper(gtx, th, "Position Y", fmt.Sprintf("%.2f m", it.PositionCAD.Y), true,
+			return components.PropRowStepperEditable(gtx, th, "Position Y", fmt.Sprintf("%.3f m", it.PositionCAD.Y), true,
 				p.click("hw_dec_y_"+itemID), p.click("hw_inc_y_"+itemID),
-				func() { c.MoveHardware(itemID, math3d.Vec3{Y: -0.15}) },
-				func() { c.MoveHardware(itemID, math3d.Vec3{Y: 0.15}) },
+				it.PositionCAD.Y, -50.0, 50.0, it.PositionCAD.Y, "m",
+				func() { c.MoveHardware(itemID, math3d.Vec3{Y: -0.001}) },
+				func() { c.MoveHardware(itemID, math3d.Vec3{Y: 0.001}) },
+				func(v float64) {
+					if d := v - it.PositionCAD.Y; math.Abs(d) > 1e-6 {
+						c.MoveHardware(itemID, math3d.Vec3{Y: d})
+					}
+				},
 			)
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return components.PropRowStepper(gtx, th, "Position Z", fmt.Sprintf("%.2f m", it.PositionCAD.Z), false,
+			return components.PropRowStepperEditable(gtx, th, "Position Z", fmt.Sprintf("%.3f m", it.PositionCAD.Z), false,
 				p.click("hw_dec_z_"+itemID), p.click("hw_inc_z_"+itemID),
-				func() { c.MoveHardware(itemID, math3d.Vec3{Z: -0.10}) },
-				func() { c.MoveHardware(itemID, math3d.Vec3{Z: 0.10}) },
+				it.PositionCAD.Z, -50.0, 50.0, it.PositionCAD.Z, "m",
+				func() { c.MoveHardware(itemID, math3d.Vec3{Z: -0.001}) },
+				func() { c.MoveHardware(itemID, math3d.Vec3{Z: 0.001}) },
+				func(v float64) {
+					if d := v - it.PositionCAD.Z; math.Abs(d) > 1e-6 {
+						c.MoveHardware(itemID, math3d.Vec3{Z: d})
+					}
+				},
 			)
 		},
 		func(gtx layout.Context) layout.Dimensions {
@@ -84,36 +102,65 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 				return components.PropCategoryHeader(gtx, th, nil, "Scale & Dimensions", true, nil)
 			})
 		},
-		p.flyoutSliderRow(th, "sl_hw_len_"+itemID, "Length (X)", th.FormatLength(it.LengthM), it.LengthM, 0.05, max(12.0, math.Ceil(it.LengthM/12.0)*12.0), func(v float64) {
-			if v = math.Max(0.05, v); math.Abs(v-it.LengthM) > 1e-4 {
-				c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) { h.LengthM = v })
-			}
-		}),
-		p.flyoutSliderRow(th, "sl_hw_wid_"+itemID, "Width (Y)", th.FormatLength(it.WidthM), it.WidthM, 0.05, max(6.0, math.Ceil(it.WidthM/6.0)*6.0), func(v float64) {
-			if v = math.Max(0.05, v); math.Abs(v-it.WidthM) > 1e-4 {
-				c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) { h.WidthM = v })
-			}
-		}),
-		p.flyoutSliderRow(th, "sl_hw_hgt_"+itemID, "Height (Z)", th.FormatLength(it.HeightM), it.HeightM, 0.05, max(6.0, math.Ceil(it.HeightM/6.0)*6.0), func(v float64) {
-			if v = math.Max(0.05, v); math.Abs(v-it.HeightM) > 1e-4 {
-				c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) { h.HeightM = v })
-			}
-		}),
+		p.flyoutSliderRowPreview(th, "sl_hw_len_"+itemID, "Length (X)", th.FormatLength(it.LengthM), it.LengthM, MinInspectorDimM, max(12.0, math.Ceil(it.LengthM/12.0)*12.0),
+			func(v float64) {
+				v = math.Max(MinInspectorDimM, v)
+				p.previewHardwareEdit(itemID, func(h *hardware.HardwareItem) { h.LengthM = v })
+			},
+			func(v float64) {
+				if v = math.Max(MinInspectorDimM, v); math.Abs(v-it.LengthM) > 1e-5 {
+					c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) { h.LengthM = v })
+				}
+			},
+		),
+		p.flyoutSliderRowPreview(th, "sl_hw_wid_"+itemID, "Width (Y)", th.FormatLength(it.WidthM), it.WidthM, MinInspectorDimM, max(6.0, math.Ceil(it.WidthM/6.0)*6.0),
+			func(v float64) {
+				v = math.Max(MinInspectorDimM, v)
+				p.previewHardwareEdit(itemID, func(h *hardware.HardwareItem) { h.WidthM = v })
+			},
+			func(v float64) {
+				if v = math.Max(MinInspectorDimM, v); math.Abs(v-it.WidthM) > 1e-5 {
+					c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) { h.WidthM = v })
+				}
+			},
+		),
+		p.flyoutSliderRowPreview(th, "sl_hw_hgt_"+itemID, "Height (Z)", th.FormatLength(it.HeightM), it.HeightM, MinInspectorDimM, max(6.0, math.Ceil(it.HeightM/6.0)*6.0),
+			func(v float64) {
+				v = math.Max(MinInspectorDimM, v)
+				p.previewHardwareEdit(itemID, func(h *hardware.HardwareItem) { h.HeightM = v })
+			},
+			func(v float64) {
+				if v = math.Max(MinInspectorDimM, v); math.Abs(v-it.HeightM) > 1e-5 {
+					c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) { h.HeightM = v })
+				}
+			},
+		),
 		func(gtx layout.Context) layout.Dimensions {
 			baseLen := 1.0
-			if ent, ok := hardware.Lookup(it.CatalogID); ok && ent.LengthM > 0.05 {
+			if ent, ok := hardware.Lookup(it.CatalogID); ok && ent.LengthM > MinInspectorDimM {
 				baseLen = ent.LengthM
 			}
-			curScale := clampF64(it.LengthM/baseLen, 0.25, 3.0)
-			return p.flyoutSliderRow(th, "sl_hw_scale_"+itemID, "Scale All", fmt.Sprintf("%.0f%%", curScale*100.0), curScale*100.0, 25.0, 300.0, func(v float64) {
-				if ratio := (v / 100.0) / math.Max(curScale, 1e-3); math.Abs(ratio-1.0) > 1e-3 {
-					c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) {
-						h.LengthM = math.Max(0.05, h.LengthM*ratio)
-						h.WidthM = math.Max(0.05, h.WidthM*ratio)
-						h.HeightM = math.Max(0.05, h.HeightM*ratio)
-					})
-				}
-			})(gtx)
+			curScale := clampF64(it.LengthM/baseLen, 0.05, 3.0)
+			return p.flyoutSliderRowPreview(th, "sl_hw_scale_"+itemID, "Scale All", fmt.Sprintf("%.0f%%", curScale*100.0), curScale*100.0, 5.0, 300.0,
+				func(v float64) {
+					if ratio := (v / 100.0) / math.Max(curScale, 1e-3); math.Abs(ratio-1.0) > 1e-3 {
+						p.previewHardwareEdit(itemID, func(h *hardware.HardwareItem) {
+							h.LengthM = math.Max(MinInspectorDimM, h.LengthM*ratio)
+							h.WidthM = math.Max(MinInspectorDimM, h.WidthM*ratio)
+							h.HeightM = math.Max(MinInspectorDimM, h.HeightM*ratio)
+						})
+					}
+				},
+				func(v float64) {
+					if ratio := (v / 100.0) / math.Max(curScale, 1e-3); math.Abs(ratio-1.0) > 1e-3 {
+						c.UpdateHardwareItem(itemID, func(h *hardware.HardwareItem) {
+							h.LengthM = math.Max(MinInspectorDimM, h.LengthM*ratio)
+							h.WidthM = math.Max(MinInspectorDimM, h.WidthM*ratio)
+							h.HeightM = math.Max(MinInspectorDimM, h.HeightM*ratio)
+						})
+					}
+				},
+			)(gtx)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -121,9 +168,14 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 			})
 		},
 	)
-	rowFns = append(rowFns, p.rotationRows(th, "hw_"+itemID, it.RotationDeg, func(next math3d.Vec3) {
-		c.SetHardwareRotation(itemID, next)
-	})...)
+	rowFns = append(rowFns, p.rotationRowsPreview(th, "hw_"+itemID, it.RotationDeg,
+		func(next math3d.Vec3) {
+			p.previewHardwareEdit(itemID, func(h *hardware.HardwareItem) { h.RotationDeg = next })
+		},
+		func(next math3d.Vec3) {
+			c.SetHardwareRotation(itemID, next)
+		},
+	)...)
 	if it.FuelCapacityKg > 0 {
 		rowFns = append(rowFns, func(gtx layout.Context) layout.Dimensions {
 			fl := p.slider("sl_hw_fuel_" + itemID)
@@ -151,14 +203,14 @@ func (p *IDEPropertyGridPanel) layoutHardwarePropertyGrid(gtx layout.Context, th
 				maxDry = it.DryMassKg * 2.0
 			}
 			fl := p.slider("sl_hw_drymass_" + itemID)
-			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Dry Mass", fmt.Sprintf("%.2f kg (x%.0f)", it.DryMassKg, cnt), fl, it.DryMassKg, 0.05, maxDry)
+			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Dry Mass", fmt.Sprintf("%.3f kg (x%.0f)", it.DryMassKg, cnt), fl, it.DryMassKg, 0.001, maxDry)
 			if ev.DragEnd {
 				c.SetPreviewHardware(nil)
 				c.SetHardwareDryMass(itemID, ev.Value)
 			} else if ev.Changed && ev.Dragging {
 				if hw := c.ActiveHardwareSnapshot(); hw != nil {
 					if h := hw.Find(itemID); h != nil {
-						h.DryMassKg = math.Max(0.01, ev.Value)
+						h.DryMassKg = math.Max(0.001, ev.Value)
 						c.SetPreviewHardware(hw)
 					}
 				}

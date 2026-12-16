@@ -16,8 +16,8 @@ func (p *PropertyInspectorPanel) setFuselageLength(fIdx int, newLen float64) {
 	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
 	updated := cloneFuselageSpec(orig)
 	x0 := updated.Sections[0].StationX
-	oldLen := math.Max(updated.Sections[len(updated.Sections)-1].StationX-x0, 1.0)
-	scale := math.Max(2.0, newLen) / oldLen
+	oldLen := math.Max(updated.Sections[len(updated.Sections)-1].StationX-x0, MinInspectorDimM)
+	scale := math.Max(MinInspectorDimM, newLen) / oldLen
 	for i := range updated.Sections {
 		updated.Sections[i].StationX = x0 + (updated.Sections[i].StationX-x0)*scale
 	}
@@ -48,13 +48,13 @@ func (p *PropertyInspectorPanel) setFuselageRadius(fIdx int, newR float64) {
 	}
 	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
 	updated := cloneFuselageSpec(orig)
-	maxR := 0.2
+	maxR := MinInspectorDimM
 	for _, s := range updated.Sections {
 		if s.Width*0.5 > maxR {
 			maxR = s.Width * 0.5
 		}
 	}
-	scale := math.Max(0.2, newR) / maxR
+	scale := math.Max(MinInspectorDimM, newR) / maxR
 	for i := range updated.Sections {
 		updated.Sections[i].Width *= scale
 		updated.Sections[i].Height *= scale

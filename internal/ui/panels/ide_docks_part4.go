@@ -8,7 +8,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
-	"github.com/NullPunktsystems/Aperture/pkg/geom/airfoil"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -34,9 +33,9 @@ func (p *IDEPropertyGridPanel) wingStationsRows(th *theme.Theme, m *model.Aircra
 	if sIdx == 0 {
 		spanLo, spanHi = 0.0, 0.0
 	} else {
-		spanLo = w.Sections[sIdx-1].SpanY + 0.05
+		spanLo = w.Sections[sIdx-1].SpanY + MinInspectorDimM
 		if sIdx < nSta-1 {
-			spanHi = math.Max(spanLo+0.05, w.Sections[sIdx+1].SpanY-0.05)
+			spanHi = math.Max(spanLo+MinInspectorDimM, w.Sections[sIdx+1].SpanY-MinInspectorDimM)
 		} else {
 			spanHi = math.Max(spanLo+1.0, sec.SpanY*2.0+5.0)
 		}
@@ -91,29 +90,66 @@ func (p *IDEPropertyGridPanel) wingStationsRows(th *theme.Theme, m *model.Aircra
 		},
 	}
 
+	previewSta := func(mut func(*model.WingSection)) {
+		p.previewModelEdit(func(pm *model.AircraftModel) {
+			if wIdx < len(pm.Geometry.Wings) && sIdx < len(pm.Geometry.Wings[wIdx].Sections) {
+				mut(&pm.Geometry.Wings[wIdx].Sections[sIdx])
+			}
+		})
+	}
 	if sIdx > 0 {
-		rows = append(rows, p.flyoutSliderRow(th, fmt.Sprintf("ws_span_%d_%d", wIdx, sIdx), "Span (m)", th.FormatLength(sec.SpanY), sec.SpanY, spanLo, spanHi, func(v float64) {
-			EditWingStation(c, wIdx, sIdx, "Span", func(s *model.WingSection) { s.SpanY = v })
-		}))
+		rows = append(rows, p.flyoutSliderRowPreview(th, fmt.Sprintf("ws_span_%d_%d", wIdx, sIdx), "Span (m)", th.FormatLength(sec.SpanY), sec.SpanY, spanLo, spanHi,
+			func(v float64) { previewSta(func(s *model.WingSection) { s.SpanY = math.Max(spanLo, v) }) },
+			func(v float64) {
+				EditWingStation(c, wIdx, sIdx, "Span", func(s *model.WingSection) { s.SpanY = math.Max(spanLo, v) })
+			},
+		))
 	} else {
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowText(gtx, th, "Span (m)", th.FormatLength(sec.SpanY)+" (Root)", true)
 		})
 	}
 
+	sweepFracLabel := fmt.Sprintf("%.2f c", sec.SweepFrac)
+	if math.Abs(sec.SweepFrac) < 0.005 {
+		sweepFracLabel = "0.00 (LE)"
+	} else if math.Abs(sec.SweepFrac-0.25) < 0.005 {
+		sweepFracLabel = "0.25 (c/4)"
+	} else if math.Abs(sec.SweepFrac-1.0) < 0.005 {
+		sweepFracLabel = "1.00 (TE)"
+	}
+
 	rows = append(rows,
-		p.flyoutSliderRow(th, fmt.Sprintf("ws_chord_%d_%d", wIdx, sIdx), "Chord (m)", th.FormatLength(sec.Chord), sec.Chord, 0.10, 15.0, func(v float64) {
-			EditWingStation(c, wIdx, sIdx, "Chord", func(s *model.WingSection) { s.Chord = v })
-		}),
-		p.flyoutSliderRow(th, fmt.Sprintf("ws_sweep_%d_%d", wIdx, sIdx), "Sweep (°)", fmt.Sprintf("%.1f°", sweepDeg), sweepDeg, -75.0, 75.0, func(v float64) {
-			EditWingStation(c, wIdx, sIdx, "Sweep", func(s *model.WingSection) { s.SweepRad = v * math.Pi / 180.0 })
-		}),
-		p.flyoutSliderRow(th, fmt.Sprintf("ws_dih_%d_%d", wIdx, sIdx), "Dihedral (°)", fmt.Sprintf("%.1f°", dihDeg), dihDeg, -90.0, 90.0, func(v float64) {
-			EditWingStation(c, wIdx, sIdx, "Dihedral", func(s *model.WingSection) { s.Dihedral = v * math.Pi / 180.0 })
-		}),
-		p.flyoutSliderRow(th, fmt.Sprintf("ws_twist_%d_%d", wIdx, sIdx), "Twist (°)", fmt.Sprintf("%+.1f°", twistDeg), twistDeg, -20.0, 20.0, func(v float64) {
-			EditWingStation(c, wIdx, sIdx, "Twist", func(s *model.WingSection) { s.TwistRad = v * math.Pi / 180.0 })
-		}),
+		p.flyoutSliderRowPreview(th, fmt.Sprintf("ws_chord_%d_%d", wIdx, sIdx), "Chord (m)", th.FormatLength(sec.Chord), sec.Chord, MinInspectorDimM, 15.0,
+			func(v float64) { previewSta(func(s *model.WingSection) { s.Chord = math.Max(MinInspectorDimM, v) }) },
+			func(v float64) {
+				EditWingStation(c, wIdx, sIdx, "Chord", func(s *model.WingSection) { s.Chord = math.Max(MinInspectorDimM, v) })
+			},
+		),
+		p.flyoutSliderRowPreview(th, fmt.Sprintf("ws_sweep_%d_%d", wIdx, sIdx), "Sweep (°)", fmt.Sprintf("%.1f°", sweepDeg), sweepDeg, -75.0, 75.0,
+			func(v float64) { previewSta(func(s *model.WingSection) { s.SweepRad = v * math.Pi / 180.0 }) },
+			func(v float64) {
+				EditWingStation(c, wIdx, sIdx, "Sweep", func(s *model.WingSection) { s.SweepRad = v * math.Pi / 180.0 })
+			},
+		),
+		p.flyoutSliderRowPreview(th, fmt.Sprintf("ws_sfrac_%d_%d", wIdx, sIdx), "Sweep Ref (x/c)", sweepFracLabel, sec.SweepFrac, 0.0, 1.0,
+			func(v float64) { previewSta(func(s *model.WingSection) { s.SweepFrac = clampF64(v, 0.0, 1.0) }) },
+			func(v float64) {
+				EditWingStation(c, wIdx, sIdx, "SweepFrac", func(s *model.WingSection) { s.SweepFrac = clampF64(v, 0.0, 1.0) })
+			},
+		),
+		p.flyoutSliderRowPreview(th, fmt.Sprintf("ws_dih_%d_%d", wIdx, sIdx), "Dihedral (°)", fmt.Sprintf("%.1f°", dihDeg), dihDeg, -90.0, 90.0,
+			func(v float64) { previewSta(func(s *model.WingSection) { s.Dihedral = v * math.Pi / 180.0 }) },
+			func(v float64) {
+				EditWingStation(c, wIdx, sIdx, "Dihedral", func(s *model.WingSection) { s.Dihedral = v * math.Pi / 180.0 })
+			},
+		),
+		p.flyoutSliderRowPreview(th, fmt.Sprintf("ws_twist_%d_%d", wIdx, sIdx), "Twist (°)", fmt.Sprintf("%+.1f°", twistDeg), twistDeg, -20.0, 20.0,
+			func(v float64) { previewSta(func(s *model.WingSection) { s.TwistRad = v * math.Pi / 180.0 }) },
+			func(v float64) {
+				EditWingStation(c, wIdx, sIdx, "Twist", func(s *model.WingSection) { s.TwistRad = v * math.Pi / 180.0 })
+			},
+		),
 		func(gtx layout.Context) layout.Dimensions {
 			stepAirfoil := func(delta int) {
 				curIdx := 0
@@ -132,15 +168,24 @@ func (p *IDEPropertyGridPanel) wingStationsRows(th *theme.Theme, m *model.Aircra
 				func() { stepAirfoil(-1) }, func() { stepAirfoil(1) },
 			)
 		},
-		p.flyoutSliderRow(th, fmt.Sprintf("ws_offx_%d_%d", wIdx, sIdx), "Offset X (m)", fmt.Sprintf("%+.2f m", sec.OffsetCAD.X), sec.OffsetCAD.X, -5.0, 5.0, func(v float64) {
-			EditWingStation(c, wIdx, sIdx, "OffsetX", func(s *model.WingSection) { s.OffsetCAD.X = v })
-		}),
-		p.flyoutSliderRow(th, fmt.Sprintf("ws_offy_%d_%d", wIdx, sIdx), "Offset Y (m)", fmt.Sprintf("%+.2f m", sec.OffsetCAD.Y), sec.OffsetCAD.Y, -5.0, 5.0, func(v float64) {
-			EditWingStation(c, wIdx, sIdx, "OffsetY", func(s *model.WingSection) { s.OffsetCAD.Y = v })
-		}),
-		p.flyoutSliderRow(th, fmt.Sprintf("ws_offz_%d_%d", wIdx, sIdx), "Offset Z (m)", fmt.Sprintf("%+.2f m", sec.OffsetCAD.Z), sec.OffsetCAD.Z, -5.0, 5.0, func(v float64) {
-			EditWingStation(c, wIdx, sIdx, "OffsetZ", func(s *model.WingSection) { s.OffsetCAD.Z = v })
-		}),
+		p.flyoutSliderRowPreview(th, fmt.Sprintf("ws_offx_%d_%d", wIdx, sIdx), "Offset X (m)", fmt.Sprintf("%+.3f m", sec.OffsetCAD.X), sec.OffsetCAD.X, -5.0, 5.0,
+			func(v float64) { previewSta(func(s *model.WingSection) { s.OffsetCAD.X = v }) },
+			func(v float64) {
+				EditWingStation(c, wIdx, sIdx, "OffsetX", func(s *model.WingSection) { s.OffsetCAD.X = v })
+			},
+		),
+		p.flyoutSliderRowPreview(th, fmt.Sprintf("ws_offy_%d_%d", wIdx, sIdx), "Offset Y (m)", fmt.Sprintf("%+.3f m", sec.OffsetCAD.Y), sec.OffsetCAD.Y, -5.0, 5.0,
+			func(v float64) { previewSta(func(s *model.WingSection) { s.OffsetCAD.Y = v }) },
+			func(v float64) {
+				EditWingStation(c, wIdx, sIdx, "OffsetY", func(s *model.WingSection) { s.OffsetCAD.Y = v })
+			},
+		),
+		p.flyoutSliderRowPreview(th, fmt.Sprintf("ws_offz_%d_%d", wIdx, sIdx), "Offset Z (m)", fmt.Sprintf("%+.3f m", sec.OffsetCAD.Z), sec.OffsetCAD.Z, -5.0, 5.0,
+			func(v float64) { previewSta(func(s *model.WingSection) { s.OffsetCAD.Z = v }) },
+			func(v float64) {
+				EditWingStation(c, wIdx, sIdx, "OffsetZ", func(s *model.WingSection) { s.OffsetCAD.Z = v })
+			},
+		),
 	)
 	return rows
 }
@@ -148,11 +193,11 @@ func (p *IDEPropertyGridPanel) wingStationsRows(th *theme.Theme, m *model.Aircra
 func (p *IDEPropertyGridPanel) fuselageScaleRows(th *theme.Theme, m *model.AircraftModel, fIdx int) []func(gtx layout.Context) layout.Dimensions {
 	c := p.ctrl
 	f := m.Geometry.Fuselages[fIdx]
-	fLen := 0.20
+	fLen := MinInspectorDimM
 	if len(f.Sections) >= 2 {
-		fLen = math.Max(0.15, f.Sections[len(f.Sections)-1].StationX-f.Sections[0].StationX)
+		fLen = math.Max(MinInspectorDimM, f.Sections[len(f.Sections)-1].StationX-f.Sections[0].StationX)
 	}
-	maxW, maxH := 0.10, 0.10
+	maxW, maxH := MinInspectorDimM, MinInspectorDimM
 	for _, s := range f.Sections {
 		if s.Width > maxW {
 			maxW = s.Width
@@ -198,10 +243,21 @@ func (p *IDEPropertyGridPanel) fuselageScaleRows(th *theme.Theme, m *model.Aircr
 		origZHi = math.Ceil(orig.Z + 2.0)
 	}
 
+	previewAxis := func(axis int) func(float64) {
+		return func(v float64) {
+			p.previewModelEdit(func(pm *model.AircraftModel) {
+				if fIdx < len(pm.Geometry.Fuselages) {
+					if next, ok := applyFuselageAxisDimensionSpec(pm.Geometry.Fuselages[fIdx], axis, v); ok {
+						pm.Geometry.Fuselages[fIdx] = next
+					}
+				}
+			})
+		}
+	}
 	return []func(gtx layout.Context) layout.Dimensions{
-		p.flyoutSliderRow(th, "fus_len_"+idTag, "Length (X)", th.FormatLength(fLen), fLen, 0.20, lenMax, func(v float64) { c.SetFuselageAxisDimension(fIdx, 0, v) }),
-		p.flyoutSliderRow(th, "fus_wid_"+idTag, "Width (Y)", th.FormatLength(maxW), maxW, 0.10, widMax, func(v float64) { c.SetFuselageAxisDimension(fIdx, 1, v) }),
-		p.flyoutSliderRow(th, "fus_hgt_"+idTag, "Height (Z)", th.FormatLength(maxH), maxH, 0.10, hgtMax, func(v float64) { c.SetFuselageAxisDimension(fIdx, 2, v) }),
+		p.flyoutSliderRowPreview(th, "fus_len_"+idTag, "Length (X)", th.FormatLength(fLen), fLen, MinInspectorDimM, lenMax, previewAxis(0), func(v float64) { SetFuselageAxisDimensionSubMeter(c, fIdx, 0, v) }),
+		p.flyoutSliderRowPreview(th, "fus_wid_"+idTag, "Width (Y)", th.FormatLength(maxW), maxW, MinInspectorDimM, widMax, previewAxis(1), func(v float64) { SetFuselageAxisDimensionSubMeter(c, fIdx, 1, v) }),
+		p.flyoutSliderRowPreview(th, "fus_hgt_"+idTag, "Height (Z)", th.FormatLength(maxH), maxH, MinInspectorDimM, hgtMax, previewAxis(2), func(v float64) { SetFuselageAxisDimensionSubMeter(c, fIdx, 2, v) }),
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowStepper(gtx, th, "Uniform Scale", "−10% / +10%", false,
 				p.click("fus_usc_dec_"+idTag), p.click("fus_usc_inc_"+idTag),
@@ -209,9 +265,36 @@ func (p *IDEPropertyGridPanel) fuselageScaleRows(th *theme.Theme, m *model.Aircr
 				func() { c.ScaleFuselageUniform(fIdx, 1.10) },
 			)
 		},
-		p.flyoutSliderRow(th, "fus_ox_"+idTag, "Origin X", fmt.Sprintf("%+.2f m", orig.X), orig.X, origXLo, origXHi, func(v float64) { next := orig; next.X = v; c.SetFuselageOrigin(fIdx, next) }),
-		p.flyoutSliderRow(th, "fus_oy_"+idTag, "Origin Y", fmt.Sprintf("%+.2f m", orig.Y), orig.Y, origYLo, origYHi, func(v float64) { next := orig; next.Y = v; c.SetFuselageOrigin(fIdx, next) }),
-		p.flyoutSliderRow(th, "fus_oz_"+idTag, "Origin Z", fmt.Sprintf("%+.2f m", orig.Z), orig.Z, origZLo, origZHi, func(v float64) { next := orig; next.Z = v; c.SetFuselageOrigin(fIdx, next) }),
+		p.flyoutSliderRowPreview(th, "fus_ox_"+idTag, "Origin X", fmt.Sprintf("%+.3f m", orig.X), orig.X, origXLo, origXHi,
+			func(v float64) {
+				p.previewModelEdit(func(pm *model.AircraftModel) {
+					if fIdx < len(pm.Geometry.Fuselages) {
+						pm.Geometry.Fuselages[fIdx].OriginCAD.X = v
+					}
+				})
+			},
+			func(v float64) { next := orig; next.X = v; c.SetFuselageOrigin(fIdx, next) },
+		),
+		p.flyoutSliderRowPreview(th, "fus_oy_"+idTag, "Origin Y", fmt.Sprintf("%+.3f m", orig.Y), orig.Y, origYLo, origYHi,
+			func(v float64) {
+				p.previewModelEdit(func(pm *model.AircraftModel) {
+					if fIdx < len(pm.Geometry.Fuselages) {
+						pm.Geometry.Fuselages[fIdx].OriginCAD.Y = v
+					}
+				})
+			},
+			func(v float64) { next := orig; next.Y = v; c.SetFuselageOrigin(fIdx, next) },
+		),
+		p.flyoutSliderRowPreview(th, "fus_oz_"+idTag, "Origin Z", fmt.Sprintf("%+.3f m", orig.Z), orig.Z, origZLo, origZHi,
+			func(v float64) {
+				p.previewModelEdit(func(pm *model.AircraftModel) {
+					if fIdx < len(pm.Geometry.Fuselages) {
+						pm.Geometry.Fuselages[fIdx].OriginCAD.Z = v
+					}
+				})
+			},
+			func(v float64) { next := orig; next.Z = v; c.SetFuselageOrigin(fIdx, next) },
+		),
 		func(gtx layout.Context) layout.Dimensions {
 			curMM := f.EffectiveWallThicknessMM()
 			dispMM, valText := curMM, fmt.Sprintf("%.1f mm", curMM)
@@ -239,10 +322,37 @@ func (p *IDEPropertyGridPanel) rotationRows(
 	rot math3d.Vec3,
 	onSet func(math3d.Vec3),
 ) []func(gtx layout.Context) layout.Dimensions {
+	return p.rotationRowsPreview(th, keyPrefix, rot, nil, onSet)
+}
+
+func (p *IDEPropertyGridPanel) rotationRowsPreview(
+	th *theme.Theme,
+	keyPrefix string,
+	rot math3d.Vec3,
+	onPreview func(math3d.Vec3),
+	onSet func(math3d.Vec3),
+) []func(gtx layout.Context) layout.Dimensions {
+	wrapPrev := func(axis int) func(float64) {
+		if onPreview == nil {
+			return nil
+		}
+		return func(v float64) {
+			next := rot
+			switch axis {
+			case 0:
+				next.X = v
+			case 1:
+				next.Y = v
+			case 2:
+				next.Z = v
+			}
+			onPreview(next)
+		}
+	}
 	return []func(gtx layout.Context) layout.Dimensions{
-		p.flyoutSliderRow(th, "rot_x_"+keyPrefix, "Roll X (°)", fmt.Sprintf("%+.1f°", rot.X), rot.X, -180.0, 180.0, func(v float64) { next := rot; next.X = v; onSet(next) }),
-		p.flyoutSliderRow(th, "rot_y_"+keyPrefix, "Pitch Y (°)", fmt.Sprintf("%+.1f°", rot.Y), rot.Y, -180.0, 180.0, func(v float64) { next := rot; next.Y = v; onSet(next) }),
-		p.flyoutSliderRow(th, "rot_z_"+keyPrefix, "Yaw Z (°)", fmt.Sprintf("%+.1f°", rot.Z), rot.Z, -180.0, 180.0, func(v float64) { next := rot; next.Z = v; onSet(next) }),
+		p.flyoutSliderRowPreview(th, "rot_x_"+keyPrefix, "Roll X (°)", fmt.Sprintf("%+.1f°", rot.X), rot.X, -180.0, 180.0, wrapPrev(0), func(v float64) { next := rot; next.X = v; onSet(next) }),
+		p.flyoutSliderRowPreview(th, "rot_y_"+keyPrefix, "Pitch Y (°)", fmt.Sprintf("%+.1f°", rot.Y), rot.Y, -180.0, 180.0, wrapPrev(1), func(v float64) { next := rot; next.Y = v; onSet(next) }),
+		p.flyoutSliderRowPreview(th, "rot_z_"+keyPrefix, "Yaw Z (°)", fmt.Sprintf("%+.1f°", rot.Z), rot.Z, -180.0, 180.0, wrapPrev(2), func(v float64) { next := rot; next.Z = v; onSet(next) }),
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return components.Button(gtx, th, p.click("rot_reset_"+keyPrefix), "Reset Rot", components.ButtonSecondary, components.ButtonCompact, false, func() {
@@ -254,7 +364,14 @@ func (p *IDEPropertyGridPanel) rotationRows(
 }
 
 func (p *IDEPropertyGridPanel) layoutPropRow(gtx layout.Context, th *theme.Theme, m *model.AircraftModel, fIdx, wIdx int, def schema.PropRowDef, even bool) layout.Dimensions {
-	textVal, numVal, boolVal, applyNum, applyToggle := p.bindProperty(th, m, fIdx, wIdx, def.Key)
+	if def.Key == "wing.role" && wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
+		w := m.Geometry.Wings[wIdx]
+		return components.PropEnum(gtx, th, p.enumState("wing_role_"+w.ID), def.Label, w.Role, WingRoleOptions, even, func(role string) {
+			SetWingRole(p.ctrl, wIdx, role)
+		})
+	}
+	textVal, numVal, boolVal, previewNum, applyNum, applyToggle := p.bindProperty(th, m, fIdx, wIdx, def.Key)
+	minV, maxV := EffectivePropBounds(def)
 
 	switch def.Editor {
 	case "toggle":
@@ -264,11 +381,16 @@ func (p *IDEPropertyGridPanel) layoutPropRow(gtx layout.Context, th *theme.Theme
 			}
 		})
 	case "stepper":
-		if def.Max > def.Min && applyNum != nil {
+		if maxV > minV && applyNum != nil {
 			fl := p.slider("sl_" + def.Key)
-			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, def.Label, textVal, fl, numVal, def.Min, def.Max)
+			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, def.Label, textVal, fl, numVal, minV, maxV)
 			if ev.DragEnd {
+				if previewNum != nil {
+					p.ctrl.SetPreviewModel(nil)
+				}
 				applyNum(ev.Value)
+			} else if ev.Changed && ev.Dragging && previewNum != nil {
+				previewNum(ev.Value)
 			}
 			return dims
 		}
@@ -280,20 +402,27 @@ func (p *IDEPropertyGridPanel) layoutPropRow(gtx layout.Context, th *theme.Theme
 			p.click("dec_"+def.Key), p.click("inc_"+def.Key),
 			func() {
 				if applyNum != nil {
-					applyNum(clampF64(numVal-step, def.Min, def.Max))
+					applyNum(clampF64(numVal-step, minV, maxV))
 				}
 			},
 			func() {
 				if applyNum != nil {
-					applyNum(clampF64(numVal+step, def.Min, def.Max))
+					applyNum(clampF64(numVal+step, minV, maxV))
 				}
 			},
 		)
 	case "slider":
 		fl := p.slider("sl_" + def.Key)
-		dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, def.Label, textVal, fl, numVal, def.Min, def.Max)
-		if ev.DragEnd && applyNum != nil {
-			applyNum(ev.Value)
+		dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, def.Label, textVal, fl, numVal, minV, maxV)
+		if ev.DragEnd {
+			if previewNum != nil {
+				p.ctrl.SetPreviewModel(nil)
+			}
+			if applyNum != nil {
+				applyNum(ev.Value)
+			}
+		} else if ev.Changed && ev.Dragging && previewNum != nil {
+			previewNum(ev.Value)
 		}
 		return dims
 	default:
@@ -301,7 +430,7 @@ func (p *IDEPropertyGridPanel) layoutPropRow(gtx layout.Context, th *theme.Theme
 	}
 }
 
-func (p *IDEPropertyGridPanel) bindProperty(th *theme.Theme, m *model.AircraftModel, fIdx, wIdx int, key string) (textVal string, numVal float64, boolVal bool, applyNum func(float64), applyToggle func()) {
+func (p *IDEPropertyGridPanel) bindProperty(th *theme.Theme, m *model.AircraftModel, fIdx, wIdx int, key string) (textVal string, numVal float64, boolVal bool, previewNum func(float64), applyNum func(float64), applyToggle func()) {
 	c := p.ctrl
 	aero, massSt := c.LiveAeroMassSnapshot()
 	sm := 8.0
@@ -312,55 +441,55 @@ func (p *IDEPropertyGridPanel) bindProperty(th *theme.Theme, m *model.AircraftMo
 	// Common live aircraft / physics keys
 	switch key {
 	case "ac.name":
-		return c.ActiveAircraftShortName(), 0, false, nil, nil
+		return c.ActiveAircraftShortName(), 0, false, nil, nil, nil
 	case "ac.class":
-		return m.Meta.Classification, 0, false, nil, nil
+		return m.Meta.Classification, 0, false, nil, nil, nil
 	case "ac.fcs":
-		return m.FCS.Architecture, 0, false, nil, nil
+		return m.FCS.Architecture, 0, false, nil, nil, nil
 	case "ac.sref":
-		return fmt.Sprintf("%.2f m²", m.Ref.SRef), m.Ref.SRef, false, nil, nil
+		return fmt.Sprintf("%.2f m²", m.Ref.SRef), m.Ref.SRef, false, nil, nil, nil
 	case "ac.cref":
-		return th.FormatLength(m.Ref.CRef), m.Ref.CRef, false, nil, nil
+		return th.FormatLength(m.Ref.CRef), m.Ref.CRef, false, nil, nil, nil
 	case "aero.mach":
-		return fmt.Sprintf("M %.2f", aero.Mach), aero.Mach, false, nil, nil
+		return fmt.Sprintf("M %.2f", aero.Mach), aero.Mach, false, nil, nil, nil
 	case "aero.ld_max":
-		return fmt.Sprintf("%.2f", aero.LDMax), aero.LDMax, false, nil, nil
+		return fmt.Sprintf("%.2f", aero.LDMax), aero.LDMax, false, nil, nil, nil
 	case "aero.cd0":
-		return fmt.Sprintf("%.4f", aero.CD0Total), aero.CD0Total, false, nil, nil
+		return fmt.Sprintf("%.4f", aero.CD0Total), aero.CD0Total, false, nil, nil, nil
 	case "aero.static_margin":
-		return fmt.Sprintf("%.1f%%", sm), sm, false, nil, nil
+		return fmt.Sprintf("%.1f%%", sm), sm, false, nil, nil, nil
 	case "mass.total":
-		return th.FormatMass(massSt.MassKg), massSt.MassKg, false, nil, nil
+		return th.FormatMass(massSt.MassKg), massSt.MassKg, false, nil, nil, nil
 	case "mass.wingspan":
-		return th.FormatLength(m.Ref.BRef), m.Ref.BRef, false, nil, nil
+		return th.FormatLength(m.Ref.BRef), m.Ref.BRef, false, nil, nil, nil
 	case "mass.cg_x":
-		return th.FormatLength(massSt.CGCAD.X), massSt.CGCAD.X, false, nil, nil
+		return th.FormatLength(massSt.CGCAD.X), massSt.CGCAD.X, false, nil, nil, nil
 	case "rcs.frontal":
 		if v, ok := c.RadarFrontalDBSM(); ok {
-			return fmt.Sprintf("%.1f dBsm", v), v, false, nil, nil
+			return fmt.Sprintf("%.1f dBsm", v), v, false, nil, nil, nil
 		}
-		return "N/A", 0, false, nil, nil
+		return "N/A", 0, false, nil, nil, nil
 	case "rcs.ram":
-		return c.RadarRAMLabel(), 0, false, nil, nil
+		return c.RadarRAMLabel(), 0, false, nil, nil, nil
 	case "mat.structure":
-		return shortComponentName(m.Structure.MaterialSpec), 0, false, nil, nil
+		return shortComponentName(m.Structure.MaterialSpec), 0, false, nil, nil, nil
 	case "mat.livery":
 		if c.ActiveLivery != nil {
-			return shortComponentName(c.ActiveLivery.Name), 0, false, nil, nil
+			return shortComponentName(c.ActiveLivery.Name), 0, false, nil, nil, nil
 		}
-		return "Default", 0, false, nil, nil
+		return "Default", 0, false, nil, nil, nil
 	}
 
 	// Fuselage keys
 	if fIdx >= 0 && fIdx < len(m.Geometry.Fuselages) {
 		f := m.Geometry.Fuselages[fIdx]
-		fLen := 12.0
-		maxRad := 0.8
-		noseX, tailX := 0.0, 12.0
+		fLen := MinInspectorDimM
+		maxRad := MinInspectorDimM
+		noseX, tailX := 0.0, MinInspectorDimM
 		if len(f.Sections) >= 2 {
 			noseX = f.Sections[0].StationX
 			tailX = f.Sections[len(f.Sections)-1].StationX
-			fLen = tailX - noseX
+			fLen = math.Max(MinInspectorDimM, tailX-noseX)
 		}
 		for _, s := range f.Sections {
 			if s.Width*0.5 > maxRad {
@@ -369,22 +498,32 @@ func (p *IDEPropertyGridPanel) bindProperty(th *theme.Theme, m *model.AircraftMo
 		}
 		switch key {
 		case "fus.name":
-			return shortComponentName(f.Name), 0, false, nil, nil
+			return shortComponentName(f.Name), 0, false, nil, nil, nil
 		case "fus.id":
-			return f.ID, 0, false, nil, nil
+			return f.ID, 0, false, nil, nil, nil
 		case "fus.stations":
-			return fmt.Sprintf("%d loops", len(f.Sections)), float64(len(f.Sections)), false, nil, nil
+			return fmt.Sprintf("%d loops", len(f.Sections)), float64(len(f.Sections)), false, nil, nil, nil
 		case "fus.length":
-			return th.FormatLength(fLen), fLen, false, func(v float64) { p.editHelper.setFuselageLength(fIdx, v) }, nil
+			return th.FormatLength(fLen), fLen, false,
+				func(v float64) {
+					p.previewModelEdit(func(pm *model.AircraftModel) {
+						if fIdx < len(pm.Geometry.Fuselages) {
+							if next, ok := applyFuselageAxisDimensionSpec(pm.Geometry.Fuselages[fIdx], 0, v); ok {
+								pm.Geometry.Fuselages[fIdx] = next
+							}
+						}
+					})
+				},
+				func(v float64) { SetFuselageAxisDimensionSubMeter(c, fIdx, 0, v) }, nil
 		case "fus.max_radius":
-			return th.FormatLength(maxRad), maxRad, false, func(v float64) { p.editHelper.setFuselageRadius(fIdx, v) }, nil
+			return th.FormatLength(maxRad), maxRad, false, nil, func(v float64) { p.editHelper.setFuselageRadius(fIdx, v) }, nil
 		case "fus.fineness":
-			fin := fLen / math.Max(2*maxRad, 0.1)
-			return fmt.Sprintf("%.2f", fin), fin, false, nil, nil
+			fin := fLen / math.Max(2*maxRad, MinInspectorDimM)
+			return fmt.Sprintf("%.2f", fin), fin, false, nil, nil, nil
 		case "fus.nose_x":
-			return th.FormatLength(noseX), noseX, false, nil, nil
+			return th.FormatLength(noseX), noseX, false, nil, nil, nil
 		case "fus.tail_x":
-			return th.FormatLength(tailX), tailX, false, nil, nil
+			return th.FormatLength(tailX), tailX, false, nil, nil, nil
 		}
 	}
 
@@ -396,250 +535,118 @@ func (p *IDEPropertyGridPanel) bindProperty(th *theme.Theme, m *model.AircraftMo
 		sweepDeg := s0.SweepRad * 180 / math.Pi
 		dihDeg := sLast.Dihedral * 180 / math.Pi
 		twistDeg := sLast.TwistRad * 180 / math.Pi
+		prevWing := func(mut func(*model.WingSpec)) func(float64) {
+			return func(_ float64) {}
+		}
+		_ = prevWing
+		previewW := func(mut func(*model.WingSpec, float64)) func(float64) {
+			return func(v float64) {
+				p.previewModelEdit(func(pm *model.AircraftModel) {
+					if wIdx < len(pm.Geometry.Wings) && len(pm.Geometry.Wings[wIdx].Sections) >= 2 {
+						mut(&pm.Geometry.Wings[wIdx], v)
+					}
+				})
+			}
+		}
 
 		switch key {
 		case "wing.name":
-			return shortComponentName(w.Name), 0, false, nil, nil
+			return shortComponentName(w.Name), 0, false, nil, nil, nil
 		case "wing.role":
-			return w.Role, 0, false, nil, nil
+			return w.Role, 0, false, nil, nil, nil
 		case "wing.symmetric":
-			return fmt.Sprintf("%v", w.Symmetric), 0, w.Symmetric, nil, func() {
+			return fmt.Sprintf("%v", w.Symmetric), 0, w.Symmetric, nil, nil, func() {
 				p.editHelper.editWing(wIdx, "Symmetric", func(ws *model.WingSpec) { ws.Symmetric = !ws.Symmetric })
 			}
 		case "wing.sections":
-			return fmt.Sprintf("%d stations", len(w.Sections)), float64(len(w.Sections)), false, nil, nil
+			return fmt.Sprintf("%d stations", len(w.Sections)), float64(len(w.Sections)), false, nil, nil, nil
 		case "wing.span":
-			return th.FormatLength(sLast.SpanY), sLast.SpanY, false, func(v float64) {
-				p.editHelper.editWing(wIdx, "Semi-Span", func(ws *model.WingSpec) { ws.Sections[len(ws.Sections)-1].SpanY = v })
-			}, nil
+			return th.FormatLength(sLast.SpanY), sLast.SpanY, false,
+				previewW(func(ws *model.WingSpec, v float64) { ws.Sections[len(ws.Sections)-1].SpanY = math.Max(MinInspectorDimM, v) }),
+				func(v float64) {
+					p.editHelper.editWing(wIdx, "Semi-Span", func(ws *model.WingSpec) { ws.Sections[len(ws.Sections)-1].SpanY = math.Max(MinInspectorDimM, v) })
+				}, nil
 		case "wing.root_chord":
-			return th.FormatLength(s0.Chord), s0.Chord, false, func(v float64) {
-				p.editHelper.editWing(wIdx, "Root Chord", func(ws *model.WingSpec) { ws.Sections[0].Chord = v })
-			}, nil
+			return th.FormatLength(s0.Chord), s0.Chord, false,
+				previewW(func(ws *model.WingSpec, v float64) { ws.Sections[0].Chord = math.Max(MinInspectorDimM, v) }),
+				func(v float64) {
+					p.editHelper.editWing(wIdx, "Root Chord", func(ws *model.WingSpec) { ws.Sections[0].Chord = math.Max(MinInspectorDimM, v) })
+				}, nil
 		case "wing.tip_chord":
-			return th.FormatLength(sLast.Chord), sLast.Chord, false, func(v float64) {
-				p.editHelper.editWing(wIdx, "Tip Chord", func(ws *model.WingSpec) { ws.Sections[len(ws.Sections)-1].Chord = v })
-			}, nil
+			return th.FormatLength(sLast.Chord), sLast.Chord, false,
+				previewW(func(ws *model.WingSpec, v float64) { ws.Sections[len(ws.Sections)-1].Chord = math.Max(MinInspectorDimM, v) }),
+				func(v float64) {
+					p.editHelper.editWing(wIdx, "Tip Chord", func(ws *model.WingSpec) { ws.Sections[len(ws.Sections)-1].Chord = math.Max(MinInspectorDimM, v) })
+				}, nil
 		case "wing.sweep_deg":
-			return fmt.Sprintf("%.1f°", sweepDeg), sweepDeg, false, func(v float64) {
-				rad := v * math.Pi / 180.0
-				p.editHelper.editWing(wIdx, "Sweep", func(ws *model.WingSpec) {
-					for i := range ws.Sections {
-						ws.Sections[i].SweepRad = rad
-					}
-				})
-			}, nil
+			return fmt.Sprintf("%.1f°", sweepDeg), sweepDeg, false,
+				previewW(func(ws *model.WingSpec, v float64) { ApplyWingSweepDelta(ws, v) }),
+				func(v float64) {
+					p.editHelper.editWing(wIdx, "Sweep", func(ws *model.WingSpec) { ApplyWingSweepDelta(ws, v) })
+				}, nil
 		case "wing.dihedral_deg":
-			return fmt.Sprintf("%.1f°", dihDeg), dihDeg, false, func(v float64) {
-				rad := v * math.Pi / 180.0
-				p.editHelper.editWing(wIdx, "Dihedral", func(ws *model.WingSpec) {
-					for i := range ws.Sections {
-						ws.Sections[i].Dihedral = rad
-					}
-				})
-			}, nil
+			return fmt.Sprintf("%.1f°", dihDeg), dihDeg, false,
+				previewW(func(ws *model.WingSpec, v float64) { ApplyWingDihedralDelta(ws, v) }),
+				func(v float64) {
+					p.editHelper.editWing(wIdx, "Dihedral", func(ws *model.WingSpec) { ApplyWingDihedralDelta(ws, v) })
+				}, nil
 		case "wing.twist_deg":
-			return fmt.Sprintf("%+.1f°", twistDeg), twistDeg, false, func(v float64) {
-				rad := v * math.Pi / 180.0
-				p.editHelper.editWing(wIdx, "Tip Twist", func(ws *model.WingSpec) { ws.Sections[len(ws.Sections)-1].TwistRad = rad })
-			}, nil
+			return fmt.Sprintf("%+.1f°", twistDeg), twistDeg, false,
+				previewW(func(ws *model.WingSpec, v float64) { ws.Sections[len(ws.Sections)-1].TwistRad = v * math.Pi / 180.0 }),
+				func(v float64) {
+					rad := v * math.Pi / 180.0
+					p.editHelper.editWing(wIdx, "Tip Twist", func(ws *model.WingSpec) { ws.Sections[len(ws.Sections)-1].TwistRad = rad })
+				}, nil
 		case "wing.taper":
-			taper := sLast.Chord / math.Max(s0.Chord, 0.05)
-			return fmt.Sprintf("%.3f", taper), taper, false, nil, nil
+			taper := sLast.Chord / math.Max(s0.Chord, MinInspectorDimM)
+			return fmt.Sprintf("%.3f", taper), taper, false, nil, nil, nil
 		case "wing.airfoil":
 			code := s0.Airfoil.Code
 			if code == "" {
 				code = "NACA 0012"
 			}
-			return code, 0, false, nil, nil
+			return code, 0, false, nil, nil, nil
 		case "wing.origin_x":
-			return th.FormatLength(w.OriginCAD.X), w.OriginCAD.X, false, func(v float64) {
-				p.editHelper.editWing(wIdx, "Origin X", func(ws *model.WingSpec) { ws.OriginCAD.X = v })
-			}, nil
+			return th.FormatLength(w.OriginCAD.X), w.OriginCAD.X, false,
+				previewW(func(ws *model.WingSpec, v float64) { ws.OriginCAD.X = v }),
+				func(v float64) {
+					p.editHelper.editWing(wIdx, "Origin X", func(ws *model.WingSpec) { ws.OriginCAD.X = v })
+				}, nil
 		case "wing.origin_y":
-			return th.FormatLength(w.OriginCAD.Y), w.OriginCAD.Y, false, func(v float64) {
-				p.editHelper.editWing(wIdx, "Origin Y", func(ws *model.WingSpec) { ws.OriginCAD.Y = v })
-			}, nil
+			return th.FormatLength(w.OriginCAD.Y), w.OriginCAD.Y, false,
+				previewW(func(ws *model.WingSpec, v float64) { ws.OriginCAD.Y = v }),
+				func(v float64) {
+					p.editHelper.editWing(wIdx, "Origin Y", func(ws *model.WingSpec) { ws.OriginCAD.Y = v })
+				}, nil
 		case "wing.origin_z":
-			return th.FormatLength(w.OriginCAD.Z), w.OriginCAD.Z, false, func(v float64) {
-				p.editHelper.editWing(wIdx, "Origin Z", func(ws *model.WingSpec) { ws.OriginCAD.Z = v })
-			}, nil
+			return th.FormatLength(w.OriginCAD.Z), w.OriginCAD.Z, false,
+				previewW(func(ws *model.WingSpec, v float64) { ws.OriginCAD.Z = v }),
+				func(v float64) {
+					p.editHelper.editWing(wIdx, "Origin Z", func(ws *model.WingSpec) { ws.OriginCAD.Z = v })
+				}, nil
 		}
 	}
 
-	return "—", 0, false, nil, nil
+	return "—", 0, false, nil, nil, nil
 }
 
 func formatNACA4Code(camberPct, thickPct float64) string {
-	camber := int(math.Round(camberPct))
-	thick := int(math.Round(thickPct))
-	if thick < 3 {
-		thick = 3
-	}
-	if thick > 30 {
-		thick = 30
-	}
-	if camber <= 0 {
-		return fmt.Sprintf("00%02d", thick)
-	}
-	if camber > 9 {
-		camber = 9
-	}
-	return fmt.Sprintf("%d4%02d", camber, thick)
+	return FormatNACA4CodeWithPos(camberPct, 40.0, thickPct)
 }
 
 func parseNACA4Params(af model.AirfoilSpec) (thickPct, camberPct float64) {
-	thickPct = 12.0
-	camberPct = 0.0
-	if af.ThickMax > 0 {
-		thickPct = clampF64(af.ThickMax*100.0, 3.0, 20.0)
-	}
-	code := strings.TrimSpace(af.Code)
-	if len(code) == 4 && code[0] >= '0' && code[0] <= '9' && code[2] >= '0' && code[2] <= '9' && code[3] >= '0' && code[3] <= '9' {
-		camberPct = clampF64(float64(code[0]-'0'), 0.0, 6.0)
-		thickPct = clampF64(float64((code[2]-'0')*10+(code[3]-'0')), 3.0, 20.0)
-	} else if len(code) >= 2 {
-		d1, d2 := code[len(code)-2], code[len(code)-1]
-		if d1 >= '0' && d1 <= '9' && d2 >= '0' && d2 <= '9' {
-			thickPct = clampF64(float64((d1-'0')*10+(d2-'0')), 3.0, 20.0)
-		}
-	}
-	return thickPct, camberPct
+	t, c, _ := ParseNACA4ParamsFull(af)
+	return t, c
 }
 
 func (p *IDEPropertyGridPanel) layoutAirfoil(gtx layout.Context, th *theme.Theme, m *model.AircraftModel) layout.Dimensions {
-	wIdx := 0
-	nFus := len(m.Geometry.Fuselages)
-	if sel := int(p.ctrl.SelectedComp); sel > nFus && sel-nFus-1 < len(m.Geometry.Wings) {
-		wIdx = sel - nFus - 1
-	}
-	activeCode := "0012"
-	activeSpec := model.AirfoilSpec{Type: "naca4", Code: "0012"}
-	if wIdx < len(m.Geometry.Wings) && len(m.Geometry.Wings[wIdx].Sections) > 0 {
-		af := m.Geometry.Wings[wIdx].Sections[0].Airfoil
-		activeSpec = af
-		if af.Code != "" {
-			activeCode = af.Code
-		}
-		syncKey := fmt.Sprintf("%d|%s|%s|%s", wIdx, af.Type, af.Code, af.FileRef)
-		if p.afSyncKey != syncKey {
-			p.afSyncKey = syncKey
-			p.afThickPct, p.afCamberPct = parseNACA4Params(af)
-		}
-	}
-	components.SetSliderNorm(&p.slAfThick, p.afThickPct, 3.0, 20.0)
-	components.SetSliderNorm(&p.slAfCamber, p.afCamberPct, 0.0, 6.0)
-
-	rows := []func(gtx layout.Context) layout.Dimensions{
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				h := gtx.Dp(unit.Dp(108))
-				gtx.Constraints.Min.Y = h
-				gtx.Constraints.Max.Y = h
-				return drawAirfoilSpecCanvas(gtx, th, activeSpec, p.afThickPct/100.0, p.afCamberPct/100.0)
-			})
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			return components.PropRowText(gtx, th, "Active Profile", activeCode, false)
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.Button(gtx, th, p.click("af_import_dat"), "Import .dat (Selig)...", components.ButtonSecondary, components.ButtonCompact, false, func() {
-					wingIdx := wIdx
-					go func() {
-						path, err := pickSeligDatFile()
-						if err != nil || path == "" {
-							return
-						}
-						spec, err := ImportSeligDatFromPath(path)
-						if err != nil {
-							p.ctrl.LogConsole("AIRFOIL", "Selig .dat import failed: %v", err)
-							return
-						}
-						p.editHelper.editWing(wingIdx, "Selig Airfoil", func(ws *model.WingSpec) {
-							for k := range ws.Sections {
-								ws.Sections[k].Airfoil = spec
-							}
-						})
-						p.ctrl.LogConsole("AIRFOIL", "Imported Selig .dat %s (t/c=%.1f%%, embedded inline)", spec.Code, spec.ThickMax*100.0)
-					}()
-				})
-			})
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Thickness (t/c)", fmt.Sprintf("%.1f%%", p.afThickPct), &p.slAfThick, p.afThickPct, 3.0, 20.0)
-			if ev.Changed || ev.DragEnd {
-				p.afThickPct = ev.Value
-				code := formatNACA4Code(p.afCamberPct, p.afThickPct)
-				p.afSyncKey = fmt.Sprintf("%d|naca4|%s|", wIdx, code)
-				if ev.DragEnd {
-					p.ctrl.SetPreviewModel(nil)
-					p.editHelper.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
-						for i := range ws.Sections {
-							ws.Sections[i].Airfoil = model.AirfoilSpec{Type: "naca4", Code: code}
-						}
-					})
-				} else if preview, err := m.Clone(); err == nil && wIdx < len(preview.Geometry.Wings) {
-					for i := range preview.Geometry.Wings[wIdx].Sections {
-						preview.Geometry.Wings[wIdx].Sections[i].Airfoil = model.AirfoilSpec{Type: "naca4", Code: code}
-					}
-					p.ctrl.SetPreviewModel(preview)
-				}
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Max Camber", fmt.Sprintf("%.1f%%", p.afCamberPct), &p.slAfCamber, p.afCamberPct, 0.0, 6.0)
-			if ev.Changed || ev.DragEnd {
-				p.afCamberPct = ev.Value
-				code := formatNACA4Code(p.afCamberPct, p.afThickPct)
-				p.afSyncKey = fmt.Sprintf("%d|naca4|%s|", wIdx, code)
-				if ev.DragEnd {
-					p.ctrl.SetPreviewModel(nil)
-					p.editHelper.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
-						for i := range ws.Sections {
-							ws.Sections[i].Airfoil = model.AirfoilSpec{Type: "naca4", Code: code}
-						}
-					})
-				} else if preview, err := m.Clone(); err == nil && wIdx < len(preview.Geometry.Wings) {
-					for i := range preview.Geometry.Wings[wIdx].Sections {
-						preview.Geometry.Wings[wIdx].Sections[i].Airfoil = model.AirfoilSpec{Type: "naca4", Code: code}
-					}
-					p.ctrl.SetPreviewModel(preview)
-				}
-			}
-			return d
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			return components.PropCategoryHeader(gtx, th, nil, "Airfoil Presets", true, nil)
-		},
-	}
-
-	for i, pr := range airfoilPresets {
-		preset := pr
-		idx := i
-		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			return components.TreeRow(gtx, th, p.click(fmt.Sprintf("af_%d", idx)), 0, false, false, activeCode == preset.spec.Code, "AF", preset.label, fmt.Sprintf("%.0f%%", preset.thick), func() {
-				p.afThickPct = preset.thick
-				p.afCamberPct = preset.camber
-				p.editHelper.editWing(wIdx, "Airfoil", func(ws *model.WingSpec) {
-					for k := range ws.Sections {
-						ws.Sections[k].Airfoil = preset.spec
-					}
-				})
-			})
-		})
-	}
-
-	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
-		return rows[i](gtx)
-	})
+	return p.layoutAirfoilLab(gtx, th, m)
 }
 
 // ImportSeligDatFromPath reads a Selig .dat airfoil file, validates it with airfoil.ParseSelig,
 // and embeds the raw .dat text inline in AirfoilSpec.FileRef so saved projects remain portable.
 func ImportSeligDatFromPath(path string) (model.AirfoilSpec, error) {
-	return airfoil.ImportSeligDatFromPath(path)
+	return SafeImportSeligDat(path)
 }
 
 func pickSeligDatFile() (string, error) {
@@ -867,6 +874,7 @@ func (p *IDEPropertyGridPanel) wingControlSurfaceRows(th *theme.Theme, m *model.
 				})
 			}))
 		}
+		rows = append(rows, p.controlSurfaceMixerRows(th, cs, csTag)...)
 	}
 	return rows
 }
